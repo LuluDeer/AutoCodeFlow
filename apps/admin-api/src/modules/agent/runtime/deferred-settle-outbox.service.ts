@@ -170,7 +170,7 @@ export class DeferredSettleOutbox implements OnModuleDestroy {
         let entry: DeferredSettleEntry;
         try {
           const parsed: unknown = JSON.parse(member);
-          if (!isEntry(parsed)) throw new Error("malformed entry");
+          if (!isEntry(parsed)) throw new Error("畸形条目");
           entry = parsed;
         } catch {
           // 畸形条目不阻塞同批其它记录：warn + 直接 ack。

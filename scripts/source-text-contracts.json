@@ -1751,7 +1751,7 @@
       "id": "STC-101",
       "tier": "P1",
       "spec": "packages/mcp-server/src/__tests__/tools.test.ts",
-      "specLine": 2456,
+      "specLine": 2541,
       "needle": "const src = readFileSync(join(__dirname, \"..\", \"index.ts\"), \"utf8\");",
       "reads": [
         "packages/mcp-server/src/index.ts"
@@ -2006,7 +2006,7 @@
       "id": "STC-116",
       "tier": "P0",
       "spec": "apps/admin-api/src/modules/executor/__tests__/executor-heartbeat-restart.collaborator.spec.ts",
-      "specLine": 287,
+      "specLine": 329,
       "needle": "const source = readFileSync(",
       "reads": [
         "executor-heartbeat-restart.collaborator.ts"
@@ -2357,7 +2357,7 @@
       "id": "STC-137",
       "tier": "P2",
       "spec": "apps/admin-api/src/modules/scheduler/__tests__/scheduler.service.spec.ts",
-      "specLine": 4229,
+      "specLine": 4287,
       "needle": "const schedulerSrc = fs.readFileSync(",
       "reads": [
         "apps/admin-api/src/modules/scheduler/scheduler.service.ts",

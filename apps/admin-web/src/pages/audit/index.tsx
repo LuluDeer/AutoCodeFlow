@@ -142,6 +142,8 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'executor.install_cmd_viewed': 'audit.action.executor_install_cmd_viewed',
   'employee.archive': 'audit.action.employee_archive',
   'employee.create': 'audit.action.employee_create',
+  'employee.grant.create': 'audit.action.employee_grant_create',
+  'employee.grant.revoke': 'audit.action.employee_grant_revoke',
   'employee.run': 'audit.action.employee_run',
   'employee.version.publish': 'audit.action.employee_version_publish',
   'task.create': 'audit.action.task_create',

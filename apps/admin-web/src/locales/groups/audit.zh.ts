@@ -39,6 +39,8 @@ export default {
   'audit.action.deployment_stop': '停止部署',
   'audit.action.employee_archive': '归档数字员工',
   'audit.action.employee_create': '创建数字员工',
+  'audit.action.employee_grant_create': '创建员工授权',
+  'audit.action.employee_grant_revoke': '撤销员工授权',
   'audit.action.employee_run': '触发数字员工运行',
   'audit.action.employee_version_publish': '发布员工版本',
   'audit.action.executor_cleanup_skipped': '执行器清理跳过',

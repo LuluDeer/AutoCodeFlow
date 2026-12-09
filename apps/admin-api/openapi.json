@@ -1242,7 +1242,8 @@
               "sop_review",
               "app_scaffold",
               "chat",
-              "plan"
+              "plan",
+              "employee_run"
             ],
             "type": "string"
           },
@@ -2620,12 +2621,12 @@
             "x-i18n-en": "Coarse-grained range bucket"
           },
           "scopes": {
-            "description": "额外的细粒度范围（词表，例如 'task:trigger'）",
+            "description": "额外的细粒度范围（词表，例如 'task:trigger' / 'task:logs'）",
             "items": {
               "type": "string"
             },
             "type": "array",
-            "x-i18n-en": "Extra fine-grained scopes (vocabulary, e.g. 'task:trigger')"
+            "x-i18n-en": "Additional fine-grained scopes (vocabulary, e.g. 'task:trigger' / 'task:logs')"
           }
         },
         "required": [
@@ -2702,12 +2703,12 @@
             "x-i18n-en": "Coarse-grained range bucket"
           },
           "scopes": {
-            "description": "额外的细粒度范围（词表，例如 'task:trigger'）",
+            "description": "额外的细粒度范围（词表，例如 'task:trigger' / 'task:logs'）",
             "items": {
               "type": "string"
             },
             "type": "array",
-            "x-i18n-en": "Extra fine-grained scopes (vocabulary, e.g. 'task:trigger')"
+            "x-i18n-en": "Additional fine-grained scopes (vocabulary, e.g. 'task:trigger' / 'task:logs')"
           }
         },
         "required": [
@@ -5147,7 +5148,8 @@
               "sop_review",
               "app_scaffold",
               "chat",
-              "plan"
+              "plan",
+              "employee_run"
             ],
             "type": "string"
           },
@@ -5382,6 +5384,132 @@
             "description": "启动命令覆盖（留空则使用 manifest 的 entrypoint）",
             "type": "string",
             "x-i18n-en": "Startup command override (when empty, the manifest entrypoint is used)"
+          }
+        },
+        "type": "object"
+      },
+      "CreateEmployeeDto": {
+        "properties": {
+          "avatar": {
+            "description": "岗位头像 URL",
+            "maxLength": 256,
+            "type": "string",
+            "x-i18n-en": "Position avatar URL"
+          },
+          "name": {
+            "description": "岗位名，如「财务小美」",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Position name, e.g. \"Finance Xiaomei\""
+          },
+          "projectId": {
+            "description": "归属项目 id（可空 = 未分配）",
+            "type": "string",
+            "x-i18n-en": "Owning project id (nullable = unassigned)"
+          },
+          "title": {
+            "description": "岗位头衔",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Position title"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CreateEmployeeGrantDto": {
+        "properties": {
+          "capabilitySubset": {
+            "description": "岗位能力收窄子集（Capability.key）；空数组 = 不额外收窄",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Narrowed position capability subset (Capability.key); empty array = no additional narrowing"
+          },
+          "deviceBinding": {
+            "description": "允许的设备指纹列表；空数组 = 不限",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Allowed device fingerprint list; empty array = unrestricted"
+          },
+          "expiryAt": {
+            "description": "过期时刻（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Expiry time (ISO 8601)"
+          },
+          "parentGrantId": {
+            "description": "收窄链父授权 ID",
+            "type": "string",
+            "x-i18n-en": "Parent grant ID in the narrowing chain"
+          },
+          "quota": {
+            "additionalProperties": true,
+            "description": "配额（Phase 1 只存不计量）",
+            "type": "object",
+            "x-i18n-en": "Quota (Phase 1 stores it only; not metered)"
+          },
+          "scopeJson": {
+            "additionalProperties": true,
+            "description": "资源级边界（Phase 1 形状 { projects, resources }）",
+            "type": "object",
+            "x-i18n-en": "Resource-level boundary (Phase 1 shape { projects, resources })"
+          },
+          "userId": {
+            "description": "被授权使用者 ID（users.id，integer）",
+            "type": "number",
+            "x-i18n-en": "Grantee user ID (users.id, integer)"
+          }
+        },
+        "required": [
+          "userId"
+        ],
+        "type": "object"
+      },
+      "CreateEmployeeVersionDto": {
+        "properties": {
+          "approvalPolicy": {
+            "additionalProperties": true,
+            "description": "审批策略（Phase 0 只存不用）",
+            "type": "object",
+            "x-i18n-en": "Approval policy (Phase 0 stores it only; not consumed)"
+          },
+          "capabilitySet": {
+            "description": "能力 key 列表（Capability.key，非 uuid）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Capability key list (Capability.key, not a uuid)"
+          },
+          "changelog": {
+            "description": "版本变更说明",
+            "type": "string",
+            "x-i18n-en": "Version changelog"
+          },
+          "memoryPolicy": {
+            "additionalProperties": true,
+            "description": "记忆策略（Phase 0 只存不用）",
+            "type": "object",
+            "x-i18n-en": "Memory policy (Phase 0 stores it only; not consumed)"
+          },
+          "personaPrompt": {
+            "description": "人格与岗位描述",
+            "type": "string",
+            "x-i18n-en": "Persona and position description"
+          },
+          "triggerConfig": {
+            "description": "触发器配置列表",
+            "items": {
+              "$ref": "#/components/schemas/TriggerConfigDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Trigger configuration list"
           }
         },
         "type": "object"
@@ -6436,6 +6564,480 @@
         "required": [
           "slug",
           "title"
+        ],
+        "type": "object"
+      },
+      "EmployeeDetailResponseDto": {
+        "properties": {
+          "avatar": {
+            "description": "岗位头像 URL",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position avatar URL"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "currentVersion": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeVersionResponseDto"
+              }
+            ],
+            "description": "当前发布版本快照；未发布时为 null",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Snapshot of the current published version; null when unpublished"
+          },
+          "currentVersionId": {
+            "description": "当前发布版本 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Current published version ID"
+          },
+          "id": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "name": {
+            "description": "岗位名",
+            "type": "string",
+            "x-i18n-en": "Position name"
+          },
+          "projectId": {
+            "description": "归属项目 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owning project ID"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "publishedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "draft / published / archived",
+            "type": "string"
+          },
+          "title": {
+            "description": "岗位头衔",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position title"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantResponseDto": {
+        "properties": {
+          "capabilitySubset": {
+            "description": "能力收窄子集",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Narrowed capability subset"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deviceBinding": {
+            "description": "设备指纹绑定",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Device fingerprint binding"
+          },
+          "employeeId": {
+            "description": "所属员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Owner employee ID (uuid)"
+          },
+          "expiryAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "grantedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "grantedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "授权 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Grant ID (uuid)"
+          },
+          "parentGrantId": {
+            "description": "父授权 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Parent grant ID"
+          },
+          "quota": {
+            "additionalProperties": true,
+            "description": "配额",
+            "type": "object",
+            "x-i18n-en": "Quota"
+          },
+          "revokedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "scopeJson": {
+            "additionalProperties": true,
+            "description": "资源级边界",
+            "type": "object",
+            "x-i18n-en": "Resource-level boundary"
+          },
+          "status": {
+            "description": "active / revoked",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "userId": {
+            "description": "被授权使用者 ID（users.id）",
+            "type": "number",
+            "x-i18n-en": "Grantee user ID (users.id)"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "userId",
+          "capabilitySubset",
+          "scopeJson",
+          "quota",
+          "deviceBinding",
+          "status",
+          "grantedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeListItemDto": {
+        "properties": {
+          "avatar": {
+            "description": "岗位头像 URL",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position avatar URL"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "currentVersion": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeVersionRefDto"
+              }
+            ],
+            "description": "当前版本轻量快照；未发布或版本已不可查时为 null",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Lightweight snapshot of the current version; null when unpublished or the version is no longer available"
+          },
+          "currentVersionId": {
+            "description": "当前发布版本 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Current published version ID"
+          },
+          "id": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "name": {
+            "description": "岗位名",
+            "type": "string",
+            "x-i18n-en": "Position name"
+          },
+          "projectId": {
+            "description": "归属项目 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owning project ID"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "publishedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "draft / published / archived",
+            "type": "string"
+          },
+          "title": {
+            "description": "岗位头衔",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position title"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeePageDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeListItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeResponseDto": {
+        "properties": {
+          "avatar": {
+            "description": "岗位头像 URL",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position avatar URL"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "currentVersionId": {
+            "description": "当前发布版本 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Current published version ID"
+          },
+          "id": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "name": {
+            "description": "岗位名",
+            "type": "string",
+            "x-i18n-en": "Position name"
+          },
+          "projectId": {
+            "description": "归属项目 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Owning project ID"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "publishedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "draft / published / archived",
+            "type": "string"
+          },
+          "title": {
+            "description": "岗位头衔",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position title"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeVersionRefDto": {
+        "properties": {
+          "id": {
+            "description": "版本 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Version ID (uuid)"
+          },
+          "status": {
+            "description": "draft / published / deprecated",
+            "type": "string"
+          },
+          "version": {
+            "description": "版本号（同员工内单调递增）",
+            "type": "number",
+            "x-i18n-en": "Version number (monotonically increasing within an employee)"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "status"
+        ],
+        "type": "object"
+      },
+      "EmployeeVersionResponseDto": {
+        "properties": {
+          "approvalPolicy": {
+            "additionalProperties": true,
+            "description": "审批策略（Phase 0 只存不用）",
+            "type": "object",
+            "x-i18n-en": "Approval policy (Phase 0 stores it only; not consumed)"
+          },
+          "capabilitySet": {
+            "description": "能力 key 列表",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Capability key list"
+          },
+          "changelog": {
+            "description": "版本变更说明",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Version changelog"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "employeeId": {
+            "description": "所属员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Owner employee ID (uuid)"
+          },
+          "id": {
+            "description": "版本 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Version ID (uuid)"
+          },
+          "memoryPolicy": {
+            "additionalProperties": true,
+            "description": "记忆策略（Phase 0 只存不用）",
+            "type": "object",
+            "x-i18n-en": "Memory policy (Phase 0 stores it only; not consumed)"
+          },
+          "personaPrompt": {
+            "description": "人格与岗位描述",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Persona and position description"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "publishedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "draft / published / deprecated",
+            "type": "string"
+          },
+          "triggerConfig": {
+            "description": "触发器配置列表",
+            "items": {
+              "$ref": "#/components/schemas/TriggerConfigDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Trigger configuration list"
+          },
+          "version": {
+            "description": "版本号（同员工内单调递增）",
+            "type": "number",
+            "x-i18n-en": "Version number (monotonically increasing within an employee)"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "version",
+          "capabilitySet",
+          "memoryPolicy",
+          "triggerConfig",
+          "approvalPolicy",
+          "status",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -15423,6 +16025,40 @@
         ],
         "type": "object"
       },
+      "TriggerConfigDto": {
+        "properties": {
+          "expression": {
+            "description": "cron 表达式",
+            "type": "string",
+            "x-i18n-en": "Cron expression"
+          },
+          "kind": {
+            "description": "触发器类型（Phase 0 仅 cron）",
+            "enum": [
+              "cron"
+            ],
+            "type": "string",
+            "x-i18n-en": "Trigger type (Phase 0 only supports cron)"
+          },
+          "params": {
+            "additionalProperties": true,
+            "description": "触发参数（如 goal）",
+            "type": "object",
+            "x-i18n-en": "Trigger parameters (e.g. goal)"
+          },
+          "timezone": {
+            "description": "时区，如 Asia/Shanghai",
+            "type": "string",
+            "x-i18n-en": "Time zone, e.g. Asia/Shanghai"
+          }
+        },
+        "required": [
+          "kind",
+          "expression",
+          "timezone"
+        ],
+        "type": "object"
+      },
       "TriggerDagRootsDto": {
         "properties": {
           "params": {
@@ -15705,6 +16341,77 @@
             "description": "启用/停用该渠道",
             "type": "boolean",
             "x-i18n-en": "Enable/disable this channel"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateEmployeeDto": {
+        "properties": {
+          "avatar": {
+            "description": "岗位头像 URL",
+            "maxLength": 256,
+            "type": "string",
+            "x-i18n-en": "Position avatar URL"
+          },
+          "name": {
+            "description": "岗位名，如「财务小美」",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Position name, e.g. \"Finance Xiaomei\""
+          },
+          "projectId": {
+            "description": "归属项目 id（可空 = 未分配）",
+            "type": "string",
+            "x-i18n-en": "Owning project id (nullable = unassigned)"
+          },
+          "title": {
+            "description": "岗位头衔",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Position title"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateEmployeeVersionDto": {
+        "properties": {
+          "approvalPolicy": {
+            "additionalProperties": true,
+            "description": "审批策略（Phase 0 只存不用）",
+            "type": "object",
+            "x-i18n-en": "Approval policy (Phase 0 stores it only; not consumed)"
+          },
+          "capabilitySet": {
+            "description": "能力 key 列表（Capability.key，非 uuid）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Capability key list (Capability.key, not a uuid)"
+          },
+          "changelog": {
+            "description": "版本变更说明",
+            "type": "string",
+            "x-i18n-en": "Version changelog"
+          },
+          "memoryPolicy": {
+            "additionalProperties": true,
+            "description": "记忆策略（Phase 0 只存不用）",
+            "type": "object",
+            "x-i18n-en": "Memory policy (Phase 0 stores it only; not consumed)"
+          },
+          "personaPrompt": {
+            "description": "人格与岗位描述",
+            "type": "string",
+            "x-i18n-en": "Persona and position description"
+          },
+          "triggerConfig": {
+            "description": "触发器配置列表",
+            "items": {
+              "$ref": "#/components/schemas/TriggerConfigDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Trigger configuration list"
           }
         },
         "type": "object"
@@ -23507,6 +24214,619 @@
         ],
         "x-i18n-en": {
           "summary": "Get a single config item"
+        }
+      }
+    },
+    "/employees": {
+      "get": {
+        "operationId": "EmployeeController_findAll",
+        "parameters": [
+          {
+            "description": "按项目过滤",
+            "in": "query",
+            "name": "projectId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by project"
+          },
+          {
+            "description": "按状态过滤",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "draft",
+                "published",
+                "archived"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by status"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeePageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "获取员工列表（projectId / status / page / pageSize）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "List employees (projectId / status / page / pageSize)"
+        }
+      },
+      "post": {
+        "operationId": "EmployeeController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建员工",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Create employee"
+        }
+      }
+    },
+    "/employees/{id}": {
+      "get": {
+        "operationId": "EmployeeController_findById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDetailResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "获取员工详情（含当前版本快照）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Get employee details (including the current version snapshot)"
+        }
+      },
+      "patch": {
+        "operationId": "EmployeeController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEmployeeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "改名 / 改岗位 / 换头像",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Rename / change position / change avatar"
+        }
+      }
+    },
+    "/employees/{id}/archive": {
+      "post": {
+        "operationId": "EmployeeController_archive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "归档员工",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Archive employee"
+        }
+      }
+    },
+    "/employees/{id}/grants": {
+      "get": {
+        "operationId": "EmployeeGrantController_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EmployeeGrantResponseDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "某员工的授权列表（新建在前）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "List grants for an employee (newest first)"
+        }
+      },
+      "post": {
+        "operationId": "EmployeeGrantController_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeGrantDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建员工授权（收窄校验由 DB 触发器执行）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Create an employee grant (narrowing validation is enforced by a DB trigger)"
+        }
+      }
+    },
+    "/employees/{id}/grants/{grantId}/revoke": {
+      "post": {
+        "operationId": "EmployeeGrantController_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "grantId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "撤销员工授权（条件写，仅 active 可撤销）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Revoke an employee grant (conditional write; only active grants can be revoked)"
+        }
+      }
+    },
+    "/employees/{id}/versions": {
+      "get": {
+        "operationId": "EmployeeController_listVersions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EmployeeVersionResponseDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "版本列表（版本号倒序）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "List versions (descending by version number)"
+        }
+      },
+      "post": {
+        "operationId": "EmployeeController_createVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeVersionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeVersionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建草稿版本（version 自动 +1）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a draft version (version is auto-incremented by 1)"
+        }
+      }
+    },
+    "/employees/{id}/versions/{vid}": {
+      "get": {
+        "operationId": "EmployeeController_findVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "vid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeVersionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "版本详情",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Version details"
+        }
+      },
+      "patch": {
+        "operationId": "EmployeeController_updateVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "vid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEmployeeVersionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeVersionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "更新草稿版本（仅 draft 可改）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Update a draft version (only drafts are editable)"
+        }
+      }
+    },
+    "/employees/{id}/versions/{vid}/publish": {
+      "post": {
+        "operationId": "EmployeeController_publishVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "vid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeVersionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "发布版本",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Publish version"
         }
       }
     },

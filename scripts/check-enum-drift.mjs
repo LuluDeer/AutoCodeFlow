@@ -475,6 +475,11 @@ const ALLOWLIST = [
     reason: "错误码目录分片（同上），值是 {status,zh,en} 对象",
   },
   {
+    name: "EMPLOYEE_CODES",
+    reason:
+      "错误码目录分片（R283-A 数字员工域，新增 11 个错误码）：值是 {status,zh,en} 对象（i18n 词典），不是 DB 列值域；与 COMMON_CODES 等分片同型",
+  },
+  {
     name: "REASONS",
     reason:
       "N11/ADR-044 Plan 闸门判定原因码（plan-agent-gate.ts 的 const-object）：只在 gate 判定的返回 reason 与单测断言里流转，" +

@@ -1,8 +1,8 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/*（**41** 个 controller 文件，**35** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-09 · 对应代码: apps/admin-api/src/modules/*（**43** 个 controller 文件，**36** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
-> 本页是**地图**不是全量清单（全量 240 个操作 / 206 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 336 个操作 / 287 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -77,6 +77,19 @@
 
 - `/applications`：CRUD、`GET :id/versions·releases`、`POST :id/upgrade-all·sync-tasks·analyze·rollback/:deploymentId`（JWT）；`POST upload`（应用包 ≤200MB）；`POST webhook`（@Public，CI 机器回调，`ALERT_WEBHOOK_SECRET` 同族语义）。
 - `/app-deployments`：`GET` 列表/`:id`、`POST applications/:appId/deploy`、`POST :id/upgrade·stop`、`GET approvals/pending`、`POST :id/approval/approve·reject·cancel`（JWT；DEP-04 第二人审批，[审批流](../04-flows/approval-flow.md)）；`POST heartbeat`（@Public，部署实例心跳）。
+
+## Employees（数字员工，[employee 模块](../01-apps/admin-api/modules/employee.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET/POST | `/employees` | JWT / JWT+ADMIN | 列表（projectId/status 过滤 + 分页）/ 创建员工 |
+| GET/PATCH | `/employees/:id` | JWT / JWT+ADMIN | 详情（含当前版本快照）/ 更新（改名、岗位、头像） |
+| POST | `/employees/:id/archive` | JWT+ADMIN | 归档员工（归档后不可再创建/发布版本） |
+| GET/POST | `/employees/:id/versions` | JWT / JWT+ADMIN | 版本列表（版本号倒序）/ 创建草稿版本（version 自增 +1） |
+| GET/PATCH | `/employees/:id/versions/:vid` | JWT / JWT+ADMIN | 版本详情 / 更新草稿（仅 draft 可改） |
+| POST | `/employees/:id/versions/:vid/publish` | JWT+ADMIN | 发布版本（旧 published 置 deprecated；active grant 能力未被新版本覆盖时 409 `EMPLOYEE_GRANT_PUBLISH_BLOCKED`） |
+| GET/POST | `/employees/:id/grants` | JWT+ADMIN | 员工授权列表 / 创建授权（DB 触发器校验收窄子集，越岗 400 `EMPLOYEE_GRANT_INVALID`） |
+| POST | `/employees/:id/grants/:grantId/revoke` | JWT+ADMIN | 撤销授权（条件写，仅 active 可撤销；重复撤销 409） |
 
 ## Metrics / Notification / AI / Audit / Config / Registry / Events
 

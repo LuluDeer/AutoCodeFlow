@@ -39,6 +39,8 @@ export default {
   'audit.action.deployment_stop': 'Stop deployment',
   'audit.action.employee_archive': 'Archive digital employee',
   'audit.action.employee_create': 'Create digital employee',
+  'audit.action.employee_grant_create': 'Create employee grant',
+  'audit.action.employee_grant_revoke': 'Revoke employee grant',
   'audit.action.employee_run': 'Trigger digital employee run',
   'audit.action.employee_version_publish': 'Publish employee version',
   'audit.action.executor_cleanup_skipped': 'Executor cleanup skipped',

@@ -202,20 +202,24 @@ POST /api/auth/login
 
 **scope 三级矩阵**（403 文案带 scope 提示）：
 
-| scope | 读（GET/HEAD/OPTIONS） | POST /tasks/:id/trigger 与 /tasks/batch/trigger | 其他写（POST/PUT/PATCH/DELETE） |
+| scope | 读（GET/HEAD/OPTIONS）† | POST /tasks/:id/trigger 与 /tasks/batch/trigger | 其他写（POST/PUT/PATCH/DELETE） |
 |-------|:---:|:---:|:---:|
 | `readonly` | ✅ | ❌ 403（**例外**：持有 `scopes` 词表 `task:trigger` 的 Key 可触发 `POST /tasks/:id/trigger`，NF-01） | ❌ 403 |
 | `trigger` | ✅ | ✅ | ❌ 403 |
 | `manage` | ✅ | ✅ | ✅ |
 
-**NF-01 任务级触发 token（`scopes` 词表，迁移 1790000000005）**：`api_keys` 表可空列 `scopes`（varchar(128)，空格分隔词表，存量行 null 零影响）。当前唯一扩展词 = `task:trigger`——持有该词的 readonly Key 可调 `POST /tasks/:id/trigger`（**仅单任务触发**；batch/其他写面/管理面照旧拒绝），guard 分流在既有 ApiKeyAuth 链上叠加窄域豁免（仅 POST + 触发路径 + 词表命中），触发响应契约与 JWT 面完全一致，审计落 `task.trigger_api`（username=`api-key:<keyPrefix>`，detail 含 apiKeyId/taskId）。创建 Key 时 body 增可选 `scopes`（白名单校验，仅接受 `task:trigger`）；403=无词表（scope 提示）、401=无效 Key。适用场景：CI/脚本免登录触发任务，无需发放完整 JWT 或 trigger scope 全量 Key。
+† **E-01（D-35）执行日志读面例外**：`GET /tasks/:id/executions/:execId/logs`、兼容别名 `GET /tasks/executions/:execId/logs` 及 SSE `.../logs/stream` 在 API-Key 主体下还要求 `scopes` 词表含 `task:logs`；`readonly`/`trigger` 未持有该词返回 403 `API_KEY_SCOPE_DENIED`（文案说明需要 `task:logs` 或 manage Key），`manage` 级 Key 保留放行（宽 credential，无需冗余词）。这是认证层 scope 闸，与 E-02 的 `TASK_LOG_READ_SCOPE` 主体归属判定（任务属主/项目 editor/ADMIN）叠加生效；JWT 路径行为不变。
+
+**NF-01 任务级触发 token（`scopes` 词表，迁移 1790000000005）**：`api_keys` 表可空列 `scopes`（varchar(128)，空格分隔词表，存量行 null 零影响）。扩展词 `task:trigger`——持有该词的 readonly Key 可调 `POST /tasks/:id/trigger`（**仅单任务触发**；batch/其他写面/管理面照旧拒绝），guard 分流在既有 ApiKeyAuth 链上叠加窄域豁免（仅 POST + 触发路径 + 词表命中），触发响应契约与 JWT 面完全一致，审计落 `task.trigger_api`（username=`api-key:<keyPrefix>`，detail 含 apiKeyId/taskId）。
+
+**E-01 执行日志读取 token（`scopes` 词表，无迁移）**：扩展词 `task:logs`。创建 Key 时 body 增可选 `scopes`（空格分隔词表，白名单校验：仅允许 `task:trigger` / `task:logs`，不得为空或含未知词）。`task:logs` 只授予执行日志的只读访问（REST 分页 / 别名 / SSE 流），不扩写面、不扩其它 GET；`manage` 级 Key 无需该词。401=无效 Key、403=`API_KEY_SCOPE_DENIED`（认证层 scope 拒绝）。存量 readonly/trigger Key 若需读日志，必须重建/换发带 `task:logs` 的 Key（见 [UPGRADING.md](UPGRADING.md)）；`manage` Key 不受影响。适用场景：CI/脚本免登录读取执行日志，同时不放开任务触发或写面。
 
 **敏感面例外（任何 scope 均拒绝，401）**：`/api-keys`、`/auth/*`、`/users`、`/config` 仅接受用户 JWT——API Key 不能管理 API Key（防自我复制/提权），也不能改写系统配置。角色语义不适用：API Key principal 为 `{type:"apiKey", userId, scope}`，`@Roles(ADMIN)` 端点对 API Key 一律 403。
 
 | 方法 | 路径 | 需要认证 | 说明 |
 |------|------|:--------:|------|
 | GET | `/api-keys` | JWT | 列出我的 API Key（脱敏视图：id/name/keyPrefix/scope/expiresAt/revokedAt/lastUsedAt/createdAt，永不含哈希） |
-| POST | `/api-keys` | JWT | 创建 `{name, scope, expiresInDays?}`（有效期 1~3650 天，缺省永不过期）；响应一次性回显 `plaintext`；审计 `apikey.create` |
+| POST | `/api-keys` | JWT | 创建 `{name, scope, scopes?, expiresInDays?}`（`scopes` 为空格分隔扩展域词表，仅允许 `task:trigger`/`task:logs`；有效期 1~3650 天，缺省永不过期）；响应一次性回显 `plaintext`；审计 `apikey.create` |
 | DELETE | `/api-keys/:id` | JWT | 吊销（软删，`revokedAt` 置位，不可恢复）；仅本人 Key（否则 404）；审计 `apikey.revoke` |
 | POST | `/api-keys/:id/revoke` | JWT | 吊销别名端点（幂等） |
 | DELETE | `/api-keys/:id/permanent` | JWT | **永久删除**（硬删，列表里彻底消失）；只允许删**已失效**的行——已吊销或已过期，活跃 Key 返回 409 `API_KEY_DELETE_ACTIVE_FORBIDDEN`（先吊销再删，保住 `apikey.revoke` 审计链）；仅本人 Key（否则 404）；审计 `apikey.delete`（detail 保留 name/keyPrefix 与删除时的失效依据） |
@@ -238,6 +242,10 @@ curl -X POST http://localhost:3105/api/tasks/<taskId>/trigger \
 
 # 只读查询
 curl http://localhost:3105/api/tasks -H "Authorization: Bearer acf_<64 hex>"
+
+# 读取执行日志（readonly/trigger Key 需创建时携带 scopes="task:logs"）
+curl http://localhost:3105/api/tasks/<taskId>/executions/<execId>/logs \
+  -H "Authorization: Bearer acf_<64 hex>"
 
 # 吊销后立即 401
 curl -i http://localhost:3105/api/tasks -H "Authorization: Bearer acf_<64 hex>"
@@ -1453,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 323 个操作，覆盖 279 个路径。
+共 336 个操作，覆盖 287 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1591,6 +1599,19 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/config/history/{id}/rollback` | 将配置回滚到历史版本 |
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
+| GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
+| POST | `/employees` | 创建员工 |
+| GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |
+| PATCH | `/employees/{id}` | 改名 / 改岗位 / 换头像 |
+| POST | `/employees/{id}/archive` | 归档员工 |
+| GET | `/employees/{id}/grants` | 某员工的授权列表（新建在前） |
+| POST | `/employees/{id}/grants` | 创建员工授权（收窄校验由 DB 触发器执行） |
+| POST | `/employees/{id}/grants/{grantId}/revoke` | 撤销员工授权（条件写，仅 active 可撤销） |
+| GET | `/employees/{id}/versions` | 版本列表（版本号倒序） |
+| POST | `/employees/{id}/versions` | 创建草稿版本（version 自动 +1） |
+| GET | `/employees/{id}/versions/{vid}` | 版本详情 |
+| PATCH | `/employees/{id}/versions/{vid}` | 更新草稿版本（仅 draft 可改） |
+| POST | `/employees/{id}/versions/{vid}/publish` | 发布版本 |
 | GET | `/event-subscriptions` | 列出出站事件订阅 |
 | POST | `/event-subscriptions` | 创建出站事件订阅（仅 ADMIN） |
 | DELETE | `/event-subscriptions/{id}` | 删除订阅（死信级联删除） |

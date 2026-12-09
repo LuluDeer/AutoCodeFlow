@@ -2104,6 +2104,147 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取员工列表（projectId / status / page / pageSize） */
+        get: operations["EmployeeController_findAll"];
+        put?: never;
+        /** 创建员工 */
+        post: operations["EmployeeController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取员工详情（含当前版本快照） */
+        get: operations["EmployeeController_findById"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 改名 / 改岗位 / 换头像 */
+        patch: operations["EmployeeController_update"];
+        trace?: never;
+    };
+    "/employees/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 归档员工 */
+        post: operations["EmployeeController_archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 某员工的授权列表（新建在前） */
+        get: operations["EmployeeGrantController_list"];
+        put?: never;
+        /** 创建员工授权（收窄校验由 DB 触发器执行） */
+        post: operations["EmployeeGrantController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/grants/{grantId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤销员工授权（条件写，仅 active 可撤销） */
+        post: operations["EmployeeGrantController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 版本列表（版本号倒序） */
+        get: operations["EmployeeController_listVersions"];
+        put?: never;
+        /** 创建草稿版本（version 自动 +1） */
+        post: operations["EmployeeController_createVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/versions/{vid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 版本详情 */
+        get: operations["EmployeeController_findVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 更新草稿版本（仅 draft 可改） */
+        patch: operations["EmployeeController_updateVersion"];
+        trace?: never;
+    };
+    "/employees/{id}/versions/{vid}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发布版本 */
+        post: operations["EmployeeController_publishVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/event-subscriptions": {
         parameters: {
             query?: never;
@@ -5604,7 +5745,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "ops_watch" | "incident" | "sop_authoring" | "sop_review" | "app_scaffold" | "chat" | "plan";
+            kind: "ops_watch" | "incident" | "sop_authoring" | "sop_review" | "app_scaffold" | "chat" | "plan" | "employee_run";
             /**
              * Format: uuid
              * @description 子会话血缘（sop_review 会话在此串联）
@@ -6086,7 +6227,7 @@ export interface components {
             revokedAt: string | null;
             /** @description 粗粒度范围桶 */
             scope: string;
-            /** @description 额外的细粒度范围（词表，例如 'task:trigger'） */
+            /** @description 额外的细粒度范围（词表，例如 'task:trigger' / 'task:logs'） */
             scopes: string[];
         };
         ApiKeyRevokeResponseDto: {
@@ -6115,7 +6256,7 @@ export interface components {
             revokedAt: string | null;
             /** @description 粗粒度范围桶 */
             scope: string;
-            /** @description 额外的细粒度范围（词表，例如 'task:trigger'） */
+            /** @description 额外的细粒度范围（词表，例如 'task:trigger' / 'task:logs'） */
             scopes: string[];
         };
         AppDeploymentEventRowDto: {
@@ -7017,7 +7158,7 @@ export interface components {
         };
         CreateAgentSessionDto: {
             /** @enum {string} */
-            kind: "ops_watch" | "incident" | "sop_authoring" | "sop_review" | "app_scaffold" | "chat" | "plan";
+            kind: "ops_watch" | "incident" | "sop_authoring" | "sop_review" | "app_scaffold" | "chat" | "plan" | "employee_run";
             scope?: {
                 [key: string]: unknown;
             };
@@ -7142,6 +7283,57 @@ export interface components {
             runMode?: "once" | "daemon" | "scheduled";
             /** @description 启动命令覆盖（留空则使用 manifest 的 entrypoint） */
             startCommand?: string;
+        };
+        CreateEmployeeDto: {
+            /** @description 岗位头像 URL */
+            avatar?: string;
+            /** @description 岗位名，如「财务小美」 */
+            name: string;
+            /** @description 归属项目 id（可空 = 未分配） */
+            projectId?: string;
+            /** @description 岗位头衔 */
+            title?: string;
+        };
+        CreateEmployeeGrantDto: {
+            /** @description 岗位能力收窄子集（Capability.key）；空数组 = 不额外收窄 */
+            capabilitySubset?: string[];
+            /** @description 允许的设备指纹列表；空数组 = 不限 */
+            deviceBinding?: string[];
+            /**
+             * Format: date-time
+             * @description 过期时刻（ISO 8601）
+             */
+            expiryAt?: string;
+            /** @description 收窄链父授权 ID */
+            parentGrantId?: string;
+            /** @description 配额（Phase 1 只存不计量） */
+            quota?: {
+                [key: string]: unknown;
+            };
+            /** @description 资源级边界（Phase 1 形状 { projects, resources }） */
+            scopeJson?: {
+                [key: string]: unknown;
+            };
+            /** @description 被授权使用者 ID（users.id，integer） */
+            userId: number;
+        };
+        CreateEmployeeVersionDto: {
+            /** @description 审批策略（Phase 0 只存不用） */
+            approvalPolicy?: {
+                [key: string]: unknown;
+            };
+            /** @description 能力 key 列表（Capability.key，非 uuid） */
+            capabilitySet?: string[];
+            /** @description 版本变更说明 */
+            changelog?: string;
+            /** @description 记忆策略（Phase 0 只存不用） */
+            memoryPolicy?: {
+                [key: string]: unknown;
+            };
+            /** @description 人格与岗位描述 */
+            personaPrompt?: string;
+            /** @description 触发器配置列表 */
+            triggerConfig?: components["schemas"]["TriggerConfigDto"][];
         };
         CreateEventSubscriptionDto: {
             /**
@@ -7568,6 +7760,163 @@ export interface components {
             /** @example daily-report */
             slug: string;
             title: string;
+        };
+        EmployeeDetailResponseDto: {
+            /** @description 岗位头像 URL */
+            avatar?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy?: string | null;
+            /** @description 当前发布版本快照；未发布时为 null */
+            currentVersion?: components["schemas"]["EmployeeVersionResponseDto"] | null;
+            /** @description 当前发布版本 ID */
+            currentVersionId?: string | null;
+            /** @description 员工 ID（uuid） */
+            id: string;
+            /** @description 岗位名 */
+            name: string;
+            /** @description 归属项目 ID */
+            projectId?: string | null;
+            /** Format: date-time */
+            publishedAt?: string | null;
+            publishedBy?: string | null;
+            /** @description draft / published / archived */
+            status: string;
+            /** @description 岗位头衔 */
+            title?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EmployeeGrantResponseDto: {
+            /** @description 能力收窄子集 */
+            capabilitySubset: string[];
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 设备指纹绑定 */
+            deviceBinding: string[];
+            /** @description 所属员工 ID（uuid） */
+            employeeId: string;
+            /** Format: date-time */
+            expiryAt?: string | null;
+            /** Format: date-time */
+            grantedAt: string;
+            grantedBy?: string | null;
+            /** @description 授权 ID（uuid） */
+            id: string;
+            /** @description 父授权 ID */
+            parentGrantId?: string | null;
+            /** @description 配额 */
+            quota: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            revokedAt?: string | null;
+            /** @description 资源级边界 */
+            scopeJson: {
+                [key: string]: unknown;
+            };
+            /** @description active / revoked */
+            status: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description 被授权使用者 ID（users.id） */
+            userId: number;
+        };
+        EmployeeListItemDto: {
+            /** @description 岗位头像 URL */
+            avatar?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy?: string | null;
+            /** @description 当前版本轻量快照；未发布或版本已不可查时为 null */
+            currentVersion?: components["schemas"]["EmployeeVersionRefDto"] | null;
+            /** @description 当前发布版本 ID */
+            currentVersionId?: string | null;
+            /** @description 员工 ID（uuid） */
+            id: string;
+            /** @description 岗位名 */
+            name: string;
+            /** @description 归属项目 ID */
+            projectId?: string | null;
+            /** Format: date-time */
+            publishedAt?: string | null;
+            publishedBy?: string | null;
+            /** @description draft / published / archived */
+            status: string;
+            /** @description 岗位头衔 */
+            title?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EmployeePageDto: {
+            data: components["schemas"]["EmployeeListItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeResponseDto: {
+            /** @description 岗位头像 URL */
+            avatar?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy?: string | null;
+            /** @description 当前发布版本 ID */
+            currentVersionId?: string | null;
+            /** @description 员工 ID（uuid） */
+            id: string;
+            /** @description 岗位名 */
+            name: string;
+            /** @description 归属项目 ID */
+            projectId?: string | null;
+            /** Format: date-time */
+            publishedAt?: string | null;
+            publishedBy?: string | null;
+            /** @description draft / published / archived */
+            status: string;
+            /** @description 岗位头衔 */
+            title?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EmployeeVersionRefDto: {
+            /** @description 版本 ID（uuid） */
+            id: string;
+            /** @description draft / published / deprecated */
+            status: string;
+            /** @description 版本号（同员工内单调递增） */
+            version: number;
+        };
+        EmployeeVersionResponseDto: {
+            /** @description 审批策略（Phase 0 只存不用） */
+            approvalPolicy: {
+                [key: string]: unknown;
+            };
+            /** @description 能力 key 列表 */
+            capabilitySet: string[];
+            /** @description 版本变更说明 */
+            changelog?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy?: string | null;
+            /** @description 所属员工 ID（uuid） */
+            employeeId: string;
+            /** @description 版本 ID（uuid） */
+            id: string;
+            /** @description 记忆策略（Phase 0 只存不用） */
+            memoryPolicy: {
+                [key: string]: unknown;
+            };
+            /** @description 人格与岗位描述 */
+            personaPrompt?: string | null;
+            /** Format: date-time */
+            publishedAt?: string | null;
+            publishedBy?: string | null;
+            /** @description draft / published / deprecated */
+            status: string;
+            /** @description 触发器配置列表 */
+            triggerConfig: components["schemas"]["TriggerConfigDto"][];
+            /** @description 版本号（同员工内单调递增） */
+            version: number;
         };
         EventSubscriptionCreateResponseDto: {
             /** @description 服务端生成的 32 字节十六进制 secret —— 仅在本响应中返回一次。调用方自带 secret 时不出现。 */
@@ -10918,6 +11267,21 @@ export interface components {
              */
             owner: string;
         };
+        TriggerConfigDto: {
+            /** @description cron 表达式 */
+            expression: string;
+            /**
+             * @description 触发器类型（Phase 0 仅 cron）
+             * @enum {string}
+             */
+            kind: "cron";
+            /** @description 触发参数（如 goal） */
+            params?: {
+                [key: string]: unknown;
+            };
+            /** @description 时区，如 Asia/Shanghai */
+            timezone: string;
+        };
         TriggerDagRootsDto: {
             /** @description 触发参数覆盖（透传给每个根节点执行；服务层自动注入内部批次标记，用于同批次依赖判定）。 */
             params?: Record<string, never>;
@@ -11058,6 +11422,34 @@ export interface components {
             config?: Record<string, never>;
             /** @description 启用/停用该渠道 */
             enabled?: boolean;
+        };
+        UpdateEmployeeDto: {
+            /** @description 岗位头像 URL */
+            avatar?: string;
+            /** @description 岗位名，如「财务小美」 */
+            name?: string;
+            /** @description 归属项目 id（可空 = 未分配） */
+            projectId?: string;
+            /** @description 岗位头衔 */
+            title?: string;
+        };
+        UpdateEmployeeVersionDto: {
+            /** @description 审批策略（Phase 0 只存不用） */
+            approvalPolicy?: {
+                [key: string]: unknown;
+            };
+            /** @description 能力 key 列表（Capability.key，非 uuid） */
+            capabilitySet?: string[];
+            /** @description 版本变更说明 */
+            changelog?: string;
+            /** @description 记忆策略（Phase 0 只存不用） */
+            memoryPolicy?: {
+                [key: string]: unknown;
+            };
+            /** @description 人格与岗位描述 */
+            personaPrompt?: string;
+            /** @description 触发器配置列表 */
+            triggerConfig?: components["schemas"]["TriggerConfigDto"][];
         };
         UpdateExecutorPackageDto: {
             /** @description 校验和 */
@@ -14867,6 +15259,306 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigDeleteResultDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_findAll: {
+        parameters: {
+            query?: {
+                /** @description 按项目过滤 */
+                projectId?: string;
+                /** @description 按状态过滤 */
+                status?: "draft" | "published" | "archived";
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeePageDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_findById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDetailResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEmployeeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantResponseDto"][];
+                };
+            };
+        };
+    };
+    EmployeeGrantController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeGrantDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_listVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeVersionResponseDto"][];
+                };
+            };
+        };
+    };
+    EmployeeController_createVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeVersionDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeVersionResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_findVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeVersionResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_updateVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEmployeeVersionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeVersionResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_publishVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeVersionResponseDto"];
                 };
             };
         };

@@ -1,3 +1,4 @@
+import type { components } from '../types/generated/api-types';
 import { client } from './client';
 import {
   parsePageResponse,
@@ -7,95 +8,62 @@ import {
 /**
  * 数字员工（无人值守数字员工 MVP，Phase 0）前端契约。
  *
- * 后端来源：admin-api/src/modules/employee（契约见 docs/plan/digital-employee-phase0-tasks.md
- * §2.4 API 契约 / §6.1 TypeScript 类型）。client 的 baseURL 已含 /api，这里只写相对路径。
+ * 后端来源：admin-api/src/modules/employee。client 的 baseURL 已含 /api，这里只写相对路径。
  *
- * 字段口径：后端 DTO 走 camelCase（与 application-response.dto.ts 同先例），前端读模型
- * 与之一致；DB 列名（snake_case）不出现在本层。
+ * 字段口径：读模型一律从生成的 OpenAPI 合同派生（ARCH-23 单事实源），不再手抄
+ * 一份镜像——手写副本会在后端增字段时静默漏读（WEB-TYPE-FIELD-DRIFT 的历史
+ * 欠账正是这种形态）。后端 DTO 走 camelCase；DB 列名（snake_case）不出现在本层。
  */
 
-// ─── §6.1 类型（与后端切片 A 保持一致，不得改动枚举字面量）─────────────────────
+// ─── §6.1 类型：components['schemas'][…] 合同派生 ─────────────────────────────
 
-export type EmployeeStatus = 'draft' | 'published' | 'archived';
-export type EmployeeVersionStatus = 'draft' | 'published' | 'deprecated';
+/** 员工状态（EmployeeResponseDto.status；词表由服务端约束）。 */
+export type EmployeeStatus = components['schemas']['EmployeeResponseDto']['status'];
 
-/** trigger_config 行：Phase 0 仅 cron 一种 kind。 */
-export interface EmployeeTriggerConfig {
-  kind: 'cron';
-  expression: string;
-  timezone: string;
-  params?: Record<string, unknown>;
-}
+/** 版本状态（EmployeeVersionResponseDto.status）。 */
+export type EmployeeVersionStatus =
+  components['schemas']['EmployeeVersionResponseDto']['status'];
+
+/**
+ * trigger_config 行：Phase 0 仅 cron 一种 kind（请求/响应同构，由 TriggerConfigDto 承载）。
+ */
+export type EmployeeTriggerConfig = components['schemas']['TriggerConfigDto'];
 
 /** GET /api/employees/:id/versions 一行（版本化的人格与能力定义）。 */
-export interface EmployeeVersion {
-  id: string;
-  employeeId: string;
-  version: number;
-  personaPrompt?: string | null;
-  /** capability_set：元素为 Capability.key（稳定可读、跨环境可移植），不是 uuid。 */
-  capabilitySet: string[];
-  memoryPolicy: Record<string, unknown>;
-  triggerConfig: EmployeeTriggerConfig[];
-  approvalPolicy: Record<string, unknown>;
-  changelog?: string | null;
-  status: EmployeeVersionStatus;
-  publishedBy?: string | null;
-  publishedAt?: string | null;
-  createdAt: string;
-}
+export type EmployeeVersion =
+  components['schemas']['EmployeeVersionResponseDto'];
 
-/** GET /api/employees 列表行 / GET /api/employees/:id 详情。 */
-export interface Employee {
-  id: string;
-  projectId?: string | null;
-  name: string;
-  title?: string | null;
-  avatar?: string | null;
-  currentVersionId?: string | null;
-  /** 详情响应内嵌的当前版本（列表行可为空）。 */
-  currentVersion?: EmployeeVersion | null;
-  status: EmployeeStatus;
-  publishedBy?: string | null;
-  publishedAt?: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
+/** GET /api/employees 列表行 / GET /api/employees/:id 详情（详情为列表行超集）。 */
+export type Employee = components['schemas']['EmployeeDetailResponseDto'];
 
 /** POST /api/employees 请求体。 */
-export interface CreateEmployeePayload {
-  name: string;
-  title?: string;
-  avatar?: string;
-  projectId?: string;
-}
+export type CreateEmployeePayload = components['schemas']['CreateEmployeeDto'];
 
 /** PATCH /api/employees/:id 请求体（改名 / 改岗位 / 换头像）。 */
-export interface UpdateEmployeePayload {
-  name?: string;
-  title?: string;
-  avatar?: string;
-}
+export type UpdateEmployeePayload = components['schemas']['UpdateEmployeeDto'];
 
 /** POST /api/employees/:id/versions 请求体（version 由后端自增 +1）。 */
-export interface CreateVersionPayload {
-  changelog?: string;
-}
+export type CreateVersionPayload =
+  components['schemas']['CreateEmployeeVersionDto'];
 
 /** PATCH /api/employees/:id/versions/:vid 请求体（仅 draft 可改，后端守卫）。 */
-export interface UpdateVersionPayload {
-  personaPrompt?: string;
-  capabilitySet?: string[];
-  triggerConfig?: EmployeeTriggerConfig[];
-  changelog?: string;
-}
+export type UpdateVersionPayload =
+  components['schemas']['UpdateEmployeeVersionDto'];
 
-export interface EmployeeListParams {
-  projectId?: string;
-  status?: EmployeeStatus;
+/**
+ * GET /api/employees 查询参数视图模型。
+ *
+ * OpenAPI 把 query 参数内联在 operation.parameters（不生成 components schema）；
+ * projectId / status 按 EmployeeResponseDto 同名字段口径派生，page/pageSize 为分页约定。
+ */
+export type EmployeeListParams = {
+  projectId?: NonNullable<
+    components['schemas']['EmployeeResponseDto']['projectId']
+  >;
+  status?: components['schemas']['EmployeeResponseDto']['status'];
   page?: number;
   pageSize?: number;
-}
+};
 
 /**
  * 列表响应形状兼容：后端 `EmployeePageDto` 契约为 `{data,total,page,pageSize}`
