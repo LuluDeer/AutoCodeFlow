@@ -126,6 +126,26 @@
       "file": "apps/admin-api/test/employee-publish-grant-lock.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R284-C 并发锁真 PG 夹具：两个独立 DataSource 模拟双连接持锁/等待，独立 schema 只读写 employee/employee_version/employee_grant；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-thread-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R285-A agent_thread 真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 employee/employee_version/agent_thread 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/node-registration-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R285-B 节点注册真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 node/users 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/memory-private-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R285-C 私人记忆真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 memory/employee 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/audit-actions-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R285-D audit_action 查询真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 audit_action/employee 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
     }
   ]
 }
