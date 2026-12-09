@@ -6042,10 +6042,17 @@ export interface components {
              * @description 授权失效时刻（ISO 8601）；NULL = 无有效期
              */
             expiresAt: string | null;
+            /**
+             * @description 派生一致性状态：current=行指纹与当前策略一致（可用）；stale=快照可用但行指纹与当前不一致（含历史行指纹为 NULL），下一次同参命中会在 consume 处被 policy_changed 拒，需重新审批；unknown=策略快照服务缺席/不可用，无法判断（不代表 stale，也不代表可用）
+             * @enum {string}
+             */
+            policyState: "current" | "stale" | "unknown";
             /** @description 授权理由（服务端生成的派生说明） */
             reason: string;
             /** @description 被授权调用的工具名 */
             toolName: string;
+            /** @description 派生可用性：true 仅当 policyState=current；false 仅当 stale；null 当 unknown（unknown 不得当作 false 渲染） */
+            usable: boolean | null;
         };
         AgentSessionGrantRevokeResponseDto: {
             /** @description 被撤销的会话级授权快照；成功时返回 */

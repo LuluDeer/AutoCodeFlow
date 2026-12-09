@@ -11,6 +11,12 @@
  *    两参调用 + reload 面板（`listSessionGrants` 再次被调）；
  * ⑤ 409（对方已撤 / 单据已变）⇒ `revokeAlready` 文案 + reload，表格仍在；
  * ⑥ 非 409 失败 ⇒ `revokeFailed` 文案，表格仍在、未 reload。
+ *
+ * R299 策略状态三态：
+ * ⑦ current / stale / unknown 三种文案各自出现，current 行不含「需重新审批」、
+ *    stale 行不含「当前策略有效」；
+ * ⑧ 旧响应无 `policyState` 字段（fixture 删除）⇒ 回落 unknown，不当成 current/stale；
+ * ⑨ stale / unknown 行仍渲染可点的撤销按钮（disabled 仅由 `revokingKey` 生效）。
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent, within, act } from '@testing-library/react';
@@ -58,6 +64,8 @@ const grantOf = (overrides: Partial<AgentSessionGrant> = {}): AgentSessionGrant 
   expiresAt: '2026-01-02T00:00:00Z',
   createdAt: '2026-01-01T00:00:00Z',
   reason: '派生免审',
+  policyState: 'current',
+  usable: true,
   ...overrides,
 });
 
@@ -171,5 +179,60 @@ describe('R296 / R298 · SessionGrantsPanel', () => {
     // 其它失败不 reload：列表调用次数保持 1，表格保留以便重试
     expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('table')).toBeTruthy();
+  });
+
+  it('⑦ 三态渲染：current / stale / unknown 各自标签，互不串味', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([
+      grantOf({ approvalKey: 'k-current', toolName: 'tool_current', policyState: 'current', usable: true }),
+      grantOf({ approvalKey: 'k-stale', toolName: 'tool_stale', policyState: 'stale', usable: false }),
+      grantOf({ approvalKey: 'k-unknown', toolName: 'tool_unknown', policyState: 'unknown', usable: null }),
+    ]);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+
+    // 三种文案各自出现
+    expect(await screen.findByText('当前策略有效')).toBeTruthy();
+    expect(await screen.findByText('策略已变更，需重新审批')).toBeTruthy();
+    expect(await screen.findByText('无法确认（策略服务不可用）')).toBeTruthy();
+
+    // current 行不含「需重新审批」；stale 行不含「当前策略有效」
+    const currentRow = (await screen.findByText('tool_current')).closest('tr')!;
+    expect(within(currentRow).queryByText(/需重新审批/)).toBeNull();
+    const staleRow = (await screen.findByText('tool_stale')).closest('tr')!;
+    expect(within(staleRow).queryByText('当前策略有效')).toBeNull();
+  });
+
+  it('⑧ 旧响应无 policyState 字段 ⇒ 回落 unknown（不当成 current/stale）', async () => {
+    const legacy = { ...grantOf({ approvalKey: 'k-legacy', toolName: 'tool_legacy' }) };
+    delete (legacy as Partial<AgentSessionGrant>).policyState;
+    delete (legacy as Partial<AgentSessionGrant>).usable;
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([legacy]);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+
+    expect(await screen.findByText('无法确认（策略服务不可用）')).toBeTruthy();
+    expect(screen.queryByText('当前策略有效')).toBeNull();
+    expect(screen.queryByText('策略已变更，需重新审批')).toBeNull();
+  });
+
+  it('⑨ stale / unknown 行仍渲染可点的撤销按钮（disabled 不受策略状态影响）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([
+      grantOf({ approvalKey: 'k-stale', toolName: 'tool_stale', policyState: 'stale', usable: false }),
+      grantOf({ approvalKey: 'k-unknown', toolName: 'tool_unknown', policyState: 'unknown', usable: null }),
+    ]);
+    const revokeSpy = vi.mocked(agentApi.revokeSessionGrant);
+    revokeSpy.mockResolvedValue({ ok: true } as never);
+
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+
+    const staleRow = (await screen.findByText('tool_stale')).closest('tr')!;
+    const staleBtn = within(staleRow).getByRole('button', { name: /撤\s*销/ }) as HTMLButtonElement;
+    expect(staleBtn.disabled).toBe(false);
+    const unknownRow = (await screen.findByText('tool_unknown')).closest('tr')!;
+    const unknownBtn = within(unknownRow).getByRole('button', { name: /撤\s*销/ }) as HTMLButtonElement;
+    expect(unknownBtn.disabled).toBe(false);
+
+    // 点击仍走二次确认：撤销不受策略状态影响
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(staleBtn);
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
   });
 });

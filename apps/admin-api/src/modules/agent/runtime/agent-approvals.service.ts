@@ -147,6 +147,42 @@ export function explainConsumeFailureFromRow(
 }
 
 /**
+ * R299-A：授权行在**当前策略**下的派生一致性状态（三态闭集）。
+ *
+ *   · `current` —— 行记录的策略指纹与当前一致 ⇒ 授权仍可用（`usable=true`）；
+ *   · `stale`   —— 快照可用，但行指纹与当前不一致（**含历史行指纹为 NULL**）⇒
+ *     下一次同参命中会在 consume 处被 `policy_changed` 拒（与
+ *     `explainConsumeFailureFromRow` 同一判据），需重新审批（`usable=false`）；
+ *   · `unknown` —— **策略快照服务缺席/不可用**，无法判断（`usable=null`）。
+ *
+ * **`unknown` 不等于 `stale`**：它既不代表授权已失效，也不代表可用；前端不得把
+ * `null` 当 `false` 渲染成「不可用」。
+ *
+ * 取舍：列表面**只回派生状态**，不回传原始 `policyFingerprint`（指纹可能成为策略
+ * 版本侧信道）；与 consume 失败口径严格对齐——被判 `stale` 的行，正是
+ * `explainConsumeFailure` 会归到 `policy_changed` 的那一类。
+ */
+export type GrantPolicyState = "current" | "stale" | "unknown";
+
+/**
+ * 授权行指纹 vs 当前策略指纹 → 派生状态。`current=null` 表示策略快照不可用。
+ *
+ * 纯函数：不碰仓储、不抛异常；快照缺席时调用方拿 `unknown`/`null`，列表仍 200。
+ */
+export function classifyGrantPolicyState(
+  rowFingerprint: string | null,
+  currentFingerprint: string | null,
+): { policyState: GrantPolicyState; usable: boolean | null } {
+  if (currentFingerprint === null) {
+    return { policyState: "unknown", usable: null };
+  }
+  if (rowFingerprint !== null && rowFingerprint === currentFingerprint) {
+    return { policyState: "current", usable: true };
+  }
+  return { policyState: "stale", usable: false };
+}
+
+/**
  * **会话级同参免审的准入门槛**（S1-C2 / R9）：只有这 3 个「收敛操作」可进。
  *
  * 共同点：**效果收敛、可再操作收口**——

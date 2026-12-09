@@ -7,7 +7,8 @@
  *  ② 缺省（无 body）批准：派生 `aprs-` 前缀会话级授权行，`expiresAt` 未来、
  *     `decidedBy`=admin、`reason` 含源单 key、`argsDigest` 与源单一致（同参绑定）；
  *  ③ `GET /agent/sessions/:id/grants`：只回 active（session + granted + 未过期），
- *     过期行 / denied 行不出现在响应里；元素键集恰好 8 个；序列化串不含
+ *     过期行 / denied 行不出现在响应里；元素键集恰好 10 个（8 既有平铺字段 +
+ *     R299 `policyState` / `usable`）；序列化串不含
  *     `preview` / `policyFingerprint` / 哨兵值；
  *  ④ `GET /agent/sessions/:id/approvals`：`stop_deployment` → `sessionGrantEligible=true`，
  *     `notify.send` → `false`；
@@ -15,13 +16,17 @@
  *  ⑥ R298 撤销：ADMIN `POST /grants/:key/revoke` → 派生行翻 `revoked`、落
  *     `revokedAt`/`revokedBy` 且**不覆盖原 `decidedBy`**；GET grants 不再返回；
  *     重复撤销 → 409 `AGENT_APPROVAL_ALREADY_DECIDED`。
+ *  ⑦ R299 策略一致性三态（真栈）：先取 ADMIN 快照 `fingerprint`，独立临时会话
+ *     seed 三条 active 会话级授权——指纹命中当前策略 → `current`/`usable=true`；
+ *     指纹为哨兵（必然不等）→ `stale`/`usable=false`；指纹 NULL（历史旧单口径）
+ *     → `stale`/`usable=false`；三行均不下透出域 `policyFingerprint` 键。
  *
  * 装配：复用 test/helpers/app.helper.ts 的 createTestApp() / loginAsAdmin()。
  * createTestApp 不调 setGlobalPrefix（前缀只在 main.ts），故 e2e 用裸路径
  * `/agent/...`，不带 `/api`。
  *
  * 隔离：本用例只在既有 test/e2e 库上跑（DB_DATABASE 必须含 test/e2e 字样，
- * 与 agent-policy-snapshot-http 同款保护）。五个临时会话按 sessionId 硬清理：
+ * 与 agent-policy-snapshot-http 同款保护）。六个临时会话按 sessionId 硬清理：
  * 先删 approvals → 再删 events → 再删 sessions，复查两表 0 残留；403 用的临时
  * USER 在 afterAll 按 userId 回收（先 refresh_tokens 再 users）。不写 system_configs。
  *
@@ -71,13 +76,15 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
   /** 四眼校验只认 `user:<username>` / `user:<id>`；写成不冲突的发起人避免 SELF_DENIED。 */
   const seedActor = `e2e-employee-${runId}`;
 
-  // 五个隔离临时会话：A=once 不派生；B=缺省派生；C=grants 读面；D=eligibility 投影；E=revoke 撤销闭环。
-  const sessionIds: Record<"A" | "B" | "C" | "D" | "E", string | null> = {
+  // 六个隔离临时会话：A=once 不派生；B=缺省派生；C=grants 读面；D=eligibility 投影；
+  // E=revoke 撤销闭环；F=R299 策略一致性三态。
+  const sessionIds: Record<"A" | "B" | "C" | "D" | "E" | "F", string | null> = {
     A: null,
     B: null,
     C: null,
     D: null,
     E: null,
+    F: null,
   };
 
   /** 64 位 sha256 hex，argsDigest / policyFingerprint 占位用。 */
@@ -334,7 +341,7 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
     expect(source[0].argsDigest).toBe(digestSession);
   });
 
-  it("③ GET /grants：只回 active 一条，键集恰好 8 个，不出域敏感字段", async () => {
+  it("③ GET /grants：只回 active 一条，键集恰好 10 个，不出域敏感字段", async () => {
     const sid = await seedSession();
     sessionIds.C = sid;
 
@@ -408,6 +415,7 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
     const row = body[0];
     expect(row.approvalKey).toBe(activeKey);
 
+    // R299：`policyState` / `usable` 与既有 8 键**平级平铺**，不嵌套进子对象。
     const expectedKeys = [
       "approvalKey",
       "toolName",
@@ -417,6 +425,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       "expiresAt",
       "createdAt",
       "reason",
+      "policyState",
+      "usable",
     ];
     expect(Object.keys(row).sort()).toEqual([...expectedKeys].sort());
 
@@ -614,5 +624,131 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       `[approval-scope-http] ⑥ repeatRevoke body=${JSON.stringify(again.body)}`,
     );
     expect(again.body?.errorCode).toBe("AGENT_APPROVAL_ALREADY_DECIDED");
+  });
+
+  it("⑦ R299 策略一致性三态（真栈）：current/true、哨兵 stale/false、NULL 指纹 stale/false", async () => {
+    // 先取当前策略指纹（ADMIN 裸路径，无 /api）；命中行用它对齐，保证 current 断言有同源基准。
+    const snapRes = await request(app.getHttpServer())
+      .get("/agent/policy/snapshot")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(snapRes.status).toBe(200);
+    const snapshot = snapRes.body?.data ?? snapRes.body;
+    const currentFp: string = snapshot.fingerprint;
+    expect(currentFp).toMatch(/^[0-9a-f]{64}$/);
+    console.log(
+      `[approval-scope-http] ⑦ snapshot source=${snapshot.source} fingerprint=${currentFp}`,
+    );
+
+    // 独立临时会话，与 ③ 的读面 fixture 互不干扰；清理走既有 sessionIds 链。
+    const sid = await seedSession();
+    sessionIds.F = sid;
+
+    const now = Date.now();
+    const approver = `e2e-approver-${runId}`;
+    // 哨兵指纹：64 位小写 hex（ff 重复 32 次），必然不等于当前指纹。
+    const sentinelFp = "ff".repeat(32);
+    const base = {
+      sessionId: sid,
+      toolName: "stop_deployment",
+      status: "granted" as const,
+      scope: "session" as const,
+      expiresAt: new Date(now + 3_600_000),
+      decidedBy: approver,
+      decidedAt: new Date(now),
+      revokedAt: null,
+      revokedBy: null,
+    };
+
+    // A 行：指纹命中当前策略 → current / usable=true。
+    const keyCurrent = `aprs-${sid}-current-${runId}`;
+    await seedApproval({
+      ...base,
+      approvalKey: keyCurrent,
+      reason: "e2e policy-state current fixture",
+      argsDigest: sha("state-current"),
+      preview: null,
+      policyFingerprint: currentFp,
+    });
+    // B 行：哨兵指纹，必然不等 → stale / usable=false。
+    const keyStale = `aprs-${sid}-stale-${runId}`;
+    await seedApproval({
+      ...base,
+      approvalKey: keyStale,
+      reason: "e2e policy-state stale fixture",
+      argsDigest: sha("state-stale"),
+      preview: null,
+      policyFingerprint: sentinelFp,
+    });
+    // C 行：指纹 NULL（历史旧单口径）→ 同样 stale / usable=false（不含在 current 内）。
+    const keyNull = `aprs-${sid}-nullfp-${runId}`;
+    await seedApproval({
+      ...base,
+      approvalKey: keyNull,
+      reason: "e2e policy-state null-fp fixture",
+      argsDigest: sha("state-nullfp"),
+      preview: null,
+      policyFingerprint: null,
+    });
+
+    const res = await request(app.getHttpServer())
+      .get(`/agent/sessions/${sid}/grants`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+
+    const body = res.body?.data ?? res.body;
+    expect(Array.isArray(body)).toBe(true);
+    // 三条 active 行全部命中读面（current / stale / null-fp 都不因状态字段被滤掉）。
+    expect(body).toHaveLength(3);
+
+    const byKey = new Map<
+      string,
+      {
+        approvalKey: string;
+        policyState: "current" | "stale" | "unknown";
+        usable: boolean | null;
+      }
+    >(body.map((r: { approvalKey: string }) => [r.approvalKey, r]));
+
+    const rowCurrent = byKey.get(keyCurrent);
+    const rowStale = byKey.get(keyStale);
+    const rowNull = byKey.get(keyNull);
+    expect(rowCurrent).toBeTruthy();
+    expect(rowStale).toBeTruthy();
+    expect(rowNull).toBeTruthy();
+
+    expect(rowCurrent?.policyState).toBe("current");
+    expect(rowCurrent?.usable).toBe(true);
+    expect(rowStale?.policyState).toBe("stale");
+    expect(rowStale?.usable).toBe(false);
+    expect(rowNull?.policyState).toBe("stale");
+    expect(rowNull?.usable).toBe(false);
+
+    // 原始 `policyFingerprint` 不出域：三行都不得持有该自有键。
+    for (const row of body as Record<string, unknown>[]) {
+      expect(
+        Object.prototype.hasOwnProperty.call(row, "policyFingerprint"),
+      ).toBe(false);
+    }
+
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toContain("policyFingerprint");
+    expect(serialized).not.toContain(sentinelFp);
+
+    console.log(`[approval-scope-http] ⑦ grantsBody=${serialized}`);
+    console.log(
+      `[approval-scope-http] ⑦ statePairs=${JSON.stringify(
+        body.map(
+          (r: {
+            approvalKey: string;
+            policyState: string;
+            usable: boolean | null;
+          }) => ({
+            approvalKey: r.approvalKey,
+            policyState: r.policyState,
+            usable: r.usable,
+          }),
+        ),
+      )}`,
+    );
   });
 });

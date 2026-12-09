@@ -5,8 +5,8 @@
  *  ① 过滤：只出现 scope=session + granted + 未过期 的行；过期 / denied / once 行、
  *     其它会话的 active 行一律不出现；
  *  ② 排序：按 expiresAt 升序；
- *  ③ 投影：只出核对所需 8 字段，`preview` / `policyFingerprint` / 原始参数 /
- *     status / scope 不在返回值里；`reason` 原样透传；
+ *  ③ 投影：只出核对所需 8 字段 + R299-A 两派生状态，`preview` / `policyFingerprint` /
+ *     原始参数 / status / scope 不在返回值里；`reason` 原样透传；
  *  ④ 会话不存在：`sessions.requireById` 抛 404 时端点透传；
  *  ⑤ 有界：`take: 100`——101 条 active 只回 100，且查询带 order/where 四键。
  *
@@ -27,7 +27,7 @@ const EARLY = new Date("2026-12-11T00:00:00.000Z");
 const LATE = new Date("2026-12-17T00:00:00.000Z");
 const EXPIRED = new Date("2026-12-01T00:00:00.000Z");
 
-/** 白名单投影字段（与 controller `listSessionGrants` 逐字对齐）。 */
+/** 白名单投影字段（与 controller `listSessionGrants` 逐字对齐；R299-A 追加两派生字段）。 */
 const PROJECTED_KEYS = [
   "approvalKey",
   "toolName",
@@ -37,6 +37,8 @@ const PROJECTED_KEYS = [
   "expiresAt",
   "createdAt",
   "reason",
+  "policyState",
+  "usable",
 ];
 
 function makeRow(over: Partial<AgentApproval>): AgentApproval {

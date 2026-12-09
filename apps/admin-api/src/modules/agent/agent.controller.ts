@@ -46,7 +46,10 @@ import { AgentQueueStallService } from "./runtime/agent-queue-stall.service";
 import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
 import { AgentBudgetService } from "./runtime/agent-budget.service";
 import { AgentApprovalsService } from "./runtime/agent-approvals.service";
-import { computeApprovalPolicyFingerprint } from "./runtime/agent-approvals.service";
+import {
+  computeApprovalPolicyFingerprint,
+  classifyGrantPolicyState,
+} from "./runtime/agent-approvals.service";
 // R288-A：人工拒绝后回填 employee 审计终态（ModuleRef 惰性解析，best-effort）。
 import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
 import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
@@ -1260,6 +1263,12 @@ export class AgentController {
    * 投影是**白名单式**逐字段取（不用 `...row` 再删字段）：`preview`（源单预览串，
    * 可能带原始参数摘要）与 `policyFingerprint`（策略指纹）一律不出域；`status` /
    * `scope` 端点语义已隐含，也不回传。
+   *
+   * R299-A：每行附两个**派生**状态 `policyState` / `usable`（原始指纹仍不出域）。
+   * 当前策略指纹只从快照读一次（快照是同步内存对象；只读一次避免将来语义漂移）。
+   * 快照服务缺席 ⇒ 派生 `unknown` / `usable=null`，列表**仍 200**，绝不 503、也不
+   * 伪装成 usable——这与 `getPolicySnapshot()` 的 503 契约故意不同：那是快照读面
+   * 本身，这是列表附加的一致性状态。
    */
   @Get("sessions/:id/grants")
   @ApiOperation({ summary: "列出会话内生效的免审授权（只读）" })
@@ -1267,6 +1276,13 @@ export class AgentController {
   async listSessionGrants(@Param("id", ParseUuidShapePipe) id: string) {
     await this.sessions.requireById(id);
     const rows = await this.approvals.listActiveSessionGrants(id);
+    const snapshot = this.policySnapshot?.getSnapshot();
+    const current = snapshot
+      ? computeApprovalPolicyFingerprint({
+          ...snapshot.policy,
+          executableSourceGate: snapshot.executableSourceGate,
+        })
+      : null;
     return rows.map((row) => ({
       approvalKey: row.approvalKey,
       toolName: row.toolName,
@@ -1276,6 +1292,7 @@ export class AgentController {
       expiresAt: row.expiresAt,
       createdAt: row.createdAt,
       reason: row.reason,
+      ...classifyGrantPolicyState(row.policyFingerprint, current),
     }));
   }
 

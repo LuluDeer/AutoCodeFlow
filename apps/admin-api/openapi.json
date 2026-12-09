@@ -1476,6 +1476,16 @@
             "type": "string",
             "x-i18n-en": "Grant expiry time (ISO 8601); NULL = no expiry"
           },
+          "policyState": {
+            "description": "派生一致性状态：current=行指纹与当前策略一致（可用）；stale=快照可用但行指纹与当前不一致（含历史行指纹为 NULL），下一次同参命中会在 consume 处被 policy_changed 拒，需重新审批；unknown=策略快照服务缺席/不可用，无法判断（不代表 stale，也不代表可用）",
+            "enum": [
+              "current",
+              "stale",
+              "unknown"
+            ],
+            "type": "string",
+            "x-i18n-en": "Derived consistency state: current = the row fingerprint matches the current policy (usable); stale = the snapshot is available but the row fingerprint differs from the current one (including legacy rows with a NULL fingerprint); the next same-argument hit will be rejected with policy_changed at consume and needs re-approval; unknown = the policy snapshot service is absent/unavailable, so it cannot be judged (neither stale nor available)"
+          },
           "reason": {
             "description": "授权理由（服务端生成的派生说明）",
             "type": "string",
@@ -1485,6 +1495,12 @@
             "description": "被授权调用的工具名",
             "type": "string",
             "x-i18n-en": "Name of the authorized tool call"
+          },
+          "usable": {
+            "description": "派生可用性：true 仅当 policyState=current；false 仅当 stale；null 当 unknown（unknown 不得当作 false 渲染）",
+            "nullable": true,
+            "type": "boolean",
+            "x-i18n-en": "Derived usability: true only when policyState=current; false only when stale; null when unknown (unknown must not be rendered as false)"
           }
         },
         "required": [
@@ -1495,7 +1511,9 @@
           "decidedAt",
           "expiresAt",
           "createdAt",
-          "reason"
+          "reason",
+          "policyState",
+          "usable"
         ],
         "type": "object"
       },

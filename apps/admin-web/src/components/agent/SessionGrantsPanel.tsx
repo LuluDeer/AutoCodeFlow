@@ -10,13 +10,18 @@
  * **不影响正在执行的调用**；409（对方已撤 / 单据已变）如实跟进并 reload，
  * 不当成错误重试。
  *
+ * R299：「策略状态」列如实渲染当前策略下的可用性：current / stale / unknown。
+ * 旧后端响应没有 `policyState` 字段时回落 unknown（不当成 current，也不当成 stale）；
+ * `usable` 仅作辅助，不替代 `policyState` 判分支。撤销按钮不受策略状态影响——
+ * stale / unknown 行仍可撤销（回收失效授权是合理的），只是不显示成「可用」。
+ *
  * ## 口径约束
  * · 失败 / 方法缺失都落到面板自身的失败态 + 重试，**不抛到渲染层**，也不阻塞审批表；
  * · 卸载后不 setState：effect 用 AbortController，在途请求 abort 后不再落状态；
  * · 时间格式化复用 `utils/timeFormat` 的 `formatDateTime`，不裸调 toLocaleString。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Space, Table, Typography } from 'antd';
+import { Button, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { agentApi, type AgentSessionGrant } from '../../api/agent';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -159,6 +164,27 @@ export default function SessionGrantsPanel({ sessionId }: SessionGrantsPanelProp
             title: t('agents.grants.col.expiresAt'),
             dataIndex: 'expiresAt',
             render: (expiresAt: string | null) => formatDateTime(expiresAt),
+          },
+          {
+            title: t('agents.grants.col.policyState'),
+            key: 'policyState',
+            width: 150,
+            render: (_, grant: AgentSessionGrant) => {
+              // 旧后端响应无该字段时回落 unknown：既不当成 current，也不当成 stale；
+              // usable 仅作辅助说明，不替代 policyState 判分支。
+              const state = grant.policyState ?? 'unknown';
+              if (state === 'current') {
+                return <Tag color="green">{t('agents.grants.policy.current')}</Tag>;
+              }
+              if (state === 'stale') {
+                return (
+                  <Tooltip title={t('agents.grants.policy.staleHint')}>
+                    <Tag color="orange">{t('agents.grants.policy.stale')}</Tag>
+                  </Tooltip>
+                );
+              }
+              return <Tag>{t('agents.grants.policy.unknown')}</Tag>;
+            },
           },
           {
             title: t('agents.grants.col.actions'),

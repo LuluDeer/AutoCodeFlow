@@ -2329,6 +2329,8 @@
   "授权失效时刻（ISO 8601）；NULL = 无有效期": "Grant expiry time (ISO 8601); NULL = no expiry",
   "派生行创建时刻（ISO 8601）": "Derivative row creation time (ISO 8601)",
   "授权理由（服务端生成的派生说明）": "Grant reason (server-generated derivation note)",
+  "派生一致性状态：current=行指纹与当前策略一致（可用）；stale=快照可用但行指纹与当前不一致（含历史行指纹为 NULL），下一次同参命中会在 consume 处被 policy_changed 拒，需重新审批；unknown=策略快照服务缺席/不可用，无法判断（不代表 stale，也不代表可用）": "Derived consistency state: current = the row fingerprint matches the current policy (usable); stale = the snapshot is available but the row fingerprint differs from the current one (including legacy rows with a NULL fingerprint); the next same-argument hit will be rejected with policy_changed at consume and needs re-approval; unknown = the policy snapshot service is absent/unavailable, so it cannot be judged (neither stale nor available)",
+  "派生可用性：true 仅当 policyState=current；false 仅当 stale；null 当 unknown（unknown 不得当作 false 渲染）": "Derived usability: true only when policyState=current; false only when stale; null when unknown (unknown must not be rendered as false)",
   "列出会话内生效的免审授权（只读）": "List active session-scoped approval-free grants (read-only)",
   "参数摘要（sha256 完整 64 位 hex）；NULL = 历史旧单无摘要": "Argument digest (full 64-hex sha256); NULL = legacy row without a digest",
   "被撤销的会话级授权业务键（前缀 aprs-）": "Business key of the revoked session-scoped grant (aprs- prefix)",
