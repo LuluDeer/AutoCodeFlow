@@ -64,6 +64,7 @@
   - [生产环境必做事项](#生产环境必做事项)
   - [审计防篡改（SEC-10）](#审计防篡改sec-10)
 - [数据库维护](#数据库维护)
+  - [审计时间口径（audit_logs.createdAt）](#审计时间口径audit_logscreatedat)
   - [手动执行迁移](#手动执行迁移)
   - [清理历史执行记录（按需）](#清理历史执行记录按需)
   - [执行日志分区表运维（ARCH-22）](#执行日志分区表运维arch-22)
@@ -1396,6 +1397,89 @@ compose monitoring profile 的接线告警规则集在 `config/monitoring/alerts
 ---
 
 ## 数据库维护
+
+### 审计时间口径（audit_logs.createdAt）
+
+> **结论先行（R284-D，2026-12-09 真 PG 只读盘点）**：`audit_logs."createdAt"` 是
+> `timestamp WITHOUT time zone`（naive）。**建议保持 naive、把写入口径统一为 UTC
+> 墙钟**，本轮不做 `timestamptz` DDL。生产镜像默认 UTC，应用连接已由 R12 把 PG
+> 会话时区钉成进程时区，因此生产默认是单一口径；本机 dev 库的 8h 差来自
+> 「宿主 `npm run start:dev`（Asia/Shanghai）+ 容器/psql（UTC）」混写，**不能当成
+> 生产必然**。历史 796 行中已同时存在 0 与 +8h 两类口径（append-only 不可回改），任何 DDL
+> 都需先解决逐行判别，收益不足以覆盖不可逆风险。
+
+**事实与证据（本机 `infra-postgres-1` 的 `autoflow` 库，快照 `2026-12-09 05:33Z`）**
+
+| 项 | 值 |
+|---|---|
+| 列类型 | `timestamp without time zone`，default `now()`，append-only 触发器 `trg_audit_logs_append_only` |
+| 总量 / 范围 | 796 行；`2026-12-02 16:29:33.956961` ~ `2026-12-09 12:38:58.103366`（naive 字面量） |
+| 两类写入口径 | ORM：`AuditLog.createdAt` 为 `@CreateDateColumn()`，TypeORM 在 INSERT 前 `new Date()` 赋值 ⇒ **进程墙钟**；裸 SQL：`DEFAULT now()` ⇒ **会话 TimeZone 墙钟**（容器内 psql 默认 UTC） |
+| 生产 | `apps/admin-api/Dockerfile` 基于 `node:24-alpine`，无 `ENV TZ`；根目录 `docker-compose*.yml` 与 `infra/docker-compose.yml` 均未设置 `TZ`；`main.ts` 不设 TZ ⇒ 进程 UTC；R12 的 `buildPgSessionTimezoneOption()` 把 PG 会话钉成进程时区（`configuration.ts:1106`、`data-source.ts:176`） |
+| 宿主 | `date` = CST（China Standard Time，UTC+8），Node `Intl` = Asia/Shanghai，未设 `TZ` ⇒ 宿主 dev 进程写 naive = 本地墙钟 |
+
+**偏移分布（`audit_naive::timestamptz - true_timestamptz`；桶：0 = ±1s，±8h = ±60s）**
+
+| action | 可对齐行 | 0 | +8h | -8h | other | 说明 |
+|---|---:|---:|---:|---:|---:|---|
+| `sop.publish` | 3/3 | 3 | 0 | 0 | 0 | 对 `sop_versions.publishedAt`，diff +0.001~0.002s ⇒ UTC 墙钟 |
+| `notification.channel.disable_offline_target` | 1/1 | 1 | 0 | 0 | 0 | 对 `notification_channel_configs.updatedAt`，diff 0.000s；该行是 R281 手工 psql 写（会话 UTC） |
+| `employee.version.publish` | 0/29 | — | — | — | — | `employee_version` 表 0 行（资源已清理），无法逐行判定 |
+| `employee.grant.create/revoke` | 0/0 | — | — | — | — | 本库无该 action 行；`employee_grant` 表 0 行 |
+| `employee.run` | 0/96 | — | — | — | — | 96 行的 `detail.sessionId` 均 uuid 形，但 `agent_sessions` 对应行已清理；无可对齐真值 |
+| `employee.create` | 13/29 | 0 | 13 | 0 | 0 | 名称内嵌 13 位 epoch 毫秒（E2E 命名），13 行全部 +8.000h；剩余 16 行与它们同一 id 批次（594–640），同一宿主进程 |
+| `apikey.create` | 6/6 | 0 | 6 | 0 | 0 | 名称内嵌 base36 epoch（`mxfmyak4`→`2026-12-09T04:36:11.380Z`；`task-log-read-scope.e2e-spec.ts:61` 的 `Date.now().toString(36)`），6 行 +8.001h |
+
+**其它可复核证据**
+
+**逐行硬证据覆盖**：+8h 共 **48/796 行**（`employee.create` 13 行 epoch + `apikey.create` 6 行 base36 epoch + `apikey.used`/`auth.login`/`member.grant`/`project.create`/`task.create`/`user.create` 的 29 行仅 future-if-UTC 证据）；0h 共 **4/796 行**（`sop.publish` 3 + `notification.channel.disable_offline_target` 1）；其余 744 行无法逐行判别，只能按 writer 时段推断。
+
+- **future-if-UTC 35 行**：按 UTC 读会落在采集时刻之后（`"createdAt" > now() AT TIME ZONE 'UTC' + 60s`）。action 分布：`apikey.create` 6、`apikey.used` 6、`auth.login` 9、`member.grant` 4、`project.create` 2、`task.create` 2、`user.create` 6。未来时刻不可能来自 UTC 墙钟 ⇒ 这些行必为 UTC+8 宿主墙钟。
+- **同一进程的 naive/timestamptz 配对**：`task_executions."createdAt"`（naive）↔ `event_outbox."createdAt"`（timestamptz）按 `payload.executionId` 逐行 join，**23,801 行全部 -8.00h**（2026-12-04~08）；`agent_sessions."startedAt"` ↔ `"createdAt"` **7,343 行 -8.00h、2 行 0h**（0h 的两行是 2026-12-03 容器/UTC 进程，naive 与 `event_outbox` 同微秒）。`tasks."lastTriggerTime"` 与最新 `event_outbox` 也差 -8.00h。
+- **同一 30 秒窗口的两种口径**：本地 2026-12-09 00:24 的 `employee.run`/`NOTIFICATION_FAILED`（宿主墙钟，真时刻 16:24Z）与 `notification.channel.disable_offline_target` 行 id=688（psql 手工写，`"createdAt"`=16:26:29.253277 与 `notification_channel_configs."updatedAt"`=16:26:29.253277Z **逐微秒相等**）相邻发生 ⇒ 同一库里确实两种口径并存。
+- **不是证据的**：`migrations.timestamp` 是 bigint 合成值（1717473142678~1790000000211，按 epoch 解释成 2024~2026-09），不是迁移运行时刻；`pg_stat_user_tables` 只有计数（`n_tup_ins=802`、`n_tup_del=6`、live=796），没有时间。二者都不能用来判定 `createdAt` 口径。
+
+**决策：保持 naive + 统一写入口径（UTC 墙钟）**
+
+1. **生产默认单一口径**：镜像无 TZ（UTC）、应用会话时区钉进程、容器内 psql 默认 UTC；本机 dev 的 8h 是宿主 + 容器/psql 混写，不是生产必然。
+2. **append-only 不可回改**：历史 796 行中已同时存在 0 与 +8h 两类口径，`employee.version.publish`/`employee.grant` 等关键对齐表已清空，无法逐行判别；`ALTER ... TYPE timestamptz USING "createdAt" AT TIME ZONE 'UTC'` 会把宿主墙钟行整体提前 8h，选 `Asia/Shanghai` 会把 UTC 行整体推后 8h——两种都会改写审计瞬间。
+3. **DDL 代价**：需要 `DISABLE TRIGGER` 或迁移内绕过 append-only、全表重写/索引重建/锁，且 `down()` 无法恢复原始歧义；收益（类型更正确）不抵风险。
+
+**可执行纪律**
+
+1. **共享 dev 库一律 UTC**：宿主起 `npm run start:dev`、跑 E2E、或用 psql 写 `autoflow` 前先 `export TZ=UTC`；禁止在共享 dev 库上用宿主默认 `Asia/Shanghai` 进程写审计。
+2. **生产容器不许设非 UTC 的 `TZ`**：`docker-compose*.yml` / K8s env 不要给 admin-api 注入 `TZ=Asia/Shanghai`；如必须改，所有写入方（admin-api、迁移、psql、备份恢复演练）必须同步同一 IANA 时区，并重新评估本小节。
+3. **psql 手工写审计必须显式 UTC**：
+
+   ```sql
+   SET TimeZone = 'UTC';
+   INSERT INTO audit_logs ("createdAt", action, result)
+   VALUES (now() AT TIME ZONE 'UTC', 'ops.manual', 'success');
+   ```
+
+   默认 `now()` 只跟会话时区走；容器内 psql 恰好 UTC，换到其它客户端不保证。
+4. **读取纪律**：naive 列按“写入方墙钟”理解，不要无条件 `"createdAt"::timestamptz` 再与真 timestamptz 比较。查历史时按上表分段：2026-12-03 的 `sop.*`/早期容器数据是 UTC 墙钟；2026-12-04 之后的宿主 dev 数据是 UTC+8 墙钟；行 id=688 是 psql UTC。
+5. **诊断**：`npm run audit:timestamp-caliber`（只读；需先按脚本头注设置 `DATABASE_URL` 或 `PG*`，本机可 `node --env-file=apps/admin-api/.env scripts/audit-timestamp-caliber-report.mjs`；`--selftest` 零 DB）。输出按 action 的 0/+8h/-8h/other/unpaired 分桶与 `future_if_utc`；默认 `--limit=20000` 分析最近行，统计数字基于整表。无连接时 exit 2。**不接 CI**（依赖现场 DB 与运维时区语义，属运维诊断）。
+
+**如果未来改选 DDL（本轮不执行）**
+
+- 先在 staging 做只读分类：按 writer-era + 资源表真值把行分成 `utc_wall` / `local+08` / `unknown`，unknown 行不得猜。
+- 迁移草案（示意，禁止直接用于生产）：
+
+  ```sql
+  BEGIN;
+  ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_append_only;
+  ALTER TABLE audit_logs ALTER COLUMN "createdAt" TYPE timestamptz
+    USING CASE
+      WHEN <classifier: utc_wall> THEN "createdAt" AT TIME ZONE 'UTC'
+      WHEN <classifier: local+08> THEN "createdAt" AT TIME ZONE 'Asia/Shanghai'
+      ELSE "createdAt" AT TIME ZONE 'UTC' -- 不应到达
+    END;
+  ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_append_only;
+  COMMIT;
+  ```
+
+  不可逆点：① 分类判据错误即永久改错审计瞬间；② `DISABLE TRIGGER` 窗口破坏 append-only 承诺；③ `down()` 只能反向 `AT TIME ZONE`，不能恢复原始 naive 字面量；④ 全表重写/索引重建的锁与时长随生产数据量放大。**本轮只写草案，不执行，不改表结构、不 UPDATE 任何 audit_logs 行。**
 
 ### 手动执行迁移
 
