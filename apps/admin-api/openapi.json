@@ -1004,6 +1004,79 @@
         ],
         "type": "object"
       },
+      "AgentPolicySnapshotPolicyDto": {
+        "properties": {
+          "allowDangerous": {
+            "description": "是否允许 dangerous 类工具（false = 直接拒，不给审批机会）",
+            "type": "boolean",
+            "x-i18n-en": "Whether dangerous-class tools are allowed (false = rejected outright, with no approval opportunity)"
+          },
+          "dangerousRequiresApproval": {
+            "description": "dangerous 类调用是否需要人工审批（默认 true）",
+            "type": "boolean",
+            "x-i18n-en": "Whether dangerous-class calls require human approval (default true)"
+          },
+          "writeRequiresApproval": {
+            "description": "write 类调用是否需要人工审批（默认 false：收敛性写操作默认放行）",
+            "type": "boolean",
+            "x-i18n-en": "Whether write-class calls require human approval (default false: convergent write operations are allowed by default)"
+          }
+        },
+        "required": [
+          "writeRequiresApproval",
+          "dangerousRequiresApproval",
+          "allowDangerous"
+        ],
+        "type": "object"
+      },
+      "AgentPolicySnapshotResponseDto": {
+        "properties": {
+          "executableSourceGate": {
+            "description": "可执行源闸：是否校验命令/脚本来源（executableSourceGate）",
+            "type": "boolean",
+            "x-i18n-en": "Executable source gate: whether command/script provenance is verified (executableSourceGate)"
+          },
+          "fingerprint": {
+            "description": "策略指纹（sha256 十六进制）：与 boundary / tool-executor / inbox 日志同源计算，可按它对照日志确认闸门当前生效的策略版本",
+            "type": "string",
+            "x-i18n-en": "Policy fingerprint (sha256 hex): computed from the same source as the boundary / tool-executor / inbox logs; use it to correlate logs and confirm the policy version currently in force at the gate"
+          },
+          "keys": {
+            "description": "本次快照覆盖的四个受治理 DB 开关键名（agent.policy.*）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "The four governed DB switch keys covered by this snapshot (agent.policy.*)"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/AgentPolicySnapshotPolicyDto"
+          },
+          "refreshedAt": {
+            "description": "快照最近一次刷新时间（ISO-8601 字符串）",
+            "type": "string",
+            "x-i18n-en": "Time of the most recent snapshot refresh (ISO-8601 string)"
+          },
+          "source": {
+            "description": "快照来源：db=四个开关全部来自 DB system_configs；env=任一缺行/异常回落 env/default。source=env 表示未能从 DB 取齐，不可误判为策略已关闭",
+            "enum": [
+              "db",
+              "env"
+            ],
+            "type": "string",
+            "x-i18n-en": "Snapshot source: db = all four switches come from DB system_configs; env = any missing row or exception falls back to env/default. source=env means the DB values could not be fully resolved; it must not be misread as the policy being disabled"
+          }
+        },
+        "required": [
+          "policy",
+          "executableSourceGate",
+          "source",
+          "refreshedAt",
+          "fingerprint",
+          "keys"
+        ],
+        "type": "object"
+      },
       "AgentQueueIdleResponseDto": {
         "properties": {
           "basis": {
@@ -18792,6 +18865,36 @@
         ],
         "x-i18n-en": {
           "summary": "NorthStar dual-metric weekly report (strict business_confirmed + proxy values, never mixed)"
+        }
+      }
+    },
+    "/agent/policy/snapshot": {
+      "get": {
+        "operationId": "AgentController_getPolicySnapshot",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPolicySnapshotResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "读取当前审批策略快照（布尔开关 + 同源策略指纹）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the current approval policy snapshot (boolean switches + same-source policy fingerprint)"
         }
       }
     },

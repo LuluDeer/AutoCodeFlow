@@ -115,6 +115,12 @@ import { NorthStarMetricsService } from "./runtime/north-star-metrics.service";
 import { AgentNorthStarResponseDto } from "./dto/agent-north-star.dto";
 // N8：waiting_input 期 steer 意图的 inbox（本地 Map + 跨副本 Redis list）。
 import { SteerInboxService } from "./runtime/steer-inbox.service";
+// R292：同步策略快照只读面（R291 新增服务；本端点只做投影 + 同源指纹）。
+import {
+  AGENT_POLICY_KEYS,
+  AgentPolicySnapshotService,
+} from "./boundary/agent-policy-snapshot.service";
+import { AgentPolicySnapshotResponseDto } from "./dto/agent-policy-snapshot.dto";
 // ADR-045 发布结果可见性：审计/重试说明外提，避免 decideApproval 破体量棘轮。
 import { auditReleaseOutcome } from "./runtime/release-outcome.audit";
 // W1-S2：deny 后保守自动恢复（独立 collaborator，避免本棘轮文件增长）。
@@ -330,6 +336,16 @@ export class AgentController {
      */
     @Optional()
     private readonly reclaim?: AgentSessionReclaimService | null,
+    /**
+     * R292：审批策略同步快照读面。
+     *
+     * ⚠️ **同样追加在末尾且 `@Optional`**（R202/R205/R207/R278/R308/R325/R327/N8
+     * 教训）：既有 spec 用定位参数装配本 controller，插在中间会让它们整体错位。
+     * 生产装配里 provider 由 AgentModule 注册；缺席时端点显式抛
+     * `DEPENDENCY_UNAVAILABLE`（503），绝不回 200 空信封。
+     */
+    @Optional()
+    private readonly policySnapshot?: AgentPolicySnapshotService | null,
   ) {}
 
   /**
@@ -364,6 +380,42 @@ export class AgentController {
       // 缺键（CONFIG_ITEM_NOT_FOUND）或读异常 → env 兜底。
       return { cronEnabled: fallback, source: "environment", cron };
     }
+  }
+
+  /**
+   * R292：审批策略同步快照只读面（ADMIN-only，类级 JwtAuthGuard + RolesGuard
+   * 已覆盖；方法级再显式标一次 ADMIN，与 decideApprovalByPhrase 同写法）。
+   *
+   * 只读投影 R291 的 `AgentPolicySnapshotService.getSnapshot()`：只回布尔/枚举/
+   * 指纹，**不回原始 DB 行值与任何密钥**。指纹复用
+   * `computeApprovalPolicyFingerprint`，与 boundary / tool-executor / inbox
+   * 日志同源——读不到服务时显式 503，绝不回 200 空信封。
+   */
+  @Get("policy/snapshot")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "读取当前审批策略快照（布尔开关 + 同源策略指纹）",
+  })
+  @ApiOkResponse({ type: AgentPolicySnapshotResponseDto })
+  async getPolicySnapshot(): Promise<AgentPolicySnapshotResponseDto> {
+    if (!this.policySnapshot) {
+      // ⚠️ 服务缺席 ⇒ 显式报不可用。回空快照会让运维以为「策略默认关闭」，
+      // 事实是「读不到」——与 inbox 缺席 503 同一契约（不伪装成好结果）。
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    const snapshot = this.policySnapshot.getSnapshot();
+    const fingerprint = computeApprovalPolicyFingerprint({
+      ...snapshot.policy,
+      executableSourceGate: snapshot.executableSourceGate,
+    });
+    return {
+      policy: { ...snapshot.policy },
+      executableSourceGate: snapshot.executableSourceGate,
+      source: snapshot.source,
+      refreshedAt: snapshot.refreshedAt.toISOString(),
+      fingerprint,
+      keys: Object.values(AGENT_POLICY_KEYS),
+    };
   }
 
   /** 定时环境巡检开关写面（ADMIN-only）；upsert 内部落历史 + 审计 + 缓存失效。 */

@@ -2311,5 +2311,14 @@
   "system 主体标识；user 主体行为 NULL": "System principal identifier; NULL for user principals",
   "授权主体类别；缺省 user，system 主体仅 ADMIN 可创建": "Principal kind; defaults to user, system principals can only be created by ADMIN",
   "system 主体标识（如 system:schedule）；principalKind=system 时必填": "System principal identifier (e.g. system:schedule); required when principalKind=system",
-  "被授权使用者 ID（users.id，integer）；principalKind=user 或缺省时必填": "Authorized user ID (users.id, integer); required when principalKind=user or omitted"
+  "被授权使用者 ID（users.id，integer）；principalKind=user 或缺省时必填": "Authorized user ID (users.id, integer); required when principalKind=user or omitted",
+  "write 类调用是否需要人工审批（默认 false：收敛性写操作默认放行）": "Whether write-class calls require human approval (default false: convergent write operations are allowed by default)",
+  "dangerous 类调用是否需要人工审批（默认 true）": "Whether dangerous-class calls require human approval (default true)",
+  "是否允许 dangerous 类工具（false = 直接拒，不给审批机会）": "Whether dangerous-class tools are allowed (false = rejected outright, with no approval opportunity)",
+  "可执行源闸：是否校验命令/脚本来源（executableSourceGate）": "Executable source gate: whether command/script provenance is verified (executableSourceGate)",
+  "快照来源：db=四个开关全部来自 DB system_configs；env=任一缺行/异常回落 env/default。source=env 表示未能从 DB 取齐，不可误判为策略已关闭": "Snapshot source: db = all four switches come from DB system_configs; env = any missing row or exception falls back to env/default. source=env means the DB values could not be fully resolved; it must not be misread as the policy being disabled",
+  "快照最近一次刷新时间（ISO-8601 字符串）": "Time of the most recent snapshot refresh (ISO-8601 string)",
+  "策略指纹（sha256 十六进制）：与 boundary / tool-executor / inbox 日志同源计算，可按它对照日志确认闸门当前生效的策略版本": "Policy fingerprint (sha256 hex): computed from the same source as the boundary / tool-executor / inbox logs; use it to correlate logs and confirm the policy version currently in force at the gate",
+  "本次快照覆盖的四个受治理 DB 开关键名（agent.policy.*）": "The four governed DB switch keys covered by this snapshot (agent.policy.*)",
+  "读取当前审批策略快照（布尔开关 + 同源策略指纹）": "Read the current approval policy snapshot (boolean switches + same-source policy fingerprint)"
 }

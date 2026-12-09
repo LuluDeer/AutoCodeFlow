@@ -233,6 +233,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/policy/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取当前审批策略快照（布尔开关 + 同源策略指纹） */
+        get: operations["AgentController_getPolicySnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/sessions": {
         parameters: {
             query?: never;
@@ -5821,6 +5838,30 @@ export interface components {
             total: number | null;
             /** @description 是否截断（`returned < total`）。`total` 未知时为 false —— 此时「是否截断」本身也不可知，由 `degraded` 表达 */
             truncated: boolean;
+        };
+        AgentPolicySnapshotPolicyDto: {
+            /** @description 是否允许 dangerous 类工具（false = 直接拒，不给审批机会） */
+            allowDangerous: boolean;
+            /** @description dangerous 类调用是否需要人工审批（默认 true） */
+            dangerousRequiresApproval: boolean;
+            /** @description write 类调用是否需要人工审批（默认 false：收敛性写操作默认放行） */
+            writeRequiresApproval: boolean;
+        };
+        AgentPolicySnapshotResponseDto: {
+            /** @description 可执行源闸：是否校验命令/脚本来源（executableSourceGate） */
+            executableSourceGate: boolean;
+            /** @description 策略指纹（sha256 十六进制）：与 boundary / tool-executor / inbox 日志同源计算，可按它对照日志确认闸门当前生效的策略版本 */
+            fingerprint: string;
+            /** @description 本次快照覆盖的四个受治理 DB 开关键名（agent.policy.*） */
+            keys: string[];
+            policy: components["schemas"]["AgentPolicySnapshotPolicyDto"];
+            /** @description 快照最近一次刷新时间（ISO-8601 字符串） */
+            refreshedAt: string;
+            /**
+             * @description 快照来源：db=四个开关全部来自 DB system_configs；env=任一缺行/异常回落 env/default。source=env 表示未能从 DB 取齐，不可误判为策略已关闭
+             * @enum {string}
+             */
+            source: "db" | "env";
         };
         AgentQueueIdleResponseDto: {
             /** @description 阈值推导依据（运营问「这个数哪来的」时的答案） */
@@ -12593,6 +12634,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentNorthStarResponseDto"];
+                };
+            };
+        };
+    };
+    AgentController_getPolicySnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPolicySnapshotResponseDto"];
                 };
             };
         };

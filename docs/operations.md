@@ -8,6 +8,7 @@
   - [用中台 Agent 排查任务](#用中台-agent-排查任务)
   - [查看服务状态](#查看服务状态)
   - [查看日志](#查看日志)
+  - [策略快照读面](#策略快照读面)
   - [重启服务](#重启服务)
   - [更新到最新版本](#更新到最新版本)
   - [方式一（推荐）：compose 内置 pg-backup profile（M-1）](#方式一推荐compose-内置-pg-backup-profilem-1)
@@ -118,6 +119,31 @@ docker compose logs -f executor-python
 # 查看最近 100 行
 docker compose logs --tail=100 admin-api
 ```
+
+### 策略快照读面
+
+ADMIN-only（JWT）。`GET /api/agent/policy/snapshot` 读取当前进程内审批策略同步快照（R291 `AgentPolicySnapshotService` 的只读投影），运维/验收不必再走进程内探针即可对照闸门实际生效的策略。
+
+```bash
+# ADMIN access JWT
+curl -H "Authorization: Bearer <admin-jwt>" \
+  http://localhost:3105/api/agent/policy/snapshot
+```
+
+| 字段 | 含义 |
+|------|------|
+| `policy.writeRequiresApproval` | write 类调用是否需要人工审批（布尔） |
+| `policy.dangerousRequiresApproval` | dangerous 类调用是否需要人工审批（布尔） |
+| `policy.allowDangerous` | 是否允许 dangerous 类工具（布尔；false = 直接拒，不给审批机会） |
+| `executableSourceGate` | 可执行源闸：是否校验命令/脚本来源（布尔） |
+| `source` | `db` = 四个开关全部来自 DB `system_configs`；`env` = 任一缺行/异常回落 env/default |
+| `refreshedAt` | 快照最近一次刷新时间（ISO-8601） |
+| `fingerprint` | 策略指纹（sha256 十六进制），与 boundary / tool-executor / inbox 日志同源计算 |
+| `keys` | 本快照覆盖的四个受治理 DB 开关键名（`agent.policy.*`） |
+
+- **用 fingerprint 对照日志**：审批单、闸门判定与 inbox 记录携带的策略指纹，与本端点 `fingerprint` 用同一份 `computeApprovalPolicyFingerprint` 求值；两者相等即同一策略版本，不等说明两次采样之间策略被改动过。
+- **`source=env` 不等于策略已关闭**：它只表示 DB 四键没能取齐（缺行/异常），逐键回落 env 与默认值；fail-closed 默认（`dangerousRequiresApproval=true`、`allowDangerous=false`）仍然生效。读到 `env` 时应核对 DB `system_configs` 与环境变量，不要把回落口径误判成「审批已放开」。
+- 响应体只有布尔、枚举、指纹与键名：**不含密钥，也不含原始 DB 字符串值**。快照服务装配缺席时端点返回 503 `DEPENDENCY_UNAVAILABLE`，不回 200 空信封。
 
 ### 重启服务
 
@@ -1384,7 +1410,7 @@ compose monitoring profile 的接线告警规则集在 `config/monitoring/alerts
 7. **压测/巡检限流参数**
    - 使用 `scripts/load-test.mjs` 做压测前，建议临时调高 admin-api 的 `THROTTLE_LIMIT`（如 600）并重启服务，避免 429 退避主导吞吐数字；用法见 `scripts/load-test.README.md`
 
-8. **Agent 审批策略只认环境变量**：`agent.policy.*`（`writeRequiresApproval` / `dangerousRequiresApproval` / `allowDangerous` 等）当前由 `AgentBoundaryService` 从 env 同步读取，写入 DB `system_configs` **不会生效**；危险类默认 `dangerousRequiresApproval=true` + `allowDangerous=false` 仍为 fail-closed，勿因 DB 配了开关就误判审批已关闭（裁决见 [ADR-047](adr/adr-047-digital-employee-phase1-evaluation-and-grants.md)「R290」节）。
+8. **Agent 审批策略以 DB 快照为准、env 兜底**：四个 `agent.policy.*` 开关（`writeRequiresApproval` / `dangerousRequiresApproval` / `allowDangerous` / `executableSourceGate`）由 R291 `AgentPolicySnapshotService` 收敛为进程内同步快照——DB `system_configs` 行优先，四键全部取齐时 `source="db"`；任一缺行/异常逐键回落 env/default，`source="env"`。判别当前实际生效口径请读 `GET /api/agent/policy/snapshot`，对照响应里的 `source`、`refreshedAt`、`fingerprint`（用法见[策略快照读面](#策略快照读面)小节）；`source="env"` 表示未能从 DB 取齐，**不可误判为策略已关闭**。危险类 fail-closed 默认仍为 `dangerousRequiresApproval=true` + `allowDangerous=false`（裁决见 [ADR-047](adr/adr-047-digital-employee-phase1-evaluation-and-grants.md)「R290」节）。
 
 ### 审计防篡改（SEC-10）
 
