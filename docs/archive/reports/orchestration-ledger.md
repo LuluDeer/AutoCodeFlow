@@ -2606,6 +2606,13 @@
 - C：ADR-047 补记批准键来源与不可伪造边界（executor 独占注入、deny 优先、无第二真相源）。
 - 验收：`make check` 5/5、size-caps 回到 1710、`check:docs` exit 0；4 提交在 develop 未 push。详见[第 293 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 313 — 2026-12-09（策略快照写→失效→快照→恢复真栈闭环）
+
+- 输入：`r294-policy-http-write-loop`。
+- 新增 e2e 第 4 例：PUT /config 写 4 个 agent.policy.* → source=db/指纹变化 → finally 恢复 → 指纹回写前、4 键 0 残留；81ms、4/4 绿。
+- 证据：env/d42dbe3c… → db/02809369… → env/d42dbe3c…；config_history +8 属审计预期。
+- 验收：eslint 通过、e2e 4/4（lead 复跑）；提交 `4b2e58c39`（develop 未 push）。详见[第 294 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

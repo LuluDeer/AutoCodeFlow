@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 294 轮 · 策略快照「写→失效→快照→恢复」真栈闭环）
+
+**一句话：把 R293 的 HTTP e2e 从「只读 200」推进到「真写面写 4 个 policy 键 → 快照立即 source=db/指纹变化 → finally 恢复 → 指纹回到写前」的完整闭环（4/4，81ms）。**
+
+- **新增第 4 例（`agent-policy-snapshot-http.e2e-spec.ts`）**：ADMIN 经 `PUT /config` 写 4 个 `agent.policy.*`（`writeRequiresApproval=true`、`dangerousRequiresApproval=false`、`allowDangerous=true`、`executableSourceGate=false`），短轮询 ≤3s 等本地失效生效；断言 `source=db`、policy 逐键等于写入值、fingerprint 与直算一致且不同于写前。`finally` 按写前快照恢复：原存在的键回写原 value/valueType，原不存在的键 `DELETE /config/:key`；恢复后再断言 `source` 与 fingerprint 回到写前（证明清理彻底），并逐键复查 0 残留。
+- **实测证据**：before `env / d42dbe3c…` → after `db / 02809369…`（policy `true/false/true`、gate=false）→ restored `env / d42dbe3c…`；单例 81ms；4/4 绿；临时 USER 清理 `usersRemaining=0 refreshTokensRemaining=0`。
+- **残留口径**：`system_configs` 4 键已恢复原状；`config_history` 会保留这 8 次写/删的审计行（4 写 + 4 删），属审计预期，不在清理范围（e2e 日志已打印 before=24/after=32/added=8）。
+- **验收**：`eslint` 通过；e2e 4/4（lead 复跑）；提交 `4b2e58c39`（develop，未 push）。
+- **未收口**：CI 的 admin 密码 seed 口径仍需在 CI job 验证（沿用 `loginAsAdmin` 默认 admin/admin123，本机 test 库需 `ADMIN_TEST_PASS`）；④ 依赖共享 `autoflow_test` 库，若 CI 并行跑同库其它写配置测试需串行（`--runInBand` 或独立 DB）。
+
 ## 本次交接（2026-12-09 第 293 轮 · 策略快照 HTTP 权限矩阵 e2e / 预热竞态补测 / 批准键安全论证）
 
 **一句话：把 R292 的两处验收缺口补成仓库内可重复测试——策略快照读面拿到真 AppModule+PG/Redis 的 401/403/200 HTTP 证据；预热就绪等待补齐 ready/destroy/永不 ready 三条竞态用例（22/22，反证红）；ADR 登记批准键不可伪造边界。**
