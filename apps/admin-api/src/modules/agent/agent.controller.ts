@@ -51,6 +51,7 @@ import { computeApprovalPolicyFingerprint } from "./runtime/agent-approvals.serv
 import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
 import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
 import { AgentApprovalGrantDto } from "./dto/agent-approval-grant.dto";
+import { AgentSessionGrantDto } from "./dto/agent-session-grant.dto";
 import { parseApprovalPhrase } from "./runtime/approval-phrases";
 import {
   appendToolCallStatusChangedEvent,
@@ -1245,6 +1246,35 @@ export class AgentController {
     return rows.map((row) => ({
       ...row,
       sessionGrantEligible: this.approvals.isSessionGrantEligible(row.toolName),
+    }));
+  }
+
+  /**
+   * R296-A：列出本会话当前**生效**的免审授权（scope=session + granted + 未过期），
+   * 只读——不提供撤销入口。
+   *
+   * 与 `listApprovals`（`listForSession`，刻意藏掉 `aprs-` 派生行）互补：那条面
+   * 回答「谁点了批准」，本条面回答「本会话现在还有哪些同参免审在生效」供核对。
+   *
+   * 投影是**白名单式**逐字段取（不用 `...row` 再删字段）：`preview`（源单预览串，
+   * 可能带原始参数摘要）与 `policyFingerprint`（策略指纹）一律不出域；`status` /
+   * `scope` 端点语义已隐含，也不回传。
+   */
+  @Get("sessions/:id/grants")
+  @ApiOperation({ summary: "列出会话内生效的免审授权（只读）" })
+  @ApiOkResponse({ type: [AgentSessionGrantDto] })
+  async listSessionGrants(@Param("id", ParseUuidShapePipe) id: string) {
+    await this.sessions.requireById(id);
+    const rows = await this.approvals.listActiveSessionGrants(id);
+    return rows.map((row) => ({
+      approvalKey: row.approvalKey,
+      toolName: row.toolName,
+      argsDigest: row.argsDigest,
+      decidedBy: row.decidedBy,
+      decidedAt: row.decidedAt,
+      expiresAt: row.expiresAt,
+      createdAt: row.createdAt,
+      reason: row.reason,
     }));
   }
 

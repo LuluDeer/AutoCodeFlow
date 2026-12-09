@@ -2321,5 +2321,14 @@
   "快照最近一次刷新时间（ISO-8601 字符串）": "Time of the most recent snapshot refresh (ISO-8601 string)",
   "策略指纹（sha256 十六进制）：与 boundary / tool-executor / inbox 日志同源计算，可按它对照日志确认闸门当前生效的策略版本": "Policy fingerprint (sha256 hex): computed from the same source as the boundary / tool-executor / inbox logs; use it to correlate logs and confirm the policy version currently in force at the gate",
   "本次快照覆盖的四个受治理 DB 开关键名（agent.policy.*）": "The four governed DB switch keys covered by this snapshot (agent.policy.*)",
-  "读取当前审批策略快照（布尔开关 + 同源策略指纹）": "Read the current approval policy snapshot (boolean switches + same-source policy fingerprint)"
+  "读取当前审批策略快照（布尔开关 + 同源策略指纹）": "Read the current approval policy snapshot (boolean switches + same-source policy fingerprint)",
+  "会话级授权业务键（前缀 aprs-）": "Session-level grant business key (aprs- prefix)",
+  "被授权调用的工具名": "Name of the authorized tool call",
+  "批准人（用户名）；NULL = 未知": "Grantee (username); NULL = unknown",
+  "处置时刻（ISO 8601）；NULL = 尚未处置": "Decision time (ISO 8601); NULL = not decided yet",
+  "授权失效时刻（ISO 8601）；NULL = 无有效期": "Grant expiry time (ISO 8601); NULL = no expiry",
+  "派生行创建时刻（ISO 8601）": "Derivative row creation time (ISO 8601)",
+  "授权理由（服务端生成的派生说明）": "Grant reason (server-generated derivation note)",
+  "列出会话内生效的免审授权（只读）": "List active session-scoped approval-free grants (read-only)",
+  "参数摘要（sha256 完整 64 位 hex）；NULL = 历史旧单无摘要": "Argument digest (full 64-hex sha256); NULL = legacy row without a digest"
 }

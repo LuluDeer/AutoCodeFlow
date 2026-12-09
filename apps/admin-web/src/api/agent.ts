@@ -149,6 +149,13 @@ export interface AgentApproval {
   sessionGrantEligible?: boolean;
 }
 
+/**
+ * R296：本会话当前**生效**的免审授权（scope=session + granted + 未过期的派生行）。
+ * 契约派生自生成合同 `AgentSessionGrantDto`（日期字段 ISO 字符串、可空）；
+ * 不含 preview / 策略指纹 / 状态 / 作用域。只读展示，前端不提供撤销入口。
+ */
+export type AgentSessionGrant = components['schemas']['AgentSessionGrantDto'];
+
 /** 审批单处置响应（agent.controller decideApproval）。 */
 export type AgentApprovalDecision =
   components['schemas']['AgentApprovalDecisionResponseDto'];
@@ -286,6 +293,9 @@ export const agentApi = {
   /** 会话的全部审批单（按 createdAt 升序）。 */
   listApprovals: (id: string) =>
     client.get(`/agent/sessions/${id}/approvals`) as Promise<AgentApproval[]>,
+  /** 本会话当前生效的免审授权（按 expiresAt 升序，服务端上限 100；只读展示）。 */
+  listSessionGrants: (id: string) =>
+    client.get(`/agent/sessions/${id}/grants`) as Promise<AgentSessionGrant[]>,
   /**
    * 批准审批单（会话挂起在 waiting_input 时服务端自动恢复）。
    *

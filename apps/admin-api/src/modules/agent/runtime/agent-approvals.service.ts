@@ -479,6 +479,34 @@ export class AgentApprovalsService {
   }
 
   /**
+   * 本会话当前生效的免审授权（scope=session + granted + 未过期），只读，不做撤销。
+   *
+   * R296-A：`listForSession` 刻意藏掉 `aprs-` 派生行，操作者看不到本会话当前
+   * 有哪些免审授权在生效；本条只读面把它们列出来供核对。
+   *
+   * 口径边界（刻意如此）：
+   *   · **不过滤白名单**——历史行若在白名单外也要能看见（核对面，不是准入判定）；
+   *   · 不返回过期 / denied / once 行；
+   *   · 不改 `findActiveSessionGrant` 的三项校验（白名单 / status+expiresAt /
+   *     argsDigest+policyFingerprint 匹配）。
+   */
+  async listActiveSessionGrants(
+    sessionId: string,
+    now: Date = new Date(),
+  ): Promise<AgentApproval[]> {
+    return this.approvals.find({
+      where: {
+        sessionId,
+        scope: "session",
+        status: "granted",
+        expiresAt: MoreThan(now),
+      },
+      order: { expiresAt: "ASC" },
+      take: 100,
+    });
+  }
+
+  /**
    * 该工具批准时是否会派生「本会话同参免审」（白名单准入，代码即策略）。
    *
    * R295-B：审批列表的只读投影面——判定口径与内部派生 `deriveSessionGrant`

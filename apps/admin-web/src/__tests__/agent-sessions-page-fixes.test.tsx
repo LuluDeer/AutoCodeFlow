@@ -16,6 +16,7 @@ import { liveBannerModel } from '../pages/agent-sessions/liveBannerModel';
 
 vi.mock('../api/agent', () => ({
   agentApi: {
+    listSessionGrants: vi.fn().mockResolvedValue([]),
     list: vi.fn(),
     detail: vi.fn(),
     resume: vi.fn(),

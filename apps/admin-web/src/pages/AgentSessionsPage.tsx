@@ -70,6 +70,8 @@ import { buildToolColumns } from './agent-sessions/ToolColumns';
 import ApprovalActions from '../components/agent/ApprovalActions';
 // R295-B3：批准二次确认框正文外提（纯展示；Modal 装配与 onOk 仍留在 confirmGrant）
 import GrantConfirmBody from '../components/agent/GrantConfirmBody';
+// R296-B：审批 tab 内本会话生效免审授权只读面板（自取数、不撤销）
+import SessionGrantsPanel from '../components/agent/SessionGrantsPanel';
 import {
   useAttentionBacklog,
   fetchBacklogRows,
@@ -1306,6 +1308,7 @@ export default function AgentSessionsPage() {
                     ) : approvalsState === 'loading' ? (
                       <Text type="secondary">{t('agents.approvalsLoading')}</Text>
                     ) : <>
+                      <SessionGrantsPanel sessionId={detail.id} />
                       {approvalKey !== null && <Paragraph>
                         <Text>{visibleApprovals.length ? t('agents.approval.linked') : t('agents.approval.notFound')}</Text>{' '}
                         <Button type="link" size="small" onClick={() => selectTab('approvals')}>{t('agents.approval.showAll')}</Button>

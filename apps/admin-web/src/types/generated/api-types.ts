@@ -444,6 +444,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/sessions/{id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出会话内生效的免审授权（只读） */
+        get: operations["AgentController_listSessionGrants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/sessions/{id}/messages": {
         parameters: {
             query?: never;
@@ -5982,6 +5999,33 @@ export interface components {
             updatedAt: string;
             /** @description 会话当前等待的事项（审批/澄清/...） */
             waitingFor: string | null;
+        };
+        AgentSessionGrantDto: {
+            /** @description 会话级授权业务键（前缀 aprs-） */
+            approvalKey: string;
+            /** @description 参数摘要（sha256 完整 64 位 hex）；NULL = 历史旧单无摘要 */
+            argsDigest: string | null;
+            /**
+             * Format: date-time
+             * @description 派生行创建时刻（ISO 8601）
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description 处置时刻（ISO 8601）；NULL = 尚未处置
+             */
+            decidedAt: string | null;
+            /** @description 批准人（用户名）；NULL = 未知 */
+            decidedBy: string | null;
+            /**
+             * Format: date-time
+             * @description 授权失效时刻（ISO 8601）；NULL = 无有效期
+             */
+            expiresAt: string | null;
+            /** @description 授权理由（服务端生成的派生说明） */
+            reason: string;
+            /** @description 被授权调用的工具名 */
+            toolName: string;
         };
         AgentSessionListResponseDto: {
             items: components["schemas"]["AgentSessionDto"][];
@@ -12939,6 +12983,27 @@ export interface operations {
                         steps?: Record<string, never>[];
                         toolCalls?: Record<string, never>[];
                     };
+                };
+            };
+        };
+    };
+    AgentController_listSessionGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSessionGrantDto"][];
                 };
             };
         };

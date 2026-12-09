@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 347 个操作，覆盖 297 个路径。
+共 348 个操作，覆盖 298 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1489,6 +1489,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/phrase` | 用审批短语处置 Agent 审批单（一次性授权） |
 | POST | `/agent/sessions/{id}/cancel` | 取消（中止）Agent 会话 |
 | GET | `/agent/sessions/{id}/export` | 导出 Agent 会话完整转录（JSON） |
+| GET | `/agent/sessions/{id}/grants` | 列出会话内生效的免审授权（只读） |
 | POST | `/agent/sessions/{id}/messages` | 追加用户消息并续跑 Agent 会话 |
 | POST | `/agent/sessions/{id}/resume` | 恢复挂起/失败的 Agent 会话 |
 | POST | `/agent/sessions/{id}/steer` | 向 waiting_input 会话追加 steer 意图（下一轮步边界注入） |

@@ -22,6 +22,7 @@ import type { AgentSession, AgentStep } from '../api/agent';
 
 vi.mock('../api/agent', () => ({
   agentApi: {
+    listSessionGrants: vi.fn().mockResolvedValue([]),
     list: vi.fn(),
     detail: vi.fn(),
     resume: vi.fn(),

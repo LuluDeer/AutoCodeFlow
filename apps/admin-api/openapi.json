@@ -1437,6 +1437,68 @@
         ],
         "type": "object"
       },
+      "AgentSessionGrantDto": {
+        "properties": {
+          "approvalKey": {
+            "description": "会话级授权业务键（前缀 aprs-）",
+            "type": "string",
+            "x-i18n-en": "Session-level grant business key (aprs- prefix)"
+          },
+          "argsDigest": {
+            "description": "参数摘要（sha256 完整 64 位 hex）；NULL = 历史旧单无摘要",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Argument digest (full 64-hex sha256); NULL = legacy row without a digest"
+          },
+          "createdAt": {
+            "description": "派生行创建时刻（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Derivative row creation time (ISO 8601)"
+          },
+          "decidedAt": {
+            "description": "处置时刻（ISO 8601）；NULL = 尚未处置",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Decision time (ISO 8601); NULL = not decided yet"
+          },
+          "decidedBy": {
+            "description": "批准人（用户名）；NULL = 未知",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Grantee (username); NULL = unknown"
+          },
+          "expiresAt": {
+            "description": "授权失效时刻（ISO 8601）；NULL = 无有效期",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Grant expiry time (ISO 8601); NULL = no expiry"
+          },
+          "reason": {
+            "description": "授权理由（服务端生成的派生说明）",
+            "type": "string",
+            "x-i18n-en": "Grant reason (server-generated derivation note)"
+          },
+          "toolName": {
+            "description": "被授权调用的工具名",
+            "type": "string",
+            "x-i18n-en": "Name of the authorized tool call"
+          }
+        },
+        "required": [
+          "approvalKey",
+          "toolName",
+          "argsDigest",
+          "decidedBy",
+          "decidedAt",
+          "expiresAt",
+          "createdAt",
+          "reason"
+        ],
+        "type": "object"
+      },
       "AgentSessionListResponseDto": {
         "properties": {
           "items": {
@@ -19483,6 +19545,48 @@
         ],
         "x-i18n-en": {
           "summary": "Export the full Agent session transcript (JSON)"
+        }
+      }
+    },
+    "/agent/sessions/{id}/grants": {
+      "get": {
+        "operationId": "AgentController_listSessionGrants",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSessionGrantDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出会话内生效的免审授权（只读）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "summary": "List active session-scoped approval-free grants (read-only)"
         }
       }
     },
