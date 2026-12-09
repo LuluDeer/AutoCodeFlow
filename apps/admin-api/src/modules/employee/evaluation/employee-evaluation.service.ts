@@ -5,6 +5,10 @@ import { DataSource, IsNull, Repository } from "typeorm";
 
 import { stableKey } from "../../capability/scope/merge-rules";
 import {
+  classifyCapabilityPermission,
+  type InProcessCapability,
+} from "../../capability/inprocess-gate";
+import {
   EmployeeThreadEvaluationSnapshot,
   EmployeeThreadService,
 } from "../employee-thread.service";
@@ -72,7 +76,9 @@ import {
  * ⇒ S = `session_capabilities` / 区间 = `session_resource_scope`；closed ⇒ S = []
  * （关线程后不再授予任何能力）；无 thread ⇒ 保持过渡语义 `sessionCapabilities = E`、
  * `sessionResourceScope = projectId ? 'project:<id>' : 'global'`，details.threadSource='none'。
- * 有效能力恒为 `E ∩ G ∩ S`。四层策略全 allow（本步只做能力收窄，不接审批）。
+ * 有效能力恒为 `E ∩ G ∩ S`。四层策略中 `employee` 层自 R289 起取 capabilities
+ * 注册表的治理决策（见 `resolveSystemEmployeeCapabilityDecision`），其余三层 allow；
+ * 缺失声明（无行 / 查询失败 / disabled）按 Phase 1 过渡语义回退 allow。
  * `evaluate()`（user 主体路径）对 `system:schedule` 仍按 `NO_GRANT` +
  * `SYSTEM_PRINCIPAL_PENDING_SLICE_3B` fail-closed，不受本方法影响。
  */
@@ -364,6 +370,71 @@ export class EmployeeEvaluationService {
   }
 
   /**
+   * R289：把 capabilities 注册表的治理决策映射到 employee 策略层。
+   *
+   * 消毒与四语义层聚合全部交给既有纯函数 `classifyCapabilityPermission(row, "write")`
+   * （ADR-041/040 口径），这里不重写策略。**注册来源守卫（registration provenance
+   * guard）**：只有经 `CapabilityService.create` 落库（`createdBy` 非空）的能力行才参与
+   * 治理策略；**Phase 1 过渡语义**：查不到行 / 查询失败 / enabled=false / createdBy 为空
+   * （raw SQL seed 或迁移行）一律回退 allow 并 warn——历史真 PG 夹具只 seed
+   * `employee_version.capability_set`，另有夹具用裸 INSERT 造 capabilities 行且没有
+   * 创建人；把它们打成 ask/deny 会破坏既有授权路径。不可逆点见 ADR-047「R289：ask
+   * 策略来源」小节。
+   */
+  private async resolveSystemEmployeeCapabilityDecision(
+    capabilityKey: string,
+  ): Promise<{
+    decision: "allow" | "ask" | "deny";
+    source: "capability" | "transition-allow";
+  }> {
+    const key = typeof capabilityKey === "string" ? capabilityKey.trim() : "";
+    const fallback = (why: string) => {
+      this.logger.warn(
+        `evaluateSystemEmployeeRun: capability ${key || "(empty)"} ${why}，` +
+          `R289 过渡回退 allow（policySource=transition-allow）`,
+      );
+      return {
+        decision: "allow" as const,
+        source: "transition-allow" as const,
+      };
+    };
+    if (!key || !this.dataSource) return fallback("key 为空 / DataSource 缺失");
+
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT "key", "kind", "scope", "attestation", "enabled", "createdBy"
+           FROM "capabilities" WHERE "key" = $1 LIMIT 1`,
+        [key],
+      )) as Array<Record<string, unknown>>;
+      const row = rows?.[0];
+      if (!row) return fallback("无 capabilities 行");
+      if (row.enabled !== true) return fallback("capabilities 行 disabled");
+      if (
+        typeof row.createdBy !== "string" ||
+        row.createdBy.trim().length === 0
+      ) {
+        return fallback("capabilities 行无 createdBy（非注册链路写入）");
+      }
+      // 落库行（scope/attestation 为 jsonb 对象）直接投影；纯函数内部自消毒，
+      // 畸形声明按 ADR-041 fail-closed，不在服务层复制策略。
+      return {
+        decision: classifyCapabilityPermission(
+          row as unknown as InProcessCapability,
+          "write",
+        ),
+        source: "capability",
+      };
+    } catch (err: unknown) {
+      this.logger.warn(
+        `evaluateSystemEmployeeRun: capabilities 查询失败 for ${key}: ` +
+          (err instanceof Error ? err.message : String(err)) +
+          `，R289 过渡回退 allow（policySource=transition-allow）`,
+      );
+      return { decision: "allow", source: "transition-allow" };
+    }
+  }
+
+  /**
    * Phase 1 切片 3b-2 / R287-B：系统主体（`system:schedule`）发起 `employee_run` 时的求值。
    *
    * 与 `evaluate()`（user 主体）共享同一个纯函数与同一张 `audit_action` 表；G 层读取
@@ -373,8 +444,11 @@ export class EmployeeEvaluationService {
    *   · 员工不存在 / 非 published / 无当前版本 → `EMPLOYEE_NOT_ACTIVE`（纯函数）；
    *   · 无 active system grant 行 → `NO_GRANT`，`details.reasonDetail='SYSTEM_GRANT_MISSING'`；
    *   · G 子集（capability_subset，空 = 不收窄 ⇒ G = E）不含请求能力 → `NOT_IN_GRANT`；
-   *   · E 不含请求能力 → `NOT_IN_EMPLOYEE`（本步只做能力收窄，policy 全 allow）；
-   *   · 通过 → `allow`。grant 行的 `scope_json` 作为资源边界。
+   *   · E 不含请求能力 → `NOT_IN_EMPLOYEE`（policy 四层除 employee 外均 allow）；
+   *   · 能力注册表有启用行 ⇒ employee 层取 `classifyCapabilityPermission(row, "write")`；
+   *     无行 / 查询失败 / disabled ⇒ 过渡回退 allow（details.policySource 归因）；
+   *   · 通过且策略 ask → `ASK_PENDING_APPROVAL`；全 allow → `allow`。
+   * grant 行的 `scope_json` 作为资源边界。
    *
    * 审计：employee 行存在时尽力写 `audit_action`（`principal_id='system:schedule'`、
    * `node_id/thread_id` 为 NULL、`args_hash=sha256(stableKey(args ?? {}))`）；
@@ -458,6 +532,12 @@ export class EmployeeEvaluationService {
           ? `project:${projectId}`
           : "global";
 
+    // R289：ask 策略来源。缺失声明（无行/查询失败/disabled）走过渡回退 allow，
+    // 其余三层保持 allow；ask 由纯函数聚合后自然产出 ASK_PENDING_APPROVAL。
+    const capabilityPolicy = await this.resolveSystemEmployeeCapabilityDecision(
+      params.capabilityKey,
+    );
+
     const evaluation = evaluateEmployeeScope({
       identity: {
         // employee 不存在时仍保留请求的 actor id（纯函数会因 employee 快照为 null 判
@@ -487,10 +567,10 @@ export class EmployeeEvaluationService {
       // S：有会话锚点用其持久化授予（closed ⇒ 空集）；无锚点保持 E∩G 过渡语义。
       sessionCapabilities,
       sessionResourceScope,
-      // 本步只做能力收窄，不接审批：四层策略全部 allow（空集会回落 ask）。
+      // R289：employee 层取能力治理决策；其余三层保持 allow。
       policyLayers: {
         managed: "allow",
-        employee: "allow",
+        employee: capabilityPolicy.decision,
         grant: "allow",
         session: "allow",
       },
@@ -510,6 +590,8 @@ export class EmployeeEvaluationService {
         // R287-C：S 来源归因。thread → 会话锚点持久化授予；none → 过渡语义 E∩G。
         sessionSource: threadSource,
         threadSource,
+        // R289：ask 策略来源归因（capability 行治理决策 vs 过渡回退 allow）。
+        policySource: capabilityPolicy.source,
         // 缺失持久化 system grant → NO_GRANT 的可归因细节（与 user 路径的
         // SYSTEM_PRINCIPAL_PENDING_SLICE_3B 区分：行已落表，这里是真的没授权）。
         ...(systemGrant === null && evaluation.reasonCode === "NO_GRANT"
@@ -571,15 +653,16 @@ export class EmployeeEvaluationService {
   }
 
   /**
-   * R288-A：ask 建单后把审批行 uuid 桥接到**唯一一条未回填**的审计行。
+   * R288-A：ask 建单后把审批行 uuid 桥接到**本次求值**的审计行。
    *
    * 定位四元组 `(employee_id, principal_id, capability_id, args_hash)` +
    * `result_status IS NULL AND approval_id IS NULL`，按创建时间倒序取 1 条。
    * 条件 UPDATE 再钉一次 `approval_id IS NULL`，所以：
    *   · 一次求值调用仍只有一条 audit_action（不 insert、不复制行）；
-   *   · 同一员工并发两次同参调用时，各自建单但只有先到者拿到桥接（后来者
-   *     结果仍可判定，只是 expire 批量回填对那条行不可见——**残余并发边界**，
-   *     不新增列/迁移，靠 terminal 路径的 result_status 回填兜底）。
+   *   · 同一 (会话, 工具, 参数) 的并发调用由稳定审批键 + 唯一约束共用同一张
+   *     审批单；各次调用的审计行**各自**桥接到该 uuid（`IS NULL` 只防覆盖，
+   *     不是竞选唯一一行），expire 批量回填对两条都可见。R289 真 PG 并发
+   *     e2e 已实测钉住；R288 初稿「只有先到者拿到桥接」的推测不成立。
    */
   async linkEmployeeRunAuditApproval(input: {
     approvalKey: string;

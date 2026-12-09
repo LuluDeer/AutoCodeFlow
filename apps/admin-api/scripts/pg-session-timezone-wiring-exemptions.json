@@ -196,6 +196,16 @@
       "file": "apps/admin-api/test/employee-ask-approval-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R288-A ask→真审批真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema（r288ap_*）内，只读写 employee/audit_action/agent_sessions/agent_tool_calls/agent_approvals 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响审批状态/审计终值断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-ask-concurrency-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R289-C 审批并发幂等真 PG 夹具：admin + 业务两个 DataSource 与 TypeOrmModule.forRoot 均在独立 schema（r289conc_*）内自建，只读写 employee/audit_action/agent_sessions/agent_tool_calls/agent_approvals 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响唯一键约束/审批状态/台账与审计终值断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-ask-policy-source-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R289 ask 策略来源真 PG 夹具：admin + 业务 DataSource 与 TypeOrmModule.forRoot 均在独立 schema（r289ps_*）内自建，跑真迁移后只读写 capabilities/employee/employee_version/employee_grant/audit_action 自己的行；断言的是能力治理决策映射与审计终值，时间列全为 timestamptz，会话时区不影响结论"
     }
   ]
 }

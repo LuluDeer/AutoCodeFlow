@@ -3,12 +3,35 @@
  * 真 PG 隔离断言在 test/r288-memory-context-real-pg.e2e-spec.ts。
  */
 import {
+  PRIVATE_MEMORY_CONTENT_MAX_CHARS,
   PRIVATE_MEMORY_CONTEXT_MAX_ROWS,
+  PRIVATE_MEMORY_CONTEXT_TOKEN_BUDGET,
   renderPrivateMemoryContext,
   resolvePrivateMemorySubject,
   setPrivateMemoryContextPorts,
   withPrivateMemoryContext,
 } from "../private-memory-context";
+
+/** 与被测模块同口径的估算器，用来钉住「默认 800」的临界点而不是凭感觉取数。 */
+function estimateTokens(text: string): number {
+  let cjk = 0;
+  let other = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (
+      (code >= 0x2e80 && code <= 0x9fff) ||
+      (code >= 0xac00 && code <= 0xd7af) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xff00 && code <= 0xffef) ||
+      code >= 0x1f300
+    ) {
+      cjk += 1;
+    } else {
+      other += 1;
+    }
+  }
+  return cjk + Math.ceil(other / 4);
+}
 
 afterEach(() => setPrivateMemoryContextPorts(null));
 
@@ -180,5 +203,165 @@ describe("withPrivateMemoryContext — 隔离与 fail-closed", () => {
       ),
     ).toBe("BASE");
     expect(failing.onError).toHaveBeenCalled();
+  });
+});
+
+describe("renderPrivateMemoryContext — 默认 800 token 预算临界", () => {
+  /** 4 条：3×200 汉字 + 1×169 汉字 + 标题，渲染态恰好 800 token。 */
+  const EXACT_ROWS = [
+    { content: "甲".repeat(200) },
+    { content: "乙".repeat(200) },
+    { content: "丙".repeat(200) },
+    { content: "丁".repeat(169) },
+  ];
+
+  it("恰好装满预算时四条全保留（默认常量就是 800）", () => {
+    expect(PRIVATE_MEMORY_CONTEXT_TOKEN_BUDGET).toBe(800);
+    const section = renderPrivateMemoryContext(EXACT_ROWS);
+    // 渲染函数最后 trimEnd；补回行尾换行就是它内部判定用的累计值。
+    expect(estimateTokens(section + "\n")).toBe(
+      PRIVATE_MEMORY_CONTEXT_TOKEN_BUDGET,
+    );
+    expect(section.split("\n")).toHaveLength(5); // 标题 + 4 条
+    expect(section).toContain("丁".repeat(169));
+  });
+
+  it("再多一行即整行停止：前缀逐字不变，且总量不超预算", () => {
+    const section = renderPrivateMemoryContext([
+      ...EXACT_ROWS,
+      { content: "戊".repeat(10) },
+    ]);
+    expect(section).not.toContain("戊");
+    expect(section).toBe(renderPrivateMemoryContext(EXACT_ROWS));
+    expect(estimateTokens(section)).toBeLessThanOrEqual(800);
+  });
+});
+
+describe("renderPrivateMemoryContext — UTF-16 与单条字符上限", () => {
+  it("默认单条上限 200 字符：超长正文截断并加省略号", () => {
+    expect(PRIVATE_MEMORY_CONTENT_MAX_CHARS).toBe(200);
+    const section = renderPrivateMemoryContext([{ content: "甲".repeat(500) }]);
+    expect(section).toContain("甲".repeat(200) + "…");
+    expect(section).not.toContain("甲".repeat(201));
+  });
+
+  it("截断落在 surrogate pair 中间时回退一个 code unit，不产出半个代理对", () => {
+    // 199 个 ASCII + 一对 emoji：第 200 个 code unit 正好是低位代理。
+    const section = renderPrivateMemoryContext(
+      [{ content: "a".repeat(199) + "😀" + "tail" }],
+      { maxCharsPerMemory: 200 },
+    );
+    expect(section).toContain("a".repeat(199) + "…");
+    expect(section).not.toContain("tail");
+    const hasLoneSurrogate = Array.from(section).some((ch) => {
+      const cp = ch.codePointAt(0) ?? 0;
+      return cp >= 0xd800 && cp <= 0xdfff;
+    });
+    expect(hasLoneSurrogate).toBe(false);
+  });
+
+  it("完整的 surrogate pair 落在 200 字符内时原样保留", () => {
+    const section = renderPrivateMemoryContext(
+      [{ content: "a".repeat(198) + "😀" + "tail" }],
+      { maxCharsPerMemory: 200 },
+    );
+    expect(section).toContain("a".repeat(198) + "😀…");
+    expect(section).not.toContain("tail");
+  });
+});
+
+describe("withPrivateMemoryContext — 失败路径零注入且不改既有 system 正文", () => {
+  const BASE = "SYSTEM LINE 1\nSYSTEM LINE 2\nSYSTEM LINE 3";
+  const SESSION = {
+    kind: "employee_run",
+    createdBy: "user:alice",
+    contextJson: { employeeId: "emp-1" },
+  };
+
+  it("resolveOwnerUserId 抛错 → 正文逐字不变、listPrivate 零调用", async () => {
+    const ports = {
+      listPrivate: jest.fn(async () => ({ data: [{ content: "LEAK" }] })),
+      resolveOwnerUserId: jest.fn(async (): Promise<number | null> => {
+        throw new Error("user service down");
+      }),
+      onError: jest.fn(),
+    };
+    setPrivateMemoryContextPorts(ports);
+    await expect(withPrivateMemoryContext(SESSION, BASE)).resolves.toBe(BASE);
+    expect(ports.listPrivate).not.toHaveBeenCalled();
+    expect(ports.onError).toHaveBeenCalled();
+  });
+
+  it("listPrivate 抛错 → 正文逐字不变，错误口拿得到诊断", async () => {
+    const ports = {
+      listPrivate: jest.fn(async () => {
+        throw new Error("pg down");
+      }),
+      resolveOwnerUserId: jest.fn(async () => 1),
+      onError: jest.fn(),
+    };
+    setPrivateMemoryContextPorts(ports);
+    await expect(withPrivateMemoryContext(SESSION, BASE)).resolves.toBe(BASE);
+    expect(ports.onError).toHaveBeenCalledWith(
+      expect.stringContaining("pg down"),
+    );
+  });
+
+  it("查不到用户 → 正文逐字不变，不触达 listPrivate / onError", async () => {
+    const ports = {
+      listPrivate: jest.fn(async () => ({ data: [{ content: "LEAK" }] })),
+      resolveOwnerUserId: jest.fn(async () => null),
+      onError: jest.fn(),
+    };
+    setPrivateMemoryContextPorts(ports);
+    await expect(withPrivateMemoryContext(SESSION, BASE)).resolves.toBe(BASE);
+    expect(ports.listPrivate).not.toHaveBeenCalled();
+    expect(ports.onError).not.toHaveBeenCalled();
+  });
+});
+
+describe("private 记忆上下文 — 只读端口，无 writeback", () => {
+  it("渲染函数是纯函数：不修改入参，重复渲染逐字一致", () => {
+    const row = Object.freeze({ content: "MEM" });
+    const rows = Object.freeze([row]);
+    const first = renderPrivateMemoryContext(rows);
+    expect(renderPrivateMemoryContext(rows)).toBe(first);
+    expect(row.content).toBe("MEM");
+    expect(rows).toHaveLength(1);
+  });
+
+  it("上下文适配面只触碰 listPrivate / resolveOwnerUserId，没有写端口", async () => {
+    const impl = {
+      listPrivate: jest.fn(async () => ({ data: [{ content: "ALICE_ONLY" }] })),
+      resolveOwnerUserId: jest.fn(async () => 1),
+      onError: jest.fn(),
+    };
+    expect(Object.keys(impl).sort()).toEqual([
+      "listPrivate",
+      "onError",
+      "resolveOwnerUserId",
+    ]);
+    const touched: string[] = [];
+    const readOnlyPort = new Proxy(impl, {
+      get(target, prop, receiver) {
+        const key = String(prop);
+        touched.push(key);
+        if (
+          key !== "listPrivate" &&
+          key !== "resolveOwnerUserId" &&
+          key !== "onError"
+        ) {
+          throw new Error(`unexpected write port access: ${key}`);
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    setPrivateMemoryContextPorts(readOnlyPort);
+    const out = await withPrivateMemoryContext(
+      { createdBy: "user:alice", contextJson: { employeeId: "emp-1" } },
+      "BASE",
+    );
+    expect(out).toContain("ALICE_ONLY");
+    expect(touched.sort()).toEqual(["listPrivate", "resolveOwnerUserId"]);
   });
 });

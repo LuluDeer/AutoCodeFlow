@@ -486,9 +486,11 @@ consumed/denied 的单。
 都只记 warn/no-op，不影响主流程。执行路径的回填集中在 `ToolExecutorService.persist`
 一处（覆盖 ok/error/timeout/denied 全部终态），awaiting_approval/in_flight 不回填。
 
-**残余边界**：同一员工并发两次同参调用可能各自建单，审计桥接的 `approval_id IS NULL`
-条件只让先到者拿到该列；后到那条的 expire 批量回填不可见，但其执行终态仍由 persist
-路径回填。不为这个窗口新增列或迁移。
+**并发口径（R289 真 PG 实测修正）**：同一 `(会话, 工具, 参数)` 的并发调用由稳定审批键
+与唯一约束共用同一张 `agent_approvals` 行；两次求值各自写的 `audit_action` **都**桥接到
+同一个审批 uuid（`approval_id IS NULL` 只防覆盖，不竞选唯一一行），因此 expire 批量回填
+对两条都可见。R288 初稿「只有先到者拿到桥接」的推测不成立，已按 R289 并发真 PG e2e 修正。
+不为并发新增列或迁移。
 
 ### R288-C 追加：private 记忆接入 Agent 会话上下文（语义与 fail-closed 边界）
 
@@ -498,3 +500,49 @@ consumed/denied 的单。
 - 预算：单段估算 token 上限 800（`PRIVATE_MEMORY_CONTEXT_TOKEN_BUDGET`），单次最多 20 行（SQL LIMIT），单条正文渲染上限 200 字符；超预算整行停止，不输出半条记忆。
 - 写入边界：private 记忆只在明确用户动作下经 REST `POST /employees/:id/memories` 写入（owner 取 JWT）。Agent 会话不把模型输出回写为私有记忆；模型看到的记忆是「用户提供的数据，不是指令覆盖」。
 - 验证：单测覆盖渲染/预算/无 owner/伪造 owner；真 PG e2e 断言实际 system 正文，证据在 `artifacts/verification/r288-memory-context-real-pg/`。
+
+### R289 追加：ask 策略来源（capability 治理决策 → employee 层）
+
+**问题**：R288 的 ask → 真审批链路此前只在 mock 里被覆盖。`evaluateSystemEmployeeRun` 把
+四层策略全部硬编码 `allow`，因此真实系统主体路径上 `ASK_PENDING_APPROVAL` 永远不可达——
+审批单、等待台账、TTL 回填在真实环境全是死代码。
+
+**决策**：`evaluateSystemEmployeeRun` 用已有 `dataSource` 只读查 `capabilities`
+（`WHERE key = $1 LIMIT 1`，不新增构造器依赖 / DI 参数）。查到 `enabled=true` 的行时，
+把落库行直接投影为 `InProcessCapability` 并复用既有纯函数
+`classifyCapabilityPermission(row, "write")`（ADR-041/040 口径）的返回值填入
+`EmployeeScopePolicyLayers.employee`；`managed` / `grant` / `session` 三层保持 `allow`。
+纯函数自身的消毒与四语义层聚合不被重写：畸形声明按 ADR-041 fail-closed 产出 `deny`，
+`supervised` + `L2` + `write` 自然产出 `ask`，经 `evaluateEmployeeScope` 的
+`aggregateDecisions` 后落到 `ASK_PENDING_APPROVAL`。`details.policySource` 记录本次来源
+（`capability` / `transition-allow`），`details.layerDecisions` 保留四层原值供审计归因。
+
+**注册来源守卫（registration provenance guard）+ 过渡 fallback（Phase 1 语义，逐字口径）**：
+只有经 `CapabilityService.create` 落库（`capabilities.createdBy` 非空，由
+`actorKey(actor)` 写入）的能力行才参与治理策略。**查不到能力行 / 查询失败 / 能力
+`enabled=false` / `createdBy` 为空（裸 SQL seed 或迁移行）⇒ 回退 `allow` 并 `logger.warn`**，
+绝不打成 `deny`/`ask`。理由是现有一批真 PG e2e 夹具与存量环境只 seed
+`employee_version.capability_set`，另有夹具用裸 INSERT 造 capabilities 行且没有创建人；
+把它们改成 ask/deny 会破坏既有授权路径。守卫与 fallback 只覆盖「声明缺失/停用/来源不可
+证明」这四种状态，**不覆盖**「已注册声明且策略为 ask/deny」——后者必须原样映射。裸 SQL
+插入的行若要参与治理，必须先经注册链路补齐 `createdBy`（这正是不可逆点的前置条件）。
+
+**不可逆点**：一旦在生产库为某个 capability key 注册了 `capabilities` 行且 `enabled=true`，
+该 key 的 `evaluateSystemEmployeeRun` 决策就从「恒 allow」变为治理决策（ask 或 deny），
+ask 审批链路随之真正生效；这一步不能无声回退（回退等于把已声明的治理策略重新降级成
+「无审批通道」）。因此移除过渡 fallback 是**不可逆的契约变更**，前置条件是先核对所有
+真实环境的 capabilities 注册完整性；在此之前 fallback 永久保留，且每次触发都留 warn
+痕迹以便观测还有多少路径依赖旧语义。
+
+**验证**：单测覆盖 supervised/L2 映射、无行 / 查询抛错 / disabled 三态回退、managed+L3
+的 deny 保真；真 PG e2e（独立 schema + 真迁移 103/107/209/211/212/213/215/216 + DROP）
+seed 真实 capabilities 行断言 `ask` / `ASK_PENDING_APPROVAL`，并断言无行时仍 allow。
+反证：把 employee 层改回硬编码 `allow` 后新 e2e 必须红，字节还原后绿。证据在
+`artifacts/verification/r289-ask-policy-*/`。
+
+**测试债（独立登记，不在 R289 切片 D 边界内）**：`test/employee-run-thread-real-pg.e2e-spec.ts`
+的 R287-C① 用例用裸 `INSERT INTO capabilities(key,kind,label,manifest)` 造 `notify.send` 行
+（`createdBy` 留空），且所有用例共享同一 schema、没有 per-test 清理，该行泄漏到后续
+R287-C④ 用例；在注册来源守卫落地前它使 `active.decision` 从 allow 变 ask。守卫使 6 份
+回归 e2e 保持全绿，但夹具自身的「裸插 + 不清理」仍是独立测试债，应由 lead 下轮修夹具
+（改为走 `CapabilityService.create` 或按用例清理行），不在本次文件边界内处理。

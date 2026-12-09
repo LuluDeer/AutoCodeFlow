@@ -37,8 +37,10 @@ function harness(
   return { ctl, sessions };
 }
 
-async function deny(ctl: AgentController): Promise<void> {
-  await (
+async function deny(
+  ctl: AgentController,
+): Promise<{ resumed: boolean; reason?: string }> {
+  return await (
     ctl as unknown as {
       applyApprovalDecisionEffects(input: {
         sessionId: string;
@@ -46,7 +48,7 @@ async function deny(ctl: AgentController): Promise<void> {
         decision: "granted" | "denied";
         decidedBy: string;
         session: unknown;
-      }): Promise<unknown>;
+      }): Promise<{ resumed: boolean; reason?: string }>;
     }
   ).applyApprovalDecisionEffects({
     sessionId: SESSION,
@@ -77,14 +79,68 @@ describe("R288-A · controller deny 分支的审计终态回填", () => {
     expect(order).toEqual(["settle", `backfill:${KEY}:rejected`]);
   });
 
-  it("回填失败只 warn，不改变 deny 的既有返回值", async () => {
-    const backfill = jest.fn(async () => {
+  it("回填抛错：deny 返回值、settle 副作用与调用次序逐字不变", async () => {
+    const order: string[] = [];
+    const failing = jest.fn(async () => {
+      order.push("backfill:throw");
       throw new Error("db down");
     });
-    const { ctl } = harness(backfill);
+    const okBackfill = jest.fn(async () => {
+      order.push("backfill:ok");
+      return 1;
+    });
+    const failedHarness = harness(failing);
+    const controlHarness = harness(okBackfill);
+    for (const { sessions } of [failedHarness, controlHarness]) {
+      sessions.settleToolCallByApprovalId.mockImplementation(async () => {
+        order.push("settle");
+        return 1;
+      });
+    }
 
-    await deny(ctl);
-    expect(backfill).toHaveBeenCalledTimes(1);
+    const failedResult = await deny(failedHarness.ctl);
+
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(failing).toHaveBeenCalledWith(KEY, "rejected");
+    // 回填发生在 settle 之后；回填抛错不能让 settle 消失或提前。
+    expect(order.slice(0, 2)).toEqual(["settle", "backfill:throw"]);
+    expect(
+      failedHarness.sessions.settleToolCallByApprovalId,
+    ).toHaveBeenCalledWith(
+      KEY,
+      "denied",
+      `已被 alice 人工拒绝（审批单 ${KEY}）——不得重试同一调用`,
+    );
+
+    const controlResult = await deny(controlHarness.ctl);
+    expect(failedResult).toEqual(controlResult);
+    expect(failedResult).toEqual({
+      resumed: false,
+      reason: "会话不在 waiting_input（failed），未自动恢复",
+    });
+    expect(
+      controlHarness.sessions.settleToolCallByApprovalId.mock.calls,
+    ).toEqual(failedHarness.sessions.settleToolCallByApprovalId.mock.calls);
+    expect(controlHarness.sessions.tryAppendEvent.mock.calls).toEqual(
+      failedHarness.sessions.tryAppendEvent.mock.calls,
+    );
+  });
+
+  it("ModuleRef.get 自身抛错也被吞：deny 返回值与 settle 不变", async () => {
+    const { ctl, sessions } = harness(jest.fn());
+    Object.defineProperty(ctl, "moduleRef", {
+      value: {
+        get: jest.fn(() => {
+          throw new Error("di down");
+        }),
+      },
+    });
+
+    await expect(deny(ctl)).resolves.toEqual({
+      resumed: false,
+      reason: "会话不在 waiting_input（failed），未自动恢复",
+    });
+    expect(sessions.settleToolCallByApprovalId).toHaveBeenCalledTimes(1);
   });
 
   it("ModuleRef 缺席（既有定位装配）时安全 no-op", async () => {

@@ -21,6 +21,9 @@ interface FakeState {
   nodes: any[];
   auditRows: any[];
   auditFails?: boolean;
+  /** R289：capabilities 注册表假行；缺省空数组 = 查不到能力行。 */
+  capabilities?: any[];
+  capabilityQueryFails?: boolean;
 }
 
 function matchWhere(row: any, where: any): boolean {
@@ -70,6 +73,13 @@ function makeService(state: FakeState) {
     query: jest.fn(async (sql: string, params: unknown[]) => {
       if (sql.includes('"node"')) {
         return state.nodes.filter((row) => row.id === params[0]).slice(0, 1);
+      }
+      if (sql.includes('"capabilities"')) {
+        if (state.capabilityQueryFails)
+          throw new Error("capabilities unavailable");
+        return (state.capabilities ?? [])
+          .filter((row) => row.key === params[0])
+          .slice(0, 1);
       }
       return [];
     }),
@@ -638,6 +648,144 @@ describe("EmployeeEvaluationService.evaluateSystemEmployeeRun（R287-B 持久化
     const result = await run(service, { args: {} });
 
     expect(result.decision).toBe("allow");
+  });
+});
+
+describe("EmployeeEvaluationService.evaluateSystemEmployeeRun R289 ask 策略来源（假仓储）", () => {
+  const systemParams = {
+    employeeId: "emp-1",
+    projectId: null,
+    capabilityKey: "notify.send",
+  } as any;
+
+  it("capabilities 行 supervised/L2 enabled ⇒ employee 层 ask，decision=ask / ASK_PENDING_APPROVAL", async () => {
+    const state = baseState();
+    state.capabilities = [
+      {
+        key: "notify.send",
+        kind: "agent",
+        scope: { mode: "supervised", guidance: "L2" },
+        attestation: null,
+        enabled: true,
+        createdBy: "r289-unit",
+      },
+    ];
+    const { service, dataSource } = makeService(state);
+
+    const result = await service.evaluateSystemEmployeeRun(systemParams);
+
+    expect(result.decision).toBe("ask");
+    expect(result.reasonCode).toBe("ASK_PENDING_APPROVAL");
+    expect(result.details.policySource).toBe("capability");
+    expect(result.details.layerDecisions).toMatchObject({
+      managed: "allow",
+      employee: "ask",
+      grant: "allow",
+      session: "allow",
+    });
+    expect(dataSource.query).toHaveBeenCalledWith(
+      expect.stringContaining('FROM "capabilities"'),
+      ["notify.send"],
+    );
+    expect(state.auditRows[0]).toMatchObject({
+      decision: "ask",
+      reasonCode: "ASK_PENDING_APPROVAL",
+    });
+  });
+
+  it("无 capabilities 行 ⇒ 过渡回退 allow + policySource=transition-allow（兼容底线）", async () => {
+    const state = baseState();
+    const { service } = makeService(state);
+
+    const result = await service.evaluateSystemEmployeeRun(systemParams);
+
+    expect(result.decision).toBe("allow");
+    expect(result.reasonCode).toBeNull();
+    expect(result.details.policySource).toBe("transition-allow");
+    expect(result.details.layerDecisions).toMatchObject({ employee: "allow" });
+  });
+
+  it("capabilities 查询抛错 ⇒ best-effort 回退 allow，不阻断求值", async () => {
+    const state = baseState();
+    state.capabilities = [
+      {
+        key: "notify.send",
+        kind: "agent",
+        scope: { mode: "supervised", guidance: "L2" },
+        enabled: true,
+        createdBy: "r289-unit",
+      },
+    ];
+    state.capabilityQueryFails = true;
+    const { service } = makeService(state);
+
+    const result = await service.evaluateSystemEmployeeRun(systemParams);
+
+    expect(result.decision).toBe("allow");
+    expect(result.details.policySource).toBe("transition-allow");
+    expect(state.auditRows[0]).toMatchObject({ decision: "allow" });
+  });
+
+  it("capabilities 行 disabled ⇒ 回退 allow + policySource=transition-allow", async () => {
+    const state = baseState();
+    state.capabilities = [
+      {
+        key: "notify.send",
+        kind: "agent",
+        scope: { mode: "supervised", guidance: "L2" },
+        enabled: false,
+        createdBy: "r289-unit",
+      },
+    ];
+    const { service } = makeService(state);
+
+    const result = await service.evaluateSystemEmployeeRun(systemParams);
+
+    expect(result.decision).toBe("allow");
+    expect(result.details.policySource).toBe("transition-allow");
+  });
+
+  it("capabilities 行 createdBy 为空（裸 SQL seed）⇒ 注册来源守卫回退 allow", async () => {
+    const state = baseState();
+    state.capabilities = [
+      {
+        key: "notify.send",
+        kind: "skill",
+        scope: { mode: "supervised", guidance: "L2" },
+        enabled: true,
+        createdBy: null,
+      },
+    ];
+    const { service } = makeService(state);
+
+    const result = await service.evaluateSystemEmployeeRun(systemParams);
+
+    expect(result.decision).toBe("allow");
+    expect(result.reasonCode).toBeNull();
+    expect(result.details.policySource).toBe("transition-allow");
+    expect(result.details.layerDecisions).toMatchObject({ employee: "allow" });
+  });
+
+  it("capabilities 行 managed+L3 ⇒ 纯函数 deny 原样映射 employee 层（POLICY_DENY）", async () => {
+    const state = baseState();
+    state.capabilities = [
+      {
+        key: "notify.send",
+        kind: "agent",
+        scope: { mode: "managed", guidance: "L3" },
+        attestation: null,
+        enabled: true,
+        createdBy: "r289-unit",
+      },
+    ];
+    const { service } = makeService(state);
+
+    const result = await service.evaluateSystemEmployeeRun(systemParams);
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("POLICY_DENY");
+    expect(result.details.policySource).toBe("capability");
+    expect(result.details.layerDecisions).toMatchObject({ employee: "deny" });
   });
 });
 

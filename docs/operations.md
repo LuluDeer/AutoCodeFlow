@@ -1271,6 +1271,8 @@ find ./data/executor-logs -name '*.log' -mtime +90 -delete
 - **异常掉线风暴**：`rate(autoflow_node_heartbeat_sweep_total{outcome="offline"}[15m]) > 0.05` ⇒ 大量节点心跳超时（网络抖动 / 执行器批量离线），`NODE_HEARTBEAT_TIMEOUT_MS` 调得过小会放大此信号。
 - **线程收敛活跃**：`increase(autoflow_employee_thread_sweep_total{outcome="closed"}[1h]) > 0` 通常为健康收敛；若长期为 0 且 `no_candidate` 也为 0，说明 sweep 未真正运行。
 
+**接线状态（R289）**：以上建议已落地为 `config/monitoring/alerts.yml` 的三条规则 `AUTOFLOW_SWEEP_STALLED` / `AUTOFLOW_SWEEP_ERROR` / `AUTOFLOW_NODE_SWEEP_OFFLINE_STORM`（阅读版 `docs/observability/alerting-rules.yml` 同步）；其中停摆判据先排除 `leader_skipped` 再求和（否则 follower 的每 tick +1 会掩盖真停摆），掉线风暴按「每 tick 恒 +1」口径改用 1h `increase >= 3`（原建议 `rate(...[15m]) > 0.05` 在该口径下理论不可达），线程 sweep 的「长期无 `closed`/`no_candidate`」由停摆 + error 两条联合覆盖，不另设重复告警。
+
 相关环境变量：`NODE_HEARTBEAT_TIMEOUT_MS`（默认 180000ms，显式配置必须 30000..3600000；Joi 启动期拒绝越界，resolver 对绕过 ConfigModule 的调用仍 clamp）。
 
 ### 接入 Grafana
