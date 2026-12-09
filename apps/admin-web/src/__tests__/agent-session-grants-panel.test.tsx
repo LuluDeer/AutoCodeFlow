@@ -17,6 +17,10 @@
  *    stale 行不含「当前策略有效」；
  * ⑧ 旧响应无 `policyState` 字段（fixture 删除）⇒ 回落 unknown，不当成 current/stale；
  * ⑨ stale / unknown 行仍渲染可点的撤销按钮（disabled 仅由 `revokingKey` 生效）。
+ *
+ * R301 自动刷新 + 展示排序：
+ * ⑩ `refreshToken` 变化 ⇒ `listSessionGrants` 从 1 次变 2 次，旧表格保留（不闪空态）；
+ * ⑪ 故意打乱的混合行 ⇒ DOM 顺序 stale(早到期) → stale(晚到期) → unknown → current。
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent, within, act } from '@testing-library/react';
@@ -234,5 +238,34 @@ describe('R296 / R298 · SessionGrantsPanel', () => {
     const modalSpy = vi.spyOn(confirmModal, 'confirm');
     fireEvent.click(staleBtn);
     await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('⑩ refreshToken 变化 ⇒ 重拉列表（旧表格保留，不闪空态）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([grantOf()]);
+    const { rerender } = render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('task_restart');
+    await waitFor(() => expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(1));
+
+    rerender(<SessionGrantsPanel sessionId="s-wait" refreshToken={1} />);
+    await waitFor(() => expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(2));
+    // 重拉期间不打回 loading：旧工具名仍在 DOM 上
+    expect(await screen.findByText('task_restart')).toBeTruthy();
+  });
+
+  it('⑪ stale 优先排序：stale(早到期) → stale(晚到期) → unknown → current（仅展示层）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([
+      grantOf({ approvalKey: 'k-current', toolName: 'tool_current', policyState: 'current', expiresAt: '2026-01-03T00:00:00Z' }),
+      grantOf({ approvalKey: 'k-stale-late', toolName: 'tool_stale_late', policyState: 'stale', expiresAt: '2026-01-05T00:00:00Z' }),
+      grantOf({ approvalKey: 'k-unknown', toolName: 'tool_unknown', policyState: 'unknown', expiresAt: '2026-01-04T00:00:00Z' }),
+      grantOf({ approvalKey: 'k-stale-early', toolName: 'tool_stale_early', policyState: 'stale', expiresAt: '2026-01-02T00:00:00Z' }),
+    ]);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('tool_current');
+
+    // 按 data-row-key 取 body 行顺序（表头无该属性，自然过滤）；不依赖类名。
+    const rowKeys = screen.getAllByRole('row')
+      .map((r) => r.getAttribute('data-row-key'))
+      .filter((k): k is string => k !== null);
+    expect(rowKeys).toEqual(['k-stale-early', 'k-stale-late', 'k-unknown', 'k-current']);
   });
 });

@@ -1308,7 +1308,8 @@ export default function AgentSessionsPage() {
                     ) : approvalsState === 'loading' ? (
                       <Text type="secondary">{t('agents.approvalsLoading')}</Text>
                     ) : <>
-                      <SessionGrantsPanel sessionId={detail.id} />
+                      {/* R301：信号取 pending 计数而非 approvals.length——后端 listForSession 不按 status 过滤，grant/deny 后单子仍在数组、长度不变，length 作信号不触发重拉；pending 数处置后减少、新单出现时增加。 */}
+                      <SessionGrantsPanel sessionId={detail.id} refreshToken={approvals.filter((a) => a.status === 'pending').length} />
                       {approvalKey !== null && <Paragraph>
                         <Text>{visibleApprovals.length ? t('agents.approval.linked') : t('agents.approval.notFound')}</Text>{' '}
                         <Button type="link" size="small" onClick={() => selectTab('approvals')}>{t('agents.approval.showAll')}</Button>

@@ -20,7 +20,7 @@
  * · 卸载后不 setState：effect 用 AbortController，在途请求 abort 后不再落状态；
  * · 时间格式化复用 `utils/timeFormat` 的 `formatDateTime`，不裸调 toLocaleString。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { agentApi, type AgentSessionGrant } from '../../api/agent';
@@ -32,6 +32,16 @@ const { Text, Paragraph } = Typography;
 
 interface SessionGrantsPanelProps {
   sessionId: string;
+  /**
+   * R301 · 审批处置后由页面传入的刷新信号（页面实际传 **pending 审批单计数**）。
+   *
+   * 为什么不是 `approvals.length`：后端 `listForSession` 的 where 只有
+   * `{ sessionId, scope:'once' }`，不按 status 过滤——一张 pending 单被 grant/deny
+   * 后仍在数组里，只是 status 变了，长度恒定 ⇒ 用它当信号不会触发重拉。
+   *
+   * 变化只重拉列表；**不把面板打回 loading**——在途请求 abort 后，旧表格保留到新数据回来。
+   */
+  refreshToken?: number;
 }
 
 type GrantsState =
@@ -45,7 +55,18 @@ function digestShort(digest: string | null): string {
   return `${digest.slice(0, 8)}…`;
 }
 
-export default function SessionGrantsPanel({ sessionId }: SessionGrantsPanelProps) {
+/**
+ * R301 展示层排序权重：`stale` 排最前——策略已变，这些授权最需要撤销 / 重新审批，
+ * 不该埋在列表底部；`unknown` 次之（无法判断可用性，需人工看）；`current` 垫底。
+ */
+const POLICY_RANK: Record<'stale' | 'unknown' | 'current', number> = { stale: 0, unknown: 1, current: 2 };
+
+function policyRank(grant: AgentSessionGrant): number {
+  const state = grant.policyState ?? 'unknown';
+  return POLICY_RANK[state] ?? POLICY_RANK.unknown;
+}
+
+export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionGrantsPanelProps) {
   const { t } = useTranslation();
   const [state, setState] = useState<GrantsState>({ status: 'loading' });
   const [reloadToken, setReloadToken] = useState(0);
@@ -70,7 +91,8 @@ export default function SessionGrantsPanel({ sessionId }: SessionGrantsPanelProp
     const ac = new AbortController();
     void load(ac.signal);
     return () => ac.abort();
-  }, [load, reloadToken]);
+    // refreshToken 变化即重拉（审批处置后的自动刷新信号）；effect 重跑时 abort 上一次在途请求。
+  }, [load, reloadToken, refreshToken]);
 
   /** 撤销在途的行键（防重入：在途期间该行按钮 loading + disabled）。 */
   const [revokingKey, setRevokingKey] = useState<string | null>(null);
@@ -114,6 +136,20 @@ export default function SessionGrantsPanel({ sessionId }: SessionGrantsPanelProp
     });
   };
 
+  // R301 · 展示层稳定排序：stale → unknown → current；同状态内按 expiresAt 升序，null 视为最后。
+  // 只影响渲染：不写回 state，也不改后端返回顺序契约（后端仍是 expiresAt ASC）。
+  const sortedGrants = useMemo(() => {
+    if (state.status !== 'ready') return [];
+    return [...state.grants].sort((a, b) => {
+      const byRank = policyRank(a) - policyRank(b);
+      if (byRank !== 0) return byRank;
+      const ea = a.expiresAt === null ? Number.POSITIVE_INFINITY : Date.parse(a.expiresAt);
+      const eb = b.expiresAt === null ? Number.POSITIVE_INFINITY : Date.parse(b.expiresAt);
+      // sort 稳定：同状态、同到期时间（含 null）保持原相对顺序。
+      return ea - eb;
+    });
+  }, [state]);
+
   if (state.status === 'loading') {
     return <Paragraph><Text type="secondary">{t('agents.grants.loading')}</Text></Paragraph>;
   }
@@ -143,7 +179,7 @@ export default function SessionGrantsPanel({ sessionId }: SessionGrantsPanelProp
         rowKey="approvalKey"
         size="small"
         pagination={false}
-        dataSource={state.grants}
+        dataSource={sortedGrants}
         columns={[
           {
             title: t('agents.grants.col.tool'),
