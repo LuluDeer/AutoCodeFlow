@@ -1,7 +1,12 @@
 import { Test } from "@nestjs/testing";
 import { NotFoundException } from "@nestjs/common";
 import { validate } from "class-validator";
-import { ApiKeysController, SetSpendLimitDto } from "../api-keys.controller";
+import { plainToInstance } from "class-transformer";
+import {
+  ApiKeysController,
+  CreateApiKeyDto,
+  SetSpendLimitDto,
+} from "../api-keys.controller";
 import { ApiKeysService } from "../api-keys.service";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
@@ -167,6 +172,64 @@ describe("AUTH-03 ApiKeysController", () => {
     await expect(
       controller.setSpendLimit(404, { spendLimit: 1 } as any, ADMIN, {} as any),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  // E-01（D-35）：scopes 词表白名单——只接受 task:trigger / task:logs 的
+  // 非空组合，拒绝未知词与空值；省略字段必须仍被 @IsOptional 放行（Transform
+  // 不得把 undefined 变成 ""）。
+  describe("CreateApiKeyDto scopes 词表校验", () => {
+    const validateScopes = async (scopes: unknown) => {
+      const dto = plainToInstance(CreateApiKeyDto, {
+        name: "ci-key",
+        scope: "trigger",
+        ...(scopes === undefined ? {} : { scopes }),
+      });
+      const errors = await validate(dto);
+      return {
+        ok: errors.length === 0,
+        scopes: (dto as CreateApiKeyDto).scopes,
+        messages: errors
+          .filter((e) => e.property === "scopes")
+          .flatMap((e) => Object.values(e.constraints ?? {})),
+      };
+    };
+
+    it.each([
+      undefined,
+      "task:trigger",
+      "task:logs",
+      "task:trigger task:logs",
+      "  task:logs   task:trigger  ",
+      ["task:trigger", "task:logs"],
+    ])("合法输入通过：%p", async (value) => {
+      expect((await validateScopes(value)).ok).toBe(true);
+    });
+
+    it("省略 scopes → 保持 undefined 且通过（@IsOptional 不被 Transform 破坏）", async () => {
+      const res = await validateScopes(undefined);
+      expect(res.ok).toBe(true);
+      expect(res.scopes).toBeUndefined();
+    });
+
+    it("空白归一化：多余空格折叠为单空格", async () => {
+      const res = await validateScopes("  task:trigger   task:logs ");
+      expect(res.ok).toBe(true);
+      expect(res.scopes).toBe("task:trigger task:logs");
+    });
+
+    it.each([
+      "",
+      "   ",
+      "task:trigger foo",
+      "task:logs unknown:scope",
+      "task:trigger, task:logs",
+      "task:Trigger",
+      "task:trigger task:logs;task:trigger",
+    ])("非法输入拒绝：%p", async (value) => {
+      const res = await validateScopes(value);
+      expect(res.ok).toBe(false);
+      expect(res.messages.join(" ")).toContain("task:trigger / task:logs");
+    });
   });
 
   it("SetSpendLimitDto 校验：负数/非整数/超上限被拒，null 清除与合法值通过", async () => {

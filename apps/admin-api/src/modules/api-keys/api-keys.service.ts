@@ -31,7 +31,7 @@ export interface CreateApiKeyInput {
   username?: string | null;
   name: string;
   scope: ApiKeyScope;
-  /** NF-01: extra narrow-domain scopes (word list, e.g. "task:trigger"). */
+  /** NF-01 / E-01: extra narrow-domain scopes (word list, e.g. "task:trigger task:logs"). */
   scopes?: string | null;
   /** Days until expiry; omit/0/null = never expires. */
   expiresInDays?: number | null;
@@ -60,7 +60,7 @@ export interface ApiKeyView {
   name: string;
   keyPrefix: string;
   scope: ApiKeyScope;
-  /** NF-01: extra narrow-domain scopes (word list, e.g. "task:trigger"). */
+  /** NF-01 / E-01: extra narrow-domain scopes (word list, e.g. "task:trigger task:logs"). */
   scopes: string[];
   /** N19: spend cap; null = 无限。存于 scopes 词表的 `spend:<n>` 词。 */
   spendLimit: number | null;

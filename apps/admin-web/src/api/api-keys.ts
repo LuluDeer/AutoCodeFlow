@@ -32,7 +32,7 @@ export const apiKeysApi = {
     name: string;
     scope: ApiKeyScope;
     expiresInDays?: number;
-    /** A-14: NF-01 扩展域词表（空格分隔）——当前仅 task:trigger，随 scope=trigger 显式勾选透传。 */
+    /** NF-01 / E-01: 扩展域词表（空格分隔）——task:trigger（随 scope=trigger 勾选）与 task:logs（执行日志读取，readonly/trigger 勾选）。 */
     scopes?: string;
   }) =>
     client.post('/api-keys', data) as Promise<ApiKeyCreateResult>,

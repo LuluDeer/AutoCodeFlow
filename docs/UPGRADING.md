@@ -824,3 +824,35 @@ Forwardable/Globally Reachable **全 False**，脚注[2]「不更具体登记即
 SELECT count(*) AS blocking_rows FROM agent_tool_calls
 WHERE "approvalId" COLLATE "C" !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 ```
+
+## 16. 【行为变更】API Key 读取执行日志需 `task:logs`（R283 / E-01）
+
+> **状态**：随下一版本发布。**无需迁移**，无 schema 变更；仅 API-Key 认证层收紧。
+
+自该版本起，使用 API Key（`Authorization: Bearer acf_…`）读取执行日志的三条路径必须显式携带扩展域 `task:logs`：
+
+- `GET /api/tasks/:id/executions/:execId/logs`
+- `GET /api/tasks/executions/:execId/logs`（兼容别名）
+- `GET /api/tasks/:id/executions/:execId/logs/stream`（SSE）
+
+| 主体 / 配置 | 行为 |
+|---|---|
+| `readonly` / `trigger` Key（`scopes` 不含 `task:logs`） | **403** `API_KEY_SCOPE_DENIED`（文案说明需要 `task:logs` 或 manage Key） |
+| `readonly` / `trigger` Key（`scopes` 含 `task:logs`） | 按既有规则读取（E-02 的 `TASK_LOG_READ_SCOPE` 主体归属判定继续叠加） |
+| `manage` Key | **不受影响**（宽 credential，无需 `task:logs`） |
+| 用户 JWT | **不受影响**（行为不变，仍按 E-02 主体规则判定） |
+
+**升级动作（存量 Key 如需继续读日志）**：旧 Key 的 `scopes` 不会被自动回填，必须**重建/换发**一枚带 `task:logs` 的 Key，再吊销旧 Key：
+
+```bash
+# 管理台 JWT 调用；只读 + 读日志（如同时需要触发，写 "task:trigger task:logs"）
+curl -X POST http://localhost:3105/api/api-keys \
+  -H "Authorization: Bearer <access_token>" -H "Content-Type: application/json" \
+  -d '{"name":"ci-logs","scope":"readonly","scopes":"task:logs"}'
+
+# 用新 Key 验收读日志；403 API_KEY_SCOPE_DENIED = 旧 Key 未带 task:logs
+curl -i http://localhost:3105/api/tasks/<taskId>/executions/<execId>/logs \
+  -H "Authorization: Bearer acf_<新 Key 明文>"
+```
+
+**回滚**：仅代码回退（`git revert` 对应 commit）即可恢复旧行为；无数据库迁移需要回退。若临时无法换发 Key，可先用 `manage` Key 或用户 JWT 读取日志。

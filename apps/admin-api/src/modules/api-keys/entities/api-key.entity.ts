@@ -25,16 +25,24 @@ export type ApiKeyScope = "readonly" | "trigger" | "manage";
  * The legacy `scope` column keeps the three-tier ApiKeyScope for backward
  * compatibility and display. The nullable `scopes` column stores a
  * space-separated word list granting narrow domains beyond the legacy
- * tiers — currently only `task:trigger` (CI/script trigger of a single
- * task via POST /tasks/:id/trigger without a user JWT).
+ * tiers:
+ *   - `task:trigger` — CI/script trigger of a single task via
+ *     POST /tasks/:id/trigger without a user JWT;
+ *   - `task:logs` — read execution logs through the REST/alias/SSE read
+ *     surfaces (E-01 / D-35). `manage` keys keep broad read access and do
+ *     not need this word.
  *
  * Enforcement order in the guard branch (api-key-auth.helper):
  *   1. legacy scopeAllows matrix (readonly/trigger/manage);
  *   2. if denied AND the key carries `task:trigger` in `scopes` AND the
- *      request is exactly a single-task trigger POST → allowed.
- * Nothing else changes: task:trigger never widens reads or other writes.
+ *      request is exactly a single-task trigger POST → allowed;
+ *   3. if allowed AND the request is an execution-log read path AND the
+ *      scope is not `manage` AND `scopes` lacks `task:logs` → 403
+ *      API_KEY_SCOPE_DENIED.
+ * Nothing else changes: task:trigger never widens reads or other writes;
+ * task:logs never widens any write or non-log read.
  */
-export const API_KEY_EXTRA_SCOPES = ["task:trigger"] as const;
+export const API_KEY_EXTRA_SCOPES = ["task:trigger", "task:logs"] as const;
 export type ApiKeyExtraScope = (typeof API_KEY_EXTRA_SCOPES)[number];
 
 /** Parse the nullable `scopes` word-list column into an array. */
@@ -84,7 +92,7 @@ export class ApiKey {
   scope: ApiKeyScope;
 
   /** NF-01 (migration 1790000000005): extra narrow-domain scopes as a
-   *  space-separated word list (e.g. "task:trigger"). NULL/empty = none. */
+   *  space-separated word list (e.g. "task:trigger task:logs"). NULL/empty = none. */
   @Column({ type: "varchar", length: 128, nullable: true })
   scopes: string | null;
 

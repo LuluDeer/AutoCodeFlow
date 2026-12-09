@@ -411,18 +411,29 @@ describe("E-02 · 执行日志读面 TASK_LOG_READ_SCOPE（真 PG / 真 Nest / �
     });
 
     it("API-Key 主体按 key 属主 userId 判定：属主 key 200 / 非属主 key 403", async () => {
-      const mkKey = async (token: string, name: string) => {
+      const mkKey = async (token: string, name: string, scopes?: string) => {
         const res = await hit(ownerApp!, "post", "/api-keys", token, {
           name,
           scope: "readonly",
+          // E-01（D-35）：readonly 读执行日志需要显式 task:logs 扩展域——
+          // 本用例断言的是 E-02 主体归属，故两把 key 都先过认证层 scope 闸。
+          ...(scopes ? { scopes } : {}),
         });
         expect([200, 201]).toContain(res.status);
         const plaintext = String(unwrap(res.body)?.plaintext ?? "");
         expect(plaintext.startsWith("acf_")).toBe(true);
         return plaintext;
       };
-      ownerApiKey = await mkKey(ownerToken, `r282-owner-key-${STAMP}`);
-      otherApiKey = await mkKey(otherToken, `r282-other-key-${STAMP}`);
+      ownerApiKey = await mkKey(
+        ownerToken,
+        `r282-owner-key-${STAMP}`,
+        "task:logs",
+      );
+      otherApiKey = await mkKey(
+        otherToken,
+        `r282-other-key-${STAMP}`,
+        "task:logs",
+      );
 
       const ownerKeyRead = await logsByTask(ownerApp!, ownerApiKey);
       expect(ownerKeyRead.status).toBe(200);
@@ -431,6 +442,23 @@ describe("E-02 · 执行日志读面 TASK_LOG_READ_SCOPE（真 PG / 真 Nest / �
       const otherKeyRead = await logsByTask(ownerApp!, otherApiKey);
       expectDenied(otherKeyRead);
       expect(counterValue("owner_denied")).toBe(before + 1);
+    });
+
+    it("E-01：readonly key 无 task:logs → 三条日志读路径在认证层 403 API_KEY_SCOPE_DENIED", async () => {
+      const res = await hit(ownerApp!, "post", "/api-keys", ownerToken, {
+        name: `r282-nologs-key-${STAMP}`,
+        scope: "readonly",
+      });
+      expect([200, 201]).toContain(res.status);
+      const noLogsKey = String(unwrap(res.body)?.plaintext ?? "");
+      expect(noLogsKey.startsWith("acf_")).toBe(true);
+
+      for (const read of [logsByTask, logsByExec, sseLogs]) {
+        const denied = await read(ownerApp!, noLogsKey);
+        expect(denied.status).toBe(403);
+        expect(unwrap(denied.body)?.errorCode).toBe("API_KEY_SCOPE_DENIED");
+        expect(String(unwrap(denied.body)?.message)).toContain("task:logs");
+      }
     });
 
     it("真 GET /metrics：owner_denied 与 compat_allowed 两档计数都在（切档后可观测）", async () => {
