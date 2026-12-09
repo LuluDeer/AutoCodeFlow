@@ -27,14 +27,29 @@ class FakeRedis extends EventEmitter {
   published: Array<{ channel: string; payload: string }> = [];
   subscribed: string[] = [];
   quitCalled = 0;
+  // 与 ioredis `status` 对齐；默认 ready（既有用例不模拟冷启动握手）。
+  status: string = "ready";
 
   async subscribe(channel: string): Promise<void> {
     this.subscribed.push(channel);
   }
 
   async publish(channel: string, payload: string): Promise<number> {
+    if (this.status !== "ready") {
+      // enableOfflineQueue=false：连接未就绪时命令被立刻拒绝（不排队）。
+      throw new Error("Stream is closed in connecting state");
+    }
     this.published.push({ channel, payload });
     return 1;
+  }
+
+  markConnecting(): void {
+    this.status = "connecting";
+  }
+
+  markReady(): void {
+    this.status = "ready";
+    this.emit("ready");
   }
 
   async quit(): Promise<void> {
@@ -64,8 +79,37 @@ class TestableSync extends ConfigCacheSyncService {
   }
 }
 
+/** 缩短就绪等待上限：永不 ready 的用例不必真等 1500ms。 */
+class ShortTimeoutSync extends TestableSync {
+  protected readonly publisherReadyTimeoutMs: number = 30;
+}
+
+/** 受控就绪缝：等待挂在外部 latch 上，便于 destroy-during-wait 用例。 */
+class ControlledReadySync extends TestableSync {
+  public readonly readyLatch: {
+    promise: Promise<boolean>;
+    resolve: (ok: boolean) => void;
+  };
+
+  constructor(subscriber: FakeRedis, publisher: FakeRedis) {
+    super(subscriber, publisher);
+    let resolve!: (ok: boolean) => void;
+    const promise = new Promise<boolean>((r) => {
+      resolve = r;
+    });
+    this.readyLatch = { promise, resolve };
+  }
+
+  protected waitPublisherReady(): Promise<boolean> {
+    return this.readyLatch.promise;
+  }
+}
+
 const config = (key: string, value: string): SystemConfig =>
   ({ key, value, valueType: "string", isSecret: false }) as SystemConfig;
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((r) => setTimeout(r, ms));
 
 /**
  * 内存仓储：findOneBy / upsert / remove 都作用在同一份 Map 上，因此
@@ -351,6 +395,86 @@ describe("§4.2 ConfigCacheSyncService 跨实例缓存失效", () => {
       await sync!.onModuleDestroy();
       await expect(sync!.publishInvalidate("k")).resolves.toBeUndefined();
       expect(publisher.published).toHaveLength(1);
+    });
+  });
+
+  describe("R292 冷启动：publisher 预热 + 有界就绪等待", () => {
+    it("onModuleInit 即预热发布连接（不阻塞、不抛），且发布连接不订阅频道", () => {
+      const subscriber = new FakeRedis();
+      const publisher = new FakeRedis();
+      const sync = new TestableSync(subscriber, publisher);
+
+      expect(() => sync.onModuleInit()).not.toThrow();
+      const warm = (sync as unknown as { publisher: Redis | null }).publisher;
+      expect(warm).not.toBeNull();
+      expect(publisher.subscribed).toEqual([]);
+
+      return sync.onModuleDestroy();
+    });
+
+    it("首写撞在 connecting：等待 ready 后恰好一次投递；ready 前直连 publish 会被拒", async () => {
+      const subscriber = new FakeRedis();
+      const publisher = new FakeRedis();
+      publisher.markConnecting();
+      const sync = new TestableSync(subscriber, publisher);
+      sync.onModuleInit();
+
+      // 未就绪直连 publish 必被拒（与 enableOfflineQueue=false 的真实语义一致）
+      await expect(
+        publisher.publish(SYSTEM_CONFIG_EVICT_CHANNEL, "{}"),
+      ).rejects.toThrow();
+      expect(publisher.published).toEqual([]);
+
+      const pending = sync.publishInvalidate("k");
+      await sleep(20); // 等就绪等待缝挂上
+      // 等待期间没有抢跑 publish
+      expect(publisher.published).toEqual([]);
+
+      publisher.markReady();
+      await expect(pending).resolves.toBeUndefined();
+      expect(publisher.published).toEqual([
+        {
+          channel: SYSTEM_CONFIG_EVICT_CHANNEL,
+          payload: JSON.stringify({ key: "k" }),
+        },
+      ]);
+      expect(publisher.published).toHaveLength(1);
+
+      await sync.onModuleDestroy();
+    });
+
+    it("publisher 永不 ready：有界返回（缩窗 30ms），不抛、不悬挂、不投递", async () => {
+      const subscriber = new FakeRedis();
+      const publisher = new FakeRedis();
+      publisher.markConnecting();
+      const sync = new ShortTimeoutSync(subscriber, publisher);
+      sync.onModuleInit();
+
+      const started = Date.now();
+      await expect(sync.publishInvalidate("k")).resolves.toBeUndefined();
+      const elapsed = Date.now() - started;
+      expect(elapsed).toBeLessThan(500);
+      expect(publisher.published).toEqual([]);
+
+      await sync.onModuleDestroy();
+    });
+
+    it("等待窗口内 destroy：quit 之后不再 PUBLISH", async () => {
+      const subscriber = new FakeRedis();
+      const publisher = new FakeRedis();
+      const sync = new ControlledReadySync(subscriber, publisher);
+      sync.onModuleInit();
+
+      const pending = sync.publishInvalidate("k");
+      await sleep(20);
+
+      await sync.onModuleDestroy();
+      expect(publisher.quitCalled).toBe(1);
+
+      // 就绪事后才到，但连接已销毁：不得再投递
+      sync.readyLatch.resolve(true);
+      await expect(pending).resolves.toBeUndefined();
+      expect(publisher.published).toEqual([]);
     });
   });
 
