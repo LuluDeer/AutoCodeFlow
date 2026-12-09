@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 295 轮 · 审批作用域「仅本次 / 本会话」显式选择）
+
+**一句话：按参考库 R1 的审批选择模型补上缺失的操作者选择权——批准不再无声派生会话级同参免审；可派生工具在 UI 上显式给出「仅本次」与「批准（本会话）」两个入口，API 缺省仍保持原 session 行为。**
+
+- **后端（`608f12305`）**：新增 `AgentApprovalGrantDto`（仅 `scope?: "once"|"session"`，自报 `decidedBy`/`policyFingerprint` 仍被全局 `forbidNonWhitelisted` 400）；`POST /agent/sessions/:id/approvals/:key/grant` 可选 body；`AgentApprovalsService.decide` 增第 5 参 `options.deriveSessionGrant`（默认 true），只有 granted 且显式 false 才跳过 `deriveSessionGrant`；deny 永不派生。缺省无 body = session，与改造前逐字等价。
+- **列表投影（`07a661424`）**：`GET /agent/sessions/:id/approvals` 每行追加只读 `sessionGrantEligible`，值委托既有 `isSessionScopeEligible` 白名单（3 工具），不复制第二份白名单；列表仍只列 `scope=once`，派生行继续隐藏。
+- **前端（`07a661424`）**：`AgentSessionsPage` 审批操作列按 eligibility 分流——true 显示主按钮「仅本次」+「批准（本会话）」+「拒绝」，false/undefined 回落原单个「批准」；确认框正文按 scope 分流（once 明确不生成免审；session 明确会生成，并换掉「只放行这一次」的自相矛盾文案）。按钮组与确认框正文外提为 `components/agent/ApprovalActions.tsx` / `GrantConfirmBody.tsx`，页面回到 size 基线内（未重签页面基线）。仅 once 显式带第三参 `grantApproval(id,key,'once')`，session 保持两参。
+- **验收**：新增 admin spec 11/11（service 真行断言无 `aprs-` 行、controller 透传、DTO 400），eligibility spec 10/10（3 白名单 true / 其余 false / 列表投影），web approvals 23/23（once/session/false/undefined 四路）；`make check` 8/8、`check:size-caps` 通过（controller 1095，页面未上调）、`lint:i18n` 通过。最高级别：**单测/内存替身 + 前端组件测试**；未做真栈 HTTP e2e。
+- **未收口**：① `scope=once` 的 HTTP 真栈 e2e（实际 DB 无 `aprs-` 行）尚未补；② 会话级授权本身仍对操作者不可见（列表刻意隐藏派生行），没有“本会话有哪些生效免审”的读面或撤销入口；③ API 缺省 session 是故意兼容，若未来要改为默认 once，需单独产品裁决与调用方迁移。
+- **参考库对照结论（只记代号）**：R1 把 `allow` / `allowForSession` / `deny` 作为显式 choice，且只在有 grant 时提供 session 选项；本轮只借“显式选择 + 资格可见”结构，未复制其多级 scope（run/local/project/user/agent）与规则前缀模型——主仓当前是“会话 + 同参摘要”模型，安全边界更窄。
+
 ## 本次交接（2026-12-09 第 294 轮 · 策略快照「写→失效→快照→恢复」真栈闭环）
 
 **一句话：把 R293 的 HTTP e2e 从「只读 200」推进到「真写面写 4 个 policy 键 → 快照立即 source=db/指纹变化 → finally 恢复 → 指纹回到写前」的完整闭环（4/4，81ms）。**

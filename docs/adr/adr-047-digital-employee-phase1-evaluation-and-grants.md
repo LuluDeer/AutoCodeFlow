@@ -626,6 +626,15 @@ R292-C 在真栈闭环中发现：executor 对一次性审批单先 `consume` �
 - **残留风险与边界**：会话级授权是常驻授权（可反复命中直到过期/策略变更），不是「一次免审」；其范围由 `employee_grant.capability_subset` 与 scope 约束，策略指纹变化会使一次性单领取失败。审计仍以 executor 的「一次调用一条」为准，binder 放行不重复落审计。
 - **验收**：单测覆盖「ask 无 ctx→拒」「ask 键相等→放行至渠道门」「ask 键不等→拒」「deny 键相等→仍拒」；真栈证据 `artifacts/verification/r292-real-llm-20261209T143127Z/`（pending→零执行→grant→replay ok×1→consumed→audit 单行）。
 
+### 批准作用域选择（R295 补记）
+
+R295 给审批动作补了显式作用域，避免“一次批准”无声变成“本会话同参永久免审”：
+
+- **API**：`POST /agent/sessions/:id/approvals/:key/grant` 可选 body `{ scope: "once" | "session" }`。缺省 / `session` 保持 R295 前行为（granted 后派生一条 `scope=session` 的 `aprs-…` 行）；`once` 只翻源单为 granted，不派生任何会话级授权。`deny` 路径不接受、也不产生派生。
+- **资格投影**：`GET /agent/sessions/:id/approvals` 每行带只读 `sessionGrantEligible`，值直接委托 `isSessionScopeEligible`（现有 3 工具白名单），不在控制器/前端复制第二份名单。前端只在 `=== true` 时展示两个批准入口，旧响应/非白名单工具回落单按钮。
+- **安全边界不变**：`scope=once` 不是“绕过审批”，只是不生成额外常驻授权；源单仍须人类批准、仍只 consume 一次、仍受策略指纹与 TTL 约束。会话级授权仍只在执行时由 `findActiveSessionGrant` 三项校验命中，不因 UI 展示而放宽。
+- **默认值取舍**：API 缺省继续 `session` 以兼容既有调用方；UI 默认主按钮改为「仅本次」（更安全），「本会话」作为显式次按钮。待所有调用方迁移后，是否把 API 缺省也改为 `once` 属单独产品裁决，不在 R295 内。
+
 ## R290：workbench 会话主体口径统一
 
 状态：**已采纳（本轮实现私有记忆适配面；端口接线由 lead 统一完成）**。此节只追加主体口径与安全边界，不改写上面的历史结论。

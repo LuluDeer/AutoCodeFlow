@@ -2613,6 +2613,14 @@
 - 证据：env/d42dbe3c… → db/02809369… → env/d42dbe3c…；config_history +8 属审计预期。
 - 验收：eslint 通过、e2e 4/4（lead 复跑）；提交 `4b2e58c39`（develop 未 push）。详见[第 294 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 314 — 2026-12-10（审批作用域「仅本次 / 本会话」显式选择）
+
+- 输入：`r295-approval-scope`（参考库 R1 审批 choice 对照）。
+- 后端：grant 端点可选 `scope: once|session`（缺省 session），service `deriveSessionGrant` 开关只在 granted 且显式 false 时关闭；deny 永不派生。
+- 列表：审批行追加只读 `sessionGrantEligible`，委托既有 3 工具白名单；派生行继续隐藏。
+- 前端：eligible 单显示「仅本次 / 批准（本会话）/ 拒绝」，否则回落单「批准」；确认框按 scope 换不可撤销文案；按钮组与正文外提组件，页面不回破 size 基线。
+- 验收：admin 11+10、web 23、`make check` 8/8、size-caps/i18n 通过；最高单测/组件级，未做 `scope=once` 真栈 HTTP e2e。提交 `608f12305`、`07a661424`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
