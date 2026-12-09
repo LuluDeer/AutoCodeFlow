@@ -1,0 +1,511 @@
+/**
+ * R295/R296 · 真栈 HTTP e2e：审批 scope 选择 + 会话免审读面（不新增产品行为）
+ * （AGENTS §4.4 第 3 级：真 AppModule + 真 PG/Redis + supertest，不退化成 mock）。
+ *
+ * 覆盖四条 HTTP 路径，断言全部落到**实际 DB 副作用**，不是「200 即通过」：
+ *  ① `scope=once` 批准：源单 granted，且**不派生** `scope='session'` 的 granted 行；
+ *  ② 缺省（无 body）批准：派生 `aprs-` 前缀会话级授权行，`expiresAt` 未来、
+ *     `decidedBy`=admin、`reason` 含源单 key、`argsDigest` 与源单一致（同参绑定）；
+ *  ③ `GET /agent/sessions/:id/grants`：只回 active（session + granted + 未过期），
+ *     过期行 / denied 行不出现在响应里；元素键集恰好 8 个；序列化串不含
+ *     `preview` / `policyFingerprint` / 哨兵值；
+ *  ④ `GET /agent/sessions/:id/approvals`：`stop_deployment` → `sessionGrantEligible=true`，
+ *     `notify.send` → `false`；
+ *  ⑤ 鉴权（低成本附带）：无 token → 401；普通 USER → 403。
+ *
+ * 装配：复用 test/helpers/app.helper.ts 的 createTestApp() / loginAsAdmin()。
+ * createTestApp 不调 setGlobalPrefix（前缀只在 main.ts），故 e2e 用裸路径
+ * `/agent/...`，不带 `/api`。
+ *
+ * 隔离：本用例只在既有 test/e2e 库上跑（DB_DATABASE 必须含 test/e2e 字样，
+ * 与 agent-policy-snapshot-http 同款保护）。四个临时会话按 sessionId 硬清理：
+ * 先删 approvals → 再删 events → 再删 sessions，复查两表 0 残留；403 用的临时
+ * USER 在 afterAll 按 userId 回收（先 refresh_tokens 再 users）。不写 system_configs。
+ *
+ * 运行（本机实测通过）：
+ *   DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1 DB_DATABASE=autoflow_test \
+ *   ADMIN_TEST_PASS=<本机 admin 密码，取自 .env INITIAL_ADMIN_PASSWORD> \
+ *   npm run test:e2e -- --runInBand --testPathPatterns agent-approval-scope-http
+ * `ADMIN_TEST_PASS` 只在 e2e 进程环境传入，不写入仓库；CI 沿用
+ * `loginAsAdmin` 的既有 admin/admin123 约定。
+ */
+import { createHash, randomUUID } from "node:crypto";
+import type { INestApplication } from "@nestjs/common";
+import request from "supertest";
+import { DataSource } from "typeorm";
+
+import { createTestApp, loginAsAdmin } from "./helpers/app.helper";
+
+jest.setTimeout(120_000);
+
+/** 直插审批单的种子形状（列口径对齐 agent-approval.entity.ts）。 */
+interface ApprovalSeed {
+  approvalKey: string;
+  sessionId: string;
+  toolName: string;
+  reason: string;
+  argsDigest: string;
+  preview: string | null;
+  status: "pending" | "granted" | "denied";
+  scope: "once" | "session";
+  policyFingerprint: string | null;
+  expiresAt: Date | null;
+  decidedBy: string | null;
+  decidedAt: Date | null;
+}
+
+describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", () => {
+  let app: INestApplication;
+  let db: DataSource;
+  let adminToken: string;
+  let userToken: string | null = null;
+  let userId: number | null = null;
+
+  const runId = randomUUID().replace(/-/g, "").slice(0, 12);
+  const adminUsername = process.env.ADMIN_TEST_USER ?? "admin";
+  /** 四眼校验只认 `user:<username>` / `user:<id>`；写成不冲突的发起人避免 SELF_DENIED。 */
+  const seedActor = `e2e-employee-${runId}`;
+
+  // 四个隔离临时会话：A=once 不派生；B=缺省派生；C=grants 读面；D=eligibility 投影。
+  const sessionIds: Record<"A" | "B" | "C" | "D", string | null> = {
+    A: null,
+    B: null,
+    C: null,
+    D: null,
+  };
+
+  /** 64 位 sha256 hex，argsDigest / policyFingerprint 占位用。 */
+  const sha = (salt: string): string =>
+    createHash("sha256").update(`${runId}|${salt}`).digest("hex");
+
+  const grantUrl = (sid: string, key: string): string =>
+    `/agent/sessions/${sid}/approvals/${key}/grant`;
+
+  /** 直插最小会话行：kind / triggerSource 必填；status 挂 waiting_input。 */
+  async function seedSession(): Promise<string> {
+    const id = randomUUID();
+    await db.query(
+      `INSERT INTO agent_sessions (id, kind, "triggerSource", "createdBy", status, title)
+       VALUES ($1, 'incident', 'e2e', $2, 'waiting_input', $3)`,
+      [id, seedActor, `e2e approval scope ${runId}`],
+    );
+    return id;
+  }
+
+  /** 直插审批单行（pending / granted / denied 均可；派生行由服务端在 grant 时落）。 */
+  async function seedApproval(row: ApprovalSeed): Promise<void> {
+    await db.query(
+      `INSERT INTO agent_approvals
+         ("approvalKey", "sessionId", "toolName", reason, "argsDigest", preview,
+          status, scope, "policyFingerprint", "expiresAt", "decidedBy", "decidedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [
+        row.approvalKey,
+        row.sessionId,
+        row.toolName,
+        row.reason,
+        row.argsDigest,
+        row.preview,
+        row.status,
+        row.scope,
+        row.policyFingerprint,
+        row.expiresAt,
+        row.decidedBy,
+        row.decidedAt,
+      ],
+    );
+  }
+
+  beforeAll(async () => {
+    const dbName = process.env.DB_DATABASE ?? "";
+    if (!/(^|_)(test|e2e)(_|$)/i.test(dbName)) {
+      throw new Error(
+        `approval scope http e2e 需要显式 test/e2e 库（收到 DB_DATABASE=${dbName || "<empty>"}）`,
+      );
+    }
+
+    app = await createTestApp();
+    db = app.get(DataSource);
+    adminToken = await loginAsAdmin(app);
+    expect(adminToken).toBeTruthy();
+  });
+
+  afterAll(async () => {
+    try {
+      const ids = Object.values(sessionIds).filter(
+        (v): v is string => typeof v === "string" && v.length > 0,
+      );
+      if (db && ids.length > 0) {
+        // 先删 approvals → 再删 events → 再删 sessions（events FK 虽 CASCADE，仍显式复查）。
+        await db.query(
+          `DELETE FROM agent_approvals WHERE "sessionId" = ANY($1::uuid[])`,
+          [ids],
+        );
+        await db.query(
+          `DELETE FROM agent_events WHERE "sessionId" = ANY($1::uuid[])`,
+          [ids],
+        );
+        await db.query(
+          `DELETE FROM agent_sessions WHERE id = ANY($1::uuid[])`,
+          [ids],
+        );
+        const approvalsLeft = await db.query(
+          `SELECT count(*)::int AS n FROM agent_approvals WHERE "sessionId" = ANY($1::uuid[])`,
+          [ids],
+        );
+        const sessionsLeft = await db.query(
+          `SELECT count(*)::int AS n FROM agent_sessions WHERE id = ANY($1::uuid[])`,
+          [ids],
+        );
+        const approvalN = Number(approvalsLeft[0]?.n ?? -1);
+        const sessionN = Number(sessionsLeft[0]?.n ?? -1);
+        console.log(
+          `[approval-scope-http] cleanup sessions=${ids.length} approvalsRemaining=${approvalN} sessionsRemaining=${sessionN}`,
+        );
+        expect(approvalN).toBe(0);
+        expect(sessionN).toBe(0);
+      }
+
+      if (db && userId !== null) {
+        // 先回收 refresh_tokens（与 users.service.remove() 同口径），再硬删 users。
+        await db.query('DELETE FROM refresh_tokens WHERE "userId" = $1', [
+          userId,
+        ]);
+        await db.query("DELETE FROM users WHERE id = $1", [userId]);
+        const userLeft = await db.query(
+          "SELECT count(*)::int AS n FROM users WHERE id = $1",
+          [userId],
+        );
+        const refreshLeft = await db.query(
+          'SELECT count(*)::int AS n FROM refresh_tokens WHERE "userId" = $1',
+          [userId],
+        );
+        const userN = Number(userLeft[0]?.n ?? -1);
+        const refreshN = Number(refreshLeft[0]?.n ?? -1);
+        console.log(
+          `[approval-scope-http] cleanup user=${userId} usersRemaining=${userN} refreshTokensRemaining=${refreshN}`,
+        );
+        expect(userN).toBe(0);
+        expect(refreshN).toBe(0);
+      }
+    } finally {
+      await app?.close();
+    }
+  });
+
+  it("① scope=once：批准后源单 granted，不派生 session 级 granted 行", async () => {
+    const sid = await seedSession();
+    sessionIds.A = sid;
+
+    const key = `apr-e2e-once-${runId}`;
+    const digestOnce = sha("once-args");
+    const fpOnce = sha("once-fp");
+    await seedApproval({
+      approvalKey: key,
+      sessionId: sid,
+      toolName: "stop_deployment",
+      reason: `e2e once fixture ${key}`,
+      argsDigest: digestOnce,
+      preview: null,
+      status: "pending",
+      scope: "once",
+      policyFingerprint: fpOnce,
+      expiresAt: null,
+      decidedBy: null,
+      decidedAt: null,
+    });
+
+    const res = await request(app.getHttpServer())
+      .post(grantUrl(sid, key))
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ scope: "once" });
+    expect([200, 201]).toContain(res.status);
+
+    const body = res.body?.data ?? res.body;
+    expect(body.ok).toBe(true);
+    expect(body.approval.approvalKey).toBe(key);
+    expect(body.approval.status).toBe("granted");
+
+    // DB 直查：源单 granted、scope 仍 once、摘要未被改写。
+    const source = await db.query(
+      `SELECT status, scope, "decidedBy", "argsDigest" FROM agent_approvals WHERE "approvalKey" = $1`,
+      [key],
+    );
+    expect(source).toHaveLength(1);
+    console.log(
+      `[approval-scope-http] ① sourceRow=${JSON.stringify(source[0])}`,
+    );
+    expect(source[0].status).toBe("granted");
+    expect(source[0].scope).toBe("once");
+    expect(source[0].argsDigest).toBe(digestOnce);
+
+    // DB 直查：本会话不存在派生的 session 级 granted 行（once 不派生）。
+    const derived = await db.query(
+      `SELECT count(*)::int AS n FROM agent_approvals
+         WHERE "sessionId" = $1 AND scope = 'session' AND status = 'granted'
+           AND "toolName" = 'stop_deployment'`,
+      [sid],
+    );
+    console.log(
+      `[approval-scope-http] ① derivedSessionGrantRows=${derived[0].n}`,
+    );
+    expect(Number(derived[0].n)).toBe(0);
+  });
+
+  it("② 缺省（无 body）批准：派生 aprs- 会话级授权行，同参绑定且未过期", async () => {
+    const sid = await seedSession();
+    sessionIds.B = sid;
+
+    const key = `apr-e2e-session-${runId}`;
+    const digestSession = sha("session-args");
+    const fpSession = sha("session-fp");
+    await seedApproval({
+      approvalKey: key,
+      sessionId: sid,
+      toolName: "stop_deployment",
+      reason: `e2e session fixture ${key}`,
+      argsDigest: digestSession,
+      preview: null,
+      status: "pending",
+      scope: "once",
+      policyFingerprint: fpSession,
+      expiresAt: null,
+      decidedBy: null,
+      decidedAt: null,
+    });
+
+    // 无 body / 不带 Content-Type：缺省按 session 处理（与改造前「granted 即派生」等价）。
+    const res = await request(app.getHttpServer())
+      .post(grantUrl(sid, key))
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect([200, 201]).toContain(res.status);
+
+    const body = res.body?.data ?? res.body;
+    expect(body.ok).toBe(true);
+    expect(body.approval.approvalKey).toBe(key);
+    expect(body.approval.status).toBe("granted");
+
+    // DB 直查：恰好一条 aprs- 派生行。
+    const derived = await db.query(
+      `SELECT "approvalKey", scope, status, "expiresAt", "decidedBy", reason,
+              "argsDigest", "policyFingerprint"
+         FROM agent_approvals
+         WHERE "sessionId" = $1 AND scope = 'session' AND status = 'granted'
+           AND "approvalKey" LIKE 'aprs-%'`,
+      [sid],
+    );
+    console.log(
+      `[approval-scope-http] ② derivedRows=${JSON.stringify(derived)}`,
+    );
+    expect(derived).toHaveLength(1);
+    const grant = derived[0];
+
+    expect(grant.expiresAt).not.toBeNull();
+    expect(new Date(grant.expiresAt).getTime()).toBeGreaterThan(Date.now());
+    expect(grant.decidedBy).toBe(adminUsername);
+    expect(grant.reason).toContain(key);
+    // 同参绑定：派生行摘要必须等于源单摘要，不是随便一条 session 行。
+    expect(grant.argsDigest).toBe(digestSession);
+    expect(grant.policyFingerprint).toBe(fpSession);
+
+    // 源单摘要未被派生流程改写。
+    const source = await db.query(
+      `SELECT "argsDigest", status FROM agent_approvals WHERE "approvalKey" = $1`,
+      [key],
+    );
+    expect(source).toHaveLength(1);
+    expect(source[0].status).toBe("granted");
+    expect(source[0].argsDigest).toBe(digestSession);
+  });
+
+  it("③ GET /grants：只回 active 一条，键集恰好 8 个，不出域敏感字段", async () => {
+    const sid = await seedSession();
+    sessionIds.C = sid;
+
+    const now = Date.now();
+    const digestGrants = sha("grants-args");
+    const fpSentinel = `sentinel-fp-${runId}`;
+    const activeKey = `aprs-${sid}-active-${runId}`;
+    const expiredKey = `aprs-${sid}-expired-${runId}`;
+    const deniedKey = `aprs-${sid}-denied-${runId}`;
+
+    // active：preview / policyFingerprint 填哨兵串，验证读面不下透出域字段。
+    await seedApproval({
+      approvalKey: activeKey,
+      sessionId: sid,
+      toolName: "stop_deployment",
+      reason: "e2e active grant fixture",
+      argsDigest: digestGrants,
+      preview: JSON.stringify({ secret: "should-not-leak" }),
+      status: "granted",
+      scope: "session",
+      policyFingerprint: fpSentinel,
+      expiresAt: new Date(now + 3_600_000),
+      decidedBy: adminUsername,
+      decidedAt: new Date(now),
+    });
+    // expired：未过期谓词排除。
+    await seedApproval({
+      approvalKey: expiredKey,
+      sessionId: sid,
+      toolName: "stop_deployment",
+      reason: "e2e expired grant fixture",
+      argsDigest: digestGrants,
+      preview: null,
+      status: "granted",
+      scope: "session",
+      policyFingerprint: fpSentinel,
+      expiresAt: new Date(now - 3_600_000),
+      decidedBy: adminUsername,
+      decidedAt: new Date(now),
+    });
+    // denied：状态谓词排除。
+    await seedApproval({
+      approvalKey: deniedKey,
+      sessionId: sid,
+      toolName: "stop_deployment",
+      reason: "e2e denied grant fixture",
+      argsDigest: digestGrants,
+      preview: null,
+      status: "denied",
+      scope: "session",
+      policyFingerprint: fpSentinel,
+      expiresAt: new Date(now + 3_600_000),
+      decidedBy: adminUsername,
+      decidedAt: new Date(now),
+    });
+
+    const res = await request(app.getHttpServer())
+      .get(`/agent/sessions/${sid}/grants`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+
+    const body = res.body?.data ?? res.body;
+    expect(Array.isArray(body)).toBe(true);
+    expect(body).toHaveLength(1);
+    const row = body[0];
+    expect(row.approvalKey).toBe(activeKey);
+
+    const expectedKeys = [
+      "approvalKey",
+      "toolName",
+      "argsDigest",
+      "decidedBy",
+      "decidedAt",
+      "expiresAt",
+      "createdAt",
+      "reason",
+    ];
+    expect(Object.keys(row).sort()).toEqual([...expectedKeys].sort());
+
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toContain("preview");
+    expect(serialized).not.toContain("policyFingerprint");
+    expect(serialized).not.toContain("should-not-leak");
+    expect(serialized).not.toContain(fpSentinel);
+
+    console.log(`[approval-scope-http] ③ grantsBody=${serialized}`);
+  });
+
+  it("④ GET /approvals：sessionGrantEligible 投影（stop_deployment=true，notify.send=false）", async () => {
+    const sid = await seedSession();
+    sessionIds.D = sid;
+
+    await seedApproval({
+      approvalKey: `apr-e2e-eligible-${runId}`,
+      sessionId: sid,
+      toolName: "stop_deployment",
+      reason: "e2e eligible fixture",
+      argsDigest: sha("eligible-args"),
+      preview: null,
+      status: "pending",
+      scope: "once",
+      policyFingerprint: sha("eligible-fp"),
+      expiresAt: null,
+      decidedBy: null,
+      decidedAt: null,
+    });
+    await seedApproval({
+      approvalKey: `apr-e2e-ineligible-${runId}`,
+      sessionId: sid,
+      toolName: "notify.send",
+      reason: "e2e ineligible fixture",
+      argsDigest: sha("ineligible-args"),
+      preview: null,
+      status: "pending",
+      scope: "once",
+      policyFingerprint: sha("ineligible-fp"),
+      expiresAt: null,
+      decidedBy: null,
+      decidedAt: null,
+    });
+
+    const res = await request(app.getHttpServer())
+      .get(`/agent/sessions/${sid}/approvals`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+
+    const rows = (res.body?.data ?? res.body) as {
+      toolName: string;
+      sessionGrantEligible: boolean;
+    }[];
+    expect(Array.isArray(rows)).toBe(true);
+
+    const stop = rows.find((r) => r.toolName === "stop_deployment");
+    const notify = rows.find((r) => r.toolName === "notify.send");
+    expect(stop).toBeTruthy();
+    expect(stop?.sessionGrantEligible).toBe(true);
+    expect(notify).toBeTruthy();
+    expect(notify?.sessionGrantEligible).toBe(false);
+
+    console.log(
+      `[approval-scope-http] ④ approvals=${JSON.stringify(rows.map((r) => ({ toolName: r.toolName, sessionGrantEligible: r.sessionGrantEligible })))}`,
+    );
+  });
+
+  it("⑤ 鉴权：无 token → 401；普通 USER → 403", async () => {
+    const sid = sessionIds.C ?? (await seedSession());
+    if (!sessionIds.C) sessionIds.C = sid;
+
+    // 无 token：JwtAuthGuard 拦截。
+    const unauth = await request(app.getHttpServer()).get(
+      `/agent/sessions/${sid}/grants`,
+    );
+    console.log(
+      `[approval-scope-http] ⑤ 401 body=${JSON.stringify(unauth.body)}`,
+    );
+    expect(unauth.status).toBe(401);
+
+    // 真注册面建一个 role=user 账号 → 真登录拿 USER token，验证 ADMIN-only 闸。
+    const username = `e2e-scope-http-${runId}`;
+    const password = `Aa1!${runId}x`;
+    const created = await request(app.getHttpServer())
+      .post("/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        username,
+        email: `${username}@example.invalid`,
+        password,
+        role: "user",
+      });
+    expect([200, 201]).toContain(created.status);
+    userId = Number(created.body?.id ?? created.body?.data?.id) || null;
+    expect(userId).toBeTruthy();
+
+    const login = await request(app.getHttpServer())
+      .post("/auth/login")
+      .send({ username, password })
+      .expect(201);
+    userToken =
+      login.body?.accessToken ?? login.body?.data?.accessToken ?? null;
+    expect(userToken).toBeTruthy();
+
+    const forbidden = await request(app.getHttpServer())
+      .get(`/agent/sessions/${sid}/grants`)
+      .set("Authorization", `Bearer ${userToken}`);
+    console.log(
+      `[approval-scope-http] ⑤ 403 body=${JSON.stringify(forbidden.body)}`,
+    );
+    expect(forbidden.status).toBe(403);
+  });
+});
