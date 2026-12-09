@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 302 轮 · 会话内撤销历史读面）
+
+**一句话：撤销不再只是“审计表里能按 key 查”，会话详情页直接列出本会话历史上收回过哪些授权；事实源是 append-only `audit_logs`，不随审批行/授权保留期消失。**
+
+- **后端（`9be0dbca1`）**：新增 ADMIN-only `GET /agent/sessions/:id/grant-revocations?limit=`（1..50，缺省 20，非法安全回落）；`AuditService.listAgentSessionGrantRevocations` 用参数化 `detail->>'sessionId'` 精确过滤 `action=agent.session_grant.revoke ∧ resource=agent_session_grant`，`createdAt DESC,id DESC`；审计服务缺席 / 查询失败 → 503 `DEPENDENCY_UNAVAILABLE`（绝不回空数组伪装“从未撤销”）。
+- **索引**：迁移 `1790000000219` 建部分表达式索引 `((detail->>'sessionId')) WHERE action='agent.session_grant.revoke'`，`CONCURRENTLY` + `transaction=false`，与查询谓词同形；已在 `autoflow_test` 应用并确认 `migration:show` 为 `[X]`。`down` 对称 `DROP INDEX CONCURRENTLY`。
+- **投影**：7 字段 `auditId/approvalKey/toolName/originalDecidedBy/revokedBy/revokedAt/recordedAt`；不回 sessionId、username、ip、preview、argsDigest、policyFingerprint、原始参数。常量收敛到 `common/constants/agent-audit-actions.ts`，写/读/e2e 共用，避免 audit→agent 反向依赖。
+- **前端**：`SessionGrantRevocationsPanel` 挂在生效授权面板下方；loading / error+重试 / 空态 / 表格四态；审批键短码 + title 全文；不提供“恢复”入口（撤销是终态）。
+- **验收**：后端 15/15（service 查询/钳制 + controller 投影/503），前端 17/17（新面板 6 + 原面板 11），真栈 e2e 7/7（第 ⑥ 例含本会话 1 行、7 字段一致、防串会话、limit/order、401/403/404），`make check` 8/8，size-caps 通过，api-reference 300 路径，api-i18n 2620，web-type-drift 23/23。
+- **边界**：① 列表最多 50 行、前端默认 20，没有游标翻页；② 审计保留期仍由 `audit_logs` 自身策略决定（当前 180 天），不是永久归档；③ 面板只做读，不提供批量撤销/恢复；④ 表达式索引是否被 PG 实际选中未在本轮用 EXPLAIN 固化，迁移与谓词同形是静态保证。
+
 ## 本次交接（2026-12-10 第 301 轮 · 授权面板自动刷新与 stale 优先）
 
 **一句话：审批处置完成后，右侧「本会话授权」不再停留在旧数据；策略已变的授权固定排最前，运维打开面板就先看到该撤的行。**

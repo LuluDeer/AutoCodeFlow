@@ -2662,6 +2662,13 @@
 - 前端：SessionGrantsPanel 接 refreshToken；页面用 pending 审批计数（非 approvals.length）触发；展示层 stale→unknown→current 稳定排序，不改后端契约。
 - 验收：面板 11/11、审批页 23/23、make check 4/4、size-caps 通过。提交 `d4f9dd039`（develop 未 push）。
 
+### Round 321 — 2026-12-10（会话内撤销历史读面）
+
+- 输入：`r302-grant-revocations`。
+- 后端：AuditService 参数化查询 detail->>'sessionId'；部分表达式索引 219；ADMIN-only 端点 + 7 字段白名单；审计缺席/失败 503。
+- 前端：SessionGrantRevocationsPanel 四态 + 审批键短码；撤销终态不提供恢复。
+- 验收：后端 15/15、前端 17/17、e2e 7/7、make check 8/8、size/api/type-drift 全绿。提交 `9be0dbca1`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
