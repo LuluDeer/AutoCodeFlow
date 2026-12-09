@@ -146,6 +146,26 @@
       "file": "apps/admin-api/test/audit-actions-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R285-D audit_action 查询真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 audit_action/employee 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-notify-gate-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R286-A employee_run 求值门禁真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 employee/employee_version/employee_grant/agent_session/audit_action 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/node-heartbeat-sweep-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R286-C 节点心跳 sweep 真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 node 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/node-owner-profile-check-migration-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R286-C 迁移 214 真 PG 夹具：自建 DataSource 在独立 schema/库内只跑 node 表约束 DDL 与断言；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/users-remove-node-orphan-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R286-C 用户删除 orphan 节点真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 users/node/refresh_token/api_key 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
     }
   ]
 }
