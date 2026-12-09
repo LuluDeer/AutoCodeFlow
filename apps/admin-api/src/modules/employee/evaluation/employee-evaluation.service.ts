@@ -29,11 +29,12 @@ import {
  * - **actor**：入参 `employeeId`（= `employee.id`），取 `employee` 行与
  *   `current_version_id → employee_version.capability_set` 作为 E。员工不存在 / 非
  *   published / 无当前版本都由纯函数判 `EMPLOYEE_NOT_ACTIVE`（fail-closed）。
- * - **subject**：只解析 `user:<int>`（`users.id` 是 integer）。`system:schedule` 属于
- *   Phase 1 G 层「系统主体授权行」，本轮**不发明 grant 列**：显式返回 `NO_GRANT` 并在
- *   details 登记 `SYSTEM_PRINCIPAL_PENDING_SLICE_3B`，留给切片 3b 接入。
+ * - **subject**：只解析 `user:<int>`（`users.id` 是 integer）。`system:schedule` 走
+ *   `evaluateSystemEmployeeRun`（见下「系统主体授权行已落地」）；本方法对该主体仍
+ *   按 `NO_GRANT` + `SYSTEM_PRINCIPAL_PENDING_SLICE_3B` fail-closed（细节串保留兼容）。
  * - **grant**：`employeeRepository/grantRepository` 查 `(employee_id, user_id, status='active')`
- *   唯一 active 行（部分唯一索引保证至多一条）；过期判定在纯函数。
+ *   唯一 active 行（部分唯一索引保证至多一条）；system 主体行由 `evaluateSystemEmployeeRun`
+ *   按 `(employee_id, principal_kind='system', principal_ref, status='active')` 读；过期判定在纯函数。
  * - **node / thread**：`node` 仍以参数化 SQL 读最小列集（表无实体）；`agent_thread`
  *   自切片 3b-1 起有实体与 `EmployeeThreadService`，thread 归属校验与 S 读取统一走
  *   `EmployeeThreadService.getForEvaluation`：
@@ -55,24 +56,24 @@ import {
  * `system:schedule`）。写失败按 best-effort：`logger.warn` 后继续返回求值结果，
  * 不阻断主链（与 `EmployeeService.writeAudit` 同款纪律）。
  *
- * ## Phase 1 过渡语义：`system:schedule` 隐式 grant = 员工当前能力集（E）
+ * ## 系统主体授权行已落地（R287-B；替换点关闭）
  *
- * 切片 3b-2 起，`employee_run` 的受控外发工具（`notify.send`）走
- * `evaluateSystemEmployeeRun` 求值。ADR-047 定义的「系统主体授权行」尚未落表
- * （`employee_grant` 只有 `user_id` 主体，没有系统主体列），因此本方法在**内存里
- * 构造一条隐式 grant 快照**：
+ * ADR-047 定义的系统主体授权行已由迁移 `1790000000215`（主体列/约束/唯一索引）与
+ * `1790000000216`（存量 published 员工回填 `system:schedule` grant）落库。
+ * `evaluateSystemEmployeeRun` 的 G 层现在**读持久化授权行**：
+ * `(employee_id, principal_kind='system', principal_ref='system:schedule', status='active')`。
+ * 行不存在 ⇒ deny `NO_GRANT`，`details.reasonDetail='SYSTEM_GRANT_MISSING'`，仍写审计；
+ * 行存在 ⇒ `capability_subset` 作 G 收窄（空 = 不收窄，G = E）、`scope_json` 作资源边界。
+ * 内存隐式 grant = E 的过渡语义已删除；不再存在「隐式 grant 变永久越权通道」的风险。
  *
- *   `{ status: 'active', capabilitySubset: E, scopeJson: projectId ? { projects: [projectId] } : {}, expiryAt: null }`
- *
- * 同时 `sessionCapabilities = E`、`sessionResourceScope = projectId ? 'project:<id>' : 'global'`、
- * policyLayers 四层全 allow（本步只做**能力收窄**，不接审批）。即：系统主体当前
- * 等价于「员工岗位能力的全集」，只能被 E 收窄，不能放大。
- *
- * **替换点（后续切片必须做）**：等系统主体授权行落表（`employee_grant` 增加系统
- * 主体维度，或另建系统主体授权表）后，本方法必须改为读取该持久化授权行（与
- * `evaluate()` 的 G 层同源），删除隐式构造；否则「系统主体隐式 grant」会变成
- * 永久的越权通道。`evaluate()`（user 主体路径）对 `system:schedule` 仍按
- * `NO_GRANT` + `SYSTEM_PRINCIPAL_PENDING_SLICE_3B` fail-closed，不受本方法影响。
+ * S 层（R287-C）：有会话锚点时读持久化的会话级授予——优先显式 `threadId`，否则按
+ * `sessionId` 反查 `agent_thread`（`EmployeeThreadService.findBySessionId`）；active
+ * ⇒ S = `session_capabilities` / 区间 = `session_resource_scope`；closed ⇒ S = []
+ * （关线程后不再授予任何能力）；无 thread ⇒ 保持过渡语义 `sessionCapabilities = E`、
+ * `sessionResourceScope = projectId ? 'project:<id>' : 'global'`，details.threadSource='none'。
+ * 有效能力恒为 `E ∩ G ∩ S`。四层策略全 allow（本步只做能力收窄，不接审批）。
+ * `evaluate()`（user 主体路径）对 `system:schedule` 仍按 `NO_GRANT` +
+ * `SYSTEM_PRINCIPAL_PENDING_SLICE_3B` fail-closed，不受本方法影响。
  */
 
 export interface EmployeeEvaluationParams {
@@ -99,6 +100,14 @@ export interface SystemEmployeeRunEvaluationParams {
   projectId?: string | null;
   capabilityKey: string;
   args?: unknown;
+  /**
+   * R287-C：会话锚点 id（显式优先）；`employee_run` 的工具调用方通常只持有
+   * `sessionId`，此时传 `sessionId` 让本方法反查 thread 取 S。
+   */
+  threadId?: string | null;
+  sessionId?: string | null;
+  /** A 切片（evaluateEmployeeRunTool）保留字段：是否写 audit_action（缺省 true）。 */
+  audit?: boolean;
 }
 
 /** `user:<id>` / `system:schedule` / 其它（invalid）。 */
@@ -354,16 +363,17 @@ export class EmployeeEvaluationService {
   }
 
   /**
-   * Phase 1 切片 3b-2：系统主体（`system:schedule`）发起 `employee_run` 时的求值。
+   * Phase 1 切片 3b-2 / R287-B：系统主体（`system:schedule`）发起 `employee_run` 时的求值。
    *
-   * 与 `evaluate()`（user 主体）共享同一个纯函数与同一张 `audit_action` 表，但
-   * G 层不读 `employee_grant`：ADR-047 的系统主体授权行尚未落表，本方法按**隐式
-   * grant = 员工当前能力集 E** 构造快照（Phase 1 过渡语义，详见文件头注）。
+   * 与 `evaluate()`（user 主体）共享同一个纯函数与同一张 `audit_action` 表；G 层读取
+   * 持久化 system 主体授权行（迁移 1790000000215/216），不再内存构造隐式 grant。
    *
    * 判定：
    *   · 员工不存在 / 非 published / 无当前版本 → `EMPLOYEE_NOT_ACTIVE`（纯函数）；
+   *   · 无 active system grant 行 → `NO_GRANT`，`details.reasonDetail='SYSTEM_GRANT_MISSING'`；
+   *   · G 子集（capability_subset，空 = 不收窄 ⇒ G = E）不含请求能力 → `NOT_IN_GRANT`；
    *   · E 不含请求能力 → `NOT_IN_EMPLOYEE`（本步只做能力收窄，policy 全 allow）；
-   *   · 通过 → `allow`。
+   *   · 通过 → `allow`。grant 行的 `scope_json` 作为资源边界。
    *
    * 审计：employee 行存在时尽力写 `audit_action`（`principal_id='system:schedule'`、
    * `node_id/thread_id` 为 NULL、`args_hash=sha256(stableKey(args ?? {}))`）；
@@ -398,16 +408,54 @@ export class EmployeeEvaluationService {
         ? params.projectId.trim()
         : null;
 
-    // Phase 1 过渡：系统主体隐式 grant = E。替换点见文件头注（系统主体授权行落表后
-    // 必须改为读取持久化 grant 行）。
-    const implicitGrant = {
-      status: "active",
-      capabilitySubset: employeeCapabilities,
-      scopeJson: projectId ? { projects: [projectId] } : {},
-      expiryAt: null,
-    };
+    // R287-B：G = 持久化 system 主体授权行（而不是内存隐式 grant = E）。
+    // 只认 status='active' / principal_kind='system' / principal_ref='system:schedule'；
+    // 部分唯一索引保证同一员工至多一条，空 capability_subset = 不额外收窄（G=E）。
+    const systemGrant = employee
+      ? await this.grantRepo.findOne({
+          where: {
+            employeeId: employee.id,
+            principalKind: "system",
+            principalRef: SYSTEM_SCHEDULE,
+            status: "active",
+          },
+        })
+      : null;
 
-    const sessionResourceScope = projectId ? `project:${projectId}` : "global";
+    // R287-C：S 来源（会话锚点）。G 段（systemGrant）由 R287-B 负责，不在此处改动。
+    //
+    // 优先级：显式 threadId → sessionId 反查 thread → 无 thread（保持 Phase 1
+    // 过渡语义 S = E∩G）。thread 存在且 active ⇒ 用持久化的会话级 S + 会话区间；
+    // closed ⇒ S=[]（关闭后不再授予任何能力，请求任何 key 都 NOT_IN_SESSION）。
+    // 跨员工 thread 一律视为**不存在**（fail-closed：不拿别人的会话授予给自己用）。
+    const threadSnapshot = params.threadId
+      ? await this.threadService.getForEvaluation(params.threadId)
+      : params.sessionId
+        ? await this.threadService.findBySessionId(params.sessionId)
+        : null;
+    const threadForEmployee =
+      threadSnapshot && threadSnapshot.employeeId === employeeId
+        ? threadSnapshot
+        : null;
+    const threadSource: "thread" | "none" = threadForEmployee
+      ? "thread"
+      : "none";
+
+    const sessionCapabilities =
+      threadSource === "thread"
+        ? threadForEmployee.status === "closed"
+          ? []
+          : threadForEmployee.sessionCapabilities
+        : employeeCapabilities;
+    const sessionResourceScope =
+      threadSource === "thread"
+        ? threadForEmployee.status === "closed"
+          ? null
+          : (threadForEmployee.sessionResourceScope ??
+            (projectId ? `project:${projectId}` : "global"))
+        : projectId
+          ? `project:${projectId}`
+          : "global";
 
     const evaluation = evaluateEmployeeScope({
       identity: {
@@ -415,7 +463,7 @@ export class EmployeeEvaluationService {
         // EMPLOYEE_NOT_ACTIVE，而不是把缺失的 actor 误报成 MISSING_IDENTITY）。
         actorEmployeeId: employee?.id ?? (employeeId || null),
         subjectPrincipal: SYSTEM_SCHEDULE,
-        threadId: null,
+        threadId: threadForEmployee?.id ?? null,
         nodeId: null,
       },
       employee: employee
@@ -426,9 +474,17 @@ export class EmployeeEvaluationService {
               : null,
           }
         : null,
-      grant: implicitGrant,
-      // S = E：无人值守会话的会话级授予就是员工当前岗位能力集。
-      sessionCapabilities: employeeCapabilities,
+      grant: systemGrant
+        ? {
+            status: systemGrant.status,
+            capabilitySubset: systemGrant.capabilitySubset,
+            scopeJson: systemGrant.scopeJson,
+            deviceBinding: systemGrant.deviceBinding,
+            expiryAt: systemGrant.expiryAt,
+          }
+        : null,
+      // S：有会话锚点用其持久化授予（closed ⇒ 空集）；无锚点保持 E∩G 过渡语义。
+      sessionCapabilities,
       sessionResourceScope,
       // 本步只做能力收窄，不接审批：四层策略全部 allow（空集会回落 ask）。
       policyLayers: {
@@ -450,17 +506,28 @@ export class EmployeeEvaluationService {
       ...evaluation,
       details: {
         ...evaluation.details,
-        sessionSource: "params",
+        // R287-C：S 来源归因。thread → 会话锚点持久化授予；none → 过渡语义 E∩G。
+        sessionSource: threadSource,
+        threadSource,
+        // 缺失持久化 system grant → NO_GRANT 的可归因细节（与 user 路径的
+        // SYSTEM_PRINCIPAL_PENDING_SLICE_3B 区分：行已落表，这里是真的没授权）。
+        ...(systemGrant === null && evaluation.reasonCode === "NO_GRANT"
+          ? { reasonDetail: "SYSTEM_GRANT_MISSING" }
+          : {}),
       },
     };
 
-    if (employee) {
+    if (employee && params.audit !== false) {
+      // R287-A：executor 侧门禁已对同一调用写唯一审计行时，binder 纵深防御
+      // 调用传 audit:false，避免一次调用产生两条审计。
       await this.writeAuditAction({
         employeeId: employee.id,
         principalId: SYSTEM_SCHEDULE,
         capabilityId: params.capabilityKey,
         nodeId: null,
-        threadId: null,
+        // R287-C：有 thread 锚点时把决策归因到真实行（audit_action.thread_id FK
+        // → agent_thread SET NULL）；无锚点保持 NULL（过渡路径）。
+        threadId: threadForEmployee?.id ?? null,
         argsHash: sha256OfArgs(params.args),
         decision: result.decision,
         reasonCode: result.reasonCode,

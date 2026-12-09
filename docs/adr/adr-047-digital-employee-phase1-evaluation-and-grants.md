@@ -412,3 +412,19 @@ CREATE INDEX IF NOT EXISTS "idx_memory_thread" ON "memory" ("thread_id");
   - **ADR-041**（[`adr-041-scope-guidance-orthogonal.md`](adr-041-scope-guidance-orthogonal.md)）：治理档位 × 引导强度正交；敏感档 ask 分支的档位来源。
   - **ADR-017**（执行器唯一标识）、**ADR-015**（pull 派发）：`node.executor_id` 桥接与 `executors` 表分界的上位约束。
   - **ADR-043**（在途策略失效）：`orphaned` 节点在途任务处理依据。
+
+## 系统主体授权行已落地（R287-B，替换点关闭）
+
+状态：落地记录（不改上面的冻结设计；迁移 `1790000000215` / `1790000000216`，代码 `EmployeeGrantService.create` / `EmployeeEvaluationService.evaluateSystemEmployeeRun`）。
+
+### 列与约束（迁移 1790000000215）
+
+`employee_grant` 在 §2.1 的用户主体维度之外补 `principal_kind varchar(16) NOT NULL DEFAULT 'user'`（CHECK `('user','system')`）与 `principal_ref varchar(64) NULL`；`user_id` 改为可空。CHECK `chk_employee_grant_principal` 封闭两种组合：`user` 行必须有 `user_id` 且 `principal_ref` 为 NULL；`system` 行必须有 `principal_ref`（如 `system:schedule`）且 `user_id` 为 NULL。部分唯一索引 `uq_employee_grant_active` 重建为 `(employee_id, principal_kind, COALESCE(principal_ref, user_id::text)) WHERE status='active'`——user 行仍按 `(employee_id, user_id)` 互斥，system 行按 `(employee_id, principal_ref)` 互斥，同一员工可同时持有一条 user 授权与一条 system 授权。
+
+§2.1 的 D-42 收窄触发器 `employee_grant_narrowing_guard` **不引用 `user_id`**，故 system 行天然受同一道 E 收窄闸（子集必须 ⊆ 员工当前发布版本 `capability_set`，空子集 = 不额外收窄），无需改函数体；真 PG 用例显式断言 system 行写越岗能力被 SQLSTATE `ACF42` 拒绝。
+
+### 回填与替换（迁移 1790000000216 + 求值侧）
+
+data-only 迁移为所有 `status='published'` 且 `current_version_id IS NOT NULL` 的员工回填一条 `principal_kind='system'`、`principal_ref='system:schedule'`、`capability_subset='[]'::jsonb` 的授权行；`ON CONFLICT DO NOTHING` 保证重复执行不新增、也不覆盖管理员后续的收窄。down 按 `principal_kind/principal_ref` 删除。
+
+§3 / §3.6 中「系统主体隐式 grant = E」的过渡语义**已关闭**：`evaluateSystemEmployeeRun` 的 G 层改为读持久化 system 授权行；行缺失即 deny `NO_GRANT` + `details.reasonDetail='SYSTEM_GRANT_MISSING'`（并写 `audit_action`），行存在则 `capability_subset` 收窄、`scope_json` 作资源边界；`sessionCapabilities = E` 不变，故有效能力仍为 `E ∩ G ∩ S = E ∩ G`，与 §3.3 单调性一致。`evaluate()`（user 主体路径）对 `system:schedule` 仍按 `NO_GRANT` + `SYSTEM_PRINCIPAL_PENDING_SLICE_3B` fail-closed，细节串保留兼容既有断言，不再表示「授权行尚未落表」。管理面 `POST /api/employees/:id/grants`（ADMIN-only）支持 `principalKind='system'` + `principalRef`，system 行 `user_id` 为 NULL；`GET .../grants` 返回新字段。

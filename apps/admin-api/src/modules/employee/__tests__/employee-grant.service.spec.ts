@@ -153,6 +153,58 @@ describe("EmployeeGrantService", () => {
     );
   });
 
+  it("(a2) system 主体创建：user_id NULL、principal_ref 落库，审计带主体", async () => {
+    const saved = await service.create(
+      "emp-1",
+      {
+        principalKind: "system",
+        principalRef: "system:schedule",
+        capabilitySubset: [],
+      },
+      USER as any,
+    );
+
+    expect(repos.grantRepo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        employeeId: "emp-1",
+        principalKind: "system",
+        principalRef: "system:schedule",
+        userId: null,
+        status: "active",
+      }),
+    );
+    expect(saved).toMatchObject({
+      principalKind: "system",
+      principalRef: "system:schedule",
+      userId: null,
+    });
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: expect.objectContaining({
+          principalKind: "system",
+          principalRef: "system:schedule",
+        }),
+      }),
+    );
+  });
+
+  it("(a3) 主体字段错配 → EMPLOYEE_GRANT_INVALID 400", async () => {
+    await expect(
+      service.create("emp-1", {
+        principalKind: "system",
+        userId: 2,
+      } as any),
+    ).rejects.toMatchObject({ errorCode: "EMPLOYEE_GRANT_INVALID" });
+    await expect(
+      service.create("emp-1", {
+        principalRef: "system:schedule",
+      } as any),
+    ).rejects.toMatchObject({ errorCode: "EMPLOYEE_GRANT_INVALID" });
+    await expect(
+      service.create("emp-1", { principalKind: "user" } as any),
+    ).rejects.toMatchObject({ errorCode: "EMPLOYEE_GRANT_INVALID" });
+  });
+
   it("(b) ACF42（DB 收窄触发器）→ EMPLOYEE_GRANT_INVALID 400，reason 透传", async () => {
     repos.grantRepo.insert.mockRejectedValueOnce(
       new QueryFailedError("INSERT", [], {

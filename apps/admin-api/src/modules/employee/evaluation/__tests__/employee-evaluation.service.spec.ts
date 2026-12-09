@@ -61,6 +61,10 @@ function makeService(state: FakeState) {
     getForEvaluation: jest.fn(async (threadId: string) => {
       return state.threads.find((row) => row.id === threadId) ?? null;
     }),
+    // R287-C：系统主体路径按 sessionId 反查锚点（系统线程无 user，不能走 user 归属校验）。
+    findBySessionId: jest.fn(async (sessionId: string) => {
+      return state.threads.find((row) => row.sessionId === sessionId) ?? null;
+    }),
   };
   const dataSource: any = {
     query: jest.fn(async (sql: string, params: unknown[]) => {
@@ -98,9 +102,24 @@ function baseState(): FakeState {
         id: "grant-1",
         employeeId: "emp-1",
         userId: 12,
+        principalKind: "user",
+        principalRef: null,
         status: "active",
         capabilitySubset: ["notify.send"],
         scopeJson: { projects: ["42"] },
+        deviceBinding: [],
+        expiryAt: null,
+      },
+      // R287-B：evaluateSystemEmployeeRun 的 G 来自持久化 system 主体授权行。
+      {
+        id: "grant-system-1",
+        employeeId: "emp-1",
+        userId: null,
+        principalKind: "system",
+        principalRef: "system:schedule",
+        status: "active",
+        capabilitySubset: [],
+        scopeJson: {},
         deviceBinding: [],
         expiryAt: null,
       },
@@ -383,7 +402,7 @@ describe("EmployeeEvaluationService（假仓储）", () => {
   });
 });
 
-describe("EmployeeEvaluationService.evaluateSystemEmployeeRun（Phase 1 3b-2 过渡语义）", () => {
+describe("EmployeeEvaluationService.evaluateSystemEmployeeRun（R287-B 持久化 system grant）", () => {
   function run(
     service: EmployeeEvaluationService,
     overrides: Record<string, unknown> = {},
@@ -409,7 +428,7 @@ describe("EmployeeEvaluationService.evaluateSystemEmployeeRun（Phase 1 3b-2 过
 
     expect(result.decision).toBe("allow");
     expect(result.reasonCode).toBeNull();
-    // 隐式 grant = E、S = E ⇒ effective = E（不再被 user grant 收窄）。
+    // 持久化 system grant 空子集 = 不收窄，S = E ⇒ effective = E。
     expect(result.effectiveCapabilities).toEqual([
       "notify.send",
       "file.read",
@@ -453,6 +472,45 @@ describe("EmployeeEvaluationService.evaluateSystemEmployeeRun（Phase 1 3b-2 过
     });
   });
 
+  it("system 授权行收窄：grant 子集去掉 notify.send → NOT_IN_GRANT", async () => {
+    const state = baseState();
+    const systemGrant = state.grants.find(
+      (grant) => grant.principalKind === "system",
+    );
+    systemGrant.capabilitySubset = ["file.read", "crm.query"];
+    const { service } = makeService(state);
+
+    const result = await run(service);
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("NOT_IN_GRANT");
+    expect(result.effectiveCapabilities).toEqual(["file.read", "crm.query"]);
+    expect(state.auditRows[0]).toMatchObject({
+      principalId: "system:schedule",
+      decision: "deny",
+      reasonCode: "NOT_IN_GRANT",
+    });
+  });
+
+  it("无 system 授权行 → deny NO_GRANT + SYSTEM_GRANT_MISSING，仍写审计", async () => {
+    const state = baseState();
+    state.grants = state.grants.filter(
+      (grant) => grant.principalKind !== "system",
+    );
+    const { service } = makeService(state);
+
+    const result = await run(service);
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("NO_GRANT");
+    expect(result.details.reasonDetail).toBe("SYSTEM_GRANT_MISSING");
+    expect(state.auditRows[0]).toMatchObject({
+      principalId: "system:schedule",
+      decision: "deny",
+      reasonCode: "NO_GRANT",
+    });
+  });
+
   it("employee 不存在 → deny EMPLOYEE_NOT_ACTIVE，skip 审计（无合法 FK 目标）", async () => {
     const state = baseState();
     state.employees = [];
@@ -477,8 +535,10 @@ describe("EmployeeEvaluationService.evaluateSystemEmployeeRun（Phase 1 3b-2 过
     expect((await run(svc2)).reasonCode).toBe("EMPLOYEE_NOT_ACTIVE");
   });
 
-  it("projectId 非空：grant scope 与 session scope 都收窄到 project:<id>，仍 allow", async () => {
+  it("projectId 非空：grant.scope_json 作资源边界、session scope 收窄到 project:<id>，仍 allow", async () => {
     const state = baseState();
+    state.grants.find((grant) => grant.principalKind === "system")!.scopeJson =
+      { projects: ["proj-42"] };
     const { service } = makeService(state);
 
     const result = await run(service, { projectId: "proj-42" });
@@ -493,6 +553,81 @@ describe("EmployeeEvaluationService.evaluateSystemEmployeeRun（Phase 1 3b-2 过
       "crm.query",
     ]);
     expect(state.auditRows[0].argsHash).toHaveLength(64);
+  });
+
+  // ── R287-C：evaluateSystemEmployeeRun 的 S 来源（会话锚点） ─────────────────
+  it("threadId 显式指定 active 线程 → S 取 thread 持久化值（不是 E）；details.threadSource=thread", async () => {
+    const state = baseState();
+    state.threads = [
+      {
+        id: "thr-sys-1",
+        employeeId: "emp-1",
+        principalKind: "system",
+        userId: null,
+        employeeVersionId: "ver-1",
+        sessionId: "sess-1",
+        status: "active",
+        sessionCapabilities: ["notify.send"],
+        sessionResourceScope: "project:42",
+      },
+    ];
+    const { service } = makeService(state);
+
+    const result = await run(service, {
+      threadId: "thr-sys-1",
+      projectId: "42",
+    });
+
+    expect(result.decision).toBe("allow");
+    expect(result.details.threadSource).toBe("thread");
+    expect(result.details.sessionSource).toBe("thread");
+    expect(result.details.sessionCapabilities).toEqual(["notify.send"]);
+    expect(result.details.sessionResourceScope).toBe("project:42");
+    expect(state.auditRows[0].threadId).toBe("thr-sys-1");
+  });
+
+  it("sessionId 反查 closed 线程 → S=[] ⇒ NOT_IN_SESSION；details.threadSource=thread", async () => {
+    const state = baseState();
+    state.threads = [
+      {
+        id: "thr-sys-2",
+        employeeId: "emp-1",
+        principalKind: "system",
+        userId: null,
+        employeeVersionId: "ver-1",
+        sessionId: "sess-2",
+        status: "closed",
+        sessionCapabilities: ["notify.send"],
+        sessionResourceScope: "project:42",
+      },
+    ];
+    const { service, threadService } = makeService(state);
+
+    const result = await run(service, { sessionId: "sess-2" });
+
+    expect(threadService.findBySessionId).toHaveBeenCalledWith("sess-2");
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("NOT_IN_SESSION");
+    expect(result.details.threadSource).toBe("thread");
+    expect(result.details.sessionCapabilities).toEqual([]);
+  });
+
+  it("无 thread（threadId/sessionId 缺省或查无）→ 过渡语义 S=E∩G，details.threadSource=none", async () => {
+    const state = baseState();
+    const { service } = makeService(state);
+    const none = await run(service);
+    expect(none.decision).toBe("allow");
+    expect(none.details.threadSource).toBe("none");
+    expect(none.details.sessionCapabilities).toEqual([
+      "notify.send",
+      "file.read",
+      "crm.query",
+    ]);
+    expect(state.auditRows[0].threadId).toBeNull();
+
+    const missing = await run(service, { sessionId: "sess-missing" });
+    expect(missing.details.threadSource).toBe("none");
+    expect(missing.decision).toBe("allow");
   });
 
   it("audit_action 写入失败：best-effort warn，不阻断 allow 返回", async () => {

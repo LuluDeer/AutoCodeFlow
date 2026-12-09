@@ -2,12 +2,16 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   IsArray,
   IsDateString,
+  IsIn,
   IsInt,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  MaxLength,
   Min,
+  ValidateIf,
 } from "class-validator";
 import type { EmployeeGrant } from "../entities/employee-grant.entity";
 
@@ -19,10 +23,34 @@ import type { EmployeeGrant } from "../entities/employee-grant.entity";
  * `EMPLOYEE_GRANT_INVALID`。这里只做形状与格式校验。
  */
 export class CreateEmployeeGrantDto {
-  @ApiProperty({ description: "被授权使用者 ID（users.id，integer）" })
+  @ApiPropertyOptional({
+    enum: ["user", "system"],
+    description: "授权主体类别；缺省 user，system 主体仅 ADMIN 可创建",
+  })
+  @IsOptional()
+  @IsIn(["user", "system"])
+  principalKind?: "user" | "system";
+
+  @ApiPropertyOptional({
+    description:
+      "system 主体标识（如 system:schedule）；principalKind=system 时必填",
+  })
+  @ValidateIf((dto: CreateEmployeeGrantDto) => dto.principalKind === "system")
+  @IsString()
+  @MaxLength(64)
+  @Matches(/^system:[a-z0-9_.:-]+$/, {
+    message: "principalRef 必须是 system:<name> 形式",
+  })
+  principalRef?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "被授权使用者 ID（users.id，integer）；principalKind=user 或缺省时必填",
+  })
+  @ValidateIf((dto: CreateEmployeeGrantDto) => dto.principalKind !== "system")
   @IsInt()
   @Min(1)
-  userId: number;
+  userId?: number;
 
   @ApiPropertyOptional({
     type: [String],
@@ -88,8 +116,20 @@ export class EmployeeGrantResponseDto {
   @ApiProperty({ description: "所属员工 ID（uuid）" })
   employeeId: string;
 
-  @ApiProperty({ description: "被授权使用者 ID（users.id）" })
-  userId: number;
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "被授权使用者 ID（users.id）；system 主体行为 NULL",
+  })
+  userId: number | null;
+
+  @ApiProperty({ enum: ["user", "system"], description: "授权主体类别" })
+  principalKind: "user" | "system";
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "system 主体标识；user 主体行为 NULL",
+  })
+  principalRef: string | null;
 
   @ApiPropertyOptional({ nullable: true, description: "父授权 ID" })
   parentGrantId: string | null;
@@ -143,6 +183,8 @@ export function toEmployeeGrantDto(
     id: grant.id,
     employeeId: grant.employeeId,
     userId: grant.userId,
+    principalKind: grant.principalKind,
+    principalRef: grant.principalRef,
     parentGrantId: grant.parentGrantId,
     capabilitySubset: grant.capabilitySubset ?? [],
     scopeJson: grant.scopeJson ?? {},

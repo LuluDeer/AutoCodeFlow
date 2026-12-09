@@ -13,9 +13,19 @@ import {
 export type EmployeeGrantStatus = "active" | "revoked";
 
 /**
- * `employee_grant` 表：员工 × 使用者授权（D-42 收窄落库）。
+ * 授权主体类别（R287-B，迁移 1790000000215）：`user` 行按 `user_id` 授权；`system`
+ * 行没有使用者，按 `principal_ref`（如 `system:schedule`）授权，供无人值守会话求值。
+ * 存量行默认 `user`，零回填。
+ */
+export type EmployeeGrantPrincipalKind = "user" | "system";
+
+/**
+ * `employee_grant` 表：员工 × 授权主体授权（D-42 收窄落库）。
  *
- * 字段以迁移 `1790000000211-AddDigitalEmployeePhase1Tables` 与 ADR-047 §2.1 为准。
+ * 字段以迁移 `1790000000211-AddDigitalEmployeePhase1Tables` 与 `1790000000215-
+ * AddEmployeeGrantSystemPrincipal` 以及 ADR-047 §2.1 为准。主体由
+ * `principal_kind`（user/system）区分：user 行写 `user_id`，system 行写
+ * `principal_ref`（`system:schedule`）且 `user_id` 为 NULL，CHECK 封闭两种组合。
  * 索引只在迁移 DDL 声明，实体不挂 `@Index`（与 employee.entity.ts 同款取舍：
  * TypeORM 的 `@Index` 列写属性路径、DDL 用物理列名，两套命名同时声明会给
  * index-drift 守卫制造假漂移）。
@@ -31,9 +41,27 @@ export class EmployeeGrant {
   @Column({ name: "employee_id", type: "uuid" })
   employeeId: string;
 
-  /** `users.id` 是 integer（ADR-047 §6 C-1），不是 uuid。 */
-  @Column({ name: "user_id", type: "int" })
-  userId: number;
+  /** `users.id` 是 integer（ADR-047 §6 C-1），不是 uuid；system 行没有 user，故可空。 */
+  @Column({ name: "user_id", type: "int", nullable: true })
+  userId: number | null;
+
+  /** 主体类别；存量行默认 user（迁移 1790000000215 零回填）。 */
+  @Column({
+    name: "principal_kind",
+    type: "varchar",
+    length: 16,
+    default: "user",
+  })
+  principalKind: EmployeeGrantPrincipalKind;
+
+  /** system 主体标识（如 `system:schedule`）；user 行必须为 NULL。 */
+  @Column({
+    name: "principal_ref",
+    type: "varchar",
+    length: 64,
+    nullable: true,
+  })
+  principalRef: string | null;
 
   /** 收窄链父行；`ON DELETE RESTRICT` 由迁移保证。 */
   @Column({ name: "parent_grant_id", type: "uuid", nullable: true })

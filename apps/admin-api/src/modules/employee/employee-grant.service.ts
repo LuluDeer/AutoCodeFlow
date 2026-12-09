@@ -106,6 +106,34 @@ export class EmployeeGrantService {
   ): Promise<EmployeeGrant> {
     // 显式生成 uuid：部分唯一索引冲突时也要能稳定拿到标识符，不依赖驱动 RETURNING。
     const id = randomUUID();
+    // R287-B：主体由 DTO 决定，缺省 user 保持既有调用方行为；system 行没有 user_id。
+    const principalKind = dto.principalKind ?? "user";
+    if (principalKind === "system") {
+      if (
+        !dto.principalRef ||
+        !/^system:[a-z0-9_.:-]+$/.test(dto.principalRef)
+      ) {
+        throw new AppError(ErrorCode.EMPLOYEE_GRANT_INVALID, {
+          reason: "system 主体必须提供合法的 principalRef（system:<name>）",
+        });
+      }
+      if (dto.userId !== undefined && dto.userId !== null) {
+        throw new AppError(ErrorCode.EMPLOYEE_GRANT_INVALID, {
+          reason: "system 主体行不能携带 userId",
+        });
+      }
+    } else {
+      if (dto.userId === undefined || dto.userId === null) {
+        throw new AppError(ErrorCode.EMPLOYEE_GRANT_INVALID, {
+          reason: "user 主体必须提供 userId",
+        });
+      }
+      if (dto.principalRef) {
+        throw new AppError(ErrorCode.EMPLOYEE_GRANT_INVALID, {
+          reason: "user 主体行不能携带 principalRef",
+        });
+      }
+    }
 
     const saved = await this.dataSource.transaction(async (manager) => {
       // 与 publishVersion 相同的顺序：先确认员工存在，再拿同员工 advisory lock。
@@ -118,7 +146,9 @@ export class EmployeeGrantService {
         await grantRepo.insert({
           id,
           employeeId,
-          userId: dto.userId,
+          principalKind,
+          principalRef: principalKind === "system" ? dto.principalRef! : null,
+          userId: principalKind === "user" ? dto.userId! : null,
           parentGrantId: dto.parentGrantId ?? null,
           capabilitySubset: dto.capabilitySubset ?? [],
           scopeJson: dto.scopeJson ?? {},
@@ -140,7 +170,7 @@ export class EmployeeGrantService {
         if (driver?.code === SQLSTATE_UNIQUE_VIOLATION) {
           throw new AppError(ErrorCode.EMPLOYEE_GRANT_ALREADY_ACTIVE, {
             employeeId,
-            userId: dto.userId,
+            userId: dto.userId ?? dto.principalRef,
           });
         }
         throw err;
@@ -165,6 +195,8 @@ export class EmployeeGrantService {
       detail: {
         employeeId,
         userId: saved.userId,
+        principalKind: saved.principalKind,
+        principalRef: saved.principalRef,
         parentGrantId: saved.parentGrantId,
         capabilitySubset: saved.capabilitySubset,
       },
