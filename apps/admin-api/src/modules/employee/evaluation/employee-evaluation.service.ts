@@ -54,6 +54,25 @@ import {
  * 照决策落，`result_status` 求值当下为 NULL，`principal_id` 原样存（`user:<id>` /
  * `system:schedule`）。写失败按 best-effort：`logger.warn` 后继续返回求值结果，
  * 不阻断主链（与 `EmployeeService.writeAudit` 同款纪律）。
+ *
+ * ## Phase 1 过渡语义：`system:schedule` 隐式 grant = 员工当前能力集（E）
+ *
+ * 切片 3b-2 起，`employee_run` 的受控外发工具（`notify.send`）走
+ * `evaluateSystemEmployeeRun` 求值。ADR-047 定义的「系统主体授权行」尚未落表
+ * （`employee_grant` 只有 `user_id` 主体，没有系统主体列），因此本方法在**内存里
+ * 构造一条隐式 grant 快照**：
+ *
+ *   `{ status: 'active', capabilitySubset: E, scopeJson: projectId ? { projects: [projectId] } : {}, expiryAt: null }`
+ *
+ * 同时 `sessionCapabilities = E`、`sessionResourceScope = projectId ? 'project:<id>' : 'global'`、
+ * policyLayers 四层全 allow（本步只做**能力收窄**，不接审批）。即：系统主体当前
+ * 等价于「员工岗位能力的全集」，只能被 E 收窄，不能放大。
+ *
+ * **替换点（后续切片必须做）**：等系统主体授权行落表（`employee_grant` 增加系统
+ * 主体维度，或另建系统主体授权表）后，本方法必须改为读取该持久化授权行（与
+ * `evaluate()` 的 G 层同源），删除隐式构造；否则「系统主体隐式 grant」会变成
+ * 永久的越权通道。`evaluate()`（user 主体路径）对 `system:schedule` 仍按
+ * `NO_GRANT` + `SYSTEM_PRINCIPAL_PENDING_SLICE_3B` fail-closed，不受本方法影响。
  */
 
 export interface EmployeeEvaluationParams {
@@ -66,6 +85,19 @@ export interface EmployeeEvaluationParams {
   sessionCapabilities?: string[];
   sessionResourceScope?: string | null;
   policyLayers?: EmployeeScopePolicyLayers | null;
+  args?: unknown;
+}
+
+/**
+ * `employee_run`（系统主体 `system:schedule`）的求值入参。
+ *
+ * `projectId` 来自会话创建时写入 `contextJson` 的员工所属项目快照（模型不可改）；
+ * `null` / 缺省 = 全局范围。`args` 只用于审计摘要，**不落原值**。
+ */
+export interface SystemEmployeeRunEvaluationParams {
+  employeeId: string;
+  projectId?: string | null;
+  capabilityKey: string;
   args?: unknown;
 }
 
@@ -316,6 +348,130 @@ export class EmployeeEvaluationService {
         decision: result.decision,
         reasonCode: result.reasonCode,
       });
+    }
+
+    return result;
+  }
+
+  /**
+   * Phase 1 切片 3b-2：系统主体（`system:schedule`）发起 `employee_run` 时的求值。
+   *
+   * 与 `evaluate()`（user 主体）共享同一个纯函数与同一张 `audit_action` 表，但
+   * G 层不读 `employee_grant`：ADR-047 的系统主体授权行尚未落表，本方法按**隐式
+   * grant = 员工当前能力集 E** 构造快照（Phase 1 过渡语义，详见文件头注）。
+   *
+   * 判定：
+   *   · 员工不存在 / 非 published / 无当前版本 → `EMPLOYEE_NOT_ACTIVE`（纯函数）；
+   *   · E 不含请求能力 → `NOT_IN_EMPLOYEE`（本步只做能力收窄，policy 全 allow）；
+   *   · 通过 → `allow`。
+   *
+   * 审计：employee 行存在时尽力写 `audit_action`（`principal_id='system:schedule'`、
+   * `node_id/thread_id` 为 NULL、`args_hash=sha256(stableKey(args ?? {}))`）；
+   * employee 不存在时无合法 FK 目标，按 D-27 **skip 审计并 warn**（fail-closed
+   * 仍返回 deny）。
+   */
+  async evaluateSystemEmployeeRun(
+    params: SystemEmployeeRunEvaluationParams,
+  ): Promise<EmployeeScopeEvaluation> {
+    const employeeId =
+      typeof params.employeeId === "string" ? params.employeeId.trim() : "";
+
+    const employee = employeeId
+      ? await this.employeeRepo.findOne({ where: { id: employeeId } })
+      : null;
+
+    let currentVersion: EmployeeVersion | null = null;
+    if (employee?.currentVersionId) {
+      currentVersion = await this.versionRepo.findOne({
+        where: { id: employee.currentVersionId, employeeId: employee.id },
+      });
+    }
+
+    // E = 员工当前发布版本的 capabilitySet；非数组按空集（纯函数判 EMPLOYEE_NOT_ACTIVE）。
+    const capabilitySet = currentVersion?.capabilitySet;
+    const employeeCapabilities = Array.isArray(capabilitySet)
+      ? [...new Set(capabilitySet)]
+      : [];
+
+    const projectId =
+      typeof params.projectId === "string" && params.projectId.trim()
+        ? params.projectId.trim()
+        : null;
+
+    // Phase 1 过渡：系统主体隐式 grant = E。替换点见文件头注（系统主体授权行落表后
+    // 必须改为读取持久化 grant 行）。
+    const implicitGrant = {
+      status: "active",
+      capabilitySubset: employeeCapabilities,
+      scopeJson: projectId ? { projects: [projectId] } : {},
+      expiryAt: null,
+    };
+
+    const sessionResourceScope = projectId ? `project:${projectId}` : "global";
+
+    const evaluation = evaluateEmployeeScope({
+      identity: {
+        // employee 不存在时仍保留请求的 actor id（纯函数会因 employee 快照为 null 判
+        // EMPLOYEE_NOT_ACTIVE，而不是把缺失的 actor 误报成 MISSING_IDENTITY）。
+        actorEmployeeId: employee?.id ?? (employeeId || null),
+        subjectPrincipal: SYSTEM_SCHEDULE,
+        threadId: null,
+        nodeId: null,
+      },
+      employee: employee
+        ? {
+            status: employee.status,
+            currentVersion: currentVersion
+              ? { capabilitySet: currentVersion.capabilitySet }
+              : null,
+          }
+        : null,
+      grant: implicitGrant,
+      // S = E：无人值守会话的会话级授予就是员工当前岗位能力集。
+      sessionCapabilities: employeeCapabilities,
+      sessionResourceScope,
+      // 本步只做能力收窄，不接审批：四层策略全部 allow（空集会回落 ask）。
+      policyLayers: {
+        managed: "allow",
+        employee: "allow",
+        grant: "allow",
+        session: "allow",
+      },
+      request: {
+        capabilityKey: params.capabilityKey,
+        resourceScope: sessionResourceScope,
+      },
+      node: null,
+      principalUserId: null,
+      now: new Date(),
+    });
+
+    const result: EmployeeScopeEvaluation = {
+      ...evaluation,
+      details: {
+        ...evaluation.details,
+        sessionSource: "params",
+      },
+    };
+
+    if (employee) {
+      await this.writeAuditAction({
+        employeeId: employee.id,
+        principalId: SYSTEM_SCHEDULE,
+        capabilityId: params.capabilityKey,
+        nodeId: null,
+        threadId: null,
+        argsHash: sha256OfArgs(params.args),
+        decision: result.decision,
+        reasonCode: result.reasonCode,
+      });
+    } else {
+      // employee 不存在 ⇒ audit_action.employee_id 的 FK 无法满足，禁止写非法行
+      // （D-27：匿名路径不落审计）。fail-closed 的判定仍在内存返回。
+      this.logger.warn(
+        `evaluateSystemEmployeeRun: employee ${employeeId || "(empty)"} 不存在，` +
+          `跳过 audit_action（FK 无法满足）`,
+      );
     }
 
     return result;

@@ -1,4 +1,4 @@
-/* ALLOW: R279 修正 Agent 日志工具位置参数与分页钳制，非注释行 903；拆分 binder 属独立重构任务。 */
+/* ALLOW: R279 日志工具参数/分页修正 + R286-3b-2 employee_run 求值门禁接线，非注释行 1086；拆分 binder 属独立重构任务。 */
 import {
   Injectable,
   Logger,
@@ -48,6 +48,10 @@ import { ChannelConfigStore } from "../../notification/channel-config.store";
 import { AgentToolCall } from "../entities/agent-tool-call.entity";
 import { AgentStep } from "../entities/agent-step.entity";
 import { AgentSession } from "../entities/agent-session.entity";
+// Phase 1 切片 3b-2：employee_run 的受控外发（notify.send）必须先过员工能力求值。
+// 只 import 服务类（不做模块级依赖），运行期经 ModuleRef 惰性解析，保持 AgentModule
+// 不 import EmployeeModule 的单向依赖（EmployeeModule → AgentModule，见模块头注）。
+import { EmployeeEvaluationService } from "../../employee/evaluation/employee-evaluation.service";
 
 /**
  * 逃生门：Agent 侧部署是否强制要求人工审批。
@@ -1086,6 +1090,15 @@ export class ToolBinderService implements OnModuleInit {
       // ④ 范围：员工所属 project（会话创建时快照进 contextJson，模型不可改）。
       const projectId = await this.resolveNotifyProjectId(ctx?.sessionId);
 
+      // ④b 员工能力门禁（Phase 1 切片 3b-2）：employee_run 的外发必须先由
+      //     EmployeeEvaluationService 求值（能力收窄），deny/ask/装配缺失一律在
+      //     渠道检查与发送**之前**失败 ⇒ 零发送。非 employee_run 不触碰 evaluator，
+      //     行为与本切片前逐字一致。
+      const session = await this.resolveNotifySession(ctx?.sessionId);
+      if (session?.kind === "employee_run") {
+        await this.assertEmployeeNotifyAllowed(session, projectId, raw);
+      }
+
       // ⑤ 渠道：只取中台已配置且启用的渠道，再按范围过滤。
       const eligible = this.eligibleNotifyChannels(projectId);
       if (eligible.length === 0) {
@@ -1152,6 +1165,90 @@ export class ToolBinderService implements OnModuleInit {
       );
       return null;
     }
+  }
+
+  /**
+   * 读取 `notify.send` 门禁所需的会话行（`kind` + `contextJson`）。
+   *
+   * 无 sessionId → null（非会话调用，与既有无会话上下文路径一致）。
+   * **有 sessionId 但仓储未装配** → 抛装配错误（fail-closed）：无法判定会话类型
+   * 时不能把 employee_run 当成非员工放行。查询异常同样**不吞**。
+   */
+  private async resolveNotifySession(
+    sessionId?: string,
+  ): Promise<AgentSession | null> {
+    if (!sessionId) return null;
+    const repo = this.sessionRepo;
+    if (!repo) {
+      throw new Error(
+        "notify.send: 会话仓储未装配（内部装配错误），已拒绝发送",
+      );
+    }
+    return repo.findOne({ where: { id: sessionId } });
+  }
+
+  /**
+   * Phase 1 切片 3b-2：`employee_run` 的 `notify.send` 能力门禁。
+   *
+   * `employeeId` 只从会话快照 `contextJson` 读取（模型不可改）；缺失即 fail-closed。
+   * evaluator 经 `ModuleRef.get(..., { strict: false })` 惰性解析——生产装配缺失
+   * 时抛明确装配错误而不是静默放行。`decision !== 'allow'`（含 `ask`）一律拒绝，
+   * 错误信息带稳定 `reasonCode` 供调用侧/前端归因。
+   */
+  private async assertEmployeeNotifyAllowed(
+    session: AgentSession,
+    projectId: string | null,
+    args: Record<string, unknown>,
+  ): Promise<void> {
+    const context = (session.contextJson ?? null) as Record<
+      string,
+      unknown
+    > | null;
+    const employeeId =
+      typeof context?.employeeId === "string" ? context.employeeId.trim() : "";
+    if (!employeeId) {
+      throw new Error(
+        "notify.send: employee_run 会话缺少 employeeId 快照（内部装配错误），已拒绝发送",
+      );
+    }
+
+    const evaluator = this.resolveEmployeeEvaluationService();
+    const evaluation = await evaluator.evaluateSystemEmployeeRun({
+      employeeId,
+      projectId,
+      capabilityKey: "notify.send",
+      args,
+    });
+    if (evaluation.decision !== "allow") {
+      throw new Error(
+        `notify.send: 员工能力求值拒绝（${evaluation.reasonCode ?? "UNKNOWN"}）`,
+      );
+    }
+  }
+
+  /**
+   * 惰性解析 `EmployeeEvaluationService`（EmployeeModule 已在 AppModule 装配，
+   * 但 AgentModule 刻意不 import 它，避免破坏单向依赖）。未装配 / 解析失败均按
+   * 装配错误 fail-closed——employee_run 绝不能降级成「无门禁发送」。
+   */
+  private resolveEmployeeEvaluationService(): EmployeeEvaluationService {
+    let evaluator: EmployeeEvaluationService | null = null;
+    try {
+      evaluator =
+        this.moduleRef?.get(EmployeeEvaluationService, { strict: false }) ??
+        null;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `[notify.send] EmployeeEvaluationService 解析失败: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+    if (!evaluator) {
+      throw new Error(
+        "notify.send: EmployeeEvaluationService 未装配（内部装配错误），employee_run 已拒绝发送",
+      );
+    }
+    return evaluator;
   }
 
   /**

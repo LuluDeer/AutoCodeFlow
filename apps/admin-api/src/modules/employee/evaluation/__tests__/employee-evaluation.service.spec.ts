@@ -383,6 +383,129 @@ describe("EmployeeEvaluationService（假仓储）", () => {
   });
 });
 
+describe("EmployeeEvaluationService.evaluateSystemEmployeeRun（Phase 1 3b-2 过渡语义）", () => {
+  function run(
+    service: EmployeeEvaluationService,
+    overrides: Record<string, unknown> = {},
+  ) {
+    return service.evaluateSystemEmployeeRun({
+      employeeId: "emp-1",
+      projectId: null,
+      capabilityKey: "notify.send",
+      ...overrides,
+    } as any);
+  }
+
+  it("E 含 notify.send → allow，写 audit_action（principal=system:schedule，argsHash 64 位）", async () => {
+    const state = baseState();
+    const { service, auditActionRepo } = makeService(state);
+    const args = {
+      title: "巡检日报",
+      content: "今日无异常",
+      nested: { b: 2, a: 1 },
+    };
+
+    const result = await run(service, { args });
+
+    expect(result.decision).toBe("allow");
+    expect(result.reasonCode).toBeNull();
+    // 隐式 grant = E、S = E ⇒ effective = E（不再被 user grant 收窄）。
+    expect(result.effectiveCapabilities).toEqual([
+      "notify.send",
+      "file.read",
+      "crm.query",
+    ]);
+    expect(result.details.sessionResourceScope).toBe("global");
+    expect(result.details.grantScope).toEqual({});
+    expect(auditActionRepo.insert).toHaveBeenCalledTimes(1);
+    const row = state.auditRows[0];
+    expect(row).toMatchObject({
+      employeeId: "emp-1",
+      principalId: "system:schedule",
+      capabilityId: "notify.send",
+      nodeId: null,
+      threadId: null,
+      decision: "allow",
+      reasonCode: null,
+      resultStatus: null,
+      approvalId: null,
+    });
+    expect(row.argsHash).toBe(sha256OfArgs(args));
+    expect(row.argsHash).toHaveLength(64);
+    // 审计只存摘要，不出现 args 原值片段。
+    expect(JSON.stringify(row)).not.toContain("今日无异常");
+  });
+
+  it("E 不含 notify.send → deny NOT_IN_EMPLOYEE，审计落 deny", async () => {
+    const state = baseState();
+    state.versions[0].capabilitySet = ["file.read", "crm.query"];
+    const { service } = makeService(state);
+
+    const result = await run(service);
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("NOT_IN_EMPLOYEE");
+    expect(state.auditRows[0]).toMatchObject({
+      principalId: "system:schedule",
+      capabilityId: "notify.send",
+      decision: "deny",
+      reasonCode: "NOT_IN_EMPLOYEE",
+    });
+  });
+
+  it("employee 不存在 → deny EMPLOYEE_NOT_ACTIVE，skip 审计（无合法 FK 目标）", async () => {
+    const state = baseState();
+    state.employees = [];
+    const { service, auditActionRepo } = makeService(state);
+
+    const result = await run(service, { employeeId: "emp-missing" });
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("EMPLOYEE_NOT_ACTIVE");
+    expect(auditActionRepo.insert).not.toHaveBeenCalled();
+  });
+
+  it("employee 非 published / 无当前版本 → EMPLOYEE_NOT_ACTIVE", async () => {
+    const state = baseState();
+    state.employees[0].status = "draft";
+    const { service } = makeService(state);
+    expect((await run(service)).reasonCode).toBe("EMPLOYEE_NOT_ACTIVE");
+
+    const state2 = baseState();
+    state2.versions = [];
+    const svc2 = makeService(state2).service;
+    expect((await run(svc2)).reasonCode).toBe("EMPLOYEE_NOT_ACTIVE");
+  });
+
+  it("projectId 非空：grant scope 与 session scope 都收窄到 project:<id>，仍 allow", async () => {
+    const state = baseState();
+    const { service } = makeService(state);
+
+    const result = await run(service, { projectId: "proj-42" });
+
+    expect(result.decision).toBe("allow");
+    expect(result.details.sessionResourceScope).toBe("project:proj-42");
+    expect(result.details.resourceScope).toBe("project:proj-42");
+    expect(result.details.grantScope).toEqual({ projects: ["proj-42"] });
+    expect(result.details.sessionCapabilities).toEqual([
+      "notify.send",
+      "file.read",
+      "crm.query",
+    ]);
+    expect(state.auditRows[0].argsHash).toHaveLength(64);
+  });
+
+  it("audit_action 写入失败：best-effort warn，不阻断 allow 返回", async () => {
+    const state = baseState();
+    state.auditFails = true;
+    const { service } = makeService(state);
+
+    const result = await run(service, { args: {} });
+
+    expect(result.decision).toBe("allow");
+  });
+});
+
 describe("parseSubjectPrincipal", () => {
   it("user:<id> 解析为 integer；非法/系统主体按预期分类", () => {
     expect(parseSubjectPrincipal("user:12")).toEqual({
