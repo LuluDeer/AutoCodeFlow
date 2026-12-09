@@ -116,6 +116,16 @@
       "file": "apps/admin-api/test/employee-grant-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R283-A employee_grant 真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/独立库内自建，只读写 employee/employee_version/employee_grant 自己的行；所有时间列为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-evaluation-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R284-A 求值真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 employee/employee_version/employee_grant/audit_action 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-publish-grant-lock.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R284-C 并发锁真 PG 夹具：两个独立 DataSource 模拟双连接持锁/等待，独立 schema 只读写 employee/employee_version/employee_grant；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
     }
   ]
 }
