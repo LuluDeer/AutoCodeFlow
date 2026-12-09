@@ -23,6 +23,7 @@ import StateError from '../components/StateError';
 import EmployeeInfoForm, { type EmployeeInfoValues } from './employee-detail/EmployeeInfoForm';
 import VersionList from './employee-detail/VersionList';
 import VersionEditor from './employee-detail/VersionEditor';
+import EmployeeGrantsPanel from './employee-detail/EmployeeGrantsPanel';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 
@@ -268,6 +269,20 @@ export default function EmployeeDetailPage() {
           </div>
         )}
       </Card>
+
+      {id && (
+        <Card
+          variant="borderless"
+          style={{ marginTop: 16 }}
+          title={t('empDetail.section.grants')}
+        >
+          <EmployeeGrantsPanel
+            employeeId={id}
+            capabilities={capabilities}
+            capabilitiesLoadError={capabilitiesLoadError}
+          />
+        </Card>
+      )}
     </div>
   );
 }

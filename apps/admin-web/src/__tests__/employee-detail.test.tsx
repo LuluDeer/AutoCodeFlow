@@ -26,6 +26,9 @@ vi.mock('../api/employees', () => ({
     createVersion: vi.fn(),
     updateVersion: vi.fn(),
     publishVersion: vi.fn(),
+    listGrants: vi.fn(),
+    createGrant: vi.fn(),
+    revokeGrant: vi.fn(),
   },
 }));
 vi.mock('../api/capabilities', () => ({
@@ -100,6 +103,9 @@ beforeEach(() => {
   vi.mocked(employeesApi.get).mockReset().mockResolvedValue(EMPLOYEE);
   vi.mocked(employeesApi.listVersions).mockReset().mockResolvedValue(VERSIONS);
   vi.mocked(employeesApi.publishVersion).mockReset().mockResolvedValue(VERSIONS[1]);
+  vi.mocked(employeesApi.listGrants).mockReset().mockResolvedValue([]);
+  vi.mocked(employeesApi.createGrant).mockReset();
+  vi.mocked(employeesApi.revokeGrant).mockReset();
   vi.mocked(capabilitiesApi.list).mockReset().mockResolvedValue([]);
   useAuthStore.setState({ user: { id: 1, username: 'admin', role: 'admin' } } as never);
 });
@@ -172,5 +178,17 @@ describe('归档员工的草稿版本', () => {
 
     // 归档提示不再宣称「不可再编辑」（草稿 PATCH 后端仍允许），而是点名真实后果
     expect(screen.getByText(/不可再新建版本或发布/)).toBeTruthy();
+  });
+
+  it('归档员工仍可管理授权：授权面板照常加载，新建授权入口可用', async () => {
+    const archivedEmployee = { ...(EMPLOYEE as unknown as Record<string, unknown>), status: 'archived' };
+    vi.mocked(employeesApi.get).mockResolvedValue(archivedEmployee as never);
+    renderDetail();
+
+    await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledWith('emp-1'));
+    const createButton = (await screen.findByRole('button', {
+      name: /新\s*建\s*授\s*权/,
+    })) as HTMLButtonElement;
+    expect(createButton.disabled).toBe(false);
   });
 });

@@ -50,6 +50,13 @@ export type CreateVersionPayload =
 export type UpdateVersionPayload =
   components['schemas']['UpdateEmployeeVersionDto'];
 
+/** GET /api/employees/:id/grants 一行（员工 × 使用者授权，D-42 收窄模型）。 */
+export type EmployeeGrant = components['schemas']['EmployeeGrantResponseDto'];
+
+/** POST /api/employees/:id/grants 请求体。 */
+export type CreateEmployeeGrantPayload =
+  components['schemas']['CreateEmployeeGrantDto'];
+
 /**
  * GET /api/employees 查询参数视图模型。
  *
@@ -129,5 +136,28 @@ export const employeesApi = {
   publishVersion: (id: string, vid: string) =>
     client.post<EmployeeVersion>(
       `/employees/${encodeURIComponent(id)}/versions/${encodeURIComponent(vid)}/publish`,
+    ),
+
+  // ─── 员工授权管理（Phase 1 切片 2，D-42 收窄模型）─────────────────────────
+  // 后端 `employee-grant.controller` 三个端点全部 ADMIN-only；收窄校验由 DB 触发器
+  // `employee_grant_narrowing_guard` 执行（越岗 → 400 EMPLOYEE_GRANT_INVALID）。
+
+  /** GET /api/employees/:id/grants（新建在前）。 */
+  listGrants: (employeeId: string) =>
+    client.get<EmployeeGrant[]>(
+      `/employees/${encodeURIComponent(employeeId)}/grants`,
+    ),
+
+  /** POST /api/employees/:id/grants。 */
+  createGrant: (employeeId: string, data: CreateEmployeeGrantPayload) =>
+    client.post<EmployeeGrant>(
+      `/employees/${encodeURIComponent(employeeId)}/grants`,
+      data,
+    ),
+
+  /** POST /api/employees/:id/grants/:grantId/revoke（条件写，仅 active 可撤销）。 */
+  revokeGrant: (employeeId: string, grantId: string) =>
+    client.post<EmployeeGrant>(
+      `/employees/${encodeURIComponent(employeeId)}/grants/${encodeURIComponent(grantId)}/revoke`,
     ),
 };
