@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 287 轮 · 员工工具求值统一门禁 / 系统主体授权行 / 会话锚点接线）
+
+**一句话：Phase 1 的三处「过渡/半接线」同时收口——employee_run 的「所有副作用工具」都要过 E∩G∩S 求值；`system:schedule` 的隐式 grant=E 换成数据库持久化授权行；employee_run 在真实运行路径落 `agent_thread` 并按会话终态自动关闭；守卫链维持 146/146。**
+
+- **全部副作用工具统一求值门禁（`2d8eaeb6c`）**：
+  - 新纯函数 `tool-capability-map.ts`（`resolveToolCapability`）：只读工具不要求能力；employee_run 白名单里唯一非只读工具 `notify.send` 映射到 `Capability.key='notify.send'`；**未来新增写/外发工具若漏配映射则 fail-closed deny**（`UNMAPPED_TOOL`）。
+  - 新 `EmployeeRunEvaluator` 包装求值服务并透传 `sessionId`；`ToolExecutorService` 在 boundary 通过后、执行体之前，对 `session.kind==='employee_run' && tier!=='read'` 的工具求值；deny/ask/未映射/缺 evaluator/缺 employeeId/异常一律走既有 denied 台账路径并**零执行**；非 employee_run 与只读工具逐字不变。
+  - setter `setEmployeeEvaluator`（ctorParams 保持 6）由 `AgentModule.onModuleInit` 用 ModuleRef 注入；size baseline 按实测重签 881→930 / 611→658，**ctorParams 与全局阈值不动**。
+  - **一次调用一条审计行**：R286 的 binder 纵深防御门禁传 `audit:false`，`evaluateSystemEmployeeRun` 尊重该开关；唯一 `audit_action` 由 executor 侧写入（R286/R287 两份 e2e 均已同步断言）。
+  - 真 PG e2e 2/2 + 单测 22/22（含 denied 台账、执行体零/一次调用、argsHash 64 位）。
+- **系统主体持久化授权行（`441bac1a6`）**：
+  - 迁移 `1790000000215`：`employee_grant` 增 `principal_kind`（user|system）/ `principal_ref`，`user_id` 改可空，主体一致性 CHECK，active 部分唯一索引重建为 `(employee_id, principal_kind, COALESCE(principal_ref, user_id::text)) WHERE status='active'`（存量行默认 user，零回填）。R282 的 D-42 触发器不引用 user_id，system 行天然受 E 收窄。
+  - 迁移 `1790000000216`：为已发布且有 current_version 的员工回填 `system:schedule` grant（空子集=G=E），`ON CONFLICT DO NOTHING` 幂等；down 按主体删除。
+  - `evaluateSystemEmployeeRun` 删除内存隐式 grant，**真读持久化 system grant**；缺行 → `NO_GRANT` + `SYSTEM_GRANT_MISSING`；有行按 `capability_subset` 收窄、`scope_json` 作资源边界。ADR-047 追加「系统主体授权行已落地」小节。真 PG：6 suites / 45 cases（含 4 份回归）。
+- **employee_run 会话锚点接线（`a248a1cf7`）**：
+  - 迁移 `1790000000217`：`agent_thread` 增 `principal_kind` 并放宽 `user_id` 可空，CHECK `(user 必带 user_id) OR (system 必须 NULL)`。
+  - `EmployeeRunService.execute` 在创建 `agent_sessions` 后、入队前写 system 锚点线程（版本锁定、`session_capabilities`=岗位能力、`session_resource_scope`=项目区间）；线程落库失败则会话置 failed、不入队、不写审计（fail-closed，不留 pending 孤儿）。
+  - 新 leader+`guardedCron` sweep（10min）：只把关联 `agent_sessions` 已终态的 active 线程条件写 closed；求值 S 来源 thread 优先、closed⇒S=[]、无 thread 保持过渡语义并标 `threadSource`。真 PG e2e 5/5（含 `[rows,rowCount]` 误计缺陷的实测与修复）、单测 58/58。
+- **集成（lead，提交 `6e87dc251`）**：三条迁移登记 PLAN-CLAIMS、atlas 迁移计数 173；DTO 增 `principalKind/principalRef` 后真 PG/Redis 重导出 openapi（新增 6 条英文映射、2583 处 x-i18n-en）、api-types/api-reference 重生成。
+- **独立验收（最终 HEAD `6e87dc251`）**：`test:api` **726/731 suites · 11447 passed / 16 skipped**；`test:web` **535 files · 4277 passed / 1 skipped**；`test:node` 98/100 suites · 2511/14；`test:python` 2860 collected · 0 fail · coverage 89.68%；`check:precommit` **4/4**；**`test:guards:chain` 146/146 段 / 20 批 / 395.6s exit 0**。真 PG 复核 6 套件 34/34（tool-gate 2/2、notify-gate 7/7、system-grant migration 6/6、system-grant 5/5、run-thread 5/5、thread 9/9），独立 schema、`r287%` 复查 0。反证 5 组全部断言级红后字节级还原：删 A 门禁→e2e 2 failed/2；删未映射 fail-closed→单测 1 failed/4；B 改回隐式 E→e2e 3 failed/5（deny 变 allow）；删 C createForSession→线程行 0 vs 1；删 sweep 终态谓词→affected 6 vs 4。**本轮重点复查：4 个新增真 PG 夹具已登记时区豁免，`check:pg-session-timezone-wiring` 单跑+链内均绿——前三轮连续复发未重现。** AI key 5 提交 0 命中，无残留容器/端口/schema。
+- **提交（develop，未 push）**：`2d8eaeb6c` 工具门禁 · `441bac1a6` 系统主体授权 · `a248a1cf7` 会话锚点 · `6e87dc251` 集成契约 · `f25e4f621` R287 夹具时区豁免。
+- **AI key 卫生**：5 个提交 diff `sk-magpie-key` 0 命中，无 `.env` 变更（验收 agent 复核）。
+
+**R287 未收口 / 下一轮优先级**
+1. **Phase 1 3b-4：审批与结果回填**：`ASK_PENDING_APPROVAL` 目前只在纯函数层产生，executor 门禁对 ask 直接拒绝；应接既有审批流（挂起会话、人工处置后恢复），并把 `audit_action.result_status` 在执行成功/失败后回填。
+2. **Phase 1 4c**：桌面端接入 personal 节点注册/心跳；`node ↔ executors` 桥接（ADR-047 C-2 待拍板）；sweep 接 Prometheus counter；`NODE_HEARTBEAT_TIMEOUT_MS` 进 `.env.example`/Joi。
+3. **Phase 1 5b**：private 记忆接入 Agent 上下文（会话装载/写入），跨用户红队第二轮；pgvector 仍待 Phase 2。
+4. **E-02 owner 灰度**：按 `autoflow_task_log_cross_subject_read_total{outcome="compat_allowed"}` 观察后切 owner + SUNSET。
+5. **回滚风险**：迁移 217 的 down 会先删 system 锚点线程（旧 schema 无法表达 NULL owner），不可逆点已登记；迁移 215/216 的 down 删除 system grant 行同理。
+
 ## 本次交接（2026-12-09 第 286 轮 · 求值门禁接线 / 节点管理 UI / 节点生命周期 / 用户注销语义）
 
 **一句话：employee_run 的受控外发工具第一次真正走 E∩G∩S 求值并在拒绝时零发送；管理端补上员工求值审计面板与 `/nodes` 节点页（真机 L4）；节点心跳超时自动下线、用户注销前 personal 节点转 orphaned（并修掉会回滚整个删除事务的 CHECK 冲突）；守卫链维持 146/146。**
