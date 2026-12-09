@@ -1241,7 +1241,11 @@ export class AgentController {
   })
   async listApprovals(@Param("id", ParseUuidShapePipe) id: string) {
     await this.sessions.requireById(id);
-    return this.approvals.listForSession(id);
+    const rows = await this.approvals.listForSession(id);
+    return rows.map((row) => ({
+      ...row,
+      sessionGrantEligible: this.approvals.isSessionGrantEligible(row.toolName),
+    }));
   }
 
   /**

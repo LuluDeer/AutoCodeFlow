@@ -479,6 +479,16 @@ export class AgentApprovalsService {
   }
 
   /**
+   * 该工具批准时是否会派生「本会话同参免审」（白名单准入，代码即策略）。
+   *
+   * R295-B：审批列表的只读投影面——判定口径与内部派生 `deriveSessionGrant`
+   * 同源，委托导出函数，不在本服务内复制第二份白名单；不改 grant/deny 语义。
+   */
+  isSessionGrantEligible(toolName: string): boolean {
+    return isSessionScopeEligible(toolName);
+  }
+
+  /**
    * 处置（批准/拒绝）。条件写钉住 status='pending'——终态竞争由数据库行锁
    * 仲裁，撞上的调用方收 APPROVAL_ALREADY_DECIDED（409）。
    * 返回 null = 单不存在；返回行 = 本次调用完成了处置。

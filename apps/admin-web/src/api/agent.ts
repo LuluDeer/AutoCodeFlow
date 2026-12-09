@@ -141,6 +141,12 @@ export interface AgentApproval {
    * 前缀，不足以做「批的就是这次调用」的对账，摘要才是校验锚点。
    */
   argsDigest?: string | null;
+  /**
+   * R295：后端列表投影标记。`true` = 该工具批准时会派生「本会话同参免审」
+   * （会话级 grant）；前端据此在操作列暴露「仅本次 / 批准（本会话）」两个入口。
+   * 旧后端 / 旧响应不带此字段（undefined）⇒ 页面维持旧的单个「批准」行为。
+   */
+  sessionGrantEligible?: boolean;
 }
 
 /** 审批单处置响应（agent.controller decideApproval）。 */
@@ -280,9 +286,17 @@ export const agentApi = {
   /** 会话的全部审批单（按 createdAt 升序）。 */
   listApprovals: (id: string) =>
     client.get(`/agent/sessions/${id}/approvals`) as Promise<AgentApproval[]>,
-  /** 批准审批单（会话挂起在 waiting_input 时服务端自动恢复）。 */
-  grantApproval: (id: string, approvalKey: string) =>
-    client.post(`/agent/sessions/${id}/approvals/${approvalKey}/grant`) as Promise<AgentApprovalDecision>,
+  /**
+   * 批准审批单（会话挂起在 waiting_input 时服务端自动恢复）。
+   *
+   * R295：`scope` 缺省 = `session`（派生本会话同参免审，与改造前逐字等价）；
+   * `once` = 仅放行这一次、不派生会话级免审。**无 scope 时保持两参**
+   * `client.post(url)` 调用，不向后端发空 body。
+   */
+  grantApproval: (id: string, approvalKey: string, scope?: 'once' | 'session') =>
+    scope === undefined
+      ? client.post(`/agent/sessions/${id}/approvals/${approvalKey}/grant`) as Promise<AgentApprovalDecision>
+      : client.post(`/agent/sessions/${id}/approvals/${approvalKey}/grant`, { scope }) as Promise<AgentApprovalDecision>,
   /** 拒绝审批单。 */
   denyApproval: (id: string, approvalKey: string) =>
     client.post(`/agent/sessions/${id}/approvals/${approvalKey}/deny`) as Promise<AgentApprovalDecision>,
