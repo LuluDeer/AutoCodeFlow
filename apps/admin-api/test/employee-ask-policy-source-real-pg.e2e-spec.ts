@@ -9,11 +9,14 @@
  *    `reasonCode='ASK_PENDING_APPROVAL'`（聚合口径与 ADR-040 §9 一致）；
  * ② 删除 capabilities 行后同一求值仍 allow（Phase 1 过渡 fallback 兼容底线）；
  * ③ disabled 行同样回退 allow（不把「声明缺失/停用」打成 deny）；
- * ④ 注册来源守卫：裸 SQL seed 的行（createdBy 为空）回退 allow。
+ * ④ 注册来源守卫的负向反证：createdBy 为空的裸 SQL 行 ⇒ 回退 allow。这是
+ *    唯一保留的裸插——必须构造「非注册链路写入」的行才能验证守卫本身；
+ *    R291 起所有正向夹具均经 CapabilityService.create 注册，守卫已是 legacy-only。
  *
  * 策略来源判定见 ADR-047「R289：ask 策略来源」的注册来源守卫（registration
  * provenance guard）：只有经 CapabilityService.create 落库（createdBy 非空）的能力
- * 参与治理策略。
+ * 参与治理策略。R291 把 ①②③ 全部改走同一服务（含 createdBy / 字段校验），
+ * 清理也经 CapabilityService.remove；仅 ④ 为测守卫保留裸插并显式标注。
  *
  * 反证：把服务里的 employee 层映射改回硬编码 allow，本 spec ① 必须红；字节还原后绿。
  *
@@ -46,6 +49,8 @@ import { EmployeeThreadService } from "../src/modules/employee/employee-thread.s
 import { EmployeeEvaluationService } from "../src/modules/employee/evaluation/employee-evaluation.service";
 import { AuditService } from "../src/modules/audit/audit.service";
 import { stableKey } from "../src/modules/capability/scope/merge-rules";
+import { Capability } from "../src/modules/capability/entities/capability.entity";
+import { CapabilityService } from "../src/modules/capability/capability.service";
 
 jest.setTimeout(180_000);
 
@@ -83,12 +88,16 @@ const DB = {
 const RUN = randomUUID().slice(0, 8);
 const SCHEMA = `r289ps_${RUN}`;
 const CAPABILITY_KEY = "notify.send";
+// R291：注册来源 actor —— actorKey({id,...}) 才写非空 createdBy。
+const CAPABILITY_ACTOR = { id: 429102, username: "r291-e2e" };
+const CAPABILITY_ACTOR_KEY = "user:429102|r291-e2e";
 
 let admin: DataSource;
 let ds: DataSource;
 let qr: QueryRunner;
 let moduleRef: TestingModule;
 let evaluator: EmployeeEvaluationService;
+let capabilityService: CapabilityService;
 let employeeRepo: Repository<Employee>;
 let versionRepo: Repository<EmployeeVersion>;
 let grantRepo: Repository<EmployeeGrant>;
@@ -102,11 +111,13 @@ const auditLog = { log: jest.fn(async () => undefined) };
       EmployeeGrant,
       AuditAction,
       AgentThread,
+      Capability,
     ]),
   ],
   providers: [
     EmployeeThreadService,
     EmployeeEvaluationService,
+    CapabilityService,
     { provide: AuditService, useValue: auditLog },
   ],
   exports: [EmployeeEvaluationService],
@@ -160,16 +171,38 @@ async function seedEmployee(capabilitySet: string[]): Promise<string> {
   return employeeId;
 }
 
+/**
+ * R291：正向夹具统一经 CapabilityService.create 落库（createdBy 非空 + 同一字段校验）。
+ * 注册来源守卫只留给 ④ 的负向反证，不再是任何正向用例的前置依赖。
+ */
 async function seedCapability(enabled: boolean): Promise<void> {
-  // 注册来源守卫：createdBy 非空才视为经 CapabilityService.create 落库的真实注册行。
-  await exec(
-    `INSERT INTO "capabilities"
-       ("key", "kind", "label", "scope", "manifest", "enabled", "createdBy")
-     VALUES ($1, 'agent', 'R289 通知能力',
-             '{"mode":"supervised","guidance":"L2"}'::jsonb,
-             '{}'::jsonb, $2, 'r289ps-e2e')`,
-    [CAPABILITY_KEY, enabled],
+  await capabilityService.create(
+    {
+      key: CAPABILITY_KEY,
+      kind: "agent",
+      label: "R289 通知能力",
+      visibility: "global",
+      scope: { mode: "supervised", guidance: "L2" },
+      source: { type: "builtin" },
+      manifest: {},
+      enabled,
+    },
+    CAPABILITY_ACTOR,
   );
+  // 证据：写出的行确实带注册来源，且由 actorKey 生成。
+  const rows = await exec(
+    `SELECT "createdBy" FROM "capabilities" WHERE "key" = $1`,
+    [CAPABILITY_KEY],
+  );
+  expect(rows[0]?.createdBy).toBe(CAPABILITY_ACTOR_KEY);
+}
+
+/** R291：清理同样经 CapabilityService.remove（按 key 找 id），不留裸 DELETE。 */
+async function removeCapability(key: string): Promise<void> {
+  const row = (await capabilityService.findAll()).find(
+    (cap) => cap.key === key,
+  );
+  if (row) await capabilityService.remove(row.id, CAPABILITY_ACTOR);
 }
 
 async function auditRows(employeeId: string): Promise<any[]> {
@@ -254,6 +287,7 @@ beforeAll(async () => {
           EmployeeGrant,
           AuditAction,
           AgentThread,
+          Capability,
         ],
         synchronize: false,
         installExtensions: false,
@@ -266,6 +300,7 @@ beforeAll(async () => {
   await moduleRef.init();
 
   evaluator = moduleRef.get(EmployeeEvaluationService, { strict: false });
+  capabilityService = moduleRef.get(CapabilityService, { strict: false });
   employeeRepo = moduleRef.get(getRepositoryToken(Employee), { strict: false });
   versionRepo = moduleRef.get(getRepositoryToken(EmployeeVersion), {
     strict: false,
@@ -326,7 +361,7 @@ describe("R289 ask 策略来源（真 PG + 真 EmployeeEvaluationService）", ()
 
   it("② 无 capabilities 行 ⇒ 过渡回退 allow（兼容：只 seed capability_set 的夹具）", async () => {
     const employeeId = await seedEmployee([CAPABILITY_KEY]);
-    await exec(`DELETE FROM "capabilities" WHERE "key" = $1`, [CAPABILITY_KEY]);
+    await removeCapability(CAPABILITY_KEY);
 
     const result = await evaluator.evaluateSystemEmployeeRun({
       employeeId,
@@ -359,9 +394,13 @@ describe("R289 ask 策略来源（真 PG + 真 EmployeeEvaluationService）", ()
     expect(result.details.policySource).toBe("transition-allow");
   });
 
-  it("④ 注册来源守卫：createdBy 为空的裸 SQL 行 ⇒ 回退 allow + transition-allow", async () => {
+  it("④ 注册来源守卫负向反证：createdBy 为空的裸 SQL 行 ⇒ 回退 allow + transition-allow", async () => {
     const employeeId = await seedEmployee([CAPABILITY_KEY]);
-    await exec(`DELETE FROM "capabilities" WHERE "key" = $1`, [CAPABILITY_KEY]);
+    await removeCapability(CAPABILITY_KEY);
+    // 唯一保留的裸插理由：本例的被测对象就是「非注册链路写入的存量行」。
+    // 经 CapabilityService.create 写入必然带 createdBy，无法构造守卫所需前置；
+    // 它也不是 DB 触发器/约束测试——纯粹是守卫本身的负向证据。lead 移除守卫时，
+    // 本用例需与守卫一同删除，其余 ①②③ 不依赖裸插行。
     await exec(
       `INSERT INTO "capabilities" ("key", "kind", "label", "scope", "manifest", "enabled")
        VALUES ($1, 'skill', $1, '{"mode":"supervised","guidance":"L2"}'::jsonb,
@@ -378,5 +417,8 @@ describe("R289 ask 策略来源（真 PG + 真 EmployeeEvaluationService）", ()
     expect(result.decision).toBe("allow");
     expect(result.reasonCode).toBeNull();
     expect(result.details.policySource).toBe("transition-allow");
+
+    // 裸插行也由同一服务清掉（remove 不查 createdBy），不把非注册行留给后续用例。
+    await removeCapability(CAPABILITY_KEY);
   });
 });

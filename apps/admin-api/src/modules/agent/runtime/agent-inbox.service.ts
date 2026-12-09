@@ -52,6 +52,7 @@ import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 import { AppDeploymentService } from "../../application/app-deployment.service";
 import { DeploymentApprovalStatus } from "../../application/entities/app-deployment.entity";
+import type { AgentBoundaryService } from "../boundary/agent-boundary.service";
 import { AgentApproval } from "../entities/agent-approval.entity";
 import { AgentSession } from "../entities/agent-session.entity";
 import type {
@@ -204,6 +205,15 @@ function stalledWhere(scope: ViewerScope) {
 export class AgentInboxService {
   private readonly logger = new Logger(AgentInboxService.name);
 
+  /**
+   * R291-C：与执行体同源的同步策略 reader（由 `agent.module.ts` 经 setter 挂载）。
+   * 缺席时 `currentPolicyFingerprint()` 逐字保留原 env 回退口径。
+   */
+  private policyReader: Pick<
+    AgentBoundaryService,
+    "resolveApprovalPolicy" | "resolveExecutableSourceGate"
+  > | null = null;
+
   constructor(
     /**
      * 审批单仓储（聚合的数据源）。
@@ -251,6 +261,21 @@ export class AgentInboxService {
     @Optional()
     private readonly approvalsService?: AgentApprovalsService | null,
   ) {}
+
+  /**
+   * R291-C：挂载与 `ToolExecutorService` 同源的策略 reader。
+   *
+   * 用 setter 而非构造器参数：既有 spec 按**定位参数**装配本 service，
+   * 新增位置参数会静默错位（与构造器里各 `@Optional()` 同一纪律）。
+   */
+  attachPolicyReader(
+    reader: Pick<
+      AgentBoundaryService,
+      "resolveApprovalPolicy" | "resolveExecutableSourceGate"
+    >,
+  ): void {
+    this.policyReader = reader;
+  }
 
   /**
    * 解析 viewer 的会话视域。**只读**：仅查 `AgentSession.createdBy`，
@@ -666,8 +691,27 @@ export class AgentInboxService {
     });
   }
 
-  /** 当前策略指纹：与工具执行体的读法同源，读不到回 null（fail-closed）。 */
+  /** 当前策略指纹：优先与工具执行体同源，读不到回 null（fail-closed）。 */
   private currentPolicyFingerprint(): string | null {
+    const reader = this.policyReader;
+    if (reader) {
+      try {
+        const policy = reader.resolveApprovalPolicy();
+        return computeApprovalPolicyFingerprint({
+          writeRequiresApproval: policy.writeRequiresApproval,
+          dangerousRequiresApproval: policy.dangerousRequiresApproval,
+          allowDangerous: policy.allowDangerous,
+          executableSourceGate: reader.resolveExecutableSourceGate(),
+        });
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Agent policy fingerprint reader unreadable: ${
+            err instanceof Error ? err.message : String(err)
+          } — approval paths will fail closed`,
+        );
+        return null;
+      }
+    }
     try {
       const readBool = (key: string, fallback: boolean): boolean => {
         const raw = this.config?.get(key);

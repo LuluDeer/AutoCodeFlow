@@ -98,6 +98,13 @@ export class SystemConfigService implements OnModuleInit {
   /** PERF-2: 生效的缓存窗口（毫秒；0 = 关闭）。构造期解析一次。 */
   private readonly cacheTtlMs: number;
 
+  /**
+   * R291: 失效订阅者。本地写面与远端 evict/flush 都收敛到 `invalidateCache`，
+   * 因此这里是旁路读面（如 agent 策略快照）唯一需要挂的**单一汇合点**。
+   * 回调同步执行、异常吞掉——绝不因旁路订阅者影响配置写操作的结果。
+   */
+  private readonly invalidationListeners = new Set<(key?: string) => void>();
+
   constructor(
     @InjectRepository(SystemConfig)
     private readonly repo: Repository<SystemConfig>,
@@ -193,9 +200,42 @@ export class SystemConfigService implements OnModuleInit {
   private invalidateCache(key?: string): void {
     if (key === undefined) {
       this.cache.clear();
-      return;
+    } else {
+      this.cache.delete(key);
     }
-    this.cache.delete(key);
+    this.notifyInvalidationListeners(key);
+  }
+
+  /**
+   * R291: 订阅缓存失效。重复注册同一个回调按 Set 语义去重。
+   * @returns 幂等的取消订阅函数（快照服务 onModuleDestroy 调用）。
+   */
+  registerInvalidationListener(cb: (key?: string) => void): () => void {
+    this.invalidationListeners.add(cb);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      this.invalidationListeners.delete(cb);
+    };
+  }
+
+  /**
+   * R291: 同步通知所有订阅者。遍历副本以便回调内随时退订；单个回调抛错
+   * 只记 warn，不影响其余回调，更不影响正在进行的配置写。
+   */
+  private notifyInvalidationListeners(key?: string): void {
+    for (const cb of [...this.invalidationListeners]) {
+      try {
+        cb(key);
+      } catch (err) {
+        this.logger.warn(
+          `config invalidation listener failed: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
   }
 
   /**

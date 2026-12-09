@@ -58,6 +58,7 @@ import { AgentSessionService } from "../src/modules/agent/runtime/agent-session.
 import { EmployeeEvaluationService } from "../src/modules/employee/evaluation/employee-evaluation.service";
 import { EmployeeThreadService } from "../src/modules/employee/employee-thread.service";
 import { EmployeeRunService } from "../src/modules/employee/trigger/employee-run.service";
+import { CapabilityService } from "../src/modules/capability/capability.service";
 
 jest.setTimeout(180_000);
 
@@ -103,6 +104,10 @@ let moduleRef: TestingModule;
 let threadService: EmployeeThreadService;
 let runService: EmployeeRunService;
 let evaluationService: EmployeeEvaluationService;
+let capabilityService: CapabilityService;
+// R291：注册来源 actor —— actorKey({id,...}) 才会写出非空 createdBy。
+const CAPABILITY_ACTOR = { id: 429101, username: "r291-e2e" };
+const CAPABILITY_ACTOR_KEY = "user:429101|r291-e2e";
 const queueAdd = jest.fn(async () => undefined);
 
 async function seedEmployee(
@@ -148,12 +153,32 @@ async function seedSystemGrant(employeeId: string): Promise<void> {
   );
 }
 
+/**
+ * R291：capabilities 夹具统一走真实注册链。经 CapabilityService.create 写
+ * createdBy，避免再靠 R289 注册来源守卫的过渡 allow 兜住裸 SQL 行。
+ */
 async function seedCapability(key: string): Promise<void> {
-  await ds.query(
-    `INSERT INTO "capabilities" ("key", "kind", "label", "manifest")
-     VALUES ($1, 'skill', $1, '{}'::jsonb) ON CONFLICT DO NOTHING`,
-    [key],
+  await capabilityService.create(
+    {
+      key,
+      kind: "skill",
+      label: key,
+      visibility: "global",
+      scope: { mode: "supervised", guidance: "L2" },
+      source: { type: "builtin" },
+      manifest: {},
+      enabled: true,
+    },
+    CAPABILITY_ACTOR,
   );
+}
+
+/** R291：清理也走 CapabilityService.remove（按 key 找 id），不留裸 DELETE。 */
+async function removeCapability(key: string): Promise<void> {
+  const row = (await capabilityService.findAll()).find(
+    (cap) => cap.key === key,
+  );
+  if (row) await capabilityService.remove(row.id, CAPABILITY_ACTOR);
 }
 
 /** 造一条真实的 agent_session 行（fake session service 用它让 FK 成立）。 */
@@ -290,6 +315,7 @@ beforeAll(async () => {
       EmployeeThreadService,
       EmployeeEvaluationService,
       EmployeeRunService,
+      CapabilityService,
       { provide: AgentSessionService, useValue: fakeSessions },
       { provide: "BullQueue_agent-jobs", useValue: { add: queueAdd } },
     ],
@@ -298,6 +324,7 @@ beforeAll(async () => {
   threadService = moduleRef.get(EmployeeThreadService);
   runService = moduleRef.get(EmployeeRunService);
   evaluationService = moduleRef.get(EmployeeEvaluationService);
+  capabilityService = moduleRef.get(CapabilityService);
 });
 
 afterAll(async () => {
@@ -314,13 +341,11 @@ afterAll(async () => {
 });
 
 describe("R287-C ① execute 落系统主体会话锚点（真实 PG）", () => {
-  // R290：本用例曾裸插 capabilities(key='notify.send') 且无清理，行泄漏到同
-  // schema 的后续用例。R289 的注册来源守卫只让它「无害」，夹具自身仍要收口：
-  // 每个用例后按 key 清掉该裸插行，保证后续用例不再看见它。
+  // R290 加清理，R291 把「造行 + 清行」都收口到 CapabilityService：本用例经
+  // create 注册 notify.send（createdBy 非空），afterEach 经 remove 按 key 清掉，
+  // 保证后续用例不再看见它——注册的治理行若泄漏会把求值打成 ask，反证更强。
   afterEach(async () => {
-    await ds.query(`DELETE FROM "capabilities" WHERE "key" = $1`, [
-      "notify.send",
-    ]);
+    await removeCapability("notify.send");
   });
 
   it("execute：建线程后入队；principal_kind=system / user_id NULL / 版本锁定 / S + 项目区间", async () => {
@@ -330,6 +355,11 @@ describe("R287-C ① execute 落系统主体会话锚点（真实 PG）", () => 
       capabilitySet: ["notify.send"],
     });
     await seedCapability("notify.send");
+    // R291：证明该行确实走注册链，createdBy 由 actorKey 写入且非空。
+    const registered = (await capabilityService.findAll()).find(
+      (cap) => cap.key === "notify.send",
+    );
+    expect(registered?.createdBy).toBe(CAPABILITY_ACTOR_KEY);
     await seedSystemGrant(seeded.employeeId);
 
     const trigger: any = {
@@ -399,8 +429,10 @@ describe("R287-C ① execute 落系统主体会话锚点（真实 PG）", () => 
 
 describe("R287-C ④ 求值侧按 sessionId 反查 thread 取 S（真实 PG）", () => {
   it("active thread → S=thread 授予；closed → S=[] NOT_IN_SESSION；无 thread → threadSource=none", async () => {
-    // R290 反证：R287-C① 的裸插 capabilities 行已由 afterEach 按 key 清理，
-    // 后续用例不再看见它（若清理被移除，本断言会看到 1 行而变红）。
+    // R290 反证 → R291 强化：C① 的 capabilities 行现在经 CapabilityService.create
+    // 注册（createdBy 非空），afterEach 经 remove 按 key 清理；本断言确认无行泄漏。
+    // 若清理被移除，注册的 supervised/L2 行会把下面的求值从 allow 变成 ask，
+    // 本断言与求值断言同时变红（比原先「裸插行被守卫兜住」更有意义）。
     expect(
       await ds.query(`SELECT "key" FROM "capabilities" WHERE "key" = $1`, [
         "notify.send",

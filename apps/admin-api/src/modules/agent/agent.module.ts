@@ -73,6 +73,7 @@ import { AgentInboxService } from "./runtime/agent-inbox.service";
 // N8：steer inbox（进程内 provider；runtime/controller 同注入一个实例）。
 import { SteerInboxService } from "./runtime/steer-inbox.service";
 import { AgentBoundaryService } from "./boundary/agent-boundary.service";
+import { AgentPolicySnapshotService } from "./boundary/agent-policy-snapshot.service";
 import { ToolExecutorService } from "./tools/tool-executor.service";
 import { AgentApiClient } from "./tools/agent-api.client";
 import { ToolBinderService } from "./tools/tool-binder.service";
@@ -170,6 +171,8 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     AgentProcessor,
     // P3：边界闸门 + 工具执行器 + 执行体客户端 + 只读工具绑定
     AgentBoundaryService,
+    // R291：DB/_env 同步策略快照（首帧 fail-closed，失效广播 + 30s 兜底）
+    AgentPolicySnapshotService,
     ToolExecutorService,
     AgentApiClient,
     ToolBinderService,
@@ -255,6 +258,18 @@ export class AgentModule implements OnModuleInit {
    **不需要改动循环逻辑**。
    */
   onModuleInit(): void {
+    // R291：同步策略快照挂到 boundary（setter，不改构造器）；预热异步、首帧 fail-closed。
+    this.moduleRef
+      .get(AgentBoundaryService, { strict: false })
+      .attachPolicySnapshot(
+        this.moduleRef.get(AgentPolicySnapshotService, { strict: false }),
+      );
+    // R291-C：收件箱 stalled 指纹与执行体同源（boundary 的同步策略快照 reader）。
+    this.moduleRef
+      .get(AgentInboxService, { strict: false })
+      .attachPolicyReader(
+        this.moduleRef.get(AgentBoundaryService, { strict: false }),
+      );
     // R296：markWaiting 命中后回读补偿入队。端口反向注册——session 服务既不
     // 注入 wakeup 也不注入 queue；wakeup 注入 session 但不认识本模块 ⇒ DI 无环。
     this.sessions.attachApprovalWakeupProbe(

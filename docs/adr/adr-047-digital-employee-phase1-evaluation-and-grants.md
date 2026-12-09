@@ -625,3 +625,37 @@ R287-C④ 用例；在注册来源守卫落地前它使 `active.decision` 从 al
 - 单测：`private-memory-context.spec.ts` 覆盖数字 id 主体、`extra` 嵌套 `employeeId`、伪造 `ownerUserId`/`createdBy` 仍零注入、停用/查不到用户零注入。
 - 真 PG e2e：`r290-workbench-memory-context-real-pg.e2e-spec.ts`（独立 schema `r290wbctx_*`）断言真 `AgentRuntimeService` 重建出的 system 正文中，数字主体会话注入本人记忆、其他用户零泄漏、停用用户与 system 主体零注入；豁免已登记在 `pg-session-timezone-wiring-exemptions.json`。
 - 验收级别到此为「真实进程内集成（第 3 级）」：真 PG + 真 Nest provider + 真 SQL，不含真 LLM 传输；最终真 LLM 正文复测由 lead 集成后完成。
+
+## R291：capabilities 夹具统一与注册来源守卫退役条件
+
+状态：**只收口夹具与证据，不改产品守卫**。上面 R289/R290 的历史结论逐字保留，本节只追加。
+
+### 盘点结果（真 PG e2e 全文检索）
+
+`grep -rn 'INSERT INTO "capabilities"\|DELETE FROM "capabilities"' apps/admin-api/test/` 全仓只命中两份 spec：
+
+| 文件 | 原裸 SQL 点 | R291 后 |
+|---|---|---|
+| `apps/admin-api/test/employee-run-thread-real-pg.e2e-spec.ts` | R287-C① 裸插 `notify.send`（无 createdBy/scope/visibility）+ R290 按 key 裸 DELETE + R287-C④ 计数反证 | `CapabilityService.create(dto, {id,username})` 写入完整字段与 `createdBy`，`afterEach` 经 `CapabilityService.remove(id, actor)` 清理；C① 增断言 `createdBy` 非空；C④「0 行」反证保留并强化（注册行若泄漏会把求值从 allow 打成 ask，断言与求值双红） |
+| `apps/admin-api/test/employee-ask-policy-source-real-pg.e2e-spec.ts` | ① / ③ 裸插（③ 手写 createdBy）、② / ④ 裸 DELETE、④ 无 createdBy 裸插 | ①③ 经 `create` 注册并断言 `createdBy = user:<id>\|<username>`；② 经 `remove` 造「无行」前置；④ **唯一保留的裸插**，仅因被测对象就是「非注册链路写入的存量行」，并用 `remove` 清尾 |
+
+两份 spec 都在测试 Nest module 中注入真 `CapabilityService`（`TypeOrmModule.forFeature([Capability])` 提供 `@InjectRepository`，`@Optional` 的 audit/bus/probe 缺席即 fail-open），没有引入假 service 或绕过字段校验。`actorKey` 只在 actor 带 `id` 时写 `createdBy`，故夹具统一使用显式 actor（`user:429101|r291-e2e` / `user:429102|r291-e2e`），不再手写该列。
+
+`apps/admin-api/scripts/pg-session-timezone-wiring-exemptions.json` 未因本轮改动追加条目：两份 spec 已登记 test-fixture 豁免，本轮没有新增 DataSource 创建点。
+
+### R287-C④ 反证断言为何仍有意义
+
+C④ 首句仍断言 `notify.send` 行数为 0。R290 时它只防「裸插行泄漏」；R291 后 C① 的行是带 `createdBy` 的受治理注册行，若 `afterEach` 被移除，该行泄漏会让 `resolveSystemEmployeeCapabilityDecision` 走治理决策（supervised/L2 + write ⇒ ask），C④ 的 `active → allow` 与 `none → allow` 同时对红。**反证实测**：临时去掉 `removeCapability('notify.send')` 调用，跑 `employee-run-thread-real-pg` 得 `1 failed / 4 passed`，失败点正是 `Expected length: 0 / Received length: 1 [{"key":"notify.send"}]`；字节还原后 5/5 绿。因此该断言是「注册行清理是否生效」的真实副作用证据，不是空断言。
+
+### 注册来源守卫的退役条件
+
+`EmployeeEvaluationService.resolveSystemEmployeeCapabilityDecision` 的 `createdBy IS NULL ⇒ allow` 分支目前**不是**任何正向夹具的前置依赖，但还不能立即删，须同时满足：
+
+1. **正向夹具零裸插**：本轮已完成（上表 ①②③ 与 R287-C① 全部经 `CapabilityService.create` 且 `createdBy` 非空，并在用例内读回断言）。
+2. **负向测试与守卫同批退役**：唯一残留裸插是 `employee-ask-policy-source-real-pg` 的 ④（守卫本身负向证据）；单测 `apps/admin-api/src/modules/employee/evaluation/__tests__/employee-evaluation.service.spec.ts:748` 的 `createdBy: null` 用例同理。二者在删守卫的同一个提交里删除，不能只删产品分支留红测试。属 lead 集成边界，本切片不改 `src/**`。
+3. **存量数据口径由 lead 裁决**：真实库里可能仍有 `createdBy IS NULL` 的历史 `capabilities` 行；删除分支会让这些行从 allow 变成按治理策略判定（可能 ask/deny）。需先确认存量已清空、回填 createdBy，或明确接受该行为变更并在发布前置中写明。
+4. **回归面**：删守卫后必须重跑本轮 9 份真 PG e2e（含两份 capabilities 夹具）+ 上述单测，且 `details.policySource` 的 `transition-allow` 归因需按 lead 决定保留（无行/disabled/查询失败）还是一并收敛。无行/disabled 的过渡回退与「createdBy 为空」是**不同**分支，本轮未动。
+
+### 本轮边界
+
+只改两份 e2e spec 与本 ADR 追加节；未改 `EmployeeEvaluationService` / `CapabilityService` 等任何产品源码，未改 `.env`，无 push。验证数字与证据路径见交接回报。

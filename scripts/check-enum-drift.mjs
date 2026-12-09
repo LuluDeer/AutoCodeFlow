@@ -382,6 +382,13 @@ const TS_TO_PG = {
 const ALLOWLIST = [
   // ── 列是 varchar（非 PG enum），没有可比对的 PG 类型 ──────────────────────
   {
+    name: "AGENT_POLICY_KEYS",
+    reason:
+      "R291 同步策略快照的四个 agent.policy.* 配置键，来自 system_configs.key（varchar）与 " +
+      "ConfigService 环境变量，不是 PG enum；值由 boundary 的 readBool 与快照服务逐键回退，" +
+      "首帧 fail-closed 与 DB 生效由 agent-policy-snapshot 单测/真 PG e2e 钉死",
+  },
+  {
     name: "TTFV_DATA_STATUS",
     reason:
       "gate_off/no_data/ok 是 GET /agent/north-star/metrics 的 ttfv.dataStatus 三态字面量，" +
