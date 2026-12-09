@@ -39,6 +39,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/entities/user.entity";
 import { AgentSessionService } from "./runtime/agent-session.service";
+import { AgentSessionReclaimService } from "./runtime/agent-session-reclaim.service";
 import { AgentBacklogService } from "./runtime/agent-backlog.service";
 import { AgentQueueStallService } from "./runtime/agent-queue-stall.service";
 import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
@@ -318,6 +319,15 @@ export class AgentController {
      */
     @Optional()
     private readonly eventStream?: AgentEventStreamService | null,
+    /**
+     * R283-C：running 且**无 live job 租约**时的有界接管（CAS running→pending）。
+     *
+     * ⚠️ 追加末尾且 `@Optional`（R202/R205/R207/R278/R308/R325/R327/N8 教训）：
+     * 既有 spec 用定位参数装配本 controller，插在中间会让它们整体错位。
+     * 单测缺席时 resume 对 running 维持既有 409 语义（resumePrecheck 不执行）。
+     */
+    @Optional()
+    private readonly reclaim?: AgentSessionReclaimService | null,
   ) {}
 
   /**
@@ -656,7 +666,7 @@ export class AgentController {
    */
   @Post("sessions/:id/resume")
   @ApiOperation({ summary: "恢复挂起/失败的 Agent 会话" })
-  // 终态会话 soft-fail {ok:false,reason}（200）；running 才 409（B-8）。
+  // 终态会话 soft-fail {ok:false,reason}（200）；running 仅在有 live job 时 409（R283-C）。
   @ApiCreatedResponse({ type: AgentSessionResumeResponseDto })
   async resume(@Param("id") id: string) {
     const session = await this.sessions.requireById(id);
@@ -670,9 +680,13 @@ export class AgentController {
       };
     }
 
-    // 已有 worker 持有执行权；409 让前端如实提示（resumable 列表同步排除 running）。
+    // R283-C：running 不再等于「绝不允许恢复」——有活跃 job 租约才 409；
+    // 无 live job（job 已丢失/终止）时 CAS running→pending，继续走既有 resume
+    // 入队路径。CAS 0 行（状态已被并发写者改走）返回软失败让前端刷新。
     if (session.status === "running") {
-      throw new AppError("AGENT_SESSION_ALREADY_RUNNING");
+      const precheck = await this.reclaim?.resumePrecheck(session);
+      if (precheck) return precheck;
+      if (!this.reclaim) throw new AppError("AGENT_SESSION_ALREADY_RUNNING");
     }
 
     // A1 执行侧闭环（实施轮 #14）：还有 pending 审批单时不允许绕过审批直接

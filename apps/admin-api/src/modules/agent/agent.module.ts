@@ -27,6 +27,9 @@ import { AgentBacklogService } from "./runtime/agent-backlog.service";
 import { AgentBacklogAutoReenqueueService } from "./runtime/agent-backlog-auto-reenqueue.service";
 import { AgentApprovalWakeupService } from "./runtime/agent-approval-wakeup.service";
 import { AgentBacklogReenqueueClaim } from "./runtime/agent-backlog-reenqueue-claim";
+import { AgentJobLeaseService } from "./runtime/agent-job-lease.service";
+import { AgentSessionReclaimService } from "./runtime/agent-session-reclaim.service";
+import { AgentOrphanedRunningSweepService } from "./runtime/agent-orphaned-running-sweep.service";
 import { AgentQueueStallService } from "./runtime/agent-queue-stall.service";
 import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
 import { AgentApprovalsService } from "./runtime/agent-approvals.service";
@@ -133,8 +136,13 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
   providers: [
     AgentSessionService,
     // R202：与队列「对账」（积压判据的接线层）。独立 provider ——
-    // 它是唯一需要 `@InjectQueue` 的会话侧服务（session service 刻意不依赖队列）。
+    // 会话侧服务里需要 `@InjectQueue` 的都独立成 provider（session service 刻意不依赖队列）。
     AgentBacklogService,
+    // R283-C：活跃 worker 租约判据 + running 会话的有界接管/孤儿清扫。
+    // 同样独立于 session service（它刻意不依赖队列，且在 size-caps 基线顶格）。
+    AgentJobLeaseService,
+    AgentSessionReclaimService,
+    AgentOrphanedRunningSweepService,
     // R216：「积压」的**自动补入队**（唯一一条自动处置的判据 —— 因为不补它就永远不会跑）。
     // 额度领取外提成协作者：`agent-session.service.ts` 已在 size-caps 基线上顶格。
     AgentBacklogReenqueueClaim,
