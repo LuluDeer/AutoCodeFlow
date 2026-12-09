@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { Node } from "./entities/node.entity";
+import { NodeHeartbeatSweepService } from "./node-heartbeat-sweep.service";
 import { NodeController } from "./node.controller";
 import { NodeService } from "./node.service";
 
@@ -19,7 +20,7 @@ import { NodeService } from "./node.service";
 @Module({
   imports: [TypeOrmModule.forFeature([Node])],
   controllers: [NodeController],
-  providers: [NodeService],
+  providers: [NodeService, NodeHeartbeatSweepService],
   exports: [NodeService],
 })
 export class NodeModule {}

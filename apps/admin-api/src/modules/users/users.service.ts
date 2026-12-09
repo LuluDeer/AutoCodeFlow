@@ -15,6 +15,9 @@ import { RefreshToken } from "../auth/entities/refresh-token.entity";
 import { ProjectMember } from "../project/entities/project-member.entity";
 // R32-A5: 删除用户时同事务回收其 api_keys 行（同样无 FK，残留即孤儿凭据）。
 import { ApiKey } from "../api-keys/entities/api-key.entity";
+// Phase 1 4b：删除用户前把其 personal 节点转 orphaned（见 remove() 内注释：
+// node.owner_user_id 的 ON DELETE SET NULL 与 chk_node_owner_profile 的张力）。
+import { Node, NodeStatus } from "../node/entities/node.entity";
 import { CreateUserDto } from "./dto/create-user.dto";
 import { UpdateUserDto } from "./dto/update-user.dto";
 import { ListUsersDto } from "./dto/list-users.dto";
@@ -585,6 +588,27 @@ export class UsersService implements OnModuleInit {
       // 参与项目角色判定。同事务清理（与 refresh_tokens 回收同点），删除失败
       // 一并回滚，不产生半清理状态。
       await manager.getRepository(ProjectMember).delete({ userId: id });
+      // Phase 1 4b（节点生命周期）：删除用户前先把其 **personal online/offline**
+      // 节点置为 orphaned（停派新任务）。
+      //
+      // 为什么必须先写这一步：`node.owner_user_id` 是 `ON DELETE SET NULL`
+      // （ADR-047 §2.2）。personal 节点在用户行删除时 owner 会被 FK 置 NULL；
+      // 迁移 1790000000214 已把 `chk_node_owner_profile` 放宽为
+      // 「personal 且 (owner NOT NULL 或 status IN ('orphaned','revoked'))」，
+      // 因此 orphaned personal + owner NULL 合法。**不改 capability_profile**——
+      // 节点仍是「个人设备」，只是已脱管待管理员回收；revoked/orphaned 的存量
+      // personal 节点状态保持不变，FK SET NULL 后同样落在新约束的合法区间。
+      // shared 节点不在此列处理：它们本来就允许 owner NULL（共享工位不因某个
+      // 使用者离职而停用）。
+      const nodeRepo = manager.getRepository(Node);
+      await nodeRepo.update(
+        {
+          ownerUserId: id,
+          capabilityProfile: "personal",
+          status: In<NodeStatus>(["online", "offline"]),
+        },
+        { status: "orphaned", updatedAt: new Date() },
+      );
       await users.remove(target);
       return { deleted: true };
     });

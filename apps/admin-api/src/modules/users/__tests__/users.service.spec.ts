@@ -7,6 +7,8 @@ import { RefreshToken } from "../../auth/entities/refresh-token.entity";
 import { ProjectMember } from "../../project/entities/project-member.entity";
 // R32-A5: 删用户同事务回收 api_keys 行（凭据卫生）。
 import { ApiKey } from "../../api-keys/entities/api-key.entity";
+// Phase 1 4b: 删用户前把 personal 节点转 orphaned（避免 FK SET NULL 撞 CHECK）。
+import { Node } from "../../node/entities/node.entity";
 import bcrypt from "bcrypt";
 
 jest.mock("bcrypt");
@@ -48,6 +50,8 @@ describe("UsersService", () => {
   let memberRepo: ReturnType<typeof makeRepo>;
   // R32-A5: 删用户事务内的 api_keys 清理桩。
   let apiKeyRepo: ReturnType<typeof makeRepo>;
+  // Phase 1 4b: 删用户事务内的 node orphan 桩（manager.getRepository(Node)）。
+  let nodeRepo: ReturnType<typeof makeRepo>;
   // ARCH-27: initialAdmin 配置经 ConfigService 读取 —— spec 注入桩实现。
   let configService: { get: jest.Mock };
 
@@ -56,8 +60,9 @@ describe("UsersService", () => {
     refreshRepo = makeRepo();
     memberRepo = makeRepo();
     apiKeyRepo = makeRepo();
-    // R-14/A-8/R32-A5: 事务桩——把事务内 getRepository 映射到 User/RefreshToken/
-    // ProjectMember/ApiKey 四个 mock。
+    nodeRepo = makeRepo();
+    // R-14/A-8/R32-A5/Phase 1 4b: 事务桩——把事务内 getRepository 映射到
+    // User/RefreshToken/ProjectMember/ApiKey/Node 五个 mock。
     repo.manager.transaction.mockImplementation(async (cb: any) =>
       cb({
         getRepository: (entity: unknown) =>
@@ -67,7 +72,9 @@ describe("UsersService", () => {
               ? memberRepo
               : entity === ApiKey
                 ? apiKeyRepo
-                : repo,
+                : entity === Node
+                  ? nodeRepo
+                  : repo,
       }),
     );
     configService = { get: jest.fn().mockReturnValue(undefined) };
@@ -816,6 +823,73 @@ describe("UsersService", () => {
       await service.remove(5, 1);
 
       expect(order).toEqual(["apikeys", "user"]);
+    });
+
+    // Phase 1 4b（节点生命周期）：删用户前必须先把 personal online/offline
+    // 节点置 orphaned（迁移 214 允许 personal+orphaned+owner NULL）。
+    it("Phase 1 4b: personal online/offline nodes are orphaned before the user row is removed", async () => {
+      repo.findOne.mockResolvedValue({
+        id: 5,
+        username: "bob",
+        role: UserRole.USER,
+      });
+      const order: string[] = [];
+      nodeRepo.update.mockImplementation(async () => {
+        order.push("nodes");
+        return { affected: 1 };
+      });
+      repo.remove.mockImplementation(async () => {
+        order.push("user");
+        return { id: 5 };
+      });
+
+      await expect(service.remove(5, 1)).resolves.toEqual({ deleted: true });
+
+      expect(nodeRepo.update).toHaveBeenCalledTimes(1);
+      const [where, patch] = nodeRepo.update.mock.calls[0] as any[];
+      expect(where).toMatchObject({
+        ownerUserId: 5,
+        capabilityProfile: "personal",
+      });
+      expect(where.status.type).toBe("in");
+      expect(where.status.value).toEqual(["online", "offline"]);
+      expect(patch.status).toBe("orphaned");
+      expect(patch.updatedAt).toBeInstanceOf(Date);
+      // 不 flip capability_profile：personal 语义必须保留（迁移 214 放宽 CHECK）。
+      expect(patch).not.toHaveProperty("capabilityProfile");
+      // 节点必须在用户行之前处理。
+      expect(order).toEqual(["nodes", "user"]);
+    });
+
+    it("Phase 1 4b: revoked/orphaned personal nodes are left untouched (terminal states already satisfy the relaxed CHECK)", async () => {
+      repo.findOne.mockResolvedValue({
+        id: 5,
+        username: "bob",
+        role: UserRole.USER,
+      });
+
+      await expect(service.remove(5, 1)).resolves.toEqual({ deleted: true });
+
+      // 只有一条 pre-delete 写，且谓词只覆盖 online/offline；
+      // orphaned/revoked 不写状态、不写 profile（FK SET NULL 后仍合法）。
+      expect(nodeRepo.update).toHaveBeenCalledTimes(1);
+      const [where] = nodeRepo.update.mock.calls[0] as any[];
+      expect(where.status.value).toEqual(["online", "offline"]);
+      expect(where.status.value).not.toContain("revoked");
+      expect(where.status.value).not.toContain("orphaned");
+    });
+
+    it("Phase 1 4b: user without nodes is unaffected (update hits 0 rows)", async () => {
+      repo.findOne.mockResolvedValue({
+        id: 5,
+        username: "bob",
+        role: UserRole.USER,
+      });
+      nodeRepo.update.mockResolvedValue({ affected: 0 });
+
+      await expect(service.remove(5, 1)).resolves.toEqual({ deleted: true });
+      expect(nodeRepo.update).toHaveBeenCalledTimes(1);
+      expect(repo.remove).toHaveBeenCalled();
     });
 
     it("refuses to delete the last administrator (locked count)", async () => {
