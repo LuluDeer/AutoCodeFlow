@@ -13,6 +13,21 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 308 轮 · 撤销授权后历史面板自动刷新）
+
+**一句话：R307 自己记录的那个真实缺陷——「撤销历史面板只在挂载时取数、切 tab 不重拉，浏览器用例靠 `page.reload()` 绕过」——本轮修掉了：撤销成功后授权面板回调通知页面 bump `revocationRefreshToken`，历史面板凭 token 就地重拉，切回审批页签即见新记录与原因，不依赖整页重载。**
+
+- **契约（全部可选参数，零后端零迁移）**：
+  - `SessionGrantRevocationsPanel` 新增 `refreshToken?: number`（缺省 0），进 effect 依赖；沿用文件内既有 `AbortController`——换 token 时 abort 上一发在途请求，**先发后至的旧响应不会覆盖新数据**；面板内「重试」按钮的 `reloadToken` 是独立信号，两者互不替代。
+  - `SessionGrantsPanel` 新增 `onRevocationChanged?: () => void`：单行撤销**成功 或 409**（他人已撤，历史同样多一条）后通知；单行其它失败不通知；批量 **HTTP 成功即通知**（`revokedCount=0` 也算，按任务契约）；批量抛错不通知。回调同步调用、异常吞掉，不 await、不参与 toast / 本面板重拉。
+  - `AgentSessionsPage`：一个 `revocationRefreshToken` state + 两处 prop；授权面板原有「pending 计数」刷新逻辑一字未动。
+- **页面零净增行之外的空间已用尽**：`AgentSessionsPage.tsx` 非注释行 1023 → **1024**，恰好落在 R199 基线 `maxLines=1024` 上（**未上调基线**）。⚠️ 下一轮若要再改这个文件，必须先外提 approvals tab 内容（例如把「审批表 + 两个治理面板」整块外提成组件），否则必然破顶。
+- **浏览器证据（第 4 级）**：R307 埋的两处 `page.reload()` **全部删除**，改为「切到推理步骤 → 切回审批单」：antd 非激活页签保持挂载，切回来只是重新显示，**数据能被看到只能来自 token 触发的重拉**。断言链：填原因 → POST body 含 reason → 列表收口（限定在授权表内）→ 切 tab 回来历史行与原因出现、撤销前历史行仍在 → 单行无原因撤销（body 为 `null`）后同样切 tab 回来、原因列显示 `—` → 全程写请求仍为 1。全量 `npx playwright test -c playwright.agent.config.ts --reporter=line` **连续两次 5 passed（20.2s / 20.4s）**。
+- **反假绿（反向对照，两次都做了）**：① 把页面回调临时改成 no-op（`void setRevocationRefreshToken`）⇒ 浏览器用例 **1 failed**（历史行不出现）；② 同 patch ⇒ 页面级单测 `单行撤销成功 ⇒ refreshToken 0→1` **失败**（10.1s 超时）。两处均已还原并复跑全绿——这轮结论不靠「单次碰绿」。
+- **连带修掉的一处断言口径**：撤销后历史面板会立刻出现被撤工具名，R307 遗留的「stale 工具名在**整个抽屉**里 count 0」断言会把历史里的同名行算进来（首跑即 1 failed，1 element 未归零）。改为先按「策略状态」列头定位**授权表**，再断言 stale 行在该表内消失——不是弱化，是把断言钉到它真正要说的那张表。
+- **测试与门禁（本机实测）**：面板层 **42 passed**（授权 30 + 历史 12）——token 0→1 触发第二次 GET、同值 rerender 与「省略 prop ≡ 0」不重复请求、重拉失败落错误态（不保留旧表冒充最新）、换会话按新 id 只拉一次；回调 7 例（成功 / 409 / 500 不通知 / 批量 0 / 批量 503 不通知 / 回调抛异常仍成功 / 未传回调兼容）。页面层新增 2 例（断言 `listSessionGrantRevocations` 调用 1→2、失败路径仍 1，无脆弱 DOM 断言）——该文件 `agent-sessions-approvals.test.tsx` **不在本轮「只这些文件」清单内**，属任务书第三条明确要求的「页面级单测（若现有测试框架可覆盖）」，在此披露。`make check NO_SYNC=1 FILES=…` **3/3 通过**，admin-web 全量 `vitest` **4330 passed / 1 skipped**，`check:size-caps` exit 0（基线未改），`typecheck:web` / 改动文件 eslint 0。
+- **边界**：本轮只解决**前端事实源一致性**（浏览器 + 页面单测两级），后端零改动；撤销是唯一会产生撤销行的动作，审批 grant/deny 不 bump 历史信号（不制造无谓请求）；历史面板仍未做游标翻页（沿用 R302 的 limit 口径）。
+
 ## 本次交接（2026-12-10 第 307 轮 · 撤销会话授权支持可选原因并写入审计历史）
 
 **一句话：撤销会话级免审授权从「谁在何时撤了」升级为「为什么撤」——操作者在确认框里可选填 ≤200 字原因，原因经全仓唯一的 `sanitizeSecrets` 脱敏后只写进 append-only `audit_logs.detail.reason`，会话内历史面板新增「撤销原因」列直接可读。零迁移、零新依赖、撤销语义不变。**

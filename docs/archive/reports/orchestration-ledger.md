@@ -2709,6 +2709,15 @@
 - 验收：`make check` 7/7；后端 `modules/agent` 1625 passed / 2 skipped；admin-web vitest 4317 passed / 1 skipped；size-caps / api-i18n / api-reference / web-type-drift / docs 全 0；OpenAPI 链重生成（两个可选 requestBody + `reason: string|null`）。
 - 既有隐患（入后续队列）：① 撤销历史面板切 tab 不重拉（antd 非激活页签保持挂载）+ `aprs-` 派生键前 8 位短码同文，曾双重遮蔽 R305 的「历史出现」断言——本轮用 `page.reload()` + 工具名消歧加固，正确修法是给面板接外部刷新信号；② `page.waitForRequest` 早于 route handler 体 resolve，读留痕必须用 `expect.poll`。
 
+### Round 327 — 2026-12-10（撤销授权后历史面板自动刷新）
+
+- 输入：`r308-revocation-refresh`（R307 自曝缺陷：历史面板只在挂载时取数、切 tab 不重拉、浏览器例靠 `page.reload()` 绕过）。
+- 实现：`SessionGrantRevocationsPanel` 加 `refreshToken?`（effect 依赖，沿用 AbortController 防先发后至）、`SessionGrantsPanel` 加 `onRevocationChanged?`（单行成功/409、批量 HTTP 成功通知，失败不通知，同步且异常吞掉）、页面一个 state + 两处 prop；零后端零迁移。
+- 证据（分层）：面板单测 42 例（token 0→1 重拉、同值/省略不重拉、重拉失败落错误态、换会话只拉新 id；回调 7 例）；页面级 2 例（`listSessionGrantRevocations` 1→2 / 失败仍 1）；浏览器删掉两处 `page.reload()` 改切 tab，全量连续两次 5 passed（20.2 / 20.4s）。
+- 反假绿：把页面回调临时改 no-op ⇒ 浏览器例 1 failed、页面单测失败；还原复绿。
+- 连带修正：撤销后历史立刻出现被撤工具名，R306/R307 遗留的「stale 工具名整抽屉 count 0」断言改按「策略状态」列头定位授权表再断言（钉到正确的表，非放宽）。
+- 验收：`make check` 3/3、admin-web 全量 vitest 4330 passed / 1 skipped、size-caps 0（基线未改）；`AgentSessionsPage` 到达 1024 基线顶格（下一轮改该文件须先外提 approvals tab）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
