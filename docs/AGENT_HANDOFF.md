@@ -13,6 +13,24 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 293 轮 · 策略快照 HTTP 权限矩阵 e2e / 预热竞态补测 / 批准键安全论证）
+
+**一句话：把 R292 的两处验收缺口补成仓库内可重复测试——策略快照读面拿到真 AppModule+PG/Redis 的 401/403/200 HTTP 证据；预热就绪等待补齐 ready/destroy/永不 ready 三条竞态用例（22/22，反证红）；ADR 登记批准键不可伪造边界。**
+
+- **A · 策略快照 HTTP 权限矩阵（`apps/admin-api/test/agent-policy-snapshot-http.e2e-spec.ts`，新文件）**：复用 `test/helpers/app.helper.ts` 的 `createTestApp/loginAsAdmin`，真 AppModule + 真 PG/Redis + supertest（第 3 级，非浏览器）。3 用例：无 token→401；普通 USER（真 `POST /users` role=user + 真登录）→403；ADMIN→200，且严格校验 `policy` 三布尔键集合、`executableSourceGate`、`source∈{db,env}`、`refreshedAt` ISO、`fingerprint` 64hex 且与 `computeApprovalPolicyFingerprint` 直算一致、`keys` 恰 4 个 `agent.policy.*`，并断言响应无 password/secret 字段。临时 USER 在 afterAll 硬删并复查 0 残留（实测 `usersRemaining=0 refreshTokensRemaining=0`）。
+- **A 运行口径**：`DB_HOST=127.0.0.1 REDIS_HOST=127.0.0.1 DB_DATABASE=autoflow_test ADMIN_TEST_PASS=<本机 .env 的 INITIAL_ADMIN_PASSWORD>`，`npm run test:e2e -- --runInBand --testPathPatterns agent-policy-snapshot-http`；lead 独立复跑 3/3 绿。`ADMIN_TEST_PASS` 只在进程环境传入，不写入仓库；CI 沿用 `loginAsAdmin` 的 admin/admin123 约定（本机 test 库 seed 的是 INITIAL_ADMIN_PASSWORD，故需显式传）。本轮读面 `source=env`（test 库无 DB 覆盖，fail-closed 默认仍在）。
+- **B · 预热竞态补测（`config-cache-sync.service.spec.ts`）**：新增 3 例——① connecting 期间 publishInvalidate 等待，ready 后恰好 PUBLISH 一次（频道/载荷逐字）；② ready 与 publish 之间 destroy → 放弃、零投递、quit 一次、≤1500ms 不悬挂；③ publisher 永不 ready → 真实 1500ms 有界放弃、不抛、零投递，事后 ready 也不补投（`enableOfflineQueue=false` 语义）。反证：临时跳过 `waitPublisherReady` → 用例红；产品文件字节级还原（`git diff` 为空）。该 spec 22/22。
+- **C · ADR 安全论证（`docs/adr/adr-047-...`）**：登记 `ToolInvokeContext.approvalKey/approvedApprovalKey` 只由 executor 内部注入、不来自模型/请求体/会话；一次性单 consume 成功或会话级授权命中原键；binder deny 恒拒、ask 双键相等才放行、不读审批表；提示注入无法伪造已批准键；会话级授权是常驻授权，审计仍单行。
+- **验收与提交**：`make check` 5/5（103 例）、`check:size-caps` 通过（执行器 spec 回到基线 1710）、e2e 3/3、`check:docs` exit 0。提交（develop，未 push）：`a4a141c3f`（测试排版回基线）、`2e86cea85`（竞态补测）、`4f65ca2c7`（HTTP e2e）、`dad0ca708`（ADR 安全论证）。
+- **过程注意项**：工作区另有**与本轮无关**的未提交改动 `AGENTS.md` / `Makefile`（参考库代号制），未纳入本轮任何提交；`autoflow_test` 库为本地既有 e2e 库，本轮只建/删一个临时 USER，未写 `system_configs`。
+- **C 的 caveat（B 计时）**：③ 用真实 1500ms 计时并断言 1400–2000ms，CI 高负载下上界有抖动风险；如需硬化可改 fake timer（当前保留真实时序以证明不悬挂）。
+
+**R293 未收口 / 下一轮优先级**
+1. **新 e2e 进 CI 验证**：确认 CI e2e job 的 admin 密码 seed 与 `loginAsAdmin` 默认一致；若不一致，用 `ADMIN_TEST_PASS` 在 CI 注入（不得把密码写进仓库）。
+2. **B 计时硬化**：评估把「永不 ready」用例改 fake timer 或放宽上界，避免共享 runner 抖动。
+3. **策略快照读面真栈 `source=db` 路径**：本 e2e 只读 test 库默认 `source=env`；可补一例用 `system_configs` 临时行（建后删）验证 `source=db` 与指纹变化。
+4. **R292 遗留**：30s 自刷未真实等待；多实例 reload/flush 竞态未测；真 LLM harness 仍未抽成可复用脚本。
+
 ## 本次交接（2026-12-09 第 292 轮 · 冷启动广播预热 / 策略快照读面 / 真 LLM×DB 闭环 / 批准键修复）
 
 **一句话：R291 的 P0 清单全部落地——冷启动首个配置写不再丢广播（66ms vs 反证 5012ms）；新增 ADMIN-only 策略快照读面；真 LLM×真 PG/Redis 双实例闭环首次跑通 ask→pending→grant→replay，并因此暴露并修复了「批准后仍被 binder 硬拒」的真实缺陷（R288 的 notify.send 闭环此前从未真正通过）。**

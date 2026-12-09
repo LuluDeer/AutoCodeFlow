@@ -2598,6 +2598,14 @@
 - D：独立验收 diff 逐条符合、116 例全绿、7 闸门 exit 0、密钥卫生 0 命中；401/403 仅静态核对。
 - 验收：`make check` 5/5、`precommit` 4/4、size-caps 961/694；4 提交在 develop 未 push。详见[第 292 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 312 — 2026-12-09（策略快照 HTTP 权限矩阵、预热竞态补测、批准键安全论证）
+
+- 输入：`r293-policy-http-e2e`、`r293-prewarm-race`，显式新模型。
+- A：新增真 AppModule+PG/Redis+supertest e2e，401/403/200 三态 + 响应契约/指纹同源/无密钥字段；临时 USER 清理 0 残留；lead 独立复跑 3/3。
+- B：补 ready/destroy/永不 ready 三条竞态用例（22/22），反证跳过等待 → 红，产品文件字节还原。
+- C：ADR-047 补记批准键来源与不可伪造边界（executor 独占注入、deny 优先、无第二真相源）。
+- 验收：`make check` 5/5、size-caps 回到 1710、`check:docs` exit 0；4 提交在 develop 未 push。详见[第 293 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
