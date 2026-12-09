@@ -110,6 +110,7 @@ describe("EmployeeVersionService", () => {
   let grants: any[];
   let audit: { log: jest.Mock };
   let triggerSync: { syncTriggers: jest.Mock };
+  let managerQuery: jest.Mock;
   // 桩 DataSource：transaction 直接跑回调（≈ 提交），回调抛错即 reject（≈ 回滚）。
   // 这里不模拟真 PG 的 abort/回滚语义——那一层由 *.real-pg.spec.ts 的真库用例钉住。
   let dataSourceStub: { transaction: jest.Mock };
@@ -124,10 +125,13 @@ describe("EmployeeVersionService", () => {
     grants = repos.grants;
     audit = { log: jest.fn() };
     triggerSync = { syncTriggers: jest.fn(async () => undefined) };
+    managerQuery = jest.fn(async () => undefined);
 
     dataSourceStub = {
       transaction: jest.fn(async (cb: (manager: any) => Promise<void>) => {
         const manager = {
+          // R284-C：publishVersion 事务开头取同员工 advisory lock。
+          query: managerQuery,
           getRepository: (entity: any) => {
             if (entity === EmployeeVersion) return versionRepo;
             if (entity === EmployeeGrant) return grantRepo;
@@ -322,6 +326,23 @@ describe("EmployeeVersionService", () => {
     const published = await service.publish("emp-1", "v2", USER as any);
     expect(published.status).toBe("published");
     expect(triggerSync.syncTriggers).toHaveBeenCalledTimes(1);
+  });
+
+  it("(b8) 发布事务开头先取同员工 advisory lock，再读 active grant（R284-C）", async () => {
+    seedEmployee();
+    seedVersion({ id: "v1", version: 1 });
+
+    await service.publish("emp-1", "v1", USER as any);
+
+    expect(dataSourceStub.transaction).toHaveBeenCalledTimes(1);
+    expect(managerQuery).toHaveBeenCalledWith(
+      "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)",
+      ["emp-1"],
+    );
+    // 锁必须早于 active grant 查询（否则读到旧快照后 grant 才提交，窗口仍存在）。
+    expect(managerQuery.mock.invocationCallOrder[0]).toBeLessThan(
+      grantRepo.find.mock.invocationCallOrder[0],
+    );
   });
 
   it("(b7) 并发状态变化：条件写命中 0 行 → EMPLOYEE_VERSION_NOT_DRAFT", async () => {

@@ -1,6 +1,6 @@
 import { Test } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
-import { QueryFailedError } from "typeorm";
+import { DataSource, QueryFailedError } from "typeorm";
 
 import { EmployeeGrantService } from "../employee-grant.service";
 import { EmployeeGrant } from "../entities/employee-grant.entity";
@@ -17,6 +17,8 @@ import { AuditService } from "../../audit/audit.service";
  *  (d) 撤销是条件写（status='active'）→ revoked + revokedAt，审计 `employee.grant.revoke`；
  *  (e) 撤销非 active → `EMPLOYEE_GRANT_NOT_ACTIVE` 409；不存在 → `EMPLOYEE_GRANT_NOT_FOUND` 404；
  *  (f) 员工不存在 → `EMPLOYEE_NOT_FOUND` 404。
+ *  (g) R284-C：create 在 dataSource.transaction 内先校验员工、再加同员工
+ *      advisory lock（hashtext(employeeId)::bigint）、后 insert/读回；审计在事务外。
  */
 const USER = {
   id: 1,
@@ -79,11 +81,27 @@ describe("EmployeeGrantService", () => {
   let service: EmployeeGrantService;
   let repos: ReturnType<typeof makeRepos>;
   let audit: { log: jest.Mock };
+  let dataSourceStub: { transaction: jest.Mock };
+  let managerQuery: jest.Mock;
 
   beforeEach(async () => {
     repos = makeRepos();
     audit = { log: jest.fn(async () => undefined) };
     repos.employees.push({ id: "emp-1", status: "published" });
+
+    // 桩 DataSource：transaction 直接跑回调（≈ 提交），回调抛错即 reject（≈ 回滚）。
+    // manager.getRepository 映射到同一批假仓储；manager.query 记录 advisory lock 调用。
+    managerQuery = jest.fn(async () => undefined);
+    dataSourceStub = {
+      transaction: jest.fn(async (cb: (manager: any) => Promise<unknown>) => {
+        const manager = {
+          query: managerQuery,
+          getRepository: (entity: any) =>
+            entity === EmployeeGrant ? repos.grantRepo : repos.employeeRepo,
+        };
+        return cb(manager);
+      }),
+    };
 
     const module = await Test.createTestingModule({
       providers: [
@@ -93,6 +111,7 @@ describe("EmployeeGrantService", () => {
           useValue: repos.grantRepo,
         },
         { provide: getRepositoryToken(Employee), useValue: repos.employeeRepo },
+        { provide: DataSource, useValue: dataSourceStub },
         { provide: AuditService, useValue: audit },
       ],
     }).compile();
@@ -233,6 +252,32 @@ describe("EmployeeGrantService", () => {
     await expect(
       service.create("missing", { userId: 2 }),
     ).rejects.toMatchObject({ errorCode: "EMPLOYEE_NOT_FOUND" });
+    // 员工校验失败时不应拿锁（顺序：校验 → 加锁）。
+    expect(managerQuery).not.toHaveBeenCalled();
+  });
+
+  it("(g) create 包在 dataSource.transaction：先校验员工、再拿同员工 advisory lock、后 insert；审计在事务外", async () => {
+    const saved = await service.create(
+      "emp-1",
+      { userId: 2, capabilitySubset: ["notify.send"] },
+      USER as any,
+    );
+
+    expect(dataSourceStub.transaction).toHaveBeenCalledTimes(1);
+    // 锁 key = hashtext(employeeId)::bigint，与 EmployeeVersionService 同一 SQL。
+    expect(managerQuery).toHaveBeenCalledWith(
+      "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)",
+      ["emp-1"],
+    );
+    // 加锁必须早于 insert（否则「先插后锁」不能闭合并发窗口）。
+    expect(managerQuery.mock.invocationCallOrder[0]).toBeLessThan(
+      repos.grantRepo.insert.mock.invocationCallOrder[0],
+    );
+    // 审计在事务结束之后（事务调用先于审计写入）。
+    expect(dataSourceStub.transaction.mock.invocationCallOrder[0]).toBeLessThan(
+      audit.log.mock.invocationCallOrder[0],
+    );
+    expect(saved.id).toBeTruthy();
   });
 
   it("list：按员工返回授权行（查询带 employeeId 谓词）", async () => {

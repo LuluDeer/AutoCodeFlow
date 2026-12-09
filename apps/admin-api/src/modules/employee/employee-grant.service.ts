@@ -1,7 +1,12 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { randomUUID } from "node:crypto";
-import { QueryFailedError, Repository } from "typeorm";
+import {
+  DataSource,
+  EntityManager,
+  QueryFailedError,
+  Repository,
+} from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -15,6 +20,18 @@ import { Employee } from "./entities/employee.entity";
 const SQLSTATE_GRANT_NARROWING = "ACF42";
 /** 部分唯一索引 `uq_employee_grant_active` 的冲突码。 */
 const SQLSTATE_UNIQUE_VIOLATION = "23505";
+
+/**
+ * 同员工「发布 vs 授权创建」串行化锁（事务级 advisory lock）。
+ *
+ * key 取 `hashtext(employeeId)::bigint`：`EmployeeGrantService.create` 与
+ * `EmployeeVersionService.publishVersion` 对同一员工拿到同一把锁；不同员工 hash
+ * 不同（极少数碰撞只会让两个无关员工多串行化一次，不影响正确性）。
+ * `pg_advisory_xact_lock` 随事务提交/回滚自动释放——异常路径也不会残留，且事务
+ * 之外不可能持锁。SQL 文本被 EmployeeVersionService 复用，两侧必须保持同一 key。
+ */
+export const EMPLOYEE_ADVISORY_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)";
 
 /** 取 QueryFailedError 的 driverError；非 TypeORM 驱动错误返回 null。 */
 function driverErrorOf(
@@ -47,6 +64,15 @@ function driverErrorOf(
  *
  * 审计是 best-effort，且**不进事务**（与 EmployeeVersionService 同款纪律：审计失败
  * 不得放大成业务失败）。
+ *
+ * ## 并发窗口（R284-C）
+ *
+ * 「发布复核 active grant」与「新 grant 落库」之间存在读写窗口：发布事务先读
+ * active grant 集合，另一事务随后插入一条新 grant 并提交，发布按旧快照放行 ⇒ 新
+ * grant 在发布换版本后瞬间越岗（DB 触发器只校验 grant 写入时的当前版本，发布换
+ * 版本不回查）。因此 create 把「校验员工存在 → 同员工 advisory lock → insert →
+ * 读回」包进同一个 `dataSource.transaction`；`EmployeeVersionService.publishVersion`
+ * 在既有事务开头拿**同一把锁**。锁粒度只到员工，不影响其它员工并发。
  */
 @Injectable()
 export class EmployeeGrantService {
@@ -57,6 +83,8 @@ export class EmployeeGrantService {
     private readonly grantRepo: Repository<EmployeeGrant>,
     @InjectRepository(Employee)
     private readonly employeeRepo: Repository<Employee>,
+    // R284-C：create 的「校验 → 加锁 → insert → 读回」必须同事务（锁随事务释放）。
+    private readonly dataSource: DataSource,
     @Optional()
     private readonly audit: AuditService | null = null,
   ) {}
@@ -76,50 +104,59 @@ export class EmployeeGrantService {
     dto: CreateEmployeeGrantDto,
     user?: AuthUser | null,
   ): Promise<EmployeeGrant> {
-    await this.requireEmployee(employeeId);
-
     // 显式生成 uuid：部分唯一索引冲突时也要能稳定拿到标识符，不依赖驱动 RETURNING。
     const id = randomUUID();
-    try {
-      await this.grantRepo.insert({
-        id,
-        employeeId,
-        userId: dto.userId,
-        parentGrantId: dto.parentGrantId ?? null,
-        capabilitySubset: dto.capabilitySubset ?? [],
-        scopeJson: dto.scopeJson ?? {},
-        quota: dto.quota ?? {},
-        deviceBinding: dto.deviceBinding ?? [],
-        expiryAt: dto.expiryAt ? new Date(dto.expiryAt) : null,
-        status: "active",
-        grantedBy: user?.username ?? null,
-        revokedAt: null,
-      });
-    } catch (err: unknown) {
-      const driver = driverErrorOf(err);
-      if (driver?.code === SQLSTATE_GRANT_NARROWING) {
-        // 透传触发器 reason（保留原文，便于调用侧与审计归因到具体收窄规则）。
-        throw new AppError(ErrorCode.EMPLOYEE_GRANT_INVALID, {
-          reason: driver.message ?? "",
-        });
-      }
-      if (driver?.code === SQLSTATE_UNIQUE_VIOLATION) {
-        throw new AppError(ErrorCode.EMPLOYEE_GRANT_ALREADY_ACTIVE, {
+
+    const saved = await this.dataSource.transaction(async (manager) => {
+      // 与 publishVersion 相同的顺序：先确认员工存在，再拿同员工 advisory lock。
+      // 校验放进事务内，避免「校验通过后员工被删」的 TOCTOU 窗口。
+      await this.requireEmployee(employeeId, manager);
+      await manager.query(EMPLOYEE_ADVISORY_LOCK_SQL, [employeeId]);
+
+      const grantRepo = manager.getRepository(EmployeeGrant);
+      try {
+        await grantRepo.insert({
+          id,
           employeeId,
           userId: dto.userId,
+          parentGrantId: dto.parentGrantId ?? null,
+          capabilitySubset: dto.capabilitySubset ?? [],
+          scopeJson: dto.scopeJson ?? {},
+          quota: dto.quota ?? {},
+          deviceBinding: dto.deviceBinding ?? [],
+          expiryAt: dto.expiryAt ? new Date(dto.expiryAt) : null,
+          status: "active",
+          grantedBy: user?.username ?? null,
+          revokedAt: null,
         });
+      } catch (err: unknown) {
+        const driver = driverErrorOf(err);
+        if (driver?.code === SQLSTATE_GRANT_NARROWING) {
+          // 透传触发器 reason（保留原文，便于调用侧与审计归因到具体收窄规则）。
+          throw new AppError(ErrorCode.EMPLOYEE_GRANT_INVALID, {
+            reason: driver.message ?? "",
+          });
+        }
+        if (driver?.code === SQLSTATE_UNIQUE_VIOLATION) {
+          throw new AppError(ErrorCode.EMPLOYEE_GRANT_ALREADY_ACTIVE, {
+            employeeId,
+            userId: dto.userId,
+          });
+        }
+        throw err;
       }
-      throw err;
-    }
 
-    const saved = await this.grantRepo.findOne({
-      where: { id, employeeId },
+      const row = await grantRepo.findOne({
+        where: { id, employeeId },
+      });
+      if (!row) {
+        // 插入成功却读不到 = 行被并发删除；按不存在处理（防御性分支）。
+        throw new AppError(ErrorCode.EMPLOYEE_GRANT_NOT_FOUND, { grantId: id });
+      }
+      return row;
     });
-    if (!saved) {
-      // 插入成功却读不到 = 行被并发删除；按不存在处理（防御性分支）。
-      throw new AppError(ErrorCode.EMPLOYEE_GRANT_NOT_FOUND, { grantId: id });
-    }
 
+    // 审计仍留在事务外 best-effort：审计失败不得放大成业务失败（同文件头纪律）。
     await this.writeAudit({
       userId: user?.id,
       username: user?.username,
@@ -177,8 +214,12 @@ export class EmployeeGrantService {
     return revoked;
   }
 
-  private async requireEmployee(employeeId: string): Promise<Employee> {
-    const employee = await this.employeeRepo.findOne({
+  private async requireEmployee(
+    employeeId: string,
+    manager?: EntityManager,
+  ): Promise<Employee> {
+    const repo = manager ? manager.getRepository(Employee) : this.employeeRepo;
+    const employee = await repo.findOne({
       where: { id: employeeId },
     });
     if (!employee) {

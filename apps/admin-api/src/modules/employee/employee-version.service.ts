@@ -7,6 +7,7 @@ import {
   EmployeeVersionStatus,
 } from "./entities/employee-version.entity";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
+import { EMPLOYEE_ADVISORY_LOCK_SQL } from "./employee-grant.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AppError } from "../../common/errors/app-error";
@@ -163,6 +164,9 @@ export class EmployeeVersionService {
    * 发布落地步骤（切片 B 插桩边界）。
    *
    * 顺序：
+   *  ⓪-a 同员工串行化：事务开头先取 `hashtext(employeeId)` 事务级 advisory lock，
+   *     与 `EmployeeGrantService.create` 同一把锁——否则「读 active grant → 授权
+   *     创建事务插入新 grant → 发布按旧快照放行」会让新 grant 在换版本后越岗；
    *  ⓪ 发布前置复核：既有 `status='active'` 且 `capability_subset` 非空的 grant，
    *     其子集必须被新版本 `capabilitySet` 覆盖；否则 409 `EMPLOYEE_GRANT_PUBLISH_BLOCKED`
    *     （不做静默撤销；撤销 grant 后可再次发布）；
@@ -191,6 +195,11 @@ export class EmployeeVersionService {
       const versionRepo = manager.getRepository(EmployeeVersion);
       const employeeRepo = manager.getRepository(Employee);
       const grantRepo = manager.getRepository(EmployeeGrant);
+
+      // ⓪-a 同员工串行化（R284-C）：必须在读 active grant **之前**拿锁。
+      //      锁 key = hashtext(employeeId)::bigint，与 EmployeeGrantService.create
+      //      完全一致；事务结束（提交/回滚）自动释放，粒度只到员工。
+      await manager.query(EMPLOYEE_ADVISORY_LOCK_SQL, [employee.id]);
 
       // ⓪ 发布前置复核：既有 active grant 的收窄子集必须仍被新版本覆盖。
       //    触发器只在 grant 行写入时校验「⊆ 员工当前发布版本」，发布把
