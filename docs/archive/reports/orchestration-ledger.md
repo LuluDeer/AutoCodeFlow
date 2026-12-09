@@ -2621,6 +2621,13 @@
 - 前端：eligible 单显示「仅本次 / 批准（本会话）/ 拒绝」，否则回落单「批准」；确认框按 scope 换不可撤销文案；按钮组与正文外提组件，页面不回破 size 基线。
 - 验收：admin 11+10、web 23、`make check` 8/8、size-caps/i18n 通过；最高单测/组件级，未做 `scope=once` 真栈 HTTP e2e。提交 `608f12305`、`07a661424`（develop 未 push）。
 
+### Round 315 — 2026-12-10（会话生效免审授权只读读面与审批 tab 可见面板）
+
+- 输入：`r296-session-grants`（参考库 R1 展示“已记住的授权”对照）。
+- 后端：新增 ADMIN-only `GET /agent/sessions/:id/grants`；service 只查 scope=session + granted + 未过期，expiresAt 升序、take 100；8 字段白名单投影，不出 preview/指纹。
+- 前端：审批 tab 顶部 `SessionGrantsPanel` 自取数，loading/error+重试/空态/表格四态，注明执行时仍按当前策略指纹与白名单复核；旧测试替身缺失方法时降级失败态。
+- 验收：admin 3/3、web 面板 3/3 + approvals 23/23、make check 8/8（web 187）、size-caps/api-i18n/api-reference/i18n 全绿；最高单测/组件级，未做真栈 HTTP e2e。提交 `ddb97c8d7`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

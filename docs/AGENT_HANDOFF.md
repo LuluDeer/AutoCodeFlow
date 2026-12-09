@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 296 轮 · 会话生效免审授权只读读面与可见面板）
+
+**一句话：把 R295 仍被隐藏的 `aprs-` 派生行做成操作者可见的只读面——审批 tab 直接看到本会话当前有哪些免审授权、谁批的、何时到期；撤销仍不在本轮。**
+
+- **后端（`ddb97c8d7`）**：新增 ADMIN-only `GET /agent/sessions/:id/grants`；service `listActiveSessionGrants(sessionId)` 只查 `scope=session + status=granted + expiresAt > now`，按 `expiresAt ASC`、`take 100`；controller 用白名单式 8 字段投影（`approvalKey/toolName/argsDigest/decidedBy/decidedAt/expiresAt/createdAt/reason`），**不返回** `preview`、`policyFingerprint`、`status/scope`。不改 `findActiveSessionGrant` 的三项执行校验。
+- **前端（同提交）**：`AgentSessionsPage` 审批 tab 顶部挂 `SessionGrantsPanel`（自取数）；面板含 loading / error+重试 / 空态 / 表格四态，列工具、参数摘要短码、批准人、到期时间；标题下明确「执行时仍按当前策略指纹与工具白名单复核」。旧测试替身缺 `listSessionGrants` 时面板降级失败态、不崩页。
+- **验收**：admin 新 spec 3/3（过滤/排序/投影/take/404），web 面板 3/3 + approvals 23/23；`make check` 8/8（web 187 例）、`check:size-caps` 通过（controller 1113，页面未重签）、`check:api-i18n` 2602 节点、`check:api-reference` 298 路径、`lint:i18n` 通过。最高级别：**单测 + 前端组件测试**；未做真栈 HTTP e2e。
+- **未收口**：① 只读，无撤销入口；② 查询只按库内 status/expiry，策略变更后行仍会显示（面板已注明执行时会复核，但视觉上仍可能被读成“仍可用”）；③ 未做 `scope=once` / grants 读面的真 PG HTTP e2e；④ 面板按 tab 挂载时拉取，审批处置后不会自动刷新 grants（需切 tab/重开详情）。
+
 ## 本次交接（2026-12-10 第 295 轮 · 审批作用域「仅本次 / 本会话」显式选择）
 
 **一句话：按参考库 R1 的审批选择模型补上缺失的操作者选择权——批准不再无声派生会话级同参免审；可派生工具在 UI 上显式给出「仅本次」与「批准（本会话）」两个入口，API 缺省仍保持原 session 行为。**
