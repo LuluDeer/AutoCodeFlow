@@ -2581,6 +2581,14 @@
 - 债收口：capabilities 夹具泄漏修+反证；agent.policy DB 开关只认 env 写入 ADR 裁决（同步快照方案，下一轮 P0）。
 - 验收：`precommit` 4/4、`guards:chain` 146/146（496.0s）、9 份真 PG 40/40、四套件全绿；最高 L4 浏览器/真机，真 LLM 链路 L3。详见[第 290 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 310 — 2026-12-09（DB 策略同步快照、指纹同源、多实例真栈验收）
+
+- 输入：`r291-policy-snapshot`、`r291-fixture-unify`、`r291-inbox-fingerprint`、`r291-multinode-verify`，显式新模型。
+- P0：新增同步策略快照（fail-closed 首帧 + 失效广播 + 30s 自刷），boundary/tool-executor/inbox 三处指纹同源；DB `system_configs` 真生效。
+- 多实例真栈：A/B 生效 85ms/0ms 时差、首帧 fail-closed、断链反证红绿、四指纹一致；无真实缺陷；冷启动首 PUBLISH 丢失记为设计内注意项。
+- 债收口：capabilities 夹具统一走真实注册（保留唯一负向裸插）；enum-drift 登记 AGENT_POLICY_KEYS。
+- 验收：`precommit` 4/4、`guards:chain` 146/146（400.8s）、10 份真 PG 44/44、四套件全绿；最高 L3 真进程集成。详见[第 291 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

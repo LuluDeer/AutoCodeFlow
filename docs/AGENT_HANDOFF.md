@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 291 轮 · DB 策略同步快照 / 指纹全局同源 / 多实例真栈验收 / 夹具统一）
+
+**一句话：P0 落地——`agent.policy.*` 从「只认 env」变成 DB `system_configs` 真生效的同步策略快照；执行体、收件箱、boundary 三处策略指纹全局同源；双实例真栈证明广播 85ms、首帧 fail-closed、断链反证与四指纹一致，守卫链 146/146。**
+
+- **同步策略快照**：新增 `AgentPolicySnapshotService`（不可变快照、构造即 fail-closed、4 键 `Promise.allSettled` 预热、逐键回退 env/default、30s `unref` 自刷兜底、销毁退订）；`SystemConfigService` 加失效订阅 API，本地写与远端 evict/flush 都经 `invalidateCache` 单一汇合点原子替换快照。`AgentBoundaryService` 仅加 setter，缺席时逐字保留原 `readBool`；`check()` 与 `ToolExecutorService.currentPolicyFingerprint()` 天然同源。单测 17 项 + 真 PG 4/4；反证去掉 setter → wiring spec 3 failed，还原绿。
+- **指纹同源收口**：`AgentInboxService.currentPolicyFingerprint()` 原先是第二份 env-only 实现（会把 DB 策略变化误判为 `policy_changed`）；加 `attachPolicyReader` 走 boundary 同一快照，缺席保留 env fallback。4 例单测 + 反证红绿；`agent.module.ts` 由 lead 统一接线两处 setter。
+- **多实例真栈验收（`artifacts/verification/r291-multinode-20261209T132837Z/final-report.md`）**：真 `dist/main.js` ×2 + 真 Nest 探针 + 真 PG/Redis，**第 3 级真进程集成**。四项前置全 PASS：① A/B 生效各 85ms、时差 0ms（`PUBSUB NUMSUB=4`，非 TTL 命中）；② 冷启动首帧 `dangerous=true / allowDangerous=false / gate=true`，无空快照放行；③ 断链反证红（裸改 DB 4000ms 不跟随）→ 注册 listener 绿（true→false 跟随）；④ boundary / ToolExecutor / Inbox / snapshot 四处指纹完全一致（`d42dbe3c…→25be779f…`）。**设计内注意项**：dist 启动后首个 PUT 的 Redis PUBLISH 因 publisher 惰性建连 + `enableOfflineQueue=false` 被吞（fallback 到 30s 自刷）；稳态 85ms，建议下轮预热 publisher。
+- **夹具统一**：全仓仅 2 份 spec 有裸 `capabilities` SQL；改走真 `CapabilityService.create/remove`（actor 写入非空 createdBy），R287-C① 增 createdBy 读回、R290 清理改为 service.remove；`employee-ask-policy-source` ④ 保留唯一裸插作为「非注册行」负向证据，删注册来源守卫时须同批删。反证去掉 afterEach 清理 → 1 failed/4 passed。ADR-047 追加守卫退役 4 条件。
+- **集成债**：新 `AGENT_POLICY_KEYS` const-object 触发 `check:enum-drift` 红 → 在 `scripts/check-enum-drift.mjs` ALLOWLIST 登记（配置键来自 `system_configs.key` varchar，非 PG enum），守卫回绿。
+- **验收（最终）**：`make check` 5/5；`check:precommit` **4/4**；`test:guards:chain` **146/146 / 400.8s**；10 份真 PG e2e **44/44**；`test:alerts` / `check:docs` / `check:metric-docs` / `check-mutation-residue` / tz-wiring / `check:enum-drift` 全 exit 0。四套件：`test:api` 739 suites / **11568 passed**；`test:web` 535 files / 4282 passed；`test:node` 2511/14；`test:python` coverage 89.68%。**最高级别：第 3 级真进程集成（双实例真栈）；本轮无浏览器 L4。**
+- **卫生**：AI key 新提交/未跟踪文件/本轮 git diff 0 命中（证据中仅出现 pattern 名作 hygiene 计数，无凭据值）；`.env` 无 diff；`acf-r291*` 容器 0、端口全释放；无 push。
+
+**R291 未收口 / 下一轮优先级**
+1. **预热 Redis publisher**：`ConfigCacheSyncService` 惰性建连 + 离线队列关闭导致冷启动首写广播丢失，其他实例最长退化为 30s 快照自刷；在模块 init 预热 publisher 并补双实例冷启动真栈用例。
+2. **注册来源守卫退役**：夹具已统一，但 `createdBy IS NULL` 的存量行与负向 e2e/单测仍需在评估存量数据后同批移除；保留 `transition-allow` 归因是否仍有意义需裁决。
+3. **策略快照可观测性**：当前无 HTTP 读面，策略观测靠 artifacts 内真进程探针；建议加 ADMIN-only `GET /agent/policy/snapshot`（含 source/refreshedAt），便于运维与 L4 验收。
+4. **真 LLM × 新策略**：在 DB 策略收窄后重跑 ask→审批→真模型工具调用链；多实例 + 真 LLM 组合未测。
+5. **未覆盖**：30s 自刷未真实等待（fake timer 覆盖）；更多 reload/flush 竞态与生产 K8s 配置未测。
+
 ## 本次交接（2026-12-09 第 290 轮 · 真 LLM 记忆证明 / 移动端 L4 / 审计面板降级 / 两笔债收口）
 
 **一句话：用用户授权的本机 OpenAI 兼容端点第一次证明 private 记忆真的进入真模型上下文（A 逐字复述标记、B 零出现），并修掉 workbench 会话主体口径不一致导致的零注入；移动端 390×844 真机 L4 5/5 跑通并按实测缺陷给审计面板加卡片降级；守卫链维持 146/146。**
