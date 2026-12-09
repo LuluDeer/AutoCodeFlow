@@ -444,6 +444,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/sessions/{id}/grant-revocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出会话内撤销会话级免审授权的审计历史（只读） */
+        get: operations["AgentController_listSessionGrantRevocations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/sessions/{id}/grants": {
         parameters: {
             query?: never;
@@ -6053,6 +6070,28 @@ export interface components {
             toolName: string;
             /** @description 派生可用性：true 仅当 policyState=current；false 仅当 stale；null 当 unknown（unknown 不得当作 false 渲染） */
             usable: boolean | null;
+        };
+        AgentSessionGrantRevocationDto: {
+            /** @description 被撤销的会话级授权业务键（前缀 aprs-） */
+            approvalKey: string;
+            /** @description 审计行 ID（audit_logs 主键） */
+            auditId: number;
+            /** @description 原批准人（用户名）；NULL = 未知 */
+            originalDecidedBy: string | null;
+            /**
+             * Format: date-time
+             * @description 审计留痕落库时刻（ISO 8601）
+             */
+            recordedAt: string;
+            /**
+             * Format: date-time
+             * @description 撤销时刻（ISO 8601）；NULL = 未记录
+             */
+            revokedAt: string | null;
+            /** @description 执行本次撤销的管理员用户名；NULL = 系统或未记录 */
+            revokedBy: string | null;
+            /** @description 被授权调用的工具名；NULL = 历史旧单未记录工具 */
+            toolName: string | null;
         };
         AgentSessionGrantRevokeResponseDto: {
             /** @description Whether the revoke action was written to the general audit log; false still means the revoke took effect (audit is best-effort) */
@@ -13034,6 +13073,29 @@ export interface operations {
                         steps?: Record<string, never>[];
                         toolCalls?: Record<string, never>[];
                     };
+                };
+            };
+        };
+    };
+    AgentController_listSessionGrantRevocations: {
+        parameters: {
+            query?: {
+                limit?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSessionGrantRevocationDto"][];
                 };
             };
         };

@@ -243,13 +243,16 @@ export function buildSessionGrantKey(
 }
 
 /**
- * R300：撤销会话级免审授权的审计动作名（`audit_logs.action`，无外键目录）。
+ * R300/R302：撤销会话级免审授权的审计 action/resource 字面量。
  *
- * 固定为导出常量：e2e 断言「撤销成功后 `GET /audit?action=...` 查到该行」复用
- * 同一字面量，避免两边各写一份字符串漂移。
+ * 事实源在 `common/constants/agent-audit-actions`（避免 audit 模块为读面谓词
+ * 反向依赖 agent 模块）；这里再导出只是为了保持既有 import 路径不断——
+ * controller 与 e2e 仍从本 service 导入 `AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION`。
  */
-export const AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION =
-  "agent.session_grant.revoke";
+export {
+  AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+  AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+} from "../../../common/constants/agent-audit-actions";
 
 /** 该工具是否可进会话级免审（白名单 ∧ 不在排除清单）。 */
 export function isSessionScopeEligible(toolName: string): boolean {

@@ -50,6 +50,7 @@ import {
   computeApprovalPolicyFingerprint,
   classifyGrantPolicyState,
   AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+  AGENT_SESSION_GRANT_AUDIT_RESOURCE,
 } from "./runtime/agent-approvals.service";
 // R300-A：撤销结果回写通用 append-only 审计（best-effort，缺席/失败不影响撤销落库）。
 import { AuditService } from "../audit/audit.service";
@@ -59,6 +60,7 @@ import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
 import { AgentApprovalGrantDto } from "./dto/agent-approval-grant.dto";
 import { AgentSessionGrantDto } from "./dto/agent-session-grant.dto";
 import { AgentSessionGrantRevokeResponseDto } from "./dto/agent-session-grant-revoke.dto";
+import { AgentSessionGrantRevocationDto } from "./dto/agent-session-grant-revocation.dto";
 import { parseApprovalPhrase } from "./runtime/approval-phrases";
 import {
   appendToolCallStatusChangedEvent,
@@ -1370,7 +1372,7 @@ export class AgentController {
         userId: user.id,
         username: user.username,
         action: AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
-        resource: "agent_session_grant",
+        resource: AGENT_SESSION_GRANT_AUDIT_RESOURCE,
         resourceId: approvalKey,
         detail: {
           sessionId: session.id,
@@ -1400,6 +1402,68 @@ export class AgentController {
       },
       auditRecorded,
     };
+  }
+
+  /**
+   * R302：会话内「撤销会话级免审授权」历史只读面（ADMIN-only，类级
+   * JwtAuthGuard + RolesGuard 已覆盖）。
+   *
+   * 事实源是 append-only 的 `audit_logs`，**不依赖** `agent_approvals` 行保留期：
+   * 审批单终态行被清理 / 收敛后，撤销留痕仍可在此回查。与 `listSessionGrants`
+   * （「现在还有哪些免审在生效」）互补：本条面回答「本会话历史上收回过哪些授权」。
+   *
+   * 装配层只做：会话存在性校验 → 审计服务缺席/读失败显式 503 → 白名单投影。
+   * **不**再 `findByKey` 找审批单：读面不需要审批单行，投影字段全部来自审计行。
+   *
+   * 依赖缺席 ⇒ 显式抛 `DEPENDENCY_UNAVAILABLE`（503），**绝不**回 200 空数组
+   * 伪装「无撤销」——读不到 ≠ 没有撤销（与 policy snapshot / inbox 同一契约）。
+   * 查询抛错同样转 503，错误原因记 `logger.error` 留痕。
+   *
+   * `limit` 非法 / 缺省交给 service 钳制（1..50，NaN → 20），controller 只做
+   * `parseInt` 与转发，不 400（沿用「非法深链安全回落」既有口径）。
+   *
+   * 投影严格白名单：不出域 `sessionId` / `username`（除 `revokedBy` 语义）/
+   * `ip` / `preview` / `argsDigest` / `policyFingerprint` / 原始参数 / `detail` 整体。
+   */
+  @Get("sessions/:id/grant-revocations")
+  @ApiOperation({
+    summary: "列出会话内撤销会话级免审授权的审计历史（只读）",
+  })
+  @ApiOkResponse({ type: [AgentSessionGrantRevocationDto] })
+  @ApiQuery({ name: "limit", required: false, type: String })
+  async listSessionGrantRevocations(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Query("limit") limit?: string,
+  ): Promise<AgentSessionGrantRevocationDto[]> {
+    await this.sessions.requireById(id);
+    if (!this.audit) {
+      // ⚠️ 服务缺席 ⇒ 显式报不可用。回空数组会让运维以为「本会话从未撤销过」，
+      // 事实是「读不到」——不伪装好结果，与 inbox / policy snapshot 同契约。
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    const parsedLimit = limit === undefined ? undefined : parseInt(limit, 10);
+    let rows: Awaited<
+      ReturnType<AuditService["listAgentSessionGrantRevocations"]>
+    >;
+    try {
+      rows = await this.audit.listAgentSessionGrantRevocations(id, parsedLimit);
+    } catch (err) {
+      this.logger.error(
+        `Agent session grant revocations read failed: session=${id} ${String(
+          (err as Error)?.message ?? err,
+        )}`,
+      );
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    return rows.map((row) => ({
+      auditId: row.id,
+      approvalKey: row.resourceId ?? row.detail?.approvalKey ?? "",
+      toolName: row.detail?.toolName ?? null,
+      originalDecidedBy: row.detail?.originalDecidedBy ?? null,
+      revokedBy: row.detail?.revokedBy ?? row.username ?? null,
+      revokedAt: row.detail?.revokedAt ?? null,
+      recordedAt: row.createdAt.toISOString(),
+    }));
   }
 
   /**

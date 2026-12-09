@@ -91,6 +91,8 @@ describe("AuditService — SEC-10 append-only 旁路封堵", () => {
       "findAllByKeyset",
       "applyAuditFilters",
       "listDistinctActions",
+      // R302：会话内撤销历史只读面（QueryBuilder + getMany，无写删入口）。
+      "listAgentSessionGrantRevocations",
     ];
     const unexpected = publicMethods.filter((m) => !allowed.includes(m));
     expect(unexpected).toEqual([]);
@@ -115,6 +117,8 @@ describe("AuditService — SEC-10 append-only 旁路封堵", () => {
       // R67-A1: 动作清单（GET /audit/actions）也必须是纯读面——它被审计页首屏
       // 调用，一旦混进写删调用，等于把"只读清单"变成第二个写入口。
       "async listDistinctActions",
+      // R302: 撤销历史读面同样必须是纯读（不得借审计服务写删审计行）。
+      "async listAgentSessionGrantRevocations",
     ]) {
       const body = sliceFrom(marker);
       expect(body).not.toMatch(

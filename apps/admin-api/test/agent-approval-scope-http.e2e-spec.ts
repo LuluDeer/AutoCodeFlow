@@ -18,6 +18,9 @@
  *     重复撤销 → 409 `AGENT_APPROVAL_ALREADY_DECIDED`；撤销成功 best-effort 落
  *     一条 `audit_logs`（`action=agent.session_grant.revoke`），响应 `auditRecorded=true`，
  *     经 `GET /audit?action=…&resourceId=<aprs- key>&pageSize=5` 回读核对字段与脱敏口径。
+ *     R302-C：撤销后立即 `GET /agent/sessions/:id/grant-revocations` 真栈回读——
+ *     7 字段白名单投影、与撤销响应同值、`recordedAt` 与 `revokedAt` 时差 ≤1000ms；
+ *     跨会话不串；`limit=1/abc/999` 钳制口径；倒序（新→旧）；401/403/404 错误面。
  *  ⑦ R299 策略一致性三态（真栈）：先取 ADMIN 快照 `fingerprint`，独立临时会话
  *     seed 三条 active 会话级授权——指纹命中当前策略 → `current`/`usable=true`；
  *     指纹为哨兵（必然不等）→ `stale`/`usable=false`；指纹 NULL（历史旧单口径）
@@ -28,7 +31,7 @@
  * `/agent/...`，不带 `/api`。
  *
  * 隔离：本用例只在既有 test/e2e 库上跑（DB_DATABASE 必须含 test/e2e 字样，
- * 与 agent-policy-snapshot-http 同款保护）。六个临时会话按 sessionId 硬清理：
+ * 与 agent-policy-snapshot-http 同款保护）。八个临时会话按 sessionId 硬清理：
  * 先删 approvals → 再删 events → 再删 sessions，复查两表 0 残留；403 用的临时
  * USER 在 afterAll 按 userId 回收（先 refresh_tokens 再 users）。不写 system_configs。
  *
@@ -79,15 +82,20 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
   /** 四眼校验只认 `user:<username>` / `user:<id>`；写成不冲突的发起人避免 SELF_DENIED。 */
   const seedActor = `e2e-employee-${runId}`;
 
-  // 六个隔离临时会话：A=once 不派生；B=缺省派生；C=grants 读面；D=eligibility 投影；
-  // E=revoke 撤销闭环；F=R299 策略一致性三态。
-  const sessionIds: Record<"A" | "B" | "C" | "D" | "E" | "F", string | null> = {
+  // 八个隔离临时会话：A=once 不派生；B=缺省派生；C=grants 读面；D=eligibility 投影；
+  // E=revoke 撤销闭环；F=R299 策略一致性三态；G=R302 防串会话对端；H=R302 limit/倒序。
+  const sessionIds: Record<
+    "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H",
+    string | null
+  > = {
     A: null,
     B: null,
     C: null,
     D: null,
     E: null,
     F: null,
+    G: null,
+    H: null,
   };
 
   /** 64 位 sha256 hex，argsDigest / policyFingerprint 占位用。 */
@@ -100,13 +108,47 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
   const revokeUrl = (sid: string, key: string): string =>
     `/agent/sessions/${sid}/grants/${key}/revoke`;
 
+  const revocationsUrl = (sid: string, query?: string): string =>
+    `/agent/sessions/${sid}/grant-revocations${query ?? ""}`;
+
+  /** R302 撤销历史读面的行形状（与 AgentSessionGrantRevocationDto 对齐）。 */
+  interface RevocationRow {
+    auditId: number;
+    approvalKey: string;
+    toolName: string | null;
+    originalDecidedBy: string | null;
+    revokedBy: string | null;
+    revokedAt: string | null;
+    recordedAt: string;
+  }
+
+  /** 白名单 7 键（排序后比较）与不得出域的键。 */
+  const REVOCATION_KEYS = [
+    "auditId",
+    "approvalKey",
+    "toolName",
+    "originalDecidedBy",
+    "revokedBy",
+    "revokedAt",
+    "recordedAt",
+  ].sort();
+  const BANNED_KEYS = [
+    "sessionId",
+    "detail",
+    "ip",
+    "username",
+    "preview",
+    "argsDigest",
+    "policyFingerprint",
+  ];
+
   /** 直插最小会话行：kind / triggerSource 必填；status 挂 waiting_input。 */
-  async function seedSession(): Promise<string> {
+  async function seedSession(createdBy: string = seedActor): Promise<string> {
     const id = randomUUID();
     await db.query(
       `INSERT INTO agent_sessions (id, kind, "triggerSource", "createdBy", status, title)
        VALUES ($1, 'incident', 'e2e', $2, 'waiting_input', $3)`,
-      [id, seedActor, `e2e approval scope ${runId}`],
+      [id, createdBy, `e2e approval scope ${runId}`],
     );
     return id;
   }
@@ -683,6 +725,200 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
     expect(detailSerialized).not.toContain(fpRevoke);
 
     console.log(`[approval-scope-http] ⑥ auditRow=${JSON.stringify(auditRow)}`);
+
+    // ============ R302-C · 会话撤销历史真栈 HTTP 读面 ============
+
+    /** 以 ADMIN 撤销一笔会话级授权，回读撤销响应信封（复用既有 ⑥ 的 2xx/409 口径）。 */
+    const revokeGrant = async (
+      sid: string,
+      grantKey: string,
+    ): Promise<Record<string, unknown>> => {
+      const r = await request(app.getHttpServer())
+        .post(revokeUrl(sid, grantKey))
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect([200, 201]).toContain(r.status);
+      const envelope = r.body?.data ?? r.body;
+      expect(envelope.ok).toBe(true);
+      expect((envelope.grant as { approvalKey: string }).approvalKey).toBe(
+        grantKey,
+      );
+      expect((envelope.grant as { status: string }).status).toBe("revoked");
+      expect(envelope.auditRecorded).toBe(true);
+      return envelope;
+    };
+
+    /** ADMIN 读撤销历史；默认断言 200 + 数组（limit 异常口径在 C 段单独断言）。 */
+    const fetchRevocations = async (
+      sid: string,
+      query?: string,
+    ): Promise<RevocationRow[]> => {
+      const r = await request(app.getHttpServer())
+        .get(revocationsUrl(sid, query))
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(r.status).toBe(200);
+      const payload = r.body?.data ?? r.body;
+      expect(Array.isArray(payload)).toBe(true);
+      return payload as RevocationRow[];
+    };
+
+    // ---- C1：本会话撤销历史回读，7 字段与撤销响应一致、键集白名单 ----
+    const revRows = await fetchRevocations(sid);
+    // 先按 approvalKey 精确匹配再断言条数：audit_logs 是 append-only 共享表，
+    // 不能用「全库恰好 1 行」口径，历史行只可能挂在其它 sessionId 下。
+    const ownRows = revRows.filter((r) => r.approvalKey === key);
+    expect(ownRows).toHaveLength(1);
+    const revRow = ownRows[0];
+
+    expect(revRow.approvalKey).toBe(key);
+    expect(revRow.toolName).toBe("stop_deployment");
+    expect(revRow.originalDecidedBy).toBe(originalApprover);
+    expect(revRow.revokedBy).toBe(adminUsername);
+    expect(revRow.revokedAt).not.toBeNull();
+    // revokedAt 与撤销响应里的 grant.revokedAt 同一时刻（epoch 毫秒相等）。
+    expect(Date.parse(revRow.revokedAt as string)).toBe(
+      Date.parse(String(body.grant.revokedAt)),
+    );
+    // auditId 为正整数（audit_logs 主键）。
+    expect(Number.isInteger(revRow.auditId)).toBe(true);
+    expect(revRow.auditId).toBeGreaterThan(0);
+
+    const revokedAtMs = Date.parse(revRow.revokedAt as string);
+    const recordedAtMs = Date.parse(revRow.recordedAt);
+    expect(Number.isFinite(revokedAtMs)).toBe(true);
+    expect(Number.isFinite(recordedAtMs)).toBe(true);
+    const recordedDiff = recordedAtMs - revokedAtMs;
+    expect(recordedDiff).toBeGreaterThanOrEqual(0);
+    expect(recordedDiff).toBeLessThanOrEqual(1_000);
+
+    // 键集白名单：每行恰好 7 键；显式断言不出域键不存在自有属性。
+    expect(Object.keys(revRow).sort()).toEqual(REVOCATION_KEYS);
+    for (const banned of BANNED_KEYS) {
+      expect(Object.prototype.hasOwnProperty.call(revRow, banned)).toBe(false);
+    }
+    const revSerialized = JSON.stringify(revRows);
+    for (const banned of BANNED_KEYS) {
+      expect(revSerialized).not.toContain(`"${banned}"`);
+    }
+    console.log(
+      `[approval-scope-http] ⑥ revocationRow=${JSON.stringify(revRow)} recordedDiffMs=${recordedDiff}`,
+    );
+
+    // ---- C2：防串会话——另一会话（不同 sessionId / createdBy）撤销一笔，两面互不可见 ----
+    const sidX = await seedSession(`e2e-employee2-${runId}`);
+    sessionIds.G = sidX;
+    const keyX = `aprs-${sidX}-revoke-x-${runId}`;
+    const approverX = `e2e-approver-x-${runId}`;
+    await seedApproval({
+      approvalKey: keyX,
+      sessionId: sidX,
+      toolName: "notify.send",
+      reason: "e2e revocation cross-session fixture",
+      argsDigest: sha("revoke-x-args"),
+      preview: null,
+      status: "granted",
+      scope: "session",
+      policyFingerprint: sha("revoke-x-fp"),
+      expiresAt: new Date(Date.now() + 3_600_000),
+      decidedBy: approverX,
+      decidedAt: new Date(),
+      revokedAt: null,
+      revokedBy: null,
+    });
+    await revokeGrant(sidX, keyX);
+
+    const rowsE = await fetchRevocations(sid);
+    const rowsX = await fetchRevocations(sidX);
+    const keysE = rowsE.map((r) => r.approvalKey);
+    const keysX = rowsX.map((r) => r.approvalKey);
+    expect(keysE).not.toContain(keyX);
+    expect(keysX).not.toContain(key);
+    expect(rowsE.filter((r) => r.approvalKey === key)).toHaveLength(1);
+    expect(rowsX.filter((r) => r.approvalKey === keyX)).toHaveLength(1);
+    const rowX = rowsX.find((r) => r.approvalKey === keyX);
+    expect(rowX).toBeTruthy();
+    expect(rowX?.originalDecidedBy).toBe(approverX);
+    expect(rowX?.toolName).toBe("notify.send");
+    console.log(
+      `[approval-scope-http] ⑥ crossSession keysE=${JSON.stringify(keysE)} keysX=${JSON.stringify(keysX)}`,
+    );
+
+    // ---- C3：limit 钳制 + 同会话倒序（新→旧），第三会话连续撤销两笔 ----
+    const sidY = await seedSession();
+    sessionIds.H = sidY;
+    const keyY1 = `aprs-${sidY}-revoke-y1-${runId}`;
+    const keyY2 = `aprs-${sidY}-revoke-y2-${runId}`;
+    const approverY1 = `e2e-approver-y1-${runId}`;
+    const approverY2 = `e2e-approver-y2-${runId}`;
+    for (const [grantKey, approver] of [
+      [keyY1, approverY1],
+      [keyY2, approverY2],
+    ] as const) {
+      await seedApproval({
+        approvalKey: grantKey,
+        sessionId: sidY,
+        toolName: "stop_deployment",
+        reason: "e2e revocation limit/order fixture",
+        argsDigest: sha(`revoke-y-${grantKey}`),
+        preview: null,
+        status: "granted",
+        scope: "session",
+        policyFingerprint: sha(`revoke-y-fp-${grantKey}`),
+        expiresAt: new Date(Date.now() + 3_600_000),
+        decidedBy: approver,
+        decidedAt: new Date(),
+        revokedAt: null,
+        revokedBy: null,
+      });
+    }
+    // 顺序撤销：y1 先、y2 后；倒序读面应 y2 在前（recordedAt 更新）。
+    await revokeGrant(sidY, keyY1);
+    await revokeGrant(sidY, keyY2);
+
+    const rowsY = await fetchRevocations(sidY);
+    expect(rowsY.length).toBeGreaterThanOrEqual(2);
+    expect(rowsY[0].approvalKey).toBe(keyY2);
+    expect(rowsY[1].approvalKey).toBe(keyY1);
+    expect(Date.parse(rowsY[0].recordedAt)).toBeGreaterThanOrEqual(
+      Date.parse(rowsY[1].recordedAt),
+    );
+
+    // limit=1：只回 1 行，且是最新一条（y2）。
+    const rowsLimit1 = await fetchRevocations(sidY, "?limit=1");
+    expect(rowsLimit1).toHaveLength(1);
+    expect(rowsLimit1[0].approvalKey).toBe(keyY2);
+
+    // limit=abc：非法值安全回落（NaN → 20），不 400。
+    const rowsAbc = await fetchRevocations(sidY, "?limit=abc");
+    expect(Array.isArray(rowsAbc)).toBe(true);
+    expect(rowsAbc.length).toBeGreaterThanOrEqual(2);
+
+    // limit=999：越界钳到上限 50，不 400；本会话两行都应在。
+    const rows999 = await fetchRevocations(sidY, "?limit=999");
+    expect(Array.isArray(rows999)).toBe(true);
+    expect(rows999.length).toBeGreaterThanOrEqual(2);
+    console.log(
+      `[approval-scope-http] ⑥ limit/order rowsY=${JSON.stringify(rowsY.map((r) => ({ approvalKey: r.approvalKey, recordedAt: r.recordedAt })))}`,
+    );
+
+    // ---- C4：鉴权与错误面：无 token 401；USER 403；随机 uuid 会话 404 ----
+    expect(userToken).toBeTruthy();
+    const noToken = await request(app.getHttpServer()).get(
+      revocationsUrl(sidY),
+    );
+    expect(noToken.status).toBe(401);
+
+    const forbidden = await request(app.getHttpServer())
+      .get(revocationsUrl(sidY))
+      .set("Authorization", `Bearer ${userToken as string}`);
+    expect(forbidden.status).toBe(403);
+
+    const missing = await request(app.getHttpServer())
+      .get(revocationsUrl(randomUUID()))
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(missing.status).toBe(404);
+    console.log(
+      `[approval-scope-http] ⑥ auth surface 401=${noToken.status} 403=${forbidden.status} 404 body=${JSON.stringify(missing.body)}`,
+    );
   });
 
   it("⑦ R299 策略一致性三态（真栈）：current/true、哨兵 stale/false、NULL 指纹 stale/false", async () => {

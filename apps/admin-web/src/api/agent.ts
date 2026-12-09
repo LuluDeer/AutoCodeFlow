@@ -160,6 +160,15 @@ export type AgentSessionGrant = components['schemas']['AgentSessionGrantDto'];
 export type AgentSessionGrantRevokeResponse =
   components['schemas']['AgentSessionGrantRevokeResponseDto'];
 
+/**
+ * R302：会话内「撤销会话级免审授权」的审计历史行。契约派生自生成合同
+ * `AgentSessionGrantRevocationDto`（与 `AgentSessionGrant` 同一棘轮口径，不手写
+ * 顶层 interface）；`toolName` / `originalDecidedBy` / `revokedBy` / `revokedAt`
+ * 可空，`recordedAt` 为审计落库时刻。只读展示，前端不提供恢复 / 重新授权入口。
+ */
+export type AgentSessionGrantRevocation =
+  components['schemas']['AgentSessionGrantRevocationDto'];
+
 /** 审批单处置响应（agent.controller decideApproval）。 */
 export type AgentApprovalDecision =
   components['schemas']['AgentApprovalDecisionResponseDto'];
@@ -306,6 +315,17 @@ export const agentApi = {
    */
   revokeSessionGrant: (id: string, approvalKey: string) =>
     client.post(`/agent/sessions/${id}/grants/${approvalKey}/revoke`) as Promise<AgentSessionGrantRevokeResponse>,
+  /**
+   * R302：本会话撤销会话级免审授权的审计历史（只读，ADMIN-only）。
+   *
+   * 事实源是 append-only 审计表，**不随审批行保留期清理**；审计服务缺席 / 查询
+   * 失败 ⇒ 后端 503 `DEPENDENCY_UNAVAILABLE`，前端 catch 后走错误态，**不当空态**
+   * （读不到 ≠ 没有撤销）。`limit` 服务端钳制 1..50、缺省 20，本端不做合法性校验。
+   */
+  listSessionGrantRevocations: (id: string, limit?: number) =>
+    client.get(`/agent/sessions/${id}/grant-revocations`, {
+      params: limit !== undefined ? { limit } : undefined,
+    }) as Promise<AgentSessionGrantRevocation[]>,
   /**
    * 批准审批单（会话挂起在 waiting_input 时服务端自动恢复）。
    *

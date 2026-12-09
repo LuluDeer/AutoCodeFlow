@@ -1517,6 +1517,61 @@
         ],
         "type": "object"
       },
+      "AgentSessionGrantRevocationDto": {
+        "properties": {
+          "approvalKey": {
+            "description": "被撤销的会话级授权业务键（前缀 aprs-）",
+            "type": "string",
+            "x-i18n-en": "Business key of the revoked session-scoped grant (aprs- prefix)"
+          },
+          "auditId": {
+            "description": "审计行 ID（audit_logs 主键）",
+            "type": "number",
+            "x-i18n-en": "Audit row ID (audit_logs primary key)"
+          },
+          "originalDecidedBy": {
+            "description": "原批准人（用户名）；NULL = 未知",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Original grantee (username); NULL = unknown"
+          },
+          "recordedAt": {
+            "description": "审计留痕落库时刻（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Audit record persistence time (ISO 8601)"
+          },
+          "revokedAt": {
+            "description": "撤销时刻（ISO 8601）；NULL = 未记录",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Revocation time (ISO 8601); NULL = unrecorded"
+          },
+          "revokedBy": {
+            "description": "执行本次撤销的管理员用户名；NULL = 系统或未记录",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Username of the admin who performed this revocation; NULL = system or unrecorded"
+          },
+          "toolName": {
+            "description": "被授权调用的工具名；NULL = 历史旧单未记录工具",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Name of the authorized tool call; NULL = legacy row without a recorded tool"
+          }
+        },
+        "required": [
+          "auditId",
+          "approvalKey",
+          "toolName",
+          "originalDecidedBy",
+          "revokedBy",
+          "revokedAt",
+          "recordedAt"
+        ],
+        "type": "object"
+      },
       "AgentSessionGrantRevokeResponseDto": {
         "properties": {
           "auditRecorded": {
@@ -19625,6 +19680,56 @@
         ],
         "x-i18n-en": {
           "summary": "Export the full Agent session transcript (JSON)"
+        }
+      }
+    },
+    "/agent/sessions/{id}/grant-revocations": {
+      "get": {
+        "operationId": "AgentController_listSessionGrantRevocations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentSessionGrantRevocationDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "列出会话内撤销会话级免审授权的审计历史（只读）",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "summary": "List the audit history of revoked session-scoped approval-free grants for this session (read-only)"
         }
       }
     },

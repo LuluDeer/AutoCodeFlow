@@ -168,6 +168,4 @@ export default {
   'audit.stablePaging.hint': '改用游标分页：深翻页速度稳定，但只能「上一页 / 下一页」，没有页码跳转。关闭则回到原来的页码分页。',
   'audit.title': '审计日志',
   'audit.total': '共 {{count}} 条',
-  'common.cancel': '取消',
-  'common.confirm': '确认',
 } as const;

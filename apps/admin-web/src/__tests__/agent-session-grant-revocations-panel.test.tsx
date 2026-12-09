@@ -1,0 +1,156 @@
+/**
+ * R302 · 会话撤销历史面板（`SessionGrantRevocationsPanel`）回归。
+ *
+ * 三态 + 只读约束：
+ * ① loading ⇒ 加载中文案，不渲染表格；
+ * ② 返回 [] ⇒ 空态「暂无撤销记录」，不谎报有记录、不渲染表格；
+ * ③ 有数据 ⇒ 5 列字段渲染正确：工具 / 审批键短码 / 原批准人 / 撤销人 / 撤销时间；
+ *    null 人名字段回落占位符，null 时间经 `formatDateTime` 回落占位符；
+ * ④ reject ⇒ 错误态 + 重试；点击重试后请求次数 1 → 2，表格出现；
+ * ⑤ 503（审计缺席 / 查询失败）⇒ 错误态，不渲染空态（读不到 ≠ 没有撤销）；
+ * ⑥ 面板内不存在恢复 / 重新授权 / restore 类按钮（撤销为终态，只读面）。
+ */
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
+import '../i18n';
+import SessionGrantRevocationsPanel from '../components/agent/SessionGrantRevocationsPanel';
+import { agentApi, type AgentSessionGrantRevocation } from '../api/agent';
+
+vi.mock('../api/agent', () => ({
+  agentApi: { listSessionGrantRevocations: vi.fn() },
+}));
+
+// jsdom 缺失 antd 依赖的浏览器 API，先行补齐（既有面板测试先例）
+const g = globalThis as Record<string, unknown>;
+if (!g.ResizeObserver) {
+  g.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+if (!window.matchMedia) {
+  window.matchMedia = ((q: string) => ({
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+const revocationOf = (
+  overrides: Partial<AgentSessionGrantRevocation> = {},
+): AgentSessionGrantRevocation => ({
+  auditId: 101,
+  approvalKey: 'aprs-s-wait-1700000000000',
+  toolName: 'task_restart',
+  originalDecidedBy: 'admin',
+  revokedBy: 'ops-admin',
+  revokedAt: '2026-01-02T03:04:05Z',
+  recordedAt: '2026-01-02T03:04:05Z',
+  ...overrides,
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('R302 · SessionGrantRevocationsPanel', () => {
+  it('① loading ⇒ 加载中文案，不渲染表格', () => {
+    vi.mocked(agentApi.listSessionGrantRevocations).mockReturnValue(new Promise(() => {}) as never);
+    render(<SessionGrantRevocationsPanel sessionId="s-wait" />);
+
+    expect(screen.getByText('撤销记录加载中…')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('② 返回 [] ⇒ 空态（不渲染表格、不谎报有记录）', async () => {
+    vi.mocked(agentApi.listSessionGrantRevocations).mockResolvedValue([]);
+    render(<SessionGrantRevocationsPanel sessionId="s-wait" />);
+
+    expect(await screen.findByText('暂无撤销记录')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('③ 有数据 ⇒ 5 列字段渲染正确；null 字段回落占位符，时间经 formatDateTime', async () => {
+    vi.mocked(agentApi.listSessionGrantRevocations).mockResolvedValue([
+      revocationOf(),
+      revocationOf({
+        auditId: 102,
+        approvalKey: 'aprs-s-wait-1700000000001',
+        toolName: null,
+        originalDecidedBy: null,
+        revokedBy: null,
+        revokedAt: null,
+      }),
+    ]);
+    render(<SessionGrantRevocationsPanel sessionId="s-wait" />);
+
+    // 表头 5 列
+    expect(await screen.findByText('工具')).toBeTruthy();
+    expect(screen.getByText('审批键')).toBeTruthy();
+    expect(screen.getByText('原批准人')).toBeTruthy();
+    expect(screen.getByText('撤销人')).toBeTruthy();
+    expect(screen.getByText('撤销时间')).toBeTruthy();
+
+    const row1 = (await screen.findByText('task_restart')).closest('tr')!;
+    // 审批键短码：前 8 位 + …
+    expect(within(row1).getByText('aprs-s-w…')).toBeTruthy();
+    expect(within(row1).getByText('admin')).toBeTruthy();
+    expect(within(row1).getByText('ops-admin')).toBeTruthy();
+    // 撤销时间走 formatDateTime（locale 感知），落本地时区文本
+    expect(within(row1).queryAllByText(/2026/).length).toBeGreaterThan(0);
+    // rowKey = auditId（审计行主键）
+    expect(row1.getAttribute('data-row-key')).toBe('101');
+
+    const row2 = screen
+      .getAllByRole('row')
+      .find((r) => r.getAttribute('data-row-key') === '102')!;
+    // 第二行所有可空字段均回落占位符 '—'（工具 / 原批准人 / 撤销人 / 撤销时间）
+    expect(within(row2).getAllByText('—').length).toBeGreaterThan(0);
+    expect(within(row2).queryByText(/2026/)).toBeNull();
+    expect(row2.getAttribute('data-row-key')).toBe('102');
+  });
+
+  it('④ reject ⇒ 错误态 + 重试；第二次成功后表格出现（请求次数 1 → 2）', async () => {
+    vi.mocked(agentApi.listSessionGrantRevocations)
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce([revocationOf()]);
+    render(<SessionGrantRevocationsPanel sessionId="s-wait" />);
+
+    expect(await screen.findByText('撤销记录读取失败')).toBeTruthy();
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('task_restart')).toBeTruthy();
+  });
+
+  it('⑤ 503（审计缺席 / 查询失败）⇒ 错误态，不渲染空态', async () => {
+    vi.mocked(agentApi.listSessionGrantRevocations).mockRejectedValue({
+      __status: 503,
+      message: 'DEPENDENCY_UNAVAILABLE',
+    });
+    render(<SessionGrantRevocationsPanel sessionId="s-wait" />);
+
+    expect(await screen.findByText('撤销记录读取失败')).toBeTruthy();
+    // 读不到 ≠ 没有撤销：不得落到空态，也不渲染表格
+    expect(screen.queryByText('暂无撤销记录')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('⑥ 不存在恢复 / 重新授权 / restore 类按钮（撤销为终态，只读面）', async () => {
+    vi.mocked(agentApi.listSessionGrantRevocations).mockResolvedValue([revocationOf()]);
+    render(<SessionGrantRevocationsPanel sessionId="s-wait" />);
+    await screen.findByText('task_restart');
+
+    expect(
+      screen.queryByRole('button', { name: /恢复|重新授权|restore/i }),
+    ).toBeNull();
+  });
+});

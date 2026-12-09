@@ -72,6 +72,7 @@ import ApprovalActions from '../components/agent/ApprovalActions';
 import GrantConfirmBody from '../components/agent/GrantConfirmBody';
 // R296-B：审批 tab 内本会话生效免审授权只读面板（自取数、不撤销）
 import SessionGrantsPanel from '../components/agent/SessionGrantsPanel';
+import SessionGrantRevocationsPanel from '../components/agent/SessionGrantRevocationsPanel';
 import {
   useAttentionBacklog,
   fetchBacklogRows,
@@ -1310,6 +1311,7 @@ export default function AgentSessionsPage() {
                     ) : <>
                       {/* R301：信号取 pending 计数而非 approvals.length——后端 listForSession 不按 status 过滤，grant/deny 后单子仍在数组、长度不变，length 作信号不触发重拉；pending 数处置后减少、新单出现时增加。 */}
                       <SessionGrantsPanel sessionId={detail.id} refreshToken={approvals.filter((a) => a.status === 'pending').length} />
+                      <SessionGrantRevocationsPanel sessionId={detail.id} />
                       {approvalKey !== null && <Paragraph>
                         <Text>{visibleApprovals.length ? t('agents.approval.linked') : t('agents.approval.notFound')}</Text>{' '}
                         <Button type="link" size="small" onClick={() => selectTab('approvals')}>{t('agents.approval.showAll')}</Button>

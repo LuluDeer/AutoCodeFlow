@@ -168,6 +168,4 @@ export default {
   'audit.stablePaging.hint': 'Switches to cursor pagination: deep pages stay stable, but only Previous/Next are available — there is no page jumping. Turn it off to return to numbered pages.',
   'audit.title': 'Audit Logs',
   'audit.total': '{{count}} in total',
-  'common.cancel': 'Cancel',
-  'common.confirm': 'Confirm',
 } as const;
