@@ -615,6 +615,17 @@ R287-C④ 用例；在注册来源守卫落地前它使 `active.decision` 从 al
 - 对照日志用 `fingerprint`：审批单、闸门判定与 inbox 记录携带的指纹与本读面同源；相等即同一策略版本，不等说明两次采样之间策略被改过。运维对照操作见 `docs/operations.md`「策略快照读面」小节。
 - 验收边界：读面当前验收到单测/内存替身级；真实进程内集成与真机 HTTP 路径由后续切片补齐。
 
+### 批准键来源与不可伪造（R293 补记）
+
+R292-C 在真栈闭环中发现：executor 对一次性审批单先 `consume` 再调 handler，binder 的纵深防御门对同一次调用二次求值仍得 `ask`，导致人工批准后的重放被硬拒。修复引入 `ToolInvokeContext.approvalKey / approvedApprovalKey`，其安全边界登记如下（实现 `tool-executor.service.ts` / `tool-binder.service.ts`，提交 `1fa77c77d`）：
+
+- **来源单一**：两个字段只由 `ToolExecutorService` 在调用 handler 时写入 `api.invoke(spec, args, ctx)`，**不来自模型参数、不来自 HTTP 请求体、不来自会话 `contextJson`**。模型可控制的只有 `args`；审批键由服务端按 `<sessionId>:<toolName>:<argsDigest>` 派生，模型无法直接赋值。
+- **批准语义由 executor 独占**：`approvedApprovalKey` 仅在两种情况下非空——① 一次性审批单被本次调用 `consume` 成功（键保留 verdict 原键，证明是同一张单）；② 会话级常驻授权命中（派生键映射为本次调用键，避免键相等判定假阴性）。binder **不自行读审批表**，不构成第二真相源。
+- **binder 只做相等校验**：`deny` 恒拒（批准键不能覆盖 deny）；`ask` 仅在 `ctx.approvalKey && ctx.approvedApprovalKey && 两者相等` 时放行；任一缺失/不相等/装配缺失一律 fail-closed 抛错。
+- **伪造面评估**：提示注入最多让模型构造任意 `args`，但 `approvalKey` 由服务端派生、`approvedApprovalKey` 由执行器在「真审批已领取」后才填；模型既不能读审批表，也不能写 ctx。即便模型猜中键字符串，没有对应 granted 审批单的 `consume` 成功或会话级授权命中，executor 不会填 `approvedApprovalKey`，binder 仍拒绝。
+- **残留风险与边界**：会话级授权是常驻授权（可反复命中直到过期/策略变更），不是「一次免审」；其范围由 `employee_grant.capability_subset` 与 scope 约束，策略指纹变化会使一次性单领取失败。审计仍以 executor 的「一次调用一条」为准，binder 放行不重复落审计。
+- **验收**：单测覆盖「ask 无 ctx→拒」「ask 键相等→放行至渠道门」「ask 键不等→拒」「deny 键相等→仍拒」；真栈证据 `artifacts/verification/r292-real-llm-20261209T143127Z/`（pending→零执行→grant→replay ok×1→consumed→audit 单行）。
+
 ## R290：workbench 会话主体口径统一
 
 状态：**已采纳（本轮实现私有记忆适配面；端口接线由 lead 统一完成）**。此节只追加主体口径与安全边界，不改写上面的历史结论。
