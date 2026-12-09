@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 286 轮 · 求值门禁接线 / 节点管理 UI / 节点生命周期 / 用户注销语义）
+
+**一句话：employee_run 的受控外发工具第一次真正走 E∩G∩S 求值并在拒绝时零发送；管理端补上员工求值审计面板与 `/nodes` 节点页（真机 L4）；节点心跳超时自动下线、用户注销前 personal 节点转 orphaned（并修掉会回滚整个删除事务的 CHECK 冲突）；守卫链维持 146/146。**
+
+- **employee_run 求值门禁（`b8e4156e`，Phase 1 3b-2 第一步）**：
+  - `EmployeeEvaluationService.evaluateSystemEmployeeRun`：以 `system:schedule` **隐式 grant = 员工当前能力集**（Phase 1 过渡语义，头注写明将被系统主体授权行替换）构造 E/G/S 快照，调用纯函数求值并写 `audit_action`（principal=`system:schedule`、`argsHash=sha256(stableKey(args))` 64 位、**不落参数原值**）。
+  - `ToolBinderService.bindNotifyTools`：在 `resolveNotifyProjectId` 之后、渠道检查/发送之前，仅对 `kind==='employee_run'` 的会话经 `ModuleRef.get(EmployeeEvaluationService)` 求值；deny/ask/缺 evaluator/缺会话仓储/缺 employeeId 五类**全部 fail-closed 且零发送**；非 employee_run 会话行为逐字不变。
+  - 真 PG e2e **7/7**（E 含/不含 `notify.send` 的 allow/deny、audit_action 真行、project scope、employee 不存在零审计、ToolBinder 路径零发送/放行对照），门禁单测 8 例。
+- **管理端 UI（`41c254fc`）**：
+  - 员工详情新增「求值审计」面板（`EmployeeAuditPanel`）：复用 `GET /audit-actions` 按 employeeId 分页，decision 三色 Tag、argsHash/threadId、StateError 重试、空态。
+  - 新增 `/nodes` 节点管理页：status 筛选、orphaned/revoke 主题化二次确认、移动端卡片降级；`api/nodes.ts`、`api/audit-actions.ts` 类型全部合同派生；路由/菜单走 route-registry 单一事实源；i18n 新增 nodes 单元（35 对，`lint:i18n` 0）。
+  - 真机 L4 **4/4**（真生产 bundle `81cfaf82…` + 真 `main.js` + 隔离 PG/Redis + Chromium）：审计面板渲染 allow/ask/deny 三行（total=3）；节点 `online→orphaned→revoked` 每步 psql 读回真实状态、`capability_profile` 仍 personal。
+- **节点生命周期（`351980ea`，Phase 1 4b）**：
+  - `NodeHeartbeatSweepService`：`@Cron("*/5 * * * *")` + leader 门禁 + `guardedCron`，单条条件 `UPDATE … WHERE status='online' AND last_heartbeat_at < cutoff` → `offline`（不改 owner、不改 profile），超时 `NODE_HEARTBEAT_TIMEOUT_MS` 默认 180s、钳 30s..1h。
+  - `UsersService.remove`：事务内删用户前把 personal `online/offline` 节点**只**置 `orphaned`（不 flip `capability_profile`）。
+  - **迁移 `1790000000214`**：放宽 `chk_node_owner_profile` 为「personal 且 (owner NOT NULL 或 status ∈ orphaned/revoked)」——原约束下 `owner_user_id ON DELETE SET NULL` 会让**整个删除用户事务回滚**（真 PG 复现，反证即 `violates chk_node_owner_profile`）；down 先把 personal+owner NULL 行转 shared 再恢复严格约束（不可逆点已登记）。
+  - 真 PG：sweep 3/3、users.remove 4/4、迁移 214 4/4，回归 node-registration 16/16。
+- **独立验收（最终 HEAD `b070888b`）**：`test:api` **722/727 suites · 11407 passed / 16 skipped**；`test:web` **535 files · 4277 passed / 1 skipped**；`test:node` 2511 / 14；`test:python` 2860（coverage 89.68%）；`check:precommit` **4/4**；`test:guards:chain` **146/146 段 / 20 批 / 389.2s exit 0**；18 项指定守卫单跑全 exit 0。反证 4 组全部真红后字节级还原（删 evaluator deny→门禁 2 红；删节点 orphan 接线→vitest 3 红；删 users.remove orphan 写→真 PG CHECK 违规 e2e 红；删 sweep 状态谓词→sweep e2e 3/3 红）。
+- **本轮发现的集成债（已修，`b070888b`）**：4 个 R286 新增真 PG e2e 的 11 处 DataSource 创建点未登记会话时区豁免 → guards:chain 第 146 段红。**归属点：新增真 PG 夹具必须同时登记 `apps/admin-api/scripts/pg-session-timezone-wiring-exemptions.json`**（与 `7e73b07a` / `16726de4` 同款，连续三轮复发，应写进任务书模板）。
+- **提交（develop，未 push，共 5 个）**：`b8e4156e` 求值门禁 · `41c254fc` 管理端 UI · `351980ea` 节点生命周期+迁移 214 · `e61734b9` 迁移登记/atlas 计数/web 类型豁免 · `b070888b` 时区豁免。最终 HEAD 工作区干净。
+- **AI key 卫生**：5 个提交 diff `sk-magpie-key` 0 命中，无 `.env` 变更。
+
+**R286 未收口 / 下一轮优先级**
+1. **Phase 1 3b-3：把求值链路扩到全部员工工具调用**（当前只有 `notify.send` 一个受控外发工具接线）：`ToolExecutorService`/`AgentRuntimeService` 的工具调用统一前置求值；employee_run 会话创建时写 `agent_thread`（携带 S/资源区间）并在恢复时复用；`ASK_PENDING_APPROVAL` 接既有审批流、`result_status` 在执行结束后回填。
+2. **系统主体授权行**：把「system:schedule 隐式 grant = E」换成 `employee_grant` 的系统主体持久化行（需迁移/列扩展与 ADR-047 回写），并补「系统主体被持久化 grant 收窄」的真 PG 用例。
+3. **Phase 1 4c**：桌面端接入 personal 节点注册/心跳；`node ↔ executors` 桥接（ADR-047 C-2 待拍板）；sweep 接 Prometheus counter（需改 metrics 模块）；`NODE_HEARTBEAT_TIMEOUT_MS` 进 `.env.example`/Joi。
+4. **Phase 1 5b**：private 记忆接入 Agent 上下文（会话装载/写入），跨用户红队第二轮；pgvector 仍待 Phase 2。
+5. **E-02 owner 灰度**：按 `autoflow_task_log_cross_subject_read_total{outcome="compat_allowed"}` 观察后切 owner + SUNSET。
+6. **未覆盖**：L4 仅 1280px 桌面视口；审计面板第 2 页与节点 >20 台规模未真栈验证；sweep 多副本 Leader 真切换未做；运行时 ask 路径只在单测构造。详见 `artifacts/verification/r286-verify-20261209T074330Z/90-uncovered-edges.md`。
+
 ## 本次交接（2026-12-09 第 285 轮 · Phase 1 会话 S / 节点状态机 / 私人记忆 / 审计查询面）
 
 **一句话：Phase 1 的会话级 S 持久化、personal 节点状态机、private 记忆隔离与 audit_action 查询 API 一并落地；四个真 PG e2e 全绿，OpenAPI 重生成 296 路径 / 346 操作 / 384 schemas；守卫链继续保持 **146/146 全绿**。**
