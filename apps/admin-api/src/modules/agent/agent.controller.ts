@@ -60,6 +60,7 @@ import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
 import { AgentApprovalGrantDto } from "./dto/agent-approval-grant.dto";
 import { AgentSessionGrantDto } from "./dto/agent-session-grant.dto";
 import { AgentSessionGrantRevokeResponseDto } from "./dto/agent-session-grant-revoke.dto";
+import { AgentSessionGrantRevokeStaleResponseDto } from "./dto/agent-session-grant-revoke-stale.dto";
 import { AgentSessionGrantRevocationDto } from "./dto/agent-session-grant-revocation.dto";
 import { parseApprovalPhrase } from "./runtime/approval-phrases";
 import {
@@ -75,6 +76,7 @@ import {
   type AgentSession,
   type AgentSessionKind,
 } from "./entities/agent-session.entity";
+import { AgentApproval } from "./entities/agent-approval.entity";
 import {
   IsIn,
   IsNotEmpty,
@@ -1291,13 +1293,7 @@ export class AgentController {
   async listSessionGrants(@Param("id", ParseUuidShapePipe) id: string) {
     await this.sessions.requireById(id);
     const rows = await this.approvals.listActiveSessionGrants(id);
-    const snapshot = this.policySnapshot?.getSnapshot();
-    const current = snapshot
-      ? computeApprovalPolicyFingerprint({
-          ...snapshot.policy,
-          executableSourceGate: snapshot.executableSourceGate,
-        })
-      : null;
+    const current = this.currentPolicyFingerprintSnapshot();
     return rows.map((row) => ({
       approvalKey: row.approvalKey,
       toolName: row.toolName,
@@ -1360,38 +1356,9 @@ export class AgentController {
       // 不回 200 空信封。
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
     }
-    // R300-A：撤销已落库，审计 best-effort——缺席或写失败都仍回 2xx，不回滚撤销；
-    // 404/409 失败路径不会走到这里（前置校验已抛）。detail 只放脱敏核对字段，
-    // 不含 preview / argsDigest / policyFingerprint / 原始参数 / 密钥。
-    let auditRecorded = false;
-    try {
-      // 缺席 = 生产装配异常：撤销照常生效，但必须在日志里留痕，否则「审计静默缺失」
-      // 无从发现。
-      if (!this.audit) throw new Error("AuditService unavailable");
-      await this.audit.log({
-        userId: user.id,
-        username: user.username,
-        action: AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
-        resource: AGENT_SESSION_GRANT_AUDIT_RESOURCE,
-        resourceId: approvalKey,
-        detail: {
-          sessionId: session.id,
-          toolName: row.toolName,
-          approvalKey,
-          originalDecidedBy: row.decidedBy,
-          revokedBy: row.revokedBy,
-          revokedAt: row.revokedAt?.toISOString() ?? null,
-        },
-        result: "success",
-      });
-      auditRecorded = true;
-    } catch (err) {
-      this.logger.error(
-        `Agent session grant revoke audited failed: approval=${approvalKey} ${String(
-          (err as Error)?.message ?? err,
-        )}`,
-      );
-    }
+    // R300-A / R303：撤销已落库，审计 best-effort（单行 / 批量端点共用）——缺席或写
+    // 失败都仍回 2xx，不回滚撤销；404/409 失败路径不会走到这里（前置校验已抛）。
+    const auditRecorded = await this.recordGrantRevokeAudit(row, user);
     return {
       ok: true,
       grant: {
@@ -1402,6 +1369,123 @@ export class AgentController {
       },
       auditRecorded,
     };
+  }
+
+  /**
+   * R303：批量收回本会话内**策略已失效（stale）**的会话级免审授权（一键收口）。
+   *
+   * 与 `listSessionGrants` 的派生状态同口径：被判 stale 的行，正是下次同参命中会在
+   * consume 处被 `policy_changed` 拒的那一类；本端点把它们一次性翻到终态 revoked，
+   * 逐行留审计。
+   *
+   * ## 无法判定 stale 时绝不乱撤
+   *
+   * 策略快照服务缺席 / 读不到 ⇒ 抛 `DEPENDENCY_UNAVAILABLE`（503）：宁可 503，也不能
+   * 把「读不到策略」当成「全部要撤」。service 层对 `current=null` 再兜一层返空。
+   *
+   * 装配层只做：会话存在性 → 取当前指纹 → 调 service 批量撤销 → 逐行 best-effort 审计。
+   * 条件写与竞争仲裁全在 service；不补发 `approval_decided` 事件（理由同单行撤销）。
+   *
+   * 审计部分失败不回滚撤销：返回 `auditRecorded=false` 并把失败 key 列进
+   * `auditFailures`；撤销仍按 `revoked` 清单成功返回。
+   */
+  @Post("sessions/:id/grants/revoke-stale")
+  @ApiOperation({ summary: "批量撤销会话内策略已失效的免审授权" })
+  @ApiOkResponse({ type: AgentSessionGrantRevokeStaleResponseDto })
+  async revokeStaleSessionGrants(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<AgentSessionGrantRevokeStaleResponseDto> {
+    await this.sessions.requireById(id);
+    const current = this.currentPolicyFingerprintSnapshot();
+    if (current === null) {
+      // 无法判定 stale：显式 503，绝不把「读不到策略」当成「全部要撤」。
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    const { revoked, skipped } = await this.approvals.revokeStaleSessionGrants(
+      id,
+      current,
+      user.username,
+    );
+    const auditFailures: string[] = [];
+    for (const row of revoked) {
+      const recorded = await this.recordGrantRevokeAudit(row, user);
+      if (!recorded) auditFailures.push(row.approvalKey);
+    }
+    return {
+      revokedCount: revoked.length,
+      skippedCount: skipped.length,
+      revoked: revoked.map((row) => ({
+        approvalKey: row.approvalKey,
+        toolName: row.toolName,
+        revokedBy: row.revokedBy,
+        revokedAt: row.revokedAt,
+      })),
+      skipped,
+      auditRecorded: auditFailures.length === 0,
+      auditFailures,
+    };
+  }
+
+  /**
+   * 当前策略指纹（与 `listSessionGrants` 同源同形，抽成 private 供两处共用）：
+   * 从策略快照取四项策略值 + `executableSourceGate`，走
+   * `computeApprovalPolicyFingerprint`。快照缺席返回 `null`——只读面派生 `unknown`；
+   * 写面（批量撤销）收到 `null` 在 service 兜层返空，controller 先按 503 收口。
+   */
+  private currentPolicyFingerprintSnapshot(): string | null {
+    const snapshot = this.policySnapshot?.getSnapshot();
+    if (!snapshot) return null;
+    return computeApprovalPolicyFingerprint({
+      ...snapshot.policy,
+      executableSourceGate: snapshot.executableSourceGate,
+    });
+  }
+
+  /**
+   * R300-A / R303：撤销落库后 best-effort 写通用 append-only `audit_logs`。
+   *
+   * 单行撤销端点与批量撤销端点共用：缺席 audit 服务或写失败都**不抛**——撤销已
+   * 生效，审计缺失只记 `logger.error` 留痕（避免「审计静默缺失」无从发现）；调用方
+   * 凭返回的 `false` 标注 `auditRecorded`。
+   *
+   * `detail` 只放脱敏核对字段：`sessionId` / `toolName` / `approvalKey` /
+   * `originalDecidedBy` / `revokedBy` / `revokedAt`；不含 `preview` / `argsDigest` /
+   * `policyFingerprint` / 原始参数 / 密钥。
+   */
+  private async recordGrantRevokeAudit(
+    row: AgentApproval,
+    user: AuthUser,
+  ): Promise<boolean> {
+    try {
+      // 缺席 = 生产装配异常：撤销照常生效，但必须在日志里留痕，否则「审计静默缺失」
+      // 无从发现。
+      if (!this.audit) throw new Error("AuditService unavailable");
+      await this.audit.log({
+        userId: user.id,
+        username: user.username,
+        action: AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+        resource: AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+        resourceId: row.approvalKey,
+        detail: {
+          sessionId: row.sessionId,
+          toolName: row.toolName,
+          approvalKey: row.approvalKey,
+          originalDecidedBy: row.decidedBy,
+          revokedBy: row.revokedBy,
+          revokedAt: row.revokedAt?.toISOString() ?? null,
+        },
+        result: "success",
+      });
+      return true;
+    } catch (err) {
+      this.logger.error(
+        `Agent session grant revoke audited failed: approval=${row.approvalKey} ${String(
+          (err as Error)?.message ?? err,
+        )}`,
+      );
+      return false;
+    }
   }
 
   /**

@@ -478,6 +478,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/sessions/{id}/grants/revoke-stale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量撤销会话内策略已失效的免审授权 */
+        post: operations["AgentController_revokeStaleSessionGrants"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/sessions/{id}/grants/{approvalKey}/revoke": {
         parameters: {
             query?: never;
@@ -6100,6 +6117,33 @@ export interface components {
             grant?: components["schemas"]["AgentSessionGrantRevokedDto"];
             /** @description 撤销是否成功落库（true = 该会话级授权已被收回） */
             ok: boolean;
+        };
+        AgentSessionGrantRevokeStaleResponseDto: {
+            /** @description Business keys of the grants whose audit write failed */
+            auditFailures: string[];
+            /** @description Whether all revokes were written to the general audit log; false still means the revokes took effect (audit is best-effort) */
+            auditRecorded: boolean;
+            /** @description Snapshot list of the grants revoked in this batch */
+            revoked: components["schemas"]["AgentSessionGrantRevokeStaleRowDto"][];
+            /** @description Number of grants successfully revoked in this batch */
+            revokedCount: number;
+            /** @description Business keys of the grants that were not revoked (concurrent loser / non-revocable / missing on read-back) */
+            skipped: string[];
+            /** @description Number of grants skipped in this batch */
+            skippedCount: number;
+        };
+        AgentSessionGrantRevokeStaleRowDto: {
+            /** @description Business key of the revoked session-scoped grant (aprs- prefix) */
+            approvalKey: string;
+            /**
+             * Format: date-time
+             * @description Revoke timestamp (ISO 8601)
+             */
+            revokedAt: string;
+            /** @description Username of the admin who performed the revoke */
+            revokedBy: string;
+            /** @description Name of the tool this grant applied to */
+            toolName: string;
         };
         AgentSessionGrantRevokedDto: {
             /** @description 被撤销的会话级授权业务键（前缀 aprs-） */
@@ -13117,6 +13161,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentSessionGrantDto"][];
+                };
+            };
+        };
+    };
+    AgentController_revokeStaleSessionGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSessionGrantRevokeStaleResponseDto"];
                 };
             };
         };

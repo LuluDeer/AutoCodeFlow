@@ -628,6 +628,91 @@ export class AgentApprovalsService {
   }
 
   /**
+   * R303：批量撤销本会话内「策略已变更（stale）」的会话级免审授权（一键收口）。
+   *
+   * ## 复用既有写面，不写第二套 UPDATE
+   *
+   * 逐行委托 `revokeSessionGrant`（条件 UPDATE 钉 `approvalKey ∧ scope='session' ∧
+   * status='granted' ∧ revokedAt IS NULL`，并发竞争由 affected 行数 + 回读仲裁）；
+   * 本方法只做选行与归集成败，**不另造撤销 SQL / 条件写**。
+   *
+   * ## 选行口径
+   *
+   * `listActiveSessionGrants` 取出当前生效的会话级派生行；按
+   * `classifyGrantPolicyState(row.policyFingerprint, currentFingerprint)` 过滤，只留
+   * `policyState === "stale"`。历史行指纹为 NULL 天然落在 stale（该纯函数语义），
+   * 无需额外分支。`current` 一致的行保持放行，不动。
+   *
+   * ## `currentFingerprint === null`：防御性返空
+   *
+   * 快照服务缺席 / 不可用 ⇒ 状态判定只能落到 `unknown`，**不能**把「读不到策略」当成
+   * 「全部要撤」。这里直接返回 `{ revoked: [], skipped: [] }` 且**不查库**；controller
+   * 在更外层先 503，本方法再兜一层，避免被别的调用方绕过后把 unknown 当 stale 乱撤。
+   *
+   * ## 串行 + 部分成功语义
+   *
+   * **串行执行**（不 `Promise.all` 打满池）：撤销是条件写 + 回读，并发压同一批行会
+   * 放大行锁竞争与重复回读；逐行顺序走，每行的仲裁结果都确定可见、可归集。
+   *
+   * **部分成功是正确语义**：每行条件写独立仲裁——一笔失败（并发输家 / 已被 TTL 收口 /
+   * 回读不存在）不该回滚另一笔已落库的撤销，也不该被一笔 DB 故障误伤。因此：
+   *   · `revokeSessionGrant` 返回 `null`（key 回读不存在）⇒ `skipped`；
+   *   · 抛 `AGENT_APPROVAL_ALREADY_DECIDED`（409，并发输家 / 已不可撤形态）⇒
+   *     `skipped`；
+   *   · **其它异常上抛**（DB 故障 / 连接断开）：不吞，交 controller 按 5xx 收口；
+   *     已撤销的行保持撤销状态，不回滚。
+   */
+  async revokeStaleSessionGrants(
+    sessionId: string,
+    currentFingerprint: string | null,
+    revokedBy: string,
+    now: Date = new Date(),
+  ): Promise<{ revoked: AgentApproval[]; skipped: string[] }> {
+    const revoked: AgentApproval[] = [];
+    const skipped: string[] = [];
+    // 防御性兜层：unknown 不参与撤销判定，不查库、不撤任何行。
+    if (currentFingerprint === null) {
+      return { revoked, skipped };
+    }
+    const rows = await this.listActiveSessionGrants(sessionId, now);
+    for (const row of rows) {
+      const { policyState } = classifyGrantPolicyState(
+        row.policyFingerprint,
+        currentFingerprint,
+      );
+      if (policyState !== "stale") continue;
+      try {
+        const updated = await this.revokeSessionGrant(
+          row.approvalKey,
+          revokedBy,
+          now,
+        );
+        if (updated) {
+          revoked.push(updated);
+        } else {
+          // 条件写 0 行且回读不存在：并发方刚删掉该行（理论不可达），归 skipped。
+          skipped.push(row.approvalKey);
+        }
+      } catch (err) {
+        // AppError 按状态码挂到 Nest 内置异常原型上（见 app-error.ts），instanceof
+        // AppError 不可靠；按稳定错误码判定，只收 409 ALREADY_DECIDED。
+        const code =
+          typeof err === "object" && err !== null && "errorCode" in err
+            ? (err as AppError).errorCode
+            : null;
+        if (code === "AGENT_APPROVAL_ALREADY_DECIDED") {
+          // 并发输家 / 已 revoked / once / 非 granted：本笔不撤，其余行继续。
+          skipped.push(row.approvalKey);
+          continue;
+        }
+        // DB 故障等其它异常不吞：上抛由上层 5xx 收口，已落库的撤销不回滚。
+        throw err;
+      }
+    }
+    return { revoked, skipped };
+  }
+
+  /**
    * 该工具批准时是否会派生「本会话同参免审」（白名单准入，代码即策略）。
    *
    * R295-B：审批列表的只读投影面——判定口径与内部派生 `deriveSessionGrant`

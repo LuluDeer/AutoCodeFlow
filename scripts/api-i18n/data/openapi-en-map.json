@@ -2347,5 +2347,6 @@
   "撤销是否成功落库（true = 该会话级授权已被收回）": "Whether the revocation was persisted (true = the session-scoped grant has been revoked)",
   "被撤销的会话级授权快照；成功时返回": "Snapshot of the revoked session-scoped grant; returned on success",
   "撤销会话内生效的免审授权（收回同参免审通行证）": "Revoke an active session-scoped approval-free grant (take back the same-parameter pass)",
-  "仅可撤销 scope=session 的生效派生授权（aprs-）；一次性审批单（once）、已撤销 / 已终态的单返回 409。撤销人取当前登录管理员，不接受请求体自报。": "Only an active derived grant with scope=session (aprs-) can be revoked; one-shot approvals (once), already revoked, or terminal approvals return 409. The revoker is taken from the current signed-in admin; a caller-supplied revoker is ignored."
+  "仅可撤销 scope=session 的生效派生授权（aprs-）；一次性审批单（once）、已撤销 / 已终态的单返回 409。撤销人取当前登录管理员，不接受请求体自报。": "Only an active derived grant with scope=session (aprs-) can be revoked; one-shot approvals (once), already revoked, or terminal approvals return 409. The revoker is taken from the current signed-in admin; a caller-supplied revoker is ignored.",
+  "批量撤销会话内策略已失效的免审授权": "Batch-revoke session-scoped approval-free grants whose policy has changed (stale)"
 }

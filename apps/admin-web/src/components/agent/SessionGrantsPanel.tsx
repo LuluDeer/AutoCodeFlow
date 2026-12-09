@@ -97,6 +97,9 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
   /** 撤销在途的行键（防重入：在途期间该行按钮 loading + disabled）。 */
   const [revokingKey, setRevokingKey] = useState<string | null>(null);
 
+  /** R303：批量撤销在途标记（防重入：在途期间批量按钮 loading + disabled）。 */
+  const [revokingStale, setRevokingStale] = useState(false);
+
   const handleRevoke = async (grant: AgentSessionGrant): Promise<void> => {
     if (revokingKey) return;
     // 方法缺失防御：测试替身常只 mock 面板读到的方法；不抛到渲染层，走失败提示。
@@ -135,6 +138,55 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
       onOk: () => handleRevoke(grant),
     });
   };
+
+  const handleRevokeStale = async (): Promise<void> => {
+    if (revokingStale) return;
+    const fn = agentApi.revokeStaleSessionGrants;
+    if (typeof fn !== 'function') {
+      message.error(t('agents.grants.revokeStaleFailed'));
+      return;
+    }
+    setRevokingStale(true);
+    try {
+      const res = await fn(sessionId);
+      const revoked = res.revokedCount ?? 0;
+      const skipped = res.skippedCount ?? 0;
+      message.success(t('agents.grants.revokeStaleResult', { revoked, skipped }));
+      if (skipped > 0) {
+        message.info(t('agents.grants.revokeStaleSkippedHint', { skipped }));
+      }
+      if (res.auditRecorded === false) {
+        // 撤销已生效，只是审计未完整落库：warning 提示，不回滚、不谎报成功落账。
+        message.warning(t('agents.grants.revokeStaleAuditWarning'));
+      }
+    } catch {
+      // 503（策略快照不可用）/ 404（会话不存在）/ 其它失败：如实报错，不谎报成功。
+      message.error(t('agents.grants.revokeStaleFailed'));
+    } finally {
+      setRevokingStale(false);
+      // 无论成败都重拉列表：并发收口 / TTL 变化可能已让本地面板过期。
+      setReloadToken((n) => n + 1);
+    }
+  };
+
+  const askRevokeStale = (): void => {
+    Modal.confirm({
+      title: t('agents.grants.revokeStaleConfirmTitle'),
+      content: t('agents.grants.revokeStaleConfirmBody'),
+      okText: t('agents.grants.revokeStaleOk'),
+      cancelText: t('common.cancel'),
+      okButtonProps: { danger: true },
+      onOk: () => handleRevokeStale(),
+    });
+  };
+
+  // R303 · 批量入口计数：只数策略已变更（stale）的行；unknown / current 不计入。
+  const staleCount = useMemo(
+    () => state.status !== 'ready'
+      ? 0
+      : state.grants.filter((g) => (g.policyState ?? 'unknown') === 'stale').length,
+    [state],
+  );
 
   // R301 · 展示层稳定排序：stale → unknown → current；同状态内按 expiresAt 升序，null 视为最后。
   // 只影响渲染：不写回 state，也不改后端返回顺序契约（后端仍是 expiresAt ASC）。
@@ -175,6 +227,18 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
       <Paragraph>
         <Text type="secondary">{t('agents.grants.hint')}</Text>
       </Paragraph>
+      {staleCount > 0 && (
+        <Space size={8} style={{ marginBottom: 8 }}>
+          <Button
+            danger
+            loading={revokingStale}
+            disabled={revokingStale}
+            onClick={askRevokeStale}
+          >
+            {t('agents.grants.revokeStaleButton', { count: staleCount })}
+          </Button>
+        </Space>
+      )}
       <Table<AgentSessionGrant>
         rowKey="approvalKey"
         size="small"

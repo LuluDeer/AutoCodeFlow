@@ -161,6 +161,14 @@ export type AgentSessionGrantRevokeResponse =
   components['schemas']['AgentSessionGrantRevokeResponseDto'];
 
 /**
+ * R303：批量撤销策略已失效（stale）授权的响应。契约派生自生成合同
+ * `AgentSessionGrantRevokeStaleResponseDto`（不手写顶层 interface）；
+ * `skipped` = 并发输家 / 已被 TTL 收口的行，属正常结果而非失败。
+ */
+export type AgentSessionGrantRevokeStale =
+  components['schemas']['AgentSessionGrantRevokeStaleResponseDto'];
+
+/**
  * R302：会话内「撤销会话级免审授权」的审计历史行。契约派生自生成合同
  * `AgentSessionGrantRevocationDto`（与 `AgentSessionGrant` 同一棘轮口径，不手写
  * 顶层 interface）；`toolName` / `originalDecidedBy` / `revokedBy` / `revokedAt`
@@ -315,6 +323,13 @@ export const agentApi = {
    */
   revokeSessionGrant: (id: string, approvalKey: string) =>
     client.post(`/agent/sessions/${id}/grants/${approvalKey}/revoke`) as Promise<AgentSessionGrantRevokeResponse>,
+  /**
+   * R303：批量撤销会话内策略已变更（stale）的免审授权。无请求体（撤销人取 JWT）。
+   * 只撤 stale 行，当前策略有效的行不动；`skipped` 为并发输家 / 已被 TTL 收口的行，
+   * 属正常结果而非失败。策略快照不可用时端点 503，前端 catch 走失败提示并 reload。
+   */
+  revokeStaleSessionGrants: (id: string) =>
+    client.post(`/agent/sessions/${id}/grants/revoke-stale`) as Promise<AgentSessionGrantRevokeStale>,
   /**
    * R302：本会话撤销会话级免审授权的审计历史（只读，ADMIN-only）。
    *

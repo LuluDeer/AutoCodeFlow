@@ -1599,6 +1599,80 @@
         ],
         "type": "object"
       },
+      "AgentSessionGrantRevokeStaleResponseDto": {
+        "properties": {
+          "auditFailures": {
+            "description": "Business keys of the grants whose audit write failed",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "auditRecorded": {
+            "description": "Whether all revokes were written to the general audit log; false still means the revokes took effect (audit is best-effort)",
+            "type": "boolean"
+          },
+          "revoked": {
+            "description": "Snapshot list of the grants revoked in this batch",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionGrantRevokeStaleRowDto"
+            },
+            "type": "array"
+          },
+          "revokedCount": {
+            "description": "Number of grants successfully revoked in this batch",
+            "type": "number"
+          },
+          "skipped": {
+            "description": "Business keys of the grants that were not revoked (concurrent loser / non-revocable / missing on read-back)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "skippedCount": {
+            "description": "Number of grants skipped in this batch",
+            "type": "number"
+          }
+        },
+        "required": [
+          "revokedCount",
+          "skippedCount",
+          "revoked",
+          "skipped",
+          "auditRecorded",
+          "auditFailures"
+        ],
+        "type": "object"
+      },
+      "AgentSessionGrantRevokeStaleRowDto": {
+        "properties": {
+          "approvalKey": {
+            "description": "Business key of the revoked session-scoped grant (aprs- prefix)",
+            "type": "string"
+          },
+          "revokedAt": {
+            "description": "Revoke timestamp (ISO 8601)",
+            "format": "date-time",
+            "type": "string"
+          },
+          "revokedBy": {
+            "description": "Username of the admin who performed the revoke",
+            "type": "string"
+          },
+          "toolName": {
+            "description": "Name of the tool this grant applied to",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approvalKey",
+          "toolName",
+          "revokedBy",
+          "revokedAt"
+        ],
+        "type": "object"
+      },
       "AgentSessionGrantRevokedDto": {
         "properties": {
           "approvalKey": {
@@ -19772,6 +19846,45 @@
         ],
         "x-i18n-en": {
           "summary": "List active session-scoped approval-free grants (read-only)"
+        }
+      }
+    },
+    "/agent/sessions/{id}/grants/revoke-stale": {
+      "post": {
+        "operationId": "AgentController_revokeStaleSessionGrants",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionGrantRevokeStaleResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "批量撤销会话内策略已失效的免审授权",
+        "tags": [
+          "Agent"
+        ],
+        "x-i18n-en": {
+          "summary": "Batch-revoke session-scoped approval-free grants whose policy has changed (stale)"
         }
       }
     },

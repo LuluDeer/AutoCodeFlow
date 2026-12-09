@@ -31,7 +31,7 @@ import { Modal as confirmModal } from '../utils/modal';
 import { message } from '../utils/toast';
 
 vi.mock('../api/agent', () => ({
-  agentApi: { listSessionGrants: vi.fn(), revokeSessionGrant: vi.fn() },
+  agentApi: { listSessionGrants: vi.fn(), revokeSessionGrant: vi.fn(), revokeStaleSessionGrants: vi.fn() },
 }));
 vi.mock('../utils/toast', () => ({
   message: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -71,6 +71,19 @@ const grantOf = (overrides: Partial<AgentSessionGrant> = {}): AgentSessionGrant 
   policyState: 'current',
   usable: true,
   ...overrides,
+});
+
+const staleGrant = (approvalKey: string, toolName: string): AgentSessionGrant =>
+  grantOf({ approvalKey, toolName, policyState: 'stale', usable: false });
+
+const staleResult = (over: Record<string, unknown> = {}) => ({
+  revokedCount: 1,
+  skippedCount: 0,
+  revoked: [],
+  skipped: [],
+  auditRecorded: true,
+  auditFailures: [],
+  ...over,
 });
 
 afterEach(() => {
@@ -267,5 +280,131 @@ describe('R296 / R298 · SessionGrantsPanel', () => {
       .map((r) => r.getAttribute('data-row-key'))
       .filter((k): k is string => k !== null);
     expect(rowKeys).toEqual(['k-stale-early', 'k-stale-late', 'k-unknown', 'k-current']);
+  });
+});
+
+describe('R303 · 批量撤销已失效授权', () => {
+  const batchButton = (): HTMLButtonElement =>
+    screen.getByRole('button', { name: /撤销全部已失效/ }) as HTMLButtonElement;
+
+  it('① 无 stale 行 ⇒ 批量按钮不渲染', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([grantOf()]);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('task_restart');
+    expect(screen.queryByRole('button', { name: /撤销全部已失效/ })).toBeNull();
+  });
+
+  it('② 2 条 stale ⇒ 按钮文案带计数 2', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([
+      staleGrant('k-stale-1', 'tool_s1'),
+      staleGrant('k-stale-2', 'tool_s2'),
+      grantOf({ approvalKey: 'k-current', toolName: 'tool_current' }),
+    ]);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('tool_s1');
+    expect(batchButton().textContent).toContain('2');
+  });
+
+  it('③ 确认 ⇒ revokeStaleSessionGrants 调 1 次 + listSessionGrants 重拉', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([staleGrant('k-stale-1', 'tool_s1')]);
+    const batchSpy = vi.mocked(agentApi.revokeStaleSessionGrants);
+    batchSpy.mockResolvedValue(staleResult() as never);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('tool_s1');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(batchButton());
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    const props = modalSpy.mock.calls[0][0];
+    // 正文三句语义：只撤 stale / current 不动 / 在途调用不受影响
+    expect(String(props.content)).toContain('只撤销策略已变更');
+
+    await act(async () => { await props.onOk?.(); });
+
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    expect(batchSpy).toHaveBeenCalledWith('s-wait');
+    // 成功后 reload 面板：listSessionGrants 被再次调用
+    await waitFor(() => expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(message.success)).toHaveBeenCalledWith(expect.stringContaining('已撤销'));
+  });
+
+  it('④ 取消确认 ⇒ 不调批量 API，列表不重拉', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([staleGrant('k-stale-1', 'tool_s1')]);
+    const batchSpy = vi.mocked(agentApi.revokeStaleSessionGrants);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('tool_s1');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(batchButton());
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onCancel?.(); });
+
+    expect(batchSpy).not.toHaveBeenCalled();
+    expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(1);
+  });
+
+  it('⑤ 503 拒绝 ⇒ error 提示、不谎报成功、列表仍重载', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([staleGrant('k-stale-1', 'tool_s1')]);
+    const batchSpy = vi.mocked(agentApi.revokeStaleSessionGrants);
+    batchSpy.mockRejectedValue({ __status: 503, message: 'DEPENDENCY_UNAVAILABLE' });
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('tool_s1');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(batchButton());
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(message.error)).toHaveBeenCalledWith(expect.stringContaining('批量撤销失败'));
+    expect(vi.mocked(message.success)).not.toHaveBeenCalled();
+    // 失败也 reload：面板保留以便重试，列表按最新状态刷新
+    await waitFor(() => expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('table')).toBeTruthy();
+  });
+
+  it('⑥ auditRecorded=false ⇒ warning 提示，撤销结果仍展示', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([staleGrant('k-stale-1', 'tool_s1')]);
+    const batchSpy = vi.mocked(agentApi.revokeStaleSessionGrants);
+    batchSpy.mockResolvedValue(staleResult({ auditRecorded: false, auditFailures: ['k-stale-1'] }) as never);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('tool_s1');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(batchButton());
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(message.success)).toHaveBeenCalledWith(expect.stringContaining('已撤销'));
+    expect(vi.mocked(message.warning)).toHaveBeenCalledWith(expect.stringContaining('审计记录未完整落库'));
+  });
+
+  it('⑦ 在途重复点击 ⇒ API 只被调用 1 次（防重入）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([staleGrant('k-stale-1', 'tool_s1')]);
+    const batchSpy = vi.mocked(agentApi.revokeStaleSessionGrants);
+    let resolveBatch: (v: unknown) => void = () => undefined;
+    const pending = new Promise<unknown>((resolve) => { resolveBatch = resolve; });
+    batchSpy.mockReturnValue(pending as never);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('tool_s1');
+
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(batchButton());
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    // pending 尚未 resolve：不 await onOk（否则 act 与未决 promise 互相死锁），
+    // 仅冲刷同步状态（setRevokingStale(true)）。
+    await act(async () => { void modalSpy.mock.calls[0][0].onOk?.(); });
+
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    // 在途窗口：按钮 loading + disabled；再点一次不得发出第二次请求
+    await waitFor(() => {
+      expect(batchButton().disabled).toBe(true);
+    });
+    fireEvent.click(batchButton());
+    expect(batchSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => { resolveBatch(staleResult()); });
+    await waitFor(() => expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(2));
   });
 });
