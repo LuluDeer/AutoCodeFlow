@@ -13,6 +13,28 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 283 轮 · 员工 Phase 1 授权与 Phase 0 加固 / API Key 日志权限 / S3 收敛 / 契约守卫债）
+
+**一句话：员工模块补齐 Phase 1 授权 CRUD 与发布守卫、修掉多副本重复触发与 8 处条件写；readonly API Key 的日志读权限按 D-35 收口（task:logs 扩展域）；S3 的 30 分钟会话死等改成「无 live 租约即可 14ms 接管/2min 自动清扫」；OpenAPI 重生成 + 9 条历史守卫红收口，守卫链只剩 1 条 pre-existing。**
+
+- **员工模块（`3038ae43` + `0aff51ac`/`7ed0255f`）**：
+  - Phase 1 切片 2：`employee_grant` 实体/DTO/Service/Controller（`GET/POST /employees/:id/grants`、`POST .../revoke`，ADMIN-only）；创建依赖 DB 触发器 `ACF42` 翻译 `EMPLOYEE_GRANT_INVALID` 400、`23505`→`EMPLOYEE_GRANT_ALREADY_ACTIVE` 409；撤销条件写只命中 active。**发布守卫**：`publishVersion` 事务内、写状态前复核全部 active 且能力子集非空的 grant；新版本能力集未覆盖则 409 `EMPLOYEE_GRANT_PUBLISH_BLOCKED`（列前 10 个 grant id + 总数），不静默撤销；撤销后发布通过。真 PG e2e **9/9**（真迁移 209/210/211 + 独立 schema，含触发器拒绝、双 active、发布拦截/回滚、撤销后发布、down/up 可重放）。
+  - Phase 0 加固：`EmployeeTriggerService.scanDue` 的 `@Cron` 方法体补 leader 门禁（原门禁在 `scanDueBody`，静态守卫看不到；多副本会各跑一遍触发，属真实生产缺陷）；employee.service/employee-version/employee-trigger 共 **8 处 updateIdOnly → 0**，全部带状态/nextRunAt 条件；10 处裸内置异常改 `AppError`，新建 `catalog/employee.ts` 11 码并注册；`check-error-migration`/`check-cron-leader-gate`/`check-conditional-writes` 均 exit 0（wholeRowSaves 33→36 为三个创建路径 save，已按纪律登记）。
+  - 三个 R283 新引入守卫债已在收口提交修复：quota 注释触发凭据列误报（`0aff51ac`）、audit-doc 缺 `employee.grant.create/revoke`（`7ed0255f`）、employee-grant 真 PG 夹具时区豁免（`3b8c5b4f`）。
+- **E-01 / D-35 API Key 日志读权限（`8e73d554`）**：新增 `task:logs` 扩展域（`api_keys.scopes` 空格词表，无迁移）。API-Key 主体读执行日志（REST / alias / SSE）时 `readonly`/`trigger` 必须显式持有 `task:logs`，否则 403 `API_KEY_SCOPE_DENIED`；`manage` 保留宽 credential 放行；JWT 路径不变，与 E-02 的主体判定叠加。`CreateApiKeyDto` 改为白名单校验（`task:trigger`/`task:logs`），admin-web 加勾选与 i18n，`UPGRADING.md` 写明存量 readonly/trigger Key 需换发。测试：api-keys 10 suites 168 + web 5 files 30 + 真 PG/Redis/Nest HTTP 15/15（三条路径无 scope 403、有 scope 200、JWT 200、manage 200）。
+- **S3 会话收敛（`8180a603`）**：新增 `AgentJobLeaseService.hasLiveJob`（`job.id=sessionId` 的初始 job + `getJobs(active/waiting/delayed)` 扫 `data.sessionId` 覆盖 resume job；读失败 fail-safe 判定有 live）；`POST /agent/sessions/:id/resume` 对 `running`：有 live job 仍 409，无 live job 则 CAS `running→pending` 后走既有 resume 入队；新增 leader+`guardedCron` 的孤儿 running 清扫（`AGENT_ORPHANED_RUNNING_GRACE_MS` 默认 2min，条件写 `running→failed` + 指标/聚合通知）。真栈：重启残留 running 无 live job → resume **201 / 14ms**；live delayed job → **409** 保持 running；真实 `@Cron` tick 于 04:50:00 收敛 1 条孤儿；单测 **33** 例。
+- **契约与守卫债（`5aee2342`）**：真 PG/Redis（167 迁移）重导出 `openapi.json` —— **287 路径 / 336 操作 / 376 schema**，`gen:api-types`/`gen:api-reference`/`gen:error-i18n` 连续两次 sha256 一致（字节级幂等）；`apps/admin-web/src/api/employees.ts` 10 个手写类型全部改为 `components['schemas']` 派生；`docs/atlas/05-interfaces/rest-api.md` 补 Employees 域（43 controller / 36 前缀 / 336 操作 / 287 路径）；`source-text-contracts` STC-101/116/137 锚点更新、`deferred-settle-outbox` 文案中文化、`check-enum-drift` 按分片先例登记 `EMPLOYEE_CODES`、`user-facing-language` 对枚举/Phase 技术标识做窄豁免、`openapi-response-schema` 基线 307→320（新增 employee 端点有实质 schema）。此前 R282 遗留的 `interface-maps`/`error-migration`/`user-facing-language`/`cron-leader-gate`/`conditional-writes`/`web-type-drift`/`web-type-field-drift`/`source-text-contracts`/`e2e-migration-readiness` 9 段红全部转绿。
+- **独立验收（HEAD `3b8c5b4f`）**：`test:api` **11273 passed / 16 skipped（48.76s，exit 0）**；`test:web` **4256 passed / 1 skipped（115.61s）**；`test:node` 2511 passed / 14 skipped（27.04s）；`test:python` 2855 passed / 5 skipped（181.34s，coverage 89.68%）；`check:precommit` **4/4 PASS（94.02s）**；`test:guards:chain` **145/146 段 ok，唯一失败 `test:sop` 与 `ea062c75` baseline 同数字（pre-existing）**。反证 4 组全部真红后字节级还原：发布守卫删除→A e2e 红；scanDue leader 门禁删除→cron-leader-gate 点名 `employee-trigger.service.ts:93`；`task:logs` 检查删除→B 真 HTTP 5 红；`hasLiveJob` 恒 true→C 真栈 resume 409/接管红。
+- **提交（develop，未 push，共 7 个）**：`3038ae43` 员工授权+加固 · `8e73d554` API Key task:logs · `8180a603` S3 收敛 · `5aee2342` 契约/守卫债 · `0aff51ac` 凭据守卫修复 · `7ed0255f` 审计文档 · `3b8c5b4f` 时区豁免。最终 HEAD 工作区干净。
+- **AI key 卫生**：R283 全部 7 个提交 `git grep 'sk-magpie-key'` 零命中，未改 `.env`。
+
+**R283 未收口 / 下一轮优先级**
+1. **Phase 1 切片 3（求值链路）**：`E∩G∩S` 四层求值、actor/subject 双身份解析、grant 行读入 scope-engine、reason 码与 `audit_action` 落库；随后切片 4（node 注册/状态机 + agent_thread 版本锁定）。当前只落了 grant 写面与发布守卫，求值尚未接线。
+2. **发布 vs grant 并发窗口（P2）**：发布守卫是事务内 check-then-act，未与 grant 创建串行化；建议对 `employee.id` 用 `pg_advisory_xact_lock`（创建 grant 与发布同锁）再补双连接并发反证，不要用无条件写绕过。
+3. **E-02 owner 灰度**：E-01 已收口，下一步用 `autoflow_task_log_cross_subject_read_total{outcome="compat_allowed"}` 观察真实跨主体读取量，再在 staging 切 `TASK_LOG_READ_SCOPE=owner` 并配 SUNSET。
+4. **剩余守卫**：仅 `test:sop`（SOP 合流集 56）pre-existing 红，未在本轮修；`audit_logs.createdAt` naive 时间口径仍待写者清单 + 数据分类后再决定 DDL。
+5. **未覆盖**：员工授权无管理页 UI/浏览器验收；多副本真实 leader 切换未做；真实 LLM 长会话停机未重跑；S3 宽限最坏约 2min+10min cron（人工 resume 即时）；`node.owner_user_id ON DELETE SET NULL` 与 personal 节点 CHECK 的注销张力仍在（需状态机先转 orphaned）。
+
 ## 本次交接（2026-12-09 第 282 轮 · Phase 1 表结构落地 / 日志读面开关 / 停机三阻塞源 / 真机审计）
 
 **一句话：Phase 1 四张表与 D-42 收窄触发器已落真库；E-02 日志读面开关默认 compat 可灰度；停机排空修掉三个「正常实例必 15s 强退」的真缺陷；真机浏览器修掉 3 个用户可见缺陷。** 依据见下（凡带数字均为实测）。
