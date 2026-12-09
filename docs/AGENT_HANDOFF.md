@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 301 轮 · 授权面板自动刷新与 stale 优先）
+
+**一句话：审批处置完成后，右侧「本会话授权」不再停留在旧数据；策略已变的授权固定排最前，运维打开面板就先看到该撤的行。**
+
+- **自动刷新**：`SessionGrantsPanel` 增可选 `refreshToken`，effect 依赖加入；页面传 **pending 审批单计数**（不是 `approvals.length`——`listForSession` 不按 status 过滤，grant/deny 后数组长度不变，只有 pending 数会变）。grant/deny 成功后既有 `load()` 更新 pending 数 ⇒ 面板自动重拉，且不把表格打回 loading（在途 abort、旧数据保留到新数据返回）。
+- **stale 优先排序**：面板展示层稳定排序 `stale → unknown → current`，同状态按 `expiresAt` 升序（null 最后）；不改后端 `expiresAt ASC` 契约，不写回 state。
+- **验收**：面板 **11/11**（新增 refreshToken 重拉、三态顺序），审批页 23/23 不回归，`make check` 4/4（codegraph sync / admin-web typecheck / lint / test），size-caps 通过（页面仍在 1024 基线内）。提交 `d4f9dd039`。
+
 ## 本次交接（2026-12-10 第 300 轮 · 撤销会话授权写入通用审计并可回读）
 
 **一句话：撤销不再只有会话内一行（会随保留期清掉）——每次撤销成功后 best-effort 写通用 append-only `audit_logs`，运维可在既有 `/audit` 面按 `action=agent.session_grant.revoke` + `resourceId=<aprs-key>` 回读到谁、何时、撤了哪张通行证。**

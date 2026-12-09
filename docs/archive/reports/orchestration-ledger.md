@@ -2656,6 +2656,12 @@
 - 后端：AgentModule 引入 AuditModule；Controller 末尾 @Optional AuditService；撤销成功写 `audit_logs`（action=agent.session_grant.revoke，resourceId=aprs-key），detail 仅脱敏核对字段；`auditRecorded` 标记 best-effort，失败仍 2xx 并记 error。
 - 验收：审计 spec 6/6 + 撤销 9/9，真栈 e2e 7/7（/audit 回读 detail/时间/脱敏），make check/size/api 全绿。提交 `7d986bd49`（develop 未 push）。
 
+### Round 320 — 2026-12-10（授权面板自动刷新 + stale 优先）
+
+- 输入：`r301-grants-refresh`。
+- 前端：SessionGrantsPanel 接 refreshToken；页面用 pending 审批计数（非 approvals.length）触发；展示层 stale→unknown→current 稳定排序，不改后端契约。
+- 验收：面板 11/11、审批页 23/23、make check 4/4、size-caps 通过。提交 `d4f9dd039`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
