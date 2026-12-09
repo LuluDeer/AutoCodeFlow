@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 298 轮 · 会话级免审授权撤销闭环）
+
+**一句话：R296 只能看、不能收的 `aprs-` 会话级授权，现在可由管理员主动撤销；撤销落 `revoked` 终态 + `revokedBy/revokedAt` 留痕，原批准人 `decidedBy` 不被覆盖，后续同参免审立即失效，已发生调用不回滚。**
+
+- **迁移/实体（`fb4dbc4de`）**：`1790000000218-AddAgentApprovalRevocation` 给 `agent_approvals` 加 `revokedAt timestamptz NULL` / `revokedBy varchar(64) NULL`（逐列 `ADD COLUMN IF NOT EXISTS`，down 逐列 DROP，可重复）；`AGENT_APPROVAL_STATUSES` 增终态 `revoked`；不建状态 CHECK、不加部分唯一索引（`approvalKey` 已兜底，撤销行需留审计）。
+- **服务/接口**：`revokeSessionGrant` 条件 UPDATE 钉 `approvalKey ∧ scope=session ∧ status=granted ∧ revokedAt IS NULL`，affected=0 时回读：不存在→null，已撤/非 session/非 granted→409 `AGENT_APPROVAL_ALREADY_DECIDED`；`findActiveSessionGrant` 与 `listActiveSessionGrants` 均加 `revokedAt IS NULL`；新增 ADMIN-only `POST /agent/sessions/:id/grants/:approvalKey/revoke`（会话归属 + scope 校验，撤销人取 JWT，不收 body）。**不补发 `approval_decided` 事件**（撤销不改变已发生调用投影），仅落库 + 一行审计日志；会话保留扫描把 `revoked` 纳入终态，避免派生行永久留表。
+- **前端**：`SessionGrantsPanel` 每行「撤销」→ 二次确认（明确“正在执行的调用不受影响，只关闭后续同参免审”）→ `agentApi.revokeSessionGrant(id,key)`；成功/409 都 reload，其它失败保留表格可重试；409 走 warning 不当错误重试。
+- **验收（lead 复跑）**：撤销 service/controller spec **9/9**；面板 **6/6**；真栈 e2e **6/6**（新增 ⑥：撤销后 `status=revoked`、`revokedBy=admin`、`revokedAt` 非空、**`decidedBy` 仍是原批准人**、`GET /grants` 不再返回、重复撤销 409；临时 5 会话/审批/用户 0 残留）；`make check` 8/8、`check:migrations` 174 个全注册、`check:migration-symmetry` 违规 0、`check:size-caps`、`check:api-i18n` 2610、`check:api-reference` 299 路径、`lint:i18n`、eslint 全绿。
+- **部署注意**：`autoflow_test` 已手动 `migration:run` 应用 218；生产/其它环境需按既有发布流程跑迁移后再启用撤销 UI。未做 `migration:revert` 真库演练（对称性守卫已覆盖 DDL 文本）。
+- **未收口**：① 撤销不补事件，若后续事件目录要追溯“谁撤了哪张通行证”，需另立事件类型或审计查询面；② 面板只在审批 tab 挂载时取数，撤销后靠自身 reload，其它 tab 不感知；③ 撤销 e2e 直插派生行，不等同“人批→派生→撤销”全链 LLM 证据（后者仍 R292-C）；④ 无批量撤销 / 按工具撤销。
+
 ## 本次交接（2026-12-10 第 297 轮 · 审批 scope / 会话授权读面真栈 HTTP e2e）
 
 **一句话：给 R295/R296 补上第 3 级证据——真 AppModule + 真 PG/Redis + supertest，断言落到实际 DB 副作用（once 不派生、缺省派生、grants 只回 active、eligibility 投影、401/403）。**

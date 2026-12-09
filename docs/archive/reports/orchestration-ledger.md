@@ -2635,6 +2635,14 @@
 - 实测：5/5 绿，与既有 policy-snapshot e2e 同跑 9/9；临时 sessions/approvals/events/USER 全 0 残留；eslint/size-caps 通过。
 - 边界：直插表行证明 HTTP→service→DB 副作用，不等同 LLM 发起审批链路；grant 触发的 resume 队列 job 未清。提交 `81be4f36d`（develop 未 push）。
 
+### Round 317 — 2026-12-10（会话级免审授权撤销闭环）
+
+- 输入：`r298-grant-revoke`（R296 只读面的安全闭环）。
+- 迁移 218：`agent_approvals` 加 `revokedAt/revokedBy`；状态增 `revoked`；active 查询显式 `revokedAt IS NULL`；保留扫描把 revoked 纳入终态。
+- 后端：条件 UPDATE 撤销（affected=0 → 409/404），ADMIN-only `POST /agent/sessions/:id/grants/:key/revoke`，不覆盖原 `decidedBy`，不补 `approval_decided` 事件。
+- 前端：面板每行撤销 + 二次确认 + 409 reload；i18n 成对。
+- 验收：撤销 spec 9/9、面板 6/6、真栈 e2e 6/6（含撤销 ⑥）、make check 8/8、migration/symmetry/size/api/i18n/docs 全绿。提交 `fb4dbc4de`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
