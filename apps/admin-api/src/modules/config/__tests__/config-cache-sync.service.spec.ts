@@ -478,6 +478,88 @@ describe("§4.2 ConfigCacheSyncService 跨实例缓存失效", () => {
     });
   });
 
+  describe("R293 竞态补测：就绪等待的边界时序", () => {
+    it("等待窗口内收到 ready：恰好一次 PUBLISH（spy 计数 === 1），频道与载荷正确", async () => {
+      const subscriber = new FakeRedis();
+      const publisher = new FakeRedis();
+      publisher.markConnecting();
+      const sync = new TestableSync(subscriber, publisher);
+      sync.onModuleInit();
+
+      const publishSpy = jest.spyOn(publisher, "publish");
+      const pending = sync.publishInvalidate("race-key");
+      await sleep(20);
+
+      // 等待期间不得抢跑
+      expect(publishSpy).not.toHaveBeenCalled();
+
+      publisher.markReady();
+      await expect(pending).resolves.toBeUndefined();
+
+      expect(publishSpy).toHaveBeenCalledTimes(1);
+      expect(publishSpy).toHaveBeenCalledWith(
+        SYSTEM_CONFIG_EVICT_CHANNEL,
+        JSON.stringify({ key: "race-key" }),
+      );
+      expect(publisher.published).toEqual([
+        {
+          channel: SYSTEM_CONFIG_EVICT_CHANNEL,
+          payload: JSON.stringify({ key: "race-key" }),
+        },
+      ]);
+
+      await sync.onModuleDestroy();
+    });
+
+    it("等待被 destroy 打断：ready 之后、publish 之前销毁 → 放弃、零投递、quit 已调用、不悬挂", async () => {
+      const subscriber = new FakeRedis();
+      const publisher = new FakeRedis();
+      const sync = new ControlledReadySync(subscriber, publisher);
+      sync.onModuleInit();
+
+      const publishSpy = jest.spyOn(publisher, "publish");
+      const pending = sync.publishInvalidate("k");
+      await sleep(20);
+
+      // 受控时序：就绪先到（latch resolve true），destroy 落在 ready 与 publish 之间。
+      sync.readyLatch.resolve(true);
+      const started = Date.now();
+      await sync.onModuleDestroy();
+      expect(publisher.quitCalled).toBe(1);
+
+      await expect(pending).resolves.toBeUndefined();
+      expect(Date.now() - started).toBeLessThan(1500);
+      expect(publishSpy).not.toHaveBeenCalled();
+      expect(publisher.published).toEqual([]);
+    });
+
+    it("publisher 永不 ready：真实 1500ms 窗口内有界放弃，不抛、零投递、不补投（不依赖离线队列）", async () => {
+      const subscriber = new FakeRedis();
+      const publisher = new FakeRedis();
+      publisher.markConnecting();
+      const sync = new TestableSync(subscriber, publisher); // 真实超时上限 1500ms
+      sync.onModuleInit();
+
+      const publishSpy = jest.spyOn(publisher, "publish");
+      const started = Date.now();
+      await expect(sync.publishInvalidate("k")).resolves.toBeUndefined();
+      const elapsed = Date.now() - started;
+
+      expect(elapsed).toBeGreaterThanOrEqual(1400);
+      expect(elapsed).toBeLessThanOrEqual(2000);
+      expect(publishSpy).not.toHaveBeenCalled();
+      expect(publisher.published).toEqual([]);
+
+      // 不依赖 enableOfflineQueue：事后才 ready，也不得把已放弃的广播排队补投出来。
+      publisher.markReady();
+      await sleep(50);
+      expect(publishSpy).not.toHaveBeenCalled();
+      expect(publisher.published).toEqual([]);
+
+      await sync.onModuleDestroy();
+    });
+  });
+
   describe("onModuleDestroy", () => {
     it("关闭两条连接（各自 quit 一次），且幂等——重复调用不抛", async () => {
       const { sync, subscriber, publisher } = await build();
