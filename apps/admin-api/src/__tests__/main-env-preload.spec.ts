@@ -37,6 +37,15 @@ describe("main.ts env-preload ordering (W-22 guard)", () => {
     expect(code).toMatch(/await import\(["']\.\/app\.module["']\)/);
   });
 
+  it("R282: NestFactory.create 传 forceCloseConnections（否则 keep-alive 客户端可把停机拖到 15s 强退）", () => {
+    // Nest ExpressAdapter 仅在 forceCloseConnections=true 时 track sockets；
+    // 缺省 false 时 closeOpenConnections() 空操作，httpServer.close() 会等
+    // 一个又一个新的 active request（PULL 长轮询/SSE/浏览器轮询均可复现）。
+    expect(code).toMatch(
+      /NestFactory\.create\(\s*await importAppModule\(\),\s*\{[\s\S]*?forceCloseConnections:\s*true[\s\S]*?\}/,
+    );
+  });
+
   it("loads the .env file via dotenv before NestFactory.create", () => {
     const preloadAt = code.indexOf("loadEnvFile(");
     const createAt = code.indexOf("NestFactory.create");
