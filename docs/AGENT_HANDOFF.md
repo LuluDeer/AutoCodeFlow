@@ -13,6 +13,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 309 轮 · 全局免审授权总览读面）
+
+**一句话：治理从「逐会话进去看」提升到「全局面上一眼看全」——新增 ADMIN-only 只读 `GET /agent/grants`，返回所有 active 会话级免审授权（含会话归属与策略态）与同条件策略态汇总；零迁移、零写操作、零新依赖，`agent.controller.ts` **零 diff**（新 controller 独立承载路由，避让已顶格的 size-caps 基线）。**
+
+- **端点**：`GET /agent/grants`，类级 `JwtAuthGuard` + `@Roles(ADMIN)`，落在新文件 `agent-grant-inventory.controller.ts`（先例同 `agent-interaction.controller.ts`），`agent.module.ts` 注册 controller + provider。Query：`page`(1..10000，默认 1) / `pageSize`(1..100，默认 20) / `username`(trim 后 1..64) / `toolName`(trim 后 1..128)，非法值 400 不静默吞。
+- **谓词与连接**：`scope='session' AND status='granted' AND expiresAt > now AND revokedAt IS NULL`，**innerJoin `agent_sessions`**——会话已被清理的孤儿授权不展示（不 leftJoin 造空标题）。排序 `expiresAt ASC, approvalKey ASC`，稳定分页。`username` 语义=会话发起人，匹配 `agent_sessions.createdBy = 'user:' + username`，入参自带 `user:` 前缀先剥离再拼一次（防 `user:user:x`）。`sessionCreatedBy` 原样返回、后端不截断。
+- **策略态**：指纹走既有**单一派生点** `computeApprovalPolicyFingerprint({...snapshot.policy, executableSourceGate})`（⚠️ `AgentPolicySnapshot` **没有 `fingerprint` 字段**，任务书里那个写法不成立，已按下述事实实现）；分类复用 `classifyGrantPolicyState`，**不复制判定**。
+- **汇总与分页无关**：`total` = 同条件 count；`expiringSoon` = 同条件内 `expiresAt <= now + 24h`；`current` = 指纹相等行数；`stale = total - current`（**含 NULL 指纹行**，与纯函数「非空指纹下 NULL 归 stale」逐分支等价）；快照缺席 ⇒ `unknown = total`、`current = stale = 0`，列表照旧 **200**（不 503）。
+- **白名单**：清单查询用显式 `.select()` 逐列投影，`preview` / `argsDigest` / `reason` **连读都不读**（默认 QueryBuilder 会把实体全列 select 出来——这是本轮特意收紧的一处）；`policyFingerprint` 只为内存里派生 `policyState` 而读，不出域。e2e 直接断言响应 JSON 里**不含这四个键名**。
+- **证据（分层，互不代替）**：
+  - 单测（第 1–2 级，mock repository + 链式 QueryBuilder 替身，只证明谓词装配/分页算术/分类回落/投影，**不证明 SQL 真行为**）：2 suites / **11 passed**（谓词四条件 + innerJoin、排序与 offset/limit、summary 五数、快照缺席回落、username 双前缀、toolName 精确、白名单投影；endpoint 侧 DTO 400 六例 + 委托）。
+  - 真栈（第 3 级，真 AppModule + 真 PG `autoflow_test` + 真 Redis + 真实登录 token）：新 `test/agent-grants-inventory-http.e2e-spec.ts` **6 passed / 2.8–3.5s**。夹具 2 会话 × 7 条授权（current / stale 哨兵指纹 / NULL 指纹 / expired / once / revoked / 另一 owner），断言：expired+once+revoked 三类都不出现；owner A 只回 3 条 active 且 `summary={total:3,current:1,stale:2,unknown:0,expiringSoon:1}`；`username` 带不带 `user:` 前缀结果一致、另一个 owner 不串台；`toolName` 精确命中；`pageSize=1` 两页 `total` 恒 3 且键不重复；响应全文不含 `preview/argsDigest/policyFingerprint/reason` 且每行键集恰为 11 个白名单字段；无 token 401、低权 USER 403；`afterAll` 只清自己造的行，`audit_logs` 未读写。
+  - 回归：`modules/agent` **128 suites / 1636 passed**（2 skipped）。
+- **踩坑（写进流程）**：TypeORM **`skip()/take()` 叠在 `getRawMany()` 上不生效**（初版 e2e 实测 LIMIT 没落地、3 行全回），改显式 `.offset()/.limit()` 才对。以后凡是 raw 查询分页，一律 offset/limit。
+- **门禁（本机实测，逐项 exit 0）**：`check:size-caps`（基线 json **未编辑**）、`check:api-i18n`（2621 中文节点）、`check:api-reference`（**302 路径**、附录与 openapi 逐字节一致）、`check:web-type-drift`、`check:docs`、`typecheck:api`、`typecheck:specs`、`make check` **4/4**。生成链 `openapi:export → gen:api-types → gen:api-reference` 已重跑（`AgentGrantInventoryResponseDto` 家族 4 个 schema）。
+- **边界与后续**：① **未做 EXPLAIN**——本轮零迁移，靠既有 `idx_agent_approvals_status_createdAt` 等，执行计划留 R310；② 未加 `username`/`toolName` 的复合索引，过滤选择性待 R310 用 EXPLAIN 判；③ 全局（不带过滤）summary 未在 e2e 钉死（共享测试库含历史行，断言一律用 runId 夹具收窄）；④ 快照缺席路径仅单测覆盖（真实 AppModule 里快照服务恒在装配）；⑤ 前端面板/API 消费面未动，归后续切片；⑥ 与本轮任务书的两处实现偏差：快照注入在 **service** 而非 controller（行为等价），`sessionRepo` 注入在收口时删除（会话表只用 innerJoin 引用实体，不需要仓储）。
+
 ## 本次交接（2026-12-10 第 308 轮 · 撤销授权后历史面板自动刷新）
 
 **一句话：R307 自己记录的那个真实缺陷——「撤销历史面板只在挂载时取数、切 tab 不重拉，浏览器用例靠 `page.reload()` 绕过」——本轮修掉了：撤销成功后授权面板回调通知页面 bump `revocationRefreshToken`，历史面板凭 token 就地重拉，切回审批页签即见新记录与原因，不依赖整页重载。**

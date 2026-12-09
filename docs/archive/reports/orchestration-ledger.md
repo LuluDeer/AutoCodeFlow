@@ -2718,6 +2718,16 @@
 - 连带修正：撤销后历史立刻出现被撤工具名，R306/R307 遗留的「stale 工具名整抽屉 count 0」断言改按「策略状态」列头定位授权表再断言（钉到正确的表，非放宽）。
 - 验收：`make check` 3/3、admin-web 全量 vitest 4330 passed / 1 skipped、size-caps 0（基线未改）；`AgentSessionsPage` 到达 1024 基线顶格（下一轮改该文件须先外提 approvals tab）。
 
+### Round 328 — 2026-12-10（全局免审授权总览读面）
+
+- 输入：`r309-grant-inventory`。
+- 落地：新 `agent-grant-inventory.controller.ts`（ADMIN-only `GET /agent/grants`，**agent.controller.ts 零 diff**）+ `runtime/agent-grant-inventory.service.ts` + `dto/agent-grant-inventory.dto.ts`，`agent.module.ts` 注册；零迁移零写操作零新依赖。
+- 口径：active session 授权（scope=session ∧ granted ∧ 未过期 ∧ 未撤销）+ innerJoin 会话（孤儿不展示）；排序 expiresAt/approvalKey 稳定分页；summary（total/current/stale/unknown/expiringSoon）与分页无关、与 `classifyGrantPolicyState` 逐分支等价；快照缺席 ⇒ unknown=total、仍 200；白名单 `.select()` 投影，`preview/argsDigest/reason` 连读都不读。
+- 证据：单测 2 suites / 11 passed（mock QB 替身，只到谓语/分页算术层）；真栈 e2e `agent-grants-inventory-http.e2e-spec.ts` 6 passed / 2.8–3.5s（2 会话 7 条授权、排除集、summary 五数、双前缀、toolName、分页稳定、白名单键名、401/403）；`modules/agent` 128 suites / 1636 passed。
+- 踩坑：TypeORM `skip()/take()` 在 `getRawMany()` 上不生效 ⇒ 改 `.offset()/.limit()`（e2e 首次实测 LIMIT 未落地）。
+- 验收：size-caps（基线未编辑）/ api-i18n(2621) / api-reference(302 路径) / web-type-drift / docs / typecheck api+specs / make check 4/4 全 0；OpenAPI 链重跑。
+- 后续：R310 用 EXPLAIN 判是否需要补索引（username/toolName 选择性）；前端消费面另起切片。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
