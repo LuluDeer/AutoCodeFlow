@@ -24,6 +24,7 @@ import EmployeeInfoForm, { type EmployeeInfoValues } from './employee-detail/Emp
 import VersionList from './employee-detail/VersionList';
 import VersionEditor from './employee-detail/VersionEditor';
 import EmployeeGrantsPanel from './employee-detail/EmployeeGrantsPanel';
+import EmployeeAuditPanel from './employee-detail/EmployeeAuditPanel';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 
@@ -281,6 +282,16 @@ export default function EmployeeDetailPage() {
             capabilities={capabilities}
             capabilitiesLoadError={capabilitiesLoadError}
           />
+        </Card>
+      )}
+
+      {id && (
+        <Card
+          variant="borderless"
+          style={{ marginTop: 16 }}
+          title={t('empDetail.section.audit')}
+        >
+          <EmployeeAuditPanel employeeId={id} />
         </Card>
       )}
     </div>

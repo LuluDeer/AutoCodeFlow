@@ -12,6 +12,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import EmployeeDetailPage from '../pages/EmployeeDetailPage';
 import { employeesApi, type EmployeeVersion } from '../api/employees';
 import { capabilitiesApi } from '../api/capabilities';
+import { listAuditActions } from '../api/audit-actions';
 import { Modal as confirmModal } from '../utils/modal';
 import { useAuthStore } from '../store/auth';
 
@@ -33,6 +34,10 @@ vi.mock('../api/employees', () => ({
 }));
 vi.mock('../api/capabilities', () => ({
   capabilitiesApi: { list: vi.fn() },
+}));
+vi.mock('../api/audit-actions', () => ({
+  listAuditActions: vi.fn(),
+  AUDIT_ACTION_PAGE_SIZE: 50,
 }));
 
 const g = globalThis as Record<string, unknown>;
@@ -107,6 +112,7 @@ beforeEach(() => {
   vi.mocked(employeesApi.createGrant).mockReset();
   vi.mocked(employeesApi.revokeGrant).mockReset();
   vi.mocked(capabilitiesApi.list).mockReset().mockResolvedValue([]);
+  vi.mocked(listAuditActions).mockReset().mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 50 });
   useAuthStore.setState({ user: { id: 1, username: 'admin', role: 'admin' } } as never);
 });
 

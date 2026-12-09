@@ -38,6 +38,7 @@ import activationStats from './groups/activationStats.en';
 import applicationList from './groups/applicationList.en';
 import employeeList from './groups/employeeList.en';
 import employeeDetail from './groups/employeeDetail.en';
+import nodes from './groups/nodes.en';
 import projects from './groups/projects.en';
 import projectDetail from './groups/projectDetail.en';
 import applicationDetail from './groups/applicationDetail.en';
@@ -75,6 +76,7 @@ export default {
   ...applicationList,
   ...employeeList,
   ...employeeDetail,
+  ...nodes,
   ...projects,
   ...projectDetail,
   ...applicationDetail,

@@ -112,6 +112,11 @@ export const router = createBrowserRouter(
           ),
         },
         { path: 'executors/:id', element: gatedPage(['executorDetail'], () => import('./pages/ExecutorDetailPage')) },
+        // 节点管理（ADMIN）：GET /nodes 与 orphan/revoke 均为 ADMIN-only，整页门控。
+        {
+          path: 'nodes',
+          element: <RequireAdmin>{gatedPage(['nodes'], () => import('./pages/NodeManagementPage'))}</RequireAdmin>,
+        },
         {
           path: 'users',
           element: <RequireAdmin>{gatedPage(['users'], () => import('./pages/UserManagementPage'))}</RequireAdmin>,

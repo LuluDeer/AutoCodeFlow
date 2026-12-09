@@ -58,6 +58,7 @@ export const ROUTES: readonly RouteDescriptor[] = [
   // 侧栏无入口 ⇒ ApprovalQueueCard 把用户引到「找不到」的页面。现在统一为全角色可见。
   { path: '/inbox', labelKey: 'inbox.title', descriptionKey: 'inbox.description', sidebar: true, palette: true, adminOnly: false },
   { path: '/executors', labelKey: 'nav.executors', descriptionKey: 'palette.pageNav.executorsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
+  { path: '/nodes', labelKey: 'nav.nodes', descriptionKey: 'palette.pageNav.nodesDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/executor-packages', labelKey: 'nav.executorPackages', descriptionKey: 'palette.pageNav.executorPackagesDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/applications', labelKey: 'nav.applications', descriptionKey: 'palette.pageNav.applicationsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/employees', labelKey: 'nav.employees', descriptionKey: 'palette.pageNav.employeesDesc', sidebar: true, palette: true, adminOnly: true },
@@ -146,7 +147,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
   // SOP 主线：SOP 定义与任务模板同域，模板不再是「自动化」下的孤立项。
   { key: 'g-adm-sop', labelKey: 'nav.group.sop', paths: ['/sops', '/task-templates'] },
   // 资源：能跑 SOP 的机器/注册能力与已部署应用。
-  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/registry', '/applications', '/employees', '/executor-packages'] },
+  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/nodes', '/registry', '/applications', '/employees', '/executor-packages'] },
   // 系统：管理与治理面（原「治理」并入此处，不再单独占一级）。
   { key: 'g-adm-sys', labelKey: 'nav.group.system', paths: ['/settings', '/users', '/notifications', '/audit', '/projects', '/capabilities', '/activation-stats'] },
 ];

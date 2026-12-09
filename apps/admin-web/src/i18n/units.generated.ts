@@ -29,6 +29,7 @@ export type I18nUnit =
   | 'applicationList'
   | 'employeeList'
   | 'employeeDetail'
+  | 'nodes'
   | 'projects'
   | 'projectDetail'
   | 'applicationDetail'
@@ -68,6 +69,7 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   applicationList: () => import('../locales/groups/bundle/applicationList'),
   employeeList: () => import('../locales/groups/bundle/employeeList'),
   employeeDetail: () => import('../locales/groups/bundle/employeeDetail'),
+  nodes: () => import('../locales/groups/bundle/nodes'),
   projects: () => import('../locales/groups/bundle/projects'),
   projectDetail: () => import('../locales/groups/bundle/projectDetail'),
   applicationDetail: () => import('../locales/groups/bundle/applicationDetail'),
