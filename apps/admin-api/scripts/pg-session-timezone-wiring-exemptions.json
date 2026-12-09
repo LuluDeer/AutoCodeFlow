@@ -166,6 +166,26 @@
       "file": "apps/admin-api/test/users-remove-node-orphan-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R286-C 用户删除 orphan 节点真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 users/node/refresh_token/api_key 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-run-thread-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R287-C employee_run 线程锚点真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 employee/employee_version/agent_sessions/agent_thread/audit_action 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-system-principal-migration-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R287-B 迁移 215/216 真 PG 夹具：admin + 业务两个 DataSource 均在独立 schema/库内只跑 employee_grant DDL 与断言，不写 business/naive 时间列；时间列全为 timestamptz，会话时区不影响列/约束/索引/回填计数断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-system-grant-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R287-B 系统主体授权行真 PG 夹具：admin + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 employee/employee_version/employee_grant/audit_action 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响决策与审计行断言"
+    },
+    {
+      "file": "apps/admin-api/test/tool-executor-employee-gate-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R287-A employee_run 工具门禁真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 employee/employee_version/audit_action/agent_sessions/agent_tool_calls 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响审计/台账行断言"
     }
   ]
 }
