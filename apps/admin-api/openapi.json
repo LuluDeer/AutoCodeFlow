@@ -418,6 +418,147 @@
         ],
         "type": "object"
       },
+      "AgentGrantInventoryItemDto": {
+        "properties": {
+          "approvalKey": {
+            "description": "Deterministic approval key (aprs-... derived session grant).",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Row creation timestamp (ISO-8601).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "description": "Decision timestamp (ISO-8601), nullable for legacy rows.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "decidedBy": {
+            "description": "Who decided the grant (JWT sub / username).",
+            "nullable": true,
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "Grant expiry timestamp (ISO-8601).",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "policyState": {
+            "description": "Policy state derived from row fingerprint vs current policy fingerprint.",
+            "enum": [
+              "current",
+              "stale",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "sessionCreatedBy": {
+            "description": "Session owner as stored, e.g. 'user:alice' (not truncated).",
+            "nullable": true,
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Session id (inner-joined; orphan grants are excluded).",
+            "type": "string"
+          },
+          "sessionTitle": {
+            "description": "Session title, nullable when unset.",
+            "nullable": true,
+            "type": "string"
+          },
+          "toolName": {
+            "description": "Approved tool name.",
+            "type": "string"
+          },
+          "usable": {
+            "description": "Usable flag; null when the policy snapshot is unavailable.",
+            "nullable": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sessionId",
+          "sessionTitle",
+          "sessionCreatedBy",
+          "approvalKey",
+          "toolName",
+          "decidedBy",
+          "decidedAt",
+          "expiresAt",
+          "createdAt",
+          "policyState",
+          "usable"
+        ],
+        "type": "object"
+      },
+      "AgentGrantInventoryResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentGrantInventoryItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "Echoed page number.",
+            "type": "number"
+          },
+          "pageSize": {
+            "description": "Echoed page size.",
+            "type": "number"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AgentGrantInventorySummaryDto"
+          },
+          "total": {
+            "description": "Total matching grants (unpaged).",
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "AgentGrantInventorySummaryDto": {
+        "properties": {
+          "current": {
+            "description": "Grants whose fingerprint matches the current policy.",
+            "type": "number"
+          },
+          "expiringSoon": {
+            "description": "Active grants expiring within the next 24h.",
+            "type": "number"
+          },
+          "stale": {
+            "description": "Grants whose fingerprint differs from (or predates) the current policy.",
+            "type": "number"
+          },
+          "total": {
+            "description": "Total active session grants matching the filters.",
+            "type": "number"
+          },
+          "unknown": {
+            "description": "Grants that cannot be classified (snapshot unavailable); otherwise 0.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "total",
+          "current",
+          "stale",
+          "unknown",
+          "expiringSoon"
+        ],
+        "type": "object"
+      },
       "AgentInboxCountsResponseDto": {
         "properties": {
           "backlogTruncated": {
@@ -19109,6 +19250,79 @@
         "x-i18n-en": {
           "summary": "An execution explicitly confirmed as business-confirmed (NorthStar business_confirmed event source)"
         }
+      }
+    },
+    "/agent/grants": {
+      "get": {
+        "description": "Returns active session grants (scope=session, granted, not expired, not revoked) joined to their sessions, paginated and sorted by expiry then approval key. The summary block counts the same filter conditions independently of pagination. Policy snapshot unavailable => every item is unknown/usable=null and the summary reports unknown=total; the endpoint still responds 200.",
+        "operationId": "AgentGrantInventoryController_listGrants",
+        "parameters": [
+          {
+            "description": "Page number, 1-based.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "description": "Page size (items per page).",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "description": "Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing.",
+            "in": "query",
+            "name": "username",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact match on the approved tool name.",
+            "in": "query",
+            "name": "toolName",
+            "required": false,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentGrantInventoryResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "List active session-level approval grants (global, read-only)",
+        "tags": [
+          "Agent"
+        ]
       }
     },
     "/agent/inbox/counts": {

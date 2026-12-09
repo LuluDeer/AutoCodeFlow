@@ -68,6 +68,8 @@ import {
 } from "./runtime/agent-job-options";
 import { AgentController } from "./agent.controller";
 import { AgentInteractionController } from "./agent-interaction.controller";
+import { AgentGrantInventoryController } from "./agent-grant-inventory.controller";
+import { AgentGrantInventoryService } from "./runtime/agent-grant-inventory.service";
 import { AgentEventStreamService } from "./runtime/agent-event-stream.service";
 import { AgentDoomLoopGuard } from "./runtime/agent-doom-loop.guard";
 import { AgentSessionRetentionService } from "./agent-session-retention.service";
@@ -146,7 +148,11 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     // R300-A：只取 AuditService（无环，见顶部 import 注释）；审计写入失败不影响撤销结果。
     AuditModule,
   ],
-  controllers: [AgentController, AgentInteractionController],
+  controllers: [
+    AgentController,
+    AgentInteractionController,
+    AgentGrantInventoryController,
+  ],
   providers: [
     AgentSessionService,
     // R202：与队列「对账」（积压判据的接线层）。独立 provider ——
@@ -169,6 +175,8 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     // 与 stall 服务并列注册：两者读同一队列、但问的是不同问题（R399 互补纪律）。
     AgentQueueIdleService,
     AgentApprovalsService,
+    // R309：全局会话级免审授权只读盘点（GET /agent/grants；独立 provider，不碰顶格 controller）。
+    AgentGrantInventoryService,
     AgentBudgetService,
     AgentRuntimeService,
     // r272：settle 持久标记的 Redis outbox（runtime 入列 / session 第四段 sweep 消费）。

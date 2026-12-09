@@ -199,6 +199,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List active session-level approval grants (global, read-only)
+         * @description Returns active session grants (scope=session, granted, not expired, not revoked) joined to their sessions, paginated and sorted by expiry then approval key. The summary block counts the same filter conditions independently of pagination. Policy snapshot unavailable => every item is unknown/usable=null and the summary reports unknown=total; the endpoint still responds 200.
+         */
+        get: operations["AgentGrantInventoryController_listGrants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/inbox/counts": {
         parameters: {
             query?: never;
@@ -5727,6 +5747,64 @@ export interface components {
                 [key: string]: unknown;
             };
             targetAgentSessionId?: string;
+        };
+        AgentGrantInventoryItemDto: {
+            /** @description Deterministic approval key (aprs-... derived session grant). */
+            approvalKey: string;
+            /**
+             * Format: date-time
+             * @description Row creation timestamp (ISO-8601).
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description Decision timestamp (ISO-8601), nullable for legacy rows.
+             */
+            decidedAt: string | null;
+            /** @description Who decided the grant (JWT sub / username). */
+            decidedBy: string | null;
+            /**
+             * Format: date-time
+             * @description Grant expiry timestamp (ISO-8601).
+             */
+            expiresAt: string | null;
+            /**
+             * @description Policy state derived from row fingerprint vs current policy fingerprint.
+             * @enum {string}
+             */
+            policyState: "current" | "stale" | "unknown";
+            /** @description Session owner as stored, e.g. 'user:alice' (not truncated). */
+            sessionCreatedBy: string | null;
+            /** @description Session id (inner-joined; orphan grants are excluded). */
+            sessionId: string;
+            /** @description Session title, nullable when unset. */
+            sessionTitle: string | null;
+            /** @description Approved tool name. */
+            toolName: string;
+            /** @description Usable flag; null when the policy snapshot is unavailable. */
+            usable: boolean | null;
+        };
+        AgentGrantInventoryResponseDto: {
+            items: components["schemas"]["AgentGrantInventoryItemDto"][];
+            /** @description Echoed page number. */
+            page: number;
+            /** @description Echoed page size. */
+            pageSize: number;
+            summary: components["schemas"]["AgentGrantInventorySummaryDto"];
+            /** @description Total matching grants (unpaged). */
+            total: number;
+        };
+        AgentGrantInventorySummaryDto: {
+            /** @description Grants whose fingerprint matches the current policy. */
+            current: number;
+            /** @description Active grants expiring within the next 24h. */
+            expiringSoon: number;
+            /** @description Grants whose fingerprint differs from (or predates) the current policy. */
+            stale: number;
+            /** @description Total active session grants matching the filters. */
+            total: number;
+            /** @description Grants that cannot be classified (snapshot unavailable); otherwise 0. */
+            unknown: number;
         };
         AgentInboxCountsResponseDto: {
             /** @description 积压对账是否被探测上限截断（`true` ⇒ `backlogged` 是**下界**，前端按 `N+` 渲染） */
@@ -12796,6 +12874,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    AgentGrantInventoryController_listGrants: {
+        parameters: {
+            query?: {
+                /** @description Page number, 1-based. */
+                page?: number;
+                /** @description Page size (items per page). */
+                pageSize?: number;
+                /** @description Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing. */
+                username?: string;
+                /** @description Exact match on the approved tool name. */
+                toolName?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentGrantInventoryResponseDto"];
+                };
             };
         };
     };
