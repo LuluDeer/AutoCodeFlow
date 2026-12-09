@@ -2669,6 +2669,13 @@
 - 前端：SessionGrantRevocationsPanel 四态 + 审批键短码；撤销终态不提供恢复。
 - 验收：后端 15/15、前端 17/17、e2e 7/7、make check 8/8、size/api/type-drift 全绿。提交 `9be0dbca1`（develop 未 push）。
 
+### Round 322 — 2026-12-10（批量撤销策略失效授权）
+
+- 输入：`r303-bulk-revoke-stale`。
+- 后端：service 只挑 stale，逐行复用条件撤销；ADMIN-only 批量端点，策略快照缺席 503；逐行审计 + 部分失败报告。
+- 前端：面板 stale 计数 + 二次确认 + 三态 toast + 重拉。
+- 验收：后端 12/12、面板 18/18、独立真栈 e2e 1/1、make check 8/8、api/type 全绿。提交 `54a0fc520`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

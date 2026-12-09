@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 303 轮 · 批量撤销策略失效授权）
+
+**一句话：策略变更后最该收口的 stale 授权，不用再逐行点——面板一键「撤销全部已失效（N）」，服务端按当前策略指纹逐行条件撤销、逐行审计，current/unknown 不碰。**
+
+- **后端（`54a0fc520`）**：`AgentApprovalsService.revokeStaleSessionGrants` 复用 `listActiveSessionGrants` + `classifyGrantPolicyState`，只挑 `stale`；逐行调用既有 `revokeSessionGrant`（条件写 + 409 仲裁），409 归 `skipped`，其它异常上抛；不写第二套 UPDATE。
+- **端点**：ADMIN-only `POST /agent/sessions/:id/grants/revoke-stale`（无 body）。策略快照缺席 → 503 `DEPENDENCY_UNAVAILABLE`（读不到策略时绝不乱撤）；响应 `revokedCount/skippedCount/revoked[]/skipped[]/auditRecorded/auditFailures[]`，每撤销行 best-effort 写 `audit_logs`，失败不回滚撤销。
+- **审计复用**：单行撤销的审计 try/catch 外提为 controller private `recordGrantRevokeAudit`，单行/批量共用；单行响应形状不变。
+- **前端**：`SessionGrantsPanel` 在 `staleCount>0` 时显示 danger 按钮；二次确认文案明确「只撤策略已变更、current 不动、正在执行调用不受影响」；成功 toast 撤销/跳过数，审计不全时 warning，finally 重拉。
+- **验收**：后端单测 12/12（service 只挑 stale、409 skipped、current 不动；controller 503/部分审计失败/响应字段），前端面板 18/18，独立真栈 e2e `agent-session-grant-revoke-stale-http.e2e-spec.ts` 1/1（只撤 stale+NULL、current 保留、DB 副作用、审计逐行回读、幂等、401/403），`make check` 8/8，api-reference 301 路径，api-i18n 2621，web-type-drift 23/23。
+- **边界**：① 批量是串行逐行撤销 + 串行审计，最多 100 行，极端积压时请求可能较慢；② `unknown`（策略服务不可用）不参与批量撤销，也不计入按钮 N；③ 审计部分失败只回 `auditRecorded=false` + `auditFailures`，不自动补偿；④ 不提供“撤销后恢复”，撤销仍是终态。
+
 ## 本次交接（2026-12-10 第 302 轮 · 会话内撤销历史读面）
 
 **一句话：撤销不再只是“审计表里能按 key 查”，会话详情页直接列出本会话历史上收回过哪些授权；事实源是 append-only `audit_logs`，不随审批行/授权保留期消失。**
