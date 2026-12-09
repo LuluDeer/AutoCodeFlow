@@ -255,4 +255,153 @@ describe('R310 · AgentGrantsPage', () => {
       expect(screen.getByText('git_later')).toBeTruthy();
     });
   });
+
+  it('⑦ 点「策略已失效」卡 ⇒ 请求带 policyState=stale 且 page=1；再点 ⇒ 不带该键回全部', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(
+      responseOf([itemOf({ policyState: 'stale', usable: false, toolName: 'docker_build' })], { stale: 1, current: 0 }),
+    );
+    renderPage();
+    await screen.findByText('docker_build');
+
+    const staleCard = screen.getByRole('button', { name: /策\s*略\s*已\s*失\s*效/ });
+    fireEvent.click(staleCard);
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(2));
+    let last = lastParam();
+    expect(last).toEqual({ page: 1, pageSize: 20, policyState: 'stale' });
+    expect(staleCard.getAttribute('aria-pressed')).toBe('true');
+
+    // 再点 = 取消：回到全部，请求不带 policyState。
+    fireEvent.click(staleCard);
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(3));
+    last = lastParam();
+    expect(last).toEqual({ page: 1, pageSize: 20 });
+    expect(last).not.toHaveProperty('policyState');
+    expect(staleCard.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('⑧ 深链 ?policyState=current ⇒ 首屏请求带 current，且该卡 aria-pressed=true', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
+    renderPage('/agent-grants?policyState=current');
+    await waitFor(() => {
+      expect(sentParams()[0].policyState).toBe('current');
+    });
+    const currentCard = screen.getByRole('button', { name: /策\s*略\s*一\s*致/ });
+    expect(currentCard.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('⑨ 深链 ?policyState=weird ⇒ 视为未筛选（请求不带该键，不留脏 state、不崩）', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
+    renderPage('/agent-grants?policyState=weird');
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(1));
+    const first = sentParams()[0];
+    expect(first).not.toHaveProperty('policyState');
+    // 非法值被回写清出 URL，不反复改写抖动。
+    const probe = screen.getByTestId('url-probe').textContent ?? '';
+    expect(probe).not.toContain('policyState=weird');
+  });
+
+  it('⑩ 关闭筛选 Tag ⇒ 请求不带 policyState', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(
+      responseOf([itemOf({ policyState: 'stale', toolName: 'docker_build' })]),
+    );
+    renderPage('/agent-grants?policyState=stale');
+    await screen.findByText('docker_build');
+
+    const tag = screen.getByText(/策\s*略\s*状态：已\s*失效/).closest('.ant-tag') as HTMLElement;
+    const closeIcon = tag.querySelector('.ant-tag-close-icon') as HTMLElement;
+    fireEvent.click(closeIcon);
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(2));
+    expect(lastParam()).not.toHaveProperty('policyState');
+  });
+
+  it('⑪ 「生效授权」卡在有 state 时点击 ⇒ 清除 state 回到全部', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(
+      responseOf([itemOf({ policyState: 'stale', toolName: 'docker_build' })]),
+    );
+    renderPage('/agent-grants?policyState=stale');
+    await screen.findByText('docker_build');
+
+    const totalCard = screen.getByRole('button', { name: /生\s*效\s*授\s*权/ });
+    // 深链 stale 下「生效授权」未激活。
+    expect(totalCard.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(totalCard);
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(2));
+    expect(lastParam()).not.toHaveProperty('policyState');
+    expect(totalCard.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('⑫ 「24h 内到期」卡不可点（不是 button）', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
+    renderPage();
+    await screen.findByText('bash');
+    const expiringCard = screen.getByText(/24h\s*内\s*到\s*期/).closest('.cx-kpi') as HTMLElement;
+    expect(expiringCard.tagName.toLowerCase()).not.toBe('button');
+    expect(screen.queryByRole('button', { name: /24h\s*内\s*到\s*期/ })).toBeNull();
+  });
+
+  it('⑬ summary 不受 state 影响：点卡前后四卡 KPI 数字一致', async () => {
+    const summary = { total: 3, current: 2, stale: 1, unknown: 0, expiringSoon: 1 };
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()], summary, 3));
+    renderPage();
+    await screen.findByText('bash');
+
+    const cardValue = (label: string) =>
+      within(screen.getByText(label).closest('.cx-kpi') as HTMLElement)
+        .getByText(/^\d+$/).textContent;
+    const before = ['生效授权', '策略一致', '策略已失效', '24h 内到期'].map(cardValue);
+    expect(before).toEqual(['3', '2', '1', '1']);
+
+    fireEvent.click(screen.getByRole('button', { name: /策\s*略\s*已\s*失\s*效/ }));
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(2));
+    const after = ['生效授权', '策略一致', '策略已失效', '24h 内到期'].map(cardValue);
+    expect(after).toEqual(before);
+  });
+
+  it('⑭ 切换 state 时保留 username/toolName（请求仍含 username）', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(
+      responseOf([itemOf({ sessionCreatedBy: 'user:alice', toolName: 'bash' })]),
+    );
+    renderPage();
+    await screen.findByText('bash');
+
+    const usernameInput = screen.getByPlaceholderText('按发起人过滤，如 alice');
+    fireEvent.change(usernameInput, { target: { value: 'alice' } });
+    fireEvent.keyDown(usernameInput, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    fireEvent.submit(document.querySelector('form')!);
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(2));
+    expect(lastParam()).toEqual({ page: 1, pageSize: 20, username: 'alice' });
+
+    // 再切策略态：username 保留，附带 policyState，page 回 1。
+    fireEvent.click(screen.getByRole('button', { name: /策\s*略\s*已\s*失\s*效/ }));
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(3));
+    const last = lastParam();
+    expect(last.username).toBe('alice');
+    expect(last.policyState).toBe('stale');
+    expect(last.page).toBe(1);
+  });
+
+  it('⑮ 重置一并清策略态：点重置后请求不带 policyState/username/toolName，Tag 消失、生效授权卡激活', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
+    renderPage();
+    await screen.findByText('bash');
+
+    // 先进 stale 策略态。
+    fireEvent.click(screen.getByRole('button', { name: /策\s*略\s*已\s*失\s*效/ }));
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(2));
+    expect(lastParam().policyState).toBe('stale');
+
+    // 点重置：清掉全部筛选，page 回 1，pageSize 不动。
+    fireEvent.click(screen.getByRole('button', { name: /重\s*置/ }));
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(3));
+    const resetLast = lastParam();
+    expect(resetLast).toEqual({ page: 1, pageSize: 20 });
+    expect(resetLast).not.toHaveProperty('policyState');
+    expect(resetLast).not.toHaveProperty('username');
+    expect(resetLast).not.toHaveProperty('toolName');
+
+    // 策略态 Tag 消失；回到全部，「生效授权」卡激活。
+    expect(screen.queryByText(/策\s*略\s*状态：已\s*失效/)).toBeNull();
+    const totalCard = screen.getByRole('button', { name: /生\s*效\s*授\s*权/ });
+    expect(totalCard.getAttribute('aria-pressed')).toBe('true');
+  });
 });

@@ -1,6 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type, Transform } from "class-transformer";
-import { IsInt, IsOptional, IsString, Length, Max, Min } from "class-validator";
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Length,
+  Max,
+  Min,
+} from "class-validator";
 
 /**
  * R309 · `GET /agent/grants` —— 全局会话级免审授权只读清单 + 策略态汇总。
@@ -66,6 +74,16 @@ export class AgentGrantInventoryQueryDto {
   @IsString()
   @Length(1, TOOL_NAME_MAX)
   toolName?: string;
+
+  @ApiPropertyOptional({
+    enum: ["current", "stale", "unknown"],
+    description:
+      "Filter items by derived policy state. Only items and the unpaged total follow this filter; the summary block always counts the full active set (owner/toolName only).",
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsIn(["current", "stale", "unknown"])
+  policyState?: "current" | "stale" | "unknown";
 }
 
 /** One active session grant, whitelist-projected. */
@@ -163,7 +181,10 @@ export class AgentGrantInventoryResponseDto {
   @ApiProperty({ type: [AgentGrantInventoryItemDto] })
   items: AgentGrantInventoryItemDto[];
 
-  @ApiProperty({ description: "Total matching grants (unpaged)." })
+  @ApiProperty({
+    description:
+      "Filtered total (unpaged); follows the policyState filter, so it can differ from summary.total.",
+  })
   total: number;
 
   @ApiProperty({ description: "Echoed page number." })

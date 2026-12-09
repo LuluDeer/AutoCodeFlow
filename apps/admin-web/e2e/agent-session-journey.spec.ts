@@ -252,15 +252,19 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
         // R307：每行第 8 键 `reason: string | null`；旧审计行无原因 ⇒ null（前端渲染 —）。
         return reply(route, revocations.map((row) => ({ ...row, reason: row.reason ?? null })));
       }
-      // R310：全局免审授权盘点读面（只读）。未传的过滤键不进 query；summary 按过滤后
-      // 全集统计（unknown 恒 0，避免误触 warning 条）。
+      // R310/R311：全局免审授权盘点读面（只读）。未传的过滤键不进 query；summary 按
+      // username/toolName 过滤后的全集统计、**不受 policyState 影响**（KPI 数字稳定），
+      // items 与 total 才受 policyState 过滤；unknown 恒 0，避免误触 warning 条。
       if (method === 'GET' && path === '/api/agent/grants') {
         traffic.inventoryReads.push(req.url());
         const username = q.get('username')?.trim() ?? '';
         const toolName = q.get('toolName')?.trim() ?? '';
-        const filtered = inventory.filter((r) =>
+        const policyState = q.get('policyState')?.trim() ?? '';
+        const base = inventory.filter((r) =>
           (!username || r.sessionCreatedBy === `user:${username}`)
           && (!toolName || r.toolName === toolName));
+        const filtered = policyState
+          ? base.filter((r) => r.policyState === policyState) : base;
         const page = Math.max(1, Number(q.get('page') || 1));
         const pageSize = Number(q.get('pageSize') || 20);
         const within24h = (iso: string | null): boolean => {
@@ -269,11 +273,11 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
           return diff >= 0 && diff <= 24 * 3600e3;
         };
         const summary = {
-          total: filtered.length,
-          current: filtered.filter((r) => r.policyState === 'current').length,
-          stale: filtered.filter((r) => r.policyState === 'stale').length,
+          total: base.length,
+          current: base.filter((r) => r.policyState === 'current').length,
+          stale: base.filter((r) => r.policyState === 'stale').length,
           unknown: 0,
-          expiringSoon: filtered.filter((r) => within24h(r.expiresAt)).length,
+          expiringSoon: base.filter((r) => within24h(r.expiresAt)).length,
         };
         const items = filtered.slice((page - 1) * pageSize, page * pageSize).map((r) => ({ ...r }));
         return reply(route, { items, total: filtered.length, page, pageSize, summary });
@@ -581,6 +585,26 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
         await expect(kpi('策略已失效').locator('.cx-kpi-value')).toHaveText('1');
         await expect(kpi('24h 内到期').locator('.cx-kpi-value')).toHaveText('1');
 
+        // R311 视觉口径：原生 <button> 卡不得吃到 UA 居中样式。四张卡（含 readonly div 卡）
+        // 同行等高、等宽、左内边距一致，文本左对齐；用计算样式与矩形尺寸断言，不靠肉眼。
+        const kpiCards = page.locator('.cx-kpi');
+        const cardBoxes = await kpiCards.evaluateAll((els) => els.map((el) => {
+          const cs = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          return { textAlign: cs.textAlign, paddingLeft: cs.paddingLeft, width: r.width, height: r.height };
+        }));
+        expect(cardBoxes).toHaveLength(4);
+        for (const box of cardBoxes) {
+          // 计算样式会把 `left` 序列化为 `start`（LTR 等价）；只要不是居中/右对齐即可。
+          expect(['left', 'start'], 'KPI 卡文本应左对齐').toContain(box.textAlign);
+          expect(box.textAlign, '不得吃到按钮默认居中').not.toBe('center');
+          expect(Number.parseFloat(box.paddingLeft), '左内边距应与 div 卡一致').toBeGreaterThan(0);
+        }
+        const widths = cardBoxes.map((b) => Math.round(b.width));
+        const heights = cardBoxes.map((b) => Math.round(b.height));
+        expect(new Set(widths).size, '四张卡应等宽').toBe(1);
+        expect(new Set(heights).size, '四张卡应同行等高').toBe(1);
+
         // 表格：三行工具名均可见；状态 Tag 一致 ×2、已失效 ×1；stale 行另带「不可用」。
         for (const tool of ['rollback_task_version', 'pause_task', 'stop_deployment']) {
           await expect(page.getByText(tool, { exact: true })).toBeVisible();
@@ -595,6 +619,39 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
         const sessionLink = firstRow.getByRole('link', { name: '查看会话' });
         await expect(sessionLink).toHaveAttribute('href', /session=/);
         await expect(sessionLink).toHaveAttribute('href', /tab=approvals/);
+
+        // ── R311：KPI 卡作为策略态筛选入口 ───────────────────────────────
+        // 点「策略已失效」卡 ⇒ 真实请求带 policyState=stale；表格只剩 stale 行、共 1 条；
+        // summary 按全集算，KPI 数字前后不变（3/2/1/1）。卡本身就是真 <button>，带 aria-pressed。
+        const staleCard = kpi('策略已失效');
+        await expect(staleCard).toHaveAttribute('aria-pressed', 'false');
+        await staleCard.click();
+        await expect.poll(() =>
+          api.inventoryReads.some((u) => u.includes('policyState=stale'))).toBe(true);
+        await expect(staleCard).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByText('stop_deployment', { exact: true })).toBeVisible();
+        await expect(page.getByText('rollback_task_version', { exact: true })).toHaveCount(0);
+        await expect(page.getByText('pause_task', { exact: true })).toHaveCount(0);
+        await expect(page.getByText('共 1 条')).toBeVisible();
+        // 筛选后 KPI 仍按全集口径：数字不变。
+        await expect(kpi('生效授权').locator('.cx-kpi-value')).toHaveText('3');
+        await expect(kpi('策略一致').locator('.cx-kpi-value')).toHaveText('2');
+        await expect(kpi('策略已失效').locator('.cx-kpi-value')).toHaveText('1');
+        await expect(kpi('24h 内到期').locator('.cx-kpi-value')).toHaveText('1');
+
+        // 筛选 Tag 可见；点关闭按钮 ⇒ 最新请求不带 policyState，三行工具名回来、共 3 条。
+        const policyTag = page.locator('.ant-tag').filter({ hasText: /策\s*略\s*状态：已\s*失效/ });
+        await expect(policyTag).toBeVisible();
+        const readsBeforeClose = api.inventoryReads.length;
+        await policyTag.locator('.ant-tag-close-icon').click();
+        await expect.poll(() => api.inventoryReads.length).toBeGreaterThan(readsBeforeClose);
+        const lastInventoryUrl = api.inventoryReads[api.inventoryReads.length - 1];
+        expect(lastInventoryUrl, '关闭 Tag 后请求不得再带 policyState').not.toContain('policyState=');
+        await expect(page.getByText('rollback_task_version', { exact: true })).toBeVisible();
+        await expect(page.getByText('pause_task', { exact: true })).toBeVisible();
+        await expect(page.getByText('stop_deployment', { exact: true })).toBeVisible();
+        await expect(page.getByText('共 3 条')).toBeVisible();
+        await expect(policyTag).toHaveCount(0);
 
         // 过滤：发起人输入框回车提交，断言真实 GET /api/agent/grants 的 URL 带 username=alice。
         const userInput = page.getByPlaceholder('按发起人过滤，如 alice');

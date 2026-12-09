@@ -47,6 +47,11 @@ interface RawInventoryRow {
  *    NULL 指纹行，与纯函数 `rowFingerprint !== null && === current` 同分支）；
  *    `unknown=0`；`stale = total - current`（含 NULL 指纹行与不匹配行）。
  *
+ * ## R311 · policyState 明细过滤
+ * `policyState` 只收窄 items 与过滤后 total；`summary` 恒定按 username/toolName
+ * 统计全集（不含状态谓词），点卡片切状态时 KPI 数字不跳。谓词分支见
+ * `applyPolicyStateFilter`，与 `classifyGrantPolicyState` 逐分支等价。
+ *
  * ## 白名单投影
  * 响应只取核对所需字段；`preview` / `argsDigest` / `policyFingerprint` / `reason` /
  * 原始参数 / `detail` 不被 select 之外的任何形式带出。
@@ -75,10 +80,25 @@ export class AgentGrantInventoryService {
       ? this.normalizeOwner(query.username)
       : undefined;
 
+    // summary **故意不吃** policyState：KPI 卡片必须恒定反映全集口径（只按
+    // username/toolName 收敛），点卡片切状态时数字不跳；过滤只作用于 items 与 total。
+    const summary = await this.summarize(
+      now,
+      owner,
+      query.toolName,
+      currentFingerprint,
+    );
+
+    // items 与过滤后 total 共用受限 QB（base + policyState 谓词）。count 走
+    // `clone()`：不把后续 select/order/offset/limit 叠加到计数那份上。
+    const itemsQb = this.buildBaseQuery(now, owner, query.toolName);
+    this.applyPolicyStateFilter(itemsQb, query.policyState, currentFingerprint);
+    const total = await itemsQb.clone().getCount();
+
     // `select` 而非默认全列投影：`preview` / `argsDigest` / `reason` 连**读都不读**
     // （默认 QueryBuilder 会把实体全列 select 出来），只取白名单字段 + 分类所需的
     // `policyFingerprint`（后者只在内存里用于派生 policyState，不出域）。
-    const rows = await this.buildBaseQuery(now, owner, query.toolName)
+    const rows = await itemsQb
       .select('s."id"', "sessionId")
       .addSelect("s.title", "sessionTitle")
       .addSelect('s."createdBy"', "sessionCreatedBy")
@@ -108,14 +128,7 @@ export class AgentGrantInventoryService {
       ...classifyGrantPolicyState(row.policyFingerprint, currentFingerprint),
     }));
 
-    const summary = await this.summarize(
-      now,
-      owner,
-      query.toolName,
-      currentFingerprint,
-    );
-
-    return { items, total: summary.total, page, pageSize, summary };
+    return { items, total, page, pageSize, summary };
   }
 
   /** 同一过滤条件的聚合汇总（不受分页影响；不逐行拉全表）。 */
@@ -149,6 +162,49 @@ export class AgentGrantInventoryService {
       unknown: 0,
       expiringSoon,
     };
+  }
+
+  /**
+   * policyState 明细过滤谓词，分支口径与 `classifyGrantPolicyState` 逐分支等价：
+   *
+   *  · 快照可用（`currentFingerprint !== null`）：
+   *    - `current` ⇒ 指纹相等（`= :fp`，NULL 指纹行自然排除）；
+   *    - `stale` ⇒ `IS DISTINCT FROM :fp`，**必须含 NULL 指纹行**
+   *      （NULL 与任意值 DISTINCT，归 stale，同纯函数口径）；
+   *    - `unknown` ⇒ 恒 0 行（`1 = 0`），此态在快照可用时不可达。
+   *  · 快照缺席（`currentFingerprint === null`）：
+   *    - `unknown` ⇒ 不加额外谓词（全部 active 行都归 unknown）；
+   *    - `current` / `stale` ⇒ 恒 0 行。
+   *  · 未传 ⇒ 不加谓词（与 R309 行为完全一致）。
+   */
+  private applyPolicyStateFilter(
+    qb: SelectQueryBuilder<AgentApproval>,
+    policyState: AgentGrantInventoryQueryDto["policyState"],
+    currentFingerprint: string | null,
+  ): void {
+    if (policyState === undefined) return;
+
+    if (currentFingerprint !== null) {
+      if (policyState === "current") {
+        qb.andWhere('a."policyFingerprint" = :fp', {
+          fp: currentFingerprint,
+        });
+        return;
+      }
+      if (policyState === "stale") {
+        qb.andWhere('a."policyFingerprint" IS DISTINCT FROM :fp', {
+          fp: currentFingerprint,
+        });
+        return;
+      }
+      // unknown：快照可用时不可达，恒 0 行。
+      qb.andWhere("1 = 0");
+      return;
+    }
+
+    // 快照缺席：只有 unknown 有行；current/stale 恒 0。
+    if (policyState === "unknown") return;
+    qb.andWhere("1 = 0");
   }
 
   /** 共享谓词：active session 授权 + innerJoin 会话 + 可选等值过滤。 */

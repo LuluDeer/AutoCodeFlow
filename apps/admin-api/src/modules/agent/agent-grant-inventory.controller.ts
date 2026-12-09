@@ -39,7 +39,7 @@ export class AgentGrantInventoryController {
   @ApiOperation({
     summary: "List active session-level approval grants (global, read-only)",
     description:
-      "Returns active session grants (scope=session, granted, not expired, not revoked) joined to their sessions, paginated and sorted by expiry then approval key. The summary block counts the same filter conditions independently of pagination. Policy snapshot unavailable => every item is unknown/usable=null and the summary reports unknown=total; the endpoint still responds 200.",
+      "Returns active session grants (scope=session, granted, not expired, not revoked) joined to their sessions, paginated and sorted by expiry then approval key. The optional policyState query filters items and the unpaged total only; the summary block always counts the full active set by owner/toolName and never follows that filter. Policy snapshot unavailable => every item is unknown/usable=null and the summary reports unknown=total; the endpoint still responds 200.",
   })
   @ApiOkResponse({ type: AgentGrantInventoryResponseDto })
   async listGrants(

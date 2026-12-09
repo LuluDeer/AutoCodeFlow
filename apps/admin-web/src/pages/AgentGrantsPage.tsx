@@ -1,76 +1,65 @@
 /**
- * R310：全局会话级免审授权盘点页（ADMIN 只读，零写入口）。
+ * R310/R311：全局会话级免审授权盘点页（ADMIN 只读，零写入口）。
  *
  * 数据源：`GET /agent/grants`（R309 只读面）。页面只做汇总卡 + 筛选 + 服务端
  * 分页的只读盘点；不出现指纹 / 参数摘要 / 原因 / 撤销按钮——撤销动作仍归
  * 会话详情的审批 tab（SessionGrantsPanel）。
+ *
+ * 本文件只保留状态编排与三态装配；KPI 卡组、筛选区、表格列定义已外提至
+ * `pages/agent-grants/`（size-caps 函数体上限）：
+ * - `GrantKpiCards.tsx`：策略态筛选入口卡（可点 + 激活态 + aria-pressed）；
+ * - `GrantFilters.tsx`：草稿输入 / 查询 / 重置 / 策略态 Tag；
+ * - `GrantColumns.tsx`：表格列定义。
  *
  * 状态口径：
  * · 首屏加载 → 骨架；请求失败且无旧数据 → Result + 重试；刷新失败保留旧表格，
  *   不把旧数据当成成功态；
  * · 筛选 / 分页全量落 URL（useUrlStateSync），Back/Forward 可回放；非法数字
  *   经 utils/pageSize 回落默认值，不崩；
- * · 竞态：复用 utils/raceGuard 的单调序号守卫，过期响应不得覆盖新响应；
- * · 时间格式化统一走 utils/timeFormat 的 formatDateTime。
+ * · 竞态：复用 utils/raceGuard 的单调序号守卫，过期响应不得覆盖新响应。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import {
-  Alert, Button, Empty, Input, Result, Space, Table, Tag, Tooltip, Typography,
-} from 'antd';
+import { Alert, Button, Empty, Result, Table, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
-import type { ColumnsType } from 'antd/es/table';
 import {
   agentApi,
-  type AgentGrantInventoryItem,
   type AgentGrantInventoryResponse,
 } from '../api/agent';
-import { agentSessionUrl } from '../utils/agentSessionUrl';
-import { formatDateTime } from '../utils/timeFormat';
 import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { useRaceGuard } from '../utils/raceGuard';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import PageSkeleton from '../components/PageSkeleton';
+import GrantKpiCards from './agent-grants/GrantKpiCards';
+import GrantFilters from './agent-grants/GrantFilters';
+import { buildGrantColumns } from './agent-grants/GrantColumns';
+import { normalizePolicyState, type PolicyState } from './agent-grants/shared';
 import '../i18n';
 
 const { Text } = Typography;
-
-/** 24h 窗口（与后端 summary.expiringSoon 同口径）：到期时刻落在未来 0..24h 内标 warning。 */
-const EXPIRE_WINDOW_MS = 24 * 60 * 60 * 1000;
-
-function within24h(iso: string): boolean {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return false;
-  const diff = ts - Date.now();
-  return diff >= 0 && diff <= EXPIRE_WINDOW_MS;
-}
-
-/** 发起人存储形如 `user:alice`：展示剥前缀，原值放 Tooltip 兜底。 */
-function displayCreator(value: string | null): { display: string; raw: string | null } {
-  if (!value) return { display: '—', raw: null };
-  const display = value.startsWith('user:') ? value.slice('user:'.length) : value;
-  return { display: display || '—', raw: value };
-}
 
 export default function AgentGrantsPage() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
 
-  // ── URL 受控状态：page / pageSize / username / toolName，缺省回落默认 ──────
+  // ── URL 受控状态：page / pageSize / username / toolName / policyState，缺省回落默认 ──
   const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
   const [username, setUsername] = useState<string | undefined>(() => searchParams.get('username') || undefined);
   const [toolName, setToolName] = useState<string | undefined>(() => searchParams.get('toolName') || undefined);
+  const [policyState, setPolicyState] = useState<PolicyState | undefined>(
+    () => normalizePolicyState(searchParams.get('policyState')));
 
   useUrlStateSync(
-    { page, pageSize, username, toolName },
-    { page: 1, pageSize: DEFAULT_PAGE_SIZE, username: undefined, toolName: undefined },
+    { page, pageSize, username, toolName, policyState },
+    { page: 1, pageSize: DEFAULT_PAGE_SIZE, username: undefined, toolName: undefined, policyState: undefined },
     {
       page: (v) => setPage(parsePage(v)),
       pageSize: (v) => setPageSize(parsePageSize(v)),
       username: (v) => setUsername(v || undefined),
       toolName: (v) => setToolName(v || undefined),
+      policyState: (v) => setPolicyState(normalizePolicyState(v)),
     },
   );
 
@@ -96,6 +85,7 @@ export default function AgentGrantsPage() {
         pageSize,
         ...(username ? { username } : {}),
         ...(toolName ? { toolName } : {}),
+        ...(policyState ? { policyState } : {}),
       });
       if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃，不覆盖更新的结果
       setData(res);
@@ -106,17 +96,21 @@ export default function AgentGrantsPage() {
     } finally {
       if (raceGuard.isLatest(seq)) setLoading(false);
     }
-  }, [raceGuard, page, pageSize, username, toolName]);
+  }, [raceGuard, page, pageSize, username, toolName, policyState]);
+
+  // 切换策略态筛选时回第 1 页，保留 username/toolName；undefined = 回到全部。
+  const applyPolicyState = useCallback((next: PolicyState | undefined) => {
+    setPolicyState(next);
+    setPage(1);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load, reloadToken]);
 
   const handleSearch = () => {
-    const nextUsername = usernameDraft.trim();
-    const nextToolName = toolNameDraft.trim();
-    setUsername(nextUsername || undefined);
-    setToolName(nextToolName || undefined);
+    setUsername(usernameDraft.trim() || undefined);
+    setToolName(toolNameDraft.trim() || undefined);
     setPage(1);
   };
 
@@ -125,100 +119,15 @@ export default function AgentGrantsPage() {
     setToolNameDraft('');
     setUsername(undefined);
     setToolName(undefined);
+    // 重置一并清策略态筛选：否则管理员点了重置仍只看 stale，易误判表里没数据。
+    setPolicyState(undefined);
     // 重置不动 pageSize（任务口径：只清过滤与页码）。
     setPage(1);
   };
 
   const summary = data?.summary;
-  const cards: Array<{ key: string; label: string; value: number }> = [
-    { key: 'total', label: t('agents.grantInventory.card.total'), value: summary?.total ?? 0 },
-    { key: 'current', label: t('agents.grantInventory.card.current'), value: summary?.current ?? 0 },
-    { key: 'stale', label: t('agents.grantInventory.card.stale'), value: summary?.stale ?? 0 },
-    { key: 'expiringSoon', label: t('agents.grantInventory.card.expiringSoon'), value: summary?.expiringSoon ?? 0 },
-  ];
-
-  const columns: ColumnsType<AgentGrantInventoryItem> = [
-    {
-      title: t('agents.grantInventory.col.session'),
-      key: 'session',
-      width: 240,
-      render: (_, row) => {
-        const title = row.sessionTitle?.trim() || row.sessionId.slice(0, 8);
-        const href = agentSessionUrl(row.sessionId, { tab: 'approvals' });
-        return (
-          <Link to={href}>
-            <div style={{ minWidth: 0 }}>
-              <Text ellipsis={{ tooltip: row.sessionTitle || undefined }} style={{ display: 'block' }}>
-                {title}
-              </Text>
-              <Text type="secondary" style={{ fontSize: 11 }}>{row.sessionId.slice(0, 8)}</Text>
-            </div>
-          </Link>
-        );
-      },
-    },
-    {
-      title: t('agents.grantInventory.col.createdBy'),
-      dataIndex: 'sessionCreatedBy',
-      width: 160,
-      render: (value: string | null) => {
-        const { display, raw } = displayCreator(value);
-        if (!raw) return <Text type="secondary">—</Text>;
-        return <Tooltip title={raw}><Text>{display}</Text></Tooltip>;
-      },
-    },
-    {
-      title: t('agents.grantInventory.col.tool'),
-      dataIndex: 'toolName',
-      width: 180,
-      render: (toolName: string) => <Text code>{toolName}</Text>,
-    },
-    {
-      title: t('agents.grantInventory.col.policyState'),
-      key: 'policyState',
-      width: 170,
-      render: (_, row) => {
-        const state = row.policyState;
-        const tone = state === 'current' ? 'green' : state === 'stale' ? 'orange' : 'default';
-        const label = state === 'current'
-          ? t('agents.grantInventory.policy.current')
-          : state === 'stale'
-            ? t('agents.grantInventory.policy.stale')
-            : t('agents.grantInventory.policy.unknown');
-        return (
-          <Space size={4} wrap>
-            <Tag color={tone}>{label}</Tag>
-            {row.usable === false && <Tag>{t('agents.grantInventory.usableFalse')}</Tag>}
-          </Space>
-        );
-      },
-    },
-    {
-      title: t('agents.grantInventory.col.expiresAt'),
-      dataIndex: 'expiresAt',
-      width: 180,
-      render: (value: string | null) => {
-        if (!value) return <Text type="secondary">—</Text>;
-        return <Text type={within24h(value) ? 'warning' : undefined}>{formatDateTime(value)}</Text>;
-      },
-    },
-    {
-      title: t('agents.grantInventory.col.decidedBy'),
-      dataIndex: 'decidedBy',
-      width: 140,
-      render: (value: string | null) => value ?? '—',
-    },
-    {
-      title: t('agents.grantInventory.col.action'),
-      key: 'action',
-      width: 110,
-      render: (_, row) => (
-        <Link to={agentSessionUrl(row.sessionId, { tab: 'approvals' })}>
-          {t('agents.grantInventory.viewSession')}
-        </Link>
-      ),
-    },
-  ];
+  const hasFilter = Boolean(username || toolName || policyState);
+  const columns = buildGrantColumns(t);
 
   // 首拍失败且无旧数据：整页错误态 + 重试；刷新在途 / 刷新失败保留旧表格。
   if (error && !data) {
@@ -259,47 +168,25 @@ export default function AgentGrantsPage() {
         />
       )}
 
-      <div className="cx-grid" style={{ marginTop: 12 }}>
-        {cards.map((card) => (
-          <div key={card.key} className="cx-kpi cx-col-3">
-            <div className="cx-kpi-label"><span>{card.label}</span></div>
-            <div className="cx-kpi-value"><span className="ui09-kpi-stat">{card.value}</span></div>
-          </div>
-        ))}
-      </div>
+      <GrantKpiCards summary={summary} policyState={policyState} onSelect={applyPolicyState} />
 
       <section className="cx-card cx-res-panel">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSearch();
-          }}
-        >
-          <div className="cx-toolbar-row" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Input
-              placeholder={t('agents.grantInventory.filter.usernamePlaceholder')}
-              value={usernameDraft}
-              allowClear
-              style={{ width: 220, maxWidth: '100%' }}
-              onChange={(e) => setUsernameDraft(e.target.value)}
-            />
-            <Input
-              placeholder={t('agents.grantInventory.filter.toolNamePlaceholder')}
-              value={toolNameDraft}
-              allowClear
-              style={{ width: 220, maxWidth: '100%' }}
-              onChange={(e) => setToolNameDraft(e.target.value)}
-            />
-            <Button type="primary" htmlType="submit">{t('agents.grantInventory.filter.search')}</Button>
-            <Button onClick={handleReset}>{t('agents.grantInventory.filter.reset')}</Button>
-          </div>
-        </form>
+        <GrantFilters
+          usernameDraft={usernameDraft}
+          toolNameDraft={toolNameDraft}
+          onUsernameDraft={setUsernameDraft}
+          onToolNameDraft={setToolNameDraft}
+          onSearch={handleSearch}
+          onReset={handleReset}
+          policyState={policyState}
+          onClearPolicy={() => applyPolicyState(undefined)}
+        />
 
         <div className="cx-card-body cx-card-body--table">
           {loading && !data ? (
             <PageSkeleton variant="table" rows={6} />
           ) : (
-          <Table<AgentGrantInventoryItem>
+          <Table
             rowKey="approvalKey"
             size="middle"
             loading={loading}
@@ -324,7 +211,12 @@ export default function AgentGrantsPage() {
             }}
             locale={{
               emptyText: (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('agents.grantInventory.empty')} />
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={hasFilter
+                    ? t('agents.grantInventory.emptyFiltered')
+                    : t('agents.grantInventory.empty')}
+                />
               ),
             }}
           />

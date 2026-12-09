@@ -385,12 +385,14 @@ export const agentApi = {
     pageSize?: number;
     username?: string;
     toolName?: string;
+    policyState?: 'current' | 'stale' | 'unknown';
   }): Promise<AgentGrantInventoryResponse> => {
     const query: Record<string, string | number> = {};
     if (params?.page !== undefined) query.page = params.page;
     if (params?.pageSize !== undefined) query.pageSize = params.pageSize;
     if (params?.username) query.username = params.username;
     if (params?.toolName) query.toolName = params.toolName;
+    if (params?.policyState) query.policyState = params.policyState;
     return client.get('/agent/grants', Object.keys(query).length > 0 ? { params: query } : undefined) as Promise<AgentGrantInventoryResponse>;
   },
   /**

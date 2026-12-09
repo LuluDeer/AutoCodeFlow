@@ -78,6 +78,23 @@ describe("R309 · AgentGrantInventoryQueryDto 校验", () => {
       validate(AgentGrantInventoryQueryDto, { preview: "x" }),
     ).rejects.toThrow(BadRequestException);
   });
+
+  it("② policyState 三个合法枚举值通过校验；非法值与空串 → 400", async () => {
+    for (const legal of ["current", "stale", "unknown"] as const) {
+      const ok = await validate(AgentGrantInventoryQueryDto, {
+        policyState: legal,
+      });
+      expect(ok.policyState).toBe(legal);
+    }
+
+    await expect(
+      validate(AgentGrantInventoryQueryDto, { policyState: "weird" }),
+    ).rejects.toThrow(BadRequestException);
+    // 空串过不了 IsIn（不静默回落），如实按校验结果断言 400。
+    await expect(
+      validate(AgentGrantInventoryQueryDto, { policyState: "" }),
+    ).rejects.toThrow(BadRequestException);
+  });
 });
 
 describe("R309 · AgentGrantInventoryController 委托", () => {

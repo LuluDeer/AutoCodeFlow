@@ -404,6 +404,78 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
     );
   });
 
+  it("⑦ policyState 三态过滤：items/total 随状态收窄；三次 summary 完全相同且为全集口径", async () => {
+    const byState: Record<
+      string,
+      { items: string[]; total: number; summary: Record<string, number> }
+    > = {};
+    for (const state of ["current", "stale", "unknown"] as const) {
+      const { body } = await fetchGrants({
+        username: actorA,
+        policyState: state,
+      });
+      byState[state] = {
+        items: body.items.map((r: { approvalKey: string }) => r.approvalKey),
+        total: body.total,
+        summary: body.summary,
+      };
+    }
+
+    // current：仅指纹一致行。
+    expect([...byState.current.items].sort()).toEqual([keyCurrent]);
+    expect(byState.current.total).toBe(1);
+    // stale：哨兵指纹行 + NULL 指纹行都在（NULL 归 stale）。
+    expect([...byState.stale.items].sort()).toEqual(
+      [keyNullFp, keyStale].sort(),
+    );
+    expect(byState.stale.total).toBe(2);
+    // unknown：快照可用时此态不可达，恒 0 行。
+    expect(byState.unknown.items).toEqual([]);
+    expect(byState.unknown.total).toBe(0);
+
+    // 三次 summary 钉死为全集口径（owner A：total=3 / current=1 / stale=2 / unknown=0），
+    // 不随 policyState 跳动。
+    const fullSummary = {
+      total: 3,
+      current: 1,
+      stale: 2,
+      unknown: 0,
+      expiringSoon: 1,
+    };
+    expect(byState.current.summary).toEqual(fullSummary);
+    expect(byState.stale.summary).toEqual(fullSummary);
+    expect(byState.unknown.summary).toEqual(fullSummary);
+  });
+
+  it("⑧ policyState 与 username/toolName 是 AND 关系；summary 仍按 username/toolName 全集", async () => {
+    const combo = await fetchGrants({
+      username: actorA,
+      toolName: "stop_deployment",
+      policyState: "stale",
+    });
+    // stop_deployment 的 stale 行只有哨兵那行；NULL 指纹行是 rollback_pipeline，被 toolName 排除。
+    expect(
+      combo.body.items.map((r: { approvalKey: string }) => r.approvalKey),
+    ).toEqual([keyStale]);
+    expect(combo.body.total).toBe(1);
+    // summary 只按 username+toolName 全集：current(keyCurrent) + stale(keyStale) = 2。
+    expect(combo.body.summary).toMatchObject({
+      total: 2,
+      current: 1,
+      stale: 1,
+      unknown: 0,
+    });
+  });
+
+  it("⑨ 非法 policyState=weird → 400；响应不回显入参原文", async () => {
+    const res = await request(app.getHttpServer())
+      .get("/agent/grants?policyState=weird")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(res.status).toBe(400);
+    const serialized = JSON.stringify(res.body);
+    expect(serialized).not.toContain("weird");
+  });
+
   it("⑥ 鉴权：无 token 401；低权 USER 403", async () => {
     const noToken = await request(app.getHttpServer()).get("/agent/grants");
     expect(noToken.status).toBe(401);
