@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 307 轮 · 撤销会话授权支持可选原因并写入审计历史）
+
+**一句话：撤销会话级免审授权从「谁在何时撤了」升级为「为什么撤」——操作者在确认框里可选填 ≤200 字原因，原因经全仓唯一的 `sanitizeSecrets` 脱敏后只写进 append-only `audit_logs.detail.reason`，会话内历史面板新增「撤销原因」列直接可读。零迁移、零新依赖、撤销语义不变。**
+
+- **零迁移口径**：`agent_approvals` **不加列**，原因只落 `audit_logs.detail.reason`（jsonb 自由结构）。旧审计行没有该键 ⇒ 历史读面 `reason: null` ⇒ 前端渲染 `—`。撤销的响应形状逐字未变，**不回显 reason**（不新增出域字段）。
+- **写端（`runtime/agent-grant-revoke-reason.ts`，新建 37 行 / 15 非注释 / 2 exports）**：`normalizeRevokeReason` 顺序固定 **脱敏 → trim → 判空**——复用 `common/utils/sanitize-secrets.util.ts`（不自写第二套脱敏），脱敏后空串 ⇒ `undefined` ⇒ 审计 `detail` 里**键不存在**（不是 `null`，便于区分「未填」与「填了空」）。1..200 的长度校验交给全局 `ValidationPipe` 400，**不静默截断**。
+- **读端**：`readRevokeReason` 只做宽松回落（非字符串 / 缺失 / 空串 / >200 的历史脏数据 ⇒ `null`，不抛），**不二次脱敏**（写入侧已脱敏，重跑会双重改写）。
+- **职责外提**：两个纯函数外提到 `runtime/agent-grant-revoke-reason.ts`，controller 只调用（`+26` 行全是端点接线：两处可选 `@Body`、两处归一化调用、两个请求 DTO import、历史投影一行）。**controller 基线按官方 `scanSource` 实测值 1286→1303 重签**（`why` 写明外提事实与回滚值 1286，分支密度 17.1→17.0），未用抬高 `maxLines` 吞新增。
+- **DTO 命名避让**：`agent-session-grant-revoke.dto.ts` 里已有**响应**类 `AgentSessionGrantRevokeResponseDto`，请求体单独落在 `dto/agent-session-grant-revoke-reason.dto.ts`（`AgentSessionGrantRevokeDto` / `AgentSessionGrantRevokeStaleRequestDto`，各只有 `@IsOptional @IsString @MaxLength(200) reason?`），响应类名字与字段一字未改。
+- **旧请求兼容**：两个撤销端点 body **可省略**（`@ApiBody({ required: false })`）；前端 `revokeSessionGrant(id,key,reason?)` / `revokeStaleSessionGrants(id,reason?)` 只在 trim 后非空时发 `{ reason }`，留空保持改造前的**无 body** POST（不发 `{}`）。
+- **前端**：`SessionGrantsPanel` 单行/批量两个确认框各加一个可选 `Input.TextArea`（`maxLength=200` + `showCount` + `aria-label="撤销原因"` + 「请勿填写密钥 / 令牌」提示）。`Modal.confirm` 的 content 挂命令式独立渲染树、面板闭包读不到键入值，故受控 state 收在内部子组件 `RevokeReasonField`、当前值经 `reasonRef` 回写，`onOk` 回读——单行/批量各一个 ref 不串味。`SessionGrantRevocationsPanel` 新增「撤销原因」列（ellipsis + Tooltip 全文，`null` ⇒ `—`），`scroll.x` 760→**1020**（原 5 列 760 + 原因列 240，留内边距）。
+- **前后端 e2e 证据（分层，不互相代替）**：
+  - 真栈（§4.4 第 3 级，真 AppModule + 真 PG `autoflow_test` + 真 Redis + supertest）：`test/agent-session-grant-revoke-stale-http.e2e-spec.ts` 扩到 **6 例全绿（3.5s）**。落库实测 `detail.reason`：批量两行同为 `"策略收紧，批量收回"`、单行 `"单行撤销，含前后空格"`（首尾空格已 trim）、脱敏行 `"排查失败，token=[REDACTED]"`（原凭据未落库）、省略/纯空格两行 `detail` **无 `reason` 键**；二次批量 `0/0` 且审计行数不变。400 实测均为静态校验文案、**不回显入参原文**：超长 `reason must be shorter than or equal to 200 characters`、非字符串 `reason must be a string`、未知字段 `property foo should not exist`。
+  - 浏览器（§4.4 第 4 级，真实 `vite build` + `vite preview` + Chromium）：R305 用例先在确认框 `getByLabel('撤销原因').fill('浏览器验收：策略收紧')` 再点确认，`postDataJSON()` 实测 `{ reason: '浏览器验收：策略收紧' }`，重载重挂载后历史行原因单元格实测同值、撤销人 `admin` 与更早历史行仍在；对照组走单行撤销、输入框保持空，`postData()` 实测 **`null`**，历史原因单元格实测 `—`。全量 **连续两次 5 passed（21.5s / 21.6s）**，收口后 lead 独立复跑 **5 passed / 21.3s**。`force` 零使用、`test.skip`/`retries` 零新增、窄屏 `toBeInViewport()` 与 boundingBox 层级断言一字未改。
+- **门禁（本机实测，逐项 exit 0）**：`make check NO_SYNC=1 FILES=…` **7/7 项全通过**（typecheck api×2 / web、lint api/web、test api/web，194 例前端相邻用例）；后端 `modules/agent` 全量 **1625 passed / 2 skipped**；admin-web 全量 `vitest` **4317 passed / 1 skipped**；`check:size-caps`（官方 `scanSource` 实测 controller `nonCommentLines=1303`，与基线相等）、`check:api-i18n`（2621 中文节点全有英文）、`check:api-reference`（301 路径、附录与 openapi 逐字节一致）、`check:web-type-drift`（手写类型 187 处持平）、`check:docs` 全 0；OpenAPI 链 `openapi:export → gen:api-types → gen:api-reference` 重生成（两个可选 requestBody + `AgentSessionGrantRevocationDto.reason: string|null`）。
+- **本轮发现的两个既有隐患（未在本轮改产品代码，入后续队列）**：
+  1. **历史面板切 tab 不重拉**——antd 非激活页签保持挂载，`SessionGrantRevocationsPanel` 只在挂载时取数；R305 浏览器例原断言「stale 行出现在历史」因此被**双重遮蔽**（切 tab 没重拉 + 三个 `aprs-1fc…` 前 8 位短码同文）。R307 改用 `page.reload()` 强制重挂载 + 按工具名二次消歧，**既保留又加固**了断言；正确修法应是给历史面板接外部刷新信号（同 R301 给授权面板接 `refreshToken` 的做法）。
+  2. **`page.waitForRequest` 早于 route handler 体 resolve**——直接读留痕数组会撞竞态（基线靠 `expect.poll` 侥幸不撞）。R307 一律用 `expect.poll` 等 handler 跑完再读留痕。
+- **验收边界**：真栈层证明「原因进审计、能原样（已脱敏）读回、超长 400 不截断」；浏览器层的后端仍是**离线 route 夹具**，证明的是真实构建产物里用户路径可达、POST body 与历史 DOM 符合契约，不证明真实 Nest/PG（那由真栈 spec 覆盖）。`audit_logs` 保留期（当前 180 天）决定原因可追溯窗口，不是永久归档；原因无 DB 列约束，靠「写端 DTO 400 + 读端宽松回落」两侧夹住。
+
 ## 本次交接（2026-12-10 第 306 轮 · 审批页授权面板下沉 + 窄屏审批视图修复）
 
 **一句话：R302/R303 把「本会话免审授权」「撤销历史」两块治理信息挂到了审批 tab 的**表格上方**——桌面看不出来，390px 下它占满首屏、把真正的待办审批行挤出视口，既有的窄屏用例因此 `toBeInViewport()` 超时。本轮把两块面板下沉到审批表/空态**下方**，并给两张表加横向滚动。**

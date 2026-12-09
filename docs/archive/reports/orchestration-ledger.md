@@ -2698,6 +2698,17 @@
 - 验收：全量 playwright 连跑 3 次 **5 passed**（19.7 / 19.3 / 19.8s）；admin-web vitest **4310 passed / 1 skipped**；`make check` 3/3；size-caps 0。提交 `d1f56d27b`（develop 未 push）。
 - 更正：R305 段的「5 passed」标注为 organizer 单次观测，稳定结论以 lead 独立复跑为准（已在该段追加更正，不改原文）。
 
+### Round 326 — 2026-12-10（撤销会话授权支持可选原因并写入审计历史）
+
+- 输入：`r307-revoke-reason`（用户口径：撤销从「谁在何时撤了」升级为「为什么撤」；零迁移；旧请求兼容；超长 400 不截断）。
+- 安全口径（lead 追加，优先于「原样落库」）：reason 是自由文本，落 `audit_logs.detail.reason` 前必须过既有 `sanitizeSecrets(reason, { maxLength: 200 })`，再 trim/判空；不自写第二套脱敏；前端提示「请勿填写密钥 / 令牌」；历史展示已脱敏文本。
+- 质量控制（lead 追加）：不许靠抬高 controller `maxLines` 吞新增。`normalizeRevokeReason` / `readRevokeReason` 外提到 `apps/admin-api/src/modules/agent/runtime/agent-grant-revoke-reason.ts`（37 行 / 15 非注释 / 2 exports），controller 只调用；controller 基线按官方 `scanSource` 实测 **1286→1303** 重签（why 记载外提事实与回滚值 1286，分支密度 17.1→17.0），未保留虚高值。
+- 后端：新 `dto/agent-session-grant-revoke-reason.dto.ts`（`AgentSessionGrantRevokeDto` / `AgentSessionGrantRevokeStaleRequestDto`，各仅可选 `reason`，`@MaxLength(200)`）；两端点可选 `@Body`（`required:false`）；`recordGrantRevokeAudit(row,user,reason?)` 仅非空写 `detail.reason`（键缺失 vs null 区分）；历史 DTO 增 `reason: string|null`，`readRevokeReason` 宽松回落不抛、不二次脱敏。零迁移、零新依赖。
+- 前端：`api/agent.ts` 两个撤销函数只在 trim 后非空才发 `{ reason }`（留空保持无 body POST）；两个 `Modal.confirm` 加可选 `Input.TextArea`（`maxLength=200` / `showCount` / `aria-label="撤销原因"`），受控 state 收在 `RevokeReasonField` 子组件、经 ref 回写供 `onOk` 回读；撤销历史面板加「撤销原因」列（ellipsis + Tooltip，null ⇒ `—`），`scroll.x` 760→1020；i18n zh/en 成对补 5 键（含「请勿填写密钥 / 令牌」）。
+- 证据分层：真栈 e2e（第 3 级）6 例全绿 3.5s——批量两行审计同 reason、单行 trim、`token=abc123456` 脱敏为 `[REDACTED]` 未落原值、省略/纯空格不写键、400 三态不回显原文、二次批量 0/0 且审计不新增；浏览器 e2e（第 4 级）R305 例扩展为「填原因 → POST body 含 reason → 历史显示原因」+ 单行无原因对照（`postData()` 为 `null`、历史 `—`），全量连续两次 5 passed（21.5 / 21.6s），lead 独立复跑 5 passed / 21.3s。
+- 验收：`make check` 7/7；后端 `modules/agent` 1625 passed / 2 skipped；admin-web vitest 4317 passed / 1 skipped；size-caps / api-i18n / api-reference / web-type-drift / docs 全 0；OpenAPI 链重生成（两个可选 requestBody + `reason: string|null`）。
+- 既有隐患（入后续队列）：① 撤销历史面板切 tab 不重拉（antd 非激活页签保持挂载）+ `aprs-` 派生键前 8 位短码同文，曾双重遮蔽 R305 的「历史出现」断言——本轮用 `page.reload()` + 工具名消歧加固，正确修法是给面板接外部刷新信号；② `page.waitForRequest` 早于 route handler 体 resolve，读留痕必须用 `expect.poll`。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
