@@ -20,6 +20,18 @@ const USER = {
   isActive: true,
 } as const;
 
+const matchWhere = (where: any, row: any): boolean => {
+  for (const [k, cond] of Object.entries(where ?? {})) {
+    if (cond && typeof cond === "object" && "type" in cond) {
+      const op = cond as { type: string; value: unknown };
+      if (op.type === "not" && row[k] === op.value) return false;
+      continue;
+    }
+    if (row[k] !== cond) return false;
+  }
+  return true;
+};
+
 const makeRepos = () => {
   const rows: any[] = [];
   const versions: any[] = [];
@@ -35,10 +47,14 @@ const makeRepos = () => {
     ),
     findAndCount: jest.fn(async () => [rows, rows.length]),
     update: jest.fn(async (where: any, patch: any) => {
+      let affected = 0;
       rows.forEach((r) => {
-        if (r.id === where.id) Object.assign(r, patch);
+        if (matchWhere(where, r)) {
+          Object.assign(r, patch);
+          affected += 1;
+        }
       });
-      return { affected: 1 };
+      return { affected };
     }),
   };
   const versionRepo: any = {
@@ -108,10 +124,11 @@ describe("EmployeeService", () => {
     const archived = await service.archive("emp-1", USER as any);
 
     expect(archived.status).toBe("archived");
-    expect(repo.update).toHaveBeenCalledWith(
-      { id: "emp-1" },
-      { status: "archived" },
-    );
+    // ADR-026：归档是条件写（status NOT archived），重复归档幂等。
+    const where = repo.update.mock.calls[0][0];
+    expect(where.id).toBe("emp-1");
+    expect(where.status?.type).toBe("not");
+    expect(repo.update.mock.calls[0][1]).toEqual({ status: "archived" });
     // D2：enabled=true 的触发器一律置 false（不删行）
     expect(triggerRepo.update).toHaveBeenCalledWith(
       { employeeId: "emp-1", enabled: true },
@@ -132,6 +149,17 @@ describe("EmployeeService", () => {
     await expect(service.archive("emp-1", USER as any)).resolves.toBeDefined();
     await expect(service.archive("emp-1", USER as any)).resolves.toBeDefined();
     expect(triggerRepo.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("update：条件写把读取时刻的状态带进 WHERE（ADR-026）", async () => {
+    rows.push({ id: "emp-1", name: "旧名", status: "published" });
+
+    await service.update("emp-1", { name: "新名" });
+
+    expect(repo.update).toHaveBeenCalledWith(
+      { id: "emp-1", status: "published" },
+      { name: "新名" },
+    );
   });
 
   it("列表：已发布员工回填 currentVersion 轻量快照，未发布为 null；只查一次版本表（非 N+1）", async () => {

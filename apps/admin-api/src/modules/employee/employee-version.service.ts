@@ -1,10 +1,4 @@
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  BadRequestException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, Repository, Not } from "typeorm";
 import { Employee } from "./entities/employee.entity";
@@ -12,8 +6,11 @@ import {
   EmployeeVersion,
   EmployeeVersionStatus,
 } from "./entities/employee-version.entity";
+import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { AuditService } from "../audit/audit.service";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import { AppError } from "../../common/errors/app-error";
+import { ErrorCode } from "../../common/errors/error-codes";
 import { EmployeeTriggerService } from "./trigger/employee-trigger.service";
 import {
   CreateEmployeeVersionDto,
@@ -64,7 +61,10 @@ export class EmployeeVersionService {
     const version = await this.versionRepo.findOne({
       where: { id: vid, employeeId },
     });
-    if (!version) throw new NotFoundException(`版本 ${vid} 不存在`);
+    if (!version)
+      throw new AppError(ErrorCode.EMPLOYEE_VERSION_NOT_FOUND, {
+        versionId: vid,
+      });
     return version;
   }
 
@@ -76,7 +76,7 @@ export class EmployeeVersionService {
   ): Promise<EmployeeVersion> {
     const employee = await this.requireEmployee(employeeId);
     if (employee.status === "archived") {
-      throw new BadRequestException("已归档的员工不可再创建版本");
+      throw new AppError(ErrorCode.EMPLOYEE_ARCHIVED_CANNOT_CREATE_VERSION);
     }
 
     const maxVersion = await this.versionRepo.maximum("version", {
@@ -107,7 +107,9 @@ export class EmployeeVersionService {
   ): Promise<EmployeeVersion> {
     const version = await this.findVersion(employeeId, vid);
     if (version.status !== "draft") {
-      throw new BadRequestException("仅草稿版本可编辑");
+      throw new AppError(ErrorCode.EMPLOYEE_VERSION_NOT_DRAFT, {
+        action: "编辑",
+      });
     }
 
     const patch: Partial<EmployeeVersion> = {};
@@ -123,7 +125,16 @@ export class EmployeeVersionService {
       patch.approvalPolicy = dto.approvalPolicy ?? {};
     if (dto.changelog !== undefined) patch.changelog = dto.changelog ?? null;
 
-    await this.versionRepo.update({ id: vid }, patch);
+    // ADR-026：条件写只命中仍是 draft 的版本；并发发布/编辑导致 0 行 ⇒ 业务 400。
+    const result = await this.versionRepo.update(
+      { id: vid, employeeId, status: "draft" },
+      patch,
+    );
+    if (!result.affected) {
+      throw new AppError(ErrorCode.EMPLOYEE_VERSION_NOT_DRAFT, {
+        action: "编辑",
+      });
+    }
     return this.findVersion(employeeId, vid);
   }
 
@@ -136,11 +147,13 @@ export class EmployeeVersionService {
     const employee = await this.requireEmployee(employeeId);
     // 与 createDraft 的归档守卫对称：归档员工已冻结，草稿也不允许再发布。
     if (employee.status === "archived") {
-      throw new BadRequestException("已归档的员工不可发布版本");
+      throw new AppError(ErrorCode.EMPLOYEE_ARCHIVED_CANNOT_PUBLISH);
     }
     const version = await this.findVersion(employeeId, vid);
     if (version.status !== "draft") {
-      throw new BadRequestException("仅草稿版本可发布");
+      throw new AppError(ErrorCode.EMPLOYEE_VERSION_NOT_DRAFT, {
+        action: "发布",
+      });
     }
     await this.publishVersion(employee, version, user);
     return this.findVersion(employeeId, vid);
@@ -150,6 +163,9 @@ export class EmployeeVersionService {
    * 发布落地步骤（切片 B 插桩边界）。
    *
    * 顺序：
+   *  ⓪ 发布前置复核：既有 `status='active'` 且 `capability_subset` 非空的 grant，
+   *     其子集必须被新版本 `capabilitySet` 覆盖；否则 409 `EMPLOYEE_GRANT_PUBLISH_BLOCKED`
+   *     （不做静默撤销；撤销 grant 后可再次发布）；
    *  ① 新版本置 `published`（记录操作人 / 发布时刻）；
    *  ② 同员工其余 `published` 版本置 `deprecated`（排除新版本自身）；
    *  ③ 员工 `current_version_id` 指向新版本、`status='published'`；
@@ -174,16 +190,46 @@ export class EmployeeVersionService {
     await this.dataSource.transaction(async (manager) => {
       const versionRepo = manager.getRepository(EmployeeVersion);
       const employeeRepo = manager.getRepository(Employee);
+      const grantRepo = manager.getRepository(EmployeeGrant);
 
-      // ① 新版本置 published
-      await versionRepo.update(
-        { id: version.id },
+      // ⓪ 发布前置复核：既有 active grant 的收窄子集必须仍被新版本覆盖。
+      //    触发器只在 grant 行写入时校验「⊆ 员工当前发布版本」，发布把
+      //    capability_set 收窄会让既有 grant 瞬间越岗（迁移 1790000000211 头注
+      //    「本触发器不覆盖的缺口」）。这里在**写状态之前**拒绝，不静默撤销 grant。
+      const activeGrants = await grantRepo.find({
+        where: { employeeId: employee.id, status: "active" },
+        order: { grantedAt: "ASC", id: "ASC" },
+      });
+      const newCapabilitySet = new Set(version.capabilitySet ?? []);
+      const blocking = activeGrants.filter(
+        (grant) =>
+          (grant.capabilitySubset?.length ?? 0) > 0 &&
+          !grant.capabilitySubset.every((key) => newCapabilitySet.has(key)),
+      );
+      if (blocking.length > 0) {
+        const shown = blocking.slice(0, 10).map((grant) => grant.id);
+        const grantIds =
+          blocking.length > 10 ? `${shown.join(", ")} …` : shown.join(", ");
+        throw new AppError(ErrorCode.EMPLOYEE_GRANT_PUBLISH_BLOCKED, {
+          count: blocking.length,
+          grantIds,
+        });
+      }
+
+      // ① 新版本置 published（条件写：读到的 draft 必须仍是 draft）
+      const publishResult = await versionRepo.update(
+        { id: version.id, status: "draft" },
         {
           status: "published",
           publishedBy: user?.username ?? null,
           publishedAt: now,
         },
       );
+      if (!publishResult.affected) {
+        throw new AppError(ErrorCode.EMPLOYEE_VERSION_NOT_DRAFT, {
+          action: "发布",
+        });
+      }
 
       // ② 旧 published 版本置 deprecated（排除刚发布的新版本）
       await versionRepo.update(
@@ -191,9 +237,9 @@ export class EmployeeVersionService {
         { status: "deprecated" as EmployeeVersionStatus },
       );
 
-      // ③ 员工指针与状态
-      await employeeRepo.update(
-        { id: employee.id },
+      // ③ 员工指针与状态（条件写：并发归档的 0 行必须让整笔发布回滚）
+      const employeeResult = await employeeRepo.update(
+        { id: employee.id, status: Not("archived") },
         {
           currentVersionId: version.id,
           status: "published",
@@ -201,6 +247,9 @@ export class EmployeeVersionService {
           publishedAt: now,
         },
       );
+      if (!employeeResult.affected) {
+        throw new AppError(ErrorCode.EMPLOYEE_ARCHIVED_CANNOT_PUBLISH);
+      }
 
       // SLICE-B HOOK：触发器同步（停用旧触发器 → 按新版本 trigger_config 插入
       // 新行）。参与同一事务：把 manager 传下去，事务内写走 manager 的仓储。
@@ -225,7 +274,10 @@ export class EmployeeVersionService {
     const employee = await this.employeeRepo.findOne({
       where: { id: employeeId },
     });
-    if (!employee) throw new NotFoundException(`员工 ${employeeId} 不存在`);
+    if (!employee)
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, {
+        employeeId,
+      });
     return employee;
   }
 

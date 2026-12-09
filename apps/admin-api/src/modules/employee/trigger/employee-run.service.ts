@@ -1,10 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 import { InjectQueue } from "@nestjs/bullmq";
@@ -16,6 +10,8 @@ import {
   type AgentJobData,
 } from "../../agent/runtime/agent.processor";
 import { AuditService } from "../../audit/audit.service";
+import { AppError } from "../../../common/errors/app-error";
+import { ErrorCode } from "../../../common/errors/error-codes";
 import { Employee } from "../entities/employee.entity";
 import { EmployeeVersion } from "../entities/employee-version.entity";
 import { EmployeeTrigger } from "../entities/employee-trigger.entity";
@@ -71,13 +67,17 @@ export class EmployeeRunService {
       where: { id: trigger.employeeId },
     });
     if (!employee)
-      throw new NotFoundException(`员工 ${trigger.employeeId} 不存在`);
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, {
+        employeeId: trigger.employeeId,
+      });
 
     const version = await this.versionRepo.findOne({
       where: { id: trigger.employeeVersionId },
     });
     if (!version)
-      throw new NotFoundException(`版本 ${trigger.employeeVersionId} 不存在`);
+      throw new AppError(ErrorCode.EMPLOYEE_VERSION_NOT_FOUND, {
+        versionId: trigger.employeeVersionId,
+      });
 
     // 员工生命周期兜底（防御层）：archived/draft 员工一律跳过，不建会话、不入队、
     // 不写审计。切片 A 归档路径会置触发器 enabled=false；这里兜住手工改库或未来
@@ -108,7 +108,9 @@ export class EmployeeRunService {
       const known = new Set(existing.map((c) => c.key));
       const missing = capabilitySet.filter((k) => !known.has(k));
       if (missing.length > 0) {
-        throw new BadRequestException(`能力 key 不存在: ${missing.join(", ")}`);
+        throw new AppError(ErrorCode.EMPLOYEE_CAPABILITY_NOT_FOUND, {
+          keys: missing.join(", "),
+        });
       }
     }
 

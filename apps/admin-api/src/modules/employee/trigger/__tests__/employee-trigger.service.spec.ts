@@ -42,6 +42,12 @@ const matchWhere = (where: any, row: FakeTrigger): boolean => {
       }
       continue;
     }
+    if (cond instanceof Date) {
+      const cell = row[k as keyof FakeTrigger] as Date | null;
+      if (!(cell instanceof Date) || cell.getTime() !== cond.getTime())
+        return false;
+      continue;
+    }
     if (row[k as keyof FakeTrigger] !== cond) return false;
   }
   return true;
@@ -58,9 +64,14 @@ const makeRepos = () => {
       return t;
     }),
     update: jest.fn(async (where: any, patch: Partial<FakeTrigger>) => {
+      let affected = 0;
       triggers.forEach((r) => {
-        if (matchWhere(where, r)) Object.assign(r, patch);
+        if (matchWhere(where, r)) {
+          Object.assign(r, patch);
+          affected += 1;
+        }
       });
+      return { affected };
     }),
     find: jest.fn(async ({ where, order, take }: any) => {
       const rows = triggers.filter((r) => matchWhere(where, r));
@@ -155,6 +166,19 @@ describe("EmployeeTriggerService", () => {
       },
     ],
   } as unknown as EmployeeVersion;
+
+  it("(c0) @Cron 方法体门禁：非 leader 时连 scanDueBody 都不进入", async () => {
+    scheduler.getStats.mockReturnValue({ isLeader: false });
+    const bodySpy = jest.spyOn(
+      service as unknown as { scanDueBody: () => Promise<void> },
+      "scanDueBody",
+    );
+
+    await service.scanDue();
+
+    expect(bodySpy).not.toHaveBeenCalled();
+    expect(runService.execute).not.toHaveBeenCalled();
+  });
 
   it("(a) 发布 v2：v1 触发器全停用，新触发器指向 v2", async () => {
     seedTrigger(triggers, { employeeVersionId: "v1" });
@@ -306,6 +330,41 @@ describe("EmployeeTriggerService", () => {
 
     expect(runService.execute).not.toHaveBeenCalled();
     expect(draft.lastRunAt).toBeNull();
+  });
+
+  it("(c8) 条件写：推进 next_run_at 时带读取时刻的 next_run_at 谓词（ADR-026）", async () => {
+    const originalNextRunAt = new Date(Date.now() - 60_000);
+    seedTrigger(triggers, { id: "t-cond", nextRunAt: originalNextRunAt });
+
+    await service.scanDue();
+
+    const call = triggerRepo.update.mock.calls.find(
+      (args: any[]) => args[0].id === "t-cond",
+    );
+    expect(call).toBeDefined();
+    expect((call![0].nextRunAt as Date).getTime()).toBe(
+      originalNextRunAt.getTime(),
+    );
+
+    // 非 published 分支（advanceNextRunAt）：条件还包含 enabled=true。
+    employees.push({ id: "emp-archived-2", status: "archived" } as Employee);
+    const archivedNextRunAt = new Date(Date.now() - 120_000);
+    seedTrigger(triggers, {
+      id: "t-cond-archived",
+      employeeId: "emp-archived-2",
+      nextRunAt: archivedNextRunAt,
+    });
+
+    await service.scanDue();
+
+    const archivedCall = triggerRepo.update.mock.calls.find(
+      (args: any[]) => args[0].id === "t-cond-archived",
+    );
+    expect(archivedCall).toBeDefined();
+    expect(archivedCall![0].enabled).toBe(true);
+    expect((archivedCall![0].nextRunAt as Date).getTime()).toBe(
+      archivedNextRunAt.getTime(),
+    );
   });
 
   it("(c7) 回归：published 员工的到期触发器照常执行", async () => {

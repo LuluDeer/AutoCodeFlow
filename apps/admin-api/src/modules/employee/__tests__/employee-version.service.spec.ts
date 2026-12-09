@@ -5,6 +5,7 @@ import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { EmployeeVersionService } from "../employee-version.service";
 import { Employee } from "../entities/employee.entity";
 import { EmployeeVersion } from "../entities/employee-version.entity";
+import { EmployeeGrant } from "../entities/employee-grant.entity";
 import { AuditService } from "../../audit/audit.service";
 import { EmployeeTriggerService } from "../trigger/employee-trigger.service";
 
@@ -40,6 +41,7 @@ const matchWhere = (where: any, row: any): boolean => {
 const makeRepos = () => {
   const employees: any[] = [];
   const versions: any[] = [];
+  const grants: any[] = [];
 
   const employeeRepo: any = {
     findOne: jest.fn(
@@ -47,10 +49,14 @@ const makeRepos = () => {
         employees.find((r) => r.id === where.id) ?? null,
     ),
     update: jest.fn(async (where: any, patch: any) => {
+      let affected = 0;
       employees.forEach((r) => {
-        if (matchWhere(where, r)) Object.assign(r, patch);
+        if (matchWhere(where, r)) {
+          Object.assign(r, patch);
+          affected += 1;
+        }
       });
-      return { affected: 1 };
+      return { affected };
     }),
   };
 
@@ -71,25 +77,37 @@ const makeRepos = () => {
       return rows;
     }),
     update: jest.fn(async (where: any, patch: any) => {
+      let affected = 0;
       versions.forEach((r) => {
-        if (matchWhere(where, r)) Object.assign(r, patch);
+        if (matchWhere(where, r)) {
+          Object.assign(r, patch);
+          affected += 1;
+        }
       });
-      return { affected: 1 };
+      return { affected };
     }),
     maximum: jest.fn(async (col: keyof EmployeeVersion) =>
       versions.length ? Math.max(...versions.map((r) => Number(r[col]))) : null,
     ),
   };
 
-  return { employeeRepo, versionRepo, employees, versions };
+  const grantRepo: any = {
+    find: jest.fn(async ({ where }: any) =>
+      grants.filter((r) => matchWhere(where, r)),
+    ),
+  };
+
+  return { employeeRepo, versionRepo, grantRepo, employees, versions, grants };
 };
 
 describe("EmployeeVersionService", () => {
   let service: EmployeeVersionService;
   let employeeRepo: ReturnType<typeof makeRepos>["employeeRepo"];
   let versionRepo: ReturnType<typeof makeRepos>["versionRepo"];
+  let grantRepo: ReturnType<typeof makeRepos>["grantRepo"];
   let employees: any[];
   let versions: any[];
+  let grants: any[];
   let audit: { log: jest.Mock };
   let triggerSync: { syncTriggers: jest.Mock };
   // 桩 DataSource：transaction 直接跑回调（≈ 提交），回调抛错即 reject（≈ 回滚）。
@@ -100,16 +118,21 @@ describe("EmployeeVersionService", () => {
     const repos = makeRepos();
     employeeRepo = repos.employeeRepo;
     versionRepo = repos.versionRepo;
+    grantRepo = repos.grantRepo;
     employees = repos.employees;
     versions = repos.versions;
+    grants = repos.grants;
     audit = { log: jest.fn() };
     triggerSync = { syncTriggers: jest.fn(async () => undefined) };
 
     dataSourceStub = {
       transaction: jest.fn(async (cb: (manager: any) => Promise<void>) => {
         const manager = {
-          getRepository: (entity: any) =>
-            entity === EmployeeVersion ? versionRepo : employeeRepo,
+          getRepository: (entity: any) => {
+            if (entity === EmployeeVersion) return versionRepo;
+            if (entity === EmployeeGrant) return grantRepo;
+            return employeeRepo;
+          },
         };
         return cb(manager);
       }),
@@ -206,6 +229,109 @@ describe("EmployeeVersionService", () => {
     await service.createDraft("emp-1", {}, USER as any);
 
     expect(triggerSync.syncTriggers).not.toHaveBeenCalled();
+  });
+
+  it("(b4) 发布守卫：active grant 子集未被新版本覆盖 → EMPLOYEE_GRANT_PUBLISH_BLOCKED，且不写状态", async () => {
+    seedEmployee({ status: "published", currentVersionId: "v1" });
+    seedVersion({
+      id: "v1",
+      version: 1,
+      status: "published",
+      capabilitySet: ["notify.send", "file.read"],
+    });
+    seedVersion({
+      id: "v2",
+      version: 2,
+      status: "draft",
+      capabilitySet: ["notify.send"],
+    });
+    grants.push({
+      id: "g-1",
+      employeeId: "emp-1",
+      status: "active",
+      capabilitySubset: ["file.read"],
+    });
+
+    await expect(
+      service.publish("emp-1", "v2", USER as any),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_GRANT_PUBLISH_BLOCKED",
+      message: expect.stringContaining("g-1"),
+    });
+
+    // 事务内、写状态前被拒：版本仍 draft、员工指针未变、不触发同步、不写审计。
+    expect(versions.find((v) => v.id === "v2")!.status).toBe("draft");
+    expect(employees[0].currentVersionId).toBe("v1");
+    expect(triggerSync.syncTriggers).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("(b5) 发布守卫：空子集与 revoked grant 不阻塞（空子集 = 不额外收窄）", async () => {
+    seedEmployee({ status: "published", currentVersionId: "v1" });
+    seedVersion({
+      id: "v1",
+      version: 1,
+      status: "published",
+      capabilitySet: ["notify.send", "file.read"],
+    });
+    seedVersion({
+      id: "v2",
+      version: 2,
+      status: "draft",
+      capabilitySet: ["notify.send"],
+    });
+    grants.push({
+      id: "g-empty",
+      employeeId: "emp-1",
+      status: "active",
+      capabilitySubset: [],
+    });
+    grants.push({
+      id: "g-revoked",
+      employeeId: "emp-1",
+      status: "revoked",
+      capabilitySubset: ["file.read"],
+    });
+
+    const published = await service.publish("emp-1", "v2", USER as any);
+    expect(published.status).toBe("published");
+    expect(employees[0].currentVersionId).toBe("v2");
+  });
+
+  it("(b6) 发布守卫：新版本覆盖全部 active grant 子集 → 发布通过", async () => {
+    seedEmployee({ status: "published", currentVersionId: "v1" });
+    seedVersion({
+      id: "v1",
+      version: 1,
+      status: "published",
+      capabilitySet: ["notify.send", "file.read"],
+    });
+    seedVersion({
+      id: "v2",
+      version: 2,
+      status: "draft",
+      capabilitySet: ["notify.send", "file.read", "crm.query"],
+    });
+    grants.push({
+      id: "g-1",
+      employeeId: "emp-1",
+      status: "active",
+      capabilitySubset: ["notify.send", "file.read"],
+    });
+
+    const published = await service.publish("emp-1", "v2", USER as any);
+    expect(published.status).toBe("published");
+    expect(triggerSync.syncTriggers).toHaveBeenCalledTimes(1);
+  });
+
+  it("(b7) 并发状态变化：条件写命中 0 行 → EMPLOYEE_VERSION_NOT_DRAFT", async () => {
+    seedEmployee();
+    seedVersion({ id: "v1", version: 1 });
+    versionRepo.update.mockImplementationOnce(async () => ({ affected: 0 }));
+
+    await expect(
+      service.updateDraft("emp-1", "v1", { changelog: "x" }),
+    ).rejects.toMatchObject({ errorCode: "EMPLOYEE_VERSION_NOT_DRAFT" });
   });
 
   it("(b3) 事务内触发器同步抛错：错误上抛，审计不落库（真实回滚见 real-pg 用例）", async () => {

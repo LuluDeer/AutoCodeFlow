@@ -1,0 +1,159 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+  IsArray,
+  IsDateString,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Min,
+} from "class-validator";
+import type { EmployeeGrant } from "../entities/employee-grant.entity";
+
+/**
+ * 创建员工授权（POST /api/employees/:id/grants）。
+ *
+ * 收窄校验由 DB 触发器 `employee_grant_narrowing_guard` 承担（ADR-047 §2.1）：
+ * 越岗 / 父链放大 / 元素非字符串一律 SQLSTATE `ACF42`，服务层翻译为
+ * `EMPLOYEE_GRANT_INVALID`。这里只做形状与格式校验。
+ */
+export class CreateEmployeeGrantDto {
+  @ApiProperty({ description: "被授权使用者 ID（users.id，integer）" })
+  @IsInt()
+  @Min(1)
+  userId: number;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: "岗位能力收窄子集（Capability.key）；空数组 = 不额外收窄",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  capabilitySubset?: string[];
+
+  @ApiPropertyOptional({
+    type: Object,
+    additionalProperties: true,
+    description: "资源级边界（Phase 1 形状 { projects, resources }）",
+  })
+  @IsOptional()
+  @IsObject()
+  scopeJson?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    type: Object,
+    additionalProperties: true,
+    description: "配额（Phase 1 只存不计量）",
+  })
+  @IsOptional()
+  @IsObject()
+  quota?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: "允许的设备指纹列表；空数组 = 不限",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  deviceBinding?: string[];
+
+  @ApiPropertyOptional({
+    type: String,
+    format: "date-time",
+    description: "过期时刻（ISO 8601）",
+  })
+  @IsOptional()
+  @IsDateString()
+  expiryAt?: string;
+
+  @ApiPropertyOptional({ description: "收窄链父授权 ID" })
+  @IsOptional()
+  @IsUUID()
+  parentGrantId?: string;
+}
+
+/**
+ * 员工授权响应 DTO。
+ *
+ * PK-15 / ARCH-23：响应体必须用带 `@ApiProperty` 的专用 DTO——实体没有 swagger
+ * 元数据，直接标 `type: EmployeeGrant` 会 emit 空壳 schema。
+ */
+export class EmployeeGrantResponseDto {
+  @ApiProperty({ description: "授权 ID（uuid）" })
+  id: string;
+
+  @ApiProperty({ description: "所属员工 ID（uuid）" })
+  employeeId: string;
+
+  @ApiProperty({ description: "被授权使用者 ID（users.id）" })
+  userId: number;
+
+  @ApiPropertyOptional({ nullable: true, description: "父授权 ID" })
+  parentGrantId: string | null;
+
+  @ApiProperty({ type: [String], description: "能力收窄子集" })
+  capabilitySubset: string[];
+
+  @ApiProperty({
+    type: Object,
+    additionalProperties: true,
+    description: "资源级边界",
+  })
+  scopeJson: Record<string, unknown>;
+
+  @ApiProperty({
+    type: Object,
+    additionalProperties: true,
+    description: "配额",
+  })
+  quota: Record<string, unknown>;
+
+  @ApiProperty({ type: [String], description: "设备指纹绑定" })
+  deviceBinding: string[];
+
+  @ApiPropertyOptional({ nullable: true, type: String, format: "date-time" })
+  expiryAt: Date | null;
+
+  @ApiProperty({ description: "active / revoked" })
+  status: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  grantedBy: string | null;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  grantedAt: Date;
+
+  @ApiPropertyOptional({ nullable: true, type: String, format: "date-time" })
+  revokedAt: Date | null;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  createdAt: Date;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  updatedAt: Date;
+}
+
+export function toEmployeeGrantDto(
+  grant: EmployeeGrant,
+): EmployeeGrantResponseDto {
+  return {
+    id: grant.id,
+    employeeId: grant.employeeId,
+    userId: grant.userId,
+    parentGrantId: grant.parentGrantId,
+    capabilitySubset: grant.capabilitySubset ?? [],
+    scopeJson: grant.scopeJson ?? {},
+    quota: grant.quota ?? {},
+    deviceBinding: grant.deviceBinding ?? [],
+    expiryAt: grant.expiryAt,
+    status: grant.status,
+    grantedBy: grant.grantedBy,
+    grantedAt: grant.grantedAt,
+    revokedAt: grant.revokedAt,
+    createdAt: grant.createdAt,
+    updatedAt: grant.updatedAt,
+  };
+}

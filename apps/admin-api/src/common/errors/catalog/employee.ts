@@ -1,0 +1,65 @@
+import type { ErrorCodeDef } from "../error-code-def";
+
+/**
+ * LANG-ERR-01 · 数字员工域错误码分片（ADR-047 / Phase 1 切片 2）。
+ *
+ * 文案要求：`zh` 自足（裸 API / CLI / MCP / 日志直接消费），`en` 供前端生成词条；
+ * 两侧 `{{param}}` 占位符集合必须一致（`check-error-i18n.mjs` 判据 D）。
+ */
+export const EMPLOYEE_CODES = {
+  EMPLOYEE_NOT_FOUND: {
+    status: 404,
+    zh: "员工 {{employeeId}} 不存在",
+    en: "Employee {{employeeId}} not found",
+  },
+  EMPLOYEE_VERSION_NOT_FOUND: {
+    status: 404,
+    zh: "员工版本 {{versionId}} 不存在",
+    en: "Employee version {{versionId}} not found",
+  },
+  EMPLOYEE_ARCHIVED_CANNOT_CREATE_VERSION: {
+    status: 400,
+    zh: "已归档的员工不可再创建版本",
+    en: "Archived employees cannot create new versions",
+  },
+  EMPLOYEE_ARCHIVED_CANNOT_PUBLISH: {
+    status: 400,
+    zh: "已归档的员工不可发布版本",
+    en: "Archived employees cannot publish versions",
+  },
+  EMPLOYEE_VERSION_NOT_DRAFT: {
+    status: 400,
+    zh: "仅草稿版本可执行此操作（当前动作：{{action}}）",
+    en: "Only draft versions can be modified (action: {{action}})",
+  },
+  EMPLOYEE_CAPABILITY_NOT_FOUND: {
+    status: 400,
+    zh: "能力 key 不存在：{{keys}}",
+    en: "Capability keys do not exist: {{keys}}",
+  },
+  EMPLOYEE_GRANT_INVALID: {
+    status: 400,
+    zh: "员工授权无效：{{reason}}",
+    en: "Invalid employee grant: {{reason}}",
+  },
+  EMPLOYEE_GRANT_ALREADY_ACTIVE: {
+    status: 409,
+    zh: "员工 {{employeeId}} 与用户 {{userId}} 已存在生效授权",
+    en: "An active grant already exists for employee {{employeeId}} and user {{userId}}",
+  },
+  EMPLOYEE_GRANT_NOT_FOUND: {
+    status: 404,
+    zh: "员工授权 {{grantId}} 不存在",
+    en: "Employee grant {{grantId}} not found",
+  },
+  EMPLOYEE_GRANT_NOT_ACTIVE: {
+    status: 409,
+    zh: "员工授权 {{grantId}} 不是生效状态，无法撤销",
+    en: "Employee grant {{grantId}} is not active and cannot be revoked",
+  },
+  EMPLOYEE_GRANT_PUBLISH_BLOCKED: {
+    status: 409,
+    zh: "发布被阻塞：{{count}} 个生效授权的能力子集未被新版本覆盖（授权 ID：{{grantIds}}）",
+    en: "Publish blocked: capability subsets of {{count}} active grants are not covered by the new version (grant ids: {{grantIds}})",
+  },
+} as const satisfies Record<string, ErrorCodeDef>;

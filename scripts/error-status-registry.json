@@ -1125,6 +1125,54 @@
         }
       ]
     },
+    "employee": {
+      "codes": [
+        {
+          "code": "EMPLOYEE_ARCHIVED_CANNOT_CREATE_VERSION",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_ARCHIVED_CANNOT_PUBLISH",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_CAPABILITY_NOT_FOUND",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_GRANT_ALREADY_ACTIVE",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRANT_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_GRANT_NOT_ACTIVE",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRANT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_GRANT_PUBLISH_BLOCKED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_VERSION_NOT_DRAFT",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_VERSION_NOT_FOUND",
+          "status": 404
+        }
+      ]
+    },
     "executor": {
       "codes": [
         {

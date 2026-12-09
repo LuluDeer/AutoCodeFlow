@@ -32,7 +32,11 @@ export class TriggerConfigDto {
   @MaxLength(64)
   timezone: string;
 
-  @ApiPropertyOptional({ type: Object, description: "触发参数（如 goal）" })
+  @ApiPropertyOptional({
+    type: Object,
+    additionalProperties: true,
+    description: "触发参数（如 goal）",
+  })
   @IsOptional()
   @IsObject()
   params?: Record<string, unknown>;
@@ -100,6 +104,7 @@ export class CreateEmployeeVersionDto {
 
   @ApiPropertyOptional({
     type: Object,
+    additionalProperties: true,
     description: "记忆策略（Phase 0 只存不用）",
   })
   @IsOptional()
@@ -108,6 +113,7 @@ export class CreateEmployeeVersionDto {
 
   @ApiPropertyOptional({
     type: Object,
+    additionalProperties: true,
     description: "审批策略（Phase 0 只存不用）",
   })
   @IsOptional()

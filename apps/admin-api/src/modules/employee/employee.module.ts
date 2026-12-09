@@ -4,12 +4,15 @@ import { BullModule } from "@nestjs/bullmq";
 import { Employee } from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeTrigger } from "./entities/employee-trigger.entity";
+import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { Capability } from "../capability/entities/capability.entity";
 import { EmployeeService } from "./employee.service";
 import { EmployeeVersionService } from "./employee-version.service";
 import { EmployeeTriggerService } from "./trigger/employee-trigger.service";
 import { EmployeeRunService } from "./trigger/employee-run.service";
 import { EmployeeController } from "./employee.controller";
+import { EmployeeGrantController } from "./employee-grant.controller";
+import { EmployeeGrantService } from "./employee-grant.service";
 import { AuditModule } from "../audit/audit.module";
 import { AgentModule } from "../agent/agent.module";
 import { SchedulerModule } from "../scheduler/scheduler.module";
@@ -29,6 +32,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
       Employee,
       EmployeeVersion,
       EmployeeTrigger,
+      EmployeeGrant,
       Capability,
     ]),
     AuditModule,
@@ -36,16 +40,18 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     forwardRef(() => SchedulerModule),
     BullModule.registerQueue({ name: AGENT_QUEUE_NAME }),
   ],
-  controllers: [EmployeeController],
+  controllers: [EmployeeController, EmployeeGrantController],
   providers: [
     EmployeeService,
     EmployeeVersionService,
+    EmployeeGrantService,
     EmployeeTriggerService,
     EmployeeRunService,
   ],
   exports: [
     EmployeeService,
     EmployeeVersionService,
+    EmployeeGrantService,
     EmployeeTriggerService,
     EmployeeRunService,
   ],

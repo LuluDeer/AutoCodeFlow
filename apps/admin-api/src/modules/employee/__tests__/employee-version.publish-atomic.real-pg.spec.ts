@@ -29,6 +29,7 @@ import { DataSource, EntityManager, In, Repository } from "typeorm";
 import { Employee } from "../entities/employee.entity";
 import { EmployeeVersion } from "../entities/employee-version.entity";
 import { EmployeeTrigger } from "../entities/employee-trigger.entity";
+import { EmployeeGrant } from "../entities/employee-grant.entity";
 import { AuditLog } from "../../audit/entities/audit-log.entity";
 import { AuditService } from "../../audit/audit.service";
 import { EmployeeVersionService } from "../employee-version.service";
@@ -96,7 +97,13 @@ function makeDataSource(): DataSource {
     username: DB.username,
     password: DB.password,
     database: DB.database,
-    entities: [Employee, EmployeeVersion, EmployeeTrigger, AuditLog],
+    entities: [
+      Employee,
+      EmployeeVersion,
+      EmployeeTrigger,
+      EmployeeGrant,
+      AuditLog,
+    ],
     synchronize: false,
     extra: { max: 2, connectionTimeoutMillis: 3000 },
   });

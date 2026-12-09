@@ -92,6 +92,14 @@ export class EmployeeTriggerService {
   /** 每分钟扫描到期触发器；leader 门禁 + guardedCron 异常闸。 */
   @Cron("* * * * *")
   async scanDue(): Promise<void> {
+    // ARCH-31 / 多副本纪律：@Cron 方法体本身必须有可识别的 leader 门禁。
+    // scanDueBody 里还有一道同样的门禁（防御层），两处都保留。
+    if (!this.isLeader()) {
+      this.logger.debug(
+        "employee trigger scanDue skipped: not the scheduler leader",
+      );
+      return;
+    }
     await guardedCron("employee.trigger.scanDue", this.logger, () =>
       this.scanDueBody(),
     );
@@ -158,7 +166,17 @@ export class EmployeeTriggerService {
       trigger.cronExpression,
       trigger.timezone,
     );
-    await this.triggerRepo.update({ id: trigger.id }, { nextRunAt });
+    // ADR-026：条件写把读取时刻的 next_run_at 带进 WHERE；并发推进（或行被
+    // 停用/删除）时 0 行，warn 让位即可，不要用旧快照盖回。
+    const result = await this.triggerRepo.update(
+      { id: trigger.id, nextRunAt: trigger.nextRunAt, enabled: true },
+      { nextRunAt },
+    );
+    if (!result.affected) {
+      this.logger.debug(
+        `employee trigger ${trigger.id} advance skipped: row changed concurrently`,
+      );
+    }
   }
 
   /** 单条触发器执行 + 推进落点；失败不阻塞同轮其它触发器。 */
@@ -197,10 +215,16 @@ export class EmployeeTriggerService {
         trigger.cronExpression,
         trigger.timezone,
       );
-      await this.triggerRepo.update(
-        { id: trigger.id },
+      // ADR-026：只有仍是本轮读到的 next_run_at 的行才推进，避免覆盖别人的推进。
+      const advanceResult = await this.triggerRepo.update(
+        { id: trigger.id, nextRunAt: trigger.nextRunAt },
         result.status === "ran" ? { lastRunAt: now, nextRunAt } : { nextRunAt },
       );
+      if (!advanceResult.affected) {
+        this.logger.warn(
+          `employee trigger ${trigger.id} advance skipped: next_run_at changed concurrently`,
+        );
+      }
     } catch (err: unknown) {
       // 失败不重试本轮：推进到下一个落点，避免每分钟热重试；下一拍再跑。
       this.logger.warn(
@@ -211,7 +235,15 @@ export class EmployeeTriggerService {
         trigger.cronExpression,
         trigger.timezone,
       );
-      await this.triggerRepo.update({ id: trigger.id }, { nextRunAt });
+      const advanceResult = await this.triggerRepo.update(
+        { id: trigger.id, nextRunAt: trigger.nextRunAt },
+        { nextRunAt },
+      );
+      if (!advanceResult.affected) {
+        this.logger.warn(
+          `employee trigger ${trigger.id} failure-advance skipped: next_run_at changed concurrently`,
+        );
+      }
     }
   }
 

@@ -4,6 +4,7 @@ import type {
   EmployeeVersion,
   EmployeeTriggerConfig,
 } from "../entities/employee-version.entity";
+import { TriggerConfigDto } from "./employee.dto";
 
 /**
  * 切片 A 读面响应 DTO。
@@ -28,13 +29,21 @@ export class EmployeeVersionResponseDto {
   @ApiProperty({ type: [String], description: "能力 key 列表" })
   capabilitySet: string[];
 
-  @ApiProperty({ type: Object, description: "记忆策略（Phase 0 只存不用）" })
+  @ApiProperty({
+    type: Object,
+    additionalProperties: true,
+    description: "记忆策略（Phase 0 只存不用）",
+  })
   memoryPolicy: Record<string, unknown>;
 
-  @ApiProperty({ type: Object, description: "触发器配置列表" })
+  @ApiProperty({ type: [TriggerConfigDto], description: "触发器配置列表" })
   triggerConfig: EmployeeTriggerConfig[];
 
-  @ApiProperty({ type: Object, description: "审批策略（Phase 0 只存不用）" })
+  @ApiProperty({
+    type: Object,
+    additionalProperties: true,
+    description: "审批策略（Phase 0 只存不用）",
+  })
   approvalPolicy: Record<string, unknown>;
 
   @ApiPropertyOptional({ nullable: true, description: "版本变更说明" })

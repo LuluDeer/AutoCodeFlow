@@ -1,16 +1,13 @@
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository, FindOptionsWhere, In } from "typeorm";
+import { Repository, FindOptionsWhere, In, Not } from "typeorm";
 import { Employee, EmployeeStatus } from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeTrigger } from "./entities/employee-trigger.entity";
 import { AuditService } from "../audit/audit.service";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import { AppError } from "../../common/errors/app-error";
+import { ErrorCode } from "../../common/errors/error-codes";
 import { CreateEmployeeDto, UpdateEmployeeDto } from "./dto/employee.dto";
 import {
   clampPage,
@@ -109,7 +106,8 @@ export class EmployeeService {
 
   async findById(id: string): Promise<Employee> {
     const employee = await this.repo.findOne({ where: { id } });
-    if (!employee) throw new NotFoundException(`员工 ${id} 不存在`);
+    if (!employee)
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId: id });
     return employee;
   }
 
@@ -137,19 +135,38 @@ export class EmployeeService {
   }
 
   async update(id: string, dto: UpdateEmployeeDto): Promise<Employee> {
-    await this.findById(id);
+    const employee = await this.findById(id);
     const patch: Partial<Employee> = {};
     if (dto.name !== undefined) patch.name = dto.name;
     if (dto.title !== undefined) patch.title = dto.title ?? null;
     if (dto.avatar !== undefined) patch.avatar = dto.avatar ?? null;
     if (dto.projectId !== undefined) patch.projectId = dto.projectId ?? null;
-    await this.repo.update({ id }, patch);
+    // ADR-026：把读取时刻的状态带进 WHERE，避免并发归档/状态切换被旧快照覆盖。
+    const result = await this.repo.update(
+      { id, status: employee.status },
+      patch,
+    );
+    if (!result.affected) {
+      this.logger.warn(
+        `employee ${id} update skipped: status changed concurrently ` +
+          `(expected ${employee.status})`,
+      );
+    }
     return this.findById(id);
   }
 
   async archive(id: string, user?: AuthUser | null): Promise<Employee> {
     await this.findById(id);
-    await this.repo.update({ id }, { status: "archived" });
+    // ADR-026：条件写只对「尚未归档」的行生效；重复归档命中 0 行属幂等成功。
+    const result = await this.repo.update(
+      { id, status: Not("archived") },
+      { status: "archived" },
+    );
+    if (!result.affected) {
+      this.logger.debug(
+        `employee ${id} already archived; archive update skipped`,
+      );
+    }
     // D2：归档即停用该员工全部启用中的触发器（不删行，保留审计痕迹；幂等，
     // 重复归档时 enabled=true 条件不命中任何行，不报错）。
     await this.triggerRepo.update(
