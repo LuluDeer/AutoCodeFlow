@@ -2762,6 +2762,18 @@
 - 验收：typecheck:api / typecheck:specs / make check 3/3 / migrations.spec 18 / size-caps / check:docs 全 0；索引 spec 4 passed 连跑多次。openapi/api-types/api-reference 零 diff。
 - 未覆盖：生产大表 CONCURRENTLY 构建时长与锁行为、COUNT 是否 index-only、生产库 down 演练。
 
+### Round 332 — 2026-12-10（免审授权总览的可访问性与窄屏验收）
+
+- 输入：`r313-grants-a11y-narrow`。
+- 落地（前端，零后端零 API 零新 i18n 键）：`GrantFilters` 两个 `Input` 加 `aria-label`（复用「发起人」/「工具」列头词条，placeholder 保留）；`GrantColumns` 操作列链接 `aria-label` 带上会话标题/短码（会话格链接不重复加）；KPI 卡保留既有 `aria-pressed`。
+- 截图暴露的真实缺陷（lead 复核要求补修）：工具列 `rollback_task_version` 被断成 `rollback_task_vers`/`ion` ⇒ 列宽 180→200 + `whiteSpace:nowrap` + 原生 `title` 兜底，并加计算样式 + 完整文本断言。**除此之外未改布局样式**（`console-v5.css` 未动）。
+- 浏览器（第 4 级，8 例）：新增窄屏例（390×844：四卡 `x=12`/`width=366`/纵向递增、`doc.scrollWidth==clientWidth==390`、表格容器 1100/364 自滚、筛选可见可点）与键盘例（Enter ⇒ `aria-pressed=true` + URL/请求带 `policyState=stale`；Space ⇒ 取消；`getByLabel('发起人')`/`getByLabel('工具')` 填值回车 ⇒ 请求带 `username`/`toolName`）。
+- 截图交付：`artifacts/verification/r313-agent-grants-{desktop,narrow}.png`（fullPage，artifacts/ 已 gitignore）。
+- 单测：页面 17 例（+⑯ aria-label 定位 +⑰ 两行链接名不雷同；原 ① 链接名放宽为正则属适配而非弱化）。
+- 反假绿：删 `aria-label` ⇒ 键盘例 1 failed，还原复绿。
+- 验收：全量 vitest 4347/1；Playwright 8 passed 连跑多次（24.1/24.4/24.0/24.2/24.2s）；typecheck/lint/size-caps/lint:i18n/docs/make check 全 0。
+- 未覆盖：真实读屏软件、Safari/Firefox、完整 Tab 序、<360px 视口。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

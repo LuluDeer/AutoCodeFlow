@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 313 轮 · 免审授权总览的可访问性与窄屏验收）
+
+**一句话：R310/R311 的页面功能已完整，但筛选输入只有 placeholder（无程序化标签）、操作列每行都叫「查看会话」（读屏无法区分是哪一行）、新页面从未在 390px 与纯键盘下验收过。本轮补齐：两个输入加 `aria-label`、链接名带上会话标题、新增窄屏与键盘两例真浏览器验收 + 两张截图。零后端、零 API 变更、零新增 i18n 键。**
+
+- **代码改动（最小）**：
+  - `GrantFilters`：两个 `Input` 加 `aria-label`（发起人复用 `agents.grantInventory.col.createdBy`=「发起人」、工具名复用 `col.tool`=「工具」），placeholder 保留，**未新增词条**。
+  - `GrantColumns`：操作列「查看会话」加 `aria-label={`${viewSession} ${会话标题 || sessionId 前 8 位}`}`，与会话格展示口径一致；会话格的标题链接自身文本已够，**未重复加**。KPI 卡原本就有 `aria-pressed`，本轮没为改而改。
+  - **截图暴露的一处真实排版缺陷（我复核时要求补修）**：工具列 180px + `Text code` 默认换行把 `rollback_task_version` 断成 `rollback_task_vers` / `ion`，工具名是短码标识符，断词会被误读成两个值。修为列宽 **180→200** + `whiteSpace: 'nowrap'` + 原生 `title` 兜底（不引新依赖），并加**计算样式 + 完整文本**断言（`getComputedStyle(el).whiteSpace === 'nowrap'` 且 `textContent === 'rollback_task_version'`）。
+- **样式结论**：**除上述列宽/白空格，未改任何布局样式**（`console-v5.css` 未动）——窄屏实测本就没有页面级溢出或卡片压扁。
+- **窄屏实测（390×844，真实 Chromium）**：四张 `.cx-kpi` 均 `x=12`（同列）、`width=366`、`y` 递增（213.1 / 312.4 / 411.7 / 511.0）；`documentElement.scrollWidth=390 == clientWidth=390`（无页面级横滚）；`.ant-table-content` `scrollWidth=1100 / clientWidth=364`（表格在自己容器里横滚，不撑宽页面）；筛选两个输入 + 查询/重置均可见可点。
+- **键盘实测（桌面视口，独立用例）**：焦点落「策略已失效」卡 → `Enter` ⇒ `aria-pressed=true`、URL 含 `policyState=stale`、真实请求带 `policyState=stale`；焦点未移 → `Space` ⇒ `aria-pressed=false`、最新请求不带该键；随后用 `getByLabel('发起人')` / `getByLabel('工具')` 填值回车，请求分别带 `username=alice` / `toolName=pause_task`——**证明 aria-label 真能被辅助技术定位，不是写给人看的摆设**。未加 `force`、未改既有窄屏断言、未加 retries，窄屏用例走 `test.use({ viewport, hasTouch })` 与既有窄屏先例同款。
+- **截图交付（真实跑出，`artifacts/` 已 gitignore 未入库）**：
+  - `/Users/zou/project/AutoCodeFlow/artifacts/verification/r313-agent-grants-desktop.png`（fullPage，重置后三行齐全；唯一激活的卡是「生效授权」）
+  - `/Users/zou/project/AutoCodeFlow/artifacts/verification/r313-agent-grants-narrow.png`（390×844 fullPage，KPI 单列铺满）
+- **单测**：`agent-grants-page.test.tsx` **17 passed**（原 15 + ⑯ 两输入按 `getByLabelText` 定位且提交后请求带 `username`/`toolName` + ⑰ 两行链接 accessible name 分别含标题与短码、彼此不等）。既有 ① 的链接断言从精确名 `'查看会话'` 放宽为 `/查看会话/`——**属适配新 accessible name，不是弱化**（新增 ⑰ 反而把它钉得更死）。
+- **反假绿（我独立做的）**：临时删掉两个 `aria-label` ⇒ 键盘用例 **1 failed**（`getByLabel('发起人')` 定位不到，卡在 `username=alice` 的 poll），还原后 **8 passed**。
+- **门禁（本机实测，逐项 exit 0）**：目标单测 17、admin-web 全量 vitest **4347 passed / 1 skipped**（基线 4345，+2）、`typecheck:web`、改动文件 eslint、`check:size-caps`、`lint:i18n`（zh/en 各 5425，未新增键）、`check:docs`、`make check NO_SYNC=1` 三项。Playwright 全量 **8 passed 连跑多次（24.1 / 24.4 / 24.0 / 24.2 / 24.2s）**，其中多次为我独立复跑；spec ncl 669（600 warn 档，未越 900）。
+- **未覆盖**：真实读屏软件（NVDA/VoiceOver）未测，只验了 DOM accessible name 与 aria-label 可定位；Safari/Firefox 未测（仅 Chromium）；键盘只验 KPI 卡 Enter/Space 与两个输入，未走完整 Tab 序遍历；更窄视口（<360px）未探；`title` 兜底未在断言里触发 hover。
+
 ## 本次交接（2026-12-10 第 312 轮 · 全局授权盘点部分索引与计划证据）
 
 **一句话：R309/R311 的全局盘点读面此前只有实体 `(status, createdAt)` 通用索引（`createdAt` 对 `ORDER BY expiresAt, approvalKey` 与 `expiresAt > now()` 都用不上），本轮补一条与谓词/排序逐字对齐的部分索引，并用真 PG `EXPLAIN` 证明**会被选中**——不是只证明「已创建」。零业务代码、零 API 变更、零数据行改动。**
