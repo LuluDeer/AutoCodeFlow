@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 300 轮 · 撤销会话授权写入通用审计并可回读）
+
+**一句话：撤销不再只有会话内一行（会随保留期清掉）——每次撤销成功后 best-effort 写通用 append-only `audit_logs`，运维可在既有 `/audit` 面按 `action=agent.session_grant.revoke` + `resourceId=<aprs-key>` 回读到谁、何时、撤了哪张通行证。**
+
+- **后端（`7d986bd49`）**：`AgentModule` 引入 `AuditModule`；`AgentController` 构造器末尾追加 `@Optional() AuditService`（第 23 参，既有定位参数 spec 不错位）；`revokeSessionGrant` 成功后写 `audit_logs`：`action=agent.session_grant.revoke`、`resource=agent_session_grant`、`resourceId=approvalKey`，detail 仅 `sessionId/toolName/approvalKey/originalDecidedBy/revokedBy/revokedAt`（**不含** preview/argsDigest/policyFingerprint/原始参数），`result=success`。
+- **失败语义**：审计是 best-effort——`audit.log` 抛错或服务缺席时撤销仍 2xx、`auditRecorded=false`，并记 `logger.error`（不静默缺失）；404/409 失败路径不写审计。响应 DTO 增 `auditRecorded`。
+- **验收（lead 复跑）**：撤销审计 spec **6/6**（正常一次调用/字段正确/敏感字段零出现/audit 抛错仍 200/缺席 false/失败路径零调用），撤销原 spec 9/9，合计 **15/15**；真栈 e2e **7/7**（⑥ 内新增 `GET /audit?action=…&resourceId=…` 回读：username/result/resource/detail 逐字段，detail 不含 digest/fingerprint/哨兵，时间与撤销响应 ≤1s；6 会话/审批/用户 0 残留）；`make check` 7/7（web 未受影响的按需跳过）、size-caps、api-i18n 2612、api-reference 299 全绿。
+- **边界**：① 审计写入不是事务的一部分，极端 DB 故障下可能“撤销成功、审计 false”；响应已显式标出，后续可加补偿队列；② 审计 detail 只在 `/audit` 查询，不在会话面板展示；③ `audit_logs` 有自身保留期，长期归档仍由审计域策略决定（比 `agent_approvals` 随会话删除更久，但不是永久）。
+
 ## 本次交接（2026-12-10 第 299 轮 · 会话授权当前策略一致性状态）
 
 **一句话：R296/R298 的授权面板不再只显示“库里还没过期”，而是逐行告诉操作者：在当前审批策略下它是否真的还能免审——`current / stale / unknown` 三态，`unknown` 绝不伪装成不可用或可用。**

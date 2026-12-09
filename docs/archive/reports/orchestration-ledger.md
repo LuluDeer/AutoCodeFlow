@@ -2650,6 +2650,12 @@
 - 前端：策略状态列（绿/橙+tooltip/灰），旧响应回落 unknown，撤销入口不受状态影响。
 - 验收：policy-state spec 6/6、面板 9/9、真栈 e2e 7/7、make check 8/8、size/api/i18n 全绿。提交 `6f9026d48`（develop 未 push）。
 
+### Round 319 — 2026-12-10（撤销会话授权写入通用审计）
+
+- 输入：`r300-revoke-audit`（R298 撤销留痕长期可查）。
+- 后端：AgentModule 引入 AuditModule；Controller 末尾 @Optional AuditService；撤销成功写 `audit_logs`（action=agent.session_grant.revoke，resourceId=aprs-key），detail 仅脱敏核对字段；`auditRecorded` 标记 best-effort，失败仍 2xx 并记 error。
+- 验收：审计 spec 6/6 + 撤销 9/9，真栈 e2e 7/7（/audit 回读 detail/时间/脱敏），make check/size/api 全绿。提交 `7d986bd49`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
