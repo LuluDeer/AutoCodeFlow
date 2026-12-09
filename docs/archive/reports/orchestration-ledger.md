@@ -2676,6 +2676,12 @@
 - 前端：面板 stale 计数 + 二次确认 + 三态 toast + 重拉。
 - 验收：后端 12/12、面板 18/18、独立真栈 e2e 1/1、make check 8/8、api/type 全绿。提交 `54a0fc520`（develop 未 push）。
 
+### Round 323 — 2026-12-10（撤销历史索引计划证据）
+
+- 输入：`r304-index-plan`。
+- 证据：新真 PG spec 断言部分表达式索引存在/有效、迁移定义一致；`enable_seqscan=off` 下 EXPLAIN 命中 `idx_audit_logs_agent_grant_revoke_session`，实际 `Index Scan` + `Index Cond`。
+- 验收：3/3、typecheck/lint/size 通过；零生产代码。提交 `beeb9c014`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

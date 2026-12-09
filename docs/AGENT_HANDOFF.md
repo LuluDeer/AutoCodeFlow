@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 304 轮 · 撤销历史索引计划证据）
+
+**一句话：R302 的表达式索引不再只靠“迁移建了、谓词看起来同形”——真 PG 在关闭 seqscan 后实际计划命中该索引，`Index Cond` 明确是 `detail ->> 'sessionId'`。**
+
+- **新证据**：`apps/admin-api/test/agent-grant-revocation-index.e2e-spec.ts`，直连 `*_test` 库（库名不以 `_test` 结尾直接拒绝），不启 AppModule。
+- **三条断言**：① `pg_indexes` 存在且 `indexdef` 规范化后含 `detail ->> 'sessionId'` + 部分谓词 `WHERE action='agent.session_grant.revoke'`，`indisvalid=true`；② 同一连接 `SET enable_seqscan=off` 后 `EXPLAIN (FORMAT JSON)` 的计划树含 `Index Name=idx_audit_logs_agent_grant_revoke_session`，实测 `Node Type=Index Scan`、`Index Cond=((detail ->> 'sessionId'::text)=…)`；③ 默认设置下同一 SQL 仍可执行（小表 Seq Scan 属正常，不作反向断言）。
+- **与迁移交叉校验**：spec 读取迁移 219 源文件，断言索引名、表达式、部分谓词三处一致，防“测试改名、迁移旧版”。
+- **验收**：R304 spec **3/3**；`make check FILES=…` 4/4；size-caps 通过；零生产代码改动。提交 `beeb9c014`。
+- **边界**：只证明“索引形态可被计划选中”，不证明生产数据量下的默认计划一定走索引（小表默认 Seq Scan 正常）；`ANALYZE` 只改统计信息，不改审计行。
+
 ## 本次交接（2026-12-10 第 303 轮 · 批量撤销策略失效授权）
 
 **一句话：策略变更后最该收口的 stale 授权，不用再逐行点——面板一键「撤销全部已失效（N）」，服务端按当前策略指纹逐行条件撤销、逐行审计，current/unknown 不碰。**
