@@ -9,10 +9,14 @@
  *     scope='private')` 过滤好的行渲染成有 token 上限的文本段；
  *  3. 持有一组**惰性装配**的端口（`setPrivateMemoryContextPorts`）供 runtime 调用。
  *
- * 这里**不写任何 SQL**，也不从 `contextJson.ownerUserId` 猜主体：
- * `contextJson` 是用户提供的数据，模型/调用方可写，不能自证身份。
- * owner 只认服务端写入的 `createdBy = 'user:<username>'`，再由端口查库得到数值 id。
- * `system:schedule` / `system:employee_trigger` / `user:unknown` 一律零注入。
+ * 这里**不写任何 SQL**，也不从 `contextJson.ownerUserId` / `contextJson.extra.ownerUserId`
+ * 猜主体：它们是用户可控数据，不能自证身份，即便显式带了合法数值 id 也不作为注入依据
+ * （R288 反证用例钉住这一条）。owner 只认**服务端写入**的 `createdBy`：
+ *  - `user:<username>`（`/api/agent/sessions` 由 JWT username 写）；
+ *  - `user:<数字id>`（`/api/workbench/chat-sessions` 由 JWT 数字 id 写，R290 兼容）。
+ * employeeId 兼容顶层 `contextJson.employeeId` 与 workbench 形状的
+ * `contextJson.extra.employeeId`，仍由调用方选择员工，不改变 listPrivate 的隔离谓词。
+ * `system:schedule` / `system:*` / `user:unknown` 一律零注入。
  *
  * 写入边界：private 记忆**只**由 REST `POST /employees/:id/memories` 在明确用户
  * 动作下写入（owner 取 JWT）。Agent 会话不会把模型输出回写为私有记忆。
@@ -29,6 +33,8 @@ const PRIVATE_MEMORY_HEADER =
 
 /** 合法主体：服务端写入的 `createdBy` 前缀。 */
 const USER_PRINCIPAL_PREFIX = "user:";
+/** `user:<数字id>` 的规范十进制形态：正整数、无前导零（0/负数/小数均不是合法 id）。 */
+const NUMERIC_OWNER_ID = /^[1-9]\d*$/;
 
 export interface PrivateMemorySessionLike {
   readonly kind?: string | null;
@@ -38,7 +44,14 @@ export interface PrivateMemorySessionLike {
 
 export interface PrivateMemorySubject {
   readonly employeeId: string;
+  /**
+   * `createdBy` 去掉 `user:` 后的原始主体串：用户名或**服务端写入的十进制数字 id**。
+   * 端口 `resolveOwnerUserId` 必须同时接受两种形态；对数字 id 直接查 users.id
+   * 并校验存在且 isActive，绝不把请求体字段当主体。
+   */
   readonly ownerUsername: string;
+  /** 仅当主体是合法数字 id 时给出直接值（随 `ownerUsername` 一起填，便于端口直连）。 */
+  readonly ownerUserId?: number;
 }
 
 /** `MemoryService.listPrivate` 返回行的最小投影（不依赖 TypeORM 实体）。 */
@@ -55,7 +68,10 @@ export interface PrivateMemoryContextPorts {
     page: number,
     pageSize: number,
   ): Promise<{ data: readonly PrivateMemoryRowLike[] }>;
-  resolveOwnerUserId(username: string): Promise<number | null>;
+  resolveOwnerUserId(
+    /** `user:<username>` 的 username，或 `user:<数字id>` 的十进制 id 串。 */
+    owner: string,
+  ): Promise<number | null>;
   /** 可选观测口：失败时调用方可以 warn；绝不因记账失败改变 fail-closed 结果。 */
   onError?: (message: string) => void;
 }
@@ -70,10 +86,14 @@ export function setPrivateMemoryContextPorts(
 }
 
 /**
- * 主体解析：只认 `createdBy='user:<username>'` + `contextJson.employeeId`。
+ * 主体解析：只认**服务端写入**的 `createdBy`，兼容两种口径：
+ *  - `user:<username>` + `contextJson.employeeId`（agent 会话，R288）；
+ *  - `user:<数字id>` + `contextJson.extra.employeeId`（workbench 会话，R290）。
  *
- * 刻意**不读** `contextJson.ownerUserId`：它是用户可控数据，不能自证身份。
- * 即便显式带了合法的数值 id，也不作为注入依据（反证用例钉住这一条）。
+ * employeeId 先取顶层再取 `extra`，绝不递归猜其他键。
+ * 刻意**不读** `contextJson.ownerUserId` / `contextJson.extra.ownerUserId`：
+ * 它们是用户可控数据，不能自证身份。数字 id 只从 createdBy 解析，端口负责
+ * 校验用户存在且 isActive（查不到/停用 ⇒ 零注入）。
  */
 export function resolvePrivateMemorySubject(
   session: PrivateMemorySessionLike | null | undefined,
@@ -82,22 +102,37 @@ export function resolvePrivateMemorySubject(
   if (!context || typeof context !== "object" || Array.isArray(context)) {
     return null;
   }
-  const employeeId =
-    typeof context.employeeId === "string" ? context.employeeId.trim() : "";
+  const employeeId = readEmployeeId(context);
   if (!employeeId || employeeId.length > 64) return null;
 
   const createdBy =
     typeof session?.createdBy === "string" ? session.createdBy.trim() : "";
   if (!createdBy.startsWith(USER_PRINCIPAL_PREFIX)) return null;
-  const ownerUsername = createdBy.slice(USER_PRINCIPAL_PREFIX.length).trim();
-  if (
-    !ownerUsername ||
-    ownerUsername === "unknown" ||
-    ownerUsername.length > 128
-  ) {
-    return null;
+  const owner = createdBy.slice(USER_PRINCIPAL_PREFIX.length).trim();
+  if (!owner || owner === "unknown" || owner.length > 128) return null;
+
+  // 数字形态（含 0/-1/前导零/超大数等畸形值）一律不退化成 username：
+  // 它们只可能是数字 id 主体写错，交给 findByUsername 是没有意义的兜底。
+  if (/^[+-]?\d/.test(owner)) {
+    if (!NUMERIC_OWNER_ID.test(owner)) return null;
+    const parsed = Number(owner);
+    if (!Number.isSafeInteger(parsed)) return null;
+    return { employeeId, ownerUsername: owner, ownerUserId: parsed };
   }
-  return { employeeId, ownerUsername };
+  return { employeeId, ownerUsername: owner };
+}
+
+/** 顶层优先、workbench `extra` 兜底；只读 string 形态，不做递归/原型链探测。 */
+function readEmployeeId(context: Record<string, unknown>): string {
+  const direct = readTrimmedString(context.employeeId);
+  if (direct) return direct;
+  const extra = context.extra;
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) return "";
+  return readTrimmedString((extra as Record<string, unknown>).employeeId);
+}
+
+function readTrimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
 }
 
 /** UTF-16 安全截断：不切半 surrogate pair（与 agent-context 同口径）。 */
@@ -192,7 +227,13 @@ export async function withPrivateMemoryContext(
   const subject = resolvePrivateMemorySubject(session);
   if (!subject) return base;
   try {
-    const ownerUserId = await active.resolveOwnerUserId(subject.ownerUsername);
+    // 数字 id 主体：把规范十进制串交给端口，由端口查 users.id 并校验 isActive；
+    // username 主体保持 R288 口径。端口是唯一的身份判定面，这里绝不直接信 id。
+    const owner =
+      subject.ownerUserId !== undefined
+        ? String(subject.ownerUserId)
+        : subject.ownerUsername;
+    const ownerUserId = await active.resolveOwnerUserId(owner);
     if (!Number.isInteger(ownerUserId) || (ownerUserId as number) <= 0) {
       return base;
     }

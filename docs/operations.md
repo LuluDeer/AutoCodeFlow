@@ -1384,6 +1384,8 @@ compose monitoring profile 的接线告警规则集在 `config/monitoring/alerts
 7. **压测/巡检限流参数**
    - 使用 `scripts/load-test.mjs` 做压测前，建议临时调高 admin-api 的 `THROTTLE_LIMIT`（如 600）并重启服务，避免 429 退避主导吞吐数字；用法见 `scripts/load-test.README.md`
 
+8. **Agent 审批策略只认环境变量**：`agent.policy.*`（`writeRequiresApproval` / `dangerousRequiresApproval` / `allowDangerous` 等）当前由 `AgentBoundaryService` 从 env 同步读取，写入 DB `system_configs` **不会生效**；危险类默认 `dangerousRequiresApproval=true` + `allowDangerous=false` 仍为 fail-closed，勿因 DB 配了开关就误判审批已关闭（裁决见 [ADR-047](adr/adr-047-digital-employee-phase1-evaluation-and-grants.md)「R290」节）。
+
 ### 审计防篡改（SEC-10）
 
 审计表 `audit_logs` 为 **append-only**：迁移 `1790000000006` 在 DB 层安装了行级触发器 `trg_audit_logs_append_only`（BEFORE UPDATE OR DELETE → RAISE EXCEPTION），**应用层与普通 SQL 的 UPDATE/DELETE 都会被拒绝**。

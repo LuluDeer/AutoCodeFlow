@@ -281,8 +281,17 @@ export class AgentModule implements OnModuleInit {
       setPrivateMemoryContextPorts({
         listPrivate: (employeeId, ownerUserId, page, pageSize) =>
           memory.listPrivate(employeeId, ownerUserId, page, pageSize),
-        resolveOwnerUserId: async (username) => {
-          const user = await users.findByUsername(username);
+        // R290：workbench 会话的 createdBy 是服务端写入的 `user:<数字id>`，
+        // agent 会话则是 `user:<username>`。两者都只认服务端主体；数字 id 必须
+        // 校验存在且 isActive（findIdentitiesByIds 不抛，查不到返回空 Map）。
+        resolveOwnerUserId: async (owner) => {
+          if (/^\d+$/.test(owner)) {
+            const id = Number(owner);
+            if (!Number.isSafeInteger(id) || id <= 0) return null;
+            const found = (await users.findIdentitiesByIds([id])).get(id);
+            return found && found.isActive ? found.id : null;
+          }
+          const user = await users.findByUsername(owner);
           return user && user.isActive ? user.id : null;
         },
         onError: (message) => this.logger.warn(message),

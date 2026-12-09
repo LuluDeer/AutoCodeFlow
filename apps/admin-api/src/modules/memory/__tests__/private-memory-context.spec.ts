@@ -46,6 +46,68 @@ describe("resolvePrivateMemorySubject — 无主体 fail-closed", () => {
     ).toEqual({ employeeId: "emp-1", ownerUsername: "alice" });
   });
 
+  it("R290: user:<数字id> + extra 内嵌 employeeId → 返回规范数字主体", () => {
+    // workbench-session.controller.ts:155,161-166 的真实形状：id 来自 JWT，
+    // employeeId 在 dto.context 里被塞进 extra。
+    expect(
+      resolvePrivateMemorySubject({
+        kind: "chat",
+        createdBy: "user:4",
+        contextJson: {
+          prompt: "我的常用会议室代号是什么？",
+          extra: { employeeId: "emp-wb", ownerUserId: 999 },
+        },
+      }),
+    ).toEqual({
+      employeeId: "emp-wb",
+      ownerUsername: "4",
+      ownerUserId: 4,
+    });
+  });
+
+  it("R290: 顶层 employeeId 优先于 extra，username 主体仍兼容 extra 形状", () => {
+    expect(
+      resolvePrivateMemorySubject({
+        createdBy: "user:alice",
+        contextJson: {
+          employeeId: "emp-top",
+          extra: { employeeId: "emp-extra" },
+        },
+      }),
+    ).toEqual({ employeeId: "emp-top", ownerUsername: "alice" });
+  });
+
+  it.each([
+    "user:0",
+    "user:-1",
+    "user:01",
+    "user:9007199254740993", // > Number.MAX_SAFE_INTEGER
+    "user:1e3",
+    "user:4abc",
+  ])("非法数字主体 %s → null（不退化成 username）", (createdBy) => {
+    expect(
+      resolvePrivateMemorySubject({
+        createdBy,
+        contextJson: { extra: { employeeId: "emp-1" } },
+      }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["system:schedule", { extra: { employeeId: "emp-1" } }],
+    ["user:unknown", { extra: { employeeId: "emp-1" } }],
+    ["user:alice", { extra: {} }],
+    ["user:alice", { extra: { employeeId: 42 } }],
+    ["user:alice", { extra: null }],
+  ])("createdBy=%s extra=%j → null", (createdBy, extra) => {
+    expect(
+      resolvePrivateMemorySubject({
+        createdBy,
+        contextJson: { extra },
+      } as never),
+    ).toBeNull();
+  });
+
   it.each([
     ["system:schedule", { employeeId: "emp-1" }],
     ["system:employee_trigger", { employeeId: "emp-1" }],
@@ -203,6 +265,134 @@ describe("withPrivateMemoryContext — 隔离与 fail-closed", () => {
       ),
     ).toBe("BASE");
     expect(failing.onError).toHaveBeenCalled();
+  });
+});
+
+describe("withPrivateMemoryContext — R290 workbench 数字主体口径", () => {
+  const ROWS = {
+    4: [{ content: "USER_C_ONLY" }],
+    5: [{ content: "USER_B_ONLY" }],
+  };
+
+  function makePorts(activeIds: readonly number[] = [4, 5]) {
+    const listPrivate = jest.fn(
+      async (_employeeId: string, ownerUserId: number) => ({
+        data: ROWS[ownerUserId as 4 | 5] ?? [],
+      }),
+    );
+    // 端口语义与 lead 将在 agent.module.ts 接线的实现一致：
+    // 纯数字 → 直接按 users.id 校验；否则回退 findByUsername；停用/查不到 → null。
+    const resolveOwnerUserId = jest.fn(async (value: string) => {
+      if (/^\d+$/.test(value)) {
+        const id = Number(value);
+        return Number.isSafeInteger(id) && id > 0 && activeIds.includes(id)
+          ? id
+          : null;
+      }
+      return value === "alice" ? 4 : value === "bob" ? 5 : null;
+    });
+    return { listPrivate, resolveOwnerUserId, onError: jest.fn() };
+  }
+
+  it("数字 id 主体 + extra 内嵌 employeeId → 注入该用户的记忆（端口收到 id 字符串）", async () => {
+    const ports = makePorts();
+    setPrivateMemoryContextPorts(ports);
+    const out = await withPrivateMemoryContext(
+      {
+        kind: "chat",
+        createdBy: "user:4",
+        contextJson: {
+          prompt: "我的常用会议室代号是什么？",
+          extra: { employeeId: "emp-wb" },
+        },
+      },
+      "BASE",
+    );
+    expect(out).toContain("USER_C_ONLY");
+    expect(out).not.toContain("USER_B_ONLY");
+    expect(ports.resolveOwnerUserId).toHaveBeenCalledWith("4");
+    expect(ports.listPrivate).toHaveBeenCalledWith(
+      "emp-wb",
+      4,
+      1,
+      PRIVATE_MEMORY_CONTEXT_MAX_ROWS,
+    );
+  });
+
+  it("同员工不同数字 id 零泄漏：user:5 只看到 B 的记忆", async () => {
+    const ports = makePorts();
+    setPrivateMemoryContextPorts(ports);
+    const out = await withPrivateMemoryContext(
+      {
+        createdBy: "user:5",
+        contextJson: { extra: { employeeId: "emp-wb" } },
+      },
+      "BASE",
+    );
+    expect(out).toContain("USER_B_ONLY");
+    expect(out).not.toContain("USER_C_ONLY");
+    expect(ports.listPrivate).toHaveBeenCalledWith(
+      "emp-wb",
+      5,
+      1,
+      PRIVATE_MEMORY_CONTEXT_MAX_ROWS,
+    );
+  });
+
+  it.each([
+    { ownerUserId: 5, createdBy: "user:4" },
+    { extra: { ownerUserId: 5, createdBy: "user:5" } },
+    { ownerUserId: 5, extra: { ownerUserId: 5, createdBy: "user:5" } },
+  ])("伪造 %j 的 ownerUserId/createdBy 不改变数字主体", async (forged) => {
+    const ports = makePorts();
+    setPrivateMemoryContextPorts(ports);
+    const out = await withPrivateMemoryContext(
+      {
+        createdBy: "user:4",
+        contextJson: { extra: { employeeId: "emp-wb", ...forged } },
+      },
+      "BASE",
+    );
+    expect(out).toContain("USER_C_ONLY");
+    expect(out).not.toContain("USER_B_ONLY");
+    expect(ports.resolveOwnerUserId).toHaveBeenCalledWith("4");
+    expect(ports.listPrivate).toHaveBeenCalledWith(
+      "emp-wb",
+      4,
+      1,
+      PRIVATE_MEMORY_CONTEXT_MAX_ROWS,
+    );
+  });
+
+  it("停用用户（端口返回 null）→ 零注入，不触达 listPrivate", async () => {
+    const ports = makePorts([5]); // id=4 已停用
+    setPrivateMemoryContextPorts(ports);
+    const out = await withPrivateMemoryContext(
+      {
+        createdBy: "user:4",
+        contextJson: { extra: { employeeId: "emp-wb" } },
+      },
+      "BASE",
+    );
+    expect(out).toBe("BASE");
+    expect(ports.resolveOwnerUserId).toHaveBeenCalledWith("4");
+    expect(ports.listPrivate).not.toHaveBeenCalled();
+    expect(ports.onError).not.toHaveBeenCalled();
+  });
+
+  it("查不到的数字 id 与 user:unknown 一样零注入", async () => {
+    const ports = makePorts([5]);
+    setPrivateMemoryContextPorts(ports);
+    expect(
+      await withPrivateMemoryContext(
+        {
+          createdBy: "user:9999",
+          contextJson: { extra: { employeeId: "emp-wb" } },
+        },
+        "BASE",
+      ),
+    ).toBe("BASE");
+    expect(ports.listPrivate).not.toHaveBeenCalled();
   });
 });
 

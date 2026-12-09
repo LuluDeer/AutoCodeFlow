@@ -206,6 +206,11 @@
       "file": "apps/admin-api/test/employee-ask-policy-source-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R289 ask 策略来源真 PG 夹具：admin + 业务 DataSource 与 TypeOrmModule.forRoot 均在独立 schema（r289ps_*）内自建，跑真迁移后只读写 capabilities/employee/employee_version/employee_grant/audit_action 自己的行；断言的是能力治理决策映射与审计终值，时间列全为 timestamptz，会话时区不影响结论"
+    },
+    {
+      "file": "apps/admin-api/test/r290-workbench-memory-context-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R290 workbench 数字主体 private 记忆上下文真 PG 夹具：独立 schema（r290wbctx_*）自建双 DataSource 与 TypeOrmModule.forRoot，只读写自己创建的 users/employee/memory 行；断言的是真实 system 正文的注入与隔离内容，时间列均为 timestamptz，会话时区不影响结论"
     }
   ]
 }

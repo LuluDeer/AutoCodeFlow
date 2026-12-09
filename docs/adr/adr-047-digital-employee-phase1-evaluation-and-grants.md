@@ -546,3 +546,82 @@ seed 真实 capabilities 行断言 `ask` / `ASK_PENDING_APPROVAL`，并断言无
 R287-C④ 用例；在注册来源守卫落地前它使 `active.decision` 从 allow 变 ask。守卫使 6 份
 回归 e2e 保持全绿，但夹具自身的「裸插 + 不清理」仍是独立测试债，应由 lead 下轮修夹具
 （改为走 `CapabilityService.create` 或按用例清理行），不在本次文件边界内处理。
+
+## R290：agent.policy DB 开关的架构裁决
+
+状态：**裁决记录，本轮不实施**（只追加本节，不改写上面的历史结论）。候选级别：**下一轮 P0**。
+
+### 现状事实（静态可复核）
+
+- `AgentBoundaryService.resolveApprovalPolicy()`（`apps/admin-api/src/modules/agent/boundary/agent-boundary.service.ts:626-640`）是**同步**方法：三个键 `agent.policy.writeRequiresApproval` / `dangerousRequiresApproval` / `allowDangerous` 都经 `readBool()` → `ConfigService.get()`（`:668-676`）读取，来源是 env / 进程配置；**不读 `system_configs`**。
+- 默认值 `DEFAULT_APPROVAL_POLICY`（`:67-72`）：`writeRequiresApproval=false`、**`dangerousRequiresApproval=true`**、`allowDangerous=false`。危险类工具默认「不放行、且不给审批机会」，`dangerousRequiresApproval=true` 已构成 **fail-closed**，外层还有 `allowDangerous=false` 一票否决。因此「DB 开关无效」在当前默认下**不会打开越权通道**，风险在于运维写在 DB `system_configs` 里的 `agent.policy.*` 静默不生效（配了等于没配），不能据此误判为「审批已关闭」。
+- `SystemConfigService.findOne(key)`（`apps/admin-api/src/modules/config/config.service.ts:293`）是 `async`，底层 `this.repo.findOneBy({ key })` 读 `system_configs`（带 TTL 缓存）；该服务被 33 个生产文件注入、全仓 90+ 调用点，但 `agent.policy.*` 未接进去。
+- 同步消费方两类：① `AgentBoundaryService.check()`（`:182-244`，被 `ToolExecutorService.execute` 在工具调用热路径调用）在闸门第 ⑥ 步调 `resolveApprovalPolicy()`；② `ToolExecutorService.currentPolicyFingerprint()`（`:1062-1070`）调**同一个** `resolveApprovalPolicy()` + `resolveExecutableSourceGate()` 重算策略指纹，写进 `agent_approvals.policyFingerprint` 并在消费/复放时逐字比对（迁移 87 明确指纹不可猜、不可由请求体自报）。指纹与闸门同源是刻意设计（`:1055-1056` 注释：另写一套口径比没有指纹更坏）。
+
+### 为什么不能直接 async 化（本轮不实施的三条硬约束）
+
+1. **同步闸门**：`check()` 是纯同步判定（`:179-180` 明确「闸门本身不读库，可单测」），改 `async` 会把 `await` 传染到执行体主循环、审批复放路径与所有同步测试替身，闸门「不读库」的可测性随之消失。
+2. **指纹一致性**：指纹必须与闸门读**同一份**策略值。若闸门继续读 env、指纹改读 DB（或两者异步读取时刻不同），就会出现「指纹说策略没变、闸门行为却变了」——比没有指纹更坏，并直接破坏 `agent_approvals` 的审批证据链。
+3. **既有调用面**：`resolveApprovalPolicy` / `check` / `currentPolicyFingerprint` 在生产 `src` 有 13 处直接同步调用（含测试与替身 40+），`SystemConfigService` 被 33 个生产文件注入。把一次 DB 读插进同步路径必须改 API 形状或引入同步快照，属跨切片架构改动，超出本轮「只做决策记录、不改产品」的边界。
+
+### 推荐方案（下一轮 P0 候选）：带 TTL / 失效广播的同步策略快照
+
+在 `AgentBoundaryService` 上维护**进程内同步可读的不可变策略快照**（`ApprovalPolicy` + `executableSourceGate`）：
+
+- **写侧刷新**：`SystemConfigService` 的配置写入/删除在事务提交后发布变更事件（按 `agent.policy.*` 键前缀过滤），`AgentBoundaryService` 订阅并原子替换快照；保留 `TTL`（建议 ≤ 30s）兜底，事件丢失时过期重取。
+- **同步读**：`resolveApprovalPolicy()` / `resolveExecutableSourceGate()` 只读快照，签名与 env 缺省回落保持不变；DB 无该键时用 `DEFAULT_APPROVAL_POLICY`，fail-closed 默认不变。
+- **指纹同源**：`currentPolicyFingerprint()` 继续调同一个 `resolveApprovalPolicy()`；快照替换即视为策略变更、指纹随之变化，不在指纹侧另读 DB。
+- **启动期首帧**：进程启动时用 `SystemConfigService` 一轮异步预热初始化快照；预热完成前使用默认策略（fail-closed），禁止「首帧无快照 ⇒ allow」。
+
+### 验收前置条件（下一轮实施前必须满足）
+
+1. **多实例广播**：N 个 admin-api 副本同时在线，任一实例写 DB 开关后，其余实例在 TTL 窗口内（或事件到达后）快照一致；跨副本陈旧窗口有上界且可观测（指标/日志）。
+2. **启动期首帧**：冷启动快照未就绪时，危险类工具仍 deny / 不可执行（`dangerousRequiresApproval=true` + `allowDangerous=false`），不得出现「首帧读空 = 放行」。
+3. **反证**：把 DB 中 `agent.policy.dangerousRequiresApproval` 由 true 改 false 后，真实工具调用判定与指纹同步变化（绿）；把快照刷新链路断开后，策略来源 e2e 与 4 份回归 e2e 必须变红——证明生效的是快照本身，而非 env 恰好同值。
+4. **回归**：`employee-run-thread-real-pg` / `employee-ask-policy-source-real-pg` / `employee-ask-approval-real-pg` / `employee-ask-concurrency-real-pg` 全绿，`make check` 绿。
+
+### 本轮明确不做
+
+- 不改 `apps/admin-api/src/modules/agent/boundary/**` 任何产品代码，不改 `check()` / `currentPolicyFingerprint()` 签名，不新增 `system_configs` 键的读写。
+- 仅在 `docs/operations.md` 留一行运维提示：当前 `agent.policy.*` 只认 env，改 DB `system_configs` 不生效；危险类默认 fail-closed，勿据此误判为「审批已关闭」。
+- 上节登记的 R287-C① 夹具裸插 + 不清理测试债，本轮由 R290 修夹具（按用例清理 + 后续用例反证断言）关闭；与本节 DB 开关裁决是两项独立债。
+
+### 登记
+
+本条列为**下一轮 P0 候选**：R290 只产出裁决记录，实施需单独切片并带多实例真机验收。
+
+## R290：workbench 会话主体口径统一
+
+状态：**已采纳（本轮实现私有记忆适配面；端口接线由 lead 统一完成）**。此节只追加主体口径与安全边界，不改写上面的历史结论。
+
+### 背景事实（真进程复现）
+
+真 LLM 验收 `artifacts/verification/r290-real-llm-20261209T123358Z/final-report.md` §3：普通 USER(C, id=4) 有 private 记忆且 REST 可读，但经 `POST /api/workbench/chat-sessions` 建的会话（`06a8b194-…`）正文答「上下文中未记录」，标记零出现。两条口径差异叠加：
+
+| 来源 | `createdBy`（服务端写） | `contextJson` 中 employeeId 位置 |
+|---|---|---|
+| `POST /api/agent/sessions`（ADMIN-only，R288） | `user:<username>` | 顶层 `contextJson.employeeId` |
+| `POST /api/workbench/chat-sessions`（普通 USER 主路径） | `user:<数字id>`（来自 JWT） | `contextJson.extra.employeeId`（dto.context 被包进 extra） |
+
+`resolvePrivateMemorySubject` 旧实现只认 username + 顶层 employeeId；`resolveOwnerUserId` 端口只做 `findByUsername`，于是 `"4"` 解析为 null ⇒ fail-closed 零注入。这不是越权，而是**合法用户拿不到自己的记忆**。
+
+### 决策
+
+1. `resolvePrivateMemorySubject` 兼容**两种服务端主体**：`user:<username>` 与 `user:<数字id>`；数字形态只接受规范十进制正整数且 `Number.isSafeInteger`，非法数字形态（0/负数/前导零/超大/科学计数）直接 null，不退化成 username。`PrivateMemorySubject` 增加可选 `ownerUserId`（直接数值），`ownerUsername` 保留原始主体字符串（数字时为规范 id 串），返回形状向后兼容。
+2. `employeeId` 取 `contextJson.employeeId ?? contextJson.extra?.employeeId`（仅 string、trim、长度 ≤64，顶层优先，只读一层 `extra`，不递归、不探测原型链）。仍只是**用户选择哪个员工**的私有记忆，不改变隔离谓词。
+3. `withPrivateMemoryContext` 对数字主体把 `String(ownerUserId)` 交给同一个 `resolveOwnerUserId` 端口；端口负责解析/校验，适配面本身不新增召回路径。
+
+### 安全边界（不可让步）
+
+- **唯一可信主体是服务端写入的 `createdBy`**：workbench controller 的 `user:<数字id>` 取自 JWT，可信；请求体里的 `createdBy` / `ownerUserId`（无论顶层还是 `extra` 内）永远不可作为主体来源。`contextJson.extra.createdBy` 也不参与主体判定。R288 的反证用例继续有效。
+- **数字 id 必须经端口校验**：`resolveOwnerUserId` 对纯数字直接查 `users.id` 并要求 `isActive=true`；查不到 / 停用 ⇒ `null` ⇒ 零注入，不抛错。不得把 `createdBy` 里的数字直接喂给 `listPrivate` 绕过用户校验。
+- **不写第二套召回 SQL**：仍只走 `MemoryService.listPrivate(employeeId, ownerUserId, ...)`，其 `(employee_id, owner_user_id, scope='private')` 谓词是唯一隔离边界；适配层不做「先召回再内存过滤」。
+- **`employeeId` 来源不改变数据边界**：只决定召回哪个员工的记忆；owner 始终来自服务端身份，同员工跨用户零泄漏。
+- `system:*`（含 `system:schedule`）、`user:unknown`、空主体、畸形数字主体一律零注入；端口缺席/抛错/查不到用户/查询失败都不改变 system 正文、不抛到调用方。
+- 不新增任何召回 SQL；`resolvePrivateMemorySubject` 是纯函数，不触碰数据库。
+
+### 验证与覆盖
+
+- 单测：`private-memory-context.spec.ts` 覆盖数字 id 主体、`extra` 嵌套 `employeeId`、伪造 `ownerUserId`/`createdBy` 仍零注入、停用/查不到用户零注入。
+- 真 PG e2e：`r290-workbench-memory-context-real-pg.e2e-spec.ts`（独立 schema `r290wbctx_*`）断言真 `AgentRuntimeService` 重建出的 system 正文中，数字主体会话注入本人记忆、其他用户零泄漏、停用用户与 system 主体零注入；豁免已登记在 `pg-session-timezone-wiring-exemptions.json`。
+- 验收级别到此为「真实进程内集成（第 3 级）」：真 PG + 真 Nest provider + 真 SQL，不含真 LLM 传输；最终真 LLM 正文复测由 lead 集成后完成。

@@ -314,6 +314,15 @@ afterAll(async () => {
 });
 
 describe("R287-C ① execute 落系统主体会话锚点（真实 PG）", () => {
+  // R290：本用例曾裸插 capabilities(key='notify.send') 且无清理，行泄漏到同
+  // schema 的后续用例。R289 的注册来源守卫只让它「无害」，夹具自身仍要收口：
+  // 每个用例后按 key 清掉该裸插行，保证后续用例不再看见它。
+  afterEach(async () => {
+    await ds.query(`DELETE FROM "capabilities" WHERE "key" = $1`, [
+      "notify.send",
+    ]);
+  });
+
   it("execute：建线程后入队；principal_kind=system / user_id NULL / 版本锁定 / S + 项目区间", async () => {
     const projectId = randomUUID();
     const seeded = await seedEmployee({
@@ -390,6 +399,14 @@ describe("R287-C ① execute 落系统主体会话锚点（真实 PG）", () => 
 
 describe("R287-C ④ 求值侧按 sessionId 反查 thread 取 S（真实 PG）", () => {
   it("active thread → S=thread 授予；closed → S=[] NOT_IN_SESSION；无 thread → threadSource=none", async () => {
+    // R290 反证：R287-C① 的裸插 capabilities 行已由 afterEach 按 key 清理，
+    // 后续用例不再看见它（若清理被移除，本断言会看到 1 行而变红）。
+    expect(
+      await ds.query(`SELECT "key" FROM "capabilities" WHERE "key" = $1`, [
+        "notify.send",
+      ]),
+    ).toHaveLength(0);
+
     const seeded = await seedEmployee({
       capabilitySet: ["notify.send", "file.read"],
     });

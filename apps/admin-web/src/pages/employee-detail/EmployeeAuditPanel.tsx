@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Empty, Space, Table, Tag, Typography } from 'antd';
+import { Button, Card, Empty, Pagination, Space, Spin, Table, Tag, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -10,6 +10,7 @@ import {
   type PaginatedAuditActions,
 } from '../../api/audit-actions';
 import { useRaceGuard } from '../../utils/raceGuard';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
 import '../../i18n';
@@ -33,9 +34,13 @@ interface EmployeeAuditPanelProps {
  *   - 加载失败 `StateError` + 重试；空态明确「暂无求值审计记录」。
  *
  * 只渲染已持久化摘要：argsHash 是可复制的 64 位 sha256，不提供参数展开。
+ *
+ * R290-D：≤768px 时 `useIsMobile` 触发结构级卡片降级（首屏直见 decision /
+ * reasonCode / capabilityId / createdAt），桌面 Table 路径保持原样。
  */
 export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelProps) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const raceGuard = useRaceGuard();
 
   const [page, setPage] = useState(1);
@@ -142,6 +147,73 @@ export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelPro
   const rows = result?.data ?? [];
   const currentPage = result?.page ?? page;
 
+  /**
+   * MOBILE-CARD-01：≤768px 结构级降级为卡片列表（对齐 NodeManagementPage 先例）。
+   * 390px 首屏必须直接可见 decision 三色 Tag / capabilityId / createdAt /
+   * reasonCode；argsHash 与 threadId 作为次要信息置后，不制造横向滚动。
+   */
+  const renderMobileCards = () => {
+    if (loading) {
+      return (
+        <div style={{ textAlign: 'center', padding: 24 }}>
+          <Spin />
+        </div>
+      );
+    }
+    if (rows.length === 0) {
+      return (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={t('empDetail.audit.empty')}
+        />
+      );
+    }
+    return (
+      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+        {rows.map((row) => (
+          <Card
+            key={row.id}
+            size="small"
+            data-testid="audit-mobile-card"
+            title={
+              <Space wrap>
+                {decisionTag(row.decision)}
+                <Text strong>{row.capabilityId}</Text>
+              </Space>
+            }
+          >
+            <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+              <div>
+                <Text type="secondary">{`${t('empDetail.audit.col.createdAt')}: `}</Text>
+                {formatDateTime(row.createdAt)}
+              </div>
+              <div>
+                <Text type="secondary">{`${t('empDetail.audit.col.reasonCode')}: `}</Text>
+                {row.reasonCode ? (
+                  <Text code>{row.reasonCode}</Text>
+                ) : (
+                  <Text type="secondary">—</Text>
+                )}
+              </div>
+              <div>
+                <Text type="secondary">{`${t('empDetail.audit.col.principalId')}: `}</Text>
+                {row.principalId || <Text type="secondary">—</Text>}
+              </div>
+              <div>
+                <Text type="secondary">{`${t('empDetail.audit.col.argsHash')}: `}</Text>
+                {nullableText(row.argsHash)}
+              </div>
+              <div>
+                <Text type="secondary">{`${t('empDetail.audit.col.threadId')}: `}</Text>
+                {nullableText(row.threadId)}
+              </div>
+            </Space>
+          </Card>
+        ))}
+      </Space>
+    );
+  };
+
   return (
     <div>
       <Space style={{ marginBottom: 12 }} wrap>
@@ -160,30 +232,45 @@ export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelPro
         />
       )}
 
-      {loadError === null && (
-        <Table<AuditActionListItem>
-          rowKey="id"
-          size="middle"
-          dataSource={rows}
-          columns={columns}
-          loading={loading}
-          scroll={{ x: 1150 }}
-          pagination={{
-            current: currentPage,
-            pageSize: result?.pageSize ?? AUDIT_ACTION_PAGE_SIZE,
-            total: result?.total ?? 0,
-            showSizeChanger: false,
-            showTotal: (total) => t('empDetail.audit.total', { total }),
-            onChange: (nextPage) => setPage(nextPage),
-          }}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={t('empDetail.audit.empty')}
-              />
-            ),
-          }}
+      {loadError === null &&
+        (isMobile ? (
+          renderMobileCards()
+        ) : (
+          <Table<AuditActionListItem>
+            rowKey="id"
+            size="middle"
+            dataSource={rows}
+            columns={columns}
+            loading={loading}
+            scroll={{ x: 1150 }}
+            pagination={{
+              current: currentPage,
+              pageSize: result?.pageSize ?? AUDIT_ACTION_PAGE_SIZE,
+              total: result?.total ?? 0,
+              showSizeChanger: false,
+              showTotal: (total) => t('empDetail.audit.total', { total }),
+              onChange: (nextPage) => setPage(nextPage),
+            }}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={t('empDetail.audit.empty')}
+                />
+              ),
+            }}
+          />
+        ))}
+
+      {loadError === null && isMobile && (result?.total ?? 0) > 0 && (
+        <Pagination
+          style={{ marginTop: 16, textAlign: 'right' }}
+          current={currentPage}
+          pageSize={result?.pageSize ?? AUDIT_ACTION_PAGE_SIZE}
+          total={result?.total ?? 0}
+          showSizeChanger={false}
+          showTotal={(total) => t('empDetail.audit.total', { total })}
+          onChange={(nextPage) => setPage(nextPage)}
         />
       )}
     </div>
