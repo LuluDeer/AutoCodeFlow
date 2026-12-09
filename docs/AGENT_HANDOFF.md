@@ -13,6 +13,30 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 284 轮 · Phase 1 求值核心 / 员工授权 UI / 并发锁 / 时间口径决策）
+
+**一句话：Phase 1 求值核心（E∩G∩S + 四层策略 + audit_action）已落真库；员工授权管理页真机 L4 通过；发布 vs 授权用 `pg_advisory_xact_lock` 串行化；audit_logs 时间口径真 PG 盘点后决定「保持 naive + 统一 UTC 写入口径」；顺手修掉 `test:sop` 存量红，守卫链首次 **146/146 全绿**。**
+
+- **Phase 1 求值核心（`52290494`）**：
+  - 迁移 `1790000000212` 建 `audit_action`（`args_hash` 只存摘要、不存原值；decision/reason/result_status CHECK；employee/principal/capability 三个 `(维度, created_at DESC)` 索引）；实体不加 @Index，索引只在迁移。
+  - 纯函数 `employee-scope-evaluator.ts` 按 ADR-047 §3 顺序 fail-closed：身份 → E（员工 published/currentVersion）→ G（active/未过期/空子集=E/非空⊆E）→ E∩G∩S → 四层策略 `aggregateDecisions`（any-deny/空集 ask，不改算法）→ 资源 scope（global/project/resource，空 scopeJson=不限制）→ node 归属（personal 必须 principal=owner）。13 个 reason 码执行可归因（另加实现层 `POLICY_DENY`，ADR 原表未列，待回写 ADR）。
+  - `EmployeeEvaluationService`：解析 `user:<id>`、加载 employee/version/grant/node/thread、写 `audit_action`（`args_hash=sha256(stableKey(args))`，best-effort warn 不阻断）。真 PG e2e **9/9**：allow 审计真行、跨用户 NO_GRANT、S 空 NOT_IN_SESSION、expired GRANT_EXPIRED、G scope 越界、node 归属、thread 不符 MISSING_IDENTITY、迁移 212 可重复 up/down。纯函数 24 例 + 服务 11 例 + 迁移 4 例。
+- **员工授权管理页（`88aaaa74`，修复 `7150bb96`）**：`EmployeeGrantsPanel` + `EmployeeGrantCreateModal`（列表 userId/能力子集/状态/过期/授权时间/父授权/撤销；创建支持能力多选、projects/resources、deviceBinding、expiryAt；撤销主题化二次确认；移动端卡片降级）。API 类型从生成 schema 派生；44 对 i18n 键。真机 L4 **5/5**（真生产 bundle + 真 Chromium + 真 Nest/PG）：创建 201→列表→撤销 revoked→DB 行读回；归档员工授权管理仍可用。验收发现 1 个孤儿 i18n 键（`empDetail.grants.form.scope`）已删。
+- **发布 vs 授权并发锁（`17ad06af`）**：`EmployeeGrantService.create` 与 `EmployeeVersionService.publishVersion` 对同员工取 `pg_advisory_xact_lock(hashtext(employeeId)::bigint)`；grant 创建包进 `dataSource.transaction`。真 PG 双连接反证 4/4：A 持锁插入→B 发布阻塞 281ms→A 提交后 `EMPLOYEE_GRANT_PUBLISH_BLOCKED`； publish 先锁→越岗 grant 被 ACF42 拒绝、合法收窄通过；异员工不互相阻塞；`pg_locks`/idle-in-tx 零残留。
+- **audit_logs 时间口径（`1a9bfd28`）**：真 PG 只读盘点 796 行——同事件对齐 `sop.publish` 3/3、`notification.channel.disable_offline_target` 1/1 为 0h（UTC 墙钟）；`employee.create` 13/13、`apikey.create` 6/6 为 +8h（宿主 Asia/Shanghai 墙钟）；`task_executions.createdAt` ↔ `event_outbox` 23,801/23,801 行 -8h；35 行 future-if-UTC。**决策：保持 naive `timestamp`，生产容器统一 UTC，宿主/psql 写共享 dev 库前必须 `TZ=UTC`；不做 `timestamptz` DDL**（历史混合口径 append-only 无法逐行分类，任何统一转换都会改错另一批审计瞬间）。新增只读诊断 `npm run audit:timestamp-caliber`（`--selftest` 12/12、无连接 exit 2，不进 CI），`docs/operations.md` 新增事实/纪律/DDL 草案与不可逆点。
+- **存量守卫收口（`fe05dd81`）**：`agent-sop-check.mjs` 内部 SOP 工具计数 6→7（R280 新增 `notify.send` 后未同步）——`npm run test:sop` 转为 exit 0，这是守卫链最后一条 pre-existing 红。
+- **独立验收（最终 HEAD `7e73b07a`）**：`test:api` **11314 passed / 16 skipped（49s）**；`test:web` **533/533 文件、4266 passed / 1 skipped（115s）**；`test:node` 2511/14（36s）；`test:python` 2855/5（169s）；`check:precommit` **4/4 PASS（82s）**；**`test:guards:chain` 146/146 全绿（385.8s，exit 0）**——这是多轮以来首次全链绿。反证 4 组全部真红后字节级还原：删 policy deny→evaluator 2 红；删 NOT_IN_SESSION→1 红；删 publish advisory lock→C e2e 2 红；删 createGrant/撤销按钮→panel 2/3 红；恢复后全绿。
+- **提交（develop，未 push，共 7 个）**：`fe05dd81` SOP 守卫 · `52290494` 求值核心 · `88aaaa74` 授权 UI · `17ad06af` 并发锁 · `1a9bfd28` 时间口径 · `7150bb96` i18n 孤儿修复 · `7e73b07a` 时区豁免登记。最终 HEAD 工作区干净。
+- **AI key 卫生**：7 个提交 diff 内 `sk-magpie-key` 0 命中（树内唯一命中是 AGENT_HANDOFF 历史记叙，244afd46 已存在）；无 `.env` 变更。
+
+**R284 未收口 / 下一轮优先级**
+1. **Phase 1 切片 3b**：`agent_thread` 会话级授予 S 的持久化（当前由调用方显式传 `sessionCapabilities/sessionResourceScope`）；`system:schedule` 系统主体 grant 行；把 evaluator 接进 `ToolExecutorService` 的 employee 会话执行路径（含 `ASK_PENDING_APPROVAL` 审批流与 `result_status` 回填）；`POLICY_DENY` reason 码回写 ADR-047。
+2. **Phase 1 切片 4**：personal 节点注册/幂等/状态机（online/offline/orphaned/revoked）、`agent_thread` 版本锁定、`node ↔ executors` 桥接、`deviceBinding` 参与求值；`node.owner_user_id ON DELETE SET NULL` 与 personal CHECK 的注销张力需在状态机层先转 orphaned。
+3. **Phase 1 切片 5（私人记忆）**：private 域写入 + 「先按 (employee_id, owner_user_id) 过滤后召回」检索 + 跨用户零泄漏红队；memory.embedding 仍待 pgvector（Phase 2）。
+4. **E-02 owner 灰度**：E-01 已收口，按 `autoflow_task_log_cross_subject_read_total{outcome="compat_allowed"}` 观察后切 `TASK_LOG_READ_SCOPE=owner` 并配 SUNSET。
+5. **审计/观测面**：`audit_action` 尚无查询/汇总面（result_status 只留槽）；时间口径纪律需在 CI/开发脚本里实际设置 `TZ=UTC`（本轮只文档化 + 诊断脚本）。
+6. **未覆盖**：A 无 HTTP/UI 路径；B 仅桌面 Chromium L4（移动端仅 jsdom）；C 未做多实例进程级联调；D 生产口径为静态推断（未连真实生产库）。
+
 ## 本次交接（2026-12-09 第 283 轮 · 员工 Phase 1 授权与 Phase 0 加固 / API Key 日志权限 / S3 收敛 / 契约守卫债）
 
 **一句话：员工模块补齐 Phase 1 授权 CRUD 与发布守卫、修掉多副本重复触发与 8 处条件写；readonly API Key 的日志读权限按 D-35 收口（task:logs 扩展域）；S3 的 30 分钟会话死等改成「无 live 租约即可 14ms 接管/2min 自动清扫」；OpenAPI 重生成 + 9 条历史守卫红收口，守卫链只剩 1 条 pre-existing。**
