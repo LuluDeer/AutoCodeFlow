@@ -1729,6 +1729,10 @@ describe("N3/S1-C2 · 执行体的策略指纹与会话级免审", () => {
       applicationId: "app-1",
     });
     expect(h.api.invoke).toHaveBeenCalled();
+    // 会话级授权：派生键映射为本此调用键（否则 binder 键相等判定假阴性误拒）；一次性单保留 verdict 原键。
+    const invokeCtx = (h.api.invoke as unknown as jest.Mock).mock
+      .calls[0][2] as { approvalKey?: string; approvedApprovalKey?: string };
+    expect(invokeCtx.approvedApprovalKey).toBe(invokeCtx.approvalKey);
     // 没有新申请、没有挂起会话
     expect(h.approvals.request).not.toHaveBeenCalled();
     expect(h.sessions.markWaiting).not.toHaveBeenCalled();

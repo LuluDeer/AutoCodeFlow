@@ -872,6 +872,13 @@ export class ToolExecutorService implements AgentToolExecutor {
             // 同一 (session, toolCall) 的确定性幂等键：handler 侧做服务端幂等
             // 时无需自己拼（当前尚无 handler 消费，接口先钉住，避免以后再改签名）。
             idempotencyKey: `${session.id}:${call.id}`,
+            // 纵深防御门（binder）据此判定本次调用是否已被 executor 领取人工批准。
+            approvalKey,
+            // 会话级授权 → 派生键映射为本此调用键（避免 binder 键相等判定假阴性误拒）；
+            // 一次性审批单 → 保留 verdict 原键（证明是同一张单，值与 approvalKey 一致）。
+            approvedApprovalKey: approvedBySessionGrant
+              ? approvalKey
+              : (verdict.approvedApprovalKey ?? undefined),
           }),
           TOOL_TIMEOUT_MS,
           spec.name,

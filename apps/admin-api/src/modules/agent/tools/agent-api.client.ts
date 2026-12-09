@@ -87,6 +87,20 @@ export interface ToolInvokeContext {
     role: "admin" | "user";
     username?: string;
   };
+  /**
+   * 本次调用的确定性审批键（`<sessionId>:<toolName>:<argsDigest>`，由 executor
+   * 经 `approvals.buildKey` 生成）。仅用于 handler 侧纵深防御门与本次已批准键
+   * 做**相等**比对；**不可由模型注入**。
+   */
+  approvalKey?: string;
+  /**
+   * 本次调用已由 executor 领取的人工批准键（命中一次性授权或会话级授权时填）。
+   *
+   * 纵深防御门只在 `approvedApprovalKey === approvalKey` 时才对 `ask` 放行；
+   * `deny` 依旧拒绝，缺失/不相等/装配缺失维持 fail-closed。handler **不得**
+   * 据此跳过 deny，也不得自行读审批状态（避免第二个真相源）。
+   */
+  approvedApprovalKey?: string;
 }
 
 /**

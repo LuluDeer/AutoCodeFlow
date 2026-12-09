@@ -1096,7 +1096,7 @@ export class ToolBinderService implements OnModuleInit {
       //     行为与本切片前逐字一致。
       const session = await this.resolveNotifySession(ctx?.sessionId);
       if (session?.kind === "employee_run") {
-        await this.assertEmployeeNotifyAllowed(session, projectId, raw);
+        await this.assertEmployeeNotifyAllowed(session, projectId, raw, ctx);
       }
 
       // ⑤ 渠道：只取中台已配置且启用的渠道，再按范围过滤。
@@ -1199,6 +1199,7 @@ export class ToolBinderService implements OnModuleInit {
     session: AgentSession,
     projectId: string | null,
     args: Record<string, unknown>,
+    ctx?: ToolInvokeContext,
   ): Promise<void> {
     const context = (session.contextJson ?? null) as Record<
       string,
@@ -1222,11 +1223,28 @@ export class ToolBinderService implements OnModuleInit {
       // 纵深防御判定，不再重复落审计（一次调用一条）。
       audit: false,
     });
-    if (evaluation.decision !== "allow") {
+    // deny 优先，一律拒绝（不被任何批准键覆盖）。
+    if (evaluation.decision === "deny") {
       throw new Error(
         `notify.send: 员工能力求值拒绝（${evaluation.reasonCode ?? "UNKNOWN"}）`,
       );
     }
+    // ask：仅当 executor 传入且与本次调用键相等的已批准键命中时放行——
+    // 表示该 ask 已由人工批准并被 executor 领取，binder 不再二次拦截。
+    // 缺失/不相等/装配缺失维持 fail-closed；binder 不自行读审批状态。
+    if (evaluation.decision === "ask") {
+      const approved =
+        ctx?.approvalKey &&
+        ctx.approvedApprovalKey &&
+        ctx.approvedApprovalKey === ctx.approvalKey;
+      if (!approved) {
+        throw new Error(
+          `notify.send: 员工能力求值拒绝（${evaluation.reasonCode ?? "UNKNOWN"}）`,
+        );
+      }
+      return;
+    }
+    // decision === "allow"：放行。
   }
 
   /**
