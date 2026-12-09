@@ -50,8 +50,11 @@ export function buildGrantColumns(t: TFunction): ColumnsType<AgentGrantInventory
     {
       title: t('agents.grantInventory.col.tool'),
       dataIndex: 'toolName',
-      width: 180,
-      render: (toolName: string) => <Text code>{toolName}</Text>,
+      width: 200,
+      // 工具名是短码标识符，不得在词中断成两行；列宽不足时原生 title 兜底，不引新依赖。
+      render: (toolName: string) => (
+        <Text code style={{ whiteSpace: 'nowrap' }} title={toolName}>{toolName}</Text>
+      ),
     },
     {
       title: t('agents.grantInventory.col.policyState'),
@@ -87,11 +90,19 @@ export function buildGrantColumns(t: TFunction): ColumnsType<AgentGrantInventory
       title: t('agents.grantInventory.col.action'),
       key: 'action',
       width: 110,
-      render: (_, row) => (
-        <Link to={agentSessionUrl(row.sessionId, { tab: 'approvals' })}>
-          {t('agents.grantInventory.viewSession')}
-        </Link>
-      ),
+      render: (_, row) => {
+        // 操作列链接文本只有「查看会话」，两行易雷同；aria-label 带上会话标题（空则短码），
+        // 与会话格里的展示口径一致，便于辅助技术区分。会话格那个标题链接自身文本已够，不再重复加。
+        const sessionTitle = row.sessionTitle?.trim() || row.sessionId.slice(0, 8);
+        return (
+          <Link
+            to={agentSessionUrl(row.sessionId, { tab: 'approvals' })}
+            aria-label={`${t('agents.grantInventory.viewSession')} ${sessionTitle}`}
+          >
+            {t('agents.grantInventory.viewSession')}
+          </Link>
+        );
+      },
     },
   ];
 }

@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test as base, expect, type Route } from '@playwright/test';
 import type {
   AgentApproval, AgentGrantInventoryItem, AgentSession, AgentSessionGrant,
@@ -15,6 +18,11 @@ const CONCLUSION = '日报在等待上游归档，归档完成后已正常送达
 const REVOKE_REASON = '浏览器验收：策略收紧';
 const LIST_TITLE = '已结束的归档故障';
 const SHARED_TITLE = '夜班任务变更';
+// R313 验收截图（/artifacts/ 已 gitignore，不入库）。spec 在 apps/admin-web/e2e/，三层上溯到仓根。
+const SCREENSHOT_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../artifacts/verification',
+);
 
 function session(id: string, title: string | null, status: string, fields: Partial<AgentSession> = {}): AgentSession {
   return {
@@ -609,6 +617,10 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
         for (const tool of ['rollback_task_version', 'pause_task', 'stop_deployment']) {
           await expect(page.getByText(tool, { exact: true })).toBeVisible();
         }
+        // 工具名是短码标识符：代码单元不得在词中断两行（nowrap），文本完整不被截断。
+        const rollbackCode = page.getByText('rollback_task_version', { exact: true });
+        expect(await rollbackCode.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe('nowrap');
+        expect(await rollbackCode.textContent()).toBe('rollback_task_version');
         await expect(page.getByText('一致', { exact: true })).toHaveCount(2);
         await expect(page.getByText('已失效', { exact: true })).toHaveCount(1);
         const staleRow = page.getByRole('row').filter({ hasText: 'stop_deployment' });
@@ -670,6 +682,93 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
         const writes = api.agentRequests.filter((r) => /^(POST|PUT|PATCH|DELETE)/.test(r));
         expect(writes, '免审授权总览页不得发起写请求').toEqual([]);
       });
+
+      // R313 纯键盘：KPI 卡 Enter/Space 切换，aria-label 定位筛选输入。
+      test('免审授权：键盘操作 KPI 卡与 aria-label 筛选输入', async ({ page, api }) => {
+        await page.goto('/agent-grants');
+        const staleCard = page.locator('.cx-kpi').filter({ hasText: /策\s*略\s*已\s*失效/ });
+
+        // Enter 激活 stale：aria-pressed=true、URL 与请求都带 policyState=stale。
+        await staleCard.focus();
+        await staleCard.press('Enter');
+        await expect(staleCard).toHaveAttribute('aria-pressed', 'true');
+        await expect(page).toHaveURL(/policyState=stale/);
+        await expect.poll(() =>
+          api.inventoryReads.some((u) => u.includes('policyState=stale'))).toBe(true);
+
+        // Space 再点 = 取消回全部：aria-pressed=false，最新请求不带 policyState。
+        await staleCard.press('Space');
+        await expect(staleCard).toHaveAttribute('aria-pressed', 'false');
+        await expect.poll(() => {
+          const last = api.inventoryReads[api.inventoryReads.length - 1];
+          return !last.includes('policyState=');
+        }).toBe(true);
+
+        // aria-label 定位输入：发起人 alice、工具名 pause_task，分别回车提交。
+        const creatorInput = page.getByLabel('发起人');
+        const toolInput = page.getByLabel('工具');
+        await creatorInput.fill('alice');
+        await creatorInput.press('Enter');
+        await expect.poll(() =>
+          api.inventoryReads.some((u) => u.includes('username=alice'))).toBe(true);
+        await toolInput.fill('pause_task');
+        await toolInput.press('Enter');
+        await expect.poll(() =>
+          api.inventoryReads.some((u) => u.includes('toolName=pause_task'))).toBe(true);
+
+        // 重置回到三行，再截桌面 fullPage 图。
+        await page.getByRole('button', { name: /重\s*置/ }).click();
+        await expect(page.getByText('rollback_task_version', { exact: true })).toBeVisible();
+        await expect(page.getByText('pause_task', { exact: true })).toBeVisible();
+        await expect(page.getByText('stop_deployment', { exact: true })).toBeVisible();
+        fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'r313-agent-grants-desktop.png'), fullPage: true });
+      });
+  });
+
+  test.describe('免审授权 · 窄屏', { tag: '@narrow' }, () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+    test('KPI 单列铺满、页面无横向滚动、表格在自身容器内横滚', async ({ page }) => {
+      await page.goto('/agent-grants');
+      const cards = page.locator('.cx-kpi');
+      await expect(cards).toHaveCount(4);
+
+      const boxes = await cards.evaluateAll((els) => els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      }));
+      for (const b of boxes) expect(b.width).toBeGreaterThanOrEqual(320);
+      // 同一列纵向排列：x 基本相等、y 递增。
+      const x0 = boxes[0].x;
+      for (const b of boxes) expect(Math.abs(b.x - x0)).toBeLessThanOrEqual(2);
+      for (let i = 1; i < boxes.length; i += 1) {
+        expect(boxes[i].y).toBeGreaterThan(boxes[i - 1].y);
+      }
+
+      // 页面级无横向滚动：文档 scrollWidth 不得超过 clientWidth（容差 2px）。
+      const doc = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      expect(doc.scrollWidth).toBeLessThanOrEqual(doc.clientWidth + 2);
+
+      // 表格在自己的滚动容器里横滚，而不是把页面撑宽。
+      const tableBox = await page.locator('.ant-table-content').evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(tableBox.scrollWidth).toBeGreaterThan(tableBox.clientWidth);
+
+      // 筛选输入/按钮可见可点（aria-label 定位）。
+      await expect(page.getByLabel('发起人')).toBeVisible();
+      await expect(page.getByLabel('工具')).toBeVisible();
+      await expect(page.getByRole('button', { name: /查\s*询/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /重\s*置/ })).toBeVisible();
+
+      fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'r313-agent-grants-narrow.png'), fullPage: true });
+    });
   });
 
   test.describe('窄屏收件箱', { tag: '@narrow' }, () => {

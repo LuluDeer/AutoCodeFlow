@@ -133,7 +133,8 @@ describe('R310 · AgentGrantsPage', () => {
     expect(screen.getAllByText('一致').length).toBeGreaterThanOrEqual(1);
 
     // 会话跳转走 react-router Link（渲染 <a>），href 直达审批 tab，不抢筛选 URL 状态。
-    const viewLinks = screen.getAllByRole('link', { name: '查看会话' });
+    // accessible name 已带会话标题/短码，按前缀正则匹配。
+    const viewLinks = screen.getAllByRole('link', { name: /查看会话/ });
     expect(viewLinks.length).toBeGreaterThanOrEqual(1);
     for (const link of viewLinks) {
       expect(link.getAttribute('href')).toContain('tab=approvals');
@@ -403,5 +404,38 @@ describe('R310 · AgentGrantsPage', () => {
     expect(screen.queryByText(/策\s*略\s*状态：已\s*失效/)).toBeNull();
     const totalCard = screen.getByRole('button', { name: /生\s*效\s*授\s*权/ });
     expect(totalCard.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('⑯ 两个筛选输入可按 aria-label 定位，提交后请求带对应参数', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
+    renderPage();
+    await screen.findByText('bash');
+
+    const creatorInput = screen.getByLabelText('发起人');
+    const toolInput = screen.getByLabelText('工具');
+    fireEvent.change(creatorInput, { target: { value: 'alice' } });
+    fireEvent.change(toolInput, { target: { value: 'pause_task' } });
+    fireEvent.keyDown(creatorInput, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    fireEvent.submit(document.querySelector('form')!);
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(2));
+    const last = lastParam();
+    expect(last.username).toBe('alice');
+    expect(last.toolName).toBe('pause_task');
+  });
+
+  it('⑰ 两行「查看会话」链接 accessible name 不雷同（带标题或短码）', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([
+      itemOf({ approvalKey: 'aprs-1', toolName: 'bash', sessionTitle: '官网部署会话' }),
+      itemOf({ approvalKey: 'aprs-2', toolName: 'git_push', sessionTitle: null }),
+    ]));
+    renderPage();
+    await screen.findByText('bash');
+
+    const links = screen.getAllByRole('link', { name: /查看会话/ });
+    expect(links).toHaveLength(2);
+    const names = links.map((l) => l.getAttribute('aria-label') ?? l.textContent ?? '');
+    expect(names[0]).toContain('官网部署会话');
+    expect(names[1]).toContain('sess-111');
+    expect(names[0]).not.toBe(names[1]);
   });
 });

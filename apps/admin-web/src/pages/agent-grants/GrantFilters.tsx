@@ -46,6 +46,7 @@ export default function GrantFilters({
       >
         <div className="cx-toolbar-row" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Input
+            aria-label={t('agents.grantInventory.col.createdBy')}
             placeholder={t('agents.grantInventory.filter.usernamePlaceholder')}
             value={usernameDraft}
             allowClear
@@ -53,6 +54,7 @@ export default function GrantFilters({
             onChange={(e) => onUsernameDraft(e.target.value)}
           />
           <Input
+            aria-label={t('agents.grantInventory.col.tool')}
             placeholder={t('agents.grantInventory.filter.toolNamePlaceholder')}
             value={toolNameDraft}
             allowClear
