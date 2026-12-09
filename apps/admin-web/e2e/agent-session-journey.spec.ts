@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { test as base, expect, type Route } from '@playwright/test';
-import type { AgentApproval, AgentSession, AgentSessionGrant, AgentStep } from '../src/api/agent';
+import type {
+  AgentApproval, AgentSession, AgentSessionGrant, AgentSessionGrantRevocation, AgentStep,
+} from '../src/api/agent';
 
 const AT = '2026-10-12T08:30:00.000Z';
 const ACCESS = 'journey-offline-access';
@@ -8,6 +10,8 @@ const LIST = '/api/agent/sessions';
 const CHAT_ID = 'a190c45c-14c8-4756-a28c-4ca674a8d7a9';
 const QUESTION = '昨天的日报为什么晚了十分钟？请用一句话说明。';
 const CONCLUSION = '日报在等待上游归档，归档完成后已正常送达。';
+/** R307：批量撤销确认框里填写的固定原因串（同时用于断言 POST body 与历史展示）。 */
+const REVOKE_REASON = '浏览器验收：策略收紧';
 const LIST_TITLE = '已结束的归档故障';
 const SHARED_TITLE = '夜班任务变更';
 
@@ -90,9 +94,10 @@ const staleGrant: GrantFixture = {
   decidedBy: '值班员', decidedAt: AT, expiresAt: EXPIRES_AT, createdAt: AT,
   reason: '停止在跑的部署', policyState: 'stale', usable: false,
 };
-const historyRevocation = {
+const historyRevocation: AgentSessionGrantRevocation = {
   auditId: 910001, approvalKey: HISTORY_GRANT_KEY, toolName: HISTORY_TOOL,
   originalDecidedBy: '值班员', revokedBy: 'admin', revokedAt: AT, recordedAt: AT,
+  reason: null,
 };
 
 function reply(route: Route, data: unknown, status = 200) {
@@ -101,7 +106,15 @@ function reply(route: Route, data: unknown, status = 200) {
 }
 
 type Role = 'admin' | 'user';
-type Traffic = { creates: unknown[]; agentRequests: string[]; grantRevokePosts: number };
+/** 撤销写请求留痕：`raw` 为原始请求 body（null = 完全无 body）；`reason` 为解析后的可选原因。 */
+type RevokePostTrace = { raw: string | null; reason: string | null };
+type Traffic = {
+  creates: unknown[];
+  agentRequests: string[];
+  grantRevokePosts: number;
+  revokeStalePosts: RevokePostTrace[];
+  singleRevokePosts: { raw: string | null }[];
+};
 // 普通用户收件箱只读渲染会读到的端点。counts / approvals/pending 后端方法级
 // @Roles(ADMIN, USER) 明确放行（agent.controller.ts:1063、1093）；另三条是已知
 // 前端越权读缺口：InboxPage 对 USER 仍会请求，后端类级 @Roles(ADMIN) 的真实防线
@@ -133,11 +146,14 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
   },
   api: [async ({ context, baseURL, accountRole }, use) => {
     const origin = new URL(baseURL!).origin;
-    const traffic: Traffic = { creates: [], agentRequests: [], grantRevokePosts: 0 };
+    const traffic: Traffic = {
+      creates: [], agentRequests: [], grantRevokePosts: 0,
+      revokeStalePosts: [], singleRevokePosts: [],
+    };
     // R305：授权面内存态。批量撤销必须**改这份状态**，否则撤销后的重拉会读到
     // 旧的 stale 行，「列表已收口」的断言就变成假绿（页面看起来没变化也能过）。
     const grants: GrantFixture[] = [{ ...currentGrant }, { ...staleGrant }];
-    const revocations = [{ ...historyRevocation }];
+    const revocations: AgentSessionGrantRevocation[] = [{ ...historyRevocation }];
     const unexpected: string[] = [];
     await context.routeWebSocket(/.*/, () => { /* 不连接上游，包括开发服务器的 HMR。 */ });
     await context.route('**/*', async (route) => {
@@ -206,12 +222,20 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
             policyState: g.policyState, usable: g.usable,
           })));
         }
-        return reply(route, revocations);
+        // R307：每行第 8 键 `reason: string | null`；旧审计行无原因 ⇒ null（前端渲染 —）。
+        return reply(route, revocations.map((row) => ({ ...row, reason: row.reason ?? null })));
       }
       const revokeStalePath = /^\/api\/agent\/sessions\/([^/]+)\/grants\/revoke-stale$/.exec(path);
       if (method === 'POST' && revokeStalePath) {
         traffic.grantRevokePosts += 1;
         const sid = revokeStalePath[1];
+        // R307：留痕实际发出的 body——未填原因时前端不发 body（postData 为 null），
+        // 填了才发 `{ reason }`。与页面对等的 trim 口径：空串视为未填。
+        const raw = req.postData();
+        const parsed = raw ? req.postDataJSON() : null;
+        const reason = parsed && typeof parsed.reason === 'string' && parsed.reason.trim()
+          ? parsed.reason.trim() : null;
+        traffic.revokeStalePosts.push({ raw, reason });
         const doomed = grants.filter((g) => g.sessionId === sid && (g.policyState ?? 'unknown') === 'stale');
         for (let i = grants.length - 1; i >= 0; i -= 1) {
           if (doomed.includes(grants[i])) grants.splice(i, 1);
@@ -223,12 +247,29 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
         revoked.forEach((row, index) => revocations.unshift({
           auditId: 910100 + index, approvalKey: row.approvalKey, toolName: row.toolName,
           originalDecidedBy: '值班员', revokedBy: row.revokedBy,
-          revokedAt: row.revokedAt, recordedAt: row.revokedAt,
+          revokedAt: row.revokedAt, recordedAt: row.revokedAt, reason,
         }));
         return reply(route, {
           revokedCount: revoked.length, skippedCount: 0, revoked, skipped: [],
           auditRecorded: true, auditFailures: [],
         }, 201);
+      }
+      // R307 对照证据：单行撤销（不填原因时与改造前一致——无 body POST）。
+      const revokeOnePath = /^\/api\/agent\/sessions\/([^/]+)\/grants\/([^/]+)\/revoke$/.exec(path);
+      if (method === 'POST' && revokeOnePath) {
+        const [, sid, approvalKey] = revokeOnePath;
+        const rawOne = req.postData();
+        traffic.singleRevokePosts.push({ raw: rawOne });
+        const idx = grants.findIndex((g) => g.sessionId === sid && g.approvalKey === approvalKey);
+        const revokedOne = idx >= 0 ? grants.splice(idx, 1)[0] : undefined;
+        if (revokedOne) {
+          revocations.unshift({
+            auditId: 910200, approvalKey: revokedOne.approvalKey, toolName: revokedOne.toolName,
+            originalDecidedBy: '值班员', revokedBy: 'admin',
+            revokedAt: REVOKED_AT, recordedAt: REVOKED_AT, reason: null,
+          });
+        }
+        return reply(route, { ok: true, approvalKey }, 201);
       }
       if (method !== 'GET') return block('意外的写操作');
       // 会话事件流：EventSource 带 ?ticket= 建连，离线夹具返回一条注释帧即可，
@@ -369,10 +410,28 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
     await expect(confirm).toContainText('只撤销策略已变更的授权');
     await expect(confirm).toContainText('当前策略仍有效的授权保持不动');
     await expect(confirm).toContainText('正在执行的调用不受影响');
-    await confirm.getByRole('button', { name: '撤销全部' }).click();
 
-    // 真实 POST 只发生一次（防重入：按钮在途 loading+disabled）。
+    // R307：先在确认框里填原因，再点确认（命令式 Modal.confirm 的 content 是独立渲染树，
+    // 受控 state 经 ref 回写 onOk；顺序不能反，点完再填读不到）。
+    const reasonInput = confirm.getByLabel('撤销原因');
+    await expect(reasonInput).toBeVisible();
+    await reasonInput.fill(REVOKE_REASON);
+    // 抓取真实发出的请求对象断言 body JSON；既有夹具路由保留响应改写，不另断链。
+    const bulkRequestPromise = page.waitForRequest((req) =>
+      req.method() === 'POST' && /\/grants\/revoke-stale$/.test(req.url()));
+    await confirm.getByRole('button', { name: '撤销全部' }).click();
+    const bulkRequest = await bulkRequestPromise;
+    const bulkBody = bulkRequest.postDataJSON();
+    expect(bulkBody, '批量撤销 body 应只带填写的原因').toEqual({ reason: REVOKE_REASON });
+
+    // 真实 POST 只发生一次（防重入：按钮在途 loading+disabled）。poll 等到路由
+    // handler 真正跑完，再读夹具侧留痕（waitForRequest 先于 handler 体 resolve，
+    // 直接读数组会撞竞态）。
     await expect.poll(() => api.grantRevokePosts).toBe(1);
+    // 夹具侧留痕与请求对象对等：原始 body 非空，解析出的 reason 与输入一致。
+    expect(api.revokeStalePosts).toHaveLength(1);
+    expect(api.revokeStalePosts[0].reason).toBe(REVOKE_REASON);
+    expect(api.revokeStalePosts[0].raw, '填了原因才发 body').not.toBeNull();
     // toast 如实报数，不是「看起来成功」。
     await expect(page.getByText('已撤销 1 条授权，跳过 0 条')).toBeVisible();
 
@@ -383,16 +442,61 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
     await expect(drawer.getByText(CURRENT_TOOL, { exact: true })).toBeVisible();
     await expect(drawer.getByRole('button', { name: /撤销全部已失效/ })).toHaveCount(0);
 
-    // 撤销历史面板：切走再切回审批 tab 使其重新挂载（该面板目前只在挂载时取数），
-    // 断言本次撤销的业务键（短码）出现在历史里，且撤销人为 admin。
-    await drawer.getByRole('tab', { name: /推理步骤/ }).click();
-    await drawer.getByRole('tab', { name: /审批单/ }).click();
+    // 撤销历史面板：本面板只在挂载时取数（antd 非激活页签保持挂载，切 tab 不会重拉），
+    // 故重载页面让抽屉与面板重新挂载、按最新内存态重新拉历史；断言本次撤销的业务键
+    // 出现在历史里、撤销人为 admin，且原因列展示填写的原因。
+    await page.reload();
     await expect(drawer.getByText('撤销授权历史', { exact: true })).toBeVisible();
-    await expect(drawer.getByText(shortKey(STALE_GRANT_KEY), { exact: true })).toBeVisible();
-    // 撤销前的历史行仍在（历史是追加，不是被本次结果覆盖）。
-    await expect(drawer.getByText(shortKey(HISTORY_GRANT_KEY), { exact: true })).toBeVisible();
-    const revocationRow = drawer.getByRole('row').filter({ hasText: shortKey(STALE_GRANT_KEY) });
-    await expect(revocationRow).toContainText('admin');
+    // 三个业务键共享 `aprs-1fc…` 前 8 位短码，单行定位必须再用工具名消歧。
+    const staleRow = drawer.getByRole('row')
+      .filter({ hasText: shortKey(STALE_GRANT_KEY) })
+      .filter({ hasText: STALE_TOOL });
+    await expect(staleRow).toBeVisible();
+    await expect(staleRow).toContainText('admin');
+    // R307：原因列（第 5 列）展示本次填写的原因；ellipsis 单元格按单元格文本收敛，
+    // 不放大到全文（Tooltip / title 属性可能重复出现长文本）。
+    const staleReasonCell = staleRow.getByRole('cell').nth(4);
+    await expect(staleReasonCell).toHaveText(REVOKE_REASON);
+    // 撤销前的历史行仍在（历史是追加，不是被本次结果覆盖）；同样按工具名与短码消歧。
+    const historyRow = drawer.getByRole('row')
+      .filter({ hasText: shortKey(HISTORY_GRANT_KEY) })
+      .filter({ hasText: HISTORY_TOOL });
+    await expect(historyRow).toBeVisible();
+
+    // ── R307 对照证据：单行撤销不填原因 ─────────────────────────────────
+    // 批量收口后仅剩 current 行；走该行「撤销」入口，确认框里不输入任何内容就确认。
+    // antd autoInsertSpaceInButton 会给两字按钮插空格（可访问名为「撤 销」），用正则收敛。
+    const singleButton = drawer.getByRole('button', { name: /撤\s*销/ });
+    await expect(singleButton).toBeVisible();
+    const singleRequestPromise = page.waitForRequest((req) =>
+      req.method() === 'POST' && /\/grants\/[^/]+\/revoke$/.test(req.url()));
+    await singleButton.click();
+    const singleConfirm = page.locator('.ant-modal-confirm');
+    await expect(singleConfirm.locator('.ant-modal-confirm-title'))
+      .toHaveText('撤销该免审授权');
+    // 不填原因：原因输入框保持空值。
+    await expect(singleConfirm.getByLabel('撤销原因')).toHaveValue('');
+    await singleConfirm.getByRole('button', { name: /确\s*认/ }).click();
+    const singleRequest = await singleRequestPromise;
+    // 未填原因 ⇒ 前端不发 body（与改造前一致）；请求对象侧断言无 body。
+    expect(singleRequest.postData(), '无原因时 POST 不得带 body').toBeNull();
+    // 夹具侧留痕同样为 null（poll 等到 handler 跑完，避开 waitForRequest 竞态）。
+    await expect.poll(() => api.singleRevokePosts).toEqual([{ raw: null }]);
+
+    // 再次重载让历史面板按最新状态重新取数；无原因的单行撤销在原因列渲染占位符 —。
+    await page.reload();
+    await expect(drawer.getByText('撤销授权历史', { exact: true })).toBeVisible();
+    const currentRow = drawer.getByRole('row')
+      .filter({ hasText: shortKey(CURRENT_GRANT_KEY) })
+      .filter({ hasText: CURRENT_TOOL });
+    await expect(currentRow).toBeVisible();
+    const currentReasonCell = currentRow.getByRole('cell').nth(4);
+    await expect(currentReasonCell).toHaveText('—');
+    // 批量撤销的原因行在重载后仍在（历史是追加，不是被覆盖）。
+    const staleRowAfterReload = drawer.getByRole('row')
+      .filter({ hasText: shortKey(STALE_GRANT_KEY) })
+      .filter({ hasText: STALE_TOOL });
+    await expect(staleRowAfterReload).toBeVisible();
     expect(api.grantRevokePosts).toBe(1); // 刷新/切 tab 不得重放写请求
   });
 

@@ -18,7 +18,7 @@
  * · `auditId`（审计行主键）作 rowKey；审批键只露短码，全文放 hover title。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Space, Table, Typography } from 'antd';
+import { Button, Space, Table, Tooltip, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { agentApi, type AgentSessionGrantRevocation } from '../../api/agent';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -109,9 +109,10 @@ export default function SessionGrantRevocationsPanel({
         size="small"
         pagination={false}
         dataSource={state.rows}
-        // R306：390px 抽屉里 5 列会把工具名/审批键压成逐字竖排——横向滚动兜住，
-        // 列宽按内容估 760（审批键短码 + 两个用户名 + 时间）。
-        scroll={{ x: 760 }}
+        // R306：390px 抽屉里多列会把工具名/审批键压成逐字竖排——横向滚动兜住。
+        // R307：新增「撤销原因」列（≤200 字，ellipsis + Tooltip 全文）按 240px 估；
+        // 原 5 列基线 760 + 原因列 240 ≈ 1000，取 1020 留列内边距余量。
+        scroll={{ x: 1020 }}
         columns={[
           {
             title: t('agents.grantRevocations.col.tool'),
@@ -137,6 +138,19 @@ export default function SessionGrantRevocationsPanel({
             title: t('agents.grantRevocations.col.revokedBy'),
             dataIndex: 'revokedBy',
             render: (revokedBy: string | null) => revokedBy ?? dash,
+          },
+          {
+            title: t('agents.grantRevocations.col.reason'),
+            dataIndex: 'reason',
+            render: (reason: string | null) => {
+              // 旧审计行无 reason ⇒ null；前端不再脱敏（读面已是脱敏文本）。
+              if (!reason) return dash;
+              return (
+                <Tooltip title={reason}>
+                  <Text ellipsis style={{ maxWidth: 220 }}>{reason}</Text>
+                </Tooltip>
+              );
+            },
           },
           {
             title: t('agents.grantRevocations.col.revokedAt'),

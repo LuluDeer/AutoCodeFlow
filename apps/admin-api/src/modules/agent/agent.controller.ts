@@ -52,6 +52,10 @@ import {
   AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
   AGENT_SESSION_GRANT_AUDIT_RESOURCE,
 } from "./runtime/agent-approvals.service";
+import {
+  normalizeRevokeReason,
+  readRevokeReason,
+} from "./runtime/agent-grant-revoke-reason";
 // R300-A：撤销结果回写通用 append-only 审计（best-effort，缺席/失败不影响撤销落库）。
 import { AuditService } from "../audit/audit.service";
 // R288-A：人工拒绝后回填 employee 审计终态（ModuleRef 惰性解析，best-effort）。
@@ -62,6 +66,10 @@ import { AgentSessionGrantDto } from "./dto/agent-session-grant.dto";
 import { AgentSessionGrantRevokeResponseDto } from "./dto/agent-session-grant-revoke.dto";
 import { AgentSessionGrantRevokeStaleResponseDto } from "./dto/agent-session-grant-revoke-stale.dto";
 import { AgentSessionGrantRevocationDto } from "./dto/agent-session-grant-revocation.dto";
+import {
+  AgentSessionGrantRevokeDto,
+  AgentSessionGrantRevokeStaleRequestDto,
+} from "./dto/agent-session-grant-revoke-reason.dto";
 import { parseApprovalPhrase } from "./runtime/approval-phrases";
 import {
   appendToolCallStatusChangedEvent,
@@ -1323,11 +1331,13 @@ export class AgentController {
     description:
       "仅可撤销 scope=session 的生效派生授权（aprs-）；一次性审批单（once）、已撤销 / 已终态的单返回 409。撤销人取当前登录管理员，不接受请求体自报。",
   })
+  @ApiBody({ type: AgentSessionGrantRevokeDto, required: false })
   @ApiOkResponse({ type: AgentSessionGrantRevokeResponseDto })
   async revokeSessionGrant(
     @Param("id", ParseUuidShapePipe) id: string,
     @Param("approvalKey") approvalKey: string,
     @CurrentUser() user: AuthUser,
+    @Body() body?: AgentSessionGrantRevokeDto,
   ): Promise<AgentSessionGrantRevokeResponseDto> {
     const session = await this.sessions.requireById(id);
     const approval = await this.approvals.findByKey(approvalKey);
@@ -1356,9 +1366,11 @@ export class AgentController {
       // 不回 200 空信封。
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
     }
+    // R307-A：可选撤销原因归一化后只进审计 detail，不回显。
+    const reason = normalizeRevokeReason(body?.reason);
     // R300-A / R303：撤销已落库，审计 best-effort（单行 / 批量端点共用）——缺席或写
     // 失败都仍回 2xx，不回滚撤销；404/409 失败路径不会走到这里（前置校验已抛）。
-    const auditRecorded = await this.recordGrantRevokeAudit(row, user);
+    const auditRecorded = await this.recordGrantRevokeAudit(row, user, reason);
     return {
       ok: true,
       grant: {
@@ -1391,12 +1403,16 @@ export class AgentController {
    */
   @Post("sessions/:id/grants/revoke-stale")
   @ApiOperation({ summary: "批量撤销会话内策略已失效的免审授权" })
+  @ApiBody({ type: AgentSessionGrantRevokeStaleRequestDto, required: false })
   @ApiOkResponse({ type: AgentSessionGrantRevokeStaleResponseDto })
   async revokeStaleSessionGrants(
     @Param("id", ParseUuidShapePipe) id: string,
     @CurrentUser() user: AuthUser,
+    @Body() body?: AgentSessionGrantRevokeStaleRequestDto,
   ): Promise<AgentSessionGrantRevokeStaleResponseDto> {
     await this.sessions.requireById(id);
+    // R307-A：同一 reason 随每一行被撤授权落审计（逐行过同一归一化/脱敏口径）。
+    const reason = normalizeRevokeReason(body?.reason);
     const current = this.currentPolicyFingerprintSnapshot();
     if (current === null) {
       // 无法判定 stale：显式 503，绝不把「读不到策略」当成「全部要撤」。
@@ -1409,7 +1425,7 @@ export class AgentController {
     );
     const auditFailures: string[] = [];
     for (const row of revoked) {
-      const recorded = await this.recordGrantRevokeAudit(row, user);
+      const recorded = await this.recordGrantRevokeAudit(row, user, reason);
       if (!recorded) auditFailures.push(row.approvalKey);
     }
     return {
@@ -1452,10 +1468,16 @@ export class AgentController {
    * `detail` 只放脱敏核对字段：`sessionId` / `toolName` / `approvalKey` /
    * `originalDecidedBy` / `revokedBy` / `revokedAt`；不含 `preview` / `argsDigest` /
    * `policyFingerprint` / 原始参数 / 密钥。
+   *
+   * R307-A：可选 `reason`（已由 `normalizeRevokeReason` 脱敏 + trim 归一化）仅在
+   * 非空时写入 `detail.reason`——未填时**键不存在**（不是 `null`），便于历史读面
+   * 区分「未填」与「填了空」；reason 不进 logger 文本、不进 `agent_approvals`、
+   * 不在响应回显。
    */
   private async recordGrantRevokeAudit(
     row: AgentApproval,
     user: AuthUser,
+    reason?: string,
   ): Promise<boolean> {
     try {
       // 缺席 = 生产装配异常：撤销照常生效，但必须在日志里留痕，否则「审计静默缺失」
@@ -1474,6 +1496,7 @@ export class AgentController {
           originalDecidedBy: row.decidedBy,
           revokedBy: row.revokedBy,
           revokedAt: row.revokedAt?.toISOString() ?? null,
+          ...(reason !== undefined ? { reason } : {}),
         },
         result: "success",
       });
@@ -1508,6 +1531,8 @@ export class AgentController {
    *
    * 投影严格白名单：不出域 `sessionId` / `username`（除 `revokedBy` 语义）/
    * `ip` / `preview` / `argsDigest` / `policyFingerprint` / 原始参数 / `detail` 整体。
+   * R307-A：`reason` 是唯一从 `detail` 摘出的自由文本（写入侧已脱敏，读面**不二次
+   * 脱敏**，避免双重改写）；非字符串 / 空串 / 超长脏数据一律回落 `null`，不抛异常。
    */
   @Get("sessions/:id/grant-revocations")
   @ApiOperation({
@@ -1547,6 +1572,7 @@ export class AgentController {
       revokedBy: row.detail?.revokedBy ?? row.username ?? null,
       revokedAt: row.detail?.revokedAt ?? null,
       recordedAt: row.createdAt.toISOString(),
+      reason: readRevokeReason(row.detail),
     }));
   }
 

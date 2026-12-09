@@ -20,8 +20,9 @@
  * · 卸载后不 setState：effect 用 AbortController，在途请求 abort 后不再落状态；
  * · 时间格式化复用 `utils/timeFormat` 的 `formatDateTime`，不裸调 toLocaleString。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MutableRefObject } from 'react';
+import { Button, Input, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { agentApi, type AgentSessionGrant } from '../../api/agent';
 import { formatDateTime } from '../../utils/timeFormat';
@@ -66,6 +67,39 @@ function policyRank(grant: AgentSessionGrant): number {
   return POLICY_RANK[state] ?? POLICY_RANK.unknown;
 }
 
+/**
+ * R307：撤销确认框内的可选原因输入（仅用于审计留痕）。
+ *
+ * `Modal.confirm` 的 content 挂载在命令式独立渲染树里：面板闭包捕获的 state 快照
+ * 在弹窗打开时即定型，onOk 读不到后续键入值 ⇒ 受控 state 收在本子组件内，当前值
+ * 同步写进 `reasonRef.current`，由面板 onOk 回读（trim 后空串视为未填）。
+ */
+function RevokeReasonField({ reasonRef }: { reasonRef: MutableRefObject<string> }) {
+  const { t } = useTranslation();
+  const [value, setValue] = useState('');
+  return (
+    <div style={{ marginTop: 8 }}>
+      <Text type="secondary">{t('agents.grants.revokeReasonLabel')}</Text>
+      <Input.TextArea
+        style={{ marginTop: 4 }}
+        maxLength={200}
+        showCount
+        rows={2}
+        aria-label={t('agents.grants.revokeReasonAria')}
+        placeholder={t('agents.grants.revokeReasonPlaceholder')}
+        value={value}
+        onChange={(e) => {
+          setValue(e.target.value);
+          reasonRef.current = e.target.value;
+        }}
+      />
+      <Text type="secondary" style={{ display: 'block', marginTop: 4 }}>
+        {t('agents.grants.revokeReasonHint')}
+      </Text>
+    </div>
+  );
+}
+
 export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionGrantsPanelProps) {
   const { t } = useTranslation();
   const [state, setState] = useState<GrantsState>({ status: 'loading' });
@@ -100,7 +134,12 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
   /** R303：批量撤销在途标记（防重入：在途期间批量按钮 loading + disabled）。 */
   const [revokingStale, setRevokingStale] = useState(false);
 
-  const handleRevoke = async (grant: AgentSessionGrant): Promise<void> => {
+  /** R307：单行撤销原因输入值（命令式 Modal 独立渲染树，用 ref 把当前值回写给 onOk）。 */
+  const revokeReasonRef = useRef<string>('');
+  /** R307：批量撤销原因输入值（独立 ref，不与单行串味）。 */
+  const revokeStaleReasonRef = useRef<string>('');
+
+  const handleRevoke = async (grant: AgentSessionGrant, reason?: string): Promise<void> => {
     if (revokingKey) return;
     // 方法缺失防御：测试替身常只 mock 面板读到的方法；不抛到渲染层，走失败提示。
     const fn = agentApi.revokeSessionGrant;
@@ -110,7 +149,7 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
     }
     setRevokingKey(grant.approvalKey);
     try {
-      await fn(sessionId, grant.approvalKey);
+      await fn(sessionId, grant.approvalKey, reason);
       message.success(t('agents.grants.revokeOk', { tool: grant.toolName }));
       setReloadToken((n) => n + 1);
     } catch (err: unknown) {
@@ -129,17 +168,23 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
   };
 
   const askRevoke = (grant: AgentSessionGrant): void => {
+    revokeReasonRef.current = '';
     Modal.confirm({
       title: t('agents.grants.revokeTitle'),
-      content: t('agents.grants.revokeConfirm'),
+      content: (
+        <div>
+          <div>{t('agents.grants.revokeConfirm')}</div>
+          <RevokeReasonField reasonRef={revokeReasonRef} />
+        </div>
+      ),
       okText: t('common.confirm'),
       cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      onOk: () => handleRevoke(grant),
+      onOk: () => handleRevoke(grant, revokeReasonRef.current.trim() || undefined),
     });
   };
 
-  const handleRevokeStale = async (): Promise<void> => {
+  const handleRevokeStale = async (reason?: string): Promise<void> => {
     if (revokingStale) return;
     const fn = agentApi.revokeStaleSessionGrants;
     if (typeof fn !== 'function') {
@@ -148,7 +193,7 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
     }
     setRevokingStale(true);
     try {
-      const res = await fn(sessionId);
+      const res = await fn(sessionId, reason);
       const revoked = res.revokedCount ?? 0;
       const skipped = res.skippedCount ?? 0;
       message.success(t('agents.grants.revokeStaleResult', { revoked, skipped }));
@@ -170,13 +215,19 @@ export default function SessionGrantsPanel({ sessionId, refreshToken }: SessionG
   };
 
   const askRevokeStale = (): void => {
+    revokeStaleReasonRef.current = '';
     Modal.confirm({
       title: t('agents.grants.revokeStaleConfirmTitle'),
-      content: t('agents.grants.revokeStaleConfirmBody'),
+      content: (
+        <div>
+          <div>{t('agents.grants.revokeStaleConfirmBody')}</div>
+          <RevokeReasonField reasonRef={revokeStaleReasonRef} />
+        </div>
+      ),
       okText: t('agents.grants.revokeStaleOk'),
       cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      onOk: () => handleRevokeStale(),
+      onOk: () => handleRevokeStale(revokeStaleReasonRef.current.trim() || undefined),
     });
   };
 

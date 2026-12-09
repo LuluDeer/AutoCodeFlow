@@ -245,3 +245,41 @@ describe("R303 · 单行撤销端点重构后回归", () => {
     expect(out.auditRecorded).toBe(false);
   });
 });
+
+describe("R307-A · 批量撤销的可选 reason", () => {
+  function makeBatch(audit: AuditFake) {
+    const rowA = revokedRow({
+      approvalKey: KEY_A,
+      toolName: "stop_deployment",
+    });
+    const rowB = revokedRow({
+      approvalKey: KEY_B,
+      toolName: "upgrade_deployment",
+    });
+    const { ctl } = makeHarness({
+      snapshot: { policy: POLICY, executableSourceGate: true },
+      revoked: [rowA, rowB],
+      skipped: [],
+      audit,
+    });
+    return { ctl, rows: [rowA, rowB] };
+  }
+
+  it("⑥ 批量带 reason：每一条被撤行的审计 detail 都带同一 reason；响应不回显", async () => {
+    const audit: AuditFake = { log: jest.fn(async () => undefined) };
+    const { ctl, rows } = makeBatch(audit);
+
+    const out = await ctl.revokeStaleSessionGrants(SESSION, admin, {
+      reason: "  策略已切换，批量收回  ",
+    });
+
+    expect(out.auditRecorded).toBe(true);
+    for (const item of out.revoked) {
+      expect(item).not.toHaveProperty("reason");
+    }
+    expect(audit.log).toHaveBeenCalledTimes(rows.length);
+    for (const call of audit.log.mock.calls) {
+      expect(call[0].detail.reason).toBe("策略已切换，批量收回");
+    }
+  });
+});

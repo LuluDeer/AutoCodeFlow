@@ -140,6 +140,7 @@ describe("AgentController · GET /agent/sessions/:id/grant-revocations（R302）
         revokedBy: "alice",
         revokedAt: "2026-12-10T03:00:00.000Z",
         recordedAt: "2026-12-10T03:00:00.000Z",
+        reason: null,
       },
       {
         auditId: 43,
@@ -149,10 +150,11 @@ describe("AgentController · GET /agent/sessions/:id/grant-revocations（R302）
         revokedBy: "ghost",
         revokedAt: null,
         recordedAt: "2026-12-10T02:00:00.000Z",
+        reason: null,
       },
     ]);
 
-    // 投影键集合必须恰好是这 7 个。
+    // 投影键集合必须恰好是这 8 个。
     for (const row of out) {
       expect(Object.keys(row).sort()).toEqual(
         [
@@ -163,6 +165,7 @@ describe("AgentController · GET /agent/sessions/:id/grant-revocations（R302）
           "revokedBy",
           "revokedAt",
           "recordedAt",
+          "reason",
         ].sort(),
       );
     }
@@ -249,5 +252,23 @@ describe("AgentController · GET /agent/sessions/:id/grant-revocations（R302）
     expect(out).toHaveLength(1);
     expect(list).toHaveBeenCalledWith("sess-001", NaN);
     expect(out[0].auditId).toBe(42);
+  });
+});
+
+describe("R307-A · 历史投影透出 reason（集成；回落边界由 util spec 覆盖）", () => {
+  it("⑥ detail.reason 为字符串时投影透出（trim 后）", async () => {
+    const rowWithReason: FakeAuditRow = {
+      ...ROW_A,
+      id: 50,
+      detail: { ...ROW_A.detail, reason: "  主动收回，策略已切换  " },
+    };
+    const list = jest.fn(async () => [rowWithReason]);
+    const { ctl } = harness({
+      audit: { listAgentSessionGrantRevocations: list },
+    });
+
+    const out = await ctl.listSessionGrantRevocations("sess-001");
+
+    expect(out[0].reason).toBe("主动收回，策略已切换");
   });
 });

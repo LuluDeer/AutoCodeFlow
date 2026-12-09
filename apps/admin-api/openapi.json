@@ -1535,6 +1535,11 @@
             "type": "string",
             "x-i18n-en": "Original grantee (username); NULL = unknown"
           },
+          "reason": {
+            "description": "Optional reason recorded at revoke time; null when the legacy audit row does not record one",
+            "nullable": true,
+            "type": "string"
+          },
           "recordedAt": {
             "description": "审计留痕落库时刻（ISO 8601）",
             "format": "date-time",
@@ -1568,8 +1573,20 @@
           "originalDecidedBy",
           "revokedBy",
           "revokedAt",
-          "recordedAt"
+          "recordedAt",
+          "reason"
         ],
+        "type": "object"
+      },
+      "AgentSessionGrantRevokeDto": {
+        "properties": {
+          "reason": {
+            "description": "Optional reason for revoking the session-scoped grant (1..200 chars after trim); omitted or blank means no reason recorded",
+            "example": "Policy changed; re-approval required",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "AgentSessionGrantRevokeResponseDto": {
@@ -1597,6 +1614,17 @@
           "ok",
           "auditRecorded"
         ],
+        "type": "object"
+      },
+      "AgentSessionGrantRevokeStaleRequestDto": {
+        "properties": {
+          "reason": {
+            "description": "Optional reason recorded for every grant revoked in this batch (1..200 chars after trim); omitted or blank means no reason recorded",
+            "example": "Policy changed; re-approval required",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "AgentSessionGrantRevokeStaleResponseDto": {
@@ -19862,6 +19890,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSessionGrantRevokeStaleRequestDto"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -19910,6 +19948,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSessionGrantRevokeDto"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {

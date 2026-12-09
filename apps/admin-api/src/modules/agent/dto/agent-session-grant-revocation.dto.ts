@@ -46,4 +46,11 @@ export class AgentSessionGrantRevocationDto {
     description: "审计留痕落库时刻（ISO 8601）",
   })
   recordedAt: string;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      "Optional reason recorded at revoke time; null when the legacy audit row does not record one",
+  })
+  reason: string | null;
 }

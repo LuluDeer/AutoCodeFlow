@@ -319,17 +319,36 @@ export const agentApi = {
     client.get(`/agent/sessions/${id}/grants`) as Promise<AgentSessionGrant[]>,
   /**
    * 撤销会话级免审授权：只回收「下一次同参免审」的准入，**不影响正在执行的调用**。
-   * 无请求体（撤销人取 JWT 用户，不接受前端自报）。
+   * 撤销人取 JWT 用户，不接受前端自报；`reason` 为可选审计留痕：trim 后非空才随
+   * 请求体发送 `{ reason }`，留空时保持旧的无 body POST（不发 `{}`）。
+   * body 类型派生自生成合同 `AgentSessionGrantRevokeDto`（不手写顶层类型）。
    */
-  revokeSessionGrant: (id: string, approvalKey: string) =>
-    client.post(`/agent/sessions/${id}/grants/${approvalKey}/revoke`) as Promise<AgentSessionGrantRevokeResponse>,
+  revokeSessionGrant: (id: string, approvalKey: string, reason?: string) => {
+    const trimmed = reason?.trim() ?? '';
+    if (!trimmed) {
+      return client.post(`/agent/sessions/${id}/grants/${approvalKey}/revoke`) as Promise<AgentSessionGrantRevokeResponse>;
+    }
+    const body: components['schemas']['AgentSessionGrantRevokeDto'] = { reason: trimmed };
+    return client.post(
+      `/agent/sessions/${id}/grants/${approvalKey}/revoke`,
+      body,
+    ) as Promise<AgentSessionGrantRevokeResponse>;
+  },
   /**
-   * R303：批量撤销会话内策略已变更（stale）的免审授权。无请求体（撤销人取 JWT）。
+   * R303：批量撤销会话内策略已变更（stale）的免审授权。撤销人取 JWT；`reason` 同
+   * 单行：trim 后非空才发 body，留空保持旧的无 body POST。
    * 只撤 stale 行，当前策略有效的行不动；`skipped` 为并发输家 / 已被 TTL 收口的行，
    * 属正常结果而非失败。策略快照不可用时端点 503，前端 catch 走失败提示并 reload。
+   * body 类型派生自生成合同 `AgentSessionGrantRevokeStaleRequestDto`。
    */
-  revokeStaleSessionGrants: (id: string) =>
-    client.post(`/agent/sessions/${id}/grants/revoke-stale`) as Promise<AgentSessionGrantRevokeStale>,
+  revokeStaleSessionGrants: (id: string, reason?: string) => {
+    const trimmed = reason?.trim() ?? '';
+    if (!trimmed) {
+      return client.post(`/agent/sessions/${id}/grants/revoke-stale`) as Promise<AgentSessionGrantRevokeStale>;
+    }
+    const body: components['schemas']['AgentSessionGrantRevokeStaleRequestDto'] = { reason: trimmed };
+    return client.post(`/agent/sessions/${id}/grants/revoke-stale`, body) as Promise<AgentSessionGrantRevokeStale>;
+  },
   /**
    * R302：本会话撤销会话级免审授权的审计历史（只读，ADMIN-only）。
    *

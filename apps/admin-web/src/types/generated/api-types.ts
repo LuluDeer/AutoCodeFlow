@@ -6095,6 +6095,8 @@ export interface components {
             auditId: number;
             /** @description 原批准人（用户名）；NULL = 未知 */
             originalDecidedBy: string | null;
+            /** @description Optional reason recorded at revoke time; null when the legacy audit row does not record one */
+            reason: string | null;
             /**
              * Format: date-time
              * @description 审计留痕落库时刻（ISO 8601）
@@ -6110,6 +6112,13 @@ export interface components {
             /** @description 被授权调用的工具名；NULL = 历史旧单未记录工具 */
             toolName: string | null;
         };
+        AgentSessionGrantRevokeDto: {
+            /**
+             * @description Optional reason for revoking the session-scoped grant (1..200 chars after trim); omitted or blank means no reason recorded
+             * @example Policy changed; re-approval required
+             */
+            reason?: string;
+        };
         AgentSessionGrantRevokeResponseDto: {
             /** @description Whether the revoke action was written to the general audit log; false still means the revoke took effect (audit is best-effort) */
             auditRecorded: boolean;
@@ -6117,6 +6126,13 @@ export interface components {
             grant?: components["schemas"]["AgentSessionGrantRevokedDto"];
             /** @description 撤销是否成功落库（true = 该会话级授权已被收回） */
             ok: boolean;
+        };
+        AgentSessionGrantRevokeStaleRequestDto: {
+            /**
+             * @description Optional reason recorded for every grant revoked in this batch (1..200 chars after trim); omitted or blank means no reason recorded
+             * @example Policy changed; re-approval required
+             */
+            reason?: string;
         };
         AgentSessionGrantRevokeStaleResponseDto: {
             /** @description Business keys of the grants whose audit write failed */
@@ -13174,7 +13190,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentSessionGrantRevokeStaleRequestDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -13196,7 +13216,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentSessionGrantRevokeDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {

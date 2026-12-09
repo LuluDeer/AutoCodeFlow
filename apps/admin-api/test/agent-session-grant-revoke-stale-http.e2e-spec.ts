@@ -21,6 +21,15 @@
  *  · 幂等：重复调用 → `revokedCount=0 / skippedCount=0`，已撤行不再出现；
  *  · 鉴权：无 token → 401；低权 USER → 403。
  *
+ * R307-C 追加段（撤销原因 reason 真栈 e2e，同一 spec 内，夹具仍按 runId 隔离）：
+ *  · 批量带 reason：`revokedCount=2 / skippedCount=0`，响应顶层与每行都不回显 reason；
+ *    逐行审计 `detail.reason` 同值，`grant-revocations` 读面回读同值，current 行不在列表；
+ *  · 单行带 reason：首尾空格 trim 后落审计与读面；
+ *  · 脱敏：reason 内凭据不落原文（token 值进 `[REDACTED]`），读面回读同一脱敏文本；
+ *  · 省略 / 纯空格：审计 `detail` 不出现 `reason` 键，读面 `reason` 回落 null；
+ *  · 400 边界：超长 201 字符 / 非字符串 / 未知字段均 400，错误响应不回显原文；
+ *  · 幂等：重复批量调用不新增审计行（对比调用前后 `GET /audit` 条数）。
+ *
  * 装配：复用 test/helpers/app.helper.ts 的 createTestApp() / loginAsAdmin()。
  * createTestApp 不调 setGlobalPrefix（前缀只在 main.ts），故 e2e 用裸路径 `/agent/...`。
  *
@@ -75,6 +84,8 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
   /** 四眼校验只认 `user:<username>` / `user:<id>`；写成不冲突的发起人避免 SELF_DENIED。 */
   const seedActor = `e2e-employee-${runId}`;
   let sessionId: string | null = null;
+  /** R307-C 追加夹具会话（afterAll 统一回收；audit_logs append-only，只读不删）。 */
+  const extraSessionIds: string[] = [];
 
   /** 64 位 sha256 hex，argsDigest / policyFingerprint 占位用。 */
   const sha = (salt: string): string =>
@@ -118,6 +129,59 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
     );
   }
 
+  /** R307-C：种一行 granted/session 夹具授权（指纹可传 current / 哨兵 / null）。 */
+  async function seedGrantRow(opts: {
+    sid: string;
+    key: string;
+    fp: string | null;
+    reason: string;
+    argsSalt: string;
+    toolName?: string;
+  }): Promise<void> {
+    const now = Date.now();
+    await seedApproval({
+      approvalKey: opts.key,
+      sessionId: opts.sid,
+      toolName: opts.toolName ?? "stop_deployment",
+      reason: opts.reason,
+      argsDigest: sha(opts.argsSalt),
+      preview: null,
+      status: "granted",
+      scope: "session",
+      policyFingerprint: opts.fp,
+      expiresAt: new Date(now + 3_600_000),
+      decidedBy: `e2e-approver-${runId}`,
+      decidedAt: new Date(now),
+      revokedAt: null,
+      revokedBy: null,
+    });
+  }
+
+  /** R307-C：按 action + resourceId 回读本夹具自己的审计行（audit_logs 只读）。 */
+  async function fetchAuditRows(key: string): Promise<Record<string, unknown>[]> {
+    const auditRes = await request(app.getHttpServer())
+      .get(
+        `/audit?action=${encodeURIComponent(AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION)}&resourceId=${encodeURIComponent(key)}&pageSize=20`,
+      )
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(auditRes.status).toBe(200);
+    const payload = auditRes.body?.data ?? auditRes.body;
+    const rows: Record<string, unknown>[] = Array.isArray(payload)
+      ? payload
+      : (payload?.data ?? []);
+    return rows.filter((r) => r.resourceId === key);
+  }
+
+  /** R307-C：读面 `GET .../grant-revocations`（历史投影，reason 为已脱敏文本）。 */
+  async function fetchRevocations(sid: string): Promise<Record<string, unknown>[]> {
+    const res = await request(app.getHttpServer())
+      .get(`/agent/sessions/${sid}/grant-revocations`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    const body = res.body?.data ?? res.body;
+    return Array.isArray(body) ? body : (body ?? []);
+  }
+
   beforeAll(async () => {
     const dbName = process.env.DB_DATABASE ?? "";
     if (!/(^|_)(test|e2e)(_|$)/i.test(dbName)) {
@@ -134,26 +198,35 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
 
   afterAll(async () => {
     try {
-      if (db && sessionId) {
+      if (db) {
         // 先删 approvals → 再删 events → 再删 sessions；不碰 audit_logs。
-        await db.query(
-          `DELETE FROM agent_approvals WHERE "sessionId" = $1`,
-          [sessionId],
-        );
-        await db.query(`DELETE FROM agent_events WHERE "sessionId" = $1`, [
-          sessionId,
-        ]);
-        await db.query(`DELETE FROM agent_sessions WHERE id = $1`, [sessionId]);
-        const approvalsLeft = await db.query(
-          `SELECT count(*)::int AS n FROM agent_approvals WHERE "sessionId" = $1`,
-          [sessionId],
-        );
-        const sessionsLeft = await db.query(
-          `SELECT count(*)::int AS n FROM agent_sessions WHERE id = $1`,
-          [sessionId],
-        );
-        expect(Number(approvalsLeft[0]?.n ?? -1)).toBe(0);
-        expect(Number(sessionsLeft[0]?.n ?? -1)).toBe(0);
+        const sids = [
+          ...new Set(
+            [sessionId, ...extraSessionIds].filter((s): s is string => s !== null),
+          ),
+        ];
+        for (const sid of sids) {
+          await db.query(
+            `DELETE FROM agent_approvals WHERE "sessionId" = $1`,
+            [sid],
+          );
+          await db.query(`DELETE FROM agent_events WHERE "sessionId" = $1`, [
+            sid,
+          ]);
+          await db.query(`DELETE FROM agent_sessions WHERE id = $1`, [sid]);
+        }
+        for (const sid of sids) {
+          const approvalsLeft = await db.query(
+            `SELECT count(*)::int AS n FROM agent_approvals WHERE "sessionId" = $1`,
+            [sid],
+          );
+          const sessionsLeft = await db.query(
+            `SELECT count(*)::int AS n FROM agent_sessions WHERE id = $1`,
+            [sid],
+          );
+          expect(Number(approvalsLeft[0]?.n ?? -1)).toBe(0);
+          expect(Number(sessionsLeft[0]?.n ?? -1)).toBe(0);
+        }
       }
 
       if (db && userId !== null) {
@@ -468,5 +541,293 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
     console.log(
       `[revoke-stale-http] auth surface 401=${noToken.status} 403=${forbidden.status}`,
     );
+  });
+
+  it("R307-C ① 批量撤销带 reason：逐行审计落 reason、读面回读同值、幂等不新增审计行", async () => {
+    const snapRes = await request(app.getHttpServer())
+      .get("/agent/policy/snapshot")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(snapRes.status).toBe(200);
+    const currentFp: string = (snapRes.body?.data ?? snapRes.body).fingerprint;
+    expect(currentFp).toMatch(/^[0-9a-f]{64}$/);
+
+    const sid = await seedSession();
+    extraSessionIds.push(sid);
+    const sentinelFp = "ff".repeat(32);
+    const keyCurrent = `aprs-${sid}-cur-${runId}`;
+    const keyStale = `aprs-${sid}-stale-${runId}`;
+    const keyNull = `aprs-${sid}-null-${runId}`;
+    await seedGrantRow({
+      sid,
+      key: keyCurrent,
+      fp: currentFp,
+      reason: "e2e batch reason current",
+      argsSalt: "br-cur",
+    });
+    await seedGrantRow({
+      sid,
+      key: keyStale,
+      fp: sentinelFp,
+      reason: "e2e batch reason stale",
+      argsSalt: "br-stale",
+    });
+    await seedGrantRow({
+      sid,
+      key: keyNull,
+      fp: null,
+      reason: "e2e batch reason null",
+      argsSalt: "br-null",
+    });
+
+    const BATCH_REASON = "策略收紧，批量收回";
+    const res = await request(app.getHttpServer())
+      .post(`/agent/sessions/${sid}/grants/revoke-stale`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: BATCH_REASON });
+    expect([200, 201]).toContain(res.status);
+    const body = res.body?.data ?? res.body;
+
+    expect(body.revokedCount).toBe(2);
+    expect(body.skippedCount).toBe(0);
+    expect(body.skipped).toEqual([]);
+    expect(body.auditRecorded).toBe(true);
+    expect(body.auditFailures).toEqual([]);
+
+    // 响应不回显 reason：顶层键 / 每行键集 / 序列化串三处都不含 reason。
+    const TOP_KEYS = [
+      "revokedCount",
+      "skippedCount",
+      "revoked",
+      "skipped",
+      "auditRecorded",
+      "auditFailures",
+    ].sort();
+    expect(Object.keys(body).sort()).toEqual(TOP_KEYS);
+    expect(Object.keys(body)).not.toContain("reason");
+    const ROW_KEYS = ["approvalKey", "toolName", "revokedBy", "revokedAt"].sort();
+    const revokedKeys: string[] = [];
+    for (const row of body.revoked as Record<string, unknown>[]) {
+      expect(Object.keys(row).sort()).toEqual(ROW_KEYS);
+      expect(Object.keys(row)).not.toContain("reason");
+      revokedKeys.push(String(row.approvalKey));
+    }
+    expect([...revokedKeys].sort()).toEqual([keyStale, keyNull].sort());
+    expect(JSON.stringify(body)).not.toContain("reason");
+
+    // 逐行审计回读：每个被撤 key 的审计行 detail.reason === 同一文本。
+    const staleKeys = [keyStale, keyNull];
+    for (const k of staleKeys) {
+      const rows = await fetchAuditRows(k);
+      expect(rows.length).toBeGreaterThanOrEqual(1);
+      for (const r of rows) {
+        const detail = (r.detail ?? {}) as Record<string, unknown>;
+        expect(detail.reason).toBe(BATCH_REASON);
+        expect(detail.sessionId).toBe(sid);
+      }
+    }
+
+    // 历史读面：被撤两行 reason 同值；current 行不在列表；每行 8 键白名单。
+    const revocations = await fetchRevocations(sid);
+    const byKey = new Map(
+      revocations.map((r) => [String(r.approvalKey), r] as const),
+    );
+    expect(byKey.has(keyCurrent)).toBe(false);
+    const ROW8_KEYS = [
+      "auditId",
+      "approvalKey",
+      "toolName",
+      "originalDecidedBy",
+      "revokedBy",
+      "revokedAt",
+      "recordedAt",
+      "reason",
+    ].sort();
+    for (const k of staleKeys) {
+      const row = byKey.get(k);
+      expect(row).toBeTruthy();
+      expect(Object.keys(row as Record<string, unknown>).sort()).toEqual(ROW8_KEYS);
+      expect(row?.reason).toBe(BATCH_REASON);
+    }
+
+    // 幂等：再调一次（无 body）→ 0/0，且不新增审计行（对比调用前后条数）。
+    const beforeCounts = new Map<string, number>();
+    for (const k of staleKeys) {
+      beforeCounts.set(k, (await fetchAuditRows(k)).length);
+    }
+    const again = await request(app.getHttpServer())
+      .post(`/agent/sessions/${sid}/grants/revoke-stale`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect([200, 201]).toContain(again.status);
+    const againBody = again.body?.data ?? again.body;
+    expect(againBody.revokedCount).toBe(0);
+    expect(againBody.skippedCount).toBe(0);
+    expect(againBody.revoked).toEqual([]);
+    for (const k of staleKeys) {
+      expect((await fetchAuditRows(k)).length).toBe(beforeCounts.get(k));
+    }
+    console.log(
+      `[revoke-stale-http] R307-C ① batch reason=${JSON.stringify(BATCH_REASON)} revoked=${revokedKeys.length}`,
+    );
+  });
+
+  it("R307-C ② 单行撤销带 reason：首尾空格被 trim，审计与读面同为 trim 后文本", async () => {
+    const sid = await seedSession();
+    extraSessionIds.push(sid);
+    const key = `aprs-${sid}-single-${runId}`;
+    await seedGrantRow({
+      sid,
+      key,
+      fp: "ff".repeat(32),
+      reason: "e2e single trim",
+      argsSalt: "single-trim",
+    });
+
+    const RAW = "  单行撤销，含前后空格  ";
+    const expectReason = "单行撤销，含前后空格";
+    const res = await request(app.getHttpServer())
+      .post(`/agent/sessions/${sid}/grants/${key}/revoke`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: RAW });
+    expect([200, 201]).toContain(res.status);
+
+    const rows = await fetchAuditRows(key);
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    for (const r of rows) {
+      const detail = (r.detail ?? {}) as Record<string, unknown>;
+      expect(detail.reason).toBe(expectReason);
+    }
+    const revocations = await fetchRevocations(sid);
+    const row = revocations.find((r) => r.approvalKey === key);
+    expect(row).toBeTruthy();
+    expect(row?.reason).toBe(expectReason);
+  });
+
+  it("R307-C ③ reason 内含凭据：审计不落原文 token、占位符 [REDACTED]；读面回读同一脱敏文本", async () => {
+    const sid = await seedSession();
+    extraSessionIds.push(sid);
+    const key = `aprs-${sid}-redact-${runId}`;
+    await seedGrantRow({
+      sid,
+      key,
+      fp: "ff".repeat(32),
+      reason: "e2e redact",
+      argsSalt: "redact",
+    });
+
+    const SECRET = "abc123456";
+    const res = await request(app.getHttpServer())
+      .post(`/agent/sessions/${sid}/grants/${key}/revoke`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: `排查失败，token=${SECRET}` });
+    expect([200, 201]).toContain(res.status);
+
+    const rows = await fetchAuditRows(key);
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    let storedReason: string | undefined;
+    for (const r of rows) {
+      const detail = (r.detail ?? {}) as Record<string, unknown>;
+      const reason = detail.reason;
+      expect(typeof reason).toBe("string");
+      expect(String(reason)).not.toContain(SECRET);
+      expect(String(reason)).toContain("[REDACTED]");
+      storedReason = String(reason);
+    }
+    const revocations = await fetchRevocations(sid);
+    const row = revocations.find((r) => r.approvalKey === key);
+    expect(row).toBeTruthy();
+    expect(row?.reason).toBe(storedReason);
+    expect(row?.reason).not.toContain(SECRET);
+  });
+
+  it("R307-C ④ reason 省略 / 纯空格：审计 detail 不出现 reason 键，读面 reason 回落 null", async () => {
+    const sid = await seedSession();
+    extraSessionIds.push(sid);
+    const keyOmit = `aprs-${sid}-omit-${runId}`;
+    const keyBlank = `aprs-${sid}-blank-${runId}`;
+    await seedGrantRow({
+      sid,
+      key: keyOmit,
+      fp: "ff".repeat(32),
+      reason: "e2e omit",
+      argsSalt: "omit",
+    });
+    await seedGrantRow({
+      sid,
+      key: keyBlank,
+      fp: "ff".repeat(32),
+      reason: "e2e blank",
+      argsSalt: "blank",
+    });
+
+    const omitRes = await request(app.getHttpServer())
+      .post(`/agent/sessions/${sid}/grants/${keyOmit}/revoke`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect([200, 201]).toContain(omitRes.status);
+
+    const blankRes = await request(app.getHttpServer())
+      .post(`/agent/sessions/${sid}/grants/${keyBlank}/revoke`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: "   " });
+    expect([200, 201]).toContain(blankRes.status);
+
+    for (const k of [keyOmit, keyBlank]) {
+      const rows = await fetchAuditRows(k);
+      expect(rows.length).toBeGreaterThanOrEqual(1);
+      for (const r of rows) {
+        const detail = (r.detail ?? {}) as Record<string, unknown>;
+        expect(
+          Object.prototype.hasOwnProperty.call(detail, "reason"),
+        ).toBe(false);
+      }
+    }
+    const revocations = await fetchRevocations(sid);
+    for (const k of [keyOmit, keyBlank]) {
+      const row = revocations.find((r) => r.approvalKey === k);
+      expect(row).toBeTruthy();
+      expect(row?.reason).toBeNull();
+    }
+  });
+
+  it("R307-C ⑤ 非法请求体 400：超长 / 非字符串 / 未知字段，且错误响应不回显原文", async () => {
+    // 校验在全局 ValidationPipe 层拒绝（controller 方法体不进入），无 DB 副作用；
+    // 会话 / approvalKey 用随机值即可。
+    const sid = randomUUID();
+    const batchUrl = `/agent/sessions/${sid}/grants/revoke-stale`;
+    const singleUrl = `/agent/sessions/${sid}/grants/aprs-nonexistent-${runId}/revoke`;
+    const longReason = "x".repeat(201);
+
+    // 超长 201 字符 → 400；响应体不回显原文（不截断、不回显）。
+    const longRes = await request(app.getHttpServer())
+      .post(batchUrl)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: longReason });
+    expect(longRes.status).toBe(400);
+    expect(JSON.stringify(longRes.body)).not.toContain("x".repeat(50));
+
+    // 非字符串 → 400。
+    const numRes = await request(app.getHttpServer())
+      .post(batchUrl)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: 123 });
+    expect(numRes.status).toBe(400);
+
+    // 未知字段 → 400（forbidNonWhitelisted）。
+    const unknownRes = await request(app.getHttpServer())
+      .post(batchUrl)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: "x", foo: 1 });
+    expect(unknownRes.status).toBe(400);
+
+    // 单行端点同款：超长 → 400、非字符串 → 400。
+    const longSingle = await request(app.getHttpServer())
+      .post(singleUrl)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: longReason });
+    expect(longSingle.status).toBe(400);
+    const numSingle = await request(app.getHttpServer())
+      .post(singleUrl)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: 123 });
+    expect(numSingle.status).toBe(400);
   });
 });

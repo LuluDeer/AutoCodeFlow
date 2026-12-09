@@ -231,3 +231,58 @@ describe("R300-A · 撤销会话级授权的审计落证", () => {
     expect(audit.log).not.toHaveBeenCalled();
   });
 });
+
+describe("R307-A · 撤销原因（可选 reason）落审计", () => {
+  function makeWithAudit() {
+    const audit: AuditFake = { log: jest.fn(async () => undefined) };
+    const { ctl } = makeHarness({
+      approval: {
+        approvalKey: KEY,
+        sessionId: SESSION,
+        scope: "session",
+        status: "granted",
+      },
+      revokeResult: revokedRow,
+      audit,
+    });
+    return { ctl, audit };
+  }
+
+  it("① 正常中文 reason：detail.reason 逐字保留，首尾空白被 trim；响应不回显 reason", async () => {
+    const { ctl, audit } = makeWithAudit();
+
+    const out = await ctl.revokeSessionGrant(SESSION, KEY, admin, {
+      reason: "  策略收紧，主动收回  ",
+    });
+
+    expect(out.ok).toBe(true);
+    // 响应形状不含 reason（不回显）。
+    expect(out).not.toHaveProperty("reason");
+    const detail = audit.log.mock.calls[0][0].detail;
+    expect(detail.reason).toBe("策略收紧，主动收回");
+    expect("reason" in detail).toBe(true);
+  });
+
+  it("③ 无 body / 空对象（旧请求兼容）：detail 不出现 reason 键（不是 null）", async () => {
+    const cases: Array<Record<string, unknown> | undefined> = [undefined, {}];
+    for (const body of cases) {
+      const audit: AuditFake = { log: jest.fn(async () => undefined) };
+      const { ctl } = makeHarness({
+        approval: {
+          approvalKey: KEY,
+          sessionId: SESSION,
+          scope: "session",
+          status: "granted",
+        },
+        revokeResult: revokedRow,
+        audit,
+      });
+
+      await ctl.revokeSessionGrant(SESSION, KEY, admin, body);
+
+      const detail = audit.log.mock.calls[0][0].detail;
+      expect("reason" in detail).toBe(false);
+      expect(detail.reason).toBeUndefined();
+    }
+  });
+});

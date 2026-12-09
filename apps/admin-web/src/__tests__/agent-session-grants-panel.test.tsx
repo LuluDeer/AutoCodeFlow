@@ -86,8 +86,13 @@ const staleResult = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // 静态 Modal holder 挂在 body、不在 React 根里，cleanup() 清不掉；jsdom 不触发
+  // CSS 离场过渡结束，portal 不会自行卸载（projects-page / inbox-publish-card 先例）。
+  // destroyAll + 强制摘残留节点双重保险，避免下一用例读到上一个弹层。
+  await act(async () => { confirmModal.destroyAll(); });
+  document.querySelectorAll('.ant-modal-wrap, .ant-modal-root').forEach((n) => n.remove());
   vi.restoreAllMocks();
 });
 
@@ -139,16 +144,16 @@ describe('R296 / R298 · SessionGrantsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /撤\s*销/ }));
     await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
     const confirmProps = modalSpy.mock.calls[0][0];
-    // 正文必须写明：正在执行的调用不受影响，只关闭后续同参免审
-    expect(String(confirmProps.content)).toContain('正在执行的调用不受影响');
+    // 正文必须写明：正在执行的调用不受影响，只关闭后续同参免审（content 已挂到弹层 DOM）
+    await waitFor(() => expect(document.body.textContent).toContain('正在执行的调用不受影响'));
 
     await act(async () => {
       await confirmProps.onOk?.();
     });
 
     await waitFor(() => expect(revokeSpy).toHaveBeenCalledTimes(1));
-    // 两参：sessionId + approvalKey（不发空 body、不掺第三参）
-    expect(revokeSpy).toHaveBeenCalledWith('s-wait', 'aprs-s-wait-1700000000000');
+    // 两参：sessionId + approvalKey；未填 reason 时第三参为 undefined（旧形状，不发空 body）
+    expect(revokeSpy).toHaveBeenCalledWith('s-wait', 'aprs-s-wait-1700000000000', undefined);
     // 成功后 reload 面板：listSessionGrants 被再次调用
     await waitFor(() => expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(2));
     expect(vi.mocked(message.success)).toHaveBeenCalledWith(expect.stringContaining('task_restart'));
@@ -316,13 +321,14 @@ describe('R303 · 批量撤销已失效授权', () => {
     fireEvent.click(batchButton());
     await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
     const props = modalSpy.mock.calls[0][0];
-    // 正文三句语义：只撤 stale / current 不动 / 在途调用不受影响
-    expect(String(props.content)).toContain('只撤销策略已变更');
+    // 正文三句语义：只撤 stale / current 不动 / 在途调用不受影响（content 已挂到弹层 DOM）
+    await waitFor(() => expect(document.body.textContent).toContain('只撤销策略已变更'));
 
     await act(async () => { await props.onOk?.(); });
 
     await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
-    expect(batchSpy).toHaveBeenCalledWith('s-wait');
+    // 未填 reason：第二参 undefined（旧形状，无 body）
+    expect(batchSpy).toHaveBeenCalledWith('s-wait', undefined);
     // 成功后 reload 面板：listSessionGrants 被再次调用
     await waitFor(() => expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(2));
     expect(vi.mocked(message.success)).toHaveBeenCalledWith(expect.stringContaining('已撤销'));
@@ -406,5 +412,79 @@ describe('R303 · 批量撤销已失效授权', () => {
 
     await act(async () => { resolveBatch(staleResult()); });
     await waitFor(() => expect(agentApi.listSessionGrants).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('R307 · 撤销原因（可选，仅写审计）', () => {
+  const reasonTextbox = () =>
+    screen.findByRole('textbox', { name: '撤销原因' }) as Promise<HTMLTextAreaElement>;
+
+  const openSingleRevoke = async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([grantOf()]);
+    const revokeSpy = vi.mocked(agentApi.revokeSessionGrant);
+    revokeSpy.mockResolvedValue({ ok: true } as never);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('task_restart');
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(screen.getByRole('button', { name: /撤\s*销/ }));
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    return { modalSpy, revokeSpy };
+  };
+
+  const openBatchRevoke = async () => {
+    vi.mocked(agentApi.listSessionGrants).mockResolvedValue([staleGrant('k-stale-1', 'tool_s1')]);
+    const batchSpy = vi.mocked(agentApi.revokeStaleSessionGrants);
+    batchSpy.mockResolvedValue(staleResult() as never);
+    render(<SessionGrantsPanel sessionId="s-wait" />);
+    await screen.findByText('tool_s1');
+    const modalSpy = vi.spyOn(confirmModal, 'confirm');
+    fireEvent.click(screen.getByRole('button', { name: /撤销全部已失效/ }));
+    await waitFor(() => expect(modalSpy).toHaveBeenCalledTimes(1));
+    return { modalSpy, batchSpy };
+  };
+
+  it('① 单行填写「策略收紧」⇒ revokeSessionGrant 收到 (sessionId, key, reason)', async () => {
+    const { modalSpy, revokeSpy } = await openSingleRevoke();
+    const textarea = await reasonTextbox();
+    fireEvent.change(textarea, { target: { value: '策略收紧' } });
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+    await waitFor(() =>
+      expect(revokeSpy).toHaveBeenCalledWith('s-wait', 'aprs-s-wait-1700000000000', '策略收紧'),
+    );
+  });
+
+  it('② 单行不填 ⇒ 第三参 undefined（旧形状：无 body、不发 {}）', async () => {
+    const { modalSpy, revokeSpy } = await openSingleRevoke();
+    await reasonTextbox();
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+    await waitFor(() => expect(revokeSpy).toHaveBeenCalledTimes(1));
+    expect(revokeSpy).toHaveBeenCalledWith('s-wait', 'aprs-s-wait-1700000000000', undefined);
+    // 旧形状：第三参确实缺席 / 为 undefined，不携带空对象 body
+    expect(revokeSpy.mock.calls[0][2]).toBeUndefined();
+  });
+
+  it('⑤ 原因输入框属性：maxLength=200、aria-label 可定位、占位文案可见', async () => {
+    await openSingleRevoke();
+    const textarea = await reasonTextbox();
+    expect(textarea.maxLength).toBe(200);
+    expect(textarea.getAttribute('aria-label')).toBe('撤销原因');
+    expect(textarea.placeholder).toContain('策略收紧');
+  });
+
+  it('③ 批量填写「批量原因」⇒ revokeStaleSessionGrants 收到 (sessionId, reason)', async () => {
+    const { modalSpy, batchSpy } = await openBatchRevoke();
+    const textarea = await reasonTextbox();
+    fireEvent.change(textarea, { target: { value: '批量原因' } });
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledWith('s-wait', '批量原因'));
+  });
+
+  it('④ 批量不填 ⇒ 第二参 undefined（旧形状）', async () => {
+    const { modalSpy, batchSpy } = await openBatchRevoke();
+    await reasonTextbox();
+    await act(async () => { await modalSpy.mock.calls[0][0].onOk?.(); });
+    await waitFor(() => expect(batchSpy).toHaveBeenCalledTimes(1));
+    expect(batchSpy).toHaveBeenCalledWith('s-wait', undefined);
+    expect(batchSpy.mock.calls[0][1]).toBeUndefined();
   });
 });
