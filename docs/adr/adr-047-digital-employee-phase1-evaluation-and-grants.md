@@ -553,6 +553,8 @@ R287-C④ 用例；在注册来源守卫落地前它使 `active.decision` 从 al
 
 ### 现状事实（静态可复核）
 
+> **已被 R292 取代（事实订正，历史原文保留）**：本节「三个键经 `readBool()` → `ConfigService.get()` 只读 env、**不读 `system_configs`**」「DB `agent.policy.*` 静默不生效」是 R290 当时的现状记录；R291 已落地 `AgentPolicySnapshotService` 不可变同步快照、R292 补齐失效广播就绪口径与只读 HTTP 读面，DB 开关写入后经快照生效。取代细节见下文「R292 补记：DB 策略已真生效」。
+
 - `AgentBoundaryService.resolveApprovalPolicy()`（`apps/admin-api/src/modules/agent/boundary/agent-boundary.service.ts:626-640`）是**同步**方法：三个键 `agent.policy.writeRequiresApproval` / `dangerousRequiresApproval` / `allowDangerous` 都经 `readBool()` → `ConfigService.get()`（`:668-676`）读取，来源是 env / 进程配置；**不读 `system_configs`**。
 - 默认值 `DEFAULT_APPROVAL_POLICY`（`:67-72`）：`writeRequiresApproval=false`、**`dangerousRequiresApproval=true`**、`allowDangerous=false`。危险类工具默认「不放行、且不给审批机会」，`dangerousRequiresApproval=true` 已构成 **fail-closed**，外层还有 `allowDangerous=false` 一票否决。因此「DB 开关无效」在当前默认下**不会打开越权通道**，风险在于运维写在 DB `system_configs` 里的 `agent.policy.*` 静默不生效（配了等于没配），不能据此误判为「审批已关闭」。
 - `SystemConfigService.findOne(key)`（`apps/admin-api/src/modules/config/config.service.ts:293`）是 `async`，底层 `this.repo.findOneBy({ key })` 读 `system_configs`（带 TTL 缓存）；该服务被 33 个生产文件注入、全仓 90+ 调用点，但 `agent.policy.*` 未接进去。
@@ -589,6 +591,29 @@ R287-C④ 用例；在注册来源守卫落地前它使 `active.decision` 从 al
 ### 登记
 
 本条列为**下一轮 P0 候选**：R290 只产出裁决记录，实施需单独切片并带多实例真机验收。
+
+## R292 补记：DB 策略已真生效（取代 R290 的「DB 写入无效」结论）
+
+状态：**事实订正补记**。R290 本节「`agent.policy.*` 只读 env、写 `system_configs` 静默不生效」是当时的现状记录；该结论已被后续两轮实现取代，历史原文保留不删，本节只登记落地口径与判读方法。
+
+### 取代链路
+
+- **R291 · `AgentPolicySnapshotService`**（`apps/admin-api/src/modules/agent/boundary/agent-policy-snapshot.service.ts`）：把异步 DB 读收敛成进程内不可变同步快照（`ApprovalPolicy` + `executableSourceGate` + `source` + `refreshedAt`）；失效汇合点只订阅 `SystemConfigService.registerInvalidationListener()`（本地写与远端 evict/flush 同步触发），另加 30s 定时自刷兜底广播丢失；预热失败/缺行逐键回落 env/default，首帧 fail-closed 默认策略。
+- **R292 · 缓存广播就绪口径**：`ConfigCacheSyncService` 冷启动即预热 publisher 连接（`onModuleInit` 建连但不阻塞模块初始化）；`publishInvalidate` 在发布连接未 ready 时做 ≤1500ms 有界就绪等待（`waitPublisherReady`，超时/断连即放弃本次广播）。`enableOfflineQueue: false` 与 fire-and-forget 语义不变——命令不进离线队列，广播失败一律退 TTL 兜底，不影响配置写入本体。
+- **R292 · 只读 HTTP 读面**：新增 ADMIN-only `GET /agent/policy/snapshot`（控制器类级 `JwtAuthGuard` + `@Roles(ADMIN)`，方法级再显式标注）。响应：
+  - `policy`：`{ writeRequiresApproval, dangerousRequiresApproval, allowDangerous }` 三枚布尔；
+  - `executableSourceGate`：布尔；
+  - `source: "db" | "env"`；
+  - `refreshedAt`：ISO-8601 字符串；
+  - `fingerprint`：sha256 十六进制，与 boundary / tool-executor / inbox 日志用同一份 `computeApprovalPolicyFingerprint` 求值；
+  - `keys`：四个受治理键名（`agent.policy.writeRequiresApproval` / `dangerousRequiresApproval` / `allowDangerous` / `executableSourceGate`）。
+  - 快照服务装配缺席时返回 503 `DEPENDENCY_UNAVAILABLE`，不回 200 空信封；响应体只含布尔、枚举、指纹与键名，不含密钥或原始 DB 字符串值。
+
+### 判读口径
+
+- `source="db"`：四个开关全部来自 DB `system_configs`；`source="env"`：任一缺行/异常逐键回落 env/default。**`source="env"` 不等于策略已关闭**——fail-closed 默认（`dangerousRequiresApproval=true`、`allowDangerous=false`）仍然生效；读到 `env` 应核对 DB 行与环境变量，不要把回落口径误判成「审批已放开」。
+- 对照日志用 `fingerprint`：审批单、闸门判定与 inbox 记录携带的指纹与本读面同源；相等即同一策略版本，不等说明两次采样之间策略被改过。运维对照操作见 `docs/operations.md`「策略快照读面」小节。
+- 验收边界：读面当前验收到单测/内存替身级；真实进程内集成与真机 HTTP 路径由后续切片补齐。
 
 ## R290：workbench 会话主体口径统一
 
