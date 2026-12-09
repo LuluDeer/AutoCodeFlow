@@ -13,6 +13,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 306 轮 · 审批页授权面板下沉 + 窄屏审批视图修复）
+
+**一句话：R302/R303 把「本会话免审授权」「撤销历史」两块治理信息挂到了审批 tab 的**表格上方**——桌面看不出来，390px 下它占满首屏、把真正的待办审批行挤出视口，既有的窄屏用例因此 `toBeInViewport()` 超时。本轮把两块面板下沉到审批表/空态**下方**，并给两张表加横向滚动。**
+
+- **改动（前端布局 + 必要测试，零后端）**：
+  - `pages/AgentSessionsPage.tsx` approvals tab：顺序改为「关联审批提示 → 审批表/空态 → 授权面板 → 撤销历史面板」。信息层级：审批单是主任务，授权治理是次级信息。
+  - `components/agent/SessionGrantsPanel.tsx` Table 加 `scroll={{ x: 880 }}`；`components/agent/SessionGrantRevocationsPanel.tsx` Table 加 `scroll={{ x: 760 }}`（390px 下 5–6 列会把工具名压成逐字竖排，交给横向滚动）。两处都按列内容估宽，对齐本页审批表 `scroll={{ x: 1250 }}` 既有先例。
+  - `__tests__/agent-session-grant-revocations-panel.test.tsx`：表头断言从「按文本取」改为「按 `columnheader` 角色取 + 校验 5 个头文本序列」——`scroll.x` 会让 antd 额外渲染一个 `height:0` 的测宽 div 复制表头文本，`getByText` 双命中（这是测试查询口径问题，**未放宽任何断言**，反而多钉了表头顺序）。
+  - `e2e/agent-session-journey.spec.ts` R305 用例：新增**信息层级断言**——取审批表与「本会话生效的免审授权」标题的 `boundingBox().y`，断言后者大于前者，把「面板在下」钉进浏览器层，防回退。窄屏用例的 `toBeInViewport()` 断言一字未改、`force` 未使用、无删除。
+- **复现与验证（不靠重跑碰运气）**：先在 HEAD 复现 lead 的失败（`4 passed / 1 failed`，同样落在 `toBeInViewport()`，`viewport ratio 0`），改完后连跑 **3 次全量 `npx playwright test -c playwright.agent.config.ts --reporter=line`**：5 passed / 19.7s、5 passed / 19.3s、5 passed / 19.8s（新增层级断言后仍绿）。
+- **单元/门禁**：admin-web 全量 `npx vitest run` **4310 passed / 1 skipped（4311）**，102.9s；`make check FILES=…` **3/3 PASS**（typecheck / lint / test）；`check:size-caps` exit 0（页面仍在 1024 内，未放宽基线）；改动文件 eslint 0。提交 `d1f56d27b`（develop 未 push）。
+- **教训（写进流程）**：验收级别够高（浏览器真机）也要看**信息层级是否符合任务优先级**；后端能力栈起来后，前端新面板默认往上堆是隐性回归源。窄屏用例的价值正在于它用「是否在视口内」而不是「是否存在于 DOM」来判绿——这类断言不许因新增内容而弱化。
+
 ## 本次交接（2026-12-10 第 305 轮 · 浏览器验收：授权批量撤销 → 列表收口 → 历史留痕）
 
 **一句话：R301/R302/R303 的后端能力第一次在「真实构建 SPA + Chromium」下走通完整用户路径——不是只断言 HTTP 200，而是断言页面上的按钮、确认文案、toast 计数、收口后的行与历史面板里的新业务键。**
@@ -24,6 +37,9 @@
 - **门禁**：`eslint` 该文件 0；`typecheck:web` 0；`check:size-caps` 0（该 spec 未破 900 硬顶，无 ALLOW）。
 - **已知工具缺口（不是本轮的代码缺陷）**：`make check FILES=apps/admin-web/e2e/agent-session-journey.spec.ts` 的 **test 步**会 `npx vitest run e2e/…` → `No test files found` 退出 1。`make check` 把 e2e 目录下的 Playwright spec 也当 vitest 跑，属 Makefile 侧的路径判定缺口；本轮按约束未改 Makefile，改以 `playwright test` 作为该文件的测试门禁并如实记录。建议下一轮给 `make check` 加「`e2e/*.spec.ts` 跳过 vitest、提示跑 playwright」的分支。
 - **边界**：浏览器级（§4.4 第 4 级）但**后端是离线 route 夹具**——证明的是「真实构建产物 + 真实浏览器里用户路径可达、副作用按契约发生」，不证明真实 Nest/PG 行为（那由 R297/R303/R304 的进程内集成覆盖）。历史面板目前只在挂载时取数，因此本例用「切 tab 重新挂载」触发重拉；撤销后面板自动刷新（接 `refreshToken`）仍是待做项。
+- **⚠️ 更正（R306 追加，不改上文原文）**：上条「5 passed」只代表 **organizer 首跑**的观测，**不成立为稳定结论**——lead 独立复跑 `npx playwright test -c playwright.agent.config.ts --reporter=line` 得 **4 passed / 1 failed**，失败是既有窄屏用例 `按同名记录的审批理由进入指定会话和审批单，而非第一条` 的 `toBeInViewport()` 超时。独立定位与修复见下方 R306 段（根因是 R302/R303 的授权面板被放在审批表**上方**，390px 首屏被占满、审批行被挤出视口，属信息层级错误，不是用例问题）。实测结论一律以「lead 独立复跑」为准，organizer 单次绿不得当稳定证据。
+
+## 本次交接（2026-12-10 第 306 轮 · 审批页授权面板下沉 + 窄屏审批视图修复）
 
 ## 本次交接（2026-12-10 第 304 轮 · 撤销历史索引计划证据）
 

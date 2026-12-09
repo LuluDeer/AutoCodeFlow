@@ -2690,6 +2690,14 @@
 - 验收：`playwright test -c playwright.agent.config.ts` **5 passed / 19.8s**（新增例 1.7s）；eslint / typecheck:web / size-caps 通过。提交 `adc3b8dbc`（develop 未 push）。
 - 缺口：`make check` 的 test 步会拿 vitest 跑 `e2e/*.spec.ts` → `No test files found` 退 1；本轮未改 Makefile（用户文件），如实记录，建议加 `e2e/` 分支。
 
+### Round 325 — 2026-12-10（授权面板下沉：窄屏审批视图回归修复）
+
+- 输入：`r306-panel-below-table`（lead 独立复跑 R305 发现 4/5：窄屏 `toBeInViewport()` 超时）。
+- 复现：HEAD 上同样 `4 passed / 1 failed`，`viewport ratio 0`；根因是 R302/R303 的授权面板与撤销历史面板被挂在审批表**上方**，390px 首屏被占满、审批行出视口。
+- 修复：approvals tab 顺序改为「关联提示 → 审批表/空态 → 授权面板 → 历史面板」；两表加 `scroll.x`（880 / 760）；撤销历史表头断言改按 `columnheader` 角色取（antd `scroll.x` 会复制表头文本到测宽 div）；R305 浏览器例新增 boundingBox 层级断言，窄屏断言一字未改。
+- 验收：全量 playwright 连跑 3 次 **5 passed**（19.7 / 19.3 / 19.8s）；admin-web vitest **4310 passed / 1 skipped**；`make check` 3/3；size-caps 0。提交 `d1f56d27b`（develop 未 push）。
+- 更正：R305 段的「5 passed」标注为 organizer 单次观测，稳定结论以 lead 独立复跑为准（已在该段追加更正，不改原文）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
