@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 288 轮 · ask 接真审批 / 审计终态回填 / sweep 指标 / private 记忆入上下文）
+
+**一句话：Phase 1 最后三处「半接线」收口——`ASK_PENDING_APPROVAL` 从直接 deny 升级为真审批单（批准前零执行）；`audit_action.result_status/approval_id` 在 ok/error/deny/expire 四条路径回填；两个 leader sweep 接 Prometheus 计数；private 记忆只按服务端主体注入 Agent 上下文且对 system 主体 fail-closed。**
+
+- **ask → 真审批（`employee-run-ask-approval.ts` + `employee-evaluation.service.ts`）**：求值决策新增 `ask` 标记；executor 在 boundary 之后以稳定键 `apr-<sessionId>-<hash16>` 复用既有 `requestApproval` 建 pending 单 + `awaiting_approval` 台账 + markWaiting，批准→恢复→重放命中 granted 才执行；缺审批服务/指纹/建单异常一律 denied 且零执行。同一键已 granted 复用不重复建单，已 denied 直接拒绝。真 PG 5/5（审批行/台账/审计真值）。
+- **审计终态回填**：`persist` 一处覆盖 ok/error/timeout/denied；lead 集成补 controller deny 分支与 `sweepStaleApprovals` expire 分支（端口 `attachAuditResultBackfill`）。全部条件写钉 `result_status IS NULL`，一次求值一条审计行——注意 **ask 与 grant 后 replay 是两次求值，故一个逻辑调用会有两行**（ask 行保持 NULL，replay 行 success），这不是重复审计。ADR-047 追加 R288-A/R288-C 两节。
+- **sweep 指标与配置**：`autoflow_node_heartbeat_sweep_total` / `autoflow_employee_thread_sweep_total`，outcome ∈ `leader_skipped|no_candidate|offline|closed|error`，**每 tick 每实例恒 +1**（非每命中行 +1），复用既有 registry；`NODE_HEARTBEAT_TIMEOUT_MS` 进 Joi（30s..1h，默认 180s）与 `.env.example`，文档见 `docs/operations.md`。
+- **private 记忆入上下文**：`rebuildMessages()` 追加 `## 私人记忆` 段，唯一召回口 `MemoryService.listPrivate(employeeId, ownerUserId, 1, 20)`；主体只认服务端 `createdBy='user:<username>'`，**明确不采信 `contextJson.ownerUserId`**；`system:schedule` 零注入。端口由 `AgentModule.onModuleInit` 惰性装配，缺席 fail-closed。真 PG 4/4（A/B 用户正文隔离、伪造 owner、system 零段）。
+- **独立验收与缺陷修复**：初验 `artifacts/verification/r288-verify-2026-12-09T10-49-12Z/final-report.md` 报 4 个真实缺陷，lead 已修：① `agent-context.ts` 无扩展名 re-export 破坏 Node 原生 TS 动态导入 → 改为 runtime/module 直接从 memory 模块导入；② atlas 死链 `../../../operations.md` → `../../operations.md`；③ size baseline 漏签 `agent.controller.ts` 1047 / `agent-runtime.service.ts` 1159 / `agent-session.service.ts` 1318，按实测重签；④ `truncated:false` 加带理由 `mutation-residue-ok`。补 `agent-controller-audit-backfill.spec.ts` 3/3 关闭「deny 回填零覆盖」缺口。
+- **验收（修复后）**：`make check` 5/5；`npm run check:precommit` **4/4**；6 份真 PG e2e 复跑 **6/6、28 cases**；`check:size-caps` / `check:docs` / `check-mutation-residue` / `check:metric-docs` / `test:env-drift` / tz-wiring 全 exit 0；守卫链 **`test:guards:chain` 146/146 段 / 20 批 / 393.8s exit 0**。修复后 4 个全量套件全绿：`test:api` **734 passed suites / 5 skipped、11508 passed / 16 skipped**；`test:web` **535 files / 4277 passed / 1 skipped**；`test:node` 98 passed / 2 skipped、2511/14；`test:python` coverage **89.68%**（门槛 86%）。证据 `artifacts/verification/r288-final-suites/`。**最高级别：第 3 级真 PG 进程内集成；本轮无浏览器 L4。**
+- **AI key 卫生**：本轮 diff 与未跟踪文件 `sk-magpie-key` 0 命中，`.env` 无 diff，`r288%` schema 残留 0；无 push。
+
+**R288 未收口 / 下一轮优先级**
+1. **3b-4 真 UI 路径**：审批从挂起到人工批准再到自动恢复的浏览器 L4 未做；`result_status` 在审批工作台的展示也未接。
+2. **并发边界**：同员工同参并发建单时先到者独占 `approval_id`，后到者 expire 批量回填不可见（其执行终态仍由 persist 回填）；多副本 leader 切换下的 sweep 指标分布未实测。
+3. **私有记忆**：token 预算临界/UTF-16 边界只单测；未验证「Agent 不回写私有记忆」的负面路径；员工维度授权未在 `listPrivate` 前叠加 grant 门禁。
+4. **可观测性**：临时迁移登记仍靠人；`config/monitoring/alerts.yml` 未接新告警表达式（本轮只写文档）。
+5. **未覆盖细节**：见 `artifacts/verification/r288-verify-2026-12-09T10-49-12Z/90-uncovered-edges.md`（含原生 TS import、mutation-residue、docs 死链、size-caps 等已修项的历史记录）。
+
 ## 本次交接（2026-12-09 第 287 轮 · 员工工具求值统一门禁 / 系统主体授权行 / 会话锚点接线）
 
 **一句话：Phase 1 的三处「过渡/半接线」同时收口——employee_run 的「所有副作用工具」都要过 E∩G∩S 求值；`system:schedule` 的隐式 grant=E 换成数据库持久化授权行；employee_run 在真实运行路径落 `agent_thread` 并按会话终态自动关闭；守卫链维持 146/146。**

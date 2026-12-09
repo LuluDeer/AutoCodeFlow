@@ -2555,6 +2555,15 @@
 - 真栈：日志读面 20/22；路径 alias 纠偏、分页/S3/行号对账通过；跨用户可读列为需产品裁决的读面口径。
 - 验收级别：工具单测、日志 L3 真进程内集成（S3 HTTP stub）。详见[第 279 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 307 — 2026-12-09（ask 真审批、审计终态回填、sweep 指标、private 记忆上下文）
+
+- 输入：`r288-ask-approval`、`r288-observability`、`r288-memory-context`、`r288-verify`，显式新模型。
+- A：`ASK_PENDING_APPROVAL` 升级为 pending 审批单（稳定键幂等，批准前零执行）；`audit_action.result_status/approval_id` 覆盖 ok/error/deny/expire；lead 补 controller/sweep 两处接线。
+- B：两 sweep 的 Prometheus counter（每 tick 恒 +1，5 档 outcome）；`NODE_HEARTBEAT_TIMEOUT_MS` 进 Joi + `.env.example`。
+- C：private 记忆按服务端 `(employee, owner)` 注入 system 首段，system 主体零注入；端口惰性装配。
+- 独立验收发现 4 缺陷（原生 TS import / 死链 / size 基线 / mutation-residue）均由 lead 修复；补 controller deny 回填单测 3/3。
+- 验收：`precommit` 4/4、`guards:chain` 146/146（393.8s）、真 PG 6 套件 28/28；最高 L3，未跑浏览器 L4。详见[第 288 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
