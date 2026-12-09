@@ -800,6 +800,12 @@
       "reason": "纯前端视图模型：viewMedia 用 responseType=blob，此类型描述前端从 blob 手工解析的错误对象 {errorCode,message,params,__status}，生成合同无同名 schema、无字段可比面",
       "owner": "web-core",
       "review_by": "2027-06-30"
+    },
+    {
+      "key": "apps/admin-web/src/api/audit-actions.ts\tAuditActionListParams",
+      "reason": "同 web-type-drift：GET /audit-actions 的查询参数视图模型，OpenAPI query 参数不生成 components['schemas']，无字段可比面。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
     }
   ]
 }
