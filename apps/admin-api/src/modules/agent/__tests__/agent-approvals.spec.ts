@@ -550,6 +550,8 @@ describe("AgentController · grant/deny（A1 审批闭环）", () => {
       pendingApproval.approvalKey,
       "granted",
       "alice",
+      undefined,
+      { deriveSessionGrant: true },
     );
     expect(h.queue.add).toHaveBeenCalledWith(
       "run",
@@ -588,6 +590,8 @@ describe("AgentController · grant/deny（A1 审批闭环）", () => {
       pendingApproval.approvalKey,
       "denied",
       "alice",
+      undefined,
+      undefined,
     );
     expect(h.sessions.settleToolCallByApprovalId).toHaveBeenCalledWith(
       pendingApproval.approvalKey,

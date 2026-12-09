@@ -262,6 +262,7 @@
   "offlineReason=manual 的执行器行（POST 默认 201）": "The executor row with offlineReason=manual (POST defaults to 201)",
   "ok=false 时出现": "Present when ok=false",
   "ok=false 时的失败摘要（该行会保留以便再次尝试）": "Failure summary when ok=false (the row is retained for another attempt)",
+  "once=仅本次（不派生会话级同参免审）；session=本会话同参免审（默认）。缺省按 session 处理。": "once = this approval only (do not derive a session-scoped same-parameter grant); session = session-scoped same-parameter grant (default). When omitted, treated as session.",
   "operator 为 null 时的原因（RELEASE_OPERATOR_MISSING_REASON）": "Reason why operator is null (RELEASE_OPERATOR_MISSING_REASON)",
   "owner/backer 缺失、空串或非字符串（须双签）": "owner/backer missing, empty, or non-string (dual sign-off required)",
   "pending/deploying/upgrading 在途行数（恒跳过，逐行进 skipped 明细）": "Number of in-flight rows (pending/deploying/upgrading; always skipped, each listed in the skipped detail)",

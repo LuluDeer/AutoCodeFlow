@@ -125,7 +125,13 @@ describe("ADR-045 · grant 路径的 sop_publish 服务端强制四眼", () => {
 
     expect(out).toMatchObject({ ok: true });
     expect(h.approvals.decide).toHaveBeenCalledTimes(1);
-    expect(h.approvals.decide).toHaveBeenCalledWith(KEY, "granted", "bob");
+    expect(h.approvals.decide).toHaveBeenCalledWith(
+      KEY,
+      "granted",
+      "bob",
+      undefined,
+      { deriveSessionGrant: true },
+    );
     expect(h.approval.status).toBe("granted");
     expect(h.approval.decidedBy).toBe("bob");
   });

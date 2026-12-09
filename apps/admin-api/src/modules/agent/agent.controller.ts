@@ -28,6 +28,7 @@ import {
   ApiQuery,
   ApiOkResponse,
   ApiCreatedResponse,
+  ApiBody,
 } from "@nestjs/swagger";
 import { InjectQueue } from "@nestjs/bullmq";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -49,6 +50,7 @@ import { computeApprovalPolicyFingerprint } from "./runtime/agent-approvals.serv
 // R288-A：人工拒绝后回填 employee 审计终态（ModuleRef 惰性解析，best-effort）。
 import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
 import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
+import { AgentApprovalGrantDto } from "./dto/agent-approval-grant.dto";
 import { parseApprovalPhrase } from "./runtime/approval-phrases";
 import {
   appendToolCallStatusChangedEvent,
@@ -932,6 +934,11 @@ export class AgentController {
     approvalKey: string,
     decision: "granted" | "denied",
     user: AuthUser,
+    /**
+     * R295：批准作用域。`"once"` = 仅本次、不派生会话级免审；缺省/`"session"`
+     * = 派生（与改造前逐字等价）。deny 路径忽略本参数（deny 永不派生）。
+     */
+    grantScope?: "once" | "session",
   ) {
     const session = await this.sessions.requireById(sessionId);
     const approval = await this.approvals.findByKey(approvalKey);
@@ -954,8 +961,16 @@ export class AgentController {
       );
     }
     // 条件写（pending → granted/denied）：并发处置撞上时后到者收 409。
-    // prettier-ignore
-    const row = await this.approvals.decide(approvalKey, decision, user.username);
+    // R295：仅 granted 才透传派生开关；once 时关闭会话级免审派生。deny 不带第 5 参。
+    const row = await this.approvals.decide(
+      approvalKey,
+      decision,
+      user.username,
+      undefined,
+      decision === "granted"
+        ? { deriveSessionGrant: grantScope !== "once" }
+        : undefined,
+    );
     if (!row) {
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
     }
@@ -1064,6 +1079,7 @@ export class AgentController {
 
   @Post("sessions/:id/approvals/:approvalKey/grant")
   @ApiOperation({ summary: "批准 Agent 审批单并恢复会话" })
+  @ApiBody({ type: AgentApprovalGrantDto, required: false })
   @ApiOkResponse({
     type: AgentApprovalDecisionResponseDto,
     description: "审批处置结果（含 deny 后自动恢复失败原因）",
@@ -1072,8 +1088,9 @@ export class AgentController {
     @Param("id") id: string,
     @Param("approvalKey") approvalKey: string,
     @CurrentUser() user: AuthUser,
+    @Body() body?: AgentApprovalGrantDto,
   ) {
-    return this.decideApproval(id, approvalKey, "granted", user);
+    return this.decideApproval(id, approvalKey, "granted", user, body?.scope);
   }
 
   @Post("sessions/:id/approvals/:approvalKey/deny")

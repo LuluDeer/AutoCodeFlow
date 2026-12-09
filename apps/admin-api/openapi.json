@@ -140,6 +140,21 @@
         ],
         "type": "object"
       },
+      "AgentApprovalGrantDto": {
+        "properties": {
+          "scope": {
+            "description": "once=仅本次（不派生会话级同参免审）；session=本会话同参免审（默认）。缺省按 session 处理。",
+            "enum": [
+              "once",
+              "session"
+            ],
+            "example": "session",
+            "type": "string",
+            "x-i18n-en": "once = this approval only (do not derive a session-scoped same-parameter grant); session = session-scoped same-parameter grant (default). When omitted, treated as session."
+          }
+        },
+        "type": "object"
+      },
       "AgentBacklogResponseDto": {
         "properties": {
           "count": {
@@ -19264,6 +19279,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentApprovalGrantDto"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {

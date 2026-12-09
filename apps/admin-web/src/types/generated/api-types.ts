@@ -5563,6 +5563,14 @@ export interface components {
             /** @description 本次处置是否把会话重新入队恢复（与 grant/deny 端点同口径：仅允许且会话挂起等待审批、无其它 pending 单时为 true） */
             resumed: boolean;
         };
+        AgentApprovalGrantDto: {
+            /**
+             * @description once=仅本次（不派生会话级同参免审）；session=本会话同参免审（默认）。缺省按 session 处理。
+             * @example session
+             * @enum {string}
+             */
+            scope?: "once" | "session";
+        };
         AgentBacklogResponseDto: {
             /** @description 积压条数（= sessionIds.length） */
             count: number;
@@ -12841,7 +12849,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentApprovalGrantDto"];
+            };
+        };
         responses: {
             /** @description 审批处置结果（含 deny 后自动恢复失败原因） */
             200: {

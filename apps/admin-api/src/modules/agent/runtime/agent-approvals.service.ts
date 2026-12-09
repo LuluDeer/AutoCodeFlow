@@ -497,6 +497,12 @@ export class AgentApprovalsService {
      * 让下游能在 status 同为 denied 时区分撤回与拒绝。
      */
     decisionKind?: ApprovalDecisionKind,
+    /**
+     * R295：派生开关。`deriveSessionGrant === false` 时**只批本次**，不派生
+     * 会话级同参免审行；缺省 true（与改造前「granted 即派生」逐字等价）。
+     * 仅在 `decision === "granted"` 时生效；deny 永不派生。
+     */
+    options?: { deriveSessionGrant?: boolean },
   ): Promise<AgentApproval | null> {
     // 时间戳**先算好再写库**：条件 UPDATE 与随后的 `approval_decided` 事件
     // 必须携带同一个时刻，否则「事件说 10:00批的、行说 10:01」每次取证都要解释。
@@ -538,7 +544,7 @@ export class AgentApprovalsService {
     // 为什么要"派生"而不是"把这行改成 scope=session"：源单必须照旧被 consume
     // 一次（一次点头 = 一次执行），会话级授权是**另一个**授权事实（本会话内
     // 同参免审），它有自己的行、自己的有效期、自己的一生。
-    if (decision === "granted") {
+    if (decision === "granted" && options?.deriveSessionGrant !== false) {
       await this.deriveSessionGrant(row);
     }
     return row;

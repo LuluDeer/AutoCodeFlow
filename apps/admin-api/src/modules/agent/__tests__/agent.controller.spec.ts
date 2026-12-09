@@ -265,6 +265,8 @@ describe("AgentController · resume 状态防线（B-8）", () => {
       approvalKey,
       "granted",
       "alice",
+      undefined,
+      { deriveSessionGrant: true },
     );
     // 步数取重读快照（6 → 7），证明入队用的是 freshSession 而非旧 session。
     expect(h.queue.add).toHaveBeenCalledWith(
