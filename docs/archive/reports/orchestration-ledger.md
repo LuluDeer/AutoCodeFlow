@@ -2628,6 +2628,13 @@
 - 前端：审批 tab 顶部 `SessionGrantsPanel` 自取数，loading/error+重试/空态/表格四态，注明执行时仍按当前策略指纹与白名单复核；旧测试替身缺失方法时降级失败态。
 - 验收：admin 3/3、web 面板 3/3 + approvals 23/23、make check 8/8（web 187）、size-caps/api-i18n/api-reference/i18n 全绿；最高单测/组件级，未做真栈 HTTP e2e。提交 `ddb97c8d7`（develop 未 push）。
 
+### Round 316 — 2026-12-10（审批 scope / 会话授权读面真栈 HTTP e2e）
+
+- 输入：`r297-approval-scope-e2e`。
+- 新增 `test/agent-approval-scope-http.e2e-spec.ts`：真 AppModule + 真 PG/Redis + supertest，5 例——once 不派生、缺省派生同参绑定、grants 只回 active/8 字段/不出 preview+指纹、eligibility 投影、401/403。
+- 实测：5/5 绿，与既有 policy-snapshot e2e 同跑 9/9；临时 sessions/approvals/events/USER 全 0 残留；eslint/size-caps 通过。
+- 边界：直插表行证明 HTTP→service→DB 副作用，不等同 LLM 发起审批链路；grant 触发的 resume 队列 job 未清。提交 `81be4f36d`（develop 未 push）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 297 轮 · 审批 scope / 会话授权读面真栈 HTTP e2e）
+
+**一句话：给 R295/R296 补上第 3 级证据——真 AppModule + 真 PG/Redis + supertest，断言落到实际 DB 副作用（once 不派生、缺省派生、grants 只回 active、eligibility 投影、401/403）。**
+
+- **新文件 `apps/admin-api/test/agent-approval-scope-http.e2e-spec.ts`（511 行，`81be4f36d`）**：临时 `agent_sessions` + `agent_approvals` 直插（唯一 runId），`finally` 按 sessionId 先删 approvals/events 再删 sessions，临时 USER 先删 refresh_tokens 再删 users；实测 `approvalsRemaining=0 sessionsRemaining=0 usersRemaining=0 refreshTokensRemaining=0`。
+- **五条断言（5/5 绿，lead 复跑）**：① `scope=once` → 源单 granted、scope 仍 once、本会话 `scope=session` granted 行 **0**；② 无 body → 派生恰好 1 条 `aprs-`、expiresAt 未来、decidedBy=admin、reason 含源 key、argsDigest/policyFingerprint 与源单一致；③ `GET /grants` → 只回 active 1 条、键集恰 8 个、序列化不含 `preview`/`policyFingerprint`/哨兵；④ `GET /approvals` → `stop_deployment` true、`notify.send` false；⑤ 无 token 401、普通 USER 403。
+- **回归**：与既有 `agent-policy-snapshot-http` 同跑 **9/9**（4+5），临时库清理后无残留；新文件 eslint 通过；`check:size-caps` 通过（新测试文件未破阈值）。产品代码零改动。
+- **边界/注意**：① 用例直插表行，证明的是 HTTP → service → DB 的副作用链，不等于“模型真实发起审批→人批”的 L3 LLM 链路（后者仍是 R292-C 的 drive 证据）；② grant 会触发 `applyApprovalDecisionEffects` 的 resume 入队，e2e 结束后队列里可能留一条指向已删会话的 job（本轮未清 Redis 队列；若 CI 有 worker 消费，日志可能出现一次 job 找不到 session 的 warn，不影响用例断言）；③ 403 用的临时 USER 已硬删，未测 USER 对 grants 的 403（端点类级 ADMIN-only 已由 401/403 代表）。
+- **下一优先级**：会话授权撤销（需要 `revokedBy/revokedAt` 或新状态的口径裁决）；策略变更后 grants 面板的“仍可用/已失效”视觉区分；队列 job 清理或 seed 时避开 resume。
+
 ## 本次交接（2026-12-10 第 296 轮 · 会话生效免审授权只读读面与可见面板）
 
 **一句话：把 R295 仍被隐藏的 `aprs-` 派生行做成操作者可见的只读面——审批 tab 直接看到本会话当前有哪些免审授权、谁批的、何时到期；撤销仍不在本轮。**
