@@ -336,6 +336,19 @@ export class ExecutionLogRead {
     execution: { id: string; taskId?: string | null },
     user: RequestUser | null | undefined,
   ): Promise<void> {
+    // Facade 入口：与 alias 路径共用私有核心（禁止 public 方法自调用——
+    // `check-collaborator-self-call` 要求 Facade 上的 spy 能拦住每次判定）。
+    return this.assertCanReadExecutionLogsCore(execution, user);
+  }
+
+  /**
+   * E-02 判定核心（private）：public 入口（任务作用域 / alias）都汇到这里。
+   * 实现注释见上方 public 方法头注。
+   */
+  private async assertCanReadExecutionLogsCore(
+    execution: { id: string; taskId?: string | null },
+    user: RequestUser | null | undefined,
+  ): Promise<void> {
     const actor = resolveTaskLogReadActor(user);
     const mode = this.resolveLogReadMode();
     // alias 路径拿不到 taskId 时由执行行给出；任务行只取判定需要的三列。
@@ -428,7 +441,7 @@ export class ExecutionLogRead {
         executionId: execId,
       });
     }
-    await this.assertCanReadExecutionLogs(exec, user);
+    await this.assertCanReadExecutionLogsCore(exec, user);
   }
 
   /**
