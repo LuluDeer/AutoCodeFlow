@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { test as base, expect, type Route } from '@playwright/test';
-import type { AgentApproval, AgentSession, AgentStep } from '../src/api/agent';
+import type { AgentApproval, AgentSession, AgentSessionGrant, AgentStep } from '../src/api/agent';
 
 const AT = '2026-10-12T08:30:00.000Z';
 const ACCESS = 'journey-offline-access';
@@ -59,13 +59,49 @@ const approvals = [
   target,
 ];
 
+// ── R305：会话级免审授权 / 撤销历史 / 批量撤销的离线夹具 ──────────────────
+// 三个业务键刻意用不同工具名，让「stale 行消失、current 行保留」在**文本层**可断言
+// （同一工具名两行时，断言只能数行数，读不出是哪一行被撤）。
+const EXPIRES_AT = '2026-10-12T09:30:00.000Z';
+/** 批量撤销的落库时刻：审计 detail.revokedAt 与撤销历史的 revokedAt/recordedAt 同源。 */
+const REVOKED_AT = '2026-10-12T08:45:00.000Z';
+const CURRENT_GRANT_KEY = `aprs-${second.id}-current`;
+const STALE_GRANT_KEY = `aprs-${second.id}-stale`;
+/** 撤销前既已存在的历史行（证明历史面板不是只显示本次新增）。 */
+const HISTORY_GRANT_KEY = `aprs-${second.id}-history`;
+const CURRENT_TOOL = 'rollback_task_version';
+const STALE_TOOL = 'stop_deployment';
+const HISTORY_TOOL = 'upgrade_deployment';
+/** 面板把审批键渲染成「前 8 位 + …」短码（SessionGrantsPanel/RevocationsPanel 同口径）。 */
+const shortKey = (key: string) => `${key.slice(0, 8)}…`;
+
+/** 授权行：`sessionId` 只在本夹具内存态里用于筛选，HTTP 响应体按 DTO 白名单投影掉。 */
+type GrantFixture = AgentSessionGrant & { sessionId: string };
+
+const currentGrant: GrantFixture = {
+  sessionId: second.id, approvalKey: CURRENT_GRANT_KEY, toolName: CURRENT_TOOL,
+  argsDigest: createHash('sha256').update(CURRENT_TOOL).digest('hex'),
+  decidedBy: '值班员', decidedAt: AT, expiresAt: EXPIRES_AT, createdAt: AT,
+  reason: '回滚到已发布版本', policyState: 'current', usable: true,
+};
+const staleGrant: GrantFixture = {
+  sessionId: second.id, approvalKey: STALE_GRANT_KEY, toolName: STALE_TOOL,
+  argsDigest: createHash('sha256').update(STALE_TOOL).digest('hex'),
+  decidedBy: '值班员', decidedAt: AT, expiresAt: EXPIRES_AT, createdAt: AT,
+  reason: '停止在跑的部署', policyState: 'stale', usable: false,
+};
+const historyRevocation = {
+  auditId: 910001, approvalKey: HISTORY_GRANT_KEY, toolName: HISTORY_TOOL,
+  originalDecidedBy: '值班员', revokedBy: 'admin', revokedAt: AT, recordedAt: AT,
+};
+
 function reply(route: Route, data: unknown, status = 200) {
   return route.fulfill({ status, headers: { 'access-control-allow-origin': '*' },
     json: { code: status, message: 'success', data } });
 }
 
 type Role = 'admin' | 'user';
-type Traffic = { creates: unknown[]; agentRequests: string[] };
+type Traffic = { creates: unknown[]; agentRequests: string[]; grantRevokePosts: number };
 // 普通用户收件箱只读渲染会读到的端点。counts / approvals/pending 后端方法级
 // @Roles(ADMIN, USER) 明确放行（agent.controller.ts:1063、1093）；另三条是已知
 // 前端越权读缺口：InboxPage 对 USER 仍会请求，后端类级 @Roles(ADMIN) 的真实防线
@@ -97,7 +133,11 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
   },
   api: [async ({ context, baseURL, accountRole }, use) => {
     const origin = new URL(baseURL!).origin;
-    const traffic: Traffic = { creates: [], agentRequests: [] };
+    const traffic: Traffic = { creates: [], agentRequests: [], grantRevokePosts: 0 };
+    // R305：授权面内存态。批量撤销必须**改这份状态**，否则撤销后的重拉会读到
+    // 旧的 stale 行，「列表已收口」的断言就变成假绿（页面看起来没变化也能过）。
+    const grants: GrantFixture[] = [{ ...currentGrant }, { ...staleGrant }];
+    const revocations = [{ ...historyRevocation }];
     const unexpected: string[] = [];
     await context.routeWebSocket(/.*/, () => { /* 不连接上游，包括开发服务器的 HMR。 */ });
     await context.route('**/*', async (route) => {
@@ -149,6 +189,46 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
       // ticket，REST 日志端点仍拒绝）。这是只读流的前置写操作，不是越权写。
       if (method === 'POST' && path === '/api/auth/sse-ticket') {
         return reply(route, { ticket: 'journey-offline-sse-ticket', expiresAt: new Date(Date.now() + 30_000).toISOString() }, 201);
+      }
+      // R305：会话级免审授权读面 / 撤销历史读面 / 批量撤销写面。
+      // 写面必须走真实 POST：这是本项目「浏览器验收也要断言副作用」的要求，不能
+      // 用「面板看起来消失了」代替。未声明的写操作仍会被下面的兜底拦截判红。
+      const grantsPath = /^\/api\/agent\/sessions\/([^/]+)\/(grants|grant-revocations)$/.exec(path);
+      if (method === 'GET' && grantsPath) {
+        const sid = grantsPath[1];
+        if (grantsPath[2] === 'grants') {
+          // 按 DTO 白名单显式投影：`sessionId` 只在本夹具内存里用于筛选，不出现
+          // 在响应体里（与后端 10 键投影同形，避免夹具偷偷多给字段掩盖缺陷）。
+          return reply(route, grants.filter((g) => g.sessionId === sid).map((g) => ({
+            approvalKey: g.approvalKey, toolName: g.toolName, argsDigest: g.argsDigest,
+            decidedBy: g.decidedBy, decidedAt: g.decidedAt, expiresAt: g.expiresAt,
+            createdAt: g.createdAt, reason: g.reason,
+            policyState: g.policyState, usable: g.usable,
+          })));
+        }
+        return reply(route, revocations);
+      }
+      const revokeStalePath = /^\/api\/agent\/sessions\/([^/]+)\/grants\/revoke-stale$/.exec(path);
+      if (method === 'POST' && revokeStalePath) {
+        traffic.grantRevokePosts += 1;
+        const sid = revokeStalePath[1];
+        const doomed = grants.filter((g) => g.sessionId === sid && (g.policyState ?? 'unknown') === 'stale');
+        for (let i = grants.length - 1; i >= 0; i -= 1) {
+          if (doomed.includes(grants[i])) grants.splice(i, 1);
+        }
+        const revoked = doomed.map((g) => ({
+          approvalKey: g.approvalKey, toolName: g.toolName,
+          revokedBy: 'admin', revokedAt: REVOKED_AT,
+        }));
+        revoked.forEach((row, index) => revocations.unshift({
+          auditId: 910100 + index, approvalKey: row.approvalKey, toolName: row.toolName,
+          originalDecidedBy: '值班员', revokedBy: row.revokedBy,
+          revokedAt: row.revokedAt, recordedAt: row.revokedAt,
+        }));
+        return reply(route, {
+          revokedCount: revoked.length, skippedCount: 0, revoked, skipped: [],
+          auditRecorded: true, auditFailures: [],
+        }, 201);
       }
       if (method !== 'GET') return block('意外的写操作');
       // 会话事件流：EventSource 带 ?ticket= 建连，离线夹具返回一条注释帧即可，
@@ -255,6 +335,57 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
     await expect(page.getByText(LIST_TITLE, { exact: true })).toBeVisible();
     await expect(page.getByText(SHARED_TITLE, { exact: true })).toHaveCount(0);
     expect(api.creates).toHaveLength(1); // 刷新/关闭不能重放创建
+  });
+
+  test('批量撤销策略失效授权：面板确认 → 列表收口 → 历史面板留痕', { tag: '@desktop' }, async ({ page, api }) => {
+    await page.goto(`/agent-sessions?session=${second.id}&tab=approvals`);
+    const drawer = page.getByRole('dialog');
+    // 等授权面板真正装配完（标题 + 两行策略状态）：否则下面的「stale 消失」可能
+    // 只是面板还没加载完的假绿。
+    await expect(drawer.getByText('本会话生效的免审授权', { exact: true })).toBeVisible();
+    await expect(drawer.getByText('策略已变更，需重新审批', { exact: true })).toBeVisible();
+    await expect(drawer.getByText('当前策略有效', { exact: true })).toBeVisible();
+    // R303 入口只数 stale：stale 1 条 ⇒ 按钮文案带 (1)。
+    const bulk = drawer.getByRole('button', { name: '撤销全部已失效（1）' });
+    await expect(bulk).toBeVisible();
+    // 撤销前不得有写请求（任何未登记的 POST 会被夹具拦截并计入 unexpected）。
+    expect(api.grantRevokePosts).toBe(0);
+
+    await bulk.click();
+    // 二次确认：正文必须写清「只撤失效的、有效的保持不动、在跑的不受影响」。
+    const confirm = page.locator('.ant-modal-confirm');
+    // 标题在 DOM 里出现两次（`role=dialog` 的 id 标题 + 可见的 confirm 标题），
+    // 用类名收敛到那一个，避免 strict mode 双命中。
+    await expect(confirm.locator('.ant-modal-confirm-title'))
+      .toHaveText('撤销全部已失效授权？');
+    await expect(confirm).toContainText('只撤销策略已变更的授权');
+    await expect(confirm).toContainText('当前策略仍有效的授权保持不动');
+    await expect(confirm).toContainText('正在执行的调用不受影响');
+    await confirm.getByRole('button', { name: '撤销全部' }).click();
+
+    // 真实 POST 只发生一次（防重入：按钮在途 loading+disabled）。
+    await expect.poll(() => api.grantRevokePosts).toBe(1);
+    // toast 如实报数，不是「看起来成功」。
+    await expect(page.getByText('已撤销 1 条授权，跳过 0 条')).toBeVisible();
+
+    // 列表自动收口：stale 行消失、current 行仍在、批量入口消失（staleCount 归零）。
+    await expect(drawer.getByText('策略已变更，需重新审批')).toHaveCount(0);
+    await expect(drawer.getByText('当前策略有效', { exact: true })).toBeVisible();
+    await expect(drawer.getByText(STALE_TOOL, { exact: true })).toHaveCount(0);
+    await expect(drawer.getByText(CURRENT_TOOL, { exact: true })).toBeVisible();
+    await expect(drawer.getByRole('button', { name: /撤销全部已失效/ })).toHaveCount(0);
+
+    // 撤销历史面板：切走再切回审批 tab 使其重新挂载（该面板目前只在挂载时取数），
+    // 断言本次撤销的业务键（短码）出现在历史里，且撤销人为 admin。
+    await drawer.getByRole('tab', { name: /推理步骤/ }).click();
+    await drawer.getByRole('tab', { name: /审批单/ }).click();
+    await expect(drawer.getByText('撤销授权历史', { exact: true })).toBeVisible();
+    await expect(drawer.getByText(shortKey(STALE_GRANT_KEY), { exact: true })).toBeVisible();
+    // 撤销前的历史行仍在（历史是追加，不是被本次结果覆盖）。
+    await expect(drawer.getByText(shortKey(HISTORY_GRANT_KEY), { exact: true })).toBeVisible();
+    const revocationRow = drawer.getByRole('row').filter({ hasText: shortKey(STALE_GRANT_KEY) });
+    await expect(revocationRow).toContainText('admin');
+    expect(api.grantRevokePosts).toBe(1); // 刷新/切 tab 不得重放写请求
   });
 
   test.describe('窄屏收件箱', { tag: '@narrow' }, () => {
