@@ -156,6 +156,10 @@ export interface AgentApproval {
  */
 export type AgentSessionGrant = components['schemas']['AgentSessionGrantDto'];
 
+/** R298：撤销会话级免审授权的响应（成功快照 + ok 标记；契约派生，不手写 interface）。 */
+export type AgentSessionGrantRevokeResponse =
+  components['schemas']['AgentSessionGrantRevokeResponseDto'];
+
 /** 审批单处置响应（agent.controller decideApproval）。 */
 export type AgentApprovalDecision =
   components['schemas']['AgentApprovalDecisionResponseDto'];
@@ -296,6 +300,12 @@ export const agentApi = {
   /** 本会话当前生效的免审授权（按 expiresAt 升序，服务端上限 100；只读展示）。 */
   listSessionGrants: (id: string) =>
     client.get(`/agent/sessions/${id}/grants`) as Promise<AgentSessionGrant[]>,
+  /**
+   * 撤销会话级免审授权：只回收「下一次同参免审」的准入，**不影响正在执行的调用**。
+   * 无请求体（撤销人取 JWT 用户，不接受前端自报）。
+   */
+  revokeSessionGrant: (id: string, approvalKey: string) =>
+    client.post(`/agent/sessions/${id}/grants/${approvalKey}/revoke`) as Promise<AgentSessionGrantRevokeResponse>,
   /**
    * 批准审批单（会话挂起在 waiting_input 时服务端自动恢复）。
    *

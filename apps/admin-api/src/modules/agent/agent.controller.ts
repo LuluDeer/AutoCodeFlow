@@ -52,6 +52,7 @@ import { EmployeeEvaluationService } from "../employee/evaluation/employee-evalu
 import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
 import { AgentApprovalGrantDto } from "./dto/agent-approval-grant.dto";
 import { AgentSessionGrantDto } from "./dto/agent-session-grant.dto";
+import { AgentSessionGrantRevokeResponseDto } from "./dto/agent-session-grant-revoke.dto";
 import { parseApprovalPhrase } from "./runtime/approval-phrases";
 import {
   appendToolCallStatusChangedEvent,
@@ -1251,7 +1252,7 @@ export class AgentController {
 
   /**
    * R296-A：列出本会话当前**生效**的免审授权（scope=session + granted + 未过期），
-   * 只读——不提供撤销入口。
+   * 只读面；撤销入口见紧邻的 `revokeSessionGrant`（R298-A）。
    *
    * 与 `listApprovals`（`listForSession`，刻意藏掉 `aprs-` 派生行）互补：那条面
    * 回答「谁点了批准」，本条面回答「本会话现在还有哪些同参免审在生效」供核对。
@@ -1276,6 +1277,66 @@ export class AgentController {
       createdAt: row.createdAt,
       reason: row.reason,
     }));
+  }
+
+  /**
+   * R298-A：撤销本会话生效中的会话级免审授权（R296 只读面的安全闭环）。
+   *
+   * 装配层只做四件事：会话存在性、审批单存在性、归属校验、范围校验；条件写与
+   * 竞争仲裁全在 `approvals.revokeSessionGrant`，这里不重写撤销语义。
+   *
+   * 权限沿用类级 `@Roles(ADMIN)`——撤销是改系统状态的写面，不放行普通用户。
+   * 不补发 `approval_decided` 事件（理由见 service 方法注释）；已入队 / 在执行体
+   * 手里的调用按既有 consume 链路走完，撤销只封住后续同参命中。
+   */
+  @Post("sessions/:id/grants/:approvalKey/revoke")
+  @ApiOperation({
+    summary: "撤销会话内生效的免审授权（收回同参免审通行证）",
+    description:
+      "仅可撤销 scope=session 的生效派生授权（aprs-）；一次性审批单（once）、已撤销 / 已终态的单返回 409。撤销人取当前登录管理员，不接受请求体自报。",
+  })
+  @ApiOkResponse({ type: AgentSessionGrantRevokeResponseDto })
+  async revokeSessionGrant(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("approvalKey") approvalKey: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<AgentSessionGrantRevokeResponseDto> {
+    const session = await this.sessions.requireById(id);
+    const approval = await this.approvals.findByKey(approvalKey);
+    if (!approval) {
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
+    }
+    if (approval.sessionId !== session.id) {
+      throw new AppError("AGENT_APPROVAL_SESSION_MISMATCH", { sessionId: id });
+    }
+    if (approval.scope !== "session") {
+      // 一次性单（once）不是派生授权：它没有「同参免审」可收回，按既有
+      // ALREADY_DECIDED 口径 409，不复用新错误码。
+      throw new AppError("AGENT_APPROVAL_ALREADY_DECIDED", {
+        approvalKey,
+        status: approval.status,
+        scope: approval.scope,
+        detail: "非会话级授权不可撤销（仅 aprs- 派生行可被收回）",
+      });
+    }
+    const row = await this.approvals.revokeSessionGrant(
+      approvalKey,
+      user.username,
+    );
+    if (!row) {
+      // 条件写命中后回读仍为空 = 并发方刚删掉该行（理论不可达）；如实 404，
+      // 不回 200 空信封。
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
+    }
+    return {
+      ok: true,
+      grant: {
+        approvalKey: row.approvalKey,
+        status: row.status,
+        revokedBy: row.revokedBy,
+        revokedAt: row.revokedAt,
+      },
+    };
   }
 
   /**

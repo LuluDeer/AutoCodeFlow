@@ -85,12 +85,17 @@ const ENV_EVENT_RETENTION_DAYS = "AGENT_EVENT_RETENTION_DAYS";
  * `expired` 是维护扫描给出的**系统结论**（无人处置的超时收口），与
  * granted/consumed/denied 一样已经终局、不可再执行；漏掉它会让 TTL 过期的
  * 审批单永远留在表里（会话行永不删除，这些行没有任何其它清理路径）。
+ *
+ * `revoked`（R298-A）是管理员主动撤销的会话级授权终态，同样不可再执行；
+ * 不在这里收口的话，被撤销的 `aprs-` 派生行会随会话永久留表（与 expired
+ * 同款漏网风险）。
  */
 const SETTLED_APPROVAL_STATUSES = [
   "granted",
   "consumed",
   "denied",
   "expired",
+  "revoked",
 ] as const;
 
 @Injectable()

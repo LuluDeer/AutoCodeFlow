@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash } from "node:crypto";
-import { In, LessThan, MoreThan, Repository } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, Repository } from "typeorm";
 import { AppError } from "../../../common/errors/app-error";
 import {
   AgentApproval,
@@ -489,6 +489,10 @@ export class AgentApprovalsService {
    *   · 不返回过期 / denied / once 行；
    *   · 不改 `findActiveSessionGrant` 的三项校验（白名单 / status+expiresAt /
    *     argsDigest+policyFingerprint 匹配）。
+   *
+   * R298-A：谓词补 `revokedAt: IsNull()` 显式约束——已撤销的派生行状态已翻到
+   * `revoked`（本就不在 `status='granted'` 命中面内）；这道谓词是**防历史脏行**
+   * 的双保险（万一存在状态未翻转但撤销痕迹已落的行），只加约束、不改既有语义。
    */
   async listActiveSessionGrants(
     sessionId: string,
@@ -500,10 +504,79 @@ export class AgentApprovalsService {
         scope: "session",
         status: "granted",
         expiresAt: MoreThan(now),
+        revokedAt: IsNull(),
       },
       order: { expiresAt: "ASC" },
       take: 100,
     });
+  }
+
+  /**
+   * 撤销本会话的会话级免审授权（R298-A；R296 只读面的安全闭环）。
+   *
+   * ## 做什么 / 不做什么
+   *
+   * 条件 UPDATE 钉住 `approvalKey ∧ scope='session' ∧ status='granted' ∧
+   * revokedAt IS NULL`，命中后把派生行翻到终态 `revoked` 并落 `revokedAt` /
+   * `revokedBy`。并发竞争（另一次撤销、TTL 收口）由条件写的 affected 行数
+   * 仲裁，与 `decide` / `consume` 同一纪律（ADR-026 规则 4）。
+   *
+   * 返回契约与 `decide` 对齐：
+   *   · 返回 `null` —— 条件写 0 行且回读发现**单行不存在**（key 对不上）；
+   *   · 抛 `AGENT_APPROVAL_ALREADY_DECIDED`（409）—— 行存在但当前不可撤销：
+   *     已被撤销（`revoked`）、非会话级（`scope='once'`）、或已不是 `granted`
+   *     （consumed/denied/expired）。`detail` / params 带当前 `status` 与 `scope`
+   *     供排查，不复用新错误码。
+   *
+   * ## 为什么**不**补发 `approval_decided` 事件
+   *
+   * 撤销改变的不是**已发生调用**的投影，而是「下一次同参免审」的准入：被撤销
+   * 的派生行此前只在 `findActiveSessionGrant` 准入判定里被命中，不对应一条
+   * 已经落库的待决工具调用。`approval_decided` 事件的口径是「一次人工决定」
+   * （granted/denied/consumed 白名单，见 `ApprovalDecidedStatus`）；补发一条
+   * `revoked` 事件，会让事件目录多一个既不驱动会话状态、也不驱动 UI 文案的
+   * 类型，投影侧白名单又必须为它补分支——污染决定状态口径。撤销留痕只落库
+   * （本方法的条件写 + 下面一行审计日志），与派生行本身「从不自己发事件」的
+   * 纪律一致。
+   *
+   * 边界：本方法**不**回滚已经入队 / 已 resume 的会话动作；已在执行体手里的
+   * 调用按既有 consume 链路走完，撤销只封住后续同参命中。
+   */
+  async revokeSessionGrant(
+    approvalKey: string,
+    revokedBy: string,
+    now: Date = new Date(),
+  ): Promise<AgentApproval | null> {
+    const updated = await this.approvals.update(
+      {
+        approvalKey,
+        scope: "session",
+        status: "granted",
+        revokedAt: IsNull(),
+      },
+      { status: "revoked", revokedAt: now, revokedBy },
+    );
+    if ((updated.affected ?? 0) === 0) {
+      const row = await this.findByKey(approvalKey);
+      if (!row) return null;
+      // 并发输家 / 不可撤销形态：行存在，但当前状态或范围不满足撤销前置。
+      throw new AppError("AGENT_APPROVAL_ALREADY_DECIDED", {
+        approvalKey,
+        status: row.status,
+        scope: row.scope,
+        detail:
+          row.scope !== "session"
+            ? "非会话级授权不可撤销（仅 aprs- 派生行可被收回）"
+            : `当前状态 ${row.status} 不可撤销（仅生效中的 granted 会话级授权可被收回）`,
+      });
+    }
+    const row = await this.findByKey(approvalKey);
+    if (!row) return null;
+    this.logger.log(
+      `Agent session grant revoked: approval=${approvalKey} session=${row.sessionId} ` +
+        `tool=${row.toolName} revokedBy=${revokedBy} — 后续同参免审准入已关闭`,
+    );
+    return row;
   }
 
   /**
@@ -880,6 +953,9 @@ export class AgentApprovalsService {
         status: "granted",
         policyFingerprint: input.policyFingerprint,
         expiresAt: MoreThan(now),
+        // R298-A：已撤销的派生行不再命中准入（与 listActiveSessionGrants 同谓词；
+        // 显式 IsNull 防历史脏行，不改上面三项校验的语义）。
+        revokedAt: IsNull(),
       },
       order: { expiresAt: "DESC" },
     });

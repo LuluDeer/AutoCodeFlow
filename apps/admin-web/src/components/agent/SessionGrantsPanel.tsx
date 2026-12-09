@@ -1,10 +1,14 @@
 /**
- * R296 · 审批 tab 内「本会话生效的免审授权」只读面板（自取数、不提供撤销）。
+ * R296 / R298 · 审批 tab 内「本会话生效的免审授权」面板（自取数 + 撤销入口）。
  *
  * ## 背景
  * 批准时选 `scope=session` 会派生 `aprs-` 行，但审批列表刻意隐藏这些派生行，
  * 操作者看不到本会话有哪些免审在生效。后端 `GET /agent/sessions/:id/grants`
- * 返回当前生效授权（按 expiresAt 升序、上限 100），本面板只做只读展示。
+ * 返回当前生效授权（按 expiresAt 升序、上限 100）。
+ *
+ * R298：每行提供「撤销」入口。撤销只回收「下一次同参免审」的准入，
+ * **不影响正在执行的调用**；409（对方已撤 / 单据已变）如实跟进并 reload，
+ * 不当成错误重试。
  *
  * ## 口径约束
  * · 失败 / 方法缺失都落到面板自身的失败态 + 重试，**不抛到渲染层**，也不阻塞审批表；
@@ -16,6 +20,8 @@ import { Button, Space, Table, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { agentApi, type AgentSessionGrant } from '../../api/agent';
 import { formatDateTime } from '../../utils/timeFormat';
+import { Modal } from '../../utils/modal';
+import { message } from '../../utils/toast';
 
 const { Text, Paragraph } = Typography;
 
@@ -60,6 +66,48 @@ export default function SessionGrantsPanel({ sessionId }: SessionGrantsPanelProp
     void load(ac.signal);
     return () => ac.abort();
   }, [load, reloadToken]);
+
+  /** 撤销在途的行键（防重入：在途期间该行按钮 loading + disabled）。 */
+  const [revokingKey, setRevokingKey] = useState<string | null>(null);
+
+  const handleRevoke = async (grant: AgentSessionGrant): Promise<void> => {
+    if (revokingKey) return;
+    // 方法缺失防御：测试替身常只 mock 面板读到的方法；不抛到渲染层，走失败提示。
+    const fn = agentApi.revokeSessionGrant;
+    if (typeof fn !== 'function') {
+      message.error(t('agents.grants.revokeFailed'));
+      return;
+    }
+    setRevokingKey(grant.approvalKey);
+    try {
+      await fn(sessionId, grant.approvalKey);
+      message.success(t('agents.grants.revokeOk', { tool: grant.toolName }));
+      setReloadToken((n) => n + 1);
+    } catch (err: unknown) {
+      // 409：对方已撤 / 单据已变——如实跟进并刷新列表，不当成错误重试。
+      const status = (err as { __status?: unknown } | null)?.__status;
+      if (status === 409) {
+        message.warning(t('agents.grants.revokeAlready'));
+        setReloadToken((n) => n + 1);
+      } else {
+        // 其它失败：保留表格与按钮以便重试。
+        message.error(t('agents.grants.revokeFailed'));
+      }
+    } finally {
+      setRevokingKey(null);
+    }
+  };
+
+  const askRevoke = (grant: AgentSessionGrant): void => {
+    Modal.confirm({
+      title: t('agents.grants.revokeTitle'),
+      content: t('agents.grants.revokeConfirm'),
+      okText: t('common.confirm'),
+      cancelText: t('common.cancel'),
+      okButtonProps: { danger: true },
+      onOk: () => handleRevoke(grant),
+    });
+  };
 
   if (state.status === 'loading') {
     return <Paragraph><Text type="secondary">{t('agents.grants.loading')}</Text></Paragraph>;
@@ -111,6 +159,22 @@ export default function SessionGrantsPanel({ sessionId }: SessionGrantsPanelProp
             title: t('agents.grants.col.expiresAt'),
             dataIndex: 'expiresAt',
             render: (expiresAt: string | null) => formatDateTime(expiresAt),
+          },
+          {
+            title: t('agents.grants.col.actions'),
+            key: 'actions',
+            width: 110,
+            render: (_, grant: AgentSessionGrant) => (
+              <Button
+                size="small"
+                danger
+                loading={revokingKey === grant.approvalKey}
+                disabled={revokingKey !== null}
+                onClick={() => askRevoke(grant)}
+              >
+                {t('agents.grants.revoke')}
+              </Button>
+            ),
           },
         ]}
       />

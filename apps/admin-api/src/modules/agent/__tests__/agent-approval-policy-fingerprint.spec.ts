@@ -45,8 +45,9 @@ function makeRepo(initial: Array<Partial<AgentApproval>> = []) {
   ) =>
     Object.entries(where).every(([k, v]) => {
       if (v instanceof FindOperator) {
-        const target = v.value as Date;
         const cell = row[k];
+        if (v.type === "isNull") return cell == null;
+        const target = v.value as Date;
         if (!(cell instanceof Date)) return false;
         if (v.type === "moreThan") return cell.getTime() > target.getTime();
         throw new Error(`unsupported FindOperator ${v.type}`);

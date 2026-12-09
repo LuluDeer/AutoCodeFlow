@@ -299,6 +299,7 @@ describe("AgentSessionRetentionService · cron 门禁与容错（B-10）", () =>
       "consumed",
       "denied",
       "expired",
+      "revoked",
     ]);
     expect(status.params.statuses).not.toContain("pending");
     const cutoff = q.find((c) => c.sql.includes("createdAt < :cutoff"))!;
@@ -317,11 +318,13 @@ describe("AgentSessionRetentionService · cron 门禁与容错（B-10）", () =>
     )!;
     // expired = 维护扫描给出的系统结论（无人处置），不是待办工作项；
     // 与 granted/consumed/denied 一样已经终局，必须按保留期清理。
+    // revoked（R298-A）是管理员撤销的会话级授权终态，同样进清理谓词。
     expect(status.params.statuses).toEqual([
       "granted",
       "consumed",
       "denied",
       "expired",
+      "revoked",
     ]);
   });
 

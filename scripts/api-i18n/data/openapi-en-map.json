@@ -2330,5 +2330,13 @@
   "派生行创建时刻（ISO 8601）": "Derivative row creation time (ISO 8601)",
   "授权理由（服务端生成的派生说明）": "Grant reason (server-generated derivation note)",
   "列出会话内生效的免审授权（只读）": "List active session-scoped approval-free grants (read-only)",
-  "参数摘要（sha256 完整 64 位 hex）；NULL = 历史旧单无摘要": "Argument digest (full 64-hex sha256); NULL = legacy row without a digest"
+  "参数摘要（sha256 完整 64 位 hex）；NULL = 历史旧单无摘要": "Argument digest (full 64-hex sha256); NULL = legacy row without a digest",
+  "被撤销的会话级授权业务键（前缀 aprs-）": "Business key of the revoked session-scoped grant (aprs- prefix)",
+  "撤销后的授权状态（恒为 revoked）": "Status after revocation (always revoked)",
+  "执行本次撤销的管理员用户名": "Username of the admin who performed this revocation",
+  "撤销时刻（ISO 8601）": "Revocation time (ISO 8601)",
+  "撤销是否成功落库（true = 该会话级授权已被收回）": "Whether the revocation was persisted (true = the session-scoped grant has been revoked)",
+  "被撤销的会话级授权快照；成功时返回": "Snapshot of the revoked session-scoped grant; returned on success",
+  "撤销会话内生效的免审授权（收回同参免审通行证）": "Revoke an active session-scoped approval-free grant (take back the same-parameter pass)",
+  "仅可撤销 scope=session 的生效派生授权（aprs-）；一次性审批单（once）、已撤销 / 已终态的单返回 409。撤销人取当前登录管理员，不接受请求体自报。": "Only an active derived grant with scope=session (aprs-) can be revoked; one-shot approvals (once), already revoked, or terminal approvals return 409. The revoker is taken from the current signed-in admin; a caller-supplied revoker is ignored."
 }

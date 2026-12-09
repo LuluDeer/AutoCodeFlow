@@ -11,14 +11,17 @@
  *     `preview` / `policyFingerprint` / 哨兵值；
  *  ④ `GET /agent/sessions/:id/approvals`：`stop_deployment` → `sessionGrantEligible=true`，
  *     `notify.send` → `false`；
- *  ⑤ 鉴权（低成本附带）：无 token → 401；普通 USER → 403。
+ *  ⑤ 鉴权（低成本附带）：无 token → 401；普通 USER → 403；
+ *  ⑥ R298 撤销：ADMIN `POST /grants/:key/revoke` → 派生行翻 `revoked`、落
+ *     `revokedAt`/`revokedBy` 且**不覆盖原 `decidedBy`**；GET grants 不再返回；
+ *     重复撤销 → 409 `AGENT_APPROVAL_ALREADY_DECIDED`。
  *
  * 装配：复用 test/helpers/app.helper.ts 的 createTestApp() / loginAsAdmin()。
  * createTestApp 不调 setGlobalPrefix（前缀只在 main.ts），故 e2e 用裸路径
  * `/agent/...`，不带 `/api`。
  *
  * 隔离：本用例只在既有 test/e2e 库上跑（DB_DATABASE 必须含 test/e2e 字样，
- * 与 agent-policy-snapshot-http 同款保护）。四个临时会话按 sessionId 硬清理：
+ * 与 agent-policy-snapshot-http 同款保护）。五个临时会话按 sessionId 硬清理：
  * 先删 approvals → 再删 events → 再删 sessions，复查两表 0 残留；403 用的临时
  * USER 在 afterAll 按 userId 回收（先 refresh_tokens 再 users）。不写 system_configs。
  *
@@ -46,12 +49,14 @@ interface ApprovalSeed {
   reason: string;
   argsDigest: string;
   preview: string | null;
-  status: "pending" | "granted" | "denied";
+  status: "pending" | "granted" | "denied" | "revoked";
   scope: "once" | "session";
   policyFingerprint: string | null;
   expiresAt: Date | null;
   decidedBy: string | null;
   decidedAt: Date | null;
+  revokedAt?: Date | null;
+  revokedBy?: string | null;
 }
 
 describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", () => {
@@ -66,12 +71,13 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
   /** 四眼校验只认 `user:<username>` / `user:<id>`；写成不冲突的发起人避免 SELF_DENIED。 */
   const seedActor = `e2e-employee-${runId}`;
 
-  // 四个隔离临时会话：A=once 不派生；B=缺省派生；C=grants 读面；D=eligibility 投影。
-  const sessionIds: Record<"A" | "B" | "C" | "D", string | null> = {
+  // 五个隔离临时会话：A=once 不派生；B=缺省派生；C=grants 读面；D=eligibility 投影；E=revoke 撤销闭环。
+  const sessionIds: Record<"A" | "B" | "C" | "D" | "E", string | null> = {
     A: null,
     B: null,
     C: null,
     D: null,
+    E: null,
   };
 
   /** 64 位 sha256 hex，argsDigest / policyFingerprint 占位用。 */
@@ -80,6 +86,9 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
 
   const grantUrl = (sid: string, key: string): string =>
     `/agent/sessions/${sid}/approvals/${key}/grant`;
+
+  const revokeUrl = (sid: string, key: string): string =>
+    `/agent/sessions/${sid}/grants/${key}/revoke`;
 
   /** 直插最小会话行：kind / triggerSource 必填；status 挂 waiting_input。 */
   async function seedSession(): Promise<string> {
@@ -92,13 +101,14 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
     return id;
   }
 
-  /** 直插审批单行（pending / granted / denied 均可；派生行由服务端在 grant 时落）。 */
+  /** 直插审批单行（pending / granted / denied / revoked 均可；派生行由服务端在 grant 时落）。 */
   async function seedApproval(row: ApprovalSeed): Promise<void> {
     await db.query(
       `INSERT INTO agent_approvals
          ("approvalKey", "sessionId", "toolName", reason, "argsDigest", preview,
-          status, scope, "policyFingerprint", "expiresAt", "decidedBy", "decidedAt")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          status, scope, "policyFingerprint", "expiresAt", "decidedBy", "decidedAt",
+          "revokedAt", "revokedBy")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         row.approvalKey,
         row.sessionId,
@@ -112,6 +122,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
         row.expiresAt,
         row.decidedBy,
         row.decidedAt,
+        row.revokedAt ?? null,
+        row.revokedBy ?? null,
       ],
     );
   }
@@ -213,6 +225,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       expiresAt: null,
       decidedBy: null,
       decidedAt: null,
+      revokedAt: null,
+      revokedBy: null,
     });
 
     const res = await request(app.getHttpServer())
@@ -272,6 +286,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       expiresAt: null,
       decidedBy: null,
       decidedAt: null,
+      revokedAt: null,
+      revokedBy: null,
     });
 
     // 无 body / 不带 Content-Type：缺省按 session 处理（与改造前「granted 即派生」等价）。
@@ -343,6 +359,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       expiresAt: new Date(now + 3_600_000),
       decidedBy: adminUsername,
       decidedAt: new Date(now),
+      revokedAt: null,
+      revokedBy: null,
     });
     // expired：未过期谓词排除。
     await seedApproval({
@@ -358,6 +376,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       expiresAt: new Date(now - 3_600_000),
       decidedBy: adminUsername,
       decidedAt: new Date(now),
+      revokedAt: null,
+      revokedBy: null,
     });
     // denied：状态谓词排除。
     await seedApproval({
@@ -373,6 +393,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       expiresAt: new Date(now + 3_600_000),
       decidedBy: adminUsername,
       decidedAt: new Date(now),
+      revokedAt: null,
+      revokedBy: null,
     });
 
     const res = await request(app.getHttpServer())
@@ -424,6 +446,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       expiresAt: null,
       decidedBy: null,
       decidedAt: null,
+      revokedAt: null,
+      revokedBy: null,
     });
     await seedApproval({
       approvalKey: `apr-e2e-ineligible-${runId}`,
@@ -438,6 +462,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       expiresAt: null,
       decidedBy: null,
       decidedAt: null,
+      revokedAt: null,
+      revokedBy: null,
     });
 
     const res = await request(app.getHttpServer())
@@ -507,5 +533,86 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
       `[approval-scope-http] ⑤ 403 body=${JSON.stringify(forbidden.body)}`,
     );
     expect(forbidden.status).toBe(403);
+  });
+
+  it("⑥ R298 撤销：granted 派生行翻 revoked 并留撤销人/时刻，不覆盖原批准人；重复撤销 409", async () => {
+    const sid = await seedSession();
+    sessionIds.E = sid;
+
+    const key = `aprs-${sid}-revoke-${runId}`;
+    const digestRevoke = sha("revoke-args");
+    const fpRevoke = sha("revoke-fp");
+    // 原批准人取一个与 admin 不同的值：撤销只写 revokedBy，不得覆盖 decidedBy。
+    const originalApprover = `e2e-approver-${runId}`;
+    const now = Date.now();
+    await seedApproval({
+      approvalKey: key,
+      sessionId: sid,
+      toolName: "stop_deployment",
+      reason: "e2e revoke fixture",
+      argsDigest: digestRevoke,
+      preview: null,
+      status: "granted",
+      scope: "session",
+      policyFingerprint: fpRevoke,
+      expiresAt: new Date(now + 3_600_000),
+      decidedBy: originalApprover,
+      decidedAt: new Date(now),
+      revokedAt: null,
+      revokedBy: null,
+    });
+
+    // ADMIN 撤销（无 body）。Nest POST 默认 201；按 2xx 口径断言，实际状态码落日志。
+    const res = await request(app.getHttpServer())
+      .post(revokeUrl(sid, key))
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect([200, 201]).toContain(res.status);
+    console.log(
+      `[approval-scope-http] ⑥ revokeStatus=${res.status} body=${JSON.stringify(res.body)}`,
+    );
+
+    const body = res.body?.data ?? res.body;
+    expect(body.ok).toBe(true);
+    expect(body.grant.approvalKey).toBe(key);
+    expect(body.grant.status).toBe("revoked");
+    expect(body.grant.revokedBy).toBe(adminUsername);
+    expect(Number.isFinite(Date.parse(body.grant.revokedAt))).toBe(true);
+
+    // DB 直查：status=revoked、revokedAt 非空、revokedBy=admin；decidedBy 仍是原批准人。
+    const row = await db.query(
+      `SELECT status, "decidedBy", "revokedAt", "revokedBy"
+         FROM agent_approvals WHERE "approvalKey" = $1`,
+      [key],
+    );
+    expect(row).toHaveLength(1);
+    console.log(`[approval-scope-http] ⑥ revokedRow=${JSON.stringify(row[0])}`);
+    expect(row[0].status).toBe("revoked");
+    expect(row[0].revokedAt).not.toBeNull();
+    expect(row[0].revokedBy).toBe(adminUsername);
+    expect(row[0].decidedBy).toBe(originalApprover);
+
+    // GET grants：已撤销行不在 active 数组里（status=granted + revokedAt IS NULL 谓词排除）。
+    const grants = await request(app.getHttpServer())
+      .get(`/agent/sessions/${sid}/grants`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(grants.status).toBe(200);
+    const grantBody = grants.body?.data ?? grants.body;
+    expect(Array.isArray(grantBody)).toBe(true);
+    expect(
+      grantBody.map((g: { approvalKey: string }) => g.approvalKey),
+    ).not.toContain(key);
+    console.log(
+      `[approval-scope-http] ⑥ grantsAfterRevoke=${JSON.stringify(grantBody)}`,
+    );
+
+    // 重复撤销 → 409，errorCode 口径 AGENT_APPROVAL_ALREADY_DECIDED。
+    const again = await request(app.getHttpServer())
+      .post(revokeUrl(sid, key))
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(again.status).toBe(409);
+    console.log(
+      `[approval-scope-http] ⑥ repeatRevoke body=${JSON.stringify(again.body)}`,
+    );
+    expect(again.body?.errorCode).toBe("AGENT_APPROVAL_ALREADY_DECIDED");
   });
 });

@@ -55,6 +55,8 @@ function makeRow(over: Partial<AgentApproval>): AgentApproval {
     decidedBy: "alice",
     decidedAt: EARLY,
     consumedAt: null,
+    revokedAt: null,
+    revokedBy: null,
     createdAt: EARLY,
     ...over,
   };
@@ -197,7 +199,7 @@ describe("AgentController · GET /agent/sessions/:id/grants 只读读面", () =>
     expect(query.take).toBe(100);
     expect(query.order.expiresAt).toBe("ASC");
     expect(Object.keys(query.where).sort()).toEqual(
-      ["expiresAt", "scope", "sessionId", "status"].sort(),
+      ["expiresAt", "revokedAt", "scope", "sessionId", "status"].sort(),
     );
     expect(query.where.scope).toBe("session");
     expect(query.where.status).toBe("granted");

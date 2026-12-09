@@ -461,6 +461,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/sessions/{id}/grants/{approvalKey}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 撤销会话内生效的免审授权（收回同参免审通行证）
+         * @description 仅可撤销 scope=session 的生效派生授权（aprs-）；一次性审批单（once）、已撤销 / 已终态的单返回 409。撤销人取当前登录管理员，不接受请求体自报。
+         */
+        post: operations["AgentController_revokeSessionGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/sessions/{id}/messages": {
         parameters: {
             query?: never;
@@ -6026,6 +6046,28 @@ export interface components {
             reason: string;
             /** @description 被授权调用的工具名 */
             toolName: string;
+        };
+        AgentSessionGrantRevokeResponseDto: {
+            /** @description 被撤销的会话级授权快照；成功时返回 */
+            grant?: components["schemas"]["AgentSessionGrantRevokedDto"];
+            /** @description 撤销是否成功落库（true = 该会话级授权已被收回） */
+            ok: boolean;
+        };
+        AgentSessionGrantRevokedDto: {
+            /** @description 被撤销的会话级授权业务键（前缀 aprs-） */
+            approvalKey: string;
+            /**
+             * Format: date-time
+             * @description 撤销时刻（ISO 8601）
+             */
+            revokedAt: string;
+            /** @description 执行本次撤销的管理员用户名 */
+            revokedBy: string;
+            /**
+             * @description 撤销后的授权状态（恒为 revoked）
+             * @enum {string}
+             */
+            status: "revoked";
         };
         AgentSessionListResponseDto: {
             items: components["schemas"]["AgentSessionDto"][];
@@ -13004,6 +13046,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentSessionGrantDto"][];
+                };
+            };
+        };
+    };
+    AgentController_revokeSessionGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                approvalKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSessionGrantRevokeResponseDto"];
                 };
             };
         };
