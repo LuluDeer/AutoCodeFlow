@@ -1170,6 +1170,10 @@
         {
           "code": "EMPLOYEE_VERSION_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "MEMORY_NOT_FOUND",
+          "status": 404
         }
       ]
     },

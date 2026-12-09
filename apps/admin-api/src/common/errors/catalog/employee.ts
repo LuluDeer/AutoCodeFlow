@@ -62,4 +62,14 @@ export const EMPLOYEE_CODES = {
     zh: "发布被阻塞：{{count}} 个生效授权的能力子集未被新版本覆盖（授权 ID：{{grantIds}}）",
     en: "Publish blocked: capability subsets of {{count}} active grants are not covered by the new version (grant ids: {{grantIds}})",
   },
+  /**
+   * R285-C 切片 5（私人记忆 / D-41）：删除一条**不属于当前用户**或已不存在的
+   * private 记忆时统一 404。文案刻意把两种原因合并（「不存在**或**无权访问」），
+   * 不区分「不存在」与「别人的」——否则 404/403 的差异会变成存在性预言机。
+   */
+  MEMORY_NOT_FOUND: {
+    status: 404,
+    zh: "私人记忆 {{id}} 不存在或无权访问",
+    en: "Private memory {{id}} does not exist or is not accessible",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

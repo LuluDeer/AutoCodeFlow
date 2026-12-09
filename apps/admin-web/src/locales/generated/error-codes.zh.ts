@@ -200,6 +200,7 @@ export default {
   'err.INVALID_USERNAME_OR_PASSWORD': '用户名或密码错误',
   'err.INVALID_VALUE_FORMAT': '请求值格式非法（与目标字段类型不匹配）',
   'err.LOGIN_LOCKED': '账号已锁定，请在 {{minutes}} 分钟后重试。',
+  'err.MEMORY_NOT_FOUND': '私人记忆 {{id}} 不存在或无权访问',
   'err.METRICS_ENDPOINT_DISABLED': 'Prometheus 指标端点已禁用（METRICS_PROMETHEUS_ENABLED=false）',
   'err.METRICS_STREAM_LIMIT_REACHED': '并发指标流过多（上限 {{max}}）',
   'err.MUTEX_GROUP_HAS_APPLICATIONS': '仍有 {{count}} 个应用挂在该组上；删除将解除它们的互斥约束，请确认后带 force=true 重试',

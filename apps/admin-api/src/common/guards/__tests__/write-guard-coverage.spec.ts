@@ -666,6 +666,10 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // editor+，落证 'executor:write'）——取代原 @Roles(ADMIN) 声明。
         "ExecutorController.reloadConfig",
         "ExecutorController.update",
+        // R285-C：私人记忆删除。归属校验就是条件 DELETE 的
+        // `owner_user_id = $2 AND scope='private'` 谓词（0 行 404，不泄露存在性），
+        // 成功删除后由 MemoryService.deletePrivate 落 `memory:write` 证据。
+        "MemoryController.remove",
         "TaskBatchController.batchDelete",
         "TaskController.analyzeExecution",
         "TaskController.batchDelete",

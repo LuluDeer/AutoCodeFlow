@@ -200,6 +200,7 @@ export default {
   'err.INVALID_USERNAME_OR_PASSWORD': 'Incorrect username or password',
   'err.INVALID_VALUE_FORMAT': 'Invalid request value format for the target field type',
   'err.LOGIN_LOCKED': 'Account locked. Try again in {{minutes}} minute(s).',
+  'err.MEMORY_NOT_FOUND': 'Private memory {{id}} does not exist or is not accessible',
   'err.METRICS_ENDPOINT_DISABLED': 'The Prometheus metrics endpoint is disabled (METRICS_PROMETHEUS_ENABLED=false)',
   'err.METRICS_STREAM_LIMIT_REACHED': 'Too many concurrent metrics streams (limit {{max}})',
   'err.MUTEX_GROUP_HAS_APPLICATIONS': '{{count}} application(s) are still attached to this mutex group; deleting it releases their mutual-exclusion constraint. Re-run with force=true to confirm',
