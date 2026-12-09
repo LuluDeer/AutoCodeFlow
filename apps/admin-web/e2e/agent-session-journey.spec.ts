@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { test as base, expect, type Route } from '@playwright/test';
 import type {
-  AgentApproval, AgentSession, AgentSessionGrant, AgentSessionGrantRevocation, AgentStep,
+  AgentApproval, AgentGrantInventoryItem, AgentSession, AgentSessionGrant,
+  AgentSessionGrantRevocation, AgentStep,
 } from '../src/api/agent';
 
 const AT = '2026-10-12T08:30:00.000Z';
@@ -114,6 +115,8 @@ type Traffic = {
   grantRevokePosts: number;
   revokeStalePosts: RevokePostTrace[];
   singleRevokePosts: { raw: string | null }[];
+  /** R310：免审授权盘点读面请求留痕（含 query 串），用于断言过滤键真的进了 URL。 */
+  inventoryReads: string[];
 };
 // 普通用户收件箱只读渲染会读到的端点。counts / approvals/pending 后端方法级
 // @Roles(ADMIN, USER) 明确放行（agent.controller.ts:1063、1093）；另三条是已知
@@ -148,12 +151,36 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
     const origin = new URL(baseURL!).origin;
     const traffic: Traffic = {
       creates: [], agentRequests: [], grantRevokePosts: 0,
-      revokeStalePosts: [], singleRevokePosts: [],
+      revokeStalePosts: [], singleRevokePosts: [], inventoryReads: [],
     };
     // R305：授权面内存态。批量撤销必须**改这份状态**，否则撤销后的重拉会读到
     // 旧的 stale 行，「列表已收口」的断言就变成假绿（页面看起来没变化也能过）。
     const grants: GrantFixture[] = [{ ...currentGrant }, { ...staleGrant }];
     const revocations: AgentSessionGrantRevocation[] = [{ ...historyRevocation }];
+    // R310：全局免审授权盘点内存态。3 行：2 行 current（alice，不同业务键）、
+    // 1 行 stale/不可用（bob）。到期时间用相对当前时间的动态值，避免静态过期时间
+    // 让「到期时间」列读起来像缺陷。
+    const inventoryNow = Date.now();
+    const inventory: AgentGrantInventoryItem[] = [
+      {
+        sessionId: second.id, sessionTitle: SHARED_TITLE, sessionCreatedBy: 'user:alice',
+        approvalKey: 'aprs-inv-alice-rollback', toolName: 'rollback_task_version',
+        decidedBy: '值班员', decidedAt: AT, expiresAt: new Date(inventoryNow + 6 * 3600e3).toISOString(),
+        createdAt: AT, policyState: 'current', usable: true,
+      },
+      {
+        sessionId: first.id, sessionTitle: SHARED_TITLE, sessionCreatedBy: 'user:alice',
+        approvalKey: 'aprs-inv-alice-pause', toolName: 'pause_task',
+        decidedBy: '值班员', decidedAt: AT, expiresAt: new Date(inventoryNow + 3 * 24 * 3600e3).toISOString(),
+        createdAt: AT, policyState: 'current', usable: true,
+      },
+      {
+        sessionId: second.id, sessionTitle: LIST_TITLE, sessionCreatedBy: 'user:bob',
+        approvalKey: 'aprs-inv-bob-stop', toolName: 'stop_deployment',
+        decidedBy: '值班员', decidedAt: AT, expiresAt: new Date(inventoryNow + 8 * 24 * 3600e3).toISOString(),
+        createdAt: AT, policyState: 'stale', usable: false,
+      },
+    ];
     const unexpected: string[] = [];
     await context.routeWebSocket(/.*/, () => { /* 不连接上游，包括开发服务器的 HMR。 */ });
     await context.route('**/*', async (route) => {
@@ -167,7 +194,7 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
       // 仅页面及同源静态资源直通（包括 Vite 开发模式的 module preload）。
       // 不能用 **/api/** 匹配开发资源 /src/api/*.ts，也不放行未列出的 API 或模型请求。
       if (!path.startsWith('/api/')) {
-        const document = req.isNavigationRequest() && ['/agent-sessions', '/inbox', '/login'].includes(path);
+        const document = req.isNavigationRequest() && ['/agent-sessions', '/agent-grants', '/inbox', '/login'].includes(path);
         const asset = path === '/acf-fox.svg' // 品牌组件也会以 fetch 读取同一静态 SVG
           || /^\/(?:@vite\/|@id\/|@fs\/|@react-refresh$|src\/|assets\/|node_modules\/|favicon\.ico$)/.test(path);
         return host === origin && method === 'GET' && (document || asset)
@@ -224,6 +251,32 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
         }
         // R307：每行第 8 键 `reason: string | null`；旧审计行无原因 ⇒ null（前端渲染 —）。
         return reply(route, revocations.map((row) => ({ ...row, reason: row.reason ?? null })));
+      }
+      // R310：全局免审授权盘点读面（只读）。未传的过滤键不进 query；summary 按过滤后
+      // 全集统计（unknown 恒 0，避免误触 warning 条）。
+      if (method === 'GET' && path === '/api/agent/grants') {
+        traffic.inventoryReads.push(req.url());
+        const username = q.get('username')?.trim() ?? '';
+        const toolName = q.get('toolName')?.trim() ?? '';
+        const filtered = inventory.filter((r) =>
+          (!username || r.sessionCreatedBy === `user:${username}`)
+          && (!toolName || r.toolName === toolName));
+        const page = Math.max(1, Number(q.get('page') || 1));
+        const pageSize = Number(q.get('pageSize') || 20);
+        const within24h = (iso: string | null): boolean => {
+          if (!iso) return false;
+          const diff = Date.parse(iso) - Date.now();
+          return diff >= 0 && diff <= 24 * 3600e3;
+        };
+        const summary = {
+          total: filtered.length,
+          current: filtered.filter((r) => r.policyState === 'current').length,
+          stale: filtered.filter((r) => r.policyState === 'stale').length,
+          unknown: 0,
+          expiringSoon: filtered.filter((r) => within24h(r.expiresAt)).length,
+        };
+        const items = filtered.slice((page - 1) * pageSize, page * pageSize).map((r) => ({ ...r }));
+        return reply(route, { items, total: filtered.length, page, pageSize, summary });
       }
       const revokeStalePath = /^\/api\/agent\/sessions\/([^/]+)\/grants\/revoke-stale$/.exec(path);
       if (method === 'POST' && revokeStalePath) {
@@ -509,6 +562,57 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
       .filter({ hasText: STALE_TOOL });
     await expect(staleRowAfterReload).toBeVisible();
     expect(api.grantRevokePosts).toBe(1); // 切 tab / 重拉不得重放写请求
+  });
+
+  test.describe('免审授权总览', { tag: '@desktop' }, () => {
+    test('从侧栏进入盘点页：KPI 汇总、表格状态、会话链接、发起人过滤均接通，且无写请求',
+      async ({ page, api }) => {
+        // 先落在会话列表页，再从侧栏点「免审授权」进入（不直接 goto，验路由与侧栏接线）。
+        await page.goto('/agent-sessions');
+        const grantsItem = page.locator('.ant-menu-item').filter({ hasText: /免\s*审\s*授权/ });
+        await expect(grantsItem).toBeVisible();
+        await grantsItem.first().click();
+        await expect(page).toHaveURL(/\/agent-grants/);
+
+        // 统计卡：按标签作用域取数，不用全局 getByText('3')（分页「共 3 条」等同名数字会串）。
+        const kpi = (label: string) => page.locator('.cx-kpi').filter({ hasText: label });
+        await expect(kpi('生效授权').locator('.cx-kpi-value')).toHaveText('3');
+        await expect(kpi('策略一致').locator('.cx-kpi-value')).toHaveText('2');
+        await expect(kpi('策略已失效').locator('.cx-kpi-value')).toHaveText('1');
+        await expect(kpi('24h 内到期').locator('.cx-kpi-value')).toHaveText('1');
+
+        // 表格：三行工具名均可见；状态 Tag 一致 ×2、已失效 ×1；stale 行另带「不可用」。
+        for (const tool of ['rollback_task_version', 'pause_task', 'stop_deployment']) {
+          await expect(page.getByText(tool, { exact: true })).toBeVisible();
+        }
+        await expect(page.getByText('一致', { exact: true })).toHaveCount(2);
+        await expect(page.getByText('已失效', { exact: true })).toHaveCount(1);
+        const staleRow = page.getByRole('row').filter({ hasText: 'stop_deployment' });
+        await expect(staleRow.getByText('不可用', { exact: true })).toBeVisible();
+
+        // 会话链接：第一行「查看会话」href 带 session= 与 tab=approvals（不真跳，避免再拉审批 tab 夹具）。
+        const firstRow = page.getByRole('row').filter({ hasText: 'rollback_task_version' });
+        const sessionLink = firstRow.getByRole('link', { name: '查看会话' });
+        await expect(sessionLink).toHaveAttribute('href', /session=/);
+        await expect(sessionLink).toHaveAttribute('href', /tab=approvals/);
+
+        // 过滤：发起人输入框回车提交，断言真实 GET /api/agent/grants 的 URL 带 username=alice。
+        const userInput = page.getByPlaceholder('按发起人过滤，如 alice');
+        await userInput.fill('alice');
+        await userInput.press('Enter');
+        await expect.poll(() =>
+          api.inventoryReads.some((u) => u.includes('username=alice'))).toBe(true);
+
+        // 过滤后只剩 2 行 alice：stop_deployment 消失，分页总数变「共 2 条」。
+        await expect(page.getByText('stop_deployment', { exact: true })).toHaveCount(0);
+        await expect(page.getByText('rollback_task_version', { exact: true })).toBeVisible();
+        await expect(page.getByText('pause_task', { exact: true })).toBeVisible();
+        await expect(page.getByText('共 2 条')).toBeVisible();
+
+        // 本页只读：用例内不得有任何写请求打到 /api/（未登记写操作由 teardown unexpected 判红）。
+        const writes = api.agentRequests.filter((r) => /^(POST|PUT|PATCH|DELETE)/.test(r));
+        expect(writes, '免审授权总览页不得发起写请求').toEqual([]);
+      });
   });
 
   test.describe('窄屏收件箱', { tag: '@narrow' }, () => {

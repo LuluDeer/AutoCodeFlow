@@ -182,6 +182,11 @@ export const router = createBrowserRouter(
           path: 'agent-sessions',
           element: <RequireAdmin>{gatedPage(['agentSessions'], () => import('./pages/AgentSessionsPage'))}</RequireAdmin>,
         },
+        // R310：全局免审授权盘点（只读；ADMIN-only，词条门与会话页同属 agentSessions 单元）。
+        {
+          path: 'agent-grants',
+          element: <RequireAdmin>{gatedPage(['agentSessions'], () => import('./pages/AgentGrantsPage'))}</RequireAdmin>,
+        },
         // P1-4：待办收件箱——业务人员只读"待我审批/待我处理"；后端按会话归属过滤，
         // 写动作（approve/deny/resume）仍 ADMIN，InboxPage.canWrite 隐藏按钮。
         { path: 'inbox', element: gatedPage(['inbox'], () => import('./pages/InboxPage')) },

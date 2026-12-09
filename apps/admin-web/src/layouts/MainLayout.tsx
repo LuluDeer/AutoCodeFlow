@@ -448,6 +448,7 @@ export default function MainLayout() {
     settings: t('nav.settings'),
     sops: t('nav.sops'),
     'agent-sessions': t('nav.agents'),
+    'agent-grants': t('nav.agentGrants'),
     capabilities: t('nav.capabilities'),
     'activation-stats': t('nav.activationStats'),
     workbench: t('nav.workbench'),

@@ -60,6 +60,7 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/settings': <SettingOutlined />,
   '/sops': <FileTextOutlined />,
   '/agent-sessions': <RobotOutlined />,
+  '/agent-grants': <SafetyCertificateOutlined />,
   '/workbench': <AppstoreOutlined />,
 };
 

@@ -177,6 +177,18 @@ export type AgentSessionGrantRevokeStale =
 export type AgentSessionGrantRevocation =
   components['schemas']['AgentSessionGrantRevocationDto'];
 
+/** R310：全局免审授权盘点行。契约派生自生成合同 `AgentGrantInventoryItemDto`。 */
+export type AgentGrantInventoryItem =
+  components['schemas']['AgentGrantInventoryItemDto'];
+
+/** R310：盘点策略态汇总。契约派生自生成合同 `AgentGrantInventorySummaryDto`。 */
+export type AgentGrantInventorySummary =
+  components['schemas']['AgentGrantInventorySummaryDto'];
+
+/** R310：盘点响应（非 PageEnvelope 信封：items/total/page/pageSize/summary 平铺）。 */
+export type AgentGrantInventoryResponse =
+  components['schemas']['AgentGrantInventoryResponseDto'];
+
 /** 审批单处置响应（agent.controller decideApproval）。 */
 export type AgentApprovalDecision =
   components['schemas']['AgentApprovalDecisionResponseDto'];
@@ -360,6 +372,27 @@ export const agentApi = {
     client.get(`/agent/sessions/${id}/grant-revocations`, {
       params: limit !== undefined ? { limit } : undefined,
     }) as Promise<AgentSessionGrantRevocation[]>,
+  /**
+   * R310：**全局**会话级免审授权盘点（GET /agent/grants，ADMIN 只读）。
+   *
+   * query 只有 `page / pageSize / username / toolName` 四个键；未传（undefined /
+   * 空串）的过滤键**整个不进 query**——不拼 `username=` 空值（对齐后端
+   * QueryDto 的可选校验口径）。响应契约派生自生成合同
+   * `AgentGrantInventoryResponseDto`（平铺结构，不是 PageEnvelope 信封）。
+   */
+  getAgentGrantInventory: (params?: {
+    page?: number;
+    pageSize?: number;
+    username?: string;
+    toolName?: string;
+  }): Promise<AgentGrantInventoryResponse> => {
+    const query: Record<string, string | number> = {};
+    if (params?.page !== undefined) query.page = params.page;
+    if (params?.pageSize !== undefined) query.pageSize = params.pageSize;
+    if (params?.username) query.username = params.username;
+    if (params?.toolName) query.toolName = params.toolName;
+    return client.get('/agent/grants', Object.keys(query).length > 0 ? { params: query } : undefined) as Promise<AgentGrantInventoryResponse>;
+  },
   /**
    * 批准审批单（会话挂起在 waiting_input 时服务端自动恢复）。
    *

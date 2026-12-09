@@ -73,6 +73,7 @@ export const ROUTES: readonly RouteDescriptor[] = [
   { path: '/settings', labelKey: 'nav.settings', descriptionKey: 'palette.pageNav.settingsDesc', sidebar: true, palette: true, adminOnly: false },
   { path: '/sops', labelKey: 'nav.sops', descriptionKey: 'palette.pageNav.sopsDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/agent-sessions', labelKey: 'nav.agents', descriptionKey: 'palette.pageNav.agentsDesc', sidebar: true, palette: true, adminOnly: true },
+  { path: '/agent-grants', labelKey: 'nav.agentGrants', descriptionKey: 'palette.pageNav.agentGrantsDesc', sidebar: true, palette: true, adminOnly: true },
   // 以下页面已上线但属于深链/向导页：面板显式标记 shellVisible: [] —— ADMIN 可达，
   // 侧栏不渲染重复入口；USER 由 adminOnly 直接挡在门外。
   { path: '/sops/from-video', labelKey: 'nav.fromVideo', descriptionKey: 'palette.pageNav.fromVideoDesc', sidebar: false, palette: true, adminOnly: true, shellVisible: [] },
@@ -143,7 +144,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
   paths: readonly string[];
 }> = [
   // 执行中心：总览（待审批/失败/运行中/最近执行）→ 待办 → 执行记录 → 任务 → 产物 → 会话。
-  { key: 'g-adm-exec', labelKey: 'nav.group.execution', paths: ['/dashboard', '/inbox', '/executions', '/tasks', '/artifacts', '/agent-sessions'] },
+  { key: 'g-adm-exec', labelKey: 'nav.group.execution', paths: ['/dashboard', '/inbox', '/executions', '/tasks', '/artifacts', '/agent-sessions', '/agent-grants'] },
   // SOP 主线：SOP 定义与任务模板同域，模板不再是「自动化」下的孤立项。
   { key: 'g-adm-sop', labelKey: 'nav.group.sop', paths: ['/sops', '/task-templates'] },
   // 资源：能跑 SOP 的机器/注册能力与已部署应用。
