@@ -2726,7 +2726,18 @@
 - 证据：单测 2 suites / 11 passed（mock QB 替身，只到谓语/分页算术层）；真栈 e2e `agent-grants-inventory-http.e2e-spec.ts` 6 passed / 2.8–3.5s（2 会话 7 条授权、排除集、summary 五数、双前缀、toolName、分页稳定、白名单键名、401/403）；`modules/agent` 128 suites / 1636 passed。
 - 踩坑：TypeORM `skip()/take()` 在 `getRawMany()` 上不生效 ⇒ 改 `.offset()/.limit()`（e2e 首次实测 LIMIT 未落地）。
 - 验收：size-caps（基线未编辑）/ api-i18n(2621) / api-reference(302 路径) / web-type-drift / docs / typecheck api+specs / make check 4/4 全 0；OpenAPI 链重跑。
-- 后续：R310 用 EXPLAIN 判是否需要补索引（username/toolName 选择性）；前端消费面另起切片。
+- 后续：R310 用 EXPLAIN 判是否需要补索引（username/toolName 选择性）；前端消费面另起切片（已由 Round 329 落地）。
+
+### Round 329 — 2026-12-10（全局免审授权总览页）
+
+- 输入：`r310-agent-grants-page`。
+- 落地（纯前端，零后端零迁移）：新 `pages/AgentGrantsPage.tsx`（336 行 / 293 ncl）+ 新 `__tests__/agent-grants-page.test.tsx`（6 例）；改 `api/agent.ts`（`getAgentGrantInventory`，合同派生、空过滤键不进 query）、`router.tsx`（`/agent-grants` + `RequireAdmin` + `gatedPage(['agentSessions'])`）、`routes/route-registry.ts`（条目 + 入 `g-adm-exec`）、`buildShellMenu`/`CommandPalette`（复用 `SafetyCertificateOutlined`）、`MainLayout`（标题映射）、`shell.{zh,en}` + `agentSessions.{zh,en}`（成对键，zh/en 各 5423）。`AgentSessionsPage.tsx` 未动（顶格 1024）。
+- 页面口径：URL 受控 page/pageSize/username/toolName 走既有 `useUrlStateSync`（replace、等于默认不写 URL）+ `utils/pageSize` 回落；筛选草稿态、查询/回车提交回第 1 页；四卡取 `summary`、`unknown>0` 出 warning；七列表格（无指纹/参数/原因、无撤销按钮）；`Table loading` 不清旧数据、首拍骨架、失败 Result+重试；竞态复用 `useRaceGuard`。
+- 两处 lead 口径更正：会话跳转改 react-router `Link`（非原生 `<a>`，避免整页重载）；筛选包 `<form onSubmit>` 并删掉两个 `onPressEnter`（回车单路径，单测以「1+1=2 次调用」钉死）。
+- 证据（分层）：页面单测 6 passed（mock api，只到装配/交互/URL/三态/竞态）；浏览器第 4 级新增 1 例（夹具补 `GET /api/agent/grants` 3 行 + 把 `/agent-grants` 加进文档导航白名单），全量 **6 passed 连跑三次（21.5 / 21.6 / 21.5s）**，两次为 lead 独立复跑。
+- 反假绿：① 从 `g-adm-exec` 移除 `/agent-grants` ⇒ 仍 6 passed（实测出「分组只决定归位、不决定可见性，`sidebar` 才决定」）；② 条目改 `sidebar:false` ⇒ 1 failed（侧栏项不可见）；③ `api/agent.ts` 删 `query.username` ⇒ 1 failed（等不到 `username=alice`）。②③ 还原后复绿。
+- 验收：admin-web 全量 vitest **4336 passed / 1 skipped**（基线 4330/1）；`typecheck:web`、eslint、size-caps（基线未编辑）、web-type-drift（187 处不变）、lint:i18n、check:docs、`make check NO_SYNC=1` 全 0。
+- 后续：浏览器层补 toolName 过滤 / 真实翻页 / 空态 / 错误态重试；`pageSize` 深链 1..100 与 UI 三档口径统一；R309 遗留 EXPLAIN 索引评估。
 
 ## 5. 模块后续队列（滚动维护）
 
