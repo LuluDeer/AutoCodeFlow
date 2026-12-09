@@ -13,6 +13,16 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import { ExecutionStatus } from "./entities/task-execution.entity";
 import { levelOfLine } from "./log-level.util";
 import { UserRole } from "../users/entities/user.entity";
+import type { RequestUser } from "../../common/interfaces/auth-user.interface";
+// E-02（D-34）：跨主体读取埋点（模块级运行时计数器，与 SSE gauge 同通道）。
+import { recordRuntime } from "../metrics/runtime-metrics-entry";
+import {
+  decideTaskLogReadScope,
+  resolveTaskLogReadActor,
+  resolveTaskLogReadMode,
+  type TaskLogReadMode,
+  type TaskLogReadRoleState,
+} from "./task-log-read-scope.util";
 // R284-LOGPURGE-01：运行期保留期配置键（与 LogRetentionCleanupService 同一事实源）
 import { LOG_RETENTION_CONFIG_KEY } from "./log-retention/log-retention-cleanup.service";
 
@@ -140,6 +150,19 @@ export interface ExecutionLogReadDeps {
   systemConfig: {
     findOne: (key: string) => Promise<{ value: string } | null>;
   } | null;
+  /**
+   * E-02（D-33）：项目角色三态判定入口（**留 Facade**：AUTH 职责）。
+   *
+   * 与 `assertCanWriteExecution` 同一注入范式——生产装配接
+   * `TaskService.resolveOperateRoleState`（内部再分流真服务/二态替身，见该
+   * 方法的 R32-B1 注释）。可选：既有单测的极简装配不提供时退化为
+   * `{ status: "none" }`（compat 档把非属主读取计入跨主体；owner 档拒绝
+   * 非 ADMIN/属主——**fail-closed，不 fail-open**）。
+   */
+  resolveLogReadRoleState?: (
+    userId: number,
+    projectId: string | null,
+  ) => Promise<TaskLogReadRoleState>;
 }
 
 export class ExecutionLogRead {
@@ -278,6 +301,166 @@ export class ExecutionLogRead {
       ? new Date(new Date(exec.endTime).getTime() + HOUR)
       : new Date(Date.now() + HOUR);
     return { since, until };
+  }
+
+  /**
+   * E-02（D-33）：**执行日志读面的主体判定入口**——REST、compat alias、SSE
+   * 三条路径共用这一个实现（判定矩阵在 `task-log-read-scope.util.ts` 的纯函数里，
+   * 本方法只负责取数、埋点、抛错）。
+   *
+   * ## 为什么放在协作者而不是控制器/守卫
+   *
+   * - 需要 `execRepo` + `taskRepo`（alias 路径只有 execId，必须先查执行行拿
+   *   taskId 再查任务归属）与 `configService`（档位）——这些依赖都已在协作者里；
+   * - SSE 必须在**写出响应头之前**判定（控制器在 `flushHeaders()` 前调用本方法，
+   *   拒绝时走全局异常过滤器输出标准 JSON 403/503，而不是半开的 SSE 流）；
+   * - 判定失败语义要复用既有 `AppError` 机制（403 TASK_LOG_READ_FORBIDDEN /
+   *   503 PROJECT_ROLE_UNAVAILABLE），不能另造一套。
+   *
+   * ## compat 档（默认）为什么也要查任务/角色
+   *
+   * 不查就分不清「ADMIN/属主/editor 的合法读取」与「跨主体读取」，D-34 的埋点
+   * 就无从谈起。代价是每次日志读取多 1~2 次轻量查询（任务行 + 非属主时的项目
+   * 角色），换来的是切 owner 时有真实数据可依据。**响应行为逐字节不变**。
+   *
+   * ## 失败语义
+   *
+   * - owner 档非 ADMIN/属主/editor：403 `TASK_LOG_READ_FORBIDDEN`，并记
+   *   `owner_denied`；
+   * - owner 档项目角色判定 `unavailable`：503 `PROJECT_ROLE_UNAVAILABLE`
+   *   （**不**计入 denied——依赖故障不是授权结论）；
+   * - compat 档跨主体：照常放行 + 记 `compat_allowed` + 结构化 warn（不含日志
+   *   内容，只有 taskId/execId/actorType/actorId）。
+   */
+  async assertCanReadExecutionLogs(
+    execution: { id: string; taskId?: string | null },
+    user: RequestUser | null | undefined,
+  ): Promise<void> {
+    const actor = resolveTaskLogReadActor(user);
+    const mode = this.resolveLogReadMode();
+    // alias 路径拿不到 taskId 时由执行行给出；任务行只取判定需要的三列。
+    //
+    // 任务行查询失败**不得**改变 compat 档的既有行为（读面宽容是 D-33 的默认
+    // 契约）：降级为 task=null（无法证明归属 ⇒ compat 计入跨主体、owner 档按
+    // 非属主拒绝），而不是把一次 DB 抖动变成 500。owner 档的拒绝方向仍是
+    // fail-closed（不会因为查不到任务就放行）。
+    let task: Task | null = null;
+    if (execution.taskId) {
+      try {
+        task = await this.deps.taskRepo.findOne({
+          where: { id: execution.taskId },
+          select: { id: true, ownerUserId: true, projectId: true },
+        });
+      } catch {
+        task = null;
+      }
+    }
+    // ownerUserId 为 NULL 的存量行：**不是**任何人的属主（保守），
+    // 仅 ADMIN / 项目 editor+ 可读（判定矩阵见纯函数）。
+    const isOwner =
+      actor !== null &&
+      task?.ownerUserId !== null &&
+      task?.ownerUserId !== undefined &&
+      task.ownerUserId === actor.id;
+    // ADMIN/属主不需要项目角色查询（权限表抖动不应影响这两类主体）。
+    let roleState: TaskLogReadRoleState = { status: "none" };
+    if (actor && !actor.isAdmin && !isOwner && task) {
+      roleState = await this.resolveLogReadRoleState(
+        actor.id,
+        task.projectId ?? null,
+      );
+    }
+    const decision = decideTaskLogReadScope({
+      mode,
+      isAdmin: actor?.isAdmin ?? false,
+      isOwner,
+      roleState,
+    });
+
+    if (!decision.allowed) {
+      if (decision.unavailable) {
+        throw new AppError(ErrorCode.PROJECT_ROLE_UNAVAILABLE);
+      }
+      recordRuntime("autoflow_task_log_cross_subject_read_total", {
+        outcome: "owner_denied",
+      });
+      throw new AppError("TASK_LOG_READ_FORBIDDEN", {
+        executionId: execution.id,
+      });
+    }
+
+    if (decision.crossSubject) {
+      recordRuntime("autoflow_task_log_cross_subject_read_total", {
+        outcome: "compat_allowed",
+      });
+      // D-34：compat 档的跨主体读取必须留下**可查询**痕迹。结构化一行，
+      // 只含归属与主体标识（taskId/execId/actorType/actorId），
+      // **绝不含日志内容**（日志可能含任务 secrets/业务数据）。
+      this.deps.logger.warn(
+        `[task-log-read-scope] compat_cross_subject_read ${JSON.stringify({
+          event: "task_log_cross_subject_read",
+          mode,
+          taskId: task?.id ?? execution.taskId ?? null,
+          execId: execution.id,
+          actorType: actor?.actorType ?? "unknown",
+          actorId: actor?.id ?? null,
+          grantedBy: decision.grantedBy,
+        })}`,
+      );
+    }
+  }
+
+  /**
+   * E-02：compat alias 路径（`GET /tasks/executions/:execId/logs`）的判定入口。
+   *
+   * 与任务作用域路径的差异只有取数来源：alias 没有 `:id`，必须先按 execId
+   * 查执行行拿 `taskId`（复用 execRepo，与 `getExecutionLogs` 同一仓储）。
+   * 执行行不存在 ⇒ 404 `TASK_EXECUTION_NOT_FOUND`（与既有读面一致，不因新增
+   * 判定改变 404 语义）。
+   */
+  async assertCanReadExecutionLogsById(
+    execId: string,
+    user: RequestUser | null | undefined,
+  ): Promise<void> {
+    const exec = await this.deps.execRepo.findOne({ where: { id: execId } });
+    if (!exec) {
+      throw new AppError("TASK_EXECUTION_NOT_FOUND", {
+        executionId: execId,
+      });
+    }
+    await this.assertCanReadExecutionLogs(exec, user);
+  }
+
+  /**
+   * E-02：档位读取（**唯一消费点**）。
+   *
+   * - 配置未装配（极简单测 / 裁剪部署）：按 `compat`（D-33 默认档）；
+   * - 配置读取抛错：按 `owner` 收紧——与 `TaskService.isOperateScopeOwner`
+   *   的 catch 分支同姿态（配置抖动不得 fail-open 成「谁都能读」）；
+   * - 正常路径：`resolveTaskLogReadMode` 只认字面量 `"owner"`。
+   */
+  private resolveLogReadMode(): TaskLogReadMode {
+    const config = this.deps.configService;
+    if (!config || typeof config.get !== "function") return "compat";
+    try {
+      return resolveTaskLogReadMode(config.get<unknown>("taskScope.read"));
+    } catch {
+      return "owner";
+    }
+  }
+
+  /** E-02：项目角色三态（未装配 ⇒ none；判定抛错 ⇒ unavailable，fail-closed）。 */
+  private async resolveLogReadRoleState(
+    userId: number,
+    projectId: string | null,
+  ): Promise<TaskLogReadRoleState> {
+    const resolver = this.deps.resolveLogReadRoleState;
+    if (!resolver) return { status: "none" };
+    try {
+      return await resolver(userId, projectId);
+    } catch {
+      return { status: "unavailable" };
+    }
   }
 
   async getExecutionLogs(

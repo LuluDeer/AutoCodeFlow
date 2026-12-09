@@ -77,6 +77,82 @@ function resolveAdminPypiUrl(): string {
  *    R-12: ADMIN_API_URL→app.adminApiUrl、NPM_REGISTRY_URL→registry.npm.url、
  *    METRICS_STREAM_*、EXECUTIONS_STREAM_IDLE_PING_MS）。
  */
+/**
+ * E-02（D-33 / D-34）：`TASK_LOG_READ_SCOPE_SUNSET` 的解析（ISO 日期 / 日期时间）。
+ *
+ * ## 为什么「解析失败按未配置」而不是启动失败
+ *
+ * SUNSET 是**治理提醒**（compat 档的截止日期），不是功能开关：一个手滑写成
+ * `2026-13-01` 的日期不该让整台控制面起不来。解析失败 → `undefined`（等价
+ * 未配置）+ 一条 `console.warn`，由启动检查按「未配置」处理（不打过期 error）。
+ * 与之相对，`TASK_LOG_READ_SCOPE` 本身是**功能开关**，非法值由 Joi 直接拒绝
+ * 启动（枚举校验），不会静默回落——两者的失败姿态刻意不同。
+ *
+ * ## 为什么必须严格 ISO 前缀校验
+ *
+ * `Date.parse` 对非 ISO 文本（`"2026-12-31 23:59"`、`"Dec 31 2026"`）在不同
+ * 运行时/时区下行为不一致，甚至可能被本地时区解释。这里先按
+ * `YYYY-MM-DD[THH:mm[:ss[.sss]][Z|±HH:mm]]` 校验，再 `Date.parse` 验证日历
+ * 合法性（`2026-02-31` 会被 `Date.parse` 归一成 3 月，必须判非法）。
+ *
+ * 返回值统一为 `toISOString()` 形态（UTC），供启动检查直接 `Date.parse`；
+ * 日期形态按 UTC 零点解释（`2026-12-31` = UTC 2026-12-31T00:00:00Z）。
+ */
+export function parseTaskLogReadSunset(
+  raw: string | undefined,
+): string | undefined {
+  const value = raw?.trim();
+  if (!value) return undefined;
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(
+      value,
+    );
+  if (!match) {
+    console.warn(
+      `[AutoFlow] WARNING: TASK_LOG_READ_SCOPE_SUNSET="${raw}" 不是合法 ISO 日期/日期时间（如 2026-12-31 或 2026-12-31T23:59:59Z），按未配置处理`,
+    );
+    return undefined;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4] ?? 0);
+  const minute = Number(match[5] ?? 0);
+  const second = Number(match[6] ?? 0);
+  const millis = Number((match[7] ?? "0").padEnd(3, "0"));
+  const zone = match[8];
+  let offsetMinutes = 0;
+  if (zone && zone !== "Z") {
+    const sign = zone.startsWith("-") ? -1 : 1;
+    const digits = zone.slice(1).replace(":", "");
+    offsetMinutes =
+      sign * (Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2)));
+  }
+  const localMs = Date.UTC(year, month - 1, day, hour, minute, second, millis);
+  // 日历合法性：Date.UTC 会把 2026-02-31 归一成 3 月，必须逐字段回读比对。
+  const local = new Date(localMs);
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59 ||
+    local.getUTCFullYear() !== year ||
+    local.getUTCMonth() !== month - 1 ||
+    local.getUTCDate() !== day ||
+    local.getUTCHours() !== hour ||
+    local.getUTCMinutes() !== minute ||
+    local.getUTCSeconds() !== second
+  ) {
+    console.warn(
+      `[AutoFlow] WARNING: TASK_LOG_READ_SCOPE_SUNSET="${raw}" 日历值非法（如 2026-02-31），按未配置处理`,
+    );
+    return undefined;
+  }
+  return new Date(localMs - offsetMinutes * 60_000).toISOString();
+}
+
 export default () => ({
   app: {
     port: parseInt(process.env.PORT, 10) || 3105,
@@ -614,6 +690,27 @@ export default () => ({
   //     需求的团队显式 opt-out。
   taskScope: {
     operate: process.env.TASK_OPERATE_SCOPE === "any" ? "any" : "owner",
+    // E-02（D-33 / D-34）：**执行日志读面**的归属口径开关。
+    //
+    // 背景（第 279 轮真栈验收）：非属主 JWT 读他人执行日志返回 200。与
+    // TASK_OPERATE_SCOPE 相反，读面**默认保持 compat**（逐字节保留现状），
+    // 因为读面收紧会直接打断「同事互查日志」的既有工作流，必须先灰度。
+    //
+    //   · `compat`（**默认**，未设置即此档）：保持现状放行；非 ADMIN 且非
+    //     属主/项目 editor 的跨主体读取会被计数 + 结构化 warn（D-34：没有
+    //     埋点的 compat 等于永久豁免）。
+    //   · `owner`：仅 ADMIN、任务属主（task.ownerUserId）、或任务所属项目的
+    //     editor 及以上角色可读；其余 403 TASK_LOG_READ_FORBIDDEN；项目角色
+    //     判定不可用 ⇒ 503 PROJECT_ROLE_UNAVAILABLE（可重试，不误导成 403）。
+    //     API-Key 主体按其 key 属主 userId 判定，不享受 ADMIN 短路。
+    //
+    // SUNSET（`TASK_LOG_READ_SCOPE_SUNSET`，ISO 日期/日期时间）：compat 档的
+    // 截止日期。过期后启动时 logger.error 明确提示切换 owner + 指标
+    // `autoflow_task_log_read_scope_sunset_expired=1`（只提示，不阻断启动——
+    // 配置错误不该让控制面起不来）。非法值按未配置处理并 warn（见
+    // parseTaskLogReadSunset）。
+    read: process.env.TASK_LOG_READ_SCOPE === "owner" ? "owner" : "compat",
+    readSunset: parseTaskLogReadSunset(process.env.TASK_LOG_READ_SCOPE_SUNSET),
   },
   // N23: dedicated secret for per-execution callback tokens (HMAC key
   // material). Optional: falls back to the executor shared token when

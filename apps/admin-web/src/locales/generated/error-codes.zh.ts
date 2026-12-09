@@ -369,6 +369,7 @@ export default {
   'err.TASK_IDEMPOTENCY_KEY_REUSED': '该 Idempotency-Key 已用于不同的触发参数；同一键不能对应两份参数（请换新键或复用原参数）',
   'err.TASK_IDEMPOTENCY_REPLAY': '该 Idempotency-Key 已用于触发此任务（同一键只触发一次）；如确需再次触发请使用新键',
   'err.TASK_IMPORT_NAME_REQUIRED': '导入内容非法："task.name" 为必填项，且必须是非空字符串',
+  'err.TASK_LOG_READ_FORBIDDEN': '无权读取执行 {{executionId}} 的日志：需要是任务属主、任务所属项目的 editor 及以上角色，或管理员；若当前部署需要兼容旧的开放读面，可将 TASK_LOG_READ_SCOPE 设为 compat',
   'err.TASK_LOG_STREAM_LIMIT': '该执行的并发日志流过多（上限 {{max}}）',
   'err.TASK_LOG_STREAM_LIMIT_GLOBAL': '全服并发日志流过多（上限 {{max}}）',
   'err.TASK_LOG_STREAM_LIMIT_PER_EXECUTION': '执行 {{executionId}} 的并发日志流过多（上限 {{max}}）',

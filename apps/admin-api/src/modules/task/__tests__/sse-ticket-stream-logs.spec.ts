@@ -75,6 +75,8 @@ describe("TaskController.streamLogs — ticket wiring", () => {
       getExecution: jest
         .fn()
         .mockResolvedValue({ id: "exec-1", taskId: "task-1" }),
+      // E-02：SSE 在写响应头前做读面主体判定（本 spec 只测 ticket 接线，判定直通）。
+      assertCanReadExecutionLogs: jest.fn().mockResolvedValue(undefined),
       acquireSseSlot: jest.fn().mockReturnValue(jest.fn()),
       streamExecutionLogs: jest.fn().mockResolvedValue(undefined),
     };

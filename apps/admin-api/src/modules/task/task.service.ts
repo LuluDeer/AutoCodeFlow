@@ -116,6 +116,8 @@ import {
 } from "./task-version.collaborator";
 // T2-B4 收尾刀：执行日志读面协作者（分页 / SSE / AI 分析）。
 import { ExecutionLogRead } from "./execution-log-read.collaborator";
+// E-02（D-33）：日志读面主体判定入口的入参类型（JWT 会话 / API-Key 联合）。
+import type { RequestUser } from "../../common/interfaces/auth-user.interface";
 // R284-LOGPURGE-01：日志保留期配置服务（@Optional + 置尾 ⇒ 既有 11 处位置装配不错位）
 import { SystemConfigService } from "../config/config.service";
 // A6b：与调度器同源的「下一个 cron 落点」计算（登记侧与消费侧共用同一实现）
@@ -705,6 +707,9 @@ export class TaskService implements OnModuleInit {
         // AUTH 守卫留 Facade。
         assertCanWriteExecution: (execution, user) =>
           this.assertCanWriteExecution(execution, user),
+        // E-02（D-33）：读面项目角色三态（与写面同一入口，含二态替身垫片）。
+        resolveLogReadRoleState: (userId, projectId) =>
+          this.resolveOperateRoleState(userId, projectId),
         configService: this.configService,
         systemConfig: this.taskModuleSystemConfig ?? null,
       });
@@ -3822,6 +3827,28 @@ export class TaskService implements OnModuleInit {
    * - level=null（未过滤）时行为与 OBS-03 之前完全一致；
    * - 过滤时 level IS NULL 的行（存量行/推断不到的行 = 未知级别）不返回。
    */
+
+  /**
+   * E-02（D-33）：执行日志读面的主体判定（**转发层**，实现在协作者）。
+   *
+   * 三条路径（REST / compat alias / SSE）在控制器里调用本方法，判定发生在
+   * 读日志**之前**；SSE 因此在写出响应头之前就能以标准 JSON 403/503 拒绝。
+   * 语义见 `ExecutionLogRead.assertCanReadExecutionLogs`。
+   */
+  async assertCanReadExecutionLogs(
+    execution: { id: string; taskId?: string | null },
+    user: RequestUser | null | undefined,
+  ): Promise<void> {
+    return this.executionLogRead.assertCanReadExecutionLogs(execution, user);
+  }
+
+  /** E-02：compat alias（只有 execId）的主体判定——由执行行反查 taskId。 */
+  async assertCanReadExecutionLogsById(
+    execId: string,
+    user: RequestUser | null | undefined,
+  ): Promise<void> {
+    return this.executionLogRead.assertCanReadExecutionLogsById(execId, user);
+  }
 
   /**
    * T2-B4 收尾刀：实现已迁至 `ExecutionLogRead` 协作者（**转发层**）。

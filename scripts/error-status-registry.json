@@ -1608,6 +1608,10 @@
           "status": 400
         },
         {
+          "code": "TASK_LOG_READ_FORBIDDEN",
+          "status": 403
+        },
+        {
           "code": "TASK_LOG_STREAM_LIMIT",
           "status": 429
         },

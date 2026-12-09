@@ -13,6 +13,8 @@ describe("TaskController.streamLogs — SSE concurrency (TASK-008)", () => {
       getExecution: jest
         .fn()
         .mockResolvedValue({ id: "exec-1", taskId: "task-1" }),
+      // E-02：SSE 在写响应头前做读面主体判定（本 spec 只测并发闸，判定直通）。
+      assertCanReadExecutionLogs: jest.fn().mockResolvedValue(undefined),
       acquireSseSlot: jest.fn().mockReturnValue(jest.fn()),
       streamExecutionLogs: jest.fn().mockResolvedValue(undefined),
     };

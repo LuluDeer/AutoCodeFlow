@@ -369,6 +369,7 @@ export default {
   'err.TASK_IDEMPOTENCY_KEY_REUSED': 'This Idempotency-Key was used with different trigger parameters; one key cannot map to two payloads (use a new key or the original params)',
   'err.TASK_IDEMPOTENCY_REPLAY': 'This Idempotency-Key was already used to trigger this task (one trigger per key); use a new key to trigger again',
   'err.TASK_IMPORT_NAME_REQUIRED': 'Invalid import content: "task.name" is required and must be a non-empty string',
+  'err.TASK_LOG_READ_FORBIDDEN': 'Not allowed to read logs of execution {{executionId}}: requires task owner, editor-or-above role on the task\'s project, or administrator; deployments that need the legacy open read surface can set TASK_LOG_READ_SCOPE=compat',
   'err.TASK_LOG_STREAM_LIMIT': 'Too many concurrent log streams for this execution (max {{max}})',
   'err.TASK_LOG_STREAM_LIMIT_GLOBAL': 'Too many concurrent log streams service-wide (max {{max}})',
   'err.TASK_LOG_STREAM_LIMIT_PER_EXECUTION': 'Too many concurrent log streams for execution {{executionId}} (max {{max}})',

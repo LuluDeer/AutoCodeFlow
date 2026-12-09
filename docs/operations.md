@@ -627,6 +627,24 @@ WHERE e."status" = 'running'
 
 长文 runbook：`docs/observability/README.md` §3.6 `autoflow_stale_finalization_deferred`。
 
+### 执行日志读面灰度：`TASK_LOG_READ_SCOPE`（E-02 / D-33 / D-34）
+
+第 279 轮真栈验收实测：非属主用户的 JWT 读取他人任务的执行日志返回 **200**
+（读面没有主体判定）。D-33 拍板用**开关式**收紧，默认 `compat`（逐字节保留现状），
+`owner` 档只允许 ADMIN、任务属主、任务所属项目的 editor 及以上读取。
+
+| 信号 | 含义 | 值班动作 |
+|------|------|----------|
+| `autoflow_task_log_cross_subject_read_total{outcome="compat_allowed"}` | `TASK_LOG_READ_SCOPE=compat` 下**真的放行了一次跨主体读取**（非 ADMIN、非属主、非项目 editor+）。增长量 = 切 owner 后会受影响的调用量 | 切 owner 前先看这条的增长曲线；切换后它应降为 0（compat 不再生效） |
+| `autoflow_task_log_cross_subject_read_total{outcome="owner_denied"}` | `TASK_LOG_READ_SCOPE=owner` 下拒绝了越权读取（403 `TASK_LOG_READ_FORBIDDEN`） | 增长说明有调用方仍按旧习惯读他人日志——按调用方排查，不要直接放宽开关 |
+| `autoflow_task_log_read_scope_sunset_expired` | `1` = compat 档已越过 `TASK_LOG_READ_SCOPE_SUNSET` 截止日期（旧开放读面仍在生效） | **必须**安排切换 owner；启动日志同时有一条 `logger.error` |
+
+- 项目角色判定**不可用**（DB 抖动）时 owner 档返回 503 `PROJECT_ROLE_UNAVAILABLE`
+  （可重试），**不计入** `owner_denied`——依赖故障不是授权结论。
+- API-Key 主体按其 key 属主的 `userId` 判定，不享受 ADMIN 短路。
+- compat 档的跨主体读取另有一条结构化 warn（`[task-log-read-scope]
+  compat_cross_subject_read`，含 taskId/execId/actorType/actorId，**不含日志内容**）。
+
 ### 横向扩容要点
 
 > 全部进程内单例状态的多实例兼容盘点与风险分级见

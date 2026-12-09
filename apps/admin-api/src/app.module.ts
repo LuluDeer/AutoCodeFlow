@@ -559,6 +559,19 @@ import { EmployeeModule } from "./modules/employee/employee.module";
         EVENT_OUTBOX_ENABLED: Joi.string()
           .valid("true", "false")
           .default("true"),
+        // E-02（D-33 / D-34）：执行日志读面归属口径。**功能开关**，非法值
+        // 直接拒绝启动（与 SUNSET 的「解析失败按未配置」姿态刻意不同）：
+        // 档位拼错若被静默回落成 compat，运维会以为已收紧而实际没有。
+        //   · compat（默认）= 保持现状放行（跨主体读取埋点 + warn）；
+        //   · owner = 仅 ADMIN / 任务属主 / 项目 editor+ 可读。
+        TASK_LOG_READ_SCOPE: Joi.string()
+          .valid("compat", "owner")
+          .default("compat"),
+        // E-02：compat 档的 SUNSET 截止（ISO 日期/日期时间）。**治理提醒**，
+        // 不是功能开关——故只校验「是字符串」，非法值由
+        // configuration.ts 的 parseTaskLogReadSunset 按未配置处理并 warn，
+        // 绝不因此阻断启动（手滑日期不该让控制面起不来）。
+        TASK_LOG_READ_SCOPE_SUNSET: Joi.string().allow("").optional(),
         // users.service admin 种子账号（initialAdmin 节；密码缺省 = 跳过 seed）。
         INITIAL_ADMIN_PASSWORD: Joi.string().allow("").optional(),
         INITIAL_ADMIN_EMAIL: Joi.string().default("admin@autoflow.local"),
