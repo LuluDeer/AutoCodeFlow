@@ -151,3 +151,26 @@ describe('发布二次确认', () => {
     expect(employeesApi.publishVersion).toHaveBeenCalledWith('emp-1', 'ver-3');
   });
 });
+
+/**
+ * R282-D 回归：归档员工的草稿版本发布入口。
+ *
+ * 后端 b3787967 给 publish() 补了归档守卫（归档员工一律 400「已归档的员工
+ * 不可发布版本」），但详情页仍按「草稿即可发布」渲染可点击的「发布」按钮：
+ * 用户点确认、走完二次确认后才被后端拒绝。归档后「新建版本」已禁用（同页
+ * 已有 tooltip），发布入口必须同口径。
+ */
+describe('归档员工的草稿版本', () => {
+  it('发布按钮禁用，且归档提示与后端守卫同口径（不可再新建版本或发布）', async () => {
+    const archivedEmployee = { ...(EMPLOYEE as unknown as Record<string, unknown>), status: 'archived' };
+    vi.mocked(employeesApi.get).mockResolvedValue(archivedEmployee as never);
+    renderDetail();
+
+    // currentVersion=null ⇒ 默认选中倒序第一条（ver-3 draft），编辑器渲染发布入口
+    const publishButton = (await screen.findByTestId('publish-version-button')) as HTMLButtonElement;
+    expect(publishButton.disabled).toBe(true);
+
+    // 归档提示不再宣称「不可再编辑」（草稿 PATCH 后端仍允许），而是点名真实后果
+    expect(screen.getByText(/不可再新建版本或发布/)).toBeTruthy();
+  });
+});

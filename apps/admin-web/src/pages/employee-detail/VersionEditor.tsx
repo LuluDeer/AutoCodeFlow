@@ -6,6 +6,7 @@ import {
   Space,
   Tag,
   Alert,
+  Tooltip,
   Typography,
 } from 'antd';
 import {
@@ -32,6 +33,12 @@ interface VersionEditorProps {
   capabilitiesLoadError: unknown;
   saving: boolean;
   publishing: boolean;
+  /**
+   * 员工已归档。归档员工的后端守卫是「不可再新建版本、不可发布」（publish 直接
+   * 400），但详情页此前仍给草稿版本渲染可点击的「发布」——用户点确认、填完二次
+   * 确认后被后端拒绝。发布入口必须与「新建版本」入口同口径地禁用。
+   */
+  archived?: boolean;
   onSave: (payload: UpdateVersionPayload) => void;
   onPublish: (version: EmployeeVersion) => void;
 }
@@ -53,11 +60,15 @@ export default function VersionEditor({
   capabilitiesLoadError,
   saving,
   publishing,
+  archived = false,
   onSave,
   onPublish,
 }: VersionEditorProps) {
   const { t } = useTranslation();
   const editable = version.status === 'draft';
+  // 归档员工：草稿仍可编辑（后端 PATCH 允许），但发布已被后端拒绝——入口必须
+  // 在点击前就不可用，而不是让用户走完二次确认才吃到 400。
+  const publishDisabled = archived;
 
   const [personaPrompt, setPersonaPrompt] = useState(version.personaPrompt ?? '');
   const [capabilitySet, setCapabilitySet] = useState<string[]>(version.capabilitySet ?? []);
@@ -224,15 +235,18 @@ export default function VersionEditor({
           </Button>
         )}
         {editable && (
-          <Button
-            danger
-            icon={<RocketOutlined />}
-            loading={publishing}
-            onClick={() => onPublish(version)}
-            data-testid="publish-version-button"
-          >
-            {t('empDetail.publish')}
-          </Button>
+          <Tooltip title={publishDisabled ? t('empDetail.publishDisabledArchived') : undefined}>
+            <Button
+              danger
+              icon={<RocketOutlined />}
+              loading={publishing}
+              disabled={publishDisabled}
+              onClick={() => onPublish(version)}
+              data-testid="publish-version-button"
+            >
+              {t('empDetail.publish')}
+            </Button>
+          </Tooltip>
         )}
       </Space>
 

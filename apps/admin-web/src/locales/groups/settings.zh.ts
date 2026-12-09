@@ -29,7 +29,7 @@ export default {
   'aiProviders.field.supportsVideo': '该模型支持视频输入',
   'aiProviders.field.timeoutMs': '超时（毫秒）',
   'aiProviders.keyConfigured': '已配置',
-  'aiProviders.keyKeepHint': '留空或填 *** 表示不修改已保存的密钥',
+  'aiProviders.keyKeepHint': '填 *** 表示不修改已保存的密钥；清空输入框会删除已保存的密钥',
   'aiProviders.keyMissing': '未配置',
   'aiProviders.legacy': '旧配置',
   'aiProviders.legacyHint': '当前由旧配置键合成（尚未写入新注册表）——保存任意条目后以注册表为准',

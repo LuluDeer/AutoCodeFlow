@@ -261,6 +261,7 @@ export default function EmployeeDetailPage() {
               capabilitiesLoadError={capabilitiesLoadError}
               saving={versionSaving}
               publishing={publishing}
+              archived={archived}
               onSave={handleVersionSave}
               onPublish={handlePublishClick}
             />

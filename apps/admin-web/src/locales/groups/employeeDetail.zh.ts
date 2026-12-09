@@ -7,7 +7,7 @@ export default {
   'empDetail.title': '员工详情',
   'empDetail.notFound': '员工不存在或已被归档',
   'empDetail.loadFail': '员工详情加载失败',
-  'empDetail.archivedNotice': '该员工已归档，不可再编辑或创建版本。',
+  'empDetail.archivedNotice': '该员工已归档：定时触发器已停用，不可再新建版本或发布；已有版本保留可查。',
 
   'empDetail.section.info': '基本信息',
   'empDetail.field.name': '名称',
@@ -56,6 +56,7 @@ export default {
   'empDetail.editor.readonly': '仅草稿版本可编辑',
 
   'empDetail.publish': '发布',
+  'empDetail.publishDisabledArchived': '归档员工不可发布版本',
   'empDetail.publish.confirmTitle': '确认发布该版本？',
   'empDetail.publish.confirmDesc': '发布后旧版本将标记为 deprecated；定时触发器会按新版本配置重建；当前版本立即切换到该版本并在线上生效。',
   'empDetail.publish.ok': '发布',

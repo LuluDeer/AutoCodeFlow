@@ -29,7 +29,7 @@ export default {
   'aiProviders.field.supportsVideo': 'This model supports video input',
   'aiProviders.field.timeoutMs': 'Timeout (ms)',
   'aiProviders.keyConfigured': 'Configured',
-  'aiProviders.keyKeepHint': 'Leave empty or "***" to keep the stored key',
+  'aiProviders.keyKeepHint': 'Enter "***" to keep the stored key; clearing the field deletes the stored key',
   'aiProviders.keyMissing': 'Missing',
   'aiProviders.legacy': 'Legacy',
   'aiProviders.legacyHint': 'Derived from legacy config keys (not yet in the registry) — saving any entry switches to the registry',

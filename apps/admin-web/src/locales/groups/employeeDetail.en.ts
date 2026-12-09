@@ -6,7 +6,7 @@ export default {
   'empDetail.title': 'Employee details',
   'empDetail.notFound': 'Employee does not exist or has been archived',
   'empDetail.loadFail': 'Failed to load employee',
-  'empDetail.archivedNotice': 'This employee is archived and cannot be edited or receive new versions.',
+  'empDetail.archivedNotice': 'This employee is archived: scheduled triggers are disabled, and no new versions can be created or published. Existing versions remain readable.',
 
   'empDetail.section.info': 'Basic information',
   'empDetail.field.name': 'Name',
@@ -55,6 +55,7 @@ export default {
   'empDetail.editor.readonly': 'Only draft versions can be edited',
 
   'empDetail.publish': 'Publish',
+  'empDetail.publishDisabledArchived': 'Archived employees cannot publish versions',
   'empDetail.publish.confirmTitle': 'Publish this version?',
   'empDetail.publish.confirmDesc': 'After publishing, previous versions are marked deprecated; scheduled triggers are rebuilt from this version\'s configuration, and the current version switches to it immediately and goes live.',
   'empDetail.publish.ok': 'Publish',
