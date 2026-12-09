@@ -13,6 +13,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 305 轮 · 浏览器验收：授权批量撤销 → 列表收口 → 历史留痕）
+
+**一句话：R301/R302/R303 的后端能力第一次在「真实构建 SPA + Chromium」下走通完整用户路径——不是只断言 HTTP 200，而是断言页面上的按钮、确认文案、toast 计数、收口后的行与历史面板里的新业务键。**
+
+- **测试位置**：`apps/admin-web/e2e/agent-session-journey.spec.ts` 新增 1 例（`@agent-journey @desktop`），沿用该文件既有 route fixture 风格（`context.route('**/*')` 全量拦截、只放行同源静态资源与登记过的 API；**未登记写请求一律 `abort` 并计入 `unexpected`，teardown 断言为空**）。
+- **夹具扩展（内存态，非静态桩）**：`GET /api/agent/sessions/:id/grants`（current + stale 各一条，字段按后端 10 键白名单投影，`sessionId` 只留在内存里）、`GET .../grant-revocations`（预置一条历史行，证明历史是追加不是覆盖）、`POST .../grants/revoke-stale`（真实写面：把 stale 行从内存夹具移除、往历史追加一条，返回 `revokedCount/skippedCount/revoked[]/skipped[]/auditRecorded/auditFailures`）。**关键设计**：撤销必须改内存态，否则「列表已收口」的断言会在静态桩上假绿。
+- **断言链**：抽屉打开 → 面板标题「本会话生效的免审授权」+ 两行策略状态可见（先证明装配完成，再查负断言）→ 按钮「撤销全部已失效（1）」→ 确认框标题/三句正文（只撤失效的、有效的保持不动、在跑的不受影响）→ 点「撤销全部」→ `POST` 计数恰好 1 → toast「已撤销 1 条授权，跳过 0 条」→ stale 行/文案消失、current 行仍在、批量按钮消失 → 切走再切回审批 tab 使历史面板重新挂载 → 历史里出现本次撤销键的 8 位短码与撤销人 `admin`，且撤销前的历史行仍在 → 全程写请求总数仍为 1（刷新/切 tab 不重放）。
+- **实测**：`npx playwright test -c playwright.agent.config.ts`（该配置自行 `vite build` 到 `node_modules/.cache/agent-journey-dist` 再 `vite preview`，端口 4176；不连开发服务器）→ **5 passed / 19.8s**（新增例 1.7s），单跑该例 1 passed / 11.0s。首跑一次失败：确认框标题在 DOM 里出现两次（`role=dialog` 的 id 标题 + `.ant-modal-confirm-title`），strict mode 双命中——改用类名收敛，**未改生产代码**。
+- **门禁**：`eslint` 该文件 0；`typecheck:web` 0；`check:size-caps` 0（该 spec 未破 900 硬顶，无 ALLOW）。
+- **已知工具缺口（不是本轮的代码缺陷）**：`make check FILES=apps/admin-web/e2e/agent-session-journey.spec.ts` 的 **test 步**会 `npx vitest run e2e/…` → `No test files found` 退出 1。`make check` 把 e2e 目录下的 Playwright spec 也当 vitest 跑，属 Makefile 侧的路径判定缺口；本轮按约束未改 Makefile，改以 `playwright test` 作为该文件的测试门禁并如实记录。建议下一轮给 `make check` 加「`e2e/*.spec.ts` 跳过 vitest、提示跑 playwright」的分支。
+- **边界**：浏览器级（§4.4 第 4 级）但**后端是离线 route 夹具**——证明的是「真实构建产物 + 真实浏览器里用户路径可达、副作用按契约发生」，不证明真实 Nest/PG 行为（那由 R297/R303/R304 的进程内集成覆盖）。历史面板目前只在挂载时取数，因此本例用「切 tab 重新挂载」触发重拉；撤销后面板自动刷新（接 `refreshToken`）仍是待做项。
+
 ## 本次交接（2026-12-10 第 304 轮 · 撤销历史索引计划证据）
 
 **一句话：R302 的表达式索引不再只靠“迁移建了、谓词看起来同形”——真 PG 在关闭 seqscan 后实际计划命中该索引，`Index Cond` 明确是 `detail ->> 'sessionId'`。**

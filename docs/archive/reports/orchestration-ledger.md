@@ -2682,6 +2682,14 @@
 - 证据：新真 PG spec 断言部分表达式索引存在/有效、迁移定义一致；`enable_seqscan=off` 下 EXPLAIN 命中 `idx_audit_logs_agent_grant_revoke_session`，实际 `Index Scan` + `Index Cond`。
 - 验收：3/3、typecheck/lint/size 通过；零生产代码。提交 `beeb9c014`（develop 未 push）。
 
+### Round 324 — 2026-12-10（浏览器验收：批量撤销 → 收口 → 历史留痕）
+
+- 输入：`r305-browser-acceptance`。
+- 证据：`e2e/agent-session-journey.spec.ts` 新增 1 例，真实 `vite build` + `vite preview` + Chromium 走完整路径：面板 stale 行 → 「撤销全部已失效（1）」→ 确认框三句正文 → POST 恰 1 次 → toast「已撤销 1 条授权，跳过 0 条」→ stale 消失 / current 保留 / 批量按钮消失 → 切 tab 重挂载后历史面板出现本次撤销键短码与 `admin`。
+- 夹具：`grants` / `grant-revocations` / `revoke-stale` 三个端点走**内存态**（撤销真实改写夹具，避免静态桩上「收口」假绿）；未登记写请求仍 abort + teardown 断言为空。
+- 验收：`playwright test -c playwright.agent.config.ts` **5 passed / 19.8s**（新增例 1.7s）；eslint / typecheck:web / size-caps 通过。提交 `adc3b8dbc`（develop 未 push）。
+- 缺口：`make check` 的 test 步会拿 vitest 跑 `e2e/*.spec.ts` → `No test files found` 退 1；本轮未改 Makefile（用户文件），如实记录，建议加 `e2e/` 分支。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
