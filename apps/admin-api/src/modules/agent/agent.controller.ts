@@ -46,6 +46,8 @@ import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
 import { AgentBudgetService } from "./runtime/agent-budget.service";
 import { AgentApprovalsService } from "./runtime/agent-approvals.service";
 import { computeApprovalPolicyFingerprint } from "./runtime/agent-approvals.service";
+// R288-A：人工拒绝后回填 employee 审计终态（ModuleRef 惰性解析，best-effort）。
+import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
 import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
 import { parseApprovalPhrase } from "./runtime/approval-phrases";
 import {
@@ -826,6 +828,19 @@ export class AgentController {
       // S7-G1：库里没变 ⇒ 事件也不能说变（并发输家不得写出「已拒绝」的事实）。
       if (settled > 0) {
         await this.emitToolCallSettledEvents(sessionId, approvalKey);
+      }
+      // R288-A：人工拒绝的审计终态回填。ModuleRef 缺席或回填失败都只 warn，
+      // 不改变 deny 的既有处置/恢复语义（幂等条件 result_status IS NULL）。
+      try {
+        const evaluator = this.moduleRef?.get(EmployeeEvaluationService, {
+          strict: false,
+        });
+        await evaluator?.backfillByApprovalKey(approvalKey, "rejected");
+      } catch (err: unknown) {
+        this.logger.warn(
+          `employee audit backfill skipped: approval=${approvalKey} ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
       }
       // W1-S2：deny 后保守自动恢复——仅 waiting_input 且无其它 pending 单时入队，
       // 判定体在独立 collaborator（避免本棘轮文件增长）；异常不再吞成 false，

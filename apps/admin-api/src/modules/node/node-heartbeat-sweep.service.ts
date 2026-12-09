@@ -6,6 +6,7 @@ import { LessThan, Repository } from "typeorm";
 
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../common/utils/cron-guard.util";
+import { recordRuntime } from "../metrics/runtime-metrics-entry";
 import { Node } from "./entities/node.entity";
 
 /**
@@ -90,12 +91,23 @@ export class NodeHeartbeatSweepService {
   @Cron("*/5 * * * *")
   async handleHeartbeatTimeoutSweep(): Promise<void> {
     if (this.leaderGate && !this.leaderGate.isLeader) {
+      // R288: leader gate 在前——非 leader 跳过时也记一次 outcome，且不查库。
+      recordRuntime("autoflow_node_heartbeat_sweep_total", {
+        outcome: "leader_skipped",
+      });
       this.logger.debug("node heartbeat sweep skipped: not the cron leader");
       return;
     }
-    await guardedCron("node.heartbeatTimeoutSweep", this.logger, () =>
-      this.sweepHeartbeatTimeouts(),
+    // R288: guardedCron 吞掉异常（不吞掉原有 warn），但计数必须精确反映本 tick
+    // 是 error / no_candidate / offline；body 返回值即 affected。
+    const result = await guardedCron(
+      "node.heartbeatTimeoutSweep",
+      this.logger,
+      () => this.sweepHeartbeatTimeouts(),
     );
+    const outcome =
+      result === undefined ? "error" : result > 0 ? "offline" : "no_candidate";
+    recordRuntime("autoflow_node_heartbeat_sweep_total", { outcome });
   }
 
   /**

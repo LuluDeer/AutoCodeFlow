@@ -142,15 +142,24 @@ describe("ToolExecutorService · employee_run 工具门禁（R287-A）", () => {
     expect(denied).toBeDefined();
   });
 
-  it("evaluator ask ⇒ 拒绝（无人值守不能挂起等审批）、不调执行体", async () => {
+  it("evaluator ask ⇒ 升级真审批：pending + awaiting 台账 + needsApproval，批准前零执行", async () => {
     const evaluator = fakeEvaluator({
       decision: "ask",
       reasonCode: "ASK_PENDING_APPROVAL",
     });
-    const { svc, api } = harness({ evaluator });
+    const { svc, api, sessions, ledger } = harness({ evaluator });
     const out = await svc.execute(employeeSession(), notifyCall(), null);
     expect(out.content).toContain("ASK_PENDING_APPROVAL");
+    expect(out.content).toContain("需人工审批");
+    expect(out.needsApproval).toBe(true);
     expect(api.invoke).not.toHaveBeenCalled();
+    expect(evalSpyOf(evaluator)).toHaveBeenCalledTimes(1);
+    const awaiting = sessions.recordToolCall.mock.calls.find(
+      ([r]: [{ status: string }]) => r.status === "awaiting_approval",
+    );
+    expect(awaiting).toBeDefined();
+    expect(awaiting?.[0].approvalId).toBeTruthy();
+    expect(ledger.service).toBeDefined();
   });
 
   it("unmapped 工具 ⇒ 直接拒绝，不调 evaluator", async () => {

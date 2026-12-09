@@ -34,17 +34,31 @@ describe("employee-run-tool-evaluator · 纯决策", () => {
     );
   });
 
-  it("deny / ask / 未知 decision / 非空 reasonCode ⇒ fail-closed 拒绝且带 reasonCode", () => {
+  it("deny / 未知 decision / 非空 reasonCode ⇒ fail-closed 拒绝且带 reasonCode", () => {
     for (const e of [
       evalOf("deny", "NOT_IN_EMPLOYEE"),
-      evalOf("ask", "ASK_PENDING_APPROVAL"),
       evalOf("allow", "MANAGED_DENY"),
       evalOf("deny", null),
     ]) {
       const d = decideEmployeeRunTool(e, "notify.send");
       expect(d.allowed).toBe(false);
+      expect(d.ask).toBeUndefined();
       expect(d.reason).toContain("notify.send");
     }
+  });
+
+  it("ask ⇒ 拒绝执行但带 ask 标记（R288-A 升级真审批，不直接 deny）", () => {
+    const d = decideEmployeeRunTool(
+      evalOf("ask", "ASK_PENDING_APPROVAL", "SENSITIVE"),
+      "notify.send",
+    );
+    expect(d.allowed).toBe(false);
+    expect(d.ask).toEqual({
+      reasonCode: "ASK_PENDING_APPROVAL",
+      detail: "/SENSITIVE",
+    });
+    expect(d.reason).toContain("ASK_PENDING_APPROVAL");
+    expect(d.reason).toContain("人工审批");
   });
 
   it("reasonDetail 进入拒绝文案", () => {

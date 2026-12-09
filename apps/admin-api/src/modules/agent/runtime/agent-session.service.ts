@@ -47,6 +47,8 @@ import {
 } from "./agent-approvals.service";
 import { WAITING_FOR_APPROVAL_PREFIX } from "./agent-approval-waiting";
 import type { DeferredSettleOutbox } from "./deferred-settle-outbox.service";
+// R288-A：审计终态回填端口（type-only，避免 agent ↔ employee 的 DI 环）。
+import type { EmployeeEvaluationService } from "../../employee/evaluation/employee-evaluation.service";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
 // R9：23505 按约束名归因（四态语义见 util 头注）。
@@ -615,6 +617,21 @@ export class AgentSessionService {
    * 前三段与 cron 的既有行为逐字不变。
    */
   deferredSettleOutbox: DeferredSettleOutbox | null = null;
+
+  /**
+   * R288-A：审批 expired 后回填 `audit_action.result_status`。
+   * 缺席即 no-op——单测直接 new 装配无端口时 TTL sweep 行为逐字不变。
+   */
+  private auditResultBackfill: Pick<
+    EmployeeEvaluationService,
+    "backfillRejectedBySessionIds"
+  > | null = null;
+
+  attachAuditResultBackfill(
+    svc: Pick<EmployeeEvaluationService, "backfillRejectedBySessionIds">,
+  ): void {
+    this.auditResultBackfill = svc;
+  }
 
   attachApprovalWakeupProbe(probe: (sessionId: string) => Promise<void>): void {
     this.approvalWakeupProbe = probe;
@@ -2512,6 +2529,18 @@ export class AgentSessionService {
       now,
     );
     if (expired === 0) return 0;
+    // R288-A：批量回填 expired 审批对应的审计终态（best-effort，端口缺席即 no-op）。
+    try {
+      await this.auditResultBackfill?.backfillRejectedBySessionIds(
+        sessionIds,
+        now,
+      );
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee audit expired backfill skipped: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     let converged = 0;
     for (const sessionId of sessionIds) {
       const session = await this.sessions.findOne({

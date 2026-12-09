@@ -1,6 +1,10 @@
 import { FindOperator } from "typeorm";
 
 import {
+  getRuntimeCountersSnapshot,
+  resetRuntimeMetrics,
+} from "../../metrics/runtime-metrics-entry";
+import {
   NODE_HEARTBEAT_TIMEOUT_MS_DEFAULT,
   NODE_HEARTBEAT_TIMEOUT_MS_MAX,
   NODE_HEARTBEAT_TIMEOUT_MS_MIN,
@@ -43,6 +47,13 @@ function makeService(opts: {
 }
 
 describe("Phase 1 4b · NodeHeartbeatSweepService", () => {
+  beforeEach(() => resetRuntimeMetrics());
+
+  /** R288: 读进程内快照里该 outcome 的精确值（未记录 = 0）。 */
+  const sweepCount = (outcome: string): number =>
+    getRuntimeCountersSnapshot()
+      .get("autoflow_node_heartbeat_sweep_total")
+      ?.get(JSON.stringify({ outcome })) ?? 0;
   it("超时 → offline：单条条件 UPDATE（status=online + last_heartbeat_at < cutoff），返回 affected", async () => {
     const { svc, update } = makeService({ affected: 3 });
     const now = new Date("2026-12-09T04:00:00Z");
@@ -146,5 +157,36 @@ describe("Phase 1 4b · NodeHeartbeatSweepService", () => {
     expect(
       resolveNodeHeartbeatTimeoutMs({ get: () => "99999999" } as never),
     ).toBe(NODE_HEARTBEAT_TIMEOUT_MS_MAX);
+  });
+
+  // ── R288：每 tick 一次 outcome 计数（label=outcome）────────────────
+  it("counter: 非 leader 跳过记 leader_skipped=1 且零 DB 查询", async () => {
+    const { svc, update } = makeService({ leader: false });
+    await svc.handleHeartbeatTimeoutSweep();
+    expect(sweepCount("leader_skipped")).toBe(1);
+    expect(sweepCount("no_candidate")).toBe(0);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("counter: affected=0 记 no_candidate=1（只加一次）", async () => {
+    const { svc, update } = makeService({ leader: true, affected: 0 });
+    await svc.handleHeartbeatTimeoutSweep();
+    expect(sweepCount("no_candidate")).toBe(1);
+    expect(sweepCount("offline")).toBe(0);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("counter: 命中 N 行仍只记 offline=1（不是每行 +1）", async () => {
+    const { svc } = makeService({ leader: true, affected: 7 });
+    await svc.handleHeartbeatTimeoutSweep();
+    expect(sweepCount("offline")).toBe(1);
+    expect(sweepCount("no_candidate")).toBe(0);
+  });
+
+  it("counter: 扫描抛错记 error=1，guardedCron 仍吞掉 reject", async () => {
+    const { svc } = makeService({ leader: true, reject: true });
+    await expect(svc.handleHeartbeatTimeoutSweep()).resolves.toBeUndefined();
+    expect(sweepCount("error")).toBe(1);
+    expect(sweepCount("offline")).toBe(0);
   });
 });

@@ -1259,7 +1259,19 @@ find ./data/executor-logs -name '*.log' -mtime +90 -delete
 | `autoflow_sse_streams_active` / `autoflow_sse_streams_limit` | SSE 日志流槽位水位；多实例按 Prometheus 的 instance 维度求和 |
 | `autoflow_execution_callback_auth_total{result}` | 执行回调认证结果分类，bad signature / shared invalid 应接近 0 |
 | `autoflow_scheduler_trigger_latency_ms_bucket` | 调度触发延迟直方图，用于 Grafana P99 面板 |
+| `autoflow_node_heartbeat_sweep_total{outcome}` | 5 分钟 leader cron：一次 tick 恒 +1。`outcome=leader_skipped`（非 leader 跳过，零 DB 查询）/ `no_candidate`（扫描 0 行）/ `offline`（≥1 台 online 节点置 offline）/ `error`（扫描抛错，已被 guardedCron 吞掉，原有 warn 不丢）。 |
+| `autoflow_employee_thread_sweep_total{outcome}` | 10 分钟 leader cron：一次 tick 恒 +1。`outcome=leader_skipped` / `no_candidate` / `closed`（≥1 个 active thread 置 closed）/ `error`（同上）。成功档仅有各自专属标签（node=`offline`，thread=`closed`），两指标均铺全部 5 档 0 值基线。 |
 | `process_resident_memory_bytes` | admin-api 进程 RSS 内存占用（默认指标开启时存在） |
+
+**维护 sweep 告警建议**（多实例按 Prometheus `instance` 维度看，leader 漂移会让
+`leader_skipped` 在非 leader 实例上稳定增长，属正常）：
+
+- **调度停摆**：`sum(rate(autoflow_node_heartbeat_sweep_total{outcome=~"offline|no_candidate"}[30m])) == 0` 持续 30m ⇒ 没有任何实例在执行 node sweep（leader 竞选 / Redis 租约 / cron 注册故障），同时对照 `autoflow_scheduler_ticks_total`。
+- **持续失败**：`increase(autoflow_node_heartbeat_sweep_total{outcome="error"}[15m]) > 0`（或 employee 同式）⇒ 查 PG 连接 / 条件 UPDATE 异常；原 `CRON-GUARD:` warn 仍在日志里。
+- **异常掉线风暴**：`rate(autoflow_node_heartbeat_sweep_total{outcome="offline"}[15m]) > 0.05` ⇒ 大量节点心跳超时（网络抖动 / 执行器批量离线），`NODE_HEARTBEAT_TIMEOUT_MS` 调得过小会放大此信号。
+- **线程收敛活跃**：`increase(autoflow_employee_thread_sweep_total{outcome="closed"}[1h]) > 0` 通常为健康收敛；若长期为 0 且 `no_candidate` 也为 0，说明 sweep 未真正运行。
+
+相关环境变量：`NODE_HEARTBEAT_TIMEOUT_MS`（默认 180000ms，显式配置必须 30000..3600000；Joi 启动期拒绝越界，resolver 对绕过 ConfigModule 的调用仍 clamp）。
 
 ### 接入 Grafana
 

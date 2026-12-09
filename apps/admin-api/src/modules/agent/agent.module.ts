@@ -79,6 +79,10 @@ import { ToolBinderService } from "./tools/tool-binder.service";
 // R287-A：employee_run 工具门禁的求值服务（只作 ModuleRef 解析 token，
 // 不 import EmployeeModule，保持 AgentModule 不被业务模块依赖的单向性）。
 import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
+// R288-C：private 记忆上下文端口（ModuleRef 惰性解析，缺席即零注入）。
+import { setPrivateMemoryContextPorts } from "../memory/private-memory-context";
+import { MemoryService } from "../memory/memory.service";
+import { UsersService } from "../users/users.service";
 import { AiModule } from "../ai/ai.module";
 import { TaskModule } from "../task/task.module";
 import { TaskTemplateModule } from "../task-template/task-template.module";
@@ -257,6 +261,35 @@ export class AgentModule implements OnModuleInit {
       this.wakeup.probe.bind(this.wakeup),
     );
     this.runtime.setToolExecutor(this.executor);
+    // R288-C：private 记忆上下文端口。ModuleRef 惰性解析；缺席即零注入（fail-closed）。
+    let memoryService: MemoryService | null = null;
+    let usersService: UsersService | null = null;
+    try {
+      memoryService =
+        this.moduleRef.get(MemoryService, { strict: false }) ?? null;
+      usersService =
+        this.moduleRef.get(UsersService, { strict: false }) ?? null;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `private memory context ports unavailable (fail-closed): ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+    if (memoryService && usersService) {
+      const memory = memoryService;
+      const users = usersService;
+      setPrivateMemoryContextPorts({
+        listPrivate: (employeeId, ownerUserId, page, pageSize) =>
+          memory.listPrivate(employeeId, ownerUserId, page, pageSize),
+        resolveOwnerUserId: async (username) => {
+          const user = await users.findByUsername(username);
+          return user && user.isActive ? user.id : null;
+        },
+        onError: (message) => this.logger.warn(message),
+      });
+    } else {
+      setPrivateMemoryContextPorts(null);
+    }
     // R287-A：employee_run 副作用工具门禁的求值服务注入（setter，非构造器）。
     // EmployeeModule 在 AppModule 装配但 AgentModule 刻意不 import 它；经
     // ModuleRef 惰性解析。解析失败只 warn 不抛（保持模块启动稳定），executor
@@ -274,6 +307,8 @@ export class AgentModule implements OnModuleInit {
     }
     if (employeeEvaluator) {
       this.executor.setEmployeeEvaluator(employeeEvaluator);
+      // R288-A：审批 expired 终态回填端口（与门禁求值同一实例）。
+      this.sessions.attachAuditResultBackfill(employeeEvaluator);
     } else {
       this.logger.warn(
         "EmployeeEvaluationService 未装配——employee_run 非只读工具将被门禁拒绝",

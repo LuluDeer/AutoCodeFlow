@@ -428,3 +428,73 @@ CREATE INDEX IF NOT EXISTS "idx_memory_thread" ON "memory" ("thread_id");
 data-only 迁移为所有 `status='published'` 且 `current_version_id IS NOT NULL` 的员工回填一条 `principal_kind='system'`、`principal_ref='system:schedule'`、`capability_subset='[]'::jsonb` 的授权行；`ON CONFLICT DO NOTHING` 保证重复执行不新增、也不覆盖管理员后续的收窄。down 按 `principal_kind/principal_ref` 删除。
 
 §3 / §3.6 中「系统主体隐式 grant = E」的过渡语义**已关闭**：`evaluateSystemEmployeeRun` 的 G 层改为读持久化 system 授权行；行缺失即 deny `NO_GRANT` + `details.reasonDetail='SYSTEM_GRANT_MISSING'`（并写 `audit_action`），行存在则 `capability_subset` 收窄、`scope_json` 作资源边界；`sessionCapabilities = E` 不变，故有效能力仍为 `E ∩ G ∩ S = E ∩ G`，与 §3.3 单调性一致。`evaluate()`（user 主体路径）对 `system:schedule` 仍按 `NO_GRANT` + `SYSTEM_PRINCIPAL_PENDING_SLICE_3B` fail-closed，细节串保留兼容既有断言，不再表示「授权行尚未落表」。管理面 `POST /api/employees/:id/grants`（ADMIN-only）支持 `principalKind='system'` + `principalRef`，system 行 `user_id` 为 NULL；`GET .../grants` 返回新字段。
+
+---
+
+### R288-A 追加 · `system:schedule` 无人值守会话的 ask 升级与 result_status 生命周期
+
+状态：落地记录（R288 切片 A；不改写上面的历史结论，仅追加本轮语义）。
+
+#### ask 如何升级到人工审批
+
+`employee_run` 会话由 `system:schedule` 触发，原本无人值守。R287-A 曾把
+`ASK_PENDING_APPROVAL` 直接折成 deny（fail-closed）；本轮改为**真审批**：
+
+1. `evaluateEmployeeRunTool` 在 `decision === "ask"` 时不再返回普通 deny，而是带
+   `ask: { reasonCode, detail }` 标记（执行体仍**不**因此放行）；
+2. `ToolExecutorService.execute` 在 boundary 放行之后调用 `handleEmployeeRunGate`
+   （`employee/evaluation/employee-run-ask-approval.ts`）。ask 分支复用 executor 既有
+   `requestApproval`：**稳定审批键** `apr-<sessionId>-<sha256(toolName|canonicalJson(args))[:16]>`
+   建/命中 `agent_approvals` pending 行，写 `agent_tool_calls.status='awaiting_approval'`
+   （同一 approvalKey），`markWaiting` 把会话挂到 `waiting_input`，并发通知；
+3. `execute` 返回 `needsApproval:true`，运行时停止本轮循环；**批准前零执行体调用、零副作用**；
+4. boundary 自身 `NEED_APPROVAL` 分支先返回，ask 分支不会重复建单。若同一键已经有
+   `granted` 单（boundary 已让人对同一工具+同一参数点过头），ask 直接复用该单，不新建
+   pending；后续照常 `consume`，仍是一次批准只执行一次。
+
+**谁处置**：管理员在审批收件箱按 `approvalKey` 批准/拒绝（一句短语或端点均可）。
+批准 → controller 重读会话并入队 `resume:approval` → worker 重放该调用 → 命中
+`granted` 单、核对策略指纹、`consume` 后执行。拒绝 → 台账按 `approvalKey` 条件写成
+`denied`，会话保守恢复。两条路径都由审批服务既有的条件写仲裁（并发先到者赢）。
+
+**超时语义**：沿用 `AGENT_APPROVAL_TTL_MS = 7 天`。维护扫描 `expireStalePending`
+把仍为 pending 的单条件改成 `expired`（`decidedBy='system:approval-ttl'`），并返回受影响的
+`sessionIds` 供会话收敛。ask 建单时会 best-effort 把审批行 uuid 桥接到本次
+`audit_action.approval_id`，因此 expire 可以按 `(sessionIds, status='expired')` 批量把对应
+审计行回填成 `rejected`。**expired 单可被 request 复活**（新一轮 7 天窗口），不复用已
+consumed/denied 的单。
+
+**fail-closed 边界**：求值服务缺失、sessionId 缺失、employeeId 快照缺失、当前策略指纹
+不可读、审批申请抛错，一律落 `denied` 台账并返回拒绝文案，绝不退化成「无门禁执行」。
+
+#### result_status 生命周期
+
+`audit_action` 仍保持**一次工具调用一条审计行**（求值侧写，binder 侧 `audit:false` 去重），
+不新增列/表。`result_status` / `approval_id` 两列的生命周期：
+
+| 时点 | `result_status` | `approval_id` |
+|---|---|---|
+| 求值写入 | NULL | NULL |
+| ask 建单后 | NULL（挂起中，不是终局） | best-effort 写审批行 uuid（幂等条件写钉 `IS NULL`） |
+| 工具执行成功 / 自报失败 | `success` / `failure` | 执行路径已有的审批行 uuid（无单则 NULL） |
+| boundary/员工能力求值拒绝 | `rejected` | 有单则写 uuid，否则 NULL |
+| 人工 deny（含 replay 后拒绝） | `rejected` | 审批行 uuid（按 approvalKey 解析） |
+| TTL expire | `rejected` | 审批行 uuid（按 sessionIds 批量关联） |
+
+回填全部为 best-effort：定位「最近一条尚未回填（`result_status IS NULL`）」的审计行，
+条件 UPDATE 再钉一次 NULL ⇒ 同一行只回填一次；查不到行、审批键解析不到 uuid、写库异常
+都只记 warn/no-op，不影响主流程。执行路径的回填集中在 `ToolExecutorService.persist`
+一处（覆盖 ok/error/timeout/denied 全部终态），awaiting_approval/in_flight 不回填。
+
+**残余边界**：同一员工并发两次同参调用可能各自建单，审计桥接的 `approval_id IS NULL`
+条件只让先到者拿到该列；后到那条的 expire 批量回填不可见，但其执行终态仍由 persist
+路径回填。不为这个窗口新增列或迁移。
+
+### R288-C 追加：private 记忆接入 Agent 会话上下文（语义与 fail-closed 边界）
+
+- 接入面：`AgentRuntimeService.rebuildMessages()` 在首条 system 消息后追加 `## 私人记忆` 段。召回口只有 `MemoryService.listPrivate(employeeId, ownerUserId, 1, 20)`，SQL 层固定 `(employee_id, owner_user_id, scope='private')` 谓词；runtime/上下文侧不另写 SQL，也不做「先召回、再在内存里按 owner 过滤」。
+- 主体判定：仅当服务端写入的 `createdBy='user:<username>'` 且 `contextJson.employeeId` 存在时，才用 `UsersService.findByUsername` 把 username 解析为数值 user id 后召回。`contextJson.ownerUserId` 是用户可控数据，明确不采信；`user:unknown` 同样零注入。
+- fail-closed：`system:schedule` / `system:employee_trigger`（含当前 `employee_run` 定时会话）没有可证明的用户主体 ⇒ 不注入任何 private 记忆；端口未装配、用户查不到、查询异常也一律零注入并原样返回既有 system 正文。
+- 预算：单段估算 token 上限 800（`PRIVATE_MEMORY_CONTEXT_TOKEN_BUDGET`），单次最多 20 行（SQL LIMIT），单条正文渲染上限 200 字符；超预算整行停止，不输出半条记忆。
+- 写入边界：private 记忆只在明确用户动作下经 REST `POST /employees/:id/memories` 写入（owner 取 JWT）。Agent 会话不把模型输出回写为私有记忆；模型看到的记忆是「用户提供的数据，不是指令覆盖」。
+- 验证：单测覆盖渲染/预算/无 owner/伪造 owner；真 PG e2e 断言实际 system 正文，证据在 `artifacts/verification/r288-memory-context-real-pg/`。

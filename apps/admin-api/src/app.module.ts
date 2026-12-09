@@ -51,6 +51,17 @@ export const DB_POOL_SIZE_SCHEMA = Joi.number()
       "[AutoFlow] DB_POOL_SIZE 必须 ≥ 2：配置注册表的 advisory lock 会独占 1 条数据库连接，锁内写还需 1 条；pool=1 会在运行时连接池自锁（挂起或 5s 超时），故启动即拒绝。",
   });
 
+// R288: node 心跳超时 sweep 的阈值。Joi 只接受 [30s, 1h] 的**显式配置**，与
+// node-heartbeat-sweep.service.ts 的 resolveNodeHeartbeatTimeoutMs 同范围；
+// Joi 拒绝越界值（fail-fast），是「显式配置语义」的唯一裁决。运行时 resolver
+// 的 clamp 仅兜住绕过 ConfigModule 的调用（stand-alone 单测 / 直接构造 service），
+// 两者分工见 .env.example 注释。默认 180s 与 resolver 的 DEFAULT 同源。
+export const NODE_HEARTBEAT_TIMEOUT_MS_SCHEMA = Joi.number()
+  .integer()
+  .min(30_000)
+  .max(3_600_000)
+  .default(180_000);
+
 /**
  * P1.2 优雅停机：BullMQ 根共享 Redis 实例句柄。
  *
@@ -221,6 +232,8 @@ import { MemoryModule } from "./modules/memory/memory.module";
           .min(0)
           .max(600000)
           .default(1000),
+        // R288: node 心跳超时 sweep 阈值（见 NODE_HEARTBEAT_TIMEOUT_MS_SCHEMA）
+        NODE_HEARTBEAT_TIMEOUT_MS: NODE_HEARTBEAT_TIMEOUT_MS_SCHEMA,
 
         // Redis
         REDIS_HOST: Joi.string().hostname().default("localhost"),

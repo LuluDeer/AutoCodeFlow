@@ -21,6 +21,10 @@ import {
   planContextWindow,
   type ContextWindowOptions,
 } from "./agent-context";
+// R288-C：private 记忆上下文直接从 memory 模块导入；不要在 agent-context.ts
+// 里 re-export —— 后者被 scripts/agent-context-token-audit.mjs 用 Node 原生
+// TS import() 加载，无扩展名的相对 re-export 会触发 ERR_MODULE_NOT_FOUND。
+import { withPrivateMemoryContext } from "../../memory/private-memory-context";
 import {
   isRetryableLlmError,
   withLlmRetry,
@@ -1701,7 +1705,8 @@ export class AgentRuntimeService {
     // W1-S2：系统提示词按会话 kind 分派（chi/orchestration identity），
     // 上下文仍作为「用户提供的数据」注入——判定体抽到 collaborator，避免本
     // 棘轮文件增长；缺省 kind/无上下文时逐字回落既有口径。
-    const systemContent = resolveSystemContent(session);
+    // prettier-ignore
+    const systemContent = await withPrivateMemoryContext(session, resolveSystemContent(session));
     const messages: MultimodalMessage[] = [
       { role: "system", content: systemContent },
     ];

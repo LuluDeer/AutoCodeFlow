@@ -3,6 +3,7 @@ import { Cron } from "@nestjs/schedule";
 
 import { LeaderGateService } from "../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../common/utils/cron-guard.util";
+import { recordRuntime } from "../metrics/runtime-metrics-entry";
 import { EmployeeThreadService } from "./employee-thread.service";
 
 /**
@@ -56,12 +57,22 @@ export class EmployeeThreadSweepService {
   @Cron("*/10 * * * *")
   async handleCloseStaleThreads(): Promise<void> {
     if (this.leaderGate && !this.leaderGate.isLeader) {
+      // R288: leader gate 在前——非 leader 跳过时也记一次 outcome，且不查库。
+      recordRuntime("autoflow_employee_thread_sweep_total", {
+        outcome: "leader_skipped",
+      });
       this.logger.debug("employee thread sweep skipped: not the cron leader");
       return;
     }
-    await guardedCron("employee.closeStaleThreads", this.logger, () =>
-      this.closeStaleThreads(),
+    // R288: guardedCron 吞掉异常（不吞掉原有 warn），但计数如实记本 tick 结局。
+    const result = await guardedCron(
+      "employee.closeStaleThreads",
+      this.logger,
+      () => this.closeStaleThreads(),
     );
+    const outcome =
+      result === undefined ? "error" : result > 0 ? "closed" : "no_candidate";
+    recordRuntime("autoflow_employee_thread_sweep_total", { outcome });
   }
 
   /**

@@ -67,10 +67,13 @@ import {
 } from "./tool-executor.outcome-recorder";
 // R287-A（重试 slice A）：employee_run 副作用工具的统一求值门禁。只 import
 // 窄口类型 + 纯决策包装，不新增构造器参数（ctorParams 已在 size baseline 顶格）。
+import type { EmployeeRunEvaluator } from "../../employee/evaluation/employee-run-tool-evaluator";
+// R288-A：ask→真审批 + 审计终态回填；executor 只保留薄调用，逻辑全在 evaluation 侧。
 import {
-  evaluateEmployeeRunTool,
-  type EmployeeRunEvaluator,
-} from "../../employee/evaluation/employee-run-tool-evaluator";
+  backfillEmployeeAuditOutcome,
+  employeeAuditCapability,
+  handleEmployeeRunGate,
+} from "../../employee/evaluation/employee-run-ask-approval";
 
 /**
  * R38（2026-11-05，Lead 已裁定 I3 维持 fail-closed）：**消费失败提示**的纯函数。
@@ -346,6 +349,12 @@ export class ToolExecutorService implements AgentToolExecutor {
     if (ctx.replayDeclared && !ledgerRowExists) {
       this.logger.warn(replayDriftMessage(ctx, toolName));
     }
+    // R288-A：终态回填用的**原始**参数（脱敏副本不能算审计哈希）。
+    // 必须在 persist 闭包之前声明，避免解析失败路径在 TDZ 中读到 args。
+    let rawArgsForAudit: Record<string, unknown> | null = null;
+    // TDZ：persist 在畸形参数等早退分支也会被调用，而 existingApproval 在下方
+    // findByKey 之后才初始化；用前置可写变量承载审批行 uuid（null = 尚无单）。
+    let existingApprovalId: string | null = null;
     // C2：`stateChangedAt`（状态迁移时间戳）由 AgentSessionService 的写入口按
     // now() 兜底，所以 denied/awaiting_approval 等路径不必逐处传。下面**5 处**
     // （in_flight ×2 / timeout / error / ok 终局）显式传到**决定迁移的那一刻**：
@@ -354,16 +363,29 @@ export class ToolExecutorService implements AgentToolExecutor {
     const persist = async (input: RecordToolCallInput): Promise<void> => {
       if (!ledgerRowExists || !input.toolCallId) {
         await this.sessions.recordToolCall(input);
-        return;
+      } else {
+        // 更新入口只选取状态/结果字段并使用与插入相同的缺省值；保留原行身份与审批键。
+        const updated = await this.sessions.updateToolCallByToolCallId(
+          session.id,
+          input.toolCallId,
+          input,
+        );
+        // 行已被清理 → 退回插入；0 行以外的写入错误照常抛出。
+        if (!updated) await this.sessions.recordToolCall(input);
       }
-      // 更新入口只选取状态/结果字段并使用与插入相同的缺省值；保留原行身份与审批键。
-      const updated = await this.sessions.updateToolCallByToolCallId(
-        session.id,
-        input.toolCallId,
-        input,
-      );
-      // 行已被清理 → 退回插入；0 行以外的写入错误照常抛出。
-      if (!updated) await this.sessions.recordToolCall(input);
+      // R288-A：一次调用的终态（成功/失败/拒绝）回填对应 audit_action 行。
+      // 放在 persist 里而不是每个 return 旁：一条写入路径覆盖所有终局，
+      // awaiting/in_flight 由映射函数返回 null 自然跳过；best-effort 不影响主流程。
+      await backfillEmployeeAuditOutcome({
+        evaluator: this.employeeEvaluator,
+        session,
+        toolName,
+        tier: String(input.tier),
+        args: rawArgsForAudit,
+        status: input.status,
+        approvalId: existingApprovalId,
+        logWarn: (msg) => this.logger.warn(msg),
+      });
     };
 
     // 解析参数（R67：纯函数段已搬到 tool-executor.arg-parse.util.ts）——模型给的
@@ -382,6 +404,7 @@ export class ToolExecutorService implements AgentToolExecutor {
       return { content: parsed.message, truncated: false };
     }
     let args: Record<string, unknown> | null = parsed.args;
+    rawArgsForAudit = args;
 
     // 该工具在本会话内的已调用次数（速率闸门的输入）
     const priorCalls = await this.countPriorCalls(session.id, toolName);
@@ -425,6 +448,7 @@ export class ToolExecutorService implements AgentToolExecutor {
     // 没有审批单时 approvedKey=null，闸门按既有策略自行返回 NEED_APPROVAL。
     const approvalKey = this.approvals.buildKey(session.id, toolName, args);
     const existingApproval = await this.approvals.findByKey(approvalKey);
+    existingApprovalId = existingApproval?.id ?? null;
 
     // ── N3：当前策略指纹（授权所依据的政策快照的确定性摘要）────────────
     // 从**闸门自己用的那份求值**取值（boundary 的 resolve*），不另读配置——
@@ -637,51 +661,59 @@ export class ToolExecutorService implements AgentToolExecutor {
       };
     }
 
-    // ── R287-A：employee_run 副作用工具统一求值门禁 ─────────────────
-    // 位置：boundary 放行之后、审批单领取与执行体之前。非 employee_run 与只读
-    // 工具逐字不变（求值包装内部亦做保险，但这里先挡掉绝大多数调用）。
-    // evaluator 缺失 / 未映射 / deny / ask ⇒ 复用既有 deniedRow + persist 路径，
-    // 返回拒绝观察文案，**不执行**任何执行体。
+    // ── R288-A：employee_run 副作用工具统一门禁（ask → 真审批）────────
+    // 决策/建单/回填逻辑全在 evaluation 侧的薄调用实现中；本函数只传端口。
     if (session.kind === "employee_run" && verdict.spec.tier !== "read") {
-      let decision: Awaited<ReturnType<typeof evaluateEmployeeRunTool>>;
-      try {
-        decision = await evaluateEmployeeRunTool(
-          this.employeeEvaluator,
-          session,
-          toolName,
-          verdict.spec.tier,
-          args,
-        );
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(
-          `Employee run tool evaluation failed — failing closed: ` +
-            `session=${session.id} tool=${toolName} err=${msg}`,
-        );
-        const why = `${toolName}: 员工能力求值异常（fail-closed）：${msg}`;
-        await persist(
-          deniedRow(rowIds, verdict.spec.tier, this.sanitizeArgs(args), why),
-        );
-        return { content: `【调用被拒绝】${why}`, truncated: false };
-      }
-      if (!decision.allowed) {
-        await persist(
-          deniedRow(
-            rowIds,
-            verdict.spec.tier,
-            this.sanitizeArgs(args),
-            decision.reason,
+      const gate = await handleEmployeeRunGate({
+        evaluator: this.employeeEvaluator,
+        session,
+        toolName,
+        tier: verdict.spec.tier,
+        args,
+        rowIds,
+        approvalKey,
+        existingApproval,
+        policyFingerprint: currentPolicyFingerprint,
+        persist,
+        sanitizeArgs: (v) => this.sanitizeArgs(v),
+        requestApproval: (reason, key) =>
+          this.requestApproval(
+            session,
+            verdict.spec,
+            reason,
+            key,
+            args,
+            currentPolicyFingerprint ?? "",
+            () =>
+              persist(
+                awaitingRow(
+                  rowIds,
+                  verdict.spec.tier,
+                  this.sanitizeArgs(args),
+                  key,
+                  reason,
+                ),
+              ),
           ),
-        );
-        this.logger.warn(
-          `Employee run tool gated: session=${session.id} tool=${toolName} ` +
-            `reason=${decision.reason}`,
-        );
-        return {
-          content: `【调用被拒绝】${decision.reason}`,
-          truncated: false,
-        };
-      }
+        linkAuditApproval: async (key) => {
+          const capabilityKey = employeeAuditCapability(
+            toolName,
+            verdict.spec.tier,
+          );
+          const context = session.contextJson as Record<string, unknown> | null;
+          const employeeId =
+            typeof context?.employeeId === "string" ? context.employeeId : "";
+          if (!capabilityKey || !employeeId) return;
+          await this.employeeEvaluator?.linkEmployeeRunAuditApproval?.({
+            approvalKey: key,
+            employeeId,
+            capabilityKey,
+            args: args ?? {},
+          });
+        },
+        logWarn: (msg) => this.logger.warn(msg),
+      });
+      if (gate) return gate;
     }
 
     // ── 执行 ──

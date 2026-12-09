@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash } from "node:crypto";
-import { DataSource, Repository } from "typeorm";
+import { DataSource, IsNull, Repository } from "typeorm";
 
 import { stableKey } from "../../capability/scope/merge-rules";
 import {
@@ -11,6 +11,7 @@ import {
 import {
   AuditAction,
   AuditActionDecision,
+  AuditActionResultStatus,
 } from "../entities/audit-action.entity";
 import { Employee } from "../entities/employee.entity";
 import { EmployeeGrant } from "../entities/employee-grant.entity";
@@ -542,6 +543,193 @@ export class EmployeeEvaluationService {
     }
 
     return result;
+  }
+
+  /**
+   * R288-A：审批单键 → `agent_approvals.id`（uuid）。
+   *
+   * `audit_action.approval_id` 是 uuid（迁移 212），存的是审批**行 id**，
+   * 不是 `apr-...` 键。用已有 DataSource 直查，避免 employee ↔ agent 模块
+   * 反向注入；读不到（缺表/缺行/驱动异常）返回 null，由调用方 best-effort no-op。
+   */
+  private async resolveApprovalId(approvalKey: string): Promise<string | null> {
+    if (!approvalKey || !this.dataSource) return null;
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT id FROM agent_approvals WHERE "approvalKey" = $1 LIMIT 1`,
+        [approvalKey],
+      )) as Array<{ id?: string }>;
+      const id = rows?.[0]?.id;
+      return typeof id === "string" ? id : null;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `approval id lookup failed for ${approvalKey}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      return null;
+    }
+  }
+
+  /**
+   * R288-A：ask 建单后把审批行 uuid 桥接到**唯一一条未回填**的审计行。
+   *
+   * 定位四元组 `(employee_id, principal_id, capability_id, args_hash)` +
+   * `result_status IS NULL AND approval_id IS NULL`，按创建时间倒序取 1 条。
+   * 条件 UPDATE 再钉一次 `approval_id IS NULL`，所以：
+   *   · 一次求值调用仍只有一条 audit_action（不 insert、不复制行）；
+   *   · 同一员工并发两次同参调用时，各自建单但只有先到者拿到桥接（后来者
+   *     结果仍可判定，只是 expire 批量回填对那条行不可见——**残余并发边界**，
+   *     不新增列/迁移，靠 terminal 路径的 result_status 回填兜底）。
+   */
+  async linkEmployeeRunAuditApproval(input: {
+    approvalKey: string;
+    employeeId: string;
+    capabilityKey: string;
+    args?: unknown;
+  }): Promise<boolean> {
+    try {
+      const approvalId = await this.resolveApprovalId(input.approvalKey);
+      if (!approvalId) return false;
+      const row = await this.auditActionRepo.findOne({
+        where: {
+          employeeId: input.employeeId,
+          principalId: SYSTEM_SCHEDULE,
+          capabilityId: input.capabilityKey,
+          argsHash: sha256OfArgs(input.args ?? {}),
+          resultStatus: IsNull(),
+          approvalId: IsNull(),
+        },
+        order: { createdAt: "DESC", id: "DESC" },
+      });
+      if (!row) return false;
+      const updated = await this.auditActionRepo
+        .createQueryBuilder()
+        .update(AuditAction)
+        .set({ approvalId })
+        .where('"id" = :id', { id: row.id })
+        .andWhere('"result_status" IS NULL')
+        .andWhere('"approval_id" IS NULL')
+        .execute();
+      return (updated.affected ?? 0) > 0;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `audit_action approval bridge failed for ${input.approvalKey}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      return false;
+    }
+  }
+
+  /**
+   * R288-A：工具调用终态回填 `result_status`（+ 可选审批桥接列）。
+   *
+   * 只更新最近一条**尚未回填**的审计行（`result_status IS NULL`），条件写保证
+   * 同一行只回填一次（并发第二次命中 0 行）。查不到行/no-op、写失败都只 warn，
+   * 绝不阻断工具主流程；返回是否真的回填了一行供测试断言。
+   */
+  async backfillEmployeeRunAudit(input: {
+    employeeId: string;
+    capabilityKey: string;
+    args?: unknown;
+    resultStatus: AuditActionResultStatus;
+    approvalId?: string | null;
+  }): Promise<boolean> {
+    try {
+      const row = await this.auditActionRepo.findOne({
+        where: {
+          employeeId: input.employeeId,
+          principalId: SYSTEM_SCHEDULE,
+          capabilityId: input.capabilityKey,
+          argsHash: sha256OfArgs(input.args ?? {}),
+          resultStatus: IsNull(),
+        },
+        order: { createdAt: "DESC", id: "DESC" },
+      });
+      if (!row) return false;
+      const updated = await this.auditActionRepo
+        .createQueryBuilder()
+        .update(AuditAction)
+        .set({
+          resultStatus: input.resultStatus,
+          ...(input.approvalId ? { approvalId: input.approvalId } : {}),
+        })
+        .where('"id" = :id', { id: row.id })
+        .andWhere('"result_status" IS NULL')
+        .execute();
+      return (updated.affected ?? 0) > 0;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `audit_action result backfill failed for ${input.employeeId}/${input.capabilityKey}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      return false;
+    }
+  }
+
+  /**
+   * R288-A：按审批键回填 rejected（人工 deny / replay 后拒绝）。
+   * 审批行不存在或审计行尚未建立 ⇒ no-op 返回 0，不抛错。
+   */
+  async backfillByApprovalKey(
+    approvalKey: string,
+    resultStatus: AuditActionResultStatus,
+  ): Promise<number> {
+    try {
+      const approvalId = await this.resolveApprovalId(approvalKey);
+      if (!approvalId) return 0;
+      const updated = await this.auditActionRepo
+        .createQueryBuilder()
+        .update(AuditAction)
+        .set({ resultStatus })
+        .where('"approval_id" = :approvalId', { approvalId })
+        .andWhere('"result_status" IS NULL')
+        .execute();
+      return updated.affected ?? 0;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `audit_action approval backfill failed for ${approvalKey}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      return 0;
+    }
+  }
+
+  /**
+   * R288-A：expire 扫描批量回填 rejected。
+   *
+   * `expireStalePending` 只返回 `{expired, sessionIds}`，没有 approvalKey，
+   * 因此按 `audit_action.approval_id → agent_approvals.id` 关联，谓词钉住
+   * `ap.status='expired'` + `a.result_status IS NULL`（幂等，一次调用一条行）。
+   * 若 ask 建单时桥接没成功（或审计行还没写），这里自然命中 0 行——no-op。
+   */
+  async backfillRejectedBySessionIds(
+    sessionIds: string[],
+    now?: Date,
+  ): Promise<number> {
+    const UUID_RE =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const ids = (sessionIds ?? []).filter((id) => UUID_RE.test(id));
+    if (ids.length === 0) return 0;
+    try {
+      const rows = await this.dataSource.query(
+        `UPDATE audit_action a SET result_status = 'rejected'
+         FROM agent_approvals ap
+         WHERE a.approval_id = ap.id
+           AND ap.status = 'expired'
+           AND ap."sessionId" = ANY($1::uuid[])
+           AND a.result_status IS NULL
+           ${now ? 'AND ap."decidedAt" >= $2' : ""}
+         RETURNING a.id`,
+        now ? [ids, now.toISOString()] : [ids],
+      );
+      return Array.isArray(rows) ? rows.length : 0;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `audit_action expired-approval backfill failed: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      return 0;
+    }
   }
 
   private async writeAuditAction(payload: {

@@ -14,6 +14,31 @@ import { ExecutionStatus } from "../task/entities/task-execution.entity";
  */
 
 /**
+ * R288：两个 leader cron sweep 的 `outcome` 标签全集（代码闭集，基数恒 5）。
+ *
+ * 与 `autoflow_sweep_timeout_action_total{action}` 的关键差异：**每次 cron tick
+ * 只加一次**，不是每命中一行加一次——
+ *   · `leader_skipped` — leader gate 拦下（门禁在前，零 DB 查询）；
+ *   · `no_candidate`   — leader 执行了扫描，但本轮 0 行需收敛；
+ *   · `offline` / `closed` — 命中行已收敛（成功档，各 sweep 一个专属值）；
+ *   · `error`          — 扫描抛错，由 guardedCron 吞掉（不吞掉原有 warn 语义）。
+ *
+ * 两条 sweep 各有独立指标名，但共享这组标签值：`outcome=offline` 只会出现在
+ * node sweep 上、`closed` 只会出现在 employee thread sweep 上；渲染时两指标
+ * 都铺全部 5 档 0 值基线，告警表达式无需处理「series 消失」。
+ */
+export const SWEEP_OUTCOME_LABELS = [
+  "leader_skipped",
+  "no_candidate",
+  "offline",
+  "closed",
+  "error",
+] as const;
+
+/** `outcome` 标签的取值类型（sweep 侧记录只接受这五档之一）。 */
+export type SweepOutcomeLabel = (typeof SWEEP_OUTCOME_LABELS)[number];
+
+/**
  * autoflow_execution_result_total 的 status 标签全集。
  *
  * 第二轮审计（A4）：记录点已从「回调 winner」下沉到 transitionToTerminal
@@ -187,6 +212,12 @@ export type RuntimeCounterName =
   // 不是用户/模型可写字符串 ⇒ 基数恒为 5，不随任务数/流量增长。
   // 取值刻意包含 kill/kill_retry/default（常态档）：它们全是 0 或稳定增长同样有
   // 用——不给常态铺 0 值基线，`notify_only` 的 increase 就无法用同一分母归一。
+  // R288（本轮）：两个 leader cron sweep 的每 tick 结局计数（见
+  // SWEEP_OUTCOME_LABELS 注释：每 tick 恒 +1，不是每命中行 +1）。两条指标
+  // 分别记录「node 心跳超时 sweep」与「employee 线程关闭 sweep」；成功档
+  // 用各自专属 outcome（offline / closed），共享其余档位。
+  | "autoflow_node_heartbeat_sweep_total"
+  | "autoflow_employee_thread_sweep_total"
   | "autoflow_sweep_timeout_action_total"
   // E-02（D-33 / D-34，第 279 轮真栈验收后拍板）：**执行日志读面的跨主体
   // 读取**。compat 档默认放行旧语义，但 D-34 要求「compat 必须可被观测」，
@@ -837,6 +868,18 @@ export const RUNTIME_COUNTERS: Record<RuntimeCounterName, RuntimeCounterSpec> =
     // 计数口径＝**每 tick 每档的行数**（不是每 tick 恒 +1）：一行超时执行被
     // 恢复就记 1，因此 `sum by (action) (increase(...[1h]))` 就是「这一小时被
     // 超时桶恢复的执行按策略分布」。
+    // R288：每 tick 一次的 sweep 结局计数（写点唯一：各 sweep 的 cron 入口/
+    // guardedCron 外围；直接调 sweep 方法不计数，避免同一 tick 重复计）。
+    autoflow_node_heartbeat_sweep_total: {
+      help: "Node-heartbeat sweep outcome per cron tick (leader_skipped = gate short-circuit, no DB hit; no_candidate = 0 offline rows; offline = at least one online node marked offline; error = guardedCron caught a scan failure). Exactly one outcome per tick, per instance; stays 0 on healthy ticks.",
+      labelNames: ["outcome"],
+      labelValueSets: SWEEP_OUTCOME_LABELS.map((outcome) => ({ outcome })),
+    },
+    autoflow_employee_thread_sweep_total: {
+      help: "Employee-thread sweep outcome per cron tick (leader_skipped = gate short-circuit, no DB hit; no_candidate = 0 stale threads closed; closed = at least one active thread closed; error = guardedCron caught a scan failure). Exactly one outcome per tick, per instance; stays 0 on healthy ticks.",
+      labelNames: ["outcome"],
+      labelValueSets: SWEEP_OUTCOME_LABELS.map((outcome) => ({ outcome })),
+    },
     autoflow_sweep_timeout_action_total: {
       help: "Stale-sweep timeout-bucket recoveries by the task's timeoutAction: notify_only = deliberately neither killed nor retried this round; unknown = invalid value, killed but NOT retried (needs config fix); kill / kill_retry / default = normal paths (killed, retry subject to budget). Counts rows per tick, so increase(...[1h]) is the policy distribution over recovered executions.",
       labelNames: ["action"],

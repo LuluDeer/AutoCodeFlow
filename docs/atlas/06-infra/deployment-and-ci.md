@@ -97,6 +97,7 @@ Release PR merge ─► release-please 自动打 GitHub Release/tag v* ─► �
 3. `e2e-full-windows` 仅 PR/手动触发；windows 侧 PG 是 runner 预装服务、Redis 是 portable zip。
 4. 发版前确认 `environment: release` 已配置审批人，否则 GitHub 隐式放行、闸门形同虚设。
 5. 本地复刻全部 CI job：`bash scripts/ci-local.sh`（见 [scripts.md](scripts.md)）。
+6. 部署时若显式设置 `NODE_HEARTBEAT_TIMEOUT_MS`，必须是 30000..3600000 的整数（默认 180000）；Joi 在启动时拒绝越界值。该键控制 admin 侧 5 分钟 leader cron 把超时 `online` 节点置 `offline` 的阈值，指标契约（`autoflow_node_heartbeat_sweep_total{outcome}` / `autoflow_employee_thread_sweep_total{outcome}`）与告警建议见 [运维手册 Prometheus 指标段](../../operations.md)。
 
 ## 相关文档
 
