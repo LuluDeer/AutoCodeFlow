@@ -71,7 +71,6 @@ export default {
   'empDetail.grants.form.capabilitySubsetPlaceholder': '选择能力（留空 = 不额外收窄）',
   'empDetail.grants.form.capabilityEmpty': '暂无可用能力',
   'empDetail.grants.form.capabilitiesLoadFail': '能力列表加载失败，暂无法选择能力',
-  'empDetail.grants.form.scope': '资源边界（可选）',
   'empDetail.grants.form.projects': '项目 ID',
   'empDetail.grants.form.projectsPlaceholder': '多个项目 ID 用英文逗号分隔',
   'empDetail.grants.form.resources': '资源 ID',

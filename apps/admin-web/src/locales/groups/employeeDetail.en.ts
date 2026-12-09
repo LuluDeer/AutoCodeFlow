@@ -70,7 +70,6 @@ export default {
   'empDetail.grants.form.capabilitySubsetPlaceholder': 'Select capabilities (empty = no extra narrowing)',
   'empDetail.grants.form.capabilityEmpty': 'No capabilities available',
   'empDetail.grants.form.capabilitiesLoadFail': 'Failed to load capabilities; selection is unavailable',
-  'empDetail.grants.form.scope': 'Resource scope (optional)',
   'empDetail.grants.form.projects': 'Project IDs',
   'empDetail.grants.form.projectsPlaceholder': 'Comma-separated project IDs',
   'empDetail.grants.form.resources': 'Resource IDs',
