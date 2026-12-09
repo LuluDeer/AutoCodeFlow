@@ -2573,6 +2573,14 @@
 - 测试硬化：并发审批 3/3、private 预算/负面路径、回填旁路；顶格 spec 拆分避免 ratchet 红。
 - 验收：`precommit` 4/4、`guards:chain` 146/146（284.7s）、8 份真 PG 35/35、四套件全绿。详见[第 289 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 309 — 2026-12-09（真 LLM 记忆证明、移动端 L4、审计面板降级、两笔债收口）
+
+- 输入：`r290-real-llm`、`r290-fixture-config`、`r290-mobile-l4`、`r290-audit-mobile-fix`、`r290-workbench-memory`，显式新模型。
+- 真 LLM（授权本机端点）：A 会话逐字复述 private 标记（6938/734/5897ms），B 零出现；workbench 数字主体口径缺陷修复并真模型复测 43/43。
+- L4：390×844 Playwright 5/5；审计面板卡片降级修掉首屏不可见（Tag left 562→46），反证 1280/固定 isMobile 均真红后还原。
+- 债收口：capabilities 夹具泄漏修+反证；agent.policy DB 开关只认 env 写入 ADR 裁决（同步快照方案，下一轮 P0）。
+- 验收：`precommit` 4/4、`guards:chain` 146/146（496.0s）、9 份真 PG 40/40、四套件全绿；最高 L4 浏览器/真机，真 LLM 链路 L3。详见[第 290 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

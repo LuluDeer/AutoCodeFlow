@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 290 轮 · 真 LLM 记忆证明 / 移动端 L4 / 审计面板降级 / 两笔债收口）
+
+**一句话：用用户授权的本机 OpenAI 兼容端点第一次证明 private 记忆真的进入真模型上下文（A 逐字复述标记、B 零出现），并修掉 workbench 会话主体口径不一致导致的零注入；移动端 390×844 真机 L4 5/5 跑通并按实测缺陷给审计面板加卡片降级；守卫链维持 146/146。**
+
+- **真 LLM（第 3 级真进程集成，`artifacts/verification/r290-real-llm-20261209T123358Z/final-report.md`）**：真 `dist/main.js` + PG/Redis + `acf-llm / auto-hy4flash-free`。A 会话 `agent_steps` 正文逐字 `R290_PRIVATE_MARKER_7F3A`，`tokensIn=6938 / tokensOut=734 / latencyMs=5897`；同员工 B 会话零标记且 REST `total=0`。留档真实行为：`maxTokens=2048` 触顶失败、模型对「复述私人记忆标记」安全拒答，改中性提问 + 8192 后成功——不是伪造通过。
+- **真缺陷修复：workbench 零注入**：普通 USER 经 `POST /api/workbench/chat-sessions` 时 `createdBy='user:<数字id>'` 且 `employeeId` 在 `contextJson.extra`，旧主体解析只认 username+顶层 employeeId。现在 `resolvePrivateMemorySubject` 兼容规范数字 id（`Number.isSafeInteger` + 正数）与 `extra.employeeId`，`agent.module.ts` 的 `resolveOwnerUserId` 用 `findIdentitiesByIds` + `isActive` 校验后解析；伪造 `createdBy`/`ownerUserId`、`system:*`、停用用户仍零注入。新真 PG e2e 5/5；**接线后真 LLM 复测**（`artifacts/verification/r290-workbench-llm-retest-20261209T125927Z/`）43 项断言全真：C 正文含标记（6977/143/2566ms），B 零标记。
+- **移动端 L4（`artifacts/verification/r290-mobile-l4-20261209T123249Z/final-report.md`）**：390×844 真 Chromium + 真生产 bundle + 真 Nest/PG，Playwright **5/5**；`/nodes` 卡片列表 20 张、状态筛选/分页与 orphaned→revoked 真 DB 读回；审计面板三色 Tag 可见、`scrollWidth=390` 无整页溢出；收件箱 pending→拒绝→`rejected` 真 PG 读回。1280px 反证 1 failed（卡片断言红）后字节还原重跑绿。
+- **移动 L4 暴露的 UX 缺陷已修**：`EmployeeAuditPanel.tsx` 无移动端降级，三色 Tag 初始 `left=562`（视口外）。按 `NodeManagementPage` 先例加 `useIsMobile` 卡片列表（首屏直见 decision/capabilityId/createdAt/reasonCode），桌面 Table 逐字保留；vitest 9/9（新增 5 例）、无新 i18n 键。真机复验 `artifacts/verification/r290-audit-mobile-fix-20261209T205300Z/audit-visibility-after.json`：`cardCount=3`、`auditTableCount=0`、Tag `left=46` 首屏可见；反证固定 isMobile=false → 4 failed 后还原绿。
+- **两笔债收口**：① `employee-run-thread-real-pg` 裸插 `capabilities('notify.send')` 不清理的泄漏已加 `afterEach` 清理 + R287-C④ 反证断言（修复前 1 failed/4 passed，修复后 17/17）；② `agent.policy.*` 只认 env / DB `system_configs` 无效的**架构裁决**写入 ADR-047（`resolveApprovalPolicy()` 同步 + 指纹同源 + 40+ 调用点 ⇒ 不直接 async 化；推荐带 TTL/失效广播的同步策略快照，列下一轮 P0），运维手册加「勿把 DB 配置误判为已关闭」提示。
+- **验收（最终）**：`make check` **8/8**；`check:precommit` **4/4**；`test:guards:chain` **146/146 / 20 批 / 496.0s**；9 份真 PG e2e **40/40**；`test:alerts` / `check:docs` / `check:metric-docs` / `check-mutation-residue` / tz-wiring / `lint:i18n` 全 exit 0。四套件：`test:api` 735 suites / **11547 passed**；`test:web` 535 files / **4282 passed**；`test:node` 2511/14；`test:python` coverage 89.68%。**最高级别：第 4 级浏览器/真机（移动 L4 5/5 + 审计面板修复后复验）；真 LLM 链路为第 3 级，key 只在运行时 env，git/artifacts 0 命中。**
+- **卫生**：AI key 在 git diff、未跟踪文件、r290 artifacts 均 0 命中（树内唯一命中仍是 AGENT_HANDOFF 历史记叙）；`.env` 无 diff；`r290%` schema 与 `acf-r290*` 容器 0；无 push。
+
+**R290 未收口 / 下一轮优先级**
+1. **P0：boundary DB 策略快照**（ADR-047 R290 裁决）：同步快照 + TTL/失效广播 + 指纹同源，多实例广播/启动首帧/断链反证齐备后实施。
+2. **真 LLM 覆盖扩面**：workbench 以外的 agent 路径（员工 ask 升级后在真模型下的工具调用）、SSE 流式客户端、并发会话；`maxTokens` 与拒答口径需产品规则。
+3. **移动端剩余面**：仅 390×844 桌面外单视口验证；`/inbox` 长列表与审批抽屉在更窄/横屏视口未测。
+4. **fixture 策略**：R287-C① 已清理，但仍有裸 SQL 造 capabilities 行的夹具；下轮统一改走 `CapabilityService.create` 以去掉注册来源守卫的过渡分支。
+5. **未覆盖**：多副本 leader 切换下的 sweep 指标分布、30 分钟 sweep 真周期、生产 K8s 配置。
+
 ## 本次交接（2026-12-09 第 289 轮 · 审批闭环真机 L4 / 告警接线 / 并发与预算测试 / ask 策略来源修复）
 
 **一句话：R288 的三处新路径第一次被真浏览器走通（收件箱看到 pending → UI 批准 → 会话恢复重放 → 审计 success；UI 拒绝 → rejected）；L4 暴露的真缺陷「ask 在真实求值路径永不可达」已修——employee 策略层改由能力注册表治理决策产出；告警规则接线 43 条，守卫链 146/146。**
