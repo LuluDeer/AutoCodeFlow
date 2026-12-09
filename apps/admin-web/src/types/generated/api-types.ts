@@ -1426,6 +1426,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/audit-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 分页查询求值审计（仅管理员）
+         * @description 分页查询员工能力求值审计（audit_action）。过滤：employeeId / principalId / capabilityId / decision（allow|ask|deny）/ reasonCode / startTime / endTime（闭区间）。排序恒为 createdAt DESC, id DESC。响应只含 argsHash（sha256 摘要，64 位），不返回参数原值。
+         */
+        get: operations["AuditActionReadController_findAll"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audit/actions": {
         parameters: {
             query?: never;
@@ -2186,6 +2206,24 @@ export interface paths {
         put?: never;
         /** 撤销员工授权（条件写，仅 active 可撤销） */
         post: operations["EmployeeGrantController_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前用户在某员工下的私人记忆（可选 q 搜索、page/pageSize） */
+        get: operations["MemoryController_list"];
+        put?: never;
+        /** 写一条仅当前用户可见的私人记忆 */
+        post: operations["MemoryController_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3289,6 +3327,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/memories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除自己的私人记忆（非本人统一 404） */
+        delete: operations["MemoryController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -3440,6 +3495,108 @@ export interface paths {
         post?: never;
         /** 删除互斥组（已关联的应用会变为未分组） */
         delete: operations["MutexGroupController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 全部节点列表（ADMIN） */
+        get: operations["NodeController_listAll"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前用户的节点列表（含历史状态） */
+        get: operations["NodeController_listMine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌） */
+        post: operations["NodeController_register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{id}/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 节点心跳（仅 owner；online/offline 可续命） */
+        post: operations["NodeController_heartbeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{id}/orphaned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 标记节点 orphaned（ADMIN；停止派发新任务） */
+        post: operations["NodeController_markOrphaned"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 吊销节点（ADMIN；revoked 不可恢复） */
+        post: operations["NodeController_revoke"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6666,6 +6823,31 @@ export interface components {
             /** @description 指派的具体版本；缺省 = currentVersion */
             version?: string;
         };
+        AuditActionListItemDto: {
+            /** @description 参数摘要（sha256 十六进制，定长 64）；参数原值不落库、不返回 */
+            argsHash: string;
+            capabilityId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            decision: "allow" | "ask" | "deny";
+            /** Format: uuid */
+            employeeId: string;
+            /** @description bigserial 主键的十进制字符串（bigint 超出 JS 安全整数范围，不能回传 number） */
+            id: string;
+            /** Format: uuid */
+            nodeId: string | null;
+            /** @description 主体快照：`user:<id>` / `system:schedule` */
+            principalId: string;
+            reasonCode: string | null;
+            /**
+             * @description 执行结果回填（求值当下通常为 null；执行结束后回填）
+             * @enum {string|null}
+             */
+            resultStatus: "success" | "failure" | "rejected" | null;
+            /** Format: uuid */
+            threadId: string | null;
+        };
         AuditActionsDto: {
             /** @description 库里出现过（去重、按字母序）的审计动作取值。来源于 audit_logs.action 的历史写入，故可能包含已下线的动作。 */
             actions: string[];
@@ -7350,6 +7532,16 @@ export interface components {
              * @example https://ci.example.com/hooks/autoflow
              */
             url: string;
+        };
+        CreateMemoryDto: {
+            /** @description 记忆内容（服务端 trim 后非空） */
+            content: string;
+            /**
+             * @description 敏感级；非法枚举值 400
+             * @default internal
+             * @enum {string}
+             */
+            sensitivity?: "public" | "internal" | "sensitive";
         };
         CreateMutexGroupDto: {
             /** @description 组用途说明 */
@@ -9499,6 +9691,29 @@ export interface components {
              */
             start: string;
         };
+        MemoryPageDto: {
+            data: components["schemas"]["MemoryResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        MemoryResponseDto: {
+            /** @description 记忆内容（已 trim） */
+            content: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 所属员工 ID（uuid） */
+            employeeId: string;
+            /** @description 记忆 ID（uuid） */
+            id: string;
+            /** @description 记忆域（Phase 1 固定 private） */
+            scope: string;
+            /**
+             * @description 敏感级
+             * @enum {string}
+             */
+            sensitivity: "public" | "internal" | "sensitive";
+        };
         MetricsExecutorStatsRowDto: {
             address: string;
             appName: string;
@@ -9615,6 +9830,46 @@ export interface components {
             /** @description 调用方用户 ID；请求未携带用户时为 null */
             userId?: number | null;
         };
+        NodeHeartbeatDto: {
+            /** @description 客户端版本号（可选上报） */
+            clientVersion?: string;
+        };
+        NodeResponseDto: {
+            /** @enum {string} */
+            assetOwnership: "corporate" | "personal" | "shared_workstation";
+            /** @enum {string} */
+            capabilityProfile: "personal" | "shared";
+            /** @description 客户端版本号 */
+            clientVersion?: string;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 稳定设备指纹 */
+            deviceFingerprint: string;
+            /** @description 桥接的执行器 id */
+            executorId?: string;
+            /** @description 节点 id */
+            id: string;
+            /**
+             * Format: date-time
+             * @description 最近心跳时间
+             */
+            lastHeartbeatAt?: string;
+            /** @description 归属用户 id（shared 可为空） */
+            ownerUserId?: number;
+            resourceLimits: {
+                [key: string]: unknown;
+            };
+            /** @enum {string} */
+            status: "online" | "offline" | "orphaned" | "revoked";
+            /**
+             * Format: date-time
+             * @description 更新时间
+             */
+            updatedAt: string;
+        };
         NotificationChannelDto: {
             /** @description 通道专属配置；读取时凭据值会被掩码 */
             config: {
@@ -9663,6 +9918,15 @@ export interface components {
         };
         PaginatedAppDeploymentsDto: {
             data: components["schemas"]["AppDeploymentResponseDto"][];
+            total: number;
+        };
+        PaginatedAuditActionsDto: {
+            data: components["schemas"]["AuditActionListItemDto"][];
+            /** @description 钳制后的页码（1 起） */
+            page: number;
+            /** @description 钳制后的页大小（默认 50，上限 200） */
+            pageSize: number;
+            /** @description 同过滤条件下的真实总行数（不是当前页行数） */
             total: number;
         };
         PaginatedAuditLogsDto: {
@@ -9969,6 +10233,14 @@ export interface components {
         };
         RefreshTokenDto: {
             refreshToken: string;
+        };
+        RegisterPersonalNodeDto: {
+            /** @description 客户端版本号 */
+            clientVersion?: string;
+            /** @description 稳定设备指纹（IOPlatformUUID / MachineGuid），全局唯一 */
+            deviceFingerprint: string;
+            /** @description 设备明文令牌；服务端只持久化 sha256 摘要，永不存明文 */
+            machineToken: string;
         };
         RegistryNpmPackageDto: {
             /** @description 包描述（上游未提供时省略） */
@@ -14110,6 +14382,42 @@ export interface operations {
             };
         };
     };
+    AuditActionReadController_findAll: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+                /** @description 按员工 id 精确过滤（命中 (employee_id, created_at DESC) 索引） */
+                employeeId?: string;
+                /** @description 按主体快照精确过滤（原样值：`user:<id>` / `system:schedule`；命中 (principal_id, created_at DESC) 索引） */
+                principalId?: string;
+                /** @description 按能力 key 精确过滤（命中 (capability_id, created_at DESC) 索引） */
+                capabilityId?: string;
+                /** @description 按求值决策精确过滤 */
+                decision?: "allow" | "ask" | "deny";
+                /** @description 按拒绝/待审原因码精确过滤（allow 行为 null） */
+                reasonCode?: string;
+                /** @description 仅返回 createdAt >= 该时刻的审计行（ISO 8601，闭区间起点） */
+                startTime?: string;
+                /** @description 仅返回 createdAt <= 该时刻的审计行（ISO 8601，闭区间终点） */
+                endTime?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedAuditActionsDto"];
+                };
+            };
+        };
+    };
     AuditController_distinctActions: {
         parameters: {
             query?: never;
@@ -15443,6 +15751,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeGrantResponseDto"];
+                };
+            };
+        };
+    };
+    MemoryController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 内容关键词（trim 后空串视为未传） */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPageDto"];
+                };
+            };
+        };
+    };
+    MemoryController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMemoryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryResponseDto"];
                 };
             };
         };
@@ -17362,6 +17721,30 @@ export interface operations {
             };
         };
     };
+    MemoryController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        deleted?: boolean;
+                        id?: string;
+                    };
+                };
+            };
+        };
+    };
     MetricsController_getPrometheusMetrics: {
         parameters: {
             query?: never;
@@ -17601,6 +17984,134 @@ export interface operations {
                         /** @enum {boolean} */
                         ok: true;
                     };
+                };
+            };
+        };
+    };
+    NodeController_listAll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"][];
+                };
+            };
+        };
+    };
+    NodeController_listMine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"][];
+                };
+            };
+        };
+    };
+    NodeController_register: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterPersonalNodeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"];
+                };
+            };
+        };
+    };
+    NodeController_heartbeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeHeartbeatDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"];
+                };
+            };
+        };
+    };
+    NodeController_markOrphaned: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"];
+                };
+            };
+        };
+    };
+    NodeController_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"];
                 };
             };
         };

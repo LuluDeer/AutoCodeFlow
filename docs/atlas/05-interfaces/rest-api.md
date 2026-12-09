@@ -1,8 +1,8 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-09 · 对应代码: apps/admin-api/src/modules/*（**43** 个 controller 文件，**36** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-09 · 对应代码: apps/admin-api/src/modules/*（**46** 个 controller 文件，**38** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
-> 本页是**地图**不是全量清单（全量 336 个操作 / 287 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 346 个操作 / 296 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -91,6 +91,25 @@
 | GET/POST | `/employees/:id/grants` | JWT+ADMIN | 员工授权列表 / 创建授权（DB 触发器校验收窄子集，越岗 400 `EMPLOYEE_GRANT_INVALID`） |
 | POST | `/employees/:id/grants/:grantId/revoke` | JWT+ADMIN | 撤销授权（条件写，仅 active 可撤销；重复撤销 409） |
 
+## Nodes（设备 / 工位节点，[node 模块](../01-apps/admin-api/modules/node.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/nodes/register` | JWT | 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌；跨 owner 409） |
+| POST | `/nodes/:id/heartbeat` | JWT | 心跳（仅 owner；online/offline 可续命；非本人/非法态统一 422） |
+| GET | `/nodes/mine` | JWT | 当前用户的节点列表（含历史状态） |
+| GET | `/nodes` | JWT+ADMIN | 全部节点列表 |
+| POST | `/nodes/:id/orphaned` | JWT+ADMIN | 标记 orphaned（停止派发新任务） |
+| POST | `/nodes/:id/revoke` | JWT+ADMIN | 吊销节点（revoked 不可恢复） |
+
+## Memories（私人记忆，[memory 模块](../01-apps/admin-api/modules/memory.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employees/:id/memories` | JWT | 当前用户在某员工下的私人记忆（可选 `q` 搜索、`page/pageSize`） |
+| POST | `/employees/:id/memories` | JWT | 写一条仅当前用户可见的私人记忆（owner 由 JWT 注入，DTO 不接受） |
+| DELETE | `/memories/:id` | JWT | 删除自己的私人记忆（非本人统一 404，不泄露存在性） |
+
 ## Metrics / Notification / AI / Audit / Config / Registry / Events
 
 - `/metrics`：`GET` `·summary` `·trend` `·executors` `·failures` `·scheduler`（JWT）。
@@ -101,6 +120,7 @@
 - `/ai/sop-draft`：`POST from-video`（JWT+ADMIN，只出草稿不落库）。
 - `/ai/sop-sessions`：`POST` 开会话、`GET` 本人会话列表、`GET :id`、`POST :id/turns`、`POST :id/turns/stream`（SSE）、`POST :id/saved`（JWT+ADMIN；每轮全量重发视频，回合锁防并发）。
 - `/audit`：`GET`（filters 白名单）、`GET export`（JWT）。
+- `/audit-actions`：`GET` 分页查询员工能力求值审计 `audit_action`（JWT+ADMIN；按 employeeId / principalId / capabilityId / decision / reasonCode / 时间闭区间过滤；只返回 argsHash 摘要，不含参数原值）。
 - `/config`：`GET`、`GET :key`、`PUT`、`POST batch`、`DELETE :key`、`GET history(/:key)`、`POST history/:id/rollback`、`GET/POST executor-shared-token(/generate)`（读 JWT，写面 ADMIN，[config 模块](../01-apps/admin-api/modules/config.md)）。
 - `/registry`：`GET pypi/packages`、`GET npm/packages`、`POST pypi/upload`（JWT，私服代理面）。
 - `/event-subscriptions`：CRUD、`GET :id/dead-letters`、`POST :id/dead-letters/:dlId/replay`（JWT）。

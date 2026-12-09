@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 336 个操作，覆盖 287 个路径。
+共 346 个操作，覆盖 296 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1555,6 +1555,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/applications/webhook` | 版本发布 Webhook |
 | GET | `/artifacts` | 分页查询执行产物索引（按归属收窄） |
 | GET | `/audit` | 分页查询审计日志（仅管理员） |
+| GET | `/audit-actions` | 分页查询求值审计（仅管理员） |
 | GET | `/audit/actions` | 审计动作清单（去重，仅管理员） |
 | GET | `/audit/export` | 导出审计日志为 CSV（最多 10 000 行，仅管理员） |
 | POST | `/auth/login` | 用户登录 |
@@ -1607,6 +1608,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/employees/{id}/grants` | 某员工的授权列表（新建在前） |
 | POST | `/employees/{id}/grants` | 创建员工授权（收窄校验由 DB 触发器执行） |
 | POST | `/employees/{id}/grants/{grantId}/revoke` | 撤销员工授权（条件写，仅 active 可撤销） |
+| GET | `/employees/{id}/memories` | 当前用户在某员工下的私人记忆（可选 q 搜索、page/pageSize） |
+| POST | `/employees/{id}/memories` | 写一条仅当前用户可见的私人记忆 |
 | GET | `/employees/{id}/versions` | 版本列表（版本号倒序） |
 | POST | `/employees/{id}/versions` | 创建草稿版本（version 自动 +1） |
 | GET | `/employees/{id}/versions/{vid}` | 版本详情 |
@@ -1673,6 +1676,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/im-identity/scan` | 群聊 @bot 消息 prompt-injection 自检（ADMIN，纯校验） |
 | POST | `/im-identity/verify-bind` | 校验网关发送方签名并绑定平台用户（ADMIN） |
 | POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
+| DELETE | `/memories/{id}` | 删除自己的私人记忆（非本人统一 404） |
 | GET | `/metrics` | Prometheus 指标端点 |
 | GET | `/metrics/executors` | - |
 | GET | `/metrics/failures` | - |
@@ -1684,6 +1688,12 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/mutex-groups` | 创建互斥组 |
 | DELETE | `/mutex-groups/{id}` | 删除互斥组（已关联的应用会变为未分组） |
 | PUT | `/mutex-groups/{id}` | 更新互斥组（名称 / maxConcurrentPerDevice） |
+| GET | `/nodes` | 全部节点列表（ADMIN） |
+| POST | `/nodes/{id}/heartbeat` | 节点心跳（仅 owner；online/offline 可续命） |
+| POST | `/nodes/{id}/orphaned` | 标记节点 orphaned（ADMIN；停止派发新任务） |
+| POST | `/nodes/{id}/revoke` | 吊销节点（ADMIN；revoked 不可恢复） |
+| GET | `/nodes/mine` | 当前用户的节点列表（含历史状态） |
+| POST | `/nodes/register` | 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌） |
 | GET | `/notification/channels` | 获取所有通知渠道配置 |
 | PATCH | `/notification/channels/{key}` | 更新通知渠道配置 |
 | POST | `/notification/channels/{key}/test` | 测试通知渠道 |
