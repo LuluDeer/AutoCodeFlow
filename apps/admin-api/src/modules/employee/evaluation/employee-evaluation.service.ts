@@ -5,6 +5,10 @@ import { DataSource, Repository } from "typeorm";
 
 import { stableKey } from "../../capability/scope/merge-rules";
 import {
+  EmployeeThreadEvaluationSnapshot,
+  EmployeeThreadService,
+} from "../employee-thread.service";
+import {
   AuditAction,
   AuditActionDecision,
 } from "../entities/audit-action.entity";
@@ -30,14 +34,18 @@ import {
  *   details 登记 `SYSTEM_PRINCIPAL_PENDING_SLICE_3B`，留给切片 3b 接入。
  * - **grant**：`employeeRepository/grantRepository` 查 `(employee_id, user_id, status='active')`
  *   唯一 active 行（部分唯一索引保证至多一条）；过期判定在纯函数。
- * - **node / thread**：Phase 1 表目前没有实体（`node` / `agent_thread` 由迁移
- *   `1790000000211` 建，读面未接），本服务以参数化 SQL 读取最小列集：
+ * - **node / thread**：`node` 仍以参数化 SQL 读最小列集（表无实体）；`agent_thread`
+ *   自切片 3b-1 起有实体与 `EmployeeThreadService`，thread 归属校验与 S 读取统一走
+ *   `EmployeeThreadService.getForEvaluation`：
  *   - thread 必须存在且 `employee_id` / `user_id` 与本次双身份一致，否则按
  *     `MISSING_IDENTITY` fail-closed（details.reasonDetail=`THREAD_IDENTITY_MISMATCH`）；
+ *   - `status='closed'` ⇒ 会话 S 视为空（关闭后不再授予任何能力）；
  *   - node 按 `nodeId` 读取；缺失由纯函数判 `NODE_OWNER_MISMATCH`（details 说明）。
- * - **S（会话层）**：由入参 `sessionCapabilities` / `sessionResourceScope` 显式提供。
- *   会话授予的持久化（按 thread 存 S）属于切片 3b，本轮不发明列。空数组 = 空会话集，
- *   请求能力会得到 `NOT_IN_SESSION`（fail-closed）。
+ * - **S（会话层）**：优先级 ① 显式入参 `sessionCapabilities` / `sessionResourceScope`
+ *   （过渡/测试用，逐字段覆盖）→ ② thread 持久化的 `session_capabilities` /
+ *   `session_resource_scope` → ③ 空（无 thread 且无显式参数时的既有行为）。
+ *   空数组 = 空会话集，请求能力会得到 `NOT_IN_SESSION`（fail-closed）。details
+ *   固定输出 `sessionSource: 'thread' | 'params' | 'empty'` 标明 S 取值来源。
  *
  * ## audit_action
  *
@@ -90,12 +98,6 @@ export function parseSubjectPrincipal(
   return { kind: "invalid" };
 }
 
-interface ThreadRow {
-  id: string;
-  employeeId: string;
-  userId: number;
-}
-
 interface NodeRow {
   id: string;
   capabilityProfile: string;
@@ -115,6 +117,7 @@ export class EmployeeEvaluationService {
     private readonly grantRepo: Repository<EmployeeGrant>,
     @InjectRepository(AuditAction)
     private readonly auditActionRepo: Repository<AuditAction>,
+    private readonly threadService: EmployeeThreadService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -154,28 +157,59 @@ export class EmployeeEvaluationService {
       });
     }
 
-    // thread 归属校验（Phase 1 表无实体，参数化 SQL 读最小列集）。
+    // thread 归属校验 + S 快照读取（切片 3b-1：agent_thread 有实体，读面走
+    // EmployeeThreadService；thread 不存在 / 跨员工 / 跨用户均 MISSING_IDENTITY）。
     let threadIdentityMismatch = false;
     let threadExists = false;
+    let threadSnapshot: EmployeeThreadEvaluationSnapshot | null = null;
     if (params.threadId) {
-      const rows = (await this.dataSource.query(
-        `SELECT "id", "employee_id" AS "employeeId", "user_id" AS "userId"
-           FROM "agent_thread" WHERE "id" = $1`,
-        [params.threadId],
-      )) as ThreadRow[];
-      const thread = rows[0];
-      if (!thread) {
+      threadSnapshot = await this.threadService.getForEvaluation(
+        params.threadId,
+      );
+      if (!threadSnapshot) {
         threadIdentityMismatch = true;
       } else {
         threadExists = true;
-        if (thread.employeeId !== params.employeeId) {
+        if (threadSnapshot.employeeId !== params.employeeId) {
           threadIdentityMismatch = true;
         } else if (parsedSubject.kind !== "user") {
           threadIdentityMismatch = true;
-        } else if (Number(thread.userId) !== parsedSubject.userId) {
+        } else if (Number(threadSnapshot.userId) !== parsedSubject.userId) {
           threadIdentityMismatch = true;
         }
       }
+    }
+
+    // S 来源优先级（切片 3b-1）：显式 params 逐字段优先（过渡/测试），否则取
+    // thread 持久化值（closed ⇒ 空），无 thread 且无显式参数时保持切片 3a 的空集行为。
+    const paramsProvideCapabilities = params.sessionCapabilities !== undefined;
+    const paramsProvideResourceScope =
+      params.sessionResourceScope !== undefined;
+    let sessionCapabilities: string[];
+    let sessionResourceScope: string | null;
+    let sessionSource: "thread" | "params" | "empty";
+    if (paramsProvideCapabilities) {
+      sessionCapabilities = params.sessionCapabilities ?? [];
+      sessionSource = "params";
+    } else if (threadSnapshot) {
+      sessionCapabilities =
+        threadSnapshot.status === "closed"
+          ? []
+          : threadSnapshot.sessionCapabilities;
+      sessionSource = "thread";
+    } else {
+      sessionCapabilities = [];
+      sessionSource = "empty";
+    }
+    if (paramsProvideResourceScope) {
+      sessionResourceScope = params.sessionResourceScope ?? null;
+    } else if (threadSnapshot) {
+      sessionResourceScope =
+        threadSnapshot.status === "closed"
+          ? null
+          : threadSnapshot.sessionResourceScope;
+    } else {
+      sessionResourceScope = null;
     }
 
     // node 快照（缺失时保持 null，由纯函数 fail-closed）。
@@ -217,8 +251,8 @@ export class EmployeeEvaluationService {
             expiryAt: grant.expiryAt,
           }
         : null,
-      sessionCapabilities: params.sessionCapabilities ?? [],
-      sessionResourceScope: params.sessionResourceScope ?? null,
+      sessionCapabilities,
+      sessionResourceScope,
       policyLayers: params.policyLayers ?? null,
       request: {
         capabilityKey: params.capabilityKey,
@@ -255,6 +289,16 @@ export class EmployeeEvaluationService {
         },
       };
     }
+
+    // details.sessionSource 统一覆盖所有分支（含 MISSING_IDENTITY / system 分支），
+    // 便于调用侧与测试断言本次 S 到底取自 thread 持久化、显式 params 还是空集。
+    result = {
+      ...result,
+      details: {
+        ...result.details,
+        sessionSource,
+      },
+    };
 
     // audit_action：只有 actor（employee 行）与可解析 subject 同时存在才落行；
     // 匿名 / 员工不存在无法满足 FK/NOT NULL，按 D-27 不落匿名路径。

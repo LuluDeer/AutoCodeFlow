@@ -6,6 +6,7 @@ import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeTrigger } from "./entities/employee-trigger.entity";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { AuditAction } from "./entities/audit-action.entity";
+import { AgentThread } from "./entities/agent-thread.entity";
 import { Capability } from "../capability/entities/capability.entity";
 import { EmployeeService } from "./employee.service";
 import { EmployeeVersionService } from "./employee-version.service";
@@ -15,6 +16,7 @@ import { EmployeeController } from "./employee.controller";
 import { EmployeeGrantController } from "./employee-grant.controller";
 import { EmployeeGrantService } from "./employee-grant.service";
 import { EmployeeEvaluationService } from "./evaluation/employee-evaluation.service";
+import { EmployeeThreadService } from "./employee-thread.service";
 import { AuditModule } from "../audit/audit.module";
 import { AgentModule } from "../agent/agent.module";
 import { SchedulerModule } from "../scheduler/scheduler.module";
@@ -36,6 +38,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
       EmployeeTrigger,
       EmployeeGrant,
       AuditAction,
+      AgentThread,
       Capability,
     ]),
     AuditModule,
@@ -48,6 +51,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeService,
     EmployeeVersionService,
     EmployeeGrantService,
+    EmployeeThreadService,
     EmployeeEvaluationService,
     EmployeeTriggerService,
     EmployeeRunService,
@@ -56,6 +60,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeService,
     EmployeeVersionService,
     EmployeeGrantService,
+    EmployeeThreadService,
     EmployeeEvaluationService,
     EmployeeTriggerService,
     EmployeeRunService,

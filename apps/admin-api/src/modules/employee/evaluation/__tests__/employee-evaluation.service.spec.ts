@@ -56,11 +56,14 @@ function makeService(state: FakeState) {
       return { identifiers: [{ id: String(state.auditRows.length) }] };
     }),
   };
+  // 切片 3b-1：thread 归属与 S 读取改走 EmployeeThreadService（本单测用同形状桩）。
+  const threadService: any = {
+    getForEvaluation: jest.fn(async (threadId: string) => {
+      return state.threads.find((row) => row.id === threadId) ?? null;
+    }),
+  };
   const dataSource: any = {
     query: jest.fn(async (sql: string, params: unknown[]) => {
-      if (sql.includes("agent_thread")) {
-        return state.threads.filter((row) => row.id === params[0]).slice(0, 1);
-      }
       if (sql.includes('"node"')) {
         return state.nodes.filter((row) => row.id === params[0]).slice(0, 1);
       }
@@ -72,9 +75,10 @@ function makeService(state: FakeState) {
     versionRepo,
     grantRepo,
     auditActionRepo,
+    threadService,
     dataSource,
   );
-  return { service, auditActionRepo, dataSource };
+  return { service, auditActionRepo, dataSource, threadService };
 }
 
 function baseState(): FakeState {
@@ -101,7 +105,18 @@ function baseState(): FakeState {
         expiryAt: null,
       },
     ],
-    threads: [{ id: "thr-1", employeeId: "emp-1", userId: 12 }],
+    threads: [
+      {
+        id: "thr-1",
+        employeeId: "emp-1",
+        userId: 12,
+        employeeVersionId: "ver-1",
+        nodeId: "node-1",
+        status: "active",
+        sessionCapabilities: ["notify.send"],
+        sessionResourceScope: "project:42",
+      },
+    ],
     nodes: [{ id: "node-1", capabilityProfile: "personal", ownerUserId: 12 }],
     auditRows: [],
   };
@@ -246,6 +261,88 @@ describe("EmployeeEvaluationService（假仓储）", () => {
     expect(result.decision).toBe("deny");
     expect(result.reasonCode).toBe("MISSING_IDENTITY");
     expect(result.details.reasonDetail).toBe("THREAD_IDENTITY_MISMATCH");
+  });
+
+  it("thread S 生效：未显式传参时从 thread 读取 → allow + sessionSource=thread", async () => {
+    const state = baseState();
+    const { service } = makeService(state);
+
+    const result = await service.evaluate(
+      params({
+        sessionCapabilities: undefined,
+        sessionResourceScope: undefined,
+      }),
+    );
+
+    expect(result.decision).toBe("allow");
+    expect(result.details.sessionSource).toBe("thread");
+    expect(result.details.sessionCapabilities).toEqual(["notify.send"]);
+    expect(result.details.sessionResourceScope).toBe("project:42");
+  });
+
+  it("thread 已关闭：S 视为空 → NOT_IN_SESSION + sessionSource=thread", async () => {
+    const state = baseState();
+    state.threads[0].status = "closed";
+    const { service } = makeService(state);
+
+    const result = await service.evaluate(
+      params({
+        sessionCapabilities: undefined,
+        sessionResourceScope: undefined,
+      }),
+    );
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("NOT_IN_SESSION");
+    expect(result.details.sessionSource).toBe("thread");
+    expect(result.details.sessionCapabilities).toEqual([]);
+  });
+
+  it("显式 params.sessionCapabilities 优先于已关闭 thread → allow + sessionSource=params", async () => {
+    const state = baseState();
+    state.threads[0].status = "closed";
+    const { service } = makeService(state);
+
+    const result = await service.evaluate(params());
+
+    expect(result.decision).toBe("allow");
+    expect(result.details.sessionSource).toBe("params");
+  });
+
+  it("thread 资源区间生效：thread='project:7' 请求 project:42 → SCOPE_OUT_OF_SESSION_RANGE", async () => {
+    const state = baseState();
+    state.threads[0].sessionResourceScope = "project:7";
+    const { service } = makeService(state);
+
+    const result = await service.evaluate(
+      params({
+        sessionCapabilities: undefined,
+        sessionResourceScope: undefined,
+      }),
+    );
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("SCOPE_OUT_OF_SESSION_RANGE");
+    expect(result.details.sessionSource).toBe("thread");
+  });
+
+  it("thread 不存在 → MISSING_IDENTITY + sessionSource=empty", async () => {
+    const state = baseState();
+    state.threads = [];
+    const { service } = makeService(state);
+
+    const result = await service.evaluate(
+      params({
+        threadId: "thr-missing",
+        sessionCapabilities: undefined,
+        sessionResourceScope: undefined,
+      }),
+    );
+
+    expect(result.decision).toBe("deny");
+    expect(result.reasonCode).toBe("MISSING_IDENTITY");
+    expect(result.details.reasonDetail).toBe("THREAD_IDENTITY_MISMATCH");
+    expect(result.details.sessionSource).toBe("empty");
   });
 
   it("node 缺失 → NODE_OWNER_MISMATCH，审计 node_id 置空避免 FK 失败", async () => {

@@ -38,11 +38,14 @@ import { TypeOrmModule, getRepositoryToken } from "@nestjs/typeorm";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
+import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
 import { EmployeeGrant } from "../src/modules/employee/entities/employee-grant.entity";
 import { AuditAction } from "../src/modules/employee/entities/audit-action.entity";
+import { AgentThread } from "../src/modules/employee/entities/agent-thread.entity";
 import { EmployeeEvaluationService } from "../src/modules/employee/evaluation/employee-evaluation.service";
+import { EmployeeThreadService } from "../src/modules/employee/employee-thread.service";
 import { stableKey } from "../src/modules/capability/scope/merge-rules";
 
 jest.setTimeout(180_000);
@@ -84,6 +87,7 @@ const SCHEMA = `r284ev_${RUN}`;
 const migration209 = new AddEmployeeTables1790000000209();
 const migration211 = new AddDigitalEmployeePhase1Tables1790000000211();
 const migration212 = new CreateAuditAction1790000000212();
+const migration213 = new AddThreadSessionCapabilities1790000000213();
 
 let admin: DataSource;
 let ds: DataSource;
@@ -279,6 +283,7 @@ beforeAll(async () => {
   await migration209.up(qr);
   await migration211.up(qr);
   await migration212.up(qr);
+  await migration213.up(qr);
 
   moduleRef = await Test.createTestingModule({
     imports: [
@@ -289,7 +294,13 @@ beforeAll(async () => {
         username: DB.username,
         password: DB.password,
         database: DB.database,
-        entities: [Employee, EmployeeVersion, EmployeeGrant, AuditAction],
+        entities: [
+          Employee,
+          EmployeeVersion,
+          EmployeeGrant,
+          AuditAction,
+          AgentThread,
+        ],
         synchronize: false,
         installExtensions: false,
         extra: { max: 4, options: `-c search_path=${SCHEMA}` },
@@ -299,9 +310,10 @@ beforeAll(async () => {
         EmployeeVersion,
         EmployeeGrant,
         AuditAction,
+        AgentThread,
       ]),
     ],
-    providers: [EmployeeEvaluationService],
+    providers: [EmployeeThreadService, EmployeeEvaluationService],
   }).compile();
 
   service = moduleRef.get(EmployeeEvaluationService);
