@@ -119,16 +119,16 @@ export default function VersionEditor({
   };
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       {!editable && (
-        <Alert type="info" showIcon message={t('empDetail.editor.readonly')} />
+        <Alert type="info" showIcon title={t('empDetail.editor.readonly')} />
       )}
 
       {capabilitiesLoadError !== null && (
         <Alert
           type="warning"
           showIcon
-          message={t('empDetail.editor.capabilitiesLoadFail')}
+          title={t('empDetail.editor.capabilitiesLoadFail')}
         />
       )}
 
@@ -162,10 +162,10 @@ export default function VersionEditor({
 
       <div>
         <Text strong>{t('empDetail.editor.triggers')}</Text>
-        <Space direction="vertical" size={8} style={{ width: '100%', marginTop: 8 }}>
+        <Space orientation="vertical" size={8} style={{ width: '100%', marginTop: 8 }}>
           {triggers.map((row, index) => (
             <Space key={index} wrap size={8} align="start">
-              <Space direction="vertical" size={4}>
+              <Space orientation="vertical" size={4}>
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   {t('empDetail.editor.trigger.expression')}
                 </Text>
@@ -177,7 +177,7 @@ export default function VersionEditor({
                   style={{ width: 220 }}
                 />
               </Space>
-              <Space direction="vertical" size={4}>
+              <Space orientation="vertical" size={4}>
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   {t('empDetail.editor.trigger.timezone')}
                 </Text>

@@ -226,7 +226,7 @@ export default function EmployeeDetailPage() {
       )}
 
       {archived && (
-        <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={t('empDetail.archivedNotice')} />
+        <Alert type="warning" showIcon style={{ marginBottom: 16 }} title={t('empDetail.archivedNotice')} />
       )}
 
       {employee && (
