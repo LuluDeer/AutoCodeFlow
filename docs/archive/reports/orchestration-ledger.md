@@ -2751,6 +2751,17 @@
 - 运维口径：本机真栈 e2e 需 `DB_DATABASE=autoflow_test` + `ADMIN_TEST_PASS=$INITIAL_ADMIN_PASSWORD`（来自 `apps/admin-api/.env`）+ `--runInBand`；`admin/admin123` 仅 CI 成立。
 - 后续：浏览器层补 state+真实翻页组合；`unknown` 是否需 KPI 入口（快照缺席时）待定；后端谓词 EXPLAIN 仍未做。
 
+### Round 331 — 2026-12-10（全局授权盘点部分索引与计划证据）
+
+- 输入：`r312-grant-inventory-partial-index`。
+- 落地：迁移 220 `idx_agent_approvals_active_session_grants ON agent_approvals ("expiresAt","approvalKey") WHERE scope='session' AND status='granted' AND "revokedAt" IS NULL`；`CONCURRENTLY` + `transaction=false` + 会话级 `statement_timeout` 豁免（**up/down 两侧对称**，down 侧为 lead 复核时补）+ `IF [NOT] EXISTS` 幂等。零业务代码、零 API 变更、零数据行改动。
+- 取舍：不放 `policyFingerprint`（只在 heap 派生、不改选择率）；不建 `(toolName, expiresAt)`（次级低频，先不付第二份写放大）。
+- 证据（第 3 级真 PG，直连 DataSource 不启 AppModule，只允许 `_test` 库）：`test/agent-grant-inventory-index.e2e-spec.ts` 4 例——①索引存在 + `indisvalid=true` + indexdef 列与三谓词；②迁移源码交叉校验（含两侧 timeout 豁免按真实执行语句计 2+2）；③关 seqscan+sort 后递归计划树命中目标索引；④COUNT 形态留证。实测计划 `Limit → Index Only Scan idx_agent_approvals_active_session_grants`；`COUNT(*)` 走既有 `idx_agent_approvals_status_createdAt`（小表偏置，如实记录）。
+- 额外演练：真库 down→up 往返（drop 后 `pg_class` 0 行、up 重建、spec 复绿、up 内 `WHERE NOT indisvalid` 检查为空）。
+- 踩坑：`migration:show` 经 typeorm CLI 不透传 `.env` 连接参数 ⇒ 用 `migration-lock-cli.ts show|up|down`；源码断言不能按裸字符串计 `SET statement_timeout = 0`（注释里也有一次），要按 `queryRunner.query(...)` 形态。
+- 验收：typecheck:api / typecheck:specs / make check 3/3 / migrations.spec 18 / size-caps / check:docs 全 0；索引 spec 4 passed 连跑多次。openapi/api-types/api-reference 零 diff。
+- 未覆盖：生产大表 CONCURRENTLY 构建时长与锁行为、COUNT 是否 index-only、生产库 down 演练。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

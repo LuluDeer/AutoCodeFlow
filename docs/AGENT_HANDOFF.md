@@ -13,6 +13,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 312 轮 · 全局授权盘点部分索引与计划证据）
+
+**一句话：R309/R311 的全局盘点读面此前只有实体 `(status, createdAt)` 通用索引（`createdAt` 对 `ORDER BY expiresAt, approvalKey` 与 `expiresAt > now()` 都用不上），本轮补一条与谓词/排序逐字对齐的部分索引，并用真 PG `EXPLAIN` 证明**会被选中**——不是只证明「已创建」。零业务代码、零 API 变更、零数据行改动。**
+
+- **索引（迁移 220）**：`idx_agent_approvals_active_session_grants ON agent_approvals ("expiresAt", "approvalKey") WHERE scope='session' AND status='granted' AND "revokedAt" IS NULL`。部分谓词覆盖 active 收口；`expiresAt` 左前缀承接范围扫描，`(expiresAt, approvalKey)` 覆盖排序 + LIMIT 分页。
+- **两个「刻意不建」写进注释**：① 不放 `policyFingerprint`——策略态只在 heap 按行派生（`= :fp` / `IS DISTINCT FROM :fp` / 快照缺席），**不改变选择率**，入索引只放体量与每次授权写的放大；② 不建 `(toolName, expiresAt)`——工具名是次级低频筛选，先只付主路径一份写放大，等实测成瓶颈再补。
+- **写入纪律照抄迁移 219**：`transaction = false`（CONCURRENTLY 不能在迁移事务内）+ 会话级 `SET statement_timeout = 0` + `finally RESET`；**up 与 down 两侧都做豁免**（我在复核时补的：down 的 `DROP INDEX CONCURRENTLY` 在大表上同样可能超过连接池 30s，被取消会留下 `indisvalid=false` 残骸）；`IF [NOT] EXISTS` 幂等；不触碰数据行。
+- **证据（真 PG，第 3 级）**：`test/agent-grant-inventory-index.e2e-spec.ts`（194 行 / 142 ncl）直连 `DataSource`（**只允许 `/_test$/` 库**，不启 AppModule 以免拉起 BullMQ/ioredis open handle），同一 `queryRunner` 上 `SET` + `EXPLAIN` + `finally RESET` + `release`。4 例全绿：① `pg_indexes`/`pg_get_indexdef` 存在且 `indisvalid=true`，indexdef 含 `"expiresAt"`、`"approvalKey"`、`WHERE`、三谓词；② **迁移源码交叉校验**（索引名、三谓词、`CREATE INDEX CONCURRENTLY IF NOT EXISTS`、`DROP INDEX CONCURRENTLY IF EXISTS`、`transaction = false`、**up/down 各一处 timeout 豁免按真实执行语句计数=2+2**）——防「测试库手工建了、迁移没写」；③ 关 `enable_seqscan`/`enable_sort` 后递归计划树必须出现目标索引，选到别的索引即红；④ `COUNT(*)` 计划形态留证（不强断 index-only）。
+- **实测计划（autoflow_test）**：
+  - 读面等价查询 ⇒ `Limit → **Index Only Scan** idx_agent_approvals_active_session_grants`；
+  - `COUNT(*)` 同谓词 ⇒ `Aggregate → Index Scan idx_agent_approvals_status_createdAt`（小表统计偏置，**如实记录、不粉饰**：本索引不保证汇总也 index-only）。
+  - `pg_get_indexdef` 实际值：`CREATE INDEX idx_agent_approvals_active_session_grants ON public.agent_approvals USING btree ("expiresAt", "approvalKey") WHERE (((scope)::text = 'session'::text) AND ((status)::text = 'granted'::text) AND ("revokedAt" IS NULL))`。
+- **down→up 往返演练（真库，我独立做的）**：`migration-lock-cli down` ⇒ 日志见 `SET statement_timeout = 0` / `DROP INDEX CONCURRENTLY IF EXISTS` / `RESET` / `DELETE FROM migrations`，随后 `pg_class` 查该索引 **0 行**；`up` 重放 ⇒ `migrations` 落 220、spec 复跑 4/4、计划仍命中目标索引。**迁移自带的 `WHERE NOT indisvalid` 完整性检查在 up 里跑过且为空**。
+- **踩坑（写进流程）**：`npm run migration:show` 走 typeorm CLI 时**不透传 `.env` 连接参数**，本机会连库失败；改用 `DB_DATABASE=autoflow_test npx ts-node -r tsconfig-paths/register src/migration-lock-cli.ts show|up|down`（lock-cli 自带 advisory lock 与 indisvalid 体检）。此外 `SET statement_timeout = 0` 这类字面量在迁移注释里也出现一次，**源码断言不能按裸字符串计数**（我的首版断言就因此红了一次，改为按 `queryRunner.query(\`…\`)` 的真实执行形态计数）。
+- **门禁（本机实测，逐项 exit 0）**：`typecheck:api`、`typecheck:specs`、`make check NO_SYNC=1`（新迁移 + 新 spec）**3/3**、`migrations.spec` **18 passed**（时间戳唯一/类名后缀一致/严格递增）、`check:size-caps`（迁移 22 ncl、spec 142 ncl）、`check:docs`；索引 spec 单文件 **4 passed 连跑多次（1.76s / 1.07s / 1.8s）**，其中多次为我独立复跑。`openapi.json` / `api-types.ts` / `api-reference.md` 本轮**零 diff**（无契约面变化，`check:api-reference` 无需重跑）。
+- **边界与后续**：① **生产大表 `CREATE INDEX CONCURRENTLY` 的构建时长与锁行为未实测**（测试库行数太少；不阻塞写但仍占 IO，上线需按表体积排窗口）；② `COUNT(*)` 是否 index-only 随统计信息漂移，未钉死；③ down 只在测试库演练过，生产未跑；④ 若后续把 `toolName` 过滤做成常用入口，需要重新评估第二份复合索引。
+
 ## 本次交接（2026-12-10 第 311 轮 · 全局授权总览按策略态筛选）
 
 **一句话：R310 那四张「只能看的数字」变成了筛选入口——点「策略已失效」只看 stale 行，再点取消；`GET /agent/grants` 新增可选 `policyState`，**summary 恒定、只有 items 与 total 收窄**，所以点卡片时 KPI 数字不跳。零迁移、零写操作。**
