@@ -2589,6 +2589,15 @@
 - 债收口：capabilities 夹具统一走真实注册（保留唯一负向裸插）；enum-drift 登记 AGENT_POLICY_KEYS。
 - 验收：`precommit` 4/4、`guards:chain` 146/146（400.8s）、10 份真 PG 44/44、四套件全绿；最高 L3 真进程集成。详见[第 291 轮交接](../../AGENT_HANDOFF.md)。
 
+### Round 311 — 2026-12-09（冷启动广播预热、策略快照读面、真 LLM×DB 闭环、批准键修复）
+
+- 输入：`r292-prewarm`、`r292-policy-snapshot-api`、`r292-real-llm`、`r292-acceptance`，显式新模型。
+- A：publisher 预热 + 有界就绪等待；真栈首写 66ms 跟随（反证 5012ms 不跟随），19/19 单测。
+- B：ADMIN-only `GET /agent/policy/snapshot`（source/refreshedAt/fingerprint），5/5 + 426 回归 + OpenAPI 五步链。
+- C：真 LLM×真 PG/Redis 双实例闭环跑通 ask→pending→grant→replay；暴露 binder 二次求值硬拒真实缺陷，按「内部批准键、deny 恒拒、ask 双键相等才放行」修复；真栈 ALL_PASS、员工 webhook 0→1、audit 单行、exactly-once。
+- D：独立验收 diff 逐条符合、116 例全绿、7 闸门 exit 0、密钥卫生 0 命中；401/403 仅静态核对。
+- 验收：`make check` 5/5、`precommit` 4/4、size-caps 961/694；4 提交在 develop 未 push。详见[第 292 轮交接](../../AGENT_HANDOFF.md)。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

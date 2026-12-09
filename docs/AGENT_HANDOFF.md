@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 292 轮 · 冷启动广播预热 / 策略快照读面 / 真 LLM×DB 闭环 / 批准键修复）
+
+**一句话：R291 的 P0 清单全部落地——冷启动首个配置写不再丢广播（66ms vs 反证 5012ms）；新增 ADMIN-only 策略快照读面；真 LLM×真 PG/Redis 双实例闭环首次跑通 ask→pending→grant→replay，并因此暴露并修复了「批准后仍被 binder 硬拒」的真实缺陷（R288 的 notify.send 闭环此前从未真正通过）。**
+
+- **A 冷启动预热**：`ConfigCacheSyncService` 加 `PUBLISHER_READY_TIMEOUT_MS=1500`、`waitPublisherReady()` 测试缝、`onModuleInit` 预热、`publishInvalidate` 有界就绪等待；`markConnecting/markReady` 供单测。19/19 绿；回退等待逻辑 → 红，恢复 → 绿。真栈（双真实 dist + 真 PG/Redis，`artifacts/verification/r292-prewarm-20261209T141616Z/`）：**不做任何热身写**，A 首写 `agent.policy.dangerousRequiresApproval=false`（PUT 13ms），B 在 **66ms** 内跟随（`abDeltaMs=0`，`PUBSUB NUMSUB=4`）；R291 基线反证同场景 5012ms 内不跟随。容器/端口/库已清理。
+- **B 策略快照读面**：`GET /agent/policy/snapshot`（类级 JwtAuthGuard + RolesGuard，方法级 `@Roles(ADMIN)`），DTO 新文件 `apps/admin-api/src/modules/agent/dto/agent-policy-snapshot.dto.ts`；返回 `policy` 三键、`executableSourceGate`、`source:'db'|'env'`、`refreshedAt`、`fingerprint`（复用 `computeApprovalPolicyFingerprint`）、4 个键名。服务作为第 21 个尾部 `@Optional()` 注入，缺席 503 `DEPENDENCY_UNAVAILABLE`。单测 5/5、agent 模块 43 套 426 例回归；OpenAPI 五步链（swagger:export → 9 条英文映射 → api-types → api-reference 346→347 → check）；`docs/operations.md` 新增「策略快照读面」。
+- **C 真 LLM×DB 闭环（`artifacts/verification/r292-real-llm-20261209T143127Z/`，最高第 3 级真进程集成 + 真外部模型）**：Part A——裸旧库 B 基线 `source=env`；首次 PUT `writeRequiresApproval=true` 后 B **4ms** 跟随、指纹一致；401/403/200 矩阵正确；`/v1/models` 解析模型；策略收窄后 `source=db`。Part B——cron 触发 employee_run，真模型调 `notify.send` → `approval pending` + `tool_call awaiting_approval` + 零执行 + 员工 webhook 命中 0；`grant` 后 `notify.send` **ok×1**、approval `consumed`、audit **单行** `ask→success`、过滤后 webhook 恰好 1 次（raw 2 = 审批通知 + 员工通知），`ALL_PASS=true`（session `910a1dac…`，telemetry 4068/877/8144ms）。
+- **C 暴露的真实缺陷与修复（提交 `1fa77c77d`）**：executor 对一次性单先 `approvals.consume()` 再调 handler，binder 的 `assertEmployeeNotifyAllowed` 二次求值仍得 `ask` ⇒ 人工批准后的重放被硬拒（`ASK_PENDING_APPROVAL`）。修复：`ToolInvokeContext` 加内部字段 `approvalKey/approvedApprovalKey`（模型不可注入）；executor 传本次键与已领取键（会话级授权映射为本次键，一次性单保留 verdict 键）；binder deny 恒拒、ask 仅双键相等放行、其余 fail-closed、不读审批存储。单测 92/92（notify 11 + executor 81）、`make check` 5/5、`precommit` 4/4、size-caps 961/694 重签通过。
+- **D 独立验收（`artifacts/verification/r292-acceptance-20261209T151025Z/report.md`）**：diff 逐条符合（唯一观察项：ask 放行不重复落审计，符合既有分工）；4 个 spec **116 例**全绿；7 个闸门全 exit 0；密钥卫生：跟踪产品代码/`.env` 对真实 key 与 `192.168.1.1:3425` 组合 **0 命中**。D 给到单测级，权限矩阵 401/403 为静态核对（200/503 由单测覆盖）。
+- **验收与卫生**：`check:size-caps` 通过（executor 961/694、controller 1078/110）；密钥扫描 0 命中；`.env` 无 diff；`acf-r292*` 容器 0、端口释放；4 个提交均在 develop、**未 push**：`f5e9e4a1f`（A）、`7cf62af69`（B）、`c7804ffad`（ADR-047 R292 补记）、`1fa77c77d`（C 修复）。
+- **过程注意项**：`auto/hy4flash-free` 有采样抖动（同一 persona 有时只回正文不调工具），drive 已改为最多 3 个 cron tick 的重试并保留每轮 attempts 证据；真实 receiver 会同时收到「审批待处理」告警，验收须按员工消息标记过滤，不能断言 raw=0。
+
+**R292 未收口 / 下一轮优先级**
+1. **binder 放行边界写入 ADR**：`approvedApprovalKey` 由 executor 内部注入、模型不可控，建议在 ADR-047/036 补一段「批准键来源与不可伪造」的安全论证（尚未裁决）。
+2. **权限矩阵真栈复验**：D 的 401/403 仅静态 + 单测；建议在真栈补一条未登录/USER/ADMIN 三态 HTTP 断言，升级为集成级证据。
+3. **A 的 destroy/publish 竞态夹具**：D 指出「等待窗口内 destroy」用例反证力有限，建议补 connect 与 publish 交错夹具。
+4. **30s 自刷兜底**仍未真实等待（fake timer 覆盖）；多实例 reload/flush 竞态未测。
+5. **测试夹具复用**：真 LLM 闭环脚本（webhook receiver + 3 tick 重试 + 员工标记过滤）建议抽成可复用 harness，避免每轮重写 drive.cjs。
+
 ## 本次交接（2026-12-09 第 291 轮 · DB 策略同步快照 / 指纹全局同源 / 多实例真栈验收 / 夹具统一）
 
 **一句话：P0 落地——`agent.policy.*` 从「只认 env」变成 DB `system_configs` 真生效的同步策略快照；执行体、收件箱、boundary 三处策略指纹全局同源；双实例真栈证明广播 85ms、首帧 fail-closed、断链反证与四指纹一致，守卫链 146/146。**
