@@ -10,6 +10,15 @@ import {
 export type AgentThreadStatus = "active" | "idle" | "closed";
 
 /**
+ * `agent_thread.principal_kind` 值域（迁移 1790000000217 的
+ * `chk_thread_user_by_principal`）。
+ *
+ * - `user`：登录用户发起的会话锚点 ⇒ `user_id` 必填；
+ * - `system`：无人值守（`employee_run` 等）系统主体 ⇒ `user_id` 必须为 NULL。
+ */
+export type AgentThreadPrincipalKind = "user" | "system";
+
+/**
  * `agent_thread` 表：数字员工会话锚点（ADR-047 §2.3，Phase 1 切片 3b-1）。
  *
  * 一行 = 某员工 × 某使用者的一个会话，创建时锁定 `employee_version_id`
@@ -37,9 +46,27 @@ export class AgentThread {
   @Column({ name: "employee_id", type: "uuid" })
   employeeId: string;
 
-  /** `users.id` 是 integer（迁移 211 §一 类型校正 C-1）。 */
-  @Column({ name: "user_id", type: "int" })
-  userId: number;
+  /**
+   * 主体判别（迁移 1790000000217）：`user` = 登录用户线程（`userId` 必填）；
+   * `system` = 系统主体线程（`userId` 为 NULL，如 `employee_run`）。
+   * 与 `userId` 的可空性由 DB CHECK `chk_thread_user_by_principal` 双向约束。
+   */
+  @Column({
+    name: "principal_kind",
+    type: "varchar",
+    length: 16,
+    default: "user",
+  })
+  principalKind: AgentThreadPrincipalKind;
+
+  /**
+   * `users.id`（integer，迁移 211 §一 类型校正 C-1）。
+   *
+   * 可空：**仅** `principalKind='system'` 时为 NULL（迁移 217 放宽；CHECK 保证
+   * user 线程不会写成 NULL）。
+   */
+  @Column({ name: "user_id", type: "int", nullable: true })
+  userId: number | null;
 
   /** 创建会话时锁定的员工版本（`employee_version.id`，ON DELETE RESTRICT）。 */
   @Column({ name: "employee_version_id", type: "uuid" })

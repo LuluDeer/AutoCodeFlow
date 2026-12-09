@@ -46,6 +46,7 @@ import { DataSource, QueryRunner, Repository } from "typeorm";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeTriggers1790000000210 } from "../src/migrations/1790000000210-AddEmployeeTriggers";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
+import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
 import { EmployeeTrigger } from "../src/modules/employee/entities/employee-trigger.entity";
@@ -359,6 +360,8 @@ beforeAll(async () => {
   await new AddEmployeeTables1790000000209().up(qr);
   await new AddEmployeeTriggers1790000000210().up(qr);
   await new AddDigitalEmployeePhase1Tables1790000000211().up(qr);
+  // R287-B：实体新增主体列，真 TypeORM 查询需要 schema 到 215。
+  await new AddEmployeeGrantSystemPrincipal1790000000215().up(qr);
 
   await qr.query(
     `INSERT INTO "users" ("id", "username")

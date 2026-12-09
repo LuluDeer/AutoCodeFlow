@@ -289,4 +289,91 @@ describe("EmployeeThreadService（假仓储）", () => {
     const defensive = await service.getForEvaluation(thread.id);
     expect(defensive?.sessionCapabilities).toEqual(["notify.send"]);
   });
+
+  // ── R287-C：系统主体线程（迁移 217） ───────────────────────────────────────
+  it("createForSession(system)：不查 users、userId 落 NULL、principalKind=system", async () => {
+    const state = baseState();
+    const { service, dataSource } = makeService(state);
+
+    const thread = await service.createForSession(
+      input({ principalKind: "system", userId: null }),
+    );
+
+    expect(thread).toMatchObject({
+      principalKind: "system",
+      userId: null,
+      employeeId: "emp-1",
+      employeeVersionId: "ver-1",
+      status: "active",
+      sessionCapabilities: ["notify.send"],
+    });
+    // system 路径完全不触发 users 存在性查询（迁移 217 的 CHECK 保证 user_id NULL）。
+    expect(dataSource.query).not.toHaveBeenCalled();
+    const snapshot = await service.getForEvaluation(thread.id);
+    expect(snapshot).toMatchObject({
+      principalKind: "system",
+      userId: null,
+    });
+  });
+
+  it("createForSession：非法 principalKind / system + userId 冲突 → VALIDATION_FAILED（不落行）", async () => {
+    const state = baseState();
+    const { service } = makeService(state);
+
+    await expect(
+      service.createForSession(input({ principalKind: "robot" })),
+    ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
+    await expect(
+      service.createForSession(input({ principalKind: "system", userId: 2 })),
+    ).rejects.toMatchObject({
+      errorCode: "VALIDATION_FAILED",
+      params: expect.objectContaining({
+        detail: expect.stringContaining("must not carry userId"),
+      }),
+    });
+    // user 主体缺省 userId 缺失仍被拒（不因为新列放宽）。
+    await expect(
+      service.createForSession(input({ userId: null })),
+    ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
+    expect(state.threads).toHaveLength(0);
+  });
+
+  it("findBySessionId：按 sessionId 反查求值快照；无 sessionId / 无匹配 → null", async () => {
+    const state = baseState();
+    const { service } = makeService(state);
+    const thread = await service.createForSession(
+      input({ principalKind: "system", userId: null, sessionId: "sess-r287" }),
+    );
+
+    const found = await service.findBySessionId("sess-r287");
+    expect(found).toMatchObject({
+      id: thread.id,
+      principalKind: "system",
+      userId: null,
+      sessionCapabilities: ["notify.send"],
+      sessionResourceScope: "project:42",
+    });
+    expect(await service.findBySessionId(null)).toBeNull();
+    expect(await service.findBySessionId("sess-missing")).toBeNull();
+  });
+
+  it("closeStaleThreads：单条条件 UPDATE 的 RETURNING 行数即返回值（active 谓词由 SQL 承担）", async () => {
+    const state = baseState();
+    const { service, dataSource } = makeService(state);
+    dataSource.query.mockImplementation(
+      async (sql: string, params: unknown[]) => {
+        if (sql.includes('UPDATE "agent_thread"')) {
+          expect(sql).toContain(`t."status" = 'active'`);
+          expect(sql).toContain('s."status" IN (');
+          expect(sql).toContain('RETURNING t."id"');
+          expect(params[0]).toBe(now);
+          return [{ id: "thr-1" }, { id: "thr-2" }];
+        }
+        return state.users.includes(Number(params?.[0])) ? [{ ok: 1 }] : [];
+      },
+    );
+
+    const now = new Date("2026-12-09T09:00:00.000Z");
+    expect(await service.closeStaleThreads(now)).toBe(2);
+  });
 });

@@ -4,8 +4,13 @@ import { DataSource, FindOptionsWhere, Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import { AGENT_TERMINAL_STATUSES } from "../agent/entities/agent-session.entity";
 import { parseResourceScope } from "./evaluation/employee-scope-evaluator";
-import { AgentThread, AgentThreadStatus } from "./entities/agent-thread.entity";
+import {
+  AgentThread,
+  AgentThreadPrincipalKind,
+  AgentThreadStatus,
+} from "./entities/agent-thread.entity";
 import { Employee } from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
 
@@ -41,11 +46,27 @@ import { EmployeeVersion } from "./entities/employee-version.entity";
  * `close` 返回 `boolean`：命中 `status='active'` 行并成功关闭 → `true`；线程不存在、
  * 已关闭、或 `userId` 不匹配命中 0 行 → `false`（**幂等，不抛业务错**）。调用方
  * 可据此区分「本次真正关闭」与「已经关过了」，重复调用安全。
+ *
+ * ## 系统主体（R287-C / 迁移 217）
+ *
+ * `principalKind='system'` 的线程（`employee_run` 等无人值守会话）没有登录用户：
+ * `userId` 必须为 NULL，DB 侧由 `chk_thread_user_by_principal` 双向封闭
+ * （user 必填 / system 必须为空）。**冲突参数（system + userId）按
+ * VALIDATION_FAILED fail-closed 拒绝**，不做「静默丢弃 userId」——那会让调用方
+ * 以为自己写了一行 user 线程，实际落了 system 线程。
+ *
+ * ## 关闭 sweep
+ *
+ * `closeStaleThreads` 是**跨表条件写**（thread.status='active' 且其 session 已终态）：
+ * 谓词与终态写入同一条 SQL，天然幂等、多副本可重复执行（ADR-026）。leader cron
+ * 在 `employee-thread-sweep.service.ts`。
  */
 export interface CreateEmployeeThreadForSessionInput {
   employeeId: string;
-  /** `users.id`（integer）。 */
-  userId: number;
+  /** `users.id`（integer）。`principalKind='system'` 时必须缺省 / NULL。 */
+  userId?: number | null;
+  /** 缺省 `user`（存量语义）；`system` = 系统主体（无 users 行）。 */
+  principalKind?: AgentThreadPrincipalKind;
   /** 未传 = 取 `employee.currentVersionId`；传入则校验归属 + published。 */
   employeeVersionId?: string | null;
   nodeId?: string | null;
@@ -60,7 +81,9 @@ export interface CreateEmployeeThreadForSessionInput {
 export interface EmployeeThreadEvaluationSnapshot {
   id: string;
   employeeId: string;
-  userId: number;
+  /** 系统主体线程为 NULL（`principalKind='system'`）。 */
+  userId: number | null;
+  principalKind: AgentThreadPrincipalKind;
   employeeVersionId: string;
   nodeId: string | null;
   status: AgentThreadStatus;
@@ -159,20 +182,41 @@ export class EmployeeThreadService {
       });
     }
 
-    const userId = input.userId;
-    if (!Number.isSafeInteger(userId) || userId <= 0) {
+    // 主体判别（迁移 217）：system 线程没有 users 行，userId 必须缺省为 NULL。
+    const principalKind: AgentThreadPrincipalKind =
+      input.principalKind === undefined || input.principalKind === null
+        ? "user"
+        : input.principalKind;
+    if (principalKind !== "user" && principalKind !== "system") {
       throw new AppError(ErrorCode.VALIDATION_FAILED, {
-        detail: `userId must be a positive integer (got ${String(userId)})`,
+        detail: `principalKind must be 'user' or 'system' (got ${String(input.principalKind)})`,
       });
     }
-    const userRows = (await this.dataSource.query(
-      `SELECT 1 AS "ok" FROM "users" WHERE "id" = $1 LIMIT 1`,
-      [userId],
-    )) as { ok: number }[];
-    if (userRows.length === 0) {
-      throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
-        detail: `user ${userId} not found`,
-      });
+
+    const hasUserId = input.userId !== undefined && input.userId !== null;
+    if (principalKind === "system") {
+      // 冲突参数 fail-closed（不静默丢弃）：system 线程的 user_id 由 DB CHECK 要求为 NULL。
+      if (hasUserId) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: `principalKind='system' thread must not carry userId (got ${String(input.userId)})`,
+        });
+      }
+    } else {
+      const userId = input.userId;
+      if (!Number.isSafeInteger(userId) || (userId as number) <= 0) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: `userId must be a positive integer (got ${String(userId)})`,
+        });
+      }
+      const userRows = (await this.dataSource.query(
+        `SELECT 1 AS "ok" FROM "users" WHERE "id" = $1 LIMIT 1`,
+        [userId],
+      )) as { ok: number }[];
+      if (userRows.length === 0) {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+          detail: `user ${userId} not found`,
+        });
+      }
     }
 
     const sessionCapabilities = normalizeCapabilityKeys(
@@ -208,7 +252,8 @@ export class EmployeeThreadService {
     const now = new Date();
     const thread = this.threadRepo.create({
       employeeId,
-      userId,
+      principalKind,
+      userId: principalKind === "system" ? null : (input.userId as number),
       employeeVersionId: version.id,
       nodeId: input.nodeId ?? null,
       sessionId: input.sessionId ?? null,
@@ -259,6 +304,7 @@ export class EmployeeThreadService {
         id: true,
         employeeId: true,
         userId: true,
+        principalKind: true,
         employeeVersionId: true,
         nodeId: true,
         status: true,
@@ -266,20 +312,102 @@ export class EmployeeThreadService {
         sessionResourceScope: true,
       },
     });
-    if (!thread) return null;
-    return {
-      id: thread.id,
-      employeeId: thread.employeeId,
-      userId: Number(thread.userId),
-      employeeVersionId: thread.employeeVersionId,
-      nodeId: thread.nodeId ?? null,
-      status: thread.status,
-      sessionCapabilities: Array.isArray(thread.sessionCapabilities)
-        ? thread.sessionCapabilities.filter(
-            (key): key is string => typeof key === "string",
-          )
-        : [],
-      sessionResourceScope: thread.sessionResourceScope ?? null,
-    };
+    return thread ? toEvaluationSnapshot(thread) : null;
   }
+
+  /**
+   * R287-C：按 `session_id` 反查会话锚点（**求值侧的会话 → thread 回退通道**）。
+   *
+   * `employee_run` 的求值调用方（`ToolBinderService` / `ToolExecutorService`）手上
+   * 只有 `sessionId`（来自工具执行上下文），而 S 的权威来源是 thread 行。本方法
+   * 让求值侧不必在 agent 域引入 employee 的读面。
+   *
+   * 一个 session 理论上只有一行 thread（`createForSession` 在 execute 里每会话
+   * 调用一次）。**不做「取最新一条」的兜底**：若历史数据出现多行，按 id 升序取
+   * 第一行（最早的锚点），并在返回里如实暴露——多行本身是异常数据，不该被
+   * 「取最新」掩盖成正常路径。
+   */
+  async findBySessionId(
+    sessionId: string | null | undefined,
+  ): Promise<EmployeeThreadEvaluationSnapshot | null> {
+    if (typeof sessionId !== "string" || sessionId.trim().length === 0) {
+      return null;
+    }
+    const thread = await this.threadRepo.findOne({
+      where: { sessionId },
+      order: { id: "ASC" },
+    });
+    return thread ? toEvaluationSnapshot(thread) : null;
+  }
+
+  /**
+   * R287-C：**线程关闭 sweep** —— 关联会话已终态、线程仍 `active` 的条件写。
+   *
+   * ## 为什么是「跨表条件写」而不是「先查后逐行 close」
+   *
+   * ① 单条 `UPDATE … FROM` 让谓词与终态写入在同一语句里求值，扫描与写之间的
+   *    并发变化（会话刚终态 / 线程刚被人手工关闭）由 PG 重新求值，天然幂等；
+   * ② 逐行 `close()` 在大表上是 N 次往返 + N 个竞态窗口，且每次都要重新断言
+   *    `status='active'`；
+   * ③ 本语句**只命中** `thread.status='active'` 且 session 终态的行 ⇒ 活跃会话的
+   *    线程一行都不会被动（ADR-026 条件写纪律）。
+   *
+   * ## 为什么 join 用 `INNER JOIN` 而不是 `LEFT JOIN … IS NULL`
+   *
+   * 线程的 `session_id` 可空（迁移 211 允许），无会话关联的线程**没有任何终态依据**：
+   * `INNER JOIN` 让这些行天然不命中，不需要额外谓词，也不会被误判成「会话已结束」。
+   *
+   * @param now 可注入时钟（e2e 断言用）：`closed_at` 与谓词无时间关系，仅用于写入值。
+   * @returns 实际被置 closed 的行数（affected 口径）。
+   */
+  async closeStaleThreads(now: Date = new Date()): Promise<number> {
+    const terminal = AGENT_TERMINAL_STATUSES;
+    const params: unknown[] = [now, ...terminal];
+    const statusPlaceholders = terminal
+      .map((_, idx) => `$${idx + 2}`)
+      .join(", ");
+    const raw = await this.dataSource.query(
+      `UPDATE "agent_thread" AS t
+          SET "status" = 'closed',
+              "closed_at" = $1,
+              "updated_at" = $1
+         FROM "agent_sessions" AS s
+        WHERE s."id" = t."session_id"
+          AND t."status" = 'active'
+          AND s."status" IN (${statusPlaceholders})
+        RETURNING t."id"`,
+      params,
+    );
+    // pg 驱动对 `UPDATE … RETURNING` 的返回形状随客户端版本不同：
+    // TypeORM 在这里实测返回 `[rows, rowCount]`（见 R287-C e2e 的反证：
+    // 直接取 `raw.length` 会把 4 行误报成 2）。兼容两种形状，只认 RETURNING 行。
+    const rows: { id: string }[] =
+      Array.isArray(raw) && Array.isArray(raw[0])
+        ? (raw[0] as { id: string }[])
+        : (raw as { id: string }[]);
+    return rows.length;
+  }
+}
+
+/** 实体行 → 求值读面（元素级防御：jsonb 里的非字符串元素被丢弃）。 */
+function toEvaluationSnapshot(
+  thread: AgentThread,
+): EmployeeThreadEvaluationSnapshot {
+  const rawUserId = thread.userId;
+  return {
+    id: thread.id,
+    employeeId: thread.employeeId,
+    userId:
+      rawUserId === null || rawUserId === undefined ? null : Number(rawUserId),
+    principalKind: thread.principalKind ?? "user",
+    employeeVersionId: thread.employeeVersionId,
+    nodeId: thread.nodeId ?? null,
+    status: thread.status,
+    sessionCapabilities: Array.isArray(thread.sessionCapabilities)
+      ? thread.sessionCapabilities.filter(
+          (key): key is string => typeof key === "string",
+        )
+      : [],
+    sessionResourceScope: thread.sessionResourceScope ?? null,
+  };
 }

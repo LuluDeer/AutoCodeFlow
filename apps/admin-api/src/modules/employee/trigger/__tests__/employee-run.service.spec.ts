@@ -6,6 +6,7 @@ import { EmployeeVersion } from "../../entities/employee-version.entity";
 import { EmployeeTrigger } from "../../entities/employee-trigger.entity";
 import { Capability } from "../../../capability/entities/capability.entity";
 import { EmployeeRunService } from "../employee-run.service";
+import { EmployeeThreadService } from "../../employee-thread.service";
 import { AgentSessionService } from "../../../agent/runtime/agent-session.service";
 import { AuditService } from "../../../audit/audit.service";
 import {
@@ -30,7 +31,8 @@ const makeRepos = () => ({
 describe("EmployeeRunService", () => {
   let service: EmployeeRunService;
   let repos: ReturnType<typeof makeRepos>;
-  let sessions: { create: jest.Mock };
+  let sessions: { create: jest.Mock; finish: jest.Mock };
+  let threads: { createForSession: jest.Mock };
   let queue: { add: jest.Mock };
   let audit: { log: jest.Mock };
 
@@ -53,7 +55,13 @@ describe("EmployeeRunService", () => {
 
   beforeEach(async () => {
     repos = makeRepos();
-    sessions = { create: jest.fn(async () => ({ id: "sess-1" })) };
+    sessions = {
+      create: jest.fn(async () => ({ id: "sess-1" })),
+      finish: jest.fn(async () => undefined),
+    };
+    threads = {
+      createForSession: jest.fn(async () => ({ id: "thr-1" })),
+    };
     queue = { add: jest.fn(async () => undefined) };
     audit = { log: jest.fn(async () => undefined) };
 
@@ -70,6 +78,7 @@ describe("EmployeeRunService", () => {
           useValue: repos.capabilityRepo,
         },
         { provide: AgentSessionService, useValue: sessions },
+        { provide: EmployeeThreadService, useValue: threads },
         { provide: "BullQueue_agent-jobs", useValue: queue },
         { provide: AuditService, useValue: audit },
       ],
@@ -135,8 +144,80 @@ describe("EmployeeRunService", () => {
           principal: "system:employee_trigger",
           capability: "employee.run",
           sessionId: "sess-1",
+          threadId: "thr-1",
         }),
       }),
+    );
+  });
+
+  it("(d1b) 会话锚点：建会话后、入队前落 system 线程（版本锁定 + S + 项目区间）", async () => {
+    seedEmployee({ projectId: "proj-42" });
+    seedVersion({ capabilitySet: ["browser", "notify.send"] });
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+      { key: "notify.send" } as Capability,
+    ]);
+
+    const order: string[] = [];
+    sessions.create.mockImplementation(async () => {
+      order.push("session");
+      return { id: "sess-1" };
+    });
+    threads.createForSession.mockImplementation(async () => {
+      order.push("thread");
+      return { id: "thr-1" };
+    });
+    queue.add.mockImplementation(async () => {
+      order.push("queue");
+      return undefined;
+    });
+
+    const result = await service.execute(trigger);
+    expect(result).toEqual({ status: "ran", sessionId: "sess-1" });
+    expect(order).toEqual(["session", "thread", "queue"]);
+    expect(threads.createForSession).toHaveBeenCalledWith({
+      employeeId: "emp-1",
+      employeeVersionId: "v1",
+      sessionId: "sess-1",
+      principalKind: "system",
+      sessionCapabilities: ["browser", "notify.send"],
+      sessionResourceScope: "project:proj-42",
+    });
+  });
+
+  it("(d1c) 会话锚点失败 → fail-closed：session 置 failed、不入队、不写审计、抛错", async () => {
+    seedEmployee();
+    seedVersion();
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+    threads.createForSession.mockRejectedValue(
+      new Error("agent_thread unavailable"),
+    );
+
+    await expect(service.execute(trigger)).rejects.toThrow(
+      "agent_thread unavailable",
+    );
+    expect(sessions.finish).toHaveBeenCalledWith(
+      "sess-1",
+      "failed",
+      expect.objectContaining({
+        errorMessage: expect.stringContaining("agent_thread unavailable"),
+      }),
+    );
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("(d1d) 无 projectId 的员工：会话区间为 global", async () => {
+    seedEmployee({ projectId: null });
+    seedVersion();
+    repos.capabilityRepo.find.mockResolvedValue([
+      { key: "browser" } as Capability,
+    ]);
+    await service.execute(trigger);
+    expect(threads.createForSession).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionResourceScope: "global" }),
     );
   });
 

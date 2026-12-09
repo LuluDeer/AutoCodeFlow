@@ -43,6 +43,8 @@ import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
+import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
+import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
 import { EmployeeGrant } from "../src/modules/employee/entities/employee-grant.entity";
@@ -249,6 +251,10 @@ beforeAll(async () => {
   await migration211.up(qr);
   await migration212.up(qr);
   await migration213.up(qr);
+  // R287-B：实体新增主体列，真 TypeORM 全列查询要求 schema 到 215。
+  await new AddEmployeeGrantSystemPrincipal1790000000215().up(qr);
+  // R287-C：AgentThread 实体新增 principal_kind，查询/写入需 schema 到 217。
+  await new AddThreadSystemPrincipal1790000000217().up(qr);
 
   moduleRef = await Test.createTestingModule({
     imports: [

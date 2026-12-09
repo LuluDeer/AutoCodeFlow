@@ -16,6 +16,7 @@ import { Employee } from "../entities/employee.entity";
 import { EmployeeVersion } from "../entities/employee-version.entity";
 import { EmployeeTrigger } from "../entities/employee-trigger.entity";
 import { Capability } from "../../capability/entities/capability.entity";
+import { EmployeeThreadService } from "../employee-thread.service";
 import type { MissedPeriodsMeta } from "./missed-periods.util";
 
 /** 用户目标缺省文案（任务书 §3.5：`params.goal` 缺省「按岗位职责执行本次任务」）。 */
@@ -30,9 +31,26 @@ const DEFAULT_GOAL = "按岗位职责执行本次任务";
  *  2. 校验 `capability_set` 每个 key 在能力表存在——任一不存在即本次执行失败
  *     （fail-closed），不建会话；
  *  3. 建 `kind="employee_run"` 会话：persona 走 context，用户目标走 `context.instruction`；
- *  4. 入 `agent-jobs` 队列；
- *  5. 写审计：`actor=employee:<id>`、`principal=system:employee_trigger`、
+ *  4. **落 `agent_thread` 锚点**（R287-C：principal_kind='system'、锁定版本、会话级
+ *     S = 版本能力集、资源区间 = 员工项目快照），失败则 fail-closed（见下）；
+ *  5. 入 `agent-jobs` 队列；
+ *  6. 写审计：`actor=employee:<id>`、`principal=system:employee_trigger`、
  *     `capability=employee.run`（AuditService payload 无这几个字段，落 detail）。
+ *
+ * ## 线程落库失败时的取舍（fail-closed）
+ *
+ * 顺序刻意是 **建会话 → 建线程 → 入队 → 审计**：绝不让队列里出现一个「没有会话
+ * 锚点」的 job（求值侧会退回过渡语义 S=E，等于绕过 thread 的会话级授予）。
+ * 线程写入失败时本方法抛错，且**先调用 `sessions.finish(session.id, 'failed')`**
+ * 把刚建的会话条件写为 failed（ADR-026 条件写；已终态者不覆盖）——不留 pending
+ * 孤儿会话、不入队、不写 `employee.run` 审计。触发器 `EmployeeTriggerService` 的
+ * catch 会推进 nextRunAt 并 warn，下一拍重试。
+ *
+ * 取舍：不做「线程创建失败但仍让会话跑」的 fail-open（那会让每一次求值都退回
+ * 无 thread 的过渡分支，锚点形同虚设）；也不做 `@Transactional` 把建会话/建线程
+ * 包成一个事务——`sessions.create()` 是另一模块的服务，它内部还写 agent_events，
+ * 在外部套事务会跨越模块边界并改变事件写入的原子性口径。选「条件写置 failed +
+ * 抛错」，代价是留下一条 failed 会话行（可审计、可排查），不是半成品在途任务。
  *
  * 审计走 @Optional 注入（同 EmployeeVersionService 先例）：单测缺席时降级为仅日志。
  */
@@ -48,6 +66,7 @@ export class EmployeeRunService {
     @InjectRepository(Capability)
     private readonly capabilityRepo: Repository<Capability>,
     private readonly sessions: AgentSessionService,
+    private readonly threads: EmployeeThreadService,
     @InjectQueue(AGENT_QUEUE_NAME)
     private readonly queue: Queue<AgentJobData>,
     @Optional()
@@ -150,6 +169,43 @@ export class EmployeeRunService {
       scope: {},
     });
 
+    // R287-C：会话锚点必须在入队前落定——线程写入失败 ⇒ fail-closed，不把
+    // 「没有锚点」的 session 丢给 worker（求值侧会退回 S=E 过渡语义）。
+    let threadId: string | null = null;
+    try {
+      const thread = await this.threads.createForSession({
+        employeeId: employee.id,
+        employeeVersionId: version.id,
+        sessionId: session.id,
+        principalKind: "system",
+        sessionCapabilities: capabilitySet,
+        sessionResourceScope: employee.projectId
+          ? `project:${employee.projectId}`
+          : "global",
+      });
+      threadId = thread.id;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      // 条件写置 failed（已终态者不覆盖）；会话清理失败也不能掩盖原始根因。
+      try {
+        await this.sessions.finish(session.id, "failed", {
+          errorMessage: `employee_run 会话锚点创建失败：${message}`,
+        });
+      } catch (cleanupErr: unknown) {
+        this.logger.warn(
+          `employee_run ${session.id} failed-session cleanup failed: ` +
+            (cleanupErr instanceof Error
+              ? cleanupErr.message
+              : String(cleanupErr)),
+        );
+      }
+      this.logger.warn(
+        `employee trigger ${trigger.id} run aborted: agent_thread anchor ` +
+          `creation failed for session ${session.id}: ${message}`,
+      );
+      throw err;
+    }
+
     await this.queue.add(
       "run",
       { sessionId: session.id, reason: "trigger:cron" },
@@ -163,6 +219,7 @@ export class EmployeeRunService {
         principal: "system:employee_trigger",
         capability: "employee.run",
         sessionId: session.id,
+        threadId,
         versionId: version.id,
         triggerId: trigger.id,
         cronExpression: trigger.cronExpression,
