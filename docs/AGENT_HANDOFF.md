@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-09 第 285 轮 · Phase 1 会话 S / 节点状态机 / 私人记忆 / 审计查询面）
+
+**一句话：Phase 1 的会话级 S 持久化、personal 节点状态机、private 记忆隔离与 audit_action 查询 API 一并落地；四个真 PG e2e 全绿，OpenAPI 重生成 296 路径 / 346 操作 / 384 schemas；守卫链继续保持 **146/146 全绿**。**
+
+- **Phase 1 3b-1：agent_thread 会话锚点与 S 持久化（`a0efbf9c`）**：
+  - 迁移 `1790000000213` 给 `agent_thread` 增 `session_capabilities jsonb NOT NULL DEFAULT '[]'` 与 `session_resource_scope varchar(256) NULL`；实体/`EmployeeThreadService`：创建线程时锁定 `employee_version_id`（版本必须属于员工且 published），S 必须 ⊆ 员工版本能力集，资源区间语法校验；关闭走条件写 active→closed + closedAt。
+  - `EmployeeEvaluationService` 在 threadId 有值时从线程读 S（closed⇒S=[]；thread 的 employee/user 必须匹配），显式 `sessionCapabilities/sessionResourceScope` 优先用于过渡，`details.sessionSource` 归因。真 PG e2e **9/9**（版本锁定、S 越岗拒绝、关闭后 NOT_IN_SESSION、同 thread allow、跨用户 MISSING_IDENTITY、迁移 213 可重复 up/down）。
+- **Phase 1 4a：personal 节点注册/状态机（`0cc672f2`）**：
+  - 新 `NodeModule`（实体/DTO/Service/Controller）映射迁移 211 的 `node` 表。设备指纹唯一索引幂等：同 owner 重复注册复用行并轮换 `sha256(machineToken)`，不同 owner 409 fail-closed；`machine_token_hash` 列 `select:false`（默认读集不投影）；heartbeat 仅 owner 条件写；online↔offline → orphaned → revoked（ADMIN，revoked 不可恢复）。真 PG e2e **16/16**、单测 17/17；app.module 已在集成提交接线。
+- **Phase 1 5：私人记忆 private 域（`2264e626`）**：
+  - 新 `MemoryModule`：写入固定 `scope='private'` / `owner_user_id=当前用户` / team+thread NULL；list/search SQL 同时带 `employee_id + owner_user_id + scope='private'` 谓词（先过滤后召回），LIKE 元字符转义；删除按 `rowCount` 判 0 行并统一 404 `MEMORY_NOT_FOUND`（不泄露存在性），ADMIN 无旁路。真 PG e2e **9/9**（A 写 B 读零结果、同员工跨用户/同用户跨员工隔离、ADMIN 仅自己、body 传 ownerUserId 400）；实现中发现并修掉 TypeORM `query()` 返回 `[rows,rowCount]` 导致跨用户 DELETE 误判 200 的真缺陷。
+- **Phase 1 审计查询面（`061c2ea0`）**：`GET /audit-actions`（ADMIN-only）支持 employeeId/principalId/capabilityId/decision/reasonCode/时间窗过滤，page/pageSize（默认 50 上限 200），`createdAt DESC,id DESC`；id 字符串化、argsHash 仅摘要。真 PG e2e **15/15**、单测 14/14；`audit_logs` append-only 语义未动。
+- **集成与契约（`6f354076` + `552cb764`）**：app.module 注册 Node/Memory 模块；atlas 补 node/memory 模块索引与文档（29/29 模块）；真 PG/Redis（169 迁移）重导出 `openapi.json` **296 路径 / 346 操作 / 384 schemas**（新增 audit-actions/nodes/memories 9 路径 10 操作），api-types/api-reference/openapi-en-map 两轮 sha256 逐字节一致；REST 地图 **46 controller / 38 前缀 / 346 操作 / 296 路径**；response-schema 基线 320→330（95.4%）。`node dist/main.js` 真实启动冒烟：health live 200，`/api/nodes/mine`、`/api/audit-actions`、`POST /api/employees/:id/memories` 无 token 均 401。
+- **验收**：最终 HEAD `16726de4`。`test:api` **720 suites / 11382 passed / 16 skipped（49s）**；`test:web` **533 files / 4266 passed / 1 skipped（133s）**；`test:node` 98 suites / 2511 / 14（28s）；`test:python` exit 0（coverage 89.68%）；`check:precommit` **4/4 PASS（84s）**；`test:guards:chain` **146/146 段 / 20 批（393.8s，exit 0）**。反证 4 组全部真红后字节级还原：删 thread S 读取→evaluator 2 红；删 heartbeat owner 校验→node e2e 1 红；删 memory owner_user_id 谓词→memory e2e 6 红；删 audit `@Roles(ADMIN)`→audit e2e 1 红；恢复后 27/27、16/16、9/9、15/15 全绿。
+- **提交（develop，未 push，共 7 个）**：`a0efbf9c` thread/S · `0cc672f2` node · `2264e626` memory · `061c2ea0` audit API · `6f354076` 集成/契约 · `552cb764` node DTO 文案+OpenAPI 重生成 · `16726de4` R285 四个真 PG 夹具时区豁免。最终 HEAD 工作区干净。
+- **AI key 卫生**：7 个提交 diff `sk-magpie-key` 0 命中，无 `.env` 变更。
+
+**R285 未收口 / 下一轮优先级**
+1. **Phase 1 3b-2：把求值链接进真实执行路径**：`AgentRuntimeService`/`ToolExecutorService` 的 employee 会话应在创建/恢复时写 `agent_thread`（携带 S/资源区间），工具调用前调用 `EmployeeEvaluationService`；`ASK_PENDING_APPROVAL` 接审批流、`result_status` 回填；`system:schedule` 系统主体授权行（当前 fail-closed NO_GRANT）。
+2. **Phase 1 4b：节点生命周期接线**：桌面端 personal 注册/心跳接入；心跳超时 sweep → offline；`node ↔ executors` 桥接（ADR-047 C-2 拍板）；用户注销先 orphaned 再删（`owner_user_id ON DELETE SET NULL` 与 personal CHECK 的张力）。
+3. **Phase 1 5b：记忆接入 Agent 上下文**：private 记忆写入/检索接入员工会话；跨用户红队第二轮；pgvector 仍待 Phase 2（`memory.embedding` 未建）。
+4. **审计面 UI**：`audit_action` 查询 API 已有，admin-web 尚无页面/页签；建议员工详情下增加「求值审计」或审计页新 Tab + 真机 L4。
+5. **E-02 owner 灰度**：E-01 已收口；按 `autoflow_task_log_cross_subject_read_total{outcome="compat_allowed"}` 观察后切 owner + SUNSET。
+6. **未覆盖**：A 无 HTTP/runtime 接线；B 无桌面端/真机；C 无 UI/Agent 上下文；D 无页面；全部子片仅为服务层真 PG 集成（最高第 3 级），未做浏览器 L4。
+
 ## 本次交接（2026-12-09 第 284 轮 · Phase 1 求值核心 / 员工授权 UI / 并发锁 / 时间口径决策）
 
 **一句话：Phase 1 求值核心（E∩G∩S + 四层策略 + audit_action）已落真库；员工授权管理页真机 L4 通过；发布 vs 授权用 `pg_advisory_xact_lock` 串行化；audit_logs 时间口径真 PG 盘点后决定「保持 naive + 统一 UTC 写入口径」；顺手修掉 `test:sop` 存量红，守卫链首次 **146/146 全绿**。**
