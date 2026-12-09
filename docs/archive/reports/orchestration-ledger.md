@@ -2739,6 +2739,18 @@
 - 验收：admin-web 全量 vitest **4336 passed / 1 skipped**（基线 4330/1）；`typecheck:web`、eslint、size-caps（基线未编辑）、web-type-drift（187 处不变）、lint:i18n、check:docs、`make check NO_SYNC=1` 全 0。
 - 后续：浏览器层补 toolName 过滤 / 真实翻页 / 空态 / 错误态重试；`pageSize` 深链 1..100 与 UI 三档口径统一；R309 遗留 EXPLAIN 索引评估。
 
+### Round 330 — 2026-12-10（全局授权总览按策略态筛选）
+
+- 输入：`r311-grant-inventory-policy-filter`。
+- 后端：`GET /agent/grants` 新增可选 `policyState`（`@IsIn`，非法 400）；`summary` 恒定按 username/toolName 统计全集（`summarize()` 不接 state），`items` 与响应 `total` 吃过滤（`total` 改用受限 QB 的 `clone().getCount()`，不再复用 `summary.total`）。谓词：快照可用 current⇒`= :fp`、stale⇒`IS DISTINCT FROM :fp`（含 NULL 指纹）、unknown⇒`1=0`；快照缺席 unknown⇒无谓词、current/stale⇒`1=0`；未传⇒无谓词。`agent.controller.ts` 零 diff。
+- 前端：`agentApi` 加 `policyState?`（未传不拼 query）；URL 状态加 `policyState`（非法值忽略）；KPI 卡改原生 `<button>`（`aria-pressed` + 激活边框/底色，键盘可达），「生效授权」清除、「策略一致/已失效」toggle、「24h 内到期」故意不可点；可关 Tag「策略状态：已失效 ×」；空态区分有无筛选；点「重置」一并清 state。
+- size-caps 逼迫拆分：`AgentGrantsPage.tsx` 组件函数体 338 > 300 ⇒ 外提 `pages/agent-grants/{GrantKpiCards,GrantFilters,GrantColumns,shared}`，主页面 ncl 183 / 函数体 187；未用 ALLOW、未改基线。
+- 证据：后端单测 15 passed（SQL 片段 + total/summary 分离 + DTO 400）；真栈 e2e 9 passed / 2.7s（三态 items/total、三次 summary 完全相同、AND 组合、非法 400、①–⑥ 回归）；页面单测 15 passed；浏览器第 4 级 6 passed 连跑多次（点卡捕获 `policyState=stale` + 表格剩 1 行 + KPI 不变；关 Tag 回三行）。
+- 反假绿：前端去掉请求里的 `policyState` ⇒ 单测 3 failed + 浏览器 1 failed；lead 独立把 `IS DISTINCT FROM` 改 `<>` ⇒ 真栈 ⑦ failed（NULL 指纹行丢失），还原后 9 passed。
+- 验收：admin-web 全量 vitest 4345/1；`modules/agent` 128 suites / 1640 passed；make check 7/7；size-caps / api-i18n(2621) / api-reference(302, 枚举 40) / web-type-drift(187) / lint:i18n(zh/en 5425) / docs 全 0；OpenAPI 链重生成（`policyState` 入参数，`api-types` 同步）。
+- 运维口径：本机真栈 e2e 需 `DB_DATABASE=autoflow_test` + `ADMIN_TEST_PASS=$INITIAL_ADMIN_PASSWORD`（来自 `apps/admin-api/.env`）+ `--runInBand`；`admin/admin123` 仅 CI 成立。
+- 后续：浏览器层补 state+真实翻页组合；`unknown` 是否需 KPI 入口（快照缺席时）待定；后端谓词 EXPLAIN 仍未做。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

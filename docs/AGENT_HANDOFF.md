@@ -13,6 +13,25 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 311 轮 · 全局授权总览按策略态筛选）
+
+**一句话：R310 那四张「只能看的数字」变成了筛选入口——点「策略已失效」只看 stale 行，再点取消；`GET /agent/grants` 新增可选 `policyState`，**summary 恒定、只有 items 与 total 收窄**，所以点卡片时 KPI 数字不跳。零迁移、零写操作。**
+
+- **契约（后端）**：Query 新增 `policyState?: 'current' | 'stale' | 'unknown'`（`@IsIn` + trim `@Transform`，非法值 400 不静默吞）；`summary` **永远**按 `username`/`toolName` 统计全集（`summarize()` 签名不接 state，注释写明「故意不吃这个过滤」）；`items` 与响应 `total` 吃过滤，`total` 改用受限 QB 的 `clone().getCount()`，**不再复用 `summary.total`**（两者现在可以不同，DTO 描述已改）。`agent.controller.ts` 零 diff。
+- **谓词口径（与 `classifyGrantPolicyState` 逐分支等价）**：快照可用时 `current` ⇒ `a."policyFingerprint" = :fp`、`stale` ⇒ **`IS DISTINCT FROM :fp`（含 NULL 指纹行）**、`unknown` ⇒ `1 = 0`（此态不可达）；快照缺席时 `unknown` ⇒ 不加谓词（全部 active）、`current`/`stale` ⇒ `1 = 0`；未传 ⇒ 不加谓词（R309 行为逐字不变）。
+- **前端**：`agentApi.getAgentGrantInventory` 加 `policyState?`（未传不拼 query）；URL 状态新增 `policyState`（非法值 `normalizePolicyState` 归一为 undefined，不留脏 state、不回写抖动）；KPI 卡改**原生 `<button type="button">`**（`aria-pressed`、激活态边框/底色，键盘 Tab+Enter/Space 可用），「策略一致」⇒ current、「策略已失效」⇒ stale、「生效授权」⇒ 清除（激活态=无 state）、**「24h 内到期」故意不可点**（后端无该过滤维度，不假装能筛）；再点同卡 toggle 回全部；切换一律 `page` 回 1 且保留 `username`/`toolName`；表格上方出现可关闭 Tag「策略状态：已失效 ×」；空态区分「没有符合筛选的授权」/「没有生效中的免审授权」。
+- **两处按 lead 追加的口径**：① `GrantKpiCards` 的可点卡合并样式 `{ ...cardStyle, textAlign:'left', font:'inherit', color:'inherit', width:'100%' }`——原生 button 会被 UA 默认样式居中并与右侧 div 卡字体不一致，浏览器例里用**计算样式断言**（`textAlign ∈ {left,start}` 且非 center、`paddingLeft>0`、四卡等宽同行等高）兜住，不靠肉眼；② 点「重置」同时清掉 `policyState`（否则管理员点了重置却还只看 stale），单测⑮钉死。
+- **size-caps 逼出来的一次拆分**：加完筛选后 `AgentGrantsPage.tsx` 组件函数体 **338 > 300** 上限（后端切片跑 `check:size-caps` 时先暴露）。页面已拆成编排层 + `pages/agent-grants/`：`GrantKpiCards.tsx`（卡组，ncl 68）、`GrantFilters.tsx`（草稿/查询/重置/Tag，60）、`GrantColumns.tsx`（列定义，89）、`shared.ts`（类型与纯函数，28）；主页面 **ncl 183 / 组件函数体 187 < 300**。**未用行内 `ALLOW:`、未改基线 json。**
+- **证据（分层，互不代替）**：
+  - **后端单测**（第 2 级，fake QB 录制 SQL）：2 suites / **15 passed**——三态谓词 SQL 与参数、`IS DISTINCT FROM` 形态、快照缺席三分支、未传无谓词；`total` 与 `summary.total` 分离（stale 时 3 vs 2）；DTO `weird`/空串 400、三合法值通过。
+  - **真栈 e2e**（第 3 级，真 AppModule + 真 PG `autoflow_test` + 真 Redis + supertest）：`test/agent-grants-inventory-http.e2e-spec.ts` **9 passed / 2.7s**——⑦三态 items/total 收窄且**三次 summary 完全相同**（`{total:3,current:1,stale:2,unknown:0,expiringSoon:1}`，stale 含 NULL 指纹行、unknown 恒 0）；⑧与 username/toolName 是 AND 关系、summary 仍按二者全集；⑨非法值 400 且不回显入参；①–⑥ R309 原样通过。
+  - **前端页面单测**（第 2 级，mock api）：**15 passed**（R310 的 6 例 + ⑦点卡带 `policyState` 且 page=1、⑧深链 current、⑨深链 weird 忽略、⑩关 Tag、⑪生效授权清除、⑫24h 卡不是 button、⑬summary 恒定、⑭切 state 保留 username、⑮重置清 state）。
+  - **浏览器**（第 4 级，真实 `vite build` + `vite preview` 端口 4176）：在 R311 例上追加——点「策略已失效」卡 ⇒ `expect.poll` 捕获真实请求 URL 含 `policyState=stale`、表格只剩 stale 行与 `共 1 条`、**KPI 数字仍 3/2/1/1**；关筛选 Tag ⇒ 请求不带 `policyState`、三行回来、`共 3 条`。全量 **6 passed 连跑多次（21.2 / 21.9 / 21.3 / 21.8s），其中两次为我独立复跑**。
+- **反假绿（两侧各做）**：① 前端把页面请求里的 `policyState` 临时去掉 ⇒ 页面单测 **3 failed**、浏览器例 **1 failed**，还原复绿；② 我独立把后端 `IS DISTINCT FROM` 改成 `<>` ⇒ 真栈 e2e **⑦ failed**（NULL 指纹行从 stale 集合消失，`Received + 0`），还原后 **9 passed**——这轮「stale 含 NULL」这条最容易被写错的语义有牙。
+- **运维口径（写进流程）**：本机跑真栈 e2e 需要 `set -a; . ./.env; set +a` 后 `DB_DATABASE=autoflow_test ADMIN_TEST_PASS="$INITIAL_ADMIN_PASSWORD"` + `--runInBand`。测试库 admin 口令是环境种子，`admin/admin123`（CI 约定）在本机**不成立**；不设 `ADMIN_TEST_PASS` 会 9 例全挂在 `loginAsAdmin` 的 401。
+- **门禁（本机实测，逐项 exit 0）**：`typecheck:api`、`typecheck:specs`、`modules/agent` 回归 **128 suites / 1640 passed**、admin-web 全量 vitest **4345 passed / 1 skipped**（基线 4336，+9）、`typecheck:web`、改动文件 eslint、`make check NO_SYNC=1` **7/7 PASS**、`check:size-caps`（拆后无违例）、`check:api-i18n`（2621 节点）、`check:api-reference`（302 路径、枚举新鲜度 40 处）、`check:web-type-drift`（187 处不变）、`lint:i18n`（zh/en 各 **5425** 键）、`check:docs`。
+- **边界与后续**：① `policyState` 与真实翻页（page/pageSize）组合未在浏览器层断言（页面单测覆盖参数正确性，夹具只有单页）；② `unknown` 策略态**没有 KPI 卡入口**（快照可用时不可达，只能经深链/Tag 触达），是否要在快照缺席时把「未知」卡也做成可点，留给后续确认；③ 视觉对齐用计算样式与矩形断言，无像素级截图 diff；④ 后端谓词未做 EXPLAIN，R309 遗留的索引评估仍未做。
+
 ## 本次交接（2026-12-10 第 310 轮 · 全局免审授权总览页）
 
 **一句话：R309 的只读面 `GET /agent/grants` 从「只有契约」变成「ADMIN 点得进去的控制台页面」——新 `/agent-grants` 独立页一屏看全生效中的会话级免审授权：四张策略态汇总卡、发起人/工具名筛选、服务端分页，行内直达会话审批 tab；纯只读，零后端改动、零迁移、零新依赖。**
