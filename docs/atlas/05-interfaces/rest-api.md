@@ -93,7 +93,10 @@
 | POST | `/employees/:id/grants/batch-revoke` | JWT+ADMIN | 批量撤销授权（≤200 用户；事务内先懒失效到期行、缺失 user 400 `VALIDATION_FAILED` 零写入；同批重提幂等跳过，响应 `{revoked,skipped,revokedGrantIds,skippedUserIds}`） |
 | GET | `/employees/:id/usage` | JWT+ADMIN | 员工使用情况（会话数 / 使用人数 / allow·ask·deny 决策分布 / 最近会话；`from`/`to` 窗口默认近 30 天、上限 366 天，越界 400 `VALIDATION_FAILED`；`limit` 默认 20 上限 50） |
 | GET | `/employees/:id/usage/export` | JWT+ADMIN | 使用情况 CSV 导出（窗口同上，`limit` 上限 10 000；截断走 `X-Result-Truncated`/`X-Result-Limit`；写审计 `employee.usage.export`） |
-| GET | `/employees/:id/triggers` | JWT+ADMIN | 员工定时计划（仅 `enabled=true`；字段 `id/kind/cronExpression/timezone/enabled/nextRunAt/lastRunAt`；`nextRunAt ASC NULLS LAST, createdAt ASC`；无触发器 `[]`；员工不存在 404 `EMPLOYEE_NOT_FOUND`） |
+| GET | `/employees/:id/triggers` | JWT+ADMIN | 员工定时计划（默认仅 `enabled=true`；`?includeDisabled=true` 返回全部含已停用行，按 `enabled DESC, nextRunAt ASC NULLS LAST, createdAt ASC`；字段 `id/kind/cronExpression/timezone/enabled/nextRunAt/lastRunAt`；无触发器 `[]`；员工不存在 404 `EMPLOYEE_NOT_FOUND`） |
+| POST | `/employees/:id/triggers/:triggerId/disable` | JWT+ADMIN | 停用定时计划（200；幂等，重复停用不写审计；不改 `lastRunAt`/`nextRunAt`；trigger 不属于该员工 404 `EMPLOYEE_TRIGGER_NOT_FOUND`；审计 `employee.trigger.disable`） |
+| POST | `/employees/:id/triggers/:triggerId/enable` | JWT+ADMIN | 启用定时计划（200；已启用幂等；从停用恢复时重算 `nextRunAt`，非法 cron 409 `EMPLOYEE_TRIGGER_INVALID_CRON` 零副作用；审计 `employee.trigger.enable`） |
+| POST | `/employees/:id/triggers/:triggerId/run-now` | JWT+ADMIN | 立即运行一次（201；返回 `{status:"ran"\|"skipped",sessionId?}`；不推进调度拍、不改 `nextRunAt`/`lastRunAt`；skipped 也写审计 `employee.trigger.run`） |
 | GET | `/employees/:id/runs` | JWT+ADMIN | 员工最近运行（只查 `agent_thread.employee_id=:id` 且 `agent_sessions.kind='employee_run'`，不串员工/`employee_chat`；`createdAt DESC`；默认 20 上限 100；行 `sessionId/threadId/status/title/triggerSource/createdAt/lastActiveAt`，信封 `{data,total,page,pageSize}`） |
 
 ## 员工工位（employee-desk，[employee-desk 契约](../../plan/employee-desk-v3.md)｜[v2 演示旅程](../../plan/employee-desk-v2.md)）

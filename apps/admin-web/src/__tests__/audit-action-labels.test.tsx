@@ -63,6 +63,12 @@ const GRANT_REQUEST_REJECT = 'employee.grant.request.reject';
 const GRANT_REQUEST_CREATE_KEY = 'audit.action.employee_grant_request_create';
 const GRANT_REQUEST_APPROVE_KEY = 'audit.action.employee_grant_request_approve';
 const GRANT_REQUEST_REJECT_KEY = 'audit.action.employee_grant_request_reject';
+const TRIGGER_ENABLE = 'employee.trigger.enable';
+const TRIGGER_DISABLE = 'employee.trigger.disable';
+const TRIGGER_RUN = 'employee.trigger.run';
+const TRIGGER_ENABLE_KEY = 'audit.action.employee_trigger_enable';
+const TRIGGER_DISABLE_KEY = 'audit.action.employee_trigger_disable';
+const TRIGGER_RUN_KEY = 'audit.action.employee_trigger_run';
 
 const makeLog = (over: Record<string, unknown>) => ({
   id: 1,
@@ -235,6 +241,48 @@ describe('员工授权申请审计动作标签（employee-grant-request-v1 §2.2
     expect(zhDict[GRANT_REQUEST_APPROVE_KEY]).toBe('批准员工授权申请');
     expect(zhDict[GRANT_REQUEST_REJECT_KEY]).toBe('拒绝员工授权申请');
     for (const key of [GRANT_REQUEST_CREATE_KEY, GRANT_REQUEST_APPROVE_KEY, GRANT_REQUEST_REJECT_KEY]) {
+      expect(enDict[key]).toBeTruthy();
+      expect(enDict[key]).not.toBe(key);
+    }
+  });
+});
+
+describe('员工定时运行控制审计动作标签（employee-trigger-control-v1 §2.2 B-4）', () => {
+  beforeEach(() => {
+    mockedClient.get.mockReset().mockImplementation(((url: unknown) => {
+      if (String(url).startsWith('/audit/actions')) {
+        return Promise.resolve({ actions: [] });
+      }
+      return Promise.resolve({
+        data: [
+          makeLog({ id: 1, action: TRIGGER_ENABLE }),
+          makeLog({ id: 2, action: TRIGGER_DISABLE }),
+          makeLog({ id: 3, action: TRIGGER_RUN }),
+        ],
+        total: 3,
+      });
+    }) as never);
+  });
+
+  it('审计列表把启用 / 停用 / 立即运行渲染为本地化标签，不露出原始 action code', async () => {
+    renderPage();
+
+    expect(await screen.findByText('启用员工定时计划')).toBeTruthy();
+    expect(screen.getByText('停用员工定时计划')).toBeTruthy();
+    expect(screen.getByText('立即运行员工定时计划')).toBeTruthy();
+    expect(screen.queryByText(TRIGGER_ENABLE)).toBeNull();
+    expect(screen.queryByText(TRIGGER_DISABLE)).toBeNull();
+    expect(screen.queryByText(TRIGGER_RUN)).toBeNull();
+  });
+
+  it('三条词条在 zh / en 成对存在，且值不是键名本身', () => {
+    const zhDict = zh as unknown as Record<string, string>;
+    const enDict = en as unknown as Record<string, string>;
+
+    expect(zhDict[TRIGGER_ENABLE_KEY]).toBe('启用员工定时计划');
+    expect(zhDict[TRIGGER_DISABLE_KEY]).toBe('停用员工定时计划');
+    expect(zhDict[TRIGGER_RUN_KEY]).toBe('立即运行员工定时计划');
+    for (const key of [TRIGGER_ENABLE_KEY, TRIGGER_DISABLE_KEY, TRIGGER_RUN_KEY]) {
       expect(enDict[key]).toBeTruthy();
       expect(enDict[key]).not.toBe(key);
     }

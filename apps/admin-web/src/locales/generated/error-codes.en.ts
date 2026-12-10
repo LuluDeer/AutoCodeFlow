@@ -123,6 +123,8 @@ export default {
   'err.EMPLOYEE_NOT_FOUND': 'Employee {{employeeId}} not found',
   'err.EMPLOYEE_NOT_PUBLISHED': 'Employee {{employeeId}} is not published and cannot start a session',
   'err.EMPLOYEE_QUOTA_EXCEEDED': 'Quota exceeded for employee {{employeeId}} ({{rule}}: {{used}}/{{limit}})',
+  'err.EMPLOYEE_TRIGGER_INVALID_CRON': 'Scheduled trigger {{triggerId}} has an unparseable cron expression: {{cronExpression}}',
+  'err.EMPLOYEE_TRIGGER_NOT_FOUND': 'Scheduled trigger {{triggerId}} does not exist for employee {{employeeId}}',
   'err.EMPLOYEE_VERSION_NOT_DRAFT': 'Only draft versions can be modified (action: {{action}})',
   'err.EMPLOYEE_VERSION_NOT_FOUND': 'Employee version {{versionId}} not found',
   'err.EVENT_OUTBOUND_SSRF_BLOCKED': 'URL rejected by SSRF policy: {{message}}',

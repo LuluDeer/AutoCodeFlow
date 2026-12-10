@@ -1,7 +1,7 @@
 /**
- * R351 切片 B · `EmployeeTriggerPanel` 组件回归（契约 §2.2）。
+ * `EmployeeTriggerPanel` 组件回归：R351 只读视图 + R352 定时运行控制（契约 §2.2）。
  *
- * 覆盖：
+ * R351 覆盖：
  * ① 加载态：请求在途渲染骨架，不渲染表格；
  * ② 两表渲染：定时计划（cron / 时区 / 启用状态 / 下次运行 / 上次运行）与
  *    最近运行（状态 / 标题 / 触发来源 / 创建时间）；
@@ -9,9 +9,25 @@
  * ④ 错误重试：reject ⇒ StateError + 重试；第二次成功后两表出现；
  * ⑤ 分页参数：第 2 页以 {page:2,pageSize:20} 重新请求；
  * ⑥ 非 ADMIN 403：由 error state 表现，不抛整页。
+ *
+ * R352 覆盖：
+ * ⑦ 停用：只弹确认不发请求；取消不发；确认后 payload 为 (employeeId,triggerId)，
+ *    成功刷新 triggers+runs + toast，行状态切到「已停用」并出现「启用」入口；
+ * ⑧ 启用：payload 正确、成功刷新 + toast；
+ * ⑨ 立即运行 ran / skipped：payload 正确，ran toast 并在最近运行出现新行；
+ *    skipped toast 明确且不伪造运行行；
+ * ⑩ 失败：showApiError、不刷新、原行状态保留（onOk 拒绝 ⇒ 确认框保留）；
+ * ⑪ 读取必须带 { includeDisabled: true }（R352 裁决，R351 默认行为不变）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  waitFor,
+  act,
+} from '@testing-library/react';
 import '../i18n';
 import EmployeeTriggerPanel from '../pages/employee-detail/EmployeeTriggerPanel';
 import {
@@ -19,13 +35,24 @@ import {
   type EmployeeRunListResponse,
   type EmployeeTrigger,
 } from '../api/employees';
+import { showApiError } from '../utils/error';
+import { Modal as confirmModal } from '../utils/modal';
+import { message } from '../utils/toast';
 
 vi.mock('../api/employees', () => ({
   employeesApi: {
     getEmployeeTriggers: vi.fn(),
     getEmployeeRuns: vi.fn(),
+    disableEmployeeTrigger: vi.fn(),
+    enableEmployeeTrigger: vi.fn(),
+    runEmployeeTriggerNow: vi.fn(),
   },
 }));
+
+vi.mock('../utils/error', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../utils/error')>();
+  return { ...actual, showApiError: vi.fn() };
+});
 
 // jsdom 缺失 antd 依赖的浏览器 API，先行补齐（既有页面测试先例）
 const g = globalThis as Record<string, unknown>;
@@ -51,6 +78,10 @@ if (!window.matchMedia) {
 
 const mockedGetTriggers = vi.mocked(employeesApi.getEmployeeTriggers);
 const mockedGetRuns = vi.mocked(employeesApi.getEmployeeRuns);
+const mockedDisable = vi.mocked(employeesApi.disableEmployeeTrigger);
+const mockedEnable = vi.mocked(employeesApi.enableEmployeeTrigger);
+const mockedRunNow = vi.mocked(employeesApi.runEmployeeTriggerNow);
+const mockedShowApiError = vi.mocked(showApiError);
 
 const TRIGGERS: EmployeeTrigger[] = [
   {
@@ -107,10 +138,15 @@ function runPage(
 beforeEach(() => {
   mockedGetTriggers.mockReset().mockResolvedValue(TRIGGERS);
   mockedGetRuns.mockReset().mockResolvedValue(runPage());
+  mockedDisable.mockReset().mockResolvedValue(TRIGGERS[0]);
+  mockedEnable.mockReset().mockResolvedValue(TRIGGERS[1]);
+  mockedRunNow.mockReset().mockResolvedValue({ status: 'ran', sessionId: 'run-x' });
+  mockedShowApiError.mockClear();
 });
 
 afterEach(() => {
   cleanup();
+  confirmModal.destroyAll();
   vi.restoreAllMocks();
 });
 
@@ -138,8 +174,8 @@ describe('EmployeeTriggerPanel（R351 · 定时运行）', () => {
 
     // 定时计划列：时区 / 启用状态 / 下次运行 / 上次运行（null ⇒ 从未）
     expect(screen.getAllByText('Asia/Shanghai').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('是')).toBeTruthy();
-    expect(screen.getByText('否')).toBeTruthy();
+    expect(screen.getByText('已启用')).toBeTruthy();
+    expect(screen.getByText('已停用')).toBeTruthy();
     expect(screen.getByText('从未')).toBeTruthy();
 
     // 最近运行列：状态 / 标题 / 触发来源 / 创建时间
@@ -157,7 +193,9 @@ describe('EmployeeTriggerPanel（R351 · 定时运行）', () => {
       document.querySelector('[data-testid="employee-trigger-row-trg-1"]'),
     ).toBeTruthy();
 
-    expect(mockedGetTriggers).toHaveBeenCalledWith('emp-1');
+    expect(mockedGetTriggers).toHaveBeenCalledWith('emp-1', {
+      includeDisabled: true,
+    });
     expect(mockedGetRuns).toHaveBeenCalledWith('emp-1', {
       page: 1,
       pageSize: 20,
@@ -243,5 +281,180 @@ describe('EmployeeTriggerPanel（R351 · 定时运行）', () => {
 
     expect(await screen.findByTestId('state-error')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
+  });
+});
+
+describe('EmployeeTriggerPanel（R352 · 定时运行控制）', () => {
+  it('⑦ 停用：只弹确认不发请求；取消不发；确认后 payload 正确并刷新 + toast', async () => {
+    const confirmSpy = vi.spyOn(confirmModal, 'confirm');
+    const successSpy = vi.spyOn(message, 'success');
+    mockedGetTriggers
+      .mockReset()
+      .mockResolvedValueOnce(TRIGGERS)
+      .mockResolvedValueOnce([
+        { ...TRIGGERS[0], enabled: false },
+        TRIGGERS[1],
+      ]);
+    mockedDisable.mockResolvedValue({ ...TRIGGERS[0], enabled: false });
+
+    render(<EmployeeTriggerPanel employeeId="emp-1" />);
+    expect(await screen.findByText('0 9 * * *')).toBeTruthy();
+    expect(
+      screen.getByTestId('employee-trigger-enabled-trg-1').getAttribute('data-enabled'),
+    ).toBe('true');
+
+    fireEvent.click(screen.getByTestId('employee-trigger-disable-trg-1'));
+
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    const props = confirmSpy.mock.calls[0][0];
+    expect(String(props.title)).toContain('确认停用');
+    expect(props.okText).toBe('停用');
+    expect(props.okButtonProps?.danger).toBe(true);
+    expect(mockedDisable).not.toHaveBeenCalled();
+
+    // 取消：不发请求、不刷新。
+    props.onCancel?.();
+    expect(mockedDisable).not.toHaveBeenCalled();
+    expect(mockedGetTriggers).toHaveBeenCalledTimes(1);
+
+    // 确认：payload = (employeeId, triggerId)，成功后重拉两表并切状态。
+    await act(async () => {
+      await props.onOk?.();
+    });
+    expect(mockedDisable).toHaveBeenCalledWith('emp-1', 'trg-1');
+    await waitFor(() => expect(mockedGetTriggers).toHaveBeenCalledTimes(2));
+    expect(mockedGetRuns).toHaveBeenCalledTimes(2);
+    expect(successSpy).toHaveBeenCalledWith('定时计划已停用');
+    expect(
+      screen.getByTestId('employee-trigger-enabled-trg-1').getAttribute('data-enabled'),
+    ).toBe('false');
+    expect(screen.getByTestId('employee-trigger-enable-trg-1')).toBeTruthy();
+    expect(screen.queryByTestId('employee-trigger-disable-trg-1')).toBeNull();
+  });
+
+  it('⑧ 启用：确认后 payload 正确、刷新并 toast', async () => {
+    const confirmSpy = vi.spyOn(confirmModal, 'confirm');
+    const successSpy = vi.spyOn(message, 'success');
+    mockedGetTriggers
+      .mockReset()
+      .mockResolvedValueOnce(TRIGGERS)
+      .mockResolvedValueOnce([
+        TRIGGERS[0],
+        { ...TRIGGERS[1], enabled: true, nextRunAt: '2026-12-12T10:30:00.000Z' },
+      ]);
+    mockedEnable.mockResolvedValue({ ...TRIGGERS[1], enabled: true });
+
+    render(<EmployeeTriggerPanel employeeId="emp-1" />);
+    await screen.findByText('30 18 * * 1-5');
+    expect(
+      screen.getByTestId('employee-trigger-enabled-trg-2').getAttribute('data-enabled'),
+    ).toBe('false');
+
+    fireEvent.click(screen.getByTestId('employee-trigger-enable-trg-2'));
+
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    const props = confirmSpy.mock.calls[0][0];
+    expect(String(props.title)).toContain('确认启用');
+    expect(props.okText).toBe('启用');
+
+    await act(async () => {
+      await props.onOk?.();
+    });
+    expect(mockedEnable).toHaveBeenCalledWith('emp-1', 'trg-2');
+    await waitFor(() => expect(mockedGetTriggers).toHaveBeenCalledTimes(2));
+    expect(successSpy).toHaveBeenCalledWith('定时计划已启用');
+    expect(
+      screen.getByTestId('employee-trigger-enabled-trg-2').getAttribute('data-enabled'),
+    ).toBe('true');
+    expect(screen.getByTestId('employee-trigger-disable-trg-2')).toBeTruthy();
+  });
+
+  it('⑨ 立即运行 ran：payload 正确、刷新两表并出现新运行行', async () => {
+    const confirmSpy = vi.spyOn(confirmModal, 'confirm');
+    const successSpy = vi.spyOn(message, 'success');
+    const newRun = {
+      sessionId: 'run-new',
+      threadId: 'thread-new',
+      status: 'pending',
+      title: '小美 · 定时执行',
+      triggerSource: 'cron:employee_trigger',
+      createdAt: '2026-12-10T12:00:00.000Z',
+      lastActiveAt: null,
+    };
+    mockedGetRuns
+      .mockReset()
+      .mockResolvedValueOnce(runPage())
+      .mockResolvedValueOnce(
+        runPage({ data: [newRun, ...runPage().data], total: 3 }),
+      );
+    mockedRunNow.mockResolvedValue({ status: 'ran', sessionId: 'run-new' });
+
+    render(<EmployeeTriggerPanel employeeId="emp-1" />);
+    await screen.findByText('日报生成');
+
+    fireEvent.click(screen.getByTestId('employee-trigger-run-now-trg-1'));
+
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    const props = confirmSpy.mock.calls[0][0];
+    expect(String(props.title)).toContain('确认立即运行');
+    expect(props.okText).toBe('立即运行');
+
+    await act(async () => {
+      await props.onOk?.();
+    });
+    expect(mockedRunNow).toHaveBeenCalledWith('emp-1', 'trg-1');
+    await waitFor(() => expect(mockedGetRuns).toHaveBeenCalledTimes(2));
+    expect(mockedGetTriggers).toHaveBeenCalledTimes(2);
+    expect(successSpy).toHaveBeenCalledWith('已触发立即运行');
+    expect(await screen.findByText('小美 · 定时执行')).toBeTruthy();
+    expect(screen.getByText('待启动')).toBeTruthy();
+  });
+
+  it('⑩ 立即运行 skipped：toast 明确且不伪造运行行，仍刷新两表', async () => {
+    const confirmSpy = vi.spyOn(confirmModal, 'confirm');
+    const warningSpy = vi.spyOn(message, 'warning');
+    mockedRunNow.mockResolvedValue({ status: 'skipped' });
+
+    render(<EmployeeTriggerPanel employeeId="emp-1" />);
+    await screen.findByText('日报生成');
+
+    fireEvent.click(screen.getByTestId('employee-trigger-run-now-trg-2'));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await confirmSpy.mock.calls[0][0].onOk?.();
+    });
+    expect(mockedRunNow).toHaveBeenCalledWith('emp-1', 'trg-2');
+    expect(warningSpy).toHaveBeenCalledWith('已跳过：员工或版本未发布');
+    await waitFor(() => expect(mockedGetRuns).toHaveBeenCalledTimes(2));
+    expect(mockedGetTriggers).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('小美 · 定时执行')).toBeNull();
+  });
+
+  it('⑪ 动作失败：showApiError、不刷新、原行状态保留且 onOk 拒绝（确认框保留）', async () => {
+    const confirmSpy = vi.spyOn(confirmModal, 'confirm');
+    const boom = new Error('boom');
+    mockedDisable.mockRejectedValue(boom);
+
+    render(<EmployeeTriggerPanel employeeId="emp-1" />);
+    await screen.findByText('0 9 * * *');
+
+    fireEvent.click(screen.getByTestId('employee-trigger-disable-trg-1'));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    const props = confirmSpy.mock.calls[0][0];
+    const onOk = props.onOk as () => Promise<void>;
+
+    await act(async () => {
+      await expect(onOk()).rejects.toBe(boom);
+    });
+
+    expect(mockedShowApiError).toHaveBeenCalledWith(boom, '停用定时计划失败');
+    // 失败路径零刷新：仍停在首屏那一次读取。
+    expect(mockedGetTriggers).toHaveBeenCalledTimes(1);
+    expect(mockedGetRuns).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByTestId('employee-trigger-enabled-trg-1').getAttribute('data-enabled'),
+    ).toBe('true');
+    expect(screen.getByTestId('employee-trigger-disable-trg-1')).toBeTruthy();
   });
 });

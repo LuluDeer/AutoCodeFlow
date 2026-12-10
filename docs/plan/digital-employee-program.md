@@ -452,6 +452,10 @@ personal:online ──锁屏/退出──▶ personal:offline
 > [employee-trigger-visibility-v1.md](employee-trigger-visibility-v1.md)——员工详情页
 > 显示定时计划与最近 `employee_run` 运行记录（只读）；把已实现的调度器变成可运营、可观测
 > 的能力。
+>
+> **M13（2026-12-10）**：定时运行控制切片「员工定时运行控制 v1」契约见
+> [employee-trigger-control-v1.md](employee-trigger-control-v1.md)——ADMIN 停用/启用
+> 单条定时计划、立即运行一次，全部留审计；把 R351 的只读面板变成可运营动作面。
 
 **范围**
 

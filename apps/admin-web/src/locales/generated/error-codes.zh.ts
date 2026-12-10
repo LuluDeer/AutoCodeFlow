@@ -123,6 +123,8 @@ export default {
   'err.EMPLOYEE_NOT_FOUND': '员工 {{employeeId}} 不存在',
   'err.EMPLOYEE_NOT_PUBLISHED': '员工 {{employeeId}} 未发布，不能发起会话',
   'err.EMPLOYEE_QUOTA_EXCEEDED': '员工 {{employeeId}} 的配额已用尽（{{rule}}：{{used}}/{{limit}}）',
+  'err.EMPLOYEE_TRIGGER_INVALID_CRON': '定时计划 {{triggerId}} 的 cron 表达式无法解析出下一次触发时间：{{cronExpression}}',
+  'err.EMPLOYEE_TRIGGER_NOT_FOUND': '员工 {{employeeId}} 的定时计划 {{triggerId}} 不存在',
   'err.EMPLOYEE_VERSION_NOT_DRAFT': '仅草稿版本可执行此操作（当前动作：{{action}}）',
   'err.EMPLOYEE_VERSION_NOT_FOUND': '员工版本 {{versionId}} 不存在',
   'err.EVENT_OUTBOUND_SSRF_BLOCKED': 'URL 被 SSRF 策略拒绝：{{message}}',

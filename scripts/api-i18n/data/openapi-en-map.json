@@ -2504,5 +2504,12 @@
   "请求处理的申请数": "Number of requests processed",
   "批量批准授权申请（逐条独立事务，可部分成功）": "Batch approve grant requests (one independent transaction per item; partial success allowed)",
   "批量拒绝授权申请（逐条独立事务，可部分成功）": "Batch reject grant requests (one independent transaction per item; partial success allowed)",
-  "按员工名/岗位大小写不敏感子串过滤；trim 后空串等价不过滤": "Case-insensitive substring filter on employee name/title; blank after trim means no filter"
+  "按员工名/岗位大小写不敏感子串过滤；trim 后空串等价不过滤": "Case-insensitive substring filter on employee name/title; blank after trim means no filter",
+  "ran = 已建 employee_run 会话并入队；skipped = 员工/版本非 published，未发起执行": "ran = an employee_run session was created and enqueued; skipped = employee/version is not published, so no run was started",
+  "status=ran 时新建的 employee_run 会话 ID；skipped 时该键不存在": "employee_run session ID created when status=ran; the key is absent when skipped",
+  "触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行）": "Trigger configuration list (default only enabled=true; includeDisabled=true includes disabled rows)",
+  "true 时返回该员工全部触发器（含已停用，按 enabled DESC）；缺省/false 时只返回 enabled=true（R351 语义）": "When true, return all triggers of the employee (including disabled, ordered by enabled DESC); default/false returns only enabled=true (R351 semantics)",
+  "停用定时计划（幂等；不修改 nextRunAt/lastRunAt）": "Disable a scheduled trigger (idempotent; does not change nextRunAt/lastRunAt)",
+  "启用定时计划（幂等；重算 nextRunAt；非法 cron 409）": "Enable a scheduled trigger (idempotent; recomputes nextRunAt; invalid cron returns 409)",
+  "立即运行一次定时计划（不推进调度拍，不改 nextRunAt/lastRunAt）": "Run a scheduled trigger immediately (does not advance the schedule tick or change nextRunAt/lastRunAt)"
 }

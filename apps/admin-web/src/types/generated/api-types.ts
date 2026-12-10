@@ -2621,10 +2621,61 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 触发器配置列表 */
+        /** 触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行） */
         get: operations["EmployeeController_getTriggers"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/triggers/{triggerId}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停用定时计划（幂等；不修改 nextRunAt/lastRunAt） */
+        post: operations["EmployeeController_disableTrigger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/triggers/{triggerId}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启用定时计划（幂等；重算 nextRunAt；非法 cron 409） */
+        post: operations["EmployeeController_enableTrigger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/triggers/{triggerId}/run-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 立即运行一次定时计划（不推进调度拍，不改 nextRunAt/lastRunAt） */
+        post: operations["EmployeeController_runTriggerNow"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9106,6 +9157,18 @@ export interface components {
             nextRunAt?: string | null;
             /** @description IANA 时区，例如 Asia/Shanghai */
             timezone: string;
+        };
+        EmployeeTriggerRunNowResponseDto: {
+            /**
+             * Format: uuid
+             * @description status=ran 时新建的 employee_run 会话 ID；skipped 时该键不存在
+             */
+            sessionId?: string;
+            /**
+             * @description ran = 已建 employee_run 会话并入队；skipped = 员工/版本非 published，未发起执行
+             * @enum {string}
+             */
+            status: "ran" | "skipped";
         };
         EmployeeUsageDecisionCountsDto: {
             /** @description 允许（allow）决策条数 */
@@ -17510,7 +17573,10 @@ export interface operations {
     };
     EmployeeController_getTriggers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description true 时返回该员工全部触发器（含已停用，按 enabled DESC）；缺省/false 时只返回 enabled=true（R351 语义） */
+                includeDisabled?: boolean;
+            };
             header?: never;
             path: {
                 id: string;
@@ -17525,6 +17591,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeTriggerDto"][];
+                };
+            };
+        };
+    };
+    EmployeeController_disableTrigger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                triggerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTriggerDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_enableTrigger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                triggerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTriggerDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_runTriggerNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                triggerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTriggerRunNowResponseDto"];
                 };
             };
         };

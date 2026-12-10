@@ -187,6 +187,7 @@ export default {
   'empDetail.triggers.col.enabled': '启用状态',
   'empDetail.triggers.col.nextRunAt': '下次运行',
   'empDetail.triggers.col.lastRunAt': '上次运行',
+  'empDetail.triggers.col.actions': '操作',
   'empDetail.triggers.col.status': '状态',
   'empDetail.triggers.col.title': '标题',
   'empDetail.triggers.col.triggerSource': '触发来源',
@@ -195,8 +196,8 @@ export default {
   'empDetail.triggers.emptyTriggers': '该员工没有定时计划',
   'empDetail.triggers.error': '定时运行加载失败',
   'empDetail.triggers.retry': '重试',
-  'empDetail.triggers.yes': '是',
-  'empDetail.triggers.no': '否',
+  'empDetail.triggers.enabledState.enabled': '已启用',
+  'empDetail.triggers.enabledState.disabled': '已停用',
   'empDetail.triggers.never': '从未',
   'empDetail.triggers.status.pending': '待启动',
   'empDetail.triggers.status.running': '运行中',
@@ -205,6 +206,28 @@ export default {
   'empDetail.triggers.status.failed': '失败',
   'empDetail.triggers.status.cancelled': '已取消',
   'empDetail.triggers.total': '共 {{total}} 条',
+
+  // 定时运行控制（employee-trigger-control-v1 §2.2 B）。
+  'empDetail.triggers.actions.enable': '启用',
+  'empDetail.triggers.actions.disable': '停用',
+  'empDetail.triggers.actions.runNow': '立即运行',
+  'empDetail.triggers.actions.cancel': '取消',
+  'empDetail.triggers.actions.disableTitle': '确认停用该定时计划？',
+  'empDetail.triggers.actions.disableDesc':
+    '停用后调度扫描将不再拾取该计划；下次运行时间保留展示，重新启用时重算。',
+  'empDetail.triggers.actions.enableTitle': '确认启用该定时计划？',
+  'empDetail.triggers.actions.enableDesc':
+    '启用后将重新计算下次运行时间；停用期间漏掉的调度拍不会补跑。',
+  'empDetail.triggers.actions.runTitle': '确认立即运行一次？',
+  'empDetail.triggers.actions.runDesc':
+    '将立即创建一次员工运行会话并加入执行队列；不会改变下次运行时间。',
+  'empDetail.triggers.actions.disableDone': '定时计划已停用',
+  'empDetail.triggers.actions.enableDone': '定时计划已启用',
+  'empDetail.triggers.actions.runDone': '已触发立即运行',
+  'empDetail.triggers.actions.runSkipped': '已跳过：员工或版本未发布',
+  'empDetail.triggers.actions.disableFail': '停用定时计划失败',
+  'empDetail.triggers.actions.enableFail': '启用定时计划失败',
+  'empDetail.triggers.actions.runFail': '立即运行失败',
 
   'empDetail.editor.personaPrompt': '人格提示词',
   'empDetail.editor.personaPromptPlaceholder': '定义该员工的角色、行为边界与执行风格…',

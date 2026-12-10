@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  HttpCode,
   Logger,
   Optional,
   Post,
@@ -29,6 +30,7 @@ import { EmployeeService } from "./employee.service";
 import { EmployeeVersionService } from "./employee-version.service";
 import { EmployeeUsageService } from "./employee-usage.service";
 import { EmployeeTriggerVisibilityService } from "./employee-trigger-visibility.service";
+import { EmployeeTriggerControlService } from "./employee-trigger-control.service";
 import {
   CreateEmployeeDto,
   UpdateEmployeeDto,
@@ -56,6 +58,8 @@ import {
   EmployeeRunListQueryDto,
   EmployeeRunListResponseDto,
   EmployeeTriggerDto,
+  EmployeeTriggerListQueryDto,
+  EmployeeTriggerRunNowResponseDto,
 } from "./dto/employee-trigger-visibility.dto";
 
 /** 导出使用情况 CSV 的审计动作（读行为，与授权导出同一口径；best-effort 写审计）。 */
@@ -81,6 +85,8 @@ export class EmployeeController {
     private readonly versionService: EmployeeVersionService,
     private readonly usageService: EmployeeUsageService,
     private readonly triggerVisibilityService: EmployeeTriggerVisibilityService,
+    /** R352 §2.1：停用 / 启用 / 立即运行三个运营动作。 */
+    private readonly triggerControlService: EmployeeTriggerControlService,
     /**
      * 导出审计写入口（@Optional：既有定位参数单测不用改；缺席时导出照常返回，
      * 只在响应头标 `X-Audit-Recorded: 0`，与授权盘点导出同一口径）。
@@ -156,12 +162,62 @@ export class EmployeeController {
 
   @Get(":id/triggers")
   @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: "触发器配置列表" })
+  @ApiOperation({
+    summary:
+      "触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行）",
+  })
   @ApiOkResponse({ type: [EmployeeTriggerDto] })
   async getTriggers(
     @Param("id", ParseUuidShapePipe) id: string,
+    @Query() query: EmployeeTriggerListQueryDto,
   ): Promise<EmployeeTriggerDto[]> {
-    return this.triggerVisibilityService.listTriggers(id);
+    return this.triggerVisibilityService.listTriggers(id, {
+      includeDisabled: query.includeDisabled === true,
+    });
+  }
+
+  @Post(":id/triggers/:triggerId/disable")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "停用定时计划（幂等；不修改 nextRunAt/lastRunAt）",
+  })
+  @ApiOkResponse({ type: EmployeeTriggerDto })
+  async disableTrigger(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("triggerId", ParseUuidShapePipe) triggerId: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<EmployeeTriggerDto> {
+    return this.triggerControlService.disable(id, triggerId, user);
+  }
+
+  @Post(":id/triggers/:triggerId/enable")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "启用定时计划（幂等；重算 nextRunAt；非法 cron 409）",
+  })
+  @ApiOkResponse({ type: EmployeeTriggerDto })
+  async enableTrigger(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("triggerId", ParseUuidShapePipe) triggerId: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<EmployeeTriggerDto> {
+    return this.triggerControlService.enable(id, triggerId, user);
+  }
+
+  @Post(":id/triggers/:triggerId/run-now")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "立即运行一次定时计划（不推进调度拍，不改 nextRunAt/lastRunAt）",
+  })
+  @ApiCreatedResponse({ type: EmployeeTriggerRunNowResponseDto })
+  async runTriggerNow(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("triggerId", ParseUuidShapePipe) triggerId: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<EmployeeTriggerRunNowResponseDto> {
+    return this.triggerControlService.runNow(id, triggerId, user);
   }
 
   @Get(":id/runs")

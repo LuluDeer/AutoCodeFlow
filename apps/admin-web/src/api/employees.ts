@@ -138,6 +138,13 @@ export type EmployeeRunListResponse =
   components['schemas']['EmployeeRunListResponseDto'];
 
 /**
+ * POST /api/employees/:id/triggers/:triggerId/run-now 响应（R352）。
+ * `ran` = 已建 `employee_run` 会话并入队；`skipped` = 员工/版本未发布，零副作用。
+ */
+export type EmployeeTriggerRunNowResponse =
+  components['schemas']['EmployeeTriggerRunNowResponseDto'];
+
+/**
  * GET /api/employees 查询参数视图模型。
  *
  * OpenAPI 把 query 参数内联在 operation.parameters（不生成 components schema）；
@@ -220,10 +227,48 @@ export const employeesApi = {
 
   // ─── 员工定时运行可见性（R351，只读）───────────────────────────────────────
 
-  /** GET /api/employees/:id/triggers（ADMIN-only；无触发器返回空数组）。 */
-  getEmployeeTriggers: (id: string) =>
+  /**
+   * GET /api/employees/:id/triggers（ADMIN-only；无触发器返回空数组）。
+   *
+   * R351 默认只返回 enabled=true（默认行为不变）；R352 面板需显式传
+   * `{ includeDisabled: true }` 才能看到已停用行并重新启用。
+   */
+  getEmployeeTriggers: (
+    id: string,
+    params: NonNullable<
+      operations['EmployeeController_getTriggers']['parameters']['query']
+    > = {},
+  ) =>
     client.get<EmployeeTrigger[]>(
       `/employees/${encodeURIComponent(id)}/triggers`,
+      { params },
+    ),
+
+  /**
+   * POST /api/employees/:id/triggers/:triggerId/disable（ADMIN、200、幂等）。
+   * 只置 `enabled=false`；`lastRunAt`/`nextRunAt` 保留展示，重新启用才重算。
+   */
+  disableEmployeeTrigger: (employeeId: string, triggerId: string) =>
+    client.post<EmployeeTrigger>(
+      `/employees/${encodeURIComponent(employeeId)}/triggers/${encodeURIComponent(triggerId)}/disable`,
+    ),
+
+  /**
+   * POST /api/employees/:id/triggers/:triggerId/enable（ADMIN、200）。
+   * 重新计算 `nextRunAt`；cron 无法解析 ⇒ 409 `EMPLOYEE_TRIGGER_INVALID_CRON`。
+   */
+  enableEmployeeTrigger: (employeeId: string, triggerId: string) =>
+    client.post<EmployeeTrigger>(
+      `/employees/${encodeURIComponent(employeeId)}/triggers/${encodeURIComponent(triggerId)}/enable`,
+    ),
+
+  /**
+   * POST /api/employees/:id/triggers/:triggerId/run-now（ADMIN、201）。
+   * 手动运行不是调度拍：不改 `nextRunAt`/`lastRunAt`；skipped 也写审计。
+   */
+  runEmployeeTriggerNow: (employeeId: string, triggerId: string) =>
+    client.post<EmployeeTriggerRunNowResponse>(
+      `/employees/${encodeURIComponent(employeeId)}/triggers/${encodeURIComponent(triggerId)}/run-now`,
     ),
 
   /** GET /api/employees/:id/runs?page&pageSize（ADMIN-only；默认 20 / 上限 100）。 */

@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { Type } from "class-transformer";
-import { IsInt, IsOptional, Max, Min } from "class-validator";
+import { Transform, Type } from "class-transformer";
+import { IsBoolean, IsInt, IsOptional, Max, Min } from "class-validator";
 
 /**
  * R351 切片 A：员工定时运行可见性只读 API 的 DTO。
@@ -31,6 +31,69 @@ export class EmployeeTriggerDto {
 
   @ApiPropertyOptional({ nullable: true })
   lastRunAt: Date | null;
+}
+
+/**
+ * 契约投影的唯一实现（R351/R352 共用）：读面 raw SQL 与写面实体都按同一组
+ * 字段名在这里收口，避免「改一处忘另一处」的响应漂移。
+ */
+export function toEmployeeTriggerDto(row: {
+  id: string;
+  kind: string;
+  cronExpression: string;
+  timezone: string;
+  enabled: boolean;
+  nextRunAt: Date | null;
+  lastRunAt: Date | null;
+}): EmployeeTriggerDto {
+  return {
+    id: row.id,
+    kind: row.kind,
+    cronExpression: row.cronExpression,
+    timezone: row.timezone,
+    enabled: row.enabled !== false,
+    nextRunAt: row.nextRunAt ?? null,
+    lastRunAt: row.lastRunAt ?? null,
+  };
+}
+
+/**
+ * `GET /api/employees/:id/triggers` 查询参数（R352 §2.1：面板需要看到并再启用
+ * 已停用行）。默认 false = R351 的 `enabled=true` 只读语义，行为逐字节不变。
+ */
+export class EmployeeTriggerListQueryDto {
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      "true 时返回该员工全部触发器（含已停用，按 enabled DESC）；" +
+      "缺省/false 时只返回 enabled=true（R351 语义）",
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === "true" || value === "1")
+  @IsBoolean()
+  includeDisabled?: boolean = false;
+}
+
+/**
+ * `POST /api/employees/:id/triggers/:triggerId/run-now` 响应（§2.1 A-3）。
+ *
+ * `skipped` = 员工/版本非 published，未建会话、未入队（不是错误）；此时没有
+ * `sessionId` 这个键（不是 null），调用方按 `status` 分支即可。
+ */
+export class EmployeeTriggerRunNowResponseDto {
+  @ApiProperty({
+    enum: ["ran", "skipped"],
+    description:
+      "ran = 已建 employee_run 会话并入队；skipped = 员工/版本非 published，未发起执行",
+  })
+  status: "ran" | "skipped";
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description:
+      "status=ran 时新建的 employee_run 会话 ID；skipped 时该键不存在",
+  })
+  sessionId?: string;
 }
 
 /** 最近运行行（`agent_thread` join `agent_sessions` 的只读投影）。 */

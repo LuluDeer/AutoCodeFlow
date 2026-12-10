@@ -186,6 +186,7 @@ export default {
   'empDetail.triggers.col.enabled': 'Enabled',
   'empDetail.triggers.col.nextRunAt': 'Next run',
   'empDetail.triggers.col.lastRunAt': 'Last run',
+  'empDetail.triggers.col.actions': 'Actions',
   'empDetail.triggers.col.status': 'Status',
   'empDetail.triggers.col.title': 'Title',
   'empDetail.triggers.col.triggerSource': 'Trigger source',
@@ -194,8 +195,8 @@ export default {
   'empDetail.triggers.emptyTriggers': 'This employee has no scheduled plans',
   'empDetail.triggers.error': 'Failed to load scheduled runs',
   'empDetail.triggers.retry': 'Retry',
-  'empDetail.triggers.yes': 'Yes',
-  'empDetail.triggers.no': 'No',
+  'empDetail.triggers.enabledState.enabled': 'Enabled',
+  'empDetail.triggers.enabledState.disabled': 'Disabled',
   'empDetail.triggers.never': 'Never',
   'empDetail.triggers.status.pending': 'Pending',
   'empDetail.triggers.status.running': 'Running',
@@ -204,6 +205,29 @@ export default {
   'empDetail.triggers.status.failed': 'Failed',
   'empDetail.triggers.status.cancelled': 'Cancelled',
   'empDetail.triggers.total': '{{total}} runs',
+
+  // Scheduled plan control (employee-trigger-control-v1 §2.2 B).
+  'empDetail.triggers.actions.enable': 'Enable',
+  'empDetail.triggers.actions.disable': 'Disable',
+  'empDetail.triggers.actions.runNow': 'Run now',
+  'empDetail.triggers.actions.cancel': 'Cancel',
+  'empDetail.triggers.actions.disableTitle': 'Disable this scheduled plan?',
+  'empDetail.triggers.actions.disableDesc':
+    'Once disabled, the scheduler no longer picks it up. The next run time stays visible and is recomputed when re-enabled.',
+  'empDetail.triggers.actions.enableTitle': 'Enable this scheduled plan?',
+  'empDetail.triggers.actions.enableDesc':
+    'Enabling recomputes the next run time. Ticks missed while disabled are not backfilled.',
+  'empDetail.triggers.actions.runTitle': 'Run once now?',
+  'empDetail.triggers.actions.runDesc':
+    'Creates an employee run session and enqueues it immediately; the next run time is unchanged.',
+  'empDetail.triggers.actions.disableDone': 'Scheduled plan disabled',
+  'empDetail.triggers.actions.enableDone': 'Scheduled plan enabled',
+  'empDetail.triggers.actions.runDone': 'Run triggered',
+  'empDetail.triggers.actions.runSkipped':
+    'Skipped: employee or version is not published',
+  'empDetail.triggers.actions.disableFail': 'Failed to disable scheduled plan',
+  'empDetail.triggers.actions.enableFail': 'Failed to enable scheduled plan',
+  'empDetail.triggers.actions.runFail': 'Failed to run now',
 
   'empDetail.editor.personaPrompt': 'Persona prompt',
   'empDetail.editor.personaPromptPlaceholder': 'Define the role, boundaries and execution style of this employee…',

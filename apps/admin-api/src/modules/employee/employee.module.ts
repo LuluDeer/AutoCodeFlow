@@ -24,6 +24,7 @@ import { EmployeeThreadService } from "./employee-thread.service";
 import { EmployeeThreadSweepService } from "./employee-thread-sweep.service";
 import { EmployeeUsageService } from "./employee-usage.service";
 import { EmployeeTriggerVisibilityService } from "./employee-trigger-visibility.service";
+import { EmployeeTriggerControlService } from "./employee-trigger-control.service";
 import { EmployeeDeskController } from "./employee-desk.controller";
 import { EmployeeDeskService } from "./employee-desk.service";
 import { AuditModule } from "../audit/audit.module";
@@ -72,6 +73,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeThreadSweepService,
     EmployeeUsageService,
     EmployeeTriggerVisibilityService,
+    EmployeeTriggerControlService,
     EmployeeEvaluationService,
     EmployeeTriggerService,
     EmployeeRunService,
@@ -85,6 +87,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeThreadService,
     EmployeeEvaluationService,
     EmployeeTriggerVisibilityService,
+    EmployeeTriggerControlService,
     EmployeeTriggerService,
     EmployeeRunService,
     EmployeeDeskService,

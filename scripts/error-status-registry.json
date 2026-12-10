@@ -1204,6 +1204,14 @@
           "status": 429
         },
         {
+          "code": "EMPLOYEE_TRIGGER_INVALID_CRON",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_TRIGGER_NOT_FOUND",
+          "status": 404
+        },
+        {
           "code": "EMPLOYEE_VERSION_NOT_DRAFT",
           "status": 400
         },

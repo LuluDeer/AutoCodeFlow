@@ -131,6 +131,50 @@ describe("EmployeeTriggerVisibilityService（R351 · 定时运行可见性）", 
       );
       expect(queryCalls[0].params).toEqual(["emp-1"]);
     });
+
+    it("③b includeDisabled=true → 返回全部行（含已停用），enabled DESC，不再按 enabled 过滤", async () => {
+      const state = baseState();
+      state.triggers = [
+        {
+          id: "trg-1",
+          kind: "cron",
+          cronExpression: "*/5 * * * *",
+          timezone: "Asia/Shanghai",
+          enabled: true,
+          nextRunAt: iso(5),
+          lastRunAt: null,
+        },
+        {
+          id: "trg-2",
+          kind: "cron",
+          cronExpression: "0 9 * * *",
+          timezone: "Asia/Shanghai",
+          enabled: false,
+          nextRunAt: iso(1),
+          lastRunAt: iso(1),
+        },
+      ];
+      const { service, queryCalls } = makeService(state);
+
+      const result = await service.listTriggers("emp-1", {
+        includeDisabled: true,
+      });
+
+      expect(result).toHaveLength(2);
+      expect(result[0].enabled).toBe(true);
+      expect(result[1].enabled).toBe(false);
+      expect(result[1].nextRunAt).toEqual(iso(1));
+      expect(result[1].lastRunAt).toEqual(iso(1));
+
+      expect(queryCalls).toHaveLength(1);
+      const sql = queryCalls[0].sql;
+      expect(sql).toContain('FROM "employee_trigger" t');
+      expect(sql).not.toContain('t."enabled" = true');
+      expect(sql).toContain(
+        'ORDER BY t."enabled" DESC, t."next_run_at" ASC NULLS LAST, t."created_at" ASC',
+      );
+      expect(queryCalls[0].params).toEqual(["emp-1"]);
+    });
   });
 
   describe("listRuns", () => {

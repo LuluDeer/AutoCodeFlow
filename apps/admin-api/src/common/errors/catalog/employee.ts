@@ -132,4 +132,22 @@ export const EMPLOYEE_CODES = {
     zh: "私人记忆 {{id}} 不存在或无权访问",
     en: "Private memory {{id}} does not exist or is not accessible",
   },
+  /**
+   * R352 员工定时运行控制 v1（§2.1 A-1）：路径里的 trigger 不存在，或存在但
+   * 不属于该员工——两种原因统一 404，不泄露别的员工是否有这条 trigger。
+   */
+  EMPLOYEE_TRIGGER_NOT_FOUND: {
+    status: 404,
+    zh: "员工 {{employeeId}} 的定时计划 {{triggerId}} 不存在",
+    en: "Scheduled trigger {{triggerId}} does not exist for employee {{employeeId}}",
+  },
+  /**
+   * R352 员工定时运行控制 v1（§2.1 A-2）：启用时 cron 表达式无法解析出下一次
+   * 落点（空/非法/时区非法），fail-closed：不写 enabled、不写 next_run_at。
+   */
+  EMPLOYEE_TRIGGER_INVALID_CRON: {
+    status: 409,
+    zh: "定时计划 {{triggerId}} 的 cron 表达式无法解析出下一次触发时间：{{cronExpression}}",
+    en: "Scheduled trigger {{triggerId}} has an unparseable cron expression: {{cronExpression}}",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

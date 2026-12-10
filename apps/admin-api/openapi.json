@@ -8726,6 +8726,29 @@
         ],
         "type": "object"
       },
+      "EmployeeTriggerRunNowResponseDto": {
+        "properties": {
+          "sessionId": {
+            "description": "status=ran 时新建的 employee_run 会话 ID；skipped 时该键不存在",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "employee_run session ID created when status=ran; the key is absent when skipped"
+          },
+          "status": {
+            "description": "ran = 已建 employee_run 会话并入队；skipped = 员工/版本非 published，未发起执行",
+            "enum": [
+              "ran",
+              "skipped"
+            ],
+            "type": "string",
+            "x-i18n-en": "ran = an employee_run session was created and enqueued; skipped = employee/version is not published, so no run was started"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "EmployeeUsageDecisionCountsDto": {
         "properties": {
           "allow": {
@@ -28417,6 +28440,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "true 时返回该员工全部触发器（含已停用，按 enabled DESC）；缺省/false 时只返回 enabled=true（R351 语义）",
+            "in": "query",
+            "name": "includeDisabled",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            },
+            "x-i18n-en": "When true, return all triggers of the employee (including disabled, ordered by enabled DESC); default/false returns only enabled=true (R351 semantics)"
           }
         ],
         "responses": {
@@ -28439,12 +28473,153 @@
             "bearer": []
           }
         ],
-        "summary": "触发器配置列表",
+        "summary": "触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行）",
         "tags": [
           "Employee"
         ],
         "x-i18n-en": {
-          "summary": "Trigger configuration list"
+          "summary": "Trigger configuration list (default only enabled=true; includeDisabled=true includes disabled rows)"
+        }
+      }
+    },
+    "/employees/{id}/triggers/{triggerId}/disable": {
+      "post": {
+        "operationId": "EmployeeController_disableTrigger",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "triggerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTriggerDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "停用定时计划（幂等；不修改 nextRunAt/lastRunAt）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Disable a scheduled trigger (idempotent; does not change nextRunAt/lastRunAt)"
+        }
+      }
+    },
+    "/employees/{id}/triggers/{triggerId}/enable": {
+      "post": {
+        "operationId": "EmployeeController_enableTrigger",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "triggerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTriggerDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "启用定时计划（幂等；重算 nextRunAt；非法 cron 409）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Enable a scheduled trigger (idempotent; recomputes nextRunAt; invalid cron returns 409)"
+        }
+      }
+    },
+    "/employees/{id}/triggers/{triggerId}/run-now": {
+      "post": {
+        "operationId": "EmployeeController_runTriggerNow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "triggerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTriggerRunNowResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "立即运行一次定时计划（不推进调度拍，不改 nextRunAt/lastRunAt）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Run a scheduled trigger immediately (does not advance the schedule tick or change nextRunAt/lastRunAt)"
         }
       }
     },
