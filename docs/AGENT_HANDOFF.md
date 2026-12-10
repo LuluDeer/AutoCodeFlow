@@ -13,6 +13,29 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 314 轮 · 授权清单 CSV 导出与工具条排版修复）
+
+**一句话：R310/R311 的授权总览只能一页页看，管理员无法把「当前筛选下的全部生效授权」交给审计/合规。本轮新增 ADMIN-only `GET /agent/grants/export`：复用列表同一套谓词/排序/白名单投影，导出 11 列 UTF-8 BOM CSV（最多 10 000 行，超限有痕截断），前端顶部工具条加「导出 CSV」。同时修复了截图暴露的真实排版缺陷：`.cx-toolbar` 默认 column 导致描述一行、刷新按钮第二行居中。**
+
+- **后端（零迁移、零写操作、零新依赖）**：
+  - 新纯函数 `runtime/agent-grant-inventory-csv.ts`：固定 11 列（sessionId/sessionTitle/sessionCreatedBy/approvalKey/toolName/decidedBy/decidedAt/expiresAt/createdAt/policyState/usable），日期 ISO-8601 UTC、null 空串、`usable` 三态 true/false/空串；每格走共享 `toCsvRow/escapeCsvCell`，UTF-8 BOM + `\n` + 末尾换行；超过上限只保留前 10 000 行并追加 `# truncated at 10000 rows`，恰好 10 000 行**不**加标记。
+  - `AgentGrantInventoryService.exportCsv(query)`：复用 `buildBaseQuery + applyPolicyStateFilter + attachInventoryProjection`，无 offset，`.limit(10001)` 判截断；不跑 summary count；`policyFingerprint` 只内存分类、不出域。
+  - `AgentGrantInventoryController` 新增 `@Get("grants/export")`，ADMIN-only，`@Res()` 直发；响应头 `Content-Type: text/csv; charset=utf-8`、`Content-Disposition: attachment; filename="agent-session-grants.csv"`、`Cache-Control: no-store`。新 `AgentGrantInventoryExportQueryDto` 只收 username/toolName/policyState，**刻意不收 page/pageSize**；传 `page` 在 whitelist 下 400。
+  - 生成物：`openapi.json` **353 operations / 303 paths**、`api-types.ts` export operation、`docs/api-reference.md` export 行；`openapi-en-map.json` 未改（新增注解本身带英文）。
+- **前端（只改总览页，不碰 `AgentSessionsPage.tsx`）**：
+  - `agentApi.downloadGrantInventoryCsv(params)`：只拼已应用筛选，不传分页；`responseType:'blob'`，`<a download="agent-session-grants.csv">` 触发下载，`URL.revokeObjectURL` 清理。
+  - `AgentGrantsPage` 顶部工具条显式 `flexDirection:'row'`，右侧「导出 CSV」+「刷新」；导出有 loading/防重入，失败 `message.error('导出失败，请重试')`，不跳页不改 URL。
+  - i18n zh/en 成对新增 `agents.grantInventory.exportCsv` / `exportFail`（5425→5427 键）；页面测试 21 例（原 17 + 导出带筛选/不带分页 + 失败 toast 后恢复）。
+- **证据（我独立复跑，分层不越级）**：
+  - 后端单测（第 2 级）：`agent-grant-inventory-csv.spec.ts` + `agent-grant-inventory.service.spec.ts` **2 suites / 17 passed / 0.499s**，含 ⑨ 装配一致、⑩ 超限截断 10001→10000 + 标记 + 表头 11 列 + BOM 仅开头一次。
+  - 真栈 e2e（第 3 级）：`test/agent-grants-inventory-http.e2e-spec.ts` **16 passed / 2.947s**——401/403、200 头、BOM/逐字表头、数据行=筛选命中数（非分页数）、三过滤与列表对齐、`page=2` 400、脏值公式前缀加单引号/双引号翻倍、白名单无指纹/preview/argsDigest/reason。
+  - 前端页面单测（第 2 级）：`agent-grants-page.test.tsx` **21 passed / 1.288s**。
+  - 浏览器（第 4 级）：`apps/admin-web` Playwright 全量 **9 passed / 27.1s**，含「筛选进请求、浏览器下载承接、字节含 BOM/表头/行数/公式前缀」。
+  - 全量 admin-web vitest：**538 files / 4351 passed / 1 skipped / 104.85s**（基线 4347，+4）。
+  - 门禁：`make check` **8/8 PASS**（typecheck api/web、eslint、收缩测试 228 passed）；`check:size-caps` 通过；`check:api-reference` 303 路径；`check:api-i18n` 2621 节点；`check:web-type-drift` 187 处不变；`lint:i18n` zh/en 各 5427；`check:docs`；`typecheck:specs`；`ref-leak-check` 仅历史真名提示、无新增。
+- **截图与目视**：R313 两张截图已由本轮 Playwright 重生成（desktop 106137B / narrow 55578B）：桌面工具条描述在左、导出/刷新在右；390×844 下两按钮同一行、KPI 单列、表格容器内横滚，页面无横向溢出。
+- **边界与后续**：① **导出行为尚未写审计**（谁在何时导出了哪些筛选、多少行、是否截断）——企业合规仍缺这一环，列为本轮明确后续；② CSV 上限 10 000 行，超限只截断不提供分段下载；③ 浏览器夹具是离线 route fixture，不证明真实 Nest/PG，真实后端由第 3 级 e2e 覆盖；④ 仅 Chromium 验收，Safari/Firefox 未测；⑤ 下载用 `URL.revokeObjectURL` 紧接着 `click()`，Chromium 通过，旧 Firefox/Safari 需后续验证。
+
 ## 本次交接（2026-12-10 第 313 轮 · 免审授权总览的可访问性与窄屏验收）
 
 **一句话：R310/R311 的页面功能已完整，但筛选输入只有 placeholder（无程序化标签）、操作列每行都叫「查看会话」（读屏无法区分是哪一行）、新页面从未在 390px 与纯键盘下验收过。本轮补齐：两个输入加 `aria-label`、链接名带上会话标题、新增窄屏与键盘两例真浏览器验收 + 两张截图。零后端、零 API 变更、零新增 i18n 键。**

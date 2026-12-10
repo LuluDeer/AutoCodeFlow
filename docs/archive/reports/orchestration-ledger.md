@@ -2774,6 +2774,15 @@
 - 验收：全量 vitest 4347/1；Playwright 8 passed 连跑多次（24.1/24.4/24.0/24.2/24.2s）；typecheck/lint/size-caps/lint:i18n/docs/make check 全 0。
 - 未覆盖：真实读屏软件、Safari/Firefox、完整 Tab 序、<360px 视口。
 
+### Round 333 — 2026-12-10（授权清单 CSV 导出与工具条排版修复）
+
+- 输入：`r314-grant-inventory-csv-export`。
+- 后端（零迁移、零写操作、零新依赖）：新纯函数 `runtime/agent-grant-inventory-csv.ts`（11 列固定序、ISO-8601 UTC、null 空串、usable 三态、共享 `toCsvRow/escapeCsvCell`、BOM + `\n`、10 000 行上限 + `# truncated at 10000 rows`）；`AgentGrantInventoryService.exportCsv` 复用 `buildBaseQuery/applyPolicyStateFilter/attachInventoryProjection`，`.limit(10001)` 判截断、不跑 summary；`AgentGrantInventoryController` 新增 ADMIN-only `GET /agent/grants/export`，`@Res()` 直发三个响应头；新 export DTO 只收 username/toolName/policyState，传 page 400。`agent.controller.ts` 零 diff。
+- 前端：`agentApi.downloadGrantInventoryCsv` 只拼已应用筛选（不带 page/pageSize），blob + `<a download>` 下载；`AgentGrantsPage` 顶部工具条 `flexDirection:'row'` 修复 `.cx-toolbar` 默认 column 的真实排版缺陷，右侧「导出 CSV」+「刷新」，导出 loading/防重入/失败 toast；i18n 成对新增 2 键（zh/en 5425→5427）；页面测试 17→21。
+- 证据（第 2/3/4 级）：后端单测 17 passed / 0.499s（含超限 10001→10000 + 标记 + 表头 11 列 + BOM 仅开头一次）；真栈 e2e 16 passed / 2.947s（401/403、200 头、BOM/逐字表头、全量非分页、三过滤对齐、page=2 400、公式注入转义、白名单无敏感键）；页面单测 21 passed；Playwright 全量 9 passed / 27.1s（筛选进请求、文件名字节、BOM/表头/行数/公式前缀）；admin-web 全量 vitest 538 files / 4351 passed / 1 skipped；`make check` 8/8、size-caps、api-reference(303)、api-i18n(2621)、web-type-drift(187)、lint:i18n(5427)、docs、typecheck:specs 全 0。
+- 截图：`artifacts/verification/r313-agent-grants-{desktop,narrow}.png` 由本轮 Playwright 重生成（106137B / 55578B），目视确认工具条与窄屏布局修复。
+- 踩坑/边界：① 导出**未写审计**（谁/何时/哪些筛选/多少行/是否截断），企业合规后续补；② 10 000 行上限只截断不分段；③ 浏览器夹具是离线 route，不证明真实 Nest/PG，由第 3 级 e2e 覆盖；④ 仅 Chromium；⑤ `URL.revokeObjectURL` 紧接 click，旧 Firefox/Safari 需验证。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
