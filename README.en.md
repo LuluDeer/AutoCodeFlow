@@ -3,10 +3,10 @@
 # <img src="docs/assets/acf-fox-96.png" width="48" height="48" alt="" align="absmiddle"> AutoCodeFlow
 
 <p align="center">
-  <img src="docs/assets/banner-en.png" alt="AutoCodeFlow — the open-source automation runtime" width="100%">
+  <img src="docs/assets/banner-en.png" alt="AutoCodeFlow — the self-hosted automation platform" width="100%">
 </p>
 
-**AutoCodeFlow gives AI agents hands on real desktops and leaves an auditable trail of what they did.** It is a self-hosted automation runtime shared by business people and technical teams: process owners bring recurring manual work to the **business-user workbench** as SOPs, while developer / ops engineers keep scheduled scripts and agent actions observable and verifiable on machines inside their own network.
+**AutoCodeFlow is a self-hosted automation platform, with a digital-employee layer on top.** Scheduled scripts, desktop executors, SOPs and governed AI employees share one execution and audit core. Ops and developers keep their scheduler; business users get a workbench for goal-to-evidence SOP work today, and for granted employees in the preview layer. All of it runs inside your own network.
 
 ```bash
 git clone https://github.com/LuluDeer/AutoCodeFlow.git && cd AutoCodeFlow && ./scripts/demo.sh
@@ -14,36 +14,51 @@ git clone https://github.com/LuluDeer/AutoCodeFlow.git && cd AutoCodeFlow && ./s
 
 One command starts an isolated local stack (own `.env` untouched), seeds demo tasks and SOPs, triggers a run and prints the UI URL and admin password. First run builds images (~3–8 min). Details: [quickstart](docs/quickstart.md) · [positioning brief](docs/POSITIONING.md).
 
+## Two layers, one runtime
+
+| Layer | What it does | Status |
+|---|---|---|
+| **Automation scheduling core** | Cron / webhook / DAG scripts, Node / Python / desktop executors, SOPs, MCP, artifacts, audit | **Stable — v2.5.0** |
+| **Digital-employee layer** | Employee + versions, per-user grants, quotas, private/team memory, employee web workbench, evaluation audit | **Preview — Phase 0/1** (control plane + web; client-side not shipped) |
+
+Start with the automation core if you need scheduled scripts, desktop automation or SOP execution today. The employee layer is the upgrade path: it turns the same runtime into governed AI workers, without giving up the scheduler, logs or audit trail underneath.
+
 ## What it is / What it is not
 
 | It is (today) | It is not (yet) |
 |---|---|
 | A scheduler + executor fleet for scripts and desktop GUI actions, with logs, retries and an **auditable timeline** built from stored run timestamps | A step-by-step **replay** engine — the timeline maps created/start/end times, it does not reconstruct individual steps |
-| A **deterministic plan-card scaffold**: goal + cadence produce a rule-checked SOP draft with acceptance `task_status=success` | An **AI planner** that autonomously designs an approach — `buildPreview` is template-based and calls no LLM |
-| An admin-review workflow where a **commit creates a draft that an admin must publish** before it goes live | A self-publishing agent loop; nothing reaches production without a human publish step |
-| A **business-user workbench** — the frontline path where process owners submit goals into the SOP pipeline (separate isolated desktop window + central `/workbench` web page) | A finished, standalone business-user SaaS — window and URL shipped; in-session capabilities are still being implemented |
+| A **deterministic plan-card scaffold** and SOP pipeline: commit creates a draft an admin must publish before it goes live | An **AI planner** that autonomously designs an approach; nothing reaches production without a human publish step |
+| A **business-user workbench (partial)**: the desktop window and `/workbench` let process owners submit goals, review deterministic plan cards and follow sessions; the direct session → SOP-assignment link is not wired yet | A finished standalone business cockpit — goal-to-evidence still routes through SOP publish/assign |
+| A **digital-employee layer (preview)**: employee + immutable versions, per-user grants that only narrow, typed quotas, private/team memory and a web workbench | A finished **client-side** digital employee — device binding, personal-node auto-registration, local capability grants and a native client employee list are not shipped |
+| **Governed delegation (preview)** — expiry/revocation, batch grant/revoke, offboarding, and team memory promoted under admin approval | “The employee can do anything” — employee chat is read-only plus `notify.send`; arbitrary local desktop capability is still pending |
 | Structured `[trace]` logs with W3C `traceparent` propagated admin → executor → callback | A Jaeger-backed trace UI today — spans stay in-process; **OTLP export is planned**, not wired |
 
-> Stable work to scripts, long-tail work to agents, every action auditable. The business-user workbench is a frontline path into the SOP pipeline — the window and URL are live, while in-session capabilities are still being implemented.
+> The scheduling platform is the stable base: scripts, desktops, SOPs and audit already work today. The employee layer is an additive product on the same runtime — not a replacement for the base, and not yet a client-side employee.
 
 ## 🧭 What it is
 
-AutoCodeFlow is a **self-hosted automation runtime** that puts scheduled scripts, desktop actions and AI agents on one auditable scheduler:
+AutoCodeFlow has one execution and audit core, with two product layers on top:
 
-- **Scheduled scripts** — cron / fixed rate / webhook / DAG, JS / Python / Shell; logs, retries, timeouts, concurrency gates and alerts.
-- **Desktop automation** — Windows / Linux desktop executors with GUI + browser actions, for internal systems and employee PCs that have no API.
-- **Agent execution** — an MCP server lets Claude / Cursor create, trigger and debug jobs; SOPs let an agent execute a "goal + acceptance" contract on a real machine and leave evidence behind.
-- **Inside your network** — executors pull work (no inbound ports exposed), and private npm / PyPI dependencies install out of the box.
+- **Automation scheduling core (stable)** — cron / fixed rate / webhook / DAG, JS / Python / Shell; logs, retries, timeouts, concurrency gates and alerts; Windows/Linux desktop executors for internal systems; SOPs for goal + acceptance execution; MCP server, CLI and SDK entry points for agents and code.
+- **Business workbench (partial)** — the central `/workbench` and the isolated desktop window: submit goals, review deterministic plan cards and follow sessions and approvals; the direct session → SOP-assignment link is still being wired.
+- **Digital-employee layer (preview)** — employee + immutable published versions (role/persona, capability set, memory and approval policy); per-user grants that only narrow; typed quotas (daily runs / monthly runs / max active); private memory plus admin-approved team memory; cron triggers, usage stats and per-call evaluation audit.
+- **Employee workbench (preview)** — **My employees**, discover/apply/cancel access, employee chat, private memory drawer, favourites and pending approvals. Business users never touch Cron expressions, UUIDs or glue scripts.
+- **Governed delegation (preview)** — batch grant and revoke, expiry, one-action offboarding (revoke grants + orphan nodes + close threads), CSV user import, personal/shared node lifecycle, and the `(employee, principal, capability)` audit triple.
+- **Inside your network** — executors pull work (no inbound ports exposed), and private npm/PyPI dependencies install out of the box.
 
 ## 🔍 Find your entry point
 
 | Your goal | Start here |
 |---|---|
 | Run the whole stack on one machine | `./scripts/demo.sh` → [quickstart](docs/quickstart.md) |
-| Put it on your own servers | [deployment](docs/deployment.md) → [operations](docs/operations.md) |
-| Automate an internal system that has no API | [desktop executor](docs/design/agent-and-deployment/07-executor-agent.md) → [executor roadmap](docs/design/agent-and-deployment/06-roadmap.md) |
-| Let an agent actually finish the work | [SOP protocol](docs/design/agent-and-deployment/04-sop-protocol.md) → [MCP tools](docs/atlas/05-interfaces/mcp-tools.md) |
+| Replace scattered crontabs with observable jobs | Tasks → New (or **Task templates**) |
 | Understand how one run is kept under control | [How it works](#how-it-works) → [security](SECURITY.md) |
+| Automate an internal system that has no API | [desktop executor](docs/design/agent-and-deployment/07-executor-agent.md) → [executor roadmap](docs/design/agent-and-deployment/06-roadmap.md) |
+| Let an agent actually finish SOP work | [SOP protocol](docs/design/agent-and-deployment/04-sop-protocol.md) → [MCP tools](docs/atlas/05-interfaces/mcp-tools.md) |
+| Try the employee layer (preview) | `node scripts/demo-employee-desk-seed.mjs …` → `/workbench` → **My employees** |
+| Define employees, grants and quotas (preview) | `/employees` → employee detail (versions / grants / usage / memory promotions / triggers) |
+| Put it on your own servers | [deployment](docs/deployment.md) → [operations](docs/operations.md) |
 | Integrate from your own code | [CLI](docs/atlas/05-interfaces/cli.md) → [SDK guide](docs/sdk-guide.md) |
 
 ## ⚡ One-command demo
@@ -70,6 +85,19 @@ Create from a template → trigger → artifacts (no code required):
 
 ![Built-in task templates gallery for instantiating scheduled backups, health checks and webhooks without writing code](docs/assets/screenshots/en/task-templates.png)
 
+## 🧑‍💼 Digital-employee demo (preview, workbench)
+
+With the stack running, seed a complete employee loop:
+
+```bash
+node scripts/demo-employee-desk-seed.mjs \
+  --base-url http://localhost:3105 --username admin --password '<admin password>'
+```
+
+The script is idempotent: it registers the `notify.send` + `report.daily` capabilities, creates and publishes a demo employee (`demo-employee-notify-desk`), creates a business user, and grants that user access. Sign in as the printed demo user (`demo-employee-user-1`, password `Demo@123456` unless you passed `--user-password`), open **Workbench → My employees**, and start a chat. `--clean` rolls the demo back.
+
+For the ask → approve → replay loop (a `notify.send` call parked at the approval gate, approved by an admin and sent exactly once), use `node scripts/demo-employee-desk-approval-seed.mjs` with a local OpenAI-compatible mock provider — see the script header for the required `MOCK_LLM_BASE_URL` and channel setup.
+
 ## 🖥️ Desktop Agent demo (Linux X11)
 
 ```bash
@@ -88,13 +116,15 @@ Center ops Agent: `node scripts/demo-ops-agent.mjs` — the real model calls `ge
 
 ![Desktop Agent executing an SOP in a Linux X11 session, showing GUI actions, sandboxed trial and acceptance checks](docs/assets/screenshots/en/desktop-agent-sop.png)
 
-## 🎯 Three ways to use it
+## 🎯 Five ways to use it
 
 | What you want | What to use | Where to start |
 |---|---|---|
 | Turn scattered crontabs into observable jobs | Scheduled scripts + executors | Tasks → New (or Task templates) |
 | Automate an internal/desktop system with no API | Desktop executor + GUI/browser | Executors → Install wizard |
-| Let an AI agent actually do the work | MCP server + SOPs | `acf` CLI / MCP / SOP page |
+| Let an AI agent execute a SOP end to end | MCP server + SOPs | `acf` CLI / MCP / SOP page |
+| Hand recurring work to a governed AI employee (preview) | Employee + grant + workbench | **Workbench → My employees** |
+| Run a fleet of AI employees for a team (preview) | Employees, versions, grants, quotas | `/employees` → create → publish → grant |
 
 ## 🆚 Why not…
 
@@ -104,23 +134,33 @@ Center ops Agent: `node scripts/demo-ops-agent.mjs` — the real model calls `ge
 | XXL-JOB / Kestra | Server-side script orchestration | Desktop GUI, browser, AI agents |
 | n8n / Dify | SaaS / API workflows | Self-hosted executors, desktop, private registries |
 | UiPath / Yingdao | Commercial RPA | Open source, self-hosting, code-first, script scheduling |
-| **AutoCodeFlow** | Scripts + desktop + agents on one scheduler | Not a big-data engine, not managed SaaS |
+| ChatGPT / Claude + RPA scripts | Conversational help and one-off automation | Governed employee identity, per-user grants, quotas, memory isolation, audit trail |
+| **AutoCodeFlow** | Automation scheduling platform + a governed employee layer on one runtime | Not a big-data engine, not managed SaaS, not a multi-tenant employee marketplace |
 
 ## 🧑‍💻 Who it is for / not for
 
-**For**: business people and process owners who want recurring manual work handed to AI through the workbench, plus developers and ops who can run Docker, have internal machines or employee desktops, and need logs / audit / self-hosting.
-**Not for**: teams that want a managed SaaS, need Spark/Flink-scale data orchestration, or refuse to touch a terminal.
+**For**: ops and developers who need scheduled scripts, desktop automation, SOP execution and an audit trail on machines inside their own network; plus business users who submit goals through the workbench (partial), and admins who want to add a governed employee layer on top (preview).
+**Not for**: teams that want a managed SaaS or a multi-tenant employee marketplace, need Spark/Flink-scale data orchestration, or refuse to touch a terminal.
 
 > Desktop GUI status: Linux X11/XWayland is verified on real machines; Windows GUI is beta (focus/click/type/screenshot + app allow-list); macOS is recon only. See the [executor agent roadmap](docs/design/agent-and-deployment/06-roadmap.md).
 
-> **Status**: **v2.4.0** is the current platform release (2026-12-04); the desktop executor ships on an independent release line (`desktop-v1.12.2`, 2026-12-04, keeping GitHub Latest for desktop auto-updates). Self-hosted first — APIs may still change within 2.x, so pin a release tag for production. · **Last checked**: 2026-12-04
+> **Status**: **v2.5.0** is the current platform release (2026-12-07); the desktop executor ships on an independent release line (`desktop-v1.12.3`, 2026-12-07). The **automation core is stable**; the **digital-employee layer is Preview** — Phase 0 shipped, Phase 1 shipped in the control plane and web workbench, Phase 2 partial, Phase 3 not started. **Client-side employee is not shipped**: device binding, personal-node auto-registration, local capability grants and a native client employee list remain open. Self-hosted first — APIs may still change within 2.x, so pin a release tag for production. · **Last checked**: 2026-12-10
+
+### 🔭 Next: client-side employee (C1–C4)
+
+The next employee milestone moves the layer from the web console to the client, where the work actually happens:
+
+1. **C1 — device binding + personal node**: long-lived login, stable device fingerprint, auto-register a `personal` node (idempotent), offline on lock/exit.
+2. **C2 — client employee list**: the desktop workbench shows “general assistant + granted employees” and reuses the central `employee_chat` session.
+3. **C3 — local capability per session**: a graded capability request (read-only files/directories first), explicit user confirmation, and an audit row per grant.
+4. **C4 — isolation red team**: personal-node dispatch must reject other users' tasks (403), and A/B on the same device must see zero cross-user sessions or memory.
 
 ## 🖼️ Screenshots
 
 <details>
 <summary>Expand all screenshots (console + desktop executor)</summary>
 
-> Captured on 2026-11-23 (v2.4.0 console). The console navigation was reorganised afterwards, so the sidebar in these shots differs from a current build; page content and features are unchanged.
+> Captured on 2026-12-04 (v2.4.0 console, IA-v2 navigation). The digital-employee pages (`/employees`, the workbench **My employees** desk, memory drawer and grant-request queue) shipped after these shots and are not pictured yet; the pages below are unchanged.
 
 ### Admin console
 
@@ -198,7 +238,7 @@ An Electron executor that installs on any machine, stays in the system tray, reg
   <img src="docs/assets/architecture-en.png" alt="AutoCodeFlow architecture" width="100%">
 </p>
 
-The **control plane** (admin-api + admin-web + PostgreSQL + Redis) owns every scheduling decision, state transition and audit record.
+The **control plane** (admin-api + admin-web + PostgreSQL + Redis) owns every scheduling decision, state transition and audit record. Its **digital-employee domain (preview)** adds employees and immutable versions, per-user grants, quotas, personal/shared nodes, threads, private/team memory and the `(employee, principal, capability)` evaluation audit — on top of the same scheduler and audit core.
 The **execution plane** (executor-node / executor-python / executor-desktop) is stateless: it registers, heartbeats, claims work and reports back.
 
 <details>
@@ -211,6 +251,8 @@ Browser / CLI / MCP / SDK
 ┌──────────────────────────────────────────────┐
 │ admin-api (NestJS, :3105)                    │
 │  · scheduler: cron / fixed-rate / DAG / manual│
+│  · employees (preview): versions · grants · quotas│
+│  · memory (preview) · nodes · threads         │
 │  · callbacks → runs / log chunks / artifacts  │
 │  · RBAC / API keys / audit / notifications    │
 └───────┬──────────────────┬───────────────────┘
@@ -243,9 +285,11 @@ This is an interaction contract, not just a topology diagram: every arrow below 
 ```mermaid
 flowchart LR
     IN["admin-web · acf CLI · MCP server · SDK"] -->|"REST + SSE"| CP["Control plane · admin-api<br/>scheduler · queue · records · audit"]
+    WB["Workbench<br/>my employees · private memory"] -->|"employee chat"| CP
+    CP --> EMP["Employee domain (preview)<br/>version · grant · quota · memory"]
+    EMP --> AG["Agent session<br/>reason, tool, observe"]
     CP -->|"register / heartbeat / claim"| EX["Execution plane<br/>node · python · desktop"]
     EX -->|"status · logs · artifacts"| CP
-    CP --> AG["Agent session<br/>reason, tool, observe"]
     AG -->|"tool call with side effects"| GATE{"Approval gate"}
     GATE -->|"grant"| AG
     GATE -->|"deny, or nobody answers"| CP
@@ -253,7 +297,8 @@ flowchart LR
 
 | Component | Owns | What you actually see |
 |---|---|---|
-| **Control plane** (`admin-api`, `admin-web`) | scheduling decisions, queueing and concurrency gates, run records, audit, approvals, notifications | task state, run timeline, streaming logs, the list of things waiting for a decision |
+| **Control plane** (`admin-api`, `admin-web`) | scheduling decisions, queueing and concurrency gates, run records, employee versions/grants/quotas, memory, audit, approvals, notifications | task state, run timeline, streaming logs, the employee roster, the list of things waiting for a decision |
+| **Digital-employee domain (preview)** | employee version snapshot (role/persona, capability ceiling), grant narrowing, quota verdicts, node lifecycle, private/team memory isolation, per-call evaluation | the effective capability set, quota remaining, a tool call parked at the approval gate, the `(employee, principal, capability)` audit row |
 | **Execution plane** (`executor-node` / `-python` / `-desktop`) | claim work, install dependencies, execute, report status / logs / artifacts | executor online + heartbeat, load, affinity-tag hits, desktop screenshots |
 | **Agent sessions** | multi-round reason → tool → observe, a tool allowlist per session kind, clarifications | each step's kind and cost, and a tool call parked at the approval gate |
 | **Storage** | PostgreSQL as the fact source, Redis for queues, artifacts on disk | an **auditable timeline**: the run record is the fact, the console is a projection of it (created/start/end times; no step replay) |
@@ -262,6 +307,7 @@ flowchart LR
 
 - **Submitting a run** — the API returns an execution id immediately; logs stream over SSE while the run is live, and history stays pageable afterwards (`fromLine`), so a refresh never means the logs are gone.
 - **Claiming work** — executors pull; nothing inbound is exposed. A missed heartbeat marks the executor offline and the run is handled by the block / misfire policy instead of silently disappearing.
+- **Employee tool calls** — the session resolves the employee version (capability ceiling E), the user's active grant (G) and session grants (S), then evaluates each tool as `E ∩ G ∩ S` plus policy. `employee_chat` is read-only plus `notify.send`; an `ask` parks at the approval gate and an approved call is replayed **exactly once**, while `deny` leaves an evaluation row and no side effect.
 - **Tool calls with side effects** — the session parks at the approval gate and waits for a per-call grant or deny. No answer is not consent.
 - **Transient model failure** — the session goes to `waiting_for=auto_resume` and is resumed **at most once per session** (a conditional write, one winner across replicas); past that it stays parked for a human `resume`. Not an unbounded retry loop.
 - **Long sessions** — context folding leaves a ledger (turn, tokens before/after, how many messages were folded, whether it converged), so "what did the model see at turn N" stays answerable. Folding never rewrites the original steps.
@@ -297,9 +343,12 @@ create task
 | **Code delivery** | Inline Glue scripts (online editor, starter templates), Git repos, application zips; private npm/PyPI dependency install |
 | **Observability** | SSE live logs, execution trends, scheduler latency, Prometheus metrics, trace IDs propagated admin → executor → callback (opt-in `OTEL_ENABLED`, spans in in-process `[trace]` logs — no OTLP export yet, see [deployment](docs/deployment.md)), Loki log aggregation |
 | **Alerting** | WeCom, DingTalk, Slack webhooks, SMTP email; rules, silences, HMAC-signed webhooks |
-| **Security** | Project-scoped RBAC, scoped API keys, TOTP 2FA, OIDC SSO, audit logs, two-person deploy approval, optional bubblewrap sandbox for Python tasks (secure overlay) |
+| **Security (core)** | Project-scoped RBAC, scoped API keys, TOTP 2FA, OIDC SSO, audit logs, two-person deploy approval, optional bubblewrap sandbox for Python tasks (secure overlay) |
 | **AI** | OpenAI / Ollama / Qwen for failure root-cause analysis, schedule suggestions and app health checks; MCP server for agents |
 | **Tooling** | `acf` CLI (74 subcommands), Node/Python SDKs, MCP server (63 tools), VitePress docs site |
+| **Digital-employee layer (preview)** | Employee + immutable published versions (role/persona, capability set, memory & approval policy); publish/archive; `employee_trigger` cron; usage stats + CSV export; per-call evaluation audit |
+| **Workbench & memory (preview)** | My employees, discover/apply/cancel access, employee chat, private memory (view/search/add/delete), admin-approved team-memory promotion, favourites, pending-approval inbox |
+| **Workforce governance (preview)** | Per-user grants that only narrow the role; batch grant/revoke (≤200); expiry; typed quotas (daily runs / monthly runs / max active); one-action offboarding; CSV user import; personal/shared node lifecycle (orphan/revoke) |
 
 </details>
 
@@ -474,8 +523,8 @@ See [packages/mcp-server/README.md](packages/mcp-server/README.md) and the [MCP 
 ```text
 AutoCodeFlow/
 ├── apps/
-│   ├── admin-api/            control plane (REST + SSE + scheduler + audit)
-│   ├── admin-web/            admin console SPA
+│   ├── admin-api/            control plane (REST + SSE + scheduler + audit; employee domain preview)
+│   ├── admin-web/            admin console + business workbench SPA
 │   ├── executor-node/        Node.js executor (:8002)
 │   ├── executor-python/      Python executor (:8001, uv multi-version)
 │   ├── executor-desktop/     Electron desktop executor (tray resident)
@@ -512,6 +561,8 @@ enforced by the `DOC-GOV` CI guard (`scripts/docs/check-docs.mjs`: dead links / 
 |---|---|
 | [**Documentation hub**](docs/README.md) | **Start here** — every doc indexed by role |
 | [Upgrading guide](docs/UPGRADING.md) | v1.15 → v2.3 migration matrix, breaking changes and rollback |
+| [Digital-employee program](docs/plan/digital-employee-program.md) | Positioning, decision log, domain model and phase plan |
+| [ADR-046](docs/adr/adr-046-digital-employee-identity.md) · [ADR-047](docs/adr/adr-047-digital-employee-phase1-evaluation-and-grants.md) | Employee identity/permission model and Phase 1 schema |
 | [Roadmap](docs/ROADMAP.md) | Current focus, P0–P2 and explicit non-goals |
 | [Quick start](docs/quickstart.md) | First scheduled task in five minutes |
 | [Deployment guide](docs/deployment.md) | Requirements, environment variables, upgrade and rollback |
@@ -533,6 +584,7 @@ enforced by the `DOC-GOV` CI guard (`scripts/docs/check-docs.mjs`: dead links / 
 - **Network** — all outbound requests go through an SSRF guard with DNS pinning (private ranges denied by default, opt-in per integration).
 - **Audit** — full operation audit trail, two-person approval for deployments, auditable configuration history (no step replay).
 - **Supply chain** — dependency review log, secret scanning (gitleaks), multi-arch image build gate, release hygiene audit.
+- **Employee layer (preview)** — grants can only narrow a published role; effective capability = role ∩ grant ∩ session, evaluated at the tool-call boundary. Private memory is filtered by `(employee, owner, scope)` in SQL, and `sensitive` memory can never be promoted to team memory. Typed per-grant quotas fail closed; offboarding revokes grants, orphans personal nodes and closes threads in one audited action.
 
 Please report vulnerabilities privately per [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
