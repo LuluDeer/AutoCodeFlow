@@ -22,11 +22,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Alert, Button, Empty, Result, Table, Typography } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   agentApi,
   type AgentGrantInventoryResponse,
 } from '../api/agent';
+import { message } from '../utils/toast';
 import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { useRaceGuard } from '../utils/raceGuard';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
@@ -125,6 +126,25 @@ export default function AgentGrantsPage() {
     setPage(1);
   };
 
+  // R314：导出当前已应用筛选下的 CSV（不带 page/pageSize）；blob 下载由浏览器承接，
+  // 不跳页不改 URL。导出中 loading + 防重入；失败 toast 兜底。
+  const [exporting, setExporting] = useState(false);
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      await agentApi.downloadGrantInventoryCsv({
+        ...(username ? { username } : {}),
+        ...(toolName ? { toolName } : {}),
+        ...(policyState ? { policyState } : {}),
+      });
+    } catch {
+      message.error(t('agents.grantInventory.exportFail'));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const summary = data?.summary;
   const hasFilter = Boolean(username || toolName || policyState);
   const columns = buildGrantColumns(t);
@@ -148,15 +168,30 @@ export default function AgentGrantsPage() {
 
   return (
     <div className="cx-page">
-      <div className="cx-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <Text type="secondary">{t('agents.grantInventory.description')}</Text>
-        <Button
-          icon={<ReloadOutlined />}
-          loading={loading}
-          onClick={() => setReloadToken((n) => n + 1)}
-        >
-          {t('agents.grantInventory.refresh')}
-        </Button>
+      <div
+        className="cx-toolbar"
+        style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
+      >
+        <div data-testid="grant-toolbar-desc">
+          <Text type="secondary">{t('agents.grantInventory.description')}</Text>
+        </div>
+        <div data-testid="grant-toolbar-actions" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <Button
+            icon={<DownloadOutlined />}
+            loading={exporting}
+            disabled={exporting}
+            onClick={() => void handleExport()}
+          >
+            {t('agents.grantInventory.exportCsv')}
+          </Button>
+          <Button
+            icon={<ReloadOutlined />}
+            loading={loading}
+            onClick={() => setReloadToken((n) => n + 1)}
+          >
+            {t('agents.grantInventory.refresh')}
+          </Button>
+        </div>
       </div>
 
       {(summary?.unknown ?? 0) > 0 && (

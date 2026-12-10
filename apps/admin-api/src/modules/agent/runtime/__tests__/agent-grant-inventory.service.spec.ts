@@ -46,6 +46,54 @@ const PROJECTED_KEYS = [
   "usable",
 ];
 
+/** CSV 固定表头（顺序与纯函数模块逐字对齐）。 */
+const CSV_HEADER =
+  "sessionId,sessionTitle,sessionCreatedBy,approvalKey,toolName,decidedBy,decidedAt,expiresAt,createdAt,policyState,usable";
+
+/**
+ * 最小 RFC 4180 记录解析状态机（仅本 spec 内使用）：`inQuotes` 翻转 + `""` 转义，
+ * 兼容引号内换行——不能 `split("\n")` 数行（含换行单元格会把 1 条记录切成多行）。
+ */
+function parseCsvRecords(csv: string): string[][] {
+  const src = csv.startsWith("\uFEFF") ? csv.slice(1) : csv;
+  const records: string[][] = [];
+  let record: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      record.push(cell);
+      cell = "";
+    } else if (ch === "\n") {
+      record.push(cell);
+      records.push(record);
+      record = [];
+      cell = "";
+    } else if (ch !== "\r") {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || record.length > 0) {
+    record.push(cell);
+    records.push(record);
+  }
+  return records.filter((r) => r.some((c) => c.length > 0));
+}
+
 interface RecordedQb {
   joins: string[];
   wheres: string[];
@@ -376,6 +424,95 @@ describe("R309 · AgentGrantInventoryService", () => {
       expect(q.wheres).toContain("1 = 0");
       expect(out.total).toBe(0);
     }
+  });
+
+  it("⑨ exportCsv 复用同一装配：谓词/排序/白名单投影与列表一致；无 offset，仅 limit(10001)；不跑 summary count", async () => {
+    const rows = [makeRow({ approvalKey: "aprs-csv" })];
+    // 导出不查 summary，counts 留空。
+    const { svc, approvals } = harness(rows, [], true);
+
+    const csv = await svc.exportCsv({ policyState: "current" } as never);
+    const q = approvals.itemQuery!;
+
+    // 同一套 base 谓词 + innerJoin（不复制第二份过滤）。
+    expect(q.joins.join(" ")).toContain('s."id" = a."sessionId"');
+    expect(q.wheres).toEqual(
+      expect.arrayContaining([
+        "a.scope = :scope",
+        "a.status = :status",
+        'a."expiresAt" > :now',
+        'a."revokedAt" IS NULL',
+        'a."policyFingerprint" = :fp',
+      ]),
+    );
+    // 同一排序；白名单投影列齐备。
+    expect(q.orders).toEqual([
+      ['a."expiresAt"', "ASC"],
+      ['a."approvalKey"', "ASC"],
+    ]);
+    for (const alias of [
+      "sessionId",
+      "sessionTitle",
+      "sessionCreatedBy",
+      "approvalKey",
+      "toolName",
+      "decidedBy",
+      "decidedAt",
+      "expiresAt",
+      "createdAt",
+    ]) {
+      expect(q.selects.join("\n")).toContain(`AS ${alias}`);
+    }
+    // 导出无分页 offset；只多取 1 行判断超限；不跑 summary count。
+    expect(q.offset).toBeUndefined();
+    expect(q.limit).toBe(10_001);
+    expect(approvals.countQueries).toHaveLength(0);
+
+    // CSV 形态：BOM + 行键落盘；指纹不出域。
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    expect(csv).toContain("aprs-csv");
+    expect(csv).not.toContain("policyFingerprint");
+  });
+
+  it("⑩ exportCsv 超限分支：QB limit=10001；CSV 截断到 10000 行并追加标记；表头 11 列；BOM 仅开头一次", async () => {
+    // Array.from 工厂逐行造新对象，避免共享同一引用导致投影断言失真。
+    const rows = Array.from({ length: 10_001 }, (_, i) =>
+      makeRow({ approvalKey: `aprs-cap-${i}` }),
+    );
+    const { svc, approvals } = harness(rows, [], true);
+
+    const csv = await svc.exportCsv({} as never);
+    const q = approvals.itemQuery!;
+
+    // 多取 1 行判断超限；不是分页的 offset/limit。
+    expect(q.limit).toBe(10_001);
+    expect(q.offset).toBeUndefined();
+
+    const records = parseCsvRecords(csv);
+    // 表头仍是那 11 列、逐字一致。
+    expect(records[0]).toHaveLength(11);
+    expect(records[0].join(",")).toBe(CSV_HEADER);
+
+    // 数据行恰好 10 000；最后一条记录是有痕截断标记。
+    const marker = records[records.length - 1];
+    const dataRows = records.slice(1, -1);
+    expect(dataRows).toHaveLength(10_000);
+    expect(marker[0]).toBe("# truncated at 10000 rows");
+
+    // BOM 只出现在文件开头，不随数据行重复。
+    expect(csv.indexOf("\uFEFF")).toBe(0);
+    expect(csv.lastIndexOf("\uFEFF")).toBe(0);
+  });
+
+  it("⑪ 反向对照：恰好 10 000 行不出现截断标记，数据行正好 10 000（区分「恰好 10k」与「超过 10k」）", async () => {
+    const rows = Array.from({ length: 10_000 }, (_, i) =>
+      makeRow({ approvalKey: `aprs-exact-${i}` }),
+    );
+    const { svc } = harness(rows, [], true);
+
+    const csv = await svc.exportCsv({} as never);
+    expect(csv).not.toContain("# truncated");
+    expect(parseCsvRecords(csv).slice(1)).toHaveLength(10_000);
   });
 
   it("⑧ 未传 policyState：items QB 不出现任何状态谓词（与 R309 行为一致）", async () => {

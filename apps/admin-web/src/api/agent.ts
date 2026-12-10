@@ -396,6 +396,33 @@ export const agentApi = {
     return client.get('/agent/grants', Object.keys(query).length > 0 ? { params: query } : undefined) as Promise<AgentGrantInventoryResponse>;
   },
   /**
+   * R314：导出当前已应用筛选下的免审授权 CSV（不带 page/pageSize）。
+   * blob 下载：BOM/表头/行由后端生成，浏览器承接下载，不跳页不改 URL。
+   */
+  downloadGrantInventoryCsv: (params?: {
+    username?: string;
+    toolName?: string;
+    policyState?: 'current' | 'stale' | 'unknown';
+  }): Promise<void> => {
+    const query: Record<string, string> = {};
+    if (params?.username) query.username = params.username;
+    if (params?.toolName) query.toolName = params.toolName;
+    if (params?.policyState) query.policyState = params.policyState;
+    const qs = new URLSearchParams(query).toString();
+    return client
+      .get<Blob>(`/agent/grants/export${qs ? `?${qs}` : ''}`, { responseType: 'blob' })
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'agent-session-grants.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      });
+  },
+  /**
    * 批准审批单（会话挂起在 waiting_input 时服务端自动恢复）。
    *
    * R295：`scope` 缺省 = `session`（派生本会话同参免审，与改造前逐字等价）；

@@ -111,6 +111,8 @@ export default {
   'agents.filter.status': '按状态筛选',
   'agents.grantInventory.description': '全局盘点当前生效中的会话级免审授权；策略态按批准时快照与当前策略比对，本页只读。',
   'agents.grantInventory.refresh': '刷新',
+  'agents.grantInventory.exportCsv': '导出 CSV',
+  'agents.grantInventory.exportFail': '导出失败，请重试',
   'agents.grantInventory.card.total': '生效授权',
   'agents.grantInventory.card.current': '策略一致',
   'agents.grantInventory.card.stale': '策略已失效',

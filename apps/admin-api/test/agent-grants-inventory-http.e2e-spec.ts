@@ -60,8 +60,10 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
   const runId = randomUUID().replace(/-/g, "").slice(0, 12);
   const actorA = `e2e-grant-a-${runId}`;
   const actorB = `e2e-grant-b-${runId}`;
+  const actorC = `e2e-grant-c-${runId}`;
   let sidA: string;
   let sidB: string;
+  let sidC: string;
 
   // sidA 夹具行键。
   const keyCurrent = `aprs-sidA-current-${runId}`;
@@ -72,6 +74,9 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
   const keyRevoked = `aprs-sidA-revoked-${runId}`;
   // sidB 夹具行键。
   const keyBCurrent = `aprs-sidB-current-${runId}`;
+  // sidC 夹具行键（脏值转义：标题放公式前缀 / 逗号 / 双引号 / 换行）。
+  const keyDirty = `aprs-sidC-dirty-${runId}`;
+  const dirtyTitle = `=cmd, "x"\nline-${runId}`;
 
   /** 64 位 sha256 hex 占位（argsDigest 用；指纹由快照 / 哨兵另给）。 */
   const digest = (salt: string) =>
@@ -128,6 +133,19 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
     return { res, body };
   }
 
+  /** R314 · 直取 CSV 导出（返回原始 supertest 响应，`res.text` 为 CSV 文本）。 */
+  async function fetchExport(
+    query: Record<string, string | number> = {},
+    token: string = adminToken,
+  ) {
+    const qs = new URLSearchParams(
+      Object.entries(query).map(([k, v]) => [k, String(v)]),
+    ).toString();
+    return request(app.getHttpServer())
+      .get(`/agent/grants/export${qs ? `?${qs}` : ""}`)
+      .set("Authorization", `Bearer ${token}`);
+  }
+
   beforeAll(async () => {
     const dbName = process.env.DB_DATABASE ?? "";
     if (!/(^|_)(test|e2e)(_|$)/i.test(dbName)) {
@@ -153,6 +171,7 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
 
     sidA = await seedSession(`user:${actorA}`, `e2e inventory A ${runId}`);
     sidB = await seedSession(`user:${actorB}`, `e2e inventory B ${runId}`);
+    sidC = await seedSession(`user:${actorC}`, dirtyTitle);
 
     const now = Date.now();
     const approver = `e2e-approver-${runId}`;
@@ -255,12 +274,26 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
       revokedAt: null,
       revokedBy: null,
     });
+    // ⑧ sidC · current，标题带公式前缀 / 逗号 / 双引号 / 换行（R314 CSV 转义夹具）。
+    // toolName 用独立值，避免扰动既有列表测试对 rollback_pipeline 的单键断言。
+    await seedApproval({
+      ...base,
+      approvalKey: keyDirty,
+      sessionId: sidC,
+      toolName: "inspect_sandbox",
+      status: "granted",
+      scope: "session",
+      policyFingerprint: currentFp,
+      expiresAt: new Date(now + 3 * 86_400_000),
+      revokedAt: null,
+      revokedBy: null,
+    });
   });
 
   afterAll(async () => {
     try {
       if (db) {
-        for (const sid of [sidA, sidB]) {
+        for (const sid of [sidA, sidB, sidC]) {
           if (!sid) continue;
           await db.query(`DELETE FROM agent_approvals WHERE "sessionId" = $1`, [
             sid,
@@ -270,7 +303,7 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
           ]);
           await db.query(`DELETE FROM agent_sessions WHERE id = $1`, [sid]);
         }
-        for (const sid of [sidA, sidB]) {
+        for (const sid of [sidA, sidB, sidC]) {
           if (!sid) continue;
           const left = await db.query(
             `SELECT count(*)::int AS n FROM agent_approvals WHERE "sessionId" = $1`,
@@ -506,5 +539,181 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
       .get("/agent/grants")
       .set("Authorization", `Bearer ${userToken as string}`);
     expect(forbidden.status).toBe(403);
+  });
+
+  // ── R314 · CSV 导出（真栈 e2e，第 3 级）─────────────────────────────────────
+
+  const CSV_HEADER =
+    "sessionId,sessionTitle,sessionCreatedBy,approvalKey,toolName,decidedBy,decidedAt,expiresAt,createdAt,policyState,usable";
+
+  /**
+   * 最小 RFC 4180 行/单元格解析状态机（仅本 spec 内使用，不外提进 src）。
+   *
+   * 为什么不能 `split("\n")`：服务端 CSV 允许单元格内含换行（被双引号包裹），
+   * 例如 `sessionTitle` 里的 `\n` 会把 1 条记录物理切成 2 行；按 `\n` 直接切会把
+   * 1 行数成 N 行。这里用 `inQuotes` 翻转 + `""` 双引号转义识别真正的记录边界。
+   */
+  function parseCsvRecords(text: string): string[][] {
+    const src = text.startsWith("\uFEFF") ? text.slice(1) : text;
+    const records: string[][] = [];
+    let record: string[] = [];
+    let cell = "";
+    let inQuotes = false;
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') {
+            cell += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          cell += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        record.push(cell);
+        cell = "";
+      } else if (ch === "\n") {
+        record.push(cell);
+        records.push(record);
+        record = [];
+        cell = "";
+      } else if (ch !== "\r") {
+        cell += ch;
+      }
+    }
+    if (cell.length > 0 || record.length > 0) {
+      record.push(cell);
+      records.push(record);
+    }
+    return records;
+  }
+
+  /** 解析后丢弃末尾空记录（文件末尾换行产生的空段）。 */
+  const csvRecords = (text: string): string[][] =>
+    parseCsvRecords(text).filter((r) => r.some((c) => c.length > 0));
+
+  it("R314 ⑩ 鉴权：导出端点无 token 401；低权 USER 403", async () => {
+    const noToken = await request(app.getHttpServer()).get(
+      "/agent/grants/export",
+    );
+    expect(noToken.status).toBe(401);
+
+    const forbidden = await fetchExport({}, userToken as string);
+    expect(forbidden.status).toBe(403);
+  });
+
+  it("R314 ⑪ 200 响应头：text/csv 附件 + no-store 缓存", async () => {
+    const res = await fetchExport({ username: actorA });
+    expect(res.status).toBe(200);
+    const headers = res.headers as Record<string, string>;
+    expect(String(headers["content-type"])).toContain("text/csv");
+    expect(String(headers["content-disposition"])).toContain("attachment;");
+    expect(String(headers["content-disposition"])).toContain(
+      'filename="agent-session-grants.csv"',
+    );
+    expect(String(headers["cache-control"])).toContain("no-store");
+  });
+
+  it("R314 ⑫ 形态：BOM 开头、表头逐字；数据行=当前筛选命中数（非分页数）", async () => {
+    const res = await fetchExport({ username: actorA });
+    expect(res.status).toBe(200);
+    const text = res.text ?? "";
+    expect(text.startsWith("\uFEFF")).toBe(true);
+
+    const records = csvRecords(text);
+    expect(records[0].join(",")).toBe(CSV_HEADER);
+
+    // 对照列表：pageSize=1 分页只回 1 行，但 total 仍是 3；导出必须是全量 3 行。
+    const list = await fetchGrants({
+      username: actorA,
+      pageSize: 1,
+      page: 1,
+    });
+    expect(list.body.total).toBe(3);
+    expect(list.body.items).toHaveLength(1);
+    expect(records.slice(1)).toHaveLength(3);
+
+    const keys = records
+      .slice(1)
+      .map((r) => r[3])
+      .sort();
+    expect(keys).toEqual([keyCurrent, keyNullFp, keyStale].sort());
+  });
+
+  it("R314 ⑬ username/toolName/policyState 三过滤各自生效，且与列表结果对齐", async () => {
+    // username：另一发起人不串台。
+    const byOwner = await fetchExport({ username: actorB });
+    expect(byOwner.status).toBe(200);
+    expect(csvRecords(byOwner.text ?? "").slice(1)).toHaveLength(1);
+    expect(byOwner.text).toContain(keyBCurrent);
+
+    // toolName 精确匹配：rollback_pipeline 只命中 nullFp 行（与列表同口径）。
+    const byTool = await fetchExport({ toolName: "rollback_pipeline" });
+    expect(byTool.status).toBe(200);
+    expect(csvRecords(byTool.text ?? "").slice(1)).toHaveLength(1);
+    expect(byTool.text).toContain(keyNullFp);
+    expect(byTool.text).not.toContain(keyDirty);
+
+    // 脏值行独立 toolName 过滤可单独命中（嵌入式换行不影响键匹配）。
+    const byDirtyTool = await fetchExport({ toolName: "inspect_sandbox" });
+    expect(byDirtyTool.status).toBe(200);
+    expect(byDirtyTool.text).toContain(keyDirty);
+    expect(byDirtyTool.text).not.toContain(keyNullFp);
+
+    // policyState=current 与 owner A 组合，只回 current 行；与列表 total 对齐。
+    const byState = await fetchExport({
+      username: actorA,
+      policyState: "current",
+    });
+    expect(byState.status).toBe(200);
+    expect(
+      csvRecords(byState.text ?? "")
+        .slice(1)
+        .map((r) => r[3]),
+    ).toEqual([expect.stringContaining(keyCurrent)]);
+    const listState = await fetchGrants({
+      username: actorA,
+      policyState: "current",
+    });
+    expect(listState.body.total).toBe(1);
+  });
+
+  it("R314 ⑭ 传 page=2 → 400（导出 DTO 不收分页参数）；响应不回显入参原文", async () => {
+    const res = await fetchExport({ username: actorA, page: 2 });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).not.toContain("page=2");
+  });
+
+  it("R314 ⑮ 脏值转义：公式前缀加单引号、双引号翻倍、逗号/换行留在引号内", async () => {
+    const res = await fetchExport({ username: actorC });
+    expect(res.status).toBe(200);
+    const text = res.text ?? "";
+    // `=cmd` 这类公式注入首字符被单引号前缀保护。
+    expect(text).toContain("'=cmd");
+    // 内部双引号翻倍成 `""`。
+    expect(text).toContain('""x""');
+    // 引号内换行后的行内容仍在同一记录里。
+    expect(text).toContain(`line-${runId}`);
+  });
+
+  it("R314 ⑯ 白名单投影：响应全文不含指纹/preview/argsDigest/reason 键名与夹具理由", async () => {
+    const res = await fetchExport({});
+    expect(res.status).toBe(200);
+    const text = res.text ?? "";
+    for (const secret of [
+      "policyFingerprint",
+      "preview",
+      "argsDigest",
+      "reason",
+    ]) {
+      expect(text).not.toContain(secret);
+    }
+    // 夹具写入的 reason 原文不得随导出外泄。
+    expect(text).not.toContain("e2e inventory fixture");
   });
 });

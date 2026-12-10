@@ -219,6 +219,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/grants/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export active session-level approval grants as CSV (global, read-only)
+         * @description Downloads the same active session grants as GET /agent/grants, without pagination, filtered by owner/toolName/policyState. Whitelist-projected columns only; capped at 10 000 rows with a trailing truncation marker when exceeded.
+         */
+        get: operations["AgentGrantInventoryController_exportGrantsCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/inbox/counts": {
         parameters: {
             query?: never;
@@ -12903,6 +12923,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentGrantInventoryResponseDto"];
+                };
+            };
+        };
+    };
+    AgentGrantInventoryController_exportGrantsCsv: {
+        parameters: {
+            query?: {
+                /** @description Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing. */
+                username?: string;
+                /** @description Exact match on the approved tool name. */
+                toolName?: string;
+                /** @description Filter exported items by derived policy state. The same whitelist of active session grants is exported; no pagination applies. */
+                policyState?: "current" | "stale" | "unknown";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV attachment of the current filter's full active grants (max 10 000 rows). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
                 };
             };
         };

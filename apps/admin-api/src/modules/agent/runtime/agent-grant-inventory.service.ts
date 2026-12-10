@@ -9,7 +9,12 @@ import {
   classifyGrantPolicyState,
   computeApprovalPolicyFingerprint,
 } from "./agent-approvals.service";
+import {
+  buildGrantInventoryCsv,
+  type GrantInventoryCsvRow,
+} from "./agent-grant-inventory-csv";
 import type {
+  AgentGrantInventoryExportQueryDto,
   AgentGrantInventoryItemDto,
   AgentGrantInventoryQueryDto,
   AgentGrantInventoryResponseDto,
@@ -18,6 +23,9 @@ import type {
 
 /** Active grant expiry window counted as "expiring soon" (24h). */
 const EXPIRING_SOON_MS = 24 * 60 * 60 * 1_000;
+
+/** CSV 导出行上限（超过即有痕截断，追加 `# truncated at …` 标记）。 */
+const EXPORT_ROW_CAP = 10_000;
 
 /** QueryBuilder 原始行：仅内部分类用；`policyFingerprint` 不进响应投影。 */
 interface RawInventoryRow {
@@ -98,19 +106,8 @@ export class AgentGrantInventoryService {
     // `select` 而非默认全列投影：`preview` / `argsDigest` / `reason` 连**读都不读**
     // （默认 QueryBuilder 会把实体全列 select 出来），只取白名单字段 + 分类所需的
     // `policyFingerprint`（后者只在内存里用于派生 policyState，不出域）。
+    this.attachInventoryProjection(itemsQb);
     const rows = await itemsQb
-      .select('s."id"', "sessionId")
-      .addSelect("s.title", "sessionTitle")
-      .addSelect('s."createdBy"', "sessionCreatedBy")
-      .addSelect('a."approvalKey"', "approvalKey")
-      .addSelect('a."toolName"', "toolName")
-      .addSelect('a."decidedBy"', "decidedBy")
-      .addSelect('a."decidedAt"', "decidedAt")
-      .addSelect('a."expiresAt"', "expiresAt")
-      .addSelect('a."createdAt"', "createdAt")
-      .addSelect('a."policyFingerprint"', "policyFingerprint")
-      .orderBy('a."expiresAt"', "ASC")
-      .addOrderBy('a."approvalKey"', "ASC")
       .offset((page - 1) * pageSize)
       .limit(pageSize)
       .getRawMany<RawInventoryRow>();
@@ -129,6 +126,66 @@ export class AgentGrantInventoryService {
     }));
 
     return { items, total, page, pageSize, summary };
+  }
+
+  /**
+   * R314 · 导出当前筛选下的**全部** active 会话级授权为 CSV（无分页）。
+   *
+   * 过滤/谓词/投影与 `list` **共用同一套装配**：`buildBaseQuery` +
+   * `applyPolicyStateFilter` + `attachInventoryProjection`，不复制第二份过滤逻辑
+   * （复制就会与列表漂移，审计场景最不能有）。查询多取 1 行（`cap + 1`）判断是否
+   * 超限；CSV 组装与截断标记由纯函数 `buildGrantInventoryCsv` 完成。
+   */
+  async exportCsv(query: AgentGrantInventoryExportQueryDto): Promise<string> {
+    const now = new Date();
+    const currentFingerprint = this.currentFingerprint();
+    const owner = query.username
+      ? this.normalizeOwner(query.username)
+      : undefined;
+
+    const qb = this.buildBaseQuery(now, owner, query.toolName);
+    this.applyPolicyStateFilter(qb, query.policyState, currentFingerprint);
+    this.attachInventoryProjection(qb);
+
+    const rows = await qb
+      .limit(EXPORT_ROW_CAP + 1)
+      .getRawMany<RawInventoryRow>();
+
+    const items: GrantInventoryCsvRow[] = rows.map((row) => ({
+      sessionId: row.sessionId,
+      sessionTitle: row.sessionTitle ?? null,
+      sessionCreatedBy: row.sessionCreatedBy,
+      approvalKey: row.approvalKey,
+      toolName: row.toolName,
+      decidedBy: row.decidedBy,
+      decidedAt: row.decidedAt,
+      expiresAt: row.expiresAt,
+      createdAt: row.createdAt,
+      ...classifyGrantPolicyState(row.policyFingerprint, currentFingerprint),
+    }));
+
+    return buildGrantInventoryCsv(items, EXPORT_ROW_CAP);
+  }
+
+  /**
+   * 共享白名单投影 + 排序：列表与导出走同一处，避免两份 select/order 漂移。
+   * `policyFingerprint` 只在内存用于派生 policyState，不出域。
+   */
+  private attachInventoryProjection(
+    qb: SelectQueryBuilder<AgentApproval>,
+  ): void {
+    qb.select('s."id"', "sessionId")
+      .addSelect("s.title", "sessionTitle")
+      .addSelect('s."createdBy"', "sessionCreatedBy")
+      .addSelect('a."approvalKey"', "approvalKey")
+      .addSelect('a."toolName"', "toolName")
+      .addSelect('a."decidedBy"', "decidedBy")
+      .addSelect('a."decidedAt"', "decidedAt")
+      .addSelect('a."expiresAt"', "expiresAt")
+      .addSelect('a."createdAt"', "createdAt")
+      .addSelect('a."policyFingerprint"', "policyFingerprint")
+      .orderBy('a."expiresAt"', "ASC")
+      .addOrderBy('a."approvalKey"', "ASC");
   }
 
   /** 同一过滤条件的聚合汇总（不受分页影响；不逐行拉全表）。 */

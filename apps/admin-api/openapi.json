@@ -19339,6 +19339,69 @@
         ]
       }
     },
+    "/agent/grants/export": {
+      "get": {
+        "description": "Downloads the same active session grants as GET /agent/grants, without pagination, filtered by owner/toolName/policyState. Whitelist-projected columns only; capped at 10 000 rows with a trailing truncation marker when exceeded.",
+        "operationId": "AgentGrantInventoryController_exportGrantsCsv",
+        "parameters": [
+          {
+            "description": "Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing.",
+            "in": "query",
+            "name": "username",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact match on the approved tool name.",
+            "in": "query",
+            "name": "toolName",
+            "required": false,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter exported items by derived policy state. The same whitelist of active session grants is exported; no pagination applies.",
+            "in": "query",
+            "name": "policyState",
+            "required": false,
+            "schema": {
+              "enum": [
+                "current",
+                "stale",
+                "unknown"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CSV attachment of the current filter's full active grants (max 10 000 rows)."
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Export active session-level approval grants as CSV (global, read-only)",
+        "tags": [
+          "Agent"
+        ]
+      }
+    },
     "/agent/inbox/counts": {
       "get": {
         "operationId": "AgentController_inboxCounts",

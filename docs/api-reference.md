@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 352 个操作，覆盖 302 个路径。
+共 353 个操作，覆盖 303 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1478,6 +1478,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/agent/budget` | 获取生效的 Agent 预算设置 |
 | POST | `/agent/executions/{execId}/confirm` | 显式确认执行已被业务确认（北极星 business_confirmed 事件源） |
 | GET | `/agent/grants` | List active session-level approval grants (global, read-only) |
+| GET | `/agent/grants/export` | Export active session-level approval grants as CSV (global, read-only) |
 | GET | `/agent/inbox/counts` | 收件箱各项计数（读不到时为 null，绝不伪装成 0） |
 | GET | `/agent/north-star/metrics` | 北极星双口径周报（严格 business_confirmed + 代理值，绝不混用） |
 | GET | `/agent/policy/snapshot` | 读取当前审批策略快照（布尔开关 + 同源策略指纹） |

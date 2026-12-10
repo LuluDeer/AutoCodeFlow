@@ -111,6 +111,8 @@ export default {
   'agents.filter.status': 'Filter by status',
   'agents.grantInventory.description': 'Global inventory of active session-level standing grants; policy state compares the approval-time snapshot against the current policy. Read-only.',
   'agents.grantInventory.refresh': 'Refresh',
+  'agents.grantInventory.exportCsv': 'Export CSV',
+  'agents.grantInventory.exportFail': 'Export failed, please retry',
   'agents.grantInventory.card.total': 'Active grants',
   'agents.grantInventory.card.current': 'Policy matches',
   'agents.grantInventory.card.stale': 'Policy stale',

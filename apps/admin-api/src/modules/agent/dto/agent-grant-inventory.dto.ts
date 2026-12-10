@@ -86,6 +86,47 @@ export class AgentGrantInventoryQueryDto {
   policyState?: "current" | "stale" | "unknown";
 }
 
+/**
+ * R314 · `GET /agent/grants/export` Query 参数。
+ *
+ * 只接受与列表相同的三个过滤条件（username / toolName / policyState），**刻意不含**
+ * page / pageSize：导出是当前筛选下的全量，全局 ValidationPipe 是
+ * whitelist + forbidNonWhitelisted，传 `page` 会直接 400（不兜底吃掉）。
+ * 校验口径（trim / 长度 / `@IsIn`）与 `AgentGrantInventoryQueryDto` 逐条一致。
+ */
+export class AgentGrantInventoryExportQueryDto {
+  @ApiPropertyOptional({
+    maxLength: USERNAME_MAX,
+    description:
+      "Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing.",
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsString()
+  @Length(1, USERNAME_MAX)
+  username?: string;
+
+  @ApiPropertyOptional({
+    maxLength: TOOL_NAME_MAX,
+    description: "Exact match on the approved tool name.",
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsString()
+  @Length(1, TOOL_NAME_MAX)
+  toolName?: string;
+
+  @ApiPropertyOptional({
+    enum: ["current", "stale", "unknown"],
+    description:
+      "Filter exported items by derived policy state. The same whitelist of active session grants is exported; no pagination applies.",
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsIn(["current", "stale", "unknown"])
+  policyState?: "current" | "stale" | "unknown";
+}
+
 /** One active session grant, whitelist-projected. */
 export class AgentGrantInventoryItemDto {
   @ApiProperty({

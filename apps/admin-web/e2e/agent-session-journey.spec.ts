@@ -114,6 +114,31 @@ function reply(route: Route, data: unknown, status = 200) {
     json: { code: status, message: 'success', data } });
 }
 
+/**
+ * 导出 CSV 表头列序（逐字复制后端
+ * `apps/admin-api/src/modules/agent/runtime/agent-grant-inventory-csv.ts` 的
+ * `GRANT_INVENTORY_CSV_HEADER`；前端不能跨 app import，故在此逐字镜像。
+ * 后端 spec 钉住同一字面量，两处改动必须同步。
+ */
+const GRANT_INVENTORY_CSV_HEADER = [
+  'sessionId', 'sessionTitle', 'sessionCreatedBy', 'approvalKey', 'toolName',
+  'decidedBy', 'decidedAt', 'expiresAt', 'createdAt', 'policyState', 'usable',
+] as const;
+
+/**
+ * CSV 单元格转义（与后端 `common/utils/csv-export.util.ts#escapeCsvCell` 同口径）：
+ * 公式前缀字符（= + - @ \t \r）先补单引号，再按 RFC 4180 包裹引号。
+ */
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  let s = String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
 type Role = 'admin' | 'user';
 /** 撤销写请求留痕：`raw` 为原始请求 body（null = 完全无 body）；`reason` 为解析后的可选原因。 */
 type RevokePostTrace = { raw: string | null; reason: string | null };
@@ -125,6 +150,8 @@ type Traffic = {
   singleRevokePosts: { raw: string | null }[];
   /** R310：免审授权盘点读面请求留痕（含 query 串），用于断言过滤键真的进了 URL。 */
   inventoryReads: string[];
+  /** R314：盘点 CSV 导出请求留痕（含 query 串），用于断言筛选进 URL、不带 page/pageSize。 */
+  inventoryExports: string[];
 };
 // 普通用户收件箱只读渲染会读到的端点。counts / approvals/pending 后端方法级
 // @Roles(ADMIN, USER) 明确放行（agent.controller.ts:1063、1093）；另三条是已知
@@ -159,7 +186,7 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
     const origin = new URL(baseURL!).origin;
     const traffic: Traffic = {
       creates: [], agentRequests: [], grantRevokePosts: 0,
-      revokeStalePosts: [], singleRevokePosts: [], inventoryReads: [],
+      revokeStalePosts: [], singleRevokePosts: [], inventoryReads: [], inventoryExports: [],
     };
     // R305：授权面内存态。批量撤销必须**改这份状态**，否则撤销后的重拉会读到
     // 旧的 stale 行，「列表已收口」的断言就变成假绿（页面看起来没变化也能过）。
@@ -187,6 +214,29 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
         approvalKey: 'aprs-inv-bob-stop', toolName: 'stop_deployment',
         decidedBy: '值班员', decidedAt: AT, expiresAt: new Date(inventoryNow + 8 * 24 * 3600e3).toISOString(),
         createdAt: AT, policyState: 'stale', usable: false,
+      },
+    ];
+    // R314：导出 CSV 的独立内存态，与列表 `inventory` 解耦。页面表格保持干净，
+    // 导出响应里放一个公式注入脏值（sessionTitle），证明导出内容由服务端组装、
+    // 不是前端自己拼的。三态 usable：true / false / 空串（null）；decidedAt null → 空串。
+    const exportInventory = [
+      {
+        sessionId: second.id, sessionTitle: SHARED_TITLE, sessionCreatedBy: 'user:alice',
+        approvalKey: 'aprs-inv-alice-rollback', toolName: 'rollback_task_version',
+        decidedBy: '值班员', decidedAt: AT, expiresAt: new Date(inventoryNow + 6 * 3600e3).toISOString(),
+        createdAt: AT, policyState: 'current' as const, usable: true,
+      },
+      {
+        sessionId: first.id, sessionTitle: '=HYPERLINK("http://evil","x")', sessionCreatedBy: 'user:alice',
+        approvalKey: 'aprs-inv-alice-pause', toolName: 'pause_task',
+        decidedBy: '值班员', decidedAt: AT, expiresAt: new Date(inventoryNow + 3 * 24 * 3600e3).toISOString(),
+        createdAt: AT, policyState: 'current' as const, usable: false,
+      },
+      {
+        sessionId: second.id, sessionTitle: LIST_TITLE, sessionCreatedBy: 'user:bob',
+        approvalKey: 'aprs-inv-bob-stop', toolName: 'stop_deployment',
+        decidedBy: '值班员', decidedAt: null, expiresAt: new Date(inventoryNow + 8 * 24 * 3600e3).toISOString(),
+        createdAt: AT, policyState: 'stale' as const, usable: null,
       },
     ];
     const unexpected: string[] = [];
@@ -289,6 +339,39 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
         };
         const items = filtered.slice((page - 1) * pageSize, page * pageSize).map((r) => ({ ...r }));
         return reply(route, { items, total: filtered.length, page, pageSize, summary });
+      }
+      // R314：盘点 CSV 导出（离线夹具）。只带已应用的 username/toolName/policyState，
+      // 不带 page/pageSize；BOM / 11 列表头 / `\n` 换行 / 末尾保留一个换行 / 公式注入前缀
+      // 与后端 `agent-grant-inventory-csv.ts` 逐字对齐；响应头与控制器 exportGrantsCsv 一致。
+      if (method === 'GET' && path === '/api/agent/grants/export') {
+        traffic.inventoryExports.push(req.url());
+        const username = q.get('username')?.trim() ?? '';
+        const toolName = q.get('toolName')?.trim() ?? '';
+        const policyState = q.get('policyState')?.trim() ?? '';
+        const base = exportInventory.filter((r) =>
+          (!username || r.sessionCreatedBy === `user:${username}`)
+          && (!toolName || r.toolName === toolName));
+        const filtered = policyState ? base.filter((r) => r.policyState === policyState) : base;
+        const usableCell = (v: boolean | null) => (v === null ? '' : v ? 'true' : 'false');
+        const rowOf = (r: (typeof exportInventory)[number]) => [
+          r.sessionId, r.sessionTitle, r.sessionCreatedBy, r.approvalKey, r.toolName,
+          r.decidedBy, r.decidedAt ?? '', r.expiresAt, r.createdAt, r.policyState, usableCell(r.usable),
+        ];
+        const lines = [
+          [...GRANT_INVENTORY_CSV_HEADER].join(','),
+          ...filtered.map((r) => rowOf(r).map(escapeCsvCell).join(',')),
+        ];
+        const csv = `\uFEFF${lines.join('\n')}\n`;
+        return route.fulfill({
+          status: 200,
+          headers: {
+            'access-control-allow-origin': '*',
+            'content-type': 'text/csv; charset=utf-8',
+            'content-disposition': 'attachment; filename="agent-session-grants.csv"',
+            'cache-control': 'no-store',
+          },
+          body: Buffer.from(csv, 'utf8'),
+        });
       }
       const revokeStalePath = /^\/api\/agent\/sessions\/([^/]+)\/grants\/revoke-stale$/.exec(path);
       if (method === 'POST' && revokeStalePath) {
@@ -586,6 +669,20 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
         await grantsItem.first().click();
         await expect(page).toHaveURL(/\/agent-grants/);
 
+        // R314：工具条描述块与右侧按钮组必须同一行（y 差 ≤4）；导出/刷新按钮在视口内。
+        const descBox = await page.getByTestId('grant-toolbar-desc').boundingBox();
+        const actionsBox = await page.getByTestId('grant-toolbar-actions').boundingBox();
+        expect(descBox, '描述块已渲染').not.toBeNull();
+        expect(actionsBox, '按钮组已渲染').not.toBeNull();
+        // 同一行：按垂直居中比对（alignItems:center 下，顶边差随两侧行高不同而有几 px 偏差）。
+        const descCenter = descBox!.y + descBox!.height / 2;
+        const actionsCenter = actionsBox!.y + actionsBox!.height / 2;
+        expect(Math.abs(descCenter - actionsCenter)).toBeLessThanOrEqual(4);
+        const exportBtn = page.getByRole('button', { name: /导\s*出\s*CSV/ });
+        const refreshBtn = page.getByRole('button', { name: /刷\s*新/ });
+        await expect(exportBtn).toBeInViewport();
+        await expect(refreshBtn).toBeInViewport();
+
         // 统计卡：按标签作用域取数，不用全局 getByText('3')（分页「共 3 条」等同名数字会串）。
         const kpi = (label: string) => page.locator('.cx-kpi').filter({ hasText: label });
         await expect(kpi('生效授权').locator('.cx-kpi-value')).toHaveText('3');
@@ -723,6 +820,54 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
         await expect(page.getByText('stop_deployment', { exact: true })).toBeVisible();
         fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'r313-agent-grants-desktop.png'), fullPage: true });
+      });
+
+      // R314：导出 CSV 走浏览器下载；请求带已应用筛选、不带 page/pageSize；字节断言 BOM/表头/行数/公式前缀。
+      test('导出 CSV：筛选进请求、浏览器下载承接，字节含 BOM/表头/行数/公式前缀', async ({ page, api }) => {
+        await page.goto('/agent-grants');
+
+        // 应用筛选：发起人 alice、工具 pause_task。
+        const creatorInput = page.getByLabel('发起人');
+        const toolInput = page.getByLabel('工具');
+        await creatorInput.fill('alice');
+        await creatorInput.press('Enter');
+        await expect.poll(() => api.inventoryReads.some((u) => u.includes('username=alice'))).toBe(true);
+        await toolInput.fill('pause_task');
+        await toolInput.press('Enter');
+        await expect.poll(() => api.inventoryReads.some((u) => u.includes('toolName=pause_task'))).toBe(true);
+
+        // 点导出：浏览器承接下载，不跳页、不改 URL。
+        const downloadPromise = page.waitForEvent('download');
+        await page.getByRole('button', { name: /导\s*出\s*CSV/ }).click();
+        const download = await downloadPromise;
+        expect(download.suggestedFilename()).toBe('agent-session-grants.csv');
+
+        // 请求 query 带已应用筛选、无 page/pageSize。
+        await expect.poll(() => api.inventoryExports.length).toBeGreaterThan(0);
+        const exportUrl = api.inventoryExports[api.inventoryExports.length - 1];
+        expect(exportUrl).toContain('username=alice');
+        expect(exportUrl).toContain('toolName=pause_task');
+        expect(exportUrl).not.toContain('page=');
+        expect(exportUrl).not.toContain('pageSize=');
+        await expect(page).toHaveURL(/\/agent-grants/);
+
+        // 下载字节：BOM、11 列表头、数据行数（alice + pause_task = 1 行）、公式注入脏值已转义。
+        // Playwright 1.65 Download 无 read()，走 path() 读落盘文件。
+        const bytes = fs.readFileSync(await download.path());
+        const text = bytes.toString('utf8');
+        expect(text.charCodeAt(0)).toBe(0xfeff);
+        const body = text.replace(/^\uFEFF/, '');
+        const lines = body.split('\n');
+        // 末尾保留一个 \n ⇒ 末元素为空串；数据行数 = 非空行 - 表头。
+        expect(lines[lines.length - 1]).toBe('');
+        const contentLines = lines.slice(0, -1);
+        expect(contentLines[0]).toBe([...GRANT_INVENTORY_CSV_HEADER].join(','));
+        expect(contentLines.length).toBe(2); // 表头 + 1 行命中（脏值不额外增加行）
+        expect(contentLines[1]).toContain('pause_task');
+        expect(contentLines[1]).toContain('user:alice');
+        // 公式注入脏值：前缀单引号已加，单元格按 RFC 4180 包裹、内部引号翻倍。
+        expect(text).toContain("'=HYPERLINK");
+        expect(text).toContain("\"'=HYPERLINK(\"\"http://evil\"\",\"\"x\"\")\"");
       });
   });
 

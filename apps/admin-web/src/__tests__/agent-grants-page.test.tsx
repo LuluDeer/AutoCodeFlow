@@ -14,7 +14,7 @@
  * ⑥ 竞态：先发慢请求、后发快请求，最终渲染快请求的数据（慢响应不得覆盖）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useSearchParams } from 'react-router-dom';
 import AgentGrantsPage from '../pages/AgentGrantsPage';
 import {
@@ -22,10 +22,11 @@ import {
   type AgentGrantInventoryItem,
   type AgentGrantInventoryResponse,
 } from '../api/agent';
+import { message } from '../utils/toast';
 import { setLanguage } from '../i18n';
 
 vi.mock('../api/agent', () => ({
-  agentApi: { getAgentGrantInventory: vi.fn() },
+  agentApi: { getAgentGrantInventory: vi.fn(), downloadGrantInventoryCsv: vi.fn() },
 }));
 
 const api = vi.mocked(agentApi, true);
@@ -437,5 +438,86 @@ describe('R310 · AgentGrantsPage', () => {
     expect(names[0]).toContain('官网部署会话');
     expect(names[1]).toContain('sess-111');
     expect(names[0]).not.toBe(names[1]);
+  });
+
+  it('⑱ 点工具条「导出 CSV」⇒ 调用导出接口，参数带已应用筛选、不带 page/pageSize', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(
+      responseOf([itemOf({ sessionCreatedBy: 'user:alice', toolName: 'pause_task', policyState: 'stale' })], { stale: 1, current: 0 }),
+    );
+    api.downloadGrantInventoryCsv.mockResolvedValue(undefined);
+    renderPage();
+    await screen.findByText('pause_task');
+
+    // 先应用筛选：发起人 alice、工具 pause_task、策略态 stale。
+    const creatorInput = screen.getByLabelText('发起人');
+    const toolInput = screen.getByLabelText('工具');
+    fireEvent.change(creatorInput, { target: { value: 'alice' } });
+    fireEvent.change(toolInput, { target: { value: 'pause_task' } });
+    fireEvent.keyDown(creatorInput, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    fireEvent.submit(document.querySelector('form')!);
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: /策\s*略\s*已\s*失\s*效/ }));
+    await waitFor(() => expect(api.getAgentGrantInventory).toHaveBeenCalledTimes(3));
+
+    fireEvent.click(screen.getByRole('button', { name: /导\s*出\s*CSV/ }));
+    await waitFor(() => expect(api.downloadGrantInventoryCsv).toHaveBeenCalledTimes(1));
+    const exportParams = api.downloadGrantInventoryCsv.mock.calls[0][0];
+    expect(exportParams).toEqual({ username: 'alice', toolName: 'pause_task', policyState: 'stale' });
+    expect(exportParams).not.toHaveProperty('page');
+    expect(exportParams).not.toHaveProperty('pageSize');
+  });
+
+  it('⑲ 导出失败 ⇒ toast「导出失败，请重试」，按钮结束后恢复可点', async () => {
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation((() => undefined) as never);
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
+    api.downloadGrantInventoryCsv.mockRejectedValueOnce(new Error('boom'));
+    renderPage();
+    await screen.findByText('bash');
+
+    fireEvent.click(screen.getByRole('button', { name: /导\s*出\s*CSV/ }));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalled());
+    expect(errorSpy.mock.calls[0][0]).toBe('导出失败，请重试');
+
+    const exportBtn = screen.getByRole('button', { name: /导\s*出\s*CSV/ });
+    await waitFor(() => expect(exportBtn.hasAttribute('disabled')).toBe(false));
+    errorSpy.mockRestore();
+  });
+
+  it('⑳ 未提交的草稿不进导出：仅改输入不提交 ⇒ 导出参数为空对象', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
+    api.downloadGrantInventoryCsv.mockResolvedValue(undefined);
+    renderPage();
+    await screen.findByText('bash');
+
+    // 只改草稿，不按 Enter、不 submit：username/toolName 状态仍是 undefined，不得进导出参数。
+    fireEvent.change(screen.getByLabelText('发起人'), { target: { value: 'alice' } });
+    fireEvent.change(screen.getByLabelText('工具'), { target: { value: 'pause_task' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /导\s*出\s*CSV/ }));
+    await waitFor(() => expect(api.downloadGrantInventoryCsv).toHaveBeenCalledTimes(1));
+    const exportParams = api.downloadGrantInventoryCsv.mock.calls[0][0];
+    expect(exportParams).toEqual({});
+    expect(exportParams).not.toHaveProperty('username');
+    expect(exportParams).not.toHaveProperty('toolName');
+  });
+
+  it('㉑ 导出在途防重入：连续点两次只发一次；结束后解锁，再点才第二次', async () => {
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
+    let resolveExport!: () => void;
+    const exportPromise = new Promise<void>((res) => { resolveExport = res; });
+    api.downloadGrantInventoryCsv.mockReturnValue(exportPromise as never);
+    renderPage();
+    await screen.findByText('bash');
+
+    const exportBtn = screen.getByRole('button', { name: /导\s*出\s*CSV/ });
+    fireEvent.click(exportBtn);
+    fireEvent.click(exportBtn); // 在途第二次点击被守卫拦下
+    expect(api.downloadGrantInventoryCsv).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(exportBtn.hasAttribute('disabled')).toBe(true));
+
+    await act(async () => { resolveExport(); }); // 结束导出：解锁，不是永久锁死
+    await waitFor(() => expect(exportBtn.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(exportBtn);
+    await waitFor(() => expect(api.downloadGrantInventoryCsv).toHaveBeenCalledTimes(2));
   });
 });
