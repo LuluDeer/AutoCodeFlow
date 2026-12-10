@@ -2791,6 +2791,15 @@
 - 证据：后端 3 suites / 25 passed（新增元数据同源）；真栈 e2e 17 passed / 4.83s（⑰ 按 audit id 增量精确取行，断言 filters/rowCount/limit/truncated/exportedBy 且无 page；另断言导出未混入 R302 撤销读面）；页面 22 passed（新增截断 warning）；Playwright 10 passed / 25.5s（新增截断响应头用例）；全量 web vitest 4352 passed / 1 skipped；`make check` 8/8、size-caps、api-reference(303)、api-i18n(2621)、web-type-drift(187)、lint:i18n(5428)、docs、typecheck api/web/specs 全 0。
 - 边界：审计沿用 180 天保留期、无采样/去重；GET 导出产生审计副作用；`X-Audit-Recorded` 未 expose；仅 Chromium；审计失败不重试/不回滚下载。
 
+### Round 335 — 2026-12-10（交付收口报告与最终回归）
+
+- 输入：`r316-final-report`。
+- 动作：零产品代码；新增 `docs/archive/reports/agent-grant-governance-2026-12-10.md`，汇总 R295–R315 时间线、架构/数据流、接口契约、安全设计、分层证据、复跑命令、迁移/环境、Git 状态、10 条边界与 3–5 个后续切片；handoff 增加第 316 轮收口段。
+- 最终提交：`0260b3797` + `2bf5646d5`（R315），`3b0d47bcb` + `73e0f5b78`（R314）；develop 未 push，用户 `AGENTS.md`/`Makefile` 未纳入。
+- 最终证据：后端 25 passed；真栈 e2e 17 passed / 4.83s；页面 22 passed；Playwright 10 passed / 25.5s；全量 web 4352 passed / 1 skipped；`make check` 8/8、size-caps、api-reference(303)、api-i18n(2621)、web-type-drift(187)、lint:i18n(5428)、docs、typecheck api/web/specs 全 0。
+- 截图：桌面 105827B / 窄屏 55576B，由 R315 全量 Playwright 重生成并目视确认。
+- 边界：沿用报告第 8 节 10 条，不新增“已验收”结论。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

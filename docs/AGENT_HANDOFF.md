@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 316 轮 · 交付收口报告与最终回归）
+
+**一句话：R295–R315 的授权治理闭环已完成代码、迁移、单测、真栈 e2e、浏览器验收与门禁；本轮只做交付收口——把范围、契约、证据、边界、运维与后续路线写成一份可评审报告，并复核最终状态。零产品代码改动。**
+
+- **报告**：`docs/archive/reports/agent-grant-governance-2026-12-10.md`。含 21 轮时间线、架构/数据流、接口契约、安全设计、分层证据、复跑命令、迁移/环境、Git 状态、10 条已知边界、3–5 个后续切片。
+- **最终提交**：`0260b3797 feat(agent): R315 导出写审计并回传截断信号`、`2bf5646d5 docs(handoff): R315 导出审计交接与台账 Round 334`；R314 为 `3b0d47bcb` + `73e0f5b78`。`develop` 本地领先 `origin/develop`，**未 push**；用户工作区 `AGENTS.md` / `Makefile` 未纳入提交。
+- **最终证据**：后端 3 suites / 25 passed；真栈 e2e 17 passed / 4.83s；前端页面 22 passed；Playwright 10 passed / 25.5s；admin-web 全量 538 files / 4352 passed / 1 skipped；`make check` 8/8、size-caps、api-reference(303)、api-i18n(2621)、web-type-drift(187)、lint:i18n(5428)、check:docs、typecheck api/web/specs 全 0。
+- **截图**：`artifacts/verification/r313-agent-grants-{desktop,narrow}.png` 已由 R315 全量 Playwright 重新生成（桌面 105827B / 窄屏 55576B），目视确认工具条与窄屏布局。
+- **交付状态**：核心用户路径（批准→授权可见→撤销→批量收口→历史→全局盘点→筛选→导出→导出审计/截断提示）已闭环；10 条边界与后续路线见报告第 8 节，未把未测项写成已验收。
+
 ## 本次交接（2026-12-10 第 315 轮 · 导出审计与截断可观测）
 
 **一句话：R314 把全量授权清单导出了，但导出行为本身没有留痕，超过 10 000 行时截断只写在文件末尾、页面不会告诉管理员。本轮补齐企业合规的两件事：每次导出写 append-only `audit_logs`（谁、何时、哪些筛选、多少行、是否截断），并复用既有 `X-Result-Truncated` / `X-Result-Limit` 响应头把截断事实带回页面，明确提示「仅前 10 000 行」。**
