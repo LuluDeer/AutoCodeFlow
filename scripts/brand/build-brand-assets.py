@@ -317,9 +317,9 @@ COPY = {
     "en": {
         "name_a": "AutoCode",
         "name_b": "Flow",
-        "tagline": "The open-source automation runtime",
-        "sub": "Scripts, desktops and AI agents on one auditable scheduler",
-        "chips": ["cron · webhook · DAG", "Windows & Linux", "MCP + SDK", "self-hosted"],
+        "tagline": "The self-hosted automation platform",
+        "sub": "Scheduled scripts, desktop automation and governed AI employees",
+        "chips": ["Scheduled scripts", "Desktop executors", "SOP + MCP", "AI employees · preview"],
         "foot": "AGPL-3.0  ·  TypeScript + Python  ·  executors never open an inbound port",
         "term": [
             ("$", "acf task trigger order-sync --wait", "cmd"),
@@ -331,9 +331,9 @@ COPY = {
     "zh": {
         "name_a": "AutoCode",
         "name_b": "Flow",
-        "tagline": "开源的自动化执行运行时",
-        "sub": "定时脚本 · 桌面操作 · AI Agent，收进同一张可审计的调度台",
-        "chips": ["Cron / Webhook / DAG", "桌面自动化", "Claude & Cursor", "私有化部署"],
+        "tagline": "自托管的自动化调度中台",
+        "sub": "定时脚本 · 桌面自动化 · 受治理的 AI 员工，同一套执行与审计底座",
+        "chips": ["定时脚本", "桌面执行器", "SOP + MCP", "AI 员工 · Preview"],
         "foot": "AGPL-3.0  ·  TypeScript + Python  ·  执行器只拉取，不暴露入站端口",
         "term": [
             ("$", "acf task trigger order-sync --wait", "cmd"),
@@ -497,7 +497,7 @@ ARCH = {
                 ],
             },
         ],
-        "api": ("hex", "admin-api", "scheduling · callbacks · SOP · Agent · RBAC · audit · notifications"),
+        "api": ("hex", "admin-api", "scheduling · employees (preview) · SOP · Agent · RBAC · audit · notifications"),
         "api_chips": ["Cron / rate / webhook / DAG", "Leases & concurrency gates", "Retries · timeouts · alerts"],
         "stores": [
             ("PostgreSQL 16", "state, audit log, migrations"),
@@ -544,7 +544,7 @@ ARCH = {
                 ],
             },
         ],
-        "api": ("hex", "admin-api", "调度 · 回调 · SOP · Agent · RBAC · 审计 · 通知"),
+        "api": ("hex", "admin-api", "调度 · 数字员工(Preview) · SOP · Agent · RBAC · 审计 · 通知"),
         "api_chips": ["Cron / 固定频率 / Webhook / DAG", "租约与并发闸", "重试 · 超时 · 告警"],
         "stores": [
             ("PostgreSQL 16", "状态、审计日志、迁移"),
