@@ -3061,6 +3061,19 @@
 - 守卫链：`test:guards:chain` **146/146 全绿**（隔离重跑 435.7s；并行链 protocol-three-way 互踩红不作为结论）。
 - 边界：不做 AI/工具自动写、删除/历史版本/实体注册表；entity_type/id 仅命名键；事实不进 memory；仅 Chromium。
 
+### Round 359 — 2026-12-11（站内通知中心 v1：授权结果主动送达）
+
+- 输入：授权申请结果只能刷新查看；契约 `docs/plan/notification-inbox-v1.md`（lead 冻结，program M19）。v1 只覆盖 grant request approved/rejected。
+- 编排：四切片 —— `notify-backend`（迁移 227/收件箱 API/申请结果写入）、`notify-ui`（顶栏铃铛/Dropdown/已读）、`notify-verify`（真 PG C1–C3）、`notify-browser`（真栈双视口）。
+- A：迁移 `1790000000227-CreateUserNotification`；`GET /user-notifications` list/unread-count + `POST /:id/read`/`read-all`（仅本人、幂等、404）；approve/reject 后 best-effort 写通知，kind/payload 机器字段，失败不回滚；AppModule 注册；REST 339/error 474。
+- B：`NotificationBell.tsx`（Badge/Dropdown/最近 10/本地化/单条与全部已读/未登录不请求/ADMIN inbox 入口），MainLayout 槽位替换旧纯导航铃，旧文件/测试保留；12 词条；9+8 单测。
+- C：`notification-inbox-real-pg.e2e-spec.ts`（schema `ntin_*`，迁移 209/210/211/215/217/222/227）C1–C3：真通知行/payload/未读、隔离/已读幂等、失败不回滚/分页/401；反假绿「不写通知」「list 去 userId」均转红还原。
+- D：`notification-inbox-real-stack.spec.ts` + config（API 3124/web 5191，双视口）：UI 申请→ADMIN 批准→铃铛 1→Dropdown→已读 0→刷新仍 0；2 passed/24.1s，6 截图+evidence；反假绿本地隐藏不调 API 转红还原。
+- 集成：契约 config 路径修正；response schema 377/393、error registry 474、时区豁免、atlas/测试库迁移 183；C/D 首跑暴露 TypeORM 裸 `readAt:null` 500，A 改 `IsNull()` + 重建 dist 后复跑绿；全量 web time-format guard 收敛 formatDateTime；lint 静态格式修复；R359 claim `6ee0fe433`。
+- 证据：L4 **2 passed/24.1s**；L3 **5/5/2.007s**；L2 后端 49/49 + 前端铃 9/9/旧 8/8；全量 admin-api **778 suites/12001 passed/16 skipped/411.864s**、admin-web **551 files/4546 passed/1 skipped/132.86s**（exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（隔离重跑 388.7s）。
+- 边界：v1 不通知 memory promotion/run completion，不做邮件/IM、偏好/免打扰、删除通知；payload 机器字段前端翻译；仅 Chromium。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

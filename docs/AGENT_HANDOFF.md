@@ -13,6 +13,37 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 359 轮 · 站内通知中心 v1：授权结果主动送达）
+
+**一句话：用户提交员工授权申请后只能反复刷新「我的申请」才知道 ADMIN 是否批准/拒绝；本轮补站内通知：批准/拒绝时 best-effort 写一条 `user_notification`，顶栏铃铛显示未读气泡，点开查看并标记已读；v1 只覆盖授权申请结果，不替代审计或 webhook channel。**
+
+- **契约**：[notification-inbox-v1.md](plan/notification-inbox-v1.md)（lead 冻结）；program M19。
+- **切片 A（后端）**：迁移 `1790000000227-CreateUserNotification`（user_id→users CASCADE、kind、payload jsonb CHECK object、read_at、index）；`UserNotificationModule` + Controller：`GET /user-notifications` list/unread-count、`POST /:id/read`、`POST /read-all`（仅本人，幂等，404 `NOTIFICATION_NOT_FOUND`）；`EmployeeGrantRequestService.approve/reject` 成功+审计后 best-effort 写通知（kind `employee.grant.request.approved/rejected`、payload `{requestId,employeeId,grantId?,note?,decidedBy}`），失败只 warn 不回滚；AppModule 注册。REST 339、error 474。
+- **切片 B（前端）**：新 `api/userNotifications.ts` + `components/layout/NotificationBell.tsx`（Badge 未读、Dropdown 最近 10 条、kind 本地化、单条/全部已读、空/错/重试、未登录不请求、ADMIN「打开待办收件箱」保留总入口）；`MainLayout` 槽位替换旧纯导航铃（旧文件/测试原样保留）；`shell.notification.*` 12 键成对。
+- **切片 C（真 PG）**：`notification-inbox-real-pg.e2e-spec.ts`（schema `ntin_*`，迁移 209/210/211/215/217/222/227）C1–C3：真 approve/reject 写通知+真 grant/审计/未读数；跨用户隔离/单条与全部已读幂等；通知失败不回滚/分页/401；反假绿「不写通知」「list 去 userId」均转红后逐字还原。
+- **切片 D（真栈）**：`notification-inbox-real-stack.spec.ts` + config（API 3124 / web 5191，双视口）：A UI 申请→ADMIN UI 批准→A 铃铛 unread=1→Dropdown「授权已批准」→单条已读 count=0、刷新仍 0；2 passed/24.1s，6 截图 + evidence；反假绿本地隐藏不调 API 转红，还原 2 passed。
+
+- **集成期 lead 收口**
+  1. 契约 D config 裸路径修正；response schema 364→377（377/393）、error registry 474/474、R359 e2e 时区豁免、atlas/infra 迁移 183、`test DB` 迁移 227 应用（182→183 对齐）。
+  2. C/D 首跑暴露产品缺陷：TypeORM 新版拒绝裸 `where:{readAt:null}` ⇒ unread-count 500；A 改三处 `IsNull()` 并重建 dist，C 5/5、D 2 passed 复跑。
+  3. 全量 web 首跑 `time-format-source-guard` 红（铃铛裸 `toLocaleString`）；收敛到 `utils/timeFormat.formatDateTime`。
+  4. `check:docs` 裸路径修正后绿；`lint:api/web` 首跑因新测试/组件格式与未用变量红，`eslint --fix` + 删除无用 prop/import 后绿（无 ALLOW/基线变更）。
+  5. `PLAN-CLAIMS` R359 claim 回填 `6ee0fe433`。
+
+- **分层证据**
+  - **第 4 级（真栈，本轮最高）**：Playwright **2 passed / 24.1s**（desktop + narrow）；6 截图、evidence ×2、`pageErrors=[]`；反假绿 PASS。
+  - **第 3 级（真 PG）**：**5/5 passed / 2.007s**（A 修复后）；真通知行/payload/未读数/归属/已读幂等；反假绿两条转红后逐字还原。
+  - **第 2 级**：后端 3 套件 **49/49**（C 5/5 另计）；前端新铃 9/9 + 旧铃直测 8/8（`make check` 4/4）。
+  - **全量回归（lead 独立跑，exit 0）**：admin-api **778 suites / 12001 passed / 16 skipped / 411.864s**；admin-web **551 files / 4546 passed / 1 skipped / 132.86s**。
+  - **门禁**：`check:error-i18n` 474、`check:api-i18n` 2878、`check:api-reference` 339、`check:audit-doc` 127/21、`check:interface-maps` 104/129、`check:size-caps`、`check:response-schema` 377/393、`check:api-error-format` 474/474、`check:web-type-drift` 463、`check:web-type-field-drift`、`lint:i18n` 4780、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（隔离重跑 388.7s；R358 的 146/146 保持）。
+
+- **边界**：v1 只通知授权申请批准/拒绝，不做 memory promotion/run completion、邮件/短信、通知偏好/免打扰、删除通知；payload 只机器字段由前端翻译；仅 Chromium；不证明真实 LLM。
+
+- **Git**：功能提交 `6ee0fe433 feat(notification): R359 站内通知中心与申请结果送达`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage；另有一个外部并行迁移文件改动未纳入本轮。
+
+---
+
 ## 本次交接（2026-12-11 第 358 轮 · 工作事实看板 v1：结构化事实与乐观锁）
 
 **一句话：Phase 2 的 task_board 仍是空缺——客户/订单/工单等工作事实无处结构化落点；本轮补工作事实看板：拥有员工 active grant 的用户可在「工作事实」Tab 新建/编辑 `entity_type + entity_id + state JSON` 事实，version 乐观锁防并发覆盖，ADMIN 同样可用；事实独立于 memory。**
