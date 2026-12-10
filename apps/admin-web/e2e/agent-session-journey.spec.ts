@@ -463,6 +463,11 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
           returned: approvals.length, truncated: false, degraded: false,
         });
         case '/api/agent/budget': return reply(route, { maxSteps: 12, maxTokens: 4000, maxToolCalls: 6, wallClockMs: 60_000 });
+        // R359：顶栏通知铃挂载即拉未读计数、展开才拉列表。离线桩给安全空值：
+        // 不登记这两条会让「未登记请求」判红（run 48632468920：10 例全挂在
+        // afterEach 的 unexpected 断言上，而非业务断言）。
+        case '/api/user-notifications/unread-count': return reply(route, { count: 0 });
+        case '/api/user-notifications': return reply(route, { data: [], total: 0, page: 1, pageSize: 10 });
         case `${LIST}/backlogged`: return reply(route, { sessionIds: [], count: 0, probed: 0, truncated: false });
         case `${LIST}/queue-stall`: return reply(route, {
           stalled: false, reason: null, pendingJobs: 0, degraded: false, degradedCounts: false, workersKnown: true,
