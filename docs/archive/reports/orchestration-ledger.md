@@ -2814,6 +2814,16 @@
 - 证据：`audit-action-labels.test.ts` + `audit-page.test.tsx` **54 passed**；`lint:i18n` 通过（zh/en 各 5430，无缺键）。
 - 边界：仅展示层；action 代码与审计存储不变，保持可检索。
 
+### Round 338 — 2026-12-10（员工工位 v1：使用者入口 + 服务端闸门）
+
+- 输入：`employee-desk-v1`（契约 `docs/plan/employee-desk-v1.md`，路线 Phase 1 首切片）。
+- 编排：三切片并行 —— A 后端核心（新控制器/服务/DTO/单测）、B 前端工位（api 派生层 + 左栏员工区 + 员工态 + i18n/CSS）、C 验收（真栈 e2e + 反假绿 + route-stub 浏览器旅程）；lead 冻结 schema 名与文件名契约、解跨切片阻塞（A 先导 OpenAPI 解 B 的类型阻塞）、集成期复核 diff 并修三个真缺陷。
+- 后端（零迁移、零新依赖）：`employee-desk` 控制器三端点（我的可用员工 / 启动员工会话 / 我的历史）；11 步闸门（published 员工+版本 → active grant → `E∩G` 非空 → 能力 key 存在 → 建 `employee_chat` 会话 `scope={}` → 建线程锁版本+`sessionCapabilities=E∩G`（失败先 `finish('failed')`）→ `sendMessageAndResume` → best-effort 审计 `employee.session.start`）；三错误码 409/403/403；`AGENT_SESSION_KINDS`/`AGENT_KINDS` 同步；`employee_chat` 只读工具白名单（`READ_ONLY_TOOL_NAMES` 冻结复用，与 `ops_watch` 同口径）。
+- 前端：`api/employee-desk.ts` 全量 `components['schemas']` 派生；左栏「我的员工」仅非空渲染（首字头像/姓名/岗位/能力徽标、键盘可达）；点击行进草稿态（不建会话）；中栏 chip 可退出；员工态提交走新端点并切到回执 `sessionId`；`employee_chat` kind 文案与筛选；审计 label「发起员工会话」；状态抽 `useEmployeeDesk`/`useAutoGrant`/`WorkbenchEmployeeSection`，样式末尾追加（12 选择器、0 硬编码色）。
+- 集成期修掉的三个真缺陷：① desk 默认分页 20→拆 DTO 使 50 生效；② 历史 SQL `s."created_at"` → `s."createdAt"`（`agent_sessions` 列是带引号驼峰，否则接口必 500，只能真栈证明）；③ `check:size-caps`（CI 内）被顶红 5 条 → 全部真拆分/净减行收口，未调基线未加豁免。
+- 证据（分层）：后端单测 **5 suites / 70 passed / 0.748s**；前端 **14 passed / act 警告 0**；真栈 e2e **11 passed / 1.667s**（独立 schema 真迁移、真 Nest HTTP、断言行级副作用）；route-stub 浏览器旅程 **1 passed / 10.8s** + 3 张截图；反假绿两组均转红（删 grant 闸门 403→500；删空交集闸门 403→201 且探针实测 `sessions=1/threads=1/audit=1/stream=1` 泄露），还原复跑全绿；`make check` 8/8、size-caps、api-reference(305)、api-i18n(2648/映射 2366)、web-type-drift(手写 187/派生 66/schema 408)、error-i18n(456)、lint:i18n(zh/en 5439)、docs 8/8、route-authz(353/48) 全 0。
+- 边界：**第 4 级（真栈浏览器）未覆盖**（无员工/grant 种子，未起真实栈）；SSE 仅替身；`employee_chat` 只有只读工具面、工具级求值审计留下片；`scope={}` 拒资源绑定工具；不做使用管理面/市场/团队记忆/计量；前端历史列表未接线、错误码未逐码映射、chip 不随会话持续、窄屏与长列表未验；仅 Chromium。本机 node v22 需用 v26 驱动 jest（CI Node 24）。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,7 +13,37 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
-## 本次交接（2026-12-10 第 318 轮 · 审计页识别授权治理动作）
+## 本次交接（2026-12-10 第 338 轮 · 员工工位 v1 可用闭环）
+
+**一句话：数字员工此前只是管理台资产（ADMIN 能建能发，业务用户既看不见也开不了会话）；本轮补上「使用者入口 + 服务端闸门」——被授权的业务用户在工作台看见「我的员工」，点开能以该员工身份开会话，得到岗位人设 + 能力收窄 + 会话锚点，无授权者既看不见也开不了，且会话起点有审计。**
+
+- **契约与切片**：`docs/plan/employee-desk-v1.md` 冻结契约（API / 错误码 / 文件边界 / 验收矩阵）。三条切片并行：A 后端核心、B 前端工位、C 真栈与浏览器验收；lead 做集成、门禁与反假绿复核。
+- **后端（零迁移、零新依赖）**：新控制器 `@Controller("employee-desk")`（独立前缀，避开 `EmployeeController` 的 `@Get(":id")` 吞噬）
+  - `GET /api/employee-desk`：我的可用员工 —— published 员工 + published 当前版本 + active 未过期 user 授权 + `E∩G` 非空（空则 fail-closed 剔除并记 warn）；`lastActiveAt DESC NULLS LAST, name ASC`；desk 默认 50 / 上限 100；能力 label 批量回填（缺行回落 key）；线程聚合一次 `IN` 查询，无 N+1。
+  - `POST /api/employee-desk/:employeeId/sessions`：11 步闸门逐条落地 —— 参数校验 → 员工/版本 published（409 `EMPLOYEE_NOT_PUBLISHED`）→ active grant（403 `EMPLOYEE_GRANT_MISSING`，过期/revoked 同码不泄露差异）→ `E∩G` 非空（403 `EMPLOYEE_NO_EFFECTIVE_CAPABILITY`）→ 能力 key 存在（400 `EMPLOYEE_CAPABILITY_NOT_FOUND`）→ 建 `employee_chat` 会话（`scope={}`、persona/instruction/capabilitySet 快照入 context）→ 建线程（锁版本、`principalKind='user'`、`sessionCapabilities=E∩G`、`sessionResourceScope=project:<id>|global`，**失败先 `finish('failed')` 再抛原错**）→ `sendMessageAndResume` 唯一写入口 → best-effort 审计 `employee.session.start`。
+  - `GET /api/employee-desk/:employeeId/sessions`：我的该员工历史（**不要求当前仍有 grant**），默认 20 / 上限 100。
+  - 新增三错误码（409/403/403）；`AGENT_SESSION_KINDS` / `AGENT_KINDS` 同步 `employee_chat`；`SESSION_TOOL_ALLOWLIST["employee_chat"]` = 只读工具集（与 `ops_watch` 同口径，`READ_ONLY_TOOL_NAMES` 冻结复用）。
+- **前端**：`api/employee-desk.ts`（类型全部从 `components['schemas']` 派生，零手写镜像）；左栏「我的员工」区（仅非空渲染，首字圆形头像 + 姓名 + 岗位 + 能力数徽标，键盘可达）；点击行进「员工会话草稿」态（不立即建会话）；中栏 chip「正在与 X（岗位）对话」可 × 退出；员工态提交走新端点、成功后切到回执 `sessionId` 并沿用既有时间线；`employee_chat` 进 `KIND_FILTERS` 与 kind 文案（员工/Employee）；审计页 `employee.session.start` →「发起员工会话」。状态与行为抽成 `useEmployeeDesk` / `useAutoGrant` / `WorkbenchEmployeeSection`，样式追加在 `workbench-v5.css` 末尾（12 个选择器、0 硬编码色值）。
+- **集成期发现并修掉的三个真缺陷**（都不是子 agent 自述通过就放过的）：
+  1. **desk 默认分页 20 而非 50**：查询 DTO 的 `pageSize = 20` 默认值在进 controller 前就填好了，服务层 fallback 50 永不生效 ⇒ 拆 `EmployeeDeskListQueryDto`（50）/ `EmployeeDeskSessionsQueryDto`（20）。
+  2. **历史接口必 500**：手写 SQL 取了 `s."created_at"`，而 `agent_sessions` 的建表列是带引号驼峰 `"createdAt"`（`@CreateDateColumn()` 无 name）⇒ 改列名，并在 thread spec 加 SQL 字符串断言防回退；**该路径单测不可覆盖，只能由真栈 e2e 证明**（已证明，见下）——这条已写进 atlas employee.md 的「平台限制」。
+  3. **`check:size-caps`（在 CI 里）被本切片顶红 5 条**：`tool-registry.ts` 1163>1160、`EmployeeDeskService` 构造器 10>8、`WorkbenchSessionRail` 305>300、`WorkbenchPage` 360>300、`audit/index.tsx` 589>588 ⇒ 全部真拆分/净减行收口（只读名单提常量复用、构造器收到 8 参数、抽 `useEmployeeDesk`/`useAutoGrant`/`WorkbenchEmployeeSection`、审计页净减 1 行），**未调基线、未加豁免**。
+- **分层证据（我独立复跑，按 AGENTS.md §4.4 分级）**：
+  - 单测（第 2 级）：后端 **5 suites / 70 passed / 0.748s**（desk service+controller、grant、thread、metrics 标签一致性）；前端 **14 passed**（6 api + 8 页面，act 警告 0）。
+  - 真栈 e2e（第 3 级）：`test/employee-desk-real-pg.e2e-spec.ts` **11 passed / 1.667s** —— 独立 schema 跑真实迁移 40/103/107/209/210/211/213/215/217，真 Nest + 真 HTTP，断言实际副作用（session/thread 行、`session_capabilities`、`scope`、审计行、首条消息入参、零副作用计数）；历史用例返回行带真实 `createdAt`（D1 关闭）。
+  - 浏览器（第 3.5 级：route stub，**非全栈**）：`apps/admin-web/e2e/ux-employee-desk-stub.spec.ts` **1 passed / 10.8s**，旅程「员工区可见 → 点行出 chip → 提交命中员工端点（未打通用 chat-sessions）→ chip 退出、时间线接管」；截图 `artifacts/verification/employee-desk-shots/{01-desk-list,02-employee-chip,03-timeline-after-start}.png`。
+  - 反假绿（两组都做）：删 grant 闸门 ⇒ ③/⑤ 转红（403→500）；删空交集闸门 ⇒ ④ 转红（403→**201**，探针实测 `sessions=1, threads=1, audit=1, stream=1` 的副作用泄露）；逐字还原后复跑 11/11 全绿，当前工作树终态再跑 11/11。
+  - 门禁：`make check` **8/8**（34 个改动文件）、`check:size-caps` 绿、`check:api-reference`（305 路径）、`check:api-i18n`（2648 节点 / 映射 2366）、`check:web-type-drift`（手写 187 / 派生 66 / schema 408）、`check:error-i18n`（456 码）、`lint:i18n`（zh/en 各 5439）、`check:docs` 8/8、`check:route-authz`（353 路由 / 48 控制器）。
+- **未覆盖边界（不许当已验收）**：
+  1. **第 4 级未覆盖**：真 admin-api + 真 PG/Redis + 真 JWT 的全栈浏览器旅程（编排脚本无员工/grant/能力种子，未起真实栈）；SSE 只做替身，流式同步/重连/终态帧未验。
+  2. `employee_chat` v1 **只有只读工具面**；写/外发/审批类工具与工具级 `E∩G∩S` 求值审计留到下一片。
+  3. `scope = {}` ⇒ 资源绑定工具一律拒绝，员工只能用非资源读工具与对话。
+  4. 不做员工使用情况管理面 / 员工市场 / 团队记忆 / 配额计量。
+  5. 前端：员工历史会话列表已封装 `fetchEmployeeSessions` 但 v1 UI 未接线；后端错误码未逐码映射成业务文案（只有通用失败提示）；提交后退出草稿态、chip 不随会话持续（会话身份已在服务端固定）；窄屏布局与长列表分页 UI 未验；仅 Chromium 口径。
+  6. 本机默认 `node` v22.23.2（仓库 engines ≥24）跑 jest 会 ESM 失败，本轮用 `PATH=/opt/homebrew/opt/node@26/bin:$PATH` 驱动；CI 是 Node 24。
+- **Git**：提交到 `develop`，**未 push**；用户工作区既有的 `AGENTS.md` / `Makefile` 改动未 stage、未提交。
+
+
 
 **一句话：R317 证明了 `/audit/actions` 能发现 `agent.session_grant.export`，但审计列表和动作过滤器对这两个动作仍显示原始代码（`agent.session_grant.export`）；本轮补上 zh/en 标签与 `ACTION_LABEL_KEYS` 映射，零后端、零迁移。**
 

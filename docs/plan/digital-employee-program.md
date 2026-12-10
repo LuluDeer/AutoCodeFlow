@@ -389,6 +389,16 @@ personal:online ──锁屏/退出──▶ personal:offline
 
 **目标**：业务人员能像聊天一样用员工，且权限与会话边界正确。
 
+> **进度（2026-12-10）**：Phase 1 的第一个垂直切片「员工工位 v1」已交付，契约与文件边界见
+> [employee-desk-v1.md](employee-desk-v1.md)，执行记录见
+> [ORCHESTRATION-LEDGER Round 338](../archive/reports/orchestration-ledger.md)。
+> 切片范围：`GET /api/employee-desk`（我的可用员工）、`POST /api/employee-desk/:id/sessions`
+> （服务端闸门 + `employee_chat` 会话）、`GET /api/employee-desk/:id/sessions`（我的历史），
+> 以及工作台「我的员工」入口。
+> **明确边界**：`employee_chat` v1 **只有只读工具面**；`scope = {}` ⇒ 资源绑定工具一律拒绝；
+> 不做员工使用情况管理面 / 员工市场 / 团队记忆 / 配额计量；工具级 E∩G∩S 求值审计留到下一片。
+> 本阶段其余条目（账号体系、设备绑定、personal 节点、私人记忆升格、本地能力按会话申请）仍未交付。
+
 **范围**
 
 - 业务人员账号体系（管理员分配 + 批量导入）
