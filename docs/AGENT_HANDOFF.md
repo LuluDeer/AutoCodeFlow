@@ -13,6 +13,27 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 315 轮 · 导出审计与截断可观测）
+
+**一句话：R314 把全量授权清单导出了，但导出行为本身没有留痕，超过 10 000 行时截断只写在文件末尾、页面不会告诉管理员。本轮补齐企业合规的两件事：每次导出写 append-only `audit_logs`（谁、何时、哪些筛选、多少行、是否截断），并复用既有 `X-Result-Truncated` / `X-Result-Limit` 响应头把截断事实带回页面，明确提示「仅前 10 000 行」。**
+
+- **后端（零迁移、零新接口、零新依赖）**：
+  - 新常量 `AGENT_SESSION_GRANT_EXPORT_AUDIT_ACTION="agent.session_grant.export"`，resource 仍复用 `agent_session_grant`，但 action 与撤销分开，避免导出事件混进 R302 撤销时间线。
+  - `AgentGrantInventoryController` 追加 `@Optional() AuditService`（末尾注入，既有定位参数单测不变）；导出成功后 best-effort 写审计，detail 只放 `filters{username,toolName,policyState}`、`rowCount`、`limit`、`truncated`、`exportedBy`；筛选值过 `sanitizeSecrets`（与撤销原因同口径），不写 CSV 内容、不写指纹/原始参数。
+  - 审计失败不阻塞下载：`X-Audit-Recorded: 0` + `logger.warn`；成功 `1`。响应头增加 `X-Result-Truncated: 0|1`、`X-Result-Limit: 10000`（`main.ts` 已 expose 这两个头）。
+  - `AgentGrantInventoryService.exportCsv` 返回 `{csv,rowCount,limit,truncated}`；纯函数新增 `buildGrantInventoryCsvWithMeta`，文本与元数据来自同一次截断判定，旧 `buildGrantInventoryCsv` 保留为取 `.csv` 的兼容包装。
+- **前端**：
+  - `agentApi.downloadGrantInventoryCsv` 用 per-request `transformResponse` 捕获响应头（共享 client 拦截器已把 `AxiosResponse` 拆成 data），返回 `{truncated,limit}`；下载本身不变。
+  - `AgentGrantsPage` 收到 `truncated=true` 时 `message.warning`：「导出已截断：仅包含前 {{limit}} 行，请缩小筛选范围后分批导出」；i18n zh/en 各 +1（5427→5428）。
+- **证据（我独立复跑，分层）**：
+  - 后端单测（第 2 级）：CSV/服务/端点 **3 suites / 25 passed / 0.686s**（新增元数据同源用例、服务返回对象、超限元数据）。
+  - 真栈 e2e（第 3 级）：`agent-grants-inventory-http.e2e-spec.ts` **17 passed / 4.83s**——新增 ⑰ 导出后按 `audit_logs.id > before` 精确取本轮新行，断言 `filters`/`rowCount=1`/`limit=10000`/`truncated=false`/`exportedBy` 且无 `page`；并断言导出动作没有混进 R302 撤销读面。⑪ 增补 `X-Result-Truncated=0`、`X-Result-Limit=10000`、`X-Audit-Recorded=1`。
+  - 前端页面单测（第 2 级）：**22 passed / 1.193s**（新增 ㉒ 截断 warning 文案含「仅包含前 10000 行」「分批导出」）。
+  - 浏览器（第 4 级）：Playwright **10 passed / 25.5s**，新增「导出截断响应头 ⇒ 页面提示仅前 10000 行，下载仍承接」；原导出字节断言继续通过。
+  - 全量 admin-web vitest：**538 files / 4352 passed / 1 skipped / 104.21s**（R314 后 +1）。
+  - 门禁：`make check` **8/8 PASS**（后端 lint 首跑因一行 prettier 失败，修正后复跑全绿）；`check:size-caps`；`check:api-reference` 303；`check:api-i18n` 2621；`check:web-type-drift` 187；`lint:i18n` zh/en 5428；`check:docs`；`typecheck:api`；`typecheck:web`；`typecheck:specs`。
+- **边界与后续**：① 导出审计写的是通用 `audit_logs`，沿用 180 天保留期，不另建长期归档；② 每次导出 1 行审计（含筛选值），高频导出会产生审计行，当前无采样/去重；③ GET 端点产生副作用（审计写），语义上不纯但为合规保留，已在注释说明；④ `X-Audit-Recorded` 未 expose（前端不读），仅服务端/测试可观测；⑤ 仅 Chromium 验证；⑥ 审计失败只留 logger + 响应头，不重试/不回滚下载。
+
 ## 本次交接（2026-12-10 第 314 轮 · 授权清单 CSV 导出与工具条排版修复）
 
 **一句话：R310/R311 的授权总览只能一页页看，管理员无法把「当前筛选下的全部生效授权」交给审计/合规。本轮新增 ADMIN-only `GET /agent/grants/export`：复用列表同一套谓词/排序/白名单投影，导出 11 列 UTF-8 BOM CSV（最多 10 000 行，超限有痕截断），前端顶部工具条加「导出 CSV」。同时修复了截图暴露的真实排版缺陷：`.cx-toolbar` 默认 column 导致描述一行、刷新按钮第二行居中。**

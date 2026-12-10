@@ -2783,6 +2783,14 @@
 - 截图：`artifacts/verification/r313-agent-grants-{desktop,narrow}.png` 由本轮 Playwright 重生成（106137B / 55578B），目视确认工具条与窄屏布局修复。
 - 踩坑/边界：① 导出**未写审计**（谁/何时/哪些筛选/多少行/是否截断），企业合规后续补；② 10 000 行上限只截断不分段；③ 浏览器夹具是离线 route，不证明真实 Nest/PG，由第 3 级 e2e 覆盖；④ 仅 Chromium；⑤ `URL.revokeObjectURL` 紧接 click，旧 Firefox/Safari 需验证。
 
+### Round 334 — 2026-12-10（导出审计与截断可观测）
+
+- 输入：`r315-export-audit-truncation`。
+- 后端：新增 `AGENT_SESSION_GRANT_EXPORT_AUDIT_ACTION="agent.session_grant.export"`（resource 复用 `agent_session_grant`，与撤销 action 分离）；`AgentGrantInventoryController` 末尾 `@Optional() AuditService`，导出成功 best-effort 写 `audit_logs`，detail 只含脱敏 `filters{username,toolName,policyState}`/`rowCount`/`limit`/`truncated`/`exportedBy`，不写 CSV 内容/指纹/原始参数；审计失败 `X-Audit-Recorded:0` + logger.warn，不阻塞下载。响应增加 `X-Result-Truncated:0|1`、`X-Result-Limit:10000`（main.ts 已 expose）。`exportCsv` 改为返回 `{csv,rowCount,limit,truncated}`；新纯函数 `buildGrantInventoryCsvWithMeta` 保证文本与元数据同一次截断判定，旧 `buildGrantInventoryCsv` 保留兼容包装。
+- 前端：`downloadGrantInventoryCsv` 用 per-request `transformResponse` 捕获 `X-Result-*` 头（共享 client 已拆响应），返回 `{truncated,limit}`；页面在截断时 warning「仅包含前 {{limit}} 行，请缩小筛选范围后分批导出」；i18n zh/en 各 +1（5428）。
+- 证据：后端 3 suites / 25 passed（新增元数据同源）；真栈 e2e 17 passed / 4.83s（⑰ 按 audit id 增量精确取行，断言 filters/rowCount/limit/truncated/exportedBy 且无 page；另断言导出未混入 R302 撤销读面）；页面 22 passed（新增截断 warning）；Playwright 10 passed / 25.5s（新增截断响应头用例）；全量 web vitest 4352 passed / 1 skipped；`make check` 8/8、size-caps、api-reference(303)、api-i18n(2621)、web-type-drift(187)、lint:i18n(5428)、docs、typecheck api/web/specs 全 0。
+- 边界：审计沿用 180 天保留期、无采样/去重；GET 导出产生审计副作用；`X-Audit-Recorded` 未 expose；仅 Chromium；审计失败不重试/不回滚下载。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
