@@ -1,4 +1,4 @@
-.PHONY: help dev install infra-up infra-down build start stop restart clean test lint typecheck sem-index sem-sync sem check db-migrate db-seed logs status \
+.PHONY: help dev install infra-up infra-down build start stop restart clean test lint typecheck sem-index sem-sync sem ref check db-migrate db-seed logs status \
         demo demo-down demo-reset demo-desktop demo-desktop-agent demo-desktop-diagnose demo-headless-agent demo-ops-agent \
         deploy deploy-source deploy-dry-run doctor selftest-deploy
 
@@ -121,6 +121,10 @@ sem-sync: ## 先同步 codegraph 索引，再增量重建语义索引（刚改�
 sem: ## 中文需求语义检索，用法：make sem Q="任务超时怎么重试" EN="retry backoff"
 	@test -n "$(Q)" || (echo '用法: make sem Q="中文需求" [EN="english keywords"]'; exit 1)
 	python3 scripts/sem-search.py "$(Q)" $(if $(EN),--en "$(EN)",) -k $(or $(K),8)
+
+ref: ## 参考库跨库检索（代号 R1..R5），用法：make ref Q="..." [EN="..."] [ONLY=R1,R4]
+	@test -n "$(Q)" || (echo '用法: make ref Q="中文需求" [EN="english keywords"] [ONLY=R1,R4]'; exit 1)
+	python3 /Users/zou/project/opensource/tools/refsearch.py "$(Q)" $(if $(EN),--en "$(EN)",) $(if $(ONLY),--only "$(ONLY)",) -k $(or $(K),10)
 
 check: ## 改动后的验收门：sync + 受影响包 typecheck + 改动文件 lint + 相邻测试
 	@node scripts/check.mjs $(if $(FILES),--files "$(FILES)",) $(if $(NO_SYNC),--no-sync,)
