@@ -2399,5 +2399,11 @@
   "UTC 自然日会话上限；null 清除该规则，省略保持原值": "UTC daily session cap; null clears the rule, omitting keeps the current value",
   "滚动 30 天会话上限；null 清除该规则，省略保持原值": "Rolling 30-day session cap; null clears the rule, omitting keeps the current value",
   "当前非终态会话数上限；null 清除该规则，省略保持原值": "Cap on currently non-terminal sessions; null clears the rule, omitting keeps the current value",
-  "调整已发授权配额（省略不变 / null 清规则）": "Adjust an existing grant's quota (omitted = unchanged / null = clear rule)"
+  "调整已发授权配额（省略不变 / null 清规则）": "Adjust an existing grant's quota (omitted = unchanged / null = clear rule)",
+  "被授权的用户 id 列表（1–200，重复项按一次处理）": "User IDs to grant (1-200; duplicates are processed once)",
+  "本次新建授权数": "Number of grants created in this batch",
+  "因已有 active 授权而跳过的用户数": "Number of users skipped because they already have an active grant",
+  "新建授权 id（uuid）列表，与去重后的 userIds 顺序一致": "IDs (UUIDs) of newly created grants, in the order of the deduplicated userIds",
+  "被跳过的用户 id 列表": "User IDs that were skipped",
+  "批量发放员工授权（幂等跳过已有 active 授权）": "Batch-grant an employee to multiple users (idempotently skips existing active grants)"
 }

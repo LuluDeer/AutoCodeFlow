@@ -42,6 +42,7 @@ export default {
   'audit.action.employee_grant_create': '创建员工授权',
   'audit.action.employee_grant_revoke': '撤销员工授权',
   'audit.action.employee_grant_quota_updated': '调整员工授权配额',
+  'audit.action.employee_grant_batch_create': '批量发放员工授权',
   'audit.action.employee_run': '触发数字员工运行',
   'audit.action.employee_session_start': '发起员工会话',
   'audit.action.employee_usage_export': '导出员工使用情况',

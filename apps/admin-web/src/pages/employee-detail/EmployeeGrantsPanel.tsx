@@ -20,6 +20,7 @@ import StateError from '../../components/StateError';
 import EmployeeGrantCreateModal, {
   EmployeeGrantQuotaModal,
 } from './EmployeeGrantCreateModal';
+import EmployeeGrantBatchModal from './EmployeeGrantBatchModal';
 import '../../i18n';
 
 const { Text } = Typography;
@@ -378,6 +379,7 @@ export default function EmployeeGrantsPanel({
         >
           {t('empDetail.grants.create')}
         </Button>
+        <EmployeeGrantBatchModal employeeId={employeeId} onCreated={() => void fetchGrants()} />
         <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchGrants()}>
           {t('empDetail.refresh')}
         </Button>

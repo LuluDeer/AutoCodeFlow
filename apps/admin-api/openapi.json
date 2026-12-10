@@ -4687,6 +4687,76 @@
         ],
         "type": "object"
       },
+      "BatchCreateEmployeeGrantDto": {
+        "properties": {
+          "expiryAt": {
+            "description": "过期时刻（ISO 8601）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Expiry time (ISO 8601)"
+          },
+          "quota": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeQuotaDto"
+              }
+            ],
+            "description": "配额（三条规则留空即不限）",
+            "x-i18n-en": "Quota (any of the three rules left empty means unlimited)"
+          },
+          "userIds": {
+            "description": "被授权的用户 id 列表（1–200，重复项按一次处理）",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array",
+            "x-i18n-en": "User IDs to grant (1-200; duplicates are processed once)"
+          }
+        },
+        "required": [
+          "userIds"
+        ],
+        "type": "object"
+      },
+      "BatchCreateEmployeeGrantResponseDto": {
+        "properties": {
+          "created": {
+            "description": "本次新建授权数",
+            "type": "number",
+            "x-i18n-en": "Number of grants created in this batch"
+          },
+          "createdGrantIds": {
+            "description": "新建授权 id（uuid）列表，与去重后的 userIds 顺序一致",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "IDs (UUIDs) of newly created grants, in the order of the deduplicated userIds"
+          },
+          "skipped": {
+            "description": "因已有 active 授权而跳过的用户数",
+            "type": "number",
+            "x-i18n-en": "Number of users skipped because they already have an active grant"
+          },
+          "skippedUserIds": {
+            "description": "被跳过的用户 id 列表",
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "x-i18n-en": "User IDs that were skipped"
+          }
+        },
+        "required": [
+          "created",
+          "skipped",
+          "createdGrantIds",
+          "skippedUserIds"
+        ],
+        "type": "object"
+      },
       "BatchErrorItemDto": {
         "properties": {
           "error": {
@@ -26617,6 +26687,55 @@
         ],
         "x-i18n-en": {
           "summary": "Create an employee grant (narrowing validation is enforced by a DB trigger)"
+        }
+      }
+    },
+    "/employees/{id}/grants/batch": {
+      "post": {
+        "operationId": "EmployeeGrantController_batchCreate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchCreateEmployeeGrantDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchCreateEmployeeGrantResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "批量发放员工授权（幂等跳过已有 active 授权）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Batch-grant an employee to multiple users (idempotently skips existing active grants)"
         }
       }
     },

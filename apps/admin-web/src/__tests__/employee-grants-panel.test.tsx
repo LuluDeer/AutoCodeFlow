@@ -17,6 +17,7 @@ import { render, screen, cleanup, waitFor, fireEvent, within, act } from '@testi
 import EmployeeGrantsPanel from '../pages/employee-detail/EmployeeGrantsPanel';
 import { EmployeeGrantQuotaModal } from '../pages/employee-detail/EmployeeGrantCreateModal';
 import { employeesApi, type EmployeeGrant } from '../api/employees';
+import { usersApi, type User } from '../api/users';
 import type { Capability } from '../api/capabilities';
 import { Modal as confirmModal } from '../utils/modal';
 import { message } from '../utils/toast';
@@ -28,7 +29,13 @@ vi.mock('../api/employees', () => ({
     createGrant: vi.fn(),
     revokeGrant: vi.fn(),
     updateEmployeeGrantQuota: vi.fn(),
+    get: vi.fn(),
+    batchCreateGrants: vi.fn(),
   },
+}));
+
+vi.mock('../api/users', () => ({
+  usersApi: { listAll: vi.fn() },
 }));
 
 // antd Table / Select 的 rc-resize-observer 在 jsdom 无原生实现，需最小桩。
@@ -151,6 +158,9 @@ beforeEach(() => {
   vi.mocked(employeesApi.createGrant).mockReset();
   vi.mocked(employeesApi.revokeGrant).mockReset();
   vi.mocked(employeesApi.updateEmployeeGrantQuota).mockReset();
+  vi.mocked(employeesApi.get).mockReset().mockResolvedValue({ name: '日报助手' } as never);
+  vi.mocked(employeesApi.batchCreateGrants).mockReset();
+  vi.mocked(usersApi.listAll).mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -475,6 +485,120 @@ describe('撤销授权', () => {
     expect(employeesApi.revokeGrant).toHaveBeenCalledWith('emp-1', 'grant-active');
     await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('已撤销')).toBeTruthy();
+  });
+});
+
+const BATCH_USERS: User[] = [
+  {
+    id: 11,
+    username: 'alice',
+    email: 'alice@example.com',
+    role: 'user',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    isActive: true,
+  },
+  {
+    id: 22,
+    username: 'bob',
+    email: 'bob@example.com',
+    role: 'user',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    isActive: true,
+  },
+  {
+    id: 33,
+    username: 'carol',
+    email: 'carol@example.com',
+    role: 'user',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    isActive: false,
+  },
+];
+
+/** 打开面板里的「批量授权」弹窗（按钮在自包含组件内渲染）。 */
+async function openBatchModal(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole('button', { name: /批\s*量\s*授\s*权/ }));
+  const title = await screen.findByText('批量发放员工授权');
+  const modal = title.closest('.ant-modal');
+  if (!modal) throw new Error('batch modal not found');
+  return modal as HTMLElement;
+}
+
+describe('批量授权（employee-grant-batch-v1 §2.2 B-2）', () => {
+  it('多选 2 名用户 → 整批共同 quota payload（无能力收窄）→ 结果提示 + 重拉', async () => {
+    vi.mocked(usersApi.listAll).mockResolvedValue(BATCH_USERS);
+    vi.mocked(employeesApi.listGrants)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([ACTIVE_GRANT]);
+    vi.mocked(employeesApi.batchCreateGrants).mockResolvedValue({
+      created: 2,
+      skipped: 0,
+      createdGrantIds: ['g1', 'g2'],
+      skippedUserIds: [],
+    });
+    const successSpy = vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+
+    renderPanel();
+    await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledTimes(1));
+    const modal = await openBatchModal();
+    // 表头 1 个全选框 + 3 行各 1 个；候选加载完成后才可勾选。
+    await waitFor(() => expect(within(modal).getAllByRole('checkbox')).toHaveLength(4));
+    const boxes = within(modal).getAllByRole('checkbox');
+    fireEvent.click(boxes[1]);
+    fireEvent.click(boxes[2]);
+
+    expect(within(modal).getByText(/已选 2 \/ 200 名用户/)).toBeTruthy();
+    expect(within(modal).getByText(/将向 2 名用户发放.*日报助手/)).toBeTruthy();
+    fireEvent.change(within(modal).getByLabelText('每日会话上限'), {
+      target: { value: '5' },
+    });
+    fireEvent.click(within(modal).getByRole('button', { name: /确\s*认\s*发\s*放/ }));
+
+    await waitFor(() => expect(employeesApi.batchCreateGrants).toHaveBeenCalledTimes(1));
+    expect(employeesApi.batchCreateGrants).toHaveBeenCalledWith('emp-1', {
+      userIds: [11, 22],
+      quota: { dailyRuns: 5 },
+    });
+    await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledTimes(2));
+    expect(successSpy).toHaveBeenCalledWith(expect.stringContaining('新建 2 条，跳过 0 条'));
+  });
+
+  it('按用户名 / 姓名过滤候选，已选数随勾选更新', async () => {
+    vi.mocked(usersApi.listAll).mockResolvedValue(BATCH_USERS);
+    renderPanel();
+    const modal = await openBatchModal();
+    await waitFor(() => expect(within(modal).getAllByRole('checkbox')).toHaveLength(4));
+
+    fireEvent.change(
+      within(modal).getByPlaceholderText('按用户名 / 姓名搜索用户'),
+      { target: { value: 'bob' } },
+    );
+    expect(within(modal).queryByText('alice')).toBeNull();
+    expect(within(modal).getByText('bob')).toBeTruthy();
+    fireEvent.click(within(modal).getAllByRole('checkbox')[1]);
+    expect(within(modal).getByText(/已选 1 \/ 200 名用户/)).toBeTruthy();
+  });
+
+  it('提交失败：toast 提示错误，弹窗保持打开且不重拉列表', async () => {
+    vi.mocked(usersApi.listAll).mockResolvedValue(BATCH_USERS);
+    vi.mocked(employeesApi.listGrants).mockResolvedValue([]);
+    vi.mocked(employeesApi.batchCreateGrants).mockRejectedValue(
+      new Error('批量授权服务端失败'),
+    );
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+
+    renderPanel();
+    const modal = await openBatchModal();
+    await waitFor(() => expect(within(modal).getAllByRole('checkbox')).toHaveLength(4));
+    fireEvent.click(within(modal).getAllByRole('checkbox')[1]);
+    fireEvent.click(within(modal).getByRole('button', { name: /确\s*认\s*发\s*放/ }));
+
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledTimes(1));
+    expect(employeesApi.listGrants).toHaveBeenCalledTimes(1);
+    expect(within(modal).getByText('批量发放员工授权')).toBeTruthy();
   });
 });
 

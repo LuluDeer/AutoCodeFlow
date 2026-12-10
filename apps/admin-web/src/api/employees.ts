@@ -66,6 +66,15 @@ export type CreateEmployeeGrantPayload =
 export type UpdateEmployeeGrantQuotaPayload =
   components['schemas']['UpdateEmployeeGrantQuotaDto'];
 
+/**
+ * 批量发放员工授权（employee-grant-batch-v1 §2.2 B-1）：整批共同配额，或不传（不限）。
+ * 请求/响应一律从生成 schema 派生，禁止顶层手写镜像（web-type-drift）。
+ */
+export type BatchCreateGrantsPayload =
+  components['schemas']['BatchCreateEmployeeGrantDto'];
+export type BatchCreateGrantsResponse =
+  components['schemas']['BatchCreateEmployeeGrantResponseDto'];
+
 /** GET /api/employees/:id/usage 响应（KPI + 决策分布 + 最近会话，切片 E）。 */
 export type EmployeeUsage = components['schemas']['EmployeeUsageResponseDto'];
 
@@ -172,6 +181,16 @@ export const employeesApi = {
   createGrant: (employeeId: string, data: CreateEmployeeGrantPayload) =>
     client.post<EmployeeGrant>(
       `/employees/${encodeURIComponent(employeeId)}/grants`,
+      data,
+    ),
+
+  /**
+   * POST /api/employees/:id/grants/batch（ADMIN-only，201）。
+   * 返回 created / skipped / createdGrantIds / skippedUserIds；整批原子或全不成。
+   */
+  batchCreateGrants: (employeeId: string, data: BatchCreateGrantsPayload) =>
+    client.post<BatchCreateGrantsResponse>(
+      `/employees/${encodeURIComponent(employeeId)}/grants/batch`,
       data,
     ),
 

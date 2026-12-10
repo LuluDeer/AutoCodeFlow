@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import {
   DataSource,
   EntityManager,
+  In,
   QueryFailedError,
   Repository,
 } from "typeorm";
@@ -14,6 +15,8 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AuditService } from "../audit/audit.service";
 import {
+  BatchCreateEmployeeGrantDto,
+  BatchCreateEmployeeGrantResponseDto,
   CreateEmployeeGrantDto,
   UpdateEmployeeGrantQuotaDto,
 } from "./dto/employee-grant.dto";
@@ -24,6 +27,7 @@ import {
 } from "./employee-quota.util";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { Employee } from "./entities/employee.entity";
+import { User } from "../users/entities/user.entity";
 
 /** PostgreSQL 自定义 SQLSTATE：`employee_grant` 收窄触发器统一用它报错。 */
 const SQLSTATE_GRANT_NARROWING = "ACF42";
@@ -239,6 +243,134 @@ export class EmployeeGrantService {
       },
     });
     return saved;
+  }
+
+  /**
+   * 批量授权（employee-grant-batch-v1 §2.1 A-3）：全成或全不成 + 幂等跳过。
+   *
+   * 与 create 共用员工级 advisory lock、同一事务、同一 SQLSTATE 错误映射；
+   * 用户存在性与已有 active grant 都在锁内读，避免 TOCTOU。审计事务外 best-effort。
+   */
+  async batchCreate(
+    employeeId: string,
+    dto: BatchCreateEmployeeGrantDto,
+    user?: AuthUser | null,
+  ): Promise<BatchCreateEmployeeGrantResponseDto> {
+    assertQuotaCompatible(dto.quota as Record<string, unknown> | undefined);
+    const ids = Array.isArray(dto.userIds) ? [...new Set(dto.userIds)] : [];
+    if (
+      ids.length < 1 ||
+      ids.length > 200 ||
+      ids.some((id) => !Number.isInteger(id) || id < 1)
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "userIds 需为 1–200 个正整数（重复项去重）",
+      });
+    }
+
+    const { result, createdUserIds } = await this.dataSource.transaction(
+      async (manager) => {
+        await this.requireEmployee(employeeId, manager);
+        await manager.query(EMPLOYEE_ADVISORY_LOCK_SQL, [employeeId]);
+
+        const users = await manager.getRepository(User).find({
+          where: { id: In(ids) },
+          select: { id: true },
+        });
+        const known = new Set(users.map((u) => u.id));
+        const missing = ids.filter((id) => !known.has(id));
+        if (missing.length > 0) {
+          throw new AppError(ErrorCode.VALIDATION_FAILED, {
+            detail: `userIds 不存在：${missing.join(", ")}`,
+          });
+        }
+
+        const grantRepo = manager.getRepository(EmployeeGrant);
+        const existing = await grantRepo.find({
+          where: {
+            employeeId,
+            principalKind: "user",
+            status: "active",
+            userId: In(ids),
+          },
+          select: { userId: true },
+        });
+        const skippedUserIds = [
+          ...new Set(
+            existing
+              .map((g) => g.userId)
+              .filter((id): id is number => id !== null),
+          ),
+        ];
+        const skipped = new Set(skippedUserIds);
+        const createdUserIds = ids.filter((id) => !skipped.has(id));
+        const createdGrantIds: string[] = [];
+
+        try {
+          for (const userId of createdUserIds) {
+            const id = randomUUID();
+            await grantRepo.insert({
+              id,
+              employeeId,
+              principalKind: "user",
+              principalRef: null,
+              userId,
+              parentGrantId: null,
+              capabilitySubset: [],
+              scopeJson: {},
+              quota: (dto.quota ?? {}) as Record<string, unknown>,
+              deviceBinding: [],
+              expiryAt: dto.expiryAt ? new Date(dto.expiryAt) : null,
+              status: "active",
+              grantedBy: user?.username ?? null,
+              revokedAt: null,
+            });
+            createdGrantIds.push(id);
+          }
+        } catch (err: unknown) {
+          const driver = driverErrorOf(err);
+          if (driver?.code === SQLSTATE_GRANT_NARROWING) {
+            throw new AppError(ErrorCode.EMPLOYEE_GRANT_INVALID, {
+              reason: driver.message ?? "",
+            });
+          }
+          if (driver?.code === SQLSTATE_UNIQUE_VIOLATION) {
+            throw new AppError(ErrorCode.EMPLOYEE_GRANT_ALREADY_ACTIVE, {
+              employeeId,
+              userId: createdUserIds[createdGrantIds.length],
+            });
+          }
+          throw err;
+        }
+
+        return {
+          result: {
+            created: createdGrantIds.length,
+            skipped: skippedUserIds.length,
+            createdGrantIds,
+            skippedUserIds,
+          },
+          createdUserIds,
+        };
+      },
+    );
+
+    await this.writeAudit({
+      userId: user?.id,
+      username: user?.username,
+      action: "employee.grant.batch_create",
+      resourceId: employeeId,
+      detail: {
+        employeeId,
+        created: result.created,
+        skipped: result.skipped,
+        userIds: createdUserIds,
+        grantedBy: user?.username ?? null,
+        quota: dto.quota ?? {},
+        expiryAt: dto.expiryAt ?? null,
+      },
+    });
+    return result;
   }
 
   /** 撤销授权：条件写只命中 `status='active'` 的行。 */

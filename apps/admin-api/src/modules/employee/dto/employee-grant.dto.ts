@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsDateString,
   IsIn,
@@ -195,6 +197,64 @@ export class CreateEmployeeGrantDto {
   @IsOptional()
   @IsUUID()
   parentGrantId?: string;
+}
+
+/**
+ * 批量创建员工授权（POST /api/employees/:id/grants/batch，employee-grant-batch-v1 §2.1）。
+ *
+ * 一次向一批**已有用户**发放该员工的全部岗位能力（capabilitySubset=[] 不收窄；
+ * 需要收窄走单条 create）。userIds 长度 1–200 且逐项为整数；重复 id 在服务层
+ * 去重后只处理一次。quota / expiryAt 是整批共同值。字段级非法由全局
+ * ValidationPipe 收口为 400 VALIDATION_FAILED（既有码）。
+ */
+export class BatchCreateEmployeeGrantDto {
+  @ApiProperty({
+    type: [Number],
+    minItems: 1,
+    maxItems: 200,
+    description: "被授权的用户 id 列表（1–200，重复项按一次处理）",
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  userIds: number[];
+
+  @ApiPropertyOptional({
+    type: EmployeeQuotaDto,
+    description: "配额（三条规则留空即不限）",
+  })
+  @IsOptional()
+  @IsObject()
+  quota?: EmployeeQuotaDto;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: "date-time",
+    description: "过期时刻（ISO 8601）",
+  })
+  @IsOptional()
+  @IsDateString()
+  expiryAt?: string;
+}
+
+/** 批量授权结果：只报告本次新建与幂等跳过的明细，不回传整行 grant。 */
+export class BatchCreateEmployeeGrantResponseDto {
+  @ApiProperty({ description: "本次新建授权数" })
+  created: number;
+
+  @ApiProperty({ description: "因已有 active 授权而跳过的用户数" })
+  skipped: number;
+
+  @ApiProperty({
+    type: [String],
+    description: "新建授权 id（uuid）列表，与去重后的 userIds 顺序一致",
+  })
+  createdGrantIds: string[];
+
+  @ApiProperty({ type: [Number], description: "被跳过的用户 id 列表" })
+  skippedUserIds: number[];
 }
 
 /**

@@ -2358,6 +2358,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/grants/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量发放员工授权（幂等跳过已有 active 授权） */
+        post: operations["EmployeeGrantController_batchCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/grants/{grantId}/quota": {
         parameters: {
             query?: never;
@@ -7339,6 +7356,27 @@ export interface components {
             accessToken: string;
             /** @description 30 天有效期的 refresh token，jti 唯一 */
             refreshToken: string;
+        };
+        BatchCreateEmployeeGrantDto: {
+            /**
+             * Format: date-time
+             * @description 过期时刻（ISO 8601）
+             */
+            expiryAt?: string;
+            /** @description 配额（三条规则留空即不限） */
+            quota?: components["schemas"]["EmployeeQuotaDto"];
+            /** @description 被授权的用户 id 列表（1–200，重复项按一次处理） */
+            userIds: number[];
+        };
+        BatchCreateEmployeeGrantResponseDto: {
+            /** @description 本次新建授权数 */
+            created: number;
+            /** @description 新建授权 id（uuid）列表，与去重后的 userIds 顺序一致 */
+            createdGrantIds: string[];
+            /** @description 因已有 active 授权而跳过的用户数 */
+            skipped: number;
+            /** @description 被跳过的用户 id 列表 */
+            skippedUserIds: number[];
         };
         BatchErrorItemDto: {
             /** @description err.message——部分失败的标记 */
@@ -16574,6 +16612,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeGrantResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantController_batchCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchCreateEmployeeGrantDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchCreateEmployeeGrantResponseDto"];
                 };
             };
         };

@@ -23,6 +23,8 @@ import { UserRole } from "../users/entities/user.entity";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeGrantService } from "./employee-grant.service";
 import {
+  BatchCreateEmployeeGrantDto,
+  BatchCreateEmployeeGrantResponseDto,
   CreateEmployeeGrantDto,
   EmployeeGrantResponseDto,
   toEmployeeGrantDto,
@@ -63,6 +65,18 @@ export class EmployeeGrantController {
     @CurrentUser() user: AuthUser,
   ): Promise<EmployeeGrantResponseDto> {
     return toEmployeeGrantDto(await this.grantService.create(id, dto, user));
+  }
+
+  @Post(":id/grants/batch")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "批量发放员工授权（幂等跳过已有 active 授权）" })
+  @ApiCreatedResponse({ type: BatchCreateEmployeeGrantResponseDto })
+  async batchCreate(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: BatchCreateEmployeeGrantDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<BatchCreateEmployeeGrantResponseDto> {
+    return this.grantService.batchCreate(id, dto, user);
   }
 
   @Patch(":id/grants/:grantId/quota")

@@ -412,7 +412,12 @@ personal:online ──锁屏/退出──▶ personal:offline
 > **M4（2026-12-10）**：第四个切片「员工配额治理 v1」契约见
 > [employee-quota-v1.md](employee-quota-v1.md)——Q-04 拍板「取最小 + 独立计量」，
 > 把 `employee_grant.quota` 从只存不计量变成 typed 校验 + 开会话闸门 + 工位剩余提示 +
-> 拒绝审计；零新表、零迁移。
+> 拒绝审计；零新表、零迁移。v1 的 v2 续篇见 [employee-quota-v2.md](employee-quota-v2.md)
+> （可调整配额 + 真审计 + 真栈浏览器）。
+>
+> **M5（2026-12-10）**：批量入职切片「数字员工批量授权 v1」契约见
+> [employee-grant-batch-v1.md](employee-grant-batch-v1.md)——一次向 ≤200 名已有用户发放
+> 同一员工的授权（原子、幂等、审计、浏览器可验收），解百人规模手工点选的瓶颈。
 
 **范围**
 
