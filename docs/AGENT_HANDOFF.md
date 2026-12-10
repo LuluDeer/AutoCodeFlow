@@ -13,6 +13,37 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 353 轮 · 员工收藏与置顶 v1：个人常用员工一键置顶）
+
+**一句话：员工目录超过一页后，业务用户每天要用的员工容易被排序淹没。本轮补服务端持久化的员工收藏：目录/工位星标、工位收藏优先排序；收藏是个人偏好，不改变 grant/申请/可见性。**
+
+- **契约**：[employee-favorites-v1.md](plan/employee-favorites-v1.md)（lead 冻结）；program M14。
+- **切片 A（后端）**：迁移 `1790000000223-CreateEmployeeFavorite` 建 `employee_favorite`（user_id+employee_id 唯一、user+created 索引）；`PUT/DELETE /employee-desk/:employeeId/favorite`（幂等；未发布 409、不存在 404）；`GET /employee-desk` 行加 favorite，排序 favorite DESC 再 lastActive/name；`GET /employee-desk/directory` 行加 favorite，排序 favorite DESC/name；一次 IN 查收藏，无 N+1；无新错误码；REST 327 路径、api-i18n 2835。
+- **切片 B（前端）**：目录行星标 `employee-directory-favorite`、工位行星标 `workbench-employee-favorite`；成功只改行/刷新 desk，失败保原状；`WorkbenchPage`/`useEmployeeDesk`/rail 最小接线（lead 授权扩域）确保目录星标关闭后「我的员工」置顶；5 组 i18n 成对；19+17 条相关测试。
+- **切片 C（真 PG）**：`employee-favorites-real-pg.e2e-spec.ts` + helper（独立 schema `efav_*`，迁移 103/107/209/210/211/213/215/217/222/223）C1–C4：表行/幂等/删除、双用户隔离、工位/目录排序收藏优先、404/409/401 零副作用；反假绿内存收藏/排序缺失均转红，逐字还原 sha256 `fd9a0e55…bba9226`。
+- **切片 D（真栈）**：`employee-favorites-real-stack.spec.ts` + config（API 3120 / web 5187，双视口）：目录星标→工位置顶→刷新持久化→取消恢复；2 passed/19.9s，6 截图 + evidence ×2；反假绿 UI 本地假星标转红，还原 2 passed。
+
+- **集成期 lead 收口**
+  1. 契约 D config 裸路径修正；`openapi-en-map` 补 4 条收藏文案后 `openapi:export` 成功（2835 节点），types/reference 重生成。
+  2. **size-caps**：A 首版 `employee-desk.service.spec.ts` 1082>900 与构造器 9 参；按契约真拆 `employee-favorite.service.spec.ts`、`favoriteRepo` 改属性注入恢复 8 参（删除 ALLOW，无基线调整）。
+  3. **刷新链路**：B 原写域无法触发 desk 刷新，lead 授权扩写 `useEmployeeDesk/WorkbenchSessionRail/WorkbenchPage` 三处最小接线（约 12 行）。
+  4. 守卫基线：`response-schema` 363/379；`employee-favorites` e2e 时区豁免；`atlas` 迁移数 179、README/deployment 同步；`PLAN-CLAIMS` R353 回填 `695705582`。
+  5. D 首跑因旧 dist（无 favorite 路由）2 失败；lead 22:55 重建 dist 后 D 重新跑双视口 2 passed（19.9s）。
+
+- **分层证据**
+  - **第 4 级（真栈，本轮最高）**：Playwright **2 passed / 19.9s**（desktop + narrow）；6 截图、evidence ×2、`pageErrors=[]`；反假绿 PASS（byteIdentical）。
+  - **第 3 级（真 PG）**：**4/4 passed / 3.0s**（final 3.8s）；真实收藏表/双用户隔离/排序/保护；反假绿两条转红并逐字还原 `fd9a0e55…bba9226`。
+  - **第 2 级**：后端 3 套件 **41/41**；前端目录 19 + 工位 17 = **36/36**；`make check` 相关绿。
+  - **全量回归（lead 独立跑，exit 0）**：admin-api **772 suites / 11924 passed / 16 skipped / 373.28s**；admin-web **551 files / 4508 passed / 1 skipped / 134.3s**。
+  - **门禁**：`check:error-i18n` 465、`check:api-i18n` 2835、`check:api-reference` 327、`check:audit-doc` 121/21、`check:interface-maps` 98/123、`check:size-caps`、`check:response-schema` 363/379、`check:api-error-format` 465/465、`check:web-type-drift` 444、`check:web-type-field-drift`、`lint:i18n` 4681、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（lead 独立跑，400.2s；R352 的 146/146 保持）。
+
+- **边界**：收藏不是授权，不改变 grant/申请/可见性；不做分组/排序拖拽/跨用户共享；仅 Chromium；D 不证明真实 LLM 会话。
+
+- **Git**：功能提交 `695705582 feat(employee): R353 员工收藏与置顶`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage。
+
+---
+
 ## 本次交接（2026-12-10 第 352 轮 · 员工定时运行控制 v1：启停 + 立即运行）
 
 **一句话：R351 只能看定时计划和最近运行；本轮把面板变成可运营动作面——ADMIN 可停用/启用单条定时计划、立即运行一次，全部写 `employee.trigger.*` 审计；`includeDisabled=true` 让停用行保留可见并可再启用。**

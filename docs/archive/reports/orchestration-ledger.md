@@ -3001,6 +3001,19 @@
 - 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，405.1s）。
 - 边界：不做 cron 编辑/批量启停/新增删除；手动运行不推进调度拍；D 不证明真实 worker/LLM；仅 Chromium。
 
+### Round 353 — 2026-12-10（员工收藏与置顶 v1：个人常用员工一键置顶）
+
+- 输入：目录超过一页后常用员工被排序淹没；契约 `docs/plan/employee-favorites-v1.md`（lead 冻结，program M14）。
+- 编排：四切片并行 —— `fav-backend`（迁移 223/收藏 API/favorite 字段）、`fav-ui`（目录+工位星标/最小刷新接线）、`fav-verify`（真 PG C1–C4 + 反假绿）、`fav-browser`（真栈双视口）。写域互斥。
+- A：迁移 `1790000000223-CreateEmployeeFavorite` 建 `employee_favorite`（user+employee 唯一、user+created 索引）；`PUT/DELETE /employee-desk/:employeeId/favorite`（幂等/404/409）；`GET /employee-desk` 行 favorite + 排序 favorite DESC→lastActive/name；目录行 favorite + favorite DESC/name；一次 IN 查收藏；无新错误码；REST 327。
+- B：目录/工位星标按钮、成功只改行/刷新 desk、失败保原状；`WorkbenchPage`/`useEmployeeDesk`/rail 最小接线（lead 授权扩域）；19+17 单测。
+- C：`employee-favorites-real-pg.e2e-spec.ts` + helper（独立 schema `efav_*`，迁移 103/107/209/210/211/213/215/217/222/223）C1–C4：表行/幂等/删除、双用户隔离、工位/目录排序、404/409/401 零副作用；反假绿内存收藏/排序缺失均转红，逐字还原 `fd9a0e55…bba9226`。
+- D：`employee-favorites-real-stack.spec.ts` + config（API 3120/web 5187，双视口）：目录星标→工位置顶→刷新持久化→取消恢复；2 passed/19.9s，6 截图 + evidence，反假绿 UI 本地假星标转红，还原 2 passed。
+- 集成：契约 config 裸路径修正；openapi-en-map +4 条；A 首版 spec 1082>900 与构造器 9 参已真拆/属性注入；response schema 363/379；favorites e2e 时区豁免；atlas 179；R353 claim `695705582`；D 首跑旧 dist 2 失败，22:55 重建后 2 passed。
+- 证据：L4 **2 passed/19.9s**；L3 **4/4/3.0s**（final 3.8s）；L2 后端 3 套件 41/41 + 前端 36/36；全量 admin-api **772 suites/11924 passed/16 skipped/373.28s**、admin-web **551 files/4508 passed/1 skipped/134.3s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，400.2s）。
+- 边界：收藏不是授权；不做分组/排序拖拽/跨用户共享；仅 Chromium；D 不证明真实 LLM 会话。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
