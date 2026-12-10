@@ -233,6 +233,7 @@ export default {
   'err.NOTIFICATION_ALERT_WEBHOOK_NOT_CONFIGURED': 'Alert webhook is disabled: ALERT_WEBHOOK_SECRET is not configured',
   'err.NOTIFICATION_CHANNEL_UNKNOWN': 'Unknown notification channel: {{key}}. Valid channels: {{validKeys}}',
   'err.NOTIFICATION_CONFIG_OVERRIDE_INVALID': 'Invalid channel config override ({{reason}})',
+  'err.NOTIFICATION_NOT_FOUND': 'Notification not found',
   'err.NOTIFICATION_SILENCE_APPLICATION_ID_REQUIRED': 'scope=application requires an applicationId',
   'err.NOTIFICATION_SILENCE_CHANNEL_TYPE_INVALID': 'Invalid channelType: {{channelType}}',
   'err.NOTIFICATION_SILENCE_DURATION_INVALID': 'Invalid durationMinutes: {{durationMinutes}}; expected a number in 1..5256000 (max 10 years)',

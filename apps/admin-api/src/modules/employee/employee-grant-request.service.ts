@@ -17,6 +17,7 @@ import {
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
 import { AuditService } from "../audit/audit.service";
+import { UserNotificationService } from "../user-notification/user-notification.service";
 import { User } from "../users/entities/user.entity";
 import {
   EmployeeGrantRequestApproveResponseDto,
@@ -118,6 +119,8 @@ export class EmployeeGrantRequestService {
     private readonly dataSource: DataSource,
     @Optional()
     private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly notifications: UserNotificationService | null = null,
   ) {}
 
   /**
@@ -522,6 +525,17 @@ export class EmployeeGrantRequestService {
         decidedBy: user.username,
       },
     });
+    await this.writeNotification({
+      userId: outcome.request.userId,
+      kind: "employee.grant.request.approved",
+      payload: {
+        requestId,
+        employeeId: outcome.request.employeeId,
+        grantId: outcome.grantId,
+        ...(dto.note ? { note: dto.note } : {}),
+        decidedBy: user.username,
+      },
+    });
     return {
       id: requestId,
       status: "approved",
@@ -585,6 +599,16 @@ export class EmployeeGrantRequestService {
         employeeId: request.employeeId,
         userId: request.userId,
         note: dto.note ?? null,
+        decidedBy: user.username,
+      },
+    });
+    await this.writeNotification({
+      userId: request.userId,
+      kind: "employee.grant.request.rejected",
+      payload: {
+        requestId,
+        employeeId: request.employeeId,
+        ...(dto.note ? { note: dto.note } : {}),
         decidedBy: user.username,
       },
     });
@@ -693,6 +717,33 @@ export class EmployeeGrantRequestService {
     } catch (err: unknown) {
       this.logger.warn(
         `Audit write failed for ${payload.action}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+
+  /**
+   * R359（通知中心 v1）：审批结果的送达副本，best-effort。
+   *
+   * 调用点在事务提交 + 审计之后：通知失败只 warn，**绝不回滚审批**（通知不是
+   * 授权/审计事实源）。`UserNotificationService` 为 @Optional 注入——单测与未
+   * 装配通知模块的部署路径保持零破坏。
+   */
+  private async writeNotification(payload: {
+    userId: number;
+    kind: string;
+    payload: Record<string, unknown>;
+  }): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      await this.notifications.create({
+        userId: payload.userId,
+        kind: payload.kind,
+        payload: payload.payload,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Notification write failed for ${payload.kind}: ` +
           (err instanceof Error ? err.message : String(err)),
       );
     }

@@ -233,6 +233,7 @@ export default {
   'err.NOTIFICATION_ALERT_WEBHOOK_NOT_CONFIGURED': '告警 Webhook 已禁用：未配置 ALERT_WEBHOOK_SECRET',
   'err.NOTIFICATION_CHANNEL_UNKNOWN': '未知的通知渠道：{{key}}。有效渠道：{{validKeys}}',
   'err.NOTIFICATION_CONFIG_OVERRIDE_INVALID': '渠道配置覆盖体非法（{{reason}}）',
+  'err.NOTIFICATION_NOT_FOUND': '通知不存在',
   'err.NOTIFICATION_SILENCE_APPLICATION_ID_REQUIRED': 'scope=application 需要提供 applicationId',
   'err.NOTIFICATION_SILENCE_CHANNEL_TYPE_INVALID': 'channelType 非法：{{channelType}}',
   'err.NOTIFICATION_SILENCE_DURATION_INVALID': 'durationMinutes 非法：{{durationMinutes}}；应为 1..5256000 的数字（最大 10 年）',

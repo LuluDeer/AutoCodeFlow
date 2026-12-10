@@ -2535,5 +2535,19 @@
   "读取单条员工工作事实": "Read a single employee task board entry",
   "新建或更新员工工作事实（乐观锁）": "Create or update an employee task board entry (optimistic lock)",
   "更新成功（200；version 在原值上 +1）": "Update succeeded (200; version incremented by 1)",
-  "新建成功（201；version=1）": "Created (201; version=1)"
+  "新建成功（201；version=1）": "Created (201; version=1)",
+  "通知 ID（uuid）": "Notification ID (uuid)",
+  "通知种类（v1：employee.grant.request.approved / rejected）": "Notification kind (v1: employee.grant.request.approved / rejected)",
+  "机器可读载荷（前端按 kind 本地化，DB 不存正文）": "Machine-readable payload (localized by the frontend based on kind; no display text stored in the DB)",
+  "已读时间（未读为 null）": "Read timestamp (null when unread)",
+  "当前页通知": "Notifications on the current page",
+  "总数（仅本人）": "Total count (current user only)",
+  "当前页码（从 1 起）": "Current page number (starting at 1)",
+  "每页条数（默认 20，上限 100）": "Page size (default 20, maximum 100)",
+  "未读通知数（read_at IS NULL）": "Unread notification count (read_at IS NULL)",
+  "本次标记为已读的行数": "Number of rows marked as read in this request",
+  "我的站内通知收件箱（createdAt 倒序分页）": "My in-app notification inbox (paginated, newest first)",
+  "我的未读通知数": "My unread notification count",
+  "我的通知全部标记已读（仅本人，幂等）": "Mark all my notifications as read (current user only, idempotent)",
+  "单条标记已读（仅本人，幂等）": "Mark a single notification as read (current user only, idempotent)"
 }

@@ -131,6 +131,19 @@ ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命�
 | POST | `/employee-grant-requests/batch-approve` | JWT+ADMIN | 批量批准（body `{ids: uuid[1..50] 去重, note?: string≤500}`；按 ids 顺序逐条调用单条 approve（每条独立事务/锁/审计），可部分成功；200 `{requested,succeeded:[{id,status:'approved',grantId}],failed:[{id,errorCode}]}`，失败项原状态不变、不建 grant/审计） |
 | POST | `/employee-grant-requests/batch-reject` | JWT+ADMIN | 批量拒绝（同形 body；成功项 `{id,status:'rejected'}` 无 grantId；失败项同上；不建 grant，逐条写 `employee.grant.request.reject` 审计） |
 
+> 审批成功后（事务提交 + 审计之后）**best-effort** 写一条站内通知：approve 的 kind=`employee.grant.request.approved`、reject 的 kind=`employee.grant.request.rejected`，payload `{requestId,employeeId,grantId?,note?,decidedBy}`（grantId 仅 approve 有，note 仅提供时写入）。通知失败只 warn，不改变审批响应、grant 或审计；详见下方「站内通知收件箱」。
+
+## 站内通知收件箱（user-notifications，[通知中心 v1 契约](../../plan/notification-inbox-v1.md)）
+
+JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user_id` 承担，URL 不接受 userId。通知是审批结果的送达副本，不是授权/审计事实源。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/user-notifications?page&pageSize` | JWT | 本人通知 `{data:[{id,kind,payload,readAt,createdAt}],total,page,pageSize}`；createdAt DESC；page 从 1 起、pageSize 默认 20 上限 100（钳制不抛 400） |
+| GET | `/user-notifications/unread-count` | JWT | `{count}`（仅本人 `read_at IS NULL`） |
+| POST | `/user-notifications/:id/read` | JWT | 单条标记已读（200，返回完整行含 `readAt`）；他人/不存在 id 一律 404 `NOTIFICATION_NOT_FOUND`；已读重放直接返回原 readAt，幂等零写入；非法 uuid 400 `INVALID_VALUE_FORMAT` |
+| POST | `/user-notifications/read-all` | JWT | 全部标记已读（200 `{updated:number}`，只更新本人未读行，重复调用 `updated=0`） |
+
 ## Nodes（设备 / 工位节点，[node 模块](../01-apps/admin-api/modules/node.md)）
 
 | 方法 | 路径 | 鉴权 | 说明 |

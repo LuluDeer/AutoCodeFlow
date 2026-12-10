@@ -31,6 +31,7 @@ import { EmployeeDeskController } from "./employee-desk.controller";
 import { EmployeeDeskService } from "./employee-desk.service";
 import { EmployeeTaskBoardService } from "./employee-task-board.service";
 import { AuditModule } from "../audit/audit.module";
+import { UserNotificationModule } from "../user-notification/user-notification.module";
 import { AgentModule } from "../agent/agent.module";
 import { SchedulerModule } from "../scheduler/scheduler.module";
 import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
@@ -58,6 +59,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
       Capability,
     ]),
     AuditModule,
+    UserNotificationModule,
     AgentModule,
     forwardRef(() => SchedulerModule),
     BullModule.registerQueue({ name: AGENT_QUEUE_NAME }),

@@ -19985,6 +19985,146 @@
         ],
         "type": "object"
       },
+      "UserNotificationItemDto": {
+        "properties": {
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "id": {
+            "description": "通知 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Notification ID (uuid)"
+          },
+          "kind": {
+            "description": "通知种类（v1：employee.grant.request.approved / rejected）",
+            "type": "string",
+            "x-i18n-en": "Notification kind (v1: employee.grant.request.approved / rejected)"
+          },
+          "payload": {
+            "description": "机器可读载荷（前端按 kind 本地化，DB 不存正文）",
+            "type": "object",
+            "x-i18n-en": "Machine-readable payload (localized by the frontend based on kind; no display text stored in the DB)"
+          },
+          "readAt": {
+            "description": "已读时间（未读为 null）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Read timestamp (null when unread)"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "payload",
+          "readAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "UserNotificationListDto": {
+        "properties": {
+          "data": {
+            "description": "当前页通知",
+            "items": {
+              "$ref": "#/components/schemas/UserNotificationItemDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Notifications on the current page"
+          },
+          "page": {
+            "description": "当前页码（从 1 起）",
+            "type": "number",
+            "x-i18n-en": "Current page number (starting at 1)"
+          },
+          "pageSize": {
+            "description": "每页条数（默认 20，上限 100）",
+            "type": "number",
+            "x-i18n-en": "Page size (default 20, maximum 100)"
+          },
+          "total": {
+            "description": "总数（仅本人）",
+            "type": "number",
+            "x-i18n-en": "Total count (current user only)"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "UserNotificationReadAllResultDto": {
+        "properties": {
+          "updated": {
+            "description": "本次标记为已读的行数",
+            "type": "number",
+            "x-i18n-en": "Number of rows marked as read in this request"
+          }
+        },
+        "required": [
+          "updated"
+        ],
+        "type": "object"
+      },
+      "UserNotificationReadResultDto": {
+        "properties": {
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "id": {
+            "description": "通知 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Notification ID (uuid)"
+          },
+          "kind": {
+            "description": "通知种类（v1：employee.grant.request.approved / rejected）",
+            "type": "string",
+            "x-i18n-en": "Notification kind (v1: employee.grant.request.approved / rejected)"
+          },
+          "payload": {
+            "description": "机器可读载荷（前端按 kind 本地化，DB 不存正文）",
+            "type": "object",
+            "x-i18n-en": "Machine-readable payload (localized by the frontend based on kind; no display text stored in the DB)"
+          },
+          "readAt": {
+            "description": "已读时间（未读为 null）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Read timestamp (null when unread)"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "payload",
+          "readAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "UserNotificationUnreadCountDto": {
+        "properties": {
+          "count": {
+            "description": "未读通知数（read_at IS NULL）",
+            "type": "number",
+            "x-i18n-en": "Unread notification count (read_at IS NULL)"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
       "UserOffboardResponseDto": {
         "properties": {
           "deactivated": {
@@ -38880,6 +39020,156 @@
         "x-i18n-en": {
           "description": "The old secret is invalidated immediately; the new secret is shown only once.",
           "summary": "Rotate task webhook secret"
+        }
+      }
+    },
+    "/user-notifications": {
+      "get": {
+        "operationId": "UserNotificationController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的站内通知收件箱（createdAt 倒序分页）",
+        "tags": [
+          "UserNotifications"
+        ],
+        "x-i18n-en": {
+          "summary": "My in-app notification inbox (paginated, newest first)"
+        }
+      }
+    },
+    "/user-notifications/read-all": {
+      "post": {
+        "operationId": "UserNotificationController_readAll",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationReadAllResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的通知全部标记已读（仅本人，幂等）",
+        "tags": [
+          "UserNotifications"
+        ],
+        "x-i18n-en": {
+          "summary": "Mark all my notifications as read (current user only, idempotent)"
+        }
+      }
+    },
+    "/user-notifications/unread-count": {
+      "get": {
+        "operationId": "UserNotificationController_unreadCount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationUnreadCountDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的未读通知数",
+        "tags": [
+          "UserNotifications"
+        ],
+        "x-i18n-en": {
+          "summary": "My unread notification count"
+        }
+      }
+    },
+    "/user-notifications/{id}/read": {
+      "post": {
+        "operationId": "UserNotificationController_markRead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationReadResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "单条标记已读（仅本人，幂等）",
+        "tags": [
+          "UserNotifications"
+        ],
+        "x-i18n-en": {
+          "summary": "Mark a single notification as read (current user only, idempotent)"
         }
       }
     },

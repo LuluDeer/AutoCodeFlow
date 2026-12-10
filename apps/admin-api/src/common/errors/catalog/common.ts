@@ -155,4 +155,17 @@ export const COMMON_CODES = {
     zh: "操作过于频繁，请稍后再试",
     en: "Too many requests. Please retry later.",
   },
+  /**
+   * R359 站内通知：单条标记已读时按 `(id, user_id)` 查无行（不存在或属他人）。
+   *
+   * 404 而不是 403：通知收件箱是纯私人读面，"存在但不能碰"会泄露他人通知的
+   * 存在性；统一 404 让他人 id 与不存在 id 对调用方不可区分。幂等语义此前置
+   * 查询承担——已读行仍归本人，直接返回原 readAt。
+   * 请求方可控的 id 不进文案，只经 `params.notificationId` 透出供排障。
+   */
+  NOTIFICATION_NOT_FOUND: {
+    status: 404,
+    zh: "通知不存在",
+    en: "Notification not found",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;
