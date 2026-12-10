@@ -13,6 +13,39 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 347 轮 · 员工授权申请 v1：使用者可发现、可申请，管理员一键审批）
+
+**一句话：R338–R346 让「被授权的业务用户」能用员工、让 ADMIN 能发/撤授权，但业务用户看不到未授权的已发布员工，也没有申请入口；入职/转岗仍靠线下沟通。本轮补 `employee_grant_request`（一条迁移 222）与完整申请闭环：用户在工作台「发现员工」提交申请 → ADMIN 在员工列表页「授权申请」抽屉批准/拒绝 → 批准即创建 active grant、申请人「我的员工」可见；申请/批准/拒绝全留审计，重复申请与重复审批均幂等拒绝。**
+
+- **契约**：[employee-grant-request-v1.md](plan/employee-grant-request-v1.md) 冻结（§2.1 后端 / §2.2 用户+管理端 / §2.3 真库 / §2.4 浏览器 / §3 写域 / §4 分级 / §5 非目标）；由 [digital-employee-program.md](plan/digital-employee-program.md) Phase 1 的 M9 入口索引；借鉴 R1 的显式授权动作与 R6 的审批可见记录，记录写在参考库 `notes/员工授权申请-v1.md`，主仓只用代号。
+- **切片 A（后端）**：迁移 `1790000000222-CreateEmployeeGrantRequest` 建 `employee_grant_request`（pending/approved/rejected 生命周期 CHECK、`uq_employee_grant_request_pending` 部分唯一索引、两个查询索引）。用户侧 `GET /employee-desk/directory`（已发布员工 + `grantState=granted|pending|none` + `pendingRequestId`，无 N+1）、`POST /employee-desk/:employeeId/access-requests`（未发布/已授权/已有 pending 三种 409）、`GET /employee-desk/access-requests`；管理侧 `/employee-grant-requests` 列表/summary/approve/reject。批准事务锁申请行 → 校验员工发布版本 → 员工级 advisory lock → 复用或创建默认 grant（`subset=[]/quota={}/expiry=null`，23505 SAVEPOINT 回读）→ 同事务更新申请；审计 `employee.grant.request.create/approve/reject` 提交后 best-effort。新增 3 个 409/404 错误码并重跑 error-i18n。
+- **切片 B（用户端）**：`api/employee-desk.ts` 派生目录/申请类型；新 `EmployeeDirectoryDrawer.tsx`（目录 20/页、grantState 三态、申请理由 ≤500、成功刷新、我的申请最近 5 条、加载/空/错三态）；`WorkbenchEmployeeSection` 标题加「发现员工」，`WorkbenchSessionRail` 纯透传，`WorkbenchPage` 根渲染抽屉。审计页补三个标签与 zh/en 词条。
+- **切片 C（管理端）**：`api/employeeGrantRequests.ts` + `EmployeeGrantRequestsDrawer.tsx`（summary/pending 列表/筛选/批准/拒绝/note/三态）+ `EmployeeGrantRequestsEntry.tsx`（页头角标入口；为 size-caps 拆出）；`EmployeeListPage` 只 +2 行接线，原新建/搜索/归档/删除不变。
+- **切片 D（真库）**：`employee-grant-request-real-pg.e2e-spec.ts` + helper（独立 schema `egreq_${RUN}`，真 PG/TypeORM/Nest/HTTP/`AuditService`，迁移 103/107/209/210/211/213/215/217/222）C1–C6：目录 pending 状态/重复申请 409/B 隔离；管理队列/summary/非 ADMIN 403；批准建 active grant + A 工位可见 + 重复批准 409 行数不变；拒绝无 grant + 可重新申请；三类真审计；404/非 pending/未发布零副作用；反假绿 approve 不插 grant / 目录 pending 映射缺失均转红并逐字还原。
+- **切片 E（真栈浏览器 L4）**：`employee-grant-request-real-stack.spec.ts` + config（API 3115 / web 5182，真 `dist/main` + 真 PG/Redis + Chromium，双视口，不启 LLM/执行器）。A 登录 → 工作台「发现员工」→ 申请理由 → 行变「待审批」；ADMIN UI 员工列表页「授权申请 (N)」→ pending 行 → 批准 → toast/行消失/角标刷新；A 刷新「我的员工」可见 E1、真 DB grant active；反假绿 D3 UI 批准换 API 直提转红，还原后 2 passed。
+
+- **集成期我收口的东西**
+  1. **全量回归抓到 4 处跨切片漂移并亲修**：① 审计 resource 选项缺 `employee_grant_request` ⇒ `audit-action-labels.test.ts` 红，补进 `resourceOptions.ts`；② 管理端 6 个未取用词条（`empList.grantRequests.tabs.*` / `columns.reason|requestedAt|status`）⇒ i18n-orphans 红，删除（保留实际使用的 `reason/requestedAt/status` 键）；③ `workbench-employee-desk.test.tsx` 两条「空列表不渲染员工区」旧断言与「无授权用户也要能发现员工」冲突，改为断言「发现员工」入口可见；④ 全量复跑 confirm 766 suites / 11856 passed。
+  2. **C 真库发现 `approve` 的 `note` 只进审计、未写 `decision_note`**：用户在「我的申请」看不到批准备注；lead 在 `EmployeeGrantRequestService.approve` 的 update 补 `decisionNote: dto.note ?? null`，C 复跑 6/6。
+  3. **D 首跑 `adminUserId` 取登录响应 `user?.id` 为 null + D5 拒绝路径 5min 超时**：D 把 admin id 改为 DB 查询，并将 D5 第二次申请改为真 API 前置（ADMIN 拒绝与 A 的 rejected/可重新申请仍真 UI），双视口 2 passed；spec 压到 897 非注释行满足 size-caps。
+  4. **契约/文档勘误**：D config 裸路径 `scripts/...` 修正为 `apps/admin-web/scripts/...`；atlas README/deployment 迁移数 177→178 且补 222 描述；`PLAN-CLAIMS` 补 222 分配行 + R347 claim 行；审计页新增 3 标签使该文件非注释 595→598，按连续重签先例由 lead 独占重签 size 基线（回滚 595）。
+  5. **真 PG 夹具时区豁免**：新 C spec 与 helper 均登记 `pg-session-timezone-wiring-exemptions.json`，守卫链无新增红。
+  6. **生成链**：A 两轮 `gen:error-i18n → openapi:export → gen:api-types → gen:api-reference` 5 文件 sha256 完全一致；补 `openapi-en-map.json` 24 条英文映射。
+
+- **分层证据（AGENTS.md §4.4）**
+  - **第 4 级（真栈浏览器，本轮最高）**：Playwright **2 passed / 28.2s**（desktop + narrow）；D1–D4 全链路、6 张截图、2 份 evidence JSON、`pageErrors=[]`；反假绿 D3 UI 直提转红 + 还原后双视口复跑 2 passed，证据在 `artifacts/verification/employee-grant-request-v1/browser/`。
+  - **第 3 级（真 PG）**：`employee-grant-request-real-pg` **6/6 passed / 2.462s**（还原后复跑 6/6 / 2.586s），含真 `employee_grant_request` 状态机、真 `employee_grant` 行、真 `audit_logs` 三类 action；反假绿 approve 不插 grant / 目录 pending 映射缺失均转红并逐字还原（sha256 `8781bad2…` / `5a4d27b7…`）。
+  - **第 2 级**：后端 4 套件 **65/65**（新 service/controller + 既有 desk/grant；另 app.module/grant.controller 26/26）；前端 5 文件 **48/48**（`make check` 收缩：目录 10 + 管理抽屉 9 + 审计 8 + workbench 15 + employee-desk API 6）；合并 `make check FILES="<29 文件>"` **8/8 PASS**（typecheck api×2/web、eslint api/web、test api/web）。
+  - **全量回归（lead 独立跑，均 exit 0）**：admin-api `jest --runInBand` **766 suites / 11856 passed / 16 skipped / 322.6s**；admin-web `vitest run` **549 files / 4466 passed / 1 skipped / 131.3s**。
+  - **门禁**：`check:docs`、`check:migrations`（178 迁移全注册，下一号 223）、`check:migration-symmetry`（178 / 0 违规）、`check:error-i18n`（462 码）、`check:api-i18n`（2748 节点）、`check:api-reference`（318 路径）、`check:audit-doc`（代码 114 action 全在表，头部 117 / 21 域）、`check:interface-maps`（97 actions / 119 词条）、`check:size-caps`、`check:response-schema`（353/369）、`check:api-error-format`（462/462 码）、`check:web-type-drift`（431 schemas / 合同派生 92）、`check:web-type-field-drift`、`lint:i18n`（4584 静态键 / zh·en 各 5637）、`check:atlas-counts`、`check:source-text-contracts`、`check:mutation-residue` 全 exit 0。
+  - **守卫链**：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`check:user-facing-language` 的 46 处英文 DTO 描述、`check:mcp-admin-dto-reconcile` 的 `grantApproval` body 映射），本轮新增/修改均未引入新红。
+
+- **边界（不写成已验收）**：不做申请取消/批量审批/多级会签/通知/SLA；不做员工市场排序/推荐/高级搜索；申请不指定 quota/expiry/能力收窄（批准默认 grant，后续用 R341/R344 治理）；不做账号导入；审批人不能是自己之外的限制未加（ADMIN 给自己申请照常走 grant create 语义，写在契约 §5）；D 未证明批准后的真实 LLM 会话；仅 Chromium。
+
+- **Git**：功能提交 `e6c137bd4 feat(employee): R347 授权申请闭环与真栈验收`；本交接与台账所在的 docs 提交紧随其后（hash 自指故不写）。均在本机 `develop`、**未 push**；用户工作区既有 `AGENTS.md` / `Makefile` 改动始终未 stage、未提交。
+
+---
+
 ## 本次交接（2026-12-10 第 346 轮 · 员工离职治理 v1：一键停用、授权回收、节点脱管、审计留痕）
 
 **一句话：此前「禁用账号」只把 `isActive=false` 并 bump sessionVersion——登录与在途 JWT 失效，但员工授权仍是 active，重新启用后权限原样回来；个人节点也只在硬删除用户时才 orphaned。本轮补 ADMIN 一键软离职：停用账号 + 撤销全部 active 员工授权 + personal 节点 orphaned + 关闭 active/idle 员工线程 + `user.offboard` 审计，账号与审计历史保留；重复离职幂等；真栈浏览器走通「ADMIN UI 离职 → 状态/真库副作用 → 目标用户登录失败」。零新表、零迁移、零新依赖。**

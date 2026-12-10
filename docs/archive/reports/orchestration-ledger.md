@@ -2923,6 +2923,20 @@
 - 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`user-facing-language` 46 处英文 DTO 描述、`mcp-admin-dto-reconcile` grantApproval body 映射），本轮未新增红。
 - 边界：不硬删/不做交接工单/审批/批量离职；不删 RefreshToken/API Key/memory/audit；只处理 personal 节点；线程关闭不杀执行器；并发竞态/旧 JWT 401 未在 C 展开；仅 Chromium、无 LLM/执行器；账号导入不在本程。
 
+### Round 347 — 2026-12-10（员工授权申请 v1：使用者可发现、可申请，管理员一键审批）
+
+- 输入：自定 G10（补 D-31/Phase 1 的「用户如何获得员工」入口：此前只能 ADMIN 主动发授权，业务用户看不到未授权已发布员工、无申请路径）；契约 `docs/plan/employee-grant-request-v1.md`（lead 冻结，由 program Phase 1 的 M9 索引）。参考 R1 显式授权动作与 R6 审批可见记录，笔记写在参考库 `notes/员工授权申请-v1.md`，主仓只用代号。
+- 编排：五切片并行 —— `grantreq-backend`（迁移 222/申请+审批服务/生成链）、`grantreq-frontend-user`（发现员工+申请抽屉+审计标签）、`grantreq-frontend-admin`（员工列表页角标+审批抽屉）、`grantreq-verify`（真 PG C1–C6 + 反假绿）、`grantreq-browser`（真栈 L4 D1–D4）。写域互斥；D 临时 ADMIN 跑完删除。
+- A：迁移 222 `employee_grant_request`（pending/approved/rejected 生命周期 CHECK、`uq_employee_grant_request_pending` 部分唯一索引、两个查询索引）；用户目录 `grantState=granted|pending|none`；申请三种 409；管理列表/summary/approve/reject；approve 事务锁行→发布校验→advisory lock→复用/创建默认 grant（SAVEPOINT 23505 回读）→同事务 approved；审计 `employee.grant.request.create/approve/reject`；error-i18n 462 码、openapi 318 路径。
+- B：`api/employee-desk.ts` 派生目录/申请类型 + `EmployeeDirectoryDrawer`（三态/申请理由 ≤500/我的申请最近 5 条）；`WorkbenchEmployeeSection`「发现员工」+ rail 透传 + page 根部抽屉；审计三标签与 zh/en。
+- C：`employeeGrantRequests.ts` + `EmployeeGrantRequestsDrawer`（summary/pending/筛选/批准/拒绝/note/三态）+ `EmployeeGrantRequestsEntry`（页头角标，size-caps 拆出）；`EmployeeListPage` +2 行。
+- D：`employee-grant-request-real-pg.e2e-spec.ts` + helper（独立 schema、真 PG/TypeORM/Nest/HTTP/真 AuditService，迁移 103/107/209/210/211/213/215/217/222）C1–C6 全绿；反假绿 approve 不插 grant / 目录 pending 映射缺失均转红并逐字还原。
+- E：`employee-grant-request-real-stack.spec.ts` + config（API 3115 / web 5182，真 dist + 真 PG/Redis + Chromium，双视口）。A UI 发现→申请→待审批；ADMIN UI 角标→抽屉→批准；A 刷新「我的员工」可见 E1 + 真 DB grant active。D5 拒绝路径保留（第二次申请用真 API 前置，ADMIN 拒绝/A 的 rejected 可见仍真 UI），双视口 2 passed；反假绿 D3 UI 批准换 API 直提转红并还原。
+- 集成期 lead 收口：① 全量回归 4 处漂移亲修——审计 resource 缺 `employee_grant_request`、6 个 i18n 孤儿键、两条旧「空员工区不渲染」测试与发现入口冲突；② C 发现 approve note 只进审计未写 `decision_note`，服务补 `decisionNote` 后 C 复跑 6/6；③ 契约 D config 路径修正、atlas 迁移数 177→178、D 删可选 D5、`adminUserId` 改 DB 查询；④ 审计页 595→598 size 基线重签（回滚 595）、新 C spec/helper 时区豁免；⑤ 生成链二次 sha256 一致、补 24 条 en-map、error-status-registry 462 码/response schema 353/369 更新。
+- 证据（分层）：**第 4 级真栈浏览器 2 passed / 28.2s**（6 截图、2 evidence、pageErrors=[]、反假绿 PASS）；**第 3 级真 PG 6/6 / 2.462s**（还原后 6/6 / 2.586s，含真 audit_logs）；第 2 级后端 4 套件 65/65 + 前端 5 文件 48/48 + `make check` 8/8；全量 admin-api **766 suites / 11856 passed / 16 skipped / 322.6s**、admin-web **549 files / 4466 passed / 1 skipped / 131.3s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`user-facing-language` 46 处英文 DTO 描述、`mcp-admin-dto-reconcile` grantApproval body 映射），本轮未新增红。
+- 边界：不做申请取消/批量/多级会签/通知/SLA、员工市场排序/推荐/高级搜索；申请不指定 quota/expiry/能力收窄；批准默认 grant；不做账号导入；审批人限制未额外加；D 未证明批准后的真实 LLM 会话；仅 Chromium。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
