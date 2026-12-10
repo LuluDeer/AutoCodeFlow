@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 342 轮 · 员工配额治理 v2：可调整、真审计、真栈浏览器闭环）
+
+**一句话：v1 把配额变成了真闸门，但管理员要改配额只能撤销重建、业务用户看到带 UUID 与英文规则码的报错、验收只到真 PG 且审计用桩。本轮补 `PATCH` 原地调整（省略不变 / `null` 清规则）+ 真审计表行 + 业务化文案 + 工位即时刷新，并把「业务用户越界 → 管理员 UI 提额 → 用户继续」走成第 4 级真栈浏览器旅程。零新表、零迁移、零新依赖。**
+
+- **契约**：[employee-quota-v2.md](plan/employee-quota-v2.md) 冻结（§0 目标 / §1 现状 / §2.1 PATCH / §2.2 前端 / §2.3 真库验收 / §2.4 浏览器 / §3 写域 / §4 分级 / §5 非目标）；由 [employee-quota-v1.md](plan/employee-quota-v1.md) 顶部链接索引。
+- **切片 A（后端）**：`PATCH /api/employees/:id/grants/:grantId/quota`（类级 Jwt + ADMIN）；`UpdateEmployeeGrantQuotaDto` 三字段 `number|null`——**省略=不变、`null`=删键、正整数=覆盖**，至少一键、合并后 `dailyRuns<=monthlyRuns`；404 `EMPLOYEE_NOT_FOUND` / `EMPLOYEE_GRANT_NOT_FOUND`、非 active/过期 **400** `EMPLOYEE_GRANT_INVALID`；`updateQuota` 事务内沿用员工级 `pg_advisory_xact_lock` 串行化读改写，构造器仍 4 参；审计 action 字面量 `employee.grant.quota.updated`，detail `{employeeId, grantId, userId, before, after, updatedBy}`，before===after 不写，失败只 warn。生成链按序重跑、二次 diff 为 0。
+- **裁决记录**：契约初稿把「非 active grant」写成 409，但既有 catalog/registry 的 `EMPLOYEE_GRANT_INVALID` 是 400，A 开工前发现并回报；我用授权裁决 **保持既有 400**（改它会将 v1 create/revoke 一并变更），当场改契约并通知 A/C，避免无谓错误码/文案漂移。
+- **切片 B（前端）**：`employeesApi.updateEmployeeGrantQuota`（类型从生成 schema 派生）；三配额输入抽成共享 `QuotaFields`，create 与新 `EmployeeGrantQuotaModal` 复用；授权行/卡「调整配额」→ PATCH 成功后 `fetchGrants()` 重拉；`translateEmployeeQuotaError` 按 `params.rule` 映射中文业务文案，**不把 `params` 交给 i18next**（不泄露员工 UUID / `dailyRuns` 原码），并顺手收口 `translateByErrorCode` 里的同一码以覆盖全局 429 toast；工位开会话成功后重拉 desk 列表，`remainingDailyRuns` 即时归零/回升。
+- **切片 C（真库）**：新增 `apps/admin-api/test/employee-grant-quota-real-pg.e2e-spec.ts`（独立 schema `gquota_${RUN}`），C1 只改 dailyRuns / C2 `null` 清规则 / C3 合并越界 400 且 DB 零变化 / C4 404+400 / C5 **真 `AuditService` 写真 `audit_logs` 行**（未降级为桩）+ 无变化不写审计。反假绿：短路 `grantRepo.update` ⇒ C1/C2 在 DB 回读处转红，`cp` 还原 `diff -q` 0、sha256 一致、复跑全绿。
+- **切片 D（真栈浏览器 L4）**：新增 `apps/admin-web/e2e/employee-quota-real-stack.spec.ts` + `playwright.employee-quota-real.config.ts`（API 3109 / web 5176，真 `dist/main` + 真 PG/Redis + 真 Chromium，不需要 LLM——闸门在模型调用前）。D1 就位 `dailyRuns=1` → D2 首会话 201、徽标 1→0 → D3 再提交 429 + 业务文案、会话行数不变 → D4 ADMIN 真 UI 点「调整配额」改 2 → D5 徽标回升、第三次会话 +1。双视口 8 张截图 + evidence JSON；反假绿：用 API 直改替代 UI 点击 ⇒ D4「不刷页回读」转红（UI 仍显示「每日 1」），还原后复跑全绿。
+
+- **集成期我收口的东西**
+  1. **真机发现并修掉的前端缺陷**：D4 首轮 `input#dailyRuns` 为空（表格摘要却正常）。根因是 antd v6 `Modal destroyOnHidden` + CSSMotion 下 children 晚挂载，`useEffect` 里的 `setFieldsValue` 写进未注册字段的 Form store；jsdom 无动画所以单测没抓到。B 返工：`<Form initialValues>` + `afterOpenChange` 双保险 + 新增组件用例，D4 恢复「预填=1」硬断言后两视口均绿。
+  2. **全量回归抓到的两处跨切片漂移（lead 亲自修）**：① `i18n-route-units.test.ts` 红——四个 `workbench.employees.quota.*` 键经 `utils/error.ts`（shell 静态依赖图）使用，却声明在 workbench 单元，首帧会闪 raw key ⇒ 迁到 `shell.{zh,en}.ts`；② `audit-action-labels.test.ts` 红——新审计动作缺前端标签 ⇒ `pages/audit/index.tsx` 加映射 + `audit.{zh,en}.ts` 加词条。修后定向 68/68、`lint:i18n` exit 0。
+  3. **size 棘轮的诚实重签**：新增审计标签使 `pages/audit/index.tsx` 非注释行 589→590，触逐文件棘轮；该文件基线 `why` 已有「功能必需的标签映射」连续重签先例（v3 的 `employee.usage.export` 是 588→589），故按同口径重签 `maxLines`/`ceiling.nonCommentLines` 589→590（回滚值 589），函数体/exports/密度未升，并在 v2 契约 §3 写明唯一例外。
+  4. **门禁与反证**：A 的生成链二次无 diff；`make check FILES="<12 文件>" NO_SYNC=1` **7/7 PASS**；docs / doc-style / size-caps / atlas-counts / audit-actions-doc / error-i18n / api-reference / web-type-drift / api-i18n / lint:i18n / route-authz / admin-web-e2e-wired / guards-wired 全 exit 0。
+
+- **分层证据（AGENTS.md §4.4）**
+  - **第 4 级（真栈浏览器，本轮最高）**：Playwright **2 passed / 20.1s**（desktop+narrow）；`sessions 0→1→1→2`、`quota 1→2`、预填 `1`、429 文案「今日次数已用完，请稍后或联系管理员」（不含 UUID / `dailyRuns`）、`pageErrors=[]`；8 张截图 + `evidence-{desktop,narrow}.json` + `anti-false-green.json` + `final-green.log` 在 `artifacts/verification/employee-quota-v2/browser/`。
+  - **第 3 级（真 PG）**：`employee-grant-quota-real-pg` **5/5 passed**（lead 独立复跑 5/5 / 1.384s），含真审计行与其 before/after；反假绿 C1/C2 转红 + 字节还原。
+  - **第 2 级**：后端 PATCH 定向 15/15、前端三文件定向 54→55 passed、合并 make check 7/7。
+  - **全量回归（lead 独立跑）**：admin-api `jest --runInBand` **761 suites / 11785 passed / 16 skipped / 0 failed / 324.0s**（exit 0）；admin-web `vitest run` 修复两处漂移后复跑 **543 files / 4406 passed / 1 skipped / 0 failed / 112.3s**（exit 0）。
+  - **反假绿**：浏览器侧「API 直改配额」使 D4 UI 回读断言转红（API=2 而 UI 仍「每日 1」），证明提额确实经 UI 点击触发 `fetchGrants()`；spec 逐字还原后 full-green。
+
+- **边界（不写成已验收）**：仅 grant 层三规则，user/node 层未实现；无在途预留（并发竞态窗口沿用 v1 §6）；不做配额变更审批流（ADMIN 单步直改 + 审计）；token/金额计量未做；浏览器旅程**未启动执行器/LLM**，不证明模型调用、工具执行、审批回放（已写进 evidence `gaps`）；审计真表落库由第 3 级证明，浏览器旅程本身未断言审计；仅 Chromium；本机 dev 库 admin 口令与 `.env` 历史不一致，浏览器进程用 env 注入、未写入仓库。
+
+- **Git**：改动已提交到本机 `develop`，**未 push**（`develop` 仍领先 `origin/develop`）；用户工作区既有 `AGENTS.md` / `Makefile` 改动始终未 stage、未提交。
+
+---
+
 ## 本次交接（2026-12-10 第 341 轮 · 员工配额治理 v1：让 grant.quota 成为真闸门）
 
 **一句话：数字员工上线后最缺的企业级能力是成本边界——`employee_grant.quota` 此前只是 jsonb 里只存不计量的三个字。本轮用绝对授权拍板 Q-04（取最小 + 各层独立计量，报错指明哪条规则先耗尽），把 `dailyRuns / monthlyRuns / maxActive` 做成可校验配置、开会话前置闸门、管理端可填可读、工位端可见「今日剩余」；拒绝落审计，零新表、零迁移、零新依赖。**

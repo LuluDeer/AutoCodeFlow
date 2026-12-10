@@ -2858,6 +2858,19 @@
 - 证据（分层）：**第 3 级真 PG 4/4 passed / 2.33s**（lead 独立复跑 4/4 / 1.509s）；第 2 级 verdict 10/10 + 定向 42/42 + 前端 12/13 passed；反假绿字节还原。未证明浏览器 L4、user/node 层、token/金额计量、真审计表落库、跨 UTC 日界。
 - 边界与后续：无在途预留（并发竞态窗口已写进契约 §6）；`docs/api-reference.md` 的 431 码为存量陈旧（生成 457），本轮不动生成物；原 e2e spec 的 211 down/up 会冲掉后加列，新 spec 不重放该闭环。
 
+### Round 342 — 2026-12-10（员工配额治理 v2：可调整、真审计、真栈浏览器闭环）
+
+- 输入：自定 G5（收掉 v1 三个边界：授权配额不可改 / 报错暴露 UUID 与原码 / 验收只到第 3 级且审计用桩）；契约 `docs/plan/employee-quota-v2.md`（lead 冻结，由 v1 文档索引）。
+- 编排：四切片并行 —— `quota2-backend`（PATCH + 审计 + 生成链）、`quota2-frontend`（调整弹窗 + 业务化文案 + 工位刷新）、`quota2-verify`（真 PG + 反假绿）、`quota2-browser`（真栈 L4 旅程）。C/D 先写 spec 再按 lead 的 GO 跑，避免依赖未就绪时假失败；写域互斥。
+- 裁决：契约初稿「非 active grant ⇒ 409」与既有 400 `EMPLOYEE_GRANT_INVALID` 冲突，A 开工前回报；lead 选保持既有 400（不改 catalog / 不新增码），当场改契约并通知 A/C —— 避免把 v1 create/revoke 的 400 语义一并改动。
+- A：`PATCH /employees/:id/grants/:grantId/quota`，三字段 optional+nullable（省略/清键/覆盖），事务内 advisory lock 串行化读改写，构造器仍 4 参；审计字面量 action `employee.grant.quota.updated`，detail before/after，无变化不写；生成链二次无 diff。
+- B：共享 `QuotaFields`（create/edit 复用）；调整弹窗预填 + PATCH 成功后重拉；`translateEmployeeQuotaError` 不把 `params` 交给 i18next，覆盖全局 429 toast；工位成功后重拉 desk 使徽标即时更新。
+- C：`employee-grant-quota-real-pg.e2e-spec.ts` 5 例（独立 schema、真 `AuditService` 写真 `audit_logs` 行、before===after 不写）；反假绿短路 `grantRepo.update` ⇒ C1/C2 DB 回读转红，还原 `diff -q` 0。
+- D：`employee-quota-real-stack.spec.ts` + 独立 config（API 3109 / web 5176，真 dist + 真 PG/Redis + Chromium，双视口）。D1–D5：会话 `0→1→1→2`、quota `1→2`、429 业务文案、预填 `1`、反假绿 API 直改使 D4 UI 回读转红。8 截图 + evidence + anti-false-green 证据。
+- 集成期 lead 收口：① 真机揪出 B 的 Modal 预填缺陷（antd v6 CSSMotion children 晚挂载，`setFieldsValue` 落在未注册 Form store；jsdom 无动画掩盖）⇒ `<Form initialValues>` + `afterOpenChange` 双修 + 组件用例，D4 硬断言恢复后全绿；② 全量回归抓到两处跨切片漂移并亲修——四个 `workbench.employees.quota.*` 键经 `utils/error.ts` 落在 shell 静态图却声明在 workbench 单元（首帧闪 raw key）⇒ 迁到 `shell.{zh,en}`；新审计动作缺前端标签 ⇒ `audit/index.tsx` + `audit.{zh,en}` 补映射；③ 新审计动作标签使 `pages/audit/index.tsx` 589→590 触逐文件棘轮，按该文件 `why` 里连续六次「功能必需标签映射」先例重签 maxLines/ceiling 589→590（回滚 589，函数体/exports/密度未升，v2 契约 §3 已记唯一例外）；④ `make check FILES="<12 文件>"` 7/7、docs/size-caps/atlas-counts/audit-actions-doc/error-i18n/api-reference/web-type-drift/api-i18n/lint:i18n/route-authz/admin-web-e2e-wired/guards-wired 全 0。
+- 证据（分层）：第 4 级真栈浏览器 **2 passed / 20.1s**；第 3 级真 PG **5/5**（lead 独立复跑 1.384s）；第 2 级定向后端 15/15 + 前端 55 + 合并 make check 7/7；全量 admin-api **761 suites / 11785 passed / 16 skipped / 324.0s**、admin-web **543 files / 4406 passed / 1 skipped / 112.3s**（修复漂移后 exit 0）。
+- 边界：user/node 层未实现；无在途预留；不做配额变更审批；token/金额未计量；浏览器旅程无 LLM/执行器（模型调用与工具执行未验，已写 evidence gaps）；仅 Chromium；dev 库 admin 口令经进程 env 注入、未落盘。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
