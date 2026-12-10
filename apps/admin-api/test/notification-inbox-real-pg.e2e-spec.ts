@@ -120,7 +120,8 @@ const ADMIN_USER = {
   role: "admin",
   isActive: true,
 } as const;
-type SeedUser = typeof USER_A | typeof USER_B | typeof USER_C | typeof ADMIN_USER;
+type SeedUser =
+  typeof USER_A | typeof USER_B | typeof USER_C | typeof ADMIN_USER;
 const USERS = new Map<number, SeedUser>([
   [USER_A.id, USER_A],
   [USER_B.id, USER_B],
@@ -189,13 +190,17 @@ const approve = (
 ): request.Test =>
   asUser(
     ADMIN_USER.id,
-    request(app.getHttpServer()).post(`/api/employee-grant-requests/${id}/approve`),
+    request(app.getHttpServer()).post(
+      `/api/employee-grant-requests/${id}/approve`,
+    ),
   ).send(body);
 
 const reject = (id: string, body: Record<string, unknown> = {}): request.Test =>
   asUser(
     ADMIN_USER.id,
-    request(app.getHttpServer()).post(`/api/employee-grant-requests/${id}/reject`),
+    request(app.getHttpServer()).post(
+      `/api/employee-grant-requests/${id}/reject`,
+    ),
   ).send(body);
 
 const listNotifications = (
@@ -254,11 +259,9 @@ async function notificationById(
   h: DbHarness,
   id: string,
 ): Promise<NotificationRow | undefined> {
-  const rows = (await exec(
-    h,
-    `${NOTIFICATION_SELECT} WHERE "id" = $1`,
-    [id],
-  )) as NotificationRow[];
+  const rows = (await exec(h, `${NOTIFICATION_SELECT} WHERE "id" = $1`, [
+    id,
+  ])) as NotificationRow[];
   return rows[0];
 }
 
@@ -278,12 +281,10 @@ async function countAudit(
   action: string,
   resourceId: string,
 ): Promise<number> {
-  return countRows(
-    h,
-    "audit_logs",
-    `"action" = $1 AND "resourceId" = $2`,
-    [action, resourceId],
-  );
+  return countRows(h, "audit_logs", `"action" = $1 AND "resourceId" = $2`, [
+    action,
+    resourceId,
+  ]);
 }
 
 beforeAll(async () => {
@@ -475,9 +476,9 @@ describe("R359 站内通知中心 v1 · 真 PG 验收（C1–C3 + 反假绿）",
     const grants = await readGrantRows(h!, ids.employeeE, USER_A.id);
     expect(grants).toHaveLength(1);
     expect(grants[0]).toMatchObject({ id: grantId, status: "active" });
-    expect(await countAudit(h!, "employee.grant.request.approve", req.eApproved)).toBe(
-      1,
-    );
+    expect(
+      await countAudit(h!, "employee.grant.request.approve", req.eApproved),
+    ).toBe(1);
   });
 
   it("C1 reject → A 收件箱 1 行 kind/payload + unread 累加；无 grant；审计不变", async () => {
@@ -583,7 +584,9 @@ describe("R359 站内通知中心 v1 · 真 PG 验收（C1–C3 + 反假绿）",
     expect((await readRequestRow(h!, req.gFaultApprove))?.status).toBe(
       "approved",
     );
-    expect(await notificationsForRequest(h!, req.gFaultApprove)).toHaveLength(0);
+    expect(await notificationsForRequest(h!, req.gFaultApprove)).toHaveLength(
+      0,
+    );
     expect(await notificationRows(h!, USER_A.id)).toHaveLength(
       beforeNotifications.length,
     );
@@ -639,9 +642,9 @@ describe("R359 站内通知中心 v1 · 真 PG 验收（C1–C3 + 反假绿）",
     expect(page1.body.data[0].payload.seq).toBe(20);
     const page2 = await listNotifications(USER_C.id, { page: 2 }).expect(200);
     expect(page2.body.data).toHaveLength(1);
-    const page100 = await listNotifications(USER_C.id, { pageSize: 100 }).expect(
-      200,
-    );
+    const page100 = await listNotifications(USER_C.id, {
+      pageSize: 100,
+    }).expect(200);
     expect(page100.body.data).toHaveLength(21);
 
     const before = await notificationRows(h!, USER_A.id);

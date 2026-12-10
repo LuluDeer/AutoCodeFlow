@@ -14,13 +14,13 @@
  * 结构：纯展示（Row/Panel）与纯格式化（titleOfKind/formatTime/subjectOf）拆到模块级，
  * 主组件只留状态机与 API 编排（check:size-caps 函数体 ≤300 行）。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge, Button, Dropdown, Spin } from 'antd';
-import { BellOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
-import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
-import { formatDateTime } from '../../utils/timeFormat';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Badge, Button, Dropdown, Spin } from "antd";
+import { BellOutlined } from "@ant-design/icons";
+import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { formatDateTime } from "../../utils/timeFormat";
 
 import {
   getUnreadCount,
@@ -28,25 +28,25 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   type UserNotificationItemDto,
-} from '../../api/userNotifications';
-import { useAuthStore } from '../../store/auth';
-import '../../i18n';
+} from "../../api/userNotifications";
+import { useAuthStore } from "../../store/auth";
+import "../../i18n";
 
 type ListState =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'ready'; items: UserNotificationItemDto[] }
-  | { status: 'error' };
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "ready"; items: UserNotificationItemDto[] }
+  | { status: "error" };
 
 /** kind → 本地化标题：全部用静态 t(key)，让 i18n 缺键守卫能静态解析。 */
 function titleOfKind(kind: string, t: TFunction): string {
   switch (kind) {
-    case 'employee.grant.request.approved':
-      return t('shell.notification.kind.employee_grant_request_approved');
-    case 'employee.grant.request.rejected':
-      return t('shell.notification.kind.employee_grant_request_rejected');
+    case "employee.grant.request.approved":
+      return t("shell.notification.kind.employee_grant_request_approved");
+    case "employee.grant.request.rejected":
+      return t("shell.notification.kind.employee_grant_request_rejected");
     default:
-      return t('shell.notification.kind.unknown');
+      return t("shell.notification.kind.unknown");
   }
 }
 
@@ -56,11 +56,12 @@ function formatTime(iso: string): string {
 
 /** payload 只含机器字段；employeeName 缺席时安全回落 employeeId。 */
 function subjectOf(item: UserNotificationItemDto): string {
-  const payload = item.payload as unknown as Record<string, unknown> | null | undefined;
+  const payload = item.payload as unknown as
+    Record<string, unknown> | null | undefined;
   const name = payload?.employeeName;
-  if (typeof name === 'string' && name.trim()) return name;
+  if (typeof name === "string" && name.trim()) return name;
   const id = payload?.employeeId;
-  return typeof id === 'string' && id.trim() ? id : '';
+  return typeof id === "string" && id.trim() ? id : "";
 }
 
 interface RowProps {
@@ -80,33 +81,45 @@ function NotificationRow({ item, t, busy, onMarkOne }: RowProps) {
       tabIndex={0}
       aria-label={`${titleOfKind(item.kind, t)} ${subjectOf(item)}`}
       style={{
-        padding: '10px 12px',
-        borderBottom: '1px solid var(--ant-color-border-secondary, #f5f5f5)',
-        cursor: read ? 'default' : 'pointer',
+        padding: "10px 12px",
+        borderBottom: "1px solid var(--ant-color-border-secondary, #f5f5f5)",
+        cursor: read ? "default" : "pointer",
         opacity: read ? 0.62 : 1,
       }}
       onClick={() => onMarkOne(item)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onMarkOne(item);
         }
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-        <span data-testid="notification-item-title" style={{ fontSize: 13, fontWeight: read ? 400 : 600 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+        <span
+          data-testid="notification-item-title"
+          style={{ fontSize: 13, fontWeight: read ? 400 : 600 }}
+        >
           {titleOfKind(item.kind, t)}
         </span>
-        <time data-testid="notification-item-time" style={{ fontSize: 11, whiteSpace: 'nowrap', opacity: 0.7 }}>
+        <time
+          data-testid="notification-item-time"
+          style={{ fontSize: 11, whiteSpace: "nowrap", opacity: 0.7 }}
+        >
           {formatTime(item.createdAt)}
         </time>
       </div>
-      <div data-testid="notification-item-subject" style={{ fontSize: 12, marginTop: 4 }}>
+      <div
+        data-testid="notification-item-subject"
+        style={{ fontSize: 12, marginTop: 4 }}
+      >
         {subjectOf(item)}
       </div>
       {read ? (
-        <span data-testid="notification-item-read" style={{ fontSize: 11, opacity: 0.6 }}>
-          {t('shell.notification.read')}
+        <span
+          data-testid="notification-item-read"
+          style={{ fontSize: 11, opacity: 0.6 }}
+        >
+          {t("shell.notification.read")}
         </span>
       ) : (
         <button
@@ -114,15 +127,20 @@ function NotificationRow({ item, t, busy, onMarkOne }: RowProps) {
           data-testid="notification-mark-read"
           disabled={busy}
           style={{
-            marginTop: 6, padding: 0, border: 'none', background: 'transparent',
-            fontSize: 11, cursor: 'pointer', color: 'var(--ant-color-primary, #1677ff)',
+            marginTop: 6,
+            padding: 0,
+            border: "none",
+            background: "transparent",
+            fontSize: 11,
+            cursor: "pointer",
+            color: "var(--ant-color-primary, #1677ff)",
           }}
           onClick={(e) => {
             e.stopPropagation();
             onMarkOne(item);
           }}
         >
-          {t('shell.notification.markRead')}
+          {t("shell.notification.markRead")}
         </button>
       )}
     </div>
@@ -142,69 +160,143 @@ interface PanelProps {
 }
 
 function NotificationPanel({
-  listState, t, busy, hasUnread, isAdmin,
-  onMarkOne, onMarkAll, onRetry, onOpenInbox,
+  listState,
+  t,
+  busy,
+  hasUnread,
+  isAdmin,
+  onMarkOne,
+  onMarkAll,
+  onRetry,
+  onOpenInbox,
 }: PanelProps) {
   return (
     <div
       data-testid="notification-dropdown"
       role="dialog"
-      aria-label={t('shell.notification.title')}
+      aria-label={t("shell.notification.title")}
       style={{
-        width: 340, maxWidth: 'calc(100vw - 32px)',
-        background: 'var(--ant-color-bg-elevated, #fff)',
-        border: '1px solid var(--ant-color-border-secondary, #f0f0f0)',
-        borderRadius: 10, boxShadow: 'var(--shadow-md, 0 6px 16px rgba(0,0,0,.08))',
-        overflow: 'hidden',
+        width: 340,
+        maxWidth: "calc(100vw - 32px)",
+        background: "var(--ant-color-bg-elevated, #fff)",
+        border: "1px solid var(--ant-color-border-secondary, #f0f0f0)",
+        borderRadius: 10,
+        boxShadow: "var(--shadow-md, 0 6px 16px rgba(0,0,0,.08))",
+        overflow: "hidden",
       }}
     >
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-        padding: '10px 12px', borderBottom: '1px solid var(--ant-color-border-secondary, #f0f0f0)',
-      }}>
-        <strong style={{ fontSize: 13 }}>{t('shell.notification.title')}</strong>
-        <Button type="link" size="small" data-testid="notification-mark-all-read"
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          padding: "10px 12px",
+          borderBottom: "1px solid var(--ant-color-border-secondary, #f0f0f0)",
+        }}
+      >
+        <strong style={{ fontSize: 13 }}>
+          {t("shell.notification.title")}
+        </strong>
+        <Button
+          type="link"
+          size="small"
+          data-testid="notification-mark-all-read"
           disabled={busy || !hasUnread}
-          onClick={(e) => { e.stopPropagation(); onMarkAll(); }}>
-          {t('shell.notification.markAllRead')}
+          onClick={(e) => {
+            e.stopPropagation();
+            onMarkAll();
+          }}
+        >
+          {t("shell.notification.markAllRead")}
         </Button>
       </div>
 
-      <div style={{ maxHeight: 360, overflowY: 'auto' }}>
-        {listState.status === 'loading' && (
-          <div data-testid="notification-loading" role="status"
-            style={{ padding: 20, textAlign: 'center', fontSize: 12 }}>
-            <Spin size="small" /> {t('shell.notification.loading')}
+      <div style={{ maxHeight: 360, overflowY: "auto" }}>
+        {listState.status === "loading" && (
+          <div
+            data-testid="notification-loading"
+            role="status"
+            style={{ padding: 20, textAlign: "center", fontSize: 12 }}
+          >
+            <Spin size="small" /> {t("shell.notification.loading")}
           </div>
         )}
-        {listState.status === 'error' && (
-          <div data-testid="notification-error" role="alert"
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '14px 12px', fontSize: 12 }}>
-            <span>{t('shell.notification.loadFailed')}</span>
-            <Button size="small" data-testid="notification-retry"
-              onClick={(e) => { e.stopPropagation(); onRetry(); }}>
-              {t('shell.notification.retry')}
+        {listState.status === "error" && (
+          <div
+            data-testid="notification-error"
+            role="alert"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              padding: "14px 12px",
+              fontSize: 12,
+            }}
+          >
+            <span>{t("shell.notification.loadFailed")}</span>
+            <Button
+              size="small"
+              data-testid="notification-retry"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRetry();
+              }}
+            >
+              {t("shell.notification.retry")}
             </Button>
           </div>
         )}
-        {listState.status === 'ready' && listState.items.length === 0 && (
-          <div data-testid="notification-empty" style={{ padding: 24, textAlign: 'center', fontSize: 12, opacity: 0.7 }}>
-            {t('shell.notification.empty')}
+        {listState.status === "ready" && listState.items.length === 0 && (
+          <div
+            data-testid="notification-empty"
+            style={{
+              padding: 24,
+              textAlign: "center",
+              fontSize: 12,
+              opacity: 0.7,
+            }}
+          >
+            {t("shell.notification.empty")}
           </div>
         )}
-        {listState.status === 'ready' &&
+        {listState.status === "ready" &&
           listState.items.map((item) => (
-            <NotificationRow key={item.id} item={item} t={t}
-              busy={busy} onMarkOne={onMarkOne} />
+            <NotificationRow
+              key={item.id}
+              item={item}
+              t={t}
+              busy={busy}
+              onMarkOne={onMarkOne}
+            />
           ))}
       </div>
 
       {isAdmin && (
-        <div style={{ padding: '8px 12px', borderTop: '1px solid var(--ant-color-border-secondary, #f0f0f0)' }}>
-          <button type="button" data-testid="notification-open-inbox"
-            style={{ padding: 0, border: 'none', background: 'transparent', fontSize: 12, cursor: 'pointer', color: 'var(--ant-color-primary, #1677ff)' }}
-            onClick={(e) => { e.stopPropagation(); onOpenInbox(); }}>
-            {t('shell.notification.openInbox')}
+        <div
+          style={{
+            padding: "8px 12px",
+            borderTop: "1px solid var(--ant-color-border-secondary, #f0f0f0)",
+          }}
+        >
+          <button
+            type="button"
+            data-testid="notification-open-inbox"
+            style={{
+              padding: 0,
+              border: "none",
+              background: "transparent",
+              fontSize: 12,
+              cursor: "pointer",
+              color: "var(--ant-color-primary, #1677ff)",
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenInbox();
+            }}
+          >
+            {t("shell.notification.openInbox")}
           </button>
         </div>
       )}
@@ -217,11 +309,11 @@ export default function NotificationBell() {
   const nav = useNavigate();
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = user?.role === "admin";
 
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
-  const [listState, setListState] = useState<ListState>({ status: 'idle' });
+  const [listState, setListState] = useState<ListState>({ status: "idle" });
   const [busy, setBusy] = useState(false);
   const aliveRef = useRef(true);
 
@@ -240,7 +332,8 @@ export default function NotificationBell() {
     }
     try {
       const res = await getUnreadCount();
-      if (aliveRef.current) setUnread(Math.max(0, Number(res?.count ?? 0) || 0));
+      if (aliveRef.current)
+        setUnread(Math.max(0, Number(res?.count ?? 0) || 0));
     } catch {
       /* 计数读失败：保留上次值，铃仍可点开重试 */
     }
@@ -248,16 +341,16 @@ export default function NotificationBell() {
 
   const loadList = useCallback(async () => {
     if (!token) {
-      setListState({ status: 'ready', items: [] });
+      setListState({ status: "ready", items: [] });
       return;
     }
-    setListState({ status: 'loading' });
+    setListState({ status: "loading" });
     try {
       const res = await listUserNotifications({ page: 1, pageSize: 10 });
       const items = Array.isArray(res?.data) ? res.data : [];
-      if (aliveRef.current) setListState({ status: 'ready', items });
+      if (aliveRef.current) setListState({ status: "ready", items });
     } catch {
-      if (aliveRef.current) setListState({ status: 'error' });
+      if (aliveRef.current) setListState({ status: "error" });
     }
   }, [token]);
 
@@ -274,31 +367,36 @@ export default function NotificationBell() {
     }
   };
 
-  const markOne = useCallback(async (item: UserNotificationItemDto) => {
-    if (item.readAt || busy || !token) return;
-    setBusy(true);
-    try {
-      const updated = await markNotificationRead(item.id);
-      if (aliveRef.current) {
-        setUnread((u) => Math.max(0, u - 1));
-        setListState((prev) =>
-          prev.status === 'ready'
-            ? {
-                status: 'ready',
-                items: prev.items.map((n) =>
-                  n.id === item.id ? updated ?? { ...n, readAt: new Date().toISOString() } : n,
-                ),
-              }
-            : prev,
-        );
+  const markOne = useCallback(
+    async (item: UserNotificationItemDto) => {
+      if (item.readAt || busy || !token) return;
+      setBusy(true);
+      try {
+        const updated = await markNotificationRead(item.id);
+        if (aliveRef.current) {
+          setUnread((u) => Math.max(0, u - 1));
+          setListState((prev) =>
+            prev.status === "ready"
+              ? {
+                  status: "ready",
+                  items: prev.items.map((n) =>
+                    n.id === item.id
+                      ? (updated ?? { ...n, readAt: new Date().toISOString() })
+                      : n,
+                  ),
+                }
+              : prev,
+          );
+        }
+      } catch {
+        /* 单条已读失败：保留未读，用户可再次点击重试 */
+      } finally {
+        if (aliveRef.current) setBusy(false);
       }
-    } catch {
-      /* 单条已读失败：保留未读，用户可再次点击重试 */
-    } finally {
-      if (aliveRef.current) setBusy(false);
-    }
-    await refreshUnread();
-  }, [busy, token, refreshUnread]);
+      await refreshUnread();
+    },
+    [busy, token, refreshUnread],
+  );
 
   const markAll = useCallback(async () => {
     if (busy || !token) return;
@@ -308,10 +406,13 @@ export default function NotificationBell() {
       if (aliveRef.current) {
         setUnread(0);
         setListState((prev) =>
-          prev.status === 'ready'
+          prev.status === "ready"
             ? {
-                status: 'ready',
-                items: prev.items.map((n) => ({ ...n, readAt: n.readAt ?? new Date().toISOString() })),
+                status: "ready",
+                items: prev.items.map((n) => ({
+                  ...n,
+                  readAt: n.readAt ?? new Date().toISOString(),
+                })),
               }
             : prev,
         );
@@ -326,29 +427,61 @@ export default function NotificationBell() {
 
   const hasUnread =
     unread > 0 ||
-    (listState.status === 'ready' && listState.items.some((n) => !n.readAt));
+    (listState.status === "ready" && listState.items.some((n) => !n.readAt));
 
   const handleOpenInbox = () => {
     setOpen(false);
-    nav('/inbox');
+    nav("/inbox");
   };
 
   return (
-    <Dropdown open={open} onOpenChange={handleOpenChange} trigger={['click']}
+    <Dropdown
+      open={open}
+      onOpenChange={handleOpenChange}
+      trigger={["click"]}
       placement="bottomRight"
       popupRender={() => (
-        <NotificationPanel listState={listState} t={t}
-          busy={busy} hasUnread={hasUnread} isAdmin={isAdmin}
-          onMarkOne={(item) => void markOne(item)} onMarkAll={() => void markAll()}
-          onRetry={() => void loadList()} onOpenInbox={handleOpenInbox} />
-      )}>
-      <button type="button" data-testid="notify-bell" aria-label={t('nav.notify.aria')}
-        aria-haspopup="menu" aria-expanded={open}
-        style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 4,
-          border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 16, color: 'inherit' }}>
-        <span data-testid="notification-bell" style={{ display: 'inline-flex' }}>
+        <NotificationPanel
+          listState={listState}
+          t={t}
+          busy={busy}
+          hasUnread={hasUnread}
+          isAdmin={isAdmin}
+          onMarkOne={(item) => void markOne(item)}
+          onMarkAll={() => void markAll()}
+          onRetry={() => void loadList()}
+          onOpenInbox={handleOpenInbox}
+        />
+      )}
+    >
+      <button
+        type="button"
+        data-testid="notify-bell"
+        aria-label={t("nav.notify.aria")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 4,
+          border: "none",
+          background: "transparent",
+          cursor: "pointer",
+          fontSize: 16,
+          color: "inherit",
+        }}
+      >
+        <span
+          data-testid="notification-bell"
+          style={{ display: "inline-flex" }}
+        >
           {unread > 0 ? (
-            <Badge count={unread} size="small" data-testid="notification-unread-badge">
+            <Badge
+              count={unread}
+              size="small"
+              data-testid="notification-unread-badge"
+            >
               <BellOutlined style={{ fontSize: 16 }} />
             </Badge>
           ) : (

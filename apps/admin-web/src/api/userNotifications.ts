@@ -1,5 +1,5 @@
-import type { components } from '../types/generated/api-types';
-import { client } from './client';
+import type { components } from "../types/generated/api-types";
+import { client } from "./client";
 
 /**
  * 站内通知中心 v1 · 用户收件箱 API（任务书 §2.2 B-1）。
@@ -17,23 +17,23 @@ import { client } from './client';
 
 /** 收件箱单行：`{id,kind,payload,readAt,createdAt}`。 */
 export type UserNotificationItemDto =
-  components['schemas']['UserNotificationItemDto'];
+  components["schemas"]["UserNotificationItemDto"];
 
 /** 列表响应信封：`{data,total,page,pageSize}`。 */
 export type UserNotificationListDto =
-  components['schemas']['UserNotificationListDto'];
+  components["schemas"]["UserNotificationListDto"];
 
 /** 未读计数响应：`{count}`。 */
 export type UserNotificationUnreadCountDto =
-  components['schemas']['UserNotificationUnreadCountDto'];
+  components["schemas"]["UserNotificationUnreadCountDto"];
 
 /** 单条已读响应：后端返回标记后的完整行（同 Item 五字段）。 */
 export type UserNotificationReadResultDto =
-  components['schemas']['UserNotificationReadResultDto'];
+  components["schemas"]["UserNotificationReadResultDto"];
 
 /** 全部已读响应：`{updated:number}`。 */
 export type UserNotificationReadAllResultDto =
-  components['schemas']['UserNotificationReadAllResultDto'];
+  components["schemas"]["UserNotificationReadAllResultDto"];
 
 /**
  * GET /api/user-notifications?page&pageSize
@@ -43,12 +43,12 @@ export function listUserNotifications(params?: {
   page?: number;
   pageSize?: number;
 }): Promise<UserNotificationListDto> {
-  return client.get('/user-notifications', { params });
+  return client.get("/user-notifications", { params });
 }
 
 /** GET /api/user-notifications/unread-count → `{count}`（read_at IS NULL）。 */
 export function getUnreadCount(): Promise<UserNotificationUnreadCountDto> {
-  return client.get('/user-notifications/unread-count');
+  return client.get("/user-notifications/unread-count");
 }
 
 /**
@@ -63,5 +63,5 @@ export function markNotificationRead(
 
 /** POST /api/user-notifications/read-all → `{updated:number}`；仅本人行。 */
 export function markAllNotificationsRead(): Promise<UserNotificationReadAllResultDto> {
-  return client.post('/user-notifications/read-all', {});
+  return client.post("/user-notifications/read-all", {});
 }
