@@ -2883,6 +2883,19 @@
 - 证据（分层）：第 4 级真栈浏览器 **2 passed / 13.4s**（还原后 2 passed / 11.8s）；第 3 级真 PG **4/4**（lead 独立复跑 1.648s）；第 2 级后端 22/22 + 前端 43/43 + make check 7/7；全量 admin-api **761 suites / 11792 passed / 16 skipped / 315.9s**、admin-web **543 files / 4411 passed / 1 skipped / 116.3s**（均 exit 0）。
 - 边界：只发已有用户、不收窄能力、不更新既有 grant；未压测 200 用户与并发竞态；e2e 鉴权用 `x-test-role` 桩 + 真 RolesGuard，未验真 JWT；浏览器无 LLM/执行器、审计直接断言由第 3 级覆盖；仅 Chromium；用户列表无独立姓名字段（弹窗以 email 承载）；dev 库 admin 口令经进程 env 注入未落盘。
 
+### Round 344 — 2026-12-10（员工授权生命周期 v1：到期自动失效 + 批量撤销）
+
+- 输入：自定 G7（收掉 R343 暴露的授权生命周期缺口：到期行仍 active 占唯一索引、管理端显示「生效中」、撤销只能逐行）；契约 `docs/plan/employee-grant-lifecycle-v1.md`（lead 冻结，由 program Phase 1 的 M6 索引）。参考语义来自 R1 `clearGrant`/`grantMessage` 与 R6 `ownerLifecycleEvents`（到期即撤权/断连，只借思路），笔记写在参考库 `notes/员工授权生命周期-v1.md`，主仓只用代号。
+- 编排：四切片并行 —— `lifecycle-backend`（expired 状态/迁移 221/懒失效/清扫/批量撤销/生成链）、`lifecycle-frontend`（过期标签 + 批量撤销弹窗 + 审计标签）、`lifecycle-verify`（真 PG C1–C6 + 反假绿）、`lifecycle-browser`（真栈 L4 D1–D5）。写域互斥；C/D 先写 spec，A 就绪后跑。
+- A：迁移 221 扩 `status` 值域并重建 `chk_employee_grant_revoked_ts`（expired 需 revoked_at）；`expireOverdue(now)` 单条 UPDATE+RETURNING、事务外逐行 sweep 审计；`create`/`batchCreate`/`batchRevoke` 事务内懒失效（lazy 审计在提交后）；`batchRevoke` + `POST /employees/:id/grants/batch-revoke`（201，ADMIN，缺失 user 400 零写入，单条条件 UPDATE，幂等 skipped，reason 只进审计）；`EmployeeGrantExpiryService`（5 分钟 cron + leader gate + guardedCron）；`list()` 一次批量查 users 附 username/email，DTO 计算有效 expired。
+- B：状态三分支 + 过期行隐藏行内入口 + 用户身份三级回退；新增独立 `EmployeeGrantBatchRevokeModal`（只列有效 active、勾选/全选/已选数、reason ≤200、成功 toast、失败不关不重拉；成功后保持打开以支持同批幂等重提）；`EmployeeGrantsPanel` 净增 1 import + 1 JSX；审计页 + zh/en 词条。
+- C：`employee-grant-lifecycle-real-pg.e2e-spec.ts` + `.helpers.ts`（独立 schema、真 PG/TypeORM/Nest/HTTP/真 AuditService，迁移 209/210/211/215/221）C1–C6 全绿；反假绿①短路懒失效 ⇒ C1 created=0、C2 409；②短路批量撤销 UPDATE ⇒ C4 DB 行断言红；`cp` 逐字还原 + `diff -q` 0 + sha256 一致。
+- D：`employee-grant-lifecycle-real-stack.spec.ts` + config（API 3112 / web 5179，真 dist + 真 PG/Redis + Chromium，双视口）。D1 能力→员工→版本发布→2 用户→1 过期 + 1 active；D2「已过期」可见/无行内入口；D3 UI 重发 created=1 skipped=0；D5a desk 201；D4 UI 批量撤销 2 条 + reason → DB active 0、同批重提 0/2；D5b desk 403 `EMPLOYEE_GRANT_MISSING`。反假绿 UI 勾选换 API 直提 ⇒「已选 N」红，还原后 2 passed。
+- **集成期 lead 收口**：① **D 真栈抓到 A 的 P0**——TypeORM/PG 对 `UPDATE…RETURNING` 的 `query()` 返回 `[rows,rowCount]`，A 三处当裸 rows 用 ⇒ `revokedGrantIds=["undefined"]`、skipped 全量、sweep 行全 undefined；A 加 `unwrapReturningRows()` 统一解包 + 单测补真实形态，C 加 `expectFlat*` 断言，D 重建 dist 后复跑绿。② C 新 spec 923>900 触 size-caps ⇒ 按 lead 指令真拆 spec 775 + helpers 407（零 ALLOW）。③ A 的 service spec 921 非注释行曾用 ALLOW ⇒ 收口要求真拆出 `employee-grant-lifecycle.service.spec.ts`（612 行 / 11 例），ALLOW 38→37。④ 审计页两条新标签按先例拆独立行 ⇒ 非注释 591→593，lead 独占重签 size 基线（回滚 591）。⑤ openapi 曾出现未排序形态（inject 缺映射提前退出）⇒ 补 9 条 en-map 后重跑，diff 收敛到 130/2 行。⑥ `PLAN-CLAIMS` 221 分配行 + R344 claim 行、audit.md 111/21、atlas README 176→177、rest-api batch-revoke 行。
+- 证据（分层）：**第 4 级真栈浏览器 2 passed / 10.7s**（双视口、6 截图、evidence ×2、`revokedGrantIds` 真 UUID、`pageErrors=[]`、反假绿两处转红）；**第 3 级真 PG 6/6 / 1.705s**（lead 独立复跑 6/6 / 1.537s，含真 `audit_logs` 与迁移 221 up/down/up）；第 2 级后端 4 套件 53/53 + 前端 3 文件 28/28 + `make check` 8/8；全量 admin-api **763 suites / 11810 passed / 16 skipped / 321.4s**、admin-web **545 files / 4419 passed / 1 skipped / 113.5s**（均 exit 0）。
+- 守卫链：`test:guards:chain` 146 段中 **144 通过**；2 段为 HEAD~1 已复现的既有红（`check:user-facing-language` 的 46 处英文 DTO 描述、`check:mcp-admin-dto-reconcile` 的 `grantApproval` body 映射），不在本轮写域。本轮顺带修掉 8 段既有红（infra-doc-counts / pg-session-timezone-wiring / selftests-wired / script-main-guard / response-schema / spec-coupling-surfaces / lint:api / e2e-migration-readiness），并单独提交 `6bc50b42d`。
+- 边界：只对已有用户发/撤；撤销/到期只停新会话与新工具求值，不终止在途会话；不做到期提醒/批量延期/审批；reason 只进审计；200/批；C3 直接调 `expireOverdue`，cron 多副本 leader 选举未真验；浏览器仅 Chromium、无 LLM/执行器；batch-revoke 只按 userId（system 主体走单条）；dev 库留 `glife-*` 测试数据，迁移 221 已应用 dev 库、未动生产。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

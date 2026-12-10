@@ -13,6 +13,38 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 344 轮 · 员工授权生命周期 v1：到期自动失效 + 批量撤销）
+
+**一句话：R343 让管理员能一次给 ≤200 人发授权，但授权没有「结束」——到期后行仍停在 `active`（部分唯一索引继续占位，同一用户重新授权会 409 / 被批量算成 skipped），管理端还把过期行显示成「生效中」，撤销也只能逐行点。本轮补 `expired` 终态 + 写路径懒失效 + 5 分钟清扫 + `POST /employees/:id/grants/batch-revoke`（≤200 人、事务内校验、幂等跳过、真审计），把「过期可见 → 重新授权 → 批量撤销 → 业务用户失权」走成第 4 级真栈浏览器旅程。一条迁移、零新表、零新依赖。**
+
+- **契约**：[employee-grant-lifecycle-v1.md](plan/employee-grant-lifecycle-v1.md) 冻结（§0 目标 / §1 现状 / §2.1 后端 / §2.2 前端 / §2.3 真库 / §2.4 浏览器 / §3 写域 / §4 分级 / §5 非目标）；由 [digital-employee-program.md](plan/digital-employee-program.md) Phase 1 的 M6 入口索引；参考语义来自 R1 `clearGrant`/`grantMessage` 与 R6 `ownerLifecycleEvents`（到期即撤权/断连，只借思路），借鉴记录写在参考库 `notes/员工授权生命周期-v1.md`，主仓只用代号。
+- **切片 A（后端）**：迁移 `1790000000221` 把 `employee_grant.status` 值域扩为 `active|revoked|expired`，`chk_employee_grant_revoked_ts` 允许 expired 且 `revoked_at` 非空；down 先转 revoked 再恢复旧约束。`EmployeeGrantService.expireOverdue(now)` 单条条件 `UPDATE ... RETURNING`，事务外逐行 best-effort 写 `employee.grant.expire`（trigger='sweep'）；`create`/`batchCreate`/`batchRevoke` 在事务内 advisory lock 后、读 active 前先懒失效旧过期行（trigger='lazy' 审计在提交后写），旧行退出 `uq_employee_grant_active` 槽位。新 `batchRevoke(employeeId,dto,user)` + `POST /api/employees/:id/grants/batch-revoke`（ADMIN，201）+ `BatchRevokeEmployeeGrantResponseDto{revoked,skipped,revokedGrantIds,skippedUserIds}`：事务内批量校验 user 存在（缺失 400 `VALIDATION_FAILED` 零写入）、单条条件 UPDATE 置 revoked+revoked_at、同批重提幂等 skipped；`reason` 只进审计不落库。新 `EmployeeGrantExpiryService`（`@Cron("*/5 * * * *")` + `LeaderGateService` @Optional + `guardedCron("employee.expireOverdueGrants")`）。`list()` 一次批量查 users 附 `username`/`email`（无 N+1），`toEmployeeGrantDto` 计算有效状态（DB active 但已过期 ⇒ 响应 `expired`）。
+- **切片 B（前端）**：授权状态三分支（active 绿 / revoked 默认 / expired 橙）；行内「调整配额/撤销」只对有效 active 显示；桌面「用户」列与移动卡按 `username → email → #userId` 回退。新增独立 `EmployeeGrantBatchRevokeModal.tsx`（只列有效 active、勾选/全选/已选 N 条、reason ≤200、确认文案、成功 toast 含 revoked/skipped、失败不关不重拉），`EmployeeGrantsPanel` 只净增 1 import + 1 JSX。审计页补 `employee.grant.batch_revoke` / `employee.grant.expire` 标签与 zh/en 词条。
+- **切片 C（真库）**：新增 `employee-grant-lifecycle-real-pg.e2e-spec.ts` + `.helpers.ts`（独立 schema `glife_${RUN}`，真 PG/TypeORM/Nest/HTTP/`AuditService` 写真 `audit_logs`，迁移 209/210/211/215/**221**）C1–C6：过期后批量/单条重发不再 409；清扫返回扁平行且未来行不动；批量撤销 2 行 + 真审计 + 同批幂等 + 缺失 user 400 零状态变化；读面 `expired` + username/email；迁移 221 up/down/up 幂等。反假绿两条（短路懒失效 ⇒ C1/C2 红；短路批量撤销 UPDATE ⇒ C4 DB 行断言红），`cp` 逐字还原 + `diff -q` 0 + sha256 一致后复绿。
+- **切片 D（真栈浏览器 L4）**：新增 `employee-grant-lifecycle-real-stack.spec.ts` + `playwright.employee-grant-lifecycle.config.ts`（API 3112 / web 5179，真 `dist/main` + 真 PG/Redis + 真 Chromium，双视口）。D1 前置（能力→员工→草稿版本→发布→2 用户→1 条历史过期 grant + 1 条 active）；D2 真 UI 显示「已过期」/用户名/无行内操作；D3 真 UI 批量授权勾选 user1 ⇒ 新建 1 跳过 0，旧行 expired + 新行 active；D5a user1 真 token 发起 desk session 201；D4 真 UI 批量撤销勾选 2 条 active + reason ⇒ 撤销 2 跳过 0、DB active 0；同批重提 ⇒ 撤销 0 跳过 2；D5b 再发 desk session 403 `EMPLOYEE_GRANT_MISSING`。反假绿把 UI 勾选换成 API 直提交 ⇒「弹窗内已选 N」断言转红，还原后复跑全绿。
+
+- **集成期我收口的东西**
+  1. **D 真栈抓到的 P0（本轮最重要）**：`batch-revoke` 首跑返回 `{revoked:2, skipped:2, revokedGrantIds:["undefined","undefined"]}`，DB 行其实已 revoked。根因是 TypeORM/PG 对 `UPDATE ... RETURNING` 的 `query()` 返回 `[rows,rowCount]` 二元组，A 的 `expireOverdue` / `expireOverdueForEmployee` / `batchRevoke` 三处都当裸 rows 用。A 加 `unwrapReturningRows()` 统一解包，单测补 `[rows,rowCount]` 形态；C 用 `expectFlat*` 断言兜住；D 重建 dist 后复跑，`revokedGrantIds` 变真 UUID、`skipped=0`。**单测/静态检查都没有抓到，只有真栈抓到了。**
+  2. **C 的 size-caps 真红**：新 spec 一度 923 非注释行 > 900。按 lead 指令真拆成 spec（775 行 / 663 非注释）+ `.helpers.ts`（407 行 / 346 非注释），零 ALLOW、未调基线。
+  3. **A 的 service spec 一度用 ALLOW 豁免**（921 非注释行）：收口时要求真拆，新增 `employee-grant-lifecycle.service.spec.ts`（612 行 / 562 非注释，11 例），原文件回到 423 行 / 367 非注释；ALLOW 数 38→37，基线未动。
+  4. **审计页 size 棘轮**：两个新动作标签按先例拆成独立两行（不是并入旧行凑零净增），`pages/audit/index.tsx` 非注释 591→593，由 lead 独占重签 `scripts/source-size-baseline.json` 的 `maxLines`/`ceiling.nonCommentLines` 591→593（回滚 591），`why` 写清功能必需。
+  5. **生成链**：`openapi.json` 曾出现未排序形态（spec 落盘后 inject 因缺英文映射提前退出），A 补 `openapi-en-map.json` 9 条后重跑完整 `openapi:export`，最终 diff 只剩 130/2 行真实增删；二次生成 sha256 一致。
+  6. **文档收口**：`audit.md` 111 action / 21 域、`atlas/01-apps/admin-api/README.md` 迁移 176→177（止于 221）、`rest-api.md` batch-revoke 行、`PLAN-CLAIMS.md` 221 分配行 + R344 claim 行。
+
+- **分层证据（AGENTS.md §4.4）**
+  - **第 4 级（真栈浏览器，本轮最高）**：Playwright **2 passed / 10.7s**（desktop + narrow）；`grantsBefore=2 → afterRegrant=3 → afterRevoke=3`、DB active `2 → 2 → 0`、`revokedGrantIds` 真 UUID、`pageErrors=[]`；6 张截图 + 2 份 evidence JSON + `anti-false-green.json` + `final-build-identity.json` 在 `artifacts/verification/employee-grant-lifecycle-v1/browser/`。
+  - **第 3 级（真 PG）**：`employee-grant-lifecycle-real-pg` **6/6 passed / 1.705s**（lead 独立复跑 6/6 / 1.537s），含真 `audit_logs` 行与迁移 221 up/down/up；反假绿两条均按预期转红并逐字还原。
+  - **第 2 级**：后端 4 套件 **53/53**（service 13 + lifecycle 11 + controller 24 + expiry 5）；前端 3 文件 **28/28**；合并 `make check FILES="<22 文件>"` **8/8 PASS**（typecheck api×2/web、eslint api/web、test api/web）。
+  - **全量回归（lead 独立跑，均 exit 0）**：admin-api `jest --runInBand` **763 suites / 11810 passed / 16 skipped / 321.4s**；admin-web `vitest run` **545 files / 4419 passed / 1 skipped / 113.5s**。
+  - **门禁**：`check:docs`、`check:migrations`（177 迁移全注册，下一号 1790000000222）、`check:migration-symmetry`（177 / 0 违规）、`check:audit-doc`（代码 108 action 全在表，头部 111 / 21 域）、`check:api-reference`（310 路径）、`check:api-i18n`（2703 节点）、`check:web-type-drift`（417 schemas）、`check:web-type-field-drift`、`check:error-i18n`（457 码）、`check:api-error-format`、`check:size-caps`（ALLOW 37）、`check:atlas-counts`、`check:interface-maps`（91 actions / 113 词条）、`check:cron-guard`（34 个 @Cron 全有闸）、`check:cron-leader-gate`（34 个全有门禁）、`check:guards-wired`（124 守卫）、`check:e2e-wiring`、`check:admin-web-e2e-wired`、`check:typecheck-covers-specs`、`check:source-text-contracts`、`check:mutation-residue` 全 exit 0。
+  - **守卫链**：`test:guards:chain` 146 段中 **144 通过**；2 段为 HEAD~1 快照已复现的既有红（`check:user-facing-language` 的 46 处英文 DTO 描述、`check:mcp-admin-dto-reconcile` 的 `grantApproval` body 映射），均不在本轮写域；本轮顺带修掉 8 段既有红：`check:infra-doc-counts`、`check:pg-session-timezone-wiring`、`check:selftests-wired`、`check:script-main-guard`、`check:response-schema`（覆盖率 344→345 上探基线）、`check:spec-coupling-surfaces`、`lint:api`、`check:e2e-migration-readiness`（`autoflow_test` 已应用 221）。
+
+- **边界（不写成已验收）**：只对已有用户发/撤授权（D-31 账号 CSV/LDAP 导入另立切片）；撤销/到期只阻止**新会话**与新工具调用求值，**不终止在途会话/已生成回复**；不做到期提醒、批量延长有效期、审批流；`reason` 只进审计不落库；上限 200 用户/批；过期按服务端时钟判定，不处理客户端时区；C3 直接调 `expireOverdue(fixedNow)`，未证明 5 分钟 cron 的多副本 leader 选举（仅假 gate 单测）；浏览器仅 Chromium、未启 LLM/执行器，desk session 只证明授权闸门放行/拒绝与会话/线程落库，不证明模型回复/工具执行/审批闭环；batch-revoke 只按 userId 撤销（system 主体无 userId，走单条 revoke）；D 在 dev 库 `autoflow` 留下 `glife-*` 业务测试数据（临时 ADMIN 已删），迁移 221 已应用 dev 库、未动生产。
+
+- **Git**：功能提交 `78fa29338 feat(employee): R344 授权到期失效与批量撤销 + 真栈验收`；守卫收口 `6bc50b42d fix(guards): R344 收口守卫链既有红与迁移就绪`；本交接与台账所在的 docs 提交紧随其后（hash 自指故不写）。均在本机 `develop`、**未 push**；`develop` 仍领先 `origin/develop`。用户工作区既有 `AGENTS.md` / `Makefile` 改动始终未 stage、未提交。
+
+---
+
 ## 本次交接（2026-12-10 第 343 轮 · 数字员工批量授权 v1：一次把员工发给一批用户）
 
 **一句话：管理员此前只能逐个发员工授权，百人规模要么点一百次要么绕过 UI 写库。本轮补 `POST /employees/:id/grants/batch`——≤200 用户一次提交、原子全成全不成、已授权用户幂等跳过、真审计留痕，并把「真 UI 勾选 2 人 → 真库落 2 行 → 重提跳过 2」走成第 4 级真栈浏览器旅程。零新表、零迁移、零新依赖。**
