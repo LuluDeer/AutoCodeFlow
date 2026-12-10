@@ -13,6 +13,37 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 348 轮 · 用户批量导入 v1：CSV 一次建一批账号，初始口令一次性交付）
+
+**一句话：D-31 的账号批量导入此前完全没有入口——管理员只能一次一个 `POST /users`，百人入职与 R343 批量授权、R347 授权申请脱节。本轮补 CSV v1：管理员上传/粘贴 `username,email`（≤50 行）→ 预览 → 导入；后端为每行生成 16 位强初始口令、同事务 bcrypt 建号（任何冲突/失败整批回滚），响应一次性交付口令表；前端展示结果并下载初始口令 CSV；`user.import` 审计留痕且绝不落口令。零迁移、零新依赖。**
+
+- **契约**：[user-import-v1.md](plan/user-import-v1.md) 冻结（§2.1 后端 / §2.2 前端 / §2.3 真库 / §2.4 浏览器 / §3 写域 / §4 分级 / §5 非目标）；由 [digital-employee-program.md](plan/digital-employee-program.md) Phase 1 的 M10 入口索引；借鉴 R6 的「凭据一次性回显/读面掩码」与 R1 的「邀请 vs 准入」分离，记录写在参考库 `notes/用户批量导入-v1.md`。
+- **切片 A（后端）**：`POST /api/users/import`（ADMIN-only、201、`Cache-Control: no-store`）+ `UserImportService.importUsers`：同批 username/email 重复、库内已存在、事务内 23505 一律 409 `USER_IMPORT_CONFLICT` 零写入；单事务逐行 `bcrypt.hash(12)` + insert（role=user/isActive=true）；每行 `node:crypto.randomInt` 生成 16 位强口令（四类字符各≥1）；响应一次性返回 `{count, users:[{id,username,email,initialPassword}]}`；事务后 best-effort `user.import` 审计（detail `{count,userIds,usernames}`，无口令/哈希）。DTO `ImportUserRowDto/ImportUsersDto` 嵌套校验 1..50。
+- **切片 B（前端）**：`usersApi.import`（生成 schema 派生）+ `UserImportModal` 三步向导（上传/粘贴 CSV → 预览行号/错误 → 结果表 + 初始口令 CSV 下载；BOM/CRLF/表头/空行/坏列/重复/非法邮箱/超 50 全部按源行号报错；关闭清空内存口令、不写 localStorage/URL）；`UserManagementPage` PageHeader 接入；`users.import.*` 36 对词条；审计 `user.import` 标签。
+- **切片 C（真库）**：`user-import-real-pg.e2e-spec.ts`（独立 schema `uimp_${RUN}`，真 PG/TypeORM/Nest/HTTP/AuditService，真登录）C1–C5：2 行导入 201 + 2 个不同 16 位口令 + bcrypt 哈希 + 真实登录；同批/库内重复 409 零新增；空/51 行/非法 email 400；真审计 detail 无口令；真实唯一索引 23505 整批回滚。反假绿：insert 短路 ⇒ C1 红；审计 detail 加 initialPassword ⇒ C4 红；逐字还原 sha256 `5b1757e5…70c1`。
+- **切片 D（真栈浏览器 L4）**：`user-import-real-stack.spec.ts` + config（API 3116 / web 5183，真 dist + 真 PG/Redis + Chromium，双视口）。D1 ADMIN UI → 用户管理页「批量导入」；D2 `setInputFiles` 上传 2 行 CSV → 预览共 2 行 → 导入；D3 结果表 2 个 16 位初始口令 + 下载 CSV 表头/2 行；D4 真 DB 2 行 active、结果第一个口令真实登录 201、`user.import` 审计 1 行无口令；D5 同 CSV 重复导入 409 冲突、行数不变。6 截图 + evidence ×2；反假绿 D3 UI 提交换 API 直提转红，还原后 2 passed。
+
+- **集成期我收口的东西**
+  1. **全量回归抓到跨切片回归**：`deep-link-id-shape.integration.spec.ts` 手工装配 `UsersController` 时缺新增 `UserImportService` provider ⇒ 21 例全红；补 `{ provide: UserImportService, useValue: { importUsers: jest.fn() } }`，定向 21/21、全量 767 suites / 11872 passed。
+  2. **B 首版测试 `ResizeObserver is not defined`**：Table 在 Modal 内触发 rc-resize-observer；测试补最小 ResizeObserver mock，并修 `maskClosable` v6 弃用为 `mask={{closable:!submitting}}`，11/11 转绿。
+  3. **契约/文档勘误**：`user-import-v1.md` 的 D config 裸路径 `scripts/...` 修正为 `apps/admin-web/scripts/...`；`check:docs` 8/8 绿。
+  4. **生成链/守卫**：A 两轮 `gen:error-i18n → openapi:export → gen:api-types → gen:api-reference` 6 文件 sha256 一致；`check:error-i18n` 463 码、`check:api-reference` 319 路径、`check:audit-doc` 118 action / 21 域、`check:interface-maps` 98 actions / 120 词条；`error-status-registry` 463/463、`response-schema` 354/370 更新；新增 user-import e2e 登记时区豁免。
+  5. `UserImportModal` 非注释行 547（<600 warn）、最长函数 209（<300）；未改 size 基线。
+
+- **分层证据（AGENTS.md §4.4）**
+  - **第 4 级（真栈浏览器，本轮最高）**：Playwright **2 passed / 17.6s**（desktop + narrow）；D1–D5 全链路、6 张截图、2 份 evidence JSON、`pageErrors=[]`；反假绿 D3 UI 直提转红 + 还原后 2 passed，证据在 `artifacts/verification/user-import-v1/browser/`。
+  - **第 3 级（真 PG）**：`user-import-real-pg` **5/5 passed / 3.619s**（含真实登录、bcrypt 哈希、真 `audit_logs`、真实唯一索引 23505 整批回滚）；反假绿两条均转红并逐字还原（sha256 `5b1757e5…70c1`）。
+  - **第 2 级**：后端 3 套件 **99/99**（user-import.service + users.controller + users.service）；前端 **38/38**（user-import 11 + user-management-page 27）；合并 `make check FILES="<12 文件>"` **8/8 PASS**。
+  - **全量回归（lead 独立跑，均 exit 0）**：admin-api `jest --runInBand` **767 suites / 11872 passed / 16 skipped / 339.0s**；admin-web `vitest run` **550 files / 4479 passed / 1 skipped / 132.1s**。
+  - **门禁**：`check:docs`、`check:error-i18n`（463 码）、`check:api-i18n`（2749 节点）、`check:api-reference`（319 路径）、`check:audit-doc`（代码 115 action 全在表，头部 118 / 21 域）、`check:interface-maps`（98 actions / 120 词条）、`check:size-caps`、`check:response-schema`（354/370）、`check:api-error-format`（463/463）、`check:web-type-drift`（435 schemas / 合同派生 95）、`check:web-type-field-drift`、`lint:i18n`（4620 静态键 / zh·en 各 5675）、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts` 全 exit 0。
+  - **守卫链**：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`check:user-facing-language` 的 46 处英文 DTO 描述、`check:mcp-admin-dto-reconcile` 的 `grantApproval` body 映射），本轮新增/修改均未引入新红。
+
+- **边界（不写成已验收）**：不做企微/钉钉/LDAP、不做部门/角色/手机号字段（角色固定 user）、不发送邮件/短信、不做强制首次改密、不做部分成功/跳过（任一冲突整批回滚，≤50 行/批）；仅 Chromium；D 不证明真实邮件/通知/执行器/LLM 行为；初始口令只在该响应一次性返回，管理员自行分发。
+
+- **Git**：功能提交 `579d0be49 feat(users): R348 用户批量导入与初始口令一次性交付`；本交接与台账所在的 docs 提交紧随其后（hash 自指故不写）。均在本机 `develop`、**未 push**；用户工作区既有 `AGENTS.md` / `Makefile` 改动始终未 stage、未提交。
+
+---
+
 ## 本次交接（2026-12-10 第 347 轮 · 员工授权申请 v1：使用者可发现、可申请，管理员一键审批）
 
 **一句话：R338–R346 让「被授权的业务用户」能用员工、让 ADMIN 能发/撤授权，但业务用户看不到未授权的已发布员工，也没有申请入口；入职/转岗仍靠线下沟通。本轮补 `employee_grant_request`（一条迁移 222）与完整申请闭环：用户在工作台「发现员工」提交申请 → ADMIN 在员工列表页「授权申请」抽屉批准/拒绝 → 批准即创建 active grant、申请人「我的员工」可见；申请/批准/拒绝全留审计，重复申请与重复审批均幂等拒绝。**

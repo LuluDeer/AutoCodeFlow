@@ -2937,6 +2937,19 @@
 - 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`user-facing-language` 46 处英文 DTO 描述、`mcp-admin-dto-reconcile` grantApproval body 映射），本轮未新增红。
 - 边界：不做申请取消/批量/多级会签/通知/SLA、员工市场排序/推荐/高级搜索；申请不指定 quota/expiry/能力收窄；批准默认 grant；不做账号导入；审批人限制未额外加；D 未证明批准后的真实 LLM 会话；仅 Chromium。
 
+### Round 348 — 2026-12-10（用户批量导入 v1：CSV 一次建一批账号，初始口令一次性交付）
+
+- 输入：自定 G11（D-31 账号批量导入缺位：ADMIN 只能一次一个 POST /users，百人入职与 R343 批量授权/R347 授权申请脱节）；契约 `docs/plan/user-import-v1.md`（lead 冻结，program Phase 1 M10）。参考 R6 一次性凭据回显/读面掩码与 R1 邀请 vs 准入分离，笔记写在参考库 `notes/用户批量导入-v1.md`，主仓只用代号。
+- 编排：四切片并行 —— `userimport-backend`（端点/事务/密码生成/生成链）、`userimport-frontend`（CSV 向导/预览/结果 CSV）、`userimport-verify`（真 PG C1–C5 + 反假绿）、`userimport-browser`（真栈 D1–D5）。写域互斥；D 临时 ADMIN。
+- A：`POST /api/users/import`（ADMIN/201/Cache-Control no-store）+ `UserImportService.importUsers`：同批/库内/23505 冲突 409 `USER_IMPORT_CONFLICT` 零写入；单事务逐行 bcrypt(12)+insert（role=user/isActive=true）；16 位强初始口令（crypto.randomInt，四类字符各≥1）；响应一次性 `{count,users:[{id,username,email,initialPassword}]}`；`user.import` 审计 detail `{count,userIds,usernames}` 无口令；DTO nested 1..50；error-i18n 463 码 / openapi 319 路径。
+- B：`usersApi.import` + `UserImportModal` 三步（上传/粘贴 CSV → 预览行号/错误 → 结果表 + 初始口令 CSV 下载；BOM/CRLF/表头/空行/坏列/重复/非法邮箱/超 50 按源行号报错；关闭清空内存口令）；UserManagementPage 接入；36 对 `users.import.*`；审计 `user.import` 标签。
+- C：`user-import-real-pg.e2e-spec.ts`（独立 schema、真 PG/TypeORM/Nest/HTTP/真 AuditService + 真登录）C1–C5 全绿：2 行 bcrypt 建号/真实登录、四类冲突 409 零新增、空/51/非法 email 400、真审计无口令、真实唯一索引 23505 整批回滚；反假绿 insert 短路/审计加口令均转红并逐字还原（sha256 `5b1757e5…70c1`）。
+- D：`user-import-real-stack.spec.ts` + config（API 3116 / web 5183，真 dist + 真 PG/Redis + Chromium，双视口）。ADMIN UI 批量导入 → 上传 2 行 CSV → 预览 → 导入 → 结果表 2 个口令 + 下载 CSV → 真 DB 2 行 active + 真登录 201 + `user.import` 审计 1 行无口令 → 同 CSV 重复 409 冲突；6 截图 + evidence；反假绿 D3 UI 提交换 API 直提转红，还原 2 passed。
+- 集成期 lead 收口：① 全量回归抓到 `deep-link-id-shape.integration.spec.ts` 缺 `UserImportService` provider ⇒ 21 例红，补 mock provider 后 21/21、全量 767 suites/11872 passed；② B 首版测试 `ResizeObserver` 缺失 + `maskClosable` v6 弃用，补 polyfill/改 `mask={{closable:!submitting}}`；③ 契约 D config 裸路径修正；④ error-status-registry 463 码/response schema 354/370 更新、user-import e2e 时区豁免；⑤ 生成链两轮 6 文件 sha256 一致。
+- 证据（分层）：**第 4 级真栈浏览器 2 passed / 17.6s**（6 截图、2 evidence、pageErrors=[]、反假绿 PASS）；**第 3 级真 PG 5/5 / 3.619s**（真登录/真 audit_logs/真实唯一索引回滚）；第 2 级后端 3 套件 99/99 + 前端 38/38 + `make check` 8/8；全量 admin-api **767 suites / 11872 passed / 16 skipped / 339.0s**、admin-web **550 files / 4479 passed / 1 skipped / 132.1s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（user-facing-language 46 处英文 DTO 描述、mcp-admin-dto-reconcile grantApproval body 映射），本轮未新增红。
+- 边界：不做企微/钉钉/LDAP、不做部门/角色/手机号（角色固定 user）、不发邮件/短信、不做强制首次改密、不做部分成功/跳过（≤50 行/批）；仅 Chromium；D 不证明邮件/执行器/LLM；初始口令只在响应一次性返回。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
