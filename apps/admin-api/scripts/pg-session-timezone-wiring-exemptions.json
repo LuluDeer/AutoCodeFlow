@@ -261,6 +261,11 @@
       "file": "apps/admin-api/test/employee-usage-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-memory-center-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R345 记忆中心真 PG 夹具：独立 schema（memcen_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/memory/audit_logs 行；断言记忆 CRUD 与审计元数据，不写 business/naive 时间列，会话时区不影响结论。"
     }
   ]
 }
