@@ -29,6 +29,7 @@
 | [quickstart.md](quickstart.md) | 一键 demo（隔离栈）+ 手动 Docker / 源码路径 |
 | [deployment.md](deployment.md) | 部署形态、环境变量、升级与回滚 |
 | [operations.md](operations.md) | 日常运维、备份恢复、扩容、故障排查 |
+| [agent-grant-governance.md](agent-grant-governance.md) | 会话级免审授权：状态判断、巡检、撤销、导出与审计 |
 | [development.md](development.md) | 本地开发、测试、代码规范 |
 | [UPGRADING.md](UPGRADING.md) | 升级手册：v1.15 → v2.x 迁移矩阵与破坏性变更、回滚判据 |
 | [api-reference.md](api-reference.md) | REST 端点契约、认证、错误码 |

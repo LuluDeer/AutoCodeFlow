@@ -752,6 +752,14 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
     expect(detail.exportedBy).toBeTruthy();
     expect(detail.filters).not.toHaveProperty("page");
 
+    // R317：导出动作必须被审计页的 action 可发现清单收录，否则合规人员
+    // 在 UI 过滤器里看不到它，等于“写了但查不到”。
+    const actions = await request(app.getHttpServer())
+      .get("/audit/actions")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(actions.status).toBe(200);
+    expect(actions.body.actions).toContain(action);
+
     // 导出动作不能混进 R302 的撤销时间线（读面按 action+resource 收口）。
     const revocations = await db.query(
       `SELECT COUNT(*)::int AS count FROM audit_logs

@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 317 轮 · 治理运行手册与审计可发现性）
+
+**一句话：R315 的导出审计写进去了，但值班/合规同学没有一份“怎么巡检、怎么撤、怎么导、怎么查审计”的手册；本轮新增 `docs/agent-grant-governance.md` 并从 docs 首页索引，同时把真栈 e2e ⑰ 扩为验证 `/audit/actions` 真的能发现导出动作。零产品代码、零迁移。**
+
+- **手册**：`docs/agent-grant-governance.md`（8 节）——四状态口径（scope/status/policyState/usable）、每班巡检步骤、单行/批量撤销、导出与审计、只读 SQL、常见问题、权限边界、已知限制。`docs/README.md` 核心文档表加入口。
+- **可发现性证据**：真栈 e2e ⑰ 在导出后请求 `/audit/actions`，断言 `actions` 包含 `agent.session_grant.export`；证明审计页的 action 过滤器（DB 侧 DISTINCT）能看到该动作，不是“写了但查不到”。复跑 **17 passed / 3.629s**。
+- **文档门禁**：`check:docs` 通过（含 examples/entrypoint 自检）。
+- **边界**：手册是操作口径，不替代第 3/4 级证据；已知 10 条限制与报告第 8 节同源，不新增“已验收”。
+
 ## 本次交接（2026-12-10 第 316 轮 · 交付收口报告与最终回归）
 
 **一句话：R295–R315 的授权治理闭环已完成代码、迁移、单测、真栈 e2e、浏览器验收与门禁；本轮只做交付收口——把范围、契约、证据、边界、运维与后续路线写成一份可评审报告，并复核最终状态。零产品代码改动。**

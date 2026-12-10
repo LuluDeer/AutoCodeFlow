@@ -22,7 +22,8 @@
 8. **全局可盘点、可筛选**：发起人/工具名/策略态筛选 + 分页 + 四张 KPI 卡；`summary` 恒定为全集口径，不随筛选跳变。
 9. **索引可证明**：真 PG `EXPLAIN` 证明部分索引被选中，不是“建了就算”。
 10. **可导出**：当前筛选全量 CSV，11 列白名单、BOM、公式注入防护、10 000 行有痕截断。
-11. **导出可审计**：每次导出写 append-only `audit_logs`（筛选/行数/上限/是否截断/导出人），截断事实通过 `X-Result-*` 响应头回传页面。
+11. **导出可审计**：每次导出写 append-only `audit_logs`（筛选/行数/上限/是否截断/导出人），截断事实通过 `X-Result-*` 响应头回传页面；审计动作可在 `/audit/actions` 发现。
+12. **有运行手册**：状态判断、每班巡检、撤销、导出、审计查询与常见问题见 [`docs/agent-grant-governance.md`](../../agent-grant-governance.md)。
 
 **结论：核心用户路径已打通并有分层证据；仍存在明确的非阻塞边界（见第 8 节），没有被包装成“全绿”。**
 
@@ -183,7 +184,7 @@
 | 级别 | 证据 | 结果 |
 |---|---|---|
 | 第 2 级：单测/内存替身 | `agent-grant-inventory-csv.spec.ts` + `agent-grant-inventory.service.spec.ts` + `agent-grant-inventory-endpoint.spec.ts` | **3 suites / 25 passed / 0.686s** |
-| 第 3 级：真栈 HTTP | `test/agent-grants-inventory-http.e2e-spec.ts`（真 AppModule + 真 PG `autoflow_test` + 真 Redis + supertest） | **17 passed / 4.83s** |
+| 第 3 级：真栈 HTTP | `test/agent-grants-inventory-http.e2e-spec.ts`（真 AppModule + 真 PG `autoflow_test` + 真 Redis + supertest） | **17 passed / 3.629s** |
 | 第 3 级：真 PG 计划 | `test/agent-grant-inventory-index.e2e-spec.ts` + `test/agent-grant-revocation-index.e2e-spec.ts` | 索引存在 + `EXPLAIN` 命中；down→up 演练 |
 | 第 2 级：前端页面 | `src/__tests__/agent-grants-page.test.tsx` | **22 passed / 1.193s** |
 | 第 4 级：浏览器 | `apps/admin-web` Playwright（真实 `vite build` + `vite preview` 4176） | **10 passed / 25.5s** |
@@ -194,7 +195,7 @@
 
 - 全局盘点：active 集合、孤儿不展示、summary 五数、三态过滤、AND 组合、分页稳定、白名单无敏感键、401/403。
 - 导出：BOM、逐字表头、数据行=筛选命中数（非分页数）、三过滤与列表对齐、`page=2` 400、公式注入转义、白名单。
-- 导出审计：按 `audit_logs.id > before` 精确取本轮新行，断言 filters/rowCount/limit/truncated/exportedBy；并断言导出未混入撤销读面。
+- 导出审计：按 `audit_logs.id > before` 精确取本轮新行，断言 filters/rowCount/limit/truncated/exportedBy；并断言导出未混入撤销读面，且 `/audit/actions` 能发现 `agent.session_grant.export`（审计页可筛）。
 - 撤销：单行/批量、409、审计同 reason、脱敏、空 reason 不写键、二次批量 0/0 且审计不新增、400 不回显入参。
 - 浏览器：批量撤销→列表收口→历史留痕；导出下载字节；截断响应头 warning；390×844 无页面横滚；键盘 KPI/筛选可达。
 
@@ -235,6 +236,8 @@ PATH=/opt/homebrew/bin:$PATH npm run typecheck:specs
 ---
 
 ## 7. 运维与发布
+
+> 值班/审计操作口径见 [`docs/agent-grant-governance.md`](../../agent-grant-governance.md)；本节只讲迁移、环境与 Git。
 
 ### 迁移
 
