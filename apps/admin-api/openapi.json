@@ -8005,6 +8005,42 @@
         ],
         "type": "object"
       },
+      "EmployeeGrantRequestCancelDto": {
+        "properties": {
+          "reason": {
+            "description": "撤销理由（可选，≤200 字）",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Cancellation reason (optional, max 200 characters)"
+          }
+        },
+        "type": "object"
+      },
+      "EmployeeGrantRequestCancelResponseDto": {
+        "properties": {
+          "decidedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "申请 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Request ID (uuid)"
+          },
+          "status": {
+            "enum": [
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "decidedAt"
+        ],
+        "type": "object"
+      },
       "EmployeeGrantRequestCreateDto": {
         "properties": {
           "reason": {
@@ -8091,7 +8127,8 @@
             "enum": [
               "pending",
               "approved",
-              "rejected"
+              "rejected",
+              "cancelled"
             ],
             "type": "string"
           },
@@ -8186,7 +8223,8 @@
             "enum": [
               "pending",
               "approved",
-              "rejected"
+              "rejected",
+              "cancelled"
             ],
             "type": "string"
           }
@@ -27258,6 +27296,55 @@
         }
       }
     },
+    "/employee-desk/access-requests/{requestId}/cancel": {
+      "post": {
+        "operationId": "EmployeeDeskController_cancelAccessRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeGrantRequestCancelDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantRequestCancelResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "撤销本人待审批的授权申请（仅 pending）",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Cancel my pending grant request (only pending requests can be cancelled)"
+        }
+      }
+    },
     "/employee-desk/directory": {
       "get": {
         "operationId": "EmployeeDeskController_listDirectory",
@@ -27564,7 +27651,8 @@
               "enum": [
                 "pending",
                 "approved",
-                "rejected"
+                "rejected",
+                "cancelled"
               ],
               "type": "string"
             },

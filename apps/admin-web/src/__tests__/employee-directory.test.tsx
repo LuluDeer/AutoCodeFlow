@@ -18,6 +18,7 @@ import WorkbenchEmployeeSection from '../components/workbench/WorkbenchEmployeeS
 import WorkbenchPage from '../pages/WorkbenchPage';
 import { renderWorkbench } from './workbench-legacy-helper';
 import {
+  cancelMyGrantRequest,
   favoriteEmployee,
   fetchEmployeeDesk,
   fetchEmployeeDirectory,
@@ -66,6 +67,7 @@ vi.mock('../api/employee-desk', () => ({
   fetchEmployeeSessions: vi.fn(),
   fetchEmployeeDirectory: vi.fn(),
   requestEmployeeGrant: vi.fn(),
+  cancelMyGrantRequest: vi.fn(),
   fetchMyGrantRequests: vi.fn(),
   favoriteEmployee: vi.fn(),
   unfavoriteEmployee: vi.fn(),
@@ -119,6 +121,25 @@ const MY_REQUEST_REJECTED: EmployeeGrantRequestMineItemDto = {
   requestedAt: '2026-12-09T08:00:00.000Z',
   decidedAt: '2026-12-10T08:00:00.000Z',
   decisionNote: '当前名额已满，下月再申请',
+};
+
+const MY_REQUEST_PENDING: EmployeeGrantRequestMineItemDto = {
+  id: '55555555-5555-4555-8555-555555555555',
+  employeeId: EMPLOYEE_NONE.employeeId,
+  employeeName: EMPLOYEE_NONE.name,
+  status: 'pending',
+  reason: '需要做运营方案',
+  requestedAt: '2026-12-10T07:00:00.000Z',
+  decidedAt: null,
+  decisionNote: null,
+};
+
+const MY_REQUEST_CANCELLED: EmployeeGrantRequestMineItemDto = {
+  ...MY_REQUEST_PENDING,
+  id: '66666666-6666-4666-8666-666666666666',
+  status: 'cancelled',
+  decidedAt: '2026-12-10T09:00:00.000Z',
+  decisionNote: '申请人主动撤回',
 };
 
 function pageOf(
@@ -190,6 +211,7 @@ beforeEach(async () => {
   vi.mocked(fetchEmployeeSessions).mockReset();
   vi.mocked(fetchEmployeeDirectory).mockReset();
   vi.mocked(requestEmployeeGrant).mockReset();
+  vi.mocked(cancelMyGrantRequest).mockReset();
   vi.mocked(fetchMyGrantRequests).mockReset();
   vi.mocked(favoriteEmployee).mockReset();
   vi.mocked(unfavoriteEmployee).mockReset();
@@ -478,6 +500,112 @@ describe('EmployeeDirectoryDrawer', () => {
     expect(within(row).getByTestId('employee-directory-my-request-note').textContent).toContain(
       '当前名额已满，下月再申请',
     );
+  });
+});
+
+describe('EmployeeDirectoryDrawer 撤回申请（R354 §2.2）', () => {
+  it('pending 行撤回：理由 trim 后提交 id + reason，成功 toast 并刷新我的申请与目录', async () => {
+    vi.mocked(fetchEmployeeDirectory).mockResolvedValue(pageOf([EMPLOYEE_NONE], 1) as never);
+    vi.mocked(fetchMyGrantRequests)
+      .mockResolvedValueOnce(myPageOf([MY_REQUEST_PENDING]) as never)
+      .mockResolvedValueOnce(myPageOf([MY_REQUEST_CANCELLED]) as never);
+    vi.mocked(cancelMyGrantRequest).mockResolvedValue(undefined as never);
+    const successSpy = vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+
+    renderDrawer();
+
+    const row = await screen.findByTestId('employee-directory-my-request');
+    fireEvent.click(within(row).getByTestId('employee-directory-my-request-cancel'));
+
+    const textarea = (await screen.findByTestId(
+      'employee-directory-cancel-reason',
+    )) as HTMLTextAreaElement;
+    expect(textarea.maxLength).toBe(200);
+    fireEvent.change(textarea, { target: { value: '  不再需要这位员工  ' } });
+    fireEvent.click(screen.getByTestId('employee-directory-cancel-confirm'));
+
+    await waitFor(() =>
+      expect(cancelMyGrantRequest).toHaveBeenCalledWith(MY_REQUEST_PENDING.id, {
+        reason: '不再需要这位员工',
+      }),
+    );
+    expect(successSpy).toHaveBeenCalledWith('已撤回');
+    // 成功后重拉「我的申请」+ 目录（目录行由 pending 变 none，可立即重新申请）。
+    await waitFor(() => expect(fetchMyGrantRequests).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchEmployeeDirectory).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('employee-directory-my-request-status').getAttribute('data-status'),
+      ).toBe('cancelled'),
+    );
+  });
+
+  it('撤回理由 trim 后为空时请求体不传 reason 字段', async () => {
+    vi.mocked(fetchEmployeeDirectory).mockResolvedValue(pageOf([EMPLOYEE_NONE], 1) as never);
+    vi.mocked(fetchMyGrantRequests).mockResolvedValue(myPageOf([MY_REQUEST_PENDING]) as never);
+    vi.mocked(cancelMyGrantRequest).mockResolvedValue(undefined as never);
+    vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+
+    renderDrawer();
+    const row = await screen.findByTestId('employee-directory-my-request');
+    fireEvent.click(within(row).getByTestId('employee-directory-my-request-cancel'));
+
+    const textarea = await screen.findByTestId('employee-directory-cancel-reason');
+    fireEvent.change(textarea, { target: { value: '   ' } });
+    fireEvent.click(screen.getByTestId('employee-directory-cancel-confirm'));
+
+    await waitFor(() =>
+      expect(cancelMyGrantRequest).toHaveBeenCalledWith(MY_REQUEST_PENDING.id, {}),
+    );
+  });
+
+  it('撤回失败：showApiError、保留弹窗与理由、行状态不误改、不刷新列表', async () => {
+    vi.mocked(fetchEmployeeDirectory).mockResolvedValue(pageOf([EMPLOYEE_NONE], 1) as never);
+    vi.mocked(fetchMyGrantRequests).mockResolvedValue(myPageOf([MY_REQUEST_PENDING]) as never);
+    vi.mocked(cancelMyGrantRequest).mockRejectedValue(new Error('injected 409'));
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+
+    renderDrawer();
+    const row = await screen.findByTestId('employee-directory-my-request');
+    fireEvent.click(within(row).getByTestId('employee-directory-my-request-cancel'));
+    const textarea = await screen.findByTestId('employee-directory-cancel-reason');
+    fireEvent.change(textarea, { target: { value: '不能丢的撤回理由' } });
+    fireEvent.click(screen.getByTestId('employee-directory-cancel-confirm'));
+
+    await waitFor(() => expect(cancelMyGrantRequest).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalled());
+    expect(screen.getByTestId('employee-directory-cancel-modal')).toBeTruthy();
+    expect(
+      (screen.getByTestId('employee-directory-cancel-reason') as HTMLTextAreaElement).value,
+    ).toBe('不能丢的撤回理由');
+    expect(screen.getByTestId('employee-directory-drawer')).toBeTruthy();
+    expect(fetchMyGrantRequests).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByTestId('employee-directory-my-request-status').getAttribute('data-status'),
+    ).toBe('pending');
+  });
+
+  it('非 pending 行不渲染撤回按钮；cancelled 行显示「已撤回」', async () => {
+    vi.mocked(fetchEmployeeDirectory).mockResolvedValue(pageOf([EMPLOYEE_NONE], 1) as never);
+    vi.mocked(fetchMyGrantRequests).mockResolvedValue(
+      myPageOf([MY_REQUEST_REJECTED, MY_REQUEST_CANCELLED]) as never,
+    );
+
+    renderDrawer();
+
+    const rows = await screen.findAllByTestId('employee-directory-my-request');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).queryByTestId('employee-directory-my-request-cancel')).toBeNull();
+    expect(within(rows[1]).queryByTestId('employee-directory-my-request-cancel')).toBeNull();
+    const cancelledRow = rows[1];
+    expect(
+      cancelledRow.querySelector('[data-testid="employee-directory-my-request-status"]')?.textContent,
+    ).toContain('已撤回');
+    expect(
+      cancelledRow
+        .querySelector('[data-testid="employee-directory-my-request-status"]')
+        ?.getAttribute('data-status'),
+    ).toBe('cancelled');
   });
 });
 

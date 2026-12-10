@@ -154,6 +154,23 @@ export function fetchMyGrantRequests(params?: {
 }
 
 /**
+ * 撤回本人 pending 员工开通申请
+ * （POST /api/employee-desk/access-requests/:requestId/cancel）。
+ * body.reason 可选（≤200，trim 后为空不传）；服务端只允许 pending：
+ * 不存在/非本人 404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND`，
+ * 本人但非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING`。
+ */
+export function cancelMyGrantRequest(
+  requestId: string,
+  body?: components['schemas']['EmployeeGrantRequestCancelDto'],
+): Promise<components['schemas']['EmployeeGrantRequestCancelResponseDto']> {
+  return client.post<components['schemas']['EmployeeGrantRequestCancelResponseDto']>(
+    `/employee-desk/access-requests/${encodeURIComponent(requestId)}/cancel`,
+    body,
+  );
+}
+
+/**
  * 收藏员工（PUT /api/employee-desk/:employeeId/favorite，JWT）。
  * 幂等：已收藏时重复调用仍返回 `{ favorite: true }`；员工不存在 404
  * `EMPLOYEE_NOT_FOUND`、未发布 409 `EMPLOYEE_NOT_PUBLISHED`。

@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Optional,
   Param,
   Post,
@@ -38,6 +39,8 @@ import {
 import {
   EmployeeDirectoryListDto,
   EmployeeDirectoryQueryDto,
+  EmployeeGrantRequestCancelDto,
+  EmployeeGrantRequestCancelResponseDto,
   EmployeeGrantRequestCreateDto,
   EmployeeGrantRequestMineListDto,
   EmployeeGrantRequestMineQueryDto,
@@ -123,6 +126,18 @@ export class EmployeeDeskController {
       page: query.page,
       pageSize: query.pageSize,
     });
+  }
+
+  @Post("access-requests/:requestId/cancel")
+  @HttpCode(200)
+  @ApiOperation({ summary: "撤销本人待审批的授权申请（仅 pending）" })
+  @ApiOkResponse({ type: EmployeeGrantRequestCancelResponseDto })
+  cancelAccessRequest(
+    @Param("requestId", ParseUuidShapePipe) requestId: string,
+    @Body() dto: EmployeeGrantRequestCancelDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.grantRequests!.cancel(requestId, dto, user);
   }
 
   @Post(":employeeId/access-requests")

@@ -48,6 +48,7 @@ export default {
   'audit.action.employee_grant_request_create': 'Request employee grant',
   'audit.action.employee_grant_request_approve': 'Approve employee grant request',
   'audit.action.employee_grant_request_reject': 'Reject employee grant request',
+  'audit.action.employee_grant_request_cancel': 'Withdraw employee grant request',
   'audit.action.employee_memory_create': 'Create employee private memory',
   'audit.action.employee_memory_delete': 'Delete employee private memory',
   'audit.action.employee_run': 'Trigger digital employee run',

@@ -2286,6 +2286,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-desk/access-requests/{requestId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤销本人待审批的授权申请（仅 pending） */
+        post: operations["EmployeeDeskController_cancelAccessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-desk/directory": {
         parameters: {
             query?: never;
@@ -8938,6 +8955,18 @@ export interface components {
              */
             status: "approved" | "rejected";
         };
+        EmployeeGrantRequestCancelDto: {
+            /** @description 撤销理由（可选，≤200 字） */
+            reason?: string;
+        };
+        EmployeeGrantRequestCancelResponseDto: {
+            /** Format: date-time */
+            decidedAt: string;
+            /** @description 申请 ID（uuid） */
+            id: string;
+            /** @enum {string} */
+            status: "cancelled";
+        };
         EmployeeGrantRequestCreateDto: {
             /** @description 申请理由（可选，≤500 字） */
             reason?: string;
@@ -8970,7 +8999,7 @@ export interface components {
             /** Format: date-time */
             requestedAt: string;
             /** @enum {string} */
-            status: "pending" | "approved" | "rejected";
+            status: "pending" | "approved" | "rejected" | "cancelled";
             /** @description 申请人 user id */
             userId: number;
             /** @description 申请人用户名 */
@@ -8998,7 +9027,7 @@ export interface components {
             /** Format: date-time */
             requestedAt: string;
             /** @enum {string} */
-            status: "pending" | "approved" | "rejected";
+            status: "pending" | "approved" | "rejected" | "cancelled";
         };
         EmployeeGrantRequestMineListDto: {
             data: components["schemas"]["EmployeeGrantRequestMineItemDto"][];
@@ -17025,6 +17054,31 @@ export interface operations {
             };
         };
     };
+    EmployeeDeskController_cancelAccessRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeGrantRequestCancelDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantRequestCancelResponseDto"];
+                };
+            };
+        };
+    };
     EmployeeDeskController_listDirectory: {
         parameters: {
             query?: {
@@ -17169,7 +17223,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description 状态过滤；缺省返回全部 */
-                status?: "pending" | "approved" | "rejected";
+                status?: "pending" | "approved" | "rejected" | "cancelled";
                 page?: number;
                 pageSize?: number;
             };

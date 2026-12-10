@@ -110,7 +110,8 @@
 | PUT | `/employee-desk/:employeeId/favorite` | JWT | 收藏员工（幂等 `INSERT ... ON CONFLICT DO NOTHING`；员工不存在 404 `EMPLOYEE_NOT_FOUND` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；200 `{employeeId,favorite:true}`） |
 | DELETE | `/employee-desk/:employeeId/favorite` | JWT | 取消收藏（幂等；员工不存在 404 `EMPLOYEE_NOT_FOUND` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；200 `{employeeId,favorite:false}`） |
 | POST | `/employee-desk/:employeeId/access-requests` | JWT | 申请开通员工授权（`{reason? ≤500}`；未发布 409 `EMPLOYEE_NOT_PUBLISHED` / 已有 active grant 409 `EMPLOYEE_GRANT_ALREADY_ACTIVE` / 已有 pending 409 `EMPLOYEE_GRANT_REQUEST_PENDING`；成功 201 `{id,status:'pending',requestedAt}` + 审计 `employee.grant.request.create`） |
-| GET | `/employee-desk/access-requests` | JWT | 我的员工授权申请列表（含 `employeeName/status/reason/requestedAt/decidedAt/decisionNote`；默认 20 上限 100） |
+| GET | `/employee-desk/access-requests` | JWT | 我的员工授权申请列表（含 `employeeName/status/reason/requestedAt/decidedAt/decisionNote`；status 为 `pending\|approved\|rejected\|cancelled`；默认 20 上限 100） |
+| POST | `/employee-desk/access-requests/:requestId/cancel` | JWT | 本人撤销待审批申请（body `{reason? ≤200}`；仅 `id+user_id+status=pending` 条件写；不存在/他人 404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND`，本人但非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING`；200 `{id,status:'cancelled',decidedAt}`，写 decidedBy/decisionNote、不建 grant、释放 pending 槽位；审计 `employee.grant.request.cancel`，detail 含 requestId/employeeId/userId/reason） |
 | POST | `/employee-desk/:employeeId/sessions` | JWT | 以员工身份开会话（11 步闸门：发布/版本/授权/能力交集；失败按 `EMPLOYEE_NOT_PUBLISHED` 409、`EMPLOYEE_GRANT_MISSING` 403、`EMPLOYEE_NO_EFFECTIVE_CAPABILITY` 403 等码返回） |
 | GET | `/employee-desk/:employeeId/sessions` | JWT | 我的该员工历史会话（不要求当前仍有 grant；默认 20 上限 100） |
 
@@ -120,7 +121,7 @@ ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命�
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| GET | `/employee-grant-requests` | JWT+ADMIN | 申请队列（`status=pending\|approved\|rejected` 可选；join employee.name + users.username/email；`requestedAt DESC, id DESC`；默认 20 上限 100） |
+| GET | `/employee-grant-requests` | JWT+ADMIN | 申请队列（`status=pending\|approved\|rejected\|cancelled` 可选；join employee.name + users.username/email；`requestedAt DESC, id DESC`；默认 20 上限 100；cancelled 仍可查，但不计入 summary 的 pending） |
 | GET | `/employee-grant-requests/summary` | JWT+ADMIN | 待审批数 `{pending:number}`（员工列表页角标） |
 | POST | `/employee-grant-requests/:id/approve` | JWT+ADMIN | 批准（事务锁申请行；404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND` / 非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；复用或创建默认 active grant（subset=[]/quota={}/expiry=null），200 `{id,status:'approved',grantId,decidedAt}`） |
 | POST | `/employee-grant-requests/:id/reject` | JWT+ADMIN | 拒绝（仅 pending；写 `decisionNote`，200 `{id,status:'rejected',decidedAt}`；不建 grant） |

@@ -23,7 +23,9 @@ import {
  *  - approve：事务锁行、默认 grant 字段、复用既有 active grant、404/409/未发布、
  *    23505 回读复用；
  *  - reject：只改申请、不建 grant、404/409；
- *  - 三个审计 action 的 resource/resourceId/detail；
+ *  - cancel（R354）：本人撤销只按 id+user+status 条件写、404/409、审计 detail、
+ *    零 grant、重复撤销、mine/admin 列表含 cancelled 且 summary 不计 cancelled；
+ *  - 四个审计 action 的 resource/resourceId/detail；
  *  - 目录搜索 q（过滤/空串/无匹配/过滤后分页）。
  *
  * 批量审批用例独立在 `employee-grant-request-batch.service.spec.ts`。
@@ -160,6 +162,137 @@ describe("EmployeeGrantRequestService", () => {
     });
   });
 
+  describe("cancel (R354)", () => {
+    function pushPending(over: Record<string, unknown> = {}) {
+      state.requests.push({
+        id: "req-1",
+        employeeId: "emp-1",
+        userId: ALICE.id,
+        status: "pending",
+        reason: "选错了",
+        requestedAt: new Date("2026-12-02T00:00:00Z"),
+        decidedAt: null,
+        decidedBy: null,
+        decisionNote: null,
+        grantId: null,
+        createdAt: new Date("2026-12-02T00:00:00Z"),
+        ...over,
+      });
+    }
+
+    it("本人撤销 pending：只按 id+user+status 条件写，cancelled/decidedAt/by/note，零 grant + cancel 审计", async () => {
+      pushPending();
+      const res = await harness.service.cancel(
+        "req-1",
+        { reason: "选错了" },
+        ALICE,
+      );
+      expect(res.decidedAt).toBeInstanceOf(Date);
+      expect(res).toEqual({
+        id: "req-1",
+        status: "cancelled",
+        decidedAt: res.decidedAt,
+      });
+      expect(harness.repos.requestRepo.update).toHaveBeenCalledWith(
+        { id: "req-1", userId: ALICE.id, status: "pending" },
+        expect.objectContaining({
+          status: "cancelled",
+          decidedBy: "alice",
+          decisionNote: "选错了",
+        }),
+      );
+      expect(state.requests[0]).toMatchObject({
+        status: "cancelled",
+        decidedBy: "alice",
+        decisionNote: "选错了",
+        grantId: null,
+      });
+      expect(state.requests[0].decidedAt).toBeInstanceOf(Date);
+      expect(harness.repos.grantRepo.insert).not.toHaveBeenCalled();
+      expect(harness.audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 2,
+          username: "alice",
+          action: "employee.grant.request.cancel",
+          resource: "employee_grant_request",
+          resourceId: "req-1",
+          detail: {
+            requestId: "req-1",
+            employeeId: "emp-1",
+            userId: 2,
+            reason: "选错了",
+          },
+        }),
+      );
+    });
+
+    it("reason 缺省写 null，审计 detail.reason 也是 null", async () => {
+      pushPending();
+      await harness.service.cancel("req-1", {}, ALICE);
+      expect(state.requests[0].decisionNote).toBeNull();
+      expect(harness.audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "employee.grant.request.cancel",
+          detail: {
+            requestId: "req-1",
+            employeeId: "emp-1",
+            userId: 2,
+            reason: null,
+          },
+        }),
+      );
+    });
+
+    it("他人申请（不存在于本人视图）→ 404 且零写零审计", async () => {
+      pushPending({ userId: 99 });
+      await expectCode(
+        harness.service.cancel("req-1", {}, ALICE),
+        "EMPLOYEE_GRANT_REQUEST_NOT_FOUND",
+      );
+      expect(harness.repos.requestRepo.update).not.toHaveBeenCalled();
+      expect(harness.audit.log).not.toHaveBeenCalled();
+    });
+
+    it("已 approved/rejected/cancelled 再撤均 409（重复撤销同口径）", async () => {
+      for (const status of ["approved", "rejected", "cancelled"] as const) {
+        state.requests.length = 0;
+        pushPending({
+          status,
+          grantId: status === "approved" ? "g-old" : null,
+          decidedAt: new Date(),
+          decidedBy: "admin",
+        });
+        await expectCode(
+          harness.service.cancel("req-1", {}, ALICE),
+          "EMPLOYEE_GRANT_REQUEST_NOT_PENDING",
+        );
+      }
+      expect(harness.repos.requestRepo.update).not.toHaveBeenCalled();
+      expect(harness.audit.log).not.toHaveBeenCalled();
+    });
+
+    it("条件 UPDATE 命中 0 行（并发被审批抢先）→ 按当前状态回 409", async () => {
+      pushPending();
+      harness.repos.requestRepo.update.mockResolvedValueOnce({ affected: 0 });
+      state.requests[0].status = "approved";
+      await expectCode(
+        harness.service.cancel("req-1", {}, ALICE),
+        "EMPLOYEE_GRANT_REQUEST_NOT_PENDING",
+      );
+      expect(harness.audit.log).not.toHaveBeenCalled();
+    });
+
+    it("连续两次撤销：第二次 409，不产生第二条审计", async () => {
+      pushPending();
+      await harness.service.cancel("req-1", {}, ALICE);
+      await expectCode(
+        harness.service.cancel("req-1", {}, ALICE),
+        "EMPLOYEE_GRANT_REQUEST_NOT_PENDING",
+      );
+      expect(harness.audit.log).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("listMine / listAdmin / summary", () => {
     it("我的申请只按当前用户过滤，employeeName 批量回填且分页", async () => {
       state.requests.push(
@@ -235,6 +368,56 @@ describe("EmployeeGrantRequestService", () => {
         email: "alice@autoflow.local",
         status: "pending",
       });
+    });
+
+    it("我的申请列表包含 cancelled 状态行", async () => {
+      state.requests.push({
+        id: "r-cancel",
+        employeeId: "emp-1",
+        userId: ALICE.id,
+        status: "cancelled",
+        reason: "选错了",
+        requestedAt: new Date("2026-12-06T00:00:00Z"),
+        decidedAt: new Date("2026-12-07T00:00:00Z"),
+        decidedBy: "alice",
+        decisionNote: "重复申请",
+        createdAt: new Date("2026-12-06T00:00:00Z"),
+      });
+      const res = await harness.service.listMine(ALICE);
+      expect(res.data).toHaveLength(1);
+      expect(res.data[0]).toMatchObject({
+        id: "r-cancel",
+        status: "cancelled",
+        decisionNote: "重复申请",
+      });
+    });
+
+    it("ADMIN 队列 status=cancelled 可过滤，summary 不计 cancelled", async () => {
+      state.requests.push(
+        {
+          id: "r-cancel",
+          employeeId: "emp-1",
+          userId: ALICE.id,
+          status: "cancelled",
+          reason: null,
+          requestedAt: new Date("2026-12-06T00:00:00Z"),
+          decidedAt: new Date("2026-12-07T00:00:00Z"),
+          decidedBy: "alice",
+          decisionNote: "重复申请",
+          grantId: null,
+          createdAt: new Date("2026-12-06T00:00:00Z"),
+        },
+        { id: "r-pending", status: "pending", userId: 3, employeeId: "emp-1" },
+      );
+      const res = await harness.service.listAdmin({ status: "cancelled" });
+      expect(res.total).toBe(1);
+      expect(res.data[0]).toMatchObject({
+        id: "r-cancel",
+        status: "cancelled",
+        decidedBy: "alice",
+        grantId: null,
+      });
+      await expect(harness.service.summary()).resolves.toEqual({ pending: 1 });
     });
 
     it("summary 只统计 pending", async () => {

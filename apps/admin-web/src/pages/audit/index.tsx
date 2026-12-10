@@ -149,7 +149,7 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'employee.grant.expire': 'audit.action.employee_grant_expire',
   'employee.grant.request.create': 'audit.action.employee_grant_request_create',
   'employee.grant.request.approve': 'audit.action.employee_grant_request_approve',
-  'employee.grant.request.reject': 'audit.action.employee_grant_request_reject',
+  'employee.grant.request.reject': 'audit.action.employee_grant_request_reject', 'employee.grant.request.cancel': 'audit.action.employee_grant_request_cancel',
   'employee.memory.create': 'audit.action.employee_memory_create',
   'employee.memory.delete': 'audit.action.employee_memory_delete',
   'employee.run': 'audit.action.employee_run', 'employee.trigger.enable': 'audit.action.employee_trigger_enable',

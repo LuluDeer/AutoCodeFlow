@@ -29,7 +29,8 @@ import {
  * 用户申请 `EmployeeGrantRequestCreateDto` / `EmployeeGrantRequestResponseDto` /
  * `EmployeeGrantRequestMineItemDto` / `EmployeeGrantRequestMineListDto`；
  * 管理队列 `EmployeeGrantRequestItemDto` / `EmployeeGrantRequestListDto` /
- * `EmployeeGrantRequestSummaryDto` / `EmployeeGrantRequestDecisionDto`。
+ * `EmployeeGrantRequestSummaryDto` / `EmployeeGrantRequestDecisionDto`；
+ * 本人撤销 `EmployeeGrantRequestCancelDto` / `EmployeeGrantRequestCancelResponseDto`。
  */
 
 /** 目录列表查询参数：默认 20、上限 100；q 按员工名/岗位过滤。 */
@@ -169,8 +170,8 @@ export class EmployeeGrantRequestMineItemDto {
   @ApiProperty({ description: "员工名" })
   employeeName: string;
 
-  @ApiProperty({ enum: ["pending", "approved", "rejected"] })
-  status: "pending" | "approved" | "rejected";
+  @ApiProperty({ enum: ["pending", "approved", "rejected", "cancelled"] })
+  status: "pending" | "approved" | "rejected" | "cancelled";
 
   @ApiPropertyOptional({ nullable: true, description: "申请理由" })
   reason: string | null;
@@ -203,12 +204,12 @@ export class EmployeeGrantRequestMineListDto {
 /** 管理队列查询参数：status 可选、默认 20、上限 100。 */
 export class EmployeeGrantRequestListQueryDto {
   @ApiPropertyOptional({
-    enum: ["pending", "approved", "rejected"],
+    enum: ["pending", "approved", "rejected", "cancelled"],
     description: "状态过滤；缺省返回全部",
   })
   @IsOptional()
-  @IsIn(["pending", "approved", "rejected"])
-  status?: "pending" | "approved" | "rejected";
+  @IsIn(["pending", "approved", "rejected", "cancelled"])
+  status?: "pending" | "approved" | "rejected" | "cancelled";
 
   @ApiPropertyOptional({ default: 1, maximum: 10000 })
   @IsOptional()
@@ -247,8 +248,8 @@ export class EmployeeGrantRequestItemDto {
   @ApiPropertyOptional({ nullable: true, description: "申请人邮箱" })
   email: string | null;
 
-  @ApiProperty({ enum: ["pending", "approved", "rejected"] })
-  status: "pending" | "approved" | "rejected";
+  @ApiProperty({ enum: ["pending", "approved", "rejected", "cancelled"] })
+  status: "pending" | "approved" | "rejected" | "cancelled";
 
   @ApiPropertyOptional({ nullable: true, description: "申请理由" })
   reason: string | null;
@@ -396,4 +397,28 @@ export class EmployeeGrantRequestBatchResultDto {
 
   @ApiProperty({ type: [EmployeeGrantRequestBatchFailureDto] })
   failed: EmployeeGrantRequestBatchFailureDto[];
+}
+
+/** 本人撤销 pending 申请的请求体（R354 §2.1 A-2）：reason 可空，最长 200 字。 */
+export class EmployeeGrantRequestCancelDto {
+  @ApiPropertyOptional({
+    maxLength: 200,
+    description: "撤销理由（可选，≤200 字）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reason?: string;
+}
+
+/** 本人撤销成功响应：只回 id / status / decidedAt，不回决定人/备注/grant。 */
+export class EmployeeGrantRequestCancelResponseDto {
+  @ApiProperty({ description: "申请 ID（uuid）" })
+  id: string;
+
+  @ApiProperty({ enum: ["cancelled"] })
+  status: "cancelled";
+
+  @ApiProperty({ type: String, format: "date-time" })
+  decidedAt: Date;
 }

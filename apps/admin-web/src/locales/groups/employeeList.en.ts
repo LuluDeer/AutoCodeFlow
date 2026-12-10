@@ -55,6 +55,7 @@ export default {
   'empList.grantRequests.status.pending': 'Pending',
   'empList.grantRequests.status.approved': 'Approved',
   'empList.grantRequests.status.rejected': 'Rejected',
+  'empList.grantRequests.status.cancelled': 'Cancelled',
   'empList.grantRequests.approve': 'Approve',
   'empList.grantRequests.reject': 'Reject',
   'empList.grantRequests.confirm': '{{action}} this request?',

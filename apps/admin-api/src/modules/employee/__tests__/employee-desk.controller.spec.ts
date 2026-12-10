@@ -122,6 +122,37 @@ describe("EmployeeDeskController", () => {
     });
   });
 
+  it("POST access-requests/:requestId/cancel：透传 requestId/body/user 并原样返回", async () => {
+    const requests = {
+      cancel: jest.fn(async () => ({
+        id: "req-1",
+        status: "cancelled",
+        decidedAt: new Date("2026-12-10T00:00:00Z"),
+      })),
+    };
+    const withRequests = new EmployeeDeskController(
+      service as unknown as EmployeeDeskService,
+      requests as any,
+    );
+    const expected = {
+      id: "req-1",
+      status: "cancelled",
+      decidedAt: new Date("2026-12-10T00:00:00Z"),
+    };
+    requests.cancel.mockResolvedValue(expected);
+    const body = { reason: "选错了" };
+    await expect(
+      withRequests.cancelAccessRequest("req-1", body as any, USER),
+    ).resolves.toEqual(expected);
+    expect(requests.cancel).toHaveBeenCalledWith("req-1", body, USER);
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        EmployeeDeskController.prototype.cancelAccessRequest,
+      ),
+    ).toBe("access-requests/:requestId/cancel");
+  });
+
   it("三个子路径注册正确", () => {
     expect(
       Reflect.getMetadata(

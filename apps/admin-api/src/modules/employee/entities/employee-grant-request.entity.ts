@@ -7,12 +7,14 @@ import {
 } from "typeorm";
 
 /**
- * 员工授权申请状态（R347 §2.1 A-1）：
- *  · `pending`  待管理员审批；
- *  · `approved` 已批准并桥接 `grant_id`；
- *  · `rejected` 已拒绝（可再次申请，历史行保留）。
+ * 员工授权申请状态（R347 §2.1 A-1；R354 §2.1 A-1 补 `cancelled`）：
+ *  · `pending`   待管理员审批；
+ *  · `approved`  已批准并桥接 `grant_id`；
+ *  · `rejected`  已拒绝（可再次申请，历史行保留）；
+ *  · `cancelled` 申请人本人撤回（不建 grant、释放 pending 槽位，可再次申请）。
  */
-export type EmployeeGrantRequestStatus = "pending" | "approved" | "rejected";
+export type EmployeeGrantRequestStatus =
+  "pending" | "approved" | "rejected" | "cancelled";
 
 /**
  * `employee_grant_request` 表：员工 × 用户的授权申请生命周期。

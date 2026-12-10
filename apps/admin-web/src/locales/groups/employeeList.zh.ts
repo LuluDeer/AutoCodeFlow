@@ -56,6 +56,7 @@ export default {
   'empList.grantRequests.status.pending': '待审批',
   'empList.grantRequests.status.approved': '已通过',
   'empList.grantRequests.status.rejected': '已拒绝',
+  'empList.grantRequests.status.cancelled': '已撤回',
   'empList.grantRequests.approve': '批准',
   'empList.grantRequests.reject': '拒绝',
   'empList.grantRequests.confirm': '确认{{action}}该申请？',

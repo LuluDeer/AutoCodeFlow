@@ -40,6 +40,7 @@ const STATUS_COLORS: Record<EmployeeGrantRequestStatus, string> = {
   pending: 'gold',
   approved: 'green',
   rejected: 'red',
+  cancelled: 'default',
 };
 
 type LoadState = 'loading' | 'ready' | 'error';
@@ -59,6 +60,7 @@ function statusLabel(
 ): string {
   if (status === 'pending') return t('empList.grantRequests.status.pending');
   if (status === 'approved') return t('empList.grantRequests.status.approved');
+  if (status === 'cancelled') return t('empList.grantRequests.status.cancelled');
   return t('empList.grantRequests.status.rejected');
 }
 

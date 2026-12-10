@@ -60,9 +60,11 @@ const USER_IMPORT_KEY = 'audit.action.user_import';
 const GRANT_REQUEST_CREATE = 'employee.grant.request.create';
 const GRANT_REQUEST_APPROVE = 'employee.grant.request.approve';
 const GRANT_REQUEST_REJECT = 'employee.grant.request.reject';
+const GRANT_REQUEST_CANCEL = 'employee.grant.request.cancel';
 const GRANT_REQUEST_CREATE_KEY = 'audit.action.employee_grant_request_create';
 const GRANT_REQUEST_APPROVE_KEY = 'audit.action.employee_grant_request_approve';
 const GRANT_REQUEST_REJECT_KEY = 'audit.action.employee_grant_request_reject';
+const GRANT_REQUEST_CANCEL_KEY = 'audit.action.employee_grant_request_cancel';
 const TRIGGER_ENABLE = 'employee.trigger.enable';
 const TRIGGER_DISABLE = 'employee.trigger.disable';
 const TRIGGER_RUN = 'employee.trigger.run';
@@ -216,31 +218,40 @@ describe('员工授权申请审计动作标签（employee-grant-request-v1 §2.2
           makeLog({ id: 1, action: GRANT_REQUEST_CREATE, resource: 'employee_grant_request' }),
           makeLog({ id: 2, action: GRANT_REQUEST_APPROVE, resource: 'employee_grant_request' }),
           makeLog({ id: 3, action: GRANT_REQUEST_REJECT, resource: 'employee_grant_request' }),
+          makeLog({ id: 4, action: GRANT_REQUEST_CANCEL, resource: 'employee_grant_request' }),
         ],
-        total: 3,
+        total: 4,
       });
     }) as never);
   });
 
-  it('审计列表把申请 / 批准 / 拒绝渲染为本地化标签，不露出原始 action code', async () => {
+  it('审计列表把申请 / 批准 / 拒绝 / 撤回渲染为本地化标签，不露出原始 action code', async () => {
     renderPage();
 
     expect(await screen.findByText('员工授权申请')).toBeTruthy();
     expect(screen.getByText('批准员工授权申请')).toBeTruthy();
     expect(screen.getByText('拒绝员工授权申请')).toBeTruthy();
+    expect(screen.getByText('撤回员工授权申请')).toBeTruthy();
     expect(screen.queryByText(GRANT_REQUEST_CREATE)).toBeNull();
     expect(screen.queryByText(GRANT_REQUEST_APPROVE)).toBeNull();
     expect(screen.queryByText(GRANT_REQUEST_REJECT)).toBeNull();
+    expect(screen.queryByText(GRANT_REQUEST_CANCEL)).toBeNull();
   });
 
-  it('三条词条在 zh / en 成对存在，且值不是键名本身', () => {
+  it('四条词条在 zh / en 成对存在，且值不是键名本身', () => {
     const zhDict = zh as unknown as Record<string, string>;
     const enDict = en as unknown as Record<string, string>;
 
     expect(zhDict[GRANT_REQUEST_CREATE_KEY]).toBe('员工授权申请');
     expect(zhDict[GRANT_REQUEST_APPROVE_KEY]).toBe('批准员工授权申请');
     expect(zhDict[GRANT_REQUEST_REJECT_KEY]).toBe('拒绝员工授权申请');
-    for (const key of [GRANT_REQUEST_CREATE_KEY, GRANT_REQUEST_APPROVE_KEY, GRANT_REQUEST_REJECT_KEY]) {
+    expect(zhDict[GRANT_REQUEST_CANCEL_KEY]).toBe('撤回员工授权申请');
+    for (const key of [
+      GRANT_REQUEST_CREATE_KEY,
+      GRANT_REQUEST_APPROVE_KEY,
+      GRANT_REQUEST_REJECT_KEY,
+      GRANT_REQUEST_CANCEL_KEY,
+    ]) {
       expect(enDict[key]).toBeTruthy();
       expect(enDict[key]).not.toBe(key);
     }

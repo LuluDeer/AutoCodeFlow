@@ -24,6 +24,8 @@ import {
   EmployeeGrantRequestBatchFailureDto,
   EmployeeGrantRequestBatchResultDto,
   EmployeeGrantRequestBatchSuccessDto,
+  EmployeeGrantRequestCancelDto,
+  EmployeeGrantRequestCancelResponseDto,
   EmployeeGrantRequestCreateDto,
   EmployeeGrantRequestDecisionDto,
   EmployeeGrantRequestItemDto,
@@ -92,9 +94,13 @@ export type EmployeeGrantRequestWithIdentity = EmployeeGrantRequest & {
  *
  * ## 审计
  *
- * 三个 action 全部在事务提交后 best-effort 写（失败只 warn，不回滚业务）：
- * `employee.grant.request.create` / `.approve` / `.reject`，resource 固定
+ * 四个 action 全部在事务提交后 best-effort 写（失败只 warn，不回滚业务）：
+ * `employee.grant.request.create` / `.approve` / `.reject` / `.cancel`，resource 固定
  * `employee_grant_request`，resourceId 为申请 id。
+ *
+ * R354 补第四态 `cancelled`：申请人本人撤 pending 时只用一条带
+ * `id + user_id + status='pending'` 的条件 UPDATE 改状态，不建 grant、不占
+ * pending 唯一槽；审计 `employee.grant.request.cancel` 同属 best-effort。
  */
 @Injectable()
 export class EmployeeGrantRequestService {
@@ -199,6 +205,74 @@ export class EmployeeGrantRequestService {
   }
 
   /**
+   * `POST /api/employee-desk/access-requests/:requestId/cancel`（R354 §2.1 A-2）：
+   * 申请人本人撤回尚未审批的申请。
+   *
+   * 先按 `id + user_id` 读一次用于区分 404（不存在/他人）与 409（非 pending）
+   * 并取审计用的 employeeId；真正的写入**只带 `id + user_id + status='pending'`**
+   * 三个条件，并发下被 approve/reject 抢先时条件 UPDATE 命中 0 行，再读当前状态
+   * 给出同样的 404/409 口径。撤销只改申请行，不建 grant、不写 grantId。
+   */
+  async cancel(
+    requestId: string,
+    dto: EmployeeGrantRequestCancelDto,
+    user: AuthUser,
+  ): Promise<EmployeeGrantRequestCancelResponseDto> {
+    const request = await this.requestRepo.findOne({
+      where: { id: requestId, userId: user.id },
+    });
+    if (!request) {
+      throw new AppError(ErrorCode.EMPLOYEE_GRANT_REQUEST_NOT_FOUND, {
+        requestId,
+      });
+    }
+    if (request.status !== "pending") {
+      throw new AppError(ErrorCode.EMPLOYEE_GRANT_REQUEST_NOT_PENDING, {
+        requestId,
+        status: request.status,
+      });
+    }
+
+    const decidedAt = new Date();
+    const updated = await this.requestRepo.update(
+      { id: requestId, userId: user.id, status: "pending" },
+      {
+        status: "cancelled",
+        decidedAt,
+        decidedBy: user.username,
+        decisionNote: dto.reason ?? null,
+      },
+    );
+    if (!updated.affected) {
+      const current = await this.requestRepo.findOne({
+        where: { id: requestId, userId: user.id },
+      });
+      if (!current) {
+        throw new AppError(ErrorCode.EMPLOYEE_GRANT_REQUEST_NOT_FOUND, {
+          requestId,
+        });
+      }
+      throw new AppError(ErrorCode.EMPLOYEE_GRANT_REQUEST_NOT_PENDING, {
+        requestId,
+        status: current.status,
+      });
+    }
+
+    await this.writeAudit({
+      user,
+      action: "employee.grant.request.cancel",
+      resourceId: requestId,
+      detail: {
+        requestId,
+        employeeId: request.employeeId,
+        userId: user.id,
+        reason: dto.reason ?? null,
+      },
+    });
+    return { id: requestId, status: "cancelled", decidedAt };
+  }
+
+  /**
    * `GET /api/employee-desk/access-requests`：当前用户本人的申请列表。
    *
    * 只按 `user_id` 过滤（不泄露他人申请）；员工名一次 `IN` 批量回填，无 N+1。
@@ -243,7 +317,7 @@ export class EmployeeGrantRequestService {
    * username/email 各一次 `IN` 批量回填（无 N+1）。
    */
   async listAdmin(query: {
-    status?: "pending" | "approved" | "rejected";
+    status?: "pending" | "approved" | "rejected" | "cancelled";
     page?: number;
     pageSize?: number;
   }): Promise<EmployeeGrantRequestListDto> {

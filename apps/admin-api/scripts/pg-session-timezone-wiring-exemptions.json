@@ -311,6 +311,11 @@
       "file": "apps/admin-api/test/employee-favorites-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R353 员工收藏真 PG 夹具：独立 schema（efav_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee/employee_grant/employee_favorite 行；断言收藏持久化与排序，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-cancel-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R354 员工授权申请撤销真 PG 夹具：独立 schema（egcn_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee/employee_grant_request/audit_logs 行；断言撤回状态机与审计，不写 business/naive 时间列，会话时区不影响结论。"
     }
   ]
 }

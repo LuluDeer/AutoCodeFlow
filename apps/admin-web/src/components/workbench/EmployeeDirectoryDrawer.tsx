@@ -10,6 +10,7 @@ import { Avatar, Button, Drawer, Empty, Input, Modal, Spin, Tag, Typography } fr
 import { StarFilled, StarOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
+  cancelMyGrantRequest,
   favoriteEmployee,
   fetchEmployeeDirectory,
   fetchMyGrantRequests,
@@ -27,6 +28,7 @@ import { message } from '../../utils/toast';
 const PAGE_SIZE = 20;
 const MY_REQUESTS_SIZE = 5;
 const MAX_REASON_LENGTH = 500;
+const MAX_CANCEL_REASON_LENGTH = 200;
 
 type LoadState = 'loading' | 'ready' | 'error';
 
@@ -61,6 +63,8 @@ function myRequestStatusLabel(
       return t('workbench.employeeDiscover.status.approved');
     case 'rejected':
       return t('workbench.employeeDiscover.status.rejected');
+    case 'cancelled':
+      return t('workbench.employeeDiscover.cancelled');
     default:
       return t('workbench.employeeDiscover.status.pending');
   }
@@ -69,6 +73,7 @@ function myRequestStatusLabel(
 function myRequestStatusColor(status: EmployeeGrantRequestMineItemDto['status']): string {
   if (status === 'approved') return 'green';
   if (status === 'rejected') return 'red';
+  if (status === 'cancelled') return 'default';
   return 'orange';
 }
 
@@ -146,7 +151,13 @@ function DirectoryRow({
   );
 }
 
-function MyRequestRow({ item }: { item: EmployeeGrantRequestMineItemDto }) {
+function MyRequestRow({
+  item,
+  onCancel,
+}: {
+  item: EmployeeGrantRequestMineItemDto;
+  onCancel: (item: EmployeeGrantRequestMineItemDto) => void;
+}) {
   const { t } = useTranslation();
   return (
     <div
@@ -176,12 +187,32 @@ function MyRequestRow({ item }: { item: EmployeeGrantRequestMineItemDto }) {
       <span data-testid="employee-directory-my-request-status" data-status={item.status}>
         <Tag color={myRequestStatusColor(item.status)}>{myRequestStatusLabel(t, item.status)}</Tag>
       </span>
+      {item.status === 'pending' ? (
+        <Button
+          type="link"
+          size="small"
+          danger
+          data-testid="employee-directory-my-request-cancel"
+          onClick={() => onCancel(item)}
+        >
+          {t('workbench.employeeDiscover.cancelRequest')}
+        </Button>
+      ) : null}
     </div>
   );
 }
 
-function ApplyReasonModal({
+function ReasonModal({
   open,
+  title,
+  description,
+  reasonLabel,
+  reasonPlaceholder,
+  maxLength,
+  testIdPrefix,
+  reasonTestId,
+  confirmLabel,
+  confirmDanger = false,
   reason,
   submitting,
   onReasonChange,
@@ -189,6 +220,15 @@ function ApplyReasonModal({
   onSubmit,
 }: {
   open: boolean;
+  title: string;
+  description?: string;
+  reasonLabel: string;
+  reasonPlaceholder: string;
+  maxLength: number;
+  testIdPrefix: string;
+  reasonTestId?: string;
+  confirmLabel: string;
+  confirmDanger?: boolean;
   reason: string;
   submitting: boolean;
   onReasonChange: (value: string) => void;
@@ -199,14 +239,14 @@ function ApplyReasonModal({
   return (
     <Modal
       open={open}
-      title={t('workbench.employeeDiscover.apply')}
+      title={title}
       onCancel={onCancel}
       destroyOnHidden
       mask={{ closable: !submitting }}
       footer={[
         <Button
           key="cancel"
-          data-testid="employee-directory-apply-cancel"
+          data-testid={`${testIdPrefix}-cancel`}
           disabled={submitting}
           onClick={onCancel}
         >
@@ -215,25 +255,29 @@ function ApplyReasonModal({
         <Button
           key="ok"
           type="primary"
+          danger={confirmDanger}
           loading={submitting}
-          data-testid="employee-directory-apply-confirm"
+          data-testid={`${testIdPrefix}-confirm`}
           onClick={onSubmit}
         >
-          {t('workbench.employeeDiscover.applyConfirm')}
+          {confirmLabel}
         </Button>,
       ]}
     >
-      <div style={{ marginBottom: 8 }}>{t('workbench.employeeDiscover.reason')}</div>
-      <Input.TextArea
-        data-testid="employee-directory-reason"
-        aria-label={t('workbench.employeeDiscover.reason')}
-        placeholder={t('workbench.employeeDiscover.reasonPlaceholder')}
-        maxLength={MAX_REASON_LENGTH}
-        showCount
-        rows={4}
-        value={reason}
-        onChange={(event) => onReasonChange(event.target.value)}
-      />
+      <div data-testid={`${testIdPrefix}-modal`}>
+        {description ? <div style={{ marginBottom: 8 }}>{description}</div> : null}
+        <div style={{ marginBottom: 8 }}>{reasonLabel}</div>
+        <Input.TextArea
+          data-testid={reasonTestId ?? `${testIdPrefix}-reason`}
+          aria-label={reasonLabel}
+          placeholder={reasonPlaceholder}
+          maxLength={maxLength}
+          showCount
+          rows={4}
+          value={reason}
+          onChange={(event) => onReasonChange(event.target.value)}
+        />
+      </div>
     </Modal>
   );
 }
@@ -302,6 +346,82 @@ function useFavoriteToggle(
   return { favoriteBusyId, toggleFavorite };
 }
 
+/**
+ * R354：撤回本人 pending 申请。目标行 / 理由 / 提交中状态收在模块级 hook，
+ * 控制主函数体量；成功刷新「我的申请」与目录（该员工 grantState 由 pending 变 none），
+ * 失败 showApiError 且保留弹窗与理由。
+ */
+function useCancelRequest(
+  drawerOpen: boolean,
+  loadMyRequests: () => void,
+  refreshDirectory: () => void,
+) {
+  const { t } = useTranslation();
+  const [target, setTarget] = useState<EmployeeGrantRequestMineItemDto | null>(null);
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // 抽屉关闭时丢弃未完成的撤回弹窗，避免重开时残留上一屏的目标。
+  useEffect(() => {
+    if (drawerOpen) return;
+    setTarget(null);
+    setReason('');
+    setSubmitting(false);
+  }, [drawerOpen]);
+
+  const close = () => {
+    if (submitting) return;
+    setTarget(null);
+    setReason('');
+  };
+
+  const openCancel = (item: EmployeeGrantRequestMineItemDto) => {
+    setTarget(item);
+    setReason('');
+  };
+
+  const submit = () => {
+    if (!target || submitting) return;
+    const trimmed = reason.trim();
+    // 契约：reason 可选；trim 后为空不传字段（不是传空串）。
+    setSubmitting(true);
+    void cancelMyGrantRequest(target.id, trimmed ? { reason: trimmed } : {})
+      .then(() => {
+        message.success(t('workbench.employeeDiscover.cancelled'));
+        setTarget(null);
+        setReason('');
+        loadMyRequests();
+        refreshDirectory();
+      })
+      .catch((error: unknown) => {
+        // 失败保留弹窗与已填理由，状态行不误改。
+        showApiError(error, t('workbench.employeeDiscover.cancelFail'));
+      })
+      .finally(() => setSubmitting(false));
+  };
+
+  const cancelModal = (
+    <ReasonModal
+      open={target !== null}
+      title={t('workbench.employeeDiscover.cancelRequest')}
+      description={t('workbench.employeeDiscover.cancelConfirm')}
+      reasonLabel={t('workbench.employeeDiscover.cancelReason')}
+      reasonPlaceholder={t('workbench.employeeDiscover.cancelReason')}
+      maxLength={MAX_CANCEL_REASON_LENGTH}
+      testIdPrefix="employee-directory-cancel"
+      confirmLabel={t('workbench.employeeDiscover.cancelRequest')}
+      confirmDanger
+      reason={reason}
+      submitting={submitting}
+      onReasonChange={setReason}
+      onCancel={close}
+      onSubmit={submit}
+    />
+  );
+
+  return { openCancel, cancelModal };
+}
+
 export default function EmployeeDirectoryDrawer({
   open,
   onClose,
@@ -367,6 +487,9 @@ export default function EmployeeDirectoryDrawer({
         setMyState('error');
       });
   }, []);
+
+  // R354：撤回 pending 申请（同样模块级 hook）。
+  const { openCancel, cancelModal } = useCancelRequest(open, loadMyRequests, () => loadFirstPage(activeQueryRef.current));
 
   useEffect(() => {
     if (!open) return;
@@ -536,7 +659,9 @@ export default function EmployeeDirectoryDrawer({
     if (myItems.length === 0) {
       return <div data-testid="employee-directory-my-requests-empty">{t('workbench.employeeDiscover.myRequestsEmpty')}</div>;
     }
-    return myItems.map((item) => <MyRequestRow key={item.id} item={item} />);
+    return myItems.map((item) => (
+      <MyRequestRow key={item.id} item={item} onCancel={openCancel} />
+    ));
   };
 
   return (
@@ -582,14 +707,21 @@ export default function EmployeeDirectoryDrawer({
         </div>
       </div>
 
-      <ApplyReasonModal
+      <ReasonModal
         open={applyTarget !== null}
-        reason={reason}
+        title={t('workbench.employeeDiscover.apply')}
+        reasonLabel={t('workbench.employeeDiscover.reason')}
+        reasonPlaceholder={t('workbench.employeeDiscover.reasonPlaceholder')}
+        maxLength={MAX_REASON_LENGTH}
+        testIdPrefix="employee-directory-apply"
+        confirmLabel={t('workbench.employeeDiscover.applyConfirm')}
+        reasonTestId="employee-directory-reason" reason={reason}
         submitting={submitting}
         onReasonChange={setReason}
         onCancel={closeApply}
         onSubmit={submitApply}
       />
+      {cancelModal}
     </Drawer>
   );
 }

@@ -460,6 +460,10 @@ personal:online ──锁屏/退出──▶ personal:offline
 > **M14（2026-12-10）**：个性化切片「员工收藏与置顶 v1」契约见
 > [employee-favorites-v1.md](employee-favorites-v1.md)——用户星标常用员工，工位/目录
 > 返回 favorite 且工位收藏优先；收藏是个人偏好，不改变授权语义。
+>
+> **M15（2026-12-10）**：申请生命周期切片「员工授权申请撤销 v1」契约见
+> [employee-grant-cancel-v1.md](employee-grant-cancel-v1.md)——申请人可撤回自己的
+> pending 申请（cancelled）、不生成 grant、可重新申请；ADMIN 队列不再出现。
 
 **范围**
 

@@ -2,12 +2,16 @@ import { randomUUID } from "node:crypto";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
+import { PATH_METADATA } from "@nestjs/common/constants";
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
 import { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 import { EmployeeDeskController } from "../employee-desk.controller";
 import { EmployeeGrantRequestController } from "../employee-grant-request.controller";
-import { EmployeeGrantRequestBatchDecisionDto } from "../dto/employee-grant-request.dto";
+import {
+  EmployeeGrantRequestBatchDecisionDto,
+  EmployeeGrantRequestCancelDto,
+} from "../dto/employee-grant-request.dto";
 
 /**
  * R347/R350 切片 A：员工授权申请 controller 单测。
@@ -73,6 +77,11 @@ function makeRequests() {
       status: "rejected",
       decidedAt: new Date(),
     })),
+    cancel: jest.fn(async () => ({
+      id: "req-1",
+      status: "cancelled",
+      decidedAt: new Date(),
+    })),
     approveMany: jest.fn(async (ids: string[]) => ({
       requested: ids.length,
       succeeded: [],
@@ -131,6 +140,38 @@ describe("EmployeeDeskController (R347 additions)", () => {
     });
   });
 
+  it("撤销路由转发 requestId/body/user，路径为 access-requests/:requestId/cancel，回执原样返回", async () => {
+    const requests = makeRequests();
+    const controller = new EmployeeDeskController(
+      makeDesk() as any,
+      requests as any,
+    );
+    const expected = {
+      id: "req-1",
+      status: "cancelled",
+      decidedAt: new Date(),
+    };
+    requests.cancel.mockResolvedValue(expected);
+    await expect(
+      controller.cancelAccessRequest(
+        "req-1",
+        { reason: "选错了" } as any,
+        ADMIN,
+      ),
+    ).resolves.toBe(expected);
+    expect(requests.cancel).toHaveBeenCalledWith(
+      "req-1",
+      { reason: "选错了" },
+      ADMIN,
+    );
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        EmployeeDeskController.prototype.cancelAccessRequest,
+      ),
+    ).toBe("access-requests/:requestId/cancel");
+  });
+
   it("工位控制器类级角色 = ADMIN+USER", () => {
     const roles = Reflect.getMetadata(ROLES_KEY, EmployeeDeskController);
     expect(roles).toEqual([UserRole.ADMIN, UserRole.USER]);
@@ -149,6 +190,17 @@ describe("EmployeeGrantRequestController", () => {
     } as any);
     expect(requests.listAdmin).toHaveBeenCalledWith({
       status: "pending",
+      page: 1,
+      pageSize: 20,
+    });
+
+    await controller.list({
+      status: "cancelled",
+      page: 1,
+      pageSize: 20,
+    } as any);
+    expect(requests.listAdmin).toHaveBeenCalledWith({
+      status: "cancelled",
       page: 1,
       pageSize: 20,
     });
@@ -251,5 +303,27 @@ describe("EmployeeGrantRequestBatchDecisionDto", () => {
       note: "x".repeat(501),
     });
     expect(errors.some((e) => e.property === "note")).toBe(true);
+  });
+});
+
+describe("EmployeeGrantRequestCancelDto (R354)", () => {
+  async function errorsOf(input: unknown) {
+    return validate(plainToInstance(EmployeeGrantRequestCancelDto, input), {
+      whitelist: true,
+    });
+  }
+
+  it("reason 缺省与 200 字通过，201 字拒绝", async () => {
+    await expect(errorsOf({})).resolves.toHaveLength(0);
+    await expect(errorsOf({ reason: "x".repeat(200) })).resolves.toHaveLength(
+      0,
+    );
+    const tooLong = await errorsOf({ reason: "x".repeat(201) });
+    expect(tooLong.some((e) => e.property === "reason")).toBe(true);
+  });
+
+  it("reason 非字符串拒绝", async () => {
+    const errors = await errorsOf({ reason: 123 });
+    expect(errors.some((e) => e.property === "reason")).toBe(true);
   });
 });
