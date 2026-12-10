@@ -90,6 +90,7 @@
 | POST | `/employees/:id/versions/:vid/publish` | JWT+ADMIN | 发布版本（旧 published 置 deprecated；active grant 能力未被新版本覆盖时 409 `EMPLOYEE_GRANT_PUBLISH_BLOCKED`） |
 | GET/POST | `/employees/:id/grants` | JWT+ADMIN | 员工授权列表 / 创建授权（DB 触发器校验收窄子集，越岗 400 `EMPLOYEE_GRANT_INVALID`） |
 | POST | `/employees/:id/grants/:grantId/revoke` | JWT+ADMIN | 撤销授权（条件写，仅 active 可撤销；重复撤销 409） |
+| POST | `/employees/:id/grants/batch-revoke` | JWT+ADMIN | 批量撤销授权（≤200 用户；事务内先懒失效到期行、缺失 user 400 `VALIDATION_FAILED` 零写入；同批重提幂等跳过，响应 `{revoked,skipped,revokedGrantIds,skippedUserIds}`） |
 | GET | `/employees/:id/usage` | JWT+ADMIN | 员工使用情况（会话数 / 使用人数 / allow·ask·deny 决策分布 / 最近会话；`from`/`to` 窗口默认近 30 天、上限 366 天，越界 400 `VALIDATION_FAILED`；`limit` 默认 20 上限 50） |
 | GET | `/employees/:id/usage/export` | JWT+ADMIN | 使用情况 CSV 导出（窗口同上，`limit` 上限 10 000；截断走 `X-Result-Truncated`/`X-Result-Limit`；写审计 `employee.usage.export`） |
 

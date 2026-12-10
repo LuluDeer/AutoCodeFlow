@@ -16,7 +16,10 @@ import {
   Min,
   ValidateIf,
 } from "class-validator";
-import type { EmployeeGrant } from "../entities/employee-grant.entity";
+import type {
+  EmployeeGrant,
+  EmployeeGrantStatus,
+} from "../entities/employee-grant.entity";
 
 /**
  * 配额配置（employee_grant.quota，employee-quota-v1 §3.1）。
@@ -258,6 +261,59 @@ export class BatchCreateEmployeeGrantResponseDto {
 }
 
 /**
+ * 批量撤销员工授权（POST /api/employees/:id/grants/batch-revoke，R344 生命周期 v1
+ * §2.1 A-4）。
+ *
+ * `userIds` 1–200 且逐项为正整数，重复项在服务层去重后只处理一次；`reason` 只进
+ * 审计 detail，**不落库**（不新增 revoke_reason 列），长度 ≤200。字段级非法由全局
+ * ValidationPipe 收口为 400 VALIDATION_FAILED。
+ */
+export class BatchRevokeEmployeeGrantDto {
+  @ApiProperty({
+    type: [Number],
+    minItems: 1,
+    maxItems: 200,
+    description: "要撤销授权的用户 id 列表（1–200，重复项按一次处理）",
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  userIds: number[];
+
+  @ApiPropertyOptional({
+    type: String,
+    maxLength: 200,
+    description: "撤销原因（只写审计，不落授权行）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reason?: string;
+}
+
+/** 批量撤销结果：只报告本次真撤销与幂等跳过的明细，不回传整行 grant。 */
+export class BatchRevokeEmployeeGrantResponseDto {
+  @ApiProperty({ description: "本次实际撤销的授权数" })
+  revoked: number;
+
+  @ApiProperty({
+    description: "因无 active 授权（已撤销/已过期/从未授权）而跳过的用户数",
+  })
+  skipped: number;
+
+  @ApiProperty({
+    type: [String],
+    description: "本次被置为 revoked 的授权 id（uuid）列表",
+  })
+  revokedGrantIds: string[];
+
+  @ApiProperty({ type: [Number], description: "被跳过的用户 id 列表" })
+  skippedUserIds: number[];
+}
+
+/**
  * 员工授权响应 DTO。
  *
  * PK-15 / ARCH-23：响应体必须用带 `@ApiProperty` 的专用 DTO——实体没有 swagger
@@ -275,6 +331,22 @@ export class EmployeeGrantResponseDto {
     description: "被授权使用者 ID（users.id）；system 主体行为 NULL",
   })
   userId: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description:
+      "被授权用户 username（一次批量查询 users；system/已删用户为 NULL）",
+  })
+  username?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description:
+      "被授权用户 email（一次批量查询 users；system/已删用户为 NULL）",
+  })
+  email?: string | null;
 
   @ApiProperty({ enum: ["user", "system"], description: "授权主体类别" })
   principalKind: "user" | "system";
@@ -310,8 +382,12 @@ export class EmployeeGrantResponseDto {
   @ApiPropertyOptional({ nullable: true, type: String, format: "date-time" })
   expiryAt: Date | null;
 
-  @ApiProperty({ description: "active / revoked" })
-  status: string;
+  @ApiProperty({
+    enum: ["active", "revoked", "expired"],
+    description:
+      "有效状态：active / revoked / expired（DB active 但 expiryAt 已过 ⇒ 响应 expired）",
+  })
+  status: EmployeeGrantStatus;
 
   @ApiPropertyOptional({ nullable: true })
   grantedBy: string | null;
@@ -329,13 +405,30 @@ export class EmployeeGrantResponseDto {
   updatedAt: Date;
 }
 
+/** `list()` 行上附加的可读身份（一次批量查 users 得到，非实体列）。 */
+export type EmployeeGrantWithIdentity = EmployeeGrant & {
+  username?: string | null;
+  email?: string | null;
+};
+
+/**
+ * 实体 → 响应 DTO。`status` 返回**有效状态**：DB 仍为 `active` 但 `expiryAt <= now`
+ * 时按 `expired` 输出——即使清扫尚未跑到，管理端也不说谎（R344 §2.1 A-4）。
+ */
 export function toEmployeeGrantDto(
-  grant: EmployeeGrant,
+  grant: EmployeeGrantWithIdentity,
+  now: Date = new Date(),
 ): EmployeeGrantResponseDto {
+  const expired =
+    grant.status === "active" &&
+    grant.expiryAt !== null &&
+    grant.expiryAt.getTime() <= now.getTime();
   return {
     id: grant.id,
     employeeId: grant.employeeId,
     userId: grant.userId,
+    username: grant.username ?? null,
+    email: grant.email ?? null,
     principalKind: grant.principalKind,
     principalRef: grant.principalRef,
     parentGrantId: grant.parentGrantId,
@@ -344,7 +437,7 @@ export function toEmployeeGrantDto(
     quota: (grant.quota ?? {}) as EmployeeQuotaDto,
     deviceBinding: grant.deviceBinding ?? [],
     expiryAt: grant.expiryAt,
-    status: grant.status,
+    status: expired ? "expired" : grant.status,
     grantedBy: grant.grantedBy,
     grantedAt: grant.grantedAt,
     revokedAt: grant.revokedAt,

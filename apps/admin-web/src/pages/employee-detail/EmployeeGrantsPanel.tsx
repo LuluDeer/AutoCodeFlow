@@ -6,6 +6,8 @@ import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant
 import { useTranslation } from 'react-i18next';
 import {
   employeesApi,
+  grantIdentity,
+  isGrantActive,
   type CreateEmployeeGrantPayload,
   type EmployeeGrant,
   type UpdateEmployeeGrantQuotaPayload,
@@ -21,6 +23,7 @@ import EmployeeGrantCreateModal, {
   EmployeeGrantQuotaModal,
 } from './EmployeeGrantCreateModal';
 import EmployeeGrantBatchModal from './EmployeeGrantBatchModal';
+import EmployeeGrantBatchRevokeModal from './EmployeeGrantBatchRevokeModal';
 import '../../i18n';
 
 const { Text } = Typography;
@@ -35,11 +38,14 @@ interface EmployeeGrantsPanelProps {
 
 // ─── 行内视图小件（模块级，保持面板主函数体在 size-caps 阈值内）─────────────
 
-const statusTag = (status: string, t: TFunction) =>
-  status === 'active' ? (
+/** 三分支：有效 active 绿 / revoked 默认 / expired（含 DB active 但已过期）橙。 */
+const statusTag = (grant: EmployeeGrant, t: TFunction) =>
+  isGrantActive(grant) ? (
     <Tag color="green">{t('empDetail.grants.status.active')}</Tag>
-  ) : (
+  ) : grant.status === 'revoked' ? (
     <Tag>{t('empDetail.grants.status.revoked')}</Tag>
+  ) : (
+    <Tag color="orange">{t('empDetail.grants.status.expired')}</Tag>
   );
 
 const renderSubset = (subset: string[] | undefined, t: TFunction) =>
@@ -92,14 +98,14 @@ function renderQuota(quota: EmployeeGrant['quota'] | undefined | null, t: TFunct
   );
 }
 
-/** active 行才提供「调整配额」入口；撤销后入口随行消失。 */
+/** 有效 active 行才提供「调整配额」入口；过期/撤销后入口随行消失。 */
 const adjustButton = (
   grant: EmployeeGrant,
   t: TFunction,
   onAdjust: (grant: EmployeeGrant) => void,
   block = false,
 ) =>
-  grant.status === 'active' ? (
+  isGrantActive(grant) ? (
     <Button
       type="link"
       size="small"
@@ -118,7 +124,7 @@ const revokeButton = (
   revokingId: string | null,
   block = false,
 ) =>
-  grant.status === 'active' ? (
+  isGrantActive(grant) ? (
     <Button
       type="link"
       size="small"
@@ -167,8 +173,8 @@ function MobileGrantCards({
           size="small"
           title={
             <Space wrap>
-              {statusTag(grant.status, t)}
-              <Text>{`${t('empDetail.grants.col.userId')}: ${grant.userId}`}</Text>
+              {statusTag(grant, t)}
+              <Text>{`${t('empDetail.grants.col.user')}: ${grantIdentity(grant)}`}</Text>
             </Space>
           }
         >
@@ -252,10 +258,12 @@ export default function EmployeeGrantsPanel({
 
   const columns: TableProps<EmployeeGrant>['columns'] = [
     {
-      title: t('empDetail.grants.col.userId'),
-      dataIndex: 'userId',
-      key: 'userId',
-      width: 80,
+      title: t('empDetail.grants.col.user'),
+      key: 'user',
+      width: 140,
+      render: (_: unknown, record: EmployeeGrant) => (
+        <Text>{grantIdentity(record)}</Text>
+      ),
     },
     {
       title: t('empDetail.grants.col.capabilitySubset'),
@@ -276,7 +284,7 @@ export default function EmployeeGrantsPanel({
       dataIndex: 'status',
       key: 'status',
       width: 90,
-      render: (value: string) => statusTag(value, t),
+      render: (_: unknown, record: EmployeeGrant) => statusTag(record, t),
     },
     {
       title: t('empDetail.grants.col.expiryAt'),
@@ -380,6 +388,7 @@ export default function EmployeeGrantsPanel({
           {t('empDetail.grants.create')}
         </Button>
         <EmployeeGrantBatchModal employeeId={employeeId} onCreated={() => void fetchGrants()} />
+        <EmployeeGrantBatchRevokeModal employeeId={employeeId} grants={grants} onRevoked={() => void fetchGrants()} />
         <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchGrants()}>
           {t('empDetail.refresh')}
         </Button>

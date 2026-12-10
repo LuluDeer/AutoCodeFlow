@@ -2375,6 +2375,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/grants/batch-revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量撤销员工授权（幂等跳过无 active 授权的用户） */
+        post: operations["EmployeeGrantController_batchRevoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/grants/{grantId}/quota": {
         parameters: {
             query?: never;
@@ -7384,6 +7401,22 @@ export interface components {
             /** @description 请求中指定的任务 ID */
             id: string;
         };
+        BatchRevokeEmployeeGrantDto: {
+            /** @description 撤销原因（只写审计，不落授权行） */
+            reason?: string;
+            /** @description 要撤销授权的用户 id 列表（1–200，重复项按一次处理） */
+            userIds: number[];
+        };
+        BatchRevokeEmployeeGrantResponseDto: {
+            /** @description 本次实际撤销的授权数 */
+            revoked: number;
+            /** @description 本次被置为 revoked 的授权 id（uuid）列表 */
+            revokedGrantIds: string[];
+            /** @description 因无 active 授权（已撤销/已过期/从未授权）而跳过的用户数 */
+            skipped: number;
+            /** @description 被跳过的用户 id 列表 */
+            skippedUserIds: number[];
+        };
         BatchTaskIdsDto: {
             /**
              * @description 任务 ID 列表（1..500 个 uuid）
@@ -8547,6 +8580,8 @@ export interface components {
             createdAt: string;
             /** @description 设备指纹绑定 */
             deviceBinding: string[];
+            /** @description 被授权用户 email（一次批量查询 users；system/已删用户为 NULL） */
+            email?: string | null;
             /** @description 所属员工 ID（uuid） */
             employeeId: string;
             /** Format: date-time */
@@ -8573,12 +8608,17 @@ export interface components {
             scopeJson: {
                 [key: string]: unknown;
             };
-            /** @description active / revoked */
-            status: string;
+            /**
+             * @description 有效状态：active / revoked / expired（DB active 但 expiryAt 已过 ⇒ 响应 expired）
+             * @enum {string}
+             */
+            status: "active" | "revoked" | "expired";
             /** Format: date-time */
             updatedAt: string;
             /** @description 被授权使用者 ID（users.id）；system 主体行为 NULL */
             userId?: number | null;
+            /** @description 被授权用户 username（一次批量查询 users；system/已删用户为 NULL） */
+            username?: string | null;
         };
         EmployeeListItemDto: {
             /** @description 岗位头像 URL */
@@ -16637,6 +16677,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BatchCreateEmployeeGrantResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantController_batchRevoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchRevokeEmployeeGrantDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchRevokeEmployeeGrantResponseDto"];
                 };
             };
         };

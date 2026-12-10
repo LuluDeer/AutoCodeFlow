@@ -15,6 +15,7 @@ import { EmployeeRunService } from "./trigger/employee-run.service";
 import { EmployeeController } from "./employee.controller";
 import { EmployeeGrantController } from "./employee-grant.controller";
 import { EmployeeGrantService } from "./employee-grant.service";
+import { EmployeeGrantExpiryService } from "./employee-grant-expiry.service";
 import { EmployeeEvaluationService } from "./evaluation/employee-evaluation.service";
 import { EmployeeThreadService } from "./employee-thread.service";
 import { EmployeeThreadSweepService } from "./employee-thread-sweep.service";
@@ -59,6 +60,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeService,
     EmployeeVersionService,
     EmployeeGrantService,
+    EmployeeGrantExpiryService,
     EmployeeThreadService,
     EmployeeThreadSweepService,
     EmployeeUsageService,

@@ -25,6 +25,8 @@ import { EmployeeGrantService } from "./employee-grant.service";
 import {
   BatchCreateEmployeeGrantDto,
   BatchCreateEmployeeGrantResponseDto,
+  BatchRevokeEmployeeGrantDto,
+  BatchRevokeEmployeeGrantResponseDto,
   CreateEmployeeGrantDto,
   EmployeeGrantResponseDto,
   toEmployeeGrantDto,
@@ -34,7 +36,7 @@ import {
 /**
  * 切片 2（R283-A）：数字员工授权管理面。路由前缀 /api/employees（全局前缀 `api`）。
  *
- * 鉴权口径：类级 `JwtAuthGuard` + 四个端点全部 `@Roles(UserRole.ADMIN)`——授权
+ * 鉴权口径：类级 `JwtAuthGuard` + 全部端点 `@Roles(UserRole.ADMIN)`——授权
  * 涉及「谁能代表员工做事」，属管理员写面；读列表也仅 ADMIN（与员工管理写面一致）。
  */
 @ApiTags("Employee")
@@ -52,7 +54,7 @@ export class EmployeeGrantController {
     @Param("id", ParseUuidShapePipe) id: string,
   ): Promise<EmployeeGrantResponseDto[]> {
     const grants = await this.grantService.list(id);
-    return grants.map(toEmployeeGrantDto);
+    return grants.map((grant) => toEmployeeGrantDto(grant));
   }
 
   @Post(":id/grants")
@@ -77,6 +79,18 @@ export class EmployeeGrantController {
     @CurrentUser() user: AuthUser,
   ): Promise<BatchCreateEmployeeGrantResponseDto> {
     return this.grantService.batchCreate(id, dto, user);
+  }
+
+  @Post(":id/grants/batch-revoke")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "批量撤销员工授权（幂等跳过无 active 授权的用户）" })
+  @ApiCreatedResponse({ type: BatchRevokeEmployeeGrantResponseDto })
+  async batchRevoke(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: BatchRevokeEmployeeGrantDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<BatchRevokeEmployeeGrantResponseDto> {
+    return this.grantService.batchRevoke(id, dto, user);
   }
 
   @Patch(":id/grants/:grantId/quota")

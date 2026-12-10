@@ -7,10 +7,13 @@ import {
 } from "typeorm";
 
 /**
- * 员工授权状态（ADR-047 §2.1）：`active` 参与部分唯一索引与发布复核；
- * `revoked` 保留审计痕迹，不参与唯一竞争。
+ * 员工授权状态（ADR-047 §2.1 + R344 生命周期 v1）：
+ *  · `active`  参与部分唯一索引与发布复核；
+ *  · `revoked` 管理员主动收回，保留审计痕迹，不参与唯一竞争；
+ *  · `expired` 系统到期终止（到期清扫/写路径懒失效写入），同样退出 active 槽位，
+ *    但语义区别于 revoked——前者是时间事实，后者是人做出的决定。
  */
-export type EmployeeGrantStatus = "active" | "revoked";
+export type EmployeeGrantStatus = "active" | "revoked" | "expired";
 
 /**
  * 授权主体类别（R287-B，迁移 1790000000215）：`user` 行按 `user_id` 授权；`system`

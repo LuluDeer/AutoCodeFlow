@@ -2405,5 +2405,14 @@
   "因已有 active 授权而跳过的用户数": "Number of users skipped because they already have an active grant",
   "新建授权 id（uuid）列表，与去重后的 userIds 顺序一致": "IDs (UUIDs) of newly created grants, in the order of the deduplicated userIds",
   "被跳过的用户 id 列表": "User IDs that were skipped",
-  "批量发放员工授权（幂等跳过已有 active 授权）": "Batch-grant an employee to multiple users (idempotently skips existing active grants)"
+  "批量发放员工授权（幂等跳过已有 active 授权）": "Batch-grant an employee to multiple users (idempotently skips existing active grants)",
+  "被授权用户 username（一次批量查询 users；system/已删用户为 NULL）": "Username of the grantee (single batched users lookup; NULL for system or deleted users)",
+  "被授权用户 email（一次批量查询 users；system/已删用户为 NULL）": "Email of the grantee (single batched users lookup; NULL for system or deleted users)",
+  "有效状态：active / revoked / expired（DB active 但 expiryAt 已过 ⇒ 响应 expired）": "Effective status: active / revoked / expired (DB active but expiryAt in the past => response expired)",
+  "要撤销授权的用户 id 列表（1–200，重复项按一次处理）": "User IDs whose grants should be revoked (1-200; duplicates processed once)",
+  "撤销原因（只写审计，不落授权行）": "Revocation reason (written to audit only, never to the grant row)",
+  "本次实际撤销的授权数": "Number of grants actually revoked in this request",
+  "因无 active 授权（已撤销/已过期/从未授权）而跳过的用户数": "Number of users skipped because they have no active grant (revoked/expired/never granted)",
+  "本次被置为 revoked 的授权 id（uuid）列表": "IDs (UUIDs) of grants set to revoked in this request",
+  "批量撤销员工授权（幂等跳过无 active 授权的用户）": "Batch-revoke employee grants (idempotently skips users without an active grant)"
 }

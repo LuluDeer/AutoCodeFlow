@@ -4776,6 +4776,67 @@
         ],
         "type": "object"
       },
+      "BatchRevokeEmployeeGrantDto": {
+        "properties": {
+          "reason": {
+            "description": "撤销原因（只写审计，不落授权行）",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Revocation reason (written to audit only, never to the grant row)"
+          },
+          "userIds": {
+            "description": "要撤销授权的用户 id 列表（1–200，重复项按一次处理）",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array",
+            "x-i18n-en": "User IDs whose grants should be revoked (1-200; duplicates processed once)"
+          }
+        },
+        "required": [
+          "userIds"
+        ],
+        "type": "object"
+      },
+      "BatchRevokeEmployeeGrantResponseDto": {
+        "properties": {
+          "revoked": {
+            "description": "本次实际撤销的授权数",
+            "type": "number",
+            "x-i18n-en": "Number of grants actually revoked in this request"
+          },
+          "revokedGrantIds": {
+            "description": "本次被置为 revoked 的授权 id（uuid）列表",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "IDs (UUIDs) of grants set to revoked in this request"
+          },
+          "skipped": {
+            "description": "因无 active 授权（已撤销/已过期/从未授权）而跳过的用户数",
+            "type": "number",
+            "x-i18n-en": "Number of users skipped because they have no active grant (revoked/expired/never granted)"
+          },
+          "skippedUserIds": {
+            "description": "被跳过的用户 id 列表",
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "x-i18n-en": "User IDs that were skipped"
+          }
+        },
+        "required": [
+          "revoked",
+          "skipped",
+          "revokedGrantIds",
+          "skippedUserIds"
+        ],
+        "type": "object"
+      },
       "BatchTaskIdsDto": {
         "properties": {
           "taskIds": {
@@ -7686,6 +7747,12 @@
             "type": "array",
             "x-i18n-en": "Device fingerprint binding"
           },
+          "email": {
+            "description": "被授权用户 email（一次批量查询 users；system/已删用户为 NULL）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Email of the grantee (single batched users lookup; NULL for system or deleted users)"
+          },
           "employeeId": {
             "description": "所属员工 ID（uuid）",
             "type": "string",
@@ -7751,8 +7818,14 @@
             "x-i18n-en": "Resource-level boundary"
           },
           "status": {
-            "description": "active / revoked",
-            "type": "string"
+            "description": "有效状态：active / revoked / expired（DB active 但 expiryAt 已过 ⇒ 响应 expired）",
+            "enum": [
+              "active",
+              "revoked",
+              "expired"
+            ],
+            "type": "string",
+            "x-i18n-en": "Effective status: active / revoked / expired (DB active but expiryAt in the past => response expired)"
           },
           "updatedAt": {
             "format": "date-time",
@@ -7763,6 +7836,12 @@
             "nullable": true,
             "type": "number",
             "x-i18n-en": "Authorized user ID (users.id); NULL for system principals"
+          },
+          "username": {
+            "description": "被授权用户 username（一次批量查询 users；system/已删用户为 NULL）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Username of the grantee (single batched users lookup; NULL for system or deleted users)"
           }
         },
         "required": [
@@ -26736,6 +26815,55 @@
         ],
         "x-i18n-en": {
           "summary": "Batch-grant an employee to multiple users (idempotently skips existing active grants)"
+        }
+      }
+    },
+    "/employees/{id}/grants/batch-revoke": {
+      "post": {
+        "operationId": "EmployeeGrantController_batchRevoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRevokeEmployeeGrantDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchRevokeEmployeeGrantResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "批量撤销员工授权（幂等跳过无 active 授权的用户）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Batch-revoke employee grants (idempotently skips users without an active grant)"
         }
       }
     },

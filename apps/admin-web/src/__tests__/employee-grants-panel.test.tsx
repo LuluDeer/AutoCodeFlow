@@ -23,16 +23,21 @@ import { Modal as confirmModal } from '../utils/modal';
 import { message } from '../utils/toast';
 import { formatDateTime } from '../utils/timeFormat';
 
-vi.mock('../api/employees', () => ({
-  employeesApi: {
-    listGrants: vi.fn(),
-    createGrant: vi.fn(),
-    revokeGrant: vi.fn(),
-    updateEmployeeGrantQuota: vi.fn(),
-    get: vi.fn(),
-    batchCreateGrants: vi.fn(),
-  },
-}));
+vi.mock('../api/employees', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/employees')>();
+  return {
+    ...actual,
+    employeesApi: {
+      listGrants: vi.fn(),
+      createGrant: vi.fn(),
+      revokeGrant: vi.fn(),
+      updateEmployeeGrantQuota: vi.fn(),
+      get: vi.fn(),
+      batchCreateGrants: vi.fn(),
+      batchRevokeGrants: vi.fn(),
+    },
+  };
+});
 
 vi.mock('../api/users', () => ({
   usersApi: { listAll: vi.fn() },
@@ -83,7 +88,12 @@ const CAPABILITIES: Capability[] = [
   },
 ];
 
-function grantFixture(overrides: Partial<EmployeeGrant> & Pick<EmployeeGrant, 'id' | 'userId' | 'status'>): EmployeeGrant {
+type GrantWithIdentity = EmployeeGrant & {
+  username?: string | null;
+  email?: string | null;
+};
+
+function grantFixture(overrides: Partial<GrantWithIdentity> & Pick<EmployeeGrant, 'id' | 'userId' | 'status'>): GrantWithIdentity {
   return {
     employeeId: 'emp-1',
     parentGrantId: null,
@@ -119,6 +129,23 @@ const REVOKED_GRANT = grantFixture({
   capabilitySubset: [],
   grantedAt: '2026-12-08T02:00:00.000Z',
   revokedAt: '2026-12-09T03:00:00.000Z',
+});
+
+/** DB 已转 expired（清扫/懒失效跑过）——后端读面直接给 expired。 */
+const EXPIRED_GRANT = grantFixture({
+  id: 'grant-expired',
+  userId: 44,
+  status: 'expired',
+  expiryAt: '2026-01-01T00:00:00.000Z',
+  revokedAt: '2026-01-01T00:00:00.000Z',
+});
+
+/** DB 仍 active 但 expiryAt 已过（清扫未跑到）——按有效状态必须当 expired。 */
+const OVERDUE_ACTIVE_GRANT = grantFixture({
+  id: 'grant-overdue',
+  userId: 45,
+  status: 'active',
+  expiryAt: '2020-01-01T00:00:00.000Z',
 });
 
 function renderPanel(overrides?: {
@@ -160,6 +187,7 @@ beforeEach(() => {
   vi.mocked(employeesApi.updateEmployeeGrantQuota).mockReset();
   vi.mocked(employeesApi.get).mockReset().mockResolvedValue({ name: '日报助手' } as never);
   vi.mocked(employeesApi.batchCreateGrants).mockReset();
+  vi.mocked(employeesApi.batchRevokeGrants).mockReset();
   vi.mocked(usersApi.listAll).mockReset().mockResolvedValue([]);
 });
 
@@ -170,12 +198,13 @@ afterEach(() => {
 });
 
 describe('授权列表渲染', () => {
-  it('渲染 userId / 能力子集 tags / 状态 / 过期与授权时间 / 父授权，且仅 active 行可撤销', async () => {
+  it('渲染用户身份 / 能力子集 tags / 状态 / 过期与授权时间 / 父授权，且仅 active 行可撤销', async () => {
     vi.mocked(employeesApi.listGrants).mockResolvedValue([ACTIVE_GRANT, REVOKED_GRANT]);
     renderPanel();
 
-    expect(await screen.findByText('42')).toBeTruthy();
-    expect(screen.getByText('43')).toBeTruthy();
+    // 无 username/email 时身份回退 #userId（employee-grant-lifecycle-v1 §2.2 B-3）。
+    expect(await screen.findByText('#42')).toBeTruthy();
+    expect(screen.getByText('#43')).toBeTruthy();
     expect(screen.getByText('browser')).toBeTruthy();
     expect(screen.getByText('filesystem')).toBeTruthy();
     expect(screen.getByText('生效中')).toBeTruthy();
@@ -185,10 +214,11 @@ describe('授权列表渲染', () => {
     expect(screen.getByText('永不过期')).toBeTruthy();
     expect(screen.getByText('11111111-1111-4111-8111-111111111111')).toBeTruthy();
 
-    // 只有 active 行渲染「撤销」；revoked 行无操作入口。
+    // 只有有效 active 行渲染「撤销」；revoked 行无操作入口。用 textContent 精确匹配，
+    // 避免把工具栏的「批量撤销」也算进来。
     const revokeButtons = screen
       .getAllByRole('button')
-      .filter((button) => /撤\s*销/.test(button.textContent ?? ''));
+      .filter((button) => (button.textContent ?? '').replace(/\s/g, '') === '撤销');
     expect(revokeButtons).toHaveLength(1);
   });
 
@@ -230,15 +260,77 @@ describe('授权列表渲染', () => {
         { ...ACTIVE_GRANT, quota: { dailyRuns: 5 } },
       ]);
       renderPanel();
-      expect(await screen.findByText('用户 ID: 42')).toBeTruthy();
+      expect(await screen.findByText('用户: #42')).toBeTruthy();
       expect(screen.getByText('每日 5')).toBeTruthy();
       // 结构级降级：移动端不渲染 antd Table（卡片承载同一行数据）。
       expect(document.querySelector('.ant-table')).toBeNull();
       expect(screen.getByText('browser')).toBeTruthy();
-      expect(screen.getByRole('button', { name: /撤\s*销/ })).toBeTruthy();
+      expect(
+        screen
+          .getAllByRole('button')
+          .some((button) => (button.textContent ?? '').replace(/\s/g, '') === '撤销'),
+      ).toBe(true);
     } finally {
       window.matchMedia = original;
     }
+  });
+});
+
+describe('过期状态与身份回退（employee-grant-lifecycle-v1 §2.2 B-3）', () => {
+  it('DB expired 与 DB active 但已过期都显示「已过期」，且不露出调整配额/撤销', async () => {
+    vi.mocked(employeesApi.listGrants).mockResolvedValue([
+      ACTIVE_GRANT,
+      EXPIRED_GRANT,
+      OVERDUE_ACTIVE_GRANT,
+    ]);
+    renderPanel();
+    await screen.findByText('#42');
+
+    // 两种「过期」都必须显示橙色「已过期」，不能把 DB active 的那行说成「生效中」。
+    expect(screen.getAllByText('已过期')).toHaveLength(2);
+    expect(screen.getByText('生效中')).toBeTruthy();
+
+    const buttonTexts = () =>
+      screen
+        .getAllByRole('button')
+        .map((button) => (button.textContent ?? '').replace(/\s/g, ''));
+    // 三行里只有 ACTIVE_GRANT 一条有效 active ⇒ 两类行内入口各 1 个。
+    expect(buttonTexts().filter((text) => text === '调整配额')).toHaveLength(1);
+    expect(buttonTexts().filter((text) => text === '撤销')).toHaveLength(1);
+  });
+
+  it('用户列按 username → email → #userId 回退，且 username 优先于 email', async () => {
+    vi.mocked(employeesApi.listGrants).mockResolvedValue([
+      grantFixture({
+        id: 'grant-username',
+        userId: 51,
+        status: 'active',
+        username: 'alice',
+        email: 'alice@example.com',
+      }),
+      grantFixture({
+        id: 'grant-email',
+        userId: 52,
+        status: 'active',
+        username: null,
+        email: 'bob@example.com',
+      }),
+      grantFixture({
+        id: 'grant-fallback',
+        userId: 53,
+        status: 'active',
+        username: null,
+        email: null,
+      }),
+    ]);
+    renderPanel();
+
+    expect(await screen.findByText('alice')).toBeTruthy();
+    expect(screen.getByText('bob@example.com')).toBeTruthy();
+    expect(screen.getByText('#53')).toBeTruthy();
+    expect(screen.getAllByText('用户').length).toBeGreaterThanOrEqual(1);
+    // username 优先：email 不再作为第二列重复展示（列表没有独立 email 列）。
+    expect(screen.queryByText('alice@example.com')).toBeNull();
   });
 });
 
@@ -280,7 +372,7 @@ describe('创建授权', () => {
     });
     // 创建成功后重新拉取列表，新行出现。
     await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('42')).toBeTruthy();
+    expect(await screen.findByText('#42')).toBeTruthy();
   });
 
   it('提交 payload：有值配额逐条写入 quota，空输入不写键', async () => {
@@ -383,7 +475,7 @@ describe('调整配额', () => {
   it('仅 active 行出现「调整配额」入口，撤销行不出现', async () => {
     vi.mocked(employeesApi.listGrants).mockResolvedValue([QUOTA_GRANT, REVOKED_GRANT]);
     renderPanel();
-    await screen.findByText('42');
+    await screen.findByText('#42');
 
     const buttons = screen.getAllByRole('button').filter((b) => /调\s*整\s*配\s*额/.test(b.textContent ?? ''));
     expect(buttons).toHaveLength(1);
@@ -464,8 +556,13 @@ describe('撤销授权', () => {
     });
 
     renderPanel();
-    const revokeButton = await screen.findByRole('button', { name: /撤\s*销/ });
-    fireEvent.click(revokeButton);
+    await screen.findByText('#42');
+    // 精确匹配行内「撤销」按钮：工具栏的「批量撤销」不能被误点。
+    const revokeButton = (await screen.findAllByRole('button')).find(
+      (button) => (button.textContent ?? '').replace(/\s/g, '') === '撤销',
+    );
+    expect(revokeButton).toBeTruthy();
+    fireEvent.click(revokeButton!);
 
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
     const props = spy.mock.calls[0][0];
@@ -614,7 +711,7 @@ describe('错误态', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
     await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('42')).toBeTruthy();
+    expect(await screen.findByText('#42')).toBeTruthy();
   });
 
   it('能力列表加载失败时创建弹窗内提示，但授权列表仍可用', async () => {

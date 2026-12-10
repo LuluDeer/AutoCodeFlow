@@ -44,6 +44,7 @@ describe("EmployeeGrantController", () => {
     list: jest.fn(),
     create: jest.fn(),
     batchCreate: jest.fn(),
+    batchRevoke: jest.fn(),
     revoke: jest.fn(),
     updateQuota: jest.fn(),
   };
@@ -55,7 +56,7 @@ describe("EmployeeGrantController", () => {
     jest.clearAllMocks();
   });
 
-  it("路由与鉴权：类路径 employees，五个 handler 全部 ADMIN", () => {
+  it("路由与鉴权：类路径 employees，六个 handler 全部 ADMIN", () => {
     expect(Reflect.getMetadata(PATH_METADATA, EmployeeGrantController)).toBe(
       "employees",
     );
@@ -63,6 +64,7 @@ describe("EmployeeGrantController", () => {
       "list",
       "create",
       "batchCreate",
+      "batchRevoke",
       "updateQuota",
       "revoke",
     ] as const) {
@@ -103,6 +105,18 @@ describe("EmployeeGrantController", () => {
       Reflect.getMetadata(
         METHOD_METADATA,
         EmployeeGrantController.prototype.batchCreate,
+      ),
+    ).toBe(RequestMethod.POST);
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        EmployeeGrantController.prototype.batchRevoke,
+      ),
+    ).toBe(":id/grants/batch-revoke");
+    expect(
+      Reflect.getMetadata(
+        METHOD_METADATA,
+        EmployeeGrantController.prototype.batchRevoke,
       ),
     ).toBe(RequestMethod.POST);
     expect(
@@ -179,6 +193,46 @@ describe("EmployeeGrantController", () => {
     expect(actual).toBe(result);
   });
 
+  it("batchRevoke：透传批量撤销 dto 与当前用户，结果不经过 grant DTO mapper", async () => {
+    const result = {
+      revoked: 2,
+      skipped: 0,
+      revokedGrantIds: ["g-1", "g-2"],
+      skippedUserIds: [],
+    };
+    service.batchRevoke.mockResolvedValue(result);
+    const dto = { userIds: [2, 3], reason: "离职" };
+
+    const actual = await controller.batchRevoke(
+      "emp-1",
+      dto as any,
+      USER as any,
+    );
+
+    expect(service.batchRevoke).toHaveBeenCalledWith("emp-1", dto, USER);
+    expect(actual).toBe(result);
+  });
+
+  it("list：username/email 映射；DB active 但 expiryAt 已过 ⇒ 响应 status='expired'", async () => {
+    service.list.mockResolvedValue([
+      {
+        ...grantRow,
+        username: "u2",
+        email: "u2@example.com",
+        expiryAt: new Date("2020-01-01T00:00:00.000Z"),
+      },
+    ]);
+
+    const result = await controller.list("emp-1");
+
+    expect(result[0]).toMatchObject({
+      username: "u2",
+      email: "u2@example.com",
+      status: "expired",
+    });
+    expect(result[0].expiryAt).toEqual(new Date("2020-01-01T00:00:00.000Z"));
+  });
+
   it("list：quota 按 EmployeeQuotaDto 形状原样映射给前端派生类型", async () => {
     service.list.mockResolvedValue([
       { ...grantRow, quota: { dailyRuns: 20, maxActive: 3 } },
@@ -245,7 +299,11 @@ describe("EmployeeGrantService.create 配额跨字段断言（employee-quota-v1 
             insert,
             findOne: jest.fn(async () => grantRow),
           }),
-          query: jest.fn(async () => undefined),
+          query: jest.fn(async (sql: string) =>
+            typeof sql === "string" && sql.includes('UPDATE "employee_grant"')
+              ? [[], 0]
+              : undefined,
+          ),
         }),
       ),
     };
@@ -521,7 +579,15 @@ describe("EmployeeGrantService.batchCreate（employee-grant-batch-v1 §2.1）", 
       }),
     };
     const manager = {
-      query: jest.fn(async () => undefined),
+      query: jest.fn(async (sql: string) => {
+        if (
+          typeof sql === "string" &&
+          sql.includes('UPDATE "employee_grant"')
+        ) {
+          return [[], 0];
+        }
+        return undefined;
+      }),
       getRepository: jest.fn((entity: any) =>
         entity.name === "User"
           ? userRepo

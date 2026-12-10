@@ -145,6 +145,8 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'employee.grant.revoke': 'audit.action.employee_grant_revoke',
   'employee.grant.quota.updated': 'audit.action.employee_grant_quota_updated',
   'employee.grant.batch_create': 'audit.action.employee_grant_batch_create',
+  'employee.grant.batch_revoke': 'audit.action.employee_grant_batch_revoke',
+  'employee.grant.expire': 'audit.action.employee_grant_expire',
   'employee.run': 'audit.action.employee_run',
   'employee.session.start': 'audit.action.employee_session_start',
   'employee.usage.export': 'audit.action.employee_usage_export',

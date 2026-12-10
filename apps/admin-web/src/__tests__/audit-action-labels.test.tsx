@@ -1,0 +1,118 @@
+/**
+ * 审计动作标签：授权生命周期新增动作（employee-grant-lifecycle-v1 §2.2 B-4）。
+ *
+ * 静态映射守卫（`audit-action-labels.test.ts`）保证「映射表 ⊇ 后端动作全集」；
+ * 本文件补**渲染级**证据：审计列表拿到 `employee.grant.batch_revoke` /
+ * `employee.grant.expire` 两行时，操作列显示本地化标签而不是原始 action code，
+ * 且 zh/en 词条成对存在（首帧不渲染裸 key）。
+ *
+ * 隔离方式对齐 audit-page.test.tsx：mock `api/client`，用 QueryClientProvider
+ * 包裹页面，断言真实渲染结果。
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import AuditLogPage from '../pages/audit';
+import { client } from '../api/client';
+import zh from '../locales/zh';
+import en from '../locales/en';
+
+vi.mock('../api/client', () => ({
+  client: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+}));
+const mockedClient = vi.mocked(client, true);
+
+// jsdom 缺失 antd 依赖的浏览器 API（既有先例 shim）
+const g = globalThis as Record<string, unknown>;
+if (!g.ResizeObserver) {
+  g.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+if (!window.matchMedia) {
+  window.matchMedia = ((q: string) => ({
+    matches: false,
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    removeEventListener: () => {},
+    addEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+const BATCH_REVOKE = 'employee.grant.batch_revoke';
+const EXPIRE = 'employee.grant.expire';
+const BATCH_REVOKE_KEY = 'audit.action.employee_grant_batch_revoke';
+const EXPIRE_KEY = 'audit.action.employee_grant_expire';
+
+const makeLog = (over: Record<string, unknown>) => ({
+  id: 1,
+  action: BATCH_REVOKE,
+  resource: 'employee',
+  resourceId: '11111111-1111-4111-8111-111111111111',
+  userId: 1,
+  username: 'root',
+  ip: '10.0.0.1',
+  result: 'success',
+  detail: undefined as Record<string, unknown> | undefined,
+  createdAt: '2026-12-10T10:00:00Z',
+  ...over,
+});
+
+function renderPage() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/']}>
+        <AuditLogPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  mockedClient.get.mockReset().mockImplementation(((url: unknown) => {
+    if (String(url).startsWith('/audit/actions')) {
+      return Promise.resolve({ actions: [] });
+    }
+    return Promise.resolve({
+      data: [
+        makeLog({ id: 1, action: BATCH_REVOKE }),
+        makeLog({ id: 2, action: EXPIRE }),
+      ],
+      total: 2,
+    });
+  }) as never);
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('授权生命周期审计动作标签（employee-grant-lifecycle-v1 §2.2 B-4）', () => {
+  it('审计列表把批量撤销 / 到期失效渲染为本地化标签，不露出原始 action code', async () => {
+    renderPage();
+
+    expect(await screen.findByText('批量撤销员工授权')).toBeTruthy();
+    expect(screen.getByText('员工授权到期失效')).toBeTruthy();
+    expect(screen.queryByText(BATCH_REVOKE)).toBeNull();
+    expect(screen.queryByText(EXPIRE)).toBeNull();
+  });
+
+  it('两条词条在 zh / en 成对存在，且值不是键名本身', () => {
+    const zhDict = zh as unknown as Record<string, string>;
+    const enDict = en as unknown as Record<string, string>;
+
+    expect(zhDict[BATCH_REVOKE_KEY]).toBe('批量撤销员工授权');
+    expect(zhDict[EXPIRE_KEY]).toBe('员工授权到期失效');
+    expect(enDict[BATCH_REVOKE_KEY]).toBeTruthy();
+    expect(enDict[EXPIRE_KEY]).toBeTruthy();
+    expect(enDict[BATCH_REVOKE_KEY]).not.toBe(BATCH_REVOKE_KEY);
+    expect(enDict[EXPIRE_KEY]).not.toBe(EXPIRE_KEY);
+  });
+});

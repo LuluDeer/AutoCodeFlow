@@ -75,6 +75,47 @@ export type BatchCreateGrantsPayload =
 export type BatchCreateGrantsResponse =
   components['schemas']['BatchCreateEmployeeGrantResponseDto'];
 
+/**
+ * 批量撤销员工授权（employee-grant-lifecycle-v1 §2.2 B-1）。
+ * `userIds` 1–200 去重；`reason` 只进审计、不落库（可选）。
+ */
+export type BatchRevokeGrantsPayload =
+  components['schemas']['BatchRevokeEmployeeGrantDto'];
+/** `revoked` / `skipped` + 两份 id 明细；无 active 行的用户进 skipped（幂等）。 */
+export type BatchRevokeGrantsResponse =
+  components['schemas']['BatchRevokeEmployeeGrantResponseDto'];
+
+/**
+ * 有效 active：DB status 仍为 active **且**未到期。
+ *
+ * 后端 `toEmployeeGrantDto` 已把「DB active 但 expiryAt 已过」算成 `expired`，
+ * 这里再判一次是双保险：清扫/懒失效尚未跑到的窗口期、或旧响应缓存，都不能让
+ * 行内「调整配额 / 撤销」入口重新露出来（契约 §2.2 B-3）。
+ */
+export function isGrantActive(
+  grant: { status: string; expiryAt?: string | null },
+  now: number = Date.now(),
+): boolean {
+  if (grant.status !== 'active') return false;
+  if (!grant.expiryAt) return true;
+  const expiry = Date.parse(grant.expiryAt);
+  return Number.isNaN(expiry) ? true : expiry > now;
+}
+
+/**
+ * 授权行的可读身份：username → email → `#userId`（契约 §2.2 B-2/B-3）。
+ * 三处（桌面列、移动卡、批量撤销弹窗）共用同一回退，避免各写一份漂移。
+ */
+export function grantIdentity(grant: {
+  username?: string | null;
+  email?: string | null;
+  userId?: number | null;
+}): string {
+  if (grant.username) return grant.username;
+  if (grant.email) return grant.email;
+  return grant.userId != null ? `#${grant.userId}` : '—';
+}
+
 /** GET /api/employees/:id/usage 响应（KPI + 决策分布 + 最近会话，切片 E）。 */
 export type EmployeeUsage = components['schemas']['EmployeeUsageResponseDto'];
 
@@ -191,6 +232,17 @@ export const employeesApi = {
   batchCreateGrants: (employeeId: string, data: BatchCreateGrantsPayload) =>
     client.post<BatchCreateGrantsResponse>(
       `/employees/${encodeURIComponent(employeeId)}/grants/batch`,
+      data,
+    ),
+
+  /**
+   * POST /api/employees/:id/grants/batch-revoke（ADMIN-only，201）。
+   * 按 userIds 原子撤销同员工下指定用户的 active 行；无 active 行的用户进
+   * skipped（幂等），任一 userId 不存在 ⇒ 400 VALIDATION_FAILED 零写入。
+   */
+  batchRevokeGrants: (employeeId: string, data: BatchRevokeGrantsPayload) =>
+    client.post<BatchRevokeGrantsResponse>(
+      `/employees/${encodeURIComponent(employeeId)}/grants/batch-revoke`,
       data,
     ),
 

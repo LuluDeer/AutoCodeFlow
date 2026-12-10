@@ -418,6 +418,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > **M5（2026-12-10）**：批量入职切片「数字员工批量授权 v1」契约见
 > [employee-grant-batch-v1.md](employee-grant-batch-v1.md)——一次向 ≤200 名已有用户发放
 > 同一员工的授权（原子、幂等、审计、浏览器可验收），解百人规模手工点选的瓶颈。
+>
+> **M6（2026-12-10）**：授权生命周期切片「到期自动失效 + 批量撤销」契约见
+> [employee-grant-lifecycle-v1.md](employee-grant-lifecycle-v1.md)——过期 grant 自动转
+> `expired`（不再占 active 唯一槽、可立即重新授权）、管理员一次批量撤销 ≤200 人，
+> 补齐 D-28 的「授权失效 → 停派新任务」写面与审计。
 
 **范围**
 

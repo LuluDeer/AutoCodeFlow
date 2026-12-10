@@ -38,6 +38,7 @@ const matchWhere = (where: any, row: any): boolean => {
 const makeRepos = () => {
   const employees: any[] = [];
   const grants: any[] = [];
+  const users: any[] = [];
 
   const grantRepo: any = {
     insert: jest.fn(async (row: any) => {
@@ -74,14 +75,23 @@ const makeRepos = () => {
         employees.find((r) => r.id === where.id) ?? null,
     ),
   };
-  return { grantRepo, employeeRepo, grants, employees };
+  const userRepo: any = {
+    find: jest.fn(async ({ where }: any) =>
+      users.filter((u) => (where.id as any).value.includes(u.id)),
+    ),
+  };
+  return { grantRepo, employeeRepo, userRepo, grants, employees, users };
 };
 
 describe("EmployeeGrantService", () => {
   let service: EmployeeGrantService;
   let repos: ReturnType<typeof makeRepos>;
   let audit: { log: jest.Mock };
-  let dataSourceStub: { transaction: jest.Mock };
+  let dataSourceStub: {
+    transaction: jest.Mock;
+    query: jest.Mock;
+    getRepository: jest.Mock;
+  };
   let managerQuery: jest.Mock;
 
   beforeEach(async () => {
@@ -90,8 +100,14 @@ describe("EmployeeGrantService", () => {
     repos.employees.push({ id: "emp-1", status: "published" });
 
     // 桩 DataSource：transaction 直接跑回调（≈ 提交），回调抛错即 reject（≈ 回滚）。
-    // manager.getRepository 映射到同一批假仓储；manager.query 记录 advisory lock 调用。
-    managerQuery = jest.fn(async () => undefined);
+    // manager.getRepository 映射到同一批假仓储；manager.query 记录 advisory lock 调用，
+    // 懒失效 UPDATE 默认返回空集（无过期行）。
+    managerQuery = jest.fn(async (sql: string) => {
+      if (typeof sql === "string" && sql.includes('UPDATE "employee_grant"')) {
+        return [[], 0];
+      }
+      return undefined;
+    });
     dataSourceStub = {
       transaction: jest.fn(async (cb: (manager: any) => Promise<unknown>) => {
         const manager = {
@@ -101,6 +117,10 @@ describe("EmployeeGrantService", () => {
         };
         return cb(manager);
       }),
+      query: jest.fn(async () => [[], 0]),
+      getRepository: jest.fn((entity: any) =>
+        entity.name === "User" ? repos.userRepo : repos.grantRepo,
+      ),
     };
 
     const module = await Test.createTestingModule({
