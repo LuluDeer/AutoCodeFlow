@@ -2846,6 +2846,18 @@
 - 证据（分层）：单测 12（chat-gate）+ 6（usage）+ 48（run/审批相邻回归）+ 5（前端面板）；**全量回归 admin-api 759 suites / 11747 passed / 0 failed（6G 堆会 OOM，用 10G + `--experimental-vm-modules`）、admin-web 4371 passed / 1 skipped**；真栈 e2e **4 suites / 26 passed / 2.942s**（chat-governance 6 + desk v1 回归 + usage 7 + tool-executor-employee-gate）；**浏览器第 4 级 2 passed / 11.5s** + 8 截图 + 2 evidence JSON；种子自检 16 条、幂等复用、`--clean` 可回滚；反假绿把 chat 分支短路 ⇒ 4 条转红、⑤⑥ 仍绿、还原字节一致；`make check` 8/8、size-caps、api-reference(306)、api-i18n(2668/映射 2385)、web-type-drift、error-i18n、lint:i18n(4423/5455)、docs 8/8、route-authz(354/48) 全 0。
 - 边界：**审批 ask→批准→重放仅到第 3 级**（本机 `AI_PROVIDER=disabled`、无 chat 模型，会话在模型调用步被 SSRF 闸拒 `192.168.1.1`；浏览器旅程审批段为条件断言记 gap，不写成真栈已验收）；传输层/通知仍为计数桩；`employee_chat` 只放开 `notify.send`；`scope={}` 仍拒资源绑定工具；使用情况无时间窗/导出/配额；`agent_sessions.created_at` 无时区只断言非空；窄屏抽屉 header 开关只开不关（未修，待分派）；`--clean` 为归档软删会累积行。
 
+### Round 341 — 2026-12-10（员工配额治理 v1：让 grant.quota 成为真闸门）
+
+- 输入：用户授予绝对权限并要求自定目标 / 多 agent 编排，选数字员工成本边界（R-03）为 G4；契约 `docs/plan/employee-quota-v1.md`（lead 冻结，参考 R3/R1/R6 的语义、不搬代码，记录写在参考库 notes）。
+- 编排：三切片 —— `quota-backend`（A：纯函数 + 批量计数 + 开会话闸门 + 错误码 + 生成链）、`quota-frontend`（B：授权弹窗/列表 + 工位剩余提示 + i18n）、`quota-verify`（C：真 PG e2e + 反假绿）。A/B 并行，C 在 A 落地后启动（真实依赖）；三个 recon agent 先并行勘察参考库语义与前后端接线点，lead 据此写契约。并发写域互斥，未 stage 用户工作区的 AGENTS.md / Makefile。
+- 决策：Q-04 用授权拍板 **取最小 + 各层独立计量**；v1 落地 grant 层三规则（dailyRuns UTC 自然日 / monthlyRuns 滚动 30 天 / maxActive 非终态线程），报错指 layer/rule/used/limit/resetsAt，user/node 层留抽象到 Phase 2。
+- A：`employee-quota.util.ts`（parseQuota / evaluateQuota / nextUtcMidnight，binding 取 used/limit 最大、并列固定序）；`EmployeeThreadService.aggregateQuotaUsage` 一条 IN 查询 + 内存三桶（事实源 `agent_thread`，`createdAt` 列名 CodeGraph 先证），构造器参数不变（仍 8）；`EmployeeDeskService.startSession` 在 ④ 后 ⑦ 前零写入点插闸门，429 + 审计复用 `employee.session.start` detail `result:'quota_exceeded'`（不新增 action，避开 audit 文档漂移）；typed `EmployeeQuotaDto` + 跨字段断言；错误码/生成链二次运行逐字节一致。
+- B：授权弹窗三可选数字输入（空值不写键 + `dailyRuns<=monthlyRuns` 校验）、列表/移动卡配额摘要、工位「今日剩余 N 次」（新字段 `remainingDailyRuns`，不用 threadCount 冒充）；zh/en 成对；未动 UsagePanel 与主路径。
+- C：独立 `employee-quota-real-pg.e2e-spec.ts`（4 例、schema `quota_${RUN}`）；Q1 dailyRuns=1 首 201/次 429 且零新增行 + 审计 detail；Q2 monthlyRuns 绑定证独立计量；Q3 `{}` 两次 201；Q4 真 SQL 置 `closed` 后放行。反假绿短路 evaluateQuota ⇒ 1 passed/3 failed，行级断言转红；cp 还原 `diff -q` 0、sha256 回 `47cf96aa…`、复跑 4/4。
+- 集成期 lead 收口：① C 首版扩原 spec 到 988>900 非注释行触 size-caps error，契约禁调基线 ⇒ 新开 spec 并 `git checkout --` 还原原文件（现 3474 文件 / 22173 函数 / 136 构造器全绿）；② 契约两处勘误（WorkbenchEmployeeSection 真实路径在 components/workbench；事实源单数 `agent_thread` + 非终态口径）；③ 独立跑合并 `make check FILES="<15 文件>"` **7/7 PASS**、typecheck:web、check:docs 8/8、error-i18n / api-reference / web-type-drift / api-error-format / api-i18n / lint:i18n / atlas-counts 全 0。
+- 证据（分层）：**第 3 级真 PG 4/4 passed / 2.33s**（lead 独立复跑 4/4 / 1.509s）；第 2 级 verdict 10/10 + 定向 42/42 + 前端 12/13 passed；反假绿字节还原。未证明浏览器 L4、user/node 层、token/金额计量、真审计表落库、跨 UTC 日界。
+- 边界与后续：无在途预留（并发竞态窗口已写进契约 §6）；`docs/api-reference.md` 的 431 码为存量陈旧（生成 457），本轮不动生成物；原 e2e spec 的 211 down/up 会冲掉后加列，新 spec 不重放该闭环。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

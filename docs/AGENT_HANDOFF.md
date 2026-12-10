@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 341 轮 · 员工配额治理 v1：让 grant.quota 成为真闸门）
+
+**一句话：数字员工上线后最缺的企业级能力是成本边界——`employee_grant.quota` 此前只是 jsonb 里只存不计量的三个字。本轮用绝对授权拍板 Q-04（取最小 + 各层独立计量，报错指明哪条规则先耗尽），把 `dailyRuns / monthlyRuns / maxActive` 做成可校验配置、开会话前置闸门、管理端可填可读、工位端可见「今日剩余」；拒绝落审计，零新表、零迁移、零新依赖。**
+
+- **契约**：`docs/plan/employee-quota-v1.md` 冻结（§0 目标 / §1 Q-04 拍板 / §2 现状 / §3.1 配额 schema / §3.2–3.4 三切片 / §4 文件边界 / §5 分级验收与反假绿 / §6 非目标 / §7 汇报格式）；`docs/plan/digital-employee-program.md` Phase 1 加 M4 入口。参考语义来自 R3（一规则一窗口一独立累计、binding 规则、结构化报错）、R1/R6（结构化状态与审计 best-effort），借鉴记录写在参考库 `notes/员工配额-v1.md`，主仓只用代号。
+- **Q-04 拍板（本轮决策）**：三层配额（user / employee / node）叠加 = **取最小 + 各层独立计量，不并成一个池**；必须全部有余量才放行；越界报错指明 layer / rule / used / limit / resetsAt。v1 只落地 `grant`（员工 × 用户）三条规则，user / node 层复用同一 `QuotaRule[]` verdict 抽象留到 Phase 2。
+- **切片 A（后端）**：新增纯函数 `employee-quota.util.ts`（`parseQuota` / `evaluateQuota` / `nextUtcMidnight` / `hasQuotaRule` / `assertQuotaCompatible`）——binding = `used/limit` 最大者、并列固定序 dailyRuns→monthlyRuns→maxActive；`EmployeeThreadService.aggregateQuotaUsage` 一条 `IN` 批量查询 + 内存三桶（today / last30Days / active），事实源 `agent_thread`（`@CreateDateColumn createdAt` → `created_at`，**先 CodeGraph 确认列名，未手写 SQL**），构造器参数未变；`EmployeeDeskService.startSession` 在 grant 校验后、建 session 前插闸门（零写入点，无需回滚），越界抛 429 `EMPLOYEE_QUOTA_EXCEEDED`（detail 六件套）并 best-effort 写审计（复用字面量 action `employee.session.start` + `result:'quota_exceeded'`，**不新增 action，避开 audit 文档计数漂移**）；`listDesk` 填 `remainingDailyRuns`。DTO 改 typed `EmployeeQuotaDto`（逐维 `@IsInt/@Min/@Max`，跨字段 `dailyRuns<=monthlyRuns` 落库前断言）。错误码/生成链按序重跑且二次运行逐字节一致。
+- **切片 B（前端）**：授权弹窗加三可选数字输入（空值不写键、前端同款跨字段校验）；授权表格/移动卡加配额摘要（无限显示「不限」）；工位员工行加「今日剩余 N 次」（数据取新字段 `remainingDailyRuns`，**不用 `threadCount` 冒充**）；zh/en 成对新增点号字面量键；`EmployeeUsagePanel` 未动，避免「员工总用量 vs 单人配额」误读。
+- **切片 C（验收）**：新增 `apps/admin-api/test/employee-quota-real-pg.e2e-spec.ts`（4 组，独立 schema `quota_${RUN}`，自带最小 seed）。Q1 `dailyRuns=1` ⇒ 首 201 + 二 429（零新增 session/thread + 审计 detail）；Q2 `dailyRuns=2,monthlyRuns=1` ⇒ 第二次由 `monthlyRuns` 绑定（证明独立计量/取最小）；Q3 `{}` ⇒ 两次 201（兼容回归）；Q4 `maxActive=1` 用真 SQL 置 `closed`+`closed_at` 验证终态放行。
+- **集成期我收口的东西**
+  1. **size-caps 真红**：C 起初扩原 spec 到 988 非注释行 > 900（error 级）；契约禁止调基线，故改派独立新 spec，原 `employee-desk-real-pg.e2e-spec.ts` 已 `git checkout --` 回 HEAD，现全仓 size-caps 绿（3474 文件 / 22173 函数 / 136 构造器）。
+  2. **契约路径勘误**：任务书里把 `WorkbenchEmployeeSection` 写成 `pages/workbench/`，实测在 `components/workbench/`，即时更正前端 agent 并改契约；另把事实源 `agent_threads` 改为真实单数 `agent_thread`，补「非终态 = active|idle、closed 终态」口径。
+  3. **生成物幂等复核**：二次重跑 `gen:error-i18n` / `check-api-error-format --gen-registry` / `openapi:export` / `gen:api-types` / `gen:api-reference` 的 7 个产物逐字节一致；`check:error-i18n`、`check:api-reference`、`check:web-type-drift`、`check:api-error-format`、`check:api-i18n`、`lint:i18n`、`check:docs`（8/8）全绿。
+- **分层证据（按 AGENTS.md §4.4）**
+  - **第 3 级（真 PG 进程内集成，本轮最高）**：`employee-quota-real-pg` **4/4 passed / 2.33s**；断言真实 `agent_sessions` / `agent_thread` 行数、429 `params` 六件套、审计桩 `result:'quota_exceeded'`、置终态后放行。反假绿：短路 `evaluateQuota` 为恒 allowed ⇒ **1 passed / 3 failed**（Q1/Q2/Q4 在「零新增 session」行级断言处转红，Q3 仍绿），`cp` 逐字还原后 `diff -q` exit 0、sha256 回到 `47cf96aa…4e9`、复跑 4/4 全绿；证据在 `artifacts/verification/employee-quota-v1/`。
+  - **第 2 级（单测/前端）**：后端 verdict 纯函数 10/10 + 定向 3 suites 42/42；前端授权弹窗/列表 12 passed、工位 13 passed。我独立跑的合并 `make check FILES="<15 文件>" NO_SYNC=1` **7/7 PASS**（typecheck api×2/web、eslint api/web、test api/web 共 25+ 用例）。
+  - **门禁**：`check:size-caps`、`check:atlas-counts`、`typecheck:web`、`check:docs` 8/8 全 0。
+  - **全量回归（lead 独立跑，均 exit 0）**：admin-api `jest --runInBand` **761 suites passed / 11778 passed / 16 skipped / 313.8s**；admin-web `vitest run` **543 files / 4389 passed / 1 skipped / 113.3s**。
+
+- **边界（不写成已验收）**：仅 `grant` 层三条规则；user / node 层未实现；无在途预留（计数与建会话是两次 DB 往返，并发存在竞态窗口，属契约 §6 明确排除）；token / 金额计量未做（R-03 成本可见仍待遥测）；审计断言用 `jest.fn` 桩，未验真表落库；`AppError` 无 429 专用原型（HTTP filter 出码正确，已由第 3 级验证）；`docs/api-reference.md` 的「431 个码」是存量陈旧（生成 i18n 实为 457），本轮无守卫钉该数字、未手改生成物；仅真 PG，未跑浏览器 L4；原 e2e spec 的 211 down/up 冲掉后加列，故新 spec 不重放该闭环。**全量回归（lead 独立跑）：admin-api 761 suites / 11778 passed / 16 skipped / 0 failed / 313.8s；admin-web 543 files / 4389 passed / 1 skipped / 0 failed / 113.3s，均 exit 0。**
+
+- **Git**：`4068e41e9 feat(employee): R341 员工配额治理 v1 闸门与读面` 已提交到本机 `develop`；本交接与台账所在的 docs 提交紧随其后（hash 自指故不写）。均**未 push**（历史遗留：`develop` 领先 `origin/develop` 169 提交）；用户工作区既有 `AGENTS.md` / `Makefile` 改动始终未 stage、未提交。
+
+---
+
 ## 本次交接（2026-12-10 第 340 轮 · 员工工位 v3：审批闭环推到真栈 UI + 可用性尾巴 + 使用情况导出）
 
 **一句话：v2 把 ask→批准→重放做到真 PG（第 3 级），但浏览器里批准那一步是 API 直批、旅程不敢硬断言；管理面使用情况也没有时间窗和导出。本轮在不引入真实大模型的前提下，用自建 OpenAI 兼容 mock provider 把审批闭环推到**第 4 级真栈浏览器**（管理员在审批页真点「批 准」→ 二次确认 → 审批单 consumed → 重放恰好一次），并收掉窄屏 rail 只能开不能关、员工历史会话无接线、三个员工错误码漏文案这三条 v1 起的尾巴，给使用情况补上时间窗 + CSV 导出 + 导出审计。零新表、零迁移、零新依赖。**
