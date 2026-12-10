@@ -26,6 +26,7 @@ import VersionEditor from './employee-detail/VersionEditor';
 import EmployeeGrantsPanel from './employee-detail/EmployeeGrantsPanel';
 import EmployeeAuditPanel from './employee-detail/EmployeeAuditPanel';
 import EmployeeUsagePanel from './employee-detail/EmployeeUsagePanel';
+import EmployeeTriggerPanel from './employee-detail/EmployeeTriggerPanel';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 
@@ -305,6 +306,8 @@ export default function EmployeeDetailPage() {
           <EmployeeUsagePanel employeeId={id} />
         </Card>
       )}
+
+      {id && <EmployeeTriggerPanel employeeId={id} />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { components } from '../types/generated/api-types';
+import type { components, operations } from '../types/generated/api-types';
 import { client } from './client';
 import {
   parsePageResponse,
@@ -127,6 +127,16 @@ export type EmployeeUsageSession =
 export type EmployeeUsageDecisionCounts =
   components['schemas']['EmployeeUsageDecisionCountsDto'];
 
+/** GET /api/employees/:id/triggers 一行（R351 定时计划只读视图）。 */
+export type EmployeeTrigger = components['schemas']['EmployeeTriggerDto'];
+
+/** GET /api/employees/:id/runs 一行（R351 员工运行会话）。 */
+export type EmployeeRunItem = components['schemas']['EmployeeRunItemDto'];
+
+/** GET /api/employees/:id/runs 分页响应（data / total / page / pageSize）。 */
+export type EmployeeRunListResponse =
+  components['schemas']['EmployeeRunListResponseDto'];
+
 /**
  * GET /api/employees 查询参数视图模型。
  *
@@ -206,6 +216,26 @@ export const employeesApi = {
   publishVersion: (id: string, vid: string) =>
     client.post<EmployeeVersion>(
       `/employees/${encodeURIComponent(id)}/versions/${encodeURIComponent(vid)}/publish`,
+    ),
+
+  // ─── 员工定时运行可见性（R351，只读）───────────────────────────────────────
+
+  /** GET /api/employees/:id/triggers（ADMIN-only；无触发器返回空数组）。 */
+  getEmployeeTriggers: (id: string) =>
+    client.get<EmployeeTrigger[]>(
+      `/employees/${encodeURIComponent(id)}/triggers`,
+    ),
+
+  /** GET /api/employees/:id/runs?page&pageSize（ADMIN-only；默认 20 / 上限 100）。 */
+  getEmployeeRuns: (
+    id: string,
+    params: NonNullable<
+      operations['EmployeeController_getRuns']['parameters']['query']
+    > = {},
+  ) =>
+    client.get<EmployeeRunListResponse>(
+      `/employees/${encodeURIComponent(id)}/runs`,
+      { params },
     ),
 
   // ─── 员工授权管理（Phase 1 切片 2，D-42 收窄模型）─────────────────────────

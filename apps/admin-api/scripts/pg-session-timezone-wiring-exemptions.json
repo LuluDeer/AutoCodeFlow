@@ -291,6 +291,16 @@
       "file": "apps/admin-api/test/employee-grant-request-batch-decision-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R350 授权申请批量审批真 PG 夹具：独立 schema（egbd_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/employee_grant*/users/audit_logs 行；断言批量审批与审计，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-trigger-visibility-real-pg.helpers.ts",
+      "kind": "test-fixture",
+      "reason": "R351 员工定时运行可见性真 PG 夹具 helper：独立 schema（etrg_*）自建 admin/ds 连接池，只做 schema/DDL 与 seed，不写生产数据、不依赖会话时区。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-trigger-visibility-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R351 员工定时运行可见性真 PG 夹具：独立 schema（etrg_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/employee_trigger/agent_session/agent_thread 行；断言只读查询隔离，不写 business/naive 时间列，会话时区不影响结论。"
     }
   ]
 }

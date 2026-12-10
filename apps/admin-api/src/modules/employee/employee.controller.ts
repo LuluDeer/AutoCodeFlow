@@ -28,6 +28,7 @@ import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeService } from "./employee.service";
 import { EmployeeVersionService } from "./employee-version.service";
 import { EmployeeUsageService } from "./employee-usage.service";
+import { EmployeeTriggerVisibilityService } from "./employee-trigger-visibility.service";
 import {
   CreateEmployeeDto,
   UpdateEmployeeDto,
@@ -51,6 +52,11 @@ import {
   EmployeeUsageQueryDto,
   EmployeeUsageResponseDto,
 } from "./dto/employee-usage.dto";
+import {
+  EmployeeRunListQueryDto,
+  EmployeeRunListResponseDto,
+  EmployeeTriggerDto,
+} from "./dto/employee-trigger-visibility.dto";
 
 /** 导出使用情况 CSV 的审计动作（读行为，与授权导出同一口径；best-effort 写审计）。 */
 const EMPLOYEE_USAGE_EXPORT_AUDIT_ACTION = "employee.usage.export";
@@ -74,6 +80,7 @@ export class EmployeeController {
     private readonly employeeService: EmployeeService,
     private readonly versionService: EmployeeVersionService,
     private readonly usageService: EmployeeUsageService,
+    private readonly triggerVisibilityService: EmployeeTriggerVisibilityService,
     /**
      * 导出审计写入口（@Optional：既有定位参数单测不用改；缺席时导出照常返回，
      * 只在响应头标 `X-Audit-Recorded: 0`，与授权盘点导出同一口径）。
@@ -144,6 +151,30 @@ export class EmployeeController {
       limit: query.limit,
       from: query.from,
       to: query.to,
+    });
+  }
+
+  @Get(":id/triggers")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "触发器配置列表" })
+  @ApiOkResponse({ type: [EmployeeTriggerDto] })
+  async getTriggers(
+    @Param("id", ParseUuidShapePipe) id: string,
+  ): Promise<EmployeeTriggerDto[]> {
+    return this.triggerVisibilityService.listTriggers(id);
+  }
+
+  @Get(":id/runs")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "会话列表" })
+  @ApiOkResponse({ type: EmployeeRunListResponseDto })
+  async getRuns(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Query() query: EmployeeRunListQueryDto,
+  ): Promise<EmployeeRunListResponseDto> {
+    return this.triggerVisibilityService.listRuns(id, {
+      page: query.page,
+      pageSize: query.pageSize,
     });
   }
 

@@ -2597,6 +2597,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 会话列表 */
+        get: operations["EmployeeController_getRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 触发器配置列表 */
+        get: operations["EmployeeController_getTriggers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/usage": {
         parameters: {
             query?: never;
@@ -9026,6 +9060,52 @@ export interface components {
             title?: string | null;
             /** Format: date-time */
             updatedAt: string;
+        };
+        EmployeeRunItemDto: {
+            /**
+             * Format: date-time
+             * @description 会话创建时间（agent_sessions.createdAt，ISO 时间串）
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description 线程最近活跃时间（agent_thread.last_active_at，ISO 时间串）
+             */
+            lastActiveAt?: string | null;
+            /** @description 会话 ID（agent_sessions.id，uuid） */
+            sessionId: string;
+            /** @description 会话状态（agent_sessions.status） */
+            status: string;
+            /** @description 会话线程 ID（agent_thread.id，uuid） */
+            threadId: string;
+            /** @description 会话标题（agent_sessions.title） */
+            title?: string | null;
+            /** @description 'user:<id>' / 'cron:<name>' / 'event:<type>'（触发来源） */
+            triggerSource: string;
+        };
+        EmployeeRunListResponseDto: {
+            /** @description 会话列表 */
+            data: components["schemas"]["EmployeeRunItemDto"][];
+            /** @description 回显的页码。 */
+            page: number;
+            /** @description 回显的每页条数。 */
+            pageSize: number;
+            total: number;
+        };
+        EmployeeTriggerDto: {
+            /** @description cron 表达式 */
+            cronExpression: string;
+            enabled: boolean;
+            /** Format: uuid */
+            id: string;
+            /** @description 触发器类型（Phase 0 仅 cron） */
+            kind: string;
+            /** Format: date-time */
+            lastRunAt?: string | null;
+            /** Format: date-time */
+            nextRunAt?: string | null;
+            /** @description IANA 时区，例如 Asia/Shanghai */
+            timezone: string;
         };
         EmployeeUsageDecisionCountsDto: {
             /** @description 允许（allow）决策条数 */
@@ -17398,6 +17478,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_getRuns: {
+        parameters: {
+            query?: {
+                /** @description 页码，默认 1 */
+                page?: number;
+                /** @description 每页条数（限制在 1..100） */
+                pageSize?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeRunListResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_getTriggers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTriggerDto"][];
                 };
             };
         };

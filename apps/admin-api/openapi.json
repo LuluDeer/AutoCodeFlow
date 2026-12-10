@@ -8599,6 +8599,133 @@
         ],
         "type": "object"
       },
+      "EmployeeRunItemDto": {
+        "properties": {
+          "createdAt": {
+            "description": "会话创建时间（agent_sessions.createdAt，ISO 时间串）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Session creation time (agent_sessions.createdAt, ISO timestamp)"
+          },
+          "lastActiveAt": {
+            "description": "线程最近活跃时间（agent_thread.last_active_at，ISO 时间串）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Thread last active time (agent_thread.last_active_at, ISO timestamp)"
+          },
+          "sessionId": {
+            "description": "会话 ID（agent_sessions.id，uuid）",
+            "type": "string",
+            "x-i18n-en": "Session ID (agent_sessions.id, uuid)"
+          },
+          "status": {
+            "description": "会话状态（agent_sessions.status）",
+            "type": "string",
+            "x-i18n-en": "Session status (agent_sessions.status)"
+          },
+          "threadId": {
+            "description": "会话线程 ID（agent_thread.id，uuid）",
+            "type": "string",
+            "x-i18n-en": "Session thread ID (agent_thread.id, uuid)"
+          },
+          "title": {
+            "description": "会话标题（agent_sessions.title）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Session title (agent_sessions.title)"
+          },
+          "triggerSource": {
+            "description": "'user:<id>' / 'cron:<name>' / 'event:<type>'（触发来源）",
+            "type": "string",
+            "x-i18n-en": "'user:<id>' / 'cron:<name>' / 'event:<type>' (trigger source)"
+          }
+        },
+        "required": [
+          "sessionId",
+          "threadId",
+          "status",
+          "triggerSource",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeRunListResponseDto": {
+        "properties": {
+          "data": {
+            "description": "会话列表",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeRunItemDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Session list"
+          },
+          "page": {
+            "description": "回显的页码。",
+            "type": "number",
+            "x-i18n-en": "Echoed page number."
+          },
+          "pageSize": {
+            "description": "回显的每页条数。",
+            "type": "number",
+            "x-i18n-en": "Echoed page size."
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeTriggerDto": {
+        "properties": {
+          "cronExpression": {
+            "description": "cron 表达式",
+            "type": "string",
+            "x-i18n-en": "Cron expression"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "触发器类型（Phase 0 仅 cron）",
+            "type": "string",
+            "x-i18n-en": "Trigger type (Phase 0 only supports cron)"
+          },
+          "lastRunAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "nextRunAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "timezone": {
+            "description": "IANA 时区，例如 Asia/Shanghai",
+            "type": "string",
+            "x-i18n-en": "IANA time zone, e.g. Asia/Shanghai"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "cronExpression",
+          "timezone",
+          "enabled"
+        ],
+        "type": "object"
+      },
       "EmployeeUsageDecisionCountsDto": {
         "properties": {
           "allow": {
@@ -28212,6 +28339,112 @@
         ],
         "x-i18n-en": {
           "summary": "Write a private memory visible only to the current user"
+        }
+      }
+    },
+    "/employees/{id}/runs": {
+      "get": {
+        "operationId": "EmployeeController_getRuns",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "页码，默认 1",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Page number, default 1"
+          },
+          {
+            "description": "每页条数（限制在 1..100）",
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Items per page (clamped to 1..100)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeRunListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "会话列表",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Session list"
+        }
+      }
+    },
+    "/employees/{id}/triggers": {
+      "get": {
+        "operationId": "EmployeeController_getTriggers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EmployeeTriggerDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "触发器配置列表",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Trigger configuration list"
         }
       }
     },

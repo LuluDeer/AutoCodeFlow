@@ -447,6 +447,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > [employee-grant-experience-v2.md](employee-grant-experience-v2.md)——员工目录按名称/岗位
 > 搜索；ADMIN 对授权申请多选批量批准/拒绝（逐条独立事务、可部分成功），补 R347 之后的
 > 日常运营效率。
+>
+> **M12（2026-12-10）**：定时运行可见性切片「员工定时运行可见性 v1」契约见
+> [employee-trigger-visibility-v1.md](employee-trigger-visibility-v1.md)——员工详情页
+> 显示定时计划与最近 `employee_run` 运行记录（只读）；把已实现的调度器变成可运营、可观测
+> 的能力。
 
 **范围**
 
