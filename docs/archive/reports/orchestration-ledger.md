@@ -3045,8 +3045,8 @@
 - 输入：R355 团队记忆可审批/可查看，但 `withPrivateMemoryContext` 只注入 private 段；契约 `docs/plan/team-memory-context-v1.md`（lead 冻结，program M17）。
 - 实现：`private-memory-context.ts` 抽出通用 `renderMemorySection`；新增 team 段（600 tokens/20 行/单条 200 字符）与可选 `listTeam` 端口；private 段后按剩余预算追加 team，端口缺失/无权限/抛错/空只保留已有文本；AgentModule 装配 `memory.listTeam(...,false,...)`。
 - 测试：`private-memory-context.spec.ts` 覆盖顺序/预算/截断/端口缺失/抛错/无主体；runtime wiring 覆盖 AgentModule 参数；定向 2 套件 60/60；verifier 在独立快照 62/62 + 两刀反假绿（去掉 listTeam 注入 → 5 红、AgentModule listTeam 恒空 → 1 红）。
-- 验证：`make check` 4 文件 **5/5 PASS**；admin-api typecheck/typecheck:specs exit 0；check:size-caps 通过；无 API/DB/UI。
-- 未完成/边界：工作区同时有 19+ 个非 R356 外部改动与另一 `check:precommit` 进程，未跑全量 jest/guards chain，不能声称 146/146；本轮最高证据为第 2 级（字符串组装/端口契约）与 verifier 快照反假绿；无浏览器。
+- 验证：`make check` 4 文件 **5/5 PASS**；admin-api typecheck/typecheck:specs exit 0；check:size-caps 通过；全量 `npm test`（默认 workers）**774 suites passed / 5 skipped，11973 tests passed / 16 skipped / 59.318s**；`test:guards:chain` **146/146 / 484.2s**；check:precommit 4/4。无 API/DB/UI。
+- 边界：`jest --runInBand` 两次因 4GB/8GB heap OOM（环境限制、非断言失败）；最高证据第 2 级（字符串组装/端口契约）；未证明真 PG/Nest team 注入链路（契约不新增）与真实 LLM；无浏览器。
 
 ## 5. 模块后续队列（滚动维护）
 

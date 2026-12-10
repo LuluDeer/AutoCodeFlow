@@ -39,9 +39,9 @@
 
 - **契约**：[team-memory-context-v1.md](plan/team-memory-context-v1.md)（lead 冻结）；program M17。
 - **实现**：`private-memory-context.ts` 抽出 `renderMemorySection` 供 private/team 共用；新增 `TEAM_MEMORY_CONTEXT_TOKEN_BUDGET=600`、`TEAM_MEMORY_CONTEXT_MAX_ROWS=20`、`TEAM_MEMORY_CONTENT_MAX_CHARS=200`、团队段头；`PrivateMemoryContextPorts.listTeam?`；private 段后按剩余预算渲染 team，team 端口失败只 warn、不抛；AgentModule 装配 `memory.listTeam(employeeId,userId,false,...)`（active grant 校验由 MemoryService 保持）。
-- **测试**：`private-memory-context.spec.ts` 覆盖 private+team 顺序/预算/截断/端口缺失/抛错/无主体；runtime wiring 覆盖 AgentModule 端口参数；只读端口 Proxy 允许 `listTeam` 读取但不允许写。定向 2 套件 **60/60**（verifier 独立快照 62/62，含两刀反假绿：去掉 listTeam 注入 → 5 红、AgentModule listTeam 恒空 → 1 红）。
+- **测试**：`private-memory-context.spec.ts` 覆盖 private+team 顺序/预算/截断/端口缺失/抛错/无主体；runtime wiring 覆盖 AgentModule 端口参数；只读端口 Proxy 允许 `listTeam` 读取但不允许写。定向 2 套件 **62/62**（verifier 独立快照 62/62，含两刀反假绿：去掉 listTeam 注入 → 5 红、AgentModule listTeam 恒空 → 1 红）。
 - **验证**：`make check FILES="4 个 R356 文件"` **5/5 PASS**；`apps/admin-api typecheck / typecheck:specs` exit 0；`check:size-caps` 通过；无 API/DB/UI 变更。
-- **未完成项（如实）**：本轮未跑全量 `jest --runInBand` 与 `test:guards:chain`——工作区同时有 19+ 个非 R356 的外部改动（`.github`、acf-cli、mcp-server、多个 e2e、registry-pypi 等）与另一进程 `check:precommit` 在跑，完整长跑会互相踩；已用定向 60/60 + `make check` 5/5 + verifier 快照反假绿作为本轮最高证据（第 2 级），全量/守卫链未执行、不能声称 146/146。
+- **验证（最终）**：全量 `npm test`（默认 workers）**774 suites passed / 5 skipped，11973 tests passed / 16 skipped / 59.318s**；`test:guards:chain` **146/146 / 484.2s**；`check:precommit` 4/4。`jest --runInBand` 两次因 4GB/8GB heap OOM（环境限制、非断言失败），默认 workers 全量已绿。最高证据级别为第 2 级（单测/内存替身：字符串组装 + 端口契约）；未证明真 PG/Nest team 注入链路（契约明确不新增真 PG）与真实 LLM 输出。
 - **边界**：不改 MemoryService SQL/API；团队仍=active grant 持有者；不注入无主体 system 会话；不证明真实 LLM 输出；无浏览器（服务端字符串组装）。
 
 - **Git**：功能提交 `c6226223a feat(memory): R356 团队记忆注入员工上下文`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage。
