@@ -16,12 +16,22 @@ import {
 import { Employee } from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
+import { EmployeeGrantRequest } from "./entities/employee-grant-request.entity";
 import { EmployeeThreadService } from "./employee-thread.service";
 import { evaluateQuota, hasQuotaRule, parseQuota } from "./employee-quota.util";
-import { EmployeeDeskStartSessionRequestDto } from "./dto/employee-desk.dto";
+import {
+  EmployeeDeskStartSessionRequestDto,
+  EmployeeDeskCapabilityDto,
+} from "./dto/employee-desk.dto";
+import {
+  EmployeeDirectoryItemDto,
+  EmployeeDirectoryListDto,
+} from "./dto/employee-grant-request.dto";
 
 /** 工位列表默认/上限分页（§2.2A：默认 50、上限 100）。 */
 const DESK_DEFAULT_PAGE_SIZE = 50;
+/** R347 目录默认页大小（§2.1 A-2：默认 20、上限 100）。 */
+const DIRECTORY_DEFAULT_PAGE_SIZE = 20;
 const MAX_PROMPT_LENGTH = 4000;
 const MAX_TITLE_LENGTH = 120;
 /** 缺省标题里 prompt 截取长度（§2.2B-7：前 40 字）。 */
@@ -218,6 +228,126 @@ export class EmployeeDeskService {
       }
       return a.name.localeCompare(b.name);
     });
+
+    const total = items.length;
+    const start = (page - 1) * pageSize;
+    return {
+      data: items.slice(start, start + pageSize),
+      total,
+      page,
+      pageSize,
+    };
+  }
+
+  /**
+   * `GET /api/employee-desk/directory`（R347 §2.1 A-2）：已发布员工目录。
+   *
+   * 口径与工位一致：员工 `status='published'` 且 `current_version_id` 指向的版本
+   * 仍为 `published`。每行附当前用户维度的 `grantState`（granted/pending/none）与
+   * `pendingRequestId`；**只查当前用户自己的** grant/申请，不泄露他人。
+   *
+   * 集合查询：员工 → 版本 → 能力 label → grant → pending 申请，逐项一次 `IN`
+   * 批量回填（无 N+1）。分页默认 20、上限 100。
+   */
+  async listDirectory(
+    user: AuthUser,
+    opts: { page?: number; pageSize?: number } = {},
+  ): Promise<EmployeeDirectoryListDto> {
+    const page = clampPage(opts.page);
+    const pageSize = clampPageSize(opts.pageSize, DIRECTORY_DEFAULT_PAGE_SIZE);
+
+    const employees = await this.employeeRepo.find({
+      where: { status: "published" },
+    });
+    const versions =
+      employees.length > 0
+        ? await this.versionRepo.find({
+            where: { employeeId: In(employees.map((e) => e.id)) },
+          })
+        : [];
+    const versionById = new Map(versions.map((v) => [v.id, v]));
+
+    const viable = employees.filter((employee) => {
+      if (!employee.currentVersionId) return false;
+      return versionById.get(employee.currentVersionId)?.status === "published";
+    });
+    const employeeIds = viable.map((e) => e.id);
+
+    const [grants, pendingRequests, capabilities] = await Promise.all([
+      employeeIds.length > 0
+        ? this.grantRepo.find({
+            where: {
+              userId: user.id,
+              principalKind: "user",
+              status: "active",
+              employeeId: In(employeeIds),
+            },
+          })
+        : Promise.resolve([]),
+      employeeIds.length > 0
+        ? this.employeeRepo.manager.getRepository(EmployeeGrantRequest).find({
+            where: {
+              userId: user.id,
+              status: "pending",
+              employeeId: In(employeeIds),
+            },
+          })
+        : Promise.resolve([]),
+      employeeIds.length > 0
+        ? this.capabilityRepo.find({
+            where: {
+              key: In([
+                ...new Set(
+                  viable.flatMap((employee) => {
+                    const version = versionById.get(employee.currentVersionId!);
+                    return version?.capabilitySet ?? [];
+                  }),
+                ),
+              ]),
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const now = Date.now();
+    const grantByEmployee = new Map<string, EmployeeGrant>();
+    for (const grant of grants) {
+      if (!grant.expiryAt || grant.expiryAt.getTime() > now) {
+        grantByEmployee.set(grant.employeeId, grant);
+      }
+    }
+    const pendingByEmployee = new Map<string, EmployeeGrantRequest>();
+    for (const request of pendingRequests) {
+      const existing = pendingByEmployee.get(request.employeeId);
+      if (!existing || request.requestedAt > existing.requestedAt) {
+        pendingByEmployee.set(request.employeeId, request);
+      }
+    }
+    const labelByKey = new Map(capabilities.map((c) => [c.key, c.label]));
+
+    const items: EmployeeDirectoryItemDto[] = viable.map((employee) => {
+      const version = versionById.get(employee.currentVersionId!)!;
+      const pending = pendingByEmployee.get(employee.id);
+      const granted = grantByEmployee.has(employee.id);
+      const capabilityDtos: EmployeeDeskCapabilityDto[] = (
+        version.capabilitySet ?? []
+      ).map((key) => ({ key, label: labelByKey.get(key) ?? key }));
+      return {
+        employeeId: employee.id,
+        name: employee.name,
+        title: employee.title,
+        avatar: employee.avatar,
+        currentVersion: {
+          id: version.id,
+          version: version.version,
+          publishedAt: version.publishedAt,
+        },
+        capabilities: capabilityDtos,
+        grantState: granted ? "granted" : pending ? "pending" : "none",
+        pendingRequestId: pending ? pending.id : null,
+      };
+    });
+    items.sort((a, b) => a.name.localeCompare(b.name));
 
     const total = items.length;
     const start = (page - 1) * pageSize;

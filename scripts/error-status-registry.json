@@ -1172,6 +1172,18 @@
           "status": 409
         },
         {
+          "code": "EMPLOYEE_GRANT_REQUEST_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_GRANT_REQUEST_NOT_PENDING",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRANT_REQUEST_PENDING",
+          "status": 409
+        },
+        {
           "code": "EMPLOYEE_NO_EFFECTIVE_CAPABILITY",
           "status": 403
         },

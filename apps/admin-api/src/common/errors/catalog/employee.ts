@@ -47,6 +47,31 @@ export const EMPLOYEE_CODES = {
     zh: "员工 {{employeeId}} 与用户 {{userId}} 已存在生效授权",
     en: "An active grant already exists for employee {{employeeId}} and user {{userId}}",
   },
+  /**
+   * R347 员工授权申请 v1（§2.1 A-2）：同一员工 × 用户已有 pending 申请。
+   */
+  EMPLOYEE_GRANT_REQUEST_PENDING: {
+    status: 409,
+    zh: "员工 {{employeeId}} 已有待审批的授权申请",
+    en: "A pending employee grant request already exists for employee {{employeeId}}",
+  },
+  /**
+   * R347 员工授权申请 v1（§2.1 A-3）：审批/拒绝的目标申请不存在。
+   */
+  EMPLOYEE_GRANT_REQUEST_NOT_FOUND: {
+    status: 404,
+    zh: "员工授权申请 {{requestId}} 不存在",
+    en: "Employee grant request {{requestId}} not found",
+  },
+  /**
+   * R347 员工授权申请 v1（§2.1 A-3）：申请已被决定（approved/rejected），
+   * 不能重复审批。
+   */
+  EMPLOYEE_GRANT_REQUEST_NOT_PENDING: {
+    status: 409,
+    zh: "员工授权申请 {{requestId}} 不是待审批状态（当前：{{status}}）",
+    en: "Employee grant request {{requestId}} is not pending (current: {{status}})",
+  },
   EMPLOYEE_GRANT_NOT_FOUND: {
     status: 404,
     zh: "员工授权 {{grantId}} 不存在",

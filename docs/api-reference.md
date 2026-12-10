@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 362 个操作，覆盖 311 个路径。
+共 369 个操作，覆盖 318 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1608,8 +1608,15 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
 | GET | `/employee-desk` | 我的可用员工列表 |
+| POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
 | GET | `/employee-desk/{employeeId}/sessions` | 我的该员工会话历史 |
 | POST | `/employee-desk/{employeeId}/sessions` | 以员工身份发起会话 |
+| GET | `/employee-desk/access-requests` | 我的员工授权申请列表 |
+| GET | `/employee-desk/directory` | 已发布员工目录（含我的申请/授权状态） |
+| GET | `/employee-grant-requests` | 员工授权申请队列（status 过滤，requestedAt 倒序） |
+| POST | `/employee-grant-requests/{id}/approve` | 批准授权申请（幂等复用既有 active grant） |
+| POST | `/employee-grant-requests/{id}/reject` | 拒绝授权申请（仅 pending 可拒） |
+| GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |
 | GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |

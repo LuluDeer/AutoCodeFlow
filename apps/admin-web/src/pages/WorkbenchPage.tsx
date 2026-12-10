@@ -18,6 +18,7 @@ import { PageCanvas } from '../components/ui/page-kit';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
 import EmployeeMemoryDrawer from '../components/workbench/EmployeeMemoryDrawer';
+import EmployeeDirectoryDrawer from '../components/workbench/EmployeeDirectoryDrawer';
 import DesktopAgentStrip from '../components/workbench/DesktopAgentStrip';
 import type { EmployeeDeskItem } from '../api/employee-desk';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -118,6 +119,8 @@ export default function WorkbenchPage() {
   const [restoredAnchor, setRestoredAnchor] = useState<WorkbenchAnchor | null>(() => readWorkbenchAnchor());
   // 员工记忆中心 v1：null = 抽屉关闭；打开时持有目标员工（不参与员工会话主路径）。
   const [memoryEmployee, setMemoryEmployee] = useState<EmployeeDeskItem | null>(null);
+  // 员工授权申请 v1：工作台根级「发现员工」抽屉开关（员工会话主路径不变）。
+  const [directoryOpen, setDirectoryOpen] = useState(false);
 
   // Lazy forward of session.reset: the form hook must run first (it computes
   // the commit anchor needed by the session hook).
@@ -300,6 +303,7 @@ export default function WorkbenchPage() {
       onRetryHistory={desk.retryHistory}
       onRestoreSession={desk.restoreEmployeeSession}
       onOpenMemory={setMemoryEmployee}
+      onOpenDiscover={() => setDirectoryOpen(true)}
     />
   );
 
@@ -378,6 +382,10 @@ export default function WorkbenchPage() {
         employee={memoryEmployee}
         open={memoryEmployee !== null}
         onClose={() => setMemoryEmployee(null)}
+      />
+      <EmployeeDirectoryDrawer
+        open={directoryOpen}
+        onClose={() => setDirectoryOpen(false)}
       />
     </div>
   );

@@ -7725,6 +7725,410 @@
         ],
         "type": "object"
       },
+      "EmployeeDirectoryItemDto": {
+        "properties": {
+          "avatar": {
+            "description": "岗位头像 URL",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position avatar URL"
+          },
+          "capabilities": {
+            "description": "员工当前版本能力（未做 grant 收窄）",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDeskCapabilityDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Capabilities of the employee's current version (no grant narrowing applied)"
+          },
+          "currentVersion": {
+            "$ref": "#/components/schemas/EmployeeDeskCurrentVersionDto"
+          },
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "grantState": {
+            "description": "当前用户对该员工的状态：已授权 / 待审批 / 可申请",
+            "enum": [
+              "granted",
+              "pending",
+              "none"
+            ],
+            "type": "string",
+            "x-i18n-en": "Current user's state for this employee: granted / pending / eligible"
+          },
+          "name": {
+            "description": "员工名",
+            "type": "string",
+            "x-i18n-en": "Employee name"
+          },
+          "pendingRequestId": {
+            "description": "当前用户该员工 pending 申请 id；grantState != pending 时为 null",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Current user's pending request id for this employee; null unless grantState = pending"
+          },
+          "title": {
+            "description": "岗位头衔",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position title"
+          }
+        },
+        "required": [
+          "employeeId",
+          "name",
+          "currentVersion",
+          "capabilities",
+          "grantState"
+        ],
+        "type": "object"
+      },
+      "EmployeeDirectoryListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDirectoryItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestApproveResponseDto": {
+        "properties": {
+          "decidedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "grantId": {
+            "description": "批准的授权 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Approved grant ID (uuid)"
+          },
+          "id": {
+            "description": "申请 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Request ID (uuid)"
+          },
+          "status": {
+            "enum": [
+              "approved"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "grantId",
+          "decidedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestCreateDto": {
+        "properties": {
+          "reason": {
+            "description": "申请理由（可选，≤500 字）",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Request reason (optional, max 500 characters)"
+          }
+        },
+        "type": "object"
+      },
+      "EmployeeGrantRequestDecisionDto": {
+        "properties": {
+          "note": {
+            "description": "决定备注（可选，≤500 字）",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Decision note (optional, max 500 characters)"
+          }
+        },
+        "type": "object"
+      },
+      "EmployeeGrantRequestItemDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "decidedBy": {
+            "description": "决定人用户名",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Decider username"
+          },
+          "decisionNote": {
+            "description": "管理员决定备注",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Admin decision note"
+          },
+          "email": {
+            "description": "申请人邮箱",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Applicant email"
+          },
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "employeeName": {
+            "description": "员工名",
+            "type": "string",
+            "x-i18n-en": "Employee name"
+          },
+          "grantId": {
+            "description": "批准生成的 grant id（rejected/pending 为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Grant id created by approval (null for rejected/pending)"
+          },
+          "id": {
+            "description": "申请 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Request ID (uuid)"
+          },
+          "reason": {
+            "description": "申请理由",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Request reason"
+          },
+          "requestedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "userId": {
+            "description": "申请人 user id",
+            "type": "number",
+            "x-i18n-en": "Applicant user id"
+          },
+          "username": {
+            "description": "申请人用户名",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Applicant username"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "employeeName",
+          "userId",
+          "status",
+          "requestedAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeGrantRequestItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestMineItemDto": {
+        "properties": {
+          "decidedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "decisionNote": {
+            "description": "管理员决定备注",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Admin decision note"
+          },
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "employeeName": {
+            "description": "员工名",
+            "type": "string",
+            "x-i18n-en": "Employee name"
+          },
+          "id": {
+            "description": "申请 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Request ID (uuid)"
+          },
+          "reason": {
+            "description": "申请理由",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Request reason"
+          },
+          "requestedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "employeeName",
+          "status",
+          "requestedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestMineListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeGrantRequestMineItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestRejectResponseDto": {
+        "properties": {
+          "decidedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "申请 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Request ID (uuid)"
+          },
+          "status": {
+            "enum": [
+              "rejected"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "decidedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestResponseDto": {
+        "properties": {
+          "id": {
+            "description": "申请 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Request ID (uuid)"
+          },
+          "requestedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "description": "申请状态",
+            "enum": [
+              "pending"
+            ],
+            "type": "string",
+            "x-i18n-en": "Request status"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "requestedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestSummaryDto": {
+        "properties": {
+          "pending": {
+            "description": "pending 申请数",
+            "type": "number",
+            "x-i18n-en": "Number of pending requests"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "type": "object"
+      },
       "EmployeeGrantResponseDto": {
         "properties": {
           "capabilitySubset": {
@@ -26383,6 +26787,157 @@
         }
       }
     },
+    "/employee-desk/access-requests": {
+      "get": {
+        "operationId": "EmployeeDeskController_listMyAccessRequests",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantRequestMineListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的员工授权申请列表",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "My employee grant requests"
+        }
+      }
+    },
+    "/employee-desk/directory": {
+      "get": {
+        "operationId": "EmployeeDeskController_listDirectory",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDirectoryListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "已发布员工目录（含我的申请/授权状态）",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Published employee directory (with my request/grant state)"
+        }
+      }
+    },
+    "/employee-desk/{employeeId}/access-requests": {
+      "post": {
+        "operationId": "EmployeeDeskController_createAccessRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeGrantRequestCreateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantRequestResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "申请开通员工授权",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Request employee grant access"
+        }
+      }
+    },
     "/employee-desk/{employeeId}/sessions": {
       "get": {
         "operationId": "EmployeeDeskController_listHistory",
@@ -26486,6 +27041,200 @@
         ],
         "x-i18n-en": {
           "summary": "Start a session on behalf of the employee"
+        }
+      }
+    },
+    "/employee-grant-requests": {
+      "get": {
+        "operationId": "EmployeeGrantRequestController_list",
+        "parameters": [
+          {
+            "description": "状态过滤；缺省返回全部",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "approved",
+                "rejected"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Status filter; returns all when omitted"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantRequestListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "员工授权申请队列（status 过滤，requestedAt 倒序）",
+        "tags": [
+          "EmployeeGrantRequest"
+        ],
+        "x-i18n-en": {
+          "summary": "Employee grant request queue (status filter, requestedAt descending)"
+        }
+      }
+    },
+    "/employee-grant-requests/summary": {
+      "get": {
+        "operationId": "EmployeeGrantRequestController_summary",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantRequestSummaryDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "待审批申请数（员工列表页角标）",
+        "tags": [
+          "EmployeeGrantRequest"
+        ],
+        "x-i18n-en": {
+          "summary": "Pending request count (badge on employee list page)"
+        }
+      }
+    },
+    "/employee-grant-requests/{id}/approve": {
+      "post": {
+        "operationId": "EmployeeGrantRequestController_approve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeGrantRequestDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantRequestApproveResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "批准授权申请（幂等复用既有 active grant）",
+        "tags": [
+          "EmployeeGrantRequest"
+        ],
+        "x-i18n-en": {
+          "summary": "Approve a grant request (idempotently reuses an existing active grant)"
+        }
+      }
+    },
+    "/employee-grant-requests/{id}/reject": {
+      "post": {
+        "operationId": "EmployeeGrantRequestController_reject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeGrantRequestDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantRequestRejectResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "拒绝授权申请（仅 pending 可拒）",
+        "tags": [
+          "EmployeeGrantRequest"
+        ],
+        "x-i18n-en": {
+          "summary": "Reject a grant request (only pending requests can be rejected)"
         }
       }
     },

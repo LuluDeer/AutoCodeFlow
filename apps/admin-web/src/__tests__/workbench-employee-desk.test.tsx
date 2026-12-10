@@ -297,7 +297,7 @@ describe('工作台「我的员工」入口', () => {
     expect(startEmployeeSession).not.toHaveBeenCalled();
   });
 
-  it('空列表不渲染员工区', async () => {
+  it('空列表仍渲染「发现员工」入口（授权申请 v1）', async () => {
     vi.mocked(fetchEmployeeDesk).mockReset().mockResolvedValue({
       data: [],
       total: 0,
@@ -308,16 +308,18 @@ describe('工作台「我的员工」入口', () => {
     await renderPage();
 
     await waitFor(() => expect(fetchEmployeeDesk).toHaveBeenCalled());
-    expect(screen.queryByTestId('workbench-employees')).toBeNull();
+    expect(screen.getByTestId('workbench-employees')).toBeTruthy();
+    expect(screen.getByTestId('workbench-employee-discover')).toBeTruthy();
   });
 
-  it('desk 读取失败 ⇒ 员工区不渲染，通用路径不受影响', async () => {
+  it('desk 读取失败 ⇒ 员工区仍保留发现入口，通用路径不受影响', async () => {
     vi.mocked(fetchEmployeeDesk).mockReset().mockRejectedValue(new Error('injected 500') as never);
 
     await renderPage();
 
     await waitFor(() => expect(fetchEmployeeDesk).toHaveBeenCalled());
-    expect(screen.queryByTestId('workbench-employees')).toBeNull();
+    expect(screen.getByTestId('workbench-employees')).toBeTruthy();
+    expect(screen.getByTestId('workbench-employee-discover')).toBeTruthy();
 
     // 通用提交仍走 chat-sessions，不碰员工端点。
     await submitPrompt('普通提问');

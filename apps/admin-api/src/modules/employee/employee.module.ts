@@ -5,6 +5,7 @@ import { Employee } from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeTrigger } from "./entities/employee-trigger.entity";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
+import { EmployeeGrantRequest } from "./entities/employee-grant-request.entity";
 import { AuditAction } from "./entities/audit-action.entity";
 import { AgentThread } from "./entities/agent-thread.entity";
 import { Capability } from "../capability/entities/capability.entity";
@@ -15,6 +16,8 @@ import { EmployeeRunService } from "./trigger/employee-run.service";
 import { EmployeeController } from "./employee.controller";
 import { EmployeeGrantController } from "./employee-grant.controller";
 import { EmployeeGrantService } from "./employee-grant.service";
+import { EmployeeGrantRequestController } from "./employee-grant-request.controller";
+import { EmployeeGrantRequestService } from "./employee-grant-request.service";
 import { EmployeeGrantExpiryService } from "./employee-grant-expiry.service";
 import { EmployeeEvaluationService } from "./evaluation/employee-evaluation.service";
 import { EmployeeThreadService } from "./employee-thread.service";
@@ -42,6 +45,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
       EmployeeVersion,
       EmployeeTrigger,
       EmployeeGrant,
+      EmployeeGrantRequest,
       AuditAction,
       AgentThread,
       Capability,
@@ -54,12 +58,14 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
   controllers: [
     EmployeeController,
     EmployeeGrantController,
+    EmployeeGrantRequestController,
     EmployeeDeskController,
   ],
   providers: [
     EmployeeService,
     EmployeeVersionService,
     EmployeeGrantService,
+    EmployeeGrantRequestService,
     EmployeeGrantExpiryService,
     EmployeeThreadService,
     EmployeeThreadSweepService,
@@ -73,6 +79,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeService,
     EmployeeVersionService,
     EmployeeGrantService,
+    EmployeeGrantRequestService,
     EmployeeThreadService,
     EmployeeEvaluationService,
     EmployeeTriggerService,

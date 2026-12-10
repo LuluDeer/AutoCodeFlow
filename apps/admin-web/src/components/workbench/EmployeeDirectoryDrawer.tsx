@@ -1,0 +1,459 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Avatar, Button, Drawer, Empty, Input, Modal, Spin, Tag, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
+import {
+  fetchEmployeeDirectory,
+  fetchMyGrantRequests,
+  requestEmployeeGrant,
+  type EmployeeDirectoryItemDto,
+  type EmployeeGrantRequestCreateDto,
+  type EmployeeGrantRequestMineItemDto,
+} from '../../api/employee-desk';
+import { useIsMobile } from '../../hooks/useIsMobile';
+import { showApiError } from '../../utils/error';
+import { formatDateTime } from '../../utils/timeFormat';
+import { message } from '../../utils/toast';
+
+const PAGE_SIZE = 20;
+const MY_REQUESTS_SIZE = 5;
+const MAX_REASON_LENGTH = 500;
+
+type LoadState = 'loading' | 'ready' | 'error';
+
+/** grantState → 词条。逐分支字面量调用，避免动态 t(key) 触发 i18n 缺键守卫。 */
+function grantStateLabel(
+  t: (key: string) => string,
+  state: EmployeeDirectoryItemDto['grantState'],
+): string {
+  switch (state) {
+    case 'granted':
+      return t('workbench.employeeDiscover.granted');
+    case 'pending':
+      return t('workbench.employeeDiscover.pending');
+    default:
+      return t('workbench.employeeDiscover.none');
+  }
+}
+
+function grantStateColor(state: EmployeeDirectoryItemDto['grantState']): string {
+  if (state === 'granted') return 'green';
+  if (state === 'pending') return 'orange';
+  return 'default';
+}
+
+/** 我的申请状态 → 词条（同样逐分支字面量）。 */
+function myRequestStatusLabel(
+  t: (key: string) => string,
+  status: EmployeeGrantRequestMineItemDto['status'],
+): string {
+  switch (status) {
+    case 'approved':
+      return t('workbench.employeeDiscover.status.approved');
+    case 'rejected':
+      return t('workbench.employeeDiscover.status.rejected');
+    default:
+      return t('workbench.employeeDiscover.status.pending');
+  }
+}
+
+function myRequestStatusColor(status: EmployeeGrantRequestMineItemDto['status']): string {
+  if (status === 'approved') return 'green';
+  if (status === 'rejected') return 'red';
+  return 'orange';
+}
+
+function DirectoryRow({
+  item,
+  onApply,
+}: {
+  item: EmployeeDirectoryItemDto;
+  onApply: (item: EmployeeDirectoryItemDto) => void;
+}) {
+  const { t } = useTranslation();
+  const initial = item.name?.trim().charAt(0) ?? '?';
+  return (
+    <div
+      data-testid="employee-directory-row"
+      data-employee-id={item.employeeId}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+        padding: '10px 0',
+        borderBottom: '1px solid var(--border-subtle, #f0f0f0)',
+      }}
+    >
+      <Avatar src={item.avatar ?? undefined} size={40}>
+        {initial}
+      </Avatar>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 600 }}>{item.name}</div>
+        <div style={{ fontSize: 12, color: 'var(--text-secondary, #888)' }}>
+          {item.title ? <span>{item.title} · </span> : null}
+          <span>
+            {t('workbench.employees.capabilities', {
+              count: item.capabilities?.length ?? 0,
+            })}
+          </span>
+        </div>
+      </div>
+      <span data-testid="employee-directory-status" data-grant-state={item.grantState}>
+        <Tag color={grantStateColor(item.grantState)}>
+          {grantStateLabel(t, item.grantState)}
+        </Tag>
+      </span>
+      {item.grantState === 'none' ? (
+        <Button
+          type="primary"
+          size="small"
+          data-testid="employee-directory-apply"
+          onClick={() => onApply(item)}
+        >
+          {t('workbench.employeeDiscover.apply')}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function MyRequestRow({ item }: { item: EmployeeGrantRequestMineItemDto }) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="employee-directory-my-request"
+      style={{
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 8,
+        padding: '6px 0',
+        borderBottom: '1px solid var(--border-subtle, #f0f0f0)',
+      }}
+    >
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div>{item.employeeName}</div>
+        <div style={{ fontSize: 12, color: 'var(--text-secondary, #888)' }}>
+          {formatDateTime(item.requestedAt)}
+        </div>
+        {item.decisionNote ? (
+          <div
+            data-testid="employee-directory-my-request-note"
+            style={{ fontSize: 12, color: 'var(--text-secondary, #888)' }}
+          >
+            {t('workbench.employeeDiscover.decisionNote', { note: item.decisionNote })}
+          </div>
+        ) : null}
+      </div>
+      <span data-testid="employee-directory-my-request-status" data-status={item.status}>
+        <Tag color={myRequestStatusColor(item.status)}>{myRequestStatusLabel(t, item.status)}</Tag>
+      </span>
+    </div>
+  );
+}
+
+function ApplyReasonModal({
+  open,
+  reason,
+  submitting,
+  onReasonChange,
+  onCancel,
+  onSubmit,
+}: {
+  open: boolean;
+  reason: string;
+  submitting: boolean;
+  onReasonChange: (value: string) => void;
+  onCancel: () => void;
+  onSubmit: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Modal
+      open={open}
+      title={t('workbench.employeeDiscover.apply')}
+      onCancel={onCancel}
+      destroyOnHidden
+      mask={{ closable: !submitting }}
+      footer={[
+        <Button
+          key="cancel"
+          data-testid="employee-directory-apply-cancel"
+          disabled={submitting}
+          onClick={onCancel}
+        >
+          {t('workbench.employeeDiscover.cancel')}
+        </Button>,
+        <Button
+          key="ok"
+          type="primary"
+          loading={submitting}
+          data-testid="employee-directory-apply-confirm"
+          onClick={onSubmit}
+        >
+          {t('workbench.employeeDiscover.applyConfirm')}
+        </Button>,
+      ]}
+    >
+      <div style={{ marginBottom: 8 }}>{t('workbench.employeeDiscover.reason')}</div>
+      <Input.TextArea
+        data-testid="employee-directory-reason"
+        aria-label={t('workbench.employeeDiscover.reason')}
+        placeholder={t('workbench.employeeDiscover.reasonPlaceholder')}
+        maxLength={MAX_REASON_LENGTH}
+        showCount
+        rows={4}
+        value={reason}
+        onChange={(event) => onReasonChange(event.target.value)}
+      />
+    </Modal>
+  );
+}
+
+export interface EmployeeDirectoryDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  /** 申请成功后的外部通知（例如页面侧刷新入口）；不参与抽屉内部列表刷新。 */
+  onChanged?: () => void;
+}
+
+/**
+ * 员工授权申请 v1 · 用户端「发现员工」抽屉（契约 §2.2 B-1）。
+ *
+ * - 打开即加载目录第 1 页（20/页）：已发布员工 + 当前用户的 grantState；
+ * - 可申请（none）行 → 填可选理由（≤500，trim 空不传）→ 提交申请；
+ *   成功后该行变「待审批」、toast、刷新；失败 showApiError 且保留弹窗；
+ * - 底部「我的申请」最近 5 条（employeeName/status/requestedAt/decisionNote），
+ *   只展示本人申请，不显示任何 UUID 或他人申请。
+ */
+export default function EmployeeDirectoryDrawer({
+  open,
+  onClose,
+  onChanged,
+}: EmployeeDirectoryDrawerProps) {
+  const { t } = useTranslation();
+  const isMobile = useIsMobile();
+
+  const [items, setItems] = useState<EmployeeDirectoryItemDto[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [state, setState] = useState<LoadState>('loading');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [applyTarget, setApplyTarget] = useState<EmployeeDirectoryItemDto | null>(null);
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const [myItems, setMyItems] = useState<EmployeeGrantRequestMineItemDto[]>([]);
+  const [myState, setMyState] = useState<LoadState>('loading');
+
+  const seqRef = useRef(0);
+  const mySeqRef = useRef(0);
+
+  const loadFirstPage = useCallback(() => {
+    const seq = ++seqRef.current;
+    setState('loading');
+    void fetchEmployeeDirectory({ page: 1, pageSize: PAGE_SIZE })
+      .then((result) => {
+        if (seq !== seqRef.current) return;
+        setItems(result.data ?? []);
+        setTotal(result.total ?? 0);
+        setPage(result.page ?? 1);
+        setState('ready');
+      })
+      .catch(() => {
+        if (seq !== seqRef.current) return;
+        setState('error');
+      });
+  }, []);
+
+  const loadMyRequests = useCallback(() => {
+    const seq = ++mySeqRef.current;
+    setMyState('loading');
+    void fetchMyGrantRequests({ page: 1, pageSize: MY_REQUESTS_SIZE })
+      .then((result) => {
+        if (seq !== mySeqRef.current) return;
+        setMyItems(result.data ?? []);
+        setMyState('ready');
+      })
+      .catch(() => {
+        if (seq !== mySeqRef.current) return;
+        setMyState('error');
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    // 关闭 / 重开时让在途响应失效，避免旧数据落进新一屏。
+    seqRef.current += 1;
+    mySeqRef.current += 1;
+    setApplyTarget(null);
+    setReason('');
+    setSubmitting(false);
+    loadFirstPage();
+    loadMyRequests();
+    return () => {
+      seqRef.current += 1;
+      mySeqRef.current += 1;
+    };
+  }, [open, loadFirstPage, loadMyRequests]);
+
+  const loadMore = () => {
+    if (state !== 'ready' || loadingMore || items.length >= total) return;
+    const seq = seqRef.current;
+    const nextPage = page + 1;
+    setLoadingMore(true);
+    void fetchEmployeeDirectory({ page: nextPage, pageSize: PAGE_SIZE })
+      .then((result) => {
+        if (seq !== seqRef.current) return;
+        setItems((prev) => [...prev, ...(result.data ?? [])]);
+        setTotal(result.total ?? 0);
+        setPage(result.page ?? nextPage);
+      })
+      .catch((error: unknown) => {
+        if (seq !== seqRef.current) return;
+        showApiError(error, t('workbench.employeeDiscover.error'));
+      })
+      .finally(() => setLoadingMore(false));
+  };
+
+  const closeApply = () => {
+    if (submitting) return;
+    setApplyTarget(null);
+    setReason('');
+  };
+
+  const submitApply = () => {
+    if (!applyTarget || submitting) return;
+    const trimmed = reason.trim();
+    // 契约：reason 可选；trim 后为空不传字段（不是传空串）。
+    const body: EmployeeGrantRequestCreateDto = trimmed ? { reason: trimmed } : {};
+    setSubmitting(true);
+    void requestEmployeeGrant(applyTarget.employeeId, body)
+      .then(() => {
+        message.success(t('workbench.employeeDiscover.applied'));
+        setApplyTarget(null);
+        setReason('');
+        loadFirstPage();
+        loadMyRequests();
+        onChanged?.();
+      })
+      .catch((error: unknown) => {
+        // 失败保留弹窗与已填理由，用户可直接改后重试。
+        showApiError(error, t('workbench.employeeDiscover.applyFail'));
+      })
+      .finally(() => setSubmitting(false));
+  };
+
+  const renderDirectory = () => {
+    if (state === 'loading') {
+      return (
+        <div
+          data-testid="employee-directory-loading"
+          role="status"
+          aria-live="polite"
+          style={{ padding: '24px 8px', textAlign: 'center' }}
+        >
+          <Spin />
+          <div style={{ marginTop: 8 }}>{t('workbench.employeeDiscover.loading')}</div>
+        </div>
+      );
+    }
+    if (state === 'error') {
+      return (
+        <div data-testid="employee-directory-error" style={{ padding: '24px 8px', textAlign: 'center' }}>
+          <div style={{ marginBottom: 8 }}>{t('workbench.employeeDiscover.error')}</div>
+          <Button data-testid="employee-directory-retry" onClick={loadFirstPage}>
+            {t('workbench.employeeDiscover.retry')}
+          </Button>
+        </div>
+      );
+    }
+    if (items.length === 0) {
+      return (
+        <Empty
+          data-testid="employee-directory-empty"
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={t('workbench.employeeDiscover.empty')}
+        />
+      );
+    }
+    return (
+      <>
+        {items.map((item) => (
+          <DirectoryRow key={item.employeeId} item={item} onApply={setApplyTarget} />
+        ))}
+        {items.length < total ? (
+          <div style={{ textAlign: 'center', padding: '12px 0' }}>
+            <Button data-testid="employee-directory-load-more" loading={loadingMore} onClick={loadMore}>
+              {t('workbench.employeeDiscover.loadMore')}
+            </Button>
+          </div>
+        ) : null}
+      </>
+    );
+  };
+
+  const renderMyRequests = () => {
+    if (myState === 'loading') {
+      return <div data-testid="employee-directory-my-requests-loading">{t('workbench.employeeDiscover.loading')}</div>;
+    }
+    if (myState === 'error') {
+      return (
+        <div data-testid="employee-directory-my-requests-error">
+          <span>{t('workbench.employeeDiscover.myRequestsError')}</span>
+          <Button
+            type="link"
+            size="small"
+            data-testid="employee-directory-my-requests-retry"
+            onClick={loadMyRequests}
+          >
+            {t('workbench.employeeDiscover.retry')}
+          </Button>
+        </div>
+      );
+    }
+    if (myItems.length === 0) {
+      return <div data-testid="employee-directory-my-requests-empty">{t('workbench.employeeDiscover.myRequestsEmpty')}</div>;
+    }
+    return myItems.map((item) => <MyRequestRow key={item.id} item={item} />);
+  };
+
+  return (
+    <Drawer
+      rootClassName="cxwb-employee-directory-drawer"
+      open={open}
+      onClose={onClose}
+      title={t('workbench.employeeDiscover.title')}
+      size={isMobile ? '100%' : 560}
+      destroyOnHidden
+    >
+      <div data-testid="employee-directory-drawer">
+        <Typography.Paragraph type="secondary">
+          {t('workbench.employeeDiscover.desc')}
+        </Typography.Paragraph>
+        {renderDirectory()}
+
+        <div
+          data-testid="employee-directory-my-requests"
+          style={{
+            marginTop: 24,
+            paddingTop: 12,
+            borderTop: '1px solid var(--border-color, #e5e5e5)',
+          }}
+        >
+          <div className="cxwb-group-label" style={{ marginBottom: 8 }}>
+            <span>{t('workbench.employeeDiscover.myRequests')}</span>
+          </div>
+          {renderMyRequests()}
+        </div>
+      </div>
+
+      <ApplyReasonModal
+        open={applyTarget !== null}
+        reason={reason}
+        submitting={submitting}
+        onReasonChange={setReason}
+        onCancel={closeApply}
+        onSubmit={submitApply}
+      />
+    </Drawer>
+  );
+}

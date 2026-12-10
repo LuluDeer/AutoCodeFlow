@@ -2269,6 +2269,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-desk/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 我的员工授权申请列表 */
+        get: operations["EmployeeDeskController_listMyAccessRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 已发布员工目录（含我的申请/授权状态） */
+        get: operations["EmployeeDeskController_listDirectory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/{employeeId}/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 申请开通员工授权 */
+        post: operations["EmployeeDeskController_createAccessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-desk/{employeeId}/sessions": {
         parameters: {
             query?: never;
@@ -2281,6 +2332,74 @@ export interface paths {
         put?: never;
         /** 以员工身份发起会话 */
         post: operations["EmployeeDeskController_startSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-grant-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 员工授权申请队列（status 过滤，requestedAt 倒序） */
+        get: operations["EmployeeGrantRequestController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-grant-requests/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 待审批申请数（员工列表页角标） */
+        get: operations["EmployeeGrantRequestController_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-grant-requests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批准授权申请（幂等复用既有 active grant） */
+        post: operations["EmployeeGrantRequestController_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-grant-requests/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 拒绝授权申请（仅 pending 可拒） */
+        post: operations["EmployeeGrantRequestController_reject"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8589,6 +8708,133 @@ export interface components {
             title?: string | null;
             /** Format: date-time */
             updatedAt: string;
+        };
+        EmployeeDirectoryItemDto: {
+            /** @description 岗位头像 URL */
+            avatar?: string | null;
+            /** @description 员工当前版本能力（未做 grant 收窄） */
+            capabilities: components["schemas"]["EmployeeDeskCapabilityDto"][];
+            currentVersion: components["schemas"]["EmployeeDeskCurrentVersionDto"];
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /**
+             * @description 当前用户对该员工的状态：已授权 / 待审批 / 可申请
+             * @enum {string}
+             */
+            grantState: "granted" | "pending" | "none";
+            /** @description 员工名 */
+            name: string;
+            /** @description 当前用户该员工 pending 申请 id；grantState != pending 时为 null */
+            pendingRequestId?: string | null;
+            /** @description 岗位头衔 */
+            title?: string | null;
+        };
+        EmployeeDirectoryListDto: {
+            data: components["schemas"]["EmployeeDirectoryItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeGrantRequestApproveResponseDto: {
+            /** Format: date-time */
+            decidedAt: string;
+            /** @description 批准的授权 ID（uuid） */
+            grantId: string;
+            /** @description 申请 ID（uuid） */
+            id: string;
+            /** @enum {string} */
+            status: "approved";
+        };
+        EmployeeGrantRequestCreateDto: {
+            /** @description 申请理由（可选，≤500 字） */
+            reason?: string;
+        };
+        EmployeeGrantRequestDecisionDto: {
+            /** @description 决定备注（可选，≤500 字） */
+            note?: string;
+        };
+        EmployeeGrantRequestItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            /** @description 决定人用户名 */
+            decidedBy?: string | null;
+            /** @description 管理员决定备注 */
+            decisionNote?: string | null;
+            /** @description 申请人邮箱 */
+            email?: string | null;
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /** @description 员工名 */
+            employeeName: string;
+            /** @description 批准生成的 grant id（rejected/pending 为 null） */
+            grantId?: string | null;
+            /** @description 申请 ID（uuid） */
+            id: string;
+            /** @description 申请理由 */
+            reason?: string | null;
+            /** Format: date-time */
+            requestedAt: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected";
+            /** @description 申请人 user id */
+            userId: number;
+            /** @description 申请人用户名 */
+            username?: string | null;
+        };
+        EmployeeGrantRequestListDto: {
+            data: components["schemas"]["EmployeeGrantRequestItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeGrantRequestMineItemDto: {
+            /** Format: date-time */
+            decidedAt?: string | null;
+            /** @description 管理员决定备注 */
+            decisionNote?: string | null;
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /** @description 员工名 */
+            employeeName: string;
+            /** @description 申请 ID（uuid） */
+            id: string;
+            /** @description 申请理由 */
+            reason?: string | null;
+            /** Format: date-time */
+            requestedAt: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected";
+        };
+        EmployeeGrantRequestMineListDto: {
+            data: components["schemas"]["EmployeeGrantRequestMineItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeGrantRequestRejectResponseDto: {
+            /** Format: date-time */
+            decidedAt: string;
+            /** @description 申请 ID（uuid） */
+            id: string;
+            /** @enum {string} */
+            status: "rejected";
+        };
+        EmployeeGrantRequestResponseDto: {
+            /** @description 申请 ID（uuid） */
+            id: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * @description 申请状态
+             * @enum {string}
+             */
+            status: "pending";
+        };
+        EmployeeGrantRequestSummaryDto: {
+            /** @description pending 申请数 */
+            pending: number;
         };
         EmployeeGrantResponseDto: {
             /** @description 能力收窄子集 */
@@ -16478,6 +16724,75 @@ export interface operations {
             };
         };
     };
+    EmployeeDeskController_listMyAccessRequests: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantRequestMineListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_listDirectory: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDirectoryListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_createAccessRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeGrantRequestCreateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantRequestResponseDto"];
+                };
+            };
+        };
+    };
     EmployeeDeskController_listHistory: {
         parameters: {
             query?: {
@@ -16523,6 +16838,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeDeskSessionStartedDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantRequestController_list: {
+        parameters: {
+            query?: {
+                /** @description 状态过滤；缺省返回全部 */
+                status?: "pending" | "approved" | "rejected";
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantRequestListDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantRequestController_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantRequestSummaryDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantRequestController_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeGrantRequestDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantRequestApproveResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantRequestController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeGrantRequestDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantRequestRejectResponseDto"];
                 };
             };
         };

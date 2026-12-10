@@ -70,7 +70,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 `writeApprovalAudit("deployment.reject", …)` 这类透传包装，**允许跨行**）。判据始终是"扫到的必须进表格"，
 不是"认了函数名就放行"。**代码里新增一个 action 而文档没同步，守卫会红**（反向不校验——文档可以记录历史动作）。
 
-共 **114** 个 action / **21** 个域（2026-10-29 补：此前扫描器只认 `action: "…"`，executor 那三个高危操作的
+共 **117** 个 action / **21** 个域（2026-10-29 补：此前扫描器只认 `action: "…"`，executor 那三个高危操作的
 调用点——`auditHighRisk("executor.rotate_token" | "executor.delete" | "executor.install_cmd_viewed", …)`——
 一条都扫不到，于是「代码 73 / 表格 74」长期差一条、守卫照样绿；现在认第二个入口，两边应当**相等**。
 同轮还补了 camelCase：正则此前只认小写，5 个 camelCase action 一直是盲区）。
@@ -92,7 +92,7 @@ audit_logs 上有 BEFORE UPDATE OR DELETE 触发器 → RAISE EXCEPTION
 | `config` | `config.create` · `config.delete` · `config.update` |
 | `deployment` | `deployment.approve` · `deployment.cancel` · `deployment.delete` · `deployment.reject` · `deployment.rollback` · `deployment.stop` |
 | `executor` | `executor.cleanup_skipped` · `executor.delete` · `executor.install_cmd_viewed` · `executor.rotate_token` |
-| `employee` | `employee.archive` · `employee.create` · `employee.grant.batch_create` · `employee.grant.batch_revoke` · `employee.grant.create` · `employee.grant.expire` · `employee.grant.quota.updated` · `employee.grant.revoke` · `employee.memory.create` · `employee.memory.delete` · `employee.run` · `employee.session.start` · `employee.usage.export` · `employee.version.publish` |
+| `employee` | `employee.archive` · `employee.create` · `employee.grant.batch_create` · `employee.grant.batch_revoke` · `employee.grant.create` · `employee.grant.expire` · `employee.grant.quota.updated` · `employee.grant.request.approve` · `employee.grant.request.create` · `employee.grant.request.reject` · `employee.grant.revoke` · `employee.memory.create` · `employee.memory.delete` · `employee.run` · `employee.session.start` · `employee.usage.export` · `employee.version.publish` |
 | `im_identity` | `im_identity.bind` |
 | `member` | `member.grant` · `member.revoke` · `member.update` |
 | `notification` | `notification.channel.update` · `notification.silence.create` · `notification.silence.delete` · `notification.silenced` |

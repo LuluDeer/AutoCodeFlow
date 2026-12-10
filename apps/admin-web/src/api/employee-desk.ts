@@ -38,6 +38,34 @@ export type EmployeeDeskSessionList =
   components['schemas']['EmployeeDeskSessionListDto'];
 
 /**
+ * GET /api/employee-desk/directory 一行：已发布员工 + 当前用户视角的授权状态。
+ * `grantState` 只会是 granted（已开通）/ pending（待审批）/ none（可申请）；
+ * `pendingRequestId` 仅 pending 时有值。目录不返回任何他人的 grant/申请信息。
+ */
+export type EmployeeDirectoryItemDto =
+  components['schemas']['EmployeeDirectoryItemDto'];
+
+/** GET /api/employee-desk/directory 响应信封：`{ data, total, page, pageSize }`。 */
+export type EmployeeDirectoryListDto =
+  components['schemas']['EmployeeDirectoryListDto'];
+
+/** POST /api/employee-desk/:employeeId/access-requests 请求体（reason 可选，≤500）。 */
+export type EmployeeGrantRequestCreateDto =
+  components['schemas']['EmployeeGrantRequestCreateDto'];
+
+/** POST /api/employee-desk/:employeeId/access-requests 201 回执。 */
+export type EmployeeGrantRequestResponseDto =
+  components['schemas']['EmployeeGrantRequestResponseDto'];
+
+/** GET /api/employee-desk/access-requests 一行：当前用户本人的申请（含决定备注）。 */
+export type EmployeeGrantRequestMineItemDto =
+  components['schemas']['EmployeeGrantRequestMineItemDto'];
+
+/** GET /api/employee-desk/access-requests 响应信封。 */
+export type EmployeeGrantRequestMineListDto =
+  components['schemas']['EmployeeGrantRequestMineListDto'];
+
+/**
  * 我的可用员工列表（GET /api/employee-desk）。
  * 排序 / 过滤由服务端完成；交集为空、未发布、授权过期或已撤销的员工不出现在结果里。
  */
@@ -77,8 +105,50 @@ export function fetchEmployeeSessions(
   );
 }
 
+/**
+ * 已发布员工目录（GET /api/employee-desk/directory）：默认 20/页、上限 100。
+ * 与工位同一发布口径（员工已发布 + 当前版本 published）；只读，不泄露他人申请。
+ */
+export function fetchEmployeeDirectory(params?: {
+  page?: number;
+  pageSize?: number;
+}): Promise<EmployeeDirectoryListDto> {
+  return client.get<EmployeeDirectoryListDto>('/employee-desk/directory', {
+    params,
+  });
+}
+
+/**
+ * 申请开通员工（POST /api/employee-desk/:employeeId/access-requests）。
+ * 服务端闸门：未发布 → EMPLOYEE_NOT_PUBLISHED；已有 active grant →
+ * EMPLOYEE_GRANT_ALREADY_ACTIVE；已有 pending → EMPLOYEE_GRANT_REQUEST_PENDING。
+ */
+export function requestEmployeeGrant(
+  employeeId: string,
+  body: EmployeeGrantRequestCreateDto,
+): Promise<EmployeeGrantRequestResponseDto> {
+  return client.post<EmployeeGrantRequestResponseDto>(
+    `/employee-desk/${encodeURIComponent(employeeId)}/access-requests`,
+    body,
+  );
+}
+
+/** 我的员工开通申请（GET /api/employee-desk/access-requests）：只含本人申请。 */
+export function fetchMyGrantRequests(params?: {
+  page?: number;
+  pageSize?: number;
+}): Promise<EmployeeGrantRequestMineListDto> {
+  return client.get<EmployeeGrantRequestMineListDto>(
+    '/employee-desk/access-requests',
+    { params },
+  );
+}
+
 export const employeeDeskApi = {
   list: fetchEmployeeDesk,
   startSession: startEmployeeSession,
   listSessions: fetchEmployeeSessions,
+  directory: fetchEmployeeDirectory,
+  requestGrant: requestEmployeeGrant,
+  myGrantRequests: fetchMyGrantRequests,
 };

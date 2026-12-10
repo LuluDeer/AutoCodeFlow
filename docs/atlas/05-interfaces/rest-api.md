@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-10 · 对应代码: apps/admin-api/src/modules/*（**48** 个 controller 文件，**39** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-10 · 对应代码: apps/admin-api/src/modules/*（**49** 个 controller 文件，**40** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 346 个操作 / 296 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -101,8 +101,22 @@
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
 | GET | `/employee-desk` | JWT | 我的可用员工（published 员工 + published 版本 + active 授权 + `E∩G` 非空；`lastActiveAt DESC NULLS LAST`；默认 50 上限 100） |
+| GET | `/employee-desk/directory` | JWT | 已发布员工目录（published 员工 + current version published；每行 `grantState=granted\|pending\|none` + `pendingRequestId`；默认 20 上限 100；只读本人 grant/申请） |
+| POST | `/employee-desk/:employeeId/access-requests` | JWT | 申请开通员工授权（`{reason? ≤500}`；未发布 409 `EMPLOYEE_NOT_PUBLISHED` / 已有 active grant 409 `EMPLOYEE_GRANT_ALREADY_ACTIVE` / 已有 pending 409 `EMPLOYEE_GRANT_REQUEST_PENDING`；成功 201 `{id,status:'pending',requestedAt}` + 审计 `employee.grant.request.create`） |
+| GET | `/employee-desk/access-requests` | JWT | 我的员工授权申请列表（含 `employeeName/status/reason/requestedAt/decidedAt/decisionNote`；默认 20 上限 100） |
 | POST | `/employee-desk/:employeeId/sessions` | JWT | 以员工身份开会话（11 步闸门：发布/版本/授权/能力交集；失败按 `EMPLOYEE_NOT_PUBLISHED` 409、`EMPLOYEE_GRANT_MISSING` 403、`EMPLOYEE_NO_EFFECTIVE_CAPABILITY` 403 等码返回） |
 | GET | `/employee-desk/:employeeId/sessions` | JWT | 我的该员工历史会话（不要求当前仍有 grant；默认 20 上限 100） |
+
+## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
+
+ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命周期实体（`employee_grant_request`），批准后桥接并复用/创建 `employee_grant`。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employee-grant-requests` | JWT+ADMIN | 申请队列（`status=pending\|approved\|rejected` 可选；join employee.name + users.username/email；`requestedAt DESC, id DESC`；默认 20 上限 100） |
+| GET | `/employee-grant-requests/summary` | JWT+ADMIN | 待审批数 `{pending:number}`（员工列表页角标） |
+| POST | `/employee-grant-requests/:id/approve` | JWT+ADMIN | 批准（事务锁申请行；404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND` / 非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；复用或创建默认 active grant（subset=[]/quota={}/expiry=null），200 `{id,status:'approved',grantId,decidedAt}`） |
+| POST | `/employee-grant-requests/:id/reject` | JWT+ADMIN | 拒绝（仅 pending；写 `decisionNote`，200 `{id,status:'rejected',decidedAt}`；不建 grant） |
 
 ## Nodes（设备 / 工位节点，[node 模块](../01-apps/admin-api/modules/node.md)）
 

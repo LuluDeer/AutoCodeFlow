@@ -271,6 +271,16 @@
       "file": "apps/admin-api/test/user-offboarding-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R346 离职治理真 PG 夹具：独立 schema（offb_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee_grant/node/agent_thread/audit_logs 行；断言离职四类副作用与审计，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-request-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R347 授权申请真 PG 夹具：独立 schema（egreq_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee/employee_grant/employee_grant_request/audit_logs 行；断言申请状态机与审批建 grant，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-request-real-pg.helpers.ts",
+      "kind": "test-fixture",
+      "reason": "R347 授权申请真 PG 夹具 helper：独立 schema（egreq_*）自建 admin/ds 连接池，只做 schema/DDL 与 seed，不写生产数据、不依赖会话时区。"
     }
   ]
 }

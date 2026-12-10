@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Optional,
   Param,
   Post,
   Query,
@@ -22,6 +23,7 @@ import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeDeskService } from "./employee-desk.service";
+import { EmployeeGrantRequestService } from "./employee-grant-request.service";
 import {
   EmployeeDeskListDto,
   EmployeeDeskListQueryDto,
@@ -30,6 +32,14 @@ import {
   EmployeeDeskStartSessionRequestDto,
   EmployeeDeskSessionsQueryDto,
 } from "./dto/employee-desk.dto";
+import {
+  EmployeeDirectoryListDto,
+  EmployeeDirectoryQueryDto,
+  EmployeeGrantRequestCreateDto,
+  EmployeeGrantRequestMineListDto,
+  EmployeeGrantRequestMineQueryDto,
+  EmployeeGrantRequestResponseDto,
+} from "./dto/employee-grant-request.dto";
 
 /**
  * 员工工位 v1（切片 A）：使用者面向的「我的员工」入口。
@@ -46,7 +56,11 @@ import {
 @Roles(UserRole.ADMIN, UserRole.USER)
 @Controller("employee-desk")
 export class EmployeeDeskController {
-  constructor(private readonly desk: EmployeeDeskService) {}
+  constructor(
+    private readonly desk: EmployeeDeskService,
+    @Optional()
+    private readonly grantRequests?: EmployeeGrantRequestService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: "我的可用员工列表" })
@@ -59,6 +73,43 @@ export class EmployeeDeskController {
       page: query.page,
       pageSize: query.pageSize,
     });
+  }
+
+  @Get("directory")
+  @ApiOperation({ summary: "已发布员工目录（含我的申请/授权状态）" })
+  @ApiOkResponse({ type: EmployeeDirectoryListDto })
+  listDirectory(
+    @Query() query: EmployeeDirectoryQueryDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.desk.listDirectory(user, {
+      page: query.page,
+      pageSize: query.pageSize,
+    });
+  }
+
+  @Get("access-requests")
+  @ApiOperation({ summary: "我的员工授权申请列表" })
+  @ApiOkResponse({ type: EmployeeGrantRequestMineListDto })
+  listMyAccessRequests(
+    @Query() query: EmployeeGrantRequestMineQueryDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.grantRequests!.listMine(user, {
+      page: query.page,
+      pageSize: query.pageSize,
+    });
+  }
+
+  @Post(":employeeId/access-requests")
+  @ApiOperation({ summary: "申请开通员工授权" })
+  @ApiCreatedResponse({ type: EmployeeGrantRequestResponseDto })
+  createAccessRequest(
+    @Param("employeeId", ParseUuidShapePipe) employeeId: string,
+    @Body() dto: EmployeeGrantRequestCreateDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.grantRequests!.create(employeeId, dto, user);
   }
 
   @Post(":employeeId/sessions")

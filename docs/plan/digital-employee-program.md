@@ -432,6 +432,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > [user-offboarding-v1.md](user-offboarding-v1.md)——ADMIN 一次软离职：停用账号 +
 > 撤销全部 active 员工授权 + personal 节点 orphaned + 关闭在途员工线程 + `user.offboard`
 > 审计，账号与审计历史保留。
+>
+> **M9（2026-12-10）**：授权申请切片「员工授权申请 v1」契约见
+> [employee-grant-request-v1.md](employee-grant-request-v1.md)——业务用户发现已发布员工、
+> 提交一次申请，ADMIN 队列批准（建 active grant）/拒绝，申请与决定全留审计；
+> 补上「没有人主动发授权时，用户如何获得员工」的入口。
 
 **范围**
 

@@ -29,6 +29,7 @@ import PageHeader from '../components/PageHeader';
 import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton';
 import StateError from '../components/StateError';
 import CreateEmployeeModal, { type CreateEmployeeValues } from './employee-list/CreateEmployeeModal';
+import EmployeeGrantRequestsEntry from '../components/employee-list/EmployeeGrantRequestsEntry';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 
@@ -217,6 +218,7 @@ export default function EmployeeListPage() {
         description={t('empList.description')}
         extra={
           <>
+            <EmployeeGrantRequestsEntry />
             <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
               {t('empList.refresh')}
             </Button>

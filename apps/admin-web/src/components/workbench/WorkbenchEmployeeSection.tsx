@@ -31,6 +31,8 @@ export interface WorkbenchEmployeeSectionProps {
   onRestoreSession: (sessionId: string) => void;
   /** 打开当前员工的「私人记忆」抽屉（员工工位 v1 · 记忆中心）。 */
   onOpenMemory?: (employee: EmployeeDeskItem) => void;
+  /** 打开「发现员工」抽屉（员工授权申请 v1）：即使我的员工为空也必须可见。 */
+  onOpenDiscover?: () => void;
 }
 
 export default function WorkbenchEmployeeSection({
@@ -42,10 +44,13 @@ export default function WorkbenchEmployeeSection({
   onRetryHistory,
   onRestoreSession,
   onOpenMemory,
+  onOpenDiscover,
 }: WorkbenchEmployeeSectionProps) {
   const { t } = useTranslation();
 
-  if (employees.length === 0) return null;
+  // 没有已授权员工但有「发现员工」入口时仍渲染分组：业务用户正是靠这个入口
+  // 申请第一个员工，不能因为「我的员工」为空把路径藏掉。
+  if (employees.length === 0 && !onOpenDiscover) return null;
 
   const activeEmployee = employees.find((item) => item.employeeId === activeEmployeeId) ?? null;
   const historyTitle = t('workbench.employees.history.title', { name: activeEmployee?.name ?? '' });
@@ -142,6 +147,17 @@ export default function WorkbenchEmployeeSection({
       <div className="cxwb-group-label">
         <span>{t('workbench.employees.title')}</span>
         <span className="cxwb-rail-count">{employees.length}</span>
+        {onOpenDiscover ? (
+          <Button
+            type="link"
+            size="small"
+            data-testid="workbench-employee-discover"
+            onClick={onOpenDiscover}
+            style={{ marginLeft: 'auto', padding: 0 }}
+          >
+            {t('workbench.employeeDiscover.trigger')}
+          </Button>
+        ) : null}
       </div>
       {employees.map((item) => {
         const active = item.employeeId === activeEmployeeId;
