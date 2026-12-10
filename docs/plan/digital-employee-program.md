@@ -408,6 +408,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > [employee-desk-v3.md](employee-desk-v3.md)——用本地 OpenAI 兼容 mock provider 在真栈把
 > ask → 批准 → 重放 → 恰好一次发送走到浏览器级，并收窄屏抽屉开关、员工历史接线、
 > 错误码文案，给使用情况补时间窗与 CSV 导出。
+>
+> **M4（2026-12-10）**：第四个切片「员工配额治理 v1」契约见
+> [employee-quota-v1.md](employee-quota-v1.md)——Q-04 拍板「取最小 + 独立计量」，
+> 把 `employee_grant.quota` 从只存不计量变成 typed 校验 + 开会话闸门 + 工位剩余提示 +
+> 拒绝审计；零新表、零迁移。
 
 **范围**
 

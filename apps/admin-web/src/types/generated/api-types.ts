@@ -7905,10 +7905,8 @@ export interface components {
             principalKind?: "user" | "system";
             /** @description system 主体标识（如 system:schedule）；principalKind=system 时必填 */
             principalRef?: string;
-            /** @description 配额（Phase 1 只存不计量） */
-            quota?: {
-                [key: string]: unknown;
-            };
+            /** @description 配额（三条规则留空即不限） */
+            quota?: components["schemas"]["EmployeeQuotaDto"];
             /** @description 资源级边界（Phase 1 形状 { projects, resources }） */
             scopeJson?: {
                 [key: string]: unknown;
@@ -8411,6 +8409,8 @@ export interface components {
             lastActiveAt?: string | null;
             /** @description 员工名 */
             name: string;
+            /** @description UTC 当日剩余会话数；null = 未配置 dailyRuns（不限） */
+            remainingDailyRuns?: number | null;
             /** @description 该员工 × 当前用户的线程数 */
             threadCount: number;
             /** @description 岗位头衔 */
@@ -8510,10 +8510,8 @@ export interface components {
             principalKind: "user" | "system";
             /** @description system 主体标识；user 主体行为 NULL */
             principalRef?: string | null;
-            /** @description 配额 */
-            quota: {
-                [key: string]: unknown;
-            };
+            /** @description 配额（三条规则留空即不限） */
+            quota: components["schemas"]["EmployeeQuotaDto"];
             /** Format: date-time */
             revokedAt?: string | null;
             /** @description 资源级边界 */
@@ -8558,6 +8556,14 @@ export interface components {
             page: number;
             pageSize: number;
             total: number;
+        };
+        EmployeeQuotaDto: {
+            /** @description UTC 自然日内该员工 × 该用户可创建的会话上限；留空不限 */
+            dailyRuns?: number;
+            /** @description 当前非终态（active/idle）会话数上限；留空不限 */
+            maxActive?: number;
+            /** @description 滚动 30 天内该员工 × 该用户可创建的会话上限；留空不限 */
+            monthlyRuns?: number;
         };
         EmployeeResponseDto: {
             /** @description 岗位头像 URL */

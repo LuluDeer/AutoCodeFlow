@@ -79,6 +79,13 @@ export class EmployeeDeskItemDto {
 
   @ApiPropertyOptional({ nullable: true, type: String, format: "date-time" })
   lastActiveAt: Date | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: Number,
+    description: "UTC 当日剩余会话数；null = 未配置 dailyRuns（不限）",
+  })
+  remainingDailyRuns: number | null;
 }
 
 /** 工位列表信封：裸四键（data/total/page/pageSize）。 */

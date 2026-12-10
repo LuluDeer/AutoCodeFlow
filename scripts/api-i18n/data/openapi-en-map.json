@@ -2390,5 +2390,10 @@
   "窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在": "Window end (ISO 8601 instant or YYYY-MM-DD, inclusive; a date-only value falls on 23:59:59.999 of that day); defaults to now",
   "导出员工使用情况 CSV（时间窗过滤，上限 10000 行，有痕截断）": "Export employee usage as CSV (filtered by time window, capped at 10000 rows, with traceable truncation)",
   "导出行数上限（默认 10000，上限 10000）": "Export row limit (default 10000, max 10000)",
-  "CSV 附件（UTF-8 BOM；表头中文；公式注入已转义）": "CSV attachment (UTF-8 BOM; Chinese headers; formula injection escaped)"
+  "CSV 附件（UTF-8 BOM；表头中文；公式注入已转义）": "CSV attachment (UTF-8 BOM; Chinese headers; formula injection escaped)",
+  "UTC 自然日内该员工 × 该用户可创建的会话上限；留空不限": "Maximum sessions this employee × user may create within a UTC calendar day; empty = unlimited",
+  "滚动 30 天内该员工 × 该用户可创建的会话上限；留空不限": "Maximum sessions this employee × user may create within a rolling 30-day window; empty = unlimited",
+  "当前非终态（active/idle）会话数上限；留空不限": "Maximum number of currently non-terminal (active/idle) sessions; empty = unlimited",
+  "配额（三条规则留空即不限）": "Quota (any of the three rules left empty means unlimited)",
+  "UTC 当日剩余会话数；null = 未配置 dailyRuns（不限）": "Remaining sessions for the current UTC day; null = dailyRuns not configured (unlimited)"
 }

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import {
   Alert,
   DatePicker,
+  Divider,
   Form,
   Input,
   InputNumber,
@@ -32,6 +33,10 @@ interface GrantFormValues {
   resources?: string;
   deviceBinding?: string;
   expiryAt?: Dayjs;
+  /** 以下三条配额规则全部可选；留空 = 该维不限。 */
+  dailyRuns?: number;
+  monthlyRuns?: number;
+  maxActive?: number;
 }
 
 /** 逗号分隔输入 → 去空去重数组（英文逗号；空白视为未填）。 */
@@ -48,11 +53,26 @@ function parseCsv(value?: string): string[] {
 }
 
 /**
+ * 配额输入 → 正整数；空串 / NaN / 非正数一律视为未填（不写进 payload）。
+ */
+function toPositiveInt(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
+  }
+  return null;
+}
+
+/**
  * 创建员工授权弹窗（从 EmployeeGrantsPanel 抽出，控制面板主函数体大小）。
  *
- * 表单只采集 task-12 约定的字段：userId（必填）/ capabilitySubset / scopeJson 的
- * projects+resources / deviceBinding / expiryAt；quota 在 Phase 1 不暴露。
- * 提交前把逗号输入归一为去重数组，并只携带非空字段（后端 DTO 均可选）。
+ * 表单采集 task-12 约定的字段：userId（必填）/ capabilitySubset / scopeJson 的
+ * projects+resources / deviceBinding / expiryAt；另加三条可选配额规则
+ * （dailyRuns / monthlyRuns / maxActive，留空 = 不限）。提交前把逗号输入归一为
+ * 去重数组，只携带非空字段，并且只把有值的配额键写进 quota（后端 DTO 均可选）。
  */
 export default function EmployeeGrantCreateModal({
   open,
@@ -98,6 +118,15 @@ export default function EmployeeGrantCreateModal({
     }
     if (deviceBinding.length > 0) payload.deviceBinding = deviceBinding;
     if (values.expiryAt) payload.expiryAt = values.expiryAt.toISOString();
+
+    // 三条配额规则逐条判空：空串 / NaN / 非正数都不写键（留空 = 不限）。
+    const quota: Record<string, number> = {};
+    for (const rule of ['dailyRuns', 'monthlyRuns', 'maxActive'] as const) {
+      const parsed = toPositiveInt(values[rule]);
+      if (parsed !== null) quota[rule] = parsed;
+    }
+    if (Object.keys(quota).length > 0) payload.quota = quota;
+
     onOk(payload);
   };
 
@@ -166,6 +195,55 @@ export default function EmployeeGrantCreateModal({
             showTime
             style={{ width: '100%' }}
             placeholder={t('empDetail.grants.form.expiryAtPlaceholder')}
+          />
+        </Form.Item>
+
+        <Divider titlePlacement="left" plain>
+          {t('empDetail.grants.form.quotaTitle')}
+        </Divider>
+        <Form.Item name="dailyRuns" label={t('empDetail.grants.form.dailyRuns')}>
+          <InputNumber
+            min={1}
+            max={10000}
+            precision={0}
+            style={{ width: '100%' }}
+            placeholder={t('empDetail.grants.quota.unlimited')}
+          />
+        </Form.Item>
+        <Form.Item
+          name="monthlyRuns"
+          label={t('empDetail.grants.form.monthlyRuns')}
+          dependencies={['dailyRuns']}
+          rules={[
+            {
+              validator: (_rule, value: number | null | undefined) => {
+                const daily = toPositiveInt(form.getFieldValue('dailyRuns'));
+                const monthly = toPositiveInt(value);
+                if (daily !== null && monthly !== null && daily > monthly) {
+                  return Promise.reject(
+                    new Error(t('empDetail.grants.form.quotaInvalid')),
+                  );
+                }
+                return Promise.resolve();
+              },
+            },
+          ]}
+        >
+          <InputNumber
+            min={1}
+            max={100000}
+            precision={0}
+            style={{ width: '100%' }}
+            placeholder={t('empDetail.grants.quota.unlimited')}
+          />
+        </Form.Item>
+        <Form.Item name="maxActive" label={t('empDetail.grants.form.maxActive')}>
+          <InputNumber
+            min={1}
+            max={1000}
+            precision={0}
+            style={{ width: '100%' }}
+            placeholder={t('empDetail.grants.quota.unlimited')}
           />
         </Form.Item>
       </Form>

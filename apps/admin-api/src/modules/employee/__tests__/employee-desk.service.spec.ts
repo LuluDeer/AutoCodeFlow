@@ -1,4 +1,5 @@
 import { EmployeeDeskService } from "../employee-desk.service";
+import { EmployeeThreadService } from "../employee-thread.service";
 import { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 
@@ -28,6 +29,11 @@ interface FakeState {
   grants: any[];
   capabilities: any[];
   threads: any[];
+  /** 配额闸门用量替身：employeeId → {today,last30Days,active}。 */
+  quotaUsage?: Record<
+    string,
+    { today: number; last30Days: number; active: number }
+  >;
 }
 
 function matchWhere(row: any, where: any): boolean {
@@ -117,6 +123,19 @@ function makeService(state: FakeState) {
           agg.set(thread.employeeId, row);
         }
         return agg;
+      },
+    ),
+    aggregateQuotaUsage: jest.fn(
+      async (_userId: number, employeeIds: string[]) => {
+        const usage = new Map<
+          string,
+          { today: number; last30Days: number; active: number }
+        >();
+        for (const id of employeeIds) {
+          const row = state.quotaUsage?.[id];
+          if (row) usage.set(id, row);
+        }
+        return usage;
       },
     ),
   };
@@ -752,5 +771,207 @@ describe("EmployeeDeskService.listHistory", () => {
     expect(threads.listMineForEmployee).toHaveBeenCalledWith("emp-a", 1, {});
     expect(result.total).toBe(1);
     expect(result.pageSize).toBe(20);
+  });
+});
+
+describe("EmployeeDeskService 配额闸门（employee-quota-v1 §3.2 A-3）", () => {
+  it("dailyRuns 越界 → 429 detail 四件套 + 零 session/thread/消息 + 审计 quota_exceeded", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = { dailyRuns: 1 };
+    state.quotaUsage = { "emp-a": { today: 1, last30Days: 1, active: 1 } };
+    const { service, sessions, threads, stream, audit } = makeService(state);
+
+    await expect(
+      service.startSession("emp-a", { prompt: "hi" }, USER1),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_QUOTA_EXCEEDED",
+      params: expect.objectContaining({
+        employeeId: "emp-a",
+        layer: "grant",
+        rule: "dailyRuns",
+        used: 1,
+        limit: 1,
+        resetsAt: expect.any(String),
+      }),
+    });
+    expect(threads.aggregateQuotaUsage).toHaveBeenCalledWith(1, ["emp-a"]);
+    expect(sessions.create).not.toHaveBeenCalled();
+    expect(threads.createForSession).not.toHaveBeenCalled();
+    expect(stream.sendMessageAndResume).not.toHaveBeenCalled();
+    expect(audit.log).toHaveBeenCalledTimes(1);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "employee.session.start",
+        detail: expect.objectContaining({
+          action: "employee.session.start",
+          result: "quota_exceeded",
+          rule: "dailyRuns",
+          used: 1,
+          limit: 1,
+        }),
+      }),
+    );
+  });
+
+  it("dailyRuns=2, monthlyRuns=1：第二次由 monthlyRuns 绑定（独立计量、取最小）", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = {
+      dailyRuns: 2,
+      monthlyRuns: 1,
+    };
+    state.quotaUsage = { "emp-a": { today: 1, last30Days: 2, active: 1 } };
+    const { service, sessions, audit } = makeService(state);
+
+    await expect(
+      service.startSession("emp-a", { prompt: "hi" }, USER1),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_QUOTA_EXCEEDED",
+      params: expect.objectContaining({
+        rule: "monthlyRuns",
+        used: 2,
+        limit: 1,
+        resetsAt: null,
+      }),
+    });
+    expect(sessions.create).not.toHaveBeenCalled();
+    expect(audit.log.mock.calls[0][0].detail).toMatchObject({
+      rule: "monthlyRuns",
+      result: "quota_exceeded",
+    });
+  });
+
+  it("空 quota {}：两次开会话都成功，闸门完全不查库（老数据逐字兼容）", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = {};
+    const { service, sessions, threads } = makeService(state);
+
+    await service.startSession("emp-a", { prompt: "hi" }, USER1);
+    await service.startSession("emp-a", { prompt: "again" }, USER1);
+
+    expect(sessions.create).toHaveBeenCalledTimes(2);
+    expect(threads.createForSession).toHaveBeenCalledTimes(2);
+    expect(threads.aggregateQuotaUsage).not.toHaveBeenCalled();
+  });
+
+  it("审计失败只 warn，不阻塞 429（best-effort）", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = { dailyRuns: 1 };
+    state.quotaUsage = { "emp-a": { today: 1, last30Days: 1, active: 0 } };
+    const { service, audit } = makeService(state);
+    audit.log.mockRejectedValueOnce(new Error("audit down"));
+    const warn = jest
+      .spyOn(service["logger"], "warn")
+      .mockImplementation(() => undefined);
+    try {
+      await expect(
+        service.startSession("emp-a", { prompt: "hi" }, USER1),
+      ).rejects.toMatchObject({ errorCode: "EMPLOYEE_QUOTA_EXCEEDED" });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe("EmployeeDeskService.listDesk 配额读面", () => {
+  it("remainingDailyRuns = limit - today；不限为 null；用尽夹到 0", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = { dailyRuns: 5 };
+    state.quotaUsage = { "emp-a": { today: 2, last30Days: 9, active: 1 } };
+    const { service } = makeService(state);
+
+    const first = await service.listDesk(USER1, {});
+    expect(
+      first.data.find((i) => i.employeeId === "emp-a")?.remainingDailyRuns,
+    ).toBe(3);
+    expect(
+      first.data.find((i) => i.employeeId === "emp-b")?.remainingDailyRuns,
+    ).toBeNull();
+
+    state.quotaUsage = { "emp-a": { today: 7, last30Days: 9, active: 1 } };
+    const second = await makeService(state).service.listDesk(USER1, {});
+    expect(
+      second.data.find((i) => i.employeeId === "emp-a")?.remainingDailyRuns,
+    ).toBe(0);
+  });
+});
+
+describe("EmployeeThreadService.aggregateQuotaUsage（一条 IN 查询 + 内存分桶）", () => {
+  it("today/last30Days/active 三桶独立；closed 不算 active；老 active 仍占槽；空集合不查库", async () => {
+    const now = new Date("2026-12-10T14:54:35.000Z");
+    const rows = [
+      {
+        employeeId: "emp-a",
+        userId: 1,
+        principalKind: "user",
+        status: "active",
+        createdAt: new Date("2026-12-10T01:00:00.000Z"),
+      },
+      {
+        employeeId: "emp-a",
+        userId: 1,
+        principalKind: "user",
+        status: "closed",
+        createdAt: new Date("2026-12-10T02:00:00.000Z"),
+      },
+      {
+        employeeId: "emp-a",
+        userId: 1,
+        principalKind: "user",
+        status: "idle",
+        createdAt: new Date("2026-11-20T00:00:00.000Z"),
+      },
+      {
+        employeeId: "emp-a",
+        userId: 1,
+        principalKind: "user",
+        status: "active",
+        createdAt: new Date("2026-10-01T00:00:00.000Z"),
+      },
+      {
+        employeeId: "emp-b",
+        userId: 1,
+        principalKind: "user",
+        status: "active",
+        createdAt: new Date("2026-12-10T03:00:00.000Z"),
+      },
+      {
+        employeeId: "emp-c",
+        userId: 1,
+        principalKind: "user",
+        status: "active",
+        createdAt: new Date("2026-12-10T03:00:00.000Z"),
+      },
+    ];
+    const find = jest.fn(async ({ where }: any) =>
+      rows.filter(
+        (r) =>
+          where.employeeId._value.includes(r.employeeId) &&
+          r.userId === where.userId &&
+          r.principalKind === where.principalKind,
+      ),
+    );
+    const service = new EmployeeThreadService(
+      { find } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    const usage = await service.aggregateQuotaUsage(1, ["emp-a", "emp-b"], now);
+
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(usage.get("emp-a")).toEqual({
+      today: 2,
+      last30Days: 3,
+      active: 3,
+    });
+    expect(usage.get("emp-b")).toEqual({
+      today: 1,
+      last30Days: 1,
+      active: 1,
+    });
+    expect(usage.has("emp-c")).toBe(false);
+    expect(await service.aggregateQuotaUsage(1, [], now)).toEqual(new Map());
+    expect(find).toHaveBeenCalledTimes(1);
   });
 });

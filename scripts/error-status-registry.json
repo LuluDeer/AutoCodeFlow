@@ -1148,6 +1148,10 @@
           "status": 400
         },
         {
+          "code": "EMPLOYEE_GRANT_MISSING",
+          "status": 403
+        },
+        {
           "code": "EMPLOYEE_GRANT_NOT_ACTIVE",
           "status": 409
         },
@@ -1160,8 +1164,20 @@
           "status": 409
         },
         {
+          "code": "EMPLOYEE_NO_EFFECTIVE_CAPABILITY",
+          "status": 403
+        },
+        {
           "code": "EMPLOYEE_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "EMPLOYEE_NOT_PUBLISHED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_QUOTA_EXCEEDED",
+          "status": 429
         },
         {
           "code": "EMPLOYEE_VERSION_NOT_DRAFT",

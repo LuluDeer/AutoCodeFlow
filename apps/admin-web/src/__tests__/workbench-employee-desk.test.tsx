@@ -66,6 +66,7 @@ const EMPLOYEE = {
   grant: { id: 'grant-1', expiresAt: null },
   capabilities: [{ key: 'report.daily', label: '日报生成' }],
   threadCount: 2,
+  remainingDailyRuns: 5,
   lastActiveAt: '2026-12-10T08:00:00.000Z',
 } as const;
 
@@ -182,6 +183,33 @@ describe('工作台「我的员工」入口', () => {
     expect(row.textContent).toContain('财务小美');
     expect(row.textContent).toContain('财务');
     expect(screen.getByTestId('workbench-employee-capabilities').textContent).toBe('1 项能力');
+  });
+
+  it('员工行显示「今日剩余 N 次」，取自 remainingDailyRuns 而非 threadCount', async () => {
+    await renderPage();
+
+    const row = await screen.findByTestId('workbench-rail-employee');
+    expect(screen.getByTestId('workbench-employee-remaining').textContent).toBe('今日剩余 5 次');
+    // fixture 的 threadCount=2：若拿它冒充剩余次数，上面的断言必然失败。
+    expect(row.textContent).toContain('今日剩余 5 次');
+  });
+
+  it('remainingDailyRuns 为 null / undefined 时不渲染剩余次数', async () => {
+    vi.mocked(fetchEmployeeDesk).mockReset().mockResolvedValue({
+      data: [
+        { ...EMPLOYEE, employeeId: 'emp-null', remainingDailyRuns: null },
+        { ...EMPLOYEE, employeeId: 'emp-undefined', remainingDailyRuns: undefined },
+      ],
+      total: 2,
+      page: 1,
+      pageSize: 50,
+    } as never);
+
+    await renderPage();
+
+    expect(await screen.findAllByTestId('workbench-rail-employee')).toHaveLength(2);
+    expect(screen.queryByTestId('workbench-employee-remaining')).toBeNull();
+    expect(screen.queryByText(/今日剩余/)).toBeNull();
   });
 
   it('点击员工行进入草稿态：出现对话 chip，且不发任何建会话请求', async () => {

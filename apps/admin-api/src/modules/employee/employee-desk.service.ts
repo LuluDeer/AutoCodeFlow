@@ -17,6 +17,7 @@ import { Employee } from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { EmployeeThreadService } from "./employee-thread.service";
+import { evaluateQuota, hasQuotaRule, parseQuota } from "./employee-quota.util";
 import { EmployeeDeskStartSessionRequestDto } from "./dto/employee-desk.dto";
 
 /** 工位列表默认/上限分页（§2.2A：默认 50、上限 100）。 */
@@ -37,6 +38,8 @@ export interface DeskItem {
   capabilities: { key: string; label: string }[];
   threadCount: number;
   lastActiveAt: Date | null;
+  /** UTC 当日剩余会话数；null = 未配置 dailyRuns（不限）。 */
+  remainingDailyRuns: number | null;
 }
 
 /**
@@ -163,12 +166,19 @@ export class EmployeeDeskService {
       viable.map((v) => v.employee.id),
     );
 
+    // 5) 配额用量：与线程聚合同款批量口径（一条 IN 查询，无 N+1）。
+    const quotaUsage = await this.threads.aggregateQuotaUsage(
+      user.id,
+      viable.map((v) => v.employee.id),
+    );
+
     const items: DeskItem[] = viable.map(
       ({ employee, grant, version, effective }) => {
         const agg = threadAgg.get(employee.id) ?? {
           count: 0,
           lastActiveAt: null,
         };
+        const rules = parseQuota(grant.quota);
         return {
           employeeId: employee.id,
           name: employee.name,
@@ -186,6 +196,13 @@ export class EmployeeDeskService {
           })),
           threadCount: agg.count,
           lastActiveAt: agg.lastActiveAt,
+          remainingDailyRuns:
+            rules.dailyRuns === null
+              ? null
+              : Math.max(
+                  0,
+                  rules.dailyRuns - (quotaUsage.get(employee.id)?.today ?? 0),
+                ),
         };
       },
     );
@@ -215,7 +232,8 @@ export class EmployeeDeskService {
   /**
    * POST /api/employee-desk/:employeeId/sessions：以员工身份开一场会话。
    *
-   * 服务端顺序逐字对齐 §2.2B 的 1—11 步，一步不省。
+   * 服务端顺序逐字对齐 §2.2B 的 1—11 步，一步不省；④ 与 ⑦ 之间额外插入
+   * 配额闸门（§3.2 A-3），越界在零写入点 fail-closed。
    */
   async startSession(
     employeeId: string,
@@ -279,6 +297,41 @@ export class EmployeeDeskService {
         : null;
     if (!grant) {
       throw new AppError(ErrorCode.EMPLOYEE_GRANT_MISSING, { employeeId });
+    }
+
+    // 4.5 配额闸门（employee-quota-v1 §3.2 A-3）：此时零写入，越界直接 429，
+    //     无需回滚。空 quota {} 不查库、不参与 verdict，行为逐字等于今天。
+    const rules = parseQuota(grant.quota);
+    if (hasQuotaRule(rules)) {
+      const usage = await this.threads.aggregateQuotaUsage(user.id, [
+        employeeId,
+      ]);
+      const verdict = evaluateQuota(
+        rules,
+        usage.get(employeeId) ?? { today: 0, last30Days: 0, active: 0 },
+      );
+      if (verdict.allowed === false) {
+        const { rule, used, limit, resetsAt } = verdict.binding;
+        // 审计 best-effort：失败只 warn，不阻塞 429（复用既有 action，避免撞文档计数）。
+        await this.writeAudit({
+          resourceId: employeeId,
+          detail: {
+            action: "employee.session.start",
+            result: "quota_exceeded",
+            rule,
+            used,
+            limit,
+          },
+        });
+        throw new AppError(ErrorCode.EMPLOYEE_QUOTA_EXCEEDED, {
+          employeeId,
+          layer: "grant",
+          rule,
+          used,
+          limit,
+          resetsAt,
+        });
+      }
     }
 
     // 5. effective = E ∩ G（G 空 = G 取 E）。

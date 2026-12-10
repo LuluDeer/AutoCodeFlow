@@ -82,6 +82,16 @@ export const EMPLOYEE_CODES = {
     zh: "员工 {{employeeId}} 的授权未包含任何有效能力",
     en: "The grant for employee {{employeeId}} contains no effective capabilities",
   },
+  /**
+   * 员工配额治理 v1（§3.2 A-3）：grant 层配额越界，开会话 fail-closed。
+   * 429 在 AppError 里保持 HttpException 原型，filter 仍按 getStatus() 出码。
+   * 占位符集合中英一致（employeeId / rule / used / limit）。
+   */
+  EMPLOYEE_QUOTA_EXCEEDED: {
+    status: 429,
+    zh: "员工 {{employeeId}} 的配额已用尽（{{rule}}：{{used}}/{{limit}}）",
+    en: "Quota exceeded for employee {{employeeId}} ({{rule}}: {{used}}/{{limit}})",
+  },
   EMPLOYEE_GRANT_PUBLISH_BLOCKED: {
     status: 409,
     zh: "发布被阻塞：{{count}} 个生效授权的能力子集未被新版本覆盖（授权 ID：{{grantIds}}）",

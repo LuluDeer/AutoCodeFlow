@@ -169,6 +169,22 @@ describe('授权列表渲染', () => {
     expect(revokeButtons).toHaveLength(1);
   });
 
+  it('授权行展示配额摘要：三条规则逐条打印，空配额显示「不限」', async () => {
+    vi.mocked(employeesApi.listGrants).mockResolvedValue([
+      grantFixture({
+        id: 'grant-quota',
+        userId: 44,
+        status: 'active',
+        quota: { dailyRuns: 20, monthlyRuns: 400, maxActive: 3 },
+      }),
+      grantFixture({ id: 'grant-unlimited', userId: 45, status: 'active', quota: {} }),
+    ]);
+    renderPanel();
+
+    expect(await screen.findByText('每日 20 · 30 天 400 · 并发 3')).toBeTruthy();
+    expect(screen.getByText('不限')).toBeTruthy();
+  });
+
   it('空列表展示空态文案', async () => {
     renderPanel();
     expect(await screen.findByText('暂无授权')).toBeTruthy();
@@ -187,9 +203,12 @@ describe('授权列表渲染', () => {
       dispatchEvent: () => false,
     })) as unknown as typeof window.matchMedia;
     try {
-      vi.mocked(employeesApi.listGrants).mockResolvedValue([ACTIVE_GRANT]);
+      vi.mocked(employeesApi.listGrants).mockResolvedValue([
+        { ...ACTIVE_GRANT, quota: { dailyRuns: 5 } },
+      ]);
       renderPanel();
       expect(await screen.findByText('用户 ID: 42')).toBeTruthy();
+      expect(screen.getByText('每日 5')).toBeTruthy();
       // 结构级降级：移动端不渲染 antd Table（卡片承载同一行数据）。
       expect(document.querySelector('.ant-table')).toBeNull();
       expect(screen.getByText('browser')).toBeTruthy();
@@ -239,6 +258,48 @@ describe('创建授权', () => {
     // 创建成功后重新拉取列表，新行出现。
     await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('42')).toBeTruthy();
+  });
+
+  it('提交 payload：有值配额逐条写入 quota，空输入不写键', async () => {
+    const created = grantFixture({
+      id: 'grant-quota-new',
+      userId: 42,
+      status: 'active',
+      quota: { dailyRuns: 20, monthlyRuns: 400, maxActive: 3 },
+    });
+    vi.mocked(employeesApi.listGrants)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([created]);
+    vi.mocked(employeesApi.createGrant).mockResolvedValue(created);
+
+    renderPanel();
+    await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledTimes(1));
+    const modal = await openCreateModal();
+
+    fireEvent.change(within(modal).getByLabelText('用户 ID'), { target: { value: '42' } });
+    fireEvent.change(within(modal).getByLabelText('每日会话上限'), { target: { value: '20' } });
+    fireEvent.change(within(modal).getByLabelText('30 天会话上限'), { target: { value: '400' } });
+    fireEvent.change(within(modal).getByLabelText('并发会话上限'), { target: { value: '3' } });
+    fireEvent.click(within(modal).getByRole('button', { name: /创\s*建/ }));
+
+    await waitFor(() => expect(employeesApi.createGrant).toHaveBeenCalledTimes(1));
+    expect(employeesApi.createGrant).toHaveBeenCalledWith('emp-1', {
+      userId: 42,
+      quota: { dailyRuns: 20, monthlyRuns: 400, maxActive: 3 },
+    });
+  });
+
+  it('每日上限大于 30 天上限时走 Form 校验拦截，不发请求', async () => {
+    renderPanel();
+    const modal = await openCreateModal();
+
+    fireEvent.change(within(modal).getByLabelText('用户 ID'), { target: { value: '42' } });
+    fireEvent.change(within(modal).getByLabelText('每日会话上限'), { target: { value: '30' } });
+    fireEvent.change(within(modal).getByLabelText('30 天会话上限'), { target: { value: '20' } });
+    fireEvent.click(within(modal).getByRole('button', { name: /创\s*建/ }));
+
+    expect(await within(modal).findByText('每日上限不能大于 30 天上限')).toBeTruthy();
+    expect(employeesApi.createGrant).not.toHaveBeenCalled();
   });
 
   it('未填 userId 时字段校验拦截，不发请求', async () => {

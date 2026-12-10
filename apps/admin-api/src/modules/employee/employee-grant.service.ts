@@ -13,6 +13,7 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AuditService } from "../audit/audit.service";
 import { CreateEmployeeGrantDto } from "./dto/employee-grant.dto";
+import { assertQuotaCompatible } from "./employee-quota.util";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { Employee } from "./entities/employee.entity";
 
@@ -129,6 +130,9 @@ export class EmployeeGrantService {
     dto: CreateEmployeeGrantDto,
     user?: AuthUser | null,
   ): Promise<EmployeeGrant> {
+    // 配额跨字段断言（§3.1）：dailyRuns <= monthlyRuns；落库前 fail-closed。
+    assertQuotaCompatible(dto.quota as Record<string, unknown> | undefined);
+
     // 显式生成 uuid：部分唯一索引冲突时也要能稳定拿到标识符，不依赖驱动 RETURNING。
     const id = randomUUID();
     // R287-B：主体由 DTO 决定，缺省 user 保持既有调用方行为；system 行没有 user_id。
@@ -177,7 +181,7 @@ export class EmployeeGrantService {
           parentGrantId: dto.parentGrantId ?? null,
           capabilitySubset: dto.capabilitySubset ?? [],
           scopeJson: dto.scopeJson ?? {},
-          quota: dto.quota ?? {},
+          quota: (dto.quota ?? {}) as Record<string, unknown>,
           deviceBinding: dto.deviceBinding ?? [],
           expiryAt: dto.expiryAt ? new Date(dto.expiryAt) : null,
           status: "active",

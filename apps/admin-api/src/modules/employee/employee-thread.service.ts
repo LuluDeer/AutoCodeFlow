@@ -110,6 +110,17 @@ export interface EmployeeDeskSessionHistoryRow {
 
 const MAX_SESSION_RESOURCE_SCOPE_LENGTH = 256;
 
+/**
+ * `agent_thread.status` 的非终态集合（配额 maxActive 口径）。
+ *
+ * `closed` 是唯一终态——由 `close()` / `closeStaleThreads()` 写入并带 `closed_at`。
+ * `idle` 仍可被后续消息复用，算打开态；存量线程只有这三种状态。
+ */
+const NON_TERMINAL_THREAD_STATUSES: readonly AgentThreadStatus[] = [
+  "active",
+  "idle",
+];
+
 /** 去重且保序，非字符串元素 fail-closed（返回 null 表示非法）。 */
 function normalizeCapabilityKeys(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
@@ -441,6 +452,73 @@ export class EmployeeThreadService {
       agg.set(thread.employeeId, row);
     }
     return agg;
+  }
+
+  /**
+   * 员工配额治理 v1（§3.2 A-2）：某用户在给定员工集合下的三条配额用量。
+   *
+   * 事实源是 `agent_thread`（`principal_kind='user'` + `user_id` +
+   * `employee_id`），**不新建用量事件表**。日期列用实体的 `createdAt`
+   * （映射 `created_at` @CreateDateColumn），不猜列名；状态列用 `status`。
+   *
+   * 一条 `IN` 集合查询 + 内存分桶，无 N+1：
+   *  - `today`：createdAt >= 当日 UTC 00:00；
+   *  - `last30Days`：createdAt >= now - 30×24h（滚动窗口，非自然月）；
+   *  - `active`：非终态（active/idle），**不限创建时间**（老线程仍占并发槽）。
+   *
+   * 未出现在 Map 里的员工三条均计 0。既有 `aggregateUserThreads` 的
+   * `count` / `lastActiveAt` 语义逐字不变，两个方法互不改写。
+   *
+   * @param now 可注入时钟（verdict / e2e 断言用）。
+   */
+  async aggregateQuotaUsage(
+    userId: number,
+    employeeIds: string[],
+    now: Date = new Date(),
+  ): Promise<
+    Map<string, { today: number; last30Days: number; active: number }>
+  > {
+    const usage = new Map<
+      string,
+      { today: number; last30Days: number; active: number }
+    >();
+    if (employeeIds.length === 0) return usage;
+
+    const utcDayStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+    );
+    const rollingWindowStart = new Date(
+      now.getTime() - 30 * 24 * 60 * 60 * 1000,
+    );
+
+    const threads = await this.threadRepo.find({
+      where: {
+        userId,
+        principalKind: "user",
+        employeeId: In(employeeIds),
+      },
+    });
+
+    for (const thread of threads) {
+      const row = usage.get(thread.employeeId) ?? {
+        today: 0,
+        last30Days: 0,
+        active: 0,
+      };
+      const createdAt =
+        thread.createdAt instanceof Date
+          ? thread.createdAt
+          : new Date(thread.createdAt);
+      if (createdAt >= rollingWindowStart) {
+        row.last30Days += 1;
+        if (createdAt >= utcDayStart) row.today += 1;
+      }
+      if (NON_TERMINAL_THREAD_STATUSES.includes(thread.status)) {
+        row.active += 1;
+      }
+      usage.set(thread.employeeId, row);
+    }
+    return usage;
   }
 
   /**

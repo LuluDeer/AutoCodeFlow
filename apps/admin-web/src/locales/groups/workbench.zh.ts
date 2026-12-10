@@ -98,6 +98,7 @@ export default {
   'workbench.employees.history.error': '历史会话加载失败',
   'workbench.employees.history.loading': '历史会话加载中…',
   'workbench.employees.history.title': '与 {{name}} 的历史会话',
+  'workbench.employees.remainingDailyRuns': '今日剩余 {{count}} 次',
   'workbench.employees.title': '我的员工',
   'workbench.error.noModelConfigure': '去配置模型',
   'workbench.error.noModelDesc': '当前没有可用的模型路由。请到「系统设置 → 模型接入与分配」配置模型后重试。',

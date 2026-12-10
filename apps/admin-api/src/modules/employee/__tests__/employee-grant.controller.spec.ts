@@ -117,6 +117,25 @@ describe("EmployeeGrantController", () => {
     expect(result.id).toBe("g-1");
   });
 
+  it("create：quota 原样透传（有值键不改写，空对象不补默认值）", async () => {
+    service.create.mockResolvedValue(grantRow);
+    const dto = { userId: 2, quota: { dailyRuns: 20, monthlyRuns: 400 } };
+
+    await controller.create("emp-1", dto as any, USER as any);
+
+    expect(service.create).toHaveBeenCalledWith("emp-1", dto, USER);
+  });
+
+  it("list：quota 按 EmployeeQuotaDto 形状原样映射给前端派生类型", async () => {
+    service.list.mockResolvedValue([
+      { ...grantRow, quota: { dailyRuns: 20, maxActive: 3 } },
+    ]);
+
+    const result = await controller.list("emp-1");
+
+    expect(result[0].quota).toEqual({ dailyRuns: 20, maxActive: 3 });
+  });
+
   it("revoke：透传 employeeId / grantId / 当前用户", async () => {
     service.revoke.mockResolvedValue({ ...grantRow, status: "revoked" });
 
@@ -124,5 +143,54 @@ describe("EmployeeGrantController", () => {
 
     expect(service.revoke).toHaveBeenCalledWith("emp-1", "g-1", USER);
     expect(result.status).toBe("revoked");
+  });
+});
+
+describe("EmployeeGrantService.create 配额跨字段断言（employee-quota-v1 §3.1）", () => {
+  it("dailyRuns > monthlyRuns → 400 VALIDATION_FAILED，落库前零写入", async () => {
+    const grantRepo = { insert: jest.fn() };
+    const realService = new EmployeeGrantService(
+      grantRepo as any,
+      {} as any,
+      {} as any,
+    );
+
+    await expect(
+      realService.create(
+        "emp-1",
+        { userId: 2, quota: { dailyRuns: 20, monthlyRuns: 10 } } as any,
+        USER as any,
+      ),
+    ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
+    expect(grantRepo.insert).not.toHaveBeenCalled();
+  });
+
+  it("单边配置 / 相等值放行断言（具体 insert 由仓储测试覆盖）", async () => {
+    const insert = jest.fn(async () => undefined);
+    const dataSource = {
+      transaction: jest.fn(async (fn: any) =>
+        fn({
+          getRepository: () => ({
+            insert,
+            findOne: jest.fn(async () => grantRow),
+          }),
+          query: jest.fn(async () => undefined),
+        }),
+      ),
+    };
+    const realService = new EmployeeGrantService(
+      { insert } as any,
+      { findOne: jest.fn(async () => ({})) } as any,
+      dataSource as any,
+    );
+
+    await expect(
+      realService.create(
+        "emp-1",
+        { userId: 2, quota: { dailyRuns: 10, monthlyRuns: 10 } } as any,
+        USER as any,
+      ),
+    ).resolves.toMatchObject({ id: "g-1" });
+    expect(insert).toHaveBeenCalledTimes(1);
   });
 });

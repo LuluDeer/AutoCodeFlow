@@ -9,11 +9,57 @@ import {
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
   Min,
   ValidateIf,
 } from "class-validator";
 import type { EmployeeGrant } from "../entities/employee-grant.entity";
+
+/**
+ * 配额配置（employee_grant.quota，employee-quota-v1 §3.1）。
+ *
+ * 三条规则全部可选，留空 = 该维不限（存量 `{}` 逐字兼容）。逐维范围在此守门，
+ * `dailyRuns <= monthlyRuns` 的跨字段断言在 `EmployeeGrantService.create` 落库前
+ * 由纯函数 `assertQuotaCompatible` 完成。
+ */
+export class EmployeeQuotaDto {
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 1,
+    maximum: 10000,
+    description: "UTC 自然日内该员工 × 该用户可创建的会话上限；留空不限",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  dailyRuns?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 1,
+    maximum: 100000,
+    description: "滚动 30 天内该员工 × 该用户可创建的会话上限；留空不限",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  monthlyRuns?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: 1,
+    maximum: 1000,
+    description: "当前非终态（active/idle）会话数上限；留空不限",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  maxActive?: number;
+}
 
 /**
  * 创建员工授权（POST /api/employees/:id/grants）。
@@ -71,13 +117,12 @@ export class CreateEmployeeGrantDto {
   scopeJson?: Record<string, unknown>;
 
   @ApiPropertyOptional({
-    type: Object,
-    additionalProperties: true,
-    description: "配额（Phase 1 只存不计量）",
+    type: EmployeeQuotaDto,
+    description: "配额（三条规则留空即不限）",
   })
   @IsOptional()
   @IsObject()
-  quota?: Record<string, unknown>;
+  quota?: EmployeeQuotaDto;
 
   @ApiPropertyOptional({
     type: [String],
@@ -145,11 +190,10 @@ export class EmployeeGrantResponseDto {
   scopeJson: Record<string, unknown>;
 
   @ApiProperty({
-    type: Object,
-    additionalProperties: true,
-    description: "配额",
+    type: EmployeeQuotaDto,
+    description: "配额（三条规则留空即不限）",
   })
-  quota: Record<string, unknown>;
+  quota: EmployeeQuotaDto;
 
   @ApiProperty({ type: [String], description: "设备指纹绑定" })
   deviceBinding: string[];
@@ -188,7 +232,7 @@ export function toEmployeeGrantDto(
     parentGrantId: grant.parentGrantId,
     capabilitySubset: grant.capabilitySubset ?? [],
     scopeJson: grant.scopeJson ?? {},
-    quota: grant.quota ?? {},
+    quota: (grant.quota ?? {}) as EmployeeQuotaDto,
     deviceBinding: grant.deviceBinding ?? [],
     expiryAt: grant.expiryAt,
     status: grant.status,

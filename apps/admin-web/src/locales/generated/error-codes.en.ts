@@ -119,6 +119,7 @@ export default {
   'err.EMPLOYEE_NO_EFFECTIVE_CAPABILITY': 'The grant for employee {{employeeId}} contains no effective capabilities',
   'err.EMPLOYEE_NOT_FOUND': 'Employee {{employeeId}} not found',
   'err.EMPLOYEE_NOT_PUBLISHED': 'Employee {{employeeId}} is not published and cannot start a session',
+  'err.EMPLOYEE_QUOTA_EXCEEDED': 'Quota exceeded for employee {{employeeId}} ({{rule}}: {{used}}/{{limit}})',
   'err.EMPLOYEE_VERSION_NOT_DRAFT': 'Only draft versions can be modified (action: {{action}})',
   'err.EMPLOYEE_VERSION_NOT_FOUND': 'Employee version {{versionId}} not found',
   'err.EVENT_OUTBOUND_SSRF_BLOCKED': 'URL rejected by SSRF policy: {{message}}',

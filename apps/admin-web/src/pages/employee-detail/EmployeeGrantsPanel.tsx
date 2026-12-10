@@ -104,6 +104,29 @@ export default function EmployeeGrantsPanel({
       <Text type="secondary">—</Text>
     );
 
+  /** 配额摘要：只展示三条已有规则名；空 / 非正整数按「不限」处理，绝不渲染 null/undefined。 */
+  const renderQuota = (quota: EmployeeGrant['quota'] | undefined | null) => {
+    const raw = (quota ?? {}) as Record<string, unknown>;
+    const read = (key: 'dailyRuns' | 'monthlyRuns' | 'maxActive'): number | null => {
+      const value = raw[key];
+      return typeof value === 'number' && Number.isFinite(value) && value > 0
+        ? Math.trunc(value)
+        : null;
+    };
+    const daily = read('dailyRuns');
+    const monthly = read('monthlyRuns');
+    const active = read('maxActive');
+    const parts: string[] = [];
+    if (daily !== null) parts.push(t('empDetail.grants.quota.daily', { count: daily }));
+    if (monthly !== null) parts.push(t('empDetail.grants.quota.monthly', { count: monthly }));
+    if (active !== null) parts.push(t('empDetail.grants.quota.maxActive', { count: active }));
+    return parts.length > 0 ? (
+      <Text>{parts.join(' · ')}</Text>
+    ) : (
+      <Text type="secondary">{t('empDetail.grants.quota.unlimited')}</Text>
+    );
+  };
+
   const revokeButton = (grant: EmployeeGrant, block = false) =>
     grant.status === 'active' ? (
       <Button
@@ -132,6 +155,13 @@ export default function EmployeeGrantsPanel({
       key: 'capabilitySubset',
       width: 200,
       render: (value: string[] | undefined) => renderSubset(value),
+    },
+    {
+      title: t('empDetail.grants.col.quota'),
+      dataIndex: 'quota',
+      key: 'quota',
+      width: 180,
+      render: (value: EmployeeGrant['quota'] | undefined) => renderQuota(value),
     },
     {
       title: t('empDetail.grants.col.status'),
@@ -240,6 +270,10 @@ export default function EmployeeGrantsPanel({
                 {renderSubset(grant.capabilitySubset)}
               </div>
               <div>
+                <Text type="secondary">{`${t('empDetail.grants.col.quota')}: `}</Text>
+                {renderQuota(grant.quota)}
+              </div>
+              <div>
                 <Text type="secondary">{`${t('empDetail.grants.col.expiryAt')}: `}</Text>
                 {renderExpiry(grant.expiryAt)}
               </div>
@@ -291,7 +325,7 @@ export default function EmployeeGrantsPanel({
             columns={columns}
             loading={loading}
             pagination={{ pageSize: 10, hideOnSinglePage: true }}
-            scroll={{ x: 900 }}
+            scroll={{ x: 1040 }}
             locale={{ emptyText: t('empDetail.grants.empty') }}
           />
         ))}

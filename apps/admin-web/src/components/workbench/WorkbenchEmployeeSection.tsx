@@ -143,6 +143,10 @@ export default function WorkbenchEmployeeSection({
         const active = item.employeeId === activeEmployeeId;
         const initial = item.name?.trim().charAt(0) ?? '?';
         const capabilityCount = item.capabilities?.length ?? 0;
+        // 后端生成物到位前的组件内局部断言；新字段落地后该交集类型仍然成立。
+        const remainingDailyRuns = (
+          item as EmployeeDeskItem & { remainingDailyRuns?: number | null }
+        ).remainingDailyRuns;
         return (
           <button
             key={item.employeeId}
@@ -164,6 +168,16 @@ export default function WorkbenchEmployeeSection({
                 >
                   {t('workbench.employees.capabilities', { count: capabilityCount })}
                 </span>
+                {remainingDailyRuns != null ? (
+                  <span
+                    className="cxwb-employee-remaining"
+                    data-testid="workbench-employee-remaining"
+                  >
+                    {t('workbench.employees.remainingDailyRuns', {
+                      count: remainingDailyRuns,
+                    })}
+                  </span>
+                ) : null}
               </span>
             </span>
           </button>

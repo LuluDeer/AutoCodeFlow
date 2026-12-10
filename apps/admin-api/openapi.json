@@ -6070,10 +6070,13 @@
             "x-i18n-en": "System principal identifier (e.g. system:schedule); required when principalKind=system"
           },
           "quota": {
-            "additionalProperties": true,
-            "description": "配额（Phase 1 只存不计量）",
-            "type": "object",
-            "x-i18n-en": "Quota (Phase 1 stores it only; not metered)"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeQuotaDto"
+              }
+            ],
+            "description": "配额（三条规则留空即不限）",
+            "x-i18n-en": "Quota (any of the three rules left empty means unlimited)"
           },
           "scopeJson": {
             "additionalProperties": true,
@@ -7333,6 +7336,12 @@
             "type": "string",
             "x-i18n-en": "Employee name"
           },
+          "remainingDailyRuns": {
+            "description": "UTC 当日剩余会话数；null = 未配置 dailyRuns（不限）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Remaining sessions for the current UTC day; null = dailyRuns not configured (unlimited)"
+          },
           "threadCount": {
             "description": "该员工 × 当前用户的线程数",
             "type": "number",
@@ -7652,10 +7661,13 @@
             "x-i18n-en": "System principal identifier; NULL for user principals"
           },
           "quota": {
-            "additionalProperties": true,
-            "description": "配额",
-            "type": "object",
-            "x-i18n-en": "Quota"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeQuotaDto"
+              }
+            ],
+            "description": "配额（三条规则留空即不限）",
+            "x-i18n-en": "Quota (any of the three rules left empty means unlimited)"
           },
           "revokedAt": {
             "format": "date-time",
@@ -7804,6 +7816,32 @@
           "page",
           "pageSize"
         ],
+        "type": "object"
+      },
+      "EmployeeQuotaDto": {
+        "properties": {
+          "dailyRuns": {
+            "description": "UTC 自然日内该员工 × 该用户可创建的会话上限；留空不限",
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Maximum sessions this employee × user may create within a UTC calendar day; empty = unlimited"
+          },
+          "maxActive": {
+            "description": "当前非终态（active/idle）会话数上限；留空不限",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Maximum number of currently non-terminal (active/idle) sessions; empty = unlimited"
+          },
+          "monthlyRuns": {
+            "description": "滚动 30 天内该员工 × 该用户可创建的会话上限；留空不限",
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Maximum sessions this employee × user may create within a rolling 30-day window; empty = unlimited"
+          }
+        },
         "type": "object"
       },
       "EmployeeResponseDto": {

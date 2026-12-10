@@ -102,6 +102,7 @@ export default {
   'workbench.employees.history.error': 'Failed to load past sessions',
   'workbench.employees.history.loading': 'Loading past sessions…',
   'workbench.employees.history.title': 'Past sessions with {{name}}',
+  'workbench.employees.remainingDailyRuns': '{{count}} runs left today',
   'workbench.employees.title': 'My employees',
   'workbench.field.cadence': 'Execution frequency',
   'workbench.filter.all': 'All',
