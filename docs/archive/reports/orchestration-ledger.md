@@ -3048,6 +3048,19 @@
 - 验证：`make check` 4 文件 **5/5 PASS**；admin-api typecheck/typecheck:specs exit 0；check:size-caps 通过；全量 `npm test`（默认 workers）**774 suites passed / 5 skipped，11973 tests passed / 16 skipped / 59.318s**；`test:guards:chain` **146/146 / 484.2s**；check:precommit 4/4。无 API/DB/UI。
 - 边界：`jest --runInBand` 两次因 4GB/8GB heap OOM（环境限制、非断言失败）；最高证据第 2 级（字符串组装/端口契约）；未证明真 PG/Nest team 注入链路（契约不新增）与真实 LLM；无浏览器。
 
+### Round 358 — 2026-12-11（工作事实看板 v1：结构化事实与乐观锁）
+
+- 输入：Phase 2 `task_board` 空缺，客户/订单/工单事实无结构化落点；契约 `docs/plan/employee-task-board-v1.md`（lead 冻结，program M18）。
+- 编排：四切片 —— `taskboard-backend`（迁移 226/API/乐观锁）、`taskboard-ui`（第三 Tab/创建编辑冲突）、`taskboard-verify`（真 PG C1–C3）、`taskboard-browser`（真栈双视口）。
+- A：迁移 `1790000000226-CreateEmployeeTaskBoard`；GET list/one + PUT upsert（新建 201/v1、更新 expectedVersion 条件写/200、409 带 currentVersion/currentState、state 非法 400）；审计 create/update 无 state；4 错误码；REST 335/error 473。
+- B：`EmployeeTaskBoardPanel.tsx` 作为记忆抽屉第三 Tab；列表/新建/编辑/冲突/非法 JSON/三态；audit 2 标签；33 词条；26 条相关单测。
+- C：`employee-task-board-real-pg.e2e-spec.ts` + helper（schema `etb_*`，迁移 209/210/211/213/215/217/226）C1–C3：创建/唯一/列表、并发 409 currentState/v3、403/隔离/404/400/审计；反假绿 list 去 employee_id/PUT 去 version 条件均转红还原。C3a 误判来自 verifier 反假绿窗口，已 DB 直读复核并还原后 5/5。
+- D：`employee-task-board-real-stack.spec.ts` + config（API 3123/web 5190，双视口）：UI 新建→编辑 v2→外部 v3 冲突不覆盖；2 passed/25.8s，6 截图+evidence；反假绿保存不带 expectedVersion 转红，还原 2 passed。
+- 集成：契约 config 路径修正；response schema 373/389、error registry 473/473、时区豁免、atlas 182；全量 web 首跑 2 红（orphan/标点）修为 `updatedAtColon`/`versionColon` 复跑 4537 passed；冲突文案 v3；R358 claim `99de7815c`。
+- 证据：L4 **2 passed/25.8s**；L3 **5/5/2.191s**；L2 后端 22/22 + 前端 26/26；全量 admin-api **775 suites/11986 passed/16 skipped/376.189s**、admin-web **551 files/4537 passed/1 skipped/129.14s**（exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（隔离重跑 435.7s；并行链 protocol-three-way 互踩红不作为结论）。
+- 边界：不做 AI/工具自动写、删除/历史版本/实体注册表；entity_type/id 仅命名键；事实不进 memory；仅 Chromium。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
