@@ -45,9 +45,9 @@ export class EmployeeTaskBoard {
   @Column({ name: "updated_by_user_id", type: "int", nullable: true })
   updatedByUserId: number | null;
 
-  @CreateDateColumn({ name: "created_at" })
+  @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: "updated_at" })
+  @UpdateDateColumn({ name: "updated_at", type: "timestamptz" })
   updatedAt: Date;
 }

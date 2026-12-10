@@ -110,9 +110,9 @@ export class Node {
   @Column({ name: "last_heartbeat_at", type: "timestamptz", nullable: true })
   lastHeartbeatAt: Date | null;
 
-  @CreateDateColumn({ name: "created_at" })
+  @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: "updated_at" })
+  @UpdateDateColumn({ name: "updated_at", type: "timestamptz" })
   updatedAt: Date;
 }
