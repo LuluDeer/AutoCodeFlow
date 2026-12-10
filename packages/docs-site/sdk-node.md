@@ -14,7 +14,7 @@ npm install @autocodeflow/sdk
 ```
 
 包为 scoped 公开包（`publishConfig.access = "public"`），产物为 tsup 构建的
-CJS + ESM + d.ts（`dist/`）。当前版本 **2.5.0**（与 py SDK lockstep）。<!-- x-release-please-version -->
+CJS + ESM + d.ts（`dist/`）。当前版本 **2.6.0**（与 py SDK lockstep）。<!-- x-release-please-version -->
 
 > **Glue 脚本口径**：Glue 脚本走系统运行时、**不安装** `requirements`；需要 SDK
 > 时必须在脚本里显式引入 `@autocodeflow/sdk`。下面每段用到 `ctx.*` 的示例都在

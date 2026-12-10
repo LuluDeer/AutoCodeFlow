@@ -2,6 +2,13 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [0.3.5](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-http-v0.3.4...autocodeflow-http-v0.3.5) (2026-12-10)
+
+
+### Miscellaneous Chores
+
+* **autocodeflow-http:** Synchronize autocodeflow-py-libs versions
+
 ## [0.3.4](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-http-v0.3.3...autocodeflow-http-v0.3.4) (2026-12-07)
 
 

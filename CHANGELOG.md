@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.6.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.5.0...v2.6.0) (2026-12-10)
+
+
+### Features
+
+* **admin-api:** 执行日志读面 TASK_LOG_READ_SCOPE 开关 + 跨主体埋点 + SUNSET ([a104d70](https://github.com/LuluDeer/AutoCodeFlow/commit/a104d70c2cd1175d1a501faf1d92ce9fe0b2032f))
+* R288 Phase 1 ask 真审批 / 审计终态回填 / sweep 指标 / private 记忆上下文 ([e175700](https://github.com/LuluDeer/AutoCodeFlow/commit/e1757007dcb6063fc64dde7ad6faa800067eb3fc))
+
+
+### Bug Fixes
+
+* **admin-api,admin-web,registry-pypi,autocodeflow-node-sdk,autocodeflow-notify,devx:** artifacts 跨实例配额 + registry-pypi 三缺陷 + Agent 积压深链 + node-sdk P3 收口 ([660a9fd](https://github.com/LuluDeer/AutoCodeFlow/commit/660a9fd05a56bef73fd7ce2a3bfacdd9a33b0774))
+* **admin-api,admin-web,registry-pypi,autocodeflow-node-sdk,devx:** artifacts 上传锁窗口 + registry 下载快照 + RegistryPage 双缺陷 + node-sdk EPIPE/BigInt ([541d7fe](https://github.com/LuluDeer/AutoCodeFlow/commit/541d7feb307a5ad678837c8e8398d03a326c874a))
+* **admin-api,admin-web,registry-pypi,mcp-server,devx:** registry sidecar 自愈 + 金额闸诚实标缺 + workbench tool-loop 草稿 + mcp 2 缺陷 ([434a500](https://github.com/LuluDeer/AutoCodeFlow/commit/434a50036c34ec049d66a7719f90c313291fc91c))
+* **admin-api,autocodeflow-node-sdk,autocodeflow-notify,autocodeflow-ai:** node-sdk P3 收口 + artifacts P2 + notify/ai P2 + 架构约束文档 ([bab80b6](https://github.com/LuluDeer/AutoCodeFlow/commit/bab80b6b11951d19d6fe03d56b61e9a72f388882))
+* **admin-api:** 优雅停机自然退出（根 Redis 句柄 quit + 锁有界释放）并固化私网出站前提 ([408bdb9](https://github.com/LuluDeer/AutoCodeFlow/commit/408bdb94187285d3bb5099ff7fd2bbde708d0926))
+* **admin-web,registry-pypi,mcp-server:** 修复工作台重放补齐与错误提示注入边界 ([4224483](https://github.com/LuluDeer/AutoCodeFlow/commit/42244830e6a5db430f9f08cac998fd4f3c489ed0))
+* **ci:** 收口 develop 推送后的 9 类红灯 ([66f0e20](https://github.com/LuluDeer/AutoCodeFlow/commit/66f0e20dcf4e33b80a088f43aa0f71619fbb7881))
+* **contract:** R349 MCP 审批 scope 透传与 API 文档中文化 ([b489a6f](https://github.com/LuluDeer/AutoCodeFlow/commit/b489a6fdbd211b8009e8215e1904a2b696c6286e))
+* **guards:** R344 收口守卫链既有红与迁移就绪 ([6bc50b4](https://github.com/LuluDeer/AutoCodeFlow/commit/6bc50b42d4b9c24b81656a1fb73d4e0beacdabea))
+* **mcp-server:** 清洗 API 错误文本并收口真栈验收 ([77b0bcc](https://github.com/LuluDeer/AutoCodeFlow/commit/77b0bcc8c39164b63daabdbb8858602c35ba2771))
+* **mcp-server:** 阻断 API 响应 id 的 path 注入 ([ade7446](https://github.com/LuluDeer/AutoCodeFlow/commit/ade74462e097a66a2efb5e3cd9b8d82fa641ec0c))
+
 ## [2.5.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.4.0...v2.5.0) (2026-12-07)
 
 
