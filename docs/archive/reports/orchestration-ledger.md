@@ -2871,6 +2871,18 @@
 - 证据（分层）：第 4 级真栈浏览器 **2 passed / 20.1s**；第 3 级真 PG **5/5**（lead 独立复跑 1.384s）；第 2 级定向后端 15/15 + 前端 55 + 合并 make check 7/7；全量 admin-api **761 suites / 11785 passed / 16 skipped / 324.0s**、admin-web **543 files / 4406 passed / 1 skipped / 112.3s**（修复漂移后 exit 0）。
 - 边界：user/node 层未实现；无在途预留；不做配额变更审批；token/金额未计量；浏览器旅程无 LLM/执行器（模型调用与工具执行未验，已写 evidence gaps）；仅 Chromium；dev 库 admin 口令经进程 env 注入、未落盘。
 
+### Round 343 — 2026-12-10（数字员工批量授权 v1：一次把员工发给一批用户）
+
+- 输入：自定 G6（解百人规模逐个点选的入职瓶颈，对应 digital-employee-program D-31 的批量分配面）；契约 `docs/plan/employee-grant-batch-v1.md`（lead 冻结，由 program Phase 1 的 M5 索引）。
+- 编排：四切片并行 —— `batch-backend`（批量端点/原子/审计/生成链）、`batch-frontend`（独立多选弹窗 + 派生 API 类型 + 审计标签）、`batch-verify`（真 PG + 反假绿）、`batch-browser`（真栈 L4）。C/D 先写 spec 再由 lead 发 GO；写域互斥，实测一次跨切片编译错误由负责方自行修复。
+- A：`POST /employees/:id/grants/batch`（ADMIN），`userIds` 1–200 去重、`quota` 复用 v1 typed、`expiryAt`；不做能力收窄。事务 + `manager.getRepository(User)` 批量校验 + 员工 advisory lock；缺 id ⇒ 400 零写入；已 active grant ⇒ skipped 且不覆盖既有行；只对新 id 插入，任何 DB 错误整批回滚；响应 created/skipped/ids；审计字面量 `employee.grant.batch_create` detail 含 created/skipped/userIds。构造器仍 4 参。
+- B：新增独立 `EmployeeGrantBatchModal.tsx`（用户多选/搜索/已选数 + QuotaFields 复用 + 结果提示），面板净增 2 行；api 类型从生成 schema 派生；审计标签 + zh/en 词条；弹窗文案归 employeeDetail 单元（避开 v2 把键误放 shell 的坑）。
+- C：`employee-grant-batch-real-pg.e2e-spec.ts` 4 例（真实 `employee_grant` 行逐字断言、幂等哨兵、全成全不成、真 `audit_logs`）；反假绿短路插入 ⇒ C1/C2/C4 DB 断言转红，`diff -q` 0 + 复跑 4/4。
+- D：`employee-grant-batch-real-stack.spec.ts` + config（API 3111 / web 5178），真 UI 勾选 2 人 → grant 0→2 → 重提 skipped=2 行数不变；6 截图 + evidence；反假绿 UI 勾选换 API 直提 ⇒ 锚点断言转红，还原复跑 2 passed / 11.8s。
+- 集成期 lead 收口：① 审计页 590→591 按连续重签先例独占重签基线（回滚 590）；② A 的 `openapi:export` 被 C 在写 spec 的 TS2352 阻断，A 只回报不越界、C 自行修复后全链幂等；③ B 从 `react-i18next` 导入当前版本不存在的 `TFunction` 令 `typecheck:web` 红，lead 改为 `ReturnType<typeof useTranslation>['t']`，合并 make check 7/7 绿；④ docs/size-caps/atlas-counts/audit-actions-doc/error-i18n/api-reference/web-type-drift/api-i18n/lint:i18n/e2e-wired/leak-check 全 0。
+- 证据（分层）：第 4 级真栈浏览器 **2 passed / 13.4s**（还原后 2 passed / 11.8s）；第 3 级真 PG **4/4**（lead 独立复跑 1.648s）；第 2 级后端 22/22 + 前端 43/43 + make check 7/7；全量 admin-api **761 suites / 11792 passed / 16 skipped / 315.9s**、admin-web **543 files / 4411 passed / 1 skipped / 116.3s**（均 exit 0）。
+- 边界：只发已有用户、不收窄能力、不更新既有 grant；未压测 200 用户与并发竞态；e2e 鉴权用 `x-test-role` 桩 + 真 RolesGuard，未验真 JWT；浏览器无 LLM/执行器、审计直接断言由第 3 级覆盖；仅 Chromium；用户列表无独立姓名字段（弹窗以 email 承载）；dev 库 admin 口令经进程 env 注入未落盘。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

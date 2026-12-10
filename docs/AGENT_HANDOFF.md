@@ -13,6 +13,34 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 343 轮 · 数字员工批量授权 v1：一次把员工发给一批用户）
+
+**一句话：管理员此前只能逐个发员工授权，百人规模要么点一百次要么绕过 UI 写库。本轮补 `POST /employees/:id/grants/batch`——≤200 用户一次提交、原子全成全不成、已授权用户幂等跳过、真审计留痕，并把「真 UI 勾选 2 人 → 真库落 2 行 → 重提跳过 2」走成第 4 级真栈浏览器旅程。零新表、零迁移、零新依赖。**
+
+- **契约**：[employee-grant-batch-v1.md](plan/employee-grant-batch-v1.md) 冻结（§0 目标 / §1 现状 / §2.1 后端 / §2.2 前端 / §2.3 真库 / §2.4 浏览器 / §3 写域 / §4 分级 / §5 非目标）；由 [digital-employee-program.md](plan/digital-employee-program.md) Phase 1 的 M5 入口索引。
+- **切片 A（后端）**：`BatchCreateEmployeeGrantDto`（`userIds` 1–200 去重、`quota` 复用 `EmployeeQuotaDto`、`expiryAt`；**不做能力收窄**）；`batchCreate` 用现有 4 参构造器 + `dataSource` 事务 + `manager.getRepository(User)` 批量校验 + 员工级 advisory lock，任一 user id 不存在 ⇒ 400 `VALIDATION_FAILED` **零写入**，已存在 active grant ⇒ `skipped` 且**不覆盖既有 quota/expiry**，只对新 id 插入；任何 DB 错误整批回滚；响应 `{created, skipped, createdGrantIds, skippedUserIds}`；审计字面量 `employee.grant.batch_create`，detail `{employeeId, created, skipped, userIds, grantedBy, quota, expiryAt}`，事务外 best-effort。生成链按序重跑、二次 sha256 一致。
+- **切片 B（前端）**：新增独立 `EmployeeGrantBatchModal.tsx`（用户多选/搜索/已选数 + 复用 v2 `QuotaFields` + 确认文案 + created/skipped 提示），`EmployeeGrantsPanel` **只净增 2 行**（1 import + 1 JSX）；`employeesApi.batchCreateGrants` 类型全量从生成 schema 派生；审计标签 `employee.grant.batch_create` 进 `ACTION_LABEL_KEYS` + `audit.{zh,en}`；弹窗文案进 `employeeDetail.{zh,en}`（**未**误放 shell 单元，避开 v2 踩过的首帧 raw key 坑）。
+- **切片 C（真库）**：新增 `employee-grant-batch-real-pg.e2e-spec.ts`（独立 schema `gbatch_${RUN}`）C1 两用户真多 2 行（逐字字段）/ C2 同批 `created=0,skipped=2` 且塞入的 quota 哨兵未被覆盖 / C3 含不存在 id ⇒ 400 零新增 / C4 真 `AuditService` 写真 `audit_logs`（action + created/skipped/userIds）。反假绿：短路事务内 insert ⇒ C1/C2/C4 在 DB 行断言处转红，`cp` 逐字还原 `diff -q` 0、sha256 一致、复跑 4/4。
+- **切片 D（真栈浏览器 L4）**：新增 `employee-grant-batch-real-stack.spec.ts` + 独立 config（API 3111 / web 5178，真 `dist/main` + 真 PG/Redis + 真 Chromium）。D 旅程：登录 → 员工详情 →「批量授权」→ 弹窗真勾选 2 人 → grant 0→2（`created=2`）→ 同批重提 `skipped=2`、行数仍 2。双视口 6 张截图 + evidence JSON；反假绿：把 UI 勾选换成 API 直提交 ⇒「弹窗内已选 2 人」断言转红，还原后复跑 2 passed / 11.8s。
+
+- **集成期我收口的东西**
+  1. **size 棘轮重签**：审计标签 `employee.grant.batch_create` 使 `pages/audit/index.tsx` 590→591，按该文件连续重签先例（v2 刚做过 589→590）由我独占重签 `maxLines`/`ceiling.nonCommentLines` 590→591（回滚 590），写清理由；其它文件零调基线。
+  2. **生成链被跨切片编译错误阻断**：A 首跑 `openapi:export` 因 C 在写 spec 的 TS2352（`as any[]` cast）而失败；A 只回报不越界改文件，C 改为 `return await exec(...)` 后全链重跑绿且幂等 —— 写域互斥发挥作用的实证。
+  3. **集成期修掉前端 typecheck**：B 的新弹窗从 `react-i18next` 导入仓库当前版本不存在的 `TFunction` ⇒ `make check` 的 `typecheck:web` 红（B 自己的 `tsc --noEmit` 口径没抓到）；lead 改为 `ReturnType<typeof useTranslation>['t']`，typecheck:web 与合并 make check 7/7 转绿。
+  4. **门禁**：docs / doc-style / size-caps / atlas-counts / audit-actions-doc / error-i18n / api-reference / web-type-drift / api-i18n / lint:i18n / admin-web-e2e-wired / leak-check 全 exit 0。
+
+- **分层证据（AGENTS.md §4.4）**
+  - **第 4 级（真栈浏览器，本轮最高）**：Playwright **2 passed / 13.4s**（desktop+narrow，还原后复跑 2 passed / 11.8s）；grant `0→2→2`、`created=2/skipped=0→created=0/skipped=2`、`pageErrors=[]`；6 张截图 + `evidence-{desktop,narrow}.json` + `anti-false-green.json` 在 `artifacts/verification/employee-grant-batch-v1/browser/`。
+  - **第 3 级（真 PG）**：`employee-grant-batch-real-pg` **4/4 passed**（lead 独立复跑 4/4 / 1.648s），含真审计行；反假绿 3 红 1 绿 + 字节还原。
+  - **第 2 级**：后端定向 22/22、前端定向 43/43、合并 `make check FILES="<10 文件>" NO_SYNC=1` **7/7 PASS**。
+  - **全量回归（lead 独立跑，均 exit 0）**：admin-api `jest --runInBand` **761 suites / 11792 passed / 16 skipped / 315.9s**；admin-web `vitest run` **543 files / 4411 passed / 1 skipped / 116.3s**。
+
+- **边界（不写成已验收）**：只对**已有用户**发授权（D-31 的账号 CSV/LDAP 导入另立切片）；批量不收窄能力、不更新既有 grant 的 quota/expiry；上限 200/批；未证明真 JWT 令牌路径（e2e 用 `x-test-role` 桩 + 真 RolesGuard）、未压测 200 用户与并发竞态；浏览器旅程未启 LLM/执行器、未直接断言审计行（由第 3 级覆盖）；仅 Chromium；用户列表无独立姓名字段，弹窗「姓名」列以 email 承载（schema 限制，已如实登记）；本机 dev 库 admin 口令经进程 env 注入、未写仓库。
+
+- **Git**：改动已提交到本机 `develop`，**未 push**（`develop` 仍领先 `origin/develop`）；用户工作区既有 `AGENTS.md` / `Makefile` 改动始终未 stage、未提交。
+
+---
+
 ## 本次交接（2026-12-10 第 342 轮 · 员工配额治理 v2：可调整、真审计、真栈浏览器闭环）
 
 **一句话：v1 把配额变成了真闸门，但管理员要改配额只能撤销重建、业务用户看到带 UUID 与英文规则码的报错、验收只到真 PG 且审计用桩。本轮补 `PATCH` 原地调整（省略不变 / `null` 清规则）+ 真审计表行 + 业务化文案 + 工位即时刷新，并把「业务用户越界 → 管理员 UI 提额 → 用户继续」走成第 4 级真栈浏览器旅程。零新表、零迁移、零新依赖。**
