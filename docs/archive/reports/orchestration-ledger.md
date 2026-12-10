@@ -2950,6 +2950,17 @@
 - 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（user-facing-language 46 处英文 DTO 描述、mcp-admin-dto-reconcile grantApproval body 映射），本轮未新增红。
 - 边界：不做企微/钉钉/LDAP、不做部门/角色/手机号（角色固定 user）、不发邮件/短信、不做强制首次改密、不做部分成功/跳过（≤50 行/批）；仅 Chromium；D 不证明邮件/执行器/LLM；初始口令只在响应一次性返回。
 
+### Round 349 — 2026-12-10（契约收口 v1：MCP 审批 scope 透传 + API 文档中文化）
+
+- 输入：两笔长期守卫债——`check:mcp-admin-dto-reconcile` 的 `decide_agent_approval` noBody/真实 `@Body()` 漂移；`check:user-facing-language` 54 处英文正文。契约 `docs/plan/contract-closure-v1.md`（lead 冻结）。
+- 编排：两切片并行 —— `mcp-scope`（MCP 工具/测试/映射/解析器）、`lang-zh`（54 处文案 + en-map + 生成链）；lead 集成 deny 可选 `@Body`、size 重签、文档入口。
+- A：`decide_agent_approval` 增 `scope=once|session`；grant 发送 `{scope}`/`{}`、deny 无 body；`denyApproval` 后端补可选 `@Body() _body?: AgentApprovalGrantDto`（忽略 scope，仅对账同形）；`mcp-admin-dto-map` 改 `kind:"body"`；`@Body()` 解析器兼容 `body?: Type` + selftest 34/34；MCP 全量 17 files/465 tests。
+- B：54 处英文正文翻译为中文（agent 授权盘点/撤销 DTO、`/agent/grants` 控制器、Git 凭据 catalog、registry DTO、task-template category、NotificationSettings Webhook 等），en-map +50；`check-user-facing-language` 54→1（仅保留技术名词 Webhook），基线 `--update` 8→1（owner/review_by 沿用）；`check:api-i18n` 2795 节点、api-reference 319 路径、生成链三次 sha256 一致。
+- 集成修复：`lint:api` 11 处 prettier 折行已 `eslint --fix`；`agent.controller.ts` deny 可选 `@Body` + 折行 1303→1304，lead 重签 `source-size-baseline.json`（回滚 1303，函数体/ctor/exports/分支密度未升）；`contract-closure-v1.md` 补 docs/README 入口；`gen:error-i18n` 463 码重生成；`mcp-tools.md` 参数列同步。
+- 证据：MCP 全量 **465/465**；admin-api **767 suites / 11872 passed / 16 skipped / 367.1s**；admin-web **550 files / 4479 passed / 1 skipped / 136.3s**；`check:user-facing-language` / `check:mcp-admin-dto-reconcile` / `check:mcp-doc-params` / `check:api-i18n` / `check:api-reference` / `check:interface-maps` / `check:size-caps` / `check:docs` / `check:error-i18n` / `check:audit-doc` 全绿。
+- **守卫链 `test:guards:chain` 146/146 全绿**（历史首次；此前 2 段长期红已清零）。
+- 边界：仅文案/契约与 MCP scope；不改 API 字段/类型/默认值/路由；Webhook 保留为技术名词（基线 1 条，有 owner/review_by）；不做真实 MCP 传输层 e2e。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

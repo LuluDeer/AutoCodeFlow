@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 349 轮 · 契约收口 v1：MCP 审批 scope 透传 + API 文档中文化）
+
+**一句话：两笔长期挂账的契约债一次收口——MCP `decide_agent_approval` 补 `scope=once|session` 真透传（grant 发 body、deny 不发），后端 deny 补可选 `@Body()` 与 grant 同形；同时把 `check:user-facing-language` 的 54 处英文正文（agent 授权盘点/撤销 DTO、`/agent/grants` 控制器、Git 凭据 catalog、registry DTO、task-template category、NotificationSettings Webhook 等）全部中文化。`test:guards:chain` 从 144/146 到 **146/146**。**
+
+- **契约**：[contract-closure-v1.md](plan/contract-closure-v1.md)（lead 冻结；§2.1 MCP / §2.2 中文化 / §3 写域 / §4 验证）；已挂 [docs/README.md](README.md) 专项计划入口，不再是孤儿文档。
+- **切片 A（MCP scope）**：`packages/mcp-server/src/tools/turnaround-tools.ts` 增加 `scope: z.enum(["once","session"]).optional()`；grant 发送 `{scope}`/`{}`、deny 无 body；工具描述与 [mcp-tools.md](atlas/05-interfaces/mcp-tools.md) 参数列同步。后端 `denyApproval` 补可选 `@Body() _body?: AgentApprovalGrantDto`（忽略 scope，仅与 grant 对账同形）。`scripts/mcp-admin-dto-map.json` 改 `kind:"body", dto:"AgentApprovalGrantDto"`；`scripts/lib/mcp-admin-dto-reconcile.mjs` 的 `@Body()` 正则兼容 `body?: Type`，`check-mcp-admin-dto-reconcile.mjs` 增 1 条 optional-`@Body` 正例，selftest **34/34**。MCP 全量 **17 files / 465 tests passed**；`check:mcp-admin-dto-reconcile` 63 工具全对齐。
+- **切片 B（中文化）**：`check-user-facing-language --report` 54 处 → 1 处（仅保留 `NotificationSettingsPage.tsx` 裸 `Webhook` 作为技术名词），基线按 `--update` 从 8 条收紧到 **1 条**（owner/review_by 沿用 guard-smith/2026-12-15），未改 `MIN_ITEMS`/`EXEMPT_TOKENS`。`scripts/api-i18n/data/openapi-en-map.json` 新增 **50** 条中文→原英文映射；生成链三次 sha256 一致（openapi 319 paths / api-types / api-reference）；`check:api-i18n` **2795 个中文节点全英文**、`check:api-reference` 319 路径。
+- **集成修复**：① 全量 `lint:api` 发现翻译后的 DTO 有 11 处 prettier 折行错误，`eslint --fix` 修正；`agent.controller.ts` 因 deny 可选 `@Body` + prettier 折行 1303→1304，按 lead 重签 size 基线（回滚值 1303，函数体/ctor/exports/分支密度未升）。② `check:docs` 曾因 `contract-closure-v1.md` 未挂链报孤儿，补 `docs/README.md` 专项计划行。③ `check:error-i18n` 因 application Git 凭据文案更新需重跑 `gen:error-i18n`（463 码）后绿。④ `check:mcp-doc-params` 曾因文档 `decide_agent_approval` 参数列陈旧（无 scope）告警，已同步。
+
+- **分层证据**
+  - **最高级别**：MCP/静态契约层（非浏览器/真 PG）；MCP 全量单测 **465/465**，admin-api 全量 **767 suites / 11872 passed / 16 skipped / 367.1s**，admin-web 全量 **550 files / 4479 passed / 1 skipped / 136.3s**（均 exit 0）。
+  - **守卫**：`check:user-facing-language` selftest 29/29、主跑 exit 0（1 处技术名词基线）；`check:mcp-admin-dto-reconcile` selftest 34/34、主跑 exit 0；`check:mcp-doc-params` 25/25；`check:api-i18n` / `check:api-reference` / `check:interface-maps` / `check:size-caps` / `check:docs` / `check:error-i18n` / `check:audit-doc` / `check:precommit` 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（本轮首次到 146/146；此前 `check:user-facing-language`、`check:mcp-admin-dto-reconcile` 两段长期红已清零）。
+
+- **边界**：仅改 DTO/控制器 description/summary、MCP 工具 schema/handler、映射表与守卫解析器；不改 API 字段/类型/默认值/路由；`Webhook` 保留为技术名词（基线 1 条，有 owner/review_by）；MCP 真实传输层与真实 Nest ValidationPipe 未做外部 e2e（属于本次未覆盖项，MCP 单测/对账已覆盖 schema 形状）。
+
+- **Git**：功能提交 `b489a6fdb fix(contract): R349 MCP 审批 scope 透传与 API 文档中文化`；本交接与台账所在 docs 提交紧随其后。均未 push；用户工作区 `AGENTS.md` / `Makefile` 仍保持未 stage。
+
+---
+
 ## 本次交接（2026-12-10 第 348 轮 · 用户批量导入 v1：CSV 一次建一批账号，初始口令一次性交付）
 
 **一句话：D-31 的账号批量导入此前完全没有入口——管理员只能一次一个 `POST /users`，百人入职与 R343 批量授权、R347 授权申请脱节。本轮补 CSV v1：管理员上传/粘贴 `username,email`（≤50 行）→ 预览 → 导入；后端为每行生成 16 位强初始口令、同事务 bcrypt 建号（任何冲突/失败整批回滚），响应一次性交付口令表；前端展示结果并下载初始口令 CSV；`user.import` 审计留痕且绝不落口令。零迁移、零新依赖。**
