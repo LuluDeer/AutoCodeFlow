@@ -3040,6 +3040,14 @@
 - 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，407.4s）。
 - 边界：v1 不引入 team 实体/项目成员模型；团队=有员工 active grant 的用户；team_id 仅元数据；sensitive 永不可升格；不注入 LLM 上下文；仅 Chromium。
 
+### Round 356 — 2026-12-11（团队记忆上下文注入 v1：升格事实进入员工对话）
+
+- 输入：R355 团队记忆可审批/可查看，但 `withPrivateMemoryContext` 只注入 private 段；契约 `docs/plan/team-memory-context-v1.md`（lead 冻结，program M17）。
+- 实现：`private-memory-context.ts` 抽出通用 `renderMemorySection`；新增 team 段（600 tokens/20 行/单条 200 字符）与可选 `listTeam` 端口；private 段后按剩余预算追加 team，端口缺失/无权限/抛错/空只保留已有文本；AgentModule 装配 `memory.listTeam(...,false,...)`。
+- 测试：`private-memory-context.spec.ts` 覆盖顺序/预算/截断/端口缺失/抛错/无主体；runtime wiring 覆盖 AgentModule 参数；定向 2 套件 60/60；verifier 在独立快照 62/62 + 两刀反假绿（去掉 listTeam 注入 → 5 红、AgentModule listTeam 恒空 → 1 红）。
+- 验证：`make check` 4 文件 **5/5 PASS**；admin-api typecheck/typecheck:specs exit 0；check:size-caps 通过；无 API/DB/UI。
+- 未完成/边界：工作区同时有 19+ 个非 R356 外部改动与另一 `check:precommit` 进程，未跑全量 jest/guards chain，不能声称 146/146；本轮最高证据为第 2 级（字符串组装/端口契约）与 verifier 快照反假绿；无浏览器。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,21 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 356 轮 · 团队记忆上下文注入 v1：升格事实进入员工对话）
+
+**一句话：R355 已让团队记忆可审批、可查看，但员工对话的 system context 仍只注入 private 记忆；本轮把团队段接入上下文：在主体已证明且拥有该员工 active grant 时，`withPrivateMemoryContext` 在 private 段后追加团队段（独立 600 tokens/20 行/单条 200 字符），失败/无权限/空 fail-closed 只保留已有文本。**
+
+- **契约**：[team-memory-context-v1.md](plan/team-memory-context-v1.md)（lead 冻结）；program M17。
+- **实现**：`private-memory-context.ts` 抽出 `renderMemorySection` 供 private/team 共用；新增 `TEAM_MEMORY_CONTEXT_TOKEN_BUDGET=600`、`TEAM_MEMORY_CONTEXT_MAX_ROWS=20`、`TEAM_MEMORY_CONTENT_MAX_CHARS=200`、团队段头；`PrivateMemoryContextPorts.listTeam?`；private 段后按剩余预算渲染 team，team 端口失败只 warn、不抛；AgentModule 装配 `memory.listTeam(employeeId,userId,false,...)`（active grant 校验由 MemoryService 保持）。
+- **测试**：`private-memory-context.spec.ts` 覆盖 private+team 顺序/预算/截断/端口缺失/抛错/无主体；runtime wiring 覆盖 AgentModule 端口参数；只读端口 Proxy 允许 `listTeam` 读取但不允许写。定向 2 套件 **60/60**（verifier 独立快照 62/62，含两刀反假绿：去掉 listTeam 注入 → 5 红、AgentModule listTeam 恒空 → 1 红）。
+- **验证**：`make check FILES="4 个 R356 文件"` **5/5 PASS**；`apps/admin-api typecheck / typecheck:specs` exit 0；`check:size-caps` 通过；无 API/DB/UI 变更。
+- **未完成项（如实）**：本轮未跑全量 `jest --runInBand` 与 `test:guards:chain`——工作区同时有 19+ 个非 R356 的外部改动（`.github`、acf-cli、mcp-server、多个 e2e、registry-pypi 等）与另一进程 `check:precommit` 在跑，完整长跑会互相踩；已用定向 60/60 + `make check` 5/5 + verifier 快照反假绿作为本轮最高证据（第 2 级），全量/守卫链未执行、不能声称 146/146。
+- **边界**：不改 MemoryService SQL/API；团队仍=active grant 持有者；不注入无主体 system 会话；不证明真实 LLM 输出；无浏览器（服务端字符串组装）。
+
+- **Git**：功能提交 `c6226223a feat(memory): R356 团队记忆注入员工上下文`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage。
+
+---
+
 ## 本次交接（2026-12-11 第 355 轮 · 团队记忆升格 v1：私人事实经审批共享）
 
 **一句话：R345 的私人记忆只有本人可见，团队事实无法沉淀；本轮补私人记忆升格：用户申请把自己的 private 记忆升格为团队记忆，ADMIN 审批后生成 `scope='team'` 共享行（sensitive 永不升格，D-18），拥有该员工 active grant 的用户可在工作台「团队记忆」tab 查看；申请/批准/拒绝全审计。**
