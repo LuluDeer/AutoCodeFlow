@@ -55,9 +55,7 @@ import { MemoryModule } from "../src/modules/memory/memory.module";
 import { AuditModule } from "../src/modules/audit/audit.module";
 import { AuditLog } from "../src/modules/audit/entities/audit-log.entity";
 import { AuditAction } from "../src/modules/employee/entities/audit-action.entity";
-import {
-  UserNotification,
-} from "../src/modules/user-notification/entities/user-notification.entity";
+import { UserNotification } from "../src/modules/user-notification/entities/user-notification.entity";
 import { UserNotificationModule } from "../src/modules/user-notification/user-notification.module";
 import { UserNotificationService } from "../src/modules/user-notification/user-notification.service";
 import { JwtAuthGuard } from "../src/common/guards/jwt-auth.guard";
@@ -71,7 +69,6 @@ import {
   createDbHarness,
   destroyDbHarness,
   exec,
-  readMemoryRow,
   readPromotionRow,
   readTeamMemoryRows,
   seedEmployee,
@@ -225,9 +222,7 @@ const NOTIFICATION_SELECT = `
          "read_at" AS "readAt", "created_at" AS "createdAt"
     FROM "user_notification"`;
 
-async function notificationRows(
-  userId: number,
-): Promise<NotificationRow[]> {
+async function notificationRows(userId: number): Promise<NotificationRow[]> {
   return (await exec(
     h!,
     `${NOTIFICATION_SELECT} WHERE "user_id" = $1 ORDER BY "created_at" DESC, "id" DESC`,
@@ -374,12 +369,9 @@ describe("R360 记忆升格结果通知 v1 · 真 PG 验收（C1–C3）", () =>
     }).expect(201);
     ids.sourceE = created.body.id;
 
-    const promoted = await postPromote(
-      ids.employeeE,
-      ids.sourceE,
-      USER_A.id,
-      { reason: "团队需要这条客户事实" },
-    ).expect(201);
+    const promoted = await postPromote(ids.employeeE, ids.sourceE, USER_A.id, {
+      reason: "团队需要这条客户事实",
+    }).expect(201);
     req.eApproved = promoted.body.id;
     expect(promoted.body).toMatchObject({
       status: "pending",
@@ -459,12 +451,9 @@ describe("R360 记忆升格结果通知 v1 · 真 PG 验收（C1–C3）", () =>
     }).expect(201);
     ids.sourceF = created.body.id;
 
-    const promoted = await postPromote(
-      ids.employeeF,
-      ids.sourceF,
-      USER_A.id,
-      { reason: "疑似可共享" },
-    ).expect(201);
+    const promoted = await postPromote(ids.employeeF, ids.sourceF, USER_A.id, {
+      reason: "疑似可共享",
+    }).expect(201);
     req.fRejected = promoted.body.id;
 
     const rejected = await reject(ids.employeeF, req.fRejected, {
@@ -504,9 +493,11 @@ describe("R360 记忆升格结果通知 v1 · 真 PG 验收（C1–C3）", () =>
       count: 2,
     });
     expect(await notificationRows(USER_B.id)).toHaveLength(0);
-    expect((await listNotifications(USER_B.id).expect(200)).body).toMatchObject({
-      total: 0,
-    });
+    expect((await listNotifications(USER_B.id).expect(200)).body).toMatchObject(
+      {
+        total: 0,
+      },
+    );
     expect((await unreadCount(USER_B.id).expect(200)).body).toMatchObject({
       count: 0,
     });
@@ -565,11 +556,7 @@ describe("R360 记忆升格结果通知 v1 · 真 PG 验收（C1–C3）", () =>
       beforeCount,
     );
     expect(
-      await countAudit(
-        "employee.memory.promote",
-        ids.employeeG,
-        ids.sourceG,
-      ),
+      await countAudit("employee.memory.promote", ids.employeeG, ids.sourceG),
     ).toBe(1);
 
     const createdH = await createMemory(ids.employeeH, USER_A.id, {

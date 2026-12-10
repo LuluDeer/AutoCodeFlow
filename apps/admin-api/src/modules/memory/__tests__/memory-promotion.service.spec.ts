@@ -555,9 +555,9 @@ describe("MemoryPromotionService 结果通知（R360）", () => {
       h.notify.mock.invocationCallOrder[0],
     );
     // 既有副作用不变：team 行照插、审计 detail 逐字不变。
-    expect(h.query.mock.calls.some((c) => c[0] === PROMOTION_TEAM_INSERT_SQL)).toBe(
-      true,
-    );
+    expect(
+      h.query.mock.calls.some((c) => c[0] === PROMOTION_TEAM_INSERT_SQL),
+    ).toBe(true);
     expect(h.auditLog).toHaveBeenCalledWith({
       action: "employee.memory.promote",
       resource: "employee",
@@ -615,9 +615,9 @@ describe("MemoryPromotionService 结果通知（R360）", () => {
       h.notify.mock.invocationCallOrder[0],
     );
     // 既有副作用不变：零 team 行、审计 promote_reject 原样。
-    expect(h.query.mock.calls.some((c) => c[0] === PROMOTION_TEAM_INSERT_SQL)).toBe(
-      false,
-    );
+    expect(
+      h.query.mock.calls.some((c) => c[0] === PROMOTION_TEAM_INSERT_SQL),
+    ).toBe(false);
     expect(h.auditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "employee.memory.promote_reject",
@@ -637,9 +637,9 @@ describe("MemoryPromotionService 结果通知（R360）", () => {
       status: "approved",
       promotedMemoryId: "team-1",
     });
-    expect(h.query.mock.calls.some((c) => c[0] === PROMOTION_TEAM_INSERT_SQL)).toBe(
-      true,
-    );
+    expect(
+      h.query.mock.calls.some((c) => c[0] === PROMOTION_TEAM_INSERT_SQL),
+    ).toBe(true);
     expect(h.auditLog).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toContain(

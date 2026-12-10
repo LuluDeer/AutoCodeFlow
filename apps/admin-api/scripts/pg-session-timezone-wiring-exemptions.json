@@ -336,6 +336,11 @@
       "file": "apps/admin-api/test/notification-inbox-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R359 站内通知收件箱真 PG 夹具：独立 schema（ntin_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee/employee_grant_request/user_notification/audit_logs 行；断言通知状态机与归属，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/memory-promotion-notification-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R360 记忆升格结果通知真 PG 夹具：test/ 下独立连接（TypeOrmModule.forRoot）只造/清自己的行，断言不依赖会话时区"
     }
   ]
 }
