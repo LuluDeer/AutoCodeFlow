@@ -12,10 +12,15 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent, act } from '@testing-library/react';
 import '../i18n';
 import EmployeeUsagePanel from '../pages/employee-detail/EmployeeUsagePanel';
-import { fetchEmployeeUsage, type EmployeeUsage } from '../api/employees';
+import {
+  downloadEmployeeUsageCsv,
+  fetchEmployeeUsage,
+  type EmployeeUsage,
+} from '../api/employees';
 
 vi.mock('../api/employees', () => ({
   fetchEmployeeUsage: vi.fn(),
+  downloadEmployeeUsageCsv: vi.fn(),
 }));
 
 // jsdom 缺失 antd 依赖的浏览器 API，先行补齐（既有页面测试先例）
@@ -42,6 +47,8 @@ if (!window.matchMedia) {
 
 const usageOf = (over: Partial<EmployeeUsage> = {}): EmployeeUsage => ({
   employeeId: 'emp-1',
+  from: '2026-11-10T00:00:00.000Z',
+  to: '2026-12-10T23:59:59.999Z',
   sessionCount: 3,
   userCount: 2,
   lastActiveAt: '2026-12-10T08:30:00.000Z',
@@ -158,5 +165,53 @@ describe('EmployeeUsagePanel（切片 E · 使用情况）', () => {
     fireEvent.click(screen.getByRole('button', { name: /重\s*试|Retry/ }));
     await waitFor(() => expect(fetchEmployeeUsage).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('会话 A2')).toBeTruthy();
+  });
+
+  it('⑥ 「近 30 天」预设：二次请求带上 from/to 时间窗参数', async () => {
+    vi.mocked(fetchEmployeeUsage).mockResolvedValue(usageOf());
+    render(<EmployeeUsagePanel employeeId="emp-1" />);
+    await screen.findByText('会话 A2');
+
+    fireEvent.click(screen.getByRole('button', { name: /近 30 天|Last 30/ }));
+    await waitFor(() => expect(fetchEmployeeUsage).toHaveBeenCalledTimes(2));
+
+    const lastCall = vi.mocked(fetchEmployeeUsage).mock.calls[1];
+    expect(lastCall[1]).toMatchObject({
+      from: expect.any(String),
+      to: expect.any(String),
+    });
+  });
+
+  it('⑦ 导出 CSV：点击按钮调用下载接口，透传当前员工与筛选', async () => {
+    vi.mocked(fetchEmployeeUsage).mockResolvedValue(usageOf());
+    vi.mocked(downloadEmployeeUsageCsv).mockResolvedValue({
+      truncated: false,
+      limit: 10000,
+    });
+    render(<EmployeeUsagePanel employeeId="emp-1" />);
+    await screen.findByText('会话 A2');
+
+    fireEvent.click(screen.getByRole('button', { name: /导出 CSV|Export CSV/ }));
+    await waitFor(() =>
+      expect(downloadEmployeeUsageCsv).toHaveBeenCalledWith('emp-1', {
+        from: undefined,
+        to: undefined,
+      }),
+    );
+  });
+
+  it('⑧ 导出截断：download 返回 truncated ⇒ 面板显示截断 warning', async () => {
+    vi.mocked(fetchEmployeeUsage).mockResolvedValue(usageOf());
+    vi.mocked(downloadEmployeeUsageCsv).mockResolvedValue({
+      truncated: true,
+      limit: 10000,
+    });
+    render(<EmployeeUsagePanel employeeId="emp-1" />);
+    await screen.findByText('会话 A2');
+
+    fireEvent.click(screen.getByRole('button', { name: /导出 CSV|Export CSV/ }));
+    expect(
+      await screen.findByText(/导出已截断|truncated/i),
+    ).toBeTruthy();
   });
 });

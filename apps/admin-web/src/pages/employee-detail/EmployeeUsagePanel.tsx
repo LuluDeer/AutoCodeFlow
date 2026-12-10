@@ -1,12 +1,27 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Card, Empty, Space, Statistic, Table, Tag, Typography } from 'antd';
+import {
+  Alert,
+  Button,
+  Card,
+  DatePicker,
+  Empty,
+  Space,
+  Statistic,
+  Table,
+  Tag,
+  Typography,
+} from 'antd';
 import type { TableProps } from 'antd';
+import dayjs, { type Dayjs } from 'dayjs';
+import { DownloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
+  downloadEmployeeUsageCsv,
   fetchEmployeeUsage,
   type EmployeeUsage,
   type EmployeeUsageSession,
 } from '../../api/employees';
+import { message } from '../../utils/toast';
 import { useRaceGuard } from '../../utils/raceGuard';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
@@ -14,6 +29,9 @@ import PageSkeleton from '../../components/PageSkeleton';
 import '../../i18n';
 
 const { Text } = Typography;
+
+/** RangePicker 受控值类型（未选 / 清除为 null）。 */
+type RangeValue = [Dayjs, Dayjs] | null;
 
 interface EmployeeUsagePanelProps {
   /** 员工详情路由参数；面板自取使用情况数据（props 只传 employeeId）。 */
@@ -46,12 +64,22 @@ export default function EmployeeUsagePanel({ employeeId }: EmployeeUsagePanelPro
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
 
+  // 切片 C：时间窗筛选（日期粒度；清空 = 服务端缺省近 30 天）。
+  const [range, setRange] = useState<RangeValue>(null);
+  const [filter, setFilter] = useState<{ from?: string; to?: string }>({});
+  // 导出状态：防重入；截断时内联 warning 带出上限行数。
+  const [exporting, setExporting] = useState(false);
+  const [exportTruncatedLimit, setExportTruncatedLimit] = useState<number | null>(null);
+
   const load = useCallback(async () => {
     const seq = raceGuard.next();
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetchEmployeeUsage(employeeId);
+      const res = await fetchEmployeeUsage(employeeId, {
+        from: filter.from,
+        to: filter.to,
+      });
       if (!raceGuard.isLatest(seq)) return;
       setResult(res);
     } catch (err: unknown) {
@@ -60,11 +88,49 @@ export default function EmployeeUsagePanel({ employeeId }: EmployeeUsagePanelPro
     } finally {
       if (raceGuard.isLatest(seq)) setLoading(false);
     }
-  }, [employeeId, raceGuard]);
+  }, [employeeId, raceGuard, filter]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** 应用时间窗：两端齐全才带 from/to；清除后回落服务端缺省近 30 天。 */
+  const applyRange = (dates: RangeValue, dateStrings: [string, string]) => {
+    setRange(dates);
+    setExportTruncatedLimit(null);
+    if (dates && dates[0] && dates[1]) {
+      setFilter({ from: dateStrings[0], to: dateStrings[1] });
+    } else {
+      setFilter({});
+    }
+  };
+
+  /** 快捷「近 30 天」：显式落一个 30 天窗口（与服务端缺省口径一致）。 */
+  const applyLast30Days = () => {
+    const end = dayjs();
+    applyRange([end.subtract(30, 'day'), end], [
+      end.subtract(30, 'day').format('YYYY-MM-DD'),
+      end.format('YYYY-MM-DD'),
+    ]);
+  };
+
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setExportTruncatedLimit(null);
+    try {
+      const exported = await downloadEmployeeUsageCsv(employeeId, filter);
+      if (exported?.truncated) {
+        const limit = exported.limit ?? 10_000;
+        setExportTruncatedLimit(limit);
+        message.warning(t('empDetail.usage.exportTruncated', { limit }));
+      }
+    } catch {
+      message.error(t('empDetail.usage.exportFail'));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   if (loading && result === null) {
     return <PageSkeleton variant="table" rows={4} />;
@@ -152,6 +218,43 @@ export default function EmployeeUsagePanel({ employeeId }: EmployeeUsagePanelPro
       <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
         {t('empDetail.usage.desc')}
       </Text>
+
+      <Space style={{ marginBottom: 12 }} wrap>
+        <DatePicker.RangePicker
+          value={range}
+          allowClear
+          placeholder={[
+            t('empDetail.usage.filterFrom'),
+            t('empDetail.usage.filterTo'),
+          ]}
+          onChange={(dates, dateStrings) =>
+            applyRange(dates as RangeValue, dateStrings as [string, string])
+          }
+        />
+        <Button onClick={applyLast30Days}>
+          {t('empDetail.usage.last30Days')}
+        </Button>
+        <Button
+          icon={<DownloadOutlined />}
+          loading={exporting}
+          disabled={exporting}
+          onClick={() => void handleExport()}
+        >
+          {t('empDetail.usage.exportCsv')}
+        </Button>
+      </Space>
+
+      {exportTruncatedLimit !== null && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title={t('empDetail.usage.exportTruncated', {
+            limit: exportTruncatedLimit,
+          })}
+        />
+      )}
+
       <div className="cx-stat-grid">
         <Card size="small">
           <Statistic title={t('empDetail.usage.kpi.sessionCount')} value={result.sessionCount} />

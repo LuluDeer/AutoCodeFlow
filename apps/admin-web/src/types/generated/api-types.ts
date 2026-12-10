@@ -2410,6 +2410,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/usage/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 导出员工使用情况 CSV（时间窗过滤，上限 10000 行，有痕截断） */
+        get: operations["EmployeeController_exportUsageCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/versions": {
         parameters: {
             query?: never;
@@ -8575,10 +8592,12 @@ export interface components {
             deny: number;
         };
         EmployeeUsageResponseDto: {
-            /** @description 决策分布（缺项补 0） */
+            /** @description 决策分布（缺项补 0；受时间窗过滤） */
             decisionCounts: components["schemas"]["EmployeeUsageDecisionCountsDto"];
             /** @description 员工 ID（uuid） */
             employeeId: string;
+            /** @description 本次生效窗口起点（ISO 时间串；服务端按缺省/夹取规则归一化后回显） */
+            from: string;
             /**
              * Format: date-time
              * @description 最近活跃时间（max(last_active_at)；无会话则为 NULL）
@@ -8586,11 +8605,13 @@ export interface components {
             lastActiveAt?: string | null;
             /** @description 本次列表实际返回条数上限（钳制后回显） */
             limit: number;
-            /** @description 会话数（user 与 system 主体都算；只统计挂了 session_id 的线程） */
+            /** @description 会话数（user 与 system 主体都算；只统计挂了 session_id 的线程；受时间窗过滤） */
             sessionCount: number;
-            /** @description 最近 N 条会话（按最近活跃时间倒序，NULLS LAST） */
+            /** @description 最近 N 条会话（按最近活跃时间倒序，NULLS LAST；受时间窗过滤） */
             sessions: components["schemas"]["EmployeeUsageSessionItemDto"][];
-            /** @description 使用人数（principal_kind=user 的去重 user_id 计数） */
+            /** @description 本次生效窗口终点（ISO 时间串；字面日期已落到当天 23:59:59.999） */
+            to: string;
+            /** @description 使用人数（principal_kind=user 的去重 user_id 计数；受时间窗过滤） */
             userCount: number;
         };
         EmployeeUsageSessionItemDto: {
@@ -16602,6 +16623,10 @@ export interface operations {
     EmployeeController_getUsage: {
         parameters: {
             query?: {
+                /** @description 窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天 */
+                from?: string;
+                /** @description 窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在 */
+                to?: string;
                 /** @description 最近会话条数（默认 20，上限 50） */
                 limit?: number;
             };
@@ -16619,6 +16644,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeUsageResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_exportUsageCsv: {
+        parameters: {
+            query?: {
+                /** @description 窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天 */
+                from?: string;
+                /** @description 窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在 */
+                to?: string;
+                /** @description 导出行数上限（默认 10000，上限 10000） */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV 附件（UTF-8 BOM；表头中文；公式注入已转义） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
                 };
             };
         };

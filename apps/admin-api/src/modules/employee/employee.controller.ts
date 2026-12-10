@@ -1,11 +1,14 @@
 import {
   Controller,
   Get,
+  Logger,
+  Optional,
   Post,
   Patch,
   Body,
   Param,
   Query,
+  Res,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -15,6 +18,7 @@ import {
   ApiOkResponse,
   ApiCreatedResponse,
 } from "@nestjs/swagger";
+import type { Response } from "express";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
@@ -41,10 +45,17 @@ import {
   toEmployeeListItemDto,
   toVersionDto,
 } from "./dto/employee-response.dto";
+import { AuditService } from "../audit/audit.service";
 import {
+  EmployeeUsageExportQueryDto,
   EmployeeUsageQueryDto,
   EmployeeUsageResponseDto,
 } from "./dto/employee-usage.dto";
+
+/** 导出使用情况 CSV 的审计动作（读行为，与授权导出同一口径；best-effort 写审计）。 */
+const EMPLOYEE_USAGE_EXPORT_AUDIT_ACTION = "employee.usage.export";
+/** 审计资源类型：员工。 */
+const EMPLOYEE_AUDIT_RESOURCE = "employee";
 
 /**
  * 切片 A：数字员工管理面。路由前缀 /api/employees（全局前缀 `api`）。
@@ -57,10 +68,18 @@ import {
 @UseGuards(JwtAuthGuard)
 @Controller("employees")
 export class EmployeeController {
+  private readonly logger = new Logger(EmployeeController.name);
+
   constructor(
     private readonly employeeService: EmployeeService,
     private readonly versionService: EmployeeVersionService,
     private readonly usageService: EmployeeUsageService,
+    /**
+     * 导出审计写入口（@Optional：既有定位参数单测不用改；缺席时导出照常返回，
+     * 只在响应头标 `X-Audit-Recorded: 0`，与授权盘点导出同一口径）。
+     */
+    @Optional()
+    private readonly audit?: AuditService | null,
   ) {}
 
   @Get()
@@ -121,7 +140,96 @@ export class EmployeeController {
     @Param("id", ParseUuidShapePipe) id: string,
     @Query() query: EmployeeUsageQueryDto,
   ): Promise<EmployeeUsageResponseDto> {
-    return this.usageService.getUsage(id, { limit: query.limit });
+    return this.usageService.getUsage(id, {
+      limit: query.limit,
+      from: query.from,
+      to: query.to,
+    });
+  }
+
+  @Get(":id/usage/export")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "导出员工使用情况 CSV（时间窗过滤，上限 10000 行，有痕截断）",
+  })
+  @ApiOkResponse({
+    description: "CSV 附件（UTF-8 BOM；表头中文；公式注入已转义）",
+    content: { "text/csv": { schema: { type: "string" } } },
+  })
+  async exportUsageCsv(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Query() query: EmployeeUsageExportQueryDto,
+    @CurrentUser() user: AuthUser,
+    @Res() res: Response,
+  ): Promise<void> {
+    const result = await this.usageService.exportUsageCsv(id, {
+      limit: query.limit,
+      from: query.from,
+      to: query.to,
+    });
+    const fromDay = result.from.slice(0, 10);
+    const toDay = result.to.slice(0, 10);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="employee-usage-${id}-${fromDay}-${toDay}.csv"`,
+    );
+    // 导出附件不进缓存，避免筛选结果被中间层/浏览器复用串到下一次筛选。
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Result-Truncated", result.truncated ? "1" : "0");
+    res.setHeader("X-Result-Limit", String(result.limit));
+    const auditRecorded = await this.recordExportAudit(id, user, result);
+    res.setHeader("X-Audit-Recorded", auditRecorded ? "1" : "0");
+    res.send(result.csv);
+  }
+
+  /**
+   * 导出是读行为，但它把**全量会话清单**（标题/发起人/状态）带出系统，合规需要
+   * 知道「谁在何时导出了哪些筛选、多少行、是否截断」。append-only `audit_logs`
+   * 是唯一事实源；写失败不回滚下载（文件已生成），只把 `X-Audit-Recorded: 0`
+   * 回给调用方并 logger.warn，避免「审计静默缺失」。
+   *
+   * `detail` 只放窗口与计数：不写 CSV 行内容、不写 username 列表。
+   */
+  private async recordExportAudit(
+    employeeId: string,
+    user: AuthUser,
+    result: {
+      from: string;
+      to: string;
+      rowCount: number;
+      limit: number;
+      truncated: boolean;
+    },
+  ): Promise<boolean> {
+    try {
+      if (!this.audit) throw new Error("AuditService unavailable");
+      await this.audit.log({
+        userId: user.id,
+        username: user.username,
+        action: EMPLOYEE_USAGE_EXPORT_AUDIT_ACTION,
+        resource: EMPLOYEE_AUDIT_RESOURCE,
+        resourceId: employeeId,
+        detail: {
+          employeeId,
+          from: result.from,
+          to: result.to,
+          rowCount: result.rowCount,
+          limit: result.limit,
+          truncated: result.truncated,
+          exportedBy: user.username,
+        },
+        result: "success",
+      });
+      return true;
+    } catch (err) {
+      this.logger.warn(
+        `Employee usage export audit failed: ${String(
+          (err as Error)?.message ?? err,
+        )}`,
+      );
+      return false;
+    }
   }
 
   @Patch(":id")

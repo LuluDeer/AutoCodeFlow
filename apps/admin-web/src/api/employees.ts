@@ -176,14 +176,81 @@ export const employeesApi = {
 /**
  * GET /api/employees/:id/usage：员工使用情况（会话数 / 使用人数 / 最近活跃时间 /
  * 决策分布 / 最近 N 条会话）。响应类型从生成 schema 派生，不手写镜像。
+ * 切片 C：`from`/`to` 时间窗过滤（缺省近 30 天，服务端归一化后回显）。
  */
 export async function fetchEmployeeUsage(
   employeeId: string,
-  opts: { limit?: number } = {},
+  opts: { limit?: number; from?: string; to?: string } = {},
   signal?: AbortSignal,
 ): Promise<EmployeeUsage> {
+  const params: Record<string, string | number> = {};
+  if (opts.limit !== undefined) params.limit = opts.limit;
+  if (opts.from) params.from = opts.from;
+  if (opts.to) params.to = opts.to;
   return client.get<EmployeeUsage>(
     `/employees/${encodeURIComponent(employeeId)}/usage`,
-    { params: opts.limit ? { limit: opts.limit } : undefined, signal },
+    { params: Object.keys(params).length > 0 ? params : undefined, signal },
   );
+}
+
+/**
+ * 读响应头。共享 `client` 的响应拦截器把 `AxiosResponse` 拆成 `data`，
+ * 头只在 per-request `transformResponse` 里还能看到（与 agent 导出同源）。
+ */
+function readResponseHeader(
+  headers: unknown,
+  name: string,
+): string | undefined {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const rec = headers as Record<string, unknown> & {
+    get?: (n: string) => unknown;
+  };
+  const value = typeof rec.get === 'function' ? rec.get(name) : rec[name];
+  return typeof value === 'string' && value ? value : undefined;
+}
+
+/**
+ * GET /api/employees/:id/usage/export：导出当前时间窗下的会话 CSV（blob 下载，
+ * 浏览器承接，不跳页不改 URL）。截断信号走 `X-Result-Truncated` / `X-Result-Limit`；
+ * 旧后端 / 反代吞头时回落 `false`/`null`，不误报截断。
+ */
+export async function downloadEmployeeUsageCsv(
+  employeeId: string,
+  opts: { from?: string; to?: string } = {},
+): Promise<{ truncated: boolean; limit: number | null }> {
+  const query: Record<string, string> = {};
+  if (opts.from) query.from = opts.from;
+  if (opts.to) query.to = opts.to;
+  const qs = new URLSearchParams(query).toString();
+  let truncatedHeader: string | undefined;
+  let limitHeader: string | undefined;
+  return client
+    .get<Blob>(
+      `/employees/${encodeURIComponent(employeeId)}/usage/export${qs ? `?${qs}` : ''}`,
+      {
+        responseType: 'blob',
+        transformResponse: [
+          (data: unknown, headers: unknown) => {
+            truncatedHeader = readResponseHeader(headers, 'x-result-truncated');
+            limitHeader = readResponseHeader(headers, 'x-result-limit');
+            return data;
+          },
+        ],
+      },
+    )
+    .then((blob) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `employee-usage-${employeeId}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      const parsed = limitHeader ? Number(limitHeader) : NaN;
+      return {
+        truncated: truncatedHeader === '1',
+        limit: Number.isFinite(parsed) ? parsed : null,
+      };
+    });
 }

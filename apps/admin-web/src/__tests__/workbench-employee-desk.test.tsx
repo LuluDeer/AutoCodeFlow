@@ -20,6 +20,7 @@ import {
 } from '../api/workbench';
 import {
   fetchEmployeeDesk,
+  fetchEmployeeSessions,
   startEmployeeSession,
 } from '../api/employee-desk';
 import { useAuthStore } from '../store/auth';
@@ -155,6 +156,12 @@ beforeEach(async () => {
     kind: 'employee_chat',
     employee: { id: 'emp-1', name: '财务小美', version: 3 },
   } as never);
+  vi.mocked(fetchEmployeeSessions).mockReset().mockResolvedValue({
+    data: [],
+    total: 0,
+    page: 1,
+    pageSize: 20,
+  } as never);
 });
 
 afterEach(() => {
@@ -274,5 +281,35 @@ describe('工作台「我的员工」入口', () => {
       expect(createWorkbenchChatSession).toHaveBeenCalled();
     });
     expect(startEmployeeSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('员工错误码 → 业务文案', () => {
+  const CASES = [
+    { code: 'EMPLOYEE_NOT_PUBLISHED', snippet: '未发布' },
+    { code: 'EMPLOYEE_GRANT_MISSING', snippet: '有效授权' },
+    { code: 'EMPLOYEE_NO_EFFECTIVE_CAPABILITY', snippet: '有效能力' },
+  ] as const;
+
+  it.each(CASES)('$code 显示本地化业务文案，不渲染原始码', async ({ code, snippet }) => {
+    vi.mocked(startEmployeeSession).mockReset().mockRejectedValue({
+      errorCode: code,
+      params: { employeeId: 'emp-1' },
+      message: 'raw server message',
+    } as never);
+
+    await renderPage();
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+    await screen.findByTestId('workbench-employee-chip');
+
+    await submitPrompt('触发闸门失败');
+
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert.textContent).toContain(snippet);
+      // 原始错误码不得透出给用户。
+      expect(alert.textContent ?? '').not.toContain(code);
+    });
+    expect(startEmployeeSession).toHaveBeenCalledWith('emp-1', { prompt: '触发闸门失败' });
   });
 });

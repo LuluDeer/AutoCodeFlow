@@ -78,12 +78,18 @@ export interface WorkbenchSessionRailProps {
   employees?: WorkbenchEmployeeSectionProps['employees'];
   activeEmployeeId?: string | null;
   onSelectEmployee?: WorkbenchEmployeeSectionProps['onSelect'];
+  /** 当前草稿员工的历史会话（三态）；纯转发到员工分区，不在此持状态。 */
+  historySessions?: WorkbenchEmployeeSectionProps['historySessions'];
+  historyState?: WorkbenchEmployeeSectionProps['historyState'];
+  onRetryHistory?: WorkbenchEmployeeSectionProps['onRetryHistory'];
+  onRestoreSession?: WorkbenchEmployeeSectionProps['onRestoreSession'];
 }
 
 export default function WorkbenchSessionRail({
   sessions, state, error, activeId, onNew, onStarter, onRestore, onReload,
   total = 0, hasMore = false, loadingMore = false, onLoadMore,
   employees = [], activeEmployeeId = null, onSelectEmployee,
+  historySessions = [], historyState = 'loading', onRetryHistory, onRestoreSession,
 }: WorkbenchSessionRailProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -241,6 +247,10 @@ export default function WorkbenchSessionRail({
           employees={employees}
           activeEmployeeId={activeEmployeeId}
           onSelect={onSelectEmployee ?? (() => {})}
+          historySessions={historySessions}
+          historyState={historyState}
+          onRetryHistory={onRetryHistory ?? (() => {})}
+          onRestoreSession={onRestoreSession ?? (() => {})}
         />
         {error ? (
           <div className="cxwb-rail-error">

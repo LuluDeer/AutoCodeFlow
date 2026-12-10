@@ -68,6 +68,7 @@ import { EmployeeController } from "../src/modules/employee/employee.controller"
 import { EmployeeUsageService } from "../src/modules/employee/employee-usage.service";
 import { EmployeeService } from "../src/modules/employee/employee.service";
 import { EmployeeVersionService } from "../src/modules/employee/employee-version.service";
+import { AuditService } from "../src/modules/audit/audit.service";
 import { JwtAuthGuard } from "../src/common/guards/jwt-auth.guard";
 import { RolesGuard } from "../src/common/guards/roles.guard";
 import { HttpExceptionFilter } from "../src/common/filters/http-exception.filter";
@@ -115,6 +116,13 @@ const USER = { alice: 101, bob: 102 } as const;
 /** 确定性时间锚点（UTC）。 */
 const T = (hh: string, mm: string): string => `2026-12-10T${hh}:${mm}:00.000Z`;
 
+/** 公式注入标题（CSV 转义用例：导出后必须带前导单引号、不被表格软件执行）。 */
+const INJECTION_TITLE = '=HYPERLINK("http://evil.example","点我")';
+
+/** 覆盖全部夹具时刻（2026-12-10 当天）的窗口；缺省近 30 天窗以运行时刻为锚，
+ *  夹具时刻晚于基线时刻时会被排除，故既有 / 导出用例显式带上。 */
+const DAY_WINDOW = "?from=2026-12-10&to=2026-12-10";
+
 let admin: DataSource;
 let ds: DataSource;
 let qr: QueryRunner;
@@ -152,7 +160,23 @@ const migrations = [
   new AddThreadSystemPrincipal1790000000217(),
 ];
 
-const ids = { empA: "", empB: "", verA: "", verB: "" };
+const ids = {
+  empA: "",
+  empB: "",
+  empC: "",
+  empD: "",
+  verA: "",
+  verB: "",
+  verC: "",
+  verD: "",
+};
+
+/** 审计记录桩：断言导出审计调用参数真值（同 employee-desk-real-pg 口径）。 */
+const auditLog: {
+  log: jest.Mock<Promise<void>, [Record<string, unknown>]>;
+} = {
+  log: jest.fn(async (_payload: Record<string, unknown>) => undefined),
+};
 
 async function exec(sqlText: string, params?: unknown[]): Promise<any[]> {
   return ds.query(sqlText, params);
@@ -233,6 +257,33 @@ async function seedThread(opts: {
       opts.versionId,
       opts.sessionId,
       opts.lastActiveAt,
+    ],
+  );
+}
+
+/** 批量造线程（截断用例）：全部复用同一个会话行，`generate_series` 一条 INSERT。 */
+async function seedBulkThreads(opts: {
+  employeeId: string;
+  versionId: string;
+  sessionId: string;
+  count: number;
+  activeAt: string;
+}): Promise<void> {
+  await exec(
+    `INSERT INTO "agent_thread"
+       ("employee_id", "user_id", "principal_kind", "employee_version_id",
+        "session_id", "status", "session_capabilities", "session_resource_scope",
+        "started_at", "last_active_at")
+     SELECT $1, $2, 'user', $3, $4, 'active', '["notify.send"]'::jsonb,
+            'global', $5, $5
+       FROM generate_series(1, $6)`,
+    [
+      opts.employeeId,
+      USER.alice,
+      opts.versionId,
+      opts.sessionId,
+      opts.activeAt,
+      opts.count,
     ],
   );
 }
@@ -470,6 +521,50 @@ beforeAll(async () => {
     createdAt: T("09", "02"),
   });
 
+  // ── 员工 C：10001 条会话线程（截断用例，复用同一会话行）────────────────────
+  const empC = await seedEmployee("eusage-c");
+  ids.empC = empC.employeeId;
+  ids.verC = empC.versionId;
+  const sBulk = randomUUID();
+  await seedSession({
+    id: sBulk,
+    kind: "employee_chat",
+    status: "succeeded",
+    title: "批量会话 C",
+    createdBy: `user:${USER.alice}`,
+    createdAt: T("10", "00"),
+  });
+  await seedBulkThreads({
+    employeeId: ids.empC,
+    versionId: ids.verC,
+    sessionId: sBulk,
+    count: 10_001,
+    activeAt: T("10", "00"),
+  });
+
+  // ── 员工 D：公式注入标题（CSV 转义用例）───────────────────────────────────
+  const empD = await seedEmployee("eusage-d");
+  ids.empD = empD.employeeId;
+  ids.verD = empD.versionId;
+  const sInj = randomUUID();
+  await seedSession({
+    id: sInj,
+    kind: "employee_chat",
+    status: "succeeded",
+    title: INJECTION_TITLE,
+    createdBy: `user:${USER.alice}`,
+    createdAt: T("11", "00"),
+  });
+  await seedThread({
+    id: randomUUID(),
+    employeeId: ids.empD,
+    versionId: ids.verD,
+    principalKind: "user",
+    userId: USER.alice,
+    sessionId: sInj,
+    lastActiveAt: T("11", "00"),
+  });
+
   moduleRef = await Test.createTestingModule({
     imports: [
       TypeOrmModule.forRoot({
@@ -497,6 +592,7 @@ beforeAll(async () => {
       // 控制器构造器还注入另两个既有 service；本切片不触其方法，给空桩仅满足 DI。
       { provide: EmployeeService, useValue: {} },
       { provide: EmployeeVersionService, useValue: {} },
+      { provide: AuditService, useValue: auditLog },
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
     ],
@@ -518,6 +614,10 @@ beforeAll(async () => {
   await app.init();
 });
 
+afterEach(() => {
+  auditLog.log.mockClear();
+});
+
 afterAll(async () => {
   try {
     await app?.close();
@@ -537,9 +637,15 @@ function getUsage(employeeId: string, qs = "", role = "admin"): request.Test {
     .set("x-test-role", role);
 }
 
+function getExport(employeeId: string, qs = "", role = "admin"): request.Test {
+  return request(app.getHttpServer())
+    .get(`/api/employees/${employeeId}/usage/export${qs}`)
+    .set("x-test-role", role);
+}
+
 describe("切片 E · GET /api/employees/:id/usage（真实 PG · 独立 schema · 真 Nest HTTP）", () => {
   it("① KPI 真值：sessionCount 含 user+system、userCount 只数 user 去重、lastActiveAt 取 max", async () => {
-    const res = await getUsage(ids.empA).expect(200);
+    const res = await getUsage(ids.empA, DAY_WINDOW).expect(200);
     const body = res.body;
 
     expect(body.employeeId).toBe(ids.empA);
@@ -552,12 +658,12 @@ describe("切片 E · GET /api/employees/:id/usage（真实 PG · 独立 schema 
   });
 
   it("② 决策分布含 0 补项：A 无 deny ⇒ deny: 0，三段 key 齐全", async () => {
-    const res = await getUsage(ids.empA).expect(200);
+    const res = await getUsage(ids.empA, DAY_WINDOW).expect(200);
     expect(res.body.decisionCounts).toEqual({ allow: 3, ask: 1, deny: 0 });
   });
 
   it("③ 最近 N 条：last_active_at DESC 排序，title/status/createdAt join 会话，username 批量回填", async () => {
-    const res = await getUsage(ids.empA).expect(200);
+    const res = await getUsage(ids.empA, DAY_WINDOW).expect(200);
     const rows = res.body.sessions;
 
     expect(rows).toHaveLength(4);
@@ -597,8 +703,8 @@ describe("切片 E · GET /api/employees/:id/usage（真实 PG · 独立 schema 
   });
 
   it("⑤ 跨员工不串数据：B 的会话与 deny 决策不泄漏进 A；B 响应独立", async () => {
-    const resA = await getUsage(ids.empA).expect(200);
-    const resB = await getUsage(ids.empB).expect(200);
+    const resA = await getUsage(ids.empA, DAY_WINDOW).expect(200);
+    const resB = await getUsage(ids.empB, DAY_WINDOW).expect(200);
 
     expect(resB.body.sessionCount).toBe(1);
     expect(resB.body.userCount).toBe(1);
@@ -616,7 +722,7 @@ describe("切片 E · GET /api/employees/:id/usage（真实 PG · 独立 schema 
   });
 
   it("⑥ limit=1 只回 1 条；回显钳制后的 limit", async () => {
-    const res = await getUsage(ids.empA, "?limit=1").expect(200);
+    const res = await getUsage(ids.empA, `${DAY_WINDOW}&limit=1`).expect(200);
     expect(res.body.limit).toBe(1);
     expect(res.body.sessions).toHaveLength(1);
     expect(res.body.sessions[0].lastActiveAt).toBe(T("08", "30"));
@@ -624,5 +730,136 @@ describe("切片 E · GET /api/employees/:id/usage（真实 PG · 独立 schema 
 
   it("⑦ 非 ADMIN → 403（RolesGuard 生产同一条判定链）", async () => {
     await getUsage(ids.empA, "", "user").expect(403);
+  });
+
+  it("⑧ 切片 C 窗口过滤（窄窗 [07:31, 08:30]）：只命中 08:30 线程，决策全部出窗", async () => {
+    const res = await getUsage(
+      ids.empA,
+      "?from=2026-12-10T07:31:00.000Z&to=2026-12-10T08:30:00.000Z",
+    ).expect(200);
+
+    // T2(08:30) 在窗内；T1(07:30) / T3(06:30) / T4(05:30) 出窗。
+    expect(res.body.sessionCount).toBe(1);
+    expect(res.body.userCount).toBe(1);
+    expect(res.body.sessions).toHaveLength(1);
+    expect(res.body.sessions[0].lastActiveAt).toBe(T("08", "30"));
+    // 审计全部落在 07:01–07:04，早于 07:31 ⇒ 决策三段归零。
+    expect(res.body.decisionCounts).toEqual({ allow: 0, ask: 0, deny: 0 });
+    // 响应回显实际生效窗口（ISO 串）。
+    expect(res.body.from).toBe("2026-12-10T07:31:00.000Z");
+    expect(res.body.to).toBe("2026-12-10T08:30:00.000Z");
+  });
+
+  it("⑨ 切片 C 窗口过滤（[06:00, 07:30]）：T1/T3 命中，决策 allow×3 ask×1", async () => {
+    const res = await getUsage(
+      ids.empA,
+      "?from=2026-12-10T06:00:00.000Z&to=2026-12-10T07:30:00.000Z",
+    ).expect(200);
+
+    // T1(07:30)、T3(06:30) 在窗内；T2(08:30)、T4(05:30) 出窗。
+    expect(res.body.sessionCount).toBe(2);
+    expect(res.body.userCount).toBe(2);
+    expect(res.body.decisionCounts).toEqual({ allow: 3, ask: 1, deny: 0 });
+  });
+
+  it("⑩ 非法窗口 ⇒ 400 VALIDATION_FAILED（不可解析 / from>to），不新增错误码", async () => {
+    const badParse = await getUsage(ids.empA, "?from=not-a-date").expect(400);
+    expect(badParse.body.errorCode).toBe("VALIDATION_FAILED");
+
+    const reversed = await getUsage(
+      ids.empA,
+      "?from=2026-12-10&to=2026-12-01",
+    ).expect(400);
+    expect(reversed.body.errorCode).toBe("VALIDATION_FAILED");
+  });
+
+  it("⑪ 导出 CSV：表头中文、公式注入转义、审计行 detail 不含行内容", async () => {
+    const res = await getExport(ids.empD, DAY_WINDOW).expect(200);
+
+    expect(res.headers["content-type"]).toContain("text/csv");
+    const disposition = String(res.headers["content-disposition"]);
+    expect(disposition).toMatch(
+      /attachment; filename="employee-usage-[^"]+\.csv"/,
+    );
+    expect(res.headers["x-result-truncated"]).toBe("0");
+    expect(res.headers["x-result-limit"]).toBe("10000");
+
+    // UTF-8 BOM 由组装层写入；断行前先剥掉，避免表头首列被 BOM 顶脏。
+    const lines = res.text
+      .replace(/^\uFEFF/, "")
+      .split("\n")
+      .filter((l: string) => l.length > 0);
+    // 表头逐字对齐契约列序。
+    expect(lines[0]).toBe(
+      "会话ID,线程ID,用户ID,用户名,标题,状态,创建时间,最近活跃时间",
+    );
+    // 数据行 = 1（empD 一条线程）；注入标题被转义：单元格带前导单引号。
+    expect(lines).toHaveLength(2);
+    const dataLine = lines[1];
+    expect(dataLine).toContain("'=HYPERLINK");
+    // 未转义的 `=HYPERLINK(` 不得作为单元格裸值出现（不被 Excel 当公式执行）。
+    expect(dataLine).not.toMatch(/(^|,)=HYPERLINK/);
+
+    // 审计：动作 / 资源 / detail 字段齐全，且不含标题等行内容。
+    expect(auditLog.log).toHaveBeenCalledTimes(1);
+    const payload = auditLog.log.mock.calls[0]![0] as {
+      action: string;
+      resource: string;
+      resourceId: string;
+      detail: {
+        employeeId: string;
+        from: string;
+        to: string;
+        rowCount: number;
+        limit: number;
+        truncated: boolean;
+        exportedBy: string;
+      };
+    };
+    expect(payload.action).toBe("employee.usage.export");
+    expect(payload.resource).toBe("employee");
+    expect(payload.resourceId).toBe(ids.empD);
+    expect(payload.detail).toMatchObject({
+      employeeId: ids.empD,
+      rowCount: 1,
+      limit: 10000,
+      truncated: false,
+      exportedBy: "eusage-admin",
+    });
+    expect(typeof payload.detail.from).toBe("string");
+    expect(typeof payload.detail.to).toBe("string");
+    const detailJson = JSON.stringify(payload.detail);
+    expect(detailJson).not.toContain("evil.example");
+    expect(detailJson).not.toContain("点我");
+  });
+
+  it("⑫ 截断：10001 行 ⇒ X-Result-Truncated: 1，body 正好前 10000 数据行", async () => {
+    const res = await getExport(ids.empC, DAY_WINDOW).expect(200);
+
+    expect(res.headers["x-result-truncated"]).toBe("1");
+    expect(res.headers["x-result-limit"]).toBe("10000");
+
+    const lines = res.text
+      .replace(/^\uFEFF/, "")
+      .split("\n")
+      .filter((l: string) => l.length > 0);
+    // 表头 1 + 数据 10000 + 截断标记 1。
+    expect(lines).toHaveLength(10_002);
+    expect(lines[0]).toBe(
+      "会话ID,线程ID,用户ID,用户名,标题,状态,创建时间,最近活跃时间",
+    );
+    expect(lines[10_001]).toBe("# truncated at 10000 rows");
+
+    const payload = auditLog.log.mock.calls[0]![0] as {
+      detail: { rowCount: number; truncated: boolean };
+    };
+    expect(payload.detail.rowCount).toBe(10_000);
+    expect(payload.detail.truncated).toBe(true);
+  });
+
+  it("⑬ 导出非 ADMIN → 403；员工不存在 → 404", async () => {
+    await getExport(ids.empA, "", "user").expect(403);
+    const missing = await getExport(randomUUID()).expect(404);
+    expect(missing.body.errorCode).toBe("EMPLOYEE_NOT_FOUND");
   });
 });

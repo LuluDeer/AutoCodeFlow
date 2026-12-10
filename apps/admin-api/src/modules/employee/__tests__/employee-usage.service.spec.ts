@@ -1,7 +1,7 @@
 import { EmployeeUsageService } from "../employee-usage.service";
 
 /**
- * 切片 E（§2.5）：EmployeeUsageService 单测（假仓储 / 假 DataSource）。
+ * 切片 E（§2.5）+ 切片 C（§2.3）：EmployeeUsageService 单测（假仓储 / 假 DataSource）。
  *
  * 覆盖：
  *  - 员工不存在 → 404 `EMPLOYEE_NOT_FOUND`，且不发聚合/列表 SQL；
@@ -9,6 +9,7 @@ import { EmployeeUsageService } from "../employee-usage.service";
  *  - KPI 真值：sessionCount 含 user+system 主体、userCount 只数 user 主体去重；
  *  - 决策分布缺项补 0；最近会话排序 + username 批量回填（缺行回落 null）；
  *  - limit 钳制：默认 20、上限 50、非法值回落 20；
+ *  - 切片 C：窗口参数进 SQL 谓词并回显 `from`/`to`；非法窗口 400 不查库；
  *  - 所有 SQL 谓词带 employeeId（跨员工不串由真栈 e2e 复断言）。
  *
  * 真 PG + 真 Nest 的端到端断言见
@@ -58,7 +59,7 @@ function baseState(): FakeState {
 
 const iso = (min: number) => new Date(Date.UTC(2026, 11, 10, 7, min, 0));
 
-describe("EmployeeUsageService（切片 E · 使用情况）", () => {
+describe("EmployeeUsageService（切片 E/C · 使用情况）", () => {
   it("① 员工不存在 → 404 EMPLOYEE_NOT_FOUND，不发任何查询 SQL", async () => {
     const state = baseState();
     const { service, queryCalls } = makeService(state);
@@ -69,21 +70,22 @@ describe("EmployeeUsageService（切片 E · 使用情况）", () => {
     expect(queryCalls).toHaveLength(0);
   });
 
-  it("② 空员工：KPI 全 0、决策三段补 0、sessions 空、limit 回落 20", async () => {
+  it("② 空员工：KPI 全 0、决策三段补 0、sessions 空、limit 回落 20、窗口回显", async () => {
     const state = baseState();
     const { service } = makeService(state);
 
     const result = await service.getUsage("emp-1");
 
-    expect(result).toEqual({
-      employeeId: "emp-1",
-      sessionCount: 0,
-      userCount: 0,
-      lastActiveAt: null,
-      decisionCounts: { allow: 0, ask: 0, deny: 0 },
-      limit: 20,
-      sessions: [],
-    });
+    expect(result.sessionCount).toBe(0);
+    expect(result.userCount).toBe(0);
+    expect(result.lastActiveAt).toBeNull();
+    expect(result.decisionCounts).toEqual({ allow: 0, ask: 0, deny: 0 });
+    expect(result.limit).toBe(20);
+    expect(result.sessions).toEqual([]);
+    // 缺省窗口：from/to 都是合法 ISO 串，且 from 早于 to。
+    expect(typeof result.from).toBe("string");
+    expect(typeof result.to).toBe("string");
+    expect(Date.parse(result.from)).toBeLessThanOrEqual(Date.parse(result.to));
   });
 
   it("③ KPI 真值：sessionCount 含 user+system，userCount 只数 user 主体去重", async () => {
@@ -216,10 +218,41 @@ describe("EmployeeUsageService（切片 E · 使用情况）", () => {
     const result = await service.getUsage("emp-1");
     expect(result.decisionCounts).toEqual({ allow: 0, ask: 0, deny: 0 });
   });
+
+  it("⑦ 切片 C：from/to 进三条 SQL 的谓词参数，并在响应里回显生效窗口", async () => {
+    const state = baseState();
+    const { service, queryCalls } = makeService(state);
+
+    const result = await service.getUsage("emp-1", {
+      from: "2026-12-01",
+      to: "2026-12-10",
+    });
+
+    expect(result.from).toBe("2026-12-01T00:00:00.000Z");
+    expect(result.to).toBe("2026-12-10T23:59:59.999Z");
+
+    const windowQueries = queryCalls.filter((c) => !c.sql.includes('"users"'));
+    expect(windowQueries.length).toBeGreaterThan(0);
+    for (const call of windowQueries) {
+      expect(call.params[1]).toBeInstanceOf(Date);
+      expect(call.params[2]).toBeInstanceOf(Date);
+    }
+  });
+
+  it("⑧ 切片 C：非法窗口（from>to）⇒ 400 VALIDATION_FAILED，且不发查询 SQL", async () => {
+    const state = baseState();
+    const { service, queryCalls } = makeService(state);
+
+    await expect(
+      service.getUsage("emp-1", { from: "2026-12-10", to: "2026-12-01" }),
+    ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
+    expect(queryCalls).toHaveLength(0);
+  });
 });
 
 function resultLimit(calls: Array<{ sql: string; params: unknown[] }>): number {
   const listQueries = calls.filter((c) => c.sql.includes("agent_sessions"));
   const listQuery = listQueries[listQueries.length - 1];
-  return Number(listQuery?.params[1]);
+  // 参数序：employeeId, from, to, limit
+  return Number(listQuery?.params[3]);
 }

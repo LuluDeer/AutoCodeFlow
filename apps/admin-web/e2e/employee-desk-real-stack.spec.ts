@@ -1,6 +1,9 @@
 /**
  * 员工工位 v2 · 真栈浏览器旅程（切片 F，Level 4：真浏览器 + 真 admin-api + 真 PG/Redis）。
  *
+ * CI-SKIP: 需本机真 PG/Redis 容器 + 真 Chromium，CI 无此基建；手工执行见
+ *          artifacts/verification/employee-desk-v2/README.md。
+ *
  * ## 旅程（用户可验收路径，与 docs/plan/employee-desk-v2.md §2.7 对齐）
  *   1. ADMIN 经真实 API 幂等就位：能力 notify.send(+只读) → 员工 → 已发布版本 →
  *      业务用户 → 授权（与 scripts/demo-employee-desk-seed.mjs 同一套端点/口径）；

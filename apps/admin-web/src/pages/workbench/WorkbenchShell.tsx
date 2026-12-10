@@ -164,7 +164,12 @@ export default function WorkbenchShell({
               ref={railToggleRef}
               className="cxwb-toggle"
               icon={<MenuOutlined aria-hidden />}
-              onClick={onOpenRail}
+              onClick={() => {
+                // 窄屏抽屉一键开/关：已开则关（抽屉 onClose 已把焦点回还到本按钮），
+                // 未开则打开。aria-expanded 继续与 railOpen 同步。
+                if (railOpen) onCloseRail();
+                else onOpenRail();
+              }}
               aria-expanded={railOpen}
               aria-controls="wb-ux-rail-drawer"
               data-testid="workbench-rail-toggle"

@@ -7910,13 +7910,18 @@
                 "$ref": "#/components/schemas/EmployeeUsageDecisionCountsDto"
               }
             ],
-            "description": "决策分布（缺项补 0）",
-            "x-i18n-en": "Decision distribution (missing categories filled with 0)"
+            "description": "决策分布（缺项补 0；受时间窗过滤）",
+            "x-i18n-en": "Decision distribution (missing categories filled with 0; filtered by time window)"
           },
           "employeeId": {
             "description": "员工 ID（uuid）",
             "type": "string",
             "x-i18n-en": "Employee ID (uuid)"
+          },
+          "from": {
+            "description": "本次生效窗口起点（ISO 时间串；服务端按缺省/夹取规则归一化后回显）",
+            "type": "string",
+            "x-i18n-en": "Effective window start (ISO timestamp; echoed after server-side defaulting/clamping)"
           },
           "lastActiveAt": {
             "description": "最近活跃时间（max(last_active_at)；无会话则为 NULL）",
@@ -7931,26 +7936,33 @@
             "x-i18n-en": "Actual row limit returned for this list (echoed back after clamping)"
           },
           "sessionCount": {
-            "description": "会话数（user 与 system 主体都算；只统计挂了 session_id 的线程）",
+            "description": "会话数（user 与 system 主体都算；只统计挂了 session_id 的线程；受时间窗过滤）",
             "type": "number",
-            "x-i18n-en": "Session count (both user and system principals counted; only threads with a session_id)"
+            "x-i18n-en": "Session count (both user and system principals counted; only threads with a session_id; filtered by time window)"
           },
           "sessions": {
-            "description": "最近 N 条会话（按最近活跃时间倒序，NULLS LAST）",
+            "description": "最近 N 条会话（按最近活跃时间倒序，NULLS LAST；受时间窗过滤）",
             "items": {
               "$ref": "#/components/schemas/EmployeeUsageSessionItemDto"
             },
             "type": "array",
-            "x-i18n-en": "Most recent N sessions (ordered by last active time descending, NULLS LAST)"
+            "x-i18n-en": "Most recent N sessions (ordered by last active time descending, NULLS LAST; filtered by time window)"
+          },
+          "to": {
+            "description": "本次生效窗口终点（ISO 时间串；字面日期已落到当天 23:59:59.999）",
+            "type": "string",
+            "x-i18n-en": "Effective window end (ISO timestamp; a date-only value is clamped to 23:59:59.999 of that day)"
           },
           "userCount": {
-            "description": "使用人数（principal_kind=user 的去重 user_id 计数）",
+            "description": "使用人数（principal_kind=user 的去重 user_id 计数；受时间窗过滤）",
             "type": "number",
-            "x-i18n-en": "Active users (distinct user_id count where principal_kind=user)"
+            "x-i18n-en": "Active users (distinct user_id count where principal_kind=user; filtered by time window)"
           }
         },
         "required": [
           "employeeId",
+          "from",
+          "to",
           "sessionCount",
           "userCount",
           "decisionCounts",
@@ -26718,6 +26730,26 @@
             }
           },
           {
+            "description": "窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window start (ISO 8601 instant or YYYY-MM-DD, inclusive); defaults to 30 days before to"
+          },
+          {
+            "description": "窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window end (ISO 8601 instant or YYYY-MM-DD, inclusive; a date-only value falls on 23:59:59.999 of that day); defaults to now"
+          },
+          {
             "description": "最近会话条数（默认 20，上限 50）",
             "in": "query",
             "name": "limit",
@@ -26754,6 +26786,79 @@
         ],
         "x-i18n-en": {
           "summary": "Get employee usage (session count / active users / decision distribution / recent sessions)"
+        }
+      }
+    },
+    "/employees/{id}/usage/export": {
+      "get": {
+        "operationId": "EmployeeController_exportUsageCsv",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window start (ISO 8601 instant or YYYY-MM-DD, inclusive); defaults to 30 days before to"
+          },
+          {
+            "description": "窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window end (ISO 8601 instant or YYYY-MM-DD, inclusive; a date-only value falls on 23:59:59.999 of that day); defaults to now"
+          },
+          {
+            "description": "导出行数上限（默认 10000，上限 10000）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10000,
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Export row limit (default 10000, max 10000)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CSV 附件（UTF-8 BOM；表头中文；公式注入已转义）",
+            "x-i18n-en": "CSV attachment (UTF-8 BOM; Chinese headers; formula injection escaped)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "导出员工使用情况 CSV（时间窗过滤，上限 10000 行，有痕截断）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Export employee usage as CSV (filtered by time window, capped at 10000 rows, with traceable truncation)"
         }
       }
     },

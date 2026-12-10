@@ -112,6 +112,13 @@ export default {
   'empDetail.usage.empty': 'No one has used this employee yet',
   'empDetail.usage.loadFail': 'Failed to load usage',
   'empDetail.usage.systemPrincipal': 'System',
+  'empDetail.usage.filterFrom': 'From',
+  'empDetail.usage.filterTo': 'To',
+  'empDetail.usage.last30Days': 'Last 30 days',
+  'empDetail.usage.exportCsv': 'Export CSV',
+  'empDetail.usage.exportFail': 'Export failed, please retry',
+  'empDetail.usage.exportTruncated':
+    'Export truncated: only the first {{limit}} rows are included. Narrow the filters and export in batches.',
 
   'empDetail.editor.personaPrompt': 'Persona prompt',
   'empDetail.editor.personaPromptPlaceholder': 'Define the role, boundaries and execution style of this employee…',

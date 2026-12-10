@@ -291,6 +291,10 @@ export default function WorkbenchPage() {
       employees={desk.employees}
       activeEmployeeId={desk.draft?.employeeId ?? null}
       onSelectEmployee={desk.selectEmployee}
+      historySessions={desk.historySessions}
+      historyState={desk.historyState}
+      onRetryHistory={desk.retryHistory}
+      onRestoreSession={desk.restoreEmployeeSession}
     />
   );
 

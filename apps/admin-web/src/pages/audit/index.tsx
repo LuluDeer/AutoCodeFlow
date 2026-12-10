@@ -145,6 +145,7 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'employee.grant.revoke': 'audit.action.employee_grant_revoke',
   'employee.run': 'audit.action.employee_run',
   'employee.session.start': 'audit.action.employee_session_start',
+  'employee.usage.export': 'audit.action.employee_usage_export',
   'employee.version.publish': 'audit.action.employee_version_publish',
   'task.create': 'audit.action.task_create',
   'task.update': 'audit.action.task_update',

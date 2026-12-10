@@ -1,25 +1,137 @@
+import { Button } from 'antd';
 import { useTranslation } from 'react-i18next';
-import type { EmployeeDeskItem } from '../../api/employee-desk';
+import type {
+  EmployeeDeskItem,
+  EmployeeDeskSessionItem,
+} from '../../api/employee-desk';
+import { sessionFallbackTitle } from '../../pages/workbench/format';
+import type { EmployeeHistoryState } from '../../pages/workbench/useEmployeeDesk';
+import { sessionStatusLabel } from './statusLabel';
+import { formatRelativeTime } from '../../utils/timeFormat';
 
 /**
  * 员工工位 v1：左栏「我的员工」分区（从 WorkbenchSessionRail 抽出）。
  * 列表为空时整块不渲染；行 = 首字圆形头像 + 姓名 + 岗位 + 能力数徽标。
  * 点行进入员工会话草稿态，不立即建会话。
+ *
+ * 草稿态下分区下方挂「我与该员工的历史会话」：三态（加载 / 空 / 错误+重试），
+ * 点一行走页面既有 restore 路径恢复会话并退出草稿态。
  */
 export interface WorkbenchEmployeeSectionProps {
   employees: EmployeeDeskItem[];
   activeEmployeeId: string | null;
   onSelect: (employee: EmployeeDeskItem) => void;
+  /** 历史会话行（当前草稿员工）；非 ready 态为空数组。 */
+  historySessions: EmployeeDeskSessionItem[];
+  historyState: EmployeeHistoryState;
+  /** 历史加载失败后的重试入口。 */
+  onRetryHistory: () => void;
+  /** 恢复一条历史会话：把 sessionId 交给页面既有 restore 路径。 */
+  onRestoreSession: (sessionId: string) => void;
 }
 
 export default function WorkbenchEmployeeSection({
   employees,
   activeEmployeeId,
   onSelect,
+  historySessions,
+  historyState,
+  onRetryHistory,
+  onRestoreSession,
 }: WorkbenchEmployeeSectionProps) {
   const { t } = useTranslation();
 
   if (employees.length === 0) return null;
+
+  const activeEmployee = employees.find((item) => item.employeeId === activeEmployeeId) ?? null;
+  const historyTitle = t('workbench.employees.history.title', { name: activeEmployee?.name ?? '' });
+
+  const renderHistory = () => {
+    if (!activeEmployeeId) return null;
+    if (historyState === 'loading') {
+      return (
+        <div
+          className="cxwb-employee-history"
+          data-testid="workbench-employee-history"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="cxwb-group-label">
+            <span>{historyTitle}</span>
+          </div>
+          <div data-testid="workbench-employee-history-loading">
+            {t('workbench.employees.history.loading')}
+          </div>
+        </div>
+      );
+    }
+    if (historyState === 'empty') {
+      return (
+        <div className="cxwb-employee-history" data-testid="workbench-employee-history">
+          <div className="cxwb-group-label">
+            <span>{historyTitle}</span>
+          </div>
+          <div data-testid="workbench-employee-history-empty">
+            {t('workbench.employees.history.empty')}
+          </div>
+        </div>
+      );
+    }
+    if (historyState === 'error') {
+      return (
+        <div className="cxwb-employee-history" data-testid="workbench-employee-history">
+          <div className="cxwb-group-label">
+            <span>{historyTitle}</span>
+          </div>
+          <div className="cxwb-employee-history-error" data-testid="workbench-employee-history-error">
+            <span>{t('workbench.employees.history.error')}</span>
+            <Button
+              size="small"
+              type="text"
+              data-testid="workbench-employee-history-retry"
+              onClick={onRetryHistory}
+            >
+              {t('workbench.action.retry')}
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="cxwb-employee-history" data-testid="workbench-employee-history">
+        <div className="cxwb-group-label">
+          <span>{historyTitle}</span>
+          <span className="cxwb-rail-count">{historySessions.length}</span>
+        </div>
+        {historySessions.map((item) => {
+          const title = sessionFallbackTitle({
+            title: item.title,
+            sessionId: item.sessionId,
+          });
+          return (
+            <button
+              key={item.sessionId}
+              type="button"
+              data-testid="workbench-employee-history-row"
+              onClick={() => onRestoreSession(item.sessionId)}
+              className="cxwb-employee-history-row"
+              title={title}
+            >
+              <span className="cxwb-employee-history-title" title={title}>{title}</span>
+              <span className="cxwb-employee-history-sub">
+                <span className="cxwb-employee-history-status">
+                  {sessionStatusLabel(t, item.status)}
+                </span>
+                <span className="cxwb-employee-history-time" title={formatRelativeTime(item.lastActiveAt ?? item.createdAt, t)}>
+                  {formatRelativeTime(item.lastActiveAt ?? item.createdAt, t)}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <div className="cxwb-session-group cxwb-employee-group" data-testid="workbench-employees">
@@ -57,6 +169,7 @@ export default function WorkbenchEmployeeSection({
           </button>
         );
       })}
+      {renderHistory()}
     </div>
   );
 }

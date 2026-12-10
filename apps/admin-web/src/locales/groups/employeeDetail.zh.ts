@@ -113,6 +113,13 @@ export default {
   'empDetail.usage.empty': '该员工还没有人用过',
   'empDetail.usage.loadFail': '使用情况加载失败',
   'empDetail.usage.systemPrincipal': '系统',
+  'empDetail.usage.filterFrom': '开始日期',
+  'empDetail.usage.filterTo': '结束日期',
+  'empDetail.usage.last30Days': '近 30 天',
+  'empDetail.usage.exportCsv': '导出 CSV',
+  'empDetail.usage.exportFail': '导出失败，请重试',
+  'empDetail.usage.exportTruncated':
+    '导出已截断：仅包含前 {{limit}} 行，请缩小筛选范围后分批导出',
 
   'empDetail.editor.personaPrompt': '人格提示词',
   'empDetail.editor.personaPromptPlaceholder': '定义该员工的角色、行为边界与执行风格…',
