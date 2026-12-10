@@ -13,6 +13,37 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 350 轮 · 员工授权体验 v2：目录搜索 + 批量审批）
+
+**一句话：R347 的申请闭环进入日常运营后，员工目录 20/页难找、ADMIN 只能一条条审批；本轮补目录 name/title 搜索与 ADMIN 多选批量批准/拒绝（逐条独立事务、显式可部分成功），真 PG 与真栈双视口验收。**
+
+- **契约**：[employee-grant-experience-v2.md](plan/employee-grant-experience-v2.md)（lead 冻结；§2.1 搜索/批量端点、§2.2 用户搜索、§2.3 管理批量、§2.4 真 PG、§2.5 真栈）；program M11 入口。
+- **切片 A（后端）**：`GET /employee-desk/directory?q=` 在已发布员工集合按 name/title 大小写不敏感子串过滤（trim 空串等价无过滤；过滤后分页/total；排序不变）。新增 `POST /employee-grant-requests/batch-approve` / `batch-reject`（ADMIN、200），DTO `ids` 1..50 `@ArrayUnique` + uuid shape + `note? ≤500`；`approveMany/rejectMany` 按 ids 顺序逐条调用既有单条方法（每条独立事务/锁/审计），AppError 记 `errorCode` 继续、非 AppError 上抛；响应 `{requested,succeeded,failed}` 保持顺序，失败项原状态不变、不建 grant/审计。无迁移、无新错误码；REST 321 路径、api-i18n 2806 节点。
+- **切片 B（用户搜索）**：`fetchEmployeeDirectory` 支持 `q`；`EmployeeDirectoryDrawer` 加 `Input.Search`（`employee-directory-search`，回车/按钮触发、清空恢复、无匹配 vs 暂无员工文案区分），申请流程不变；14 条组件测试。
+- **切片 C（管理批量）**：`batchApproveGrantRequests`/`batchRejectGrantRequests`；`EmployeeGrantRequestsDrawer` pending 行 `rowSelection`（非 pending 禁用），已选 N 条 + 批量批准/拒绝，确认 note、成功/部分成功 toast（失败码展示）、刷新列表+summary、清空选择；失败不关且保留选择；14 条组件测试。
+- **切片 D（真 PG）**：`employee-grant-request-batch-decision-real-pg.e2e-spec.ts` + helper（独立 schema `egbd_${RUN}`，迁移 103/107/209/210/211/213/215/217/222）D1–D5：搜索过滤/分页；2 条批量批准真 grant+审计+desk；3 条部分成功 2 成功/1 NOT_PENDING；2 条批量拒绝；空/51/重复/非法 uuid 400、非 ADMIN 403、不存在 id failed 其它继续。反假绿：approve 短路 ⇒ D2 grant 行红；failed 计为 succeeded ⇒ D3 计数红；逐字还原 sha256 `8d652e54…a311`。
+- **切片 E（真栈）**：`employee-grant-request-batch-real-stack.spec.ts` + config（API 3117 / web 5184，真 dist+PG/Redis+Chromium，双视口）。E1 搜索「研发」→ 清空恢复；E2 A 提交 2 条申请 → ADMIN 勾选 2 条批量批准；E3 A 工作台可见 2 员工 + 真 DB 2 grant + 2 approve 审计；E4 批量拒绝 2 条 rejected 无 grant；**2 passed / 30.3s**，6 截图 + evidence，反假绿 UI 批变换 API 直提转红并还原。
+
+- **集成期 lead 收口**
+  1. 命名冲突：R343 已存在 `employee-grant-batch-*` 路径，R350 E/D 全部改用 `employee-grant-request-batch-*`，证据目录 `employee-grant-request-batch-v1`，不覆盖 R343。
+  2. **真拆测试体量**：A 首版新增 `employee-grant-request.service.spec.ts` 非注释 1010>900 用 `ALLOW`；按契约要求拆出 `employee-grant-request-batch.service.spec.ts`（138）+ `employee-grant-request-test.helpers.ts`（224），原 spec 670；删除 ALLOW，`check:size-caps` 全绿（ALLOW 38→37）。
+  3. 守卫基线：新 batch e2e 补 `pg-session-timezone-wiring-exemptions.json`；`response-schema` 356/372 更新；`check:error-i18n` 463、audit 118/21、interface 98/120、web-type 439 均绿。
+  4. `PLAN-CLAIMS` R350 曾因 A 误用 `in_progress`/占位符 + lead 全局替换误改 `LANG-ERR-01`，已恢复 `LANG-ERR-01` 为 `in_progress`、R350 为 `done` + `caa471c53`。
+
+- **分层证据**
+  - **第 4 级（真栈，本轮最高）**：Playwright **2 passed / 30.3s**（desktop + narrow）；E1–E4，截图 6、evidence ×2、`pageErrors=[]`；反假绿 PASS。
+  - **第 3 级（真 PG）**：**5/5 passed / 1.916s**（还原后 5/5 / 8.391s）；真 grant/request/audit 行级断言 + 真实唯一索引/部分成功语义。
+  - **第 2 级**：后端 4 套件 **64/64**（desk/grant-request/batch/controller）；前端 2 文件 **28/28**（目录 14 + 管理 14）。
+  - **全量回归（lead 独立跑，exit 0）**：admin-api **768 suites / 11884 passed / 16 skipped / 417.5s**；admin-web **550 files / 4488 passed / 1 skipped / 152.6s**。
+  - **门禁**：`check:user-facing-language`（1 基线）、`check:error-i18n` 463、`check:api-i18n` 2806、`check:api-reference` 321、`check:audit-doc` 118/21、`check:interface-maps` 98/120、`check:size-caps`、`check:response-schema` 356/372、`check:api-error-format` 463/463、`check:web-type-drift` 439、`lint:i18n` 4632 键、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（lead 独立跑，414.8s；R349 的 146/146 保持）。
+
+- **边界**：批量审批逐条独立事务、可部分成功，不提供整体回滚/撤销；不做跨页全选、通知/SLA、目录高级筛选（能力/项目/标签）；D 未证明并发批量竞争；E 仅 Chromium；不证明真实 LLM/执行器会话。
+
+- **Git**：功能提交 `caa471c53 feat(employee): R350 授权目录搜索与批量审批`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。均未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage。
+
+---
+
 ## 本次交接（2026-12-10 第 349 轮 · 契约收口 v1：MCP 审批 scope 透传 + API 文档中文化）
 
 **一句话：两笔长期挂账的契约债一次收口——MCP `decide_agent_approval` 补 `scope=once|session` 真透传（grant 发 body、deny 不发），后端 deny 补可选 `@Body()` 与 grant 同形；同时把 `check:user-facing-language` 的 54 处英文正文（agent 授权盘点/撤销 DTO、`/agent/grants` 控制器、Git 凭据 catalog、registry DTO、task-template category、NotificationSettings Webhook 等）全部中文化。`test:guards:chain` 从 144/146 到 **146/146**。**

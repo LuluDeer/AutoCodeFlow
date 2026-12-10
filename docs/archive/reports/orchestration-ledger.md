@@ -2961,6 +2961,20 @@
 - **守卫链 `test:guards:chain` 146/146 全绿**（历史首次；此前 2 段长期红已清零）。
 - 边界：仅文案/契约与 MCP scope；不改 API 字段/类型/默认值/路由；Webhook 保留为技术名词（基线 1 条，有 owner/review_by）；不做真实 MCP 传输层 e2e。
 
+### Round 350 — 2026-12-10（员工授权体验 v2：目录搜索 + 批量审批）
+
+- 输入：R347 申请闭环进入日常运营后，目录 20/页难找、ADMIN 逐条审批；契约 `docs/plan/employee-grant-experience-v2.md`（lead 冻结，program M11）。
+- 编排：五切片并行 —— `grantv2-backend`（目录 q + batch-approve/reject）、`grantv2-user`（目录搜索）、`grantv2-admin`（rowSelection 批量）、`grantv2-verify`（真 PG D1–D5 + 反假绿）、`grantv2-browser`（真栈 E1–E4）。写域互斥。
+- A：`GET /employee-desk/directory?q=` name/title 子串过滤（trim 空串等价、过滤后分页/total）；`POST /employee-grant-requests/batch-approve|batch-reject`（ids 1..50 `@ArrayUnique` + uuid、note? ≤500）；`approveMany/rejectMany` 逐条复用单条方法（独立事务/锁/审计），AppError 记 errorCode 继续、非 AppError 上抛；允许部分成功；无迁移/新错误码；REST 321 路径、api-i18n 2806。
+- B：`fetchEmployeeDirectory(q)`；`EmployeeDirectoryDrawer` `Input.Search`（`employee-directory-search`，回车/按钮、清空恢复、无匹配 vs 暂无员工文案）；14 条组件测试。
+- C：`batchApproveGrantRequests`/`batchRejectGrantRequests`；pending `rowSelection`（非 pending 禁用）+ 已选 N 条 + 批量批准/拒绝 + note 确认、成功/部分成功 toast、刷新列表+summary、清空选择；14 条组件测试。
+- D：`employee-grant-request-batch-decision-real-pg.e2e-spec.ts` + helper（独立 schema `egbd_*`，迁移 103/107/209/210/211/213/215/217/222）D1–D5：搜索/分页、2 条批量批准真 grant+audit+desk、3 条部分成功 2/1 NOT_PENDING、2 条批量拒绝、400/403/不存在 id 继续；反假绿 approve 短路/失败计成功均转红并逐字还原（sha256 `8d652e54…a311`）。
+- E：`employee-grant-request-batch-real-stack.spec.ts` + config（API 3117/web 5184，双视口）：搜索→2 条申请→ADMIN 勾选批量批准→A 工作台 2 员工→批量拒绝；2 passed/30.3s，6 截图 + evidence，反假绿 UI 批变换 API 直提转红并还原。
+- 集成：R343 已占 `employee-grant-batch-*`，R350 全部改用 `employee-grant-request-batch-*`；A 首版 spec 1010>900 用 ALLOW，已真拆 `employee-grant-request-batch.service.spec.ts`（138）+ `employee-grant-request-test.helpers.ts`（224），原 spec 670、删除 ALLOW；补 batch e2e 时区豁免；response-schema 356/372；PLAN-CLAIMS R350 done + `caa471c53`（并修复误改的 LANG-ERR-01 status）。
+- 证据：**L4 2 passed/30.3s**（6 截图/evidence/pageErrors=[]/反假绿 PASS）；**L3 5/5/1.916s**（还原后 5/5/8.391s）；L2 后端 4 套件 64/64 + 前端 2 文件 28/28；全量 admin-api **768 suites /11884 passed/16 skipped/417.5s**、admin-web **550 files/4488 passed/1 skipped/152.6s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，414.8s）。
+- 边界：批量逐条独立事务、可部分成功，不整体回滚/撤销；不做跨页全选/通知/SLA/目录高级筛选；仅 Chromium；不证明真实 LLM/执行器会话。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
