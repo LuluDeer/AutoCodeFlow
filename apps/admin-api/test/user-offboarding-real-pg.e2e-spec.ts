@@ -77,6 +77,9 @@ import { AuditLog } from "../src/modules/audit/entities/audit-log.entity";
 import { UsersController } from "../src/modules/users/users.controller";
 import { UsersService } from "../src/modules/users/users.service";
 import { UserOffboardingService } from "../src/modules/users/user-offboarding.service";
+// R348 给 UsersController 追加了批量导入依赖：本 spec 只打离职/登录路径，
+// 不触 UserImportService 的方法，空桩仅满足 DI（同 UsersService 真实 provider 口径）。
+import { UserImportService } from "../src/modules/users/user-import.service";
 import { AuthController } from "../src/modules/auth/auth.controller";
 import { AuthService } from "../src/modules/auth/auth.service";
 import { AuditService } from "../src/modules/audit/audit.service";
@@ -555,6 +558,7 @@ beforeAll(async () => {
     providers: [
       UsersService,
       UserOffboardingService,
+      { provide: UserImportService, useValue: {} },
       AuditService,
       AuthService,
       {

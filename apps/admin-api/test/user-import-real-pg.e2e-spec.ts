@@ -305,7 +305,10 @@ beforeAll(async () => {
       }),
       TypeOrmModule.forFeature([User, RefreshToken, AuditLog]),
       JwtModule.register({
-        secret: "uimp-test-jwt-secret-0123456789abcdef",
+        // 固定假值，只为让本 spec 自签自验；刻意写成**低熵、非密钥形态**，
+        // 免得被 secret-scan 的 generic-api-key 当成真凭据（历史提交里的旧值
+        // 已在 .gitleaks.toml 按固定值精确放行）。
+        secret: "uimp-test-jwt-fixture",
         signOptions: { expiresIn: "15m" },
       }),
     ],

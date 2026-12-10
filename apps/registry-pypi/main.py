@@ -760,13 +760,22 @@ def _backfill_sidecar(sc: Path, digest: str) -> None:
             pass
 
 
-def _identity(path: Path) -> tuple[int, int] | None:
-    """(st_dev, st_ino) 快照；文件缺失/并发删除时返回 None。"""
+def _identity(path: Path) -> tuple[int, int, int] | None:
+    """(st_dev, st_ino, st_ctime_ns) 快照；文件缺失/并发删除时返回 None。
+
+    R262（Linux/ext4 实证）：只比 ``(dev, ino)`` **不可靠**——unlink + 同名重建
+    在 ext4/overlayfs 上会复用刚释放的 inode 号，换代前后快照相等 ⇒ CAS 误判
+    「还是同一代」，旧代哈希写回新代 sidecar（正是 R260 修掉的 pip hash
+    mismatch）。补 ``st_ctime_ns``：新建/重写/改元数据都会推进 ctime，
+    而同一次「读快照→重算→复核」窗口内我们不碰文件，ctime 不会无故变化。
+    **不要**把 ctime 用在 rename 前后比对的场景：rename 本身会更新 ctime
+    （见 ``_rollback_identity``，那里必须用 rename 稳定的字段）。
+    """
     try:
         s = path.stat()
     except OSError:
         return None
-    return (s.st_dev, s.st_ino)
+    return (s.st_dev, s.st_ino, s.st_ctime_ns)
 
 
 def _rel_key(sc: Path) -> str:
@@ -1145,8 +1154,8 @@ def _gc_all_generations() -> int:
 
 def _repair_sidecar(
         sc: Path, digest: str, path: Path, *,
-        sc_identity: tuple[int, int] | None,
-        artifact_identity: tuple[int, int] | None) -> None:
+        sc_identity: tuple[int, int, int] | None,
+        artifact_identity: tuple[int, int, int] | None) -> None:
     """R261/P2-1: 用权威哈希原子覆盖「已存在但非法」的 sidecar。
 
     与 ``_backfill_sidecar`` 的 ``os.link``（绝不覆盖已有 sidecar）互补：
@@ -2107,6 +2116,19 @@ async def upload_package_alt(
     return await _store_upload(request, _user, content, name, version)
 
 
+def _rollback_identity(s: os.stat_result) -> tuple[int, int, int, int]:
+    """回滚用的发布指纹：``(dev, ino, size, mtime_ns)``——**rename 稳定、换代必变**。
+
+    这里的快照来自 tmp 文件的 ``fstat``，随后 ``os.replace(tmp, dest)`` 才让它
+    成为 dest。rename 保留 inode 与 mtime，但**会更新 ctime**，所以不能用
+    ``_identity``（ctime 版）。只比 ``(dev, ino)`` 在 inode 号被复用的文件系统
+    （ext4/overlayfs 的 unlink+同名重建）上会把「并发重传的新制品」误判成
+    「自己刚发布的那个」，从而删掉对方已成功的上传（R260 要消除的形态）。
+    补 size 与 mtime_ns：新上传的字节数与写入时刻几乎必然不同。
+    """
+    return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns)
+
+
 def _rollback_published_artifact(
         dest: Path, published_stat: os.stat_result) -> None:
     """P2-4 恢复路径：sidecar 落位失败时撤下刚发布的制品（best-effort）。
@@ -2131,8 +2153,7 @@ def _rollback_published_artifact(
             current = dest.stat()
         except OSError:
             return
-        if (current.st_dev, current.st_ino) != (
-                published_stat.st_dev, published_stat.st_ino):
+        if _rollback_identity(current) != _rollback_identity(published_stat):
             logger.warning(
                 "skip artifact rollback: destination was replaced by a "
                 "concurrent upload")

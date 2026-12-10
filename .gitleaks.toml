@@ -58,4 +58,9 @@ regexes = [
   # （不放行整个文件，也不放行 generic-api-key 规则）。
   '''test-jwt-secret-0123456789abcdef0123''',
   '''test-jwt-refresh-secret-0123456789ab''',
+  # R348 用户批量导入 e2e 夹具（2026-12-10 提交 579d0be4）里 JwtModule.register 的
+  # 固定假 secret。工作树已换成低熵 fixture（"uimp-test-jwt-fixture"），但 secret-scan
+  # 扫的是 **commit 区间**，历史提交里的旧值仍会被 generic-api-key 命中 ⇒ 按固定值
+  # 精确放行该串（不放行整个文件，也不放行规则本身）。
+  '''uimp-test-jwt-secret-0123456789abcdef''',
 ]

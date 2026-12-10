@@ -120,9 +120,15 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
     revokedBy: string | null;
     revokedAt: string | null;
     recordedAt: string;
+    /** R307-A：写入侧脱敏后的撤销原因；未填 → null（键始终在）。 */
+    reason: string | null;
   }
 
-  /** 白名单 7 键（排序后比较）与不得出域的键。 */
+  /**
+   * 白名单 8 键（排序后比较）与不得出域的键。
+   * R307-A 起投影固定透出 `reason`（未填回落 null，键仍存在）——
+   * 「未填时不写 detail.reason 键」是**写入侧**口径，读面照 DTO 形状补齐。
+   */
   const REVOCATION_KEYS = [
     "auditId",
     "approvalKey",
@@ -131,6 +137,7 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
     "revokedBy",
     "revokedAt",
     "recordedAt",
+    "reason",
   ].sort();
   const BANNED_KEYS = [
     "sessionId",
@@ -774,6 +781,8 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
     expect(revRow.originalDecidedBy).toBe(originalApprover);
     expect(revRow.revokedBy).toBe(adminUsername);
     expect(revRow.revokedAt).not.toBeNull();
+    // R307-A：本次撤销未带 reason ⇒ 读面回落 null（键在、值为 null）。
+    expect(revRow.reason).toBeNull();
     // revokedAt 与撤销响应里的 grant.revokedAt 同一时刻（epoch 毫秒相等）。
     expect(Date.parse(revRow.revokedAt as string)).toBe(
       Date.parse(String(body.grant.revokedAt)),
@@ -790,7 +799,7 @@ describe("R295/R296 审批 scope 选择与会话免审读面（真栈 e2e）", (
     expect(recordedDiff).toBeGreaterThanOrEqual(0);
     expect(recordedDiff).toBeLessThanOrEqual(1_000);
 
-    // 键集白名单：每行恰好 7 键；显式断言不出域键不存在自有属性。
+    // 键集白名单：每行恰好 8 键；显式断言不出域键不存在自有属性。
     expect(Object.keys(revRow).sort()).toEqual(REVOCATION_KEYS);
     for (const banned of BANNED_KEYS) {
       expect(Object.prototype.hasOwnProperty.call(revRow, banned)).toBe(false);

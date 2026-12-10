@@ -482,13 +482,22 @@ export function registerTurnaroundTools(
     },
     { destructiveHint: true },
     async ({ sessionId, approvalKey, decision, scope }) => {
-      const path = `/agent/sessions/${sessionId}/approvals/${approvalKey}/${
-        decision === "grant" ? "grant" : "deny"
-      }`;
-      const data =
-        decision === "grant"
-          ? await call<unknown>("POST", path, scope ? { scope } : {})
-          : await call<unknown>("POST", path);
+      // R349：path 必须**逐字**写在 call() 的第二个实参里（不先存变量）。
+      // `check:mcp-path-safety` 的判据面只认字面量/模板字面量：`const path = …;
+      // call("POST", path)` 会让守卫静态看不到插值（结构红「判据面塌陷」），
+      // 而那正是它要防的形态。两条分支各自内联，语义与合并前逐字一致。
+      if (decision === "grant") {
+        const data = await call<unknown>(
+          "POST",
+          `/agent/sessions/${sessionId}/approvals/${approvalKey}/grant`,
+          scope ? { scope } : {},
+        );
+        return JSON_CONTENT(data);
+      }
+      const data = await call<unknown>(
+        "POST",
+        `/agent/sessions/${sessionId}/approvals/${approvalKey}/deny`,
+      );
       return JSON_CONTENT(data);
     },
   );

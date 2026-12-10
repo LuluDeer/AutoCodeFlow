@@ -68,6 +68,10 @@ import { EmployeeController } from "../src/modules/employee/employee.controller"
 import { EmployeeUsageService } from "../src/modules/employee/employee-usage.service";
 import { EmployeeService } from "../src/modules/employee/employee.service";
 import { EmployeeVersionService } from "../src/modules/employee/employee-version.service";
+// R351/R352 给 EmployeeController 追加的两个 trigger 依赖：本 spec 只打
+// GET /usage，不触这两个 service 的方法，给空桩仅满足 DI（同 employeeService 口径）。
+import { EmployeeTriggerVisibilityService } from "../src/modules/employee/employee-trigger-visibility.service";
+import { EmployeeTriggerControlService } from "../src/modules/employee/employee-trigger-control.service";
 import { AuditService } from "../src/modules/audit/audit.service";
 import { JwtAuthGuard } from "../src/common/guards/jwt-auth.guard";
 import { RolesGuard } from "../src/common/guards/roles.guard";
@@ -592,6 +596,8 @@ beforeAll(async () => {
       // 控制器构造器还注入另两个既有 service；本切片不触其方法，给空桩仅满足 DI。
       { provide: EmployeeService, useValue: {} },
       { provide: EmployeeVersionService, useValue: {} },
+      { provide: EmployeeTriggerVisibilityService, useValue: {} },
+      { provide: EmployeeTriggerControlService, useValue: {} },
       { provide: AuditService, useValue: auditLog },
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },

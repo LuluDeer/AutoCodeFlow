@@ -95,6 +95,13 @@ test.describe('R21 真浏览器缺陷验收', () => {
 
   test('B · TaskListPage 换页后滚动回列表顶部，首行重新可见', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
+    // CI 慢机实测（run 48602369129）：`html { scroll-behavior: smooth }` 下
+    // Playwright 点页码前的「滚到底部」本身是一段动画；复位滚动在动画未结束时
+    // 发出，两条平滑滚动互相接管，最终停在 -303.53（正是页码按钮的位置）。
+    // 这不是产品回归——本用例验的是「换页后回到列表顶部」这条契约，不是动画。
+    // 走 App 已支持的 reducedMotion 分支（acf-motion.css 把 scroll-behavior 压回
+    // auto），让所有滚动瞬时完成，把动画竞态从判据里去掉。
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await prepare(page);
     await routePagedTasks(page);
     await page.goto('/tasks');

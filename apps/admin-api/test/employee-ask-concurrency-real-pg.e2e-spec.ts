@@ -48,6 +48,10 @@ import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/179
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { CreateSystemEmployeeGrants1790000000216 } from "../src/migrations/1790000000216-CreateSystemEmployeeGrants";
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
+// R298 给 agent_approvals 加了 revokedAt/revokedBy/revokeReason；本 spec 的
+// AgentApproval 实体映射这三列，漏跑 218 会让 TypeORM 的 SELECT 直接报
+// `column AgentApproval.revokedAt does not exist`（CI 上就是这么红的）。
+import { AddAgentApprovalRevocation1790000000218 } from "../src/migrations/1790000000218-AddAgentApprovalRevocation";
 
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
@@ -127,6 +131,7 @@ const migrations = [
   new AddEmployeeGrantSystemPrincipal1790000000215(),
   new CreateSystemEmployeeGrants1790000000216(),
   new AddThreadSystemPrincipal1790000000217(),
+  new AddAgentApprovalRevocation1790000000218(),
 ];
 
 let admin: DataSource;

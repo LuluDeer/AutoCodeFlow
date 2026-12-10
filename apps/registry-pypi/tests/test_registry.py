@@ -2239,8 +2239,9 @@ class TestRollbackPublishedStatRequiredR261:
         dest.unlink()
         dest.write_bytes(b"new")
         new_stat = dest.stat()
-        assert (old_stat.st_dev, old_stat.st_ino) != (
-            new_stat.st_dev, new_stat.st_ino)
+        # 换代判据必须与实现同一口径：ext4/overlayfs 会复用刚释放的 inode 号，
+        # 裸 (dev, ino) 在 CI 上实测相等（R262），不能拿它证明「确实换代了」。
+        assert m._rollback_identity(old_stat) != m._rollback_identity(new_stat)
         m._rollback_published_artifact(dest, old_stat)
         assert dest.read_bytes() == b"new"
 
@@ -4278,14 +4279,17 @@ class TestLockGenerationR256:
             K = m._lock_key(sc)
             G, _, gp = self._read_gen(m, tmp_packages_dir, K)
             lp = m._gen_lock_path(K, G)
-            old_ino = os.stat(lp).st_ino
+            old_identity = m._identity(lp)
         assert m._gc_generation(K) is True
         assert not lp.exists() and not gp.exists(), "旧代 L 与 G_K 必须被回收"
         with m._sidecar_lock(sc):
             G2, _, gp2 = self._read_gen(m, tmp_packages_dir, K)
             lp2 = m._gen_lock_path(K, G2)
             assert G2 != G, "随机代际 id 必须换代"
-            assert os.stat(lp2).st_ino != old_ino, "新代锁必须是新 inode"
+            assert lp2 != lp, "新代锁必须是不同路径"
+            # 指纹判据（含 ctime）而不是裸 st_ino：inode 号会被复用，
+            # 「新代锁必须是新 inode」在 ext4 上本身就是错判据（R262）。
+            assert m._identity(lp2) != old_identity, "新代锁不得复用旧代身份"
             assert not lp.exists(), "旧代路径不得复活（ABA）"
         assert m._gc_generation(K) is True  # 退账后再次可回收
 
