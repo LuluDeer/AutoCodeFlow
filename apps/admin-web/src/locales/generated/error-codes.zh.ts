@@ -444,6 +444,7 @@ export default {
   'err.USER_ACTIVE_ADMIN_ONLY': '只有管理员可以变更账号启用状态',
   'err.USER_EXISTS': '用户名或邮箱已存在',
   'err.USER_ID_NOT_FOUND': '用户 #{{id}} 不存在',
+  'err.USER_IMPORT_CONFLICT': '用户导入冲突：用户名 {{usernamesText}}；邮箱 {{emailsText}}',
   'err.USER_LAST_ADMIN': '不能降级或删除最后一个管理员',
   'err.USER_LAST_ADMIN_CANNOT_DELETE': '不能删除最后一个管理员',
   'err.USER_LAST_ADMIN_CANNOT_DEMOTE': '不能降级最后一个管理员',

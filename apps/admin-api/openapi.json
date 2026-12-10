@@ -12687,6 +12687,87 @@
         ],
         "type": "object"
       },
+      "ImportUserRowDto": {
+        "properties": {
+          "email": {
+            "example": "zhang_san@example.com",
+            "type": "string"
+          },
+          "username": {
+            "example": "zhang_san",
+            "maxLength": 128,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "email"
+        ],
+        "type": "object"
+      },
+      "ImportUsersDto": {
+        "properties": {
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/ImportUserRowDto"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "users"
+        ],
+        "type": "object"
+      },
+      "ImportUsersResponseDto": {
+        "properties": {
+          "count": {
+            "example": 2,
+            "type": "number"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedUserDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "users"
+        ],
+        "type": "object"
+      },
+      "ImportedUserDto": {
+        "properties": {
+          "email": {
+            "example": "zhang_san@example.com",
+            "type": "string"
+          },
+          "id": {
+            "example": 42,
+            "type": "number"
+          },
+          "initialPassword": {
+            "example": "Ab3!xY9zQ7mN2pLk",
+            "type": "string"
+          },
+          "username": {
+            "example": "zhang_san",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "email",
+          "initialPassword"
+        ],
+        "type": "object"
+      },
       "InstalledPackageDto": {
         "properties": {
           "name": {
@@ -37130,6 +37211,46 @@
         ],
         "x-i18n-en": {
           "summary": "Create user"
+        }
+      }
+    },
+    "/users/import": {
+      "post": {
+        "operationId": "UsersController_importUsers",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportUsersDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportUsersResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "批量导入用户",
+        "tags": [
+          "Users"
+        ],
+        "x-i18n-en": {
+          "summary": "Bulk import users"
         }
       }
     },

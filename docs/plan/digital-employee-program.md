@@ -437,6 +437,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > [employee-grant-request-v1.md](employee-grant-request-v1.md)——业务用户发现已发布员工、
 > 提交一次申请，ADMIN 队列批准（建 active grant）/拒绝，申请与决定全留审计；
 > 补上「没有人主动发授权时，用户如何获得员工」的入口。
+>
+> **M10（2026-12-10）**：账号导入切片「用户批量导入 v1」契约见
+> [user-import-v1.md](user-import-v1.md)——ADMIN 上传 CSV（username/email，≤50 行），
+> 后端生成 16 位强初始口令并同事务建号、一次性交付口令 CSV，`user.import` 审计留痕；
+> 补 D-31 的账号批量导入面。
 
 **范围**
 

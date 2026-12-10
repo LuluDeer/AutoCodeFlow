@@ -5547,6 +5547,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量导入用户 */
+        post: operations["UsersController_importUsers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/{id}": {
         parameters: {
             query?: never;
@@ -10547,6 +10564,30 @@ export interface components {
              * @example 1.0.0
              */
             version: string;
+        };
+        ImportUserRowDto: {
+            /** @example zhang_san@example.com */
+            email: string;
+            /** @example zhang_san */
+            username: string;
+        };
+        ImportUsersDto: {
+            users: components["schemas"]["ImportUserRowDto"][];
+        };
+        ImportUsersResponseDto: {
+            /** @example 2 */
+            count: number;
+            users: components["schemas"]["ImportedUserDto"][];
+        };
+        ImportedUserDto: {
+            /** @example zhang_san@example.com */
+            email: string;
+            /** @example 42 */
+            id: number;
+            /** @example Ab3!xY9zQ7mN2pLk */
+            initialPassword: string;
+            /** @example zhang_san */
+            username: string;
         };
         InstalledPackageDto: {
             /** @example python-runtime */
@@ -22287,6 +22328,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponseDto"];
+                };
+            };
+        };
+    };
+    UsersController_importUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportUsersDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportUsersResponseDto"];
                 };
             };
         };

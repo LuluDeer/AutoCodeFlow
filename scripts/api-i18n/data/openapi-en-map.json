@@ -632,6 +632,7 @@
   "创建时间（ISO 8601）": "Creation time (ISO 8601)",
   "创建时间（ISO-8601）": "Creation time (ISO-8601)",
   "创建用户": "Create user",
+  "批量导入用户": "Bulk import users",
   "创建者用户 ID（null = 无归属的历史遗留行；鉴权按仅管理员可见处理）": "Creator user ID (null = unowned legacy row; authorization treats it as admin-only visible)",
   "创建者的用户名（JWT 用户名）。null = legacy 行/官方 seed；属主为 null 的行仅 ADMIN 可删除。": "Username of the creator (JWT username). null = legacy row/official seed; rows with a null owner can be deleted by ADMIN only.",
   "创建自定义任务模板": "Create a custom task template",

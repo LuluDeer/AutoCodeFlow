@@ -11,6 +11,7 @@ import {
   Req,
   HttpCode,
   HttpStatus,
+  Header,
 } from "@nestjs/common";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
@@ -28,6 +29,8 @@ import * as bcrypt from "bcrypt";
 import { UsersService } from "./users.service";
 import { CreateUserDto } from "./dto/create-user.dto";
 import { UpdateUserDto } from "./dto/update-user.dto";
+import { ImportUsersDto, ImportUsersResponseDto } from "./dto/import-users.dto";
+import { UserImportService } from "./user-import.service";
 // ARCH-23 / N-12（2026-10-07 A1 批）：用户域响应契约。
 import {
   PaginatedUsersDto,
@@ -61,6 +64,7 @@ export class UsersController {
     private readonly usersService: UsersService,
     private readonly audit: AuditService,
     private readonly userOffboardingService: UserOffboardingService,
+    private readonly userImportService: UserImportService,
   ) {}
 
   // S11: only admins can create users
@@ -85,6 +89,21 @@ export class UsersController {
       ip: req.ip,
     });
     return result;
+  }
+
+  // R348（用户批量导入 v1）：静态段 `import` 必须声明在 `:id` 路由之前。
+  // ADMIN-only；响应携带一次性初始口令，故显式禁缓存。
+  @Post("import")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({ summary: "批量导入用户" })
+  @ApiCreatedResponse({ type: ImportUsersResponseDto })
+  async importUsers(
+    @Body() dto: ImportUsersDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.userImportService.importUsers(dto.users, user);
   }
 
   @Get()

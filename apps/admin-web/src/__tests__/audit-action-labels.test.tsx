@@ -55,6 +55,8 @@ const MEMORY_CREATE_KEY = 'audit.action.employee_memory_create';
 const MEMORY_DELETE_KEY = 'audit.action.employee_memory_delete';
 const OFFBOARD = 'user.offboard';
 const OFFBOARD_KEY = 'audit.action.user_offboard';
+const USER_IMPORT = 'user.import';
+const USER_IMPORT_KEY = 'audit.action.user_import';
 const GRANT_REQUEST_CREATE = 'employee.grant.request.create';
 const GRANT_REQUEST_APPROVE = 'employee.grant.request.approve';
 const GRANT_REQUEST_REJECT = 'employee.grant.request.reject';
@@ -236,5 +238,35 @@ describe('员工授权申请审计动作标签（employee-grant-request-v1 §2.2
       expect(enDict[key]).toBeTruthy();
       expect(enDict[key]).not.toBe(key);
     }
+  });
+});
+
+describe('用户批量导入审计动作标签（user-import-v1 §2.2 B-2）', () => {
+  beforeEach(() => {
+    mockedClient.get.mockReset().mockImplementation(((url: unknown) => {
+      if (String(url).startsWith('/audit/actions')) {
+        return Promise.resolve({ actions: [] });
+      }
+      return Promise.resolve({
+        data: [makeLog({ id: 1, action: USER_IMPORT, resource: 'user', resourceId: 'batch' })],
+        total: 1,
+      });
+    }) as never);
+  });
+
+  it('审计列表把 user.import 渲染为本地化标签，不露出原始 action code', async () => {
+    renderPage();
+
+    expect(await screen.findByText('批量导入用户')).toBeTruthy();
+    expect(screen.queryByText(USER_IMPORT)).toBeNull();
+  });
+
+  it('user.import 词条在 zh / en 成对存在，且值不是键名本身', () => {
+    const zhDict = zh as unknown as Record<string, string>;
+    const enDict = en as unknown as Record<string, string>;
+
+    expect(zhDict[USER_IMPORT_KEY]).toBe('批量导入用户');
+    expect(enDict[USER_IMPORT_KEY]).toBeTruthy();
+    expect(enDict[USER_IMPORT_KEY]).not.toBe(USER_IMPORT_KEY);
   });
 });

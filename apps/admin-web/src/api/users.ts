@@ -17,6 +17,11 @@ export type UpdateUserDto = Partial<components['schemas']['UpdateUserDto']> & {
 export type OffboardUserDto = components['schemas']['OffboardUserDto'];
 export type UserOffboardResponseDto =
   components['schemas']['UserOffboardResponseDto'];
+// R348 用户批量导入 v1（契约 §2.2 B-1）：请求/响应均从生成契约派生，不手写字段。
+export type ImportUserRowDto = components['schemas']['ImportUserRowDto'];
+export type ImportUsersDto = components['schemas']['ImportUsersDto'];
+export type ImportUsersResponseDto =
+  components['schemas']['ImportUsersResponseDto'];
 
 export interface User {
   id: number;
@@ -91,6 +96,12 @@ export const usersApi = {
 
   create: (data: CreateUserDto) =>
     apiClient.post<User>('/users', data),
+
+  // R348 用户批量导入（ADMIN-only）：成功响应一次性返回初始口令，前端不得持久化。
+  import: (rows: ImportUserRowDto[]) =>
+    apiClient.post<ImportUsersResponseDto>('/users/import', {
+      users: rows,
+    } satisfies ImportUsersDto),
 
   update: (id: number, data: UpdateUserDto) =>
     apiClient.patch<User>(`/users/${id}`, data),

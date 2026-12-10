@@ -124,6 +124,7 @@ export default {
   'audit.action.task_webhook_rotate': 'Rotate task webhook secret',
   'audit.action.user_create': 'Create user',
   'audit.action.user_delete': 'Delete user',
+  'audit.action.user_import': 'Import users',
   'audit.action.user_offboard': 'Offboard employee',
   'audit.action.user_update': 'Update user',
   'audit.action.view': 'View',

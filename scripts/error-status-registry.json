@@ -1012,6 +1012,10 @@
           "status": 404
         },
         {
+          "code": "USER_IMPORT_CONFLICT",
+          "status": 409
+        },
+        {
           "code": "USER_LAST_ADMIN",
           "status": 409
         },

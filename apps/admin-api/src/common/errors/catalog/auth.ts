@@ -509,6 +509,19 @@ export const AUTH_CODES = {
     zh: "密码必须包含至少一个特殊字符",
     en: "The password must contain at least one special character",
   },
+  // ── 用户批量导入（R348）─────────────────────────────────────────────
+  /**
+   * 批量导入的整批冲突（同批内 username/email 重复、库内已存在、或事务内
+   * 唯一索引竞态）。语义是「整批拒绝、零写入」，故不复用 USER_EXISTS
+   * （后者是单账号创建面，且不带重复值明细）。
+   * params: `{ usernames: string[]; emails: string[]; usernamesText; emailsText }`
+   * ——数组供程序消费，`*Text` 是前端 i18n 插值用的语言中性列表。
+   */
+  USER_IMPORT_CONFLICT: {
+    status: 409,
+    zh: "用户导入冲突：用户名 {{usernamesText}}；邮箱 {{emailsText}}",
+    en: "User import conflict: usernames {{usernamesText}}; emails {{emailsText}}",
+  },
   // ── API Keys ─────────────────────────────────────────────────────────
   API_KEY_NOT_FOUND: {
     status: 404,

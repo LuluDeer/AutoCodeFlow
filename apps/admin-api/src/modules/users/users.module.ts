@@ -9,6 +9,7 @@ import { AgentThread } from "../employee/entities/agent-thread.entity";
 import { Node } from "../node/entities/node.entity";
 import { AuditModule } from "../audit/audit.module";
 import { UserOffboardingService } from "./user-offboarding.service";
+import { UserImportService } from "./user-import.service";
 
 // R-14: RefreshToken 仅以实体仓储形式注入 UsersService（删除用户时回收令牌行），
 // 不引入 AuthModule 服务 —— 避免 AuthModule↔UsersModule 的循环依赖。
@@ -26,7 +27,7 @@ import { UserOffboardingService } from "./user-offboarding.service";
     AuditModule,
   ],
   controllers: [UsersController],
-  providers: [UsersService, UserOffboardingService],
+  providers: [UsersService, UserOffboardingService, UserImportService],
   exports: [UsersService],
 })
 export class UsersModule {}

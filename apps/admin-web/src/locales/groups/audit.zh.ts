@@ -124,6 +124,7 @@ export default {
   'audit.action.task_webhook_rotate': '轮换任务 Webhook 密钥',
   'audit.action.user_create': '创建用户',
   'audit.action.user_delete': '删除用户',
+  'audit.action.user_import': '批量导入用户',
   'audit.action.user_offboard': '员工离职处理',
   'audit.action.user_update': '更新用户',
   'audit.action.view': '查看',

@@ -51,6 +51,8 @@ import ResetPasswordModal from './user-management/ResetPasswordModal';
 import UserOffboardingModal, {
   UserOffboardingTrigger,
 } from '../components/users/UserOffboardingModal';
+// R348：批量导入入口+三步向导自包含（页面只接一个组件与成功后失效）
+import UserImportModal from '../components/users/UserImportModal';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
 // USER-SEARCH-01：搜索防抖（列表查询跟随 debounced 值，输入框即时回显）
@@ -513,7 +515,7 @@ export default function UserManagementPage() {
       <PageHeader
         title={t('users.title')}
         description={t('users.description')}
-        extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('users.create')}</Button>}
+        extra={<><Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('users.create')}</Button><UserImportModal onImported={() => queryClient.invalidateQueries({ queryKey: ['users'] })} /></>}
       />
 
       {error ? (

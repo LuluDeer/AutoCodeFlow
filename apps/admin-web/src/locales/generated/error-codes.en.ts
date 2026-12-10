@@ -444,6 +444,7 @@ export default {
   'err.USER_ACTIVE_ADMIN_ONLY': 'Only administrators may enable or disable accounts',
   'err.USER_EXISTS': 'Username or email already exists',
   'err.USER_ID_NOT_FOUND': 'User #{{id}} not found',
+  'err.USER_IMPORT_CONFLICT': 'User import conflict: usernames {{usernamesText}}; emails {{emailsText}}',
   'err.USER_LAST_ADMIN': 'Cannot demote or delete the last administrator',
   'err.USER_LAST_ADMIN_CANNOT_DELETE': 'Cannot delete the last administrator',
   'err.USER_LAST_ADMIN_CANNOT_DEMOTE': 'Cannot demote the last administrator',
