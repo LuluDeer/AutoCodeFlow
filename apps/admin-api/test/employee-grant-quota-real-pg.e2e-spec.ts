@@ -32,7 +32,7 @@ import * as path from "node:path";
 import * as dotenv from "dotenv";
 import { DataSource, QueryRunner } from "typeorm";
 import { Test, TestingModule } from "@nestjs/testing";
-import { TypeOrmModule, getRepositoryToken } from "@nestjs/typeorm";
+import { TypeOrmModule } from "@nestjs/typeorm";
 import { APP_GUARD } from "@nestjs/core";
 import {
   ExecutionContext,
@@ -239,7 +239,10 @@ async function countAudit(action: string, resourceId: string): Promise<number> {
   return rows[0].n;
 }
 
-async function readAuditDetail(action: string, resourceId: string): Promise<any> {
+async function readAuditDetail(
+  action: string,
+  resourceId: string,
+): Promise<any> {
   const rows = (await exec(
     `SELECT "userId", "username", "resource", "detail", "result"
        FROM "audit_logs"
@@ -328,7 +331,12 @@ beforeAll(async () => {
         ...typeormOptions,
         entities: [Employee, EmployeeVersion, EmployeeGrant, AuditLog],
       }),
-      TypeOrmModule.forFeature([Employee, EmployeeVersion, EmployeeGrant, AuditLog]),
+      TypeOrmModule.forFeature([
+        Employee,
+        EmployeeVersion,
+        EmployeeGrant,
+        AuditLog,
+      ]),
     ],
     controllers: [EmployeeGrantController],
     providers: [
@@ -375,9 +383,14 @@ describe("员工配额治理 v2 · 真 PG PATCH 验收（C1–C5）", () => {
     const { employeeId } = await seedEmployee("gquota-c1");
     const originalQuota = { dailyRuns: 1, monthlyRuns: 5, maxActive: 2 };
     const grantId = await seedGrant(employeeId, originalQuota);
-    const auditBefore = await countAudit("employee.grant.quota.updated", grantId);
+    const auditBefore = await countAudit(
+      "employee.grant.quota.updated",
+      grantId,
+    );
 
-    const res = await patchQuota(employeeId, grantId, { dailyRuns: 2 }).expect(200);
+    const res = await patchQuota(employeeId, grantId, { dailyRuns: 2 }).expect(
+      200,
+    );
     // 行级副作用先断言：服务层短路成「原样返回不保存」时这里先红（DB 回读不变）。
     const dbQuota = await readQuota(grantId);
     expect(dbQuota.dailyRuns).toBe(2);
@@ -416,9 +429,14 @@ describe("员工配额治理 v2 · 真 PG PATCH 验收（C1–C5）", () => {
     const { employeeId } = await seedEmployee("gquota-c2");
     const originalQuota = { dailyRuns: 3, monthlyRuns: 10, maxActive: 4 };
     const grantId = await seedGrant(employeeId, originalQuota);
-    const auditBefore = await countAudit("employee.grant.quota.updated", grantId);
+    const auditBefore = await countAudit(
+      "employee.grant.quota.updated",
+      grantId,
+    );
 
-    const res = await patchQuota(employeeId, grantId, { dailyRuns: null }).expect(200);
+    const res = await patchQuota(employeeId, grantId, {
+      dailyRuns: null,
+    }).expect(200);
     // DB 回读先断言（反假绿：短路保存时这里先红）。
     const dbQuota = await readQuota(grantId);
     expectRuleCleared(dbQuota, "dailyRuns");
@@ -446,7 +464,10 @@ describe("员工配额治理 v2 · 真 PG PATCH 验收（C1–C5）", () => {
     const { employeeId } = await seedEmployee("gquota-c3");
     const originalQuota = { dailyRuns: 1, monthlyRuns: 4, maxActive: 2 };
     const grantId = await seedGrant(employeeId, originalQuota);
-    const auditBefore = await countAudit("employee.grant.quota.updated", grantId);
+    const auditBefore = await countAudit(
+      "employee.grant.quota.updated",
+      grantId,
+    );
 
     const res = await patchQuota(employeeId, grantId, { dailyRuns: 9 });
     expect(res.status).toBe(400);
@@ -461,7 +482,8 @@ describe("员工配额治理 v2 · 真 PG PATCH 验收（C1–C5）", () => {
 
   it("C4 员工不匹配 404；非 active / 过期 grant 400 EMPLOYEE_GRANT_INVALID + DB 零变化", async () => {
     const { employeeId } = await seedEmployee("gquota-c4");
-    const { employeeId: otherEmployeeId } = await seedEmployee("gquota-c4-other");
+    const { employeeId: otherEmployeeId } =
+      await seedEmployee("gquota-c4-other");
     const quota = { dailyRuns: 1, monthlyRuns: 3 };
 
     const grantId = await seedGrant(employeeId, quota);
@@ -501,7 +523,9 @@ describe("员工配额治理 v2 · 真 PG PATCH 验收（C1–C5）", () => {
     const quota = { dailyRuns: 2, monthlyRuns: 6, maxActive: 3 };
     const grantId = await seedGrant(employeeId, quota);
 
-    const res = await patchQuota(employeeId, grantId, { dailyRuns: 2 }).expect(200);
+    const res = await patchQuota(employeeId, grantId, { dailyRuns: 2 }).expect(
+      200,
+    );
     expect(res.body.quota).toMatchObject(quota);
     expect(await readQuota(grantId)).toEqual(quota);
     // A-4：完全相同返回 200 不写审计。

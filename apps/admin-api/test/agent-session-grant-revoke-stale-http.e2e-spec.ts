@@ -158,7 +158,9 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
   }
 
   /** R307-C：按 action + resourceId 回读本夹具自己的审计行（audit_logs 只读）。 */
-  async function fetchAuditRows(key: string): Promise<Record<string, unknown>[]> {
+  async function fetchAuditRows(
+    key: string,
+  ): Promise<Record<string, unknown>[]> {
     const auditRes = await request(app.getHttpServer())
       .get(
         `/audit?action=${encodeURIComponent(AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION)}&resourceId=${encodeURIComponent(key)}&pageSize=20`,
@@ -173,7 +175,9 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
   }
 
   /** R307-C：读面 `GET .../grant-revocations`（历史投影，reason 为已脱敏文本）。 */
-  async function fetchRevocations(sid: string): Promise<Record<string, unknown>[]> {
+  async function fetchRevocations(
+    sid: string,
+  ): Promise<Record<string, unknown>[]> {
     const res = await request(app.getHttpServer())
       .get(`/agent/sessions/${sid}/grant-revocations`)
       .set("Authorization", `Bearer ${adminToken}`);
@@ -202,14 +206,15 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
         // 先删 approvals → 再删 events → 再删 sessions；不碰 audit_logs。
         const sids = [
           ...new Set(
-            [sessionId, ...extraSessionIds].filter((s): s is string => s !== null),
+            [sessionId, ...extraSessionIds].filter(
+              (s): s is string => s !== null,
+            ),
           ),
         ];
         for (const sid of sids) {
-          await db.query(
-            `DELETE FROM agent_approvals WHERE "sessionId" = $1`,
-            [sid],
-          );
+          await db.query(`DELETE FROM agent_approvals WHERE "sessionId" = $1`, [
+            sid,
+          ]);
           await db.query(`DELETE FROM agent_events WHERE "sessionId" = $1`, [
             sid,
           ]);
@@ -378,13 +383,18 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
     expect([...revokedKeys].sort()).toEqual([...staleKeys].sort());
     expect(revokedKeys).not.toContain(keyCurrent);
 
-    const ROW_KEYS = ["approvalKey", "toolName", "revokedBy", "revokedAt"].sort();
+    const ROW_KEYS = [
+      "approvalKey",
+      "toolName",
+      "revokedBy",
+      "revokedAt",
+    ].sort();
     for (const row of staleBody.revoked as Record<string, unknown>[]) {
       // 每行恰 4 键；不含 argsDigest / preview / policyFingerprint。
       expect(Object.keys(row).sort()).toEqual(ROW_KEYS);
-      expect(
-        Object.prototype.hasOwnProperty.call(row, "argsDigest"),
-      ).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(row, "argsDigest")).toBe(
+        false,
+      );
       expect(Object.prototype.hasOwnProperty.call(row, "preview")).toBe(false);
       expect(
         Object.prototype.hasOwnProperty.call(row, "policyFingerprint"),
@@ -604,7 +614,12 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
     ].sort();
     expect(Object.keys(body).sort()).toEqual(TOP_KEYS);
     expect(Object.keys(body)).not.toContain("reason");
-    const ROW_KEYS = ["approvalKey", "toolName", "revokedBy", "revokedAt"].sort();
+    const ROW_KEYS = [
+      "approvalKey",
+      "toolName",
+      "revokedBy",
+      "revokedAt",
+    ].sort();
     const revokedKeys: string[] = [];
     for (const row of body.revoked as Record<string, unknown>[]) {
       expect(Object.keys(row).sort()).toEqual(ROW_KEYS);
@@ -645,7 +660,9 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
     for (const k of staleKeys) {
       const row = byKey.get(k);
       expect(row).toBeTruthy();
-      expect(Object.keys(row as Record<string, unknown>).sort()).toEqual(ROW8_KEYS);
+      expect(Object.keys(row as Record<string, unknown>).sort()).toEqual(
+        ROW8_KEYS,
+      );
       expect(row?.reason).toBe(BATCH_REASON);
     }
 
@@ -775,9 +792,9 @@ describe("R303-C 批量撤销 stale 授权（真栈 e2e）", () => {
       expect(rows.length).toBeGreaterThanOrEqual(1);
       for (const r of rows) {
         const detail = (r.detail ?? {}) as Record<string, unknown>;
-        expect(
-          Object.prototype.hasOwnProperty.call(detail, "reason"),
-        ).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(detail, "reason")).toBe(
+          false,
+        );
       }
     }
     const revocations = await fetchRevocations(sid);

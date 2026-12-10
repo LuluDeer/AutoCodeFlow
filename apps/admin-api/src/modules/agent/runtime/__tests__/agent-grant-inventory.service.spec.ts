@@ -472,7 +472,11 @@ describe("R309 · AgentGrantInventoryService", () => {
     expect(result.csv.startsWith("\uFEFF")).toBe(true);
     expect(result.csv).toContain("aprs-csv");
     expect(result.csv).not.toContain("policyFingerprint");
-    expect(result).toMatchObject({ rowCount: 1, limit: 10_000, truncated: false });
+    expect(result).toMatchObject({
+      rowCount: 1,
+      limit: 10_000,
+      truncated: false,
+    });
   });
 
   it("⑩ exportCsv 超限分支：QB limit=10001；CSV 截断到 10000 行并追加标记；表头 11 列；BOM 仅开头一次", async () => {
@@ -488,7 +492,11 @@ describe("R309 · AgentGrantInventoryService", () => {
     // 多取 1 行判断超限；不是分页的 offset/limit。
     expect(q.limit).toBe(10_001);
     expect(q.offset).toBeUndefined();
-    expect(result).toMatchObject({ rowCount: 10_000, limit: 10_000, truncated: true });
+    expect(result).toMatchObject({
+      rowCount: 10_000,
+      limit: 10_000,
+      truncated: true,
+    });
 
     const records = parseCsvRecords(result.csv);
     // 表头仍是那 11 列、逐字一致。

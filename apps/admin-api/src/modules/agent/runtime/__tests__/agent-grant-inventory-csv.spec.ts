@@ -123,19 +123,25 @@ describe("R314 · grant inventory CSV pure helpers", () => {
 
   it("⑦ 元数据与文本同源：恰好 cap 时 truncated=false；超一行时 true 且 rowCount=cap", () => {
     const atCap = buildGrantInventoryCsvWithMeta(
-      Array.from({ length: 10_000 }, (_, i) => row({ approvalKey: `aprs-${i}` })),
+      Array.from({ length: 10_000 }, (_, i) =>
+        row({ approvalKey: `aprs-${i}` }),
+      ),
     );
     expect(atCap.truncated).toBe(false);
     expect(atCap.rowCount).toBe(10_000);
     expect(atCap.limit).toBe(10_000);
     expect(atCap.csv).toBe(
       buildGrantInventoryCsv(
-        Array.from({ length: 10_000 }, (_, i) => row({ approvalKey: `aprs-${i}` })),
+        Array.from({ length: 10_000 }, (_, i) =>
+          row({ approvalKey: `aprs-${i}` }),
+        ),
       ),
     );
 
     const over = buildGrantInventoryCsvWithMeta(
-      Array.from({ length: 10_001 }, (_, i) => row({ approvalKey: `aprs-${i}` })),
+      Array.from({ length: 10_001 }, (_, i) =>
+        row({ approvalKey: `aprs-${i}` }),
+      ),
     );
     expect(over.truncated).toBe(true);
     expect(over.rowCount).toBe(10_000);

@@ -213,6 +213,10 @@
     {
       "path": "scripts/check.mjs",
       "why": "中文语义检索 + make check 的 CLI 入口：无 export，只作为 `make check`/直接执行使用，不可被 import 复用"
+    },
+    {
+      "path": "scripts/demo-employee-desk-seed.selftest.mjs",
+      "why": "无 export 的可执行 selftest：只作为 CLI 直接执行，不可被 import 复用"
     }
   ]
 }

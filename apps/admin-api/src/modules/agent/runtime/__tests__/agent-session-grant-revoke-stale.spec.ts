@@ -185,8 +185,9 @@ describe("R303 · service：批量撤销 stale 会话级免审授权", () => {
   it("⑤ currentFingerprint=null：返回空且不查库（unknown 不当 stale 乱撤）", async () => {
     const row = makeRow({ policyFingerprint: FP_OTHER });
     const { repo, svc } = makeService([row]);
-    const revoke = jest.fn();
-    svc.revokeSessionGrant = revoke;
+    // R344 收口：不用 `svc.member = jest.fn()` 覆写（成员搬走后桩恒不被调用，
+    // 负向断言会恒真）。spy 保留真实方法引用，断言的是「这次调用没有发生」。
+    const revoke = jest.spyOn(svc, "revokeSessionGrant");
 
     const out = await svc.revokeStaleSessionGrants(SESSION, null, "bob", NOW);
 

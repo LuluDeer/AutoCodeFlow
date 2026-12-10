@@ -250,7 +250,13 @@ async function seedQuotaEmployee(
         "created_at", "updated_at")
      VALUES ($1, $2, $3, 'user', NULL, $4::jsonb, '{}'::jsonb, $5::jsonb,
              '[]'::jsonb, NULL, 'active', 'e2e', now(), NULL, now(), now())`,
-    [grantId, employeeId, USER, JSON.stringify(["report.daily"]), JSON.stringify(quota)],
+    [
+      grantId,
+      employeeId,
+      USER,
+      JSON.stringify(["report.daily"]),
+      JSON.stringify(quota),
+    ],
   );
   return { employeeId, versionId, grantId };
 }

@@ -139,10 +139,7 @@ async function exec(sqlText: string, params?: unknown[]): Promise<any[]> {
   return ds.query(sqlText, params);
 }
 
-function batchGrant(
-  employeeId: string,
-  body: Record<string, unknown>,
-): any {
+function batchGrant(employeeId: string, body: Record<string, unknown>): any {
   return asAdmin(
     request(app.getHttpServer())
       .post(`/api/employees/${employeeId}/grants/batch`)
@@ -491,10 +488,9 @@ describe("员工批量授权 v1 · 真 PG 验收（C1–C4，契约 §2.3）", (
       grantedBy: ADMIN_USER.username,
       quota: BATCH_QUOTA,
     });
-    expect([...createdAudit.detail.userIds].sort((a: number, b: number) => a - b)).toEqual([
-      U1,
-      U2,
-    ]);
+    expect(
+      [...createdAudit.detail.userIds].sort((a: number, b: number) => a - b),
+    ).toEqual([U1, U2]);
 
     // 幂等重提同样写审计（skipped=2、userIds=[]）。
     await batchGrant(employeeId, {
