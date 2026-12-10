@@ -23,6 +23,7 @@ import { UserRole } from "../users/entities/user.entity";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeService } from "./employee.service";
 import { EmployeeVersionService } from "./employee-version.service";
+import { EmployeeUsageService } from "./employee-usage.service";
 import {
   CreateEmployeeDto,
   UpdateEmployeeDto,
@@ -40,6 +41,10 @@ import {
   toEmployeeListItemDto,
   toVersionDto,
 } from "./dto/employee-response.dto";
+import {
+  EmployeeUsageQueryDto,
+  EmployeeUsageResponseDto,
+} from "./dto/employee-usage.dto";
 
 /**
  * 切片 A：数字员工管理面。路由前缀 /api/employees（全局前缀 `api`）。
@@ -55,6 +60,7 @@ export class EmployeeController {
   constructor(
     private readonly employeeService: EmployeeService,
     private readonly versionService: EmployeeVersionService,
+    private readonly usageService: EmployeeUsageService,
   ) {}
 
   @Get()
@@ -103,6 +109,19 @@ export class EmployeeController {
       );
     }
     return toEmployeeDetailDto(employee, currentVersion);
+  }
+
+  @Get(":id/usage")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "获取员工使用情况（会话数 / 使用人数 / 决策分布 / 最近会话）",
+  })
+  @ApiOkResponse({ type: EmployeeUsageResponseDto })
+  async getUsage(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Query() query: EmployeeUsageQueryDto,
+  ): Promise<EmployeeUsageResponseDto> {
+    return this.usageService.getUsage(id, { limit: query.limit });
   }
 
   @Patch(":id")

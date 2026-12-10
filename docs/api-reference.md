@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 356 个操作，覆盖 305 个路径。
+共 357 个操作，覆盖 306 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1620,6 +1620,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/employees/{id}/grants/{grantId}/revoke` | 撤销员工授权（条件写，仅 active 可撤销） |
 | GET | `/employees/{id}/memories` | 当前用户在某员工下的私人记忆（可选 q 搜索、page/pageSize） |
 | POST | `/employees/{id}/memories` | 写一条仅当前用户可见的私人记忆 |
+| GET | `/employees/{id}/usage` | 获取员工使用情况（会话数 / 使用人数 / 决策分布 / 最近会话） |
 | GET | `/employees/{id}/versions` | 版本列表（版本号倒序） |
 | POST | `/employees/{id}/versions` | 创建草稿版本（version 自动 +1） |
 | GET | `/employees/{id}/versions/{vid}` | 版本详情 |

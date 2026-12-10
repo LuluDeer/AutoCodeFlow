@@ -69,11 +69,9 @@ import {
 // 窄口类型 + 纯决策包装，不新增构造器参数（ctorParams 已在 size baseline 顶格）。
 import type { EmployeeRunEvaluator } from "../../employee/evaluation/employee-run-tool-evaluator";
 // R288-A：ask→真审批 + 审计终态回填；executor 只保留薄调用，逻辑全在 evaluation 侧。
-import {
-  backfillEmployeeAuditOutcome,
-  employeeAuditCapability,
-  handleEmployeeRunGate,
-} from "../../employee/evaluation/employee-run-ask-approval";
+import { backfillEmployeeAuditOutcome } from "../../employee/evaluation/employee-run-ask-approval";
+// v2 切片 D：employee_run / employee_chat 两条平行门禁的薄装配与分发在 evaluation 侧。
+import { employeeSessionGate } from "../../employee/evaluation/employee-chat-gate";
 
 /**
  * R38（2026-11-05，Lead 已裁定 I3 维持 fail-closed）：**消费失败提示**的纯函数。
@@ -661,60 +659,33 @@ export class ToolExecutorService implements AgentToolExecutor {
       };
     }
 
-    // ── R288-A：employee_run 副作用工具统一门禁（ask → 真审批）────────
-    // 决策/建单/回填逻辑全在 evaluation 侧的薄调用实现中；本函数只传端口。
-    if (session.kind === "employee_run" && verdict.spec.tier !== "read") {
-      const gate = await handleEmployeeRunGate({
-        evaluator: this.employeeEvaluator,
-        session,
-        toolName,
-        tier: verdict.spec.tier,
-        args,
-        rowIds,
-        approvalKey,
-        existingApproval,
-        policyFingerprint: currentPolicyFingerprint,
-        persist,
-        sanitizeArgs: (v) => this.sanitizeArgs(v),
-        requestApproval: (reason, key) =>
-          this.requestApproval(
-            session,
-            verdict.spec,
-            reason,
-            key,
-            args,
-            currentPolicyFingerprint ?? "",
-            () =>
-              persist(
-                awaitingRow(
-                  rowIds,
-                  verdict.spec.tier,
-                  this.sanitizeArgs(args),
-                  key,
-                  reason,
-                ),
-              ),
-          ),
-        linkAuditApproval: async (key) => {
-          const capabilityKey = employeeAuditCapability(
-            toolName,
-            verdict.spec.tier,
-          );
-          const context = session.contextJson as Record<string, unknown> | null;
-          const employeeId =
-            typeof context?.employeeId === "string" ? context.employeeId : "";
-          if (!capabilityKey || !employeeId) return;
-          await this.employeeEvaluator?.linkEmployeeRunAuditApproval?.({
-            approvalKey: key,
-            employeeId,
-            capabilityKey,
-            args: args ?? {},
-          });
-        },
-        logWarn: (msg) => this.logger.warn(msg),
-      });
-      if (gate) return gate;
-    }
+    // ── 员工会话副作用工具统一门禁（employee_run=system / employee_chat=user）─
+    // 端口装配与分支分发下沉到 evaluation 侧；本函数只绑定自己的委托。null = 继续执行体。
+    const employeeGate = await employeeSessionGate({
+      session,
+      tier: verdict.spec.tier,
+      toolName,
+      args,
+      rowIds,
+      approvalKey,
+      existingApproval,
+      policyFingerprint: currentPolicyFingerprint,
+      persist,
+      evaluator: this.employeeEvaluator,
+      approvalRequester: (reason, key, awaiting) =>
+        this.requestApproval(
+          session,
+          verdict.spec,
+          reason,
+          key,
+          args,
+          currentPolicyFingerprint ?? "",
+          awaiting,
+        ),
+      sanitizeArgs: (v) => this.sanitizeArgs(v),
+      logWarn: (msg) => this.logger.warn(msg),
+    });
+    if (employeeGate) return employeeGate;
 
     // ── 执行 ──
     const spec = verdict.spec;

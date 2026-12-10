@@ -1480,12 +1480,13 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
     ],
 
     /**
-     * 员工工位 v1（§2.1）：业务人员以员工身份发起的有人值守会话。
-     * 与 `ops_watch` / `plan` 同口径：只放 `tier === "read"` 的工具集。
-     * 有人值守不等于有写权限——v1 刻意不放任何写/外发/删除/部署/触发类工具；
-     * 工具级 E∩G∩S 求值审计留到下一片（届时再接 EmployeeEvaluationService）。
+     * 员工工位 v2（契约 §2.1）：业务人员以员工身份发起的有人值守会话。
+     * 只读集之上，唯一受控外发例外 `notify.send`（服务端决定渠道/收件人，
+     * 工具不接受任何渠道/URL/收件人参数，规格见该条目注释）；其余写/外发/
+     * 删除/部署/触发类工具一律不放。该例外调用先过 user 主体的 E∩G∩S +
+     * 能力策略求值（executor 侧 employee_chat 门禁），allow 才发送。
      */
-    employee_chat: READ_ONLY_TOOL_NAMES,
+    employee_chat: [...READ_ONLY_TOOL_NAMES, "notify.send"],
   };
 
 /**

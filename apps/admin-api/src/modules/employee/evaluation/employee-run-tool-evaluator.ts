@@ -25,10 +25,11 @@ import type { EmployeeScopeEvaluation } from "./employee-scope-evaluator";
 import type { EmployeeEvaluationService } from "./employee-evaluation.service";
 import { resolveToolCapability } from "./tool-capability-map";
 
-/** executor 只需要求值服务的三个方法——窄接口便于 fake。 */
+/** executor 只需要求值服务的方法——窄接口便于 fake。 */
 export type EmployeeRunEvaluator = Pick<
   EmployeeEvaluationService,
   | "evaluateSystemEmployeeRun"
+  | "evaluateUserEmployeeChatTool"
   | "backfillEmployeeRunAudit"
   | "linkEmployeeRunAuditApproval"
 >;

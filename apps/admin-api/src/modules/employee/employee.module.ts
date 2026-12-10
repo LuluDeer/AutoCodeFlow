@@ -18,6 +18,7 @@ import { EmployeeGrantService } from "./employee-grant.service";
 import { EmployeeEvaluationService } from "./evaluation/employee-evaluation.service";
 import { EmployeeThreadService } from "./employee-thread.service";
 import { EmployeeThreadSweepService } from "./employee-thread-sweep.service";
+import { EmployeeUsageService } from "./employee-usage.service";
 import { EmployeeDeskController } from "./employee-desk.controller";
 import { EmployeeDeskService } from "./employee-desk.service";
 import { AuditModule } from "../audit/audit.module";
@@ -60,6 +61,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeGrantService,
     EmployeeThreadService,
     EmployeeThreadSweepService,
+    EmployeeUsageService,
     EmployeeEvaluationService,
     EmployeeTriggerService,
     EmployeeRunService,

@@ -628,6 +628,84 @@ export class EmployeeEvaluationService {
   }
 
   /**
+   * v2 切片 D：`employee_chat`（user 主体）受控工具的只读求值入口。
+   *
+   * 与 `evaluateSystemEmployeeRun`（system 主体）平行，但走 `evaluate()` 的
+   * user 主体路径：G 读该用户的 active grant，S 从会话锚点 thread 持久化值取。
+   *
+   * 口径（契约 §2.2）：
+   *   · `threadId` 按 `sessionId` 反查 thread；thread 不存在 ⇒ 传 null，
+   *     `evaluate()` 按「无 thread」处理，S 取空集——**不** fail-open 成 E∩G 全量；
+   *   · 能力策略复用 `resolveSystemEmployeeCapabilityDecision`（与 system 路径
+   *     同一实现，逐字不变），`policySource` 归因写进 details；
+   *   · `policyLayers = { managed: "allow", employee: policy.decision,
+   *     grant: "allow", session: "allow" }`；
+   *   · `sessionCapabilities` / `sessionResourceScope` 只取 thread 持久化值，
+   *     缺 thread 不退回 E∩G；`resourceScope = thread.sessionResourceScope ?? "global"`；
+   *   · `evaluate()` 内部已写 `audit_action`（`principal_id = subject`），本方法
+   *     不新增第二张表、不重复写行。
+   */
+  async evaluateUserEmployeeChatTool(params: {
+    employeeId: string;
+    subject: string;
+    sessionId: string;
+    capabilityKey: string;
+    args?: unknown;
+  }): Promise<EmployeeScopeEvaluation> {
+    const employeeId =
+      typeof params.employeeId === "string" ? params.employeeId.trim() : "";
+    const subject =
+      typeof params.subject === "string" ? params.subject.trim() : "";
+
+    // thread 锚点：按 sessionId 反查；不存在 ⇒ null（不臆造 thread）。
+    const threadSnapshot = params.sessionId
+      ? await this.threadService.findBySessionId(params.sessionId)
+      : null;
+    const threadId = threadSnapshot?.id ?? null;
+
+    // 能力治理决策（与 system 路径同一实现；缺行/失败/disabled 过渡回退 allow）。
+    const capabilityPolicy = await this.resolveSystemEmployeeCapabilityDecision(
+      params.capabilityKey,
+    );
+
+    // S 只取 thread 持久化值；closed ⇒ 空集；缺 thread ⇒ 空集（不退回 E∩G）。
+    const threadActive =
+      threadSnapshot !== null && threadSnapshot.status !== "closed";
+    const sessionCapabilities = threadActive
+      ? threadSnapshot.sessionCapabilities
+      : [];
+    const sessionResourceScope = threadActive
+      ? threadSnapshot.sessionResourceScope
+      : null;
+    const resourceScope = sessionResourceScope ?? "global";
+
+    const evaluation = await this.evaluate({
+      employeeId,
+      subject,
+      threadId,
+      capabilityKey: params.capabilityKey,
+      resourceScope,
+      sessionCapabilities,
+      sessionResourceScope,
+      policyLayers: {
+        managed: "allow",
+        employee: capabilityPolicy.decision,
+        grant: "allow",
+        session: "allow",
+      },
+      args: params.args,
+    });
+
+    return {
+      ...evaluation,
+      details: {
+        ...evaluation.details,
+        policySource: capabilityPolicy.source,
+      },
+    };
+  }
+
+  /**
    * R288-A：审批单键 → `agent_approvals.id`（uuid）。
    *
    * `audit_action.approval_id` 是 uuid（迁移 212），存的是审批**行 id**，
@@ -669,14 +747,20 @@ export class EmployeeEvaluationService {
     employeeId: string;
     capabilityKey: string;
     args?: unknown;
+    /**
+     * 审计行主体。`employee_run` 缺省 `system:schedule`（既有行为逐字不变）；
+     * `employee_chat` 传 `user:<id>` 以桥接到 user 主体写入的那一行。
+     */
+    principalId?: string;
   }): Promise<boolean> {
     try {
       const approvalId = await this.resolveApprovalId(input.approvalKey);
       if (!approvalId) return false;
+      const principalId = input.principalId ?? SYSTEM_SCHEDULE;
       const row = await this.auditActionRepo.findOne({
         where: {
           employeeId: input.employeeId,
-          principalId: SYSTEM_SCHEDULE,
+          principalId,
           capabilityId: input.capabilityKey,
           argsHash: sha256OfArgs(input.args ?? {}),
           resultStatus: IsNull(),
@@ -716,12 +800,15 @@ export class EmployeeEvaluationService {
     args?: unknown;
     resultStatus: AuditActionResultStatus;
     approvalId?: string | null;
+    /** 审计行主体；`employee_run` 缺省 `system:schedule`，`employee_chat` 传 `user:<id>`。 */
+    principalId?: string;
   }): Promise<boolean> {
     try {
+      const principalId = input.principalId ?? SYSTEM_SCHEDULE;
       const row = await this.auditActionRepo.findOne({
         where: {
           employeeId: input.employeeId,
-          principalId: SYSTEM_SCHEDULE,
+          principalId,
           capabilityId: input.capabilityKey,
           argsHash: sha256OfArgs(input.args ?? {}),
           resultStatus: IsNull(),

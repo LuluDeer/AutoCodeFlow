@@ -57,6 +57,17 @@ export type EmployeeGrant = components['schemas']['EmployeeGrantResponseDto'];
 export type CreateEmployeeGrantPayload =
   components['schemas']['CreateEmployeeGrantDto'];
 
+/** GET /api/employees/:id/usage 响应（KPI + 决策分布 + 最近会话，切片 E）。 */
+export type EmployeeUsage = components['schemas']['EmployeeUsageResponseDto'];
+
+/** 最近会话行（使用情况列表）。 */
+export type EmployeeUsageSession =
+  components['schemas']['EmployeeUsageSessionItemDto'];
+
+/** 决策分布（allow / ask / deny，缺项由后端补 0）。 */
+export type EmployeeUsageDecisionCounts =
+  components['schemas']['EmployeeUsageDecisionCountsDto'];
+
 /**
  * GET /api/employees 查询参数视图模型。
  *
@@ -161,3 +172,18 @@ export const employeesApi = {
       `/employees/${encodeURIComponent(employeeId)}/grants/${encodeURIComponent(grantId)}/revoke`,
     ),
 };
+
+/**
+ * GET /api/employees/:id/usage：员工使用情况（会话数 / 使用人数 / 最近活跃时间 /
+ * 决策分布 / 最近 N 条会话）。响应类型从生成 schema 派生，不手写镜像。
+ */
+export async function fetchEmployeeUsage(
+  employeeId: string,
+  opts: { limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<EmployeeUsage> {
+  return client.get<EmployeeUsage>(
+    `/employees/${encodeURIComponent(employeeId)}/usage`,
+    { params: opts.limit ? { limit: opts.limit } : undefined, signal },
+  );
+}

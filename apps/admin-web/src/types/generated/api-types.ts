@@ -2393,6 +2393,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取员工使用情况（会话数 / 使用人数 / 决策分布 / 最近会话） */
+        get: operations["EmployeeController_getUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/versions": {
         parameters: {
             query?: never;
@@ -8548,6 +8565,57 @@ export interface components {
             title?: string | null;
             /** Format: date-time */
             updatedAt: string;
+        };
+        EmployeeUsageDecisionCountsDto: {
+            /** @description 允许（allow）决策条数 */
+            allow: number;
+            /** @description 待审批（ask）决策条数 */
+            ask: number;
+            /** @description 拒绝（deny）决策条数 */
+            deny: number;
+        };
+        EmployeeUsageResponseDto: {
+            /** @description 决策分布（缺项补 0） */
+            decisionCounts: components["schemas"]["EmployeeUsageDecisionCountsDto"];
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /**
+             * Format: date-time
+             * @description 最近活跃时间（max(last_active_at)；无会话则为 NULL）
+             */
+            lastActiveAt?: string | null;
+            /** @description 本次列表实际返回条数上限（钳制后回显） */
+            limit: number;
+            /** @description 会话数（user 与 system 主体都算；只统计挂了 session_id 的线程） */
+            sessionCount: number;
+            /** @description 最近 N 条会话（按最近活跃时间倒序，NULLS LAST） */
+            sessions: components["schemas"]["EmployeeUsageSessionItemDto"][];
+            /** @description 使用人数（principal_kind=user 的去重 user_id 计数） */
+            userCount: number;
+        };
+        EmployeeUsageSessionItemDto: {
+            /**
+             * Format: date-time
+             * @description 会话创建时间（agent_sessions.createdAt，ISO 时间串）
+             */
+            createdAt?: string | null;
+            /**
+             * Format: date-time
+             * @description 线程最近活跃时间（agent_thread.last_active_at，ISO 时间串）
+             */
+            lastActiveAt?: string | null;
+            /** @description 会话 ID（agent_sessions.id，uuid） */
+            sessionId: string;
+            /** @description 会话状态（agent_sessions.status） */
+            status: string;
+            /** @description 会话线程 ID（agent_thread.id，uuid） */
+            threadId: string;
+            /** @description 会话标题（agent_sessions.title） */
+            title?: string | null;
+            /** @description 发起用户 ID（users.id，integer）；system 主体为 NULL */
+            userId?: number | null;
+            /** @description 用户名（users.username）；缺行回落 NULL，不隐藏 */
+            username?: string | null;
         };
         EmployeeVersionRefDto: {
             /** @description 版本 ID（uuid） */
@@ -16527,6 +16595,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_getUsage: {
+        parameters: {
+            query?: {
+                /** @description 最近会话条数（默认 20，上限 50） */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeUsageResponseDto"];
                 };
             };
         };

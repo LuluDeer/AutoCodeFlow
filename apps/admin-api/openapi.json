@@ -7877,6 +7877,145 @@
         ],
         "type": "object"
       },
+      "EmployeeUsageDecisionCountsDto": {
+        "properties": {
+          "allow": {
+            "description": "允许（allow）决策条数",
+            "type": "number",
+            "x-i18n-en": "Number of allow decisions"
+          },
+          "ask": {
+            "description": "待审批（ask）决策条数",
+            "type": "number",
+            "x-i18n-en": "Number of ask decisions"
+          },
+          "deny": {
+            "description": "拒绝（deny）决策条数",
+            "type": "number",
+            "x-i18n-en": "Number of deny decisions"
+          }
+        },
+        "required": [
+          "allow",
+          "ask",
+          "deny"
+        ],
+        "type": "object"
+      },
+      "EmployeeUsageResponseDto": {
+        "properties": {
+          "decisionCounts": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeUsageDecisionCountsDto"
+              }
+            ],
+            "description": "决策分布（缺项补 0）",
+            "x-i18n-en": "Decision distribution (missing categories filled with 0)"
+          },
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "lastActiveAt": {
+            "description": "最近活跃时间（max(last_active_at)；无会话则为 NULL）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Last active time (max(last_active_at); NULL when there are no sessions)"
+          },
+          "limit": {
+            "description": "本次列表实际返回条数上限（钳制后回显）",
+            "type": "number",
+            "x-i18n-en": "Actual row limit returned for this list (echoed back after clamping)"
+          },
+          "sessionCount": {
+            "description": "会话数（user 与 system 主体都算；只统计挂了 session_id 的线程）",
+            "type": "number",
+            "x-i18n-en": "Session count (both user and system principals counted; only threads with a session_id)"
+          },
+          "sessions": {
+            "description": "最近 N 条会话（按最近活跃时间倒序，NULLS LAST）",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeUsageSessionItemDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Most recent N sessions (ordered by last active time descending, NULLS LAST)"
+          },
+          "userCount": {
+            "description": "使用人数（principal_kind=user 的去重 user_id 计数）",
+            "type": "number",
+            "x-i18n-en": "Active users (distinct user_id count where principal_kind=user)"
+          }
+        },
+        "required": [
+          "employeeId",
+          "sessionCount",
+          "userCount",
+          "decisionCounts",
+          "limit",
+          "sessions"
+        ],
+        "type": "object"
+      },
+      "EmployeeUsageSessionItemDto": {
+        "properties": {
+          "createdAt": {
+            "description": "会话创建时间（agent_sessions.createdAt，ISO 时间串）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Session creation time (agent_sessions.createdAt, ISO timestamp)"
+          },
+          "lastActiveAt": {
+            "description": "线程最近活跃时间（agent_thread.last_active_at，ISO 时间串）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Thread last active time (agent_thread.last_active_at, ISO timestamp)"
+          },
+          "sessionId": {
+            "description": "会话 ID（agent_sessions.id，uuid）",
+            "type": "string",
+            "x-i18n-en": "Session ID (agent_sessions.id, uuid)"
+          },
+          "status": {
+            "description": "会话状态（agent_sessions.status）",
+            "type": "string",
+            "x-i18n-en": "Session status (agent_sessions.status)"
+          },
+          "threadId": {
+            "description": "会话线程 ID（agent_thread.id，uuid）",
+            "type": "string",
+            "x-i18n-en": "Session thread ID (agent_thread.id, uuid)"
+          },
+          "title": {
+            "description": "会话标题（agent_sessions.title）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Session title (agent_sessions.title)"
+          },
+          "userId": {
+            "description": "发起用户 ID（users.id，integer）；system 主体为 NULL",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Initiating user ID (users.id, integer); NULL for system principals"
+          },
+          "username": {
+            "description": "用户名（users.username）；缺行回落 NULL，不隐藏",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Username (users.username); falls back to NULL when the row is missing, not hidden"
+          }
+        },
+        "required": [
+          "sessionId",
+          "threadId",
+          "status"
+        ],
+        "type": "object"
+      },
       "EmployeeVersionRefDto": {
         "properties": {
           "id": {
@@ -26563,6 +26702,58 @@
         ],
         "x-i18n-en": {
           "summary": "Write a private memory visible only to the current user"
+        }
+      }
+    },
+    "/employees/{id}/usage": {
+      "get": {
+        "operationId": "EmployeeController_getUsage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "最近会话条数（默认 20，上限 50）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Number of recent sessions (default 20, max 50)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeUsageResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "获取员工使用情况（会话数 / 使用人数 / 决策分布 / 最近会话）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Get employee usage (session count / active users / decision distribution / recent sessions)"
         }
       }
     },

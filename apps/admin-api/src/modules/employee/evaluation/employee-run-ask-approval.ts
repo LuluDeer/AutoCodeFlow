@@ -22,7 +22,7 @@ import type { AgentSession } from "../../agent/entities/agent-session.entity";
 import type { AgentApprovalStatus } from "../../agent/entities/agent-approval.entity";
 import type { RecordToolCallInput } from "../../agent/runtime/agent-session.service";
 import type { ToolCallRowIds } from "../../agent/tools/tool-call-row.util";
-import { deniedRow } from "../../agent/tools/tool-call-row.util";
+import { deniedRow, awaitingRow } from "../../agent/tools/tool-call-row.util";
 import { resolveToolCapability } from "./tool-capability-map";
 import {
   evaluateEmployeeRunTool,
@@ -75,6 +75,78 @@ export function employeeAuditCapability(
   return resolution.status === "mapped" ? resolution.capabilityKey : null;
 }
 
+/**
+ * 门禁端口装配（evaluator 消费面）：requestApproval 闭包、审计单桥接回调、
+ * 消毒与日志端口。executor 只绑定自己的委托（`runApproval` / `sanitizeArgs` /
+ * `logWarn`），不在执行器里堆闭包主体——两条会话路径（employee_run /
+ * employee_chat）共用同一工厂，唯一差异是审计桥接主体 `principalId`。
+ */
+export interface EmployeeGatePorts {
+  sanitizeArgs: (
+    args: Record<string, unknown> | null,
+  ) => Record<string, unknown> | null;
+  requestApproval: (reason: string, approvalKey: string) => Promise<void>;
+  linkAuditApproval: (approvalKey: string) => Promise<void>;
+  logWarn: (message: string) => void;
+}
+
+export interface EmployeeGatePortsDeps {
+  session: AgentSession;
+  toolName: string;
+  tier: RecordToolCallInput["tier"];
+  args: Record<string, unknown> | null;
+  rowIds: ToolCallRowIds;
+  policyFingerprint: string | null;
+  persist: (row: RecordToolCallInput) => Promise<void>;
+  evaluator: EmployeeRunEvaluator | null;
+  principalId?: string;
+  /** executor 绑定的审批申请（落单 + markWaiting + 通知）；awaiting 台账由本工厂构造。 */
+  runApproval: (
+    reason: string,
+    approvalKey: string,
+    awaitingPersist: () => Promise<void>,
+  ) => Promise<void>;
+  sanitizeArgs: (
+    args: Record<string, unknown> | null,
+  ) => Record<string, unknown> | null;
+  logWarn: (message: string) => void;
+}
+
+export function buildEmployeeGatePorts(
+  deps: EmployeeGatePortsDeps,
+): EmployeeGatePorts {
+  const capabilityKey = employeeAuditCapability(deps.toolName, deps.tier);
+  const context = deps.session.contextJson as Record<string, unknown> | null;
+  const employeeId =
+    typeof context?.employeeId === "string" ? context.employeeId : "";
+  return {
+    sanitizeArgs: deps.sanitizeArgs,
+    requestApproval: (reason, key) =>
+      deps.runApproval(reason, key, () =>
+        deps.persist(
+          awaitingRow(
+            deps.rowIds,
+            deps.tier,
+            deps.sanitizeArgs(deps.args),
+            key,
+            reason,
+          ),
+        ),
+      ),
+    linkAuditApproval: async (key) => {
+      if (!capabilityKey || !employeeId) return;
+      await deps.evaluator?.linkEmployeeRunAuditApproval?.({
+        approvalKey: key,
+        employeeId,
+        capabilityKey,
+        args: deps.args ?? {},
+        principalId: deps.principalId,
+      });
+    },
+    logWarn: deps.logWarn,
+  };
+}
+
 /** 台账终态 → audit_action.result_status 的单一映射；非终态返回 null。 */
 export function employeeAuditResultOfStatus(
   status: string,
@@ -101,7 +173,12 @@ export async function backfillEmployeeAuditOutcome(input: {
   logWarn: (message: string) => void;
 }): Promise<void> {
   const resultStatus = employeeAuditResultOfStatus(input.status);
-  if (!resultStatus || input.session.kind !== "employee_run") return;
+  if (
+    !resultStatus ||
+    (input.session.kind !== "employee_run" &&
+      input.session.kind !== "employee_chat")
+  )
+    return;
   const capabilityKey = employeeAuditCapability(input.toolName, input.tier);
   const context = input.session.contextJson as Record<string, unknown> | null;
   const employeeId =
@@ -113,12 +190,19 @@ export async function backfillEmployeeAuditOutcome(input: {
   )
     return;
   try {
+    // employee_chat 审计行主体是 user:<id>（evaluate() 落 principal_id=subject）；
+    // employee_run 保持缺省 system:schedule（既有行为逐字不变）。
+    const principalId =
+      input.session.kind === "employee_chat"
+        ? (input.session.createdBy ?? undefined)
+        : undefined;
     await input.evaluator.backfillEmployeeRunAudit({
       employeeId,
       capabilityKey,
       args: input.args ?? {},
       resultStatus,
       approvalId: input.approvalId,
+      principalId,
     });
   } catch (err: unknown) {
     input.logWarn(
