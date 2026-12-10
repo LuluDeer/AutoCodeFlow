@@ -7,6 +7,7 @@ import { EmployeeTrigger } from "./entities/employee-trigger.entity";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { EmployeeGrantRequest } from "./entities/employee-grant-request.entity";
 import { EmployeeFavorite } from "./entities/employee-favorite.entity";
+import { EmployeeTaskBoard } from "./entities/employee-task-board.entity";
 import { AuditAction } from "./entities/audit-action.entity";
 import { AgentThread } from "./entities/agent-thread.entity";
 import { Capability } from "../capability/entities/capability.entity";
@@ -28,7 +29,9 @@ import { EmployeeTriggerVisibilityService } from "./employee-trigger-visibility.
 import { EmployeeTriggerControlService } from "./employee-trigger-control.service";
 import { EmployeeDeskController } from "./employee-desk.controller";
 import { EmployeeDeskService } from "./employee-desk.service";
+import { EmployeeTaskBoardService } from "./employee-task-board.service";
 import { AuditModule } from "../audit/audit.module";
+import { UserNotificationModule } from "../user-notification/user-notification.module";
 import { AgentModule } from "../agent/agent.module";
 import { SchedulerModule } from "../scheduler/scheduler.module";
 import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
@@ -50,11 +53,13 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
       EmployeeGrant,
       EmployeeGrantRequest,
       EmployeeFavorite,
+      EmployeeTaskBoard,
       AuditAction,
       AgentThread,
       Capability,
     ]),
     AuditModule,
+    UserNotificationModule,
     AgentModule,
     forwardRef(() => SchedulerModule),
     BullModule.registerQueue({ name: AGENT_QUEUE_NAME }),
@@ -80,6 +85,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeTriggerService,
     EmployeeRunService,
     EmployeeDeskService,
+    EmployeeTaskBoardService,
   ],
   exports: [
     EmployeeService,
@@ -93,6 +99,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeTriggerService,
     EmployeeRunService,
     EmployeeDeskService,
+    EmployeeTaskBoardService,
   ],
 })
 export class EmployeeModule {}

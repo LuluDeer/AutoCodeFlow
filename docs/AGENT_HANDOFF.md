@@ -13,6 +13,67 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 359 轮 · 站内通知中心 v1：授权结果主动送达）
+
+**一句话：用户提交员工授权申请后只能反复刷新「我的申请」才知道 ADMIN 是否批准/拒绝；本轮补站内通知：批准/拒绝时 best-effort 写一条 `user_notification`，顶栏铃铛显示未读气泡，点开查看并标记已读；v1 只覆盖授权申请结果，不替代审计或 webhook channel。**
+
+- **契约**：[notification-inbox-v1.md](plan/notification-inbox-v1.md)（lead 冻结）；program M19。
+- **切片 A（后端）**：迁移 `1790000000227-CreateUserNotification`（user_id→users CASCADE、kind、payload jsonb CHECK object、read_at、index）；`UserNotificationModule` + Controller：`GET /user-notifications` list/unread-count、`POST /:id/read`、`POST /read-all`（仅本人，幂等，404 `NOTIFICATION_NOT_FOUND`）；`EmployeeGrantRequestService.approve/reject` 成功+审计后 best-effort 写通知（kind `employee.grant.request.approved/rejected`、payload `{requestId,employeeId,grantId?,note?,decidedBy}`），失败只 warn 不回滚；AppModule 注册。REST 339、error 474。
+- **切片 B（前端）**：新 `api/userNotifications.ts` + `components/layout/NotificationBell.tsx`（Badge 未读、Dropdown 最近 10 条、kind 本地化、单条/全部已读、空/错/重试、未登录不请求、ADMIN「打开待办收件箱」保留总入口）；`MainLayout` 槽位替换旧纯导航铃（旧文件/测试原样保留）；`shell.notification.*` 12 键成对。
+- **切片 C（真 PG）**：`notification-inbox-real-pg.e2e-spec.ts`（schema `ntin_*`，迁移 209/210/211/215/217/222/227）C1–C3：真 approve/reject 写通知+真 grant/审计/未读数；跨用户隔离/单条与全部已读幂等；通知失败不回滚/分页/401；反假绿「不写通知」「list 去 userId」均转红后逐字还原。
+- **切片 D（真栈）**：`notification-inbox-real-stack.spec.ts` + config（API 3124 / web 5191，双视口）：A UI 申请→ADMIN UI 批准→A 铃铛 unread=1→Dropdown「授权已批准」→单条已读 count=0、刷新仍 0；2 passed/24.1s，6 截图 + evidence；反假绿本地隐藏不调 API 转红，还原 2 passed。
+
+- **集成期 lead 收口**
+  1. 契约 D config 裸路径修正；response schema 364→377（377/393）、error registry 474/474、R359 e2e 时区豁免、atlas/infra 迁移 183、`test DB` 迁移 227 应用（182→183 对齐）。
+  2. C/D 首跑暴露产品缺陷：TypeORM 新版拒绝裸 `where:{readAt:null}` ⇒ unread-count 500；A 改三处 `IsNull()` 并重建 dist，C 5/5、D 2 passed 复跑。
+  3. 全量 web 首跑 `time-format-source-guard` 红（铃铛裸 `toLocaleString`）；收敛到 `utils/timeFormat.formatDateTime`。
+  4. `check:docs` 裸路径修正后绿；`lint:api/web` 首跑因新测试/组件格式与未用变量红，`eslint --fix` + 删除无用 prop/import 后绿（无 ALLOW/基线变更）。
+  5. `PLAN-CLAIMS` R359 claim 回填 `6ee0fe433`。
+
+- **分层证据**
+  - **第 4 级（真栈，本轮最高）**：Playwright **2 passed / 24.1s**（desktop + narrow）；6 截图、evidence ×2、`pageErrors=[]`；反假绿 PASS。
+  - **第 3 级（真 PG）**：**5/5 passed / 2.007s**（A 修复后）；真通知行/payload/未读数/归属/已读幂等；反假绿两条转红后逐字还原。
+  - **第 2 级**：后端 3 套件 **49/49**（C 5/5 另计）；前端新铃 9/9 + 旧铃直测 8/8（`make check` 4/4）。
+  - **全量回归（lead 独立跑，exit 0）**：admin-api **778 suites / 12001 passed / 16 skipped / 411.864s**；admin-web **551 files / 4546 passed / 1 skipped / 132.86s**。
+  - **门禁**：`check:error-i18n` 474、`check:api-i18n` 2878、`check:api-reference` 339、`check:audit-doc` 127/21、`check:interface-maps` 104/129、`check:size-caps`、`check:response-schema` 377/393、`check:api-error-format` 474/474、`check:web-type-drift` 463、`check:web-type-field-drift`、`lint:i18n` 4780、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（隔离重跑 388.7s；R358 的 146/146 保持）。
+
+- **边界**：v1 只通知授权申请批准/拒绝，不做 memory promotion/run completion、邮件/短信、通知偏好/免打扰、删除通知；payload 只机器字段由前端翻译；仅 Chromium；不证明真实 LLM。
+
+- **Git**：功能提交 `6ee0fe433 feat(notification): R359 站内通知中心与申请结果送达`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage；另有一个外部并行迁移文件改动未纳入本轮。
+
+---
+
+## 本次交接（2026-12-11 第 358 轮 · 工作事实看板 v1：结构化事实与乐观锁）
+
+**一句话：Phase 2 的 task_board 仍是空缺——客户/订单/工单等工作事实无处结构化落点；本轮补工作事实看板：拥有员工 active grant 的用户可在「工作事实」Tab 新建/编辑 `entity_type + entity_id + state JSON` 事实，version 乐观锁防并发覆盖，ADMIN 同样可用；事实独立于 memory。**
+
+- **契约**：[employee-task-board-v1.md](plan/employee-task-board-v1.md)（lead 冻结）；program M18。
+- **切片 A（后端）**：迁移 `1790000000226-CreateEmployeeTaskBoard`（unique employee+entity_type+entity_id、state object/64KiB CHECK、version 默认 1）；`GET /employee-desk/:employeeId/task-board` list/one（active grant 或 ADMIN，无权限 403 `EMPLOYEE_GRANT_MISSING`）；`PUT` upsert（新建 201/version=1；更新 `expectedVersion` 条件写/200；冲突 409 `TASK_BOARD_VERSION_CONFLICT` 带 currentVersion/currentState；无 expectedVersion 且已存在 409 `TASK_BOARD_ALREADY_EXISTS`；state 非法 400 `TASK_BOARD_INVALID_STATE`）；审计 create/update detail 不含 state；4 个新错误码；REST 335、error 473。
+- **切片 B（前端）**：新增 `EmployeeTaskBoardPanel.tsx` 作为记忆抽屉第三 Tab「工作事实」，列表/新建/编辑/冲突展示/非法 JSON/三态；`EmployeeMemoryDrawer` 仅 +17/-2 接线；audit 补 2 个 action 标签（lead 授权跨切片补位）；33 个 `workbench.taskBoard.*` 词条成对。
+- **切片 C（真 PG）**：`employee-task-board-real-pg.e2e-spec.ts` + helper（独立 schema `etb_*`，迁移 209/210/211/213/215/217/226）C1–C3：创建 201/DB v1/唯一/列表；并发 v1→v2、旧 expected 409 带 currentState、新 expected v3；无 grant 403/跨员工隔离/404/400/审计无 state。反假绿：list 去 employee_id / PUT 去 version 条件均转红，逐字还原；C3a 曾因 verifier 反假绿窗口出现 `3` 的预期红，已用 DB 直读断言复核，还原后 5/5。
+- **切片 D（真栈）**：`employee-task-board-real-stack.spec.ts` + config（API 3123 / web 5190，双视口）：用户 UI 新建 `customer/C-001` → 列表 → 编辑 v1→v2 → 外部客户端 v3 后 UI 旧 expected 保存得 409，展示冲突且 DB 未被覆盖；2 passed/25.8s，6 截图 + evidence ×2；反假绿「保存不带 expectedVersion」转红，还原 2 passed。
+
+- **集成期 lead 收口**
+  1. 契约 D config 裸路径修正；response schema 364→373（373/389）、error registry 473/473、R358 e2e 时区豁免、atlas 迁移 182。
+  2. 全量 web 首跑 2 红：`workbench.taskBoard.title` 孤儿、两处 `t(...)：` 标点守卫；重构为 `updatedAtColon`/`versionColon` 词条并移除未用键，复跑 4537 passed。
+  3. B 按 D 反馈把冲突文案从「当前 3」修为「当前 v3」。
+  4. `PLAN-CLAIMS` R358 claim 回填 `99de7815c`。
+
+- **分层证据**
+  - **第 4 级（真栈，本轮最高）**：Playwright **2 passed / 25.8s**（desktop + narrow）；6 截图、evidence ×2、`pageErrors=[]`；反假绿 PASS。
+  - **第 3 级（真 PG）**：**5/5 passed / 2.191s**；真乐观锁/隔离/审计；反假绿两条转红后逐字还原。
+  - **第 2 级**：后端 service/controller **22/22**（相邻）；前端 TaskBoard 10 + audit 12 = **26/26**（make check 49 全绿含相邻）。
+  - **全量回归（lead 独立跑，exit 0）**：admin-api **775 suites / 11986 passed / 16 skipped / 376.189s**；admin-web **551 files / 4537 passed / 1 skipped / 129.14s**。
+  - **门禁**：`check:error-i18n` 473、`check:api-i18n` 2858、`check:api-reference` 335、`check:audit-doc` 127/21、`check:interface-maps` 104/129、`check:size-caps`、`check:response-schema` 373/389、`check:api-error-format` 473/473、`check:web-type-drift` 458、`check:web-type-field-drift`、`lint:i18n` 4768、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（隔离重跑 435.7s；另一次并行链因 protocol-three-way 夹具互踩出现 1 红，已用隔离链为准）。
+
+- **边界**：不做 AI/工具自动写 task_board、不做删除/历史版本/实体注册表；entity_type/entity_id 仅命名键；不把事实写进 memory；仅 Chromium；D 不证明真实 LLM。
+
+- **Git**：功能提交 `99de7815c feat(employee): R358 工作事实看板与乐观锁`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage。
+
+---
+
 ## 本次交接（2026-12-11 第 357 轮 · develop 推送与 CI 红灯收口）
 
 **一句话：本地 develop 领先 34 个提交未推、远端最新一轮 9 个 job 全红；本轮先推送换基线，再逐 job 复现——9 类红灯全部定位，其中 registry-pypi 的换代身份与 MCP path 守卫属产品级缺陷，其余是测试夹具/CIG 装配漂移；修复已本地验证，待推送后由 CI 复核，main 尚未合并。**

@@ -56,6 +56,8 @@ export default {
   'audit.action.employee_memory_promote_request': 'Request memory promotion',
   'audit.action.employee_run': 'Trigger digital employee run',
   'audit.action.employee_session_start': 'Start employee session',
+  'audit.action.employee_task_board_create': 'Create work fact',
+  'audit.action.employee_task_board_update': 'Update work fact',
   'audit.action.employee_trigger_disable': 'Disable employee scheduled plan',
   'audit.action.employee_trigger_enable': 'Enable employee scheduled plan',
   'audit.action.employee_trigger_run': 'Run employee scheduled plan now',

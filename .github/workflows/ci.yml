@@ -404,6 +404,8 @@ jobs:
         timeout-minutes: 10
 
       - name: E2E (auth / executors / tasks / Agent approvals)
+        # 堆已由 package.json 的 test:e2e 抬到 8GB（--runInBand 下全部套件共用
+        # 1 个 jest 进程，默认 ~4GB 在 run 48621663347 被吃满后 exit 134）。
         run: npm run test:e2e -- --runInBand
         working-directory: apps/admin-api
       # Agent 实时流 / 跨副本控制 L3：同源 PG/Redis services，脚本自建并丢弃
@@ -484,7 +486,11 @@ jobs:
         run: |
           out=$(npm run migration:generate -- --check ./src/migrations/Qa08DriftCheck 2>&1) || true
           plain=$(printf '%s\n' "$out" | sed -E 's/\x1B\[[0-9;]*[mK]//g')
-          destructive=$(printf '%s\n' "$plain" | grep -E 'DROP COLUMN|ALTER COLUMN "[^"]+" TYPE|CREATE TYPE "|DROP TABLE|SET NOT NULL' || true)
+          # down() 段天然包含反向 DROP（新建表/列的逆操作），那是回滚脚本而不是漂移：
+          # 一旦新增一条合法迁移，整文件 grep 会把 down 的 DROP TABLE 当成破坏性差异
+          # 假红（2026-12-10 nightly 前后反复踩到）。只审 up() 段。
+          up_only=$(printf '%s\n' "$plain" | sed -n '1,/public async down(/p')
+          destructive=$(printf '%s\n' "$up_only" | grep -E 'DROP COLUMN|ALTER COLUMN "[^"]+" TYPE|CREATE TYPE "|DROP TABLE|SET NOT NULL' || true)
           if [ -n "$destructive" ]; then
             echo "::error::QA-08 检出破坏性实体/迁移漂移（会改写真实数据）:"
             printf '%s\n' "$destructive" | head -40

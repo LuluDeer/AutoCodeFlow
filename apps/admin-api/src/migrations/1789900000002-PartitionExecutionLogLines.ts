@@ -250,6 +250,27 @@ export class PartitionExecutionLogLines1789900000002 implements MigrationInterfa
           ON CONFLICT DO NOTHING;
           DROP TABLE "execution_log_lines";
         END IF;
+
+        -- down 必须把 up() 的 rename 逆回来：legacy 就是 up 之前的原表。
+        -- 少了这一步（2026-12-11 nightly revert-all 实测）：分区父表被 DROP 后
+        -- 只剩 execution_log_lines_legacy，后续更早迁移的 down()（如
+        -- AddExecutionLogLineLevel 的 ALTER TABLE "execution_log_lines"）全部
+        -- 42P01 失败——revert 到第 149 步整条链断掉。
+        -- 只在「legacy 在、主表不在」时改名，天然幂等（重跑时主表已存在）。
+        SELECT c.relkind INTO v_relkind
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = current_schema()
+           AND c.relname = 'execution_log_lines';
+        SELECT EXISTS (
+          SELECT 1 FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = current_schema()
+           AND c.relname = 'execution_log_lines_legacy'
+        ) INTO v_legacy_exists;
+        IF v_relkind IS NULL AND v_legacy_exists THEN
+          ALTER TABLE "execution_log_lines_legacy" RENAME TO "execution_log_lines";
+        END IF;
       END
       $$;
     `);

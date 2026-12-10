@@ -77,6 +77,10 @@ const TRIGGER_RUN = 'employee.trigger.run';
 const TRIGGER_ENABLE_KEY = 'audit.action.employee_trigger_enable';
 const TRIGGER_DISABLE_KEY = 'audit.action.employee_trigger_disable';
 const TRIGGER_RUN_KEY = 'audit.action.employee_trigger_run';
+const TASK_BOARD_CREATE = 'employee.task_board.create';
+const TASK_BOARD_UPDATE = 'employee.task_board.update';
+const TASK_BOARD_CREATE_KEY = 'audit.action.employee_task_board_create';
+const TASK_BOARD_UPDATE_KEY = 'audit.action.employee_task_board_update';
 
 const makeLog = (over: Record<string, unknown>) => ({
   id: 1,
@@ -372,6 +376,44 @@ describe('团队记忆升格审计动作标签（team-memory-promotion-v1 §2.2 
     expect(zhDict[MEMORY_PROMOTE_KEY]).toBe('批准记忆升格');
     expect(zhDict[MEMORY_PROMOTE_REJECT_KEY]).toBe('拒绝记忆升格');
     for (const key of [MEMORY_PROMOTE_REQUEST_KEY, MEMORY_PROMOTE_KEY, MEMORY_PROMOTE_REJECT_KEY]) {
+      expect(enDict[key]).toBeTruthy();
+      expect(enDict[key]).not.toBe(key);
+    }
+  });
+});
+
+describe('工作事实看板审计动作标签（employee-task-board-v1 §2.2 B-4）', () => {
+  beforeEach(() => {
+    mockedClient.get.mockReset().mockImplementation(((url: unknown) => {
+      if (String(url).startsWith('/audit/actions')) {
+        return Promise.resolve({ actions: [] });
+      }
+      return Promise.resolve({
+        data: [
+          makeLog({ id: 1, action: TASK_BOARD_CREATE }),
+          makeLog({ id: 2, action: TASK_BOARD_UPDATE }),
+        ],
+        total: 2,
+      });
+    }) as never);
+  });
+
+  it('审计列表把新建 / 更新工作事实渲染为本地化标签，不露出原始 action code', async () => {
+    renderPage();
+
+    expect(await screen.findByText('新建工作事实')).toBeTruthy();
+    expect(screen.getByText('更新工作事实')).toBeTruthy();
+    expect(screen.queryByText(TASK_BOARD_CREATE)).toBeNull();
+    expect(screen.queryByText(TASK_BOARD_UPDATE)).toBeNull();
+  });
+
+  it('两条词条在 zh / en 成对存在，且值不是键名本身', () => {
+    const zhDict = zh as unknown as Record<string, string>;
+    const enDict = en as unknown as Record<string, string>;
+
+    expect(zhDict[TASK_BOARD_CREATE_KEY]).toBe('新建工作事实');
+    expect(zhDict[TASK_BOARD_UPDATE_KEY]).toBe('更新工作事实');
+    for (const key of [TASK_BOARD_CREATE_KEY, TASK_BOARD_UPDATE_KEY]) {
       expect(enDict[key]).toBeTruthy();
       expect(enDict[key]).not.toBe(key);
     }

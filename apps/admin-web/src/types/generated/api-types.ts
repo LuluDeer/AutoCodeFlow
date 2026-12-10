@@ -2373,6 +2373,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-desk/{employeeId}/task-board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 员工工作事实列表 */
+        get: operations["EmployeeDeskController_listTaskBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/{employeeId}/task-board/{entityType}/{entityId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取单条员工工作事实 */
+        get: operations["EmployeeDeskController_getTaskBoardEntity"];
+        /** 新建或更新员工工作事实（乐观锁） */
+        put: operations["EmployeeDeskController_upsertTaskBoard"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-grant-requests": {
         parameters: {
             query?: never;
@@ -5762,6 +5797,74 @@ export interface paths {
          * @description 旧密钥立即失效；新密钥只展示一次。
          */
         post: operations["TaskController_webhookRotate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/user-notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 我的站内通知收件箱（createdAt 倒序分页） */
+        get: operations["UserNotificationController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/user-notifications/read-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 我的通知全部标记已读（仅本人，幂等） */
+        post: operations["UserNotificationController_readAll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/user-notifications/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 我的未读通知数 */
+        get: operations["UserNotificationController_unreadCount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/user-notifications/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 单条标记已读（仅本人，幂等） */
+        post: operations["UserNotificationController_markRead"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9284,6 +9387,44 @@ export interface components {
             /** @description 回显的每页条数。 */
             pageSize: number;
             total: number;
+        };
+        EmployeeTaskBoardItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /** @description 实体 ID（≤128 字符，如 C-001） */
+            entityId: string;
+            /** @description 实体类型（≤64 字符，如 customer / order） */
+            entityType: string;
+            /** @description 工作事实 ID（uuid） */
+            id: string;
+            /** @description 结构化事实快照（JSON object，≤64 KiB） */
+            state: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description 最后更新线程 ID（v1 手动写路径为 null） */
+            updatedByThread?: string | null;
+            /** @description 最后更新人用户 ID；历史/系统行可为 null */
+            updatedByUserId?: number | null;
+            /** @description 乐观锁版本号（新建=1，每次更新 +1） */
+            version: number;
+        };
+        EmployeeTaskBoardListDto: {
+            data: components["schemas"]["EmployeeTaskBoardItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeTaskBoardUpsertRequestDto: {
+            /** @description 乐观锁版本号：省略/0=新建；≥1=仅当当前 version 等于该值才更新 */
+            expectedVersion?: number;
+            /** @description 结构化事实快照（JSON object，≤64 KiB） */
+            state: {
+                [key: string]: unknown;
+            };
         };
         EmployeeTriggerDto: {
             /** @description cron 表达式 */
@@ -13430,6 +13571,60 @@ export interface components {
             /** @enum {boolean} */
             deleted: true;
         };
+        UserNotificationItemDto: {
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 通知 ID（uuid） */
+            id: string;
+            /** @description 通知种类（v1：employee.grant.request.approved / rejected） */
+            kind: string;
+            /** @description 机器可读载荷（前端按 kind 本地化，DB 不存正文） */
+            payload: Record<string, never>;
+            /**
+             * Format: date-time
+             * @description 已读时间（未读为 null）
+             */
+            readAt: string | null;
+        };
+        UserNotificationListDto: {
+            /** @description 当前页通知 */
+            data: components["schemas"]["UserNotificationItemDto"][];
+            /** @description 当前页码（从 1 起） */
+            page: number;
+            /** @description 每页条数（默认 20，上限 100） */
+            pageSize: number;
+            /** @description 总数（仅本人） */
+            total: number;
+        };
+        UserNotificationReadAllResultDto: {
+            /** @description 本次标记为已读的行数 */
+            updated: number;
+        };
+        UserNotificationReadResultDto: {
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 通知 ID（uuid） */
+            id: string;
+            /** @description 通知种类（v1：employee.grant.request.approved / rejected） */
+            kind: string;
+            /** @description 机器可读载荷（前端按 kind 本地化，DB 不存正文） */
+            payload: Record<string, never>;
+            /**
+             * Format: date-time
+             * @description 已读时间（未读为 null）
+             */
+            readAt: string | null;
+        };
+        UserNotificationUnreadCountDto: {
+            /** @description 未读通知数（read_at IS NULL） */
+            count: number;
+        };
         UserOffboardResponseDto: {
             /** @description 本次是否真正把账号从启用置为禁用（已禁用时为 false） */
             deactivated: boolean;
@@ -17382,6 +17577,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeDeskSessionStartedDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_listTaskBoard: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTaskBoardListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_getTaskBoardEntity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+                entityType: string;
+                entityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTaskBoardItemDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_upsertTaskBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+                entityType: string;
+                entityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeTaskBoardUpsertRequestDto"];
+            };
+        };
+        responses: {
+            /** @description 更新成功（200；version 在原值上 +1） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTaskBoardItemDto"];
+                };
+            };
+            /** @description 新建成功（201；version=1） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTaskBoardItemDto"];
                 };
             };
         };
@@ -23073,6 +23352,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookSecretResponseDto"];
+                };
+            };
+        };
+    };
+    UserNotificationController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserNotificationListDto"];
+                };
+            };
+        };
+    };
+    UserNotificationController_readAll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserNotificationReadAllResultDto"];
+                };
+            };
+        };
+    };
+    UserNotificationController_unreadCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserNotificationUnreadCountDto"];
+                };
+            };
+        };
+    };
+    UserNotificationController_markRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserNotificationReadResultDto"];
                 };
             };
         };

@@ -80,6 +80,7 @@ import { TaskModule } from "./modules/task/task.module";
 import { ExecutorModule } from "./modules/executor/executor.module";
 import { SchedulerModule } from "./modules/scheduler/scheduler.module";
 import { NotificationModule } from "./modules/notification/notification.module";
+import { UserNotificationModule } from "./modules/user-notification/user-notification.module";
 import { AiModule } from "./modules/ai/ai.module";
 // P2（agent-and-deployment）：中台 Agent 运行时
 import { AgentModule } from "./modules/agent/agent.module";
@@ -867,6 +868,7 @@ import { MemoryModule } from "./modules/memory/memory.module";
     ImIdentityModule,
     CapabilityActivationModule,
     EmployeeModule,
+    UserNotificationModule,
     NodeModule,
     MemoryModule,
   ],

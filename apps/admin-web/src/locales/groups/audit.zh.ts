@@ -56,6 +56,8 @@ export default {
   'audit.action.employee_memory_promote_request': '申请记忆升格',
   'audit.action.employee_run': '触发数字员工运行',
   'audit.action.employee_session_start': '发起员工会话',
+  'audit.action.employee_task_board_create': '新建工作事实',
+  'audit.action.employee_task_board_update': '更新工作事实',
   'audit.action.employee_trigger_disable': '停用员工定时计划',
   'audit.action.employee_trigger_enable': '启用员工定时计划',
   'audit.action.employee_trigger_run': '立即运行员工定时计划',

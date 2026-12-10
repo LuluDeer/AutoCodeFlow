@@ -176,4 +176,39 @@ export const EMPLOYEE_CODES = {
     zh: "定时计划 {{triggerId}} 的 cron 表达式无法解析出下一次触发时间：{{cronExpression}}",
     en: "Scheduled trigger {{triggerId}} has an unparseable cron expression: {{cronExpression}}",
   },
+  /**
+   * R358 工作事实看板 v1（§2.1 A-4）：目标实体不存在。
+   */
+  TASK_BOARD_NOT_FOUND: {
+    status: 404,
+    zh: "员工 {{employeeId}} 的工作事实 {{entityType}}/{{entityId}} 不存在",
+    en: "Task board entry {{entityType}}/{{entityId}} does not exist for employee {{employeeId}}",
+  },
+  /**
+   * R358 工作事实看板 v1（§2.1 A-4）：客户端按「新建」提交，但同一
+   * employee + entityType + entityId 已存在（含并发双新建被唯一约束仲裁）。
+   */
+  TASK_BOARD_ALREADY_EXISTS: {
+    status: 409,
+    zh: "员工 {{employeeId}} 的工作事实 {{entityType}}/{{entityId}} 已存在",
+    en: "Task board entry {{entityType}}/{{entityId}} already exists for employee {{employeeId}}",
+  },
+  /**
+   * R358 工作事实看板 v1（§2.1 A-4）：乐观锁条件更新 0 行。params 额外携带
+   * currentVersion/currentState，供有 grant/ADMIN 的调用者刷新后重试。
+   */
+  TASK_BOARD_VERSION_CONFLICT: {
+    status: 409,
+    zh: "工作事实 {{entityType}}/{{entityId}} 版本冲突：当前版本 {{currentVersion}}",
+    en: "Task board entry {{entityType}}/{{entityId}} has a version conflict: current version is {{currentVersion}}",
+  },
+  /**
+   * R358 工作事实看板 v1（§2.1 A-4）：state 非 JSON object / 超过 64 KiB /
+   * 不可序列化。文案用 detail 说明具体原因。
+   */
+  TASK_BOARD_INVALID_STATE: {
+    status: 400,
+    zh: "工作事实状态非法：{{detail}}",
+    en: "Invalid task board state: {{detail}}",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

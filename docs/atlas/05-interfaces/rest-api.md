@@ -114,6 +114,9 @@
 | POST | `/employee-desk/access-requests/:requestId/cancel` | JWT | 本人撤销待审批申请（body `{reason? ≤200}`；仅 `id+user_id+status=pending` 条件写；不存在/他人 404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND`，本人但非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING`；200 `{id,status:'cancelled',decidedAt}`，写 decidedBy/decisionNote、不建 grant、释放 pending 槽位；审计 `employee.grant.request.cancel`，detail 含 requestId/employeeId/userId/reason） |
 | POST | `/employee-desk/:employeeId/sessions` | JWT | 以员工身份开会话（11 步闸门：发布/版本/授权/能力交集；失败按 `EMPLOYEE_NOT_PUBLISHED` 409、`EMPLOYEE_GRANT_MISSING` 403、`EMPLOYEE_NO_EFFECTIVE_CAPABILITY` 403 等码返回） |
 | GET | `/employee-desk/:employeeId/sessions` | JWT | 我的该员工历史会话（不要求当前仍有 grant；默认 20 上限 100） |
+| GET | `/employee-desk/:employeeId/task-board` | JWT | 员工工作事实列表（active grant 或 ADMIN；`{data,total,page,pageSize}`，默认 20 上限 100，`updated_at DESC, id DESC`；无 grant 403 `EMPLOYEE_GRANT_MISSING`） |
+| GET | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 单条工作事实（active grant 或 ADMIN；不存在 404 `TASK_BOARD_NOT_FOUND`） |
+| PUT | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 新建/更新工作事实（body `{state: object ≤64KiB, expectedVersion?: int ≥0}`；不存在且 expectedVersion 省略/0 ⇒ 201 version=1，已存在则 409 `TASK_BOARD_ALREADY_EXISTS`；已存在必须 expectedVersion，条件写 0 行 ⇒ 409 `TASK_BOARD_VERSION_CONFLICT`（params `currentVersion`/`currentState`），成功 version+1/200；state 非 object/超限 400 `TASK_BOARD_INVALID_STATE`；审计 `employee.task_board.create`/`employee.task_board.update`，detail 不含 state 明文） |
 
 ## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
 
@@ -127,6 +130,19 @@ ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命�
 | POST | `/employee-grant-requests/:id/reject` | JWT+ADMIN | 拒绝（仅 pending；写 `decisionNote`，200 `{id,status:'rejected',decidedAt}`；不建 grant） |
 | POST | `/employee-grant-requests/batch-approve` | JWT+ADMIN | 批量批准（body `{ids: uuid[1..50] 去重, note?: string≤500}`；按 ids 顺序逐条调用单条 approve（每条独立事务/锁/审计），可部分成功；200 `{requested,succeeded:[{id,status:'approved',grantId}],failed:[{id,errorCode}]}`，失败项原状态不变、不建 grant/审计） |
 | POST | `/employee-grant-requests/batch-reject` | JWT+ADMIN | 批量拒绝（同形 body；成功项 `{id,status:'rejected'}` 无 grantId；失败项同上；不建 grant，逐条写 `employee.grant.request.reject` 审计） |
+
+> 审批成功后（事务提交 + 审计之后）**best-effort** 写一条站内通知：approve 的 kind=`employee.grant.request.approved`、reject 的 kind=`employee.grant.request.rejected`，payload `{requestId,employeeId,grantId?,note?,decidedBy}`（grantId 仅 approve 有，note 仅提供时写入）。通知失败只 warn，不改变审批响应、grant 或审计；详见下方「站内通知收件箱」。
+
+## 站内通知收件箱（user-notifications，[通知中心 v1 契约](../../plan/notification-inbox-v1.md)）
+
+JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user_id` 承担，URL 不接受 userId。通知是审批结果的送达副本，不是授权/审计事实源。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/user-notifications?page&pageSize` | JWT | 本人通知 `{data:[{id,kind,payload,readAt,createdAt}],total,page,pageSize}`；createdAt DESC；page 从 1 起、pageSize 默认 20 上限 100（钳制不抛 400） |
+| GET | `/user-notifications/unread-count` | JWT | `{count}`（仅本人 `read_at IS NULL`） |
+| POST | `/user-notifications/:id/read` | JWT | 单条标记已读（200，返回完整行含 `readAt`）；他人/不存在 id 一律 404 `NOTIFICATION_NOT_FOUND`；已读重放直接返回原 readAt，幂等零写入；非法 uuid 400 `INVALID_VALUE_FORMAT` |
+| POST | `/user-notifications/read-all` | JWT | 全部标记已读（200 `{updated:number}`，只更新本人未读行，重复调用 `updated=0`） |
 
 ## Nodes（设备 / 工位节点，[node 模块](../01-apps/admin-api/modules/node.md)）
 

@@ -8751,6 +8751,118 @@
         ],
         "type": "object"
       },
+      "EmployeeTaskBoardItemDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "entityId": {
+            "description": "实体 ID（≤128 字符，如 C-001）",
+            "type": "string",
+            "x-i18n-en": "Entity ID (≤128 chars, e.g. C-001)"
+          },
+          "entityType": {
+            "description": "实体类型（≤64 字符，如 customer / order）",
+            "type": "string",
+            "x-i18n-en": "Entity type (≤64 chars, e.g. customer / order)"
+          },
+          "id": {
+            "description": "工作事实 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Task board entry ID (uuid)"
+          },
+          "state": {
+            "additionalProperties": true,
+            "description": "结构化事实快照（JSON object，≤64 KiB）",
+            "type": "object",
+            "x-i18n-en": "Structured fact snapshot (JSON object, ≤64 KiB)"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedByThread": {
+            "description": "最后更新线程 ID（v1 手动写路径为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "ID of the last updating thread (null on the v1 manual write path)"
+          },
+          "updatedByUserId": {
+            "description": "最后更新人用户 ID；历史/系统行可为 null",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "ID of the last updating user; null for historical/system rows"
+          },
+          "version": {
+            "description": "乐观锁版本号（新建=1，每次更新 +1）",
+            "type": "number",
+            "x-i18n-en": "Optimistic-lock version (1 on creation, +1 on every update)"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "entityType",
+          "entityId",
+          "state",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeTaskBoardListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeTaskBoardItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeTaskBoardUpsertRequestDto": {
+        "properties": {
+          "expectedVersion": {
+            "description": "乐观锁版本号：省略/0=新建；≥1=仅当当前 version 等于该值才更新",
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Optimistic-lock version: omit/0 = create; ≥1 = update only when the current version equals this value"
+          },
+          "state": {
+            "additionalProperties": true,
+            "description": "结构化事实快照（JSON object，≤64 KiB）",
+            "type": "object",
+            "x-i18n-en": "Structured fact snapshot (JSON object, ≤64 KiB)"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
       "EmployeeTriggerDto": {
         "properties": {
           "cronExpression": {
@@ -19873,6 +19985,146 @@
         ],
         "type": "object"
       },
+      "UserNotificationItemDto": {
+        "properties": {
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "id": {
+            "description": "通知 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Notification ID (uuid)"
+          },
+          "kind": {
+            "description": "通知种类（v1：employee.grant.request.approved / rejected）",
+            "type": "string",
+            "x-i18n-en": "Notification kind (v1: employee.grant.request.approved / rejected)"
+          },
+          "payload": {
+            "description": "机器可读载荷（前端按 kind 本地化，DB 不存正文）",
+            "type": "object",
+            "x-i18n-en": "Machine-readable payload (localized by the frontend based on kind; no display text stored in the DB)"
+          },
+          "readAt": {
+            "description": "已读时间（未读为 null）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Read timestamp (null when unread)"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "payload",
+          "readAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "UserNotificationListDto": {
+        "properties": {
+          "data": {
+            "description": "当前页通知",
+            "items": {
+              "$ref": "#/components/schemas/UserNotificationItemDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Notifications on the current page"
+          },
+          "page": {
+            "description": "当前页码（从 1 起）",
+            "type": "number",
+            "x-i18n-en": "Current page number (starting at 1)"
+          },
+          "pageSize": {
+            "description": "每页条数（默认 20，上限 100）",
+            "type": "number",
+            "x-i18n-en": "Page size (default 20, maximum 100)"
+          },
+          "total": {
+            "description": "总数（仅本人）",
+            "type": "number",
+            "x-i18n-en": "Total count (current user only)"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "UserNotificationReadAllResultDto": {
+        "properties": {
+          "updated": {
+            "description": "本次标记为已读的行数",
+            "type": "number",
+            "x-i18n-en": "Number of rows marked as read in this request"
+          }
+        },
+        "required": [
+          "updated"
+        ],
+        "type": "object"
+      },
+      "UserNotificationReadResultDto": {
+        "properties": {
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "id": {
+            "description": "通知 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Notification ID (uuid)"
+          },
+          "kind": {
+            "description": "通知种类（v1：employee.grant.request.approved / rejected）",
+            "type": "string",
+            "x-i18n-en": "Notification kind (v1: employee.grant.request.approved / rejected)"
+          },
+          "payload": {
+            "description": "机器可读载荷（前端按 kind 本地化，DB 不存正文）",
+            "type": "object",
+            "x-i18n-en": "Machine-readable payload (localized by the frontend based on kind; no display text stored in the DB)"
+          },
+          "readAt": {
+            "description": "已读时间（未读为 null）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Read timestamp (null when unread)"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "payload",
+          "readAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "UserNotificationUnreadCountDto": {
+        "properties": {
+          "count": {
+            "description": "未读通知数（read_at IS NULL）",
+            "type": "number",
+            "x-i18n-en": "Unread notification count (read_at IS NULL)"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
       "UserOffboardResponseDto": {
         "properties": {
           "deactivated": {
@@ -27949,6 +28201,195 @@
         ],
         "x-i18n-en": {
           "summary": "Start a session on behalf of the employee"
+        }
+      }
+    },
+    "/employee-desk/{employeeId}/task-board": {
+      "get": {
+        "operationId": "EmployeeDeskController_listTaskBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTaskBoardListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "员工工作事实列表",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Employee task board list"
+        }
+      }
+    },
+    "/employee-desk/{employeeId}/task-board/{entityType}/{entityId}": {
+      "get": {
+        "operationId": "EmployeeDeskController_getTaskBoardEntity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entityType",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entityId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTaskBoardItemDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取单条员工工作事实",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Read a single employee task board entry"
+        }
+      },
+      "put": {
+        "operationId": "EmployeeDeskController_upsertTaskBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entityType",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entityId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeTaskBoardUpsertRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTaskBoardItemDto"
+                }
+              }
+            },
+            "description": "更新成功（200；version 在原值上 +1）",
+            "x-i18n-en": "Update succeeded (200; version incremented by 1)"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTaskBoardItemDto"
+                }
+              }
+            },
+            "description": "新建成功（201；version=1）",
+            "x-i18n-en": "Created (201; version=1)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建或更新员工工作事实（乐观锁）",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Create or update an employee task board entry (optimistic lock)"
         }
       }
     },
@@ -38579,6 +39020,156 @@
         "x-i18n-en": {
           "description": "The old secret is invalidated immediately; the new secret is shown only once.",
           "summary": "Rotate task webhook secret"
+        }
+      }
+    },
+    "/user-notifications": {
+      "get": {
+        "operationId": "UserNotificationController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的站内通知收件箱（createdAt 倒序分页）",
+        "tags": [
+          "UserNotifications"
+        ],
+        "x-i18n-en": {
+          "summary": "My in-app notification inbox (paginated, newest first)"
+        }
+      }
+    },
+    "/user-notifications/read-all": {
+      "post": {
+        "operationId": "UserNotificationController_readAll",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationReadAllResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的通知全部标记已读（仅本人，幂等）",
+        "tags": [
+          "UserNotifications"
+        ],
+        "x-i18n-en": {
+          "summary": "Mark all my notifications as read (current user only, idempotent)"
+        }
+      }
+    },
+    "/user-notifications/unread-count": {
+      "get": {
+        "operationId": "UserNotificationController_unreadCount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationUnreadCountDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的未读通知数",
+        "tags": [
+          "UserNotifications"
+        ],
+        "x-i18n-en": {
+          "summary": "My unread notification count"
+        }
+      }
+    },
+    "/user-notifications/{id}/read": {
+      "post": {
+        "operationId": "UserNotificationController_markRead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserNotificationReadResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "单条标记已读（仅本人，幂等）",
+        "tags": [
+          "UserNotifications"
+        ],
+        "x-i18n-en": {
+          "summary": "Mark a single notification as read (current user only, idempotent)"
         }
       }
     },

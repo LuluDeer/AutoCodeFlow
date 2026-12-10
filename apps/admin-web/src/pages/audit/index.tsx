@@ -153,7 +153,7 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'employee.memory.create': 'audit.action.employee_memory_create',
   'employee.memory.delete': 'audit.action.employee_memory_delete', 'employee.memory.promote': 'audit.action.employee_memory_promote', 'employee.memory.promote_reject': 'audit.action.employee_memory_promote_reject', 'employee.memory.promote_request': 'audit.action.employee_memory_promote_request',
   'employee.run': 'audit.action.employee_run', 'employee.trigger.enable': 'audit.action.employee_trigger_enable',
-  'employee.session.start': 'audit.action.employee_session_start', 'employee.trigger.disable': 'audit.action.employee_trigger_disable', 'employee.trigger.run': 'audit.action.employee_trigger_run',
+  'employee.session.start': 'audit.action.employee_session_start', 'employee.trigger.disable': 'audit.action.employee_trigger_disable', 'employee.trigger.run': 'audit.action.employee_trigger_run', 'employee.task_board.create': 'audit.action.employee_task_board_create', 'employee.task_board.update': 'audit.action.employee_task_board_update',
   'employee.usage.export': 'audit.action.employee_usage_export',
   'employee.version.publish': 'audit.action.employee_version_publish',
   'task.create': 'audit.action.task_create',

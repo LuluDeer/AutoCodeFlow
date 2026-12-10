@@ -54,8 +54,10 @@ import { useThemeStore } from '../theme/store';
 // D-P2-16（设计审计）：品牌渐变唯一事实源（Logo / 用户头像共用）
 import { BRAND_GRADIENT, LAYOUT_TOKENS } from '../theme/tokens';
 import type { ThemeMode } from '../theme/store';
-// IA-HEADER：通知铃为统一收件箱入口（无重复失败速览面板）
-import NotificationBell from '../components/NotificationBell';
+// IA-HEADER：通知铃为统一收件箱入口（无重复失败速览面板）；R359 切片 B 起指向
+// 新铃（Badge 未读 + Dropdown 收件箱）；历史纯导航铃 components/NotificationBell.tsx
+// 与其直挂单测原样保留，不再挂在本顶栏槽位上。
+import NotificationBell from '../components/layout/NotificationBell';
 // P1-4：待办收件箱顶栏入口（聚合审批/接管待办计数），全角色可见
 import InboxBadge from '../components/InboxBadge';
 // BRAND（2026-11-02）：狐狸是中台的**产品形象**（侧边栏标志位），六边形留给托盘与
@@ -783,8 +785,8 @@ export default function MainLayout() {
             {/* F-24（DEEP_REVIEW 0ef3bbe）：原帮助按钮无 onClick（纯摆设、有 aria-label 却无行为），
                 且项目无文档/关于落地页——按评审建议移除该占位按钮，避免误导。 */}
 
-            {/* IA-HEADER：InboxBadge 对全角色显示；通知铃收敛为统一收件箱入口，
-                不再在顶栏提供第二套失败处置/通知渠道跳转。 */}
+            {/* IA-HEADER：InboxBadge（ADMIN 待办总入口）对全角色显示；
+                R359 通知铃 = 用户收件箱（Badge 未读 + Dropdown），与 InboxBadge 并存不互替。 */}
             <InboxBadge />
             <NotificationBell />
 

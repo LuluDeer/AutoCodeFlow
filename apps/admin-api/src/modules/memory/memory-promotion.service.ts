@@ -10,6 +10,7 @@ import {
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
 import { AuditService, type AuditLogPayload } from "../audit/audit.service";
+import { UserNotificationService } from "../user-notification/user-notification.service";
 import { MemorySensitivity } from "./entities/memory.entity";
 import {
   MemoryPromotionStatus,
@@ -106,6 +107,8 @@ export class MemoryPromotionService {
   constructor(
     private readonly dataSource: DataSource,
     @Optional() private readonly audit: AuditService | null = null,
+    @Optional()
+    private readonly notifications: UserNotificationService | null = null,
   ) {}
 
   /**
@@ -322,6 +325,7 @@ export class MemoryPromotionService {
         requestId,
         employeeId,
         memoryId: req.memoryId,
+        requesterUserId: req.requesterUserId,
         teamId: req.teamId,
         promotedMemoryId,
       };
@@ -339,6 +343,18 @@ export class MemoryPromotionService {
         employeeId,
         teamId: result.teamId,
         note: decisionNote ?? null,
+      },
+    });
+    await this.writeNotification({
+      userId: result.requesterUserId,
+      kind: "employee.memory.promotion.approved",
+      payload: {
+        requestId,
+        employeeId,
+        memoryId: result.memoryId,
+        promotedMemoryId: result.promotedMemoryId,
+        ...(decisionNote ? { note: decisionNote } : {}),
+        decidedBy,
       },
     });
     return {
@@ -376,7 +392,12 @@ export class MemoryPromotionService {
           requestId,
         });
       }
-      return { employeeId, memoryId: req.memoryId, teamId: req.teamId };
+      return {
+        employeeId,
+        memoryId: req.memoryId,
+        requesterUserId: req.requesterUserId,
+        teamId: req.teamId,
+      };
     });
 
     await this.writeAudit({
@@ -391,6 +412,17 @@ export class MemoryPromotionService {
         employeeId,
         teamId: result.teamId,
         note: decisionNote ?? null,
+      },
+    });
+    await this.writeNotification({
+      userId: result.requesterUserId,
+      kind: "employee.memory.promotion.rejected",
+      payload: {
+        requestId,
+        employeeId,
+        memoryId: result.memoryId,
+        ...(decisionNote ? { note: decisionNote } : {}),
+        decidedBy,
       },
     });
     return { requestId, status: "rejected" };
@@ -456,6 +488,33 @@ export class MemoryPromotionService {
           `resourceId=${payload.resourceId ?? "-"} err=${
             err instanceof Error ? err.message : String(err)
           }`,
+      );
+    }
+  }
+
+  /**
+   * 审批结果通知旁路（R360）：事务提交 + 审计之后的 best-effort 送达副本。
+   *
+   * 通知失败只 warn，**绝不回滚已成功的审批/团队记忆行/审计**（通知不是
+   * 审批事实源）。`UserNotificationService` 为 @Optional 注入（由全局模块
+   * 提供）——未装配通知模块的 standalone 路径保持零破坏。
+   */
+  private async writeNotification(payload: {
+    userId: number;
+    kind: string;
+    payload: Record<string, unknown>;
+  }): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      await this.notifications.create({
+        userId: payload.userId,
+        kind: payload.kind,
+        payload: payload.payload,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `memory promotion notification write failed (fail-open): kind=${payload.kind} ` +
+          `err=${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

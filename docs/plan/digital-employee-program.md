@@ -474,6 +474,18 @@ personal:online ──锁屏/退出──▶ personal:offline
 > [team-memory-context-v1.md](team-memory-context-v1.md)——把已批准团队记忆接入
 > 员工对话 system context（private/team 分段预算、失败 fail-closed），补 R355 的
 > 「共享可见」到「LLM 可用」最后一段。
+>
+> **M18（2026-12-11）**：工作事实切片「工作事实看板 v1」契约见
+> [employee-task-board-v1.md](employee-task-board-v1.md)——结构化 entity_type/entity_id/state
+> 事实快照 + version 乐观锁；事实独立于 memory，拥有员工 active grant 的用户可读写。
+>
+> **M19（2026-12-11）**：站内通知切片「通知中心 v1」契约见
+> [notification-inbox-v1.md](notification-inbox-v1.md)——授权申请批准/拒绝主动生成用户通知，
+> 顶栏铃铛未读气泡；v1 只覆盖授权申请结果，不替代审计或 channel 通知。
+>
+> **M20（2026-12-11）**：通知扩展切片「记忆升格结果通知 v1」契约见
+> [memory-promotion-notification-v1.md](memory-promotion-notification-v1.md)——复用收件箱把
+> 升格批准/拒绝结果主动送达申请人，补齐 R359 的非目标。
 
 **范围**
 
