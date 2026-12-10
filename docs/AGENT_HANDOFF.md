@@ -13,6 +13,38 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 346 轮 · 员工离职治理 v1：一键停用、授权回收、节点脱管、审计留痕）
+
+**一句话：此前「禁用账号」只把 `isActive=false` 并 bump sessionVersion——登录与在途 JWT 失效，但员工授权仍是 active，重新启用后权限原样回来；个人节点也只在硬删除用户时才 orphaned。本轮补 ADMIN 一键软离职：停用账号 + 撤销全部 active 员工授权 + personal 节点 orphaned + 关闭 active/idle 员工线程 + `user.offboard` 审计，账号与审计历史保留；重复离职幂等；真栈浏览器走通「ADMIN UI 离职 → 状态/真库副作用 → 目标用户登录失败」。零新表、零迁移、零新依赖。**
+
+- **契约**：[user-offboarding-v1.md](plan/user-offboarding-v1.md) 冻结（§2.1 后端 / §2.2 前端 / §2.3 真库 / §2.4 浏览器 / §3 写域 / §4 分级 / §5 非目标）；由 [digital-employee-program.md](plan/digital-employee-program.md) Phase 1 的 M8 入口索引；借鉴 R1 `clearGrant` 的主动撤权与 R6 `ownerLifecycleEvents` 的「一次处理一组生命周期副作用」，记录写在参考库 `notes/员工离职治理-v1.md`，主仓只用代号。
+- **切片 A（后端）**：新增 `POST /api/users/:id/offboard`（ADMIN-only、`@HttpCode(200)`）与 `UserOffboardingService.offboard(userId, actor, dto?)`：事务内目标不存在 404 `USER_ID_NOT_FOUND`、自离职 400 `USER_SELF_OFFBOARD_FORBIDDEN`、最后一名 ADMIN 400 `USER_LAST_ADMIN_CANNOT_OFFBOARD`；`isActive=true` 时条件 UPDATE 置 false + `sessionVersion+1`（已 false 幂等 `deactivated=false` 不再 bump）；`employee_grant` active→revoked、personal online/offline 节点→orphaned、`agent_thread` active/idle→closed，全走传入 manager 仓储并逐项 `RETURNING id` 计数；事务提交后 best-effort 写 `user.offboard`（detail `{deactivated,grantsRevoked,nodesOrphaned,threadsClosed,reason}`，无密码/令牌）。`UsersModule` 只加 EmployeeGrant/Node/AgentThread 实体与 provider，不 import 其它模块；新增两个 400 错误码并重跑 error-i18n。
+- **切片 B（前端）**：`usersApi.offboard`（生成合同派生）+ 新 `UserOffboardingModal`（影响说明五项 / reason 可选 / 成功 toast 含三类计数 / 失败不关）；页面根部单实例受控 Modal + 行内 `UserOffboardingTrigger`（「更多」菜单 → 离职处理；桌面表格与移动卡片同款），审计页补 `user.offboard` 标签与 zh/en 词条。
+- **切片 C（真库）**：新增 `user-offboarding-real-pg.e2e-spec.ts`（独立 schema `offb_${RUN}`，真 PG/TypeORM/Nest/HTTP/`AuditService`，迁移含 users 相关 0017、employee 209/210/211、node 211/214、agent_thread 211/213/217、grant 211/215）C1–C5：四类副作用逐行对账（2/2/2，revoked/shared/closed 哨兵不动）、重复离职全零且 sessionVersion 不变、原密码登录 401 `ACCOUNT_INACTIVE`、自离职/最后管理员/404/非 ADMIN 零副作用、真 `audit_logs` detail 严格五键无 password/token。反假绿：短路 grant UPDATE / node UPDATE 均按预期转红，`cp` 逐字还原 + `diff -q` 0 + sha256 一致后复跑 8/8。
+- **切片 D（真栈浏览器 L4）**：新增 `user-offboarding-real-stack.spec.ts` + `playwright.user-offboarding.config.ts`（API 3114 / web 5181，真 `dist/main` + 真 PG/Redis + 真 Chromium，双视口，不启 LLM/执行器）。D1 员工/版本/用户/grant/personal 节点真 API + 真 PG 回读；D2 ADMIN 真 UI 用户管理页 →「离职处理」→ 弹窗五项影响说明；D3 确认 ⇒ toast 计数、目标行「已禁用」、真 DB user inactive/grant revoked/node orphaned/`user.offboard` 1 行；D4 原密码登录失败（页面「账号已被禁用」、API 401 `ACCOUNT_INACTIVE`）。反假绿把 D3 UI 确认换成 API 直提交 ⇒「弹窗确认后应关闭」断言转红，还原后 2 passed。
+
+- **集成期我收口的东西**
+  1. **真机发现并修掉的状态丢失**：D 首跑发现行内 `UserOffboardingModal` 的 local open state 会在用户列表重取/搜索响应导致 fixed-right 单元格重挂载时丢失，弹窗打开后消失；B 改为页面根部单实例受控 Modal、行内仅 Trigger，D 复跑双视口 2 passed。
+  2. **全量回归抓到的跨切片回归**：`deep-link-id-shape.integration.spec.ts` 手工装配 `UsersController` 时缺新增的 `UserOffboardingService` provider ⇒ 21 例全红；已在该 spec 补 `{ provide: UserOffboardingService, useValue: { offboard: jest.fn() } }`，定向 21/21 转绿，全量复跑 764 suites / 11828 passed。
+  3. **契约勘误**：`ACCOUNT_INACTIVE` 实际 HTTP status 是 **401**（不是 403），已把契约 §0/§2.3/§2.4 修正；D 实际 401 断言并按契约记录。
+  4. **路径勘误**：契约里 D config 的裸路径 `scripts/playwright...` 修正为 `apps/admin-web/scripts/...`，`check:docs` 恢复 8/8。
+  5. **守卫链既有红**：新增的 `user-offboarding-real-pg.e2e-spec.ts` 登记进 `pg-session-timezone-wiring-exemptions.json`，避免新增真 PG 夹具被时区接线守卫误报；审计页 `user.offboard` 标签与 `user.delete` 并入同一行，非注释行零净增，**未触 size 基线**。
+  6. **生成链**：`gen:error-i18n → openapi:export → gen:api-types → gen:api-reference` 二次运行 5 个产物逐字节一致；补 `openapi-en-map.json` 7 条英文映射。
+
+- **分层证据（AGENTS.md §4.4）**
+  - **第 4 级（真栈浏览器，本轮最高）**：Playwright **2 passed**（desktop 6.3s / narrow 5.8s）；D1–D4 全链路、6 张截图、2 份 evidence JSON、`pageErrors=[]`；反假绿 D3 UI 直提交转红 + 还原后双视口复跑 2 passed，证据在 `artifacts/verification/user-offboarding-v1/browser/`。
+  - **第 3 级（真 PG）**：`user-offboarding-real-pg` **8/8 passed / 2.569s**（baseline 8/8 / 2.217s），含真 `audit_logs`、真登录 401 `ACCOUNT_INACTIVE`、四类副作用与幂等；反假绿两条均按预期转红并逐字还原（sha256 `743b45b0…`）。
+  - **第 2 级**：后端 users 域 5 套件 **99/99**（含 service 8 例 + controller 29 例）；前端 4 文件 **66/66**（离职弹窗 10 + 用户页 27 + 审计标签 6 + 既有审计 23）；合并 `make check FILES="<18 文件>"` **8/8 PASS**（typecheck api×2/web、eslint api/web、test api/web）。
+  - **全量回归（lead 独立跑，均 exit 0）**：admin-api `jest --runInBand` **764 suites / 11828 passed / 16 skipped / 325.5s**；admin-web `vitest run` **547 files / 4445 passed / 1 skipped / 142.8s**。
+  - **门禁**：`check:docs`、`check:error-i18n`（459 码）、`check:api-i18n`（2710 节点）、`check:api-reference`（311 路径）、`check:audit-doc`（代码 111 action 全在表，头部 114 / 21 域）、`check:interface-maps`（94 actions / 116 词条）、`check:size-caps`、`check:response-schema`（346/362）、`check:api-error-format`（459/459 码）、`check:web-type-drift`（419 schemas / 合同派生 79）、`check:web-type-field-drift`、`lint:i18n`（4533 静态键 / zh·en 各 5580）、`check:admin-web-e2e-wired`、`check:typecheck-covers-specs`、`check:source-text-contracts`、`check:mutation-residue` 全 exit 0。
+  - **守卫链**：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`check:user-facing-language` 的 46 处英文 DTO 描述、`check:mcp-admin-dto-reconcile` 的 `grantApproval` body 映射），本轮新增/修改均未引入新红。
+
+- **边界（不写成已验收）**：不做硬删除/离职交接/资产回收工单/审批流；不做批量离职/CSV 导入；不删除 RefreshToken/API Key/memory/audit（`isActive=false + sessionVersion+1` 已让 JWT/API-Key 失效，保留供追溯）；只处理 personal 节点，shared 不因单个使用者离职而停用；线程关闭只关闭 `user_id=该用户` 的 active/idle 线程，不杀执行器进程、不追回已生成回复；offboard 并发竞态与旧 JWT 在受保护端点 401 未在 C 展开；仅 Chromium、无 LLM/执行器；账号导入不在本程。
+
+- **Git**：功能提交 `bbf904883 feat(employee): R346 离职治理一键回收与真栈验收`；守卫收口 `657f1720c fix(guards): R346 响应 schema 基线与错误码登记`；本交接与台账所在的 docs 提交紧随其后（hash 自指故不写）。均在本机 `develop`、**未 push**；用户工作区既有 `AGENTS.md` / `Makefile` 改动始终未 stage、未提交。
+
+---
+
 ## 本次交接（2026-12-10 第 345 轮 · 员工记忆中心 v1：我的记忆，我能看见、能搜、能删）
 
 **一句话：私人记忆的存储/隔离/上下文注入在 R285/R288/R290 已完成，但业务用户在界面上看不见、搜不到、也删不掉——「数字员工记住了我什么」是不可见的，删除权只存在于 API。本轮把记忆所有权交还给使用者：工作台按员工打开「私人记忆」抽屉，查看/搜索/新增/删除自己的私有记忆，跨用户零泄漏，写/删留元数据审计（不记正文）。零新表、零迁移、零新依赖。**

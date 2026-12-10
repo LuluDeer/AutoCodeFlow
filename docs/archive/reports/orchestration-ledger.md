@@ -2909,6 +2909,20 @@
 - 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`user-facing-language` 46 处英文 DTO 描述、`mcp-admin-dto-reconcile` grantApproval body 映射），本轮未新增红；R344 已修 8 段保持绿。
 - 边界：不做团队记忆/升格审批/task_board/编辑/导出；不证明 LLM 下一轮读到记忆；删除只影响下一次上下文组装；ADMIN 无读他人 private 记忆旁路；仅 Chromium、无 LLM/执行器；账号导入不在本程。
 
+### Round 346 — 2026-12-10（员工离职治理 v1：一键停用、授权回收、节点脱管、审计留痕）
+
+- 输入：自定 G9（补 D-28 离职闭环：停用账号 + grant 失效 + personal 节点 orphaned + 停派新任务）；契约 `docs/plan/user-offboarding-v1.md`（lead 冻结，由 program Phase 1 的 M8 索引）。参考 R1 主动撤权与 R6 生命周期事件组，笔记写在参考库 `notes/员工离职治理-v1.md`，主仓只用代号。
+- 编排：四切片并行 —— `offboard-backend`（事务 + 新错误码 + 生成链）、`offboard-frontend`（影响说明弹窗 + 行/卡入口 + 审计标签）、`offboard-verify`（真 PG C1–C5 + 反假绿）、`offboard-browser`（真栈 L4 D1–D4）。写域互斥；D 用临时 ADMIN，跑完删除。
+- A：`POST /api/users/:id/offboard`（ADMIN、200）；`UserOffboardingService` 事务内停用账号 + `sessionVersion+1`、`employee_grant` active→revoked、personal online/offline→orphaned、`agent_thread` active/idle→closed、逐项 `RETURNING id` 计数；自离职/最后管理员 400，目标不存在 404；提交后 best-effort `user.offboard` 审计（detail 计数 + reason，无密码/令牌）；`UsersModule` 只加实体与 provider，不 import 其它模块；新增两个 400 错误码并生成 error-i18n/openapi/api-types/api-reference。
+- B：`usersApi.offboard` + `UserOffboardingModal`（影响说明五项、reason ≤200、成功 toast 三类计数、失败不关）；因 D 首跑发现行内 local modal 随 fixed-right 单元格重挂载丢失，重构为页面根部单实例受控 Modal + 行内 Trigger（桌面/移动同款）；审计页 `user.offboard` 标签与 zh/en 词条。
+- C：`user-offboarding-real-pg.e2e-spec.ts`（独立 schema、真 PG/TypeORM/Nest/HTTP/真 AuditService，迁移覆盖 users/employee/grant/node/thread）C1–C5 全绿：四类副作用逐行对账（2/2/2，哨兵不动）、重复全零/sessionVersion 不变、原密码登录 401 `ACCOUNT_INACTIVE`、自离职/最后管理员/404/非 ADMIN 零副作用、真审计严格五键；反假绿 grant/node UPDATE 短路均转红并逐字还原（sha256 `743b45b0…`）。
+- D：`user-offboarding-real-stack.spec.ts` + config（API 3114 / web 5181，真 dist + 真 PG/Redis + Chromium，双视口）。D1 员工/版本/用户/grant/node 真 API；D2 ADMIN UI 用户页「离职处理」弹窗五项影响；D3 确认 → toast 计数/行「已禁用」/真 DB 四类副作用 + audit；D4 原密码登录失败（页面「账号已被禁用」、API 401）。反假绿 D3 UI 确认换 API 直提 ⇒「弹窗确认后应关闭」红，还原 2 passed。
+- 集成期 lead 收口：① `deep-link-id-shape.integration.spec.ts` 手工装配 UsersController 缺 UserOffboardingService provider ⇒ 21 例红，补 mock provider 后定向 21/21、全量 764 suites/11828 passed；② 契约勘误 `ACCOUNT_INACTIVE` 是 401 不是 403、D config 路径修正；③ 新 e2e 登记 `pg-session-timezone-wiring-exemptions.json`；④ audit 页 `user.offboard` 与 `user.delete` 并同一行，非注释净增 0；⑤ 生成链二次 sha256 一致、补 7 条 en-map。
+- 证据（分层）：**第 4 级真栈浏览器 2 passed**（desktop 6.3s / narrow 5.8s、6 截图、2 evidence、pageErrors=[]、反假绿 PASS）；**第 3 级真 PG 8/8 / 2.569s**（baseline 2.217s，含真 audit_logs 与真登录 401）；第 2 级后端 users 5 套件 99/99 + 前端 66/66 + `make check` 8/8；全量 admin-api **764 suites / 11828 passed / 16 skipped / 325.5s**、admin-web **547 files / 4445 passed / 1 skipped / 142.8s**（均 exit 0）。
+- 守卫补充：`check:response-schema` 基线 345→346、`check:api-error-format` error-status-registry 重生 459 码（守卫提交 `657f1720c`）。
+- 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`user-facing-language` 46 处英文 DTO 描述、`mcp-admin-dto-reconcile` grantApproval body 映射），本轮未新增红。
+- 边界：不硬删/不做交接工单/审批/批量离职；不删 RefreshToken/API Key/memory/audit；只处理 personal 节点；线程关闭不杀执行器；并发竞态/旧 JWT 401 未在 C 展开；仅 Chromium、无 LLM/执行器；账号导入不在本程。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
