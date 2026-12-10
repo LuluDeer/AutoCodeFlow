@@ -50,9 +50,17 @@ import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
 import { EmployeeTrigger } from "../src/modules/employee/entities/employee-trigger.entity";
 import { EmployeeGrant } from "../src/modules/employee/entities/employee-grant.entity";
+// EmployeeGrantService.list 现在 join users 取 grantedBy 用户名（R345 读面），
+// 缺 User 元数据会以 EntityMetadataNotFoundError 500（CI 上 ④ 就是这么红的）。
+import { User } from "../src/modules/users/entities/user.entity";
 import { EmployeeService } from "../src/modules/employee/employee.service";
 import { EmployeeVersionService } from "../src/modules/employee/employee-version.service";
 import { EmployeeGrantService } from "../src/modules/employee/employee-grant.service";
+// R339 给 EmployeeController 追加的使用情况读面依赖：本 spec 不触其方法，空桩仅满足 DI。
+import { EmployeeUsageService } from "../src/modules/employee/employee-usage.service";
+// R351 又追加了定时运行可见性读面：本 spec 不触其方法，空桩仅满足 DI。
+import { EmployeeTriggerVisibilityService } from "../src/modules/employee/employee-trigger-visibility.service";
+import { EmployeeTriggerControlService } from "../src/modules/employee/employee-trigger-control.service";
 import { EmployeeController } from "../src/modules/employee/employee.controller";
 import { EmployeeGrantController } from "../src/modules/employee/employee-grant.controller";
 import { EmployeeTriggerService } from "../src/modules/employee/trigger/employee-trigger.service";
@@ -219,7 +227,9 @@ beforeAll(async () => {
 
   // 前置表（只作 FK 目标，形状按真实主键）。
   await qr.query(
-    `CREATE TABLE "users" ("id" int PRIMARY KEY, "username" varchar(64) NULL)`,
+    // R344 起 list 会按 id 批量取 username/email 附在行上；夹具必须给这两列，
+    // 否则 TypeORM 的 SELECT 直接 42703（CI 上 ④ 由 500 变成「column User.email does not exist」）。
+    `CREATE TABLE "users" ("id" int PRIMARY KEY, "username" varchar(64) NULL, "email" varchar(255) NULL)`,
   );
   await qr.query(
     `CREATE TABLE "executors" ("id" uuid PRIMARY KEY DEFAULT gen_random_uuid())`,
@@ -247,7 +257,13 @@ beforeAll(async () => {
         username: DB.username,
         password: DB.password,
         database: DB.database,
-        entities: [Employee, EmployeeVersion, EmployeeTrigger, EmployeeGrant],
+        entities: [
+          Employee,
+          EmployeeVersion,
+          EmployeeTrigger,
+          EmployeeGrant,
+          User,
+        ],
         synchronize: false,
         installExtensions: false,
         extra: { max: 4, options: `-c search_path=${SCHEMA}` },
@@ -257,6 +273,7 @@ beforeAll(async () => {
         EmployeeVersion,
         EmployeeTrigger,
         EmployeeGrant,
+        User,
       ]),
     ],
     controllers: [EmployeeController, EmployeeGrantController],
@@ -264,6 +281,9 @@ beforeAll(async () => {
       EmployeeService,
       EmployeeVersionService,
       EmployeeGrantService,
+      { provide: EmployeeUsageService, useValue: {} },
+      { provide: EmployeeTriggerVisibilityService, useValue: {} },
+      { provide: EmployeeTriggerControlService, useValue: {} },
       { provide: EmployeeTriggerService, useValue: triggerSync },
       { provide: AuditService, useValue: audit },
       { provide: APP_GUARD, useValue: jwtGuard },

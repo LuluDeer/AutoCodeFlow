@@ -26,6 +26,7 @@
   5. **secret-scan**：R348 用户导入 e2e 的 `JwtModule.register` 假 secret 被 generic-api-key 命中。工作树换低熵 `uimp-test-jwt-fixture`；历史提交旧值在 `.gitleaks.toml` 按固定值精确放行。
   6. **registry-pypi 换代身份**（产品级，4 红同根）：`(st_dev, st_ino)` 做换代判据在 ext4/overlayfs 上会被 **inode 号复用**骗过（unlink + 同名重建后 ino 相同）⇒ 旧代哈希写回新代 sidecar（R260 的 pip hash mismatch 回归）、回滚误删并发重传的新制品。`_identity` 补 `st_ctime_ns`；回滚另立 rename 稳定指纹 `(dev, ino, size, mtime_ns)`（rename 会改 ctime，不能复用同一判据）；两处用例改按实现同口径断言。**296/296**。
   7. **admin-web B 用例**：`html { scroll-behavior: smooth }` 下 Playwright 点页码前的滚动本身是动画，与换页复位滚动互相接管，最终停在 -303.53（正是页码按钮位置）。用例改走 App 已支持的 `reducedMotion: reduce` 分支（`acf-motion.css` 把 `scroll-behavior` 压回 auto），**断言契约不变**。全 spec **9/9**（repeat-each=3）。
+  8. **第二轮 e2e 补漏**（首轮被前面红灯挡住、修完才露出的）：`employee-grant-real-pg` 缺 R339/R351/R352 三个 controller 依赖的空桩，且 `users` 夹具缺 `email` 列（R344 读面按 id 批量取 username/email）→ **9/9**；`employee-trigger-visibility-real-pg` 缺 R352 `EmployeeTriggerControlService` 空桩 → **3/3**；`quota-observability` 仍在用 `PUT unit=amount` 造历史配置行，而写面已显式拒写（400）→ 改为直落 `system_configs` 历史行、只验读面投影。六套相关 e2e 汇总 **41/41**（真 PG + 全量迁移 + 种子管理员）。
 - **未完成 / 边界**：修复本身尚未推送；`develop → main` 未合并；`agent-approval-scope-http` 真栈 e2e 与 windows runner 只能由 CI 复核；按 job 定向验证，**未跑**全量 `jest --runInBand` 与 `test:guards:chain`。
 - **Git**：本轮修复一次性提交（13 文件），交接文档单独提交。
 

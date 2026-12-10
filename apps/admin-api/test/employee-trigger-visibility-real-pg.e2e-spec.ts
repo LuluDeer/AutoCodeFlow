@@ -66,6 +66,8 @@ import { EmployeeService } from "../src/modules/employee/employee.service";
 import { EmployeeVersionService } from "../src/modules/employee/employee-version.service";
 import { EmployeeTriggerService } from "../src/modules/employee/trigger/employee-trigger.service";
 import { EmployeeTriggerVisibilityService } from "../src/modules/employee/employee-trigger-visibility.service";
+// R352 给 EmployeeController 追加的运营动作依赖：本 spec 只读可见性，空桩仅满足 DI。
+import { EmployeeTriggerControlService } from "../src/modules/employee/employee-trigger-control.service";
 import { EmployeeUsageService } from "../src/modules/employee/employee-usage.service";
 import { EmployeeRunService } from "../src/modules/employee/trigger/employee-run.service";
 import { SchedulerService } from "../src/modules/scheduler/scheduler.service";
@@ -203,6 +205,7 @@ beforeAll(async () => {
       EmployeeVersionService,
       EmployeeTriggerService,
       EmployeeTriggerVisibilityService,
+      { provide: EmployeeTriggerControlService, useValue: {} },
       // 真 AuditService（真 repo + 真 DataSource 写真 audit_logs）。
       AuditService,
       // 控制器构造器的既有依赖：本切片不调用其方法，给空桩仅满足 DI。
