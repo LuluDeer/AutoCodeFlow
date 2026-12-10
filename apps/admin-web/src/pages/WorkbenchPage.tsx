@@ -17,7 +17,9 @@ import { Link } from 'react-router-dom';
 import { PageCanvas } from '../components/ui/page-kit';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
+import EmployeeMemoryDrawer from '../components/workbench/EmployeeMemoryDrawer';
 import DesktopAgentStrip from '../components/workbench/DesktopAgentStrip';
+import type { EmployeeDeskItem } from '../api/employee-desk';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useWorkbenchForm } from '../hooks/workbench-form';
 import {
@@ -114,6 +116,8 @@ export default function WorkbenchPage() {
   const [terminalNotice, setTerminalNotice] = useState<string | null>(null);
   const [starter, setStarter] = useState<Starter>(EMPTY_STARTER);
   const [restoredAnchor, setRestoredAnchor] = useState<WorkbenchAnchor | null>(() => readWorkbenchAnchor());
+  // 员工记忆中心 v1：null = 抽屉关闭；打开时持有目标员工（不参与员工会话主路径）。
+  const [memoryEmployee, setMemoryEmployee] = useState<EmployeeDeskItem | null>(null);
 
   // Lazy forward of session.reset: the form hook must run first (it computes
   // the commit anchor needed by the session hook).
@@ -295,6 +299,7 @@ export default function WorkbenchPage() {
       historyState={desk.historyState}
       onRetryHistory={desk.retryHistory}
       onRestoreSession={desk.restoreEmployeeSession}
+      onOpenMemory={setMemoryEmployee}
     />
   );
 
@@ -369,6 +374,11 @@ export default function WorkbenchPage() {
           onCloseInspector={() => setInspectorOpen(false)}
         />
       </PageCanvas>
+      <EmployeeMemoryDrawer
+        employee={memoryEmployee}
+        open={memoryEmployee !== null}
+        onClose={() => setMemoryEmployee(null)}
+      />
     </div>
   );
 }

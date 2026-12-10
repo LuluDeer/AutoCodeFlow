@@ -112,12 +112,15 @@ export class MemoryController {
     // ownerUserId 只来自 JWT 用户，绝不容忍 body/query 传值（DTO 未声明该字段，
     // 全局 forbidNonWhitelisted 会把传入值 400）。
     return toMemoryDto(
-      await this.memoryService.rememberPrivate({
-        employeeId,
-        ownerUserId: user.id,
-        content: dto.content,
-        sensitivity: dto.sensitivity,
-      }),
+      await this.memoryService.rememberPrivate(
+        {
+          employeeId,
+          ownerUserId: user.id,
+          content: dto.content,
+          sensitivity: dto.sensitivity,
+        },
+        user,
+      ),
     );
   }
 
@@ -137,7 +140,7 @@ export class MemoryController {
     @Param("id", ParseUuidShapePipe) id: string,
     @CurrentUser() user: AuthUser,
   ): Promise<{ id: string; deleted: boolean }> {
-    await this.memoryService.deletePrivate(id, user.id);
+    await this.memoryService.deletePrivate(id, user.id, user);
     return { id, deleted: true };
   }
 }

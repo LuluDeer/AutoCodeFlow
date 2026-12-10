@@ -12,10 +12,12 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Logger } from "@nestjs/common";
 import { Repository } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
+import type { AuditService } from "../../audit/audit.service";
 import {
   escapeLikePattern,
   MEMORY_DELETE_SQL,
@@ -35,6 +37,18 @@ function makeService(): {
   const query = jest.fn();
   const repo = { manager: { query } } as unknown as Repository<Memory>;
   return { service: new MemoryService(repo), query };
+}
+
+function makeServiceWithAudit(): {
+  service: MemoryService;
+  query: jest.Mock;
+  auditLog: jest.Mock;
+} {
+  const query = jest.fn();
+  const repo = { manager: { query } } as unknown as Repository<Memory>;
+  const auditLog = jest.fn().mockResolvedValue(undefined);
+  const audit = { log: auditLog } as unknown as AuditService;
+  return { service: new MemoryService(repo, audit), query, auditLog };
 }
 
 /** 红队判据：一条 private 检索 SQL 必须同时带 employee+owner+scope 三个谓词。 */
@@ -220,6 +234,13 @@ describe("MemoryService 检索 SQL 隔离谓词（红队静态断言）", () => 
     expect(MEMORY_DELETE_SQL).toMatch(/"owner_user_id" = \$2/);
     expect(MEMORY_DELETE_SQL).toMatch(/"scope" = 'private'/);
   });
+
+  it("删除 RETURNING 只扩 id/employeeId/sensitivity，仍不返回 content", () => {
+    expect(MEMORY_DELETE_SQL).toMatch(
+      /RETURNING\s+"id",\s*"employee_id" AS "employeeId",\s*"sensitivity"/,
+    );
+    expect(MEMORY_DELETE_SQL).not.toMatch(/"content"/);
+  });
 });
 
 describe("MemoryService.listPrivate / searchPrivate 参数与转义", () => {
@@ -277,6 +298,163 @@ describe("MemoryService.deletePrivate", () => {
   });
 });
 
+describe("MemoryService 审计（切片 A）", () => {
+  it("create 成功写 employee.memory.create：detail 只含元数据，不带 content/ownerUserId", async () => {
+    const { service, query, auditLog } = makeServiceWithAudit();
+    query.mockResolvedValueOnce([{ id: "emp-1" }]).mockResolvedValueOnce([
+      {
+        id: "mem-1",
+        employeeId: "emp-1",
+        scope: "private",
+        content: "客户偏好邮件",
+        sensitivity: "internal",
+        createdAt: new Date("2026-12-10T00:00:00Z"),
+      },
+    ]);
+
+    const row = await service.rememberPrivate(
+      {
+        employeeId: "emp-1",
+        ownerUserId: 7,
+        content: "  客户偏好邮件  ",
+        sensitivity: "internal",
+      },
+      { id: 7, username: "alice" },
+    );
+
+    expect(row.id).toBe("mem-1");
+    expect(auditLog).toHaveBeenCalledTimes(1);
+    expect(auditLog).toHaveBeenCalledWith({
+      action: "employee.memory.create",
+      resource: "employee",
+      resourceId: "emp-1",
+      userId: 7,
+      username: "alice",
+      detail: {
+        employeeId: "emp-1",
+        memoryId: "mem-1",
+        sensitivity: "internal",
+        contentLength: 6,
+      },
+    });
+    const payload = auditLog.mock.calls[0][0] as {
+      detail: Record<string, unknown>;
+    };
+    expect(Object.keys(payload.detail).sort()).toEqual([
+      "contentLength",
+      "employeeId",
+      "memoryId",
+      "sensitivity",
+    ]);
+    expect(payload.detail).not.toHaveProperty("content");
+    expect(payload.detail).not.toHaveProperty("ownerUserId");
+    expect(JSON.stringify(payload.detail)).not.toContain("客户偏好邮件");
+  });
+
+  it("delete 成功写 employee.memory.delete：detail 只含元数据，不带 content/ownerUserId", async () => {
+    const { service, query, auditLog } = makeServiceWithAudit();
+    query.mockResolvedValueOnce([
+      [{ id: "mem-1", employeeId: "emp-9", sensitivity: "sensitive" }],
+      1,
+    ]);
+
+    await expect(
+      service.deletePrivate("mem-1", 7, { id: 7, username: "alice" }),
+    ).resolves.toBeUndefined();
+
+    expect(auditLog).toHaveBeenCalledTimes(1);
+    expect(auditLog).toHaveBeenCalledWith({
+      action: "employee.memory.delete",
+      resource: "employee",
+      resourceId: "emp-9",
+      userId: 7,
+      username: "alice",
+      detail: {
+        employeeId: "emp-9",
+        memoryId: "mem-1",
+        sensitivity: "sensitive",
+      },
+    });
+    const payload = auditLog.mock.calls[0][0] as {
+      detail: Record<string, unknown>;
+    };
+    expect(Object.keys(payload.detail).sort()).toEqual([
+      "employeeId",
+      "memoryId",
+      "sensitivity",
+    ]);
+    expect(payload.detail).not.toHaveProperty("content");
+    expect(payload.detail).not.toHaveProperty("ownerUserId");
+  });
+
+  it("404/422 不写审计：create employee 不存在、delete 0 行", async () => {
+    const createCase = makeServiceWithAudit();
+    createCase.query.mockResolvedValueOnce([]);
+    await expectAppError(
+      createCase.service.rememberPrivate({
+        employeeId: "missing-emp",
+        ownerUserId: 7,
+        content: "hello",
+      }),
+      ErrorCode.RELATED_RESOURCE_NOT_FOUND,
+      422,
+    );
+    expect(createCase.auditLog).not.toHaveBeenCalled();
+
+    const deleteCase = makeServiceWithAudit();
+    deleteCase.query.mockResolvedValueOnce([[], 0]);
+    await expectAppError(
+      deleteCase.service.deletePrivate("mem-x", 7),
+      ErrorCode.MEMORY_NOT_FOUND,
+      404,
+    );
+    expect(deleteCase.auditLog).not.toHaveBeenCalled();
+  });
+
+  it("审计抛错不影响业务：create/delete 仍成功且只 warn", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      const createCase = makeServiceWithAudit();
+      createCase.auditLog.mockRejectedValueOnce(new Error("audit down"));
+      createCase.query
+        .mockResolvedValueOnce([{ id: "emp-1" }])
+        .mockResolvedValueOnce([
+          {
+            id: "mem-1",
+            employeeId: "emp-1",
+            scope: "private",
+            content: "hello",
+            sensitivity: "internal",
+            createdAt: new Date(),
+          },
+        ]);
+      await expect(
+        createCase.service.rememberPrivate({
+          employeeId: "emp-1",
+          ownerUserId: 7,
+          content: "hello",
+        }),
+      ).resolves.toMatchObject({ id: "mem-1" });
+
+      const deleteCase = makeServiceWithAudit();
+      deleteCase.auditLog.mockRejectedValueOnce(new Error("audit down"));
+      deleteCase.query.mockResolvedValueOnce([
+        [{ id: "mem-1", employeeId: "emp-1", sensitivity: "internal" }],
+        1,
+      ]);
+      await expect(
+        deleteCase.service.deletePrivate("mem-1", 7),
+      ).resolves.toBeUndefined();
+
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe("契约：DTO 不接受调用方传入 ownerUserId", () => {
   it("memory.dto.ts（剥注释后）不出现 ownerUserId 标识符", () => {
     const raw = readFileSync(join(__dirname, "../dto/memory.dto.ts"), "utf-8");
@@ -311,5 +489,11 @@ describe("契约：MemoryController 路由与当前用户来源", () => {
     expect(src).toMatch(/ownerUserId:\s*user\.id/);
     // 不允许从 body/query 读 ownerUserId。
     expect(src).not.toMatch(/dto\.ownerUserId|query\.ownerUserId/);
+  });
+
+  it("create/remove 把 @CurrentUser() 作为 actor 传给 MemoryService", () => {
+    const src = controllerSource();
+    expect(src).toMatch(/rememberPrivate\([\s\S]*?\},\s*user,\s*\)/);
+    expect(src).toMatch(/deletePrivate\(id, user\.id, user\)/);
   });
 });

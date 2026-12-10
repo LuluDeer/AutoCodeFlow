@@ -13,8 +13,10 @@ import { MemoryService } from "./memory.service";
  * `TypeOrmModule.forRoot({ entities: [Memory] })` 即可装配（见
  * `test/memory-private-real-pg.e2e-spec.ts`）。
  *
- * 不依赖 EmployeeModule/审计模块：employee 存在性用 DataSource 查询，
- * 避免与 employee 模块产生编译期与运行时耦合。
+ * 不依赖 EmployeeModule：employee 存在性用 DataSource 查询，避免与 employee 模块
+ * 产生编译期与运行时耦合。审计走 `@Optional()` 注入：`AuditModule` 标记 `@Global()`
+ * 且由 `AppModule` 单次 import；standalone 单测/既有三套 memory e2e 未装
+ * `AuditModule` 时 `MemoryService.audit` 为 null，装配零变化。
  */
 @Module({
   imports: [TypeOrmModule.forFeature([Memory])],

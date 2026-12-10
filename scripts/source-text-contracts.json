@@ -2517,7 +2517,7 @@
       "id": "STC-146",
       "tier": "P1",
       "spec": "apps/admin-api/src/modules/memory/__tests__/memory-private.spec.ts",
-      "specLine": 282,
+      "specLine": 460,
       "needle": "const raw = readFileSync(join(__dirname, \"../dto/memory.dto.ts\"), \"utf-8\");",
       "reads": [
         "../dto/memory.dto.ts",

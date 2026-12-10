@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 
@@ -9,6 +9,7 @@ import {
   clampPage,
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
+import { AuditService, type AuditLogPayload } from "../audit/audit.service";
 import {
   MEMORY_CONTENT_MAX_LENGTH,
   MEMORY_SENSITIVITIES,
@@ -107,7 +108,7 @@ export const MEMORY_INSERT_SQL = `
 export const MEMORY_DELETE_SQL = `
   DELETE FROM "memory"
    WHERE "id" = $1 AND "owner_user_id" = $2 AND "scope" = 'private'
-   RETURNING "id"
+   RETURNING "id", "employee_id" AS "employeeId", "sensitivity"
 `;
 
 /** LIKE 元字符转义（先 `\` 再 `%`/`_`，顺序不能反）。与 audit/project 同口径。 */
@@ -140,18 +141,27 @@ function isMemorySensitivity(value: unknown): value is MemorySensitivity {
  */
 @Injectable()
 export class MemoryService {
+  private readonly logger = new Logger(MemoryService.name);
+
   constructor(
     @InjectRepository(Memory)
     private readonly repo: Repository<Memory>,
+    // 审计旁路：standalone 单测/裁剪装配没有 AuditModule 时为 null；
+    // 生产由 @Global() 的 AuditModule 提供。绝不能为了审计阻断记忆读写。
+    @Optional()
+    private readonly audit: AuditService | null = null,
   ) {}
 
   /** 写一条私人记忆；employee 不存在 → RELATED_RESOURCE_NOT_FOUND（422）。 */
-  async rememberPrivate(input: {
-    employeeId: string;
-    ownerUserId: number;
-    content: string;
-    sensitivity?: MemorySensitivity;
-  }): Promise<PrivateMemoryRow> {
+  async rememberPrivate(
+    input: {
+      employeeId: string;
+      ownerUserId: number;
+      content: string;
+      sensitivity?: MemorySensitivity;
+    },
+    actor?: { id?: number; username?: string } | null,
+  ): Promise<PrivateMemoryRow> {
     const content =
       typeof input.content === "string" ? input.content.trim() : "";
     if (!content) {
@@ -195,7 +205,22 @@ export class MemoryService {
       content,
       sensitivity,
     ])) as PrivateMemoryRow[];
-    return rows[0];
+    const row = rows[0];
+    // 审计只记元数据：正文 content / 关键词 / ownerUserId 一律不进 detail。
+    await this.writeMemoryAudit({
+      action: "employee.memory.create",
+      resource: "employee",
+      resourceId: row.employeeId,
+      userId: actor?.id,
+      username: actor?.username,
+      detail: {
+        employeeId: row.employeeId,
+        memoryId: row.id,
+        sensitivity: row.sensitivity,
+        contentLength: content.length,
+      },
+    });
+    return row;
   }
 
   /** 当前用户在某员工下的私人记忆分页列表。 */
@@ -263,18 +288,57 @@ export class MemoryService {
    * 三种原因——否则「404 vs 403」会变成存在性预言机。成功删除后落一条
    * ownership 断言证据（`@WriteGuard(scope='ownership')` 的运行时强制点）。
    */
-  async deletePrivate(id: string, ownerUserId: number): Promise<void> {
+  async deletePrivate(
+    id: string,
+    ownerUserId: number,
+    actor?: { id?: number; username?: string } | null,
+  ): Promise<void> {
     // ⚠️ TypeORM/PG 对 DELETE 的 `query()` 返回 `[rows, rowCount]` 二元组
     // （PostgresQueryRunner 对 DELETE/UPDATE 的 structured result 特例），
     // 不是裸 rows——用 `rows.length === 0` 判断会把「0 行」误判为成功。
     const result = (await this.repo.manager.query(MEMORY_DELETE_SQL, [
       id,
       ownerUserId,
-    ])) as [{ id: string }[], number];
+    ])) as [
+      { id: string; employeeId: string; sensitivity: MemorySensitivity }[],
+      number,
+    ];
     const affected = Array.isArray(result[0]) ? result[1] : 0;
     if (!affected) {
       throw new AppError(ErrorCode.MEMORY_NOT_FOUND, { id });
     }
     recordOwnershipAssertion("memory", "write");
+    const deleted = result[0][0];
+    // DELETE ... RETURNING 只带 id/employeeId/sensitivity，正文永不回传。
+    await this.writeMemoryAudit({
+      action: "employee.memory.delete",
+      resource: "employee",
+      resourceId: deleted.employeeId,
+      userId: actor?.id,
+      username: actor?.username,
+      detail: {
+        employeeId: deleted.employeeId,
+        memoryId: deleted.id,
+        sensitivity: deleted.sensitivity,
+      },
+    });
+  }
+
+  /**
+   * 记忆审计旁路：只记元数据，失败只 warn，绝不影响已成功的业务写/删。
+   * `audit` 缺席（standalone 单测/裁剪装配）时静默跳过。
+   */
+  private async writeMemoryAudit(payload: AuditLogPayload): Promise<void> {
+    if (!this.audit) return;
+    try {
+      await this.audit.log(payload);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `memory audit write failed (fail-open): action=${payload.action} ` +
+          `resourceId=${payload.resourceId ?? "-"} err=${
+            err instanceof Error ? err.message : String(err)
+          }`,
+      );
+    }
   }
 }

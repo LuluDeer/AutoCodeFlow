@@ -49,6 +49,10 @@ const BATCH_REVOKE = 'employee.grant.batch_revoke';
 const EXPIRE = 'employee.grant.expire';
 const BATCH_REVOKE_KEY = 'audit.action.employee_grant_batch_revoke';
 const EXPIRE_KEY = 'audit.action.employee_grant_expire';
+const MEMORY_CREATE = 'employee.memory.create';
+const MEMORY_DELETE = 'employee.memory.delete';
+const MEMORY_CREATE_KEY = 'audit.action.employee_memory_create';
+const MEMORY_DELETE_KEY = 'audit.action.employee_memory_delete';
 
 const makeLog = (over: Record<string, unknown>) => ({
   id: 1,
@@ -114,5 +118,43 @@ describe('授权生命周期审计动作标签（employee-grant-lifecycle-v1 §2
     expect(enDict[EXPIRE_KEY]).toBeTruthy();
     expect(enDict[BATCH_REVOKE_KEY]).not.toBe(BATCH_REVOKE_KEY);
     expect(enDict[EXPIRE_KEY]).not.toBe(EXPIRE_KEY);
+  });
+});
+
+describe('私人记忆审计动作标签（employee-memory-center-v1 §2.2 B-4）', () => {
+  beforeEach(() => {
+    mockedClient.get.mockReset().mockImplementation(((url: unknown) => {
+      if (String(url).startsWith('/audit/actions')) {
+        return Promise.resolve({ actions: [] });
+      }
+      return Promise.resolve({
+        data: [
+          makeLog({ id: 1, action: MEMORY_CREATE }),
+          makeLog({ id: 2, action: MEMORY_DELETE }),
+        ],
+        total: 2,
+      });
+    }) as never);
+  });
+
+  it('审计列表把私人记忆新增 / 删除渲染为本地化标签，不露出原始 action code', async () => {
+    renderPage();
+
+    expect(await screen.findByText('新增员工私人记忆')).toBeTruthy();
+    expect(screen.getByText('删除员工私人记忆')).toBeTruthy();
+    expect(screen.queryByText(MEMORY_CREATE)).toBeNull();
+    expect(screen.queryByText(MEMORY_DELETE)).toBeNull();
+  });
+
+  it('两条词条在 zh / en 成对存在，且值不是键名本身', () => {
+    const zhDict = zh as unknown as Record<string, string>;
+    const enDict = en as unknown as Record<string, string>;
+
+    expect(zhDict[MEMORY_CREATE_KEY]).toBe('新增员工私人记忆');
+    expect(zhDict[MEMORY_DELETE_KEY]).toBe('删除员工私人记忆');
+    expect(enDict[MEMORY_CREATE_KEY]).toBeTruthy();
+    expect(enDict[MEMORY_DELETE_KEY]).toBeTruthy();
+    expect(enDict[MEMORY_CREATE_KEY]).not.toBe(MEMORY_CREATE_KEY);
+    expect(enDict[MEMORY_DELETE_KEY]).not.toBe(MEMORY_DELETE_KEY);
   });
 });

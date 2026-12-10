@@ -1,4 +1,5 @@
 import { Button } from 'antd';
+import { BookOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type {
   EmployeeDeskItem,
@@ -28,6 +29,8 @@ export interface WorkbenchEmployeeSectionProps {
   onRetryHistory: () => void;
   /** 恢复一条历史会话：把 sessionId 交给页面既有 restore 路径。 */
   onRestoreSession: (sessionId: string) => void;
+  /** 打开当前员工的「私人记忆」抽屉（员工工位 v1 · 记忆中心）。 */
+  onOpenMemory?: (employee: EmployeeDeskItem) => void;
 }
 
 export default function WorkbenchEmployeeSection({
@@ -38,6 +41,7 @@ export default function WorkbenchEmployeeSection({
   historyState,
   onRetryHistory,
   onRestoreSession,
+  onOpenMemory,
 }: WorkbenchEmployeeSectionProps) {
   const { t } = useTranslation();
 
@@ -183,6 +187,19 @@ export default function WorkbenchEmployeeSection({
           </button>
         );
       })}
+      {activeEmployee ? (
+        <div className="cxwb-employee-memory" style={{ padding: '2px 0 4px' }}>
+          <Button
+            type="text"
+            size="small"
+            icon={<BookOutlined aria-hidden />}
+            data-testid="workbench-employee-memory"
+            onClick={() => onOpenMemory?.(activeEmployee)}
+          >
+            {t('workbench.memory.trigger')}
+          </Button>
+        </div>
+      ) : null}
       {renderHistory()}
     </div>
   );

@@ -45,6 +45,8 @@ export default {
   'audit.action.employee_grant_batch_create': '批量发放员工授权',
   'audit.action.employee_grant_batch_revoke': '批量撤销员工授权',
   'audit.action.employee_grant_expire': '员工授权到期失效',
+  'audit.action.employee_memory_create': '新增员工私人记忆',
+  'audit.action.employee_memory_delete': '删除员工私人记忆',
   'audit.action.employee_run': '触发数字员工运行',
   'audit.action.employee_session_start': '发起员工会话',
   'audit.action.employee_usage_export': '导出员工使用情况',
