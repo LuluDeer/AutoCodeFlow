@@ -3037,7 +3037,7 @@
 - D：`memory-promotion-real-stack.spec.ts` + config（API 3122/web 5189，双视口）：A UI 申请→ADMIN 详情批准→A/B 团队 tab 可见；2 passed/33.8s，6 截图+evidence，反假绿 UI 批准改 API 直提转红，还原 2 passed。
 - 集成：契约 config 路径修正；C 发现 A `import type AuditService` 擦除 DI token 致审计恒 0（A 改值导入）+ approve/reject 201→200，C 复跑 4/4；UI 首轮 7 红修至 11/11；response schema 369/385、error registry 469、e2e 时区豁免、atlas 181、R355 claim `7254a9abe`。
 - 证据：L4 **2 passed/33.8s**；L3 **4/4/4.772s**（final）；L2 后端 48/48 + 相邻 32/32、前端 41/41；全量 admin-api **774 suites/11960 passed/16 skipped/415.681s**、admin-web **551 files/4525 passed/1 skipped/128.9s**（均 exit 0）。
-- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，421.0s）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，407.4s）。
 - 边界：v1 不引入 team 实体/项目成员模型；团队=有员工 active grant 的用户；team_id 仅元数据；sensitive 永不可升格；不注入 LLM 上下文；仅 Chromium。
 
 ## 5. 模块后续队列（滚动维护）

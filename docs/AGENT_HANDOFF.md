@@ -36,7 +36,7 @@
   - **第 2 级**：后端 3 套件 **48/48**（相邻 32/32）；前端 4 文件 **41/41**（含新面板 11/11）。
   - **全量回归（lead 独立跑，exit 0）**：admin-api **774 suites / 11960 passed / 16 skipped / 415.681s**；admin-web **551 files / 4525 passed / 1 skipped / 128.9s**。
   - **门禁**：`check:error-i18n` 469、`check:api-i18n` 2843、`check:api-reference` 333、`check:audit-doc` 125/21、`check:interface-maps` 102/127、`check:size-caps`、`check:response-schema` 369/385、`check:api-error-format` 469/469、`check:web-type-drift` 455、`check:web-type-field-drift`、`lint:i18n` 4736、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
-  - **守卫链**：`test:guards:chain` **146/146 全绿**（lead 独立跑，421.0s；R354 的 146/146 保持）。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（lead 独立跑，407.4s；R354 的 146/146 保持）。
 
 - **边界**：v1 不引入 team 实体/项目成员模型；团队=有员工 active grant 的用户；team_id 仅元数据；sensitive 永不可升格；不注入 LLM 上下文；不做通知/多级会签/撤销升格；仅 Chromium。
 
