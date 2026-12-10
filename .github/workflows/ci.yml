@@ -404,6 +404,8 @@ jobs:
         timeout-minutes: 10
 
       - name: E2E (auth / executors / tasks / Agent approvals)
+        # 堆已由 package.json 的 test:e2e 抬到 8GB（--runInBand 下全部套件共用
+        # 1 个 jest 进程，默认 ~4GB 在 run 48621663347 被吃满后 exit 134）。
         run: npm run test:e2e -- --runInBand
         working-directory: apps/admin-api
       # Agent 实时流 / 跨副本控制 L3：同源 PG/Redis services，脚本自建并丢弃
