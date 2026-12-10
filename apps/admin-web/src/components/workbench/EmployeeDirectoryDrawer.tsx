@@ -1,10 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import { Avatar, Button, Drawer, Empty, Input, Modal, Spin, Tag, Typography } from 'antd';
+import { StarFilled, StarOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
+  favoriteEmployee,
   fetchEmployeeDirectory,
   fetchMyGrantRequests,
   requestEmployeeGrant,
+  unfavoriteEmployee,
   type EmployeeDirectoryItemDto,
   type EmployeeGrantRequestCreateDto,
   type EmployeeGrantRequestMineItemDto,
@@ -64,13 +74,18 @@ function myRequestStatusColor(status: EmployeeGrantRequestMineItemDto['status'])
 
 function DirectoryRow({
   item,
+  favoriteBusy,
   onApply,
+  onToggleFavorite,
 }: {
   item: EmployeeDirectoryItemDto;
+  favoriteBusy: boolean;
   onApply: (item: EmployeeDirectoryItemDto) => void;
+  onToggleFavorite: (item: EmployeeDirectoryItemDto) => void;
 }) {
   const { t } = useTranslation();
   const initial = item.name?.trim().charAt(0) ?? '?';
+  const favorite = Boolean(item.favorite);
   return (
     <div
       data-testid="employee-directory-row"
@@ -97,6 +112,21 @@ function DirectoryRow({
           </span>
         </div>
       </div>
+      <Button
+        type="text"
+        size="small"
+        data-testid="employee-directory-favorite"
+        data-favorite={favorite ? 'true' : 'false'}
+        aria-pressed={favorite}
+        aria-label={
+          favorite
+            ? t('workbench.employeeDiscover.unfavorite')
+            : t('workbench.employeeDiscover.favorite')
+        }
+        loading={favoriteBusy}
+        icon={favorite ? <StarFilled aria-hidden /> : <StarOutlined aria-hidden />}
+        onClick={() => onToggleFavorite(item)}
+      />
       <span data-testid="employee-directory-status" data-grant-state={item.grantState}>
         <Tag color={grantStateColor(item.grantState)}>
           {grantStateLabel(t, item.grantState)}
@@ -211,7 +241,10 @@ function ApplyReasonModal({
 export interface EmployeeDirectoryDrawerProps {
   open: boolean;
   onClose: () => void;
-  /** 申请成功后的外部通知（例如页面侧刷新入口）；不参与抽屉内部列表刷新。 */
+  /**
+   * 申请成功或收藏变更后的外部通知（例如页面侧刷新「我的员工」入口）；
+   * 不参与抽屉内部列表刷新。
+   */
   onChanged?: () => void;
 }
 
@@ -225,7 +258,50 @@ export interface EmployeeDirectoryDrawerProps {
  *   成功后该行变「待审批」、toast、按当前搜索词刷新；失败 showApiError 且保留弹窗；
  * - 底部「我的申请」最近 5 条（employeeName/status/requestedAt/decisionNote），
  *   只展示本人申请，不显示任何 UUID 或他人申请。
+ * - R353：每行星标按钮 → PUT/DELETE favorite，成功只改该行、失败保留原状。
  */
+/**
+ * R353：目录行「收藏 / 取消收藏」的请求中状态与成功/失败语义。
+ * 抽成模块级 hook，让抽屉主函数体保持在体量上限内。
+ *
+ * - 成功：只更新回执对应的那一行（保持搜索词与滚动位置，不重拉整页），
+ *   并以 `onChanged` 通知页面侧刷新「我的员工」；
+ * - 失败：保留原星标态，`showApiError` 弹出本地化文案，不重拉、不关抽屉。
+ */
+function useFavoriteToggle(
+  setItems: Dispatch<SetStateAction<EmployeeDirectoryItemDto[]>>,
+  onChanged: (() => void) | undefined,
+) {
+  const { t } = useTranslation();
+  const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
+
+  const toggleFavorite = (item: EmployeeDirectoryItemDto) => {
+    if (favoriteBusyId) return;
+    const next = !item.favorite;
+    setFavoriteBusyId(item.employeeId);
+    void (next ? favoriteEmployee : unfavoriteEmployee)(item.employeeId)
+      .then((result) => {
+        // 回执 favorite 为准；缺字段时退回本地取反，避免把行改反。
+        const favorite =
+          typeof result?.favorite === 'boolean' ? result.favorite : next;
+        setItems((prev) =>
+          prev.map((row) =>
+            row.employeeId === item.employeeId ? { ...row, favorite } : row,
+          ),
+        );
+        // 页面侧可选刷新（我的员工置顶/星标）；未接线时是 no-op。
+        onChanged?.();
+      })
+      .catch((error: unknown) => {
+        // 失败：保留原星标态，不重拉列表、不关闭抽屉。
+        showApiError(error, t('workbench.employeeDiscover.favoriteFail'));
+      })
+      .finally(() => setFavoriteBusyId(null));
+  };
+
+  return { favoriteBusyId, toggleFavorite };
+}
+
 export default function EmployeeDirectoryDrawer({
   open,
   onClose,
@@ -247,6 +323,8 @@ export default function EmployeeDirectoryDrawer({
 
   const [myItems, setMyItems] = useState<EmployeeGrantRequestMineItemDto[]>([]);
   const [myState, setMyState] = useState<LoadState>('loading');
+  // R353：星标请求中状态 + 成功/失败语义（模块级 hook，控制主函数体量）。
+  const { favoriteBusyId, toggleFavorite } = useFavoriteToggle(setItems, onChanged);
 
   const seqRef = useRef(0);
   const mySeqRef = useRef(0);
@@ -417,7 +495,13 @@ export default function EmployeeDirectoryDrawer({
     return (
       <>
         {items.map((item) => (
-          <DirectoryRow key={item.employeeId} item={item} onApply={setApplyTarget} />
+          <DirectoryRow
+            key={item.employeeId}
+            item={item}
+            favoriteBusy={favoriteBusyId === item.employeeId}
+            onApply={setApplyTarget}
+            onToggleFavorite={toggleFavorite}
+          />
         ))}
         {items.length < total ? (
           <div style={{ textAlign: 'center', padding: '12px 0' }}>

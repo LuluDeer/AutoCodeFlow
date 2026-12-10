@@ -7487,6 +7487,11 @@
             "type": "string",
             "x-i18n-en": "Employee ID (uuid)"
           },
+          "favorite": {
+            "description": "当前用户是否收藏该员工（个人偏好，不是授权）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the current user has favorited this employee (personal preference, not a grant)"
+          },
           "grant": {
             "$ref": "#/components/schemas/EmployeeDeskGrantRefDto"
           },
@@ -7524,7 +7529,8 @@
           "currentVersion",
           "grant",
           "capabilities",
-          "threadCount"
+          "threadCount",
+          "favorite"
         ],
         "type": "object"
       },
@@ -7782,6 +7788,11 @@
             "type": "string",
             "x-i18n-en": "Employee ID (uuid)"
           },
+          "favorite": {
+            "description": "当前用户是否收藏该员工（个人偏好，不是授权）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the current user has favorited this employee (personal preference, not a grant)"
+          },
           "grantState": {
             "description": "当前用户对该员工的状态：已授权 / 待审批 / 可申请",
             "enum": [
@@ -7815,7 +7826,8 @@
           "name",
           "currentVersion",
           "capabilities",
-          "grantState"
+          "grantState",
+          "favorite"
         ],
         "type": "object"
       },
@@ -7842,6 +7854,25 @@
           "total",
           "page",
           "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeFavoriteResponseDto": {
+        "properties": {
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "favorite": {
+            "description": "操作后的收藏状态：true=已收藏 / false=未收藏",
+            "type": "boolean",
+            "x-i18n-en": "Favorite state after the action: true = favorited / false = not favorited"
+          }
+        },
+        "required": [
+          "employeeId",
+          "favorite"
         ],
         "type": "object"
       },
@@ -27335,6 +27366,82 @@
         ],
         "x-i18n-en": {
           "summary": "Request employee grant access"
+        }
+      }
+    },
+    "/employee-desk/{employeeId}/favorite": {
+      "delete": {
+        "operationId": "EmployeeDeskController_unfavorite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeFavoriteResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消收藏员工（幂等）",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Unfavorite an employee (idempotent)"
+        }
+      },
+      "put": {
+        "operationId": "EmployeeDeskController_favorite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeFavoriteResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "收藏员工（幂等）",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Favorite an employee (idempotent)"
         }
       }
     },

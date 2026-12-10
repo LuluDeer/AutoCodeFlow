@@ -15,7 +15,10 @@ import { client } from './client';
  * 在生成物到位前本层按契约保留派生引用，typecheck 标记为「等 A 生成物」。
  */
 
-/** GET /api/employee-desk 列表行：我的可用员工（已发布 + 有效授权 + 有效能力交集非空）。 */
+/**
+ * GET /api/employee-desk 列表行：我的可用员工（已发布 + 有效授权 + 有效能力交集非空）。
+ * R353：行 DTO 增加必填 `favorite`（个人收藏偏好，不是授权）。
+ */
 export type EmployeeDeskItem = components['schemas']['EmployeeDeskItemDto'];
 
 /** GET /api/employee-desk 响应信封：`{ data, total, page, pageSize }`。 */
@@ -48,6 +51,10 @@ export type EmployeeDirectoryItemDto =
 /** GET /api/employee-desk/directory 响应信封：`{ data, total, page, pageSize }`。 */
 export type EmployeeDirectoryListDto =
   components['schemas']['EmployeeDirectoryListDto'];
+
+/** PUT/DELETE /api/employee-desk/:employeeId/favorite 回执：`{ employeeId, favorite }`。 */
+export type EmployeeFavoriteResponseDto =
+  components['schemas']['EmployeeFavoriteResponseDto'];
 
 /** POST /api/employee-desk/:employeeId/access-requests 请求体（reason 可选，≤500）。 */
 export type EmployeeGrantRequestCreateDto =
@@ -146,6 +153,29 @@ export function fetchMyGrantRequests(params?: {
   );
 }
 
+/**
+ * 收藏员工（PUT /api/employee-desk/:employeeId/favorite，JWT）。
+ * 幂等：已收藏时重复调用仍返回 `{ favorite: true }`；员工不存在 404
+ * `EMPLOYEE_NOT_FOUND`、未发布 409 `EMPLOYEE_NOT_PUBLISHED`。
+ * 收藏是个人偏好，不改变 grant / 申请语义（未授权员工也可在目录收藏）。
+ */
+export function favoriteEmployee(
+  employeeId: string,
+): Promise<EmployeeFavoriteResponseDto> {
+  return client.put<EmployeeFavoriteResponseDto>(
+    `/employee-desk/${encodeURIComponent(employeeId)}/favorite`,
+  );
+}
+
+/** 取消收藏员工（DELETE 同路径）：幂等删除，返回 `{ favorite: false }`。 */
+export function unfavoriteEmployee(
+  employeeId: string,
+): Promise<EmployeeFavoriteResponseDto> {
+  return client.delete<EmployeeFavoriteResponseDto>(
+    `/employee-desk/${encodeURIComponent(employeeId)}/favorite`,
+  );
+}
+
 export const employeeDeskApi = {
   list: fetchEmployeeDesk,
   startSession: startEmployeeSession,
@@ -153,4 +183,6 @@ export const employeeDeskApi = {
   directory: fetchEmployeeDirectory,
   requestGrant: requestEmployeeGrant,
   myGrantRequests: fetchMyGrantRequests,
+  favorite: favoriteEmployee,
+  unfavorite: unfavoriteEmployee,
 };

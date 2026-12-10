@@ -456,6 +456,10 @@ personal:online ──锁屏/退出──▶ personal:offline
 > **M13（2026-12-10）**：定时运行控制切片「员工定时运行控制 v1」契约见
 > [employee-trigger-control-v1.md](employee-trigger-control-v1.md)——ADMIN 停用/启用
 > 单条定时计划、立即运行一次，全部留审计；把 R351 的只读面板变成可运营动作面。
+>
+> **M14（2026-12-10）**：个性化切片「员工收藏与置顶 v1」契约见
+> [employee-favorites-v1.md](employee-favorites-v1.md)——用户星标常用员工，工位/目录
+> 返回 favorite 且工位收藏优先；收藏是个人偏好，不改变授权语义。
 
 **范围**
 

@@ -304,6 +304,10 @@ export default function WorkbenchPage() {
       onRestoreSession={desk.restoreEmployeeSession}
       onOpenMemory={setMemoryEmployee}
       onOpenDiscover={() => setDirectoryOpen(true)}
+      onToggleFavorite={() => {
+        // 收藏是个人偏好：只重拉 desk 让「收藏优先」排序生效，不动选择/会话/历史。
+        void desk.refreshDesk();
+      }}
     />
   );
 
@@ -386,6 +390,10 @@ export default function WorkbenchPage() {
       <EmployeeDirectoryDrawer
         open={directoryOpen}
         onClose={() => setDirectoryOpen(false)}
+        onChanged={() => {
+          // 目录里星标/申请后刷新「我的员工」，关闭抽屉即可看到收藏置顶。
+          void desk.refreshDesk();
+        }}
       />
     </div>
   );

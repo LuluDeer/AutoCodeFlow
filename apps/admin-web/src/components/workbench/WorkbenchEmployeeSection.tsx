@@ -1,13 +1,17 @@
+import { useState } from 'react';
 import { Button } from 'antd';
-import { BookOutlined } from '@ant-design/icons';
+import { BookOutlined, StarFilled, StarOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import type {
-  EmployeeDeskItem,
-  EmployeeDeskSessionItem,
+import {
+  favoriteEmployee,
+  unfavoriteEmployee,
+  type EmployeeDeskItem,
+  type EmployeeDeskSessionItem,
 } from '../../api/employee-desk';
 import { sessionFallbackTitle } from '../../pages/workbench/format';
 import type { EmployeeHistoryState } from '../../pages/workbench/useEmployeeDesk';
 import { sessionStatusLabel } from './statusLabel';
+import { showApiError } from '../../utils/error';
 import { formatRelativeTime } from '../../utils/timeFormat';
 
 /**
@@ -33,6 +37,11 @@ export interface WorkbenchEmployeeSectionProps {
   onOpenMemory?: (employee: EmployeeDeskItem) => void;
   /** 打开「发现员工」抽屉（员工授权申请 v1）：即使我的员工为空也必须可见。 */
   onOpenDiscover?: () => void;
+  /**
+   * 收藏/取消收藏成功后的外部通知：页面侧重拉 desk，让「收藏优先」排序与
+   * 星标态即时反映。**纯通知**，不改变选择 / 会话 / 历史状态。
+   */
+  onToggleFavorite?: (employeeId: string, favorite: boolean) => void;
 }
 
 export default function WorkbenchEmployeeSection({
@@ -45,8 +54,38 @@ export default function WorkbenchEmployeeSection({
   onRestoreSession,
   onOpenMemory,
   onOpenDiscover,
+  onToggleFavorite,
 }: WorkbenchEmployeeSectionProps) {
   const { t } = useTranslation();
+  // 本地覆盖：页面尚未接线刷新时也让星标即时可见；父级重拉后以服务端数据为准。
+  const [favoriteOverrides, setFavoriteOverrides] = useState<Record<string, boolean>>({});
+  const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
+
+  const isFavorite = (employee: EmployeeDeskItem) =>
+    favoriteOverrides[employee.employeeId] ?? Boolean(employee.favorite);
+
+  const toggleFavorite = (employee: EmployeeDeskItem) => {
+    if (favoriteBusyId) return;
+    const next = !isFavorite(employee);
+    setFavoriteBusyId(employee.employeeId);
+    void (next ? favoriteEmployee : unfavoriteEmployee)(employee.employeeId)
+      .then((result) => {
+        // 回执 favorite 为准；缺字段时退回本地取反，避免把行改反。
+        const favorite =
+          typeof result?.favorite === 'boolean' ? result.favorite : next;
+        setFavoriteOverrides((prev) => ({
+          ...prev,
+          [employee.employeeId]: favorite,
+        }));
+        // 纯通知页面刷新；不改变选择 / 会话 / 历史。
+        onToggleFavorite?.(employee.employeeId, favorite);
+      })
+      .catch((error: unknown) => {
+        // 失败：保持原星标态（不误改），不触发刷新。
+        showApiError(error, t('workbench.employeeDiscover.favoriteFail'));
+      })
+      .finally(() => setFavoriteBusyId(null));
+  };
 
   // 没有已授权员工但有「发现员工」入口时仍渲染分组：业务用户正是靠这个入口
   // 申请第一个员工，不能因为「我的员工」为空把路径藏掉。
@@ -163,44 +202,69 @@ export default function WorkbenchEmployeeSection({
         const active = item.employeeId === activeEmployeeId;
         const initial = item.name?.trim().charAt(0) ?? '?';
         const capabilityCount = item.capabilities?.length ?? 0;
+        const favorite = isFavorite(item);
         // 后端生成物到位前的组件内局部断言；新字段落地后该交集类型仍然成立。
         const remainingDailyRuns = (
           item as EmployeeDeskItem & { remainingDailyRuns?: number | null }
         ).remainingDailyRuns;
         return (
-          <button
+          // 星标必须与「选择员工」互不冒泡：行按钮保持独立，星标是兄弟节点，
+          // 点击它不会进入草稿态、不会改选择/会话/历史。
+          <div
             key={item.employeeId}
-            type="button"
-            data-testid="workbench-rail-employee"
-            aria-current={active ? 'true' : undefined}
-            onClick={() => onSelect(item)}
-            className={`cxwb-employee${active ? ' cxwb-employee--active' : ''}`}
-            title={item.name}
+            className="cxwb-employee-row"
+            style={{ display: 'flex', alignItems: 'center', gap: 2 }}
           >
-            <span className="cxwb-employee-avatar" aria-hidden="true">{initial}</span>
-            <span className="cxwb-employee-main">
-              <span className="cxwb-employee-name" title={item.name}>{item.name}</span>
-              <span className="cxwb-employee-sub">
-                {item.title ? <span className="cxwb-employee-title">{item.title}</span> : null}
-                <span
-                  className="cxwb-employee-badge"
-                  data-testid="workbench-employee-capabilities"
-                >
-                  {t('workbench.employees.capabilities', { count: capabilityCount })}
-                </span>
-                {remainingDailyRuns != null ? (
+            <button
+              type="button"
+              data-testid="workbench-rail-employee"
+              aria-current={active ? 'true' : undefined}
+              onClick={() => onSelect(item)}
+              className={`cxwb-employee${active ? ' cxwb-employee--active' : ''}`}
+              title={item.name}
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              <span className="cxwb-employee-avatar" aria-hidden="true">{initial}</span>
+              <span className="cxwb-employee-main">
+                <span className="cxwb-employee-name" title={item.name}>{item.name}</span>
+                <span className="cxwb-employee-sub">
+                  {item.title ? <span className="cxwb-employee-title">{item.title}</span> : null}
                   <span
-                    className="cxwb-employee-remaining"
-                    data-testid="workbench-employee-remaining"
+                    className="cxwb-employee-badge"
+                    data-testid="workbench-employee-capabilities"
                   >
-                    {t('workbench.employees.remainingDailyRuns', {
-                      count: remainingDailyRuns,
-                    })}
+                    {t('workbench.employees.capabilities', { count: capabilityCount })}
                   </span>
-                ) : null}
+                  {remainingDailyRuns != null ? (
+                    <span
+                      className="cxwb-employee-remaining"
+                      data-testid="workbench-employee-remaining"
+                    >
+                      {t('workbench.employees.remainingDailyRuns', {
+                        count: remainingDailyRuns,
+                      })}
+                    </span>
+                  ) : null}
+                </span>
               </span>
-            </span>
-          </button>
+            </button>
+            <Button
+              type="text"
+              size="small"
+              data-testid="workbench-employee-favorite"
+              data-employee-id={item.employeeId}
+              data-favorite={favorite ? 'true' : 'false'}
+              aria-pressed={favorite}
+              aria-label={
+                favorite
+                  ? t('workbench.employees.unfavorite')
+                  : t('workbench.employees.favorite')
+              }
+              loading={favoriteBusyId === item.employeeId}
+              icon={favorite ? <StarFilled aria-hidden /> : <StarOutlined aria-hidden />}
+              onClick={() => toggleFavorite(item)}
+            />
+          </div>
         );
       })}
       {activeEmployee ? (

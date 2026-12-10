@@ -87,6 +87,8 @@ export interface WorkbenchSessionRailProps {
   onOpenMemory?: WorkbenchEmployeeSectionProps['onOpenMemory'];
   /** 打开「发现员工」抽屉（员工授权申请 v1）；纯透传，不在此持状态。 */
   onOpenDiscover?: WorkbenchEmployeeSectionProps['onOpenDiscover'];
+  /** R353：员工收藏切换后的页面级刷新通知；纯透传，不在此持状态。 */
+  onToggleFavorite?: WorkbenchEmployeeSectionProps['onToggleFavorite'];
 }
 
 export default function WorkbenchSessionRail({
@@ -94,7 +96,7 @@ export default function WorkbenchSessionRail({
   total = 0, hasMore = false, loadingMore = false, onLoadMore,
   employees = [], activeEmployeeId = null, onSelectEmployee,
   historySessions = [], historyState = 'loading', onRetryHistory, onRestoreSession,
-  onOpenMemory, onOpenDiscover,
+  onOpenMemory, onOpenDiscover, onToggleFavorite,
 }: WorkbenchSessionRailProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -258,6 +260,7 @@ export default function WorkbenchSessionRail({
           onRestoreSession={onRestoreSession ?? (() => {})}
           onOpenMemory={onOpenMemory}
           onOpenDiscover={onOpenDiscover}
+          onToggleFavorite={onToggleFavorite}
         />
         {error ? (
           <div className="cxwb-rail-error">

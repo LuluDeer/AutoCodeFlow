@@ -306,6 +306,11 @@
       "file": "apps/admin-api/test/employee-trigger-control-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R352 员工定时运行控制真 PG 夹具：独立 schema（etrc_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/employee_trigger/agent_session/agent_thread 行；断言启停/立即运行，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-favorites-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R353 员工收藏真 PG 夹具：独立 schema（efav_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee/employee_grant/employee_favorite 行；断言收藏持久化与排序，不写 business/naive 时间列，会话时区不影响结论。"
     }
   ]
 }

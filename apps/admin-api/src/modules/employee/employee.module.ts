@@ -6,6 +6,7 @@ import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeTrigger } from "./entities/employee-trigger.entity";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { EmployeeGrantRequest } from "./entities/employee-grant-request.entity";
+import { EmployeeFavorite } from "./entities/employee-favorite.entity";
 import { AuditAction } from "./entities/audit-action.entity";
 import { AgentThread } from "./entities/agent-thread.entity";
 import { Capability } from "../capability/entities/capability.entity";
@@ -48,6 +49,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
       EmployeeTrigger,
       EmployeeGrant,
       EmployeeGrantRequest,
+      EmployeeFavorite,
       AuditAction,
       AgentThread,
       Capability,

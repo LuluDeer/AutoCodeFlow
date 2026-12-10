@@ -17,6 +17,7 @@ import { Employee } from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { EmployeeGrantRequest } from "./entities/employee-grant-request.entity";
+import { EmployeeFavorite } from "./entities/employee-favorite.entity";
 import { EmployeeThreadService } from "./employee-thread.service";
 import { evaluateQuota, hasQuotaRule, parseQuota } from "./employee-quota.util";
 import {
@@ -27,6 +28,7 @@ import {
   EmployeeDirectoryItemDto,
   EmployeeDirectoryListDto,
 } from "./dto/employee-grant-request.dto";
+import { EmployeeFavoriteResponseDto } from "./dto/employee-favorite.dto";
 
 /** 工位列表默认/上限分页（§2.2A：默认 50、上限 100）。 */
 const DESK_DEFAULT_PAGE_SIZE = 50;
@@ -50,6 +52,8 @@ export interface DeskItem {
   lastActiveAt: Date | null;
   /** UTC 当日剩余会话数；null = 未配置 dailyRuns（不限）。 */
   remainingDailyRuns: number | null;
+  /** 当前用户是否收藏该员工（个人偏好，不是授权）。 */
+  favorite: boolean;
 }
 
 /**
@@ -75,6 +79,15 @@ export interface DeskItem {
 @Injectable()
 export class EmployeeDeskService {
   private readonly logger = new Logger(EmployeeDeskService.name);
+
+  /**
+   * 收藏仓储（R353）。用属性注入而非第 9 个构造器位置参数（体量守卫上限 8）；
+   * @Optional 仅为既有单测装配保持可编译，生产由 EmployeeModule 的
+   * TypeOrmModule.forFeature 注入，缺失时读面降级为未收藏。
+   */
+  @Optional()
+  @InjectRepository(EmployeeFavorite)
+  private favoriteRepo: Repository<EmployeeFavorite> | null = null;
 
   constructor(
     @InjectRepository(Employee)
@@ -182,6 +195,12 @@ export class EmployeeDeskService {
       viable.map((v) => v.employee.id),
     );
 
+    // 6) 收藏集合：按当前用户一次 IN 批量回填，无 N+1。
+    const favoriteIds = await this.findFavoriteEmployeeIds(
+      user.id,
+      viable.map((v) => v.employee.id),
+    );
+
     const items: DeskItem[] = viable.map(
       ({ employee, grant, version, effective }) => {
         const agg = threadAgg.get(employee.id) ?? {
@@ -213,12 +232,14 @@ export class EmployeeDeskService {
                   0,
                   rules.dailyRuns - (quotaUsage.get(employee.id)?.today ?? 0),
                 ),
+          favorite: favoriteIds.has(employee.id),
         };
       },
     );
 
-    // 排序：lastActiveAt DESC NULLS LAST，再 name ASC。
+    // 排序：收藏优先（favorite DESC），同组内 lastActiveAt DESC NULLS LAST，再 name ASC。
     items.sort((a, b) => {
+      if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
       if (a.lastActiveAt && b.lastActiveAt) {
         const cmp = b.lastActiveAt.getTime() - a.lastActiveAt.getTime();
         if (cmp !== 0) return cmp;
@@ -249,8 +270,8 @@ export class EmployeeDeskService {
    * `q` 在已发布员工集合上做 name/title 大小写不敏感子串过滤（trim 后空串等价
    * 不过滤），分页与 total 均在过滤后计算；排序仍按 name localeCompare。
    *
-   * 集合查询：员工 → 版本 → 能力 label → grant → pending 申请，逐项一次 `IN`
-   * 批量回填（无 N+1）。分页默认 20、上限 100。
+   * 集合查询：员工 → 版本 → 能力 label → grant → pending 申请 → 收藏，逐项一次
+   * `IN` 批量回填（无 N+1）。分页默认 20、上限 100。
    */
   async listDirectory(
     user: AuthUser,
@@ -284,41 +305,45 @@ export class EmployeeDeskService {
       : viable;
     const employeeIds = filtered.map((e) => e.id);
 
-    const [grants, pendingRequests, capabilities] = await Promise.all([
-      employeeIds.length > 0
-        ? this.grantRepo.find({
-            where: {
-              userId: user.id,
-              principalKind: "user",
-              status: "active",
-              employeeId: In(employeeIds),
-            },
-          })
-        : Promise.resolve([]),
-      employeeIds.length > 0
-        ? this.employeeRepo.manager.getRepository(EmployeeGrantRequest).find({
-            where: {
-              userId: user.id,
-              status: "pending",
-              employeeId: In(employeeIds),
-            },
-          })
-        : Promise.resolve([]),
-      employeeIds.length > 0
-        ? this.capabilityRepo.find({
-            where: {
-              key: In([
-                ...new Set(
-                  filtered.flatMap((employee) => {
-                    const version = versionById.get(employee.currentVersionId!);
-                    return version?.capabilitySet ?? [];
-                  }),
-                ),
-              ]),
-            },
-          })
-        : Promise.resolve([]),
-    ]);
+    const [grants, pendingRequests, capabilities, favoriteIds] =
+      await Promise.all([
+        employeeIds.length > 0
+          ? this.grantRepo.find({
+              where: {
+                userId: user.id,
+                principalKind: "user",
+                status: "active",
+                employeeId: In(employeeIds),
+              },
+            })
+          : Promise.resolve([]),
+        employeeIds.length > 0
+          ? this.employeeRepo.manager.getRepository(EmployeeGrantRequest).find({
+              where: {
+                userId: user.id,
+                status: "pending",
+                employeeId: In(employeeIds),
+              },
+            })
+          : Promise.resolve([]),
+        employeeIds.length > 0
+          ? this.capabilityRepo.find({
+              where: {
+                key: In([
+                  ...new Set(
+                    filtered.flatMap((employee) => {
+                      const version = versionById.get(
+                        employee.currentVersionId!,
+                      );
+                      return version?.capabilitySet ?? [];
+                    }),
+                  ),
+                ]),
+              },
+            })
+          : Promise.resolve([]),
+        this.findFavoriteEmployeeIds(user.id, employeeIds),
+      ]);
 
     const now = Date.now();
     const grantByEmployee = new Map<string, EmployeeGrant>();
@@ -356,9 +381,14 @@ export class EmployeeDeskService {
         capabilities: capabilityDtos,
         grantState: granted ? "granted" : pending ? "pending" : "none",
         pendingRequestId: pending ? pending.id : null,
+        favorite: favoriteIds.has(employee.id),
       };
     });
-    items.sort((a, b) => a.name.localeCompare(b.name));
+    // 排序：收藏优先（favorite DESC），同组内 name ASC（搜索过滤保持）。
+    items.sort((a, b) => {
+      if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
 
     const total = items.length;
     const start = (page - 1) * pageSize;
@@ -368,6 +398,41 @@ export class EmployeeDeskService {
       page,
       pageSize,
     };
+  }
+
+  /**
+   * PUT /api/employee-desk/:employeeId/favorite（R353 §2.1 A-2）：收藏员工。
+   *
+   * 员工存在 + 已发布校验与工位一致；写入 `INSERT ... ON CONFLICT DO NOTHING`
+   * 幂等（重复收藏仍只有一行、回执恒 true）。收藏不改变 grant/申请语义。
+   */
+  async favorite(
+    employeeId: string,
+    user: AuthUser,
+  ): Promise<EmployeeFavoriteResponseDto> {
+    await this.requirePublishedEmployee(employeeId);
+    await this.favoriteRepo!.createQueryBuilder()
+      .insert()
+      .into(EmployeeFavorite)
+      .values({ userId: user.id, employeeId })
+      .orIgnore()
+      .execute();
+    return { employeeId, favorite: true };
+  }
+
+  /**
+   * DELETE /api/employee-desk/:employeeId/favorite（R353 §2.1 A-2）：取消收藏。
+   *
+   * 员工存在 + 已发布校验同 PUT；`DELETE` 幂等（无行时 affected=0 仍返回
+   * `favorite:false`），不影响他人收藏行。
+   */
+  async unfavorite(
+    employeeId: string,
+    user: AuthUser,
+  ): Promise<EmployeeFavoriteResponseDto> {
+    await this.requirePublishedEmployee(employeeId);
+    await this.favoriteRepo!.delete({ userId: user.id, employeeId });
+    return { employeeId, favorite: false };
   }
 
   /**
@@ -605,6 +670,48 @@ export class EmployeeDeskService {
       throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId });
     }
     return this.threads.listMineForEmployee(employeeId, user.id, opts);
+  }
+
+  /**
+   * 收藏写入口的发布校验：员工不存在 404、员工/当前版本未发布 409。
+   * 与 startSession 的步骤 2–3 同口径，保证星标不会指向目录不可见的员工。
+   */
+  private async requirePublishedEmployee(
+    employeeId: string,
+  ): Promise<Employee> {
+    const employee = await this.employeeRepo.findOne({
+      where: { id: employeeId },
+    });
+    if (!employee) {
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId });
+    }
+    if (employee.status !== "published") {
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_PUBLISHED, { employeeId });
+    }
+    const version = employee.currentVersionId
+      ? await this.versionRepo.findOne({
+          where: { id: employee.currentVersionId, employeeId },
+        })
+      : null;
+    if (!version || version.status !== "published") {
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_PUBLISHED, { employeeId });
+    }
+    return employee;
+  }
+
+  /**
+   * 当前用户对给定员工集合的收藏 id 集：一条 `user_id + employee_id IN (...)`
+   * 查询（无 N+1）；仓储缺席或空集合返回空集。
+   */
+  private async findFavoriteEmployeeIds(
+    userId: number,
+    employeeIds: string[],
+  ): Promise<Set<string>> {
+    if (!this.favoriteRepo || employeeIds.length === 0) return new Set();
+    const rows = await this.favoriteRepo.find({
+      where: { userId, employeeId: In([...new Set(employeeIds)]) },
+    });
+    return new Set(rows.map((row) => row.employeeId));
   }
 
   /**

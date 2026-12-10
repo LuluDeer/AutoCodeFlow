@@ -86,6 +86,9 @@ export class EmployeeDeskItemDto {
     description: "UTC 当日剩余会话数；null = 未配置 dailyRuns（不限）",
   })
   remainingDailyRuns: number | null;
+
+  @ApiProperty({ description: "当前用户是否收藏该员工（个人偏好，不是授权）" })
+  favorite: boolean;
 }
 
 /** 工位列表信封：裸四键（data/total/page/pageSize）。 */

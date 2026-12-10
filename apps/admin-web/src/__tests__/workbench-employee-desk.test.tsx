@@ -19,11 +19,14 @@ import {
   postWorkbenchMessage,
 } from '../api/workbench';
 import {
+  favoriteEmployee,
   fetchEmployeeDesk,
   fetchEmployeeSessions,
   startEmployeeSession,
+  unfavoriteEmployee,
 } from '../api/employee-desk';
 import { useAuthStore } from '../store/auth';
+import { message } from '../utils/toast';
 import type { WorkbenchSessionDetail } from '../pages/workbench/types-public';
 
 const { createSseClientMock } = vi.hoisted(() => ({
@@ -52,6 +55,8 @@ vi.mock('../api/employee-desk', () => ({
   fetchEmployeeDesk: vi.fn(),
   startEmployeeSession: vi.fn(),
   fetchEmployeeSessions: vi.fn(),
+  favoriteEmployee: vi.fn(),
+  unfavoriteEmployee: vi.fn(),
 }));
 
 const SESSION_ID = '33333333-3333-4333-8333-333333333333';
@@ -67,6 +72,7 @@ const EMPLOYEE = {
   capabilities: [{ key: 'report.daily', label: '日报生成' }],
   threadCount: 2,
   remainingDailyRuns: 5,
+  favorite: false,
   lastActiveAt: '2026-12-10T08:00:00.000Z',
 } as const;
 
@@ -163,6 +169,8 @@ beforeEach(async () => {
     page: 1,
     pageSize: 20,
   } as never);
+  vi.mocked(favoriteEmployee).mockReset();
+  vi.mocked(unfavoriteEmployee).mockReset();
 });
 
 afterEach(() => {
@@ -401,5 +409,70 @@ describe('员工错误码 → 业务文案', () => {
     });
     // 失败分支不重拉 desk：只有成功才刷新剩余次数。
     expect(fetchEmployeeDesk).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('工作台员工收藏（R353）', () => {
+  it('星标 → PUT 收藏并重拉 desk，收藏员工升到第一行；不进入草稿态', async () => {
+    const OTHER = {
+      ...EMPLOYEE,
+      employeeId: 'emp-2',
+      name: '销售小强',
+      title: '销售',
+    };
+    vi.mocked(fetchEmployeeDesk)
+      .mockReset()
+      .mockResolvedValueOnce({
+        data: [EMPLOYEE, OTHER],
+        total: 2,
+        page: 1,
+        pageSize: 50,
+      } as never)
+      // 服务端「收藏优先」排序：刚收藏的 emp-2 变成第一行。
+      .mockResolvedValueOnce({
+        data: [{ ...OTHER, favorite: true }, EMPLOYEE],
+        total: 2,
+        page: 1,
+        pageSize: 50,
+      } as never);
+    vi.mocked(favoriteEmployee).mockResolvedValue({
+      employeeId: 'emp-2',
+      favorite: true,
+    } as never);
+
+    await renderPage();
+
+    const stars = await screen.findAllByTestId('workbench-employee-favorite');
+    expect(stars.map((star) => star.getAttribute('data-favorite'))).toEqual(['false', 'false']);
+    fireEvent.click(stars[1]);
+
+    await waitFor(() => expect(favoriteEmployee).toHaveBeenCalledWith('emp-2'));
+    await waitFor(() => expect(fetchEmployeeDesk).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      const rows = screen.getAllByTestId('workbench-rail-employee');
+      expect(rows[0].textContent).toContain('销售小强');
+    });
+
+    // 收藏不改变选择 / 会话 / 历史：仍无草稿 chip，也从未发建会话请求。
+    expect(screen.queryByTestId('workbench-employee-chip')).toBeNull();
+    expect(startEmployeeSession).not.toHaveBeenCalled();
+    expect(unfavoriteEmployee).not.toHaveBeenCalled();
+  });
+
+  it('星标失败：不误改星标、不重拉 desk、不进入草稿态', async () => {
+    vi.mocked(favoriteEmployee).mockReset().mockRejectedValue(new Error('injected 500'));
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+
+    await renderPage();
+
+    const star = await screen.findByTestId('workbench-employee-favorite');
+    fireEvent.click(star);
+
+    await waitFor(() => expect(errorSpy).toHaveBeenCalled());
+    expect(screen.getByTestId('workbench-employee-favorite').getAttribute('data-favorite')).toBe(
+      'false',
+    );
+    expect(fetchEmployeeDesk).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('workbench-employee-chip')).toBeNull();
   });
 });

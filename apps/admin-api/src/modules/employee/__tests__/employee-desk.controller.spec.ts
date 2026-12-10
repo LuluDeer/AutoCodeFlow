@@ -1,7 +1,8 @@
-import { PATH_METADATA } from "@nestjs/common/constants";
+import { GUARDS_METADATA, PATH_METADATA } from "@nestjs/common/constants";
 
 import { EmployeeDeskController } from "../employee-desk.controller";
 import { EmployeeDeskService } from "../employee-desk.service";
+import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
 import { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
@@ -23,6 +24,9 @@ const USER: AuthUser = {
 describe("EmployeeDeskController", () => {
   const service = {
     listDesk: jest.fn(),
+    listDirectory: jest.fn(),
+    favorite: jest.fn(),
+    unfavorite: jest.fn(),
     startSession: jest.fn(),
     listHistory: jest.fn(),
   };
@@ -73,6 +77,36 @@ describe("EmployeeDeskController", () => {
     expect(service.startSession).toHaveBeenCalledWith("emp-1", body, USER);
   });
 
+  it("类级 JwtAuthGuard（未登录 401 由 guard 产生）", () => {
+    expect(
+      Reflect.getMetadata(GUARDS_METADATA, EmployeeDeskController),
+    ).toContain(JwtAuthGuard);
+  });
+
+  it("PUT :employeeId/favorite：透传路径参数与当前用户，回执原样返回", async () => {
+    service.favorite.mockResolvedValue({
+      employeeId: "emp-1",
+      favorite: true,
+    });
+    await expect(controller.favorite("emp-1", USER as any)).resolves.toEqual({
+      employeeId: "emp-1",
+      favorite: true,
+    });
+    expect(service.favorite).toHaveBeenCalledWith("emp-1", USER);
+  });
+
+  it("DELETE :employeeId/favorite：透传路径参数与当前用户，回执原样返回", async () => {
+    service.unfavorite.mockResolvedValue({
+      employeeId: "emp-1",
+      favorite: false,
+    });
+    await expect(controller.unfavorite("emp-1", USER as any)).resolves.toEqual({
+      employeeId: "emp-1",
+      favorite: false,
+    });
+    expect(service.unfavorite).toHaveBeenCalledWith("emp-1", USER);
+  });
+
   it("GET :employeeId/sessions 历史：透传路径参数、query 与当前用户", async () => {
     service.listHistory.mockResolvedValue({
       data: [],
@@ -107,5 +141,17 @@ describe("EmployeeDeskController", () => {
         EmployeeDeskController.prototype.listHistory,
       ),
     ).toBe(":employeeId/sessions");
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        EmployeeDeskController.prototype.favorite,
+      ),
+    ).toBe(":employeeId/favorite");
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        EmployeeDeskController.prototype.unfavorite,
+      ),
+    ).toBe(":employeeId/favorite");
   });
 });

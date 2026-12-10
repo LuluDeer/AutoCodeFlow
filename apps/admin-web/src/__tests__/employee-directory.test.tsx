@@ -18,12 +18,15 @@ import WorkbenchEmployeeSection from '../components/workbench/WorkbenchEmployeeS
 import WorkbenchPage from '../pages/WorkbenchPage';
 import { renderWorkbench } from './workbench-legacy-helper';
 import {
+  favoriteEmployee,
   fetchEmployeeDesk,
   fetchEmployeeDirectory,
   fetchEmployeeSessions,
   fetchMyGrantRequests,
   requestEmployeeGrant,
+  unfavoriteEmployee,
   type EmployeeDirectoryItemDto,
+  type EmployeeDeskItem,
   type EmployeeGrantRequestMineItemDto,
 } from '../api/employee-desk';
 import {
@@ -64,6 +67,8 @@ vi.mock('../api/employee-desk', () => ({
   fetchEmployeeDirectory: vi.fn(),
   requestEmployeeGrant: vi.fn(),
   fetchMyGrantRequests: vi.fn(),
+  favoriteEmployee: vi.fn(),
+  unfavoriteEmployee: vi.fn(),
 }));
 
 const EMPLOYEE_GRANTED: EmployeeDirectoryItemDto = {
@@ -77,6 +82,7 @@ const EMPLOYEE_GRANTED: EmployeeDirectoryItemDto = {
     { key: 'report.weekly', label: '周报生成' },
   ],
   grantState: 'granted',
+  favorite: false,
   pendingRequestId: null,
 };
 
@@ -88,6 +94,7 @@ const EMPLOYEE_PENDING: EmployeeDirectoryItemDto = {
   currentVersion: { id: 'ver-2', version: 1, publishedAt: '2026-12-02T00:00:00.000Z' },
   capabilities: [{ key: 'crm.lookup', label: '客户查询' }],
   grantState: 'pending',
+  favorite: false,
   pendingRequestId: 'req-pending-1',
 };
 
@@ -99,6 +106,7 @@ const EMPLOYEE_NONE: EmployeeDirectoryItemDto = {
   currentVersion: { id: 'ver-3', version: 2, publishedAt: '2026-12-03T00:00:00.000Z' },
   capabilities: [{ key: 'content.plan', label: '内容策划' }],
   grantState: 'none',
+  favorite: false,
   pendingRequestId: null,
 };
 
@@ -183,6 +191,8 @@ beforeEach(async () => {
   vi.mocked(fetchEmployeeDirectory).mockReset();
   vi.mocked(requestEmployeeGrant).mockReset();
   vi.mocked(fetchMyGrantRequests).mockReset();
+  vi.mocked(favoriteEmployee).mockReset();
+  vi.mocked(unfavoriteEmployee).mockReset();
   vi.mocked(getWorkbenchSession).mockReset();
   vi.mocked(listWorkbenchSessions).mockReset();
   useAuthStore.setState({ user: { id: 42, username: 'alice', role: 'user' } });
@@ -513,6 +523,155 @@ describe('WorkbenchPage 发现员工接线', () => {
     expect(await screen.findByTestId('employee-directory-drawer')).toBeTruthy();
     await waitFor(() =>
       expect(fetchEmployeeDirectory).toHaveBeenCalledWith({ page: 1, pageSize: 20 }),
+    );
+  });
+});
+
+/** 工位（desk）行 fixture：收藏行为断言用最小合法 EmployeeDeskItem。 */
+const DESK_PLAIN: EmployeeDeskItem = {
+  employeeId: 'emp-1',
+  name: '财务小美',
+  title: '财务',
+  avatar: null,
+  currentVersion: { id: 'ver-1', version: 1, publishedAt: '2026-12-01T00:00:00.000Z' },
+  grant: { id: 'grant-1', expiresAt: null },
+  capabilities: [{ key: 'report.daily', label: '日报生成' }],
+  threadCount: 0,
+  favorite: false,
+  remainingDailyRuns: 5,
+  lastActiveAt: null,
+};
+
+describe('EmployeeDirectoryDrawer 收藏', () => {
+  it('点击星标 → PUT 收藏、仅该行变已收藏，且不重拉目录', async () => {
+    vi.mocked(fetchEmployeeDirectory).mockResolvedValue(pageOf([EMPLOYEE_NONE], 1) as never);
+    vi.mocked(favoriteEmployee).mockResolvedValue({
+      employeeId: EMPLOYEE_NONE.employeeId,
+      favorite: true,
+    } as never);
+
+    renderDrawer();
+    const row = await screen.findByTestId('employee-directory-row');
+    const star = within(row).getByTestId('employee-directory-favorite');
+    expect(star.getAttribute('data-favorite')).toBe('false');
+    expect(star.getAttribute('aria-pressed')).toBe('false');
+    expect(star.getAttribute('aria-label')).toBe('收藏');
+
+    fireEvent.click(star);
+
+    await waitFor(() =>
+      expect(favoriteEmployee).toHaveBeenCalledWith(EMPLOYEE_NONE.employeeId),
+    );
+    await waitFor(() =>
+      expect(
+        within(row).getByTestId('employee-directory-favorite').getAttribute('data-favorite'),
+      ).toBe('true'),
+    );
+    expect(
+      within(row).getByTestId('employee-directory-favorite').getAttribute('aria-label'),
+    ).toBe('取消收藏');
+    // 成功只更新该行：不重拉整页、不误调取消收藏。
+    expect(fetchEmployeeDirectory).toHaveBeenCalledTimes(1);
+    expect(unfavoriteEmployee).not.toHaveBeenCalled();
+  });
+
+  it('已收藏行再点 → DELETE 取消收藏，行恢复未收藏', async () => {
+    vi.mocked(fetchEmployeeDirectory).mockResolvedValue(
+      pageOf([{ ...EMPLOYEE_NONE, favorite: true }], 1) as never,
+    );
+    vi.mocked(unfavoriteEmployee).mockResolvedValue({
+      employeeId: EMPLOYEE_NONE.employeeId,
+      favorite: false,
+    } as never);
+
+    renderDrawer();
+    const row = await screen.findByTestId('employee-directory-row');
+    const star = within(row).getByTestId('employee-directory-favorite');
+    expect(star.getAttribute('data-favorite')).toBe('true');
+
+    fireEvent.click(star);
+
+    await waitFor(() =>
+      expect(unfavoriteEmployee).toHaveBeenCalledWith(EMPLOYEE_NONE.employeeId),
+    );
+    await waitFor(() =>
+      expect(
+        within(row).getByTestId('employee-directory-favorite').getAttribute('data-favorite'),
+      ).toBe('false'),
+    );
+    expect(favoriteEmployee).not.toHaveBeenCalled();
+    expect(fetchEmployeeDirectory).toHaveBeenCalledTimes(1);
+  });
+
+  it('收藏失败：showApiError 提示、保留原星标态、不重拉', async () => {
+    vi.mocked(fetchEmployeeDirectory).mockResolvedValue(pageOf([EMPLOYEE_NONE], 1) as never);
+    vi.mocked(favoriteEmployee).mockRejectedValue(new Error('injected 409'));
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+
+    renderDrawer();
+    const row = await screen.findByTestId('employee-directory-row');
+    fireEvent.click(within(row).getByTestId('employee-directory-favorite'));
+
+    await waitFor(() => expect(errorSpy).toHaveBeenCalled());
+    expect(
+      within(row).getByTestId('employee-directory-favorite').getAttribute('data-favorite'),
+    ).toBe('false');
+    expect(screen.getByTestId('employee-directory-drawer')).toBeTruthy();
+    expect(fetchEmployeeDirectory).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('WorkbenchEmployeeSection 收藏', () => {
+  const sectionProps = {
+    activeEmployeeId: null,
+    onSelect: vi.fn(),
+    historySessions: [],
+    historyState: 'empty' as const,
+    onRetryHistory: vi.fn(),
+    onRestoreSession: vi.fn(),
+  };
+
+  it('按服务端「收藏优先」顺序渲染，星标态与 favorite 一致', () => {
+    const favorite = {
+      ...DESK_PLAIN,
+      employeeId: 'emp-fav',
+      name: '收藏员工',
+      favorite: true,
+    };
+    const plain = { ...DESK_PLAIN, employeeId: 'emp-plain', name: '普通员工' };
+
+    render(<WorkbenchEmployeeSection {...sectionProps} employees={[favorite, plain]} />);
+
+    const rows = screen.getAllByTestId('workbench-rail-employee');
+    expect(rows).toHaveLength(2);
+    // 前端不重排：第一行就是服务端返回的收藏员工。
+    expect(rows[0].textContent).toContain('收藏员工');
+    expect(rows[1].textContent).toContain('普通员工');
+    const stars = screen.getAllByTestId('workbench-employee-favorite');
+    expect(stars.map((star) => star.getAttribute('data-favorite'))).toEqual(['true', 'false']);
+  });
+
+  it('点击工位星标调 API 并通知刷新，不触发选择/会话', async () => {
+    const onSelect = vi.fn();
+    const onToggleFavorite = vi.fn();
+    vi.mocked(favoriteEmployee).mockResolvedValue({ employeeId: 'emp-1', favorite: true } as never);
+
+    render(
+      <WorkbenchEmployeeSection
+        {...sectionProps}
+        employees={[DESK_PLAIN]}
+        onSelect={onSelect}
+        onToggleFavorite={onToggleFavorite}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('workbench-employee-favorite'));
+
+    await waitFor(() => expect(favoriteEmployee).toHaveBeenCalledWith('emp-1'));
+    await waitFor(() => expect(onToggleFavorite).toHaveBeenCalledWith('emp-1', true));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByTestId('workbench-employee-favorite').getAttribute('data-favorite')).toBe(
+      'true',
     );
   });
 });

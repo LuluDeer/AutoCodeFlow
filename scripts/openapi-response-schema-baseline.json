@@ -1,7 +1,7 @@
 {
   "$comment": "ARCH-23 / N-12 响应 schema 覆盖率棘轮基线。coveredKeys = 已验证有**实质** response schema 的 METHOD PATH CODE 条目（防倒退：删装饰器即红）；coveredCount = 覆盖总数下限（只增不减）。totalCount / pct 同为下限：端点集合缩水或覆盖率下降都判红。knownResponseKeys = 基线生成时的全部 2xx 响应键（新增键必须有 schema；16 条历史无 schema 存量另在守卫的 LEGACY_UNCOVERED_KEYS 登记）。hollowKeys = 引用**空壳组件**（properties 为空的具名 schema）的响应——看着有 schema，前端却只生成 Record<string, never>。存量记此以允许历史遗留，**新增即红**。补齐装饰器后用 --update 上探。覆盖率低不是缺陷本身，但**倒退、新增无 schema、空壳新增**是。【2026-11-04】signoffs.coveredCount 是「覆盖率地板这张豁免」的签字（owner + review_by）——地板也是豁免，豁免必须有主有期限；signoffs 缺失即结构红。--update 只改数字，不动签字。",
-  "coveredCount": 361,
-  "totalCount": 377,
+  "coveredCount": 363,
+  "totalCount": 379,
   "pct": 95.8,
   "hollowCount": 0,
   "coveredKeys": [
@@ -12,6 +12,7 @@
     "DELETE /applications/{id} 200",
     "DELETE /auth/sessions/{id} 200",
     "DELETE /config/{key} 200",
+    "DELETE /employee-desk/{employeeId}/favorite 200",
     "DELETE /event-subscriptions/{id} 200",
     "DELETE /executor-packages/{id} 204",
     "DELETE /executors/{id} 204",
@@ -363,6 +364,7 @@
     "PUT /ai/routes 200",
     "PUT /applications/{id} 200",
     "PUT /config 200",
+    "PUT /employee-desk/{employeeId}/favorite 200",
     "PUT /executions/{execId}/artifacts/{name} 201",
     "PUT /mutex-groups/{id} 200",
     "PUT /tasks/{id}/glue 200"
@@ -376,6 +378,7 @@
     "DELETE /auth/sessions/{id} 200",
     "DELETE /capabilities/{id} 200",
     "DELETE /config/{key} 200",
+    "DELETE /employee-desk/{employeeId}/favorite 200",
     "DELETE /event-subscriptions/{id} 200",
     "DELETE /executor-packages/{id} 204",
     "DELETE /executors/{id} 204",
@@ -742,6 +745,7 @@
     "PUT /capability-activation/price 200",
     "PUT /capability-activation/quota 200",
     "PUT /config 200",
+    "PUT /employee-desk/{employeeId}/favorite 200",
     "PUT /executions/{execId}/artifacts/{name} 201",
     "PUT /mutex-groups/{id} 200",
     "PUT /tasks/{id}/glue 200"

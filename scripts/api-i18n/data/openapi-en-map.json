@@ -2511,5 +2511,9 @@
   "true 时返回该员工全部触发器（含已停用，按 enabled DESC）；缺省/false 时只返回 enabled=true（R351 语义）": "When true, return all triggers of the employee (including disabled, ordered by enabled DESC); default/false returns only enabled=true (R351 semantics)",
   "停用定时计划（幂等；不修改 nextRunAt/lastRunAt）": "Disable a scheduled trigger (idempotent; does not change nextRunAt/lastRunAt)",
   "启用定时计划（幂等；重算 nextRunAt；非法 cron 409）": "Enable a scheduled trigger (idempotent; recomputes nextRunAt; invalid cron returns 409)",
-  "立即运行一次定时计划（不推进调度拍，不改 nextRunAt/lastRunAt）": "Run a scheduled trigger immediately (does not advance the schedule tick or change nextRunAt/lastRunAt)"
+  "立即运行一次定时计划（不推进调度拍，不改 nextRunAt/lastRunAt）": "Run a scheduled trigger immediately (does not advance the schedule tick or change nextRunAt/lastRunAt)",
+  "当前用户是否收藏该员工（个人偏好，不是授权）": "Whether the current user has favorited this employee (personal preference, not a grant)",
+  "操作后的收藏状态：true=已收藏 / false=未收藏": "Favorite state after the action: true = favorited / false = not favorited",
+  "收藏员工（幂等）": "Favorite an employee (idempotent)",
+  "取消收藏员工（幂等）": "Unfavorite an employee (idempotent)"
 }

@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 377 个操作，覆盖 326 个路径。
+共 379 个操作，覆盖 327 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1609,6 +1609,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
 | GET | `/employee-desk` | 我的可用员工列表 |
 | POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
+| DELETE | `/employee-desk/{employeeId}/favorite` | 取消收藏员工（幂等） |
+| PUT | `/employee-desk/{employeeId}/favorite` | 收藏员工（幂等） |
 | GET | `/employee-desk/{employeeId}/sessions` | 我的该员工会话历史 |
 | POST | `/employee-desk/{employeeId}/sessions` | 以员工身份发起会话 |
 | GET | `/employee-desk/access-requests` | 我的员工授权申请列表 |

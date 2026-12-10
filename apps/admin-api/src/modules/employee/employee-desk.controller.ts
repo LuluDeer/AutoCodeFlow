@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Optional,
   Param,
   Post,
+  Put,
   Query,
   UseGuards,
 } from "@nestjs/common";
@@ -24,6 +26,7 @@ import { UserRole } from "../users/entities/user.entity";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeDeskService } from "./employee-desk.service";
 import { EmployeeGrantRequestService } from "./employee-grant-request.service";
+import { EmployeeFavoriteResponseDto } from "./dto/employee-favorite.dto";
 import {
   EmployeeDeskListDto,
   EmployeeDeskListQueryDto,
@@ -87,6 +90,26 @@ export class EmployeeDeskController {
       pageSize: query.pageSize,
       q: query.q,
     });
+  }
+
+  @Put(":employeeId/favorite")
+  @ApiOperation({ summary: "收藏员工（幂等）" })
+  @ApiOkResponse({ type: EmployeeFavoriteResponseDto })
+  favorite(
+    @Param("employeeId", ParseUuidShapePipe) employeeId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.desk.favorite(employeeId, user);
+  }
+
+  @Delete(":employeeId/favorite")
+  @ApiOperation({ summary: "取消收藏员工（幂等）" })
+  @ApiOkResponse({ type: EmployeeFavoriteResponseDto })
+  unfavorite(
+    @Param("employeeId", ParseUuidShapePipe) employeeId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.desk.unfavorite(employeeId, user);
   }
 
   @Get("access-requests")

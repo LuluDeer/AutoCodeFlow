@@ -179,6 +179,8 @@ export function useEmployeeDesk({ onStarted, onRefresh, failureMessage }: UseEmp
     error,
     historySessions,
     historyState,
+    /** R353：收藏/授权变更后由页面主动重拉 desk（收藏优先排序 + favorite 即时反映）。 */
+    refreshDesk: fetchDesk,
     selectEmployee,
     exitEmployee,
     clearDraft,

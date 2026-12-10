@@ -105,8 +105,10 @@
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| GET | `/employee-desk` | JWT | 我的可用员工（published 员工 + published 版本 + active 授权 + `E∩G` 非空；`lastActiveAt DESC NULLS LAST`；默认 50 上限 100） |
-| GET | `/employee-desk/directory` | JWT | 已发布员工目录（published 员工 + current version published；`q` 按员工名/岗位大小写不敏感子串过滤（trim 后空串=不过滤，分页/总数为过滤后）；每行 `grantState=granted\|pending\|none` + `pendingRequestId`；默认 20 上限 100；只读本人 grant/申请） |
+| GET | `/employee-desk` | JWT | 我的可用员工（published 员工 + published 版本 + active 授权 + `E∩G` 非空；行含 `favorite`；排序 `favorite DESC, lastActiveAt DESC NULLS LAST, name ASC`；默认 50 上限 100） |
+| GET | `/employee-desk/directory` | JWT | 已发布员工目录（published 员工 + current version published；`q` 按员工名/岗位大小写不敏感子串过滤（trim 后空串=不过滤，分页/总数为过滤后）；每行 `grantState=granted\|pending\|none` + `pendingRequestId` + `favorite`；排序 `favorite DESC, name ASC`；默认 20 上限 100；只读本人 grant/申请） |
+| PUT | `/employee-desk/:employeeId/favorite` | JWT | 收藏员工（幂等 `INSERT ... ON CONFLICT DO NOTHING`；员工不存在 404 `EMPLOYEE_NOT_FOUND` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；200 `{employeeId,favorite:true}`） |
+| DELETE | `/employee-desk/:employeeId/favorite` | JWT | 取消收藏（幂等；员工不存在 404 `EMPLOYEE_NOT_FOUND` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；200 `{employeeId,favorite:false}`） |
 | POST | `/employee-desk/:employeeId/access-requests` | JWT | 申请开通员工授权（`{reason? ≤500}`；未发布 409 `EMPLOYEE_NOT_PUBLISHED` / 已有 active grant 409 `EMPLOYEE_GRANT_ALREADY_ACTIVE` / 已有 pending 409 `EMPLOYEE_GRANT_REQUEST_PENDING`；成功 201 `{id,status:'pending',requestedAt}` + 审计 `employee.grant.request.create`） |
 | GET | `/employee-desk/access-requests` | JWT | 我的员工授权申请列表（含 `employeeName/status/reason/requestedAt/decidedAt/decisionNote`；默认 20 上限 100） |
 | POST | `/employee-desk/:employeeId/sessions` | JWT | 以员工身份开会话（11 步闸门：发布/版本/授权/能力交集；失败按 `EMPLOYEE_NOT_PUBLISHED` 409、`EMPLOYEE_GRANT_MISSING` 403、`EMPLOYEE_NO_EFFECTIVE_CAPABILITY` 403 等码返回） |

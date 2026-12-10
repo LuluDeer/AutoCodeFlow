@@ -95,6 +95,9 @@ export class EmployeeDirectoryItemDto {
       "当前用户该员工 pending 申请 id；grantState != pending 时为 null",
   })
   pendingRequestId: string | null;
+
+  @ApiProperty({ description: "当前用户是否收藏该员工（个人偏好，不是授权）" })
+  favorite: boolean;
 }
 
 /** 目录列表信封：与工位同款裸四键。 */

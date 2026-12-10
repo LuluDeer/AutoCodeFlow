@@ -2320,6 +2320,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-desk/{employeeId}/favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 收藏员工（幂等） */
+        put: operations["EmployeeDeskController_favorite"];
+        post?: never;
+        /** 取消收藏员工（幂等） */
+        delete: operations["EmployeeDeskController_unfavorite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-desk/{employeeId}/sessions": {
         parameters: {
             query?: never;
@@ -8764,6 +8782,8 @@ export interface components {
             currentVersion: components["schemas"]["EmployeeDeskCurrentVersionDto"];
             /** @description 员工 ID（uuid） */
             employeeId: string;
+            /** @description 当前用户是否收藏该员工（个人偏好，不是授权） */
+            favorite: boolean;
             grant: components["schemas"]["EmployeeDeskGrantRefDto"];
             /** Format: date-time */
             lastActiveAt?: string | null;
@@ -8853,6 +8873,8 @@ export interface components {
             currentVersion: components["schemas"]["EmployeeDeskCurrentVersionDto"];
             /** @description 员工 ID（uuid） */
             employeeId: string;
+            /** @description 当前用户是否收藏该员工（个人偏好，不是授权） */
+            favorite: boolean;
             /**
              * @description 当前用户对该员工的状态：已授权 / 待审批 / 可申请
              * @enum {string}
@@ -8870,6 +8892,12 @@ export interface components {
             page: number;
             pageSize: number;
             total: number;
+        };
+        EmployeeFavoriteResponseDto: {
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /** @description 操作后的收藏状态：true=已收藏 / false=未收藏 */
+            favorite: boolean;
         };
         EmployeeGrantRequestApproveResponseDto: {
             /** Format: date-time */
@@ -17042,6 +17070,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeGrantRequestResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_favorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeFavoriteResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_unfavorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeFavoriteResponseDto"];
                 };
             };
         };
