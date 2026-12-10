@@ -122,6 +122,7 @@
 | [metrics-health-collect.md](plan/metrics-health-collect.md) | 健康度采集入口（一条命令跑三指标） |
 | [digital-employee-program.md](plan/digital-employee-program.md) | 数字员工专项规划：定位、领域模型、分阶段计划与待定边界 |
 | [digital-employee-phase0-tasks.md](plan/digital-employee-phase0-tasks.md) | 数字员工 Phase 0 任务书：切片 A/B/C/D 划分、文件边界与验收清单 |
+| [contract-closure-v1.md](plan/contract-closure-v1.md) | 契约收口：MCP 审批 scope 透传 + API 文档中文化 |
 | [plan/rounds/](plan/rounds/README.md) | 历史轮次记录与里程碑复盘 |
 
 ### 2.7 归档区

@@ -32,7 +32,7 @@ export class AgentGrantInventoryQueryDto {
     default: 1,
     minimum: PAGE_MIN,
     maximum: PAGE_MAX,
-    description: "Page number, 1-based.",
+    description: "页码，从 1 开始。",
   })
   @IsOptional()
   @Type(() => Number)
@@ -45,7 +45,7 @@ export class AgentGrantInventoryQueryDto {
     default: 20,
     minimum: PAGE_SIZE_MIN,
     maximum: PAGE_SIZE_MAX,
-    description: "Page size (items per page).",
+    description: "每页条数（每页条目数）。",
   })
   @IsOptional()
   @Type(() => Number)
@@ -57,7 +57,7 @@ export class AgentGrantInventoryQueryDto {
   @ApiPropertyOptional({
     maxLength: USERNAME_MAX,
     description:
-      "Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing.",
+      "按会话属主过滤。匹配 agent_sessions.createdBy = 'user:' + username；输入若带 'user:' 前缀会先剥离再重新拼接。",
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
@@ -67,7 +67,7 @@ export class AgentGrantInventoryQueryDto {
 
   @ApiPropertyOptional({
     maxLength: TOOL_NAME_MAX,
-    description: "Exact match on the approved tool name.",
+    description: "按已批准的工具名精确匹配。",
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
@@ -78,7 +78,7 @@ export class AgentGrantInventoryQueryDto {
   @ApiPropertyOptional({
     enum: ["current", "stale", "unknown"],
     description:
-      "Filter items by derived policy state. Only items and the unpaged total follow this filter; the summary block always counts the full active set (owner/toolName only).",
+      "按推导出的策略状态过滤条目。仅条目与未分页总数遵循此过滤；汇总块始终统计完整活跃集合（仅按属主/工具名）。",
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
@@ -98,7 +98,7 @@ export class AgentGrantInventoryExportQueryDto {
   @ApiPropertyOptional({
     maxLength: USERNAME_MAX,
     description:
-      "Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing.",
+      "按会话属主过滤。匹配 agent_sessions.createdBy = 'user:' + username；输入若带 'user:' 前缀会先剥离再重新拼接。",
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
@@ -108,7 +108,7 @@ export class AgentGrantInventoryExportQueryDto {
 
   @ApiPropertyOptional({
     maxLength: TOOL_NAME_MAX,
-    description: "Exact match on the approved tool name.",
+    description: "按已批准的工具名精确匹配。",
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
@@ -119,7 +119,7 @@ export class AgentGrantInventoryExportQueryDto {
   @ApiPropertyOptional({
     enum: ["current", "stale", "unknown"],
     description:
-      "Filter exported items by derived policy state. The same whitelist of active session grants is exported; no pagination applies.",
+      "按推导出的策略状态过滤导出条目。导出的仍是同一份活跃会话级授权白名单；不应用分页。",
   })
   @IsOptional()
   @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
@@ -130,61 +130,60 @@ export class AgentGrantInventoryExportQueryDto {
 /** One active session grant, whitelist-projected. */
 export class AgentGrantInventoryItemDto {
   @ApiProperty({
-    description: "Session id (inner-joined; orphan grants are excluded).",
+    description: "会话 ID（内连接；孤立授权被排除）。",
   })
   sessionId: string;
 
   @ApiProperty({
     nullable: true,
-    description: "Session title, nullable when unset.",
+    description: "会话标题，未设置时为 null。",
   })
   sessionTitle: string | null;
 
   @ApiProperty({
     nullable: true,
-    description: "Session owner as stored, e.g. 'user:alice' (not truncated).",
+    description: "按存储原样返回的会话属主，例如 'user:alice'（不截断）。",
   })
   sessionCreatedBy: string | null;
 
   @ApiProperty({
-    description: "Deterministic approval key (aprs-... derived session grant).",
+    description: "确定性的审批键（aprs-... 派生的会话级授权）。",
   })
   approvalKey: string;
 
-  @ApiProperty({ description: "Approved tool name." })
+  @ApiProperty({ description: "已批准的工具名。" })
   toolName: string;
 
   @ApiProperty({
     nullable: true,
-    description: "Who decided the grant (JWT sub / username).",
+    description: "审批该授权的操作者（JWT sub / 用户名）。",
   })
   decidedBy: string | null;
 
   @ApiProperty({
     nullable: true,
-    description: "Decision timestamp (ISO-8601), nullable for legacy rows.",
+    description: "审批时间戳（ISO-8601），存量行可为 null。",
   })
   decidedAt: Date | null;
 
   @ApiProperty({
     nullable: true,
-    description: "Grant expiry timestamp (ISO-8601).",
+    description: "授权过期时间戳（ISO-8601）。",
   })
   expiresAt: Date | null;
 
-  @ApiProperty({ description: "Row creation timestamp (ISO-8601)." })
+  @ApiProperty({ description: "行创建时间戳（ISO-8601）。" })
   createdAt: Date;
 
   @ApiProperty({
     enum: ["current", "stale", "unknown"],
-    description:
-      "Policy state derived from row fingerprint vs current policy fingerprint.",
+    description: "由行指纹与当前策略指纹对比推导出的策略状态。",
   })
   policyState: "current" | "stale" | "unknown";
 
   @ApiProperty({
     nullable: true,
-    description: "Usable flag; null when the policy snapshot is unavailable.",
+    description: "可用标记；策略快照不可用时为 null。",
   })
   usable: boolean | null;
 }
@@ -192,28 +191,26 @@ export class AgentGrantInventoryItemDto {
 /** Policy-state totals over the same filter conditions, independent of pagination. */
 export class AgentGrantInventorySummaryDto {
   @ApiProperty({
-    description: "Total active session grants matching the filters.",
+    description: "匹配过滤条件的活跃会话级授权总数。",
   })
   total: number;
 
   @ApiProperty({
-    description: "Grants whose fingerprint matches the current policy.",
+    description: "指纹与当前策略一致的授权数。",
   })
   current: number;
 
   @ApiProperty({
-    description:
-      "Grants whose fingerprint differs from (or predates) the current policy.",
+    description: "指纹与当前策略不一致（或早于当前策略）的授权数。",
   })
   stale: number;
 
   @ApiProperty({
-    description:
-      "Grants that cannot be classified (snapshot unavailable); otherwise 0.",
+    description: "无法归类的授权数（快照不可用）；否则为 0。",
   })
   unknown: number;
 
-  @ApiProperty({ description: "Active grants expiring within the next 24h." })
+  @ApiProperty({ description: "未来 24 小时内到期的活跃授权数。" })
   expiringSoon: number;
 }
 
@@ -224,14 +221,14 @@ export class AgentGrantInventoryResponseDto {
 
   @ApiProperty({
     description:
-      "Filtered total (unpaged); follows the policyState filter, so it can differ from summary.total.",
+      "过滤后的总数（未分页）；遵循 policyState 过滤，因此可能不同于 summary.total。",
   })
   total: number;
 
-  @ApiProperty({ description: "Echoed page number." })
+  @ApiProperty({ description: "回显的页码。" })
   page: number;
 
-  @ApiProperty({ description: "Echoed page size." })
+  @ApiProperty({ description: "回显的每页条数。" })
   pageSize: number;
 
   @ApiProperty({ type: AgentGrantInventorySummaryDto })

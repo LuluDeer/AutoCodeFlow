@@ -49,8 +49,7 @@ export class AgentSessionGrantRevocationDto {
 
   @ApiProperty({
     nullable: true,
-    description:
-      "Optional reason recorded at revoke time; null when the legacy audit row does not record one",
+    description: "撤销时记录的可选原因；历史审计行未记录时为 null",
   })
   reason: string | null;
 }

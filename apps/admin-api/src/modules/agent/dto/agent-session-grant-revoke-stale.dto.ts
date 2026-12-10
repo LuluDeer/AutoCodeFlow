@@ -9,22 +9,21 @@ import { ApiProperty } from "@nestjs/swagger";
  */
 export class AgentSessionGrantRevokeStaleRowDto {
   @ApiProperty({
-    description:
-      "Business key of the revoked session-scoped grant (aprs- prefix)",
+    description: "被撤销的会话级授权业务键（aprs- 前缀）",
   })
   approvalKey: string;
 
-  @ApiProperty({ description: "Name of the tool this grant applied to" })
+  @ApiProperty({ description: "该授权所适用的工具名" })
   toolName: string;
 
   @ApiProperty({
-    description: "Username of the admin who performed the revoke",
+    description: "执行本次撤销的管理员用户名",
   })
   revokedBy: string;
 
   @ApiProperty({
     format: "date-time",
-    description: "Revoke timestamp (ISO 8601)",
+    description: "撤销时间戳（ISO 8601）",
   })
   revokedAt: Date;
 }
@@ -40,35 +39,34 @@ export class AgentSessionGrantRevokeStaleRowDto {
  */
 export class AgentSessionGrantRevokeStaleResponseDto {
   @ApiProperty({
-    description: "Number of grants successfully revoked in this batch",
+    description: "本次批量成功撤销的授权数",
   })
   revokedCount: number;
 
-  @ApiProperty({ description: "Number of grants skipped in this batch" })
+  @ApiProperty({ description: "本次批量跳过的授权数" })
   skippedCount: number;
 
   @ApiProperty({
     type: [AgentSessionGrantRevokeStaleRowDto],
-    description: "Snapshot list of the grants revoked in this batch",
+    description: "本次批量被撤销授权的快照列表",
   })
   revoked: AgentSessionGrantRevokeStaleRowDto[];
 
   @ApiProperty({
     type: [String],
-    description:
-      "Business keys of the grants that were not revoked (concurrent loser / non-revocable / missing on read-back)",
+    description: "未撤销授权的业务键（并发输家 / 不可撤销 / 回读缺失）",
   })
   skipped: string[];
 
   @ApiProperty({
     description:
-      "Whether all revokes were written to the general audit log; false still means the revokes took effect (audit is best-effort)",
+      "全部撤销是否已写入通用审计日志；false 仍表示撤销已生效（审计为尽力而为）",
   })
   auditRecorded: boolean;
 
   @ApiProperty({
     type: [String],
-    description: "Business keys of the grants whose audit write failed",
+    description: "审计写入失败的授权业务键",
   })
   auditFailures: string[];
 }

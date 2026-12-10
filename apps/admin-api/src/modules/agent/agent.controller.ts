@@ -1132,7 +1132,9 @@ export class AgentController {
   async denyApproval(
     @Param("id") id: string,
     @Param("approvalKey") approvalKey: string,
+    // R349：仅为 MCP ↔ DTO 对账与 grant 同形保留可选 body；deny 语义忽略 scope。
     @CurrentUser() user: AuthUser,
+    @Body() _body?: AgentApprovalGrantDto,
   ) {
     return this.decideApproval(id, approvalKey, "denied", user);
   }

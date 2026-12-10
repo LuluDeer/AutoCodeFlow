@@ -2945,27 +2945,17 @@ describe("turnaround tools", () => {
     );
   });
 
-  it("decide_agent_approval POSTs /grant or /deny without a body (no note — API has no @Body)", async () => {
+  it("decide_agent_approval：scope 进 grant body，无 scope 发 {}，deny 无 body（no note）", async () => {
     expect(annotations.get("decide_agent_approval")?.destructiveHint).toBe(true);
-    await tools.get("decide_agent_approval")!.handler({
-      sessionId: SESSION_ID,
-      approvalKey: "apr-key-1",
-      decision: "grant",
-    });
-    expect(call).toHaveBeenCalledWith(
-      "POST",
-      `/agent/sessions/${SESSION_ID}/approvals/apr-key-1/grant`,
-    );
-
+    const decide = (args: Record<string, unknown>) =>
+      tools.get("decide_agent_approval")!.handler({ sessionId: SESSION_ID, ...args });
+    await decide({ approvalKey: "apr-key-1", decision: "grant", scope: "once" });
+    expect(call.mock.calls[0]).toEqual(["POST", `/agent/sessions/${SESSION_ID}/approvals/apr-key-1/grant`, { scope: "once" }]);
     call.mockClear();
-    await tools.get("decide_agent_approval")!.handler({
-      sessionId: SESSION_ID,
-      approvalKey: "apr-key-2",
-      decision: "deny",
-    });
-    expect(call.mock.calls[0]).toEqual([
-      "POST",
-      `/agent/sessions/${SESSION_ID}/approvals/apr-key-2/deny`,
-    ]);
+    await decide({ approvalKey: "apr-key-2", decision: "grant" });
+    expect(call.mock.calls[0]).toEqual(["POST", `/agent/sessions/${SESSION_ID}/approvals/apr-key-2/grant`, {}]);
+    call.mockClear();
+    await decide({ approvalKey: "apr-key-3", decision: "deny", scope: "once" });
+    expect(call.mock.calls[0]).toEqual(["POST", `/agent/sessions/${SESSION_ID}/approvals/apr-key-3/deny`]);
   });
 });

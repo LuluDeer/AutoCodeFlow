@@ -9,18 +9,18 @@
  *    ⇒ 4001–8000 字符的消息在 MCP 侧校验通过、发到后端**必 400**，
  *    agent 白跑一次往返且拿到的是一条通用的 VALIDATION_FAILED。
  *
- * 2. `decide_agent_approval.note` 曾在工具 schema 里声明、并在有值时 POST
- *    `{ note }`；而 `AgentController.grantApproval` / `denyApproval`
- *    （apps/admin-api/src/modules/agent/agent.controller.ts:969 / :983）**没有
- *    `@Body()` 参数**，NestJS 直接忽略请求体。
- *    ⇒ 管理员填的拒绝/批准理由被静默丢弃（审计里只剩 decidedBy）。
+ * 2. `decide_agent_approval.note` 曾是幽灵参数：schema 声明、有值时 POST
+ *    `{ note }`，而旧版 `/grant` / `/deny` 没有 `@Body()`，NestJS 直接忽略
+ *    请求体 ⇒ 理由被静默丢弃（审计里只剩 decidedBy）。R349 起 `/grant` 接收
+ *    `AgentApprovalGrantDto.scope`（once|session），`/deny` 仍不接收 scope；
+ *    schema 只保留 `scope`，不得把 `note` 加回来。
  *
  * 为什么用「走一遍 SDK 的 z.object(schema).parse」而不是直接把 args 塞 handler：
  * MCP SDK 注册时把 shape 归一成 `z.object(shape)`，zod 默认 **strip** 未声明键。
  * 直接塞 handler 会让「schema 没声明但 handler 收得到」这种形态永远绿。
  *
  * 反证（已实测）：把 `textWithin(4000)` 改回 `8000` ⇒ 用例 1 红；
- * 把 `note` 加回 schema ⇒ 用例 3/4 红。
+ * 把 `note` 加回 schema 或删掉 `scope` ⇒ 用例 3/4 红。
  */
 import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
@@ -81,31 +81,41 @@ describe("agent 工具 ↔ admin-api DTO 契约（Round 20 task-80）", () => {
     });
   });
 
-  it("decide_agent_approval 不得声明后端不接受的 note（/grant /deny 无 @Body）", () => {
+  it("decide_agent_approval schema 含 scope 枚举（once|session）、无 note", () => {
     const { tools } = setup();
     const tool = tools.get("decide_agent_approval")!;
     expect(tool).toBeTruthy();
-    expect(Object.keys(tool.schema).sort()).toEqual(["approvalKey", "decision", "sessionId"]);
+    expect(Object.keys(tool.schema).sort()).toEqual([
+      "approvalKey",
+      "decision",
+      "scope",
+      "sessionId",
+    ]);
+    expect(tool.schema).not.toHaveProperty("note");
+    expect(tool.schema.scope.safeParse("once").success).toBe(true);
+    expect(tool.schema.scope.safeParse("session").success).toBe(true);
+    expect(tool.schema.scope.safeParse("always").success).toBe(false);
+    expect(tool.schema.scope.safeParse(undefined).success).toBe(true);
   });
 
-  it("decide_agent_approval 的 grant / deny 均不发送请求体（note 若被传也会被 strip）", async () => {
+  it("decide_agent_approval：scope:'once' grant 发 {scope}；无 scope grant 发 {}；deny 无 body", async () => {
     const { tools, call } = setup();
     const tool = tools.get("decide_agent_approval")!;
 
-    // 旧客户端可能仍带 note —— schema 未声明时 zod strip，handler 收到的 body 必须是 undefined。
+    // 旧客户端可能仍带 note —— schema 未声明时 zod strip，不得混进 grant body。
     await tool.handler(
       parse(tool, {
         sessionId: SESSION_ID,
         approvalKey: "apr-key-1",
         decision: "grant",
+        scope: "once",
         note: "Approved in change window",
       }),
     );
-    // 只发两个实参（无 body）—— 用 mock.calls 断言，避免 toHaveBeenCalledWith 的
-    // 尾参 undefined 匹配差异（vitest 与 jest 在此不一致）。
     expect(call.mock.calls[0]).toEqual([
       "POST",
       `/agent/sessions/${SESSION_ID}/approvals/apr-key-1/grant`,
+      { scope: "once" },
     ]);
 
     call.mockClear();
@@ -113,13 +123,29 @@ describe("agent 工具 ↔ admin-api DTO 契约（Round 20 task-80）", () => {
       parse(tool, {
         sessionId: SESSION_ID,
         approvalKey: "apr-key-2",
+        decision: "grant",
+      }),
+    );
+    expect(call.mock.calls[0]).toEqual([
+      "POST",
+      `/agent/sessions/${SESSION_ID}/approvals/apr-key-2/grant`,
+      {},
+    ]);
+
+    call.mockClear();
+    // deny 即便误传 scope 也不得随请求发出（无第三实参 = 无 body）。
+    await tool.handler(
+      parse(tool, {
+        sessionId: SESSION_ID,
+        approvalKey: "apr-key-3",
         decision: "deny",
+        scope: "once",
         note: "no",
       }),
     );
     expect(call.mock.calls[0]).toEqual([
       "POST",
-      `/agent/sessions/${SESSION_ID}/approvals/apr-key-2/deny`,
+      `/agent/sessions/${SESSION_ID}/approvals/apr-key-3/deny`,
     ]);
   });
 });

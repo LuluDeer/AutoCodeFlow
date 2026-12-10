@@ -1477,8 +1477,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/agent/approvals/pending` | 列出待我审批单（含总数、截断与降级标记） |
 | GET | `/agent/budget` | 获取生效的 Agent 预算设置 |
 | POST | `/agent/executions/{execId}/confirm` | 显式确认执行已被业务确认（北极星 business_confirmed 事件源） |
-| GET | `/agent/grants` | List active session-level approval grants (global, read-only) |
-| GET | `/agent/grants/export` | Export active session-level approval grants as CSV (global, read-only) |
+| GET | `/agent/grants` | 列出活跃的会话级审批授权（全局，只读） |
+| GET | `/agent/grants/export` | 导出活跃的会话级审批授权为 CSV（全局，只读） |
 | GET | `/agent/inbox/counts` | 收件箱各项计数（读不到时为 null，绝不伪装成 0） |
 | GET | `/agent/north-star/metrics` | 北极星双口径周报（严格 business_confirmed + 代理值，绝不混用） |
 | GET | `/agent/policy/snapshot` | 读取当前审批策略快照（布尔开关 + 同源策略指纹） |

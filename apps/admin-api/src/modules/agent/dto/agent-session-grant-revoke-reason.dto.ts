@@ -16,7 +16,7 @@ import { IsOptional, IsString, MaxLength } from "class-validator";
 export class AgentSessionGrantRevokeDto {
   @ApiPropertyOptional({
     description:
-      "Optional reason for revoking the session-scoped grant (1..200 chars after trim); omitted or blank means no reason recorded",
+      "撤销会话级授权的可选原因（trim 后 1..200 字符）；省略或留空表示不记录原因",
     maxLength: 200,
     example: "Policy changed; re-approval required",
   })
@@ -35,7 +35,7 @@ export class AgentSessionGrantRevokeDto {
 export class AgentSessionGrantRevokeStaleRequestDto {
   @ApiPropertyOptional({
     description:
-      "Optional reason recorded for every grant revoked in this batch (1..200 chars after trim); omitted or blank means no reason recorded",
+      "本次批量中每一条被撤授权记录的可选原因（trim 后 1..200 字符）；省略或留空表示不记录原因",
     maxLength: 200,
     example: "Policy changed; re-approval required",
   })

@@ -338,7 +338,7 @@ export class ExecutorController extends ExecutorBindingApiBase {
   @ApiCreatedResponse({
     type: ExecutorRegisterResponseDto,
     description:
-      "Registered；含 perExecutorToken/tokenHash 回调凭据与 protocolCompliant 协议门禁读数",
+      "已注册；含 perExecutorToken/tokenHash 回调凭据与 protocolCompliant 协议门禁读数",
   })
   async register(
     @Body()

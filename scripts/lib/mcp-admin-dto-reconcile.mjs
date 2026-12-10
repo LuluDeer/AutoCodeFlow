@@ -1131,7 +1131,7 @@ export function parseControllerMethods(rawText) {
     const end = findBalanced(text, j);
     if (end < 0) continue;
     const params = text.slice(j + 1, end);
-    const bodyM = /@Body\(\)\s*[A-Za-z0-9_$]+\s*:\s*([A-Za-z0-9_$.]+)/.exec(params);
+    const bodyM = /@Body\(\)\s*[A-Za-z0-9_$]+\s*\??\s*:\s*([A-Za-z0-9_$.]+)/.exec(params);
     // R23/task-94：query 面的**名称集合**来自方法签名本身（不是 @ApiQuery 文档装饰器，
     // 那是 Swagger 元数据，删掉不影响运行期接收）。`@Query("x")` 与 `@Query() dto: Dto`
     // 两种形态都要认；`@Param("x")` 用于把路径参数从 ghost 判据里排除。

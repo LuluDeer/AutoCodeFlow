@@ -65,9 +65,9 @@ export class AgentGrantInventoryController {
 
   @Get("grants")
   @ApiOperation({
-    summary: "List active session-level approval grants (global, read-only)",
+    summary: "列出活跃的会话级审批授权（全局，只读）",
     description:
-      "Returns active session grants (scope=session, granted, not expired, not revoked) joined to their sessions, paginated and sorted by expiry then approval key. The optional policyState query filters items and the unpaged total only; the summary block always counts the full active set by owner/toolName and never follows that filter. Policy snapshot unavailable => every item is unknown/usable=null and the summary reports unknown=total; the endpoint still responds 200.",
+      "返回活跃的会话级授权（scope=session、已批准、未过期、未撤销）及其关联会话，分页并按到期时间、审批键排序。可选的 policyState 查询仅过滤条目与未分页总数；汇总块始终按属主/工具名统计完整活跃集合，从不遵循该过滤。策略快照不可用时，每个条目的状态为 unknown、usable=null，汇总报告 unknown=total；端点仍返回 200。",
   })
   @ApiOkResponse({ type: AgentGrantInventoryResponseDto })
   async listGrants(
@@ -78,16 +78,14 @@ export class AgentGrantInventoryController {
 
   @Get("grants/export")
   @ApiOkResponse({
-    description:
-      "CSV attachment of the current filter's full active grants (max 10 000 rows).",
+    description: "当前筛选条件下全部活跃授权的 CSV 附件（最多 10 000 行）。",
     content: { "text/csv": { schema: { type: "string" } } },
   })
   @Roles(UserRole.ADMIN)
   @ApiOperation({
-    summary:
-      "Export active session-level approval grants as CSV (global, read-only)",
+    summary: "导出活跃的会话级审批授权为 CSV（全局，只读）",
     description:
-      "Downloads the same active session grants as GET /agent/grants, without pagination, filtered by owner/toolName/policyState. Whitelist-projected columns only; capped at 10 000 rows with a trailing truncation marker when exceeded.",
+      "下载与 GET /agent/grants 相同的活跃会话级授权，不分页，按属主/工具名/策略状态过滤。仅导出白名单投影列；超过 10 000 行时封顶并附加截断标记。",
   })
   async exportGrantsCsv(
     @Query() query: AgentGrantInventoryExportQueryDto,

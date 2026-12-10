@@ -207,8 +207,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List active session-level approval grants (global, read-only)
-         * @description Returns active session grants (scope=session, granted, not expired, not revoked) joined to their sessions, paginated and sorted by expiry then approval key. The optional policyState query filters items and the unpaged total only; the summary block always counts the full active set by owner/toolName and never follows that filter. Policy snapshot unavailable => every item is unknown/usable=null and the summary reports unknown=total; the endpoint still responds 200.
+         * 列出活跃的会话级审批授权（全局，只读）
+         * @description 返回活跃的会话级授权（scope=session、已批准、未过期、未撤销）及其关联会话，分页并按到期时间、审批键排序。可选的 policyState 查询仅过滤条目与未分页总数；汇总块始终按属主/工具名统计完整活跃集合，从不遵循该过滤。策略快照不可用时，每个条目的状态为 unknown、usable=null，汇总报告 unknown=total；端点仍返回 200。
          */
         get: operations["AgentGrantInventoryController_listGrants"];
         put?: never;
@@ -227,8 +227,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Export active session-level approval grants as CSV (global, read-only)
-         * @description Downloads the same active session grants as GET /agent/grants, without pagination, filtered by owner/toolName/policyState. Whitelist-projected columns only; capped at 10 000 rows with a trailing truncation marker when exceeded.
+         * 导出活跃的会话级审批授权为 CSV（全局，只读）
+         * @description 下载与 GET /agent/grants 相同的活跃会话级授权，不分页，按属主/工具名/策略状态过滤。仅导出白名单投影列；超过 10 000 行时封顶并附加截断标记。
          */
         get: operations["AgentGrantInventoryController_exportGrantsCsv"];
         put?: never;
@@ -916,7 +916,7 @@ export interface paths {
         put?: never;
         /**
          * Alertmanager v2 Webhook 接收端
-         * @description 入站 Alertmanager v2 告警回调。HMAC-SHA256 over `${timestamp}.${rawBody}`，需携带 X-AutoCodeFlow-Timestamp 与 X-Hub-Signature-256 头（secret = ALERT_WEBHOOK_SECRET，未配置时 503）。alerts[] 为空数组返回 400。
+         * @description 入站 Alertmanager v2 告警回调。对 `${timestamp}.${rawBody}` 计算 HMAC-SHA256，需携带 X-AutoCodeFlow-Timestamp 与 X-Hub-Signature-256 头（secret = ALERT_WEBHOOK_SECRET，未配置时 503）。alerts[] 为空数组返回 400。
          */
         post: operations["AlertsController_webhook"];
         delete?: never;
@@ -6042,61 +6042,61 @@ export interface components {
             targetAgentSessionId?: string;
         };
         AgentGrantInventoryItemDto: {
-            /** @description Deterministic approval key (aprs-... derived session grant). */
+            /** @description 确定性的审批键（aprs-... 派生的会话级授权）。 */
             approvalKey: string;
             /**
              * Format: date-time
-             * @description Row creation timestamp (ISO-8601).
+             * @description 行创建时间戳（ISO-8601）。
              */
             createdAt: string;
             /**
              * Format: date-time
-             * @description Decision timestamp (ISO-8601), nullable for legacy rows.
+             * @description 审批时间戳（ISO-8601），存量行可为 null。
              */
             decidedAt: string | null;
-            /** @description Who decided the grant (JWT sub / username). */
+            /** @description 审批该授权的操作者（JWT sub / 用户名）。 */
             decidedBy: string | null;
             /**
              * Format: date-time
-             * @description Grant expiry timestamp (ISO-8601).
+             * @description 授权过期时间戳（ISO-8601）。
              */
             expiresAt: string | null;
             /**
-             * @description Policy state derived from row fingerprint vs current policy fingerprint.
+             * @description 由行指纹与当前策略指纹对比推导出的策略状态。
              * @enum {string}
              */
             policyState: "current" | "stale" | "unknown";
-            /** @description Session owner as stored, e.g. 'user:alice' (not truncated). */
+            /** @description 按存储原样返回的会话属主，例如 'user:alice'（不截断）。 */
             sessionCreatedBy: string | null;
-            /** @description Session id (inner-joined; orphan grants are excluded). */
+            /** @description 会话 ID（内连接；孤立授权被排除）。 */
             sessionId: string;
-            /** @description Session title, nullable when unset. */
+            /** @description 会话标题，未设置时为 null。 */
             sessionTitle: string | null;
-            /** @description Approved tool name. */
+            /** @description 已批准的工具名。 */
             toolName: string;
-            /** @description Usable flag; null when the policy snapshot is unavailable. */
+            /** @description 可用标记；策略快照不可用时为 null。 */
             usable: boolean | null;
         };
         AgentGrantInventoryResponseDto: {
             items: components["schemas"]["AgentGrantInventoryItemDto"][];
-            /** @description Echoed page number. */
+            /** @description 回显的页码。 */
             page: number;
-            /** @description Echoed page size. */
+            /** @description 回显的每页条数。 */
             pageSize: number;
             summary: components["schemas"]["AgentGrantInventorySummaryDto"];
-            /** @description Filtered total (unpaged); follows the policyState filter, so it can differ from summary.total. */
+            /** @description 过滤后的总数（未分页）；遵循 policyState 过滤，因此可能不同于 summary.total。 */
             total: number;
         };
         AgentGrantInventorySummaryDto: {
-            /** @description Grants whose fingerprint matches the current policy. */
+            /** @description 指纹与当前策略一致的授权数。 */
             current: number;
-            /** @description Active grants expiring within the next 24h. */
+            /** @description 未来 24 小时内到期的活跃授权数。 */
             expiringSoon: number;
-            /** @description Grants whose fingerprint differs from (or predates) the current policy. */
+            /** @description 指纹与当前策略不一致（或早于当前策略）的授权数。 */
             stale: number;
-            /** @description Total active session grants matching the filters. */
+            /** @description 匹配过滤条件的活跃会话级授权总数。 */
             total: number;
-            /** @description Grants that cannot be classified (snapshot unavailable); otherwise 0. */
+            /** @description 无法归类的授权数（快照不可用）；否则为 0。 */
             unknown: number;
         };
         AgentInboxCountsResponseDto: {
@@ -6466,7 +6466,7 @@ export interface components {
             auditId: number;
             /** @description 原批准人（用户名）；NULL = 未知 */
             originalDecidedBy: string | null;
-            /** @description Optional reason recorded at revoke time; null when the legacy audit row does not record one */
+            /** @description 撤销时记录的可选原因；历史审计行未记录时为 null */
             reason: string | null;
             /**
              * Format: date-time
@@ -6485,13 +6485,13 @@ export interface components {
         };
         AgentSessionGrantRevokeDto: {
             /**
-             * @description Optional reason for revoking the session-scoped grant (1..200 chars after trim); omitted or blank means no reason recorded
+             * @description 撤销会话级授权的可选原因（trim 后 1..200 字符）；省略或留空表示不记录原因
              * @example Policy changed; re-approval required
              */
             reason?: string;
         };
         AgentSessionGrantRevokeResponseDto: {
-            /** @description Whether the revoke action was written to the general audit log; false still means the revoke took effect (audit is best-effort) */
+            /** @description 撤销动作是否已写入通用审计日志；false 仍表示撤销已生效（审计为尽力而为） */
             auditRecorded: boolean;
             /** @description 被撤销的会话级授权快照；成功时返回 */
             grant?: components["schemas"]["AgentSessionGrantRevokedDto"];
@@ -6500,36 +6500,36 @@ export interface components {
         };
         AgentSessionGrantRevokeStaleRequestDto: {
             /**
-             * @description Optional reason recorded for every grant revoked in this batch (1..200 chars after trim); omitted or blank means no reason recorded
+             * @description 本次批量中每一条被撤授权记录的可选原因（trim 后 1..200 字符）；省略或留空表示不记录原因
              * @example Policy changed; re-approval required
              */
             reason?: string;
         };
         AgentSessionGrantRevokeStaleResponseDto: {
-            /** @description Business keys of the grants whose audit write failed */
+            /** @description 审计写入失败的授权业务键 */
             auditFailures: string[];
-            /** @description Whether all revokes were written to the general audit log; false still means the revokes took effect (audit is best-effort) */
+            /** @description 全部撤销是否已写入通用审计日志；false 仍表示撤销已生效（审计为尽力而为） */
             auditRecorded: boolean;
-            /** @description Snapshot list of the grants revoked in this batch */
+            /** @description 本次批量被撤销授权的快照列表 */
             revoked: components["schemas"]["AgentSessionGrantRevokeStaleRowDto"][];
-            /** @description Number of grants successfully revoked in this batch */
+            /** @description 本次批量成功撤销的授权数 */
             revokedCount: number;
-            /** @description Business keys of the grants that were not revoked (concurrent loser / non-revocable / missing on read-back) */
+            /** @description 未撤销授权的业务键（并发输家 / 不可撤销 / 回读缺失） */
             skipped: string[];
-            /** @description Number of grants skipped in this batch */
+            /** @description 本次批量跳过的授权数 */
             skippedCount: number;
         };
         AgentSessionGrantRevokeStaleRowDto: {
-            /** @description Business key of the revoked session-scoped grant (aprs- prefix) */
+            /** @description 被撤销的会话级授权业务键（aprs- 前缀） */
             approvalKey: string;
             /**
              * Format: date-time
-             * @description Revoke timestamp (ISO 8601)
+             * @description 撤销时间戳（ISO 8601）
              */
             revokedAt: string;
-            /** @description Username of the admin who performed the revoke */
+            /** @description 执行本次撤销的管理员用户名 */
             revokedBy: string;
-            /** @description Name of the tool this grant applied to */
+            /** @description 该授权所适用的工具名 */
             toolName: string;
         };
         AgentSessionGrantRevokedDto: {
@@ -11228,11 +11228,11 @@ export interface components {
             name: string;
         };
         RegistryNpmPackagesResponseDto: {
-            /** @description Verdaccio 包数组映射（empty = upstream reachable but no packages；上游非 2xx/非 JSON/形状漂移以 502 透出，超时 504） */
+            /** @description Verdaccio 包数组映射（空数组 = 上游可达但无包；上游非 2xx/非 JSON/形状漂移以 502 透出，超时 504） */
             packages: components["schemas"]["RegistryNpmPackageDto"][];
         };
         RegistryPackagesResponseDto: {
-            /** @description Package names parsed from the upstream index (empty = upstream reachable but no packages; 上游非 2xx/超时会以 502/504 透出而非空 200——失败与空态语义分离) */
+            /** @description 从上游索引解析出的包名（空数组 = 上游可达但无包；上游非 2xx/超时以 502/504 透出而非空 200——失败与空态语义分离） */
             packages: string[];
         };
         RegistryUploadResponseDto: {
@@ -12304,7 +12304,7 @@ export interface components {
             webhookSecret?: string | null;
         };
         TaskTemplateResponseDto: {
-            /** @description Coarse category tag (备份/巡检/同步/清理/通知…) rendered as a Tag */
+            /** @description 粗粒度分类标签（备份/巡检/同步/清理/通知…），以标签形式展示 */
             category?: string | null;
             /**
              * @description 合法的 CreateTaskDto 子集（不含 `name`；在实例化时提供）。从此模板实例化任务时用作默认值。
@@ -13542,15 +13542,15 @@ export interface operations {
     AgentGrantInventoryController_listGrants: {
         parameters: {
             query?: {
-                /** @description Page number, 1-based. */
+                /** @description 页码，从 1 开始。 */
                 page?: number;
-                /** @description Page size (items per page). */
+                /** @description 每页条数（每页条目数）。 */
                 pageSize?: number;
-                /** @description Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing. */
+                /** @description 按会话属主过滤。匹配 agent_sessions.createdBy = 'user:' + username；输入若带 'user:' 前缀会先剥离再重新拼接。 */
                 username?: string;
-                /** @description Exact match on the approved tool name. */
+                /** @description 按已批准的工具名精确匹配。 */
                 toolName?: string;
-                /** @description Filter items by derived policy state. Only items and the unpaged total follow this filter; the summary block always counts the full active set (owner/toolName only). */
+                /** @description 按推导出的策略状态过滤条目。仅条目与未分页总数遵循此过滤；汇总块始终统计完整活跃集合（仅按属主/工具名）。 */
                 policyState?: "current" | "stale" | "unknown";
             };
             header?: never;
@@ -13572,11 +13572,11 @@ export interface operations {
     AgentGrantInventoryController_exportGrantsCsv: {
         parameters: {
             query?: {
-                /** @description Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing. */
+                /** @description 按会话属主过滤。匹配 agent_sessions.createdBy = 'user:' + username；输入若带 'user:' 前缀会先剥离再重新拼接。 */
                 username?: string;
-                /** @description Exact match on the approved tool name. */
+                /** @description 按已批准的工具名精确匹配。 */
                 toolName?: string;
-                /** @description Filter exported items by derived policy state. The same whitelist of active session grants is exported; no pagination applies. */
+                /** @description 按推导出的策略状态过滤导出条目。导出的仍是同一份活跃会话级授权白名单；不应用分页。 */
                 policyState?: "current" | "stale" | "unknown";
             };
             header?: never;
@@ -13585,7 +13585,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description CSV attachment of the current filter's full active grants (max 10 000 rows). */
+            /** @description 当前筛选条件下全部活跃授权的 CSV 附件（最多 10 000 行）。 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13817,7 +13817,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentApprovalGrantDto"];
+            };
+        };
         responses: {
             /** @description 审批处置结果（含 deny 后自动恢复失败原因） */
             200: {
@@ -18559,7 +18563,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Registered；含 perExecutorToken/tokenHash 回调凭据与 protocolCompliant 协议门禁读数 */
+            /** @description 已注册；含 perExecutorToken/tokenHash 回调凭据与 protocolCompliant 协议门禁读数 */
             201: {
                 headers: {
                     [name: string]: unknown;

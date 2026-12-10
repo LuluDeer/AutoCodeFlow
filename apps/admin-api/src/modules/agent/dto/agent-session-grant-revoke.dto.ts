@@ -48,7 +48,7 @@ export class AgentSessionGrantRevokeResponseDto {
 
   @ApiProperty({
     description:
-      "Whether the revoke action was written to the general audit log; false still means the revoke took effect (audit is best-effort)",
+      "撤销动作是否已写入通用审计日志；false 仍表示撤销已生效（审计为尽力而为）",
   })
   auditRecorded: boolean;
 }

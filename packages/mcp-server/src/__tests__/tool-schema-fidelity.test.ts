@@ -448,6 +448,54 @@ describe("RFC UUID 入站收紧（第二批）：只动后端 @IsUUID() 的字�
   });
 });
 
+describe("decide_agent_approval：scope 穿过 SDK 解析进入 grant body（R349）", () => {
+  const SESSION_ID = "33333333-3333-4333-8333-333333333333";
+
+  it("scope:once 进 grant body；无 scope grant 发 {}；deny 不发 body", async () => {
+    await invoke(tools, "decide_agent_approval", {
+      sessionId: SESSION_ID,
+      approvalKey: "k1",
+      decision: "grant",
+      scope: "once",
+    });
+    expect(call.mock.calls[0]).toEqual([
+      "POST",
+      `/agent/sessions/${SESSION_ID}/approvals/k1/grant`,
+      { scope: "once" },
+    ]);
+
+    await invoke(tools, "decide_agent_approval", {
+      sessionId: SESSION_ID,
+      approvalKey: "k2",
+      decision: "grant",
+    });
+    expect(bodyOf(call, 1)).toEqual({});
+
+    await invoke(tools, "decide_agent_approval", {
+      sessionId: SESSION_ID,
+      approvalKey: "k3",
+      decision: "deny",
+      scope: "session",
+    });
+    expect(call.mock.calls[2]).toEqual([
+      "POST",
+      `/agent/sessions/${SESSION_ID}/approvals/k3/deny`,
+    ]);
+  });
+
+  it("scope 只接受 once|session：枚举外入站即拒，不发请求", async () => {
+    await expect(
+      invoke(tools, "decide_agent_approval", {
+        sessionId: SESSION_ID,
+        approvalKey: "k1",
+        decision: "grant",
+        scope: "always",
+      }),
+    ).rejects.toThrow();
+    expect(call).not.toHaveBeenCalled();
+  });
+});
+
 describe("create_application：审批门与互斥组在创建时就该可设", () => {
   it("approvalRequired:true 必须发出去（漏了 = 第二人审批被静默取消）", async () => {
     await invoke(tools, "create_application", {

@@ -421,62 +421,73 @@
       "AgentGrantInventoryItemDto": {
         "properties": {
           "approvalKey": {
-            "description": "Deterministic approval key (aprs-... derived session grant).",
-            "type": "string"
+            "description": "确定性的审批键（aprs-... 派生的会话级授权）。",
+            "type": "string",
+            "x-i18n-en": "Deterministic approval key (aprs-... derived session grant)."
           },
           "createdAt": {
-            "description": "Row creation timestamp (ISO-8601).",
+            "description": "行创建时间戳（ISO-8601）。",
             "format": "date-time",
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Row creation timestamp (ISO-8601)."
           },
           "decidedAt": {
-            "description": "Decision timestamp (ISO-8601), nullable for legacy rows.",
+            "description": "审批时间戳（ISO-8601），存量行可为 null。",
             "format": "date-time",
             "nullable": true,
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Decision timestamp (ISO-8601), nullable for legacy rows."
           },
           "decidedBy": {
-            "description": "Who decided the grant (JWT sub / username).",
+            "description": "审批该授权的操作者（JWT sub / 用户名）。",
             "nullable": true,
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Who decided the grant (JWT sub / username)."
           },
           "expiresAt": {
-            "description": "Grant expiry timestamp (ISO-8601).",
+            "description": "授权过期时间戳（ISO-8601）。",
             "format": "date-time",
             "nullable": true,
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Grant expiry timestamp (ISO-8601)."
           },
           "policyState": {
-            "description": "Policy state derived from row fingerprint vs current policy fingerprint.",
+            "description": "由行指纹与当前策略指纹对比推导出的策略状态。",
             "enum": [
               "current",
               "stale",
               "unknown"
             ],
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Policy state derived from row fingerprint vs current policy fingerprint."
           },
           "sessionCreatedBy": {
-            "description": "Session owner as stored, e.g. 'user:alice' (not truncated).",
+            "description": "按存储原样返回的会话属主，例如 'user:alice'（不截断）。",
             "nullable": true,
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Session owner as stored, e.g. 'user:alice' (not truncated)."
           },
           "sessionId": {
-            "description": "Session id (inner-joined; orphan grants are excluded).",
-            "type": "string"
+            "description": "会话 ID（内连接；孤立授权被排除）。",
+            "type": "string",
+            "x-i18n-en": "Session id (inner-joined; orphan grants are excluded)."
           },
           "sessionTitle": {
-            "description": "Session title, nullable when unset.",
+            "description": "会话标题，未设置时为 null。",
             "nullable": true,
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Session title, nullable when unset."
           },
           "toolName": {
-            "description": "Approved tool name.",
-            "type": "string"
+            "description": "已批准的工具名。",
+            "type": "string",
+            "x-i18n-en": "Approved tool name."
           },
           "usable": {
-            "description": "Usable flag; null when the policy snapshot is unavailable.",
+            "description": "可用标记；策略快照不可用时为 null。",
             "nullable": true,
-            "type": "boolean"
+            "type": "boolean",
+            "x-i18n-en": "Usable flag; null when the policy snapshot is unavailable."
           }
         },
         "required": [
@@ -503,19 +514,22 @@
             "type": "array"
           },
           "page": {
-            "description": "Echoed page number.",
-            "type": "number"
+            "description": "回显的页码。",
+            "type": "number",
+            "x-i18n-en": "Echoed page number."
           },
           "pageSize": {
-            "description": "Echoed page size.",
-            "type": "number"
+            "description": "回显的每页条数。",
+            "type": "number",
+            "x-i18n-en": "Echoed page size."
           },
           "summary": {
             "$ref": "#/components/schemas/AgentGrantInventorySummaryDto"
           },
           "total": {
-            "description": "Filtered total (unpaged); follows the policyState filter, so it can differ from summary.total.",
-            "type": "number"
+            "description": "过滤后的总数（未分页）；遵循 policyState 过滤，因此可能不同于 summary.total。",
+            "type": "number",
+            "x-i18n-en": "Filtered total (unpaged); follows the policyState filter, so it can differ from summary.total."
           }
         },
         "required": [
@@ -530,24 +544,29 @@
       "AgentGrantInventorySummaryDto": {
         "properties": {
           "current": {
-            "description": "Grants whose fingerprint matches the current policy.",
-            "type": "number"
+            "description": "指纹与当前策略一致的授权数。",
+            "type": "number",
+            "x-i18n-en": "Grants whose fingerprint matches the current policy."
           },
           "expiringSoon": {
-            "description": "Active grants expiring within the next 24h.",
-            "type": "number"
+            "description": "未来 24 小时内到期的活跃授权数。",
+            "type": "number",
+            "x-i18n-en": "Active grants expiring within the next 24h."
           },
           "stale": {
-            "description": "Grants whose fingerprint differs from (or predates) the current policy.",
-            "type": "number"
+            "description": "指纹与当前策略不一致（或早于当前策略）的授权数。",
+            "type": "number",
+            "x-i18n-en": "Grants whose fingerprint differs from (or predates) the current policy."
           },
           "total": {
-            "description": "Total active session grants matching the filters.",
-            "type": "number"
+            "description": "匹配过滤条件的活跃会话级授权总数。",
+            "type": "number",
+            "x-i18n-en": "Total active session grants matching the filters."
           },
           "unknown": {
-            "description": "Grants that cannot be classified (snapshot unavailable); otherwise 0.",
-            "type": "number"
+            "description": "无法归类的授权数（快照不可用）；否则为 0。",
+            "type": "number",
+            "x-i18n-en": "Grants that cannot be classified (snapshot unavailable); otherwise 0."
           }
         },
         "required": [
@@ -1678,9 +1697,10 @@
             "x-i18n-en": "Original grantee (username); NULL = unknown"
           },
           "reason": {
-            "description": "Optional reason recorded at revoke time; null when the legacy audit row does not record one",
+            "description": "撤销时记录的可选原因；历史审计行未记录时为 null",
             "nullable": true,
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Optional reason recorded at revoke time; null when the legacy audit row does not record one"
           },
           "recordedAt": {
             "description": "审计留痕落库时刻（ISO 8601）",
@@ -1723,10 +1743,11 @@
       "AgentSessionGrantRevokeDto": {
         "properties": {
           "reason": {
-            "description": "Optional reason for revoking the session-scoped grant (1..200 chars after trim); omitted or blank means no reason recorded",
+            "description": "撤销会话级授权的可选原因（trim 后 1..200 字符）；省略或留空表示不记录原因",
             "example": "Policy changed; re-approval required",
             "maxLength": 200,
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Optional reason for revoking the session-scoped grant (1..200 chars after trim); omitted or blank means no reason recorded"
           }
         },
         "type": "object"
@@ -1734,8 +1755,9 @@
       "AgentSessionGrantRevokeResponseDto": {
         "properties": {
           "auditRecorded": {
-            "description": "Whether the revoke action was written to the general audit log; false still means the revoke took effect (audit is best-effort)",
-            "type": "boolean"
+            "description": "撤销动作是否已写入通用审计日志；false 仍表示撤销已生效（审计为尽力而为）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the revoke action was written to the general audit log; false still means the revoke took effect (audit is best-effort)"
           },
           "grant": {
             "allOf": [
@@ -1761,10 +1783,11 @@
       "AgentSessionGrantRevokeStaleRequestDto": {
         "properties": {
           "reason": {
-            "description": "Optional reason recorded for every grant revoked in this batch (1..200 chars after trim); omitted or blank means no reason recorded",
+            "description": "本次批量中每一条被撤授权记录的可选原因（trim 后 1..200 字符）；省略或留空表示不记录原因",
             "example": "Policy changed; re-approval required",
             "maxLength": 200,
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Optional reason recorded for every grant revoked in this batch (1..200 chars after trim); omitted or blank means no reason recorded"
           }
         },
         "type": "object"
@@ -1772,37 +1795,43 @@
       "AgentSessionGrantRevokeStaleResponseDto": {
         "properties": {
           "auditFailures": {
-            "description": "Business keys of the grants whose audit write failed",
+            "description": "审计写入失败的授权业务键",
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": "array",
+            "x-i18n-en": "Business keys of the grants whose audit write failed"
           },
           "auditRecorded": {
-            "description": "Whether all revokes were written to the general audit log; false still means the revokes took effect (audit is best-effort)",
-            "type": "boolean"
+            "description": "全部撤销是否已写入通用审计日志；false 仍表示撤销已生效（审计为尽力而为）",
+            "type": "boolean",
+            "x-i18n-en": "Whether all revokes were written to the general audit log; false still means the revokes took effect (audit is best-effort)"
           },
           "revoked": {
-            "description": "Snapshot list of the grants revoked in this batch",
+            "description": "本次批量被撤销授权的快照列表",
             "items": {
               "$ref": "#/components/schemas/AgentSessionGrantRevokeStaleRowDto"
             },
-            "type": "array"
+            "type": "array",
+            "x-i18n-en": "Snapshot list of the grants revoked in this batch"
           },
           "revokedCount": {
-            "description": "Number of grants successfully revoked in this batch",
-            "type": "number"
+            "description": "本次批量成功撤销的授权数",
+            "type": "number",
+            "x-i18n-en": "Number of grants successfully revoked in this batch"
           },
           "skipped": {
-            "description": "Business keys of the grants that were not revoked (concurrent loser / non-revocable / missing on read-back)",
+            "description": "未撤销授权的业务键（并发输家 / 不可撤销 / 回读缺失）",
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": "array",
+            "x-i18n-en": "Business keys of the grants that were not revoked (concurrent loser / non-revocable / missing on read-back)"
           },
           "skippedCount": {
-            "description": "Number of grants skipped in this batch",
-            "type": "number"
+            "description": "本次批量跳过的授权数",
+            "type": "number",
+            "x-i18n-en": "Number of grants skipped in this batch"
           }
         },
         "required": [
@@ -1818,21 +1847,25 @@
       "AgentSessionGrantRevokeStaleRowDto": {
         "properties": {
           "approvalKey": {
-            "description": "Business key of the revoked session-scoped grant (aprs- prefix)",
-            "type": "string"
+            "description": "被撤销的会话级授权业务键（aprs- 前缀）",
+            "type": "string",
+            "x-i18n-en": "Business key of the revoked session-scoped grant (aprs- prefix)"
           },
           "revokedAt": {
-            "description": "Revoke timestamp (ISO 8601)",
+            "description": "撤销时间戳（ISO 8601）",
             "format": "date-time",
-            "type": "string"
+            "type": "string",
+            "x-i18n-en": "Revoke timestamp (ISO 8601)"
           },
           "revokedBy": {
-            "description": "Username of the admin who performed the revoke",
-            "type": "string"
+            "description": "执行本次撤销的管理员用户名",
+            "type": "string",
+            "x-i18n-en": "Username of the admin who performed this revocation"
           },
           "toolName": {
-            "description": "Name of the tool this grant applied to",
-            "type": "string"
+            "description": "该授权所适用的工具名",
+            "type": "string",
+            "x-i18n-en": "Name of the tool this grant applied to"
           }
         },
         "required": [
@@ -14637,12 +14670,12 @@
       "RegistryNpmPackagesResponseDto": {
         "properties": {
           "packages": {
-            "description": "Verdaccio 包数组映射（empty = upstream reachable but no packages；上游非 2xx/非 JSON/形状漂移以 502 透出，超时 504）",
+            "description": "Verdaccio 包数组映射（空数组 = 上游可达但无包；上游非 2xx/非 JSON/形状漂移以 502 透出，超时 504）",
             "items": {
               "$ref": "#/components/schemas/RegistryNpmPackageDto"
             },
             "type": "array",
-            "x-i18n-en": "Verdaccio package array mapping (empty = upstream reachable but no packages; upstream non-2xx/non-JSON/shape drift surfaces as 502, timeout as 504)"
+            "x-i18n-en": "Verdaccio package array mapping (empty array = upstream reachable but no packages; upstream non-2xx/non-JSON/shape drift surfaces as 502, timeout as 504)"
           }
         },
         "required": [
@@ -14653,12 +14686,12 @@
       "RegistryPackagesResponseDto": {
         "properties": {
           "packages": {
-            "description": "Package names parsed from the upstream index (empty = upstream reachable but no packages; 上游非 2xx/超时会以 502/504 透出而非空 200——失败与空态语义分离)",
+            "description": "从上游索引解析出的包名（空数组 = 上游可达但无包；上游非 2xx/超时以 502/504 透出而非空 200——失败与空态语义分离）",
             "items": {
               "type": "string"
             },
             "type": "array",
-            "x-i18n-en": "Package names parsed from the upstream index (empty = upstream reachable but no packages; upstream non-2xx/timeouts surface as 502/504 instead of an empty 200 - failure and empty states are semantically separated)"
+            "x-i18n-en": "Package names parsed from the upstream index (empty = upstream reachable but no packages; upstream non-2xx/timeouts surface as 502/504 rather than an empty 200 - failure and empty states stay distinct)"
           }
         },
         "required": [
@@ -17569,7 +17602,7 @@
       "TaskTemplateResponseDto": {
         "properties": {
           "category": {
-            "description": "Coarse category tag (备份/巡检/同步/清理/通知…) rendered as a Tag",
+            "description": "粗粒度分类标签（备份/巡检/同步/清理/通知…），以标签形式展示",
             "maxLength": 32,
             "nullable": true,
             "type": "string",
@@ -20449,11 +20482,11 @@
     },
     "/agent/grants": {
       "get": {
-        "description": "Returns active session grants (scope=session, granted, not expired, not revoked) joined to their sessions, paginated and sorted by expiry then approval key. The optional policyState query filters items and the unpaged total only; the summary block always counts the full active set by owner/toolName and never follows that filter. Policy snapshot unavailable => every item is unknown/usable=null and the summary reports unknown=total; the endpoint still responds 200.",
+        "description": "返回活跃的会话级授权（scope=session、已批准、未过期、未撤销）及其关联会话，分页并按到期时间、审批键排序。可选的 policyState 查询仅过滤条目与未分页总数；汇总块始终按属主/工具名统计完整活跃集合，从不遵循该过滤。策略快照不可用时，每个条目的状态为 unknown、usable=null，汇总报告 unknown=total；端点仍返回 200。",
         "operationId": "AgentGrantInventoryController_listGrants",
         "parameters": [
           {
-            "description": "Page number, 1-based.",
+            "description": "页码，从 1 开始。",
             "in": "query",
             "name": "page",
             "required": false,
@@ -20462,10 +20495,11 @@
               "maximum": 10000,
               "minimum": 1,
               "type": "number"
-            }
+            },
+            "x-i18n-en": "Page number, 1-based."
           },
           {
-            "description": "Page size (items per page).",
+            "description": "每页条数（每页条目数）。",
             "in": "query",
             "name": "pageSize",
             "required": false,
@@ -20474,30 +20508,33 @@
               "maximum": 100,
               "minimum": 1,
               "type": "number"
-            }
+            },
+            "x-i18n-en": "Page size (items per page)."
           },
           {
-            "description": "Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing.",
+            "description": "按会话属主过滤。匹配 agent_sessions.createdBy = 'user:' + username；输入若带 'user:' 前缀会先剥离再重新拼接。",
             "in": "query",
             "name": "username",
             "required": false,
             "schema": {
               "maxLength": 64,
               "type": "string"
-            }
+            },
+            "x-i18n-en": "Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing."
           },
           {
-            "description": "Exact match on the approved tool name.",
+            "description": "按已批准的工具名精确匹配。",
             "in": "query",
             "name": "toolName",
             "required": false,
             "schema": {
               "maxLength": 128,
               "type": "string"
-            }
+            },
+            "x-i18n-en": "Exact match on the approved tool name."
           },
           {
-            "description": "Filter items by derived policy state. Only items and the unpaged total follow this filter; the summary block always counts the full active set (owner/toolName only).",
+            "description": "按推导出的策略状态过滤条目。仅条目与未分页总数遵循此过滤；汇总块始终统计完整活跃集合（仅按属主/工具名）。",
             "in": "query",
             "name": "policyState",
             "required": false,
@@ -20508,7 +20545,8 @@
                 "unknown"
               ],
               "type": "string"
-            }
+            },
+            "x-i18n-en": "Filter items by derived policy state. Only items and the unpaged total follow this filter; the summary block always counts the full active set (owner/toolName only)."
           }
         ],
         "responses": {
@@ -20528,39 +20566,45 @@
             "JWT": []
           }
         ],
-        "summary": "List active session-level approval grants (global, read-only)",
+        "summary": "列出活跃的会话级审批授权（全局，只读）",
         "tags": [
           "Agent"
-        ]
+        ],
+        "x-i18n-en": {
+          "description": "Returns active session grants (scope=session, granted, not expired, not revoked) joined to their sessions, paginated and sorted by expiry then approval key. The optional policyState query filters items and the unpaged total only; the summary block always counts the full active set by owner/toolName and never follows that filter. Policy snapshot unavailable => every item is unknown/usable=null and the summary reports unknown=total; the endpoint still responds 200.",
+          "summary": "List active session-level approval grants (global, read-only)"
+        }
       }
     },
     "/agent/grants/export": {
       "get": {
-        "description": "Downloads the same active session grants as GET /agent/grants, without pagination, filtered by owner/toolName/policyState. Whitelist-projected columns only; capped at 10 000 rows with a trailing truncation marker when exceeded.",
+        "description": "下载与 GET /agent/grants 相同的活跃会话级授权，不分页，按属主/工具名/策略状态过滤。仅导出白名单投影列；超过 10 000 行时封顶并附加截断标记。",
         "operationId": "AgentGrantInventoryController_exportGrantsCsv",
         "parameters": [
           {
-            "description": "Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing.",
+            "description": "按会话属主过滤。匹配 agent_sessions.createdBy = 'user:' + username；输入若带 'user:' 前缀会先剥离再重新拼接。",
             "in": "query",
             "name": "username",
             "required": false,
             "schema": {
               "maxLength": 64,
               "type": "string"
-            }
+            },
+            "x-i18n-en": "Filter by session owner. Matches agent_sessions.createdBy = 'user:' + username; a leading 'user:' prefix on the input is stripped before re-prefixing."
           },
           {
-            "description": "Exact match on the approved tool name.",
+            "description": "按已批准的工具名精确匹配。",
             "in": "query",
             "name": "toolName",
             "required": false,
             "schema": {
               "maxLength": 128,
               "type": "string"
-            }
+            },
+            "x-i18n-en": "Exact match on the approved tool name."
           },
           {
-            "description": "Filter exported items by derived policy state. The same whitelist of active session grants is exported; no pagination applies.",
+            "description": "按推导出的策略状态过滤导出条目。导出的仍是同一份活跃会话级授权白名单；不应用分页。",
             "in": "query",
             "name": "policyState",
             "required": false,
@@ -20571,7 +20615,8 @@
                 "unknown"
               ],
               "type": "string"
-            }
+            },
+            "x-i18n-en": "Filter exported items by derived policy state. The same whitelist of active session grants is exported; no pagination applies."
           }
         ],
         "responses": {
@@ -20583,7 +20628,8 @@
                 }
               }
             },
-            "description": "CSV attachment of the current filter's full active grants (max 10 000 rows)."
+            "description": "当前筛选条件下全部活跃授权的 CSV 附件（最多 10 000 行）。",
+            "x-i18n-en": "CSV attachment of the current filter's full active grants (max 10 000 rows)."
           }
         },
         "security": [
@@ -20591,10 +20637,14 @@
             "JWT": []
           }
         ],
-        "summary": "Export active session-level approval grants as CSV (global, read-only)",
+        "summary": "导出活跃的会话级审批授权为 CSV（全局，只读）",
         "tags": [
           "Agent"
-        ]
+        ],
+        "x-i18n-en": {
+          "description": "Downloads the same active session grants as GET /agent/grants, without pagination, filtered by owner/toolName/policyState. Whitelist-projected columns only; capped at 10 000 rows with a trailing truncation marker when exceeded.",
+          "summary": "Export active session-level approval grants as CSV (global, read-only)"
+        }
       }
     },
     "/agent/inbox/counts": {
@@ -21016,6 +21066,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentApprovalGrantDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -22437,7 +22497,7 @@
     },
     "/alerts/webhook": {
       "post": {
-        "description": "入站 Alertmanager v2 告警回调。HMAC-SHA256 over `${timestamp}.${rawBody}`，需携带 X-AutoCodeFlow-Timestamp 与 X-Hub-Signature-256 头（secret = ALERT_WEBHOOK_SECRET，未配置时 503）。alerts[] 为空数组返回 400。",
+        "description": "入站 Alertmanager v2 告警回调。对 `${timestamp}.${rawBody}` 计算 HMAC-SHA256，需携带 X-AutoCodeFlow-Timestamp 与 X-Hub-Signature-256 头（secret = ALERT_WEBHOOK_SECRET，未配置时 503）。alerts[] 为空数组返回 400。",
         "operationId": "AlertsController_webhook",
         "parameters": [
           {
@@ -22486,7 +22546,7 @@
           "Alerts"
         ],
         "x-i18n-en": {
-          "description": "Inbound Alertmanager v2 alert callback. HMAC-SHA256 over `${timestamp}.${rawBody}`; requires the X-AutoCodeFlow-Timestamp and X-Hub-Signature-256 headers (secret = ALERT_WEBHOOK_SECRET; 503 when not configured). An empty alerts[] array returns 400.",
+          "description": "Inbound Alertmanager v2 alert callback. Computes HMAC-SHA256 over `${timestamp}.${rawBody}`; requests must carry the X-AutoCodeFlow-Timestamp and X-Hub-Signature-256 headers (secret = ALERT_WEBHOOK_SECRET; 503 when unconfigured). An empty alerts[] returns 400.",
           "summary": "Alertmanager v2 webhook receiver"
         }
       }
@@ -30187,8 +30247,8 @@
                 }
               }
             },
-            "description": "Registered；含 perExecutorToken/tokenHash 回调凭据与 protocolCompliant 协议门禁读数",
-            "x-i18n-en": "Registered; includes perExecutorToken/tokenHash callback credentials and the protocolCompliant protocol gate reading"
+            "description": "已注册；含 perExecutorToken/tokenHash 回调凭据与 protocolCompliant 协议门禁读数",
+            "x-i18n-en": "Registered; includes perExecutorToken/tokenHash callback credentials and protocolCompliant protocol gate readings"
           }
         },
         "summary": "注册执行器",

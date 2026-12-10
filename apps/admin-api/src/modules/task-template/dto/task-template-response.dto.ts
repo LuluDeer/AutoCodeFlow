@@ -51,8 +51,7 @@ export class TaskTemplateResponseDto {
     nullable: true,
     type: "string",
     maxLength: 32,
-    description:
-      "Coarse category tag (备份/巡检/同步/清理/通知…) rendered as a Tag",
+    description: "粗粒度分类标签（备份/巡检/同步/清理/通知…），以标签形式展示",
   })
   category: string | null;
 
