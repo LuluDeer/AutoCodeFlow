@@ -3027,6 +3027,19 @@
 - 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，399.6s）。
 - 边界：只撤本人 pending；已批准/拒绝/撤销 409；管理员撤回已批准走既有 revoke/offboard；down cancelled→rejected；仅 Chromium。
 
+### Round 355 — 2026-12-11（团队记忆升格 v1：私人事实经审批共享）
+
+- 输入：R345 私人记忆仅本人可见，团队事实无法沉淀；契约 `docs/plan/team-memory-promotion-v1.md`（lead 冻结，program M16）。团队 v1 口径=有员工 active grant 的用户集合；team_id=员工 projectId/默认项目。
+- 编排：四切片并行 —— `mempromo-backend`（迁移 225/申请/审批/团队读面）、`mempromo-ui`（记忆 tabs/申请/管理面板）、`mempromo-verify`（真 PG C1–C4 + 反假绿）、`mempromo-browser`（真栈双视口）。
+- A：迁移 `1790000000225-CreateMemoryPromotionRequest`；`POST /employees/:id/memories/:memoryId/promote`（owner private、sensitive/重复 409、404）；`GET /employees/:id/memories/team`（ADMIN/active grant）；`GET /employees/:id/memory-promotions`（ADMIN）；approve 事务锁行→插 team memory（scope=team/owner null/team_id/promoted_from）→更新 request→审计 `employee.memory.promote`；reject 审计 promote_reject；4 个错误码；REST 333、error 469。
+- B：`EmployeeMemoryDrawer` 私人/团队 Tabs、申请升格+reason、团队空态/无 grant；员工详情 `EmployeeMemoryPromotionsPanel` ADMIN 批准/拒绝+note；审计 3 标签；41 条相关单测。
+- C：`memory-promotion-real-pg.e2e-spec.ts` + helper（独立 schema `mprm_*`，迁移 209/210/211/213/215/217/225）C1–C4：申请/重复/sensitive/他人 404；approve 真 team 行/request/audit/团队读面/无 grant 403；reject 无 team/审计；403/404/400/源失效零副作用；反假绿 approve 不插 team / team read 去 scope 均转红，逐字还原。
+- D：`memory-promotion-real-stack.spec.ts` + config（API 3122/web 5189，双视口）：A UI 申请→ADMIN 详情批准→A/B 团队 tab 可见；2 passed/33.8s，6 截图+evidence，反假绿 UI 批准改 API 直提转红，还原 2 passed。
+- 集成：契约 config 路径修正；C 发现 A `import type AuditService` 擦除 DI token 致审计恒 0（A 改值导入）+ approve/reject 201→200，C 复跑 4/4；UI 首轮 7 红修至 11/11；response schema 369/385、error registry 469、e2e 时区豁免、atlas 181、R355 claim `7254a9abe`。
+- 证据：L4 **2 passed/33.8s**；L3 **4/4/4.772s**（final）；L2 后端 48/48 + 相邻 32/32、前端 41/41；全量 admin-api **774 suites/11960 passed/16 skipped/415.681s**、admin-web **551 files/4525 passed/1 skipped/128.9s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，421.0s）。
+- 边界：v1 不引入 team 实体/项目成员模型；团队=有员工 active grant 的用户；team_id 仅元数据；sensitive 永不可升格；不注入 LLM 上下文；仅 Chromium。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -13,6 +13,37 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 355 轮 · 团队记忆升格 v1：私人事实经审批共享）
+
+**一句话：R345 的私人记忆只有本人可见，团队事实无法沉淀；本轮补私人记忆升格：用户申请把自己的 private 记忆升格为团队记忆，ADMIN 审批后生成 `scope='team'` 共享行（sensitive 永不升格，D-18），拥有该员工 active grant 的用户可在工作台「团队记忆」tab 查看；申请/批准/拒绝全审计。**
+
+- **契约**：[team-memory-promotion-v1.md](plan/team-memory-promotion-v1.md)（lead 冻结）；program M16。团队 v1 口径=拥有该员工 active grant 的用户集合；`team_id` 取员工 `projectId ?? DEFAULT_PROJECT_ID`（不引入 team 实体）。
+- **切片 A（后端）**：迁移 `1790000000225-CreateMemoryPromotionRequest` 建 `memory_promotion_request`（pending/approved/rejected、partial unique pending、team_id/promoted_memory_id）；`POST /employees/:id/memories/:memoryId/promote`（owner private、sensitive 409、重复 409、404 不泄露）；`GET /employees/:id/memories/team`（ADMIN 或有 active grant）；`GET /employees/:id/memory-promotions?status`（ADMIN）；approve 事务锁行→校验源→插 team memory（scope=team、owner null、team_id、promoted_from）→更新 request→审计 `employee.memory.promote`；reject 审计 `employee.memory.promote_reject`；4 个新错误码；REST 333、error 469。
+- **切片 B（前端）**：`EmployeeMemoryDrawer` 分「私人记忆/团队记忆」Tab；私人行「申请升格」+reason ≤500；团队 tab 内容/敏感级/时间/空态/无 grant；员工详情新增 `EmployeeMemoryPromotionsPanel`（ADMIN：申请人/记忆预览/理由/状态 + 批准/拒绝+note）；审计标签 3 个。
+- **切片 C（真 PG）**：`memory-promotion-real-pg.e2e-spec.ts` + helper（独立 schema `mprm_*`，迁移 209/210/211/213/215/217/225）C1–C4：申请/重复/sensitive/他人 404；approve 真 team 行/request/audit/团队读面、无 grant 403；reject 无 team 行/审计；403/404/400/源失效零副作用。反假绿 approve 不插 team / team read 去 scope 均转红，逐字还原 `de8c8553…c7b5` 与 `250e854f…4e3`。
+- **切片 D（真栈）**：`memory-promotion-real-stack.spec.ts` + config（API 3122 / web 5189，双视口）：A UI 申请升格→ADMIN 详情面板批准→A/B 团队 tab 可见；2 passed/33.8s，6 截图 + evidence ×2；反假绿 UI 批准改 API 直提转红，还原 2 passed。
+
+- **集成期 lead 收口**
+  1. 契约 D config 裸路径修正；response schema 364→369（369/385）、error-status-registry 469/469、R355 e2e 时区豁免、atlas 迁移 181。
+  2. C 预跑发现 A `MemoryPromotionService` 的 `import type AuditService` 导致 Nest DI token 被擦除、审计恒 0（A 已改值导入）；approve/reject 默认 201 已修为 200；C 复跑 4/4。
+  3. UI 测试首轮 7 红（组件类型/重复 requester/刷新）后 UI 修至 11/11；`EmployeeMemoryDrawer` 从单函数拆 Private/Team 模块级 pane 保 size-caps；`audit/index.tsx` 3 个标签并入既有行。
+  4. `openapi-en-map` 因 JSON 排序重写 727 行（内容新增 9 条，格式统一）；生成链二次 sha256 一致。
+  5. `PLAN-CLAIMS` R355 回填 `7254a9abe`。
+
+- **分层证据**
+  - **第 4 级（真栈，本轮最高）**：Playwright **2 passed / 33.8s**（desktop + narrow）；6 截图、evidence ×2、`pageErrors=[]`；反假绿 PASS。
+  - **第 3 级（真 PG）**：**4/4 passed / 4.772s**（final）；真 team memory/request/audit/团队读面；反假绿两条转红并逐字还原。
+  - **第 2 级**：后端 3 套件 **48/48**（相邻 32/32）；前端 4 文件 **41/41**（含新面板 11/11）。
+  - **全量回归（lead 独立跑，exit 0）**：admin-api **774 suites / 11960 passed / 16 skipped / 415.681s**；admin-web **551 files / 4525 passed / 1 skipped / 128.9s**。
+  - **门禁**：`check:error-i18n` 469、`check:api-i18n` 2843、`check:api-reference` 333、`check:audit-doc` 125/21、`check:interface-maps` 102/127、`check:size-caps`、`check:response-schema` 369/385、`check:api-error-format` 469/469、`check:web-type-drift` 455、`check:web-type-field-drift`、`lint:i18n` 4736、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（lead 独立跑，421.0s；R354 的 146/146 保持）。
+
+- **边界**：v1 不引入 team 实体/项目成员模型；团队=有员工 active grant 的用户；team_id 仅元数据；sensitive 永不可升格；不注入 LLM 上下文；不做通知/多级会签/撤销升格；仅 Chromium。
+
+- **Git**：功能提交 `7254a9abe feat(memory): R355 团队记忆升格审批`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage。
+
+---
+
 ## 本次交接（2026-12-10 第 354 轮 · 员工授权申请撤销 v1：pending 可撤回）
 
 **一句话：R347 申请只有管理员批准/拒绝两个出口；本轮让申请人撤回自己的 pending 申请（`cancelled`），不生成 grant、释放 pending 唯一槽、可立即重新申请，ADMIN 队列不再出现，审计留痕。**
