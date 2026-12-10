@@ -13,6 +13,38 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 345 轮 · 员工记忆中心 v1：我的记忆，我能看见、能搜、能删）
+
+**一句话：私人记忆的存储/隔离/上下文注入在 R285/R288/R290 已完成，但业务用户在界面上看不见、搜不到、也删不掉——「数字员工记住了我什么」是不可见的，删除权只存在于 API。本轮把记忆所有权交还给使用者：工作台按员工打开「私人记忆」抽屉，查看/搜索/新增/删除自己的私有记忆，跨用户零泄漏，写/删留元数据审计（不记正文）。零新表、零迁移、零新依赖。**
+
+- **契约**：[employee-memory-center-v1.md](plan/employee-memory-center-v1.md) 冻结（§2.1 后端审计 / §2.2 前端抽屉 / §2.3 真库 / §2.4 浏览器 / §3 写域 / §4 分级 / §5 非目标）；由 [digital-employee-program.md](plan/digital-employee-program.md) Phase 1 的 M7 入口索引；借鉴 R1 的「用户可读/可删自己的记忆」与 R4 的 scope 分离，记录写在参考库 `notes/员工记忆中心-v1.md`，主仓只用代号。
+- **切片 A（后端）**：新增 `employee.memory.create` / `employee.memory.delete` 元数据级审计——`resource:"employee"`、`resourceId=employeeId`、actor 取 JWT `userId`/`username`；detail 仅 `{employeeId,memoryId,sensitivity,contentLength}`（删除无 contentLength），**绝不写 content/关键词/ownerUserId**；审计失败只 `Logger.warn`。`MemoryService` 构造器追加 `@Optional() audit: AuditService | null = null`，`rememberPrivate(input, actor?)` / `deletePrivate(id, ownerUserId, actor?)` 成功写审计；`MEMORY_DELETE_SQL` 的 RETURNING 扩为 `"id","employee_id" AS "employeeId","sensitivity"`（仍不返回 content），0 行 404 不写审计；list/search SQL 与 owner/scope 谓词零改动。`AuditModule` 加 `@Global()`（AppModule 已 import），避免 `MemoryModule` 反向绑定 AuditLog/AuditAction 实体导致三套 standalone memory e2e 装配失败。
+- **切片 B（前端）**：新增 `api/memories.ts`（类型全从生成 schema 派生）与 `EmployeeMemoryDrawer.tsx`（加载/搜索/加载更多/新增/删除二次确认/空态「没有记忆」vs「搜索无结果」/错误重试；空态明确「只有你能看见这些记忆」；不显示 UUID/ownerUserId）；`WorkbenchEmployeeSection` 在命中员工时显示「私人记忆」入口，`WorkbenchSessionRail` 只做 4 行 prop 透传，`WorkbenchPage` 根部渲染抽屉。审计页补两条动作标签与 zh/en 词条，工作台词条 `workbench.memory.*` 成对。
+- **切片 C（真库）**：新增 `employee-memory-center-real-pg.e2e-spec.ts`（独立 schema `memcen_${RUN}`，真 PG/TypeORM/Nest/HTTP/`AuditService` 写真 `audit_logs`，迁移 209/211/212）C1–C4：A 两条可见/`%`/`_` 字面量/B 零可见 + DB owner/scope；A 删自己行消失/B 删 A 的 404 且行保留；真审计 create×2/delete×1 仅元数据、B 的 404 不产审计；分页与 q 边界。反假绿 M1 去掉 `MEMORY_LIST_SQL` owner 谓词 ⇒ B 的 `data` 泄漏转红；M2 去掉 create 审计写点 ⇒ C3 转红；`cp` 逐字还原 + `diff -q` 0 + sha256 一致后复绿。
+- **切片 D（真栈浏览器 L4）**：新增 `employee-memory-center-real-stack.spec.ts` + `playwright.employee-memory-center.config.ts`（API 3113 / web 5180，真 `dist/main` + 真 PG/Redis + 真 Chromium，双视口，不启 LLM/执行器）。D1 能力→员工→草稿版本→发布→2 业务用户 + 2 active grant；D2 A 登录→工作台→选中员工→「私人记忆」→空态；D3 A UI 新增中文+特殊字符 → toast「已记住」、列表出现、total=1、真 DB owner=A；D4 搜索「远舟」命中/清除恢复；D5 UI 二次确认删除 → 空态、真 DB 行删除、真审计 `employee.memory.delete` 1 行 detail 不含正文；D6 B 新 context 登录 → 同员工抽屉空态、DB 无 B 行。反假绿把 D3 UI 提交改成 API 直提交 ⇒「抽屉列表出现内容」断言转红，还原后复跑全绿。
+
+- **集成期我收口的东西**
+  1. **`AuditModule` 装配方式裁决**：契约原写 `MemoryModule imports AuditModule`，但 `memory-private-real-pg` / `r288` / `r290` 三套 standalone e2e 只装 Memory 实体；改为 `AuditModule @Global()`（AppModule 单次 import），`MemoryService` `@Optional()` 注入，三套既有 e2e 零改动，C 的 spec 显式 import AuditModule 取真审计。
+  2. **i18n 孤儿**：`workbench.memory.retry` 未被任何组件取用（错误态复用 `StateError` 自带重试），删除 zh/en 词条，`i18n-orphans` 转绿。
+  3. **source-text-contracts 漂移**：A 的 memory 单测新增用例把 `memory-private.spec.ts` 的源码契约读点从 L282 推到 L460，STC-146 的 `specLine` 同步 282→460（needle 未变）。
+  4. **size 棘轮**：`pages/audit/index.tsx` 因两个新审计标签非注释行 593→595，按该文件连续重签先例由 lead 独占重签 `scripts/source-size-baseline.json` 的 `maxLines`/`ceiling.nonCommentLines` 593→595（回滚 593），`why` 写清；`EmployeeMemoryDrawer` 主函数一度 350 行，B 按 lead 指令拆成 Form/List/Empty 三个子组件后 76/157/252 行，零 ALLOW、未调基线。
+  5. **C 的 C4 边界勘误**：`PageQueryDto` 的 `@Max(100)` 会先于 controller 的 `clampPageSize` 返回 400，spec 不断言 400/200 两种收敛形态、只断言不是 500，并另测 `clampPageSize(101)=100`。
+  6. **文档收口**：`audit.md` 111→113 action / 21 域、`PLAN-CLAIMS` R345 claim 行、program Phase 1 M7 入口、契约/交接/台账。
+
+- **分层证据（AGENTS.md §4.4）**
+  - **第 4 级（真栈浏览器，本轮最高）**：Playwright **2 passed**（desktop 10.8s / narrow 11.3s）；D1–D6 全链路、6 张截图、2 份 evidence JSON；`pageErrors=[]`；反假绿 D3 UI 直提交转红 + 还原后双视口复跑 2 passed，证据在 `artifacts/verification/employee-memory-center-v1/browser/`。
+  - **第 3 级（真 PG）**：`employee-memory-center-real-pg` **4/4 passed / 1.752s**（最终复跑 4/4 / 3.105s），含真 `audit_logs`、跨用户零泄漏、越权 404；反假绿两条均按预期转红并逐字还原（`diff -q` 0、sha256 `1838935a…`）。
+  - **第 2 级**：后端 memory 单测 **24/24**（含审计 detail 精确、404 不写、审计失败 fail-open）；前端 3 文件 **31/31**（抽屉 11 + 审计标签 4 + workbench 相邻 16）；合并 `make check FILES="<16 文件>"` **8/8 PASS**（typecheck api×2/web、eslint api/web、test api/web）。
+  - **全量回归（lead 独立跑，均 exit 0）**：admin-api `jest --runInBand` **763 suites / 11816 passed / 16 skipped / 393.1s**；admin-web `vitest run` **546 files / 4433 passed / 1 skipped / 121.0s**。
+  - **门禁**：`check:docs`、`check:audit-doc`（代码 110 action 全在表，头部 113 / 21 域）、`check:interface-maps`（93 actions / 115 词条）、`check:size-caps`（ALLOW 37）、`check:web-type-drift`（417 schemas / 合同派生 77）、`check:web-type-field-drift`、`lint:i18n`（4517 静态键 / zh·en 各 5561）、`check:atlas-counts`、`check:source-text-contracts`（146 条 spec 侧 / 48 条守卫侧）、`check:typecheck-covers-specs`、`check:admin-web-e2e-wired`、`check:mutation-residue`、`check:guards-wired` 全 exit 0。
+  - **守卫链**：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`check:user-facing-language` 的 46 处英文 DTO 描述、`check:mcp-admin-dto-reconcile` 的 `grantApproval` body 映射），本轮新增/修改均未引入新红；R344 已修掉的 8 段保持绿。
+
+- **边界（不写成已验收）**：不做团队记忆/记忆升格审批/task_board/记忆编辑（仅新增+删除）/记忆导出；不证明 LLM 下一轮真的读到记忆（R288/R290 已证明上下文注入，本轮未重跑）；删除只影响下一次上下文组装，不追回已生成回复/在途会话上下文；ADMIN 没有读他人 private 记忆的旁路（D-41 不变）；不做加密/向量检索/pgvector（Phase 2）；仅 Chromium、无 LLM/执行器；A/B 业务用户由真 API 前置创建（账号导入不在本程）。
+
+- **Git**：功能提交 `5d17f2067 feat(employee): R345 私人记忆中心 + 元数据审计与真栈验收`；守卫收口 `f52465064 fix(guards): R345 记忆 e2e 时区接线豁免`；本交接与台账所在的 docs 提交紧随其后（hash 自指故不写）。均在本机 `develop`、**未 push**；用户工作区既有 `AGENTS.md` / `Makefile` 改动始终未 stage、未提交。
+
+---
+
 ## 本次交接（2026-12-10 第 344 轮 · 员工授权生命周期 v1：到期自动失效 + 批量撤销）
 
 **一句话：R343 让管理员能一次给 ≤200 人发授权，但授权没有「结束」——到期后行仍停在 `active`（部分唯一索引继续占位，同一用户重新授权会 409 / 被批量算成 skipped），管理端还把过期行显示成「生效中」，撤销也只能逐行点。本轮补 `expired` 终态 + 写路径懒失效 + 5 分钟清扫 + `POST /employees/:id/grants/batch-revoke`（≤200 人、事务内校验、幂等跳过、真审计），把「过期可见 → 重新授权 → 批量撤销 → 业务用户失权」走成第 4 级真栈浏览器旅程。一条迁移、零新表、零新依赖。**
