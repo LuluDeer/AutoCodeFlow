@@ -153,6 +153,101 @@ describe("EmployeeDeskController", () => {
     ).toBe("access-requests/:requestId/cancel");
   });
 
+  it("task-board 三条路由注册正确且透传参数（创建 201 / 更新 200）", async () => {
+    const taskBoard = {
+      list: jest.fn(async () => ({
+        data: [],
+        total: 0,
+        page: 1,
+        pageSize: 20,
+      })),
+      getOne: jest.fn(async () => ({ id: "row-1" })),
+      upsert: jest.fn(async () => ({
+        created: true,
+        row: { id: "row-1", version: 1 },
+      })),
+    };
+    const withBoard = new EmployeeDeskController(
+      service as unknown as EmployeeDeskService,
+      undefined,
+      taskBoard as any,
+    );
+
+    await withBoard.listTaskBoard(
+      "emp-1",
+      { page: 2, pageSize: 10 } as any,
+      USER,
+    );
+    expect(taskBoard.list).toHaveBeenCalledWith("emp-1", USER, {
+      page: 2,
+      pageSize: 10,
+    });
+
+    await withBoard.getTaskBoardEntity("emp-1", "customer", "C-001", USER);
+    expect(taskBoard.getOne).toHaveBeenCalledWith(
+      "emp-1",
+      "customer",
+      "C-001",
+      USER,
+    );
+
+    const res = { status: jest.fn() } as any;
+    const body = { state: { a: 1 }, expectedVersion: 1 };
+    const created = await withBoard.upsertTaskBoard(
+      "emp-1",
+      "customer",
+      "C-001",
+      body as any,
+      USER,
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(created).toEqual({ id: "row-1", version: 1 });
+    expect(taskBoard.upsert).toHaveBeenCalledWith(
+      "emp-1",
+      "customer",
+      "C-001",
+      body,
+      USER,
+    );
+
+    taskBoard.upsert.mockResolvedValueOnce({
+      created: false,
+      row: { id: "row-1", version: 2 },
+    });
+    const res2 = { status: jest.fn() } as any;
+    await withBoard.upsertTaskBoard(
+      "emp-1",
+      "customer",
+      "C-001",
+      { state: { a: 2 }, expectedVersion: 1 } as any,
+      USER,
+      res2,
+    );
+    expect(res2.status).not.toHaveBeenCalled();
+  });
+
+  it("task-board 路由路径与 HTTP 动作", () => {
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        EmployeeDeskController.prototype.listTaskBoard,
+      ),
+    ).toBe(":employeeId/task-board");
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        EmployeeDeskController.prototype.getTaskBoardEntity,
+      ),
+    ).toBe(":employeeId/task-board/:entityType/:entityId");
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
+        EmployeeDeskController.prototype.upsertTaskBoard,
+      ),
+    ).toBe(":employeeId/task-board/:entityType/:entityId");
+  });
+
   it("三个子路径注册正确", () => {
     expect(
       Reflect.getMetadata(

@@ -9,6 +9,7 @@ import {
   Post,
   Put,
   Query,
+  Res,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -18,6 +19,7 @@ import {
   ApiOperation,
   ApiTags,
 } from "@nestjs/swagger";
+import type { Response } from "express";
 
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
@@ -27,7 +29,14 @@ import { UserRole } from "../users/entities/user.entity";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeDeskService } from "./employee-desk.service";
 import { EmployeeGrantRequestService } from "./employee-grant-request.service";
+import { EmployeeTaskBoardService } from "./employee-task-board.service";
 import { EmployeeFavoriteResponseDto } from "./dto/employee-favorite.dto";
+import {
+  EmployeeTaskBoardItemDto,
+  EmployeeTaskBoardListDto,
+  EmployeeTaskBoardQueryDto,
+  EmployeeTaskBoardUpsertRequestDto,
+} from "./dto/employee-task-board.dto";
 import {
   EmployeeDeskListDto,
   EmployeeDeskListQueryDto,
@@ -66,6 +75,8 @@ export class EmployeeDeskController {
     private readonly desk: EmployeeDeskService,
     @Optional()
     private readonly grantRequests?: EmployeeGrantRequestService,
+    @Optional()
+    private readonly taskBoard?: EmployeeTaskBoardService,
   ) {}
 
   @Get()
@@ -174,5 +185,61 @@ export class EmployeeDeskController {
       page: query.page,
       pageSize: query.pageSize,
     });
+  }
+
+  @Get(":employeeId/task-board")
+  @ApiOperation({ summary: "员工工作事实列表" })
+  @ApiOkResponse({ type: EmployeeTaskBoardListDto })
+  listTaskBoard(
+    @Param("employeeId", ParseUuidShapePipe) employeeId: string,
+    @Query() query: EmployeeTaskBoardQueryDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.taskBoard!.list(employeeId, user, {
+      page: query.page,
+      pageSize: query.pageSize,
+    });
+  }
+
+  @Get(":employeeId/task-board/:entityType/:entityId")
+  @ApiOperation({ summary: "读取单条员工工作事实" })
+  @ApiOkResponse({ type: EmployeeTaskBoardItemDto })
+  getTaskBoardEntity(
+    @Param("employeeId", ParseUuidShapePipe) employeeId: string,
+    @Param("entityType") entityType: string,
+    @Param("entityId") entityId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.taskBoard!.getOne(employeeId, entityType, entityId, user);
+  }
+
+  @Put(":employeeId/task-board/:entityType/:entityId")
+  @ApiOperation({ summary: "新建或更新员工工作事实（乐观锁）" })
+  @ApiOkResponse({
+    type: EmployeeTaskBoardItemDto,
+    description: "更新成功（200；version 在原值上 +1）",
+  })
+  @ApiCreatedResponse({
+    type: EmployeeTaskBoardItemDto,
+    description: "新建成功（201；version=1）",
+  })
+  async upsertTaskBoard(
+    @Param("employeeId", ParseUuidShapePipe) employeeId: string,
+    @Param("entityType") entityType: string,
+    @Param("entityId") entityId: string,
+    @Body() dto: EmployeeTaskBoardUpsertRequestDto,
+    @CurrentUser() user: AuthUser,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const result = await this.taskBoard!.upsert(
+      employeeId,
+      entityType,
+      entityId,
+      dto,
+      user,
+    );
+    // 契约 §2.1 验收①：新建返回 201；更新返回 200（Nest PUT 默认）。
+    if (result.created) res?.status(201);
+    return result.row;
   }
 }

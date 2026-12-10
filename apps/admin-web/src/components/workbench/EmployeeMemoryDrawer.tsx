@@ -4,7 +4,10 @@
  * 受控组件：`employee` 为 null 时不渲染内容；`open` 由页面控制。
  * 「私人记忆」走 `/employees/:id/memories`（JWT 当前用户，仅本人可见）；
  * 「团队记忆」走 `/employees/:id/memories/team`（ADMIN 或持有该员工 active
- * grant 的用户可读，只读）。不显示 employeeId / memoryId / ownerUserId 等内部标识。
+ * grant 的用户可读，只读）；「工作事实」是 R358 独立子资源
+ * `/employee-desk/:id/task-board`（结构化实体快照 + version 乐观锁，面板见
+ * `EmployeeTaskBoardPanel`，与私人/团队记忆无耦合）。不显示 employeeId /
+ * memoryId / ownerUserId 等内部标识。
  *
  * 状态机：loading / ready / error；空态区分「没有记忆」与「搜索无结果」，
  * 私人空态明确「只有你能看见这些记忆」；团队空态区分「暂无团队记忆」与
@@ -32,6 +35,7 @@ import {
   type TeamMemoryResponseDto,
 } from '../../api/memories';
 import StateError from '../StateError';
+import EmployeeTaskBoardPanel from './EmployeeTaskBoardPanel';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { message } from '../../utils/toast';
 import { Modal } from '../../utils/modal';
@@ -44,7 +48,7 @@ const MAX_REASON_LENGTH = 500;
 
 type LoadState = 'loading' | 'ready' | 'error';
 type Sensitivity = NonNullable<CreateMemoryDto['sensitivity']>;
-type MemoryTab = 'private' | 'team';
+type MemoryTab = 'private' | 'team' | 'taskBoard';
 
 export interface EmployeeMemoryDrawerProps {
   employee: EmployeeDeskItem | null;
@@ -795,6 +799,17 @@ export default function EmployeeMemoryDrawer({
                     </span>
                   ),
                   children: <TeamMemoriesTab employeeId={employee.employeeId} />,
+                },
+                {
+                  // R358：工作事实是独立子资源（/task-board），与私人/团队记忆无耦合；
+                  // 面板在切到本 Tab 时才挂载并请求（无 grant 不预取）。
+                  key: 'taskBoard',
+                  label: (
+                    <span data-testid="employee-memory-tab-task-board">
+                      {t('workbench.taskBoard.tab')}
+                    </span>
+                  ),
+                  children: <EmployeeTaskBoardPanel employeeId={employee.employeeId} />,
                 },
               ]}
             />

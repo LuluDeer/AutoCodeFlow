@@ -326,6 +326,11 @@
       "file": "apps/admin-api/test/memory-promotion-real-pg.helpers.ts",
       "kind": "test-fixture",
       "reason": "R355 团队记忆升格真 PG 夹具 helper：独立 schema（mprm_*）自建 admin/ds 连接池，只做 schema/DDL 与 seed，不写生产数据、不依赖会话时区。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-task-board-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R358 工作事实看板真 PG 夹具：独立 schema（etb_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/employee_grant/employee_task_board/audit_logs 行；断言乐观锁与隔离，不写 business/naive 时间列，会话时区不影响结论。"
     }
   ]
 }

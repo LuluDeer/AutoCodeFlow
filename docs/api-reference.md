@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 385 个操作，覆盖 333 个路径。
+共 388 个操作，覆盖 335 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1613,6 +1613,9 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | PUT | `/employee-desk/{employeeId}/favorite` | 收藏员工（幂等） |
 | GET | `/employee-desk/{employeeId}/sessions` | 我的该员工会话历史 |
 | POST | `/employee-desk/{employeeId}/sessions` | 以员工身份发起会话 |
+| GET | `/employee-desk/{employeeId}/task-board` | 员工工作事实列表 |
+| GET | `/employee-desk/{employeeId}/task-board/{entityType}/{entityId}` | 读取单条员工工作事实 |
+| PUT | `/employee-desk/{employeeId}/task-board/{entityType}/{entityId}` | 新建或更新员工工作事实（乐观锁） |
 | GET | `/employee-desk/access-requests` | 我的员工授权申请列表 |
 | POST | `/employee-desk/access-requests/{requestId}/cancel` | 撤销本人待审批的授权申请（仅 pending） |
 | GET | `/employee-desk/directory` | 已发布员工目录（含我的申请/授权状态） |

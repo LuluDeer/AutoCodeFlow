@@ -8751,6 +8751,118 @@
         ],
         "type": "object"
       },
+      "EmployeeTaskBoardItemDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "entityId": {
+            "description": "实体 ID（≤128 字符，如 C-001）",
+            "type": "string",
+            "x-i18n-en": "Entity ID (≤128 chars, e.g. C-001)"
+          },
+          "entityType": {
+            "description": "实体类型（≤64 字符，如 customer / order）",
+            "type": "string",
+            "x-i18n-en": "Entity type (≤64 chars, e.g. customer / order)"
+          },
+          "id": {
+            "description": "工作事实 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Task board entry ID (uuid)"
+          },
+          "state": {
+            "additionalProperties": true,
+            "description": "结构化事实快照（JSON object，≤64 KiB）",
+            "type": "object",
+            "x-i18n-en": "Structured fact snapshot (JSON object, ≤64 KiB)"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedByThread": {
+            "description": "最后更新线程 ID（v1 手动写路径为 null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "ID of the last updating thread (null on the v1 manual write path)"
+          },
+          "updatedByUserId": {
+            "description": "最后更新人用户 ID；历史/系统行可为 null",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "ID of the last updating user; null for historical/system rows"
+          },
+          "version": {
+            "description": "乐观锁版本号（新建=1，每次更新 +1）",
+            "type": "number",
+            "x-i18n-en": "Optimistic-lock version (1 on creation, +1 on every update)"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "entityType",
+          "entityId",
+          "state",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeTaskBoardListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeTaskBoardItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeTaskBoardUpsertRequestDto": {
+        "properties": {
+          "expectedVersion": {
+            "description": "乐观锁版本号：省略/0=新建；≥1=仅当当前 version 等于该值才更新",
+            "minimum": 0,
+            "type": "number",
+            "x-i18n-en": "Optimistic-lock version: omit/0 = create; ≥1 = update only when the current version equals this value"
+          },
+          "state": {
+            "additionalProperties": true,
+            "description": "结构化事实快照（JSON object，≤64 KiB）",
+            "type": "object",
+            "x-i18n-en": "Structured fact snapshot (JSON object, ≤64 KiB)"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
       "EmployeeTriggerDto": {
         "properties": {
           "cronExpression": {
@@ -27949,6 +28061,195 @@
         ],
         "x-i18n-en": {
           "summary": "Start a session on behalf of the employee"
+        }
+      }
+    },
+    "/employee-desk/{employeeId}/task-board": {
+      "get": {
+        "operationId": "EmployeeDeskController_listTaskBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTaskBoardListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "员工工作事实列表",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Employee task board list"
+        }
+      }
+    },
+    "/employee-desk/{employeeId}/task-board/{entityType}/{entityId}": {
+      "get": {
+        "operationId": "EmployeeDeskController_getTaskBoardEntity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entityType",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entityId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTaskBoardItemDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读取单条员工工作事实",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Read a single employee task board entry"
+        }
+      },
+      "put": {
+        "operationId": "EmployeeDeskController_upsertTaskBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entityType",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entityId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeTaskBoardUpsertRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTaskBoardItemDto"
+                }
+              }
+            },
+            "description": "更新成功（200；version 在原值上 +1）",
+            "x-i18n-en": "Update succeeded (200; version incremented by 1)"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeTaskBoardItemDto"
+                }
+              }
+            },
+            "description": "新建成功（201；version=1）",
+            "x-i18n-en": "Created (201; version=1)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建或更新员工工作事实（乐观锁）",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Create or update an employee task board entry (optimistic lock)"
         }
       }
     },

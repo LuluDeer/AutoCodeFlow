@@ -193,6 +193,75 @@ export function unfavoriteEmployee(
   );
 }
 
+/* ── R358 工作事实看板 v1（契约 docs/plan/employee-task-board-v1.md §2.2）─────
+ *
+ * 工作事实 = 结构化实体快照（entity_type + entity_id + state JSON），**不是记忆**：
+ * 走独立 `/task-board` 子资源，不读写 memory 域。读面要求该员工 active grant 或
+ * ADMIN（无 grant 403 `EMPLOYEE_GRANT_MISSING`）。写面用 version 乐观锁防覆盖：
+ * 省略 expectedVersion = 新建（已存在 ⇒ 409 `TASK_BOARD_ALREADY_EXISTS`）；
+ * ≥1 = 条件更新（版本不符 ⇒ 409 `TASK_BOARD_VERSION_CONFLICT`，错误体顶层
+ * `params.currentVersion` / `params.currentState` 供展示与刷新）。
+ */
+
+/** GET /api/employee-desk/:employeeId/task-board 一行工作事实。 */
+export type EmployeeTaskBoardItemDto =
+  components['schemas']['EmployeeTaskBoardItemDto'];
+
+/** GET .../task-board 分页信封：`{ data, total, page, pageSize }`。 */
+export type EmployeeTaskBoardListDto =
+  components['schemas']['EmployeeTaskBoardListDto'];
+
+/** PUT .../task-board/:entityType/:entityId 请求体（state 必填，expectedVersion 可选）。 */
+export type EmployeeTaskBoardUpsertRequestDto =
+  components['schemas']['EmployeeTaskBoardUpsertRequestDto'];
+
+/**
+ * 员工工作事实列表（GET /api/employee-desk/:employeeId/task-board）。
+ * 排序由服务端固定 `updated_at DESC, id DESC`；默认 20/页、上限 100。
+ */
+export function listTaskBoard(
+  employeeId: string,
+  params?: { page?: number; pageSize?: number },
+): Promise<EmployeeTaskBoardListDto> {
+  return client.get<EmployeeTaskBoardListDto>(
+    `/employee-desk/${encodeURIComponent(employeeId)}/task-board`,
+    params ? { params } : undefined,
+  );
+}
+
+/**
+ * 单条工作事实（GET .../task-board/:entityType/:entityId）。
+ * 不存在 404 `TASK_BOARD_NOT_FOUND`；无 grant 403 `EMPLOYEE_GRANT_MISSING`。
+ */
+export function getTaskBoardEntity(
+  employeeId: string,
+  entityType: string,
+  entityId: string,
+): Promise<EmployeeTaskBoardItemDto> {
+  return client.get<EmployeeTaskBoardItemDto>(
+    `/employee-desk/${encodeURIComponent(employeeId)}/task-board/`
+      + `${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}`,
+  );
+}
+
+/**
+ * 新建或更新一条工作事实（PUT .../task-board/:entityType/:entityId）。
+ * body.expectedVersion 省略 = 新建（201，version=1）；带 ≥1 = 条件更新（200，
+ * version+1），0 行命中 ⇒ 409 `TASK_BOARD_VERSION_CONFLICT`。
+ */
+export function upsertTaskBoard(
+  employeeId: string,
+  entityType: string,
+  entityId: string,
+  body: EmployeeTaskBoardUpsertRequestDto,
+): Promise<EmployeeTaskBoardItemDto> {
+  return client.put<EmployeeTaskBoardItemDto>(
+    `/employee-desk/${encodeURIComponent(employeeId)}/task-board/`
+      + `${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}`,
+    body,
+  );
+}
+
 export const employeeDeskApi = {
   list: fetchEmployeeDesk,
   startSession: startEmployeeSession,
@@ -202,4 +271,7 @@ export const employeeDeskApi = {
   myGrantRequests: fetchMyGrantRequests,
   favorite: favoriteEmployee,
   unfavorite: unfavoriteEmployee,
+  listTaskBoard,
+  getTaskBoardEntity,
+  upsertTaskBoard,
 };

@@ -2373,6 +2373,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-desk/{employeeId}/task-board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 员工工作事实列表 */
+        get: operations["EmployeeDeskController_listTaskBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/{employeeId}/task-board/{entityType}/{entityId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取单条员工工作事实 */
+        get: operations["EmployeeDeskController_getTaskBoardEntity"];
+        /** 新建或更新员工工作事实（乐观锁） */
+        put: operations["EmployeeDeskController_upsertTaskBoard"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-grant-requests": {
         parameters: {
             query?: never;
@@ -9284,6 +9319,44 @@ export interface components {
             /** @description 回显的每页条数。 */
             pageSize: number;
             total: number;
+        };
+        EmployeeTaskBoardItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /** @description 实体 ID（≤128 字符，如 C-001） */
+            entityId: string;
+            /** @description 实体类型（≤64 字符，如 customer / order） */
+            entityType: string;
+            /** @description 工作事实 ID（uuid） */
+            id: string;
+            /** @description 结构化事实快照（JSON object，≤64 KiB） */
+            state: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description 最后更新线程 ID（v1 手动写路径为 null） */
+            updatedByThread?: string | null;
+            /** @description 最后更新人用户 ID；历史/系统行可为 null */
+            updatedByUserId?: number | null;
+            /** @description 乐观锁版本号（新建=1，每次更新 +1） */
+            version: number;
+        };
+        EmployeeTaskBoardListDto: {
+            data: components["schemas"]["EmployeeTaskBoardItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeTaskBoardUpsertRequestDto: {
+            /** @description 乐观锁版本号：省略/0=新建；≥1=仅当当前 version 等于该值才更新 */
+            expectedVersion?: number;
+            /** @description 结构化事实快照（JSON object，≤64 KiB） */
+            state: {
+                [key: string]: unknown;
+            };
         };
         EmployeeTriggerDto: {
             /** @description cron 表达式 */
@@ -17382,6 +17455,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeDeskSessionStartedDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_listTaskBoard: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTaskBoardListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_getTaskBoardEntity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+                entityType: string;
+                entityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTaskBoardItemDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_upsertTaskBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+                entityType: string;
+                entityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeTaskBoardUpsertRequestDto"];
+            };
+        };
+        responses: {
+            /** @description 更新成功（200；version 在原值上 +1） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTaskBoardItemDto"];
+                };
+            };
+            /** @description 新建成功（201；version=1） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeTaskBoardItemDto"];
                 };
             };
         };

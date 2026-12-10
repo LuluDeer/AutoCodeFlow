@@ -1238,6 +1238,22 @@
         {
           "code": "MEMORY_TEAM_SENSITIVE_FORBIDDEN",
           "status": 409
+        },
+        {
+          "code": "TASK_BOARD_ALREADY_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "TASK_BOARD_INVALID_STATE",
+          "status": 400
+        },
+        {
+          "code": "TASK_BOARD_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "TASK_BOARD_VERSION_CONFLICT",
+          "status": 409
         }
       ]
     },
