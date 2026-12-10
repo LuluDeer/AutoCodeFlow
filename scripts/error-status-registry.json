@@ -1024,6 +1024,10 @@
           "status": 400
         },
         {
+          "code": "USER_LAST_ADMIN_CANNOT_OFFBOARD",
+          "status": 400
+        },
+        {
           "code": "USER_NOT_FOUND",
           "status": 404
         },
@@ -1049,6 +1053,10 @@
         },
         {
           "code": "USER_SELF_DISABLE_FORBIDDEN",
+          "status": 400
+        },
+        {
+          "code": "USER_SELF_OFFBOARD_FORBIDDEN",
           "status": 400
         },
         {
