@@ -1,17 +1,19 @@
-import { DataSource, QueryFailedError } from "typeorm";
+import { QueryFailedError } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
-import { AuthUser } from "../../../common/interfaces/auth-user.interface";
-import { UserRole } from "../../users/entities/user.entity";
-import { EmployeeGrantRequestService } from "../employee-grant-request.service";
 import { EmployeeDeskService } from "../employee-desk.service";
-import { EmployeeGrant } from "../entities/employee-grant.entity";
-import { EmployeeGrantRequest } from "../entities/employee-grant-request.entity";
-import { EmployeeVersion } from "../entities/employee-version.entity";
-import { Employee } from "../entities/employee.entity";
+import {
+  ADMIN,
+  ALICE,
+  FakeState,
+  baseState,
+  expectCode,
+  makeService,
+  matchWhere,
+} from "./employee-grant-request-test.helpers";
 
 /**
- * R347 切片 A：EmployeeGrantRequestService 单测（假仓储 / 假 DataSource）。
+ * R347/R350 切片 A：EmployeeGrantRequestService 单测（假仓储 / 假 DataSource）。
  *
  * 覆盖（契约 §2.1 A-2/A-3）：
  *  - 申请幂等：pending 重复 409、active 未过期 409、并发 23505 翻译为 pending 409；
@@ -21,232 +23,11 @@ import { Employee } from "../entities/employee.entity";
  *  - approve：事务锁行、默认 grant 字段、复用既有 active grant、404/409/未发布、
  *    23505 回读复用；
  *  - reject：只改申请、不建 grant、404/409；
- *  - 三个审计 action 的 resource/resourceId/detail。
+ *  - 三个审计 action 的 resource/resourceId/detail；
+ *  - 目录搜索 q（过滤/空串/无匹配/过滤后分页）。
+ *
+ * 批量审批用例独立在 `employee-grant-request-batch.service.spec.ts`。
  */
-
-const ADMIN: AuthUser = {
-  id: 1,
-  username: "admin",
-  email: "admin@autoflow.local",
-  role: UserRole.ADMIN,
-  isActive: true,
-};
-const ALICE: AuthUser = {
-  id: 2,
-  username: "alice",
-  email: "alice@autoflow.local",
-  role: UserRole.USER,
-  isActive: true,
-};
-
-interface FakeState {
-  employees: any[];
-  versions: any[];
-  requests: any[];
-  grants: any[];
-  users: any[];
-}
-
-function matchWhere(row: any, where: any): boolean {
-  for (const [key, cond] of Object.entries(where ?? {})) {
-    const inCond = cond as { _value?: unknown[] };
-    if (cond && typeof cond === "object" && Array.isArray(inCond._value)) {
-      if (!inCond._value.includes(row[key])) return false;
-    } else if (row[key] !== cond) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function sortRows(rows: any[], order: any): any[] {
-  const entries = Object.entries(order ?? {});
-  return [...rows].sort((a, b) => {
-    for (const [key, dir] of entries) {
-      const av = a[key];
-      const bv = b[key];
-      if (av === bv) continue;
-      if (av === null || av === undefined) return 1;
-      if (bv === null || bv === undefined) return -1;
-      const cmp = av > bv ? 1 : -1;
-      return dir === "DESC" ? -cmp : cmp;
-    }
-    return 0;
-  });
-}
-
-function makeRepos(state: FakeState) {
-  const requestRepo: any = {
-    insert: jest.fn(async (row: any) => {
-      const now = new Date();
-      state.requests.push({ createdAt: now, updatedAt: now, ...row });
-      return { identifiers: [{ id: row.id }] };
-    }),
-    findOne: jest.fn(async ({ where }: any) => {
-      return state.requests.find((r) => matchWhere(r, where)) ?? null;
-    }),
-    findAndCount: jest.fn(async ({ where, order, skip, take }: any) => {
-      const rows = sortRows(
-        state.requests.filter((r) => matchWhere(r, where)),
-        order,
-      );
-      return [
-        rows.slice(skip ?? 0, (skip ?? 0) + (take ?? rows.length)),
-        rows.length,
-      ];
-    }),
-    count: jest.fn(async ({ where }: any) => {
-      return state.requests.filter((r) => matchWhere(r, where)).length;
-    }),
-    update: jest.fn(async (where: any, patch: any) => {
-      let affected = 0;
-      state.requests.forEach((r) => {
-        if (matchWhere(r, where)) {
-          Object.assign(r, patch);
-          affected += 1;
-        }
-      });
-      return { affected };
-    }),
-  };
-  const employeeRepo: any = {
-    find: jest.fn(async ({ where }: any) =>
-      state.employees.filter((r) => matchWhere(r, where)),
-    ),
-    findOne: jest.fn(async ({ where }: any) => {
-      return state.employees.find((r) => matchWhere(r, where)) ?? null;
-    }),
-  };
-  const versionRepo: any = {
-    find: jest.fn(async ({ where }: any) =>
-      state.versions.filter((r) => matchWhere(r, where)),
-    ),
-    findOne: jest.fn(async ({ where }: any) => {
-      return state.versions.find((r) => matchWhere(r, where)) ?? null;
-    }),
-  };
-  const grantRepo: any = {
-    insert: jest.fn(async (row: any) => {
-      state.grants.push({ ...row });
-      return { identifiers: [{ id: row.id }] };
-    }),
-    findOne: jest.fn(async ({ where }: any) => {
-      return state.grants.find((r) => matchWhere(r, where)) ?? null;
-    }),
-    find: jest.fn(async ({ where }: any) =>
-      state.grants.filter((r) => matchWhere(r, where)),
-    ),
-    update: jest.fn(async (where: any, patch: any) => {
-      let affected = 0;
-      state.grants.forEach((r) => {
-        if (matchWhere(r, where)) {
-          Object.assign(r, patch);
-          affected += 1;
-        }
-      });
-      return { affected };
-    }),
-  };
-  const userRepo: any = {
-    find: jest.fn(async ({ where }: any) => {
-      const ids = (where.id as any)?.value ?? [];
-      return state.users.filter((u) => ids.includes(u.id));
-    }),
-  };
-  return { requestRepo, employeeRepo, versionRepo, grantRepo, userRepo };
-}
-
-function makeService(state: FakeState) {
-  const repos = makeRepos(state);
-  const managerQuery = jest.fn(async (sql: string) => {
-    if (typeof sql === "string" && sql.includes('UPDATE "employee_grant"')) {
-      return [[], 0];
-    }
-    return undefined;
-  });
-  const manager = {
-    query: managerQuery,
-    getRepository: (entity: any) => {
-      if (entity === EmployeeGrantRequest) return repos.requestRepo;
-      if (entity === EmployeeGrant) return repos.grantRepo;
-      if (entity === EmployeeVersion) return repos.versionRepo;
-      if (entity === Employee) return repos.employeeRepo;
-      throw new Error(`unexpected entity ${entity?.name}`);
-    },
-  };
-  const dataSource: any = {
-    transaction: jest.fn(async (cb: (m: any) => Promise<unknown>) =>
-      cb(manager),
-    ),
-    getRepository: jest.fn((entity: any) =>
-      entity?.name === "User" ? repos.userRepo : repos.grantRepo,
-    ),
-  };
-  const audit = { log: jest.fn(async () => undefined) };
-  const service = new EmployeeGrantRequestService(
-    repos.requestRepo,
-    repos.employeeRepo,
-    repos.versionRepo,
-    repos.grantRepo,
-    dataSource as DataSource,
-    audit as any,
-  );
-  return { service, repos, audit, managerQuery };
-}
-
-function baseState(): FakeState {
-  return {
-    employees: [
-      {
-        id: "emp-1",
-        name: "财务小美",
-        title: "财务",
-        avatar: null,
-        currentVersionId: "ver-1",
-        status: "published",
-      },
-      {
-        id: "emp-2",
-        name: "运维小张",
-        title: "运维",
-        avatar: null,
-        currentVersionId: "ver-2",
-        status: "published",
-      },
-    ],
-    versions: [
-      {
-        id: "ver-1",
-        employeeId: "emp-1",
-        version: 1,
-        status: "published",
-        capabilitySet: ["finance.read"],
-        publishedAt: new Date("2026-12-01T00:00:00Z"),
-      },
-      {
-        id: "ver-2",
-        employeeId: "emp-2",
-        version: 1,
-        status: "published",
-        capabilitySet: ["ops.read"],
-        publishedAt: new Date("2026-12-01T00:00:00Z"),
-      },
-    ],
-    requests: [],
-    grants: [],
-    users: [
-      { id: 1, username: "admin", email: "admin@autoflow.local" },
-      { id: 2, username: "alice", email: "alice@autoflow.local" },
-    ],
-  };
-}
-
-async function expectCode(
-  promise: Promise<unknown>,
-  code: string,
-): Promise<void> {
-  await expect(promise).rejects.toMatchObject({ errorCode: code });
-}
 
 describe("EmployeeGrantRequestService", () => {
   let state: FakeState;
@@ -857,5 +638,89 @@ describe("EmployeeDeskService.listDirectory (R347)", () => {
         where: expect.objectContaining({ userId: ALICE.id, status: "pending" }),
       }),
     );
+  });
+
+  function addEmployee(
+    state: FakeState,
+    id: string,
+    name: string,
+    title: string | null,
+    versionStatus: "published" | "draft" = "published",
+  ) {
+    state.employees.push({
+      id,
+      name,
+      title,
+      avatar: null,
+      currentVersionId: `ver-${id}`,
+      status: "published",
+    });
+    state.versions.push({
+      id: `ver-${id}`,
+      employeeId: id,
+      version: 1,
+      status: versionStatus,
+      capabilitySet: ["finance.read"],
+      publishedAt: new Date("2026-12-01T00:00:00Z"),
+    });
+  }
+
+  it("q 按 name/title 大小写不敏感子串过滤（trim 后生效），未发布不返回", async () => {
+    const state = baseState();
+    addEmployee(state, "emp-alice", "Alice Chen", "Engineer");
+    addEmployee(state, "emp-bob", "Bob Li", "Sales");
+    addEmployee(state, "emp-hidden", "研发草稿", "研发", "draft");
+    const { service } = makeDirectoryService(state);
+
+    const byName = await service.listDirectory(ALICE, { q: "  ALICE  " });
+    expect(byName.data.map((row) => row.employeeId)).toEqual(["emp-alice"]);
+    const byTitle = await service.listDirectory(ALICE, { q: "sales" });
+    expect(byTitle.data.map((row) => row.employeeId)).toEqual(["emp-bob"]);
+    const chineseTitle = await service.listDirectory(ALICE, { q: "运维" });
+    expect(chineseTitle.data.map((row) => row.employeeId)).toEqual(["emp-2"]);
+    const hidden = await service.listDirectory(ALICE, { q: "研发" });
+    expect(hidden.total).toBe(0);
+    expect(hidden.data).toEqual([]);
+  });
+
+  it("空串 / 全空白等价无过滤；无匹配返回空且 total=0", async () => {
+    const state = baseState();
+    addEmployee(state, "emp-alice", "Alice Chen", "Engineer");
+    const { service } = makeDirectoryService(state);
+
+    const all = await service.listDirectory(ALICE, { q: "   " });
+    expect(all.total).toBe(3);
+    expect(new Set(all.data.map((row) => row.employeeId))).toEqual(
+      new Set(["emp-1", "emp-2", "emp-alice"]),
+    );
+    const none = await service.listDirectory(ALICE, { q: "不存在" });
+    expect(none.total).toBe(0);
+    expect(none.data).toEqual([]);
+  });
+
+  it("分页与 total 均在过滤后计算，排序仍按 name", async () => {
+    const state = baseState();
+    addEmployee(state, "emp-c1", "A研发", "研发");
+    addEmployee(state, "emp-c2", "B研发", "研发");
+    addEmployee(state, "emp-c3", "C研发", "研发");
+    const { service } = makeDirectoryService(state);
+
+    const first = await service.listDirectory(ALICE, {
+      q: "研发",
+      page: 1,
+      pageSize: 2,
+    });
+    expect(first.total).toBe(3);
+    expect(first.data.map((row) => row.employeeId)).toEqual([
+      "emp-c1",
+      "emp-c2",
+    ]);
+    const second = await service.listDirectory(ALICE, {
+      q: "研发",
+      page: 2,
+      pageSize: 2,
+    });
+    expect(second.total).toBe(3);
+    expect(second.data.map((row) => row.employeeId)).toEqual(["emp-c3"]);
   });
 });

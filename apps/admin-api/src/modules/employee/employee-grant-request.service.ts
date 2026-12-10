@@ -20,6 +20,10 @@ import { AuditService } from "../audit/audit.service";
 import { User } from "../users/entities/user.entity";
 import {
   EmployeeGrantRequestApproveResponseDto,
+  EmployeeGrantRequestBatchDecisionDto,
+  EmployeeGrantRequestBatchFailureDto,
+  EmployeeGrantRequestBatchResultDto,
+  EmployeeGrantRequestBatchSuccessDto,
   EmployeeGrantRequestCreateDto,
   EmployeeGrantRequestDecisionDto,
   EmployeeGrantRequestItemDto,
@@ -48,6 +52,16 @@ function driverErrorCode(err: unknown): string | undefined {
     .driverError;
   if (!driver || typeof driver !== "object") return undefined;
   return (driver as { code?: string }).code;
+}
+
+/**
+ * 取业务错误码。**不能用 `err instanceof AppError`**：AppError 构造器按状态码
+ * 把原型改挂到 NestJS 内置异常类（app-error.ts），已构造实例对 AppError 的
+ * instanceof 恒为 false；这里按实例自带的 errorCode 字段（AppError 独有）判别。
+ */
+function appErrorCodeOf(err: unknown): string | null {
+  const code = (err as { errorCode?: unknown } | null)?.errorCode;
+  return typeof code === "string" ? code : null;
 }
 
 /** 管理队列行：申请实体 + 批量回填的员工名 / 申请人身份。 */
@@ -501,6 +515,62 @@ export class EmployeeGrantRequestService {
       },
     });
     return { id: requestId, status: "rejected", decidedAt };
+  }
+
+  /**
+   * `POST /api/employee-grant-requests/batch-approve`：按 ids 顺序逐条批准。
+   *
+   * 每条复用 `approve`（自己的事务/行锁/员工锁/审计）；捕获 AppError 只记录
+   * errorCode 并继续，非 AppError 原样上抛。允许部分成功，响应保持 ids 顺序。
+   */
+  async approveMany(
+    ids: string[],
+    dto: Pick<EmployeeGrantRequestBatchDecisionDto, "note">,
+    user: AuthUser,
+  ): Promise<EmployeeGrantRequestBatchResultDto> {
+    const succeeded: EmployeeGrantRequestBatchSuccessDto[] = [];
+    const failed: EmployeeGrantRequestBatchFailureDto[] = [];
+    for (const id of ids) {
+      try {
+        const result = await this.approve(id, { note: dto.note }, user);
+        succeeded.push({
+          id: result.id,
+          status: "approved",
+          grantId: result.grantId,
+        });
+      } catch (err: unknown) {
+        const errorCode = appErrorCodeOf(err);
+        if (errorCode === null) throw err;
+        failed.push({ id, errorCode });
+      }
+    }
+    return { requested: ids.length, succeeded, failed };
+  }
+
+  /**
+   * `POST /api/employee-grant-requests/batch-reject`：按 ids 顺序逐条拒绝。
+   *
+   * 语义与 `approveMany` 一致：每条独立事务/锁/审计，可部分成功；失败项保持
+   * 原状态且不写审计，非 AppError 上抛。
+   */
+  async rejectMany(
+    ids: string[],
+    dto: Pick<EmployeeGrantRequestBatchDecisionDto, "note">,
+    user: AuthUser,
+  ): Promise<EmployeeGrantRequestBatchResultDto> {
+    const succeeded: EmployeeGrantRequestBatchSuccessDto[] = [];
+    const failed: EmployeeGrantRequestBatchFailureDto[] = [];
+    for (const id of ids) {
+      try {
+        const result = await this.reject(id, { note: dto.note }, user);
+        succeeded.push({ id: result.id, status: "rejected" });
+      } catch (err: unknown) {
+        const errorCode = appErrorCodeOf(err);
+        if (errorCode === null) throw err;
+        failed.push({ id, errorCode });
+      }
+    }
+    return { requested: ids.length, succeeded, failed };
   }
 
   /** 员工已发布 + 当前版本 published（与工位同口径）；否则 409 EMPLOYEE_NOT_PUBLISHED。 */

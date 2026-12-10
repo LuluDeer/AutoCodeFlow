@@ -67,4 +67,15 @@ export default {
   'empList.grantRequests.error': 'Failed to load access requests',
   'empList.grantRequests.retry': 'Retry',
   'empList.grantRequests.badge': '{{count}} pending',
+  // R350 batch decisions (admin)
+  'empList.grantRequests.batch.selected': '{{count}} selected',
+  'empList.grantRequests.batch.batchApprove': 'Approve selected',
+  'empList.grantRequests.batch.batchReject': 'Reject selected',
+  'empList.grantRequests.batch.confirm': '{{action}} {{count}} requests?',
+  'empList.grantRequests.batch.confirmDesc':
+    '{{count}} requests will be processed independently; failed items keep their current state and can be retried later.',
+  'empList.grantRequests.batch.note': 'Batch note (optional)',
+  'empList.grantRequests.batch.notePlaceholder': 'Add a batch decision note (max 500 characters)',
+  'empList.grantRequests.batch.partial': '{{succeeded}} succeeded / {{failed}} failed',
+  'empList.grantRequests.batch.failedCodes': 'Failure codes: {{codes}}',
 };

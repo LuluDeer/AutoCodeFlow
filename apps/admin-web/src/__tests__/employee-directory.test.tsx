@@ -132,6 +132,14 @@ function renderDrawer(props: Partial<ComponentProps<typeof EmployeeDirectoryDraw
   );
 }
 
+/** antd Input.Search 的 data-* 落在包裹层，真实输入框在其内部。 */
+function searchInput(): HTMLInputElement {
+  const root = screen.getByTestId('employee-directory-search');
+  const input = root.matches('input') ? root : root.querySelector('input');
+  if (!input) throw new Error('employee-directory-search 内缺少 input');
+  return input as HTMLInputElement;
+}
+
 function detail(): WorkbenchSessionDetail {
   return {
     sessionId: '33333333-3333-4333-8333-333333333333',
@@ -228,6 +236,124 @@ describe('EmployeeDirectoryDrawer', () => {
     // 不把员工 UUID 暴露到用户面。
     expect(screen.queryByText(EMPLOYEE_GRANTED.employeeId)).toBeNull();
     expect(screen.queryByText(EMPLOYEE_NONE.employeeId)).toBeNull();
+  });
+
+  it('搜索：placeholder 正确，回车透传 q，列表只剩匹配项', async () => {
+    vi.mocked(fetchEmployeeDirectory)
+      .mockResolvedValueOnce(pageOf([EMPLOYEE_GRANTED, EMPLOYEE_PENDING, EMPLOYEE_NONE], 3) as never)
+      .mockResolvedValueOnce(pageOf([EMPLOYEE_GRANTED], 1) as never);
+
+    renderDrawer();
+    await screen.findAllByTestId('employee-directory-row');
+    expect(searchInput().placeholder).toBe('搜索员工姓名/岗位');
+
+    fireEvent.change(searchInput(), { target: { value: '财务' } });
+    fireEvent.keyDown(searchInput(), { key: 'Enter', code: 'Enter', keyCode: 13 });
+
+    await waitFor(() =>
+      expect(fetchEmployeeDirectory).toHaveBeenLastCalledWith({
+        page: 1,
+        pageSize: 20,
+        q: '财务',
+      }),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('employee-directory-row')).toHaveLength(1));
+    expect(screen.getByText('财务小美')).toBeTruthy();
+    expect(screen.queryByText('销售小强')).toBeNull();
+  });
+
+  it('搜索后清空：不带 q 重新请求并恢复全量列表', async () => {
+    vi.mocked(fetchEmployeeDirectory)
+      .mockResolvedValueOnce(pageOf([EMPLOYEE_GRANTED, EMPLOYEE_PENDING, EMPLOYEE_NONE], 3) as never)
+      .mockResolvedValueOnce(pageOf([EMPLOYEE_GRANTED], 1) as never)
+      .mockResolvedValueOnce(pageOf([EMPLOYEE_GRANTED, EMPLOYEE_PENDING, EMPLOYEE_NONE], 3) as never);
+
+    renderDrawer();
+    await screen.findAllByTestId('employee-directory-row');
+
+    fireEvent.change(searchInput(), { target: { value: '财务' } });
+    fireEvent.keyDown(searchInput(), { key: 'Enter', code: 'Enter', keyCode: 13 });
+    await waitFor(() => expect(screen.getAllByTestId('employee-directory-row')).toHaveLength(1));
+
+    fireEvent.change(searchInput(), { target: { value: '' } });
+
+    await waitFor(() =>
+      expect(fetchEmployeeDirectory).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 }),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('employee-directory-row')).toHaveLength(3));
+  });
+
+  it('搜索无匹配：空态显示「无匹配员工」，清空后恢复「暂无已发布员工」', async () => {
+    vi.mocked(fetchEmployeeDirectory)
+      .mockResolvedValueOnce(pageOf([EMPLOYEE_NONE], 1) as never)
+      .mockResolvedValueOnce(pageOf([], 0) as never)
+      .mockResolvedValueOnce(pageOf([], 0) as never);
+
+    renderDrawer();
+    await screen.findByTestId('employee-directory-row');
+
+    fireEvent.change(searchInput(), { target: { value: '不存在' } });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+
+    const empty = await screen.findByTestId('employee-directory-empty');
+    expect(empty.textContent).toContain('无匹配员工');
+    expect(empty.textContent).not.toContain('暂无已发布员工');
+
+    fireEvent.change(searchInput(), { target: { value: '' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('employee-directory-empty').textContent).toContain('暂无已发布员工'),
+    );
+  });
+
+  it('搜索结果中申请仍正常：提交后按当前搜索词重拉目录', async () => {
+    vi.mocked(fetchEmployeeDirectory)
+      .mockResolvedValueOnce(pageOf([EMPLOYEE_NONE], 1) as never)
+      .mockResolvedValueOnce(pageOf([EMPLOYEE_NONE], 1) as never)
+      .mockResolvedValueOnce(
+        pageOf([{ ...EMPLOYEE_NONE, grantState: 'pending', pendingRequestId: 'req-new' }], 1) as never,
+      );
+    vi.mocked(requestEmployeeGrant).mockResolvedValue({
+      id: 'req-new',
+      status: 'pending',
+      requestedAt: '2026-12-10T09:00:00.000Z',
+    } as never);
+    vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+
+    renderDrawer();
+    await screen.findByTestId('employee-directory-row');
+
+    fireEvent.change(searchInput(), { target: { value: '运营' } });
+    fireEvent.keyDown(searchInput(), { key: 'Enter', code: 'Enter', keyCode: 13 });
+    await waitFor(() =>
+      expect(fetchEmployeeDirectory).toHaveBeenLastCalledWith({
+        page: 1,
+        pageSize: 20,
+        q: '运营',
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('employee-directory-apply'));
+    const textarea = await screen.findByTestId('employee-directory-reason');
+    fireEvent.change(textarea, { target: { value: '需要做运营方案' } });
+    fireEvent.click(screen.getByTestId('employee-directory-apply-confirm'));
+
+    await waitFor(() =>
+      expect(requestEmployeeGrant).toHaveBeenCalledWith(EMPLOYEE_NONE.employeeId, {
+        reason: '需要做运营方案',
+      }),
+    );
+    await waitFor(() =>
+      expect(fetchEmployeeDirectory).toHaveBeenLastCalledWith({
+        page: 1,
+        pageSize: 20,
+        q: '运营',
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('employee-directory-status').getAttribute('data-grant-state')).toBe(
+        'pending',
+      ),
+    );
   });
 
   it('申请：理由 trim 后提交，成功后 toast + 重拉目录（行变待审批）', async () => {

@@ -216,11 +216,13 @@ export interface EmployeeDirectoryDrawerProps {
 }
 
 /**
- * 员工授权申请 v1 · 用户端「发现员工」抽屉（契约 §2.2 B-1）。
+ * 员工授权申请 v2 · 用户端「发现员工」抽屉（契约 §2.2 B）。
  *
  * - 打开即加载目录第 1 页（20/页）：已发布员工 + 当前用户的 grantState；
+ * - 顶部搜索框按员工姓名/岗位过滤（回车或搜索按钮提交，清空恢复全量）；
+ *   空态区分「无匹配员工」与「暂无已发布员工」；
  * - 可申请（none）行 → 填可选理由（≤500，trim 空不传）→ 提交申请；
- *   成功后该行变「待审批」、toast、刷新；失败 showApiError 且保留弹窗；
+ *   成功后该行变「待审批」、toast、按当前搜索词刷新；失败 showApiError 且保留弹窗；
  * - 底部「我的申请」最近 5 条（employeeName/status/requestedAt/decisionNote），
  *   只展示本人申请，不显示任何 UUID 或他人申请。
  */
@@ -237,6 +239,8 @@ export default function EmployeeDirectoryDrawer({
   const [page, setPage] = useState(1);
   const [state, setState] = useState<LoadState>('loading');
   const [loadingMore, setLoadingMore] = useState(false);
+  const [queryInput, setQueryInput] = useState('');
+  const [activeQuery, setActiveQuery] = useState('');
   const [applyTarget, setApplyTarget] = useState<EmployeeDirectoryItemDto | null>(null);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -246,11 +250,18 @@ export default function EmployeeDirectoryDrawer({
 
   const seqRef = useRef(0);
   const mySeqRef = useRef(0);
+  // 与 state 同步维护：Input.Search 点 allowClear 时先 onSearch（clear）后 onChange，
+  // 用 ref 防止同一次清空触发两次请求。
+  const activeQueryRef = useRef('');
 
-  const loadFirstPage = useCallback(() => {
+  const loadFirstPage = useCallback((q: string) => {
     const seq = ++seqRef.current;
     setState('loading');
-    void fetchEmployeeDirectory({ page: 1, pageSize: PAGE_SIZE })
+    void fetchEmployeeDirectory({
+      page: 1,
+      pageSize: PAGE_SIZE,
+      ...(q ? { q } : {}),
+    })
       .then((result) => {
         if (seq !== seqRef.current) return;
         setItems(result.data ?? []);
@@ -284,10 +295,13 @@ export default function EmployeeDirectoryDrawer({
     // 关闭 / 重开时让在途响应失效，避免旧数据落进新一屏。
     seqRef.current += 1;
     mySeqRef.current += 1;
+    setQueryInput('');
+    setActiveQuery('');
+    activeQueryRef.current = '';
     setApplyTarget(null);
     setReason('');
     setSubmitting(false);
-    loadFirstPage();
+    loadFirstPage('');
     loadMyRequests();
     return () => {
       seqRef.current += 1;
@@ -295,12 +309,33 @@ export default function EmployeeDirectoryDrawer({
     };
   }, [open, loadFirstPage, loadMyRequests]);
 
+  const applySearch = (value: string) => {
+    const q = value.trim();
+    activeQueryRef.current = q;
+    setActiveQuery(q);
+    loadFirstPage(q);
+  };
+
+  const handleQueryChange = (value: string) => {
+    setQueryInput(value);
+    // allowClear / 手动删空都恢复全量，不必再点一次搜索。
+    if (!value.trim() && activeQueryRef.current) {
+      activeQueryRef.current = '';
+      setActiveQuery('');
+      loadFirstPage('');
+    }
+  };
+
   const loadMore = () => {
     if (state !== 'ready' || loadingMore || items.length >= total) return;
     const seq = seqRef.current;
     const nextPage = page + 1;
     setLoadingMore(true);
-    void fetchEmployeeDirectory({ page: nextPage, pageSize: PAGE_SIZE })
+    void fetchEmployeeDirectory({
+      page: nextPage,
+      pageSize: PAGE_SIZE,
+      ...(activeQuery ? { q: activeQuery } : {}),
+    })
       .then((result) => {
         if (seq !== seqRef.current) return;
         setItems((prev) => [...prev, ...(result.data ?? [])]);
@@ -331,7 +366,7 @@ export default function EmployeeDirectoryDrawer({
         message.success(t('workbench.employeeDiscover.applied'));
         setApplyTarget(null);
         setReason('');
-        loadFirstPage();
+        loadFirstPage(activeQuery);
         loadMyRequests();
         onChanged?.();
       })
@@ -360,7 +395,7 @@ export default function EmployeeDirectoryDrawer({
       return (
         <div data-testid="employee-directory-error" style={{ padding: '24px 8px', textAlign: 'center' }}>
           <div style={{ marginBottom: 8 }}>{t('workbench.employeeDiscover.error')}</div>
-          <Button data-testid="employee-directory-retry" onClick={loadFirstPage}>
+          <Button data-testid="employee-directory-retry" onClick={() => loadFirstPage(activeQuery)}>
             {t('workbench.employeeDiscover.retry')}
           </Button>
         </div>
@@ -371,7 +406,11 @@ export default function EmployeeDirectoryDrawer({
         <Empty
           data-testid="employee-directory-empty"
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={t('workbench.employeeDiscover.empty')}
+          description={
+            activeQuery
+              ? t('workbench.employeeDiscover.searchEmpty')
+              : t('workbench.employeeDiscover.empty')
+          }
         />
       );
     }
@@ -426,6 +465,19 @@ export default function EmployeeDirectoryDrawer({
       destroyOnHidden
     >
       <div data-testid="employee-directory-drawer">
+        <Input.Search
+          data-testid="employee-directory-search"
+          aria-label={t('workbench.employeeDiscover.searchPlaceholder')}
+          placeholder={t('workbench.employeeDiscover.searchPlaceholder')}
+          enterButton={
+            <Button autoInsertSpace={false}>{t('workbench.employeeDiscover.search')}</Button>
+          }
+          allowClear
+          value={queryInput}
+          style={{ marginBottom: 12 }}
+          onChange={(event) => handleQueryChange(event.target.value)}
+          onSearch={(value) => applySearch(value)}
+        />
         <Typography.Paragraph type="secondary">
           {t('workbench.employeeDiscover.desc')}
         </Typography.Paragraph>

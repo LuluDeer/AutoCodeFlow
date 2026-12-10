@@ -1,14 +1,20 @@
+import { randomUUID } from "node:crypto";
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
+
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
 import { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import { UserRole } from "../../users/entities/user.entity";
 import { EmployeeDeskController } from "../employee-desk.controller";
 import { EmployeeGrantRequestController } from "../employee-grant-request.controller";
+import { EmployeeGrantRequestBatchDecisionDto } from "../dto/employee-grant-request.dto";
 
 /**
- * R347 切片 A：员工授权申请 controller 单测。
+ * R347/R350 切片 A：员工授权申请 controller 单测。
  *
- * 覆盖：目录/申请路由转发、管理员队列/角标/审批/拒绝转发、以及角色元数据
- * （员工工位 ADMIN+USER；`/employee-grant-requests` 各端点 ADMIN）。
+ * 覆盖：目录/申请路由转发、管理员队列/角标/审批/拒绝/批量审批转发、角色元数据
+ * （员工工位 ADMIN+USER；`/employee-grant-requests` 各端点 ADMIN），以及批量 DTO
+ * 的 1..50 / 重复 / 非法 uuid 校验。
  */
 
 const ADMIN: AuthUser = {
@@ -67,20 +73,34 @@ function makeRequests() {
       status: "rejected",
       decidedAt: new Date(),
     })),
+    approveMany: jest.fn(async (ids: string[]) => ({
+      requested: ids.length,
+      succeeded: [],
+      failed: [],
+    })),
+    rejectMany: jest.fn(async (ids: string[]) => ({
+      requested: ids.length,
+      succeeded: [],
+      failed: [],
+    })),
   };
 }
 
 describe("EmployeeDeskController (R347 additions)", () => {
-  it("目录路由转发 user + 分页参数", async () => {
+  it("目录路由转发 user + 分页参数 + q", async () => {
     const desk = makeDesk();
     const controller = new EmployeeDeskController(
       desk as any,
       makeRequests() as any,
     );
-    await controller.listDirectory({ page: 2, pageSize: 10 } as any, ADMIN);
+    await controller.listDirectory(
+      { page: 2, pageSize: 10, q: "研发" } as any,
+      ADMIN,
+    );
     expect(desk.listDirectory).toHaveBeenCalledWith(ADMIN, {
       page: 2,
       pageSize: 10,
+      q: "研发",
     });
   });
 
@@ -149,15 +169,87 @@ describe("EmployeeGrantRequestController", () => {
       { note: "不批" },
       ADMIN,
     );
+
+    await controller.batchApprove(
+      { ids: ["req-1", "req-2"], note: "批量同意" } as any,
+      ADMIN,
+    );
+    expect(requests.approveMany).toHaveBeenCalledWith(
+      ["req-1", "req-2"],
+      { ids: ["req-1", "req-2"], note: "批量同意" },
+      ADMIN,
+    );
+
+    await controller.batchReject(
+      { ids: ["req-3"], note: "批量拒绝" } as any,
+      ADMIN,
+    );
+    expect(requests.rejectMany).toHaveBeenCalledWith(
+      ["req-3"],
+      { ids: ["req-3"], note: "批量拒绝" },
+      ADMIN,
+    );
   });
 
-  it("四个管理端点均声明 ADMIN 角色", () => {
-    for (const method of ["list", "summary", "approve", "reject"] as const) {
+  it("六个管理端点均声明 ADMIN 角色", () => {
+    for (const method of [
+      "list",
+      "summary",
+      "approve",
+      "reject",
+      "batchApprove",
+      "batchReject",
+    ] as const) {
       const roles = Reflect.getMetadata(
         ROLES_KEY,
         EmployeeGrantRequestController.prototype[method],
       );
       expect(roles).toEqual([UserRole.ADMIN]);
     }
+  });
+});
+
+describe("EmployeeGrantRequestBatchDecisionDto", () => {
+  async function errorsOf(input: unknown) {
+    return validate(
+      plainToInstance(EmployeeGrantRequestBatchDecisionDto, input),
+      { whitelist: true },
+    );
+  }
+
+  it("接受 1 条与 50 条合法 uuid", async () => {
+    await expect(errorsOf({ ids: [randomUUID()] })).resolves.toHaveLength(0);
+    await expect(
+      errorsOf({ ids: Array.from({ length: 50 }, () => randomUUID()) }),
+    ).resolves.toHaveLength(0);
+  });
+
+  it("空数组与 51 条均拒绝", async () => {
+    const empty = await errorsOf({ ids: [] });
+    expect(empty.some((e) => e.property === "ids")).toBe(true);
+
+    const tooMany = await errorsOf({
+      ids: Array.from({ length: 51 }, () => randomUUID()),
+    });
+    expect(tooMany.some((e) => e.property === "ids")).toBe(true);
+  });
+
+  it("重复 id 拒绝", async () => {
+    const id = randomUUID();
+    const errors = await errorsOf({ ids: [id, id] });
+    expect(errors.some((e) => e.property === "ids")).toBe(true);
+  });
+
+  it("非法 uuid 拒绝", async () => {
+    const errors = await errorsOf({ ids: ["not-a-uuid"] });
+    expect(errors.some((e) => e.property === "ids")).toBe(true);
+  });
+
+  it("note 超过 500 字拒绝", async () => {
+    const errors = await errorsOf({
+      ids: [randomUUID()],
+      note: "x".repeat(501),
+    });
+    expect(errors.some((e) => e.property === "note")).toBe(true);
   });
 });

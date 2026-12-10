@@ -101,7 +101,7 @@
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
 | GET | `/employee-desk` | JWT | 我的可用员工（published 员工 + published 版本 + active 授权 + `E∩G` 非空；`lastActiveAt DESC NULLS LAST`；默认 50 上限 100） |
-| GET | `/employee-desk/directory` | JWT | 已发布员工目录（published 员工 + current version published；每行 `grantState=granted\|pending\|none` + `pendingRequestId`；默认 20 上限 100；只读本人 grant/申请） |
+| GET | `/employee-desk/directory` | JWT | 已发布员工目录（published 员工 + current version published；`q` 按员工名/岗位大小写不敏感子串过滤（trim 后空串=不过滤，分页/总数为过滤后）；每行 `grantState=granted\|pending\|none` + `pendingRequestId`；默认 20 上限 100；只读本人 grant/申请） |
 | POST | `/employee-desk/:employeeId/access-requests` | JWT | 申请开通员工授权（`{reason? ≤500}`；未发布 409 `EMPLOYEE_NOT_PUBLISHED` / 已有 active grant 409 `EMPLOYEE_GRANT_ALREADY_ACTIVE` / 已有 pending 409 `EMPLOYEE_GRANT_REQUEST_PENDING`；成功 201 `{id,status:'pending',requestedAt}` + 审计 `employee.grant.request.create`） |
 | GET | `/employee-desk/access-requests` | JWT | 我的员工授权申请列表（含 `employeeName/status/reason/requestedAt/decidedAt/decisionNote`；默认 20 上限 100） |
 | POST | `/employee-desk/:employeeId/sessions` | JWT | 以员工身份开会话（11 步闸门：发布/版本/授权/能力交集；失败按 `EMPLOYEE_NOT_PUBLISHED` 409、`EMPLOYEE_GRANT_MISSING` 403、`EMPLOYEE_NO_EFFECTIVE_CAPABILITY` 403 等码返回） |
@@ -117,6 +117,8 @@ ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命�
 | GET | `/employee-grant-requests/summary` | JWT+ADMIN | 待审批数 `{pending:number}`（员工列表页角标） |
 | POST | `/employee-grant-requests/:id/approve` | JWT+ADMIN | 批准（事务锁申请行；404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND` / 非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；复用或创建默认 active grant（subset=[]/quota={}/expiry=null），200 `{id,status:'approved',grantId,decidedAt}`） |
 | POST | `/employee-grant-requests/:id/reject` | JWT+ADMIN | 拒绝（仅 pending；写 `decisionNote`，200 `{id,status:'rejected',decidedAt}`；不建 grant） |
+| POST | `/employee-grant-requests/batch-approve` | JWT+ADMIN | 批量批准（body `{ids: uuid[1..50] 去重, note?: string≤500}`；按 ids 顺序逐条调用单条 approve（每条独立事务/锁/审计），可部分成功；200 `{requested,succeeded:[{id,status:'approved',grantId}],failed:[{id,errorCode}]}`，失败项原状态不变、不建 grant/审计） |
+| POST | `/employee-grant-requests/batch-reject` | JWT+ADMIN | 批量拒绝（同形 body；成功项 `{id,status:'rejected'}` 无 grantId；失败项同上；不建 grant，逐条写 `employee.grant.request.reject` 审计） |
 
 ## Nodes（设备 / 工位节点，[node 模块](../01-apps/admin-api/modules/node.md)）
 

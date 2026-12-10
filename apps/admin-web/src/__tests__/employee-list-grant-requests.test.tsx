@@ -20,6 +20,8 @@ import EmployeeGrantRequestsDrawer from '../components/employee-list/EmployeeGra
 import EmployeeListPage from '../pages/EmployeeListPage';
 import {
   approveGrantRequest,
+  batchApproveGrantRequests,
+  batchRejectGrantRequests,
   fetchGrantRequestSummary,
   fetchGrantRequests,
   rejectGrantRequest,
@@ -36,6 +38,8 @@ vi.mock('../api/employeeGrantRequests', () => ({
   fetchGrantRequestSummary: vi.fn(),
   approveGrantRequest: vi.fn(),
   rejectGrantRequest: vi.fn(),
+  batchApproveGrantRequests: vi.fn(),
+  batchRejectGrantRequests: vi.fn(),
 }));
 
 vi.mock('../api/employees', () => ({
@@ -93,6 +97,15 @@ const APPROVED_ITEM = {
   grantId: 'grant-2',
 } as unknown as EmployeeGrantRequestItem;
 
+const PENDING_ITEM_2 = {
+  ...PENDING_ITEM,
+  id: 'req-3',
+  employeeName: '月报员工',
+  username: 'carol',
+  email: 'carol@example.com',
+  reason: '需要生成月报',
+} as unknown as EmployeeGrantRequestItem;
+
 function listOf(data: EmployeeGrantRequestItem[], total = data.length) {
   return { data, total, page: 1, pageSize: 20 } as never;
 }
@@ -130,6 +143,8 @@ beforeEach(() => {
   vi.mocked(fetchGrantRequestSummary).mockReset();
   vi.mocked(approveGrantRequest).mockReset();
   vi.mocked(rejectGrantRequest).mockReset();
+  vi.mocked(batchApproveGrantRequests).mockReset();
+  vi.mocked(batchRejectGrantRequests).mockReset();
   vi.mocked(fetchGrantRequestSummary).mockResolvedValue({ pending: 0 } as never);
   vi.mocked(employeesApi.list).mockReset().mockResolvedValue({ items: [], total: 0 } as never);
   vi.spyOn(Modal, 'confirm').mockImplementation((props) => {
@@ -314,6 +329,189 @@ describe('EmployeeGrantRequestsDrawer 审批动作', () => {
     expect(errorSpy).toHaveBeenCalled();
     expect(String(props.title)).toContain('确认批准该申请？');
     expect(screen.getByTestId('employee-grant-requests-drawer')).toBeTruthy();
+    expect(fetchGrantRequests).toHaveBeenCalledTimes(1);
+    expect(fetchGrantRequestSummary).toHaveBeenCalledTimes(1);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe('EmployeeGrantRequestsDrawer 批量审批', () => {
+  it('多选仅允许 pending：非 pending 行 checkbox 禁用，勾选后显示已选 N 条', async () => {
+    vi.mocked(fetchGrantRequests).mockResolvedValueOnce(
+      listOf([PENDING_ITEM, PENDING_ITEM_2, APPROVED_ITEM]),
+    );
+
+    renderDrawer();
+    const rows = await screen.findAllByTestId('grant-request-row');
+    expect(rows).toHaveLength(3);
+
+    const firstCheckbox = within(rows[0]).getByRole('checkbox') as HTMLInputElement;
+    const secondCheckbox = within(rows[1]).getByRole('checkbox') as HTMLInputElement;
+    const approvedCheckbox = within(rows[2]).getByRole('checkbox') as HTMLInputElement;
+    expect(firstCheckbox.disabled).toBe(false);
+    expect(secondCheckbox.disabled).toBe(false);
+    expect(approvedCheckbox.disabled).toBe(true);
+
+    fireEvent.click(firstCheckbox);
+    fireEvent.click(secondCheckbox);
+
+    expect(screen.getByTestId('grant-requests-batch-selected-count').textContent).toBe(
+      '已选 2 条',
+    );
+    expect(
+      (screen.getByTestId('grant-requests-batch-approve') as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId('grant-requests-batch-reject') as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it('批量批准：payload 带 ids 与 trim 后的 note，成功 toast「成功 2 / 失败 0」并刷新、清空选择', async () => {
+    const onChanged = vi.fn();
+    const successSpy = vi
+      .spyOn(message, 'success')
+      .mockImplementation(() => undefined as never);
+    vi.mocked(fetchGrantRequestSummary).mockResolvedValue({ pending: 2 } as never);
+    vi.mocked(fetchGrantRequests)
+      .mockResolvedValueOnce(listOf([PENDING_ITEM, PENDING_ITEM_2]))
+      .mockResolvedValueOnce(listOf([]));
+    vi.mocked(batchApproveGrantRequests).mockResolvedValue({
+      requested: 2,
+      succeeded: [
+        { id: 'req-1', status: 'approved', grantId: 'grant-1' },
+        { id: 'req-3', status: 'approved', grantId: 'grant-3' },
+      ],
+      failed: [],
+    } as never);
+
+    renderDrawer({ onChanged });
+    const rows = await screen.findAllByTestId('grant-request-row');
+    fireEvent.click(within(rows[0]).getByRole('checkbox'));
+    fireEvent.click(within(rows[1]).getByRole('checkbox'));
+    fireEvent.click(screen.getByTestId('grant-requests-batch-approve'));
+
+    const props = getConfirmProps();
+    expect(String(props.title)).toContain('确认批量批准 2 条申请？');
+    const { note, unmount } = renderConfirmContent();
+    expect(note.maxLength).toBe(500);
+    fireEvent.change(note, { target: { value: '  批量同意  ' } });
+    await act(async () => {
+      await props.onOk?.();
+    });
+    unmount();
+
+    expect(batchApproveGrantRequests).toHaveBeenCalledWith(
+      ['req-1', 'req-3'],
+      '批量同意',
+    );
+    expect(successSpy).toHaveBeenCalledWith('成功 2 / 失败 0');
+    await waitFor(() => expect(fetchGrantRequests).toHaveBeenCalledTimes(2));
+    expect(fetchGrantRequests).toHaveBeenNthCalledWith(2, {
+      status: 'pending',
+      page: 1,
+      pageSize: 20,
+    });
+    expect(fetchGrantRequestSummary).toHaveBeenCalledTimes(2);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('grant-requests-batch-selected-count').textContent).toBe(
+      '已选 0 条',
+    );
+  });
+
+  it('部分成功：toast 含成功/失败计数与失败码，仍刷新列表并清空选择', async () => {
+    const warningSpy = vi
+      .spyOn(message, 'warning')
+      .mockImplementation(() => undefined as never);
+    vi.mocked(fetchGrantRequestSummary).mockResolvedValue({ pending: 2 } as never);
+    vi.mocked(fetchGrantRequests)
+      .mockResolvedValueOnce(listOf([PENDING_ITEM, PENDING_ITEM_2]))
+      .mockResolvedValueOnce(listOf([PENDING_ITEM_2]));
+    vi.mocked(batchApproveGrantRequests).mockResolvedValue({
+      requested: 2,
+      succeeded: [{ id: 'req-1', status: 'approved', grantId: 'grant-1' }],
+      failed: [
+        { id: 'req-3', errorCode: 'EMPLOYEE_GRANT_REQUEST_NOT_PENDING' },
+      ],
+    } as never);
+
+    renderDrawer();
+    const rows = await screen.findAllByTestId('grant-request-row');
+    fireEvent.click(within(rows[0]).getByRole('checkbox'));
+    fireEvent.click(within(rows[1]).getByRole('checkbox'));
+    fireEvent.click(screen.getByTestId('grant-requests-batch-approve'));
+
+    await act(async () => {
+      await getConfirmProps().onOk?.();
+    });
+
+    expect(warningSpy).toHaveBeenCalledWith(
+      '成功 1 / 失败 1 · 失败码：EMPLOYEE_GRANT_REQUEST_NOT_PENDING',
+    );
+    await waitFor(() => expect(fetchGrantRequests).toHaveBeenCalledTimes(2));
+    expect(fetchGrantRequestSummary).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('grant-requests-batch-selected-count').textContent).toBe(
+      '已选 0 条',
+    );
+  });
+
+  it('批量拒绝：空白备注不发送 note 键，成功 toast「成功 1 / 失败 0」', async () => {
+    const successSpy = vi
+      .spyOn(message, 'success')
+      .mockImplementation(() => undefined as never);
+    vi.mocked(fetchGrantRequests)
+      .mockResolvedValueOnce(listOf([PENDING_ITEM]))
+      .mockResolvedValueOnce(listOf([]));
+    vi.mocked(batchRejectGrantRequests).mockResolvedValue({
+      requested: 1,
+      succeeded: [{ id: 'req-1', status: 'rejected' }],
+      failed: [],
+    } as never);
+
+    renderDrawer();
+    const rows = await screen.findAllByTestId('grant-request-row');
+    fireEvent.click(within(rows[0]).getByRole('checkbox'));
+    fireEvent.click(screen.getByTestId('grant-requests-batch-reject'));
+
+    const props = getConfirmProps();
+    expect(String(props.title)).toContain('确认批量拒绝 1 条申请？');
+    const { note, unmount } = renderConfirmContent();
+    fireEvent.change(note, { target: { value: '   ' } });
+    await act(async () => {
+      await props.onOk?.();
+    });
+    unmount();
+
+    expect(batchRejectGrantRequests).toHaveBeenCalledWith(['req-1'], undefined);
+    expect(successSpy).toHaveBeenCalledWith('成功 1 / 失败 0');
+  });
+
+  it('批量请求失败：showApiError，确认框与抽屉不关、选中集保留且不刷新', async () => {
+    const errorSpy = vi
+      .spyOn(message, 'error')
+      .mockImplementation(() => undefined as never);
+    const onChanged = vi.fn();
+    vi.mocked(fetchGrantRequests).mockResolvedValueOnce(
+      listOf([PENDING_ITEM, PENDING_ITEM_2]),
+    );
+    vi.mocked(batchApproveGrantRequests).mockRejectedValue(new Error('400 参数非法'));
+
+    renderDrawer({ onChanged });
+    const rows = await screen.findAllByTestId('grant-request-row');
+    fireEvent.click(within(rows[0]).getByRole('checkbox'));
+    fireEvent.click(within(rows[1]).getByRole('checkbox'));
+    fireEvent.click(screen.getByTestId('grant-requests-batch-approve'));
+
+    const props = getConfirmProps();
+    await act(async () => {
+      await expect(props.onOk?.()).rejects.toThrow('400 参数非法');
+    });
+
+    expect(errorSpy).toHaveBeenCalled();
+    expect(String(props.title)).toContain('确认批量批准 2 条申请？');
+    expect(screen.getByTestId('employee-grant-requests-drawer')).toBeTruthy();
+    expect(screen.getByTestId('grant-requests-batch-selected-count').textContent).toBe(
+      '已选 2 条',
+    );
     expect(fetchGrantRequests).toHaveBeenCalledTimes(1);
     expect(fetchGrantRequestSummary).toHaveBeenCalledTimes(1);
     expect(onChanged).not.toHaveBeenCalled();

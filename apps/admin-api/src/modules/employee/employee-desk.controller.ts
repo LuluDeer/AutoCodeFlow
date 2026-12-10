@@ -85,6 +85,7 @@ export class EmployeeDeskController {
     return this.desk.listDirectory(user, {
       page: query.page,
       pageSize: query.pageSize,
+      q: query.q,
     });
   }
 

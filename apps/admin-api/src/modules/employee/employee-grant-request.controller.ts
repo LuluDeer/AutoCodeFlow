@@ -24,6 +24,8 @@ import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { EmployeeGrantRequestService } from "./employee-grant-request.service";
 import {
   EmployeeGrantRequestApproveResponseDto,
+  EmployeeGrantRequestBatchDecisionDto,
+  EmployeeGrantRequestBatchResultDto,
   EmployeeGrantRequestDecisionDto,
   EmployeeGrantRequestListDto,
   EmployeeGrantRequestListQueryDto,
@@ -65,6 +67,30 @@ export class EmployeeGrantRequestController {
   @ApiOkResponse({ type: EmployeeGrantRequestSummaryDto })
   summary() {
     return this.requests.summary();
+  }
+
+  @Post("batch-approve")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(200)
+  @ApiOperation({ summary: "批量批准授权申请（逐条独立事务，可部分成功）" })
+  @ApiOkResponse({ type: EmployeeGrantRequestBatchResultDto })
+  batchApprove(
+    @Body() dto: EmployeeGrantRequestBatchDecisionDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.requests.approveMany(dto.ids, dto, user);
+  }
+
+  @Post("batch-reject")
+  @Roles(UserRole.ADMIN)
+  @HttpCode(200)
+  @ApiOperation({ summary: "批量拒绝授权申请（逐条独立事务，可部分成功）" })
+  @ApiOkResponse({ type: EmployeeGrantRequestBatchResultDto })
+  batchReject(
+    @Body() dto: EmployeeGrantRequestBatchDecisionDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.requests.rejectMany(dto.ids, dto, user);
   }
 
   @Post(":id/approve")

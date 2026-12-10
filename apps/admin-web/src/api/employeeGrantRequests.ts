@@ -40,6 +40,22 @@ export type EmployeeGrantRequestApproveResult =
 export type EmployeeGrantRequestRejectResult =
   components['schemas']['EmployeeGrantRequestRejectResponseDto'];
 
+/** 批量审批/拒绝请求体：1..50 个申请 ID（uuid）+ 可选备注（≤500 字）。 */
+export type EmployeeGrantRequestBatchDecision =
+  components['schemas']['EmployeeGrantRequestBatchDecisionDto'];
+
+/** 批量结果单条成功项：批准带 grantId，拒绝不带。 */
+export type EmployeeGrantRequestBatchSuccess =
+  components['schemas']['EmployeeGrantRequestBatchSuccessDto'];
+
+/** 批量结果单条失败项：`errorCode` 供调用方归因/重试。 */
+export type EmployeeGrantRequestBatchFailure =
+  components['schemas']['EmployeeGrantRequestBatchFailureDto'];
+
+/** 批量审批/拒绝响应：逐条独立事务，可部分成功。 */
+export type EmployeeGrantRequestBatchResult =
+  components['schemas']['EmployeeGrantRequestBatchResultDto'];
+
 /**
  * GET /api/employee-grant-requests?status&page&pageSize
  * 全量队列（仅 ADMIN）；排序由服务端固定 `requestedAt DESC, id DESC`。
@@ -79,5 +95,38 @@ export function rejectGrantRequest(
   return client.post(
     `/employee-grant-requests/${encodeURIComponent(id)}/reject`,
     body ?? {},
+  );
+}
+
+/** 批量审批/拒绝共用请求体：空 note 整键省略，避免后端把空串当备注。 */
+function batchDecisionBody(
+  ids: string[],
+  note?: string,
+): EmployeeGrantRequestBatchDecision {
+  return note ? { ids, note } : { ids };
+}
+
+/**
+ * POST /api/employee-grant-requests/batch-approve
+ * body `{ids,note?}`；响应 `{requested,succeeded,failed}`，可部分成功。
+ */
+export function batchApproveGrantRequests(
+  ids: string[],
+  note?: string,
+): Promise<EmployeeGrantRequestBatchResult> {
+  return client.post(
+    '/employee-grant-requests/batch-approve',
+    batchDecisionBody(ids, note),
+  );
+}
+
+/** POST /api/employee-grant-requests/batch-reject，body/响应同批量批准。 */
+export function batchRejectGrantRequests(
+  ids: string[],
+  note?: string,
+): Promise<EmployeeGrantRequestBatchResult> {
+  return client.post(
+    '/employee-grant-requests/batch-reject',
+    batchDecisionBody(ids, note),
   );
 }

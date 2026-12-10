@@ -286,6 +286,11 @@
       "file": "apps/admin-api/test/user-import-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R348 用户批量导入真 PG 夹具：独立 schema（uimp_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/audit_logs 行；断言导入事务与哈希，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-request-batch-decision-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R350 授权申请批量审批真 PG 夹具：独立 schema（egbd_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/employee_grant*/users/audit_logs 行；断言批量审批与审计，不写 business/naive 时间列，会话时区不影响结论。"
     }
   ]
 }

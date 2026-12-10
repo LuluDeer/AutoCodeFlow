@@ -1,6 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsIn,
   IsInt,
   IsOptional,
@@ -10,6 +14,7 @@ import {
   Min,
 } from "class-validator";
 
+import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import {
   EmployeeDeskCapabilityDto,
   EmployeeDeskCurrentVersionDto,
@@ -27,7 +32,7 @@ import {
  * `EmployeeGrantRequestSummaryDto` / `EmployeeGrantRequestDecisionDto`。
  */
 
-/** 目录列表查询参数：默认 20、上限 100。 */
+/** 目录列表查询参数：默认 20、上限 100；q 按员工名/岗位过滤。 */
 export class EmployeeDirectoryQueryDto {
   @ApiPropertyOptional({ default: 1, maximum: 10000 })
   @IsOptional()
@@ -44,6 +49,15 @@ export class EmployeeDirectoryQueryDto {
   @Min(1)
   @Max(100)
   pageSize?: number = 20;
+
+  @ApiPropertyOptional({
+    maxLength: 100,
+    description: "按员工名/岗位大小写不敏感子串过滤；trim 后空串等价不过滤",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
 }
 
 /** 目录行：已发布员工 + 当前用户可见的申请/授权状态。 */
@@ -316,4 +330,67 @@ export class EmployeeGrantRequestRejectResponseDto {
 
   @ApiProperty({ type: String, format: "date-time" })
   decidedAt: Date;
+}
+
+/** 批量批准 / 批量拒绝共用请求体：ids 按请求顺序逐条处理，1–50 且不重复。 */
+export class EmployeeGrantRequestBatchDecisionDto {
+  @ApiProperty({
+    type: [String],
+    minItems: 1,
+    maxItems: 50,
+    description: "申请 ID 列表（1–50 条，uuid 形状，不允许重复）",
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ArrayUnique()
+  @IsUuidShape({ each: true })
+  ids: string[];
+
+  @ApiPropertyOptional({
+    maxLength: 500,
+    description: "决定备注（可选，≤500 字）",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+/** 批量成功项：批准带 grantId，拒绝不带。 */
+export class EmployeeGrantRequestBatchSuccessDto {
+  @ApiProperty({ description: "申请 ID（uuid）" })
+  id: string;
+
+  @ApiProperty({
+    enum: ["approved", "rejected"],
+    description: "处理后的申请状态",
+  })
+  status: "approved" | "rejected";
+
+  @ApiPropertyOptional({
+    description: "批准生成的授权 ID（uuid）；拒绝项不返回该字段",
+  })
+  grantId?: string;
+}
+
+/** 批量失败项：只回传稳定错误码，不泄露内部信息。 */
+export class EmployeeGrantRequestBatchFailureDto {
+  @ApiProperty({ description: "申请 ID（uuid）" })
+  id: string;
+
+  @ApiProperty({ description: "失败错误码（AppError.errorCode）" })
+  errorCode: string;
+}
+
+/** 批量审批结果：允许部分成功，succeeded/failed 顺序与请求 ids 一致。 */
+export class EmployeeGrantRequestBatchResultDto {
+  @ApiProperty({ description: "请求处理的申请数" })
+  requested: number;
+
+  @ApiProperty({ type: [EmployeeGrantRequestBatchSuccessDto] })
+  succeeded: EmployeeGrantRequestBatchSuccessDto[];
+
+  @ApiProperty({ type: [EmployeeGrantRequestBatchFailureDto] })
+  failed: EmployeeGrantRequestBatchFailureDto[];
 }

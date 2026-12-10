@@ -2355,6 +2355,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-grant-requests/batch-approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量批准授权申请（逐条独立事务，可部分成功） */
+        post: operations["EmployeeGrantRequestController_batchApprove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-grant-requests/batch-reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量拒绝授权申请（逐条独立事务，可部分成功） */
+        post: operations["EmployeeGrantRequestController_batchReject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-grant-requests/summary": {
         parameters: {
             query?: never;
@@ -8761,6 +8795,35 @@ export interface components {
             id: string;
             /** @enum {string} */
             status: "approved";
+        };
+        EmployeeGrantRequestBatchDecisionDto: {
+            /** @description 申请 ID 列表（1–50 条，uuid 形状，不允许重复） */
+            ids: string[];
+            /** @description 决定备注（可选，≤500 字） */
+            note?: string;
+        };
+        EmployeeGrantRequestBatchFailureDto: {
+            /** @description 失败错误码（AppError.errorCode） */
+            errorCode: string;
+            /** @description 申请 ID（uuid） */
+            id: string;
+        };
+        EmployeeGrantRequestBatchResultDto: {
+            failed: components["schemas"]["EmployeeGrantRequestBatchFailureDto"][];
+            /** @description 请求处理的申请数 */
+            requested: number;
+            succeeded: components["schemas"]["EmployeeGrantRequestBatchSuccessDto"][];
+        };
+        EmployeeGrantRequestBatchSuccessDto: {
+            /** @description 批准生成的授权 ID（uuid）；拒绝项不返回该字段 */
+            grantId?: string;
+            /** @description 申请 ID（uuid） */
+            id: string;
+            /**
+             * @description 处理后的申请状态
+             * @enum {string}
+             */
+            status: "approved" | "rejected";
         };
         EmployeeGrantRequestCreateDto: {
             /** @description 申请理由（可选，≤500 字） */
@@ -16796,6 +16859,8 @@ export interface operations {
             query?: {
                 page?: number;
                 pageSize?: number;
+                /** @description 按员工名/岗位大小写不敏感子串过滤；trim 后空串等价不过滤 */
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -16907,6 +16972,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeGrantRequestListDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantRequestController_batchApprove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeGrantRequestBatchDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantRequestBatchResultDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantRequestController_batchReject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeGrantRequestBatchDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantRequestBatchResultDto"];
                 };
             };
         };

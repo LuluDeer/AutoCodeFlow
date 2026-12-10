@@ -442,6 +442,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > [user-import-v1.md](user-import-v1.md)——ADMIN 上传 CSV（username/email，≤50 行），
 > 后端生成 16 位强初始口令并同事务建号、一次性交付口令 CSV，`user.import` 审计留痕；
 > 补 D-31 的账号批量导入面。
+>
+> **M11（2026-12-10）**：授权体验切片「员工授权体验 v2」契约见
+> [employee-grant-experience-v2.md](employee-grant-experience-v2.md)——员工目录按名称/岗位
+> 搜索；ADMIN 对授权申请多选批量批准/拒绝（逐条独立事务、可部分成功），补 R347 之后的
+> 日常运营效率。
 
 **范围**
 

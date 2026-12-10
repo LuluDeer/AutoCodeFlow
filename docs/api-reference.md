@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 370 个操作，覆盖 319 个路径。
+共 372 个操作，覆盖 321 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1616,6 +1616,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/employee-grant-requests` | 员工授权申请队列（status 过滤，requestedAt 倒序） |
 | POST | `/employee-grant-requests/{id}/approve` | 批准授权申请（幂等复用既有 active grant） |
 | POST | `/employee-grant-requests/{id}/reject` | 拒绝授权申请（仅 pending 可拒） |
+| POST | `/employee-grant-requests/batch-approve` | 批量批准授权申请（逐条独立事务，可部分成功） |
+| POST | `/employee-grant-requests/batch-reject` | 批量拒绝授权申请（逐条独立事务，可部分成功） |
 | GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |

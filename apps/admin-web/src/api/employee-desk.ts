@@ -108,10 +108,12 @@ export function fetchEmployeeSessions(
 /**
  * 已发布员工目录（GET /api/employee-desk/directory）：默认 20/页、上限 100。
  * 与工位同一发布口径（员工已发布 + 当前版本 published）；只读，不泄露他人申请。
+ * q 为员工姓名/岗位子串（服务端 trim；空串等价不过滤），分页与 total 按过滤后计算。
  */
 export function fetchEmployeeDirectory(params?: {
   page?: number;
   pageSize?: number;
+  q?: string;
 }): Promise<EmployeeDirectoryListDto> {
   return client.get<EmployeeDirectoryListDto>('/employee-desk/directory', {
     params,

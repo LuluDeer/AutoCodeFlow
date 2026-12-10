@@ -7876,6 +7876,104 @@
         ],
         "type": "object"
       },
+      "EmployeeGrantRequestBatchDecisionDto": {
+        "properties": {
+          "ids": {
+            "description": "申请 ID 列表（1–50 条，uuid 形状，不允许重复）",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array",
+            "x-i18n-en": "Request ID list (1–50 items, UUID shape, duplicates not allowed)"
+          },
+          "note": {
+            "description": "决定备注（可选，≤500 字）",
+            "maxLength": 500,
+            "type": "string",
+            "x-i18n-en": "Decision note (optional, max 500 characters)"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestBatchFailureDto": {
+        "properties": {
+          "errorCode": {
+            "description": "失败错误码（AppError.errorCode）",
+            "type": "string",
+            "x-i18n-en": "Failure error code (AppError.errorCode)"
+          },
+          "id": {
+            "description": "申请 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Request ID (uuid)"
+          }
+        },
+        "required": [
+          "id",
+          "errorCode"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestBatchResultDto": {
+        "properties": {
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeGrantRequestBatchFailureDto"
+            },
+            "type": "array"
+          },
+          "requested": {
+            "description": "请求处理的申请数",
+            "type": "number",
+            "x-i18n-en": "Number of requests processed"
+          },
+          "succeeded": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeGrantRequestBatchSuccessDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "requested",
+          "succeeded",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "EmployeeGrantRequestBatchSuccessDto": {
+        "properties": {
+          "grantId": {
+            "description": "批准生成的授权 ID（uuid）；拒绝项不返回该字段",
+            "type": "string",
+            "x-i18n-en": "Grant ID created by approval (uuid); omitted for rejected items"
+          },
+          "id": {
+            "description": "申请 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Request ID (uuid)"
+          },
+          "status": {
+            "description": "处理后的申请状态",
+            "enum": [
+              "approved",
+              "rejected"
+            ],
+            "type": "string",
+            "x-i18n-en": "Request status after processing"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "type": "object"
+      },
       "EmployeeGrantRequestCreateDto": {
         "properties": {
           "reason": {
@@ -27002,6 +27100,17 @@
               "maximum": 100,
               "type": "number"
             }
+          },
+          {
+            "description": "按员工名/岗位大小写不敏感子串过滤；trim 后空串等价不过滤",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            },
+            "x-i18n-en": "Case-insensitive substring filter on employee name/title; blank after trim means no filter"
           }
         ],
         "responses": {
@@ -27248,6 +27357,86 @@
         ],
         "x-i18n-en": {
           "summary": "Employee grant request queue (status filter, requestedAt descending)"
+        }
+      }
+    },
+    "/employee-grant-requests/batch-approve": {
+      "post": {
+        "operationId": "EmployeeGrantRequestController_batchApprove",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeGrantRequestBatchDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantRequestBatchResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "批量批准授权申请（逐条独立事务，可部分成功）",
+        "tags": [
+          "EmployeeGrantRequest"
+        ],
+        "x-i18n-en": {
+          "summary": "Batch approve grant requests (one independent transaction per item; partial success allowed)"
+        }
+      }
+    },
+    "/employee-grant-requests/batch-reject": {
+      "post": {
+        "operationId": "EmployeeGrantRequestController_batchReject",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeGrantRequestBatchDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantRequestBatchResultDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "批量拒绝授权申请（逐条独立事务，可部分成功）",
+        "tags": [
+          "EmployeeGrantRequest"
+        ],
+        "x-i18n-en": {
+          "summary": "Batch reject grant requests (one independent transaction per item; partial success allowed)"
         }
       }
     },

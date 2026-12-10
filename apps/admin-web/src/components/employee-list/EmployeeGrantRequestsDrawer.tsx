@@ -14,9 +14,12 @@ import {
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import type { TableRowSelection } from 'antd/es/table/interface';
 import { useTranslation } from 'react-i18next';
 import {
   approveGrantRequest,
+  batchApproveGrantRequests,
+  batchRejectGrantRequests,
   fetchGrantRequestSummary,
   fetchGrantRequests,
   rejectGrantRequest,
@@ -66,20 +69,25 @@ function statusLabel(
  */
 function DecisionNoteInput({
   onChange,
+  noteLabel,
+  notePlaceholder,
 }: {
   onChange: (value: string) => void;
+  /** 批量审批复用同一输入时允许切换到 batch.* 文案；单条审批不传回落默认。 */
+  noteLabel?: string;
+  notePlaceholder?: string;
 }): ReactElement {
   const { t } = useTranslation();
   const [value, setValue] = useState('');
   return (
     <div data-testid="grant-request-decision-modal">
       <Typography.Text type="secondary">
-        {t('empList.grantRequests.note')}
+        {noteLabel ?? t('empList.grantRequests.note')}
       </Typography.Text>
       <Input.TextArea
         data-testid="grant-request-note"
-        aria-label={t('empList.grantRequests.note')}
-        placeholder={t('empList.grantRequests.notePlaceholder')}
+        aria-label={noteLabel ?? t('empList.grantRequests.note')}
+        placeholder={notePlaceholder ?? t('empList.grantRequests.notePlaceholder')}
         maxLength={500}
         showCount
         rows={3}
@@ -99,6 +107,7 @@ interface GrantRequestsTableProps {
   items: EmployeeGrantRequestItem[];
   total: number;
   page: number;
+  rowSelection: TableRowSelection<EmployeeGrantRequestItem>;
   onPageChange: (page: number) => void;
   onDecision: (record: EmployeeGrantRequestItem, action: DecisionAction) => void;
 }
@@ -108,6 +117,7 @@ function GrantRequestsTable({
   items,
   total,
   page,
+  rowSelection,
   onPageChange,
   onDecision,
 }: GrantRequestsTableProps): ReactElement {
@@ -200,6 +210,7 @@ function GrantRequestsTable({
         columns={columns}
         dataSource={items}
         rowKey="id"
+        rowSelection={rowSelection}
         size="middle"
         scroll={{ x: 900 }}
         onRow={(record) =>
@@ -233,10 +244,158 @@ function GrantRequestsTable({
 }
 
 /**
+ * 批量操作工具条：只在 pending 页签展示；未选中时按钮禁用。
+ * 与表格拆开是为了让主组件函数体保持在 size-caps 阈值内。
+ */
+function BatchToolbar({
+  selectedCount,
+  onBatch,
+}: {
+  selectedCount: number;
+  onBatch: (action: DecisionAction) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="grant-requests-batch-toolbar"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        marginBottom: 8,
+      }}
+    >
+      <Typography.Text
+        type="secondary"
+        data-testid="grant-requests-batch-selected-count"
+      >
+        {t('empList.grantRequests.batch.selected', { count: selectedCount })}
+      </Typography.Text>
+      <Space>
+        <Button
+          data-testid="grant-requests-batch-approve"
+          disabled={selectedCount === 0}
+          onClick={() => onBatch('approve')}
+        >
+          {t('empList.grantRequests.batch.batchApprove')}
+        </Button>
+        <Button
+          danger
+          data-testid="grant-requests-batch-reject"
+          disabled={selectedCount === 0}
+          onClick={() => onBatch('reject')}
+        >
+          {t('empList.grantRequests.batch.batchReject')}
+        </Button>
+      </Space>
+    </div>
+  );
+}
+
+/**
+ * 批量审批确认/提交逻辑（抽成独立 hook，避免主组件函数体超过 size-caps 阈值）。
+ * 返回 open(action)：按当前选中集打开确认框；提交成功后刷新并清空选择。
+ */
+function useBatchDecision({
+  selectedRowKeys,
+  status,
+  page,
+  loadList,
+  loadSummary,
+  onChanged,
+  onSelectionCleared,
+}: {
+  selectedRowKeys: string[];
+  status: EmployeeGrantRequestStatus;
+  page: number;
+  loadList: (status: EmployeeGrantRequestStatus, page?: number) => Promise<void>;
+  loadSummary: () => Promise<void>;
+  onChanged?: () => void;
+  onSelectionCleared: () => void;
+}): (action: DecisionAction) => void {
+  const { t } = useTranslation();
+  const noteRef = useRef('');
+
+  return (action) => {
+    if (selectedRowKeys.length === 0) return;
+    // 快照选中集：提交期间用户理论上无法操作抽屉，但避免闭包引用后续变化的 state。
+    const ids = [...selectedRowKeys];
+    noteRef.current = '';
+    const actionLabel =
+      action === 'approve'
+        ? t('empList.grantRequests.batch.batchApprove')
+        : t('empList.grantRequests.batch.batchReject');
+    confirmModal.confirm({
+      title: t('empList.grantRequests.batch.confirm', {
+        action: actionLabel,
+        count: ids.length,
+      }),
+      content: (
+        <div data-testid="grant-request-batch-modal">
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+            {t('empList.grantRequests.batch.confirmDesc', { count: ids.length })}
+          </Typography.Paragraph>
+          <DecisionNoteInput
+            noteLabel={t('empList.grantRequests.batch.note')}
+            notePlaceholder={t('empList.grantRequests.batch.notePlaceholder')}
+            onChange={(value) => {
+              noteRef.current = value;
+            }}
+          />
+        </div>
+      ),
+      okText: actionLabel,
+      cancelText: t('empList.grantRequests.cancel'),
+      okButtonProps: {
+        danger: action === 'reject',
+        id: 'grant-request-batch-confirm-ok',
+      },
+      onOk: async () => {
+        const trimmed = noteRef.current.trim();
+        try {
+          const result =
+            action === 'approve'
+              ? await batchApproveGrantRequests(ids, trimmed || undefined)
+              : await batchRejectGrantRequests(ids, trimmed || undefined);
+          const succeeded = result.succeeded?.length ?? 0;
+          const failures = result.failed ?? [];
+          const resultText = t('empList.grantRequests.batch.partial', {
+            succeeded,
+            failed: failures.length,
+          });
+          if (failures.length > 0) {
+            const codes = [...new Set(failures.map((item) => item.errorCode))].join(
+              ', ',
+            );
+            message.warning(
+              `${resultText} · ${t('empList.grantRequests.batch.failedCodes', {
+                codes,
+              })}`,
+            );
+          } else {
+            message.success(resultText);
+          }
+          // 部分成功也刷新：成功项已落库、失败项状态不变并留在 pending 列表。
+          await Promise.all([loadList(status, page), loadSummary()]);
+          onSelectionCleared();
+          onChanged?.();
+        } catch (err: unknown) {
+          showApiError(err, t('empList.grantRequests.error'));
+          // 请求级失败（网络/校验/权限）：确认框与抽屉保持打开，选中集保留以便重试。
+          throw err;
+        }
+      },
+    });
+  };
+}
+
+/**
  * 员工授权申请审批抽屉（任务书 §2.2 B-2）。
  *
  * 受控打开：打开即拉 `summary` + 默认 pending 队列；筛选三态（pending/approved/
  * rejected）切换重新拉取；pending 行可批准/拒绝（二次确认 + 可选 note ≤500）。
+ * pending 页签支持多选批量批准/拒绝：逐条独立事务、可部分成功，失败项保留原状态。
  * 成功 → toast + 刷新当前筛选列表 + summary + onChanged（页面刷新角标）；
  * 失败 → showApiError，确认框与抽屉都不关闭（onOk 继续 throw，antd 保持打开）。
  */
@@ -255,6 +414,7 @@ export default function EmployeeGrantRequestsDrawer({
   const [state, setState] = useState<LoadState>('loading');
   const [loadError, setLoadError] = useState<unknown>(null);
   const [summary, setSummary] = useState<EmployeeGrantRequestSummary | null>(null);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
   const seqRef = useRef(0);
   const noteRef = useRef('');
 
@@ -304,6 +464,12 @@ export default function EmployeeGrantRequestsDrawer({
     };
   }, [open, loadList, loadSummary]);
 
+  // 抽屉重开、切换页签或翻页后，旧选中行已不可见：一律清空，避免把不可见行
+  // 卷进批量审批（与 TaskListPage 的跨页选中约定一致）。
+  useEffect(() => {
+    setSelectedRowKeys([]);
+  }, [open, status, page]);
+
   const handleStatusChange = (next: string) => {
     if (next !== 'pending' && next !== 'approved' && next !== 'rejected') return;
     setStatus(next);
@@ -312,6 +478,37 @@ export default function EmployeeGrantRequestsDrawer({
     setPage(1);
     void loadList(next, 1);
   };
+
+  /**
+   * 多选只允许 pending：非 pending 行的 checkbox 直接禁用；即使有事件绕过
+   * disabled 传入其他 id，也在 onChange 里按当前页 pending 集合过滤。
+   */
+  const rowSelection: TableRowSelection<EmployeeGrantRequestItem> = {
+    selectedRowKeys,
+    columnWidth: 48,
+    onChange: (keys) => {
+      const pendingIds = new Set(
+        items.filter((item) => item.status === 'pending').map((item) => item.id),
+      );
+      setSelectedRowKeys(
+        keys.map((key) => String(key)).filter((id) => pendingIds.has(id)),
+      );
+    },
+    getCheckboxProps: (record) => ({
+      disabled: record.status !== 'pending',
+      id: `grant-request-select-${record.id}`,
+    }),
+  };
+
+  const openBatchDecision = useBatchDecision({
+    selectedRowKeys,
+    status,
+    page,
+    loadList,
+    loadSummary,
+    onChanged,
+    onSelectionCleared: () => setSelectedRowKeys([]),
+  });
 
   const openDecision = (record: EmployeeGrantRequestItem, action: DecisionAction) => {
     noteRef.current = '';
@@ -431,13 +628,22 @@ export default function EmployeeGrantRequestsDrawer({
             />
           </div>
         ) : (
-          <GrantRequestsTable
-            items={items}
-            total={total}
-            page={page}
-            onPageChange={(nextPage) => void loadList(status, nextPage)}
-            onDecision={openDecision}
-          />
+          <>
+            {status === 'pending' && (
+              <BatchToolbar
+                selectedCount={selectedRowKeys.length}
+                onBatch={openBatchDecision}
+              />
+            )}
+            <GrantRequestsTable
+              items={items}
+              total={total}
+              page={page}
+              rowSelection={rowSelection}
+              onPageChange={(nextPage) => void loadList(status, nextPage)}
+              onDecision={openDecision}
+            />
+          </>
         )}
       </div>
     </Drawer>

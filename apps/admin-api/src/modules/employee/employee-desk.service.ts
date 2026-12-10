@@ -240,21 +240,25 @@ export class EmployeeDeskService {
   }
 
   /**
-   * `GET /api/employee-desk/directory`（R347 §2.1 A-2）：已发布员工目录。
+   * `GET /api/employee-desk/directory`（R347 §2.1 A-2 / R350 §2.1 A-1）：已发布员工目录。
    *
    * 口径与工位一致：员工 `status='published'` 且 `current_version_id` 指向的版本
    * 仍为 `published`。每行附当前用户维度的 `grantState`（granted/pending/none）与
    * `pendingRequestId`；**只查当前用户自己的** grant/申请，不泄露他人。
+   *
+   * `q` 在已发布员工集合上做 name/title 大小写不敏感子串过滤（trim 后空串等价
+   * 不过滤），分页与 total 均在过滤后计算；排序仍按 name localeCompare。
    *
    * 集合查询：员工 → 版本 → 能力 label → grant → pending 申请，逐项一次 `IN`
    * 批量回填（无 N+1）。分页默认 20、上限 100。
    */
   async listDirectory(
     user: AuthUser,
-    opts: { page?: number; pageSize?: number } = {},
+    opts: { page?: number; pageSize?: number; q?: string } = {},
   ): Promise<EmployeeDirectoryListDto> {
     const page = clampPage(opts.page);
     const pageSize = clampPageSize(opts.pageSize, DIRECTORY_DEFAULT_PAGE_SIZE);
+    const keyword = opts.q?.trim().toLowerCase() ?? "";
 
     const employees = await this.employeeRepo.find({
       where: { status: "published" },
@@ -271,7 +275,14 @@ export class EmployeeDeskService {
       if (!employee.currentVersionId) return false;
       return versionById.get(employee.currentVersionId)?.status === "published";
     });
-    const employeeIds = viable.map((e) => e.id);
+    const filtered = keyword
+      ? viable.filter((employee) => {
+          const name = employee.name.toLowerCase();
+          const title = (employee.title ?? "").toLowerCase();
+          return name.includes(keyword) || title.includes(keyword);
+        })
+      : viable;
+    const employeeIds = filtered.map((e) => e.id);
 
     const [grants, pendingRequests, capabilities] = await Promise.all([
       employeeIds.length > 0
@@ -298,7 +309,7 @@ export class EmployeeDeskService {
             where: {
               key: In([
                 ...new Set(
-                  viable.flatMap((employee) => {
+                  filtered.flatMap((employee) => {
                     const version = versionById.get(employee.currentVersionId!);
                     return version?.capabilitySet ?? [];
                   }),
@@ -325,7 +336,7 @@ export class EmployeeDeskService {
     }
     const labelByKey = new Map(capabilities.map((c) => [c.key, c.label]));
 
-    const items: EmployeeDirectoryItemDto[] = viable.map((employee) => {
+    const items: EmployeeDirectoryItemDto[] = filtered.map((employee) => {
       const version = versionById.get(employee.currentVersionId!)!;
       const pending = pendingByEmployee.get(employee.id);
       const granted = grantByEmployee.has(employee.id);

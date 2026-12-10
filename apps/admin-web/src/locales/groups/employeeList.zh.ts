@@ -68,4 +68,15 @@ export default {
   'empList.grantRequests.error': '授权申请加载失败',
   'empList.grantRequests.retry': '重试',
   'empList.grantRequests.badge': '待审批 {{count}} 条',
+  // R350 批量审批（管理端）
+  'empList.grantRequests.batch.selected': '已选 {{count}} 条',
+  'empList.grantRequests.batch.batchApprove': '批量批准',
+  'empList.grantRequests.batch.batchReject': '批量拒绝',
+  'empList.grantRequests.batch.confirm': '确认{{action}} {{count}} 条申请？',
+  'empList.grantRequests.batch.confirmDesc':
+    '将处理 {{count}} 条申请，逐条独立处理；失败项会保留原状态，可稍后重试。',
+  'empList.grantRequests.batch.note': '批量备注（可选）',
+  'empList.grantRequests.batch.notePlaceholder': '填写批量审批备注，最多 500 字',
+  'empList.grantRequests.batch.partial': '成功 {{succeeded}} / 失败 {{failed}}',
+  'empList.grantRequests.batch.failedCodes': '失败码：{{codes}}',
 };
