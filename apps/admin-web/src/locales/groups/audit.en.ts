@@ -166,6 +166,8 @@ export default {
   'audit.stablePaging': 'Stable paging',
   'audit.stablePaging.aria': 'Stable paging (cursor pagination; deep pages unaffected by data changes)',
   'audit.stablePaging.hint': 'Switches to cursor pagination: deep pages stay stable, but only Previous/Next are available — there is no page jumping. Turn it off to return to numbered pages.',
+  'audit.action.agent_session_grant_revoke': 'Revoke session-level approval grant',
+  'audit.action.agent_session_grant_export': 'Export session-level approval grants',
   'audit.title': 'Audit Logs',
   'audit.total': '{{count}} in total',
 } as const;

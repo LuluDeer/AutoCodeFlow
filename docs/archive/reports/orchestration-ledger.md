@@ -2807,6 +2807,13 @@
 - 证据：真栈 e2e ⑰ 扩展为导出后请求 `/audit/actions` 并断言包含 `agent.session_grant.export`（审计页 action 过滤器可发现），**17 passed / 3.629s**；`check:docs` 通过。
 - 边界：手册不替代第 3/4 级证据；已知限制与报告第 8 节同源。
 
+### Round 337 — 2026-12-10（审计页识别授权治理动作）
+
+- 输入：`r318-audit-labels`。
+- 动作：`pages/audit/index.tsx` 的 `ACTION_LABEL_KEYS` 新增 `agent.session_grant.revoke` / `agent.session_grant.export`；`audit.zh.ts` / `audit.en.ts` 各 +2 词条。
+- 证据：`audit-action-labels.test.ts` + `audit-page.test.tsx` **54 passed**；`lint:i18n` 通过（zh/en 各 5430，无缺键）。
+- 边界：仅展示层；action 代码与审计存储不变，保持可检索。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

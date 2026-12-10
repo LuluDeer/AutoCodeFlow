@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 318 轮 · 审计页识别授权治理动作）
+
+**一句话：R317 证明了 `/audit/actions` 能发现 `agent.session_grant.export`，但审计列表和动作过滤器对这两个动作仍显示原始代码（`agent.session_grant.export`）；本轮补上 zh/en 标签与 `ACTION_LABEL_KEYS` 映射，零后端、零迁移。**
+
+- `pages/audit/index.tsx` 映射新增 `agent.session_grant.revoke` / `agent.session_grant.export`；`audit.zh.ts` / `audit.en.ts` 各 +2 词条。
+- 验证：`audit-action-labels.test.ts` + `audit-page.test.tsx` **54 passed**；`lint:i18n` 通过（zh/en 各 5430，无缺键/无新增硬编码）。
+- 边界：只改展示层，不改变后端 action 代码；审计数据本身仍以原始 action 存储，保证可检索。
+
 ## 本次交接（2026-12-10 第 317 轮 · 治理运行手册与审计可发现性）
 
 **一句话：R315 的导出审计写进去了，但值班/合规同学没有一份“怎么巡检、怎么撤、怎么导、怎么查审计”的手册；本轮新增 `docs/agent-grant-governance.md` 并从 docs 首页索引，同时把真栈 e2e ⑰ 扩为验证 `/audit/actions` 真的能发现导出动作。零产品代码、零迁移。**

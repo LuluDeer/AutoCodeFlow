@@ -116,8 +116,8 @@ const operatorText = (r: AuditLog): string => r.username || (r.userId != null ? 
  * 抹成"未知操作"。
  */
 const ACTION_LABEL_KEYS: Record<string, string> = {
-  'auth.login': 'audit.action.auth_login',
-  'auth.logout': 'audit.action.auth_logout',
+  'auth.login': 'audit.action.auth_login', 'agent.session_grant.revoke': 'audit.action.agent_session_grant_revoke',
+  'auth.logout': 'audit.action.auth_logout', 'agent.session_grant.export': 'audit.action.agent_session_grant_export',
   'auth.session.revoke': 'audit.action.auth_session_revoke',
   'auth.session.revoke_others': 'audit.action.auth_session_revoke_others',
   'apikey.create': 'audit.action.apikey_create',

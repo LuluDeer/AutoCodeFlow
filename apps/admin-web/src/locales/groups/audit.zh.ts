@@ -166,6 +166,8 @@ export default {
   'audit.stablePaging': '稳定翻页',
   'audit.stablePaging.aria': '稳定翻页（游标分页，深翻页不受数据变动影响）',
   'audit.stablePaging.hint': '改用游标分页：深翻页速度稳定，但只能「上一页 / 下一页」，没有页码跳转。关闭则回到原来的页码分页。',
+  'audit.action.agent_session_grant_revoke': '撤销会话级免审授权',
+  'audit.action.agent_session_grant_export': '导出会话级免审授权清单',
   'audit.title': '审计日志',
   'audit.total': '共 {{count}} 条',
 } as const;
