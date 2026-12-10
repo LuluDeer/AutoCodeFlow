@@ -5447,6 +5447,23 @@ export interface paths {
         patch: operations["UsersController_update"];
         trace?: never;
     };
+    "/users/{id}/offboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 离职处理（停用账号、撤销员工授权、个人节点脱管、关闭线程） */
+        post: operations["UsersController_offboard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/tasks/{taskId}": {
         parameters: {
             query?: never;
@@ -10581,6 +10598,10 @@ export interface components {
              */
             taskId: string | null;
         };
+        OffboardUserDto: {
+            /** @description 离职原因（≤200 字符，只写入审计，不落用户表） */
+            reason?: string;
+        };
         OidcStatusResponseDto: {
             /** @description false = OIDC 未配置，登录页隐藏 SSO 入口 */
             enabled: boolean;
@@ -12691,6 +12712,18 @@ export interface components {
         UserDeleteResponseDto: {
             /** @enum {boolean} */
             deleted: true;
+        };
+        UserOffboardResponseDto: {
+            /** @description 本次是否真正把账号从启用置为禁用（已禁用时为 false） */
+            deactivated: boolean;
+            /** @description 本次撤销的 active 员工授权数 */
+            grantsRevoked: number;
+            /** @description 本次转为 orphaned 的 personal 节点数 */
+            nodesOrphaned: number;
+            /** @description 本次关闭的 active/idle 员工线程数 */
+            threadsClosed: number;
+            /** @description 被离职处理的用户 id */
+            userId: number;
         };
         UserResponseDto: {
             /** Format: date-time */
@@ -21913,6 +21946,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponseDto"];
+                };
+            };
+        };
+    };
+    UsersController_offboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OffboardUserDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOffboardResponseDto"];
                 };
             };
         };

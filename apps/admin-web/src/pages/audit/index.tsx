@@ -175,7 +175,7 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'task_template.update': 'audit.action.task_template_update',
   'user.create': 'audit.action.user_create',
   'user.update': 'audit.action.user_update',
-  'user.delete': 'audit.action.user_delete',
+  'user.delete': 'audit.action.user_delete', 'user.offboard': 'audit.action.user_offboard',
   'project.create': 'audit.action.project_create',
   'project.update': 'audit.action.project_update',
   'project.delete': 'audit.action.project_delete',

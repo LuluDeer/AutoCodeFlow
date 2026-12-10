@@ -443,6 +443,21 @@ export const AUTH_CODES = {
     zh: "不能删除自己的账号",
     en: "Cannot delete your own account",
   },
+  // ── 员工离职治理（R346）─────────────────────────────────────────────
+  /** 离职是 ADMIN 对**他人**账号的治理动作；对自己执行会让当前管理会话
+   * 在事务提交瞬间失效，且与 remove 的自删拒绝同姿态，故前置 400。 */
+  USER_SELF_OFFBOARD_FORBIDDEN: {
+    status: 400,
+    zh: "不能对自己的账号执行离职处理",
+    en: "Cannot offboard your own account",
+  },
+  /** 与 `USER_LAST_ADMIN_CANNOT_DELETE` 同口径的 400 变体：离职会停用账号，
+   * 最后一名管理员离职后平台再无任何全量放行主体（ADR-013）。 */
+  USER_LAST_ADMIN_CANNOT_OFFBOARD: {
+    status: 400,
+    zh: "不能对最后一个管理员执行离职处理",
+    en: "Cannot offboard the last administrator",
+  },
   USERNAME_TAKEN: {
     status: 409,
     zh: "用户名已被占用",

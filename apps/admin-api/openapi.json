@@ -13103,6 +13103,17 @@
         ],
         "type": "object"
       },
+      "OffboardUserDto": {
+        "properties": {
+          "reason": {
+            "description": "离职原因（≤200 字符，只写入审计，不落用户表）",
+            "maxLength": 200,
+            "type": "string",
+            "x-i18n-en": "Offboarding reason (max 200 chars; written to audit only, never to the users table)"
+          }
+        },
+        "type": "object"
+      },
       "OidcStatusResponseDto": {
         "properties": {
           "enabled": {
@@ -18710,6 +18721,43 @@
         },
         "required": [
           "deleted"
+        ],
+        "type": "object"
+      },
+      "UserOffboardResponseDto": {
+        "properties": {
+          "deactivated": {
+            "description": "本次是否真正把账号从启用置为禁用（已禁用时为 false）",
+            "type": "boolean",
+            "x-i18n-en": "Whether this call actually disabled the account (false when it was already disabled)"
+          },
+          "grantsRevoked": {
+            "description": "本次撤销的 active 员工授权数",
+            "type": "number",
+            "x-i18n-en": "Number of active employee grants revoked in this call"
+          },
+          "nodesOrphaned": {
+            "description": "本次转为 orphaned 的 personal 节点数",
+            "type": "number",
+            "x-i18n-en": "Number of personal nodes moved to orphaned in this call"
+          },
+          "threadsClosed": {
+            "description": "本次关闭的 active/idle 员工线程数",
+            "type": "number",
+            "x-i18n-en": "Number of active/idle employee threads closed in this call"
+          },
+          "userId": {
+            "description": "被离职处理的用户 id",
+            "type": "number",
+            "x-i18n-en": "ID of the offboarded user"
+          }
+        },
+        "required": [
+          "userId",
+          "deactivated",
+          "grantsRevoked",
+          "nodesOrphaned",
+          "threadsClosed"
         ],
         "type": "object"
       },
@@ -36456,6 +36504,55 @@
         ],
         "x-i18n-en": {
           "summary": "Update user"
+        }
+      }
+    },
+    "/users/{id}/offboard": {
+      "post": {
+        "operationId": "UsersController_offboard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OffboardUserDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOffboardResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "离职处理（停用账号、撤销员工授权、个人节点脱管、关闭线程）",
+        "tags": [
+          "Users"
+        ],
+        "x-i18n-en": {
+          "summary": "Offboard user (disable account, revoke employee grants, orphan personal nodes, close threads)"
         }
       }
     },

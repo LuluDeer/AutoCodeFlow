@@ -2414,5 +2414,12 @@
   "本次实际撤销的授权数": "Number of grants actually revoked in this request",
   "因无 active 授权（已撤销/已过期/从未授权）而跳过的用户数": "Number of users skipped because they have no active grant (revoked/expired/never granted)",
   "本次被置为 revoked 的授权 id（uuid）列表": "IDs (UUIDs) of grants set to revoked in this request",
-  "批量撤销员工授权（幂等跳过无 active 授权的用户）": "Batch-revoke employee grants (idempotently skips users without an active grant)"
+  "批量撤销员工授权（幂等跳过无 active 授权的用户）": "Batch-revoke employee grants (idempotently skips users without an active grant)",
+  "离职原因（≤200 字符，只写入审计，不落用户表）": "Offboarding reason (max 200 chars; written to audit only, never to the users table)",
+  "被离职处理的用户 id": "ID of the offboarded user",
+  "本次是否真正把账号从启用置为禁用（已禁用时为 false）": "Whether this call actually disabled the account (false when it was already disabled)",
+  "本次撤销的 active 员工授权数": "Number of active employee grants revoked in this call",
+  "本次转为 orphaned 的 personal 节点数": "Number of personal nodes moved to orphaned in this call",
+  "本次关闭的 active/idle 员工线程数": "Number of active/idle employee threads closed in this call",
+  "离职处理（停用账号、撤销员工授权、个人节点脱管、关闭线程）": "Offboard user (disable account, revoke employee grants, orphan personal nodes, close threads)"
 }

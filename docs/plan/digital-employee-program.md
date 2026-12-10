@@ -427,6 +427,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > **M7（2026-12-10）**：私人记忆切片「员工记忆中心 v1」契约见
 > [employee-memory-center-v1.md](employee-memory-center-v1.md)——把已存在的 private 记忆
 > API 做成工作台可见/可搜/可增/可删的用户入口，写/删留元数据审计，跨用户零泄漏。
+>
+> **M8（2026-12-10）**：离职治理切片「员工离职治理 v1」契约见
+> [user-offboarding-v1.md](user-offboarding-v1.md)——ADMIN 一次软离职：停用账号 +
+> 撤销全部 active 员工授权 + personal 节点 orphaned + 关闭在途员工线程 + `user.offboard`
+> 审计，账号与审计历史保留。
 
 **范围**
 

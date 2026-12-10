@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 361 个操作，覆盖 310 个路径。
+共 362 个操作，覆盖 311 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1810,6 +1810,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | DELETE | `/users/{id}` | 删除用户 |
 | GET | `/users/{id}` | 获取用户详情 |
 | PATCH | `/users/{id}` | 更新用户 |
+| POST | `/users/{id}/offboard` | 离职处理（停用账号、撤销员工授权、个人节点脱管、关闭线程） |
 | POST | `/webhooks/tasks/{taskId}` | 通过入站 Webhook 触发任务 |
 | POST | `/workbench/chat-sessions` | 发起工作台对话会话（prompt-first，无需先提交 SOP） |
 | POST | `/workbench/commit` | 确认方案卡并落成 SOP 草稿（N7 留痕 hash 校验；只 draft，不自动发布） |

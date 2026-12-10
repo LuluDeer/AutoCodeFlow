@@ -9,6 +9,8 @@ import {
   Query,
   UseGuards,
   Req,
+  HttpCode,
+  HttpStatus,
 } from "@nestjs/common";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
@@ -33,6 +35,11 @@ import {
   UserResponseDto,
 } from "./dto/user-response.dto";
 import { ListUsersDto } from "./dto/list-users.dto";
+import {
+  OffboardUserDto,
+  UserOffboardResponseDto,
+} from "./dto/offboard-user.dto";
+import { UserOffboardingService } from "./user-offboarding.service";
 // F-52（UIAUDIT P2-1）：整数主键形态管道——形态非法 400 + INVALID_VALUE_FORMAT
 // 封套（此前原生 ParseIntPipe 抛裸英文、errorCode:null，与 UUID 侧漂移）。
 import { ParseIntShapePipe } from "../../common/pipes/parse-int-shape.pipe";
@@ -53,6 +60,7 @@ export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly audit: AuditService,
+    private readonly userOffboardingService: UserOffboardingService,
   ) {}
 
   // S11: only admins can create users
@@ -199,6 +207,26 @@ export class UsersController {
       ip: req.ip,
     });
     return result;
+  }
+
+  // R346（员工离职治理 v1）：ADMIN-only 软离职——停用账号、撤销全部
+  // active 员工授权、personal 节点转 orphaned、关闭 active/idle 线程。
+  // 审计 `user.offboard` 由 service 在事务提交后 best-effort 写（含失败 warn
+  // 不回滚语义），故 controller 不再重复写一条 user.* 审计。
+  @Post(":id/offboard")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOkResponse({ type: UserOffboardResponseDto })
+  @ApiOperation({
+    summary: "离职处理（停用账号、撤销员工授权、个人节点脱管、关闭线程）",
+  })
+  async offboard(
+    @Param("id", ParseIntShapePipe) id: number,
+    @Body() dto: OffboardUserDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.userOffboardingService.offboard(id, user, dto);
   }
 
   // S11: only admins can delete users

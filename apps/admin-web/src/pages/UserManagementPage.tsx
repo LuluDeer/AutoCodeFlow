@@ -47,6 +47,10 @@ import StateError from '../components/StateError';
 import PageSkeleton from '../components/PageSkeleton';
 // 重置密码弹窗外提（本页棘轮已顶格，弹窗与列表零耦合 ⇒ 纯搬移）
 import ResetPasswordModal from './user-management/ResetPasswordModal';
+// R346：离职入口+弹窗整体外提（本页只逐行接线，见组件头注的 250px 列宽约束）
+import UserOffboardingModal, {
+  UserOffboardingTrigger,
+} from '../components/users/UserOffboardingModal';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
 // USER-SEARCH-01：搜索防抖（列表查询跟随 debounced 值，输入框即时回显）
@@ -134,6 +138,8 @@ export default function UserManagementPage() {
   const [resetPwdModalOpen, setResetPwdModalOpen] = useState(false);
   const [resetPwdUser, setResetPwdUser] = useState<User | null>(null);
   const [resetPwdForm] = Form.useForm();
+  // R346：弹窗状态放页面根部（行内组件在 fixed-right 单元格重挂载时不丢）
+  const [offboardingUser, setOffboardingUser] = useState<User | null>(null);
 
   // SECURITY §3.1：两张表单各自的强度计实时读密码字段（字段级订阅，
   // 不让整页跟着每次击键重渲染）。
@@ -469,21 +475,13 @@ export default function UserManagementPage() {
       width: 250,
       fixed: 'right' as const,
       render: (_: unknown, record: User) => (
-        <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => openEdit(record)}
-          >
+        // R346：四个入口挤在固定 250px 操作列——统一收紧 Space/内边距，
+        // 离职入口走图标「更多」菜单（文字项在弹层，不占列宽）。
+        <Space size={4}>
+          <Button type="link" size="small" icon={<EditOutlined />} style={{ paddingInline: 0 }} onClick={() => openEdit(record)}>
             {t('users.action.edit')}
           </Button>
-          <Button
-            type="link"
-            size="small"
-            icon={<LockOutlined />}
-            onClick={() => handleResetPwd(record)}
-          >
+          <Button type="link" size="small" icon={<LockOutlined />} style={{ paddingInline: 0 }} onClick={() => handleResetPwd(record)}>
             {t('users.action.resetPwd')}
           </Button>
           <Popconfirm
@@ -497,16 +495,11 @@ export default function UserManagementPage() {
             {/* 防重复提交+在途反馈：删除请求飞行中该行按钮置 loading（antd loading
                 同时禁用点击），避免连点触发第二次 remove（第二次必然 404 报错噪音）。
                 口径对齐 ProjectsPage 成员移除按钮（mutation.variables 精确到行）。 */}
-            <Button
-              type="link"
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-              loading={deleteMutation.isPending && deleteMutation.variables === record.id}
-            >
+            <Button type="link" size="small" danger icon={<DeleteOutlined />} style={{ paddingInline: 0 }} loading={deleteMutation.isPending && deleteMutation.variables === record.id}>
               {t('users.action.delete')}
             </Button>
           </Popconfirm>
+          <UserOffboardingTrigger user={record} isSelf={record.id === currentUserId} onClick={() => setOffboardingUser(record)} />
         </Space>
       ),
     },
@@ -615,6 +608,7 @@ export default function UserManagementPage() {
                           {t('users.action.delete')}
                         </Button>
                       </Popconfirm>
+                      <UserOffboardingTrigger user={record} isSelf={record.id === currentUserId} onClick={() => setOffboardingUser(record)} />
                     </div>
                   </Card>
                 ))
@@ -776,6 +770,11 @@ export default function UserManagementPage() {
           setResetPwdModalOpen(false);
           resetPwdForm.resetFields();
         }}
+      />
+
+      <UserOffboardingModal
+        user={offboardingUser}
+        onClose={() => setOffboardingUser(null)}
       />
     </div>
   );

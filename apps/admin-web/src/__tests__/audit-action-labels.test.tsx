@@ -53,6 +53,8 @@ const MEMORY_CREATE = 'employee.memory.create';
 const MEMORY_DELETE = 'employee.memory.delete';
 const MEMORY_CREATE_KEY = 'audit.action.employee_memory_create';
 const MEMORY_DELETE_KEY = 'audit.action.employee_memory_delete';
+const OFFBOARD = 'user.offboard';
+const OFFBOARD_KEY = 'audit.action.user_offboard';
 
 const makeLog = (over: Record<string, unknown>) => ({
   id: 1,
@@ -156,5 +158,35 @@ describe('私人记忆审计动作标签（employee-memory-center-v1 §2.2 B-4�
     expect(enDict[MEMORY_DELETE_KEY]).toBeTruthy();
     expect(enDict[MEMORY_CREATE_KEY]).not.toBe(MEMORY_CREATE_KEY);
     expect(enDict[MEMORY_DELETE_KEY]).not.toBe(MEMORY_DELETE_KEY);
+  });
+});
+
+describe('员工离职审计动作标签（user-offboarding-v1 §2.2 B-3）', () => {
+  beforeEach(() => {
+    mockedClient.get.mockReset().mockImplementation(((url: unknown) => {
+      if (String(url).startsWith('/audit/actions')) {
+        return Promise.resolve({ actions: [] });
+      }
+      return Promise.resolve({
+        data: [makeLog({ id: 1, action: OFFBOARD, resource: 'user', resourceId: '2' })],
+        total: 1,
+      });
+    }) as never);
+  });
+
+  it('审计列表把 user.offboard 渲染为本地化标签，不露出原始 action code', async () => {
+    renderPage();
+
+    expect(await screen.findByText('员工离职处理')).toBeTruthy();
+    expect(screen.queryByText(OFFBOARD)).toBeNull();
+  });
+
+  it('user.offboard 词条在 zh / en 成对存在，且值不是键名本身', () => {
+    const zhDict = zh as unknown as Record<string, string>;
+    const enDict = en as unknown as Record<string, string>;
+
+    expect(zhDict[OFFBOARD_KEY]).toBe('员工离职处理');
+    expect(enDict[OFFBOARD_KEY]).toBeTruthy();
+    expect(enDict[OFFBOARD_KEY]).not.toBe(OFFBOARD_KEY);
   });
 });
