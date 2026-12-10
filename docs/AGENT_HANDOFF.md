@@ -13,6 +13,26 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 357 轮 · develop 推送与 CI 红灯收口）
+
+**一句话：本地 develop 领先 34 个提交未推、远端最新一轮 9 个 job 全红；本轮先推送换基线，再逐 job 复现——9 类红灯全部定位，其中 registry-pypi 的换代身份与 MCP path 守卫属产品级缺陷，其余是测试夹具/CIG 装配漂移；修复已本地验证，待推送后由 CI 复核，main 尚未合并。**
+
+- **基线**：34 个提交（R342–R356 + 参考库代号规则）推送后 run `48602369129`，9 红：`admin-api-coverage` / `admin-api-test (3)` / `admin-api-e2e` / `check-migrations` / `secret-scan` / `registry-pypi-test` / `windows-node-tests` + `acf-cli-test` / `admin-web-e2e-authoritative (browser-stub)`。
+- **修复（按证据级别）**：
+  1. **CI 库没建表**（第 3 级：真 PG）：`artifacts-upload-quota` / `config.advisory-lock` / `employee-version.publish-atomic` 三个真 PG 单测按「有 DB_HOST 就真跑、无则 skip」约定复用 job 共享库、不自建 schema；service 容器每次都是空库 ⇒ `relation "employee" does not exist`。`ci.yml` 在 `admin-api-test` 与 `admin-api-coverage` 的 jest 前补 `npm run migration:run`。本地建空库 `acf_ci_sim` + 迁移后三套件 **7/7**。
+  2. **acf-cli 错误码覆盖**：新码 8 个未归类。`EMPLOYEE_GRANT_REQUEST_PENDING` / `MEMORY_PROMOTION_PENDING` 归 conflict（conflict 规则补 `_PENDING`；`_NOT_PENDING` 本就被覆盖）；6 个员工域状态闸（归档/未发布/非草稿/无有效能力/授权未生效）入基线并逐条写明「改入参、重登录、重试都不会变可执行」。**542/542**。
+  3. **MCP path 守卫**（产品级）：R349 `decide_agent_approval` 把 path 存进变量再 `call("POST", path)`，命中 `check:mcp-path-safety`「判据面塌陷」。grant/deny 两分支各自内联模板字面量，语义不变；守卫 + selftest + `mcp-server` tsc 绿。
+  4. **e2e 夹具漂移**：`employee-ask-concurrency-real-pg` 迁移集缺 218（R298 的 `AgentApproval.revokedAt`）→ 3/3；`employee-usage-real-pg` 缺 R351/R352 两个 trigger service 空桩、`user-offboarding-real-pg` 缺 R348 `UserImportService` 空桩 → 21/21；`agent-approval-scope-http` 撤销历史键集仍按 7 键，而 R307-A 起 DTO 固定多 `reason`（未填 = null）→ 改 8 键并断言 null，撤销投影单测 7/7（真栈 e2e 需 CI 种子管理员，本地自签不了，留 CI 复核）。
+  5. **secret-scan**：R348 用户导入 e2e 的 `JwtModule.register` 假 secret 被 generic-api-key 命中。工作树换低熵 `uimp-test-jwt-fixture`；历史提交旧值在 `.gitleaks.toml` 按固定值精确放行。
+  6. **registry-pypi 换代身份**（产品级，4 红同根）：`(st_dev, st_ino)` 做换代判据在 ext4/overlayfs 上会被 **inode 号复用**骗过（unlink + 同名重建后 ino 相同）⇒ 旧代哈希写回新代 sidecar（R260 的 pip hash mismatch 回归）、回滚误删并发重传的新制品。`_identity` 补 `st_ctime_ns`；回滚另立 rename 稳定指纹 `(dev, ino, size, mtime_ns)`（rename 会改 ctime，不能复用同一判据）；两处用例改按实现同口径断言。**296/296**。
+  7. **admin-web B 用例**：`html { scroll-behavior: smooth }` 下 Playwright 点页码前的滚动本身是动画，与换页复位滚动互相接管，最终停在 -303.53（正是页码按钮位置）。用例改走 App 已支持的 `reducedMotion: reduce` 分支（`acf-motion.css` 把 `scroll-behavior` 压回 auto），**断言契约不变**。全 spec **9/9**（repeat-each=3）。
+- **未完成 / 边界**：修复本身尚未推送；`develop → main` 未合并；`agent-approval-scope-http` 真栈 e2e 与 windows runner 只能由 CI 复核；按 job 定向验证，**未跑**全量 `jest --runInBand` 与 `test:guards:chain`。
+- **Git**：本轮修复一次性提交（13 文件），交接文档单独提交。
+
+---
+
+
+
 ## 本次交接（2026-12-11 第 356 轮 · 团队记忆上下文注入 v1：升格事实进入员工对话）
 
 **一句话：R355 已让团队记忆可审批、可查看，但员工对话的 system context 仍只注入 private 记忆；本轮把团队段接入上下文：在主体已证明且拥有该员工 active grant 时，`withPrivateMemoryContext` 在 private 段后追加团队段（独立 600 tokens/20 行/单条 200 字符），失败/无权限/空 fail-closed 只保留已有文本。**
