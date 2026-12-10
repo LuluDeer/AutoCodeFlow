@@ -2217,3 +2217,179 @@
     height: 24px;
   }
 }
+
+/* ── 员工工位 v1：左栏「我的员工」行 + 中栏对话 chip ───────────────────── */
+
+.cxwb-employee-group {
+  margin-bottom: 2px;
+}
+
+.cxwb-employee {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--cx-radius-sm);
+  background: transparent;
+  text-align: left;
+  transition: background var(--motion-fast) var(--motion-easing),
+    border-color var(--motion-fast) var(--motion-easing);
+}
+
+.cxwb-employee:hover {
+  background: var(--cx-surface-2);
+  border-color: var(--cx-border);
+}
+
+.cxwb-employee:focus-visible {
+  outline: 2px solid var(--cx-accent);
+  outline-offset: 1px;
+}
+
+.cxwb-employee--active,
+.cxwb-employee[aria-current='true'] {
+  background: var(--cx-accent-soft);
+  border-color: var(--cx-accent-line);
+}
+
+.cxwb-employee-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--cx-surface-3);
+  color: var(--cx-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  overflow: hidden;
+}
+
+.cxwb-employee-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cxwb-employee-name {
+  overflow: hidden;
+  color: var(--cx-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxwb-employee-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cx-ink-3);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.cxwb-employee-title {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.cxwb-employee-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--cx-surface-2);
+  color: var(--cx-ink-2);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+/* 中栏草稿态 chip：与 .cxwb-meta-chip 同尺度；× 按钮独立 hover/focus 态。 */
+.cxwb-employee-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 12px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-surface-2);
+  color: var(--cx-ink-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cxwb-employee-chip-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxwb-employee-chip-exit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: none;
+  border-radius: var(--cx-radius-sm);
+  background: transparent;
+  color: var(--cx-ink-3);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  transition: background var(--motion-fast) var(--motion-easing),
+    color var(--motion-fast) var(--motion-easing);
+}
+
+.cxwb-employee-chip-exit:hover {
+  background: var(--cx-surface-3);
+  color: var(--cx-ink-2);
+}
+
+.cxwb-employee-chip-exit:focus-visible {
+  outline: 2px solid var(--cx-accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 819px) {
+  .cxwb-employee {
+    gap: 6px;
+    padding: 7px 8px;
+  }
+
+  .cxwb-employee-avatar {
+    width: 24px;
+    height: 24px;
+    font-size: 11px;
+  }
+
+  .cxwb-employee-chip {
+    gap: 4px;
+    padding: 4px 4px 4px 8px;
+  }
+}

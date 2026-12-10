@@ -89,6 +89,31 @@ export class EmployeeGrantService {
     private readonly audit: AuditService | null = null,
   ) {}
 
+  /**
+   * 工位读面：查某员工对当前用户的 active grant（`user` 主体、未过期）。
+   *
+   * 谓词与 §2.2A 列表一致：`employee_id` + `user_id` + `principal_kind='user'`
+   * + `status='active'`，且 `expiry_at IS NULL OR expiry_at > now()`。过期授权在
+   * 内存里 fail-closed 剔除（不泄露「过期 vs 无授权」的细节差异）。无命中返回
+   * `null`——调用方按 403 `EMPLOYEE_GRANT_MISSING` 收口，本方法不抛错。
+   */
+  async findActiveForUser(
+    employeeId: string,
+    userId: number,
+  ): Promise<EmployeeGrant | null> {
+    const grant = await this.grantRepo.findOne({
+      where: {
+        employeeId,
+        userId,
+        principalKind: "user",
+        status: "active",
+      },
+    });
+    if (!grant) return null;
+    if (grant.expiryAt && grant.expiryAt.getTime() <= Date.now()) return null;
+    return grant;
+  }
+
   /** 某员工的授权列表（新建在前）。员工不存在 → 404。 */
   async list(employeeId: string): Promise<EmployeeGrant[]> {
     await this.requireEmployee(employeeId);

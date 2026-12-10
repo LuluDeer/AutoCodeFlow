@@ -33,6 +33,8 @@ import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
 import { classifyWorkbenchError, MODEL_SETTINGS_PATH } from './workbench/error-guidance';
 import { LAYOUT_TOKENS } from '../theme/tokens';
+import { useEmployeeDesk } from './workbench/useEmployeeDesk';
+import { useAutoGrant } from './workbench/useAutoGrant';
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
 const EMPTY_STARTER: Starter = { prompt: '', kind: 'chat', cadence: 'once', token: 0 };
@@ -106,7 +108,6 @@ export default function WorkbenchPage() {
   const isMobile = useIsMobile();
   const [railOpen, setRailOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [actingKey, setActingKey] = useState<string | null>(null);
   // 窄屏下中栏的「检查面板」入口要打开的是抽屉（壳层自己持有抽屉状态），
   // 所以用序号把「用户点了」这个事件传下去，而不是只翻 inspectorOpen。
   const [inspectorRequest, setInspectorRequest] = useState(0);
@@ -128,6 +129,13 @@ export default function WorkbenchPage() {
   ) ?? restoredAnchor;
   const sessionCtl = useWorkbenchSession(useCallback(() => activeAnchor, [activeAnchor]));
   sessionResetRef.current = sessionCtl.reset;
+
+  // 员工工位 v1：我的可用员工列表 + 员工会话草稿态，状态与行为收在独立 hook。
+  const desk = useEmployeeDesk({
+    onStarted: (sessionId) => sessionCtl.restore(sessionId),
+    onRefresh: sessionCtl.reloadSessions,
+    failureMessage: t('workbench.action.failed'),
+  });
 
   const { detail, streamStatus, sessionId } = sessionCtl;
   // 页级终态提示属于触发它的那个会话：切换/恢复到另一个会话时必须清掉，
@@ -166,6 +174,7 @@ export default function WorkbenchPage() {
     sessionCtl.reset();
     setRestoredAnchor(null);
     setTerminalNotice(null);
+    desk.clearDraft();
     setStarter((prev) => ({ ...EMPTY_STARTER, token: prev.token + 1 }));
     if (isMobile) setRailOpen(false);
   };
@@ -178,6 +187,11 @@ export default function WorkbenchPage() {
 
   const handleSend = (draft: ComposerDraft) => {
     if (rejectIfTerminal()) return;
+    // 员工草稿态：固定 employee_chat，提交走员工工位端点，不走通用 chat-sessions。
+    if (desk.draft) {
+      void desk.startEmployee(desk.draft, draft);
+      return;
+    }
     const context: Record<string, unknown> = {};
     if (draft.cadence !== 'once') context.cadence = draft.cadence;
     if (Object.keys(draft.params).length > 0) context.params = draft.params;
@@ -202,63 +216,13 @@ export default function WorkbenchPage() {
     }
   };
 
-  // 会话级自动允许：仅前端策略，后端仍逐单收到 grant；策略随会话切换而重置。
-  const [sessionAutoGrant, setSessionAutoGrant] = useState(false);
-  const [autoGrantFailedKeys, setAutoGrantFailedKeys] = useState<string[]>([]);
-  const autoGrantKeysRef = useRef<Set<string>>(new Set());
-  const autoGrantAttemptRef = useRef<Set<string>>(new Set());
-  const lastActionErrorRef = useRef<string | null>(null);
-  useEffect(() => {
-    autoGrantKeysRef.current = new Set();
-    autoGrantAttemptRef.current = new Set();
-    setAutoGrantFailedKeys([]);
-    setSessionAutoGrant(false);
-  }, [sessionId]);
-
-  const handleDecide = (key: string, decision: 'grant' | 'deny' | 'withdraw' | 'grant-session') => {
-    if (decision === 'grant-session') {
-      setSessionAutoGrant(true);
-      autoGrantAttemptRef.current.add(key);
-    }
-    setActingKey(key);
-    void sessionCtl.decideApproval(key, decision === 'grant-session' ? 'grant' : decision).finally(() => setActingKey(null));
-  };
-
-  // 自动允许只处理「新出现且还没处置过」的待审批单；已处置的 key 永不重试，
-  // 避免后端 409 循环。用户可随时点 Timeline 上的停止按钮关闭策略。
-  useEffect(() => {
-    if (!sessionAutoGrant || !detail) return;
-    const pending = detail.approvalItems.filter(
-      (item) => item.status === 'pending' && item.canDecide && !autoGrantKeysRef.current.has(item.approvalKey),
-    );
-    if (pending.length === 0) return;
-    for (const item of pending) {
-      autoGrantKeysRef.current.add(item.approvalKey);
-      autoGrantAttemptRef.current.add(item.approvalKey);
-    }
-    pending.forEach((item) => handleDecide(item.approvalKey, 'grant'));
-    // handleDecide 每次渲染重建但闭包语义稳定；列进依赖会让每个 SSE 帧重跑 effect。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionAutoGrant, detail]);
-
-  // 自动允许失败不能永久停在「自动允许中」：把本轮已尝试的 key 从去重集合中摘掉，
-  // 关掉策略并给出重试出口；重试时这些 key 会被重新处理。
-  useEffect(() => {
-    const previous = lastActionErrorRef.current;
-    lastActionErrorRef.current = sessionCtl.actionError;
-    if (!sessionCtl.actionError || previous === sessionCtl.actionError) return;
-    if (autoGrantAttemptRef.current.size === 0) return;
-    const failed = [...autoGrantAttemptRef.current];
-    autoGrantAttemptRef.current.clear();
-    for (const key of failed) autoGrantKeysRef.current.delete(key);
-    setAutoGrantFailedKeys(failed);
-    setSessionAutoGrant(false);
-  }, [sessionCtl.actionError]);
-
-  const retryAutoGrant = () => {
-    setAutoGrantFailedKeys([]);
-    setSessionAutoGrant(true);
-  };
+  // 会话级自动允许策略：状态、去重集合、重试出口与处置回调收在独立 hook。
+  const autoGrant = useAutoGrant({
+    detail,
+    sessionId,
+    actionError: sessionCtl.actionError,
+    decideApproval: sessionCtl.decideApproval,
+  });
 
   const handleRetry = (text: string) => {
     if (rejectIfTerminal()) return;
@@ -266,11 +230,12 @@ export default function WorkbenchPage() {
   };
 
   const lastUserPrompt = [...(detail?.steps ?? [])].reverse().find((step) => step.role === 'user')?.content;
-  const aggregatedError = autoGrantFailedKeys.length > 0
-    ? t('workbench.approval.autoGrantPartialFailed')
-    : terminalNotice ?? sessionCtl.error ?? sessionCtl.actionError ?? detail?.errorMessage ?? null;
-  const aggregatedRetry = autoGrantFailedKeys.length > 0
-    ? retryAutoGrant
+  const aggregatedError = desk.error
+    ?? (autoGrant.autoGrantFailedKeys.length > 0
+      ? t('workbench.approval.autoGrantPartialFailed')
+      : terminalNotice ?? sessionCtl.error ?? sessionCtl.actionError ?? detail?.errorMessage ?? null);
+  const aggregatedRetry = autoGrant.autoGrantFailedKeys.length > 0
+    ? autoGrant.retryAutoGrant
     : detail?.errorMessage && lastUserPrompt
       ? () => handleRetry(lastUserPrompt)
       : undefined;
@@ -313,12 +278,19 @@ export default function WorkbenchPage() {
       activeId={sessionId}
       onNew={handleNew}
       onStarter={handleStarter}
-      onRestore={(id) => { sessionCtl.restore(id); if (isMobile) setRailOpen(false); }}
+      onRestore={(id) => {
+        sessionCtl.restore(id);
+        desk.clearDraft();
+        if (isMobile) setRailOpen(false);
+      }}
       onReload={sessionCtl.reloadSessions}
       total={sessionCtl.sessionsTotal}
       hasMore={sessionCtl.hasMoreSessions}
       loadingMore={sessionCtl.loadingMoreSessions}
       onLoadMore={sessionCtl.loadMoreSessions}
+      employees={desk.employees}
+      activeEmployeeId={desk.draft?.employeeId ?? null}
+      onSelectEmployee={desk.selectEmployee}
     />
   );
 
@@ -336,9 +308,9 @@ export default function WorkbenchPage() {
       live={isLive}
       running={running}
       sending={sessionCtl.startingChat}
-      actingKey={actingKey}
-      sessionAutoGrant={sessionAutoGrant}
-      onDisableAutoGrant={() => setSessionAutoGrant(false)}
+      actingKey={autoGrant.actingKey}
+      sessionAutoGrant={autoGrant.sessionAutoGrant}
+      onDisableAutoGrant={autoGrant.disableAutoGrant}
       hideError={Boolean(aggregatedError)}
       starterPrompt={starter.prompt}
       starterCadence={starter.cadence}
@@ -346,8 +318,10 @@ export default function WorkbenchPage() {
       onSend={handleSend}
       onCancel={() => void sessionCtl.cancel()}
       cancelConfirmation={cancelConfirmationText(t)}
-      onDecide={handleDecide}
+      onDecide={autoGrant.handleDecide}
       onRetry={handleRetry}
+      employeeDraft={desk.draft}
+      onExitEmployee={desk.exitEmployee}
       onOpenInspector={() => {
         setInspectorOpen(true);
         setInspectorRequest((n) => n + 1);

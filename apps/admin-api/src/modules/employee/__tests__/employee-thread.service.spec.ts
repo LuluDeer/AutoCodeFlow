@@ -17,7 +17,12 @@ interface FakeState {
 
 function matchWhere(row: any, where: any): boolean {
   for (const [key, value] of Object.entries(where ?? {})) {
-    if (row[key] !== value) return false;
+    const inCond = value as { _value?: unknown[] };
+    if (value && typeof value === "object" && Array.isArray(inCond._value)) {
+      if (!inCond._value.includes(row[key])) return false;
+    } else if (row[key] !== value) {
+      return false;
+    }
   }
   return true;
 }
@@ -36,6 +41,9 @@ function makeService(state: FakeState) {
     ),
   };
   const threadRepo: any = {
+    find: jest.fn(async ({ where }: any) =>
+      state.threads.filter((row) => matchWhere(row, where)),
+    ),
     create: jest.fn((data: any) => ({ ...data })),
     save: jest.fn(async (data: any) => {
       const row = {
@@ -375,5 +383,130 @@ describe("EmployeeThreadService（假仓储）", () => {
 
     const now = new Date("2026-12-09T09:00:00.000Z");
     expect(await service.closeStaleThreads(now)).toBe(2);
+  });
+
+  // ── 工位 v1（§2.2C）：listMineForEmployee 历史读面 ────────────────────────
+
+  it("listMineForEmployee：join 会话表返回历史行，分页参数透传，total 独立计数", async () => {
+    const state = baseState();
+    const { service, dataSource } = makeService(state);
+    const createdAt = new Date("2026-12-10T08:00:00.000Z");
+    dataSource.query.mockImplementation(
+      async (sql: string, _params: unknown[]) => {
+        if (sql.includes("COUNT(*)")) return [{ total: 2 }];
+        expect(sql).toContain('t."employee_id" = $1');
+        expect(sql).toContain('t."user_id" = $2');
+        expect(sql).toContain("t.\"principal_kind\" = 'user'");
+        expect(sql).toContain('t."session_id" IS NOT NULL');
+        expect(sql).toContain('INNER JOIN "agent_sessions"');
+        // agent_sessions 时间列是带引号驼峰 `"createdAt"`（迁移 40 建表；
+        // 实体 @CreateDateColumn 无 name），不是 `created_at`。
+        expect(sql).toContain('s."createdAt" AS "createdAt"');
+        expect(sql).toContain('ORDER BY t."last_active_at" DESC');
+        return [
+          {
+            sessionId: "sess-2",
+            threadId: "thr-2",
+            title: "第二场",
+            status: "pending",
+            createdAt,
+            lastActiveAt: new Date(),
+          },
+          {
+            sessionId: "sess-1",
+            threadId: "thr-1",
+            title: "第一场",
+            status: "succeeded",
+            createdAt,
+            lastActiveAt: new Date(),
+          },
+        ];
+      },
+    );
+
+    const result = await service.listMineForEmployee("emp-1", 2, {
+      page: 2,
+      pageSize: 1,
+    });
+
+    expect(dataSource.query).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining("agent_thread"),
+      ["emp-1", 2, 1, 1],
+    );
+    expect(result.total).toBe(2);
+    expect(result.page).toBe(2);
+    expect(result.pageSize).toBe(1);
+    expect(result.data[0]).toMatchObject({
+      sessionId: "sess-2",
+      threadId: "thr-2",
+      title: "第二场",
+      status: "pending",
+    });
+  });
+
+  it("listMineForEmployee：空历史返回空页，total=0", async () => {
+    const state = baseState();
+    const { service, dataSource } = makeService(state);
+    dataSource.query.mockImplementation(async (sql: string) =>
+      sql.includes("COUNT(*)") ? [{ total: 0 }] : [],
+    );
+
+    const result = await service.listMineForEmployee("emp-1", 2, {});
+    expect(result).toEqual({ data: [], total: 0, page: 1, pageSize: 20 });
+  });
+
+  it("aggregateUserThreads：按用户 × 员工聚合线程数与最近活跃时间，跨用户/非 user 主体剔除；空 ids 不查库", async () => {
+    const state = baseState();
+    const early = new Date("2026-12-09T08:00:00.000Z");
+    const late = new Date("2026-12-10T08:00:00.000Z");
+    state.threads.push(
+      {
+        id: "t1",
+        employeeId: "emp-1",
+        userId: 2,
+        principalKind: "user",
+        lastActiveAt: early,
+      },
+      {
+        id: "t2",
+        employeeId: "emp-1",
+        userId: 2,
+        principalKind: "user",
+        lastActiveAt: late,
+      },
+      {
+        id: "t3",
+        employeeId: "emp-2",
+        userId: 2,
+        principalKind: "user",
+        lastActiveAt: early,
+      },
+      {
+        id: "t4",
+        employeeId: "emp-1",
+        userId: 3,
+        principalKind: "user",
+        lastActiveAt: late,
+      },
+      {
+        id: "t5",
+        employeeId: "emp-1",
+        userId: 2,
+        principalKind: "system",
+        lastActiveAt: late,
+      },
+    );
+    const { service, threadRepo } = makeService(state);
+
+    const agg = await service.aggregateUserThreads(2, ["emp-1", "emp-2"]);
+    expect(agg.get("emp-1")).toEqual({ count: 2, lastActiveAt: late });
+    expect(agg.get("emp-2")).toEqual({ count: 1, lastActiveAt: early });
+    expect(agg.has("emp-3")).toBe(false);
+
+    threadRepo.find.mockClear();
+    const empty = await service.aggregateUserThreads(2, []);
+    expect(empty.size).toBe(0);
+    expect(threadRepo.find).not.toHaveBeenCalled();
   });
 });

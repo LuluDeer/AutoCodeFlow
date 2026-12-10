@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 353 个操作，覆盖 303 个路径。
+共 356 个操作，覆盖 305 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1607,6 +1607,9 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/config/history/{id}/rollback` | 将配置回滚到历史版本 |
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
+| GET | `/employee-desk` | 我的可用员工列表 |
+| GET | `/employee-desk/{employeeId}/sessions` | 我的该员工会话历史 |
+| POST | `/employee-desk/{employeeId}/sessions` | 以员工身份发起会话 |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |
 | GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |

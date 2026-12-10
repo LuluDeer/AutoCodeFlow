@@ -356,6 +356,8 @@ export const AGENT_KINDS = [
   "plan",
   // 切片 B（Phase 0 数字员工）：无人值守定时执行。
   "employee_run",
+  // 员工工位 v1（§2.1）：有人值守员工会话。
+  "employee_chat",
 ] as const;
 
 export const AGENT_TERMINAL_STATUSES = [

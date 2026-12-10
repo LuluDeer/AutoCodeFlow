@@ -52,6 +52,12 @@ export const AGENT_SESSION_KINDS = [
    * 工具面见 SESSION_TOOL_ALLOWLIST["employee_run"]（只读集，无写/外发/删除）。
    */
   "employee_run",
+  /**
+   * 员工工位 v1（§2.1）：业务人员以员工身份发起的有人值守会话。
+   * 工具面见 SESSION_TOOL_ALLOWLIST["employee_chat"]（只读集；有人值守不等于
+   * 有写权限）。v1 不放任何写/外发/删除/部署/触发类工具。
+   */
+  "employee_chat",
 ] as const;
 export type AgentSessionKind = (typeof AGENT_SESSION_KINDS)[number];
 

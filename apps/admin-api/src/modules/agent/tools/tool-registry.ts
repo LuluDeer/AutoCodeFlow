@@ -1372,15 +1372,22 @@ export const AGENT_TOOL_BY_NAME: ReadonlyMap<string, AgentToolSpec> = new Map(
  * 这是**第一维**。第二维（阶段）见 `SESSION_PHASE_TOOL_ALLOWLIST`——
  * 阶段只做**收窄**，永远不可能把这里没有的工具放出去。
  */
+/**
+ * 只读工具名集合（`tier === "read"`）。供纯只读会话类型（`ops_watch` / `plan` /
+ * `employee_chat`）共用，避免同一过滤表达式散落多处；冻结数组，下游只能读、
+ * 不能就地改写。
+ */
+const READ_ONLY_TOOL_NAMES: readonly string[] = Object.freeze(
+  ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map((t) => t.name),
+);
+
 export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
   {
     /**
      * 运维值守：**纯只读**。定时巡检不应有副作用——它每小时醒一次，
      * 任何写操作都会被重复执行很多次。
      */
-    ops_watch: ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map(
-      (t) => t.name,
-    ),
+    ops_watch: READ_ONLY_TOOL_NAMES,
 
     /**
      * 事件处置：只读 + 有限的收敛性写操作（触发/重试/暂停/终止）。
@@ -1456,9 +1463,7 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
     /** 人工对话：不限工具（管理员与 Agent 对话，等价于管理员自己在操作）。 */
     chat: null,
 
-    plan: ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map(
-      (t) => t.name,
-    ), // N11/ADR-044：Plan 只读面，写/destructive 由 plan-agent-gate 恒拒
+    plan: READ_ONLY_TOOL_NAMES, // N11/ADR-044：Plan 只读面，写/destructive 由 plan-agent-gate 恒拒
 
     /**
      * 数字员工无人值守执行（切片 B，Phase 0）：只读面 + 唯一一个受控外发
@@ -1473,6 +1478,14 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
       // P1.2 受控例外：唯一放行给无人值守员工的外发工具（见 notify.send 规格）。
       "notify.send",
     ],
+
+    /**
+     * 员工工位 v1（§2.1）：业务人员以员工身份发起的有人值守会话。
+     * 与 `ops_watch` / `plan` 同口径：只放 `tier === "read"` 的工具集。
+     * 有人值守不等于有写权限——v1 刻意不放任何写/外发/删除/部署/触发类工具；
+     * 工具级 E∩G∩S 求值审计留到下一片（届时再接 EmployeeEvaluationService）。
+     */
+    employee_chat: READ_ONLY_TOOL_NAMES,
   };
 
 /**

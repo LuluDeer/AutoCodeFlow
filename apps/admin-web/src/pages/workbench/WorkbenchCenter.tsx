@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
 import WorkbenchTimeline, { type WorkbenchApprovalAction } from '../../components/workbench/WorkbenchTimeline';
 import type { WorkbenchSessionDetail } from './types-public';
+import type { EmployeeDeskItem } from '../../api/employee-desk';
 
 export interface WorkbenchCenterProps {
   detail: WorkbenchSessionDetail | null;
@@ -42,6 +43,10 @@ export interface WorkbenchCenterProps {
   onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
   onRetry: (text: string) => void;
   onOpenInspector?: () => void;
+  /** 员工会话草稿态（员工工位 v1）：null 表示通用态。 */
+  employeeDraft?: EmployeeDeskItem | null;
+  /** 退出员工草稿态，回到通用会话路径。 */
+  onExitEmployee?: () => void;
 }
 
 export default function WorkbenchCenter({
@@ -49,6 +54,7 @@ export default function WorkbenchCenter({
   sessionAutoGrant = false, onDisableAutoGrant, hideError = false,
   starterPrompt, starterCadence, seedToken,
   onSend, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
+  employeeDraft = null, onExitEmployee,
 }: WorkbenchCenterProps) {
   const { t } = useTranslation();
 
@@ -118,6 +124,25 @@ export default function WorkbenchCenter({
     return (
       <div className="cxwb-center-body cxwb-center-empty wb-ux-center-empty">
         <div className="cxwb-hero">
+          {employeeDraft ? (
+            <div className="cxwb-employee-chip" data-testid="workbench-employee-chip">
+              <span className="cxwb-employee-chip-name">
+                {t('workbench.employees.chatWith', {
+                  name: employeeDraft.name,
+                  title: employeeDraft.title ?? '',
+                })}
+              </span>
+              <button
+                type="button"
+                className="cxwb-employee-chip-exit"
+                data-testid="workbench-employee-exit"
+                aria-label={t('workbench.employees.exit')}
+                onClick={onExitEmployee}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
           <div className="cxwb-hero-head">
             <span className="cxwb-hero-eyebrow">{t('console.wb.eyebrow')}</span>
             <h2 className="cxwb-hero-title">{t('workbench.empty.title')}</h2>
@@ -126,6 +151,7 @@ export default function WorkbenchCenter({
 
           {composer('workbench-empty-composer', true)}
 
+          {!employeeDraft ? (
           <div className="cxwb-suggest-block">
             <div className="cxwb-suggest-label">{t('console.wb.suggestTitle')}</div>
             <div
@@ -161,6 +187,7 @@ export default function WorkbenchCenter({
               ))}
             </div>
           </div>
+          ) : null}
         </div>
       </div>
     );

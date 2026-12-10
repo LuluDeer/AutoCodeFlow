@@ -18,6 +18,8 @@ import { EmployeeGrantService } from "./employee-grant.service";
 import { EmployeeEvaluationService } from "./evaluation/employee-evaluation.service";
 import { EmployeeThreadService } from "./employee-thread.service";
 import { EmployeeThreadSweepService } from "./employee-thread-sweep.service";
+import { EmployeeDeskController } from "./employee-desk.controller";
+import { EmployeeDeskService } from "./employee-desk.service";
 import { AuditModule } from "../audit/audit.module";
 import { AgentModule } from "../agent/agent.module";
 import { SchedulerModule } from "../scheduler/scheduler.module";
@@ -47,7 +49,11 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     forwardRef(() => SchedulerModule),
     BullModule.registerQueue({ name: AGENT_QUEUE_NAME }),
   ],
-  controllers: [EmployeeController, EmployeeGrantController],
+  controllers: [
+    EmployeeController,
+    EmployeeGrantController,
+    EmployeeDeskController,
+  ],
   providers: [
     EmployeeService,
     EmployeeVersionService,
@@ -57,6 +63,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeEvaluationService,
     EmployeeTriggerService,
     EmployeeRunService,
+    EmployeeDeskService,
   ],
   exports: [
     EmployeeService,
@@ -66,6 +73,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeEvaluationService,
     EmployeeTriggerService,
     EmployeeRunService,
+    EmployeeDeskService,
   ],
 })
 export class EmployeeModule {}

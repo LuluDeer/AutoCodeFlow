@@ -346,4 +346,58 @@ describe("EmployeeGrantService", () => {
       order: { grantedAt: "DESC" },
     });
   });
+
+  // ── 工位 v1（§2.2A/§2.2B-4）：findActiveForUser 只读闸门 ──────────────────
+
+  it("findActiveForUser：active 且未过期的 user 授权返回行", async () => {
+    repos.grants.push({
+      id: "g-1",
+      employeeId: "emp-1",
+      userId: 2,
+      principalKind: "user",
+      capabilitySubset: [],
+      expiryAt: new Date(Date.now() + 3600_000),
+      status: "active",
+    });
+
+    const grant = await service.findActiveForUser("emp-1", 2);
+    expect(grant?.id).toBe("g-1");
+  });
+
+  it("findActiveForUser：过期 / revoked / 他人授权 / 无行 → null（不抛错）", async () => {
+    const past = new Date(Date.now() - 3600_000);
+    repos.grants.push(
+      {
+        id: "g-exp",
+        employeeId: "emp-1",
+        userId: 2,
+        principalKind: "user",
+        capabilitySubset: [],
+        expiryAt: past,
+        status: "active",
+      },
+      {
+        id: "g-rev",
+        employeeId: "emp-1",
+        userId: 2,
+        principalKind: "user",
+        capabilitySubset: [],
+        expiryAt: null,
+        status: "revoked",
+      },
+      {
+        id: "g-other",
+        employeeId: "emp-1",
+        userId: 3,
+        principalKind: "user",
+        capabilitySubset: [],
+        expiryAt: null,
+        status: "active",
+      },
+    );
+
+    expect(await service.findActiveForUser("emp-1", 2)).toBeNull();
+    expect(await service.findActiveForUser("emp-1", 99)).toBeNull();
+    expect(await service.findActiveForUser("emp-missing", 2)).toBeNull();
+  });
 });

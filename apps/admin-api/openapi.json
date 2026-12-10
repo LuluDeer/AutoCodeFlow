@@ -1472,7 +1472,8 @@
               "app_scaffold",
               "chat",
               "plan",
-              "employee_run"
+              "employee_run",
+              "employee_chat"
             ],
             "type": "string"
           },
@@ -5754,7 +5755,8 @@
               "app_scaffold",
               "chat",
               "plan",
-              "employee_run"
+              "employee_run",
+              "employee_chat"
             ],
             "type": "string"
           },
@@ -7205,6 +7207,299 @@
         "required": [
           "slug",
           "title"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskCapabilityDto": {
+        "properties": {
+          "key": {
+            "description": "能力 key（Capability.key）",
+            "type": "string",
+            "x-i18n-en": "Capability key (Capability.key)"
+          },
+          "label": {
+            "description": "能力展示名；能力表缺行时回落为 key",
+            "type": "string",
+            "x-i18n-en": "Capability display label; falls back to the key when the capability row is missing"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskCurrentVersionDto": {
+        "properties": {
+          "id": {
+            "description": "版本 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Version ID (uuid)"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "version": {
+            "description": "版本号（同员工内单调递增）",
+            "type": "number",
+            "x-i18n-en": "Version number (monotonically increasing within an employee)"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskEmployeeRefDto": {
+        "properties": {
+          "id": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "name": {
+            "description": "员工名",
+            "type": "string",
+            "x-i18n-en": "Employee name"
+          },
+          "version": {
+            "description": "锁定版本号",
+            "type": "number",
+            "x-i18n-en": "Locked version number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskGrantRefDto": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "授权 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Grant ID (uuid)"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskItemDto": {
+        "properties": {
+          "avatar": {
+            "description": "岗位头像 URL",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position avatar URL"
+          },
+          "capabilities": {
+            "description": "有效能力 E ∩ G",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDeskCapabilityDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Effective capabilities E ∩ G"
+          },
+          "currentVersion": {
+            "$ref": "#/components/schemas/EmployeeDeskCurrentVersionDto"
+          },
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "grant": {
+            "$ref": "#/components/schemas/EmployeeDeskGrantRefDto"
+          },
+          "lastActiveAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "description": "员工名",
+            "type": "string",
+            "x-i18n-en": "Employee name"
+          },
+          "threadCount": {
+            "description": "该员工 × 当前用户的线程数",
+            "type": "number",
+            "x-i18n-en": "Thread count for this employee × current user"
+          },
+          "title": {
+            "description": "岗位头衔",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position title"
+          }
+        },
+        "required": [
+          "employeeId",
+          "name",
+          "currentVersion",
+          "grant",
+          "capabilities",
+          "threadCount"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDeskItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskSessionItemDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastActiveAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "会话 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Session ID (uuid)"
+          },
+          "status": {
+            "description": "会话状态",
+            "type": "string",
+            "x-i18n-en": "Session status"
+          },
+          "threadId": {
+            "description": "线程 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Thread ID (uuid)"
+          },
+          "title": {
+            "description": "会话标题",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Session title"
+          }
+        },
+        "required": [
+          "sessionId",
+          "threadId",
+          "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskSessionListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDeskSessionItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskSessionStartedDto": {
+        "properties": {
+          "employee": {
+            "$ref": "#/components/schemas/EmployeeDeskEmployeeRefDto"
+          },
+          "kind": {
+            "description": "会话种类（employee_chat）",
+            "type": "string",
+            "x-i18n-en": "Session kind (employee_chat)"
+          },
+          "sessionId": {
+            "description": "会话 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Session ID (uuid)"
+          },
+          "status": {
+            "description": "会话状态（pending）",
+            "type": "string",
+            "x-i18n-en": "Session status (pending)"
+          },
+          "threadId": {
+            "description": "会话锚点线程 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Session anchor thread ID (uuid)"
+          }
+        },
+        "required": [
+          "sessionId",
+          "threadId",
+          "status",
+          "kind",
+          "employee"
+        ],
+        "type": "object"
+      },
+      "EmployeeDeskStartSessionRequestDto": {
+        "properties": {
+          "prompt": {
+            "description": "首轮提问（必填，≤4000 字）",
+            "maxLength": 4000,
+            "type": "string",
+            "x-i18n-en": "First-turn prompt (required, ≤4000 chars)"
+          },
+          "title": {
+            "description": "会话标题（可选，≤120 字）",
+            "maxLength": 120,
+            "type": "string",
+            "x-i18n-en": "Session title (optional, ≤120 chars)"
+          }
+        },
+        "required": [
+          "prompt"
         ],
         "type": "object"
       },
@@ -25619,6 +25914,163 @@
         ],
         "x-i18n-en": {
           "summary": "Get a single config item"
+        }
+      }
+    },
+    "/employee-desk": {
+      "get": {
+        "operationId": "EmployeeDeskController_listDesk",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDeskListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的可用员工列表",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "List of employees available to me"
+        }
+      }
+    },
+    "/employee-desk/{employeeId}/sessions": {
+      "get": {
+        "operationId": "EmployeeDeskController_listHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDeskSessionListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "我的该员工会话历史",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "My session history for this employee"
+        }
+      },
+      "post": {
+        "operationId": "EmployeeDeskController_startSession",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeDeskStartSessionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDeskSessionStartedDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "以员工身份发起会话",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Start a session on behalf of the employee"
         }
       }
     },

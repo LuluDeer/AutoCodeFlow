@@ -57,6 +57,31 @@ export const EMPLOYEE_CODES = {
     zh: "员工授权 {{grantId}} 不是生效状态，无法撤销",
     en: "Employee grant {{grantId}} is not active and cannot be revoked",
   },
+  /**
+   * 工位 v1（§2.3）：员工/当前版本未发布，不能发起员工会话。
+   */
+  EMPLOYEE_NOT_PUBLISHED: {
+    status: 409,
+    zh: "员工 {{employeeId}} 未发布，不能发起会话",
+    en: "Employee {{employeeId}} is not published and cannot start a session",
+  },
+  /**
+   * 工位 v1（§2.3）：当前用户没有该员工的有效授权（无授权 / 已撤销 / 已过期
+   * 同码，不泄露细节差异）。
+   */
+  EMPLOYEE_GRANT_MISSING: {
+    status: 403,
+    zh: "当前用户没有员工 {{employeeId}} 的有效授权",
+    en: "No active grant for employee {{employeeId}} for the current user",
+  },
+  /**
+   * 工位 v1（§2.3）：E ∩ G 为空——授权未包含任何员工当前版本的有效能力。
+   */
+  EMPLOYEE_NO_EFFECTIVE_CAPABILITY: {
+    status: 403,
+    zh: "员工 {{employeeId}} 的授权未包含任何有效能力",
+    en: "The grant for employee {{employeeId}} contains no effective capabilities",
+  },
   EMPLOYEE_GRANT_PUBLISH_BLOCKED: {
     status: 409,
     zh: "发布被阻塞：{{count}} 个生效授权的能力子集未被新版本覆盖（授权 ID：{{grantIds}}）",

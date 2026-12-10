@@ -1,9 +1,13 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, FindOptionsWhere, Repository } from "typeorm";
+import { DataSource, FindOptionsWhere, In, Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import {
+  clampPage,
+  clampPageSize,
+} from "../../common/utils/pagination-bounds.util";
 import { AGENT_TERMINAL_STATUSES } from "../agent/entities/agent-session.entity";
 import { parseResourceScope } from "./evaluation/employee-scope-evaluator";
 import {
@@ -89,6 +93,19 @@ export interface EmployeeThreadEvaluationSnapshot {
   status: AgentThreadStatus;
   sessionCapabilities: string[];
   sessionResourceScope: string | null;
+}
+
+/**
+ * 工位历史读面（§2.2C）：某员工 × 当前用户的会话历史行。
+ * 只关联有 `session_id` 的 user 主体线程，join `agent_sessions` 取标题/状态/时间。
+ */
+export interface EmployeeDeskSessionHistoryRow {
+  sessionId: string;
+  threadId: string;
+  title: string | null;
+  status: string;
+  createdAt: Date;
+  lastActiveAt: Date | null;
 }
 
 const MAX_SESSION_RESOURCE_SCOPE_LENGTH = 256;
@@ -338,6 +355,92 @@ export class EmployeeThreadService {
       order: { id: "ASC" },
     });
     return thread ? toEvaluationSnapshot(thread) : null;
+  }
+
+  /**
+   * 工位历史（§2.2C）：列出某员工 × 当前用户、已关联会话的 user 主体线程，
+   * 按 `last_active_at DESC` 分页。不要求当前仍有 grant——自己的历史仍可读。
+   *
+   * 谓词与列表 join 同一条 SQL（`session_id IS NOT NULL` + 内部 join 会话表）；
+   * 计数查询去掉 join（FK 保证有 session_id 即有会话行，join 不丢行）。
+   */
+  async listMineForEmployee(
+    employeeId: string,
+    userId: number,
+    opts: { page?: number; pageSize?: number } = {},
+  ): Promise<{
+    data: EmployeeDeskSessionHistoryRow[];
+    total: number;
+    page: number;
+    pageSize: number;
+  }> {
+    const page = clampPage(opts.page);
+    const pageSize = clampPageSize(opts.pageSize);
+
+    const rows = (await this.dataSource.query(
+      `SELECT t."id" AS "threadId",
+              t."session_id" AS "sessionId",
+              t."last_active_at" AS "lastActiveAt",
+              s."title" AS "title",
+              s."status" AS "status",
+              s."createdAt" AS "createdAt"
+         FROM "agent_thread" t
+         INNER JOIN "agent_sessions" s ON s."id" = t."session_id"
+        WHERE t."employee_id" = $1
+          AND t."user_id" = $2
+          AND t."principal_kind" = 'user'
+          AND t."session_id" IS NOT NULL
+        ORDER BY t."last_active_at" DESC
+        LIMIT $3 OFFSET $4`,
+      [employeeId, userId, pageSize, (page - 1) * pageSize],
+    )) as EmployeeDeskSessionHistoryRow[];
+
+    const countRows = (await this.dataSource.query(
+      `SELECT COUNT(*)::int AS "total"
+         FROM "agent_thread" t
+        WHERE t."employee_id" = $1
+          AND t."user_id" = $2
+          AND t."principal_kind" = 'user'
+          AND t."session_id" IS NOT NULL`,
+      [employeeId, userId],
+    )) as { total: number }[];
+    const total = Number(countRows[0]?.total ?? 0);
+
+    return { data: rows, total, page, pageSize };
+  }
+
+  /**
+   * 工位列表聚合（§2.2A）：某用户在给定员工集合下的线程数与最近活跃时间。
+   * 返回 `Map<employeeId, { count, lastActiveAt }>`；未出现在 Map 里的员工计 0、
+   * `lastActiveAt` 为 null。单次 `IN` 集合查询，无 N+1。
+   */
+  async aggregateUserThreads(
+    userId: number,
+    employeeIds: string[],
+  ): Promise<Map<string, { count: number; lastActiveAt: Date | null }>> {
+    const agg = new Map<string, { count: number; lastActiveAt: Date | null }>();
+    if (employeeIds.length === 0) return agg;
+    const threads = await this.threadRepo.find({
+      where: {
+        userId,
+        principalKind: "user",
+        employeeId: In(employeeIds),
+      },
+    });
+    for (const thread of threads) {
+      const row = agg.get(thread.employeeId) ?? {
+        count: 0,
+        lastActiveAt: null as Date | null,
+      };
+      row.count += 1;
+      if (thread.lastActiveAt) {
+        if (!row.lastActiveAt || thread.lastActiveAt > row.lastActiveAt) {
+          row.lastActiveAt = thread.lastActiveAt;
+        }
+      }
+      agg.set(thread.employeeId, row);
+    }
+    return agg;
   }
 
   /**

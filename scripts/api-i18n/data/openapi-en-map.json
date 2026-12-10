@@ -2348,5 +2348,21 @@
   "被撤销的会话级授权快照；成功时返回": "Snapshot of the revoked session-scoped grant; returned on success",
   "撤销会话内生效的免审授权（收回同参免审通行证）": "Revoke an active session-scoped approval-free grant (take back the same-parameter pass)",
   "仅可撤销 scope=session 的生效派生授权（aprs-）；一次性审批单（once）、已撤销 / 已终态的单返回 409。撤销人取当前登录管理员，不接受请求体自报。": "Only an active derived grant with scope=session (aprs-) can be revoked; one-shot approvals (once), already revoked, or terminal approvals return 409. The revoker is taken from the current signed-in admin; a caller-supplied revoker is ignored.",
-  "批量撤销会话内策略已失效的免审授权": "Batch-revoke session-scoped approval-free grants whose policy has changed (stale)"
+  "批量撤销会话内策略已失效的免审授权": "Batch-revoke session-scoped approval-free grants whose policy has changed (stale)",
+  "能力 key（Capability.key）": "Capability key (Capability.key)",
+  "能力展示名；能力表缺行时回落为 key": "Capability display label; falls back to the key when the capability row is missing",
+  "员工名": "Employee name",
+  "有效能力 E ∩ G": "Effective capabilities E ∩ G",
+  "该员工 × 当前用户的线程数": "Thread count for this employee × current user",
+  "首轮提问（必填，≤4000 字）": "First-turn prompt (required, ≤4000 chars)",
+  "会话标题（可选，≤120 字）": "Session title (optional, ≤120 chars)",
+  "锁定版本号": "Locked version number",
+  "会话 ID（uuid）": "Session ID (uuid)",
+  "会话锚点线程 ID（uuid）": "Session anchor thread ID (uuid)",
+  "会话状态（pending）": "Session status (pending)",
+  "会话种类（employee_chat）": "Session kind (employee_chat)",
+  "线程 ID（uuid）": "Thread ID (uuid)",
+  "我的可用员工列表": "List of employees available to me",
+  "以员工身份发起会话": "Start a session on behalf of the employee",
+  "我的该员工会话历史": "My session history for this employee"
 }

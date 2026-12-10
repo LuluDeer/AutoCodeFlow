@@ -1,0 +1,278 @@
+/**
+ * 员工工位 v1 · 切片 B：工作台「我的员工」前端路径回归（单测 / 内存替身级）。
+ *
+ * HTTP 边界全 mock；断言渲染副作用与提交分支：
+ *  · 非空列表才渲染员工区，空列表整块不出现；
+ *  · 点击员工行只进草稿态，不发任何建会话请求；
+ *  · 员工态提交走 POST /employee-desk/:id/sessions，不调通用 chat-sessions；
+ *  · 成功后切到回执 sessionId；× 退出回通用态；非员工态行为不变。
+ */
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../i18n';
+import WorkbenchPage from '../pages/WorkbenchPage';
+import { renderWorkbench } from './workbench-legacy-helper';
+import {
+  createWorkbenchChatSession,
+  getWorkbenchSession,
+  listWorkbenchSessions,
+  postWorkbenchMessage,
+} from '../api/workbench';
+import {
+  fetchEmployeeDesk,
+  startEmployeeSession,
+} from '../api/employee-desk';
+import { useAuthStore } from '../store/auth';
+import type { WorkbenchSessionDetail } from '../pages/workbench/types-public';
+
+const { createSseClientMock } = vi.hoisted(() => ({
+  createSseClientMock: vi.fn(),
+}));
+
+vi.mock('../api/sse-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/sse-client')>();
+  return { ...actual, createSseClient: createSseClientMock };
+});
+
+vi.mock('../api/workbench', () => ({
+  previewPlan: vi.fn(),
+  commitPlan: vi.fn(),
+  createWorkbenchSession: vi.fn(),
+  getWorkbenchSession: vi.fn(),
+  listWorkbenchSessions: vi.fn(),
+  convertSessionToSop: vi.fn(),
+  createWorkbenchChatSession: vi.fn(),
+  postWorkbenchMessage: vi.fn(),
+  cancelWorkbenchSession: vi.fn(),
+  decideWorkbenchApproval: vi.fn(),
+}));
+
+vi.mock('../api/employee-desk', () => ({
+  fetchEmployeeDesk: vi.fn(),
+  startEmployeeSession: vi.fn(),
+  fetchEmployeeSessions: vi.fn(),
+}));
+
+const SESSION_ID = '33333333-3333-4333-8333-333333333333';
+const EMPLOYEE_SESSION_ID = 'emp-sess-1';
+
+const EMPLOYEE = {
+  employeeId: 'emp-1',
+  name: '财务小美',
+  title: '财务',
+  avatar: null,
+  currentVersion: { id: 'ver-1', version: 3, publishedAt: '2026-12-01T00:00:00.000Z' },
+  grant: { id: 'grant-1', expiresAt: null },
+  capabilities: [{ key: 'report.daily', label: '日报生成' }],
+  threadCount: 2,
+  lastActiveAt: '2026-12-10T08:00:00.000Z',
+} as const;
+
+const g = globalThis as Record<string, unknown>;
+if (!g.ResizeObserver) {
+  g.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+if (!window.matchMedia) {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+function detail(): WorkbenchSessionDetail {
+  return {
+    sessionId: SESSION_ID,
+    kind: 'chat',
+    status: 'running',
+    stepCount: 0,
+    steps: [],
+    toolCallCount: 0,
+    toolCalls: [],
+    approvals: {},
+    approvalItems: [],
+    artifacts: [],
+  };
+}
+
+/**
+ * 挂载并刷新一轮 effect 微任务：fetchEmployeeDesk / listWorkbenchSessions 的
+ * promise 在 act 作用域内 resolve，避免卸载后 setEmployees / setSessions 落在
+ * act 之外触发 React 警告。
+ */
+async function renderPage() {
+  await act(async () => {
+    renderWorkbench(<WorkbenchPage />);
+  });
+}
+
+async function submitPrompt(prompt: string) {
+  const input = screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: prompt } });
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('workbench-send'));
+  });
+}
+
+beforeEach(async () => {
+  await setLanguage('zh');
+  window.localStorage.clear();
+  window.history.replaceState({}, '', '/workbench');
+  useAuthStore.setState({ user: { id: 42, username: 'alice', role: 'user' } });
+  vi.stubGlobal('EventSource', class FakeEventSource {});
+  createSseClientMock.mockReset().mockImplementation((options: { onStatus?: (s: string) => void }) => {
+    options.onStatus?.('live');
+    return { close: vi.fn() };
+  });
+  vi.mocked(getWorkbenchSession).mockReset().mockResolvedValue(detail() as never);
+  vi.mocked(listWorkbenchSessions).mockReset().mockResolvedValue({ items: [], total: 0 });
+  vi.mocked(postWorkbenchMessage).mockReset().mockResolvedValue({ ok: true });
+  vi.mocked(createWorkbenchChatSession).mockReset().mockResolvedValue({
+    sessionId: SESSION_ID,
+    status: 'pending',
+    kind: 'chat',
+    initialStepPersisted: true,
+  });
+  vi.mocked(fetchEmployeeDesk).mockReset().mockResolvedValue({
+    data: [EMPLOYEE],
+    total: 1,
+    page: 1,
+    pageSize: 50,
+  } as never);
+  vi.mocked(startEmployeeSession).mockReset().mockResolvedValue({
+    sessionId: EMPLOYEE_SESSION_ID,
+    threadId: 'thread-1',
+    status: 'pending',
+    kind: 'employee_chat',
+    employee: { id: 'emp-1', name: '财务小美', version: 3 },
+  } as never);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+  window.history.replaceState({}, '', '/');
+});
+
+describe('工作台「我的员工」入口', () => {
+  it('非空列表渲染员工区，行内显示姓名 / 岗位 / 能力数徽标', async () => {
+    await renderPage();
+
+    const section = await screen.findByTestId('workbench-employees');
+    expect(section).toBeTruthy();
+
+    const row = screen.getByTestId('workbench-rail-employee');
+    expect(row.textContent).toContain('财务小美');
+    expect(row.textContent).toContain('财务');
+    expect(screen.getByTestId('workbench-employee-capabilities').textContent).toBe('1 项能力');
+  });
+
+  it('点击员工行进入草稿态：出现对话 chip，且不发任何建会话请求', async () => {
+    await renderPage();
+
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+
+    const chip = await screen.findByTestId('workbench-employee-chip');
+    expect(chip.textContent).toContain('财务小美');
+    expect(chip.textContent).toContain('财务');
+
+    expect(startEmployeeSession).not.toHaveBeenCalled();
+    expect(createWorkbenchChatSession).not.toHaveBeenCalled();
+  });
+
+  it('员工态提交走 POST /employee-desk/:id/sessions，不调通用 chat-sessions', async () => {
+    await renderPage();
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+    await screen.findByTestId('workbench-employee-chip');
+
+    await submitPrompt('帮我看一下本周失败的执行');
+
+    await waitFor(() => {
+      expect(startEmployeeSession).toHaveBeenCalledWith('emp-1', {
+        prompt: '帮我看一下本周失败的执行',
+      });
+    });
+    expect(createWorkbenchChatSession).not.toHaveBeenCalled();
+  });
+
+  it('员工会话创建成功后，切到回执返回的 sessionId', async () => {
+    await renderPage();
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+    await screen.findByTestId('workbench-employee-chip');
+
+    await submitPrompt('复盘一下本周执行');
+
+    await waitFor(() => {
+      expect(getWorkbenchSession).toHaveBeenCalledWith(EMPLOYEE_SESSION_ID);
+    });
+    // 草稿态已退出，通用会话时间线接管。
+    expect(screen.queryByTestId('workbench-employee-chip')).toBeNull();
+  });
+
+  it('× 退出草稿态回到通用路径，通用提交仍走 chat-sessions', async () => {
+    await renderPage();
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+    await screen.findByTestId('workbench-employee-chip');
+
+    fireEvent.click(screen.getByTestId('workbench-employee-exit'));
+    await waitFor(() => expect(screen.queryByTestId('workbench-employee-chip')).toBeNull());
+
+    // 通用起步选择重新可见。
+    expect(screen.getByTestId('workbench-center-empty')).toBeTruthy();
+
+    await submitPrompt('通用提问');
+    await waitFor(() => {
+      expect(createWorkbenchChatSession).toHaveBeenCalled();
+    });
+    expect(startEmployeeSession).not.toHaveBeenCalled();
+  });
+
+  it('空列表不渲染员工区', async () => {
+    vi.mocked(fetchEmployeeDesk).mockReset().mockResolvedValue({
+      data: [],
+      total: 0,
+      page: 1,
+      pageSize: 50,
+    } as never);
+
+    await renderPage();
+
+    await waitFor(() => expect(fetchEmployeeDesk).toHaveBeenCalled());
+    expect(screen.queryByTestId('workbench-employees')).toBeNull();
+  });
+
+  it('desk 读取失败 ⇒ 员工区不渲染，通用路径不受影响', async () => {
+    vi.mocked(fetchEmployeeDesk).mockReset().mockRejectedValue(new Error('injected 500') as never);
+
+    await renderPage();
+
+    await waitFor(() => expect(fetchEmployeeDesk).toHaveBeenCalled());
+    expect(screen.queryByTestId('workbench-employees')).toBeNull();
+
+    // 通用提交仍走 chat-sessions，不碰员工端点。
+    await submitPrompt('普通提问');
+    await waitFor(() => expect(createWorkbenchChatSession).toHaveBeenCalled());
+    expect(startEmployeeSession).not.toHaveBeenCalled();
+  });
+
+  it('非员工态提交行为不变：走通用 chat-sessions，不碰员工端点', async () => {
+    await renderPage();
+
+    await submitPrompt('普通对话');
+
+    await waitFor(() => {
+      expect(createWorkbenchChatSession).toHaveBeenCalled();
+    });
+    expect(startEmployeeSession).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,448 @@
+import { Injectable, Logger, Optional } from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { In, Repository } from "typeorm";
+
+import { AgentSessionService } from "../agent/runtime/agent-session.service";
+import { AgentEventStreamService } from "../agent/runtime/agent-event-stream.service";
+import { AuditService } from "../audit/audit.service";
+import { Capability } from "../capability/entities/capability.entity";
+import { AppError } from "../../common/errors/app-error";
+import { ErrorCode } from "../../common/errors/error-codes";
+import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import {
+  clampPage,
+  clampPageSize,
+} from "../../common/utils/pagination-bounds.util";
+import { Employee } from "./entities/employee.entity";
+import { EmployeeVersion } from "./entities/employee-version.entity";
+import { EmployeeGrant } from "./entities/employee-grant.entity";
+import { EmployeeThreadService } from "./employee-thread.service";
+import { EmployeeDeskStartSessionRequestDto } from "./dto/employee-desk.dto";
+
+/** 工位列表默认/上限分页（§2.2A：默认 50、上限 100）。 */
+const DESK_DEFAULT_PAGE_SIZE = 50;
+const MAX_PROMPT_LENGTH = 4000;
+const MAX_TITLE_LENGTH = 120;
+/** 缺省标题里 prompt 截取长度（§2.2B-7：前 40 字）。 */
+const TITLE_PROMPT_PREVIEW_LENGTH = 40;
+
+/** 工位行装配后的服务端形状（出参经 DTO 映射）。 */
+export interface DeskItem {
+  employeeId: string;
+  name: string;
+  title: string | null;
+  avatar: string | null;
+  currentVersion: { id: string; version: number; publishedAt: Date | null };
+  grant: { id: string; expiresAt: Date | null };
+  capabilities: { key: string; label: string }[];
+  threadCount: number;
+  lastActiveAt: Date | null;
+}
+
+/**
+ * 员工工位 v1（切片 A）：面向使用者的「我的可用员工」读面 + 服务端强制的
+ * 员工会话创建闸门 + 我的员工会话历史。
+ *
+ * ## 失败语义（fail-closed）
+ *
+ * - 工位列表：未发布 / 当前版本缺失或未发布 / 无 active grant / 授权过期 /
+ *   E ∩ G 为空的员工一律不出现；交集为空时记 warn 后剔除。
+ * - 启动会话：无授权 → 403 `EMPLOYEE_GRANT_MISSING`；交集为空 → 403
+ *   `EMPLOYEE_NO_EFFECTIVE_CAPABILITY`；能力 key 缺失 → 400
+ *   `EMPLOYEE_CAPABILITY_NOT_FOUND`（零会话落库）。
+ *
+ * ## 线程落库失败时的取舍（照抄 EmployeeRunService 清理纪律）
+ *
+ * 顺序刻意是 **建会话 → 建线程 → 写首条消息并入队 → 审计**：线程写入失败
+ * 先 `sessions.finish(id, 'failed')` 条件写置 failed，再抛原错——不留 pending
+ * 孤儿会话、不入队、不写 `employee.session.start` 审计。
+ *
+ * 审计走 @Optional 注入（同 EmployeeRunService 先例）：单测缺席时降级为仅日志。
+ */
+@Injectable()
+export class EmployeeDeskService {
+  private readonly logger = new Logger(EmployeeDeskService.name);
+
+  constructor(
+    @InjectRepository(Employee)
+    private readonly employeeRepo: Repository<Employee>,
+    @InjectRepository(EmployeeVersion)
+    private readonly versionRepo: Repository<EmployeeVersion>,
+    @InjectRepository(EmployeeGrant)
+    private readonly grantRepo: Repository<EmployeeGrant>,
+    @InjectRepository(Capability)
+    private readonly capabilityRepo: Repository<Capability>,
+    private readonly sessions: AgentSessionService,
+    private readonly threads: EmployeeThreadService,
+    private readonly stream: AgentEventStreamService,
+    @Optional()
+    private readonly audit: AuditService | null = null,
+  ) {}
+
+  /**
+   * GET /api/employee-desk：我的可用员工列表。
+   *
+   * 查询为多条集合查询在服务层合并（grant → employee → version → capability
+   * label → thread 聚合），逐键 `IN` 批量回填，无 N+1。
+   */
+  async listDesk(
+    user: AuthUser,
+    opts: { page?: number; pageSize?: number } = {},
+  ): Promise<{
+    data: DeskItem[];
+    total: number;
+    page: number;
+    pageSize: number;
+  }> {
+    const page = clampPage(opts.page);
+    const pageSize = clampPageSize(opts.pageSize, DESK_DEFAULT_PAGE_SIZE);
+
+    // 1) 该用户全部 active user 主体授权；过期授权在内存里 fail-closed 剔除。
+    const grants = await this.grantRepo.find({
+      where: { userId: user.id, principalKind: "user", status: "active" },
+    });
+    const activeGrants = grants.filter(
+      (g) => !g.expiryAt || g.expiryAt.getTime() > Date.now(),
+    );
+    if (activeGrants.length === 0) {
+      return { data: [], total: 0, page, pageSize };
+    }
+    const grantByEmployee = new Map(activeGrants.map((g) => [g.employeeId, g]));
+
+    // 2) 已发布员工（且挂着当前版本指针），按授权员工集合收窄。
+    const employees = await this.employeeRepo.find({
+      where: { status: "published", id: In([...grantByEmployee.keys()]) },
+    });
+
+    // 3) 当前版本快照：一次性 IN 查，逐员工匹配 currentVersionId。
+    const versions =
+      employees.length > 0
+        ? await this.versionRepo.find({
+            where: { employeeId: In(employees.map((e) => e.id)) },
+          })
+        : [];
+
+    const viable: {
+      employee: Employee;
+      grant: EmployeeGrant;
+      version: EmployeeVersion;
+      effective: string[];
+    }[] = [];
+    for (const employee of employees) {
+      const grant = grantByEmployee.get(employee.id);
+      if (!grant) continue;
+      const version = employee.currentVersionId
+        ? versions.find((v) => v.id === employee.currentVersionId)
+        : undefined;
+      if (!version || version.status !== "published") continue;
+
+      const effective = this.intersectEffective(
+        version.capabilitySet ?? [],
+        grant.capabilitySubset ?? [],
+      );
+      if (effective.length === 0) {
+        this.logger.warn(
+          `employee desk: employee ${employee.id} has empty effective capability set; hidden from desk`,
+        );
+        continue;
+      }
+      viable.push({ employee, grant, version, effective });
+    }
+
+    // 4) 能力 label 批量回填（缺行 label = key，不隐藏，便于诊断）。
+    const allKeys = [...new Set(viable.flatMap((v) => v.effective))];
+    const capabilities =
+      allKeys.length > 0
+        ? await this.capabilityRepo.find({ where: { key: In(allKeys) } })
+        : [];
+    const labelByKey = new Map(capabilities.map((c) => [c.key, c.label]));
+
+    // 5) 线程聚合：threadCount + lastActiveAt（员工 × 当前用户，user 主体）。
+    const threadAgg = await this.threads.aggregateUserThreads(
+      user.id,
+      viable.map((v) => v.employee.id),
+    );
+
+    const items: DeskItem[] = viable.map(
+      ({ employee, grant, version, effective }) => {
+        const agg = threadAgg.get(employee.id) ?? {
+          count: 0,
+          lastActiveAt: null,
+        };
+        return {
+          employeeId: employee.id,
+          name: employee.name,
+          title: employee.title,
+          avatar: employee.avatar,
+          currentVersion: {
+            id: version.id,
+            version: version.version,
+            publishedAt: version.publishedAt,
+          },
+          grant: { id: grant.id, expiresAt: grant.expiryAt },
+          capabilities: effective.map((key) => ({
+            key,
+            label: labelByKey.get(key) ?? key,
+          })),
+          threadCount: agg.count,
+          lastActiveAt: agg.lastActiveAt,
+        };
+      },
+    );
+
+    // 排序：lastActiveAt DESC NULLS LAST，再 name ASC。
+    items.sort((a, b) => {
+      if (a.lastActiveAt && b.lastActiveAt) {
+        const cmp = b.lastActiveAt.getTime() - a.lastActiveAt.getTime();
+        if (cmp !== 0) return cmp;
+      } else if (a.lastActiveAt || b.lastActiveAt) {
+        // 有值在前（NULLS LAST）。
+        return a.lastActiveAt ? -1 : 1;
+      }
+      return a.name.localeCompare(b.name);
+    });
+
+    const total = items.length;
+    const start = (page - 1) * pageSize;
+    return {
+      data: items.slice(start, start + pageSize),
+      total,
+      page,
+      pageSize,
+    };
+  }
+
+  /**
+   * POST /api/employee-desk/:employeeId/sessions：以员工身份开一场会话。
+   *
+   * 服务端顺序逐字对齐 §2.2B 的 1—11 步，一步不省。
+   */
+  async startSession(
+    employeeId: string,
+    dto: EmployeeDeskStartSessionRequestDto,
+    user: AuthUser,
+  ): Promise<{
+    sessionId: string;
+    threadId: string;
+    status: string;
+    kind: string;
+    employee: { id: string; name: string; version: number };
+  }> {
+    // 1. 参数校验（DTO ValidationPipe 已守白名单/长度；服务层再守非空兜底）。
+    const prompt = (dto.prompt ?? "").trim();
+    if (prompt.length === 0 || prompt.length > MAX_PROMPT_LENGTH) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: `prompt must be 1..${MAX_PROMPT_LENGTH} chars`,
+      });
+    }
+    const title = dto.title?.trim() || undefined;
+    if (title && title.length > MAX_TITLE_LENGTH) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: `title must be <= ${MAX_TITLE_LENGTH} chars`,
+      });
+    }
+
+    // 2. 员工存在 + 已发布。
+    const employee = await this.employeeRepo.findOne({
+      where: { id: employeeId },
+    });
+    if (!employee) {
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId });
+    }
+    if (employee.status !== "published") {
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_PUBLISHED, { employeeId });
+    }
+
+    // 3. 当前版本存在且 published。
+    const version = employee.currentVersionId
+      ? await this.versionRepo.findOne({
+          where: { id: employee.currentVersionId, employeeId },
+        })
+      : null;
+    if (!version || version.status !== "published") {
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_PUBLISHED, { employeeId });
+    }
+
+    // 4. active grant（无授权 / 已撤销 / 已过期同码，不泄露细节差异）。
+    const grantRow = await this.grantRepo.findOne({
+      where: {
+        employeeId,
+        userId: user.id,
+        principalKind: "user",
+        status: "active",
+      },
+    });
+    const grant =
+      grantRow &&
+      (!grantRow.expiryAt || grantRow.expiryAt.getTime() > Date.now())
+        ? grantRow
+        : null;
+    if (!grant) {
+      throw new AppError(ErrorCode.EMPLOYEE_GRANT_MISSING, { employeeId });
+    }
+
+    // 5. effective = E ∩ G（G 空 = G 取 E）。
+    const effective = this.intersectEffective(
+      version.capabilitySet ?? [],
+      grant.capabilitySubset ?? [],
+    );
+    if (effective.length === 0) {
+      throw new AppError(ErrorCode.EMPLOYEE_NO_EFFECTIVE_CAPABILITY, {
+        employeeId,
+      });
+    }
+
+    // 6. 能力 key 存在性（缺失 400，零会话落库）。
+    const existing = await this.capabilityRepo.find({
+      where: { key: In(effective) },
+    });
+    const known = new Set(existing.map((c) => c.key));
+    const missing = effective.filter((key) => !known.has(key));
+    if (missing.length > 0) {
+      throw new AppError(ErrorCode.EMPLOYEE_CAPABILITY_NOT_FOUND, {
+        keys: missing.join(", "),
+      });
+    }
+
+    // 7. 建会话（scope 空对象；上下文快照进 context）。
+    const fallbackTitle = `${employee.name} · ${prompt.slice(0, TITLE_PROMPT_PREVIEW_LENGTH)}`;
+    const session = await this.sessions.create({
+      kind: "employee_chat",
+      triggerSource: "workbench",
+      createdBy: `user:${user.id}`,
+      title: title ?? fallbackTitle,
+      context: {
+        employeeId: employee.id,
+        versionId: version.id,
+        persona: version.personaPrompt,
+        instruction: prompt,
+        capabilitySet: effective,
+        grantId: grant.id,
+        projectId: employee.projectId ?? null,
+      },
+      scope: {},
+    });
+
+    // 8. 建线程（必须在入队前；失败 fail-closed 置会话 failed 后抛原错）。
+    let threadId: string | null = null;
+    try {
+      const thread = await this.threads.createForSession({
+        employeeId: employee.id,
+        userId: user.id,
+        employeeVersionId: version.id,
+        sessionId: session.id,
+        principalKind: "user",
+        sessionCapabilities: effective,
+        sessionResourceScope: employee.projectId
+          ? `project:${employee.projectId}`
+          : "global",
+      });
+      threadId = thread.id;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      try {
+        await this.sessions.finish(session.id, "failed", {
+          errorMessage: `employee_chat 会话锚点创建失败：${message}`,
+        });
+      } catch (cleanupErr: unknown) {
+        this.logger.warn(
+          `employee_chat ${session.id} failed-session cleanup failed: ` +
+            (cleanupErr instanceof Error
+              ? cleanupErr.message
+              : String(cleanupErr)),
+        );
+      }
+      this.logger.warn(
+        `employee desk session aborted: agent_thread anchor creation failed for session ${session.id}: ${message}`,
+      );
+      throw err;
+    }
+
+    // 9. 首条消息并入队（唯一写入口；不手写 step、不重复入队）。
+    await this.stream.sendMessageAndResume(session.id, {
+      content: prompt,
+      mode: "followup",
+      actor: `user:${user.id}`,
+    });
+
+    // 10. 审计（best-effort，失败只 warn）。
+    await this.writeAudit({
+      resourceId: employee.id,
+      detail: {
+        actor: `employee:${employee.id}`,
+        principal: `user:${user.id}`,
+        capability: "employee.session.start",
+        sessionId: session.id,
+        threadId,
+        versionId: version.id,
+        grantId: grant.id,
+      },
+    });
+
+    // 11. 201。
+    return {
+      sessionId: session.id,
+      threadId: threadId ?? "",
+      status: session.status,
+      kind: "employee_chat",
+      employee: {
+        id: employee.id,
+        name: employee.name,
+        version: version.version,
+      },
+    };
+  }
+
+  /**
+   * GET /api/employee-desk/:employeeId/sessions：我的该员工会话历史。
+   * 员工不存在 → 404；不要求当前仍有 grant（自己的历史仍可读）。
+   */
+  async listHistory(
+    employeeId: string,
+    user: AuthUser,
+    opts: { page?: number; pageSize?: number } = {},
+  ): Promise<
+    Awaited<ReturnType<EmployeeThreadService["listMineForEmployee"]>>
+  > {
+    const employee = await this.employeeRepo.findOne({
+      where: { id: employeeId },
+    });
+    if (!employee) {
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId });
+    }
+    return this.threads.listMineForEmployee(employeeId, user.id, opts);
+  }
+
+  /**
+   * 有效能力 = E ∩ G：`G.capability_subset` 为空 ⇒ G = E；否则取交集。
+   * 顺序保留员工版本能力集 E 的原始次序。
+   */
+  private intersectEffective(
+    employeeSet: string[],
+    grantSubset: string[],
+  ): string[] {
+    const subset = grantSubset.length === 0 ? employeeSet : grantSubset;
+    const subsetSet = new Set(subset);
+    return employeeSet.filter((key) => subsetSet.has(key));
+  }
+
+  private async writeAudit(payload: {
+    resourceId: string;
+    detail: Record<string, unknown>;
+  }): Promise<void> {
+    if (!this.audit) return;
+    try {
+      await this.audit.log({
+        action: "employee.session.start",
+        resource: "employee",
+        resourceId: payload.resourceId,
+        detail: payload.detail,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Audit write failed for employee.session.start: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+}

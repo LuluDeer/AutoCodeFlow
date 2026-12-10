@@ -2252,6 +2252,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-desk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 我的可用员工列表 */
+        get: operations["EmployeeDeskController_listDesk"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/{employeeId}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 我的该员工会话历史 */
+        get: operations["EmployeeDeskController_listHistory"];
+        put?: never;
+        /** 以员工身份发起会话 */
+        post: operations["EmployeeDeskController_startSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees": {
         parameters: {
             query?: never;
@@ -6120,7 +6155,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "ops_watch" | "incident" | "sop_authoring" | "sop_review" | "app_scaffold" | "chat" | "plan" | "employee_run";
+            kind: "ops_watch" | "incident" | "sop_authoring" | "sop_review" | "app_scaffold" | "chat" | "plan" | "employee_run" | "employee_chat";
             /**
              * Format: uuid
              * @description 子会话血缘（sop_review 会话在此串联）
@@ -7681,7 +7716,7 @@ export interface components {
         };
         CreateAgentSessionDto: {
             /** @enum {string} */
-            kind: "ops_watch" | "incident" | "sop_authoring" | "sop_review" | "app_scaffold" | "chat" | "plan" | "employee_run";
+            kind: "ops_watch" | "incident" | "sop_authoring" | "sop_review" | "app_scaffold" | "chat" | "plan" | "employee_run" | "employee_chat";
             scope?: {
                 [key: string]: unknown;
             };
@@ -8300,6 +8335,95 @@ export interface components {
             /** @example daily-report */
             slug: string;
             title: string;
+        };
+        EmployeeDeskCapabilityDto: {
+            /** @description 能力 key（Capability.key） */
+            key: string;
+            /** @description 能力展示名；能力表缺行时回落为 key */
+            label: string;
+        };
+        EmployeeDeskCurrentVersionDto: {
+            /** @description 版本 ID（uuid） */
+            id: string;
+            /** Format: date-time */
+            publishedAt?: string | null;
+            /** @description 版本号（同员工内单调递增） */
+            version: number;
+        };
+        EmployeeDeskEmployeeRefDto: {
+            /** @description 员工 ID（uuid） */
+            id: string;
+            /** @description 员工名 */
+            name: string;
+            /** @description 锁定版本号 */
+            version: number;
+        };
+        EmployeeDeskGrantRefDto: {
+            /** Format: date-time */
+            expiresAt?: string | null;
+            /** @description 授权 ID（uuid） */
+            id: string;
+        };
+        EmployeeDeskItemDto: {
+            /** @description 岗位头像 URL */
+            avatar?: string | null;
+            /** @description 有效能力 E ∩ G */
+            capabilities: components["schemas"]["EmployeeDeskCapabilityDto"][];
+            currentVersion: components["schemas"]["EmployeeDeskCurrentVersionDto"];
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            grant: components["schemas"]["EmployeeDeskGrantRefDto"];
+            /** Format: date-time */
+            lastActiveAt?: string | null;
+            /** @description 员工名 */
+            name: string;
+            /** @description 该员工 × 当前用户的线程数 */
+            threadCount: number;
+            /** @description 岗位头衔 */
+            title?: string | null;
+        };
+        EmployeeDeskListDto: {
+            data: components["schemas"]["EmployeeDeskItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeDeskSessionItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastActiveAt?: string | null;
+            /** @description 会话 ID（uuid） */
+            sessionId: string;
+            /** @description 会话状态 */
+            status: string;
+            /** @description 线程 ID（uuid） */
+            threadId: string;
+            /** @description 会话标题 */
+            title?: string | null;
+        };
+        EmployeeDeskSessionListDto: {
+            data: components["schemas"]["EmployeeDeskSessionItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeDeskSessionStartedDto: {
+            employee: components["schemas"]["EmployeeDeskEmployeeRefDto"];
+            /** @description 会话种类（employee_chat） */
+            kind: string;
+            /** @description 会话 ID（uuid） */
+            sessionId: string;
+            /** @description 会话状态（pending） */
+            status: string;
+            /** @description 会话锚点线程 ID（uuid） */
+            threadId: string;
+        };
+        EmployeeDeskStartSessionRequestDto: {
+            /** @description 首轮提问（必填，≤4000 字） */
+            prompt: string;
+            /** @description 会话标题（可选，≤120 字） */
+            title?: string;
         };
         EmployeeDetailResponseDto: {
             /** @description 岗位头像 URL */
@@ -16097,6 +16221,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigDeleteResultDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_listDesk: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDeskListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_listHistory: {
+        parameters: {
+            query?: {
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDeskSessionListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDeskController_startSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeDeskStartSessionRequestDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDeskSessionStartedDto"];
                 };
             };
         };
