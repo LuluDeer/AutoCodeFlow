@@ -141,8 +141,26 @@ describe("NotificationBell — 列表与本地化", () => {
             decidedBy: "admin",
           },
         }),
+        item({
+          id: "n-3",
+          kind: "employee.memory.promotion.approved",
+          payload: {
+            requestId: "r-3",
+            employeeId: "emp-77",
+            decidedBy: "admin",
+          },
+        }),
+        item({
+          id: "n-4",
+          kind: "employee.memory.promotion.rejected",
+          payload: {
+            requestId: "r-4",
+            employeeId: "emp-78",
+            decidedBy: "admin",
+          },
+        }),
       ],
-      total: 2,
+      total: 4,
       page: 1,
       pageSize: 10,
     } as never);
@@ -152,7 +170,7 @@ describe("NotificationBell — 列表与本地化", () => {
     fireEvent.click(screen.getByTestId("notify-bell"));
     expect(await screen.findByTestId("notification-dropdown")).toBeTruthy();
     await waitFor(() =>
-      expect(screen.getAllByTestId("notification-item").length).toBe(2),
+      expect(screen.getAllByTestId("notification-item").length).toBe(4),
     );
 
     const call = vi.mocked(listUserNotifications).mock.calls[0]?.[0];
@@ -164,11 +182,13 @@ describe("NotificationBell — 列表与本地化", () => {
       .map((n) => n.textContent);
     expect(titles).toContain("授权已批准");
     expect(titles).toContain("授权已拒绝");
+    expect(titles).toContain("记忆升格已批准");
+    expect(titles).toContain("记忆升格已拒绝");
     expect(
       screen
         .getAllByTestId("notification-item-subject")
         .map((n) => n.textContent),
-    ).toEqual(["emp-42", "emp-99"]);
+    ).toEqual(["emp-42", "emp-99", "emp-77", "emp-78"]);
   });
 
   it("空列表显示空态；loading 态可观测", async () => {

@@ -299,6 +299,10 @@ export default {
     "Access request approved",
   "shell.notification.kind.employee_grant_request_rejected":
     "Access request rejected",
+  "shell.notification.kind.employee_memory_promotion_approved":
+    "Memory promotion approved",
+  "shell.notification.kind.employee_memory_promotion_rejected":
+    "Memory promotion rejected",
   "shell.notification.kind.unknown": "New notification",
   "statusLabel.artifact.failed": "Artifact preview failed",
   "statusLabel.artifact.forbidden":

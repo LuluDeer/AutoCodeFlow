@@ -281,6 +281,8 @@ export default {
   "shell.notification.openInbox": "打开待办收件箱",
   "shell.notification.kind.employee_grant_request_approved": "授权已批准",
   "shell.notification.kind.employee_grant_request_rejected": "授权已拒绝",
+  "shell.notification.kind.employee_memory_promotion_approved": "记忆升格已批准",
+  "shell.notification.kind.employee_memory_promotion_rejected": "记忆升格已拒绝",
   "shell.notification.kind.unknown": "新通知",
   "statusLabel.artifact.failed": "产物预览失败",
   "statusLabel.artifact.forbidden": "没有权限预览该产物",

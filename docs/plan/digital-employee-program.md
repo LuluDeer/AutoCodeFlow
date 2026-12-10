@@ -482,6 +482,10 @@ personal:online ──锁屏/退出──▶ personal:offline
 > **M19（2026-12-11）**：站内通知切片「通知中心 v1」契约见
 > [notification-inbox-v1.md](notification-inbox-v1.md)——授权申请批准/拒绝主动生成用户通知，
 > 顶栏铃铛未读气泡；v1 只覆盖授权申请结果，不替代审计或 channel 通知。
+>
+> **M20（2026-12-11）**：通知扩展切片「记忆升格结果通知 v1」契约见
+> [memory-promotion-notification-v1.md](memory-promotion-notification-v1.md)——复用收件箱把
+> 升格批准/拒绝结果主动送达申请人，补齐 R359 的非目标。
 
 **范围**
 

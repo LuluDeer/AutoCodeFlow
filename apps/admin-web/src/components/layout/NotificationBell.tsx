@@ -45,6 +45,10 @@ function titleOfKind(kind: string, t: TFunction): string {
       return t("shell.notification.kind.employee_grant_request_approved");
     case "employee.grant.request.rejected":
       return t("shell.notification.kind.employee_grant_request_rejected");
+    case "employee.memory.promotion.approved":
+      return t("shell.notification.kind.employee_memory_promotion_approved");
+    case "employee.memory.promotion.rejected":
+      return t("shell.notification.kind.employee_memory_promotion_rejected");
     default:
       return t("shell.notification.kind.unknown");
   }

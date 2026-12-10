@@ -5,12 +5,14 @@
  * 批准生成 team 行与审计/非 pending/源失效；拒绝；ADMIN 列表 status 过滤。
  * 所有 SQL 通过假 DataSource 记录，断言实际副作用形状（不是只断言「没报错」）。
  */
+import type { Logger } from "@nestjs/common";
 import { DataSource, Repository } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
 import type { AuditService } from "../../audit/audit.service";
+import type { UserNotificationService } from "../../user-notification/user-notification.service";
 import { Memory } from "../entities/memory.entity";
 import { DEFAULT_PROJECT_ID } from "../../project/project.entity";
 import {
@@ -74,21 +76,28 @@ interface Harness {
   query: jest.Mock;
   transaction: jest.Mock;
   auditLog: jest.Mock;
+  notify: jest.Mock;
 }
 
-function makeHarness(): Harness {
+/** 默认不装通知服务（保持 R355 既有测试的装配形态）；R360 用例显式开启。 */
+function makeHarness(withNotifications = false): Harness {
   const query = jest.fn();
   const transaction = jest.fn(
     async (fn: (em: { query: jest.Mock }) => Promise<unknown>) => fn({ query }),
   );
   const auditLog = jest.fn().mockResolvedValue(undefined);
+  const notify = jest.fn().mockResolvedValue(undefined);
   const dataSource = { query, transaction } as unknown as DataSource;
   const audit = { log: auditLog } as unknown as AuditService;
+  const notifications = withNotifications
+    ? ({ create: notify } as unknown as UserNotificationService)
+    : null;
   return {
-    service: new MemoryPromotionService(dataSource, audit),
+    service: new MemoryPromotionService(dataSource, audit, notifications),
     query,
     transaction,
     auditLog,
+    notify,
   };
 }
 
@@ -500,5 +509,185 @@ describe("MemoryPromotionService.listPromotions", () => {
       400,
     );
     expect(h.query).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * R360 · 记忆升格结果通知（契约 docs/plan/memory-promotion-notification-v1.md §2.1）。
+ * 第 2 级内存替身：断言 notify.create 的 kind/payload/user 逐字形状、通知在审计之后、
+ * 失败只 warn 不回滚，并复核既有 team 行/审计断言完全不变。
+ */
+describe("MemoryPromotionService 结果通知（R360）", () => {
+  function seeded(): Harness {
+    const h = makeHarness(true);
+    h.query.mockImplementation(async (sql: string) => defaultSqlRouter()(sql));
+    return h;
+  }
+
+  function warnSpy(h: Harness): jest.SpyInstance {
+    const logger = (h.service as unknown as { logger: Logger }).logger;
+    return jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+  }
+
+  it("approve：审计之后写 approved 通知，kind/payload/user 精确", async () => {
+    const h = seeded();
+    const result = await h.service.approve("emp-1", "req-1", ADMIN, "同意共享");
+
+    expect(result).toEqual({
+      requestId: "req-1",
+      status: "approved",
+      promotedMemoryId: "team-1",
+    });
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledWith({
+      userId: 7,
+      kind: "employee.memory.promotion.approved",
+      payload: {
+        requestId: "req-1",
+        employeeId: "emp-1",
+        memoryId: "mem-1",
+        promotedMemoryId: "team-1",
+        note: "同意共享",
+        decidedBy: "admin",
+      },
+    });
+    expect(h.auditLog.mock.invocationCallOrder[0]).toBeLessThan(
+      h.notify.mock.invocationCallOrder[0],
+    );
+    // 既有副作用不变：team 行照插、审计 detail 逐字不变。
+    expect(h.query.mock.calls.some((c) => c[0] === PROMOTION_TEAM_INSERT_SQL)).toBe(
+      true,
+    );
+    expect(h.auditLog).toHaveBeenCalledWith({
+      action: "employee.memory.promote",
+      resource: "employee",
+      resourceId: "emp-1",
+      userId: 1,
+      username: "admin",
+      detail: {
+        memoryId: "mem-1",
+        promotedMemoryId: "team-1",
+        employeeId: "emp-1",
+        teamId: DEFAULT_PROJECT_ID,
+        note: "同意共享",
+      },
+    });
+  });
+
+  it("approve：无 decisionNote 时 payload 不含 note 键", async () => {
+    const h = seeded();
+    await h.service.approve("emp-1", "req-1", ADMIN);
+    const input = h.notify.mock.calls[0][0] as {
+      payload: Record<string, unknown>;
+    };
+    expect(input.payload).not.toHaveProperty("note");
+    expect(input.payload).toMatchObject({
+      requestId: "req-1",
+      employeeId: "emp-1",
+      memoryId: "mem-1",
+      promotedMemoryId: "team-1",
+      decidedBy: "admin",
+    });
+  });
+
+  it("reject：审计之后写 rejected 通知，payload 无 promotedMemoryId", async () => {
+    const h = seeded();
+    const result = await h.service.reject("emp-1", "req-1", ADMIN, "不共享");
+
+    expect(result).toEqual({ requestId: "req-1", status: "rejected" });
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledWith({
+      userId: 7,
+      kind: "employee.memory.promotion.rejected",
+      payload: {
+        requestId: "req-1",
+        employeeId: "emp-1",
+        memoryId: "mem-1",
+        note: "不共享",
+        decidedBy: "admin",
+      },
+    });
+    const input = h.notify.mock.calls[0][0] as {
+      payload: Record<string, unknown>;
+    };
+    expect(input.payload).not.toHaveProperty("promotedMemoryId");
+    expect(h.auditLog.mock.invocationCallOrder[0]).toBeLessThan(
+      h.notify.mock.invocationCallOrder[0],
+    );
+    // 既有副作用不变：零 team 行、审计 promote_reject 原样。
+    expect(h.query.mock.calls.some((c) => c[0] === PROMOTION_TEAM_INSERT_SQL)).toBe(
+      false,
+    );
+    expect(h.auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "employee.memory.promote_reject",
+        detail: expect.objectContaining({ note: "不共享" }),
+      }),
+    );
+  });
+
+  it("通知写入失败：approve 仍成功，team 行/审计照常，只 warn", async () => {
+    const h = seeded();
+    const warn = warnSpy(h);
+    h.notify.mockRejectedValueOnce(new Error("notification down"));
+    await expect(
+      h.service.approve("emp-1", "req-1", ADMIN, "同意共享"),
+    ).resolves.toEqual({
+      requestId: "req-1",
+      status: "approved",
+      promotedMemoryId: "team-1",
+    });
+    expect(h.query.mock.calls.some((c) => c[0] === PROMOTION_TEAM_INSERT_SQL)).toBe(
+      true,
+    );
+    expect(h.auditLog).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain(
+      "employee.memory.promotion.approved",
+    );
+    warn.mockRestore();
+  });
+
+  it("通知写入失败：reject 仍成功，决定列/审计照常，只 warn", async () => {
+    const h = seeded();
+    const warn = warnSpy(h);
+    h.notify.mockRejectedValueOnce(new Error("notification down"));
+    await expect(
+      h.service.reject("emp-1", "req-1", ADMIN, "不共享"),
+    ).resolves.toEqual({ requestId: "req-1", status: "rejected" });
+    const update = h.query.mock.calls.find((c) =>
+      String(c[0]).includes(`SET "status" = 'rejected'`),
+    ) as [string, unknown[]];
+    expect(update[1]).toEqual(["admin", "不共享", "req-1"]);
+    expect(h.auditLog).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain(
+      "employee.memory.promotion.rejected",
+    );
+    warn.mockRestore();
+  });
+
+  it("无通知服务：approve 正常完成且零通知调用", async () => {
+    const h = makeHarness();
+    h.query.mockImplementation(async (sql: string) => defaultSqlRouter()(sql));
+    await expect(
+      h.service.approve("emp-1", "req-1", ADMIN, "同意共享"),
+    ).resolves.toEqual({
+      requestId: "req-1",
+      status: "approved",
+      promotedMemoryId: "team-1",
+    });
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.auditLog).toHaveBeenCalledTimes(1);
+  });
+
+  it("无通知服务：reject 正常完成且零通知调用", async () => {
+    const h = makeHarness();
+    h.query.mockImplementation(async (sql: string) => defaultSqlRouter()(sql));
+    await expect(
+      h.service.reject("emp-1", "req-1", ADMIN, "不共享"),
+    ).resolves.toEqual({ requestId: "req-1", status: "rejected" });
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.auditLog).toHaveBeenCalledTimes(1);
   });
 });
