@@ -3,7 +3,13 @@
  * 把端口召回的 private 记忆放进首条 system 消息；主体缺失时逐字不变。
  */
 import { AgentRuntimeService } from "../agent-runtime.service";
-import { setPrivateMemoryContextPorts } from "../../../memory/private-memory-context";
+import { AgentModule } from "../../agent.module";
+import { MemoryService } from "../../../memory/memory.service";
+import {
+  setPrivateMemoryContextPorts,
+  withPrivateMemoryContext,
+} from "../../../memory/private-memory-context";
+import { UsersService } from "../../../users/users.service";
 
 afterEach(() => setPrivateMemoryContextPorts(null));
 
@@ -84,5 +90,92 @@ describe("AgentRuntimeService private 记忆上下文接线", () => {
     });
     const text = await systemContent(runtime);
     expect(text).not.toContain("## 私人记忆");
+  });
+});
+
+describe("AgentModule private/team 记忆上下文端口装配（R356）", () => {
+  afterEach(() => setPrivateMemoryContextPorts(null));
+
+  function makeHarness() {
+    const memory = {
+      listPrivate: jest.fn(async () => ({
+        data: [{ content: "MODULE_PRIVATE" }],
+      })),
+      listTeam: jest.fn(async () => ({
+        data: [{ content: "MODULE_TEAM" }],
+      })),
+    };
+    const users = {
+      findIdentitiesByIds: jest.fn(async () => new Map()),
+      findByUsername: jest.fn(async () => ({
+        id: 1,
+        username: "alice",
+        isActive: true,
+      })),
+    };
+    const boundary = {
+      attachPolicySnapshot: jest.fn(),
+      attachPolicyReader: jest.fn(),
+    };
+    const moduleRef = {
+      get: jest.fn((token: unknown) => {
+        if (token === MemoryService) return memory;
+        if (token === UsersService) return users;
+        return boundary;
+      }),
+    };
+    const runtime = {
+      setToolExecutor: jest.fn(),
+      setEventStream: jest.fn(),
+      setDoomLoopGuard: jest.fn(),
+      setApprovals: jest.fn(),
+      setSteerInbox: jest.fn(),
+      setDeferredSettleOutbox: jest.fn(),
+    };
+    const module = new AgentModule(
+      moduleRef as never,
+      runtime as never,
+      { setEmployeeEvaluator: jest.fn() } as never,
+      {} as never,
+      { implementedTools: () => [] } as never,
+      {
+        attachApprovalWakeupProbe: jest.fn(),
+        attachAuditResultBackfill: jest.fn(),
+        attachDeferredSettleOutbox: jest.fn(),
+      } as never,
+      { probe: jest.fn() } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    module.onModuleInit();
+    return { memory, users, moduleRef, runtime };
+  }
+
+  const SESSION = {
+    kind: "chat",
+    createdBy: "user:alice",
+    contextJson: { employeeId: "emp-1" },
+  };
+
+  it("装配 listTeam：调用参数为 employee/owner/false/1/20", async () => {
+    const h = makeHarness();
+    const out = await withPrivateMemoryContext(SESSION, "BASE");
+    expect(out).toContain("MODULE_PRIVATE");
+    expect(out).toContain("MODULE_TEAM");
+    expect(h.memory.listPrivate).toHaveBeenCalledWith("emp-1", 1, 1, 20);
+    expect(h.memory.listTeam).toHaveBeenCalledWith("emp-1", 1, false, 1, 20);
+  });
+
+  it("listTeam 拒绝（无 active grant）→ private 保留、无 team、不抛", async () => {
+    const h = makeHarness();
+    h.memory.listTeam.mockRejectedValueOnce(
+      new Error("EMPLOYEE_GRANT_MISSING"),
+    );
+    const out = await withPrivateMemoryContext(SESSION, "BASE");
+    expect(out).toContain("MODULE_PRIVATE");
+    expect(out).not.toContain("## 团队记忆");
   });
 });

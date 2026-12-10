@@ -469,6 +469,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > [team-memory-promotion-v1.md](team-memory-promotion-v1.md)——私人记忆经 ADMIN
 > 审批升格为员工团队记忆（sensitive 永不升格），拥有员工 active grant 的用户可读；
 > v1 不引入 team 实体，team_id 取员工项目/默认项目。
+>
+> **M17（2026-12-11）**：团队记忆上下文切片「团队记忆上下文注入 v1」契约见
+> [team-memory-context-v1.md](team-memory-context-v1.md)——把已批准团队记忆接入
+> 员工对话 system context（private/team 分段预算、失败 fail-closed），补 R355 的
+> 「共享可见」到「LLM 可用」最后一段。
 
 **范围**
 

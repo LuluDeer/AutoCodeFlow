@@ -309,6 +309,10 @@ export class AgentModule implements OnModuleInit {
       setPrivateMemoryContextPorts({
         listPrivate: (employeeId, ownerUserId, page, pageSize) =>
           memory.listPrivate(employeeId, ownerUserId, page, pageSize),
+        // R356：团队记忆段只消费 listTeam 的 scope='team' 结果；isAdmin=false
+        // 让 active grant 校验始终生效，无权限时由上下文层 fail-closed 吞掉。
+        listTeam: (employeeId, ownerUserId, page, pageSize) =>
+          memory.listTeam(employeeId, ownerUserId, false, page, pageSize),
         // R290：workbench 会话的 createdBy 是服务端写入的 `user:<数字id>`，
         // agent 会话则是 `user:<username>`。两者都只认服务端主体；数字 id 必须
         // 校验存在且 isActive（findIdentitiesByIds 不抛，查不到返回空 Map）。
