@@ -2988,6 +2988,19 @@
 - 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，406.3s）。
 - 边界：只读，不改调度器/运行语义；不显示 employee_chat；D 的 run 会话为 seed，不证明真实 cron/LLM；仅 Chromium。
 
+### Round 352 — 2026-12-10（员工定时运行控制 v1：启停 + 立即运行）
+
+- 输入：R351 只读面板需要可运营；契约 `docs/plan/employee-trigger-control-v1.md`（lead 冻结，program M13）。
+- 编排：四切片并行 —— `triggerctl-backend`（control service/3 POST/includeDisabled）、`triggerctl-ui`（操作列/审计标签）、`triggerctl-verify`（真 PG C1–C4 + 反假绿）、`triggerctl-browser`（真栈双视口）。写域互斥。
+- A：`EmployeeTriggerControlService` + `POST /employees/:id/triggers/:triggerId/{disable,enable,run-now}`（ADMIN）；disable/ enable 条件写+幂等（no-op 不写审计），enable 重算 nextRunAt/非法 cron 409，run-now 复用 EmployeeRunService.execute 且不改 next/last；审计 `employee.trigger.enable/disable/run`；GET triggers 加 `includeDisabled?`（默认 false 保持 R351）；错误码 465、REST 326。
+- B：`employeesApi` 三动作；`EmployeeTriggerPanel` 操作列/确认/刷新/skipped 提示，固定 `includeDisabled=true`；审计页 3 标签；23 条单测。
+- C：`employee-trigger-control-real-pg.e2e-spec.ts` + helper（独立 schema `etrc_*`，迁移 209/210/211/213/215/217/222）C1–C4：停用/启用/审计/时间戳、run-now 真 session/thread/queue/审计且 next/last 不变、skipped、404/403/409；反假绿 disable 仅内存/run-now 短路均转红，逐字还原 `996d0ce0…00ec`。
+- D：`employee-trigger-control-real-stack.spec.ts` + config（API 3119/web 5186，双视口）：停用→已停用、启用→已启用、立即运行 toast+最近运行+1；真 DB/审计；2 passed/13.0s，6 截图 + evidence，反假绿 page.route 模块替换转红，还原 2 passed。
+- 集成：契约 config 路径修正；R352 claim `ba1d37f88`；includeDisabled B 方案；错误码 registry 465/465；response schema 361/377；R352 e2e 时区豁免；i18n-route-units 许可清单补 `empDetail.triggers.yes/no`（R352 删键）；mutation-residue 对 config 注释「变异」误报改写为「反证替换」。
+- 证据：L4 **2 passed/13.0s**；L3 **4/4/2.853s**（baseline 2.908s）；L2 后端 3 套件 28/28、前端 23/23、make check 5/5；全量 admin-api **771 suites/11912 passed/16 skipped/407.288s**、admin-web **551 files/4501 passed/1 skipped/123.9s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，405.1s）。
+- 边界：不做 cron 编辑/批量启停/新增删除；手动运行不推进调度拍；D 不证明真实 worker/LLM；仅 Chromium。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

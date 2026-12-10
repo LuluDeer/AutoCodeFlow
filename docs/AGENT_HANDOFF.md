@@ -13,6 +13,37 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 352 轮 · 员工定时运行控制 v1：启停 + 立即运行）
+
+**一句话：R351 只能看定时计划和最近运行；本轮把面板变成可运营动作面——ADMIN 可停用/启用单条定时计划、立即运行一次，全部写 `employee.trigger.*` 审计；`includeDisabled=true` 让停用行保留可见并可再启用。**
+
+- **契约**：[employee-trigger-control-v1.md](plan/employee-trigger-control-v1.md)（lead 冻结）；program M13。
+- **切片 A（后端）**：新增 `EmployeeTriggerControlService` + `POST /employees/:id/triggers/:triggerId/{disable,enable,run-now}`（ADMIN）。disable 条件写 enabled=false（幂等 no-op 不写审计）；enable 重算 `nextRunAt`，非法 cron 409 `EMPLOYEE_TRIGGER_INVALID_CRON`；trigger 不属于员工 404 `EMPLOYEE_TRIGGER_NOT_FOUND`；run-now 调既有 `EmployeeRunService.execute`，返回 `{status:ran|skipped,sessionId?}`，**不改 nextRunAt/lastRunAt**；三个动作写 `employee.trigger.enable/disable/run` 审计。R351 GET 增加 `includeDisabled?`（默认 false 保持原契约，true 返回全部，enabled DESC）。错误码 465 码、REST 326 路径、api-i18n 2829。
+- **切片 B（前端）**：`employeesApi.disable/enable/runNow`；`EmployeeTriggerPanel` 操作列（启用/停用/立即运行）+ 二次确认 + 行 loading + 成功刷新两表/失败不刷新 + skipped 提示；`EmployeeTriggerPanel` 固定用 `includeDisabled=true`；审计页补 3 个 action 标签与 zh/en；23 条单测。
+- **切片 C（真 PG）**：`employee-trigger-control-real-pg.e2e-spec.ts` + helper（独立 schema `etrc_*`，迁移 209/210/211/213/215/217/222）C1–C4：停用/启用幂等与审计、立即运行真 session/thread/queue/`employee.run` 审计且 next/last 不变、deprecated/archived skipped、404/403/非法 cron；反假绿 disable 仅内存 / run-now 短路均转红，逐字还原 sha256 `996d0ce0…00ec`。
+- **切片 D（真栈）**：`employee-trigger-control-real-stack.spec.ts` + config（API 3119 / web 5186，双视口）：UI 停用→已停用、启用→已启用、立即运行 toast + 最近运行 +1；真 DB 行/审计；2 passed/13.0s，6 截图 + evidence ×2；反假绿用 `page.route` 替换面板模块（停用不刷新）转红，还原 2 passed。
+
+- **集成期 lead 收口**
+  1. 契约 D config 裸路径修正；R352 claim commit field 回填 `ba1d37f88`。
+  2. `includeDisabled` 契约裁决（B 方案）：默认 false 保持 R351，R352 面板显式 true；R351 e2e 未改。
+  3. 新错误码 `EMPLOYEE_TRIGGER_INVALID_CRON` 补 `error-status-registry`（465/465）、response schema 358→361（361/377）、R352 spec 时区豁免。
+  4. 全量 web 首跑 1 红：`i18n-route-units` 报 R352 删除 `empDetail.triggers.yes/no`；已加入 `REMOVED_BY_R352_TRIGGER_ACTIONS` 许可清单，复跑 4501 passed。
+  5. `check:mutation-residue` 对 D config 注释里的「变异」一词误报，改写为「反证替换」后 green。
+
+- **分层证据**
+  - **第 4 级（真栈，本轮最高）**：Playwright **2 passed / 13.0s**（desktop + narrow）；6 截图、evidence ×2、`pageErrors=[]`；反假绿 PASS（`page.route` 替换面板模块，byteIdentical=true）。
+  - **第 3 级（真 PG）**：**4/4 passed / 2.853s**（final；baseline 2.908s）；真实启停/审计/立即运行 session+thread+queue、skipped 零会话、404/403/409；反假绿两条转红并逐字还原 `996d0ce0…00ec`。
+  - **第 2 级**：后端 3 套件 **28/28**；前端 `employee-trigger-panel` 11 + `audit-action-labels` 12 = **23/23**；`make check` 5/5。
+  - **全量回归（lead 独立跑，exit 0）**：admin-api **771 suites / 11912 passed / 16 skipped / 407.288s**；admin-web **551 files / 4501 passed / 1 skipped / 123.9s**。
+  - **门禁**：`check:error-i18n` 465、`check:api-i18n` 2829、`check:api-reference` 326、`check:audit-doc` 121/21、`check:interface-maps` 98/123、`check:size-caps`、`check:response-schema` 361/377、`check:api-error-format` 465/465、`check:web-type-drift` 443、`check:web-type-field-drift`、`lint:i18n` 4676、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（lead 独立跑，405.1s；R351 的 146/146 保持）。
+
+- **边界**：不做 cron 编辑/批量启停/新增删除计划；手动运行不推进调度拍、不补跑停用漏拍；skipped 明确；D 不证明真实 worker/LLM；仅 Chromium。
+
+- **Git**：功能提交 `ba1d37f88 feat(employee): R352 定时运行启停与立即运行`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage。
+
+---
+
 ## 本次交接（2026-12-10 第 351 轮 · 员工定时运行可见性 v1：定时计划 + 最近运行）
 
 **一句话：后端已有 `employee_trigger` 每分钟扫描与 `employee_run` 执行，但员工详情页看不到「下次何时自动运行、最近跑过没有」。本轮补只读面板：ADMIN 在员工详情页查看当前定时计划与最近 `employee_run` 运行记录，把已实现的自动化变成可运营、可观测的能力。**
