@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 351 轮 · 员工定时运行可见性 v1：定时计划 + 最近运行）
+
+**一句话：后端已有 `employee_trigger` 每分钟扫描与 `employee_run` 执行，但员工详情页看不到「下次何时自动运行、最近跑过没有」。本轮补只读面板：ADMIN 在员工详情页查看当前定时计划与最近 `employee_run` 运行记录，把已实现的自动化变成可运营、可观测的能力。**
+
+- **契约**：[employee-trigger-visibility-v1.md](plan/employee-trigger-visibility-v1.md)（lead 冻结）；program M12 入口。
+- **切片 A（后端）**：新增 `EmployeeTriggerVisibilityService` + `GET /api/employees/:id/triggers`（ADMIN，仅 `enabled=true`，按 `nextRunAt ASC NULLS LAST, createdAt ASC`；404）与 `GET /api/employees/:id/runs`（ADMIN，page/pageSize 20/100；`agent_thread.employee_id + agent_sessions.kind='employee_run'`，按 session createdAt DESC；不串员工/不串 `employee_chat`）；DTO `EmployeeTriggerDto` / `EmployeeRunItemDto` / `EmployeeRunListResponseDto`；无迁移、无新错误码；REST 323 路径、api-i18n 2823。
+- **切片 B（前端）**：`employeesApi.getEmployeeTriggers/getEmployeeRuns`（生成 schema 派生）；新 `EmployeeTriggerPanel` 放员工详情 usage 之后：「定时计划」表（cron/timezone/启用/下次/上次）+「最近运行」表（状态/标题/触发来源/创建时间），分页 20、加载/空/错误重试、无触发器空态；6 条组件测试。
+- **切片 C（真 PG）**：`employee-trigger-visibility-real-pg.e2e-spec.ts` + helper（独立 schema `etrg_*`，迁移 209/210/211/213/215/217/222）C1–C3：真实发布链同步 2 条 cron（旧版本 disabled 保留）；同员工 2 条 employee_run + 其它员工/employee_chat 诱饵只返回 2 条且分页正确；403/404/空态。反假绿 runs 去员工过滤 / triggers 全表均转红，逐字还原 sha256 `2c243ded…`。
+- **切片 D（真栈）**：`employee-trigger-visibility-real-stack.spec.ts` + config（API 3118 / web 5185，真 dist+PG/Redis+Chromium，双视口）：ADMIN 员工详情看到 2 条定时计划 + 2 条最近运行（succeeded/failed + `cron:employee_trigger`）；无触发器员工空态「该员工没有定时计划」；2 passed/10.9s，5 截图 + evidence ×2；反假绿 dist `listTriggers` 伪造空 / runs 查询全表均转红，还原后 2 passed。
+
+- **集成期 lead 收口**
+  1. 契约 D config 裸路径 `scripts/...` 修正为 `apps/admin-web/scripts/...`（R348 同类）。
+  2. `check:response-schema` 基线 356/372→**358/374**；`pg-session-timezone-wiring-exemptions.json` 补 trigger visibility spec/helper 两条；`check:api-reference` 323、`api-i18n` 2823、`web-type-drift` 442 schemas、`lint:i18n` 4658 键均绿。
+  3. A 的 `EmployeeTriggerVisibilityService` 只返回 `enabled=true`（依据 C1「发布 v2 后恰好 2 条」；旧版本行 DB 直读断言 disabled 保留）；runs 只查 `employee_run`，不串 `employee_chat`。
+  4. `PLAN-CLAIMS` R351 行（A 先写工作区未 stage，lead 回填 `f940369a9`）。
+
+- **分层证据**
+  - **第 4 级（真栈，本轮最高）**：Playwright **2 passed / 10.9s**（desktop + narrow）；5 截图、evidence ×2、`pageErrors=[]`；反假绿 PASS（dist 变异、sha256 逐字还原 `c45ef55d…`）。
+  - **第 3 级（真 PG）**：**3/3 passed / 2.742s**（baseline 2.854s，final 2.742s）；真实发布链同步触发器、行级 runs 隔离、403/404/空态；反假绿两条转红并逐字还原 `2c243ded…`。
+  - **第 2 级**：后端 2 套件 **11/11**（service/controller；相邻 4 套件 30/30）；前端 `employee-trigger-panel` **6/6**（employee-detail 回归 4/4）。
+  - **全量回归（lead 独立跑，exit 0）**：admin-api **770 suites / 11895 passed / 16 skipped / 361.972s**；admin-web **551 files / 4494 passed / 1 skipped / 131.4s**。
+  - **门禁**：`check:user-facing-language`（1 基线）、`check:error-i18n` 463、`check:api-i18n` 2823、`check:api-reference` 323、`check:audit-doc` 118/21、`check:interface-maps` 98/120、`check:size-caps`、`check:response-schema` 358/374、`check:api-error-format` 463/463、`check:web-type-drift` 442、`check:web-type-field-drift`、`lint:i18n` 4658、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（lead 独立跑，406.3s；R350 的 146/146 保持）。
+
+- **边界**：只读，不做启用/停用/手动触发/改 cron；不改调度器/运行服务语义；不新增通知；不显示 `employee_chat`；D 的 run 会话为真 PG seed，不证明真实 cron 扫描/LLM 执行；仅 Chromium。
+
+- **Git**：功能提交 `f940369a9 feat(employee): R351 定时运行可见性面板`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage。
+
+---
+
 ## 本次交接（2026-12-10 第 350 轮 · 员工授权体验 v2：目录搜索 + 批量审批）
 
 **一句话：R347 的申请闭环进入日常运营后，员工目录 20/页难找、ADMIN 只能一条条审批；本轮补目录 name/title 搜索与 ADMIN 多选批量批准/拒绝（逐条独立事务、显式可部分成功），真 PG 与真栈双视口验收。**

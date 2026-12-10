@@ -2975,6 +2975,19 @@
 - 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，414.8s）。
 - 边界：批量逐条独立事务、可部分成功，不整体回滚/撤销；不做跨页全选/通知/SLA/目录高级筛选；仅 Chromium；不证明真实 LLM/执行器会话。
 
+### Round 351 — 2026-12-10（员工定时运行可见性 v1：定时计划 + 最近运行）
+
+- 输入：后端已有 `employee_trigger` 每分钟扫描与 `employee_run` 执行，但无读面/页面；契约 `docs/plan/employee-trigger-visibility-v1.md`（lead 冻结，program M12）。
+- 编排：四切片并行 —— `triggerpanel-backend`（只读 API/DTO）、`triggerpanel-ui`（员工详情面板）、`triggerpanel-verify`（真 PG C1–C3 + 反假绿）、`triggerpanel-browser`（真栈双视口）。写域互斥。
+- A：`EmployeeTriggerVisibilityService` + `GET /employees/:id/triggers`（ADMIN，仅 enabled，nextRunAt 排序）与 `GET /employees/:id/runs`（ADMIN，page/pageSize，`agent_thread.employee_id + agent_sessions.kind='employee_run'`，createdAt DESC，不串员工/chat）；DTO 4 个；无迁移/错误码；REST 323 路径、api-i18n 2823。
+- B：`employeesApi.getEmployeeTriggers/getEmployeeRuns`；`EmployeeTriggerPanel`（定时计划表 + 最近运行表、分页、空/错/重试、无触发器空态）；员工详情 usage 后接线；6 条组件测试。
+- C：`employee-trigger-visibility-real-pg.e2e-spec.ts` + helper（独立 schema `etrg_*`，迁移 209/210/211/213/215/217/222）C1–C3：真实发布链 2 条 cron（旧 disabled 保留）、runs 只同员工 2 条 + 分页、403/404/空态；反假绿 runs 去员工过滤/triggers 全表均转红并逐字还原 `2c243ded…`。
+- D：`employee-trigger-visibility-real-stack.spec.ts` + config（API 3118/web 5185，双视口）：2 条定时计划 + 2 条运行（succeeded/failed + cron:employee_trigger）、无触发器空态；2 passed/10.9s，5 截图 + evidence，反假绿 dist 伪造空/查询全表均转红，还原 `c45ef55d…`。
+- 集成：契约 config 裸路径修正；response-schema 356/372→358/374；trigger visibility spec/helper 时区豁免 ×2；R351 claim 回填 `f940369a9`；全量回归。
+- 证据：L4 **2 passed/10.9s**；L3 **3/3/2.742s**（final；baseline 2.854s）；L2 后端 2 套件 11/11 + 相邻 30/30、前端 6/6；全量 admin-api **770 suites/11895 passed/16 skipped/361.972s**、admin-web **551 files/4494 passed/1 skipped/131.4s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，406.3s）。
+- 边界：只读，不改调度器/运行语义；不显示 employee_chat；D 的 run 会话为 seed，不证明真实 cron/LLM；仅 Chromium。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：
