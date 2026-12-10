@@ -113,6 +113,8 @@ export default {
   'agents.grantInventory.refresh': '刷新',
   'agents.grantInventory.exportCsv': '导出 CSV',
   'agents.grantInventory.exportFail': '导出失败，请重试',
+  'agents.grantInventory.exportTruncated':
+    '导出已截断：仅包含前 {{limit}} 行，请缩小筛选范围后分批导出',
   'agents.grantInventory.card.total': '生效授权',
   'agents.grantInventory.card.current': '策略一致',
   'agents.grantInventory.card.stale': '策略已失效',

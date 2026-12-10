@@ -133,11 +133,18 @@ export default function AgentGrantsPage() {
     if (exporting) return;
     setExporting(true);
     try {
-      await agentApi.downloadGrantInventoryCsv({
+      const result = await agentApi.downloadGrantInventoryCsv({
         ...(username ? { username } : {}),
         ...(toolName ? { toolName } : {}),
         ...(policyState ? { policyState } : {}),
       });
+      if (result?.truncated) {
+        message.warning(
+          t('agents.grantInventory.exportTruncated', {
+            limit: result.limit ?? 10000,
+          }),
+        );
+      }
     } catch {
       message.error(t('agents.grantInventory.exportFail'));
     } finally {

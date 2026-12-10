@@ -15,3 +15,13 @@ export const AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION =
 
 /** `audit_logs.resource`：被撤销的对象类型 = 会话级免审授权行。 */
 export const AGENT_SESSION_GRANT_AUDIT_RESOURCE = "agent_session_grant";
+
+/**
+ * `audit_logs.action`：导出会话级免审授权清单（R315 写入）。
+ *
+ * 与撤销动作分开：导出是**读**行为，不能混进撤销历史（`R302` 的读面按
+ * action+resource 过滤，混用会让撤销时间线出现「导出」噪音）。
+ * resource 仍复用 `agent_session_grant`，便于按对象类型聚合。
+ */
+export const AGENT_SESSION_GRANT_EXPORT_AUDIT_ACTION =
+  "agent.session_grant.export";

@@ -10,7 +10,15 @@
  * policy-state classification live in `AgentGrantInventoryService`. No write path,
  * no migration, no new dependency.
  */
-import { Controller, Get, Query, Res, UseGuards } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  Logger,
+  Optional,
+  Query,
+  Res,
+  UseGuards,
+} from "@nestjs/common";
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -21,6 +29,14 @@ import { Response } from "express";
 
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
+import { CurrentUser } from "../../common/decorators/current-user.decorator";
+import type { AuthUser } from "../../common/interfaces/auth-user.interface";
+import { sanitizeSecrets } from "../../common/utils/sanitize-secrets.util";
+import {
+  AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+  AGENT_SESSION_GRANT_EXPORT_AUDIT_ACTION,
+} from "../../common/constants/agent-audit-actions";
+import { AuditService } from "../audit/audit.service";
 import { UserRole } from "../users/entities/user.entity";
 import { AgentGrantInventoryService } from "./runtime/agent-grant-inventory.service";
 import {
@@ -35,7 +51,17 @@ import {
 @Roles(UserRole.ADMIN)
 @Controller("agent")
 export class AgentGrantInventoryController {
-  constructor(private readonly inventory: AgentGrantInventoryService) {}
+  private readonly logger = new Logger(AgentGrantInventoryController.name);
+
+  constructor(
+    private readonly inventory: AgentGrantInventoryService,
+    /**
+     * R315：导出行为的 append-only 审计写入口。追加在末尾且 `@Optional`，既有
+     * 定位参数单测不用改；缺席时导出照常返回，只在日志里标注 `X-Audit-Recorded: 0`。
+     */
+    @Optional()
+    private readonly audit?: AuditService | null,
+  ) {}
 
   @Get("grants")
   @ApiOperation({
@@ -65,9 +91,10 @@ export class AgentGrantInventoryController {
   })
   async exportGrantsCsv(
     @Query() query: AgentGrantInventoryExportQueryDto,
+    @CurrentUser() user: AuthUser,
     @Res() res: Response,
   ): Promise<void> {
-    const csv = await this.inventory.exportCsv(query);
+    const result = await this.inventory.exportCsv(query);
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader(
       "Content-Disposition",
@@ -75,6 +102,67 @@ export class AgentGrantInventoryController {
     );
     // 导出附件不进缓存，避免筛选结果被中间层/浏览器复用串到下一次筛选。
     res.setHeader("Cache-Control", "no-store");
-    res.send(csv);
+    // R315：复用既有 `X-Result-Truncated` / `X-Result-Limit` 约定（main.ts 已把它们
+    // 加进 CORS exposedHeaders），前端据此提示「已截断」而不是让用户误当全量。
+    res.setHeader("X-Result-Truncated", result.truncated ? "1" : "0");
+    res.setHeader("X-Result-Limit", String(result.limit));
+    const auditRecorded = await this.recordGrantExportAudit(
+      query,
+      user,
+      result,
+    );
+    res.setHeader("X-Audit-Recorded", auditRecorded ? "1" : "0");
+    res.send(result.csv);
+  }
+
+  /**
+   * R315：导出是读行为，但它把**全量授权清单**（含会话标题/发起人/工具名）带出
+   * 系统，企业合规需要知道「谁在何时导出了哪些筛选、多少行、是否截断」。
+   * append-only `audit_logs` 是唯一事实源；写失败不回滚下载（文件已生成），只把
+   * `X-Audit-Recorded: 0` 回给调用方并 logger.warn，避免「审计静默缺失」。
+   *
+   * `detail` 只放脱敏后的筛选值与计数：不写 CSV 内容、不写 `policyFingerprint`、
+   * 不写任何授权原始参数；筛选值仍可能被管理员误填密钥，故统一过
+   * `sanitizeSecrets`（与撤销原因同一口径）。
+   */
+  private async recordGrantExportAudit(
+    query: AgentGrantInventoryExportQueryDto,
+    user: AuthUser,
+    result: { rowCount: number; limit: number; truncated: boolean },
+  ): Promise<boolean> {
+    try {
+      if (!this.audit) throw new Error("AuditService unavailable");
+      await this.audit.log({
+        userId: user.id,
+        username: user.username,
+        action: AGENT_SESSION_GRANT_EXPORT_AUDIT_ACTION,
+        resource: AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+        resourceId: "agent-session-grants",
+        detail: {
+          filters: {
+            username: this.auditFilterValue(query.username),
+            toolName: this.auditFilterValue(query.toolName),
+            policyState: query.policyState ?? null,
+          },
+          rowCount: result.rowCount,
+          limit: result.limit,
+          truncated: result.truncated,
+          exportedBy: user.username,
+        },
+        result: "success",
+      });
+      return true;
+    } catch (err) {
+      this.logger.warn(
+        `Agent grant inventory export audit failed: ${String(
+          (err as Error)?.message ?? err,
+        )}`,
+      );
+      return false;
+    }
+  }
+
+  private auditFilterValue(value?: string): string | null {
+    return value ? sanitizeSecrets(value, { maxLength: 200 }) : null;
   }
 }

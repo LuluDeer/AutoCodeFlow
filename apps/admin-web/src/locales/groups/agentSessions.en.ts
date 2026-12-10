@@ -113,6 +113,8 @@ export default {
   'agents.grantInventory.refresh': 'Refresh',
   'agents.grantInventory.exportCsv': 'Export CSV',
   'agents.grantInventory.exportFail': 'Export failed, please retry',
+  'agents.grantInventory.exportTruncated':
+    'Export truncated: only the first {{limit}} rows are included. Narrow the filters and export in batches.',
   'agents.grantInventory.card.total': 'Active grants',
   'agents.grantInventory.card.current': 'Policy matches',
   'agents.grantInventory.card.stale': 'Policy stale',

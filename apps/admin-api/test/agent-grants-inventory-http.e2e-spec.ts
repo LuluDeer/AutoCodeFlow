@@ -617,6 +617,10 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
       'filename="agent-session-grants.csv"',
     );
     expect(String(headers["cache-control"])).toContain("no-store");
+    // R315：截断/上限/审计结果按既有 X-Result-* 约定下发（CORS 已 expose）。
+    expect(String(headers["x-result-truncated"])).toBe("0");
+    expect(String(headers["x-result-limit"])).toBe("10000");
+    expect(String(headers["x-audit-recorded"])).toBe("1");
   });
 
   it("R314 ⑫ 形态：BOM 开头、表头逐字；数据行=当前筛选命中数（非分页数）", async () => {
@@ -715,5 +719,45 @@ describe("R309 · 全局会话级免审授权盘点（真栈 e2e）", () => {
     }
     // 夹具写入的 reason 原文不得随导出外泄。
     expect(text).not.toContain("e2e inventory fixture");
+  });
+
+  it("R315 ⑰ 导出写 append-only 审计：筛选/行数/上限/截断标记齐全，且不混入撤销动作", async () => {
+    const action = "agent.session_grant.export";
+    const before = await db.query(
+      `SELECT COALESCE(MAX(id), 0)::int AS id FROM audit_logs WHERE action = $1`,
+      [action],
+    );
+    const res = await fetchExport({
+      username: actorA,
+      toolName: "rollback_pipeline",
+    });
+    expect(res.status).toBe(200);
+
+    const rows = await db.query(
+      `SELECT detail FROM audit_logs
+        WHERE action = $1 AND id > $2
+        ORDER BY id ASC`,
+      [action, before[0].id],
+    );
+    expect(rows).toHaveLength(1);
+    const detail = rows[0].detail as Record<string, any>;
+    expect(detail.filters).toEqual({
+      username: actorA,
+      toolName: "rollback_pipeline",
+      policyState: null,
+    });
+    expect(detail.rowCount).toBe(1);
+    expect(detail.limit).toBe(10_000);
+    expect(detail.truncated).toBe(false);
+    expect(detail.exportedBy).toBeTruthy();
+    expect(detail.filters).not.toHaveProperty("page");
+
+    // 导出动作不能混进 R302 的撤销时间线（读面按 action+resource 收口）。
+    const revocations = await db.query(
+      `SELECT COUNT(*)::int AS count FROM audit_logs
+        WHERE action = $1 AND detail->>'sessionId' = $2`,
+      ["agent.session_grant.revoke", sidA],
+    );
+    expect(revocations[0].count).toBe(0);
   });
 });

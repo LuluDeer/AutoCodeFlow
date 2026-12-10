@@ -10,7 +10,8 @@ import {
   computeApprovalPolicyFingerprint,
 } from "./agent-approvals.service";
 import {
-  buildGrantInventoryCsv,
+  buildGrantInventoryCsvWithMeta,
+  type GrantInventoryCsvBuildResult,
   type GrantInventoryCsvRow,
 } from "./agent-grant-inventory-csv";
 import type {
@@ -134,9 +135,12 @@ export class AgentGrantInventoryService {
    * 过滤/谓词/投影与 `list` **共用同一套装配**：`buildBaseQuery` +
    * `applyPolicyStateFilter` + `attachInventoryProjection`，不复制第二份过滤逻辑
    * （复制就会与列表漂移，审计场景最不能有）。查询多取 1 行（`cap + 1`）判断是否
-   * 超限；CSV 组装与截断标记由纯函数 `buildGrantInventoryCsv` 完成。
+   * 超限；CSV 组装与截断标记由纯函数 `buildGrantInventoryCsvWithMeta` 完成，并
+   * 返回同一判定下的 `rowCount/truncated` 供响应头与审计使用。
    */
-  async exportCsv(query: AgentGrantInventoryExportQueryDto): Promise<string> {
+  async exportCsv(
+    query: AgentGrantInventoryExportQueryDto,
+  ): Promise<GrantInventoryCsvBuildResult> {
     const now = new Date();
     const currentFingerprint = this.currentFingerprint();
     const owner = query.username
@@ -164,7 +168,7 @@ export class AgentGrantInventoryService {
       ...classifyGrantPolicyState(row.policyFingerprint, currentFingerprint),
     }));
 
-    return buildGrantInventoryCsv(items, EXPORT_ROW_CAP);
+    return buildGrantInventoryCsvWithMeta(items, EXPORT_ROW_CAP);
   }
 
   /**

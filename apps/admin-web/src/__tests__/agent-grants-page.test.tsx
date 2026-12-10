@@ -444,7 +444,7 @@ describe('R310 · AgentGrantsPage', () => {
     api.getAgentGrantInventory.mockResolvedValue(
       responseOf([itemOf({ sessionCreatedBy: 'user:alice', toolName: 'pause_task', policyState: 'stale' })], { stale: 1, current: 0 }),
     );
-    api.downloadGrantInventoryCsv.mockResolvedValue(undefined);
+    api.downloadGrantInventoryCsv.mockResolvedValue({ truncated: false, limit: null });
     renderPage();
     await screen.findByText('pause_task');
 
@@ -485,7 +485,7 @@ describe('R310 · AgentGrantsPage', () => {
 
   it('⑳ 未提交的草稿不进导出：仅改输入不提交 ⇒ 导出参数为空对象', async () => {
     api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
-    api.downloadGrantInventoryCsv.mockResolvedValue(undefined);
+    api.downloadGrantInventoryCsv.mockResolvedValue({ truncated: false, limit: null });
     renderPage();
     await screen.findByText('bash');
 
@@ -504,7 +504,7 @@ describe('R310 · AgentGrantsPage', () => {
   it('㉑ 导出在途防重入：连续点两次只发一次；结束后解锁，再点才第二次', async () => {
     api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
     let resolveExport!: () => void;
-    const exportPromise = new Promise<void>((res) => { resolveExport = res; });
+    const exportPromise = new Promise<{ truncated: boolean; limit: number | null }>((res) => { resolveExport = () => res({ truncated: false, limit: null }); });
     api.downloadGrantInventoryCsv.mockReturnValue(exportPromise as never);
     renderPage();
     await screen.findByText('bash');
@@ -519,5 +519,20 @@ describe('R310 · AgentGrantsPage', () => {
     await waitFor(() => expect(exportBtn.hasAttribute('disabled')).toBe(false));
     fireEvent.click(exportBtn);
     await waitFor(() => expect(api.downloadGrantInventoryCsv).toHaveBeenCalledTimes(2));
+  });
+
+  it('㉒ 导出返回截断元数据 ⇒ warning 明确 10000 行上限，不误报失败', async () => {
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation((() => undefined) as never);
+    api.getAgentGrantInventory.mockResolvedValue(responseOf([itemOf()]));
+    api.downloadGrantInventoryCsv.mockResolvedValue({ truncated: true, limit: 10000 });
+    renderPage();
+    await screen.findByText('bash');
+
+    fireEvent.click(screen.getByRole('button', { name: /导\s*出\s*CSV/ }));
+    await waitFor(() => expect(warnSpy).toHaveBeenCalled());
+    const text = String(warnSpy.mock.calls[0][0]);
+    expect(text).toContain('仅包含前 10000 行');
+    expect(text).toContain('分批导出');
+    warnSpy.mockRestore();
   });
 });

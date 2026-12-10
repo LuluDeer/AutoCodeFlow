@@ -431,7 +431,7 @@ describe("R309 · AgentGrantInventoryService", () => {
     // 导出不查 summary，counts 留空。
     const { svc, approvals } = harness(rows, [], true);
 
-    const csv = await svc.exportCsv({ policyState: "current" } as never);
+    const result = await svc.exportCsv({ policyState: "current" } as never);
     const q = approvals.itemQuery!;
 
     // 同一套 base 谓词 + innerJoin（不复制第二份过滤）。
@@ -469,9 +469,10 @@ describe("R309 · AgentGrantInventoryService", () => {
     expect(approvals.countQueries).toHaveLength(0);
 
     // CSV 形态：BOM + 行键落盘；指纹不出域。
-    expect(csv.startsWith("\uFEFF")).toBe(true);
-    expect(csv).toContain("aprs-csv");
-    expect(csv).not.toContain("policyFingerprint");
+    expect(result.csv.startsWith("\uFEFF")).toBe(true);
+    expect(result.csv).toContain("aprs-csv");
+    expect(result.csv).not.toContain("policyFingerprint");
+    expect(result).toMatchObject({ rowCount: 1, limit: 10_000, truncated: false });
   });
 
   it("⑩ exportCsv 超限分支：QB limit=10001；CSV 截断到 10000 行并追加标记；表头 11 列；BOM 仅开头一次", async () => {
@@ -481,14 +482,15 @@ describe("R309 · AgentGrantInventoryService", () => {
     );
     const { svc, approvals } = harness(rows, [], true);
 
-    const csv = await svc.exportCsv({} as never);
+    const result = await svc.exportCsv({} as never);
     const q = approvals.itemQuery!;
 
     // 多取 1 行判断超限；不是分页的 offset/limit。
     expect(q.limit).toBe(10_001);
     expect(q.offset).toBeUndefined();
+    expect(result).toMatchObject({ rowCount: 10_000, limit: 10_000, truncated: true });
 
-    const records = parseCsvRecords(csv);
+    const records = parseCsvRecords(result.csv);
     // 表头仍是那 11 列、逐字一致。
     expect(records[0]).toHaveLength(11);
     expect(records[0].join(",")).toBe(CSV_HEADER);
@@ -500,8 +502,8 @@ describe("R309 · AgentGrantInventoryService", () => {
     expect(marker[0]).toBe("# truncated at 10000 rows");
 
     // BOM 只出现在文件开头，不随数据行重复。
-    expect(csv.indexOf("\uFEFF")).toBe(0);
-    expect(csv.lastIndexOf("\uFEFF")).toBe(0);
+    expect(result.csv.indexOf("\uFEFF")).toBe(0);
+    expect(result.csv.lastIndexOf("\uFEFF")).toBe(0);
   });
 
   it("⑪ 反向对照：恰好 10 000 行不出现截断标记，数据行正好 10 000（区分「恰好 10k」与「超过 10k」）", async () => {
@@ -510,9 +512,10 @@ describe("R309 · AgentGrantInventoryService", () => {
     );
     const { svc } = harness(rows, [], true);
 
-    const csv = await svc.exportCsv({} as never);
-    expect(csv).not.toContain("# truncated");
-    expect(parseCsvRecords(csv).slice(1)).toHaveLength(10_000);
+    const result = await svc.exportCsv({} as never);
+    expect(result.csv).not.toContain("# truncated");
+    expect(parseCsvRecords(result.csv).slice(1)).toHaveLength(10_000);
+    expect(result).toMatchObject({ rowCount: 10_000, truncated: false });
   });
 
   it("⑧ 未传 policyState：items QB 不出现任何状态谓词（与 R309 行为一致）", async () => {

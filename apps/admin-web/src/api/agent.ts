@@ -193,6 +193,17 @@ export type AgentGrantInventoryResponse =
 export type AgentApprovalDecision =
   components['schemas']['AgentApprovalDecisionResponseDto'];
 
+/**
+ * R315：读响应头。共享 `client` 的响应拦截器把 `AxiosResponse` 拆成 `data`，
+ * 头只在 per-request `transformResponse` 里还能看到（与 applications/tasks 同源）。
+ */
+function readResponseHeader(headers: unknown, name: string): string | undefined {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const rec = headers as Record<string, unknown> & { get?: (n: string) => unknown };
+  const value = typeof rec.get === 'function' ? rec.get(name) : rec[name];
+  return typeof value === 'string' && value ? value : undefined;
+}
+
 export const agentApi = {
   list: (params?: {
     kind?: string;
@@ -403,14 +414,27 @@ export const agentApi = {
     username?: string;
     toolName?: string;
     policyState?: 'current' | 'stale' | 'unknown';
-  }): Promise<void> => {
+  }): Promise<{ truncated: boolean; limit: number | null }> => {
     const query: Record<string, string> = {};
     if (params?.username) query.username = params.username;
     if (params?.toolName) query.toolName = params.toolName;
     if (params?.policyState) query.policyState = params.policyState;
     const qs = new URLSearchParams(query).toString();
+    let truncatedHeader: string | undefined;
+    let limitHeader: string | undefined;
     return client
-      .get<Blob>(`/agent/grants/export${qs ? `?${qs}` : ''}`, { responseType: 'blob' })
+      .get<Blob>(`/agent/grants/export${qs ? `?${qs}` : ''}`, {
+        responseType: 'blob',
+        // R315：后端复用 X-Result-Truncated / X-Result-Limit（main.ts 已 expose）；
+        // 旧后端/反代吞头时回落 false/null，不误报截断。
+        transformResponse: [
+          (data: unknown, headers: unknown) => {
+            truncatedHeader = readResponseHeader(headers, 'x-result-truncated');
+            limitHeader = readResponseHeader(headers, 'x-result-limit');
+            return data;
+          },
+        ],
+      })
       .then((blob) => {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -420,6 +444,11 @@ export const agentApi = {
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
+        const parsed = limitHeader ? Number(limitHeader) : NaN;
+        return {
+          truncated: truncatedHeader === '1',
+          limit: Number.isFinite(parsed) ? parsed : null,
+        };
       });
   },
   /**

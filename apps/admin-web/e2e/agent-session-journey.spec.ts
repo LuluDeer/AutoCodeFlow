@@ -366,9 +366,14 @@ const test = base.extend<{ accountRole: Role; api: Traffic }>({
           status: 200,
           headers: {
             'access-control-allow-origin': '*',
+            'access-control-expose-headers': 'x-result-truncated, x-result-limit',
             'content-type': 'text/csv; charset=utf-8',
             'content-disposition': 'attachment; filename="agent-session-grants.csv"',
             'cache-control': 'no-store',
+            // R315：与后端控制器同款截断/上限/审计头；CORS 已 expose 前两个。
+            'x-result-truncated': '0',
+            'x-result-limit': '10000',
+            'x-audit-recorded': '1',
           },
           body: Buffer.from(csv, 'utf8'),
         });
@@ -868,6 +873,33 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
         // 公式注入脏值：前缀单引号已加，单元格按 RFC 4180 包裹、内部引号翻倍。
         expect(text).toContain("'=HYPERLINK");
         expect(text).toContain("\"'=HYPERLINK(\"\"http://evil\"\",\"\"x\"\")\"");
+      });
+
+      // R315：后端回 X-Result-Truncated=1 时，页面必须明确提示「仅前 N 行」，
+      // 不能把 10 000 行截断文件伪装成全量。此例用独立 route 覆盖响应头。
+      test('导出截断响应头：页面提示仅前 10000 行，下载仍承接', async ({ page }) => {
+        await page.route('**/api/agent/grants/export*', async (route) => {
+          await route.fulfill({
+            status: 200,
+            headers: {
+              'access-control-allow-origin': '*',
+              'access-control-expose-headers': 'x-result-truncated, x-result-limit',
+              'content-type': 'text/csv; charset=utf-8',
+              'content-disposition': 'attachment; filename="agent-session-grants.csv"',
+              'cache-control': 'no-store',
+              'x-result-truncated': '1',
+              'x-result-limit': '10000',
+            },
+            body: Buffer.from('\uFEFFsessionId\n', 'utf8'),
+          });
+        });
+        await page.goto('/agent-grants');
+        const downloadPromise = page.waitForEvent('download');
+        await page.getByRole('button', { name: /导\s*出\s*CSV/ }).click();
+        const download = await downloadPromise;
+        expect(download.suggestedFilename()).toBe('agent-session-grants.csv');
+        await expect(page.getByText(/导出已截断/)).toBeVisible();
+        await expect(page.getByText(/10000/)).toBeVisible();
       });
   });
 

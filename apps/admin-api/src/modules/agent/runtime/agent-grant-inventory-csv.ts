@@ -82,19 +82,34 @@ export function grantInventoryCsvHeaderRow(): string {
   return toCsvRow(GRANT_INVENTORY_CSV_HEADER);
 }
 
+/** CSV 组装结果：文本 + 机器可读的导出元数据（供响应头/审计使用）。 */
+export interface GrantInventoryCsvBuildResult {
+  /** 完整 CSV 文本（含 BOM、表头、数据行、可选截断标记）。 */
+  csv: string;
+  /** 实际写入的数据行数（不含表头与标记行；截断时等于 cap）。 */
+  rowCount: number;
+  /** 本次生效的行上限（响应头 `X-Result-Limit` 与审计共用）。 */
+  limit: number;
+  /** 入参是否超过 cap 并被截断。 */
+  truncated: boolean;
+}
+
 /**
- * 组装完整 CSV 文本：UTF-8 BOM + 表头 + 数据行 + 可选截断标记行。
+ * 组装完整 CSV 文本与元数据：UTF-8 BOM + 表头 + 数据行 + 可选截断标记行。
  *
  * 行上限 `cap`（默认 10 000）：入参行数超过 cap 时，只保留前 cap 行并在末尾追加
  * `# truncated at <cap> rows` 有痕截断注释；恰好 cap 行**不**出现标记（与列表「全量
  * 恰好 10 000 行」可区分）。行间与末尾都用 `\n`，末尾保留一个换行。
  *
+ * `rowCount` / `truncated` 与 `csv` 来自**同一次**截断判定，避免响应头/审计与文件
+ * 内容各算一遍后漂移。
+ *
  * @param rows 服务端已按 cap+1 拉回的行；本函数负责截断与标记，不发查询。
  */
-export function buildGrantInventoryCsv(
+export function buildGrantInventoryCsvWithMeta(
   rows: readonly GrantInventoryCsvRow[],
   cap = 10_000,
-): string {
+): GrantInventoryCsvBuildResult {
   const truncated = rows.length > cap;
   const visible = truncated ? rows.slice(0, cap) : rows;
   const lines = [
@@ -102,5 +117,18 @@ export function buildGrantInventoryCsv(
     ...visible.map(grantInventoryToCsvRow),
     ...(truncated ? [csvTruncationMarker(cap)] : []),
   ];
-  return `\uFEFF${lines.join("\n")}\n`;
+  return {
+    csv: `\uFEFF${lines.join("\n")}\n`,
+    rowCount: visible.length,
+    limit: cap,
+    truncated,
+  };
+}
+
+/** 兼容旧调用：只要 CSV 文本时直接取 `csv`。 */
+export function buildGrantInventoryCsv(
+  rows: readonly GrantInventoryCsvRow[],
+  cap = 10_000,
+): string {
+  return buildGrantInventoryCsvWithMeta(rows, cap).csv;
 }
