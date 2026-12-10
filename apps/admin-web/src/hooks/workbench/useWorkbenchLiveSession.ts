@@ -10,12 +10,15 @@
  * `synced.lastSeq` as the last replayed seq. The next stream must send that
  * exact `lastSeq`, never `lastSeq + 1` (which would drop the next event).
  */
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import { getApiBaseUrl } from '../../api/client';
 import { createSseClient, type SseClient, type SseClientStatus } from '../../api/sse-client';
 import {
   applyWorkbenchFrame,
+  mergeSyncedDetail,
+  mergeWorkbenchLiveSnapshot,
   parseWorkbenchFrame,
+  parseWorkbenchLiveSnapshot,
   type WorkbenchStreamStatus,
 } from '../../pages/workbench/stream';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
@@ -45,6 +48,15 @@ const SSE_EVENTS = [
   'error',
 ] as const;
 
+/**
+ * 后端 agent_events 表实际持久化的终态 kind 只有 `session_finished`
+ * （AGENT_EVENT_KINDS）；其余终态 kind 是 normalizeDurableEvent 的防御性兼容。
+ * `status_changed` 是实时 delta 的形态，不会作为重放终态到达。
+ */
+const REPLAY_TERMINAL_KINDS = new Set([
+  'session_finished', 'succeeded', 'failed', 'aborted', 'budget_exceeded',
+]);
+
 const POLL_INTERVAL_MS = 2000;
 
 /** Backend replay is `seq > fromSeq`; resume with the last observed seq itself. */
@@ -66,7 +78,14 @@ export function useWorkbenchLiveSession({
   fetchDetail,
   onUnauthorized,
 }: WorkbenchLiveSessionOptions): void {
+  // `popstate` / URL 切换只改 sessionId，不会清 detailRef/lastSeqRef；在 effect
+  // 入口记录上一会话，切换时统一丢弃旧会话的游标与时间线（同 session 重跑不动）。
+  const activeSessionRef = useRef<string | null>(null);
+
   useEffect(() => {
+    const previousSessionId = activeSessionRef.current;
+    activeSessionRef.current = sessionId;
+
     if (!sessionId) {
       setDetail(null);
       lastSeqRef.current = 0;
@@ -74,17 +93,50 @@ export function useWorkbenchLiveSession({
       return;
     }
 
+    if (previousSessionId !== sessionId) {
+      lastSeqRef.current = 0;
+      setHistoryTruncated?.(false);
+      // 旧 detail 属于上一个 session：先清空，bootstrap 成功后再替换；避免切换
+      // 瞬间或 bootstrap 返回 null 时继续显示/复用旧会话的时间线。
+      if (detailRef.current && detailRef.current.sessionId !== sessionId) {
+        setDetail(null);
+      }
+    }
+
     let alive = true;
     let client: SseClient | null = null;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let polling = false;
     let streamEpoch = 0;
+    // R246：`synced` 边界到达前属于重放期。重放期的终态 durable event 不能
+    // 关闭流，否则后端紧随其后的权威 `synced`（及其 REST 补齐）会被 epoch guard
+    // 丢弃；把关闭推迟到 synced 边界之后。`replayTerminalSeen` 只记「synced 前
+    // 见到过终态」，synced 的权威 status 非终态时不误关仍在运行的流。
+    let syncedReceived = false;
+    let replayTerminalSeen = false;
     let promotedFromPolling = false;
     const activeId = sessionId;
 
-    const applySnapshot = (next: WorkbenchSessionDetail | null) => {
-      if (!alive || !next) return;
-      setDetail(next);
+    /**
+     * R260：`replace` 只属于 bootstrap 首次加载（权威首屏）；轮询、`synced` 与
+     * `rebuildStream` 的 REST 快照都是「已落库」视图，可能落后于本地最后一拍
+     * delta。已有同 session detail 时必须按 seq 保守合并，保留本地更长的
+     * content/reasoning 与已落定的终态/conclusion，同时采用服务端新增的步骤、
+     * 工具调用与审批行。
+     */
+    const applySnapshot = (
+      next: WorkbenchSessionDetail | null,
+      mode: 'replace' | 'merge' = 'replace',
+    ): WorkbenchSessionDetail | null => {
+      if (!alive || !next) return null;
+      const local = detailRef.current;
+      if (mode === 'replace' || !local || local.sessionId !== next.sessionId) {
+        setDetail(next);
+        return next;
+      }
+      const merged = mergeSyncedDetail(local, next);
+      setDetail(merged);
+      return merged;
     };
 
     const stopPolling = () => {
@@ -102,8 +154,10 @@ export function useWorkbenchLiveSession({
         try {
           const next = await fetchDetail(activeId);
           if (!alive || !polling) return;
-          applySnapshot(next);
-          if (next && isTerminalStatus(next.status)) { stopPolling(); return; }
+          // 轮询快照只含已落库步骤：与本地 detail 合并，避免 SSE 断开后把
+          // 已流式显示的 assistant/reasoning 尾部截短，或把终态打回运行中。
+          const merged = applySnapshot(next, 'merge');
+          if (merged && isTerminalStatus(merged.status)) { stopPolling(); return; }
           // A transient bootstrap failure must not downgrade the whole session.
           // The first healthy poll restores the SSE primary; epoch guard below
           // keeps frames queued by the pre-recovery client out of the new one.
@@ -128,6 +182,12 @@ export function useWorkbenchLiveSession({
     function attachStream() {
       if (!alive || typeof EventSource === 'undefined') return;
       const epoch = ++streamEpoch;
+      syncedReceived = false;
+      replayTerminalSeen = false;
+      // R274：每个新建的 SSE client 都重新授予一次 healthy poll → live 提升额度。
+      // 断连后轮询恢复会再次 attachStream；若不在此复位，第二次断连时
+      // promotedFromPolling 仍为 true，用户永久停留在 REST 轮询与降级横幅。
+      promotedFromPolling = false;
       client?.close();
       const events: Record<string, (e: MessageEvent) => void> = {};
       for (const name of SSE_EVENTS) {
@@ -163,8 +223,17 @@ export function useWorkbenchLiveSession({
       client?.close();
       client = null;
       setStreamStatus('connecting');
-      void fetchDetail(activeId).then(applySnapshot).catch(() => { /* poll owns retries */ });
+      // resync 后 REST 仍是已落库视图：与本地流式尾部合并，不能整段 replace。
+      void fetchDetail(activeId)
+        .then((next) => applySnapshot(next, 'merge'))
+        .catch(() => { /* poll owns retries */ });
+      // R277/P3：attachStream 复位 replayTerminalSeen/syncedReceived（普通建流
+      // 语义不变）。但 resync 前已见的重放终态把关闭推迟到权威 synced，不能
+      // 因重建而丢失：保存并在 attach 后仅恢复该 defer 标记，使新流的 terminal
+      // synced 仍走关闭分支。非终态 resync 不恢复，逐字不变。
+      const pendingTerminal = replayTerminalSeen;
       attachStream();
+      if (pendingTerminal) replayTerminalSeen = true;
     }
 
     const handleFrame = (data: string, epoch: number, sseEventName?: string) => {
@@ -178,8 +247,54 @@ export function useWorkbenchLiveSession({
       if (syncedSeq !== null) lastSeqRef.current = Math.max(lastSeqRef.current, syncedSeq);
 
       if (frame.type === 'synced') {
+        syncedReceived = true;
         setHistoryTruncated?.(frame.truncated === true || frame.hasMore === true);
-        void fetchDetail(activeId).then(applySnapshot).catch(() => { /* poll owns retries */ });
+        const status = typeof frame.status === 'string' && frame.status ? frame.status : null;
+        // R261：终态 synced 的落库文本已在 REST steps 里完整存在；snapshot 是
+        // 会话级累计文本，不能再改 steps，必须让位给权威 REST。
+        const terminalSnapshot = status !== null && isTerminalStatus(status);
+        // R244：`synced.status` 是后端重放后重新 findById 得到的权威状态，必须
+        // 在帧的同步阶段先于 REST 落地。旧实现只把终态交给 REST 的
+        // applySnapshot，REST 慢/失败时 UI 会永久停在 running。这里只收敛
+        // status，不改 steps —— 终态 steps 仍由 REST 权威快照收敛。
+        if (terminalSnapshot && status !== null) {
+          const current = detailRef.current;
+          if (current && current.status !== status) {
+            setDetail({ ...current, status });
+          }
+        }
+        // 后端 mid-stream 快照（content/reasoning）是比 REST 更新的一手数据：
+        // 有它就合并本地尾部并跳过额外 REST，没有才回退到详情接口。
+        const snapshot = parseWorkbenchLiveSnapshot(frame.snapshot);
+        const previous = detailRef.current;
+        if (
+          !terminalSnapshot
+          && snapshot
+          && previous
+          && (snapshot.content !== undefined || snapshot.reasoning !== undefined)
+        ) {
+          const merged = mergeWorkbenchLiveSnapshot(previous, snapshot);
+          const keepTerminal = status !== null
+            && isTerminalStatus(merged.status)
+            && !isTerminalStatus(status);
+          setDetail(status !== null && !keepTerminal ? { ...merged, status } : merged);
+          return;
+        }
+        if (!terminalSnapshot && snapshot?.phase && previous) {
+          // 只有 phase 的快照不足以补齐步骤，保留它再走 REST；合并时以本地
+          // phase 兜底（REST detail 的 normalize 目前不投影 phase）。
+          setDetail({ ...previous, phase: snapshot.phase });
+        }
+        void fetchDetail(activeId)
+          .then((next) => applySnapshot(next, 'merge'))
+          .catch(() => { /* poll owns retries */ });
+        // R246：重放期终态事件的关闭点推迟到这里。REST 补齐已调度（其回调只受
+        // alive 约束、不受 epoch 影响），权威 synced 落地后再关流不会丢数据。
+        if (replayTerminalSeen && terminalSnapshot) {
+          streamEpoch += 1;
+          client?.close();
+          client = null;
+        }
         return;
       }
       if (frame.type === 'resync_required') {
@@ -189,21 +304,42 @@ export function useWorkbenchLiveSession({
       }
 
       const seq = numericSeq(frame.seq);
+      // R277 帧级去重：durable 事件 seq 是事件身份；role-conflict 会改写目标 step
+      // 的 seq，使 stream.ts 的 alreadyApplied 判据失效。在游标更新前挡住同 seq/
+      // 旧 seq 重放；无 seq 的实时 delta（seq===null）仍照常追加。
+      if (seq !== null && seq <= lastSeqRef.current) return;
       if (seq !== null) lastSeqRef.current = Math.max(lastSeqRef.current, seq);
       const previous = detailRef.current;
       if (!previous) return;
       const next = applyWorkbenchFrame(previous, frame);
       setDetail(next);
       if (isTerminalStatus(next.status)) {
-        streamEpoch += 1;
-        client?.close();
-        client = null;
+        // 仅「重放期的 durable 终态 kind」推迟关闭；synced 之后或非持久化的
+        // status_changed 等仍按原语义立即关闭（见 workbench-sse-resume 契约）。
+        if (syncedReceived || !REPLAY_TERMINAL_KINDS.has(frame.type)) {
+          streamEpoch += 1;
+          client?.close();
+          client = null;
+        } else {
+          // 重放期：权威 synced 尚未到达，先收敛 status 但保持流存活，
+          // 让 synced 的 REST 补齐（steps/conclusion/artifacts/…）落地。
+          replayTerminalSeen = true;
+        }
       }
     };
 
     const bootstrap = async () => {
       try {
-        applySnapshot(await fetchDetail(activeId));
+        const snapshot = await fetchDetail(activeId);
+        if (!alive) return;
+        // bootstrap 是权威首屏：返回 null 表示当前 session 没有可展示详情，必须
+        // 清空旧 detail，不能把上一个会话的时间线留在页面上。
+        if (!snapshot) {
+          setDetail(null);
+          setHistoryTruncated?.(false);
+          return;
+        }
+        applySnapshot(snapshot);
         setHistoryTruncated?.(false);
       } catch (err: unknown) {
         if (!alive) return;

@@ -18,7 +18,12 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import i18n, { setLanguage } from '../i18n';
-import { getErrMsg, translateByErrorCode, neutralizeI18nNesting } from '../utils/error';
+import {
+  getErrMsg,
+  translateByErrorCode,
+  translateEmployeeQuotaError,
+  neutralizeI18nNesting,
+} from '../utils/error';
 
 /** 造一个 axios 风格的错误对象（getErrMsg 的真实入参形态）。 */
 function axiosErr(data: Record<string, unknown>): Error {
@@ -138,5 +143,109 @@ describe('LANG-ERR-01 错误码 → 本地化文案', () => {
     expect(i18n.exists('err.TASK_NAME_EXISTS')).toBe(true);
     // 反向守卫：不能对任意字符串都返回 true，否则上面的 exists 断言就是永真
     expect(i18n.exists('err.THIS_CODE_DOES_NOT_EXIST')).toBe(false);
+  });
+});
+
+/**
+ * v2 §2.2 B-3：业务化配额报错。
+ *
+ * 后端 `err.EMPLOYEE_QUOTA_EXCEEDED` 的词条含 `{{employeeId}}` 与 `{{rule}}` 原值，
+ * 直接按码翻译等于把员工 UUID 与英文规则码推给业务用户。这里逐条断言
+ * **不含 UUID、不含三条规则原码**，并钉住 zh/en 各自的业务文案。
+ */
+describe('EMPLOYEE_QUOTA_EXCEEDED 业务化文案（不泄露 UUID / 原码）', () => {
+  const UUID = '11111111-1111-4111-8111-111111111111';
+  const RULES = ['dailyRuns', 'monthlyRuns', 'maxActive'] as const;
+  const ZH_SNIPPET: Record<(typeof RULES)[number], string> = {
+    dailyRuns: '今日次数',
+    monthlyRuns: '30 天次数',
+    maxActive: '同时进行数',
+  };
+  const EN_SNIPPET: Record<(typeof RULES)[number], string> = {
+    dailyRuns: "Today's run limit",
+    monthlyRuns: '30-day run limit',
+    maxActive: 'concurrent session limit',
+  };
+
+  beforeEach(async () => {
+    await setLanguage('zh');
+  });
+
+  it.each(RULES)('zh：%s → 业务文案，且不含员工 UUID / 英文规则码', (rule) => {
+    const text = translateEmployeeQuotaError({
+      errorCode: 'EMPLOYEE_QUOTA_EXCEEDED',
+      params: { employeeId: UUID, rule, layer: 'grant', used: 1, limit: 1, resetsAt: null },
+    });
+    expect(text).toBeTruthy();
+    expect(text).toContain(ZH_SNIPPET[rule]);
+    // 显式证明不泄露：UUID 与三条原码一个都不能出现（包括未命中的另两条）。
+    expect(text).not.toContain(UUID);
+    for (const raw of RULES) expect(text).not.toContain(raw);
+    expect(text).not.toContain('EMPLOYEE_QUOTA_EXCEEDED');
+  });
+
+  it.each(RULES)('en：%s → 英文业务文案，且不含员工 UUID / 英文规则码', async (rule) => {
+    await setLanguage('en');
+    const text = translateEmployeeQuotaError({
+      errorCode: 'EMPLOYEE_QUOTA_EXCEEDED',
+      params: { employeeId: UUID, rule, used: 1, limit: 1 },
+    });
+    expect(text).toBeTruthy();
+    expect(text).toContain(EN_SNIPPET[rule]);
+    expect(text).not.toContain(UUID);
+    for (const raw of RULES) expect(text).not.toContain(raw);
+  });
+
+  it('未知 / 缺失 rule → 通用业务文案，仍不泄露 UUID 或原码', () => {
+    const unknown = translateEmployeeQuotaError({
+      errorCode: 'EMPLOYEE_QUOTA_EXCEEDED',
+      params: { employeeId: UUID, rule: 'someInternalRule' },
+    });
+    const missing = translateEmployeeQuotaError({
+      errorCode: 'EMPLOYEE_QUOTA_EXCEEDED',
+      params: { employeeId: UUID },
+    });
+    expect(unknown).toBeTruthy();
+    expect(missing).toBe(unknown);
+    expect(unknown).toContain('操作次数已达上限');
+    expect(unknown).not.toContain(UUID);
+    expect(unknown).not.toContain('someInternalRule');
+    for (const raw of RULES) expect(unknown).not.toContain(raw);
+  });
+
+  it('全局 toast 出口（translateByErrorCode / getErrMsg）同样不泄露 UUID 或原码', () => {
+    const viaCode = translateByErrorCode({
+      errorCode: 'EMPLOYEE_QUOTA_EXCEEDED',
+      params: { employeeId: UUID, rule: 'dailyRuns' },
+    });
+    expect(viaCode).toContain('今日次数已用完');
+    expect(viaCode).not.toContain(UUID);
+    for (const raw of RULES) expect(viaCode).not.toContain(raw);
+
+    const viaErr = getErrMsg(
+      axiosErr({
+        errorCode: 'EMPLOYEE_QUOTA_EXCEEDED',
+        params: { employeeId: UUID, rule: 'monthlyRuns' },
+        message: `员工 ${UUID} 的配额已用尽（dailyRuns：1/1）`,
+      }),
+    );
+    expect(viaErr).toContain('30 天次数已用完');
+    expect(viaErr).not.toContain(UUID);
+    for (const raw of RULES) expect(viaErr).not.toContain(raw);
+  });
+
+  it('其它错误码仍走 translateByErrorCode 既有口径', () => {
+    expect(translateEmployeeQuotaError({ errorCode: 'EXECUTOR_NOT_FOUND' })).toBe('执行器不存在');
+    expect(
+      translateEmployeeQuotaError({ errorCode: 'TASK_NAME_EXISTS', params: { name: '报表' } }),
+    ).toBe('任务名「报表」已存在');
+    // 未知码依旧返回 null（由调用方回落服务端 message），不冒出裸码。
+    expect(translateEmployeeQuotaError({ errorCode: 'BRAND_NEW_CODE_FROM_BACKEND' })).toBeNull();
+  });
+
+  it('空入参返回 null，不抛异常', () => {
+    expect(translateEmployeeQuotaError(null)).toBeNull();
+    expect(translateEmployeeQuotaError(undefined)).toBeNull();
+    expect(translateEmployeeQuotaError({})).toBeNull();
   });
 });

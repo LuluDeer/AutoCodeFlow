@@ -47,6 +47,17 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
+/** navigator.clipboard mock：失败详情「复制」载荷可断言 */
+const writeText = vi.fn();
+
+/**
+ * R258：部署目标地址解析到多条执行器记录时，后端写进 AppDeployment.statusMessage
+ * 的原文（apps/admin-api/src/modules/application/app-deployment.service.ts:2535）。
+ * 用户必须能在失败详情里看见这段歧义文案。
+ */
+const AMBIGUOUS_MSG =
+  '部署目标地址匹配到多条执行器记录，无法确定目标执行器——请重新选择执行器后再次部署。';
+
 /** 模拟 executor-node 修复后上报的失败原因：退出码 + app.log 尾部堆栈 */
 const LONG_FAILURE =
   'Exited with code 1; recent app.log:\n' +
@@ -82,6 +93,11 @@ describe('P1-8 部署失败详情可展开 + 复制', () => {
     vi.mocked(deploymentsApi.list)
       .mockReset()
       .mockResolvedValue({ data: [failedDeployment], total: 1 } as never);
+    writeText.mockReset().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
   });
 
   afterEach(() => {
@@ -133,5 +149,43 @@ describe('P1-8 部署失败详情可展开 + 复制', () => {
     );
     expect(src).toMatch(/function DeployStatusMessage/);
     expect(src).toMatch(/statusMessage && <DeployStatusMessage/);
+  });
+
+  it('R258 歧义文案：后端原样下发的短消息完整可见，复制载荷逐字等于它', async () => {
+    vi.mocked(deploymentsApi.list).mockResolvedValue({
+      data: [{ ...failedDeployment, statusMessage: AMBIGUOUS_MSG }],
+      total: 1,
+    } as never);
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    await waitFor(() => expect(screen.getByText(AMBIGUOUS_MSG)).toBeTruthy());
+    // <180 字符的原文不该被折叠：没有「展开详情」按钮，整段直接可见
+    expect(screen.queryByRole('button', { name: /展开详情|Show details/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /复制|Copy/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toBe(AMBIGUOUS_MSG);
+  });
+
+  it('R258 歧义文案：拼进长堆栈后折叠隐藏、展开可见、复制载荷含完整原文', async () => {
+    const longWithAmbiguity =
+      'Exited with code 1; recent app.log:\n' + 'y'.repeat(220) + '\n' + AMBIGUOUS_MSG;
+    vi.mocked(deploymentsApi.list).mockResolvedValue({
+      data: [{ ...failedDeployment, statusMessage: longWithAmbiguity }],
+      total: 1,
+    } as never);
+    render(<AppDeploymentPage applicationId="app-1" />);
+
+    // 折叠态：歧义文案在 180 字符之后，不在 DOM 里（用户看不到）
+    await waitFor(() => expect(document.body.textContent).toContain('Exited with code 1'));
+    expect(document.body.textContent).not.toContain(AMBIGUOUS_MSG);
+
+    fireEvent.click(screen.getByRole('button', { name: /展开详情|Show details/ }));
+    await waitFor(() => expect(document.body.textContent).toContain(AMBIGUOUS_MSG));
+
+    fireEvent.click(screen.getByRole('button', { name: /复制|Copy/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toBe(longWithAmbiguity);
+    expect(writeText.mock.calls[0][0]).toContain(AMBIGUOUS_MSG);
   });
 });

@@ -1751,7 +1751,7 @@
       "id": "STC-101",
       "tier": "P1",
       "spec": "packages/mcp-server/src/__tests__/tools.test.ts",
-      "specLine": 2456,
+      "specLine": 2541,
       "needle": "const src = readFileSync(join(__dirname, \"..\", \"index.ts\"), \"utf8\");",
       "reads": [
         "packages/mcp-server/src/index.ts"
@@ -1869,7 +1869,7 @@
       "id": "STC-108",
       "tier": "P1",
       "spec": "apps/admin-api/src/modules/agent/runtime/agent-context.spec.ts",
-      "specLine": 749,
+      "specLine": 809,
       "needle": "const source = fs.readFileSync(",
       "reads": [
         "agent-context.ts"
@@ -2006,7 +2006,7 @@
       "id": "STC-116",
       "tier": "P0",
       "spec": "apps/admin-api/src/modules/executor/__tests__/executor-heartbeat-restart.collaborator.spec.ts",
-      "specLine": 287,
+      "specLine": 329,
       "needle": "const source = readFileSync(",
       "reads": [
         "executor-heartbeat-restart.collaborator.ts"
@@ -2341,7 +2341,7 @@
       "id": "STC-136",
       "tier": "P2",
       "spec": "apps/executor-node/src/artifacts.spec.ts",
-      "specLine": 417,
+      "specLine": 669,
       "needle": "const src = fs.readFileSync(path.join(__dirname, 'artifacts.ts'), 'utf8');",
       "reads": [
         "apps/executor-node/src/artifacts.ts"
@@ -2357,7 +2357,7 @@
       "id": "STC-137",
       "tier": "P2",
       "spec": "apps/admin-api/src/modules/scheduler/__tests__/scheduler.service.spec.ts",
-      "specLine": 4229,
+      "specLine": 4287,
       "needle": "const schedulerSrc = fs.readFileSync(",
       "reads": [
         "apps/admin-api/src/modules/scheduler/scheduler.service.ts",
@@ -2512,6 +2512,23 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "前端手写 enum→文案/色映射无其它机器守卫（check:enum-drift 只管 admin-api enum⊆PG enum）；ExecutionStatus.WAITING 曾在 4 处前端映射缺失而全守卫绿，故用源码文本契约从后端 entity 事实源反查前端覆盖，正则格式漂移会按 needle/解析失败红。"
+    },
+    {
+      "id": "STC-146",
+      "tier": "P1",
+      "spec": "apps/admin-api/src/modules/memory/__tests__/memory-private.spec.ts",
+      "specLine": 460,
+      "needle": "const raw = readFileSync(join(__dirname, \"../dto/memory.dto.ts\"), \"utf-8\");",
+      "reads": [
+        "../dto/memory.dto.ts",
+        "../memory.controller.ts"
+      ],
+      "asserts": "读 memory.dto.ts / memory.controller.ts 源文本，断言 CreateMemoryDto 不出现 ownerUserId、MemoryController 路由为当前用户来源",
+      "disposition": "keep-and-accept",
+      "owner": "arch-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R285-C 私人记忆隔离红队：DTO 不接受调用方 ownerUserId、控制器只从 @CurrentUser 取主体。这两条是安全不变量，运行时 e2e 已同时覆盖；源码文本断言用于在编译期把「API 形态漂移」显式化，故登记保留。"
     }
   ],
   "discipline": [

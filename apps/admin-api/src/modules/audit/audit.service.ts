@@ -1,6 +1,6 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, Repository, LessThan, In } from "typeorm";
+import { DataSource, Repository, LessThan, In, Raw } from "typeorm";
 import { Cron } from "@nestjs/schedule";
 import { AuditLog } from "./entities/audit-log.entity";
 // ARCH-31 §5: cron 维护任务统一 Leader 门禁（@Optional——既有单测直接 new
@@ -23,6 +23,10 @@ import {
   clampPage,
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
+import {
+  AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+  AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+} from "../../common/constants/agent-audit-actions";
 
 /**
  * SEC-10: append-only 语义开关——迁移 1790000000006 给 audit_logs 加了
@@ -134,6 +138,19 @@ export interface AuditFilterOptions {
   endTime?: string;
   userId?: number;
   result?: "success" | "failure";
+}
+
+/**
+ * R302：撤销历史列表 `limit` 钳制（1..50）。
+ *
+ * 与 `clampPageSize` 同口径：非有限数（NaN / ±Infinity / 字符串）视同未传，
+ * 回落默认 20，不抛 400；小数按 `Math.trunc` 截断。越界安全回落：`<1` → 1，
+ * `>50` → 50。
+ */
+function clampAgentGrantRevocationLimit(raw: unknown): number {
+  const n =
+    typeof raw === "number" && Number.isFinite(raw) ? Math.trunc(raw) : 20;
+  return Math.min(50, Math.max(1, n));
 }
 
 @Injectable()
@@ -505,6 +522,63 @@ export class AuditService {
         (action): action is string =>
           typeof action === "string" && action.length > 0,
       );
+  }
+
+  /**
+   * R302：某会话内「撤销会话级免审授权」的审计记录（长期事实源，按时间倒序）。
+   *
+   * 背景：撤销历史此前只能靠「按键回读 `/audit`」（action 过滤后再在结果里
+   * 筛 sessionId）。事实源是 append-only 的 `audit_logs`，**不依赖**
+   * `agent_approvals` 行的保留期——审批单终态行被清理 / 收敛后，撤销留痕仍在。
+   *
+   * ## 谓词与部分表达式索引的配对（迁移 1790000000219）
+   *
+   *   · `action = :action AND resource = :resource` 先钉住「撤销审计行」这一小
+   *     子集；部分索引 `WHERE action = 'agent.session_grant.revoke'` 把非撤销行
+   *     排除在索引体量之外；
+   *   · `detail->>'sessionId' = :sessionId` 用 jsonb 表达式提取列匹配（`Raw`
+   *     算子，`sessionId` 走绑定参数，不拼进 SQL 字面量）。索引定义
+   *     `ON ((detail->>'sessionId'))` 的表达式列与本谓词**逐字对齐**（同一
+   *     jsonb `->>'sessionId'` 提取路径、等值操作符），PG 才能走索引定位，而不是
+   *     逐行解码 `detail` jsonb。谓词表达式或操作符一旦与索引定义漂移，索引会
+   *     静默失效（退化成 Seq Scan），改动两侧必须一起改。
+   *
+   * ## 为什么不用 GIN
+   *
+   * 本例是等值前缀（sessionId 精确匹配）+ 时间排序，不是包含查询（`@>`）或模糊
+   * 检索；btree 表达式索引一次定位、配合 `createdAt DESC` 序扫描，体量与写入
+   * 维护成本都比 GIN 低。GIN 更适合 `detail` 任意键 containment / trigram 检索
+   * （先例：迁移 1790000000203 的 username trigram），本场景用不上。
+   *
+   * ## 为什么用 `repo.find({ ... })` 而不是链式 QueryBuilder（防回归）
+   *
+   * 既有守卫 `audit-action-labels` 规则②：任何 callee 文本含 `/audit/i` 的调用，
+   * 会收集其全部字符串字面量实参，再按 action 码正则过滤。QueryBuilder 链式
+   * 表达式（`.createQueryBuilder("audit_logs").orderBy("log.createdAt", ...)`）
+   * 整条链在 `getText()` 里同现，`"log.createdAt"` / `"log.id"` 这类列名字面量
+   * 会被守卫误判成 action 码而红。`repo.find({ where, order, take })` 是纯对象
+   * 传参，链文本里不再出现 `x.y` 列名字面量，避开该误判。**不要**把本方法改回
+   * 含 `audit` 字样的链式 QueryBuilder。
+   *
+   * `limit` 钳制到 1..50：非法 / 越界安全回落（`<1` → 1，`>50` → 50，
+   * NaN / 非有限数 → 20），不向调用方抛 400——沿用本仓「非法深链安全回落」契约。
+   */
+  async listAgentSessionGrantRevocations(
+    sessionId: string,
+    limit?: number,
+  ): Promise<AuditLog[]> {
+    const safeLimit = clampAgentGrantRevocationLimit(limit);
+    return this.repo.find({
+      where: {
+        action: AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+        resource: AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+        detail: Raw((alias) => `${alias} ->> 'sessionId' = :sessionId`, {
+          sessionId,
+        }),
+      },
+      order: { createdAt: "DESC", id: "DESC" },
+      take: safeLimit,
+    });
   }
 
   /**

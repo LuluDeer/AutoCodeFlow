@@ -499,12 +499,14 @@
     },
     {
       "tool": "decide_agent_approval",
-      "kind": "noBody",
+      "kind": "body",
       "controller": "apps/admin-api/src/modules/agent/agent.controller.ts",
       "method": [
         "grantApproval",
         "denyApproval"
       ],
+      "dto": "AgentApprovalGrantDto",
+      "dtoFile": "apps/admin-api/src/modules/agent/dto/agent-approval-grant.dto.ts",
       "pathParams": [
         "sessionId",
         "approvalKey"
@@ -512,7 +514,7 @@
       "localParams": [
         "decision"
       ],
-      "why": "decision 是 MCP 侧用来选 /grant 还是 /deny 两个端点，本身不进请求体（两个端点都没有 @Body）"
+      "why": "decision 是 MCP 侧用来选 /grant 还是 /deny 两个端点，本身不进请求体；scope 仅随 /grant 进入 AgentApprovalGrantDto body，/deny 不发送 body"
     },
     {
       "tool": "sop_list",

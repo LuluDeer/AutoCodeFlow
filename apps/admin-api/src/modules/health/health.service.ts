@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { InjectQueue } from "@nestjs/bullmq";
@@ -80,7 +80,7 @@ export interface FullHealthReport {
 }
 
 @Injectable()
-export class HealthService {
+export class HealthService implements OnModuleDestroy {
   private readonly logger = new Logger(HealthService.name);
   private redisClient: RedisClientType;
 
@@ -224,6 +224,67 @@ export class HealthService {
       "health.diskCheckPath",
       process.cwd(),
     );
+  }
+
+  /**
+   * R282：停机收口 health-check 的 node-redis 客户端。
+   *
+   * 背景：本服务是全仓唯一的 node-redis 客户端（其余均为 ioredis/BullMQ）。
+   * `checkRedis()` 首次被 `/api/health`、`/api/health/ready` 触发时
+   * `client.connect()` 建立连接；类上此前没有任何 destroy 钩子 ⇒ SIGTERM 后
+   * 该 TCP socket 仍挂在事件循环上，Nest 的 `app.close()` 已经返回但进程不退，
+   * 每次都被 `ShutdownGuard` 15s 强退（exit 1）。K8s/Compose 就绪探针必然
+   * 触发，因此这不是边缘路径。
+   *
+   * 有界语义：`quit()` 在 Redis 不可达时可能不返回；这里 race 1s，超时直接
+   * `destroy()` 强制断开——停机兜底不能反过来被 Redis 拖住。错误只 warn，
+   * 不阻断其它模块的 onModuleDestroy。
+   */
+  async onModuleDestroy(): Promise<void> {
+    const client = this.redisClient;
+    if (!client) return;
+    if (!client.isOpen) {
+      try {
+        client.destroy();
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Health-check redis client destroy failed: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+      return;
+    }
+    let timer: NodeJS.Timeout | null = null;
+    try {
+      const timeout = new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), 1000);
+        timer.unref?.();
+      });
+      const result = await Promise.race([
+        client.quit().then(() => "quit" as const),
+        timeout,
+      ]);
+      if (result === "timeout") {
+        this.logger.warn(
+          "Health-check redis client quit timed out after 1000ms — forcing destroy",
+        );
+        client.destroy();
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Health-check redis client quit failed: ${
+          err instanceof Error ? err.message : String(err)
+        } — forcing destroy`,
+      );
+      try {
+        client.destroy();
+      } catch {
+        /* destroy 本身失败也不阻断停机 */
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async checkDatabase(): Promise<{

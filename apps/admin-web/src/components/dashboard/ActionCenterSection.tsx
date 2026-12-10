@@ -9,6 +9,8 @@
  *   · failed 深链 `status=failed,timeout` + 30 天窗口（由父页面派生）；
  *   · stuck 深链 `?sections=stalled,backlogged,queueStall` + breakdown；
  *   · 全部已知且为 0 → 明确空态；任一读面未知 → 未知行 + 重试。
+ *   · stuck 三项各自 `typeof === 'number'` 即已知；后端 `degraded` 是「任一子查询失败」
+ *     的聚合标志，只说明别的字段可能为 null，不否决已知数字（R268 修正）。
  */
 import { Button } from 'antd';
 import {
@@ -58,14 +60,12 @@ export default function ActionCenterSection({
         stalled?: number | null;
         backlogged?: number | null;
         queueStall?: number | null;
-        degraded?: boolean;
       }
     | undefined;
 
   const stuckKnown =
     !countsQuery.isError &&
     !countsQuery.isPending &&
-    counts?.degraded !== true &&
     typeof counts?.stalled === 'number' &&
     typeof counts?.backlogged === 'number' &&
     typeof counts?.queueStall === 'number';

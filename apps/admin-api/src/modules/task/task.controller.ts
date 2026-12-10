@@ -730,10 +730,14 @@ export class TaskController {
       "按推断出的日志级别过滤（在 SQL 层完成）；级别未知（NULL）的行会被排除。指定 level 时，fromLine 是过滤后序列内的偏移，totalLines 是过滤后的条数。",
   })
   @ApiOkResponse({ type: ExecutionLogsPageResponseDto })
-  executionLogsByExecId(
+  async executionLogsByExecId(
     @Param("execId", ParseUuidShapePipe) execId: string,
     @Query() query: ExecutionLogsQueryDto,
+    // E-02（D-33）：主体透传（尾参保持既有直调位置参数兼容）。
+    @CurrentUser() user?: AuthUser,
   ) {
+    // E-02：alias 没有 :id，判定入口先由 execId 反查执行行拿 taskId。
+    await this.taskService.assertCanReadExecutionLogsById(execId, user);
     return this.taskService.getExecutionLogs(
       execId,
       query.fromLine
@@ -1259,8 +1263,12 @@ export class TaskController {
     @Param("id", ParseUuidShapePipe) id: string,
     @Param("execId", ParseUuidShapePipe) execId: string,
     @Query() query: ExecutionLogsQueryDto,
+    // E-02（D-33）：主体透传（尾参保持既有直调位置参数兼容）。
+    @CurrentUser() user?: AuthUser,
   ) {
-    await this.taskService.getExecution(execId, id);
+    // E-02：任务作用域校验（404）先于主体判定（403/503），与既有语义一致。
+    const execution = await this.taskService.getExecution(execId, id);
+    await this.taskService.assertCanReadExecutionLogs(execution, user);
     return this.taskService.getExecutionLogs(
       execId,
       query.fromLine
@@ -1304,6 +1312,9 @@ export class TaskController {
     // 尾参：既有单测按 4 个位置参数直调本方法，追加可选尾参不破坏它们。
     // SSE 专用 DTO：在日志查询参数之外显式放行 ?ticket=（仅鉴权用，不透传）。
     @Query() query?: ExecutionLogsStreamQueryDto,
+    // E-02（D-33）：主体透传（**必须置尾**——既有单测按
+    // (id, execId, req, res[, query]) 位置直调，插在 query 前会吃掉第 5 个实参）。
+    @CurrentUser() user?: AuthUser,
   ): Promise<void> {
     // LOG-HARDEN: 可选 fromLine（缺省/0 = 从头）。断线重连传最后已见行号，
     // 避免每次重连都从 0 重推整段日志。
@@ -1315,7 +1326,11 @@ export class TaskController {
         )
       : 0;
     // 任务作用域必须在写出 SSE 响应头前校验，避免跨任务 execution 流泄露。
-    await this.taskService.getExecution(execId, id);
+    const execution = await this.taskService.getExecution(execId, id);
+    // E-02（D-33）：主体判定同样必须在**写出任何 SSE 响应头之前**完成——
+    // 拒绝时抛 AppError，由全局异常过滤器渲染为标准 JSON 403/503；若放到
+    // flushHeaders() 之后，客户端只会收到半开的流 + 非法混合响应。
+    await this.taskService.assertCanReadExecutionLogs(execution, user);
     // TASK-008: 在写出任何 SSE 响应头之前先占用并发槽位——超限时抛出的
     // ServiceUnavailableException 会被全局异常过滤器渲染为真正的 503，
     // 而不是半开的 SSE 流。

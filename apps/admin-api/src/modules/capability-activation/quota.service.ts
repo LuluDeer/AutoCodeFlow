@@ -33,17 +33,17 @@ const invalid: (detail: string) => never = (detail: string): never => {
 };
 
 /**
- * 金额闸只消费 stats 行上的投影字段；dual-meter 的顶层 report → stats 行投影
- * 由 service 装配层负责。这里不调用价目模块，也不把 null 折算成 0。
+ * 行级金额归因未实现：stats() 的 byProject/byCapability 行只有 count/三态计数，
+ * 没有（也不会凭空产生）行级 currencyValue/priceReason；顶层 dualBasis.currencyValue
+ * 是企业总账单，不能按项目/能力冒充归属。因此 unit=amount 的配额行在 status() 里
+ * 一律显式标缺：amount=null + 本 reason，硬闸跳过，绝不静默 fail-open 成"未超限"。
  */
-type MeterAmountProjection = {
-  currencyValue?: number | null;
-  priceReason?: string;
-};
+export const NO_PROJECT_ATTRIBUTION = "NO_PROJECT_ATTRIBUTION";
 
 /** 金额不可得的中文说明：明确硬闸跳过，绝不说"未超限/0 元"。 */
 function amountUnavailableNote(reason?: string): string {
   const byReason: Record<string, string> = {
+    NO_PROJECT_ATTRIBUTION: "行级金额归因未实现（无项目/能力级金额）",
     NO_TOKEN_SAMPLE: "无可用 token 样本",
     PRICE_MISSING: "缺模型价目",
     INVALID_TOKEN_COUNT: "token 样本非法",
@@ -113,9 +113,24 @@ export class QuotaService implements QuotaHardLimitGate {
   /** GET /quota：读前缀下所有配置；坏行跳过（不让一条脏配置击穿整个读面）。 */
   async list(): Promise<QuotaConfig[]> {
     const rows = await this.config.getByPrefix(QUOTA_KEY_PREFIX);
-    return rows
-      .map((row) => this.parseConfig(row.value))
-      .filter((cfg): cfg is QuotaConfig => cfg !== null);
+    return (
+      rows
+        .map((row) => this.parseConfig(row.value))
+        .filter((cfg): cfg is QuotaConfig => cfg !== null)
+        // 历史 unit=amount 配置仍在 list 可见（便于运维发现并改回 invocations），
+        // 但必须显式标注金额硬闸不可用，避免被误读为「金额闸已生效」。
+        // 读面派生字段，不落库、不参与 status/evaluateHardLimit 判定。
+        .map((cfg) =>
+          cfg.unit === "amount"
+            ? {
+                ...cfg,
+                unavailableReason: NO_PROJECT_ATTRIBUTION,
+                unavailableNote:
+                  "行级金额归因未实现，金额硬闸不会生效（status 恒 amount=null，硬闸已跳过）",
+              }
+            : cfg,
+        )
+    );
   }
 
   /**
@@ -135,11 +150,6 @@ export class QuotaService implements QuotaHardLimitGate {
     });
 
     const rows: QuotaStatusRow[] = configs.map((cfg) => {
-      const meterRow = (
-        cfg.scope === "project"
-          ? stats.byProject.find((p) => p.projectId === cfg.target)
-          : stats.byCapability.find((c) => c.capabilityKey === cfg.target)
-      ) as MeterAmountProjection | undefined;
       const usage =
         cfg.scope === "project"
           ? (stats.byProject.find((p) => p.projectId === cfg.target)?.count ??
@@ -159,20 +169,16 @@ export class QuotaService implements QuotaHardLimitGate {
       };
       if (cfg.unit === "amount") {
         row.unit = "amount";
-        // 非有限/null 一律折叠为 null：金额不可得的状态只有 null，没有 0。
-        row.amount =
-          typeof meterRow?.currencyValue === "number" &&
-          Number.isFinite(meterRow.currencyValue)
-            ? meterRow.currencyValue
-            : null;
-        if (meterRow?.priceReason) row.priceReason = meterRow.priceReason;
+        // 行级金额归因未实现：stats 的行只有 count/三态计数，没有 currencyValue；
+        // 顶层 dualBasis.currencyValue 是企业总账单，不能按行冒充归属。
+        // 这里显式标缺，绝不采信 mock 里塞进来的行级假字段（历史 P1 假绿根因）。
+        row.amount = null;
+        row.priceReason = NO_PROJECT_ATTRIBUTION;
         if (cfg.amountHardLimit !== undefined) {
           row.amountHardLimit = cfg.amountHardLimit;
         }
         // 金额不可得必须显式说明"硬闸跳过"——静默 fail-open 会被误读成"未超限"。
-        if (row.amount === null) {
-          row.amountNote = amountUnavailableNote(row.priceReason);
-        }
+        row.amountNote = amountUnavailableNote(row.priceReason);
       }
       return row;
     });
@@ -269,13 +275,20 @@ export class QuotaService implements QuotaHardLimitGate {
     ) {
       invalid("配额 unit 非法，仅支持 invocations 或 amount");
     }
+    // 行级金额归因未实现：unit=amount 的硬闸永远不会生效（status 恒 amount=null）。
+    // 明确拒写，避免运维以为金额闸已生效；历史遗留行由 status 显式标缺。
+    if (cfg.unit === "amount") {
+      invalid(
+        "配额 unit=amount 暂不可用：行级金额归因未实现，金额硬闸不会生效",
+      );
+    }
+    // 与 SetQuotaDto 的 @IsString @MaxLength(2000) 对齐：内部直调 upsert 不经过
+    // class-validator，这里守同一口径，避免非字符串/超长 URL 落库。
     if (
-      cfg.unit === "amount" &&
-      (typeof cfg.amountHardLimit !== "number" ||
-        !Number.isFinite(cfg.amountHardLimit) ||
-        cfg.amountHardLimit <= 0)
+      cfg.webhookUrl !== undefined &&
+      (typeof cfg.webhookUrl !== "string" || cfg.webhookUrl.length > 2000)
     ) {
-      invalid("配额 amountHardLimit 必须是正数有限值（unit=amount 必填）");
+      invalid("配额 webhookUrl 必须是长度不超过 2000 的字符串");
     }
   }
 
@@ -286,7 +299,44 @@ export class QuotaService implements QuotaHardLimitGate {
         return null;
       }
       const cfg = parsed as Partial<QuotaConfig>;
-      if (!QUOTA_SCOPES.includes(cfg.scope as QuotaScope) || !cfg.target) {
+      if (
+        !QUOTA_SCOPES.includes(cfg.scope as QuotaScope) ||
+        typeof cfg.target !== "string" ||
+        cfg.target.trim() === ""
+      ) {
+        return null;
+      }
+      // target 归一化：去首尾空白后再参与 status()/evaluateHardLimit 的精确匹配，
+      // 避免历史配置带空格导致 usage 恒 0 的静默漏计（trim 后匹配）。
+      cfg.target = cfg.target.trim();
+      if (
+        typeof cfg.softLimit !== "number" ||
+        !Number.isSafeInteger(cfg.softLimit) ||
+        cfg.softLimit <= 0 ||
+        typeof cfg.hardLimit !== "number" ||
+        !Number.isSafeInteger(cfg.hardLimit) ||
+        cfg.hardLimit <= 0
+      ) {
+        this.logger.warn(
+          `[showback] quota config line skipped: invalid softLimit/hardLimit for ${cfg.scope}/${cfg.target}`,
+        );
+        return null;
+      }
+      if (cfg.softLimit > cfg.hardLimit) {
+        this.logger.warn(
+          `[showback] quota config line skipped: softLimit > hardLimit for ${cfg.scope}/${cfg.target}`,
+        );
+        return null;
+      }
+      if (
+        typeof cfg.windowDays !== "number" ||
+        !Number.isSafeInteger(cfg.windowDays) ||
+        cfg.windowDays < 1 ||
+        cfg.windowDays > 90
+      ) {
+        this.logger.warn(
+          `[showback] quota config line skipped: invalid windowDays for ${cfg.scope}/${cfg.target}`,
+        );
         return null;
       }
       if (
@@ -326,6 +376,9 @@ export class QuotaService implements QuotaHardLimitGate {
       return;
     }
     if (this.alerted.has(key)) return;
+    // 先占位再 await：并发 status/evaluateHardLimit 若都在发送前才写 alerted，
+    // 会同时通过 has 检查并重复投递同一窗口的告警。
+    this.alerted.add(key);
 
     const cfg = configs.find(
       (c) => c.scope === row.scope && c.target === row.target,
@@ -356,8 +409,7 @@ export class QuotaService implements QuotaHardLimitGate {
         }`,
       );
     }
-    // 本窗口已尝试过告警即记入，避免每轮查询重复投递。
-    this.alerted.add(key);
+    // 本窗口已尝试过告警即记入，避免每轮查询重复投递（已在发送前占位）。
   }
 
   private globalWebhookUrl(): string | undefined {

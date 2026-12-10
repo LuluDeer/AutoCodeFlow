@@ -204,4 +204,110 @@ describe("AUTH-03 ApiKeyAuth（guard acf_ 分支）", () => {
     } as unknown as ExecutionContext;
     await expect(auth.authenticate(ctx, "acf_deadbeef")).resolves.toBe(true);
   });
+
+  // ─── E-01（D-35）: task:logs 扩展域 × 执行日志三条读面 ──────────────────
+  describe("task:logs 扩展域（执行日志读面）", () => {
+    const LOG_PATHS = [
+      "tasks/task-1/executions/exec-1/logs",
+      "tasks/executions/exec-1/logs",
+      "tasks/task-1/executions/exec-1/logs/stream",
+    ];
+    const captureDenied = async (p: Promise<unknown>): Promise<any> => {
+      const err: any = await p.catch((e) => e);
+      expect(err).toBeInstanceOf(ForbiddenException);
+      expect(err.errorCode).toBe("API_KEY_SCOPE_DENIED");
+      return err;
+    };
+
+    describe.each(LOG_PATHS)("GET %s", (path) => {
+      it.each([
+        ["readonly", null, false],
+        ["readonly", "task:logs", true],
+        ["trigger", null, false],
+        ["trigger", "task:logs", true],
+        ["manage", null, true],
+        ["manage", "task:logs", true],
+      ] as const)(
+        "scope=%s scopes=%s → allowed=%s",
+        async (scope, scopes, allowed) => {
+          svc.authenticate.mockResolvedValue({
+            apiKey: keyRow({ scope: scope as ApiKeyScope, scopes }),
+          });
+          const p = auth.authenticate(makeContext("GET", path), "acf_deadbeef");
+          if (allowed) {
+            await expect(p).resolves.toBe(true);
+          } else {
+            const err = await captureDenied(p);
+            expect(String(err.message)).toContain("task:logs");
+          }
+        },
+      );
+    });
+
+    it("readonly + task:logs：其它普通 GET 不受影响（不误伤非日志读面）", async () => {
+      svc.authenticate.mockResolvedValue({
+        apiKey: keyRow({ scope: "readonly", scopes: "task:logs" }),
+      });
+      await expect(
+        auth.authenticate(makeContext("GET", "tasks"), "acf_deadbeef"),
+      ).resolves.toBe(true);
+      await expect(
+        auth.authenticate(
+          makeContext("GET", "tasks/task-1/executions/exec-1"),
+          "acf_deadbeef",
+        ),
+      ).resolves.toBe(true);
+    });
+
+    it("task:logs 只加日志读权限：不把 readonly 的写面/触发面变宽", async () => {
+      svc.authenticate.mockResolvedValue({
+        apiKey: keyRow({ scope: "readonly", scopes: "task:logs" }),
+      });
+      await captureDenied(
+        auth.authenticate(
+          makeContext("POST", "tasks/task-1/trigger"),
+          "acf_deadbeef",
+        ),
+      );
+      await captureDenied(
+        auth.authenticate(
+          makeContext("DELETE", "tasks/task-1"),
+          "acf_deadbeef",
+        ),
+      );
+    });
+
+    it("归一化：大写路径 + 全局 api 前缀 + 查询串仍按 task:logs 判定", async () => {
+      const req: Record<string, any> = {
+        method: "GET",
+        path: "/api/TASKS/task-1/EXECUTIONS/exec-1/LOGS?fromLine=0",
+        headers: { authorization: "Bearer acf_deadbeef" },
+        ip: "10.0.0.9",
+      };
+      const ctx = {
+        switchToHttp: () => ({ getRequest: () => req }),
+      } as unknown as ExecutionContext;
+
+      svc.authenticate.mockResolvedValue({ apiKey: keyRow({ scopes: null }) });
+      const err = await captureDenied(auth.authenticate(ctx, "acf_deadbeef"));
+      expect(String(err.message)).toContain("task:logs");
+
+      svc.authenticate.mockResolvedValue({
+        apiKey: keyRow({ scopes: "task:logs" }),
+      });
+      await expect(auth.authenticate(ctx, "acf_deadbeef")).resolves.toBe(true);
+    });
+
+    it("scope 拒绝不改变认证/审计语义：authenticate 仍被调用一次、auditAuthFailure 不触发", async () => {
+      svc.authenticate.mockResolvedValue({ apiKey: keyRow({ scopes: null }) });
+      await captureDenied(
+        auth.authenticate(
+          makeContext("GET", "tasks/task-1/executions/exec-1/logs"),
+          "acf_deadbeef",
+        ),
+      );
+      expect(svc.authenticate).toHaveBeenCalledTimes(1);
+      expect(svc.auditAuthFailure).not.toHaveBeenCalled();
+    });
+  });
 });

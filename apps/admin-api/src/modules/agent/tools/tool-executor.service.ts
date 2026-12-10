@@ -24,6 +24,7 @@ import {
 import type {
   AgentToolDefinition,
   AgentToolExecutor,
+  ToolCallSettleSignal,
 } from "../runtime/agent-runtime.service";
 import { AgentApiClient, type ApiCallResult } from "./agent-api.client";
 // R99（ADR-031 步骤 4）：台账行的**纯构造器**（无副作用；只算「这一行长什么样」）。
@@ -64,6 +65,13 @@ import {
   createBoundaryOutcomeRecorder,
   type OutcomeRecorder,
 } from "./tool-executor.outcome-recorder";
+// R287-A（重试 slice A）：employee_run 副作用工具的统一求值门禁。只 import
+// 窄口类型 + 纯决策包装，不新增构造器参数（ctorParams 已在 size baseline 顶格）。
+import type { EmployeeRunEvaluator } from "../../employee/evaluation/employee-run-tool-evaluator";
+// R288-A：ask→真审批 + 审计终态回填；executor 只保留薄调用，逻辑全在 evaluation 侧。
+import { backfillEmployeeAuditOutcome } from "../../employee/evaluation/employee-run-ask-approval";
+// v2 切片 D：employee_run / employee_chat 两条平行门禁的薄装配与分发在 evaluation 侧。
+import { employeeSessionGate } from "../../employee/evaluation/employee-chat-gate";
 
 /**
  * R38（2026-11-05，Lead 已裁定 I3 维持 fail-closed）：**消费失败提示**的纯函数。
@@ -257,6 +265,19 @@ export class ToolExecutorService implements AgentToolExecutor {
     private readonly sops: SopService,
   ) {}
 
+  /**
+   * R287-A：employee_run 求值门禁的装配口（setter 而非 ctor——ctorParams 顶格 6）。
+   *
+   * 先例：`AgentRuntimeService.setToolExecutor` / `ToolBinderService.moduleRef`
+   * 都在 onModuleInit 注入。缺席即 fail-closed：所有 employee_run 非只读工具
+   * 在 boundary 通过之后被拒绝，绝不退化成「无门禁执行」。
+   */
+  private employeeEvaluator: EmployeeRunEvaluator | null = null;
+
+  setEmployeeEvaluator(evaluator: EmployeeRunEvaluator): void {
+    this.employeeEvaluator = evaluator;
+  }
+
   /** 本次会话可用的工具（白名单过滤后的定义，喂给 LLM）。 */
   async availableTools(session: AgentSession): Promise<AgentToolDefinition[]> {
     const specs = this.specsForSession(session);
@@ -287,8 +308,18 @@ export class ToolExecutorService implements AgentToolExecutor {
     call: { id: string; function: { name: string; arguments: string } },
     stepId: string | null,
     declaration: ReplayDeclaration = {},
-  ): Promise<{ content: string; truncated: boolean; needsApproval?: boolean }> {
+  ): Promise<{
+    content: string;
+    truncated: boolean;
+    needsApproval?: boolean;
+    /** r269：进程内窄回执，只有「consume 后兜底收敛写也失败」时才出现。 */
+    settle?: ToolCallSettleSignal;
+  }> {
     const toolName = call.function?.name ?? "unknown";
+    // r269：嵌套 catch 要带回真实耗时；`started` 必须在外层 try 之前声明，
+    // catch 才取得到它（正常路径在调用 API 前重新赋值，计时口径逐字不变）。
+    let started = Date.now();
+    let settle: ToolCallSettleSignal | undefined;
 
     // R99（ADR-031 步骤 4）：一次调用的**身份四元组**整条不变 ⇒ 只构造一次，
     // 供下文的纯行构造器（deniedRow / awaitingRow）复用（原先 8 处各写 9 个字段）。
@@ -316,6 +347,12 @@ export class ToolExecutorService implements AgentToolExecutor {
     if (ctx.replayDeclared && !ledgerRowExists) {
       this.logger.warn(replayDriftMessage(ctx, toolName));
     }
+    // R288-A：终态回填用的**原始**参数（脱敏副本不能算审计哈希）。
+    // 必须在 persist 闭包之前声明，避免解析失败路径在 TDZ 中读到 args。
+    let rawArgsForAudit: Record<string, unknown> | null = null;
+    // TDZ：persist 在畸形参数等早退分支也会被调用，而 existingApproval 在下方
+    // findByKey 之后才初始化；用前置可写变量承载审批行 uuid（null = 尚无单）。
+    let existingApprovalId: string | null = null;
     // C2：`stateChangedAt`（状态迁移时间戳）由 AgentSessionService 的写入口按
     // now() 兜底，所以 denied/awaiting_approval 等路径不必逐处传。下面**5 处**
     // （in_flight ×2 / timeout / error / ok 终局）显式传到**决定迁移的那一刻**：
@@ -324,16 +361,29 @@ export class ToolExecutorService implements AgentToolExecutor {
     const persist = async (input: RecordToolCallInput): Promise<void> => {
       if (!ledgerRowExists || !input.toolCallId) {
         await this.sessions.recordToolCall(input);
-        return;
+      } else {
+        // 更新入口只选取状态/结果字段并使用与插入相同的缺省值；保留原行身份与审批键。
+        const updated = await this.sessions.updateToolCallByToolCallId(
+          session.id,
+          input.toolCallId,
+          input,
+        );
+        // 行已被清理 → 退回插入；0 行以外的写入错误照常抛出。
+        if (!updated) await this.sessions.recordToolCall(input);
       }
-      // 更新入口只选取状态/结果字段并使用与插入相同的缺省值；保留原行身份与审批键。
-      const updated = await this.sessions.updateToolCallByToolCallId(
-        session.id,
-        input.toolCallId,
-        input,
-      );
-      // 行已被清理 → 退回插入；0 行以外的写入错误照常抛出。
-      if (!updated) await this.sessions.recordToolCall(input);
+      // R288-A：一次调用的终态（成功/失败/拒绝）回填对应 audit_action 行。
+      // 放在 persist 里而不是每个 return 旁：一条写入路径覆盖所有终局，
+      // awaiting/in_flight 由映射函数返回 null 自然跳过；best-effort 不影响主流程。
+      await backfillEmployeeAuditOutcome({
+        evaluator: this.employeeEvaluator,
+        session,
+        toolName,
+        tier: String(input.tier),
+        args: rawArgsForAudit,
+        status: input.status,
+        approvalId: existingApprovalId,
+        logWarn: (msg) => this.logger.warn(msg),
+      });
     };
 
     // 解析参数（R67：纯函数段已搬到 tool-executor.arg-parse.util.ts）——模型给的
@@ -352,6 +402,7 @@ export class ToolExecutorService implements AgentToolExecutor {
       return { content: parsed.message, truncated: false };
     }
     let args: Record<string, unknown> | null = parsed.args;
+    rawArgsForAudit = args;
 
     // 该工具在本会话内的已调用次数（速率闸门的输入）
     const priorCalls = await this.countPriorCalls(session.id, toolName);
@@ -395,6 +446,7 @@ export class ToolExecutorService implements AgentToolExecutor {
     // 没有审批单时 approvedKey=null，闸门按既有策略自行返回 NEED_APPROVAL。
     const approvalKey = this.approvals.buildKey(session.id, toolName, args);
     const existingApproval = await this.approvals.findByKey(approvalKey);
+    existingApprovalId = existingApproval?.id ?? null;
 
     // ── N3：当前策略指纹（授权所依据的政策快照的确定性摘要）────────────
     // 从**闸门自己用的那份求值**取值（boundary 的 resolve*），不另读配置——
@@ -607,6 +659,34 @@ export class ToolExecutorService implements AgentToolExecutor {
       };
     }
 
+    // ── 员工会话副作用工具统一门禁（employee_run=system / employee_chat=user）─
+    // 端口装配与分支分发下沉到 evaluation 侧；本函数只绑定自己的委托。null = 继续执行体。
+    const employeeGate = await employeeSessionGate({
+      session,
+      tier: verdict.spec.tier,
+      toolName,
+      args,
+      rowIds,
+      approvalKey,
+      existingApproval,
+      policyFingerprint: currentPolicyFingerprint,
+      persist,
+      evaluator: this.employeeEvaluator,
+      approvalRequester: (reason, key, awaiting) =>
+        this.requestApproval(
+          session,
+          verdict.spec,
+          reason,
+          key,
+          args,
+          currentPolicyFingerprint ?? "",
+          awaiting,
+        ),
+      sanitizeArgs: (v) => this.sanitizeArgs(v),
+      logWarn: (msg) => this.logger.warn(msg),
+    });
+    if (employeeGate) return employeeGate;
+
     // ── 执行 ──
     const spec = verdict.spec;
 
@@ -730,69 +810,106 @@ export class ToolExecutorService implements AgentToolExecutor {
       return { content: unknown, truncated: false };
     }
     // R67（ADR-031 步骤 4/5）：在途台账写入整段搬成私有方法（判据不变、语义不变）。
-    await this.writeInFlightLedger({
-      session,
-      call,
-      stepId,
-      toolName,
-      tier: spec.tier,
-      args: this.sanitizeArgs(args),
-      ledgerRowExists,
-    });
-    // 在途行已成功插入或更新；终局要更新这一行，不能再按入口时的快照插入。
-    ledgerRowExists = true;
-
-    const started = Date.now();
-    // ── 缺陷 A ①：取消通道 ────────────────────────────────────────
-    // 超时不只是「不再等」，还要**告诉执行体别继续**：Promise.race 只是让
-    // 等待结束，底层 Promise 仍在跑，副作用可能已经发生（trigger_task 建了
-    // 执行、deploy 派发了部署）。这里给每次调用一个 AbortController，超时
-    // 时 abort()，经 invoke 透传给**声明了第二参的组织**的 handler。
-    //
-    // 残差（不假装）：Promise 无法被外部杀死。只对「消费 ctx.signal」的
-    // handler 生效；未改造的 handler 会继续跑完，abort 对它们只是通知。
-    const controller = new AbortController();
-    let result: ApiCallResult;
     try {
-      result = await this.withTimeout(
-        this.api.invoke(spec, args, {
-          signal: controller.signal,
-          sessionId: session.id,
-          // 同一 (session, toolCall) 的确定性幂等键：handler 侧做服务端幂等
-          // 时无需自己拼（当前尚无 handler 消费，接口先钉住，避免以后再改签名）。
-          idempotencyKey: `${session.id}:${call.id}`,
-        }),
-        TOOL_TIMEOUT_MS,
-        spec.name,
-        () =>
-          controller.abort(new ToolTimeoutError(spec.name, TOOL_TIMEOUT_MS)),
-      );
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      // R67（ADR-031 步骤 4/5）：失败/超时出口的判断（含「写类超时 = 结果未知」
-      // 这条语义分叉）整段搬到 tool-executor.failure-finalize.util.ts。
-      // 本处只留三件**带副作用**的事：打日志、记熔断、落库。
-      const failed = finalizeToolFailure({
-        sessionId: session.id,
-        message: msg,
-        isTimeout: err instanceof ToolTimeoutError || /timed out/i.test(msg),
-        tier: spec.tier,
+      await this.writeInFlightLedger({
+        session,
+        call,
+        stepId,
         toolName,
-        timeoutMs: TOOL_TIMEOUT_MS,
-        durationMs: Date.now() - started,
-        // R41：失败路径与结果侧同口径脱敏（`sanitizeSecrets` 唯一实现）。
-        safeMessage: sanitize.sanitizeString(msg),
-        consumeHint: consumedOneTimeApprovalKey
-          ? buildConsumeDenialMessage(
-              "execution_failed_after_consume",
-              consumedOneTimeApprovalKey,
-            )
-          : null,
+        tier: spec.tier,
+        args: this.sanitizeArgs(args),
+        ledgerRowExists,
       });
-      if (failed.warnLog) this.logger.warn(failed.warnLog);
-      if (failed.recordFailure) {
-        this.outcomeRecorder.recordOutcome(session.id, toolName, false);
+      // 在途行已成功插入或更新；终局要更新这一行，不能再按入口时的快照插入。
+      ledgerRowExists = true;
+
+      // 计时锚点重置到副作用开始前（与改动前的 `const started` 同刻同值）。
+      started = Date.now();
+      // ── 缺陷 A ①：取消通道 ────────────────────────────────────────
+      // 超时不只是「不再等」，还要**告诉执行体别继续**：Promise.race 只是让
+      // 等待结束，底层 Promise 仍在跑，副作用可能已经发生（trigger_task 建了
+      // 执行、deploy 派发了部署）。这里给每次调用一个 AbortController，超时
+      // 时 abort()，经 invoke 透传给**声明了第二参的组织**的 handler。
+      //
+      // 残差（不假装）：Promise 无法被外部杀死。只对「消费 ctx.signal」的
+      // handler 生效；未改造的 handler 会继续跑完，abort 对它们只是通知。
+      const controller = new AbortController();
+      let result: ApiCallResult;
+      try {
+        result = await this.withTimeout(
+          this.api.invoke(spec, args, {
+            signal: controller.signal,
+            sessionId: session.id,
+            // 同一 (session, toolCall) 的确定性幂等键：handler 侧做服务端幂等
+            // 时无需自己拼（当前尚无 handler 消费，接口先钉住，避免以后再改签名）。
+            idempotencyKey: `${session.id}:${call.id}`,
+            // 纵深防御门（binder）据此判定本次调用是否已被 executor 领取人工批准。
+            approvalKey,
+            // 会话级授权 → 派生键映射为本此调用键（避免 binder 键相等判定假阴性误拒）；
+            // 一次性审批单 → 保留 verdict 原键（证明是同一张单，值与 approvalKey 一致）。
+            approvedApprovalKey: approvedBySessionGrant
+              ? approvalKey
+              : (verdict.approvedApprovalKey ?? undefined),
+          }),
+          TOOL_TIMEOUT_MS,
+          spec.name,
+          () =>
+            controller.abort(new ToolTimeoutError(spec.name, TOOL_TIMEOUT_MS)),
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // R67（ADR-031 步骤 4/5）：失败/超时出口的判断（含「写类超时 = 结果未知」
+        // 这条语义分叉）整段搬到 tool-executor.failure-finalize.util.ts。
+        // 本处只留三件**带副作用**的事：打日志、记熔断、落库。
+        const failed = finalizeToolFailure({
+          sessionId: session.id,
+          message: msg,
+          isTimeout: err instanceof ToolTimeoutError || /timed out/i.test(msg),
+          tier: spec.tier,
+          toolName,
+          timeoutMs: TOOL_TIMEOUT_MS,
+          durationMs: Date.now() - started,
+          // R41：失败路径与结果侧同口径脱敏（`sanitizeSecrets` 唯一实现）。
+          safeMessage: sanitize.sanitizeString(msg),
+          consumeHint: consumedOneTimeApprovalKey
+            ? buildConsumeDenialMessage(
+                "execution_failed_after_consume",
+                consumedOneTimeApprovalKey,
+              )
+            : null,
+        });
+        if (failed.warnLog) this.logger.warn(failed.warnLog);
+        if (failed.recordFailure) {
+          this.outcomeRecorder.recordOutcome(session.id, toolName, false);
+        }
+        await persist({
+          sessionId: session.id,
+          stepId,
+          toolCallId: call.id,
+          toolName,
+          tier: spec.tier,
+          args: this.sanitizeArgs(args),
+          ...failed.patch,
+        });
+        return failed.observation;
       }
+
+      const durationMs = Date.now() - started;
+      this.outcomeRecorder.recordOutcome(session.id, toolName, !result.isError);
+
+      // R67（ADR-031 步骤 4/5）：结果整形 + 脱敏副本 + 终局载荷 + 回给模型的观察
+      // 结果，整段搬到 tool-executor.result-finalize.util.ts（纯计算，注入
+      // sanitizeResult/sha256/maxChars 以免造环）。
+      const finalized = finalizeToolResult({
+        data: result.data,
+        isError: result.isError,
+        errorMessage: result.errorMessage,
+        durationMs,
+        maxChars: TOOL_RESULT_MAX_CHARS,
+        sanitizeResult: (d) => this.sanitizeResult(d),
+        sha256: (v) => this.sha256(v),
+      });
+
       await persist({
         sessionId: session.id,
         stepId,
@@ -800,38 +917,69 @@ export class ToolExecutorService implements AgentToolExecutor {
         toolName,
         tier: spec.tier,
         args: this.sanitizeArgs(args),
-        ...failed.patch,
+        ...finalized.patch,
       });
-      return failed.observation;
+
+      return finalized.observation;
+    } catch (err: unknown) {
+      // r266（第 266 轮审批重放残余风险）：一次性审批在副作用**之前**已 consume，
+      // 且**不可回退**。执行或落库一旦抛错，若本行停在 in_flight / awaiting_approval，
+      // 审计面就是「票已消耗、行仍在等」，且没人会再来收（重放只认 granted）。
+      // 这里用与正常终局同一个 persist 写入口把本行收敛为明确失败终态，文案如实
+      // 说明「审批已消耗、工具执行失败」。正常成功路径不进本分支，逐字不变。
+      if (consumedOneTimeApprovalKey) {
+        const raw = err instanceof Error ? err.message : String(err);
+        const safe = sanitize.sanitizeString(raw);
+        const hint = buildConsumeDenialMessage(
+          "execution_failed_after_consume",
+          consumedOneTimeApprovalKey,
+        );
+        const errorMessage = `${safe}；${hint}`;
+        this.logger.warn(
+          `Agent post-consume failure converged to error: session=${session.id} ` +
+            `tool=${toolName} toolCallId=${call.id} ` +
+            `approval=${consumedOneTimeApprovalKey} — ${safe}`,
+        );
+        try {
+          await persist({
+            sessionId: session.id,
+            stepId,
+            toolCallId: call.id,
+            toolName,
+            tier: spec.tier,
+            args: this.sanitizeArgs(args),
+            status: "error",
+            errorMessage,
+            stateChangedAt: new Date(),
+          });
+        } catch (settleErr: unknown) {
+          // 兜底收敛本身也写不动（如 DB 整体不可用）⇒ 只留痕，不叠加异常；
+          // r269：把重试所需的全部字段作为**进程内窄回执**带回，由上层
+          // executeToolCallGuarded 在 DB 短暂恢复后做幂等条件收敛。模型可见面不变。
+          this.logger.error(
+            `Agent post-consume convergence write failed: session=${session.id} ` +
+              `tool=${toolName} approval=${consumedOneTimeApprovalKey} — ` +
+              `${settleErr instanceof Error ? settleErr.message : String(settleErr)}`,
+          );
+          settle = {
+            approvalKey: consumedOneTimeApprovalKey,
+            toolName,
+            tier: spec.tier,
+            // 已 sanitize：补偿写必须沿用脱敏后的参数，不能把 argsJson 冲成 NULL。
+            args: this.sanitizeArgs(args),
+            errorMessage,
+            durationMs: Date.now() - started,
+          };
+        }
+        return {
+          content: `【调用失败】${errorMessage}`,
+          truncated: false,
+          ...(settle ? { settle } : {}),
+        };
+      }
+      // 没消耗过一次性审批 ⇒ 维持原语义：异常继续上抛给上层守卫。
+      throw err;
     }
-
-    const durationMs = Date.now() - started;
-    this.outcomeRecorder.recordOutcome(session.id, toolName, !result.isError);
-
-    // R67（ADR-031 步骤 4/5）：结果整形 + 脱敏副本 + 终局载荷 + 回给模型的观察
-    // 结果，整段搬到 tool-executor.result-finalize.util.ts（纯计算，注入
-    // sanitizeResult/sha256/maxChars 以免造环）。
-    const finalized = finalizeToolResult({
-      data: result.data,
-      isError: result.isError,
-      errorMessage: result.errorMessage,
-      durationMs,
-      maxChars: TOOL_RESULT_MAX_CHARS,
-      sanitizeResult: (d) => this.sanitizeResult(d),
-      sha256: (v) => this.sha256(v),
-    });
-
-    await persist({
-      sessionId: session.id,
-      stepId,
-      toolCallId: call.id,
-      toolName,
-      tier: spec.tier,
-      args: this.sanitizeArgs(args),
-      ...finalized.patch,
-    });
-
-    return finalized.observation;
   }
 
   // ── 内部 ────────────────────────────────────────────────────────

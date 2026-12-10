@@ -213,6 +213,7 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | `autoflow` / - | RustFS 凭证（`--profile rustfs`）。**secret 无默认值**，缺失则容器启动失败；`LOG_STORAGE_*` 未显式配置时按此派生 |
 | `LOG_RETENTION_DAYS` | `7` | 执行器工作目录/日志 TTL 回收天数；**可配域 `[1, 30]`**，0/负数钳到 1，`>30` 钳到 30 并 warn（上限 30 与 admin 死信对账窗口同源，避免死信活得比查询窗口长）；旧表述「下限 1」漏了上限，配 31d/999d 不会真的延长保留期 |
 | `TASK_EXECUTION_RETENTION_DAYS` | `90` | **`task_executions` 执行记录保留天数**（Q7 每日 02:00 cron，仅 cron Leader 执行）。⚠️ **硬删除且不可逆**：到期行连同其执行日志与 S3 日志对象一并回收，**没有归档表**——需要留存的历史必须在到期前自行导出。缺省 90 与硬编码时期行为一致；非法/零/负数一律回落 90（绝不让配错把 cutoff 推到未来而删空表）。调小=更早丢历史，调大=占更多磁盘 |
+| `TASK_LOG_READ_SCOPE` / `TASK_LOG_READ_SCOPE_SUNSET` | `compat` / （空） | 执行日志读面归属口径（E-02 / D-33 / D-34）。`compat`（默认）= 保持既有开放读面（非 ADMIN 非属主也能读），但每次跨主体读取 +1 `autoflow_task_log_cross_subject_read_total{outcome="compat_allowed"}` 并打结构化 warn；`owner` = 仅 ADMIN / 任务属主 / 任务所属项目 editor 及以上可读，其余 403 `TASK_LOG_READ_FORBIDDEN`。`SUNSET` 是 compat 档的截止日期（ISO 日期/日期时间）：过期后启动 `logger.error` 提示切 owner + `autoflow_task_log_read_scope_sunset_expired=1`，只告警不阻断启动 |
 | `SEC_SECRETS_KEY` | - | 任务级 secrets（tasks.secrets）落库加密密钥，32 字节 hex（`openssl rand -hex 32`）或 base64。留空 = 明文存储（启动 warn 一次，零破坏升级路径）；配置后写路径全加密（AES-256-GCM，`enc:v1:` 信封格式，明文/密文行可共存——存量行首次 update 自然转密文）。**生产环境必须配置并纳入密钥备份**：密钥丢失则密文 secrets 无法解密（任务派发报错，不静默裸跑）；轮换 = 更换 key 后对任务执行一次任意 update。**它同时是 TTFV 匿名 install_id 的 HMAC 派生密钥**：留空会让授权端点 503、漏斗 listener 静默跳过，北极星启用前必须配置；换 key 使历史 install_id 失效，见 [北极星/TTFV 生产启用 runbook](plan/north-star-enablement.md) §1.2/§5.2 |
 | `ZIP_MAX_RATIO` | `100` | SEC-05 上传面 zip bomb 防护——解压比上限（中央目录声明的 uncompressed 总量 / compressed 总量），超出拒绝上传（400） |
 | `ZIP_MAX_ENTRIES` | `10000` | SEC-05——zip 条目数上限，超出拒绝上传（400） |
@@ -225,6 +226,20 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 | `CLAMD_TIMEOUT_MS` | `10000` | SEC-05——单次扫描超时（毫秒），超时按 fail-closed 拒绝 |
 | `OTEL_ENABLED` | `false` | OBS-01 OpenTelemetry 分布式追踪开关。**默认 false = 零开销零行为变化**（不生成 traceId、不带头、不落库）；`true` 时 traceId 贯穿落库（`task_executions.traceId`）+ W3C traceparent 头 dispatch 透传/回调回传，执行详情页展示追踪标识（详见下方「分布式追踪现状」段；OTLP 出站未实现，无 trace backend） |
 | `PYTHON_RUNTIME_VERSION_MIN` / `PYTHON_RUNTIME_VERSION_MAX` | `3.7` / `3.14` | Python 任务可声明的运行时版本区间（主.次，`^\d+\.\d+$`）。**admin-api（写面校验）与 executor-python（运行时）必须同源一致**，compose 已对两侧注入同一变量；非法值静默回退契约缺省，不会让写面 500。区间外声明 → 400。3.7 需离线预填（见「解释器缓存与私有化模式」段） |
+
+### 内网部署 LLM / webhook 的最小 env 清单
+
+默认所有出站都按公网姿态拦截非 public 地址；只有当模型端点或通知 webhook 落在内网时才需要放开对应开关。两类开关互不影响，按需开启：
+
+- **内网/本机 LLM（OpenAI 兼容端点，含 Ollama/vLLM）**
+  - `AI_ALLOW_PRIVATE_NETWORK=true`（仅当 provider `baseUrl` 指向 RFC1918 内网 IP：`10/8`、`172.16/12`、`192.168/16`）。
+  - 端点须用**内网 IP 或容器网络地址**，不要指向 `127.0.0.1`/`localhost`——loopback 在任何开关态都恒拒。
+  - 只连公网模型（如 DashScope、OpenAI）时保持 `false`，以缩小 SSRF 暴露面。
+- **内网通知 webhook（企业微信/钉钉/Slack/飞书/自定义 webhook）**
+  - `NOTIF_ALLOW_PRIVATE_NETWORK=true`（仅当渠道 webhook 指向 RFC1918 内网 IP）；SMTP 邮件走独立通道，不受此开关影响。
+  - 只连公网 webhook 时保持 `false`。
+- **恒拒例外（任何开关状态都不可达）**：云元数据地址 `169.254.169.254`、阿里云 `100.100.100.200` 等 link-local / metadata 段，以及 loopback、cgnat（`100.64/10`）、reserved 段。
+- 启动期预检：控制面启动时会扫描运行期配置的 AI 路由与已保存通知渠道，若指向内网 RFC1918 地址但对应开关仍为 `false`，在启动日志打 **warn**（不阻断启动）；开关开启后该 warn 不再出现。
 
 > 注：以上变量均已收入 `.env.example`；其中 `THROTTLE_*`、`STALE_RECOVERY_RETRY_ENABLED`、`EXECUTOR_ALLOW_PRIVATE_NETWORK`、`EXECUTION_CALLBACK_SECRET`、`NPM_REGISTRY_*`、`REGISTRY_UPLOAD_TIMEOUT_MS`、`DISK_CLEANUP_*` 由服务进程直接读取，根 compose 默认未注入——独立部署时通过进程环境传入，或在 compose 的 `environment:` 中显式添加。
 >

@@ -178,6 +178,19 @@ export const TASK_CODES = {
     zh: "全服并发日志流过多（上限 {{max}}）",
     en: "Too many concurrent log streams service-wide (max {{max}})",
   },
+  /**
+   * E-02（D-33）：`TASK_LOG_READ_SCOPE=owner` 档下的执行日志读面拒绝（403）。
+   *
+   * 文案必须**自足**地告诉调用方两件事：① 放行条件（属主 / 项目 editor+ /
+   * 管理员）；② 存在显式兼容档（`TASK_LOG_READ_SCOPE=compat`）——否则被拒的
+   * 同事只会看到「无权限」，不知道这是可配置的灰度开关，运维也无从解释。
+   * 不泄露任务属主是谁（403 文案只讲规则，不讲数据）。
+   */
+  TASK_LOG_READ_FORBIDDEN: {
+    status: 403,
+    zh: "无权读取执行 {{executionId}} 的日志：需要是任务属主、任务所属项目的 editor 及以上角色，或管理员；若当前部署需要兼容旧的开放读面，可将 TASK_LOG_READ_SCOPE 设为 compat",
+    en: "Not allowed to read logs of execution {{executionId}}: requires task owner, editor-or-above role on the task's project, or administrator; deployments that need the legacy open read surface can set TASK_LOG_READ_SCOPE=compat",
+  },
   // ── 写面配对/互斥校验 ───────────────────────────────────────────────────
   /** R7/N17：executorId（钉定）与 executeMode=broadcast 互斥。 */
   TASK_PIN_BROADCAST_EXCLUSIVE: {

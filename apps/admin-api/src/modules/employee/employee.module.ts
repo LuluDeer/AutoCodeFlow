@@ -1,0 +1,98 @@
+import { Module, forwardRef } from "@nestjs/common";
+import { TypeOrmModule } from "@nestjs/typeorm";
+import { BullModule } from "@nestjs/bullmq";
+import { Employee } from "./entities/employee.entity";
+import { EmployeeVersion } from "./entities/employee-version.entity";
+import { EmployeeTrigger } from "./entities/employee-trigger.entity";
+import { EmployeeGrant } from "./entities/employee-grant.entity";
+import { EmployeeGrantRequest } from "./entities/employee-grant-request.entity";
+import { EmployeeFavorite } from "./entities/employee-favorite.entity";
+import { AuditAction } from "./entities/audit-action.entity";
+import { AgentThread } from "./entities/agent-thread.entity";
+import { Capability } from "../capability/entities/capability.entity";
+import { EmployeeService } from "./employee.service";
+import { EmployeeVersionService } from "./employee-version.service";
+import { EmployeeTriggerService } from "./trigger/employee-trigger.service";
+import { EmployeeRunService } from "./trigger/employee-run.service";
+import { EmployeeController } from "./employee.controller";
+import { EmployeeGrantController } from "./employee-grant.controller";
+import { EmployeeGrantService } from "./employee-grant.service";
+import { EmployeeGrantRequestController } from "./employee-grant-request.controller";
+import { EmployeeGrantRequestService } from "./employee-grant-request.service";
+import { EmployeeGrantExpiryService } from "./employee-grant-expiry.service";
+import { EmployeeEvaluationService } from "./evaluation/employee-evaluation.service";
+import { EmployeeThreadService } from "./employee-thread.service";
+import { EmployeeThreadSweepService } from "./employee-thread-sweep.service";
+import { EmployeeUsageService } from "./employee-usage.service";
+import { EmployeeTriggerVisibilityService } from "./employee-trigger-visibility.service";
+import { EmployeeTriggerControlService } from "./employee-trigger-control.service";
+import { EmployeeDeskController } from "./employee-desk.controller";
+import { EmployeeDeskService } from "./employee-desk.service";
+import { AuditModule } from "../audit/audit.module";
+import { AgentModule } from "../agent/agent.module";
+import { SchedulerModule } from "../scheduler/scheduler.module";
+import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
+
+/**
+ * 切片 A/B：数字员工实体、版本发布、触发与执行。
+ *
+ * 两个 CRUD service 与触发/执行 service 一并 export——后续管理页与 Agent
+ * 侧读面可能复用。`AgentModule` 提供 `AgentSessionService`；`SchedulerModule`
+ * 提供 leader 状态；`agent-jobs` 队列在本模块重复注册（BullMQ 模块内注入口径）。
+ * AgentModule 不 import EmployeeModule，无循环依赖。
+ */
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([
+      Employee,
+      EmployeeVersion,
+      EmployeeTrigger,
+      EmployeeGrant,
+      EmployeeGrantRequest,
+      EmployeeFavorite,
+      AuditAction,
+      AgentThread,
+      Capability,
+    ]),
+    AuditModule,
+    AgentModule,
+    forwardRef(() => SchedulerModule),
+    BullModule.registerQueue({ name: AGENT_QUEUE_NAME }),
+  ],
+  controllers: [
+    EmployeeController,
+    EmployeeGrantController,
+    EmployeeGrantRequestController,
+    EmployeeDeskController,
+  ],
+  providers: [
+    EmployeeService,
+    EmployeeVersionService,
+    EmployeeGrantService,
+    EmployeeGrantRequestService,
+    EmployeeGrantExpiryService,
+    EmployeeThreadService,
+    EmployeeThreadSweepService,
+    EmployeeUsageService,
+    EmployeeTriggerVisibilityService,
+    EmployeeTriggerControlService,
+    EmployeeEvaluationService,
+    EmployeeTriggerService,
+    EmployeeRunService,
+    EmployeeDeskService,
+  ],
+  exports: [
+    EmployeeService,
+    EmployeeVersionService,
+    EmployeeGrantService,
+    EmployeeGrantRequestService,
+    EmployeeThreadService,
+    EmployeeEvaluationService,
+    EmployeeTriggerVisibilityService,
+    EmployeeTriggerControlService,
+    EmployeeTriggerService,
+    EmployeeRunService,
+    EmployeeDeskService,
+  ],
+})
+export class EmployeeModule {}

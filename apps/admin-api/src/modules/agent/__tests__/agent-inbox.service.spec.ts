@@ -25,6 +25,8 @@ import {
   FAILED_SESSION_WINDOW_HOURS_DEFAULT,
 } from "../runtime/agent-inbox.service";
 import { AppError } from "../../../common/errors/app-error";
+import type { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { UserRole } from "../../users/entities/user.entity";
 import type { AgentApproval } from "../entities/agent-approval.entity";
 import { AgentController } from "../agent.controller";
 
@@ -488,6 +490,44 @@ describe("R278 · 收件箱计数（GET /agent/inbox/counts）", () => {
 
     expect(res.pendingApprovals).toBeNull();
     expect(res.degraded).toBe(true);
+  });
+
+  it("⑤ W1-S2：非 ADMIN viewer 的全局运营计数一律 null（不下查，也不泄露规模）", async () => {
+    const { svc, backlog, queueStall, deployments, sessionService } = harness({
+      waitingTotal: 9,
+      stalledTotal: 9,
+      backlog: { sessionIds: ["s1"], count: 4, truncated: true },
+      stall: { stalled: true, degraded: false },
+      deploymentTotal: 5,
+      failedSessions: 9,
+    });
+    const viewer = {
+      id: 11,
+      username: "u1",
+      email: "u1@example.test",
+      role: UserRole.USER,
+      isActive: true,
+    } as AuthUser;
+
+    const res = await svc.counts({ viewer });
+
+    // 与 waiting/stalled/failed 同口径：不适用 = null，不是 0。
+    expect(res.waitingSessions).toBeNull();
+    expect(res.stalled).toBeNull();
+    expect(res.failedSessions).toBeNull();
+    expect(res.backlogged).toBeNull();
+    expect(res.queueStall).toBeNull();
+    expect(res.deployments).toBeNull();
+    // 截断位同样是规模线索（truncated=true ⇒ 平台 pending > 200）：必须随
+    // backlogged 不适用，不能露出「全平台被截断」这个事实。
+    expect(res.backlogTruncated).toBe(false);
+    // 关键反证：不是「查完再丢」——全局计数源根本没被读。
+    expect(backlog.findBacklogged).not.toHaveBeenCalled();
+    expect(queueStall.inspect).not.toHaveBeenCalled();
+    expect(deployments.findAll).not.toHaveBeenCalled();
+    expect(sessionService.list).not.toHaveBeenCalled();
+    // 非 ADMIN 的全局计数不适用 ⇒ 不把它们的降级并入 degraded。
+    expect(res.degraded).toBe(false);
   });
 
   it("④ 装配缺失 ⇒ 503（不回 200 全 null 信封）", async () => {

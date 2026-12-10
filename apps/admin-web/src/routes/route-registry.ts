@@ -58,8 +58,11 @@ export const ROUTES: readonly RouteDescriptor[] = [
   // 侧栏无入口 ⇒ ApprovalQueueCard 把用户引到「找不到」的页面。现在统一为全角色可见。
   { path: '/inbox', labelKey: 'inbox.title', descriptionKey: 'inbox.description', sidebar: true, palette: true, adminOnly: false },
   { path: '/executors', labelKey: 'nav.executors', descriptionKey: 'palette.pageNav.executorsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
+  { path: '/nodes', labelKey: 'nav.nodes', descriptionKey: 'palette.pageNav.nodesDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/executor-packages', labelKey: 'nav.executorPackages', descriptionKey: 'palette.pageNav.executorPackagesDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/applications', labelKey: 'nav.applications', descriptionKey: 'palette.pageNav.applicationsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
+  { path: '/employees', labelKey: 'nav.employees', descriptionKey: 'palette.pageNav.employeesDesc', sidebar: true, palette: true, adminOnly: true },
+  { path: '/employees/:id', labelKey: 'nav.employeesDetail', descriptionKey: 'palette.pageNav.employeesDesc', sidebar: false, palette: false, adminOnly: true },
   { path: '/registry', labelKey: 'nav.registry', descriptionKey: 'palette.pageNav.registryDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/users', labelKey: 'nav.users', descriptionKey: 'palette.pageNav.usersDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/projects', labelKey: 'nav.projects', descriptionKey: 'palette.pageNav.projectsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
@@ -70,6 +73,7 @@ export const ROUTES: readonly RouteDescriptor[] = [
   { path: '/settings', labelKey: 'nav.settings', descriptionKey: 'palette.pageNav.settingsDesc', sidebar: true, palette: true, adminOnly: false },
   { path: '/sops', labelKey: 'nav.sops', descriptionKey: 'palette.pageNav.sopsDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/agent-sessions', labelKey: 'nav.agents', descriptionKey: 'palette.pageNav.agentsDesc', sidebar: true, palette: true, adminOnly: true },
+  { path: '/agent-grants', labelKey: 'nav.agentGrants', descriptionKey: 'palette.pageNav.agentGrantsDesc', sidebar: true, palette: true, adminOnly: true },
   // 以下页面已上线但属于深链/向导页：面板显式标记 shellVisible: [] —— ADMIN 可达，
   // 侧栏不渲染重复入口；USER 由 adminOnly 直接挡在门外。
   { path: '/sops/from-video', labelKey: 'nav.fromVideo', descriptionKey: 'palette.pageNav.fromVideoDesc', sidebar: false, palette: true, adminOnly: true, shellVisible: [] },
@@ -140,11 +144,11 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
   paths: readonly string[];
 }> = [
   // 执行中心：总览（待审批/失败/运行中/最近执行）→ 待办 → 执行记录 → 任务 → 产物 → 会话。
-  { key: 'g-adm-exec', labelKey: 'nav.group.execution', paths: ['/dashboard', '/inbox', '/executions', '/tasks', '/artifacts', '/agent-sessions'] },
+  { key: 'g-adm-exec', labelKey: 'nav.group.execution', paths: ['/dashboard', '/inbox', '/executions', '/tasks', '/artifacts', '/agent-sessions', '/agent-grants'] },
   // SOP 主线：SOP 定义与任务模板同域，模板不再是「自动化」下的孤立项。
   { key: 'g-adm-sop', labelKey: 'nav.group.sop', paths: ['/sops', '/task-templates'] },
   // 资源：能跑 SOP 的机器/注册能力与已部署应用。
-  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/registry', '/applications', '/executor-packages'] },
+  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/nodes', '/registry', '/applications', '/employees', '/executor-packages'] },
   // 系统：管理与治理面（原「治理」并入此处，不再单独占一级）。
   { key: 'g-adm-sys', labelKey: 'nav.group.system', paths: ['/settings', '/users', '/notifications', '/audit', '/projects', '/capabilities', '/activation-stats'] },
 ];

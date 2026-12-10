@@ -236,7 +236,7 @@ acf config show                                    # 打印配置文件路径
 | `list_artifacts` | executionId?, taskId?, page? | 列出执行产物清单 |
 | `send_agent_message` | sessionId, content, mode? | 向 agent 会话追加用户消息（followup/steer） |
 | `cancel_agent_session` | sessionId | 中止正在运行的 agent 会话 |
-| `decide_agent_approval` | sessionId, approvalKey, decision | 审批 agent 工具调用（grant/deny；端点无请求体，不接收理由） |
+| `decide_agent_approval` | sessionId, approvalKey, decision, scope? | 审批 agent 工具调用（grant 可带 scope=once\|session；deny 不接收理由） |
 
 ## 与 REST 的对应关系要点
 

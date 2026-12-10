@@ -31,6 +31,33 @@ export const MAX_ARTIFACT_SIZE_BYTES = 100 * 1024 * 1024;
 export const SAFE_ARTIFACT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/;
 
 /**
+ * 上传中的临时文件名形态：`.<name>.tmp-<hex>`（见 `ArtifactsService.writeArtifact`）。
+ *
+ * 为什么可以按「前导点 + .tmp- 后缀」整体排除出配额计数：**正式产物名由
+ * `SAFE_ARTIFACT_NAME_RE` 约束必须以字母/数字开头，永远不可能带前导点**，所以
+ * `<execId>/` 目录里凡是以 `.` 开头且形如 `.name.tmp-*` 的条目，只可能是未完成
+ * 上传（writeFile/rename 之间崩溃或仍在写）留下的临时文件，不可能是正式产物。
+ * 若不排除，并发上传各自写下的 tmp 会把目录数「撑满」——19 个正式产物 + 2 个
+ * 在途 tmp 就会被误判为 21 ≥ 20，所有上传互相踩踏。
+ */
+export const ARTIFACT_TMP_NAME_RE = /^\..+\.tmp-.+$/;
+
+/** 是否为上传临时文件（`.name.tmp-*` 形态）。 */
+export function isArtifactTmpName(name: string): boolean {
+  return ARTIFACT_TMP_NAME_RE.test(name);
+}
+
+/**
+ * 残留 tmp 的清理阈值：24 小时（mtime 早于 now-24h 才删）。
+ *
+ * 单次上传的 tmp 写入来自内存 buffer（multer memoryStorage 已限 100MB），正常
+ * 在秒级完成；即使磁盘拥塞也远小于 24h。因此「mtime 超过 24h」的 tmp 不可能
+ * 属于正在进行的上传（不会误删在写文件），只可能是进程崩溃/挂死遗留。清理挂在
+ * 每日 retention（凌晨 3:45）上：阈值 + 每日一轮，孤儿 tmp 最长存活约 48h。
+ */
+export const ARTIFACT_TMP_STALE_MS = 24 * 60 * 60 * 1000;
+
+/**
  * GET /artifacts?ext= 的扩展名白名单（小写、不带点）。
  *
  * 取值与上传面 CONTENT_TYPE_BY_EXT 覆盖的常见交付类型对齐；前端类型下拉选项

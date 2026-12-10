@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  OnModuleDestroy,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Redis from "ioredis";
 
@@ -30,9 +35,12 @@ import Redis from "ioredis";
  * 不建立——语义完全回到改造前的 TTL 兜底。
  *
  * ## 连接形态
- * 订阅态的 ioredis 连接不能再执行普通命令，故订阅与发布各占一条独立连接
- * （均为惰性创建；发布端 enableOfflineQueue=false——排队数分钟后才送达的驱逐
- * 没有意义，宁可如实失败走 TTL 兜底）。参数与 RedisLockService 同源
+ * 订阅态的 ioredis 连接不能再执行普通命令，故订阅与发布各占一条独立连接。
+ * 发布端在 `onModuleInit` 即预热建连（不 await 握手、不抛异常）；首次配置写
+ * 到达时若仍在 connecting，`publishInvalidate` 对 `ready` 事件与超时竞速做
+ * **有界就绪等待**（上限 `publisherReadyTimeoutMs`），就绪后再 PUBLISH，
+ * 超时/失败如实退化 TTL 兜底。发布端 `enableOfflineQueue=false`——排队数分钟后
+ * 才送达的驱逐没有意义，宁可如实失败走 TTL 兜底。参数与 RedisLockService 同源
  * （redis.host / port / password / db）。
  *
  * ## 逃生舱
@@ -50,12 +58,18 @@ export interface ConfigCacheSyncHandlers {
 }
 
 @Injectable()
-export class ConfigCacheSyncService implements OnModuleDestroy {
+export class ConfigCacheSyncService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ConfigCacheSyncService.name);
   private subscriber: Redis | null = null;
   private publisher: Redis | null = null;
   private handlers: ConfigCacheSyncHandlers | null = null;
   private destroyed = false;
+
+  /**
+   * 发布连接就绪等待上限（ms）。冷启动后第一次配置写若撞在 connecting 阶段，
+   * 最多等这个窗口；超时即放弃本次广播走 TTL 兜底，绝不悬挂写路径。
+   */
+  protected readonly publisherReadyTimeoutMs: number = 1500;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -71,6 +85,54 @@ export class ConfigCacheSyncService implements OnModuleDestroy {
       // 迟到的驱逐只会多重读一次库（缓存会重建），不值得为它把命令排在断连
       // 队列里数分钟——如实失败走 TTL 兜底。
       enableOfflineQueue: false,
+    });
+  }
+
+  /**
+   * 测试缝：等待发布连接就绪。真实实现对 `ready` 事件与超时竞速；已就绪直接
+   * 返回 true，已断开/超时返回 false（调用方走 TTL 兜底，不抛、不悬挂）。
+   * 子类可覆写以注入受控的就绪 Promise（单测「等待中 destroy」等场景）。
+   */
+  protected waitPublisherReady(client: Redis): Promise<boolean> {
+    return new Promise((resolve) => {
+      const status = (client as unknown as { status?: string }).status;
+      if (status === "ready") {
+        resolve(true);
+        return;
+      }
+      if (status === "end") {
+        resolve(false);
+        return;
+      }
+      let done = false;
+      const onReady = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(true);
+      };
+      // 等待窗口内连接被关闭（destroy/quit）→ 立即放弃，不等到超时。
+      const onEnd = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(false);
+      };
+      const cleanup = () => {
+        client.removeListener("ready", onReady);
+        client.removeListener("end", onEnd);
+        clearTimeout(timer);
+      };
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(false);
+      }, this.publisherReadyTimeoutMs);
+      // 不阻止进程退出；就绪等待只是本次广播的窗口，不是应用生命周期句柄。
+      timer.unref?.();
+      client.once("ready", onReady);
+      client.once("end", onEnd);
     });
   }
 
@@ -96,7 +158,9 @@ export class ConfigCacheSyncService implements OnModuleDestroy {
     this.handlers = handlers;
   }
 
-  /** 惰性建立订阅连接并接线。Redis 不可用时不抛——退化为 TTL 兜底。 */
+  /**
+   * 建立订阅连接并接线；同时预热发布连接。Redis 不可用时不抛——退化为 TTL 兜底。
+   */
   onModuleInit(): void {
     try {
       this.subscriber = this.createSubscriberClient();
@@ -157,6 +221,21 @@ export class ConfigCacheSyncService implements OnModuleDestroy {
         `system-config 缓存订阅端初始化失败（退化 TTL 兜底）: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+    // 预热发布连接：构造 ioredis 即发起握手，但不 await（不阻塞模块初始化）。
+    // 冷启动后第一次配置写到达时连接可能仍在 connecting——publishInvalidate
+    // 内有界等待 ready；此处任何建连异常都吞掉，退化 TTL 兜底。
+    try {
+      this.publisher = this.createPublisherClient();
+      this.publisher.on("error", (err: Error) => {
+        this.logger.warn(
+          `system-config 缓存发布连接错误（退化 TTL 兜底）: ${err.message}`,
+        );
+      });
+    } catch (err) {
+      this.logger.warn(
+        `system-config 缓存发布端初始化失败（退化 TTL 兜底）: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**
@@ -164,15 +243,25 @@ export class ConfigCacheSyncService implements OnModuleDestroy {
    * 一次动多个键、或键未知的写面使用）。
    *
    * fire-and-forget：任何失败都被吞（失败 = 退化为既有 TTL 兜底，**绝不**影响
-   * 配置写入本体的结果）。
+   * 配置写入本体的结果）。发布连接未就绪时有界等待（上限 `publisherReadyTimeoutMs`），
+   * 不把命令塞进离线队列；等待窗口内被 destroy 则直接放弃，不再 PUBLISH。
    */
   async publishInvalidate(key?: string): Promise<void> {
     if (this.destroyed) return;
     try {
       if (!this.publisher) this.publisher = this.createPublisherClient();
+      const publisher = this.publisher;
+      const ready = await this.waitPublisherReady(publisher);
+      if (this.destroyed) return;
+      if (!ready) {
+        this.logger.debug(
+          `system-config 缓存发布端未在 ${this.publisherReadyTimeoutMs}ms 内就绪（其他实例走 TTL 兜底）`,
+        );
+        return;
+      }
       const payload: { key?: string } =
         typeof key === "string" && key !== "" ? { key } : {};
-      await this.publisher.publish(
+      await publisher.publish(
         SYSTEM_CONFIG_EVICT_CHANNEL,
         JSON.stringify(payload),
       );

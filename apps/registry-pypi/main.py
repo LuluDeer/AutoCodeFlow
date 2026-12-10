@@ -8,22 +8,29 @@
   - 包下载
   - 基本认证（REGISTRY_USER / REGISTRY_PASS）
 """
+from contextlib import asynccontextmanager, contextmanager, ExitStack
 from datetime import datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from html import escape
 from pathlib import Path
 import base64
 import binascii
+import fcntl
 import hashlib
+import inspect
 import json
 import logging
 import math
 import os
 import re
+import stat
 import sys
 import tempfile
+import threading
 import time
+import uuid
 
+import anyio
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
@@ -48,7 +55,7 @@ if _CORS_ORIGINS:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_CORS_ORIGINS,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "HEAD", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
 
@@ -116,6 +123,14 @@ AUTH_BACKOFF_CAP_SECONDS = 300    # 2^n 秒封顶：指数不能无界
 AUTH_STATE_TTL_SECONDS = 3600     # 失败态最后更新超过 TTL 视为过期（可清扫）
 AUTH_STATE_PRUNE_SIZE = 1024      # dict 超过该规模才做 O(n) 清扫（常态零开销）
 _auth_failures: dict[str, dict[str, float]] = {}
+#: R253：失败计数是「读 → 加一 → 写」，必须原子。verify_auth 是**同步依赖**，
+#: FastAPI 把它放进 anyio 线程池执行（默认 40 线程），同一 IP 的并发失败会在该
+#: 序列上互相覆盖——N 个并发失败只留下 1 次计数，阈值永远到不了，退避闸可被
+#: 「并发发请求」直接绕过（GIL 只保证单次 dict 操作原子，不保证这个序列；
+#: _auth_record_failure 里还有一次 O(n) 的 TTL 清扫，窗口随 dict 规模放大）。
+#: 锁只覆盖「读-改-写」：条目每次整体替换（entry 新建后赋值），所以读侧
+#: _auth_lockout_remaining 与成功清零的 pop 都无需加锁。
+_auth_state_lock = threading.Lock()
 
 
 def _auth_lockout_remaining(ip: str, now: float) -> int:
@@ -139,31 +154,39 @@ def _auth_record_failure(ip: str, now: float) -> bool:
     registry.pypi.* 审计面关联。「新进入」＝失败前不在退避期、本次达到阈值
     （含 TTL 过期/退避到期后重新进入），避免每 5 次失败都重复刷一条。
     """
-    if len(_auth_failures) >= AUTH_STATE_PRUNE_SIZE:
-        stale = [key for key, value in _auth_failures.items()
-                 if now - value["last_seen"] > AUTH_STATE_TTL_SECONDS]
-        for key in stale:
-            _auth_failures.pop(key, None)
-    state = _auth_failures.get(ip)
-    was_locked = state is not None and state["lockout_until"] > now
-    count = (state["count"] + 1) if state else 1
-    entry = {"count": count, "last_seen": now, "lockout_until": 0.0}
-    engaged = False
-    if count >= AUTH_FAILURE_THRESHOLD:
-        backoff = min(2.0 ** count, float(AUTH_BACKOFF_CAP_SECONDS))
-        entry["lockout_until"] = now + backoff
-        # 只在退避（重）生效时打一条 warn；429 响应本身不再逐请求刷日志，
-        # 否则攻击者能用垃圾请求把日志预算刷爆。
-        logger.warning(
-            "auth backoff engaged: peer reached %d consecutive failures",
-            count)
-        engaged = not was_locked
-    _auth_failures[ip] = entry
-    return engaged
+    with _auth_state_lock:
+        if len(_auth_failures) >= AUTH_STATE_PRUNE_SIZE:
+            stale = [key for key, value in _auth_failures.items()
+                     if now - value["last_seen"] > AUTH_STATE_TTL_SECONDS]
+            for key in stale:
+                _auth_failures.pop(key, None)
+        state = _auth_failures.get(ip)
+        was_locked = state is not None and state["lockout_until"] > now
+        count = (state["count"] + 1) if state else 1
+        entry = {"count": count, "last_seen": now, "lockout_until": 0.0}
+        engaged = False
+        if count >= AUTH_FAILURE_THRESHOLD:
+            # R260: 2.0 ** count 在 count>=1024 时直接 OverflowError（float
+            # 指数先求值、后 min），失败状态不再落盘、退避失效；先夹指数。
+            backoff = min(2.0 ** min(count, 32),
+                          float(AUTH_BACKOFF_CAP_SECONDS))
+            entry["lockout_until"] = now + backoff
+            # 只在退避（重）生效时打一条 warn；429 响应本身不再逐请求刷日志，
+            # 否则攻击者能用垃圾请求把日志预算刷爆。
+            logger.warning(
+                "auth backoff engaged: peer reached %d consecutive failures",
+                count)
+            engaged = not was_locked
+        _auth_failures[ip] = entry
+        return engaged
 
 
 def _auth_record_success(ip: str) -> None:
-    _auth_failures.pop(ip, None)
+    # R260：成功清零与 _auth_record_failure 的 TTL 清扫会并发改同一 dict。
+    # 只锁 pop 本身，保证遍历方不会看到 size 变化（dict 迭代期间 pop 会抛
+    # RuntimeError，认证路径因此 500）。
+    with _auth_state_lock:
+        _auth_failures.pop(ip, None)
 
 
 def verify_auth(request: Request):
@@ -363,8 +386,27 @@ def normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+#: R253：包目录名是**单个路径分量**，因此除结构合法外还必须「可表示」——
+#: 受文件系统 NAME_MAX（Linux ext4/overlayfs/tmpfs 与 APFS 均为 255 字节）约束。
+#: 上传面的 name 闸是 128 字节，这里取 NAME_MAX 本身作上界：不拒绝任何**真实存在**
+#: 的目录（历史制品/手工放置的目录可能比 128 长），同时把「比 NAME_MAX 还长」的
+#: 名字收敛在闸上。否则 ``PACKAGES_DIR / name`` 的 stat/mkdir 抛
+#: OSError(ENAMETOOLONG)，而 Python ≤3.13 的 ``Path.exists()`` 只吞
+#: ENOENT/ENOTDIR/EBADF/ELOOP —— 在 ``GET /simple/<name>/`` 与
+#: ``DELETE /admin/packages/<name>`` 上逃逸成 500（删除面还会因 exists 预检在
+#: 审计之前而**一条审计行都没有**）。
+MAX_PACKAGE_NAME_BYTES = 255
+
+#: R253：控制字符（含 NUL）一律拒绝。NUL 让 ``os.stat``/``os.mkdir`` 抛
+#: **ValueError**（"embedded null character in path"），而读取/删除/上传三处只
+#: 守卫了 OSError——下载面 ``f.stat()`` 与上传面 ``pkg_dir().mkdir()`` 都会把它
+#: 逃逸成 500（上传面连审计行都没有）。文件名闸（_UNSAFE_FILENAME_CHARS）早已
+#: 拒绝这些字符，包目录名用同一判据；其余 C0/DEL 在目录名里没有任何合法用途。
+_UNSAFE_PACKAGE_NAME_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def is_safe_package_name(normalized: str) -> bool:
-    """PKG-DIR-01: 归一化后的包目录名必须是**单个相对路径分量**。
+    """PKG-DIR-01: 归一化后的包目录名必须是**单个、可表示的相对路径分量**。
 
     normalize() 只折叠 `[-_.]+` 并转小写，不处理路径结构：
     - 前导 `/`（POSIX）与盘符（`C:`）/ UNC 前缀（`\\\\?\\`）会原样存活；
@@ -374,10 +416,27 @@ def is_safe_package_name(normalized: str) -> bool:
       把那个目录创建出来。文件名侧的目录分量早已被剥掉，这里补上包目录侧
       的同一道闸：只要是绝对路径、带盘符/UNC，或仍含分隔符，一律拒绝。
 
+    R253：结构合法之外还要求**可表示**——含控制字符（NUL 会让 os.stat 抛
+    ValueError）或超过 NAME_MAX 字节（os.stat 抛 OSError(ENAMETOOLONG)）的名字
+    同样拒绝。本闸是上传/索引/下载/删除四条路径共用的唯一判据，任何「OS 层才会
+    发现」的名字都不该穿过去变成 500：上传面的 name 闸（128 字节）保证本服务
+    不可能创建这类目录，它们在语义上就是「不存在」（读取/删除 404、上传 400）。
+
     合法 PEP 503 名（含 `..`——已被 normalize 折叠为 `-`）与含 `&` 等字符
     的名称都继续放行：它们归一化后都是单个分量。
     """
     if not normalized or normalized in (".", ".."):
+        return False
+    # R253 ①：控制字符（NUL 的 ValueError 面，见 _UNSAFE_PACKAGE_NAME_CHARS）。
+    if _UNSAFE_PACKAGE_NAME_CHARS.search(normalized):
+        return False
+    # R253 ②：NAME_MAX 按**字节**算（非 ASCII 名一个字符占多字节）。孤立代理项
+    # 等不可编码形态同样拒绝——落盘时它会在 os.stat 处抛 UnicodeEncodeError。
+    try:
+        encoded = normalized.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    if len(encoded) > MAX_PACKAGE_NAME_BYTES:
         return False
     # 绝对路径（POSIX 的 `/`、Windows 的 `C:`/`\\`），以及归一化后仍存在的
     # 任意分隔符（防御 normalize 未来被改动后重新引入 `a/b` 形态）。
@@ -411,7 +470,26 @@ HASH_CHUNK_SIZE = 1024 * 1024
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 SIDECAR_SUFFIX = ".sha256"
 UPLOAD_SUFFIX = ".upload"
+# R247: per-artifact 锁文件后缀。锁落在 PACKAGES_DIR 根，但 is_meta_file 同样
+# 过滤它——防止未来误落包目录时作为制品出现在索引/下载面。
+LOCK_SUFFIX = ".lock"
+# R257 代际锁协议（常驻全局锚 A + 每制品代际文件 G_K + 在途持有者 E + L_{K,G}）。
+# 全部放在共享卷 PACKAGES_DIR 的包根/隐藏目录、全部以 LOCK_SUFFIX 结尾以复用
+# is_meta_file；rmtree 只删包目录，不触及这些 inode。协议受显式开关 gate，
+# 默认关闭时完全走 R247 旧稳定锁路径且禁用 GC（混部期间不得锁分裂）。
+_GEN_ENABLED_FLAG = ".registry-lock-gen-enabled.lock"  # 共享卷开关：存在即开启
+_LOCK_ANCHOR_NAME = ".registry-lock-anchor.lock"        # 常驻全局锚 A，永不 unlink
+_GEN_DIR_NAME = ".registry-lock-gen"                    # G_K 目录：<K>.lock
+_INFLIGHT_DIR_NAME = ".registry-lock-inflight"          # E 目录：<K>.<G>.<uuid>.lock
+_GEN_ID_RE = re.compile(r"[0-9a-f]{32}")                # secrets.token_hex(16)
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+# R261: sidecar 比制品旧超过该间隔才判定为「旧代残留」，值得付一次全文件
+# I/O 做校验并自愈。上传面先写制品再写 sidecar（sc.mtime >= path.mtime），
+# 常态零额外读取；制品被 out-of-band 就地篡改只令 mtime 略微变新（远小于
+# 此阈值），不触发重算——保留「sidecar 是完整性锚点、篡改由 pip hash
+# mismatch 暴露」的既有语义。失败上传/delete+同名重传留下的旧代 sidecar
+# 则明显更旧，触发自愈。
+SIDECAR_STALE_SECONDS = 1.0
 
 # B-6（413 预检）+ P1-1（2026-10-26 审计：认证前无界 body 缓冲）：
 # FastAPI 0.141 在依赖解析（含 verify_auth）之前就 await request.form() 完整
@@ -478,8 +556,10 @@ def sidecar_path(path: Path) -> Path:
 
 
 def is_meta_file(name: str) -> bool:
-    """Sidecar / in-flight upload files must never appear in the index."""
-    return name.endswith(SIDECAR_SUFFIX) or name.endswith(UPLOAD_SUFFIX)
+    """Sidecar / in-flight upload / lock files must never appear in the index."""
+    return (name.endswith(SIDECAR_SUFFIX)
+            or name.endswith(UPLOAD_SUFFIX)
+            or name.endswith(LOCK_SUFFIX))
 
 
 # P3-1（2026-10-26 审计）：.upload 半成品清扫——上传进程崩溃/容器被杀会在包
@@ -492,10 +572,45 @@ UPLOAD_STALE_SECONDS = 24 * 3600
 UPLOAD_SWEEP_MIN_INTERVAL = 3600
 _last_upload_sweep = 0.0
 
+#: R260：在途上传临时文件（本进程视角）。清扫只按 mtime 无法区分「崩溃残留」
+#: 与「客户端零进展 >24h 的在途长传」——后者 fd 仍被上传线程持有，unlink
+#: 后 os.link 必 ENOENT，整个上传 500。这里登记活跃路径供清扫跳过。
+_active_upload_paths: set[Path] = set()
+_active_upload_paths_lock = threading.Lock()
+
+#: R260：created_dir 判定 + pkg_dir + 两个 mkstemp 与失败尾部的 rmdir 互斥，
+#: 避免并发上传在「目录存在预检」与「首个临时文件创建」之间被 rmdir 踩空。
+_upload_setup_lock = threading.Lock()
+
+
+def _upload_path_key(path: Path) -> Path:
+    """活跃集合用绝对路径，避免 PACKAGES_DIR 相对路径下 glob 结果不等。"""
+    return Path(os.path.abspath(path))
+
+
+def _register_active_upload(path: Path) -> None:
+    with _active_upload_paths_lock:
+        _active_upload_paths.add(_upload_path_key(path))
+
+
+def _unregister_active_upload(path: Path) -> None:
+    with _active_upload_paths_lock:
+        _active_upload_paths.discard(_upload_path_key(path))
+
+
+def _active_upload_snapshot() -> set[Path]:
+    with _active_upload_paths_lock:
+        return set(_active_upload_paths)
+
 
 def _sweep_stale_uploads(now: float | None = None) -> int:
-    """删除 mtime 超阈值的 *.upload 残留，返回删除数（OSError 全守卫）。"""
+    """删除 mtime 超阈值的 *.upload 残留，返回删除数（OSError 全守卫）。
+
+    R260：在途上传路径不参与 mtime 判断——客户端停滞期间文件 mtime 不再
+    刷新，但 fd 仍被上传线程持有，删掉会让恢复后的 os.link 必然 ENOENT。
+    """
     now = time.time() if now is None else now
+    active = _active_upload_snapshot()
     removed = 0
     for d in _all_package_dirs():
         try:
@@ -504,6 +619,8 @@ def _sweep_stale_uploads(now: float | None = None) -> int:
             continue
         for f in candidates:
             if not f.name.endswith(UPLOAD_SUFFIX):
+                continue
+            if _upload_path_key(f) in active:
                 continue
             try:
                 if now - f.stat().st_mtime <= UPLOAD_STALE_SECONDS:
@@ -529,6 +646,15 @@ def _maybe_sweep_stale_uploads() -> None:
         return
     if removed:
         logger.info("swept %d stale .upload temp file(s)", removed)
+    # R257: 代际锁 GC 与 .upload 清扫共用启动/周期入口；受协议开关 gate，关闭时
+    # no-op（防混部锁分裂）。GC 绝不触碰制品/sidecar，且异常绝不影响上传。
+    try:
+        reclaimed = _gc_all_generations()
+    except Exception:  # pragma: no cover - GC 绝不影响上传
+        logger.exception("generation lock GC failed")
+        return
+    if reclaimed:
+        logger.info("reclaimed %d retired generation lock(s)", reclaimed)
 
 
 # ── 上传面文件名闸（R90-A1）───────────────────────────────────────────────────
@@ -592,22 +718,545 @@ def hash_file_streamed(path: Path) -> str:
     return h.hexdigest()
 
 
-def artifact_sha256(path: Path) -> str:
-    """Read the hash from the sidecar; lazily compute + backfill if missing."""
-    sc = sidecar_path(path)
-    if sc.is_file():
+def _read_sidecar_digest(sc: Path) -> str | None:
+    """读 sidecar；缺失/不可读/非法 UTF-8/非 64 hex 一律按无缓存处理。
+
+    R261: ``Path.read_text`` 对非法 UTF-8（如 ``b'\\xff\\xfe...'``）抛
+    UnicodeDecodeError（ValueError 子类）；旧实现只捕 OSError，索引面因此
+    500。纳入 ValueError 后与「缺失/非法 hex64 一律重算」同语义——交给
+    ``artifact_sha256`` 懒回填并把 sidecar 重写为合法内容。
+    """
+    try:
+        if not sc.is_file():
+            return None
+        digest = sc.read_text().strip()
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    return digest if _HEX64.fullmatch(digest) else None
+
+
+def _backfill_sidecar(sc: Path, digest: str) -> None:
+    """原子回填 sidecar：tmp → os.link，绝不覆盖已存在的 sidecar。
+
+    R260：此前 ``sc.write_text`` 会在「旧制品懒回填」与「delete + 同名重传」
+    并发时，把旧代哈希覆盖到新代 sidecar 上——60 字节 hex 一旦合法就会被
+    ``artifact_sha256`` 永久信任，索引对 pip 宣告错误哈希。os.link 的
+    EEXIST 语义保证并发写入者只有一个生效；上传路径对过期 sidecar 的
+    ``os.replace`` 仍是权威矫正。
+    """
+    fd, tmp_name = tempfile.mkstemp(
+        dir=sc.parent, prefix=sc.name + ".", suffix=UPLOAD_SUFFIX)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(digest)
         try:
-            digest = sc.read_text().strip()
-            if _HEX64.fullmatch(digest):
-                return digest
+            os.link(tmp_name, sc)
+        except FileExistsError:
+            pass
+    finally:
+        try:
+            os.unlink(tmp_name)
         except OSError:
             pass
-    digest = hash_file_streamed(path)
+
+
+def _identity(path: Path) -> tuple[int, int, int] | None:
+    """(st_dev, st_ino, st_ctime_ns) 快照；文件缺失/并发删除时返回 None。
+
+    R262（Linux/ext4 实证）：只比 ``(dev, ino)`` **不可靠**——unlink + 同名重建
+    在 ext4/overlayfs 上会复用刚释放的 inode 号，换代前后快照相等 ⇒ CAS 误判
+    「还是同一代」，旧代哈希写回新代 sidecar（正是 R260 修掉的 pip hash
+    mismatch）。补 ``st_ctime_ns``：新建/重写/改元数据都会推进 ctime，
+    而同一次「读快照→重算→复核」窗口内我们不碰文件，ctime 不会无故变化。
+    **不要**把 ctime 用在 rename 前后比对的场景：rename 本身会更新 ctime
+    （见 ``_rollback_identity``，那里必须用 rename 稳定的字段）。
+    """
     try:
-        sc.write_text(digest)
+        s = path.stat()
     except OSError:
-        pass
-    return digest
+        return None
+    return (s.st_dev, s.st_ino, s.st_ctime_ns)
+
+
+def _rel_key(sc: Path) -> str:
+    """制品 sidecar 相对共享卷的路径；跨副本挂载点不同也得到同一字符串。"""
+    try:
+        return str(sc.relative_to(PACKAGES_DIR))
+    except (ValueError, TypeError):
+        return os.path.abspath(str(sc))
+
+
+def _lock_key(sc: Path) -> str:
+    """R247 key 推导原样拆出：sha256(相对 sidecar 路径) → 同一制品同一 K。"""
+    return hashlib.sha256(_rel_key(sc).encode()).hexdigest()
+
+
+def _generation_enabled() -> bool:
+    """R257 协议开关：共享卷上显式放 ``.registry-lock-gen-enabled.lock`` 才开启。
+
+    默认关闭。关闭时 ``_sidecar_lock`` 完全走 R247 旧稳定路径且 GC no-op——混部
+    期间新旧副本若锁不同文件会破互斥，故未全副本升级并置位前必须保持关闭。
+    每次动态读 PACKAGES_DIR/flag（测试 monkeypatch 与运行时置位都即时生效）。
+    """
+    try:
+        return (PACKAGES_DIR / _GEN_ENABLED_FLAG).is_file()
+    except OSError:
+        return False
+
+
+def _gen_dir() -> Path:
+    return PACKAGES_DIR / _GEN_DIR_NAME
+
+
+def _inflight_dir() -> Path:
+    return PACKAGES_DIR / _INFLIGHT_DIR_NAME
+
+
+def _gen_file_path(K: str) -> Path:
+    return _gen_dir() / f"{K}{LOCK_SUFFIX}"
+
+
+def _gen_lock_path(K: str, G: str) -> Path:
+    """L_{K,G}：真正的 per-artifact 互斥目标；随机 G 使 retired inode 永不复活。"""
+    return PACKAGES_DIR / f".registry-sidecar-{K}.g{G}{LOCK_SUFFIX}"
+
+
+def _anchor_path() -> Path:
+    return PACKAGES_DIR / _LOCK_ANCHOR_NAME
+
+
+@contextmanager
+def _anchor_lock():
+    """全局常驻锚 A 的阻塞式 flock（只串行化 O(1) 元数据，非业务全局锁）。
+
+    A 只把「读/建 G_K + 建并 flock E」与「GC 判定 + 回收」原子化。持有时长是
+    若干系统调用：**绝不**覆盖 hash_file_streamed / os.link / os.replace /
+    shutil.rmtree / 任何 await，也不覆盖 flock(L) 的等待——业务临界区不在 A 下，
+    R247 的 per-artifact 并发保持。A 文件常驻，永不 unlink。
+    """
+    fd = os.open(_anchor_path(), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _atomic_write(path: Path, data: str) -> None:
+    """tmp + os.replace 的崩溃安全写入；tmp 同目录且以 .lock 结尾被 meta 过滤。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        dir=str(path.parent), prefix=path.name + ".", suffix=LOCK_SUFFIX)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(data)
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _try_flock(path: Path):
+    """非阻塞 flock 判活账：成功返回持有中的 fd，失败/文件缺失返回 None。
+
+    刻意不 O_CREAT——GC 不能凭空造出 E/L；持 fd 到 unlink 之后，防名字复活。
+    """
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _gc_rel_is_safe(K: str, rel: str) -> bool:
+    """G_K 的 rel 是 GC 反查候选的唯一依据：须是包根下单链相对路径且回指本 K。"""
+    if not rel or rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel):
+        return False
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts or not rel.endswith(SIDECAR_SUFFIX):
+        return False
+    if _lock_key(PACKAGES_DIR / rel) != K:  # 完整性锚点：篡改 rel 不得回收别的 K
+        return False
+    return True
+
+
+def _gen_from_file(gp: Path, K: str):
+    """读 G_K 的 (G, rel)；损坏 / 被篡改一律按缺失处理。"""
+    try:
+        text = gp.read_text().strip()
+        G, rel = text.split("\n", 1)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not _GEN_ID_RE.fullmatch(G) or not _gc_rel_is_safe(K, rel):
+        return None
+    return G, rel
+
+
+def _sidecar_lock_path(sc: Path) -> Path:
+    """R247 旧稳定锁路径（开关关闭）；开关开启时返回当前代际 L_{K,G}。
+
+    R246 把锁放在 ``tempfile.gettempdir()``：多副本共享 PACKAGES_DIR 卷但 /tmp
+    各自隔离时，同一制品在不同副本得到不同锁文件，flock 形同虚设。改到共享卷
+    才能跨副本互斥。
+
+    放包**根**而非包目录的三个理由：
+    ① delete 的 rmtree 只删 ``PACKAGES_DIR/<name>``，锁 inode 不会被删/重建
+       （否则持锁方与后来者会各自锁在不同 inode 上，互斥失效）；
+    ② 根索引只扫目录、下载按包名拼路径，锁文件不会作为制品暴露；
+    ③ ``is_meta_file`` 仍过滤 ``.lock`` 作纵深防御（误落包目录也不泄露）。
+    key 优先取相对 PACKAGES_DIR 的路径——即便两个副本挂载点不同，同一制品仍
+    得到同一把锁；取不到相对路径时退回绝对路径。R257 的代际路径同样在包根、
+    以 .lock 结尾；正常 acquire 走 _generation_lock_acquire（在 A 内入账）。
+    """
+    K = _lock_key(sc)
+    if not _generation_enabled():
+        return PACKAGES_DIR / f".registry-sidecar-{K}{LOCK_SUFFIX}"
+    gp = _gen_file_path(K)
+    parsed = _gen_from_file(gp, K)
+    if parsed is not None:
+        return _gen_lock_path(K, parsed[0])
+    # 尚未建代：在 A 内创建，保持与 acquire 同一写入协议（探测/外部调用者用）
+    with _anchor_lock():
+        parsed = _gen_from_file(gp, K)
+        if parsed is None:
+            _atomic_write(gp, f"{secrets.token_hex(16)}\n{_rel_key(sc)}")
+        parsed = _gen_from_file(gp, K)
+        assert parsed is not None
+        return _gen_lock_path(K, parsed[0])
+
+
+#: R247: 同线程重入深度，按锁 key 计数。_store_upload 持锁期间会调用
+#: artifact_sha256（同 sha 重传的 FileExistsError 分支），后者同样走
+#: _sidecar_lock；flock 的锁属于 open file description，同一进程第二个 fd
+#: 再 flock 会阻塞自锁，故同线程用 depth 直接重入（跨线程/跨进程仍真 flock）。
+#: R257: 代际模式的 key 按 K 而非 G——G 受 GC 推进，K 稳定；GC 因 E 活账不会
+#: 在持有期间推进代际，故按 K 的重入判定在嵌套调用中始终一致。
+_sidecar_lock_local = threading.local()
+
+
+def _generation_lock_acquire(sc: Path):
+    """I1/I2：A 内原子入账（建/读 G_K + 建并 flock E），A 外才 flock L。"""
+    K = _lock_key(sc)
+    with _anchor_lock():
+        gp = _gen_file_path(K)
+        parsed = _gen_from_file(gp, K)
+        if parsed is None:
+            G = secrets.token_hex(16)  # 随机、永不复用，消除旧 inode 复活
+            _atomic_write(gp, f"{G}\n{_rel_key(sc)}")
+        else:
+            G = parsed[0]
+        epath = _inflight_dir() / f"{K}.{G}.{uuid.uuid4().hex}{LOCK_SUFFIX}"
+        epath.parent.mkdir(parents=True, exist_ok=True)
+        efd = os.open(epath, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(efd, fcntl.LOCK_EX)  # I1：释放 A 前 E 已存在且被 flock
+        except BaseException:
+            os.close(efd)
+            try:
+                os.unlink(epath)
+            except OSError:
+                pass
+            raise
+    lp = _gen_lock_path(K, G)
+    lfd = os.open(lp, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lfd, fcntl.LOCK_EX)  # I2：真互斥；等待发生在 A 之外
+    except BaseException:
+        os.close(lfd)
+        with _anchor_lock():
+            try:
+                os.unlink(epath)
+            except OSError:
+                pass
+            fcntl.flock(efd, fcntl.LOCK_UN)
+            os.close(efd)
+        raise
+    return (K, G, epath, efd, lp, lfd)
+
+
+def _generation_lock_release(state) -> None:
+    """I3：先退 L，再在 A 内退账（unlink E → unlock/close E fd）。"""
+    K, G, epath, efd, lp, lfd = state
+    fcntl.flock(lfd, fcntl.LOCK_UN)
+    os.close(lfd)
+    with _anchor_lock():
+        try:
+            os.unlink(epath)
+        except FileNotFoundError:
+            pass
+        fcntl.flock(efd, fcntl.LOCK_UN)
+        os.close(efd)
+
+
+@contextmanager
+def _sidecar_lock(sc: Path):
+    """自愈/上传/删除共用的 per-artifact 独占锁（R247 语义，R257 代际增强）。
+
+    R246: 自愈全过程（hash 快照 → inode 复核 → replace）持有本锁，关闭 CAS
+    复核通过后到 ``os.replace`` 之间的换代窗口。R247 把「换代方」也纳入同一
+    把锁：上传的 制品 link → sidecar link → 失败回滚、删除的 rmtree 都必须
+    先拿到它。inode CAS（``_repair_sidecar``）仍保留，作为「持锁前已发生」
+    换代的纵深防御；本锁关闭的是「持锁期间」的换代。
+
+    开关关闭：完全等同 R247 旧实现——确定性路径 open(O_CREAT) + 阻塞 flock，
+    try/finally 释放，同线程 depth 重入。
+    开关开启：acquire/release 换成 A + E + L_{K,G} 代际协议；E 活着 ⇒ GC 不敢
+    回收 L 的 inode（CE1/CE2 均被挡）；进程崩溃时内核释放 flock，GC 用非阻塞
+    flock 判死账回收，无 TTL/时钟依赖。业务临界区（全文件 hash / link /
+    replace / rmtree / await）与 flock(L) 的等待始终在 A 之外。
+    """
+    use_gen = _generation_enabled()
+    key = ("gen:" + _lock_key(sc)) if use_gen else str(_sidecar_lock_path(sc))
+    depth = getattr(_sidecar_lock_local, "depth", None)
+    if depth is None:
+        depth = {}
+        _sidecar_lock_local.depth = depth
+    if depth.get(key, 0) > 0:
+        depth[key] += 1
+        try:
+            yield
+        finally:
+            depth[key] -= 1
+        return
+    depth[key] = 1
+    state = None
+    fd = None
+    try:
+        if use_gen:
+            state = _generation_lock_acquire(sc)
+        else:
+            fd = os.open(key, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        depth.pop(key, None)
+        if state is not None:
+            _generation_lock_release(state)
+        else:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+
+# R255（registry 治理切片 / lock-file GC 可行性结论）：
+# 下面登记可执行证明的结论，避免未来「清理常驻小文件」的改动重新引入 R247 已修
+# 掉的换代竞态。R257 已在**显式开关 gate**下实现第 3 点的代际协议；开关关闭时
+# 仍严格遵守本结论（旧稳定锁常驻、GC no-op），防混部锁分裂。
+#
+# 1) POSIX flock 锁的是 open file description（inode）。持锁者 A 仍持 fd 时若把
+#    锁文件路径 unlink，A 继续锁旧 inode I1；新请求 B 重新 open(O_CREAT) 会拿到
+#    新 inode I2 并立刻加锁成功 —— A、B 同时进临界区，互斥失效。故「持有锁 fd
+#    后 unlink」不是安全的 GC。
+# 2) 等待者 W 若在 unlink 前已 open 到 I1、只是阻塞在 flock 上，GC 释放后 W 会
+#    在 I1 上获得锁；同期新请求在 I2 上获得锁，二者同样失去互斥。故「额外全局
+#    GC 锁只在 open/GC-unlink 期间短暂持有」也不安全。
+# 3) 唯一严格安全的「不全局串行化」形态是跨进程「代际 / 在途持有者」协议：
+#    常驻锚 A 只把元数据入账/退账与 GC 判定原子化，业务临界区不在 A 下。R256
+#    设计报告、R257 实现见 _generation_lock_acquire / _gc_generation；载体是
+#    A + G_K + E + L_{K,G}（上方常量区）。
+#
+# 结论：锁文件按 R247 设计**常驻**、不回收（制品删除后同样不 unlink），以保证
+# inode 稳定；`is_meta_file` 继续过滤 `.lock`（索引/下载面零泄露）。仅当共享卷
+# 上显式放置 `.registry-lock-gen-enabled.lock` 才启用 R257 代际协议 + GC。
+# 覆盖上述证明与不变量的红测见 tests/test_registry.py::TestLockFileGCSafetyR255
+# 与 TestLockGenerationR256。
+#
+# R257 上线前置 / NFS 语义（未满足禁止置位开关）：
+#   ① 所有副本挂**同一共享卷** PACKAGES_DIR；A / G_K / E / L_{K,G} 均在其上。
+#   ② 该卷须提供跨副本一致的 flock（NFSv4 或启用 locking 的挂载）；NFSv3 把
+#      flock 映射为 POSIX record lock 时语义有差异，A 与 E 的活性探针都不可信。
+#   ③ O_EXCL / mkdir / unlink / rename 须原子且跨副本可见（actimeo=0 / noac 或
+#      等价配置），GEN_DIR / INFLIGHT_DIR 不得被各副本本地属性缓存；E 名用
+#      uuid4 而非 host:pid 规避副本间 PID 撞名。
+#   ④ 正确性不依赖墙上时钟：随机代际 id 无全局计数器，崩溃由内核释放 flock，
+#      无 TTL、无跨副本时钟偏斜依赖。
+#   ⑤ 上线序：先全量部署本代码但**不**放开关文件（新旧副本都走旧稳定路径、GC
+#      no-op，混部不锁分裂）；确认无回退计划后再在共享卷放开关文件置位，由启动/
+#      周期清扫入口（_maybe_sweep_stale_uploads）驱动 GC。若 flock 语义未验证，
+#      保持关闭并退回 R255「常驻不 GC」现状。
+def _gc_generation(K: str) -> bool:
+    """回收 K 的死亡代：A 内判候选 → 非阻塞 flock E 判活账 → 无活账才回收 L/G_K。
+
+    开关关闭时 no-op（False），防混部锁分裂。GC 全程持 A，与所有 acquire/release
+    的入账/退账串行化；任一 E 的 LOCK_NB 失败（活账）即放弃整个 K 的回收。崩溃
+    残留的 E 由内核释放 flock，LOCK_NB 成功 ⇒ 判死账回收，无需 TTL。GC 绝不触碰
+    制品/sidecar 路径，不 invalidate L0 的 inode CAS 快照。
+    """
+    if not _generation_enabled():
+        return False
+    with _anchor_lock():
+        gp = _gen_file_path(K)
+        parsed = _gen_from_file(gp, K)
+        if parsed is None:
+            return False
+        G, rel = parsed
+        sc = PACKAGES_DIR / rel
+        # 候选条件：sidecar 与制品都不存在（宽限期只降本，正确性来自 drain）。
+        if sc.exists():
+            return False
+        if str(sc).endswith(SIDECAR_SUFFIX):
+            artifact = Path(str(sc)[:-len(SIDECAR_SUFFIX)])
+            if artifact.exists():
+                return False
+        # 逐个 E：任一活账 ⇒ 放弃整个 K 的回收（持 A 期间集合稳定）。
+        for ep in _inflight_dir().glob(f"{K}.{G}.*{LOCK_SUFFIX}"):
+            efd = _try_flock(ep)
+            if efd is None:
+                return False
+            try:
+                os.unlink(ep)
+            except OSError:
+                pass
+            finally:
+                os.close(efd)
+        lp = _gen_lock_path(K, G)
+        if lp.exists():
+            lfd = _try_flock(lp)
+            if lfd is None:  # I2/I3 下不应有持有者；保守放弃，绝不 unlink 活跃 L
+                return False
+            try:
+                os.unlink(lp)
+            finally:
+                os.close(lfd)
+        os.unlink(gp)  # 撤代际；下次 acquire 生成新 G'、新 L inode
+        return True
+
+
+def _gc_all_generations() -> int:
+    """枚举 GEN_DIR 的 GC 入口（启动/周期清扫调用）；开关关闭时 no-op。"""
+    if not _generation_enabled():
+        return 0
+    try:
+        gps = list(_gen_dir().glob(f"*{LOCK_SUFFIX}"))
+    except OSError:
+        return 0
+    removed = 0
+    for gp in gps:
+        K = gp.name[:-len(LOCK_SUFFIX)]
+        try:
+            if _gc_generation(K):
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _repair_sidecar(
+        sc: Path, digest: str, path: Path, *,
+        sc_identity: tuple[int, int, int] | None,
+        artifact_identity: tuple[int, int, int] | None) -> None:
+    """R261/P2-1: 用权威哈希原子覆盖「已存在但非法」的 sidecar。
+
+    与 ``_backfill_sidecar`` 的 ``os.link``（绝不覆盖已有 sidecar）互补：
+    sidecar 已存在且内容无效（非法 UTF-8 / 非 hex64 / 旧代错误哈希）时必须
+    ``os.replace`` 才能自愈。rename 不新增数据块，无 ENOSPC 面。
+
+    P2-1（决定性复现）：hash 快照之后、``os.replace`` 之前若发生
+    delete + 同名重传（换代），无条件覆盖会把旧代哈希写进新代 sidecar，
+    重新打开 R260 已修的 pip hash mismatch。因此入参携带**重算前**采集的
+    sidecar/制品 (dev, ino) 快照，``os.replace`` 前逐个复核；任一换代即
+    放弃写入（不覆盖新代，新代自己的 sidecar 才是权威）。
+    """
+    if _identity(sc) != sc_identity:
+        logger.warning("skip sidecar repair: sidecar replaced since hash")
+        return
+    if artifact_identity is None or _identity(path) != artifact_identity:
+        logger.warning("skip sidecar repair: artifact generation changed since hash")
+        return
+    fd, tmp_name = tempfile.mkstemp(
+        dir=sc.parent, prefix=sc.name + ".", suffix=UPLOAD_SUFFIX)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(digest)
+        os.replace(tmp_name, sc)
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+
+
+def _sidecar_is_stale(sc: Path, path: Path) -> bool:
+    """R261: sidecar 是否明显早于制品（旧代残留的信号）。
+
+    常态上传先写制品再写 sidecar，故 ``sc.mtime >= path.mtime``；只有超出
+    ``SIDECAR_STALE_SECONDS`` 才值得付一次全文件 I/O 做校验。阈值避免把
+    「制品被 out-of-band 就地篡改」（仅令 mtime 略微变新）误判为旧代残留。
+    """
+    try:
+        sc_mtime = sc.stat().st_mtime
+        path_mtime = path.stat().st_mtime
+    except OSError:
+        return False
+    return path_mtime - sc_mtime > SIDECAR_STALE_SECONDS
+
+
+def _verify_and_repair_sidecar(sc: Path, path: Path, advertised: str) -> str:
+    """R261: 旧代 sidecar 重算一次校验；不一致则以制品为准回填返回真实哈希。"""
+    sc_identity = _identity(sc)
+    before = _identity(path)
+    if before is None:
+        return advertised
+    real = hash_file_streamed(path)
+    after = _identity(path)
+    if after != before:
+        # 换代中：返回刚算出的哈希，但不写 sidecar（避免旧代结果写进新代）。
+        return real
+    if real != advertised:
+        _repair_sidecar(sc, real, path,
+                        sc_identity=sc_identity, artifact_identity=after)
+    return real
+
+
+def artifact_sha256(path: Path) -> str:
+    """Read the hash from the sidecar; lazily compute + backfill if missing.
+
+    R261: 合法 hex 的 sidecar 也可能是旧代残留（内容错误）。仅当它明显早于
+    制品时才重算一次校验并自愈；常态（sidecar 与制品同批落位）零额外全文件
+    I/O。缺失/非法内容走原懒回填路径；sidecar 已存在但非法时用 os.replace
+    重写为合法内容（os.link 无法覆盖，会让非法 sidecar 永久残留）。
+    """
+    sc = sidecar_path(path)
+    # R246/R247: 自愈全过程（读 sidecar → hash 快照 → inode 复核 → replace）
+    # 持有 per-artifact flock，关闭 CAS 复核通过后到 os.replace 之间的换代
+    # 窗口；R247 起上传/删除换代方也抢同一把共享卷上的锁。锁文件在包根、
+    # is_meta_file 亦过滤 .lock，不污染索引/下载面；异常路径由 contextmanager 释放。
+    with _sidecar_lock(sc):
+        digest = _read_sidecar_digest(sc)
+        if digest is not None:
+            if _sidecar_is_stale(sc, path):
+                return _verify_and_repair_sidecar(sc, path, digest)
+            return digest
+        # R260：hash_file_streamed 按路径打开；若读完后 path 已指向新 inode
+        # （并发 delete+重传），不要把旧代结果写进新代 sidecar。
+        sc_identity = _identity(sc)
+        before = _identity(path)
+        digest = hash_file_streamed(path)
+        after = _identity(path)
+        if before is not None and after != before:
+            return digest
+        # R261: 已存在的非法 sidecar 必须覆盖才能自愈；不存在时才用 os.link 的
+        # 「绝不覆盖已出现的新代 sidecar」语义（R260 并发保证）。
+        try:
+            if sc_identity is not None:
+                _repair_sidecar(sc, digest, path,
+                                sc_identity=sc_identity, artifact_identity=after)
+            else:
+                _backfill_sidecar(sc, digest)
+        except OSError:
+            pass
+        return digest
 
 
 def _probe_storage_writable() -> None:
@@ -680,7 +1329,11 @@ def _http_date(ts: float) -> str:
 
 def _all_package_dirs() -> list[Path]:
     try:
-        return sorted((d for d in PACKAGES_DIR.iterdir() if d.is_dir()),
+        # R257: 隐藏的代际锁元数据目录（.registry-lock-gen / .registry-lock-inflight）
+        # 不是包；normalize 会把前导 `.` 折叠成 `-`，故没有任何合法包名以 `.` 开头。
+        # 不排除它们会被根索引当成空包列出（meta 名暴露）。
+        return sorted((d for d in PACKAGES_DIR.iterdir()
+                       if d.is_dir() and not d.name.startswith(".")),
                       key=lambda p: p.name)
     except OSError:
         return []
@@ -694,58 +1347,94 @@ def _artifact_files(pkg_dir: Path) -> list[Path]:
         return []
 
 
-def _scan_package_entries() -> list[tuple[str, float, float, int]]:
+def _scan_package_entries() -> list[tuple[str, float, float, int, int]]:
     """B-4②: 根索引（/ 与 /simple/）的**单次遍历**扫描。
 
     此前一次请求最多扫两到三遍盘：listing 一遍（iterdir + 每包 glob 计数）、
     ETag/Last-Modified 状态再一遍（_root_listing_state 重复 iterdir + glob）。
     现在一次扫描构建条目结构，listing / 计数 / 校验器三处消费同一份结果。
-    行为不变：条目按包名排序（继承 _all_package_dirs 的排序），四元组为
-    (包名, 目录 mtime, 目录+制品的最大 mtime, 非元数据文件数)。OSError 守卫
-    语义与 _all_package_dirs / _artifact_files 一致——枚举失败按空处理。
+    条目按包名排序（继承 _all_package_dirs 的排序），五元组为
+    (包名, 目录 mtime, 目录+制品的最大 mtime, 非元数据文件数,
+    目录+制品的最大 mtime_ns)。OSError 守卫语义与 _all_package_dirs /
+    _artifact_files 一致——枚举失败按空处理。
     """
-    entries: list[tuple[str, float, float, int]] = []
+    entries: list[tuple[str, float, float, int, int]] = []
     for d in _all_package_dirs():
         dir_mtime = 0.0
+        dir_mtime_ns = 0
         try:
-            dir_mtime = d.stat().st_mtime
+            dir_stat = d.stat()
         except OSError:
             pass
+        else:
+            dir_mtime = dir_stat.st_mtime
+            dir_mtime_ns = dir_stat.st_mtime_ns
         latest = dir_mtime
+        latest_ns = dir_mtime_ns
         file_count = 0
         for f in _artifact_files(d):
             file_count += 1
             try:
-                latest = max(latest, f.stat().st_mtime)
+                file_stat = f.stat()
             except OSError:
-                pass
-        entries.append((d.name, dir_mtime, latest, file_count))
+                continue
+            latest = max(latest, file_stat.st_mtime)
+            latest_ns = max(latest_ns, file_stat.st_mtime_ns)
+        entries.append((d.name, dir_mtime, latest, file_count, latest_ns))
     return entries
 
 
 def _root_state_from_entries(
-    entries: list[tuple[str, float, float, int]],
+    entries: list[tuple[str, float, float, int, int]],
 ) -> tuple[str, float]:
     """从单次扫描结果推导全量索引的 (weak ETag, Last-Modified 秒)。
 
-    ETag 组成与旧 _root_listing_state 逐字节一致：索引只在「包/制品 增删或
-    替换」时变化；上传走 N30 os.link 不可覆盖（同 sha 幂等重传字节不变），
-    故 mtime+计数足以区分任何会让索引内容变化的操作。"""
+    R260：ETag 必须用纳秒级 mtime。旧实现 ``int(mtime)`` 在「删除后同一秒
+    重建另一个包」时生成完全相同的 ETag，客户端 If-None-Match 命中 304，
+    仍看到已删除的旧包列表。Last-Modified 保持秒级（HTTP 头语义）。
+    """
     latest = max((e[2] for e in entries), default=0.0)
+    # 兼容旧的 4 元组调用方（历史测试/外部直接构造）：没有 ns 时用秒级
+    # float 的纳秒近似；_scan_package_entries 新形态带精确 st_mtime_ns。
+    latest_ns = max(
+        (e[4] if len(e) > 4 else int(e[2] * 1_000_000_000)
+         for e in entries),
+        default=0)
     file_count = sum(e[3] for e in entries)
-    return f'W/"root-{int(latest)}-{len(entries)}-{file_count}"', latest
+    return f'W/"root-{latest_ns}-{len(entries)}-{file_count}"', latest
 
 
-def _package_listing_state(pkg_dir: Path) -> tuple[str, float]:
-    """单包索引（/simple/<name>/）的 (weak ETag, Last-Modified 秒)。"""
-    files = _artifact_files(pkg_dir)
+def _package_listing_state(
+        pkg_dir: Path,
+        files: list[Path] | None = None,
+        stats: list[os.stat_result] | None = None,
+) -> tuple[str, float]:
+    """单包索引（/simple/<name>/）的 (weak ETag, Last-Modified 秒)。
+
+    R260：同 _root_state_from_entries——纳秒 mtime + 文件总字节数，保证
+    delete + 同名/同秒重传后的哈希变化不会被 304 掩盖。
+
+    R260 P2：``files``/``stats`` 必须由调用方的 body 扫描传入，不能在这里
+    再 glob 一次。否则并发 delete+重传会让 body 来自旧快照、ETag 来自新
+    快照——客户端把旧哈希缓存到新 ETag 下，后续 304 永久陈旧。
+    """
+    if files is None:
+        files = _artifact_files(pkg_dir)
+    if stats is None:
+        stats = []
+        for f in files:
+            try:
+                stats.append(f.stat())
+            except OSError:
+                continue
     latest = 0.0
-    for f in files:
-        try:
-            latest = max(latest, f.stat().st_mtime)
-        except OSError:
-            pass
-    return f'W/"pkg-{int(latest)}-{len(files)}"', latest
+    latest_ns = 0
+    total_bytes = 0
+    for file_stat in stats:
+        latest = max(latest, file_stat.st_mtime)
+        latest_ns = max(latest_ns, file_stat.st_mtime_ns)
+        total_bytes += file_stat.st_size
+    return f'W/"pkg-{latest_ns}-{len(files)}-{total_bytes}"', latest
 
 
 def _etag_matches(header_value: str, etag: str) -> bool:
@@ -759,19 +1448,25 @@ def _etag_matches(header_value: str, etag: str) -> bool:
 
 def _conditional_html_response(request: Request, etag: str,
                                last_modified_ts: float, body: str) -> Response:
-    """返回渲染后的 HTML；若请求的 If-None-Match / If-Modified-Since 仍命中则
-    返回 304 Not Modified（O-26）。保持 ``Cache-Control: no-cache`` 语义——
-    客户端每次都 revalidate，未变的索引走廉价 304。"""
-    headers = {
-        "ETag": etag,
-        "Last-Modified": _http_date(last_modified_ts),
-        **_CACHE_HEADERS,
-    }
+    """返回渲染后的 HTML；条件命中时返回 304 Not Modified（O-26）。
+
+    R260 P2：存在 ``If-None-Match`` 时它是唯一判据——匹配 304、不匹配 200，
+    绝不回退 ``If-Modified-Since``（否则「同秒重建/空根索引」只要 IMS 较新就
+    会拿到旧 304）。只有完全没有 INM 时才看 IMS。空索引（last_modified_ts
+    <= 0）不发 ``Last-Modified: 1970``，并让 IMS 永不命中。保持
+    ``Cache-Control: no-cache`` 语义——客户端每次都 revalidate，未变走廉价
+    304。
+    """
+    headers = {"ETag": etag, **_CACHE_HEADERS}
+    if last_modified_ts > 0:
+        headers["Last-Modified"] = _http_date(last_modified_ts)
     inm = request.headers.get("if-none-match")
-    if inm and _etag_matches(inm, etag):
-        return Response(status_code=304, headers=headers)
+    if inm is not None:
+        if _etag_matches(inm, etag):
+            return Response(status_code=304, headers=headers)
+        return HTMLResponse(body, headers=headers)
     ims = request.headers.get("if-modified-since")
-    if ims:
+    if ims and last_modified_ts > 0:
         try:
             ims_dt = parsedate_to_datetime(ims)
             if ims_dt is not None and int(last_modified_ts) <= int(ims_dt.timestamp()):
@@ -938,6 +1633,8 @@ def package_index(package_name: str, request: Request, _user: str = Depends(veri
     for f in files:
         by_version.setdefault(_version_from_filename(f.name), []).append(f)
     rows = []
+    # R260 P2：body 的 stat 与 ETag 共用这一份快照；state 不再二次 glob。
+    file_stats: list[os.stat_result] = []
     for version in sorted(by_version, key=_version_sort_key):
         for f in sorted(by_version[version], key=lambda x: x.name):
             # P3-2（2026-10-26 审计）：glob 到 stat/读 sidecar 之间制品可能被
@@ -945,12 +1642,14 @@ def package_index(package_name: str, request: Request, _user: str = Depends(veri
             # _artifact_files 一致：该文件按不存在处理（正在被删除的索引短暂
             # 少一行，好过 pip 拿到 500）。
             try:
-                size = f.stat().st_size
+                file_stat = f.stat()
+                size = file_stat.st_size
                 mtime = datetime.fromtimestamp(
-                    f.stat().st_mtime, timezone.utc).strftime("%Y-%m-%d %H:%M")
+                    file_stat.st_mtime, timezone.utc).strftime("%Y-%m-%d %H:%M")
                 digest = artifact_sha256(f)
             except OSError:
                 continue
+            file_stats.append(file_stat)
             rows.append((
                 version,
                 f.name,
@@ -958,15 +1657,232 @@ def package_index(package_name: str, request: Request, _user: str = Depends(veri
                 _human_size(size),
                 mtime,
             ))
-    etag, last_modified = _package_listing_state(d)
+    etag, last_modified = _package_listing_state(
+        d, files=files, stats=file_stats)
     return _conditional_html_response(
         request, etag, last_modified,
         _render_package_index(package_name, rows, len(files), len(by_version)))
 
 
-@app.get("/packages/{package_name}/{filename}")
-def download_package(package_name: str, filename: str, request: Request,
-                     _user: str = Depends(verify_auth)):
+_HANDLE_SIMPLE_PARAMS = ("send", "send_header_only", "send_pathsend")
+_FILE_RESPONSE_INIT_KEYWORDS = ("path", "stat_result", "filename")
+
+
+def _parameters_without_self(func):
+    """``inspect.signature`` 参数列表，去掉惯例的 ``self``/``cls``。"""
+    parameters = list(inspect.signature(func).parameters.values())
+    if parameters and parameters[0].name in ("self", "cls"):
+        return parameters[1:]
+    return parameters
+
+
+def _required_arguments(parameters):
+    """没有默认值的必需参数（位置参数或 keyword-only 参数）。
+
+    ``KEYWORD_ONLY`` 且无默认值同样必须计入：例如
+    ``_handle_simple(..., *, audit)`` 或 ``_open_file(*, scope)`` 都会让
+    现有三类调用点（三个位置实参 / 无参 async with）直接 ``TypeError``。
+    """
+    return [
+        parameter for parameter in parameters
+        if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                              inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                              inspect.Parameter.KEYWORD_ONLY)
+        and parameter.default is inspect.Parameter.empty
+    ]
+
+
+def _is_async_generator_shape(member) -> bool:
+    """``@asynccontextmanager`` 会把 async generator 包成普通函数。
+
+    Starlette 1.10.0 的 ``FileResponse._open_file`` 正是这种形态：直接对
+    包装函数调 ``inspect.isasyncgenfunction`` 得到 False，必须看
+    ``__wrapped__`` 才能识别。
+    """
+    return inspect.isasyncgenfunction(member) or inspect.isasyncgenfunction(
+        getattr(member, "__wrapped__", None))
+
+
+def file_response_contract_problems(cls=FileResponse) -> list[str]:
+    """R258：返回 ``_OpenFileResponse`` 依赖的 Starlette 契约漂移清单。
+
+    纯函数：只读 ``cls`` 的属性与签名，返回问题描述（空列表 = 契约满足），
+    不抛异常、不修改类。``assert_file_response_contract`` 负责把清单变成
+    导入期 RuntimeError；测试可直接断言清单内容与点名项。
+
+    签名口径以 ``starlette==1.10.0`` 实测为准：
+    - ``FileResponse.__init__(self, path, ..., filename=None, stat_result=None, ...)``
+      的 ``path``/``stat_result``/``filename`` 均可按关键字传入；
+    - ``FileResponse._handle_simple(self, send, send_header_only, send_pathsend)``；
+    - ``FileResponse._open_file`` 是 ``@asynccontextmanager`` 包装的 async
+      generator（``__wrapped__`` 为 async generator function），且除 self 外
+      不能有必需参数（含 keyword-only 参数）。
+    """
+    problems: list[str] = []
+
+    open_file = getattr(cls, "_open_file", None)
+    if open_file is None or not callable(open_file):
+        problems.append("_open_file 缺失或不可调用")
+    else:
+        try:
+            open_file_parameters = _parameters_without_self(open_file)
+        except (TypeError, ValueError):
+            problems.append(
+                "_open_file 签名不可检视，无法确认 async context manager 形态")
+        else:
+            required = _required_arguments(open_file_parameters)
+            if required:
+                problems.append(
+                    "_open_file 含必需参数 "
+                    f"({', '.join(p.name for p in required)})；"
+                    "应为无参 async context manager/async generator")
+            if not _is_async_generator_shape(open_file):
+                problems.append(
+                    "_open_file 不是异步生成器形态（应为 "
+                    "@asynccontextmanager async def ... yield 或 async generator function）")
+
+    handle_simple = getattr(cls, "_handle_simple", None)
+    if handle_simple is None or not callable(handle_simple):
+        problems.append("_handle_simple 缺失或不可调用")
+    else:
+        try:
+            handle_simple_parameters = _parameters_without_self(handle_simple)
+        except (TypeError, ValueError):
+            problems.append(
+                "_handle_simple 签名不可检视，无法确认 "
+                "(send, send_header_only, send_pathsend) 三个位置参数")
+        else:
+            positional = [
+                parameter for parameter in handle_simple_parameters
+                if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                      inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            required = _required_arguments(handle_simple_parameters)
+            extra_required = [
+                p.name for p in required if p.name not in _HANDLE_SIMPLE_PARAMS
+            ]
+            if (tuple(p.name for p in positional[:3]) != _HANDLE_SIMPLE_PARAMS
+                    or extra_required):
+                problems.append(
+                    "_handle_simple 参数应为 "
+                    "(send, send_header_only, send_pathsend) 三个位置参数，"
+                    f"实际为 {inspect.signature(handle_simple)}"
+                    + (f"；存在额外必需参数 ({', '.join(extra_required)})"
+                       if extra_required else ""))
+
+    try:
+        init_parameters = inspect.signature(cls.__init__).parameters
+    except (TypeError, ValueError):
+        problems.append(
+            "__init__ 签名不可检视，无法确认 path/stat_result/filename 参数")
+    else:
+        for name in _FILE_RESPONSE_INIT_KEYWORDS:
+            parameter = init_parameters.get(name)
+            if parameter is None:
+                problems.append(f"__init__ 缺少 {name} 参数")
+            elif parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
+                problems.append(
+                    f"__init__ 的 {name} 只能按位置传入（本实现按关键字调用）")
+    return problems
+
+
+def assert_file_response_contract(cls=FileResponse) -> None:
+    """R257/R258：导入期校验 ``_OpenFileResponse`` 依赖的 Starlette 私有契约。
+
+    ``_OpenFileResponse`` 覆盖了 ``FileResponse._open_file`` /
+    ``_handle_simple``，并在构造时按关键字向基类传 ``path`` /
+    ``stat_result`` / ``filename``；其中 ``_open_file`` / ``_handle_simple`` /
+    ``stat_result`` 不是 Starlette 的公共 API。requirements.txt 虽精确 pin
+    ``starlette==1.10.0``，但镜像替换或绕过
+    requirements 的升级只会在请求期表现为 500（甚至只在并发删除/Range/HEAD
+    等分支上出现）。这里在导入（uvicorn 启动即导入 main）时 fail-fast，把
+    契约漂移挡在进程启动之前。
+
+    只检查**基类**（默认 ``FileResponse``）。测试通过传入 fake 类制造结构红，
+    不 monkeypatch 全局 Starlette 类，避免污染其它用例。
+    """
+    problems = file_response_contract_problems(cls)
+    if problems:
+        raise RuntimeError(
+            "Starlette FileResponse 内部契约变更，需回归 registry 下载面或升级实现："
+            f"{cls.__module__}.{cls.__qualname__} " + "；".join(problems)
+            + "。requirements.txt 固定 starlette==1.10.0，请对照 "
+              "apps/registry-pypi/main.py 的 _OpenFileResponse 覆盖点回归下载面。"
+        )
+
+
+class _OpenFileResponse(FileResponse):
+    """FileResponse 读取**已打开**文件对象的单快照版本（R254）。
+
+    背景：Starlette 1.10.0 的 ``FileResponse`` 只接受路径（responses.py:305
+    的 ``path: str | os.PathLike``）。构造后若 ``stat_result`` 缺失，``__call__``
+    会再次 ``os.stat(self.path)``（:353-358），``_open_file`` 又
+    ``anyio.open_file(self.path)``（:417-424）；handler 里 ``f.stat()`` 成功
+    后、响应真正 open 之前若制品被并发 delete，第二次 stat/open 会抛
+    ``FileNotFoundError`` → Starlette 包成 ``RuntimeError`` → 500。实测
+    ``FileResponse(open(...))`` 直接 ``TypeError``（expected str, bytes or
+    os.PathLike object, not BufferedReader）。
+
+    本类保留基类的 Range/ETag/Last-Modified/HEAD/Content-Disposition 逻辑：
+    - 用调用方的 ``os.fstat`` 快照填 ``stat_result``，基类不再 stat 路径；
+    - 覆盖 ``_open_file()``，只包装/消费已打开的 fd，绝不按路径重开；
+    - 覆盖 ``_handle_simple()`` 强制关闭 path send——否则 ASGI 服务器若声明
+      ``http.response.pathsend`` 扩展，基类会在发送时按 ``self.path`` 重新
+      打开，快照失效；
+    - ``__call__`` 的 finally 兜底关闭 fd（HEAD 或异常路径不会进入
+      ``_open_file``）。
+    """
+
+    def __init__(self, file_obj, *, path, stat_result=None, filename=None,
+                 **kwargs):
+        self._file_obj = file_obj
+        super().__init__(
+            path=str(path),
+            stat_result=(
+                os.fstat(file_obj.fileno()) if stat_result is None else stat_result
+            ),
+            filename=filename,
+            **kwargs,
+        )
+
+    @asynccontextmanager
+    async def _open_file(self):
+        file_obj = self._file_obj
+        self._file_obj = None
+        try:
+            async_file = anyio.wrap_file(file_obj)
+        except BaseException:
+            file_obj.close()
+            raise
+        try:
+            yield async_file
+        finally:
+            with anyio.CancelScope(shield=True):
+                await async_file.aclose()
+
+    async def _handle_simple(self, send, send_header_only, send_pathsend):
+        # pathsend 会在发送阶段按 self.path 重新 open；必须走 fd 流式路径。
+        await super()._handle_simple(send, send_header_only, False)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            file_obj = self._file_obj
+            self._file_obj = None
+            if file_obj is not None:
+                file_obj.close()
+
+
+# R257：导入期 fail-fast。uvicorn 启动时先导入 main，契约漂移会在这里直接
+# 让进程起不来；不能等到首个下载请求才暴露（镜像/绕过 requirements 的升级
+# 不受 requirements pin 约束）。测试中导入 main 同样会执行本行。
+assert_file_response_contract()
+
+
+def _serve_download(package_name: str, filename: str, request: Request,
+                    _user: str) -> Response:
+    """GET/HEAD 共用的下载实现（鉴权已由路由依赖完成）。"""
     # S9: path-traversal guard — reject filenames that escape the package directory
     safe_name = normalize(package_name)
     # NETOPT-5⑥: 包目录名同样过 is_safe_package_name——文件名侧的目录分量
@@ -995,35 +1911,81 @@ def download_package(package_name: str, filename: str, request: Request,
                      reason="invalid_filename")
         raise HTTPException(status_code=404, detail="File not found")
     f = PACKAGES_DIR / safe_name / safe_filename
-    # P3-2：exists/is_file 与 FileResponse 的 open 之间制品可能被并发删除——
-    # 显式 stat 一次（404），否则缺失的文件会让 FileResponse 内部抛 RuntimeError
-    # 逃逸成 500。顺手把 size 带给审计。
+    # R254：单次 open 快照。此前是 f.stat() → FileResponse(path)：FileResponse
+    # 在响应阶段会按路径二次 stat/open，两步之间被并发 delete 时 Starlette 抛
+    # RuntimeError 逃逸成 500。现在只 open 一次，响应从同一 fd 读取——路径被
+    # 删除后已打开的文件仍能完整读完（POSIX unlink 语义），stat→open 的 500
+    # 窗口消失。O_NONBLOCK 只用于防止包目录里出现 FIFO 时 open 永久阻塞；
+    # fstat 后立即按非普通文件拒绝（与旧 f.is_file() 同一语义）。
     try:
-        size = f.stat().st_size
-    except OSError:
+        fd = os.open(f, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except (OSError, ValueError):
         # REG-AUDIT-1：并发删除 / 存储异常导致的 404 也必须留痕，否则
         # 「下载失败」在审计面与「没人下载过」无法区分。
         _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="failure",
                      user=_user, package=safe_name, filename=safe_filename,
                      reason="not_found")
         raise HTTPException(status_code=404, detail="File not found")
-    if not f.is_file():
-        # REG-AUDIT-1：stat 成功但不是普通文件（目录/设备等）——与「不存在」
-        # 同一对外语义（404），审计侧同样按 not_found 记。
+    try:
+        stat_result = os.fstat(fd)
+    except OSError:
+        os.close(fd)
         _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="failure",
                      user=_user, package=safe_name, filename=safe_filename,
                      reason="not_found")
         raise HTTPException(status_code=404, detail="File not found")
+    if not stat.S_ISREG(stat_result.st_mode):
+        # REG-AUDIT-1：open 成功但不是普通文件（目录/设备/FIFO 等）——与
+        # 「不存在」同一对外语义（404），审计侧同样按 not_found 记。
+        # 必须在 fdopen 之前判：fd 指向目录时 os.fdopen 会抛
+        # IsADirectoryError（fdopen 不在上面的 fstat 守卫里，会变成 500）。
+        os.close(fd)
+        _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="failure",
+                     user=_user, package=safe_name, filename=safe_filename,
+                     reason="not_found")
+        raise HTTPException(status_code=404, detail="File not found")
+    try:
+        file_obj = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    size = stat_result.st_size
     # P2-2（2026-10-26 审计）：下载是私有制品外泄的主路径，直连 8003 时
-    # admin-api 完全看不见——FileResponse 前落 best-effort 审计（谁、取了
-    # 哪个包的哪个文件、多大）。下载是高频面：_audit_event 内部 try/except
-    # 兜底，审计写入失败绝不影响下载本身；行开销 = 一行 JSON 到 stderr，
-    # 内网低频可接受。若未来需要压量，降级形态是「只记失败 + 成功按请求
-    # 采样」（登记，不做——审计的第一性质是「不能丢」）。
-    _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="success",
-                 user=_user, package=safe_name, filename=safe_filename,
-                 size=size)
-    return FileResponse(str(f))
+    # admin-api 完全看不见——响应前落 best-effort 审计（谁、取了哪个包的
+    # 哪个文件、多大）。下载是高频面：_audit_event 内部 try/except 兜底，
+    # 审计写入失败绝不影响下载本身；行开销 = 一行 JSON 到 stderr，内网低频
+    # 可接受。若未来需要压量，降级形态是「只记失败 + 成功按请求采样」（登记，
+    # 不做——审计的第一性质是「不能丢」）。
+    #
+    # HEAD 不落 success：它只取元数据、不传输制品字节，把 HEAD 记成下载会让
+    # 下载量/次数虚增；失败路径（404 等）仍按上面既有稳定码留痕。
+    if request.method != "HEAD":
+        _audit_event(request, action=AUDIT_ACTION_DOWNLOAD, result="success",
+                     user=_user, package=safe_name, filename=safe_filename,
+                     size=size)
+    try:
+        return _OpenFileResponse(
+            file_obj, path=f, filename=safe_filename,
+            stat_result=stat_result)
+    except BaseException:
+        file_obj.close()
+        raise
+
+
+# GET/HEAD 共用 _serve_download：鉴权、路径闸、404 语义完全一致；HEAD 的 body
+# 由 FileResponse 的 send_header_only 分支保证为空。成功下载审计只记 GET——
+# HEAD 是探测/元数据请求，不传输制品字节，记成功会让「下载次数」虚增。
+@app.get("/packages/{package_name}/{filename}")
+def download_package(package_name: str, filename: str, request: Request,
+                     _user: str = Depends(verify_auth)) -> Response:
+    return _serve_download(package_name, filename, request, _user)
+
+
+@app.head("/packages/{package_name}/{filename}")
+def download_package_head(package_name: str, filename: str, request: Request,
+                          _user: str = Depends(verify_auth)) -> Response:
+    """HEAD：同 GET 的鉴权/404/响应头语义，无 body；不落下载成功审计。"""
+    return _serve_download(package_name, filename, request, _user)
 
 
 @app.delete("/admin/packages/{package_name}")
@@ -1072,29 +2034,37 @@ def delete_package(package_name: str, request: Request,
             total_bytes += f.stat().st_size
         except OSError:
             pass
-    try:
-        shutil.rmtree(d)
-    except FileNotFoundError:
-        # P3-2：并发删除竞态——exists 预检后另一请求已整包删完。目录确已
-        # 不存在 → 与上方 404 预检同语义（幂等 404）；目录仍在 → 属部分删除
-        # （rmtree 中途子项消失/并发上传重建了目录），按 storage_error 落 500。
-        if d.exists():
+    # R247: 删除换代同样要持锁——否则 rmtree 能切进 artifact_sha256 的
+    # 「CAS 复核通过 → sidecar 落位」窗口，把旧代哈希写进新代 sidecar。
+    # 整包删除按路径排序（_artifact_files 已 sorted）拿齐包内每个制品的
+    # per-artifact 锁，锁序固定，避免两个并发 delete 互相持锁等待。
+    # 锁文件在包根、不在被删目录内，rmtree 不会让锁 inode 漂移。
+    with ExitStack() as locks:
+        for f in artifacts:
+            locks.enter_context(_sidecar_lock(sidecar_path(f)))
+        try:
+            shutil.rmtree(d)
+        except FileNotFoundError:
+            # P3-2：并发删除竞态——exists 预检后另一请求已整包删完。目录确已
+            # 不存在 → 与上方 404 预检同语义（幂等 404）；目录仍在 → 属部分删除
+            # （rmtree 中途子项消失/并发上传重建了目录），按 storage_error 落 500。
+            if d.exists():
+                _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
+                             user=_user, package=normalized,
+                             artifact_count=len(artifacts), size=total_bytes,
+                             reason="storage_error")
+                raise
+            _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
+                         user=_user, package=normalized, reason="not_found")
+            raise HTTPException(status_code=404, detail="Package not found")
+        except OSError:
+            # 非预期存储故障（权限/EBUSY……）：落 storage_error 审计后原样抛给
+            # 框架（对外 500，不额外泄露内部路径）——与上传面 storage_error 同形。
             _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
                          user=_user, package=normalized,
                          artifact_count=len(artifacts), size=total_bytes,
                          reason="storage_error")
             raise
-        _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
-                     user=_user, package=normalized, reason="not_found")
-        raise HTTPException(status_code=404, detail="Package not found")
-    except OSError:
-        # 非预期存储故障（权限/EBUSY……）：落 storage_error 审计后原样抛给
-        # 框架（对外 500，不额外泄露内部路径）——与上传面 storage_error 同形。
-        _audit_event(request, action=AUDIT_ACTION_DELETE, result="failure",
-                     user=_user, package=normalized,
-                     artifact_count=len(artifacts), size=total_bytes,
-                     reason="storage_error")
-        raise
     _audit_event(request, action=AUDIT_ACTION_DELETE, result="success",
                  user=_user, package=normalized, artifact_count=len(artifacts),
                  size=total_bytes)
@@ -1146,13 +2116,48 @@ async def upload_package_alt(
     return await _store_upload(request, _user, content, name, version)
 
 
-def _rollback_published_artifact(dest: Path) -> None:
+def _rollback_identity(s: os.stat_result) -> tuple[int, int, int, int]:
+    """回滚用的发布指纹：``(dev, ino, size, mtime_ns)``——**rename 稳定、换代必变**。
+
+    这里的快照来自 tmp 文件的 ``fstat``，随后 ``os.replace(tmp, dest)`` 才让它
+    成为 dest。rename 保留 inode 与 mtime，但**会更新 ctime**，所以不能用
+    ``_identity``（ctime 版）。只比 ``(dev, ino)`` 在 inode 号被复用的文件系统
+    （ext4/overlayfs 的 unlink+同名重建）上会把「并发重传的新制品」误判成
+    「自己刚发布的那个」，从而删掉对方已成功的上传（R260 要消除的形态）。
+    补 size 与 mtime_ns：新上传的字节数与写入时刻几乎必然不同。
+    """
+    return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns)
+
+
+def _rollback_published_artifact(
+        dest: Path, published_stat: os.stat_result) -> None:
     """P2-4 恢复路径：sidecar 落位失败时撤下刚发布的制品（best-effort）。
+
+    R260：不能按路径盲删。并发 delete 可能已把本上传的包目录清掉，随后
+    另一上传以同名重建并成功发布——此时 ``dest`` 是**新上传的制品**，盲删
+    会把对方已返回 200 的成果静默回滚（只留下它的 sidecar 孤儿）。调用方
+    传入发布时 ``tmp`` 的 fstat 快照；只有 dest 仍指向同一 inode 才 unlink。
+
+    R261（反证/说明）：``published_stat`` 曾带 ``= None`` 默认值，任何未来
+    新调用方漏传即静默退回「按路径盲删」——正是 R260 要消除的并发误删风险。
+    改为必填后漏传直接 ``TypeError``，不可能无声退化；两个现有调用点
+    （sidecar link 失败 / os.replace 失败分支）均已显式传入 fstat 快照。
+    显式传 ``None`` 仍是盲删路径（测试有反证），但不再是「漏传即中招」。
 
     unlink 不占用新数据块，ENOSPC 场景下几乎必然成功；若它也失败（极少），
     残留的制品没有 sidecar——下载/索引侧 artifact_sha256 的懒回填会在下次
     访问时补上哈希，一致性最终收敛。完整恢复路径见 README「故障恢复」。
     """
+    if published_stat is not None:
+        try:
+            current = dest.stat()
+        except OSError:
+            return
+        if _rollback_identity(current) != _rollback_identity(published_stat):
+            logger.warning(
+                "skip artifact rollback: destination was replaced by a "
+                "concurrent upload")
+            return
     try:
         dest.unlink(missing_ok=True)
     except OSError:
@@ -1227,8 +2232,11 @@ async def _store_upload(
             warning = "wheel_dist_name_mismatch"
     # R90-A1: 记下包目录是不是本次新建的——失败清理只删自己新建的空目录
     # （见函数末尾 finally），已发布的包一律不动。
-    created_dir = not (PACKAGES_DIR / normalized).is_dir()
-    d = pkg_dir(name)
+    # R260: created_dir 判定、pkg_dir 与两个 mkstemp 必须在同一临界区：
+    # 旧实现里并发上传 B 可能刚通过「目录已存在」预检、尚未创建临时文件，
+    # 上传 A 的失败 finally 就把空目录 rmdir——B 的 mkstemp ENOENT -> 500。
+    created_dir = False
+    d = PACKAGES_DIR / normalized
     dest = d / filename
 
     # N21 + memory control: stream the upload to a unique temp file in the
@@ -1249,16 +2257,28 @@ async def _store_upload(
     sha = None
     tmp: Path | None = None
     sidecar_tmp: Path | None = None
+    published_fd: int | None = None
+    published_stat: os.stat_result | None = None
     try:
-        # 先建 sidecar tmp 并立即关 fd（mkstemp 失败时不留任何打开的句柄）；
-        # 制品 tmp 的 fd 随后由 os.fdopen 接管。两个 tmp 的创建都在审计面内。
-        sc_fd, sc_tmp_name = tempfile.mkstemp(
-            dir=d, prefix=filename + SIDECAR_SUFFIX + ".", suffix=UPLOAD_SUFFIX)
-        os.close(sc_fd)
-        sidecar_tmp = Path(sc_tmp_name)
-        fd, tmp_name = tempfile.mkstemp(
-            dir=d, prefix=filename + ".", suffix=UPLOAD_SUFFIX)
-        tmp = Path(tmp_name)
+        # R260: 目录判定+创建+两个 mkstemp 是同一「建目录事务」。与 finally
+        # 的 rmdir 同一把锁互斥，才能保证另一并发上传要么看到已存在目录，
+        # 要么在自己的临界区里重建（不会拿到一个刚被 rmdir 的路径）。
+        with _upload_setup_lock:
+            created_dir = not d.is_dir()
+            d = pkg_dir(name)
+            dest = d / filename
+            # 先建 sidecar tmp 并立即关 fd（mkstemp 失败时不留任何打开的句柄）；
+            # 制品 tmp 的 fd 随后由 os.fdopen 接管。两个 tmp 的创建都在审计面内。
+            sc_fd, sc_tmp_name = tempfile.mkstemp(
+                dir=d, prefix=filename + SIDECAR_SUFFIX + ".",
+                suffix=UPLOAD_SUFFIX)
+            os.close(sc_fd)
+            sidecar_tmp = Path(sc_tmp_name)
+            _register_active_upload(sidecar_tmp)
+            fd, tmp_name = tempfile.mkstemp(
+                dir=d, prefix=filename + ".", suffix=UPLOAD_SUFFIX)
+            tmp = Path(tmp_name)
+            _register_active_upload(tmp)
         h = hashlib.sha256()
         with os.fdopen(fd, "wb") as out:
             while True:
@@ -1282,6 +2302,11 @@ async def _store_upload(
         # write_text，磁盘写满时得到「500 但制品已发布」的语义劈叉）。
         sidecar_tmp.write_text(sha)
 
+        # R260: 留一个只读 fd 钉住本次发布的 inode 身份。回滚只能在 dest
+        # 仍是这个 inode 时执行；fd 同时防止 inode 在回滚前被系统复用。
+        published_fd = os.open(tmp, os.O_RDONLY)
+        published_stat = os.fstat(published_fd)
+
         # N30 (R8): atomic check-and-set via os.link replaces the old
         # dest.exists() pre-check + os.replace, which raced: two concurrent
         # uploads (multi-worker/multi-process deployments) could both pass
@@ -1293,34 +2318,62 @@ async def _store_upload(
         # -> 409. (POSIX hard link; tmp lives in the same directory, hence
         # the same filesystem. Deployment target is Linux — Windows clients
         # without hard-link support are not a concern here.)
-        try:
-            os.link(tmp, dest)
-        except FileExistsError:
-            existing = artifact_sha256(dest)
-            if existing == sha:
-                # Idempotent re-upload (twine retry / CI double-run): same
-                # bytes -> 200, original artifact untouched.
-                audit_upload(request, user=user, result="success", package=name,
-                             version=version, filename=filename, size=total,
-                             sha256=sha, unchanged=True, warning=warning)
-                return {"message": f"Uploaded {filename} (unchanged)",
-                        "package": name, "version": version, "unchanged": True}
-            reject(409, (f"Artifact {filename} already exists with a different "
-                         f"sha256 ({existing} != {sha}); overwriting published "
-                         f"packages is not allowed"),
-                   "conflict", size=total, sha256=sha)
+        # R247: 换代三段（制品 CAS link → sidecar 落位 → 失败回滚）与
+        # artifact_sha256 自愈、delete_package 共用同一把 per-artifact 锁，
+        # 覆盖「CAS/复核通过 → sidecar 真正落位」之间的换代窗口。临界区内
+        # 没有 await（body 已在锁外流式读完），不会阻塞事件循环；同 sha 重传
+        # 的 artifact_sha256 由 _sidecar_lock 的同线程重入承接，不会自锁。
+        with _sidecar_lock(sidecar_path(dest)):
+            try:
+                try:
+                    os.link(tmp, dest)
+                except FileExistsError:
+                    existing = artifact_sha256(dest)
+                    if existing == sha:
+                        # Idempotent re-upload (twine retry / CI double-run): same
+                        # bytes -> 200, original artifact untouched.
+                        audit_upload(request, user=user, result="success", package=name,
+                                     version=version, filename=filename, size=total,
+                                     sha256=sha, unchanged=True, warning=warning)
+                        return {"message": f"Uploaded {filename} (unchanged)",
+                                "package": name, "version": version, "unchanged": True}
+                    reject(409, (f"Artifact {filename} already exists with a different "
+                                 f"sha256 ({existing} != {sha}); overwriting published "
+                                 f"packages is not allowed"),
+                           "conflict", size=total, sha256=sha)
 
-        try:
-            os.link(sidecar_tmp, sidecar_path(dest))
-        except FileExistsError:
-            # 制品是本次 CAS 新建的：同名 sidecar 只可能是旧失败轮残留或懒
-            # 回填的过期内容——os.replace 原子矫正（sidecar 是派生数据，制品
-            # 才是权威；replace 是 rename，不新增数据块，无 ENOSPC 面）。
-            os.replace(sidecar_tmp, sidecar_path(dest))
-        except OSError:
-            # ENOSPC/权限等：撤下刚发布的制品再抛——保证「500 必然未发布」。
-            _rollback_published_artifact(dest)
-            raise
+                try:
+                    os.link(sidecar_tmp, sidecar_path(dest))
+                except FileExistsError:
+                    # 制品是本次 CAS 新建的：同名 sidecar 只可能是旧失败轮残留或懒
+                    # 回填的过期内容——os.replace 原子矫正（sidecar 是派生数据，制品
+                    # 才是权威；replace 是 rename，不新增数据块，无 ENOSPC 面）。
+                    try:
+                        os.replace(sidecar_tmp, sidecar_path(dest))
+                    except OSError:
+                        # R253：rename 同样会失败（EACCES/EROFS/EIO/挂载点消失）。
+                        # 此前这个异常从 except 分支里直接逃到外层：制品**已发布**却返回
+                        # 500，且残留的旧 sidecar 会被索引当成新制品的哈希——`_HEX64`
+                        # 合法就永不重算（artifact_sha256 只对缺失/非法内容做懒回填），
+                        # 于是 pip 对该制品永远 hash mismatch。与 sidecar link 失败同一
+                        # 恢复路径：撤下制品再抛，保住「500 ⇒ 未发布」（README P2-4）。
+                        _rollback_published_artifact(dest, published_stat)
+                        raise
+                except OSError:
+                    # ENOSPC/权限等：撤下刚发布的制品再抛——保证「500 必然未发布」。
+                    _rollback_published_artifact(dest, published_stat)
+                    raise
+            finally:
+                # R247: 临时文件清理必须在锁**释放前**完成。否则排在锁上的
+                # delete 一拿到锁就 rmtree 包目录，会与本清理的 unlink 竞争
+                # （rmtree 枚举到已被删的条目 → FileNotFoundError → 500）。
+                # 外层 finally 的同款清理是幂等的，重复调用无副作用。
+                if tmp is not None:
+                    _unregister_active_upload(tmp)
+                    tmp.unlink(missing_ok=True)
+                if sidecar_tmp is not None:
+                    _unregister_active_upload(sidecar_tmp)
+                    sidecar_tmp.unlink(missing_ok=True)
     except HTTPException:
         raise  # reject() 已落过 failure 审计，不重复记
     except Exception as exc:
@@ -1332,20 +2385,30 @@ async def _store_upload(
         logger.error("upload failed while storing artifact (%s)", type(exc).__name__)
         raise
     finally:
+        if published_fd is not None:
+            try:
+                os.close(published_fd)
+            except OSError:
+                pass
         if tmp is not None:
+            _unregister_active_upload(tmp)
             tmp.unlink(missing_ok=True)  # no-op after a successful os.link
         if sidecar_tmp is not None:
+            _unregister_active_upload(sidecar_tmp)
             sidecar_tmp.unlink(missing_ok=True)  # P2-4: sidecar tmp 同样清理
         # R90-A1: 失败路径不留「幻影包」——pkg_dir 在流式累计闸之前就 mkdir，
         # 413/异常之后空目录会永久留在盘上并出现在根索引与包索引里（脏数据，
         # 同时也是「某个包名被尝试过」的枚举面）。只删本次新建且仍为空的目录：
         # rmdir 对非空目录抛 OSError（已发布的包自然保住），并发第二发的临时
         # 文件也让 rmdir 失败——两者都按「不删」处理。
+        # R260: rmdir 与建目录事务互斥；否则会删掉另一上传「已通过存在性
+        # 预检、但还没有创建临时文件」的空目录。
         if created_dir:
-            try:
-                os.rmdir(d)
-            except OSError:
-                pass
+            with _upload_setup_lock:
+                try:
+                    os.rmdir(d)
+                except OSError:
+                    pass
 
     audit_upload(request, user=user, result="success", package=name,
                  version=version, filename=filename, size=total, sha256=sha,

@@ -157,6 +157,23 @@ const UNCLASSIFIED_BASELINE = new Set<string>([
   'WORKBENCH_CONVERT_NO_COMMIT',
   'WORKBENCH_CONVERT_CARD_DRIFT',
   'WORKBENCH_CONVERT_APPROVAL_NOT_CONSUMED',
+  // —— 2026-12-11（R347/R351/R353 员工工位域）────────────────────────
+  // 这 6 个码都是**员工域的状态闸**（400/403/409）：调用方「改入参 / 重登录 / 重试」
+  // 都不会让它变可执行，下一步是业务面的前置动作——
+  //  · EMPLOYEE_ARCHIVED_CANNOT_CREATE_VERSION / _CANNOT_PUBLISH：先取消归档该员工；
+  //  · EMPLOYEE_VERSION_NOT_DRAFT：先新建一个草稿版本；
+  //  · EMPLOYEE_NOT_PUBLISHED：先发布员工（同 SOP_NOT_PUBLISHED 先例）；
+  //  · EMPLOYEE_NO_EFFECTIVE_CAPABILITY：由管理员把能力 key 补进授权子集；
+  //  · EMPLOYEE_GRANT_NOT_ACTIVE：该授权本就不在生效态，没有「撤销」这一步可做。
+  // ⇒ 与 SOP_NOT_PUBLISHED / WORKBENCH_CONVERT_* 同口径入基线（未知码好过错建议）。
+  // 申请单域的两个 `_PENDING`（EMPLOYEE_GRANT_REQUEST_PENDING / MEMORY_PROMOTION_PENDING）
+  // 不在这里——它们是真正的状态冲突，已由 conflict 的 `_PENDING` 规则归类。
+  'EMPLOYEE_ARCHIVED_CANNOT_CREATE_VERSION',
+  'EMPLOYEE_ARCHIVED_CANNOT_PUBLISH',
+  'EMPLOYEE_GRANT_NOT_ACTIVE',
+  'EMPLOYEE_NOT_PUBLISHED',
+  'EMPLOYEE_NO_EFFECTIVE_CAPABILITY',
+  'EMPLOYEE_VERSION_NOT_DRAFT',
 ]);
 
 function loadCatalogCodes(): string[] {

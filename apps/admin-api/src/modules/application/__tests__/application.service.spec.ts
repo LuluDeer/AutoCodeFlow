@@ -824,6 +824,85 @@ describe("ApplicationService", () => {
     });
   });
 
+  // R260：删除应用 fan-out 的 unresolved 分支按 reason 分流文案——歧义不再
+  // 谎称"行不存在"；两种 reason 都 fail-closed（零 push / 零入队），审计可诊断。
+  describe("fan-out cleanup — unresolved reason split (R260)", () => {
+    const target = {
+      id: "dep-r260",
+      executorAddress: "10.255.255.251:8002",
+      executorId: null,
+    };
+
+    const install = (
+      reason: "executor-row-missing" | "executor-address-ambiguous",
+    ) => {
+      const cp = controlPlaneMocks();
+      (cp.resolveExecutorTransport as jest.Mock).mockResolvedValue({
+        mode: "unresolved",
+        executor: null,
+        reason,
+      });
+      const auditLog = jest.fn().mockResolvedValue(undefined);
+      (service as any).executorService = cp;
+      (service as any).audit = { log: auditLog };
+      (service as any).notificationService = null;
+      (axios.post as jest.Mock).mockClear();
+      return { cp, auditLog };
+    };
+
+    const lastFanoutError = (auditLog: jest.Mock): string => {
+      const calls = auditLog.mock.calls;
+      const payload = calls[calls.length - 1]?.[0];
+      return String(payload?.detail?.failedTargets?.[0]?.error ?? "");
+    };
+
+    it("R260-red: address-ambiguous 明确歧义、不谎称行不存在；零 push/入队", async () => {
+      const { cp, auditLog } = install("executor-address-ambiguous");
+      const warnSpy = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+      try {
+        await (service as any).fanOutAppRemovalToExecutors(
+          "app-r260",
+          "app-r260",
+          [target],
+          1,
+          "alice",
+        );
+        const error = lastFanoutError(auditLog);
+        expect(error).toContain("地址匹配多条执行器，无法确定清理目标");
+        expect(error).not.toContain("no longer exists");
+        expect(error).toContain(target.executorAddress);
+        expect(cp.resolveExecutorTransport).toHaveBeenCalledWith({
+          executorId: null,
+          address: target.executorAddress,
+        });
+        expect(cp.deliverControlCommand).not.toHaveBeenCalled();
+        expect(cp.enqueueExecutorCommand).not.toHaveBeenCalled();
+        expect(axios.post).not.toHaveBeenCalled();
+        const warnText = warnSpy.mock.calls.map((c) => String(c[0])).join("\n");
+        expect(warnText).toContain("executor-address-ambiguous");
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    it("R260: row-missing 保留原'行不存在'文案；零 push/入队", async () => {
+      const { cp, auditLog } = install("executor-row-missing");
+      await (service as any).fanOutAppRemovalToExecutors(
+        "app-r260",
+        "app-r260",
+        [target],
+        1,
+        "alice",
+      );
+      const error = lastFanoutError(auditLog);
+      expect(error).toContain("executor row (none) no longer exists");
+      expect(error).not.toContain("地址匹配多条");
+      expect(cp.deliverControlCommand).not.toHaveBeenCalled();
+      expect(cp.enqueueExecutorCommand).not.toHaveBeenCalled();
+      expect(axios.post).not.toHaveBeenCalled();
+    });
+  });
+
   describe("findByNameWithSecret", () => {
     it("returns null when app does not exist", async () => {
       // createQueryBuilder chain
@@ -1815,6 +1894,48 @@ describe("ApplicationService.remove — fanout audit + notify (DEEP-AUDIT B·4.3
       failed: 0,
     });
     expect(notifier.sendAll).not.toHaveBeenCalled();
+  });
+
+  // R261：真实 TypeORM remove() 会清空 generated uuid 主键（实体 id → undefined）。
+  // 旧实现在 repo.remove(app) 之后才用 app.id 扇出，导致 application.remove.fanout
+  // 审计 resourceId=null / detail.appId 缺失，无法按应用 ID 检索。单测此前未发现，
+  // 是因为 appRepo.remove 的 mock 没清空实体 id——这里显式模拟真实行为。
+  it("R261-red: repo.remove 清空实体主键后扇出审计仍带稳定 appId", async () => {
+    await assemble();
+    const app = appRow();
+    appRepo.findOne.mockResolvedValue(app);
+    deploymentRepo.find.mockResolvedValue([
+      { id: "dep-1", executorAddress: "exec-1:8100" },
+    ]);
+    // 模拟真实 TypeORM：remove() 就地清空主键（id → undefined）。findById
+    // 经 maskReadSurface 浅拷贝，故捕获真正传给 repo.remove 的那个实体来断言。
+    let removedEntity: Application | undefined;
+    appRepo.remove.mockImplementation(async (entity: Application) => {
+      removedEntity = entity;
+      (entity as any).id = undefined;
+      return entity;
+    });
+
+    await service.remove("app-1", {
+      id: 1,
+      role: UserRole.ADMIN,
+      username: "ops",
+    });
+
+    expect(removedEntity?.id).toBeUndefined(); // 前置确认：remove 确实清空了主键
+    const fanoutCall = audit.log.mock.calls.find(
+      (c) => c[0]?.action === "application.remove.fanout",
+    );
+    expect(fanoutCall).toBeDefined();
+    // 核心断言：扇出审计用 repo.remove 之前钉住的稳定 appId，而非被清空的实体 id。
+    expect(fanoutCall[0].resourceId).toBe("app-1");
+    expect(fanoutCall[0].detail).toMatchObject({ appId: "app-1" });
+    // application.delete 审计保持入参 id，name 快照不丢。
+    const deleteCall = audit.log.mock.calls.find(
+      (c) => c[0]?.action === "application.delete",
+    );
+    expect(deleteCall?.[0].resourceId).toBe("app-1");
+    expect(deleteCall?.[0].detail).toMatchObject({ name: "Demo" });
   });
 
   it("部分失败：失败台数与失败目标落审计，并发送 warning 通知", async () => {

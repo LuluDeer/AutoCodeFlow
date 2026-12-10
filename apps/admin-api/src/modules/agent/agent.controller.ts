@@ -28,6 +28,7 @@ import {
   ApiQuery,
   ApiOkResponse,
   ApiCreatedResponse,
+  ApiBody,
 } from "@nestjs/swagger";
 import { InjectQueue } from "@nestjs/bullmq";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -39,13 +40,36 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { UserRole } from "../users/entities/user.entity";
 import { AgentSessionService } from "./runtime/agent-session.service";
+import { AgentSessionReclaimService } from "./runtime/agent-session-reclaim.service";
 import { AgentBacklogService } from "./runtime/agent-backlog.service";
 import { AgentQueueStallService } from "./runtime/agent-queue-stall.service";
 import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
 import { AgentBudgetService } from "./runtime/agent-budget.service";
 import { AgentApprovalsService } from "./runtime/agent-approvals.service";
-import { computeApprovalPolicyFingerprint } from "./runtime/agent-approvals.service";
+import {
+  computeApprovalPolicyFingerprint,
+  classifyGrantPolicyState,
+  AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+  AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+} from "./runtime/agent-approvals.service";
+import {
+  normalizeRevokeReason,
+  readRevokeReason,
+} from "./runtime/agent-grant-revoke-reason";
+// R300-A：撤销结果回写通用 append-only 审计（best-effort，缺席/失败不影响撤销落库）。
+import { AuditService } from "../audit/audit.service";
+// R288-A：人工拒绝后回填 employee 审计终态（ModuleRef 惰性解析，best-effort）。
+import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
 import { ApprovalPhraseDto } from "./dto/approval-phrase.dto";
+import { AgentApprovalGrantDto } from "./dto/agent-approval-grant.dto";
+import { AgentSessionGrantDto } from "./dto/agent-session-grant.dto";
+import { AgentSessionGrantRevokeResponseDto } from "./dto/agent-session-grant-revoke.dto";
+import { AgentSessionGrantRevokeStaleResponseDto } from "./dto/agent-session-grant-revoke-stale.dto";
+import { AgentSessionGrantRevocationDto } from "./dto/agent-session-grant-revocation.dto";
+import {
+  AgentSessionGrantRevokeDto,
+  AgentSessionGrantRevokeStaleRequestDto,
+} from "./dto/agent-session-grant-revoke-reason.dto";
 import { parseApprovalPhrase } from "./runtime/approval-phrases";
 import {
   appendToolCallStatusChangedEvent,
@@ -60,6 +84,7 @@ import {
   type AgentSession,
   type AgentSessionKind,
 } from "./entities/agent-session.entity";
+import { AgentApproval } from "./entities/agent-approval.entity";
 import {
   IsIn,
   IsNotEmpty,
@@ -112,6 +137,12 @@ import { NorthStarMetricsService } from "./runtime/north-star-metrics.service";
 import { AgentNorthStarResponseDto } from "./dto/agent-north-star.dto";
 // N8：waiting_input 期 steer 意图的 inbox（本地 Map + 跨副本 Redis list）。
 import { SteerInboxService } from "./runtime/steer-inbox.service";
+// R292：同步策略快照只读面（R291 新增服务；本端点只做投影 + 同源指纹）。
+import {
+  AGENT_POLICY_KEYS,
+  AgentPolicySnapshotService,
+} from "./boundary/agent-policy-snapshot.service";
+import { AgentPolicySnapshotResponseDto } from "./dto/agent-policy-snapshot.dto";
 // ADR-045 发布结果可见性：审计/重试说明外提，避免 decideApproval 破体量棘轮。
 import { auditReleaseOutcome } from "./runtime/release-outcome.audit";
 // W1-S2：deny 后保守自动恢复（独立 collaborator，避免本棘轮文件增长）。
@@ -318,6 +349,35 @@ export class AgentController {
      */
     @Optional()
     private readonly eventStream?: AgentEventStreamService | null,
+    /**
+     * R283-C：running 且**无 live job 租约**时的有界接管（CAS running→pending）。
+     *
+     * ⚠️ 追加末尾且 `@Optional`（R202/R205/R207/R278/R308/R325/R327/N8 教训）：
+     * 既有 spec 用定位参数装配本 controller，插在中间会让它们整体错位。
+     * 单测缺席时 resume 对 running 维持既有 409 语义（resumePrecheck 不执行）。
+     */
+    @Optional()
+    private readonly reclaim?: AgentSessionReclaimService | null,
+    /**
+     * R292：审批策略同步快照读面。
+     *
+     * ⚠️ **同样追加在末尾且 `@Optional`**（R202/R205/R207/R278/R308/R325/R327/N8
+     * 教训）：既有 spec 用定位参数装配本 controller，插在中间会让它们整体错位。
+     * 生产装配里 provider 由 AgentModule 注册；缺席时端点显式抛
+     * `DEPENDENCY_UNAVAILABLE`（503），绝不回 200 空信封。
+     */
+    @Optional()
+    private readonly policySnapshot?: AgentPolicySnapshotService | null,
+    /**
+     * R300-A：通用审计写入口（撤销会话级免审授权落 `audit_logs`）。
+     *
+     * ⚠️ **必须继续追加在构造器末尾且 `@Optional`**（R202/R205/R207/R278/R308/R325/
+     * R327/N8/R283-C/R292 多次教训）：既有 20+ spec 用**定位参数**装配本 controller，
+     * 插在中间会让它们整体错位。生产里 Nest 由 AgentModule 注入 AuditService；
+     * 单测缺席时撤销仍 2xx，只是不写审计（best-effort，审计失败不回滚撤销）。
+     */
+    @Optional()
+    private readonly audit?: AuditService | null,
   ) {}
 
   /**
@@ -352,6 +412,42 @@ export class AgentController {
       // 缺键（CONFIG_ITEM_NOT_FOUND）或读异常 → env 兜底。
       return { cronEnabled: fallback, source: "environment", cron };
     }
+  }
+
+  /**
+   * R292：审批策略同步快照只读面（ADMIN-only，类级 JwtAuthGuard + RolesGuard
+   * 已覆盖；方法级再显式标一次 ADMIN，与 decideApprovalByPhrase 同写法）。
+   *
+   * 只读投影 R291 的 `AgentPolicySnapshotService.getSnapshot()`：只回布尔/枚举/
+   * 指纹，**不回原始 DB 行值与任何密钥**。指纹复用
+   * `computeApprovalPolicyFingerprint`，与 boundary / tool-executor / inbox
+   * 日志同源——读不到服务时显式 503，绝不回 200 空信封。
+   */
+  @Get("policy/snapshot")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "读取当前审批策略快照（布尔开关 + 同源策略指纹）",
+  })
+  @ApiOkResponse({ type: AgentPolicySnapshotResponseDto })
+  async getPolicySnapshot(): Promise<AgentPolicySnapshotResponseDto> {
+    if (!this.policySnapshot) {
+      // ⚠️ 服务缺席 ⇒ 显式报不可用。回空快照会让运维以为「策略默认关闭」，
+      // 事实是「读不到」——与 inbox 缺席 503 同一契约（不伪装成好结果）。
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    const snapshot = this.policySnapshot.getSnapshot();
+    const fingerprint = computeApprovalPolicyFingerprint({
+      ...snapshot.policy,
+      executableSourceGate: snapshot.executableSourceGate,
+    });
+    return {
+      policy: { ...snapshot.policy },
+      executableSourceGate: snapshot.executableSourceGate,
+      source: snapshot.source,
+      refreshedAt: snapshot.refreshedAt.toISOString(),
+      fingerprint,
+      keys: Object.values(AGENT_POLICY_KEYS),
+    };
   }
 
   /** 定时环境巡检开关写面（ADMIN-only）；upsert 内部落历史 + 审计 + 缓存失效。 */
@@ -603,7 +699,9 @@ export class AgentController {
     ]);
     return {
       exportedAt: new Date().toISOString(),
-      session,
+      // R-RL-01 的同一投影：reviewKey 是服务端去重键（实体头注明确「不进 DTO/
+      // 前端」），导出是自包含 JSON、同样属于读面——漏在这里会让它随导出出网。
+      session: toSessionReadView(session),
       steps,
       toolCalls,
       approvals,
@@ -654,7 +752,7 @@ export class AgentController {
    */
   @Post("sessions/:id/resume")
   @ApiOperation({ summary: "恢复挂起/失败的 Agent 会话" })
-  // 终态会话 soft-fail {ok:false,reason}（200）；running 才 409（B-8）。
+  // 终态会话 soft-fail {ok:false,reason}（200）；running 仅在有 live job 时 409（R283-C）。
   @ApiCreatedResponse({ type: AgentSessionResumeResponseDto })
   async resume(@Param("id") id: string) {
     const session = await this.sessions.requireById(id);
@@ -668,9 +766,13 @@ export class AgentController {
       };
     }
 
-    // 已有 worker 持有执行权；409 让前端如实提示（resumable 列表同步排除 running）。
+    // R283-C：running 不再等于「绝不允许恢复」——有活跃 job 租约才 409；
+    // 无 live job（job 已丢失/终止）时 CAS running→pending，继续走既有 resume
+    // 入队路径。CAS 0 行（状态已被并发写者改走）返回软失败让前端刷新。
     if (session.status === "running") {
-      throw new AppError("AGENT_SESSION_ALREADY_RUNNING");
+      const precheck = await this.reclaim?.resumePrecheck(session);
+      if (precheck) return precheck;
+      if (!this.reclaim) throw new AppError("AGENT_SESSION_ALREADY_RUNNING");
     }
 
     // A1 执行侧闭环（实施轮 #14）：还有 pending 审批单时不允许绕过审批直接
@@ -811,6 +913,19 @@ export class AgentController {
       if (settled > 0) {
         await this.emitToolCallSettledEvents(sessionId, approvalKey);
       }
+      // R288-A：人工拒绝的审计终态回填。ModuleRef 缺席或回填失败都只 warn，
+      // 不改变 deny 的既有处置/恢复语义（幂等条件 result_status IS NULL）。
+      try {
+        const evaluator = this.moduleRef?.get(EmployeeEvaluationService, {
+          strict: false,
+        });
+        await evaluator?.backfillByApprovalKey(approvalKey, "rejected");
+      } catch (err: unknown) {
+        this.logger.warn(
+          `employee audit backfill skipped: approval=${approvalKey} ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
       // W1-S2：deny 后保守自动恢复——仅 waiting_input 且无其它 pending 单时入队，
       // 判定体在独立 collaborator（避免本棘轮文件增长）；异常不再吞成 false，
       // reason 由 decideApproval 透出为 `resumeReason`。
@@ -849,6 +964,11 @@ export class AgentController {
     approvalKey: string,
     decision: "granted" | "denied",
     user: AuthUser,
+    /**
+     * R295：批准作用域。`"once"` = 仅本次、不派生会话级免审；缺省/`"session"`
+     * = 派生（与改造前逐字等价）。deny 路径忽略本参数（deny 永不派生）。
+     */
+    grantScope?: "once" | "session",
   ) {
     const session = await this.sessions.requireById(sessionId);
     const approval = await this.approvals.findByKey(approvalKey);
@@ -871,8 +991,16 @@ export class AgentController {
       );
     }
     // 条件写（pending → granted/denied）：并发处置撞上时后到者收 409。
-    // prettier-ignore
-    const row = await this.approvals.decide(approvalKey, decision, user.username);
+    // R295：仅 granted 才透传派生开关；once 时关闭会话级免审派生。deny 不带第 5 参。
+    const row = await this.approvals.decide(
+      approvalKey,
+      decision,
+      user.username,
+      undefined,
+      decision === "granted"
+        ? { deriveSessionGrant: grantScope !== "once" }
+        : undefined,
+    );
     if (!row) {
       throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
     }
@@ -981,6 +1109,7 @@ export class AgentController {
 
   @Post("sessions/:id/approvals/:approvalKey/grant")
   @ApiOperation({ summary: "批准 Agent 审批单并恢复会话" })
+  @ApiBody({ type: AgentApprovalGrantDto, required: false })
   @ApiOkResponse({
     type: AgentApprovalDecisionResponseDto,
     description: "审批处置结果（含 deny 后自动恢复失败原因）",
@@ -989,8 +1118,9 @@ export class AgentController {
     @Param("id") id: string,
     @Param("approvalKey") approvalKey: string,
     @CurrentUser() user: AuthUser,
+    @Body() body?: AgentApprovalGrantDto,
   ) {
-    return this.decideApproval(id, approvalKey, "granted", user);
+    return this.decideApproval(id, approvalKey, "granted", user, body?.scope);
   }
 
   @Post("sessions/:id/approvals/:approvalKey/deny")
@@ -1002,7 +1132,9 @@ export class AgentController {
   async denyApproval(
     @Param("id") id: string,
     @Param("approvalKey") approvalKey: string,
+    // R349：仅为 MCP ↔ DTO 对账与 grant 同形保留可选 body；deny 语义忽略 scope。
     @CurrentUser() user: AuthUser,
+    @Body() _body?: AgentApprovalGrantDto,
   ) {
     return this.decideApproval(id, approvalKey, "denied", user);
   }
@@ -1141,7 +1273,309 @@ export class AgentController {
   })
   async listApprovals(@Param("id", ParseUuidShapePipe) id: string) {
     await this.sessions.requireById(id);
-    return this.approvals.listForSession(id);
+    const rows = await this.approvals.listForSession(id);
+    return rows.map((row) => ({
+      ...row,
+      sessionGrantEligible: this.approvals.isSessionGrantEligible(row.toolName),
+    }));
+  }
+
+  /**
+   * R296-A：列出本会话当前**生效**的免审授权（scope=session + granted + 未过期），
+   * 只读面；撤销入口见紧邻的 `revokeSessionGrant`（R298-A）。
+   *
+   * 与 `listApprovals`（`listForSession`，刻意藏掉 `aprs-` 派生行）互补：那条面
+   * 回答「谁点了批准」，本条面回答「本会话现在还有哪些同参免审在生效」供核对。
+   *
+   * 投影是**白名单式**逐字段取（不用 `...row` 再删字段）：`preview`（源单预览串，
+   * 可能带原始参数摘要）与 `policyFingerprint`（策略指纹）一律不出域；`status` /
+   * `scope` 端点语义已隐含，也不回传。
+   *
+   * R299-A：每行附两个**派生**状态 `policyState` / `usable`（原始指纹仍不出域）。
+   * 当前策略指纹只从快照读一次（快照是同步内存对象；只读一次避免将来语义漂移）。
+   * 快照服务缺席 ⇒ 派生 `unknown` / `usable=null`，列表**仍 200**，绝不 503、也不
+   * 伪装成 usable——这与 `getPolicySnapshot()` 的 503 契约故意不同：那是快照读面
+   * 本身，这是列表附加的一致性状态。
+   */
+  @Get("sessions/:id/grants")
+  @ApiOperation({ summary: "列出会话内生效的免审授权（只读）" })
+  @ApiOkResponse({ type: [AgentSessionGrantDto] })
+  async listSessionGrants(@Param("id", ParseUuidShapePipe) id: string) {
+    await this.sessions.requireById(id);
+    const rows = await this.approvals.listActiveSessionGrants(id);
+    const current = this.currentPolicyFingerprintSnapshot();
+    return rows.map((row) => ({
+      approvalKey: row.approvalKey,
+      toolName: row.toolName,
+      argsDigest: row.argsDigest,
+      decidedBy: row.decidedBy,
+      decidedAt: row.decidedAt,
+      expiresAt: row.expiresAt,
+      createdAt: row.createdAt,
+      reason: row.reason,
+      ...classifyGrantPolicyState(row.policyFingerprint, current),
+    }));
+  }
+
+  /**
+   * R298-A：撤销本会话生效中的会话级免审授权（R296 只读面的安全闭环）。
+   *
+   * 装配层只做四件事：会话存在性、审批单存在性、归属校验、范围校验；条件写与
+   * 竞争仲裁全在 `approvals.revokeSessionGrant`，这里不重写撤销语义。
+   *
+   * 权限沿用类级 `@Roles(ADMIN)`——撤销是改系统状态的写面，不放行普通用户。
+   * 不补发 `approval_decided` 事件（理由见 service 方法注释）；已入队 / 在执行体
+   * 手里的调用按既有 consume 链路走完，撤销只封住后续同参命中。
+   */
+  @Post("sessions/:id/grants/:approvalKey/revoke")
+  @ApiOperation({
+    summary: "撤销会话内生效的免审授权（收回同参免审通行证）",
+    description:
+      "仅可撤销 scope=session 的生效派生授权（aprs-）；一次性审批单（once）、已撤销 / 已终态的单返回 409。撤销人取当前登录管理员，不接受请求体自报。",
+  })
+  @ApiBody({ type: AgentSessionGrantRevokeDto, required: false })
+  @ApiOkResponse({ type: AgentSessionGrantRevokeResponseDto })
+  async revokeSessionGrant(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("approvalKey") approvalKey: string,
+    @CurrentUser() user: AuthUser,
+    @Body() body?: AgentSessionGrantRevokeDto,
+  ): Promise<AgentSessionGrantRevokeResponseDto> {
+    const session = await this.sessions.requireById(id);
+    const approval = await this.approvals.findByKey(approvalKey);
+    if (!approval) {
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
+    }
+    if (approval.sessionId !== session.id) {
+      throw new AppError("AGENT_APPROVAL_SESSION_MISMATCH", { sessionId: id });
+    }
+    if (approval.scope !== "session") {
+      // 一次性单（once）不是派生授权：它没有「同参免审」可收回，按既有
+      // ALREADY_DECIDED 口径 409，不复用新错误码。
+      throw new AppError("AGENT_APPROVAL_ALREADY_DECIDED", {
+        approvalKey,
+        status: approval.status,
+        scope: approval.scope,
+        detail: "非会话级授权不可撤销（仅 aprs- 派生行可被收回）",
+      });
+    }
+    const row = await this.approvals.revokeSessionGrant(
+      approvalKey,
+      user.username,
+    );
+    if (!row) {
+      // 条件写命中后回读仍为空 = 并发方刚删掉该行（理论不可达）；如实 404，
+      // 不回 200 空信封。
+      throw new AppError("AGENT_APPROVAL_NOT_FOUND", { approvalKey });
+    }
+    // R307-A：可选撤销原因归一化后只进审计 detail，不回显。
+    const reason = normalizeRevokeReason(body?.reason);
+    // R300-A / R303：撤销已落库，审计 best-effort（单行 / 批量端点共用）——缺席或写
+    // 失败都仍回 2xx，不回滚撤销；404/409 失败路径不会走到这里（前置校验已抛）。
+    const auditRecorded = await this.recordGrantRevokeAudit(row, user, reason);
+    return {
+      ok: true,
+      grant: {
+        approvalKey: row.approvalKey,
+        status: row.status,
+        revokedBy: row.revokedBy,
+        revokedAt: row.revokedAt,
+      },
+      auditRecorded,
+    };
+  }
+
+  /**
+   * R303：批量收回本会话内**策略已失效（stale）**的会话级免审授权（一键收口）。
+   *
+   * 与 `listSessionGrants` 的派生状态同口径：被判 stale 的行，正是下次同参命中会在
+   * consume 处被 `policy_changed` 拒的那一类；本端点把它们一次性翻到终态 revoked，
+   * 逐行留审计。
+   *
+   * ## 无法判定 stale 时绝不乱撤
+   *
+   * 策略快照服务缺席 / 读不到 ⇒ 抛 `DEPENDENCY_UNAVAILABLE`（503）：宁可 503，也不能
+   * 把「读不到策略」当成「全部要撤」。service 层对 `current=null` 再兜一层返空。
+   *
+   * 装配层只做：会话存在性 → 取当前指纹 → 调 service 批量撤销 → 逐行 best-effort 审计。
+   * 条件写与竞争仲裁全在 service；不补发 `approval_decided` 事件（理由同单行撤销）。
+   *
+   * 审计部分失败不回滚撤销：返回 `auditRecorded=false` 并把失败 key 列进
+   * `auditFailures`；撤销仍按 `revoked` 清单成功返回。
+   */
+  @Post("sessions/:id/grants/revoke-stale")
+  @ApiOperation({ summary: "批量撤销会话内策略已失效的免审授权" })
+  @ApiBody({ type: AgentSessionGrantRevokeStaleRequestDto, required: false })
+  @ApiOkResponse({ type: AgentSessionGrantRevokeStaleResponseDto })
+  async revokeStaleSessionGrants(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+    @Body() body?: AgentSessionGrantRevokeStaleRequestDto,
+  ): Promise<AgentSessionGrantRevokeStaleResponseDto> {
+    await this.sessions.requireById(id);
+    // R307-A：同一 reason 随每一行被撤授权落审计（逐行过同一归一化/脱敏口径）。
+    const reason = normalizeRevokeReason(body?.reason);
+    const current = this.currentPolicyFingerprintSnapshot();
+    if (current === null) {
+      // 无法判定 stale：显式 503，绝不把「读不到策略」当成「全部要撤」。
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    const { revoked, skipped } = await this.approvals.revokeStaleSessionGrants(
+      id,
+      current,
+      user.username,
+    );
+    const auditFailures: string[] = [];
+    for (const row of revoked) {
+      const recorded = await this.recordGrantRevokeAudit(row, user, reason);
+      if (!recorded) auditFailures.push(row.approvalKey);
+    }
+    return {
+      revokedCount: revoked.length,
+      skippedCount: skipped.length,
+      revoked: revoked.map((row) => ({
+        approvalKey: row.approvalKey,
+        toolName: row.toolName,
+        revokedBy: row.revokedBy,
+        revokedAt: row.revokedAt,
+      })),
+      skipped,
+      auditRecorded: auditFailures.length === 0,
+      auditFailures,
+    };
+  }
+
+  /**
+   * 当前策略指纹（与 `listSessionGrants` 同源同形，抽成 private 供两处共用）：
+   * 从策略快照取四项策略值 + `executableSourceGate`，走
+   * `computeApprovalPolicyFingerprint`。快照缺席返回 `null`——只读面派生 `unknown`；
+   * 写面（批量撤销）收到 `null` 在 service 兜层返空，controller 先按 503 收口。
+   */
+  private currentPolicyFingerprintSnapshot(): string | null {
+    const snapshot = this.policySnapshot?.getSnapshot();
+    if (!snapshot) return null;
+    return computeApprovalPolicyFingerprint({
+      ...snapshot.policy,
+      executableSourceGate: snapshot.executableSourceGate,
+    });
+  }
+
+  /**
+   * R300-A / R303：撤销落库后 best-effort 写通用 append-only `audit_logs`。
+   *
+   * 单行撤销端点与批量撤销端点共用：缺席 audit 服务或写失败都**不抛**——撤销已
+   * 生效，审计缺失只记 `logger.error` 留痕（避免「审计静默缺失」无从发现）；调用方
+   * 凭返回的 `false` 标注 `auditRecorded`。
+   *
+   * `detail` 只放脱敏核对字段：`sessionId` / `toolName` / `approvalKey` /
+   * `originalDecidedBy` / `revokedBy` / `revokedAt`；不含 `preview` / `argsDigest` /
+   * `policyFingerprint` / 原始参数 / 密钥。
+   *
+   * R307-A：可选 `reason`（已由 `normalizeRevokeReason` 脱敏 + trim 归一化）仅在
+   * 非空时写入 `detail.reason`——未填时**键不存在**（不是 `null`），便于历史读面
+   * 区分「未填」与「填了空」；reason 不进 logger 文本、不进 `agent_approvals`、
+   * 不在响应回显。
+   */
+  private async recordGrantRevokeAudit(
+    row: AgentApproval,
+    user: AuthUser,
+    reason?: string,
+  ): Promise<boolean> {
+    try {
+      // 缺席 = 生产装配异常：撤销照常生效，但必须在日志里留痕，否则「审计静默缺失」
+      // 无从发现。
+      if (!this.audit) throw new Error("AuditService unavailable");
+      await this.audit.log({
+        userId: user.id,
+        username: user.username,
+        action: AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+        resource: AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+        resourceId: row.approvalKey,
+        detail: {
+          sessionId: row.sessionId,
+          toolName: row.toolName,
+          approvalKey: row.approvalKey,
+          originalDecidedBy: row.decidedBy,
+          revokedBy: row.revokedBy,
+          revokedAt: row.revokedAt?.toISOString() ?? null,
+          ...(reason !== undefined ? { reason } : {}),
+        },
+        result: "success",
+      });
+      return true;
+    } catch (err) {
+      this.logger.error(
+        `Agent session grant revoke audited failed: approval=${row.approvalKey} ${String(
+          (err as Error)?.message ?? err,
+        )}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * R302：会话内「撤销会话级免审授权」历史只读面（ADMIN-only，类级
+   * JwtAuthGuard + RolesGuard 已覆盖）。
+   *
+   * 事实源是 append-only 的 `audit_logs`，**不依赖** `agent_approvals` 行保留期：
+   * 审批单终态行被清理 / 收敛后，撤销留痕仍可在此回查。与 `listSessionGrants`
+   * （「现在还有哪些免审在生效」）互补：本条面回答「本会话历史上收回过哪些授权」。
+   *
+   * 装配层只做：会话存在性校验 → 审计服务缺席/读失败显式 503 → 白名单投影。
+   * **不**再 `findByKey` 找审批单：读面不需要审批单行，投影字段全部来自审计行。
+   *
+   * 依赖缺席 ⇒ 显式抛 `DEPENDENCY_UNAVAILABLE`（503），**绝不**回 200 空数组
+   * 伪装「无撤销」——读不到 ≠ 没有撤销（与 policy snapshot / inbox 同一契约）。
+   * 查询抛错同样转 503，错误原因记 `logger.error` 留痕。
+   *
+   * `limit` 非法 / 缺省交给 service 钳制（1..50，NaN → 20），controller 只做
+   * `parseInt` 与转发，不 400（沿用「非法深链安全回落」既有口径）。
+   *
+   * 投影严格白名单：不出域 `sessionId` / `username`（除 `revokedBy` 语义）/
+   * `ip` / `preview` / `argsDigest` / `policyFingerprint` / 原始参数 / `detail` 整体。
+   * R307-A：`reason` 是唯一从 `detail` 摘出的自由文本（写入侧已脱敏，读面**不二次
+   * 脱敏**，避免双重改写）；非字符串 / 空串 / 超长脏数据一律回落 `null`，不抛异常。
+   */
+  @Get("sessions/:id/grant-revocations")
+  @ApiOperation({
+    summary: "列出会话内撤销会话级免审授权的审计历史（只读）",
+  })
+  @ApiOkResponse({ type: [AgentSessionGrantRevocationDto] })
+  @ApiQuery({ name: "limit", required: false, type: String })
+  async listSessionGrantRevocations(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Query("limit") limit?: string,
+  ): Promise<AgentSessionGrantRevocationDto[]> {
+    await this.sessions.requireById(id);
+    if (!this.audit) {
+      // ⚠️ 服务缺席 ⇒ 显式报不可用。回空数组会让运维以为「本会话从未撤销过」，
+      // 事实是「读不到」——不伪装好结果，与 inbox / policy snapshot 同契约。
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    const parsedLimit = limit === undefined ? undefined : parseInt(limit, 10);
+    let rows: Awaited<
+      ReturnType<AuditService["listAgentSessionGrantRevocations"]>
+    >;
+    try {
+      rows = await this.audit.listAgentSessionGrantRevocations(id, parsedLimit);
+    } catch (err) {
+      this.logger.error(
+        `Agent session grant revocations read failed: session=${id} ${String(
+          (err as Error)?.message ?? err,
+        )}`,
+      );
+      throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
+    }
+    return rows.map((row) => ({
+      auditId: row.id,
+      approvalKey: row.resourceId ?? row.detail?.approvalKey ?? "",
+      toolName: row.detail?.toolName ?? null,
+      originalDecidedBy: row.detail?.originalDecidedBy ?? null,
+      revokedBy: row.detail?.revokedBy ?? row.username ?? null,
+      revokedAt: row.detail?.revokedAt ?? null,
+      recordedAt: row.createdAt.toISOString(),
+      reason: readRevokeReason(row.detail),
+    }));
   }
 
   /**

@@ -447,4 +447,38 @@ describe("成本线 P1 · convertToAmount 接进 stats 顶层 dualBasis", () => 
       new Date(toISO),
     );
   });
+
+  // 反证：修复前一组有价目、另一组缺价目时，只把能算的组求和并返回 OK，
+  // 企业总账单静默少算（缺价目的 token 量完全消失）。价目表不完整时必须整体标缺。
+  it("⑰ 部分 provider/model 缺价目 → 顶层金额整体 null/PRICE_MISSING，绝不部分求和冒充 OK", async () => {
+    const svc = svcOf(
+      makeRepo(),
+      makePrices([cfg("p1", "m1", "in", 2)]),
+      makeTokenSamples([
+        row("p1", "m1", 1_000_000, 0), // 可计价：2 CNY
+        row("p2", "m2", 2_000_000, 0), // 缺价目：不得被静默丢弃
+      ]),
+    );
+    const { dualBasis } = await svc.stats();
+    expect(dualBasis!.currencyValue).toBeNull();
+    expect(dualBasis!.priceReason).toBe("PRICE_MISSING");
+  });
+
+  // 反证：坏价目与可计价组混排时同样必须整体标缺，不能以 OK 掩盖坏配置。
+  it("⑱ 部分 provider/model 价目非法 → 顶层金额整体 null/INVALID_PRICE", async () => {
+    const svc = svcOf(
+      makeRepo(),
+      makePrices([
+        cfg("p1", "m1", "in", 2),
+        { ...cfg("p2", "m2", "in", 0), currency: "CN" },
+      ]),
+      makeTokenSamples([
+        row("p1", "m1", 1_000_000, 0),
+        row("p2", "m2", 2_000_000, 0),
+      ]),
+    );
+    const { dualBasis } = await svc.stats();
+    expect(dualBasis!.currencyValue).toBeNull();
+    expect(dualBasis!.priceReason).toBe("INVALID_PRICE");
+  });
 });

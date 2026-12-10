@@ -8,6 +8,7 @@
   - [用中台 Agent 排查任务](#用中台-agent-排查任务)
   - [查看服务状态](#查看服务状态)
   - [查看日志](#查看日志)
+  - [策略快照读面](#策略快照读面)
   - [重启服务](#重启服务)
   - [更新到最新版本](#更新到最新版本)
   - [方式一（推荐）：compose 内置 pg-backup profile（M-1）](#方式一推荐compose-内置-pg-backup-profilem-1)
@@ -64,6 +65,7 @@
   - [生产环境必做事项](#生产环境必做事项)
   - [审计防篡改（SEC-10）](#审计防篡改sec-10)
 - [数据库维护](#数据库维护)
+  - [审计时间口径（audit_logs.createdAt）](#审计时间口径audit_logscreatedat)
   - [手动执行迁移](#手动执行迁移)
   - [清理历史执行记录（按需）](#清理历史执行记录按需)
   - [执行日志分区表运维（ARCH-22）](#执行日志分区表运维arch-22)
@@ -117,6 +119,31 @@ docker compose logs -f executor-python
 # 查看最近 100 行
 docker compose logs --tail=100 admin-api
 ```
+
+### 策略快照读面
+
+ADMIN-only（JWT）。`GET /api/agent/policy/snapshot` 读取当前进程内审批策略同步快照（R291 `AgentPolicySnapshotService` 的只读投影），运维/验收不必再走进程内探针即可对照闸门实际生效的策略。
+
+```bash
+# ADMIN access JWT
+curl -H "Authorization: Bearer <admin-jwt>" \
+  http://localhost:3105/api/agent/policy/snapshot
+```
+
+| 字段 | 含义 |
+|------|------|
+| `policy.writeRequiresApproval` | write 类调用是否需要人工审批（布尔） |
+| `policy.dangerousRequiresApproval` | dangerous 类调用是否需要人工审批（布尔） |
+| `policy.allowDangerous` | 是否允许 dangerous 类工具（布尔；false = 直接拒，不给审批机会） |
+| `executableSourceGate` | 可执行源闸：是否校验命令/脚本来源（布尔） |
+| `source` | `db` = 四个开关全部来自 DB `system_configs`；`env` = 任一缺行/异常回落 env/default |
+| `refreshedAt` | 快照最近一次刷新时间（ISO-8601） |
+| `fingerprint` | 策略指纹（sha256 十六进制），与 boundary / tool-executor / inbox 日志同源计算 |
+| `keys` | 本快照覆盖的四个受治理 DB 开关键名（`agent.policy.*`） |
+
+- **用 fingerprint 对照日志**：审批单、闸门判定与 inbox 记录携带的策略指纹，与本端点 `fingerprint` 用同一份 `computeApprovalPolicyFingerprint` 求值；两者相等即同一策略版本，不等说明两次采样之间策略被改动过。
+- **`source=env` 不等于策略已关闭**：它只表示 DB 四键没能取齐（缺行/异常），逐键回落 env 与默认值；fail-closed 默认（`dangerousRequiresApproval=true`、`allowDangerous=false`）仍然生效。读到 `env` 时应核对 DB `system_configs` 与环境变量，不要把回落口径误判成「审批已放开」。
+- 响应体只有布尔、枚举、指纹与键名：**不含密钥，也不含原始 DB 字符串值**。快照服务装配缺席时端点返回 503 `DEPENDENCY_UNAVAILABLE`，不回 200 空信封。
 
 ### 重启服务
 
@@ -626,6 +653,24 @@ WHERE e."status" = 'running'
    即可接管；持续 10 分钟以上才需要查是否有实例僵死在收尾窗口里。
 
 长文 runbook：`docs/observability/README.md` §3.6 `autoflow_stale_finalization_deferred`。
+
+### 执行日志读面灰度：`TASK_LOG_READ_SCOPE`（E-02 / D-33 / D-34）
+
+第 279 轮真栈验收实测：非属主用户的 JWT 读取他人任务的执行日志返回 **200**
+（读面没有主体判定）。D-33 拍板用**开关式**收紧，默认 `compat`（逐字节保留现状），
+`owner` 档只允许 ADMIN、任务属主、任务所属项目的 editor 及以上读取。
+
+| 信号 | 含义 | 值班动作 |
+|------|------|----------|
+| `autoflow_task_log_cross_subject_read_total{outcome="compat_allowed"}` | `TASK_LOG_READ_SCOPE=compat` 下**真的放行了一次跨主体读取**（非 ADMIN、非属主、非项目 editor+）。增长量 = 切 owner 后会受影响的调用量 | 切 owner 前先看这条的增长曲线；切换后它应降为 0（compat 不再生效） |
+| `autoflow_task_log_cross_subject_read_total{outcome="owner_denied"}` | `TASK_LOG_READ_SCOPE=owner` 下拒绝了越权读取（403 `TASK_LOG_READ_FORBIDDEN`） | 增长说明有调用方仍按旧习惯读他人日志——按调用方排查，不要直接放宽开关 |
+| `autoflow_task_log_read_scope_sunset_expired` | `1` = compat 档已越过 `TASK_LOG_READ_SCOPE_SUNSET` 截止日期（旧开放读面仍在生效） | **必须**安排切换 owner；启动日志同时有一条 `logger.error` |
+
+- 项目角色判定**不可用**（DB 抖动）时 owner 档返回 503 `PROJECT_ROLE_UNAVAILABLE`
+  （可重试），**不计入** `owner_denied`——依赖故障不是授权结论。
+- API-Key 主体按其 key 属主的 `userId` 判定，不享受 ADMIN 短路。
+- compat 档的跨主体读取另有一条结构化 warn（`[task-log-read-scope]
+  compat_cross_subject_read`，含 taskId/execId/actorType/actorId，**不含日志内容**）。
 
 ### 横向扩容要点
 
@@ -1240,7 +1285,21 @@ find ./data/executor-logs -name '*.log' -mtime +90 -delete
 | `autoflow_sse_streams_active` / `autoflow_sse_streams_limit` | SSE 日志流槽位水位；多实例按 Prometheus 的 instance 维度求和 |
 | `autoflow_execution_callback_auth_total{result}` | 执行回调认证结果分类，bad signature / shared invalid 应接近 0 |
 | `autoflow_scheduler_trigger_latency_ms_bucket` | 调度触发延迟直方图，用于 Grafana P99 面板 |
+| `autoflow_node_heartbeat_sweep_total{outcome}` | 5 分钟 leader cron：一次 tick 恒 +1。`outcome=leader_skipped`（非 leader 跳过，零 DB 查询）/ `no_candidate`（扫描 0 行）/ `offline`（≥1 台 online 节点置 offline）/ `error`（扫描抛错，已被 guardedCron 吞掉，原有 warn 不丢）。 |
+| `autoflow_employee_thread_sweep_total{outcome}` | 10 分钟 leader cron：一次 tick 恒 +1。`outcome=leader_skipped` / `no_candidate` / `closed`（≥1 个 active thread 置 closed）/ `error`（同上）。成功档仅有各自专属标签（node=`offline`，thread=`closed`），两指标均铺全部 5 档 0 值基线。 |
 | `process_resident_memory_bytes` | admin-api 进程 RSS 内存占用（默认指标开启时存在） |
+
+**维护 sweep 告警建议**（多实例按 Prometheus `instance` 维度看，leader 漂移会让
+`leader_skipped` 在非 leader 实例上稳定增长，属正常）：
+
+- **调度停摆**：`sum(rate(autoflow_node_heartbeat_sweep_total{outcome=~"offline|no_candidate"}[30m])) == 0` 持续 30m ⇒ 没有任何实例在执行 node sweep（leader 竞选 / Redis 租约 / cron 注册故障），同时对照 `autoflow_scheduler_ticks_total`。
+- **持续失败**：`increase(autoflow_node_heartbeat_sweep_total{outcome="error"}[15m]) > 0`（或 employee 同式）⇒ 查 PG 连接 / 条件 UPDATE 异常；原 `CRON-GUARD:` warn 仍在日志里。
+- **异常掉线风暴**：`rate(autoflow_node_heartbeat_sweep_total{outcome="offline"}[15m]) > 0.05` ⇒ 大量节点心跳超时（网络抖动 / 执行器批量离线），`NODE_HEARTBEAT_TIMEOUT_MS` 调得过小会放大此信号。
+- **线程收敛活跃**：`increase(autoflow_employee_thread_sweep_total{outcome="closed"}[1h]) > 0` 通常为健康收敛；若长期为 0 且 `no_candidate` 也为 0，说明 sweep 未真正运行。
+
+**接线状态（R289）**：以上建议已落地为 `config/monitoring/alerts.yml` 的三条规则 `AUTOFLOW_SWEEP_STALLED` / `AUTOFLOW_SWEEP_ERROR` / `AUTOFLOW_NODE_SWEEP_OFFLINE_STORM`（阅读版 `docs/observability/alerting-rules.yml` 同步）；其中停摆判据先排除 `leader_skipped` 再求和（否则 follower 的每 tick +1 会掩盖真停摆），掉线风暴按「每 tick 恒 +1」口径改用 1h `increase >= 3`（原建议 `rate(...[15m]) > 0.05` 在该口径下理论不可达），线程 sweep 的「长期无 `closed`/`no_candidate`」由停摆 + error 两条联合覆盖，不另设重复告警。
+
+相关环境变量：`NODE_HEARTBEAT_TIMEOUT_MS`（默认 180000ms，显式配置必须 30000..3600000；Joi 启动期拒绝越界，resolver 对绕过 ConfigModule 的调用仍 clamp）。
 
 ### 接入 Grafana
 
@@ -1351,6 +1410,8 @@ compose monitoring profile 的接线告警规则集在 `config/monitoring/alerts
 7. **压测/巡检限流参数**
    - 使用 `scripts/load-test.mjs` 做压测前，建议临时调高 admin-api 的 `THROTTLE_LIMIT`（如 600）并重启服务，避免 429 退避主导吞吐数字；用法见 `scripts/load-test.README.md`
 
+8. **Agent 审批策略以 DB 快照为准、env 兜底**：四个 `agent.policy.*` 开关（`writeRequiresApproval` / `dangerousRequiresApproval` / `allowDangerous` / `executableSourceGate`）由 R291 `AgentPolicySnapshotService` 收敛为进程内同步快照——DB `system_configs` 行优先，四键全部取齐时 `source="db"`；任一缺行/异常逐键回落 env/default，`source="env"`。判别当前实际生效口径请读 `GET /api/agent/policy/snapshot`，对照响应里的 `source`、`refreshedAt`、`fingerprint`（用法见[策略快照读面](#策略快照读面)小节）；`source="env"` 表示未能从 DB 取齐，**不可误判为策略已关闭**。危险类 fail-closed 默认仍为 `dangerousRequiresApproval=true` + `allowDangerous=false`（裁决见 [ADR-047](adr/adr-047-digital-employee-phase1-evaluation-and-grants.md)「R290」节）。
+
 ### 审计防篡改（SEC-10）
 
 审计表 `audit_logs` 为 **append-only**：迁移 `1790000000006` 在 DB 层安装了行级触发器 `trg_audit_logs_append_only`（BEFORE UPDATE OR DELETE → RAISE EXCEPTION），**应用层与普通 SQL 的 UPDATE/DELETE 都会被拒绝**。
@@ -1378,6 +1439,89 @@ compose monitoring profile 的接线告警规则集在 `config/monitoring/alerts
 ---
 
 ## 数据库维护
+
+### 审计时间口径（audit_logs.createdAt）
+
+> **结论先行（R284-D，2026-12-09 真 PG 只读盘点）**：`audit_logs."createdAt"` 是
+> `timestamp WITHOUT time zone`（naive）。**建议保持 naive、把写入口径统一为 UTC
+> 墙钟**，本轮不做 `timestamptz` DDL。生产镜像默认 UTC，应用连接已由 R12 把 PG
+> 会话时区钉成进程时区，因此生产默认是单一口径；本机 dev 库的 8h 差来自
+> 「宿主 `npm run start:dev`（Asia/Shanghai）+ 容器/psql（UTC）」混写，**不能当成
+> 生产必然**。历史 796 行中已同时存在 0 与 +8h 两类口径（append-only 不可回改），任何 DDL
+> 都需先解决逐行判别，收益不足以覆盖不可逆风险。
+
+**事实与证据（本机 `infra-postgres-1` 的 `autoflow` 库，快照 `2026-12-09 05:33Z`）**
+
+| 项 | 值 |
+|---|---|
+| 列类型 | `timestamp without time zone`，default `now()`，append-only 触发器 `trg_audit_logs_append_only` |
+| 总量 / 范围 | 796 行；`2026-12-02 16:29:33.956961` ~ `2026-12-09 12:38:58.103366`（naive 字面量） |
+| 两类写入口径 | ORM：`AuditLog.createdAt` 为 `@CreateDateColumn()`，TypeORM 在 INSERT 前 `new Date()` 赋值 ⇒ **进程墙钟**；裸 SQL：`DEFAULT now()` ⇒ **会话 TimeZone 墙钟**（容器内 psql 默认 UTC） |
+| 生产 | `apps/admin-api/Dockerfile` 基于 `node:24-alpine`，无 `ENV TZ`；根目录 `docker-compose*.yml` 与 `infra/docker-compose.yml` 均未设置 `TZ`；`main.ts` 不设 TZ ⇒ 进程 UTC；R12 的 `buildPgSessionTimezoneOption()` 把 PG 会话钉成进程时区（`configuration.ts:1106`、`data-source.ts:176`） |
+| 宿主 | `date` = CST（China Standard Time，UTC+8），Node `Intl` = Asia/Shanghai，未设 `TZ` ⇒ 宿主 dev 进程写 naive = 本地墙钟 |
+
+**偏移分布（`audit_naive::timestamptz - true_timestamptz`；桶：0 = ±1s，±8h = ±60s）**
+
+| action | 可对齐行 | 0 | +8h | -8h | other | 说明 |
+|---|---:|---:|---:|---:|---:|---|
+| `sop.publish` | 3/3 | 3 | 0 | 0 | 0 | 对 `sop_versions.publishedAt`，diff +0.001~0.002s ⇒ UTC 墙钟 |
+| `notification.channel.disable_offline_target` | 1/1 | 1 | 0 | 0 | 0 | 对 `notification_channel_configs.updatedAt`，diff 0.000s；该行是 R281 手工 psql 写（会话 UTC） |
+| `employee.version.publish` | 0/29 | — | — | — | — | `employee_version` 表 0 行（资源已清理），无法逐行判定 |
+| `employee.grant.create/revoke` | 0/0 | — | — | — | — | 本库无该 action 行；`employee_grant` 表 0 行 |
+| `employee.run` | 0/96 | — | — | — | — | 96 行的 `detail.sessionId` 均 uuid 形，但 `agent_sessions` 对应行已清理；无可对齐真值 |
+| `employee.create` | 13/29 | 0 | 13 | 0 | 0 | 名称内嵌 13 位 epoch 毫秒（E2E 命名），13 行全部 +8.000h；剩余 16 行与它们同一 id 批次（594–640），同一宿主进程 |
+| `apikey.create` | 6/6 | 0 | 6 | 0 | 0 | 名称内嵌 base36 epoch（`mxfmyak4`→`2026-12-09T04:36:11.380Z`；`task-log-read-scope.e2e-spec.ts:61` 的 `Date.now().toString(36)`），6 行 +8.001h |
+
+**其它可复核证据**
+
+**逐行硬证据覆盖**：+8h 共 **48/796 行**（`employee.create` 13 行 epoch + `apikey.create` 6 行 base36 epoch + `apikey.used`/`auth.login`/`member.grant`/`project.create`/`task.create`/`user.create` 的 29 行仅 future-if-UTC 证据）；0h 共 **4/796 行**（`sop.publish` 3 + `notification.channel.disable_offline_target` 1）；其余 744 行无法逐行判别，只能按 writer 时段推断。
+
+- **future-if-UTC 35 行**：按 UTC 读会落在采集时刻之后（`"createdAt" > now() AT TIME ZONE 'UTC' + 60s`）。action 分布：`apikey.create` 6、`apikey.used` 6、`auth.login` 9、`member.grant` 4、`project.create` 2、`task.create` 2、`user.create` 6。未来时刻不可能来自 UTC 墙钟 ⇒ 这些行必为 UTC+8 宿主墙钟。
+- **同一进程的 naive/timestamptz 配对**：`task_executions."createdAt"`（naive）↔ `event_outbox."createdAt"`（timestamptz）按 `payload.executionId` 逐行 join，**23,801 行全部 -8.00h**（2026-12-04~08）；`agent_sessions."startedAt"` ↔ `"createdAt"` **7,343 行 -8.00h、2 行 0h**（0h 的两行是 2026-12-03 容器/UTC 进程，naive 与 `event_outbox` 同微秒）。`tasks."lastTriggerTime"` 与最新 `event_outbox` 也差 -8.00h。
+- **同一 30 秒窗口的两种口径**：本地 2026-12-09 00:24 的 `employee.run`/`NOTIFICATION_FAILED`（宿主墙钟，真时刻 16:24Z）与 `notification.channel.disable_offline_target` 行 id=688（psql 手工写，`"createdAt"`=16:26:29.253277 与 `notification_channel_configs."updatedAt"`=16:26:29.253277Z **逐微秒相等**）相邻发生 ⇒ 同一库里确实两种口径并存。
+- **不是证据的**：`migrations.timestamp` 是 bigint 合成值（1717473142678~1790000000211，按 epoch 解释成 2024~2026-09），不是迁移运行时刻；`pg_stat_user_tables` 只有计数（`n_tup_ins=802`、`n_tup_del=6`、live=796），没有时间。二者都不能用来判定 `createdAt` 口径。
+
+**决策：保持 naive + 统一写入口径（UTC 墙钟）**
+
+1. **生产默认单一口径**：镜像无 TZ（UTC）、应用会话时区钉进程、容器内 psql 默认 UTC；本机 dev 的 8h 是宿主 + 容器/psql 混写，不是生产必然。
+2. **append-only 不可回改**：历史 796 行中已同时存在 0 与 +8h 两类口径，`employee.version.publish`/`employee.grant` 等关键对齐表已清空，无法逐行判别；`ALTER ... TYPE timestamptz USING "createdAt" AT TIME ZONE 'UTC'` 会把宿主墙钟行整体提前 8h，选 `Asia/Shanghai` 会把 UTC 行整体推后 8h——两种都会改写审计瞬间。
+3. **DDL 代价**：需要 `DISABLE TRIGGER` 或迁移内绕过 append-only、全表重写/索引重建/锁，且 `down()` 无法恢复原始歧义；收益（类型更正确）不抵风险。
+
+**可执行纪律**
+
+1. **共享 dev 库一律 UTC**：宿主起 `npm run start:dev`、跑 E2E、或用 psql 写 `autoflow` 前先 `export TZ=UTC`；禁止在共享 dev 库上用宿主默认 `Asia/Shanghai` 进程写审计。
+2. **生产容器不许设非 UTC 的 `TZ`**：`docker-compose*.yml` / K8s env 不要给 admin-api 注入 `TZ=Asia/Shanghai`；如必须改，所有写入方（admin-api、迁移、psql、备份恢复演练）必须同步同一 IANA 时区，并重新评估本小节。
+3. **psql 手工写审计必须显式 UTC**：
+
+   ```sql
+   SET TimeZone = 'UTC';
+   INSERT INTO audit_logs ("createdAt", action, result)
+   VALUES (now() AT TIME ZONE 'UTC', 'ops.manual', 'success');
+   ```
+
+   默认 `now()` 只跟会话时区走；容器内 psql 恰好 UTC，换到其它客户端不保证。
+4. **读取纪律**：naive 列按“写入方墙钟”理解，不要无条件 `"createdAt"::timestamptz` 再与真 timestamptz 比较。查历史时按上表分段：2026-12-03 的 `sop.*`/早期容器数据是 UTC 墙钟；2026-12-04 之后的宿主 dev 数据是 UTC+8 墙钟；行 id=688 是 psql UTC。
+5. **诊断**：`npm run audit:timestamp-caliber`（只读；需先按脚本头注设置 `DATABASE_URL` 或 `PG*`，本机可 `node --env-file=apps/admin-api/.env scripts/audit-timestamp-caliber-report.mjs`；`--selftest` 零 DB）。输出按 action 的 0/+8h/-8h/other/unpaired 分桶与 `future_if_utc`；默认 `--limit=20000` 分析最近行，统计数字基于整表。无连接时 exit 2。**不接 CI**（依赖现场 DB 与运维时区语义，属运维诊断）。
+
+**如果未来改选 DDL（本轮不执行）**
+
+- 先在 staging 做只读分类：按 writer-era + 资源表真值把行分成 `utc_wall` / `local+08` / `unknown`，unknown 行不得猜。
+- 迁移草案（示意，禁止直接用于生产）：
+
+  ```sql
+  BEGIN;
+  ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_append_only;
+  ALTER TABLE audit_logs ALTER COLUMN "createdAt" TYPE timestamptz
+    USING CASE
+      WHEN <classifier: utc_wall> THEN "createdAt" AT TIME ZONE 'UTC'
+      WHEN <classifier: local+08> THEN "createdAt" AT TIME ZONE 'Asia/Shanghai'
+      ELSE "createdAt" AT TIME ZONE 'UTC' -- 不应到达
+    END;
+  ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_append_only;
+  COMMIT;
+  ```
+
+  不可逆点：① 分类判据错误即永久改错审计瞬间；② `DISABLE TRIGGER` 窗口破坏 append-only 承诺；③ `down()` 只能反向 `AT TIME ZONE`，不能恢复原始 naive 字面量；④ 全表重写/索引重建的锁与时长随生产数据量放大。**本轮只写草案，不执行，不改表结构、不 UPDATE 任何 audit_logs 行。**
 
 ### 手动执行迁移
 

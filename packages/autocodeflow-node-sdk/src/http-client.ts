@@ -391,6 +391,8 @@ export function isNetworkLevelError(error: unknown): boolean {
     'ECONNABORTED', // 超时（axios timeout）
     'ECONNREFUSED',
     'ECONNRESET',
+    // R254：对端静默关闭半开连接后的写失败（executor-node download.ts 同口径）。
+    'EPIPE',
     'ENETUNREACH',
     'ETIMEDOUT',
     'EAI_AGAIN',
@@ -533,8 +535,74 @@ export function parseRetryAfterHeader(error: unknown): number | null {
   return Number.isFinite(parsed) ? Math.max(0, parsed - Date.now()) : null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * P3：可被 `AbortSignal` 打断的退避等待。
+ *
+ * 旧实现只 `setTimeout`：请求已被调用方取消，重试循环仍会在退避里等到
+ * `maxWaitMs`（最长 30s）才离开，任务进程的取消/超时语义被拖住。现在
+ * 监听请求 signal：一旦 abort 立即清理 timer 并以 AbortError reject，
+ * 调用链（`send()`）随之立刻退出；未 abort 时行为与旧实现一致。
+ *
+ * P3-2（自定义 `abort(reason)` 语义）：reject 的错误必须**保留原因**，不能
+ * 一律换成通用文案——否则 `abort('user-cancelled')` 与超时/网络错误在日志里
+ * 无法区分，排障时丢失「谁取消的、为什么」。约定：
+ *
+ * - `reason instanceof Error`（含 Node 的 DOMException、调用方自建的 Error）
+ *   → **原样返回**：引用与类型都不变，`catch (e) { e === myReason }` /
+ *   `instanceof MyCancelError` 成立；
+ * - 非 Error 的 reason（字符串 / 普通对象等）→ 包成 `name='AbortError'` 的
+ *   Error，message 带上 `String(reason)`，并把原 reason 挂到 `cause` 上
+ *   （Node 16+ Error.cause）——原因仍可读取，不会被吞掉；
+ * - `abort()` 无参时 Node 提供 DOMException（instanceof Error）→ 原样返回。
+ *
+ * 旧实现只处理 `instanceof Error`，其余 reason 一律变成通用的
+ * 'Request aborted'，`abort('user-cancelled')` 的原因在退避路径上直接丢失。
+ */
+function abortError(signal?: AxiosRequestConfig['signal']): Error {
+  const reason = (signal as { reason?: unknown } | undefined)?.reason;
+  if (reason instanceof Error) return reason;
+  let detail = '';
+  if (reason !== undefined) {
+    try {
+      detail = `: ${String(reason)}`;
+    } catch {
+      // reason 自身不可字符串化（throwing toString / Symbol.toPrimitive）：
+      // 仍通过 cause 保留原值，message 退回通用文案。
+      detail = '';
+    }
+  }
+  const error = new Error(`Request aborted${detail}`);
+  error.name = 'AbortError';
+  if (reason !== undefined) {
+    (error as Error & { cause?: unknown }).cause = reason;
+  }
+  return error;
+}
+
+function sleep(
+  ms: number,
+  signal?: AxiosRequestConfig['signal'],
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    // 用可变持有者而不是 `let timer`：ESLint prefer-const 要求只赋值一次的
+    // 绑定用 const；closure 需要在声明 finish 之后才拿到 timer 的引用。
+    const timerRef: { current?: ReturnType<typeof setTimeout> } = {};
+    let settled = false;
+    const finish = (settle: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (timerRef.current !== undefined) clearTimeout(timerRef.current);
+      signal?.removeEventListener?.('abort', onAbort);
+      settle();
+    };
+    const onAbort = (): void => finish(() => reject(abortError(signal)));
+    timerRef.current = setTimeout(() => finish(resolve), ms);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
 }
 
 export class HttpClient {
@@ -818,9 +886,9 @@ export class HttpClient {
       // tryAcquire 在 half_open 态返回 true 即恰为本次占用探测槽（并发被拒的
       // 请求在 tryAcquire 处已抛出，不会走到这里）。占用后**所有**出路都必须
       // 释放探测槽：成功 → onSuccess（含清槽）；可熔断失败 → onFailure（half_open
-      // 态清槽）；不可熔断失败（如 4xx）→ onProbeSettled。否则探测请求收到
-      // 4xx 时 probeInFlight 永久为 true，客户端进程内砖死——镜像 python
-      // autocodeflow-http client.py 的 try/finally release_probe()。
+      // 态清槽）；不可熔断失败（如 4xx / P3 的 abort）→ onProbeSettled。否则
+      // 探测请求收到 4xx 或被 abort 时 probeInFlight 永久为 true，客户端进程内
+      // 砖死——镜像 python autocodeflow-http client.py 的 try/finally release_probe()。
       // DX-01：熔断关闭时不存在探测槽（tryAcquire 没被调用过），恒 false。
       const holdsProbe =
         breakerEnabled && this.breaker.getState() === 'half_open';
@@ -828,6 +896,22 @@ export class HttpClient {
       try {
         response = await this.dispatch<T>(client, method, url, data, config);
       } catch (error) {
+        // P3-1 / P3-2：调用方已 abort 时**立即**以 signal.reason reject。
+        //
+        // 缺陷现场：axios 的 http adapter 在途取消时把任何 reason 都折成
+        // CanceledError('canceled')（custom reason 丢失），且这里继续走下面的
+        // `isRetryableError` 判定——abort 是终态，不是可重试的抖动。先判
+        // signal.aborted 既保住自定义原因，也保证不会因错误形态恰好可重试而
+        // 再发一次请求（退避路径由 sleep 的 abort 监听负责，二者合起来覆盖
+        // 「在途」与「退避中」两种 abort 时点）。
+        if (config?.signal?.aborted) {
+          // NETOPT-6① 同类出口：abort 是不可熔断的结束方式（不计失败），
+          // 但若本次尝试正占用 half-open 探测槽，必须先释放——否则
+          // probeInFlight 永久为 true，该客户端此后所有请求都抛
+          // CircuitBreakerOpenError（进程内砖死）。
+          if (holdsProbe) this.breaker.onProbeSettled();
+          throw abortError(config.signal);
+        }
         // NETOPT-G P2-1: 回调通道 5xx 全量可重试（对齐 python >=500）——非常见
         // 5xx 不在 RETRYABLE_HTTP_STATUSES，叠加回调判定后 501/505/507/508/599
         // 也走有界退避（同时计入熔断，与 python 5xx 计熔断一致）。
@@ -855,7 +939,7 @@ export class HttpClient {
           effectiveMaxWaitMs,
           retryAfter === null ? backoff : Math.max(backoff, retryAfter),
         );
-        await sleep(waitMs);
+        await sleep(waitMs, config?.signal);
         continue;
       }
       if (breakerEnabled) this.breaker.onSuccess();

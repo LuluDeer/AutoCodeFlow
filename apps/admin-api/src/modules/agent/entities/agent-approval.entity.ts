@@ -41,6 +41,16 @@ export const AGENT_APPROVAL_STATUSES = [
    * 系统因超时给出的结论——两者都不可执行，但排查时能区分「谁关的」。
    */
   "expired",
+  /**
+   * 已撤销（R298-A）——**只有 `scope='session'` 的派生会话级授权行**会走到
+   * 这个终态：管理员主动收回窗口期内的同参免审通行证。
+   *
+   * 语义边界：源一次性单（`scope='once'`）经历 pending → granted/denied/
+   * consumed/expired，**永不 revoked**；撤销只作用于派生行的「下一次同参免审」
+   * 准入，不回滚已经发生的工具调用。`revoked` 不进 `approval_decided` 事件
+   * 投影（决定状态白名单仍是 granted/denied/consumed）。
+   */
+  "revoked",
 ] as const;
 export type AgentApprovalStatus = (typeof AGENT_APPROVAL_STATUSES)[number];
 
@@ -195,6 +205,23 @@ export class AgentApproval {
    */
   @Column({ type: "timestamptz", nullable: true })
   consumedAt: Date | null;
+
+  /**
+   * 撤销时刻（R298-A，迁移 1790000000218）。
+   *
+   * 只有被撤销的 `scope='session'` 派生行写它；NULL = 从未撤销。与
+   * `status='revoked'` 二元组成对出现：active 查询以 `revokedAt IS NULL`
+   * 显式谓词排除历史脏行（只加约束，不改既有 granted/deny 语义）。
+   */
+  @Column({ type: "timestamptz", nullable: true })
+  revokedAt: Date | null;
+
+  /**
+   * 撤销人（JWT sub / 用户名，R298-A）。NULL = 未记录撤销人（如系统收口）。
+   * 与 `revokedAt` 同生命周期：只在派生会话级授权行被撤销时落值。
+   */
+  @Column({ type: "varchar", length: 64, nullable: true })
+  revokedBy: string | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt: Date;

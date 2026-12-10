@@ -790,6 +790,21 @@ def _get_admin_api_url() -> str:
     return get_admin_api_base_url()
 
 
+def _is_shutting_down() -> bool:
+    """Read the process-wide shutdown drain gate owned by ``main.py``.
+
+    ``main`` imports this module at top level (``main -> routers.execute``), so
+    the reverse import must stay inside the function — same lazy-import pattern
+    the ``accept_execution`` drain guard has always used. This deliberately
+    reads ``main.is_shutting_down()`` (backed by ``main._shutting_down``, the
+    flag flipped by ``install_signal_drain_gate``) instead of keeping a second
+    copy: the 503 accept gate and the terminal-artifact skip must never
+    disagree about whether the executor is draining.
+    """
+    from main import is_shutting_down
+    return is_shutting_down()
+
+
 def _get_callback_token() -> str:
     """Return the shared token used to authenticate execution callbacks."""
     return settings.executor_shared_token or settings.executor_secret
@@ -1445,7 +1460,9 @@ class _LiveExecution:
     """One accepted, not-yet-terminal execution (node ExecutionEntry parity)."""
 
     __slots__ = ('execution_id', 'task_id', 'cancelled', 'killed_by_request',
-                 'killed_callback_pushed', 'slot_released', 'proc', 'traceparent', 'attempt_seq')
+                 'killed_callback_pushed', 'slot_released', 'proc', 'traceparent',
+                 'attempt_seq', 'terminal_result_ready', 'shutdown_swept',
+                 'shutdown_tree_killed')
 
     def __init__(self, execution_id: str):
         self.execution_id = execution_id
@@ -1458,7 +1475,8 @@ class _LiveExecution:
         # kill 端点已下达终止指令（运行中路径）：失败回调据此标记
         # failureReason=killed
         self.killed_by_request = False
-        # killed 失败回调已推送（kill 端点与 _run_and_callback 共用防双推）
+        # 终态回调已被 kill 端点或停机 prepare 清扫认领（多路径共用防双推；
+        # Round 257 起也用于取消路径判断是否还需落盘）。
         self.killed_callback_pushed = False
         # 容量槽位是否已归还（kill 排队路径立即释放，_run_and_callback 的
         # finally 据此跳过重复 decrement_running——counter 虽钳到 0，但
@@ -1472,6 +1490,22 @@ class _LiveExecution:
         # 派发时载荷顶层的 attemptSeq（admin claim 世代）。缺省 None = 旧中台
         # 未派该键 ⇒ 终态回调不新增 attemptSeq，行为与引入前逐字节一致。
         self.attempt_seq: Optional[int] = None
+        # 终态结果已产出（run_task 已返回/抛错，或取消路径已落盘最小载荷）：
+        # proc 此时也已清空，但执行不再处于「排队/prepare」阶段。kill 端点与
+        # 停机 prepare 清扫据此区分「尚未开始的执行」与「回调/产物上传在途的
+        # 已完成执行」——node ExecutionEntry.workerFinished 同义。缺了它，
+        # kill/停机会把一个已经跑完、只是回调还没发出去的成功执行改写成
+        # failed（甚至再推一条 killed/executor_restart，造成双终态）。
+        self.terminal_result_ready = False
+        # 停机宽限到期时进程树由 kill_running_task_processes 接管（proc 已被
+        # 摘走）。fail_prepare_stage_executions_on_shutdown 必须跳过这类条目——
+        # 否则「已 spawn、刚被树杀」会被当成「从未开始」补发 executor_restart
+        # 的「尚未开始」回调，并吃掉 worker 即将产出的真实退出回调。
+        self.shutdown_swept = False
+        # 其中**确实**由停机树杀（而非已自行退出后才被 sweep 看见）的执行：
+        # 终态归因用既有中性值 unknown（node abortFailureReason 对 signaled
+        # 运行期退出的同款取值），避免 admin 按非零 exitCode 兜底成 script_error。
+        self.shutdown_tree_killed = False
 
 
 _live_executions: dict[str, _LiveExecution] = {}
@@ -2947,7 +2981,21 @@ def _derive_task_key(req: ExecuteRequest) -> str:
 sched.register_running_execution_ids_provider(list_active_execution_ids)
 
 
-async def _kill_process_tree(proc) -> None:
+#: 异步树杀后等待直接子进程被内核回收的上限（秒）。与 prepare 同步收尸的
+#: ``_PREPARE_REAP_TIMEOUT_SECONDS`` 同值同语义：孙进程已由 killpg/taskkill
+#: 一并杀掉，这里只负责「不留僵尸、不在停机路径无限等待 D 状态进程」。
+TREE_KILL_REAP_TIMEOUT_SECONDS = 5.0
+#: admin kill HTTP 路径的 reap 上限（秒）。admin 的 notifyExecutorKill 客户端
+#: 超时是 3s——这里必须显著小于它，否则 D 状态子进程会让 kill 请求超时。
+KILL_ENDPOINT_REAP_TIMEOUT_SECONDS = 1.0
+#: `kill_running_task_processes` 整批树杀的总 reap 预算（秒）：逐个 5s 串行会
+#: 变成 N×5s，D 状态进程多时拖长停机。每个进程取剩余预算切片，预算耗尽后
+#: 只发 kill 不再等待（best-effort）。
+SHUTDOWN_TREE_KILL_BUDGET_SECONDS = 10.0
+
+
+async def _kill_process_tree(
+        proc, *, reap_timeout: float | None = TREE_KILL_REAP_TIMEOUT_SECONDS) -> None:
     """B-06/W-02: kill a task child and its whole process tree.
 
     POSIX: the child is spawned with ``start_new_session=True`` (EXEC-02: kernel/
@@ -2966,17 +3014,37 @@ async def _kill_process_tree(proc) -> None:
     Round6-P2-A：POSIX 分支抽到 ``_posix_kill_process_group``，与 prepare 阶段
     的同步孪生 ``_kill_process_tree_sync`` 共用（上面那条安全底线因此只有一份
     实现）。
+
+    Round 257：树杀后**有界 reap 直接子进程**。旧实现只发信号、不 wait：
+    ``kill_running_task_processes`` 摘走 ``entry.proc`` 后，唯一的
+    ``proc.wait()`` 在 worker 协程里；worker 在停机窗口被取消时没有任何人
+    确定性地回收子进程（POSIX 虽通常由 asyncio child watcher 兜底，但那是
+    实现细节，且 ``proc.returncode`` 的更新会滞后）。更直接的可观测后果是
+    ``kill_running_task_processes`` 的「真的由 SIGKILL 终止吗」复查在
+    ``returncode`` 仍为 None 时把**预检后自然失败退出**误标成停机树杀，
+    终态被 unknown 覆盖。这里与同步孪生 ``_run_prepare_cmd`` 的收尸同法：
+    ``wait_for`` 有界等待，D 状态进程超时后 best-effort 返回；调用方再次
+    ``await proc.wait()`` 是幂等的（asyncio Process 返回同一 returncode）。
+
+    ``reap_timeout`` 由调用方按自己的时限预算传入：默认 5s 用于停机/超时
+    收尸；admin kill HTTP 路径传 ``KILL_ENDPOINT_REAP_TIMEOUT_SECONDS``
+    （1s，低于 admin 3s 客户端超时）；``None`` 或 <=0 表示只 kill 不等待。
     """
     if proc.pid is None:
         return
     if sys.platform == 'win32':
+        # killer.wait() 也受调用方 reap 预算约束（win32 taskkill 自身最多
+        # 5s），否则 kill 端点仍可能突破 admin 3s 超时。
+        taskkill_timeout = 5.0
+        if reap_timeout is not None:
+            taskkill_timeout = max(0.1, min(taskkill_timeout, reap_timeout))
         try:
             killer = await asyncio.create_subprocess_exec(
                 'taskkill', '/T', '/F', '/PID', str(proc.pid),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            await asyncio.wait_for(killer.wait(), timeout=5)
+            await asyncio.wait_for(killer.wait(), timeout=taskkill_timeout)
         except Exception:
             pass
         # The tree kill above usually reaps the child first; killing an
@@ -2987,25 +3055,79 @@ async def _kill_process_tree(proc) -> None:
             pass
     else:
         _posix_kill_process_group(proc)
+    await _reap_process_bounded(proc, reap_timeout)
+
+
+async def _reap_process_bounded(proc, timeout: float | None) -> None:
+    """树杀后等待直接子进程被内核回收，最多 ``timeout`` 秒。
+
+    只在能拿到 ``wait()`` 时执行（测试替身可以没有）；``None``/<=0 = 调用方
+    预算已耗尽，只发 kill 不等待；超时/已回收失败都只 warn/debug，绝不让
+    收尸异常覆盖树杀本身或卡死停机。"""
+    wait = getattr(proc, 'wait', None)
+    if not callable(wait) or timeout is None or timeout <= 0:
+        return
+    try:
+        await asyncio.wait_for(wait(), timeout=timeout)
+    except asyncio.TimeoutError:
+        logger.warning(
+            'task child pid %s still unreaped after %.1fs following tree kill',
+            getattr(proc, 'pid', None), timeout,
+        )
+    except Exception:  # pragma: no cover - 已退出/替身句柄
+        pass
 
 
 async def kill_running_task_processes() -> int:
     """E5 (parity with executor-node main.ts killRunningTaskProcesses):
     tree-kill every task process still registered at shutdown so detached
     children don't outlive the executor as unmanaged orphans. Returns the
-    number of process trees killed."""
+    number of process trees killed.
+
+    Round 255：摘走 proc 的同时在 entry 上落 ``shutdown_swept``（所有被本函数
+    接管的条目）与 ``shutdown_tree_killed``（真的由 SIGKILL 终止的条目）。
+    前者让 ``fail_prepare_stage_executions_on_shutdown`` 不再把「已 spawn、
+    刚被树杀」误判成「proc is None = 尚未开始」的 prepare 条目；后者让终态
+    回调归因到既有中性值 unknown，而不是被 admin 的 exitCode 兜底成
+    script_error（signal 退出没有可分类的文本）。
+
+    Round 257：树杀后对每个直接子进程做有界 reap（单进程上限
+    ``TREE_KILL_REAP_TIMEOUT_SECONDS``），整批共享
+    ``SHUTDOWN_TREE_KILL_BUDGET_SECONDS`` 总预算——避免 N 个 D 状态进程串行
+    各等 5s 拖长停机；预算耗尽后只发 kill，不再等待。
+    """
     with _live_lock:
         entries = [e for e in _live_executions.values() if e.proc is not None]
     killed = 0
+    # Round 257：整批树杀共享一个总 reap 预算——每个进程最多 5s，但 D 状态
+    # 进程多时 N×5s 会拖长停机；预算耗尽后只发 kill，不再进入 wait。
+    deadline = time.monotonic() + SHUTDOWN_TREE_KILL_BUDGET_SECONDS
     for entry in entries:
         proc, entry.proc = entry.proc, None
         if proc is None:
             continue
+        entry.shutdown_swept = True
+        if getattr(proc, 'returncode', None) is None:
+            # 只对「调用时仍活着」的进程标记 signal 归因；已自行退出（returncode
+            # 已定）的执行保留其真实结果/文本分类，绝不把它改写成 unknown。
+            entry.shutdown_tree_killed = True
+        remaining = deadline - time.monotonic()
+        reap_timeout = (min(TREE_KILL_REAP_TIMEOUT_SECONDS, remaining)
+                        if remaining > 0 else None)
         try:
-            await _kill_process_tree(proc)
+            await _kill_process_tree(proc, reap_timeout=reap_timeout)
             killed += 1
         except Exception:  # pragma: no cover - already-dead children
             pass
+        # 再校验一次（POSIX）：预检与真正发 SIGKILL 之间进程可能已自然退出
+        # （returncode 变成非负的正常退出码）。这种竞态下执行器并未杀掉进程，
+        # 必须撤掉 signal 归因，保留任务自身的成功/具体失败分类；SIGKILL 的负
+        # returncode 仍归 unknown（node signaled 同义）。win32 的 taskkill
+        # returncode 语义不是 POSIX signal，不做该推断。
+        rc_after = getattr(proc, 'returncode', None)
+        if (sys.platform != 'win32' and entry.shutdown_tree_killed
+                and isinstance(rc_after, int) and rc_after >= 0):
+            entry.shutdown_tree_killed = False
     return killed
 
 
@@ -3044,14 +3166,43 @@ async def fail_prepare_stage_executions_on_shutdown() -> int:
     与 node task-worker.ts `TaskWorker.stop()` 逐字段同形（该侧同批补上），
     两端的停机回调从此携带同一分类。
 
-    返回成功推送的回调数。best-effort：网络失败只记日志（停机窗口有界）。"""
+    返回成功推送的回调数。best-effort：网络失败只记日志（停机窗口有界）。
+
+    Round 255：`proc is None` **不等于**「从未 spawn」——run_task 结束（成功/
+    失败/被树杀）后、终态产物上传与回调投递在途时 proc 也是 None；停机宽限
+    到期刚被 `kill_running_task_processes` 摘走 proc 的条目同样如此。这两类
+    都必须跳过：前者已有 `terminal_result_ready`，终态由 `_run_and_callback`
+    负责；后者已有 `shutdown_swept`，由 worker 按真实进程退出结果收尾。
+
+    Round 257（无 owner 窗口 + admin kill 优先级）：快照阶段只置
+    ``cancelled=True`` 阻止 run_task 继续 spawn，**不置** ``killed_callback_pushed``
+    ——该标志必须代表「终态回调已经被本函数真正入队/落盘」。旧实现把整批
+    标记放在快照循环里、随后才 ``await get_current_token()``；若此刻被
+    ``CancelledError`` 取消，整批条目会留下 flag=True 却无人推送的窗口，
+    而 worker 取消路径又会因该 flag 跳过 ``_persist_giving_up`` ⇒ 终态丢失。
+    现在每条在构造 payload 前、同一同步段内原子认领：proc 已被 worker
+    spawn（快照后变化）⇒ 跳过交给 worker；``killed_callback_pushed`` /
+    ``terminal_result_ready`` / ``shutdown_swept`` 已有 owner ⇒ 跳过；否则
+    置 ``killed_callback_pushed=True`` 后立刻 enqueue（中间无 await）。这样
+    token 等待期间被取消时没有任何条目被误标，未发送条目仍由 worker 的
+    取消/正常路径落盘或投递。
+
+    admin kill 优先级：快照后到达的 kill 若先认领，会自行补推 killed 回调；
+    若本函数已先认领，payload 构造前再读一次 ``killed_by_request``，命中则
+    按 ``failureReason='killed'`` + killed 文案上报。读标志与
+    ``enqueue_callback`` 之间没有 await ⇒ 「kill 先于回调入队」与「回调先于
+    kill 入队」有确定的先后，不会出现两边都以为对方会推的空白。
+    """
     with _live_lock:
         entries = [
             e for e in list(_live_executions.values())
             if e.proc is None and not e.killed_callback_pushed
+            and not e.killed_by_request
+            and not e.terminal_result_ready
+            and not e.shutdown_swept
         ]
+        # 只下「停止 spawn」闸；终态回调所有权留到真正入队前再认领。
         for e in entries:
-            e.killed_callback_pushed = True
             e.cancelled = True
     if not entries:
         return 0
@@ -3062,20 +3213,41 @@ async def fail_prepare_stage_executions_on_shutdown() -> int:
         token = None
     pushed = 0
     for entry in entries:
+        # Round 257：真正入队前才认领（见 docstring）。claim 到
+        # `_send_callback_with_retry` 内的 `enqueue_callback` 之间无 await，是
+        # 本执行终态回调的线性化点。
+        with _live_lock:
+            if (entry.proc is not None or entry.killed_callback_pushed
+                    or entry.terminal_result_ready or entry.shutdown_swept):
+                continue
+            entry.killed_callback_pushed = True
+            entry.cancelled = True
+        # Round 257：快照后到达的 admin kill 优先。读标志后到下面
+        # `enqueue_callback` 之间无 await：kill 在入队前到达 ⇒ 本载荷归
+        # killed；kill 在入队后到达 ⇒ 本回调已是先到的终态。
+        killed_by_request = bool(entry.killed_by_request)
         payload = {
             'executionId': entry.execution_id,
             'status': 'failed',
-            'errorMessage': '执行器正在停机，该执行尚未开始',
+            'errorMessage': (
+                '已按中台请求终止该执行' if killed_by_request
+                else '执行器正在停机，该执行尚未开始'
+            ),
             # 本轮审计补口：显式分类（理由见本函数 docstring）。复用既有
             # executorReportable 取值，不新增枚举——与 node TaskWorker.stop()
             # 同批同形，两端停机回调携带同一 failureReason。
-            'failureReason': 'executor_restart',
+            'failureReason': 'killed' if killed_by_request else 'executor_restart',
             'executorAddress': _executor_callback_address(),
             # ADR-017 阶段 3 / 协议 v6：行身份随回调上报（停机路径同样盖章——
             # failed 终态不因路径不同而丢掉行身份，否则 admin 对这批执行只能
             # 落到「地址相等」判据）。
             **_executor_callback_identity(),
         }
+        # Round 257：kill 路径会在置 killed_callback_pushed 后 unregister，随后
+        # `_stamp_attempt_seq_from_live` 就取不到 live 世代；本函数此刻手里还有
+        # 条目快照，显式盖章才能让这条终态仍按派发世代门禁（G3）落地。
+        if entry.attempt_seq is not None:
+            payload['attemptSeq'] = entry.attempt_seq
         if entry.traceparent:
             payload['traceparent'] = entry.traceparent
         try:
@@ -3169,10 +3341,8 @@ def accept_execution(
     # 操作：排水窗口内 keep-alive 连接上在途的领取否则会以 200 领到任务，
     # 宽限到期即被 SIGKILL——终态回调丢失、admin 留僵尸 RUNNING 行。
     # main 不能在本模块顶层导入（main → routers.execute 顶层依赖会成环），
-    # 与 sandbox._get_settings 同款延迟导入。
-    from main import is_shutting_down
-
-    if is_shutting_down():
+    # 与 sandbox._get_settings 同款延迟导入；同源读取见 `_is_shutting_down`。
+    if _is_shutting_down():
         raise ExecutionRejected(503, '执行器正在停机')
     if slot_pre_reserved:
         # E-01 预留模式的防御性复查（不再是 add-then-check 的常规预检）。
@@ -4515,6 +4685,24 @@ async def kill_execution(executionId: str):
         # 不在运行表中（从未领取 / 已结束 / 已清理）
         return JSONResponse(status_code=404, content=_kill_body(False))
 
+    if entry.terminal_result_ready or entry.shutdown_swept:
+        # Round 255（node kill 端点 workerFinished 分支同义）：任务已经跑完，
+        # 只是终态产物上传/回调投递还在途——proc=None 并不代表「还没开始」。
+        # 这里绝不能补推 killed 回调（会与在途的 success/failed 终态形成双回调，
+        # 且先到的 killed 会让中台把成功执行记成手动终止）；也不改
+        # killed_by_request（否则 `_run_and_callback` 会把已定结果二次改写）。
+        # admin 对已完成执行的 kill 按 200 受理，迟到回调由中台终态守卫忽略。
+        #
+        # `shutdown_swept` 同样属于「终态所有权已交给 worker」：停机
+        # kill_running_task_processes 已摘走 proc，但 worker 还没走到
+        # _run_and_callback 的 terminal_result_ready 置位点；这个窗口里 admin
+        # kill 若走排队分支，会抢在自然 success 前补推 killed 并 unregister。
+        logger.info(
+            'Kill ignored (terminal result already produced or shutdown sweep owns it): %s',
+            executionId,
+        )
+        return _kill_body(True)
+
     entry.killed_by_request = True
     entry.cancelled = True
 
@@ -4524,7 +4712,11 @@ async def kill_execution(executionId: str):
         # run_task 自然走失败返回，_run_and_callback 据 killed_by_request 推送
         # failureReason=killed 的终态回调并摘除注册表条目——与 node 的
         # "close 事件走 runTask 失败路径" 一致，这里不重复推送。
-        await _kill_process_tree(proc)
+        # Round 257：admin 的 notifyExecutorKill 客户端超时是 3s，reap 只给
+        # 1s，避免 D 状态子进程把 kill 请求本身拖超时；回收失败由 worker 的
+        # 后续 proc.wait() 兜底。
+        await _kill_process_tree(
+            proc, reap_timeout=KILL_ENDPOINT_REAP_TIMEOUT_SECONDS)
         return _kill_body(True)
 
     # 排队/prepare（尚未 spawn）：立刻收尾——推送一次 killed 回调（后台任务，
@@ -4553,10 +4745,13 @@ def _build_cancel_terminal_payload(
 
       * ``killed``——admin 已请求终止（kill 端点置了 killed_by_request），分类与
         _push_killed_callback / 正常 killed 收尾一致；
+      * ``unknown``——停机宽限到期被树杀的**运行期**执行（signal 退出，node
+        abortFailureReason(executor_shutdown, running, signaled) 同值）；
       * ``executor_restart``——其余情形都是执行器自身停机（本函数只被停机取消
         路径调用），与 fail_prepare_stage_executions_on_shutdown 同款取值。
     """
     failed_by_request = entry is not None and entry.killed_by_request
+    shutdown_signaled = bool(entry is not None and entry.shutdown_tree_killed)
     payload = {
         'executionId': req.executionId,
         'status': 'failed',
@@ -4564,7 +4759,10 @@ def _build_cancel_terminal_payload(
             '任务进程树已按中台请求终止' if failed_by_request
             else '执行器停机，终态回传在任务执行/产物上传阶段被取消（已落盘待重放）'
         ),
-        'failureReason': 'killed' if failed_by_request else 'executor_restart',
+        'failureReason': (
+            'killed' if failed_by_request
+            else ('unknown' if shutdown_signaled else 'executor_restart')
+        ),
         'executorAddress': _executor_callback_address(),
         **_executor_callback_identity(),
     }
@@ -4634,9 +4832,23 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
                 # 已可得信息构造最小终态载荷并落盘（下个进程重放），然后**必须**
                 # re-raise（取消语义不能被吞掉）；`finally` 的 decrement_running
                 # 与最外层的 unregister_live_execution 照常执行。
-                payload = _build_cancel_terminal_payload(req, entry)
-                _persist_giving_up(
-                    payload, build_admin_api_url('/executions/callback'))
+                #
+                # Round 257：若 `killed_callback_pushed` 已置（kill 端点的排队/
+                # prepare 路径，或 fail_prepare 停机清扫），该 executionId 的终态
+                # 已由另一个所有者推送/落盘。这里再落一条会给下个进程制造同一
+                # executionId 的第二份重放（admin 虽以终态条件 UPDATE 幂等收敛，
+                # 但 duplicate 计数/审计噪音以及「旧回合无 attemptSeq 的重放抢
+                # 新回合」风险都不该由取消路径制造）。只跳过落盘，不跳过 re-raise。
+                if entry is None or not entry.killed_callback_pushed:
+                    payload = _build_cancel_terminal_payload(req, entry)
+                    _persist_giving_up(
+                        payload, build_admin_api_url('/executions/callback'))
+                else:
+                    logger.info(
+                        'Cancel terminal callback not persisted '
+                        '(killed callback already owned): %s',
+                        req.executionId,
+                    )
                 raise
             except Exception as exc:
                 payload = {
@@ -4657,6 +4869,12 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
                 if reason is not None:
                     payload['failureReason'] = reason
             finally:
+                # Round 255：run_task 段已经结束（返回/异常/取消均已在这里
+                # 收敛）——从这一刻起该执行不再是「排队/prepare」，而是终态
+                # 结果已定、只差产物上传/回调投递。kill 端点与停机 prepare 清扫
+                # 都依赖这个标记把「回调在途」与「尚未开始」分开。
+                if entry is not None:
+                    entry.terminal_result_ready = True
                 if entry is not None and entry.slot_released:
                     # E4-kill：kill 端点已在排队/prepare 路径立即释放槽位，
                     # 这里绝不重复 decrement_running（并发下会吃掉别的任务
@@ -4682,6 +4900,30 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
             payload['status'] = 'failed'
             payload['errorMessage'] = '任务进程树已按中台请求终止'
             payload['failureReason'] = 'killed'
+        elif (entry is not None and entry.shutdown_tree_killed
+              and payload.get('status') == 'failed'
+              and not payload.get('failureReason')
+              # Round 257：只有 signal 退出（POSIX 负退出码）才可能是停机
+              # SIGKILL。`kill_running_task_processes` 的「预检 returncode=None
+              # → 树杀 → 复查」三步之间，worker 的 proc.wait() 可能先被唤醒并
+              # 抢先构造回调——此时 shutdown_tree_killed 还未来得及撤销。
+              # 用 task 自己产出的 exitCode 作第二道判据：POSIX 非负 = 自然退出，
+              # 不得被 unknown 覆盖（admin 本可按 exitCode 兜底成 script_error）。
+              # win32 的 taskkill 退出码不是 POSIX signal，保持既有 unknown 归因。
+              and not (sys.platform != 'win32'
+                       and isinstance(payload.get('exitCode'), int)
+                       and payload['exitCode'] >= 0)):
+            # 停机宽限到期：执行器自己 SIGKILL 了进程树（不是 admin kill，也
+            # 不是任务文本失败）。signal 退出没有可分类文本，node 侧
+            # abortFailureReason(executor_shutdown, running, signaled) 的既有
+            # 取值是 unknown；必须显式上报——否则 admin 按 exitCode=-9 的兜底
+            # 会误判成 script_error（把运维停机写成用户脚本错误）。
+            #
+            # 只在没有具体分类时兜底：进程可能在「returncode 预检 → 实际树杀」
+            # 的竞态窗口里自然退出（例如任务自身依赖安装失败），此时
+            # `_refine_failure_reason` 已给出 dependency_install_failed /
+            # runtime_missing 等具体码，绝不能被 unknown 覆盖。
+            payload['failureReason'] = 'unknown'
 
         admin_api_url = _get_admin_api_url()
         if admin_api_url:
@@ -4690,31 +4932,43 @@ async def _run_and_callback(req: ExecuteRequest, entry: Optional['_LiveExecution
             # snapshot stays as the fallback for .env-file-only deployments
             # where os.environ carries nothing.
             token = await get_current_token() or _get_callback_token()
-            # FEAT-05: 收集 <work_dir>/artifacts/ 并 PUT 上传，把清单随终态回调
-            # 上报。best-effort —— 任何异常只记日志，绝不阻塞/污染任务终态。
-            try:
-                artifact_manifest = await gather_artifacts_for_callback(
-                    req.executionId,
-                    Path(settings.work_dir) / req.executionId,
-                    admin_api_url,
-                    token,
-                )
-                if artifact_manifest:
-                    payload['artifacts'] = artifact_manifest
-            except asyncio.CancelledError:
-                # EXEC-CANCEL-1：取消落在**产物段**（≤20 个 ×30s 的 PUT）——
-                # 与 run_task 段同款缺口：`except Exception` 接不住 BaseException，
-                # 载荷已构造但永远不会走到下面的发送分支。跳过未完成的产物上传
-                # 是安全的（artifacts 是可选字段），直接把已构造的终态载荷落盘
-                # 再 re-raise，交给下个进程重放。
-                _persist_giving_up(
-                    payload, build_admin_api_url('/executions/callback'))
-                raise
-            except Exception as art_err:  # noqa: BLE001
+            # NETOPT-D P3-3（node execute-task-report.ts parity）：停机 drain
+            # 期间跳过终态 artifacts 收集/上传。gather 的上传预算（≤20 个 ×30s）
+            # 可能吃掉 worker-flush 窗口——已构造的终态回调若还在队列里，会随
+            # 进程退出丢失；停机路径的产物清单价值远低于终态回调本身。只做
+            # 「进入前跳过」：上传已开始时仍走既有取消 → 落盘重放语义，绝不
+            # 强行中断在途 PUT。
+            if _is_shutting_down():
                 logger.warning(
-                    "artifacts collection/upload failed (non-blocking) for %s: %s",
-                    req.executionId, art_err,
+                    'Artifacts collection/upload skipped (executor shutting down): %s',
+                    req.executionId,
                 )
+            else:
+                # FEAT-05: 收集 <work_dir>/artifacts/ 并 PUT 上传，把清单随终态回调
+                # 上报。best-effort —— 任何异常只记日志，绝不阻塞/污染任务终态。
+                try:
+                    artifact_manifest = await gather_artifacts_for_callback(
+                        req.executionId,
+                        Path(settings.work_dir) / req.executionId,
+                        admin_api_url,
+                        token,
+                    )
+                    if artifact_manifest:
+                        payload['artifacts'] = artifact_manifest
+                except asyncio.CancelledError:
+                    # EXEC-CANCEL-1：取消落在**产物段**（≤20 个 ×30s 的 PUT）——
+                    # 与 run_task 段同款缺口：`except Exception` 接不住 BaseException，
+                    # 载荷已构造但永远不会走到下面的发送分支。跳过未完成的产物上传
+                    # 是安全的（artifacts 是可选字段），直接把已构造的终态载荷落盘
+                    # 再 re-raise，交给下个进程重放。
+                    _persist_giving_up(
+                        payload, build_admin_api_url('/executions/callback'))
+                    raise
+                except Exception as art_err:  # noqa: BLE001
+                    logger.warning(
+                        "artifacts collection/upload failed (non-blocking) for %s: %s",
+                        req.executionId, art_err,
+                    )
             try:
                 # O-20: the terminal payload goes through the batch queue
                 # (enqueue + inline flush, delivered-or-persisted within this

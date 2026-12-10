@@ -202,20 +202,24 @@ POST /api/auth/login
 
 **scope 三级矩阵**（403 文案带 scope 提示）：
 
-| scope | 读（GET/HEAD/OPTIONS） | POST /tasks/:id/trigger 与 /tasks/batch/trigger | 其他写（POST/PUT/PATCH/DELETE） |
+| scope | 读（GET/HEAD/OPTIONS）† | POST /tasks/:id/trigger 与 /tasks/batch/trigger | 其他写（POST/PUT/PATCH/DELETE） |
 |-------|:---:|:---:|:---:|
 | `readonly` | ✅ | ❌ 403（**例外**：持有 `scopes` 词表 `task:trigger` 的 Key 可触发 `POST /tasks/:id/trigger`，NF-01） | ❌ 403 |
 | `trigger` | ✅ | ✅ | ❌ 403 |
 | `manage` | ✅ | ✅ | ✅ |
 
-**NF-01 任务级触发 token（`scopes` 词表，迁移 1790000000005）**：`api_keys` 表可空列 `scopes`（varchar(128)，空格分隔词表，存量行 null 零影响）。当前唯一扩展词 = `task:trigger`——持有该词的 readonly Key 可调 `POST /tasks/:id/trigger`（**仅单任务触发**；batch/其他写面/管理面照旧拒绝），guard 分流在既有 ApiKeyAuth 链上叠加窄域豁免（仅 POST + 触发路径 + 词表命中），触发响应契约与 JWT 面完全一致，审计落 `task.trigger_api`（username=`api-key:<keyPrefix>`，detail 含 apiKeyId/taskId）。创建 Key 时 body 增可选 `scopes`（白名单校验，仅接受 `task:trigger`）；403=无词表（scope 提示）、401=无效 Key。适用场景：CI/脚本免登录触发任务，无需发放完整 JWT 或 trigger scope 全量 Key。
+† **E-01（D-35）执行日志读面例外**：`GET /tasks/:id/executions/:execId/logs`、兼容别名 `GET /tasks/executions/:execId/logs` 及 SSE `.../logs/stream` 在 API-Key 主体下还要求 `scopes` 词表含 `task:logs`；`readonly`/`trigger` 未持有该词返回 403 `API_KEY_SCOPE_DENIED`（文案说明需要 `task:logs` 或 manage Key），`manage` 级 Key 保留放行（宽 credential，无需冗余词）。这是认证层 scope 闸，与 E-02 的 `TASK_LOG_READ_SCOPE` 主体归属判定（任务属主/项目 editor/ADMIN）叠加生效；JWT 路径行为不变。
+
+**NF-01 任务级触发 token（`scopes` 词表，迁移 1790000000005）**：`api_keys` 表可空列 `scopes`（varchar(128)，空格分隔词表，存量行 null 零影响）。扩展词 `task:trigger`——持有该词的 readonly Key 可调 `POST /tasks/:id/trigger`（**仅单任务触发**；batch/其他写面/管理面照旧拒绝），guard 分流在既有 ApiKeyAuth 链上叠加窄域豁免（仅 POST + 触发路径 + 词表命中），触发响应契约与 JWT 面完全一致，审计落 `task.trigger_api`（username=`api-key:<keyPrefix>`，detail 含 apiKeyId/taskId）。
+
+**E-01 执行日志读取 token（`scopes` 词表，无迁移）**：扩展词 `task:logs`。创建 Key 时 body 增可选 `scopes`（空格分隔词表，白名单校验：仅允许 `task:trigger` / `task:logs`，不得为空或含未知词）。`task:logs` 只授予执行日志的只读访问（REST 分页 / 别名 / SSE 流），不扩写面、不扩其它 GET；`manage` 级 Key 无需该词。401=无效 Key、403=`API_KEY_SCOPE_DENIED`（认证层 scope 拒绝）。存量 readonly/trigger Key 若需读日志，必须重建/换发带 `task:logs` 的 Key（见 [UPGRADING.md](UPGRADING.md)）；`manage` Key 不受影响。适用场景：CI/脚本免登录读取执行日志，同时不放开任务触发或写面。
 
 **敏感面例外（任何 scope 均拒绝，401）**：`/api-keys`、`/auth/*`、`/users`、`/config` 仅接受用户 JWT——API Key 不能管理 API Key（防自我复制/提权），也不能改写系统配置。角色语义不适用：API Key principal 为 `{type:"apiKey", userId, scope}`，`@Roles(ADMIN)` 端点对 API Key 一律 403。
 
 | 方法 | 路径 | 需要认证 | 说明 |
 |------|------|:--------:|------|
 | GET | `/api-keys` | JWT | 列出我的 API Key（脱敏视图：id/name/keyPrefix/scope/expiresAt/revokedAt/lastUsedAt/createdAt，永不含哈希） |
-| POST | `/api-keys` | JWT | 创建 `{name, scope, expiresInDays?}`（有效期 1~3650 天，缺省永不过期）；响应一次性回显 `plaintext`；审计 `apikey.create` |
+| POST | `/api-keys` | JWT | 创建 `{name, scope, scopes?, expiresInDays?}`（`scopes` 为空格分隔扩展域词表，仅允许 `task:trigger`/`task:logs`；有效期 1~3650 天，缺省永不过期）；响应一次性回显 `plaintext`；审计 `apikey.create` |
 | DELETE | `/api-keys/:id` | JWT | 吊销（软删，`revokedAt` 置位，不可恢复）；仅本人 Key（否则 404）；审计 `apikey.revoke` |
 | POST | `/api-keys/:id/revoke` | JWT | 吊销别名端点（幂等） |
 | DELETE | `/api-keys/:id/permanent` | JWT | **永久删除**（硬删，列表里彻底消失）；只允许删**已失效**的行——已吊销或已过期，活跃 Key 返回 409 `API_KEY_DELETE_ACTIVE_FORBIDDEN`（先吊销再删，保住 `apikey.revoke` 审计链）；仅本人 Key（否则 404）；审计 `apikey.delete`（detail 保留 name/keyPrefix 与删除时的失效依据） |
@@ -238,6 +242,10 @@ curl -X POST http://localhost:3105/api/tasks/<taskId>/trigger \
 
 # 只读查询
 curl http://localhost:3105/api/tasks -H "Authorization: Bearer acf_<64 hex>"
+
+# 读取执行日志（readonly/trigger Key 需创建时携带 scopes="task:logs"）
+curl http://localhost:3105/api/tasks/<taskId>/executions/<execId>/logs \
+  -H "Authorization: Bearer acf_<64 hex>"
 
 # 吊销后立即 401
 curl -i http://localhost:3105/api/tasks -H "Authorization: Bearer acf_<64 hex>"
@@ -1453,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 323 个操作，覆盖 279 个路径。
+共 385 个操作，覆盖 333 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1469,8 +1477,11 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/agent/approvals/pending` | 列出待我审批单（含总数、截断与降级标记） |
 | GET | `/agent/budget` | 获取生效的 Agent 预算设置 |
 | POST | `/agent/executions/{execId}/confirm` | 显式确认执行已被业务确认（北极星 business_confirmed 事件源） |
+| GET | `/agent/grants` | 列出活跃的会话级审批授权（全局，只读） |
+| GET | `/agent/grants/export` | 导出活跃的会话级审批授权为 CSV（全局，只读） |
 | GET | `/agent/inbox/counts` | 收件箱各项计数（读不到时为 null，绝不伪装成 0） |
 | GET | `/agent/north-star/metrics` | 北极星双口径周报（严格 business_confirmed + 代理值，绝不混用） |
+| GET | `/agent/policy/snapshot` | 读取当前审批策略快照（布尔开关 + 同源策略指纹） |
 | GET | `/agent/sessions` | 列出 Agent 会话（最新在前） |
 | POST | `/agent/sessions` | 创建一个 Agent 会话并入队执行 |
 | GET | `/agent/sessions/{id}` | 获取某个 Agent 会话及其步骤 |
@@ -1480,6 +1491,10 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/agent/sessions/{id}/approvals/{approvalKey}/phrase` | 用审批短语处置 Agent 审批单（一次性授权） |
 | POST | `/agent/sessions/{id}/cancel` | 取消（中止）Agent 会话 |
 | GET | `/agent/sessions/{id}/export` | 导出 Agent 会话完整转录（JSON） |
+| GET | `/agent/sessions/{id}/grant-revocations` | 列出会话内撤销会话级免审授权的审计历史（只读） |
+| GET | `/agent/sessions/{id}/grants` | 列出会话内生效的免审授权（只读） |
+| POST | `/agent/sessions/{id}/grants/{approvalKey}/revoke` | 撤销会话内生效的免审授权（收回同参免审通行证） |
+| POST | `/agent/sessions/{id}/grants/revoke-stale` | 批量撤销会话内策略已失效的免审授权 |
 | POST | `/agent/sessions/{id}/messages` | 追加用户消息并续跑 Agent 会话 |
 | POST | `/agent/sessions/{id}/resume` | 恢复挂起/失败的 Agent 会话 |
 | POST | `/agent/sessions/{id}/steer` | 向 waiting_input 会话追加 steer 意图（下一轮步边界注入） |
@@ -1547,6 +1562,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/applications/webhook` | 版本发布 Webhook |
 | GET | `/artifacts` | 分页查询执行产物索引（按归属收窄） |
 | GET | `/audit` | 分页查询审计日志（仅管理员） |
+| GET | `/audit-actions` | 分页查询求值审计（仅管理员） |
 | GET | `/audit/actions` | 审计动作清单（去重，仅管理员） |
 | GET | `/audit/export` | 导出审计日志为 CSV（最多 10 000 行，仅管理员） |
 | POST | `/auth/login` | 用户登录 |
@@ -1591,6 +1607,51 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/config/history/{id}/rollback` | 将配置回滚到历史版本 |
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
+| GET | `/employee-desk` | 我的可用员工列表 |
+| POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
+| DELETE | `/employee-desk/{employeeId}/favorite` | 取消收藏员工（幂等） |
+| PUT | `/employee-desk/{employeeId}/favorite` | 收藏员工（幂等） |
+| GET | `/employee-desk/{employeeId}/sessions` | 我的该员工会话历史 |
+| POST | `/employee-desk/{employeeId}/sessions` | 以员工身份发起会话 |
+| GET | `/employee-desk/access-requests` | 我的员工授权申请列表 |
+| POST | `/employee-desk/access-requests/{requestId}/cancel` | 撤销本人待审批的授权申请（仅 pending） |
+| GET | `/employee-desk/directory` | 已发布员工目录（含我的申请/授权状态） |
+| GET | `/employee-grant-requests` | 员工授权申请队列（status 过滤，requestedAt 倒序） |
+| POST | `/employee-grant-requests/{id}/approve` | 批准授权申请（幂等复用既有 active grant） |
+| POST | `/employee-grant-requests/{id}/reject` | 拒绝授权申请（仅 pending 可拒） |
+| POST | `/employee-grant-requests/batch-approve` | 批量批准授权申请（逐条独立事务，可部分成功） |
+| POST | `/employee-grant-requests/batch-reject` | 批量拒绝授权申请（逐条独立事务，可部分成功） |
+| GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
+| GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
+| POST | `/employees` | 创建员工 |
+| GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |
+| PATCH | `/employees/{id}` | 改名 / 改岗位 / 换头像 |
+| POST | `/employees/{id}/archive` | 归档员工 |
+| GET | `/employees/{id}/grants` | 某员工的授权列表（新建在前） |
+| POST | `/employees/{id}/grants` | 创建员工授权（收窄校验由 DB 触发器执行） |
+| PATCH | `/employees/{id}/grants/{grantId}/quota` | 调整已发授权配额（省略不变 / null 清规则） |
+| POST | `/employees/{id}/grants/{grantId}/revoke` | 撤销员工授权（条件写，仅 active 可撤销） |
+| POST | `/employees/{id}/grants/batch` | 批量发放员工授权（幂等跳过已有 active 授权） |
+| POST | `/employees/{id}/grants/batch-revoke` | 批量撤销员工授权（幂等跳过无 active 授权的用户） |
+| GET | `/employees/{id}/memories` | 当前用户在某员工下的私人记忆（可选 q 搜索、page/pageSize） |
+| POST | `/employees/{id}/memories` | 写一条仅当前用户可见的私人记忆 |
+| POST | `/employees/{id}/memories/{memoryId}/promote` | 申请把自己的私人记忆升格为团队记忆 |
+| GET | `/employees/{id}/memories/team` | 团队记忆列表（ADMIN 或该员工 active grant 持有者） |
+| GET | `/employees/{id}/memory-promotions` | ADMIN 查看某员工的升格申请队列 |
+| POST | `/employees/{id}/memory-promotions/{requestId}/approve` | ADMIN 批准升格并生成团队记忆 |
+| POST | `/employees/{id}/memory-promotions/{requestId}/reject` | ADMIN 拒绝升格申请（不生成团队记忆） |
+| GET | `/employees/{id}/runs` | 会话列表 |
+| GET | `/employees/{id}/triggers` | 触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行） |
+| POST | `/employees/{id}/triggers/{triggerId}/disable` | 停用定时计划（幂等；不修改 nextRunAt/lastRunAt） |
+| POST | `/employees/{id}/triggers/{triggerId}/enable` | 启用定时计划（幂等；重算 nextRunAt；非法 cron 409） |
+| POST | `/employees/{id}/triggers/{triggerId}/run-now` | 立即运行一次定时计划（不推进调度拍，不改 nextRunAt/lastRunAt） |
+| GET | `/employees/{id}/usage` | 获取员工使用情况（会话数 / 使用人数 / 决策分布 / 最近会话） |
+| GET | `/employees/{id}/usage/export` | 导出员工使用情况 CSV（时间窗过滤，上限 10000 行，有痕截断） |
+| GET | `/employees/{id}/versions` | 版本列表（版本号倒序） |
+| POST | `/employees/{id}/versions` | 创建草稿版本（version 自动 +1） |
+| GET | `/employees/{id}/versions/{vid}` | 版本详情 |
+| PATCH | `/employees/{id}/versions/{vid}` | 更新草稿版本（仅 draft 可改） |
+| POST | `/employees/{id}/versions/{vid}/publish` | 发布版本 |
 | GET | `/event-subscriptions` | 列出出站事件订阅 |
 | POST | `/event-subscriptions` | 创建出站事件订阅（仅 ADMIN） |
 | DELETE | `/event-subscriptions/{id}` | 删除订阅（死信级联删除） |
@@ -1652,6 +1713,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/im-identity/scan` | 群聊 @bot 消息 prompt-injection 自检（ADMIN，纯校验） |
 | POST | `/im-identity/verify-bind` | 校验网关发送方签名并绑定平台用户（ADMIN） |
 | POST | `/im-identity/webhook/{platform}` | IM 平台 webhook 入站：验签→challenge 回显→方案卡预览（机器入站，验签即身份） |
+| DELETE | `/memories/{id}` | 删除自己的私人记忆（非本人统一 404） |
 | GET | `/metrics` | Prometheus 指标端点 |
 | GET | `/metrics/executors` | - |
 | GET | `/metrics/failures` | - |
@@ -1663,6 +1725,12 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/mutex-groups` | 创建互斥组 |
 | DELETE | `/mutex-groups/{id}` | 删除互斥组（已关联的应用会变为未分组） |
 | PUT | `/mutex-groups/{id}` | 更新互斥组（名称 / maxConcurrentPerDevice） |
+| GET | `/nodes` | 全部节点列表（ADMIN） |
+| POST | `/nodes/{id}/heartbeat` | 节点心跳（仅 owner；online/offline 可续命） |
+| POST | `/nodes/{id}/orphaned` | 标记节点 orphaned（ADMIN；停止派发新任务） |
+| POST | `/nodes/{id}/revoke` | 吊销节点（ADMIN；revoked 不可恢复） |
+| GET | `/nodes/mine` | 当前用户的节点列表（含历史状态） |
+| POST | `/nodes/register` | 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌） |
 | GET | `/notification/channels` | 获取所有通知渠道配置 |
 | PATCH | `/notification/channels/{key}` | 更新通知渠道配置 |
 | POST | `/notification/channels/{key}/test` | 测试通知渠道 |
@@ -1764,6 +1832,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | DELETE | `/users/{id}` | 删除用户 |
 | GET | `/users/{id}` | 获取用户详情 |
 | PATCH | `/users/{id}` | 更新用户 |
+| POST | `/users/{id}/offboard` | 离职处理（停用账号、撤销员工授权、个人节点脱管、关闭线程） |
+| POST | `/users/import` | 批量导入用户 |
 | POST | `/webhooks/tasks/{taskId}` | 通过入站 Webhook 触发任务 |
 | POST | `/workbench/chat-sessions` | 发起工作台对话会话（prompt-first，无需先提交 SOP） |
 | POST | `/workbench/commit` | 确认方案卡并落成 SOP 草稿（N7 留痕 hash 校验；只 draft，不自动发布） |

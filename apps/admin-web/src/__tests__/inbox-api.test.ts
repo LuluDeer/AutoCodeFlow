@@ -8,6 +8,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { client } from '../api/client';
 import {
+  isInboxAllClear,
+  loadInbox,
   loadInboxCounts,
   summarizeInboxCounts,
   sortInboxItemsByWaitingSince,
@@ -91,6 +93,85 @@ describe('summarizeInboxCounts 总数口径', () => {
 
   it('全 0 ⇒ 总数 0（可安全隐藏入口）', () => {
     expect(summarizeInboxCounts(emptyCounts())).toBe(0);
+  });
+});
+
+describe('loadInbox → isInboxAllClear', () => {
+  const queueUrl = '/agent/sessions/queue-stall';
+  const healthy = { stalled: false, reason: null, pendingJobs: 0, degraded: false, degradedCounts: false, workersKnown: true };
+  const emptyCollection = { items: [], total: 0, returned: 0, truncated: false, degraded: false };
+
+  function load(overrides: Record<string, unknown> = {}) {
+    const responses: Record<string, unknown> = {
+      '/app-deployments/approvals/pending': { data: [], total: 0 },
+      '/agent/approvals/pending': { ...emptyCollection, sessionTotal: 0, stalled: [], stalledTotal: 0 },
+      '/agent/sessions': { items: [], total: 0 },
+      '/agent/inbox/counts': {
+        pendingApprovals: 0, waitingSessions: 0, failedSessions: 0, failedWindowHours: 24,
+        deployments: 0, stalled: 0, backlogged: 0, backlogTruncated: false, queueStall: 0, degraded: false,
+      },
+      '/agent/sessions/backlogged': { sessionIds: [], count: 0, probed: 0, truncated: false },
+      [queueUrl]: healthy,
+      '/sop/clarifications/pending': emptyCollection,
+      '/sop/assignments/lagging': emptyCollection,
+      '/metrics/failures': [],
+      ...overrides,
+    };
+    vi.spyOn(client, 'get').mockImplementation(async (url) => {
+      if (!(url in responses)) throw new Error(`Unexpected request: ${url}`);
+      return responses[url];
+    });
+    return loadInbox();
+  }
+
+  it.each([0, 3])('各节全空且队列健康（%i 个 job 正常排队）时全清，保留原横幅', async (pendingJobs) => {
+    const snapshot = { ...healthy, pendingJobs };
+    const sections = await load({ [queueUrl]: snapshot });
+    expect(sections.queueStall.snapshot).toEqual(snapshot);
+    expect(sections.queueStall.items.map((item) => item.id)).toEqual(['queue-stall-banner']);
+    expect(isInboxAllClear(sections)).toBe(true);
+  });
+
+  it.each([
+    ['队列已暂停', { ...healthy, stalled: true, reason: 'paused', pendingJobs: 2 }],
+    ['结构观测不完整', { ...healthy, degraded: true }],
+    ['计数是下界', { ...healthy, degradedCounts: true }],
+    ['worker 观测未知', { ...healthy, workersKnown: false }],
+    ['缺少判定字段', { stalled: false }],
+  ])('%s 时保留队列信息', async (_label, snapshot) => {
+    const sections = await load({ [queueUrl]: snapshot });
+    expect(sections.queueStall.snapshot).toEqual(snapshot);
+    expect(isInboxAllClear(sections)).toBe(false);
+  });
+
+  it.each([null, undefined])('队列接口未提供快照（%s）时不能确认全清', async (snapshot) => {
+    const sections = await load({ [queueUrl]: snapshot });
+    expect(sections.queueStall.items).toHaveLength(0);
+    expect(isInboxAllClear(sections)).toBe(false);
+  });
+
+  it('队列健康时仍保留实际待审批的部署', async () => {
+    const sections = await load({
+      '/app-deployments/approvals/pending': { data: [{ id: 'dep-1', applicationId: 'app-1' }], total: 1 },
+    });
+    expect(sections.deployments.items[0]?.detailUrl).toBe('/applications/app-1');
+    expect(isInboxAllClear(sections)).toBe(false);
+  });
+
+  it('积压探针触顶且只确认了 0 条时不能确认全清', async () => {
+    const sections = await load({
+      '/agent/sessions/backlogged': { sessionIds: [], count: 0, probed: 200, truncated: true },
+    });
+    expect(sections.backlogged).toMatchObject({ items: [], total: 0, truncated: true });
+    expect(isInboxAllClear(sections)).toBe(false);
+  });
+
+  it('独立计数已报积压，即使条目 ID 缺失也不能确认全清', async () => {
+    const sections = await load({
+      '/agent/sessions/backlogged': { count: 2, probed: 2, truncated: false },
+    });
+    expect(sections.backlogged).toMatchObject({ items: [], total: 2, truncated: false });
+    expect(isInboxAllClear(sections)).toBe(false);
   });
 });
 

@@ -9,6 +9,7 @@
  * ⑤ 完整时间线（readSummary 增强字段：50 步 / 8000 字 / argsPreview / canDecide 等）。
  */
 import { ForbiddenException } from "@nestjs/common";
+import type { Request, Response } from "express";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 
@@ -469,5 +470,115 @@ describe("完整时间线 — readSummary 增强投影", () => {
     cyclic.self = cyclic;
     expect(jsonPreview(cyclic)).toBeNull();
     expect(jsonPreview("x".repeat(500))).toHaveLength(401);
+  });
+});
+
+/**
+ * R245（真实栈 L4 阻断回归）：SSE 响应头必须由 service 单点设置。
+ *
+ * 生产链：WorkbenchSessionController.streamSession → port.streamSession(adapter)
+ * → AgentEventStreamService.streamSession。service 在委托入口 setHeader 四个 SSE
+ * 头并 flushHeaders；若控制器在委托前也做同一套动作，真实 Nest/Express 在第二次
+ * setHeader 时抛 ERR_HTTP_HEADERS_SENT（headersSent=true 后禁止再改响应头）。
+ * 对照：agent-interaction.controller.ts 只建 AbortController 就委托，真栈 SSE 正常。
+ *
+ * 红例口径：用「Express-like res」忠实模拟 Node 语义——setHeader 在
+ * headersSent=true 时抛 ERR_HTTP_HEADERS_SENT，flushHeaders 置 headersSent=true；
+ * port 替身模拟 service 的四个头 + flush。旧实现下控制器先 flush 再委托 ⇒
+ * service 委托的 setHeader 抛错；修复后 res 以 headersSent=false 交给 service，
+ * 四个头只设置一次。
+ */
+describe("SSE 响应头单点入口 — 控制器不得在委托前 setHeader/flushHeaders", () => {
+  interface DelegateInput {
+    sessionId: string;
+    fromSeq?: number;
+    res: Response;
+    signal?: AbortSignal;
+  }
+
+  /** faithful Express-like res：setHeader 在 headersSent 后按 Node 语义抛错。 */
+  function makeExpressLikeRes() {
+    const calls: Array<{ name: string; value: string }> = [];
+    let headersSent = false;
+    let flushCount = 0;
+    const res = {
+      get headersSent() {
+        return headersSent;
+      },
+      writableEnded: false,
+      setHeader(name: string, value: string) {
+        if (headersSent) {
+          throw Object.assign(
+            new Error("Cannot set headers after they are sent to the client"),
+            { code: "ERR_HTTP_HEADERS_SENT" },
+          );
+        }
+        calls.push({ name, value });
+        return res;
+      },
+      flushHeaders() {
+        flushCount += 1;
+        headersSent = true;
+      },
+      write() {
+        return true;
+      },
+      end() {
+        return res;
+      },
+    };
+    return {
+      res: res as unknown as Response,
+      calls,
+      get flushCount() {
+        return flushCount;
+      },
+      get headersSent() {
+        return headersSent;
+      },
+    };
+  }
+
+  /** port 替身：模拟 service 在委托入口写四个 SSE 头 + flush。 */
+  function makeStreamHarness(owner: string) {
+    const h = makeInteractiveHarness(owner);
+    let headersSentAtDelegate: boolean | null = null;
+    h.port.streamSession = jest.fn(async (input: DelegateInput) => {
+      headersSentAtDelegate = input.res.headersSent;
+      input.res.setHeader("Content-Type", "text/event-stream");
+      input.res.setHeader("Cache-Control", "no-cache");
+      input.res.setHeader("Connection", "keep-alive");
+      input.res.setHeader("X-Accel-Buffering", "no");
+      input.res.flushHeaders();
+    }) as never;
+    return {
+      ...h,
+      get headersSentAtDelegate() {
+        return headersSentAtDelegate;
+      },
+    };
+  }
+
+  it("委托前 res.headersSent=false：控制器不提前 flush，四个 SSE 头只由 service 设置一次", async () => {
+    const fake = makeExpressLikeRes();
+    const h = makeStreamHarness(`user:${USER.id}`);
+    const controller = new WorkbenchSessionController(h.port);
+    const req = { on: jest.fn() } as unknown as Request;
+
+    await expect(
+      controller.streamSession(SESSION_ID, undefined, req, fake.res, USER),
+    ).resolves.toBeUndefined();
+
+    // service 委托拿到的 res 尚未 flush（headersSent=false）⇒ 控制器无提前 flush。
+    expect(h.headersSentAtDelegate).toBe(false);
+    // 四个头各一次，顺序即 service 的设置顺序；控制器没有重复设置。
+    expect(fake.calls.map((c) => c.name)).toEqual([
+      "Content-Type",
+      "Cache-Control",
+      "Connection",
+      "X-Accel-Buffering",
+    ]);
+    expect(fake.flushCount).toBe(1);
+    expect(fake.headersSent).toBe(true);
   });
 });

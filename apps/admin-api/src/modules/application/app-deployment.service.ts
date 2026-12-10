@@ -1937,12 +1937,21 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
         payload: { deploymentId: deployment.id },
       });
       if (routed.delivered === "unresolved") {
-        // 行已不存在 = 没有可通知的对象。stop 本就是 best-effort（下方 catch 只
-        // warn），此处直接跳过 HTTP：对陈旧快照地址打 10s 超时什么都没换来。
+        // R257：行已不存在 / 同址多行无法确定目标 = 没有可唯一通知的对象。
+        // stop 本就是 best-effort，此处直接跳过 HTTP（和 row-missing 同口径）：
+        // 对陈旧快照地址打 10s 超时什么都没换来。
+        // 但"信号没送到"必须可见——与下方 catch 的 HTTP 失败同口径写
+        // statusMessage 前缀，不能给管理台返回一个干净的"已停止"成功。
+        const reason = routed.reason ?? "unknown";
+        const detail =
+          reason === "executor-address-ambiguous"
+            ? `地址 ${deployment.executorAddress} 匹配到多个执行器，无法确定停机目标`
+            : `执行器行 ${deployment.executorId ?? "(none)"} 已不存在`;
         this.logger.warn(
-          `Stop signal skipped for deployment ${deployment.id}: executor row ` +
-            `${deployment.executorId ?? "(none)"} no longer exists`,
+          `Stop signal skipped for deployment ${deployment.id}: executor transport ` +
+            `unresolved (${reason}) — ${detail}; no HTTP push`,
         );
+        deployment.statusMessage = `${STOP_NOT_DELIVERED_PREFIX}${detail}`;
       } else if (routed.delivered === "pull") {
         this.logger.log(
           `Stop signal queued for pull executor ${deployment.executorAddress} (deployment ${deployment.id}, commandId=${routed.commandId})`,
@@ -2515,14 +2524,20 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
       // 机队下它落在 NAT 内 / Clash 伪 IP 上（198.18.0.1:8002），push 必然
       // 3 × 30s 超时后 FAILED。这里改为**秒级失败**并给出可操作提示，同时
       // 立刻释放该应用的在途槽位（否则后续每次 deploy 都 409）。
+      // R257：同址多行 + 无 executorId（legacy 行）是另一种 unresolved——
+      // 不能谎称"记录已不存在"，文案按稳定 reason 分流；fail-closed 语义
+      // （秒级 FAILED + 零 HTTP）与 row-missing 逐字一致。
       // P3-①（2026-10-25 审计）：statusMessage 直出管理台状态列，文案用
       // 可读中文（下同）。
+      const reason = routed.reason ?? "unknown";
       const msg =
-        "部署目标执行器记录已不存在（可能已被删除或自动清理）——请重新选择执行器后再次部署。";
+        reason === "executor-address-ambiguous"
+          ? "部署目标地址匹配到多条执行器记录，无法确定目标执行器——请重新选择执行器后再次部署。"
+          : "部署目标执行器记录已不存在（可能已被删除或自动清理）——请重新选择执行器后再次部署。";
       this.logger.error(
-        `Deploy ${deployment.id} aborted: executorId ${deployment.executorId ?? "(none)"} no ` +
-          `longer exists (snapshot address ${deployment.executorAddress}) — failing fast ` +
-          `instead of pushing to a stale address`,
+        `Deploy ${deployment.id} aborted: executor transport unresolved (${reason}) ` +
+          `for executorId ${deployment.executorId ?? "(none)"} / snapshot address ` +
+          `${deployment.executorAddress} — failing fast instead of pushing to a stale address`,
       );
       await this.failDeploymentIfInFlight(deployment, msg);
       return;

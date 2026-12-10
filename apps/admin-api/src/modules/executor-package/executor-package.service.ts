@@ -930,15 +930,20 @@ export class ExecutorPackageService implements OnModuleInit {
             },
           });
           if (routed.delivered === "unresolved") {
-            // 行在本次调用前已被删除（列表快照 → 推送之间的窗口）。按失败返回，
-            // 绝不对陈旧地址发 HTTP（与部署面同策，见 resolveExecutorTransport）。
+            // R257：列表快照 → 下发之间行被删（row-missing），或 legacy 行无
+            // executorId、同址多行（ambiguous）。两者都按失败返回，绝不对
+            // 陈旧快照地址发 HTTP（与部署面同策，见 resolveExecutorTransport）。
+            // 文案按稳定 reason 分流：ambiguous 不谎称"记录已不存在"。
+            const reason = routed.reason ?? "unknown";
             return {
               executorId: executor.id,
               address: executor.address,
               status: "error" as const,
               success: false,
               error:
-                "Executor record no longer exists (deleted or auto-cleaned) — package not pushed",
+                reason === "executor-address-ambiguous"
+                  ? "Executor address resolves to multiple executor rows — target ambiguous; package not pushed"
+                  : "Executor record no longer exists (deleted or auto-cleaned) — package not pushed",
             };
           }
           if (routed.delivered === "pull") {

@@ -30,6 +30,7 @@ type Translate = (key: string) => string;
 export const AUDIT_RESOURCE_GROUPS: readonly { labelKey: string; resources: readonly string[] }[] = [
   { labelKey: 'audit.group.task', resources: ['task', 'task_execution', 'task_template'] },
   { labelKey: 'audit.group.application', resources: ['application', 'app_deployment', 'artifact'] },
+  { labelKey: 'audit.group.employee', resources: ['employee', 'employee_grant_request'] },
   { labelKey: 'audit.group.sop', resources: ['sop', 'sop_assignment', 'sop_clarification'] },
   { labelKey: 'audit.group.auth', resources: ['agent_approval', 'api_key', 'auth', 'user'] },
   { labelKey: 'audit.group.project', resources: ['project', 'project_member'] },

@@ -42,6 +42,13 @@ import { EXECUTOR_PULL_POLL_INTERVAL_MS } from "../../common/utils/executor-pull
 export class ExecutorPullService {
   private readonly logger = new Logger(ExecutorPullService.name);
   private client: Redis | null = null;
+  /**
+   * R282：停机闸门。`onModuleDestroy` 先置位再 quit，长轮询循环在入口与
+   * 每轮开头检查——server.close 只 destroy socket，不会终止 fetch handler 的
+   * while(true)，此前每次「有 PULL 执行器在线」的 SIGTERM 都要拖到 15s
+   * ShutdownGuard 强退（实测 15103ms exit 1）。
+   */
+  private shuttingDown = false;
 
   /** 拉取循环的轮询间隔（RPOP 无 Blocking 语义，避免占用长连接）。
    *  R17/task-67：值收敛到 `executor-pull-wait-contract.util` 的唯一来源——
@@ -507,6 +514,8 @@ export class ExecutorPullService {
   }> {
     const client = this.ensureClient();
     if (!client) return { task: null, commands: [] };
+    // R282：停机后不再进入新一轮取件（协议形状与「窗口内没取到」一致）。
+    if (this.shuttingDown) return { task: null, commands: [] };
 
     // SEC-PULL-01（纵深防御）：waitMs 为 NaN/Infinity 时 `deadline` 也会是 NaN，
     // 而 `Date.now() >= NaN` 恒为 false，下方 while(true) 将永不 break、请求
@@ -527,6 +536,10 @@ export class ExecutorPullService {
 
     // 至少尝试取件一次，再判窗口耗尽（waitMs=0 = 立即取一次即返回）。
     while (true) {
+      // R282：每轮开头检查停机闸门——quit 会让在途 RPOP 以 "Connection is
+      // closed" reject，下面已有 transient catch；本检查保证最多 500ms 内退出，
+      // 不再把事件循环拖到 waitMs（最长 25s）耗尽。
+      if (this.shuttingDown) break;
       if (wantCommands) {
         while (commands.length < ExecutorPullService.MAX_COMMANDS_PER_PULL) {
           // P1-3：Redis 瞬时故障（命令超时/连接重置）在本轮等价于"没有命令"，
@@ -766,6 +779,9 @@ export class ExecutorPullService {
   }
 
   async onModuleDestroy(): Promise<void> {
+    // R282：先置停机闸门，再 quit——顺序反了会让在途 pull 在「已 quit 但
+    // 还没看到标志」的窗口里继续 RPOP 并刷 transient 日志。
+    this.shuttingDown = true;
     if (this.client) {
       await this.client.quit().catch(() => undefined);
     }

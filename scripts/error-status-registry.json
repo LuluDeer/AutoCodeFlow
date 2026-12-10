@@ -1012,6 +1012,10 @@
           "status": 404
         },
         {
+          "code": "USER_IMPORT_CONFLICT",
+          "status": 409
+        },
+        {
           "code": "USER_LAST_ADMIN",
           "status": 409
         },
@@ -1021,6 +1025,10 @@
         },
         {
           "code": "USER_LAST_ADMIN_CANNOT_DEMOTE",
+          "status": 400
+        },
+        {
+          "code": "USER_LAST_ADMIN_CANNOT_OFFBOARD",
           "status": 400
         },
         {
@@ -1049,6 +1057,10 @@
         },
         {
           "code": "USER_SELF_DISABLE_FORBIDDEN",
+          "status": 400
+        },
+        {
+          "code": "USER_SELF_OFFBOARD_FORBIDDEN",
           "status": 400
         },
         {
@@ -1122,6 +1134,110 @@
         {
           "code": "VALIDATION_FAILED_NO_DETAIL",
           "status": 400
+        }
+      ]
+    },
+    "employee": {
+      "codes": [
+        {
+          "code": "EMPLOYEE_ARCHIVED_CANNOT_CREATE_VERSION",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_ARCHIVED_CANNOT_PUBLISH",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_CAPABILITY_NOT_FOUND",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_GRANT_ALREADY_ACTIVE",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRANT_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_GRANT_MISSING",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_GRANT_NOT_ACTIVE",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRANT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_GRANT_PUBLISH_BLOCKED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRANT_REQUEST_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_GRANT_REQUEST_NOT_PENDING",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRANT_REQUEST_PENDING",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_NO_EFFECTIVE_CAPABILITY",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_NOT_PUBLISHED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_QUOTA_EXCEEDED",
+          "status": 429
+        },
+        {
+          "code": "EMPLOYEE_TRIGGER_INVALID_CRON",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_TRIGGER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_VERSION_NOT_DRAFT",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_VERSION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MEMORY_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "MEMORY_PROMOTION_NOT_PENDING",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_PROMOTION_PENDING",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_PROMOTION_SOURCE_INVALID",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_TEAM_SENSITIVE_FORBIDDEN",
+          "status": 409
         }
       ]
     },
@@ -1606,6 +1722,10 @@
         {
           "code": "TASK_IMPORT_NAME_REQUIRED",
           "status": 400
+        },
+        {
+          "code": "TASK_LOG_READ_FORBIDDEN",
+          "status": 403
         },
         {
           "code": "TASK_LOG_STREAM_LIMIT",

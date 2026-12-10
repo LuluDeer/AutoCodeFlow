@@ -112,6 +112,11 @@ export const router = createBrowserRouter(
           ),
         },
         { path: 'executors/:id', element: gatedPage(['executorDetail'], () => import('./pages/ExecutorDetailPage')) },
+        // 节点管理（ADMIN）：GET /nodes 与 orphan/revoke 均为 ADMIN-only，整页门控。
+        {
+          path: 'nodes',
+          element: <RequireAdmin>{gatedPage(['nodes'], () => import('./pages/NodeManagementPage'))}</RequireAdmin>,
+        },
         {
           path: 'users',
           element: <RequireAdmin>{gatedPage(['users'], () => import('./pages/UserManagementPage'))}</RequireAdmin>,
@@ -142,6 +147,17 @@ export const router = createBrowserRouter(
           ),
         },
         { path: 'applications', element: gatedPage(['applicationList'], () => import('./pages/ApplicationListPage')) },
+        // 数字员工：管理面功能（创建/版本/发布均 ADMIN-only），路由级门控同 /users、/audit。
+        {
+          path: 'employees',
+          element: <RequireAdmin>{gatedPage(['employeeList'], () => import('./pages/EmployeeListPage'))}</RequireAdmin>,
+        },
+        {
+          path: 'employees/:id',
+          // 编辑器经 api/capabilities 引用 capabilities.* 词条（invalidJsonObject 等），
+          // gate 必须同拍装载 capabilities 单元，否则冷进详情页会闪 raw key。
+          element: <RequireAdmin>{gatedPage(['employeeDetail', 'capabilities'], () => import('./pages/EmployeeDetailPage'))}</RequireAdmin>,
+        },
         { path: 'projects', element: gatedPage(['projects'], () => import('./pages/ProjectsPage')) },
         // P1-2：项目详情统计。置于静态 `projects` 之后；`projects/:id` 单段动态，
         // 与 `projects/me/roles`（两段）不冲突。
@@ -165,6 +181,11 @@ export const router = createBrowserRouter(
         {
           path: 'agent-sessions',
           element: <RequireAdmin>{gatedPage(['agentSessions'], () => import('./pages/AgentSessionsPage'))}</RequireAdmin>,
+        },
+        // R310：全局免审授权盘点（只读；ADMIN-only，词条门与会话页同属 agentSessions 单元）。
+        {
+          path: 'agent-grants',
+          element: <RequireAdmin>{gatedPage(['agentSessions'], () => import('./pages/AgentGrantsPage'))}</RequireAdmin>,
         },
         // P1-4：待办收件箱——业务人员只读"待我审批/待我处理"；后端按会话归属过滤，
         // 写动作（approve/deny/resume）仍 ADMIN，InboxPage.canWrite 隐藏按钮。

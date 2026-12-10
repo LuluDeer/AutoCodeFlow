@@ -1,8 +1,10 @@
 /**
  * 区2 行动行 · 待我审批（V5）。
  *
- * 诚实三态不变：读不到 / degraded → 未知（绝不显示 0）；读到 0 → 暂无；
- * 读到 N → 数字 + 收件箱入口。计数与摘要分开取：摘要列表的 items.length
+ * 诚实三态不变：pendingApprovals == null（读不到）→ 未知（绝不显示 0）；读到 0 → 暂无；
+ * 读到 N → 数字 + 收件箱入口。后端 `degraded` 是「任一子查询失败」的聚合标志，
+ * 只说明别的字段可能为 null，不否决本字段的已知数字（R268 修正）。
+ * 计数与摘要分开取：摘要列表的 items.length
  * 永远不顶替独立 pendingApprovals 计数。
  *
  * 视觉：不再自带 Card，只输出一条 `.cx-action-row`（图标 / 标题+说明 / 计数+入口），
@@ -37,7 +39,7 @@ export default function ApprovalQueueCard() {
     ? t('dashboard.cockpit.approval.stalledHint', { count: stalledTotal })
     : t('dashboard.cockpit.approval.stalledUnknown');
   const unknown = counts.isError
-    || (hasCounts && (counts.data?.pendingApprovals == null || counts.data?.degraded === true))
+    || (hasCounts && counts.data?.pendingApprovals == null)
     || (!hasCounts && !counts.isPending);
   const loading = !unknown && (counts.isPending || !hasCounts);
 

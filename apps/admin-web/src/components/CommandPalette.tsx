@@ -199,7 +199,7 @@ const PAGE_NAV_ICON: Record<string, ReactNode> = {
   '/users': <UserOutlined />, '/projects': <TeamOutlined />, '/audit': <AuditOutlined />,
   '/capabilities': <SafetyCertificateOutlined />, '/activation-stats': <DashboardOutlined />,
   '/notifications': <BellOutlined />, '/settings': <SettingOutlined />, '/sops': <FileTextOutlined />,
-  '/agent-sessions': <RobotOutlined />, '/workbench': <AppstoreOutlined />, '/inbox': <MailOutlined />,
+  '/agent-sessions': <RobotOutlined />, '/agent-grants': <SafetyCertificateOutlined />, '/workbench': <AppstoreOutlined />, '/inbox': <MailOutlined />,
 };
 
 /** 单一条目模型：全面板最多 120 条，按稳定 id 去重，常用命令永不被裁掉。 */

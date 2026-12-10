@@ -141,11 +141,68 @@ export interface AgentApproval {
    * 前缀，不足以做「批的就是这次调用」的对账，摘要才是校验锚点。
    */
   argsDigest?: string | null;
+  /**
+   * R295：后端列表投影标记。`true` = 该工具批准时会派生「本会话同参免审」
+   * （会话级 grant）；前端据此在操作列暴露「仅本次 / 批准（本会话）」两个入口。
+   * 旧后端 / 旧响应不带此字段（undefined）⇒ 页面维持旧的单个「批准」行为。
+   */
+  sessionGrantEligible?: boolean;
 }
+
+/**
+ * R296：本会话当前**生效**的免审授权（scope=session + granted + 未过期的派生行）。
+ * 契约派生自生成合同 `AgentSessionGrantDto`（日期字段 ISO 字符串、可空）；
+ * 不含 preview / 策略指纹 / 状态 / 作用域。只读展示，前端不提供撤销入口。
+ */
+export type AgentSessionGrant = components['schemas']['AgentSessionGrantDto'];
+
+/** R298：撤销会话级免审授权的响应（成功快照 + ok 标记；契约派生，不手写 interface）。 */
+export type AgentSessionGrantRevokeResponse =
+  components['schemas']['AgentSessionGrantRevokeResponseDto'];
+
+/**
+ * R303：批量撤销策略已失效（stale）授权的响应。契约派生自生成合同
+ * `AgentSessionGrantRevokeStaleResponseDto`（不手写顶层 interface）；
+ * `skipped` = 并发输家 / 已被 TTL 收口的行，属正常结果而非失败。
+ */
+export type AgentSessionGrantRevokeStale =
+  components['schemas']['AgentSessionGrantRevokeStaleResponseDto'];
+
+/**
+ * R302：会话内「撤销会话级免审授权」的审计历史行。契约派生自生成合同
+ * `AgentSessionGrantRevocationDto`（与 `AgentSessionGrant` 同一棘轮口径，不手写
+ * 顶层 interface）；`toolName` / `originalDecidedBy` / `revokedBy` / `revokedAt`
+ * 可空，`recordedAt` 为审计落库时刻。只读展示，前端不提供恢复 / 重新授权入口。
+ */
+export type AgentSessionGrantRevocation =
+  components['schemas']['AgentSessionGrantRevocationDto'];
+
+/** R310：全局免审授权盘点行。契约派生自生成合同 `AgentGrantInventoryItemDto`。 */
+export type AgentGrantInventoryItem =
+  components['schemas']['AgentGrantInventoryItemDto'];
+
+/** R310：盘点策略态汇总。契约派生自生成合同 `AgentGrantInventorySummaryDto`。 */
+export type AgentGrantInventorySummary =
+  components['schemas']['AgentGrantInventorySummaryDto'];
+
+/** R310：盘点响应（非 PageEnvelope 信封：items/total/page/pageSize/summary 平铺）。 */
+export type AgentGrantInventoryResponse =
+  components['schemas']['AgentGrantInventoryResponseDto'];
 
 /** 审批单处置响应（agent.controller decideApproval）。 */
 export type AgentApprovalDecision =
   components['schemas']['AgentApprovalDecisionResponseDto'];
+
+/**
+ * R315：读响应头。共享 `client` 的响应拦截器把 `AxiosResponse` 拆成 `data`，
+ * 头只在 per-request `transformResponse` 里还能看到（与 applications/tasks 同源）。
+ */
+function readResponseHeader(headers: unknown, name: string): string | undefined {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const rec = headers as Record<string, unknown> & { get?: (n: string) => unknown };
+  const value = typeof rec.get === 'function' ? rec.get(name) : rec[name];
+  return typeof value === 'string' && value ? value : undefined;
+}
 
 export const agentApi = {
   list: (params?: {
@@ -280,9 +337,131 @@ export const agentApi = {
   /** 会话的全部审批单（按 createdAt 升序）。 */
   listApprovals: (id: string) =>
     client.get(`/agent/sessions/${id}/approvals`) as Promise<AgentApproval[]>,
-  /** 批准审批单（会话挂起在 waiting_input 时服务端自动恢复）。 */
-  grantApproval: (id: string, approvalKey: string) =>
-    client.post(`/agent/sessions/${id}/approvals/${approvalKey}/grant`) as Promise<AgentApprovalDecision>,
+  /** 本会话当前生效的免审授权（按 expiresAt 升序，服务端上限 100；只读展示）。 */
+  listSessionGrants: (id: string) =>
+    client.get(`/agent/sessions/${id}/grants`) as Promise<AgentSessionGrant[]>,
+  /**
+   * 撤销会话级免审授权：只回收「下一次同参免审」的准入，**不影响正在执行的调用**。
+   * 撤销人取 JWT 用户，不接受前端自报；`reason` 为可选审计留痕：trim 后非空才随
+   * 请求体发送 `{ reason }`，留空时保持旧的无 body POST（不发 `{}`）。
+   * body 类型派生自生成合同 `AgentSessionGrantRevokeDto`（不手写顶层类型）。
+   */
+  revokeSessionGrant: (id: string, approvalKey: string, reason?: string) => {
+    const trimmed = reason?.trim() ?? '';
+    if (!trimmed) {
+      return client.post(`/agent/sessions/${id}/grants/${approvalKey}/revoke`) as Promise<AgentSessionGrantRevokeResponse>;
+    }
+    const body: components['schemas']['AgentSessionGrantRevokeDto'] = { reason: trimmed };
+    return client.post(
+      `/agent/sessions/${id}/grants/${approvalKey}/revoke`,
+      body,
+    ) as Promise<AgentSessionGrantRevokeResponse>;
+  },
+  /**
+   * R303：批量撤销会话内策略已变更（stale）的免审授权。撤销人取 JWT；`reason` 同
+   * 单行：trim 后非空才发 body，留空保持旧的无 body POST。
+   * 只撤 stale 行，当前策略有效的行不动；`skipped` 为并发输家 / 已被 TTL 收口的行，
+   * 属正常结果而非失败。策略快照不可用时端点 503，前端 catch 走失败提示并 reload。
+   * body 类型派生自生成合同 `AgentSessionGrantRevokeStaleRequestDto`。
+   */
+  revokeStaleSessionGrants: (id: string, reason?: string) => {
+    const trimmed = reason?.trim() ?? '';
+    if (!trimmed) {
+      return client.post(`/agent/sessions/${id}/grants/revoke-stale`) as Promise<AgentSessionGrantRevokeStale>;
+    }
+    const body: components['schemas']['AgentSessionGrantRevokeStaleRequestDto'] = { reason: trimmed };
+    return client.post(`/agent/sessions/${id}/grants/revoke-stale`, body) as Promise<AgentSessionGrantRevokeStale>;
+  },
+  /**
+   * R302：本会话撤销会话级免审授权的审计历史（只读，ADMIN-only）。
+   *
+   * 事实源是 append-only 审计表，**不随审批行保留期清理**；审计服务缺席 / 查询
+   * 失败 ⇒ 后端 503 `DEPENDENCY_UNAVAILABLE`，前端 catch 后走错误态，**不当空态**
+   * （读不到 ≠ 没有撤销）。`limit` 服务端钳制 1..50、缺省 20，本端不做合法性校验。
+   */
+  listSessionGrantRevocations: (id: string, limit?: number) =>
+    client.get(`/agent/sessions/${id}/grant-revocations`, {
+      params: limit !== undefined ? { limit } : undefined,
+    }) as Promise<AgentSessionGrantRevocation[]>,
+  /**
+   * R310：**全局**会话级免审授权盘点（GET /agent/grants，ADMIN 只读）。
+   *
+   * query 只有 `page / pageSize / username / toolName` 四个键；未传（undefined /
+   * 空串）的过滤键**整个不进 query**——不拼 `username=` 空值（对齐后端
+   * QueryDto 的可选校验口径）。响应契约派生自生成合同
+   * `AgentGrantInventoryResponseDto`（平铺结构，不是 PageEnvelope 信封）。
+   */
+  getAgentGrantInventory: (params?: {
+    page?: number;
+    pageSize?: number;
+    username?: string;
+    toolName?: string;
+    policyState?: 'current' | 'stale' | 'unknown';
+  }): Promise<AgentGrantInventoryResponse> => {
+    const query: Record<string, string | number> = {};
+    if (params?.page !== undefined) query.page = params.page;
+    if (params?.pageSize !== undefined) query.pageSize = params.pageSize;
+    if (params?.username) query.username = params.username;
+    if (params?.toolName) query.toolName = params.toolName;
+    if (params?.policyState) query.policyState = params.policyState;
+    return client.get('/agent/grants', Object.keys(query).length > 0 ? { params: query } : undefined) as Promise<AgentGrantInventoryResponse>;
+  },
+  /**
+   * R314：导出当前已应用筛选下的免审授权 CSV（不带 page/pageSize）。
+   * blob 下载：BOM/表头/行由后端生成，浏览器承接下载，不跳页不改 URL。
+   */
+  downloadGrantInventoryCsv: (params?: {
+    username?: string;
+    toolName?: string;
+    policyState?: 'current' | 'stale' | 'unknown';
+  }): Promise<{ truncated: boolean; limit: number | null }> => {
+    const query: Record<string, string> = {};
+    if (params?.username) query.username = params.username;
+    if (params?.toolName) query.toolName = params.toolName;
+    if (params?.policyState) query.policyState = params.policyState;
+    const qs = new URLSearchParams(query).toString();
+    let truncatedHeader: string | undefined;
+    let limitHeader: string | undefined;
+    return client
+      .get<Blob>(`/agent/grants/export${qs ? `?${qs}` : ''}`, {
+        responseType: 'blob',
+        // R315：后端复用 X-Result-Truncated / X-Result-Limit（main.ts 已 expose）；
+        // 旧后端/反代吞头时回落 false/null，不误报截断。
+        transformResponse: [
+          (data: unknown, headers: unknown) => {
+            truncatedHeader = readResponseHeader(headers, 'x-result-truncated');
+            limitHeader = readResponseHeader(headers, 'x-result-limit');
+            return data;
+          },
+        ],
+      })
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'agent-session-grants.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        const parsed = limitHeader ? Number(limitHeader) : NaN;
+        return {
+          truncated: truncatedHeader === '1',
+          limit: Number.isFinite(parsed) ? parsed : null,
+        };
+      });
+  },
+  /**
+   * 批准审批单（会话挂起在 waiting_input 时服务端自动恢复）。
+   *
+   * R295：`scope` 缺省 = `session`（派生本会话同参免审，与改造前逐字等价）；
+   * `once` = 仅放行这一次、不派生会话级免审。**无 scope 时保持两参**
+   * `client.post(url)` 调用，不向后端发空 body。
+   */
+  grantApproval: (id: string, approvalKey: string, scope?: 'once' | 'session') =>
+    scope === undefined
+      ? client.post(`/agent/sessions/${id}/approvals/${approvalKey}/grant`) as Promise<AgentApprovalDecision>
+      : client.post(`/agent/sessions/${id}/approvals/${approvalKey}/grant`, { scope }) as Promise<AgentApprovalDecision>,
   /** 拒绝审批单。 */
   denyApproval: (id: string, approvalKey: string) =>
     client.post(`/agent/sessions/${id}/approvals/${approvalKey}/deny`) as Promise<AgentApprovalDecision>,

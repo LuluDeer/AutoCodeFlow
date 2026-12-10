@@ -573,3 +573,46 @@ groups:
           summary: 'SSE 票据被用于非 stream 路由（疑似票据泄漏后被复用）'
           description: '15 分钟内有 {{ $value }} 枚 SSE 票据被塞进非 stream 路由的 Authorization 头而遭拒（reason=wrong_path）。合法前端从不会这样做——EventSource 只在三条 /stream 路由的 ?ticket= 上传票据，access 令牌走 Authorization 头。因此这几乎必然意味着票据已从 URL、浏览器历史或反代访问日志中泄漏，且有人正在尝试把它当全权令牌复用（票据 30 秒有效、路径受限，成功即等于全权访问）。处置：① 按 admin-api 日志定位票据的 sub（用户）与来源 IP；② 立即 revoke 该用户全部会话并强制改密；③ 检查反代 access log 是否记录了 ?ticket=（应在 nginx 侧对该查询参数脱敏）。'
           runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_sse_ticket_rejected"
+
+  # ── 维护 sweep 活性（R289 接线：R288 两个 sweep counter）──────────────────
+  # 两个指标都是「每个 cron tick 每实例恒 +1」的结局计数器（不是每命中行 +1），
+  # outcome ∈ {leader_skipped, no_candidate, offline|closed, error}，且每个实例
+  # 都铺了全部 5 档 0 值基线。非 leader 实例每 tick 记 leader_skipped，所以
+  # **不能**用 `sum(rate(...)) == 0` 裸判停摆—— follower 也在 +1，裸和恒 >0，
+  # 真停摆反而看不出来；必须先在 selector 里排除 leader_skipped，再对剩下的
+  # 真实结局求和。抓取全失联时表达式无样本（不是 0），由
+  # AUTOFLOW_METRICS_TARGET_DOWN 兜底。
+  # ⚠️ 接线版解析器不支持块标量（`|`/`>`），expr 必须是单行引号/plain 标量；
+  #   也不要写 `sum by (outcome)`（`outcome` 不在守卫的 label stopwords 里，
+  #   会被当臆造指标报红）——维度下钻走 Grafana，不进告警表达式。
+  - name: autoflow-sweep
+    rules:
+      - alert: AUTOFLOW_SWEEP_STALLED
+        expr: sum(rate(autoflow_node_heartbeat_sweep_total{outcome!="leader_skipped"}[30m])) == 0 or sum(rate(autoflow_employee_thread_sweep_total{outcome!="leader_skipped"}[30m])) == 0
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: '维护 sweep 停摆：node 或 employee-thread 至少一条无实例真正执行扫描'
+          description: '两条 leader 维护 sweep（node 心跳 5m / employee thread 10m）中任一在 30m 窗口内排除 leader_skipped 后的结局计数速率为 0：该 sweep 没有任何实例真正跑过扫描。⚠ 不能用裸 sum(rate(...)) == 0 判断——非 leader 实例每 tick 也 +1（leader_skipped），裸和恒非零；先过滤掉该档，才是「至少有一个实例真的在扫描」的判据。排查：① leader 竞选与 Redis 租约（leader 锁依赖 Redis，对照 AUTOFLOW_SCHEDULER_DOWN）；② cron 是否注册/被禁用（两 sweep 的入口是否被 guardedCron 关掉）；③ DB 可达性（扫描要读 online 节点 / active thread）。若表达式无样本而非 0，说明抓取面整体失联，转 AUTOFLOW_METRICS_TARGET_DOWN 口径。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_sweep_stalled"
+
+      - alert: AUTOFLOW_SWEEP_ERROR
+        expr: sum(increase(autoflow_node_heartbeat_sweep_total{outcome="error"}[15m])) > 0 or sum(increase(autoflow_employee_thread_sweep_total{outcome="error"}[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '维护 sweep 扫描失败：outcome=error 增长（主链无感的静默漏扫）'
+          description: '15m 内两条 sweep 中任一条的 outcome=error 计数增长：guardedCron 吞掉了扫描异常，执行/部署主链照常，但那一轮扫描实际没做成（日志里原有的 CRON-GUARD: warn 同源）。排查：① admin-api 日志按 CRON-GUARD: 过滤拿异常栈；② PG 连接与条件 UPDATE 面（node 要把心跳超时的 online 节点置 offline，thread 要把 active thread 置 closed）；③ 按 instance 看是哪个实例的 leader 在报错。恢复后该 tick 不自动补跑，下一 tick 正常即自愈；持续增长按真故障处置。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_sweep_error"
+
+      - alert: AUTOFLOW_NODE_SWEEP_OFFLINE_STORM
+        expr: sum(increase(autoflow_node_heartbeat_sweep_total{outcome="offline"}[1h])) >= 3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '节点掉线风暴：1 小时内 ≥3 轮 node sweep 扫出 offline'
+          description: '1 小时内 outcome=offline（至少一台 online 节点被置 offline）的 tick 数 ≥ 3。node sweep 每 5m 一 tick，1h 约 12 轮 ⇒ 约 1/4 的轮次在掉线。⚠ 运维手册里 `rate(...[15m]) > 0.05` 的建议在「每 tick 恒 +1」口径下不可达（理论上限 1/300 ≈ 0.0033/s），故本规则改用 1h increase ≥ 3——它数的是「有多少轮扫出掉线」，与命中行数无关，才是本计数器的正确风暴口径。排查：① 网络抖动/执行器批量离线（对照 autoflow_executors_online 与 GET /api/metrics/executors 的 lastHeartbeat、offlineReason）；② NODE_HEARTBEAT_TIMEOUT_MS 是否被调得过小（默认 180000ms，下限 30000ms）；③ 若只有单个 instance 报 offline，核对该实例时钟与 DB 时间源。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_node_sweep_offline_storm"

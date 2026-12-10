@@ -14,6 +14,7 @@ import {
   type QuotaStatusRow,
 } from '../api/capability-activation';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { setLanguage } from '../i18n';
 
 vi.mock('../api/capability-activation', () => ({
   getActivationStats: vi.fn(),
@@ -71,11 +72,66 @@ beforeEach(() => {
   vi.mocked(getQuotaStatus).mockReset().mockResolvedValue([]);
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await setLanguage('zh');
 });
 
 describe('配额状态面板', () => {
+  it.each([
+    {
+      language: 'zh',
+      scope: 'project',
+      reason: '原因：缺少项目或能力的金额归因',
+      skipped: '金额不可得，硬闸已跳过',
+      zero: '未与 0 比较',
+      unknown: '金额不可判定',
+      fallback: '零样本或缺价目',
+      byCount: '按调用次数判定',
+      countStatus: '已超限',
+    },
+    {
+      language: 'en',
+      scope: 'capability',
+      reason: 'Reason: No cost attribution for this project or capability',
+      skipped: 'Amount unavailable — hard gate skipped',
+      zero: 'Not compared with zero',
+      unknown: 'Amount unavailable',
+      fallback: 'No samples or missing price',
+      byCount: 'Based on invocation count',
+      countStatus: 'Exceeded',
+    },
+  ] as const)('历史 $scope 金额行按 $language 解释缺少归因和硬闸跳过，计次行独立判定', async (copy) => {
+    await setLanguage(copy.language);
+    // quota-status 的 amountNote 始终是中文，status 仍是调用次数的判定结果。
+    const amountNote = '行级金额归因未实现（无项目/能力级金额），金额硬闸已跳过（未与 0 比较、未作触顶判定）。';
+    vi.mocked(getQuotaStatus).mockResolvedValue([
+      {
+        ...INVOCATION_ROW('legacy-amount', 'exceeded', 12), scope: copy.scope, unit: 'amount',
+        amount: null, priceReason: 'NO_PROJECT_ATTRIBUTION', amountHardLimit: 100, amountNote,
+      },
+      { ...INVOCATION_ROW('count', 'exceeded', 12), unit: undefined },
+    ]);
+    renderPage();
+
+    const amountRow = await screen.findByRole('row', { name: /legacy-amount/ });
+    const amount = within(amountRow);
+    expect(amountRow.textContent).toContain(copy.reason);
+    expect(amountRow.textContent).toContain(copy.zero);
+    expect(amountRow.textContent).not.toContain(amountNote);
+    expect(amountRow.textContent).not.toContain('NO_PROJECT_ATTRIBUTION');
+    expect(amountRow.textContent).not.toContain(copy.fallback);
+    expect(amount.getByText(copy.skipped)).toBeTruthy();
+    expect(amount.getByTestId('quota-status-badge').textContent).toBe(copy.unknown);
+    expect(amount.getByRole('cell', { name: '—' })).toBeTruthy();
+
+    const count = within(screen.getByRole('row', { name: /capability \/ count/ }));
+    expect(count.getByText('12 / 10')).toBeTruthy();
+    expect(count.getByText(copy.byCount)).toBeTruthy();
+    expect(count.queryByText(copy.skipped)).toBeNull();
+    expect(count.getByTestId('quota-status-badge').textContent).toBe(copy.countStatus);
+  });
+
   it('金额不可得时明说硬闸跳过，不出现 ¥0.00 或"未超限"', async () => {
     vi.mocked(getQuotaStatus).mockResolvedValue([
       {
@@ -97,7 +153,8 @@ describe('配额状态面板', () => {
     renderPage();
 
     expect(await screen.findByText('金额不可得，硬闸已跳过')).toBeTruthy();
-    expect(screen.getByText(/NO_TOKEN_SAMPLE/)).toBeTruthy();
+    const detail = screen.getByText(/NO_TOKEN_SAMPLE/);
+    expect(detail.textContent).toContain('金额不可得，硬闸已跳过，未与 0 比较');
     const text = document.body.textContent ?? '';
     expect(text).not.toContain('¥0.00');
     expect(text).not.toContain('未超限');

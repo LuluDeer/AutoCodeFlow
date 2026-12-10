@@ -24,6 +24,7 @@ import { showApiError } from '../../utils/error';
 import { copyText } from '../../utils/clipboard';
 import { formatDateTime } from '../../utils/timeFormat';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../../i18n';
 import StateError from '../../components/StateError';
@@ -137,6 +138,65 @@ function CreateResultModal(props: {
   );
 }
 
+/**
+ * R283-B（E-01/D-35）：API Key 扩展域勾选（task:trigger / task:logs）。
+ *
+ * 抽成独立组件只为把主组件函数体压回体量阈值（318→~260 非注释行），
+ * 行为/结构与原内联块逐字一致：条件渲染由 Form.Item shouldUpdate 驱动。
+ */
+function ApiKeyExtraScopeFields({ t }: { t: TFunction }) {
+  return (
+    <Form.Item noStyle shouldUpdate={(prev, cur) => prev.scope !== cur.scope}>
+      {({ getFieldValue }) => {
+        const scope = getFieldValue('scope') as ApiKeyScope;
+        return (
+          <>
+            {scope === 'trigger' ? (
+              <>
+                <Form.Item name="taskTrigger" valuePropName="checked" style={{ marginBottom: 4 }}>
+                  <Checkbox data-testid="apikey-task-trigger">
+                    {t('apiKeys.field.allowTaskTrigger')}
+                  </Checkbox>
+                </Form.Item>
+                <Typography.Text
+                  type="secondary"
+                  style={{ display: 'block', marginBottom: 16, fontSize: 12 }}
+                >
+                  {t('apiKeys.field.allowTaskTriggerHint')}
+                </Typography.Text>
+              </>
+            ) : null}
+            {scope === 'readonly' || scope === 'trigger' ? (
+              <>
+                <Form.Item name="taskLogs" valuePropName="checked" style={{ marginBottom: 4 }}>
+                  <Checkbox data-testid="apikey-task-logs">
+                    {t('apiKeys.field.allowTaskLogs')}
+                  </Checkbox>
+                </Form.Item>
+                <Typography.Text
+                  type="secondary"
+                  style={{ display: 'block', marginBottom: 16, fontSize: 12 }}
+                >
+                  {t('apiKeys.field.allowTaskLogsHint')}
+                </Typography.Text>
+              </>
+            ) : null}
+            {scope === 'manage' ? (
+              <Typography.Text
+                type="secondary"
+                data-testid="apikey-manage-logs-note"
+                style={{ display: 'block', marginBottom: 16, fontSize: 12 }}
+              >
+                {t('apiKeys.field.manageLogsNote')}
+              </Typography.Text>
+            ) : null}
+          </>
+        );
+      }}
+    </Form.Item>
+  );
+}
+
 export default function ApiKeysSettings() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -151,24 +211,28 @@ export default function ApiKeysSettings() {
     queryFn: ({ signal }) => apiKeysApi.list(signal),
   });
 
-  // A-14（R3-A 审计）: 表单值透传 task:trigger 附加勾选（scope=trigger 时展示）
+  // A-14（R3-A 审计）+ E-01（D-35）: 表单值透传两个扩展域勾选——
+  // task:trigger 仅 scope=trigger 展示；task:logs 对 readonly/trigger 展示
+  // （manage 是宽 credential，可读日志，不展示冗余勾选，只显示说明）。
   const createMut = useMutation({
     mutationFn: (values: {
       name: string;
       scope: ApiKeyScope;
       expiresInDays?: number | null;
       taskTrigger?: boolean;
-    }) =>
-      apiKeysApi.create({
+      taskLogs?: boolean;
+    }) => {
+      const extraScopes: string[] = [];
+      if (values.scope === 'trigger' && values.taskTrigger) extraScopes.push('task:trigger');
+      if (values.scope !== 'manage' && values.taskLogs) extraScopes.push('task:logs');
+      return apiKeysApi.create({
         name: values.name,
         scope: values.scope,
         ...(values.expiresInDays ? { expiresInDays: values.expiresInDays } : {}),
-        // A-14: 仅在 scope=trigger 且显式勾选时透传扩展域——DTO 字段名 scopes
-        // （空格分隔词表）；未勾选不传，后端按 null 处理（零行为变化）。
-        ...(values.scope === 'trigger' && values.taskTrigger
-          ? { scopes: 'task:trigger' }
-          : {}),
-      }),
+        // DTO 字段名 scopes（空格分隔词表）；未勾选不传，后端按 null 处理。
+        ...(extraScopes.length ? { scopes: extraScopes.join(' ') } : {}),
+      });
+    },
     onSuccess: (result) => {
       // 创建成功：关闭表单，弹一次性明文回显
       setCreateOpen(false);
@@ -385,28 +449,7 @@ export default function ApiKeysSettings() {
               ]}
             />
           </Form.Item>
-          {/* A-14（R3-A 审计）: task:trigger 扩展域此前后端可达（NF-01）但前端
-              无入口——scope=trigger 时展示附加勾选，载荷透传 scopes='task:trigger'。
-              切走 scope 后条件渲染卸载，值由载荷构造侧按 scope 判断兜底。 */}
-          <Form.Item noStyle shouldUpdate={(prev, cur) => prev.scope !== cur.scope}>
-            {({ getFieldValue }) =>
-              getFieldValue('scope') === 'trigger' ? (
-                <>
-                  <Form.Item name="taskTrigger" valuePropName="checked" style={{ marginBottom: 4 }}>
-                    <Checkbox data-testid="apikey-task-trigger">
-                      {t('apiKeys.field.allowTaskTrigger')}
-                    </Checkbox>
-                  </Form.Item>
-                  <Typography.Text
-                    type="secondary"
-                    style={{ display: 'block', marginBottom: 16, fontSize: 12 }}
-                  >
-                    {t('apiKeys.field.allowTaskTriggerHint')}
-                  </Typography.Text>
-                </>
-              ) : null
-            }
-          </Form.Item>
+          <ApiKeyExtraScopeFields t={t} />
           <Form.Item
             name="expiresInDays"
             label={t('apiKeys.field.expiresInDays')}

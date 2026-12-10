@@ -56,10 +56,19 @@
  *
  * 写动作不在本层执行：页面直接复用 `deploymentsApi` / `agentApi` 的既有写接口
  * （后端 `@Roles(ADMIN)` + 第二人规则仍是权威门控）。
+ *
+ * ## i18n 归属约束（P2.6）
+ *
+ * 本文件被壳层静态引用：顶栏 `InboxBadge`（MainLayout）与 `pages/sops/sop-deeplink.ts`
+ * 都静态 import 本模块，文件内所有 `t('inbox.*')` 词条随壳层可达。**本文件新增的词条
+ * 必须落 `shell` 单元**（`locales/groups/shell.{zh,en}.ts`），不能只放 `inbox` 懒加载
+ * 单元——否则 `/`、`/executors`、`/sops` 等非收件箱路由冷进时会闪 raw key。仅被
+ * `InboxPage` 组件树内部消费的文案才放 `inbox` 单元。
  */
 import type { useTranslation } from 'react-i18next';
 import { agentSessionUrl } from '../utils/agentSessionUrl';
 import { client } from './client';
+import { isInboxCountUncertain, isInboxSectionClear } from './inbox-all-clear';
 import { parsePageResponse } from './pagination';
 import {
   agentApi,
@@ -1333,6 +1342,16 @@ export function backlogBadgeText(
   return boundedCountText(count, serverTruncated === true || sectionTruncated === true);
 }
 
+const ZERO_HIDES_SECTION: ReadonlySet<InboxSectionKey> = new Set([
+  'agentFailures', 'sopClarifications', 'sopBlocked',
+]);
+
+/** 这三节的零计数只有与行数据、完整性标记一致时才能隐藏。 */
+function hideableSectionZero(section: InboxSectionState): 'confirmed' | 'unconfirmed' | undefined {
+  if (section.total !== 0 || !ZERO_HIDES_SECTION.has(section.key)) return undefined;
+  return isInboxSectionClear(section) ? 'confirmed' : 'unconfirmed';
+}
+
 /**
  * 小节计数的**渲染视图**（R278/D2+D3 的唯一判定点）。
  *
@@ -1366,6 +1385,17 @@ export function describeSectionCount(section: InboxSectionState):
   // 两者只在 `agentFailures` 上不同（计数含 budget_exceeded，行只取 failed）。
   // 没有 `rowTotal` 的小节行为与此前逐字一致（回落 `total`）。
   const rowTotal = section.rowTotal ?? section.total;
+  // R243：计数 0 只有在行、行总数、完整性标记都确认时才算事实。判据与
+  // `isInboxAllClear` 同源（`isInboxSectionClear`）——一边确认清零，另一边才敢画
+  // 「共 0 条」。三者不一致时「共 0 条」是数字对、结论错的假事实。
+  if (section.total === 0 && !isInboxSectionClear(section)) {
+    // 行总数确认为正且被截断 ⇒ 用行口径的「显示前 N 条（共 M 条）」，M 不是 0。
+    if (section.truncated && typeof rowTotal === 'number' && rowTotal > 0) return { kind: 'truncated', returned, total: rowTotal };
+    // 计数 0 却被已返回的行推翻 ⇒ 只报实际列出的条数；否则一行没读到 ⇒ 总数不可确认，绝不画 0。
+    return returned > 0
+      ? { kind: 'total', n: returned, source: 'returned' }
+      : { kind: 'unknown', degraded: section.degraded === true || section.truncated === true };
+  }
   if (section.truncated && rowTotal != null) return { kind: 'truncated', returned, total: rowTotal };
   return { kind: 'total', n: section.total, source: 'server' };
 }
@@ -1418,31 +1448,9 @@ export function budgetExcludedCount(section: InboxSectionState): number {
   return Math.max(0, section.total - rowTotal);
 }
 
-/**
- * 「事实为零就隐藏」的两个小节（`agentFailures` R279 / `sopClarifications` R280）。
- *
- * 其余小节恒为 true：既有交付面不因计数 0 而消失（那是**已经存在**的可见性，
- * 收紧它等于让运营失去熟悉的位置）。
- */
-const ZERO_HIDES_SECTION: ReadonlySet<InboxSectionKey> = new Set<InboxSectionKey>([
-  'agentFailures',
-  'sopClarifications',
-  // R286：`0` 是事实（库里确实没有超 TTL 的 blocked 工单）⇒ 隐藏；
-  // `null`（读不到 / 503）⇒ 保留并显示「—」，未知必须可见。
-  'sopBlocked',
-]);
-
-/**
- * `agentFailures` / `sopClarifications` 小节是否应渲染（D1 的唯一判定点）。
- *
- * - `total === 0` ⇒ 事实为零 ⇒ **隐藏**（与 `InboxBadge` 的 0 件隐藏同款）；
- * - `total === null` ⇒ 读不到 ⇒ **保留**（显示「—」+ 降级提示，未知必须可见）；
- * - 非 ready 态（装载 error）⇒ 保留（错误态带重试，绝不渲染成空列表）。
- * - 其余小节恒为 true（既有小节不因计数 0 而隐藏，那是既有交付面）。
- */
+/** 只有支持零隐藏的小节且确认清零时才隐藏。 */
 export function isSectionVisible(section: InboxSectionState): boolean {
-  if (!ZERO_HIDES_SECTION.has(section.key)) return true;
-  return !(section.status === 'ready' && section.total === 0);
+  return hideableSectionZero(section) !== 'confirmed';
 }
 
 /**
@@ -1482,10 +1490,13 @@ export function emptySectionReason(section: InboxSectionState):
   if (section.total === null || section.degraded) return { kind: 'unknown' };
   const excluded = budgetExcludedCount(section);
   if (excluded > 0) return { kind: 'budgetExcluded', n: excluded };
-  // 行集合为空但独立计数 > 0：`rowTotal` 不参与，所以这不是口径差，是「没装配出来」。
-  if (typeof section.total === 'number' && section.total > 0) {
-    return { kind: 'beyondRows', n: section.total };
-  }
+  // R243：计数 0 但行总数确认为正 ⇒ 有 N 条只是这次没装配出行，不能说「暂无」。
+  //（计数为 0 时 budgetExcluded 的差值是负数，上面那条兜不住，这里用行口径兜。）
+  if (typeof section.rowTotal === 'number' && section.rowTotal > 0) return { kind: 'beyondRows', n: section.rowTotal };
+  // 行集合为空但独立计数 > 0：rowTotal 不参与，所以这不是口径差，是「没装配出来」。
+  if (typeof section.total === 'number' && section.total > 0) return { kind: 'beyondRows', n: section.total };
+  // R243：计数 0 但截断 / 行快照与计数不一致 ⇒ 零未被确认，不许说「本类暂无待办」。
+  if (section.total === 0 && !isInboxSectionClear(section)) return { kind: 'unknown' };
   return { kind: 'section' };
 }
 
@@ -1540,30 +1551,9 @@ export function hasBlockedAssignments(sections: InboxSections): boolean {
   return typeof s.total === 'number' && s.total > 0;
 }
 
-/**
- * 「当前确实没有待你处理的事项」—— 全空态的**唯一**判据（R278/D3 + R279 + R280）。
- *
- * 五条同时成立才算「清零被证实」：
- * ① 所有小节都 ready（有 error 态 ⇒ 未知，不许报空）；
- * ② 没有任何计数不可确定（`hasUncertainCounts`）；
- * ③ 队列未停摆（停摆横幅本身就是要处理的信号）；
- * ④ 没有任何「计数里算、行里没列出」的待办（`pendingBeyondRows`）；
- * ⑤ 没有待人工答复的 SOP 澄清（`hasPendingSopClarifications`，R280/D4）。
- *
- * ⑤ 在 ① 的「全 ready」之外**单独再判一次**：`sopClarifications` 的 `total` 是
- * 独立计数，可能 `> 0` 而行集合为空（降级/截断），此时 ① 仍成立、`items.length` 全 0，
- * 只有 ⑤ 能拦住「数字对、结论错」。
- */
+/** 所有小节完整读到、行与独立计数均为空，且队列观测明确健康时，才显示整页全清。 */
 export function isInboxAllClear(sections: InboxSections): boolean {
-  if (!INBOX_SECTIONS.every((key) => sections[key].status === 'ready')) return false;
-  if (hasUncertainCounts(sections)) return false;
-  if (sections.queueStall.snapshot?.stalled) return false;
-  if (pendingBeyondRows(sections) > 0) return false;
-  if (hasPendingSopClarifications(sections)) return false;
-  // R286：阻塞工单 > 0 ⇒ 不算全清。与 ⑤ 同款单独再判一次：`total` 是独立计数，
-  // 可能 `> 0` 而行集合为空（降级导致行装配不出来），只看 `items.length` 会漏。
-  if (hasBlockedAssignments(sections)) return false;
-  return INBOX_SECTIONS.every((key) => sections[key].items.length === 0);
+  return INBOX_SECTIONS.every((key) => isInboxSectionClear(sections[key]));
 }
 
 /**
@@ -1576,7 +1566,7 @@ export function isInboxAllClear(sections: InboxSections): boolean {
 export function hasUncertainCounts(sections: InboxSections): boolean {
   return INBOX_SECTIONS.some((key) => {
     const s = sections[key];
-    return s.status === 'ready' && (s.total === null || s.degraded === true);
+    return s.status === 'ready' && isInboxCountUncertain(s);
   });
 }
 
@@ -1663,13 +1653,15 @@ export function noticeTitle(
     if (notice === 'unknown') return t('inbox.backlog.unknownHint');
   }
   switch (notice) {
-    case 'truncated':
+    case 'truncated': {
       // 与 `describeSectionCount` 同口径：截断说的是**行集合**（`rowTotal`），
       // 拿计数口径的 `total` 会在 `agentFailures` 上多报出「另有一类会话」的条数。
-      return t('inbox.truncated.hint', {
-        returned: section.returned ?? section.items.length,
-        total: section.rowTotal ?? section.total ?? 0,
-      });
+      const rowTotal = section.rowTotal ?? section.total ?? 0;
+      // R243：计数 0 且没有一个正的行总数可援引时，「显示前 0 条（共 0 条）；
+      // 其余未显示」自相矛盾——0 只是下界。改说「无法确认本节总数」。
+      if (section.total === 0 && !(rowTotal > 0)) return t('inbox.truncated.unknownTotalHint');
+      return t('inbox.truncated.hint', { returned: section.returned ?? section.items.length, total: rowTotal });
+    }
     case 'unknown':
       // R279/R280：这两节的总数读不到时，提示必须点出「数的是哪一类」——
       // 通用措辞在这里读不出「几会话失败」还是「几问待答复」。

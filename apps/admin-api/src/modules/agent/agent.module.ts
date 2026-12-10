@@ -1,10 +1,14 @@
 import { Module, OnModuleInit, Logger, forwardRef } from "@nestjs/common";
+import { ModuleRef } from "@nestjs/core";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { ConfigModule } from "@nestjs/config";
 import { BullModule, InjectQueue } from "@nestjs/bullmq";
 // R305：TelemetryOptinService 的总闸读 SystemConfigService（DB 动态开关，非 env）。
 // SystemConfigModule 只依赖 TypeOrmModule，与 AgentModule 无循环依赖。
 import { SystemConfigModule } from "../config/config.module";
+// R300-A：撤销会话级免审授权写通用 append-only `audit_logs`。只取 `AuditService`；
+// AuditModule 只依赖 TypeOrm/Config/LeaderGate，不回指 AgentModule ⇒ 无环。
+import { AuditModule } from "../audit/audit.module";
 import type { Queue } from "bullmq";
 
 import { AgentSession } from "./entities/agent-session.entity";
@@ -27,6 +31,9 @@ import { AgentBacklogService } from "./runtime/agent-backlog.service";
 import { AgentBacklogAutoReenqueueService } from "./runtime/agent-backlog-auto-reenqueue.service";
 import { AgentApprovalWakeupService } from "./runtime/agent-approval-wakeup.service";
 import { AgentBacklogReenqueueClaim } from "./runtime/agent-backlog-reenqueue-claim";
+import { AgentJobLeaseService } from "./runtime/agent-job-lease.service";
+import { AgentSessionReclaimService } from "./runtime/agent-session-reclaim.service";
+import { AgentOrphanedRunningSweepService } from "./runtime/agent-orphaned-running-sweep.service";
 import { AgentQueueStallService } from "./runtime/agent-queue-stall.service";
 import { AgentQueueIdleService } from "./runtime/agent-queue-idle.service";
 import { AgentApprovalsService } from "./runtime/agent-approvals.service";
@@ -35,6 +42,7 @@ import {
   AgentRuntimeService,
   AUTO_RESUME_WAITING_FOR,
 } from "./runtime/agent-runtime.service";
+import { DeferredSettleOutbox } from "./runtime/deferred-settle-outbox.service";
 import {
   AgentProcessor,
   AGENT_QUEUE_NAME,
@@ -60,6 +68,8 @@ import {
 } from "./runtime/agent-job-options";
 import { AgentController } from "./agent.controller";
 import { AgentInteractionController } from "./agent-interaction.controller";
+import { AgentGrantInventoryController } from "./agent-grant-inventory.controller";
+import { AgentGrantInventoryService } from "./runtime/agent-grant-inventory.service";
 import { AgentEventStreamService } from "./runtime/agent-event-stream.service";
 import { AgentDoomLoopGuard } from "./runtime/agent-doom-loop.guard";
 import { AgentSessionRetentionService } from "./agent-session-retention.service";
@@ -68,9 +78,17 @@ import { AgentInboxService } from "./runtime/agent-inbox.service";
 // N8：steer inbox（进程内 provider；runtime/controller 同注入一个实例）。
 import { SteerInboxService } from "./runtime/steer-inbox.service";
 import { AgentBoundaryService } from "./boundary/agent-boundary.service";
+import { AgentPolicySnapshotService } from "./boundary/agent-policy-snapshot.service";
 import { ToolExecutorService } from "./tools/tool-executor.service";
 import { AgentApiClient } from "./tools/agent-api.client";
 import { ToolBinderService } from "./tools/tool-binder.service";
+// R287-A：employee_run 工具门禁的求值服务（只作 ModuleRef 解析 token，
+// 不 import EmployeeModule，保持 AgentModule 不被业务模块依赖的单向性）。
+import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
+// R288-C：private 记忆上下文端口（ModuleRef 惰性解析，缺席即零注入）。
+import { setPrivateMemoryContextPorts } from "../memory/private-memory-context";
+import { MemoryService } from "../memory/memory.service";
+import { UsersService } from "../users/users.service";
 import { AiModule } from "../ai/ai.module";
 import { TaskModule } from "../task/task.module";
 import { TaskTemplateModule } from "../task-template/task-template.module";
@@ -127,13 +145,24 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     NotificationModule,
     // P5/P6: SOP 工具体（ToolBinder 绑定 sop_* 到 SopService）。
     forwardRef(() => SopModule),
+    // R300-A：只取 AuditService（无环，见顶部 import 注释）；审计写入失败不影响撤销结果。
+    AuditModule,
   ],
-  controllers: [AgentController, AgentInteractionController],
+  controllers: [
+    AgentController,
+    AgentInteractionController,
+    AgentGrantInventoryController,
+  ],
   providers: [
     AgentSessionService,
     // R202：与队列「对账」（积压判据的接线层）。独立 provider ——
-    // 它是唯一需要 `@InjectQueue` 的会话侧服务（session service 刻意不依赖队列）。
+    // 会话侧服务里需要 `@InjectQueue` 的都独立成 provider（session service 刻意不依赖队列）。
     AgentBacklogService,
+    // R283-C：活跃 worker 租约判据 + running 会话的有界接管/孤儿清扫。
+    // 同样独立于 session service（它刻意不依赖队列，且在 size-caps 基线顶格）。
+    AgentJobLeaseService,
+    AgentSessionReclaimService,
+    AgentOrphanedRunningSweepService,
     // R216：「积压」的**自动补入队**（唯一一条自动处置的判据 —— 因为不补它就永远不会跑）。
     // 额度领取外提成协作者：`agent-session.service.ts` 已在 size-caps 基线上顶格。
     AgentBacklogReenqueueClaim,
@@ -146,11 +175,17 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     // 与 stall 服务并列注册：两者读同一队列、但问的是不同问题（R399 互补纪律）。
     AgentQueueIdleService,
     AgentApprovalsService,
+    // R309：全局会话级免审授权只读盘点（GET /agent/grants；独立 provider，不碰顶格 controller）。
+    AgentGrantInventoryService,
     AgentBudgetService,
     AgentRuntimeService,
+    // r272：settle 持久标记的 Redis outbox（runtime 入列 / session 第四段 sweep 消费）。
+    DeferredSettleOutbox,
     AgentProcessor,
     // P3：边界闸门 + 工具执行器 + 执行体客户端 + 只读工具绑定
     AgentBoundaryService,
+    // R291：DB/_env 同步策略快照（首帧 fail-closed，失效广播 + 30s 兜底）
+    AgentPolicySnapshotService,
     ToolExecutorService,
     AgentApiClient,
     ToolBinderService,
@@ -204,6 +239,7 @@ export class AgentModule implements OnModuleInit {
   private readonly logger = new Logger(AgentModule.name);
 
   constructor(
+    private readonly moduleRef: ModuleRef,
     private readonly runtime: AgentRuntimeService,
     private readonly executor: ToolExecutorService,
     private readonly approvals: AgentApprovalsService,
@@ -219,6 +255,8 @@ export class AgentModule implements OnModuleInit {
     // W1-S2：实时事件流（装配入队口/审批查口，避免它直接依赖 BullMQ/审批服务）。
     private readonly eventStream: AgentEventStreamService,
     private readonly doomLoop: AgentDoomLoopGuard,
+    // r272：同一 outbox 实例双向装配（runtime 生产 / session sweep 消费）。
+    private readonly deferredSettleOutbox: DeferredSettleOutbox,
   ) {}
 
   /**
@@ -233,18 +271,100 @@ export class AgentModule implements OnModuleInit {
    **不需要改动循环逻辑**。
    */
   onModuleInit(): void {
+    // R291：同步策略快照挂到 boundary（setter，不改构造器）；预热异步、首帧 fail-closed。
+    this.moduleRef
+      .get(AgentBoundaryService, { strict: false })
+      .attachPolicySnapshot(
+        this.moduleRef.get(AgentPolicySnapshotService, { strict: false }),
+      );
+    // R291-C：收件箱 stalled 指纹与执行体同源（boundary 的同步策略快照 reader）。
+    this.moduleRef
+      .get(AgentInboxService, { strict: false })
+      .attachPolicyReader(
+        this.moduleRef.get(AgentBoundaryService, { strict: false }),
+      );
     // R296：markWaiting 命中后回读补偿入队。端口反向注册——session 服务既不
     // 注入 wakeup 也不注入 queue；wakeup 注入 session 但不认识本模块 ⇒ DI 无环。
     this.sessions.attachApprovalWakeupProbe(
       this.wakeup.probe.bind(this.wakeup),
     );
     this.runtime.setToolExecutor(this.executor);
+    // R288-C：private 记忆上下文端口。ModuleRef 惰性解析；缺席即零注入（fail-closed）。
+    let memoryService: MemoryService | null = null;
+    let usersService: UsersService | null = null;
+    try {
+      memoryService =
+        this.moduleRef.get(MemoryService, { strict: false }) ?? null;
+      usersService =
+        this.moduleRef.get(UsersService, { strict: false }) ?? null;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `private memory context ports unavailable (fail-closed): ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+    if (memoryService && usersService) {
+      const memory = memoryService;
+      const users = usersService;
+      setPrivateMemoryContextPorts({
+        listPrivate: (employeeId, ownerUserId, page, pageSize) =>
+          memory.listPrivate(employeeId, ownerUserId, page, pageSize),
+        // R356：团队记忆段只消费 listTeam 的 scope='team' 结果；isAdmin=false
+        // 让 active grant 校验始终生效，无权限时由上下文层 fail-closed 吞掉。
+        listTeam: (employeeId, ownerUserId, page, pageSize) =>
+          memory.listTeam(employeeId, ownerUserId, false, page, pageSize),
+        // R290：workbench 会话的 createdBy 是服务端写入的 `user:<数字id>`，
+        // agent 会话则是 `user:<username>`。两者都只认服务端主体；数字 id 必须
+        // 校验存在且 isActive（findIdentitiesByIds 不抛，查不到返回空 Map）。
+        resolveOwnerUserId: async (owner) => {
+          if (/^\d+$/.test(owner)) {
+            const id = Number(owner);
+            if (!Number.isSafeInteger(id) || id <= 0) return null;
+            const found = (await users.findIdentitiesByIds([id])).get(id);
+            return found && found.isActive ? found.id : null;
+          }
+          const user = await users.findByUsername(owner);
+          return user && user.isActive ? user.id : null;
+        },
+        onError: (message) => this.logger.warn(message),
+      });
+    } else {
+      setPrivateMemoryContextPorts(null);
+    }
+    // R287-A：employee_run 副作用工具门禁的求值服务注入（setter，非构造器）。
+    // EmployeeModule 在 AppModule 装配但 AgentModule 刻意不 import 它；经
+    // ModuleRef 惰性解析。解析失败只 warn 不抛（保持模块启动稳定），executor
+    // 侧拿到 null 后对所有 employee_run 非只读工具 fail-closed 拒绝。
+    let employeeEvaluator: EmployeeEvaluationService | null = null;
+    try {
+      employeeEvaluator =
+        this.moduleRef.get(EmployeeEvaluationService, { strict: false }) ??
+        null;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `EmployeeEvaluationService 解析失败（employee_run 工具门禁将 fail-closed）: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+    if (employeeEvaluator) {
+      this.executor.setEmployeeEvaluator(employeeEvaluator);
+      // R288-A：审批 expired 终态回填端口（与门禁求值同一实例）。
+      this.sessions.attachAuditResultBackfill(employeeEvaluator);
+    } else {
+      this.logger.warn(
+        "EmployeeEvaluationService 未装配——employee_run 非只读工具将被门禁拒绝",
+      );
+    }
     this.runtime.setEventStream(this.eventStream);
     this.runtime.setDoomLoopGuard(this.doomLoop);
     // TOOLS-02：重放文案要知道审批单真实状态（已批准 → 提示重提执行）。
     this.runtime.setApprovals(this.approvals);
     // N8：同一个进程内 inbox 实例同时供 controller.park 与 runtime.drain。
     this.runtime.setSteerInbox(this.steerInboxes);
+    // r272：settle 持久标记 outbox——runtime 在 guarded/replay 入列，
+    // session 的第四段 sweep 从同一实例 drain 收敛；缺席即 fail-open。
+    this.runtime.setDeferredSettleOutbox(this.deferredSettleOutbox);
+    this.sessions.attachDeferredSettleOutbox(this.deferredSettleOutbox);
     // GAP-3：LLM 瞬态耗尽的自动续跑出队口——agent-jobs delayed job（60s）。
     //
     // jobId 固定为「会话 id + 用途」：同一会话重复收敛（重试耗尽与并发判定

@@ -1,6 +1,6 @@
 # 总体架构与数据流
 
-> 所属: docs/atlas/00-overview · 最后核对: 2026-09-13 · 对应代码: docker-compose.yml、apps/*、packages/*
+> 所属: docs/atlas/00-overview · 最后核对: 2026-12-10 · 对应代码: docker-compose.yml、apps/*、packages/*
 
 ## 架构总图
 
@@ -16,6 +16,7 @@ flowchart LR
 
     subgraph 控制面
         API[admin-api<br/>NestJS :3105]
+        EMP[数字员工域（Preview）<br/>版本/授权/配额/记忆]
         DB[(PostgreSQL)]
         REDIS[(Redis/BullMQ)]
     end
@@ -38,6 +39,7 @@ flowchart LR
     MCP --> API
     SDKPY & SDKNODE -.->|任务内使用| API
 
+    API --> EMP
     API --> DB
     API --> REDIS
     EN & EP & ED -->|注册/心跳/领任务/回调| API
@@ -57,6 +59,8 @@ flowchart LR
 | executor-desktop | Electron 桌面执行器（托盘常驻） | - | [../01-apps/executor-desktop/README.md](../01-apps/executor-desktop/README.md) |
 | registry-npm / registry-pypi | 私有依赖仓库 | 4873 / 8003 | [../01-apps/registry-npm.md](../01-apps/registry-npm.md) |
 | acf-cli / mcp-server / 双 SDK | 编程入口 | - | [../02-packages/README.md](../02-packages/README.md) |
+
+admin-api 内的**数字员工域（Preview）**是叠加在自动化底座上的增值层：承载员工与不可变版本、按用户授权、类型化配额、私人/团队记忆、节点生命周期与会话线程，并在工具调用边界输出 `(员工, 主体, 能力)` 求值审计；业务工作台与员工详情页是它的两个界面。**客户端员工尚未交付**：`executor-desktop` 无 employee 引用，`POST /api/nodes/register` 无客户端调用方。详见 [employee.md](../01-apps/admin-api/modules/employee.md)、[workbench.md](../01-apps/admin-api/modules/workbench.md)、[memory.md](../01-apps/admin-api/modules/memory.md)。
 
 ## 核心数据流：一次任务执行
 

@@ -12,6 +12,7 @@ import {
   ARTIFACT_RETRY_MAX_ATTEMPTS,
   ARTIFACT_UPLOAD_CONCURRENCY,
   ARTIFACT_UPLOAD_TIMEOUT_MS,
+  ArtifactGatherAbortedError,
   artifactRetryDelayMs,
   artifactRetryHooks,
   artifactsDirFor,
@@ -23,6 +24,7 @@ import {
   MAX_ARTIFACT_SIZE,
   parseRetryAfterMs,
 } from './artifacts';
+import { Readable } from 'stream';
 import { executorAddressHeaderFor } from './callback';
 import { config } from './config';
 import { logger } from './logger';
@@ -72,6 +74,15 @@ function writeArt(dir: string, name: string, data: Buffer): string {
 
 function shaOf(buf: Buffer): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+/** 等某个同步谓词成立（用于等 fetch 真正进入在飞状态，避免用 sleep 猜时序）。 */
+async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error('waitFor timeout');
+    await new Promise((r) => setTimeout(r, 1));
+  }
 }
 
 describe('artifacts.collectArtifacts', () => {
@@ -359,6 +370,243 @@ describe('artifacts.gatherArtifacts', () => {
     expect(r).toEqual([]); // 超时 → 跳过该产物（best-effort，不阻塞主流程）
     expect(fetchMock).toHaveBeenCalledTimes(1);
     timeoutSpy.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R258（停机 abort）：gatherArtifacts/collectArtifacts 新增的**可选** signal。
+//
+// 与 R256 的差别：R256 只让终态回调不再 `await` 在途 gather（Promise.race），
+// 后台的 fetch/哈希仍在跑；R258 要真正取消它——在飞 fetch 被销毁、哈希循环在
+// 下一个 chunk 检查点停下、不再启动后续文件。省略 signal 的历史调用必须逐字
+// 不变（第一条回归用例）。
+// ---------------------------------------------------------------------------
+describe('artifacts 停机 abort（R258）', () => {
+  let tmp: string;
+  let fetchMock: jest.Mock;
+  const origFetch = global.fetch;
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-node-abort-'));
+    fetchMock = jest.fn();
+    (global as any).fetch = fetchMock;
+  });
+  afterEach(() => {
+    (global as any).fetch = origFetch;
+    jest.restoreAllMocks();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('回归：传入未中止 signal 时完整上传，清单与无 signal 时一致', async () => {
+    writeArt(tmp, 'a.png', Buffer.from('1'));
+    writeArt(tmp, 'b.csv', Buffer.from('2'));
+    fetchMock.mockResolvedValue({ ok: true, status: 201 });
+    const controller = new AbortController();
+
+    const r = await gatherArtifacts('exec-1', tmp, 'http://admin:3105', 'tok', controller.signal);
+
+    expect(r.map((m) => m.name)).toEqual(['a.png', 'b.csv']);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // fetch 拿到的是「调用方 signal + 超时 signal」的合并信号，未 abort。
+    for (const call of fetchMock.mock.calls) {
+      const sig = (call[1] as { signal?: AbortSignal }).signal;
+      expect(sig).toBeInstanceOf(AbortSignal);
+      expect(sig!.aborted).toBe(false);
+    }
+  });
+
+  it('进入前已 abort：抛出 ArtifactGatherAbortedError，且一个 PUT 都不发', async () => {
+    writeArt(tmp, 'a.png', Buffer.from('1'));
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      gatherArtifacts('exec-1', tmp, 'http://admin:3105', 'tok', controller.signal),
+    ).rejects.toMatchObject({
+      name: 'ArtifactGatherAbortedError',
+      code: 'ARTIFACT_GATHER_ABORTED',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('R258/P3：token 获取前已 abort → 不调用 getCurrentToken、不发起 fetch/PUT', async () => {
+    writeArt(tmp, 'a.png', Buffer.from('1'));
+    const authActual = jest.requireActual<typeof import('./middleware/auth')>('./middleware/auth');
+    const tokenSpy = jest
+      .spyOn(authActual, 'getCurrentToken')
+      .mockReturnValue(new Promise<string | null>(() => undefined));
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      gatherArtifacts('exec-1', tmp, 'http://admin:3105', null, controller.signal),
+    ).rejects.toBeInstanceOf(ArtifactGatherAbortedError);
+    expect(tokenSpy).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('R259：getCurrentToken 刷新等待挂起时 abort → gather 立即 reject、signal 已传入、不发起 fetch/PUT', async () => {
+    writeArt(tmp, 'a.png', Buffer.from('1'));
+    const authActual = jest.requireActual<typeof import('./middleware/auth')>('./middleware/auth');
+    const tokenSpy = jest
+      .spyOn(authActual, 'getCurrentToken')
+      .mockImplementation((signal?: AbortSignal) => {
+        return new Promise<string | null>((_resolve, reject) => {
+          if (!signal) return; // 无 signal 的调用保持挂起（本用例只驱动 signal 分支）
+          const rejectAbort = (): void => {
+            const err = new Error('token refresh wait aborted');
+            err.name = 'AbortError';
+            reject(err);
+          };
+          if (signal.aborted) rejectAbort();
+          else signal.addEventListener('abort', rejectAbort, { once: true });
+        });
+      });
+    const controller = new AbortController();
+
+    const promise = gatherArtifacts(
+      'exec-1',
+      tmp,
+      'http://admin:3105',
+      null,
+      controller.signal,
+    );
+    await waitFor(() => tokenSpy.mock.calls.length === 1);
+    const startedAt = Date.now();
+    controller.abort();
+
+    // 1s 兜底：若 gather 仍 await 底层 token 刷新（未使用 signal 等待层），
+    // 这里会拿到 'timeout' 而不是 ArtifactGatherAbortedError。
+    let timer!: NodeJS.Timeout;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), 1000);
+    });
+    const outcome = await Promise.race([
+      promise.then(
+        () => 'resolved' as const,
+        (err: unknown) => err,
+      ),
+      timeout,
+    ]);
+    clearTimeout(timer);
+    expect(outcome).toBeInstanceOf(ArtifactGatherAbortedError);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+    expect(tokenSpy).toHaveBeenCalledWith(controller.signal);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('R259：forceTokenRefresh 等待挂起时 abort → gather 立即 reject，401 自愈不再发第二个 PUT', async () => {
+    writeArt(tmp, 'a.png', Buffer.from('1'));
+    const authActual = jest.requireActual<typeof import('./middleware/auth')>('./middleware/auth');
+    const refreshSpy = jest
+      .spyOn(authActual, 'forceTokenRefresh')
+      .mockImplementation((signal?: AbortSignal) => {
+        return new Promise<string | null>((_resolve, reject) => {
+          if (!signal) return;
+          const rejectAbort = (): void => {
+            const err = new Error('token refresh wait aborted');
+            err.name = 'AbortError';
+            reject(err);
+          };
+          if (signal.aborted) rejectAbort();
+          else signal.addEventListener('abort', rejectAbort, { once: true });
+        });
+      });
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 401 });
+    const controller = new AbortController();
+
+    const promise = gatherArtifacts(
+      'exec-1',
+      tmp,
+      'http://admin:3105',
+      'tok',
+      controller.signal,
+    );
+    await waitFor(() => refreshSpy.mock.calls.length === 1);
+    expect(fetchMock).toHaveBeenCalledTimes(1); // 首发 PUT 已收到 401
+    const startedAt = Date.now();
+    controller.abort();
+
+    let timer!: NodeJS.Timeout;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), 1000);
+    });
+    const outcome = await Promise.race([
+      promise.then(
+        () => 'resolved' as const,
+        (err: unknown) => err,
+      ),
+      timeout,
+    ]);
+    clearTimeout(timer);
+    expect(outcome).toBeInstanceOf(ArtifactGatherAbortedError);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+    expect(refreshSpy).toHaveBeenCalledWith(controller.signal);
+    // 401 自愈的第二个 PUT 不得在 abort 后发出。
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetch 在途时 abort：在飞 fetch 的 signal 全部 abort、不再启动后续文件、明确 reject', async () => {
+    for (let i = 0; i < 8; i++) {
+      writeArt(tmp, `f${String(i).padStart(2, '0')}.bin`, Buffer.from('payload'));
+    }
+    const seenSignals: AbortSignal[] = [];
+    fetchMock.mockImplementation((_url: string, opts: { signal?: AbortSignal }) => {
+      const sig = opts.signal!;
+      seenSignals.push(sig);
+      return new Promise((_resolve, reject) => {
+        const fail = (): void =>
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        if (sig.aborted) fail();
+        else sig.addEventListener('abort', fail, { once: true });
+      });
+    });
+    const controller = new AbortController();
+
+    const promise = gatherArtifacts(
+      'exec-1',
+      tmp,
+      'http://admin:3105',
+      'tok',
+      controller.signal,
+    );
+    // 等 4 个 worker 都真的进了 fetch（并发上限 = 4），而不是只起来一两个。
+    await waitFor(() => seenSignals.length === ARTIFACT_UPLOAD_CONCURRENCY);
+    controller.abort();
+
+    await expect(promise).rejects.toBeInstanceOf(ArtifactGatherAbortedError);
+    // abort 后不得再为剩余 4 个文件发 PUT。
+    expect(seenSignals).toHaveLength(ARTIFACT_UPLOAD_CONCURRENCY);
+    // 每个在飞 fetch 的 signal 都被销毁。
+    expect(seenSignals.every((s) => s.aborted)).toBe(true);
+  });
+
+  it('哈希循环中途 abort：明确 reject 并销毁当前文件流（无 tmp 残留路径）', async () => {
+    writeArt(tmp, 'big.bin', Buffer.alloc(4 * 1024 * 1024, 7));
+    const controller = new AbortController();
+    const slow = new Readable({ read() {} });
+    const destroySpy = jest.spyOn(slow, 'destroy');
+    // `import * as fs` 在 CommonJS 下是只读 namespace 包装；要替换运行时函数
+    // 必须拿真的 fs 模块对象（artifacts.ts 的 getter 代理会读到同一处）。
+    const fsActual = jest.requireActual<typeof import('fs')>('fs');
+    const createSpy = jest.spyOn(fsActual, 'createReadStream').mockReturnValue(slow as any);
+    try {
+      const promise = collectArtifacts(tmp, controller.signal);
+      // 等哈希真的开始（createReadStream 已被调用），再推第一个 chunk。
+      await waitFor(() => createSpy.mock.calls.length > 0);
+      slow.push(Buffer.alloc(1024 * 1024, 1));
+      await new Promise((r) => setImmediate(r));
+
+      controller.abort();
+      // 再推一个 chunk 证明「abort 后不会继续消费」；读取流应已被 destroy。
+      slow.push(Buffer.alloc(1024 * 1024, 2));
+
+      await expect(promise).rejects.toBeInstanceOf(ArtifactGatherAbortedError);
+      expect(destroySpy).toHaveBeenCalled();
+    } finally {
+      createSpy.mockRestore();
+      slow.destroy();
+    }
   });
 });
 

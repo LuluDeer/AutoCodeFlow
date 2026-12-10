@@ -18,12 +18,21 @@ import { TaskExecution } from "../../task/entities/task-execution.entity";
 // 进程的根因，见 health.service.ts 内注释）。若这里漏掉 `on`，本套件会在
 // 构造期抛 "on is not a function"，恰好也起到守卫作用。
 const mockRedisOn = jest.fn();
+// R282：onModuleDestroy 收口断言用的句柄（open 态由 mockRedisFlags 控制）
+const mockRedisQuit = jest.fn().mockResolvedValue("OK");
+const mockRedisDestroy = jest.fn();
+const mockRedisFlags = { isOpen: false };
 jest.mock("redis", () => ({
   createClient: jest.fn(() => ({
     isReady: false,
+    get isOpen() {
+      return mockRedisFlags.isOpen;
+    },
     connect: jest.fn().mockResolvedValue(undefined),
     ping: jest.fn().mockResolvedValue("PONG"),
     on: mockRedisOn,
+    quit: mockRedisQuit,
+    destroy: mockRedisDestroy,
   })),
 }));
 
@@ -86,6 +95,9 @@ describe("HealthService", () => {
     executorRepo = makeRepoMock();
     execRepo = makeRepoMock();
     taskQueue = makeQueueMock();
+    mockRedisFlags.isOpen = false;
+    mockRedisQuit.mockReset().mockResolvedValue("OK");
+    mockRedisDestroy.mockReset();
     service = await buildService();
   });
 
@@ -651,6 +663,48 @@ describe("HealthService", () => {
       await service.getPublicHealth();
       await service.getPublicHealth();
       expect(taskRepo.query).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  // R282：S0 15s 强退根因——health-check node-redis 客户端此前没有停机收口。
+  // 真栈实测：探活过 /api/health 后 SIGTERM，Nest 全部 hook ~10ms 完成，但该
+  // TCP socket 仍挂在事件循环上，15s 后 ShutdownGuard forcing exit(1)。
+  describe("R282: onModuleDestroy 收口 health-check Redis 客户端", () => {
+    it("open client → 调 quit，成功后不再 destroy", async () => {
+      mockRedisFlags.isOpen = true;
+      await service.onModuleDestroy();
+      expect(mockRedisQuit).toHaveBeenCalledTimes(1);
+      expect(mockRedisDestroy).not.toHaveBeenCalled();
+    });
+
+    it("已关闭 client → 不调 quit，直接 destroy 兜底", async () => {
+      mockRedisFlags.isOpen = false;
+      await service.onModuleDestroy();
+      expect(mockRedisQuit).not.toHaveBeenCalled();
+      expect(mockRedisDestroy).toHaveBeenCalledTimes(1);
+    });
+
+    it("quit 失败 → 只 warn 并 destroy，不向上抛（不阻断其它模块停机）", async () => {
+      mockRedisFlags.isOpen = true;
+      mockRedisQuit.mockRejectedValueOnce(new Error("redis down"));
+      await expect(service.onModuleDestroy()).resolves.toBeUndefined();
+      expect(mockRedisDestroy).toHaveBeenCalledTimes(1);
+    });
+
+    it("quit 超过 1s 未返回 → 有界超时后 destroy（Redis 挂死不能拖住停机）", async () => {
+      jest.useFakeTimers();
+      try {
+        mockRedisFlags.isOpen = true;
+        mockRedisQuit.mockImplementationOnce(
+          () => new Promise(() => undefined),
+        );
+        const pending = service.onModuleDestroy();
+        await jest.advanceTimersByTimeAsync(1_000);
+        await pending;
+        expect(mockRedisDestroy).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

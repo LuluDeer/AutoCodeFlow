@@ -47,7 +47,7 @@
  */
 import { pushCallback, type CallbackFailureReason } from '../callback';
 import { logger } from '../logger';
-import { isExecutorShuttingDown } from '../shutdown-state';
+import { isExecutorShuttingDown, onExecutorShutdown } from '../shutdown-state';
 import { gatherArtifacts, type ArtifactManifestEntry } from '../artifacts';
 import { getCurrentToken } from '../middleware/auth';
 import { getCurrentAdminUrl } from '../admin-client';
@@ -93,19 +93,81 @@ export interface TaskRunContext {
 async function collectTerminalArtifacts(
   executionId: string,
   workDir: string,
+  signal?: AbortSignal,
 ): Promise<ArtifactManifestEntry[] | undefined> {
   try {
-    const token = await getCurrentToken();
+    // 停机时只取消本次 token 等待，其他调用者仍可复用同一次刷新。
+    if (signal?.aborted) return undefined;
+    const token = await getCurrentToken(signal);
+    if (signal?.aborted) {
+      logger.warn(`artifacts: 终态产物收集在 token 获取后中止（不阻塞回调）: ${executionId}`);
+      return undefined;
+    }
     const manifest = await gatherArtifacts(
       executionId,
       workDir,
       getCurrentAdminUrl(),
       token ?? null,
+      signal,
     );
     return manifest.length ? manifest : undefined;
   } catch (e) {
+    // R258：停机主动 abort 是预期路径（不是收集失败），单独留一条 warn；
+    // 无论哪种异常都照旧返回 undefined——绝不改变终态回调载荷/时序。
+    if (signal?.aborted) {
+      logger.warn(`artifacts: 终态产物收集已被停机中止（不阻塞回调）: ${executionId}`);
+      return undefined;
+    }
     logger.warn(`artifacts: 终态收集异常（忽略，不阻塞回调）: ${String(e)}`);
     return undefined;
+  }
+}
+
+/**
+ * R256/R258（终态竞态）：终态产物收集必须能被「停机开始」**真正取消**，而不只是
+ * 被「停机已开始」跳过、也不只是 `Promise.race` 放弃等待。
+ *
+ * 既有口径（`isExecutorShuttingDown() ? undefined : await gather(...)`）覆盖的是
+ * 「进入收集之前就已停机」；R256 扩展到「收集已在途」时立即放行终态回调。但只
+ * `race` 不 abort 时，后台 gather 仍在继续 fetch PUT / 哈希 / 读文件——进程退出
+ * 可能留下半写请求/孤儿连接。R258 因此把 AbortSignal 一路贯穿到 artifacts.ts：
+ * 停机通知里 `abortController.abort()` → 在飞 fetch 被销毁、哈希/读写循环在下一个
+ * 检查点停下、不再处理后续文件，然后仍**立即** resolve `undefined` 让终态回调
+ * 入队（artifacts 是可选字段，终态回调优先）。
+ *
+ * 正常完成（gather 先赢）时 `finally` 退订停机监听，controller 随函数作用域释放：
+ * 没有残留监听器，也不会被后续停机误触发。
+ */
+async function collectTerminalArtifactsUnlessShuttingDown(
+  executionId: string,
+  workDir: string,
+): Promise<ArtifactManifestEntry[] | undefined> {
+  if (isExecutorShuttingDown()) return undefined;
+  const abortController = new AbortController();
+  let unsubscribe: () => void = () => undefined;
+  const shutdown = new Promise<undefined>((resolve) => {
+    // 已停机时 onExecutorShutdown 会同步回调 → 竞速立即结算，不存在
+    // 「查完 false、注册前刚好置 true」的漏通知窗口。
+    unsubscribe = onExecutorShutdown(() => {
+      // 必须先取消真正的后台工作，再按原逻辑立即结算竞速：只 resolve 而不
+      // abort 就退回 R256 的「放弃等待，但 gather 继续在后台跑」。
+      abortController.abort();
+      logger.warn(
+        `artifacts: 停机开始，取消在途的终态产物收集（不阻塞终态回调）: ${executionId}`,
+      );
+      resolve(undefined);
+    });
+  });
+  try {
+    return await Promise.race([
+      collectTerminalArtifacts(executionId, workDir, abortController.signal),
+      shutdown,
+    ]);
+  } finally {
+    // 正常完成时退订停机监听：controller 随函数作用域释放，没有残留监听器；
+    // 停机路径由上面的 listener `abort()`。collectTerminalArtifacts 自己会
+    // 捕获 abort 错误，不会产生 unhandledRejection。
+    unsubscribe();
   }
 }
 
@@ -156,8 +218,9 @@ export async function runTaskInner(
       // NETOPT-D P3-3: 停机 drain 期间跳过终态 artifacts 收集（best-effort 变
       // 零成本）——gather 若超过回调 flush 窗口，stopCallbackThread 见空队列
       // 退出，随后入队的终态回调随进程退出丢失。停机路径的产物清单价值远
-      // 低于终态回调本身。
-      artifacts: isExecutorShuttingDown() ? undefined : await collectTerminalArtifacts(executionId, workDir),
+      // 低于终态回调本身。R256：判据同时覆盖「收集已在途」的窗口（见
+      // collectTerminalArtifactsUnlessShuttingDown）。
+      artifacts: await collectTerminalArtifactsUnlessShuttingDown(executionId, workDir),
       ...(ctx.getExecution(executionId)?.traceparent
         ? { traceparent: ctx.getExecution(executionId)!.traceparent }
         : {}),
@@ -206,8 +269,9 @@ export async function runTaskInner(
       ...(abortReported ? { failureReason: abortReported } : ctx.classifyFailure(message, logs)),
       durationMs: Date.now() - startTime,
       // NETOPT-D P3-3: 同成功路径——停机时跳过 artifacts 收集，防 flush 窗口
-      // 被 gather 消耗导致终态回调丢失。
-      artifacts: isExecutorShuttingDown() ? undefined : await collectTerminalArtifacts(executionId, workDir),
+      // 被 gather 消耗导致终态回调丢失。R256：同款在途中断（见
+      // collectTerminalArtifactsUnlessShuttingDown）。
+      artifacts: await collectTerminalArtifactsUnlessShuttingDown(executionId, workDir),
       ...(ctx.getExecution(executionId)?.traceparent
         ? { traceparent: ctx.getExecution(executionId)!.traceparent }
         : {}),

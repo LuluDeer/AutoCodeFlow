@@ -66,10 +66,19 @@ import ToolArgsView from '../components/ToolArgsView';
 import { argsSummary } from '../utils/toolArgs';
 // 工具调用表列定义已外提（本文件 size-caps 顶格）；结果列见该文件的诚实口径说明。
 import { buildToolColumns } from './agent-sessions/ToolColumns';
+// R295-B3：审批操作列按钮组外提（纯展示，决策语义仍留在本页 confirmGrant/decideApproval）
+import ApprovalActions from '../components/agent/ApprovalActions';
+// R295-B3：批准二次确认框正文外提（纯展示；Modal 装配与 onOk 仍留在 confirmGrant）
+import GrantConfirmBody from '../components/agent/GrantConfirmBody';
+// R296-B：审批 tab 内本会话生效免审授权只读面板（自取数、不撤销）
+import SessionGrantsPanel from '../components/agent/SessionGrantsPanel';
+import SessionGrantRevocationsPanel from '../components/agent/SessionGrantRevocationsPanel';
 import {
   useAttentionBacklog,
   fetchBacklogRows,
   projectBacklogPage,
+  backlogRetryHandler,
+  isFirstPaintPending,
   type BacklogSnapshot,
 } from './agent-sessions/backlog';
 // R4：积压视图行对象缓存（ids 未变 ⇒ 整拍零请求）；R5：轮询行浅比较（无变化不 setItems）；
@@ -400,6 +409,7 @@ export default function AgentSessionsPage() {
   const [total, setTotal] = useState(0);
   const [backlogLoaded, setBacklogLoaded] = useState(0); // 积压端点实际补齐到行的条数
   const [pendingRefreshToken, setPendingRefreshToken] = useState(0); // R198：待接管徽标的刷新信号
+  const [revocationRefreshToken, setRevocationRefreshToken] = useState(0); // R308：撤销历史面板的刷新信号（撤销成功后接管 bump）
   const [loading, setLoading] = useState(false);
   // UI-16：非静默加载（首屏/手动刷新/筛选变化）失败时记录错误并原位呈现；
   // B-14 的静默轮询失败仍保持静默（列表保留旧数据，不弹错误块刷屏）。
@@ -595,23 +605,33 @@ export default function AgentSessionsPage() {
   //
   // R9：在途重入闸 —— 论证见文件顶部「R9 · 审批单处置的在途重入闸」块注释。
   const decidingRef = useRef(false);
-  const decideApproval = useCallback(async (approvalKey: string, decision: 'grant' | 'deny') => {
+  const decideApproval = useCallback(async (approvalKey: string, decision: 'grant' | 'deny', scope?: 'once' | 'session') => {
     if (!detail) return;
     if (decidingRef.current) return; // R9：在途重入闸（见文件顶部块注释）
     decidingRef.current = true;
     setDecidingKey(approvalKey);
     try {
+      // R295：仅 once 显式透传 scope；session / 缺省都走旧的两参 post
+      // （后端缺省即 session 派生，与改造前逐字等价）。注意不能传显式 undefined
+      // 当第三参——mock 调用记录仍会记成长度 3，两参断言会打红。
       const r = decision === 'grant'
-        ? await agentApi.grantApproval(detail.id, approvalKey)
+        ? scope === 'once'
+          ? await agentApi.grantApproval(detail.id, approvalKey, 'once')
+          : await agentApi.grantApproval(detail.id, approvalKey)
         : await agentApi.denyApproval(detail.id, approvalKey);
-      // 文案按 decision × resumed 四态**逐一写字面量键**（模板串
+      // 文案按 decision × resumed × scope 逐一写字面量键（模板串
       // t(`agents.approval.${decision}Ok`) 对缺键守卫是动态键：静态不可判，
       // 只能整文件进基线豁免）。四态本来就只有四种，写全字面量能让「键是否
       // 存在」继续被 i18n-key-check 静态验证，不为一行省事放宽基线。
+      const once = scope === 'once';
       const okMessage = decision === 'grant'
-        ? r.resumed
-          ? t('agents.approval.grantOk.resumed', { key: approvalKey })
-          : t('agents.approval.grantOk', { key: approvalKey })
+        ? once
+          ? r.resumed
+            ? t('agents.approval.grantOnceOk.resumed', { key: approvalKey })
+            : t('agents.approval.grantOnceOk', { key: approvalKey })
+          : r.resumed
+            ? t('agents.approval.grantOk.resumed', { key: approvalKey })
+            : t('agents.approval.grantOk', { key: approvalKey })
         : r.resumed
           ? t('agents.approval.denyOk.resumed', { key: approvalKey })
           : t('agents.approval.denyOk', { key: approvalKey });
@@ -686,7 +706,7 @@ export default function AgentSessionsPage() {
    * 正文三件套对齐「盲签」这一缺陷本体：要动什么（工具名）、拿什么动（参数摘要）、
    * 以及代价（立即执行且不可撤销）。
    */
-  const confirmGrant = useCallback((a: AgentApproval) => {
+  const confirmGrant = useCallback((a: AgentApproval, scope?: 'once' | 'session') => {
     // S1-C3：确认框的参数摘要同样优先用审批单**自带**的预览（服务端脱敏 + 截断）——
     // 批准确认与审批单展示必须是同一份事实，否则「我确认的是这组参数」可能对不上。
     const args =
@@ -702,24 +722,24 @@ export default function AgentSessionsPage() {
     confirmModal.confirm({
       title: t('agents.approval.confirmTitle', { tool: a.toolName }),
       content: (
-        <div style={{ fontSize: 12 }}>
-          <Paragraph style={{ marginBottom: 6 }}>
-            <Text type="secondary">{t('agents.col.tool_colon')}</Text>
-            <Text code>{a.toolName}</Text>
-          </Paragraph>
-          <Paragraph style={{ marginBottom: 6 }}>
-            <Text type="secondary">{t('agents.col.args_colon')}</Text>
-            <Text>{summaryText}</Text>
-          </Paragraph>
-          <Paragraph style={{ marginBottom: 0 }}>
-            <Text type="danger">{t('agents.approval.confirmIrreversible')}</Text>
-          </Paragraph>
-        </div>
+        <GrantConfirmBody
+          toolName={a.toolName}
+          summaryText={summaryText}
+          scope={scope}
+          labels={{
+            toolColon: t('agents.col.tool_colon'),
+            argsColon: t('agents.col.args_colon'),
+            irreversible: t('agents.approval.confirmIrreversible'),
+            irreversibleSession: t('agents.approval.confirmIrreversibleSession'),
+            onceScope: t('agents.approval.confirmOnceScope'),
+            sessionScope: t('agents.approval.confirmSessionScope'),
+          }}
+        />
       ),
       okText: t('agents.approval.confirmOk'),
       cancelText: t('agents.approval.confirmCancel'),
       // onOk 返回 Promise：antd 在等待期间给确认键转圈，避免连点发出两次 grant
-      onOk: () => decideApproval(a.approvalKey, 'grant'),
+      onOk: () => decideApproval(a.approvalKey, 'grant', scope),
     });
   }, [toolCallByApprovalKey, decideApproval, t]);
 
@@ -885,35 +905,21 @@ export default function AgentSessionsPage() {
     },
     {
       title: t('sops.col.actions'),
-      width: 150,
-      render: (_, a) =>
-        a.status === 'pending' ? (
-          <Space size={4}>
-            <Button
-              size="small"
-              type="primary"
-              loading={decidingKey === a.approvalKey}
-              disabled={decidingKey !== null && decidingKey !== a.approvalKey}
-              // WEB-4：单击即执行 → 二次确认（正文列出工具名/参数摘要/不可撤销，见 confirmGrant）
-              onClick={() => confirmGrant(a)}
-            >
-              {t('agents.approval.grant')}
-            </Button>
-            {/* 拒绝保持单击：无副作用，多一步确认只会训练用户盲点「确定」 */}
-            <Button
-              size="small"
-              danger
-              // R9：与「批准」对齐——本行在途时进入 loading（既给出可见在途态，
-              // 也让 antd Button 的 handleClick 吞掉后续点击）。此前缺这一项，
-              // 双击会发两次 deny（见 decideApproval 的 R9 注释）。
-              loading={decidingKey === a.approvalKey}
-              disabled={decidingKey !== null && decidingKey !== a.approvalKey}
-              onClick={() => void decideApproval(a.approvalKey, 'deny')}
-            >
-              {t('agents.approval.deny')}
-            </Button>
-          </Space>
-        ) : null,
+      width: 220,
+      render: (_, a) => (
+        <ApprovalActions
+          approval={a}
+          decidingKey={decidingKey}
+          labels={{
+            grantOnce: t('agents.approval.grantOnce'),
+            grantSession: t('agents.approval.grantSession'),
+            grant: t('agents.approval.grant'),
+            deny: t('agents.approval.deny'),
+          }}
+          onGrant={(ap, scope) => confirmGrant(ap, scope)}
+          onDeny={(ap) => void decideApproval(ap.approvalKey, 'deny')}
+        />
+      ),
     },
   ];
 
@@ -1086,7 +1092,9 @@ export default function AgentSessionsPage() {
         <StateError
           error={loadError}
           title={t('agents.loadFailed')}
-          onRetry={() => void load()}
+          // 积压端点的失败是**缓存**在 hook 里的（load 直接重抛）：只重跑 load 一个请求
+          // 都不会发。这类失败必须交回 hook 重读；其余失败（含补齐行失败）走 load 重试。
+          onRetry={backlogRetryHandler(attentionKind, backlog, backlog.reload, () => void load())}
           style={{ marginBottom: 16 }}
         />
       ) : null}
@@ -1099,7 +1107,7 @@ export default function AgentSessionsPage() {
           卡片分支在 items=[] 时直接渲染 Empty「暂无 Agent 会话」，把「加载中」
           误报成「没有数据」；桌面表格只有内建 spinner，与全站列表页骨架形态
           不一致。数据到达后（含轮询拍）不再进此分支，筛选/空态语义不变。 */}
-      {loading && loadError === null && items.length === 0 ? (
+      {isFirstPaintPending(loading, attentionKind, backlog) && loadError === null && items.length === 0 ? (
         <PageSkeleton variant="table" rows={6} />
       ) : isMobile ? (
         // UI-09 第三轮：≤768px 卡片列表（MOBILE-CARD-01 同款结构级降级）——
@@ -1313,9 +1321,17 @@ export default function AgentSessionsPage() {
                         pagination={false}
                         size="small"
                         // WEB-4：新增「入参」列后固定列合计 ~1110，抽屉 920 会挤压
-                        // 弹性列（理由）——交给横向滚动，窄屏不塌陷（对齐本页列表 scroll.x 先例）
-                        scroll={{ x: 1180 }}
+                        // 弹性列（理由）——交给横向滚动，窄屏不塌陷（对齐本页列表 scroll.x 先例）。
+                        // R295：可派生单的操作列扩到 220（仅本次 / 本会话 / 拒绝三键），scroll.x 同步上调。
+                        scroll={{ x: 1250 }}
                       /> : approvalKey === null && <Text type="secondary">{t('agents.approvalsEmpty')}</Text>}
+                      {/* R306：授权治理是次级信息，下沉到审批单**下方**——390px 首屏先给待办
+                          审批表，避免授权面板占满视口把审批行挤出（窄屏回归见 R305 交接）。
+                          R301：refreshToken 取 pending 计数而非 approvals.length（后者处置后长度不变）。
+                          R308：撤销（单行成功/409、批量成功）后由授权面板回调 bump 历史面板信号——
+                          历史不再只在挂载时取数，切 tab 回来即是最新事实，不依赖整页重载。 */}
+                      <SessionGrantsPanel sessionId={detail.id} refreshToken={approvals.filter((a) => a.status === 'pending').length} onRevocationChanged={() => setRevocationRefreshToken((n) => n + 1)} />
+                      <SessionGrantRevocationsPanel sessionId={detail.id} refreshToken={revocationRefreshToken} />
                     </>,
                 },
                 {

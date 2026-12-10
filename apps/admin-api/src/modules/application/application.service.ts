@@ -1161,6 +1161,16 @@ export class ApplicationService implements OnModuleInit {
     // repo.remove 之前——版本行随应用行 CASCADE 消失，之后快照里的 URL 不可
     // 再枚举，钉住的历史包会退化为孤儿文件。
     const packageUrls = await this.collectLocalPackageUrls(app);
+    // R261: 真实 TypeORM remove() 会就地清空 generated uuid 主键（实体 id →
+    // undefined）。必须在 repo.remove 之前钉住稳定 appId 快照（优先实体 id，
+    // 回退入参 id）与 name 快照：否则下面的 fanOutAppRemovalToExecutors(app.id,
+    // app.name, ...) 拿到的是被清空的 id，application.remove.fanout 审计
+    // resourceId=null / detail.appId 缺失，无法按应用 ID 检索。单测此前漏检是
+    // 因为 appRepo.remove 的 mock 没清空实体 id。
+    // 注意：application.delete 审计仍用**入参 id**（见下方 writeAudit），不随
+    // 实体快照变化；name 快照供删除日志、delete 审计 detail 与扇出审计共用。
+    const stableAppId = app.id ?? id;
+    const appNameSnapshot = app.name;
     await this.repo.remove(app);
     // R18/R9c: the application row may point at a locally served package
     // (uploads/packages/...). Best-effort unlink AFTER the DB row is gone
@@ -1189,22 +1199,23 @@ export class ApplicationService implements OnModuleInit {
         );
       }
     }
-    this.logger.log(`Application removed: ${sanitizeLogText(app.name)}`);
-    // D3-B-P1-2: 删除落证（applicationId + 操作人 + 名称）。
+    this.logger.log(`Application removed: ${sanitizeLogText(appNameSnapshot)}`);
+    // D3-B-P1-2: 删除落证（applicationId + 操作人 + 名称）。resourceId 保持
+    // 入参 id；name 用 repo.remove 之前钉住的快照（防御实体被 ORM 改写）。
     await this.writeAudit({
       userId: user?.id,
       username: user?.username,
       action: "application.delete",
       resourceId: id,
-      detail: { name: app.name },
+      detail: { name: appNameSnapshot },
     });
     // NETOPT-8③: DB 删除完成后 best-effort 并行扇出（先 stop 后 uninstall）。
     // 任何失败只 warn，绝不外抛——删除应用不得因执行器不可达而失败。
     // DEEP-AUDIT B·4.3: 扇出不再"发完即忘"——成功/失败台数与失败目标落审计，
     // 有失败时附一条告警通知（通知自身 fail-open，不影响删除主链）。
     await this.fanOutAppRemovalToExecutors(
-      app.id,
-      app.name,
+      stableAppId,
+      appNameSnapshot,
       deployments,
       user?.id,
       user?.username,
@@ -1467,11 +1478,19 @@ export class ApplicationService implements OnModuleInit {
       })
       .catch(() => ({ mode: "push" as const, executor: null }));
     if (transport.mode === "unresolved") {
-      // 行已不存在：没有可通知的对象。清理是 best-effort，如实回报失败而不去
-      // 打一个陈旧快照地址（同策见 executor.service.resolveExecutorTransport）。
-      const msg = `executor row ${target.executorId ?? "(none)"} no longer exists`;
+      // R260：unresolved 按 reason 分流文案——**歧义不是"行不存在"**。
+      // 审计 detail.failedTargets[].error、告警、warn 日志都写真原因：同址多行
+      // （legacy 部署行 executorId=null）被误报成悬空行会让排障方向完全相反
+      // （口径同 pushDeployToExecutor / stop 的中文歧义文案）。
+      // 两种 reason 都 fail-closed：不入队、不 push、不回退快照地址；清理是
+      // best-effort，如实回报失败即可。
+      const reason = transport.reason ?? "unknown";
+      const msg =
+        reason === "executor-address-ambiguous"
+          ? `地址匹配多条执行器，无法确定清理目标（executorId=${target.executorId ?? "(none)"}，地址 ${address}）——请重新选择执行器后重试`
+          : `executor row ${target.executorId ?? "(none)"} no longer exists`;
       this.logger.warn(
-        `NETOPT-8③: 清理命令跳过 appId=${appId}（地址 ${address}）：${msg}`,
+        `NETOPT-8③/R260: 清理命令跳过 appId=${appId}（地址 ${address}，reason=${reason}）：${msg}`,
       );
       return { ok: false, error: msg };
     }

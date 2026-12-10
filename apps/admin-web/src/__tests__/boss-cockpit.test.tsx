@@ -400,4 +400,32 @@ describe('boss-cockpit — 执行与审批概览（第 2 级组件级）', () =>
     expect(screen.getByTestId('scope-group-project')).toBeTruthy();
     expect(screen.getByTestId('scope-group-global')).toBeTruthy();
   });
+
+  // R268：后端 degraded 是「任一子查询失败」的聚合标志，字段 null 才代表该字段未知。
+  // 已知数字不得被全局 degraded 一票否决（r268-inbox-counts 审计缺陷）。
+  it('R268-红. degraded=true 且 failedSessions=null 但 pendingApprovals=3 ⇒ 审批卡显示 3', async () => {
+    mockedAgent.inboxCounts.mockResolvedValue({
+      ...countsFixture(3, true), failedSessions: null,
+    } as never);
+    renderDashboard();
+    const count = await screen.findByTestId('boss-approval-count');
+    expect(count.textContent).toContain('3');
+    expect(screen.queryByTestId('boss-approval-unknown')).toBeNull();
+  });
+
+  it('R268-对照组. pendingApprovals=null（degraded=false）⇒ 仍显示未知，不伪造 0', async () => {
+    mockedAgent.inboxCounts.mockResolvedValue(countsFixture(null, false) as never);
+    renderDashboard();
+    expect(await screen.findByTestId('boss-approval-unknown')).toBeTruthy();
+    expect(screen.queryByTestId('boss-approval-count')).toBeNull();
+    expect(textOf('boss-approval-card')).not.toContain('0');
+  });
+
+  it('R268-对照组. inboxCounts 请求错误 ⇒ 仍显示未知，不伪造 0', async () => {
+    mockedAgent.inboxCounts.mockRejectedValue(new Error('500 inbox counts'));
+    renderDashboard();
+    expect(await screen.findByTestId('boss-approval-unknown')).toBeTruthy();
+    expect(screen.queryByTestId('boss-approval-count')).toBeNull();
+    expect(textOf('boss-approval-card')).not.toContain('0');
+  });
 });

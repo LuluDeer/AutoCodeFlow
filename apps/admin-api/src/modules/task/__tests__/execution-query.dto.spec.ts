@@ -427,6 +427,9 @@ describe("ExecutionLogsQueryDto — controller fromLine clamp (纵深防御)", (
   const makeController = () => {
     const taskService = {
       getExecution: jest.fn().mockResolvedValue({ id: "exec-1" }),
+      // E-02：控制器新增读面主体判定入口（本 spec 只测参数归一化，判定直通）。
+      assertCanReadExecutionLogs: jest.fn().mockResolvedValue(undefined),
+      assertCanReadExecutionLogsById: jest.fn().mockResolvedValue(undefined),
       getExecutionLogs: jest
         .fn()
         .mockResolvedValue({ lines: [], totalLines: 0 }),

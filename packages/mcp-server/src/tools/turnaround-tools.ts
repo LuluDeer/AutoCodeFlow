@@ -459,14 +459,12 @@ export function registerTurnaroundTools(
   );
 
   // ---- decide_agent_approval ------------------------------------------------
-  // R20/task-80：**没有 note 参数**。admin-api 的 `/grant` 与 `/deny`
-  // （apps/admin-api/src/modules/agent/agent.controller.ts:969 / :983）都**没有
-  // `@Body()`**，请求体被 NestJS 直接忽略 ⇒ 旧实现声明的 note 会被静默丢弃
-  // （审计里只剩 decidedBy，管理员以为写下了理由）。工具 schema 必须与真实
-  // API 一致：不发 body。旧客户端继续传 note 时由 zod strip，不报错。
+  // R349：grant 可带 scope（once=仅本次 / session=本会话同参免审，缺省 session）；
+  // deny 语义不变，不发送请求体。历史 R20：note 是幽灵参数（后端无 @Body），
+  // 已从 schema 移除；旧客户端继续传 note 时由 zod strip，不报错。
   server.tool(
     "decide_agent_approval",
-    "ADMIN only. Grant or deny a pending agent tool approval (POST /agent/sessions/:id/approvals/:approvalKey/grant or /deny). Granting resumes a waiting_input session once no other approvals remain pending; four-eyes rules may block self-approval. These endpoints accept no request body (the decision is recorded with the deciding admin's username; a rationale cannot be attached).",
+    "ADMIN only. Grant or deny a pending agent tool approval (POST /agent/sessions/:id/approvals/:approvalKey/grant or /deny). Granting resumes a waiting_input session once no other approvals remain pending; four-eyes rules may block self-approval. Grants accept an optional scope: once = this call only, session = same-args approvals for this session (default). Deny does not accept a scope (the decision is recorded with the deciding admin's username; a rationale cannot be attached).",
     {
       sessionId: UUID_PATH_ID.describe("Agent session ID (UUID)"),
       approvalKey: SAFE_APPROVAL_KEY.describe(
@@ -475,19 +473,31 @@ export function registerTurnaroundTools(
       decision: z
         .enum(["grant", "deny"])
         .describe("Approval decision: grant | deny"),
+      scope: z
+        .enum(["once", "session"])
+        .optional()
+        .describe(
+          "Grant scope: once = this call only; session = same-args approvals for this session (default)",
+        ),
     },
     { destructiveHint: true },
-    async ({ sessionId, approvalKey, decision }) => {
-      const data =
-        decision === "grant"
-          ? await call<unknown>(
-              "POST",
-              `/agent/sessions/${sessionId}/approvals/${approvalKey}/grant`,
-            )
-          : await call<unknown>(
-              "POST",
-              `/agent/sessions/${sessionId}/approvals/${approvalKey}/deny`,
-            );
+    async ({ sessionId, approvalKey, decision, scope }) => {
+      // R349：path 必须**逐字**写在 call() 的第二个实参里（不先存变量）。
+      // `check:mcp-path-safety` 的判据面只认字面量/模板字面量：`const path = …;
+      // call("POST", path)` 会让守卫静态看不到插值（结构红「判据面塌陷」），
+      // 而那正是它要防的形态。两条分支各自内联，语义与合并前逐字一致。
+      if (decision === "grant") {
+        const data = await call<unknown>(
+          "POST",
+          `/agent/sessions/${sessionId}/approvals/${approvalKey}/grant`,
+          scope ? { scope } : {},
+        );
+        return JSON_CONTENT(data);
+      }
+      const data = await call<unknown>(
+        "POST",
+        `/agent/sessions/${sessionId}/approvals/${approvalKey}/deny`,
+      );
       return JSON_CONTENT(data);
     },
   );

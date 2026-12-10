@@ -26,6 +26,11 @@ import type { AgentApproval, AgentSession, AgentToolCall } from '../api/agent';
 
 vi.mock('../api/agent', () => ({
   agentApi: {
+    listSessionGrants: vi.fn().mockResolvedValue([]),
+    // R308：授权面板的撤销入口与「撤销历史」面板（页面接线用例要用）。
+    revokeSessionGrant: vi.fn(),
+    revokeStaleSessionGrants: vi.fn(),
+    listSessionGrantRevocations: vi.fn().mockResolvedValue([]),
     list: vi.fn(),
     detail: vi.fn(),
     resume: vi.fn(),
@@ -430,6 +435,102 @@ describe('A1 审批闭环：处置操作', () => {
 });
 
 /**
+ * R295（切片 B2）：批准作用域选择。
+ *
+ * 后端列表投影 `sessionGrantEligible=true` 的工具，操作列才暴露「仅本次 / 批准（本会话）」
+ * 两个入口；其余（false / undefined，含旧后端响应）完全回落旧的单个「批准」。
+ * 仅 once 显式带 scope 调 grantApproval；session / 缺省保持两参 post（后端缺省即派生）。
+ */
+describe('R295：批准作用域（仅本次 / 本会话）', () => {
+  const KEY = 'apr-s-wait-1700000000000';
+
+  async function openApprovalsWith(eligible: boolean | undefined) {
+    vi.mocked(agentApi.listApprovals).mockResolvedValue([
+      approvalOf({ sessionGrantEligible: eligible }),
+    ]);
+    renderPage();
+    await screen.findByText('session-s-wait');
+    await openDetail('s-wait');
+    await openApprovalsTab();
+    await screen.findByText('task_restart');
+  }
+
+  it('eligible=true：渲染「仅本次」与「批准（本会话）」；点「仅本次」→ 确认后三参 once 调用', async () => {
+    await openApprovalsWith(true);
+    const onceBtn = screen.getByRole('button', { name: /仅本次/ });
+    const sessionBtn = screen.getByRole('button', { name: /批准（本会话）/ });
+    expect(onceBtn).toBeTruthy();
+    expect(sessionBtn).toBeTruthy();
+
+    fireEvent.click(onceBtn);
+    await waitFor(() => expect(document.body.querySelector('.ant-modal-confirm')).toBeTruthy());
+    const content = confirmLayer().textContent ?? '';
+    // once 沿用原不可撤销文案（只放行这一次），并追加 once 作用域说明
+    expect(content).toContain('批准不可撤销，只放行这一次工具调用');
+    expect(content).toContain('仅放行这一次工具调用');
+    expect(content).toContain('不会为同参操作生成本会话免审');
+    expect(content).not.toContain('本次会立即放行');
+
+    await clickConfirmOk();
+    await waitFor(() =>
+      expect(agentApi.grantApproval).toHaveBeenCalledWith('s-wait', KEY, 'once'),
+    );
+    expect(agentApi.grantApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it('eligible=true：点「批准（本会话）」→ 确认后两参调用（缺省 session 派生，不带第三参）', async () => {
+    await openApprovalsWith(true);
+    fireEvent.click(screen.getByRole('button', { name: /批准（本会话）/ }));
+    await waitFor(() => expect(document.body.querySelector('.ant-modal-confirm')).toBeTruthy());
+    const content = confirmLayer().textContent ?? '';
+    // session 派生会话免审：不可撤销文案换成 session 版本，不得残留「只放行这一次」
+    expect(content).toContain('本次会立即放行');
+    expect(content).toContain('并为同参操作生成本会话免审');
+    expect(content).not.toContain('只放行这一次工具调用');
+    expect(content).not.toContain('没有其他待批单');
+
+    await clickConfirmOk();
+    await waitFor(() =>
+      expect(agentApi.grantApproval).toHaveBeenCalledWith('s-wait', KEY),
+    );
+    // 两参：调用记录长度必须为 2，不得携带 scope 第三参
+    expect(vi.mocked(agentApi.grantApproval).mock.calls[0]).toHaveLength(2);
+  });
+
+  it('eligible=false：不渲染「仅本次 / 批准（本会话）」，只有「批准」+「拒绝」，两参调用', async () => {
+    await openApprovalsWith(false);
+    expect(screen.queryByRole('button', { name: /仅本次/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /批准（本会话）/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /批\s*准/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /拒\s*绝/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /批\s*准/ }));
+    await clickConfirmOk();
+    await waitFor(() =>
+      expect(agentApi.grantApproval).toHaveBeenCalledWith('s-wait', KEY),
+    );
+    expect(vi.mocked(agentApi.grantApproval).mock.calls[0]).toHaveLength(2);
+  });
+
+  it('eligible=undefined（旧后端响应）：回落单个「批准」，两参调用', async () => {
+    await openApprovalsWith(undefined);
+    expect(screen.queryByRole('button', { name: /仅本次/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /批准（本会话）/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /批\s*准/ }));
+    await waitFor(() => expect(document.body.querySelector('.ant-modal-confirm')).toBeTruthy());
+    // 缺省 scope 沿用原不可撤销文案，不出现 session 派生说明
+    const content = confirmLayer().textContent ?? '';
+    expect(content).toContain('批准不可撤销，只放行这一次工具调用');
+    expect(content).not.toContain('本次会立即放行');
+    await clickConfirmOk();
+    await waitFor(() =>
+      expect(agentApi.grantApproval).toHaveBeenCalledWith('s-wait', KEY),
+    );
+    expect(vi.mocked(agentApi.grantApproval).mock.calls[0]).toHaveLength(2);
+  });
+});
+
+/**
  * WEB-4（P2，2026-10-29 第 3 轮 web-ux）：审批单的**决策依据**。
  *
  * 缺陷现场：理由在数据层 `.slice(0, 160)`（hover 的 title 取自同一串，等于也看不到
@@ -652,5 +753,70 @@ describe('审批单深链', () => {
     fireEvent.click(screen.getByRole('button', { name: '查看此会话的全部审批单' }));
     await screen.findByRole('button', { name: /批\s*准/ });
     expect(agentApi.grantApproval).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * R308 · 页面级接线：撤销成功后，撤销历史面板拿到**新 token** 就地重拉。
+ *
+ * 这里只钉「页面把两个面板接上了」这件事（回调 → state → prop），不复制面板内部
+ * 判定逻辑（那由两个面板自己的单测覆盖），也不做脆弱的 DOM 结构断言：
+ * 断言对象是 `listSessionGrantRevocations` 的调用次数 1 → 2。
+ */
+describe('R308：撤销成功 ⇒ 撤销历史面板自动重拉（页面接线）', () => {
+  const grantOf = () => ({
+    approvalKey: 'aprs-s-wait-1700000000000',
+    toolName: 'task_restart',
+    argsDigest: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    decidedBy: 'admin',
+    decidedAt: '2026-01-01T00:01:00Z',
+    expiresAt: '2026-01-02T00:00:00Z',
+    createdAt: '2026-01-01T00:00:00Z',
+    reason: '派生免审',
+    policyState: 'current' as const,
+    usable: true,
+  });
+
+  it('单行撤销成功 ⇒ refreshToken 0→1 ⇒ 历史面板第二次取数（无整页重载）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockReset().mockResolvedValue([grantOf()] as never);
+    vi.mocked(agentApi.listSessionGrantRevocations).mockReset().mockResolvedValue([]);
+    vi.mocked(agentApi.revokeSessionGrant).mockReset().mockResolvedValue({ ok: true } as never);
+
+    renderPage();
+    await openDetail('s-wait');
+    await openApprovalsTab();
+
+    // 首次挂载取数
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(1));
+
+    // 授权面板里的「撤销」入口（antd 两字按钮插空格 ⇒ 正则收敛）
+    const revokeBtn = (await screen.findAllByRole('button', { name: /撤\s*销/ }))[0];
+    await act(async () => { fireEvent.click(revokeBtn); });
+    await clickConfirmOk();
+
+    await waitFor(() => expect(agentApi.revokeSessionGrant).toHaveBeenCalledTimes(1));
+    // 页面 bump token ⇒ 历史面板重拉；不重载、不重挂载
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(2));
+  });
+
+  it('撤销失败（非 409）⇒ 历史面板不重拉（历史没变，不制造无谓请求）', async () => {
+    vi.mocked(agentApi.listSessionGrants).mockReset().mockResolvedValue([grantOf()] as never);
+    vi.mocked(agentApi.listSessionGrantRevocations).mockReset().mockResolvedValue([]);
+    vi.mocked(agentApi.revokeSessionGrant).mockReset().mockRejectedValue({ __status: 500, message: 'boom' });
+
+    renderPage();
+    await openDetail('s-wait');
+    await openApprovalsTab();
+
+    await waitFor(() => expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(1));
+
+    const revokeBtn = (await screen.findAllByRole('button', { name: /撤\s*销/ }))[0];
+    await act(async () => { fireEvent.click(revokeBtn); });
+    await clickConfirmOk();
+
+    await waitFor(() => expect(agentApi.revokeSessionGrant).toHaveBeenCalledTimes(1));
+    // 给一点时间让潜在的错误回调落地，再断言仍是 1 次
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(agentApi.listSessionGrantRevocations).toHaveBeenCalledTimes(1);
   });
 });

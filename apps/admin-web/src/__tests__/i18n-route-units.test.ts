@@ -182,11 +182,17 @@ const REMOVED_BY_R26_STREAM_CHIP = [
   'workbench.v2.offline',
 ] as const;
 
+const REMOVED_BY_R352_TRIGGER_ACTIONS = [
+  'empDetail.triggers.yes',
+  'empDetail.triggers.no',
+] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
   ...REMOVED_BY_R25_STATUS_WORDING,
   ...REMOVED_BY_R26_STREAM_CHIP,
+  ...REMOVED_BY_R352_TRIGGER_ACTIONS,
 ]);
 
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */

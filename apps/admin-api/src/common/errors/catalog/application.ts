@@ -851,12 +851,12 @@ export const APPLICATION_CODES = {
   },
   GIT_REPO_URL_CREDENTIALS: {
     status: 400,
-    zh: "Git 仓库 URL 不得内嵌凭据 — use GIT_ASKPASS / a credential helper instead: {{url}}",
+    zh: "Git 仓库 URL 不得内嵌凭据 — 请改用 GIT_ASKPASS / 凭据助手：{{url}}",
     en: "Git repository URL must not embed credentials — use GIT_ASKPASS / a credential helper instead: {{url}}",
   },
   GIT_REPO_URL_PASSWORD: {
     status: 400,
-    zh: "Git 仓库 URL 不得内嵌密码 — use an SSH key / GIT_ASKPASS instead: {{url}}",
+    zh: "Git 仓库 URL 不得内嵌密码 — 请改用 SSH 密钥 / GIT_ASKPASS：{{url}}",
     en: "Git repository URL must not embed a password — use an SSH key / GIT_ASKPASS instead: {{url}}",
   },
   GIT_REPO_URL_FORM_UNSUPPORTED: {

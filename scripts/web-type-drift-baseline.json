@@ -1000,6 +1000,13 @@
       "reason": "blob 错误解析视图模型：viewMedia 用 responseType=blob，拦截器拿不到 JSON；此类型描述前端从 blob 手工解析出的 {errorCode,message,params,__status}，无后端 DTO schema 可派生",
       "owner": "web-core",
       "review_by": "2027-06-30"
+    },
+    {
+      "file": "apps/admin-web/src/api/audit-actions.ts",
+      "name": "AuditActionListParams",
+      "reason": "GET /audit-actions 查询参数视图模型（page/pageSize/employeeId/principalId/capabilityId/decision/reasonCode/startTime/endTime）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
+      "owner": "arch-core",
+      "review_by": "2027-03-31"
     }
   ]
 }

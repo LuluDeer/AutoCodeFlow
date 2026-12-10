@@ -14,6 +14,7 @@ CONSISTENCY round port of executor-node callback.ts:
 """
 import asyncio
 import json
+import logging
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -1265,3 +1266,148 @@ def test_run_and_callback_persists_terminal_payload_when_artifact_upload_cancell
     assert payload['failureReason'] == 'killed'
     assert payload['failureReason'] in _reportable_failure_reasons()
     assert 'artifacts' not in payload  # 未完成的产物上传不污染载荷
+
+
+def test_run_and_callback_cancel_does_not_persist_duplicate_after_killed_callback(
+        monkeypatch, tmp_path):
+    """终止回调已由 kill 端点推送时，worker 取消路径不得再落盘同一
+    executionId 的终态——否则下个进程重放会向 admin 再投一条互斥终态
+    （duplicate 计数/审计噪音，极端时序下还可能抢占真实分类）。"""
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    async def hanging_run_task(req, entry=None):
+        await asyncio.sleep(1000)  # 模拟被杀子进程/慢 prepare 拖住的 run_task
+
+    async def unexpected_send(url, payload, token):
+        raise AssertionError('kill 回调所有权已确定时不得再发送/落盘第二条')
+
+    monkeypatch.setattr(execute_module.settings, 'work_dir', str(tmp_path))
+    monkeypatch.setattr(execute_module, 'run_task', hanging_run_task)
+    monkeypatch.setattr(execute_module, '_send_callback_with_retry', unexpected_send)
+    _patch_cancel_env(monkeypatch, execute_module)
+
+    req = ExecuteRequest(
+        executionId='exec-cancel-dup-killed',
+        task={'name': 'noop', 'runtime': 'python'},
+    )
+    entry = execute_module.register_live_execution('exec-cancel-dup-killed')
+    entry.killed_by_request = True
+    entry.killed_callback_pushed = True  # kill 端点已认领并推送 killed
+    original = sched.running_count
+    sched.running_count = 1
+    try:
+        async def scenario():
+            task = asyncio.create_task(execute_module._run_and_callback(req, entry))
+            await asyncio.sleep(0.02)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(scenario())
+    finally:
+        sched.running_count = original
+
+    callback_dir = tmp_path / 'callbacks'
+    persisted = sorted(callback_dir.glob('callback-*.json')) if callback_dir.exists() else []
+    assert persisted == [], (
+        'killed 回调已推送，取消路径又落盘同一 executionId 的终态：'
+        f'{[p.name for p in persisted]}')
+
+
+# ---------------------------------------------------------------------------
+# NETOPT-D P3-3 (node execute-task-report.ts parity): 停机 drain 期间跳过
+# 终态产物收集/上传。产物是可选字段，终态回调本身必须照常投递；非停机路径
+# 的收集行为保持不变。
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('success', [True, False])
+def test_run_and_callback_skips_artifacts_while_shutting_down(
+        monkeypatch, caplog, success):
+    """停机标志置位 → gather 不被调用、artifacts 键缺席、终态回调照发，
+    并留下一条含 skip 的 info/warn 日志（成功/失败两条终态路径共用该闸）。"""
+    import main as main_module
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    _patch_callback_env(monkeypatch)
+    monkeypatch.setattr(main_module, '_shutting_down', True)
+
+    async def fake_run_task(req, entry=None):
+        return {
+            'success': success,
+            'logs': 'done',
+            'exitCode': 0 if success else 1,
+            'errorMessage': None if success else 'boom',
+            'durationMs': 1,
+        }
+
+    gather_mock = AsyncMock(return_value=[
+        {'name': 'huge.bin', 'size': '10', 'sha256': 'deadbeef'},
+    ])
+    send_mock = AsyncMock(return_value=True)
+    monkeypatch.setattr(execute_module, 'run_task', fake_run_task)
+    monkeypatch.setattr(execute_module, 'gather_artifacts_for_callback', gather_mock)
+    monkeypatch.setattr(execute_module, '_send_callback_with_retry', send_mock)
+
+    caplog.set_level(logging.INFO, logger='routers.execute')
+
+    asyncio.run(execute_module._run_and_callback(
+        ExecuteRequest(
+            executionId='exec-shutdown-artifacts',
+            task={'name': 'noop', 'runtime': 'python'},
+        )
+    ))
+
+    gather_mock.assert_not_awaited()
+    send_mock.assert_awaited_once()
+    _url, payload = send_mock.await_args.args[:2]
+    assert payload['executionId'] == 'exec-shutdown-artifacts'
+    assert payload['status'] == ('success' if success else 'failed')
+    assert 'artifacts' not in payload
+
+    skip_records = [
+        record for record in caplog.records
+        if 'skip' in record.getMessage().lower()
+        and 'exec-shutdown-artifacts' in record.getMessage()
+    ]
+    assert len(skip_records) == 1, [r.getMessage() for r in caplog.records]
+    assert skip_records[0].levelno in (logging.INFO, logging.WARNING)
+
+
+def test_run_and_callback_collects_artifacts_when_not_shutting_down(monkeypatch):
+    """非停机路径不变：gather 被调用一次，清单随终态回调上报。"""
+    import main as main_module
+    from routers import execute as execute_module
+    from routers.execute import ExecuteRequest
+
+    _patch_callback_env(monkeypatch)
+    monkeypatch.setattr(main_module, '_shutting_down', False)
+
+    manifest = [{'name': 'ok.bin', 'size': '3', 'sha256': 'abc'}]
+
+    async def fake_run_task(req, entry=None):
+        return {'success': True, 'logs': 'done', 'exitCode': 0, 'durationMs': 1}
+
+    gather_mock = AsyncMock(return_value=manifest)
+    send_mock = AsyncMock(return_value=True)
+    monkeypatch.setattr(execute_module, 'run_task', fake_run_task)
+    monkeypatch.setattr(execute_module, 'gather_artifacts_for_callback', gather_mock)
+    monkeypatch.setattr(execute_module, '_send_callback_with_retry', send_mock)
+
+    asyncio.run(execute_module._run_and_callback(
+        ExecuteRequest(
+            executionId='exec-normal-artifacts',
+            task={'name': 'noop', 'runtime': 'python'},
+        )
+    ))
+
+    gather_mock.assert_awaited_once()
+    execution_id, work_dir, admin_url, _token = gather_mock.await_args.args
+    assert execution_id == 'exec-normal-artifacts'
+    assert Path(work_dir).name == 'exec-normal-artifacts'
+    assert admin_url == 'http://admin.local'
+    send_mock.assert_awaited_once()
+    _url, payload = send_mock.await_args.args[:2]
+    assert payload['status'] == 'success'
+    assert payload['artifacts'] == manifest

@@ -1,6 +1,7 @@
 import { ApiKeyScope } from "../entities/api-key.entity";
 import {
   TRIGGER_PATHS,
+  isExecutionLogReadPath,
   isTaskTriggerPath,
   scopeAllows,
 } from "../api-key-scope.util";
@@ -22,6 +23,49 @@ describe("AUTH-03 api-key-scope.util", () => {
       expect(isTaskTriggerPath("tasks/trigger")).toBe(false);
       expect(isTaskTriggerPath("tasks/abc/trigger/extra")).toBe(false);
       expect(isTaskTriggerPath("api-keys")).toBe(false);
+    });
+  });
+
+  describe("isExecutionLogReadPath（E-01 / D-35）", () => {
+    it.each([
+      "tasks/abc-123/executions/exec-9/logs",
+      "tasks/42/executions/7/logs",
+      "tasks/executions/exec-9/logs",
+      "tasks/abc-123/executions/exec-9/logs/stream",
+      "tasks/executions/exec-9/logs/stream",
+      // 归一化：大小写 + 首尾斜杠 + 查询串（调用方 normalizeApiPath 已剥离
+      // api 前缀；这里对查询串再做一次防御性剥离，避免原始 URL 直调时绕过）
+      "TASKS/ABC/EXECUTIONS/EXEC/LOGS",
+      "/tasks/abc/executions/exec/logs",
+      "tasks/abc/executions/exec/logs/",
+      "/TASKS/EXECUTIONS/EXEC/LOGS/STREAM/",
+      "tasks/abc/executions/exec/logs?fromLine=0&limit=10",
+      "tasks/executions/exec/logs/stream?ticket=abc",
+    ])("matches %s", (path) => {
+      expect(isExecutionLogReadPath(path)).toBe(true);
+    });
+
+    it.each([
+      // 缺段 / 多段（不得误匹配其它 GET）
+      "tasks/logs",
+      "tasks/executions/logs",
+      "tasks/abc/logs",
+      "tasks/abc/executions/exec",
+      "tasks/abc/executions/exec/logs/extra",
+      "tasks/abc/executions/exec/logs/stream/extra",
+      "tasks/executions/exec/extra/logs",
+      "tasks/abc/executions/exec/logs/extra?fromLine=0",
+      // 其它任务读面/近名路径
+      "tasks",
+      "tasks/abc",
+      "tasks/abc/executions",
+      "tasks/abc/executions/exec",
+      "tasks/abc/executions/exec/report",
+      "tasks/abc/trigger",
+      "task-templates/abc/executions/exec/logs",
+      "api-keys",
+    ])("rejects %s", (path) => {
+      expect(isExecutionLogReadPath(path)).toBe(false);
     });
   });
 

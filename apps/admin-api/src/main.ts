@@ -215,7 +215,16 @@ async function bootstrap() {
   // W-22: dynamic require so app.module (and its controllers' @Throttle
   // decorators reading process.env at class-definition time) evaluates AFTER
   // loadEnvFile() above has populated process.env from `.env`.
-  const app = await NestFactory.create(await importAppModule());
+  // R282：停机强制关闭 HTTP 连接。Nest ExpressAdapter 只有在 forceCloseConnections
+  // 时才 track sockets；缺省 false 时 closeOpenConnections() 是空操作，任何
+  // keep-alive 客户端（PULL 长轮询/SSE/浏览器轮询）都能让 httpServer.close()
+  // 无限等一个新的 active request（实测：在线 PULL 执行器在线时 SIGTERM 必
+  // 15s ShutdownGuard 强退）。该选项只影响 HTTP socket 的 close 行为，不改
+  // Nest 停机顺序：onModuleDestroy → beforeApplicationShutdown → httpAdapter.close
+  // → onApplicationShutdown 仍逐段先跑完。
+  const app = await NestFactory.create(await importAppModule(), {
+    forceCloseConnections: true,
+  });
   // OPS-06 / ARCH-008: expose the app instance to the fatal-signal handlers
   // below so they can trigger a graceful close instead of an abrupt exit.
   runningApp = app;

@@ -134,6 +134,48 @@ describe("ExecutorController", () => {
     );
   });
 
+  // R257（控制面 ambiguous 审计）：同址多行 + 无 executorId（legacy 行）时
+  // resolveExecutorTransport → unresolved/executor-address-ambiguous。
+  // 配置重载必须秒级失败：沿用 row-missing 的稳定错误码，但把 reason 透出到
+  // errorCode 载荷里以便和"记录不存在"区分；绝不能拿快照地址发 HTTP push。
+  it.each(["executor-address-ambiguous", "executor-row-missing"] as const)(
+    "R257: reloadConfig unresolved/%s → 稳定失败、不发 HTTP",
+    async (reason) => {
+      const svc = {
+        ...controlPlaneMocks(),
+        findOne: jest.fn().mockResolvedValue({
+          id: "executor-1",
+          address: "executor.local:8001",
+          appName: "executor-node",
+          status: ExecutorStatus.ONLINE,
+        }),
+        issueToken: jest.fn().mockResolvedValue({ token: "t", tokenHash: "h" }),
+        getExecutorUrl: jest
+          .fn()
+          .mockReturnValue("http://executor.local:8001/api/config/reload"),
+      };
+      svc.deliverControlCommand.mockResolvedValueOnce({
+        delivered: "unresolved",
+        reason,
+      });
+      const controller = new ExecutorController(
+        svc as any,
+        {} as ConfigService,
+        {} as any,
+      );
+
+      const err = await controller
+        .reloadConfig("executor-1", { role: "admin" } as any, {})
+        .catch((e) => e);
+
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect(err.errorCode).toBe("EXECUTOR_NOT_FOUND");
+      // 稳定原因码：ambiguous 不再伪装成"记录不存在"。
+      expect(err.params).toMatchObject({ reason });
+      expect(mockedAxios.post).not.toHaveBeenCalled();
+    },
+  );
+
   // R11: legacy rows (no executorStartupId) / cold issuance cache can make
   // issueToken() rotate for real, so the first push still 401s. The handler
   // re-issues and retries EXACTLY ONCE.

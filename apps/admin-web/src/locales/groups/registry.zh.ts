@@ -31,6 +31,7 @@ export default {
   'registry.npmStep2': '2. 登录',
   'registry.npmStep3': '3. 发布',
   'registry.publish': '发布说明',
+  'registry.pageClamped': '第 {{from}} 页超出范围（共 {{total}} 个包），已自动跳到第 {{page}} 页',
   'registry.pypiCredHint': '该地址需私有源凭据：使用部署下发的 REGISTRY_USER / REGISTRY_PASS（pip 安装时会提示输入账号密码）。',
   'registry.pypiEmpty': '暂无 PyPI 包，点击上传添加第一个包',
   'registry.pypiErrorTitle': 'PyPI 包列表加载失败',

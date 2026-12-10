@@ -19,7 +19,11 @@ jest.mock("ioredis", () => {
 });
 
 import { ConfigService } from "@nestjs/config";
-import { RedisLockService, REDIS_READY_WAIT_MS } from "../redis-lock.service";
+import {
+  RedisLockService,
+  REDIS_READY_WAIT_MS,
+  LOCK_SHUTDOWN_RELEASE_TIMEOUT_MS,
+} from "../redis-lock.service";
 
 const { default: RedisMock } = jest.requireMock("ioredis") as {
   default: jest.Mock & {
@@ -262,6 +266,51 @@ describe("RedisLockService", () => {
       const fresh = new RedisLockService(makeConfig());
       await expect(fresh.onModuleDestroy()).resolves.not.toThrow();
       expect(m.quit).not.toHaveBeenCalled();
+    });
+
+    it("releases an active lock before quitting (bounded release awaited)", async () => {
+      m.set.mockResolvedValue("OK");
+      m.eval.mockResolvedValue(1);
+      await service.acquireLock("shutdown-leader", 9_000);
+
+      await service.onModuleDestroy();
+
+      // 释放 Lua 以 compare-and-delete 命中本持有方（eval=1）。
+      expect(m.eval).toHaveBeenCalledWith(
+        expect.any(String),
+        1,
+        "lock:shutdown-leader",
+        expect.any(String),
+      );
+      expect(m.quit).toHaveBeenCalled();
+    });
+
+    it("a failing release does not block teardown — resolves, warns, still quits", async () => {
+      m.set.mockResolvedValue("OK");
+      m.eval.mockRejectedValue(new Error("redis down"));
+      await service.acquireLock("shutdown-leader-fail", 9_000);
+
+      await expect(service.onModuleDestroy()).resolves.not.toThrow();
+      expect(m.quit).toHaveBeenCalled();
+    });
+
+    it("a hung release is cut off at the bounded window and does not hang shutdown", async () => {
+      jest.useFakeTimers();
+      try {
+        m.set.mockResolvedValue("OK");
+        // 永不 resolve 的释放命令：靠超时窗口收口。
+        m.eval.mockReturnValue(new Promise(() => undefined));
+        await service.acquireLock("shutdown-leader-hang", 9_000);
+
+        const destroy = service.onModuleDestroy();
+        await jest.advanceTimersByTimeAsync(
+          LOCK_SHUTDOWN_RELEASE_TIMEOUT_MS + 1,
+        );
+        await expect(destroy).resolves.not.toThrow();
+        expect(m.quit).toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

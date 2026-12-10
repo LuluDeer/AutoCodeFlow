@@ -86,6 +86,11 @@ function formatAmount(row: QuotaStatusRow, amount: number): string {
 }
 
 function amountUnavailableDetail(row: QuotaStatusRow, t: Translate): string {
+  if (row.priceReason === 'NO_PROJECT_ATTRIBUTION') {
+    // 此原因的服务端 amountNote 固定为中文，按机器码生成当前语言的等价说明。
+    const reason = costReasonLabel(row.priceReason, t);
+    return [t('activation.quota.reason', { reason }), t('activation.quota.notComparedToZero')].join(' / ');
+  }
   const parts: string[] = [];
   if (row.amountNote?.trim()) parts.push(row.amountNote.trim());
   if (row.priceReason) parts.push(t('activation.quota.reason', { reason: row.priceReason }));

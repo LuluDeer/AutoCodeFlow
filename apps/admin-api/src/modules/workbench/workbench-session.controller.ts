@@ -223,11 +223,10 @@ export class WorkbenchSessionController {
     const port = this.requirePort();
     const session = await port.findById(id);
     this.assertOwner(session, user, id);
-    res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache");
-    res.setHeader("Connection", "keep-alive");
-    res.setHeader("X-Accel-Buffering", "no");
-    res.flushHeaders?.();
+    // SSE 响应头由 AgentEventStreamService.streamSession 单点设置（含
+    // flushHeaders）。控制器不得在此重复 setHeader/flushHeaders：真栈 Nest/Express
+    // 在 headersSent=true 后再次 setHeader 会抛 ERR_HTTP_HEADERS_SENT。
+    // 对照 agent-interaction.controller.ts：只建 AbortController 就委托。
     const ac = new AbortController();
     req.on("close", () => ac.abort());
     await port.streamSession({

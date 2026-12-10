@@ -3288,7 +3288,23 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
   private async releaseExecutorSlot(address?: string | null): Promise<void> {
     // N-14：实现挪到 task/block-strategy-gate.ts（手动触发路径的 cover 同样
     // 需要槽位冲销），此处保留薄委托以不动全部调用点。
-    await releaseExecutorSlotByAddress(this.dataSource, address);
+    //
+    // R260（第 260 轮）：此处改为 **best-effort**。ADR-017 阶段 3 起 pull
+    // 允许同址多行，按地址冲槽的标量子查询会抛 PG 21000
+    //（cardinality_violation）；util 刻意保持这个保守失败语义（宁可不冲销，
+    // 也不盲减兄弟行），但冲销只是收尾动作——绝不能让它阻断后面的 best-effort
+    // kill / 新触发入队（COVER_EARLY 经 hooks.releaseSlot 调到这里，sweep
+    // 的失联恢复也走这里）。错误只 warn 留证，util 本身不改。
+    if (!address) return; // 零地址（WAITING/广播行）早退：无槽位可冲销，不查询也不 warn。
+    try {
+      await releaseExecutorSlotByAddress(this.dataSource, address);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `REC-01/COVER: failed to release executor slot for ${address}: ${
+          err instanceof Error ? err.message : String(err)
+        } — kill/notify proceeds (best-effort slot release)`,
+      );
+    }
   }
 
   /**

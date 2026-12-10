@@ -2160,6 +2160,894 @@
 - PR：#218~#228 已合并；#229 以 1670f166 supersede 关闭；#217 已合并；open PR=0。
 - 验证：check:release-config / version-line / size / bundle-drift 绿；最终 develop CI 重跑待确认。
 
+### Round 252 — 2026-12-07（node-sdk P3 补测收口 + artifacts P2 + notify/ai P2 + 架构约束文档化）
+
+- 输入：4 个并行 agent（node-sdk 收口 / artifacts P2 / notify+ai P2 / 架构 P1 文档）。
+  - `fix-node-sdk-p3-finalize`：工作区 3 个未提交 P3 改动只改了注释未改实现——`context.ts` 仍是 `TRACE_ID` ⇒ 改 `AUTOFLOW_TRACE_ID || TRACE_ID`（execute.ts:1626 真注入）；`sleep`/`redactMeta` 正确，补 14 条测试（真实 AbortController、meta 递归脱敏 + 引用不变 + AxiosError.toJSON）。
+  - `fix-artifacts-p2`：计数排除同名 + per-execId `ArtifactUploadLock`；multer 超限归一 `ARTIFACT_TOO_LARGE`；API Key 主体 `id ?? userId` 归一（缺则 403 非 500）。
+  - `fix-notify-ai-p2`：notify 默认 timeout 10s→45s + auth 文档口径；ai `client.stream` 2MiB 上限 + prompt 截断 + 降级文案统一 + 字段类型归一化。
+  - `audit-architecture-p1-doc`：4 项架构约束复核仍成立 ⇒ `config.md` 追加「已知架构约束与待决事项」节（只文档不改代码）；修正「裸 JWT 无清洗」的过时结论（sanitize-secrets 已扩展但只挂特定面）。
+- 集成：`check:atlas-counts` node-sdk 6→7 用 `--update` 同步。
+- **验证终态**：守卫 146/146；admin-api 681 suites/10,892 passed；node-sdk 7/167；lib-notify 39；lib-ai 81；lint/typecheck/docs/sdk-docs/release-config 全绿。
+- 验收级别：artifacts 单测+真实临时目录；node-sdk/notify/ai 单测/内存替身；架构静态复核+历史 PG 证据。
+- 本轮未收口（进 Round 253）：架构 P1 产品决策（共享 UID / CASCADE 优先）；artifacts 跨实例并发；notify auth 镜像文档；node-sdk 真实网络 abort；本地develop 未 push。
+
+### Round 253 — 2026-12-08（artifacts 跨实例配额 + registry-pypi 三缺陷 + Agent 积压深链 + node-sdk P3 收口）
+
+- 输入：4 个并行写 agent（artifacts / registry-pypi / admin-web 积压深链 / node-sdk）+ 1 个独立复核。
+  - `fix-artifacts-cluster`：`SystemConfigService.withAdvisoryLock('artifacts.upload.<execId>')` 包住「计数预检 + tmp 写 + rename」；非测试环境缺 provider 直接 500（不静默降级）。真 PG 双 DataSource 实测 19+2 并发 → 恰好 20、1 成功 1 拒、`pg_locks` 无残留。`openArtifact` 单次 `open(fd)` 快照（fstat/hash/流同源，EACCES/EPERM/ELOOP 保持 404）；retention 删除阶段只放行 UUID 目录，非 UUID 保留 + 汇总 warn。
+  - `audit-registry-pypi`：包名闸补控制字符 + NAME_MAX(255 字节) 校验（四条路径共用）；登录失败计数加 `threading.Lock`（FastAPI 同步依赖线程池可并发覆盖，退避阈值可绕过）；sidecar `os.replace` 失败补 `_rollback_published_artifact`；`requirements-dev.txt` 补 `httpx`（README 测试命令干净环境必红）。212 passed（+7）。
+  - `fix-agent-sessions`：上一轮两条已知在 HEAD 已修（零改动 + 回退反证 7/8 红）。新修 3 个用户可见缺陷：积压深链未返回时谎报空态（`isFirstPaintPending`）、积压错误态重试死键（`reload()` nonce + `backlogRetryHandler`）、`clearFilters` 不摘 `attention`；1 新 spec/3 用例。
+  - `fix-node-sdk-p3`：自定义 `abort(reason)`（Error 原引用 / 非 Error 包 AbortError + cause）、在途 abort 终止重试并释放 half-open 探针槽、logger `toJSON` 抛错不再退化 `[object Object]`、10k meta 性能/深度测试；`exports` 评估后不加（会断 ESM default import 与 `dist/*` 深导入，留待 3.0）。8 suites / 179 passed（+12）。
+  - `verify-round-253`：无阻断；2 P2（SDK exports、上传锁 fail-open）已修，另收口 `openArtifact` EACCES 语义、notify 类 docstring、registry README。
+- 集成：`check:atlas-counts --update`（admin-api 657→661 spec / 9688→9689 it；admin-web 500→501；node-sdk 7→8；registry 164→171）；`pg-session-timezone-wiring-exemptions.json` 加新真 PG spec；`scripts/check.mjs` 的 admin-api 测试改 `npm test --`（Node 26 + Nest ESM，原 `npx jest` 13/14 假红）→ make check 15/15；notify 鉴权文档三处统一。
+- **验证终态**：守卫链 146/146（146 解析/146 执行/diff 空）；admin-api 684 suites / 10,908 passed / 13 skipped；admin-web 516 files / 4,093 passed / 1 skipped；node-sdk 8/179；registry 212；lib-notify 39；make check 15/15。
+- 验收级别：artifacts 真 PG 进程内集成 + 真临时目录/fd；registry ASGI TestClient + 真临时目录；web jsdom；node-sdk 真 loopback + 真 axios；无真实浏览器/真机/双容器。
+- 推送：develop `447d87f6..239d312d`（含 Round 252 + Round 253 + 交接 docs），远端 CI 由该 push 触发。
+- 本轮未收口（进 Round 254）：artifacts 锁占池连接跨越 100MB 写入、tmp 残留计数、symlink 跟随；registry 下载/删除并发窗口与 HEAD/CD；web backlog idle/骨架边界；node-sdk exports 与 BigInt/Proxy 边缘；架构 P1 产品决策。
+
+### Round 254 — 2026-12-08（artifacts 上传锁窗口收窄 + registry 下载单快照 + RegistryPage 双缺陷 + node-sdk EPIPE/BigInt）
+
+- 输入：4 个并行写 agent（artifacts / registry-pypi / RegistryPage / node-sdk）+ 1 个独立复核。
+  - `fix-artifacts-lock-scope`：`writeFile(tmp)` 移出 advisory lock，锁内只剩权威 `assertWithinCountCap` + `rename`；配额排除 `.name.tmp-*`；retention 每日清 24h tmp。真 PG 双 DataSource：19+2 → 恰好 20、1 成功 1 拒、同名重传成功、`pg_locks` 无残留。
+  - `fix-registry-download`：`_OpenFileResponse` 单次 `os.open` 快照，消除 stat→FileResponse 二次 stat 500 窗口；GET/HEAD 同鉴权语义、HEAD 不落 success 审计；Content-Disposition（ASCII + RFC 5987）、Range/ETag 回归；`requirements.txt` pin `starlette==1.10.0`。223 passed。
+  - `audit-registry-page`：移动端页码越界自愈 + 可见提示；上传 Modal 取消重置 + 首传同步锁；新增 `registry.pageClamped` 中英 key。24 page tests / 52 with ui09。
+  - `fix-node-sdk-network`：`isNetworkLevelError` 补 EPIPE；真实 TCP 半开连接观察 EPIPE/ECONNRESET 混合，回调 POST maxRetries=1 → 2 次真连接；BigInt replacer（`123n`）；revoked Proxy/数组 getter 返回 `[Unsupported]`。9 suites/187。
+  - `verify-round-254`：1 个 P2——retention 先 sweep tmp 刷新目录 mtime，使过期目录续命；已修（sweep 前缓存 dir mtime + newestMtimeMs 忽略 tmp + 真实 fs 用例）。
+- 集成：`check:atlas-counts --update`（admin-api 661/9696、node-sdk 9、registry 180）；`docs/OPEN-DECISIONS.md` EPIPE 行更新为已实测；`make check` 15/15。
+- **验证终态**：守卫链 146/146（146 解析/146 执行/diff 空）；admin-api 684 suites / 10,913 passed / 14 skipped；artifacts 定向 14/147（真 PG）；admin-web 516 files / 4,102 passed / 1 skipped；node-sdk 9/187；registry 223。
+- 验收级别：artifacts 真 PG 进程内集成 + 真 fs；registry ASGI TestClient + 真 fs（另单 worker uvicorn 冒烟）；web jsdom；node-sdk 真 loopback TCP；无真实浏览器/真机/多 worker。
+- 本轮未收口（进 Round 255）：artifacts tmp 最长 48h / symlink / 权威计数 fail-open；registry Starlette 私有 API 耦合 / 多 worker / 上传删除竞态；web total=0 无提示；node-sdk BigInt 极端面 / exports / abort 形态；docs e2e 存量 51→52。
+
+### Round 255 — 2026-12-08（artifacts symlink/fail-closed + ArtifactsPage 深链 + executor-python 终态竞态 + registry 代理 4 缺陷）
+
+- 输入：4 个并行写 agent（artifacts / ArtifactsPage / executor-python / registry 代理）+ 1 个独立复核。
+  - `fix-artifacts-p3`：retention root/子项 lstat 拒 symlink；`sweepStaleTmpFiles` 入口二次 lstat；权威 `assertWithinCountCap(failClosed=true)`。14 suites/153 passed（真 PG 定向）。
+  - `audit-artifacts-page`：深链筛选首帧初始化、预览 Modal 按行 key 重置、下载 Promise 模块级去重。44 tests。
+  - `audit-executor-python-cancel`：kill 终态窗口双终态、停机树杀被误当 prepare、运行期树杀归因 unknown；复核再修 shutdown_swept 早退与 unknown 覆盖具体原因。2,847 collected / 2,842 passed / 5 skipped，coverage 89.59%。
+  - `audit-registry-proxy`：fetchText 断流永久 pending / UTF-8 跨 chunk / 上传 SSRF 绕过 / 上传响应体无界 —— 4 缺陷修复；3 suites/54 tests。
+  - `verify-round-255`：P2 两项已修，P3 已加固/记录。
+- 集成：`check:atlas-counts --update`（admin-api 662/9711、executor-python 1312）；docs e2e 51/3→52/4、admin-api e2e 6→49、async 180→197/1506。
+- **验证终态**：守卫链 146/146；admin-api 685 suites / 10,928 passed / 14 skipped；admin-web 516 files / 4,111 passed / 1 skipped；executor-python 2,842 passed / 5 skipped（89.59%）；registry 223；make check 15/15。
+- 验收级别：artifacts 真 fs + 真 PG 定向；registry 单测 + 真实 Nest HTTP + 本地 HTTP 桩；executor-python 单测/内存替身；admin-web jsdom；无真实浏览器/真机/停机时序。
+- 本轮未收口（进 Round 256）：artifacts openat/O_NOFOLLOW、executor-python artifacts 停机 skip / 异步 reap / fail_prepare-kill 窗口 / Windows 真机、registry 整体 deadline 与上游真机、admin-web 深链非法筛选与预览字节口径。
+
+### Round 256 — 2026-12-08（executor-python 停机产物 skip + registry 读面 deadline + ArtifactsPage 深链/预览 + node 停机在途产物）
+
+- 输入：4 个并行写 agent（executor-python / registry deadline / ArtifactsPage / executor-node）+ 1 个独立复核。
+  - `fix-py-shutdown-artifacts`：`_is_shutting_down` 与 main 同源；停机跳过 gather、回调照常；3 用例。全量 2,850 collected / 2,845 passed / 5 skipped，覆盖率 89.61%。
+  - `fix-registry-deadline-2`：`fetchText` 15s 整体 deadline + 8s socket inactivity；settle 幂等/清 timer；4 suites/58 tests。
+  - `fix-web-deeplink-preview`：深链 from/to/ext/q 校验（含 from>to 反序）、预览 UTF-8 字节口径、total=0 页码；517 files / 4,130 tests。
+  - `audit-executor-node-terminal`：kill/停机 prepare 无缺陷；修「终态 artifacts 收集在途时停机阻断回调」——`onExecutorShutdown` 边沿 + `Promise.race`；96 suites / 2,485 tests。
+  - `verify-round-256`：P2 from>to 已修，P3 ISO/文档/bundle 已收口。
+- 集成：atlas `663 / 9715 / 97 / 1582 / 1314 / 502`；bundle source-digest `24621d6811e0…` + 真实 ncc 字节 `edc2bb2e…`，`check:desktop-bundle-drift` 绿；docs async 合计 1511。
+- **验证终态**：守卫链 146/146；admin-api 686 suites / 10,932 passed / 14 skipped；admin-web 517 / 4,130 / 1 skipped；executor-node 96 / 2,485 / 14 skipped；executor-python 2,845 passed / 5 skipped（89.61%）；make check 15/15。
+- 验收级别：python 单测/内存替身；registry 本地 HTTP 桩；node 单测 + 真实 Express + fake child_process；web jsdom；无真实停机时序/浏览器/真机。
+- 本轮未收口（进 Round 257）：node Windows 停机归因/回调落盘；python 异步 reap/fail_prepare-kill 窗口；registry connect/HTTPS/keep-alive；web 极端 ISO；架构 P1 产品决策。
+
+### Round 257 — 2026-12-08（node 停机回调落盘 + python kill 残余收口 + registry 契约守卫 + ArtifactsPage ISO 兼容）
+
+- 输入：4 个并行写 agent（executor-node callback / executor-python kill / registry Starlette / ArtifactsPage ISO）+ 1 个独立复核。
+  - `fix-node-callback-stopped`：`pushCallback` 停机后走 `persistCallbackPayload` 落盘（payload+meta 原子写），同 executionId 覆盖同文件，stop finally 兜底 drain；文件名加随机后缀；4 新用例。
+  - `fix-python-kill-residual`：`_kill_process_tree` bounded reap（停机 5s / kill 端点 1s / 停机总预算 10s）；`fail_prepare` 逐条原子认领避免 token 取消窗口；已推 killed 时跳过 `_persist_giving_up`；2,860 collected / 2,855 passed / 5 skipped / 89.68%。
+  - `fix-registry-starlette-guard`：导入期 FileResponse 私有契约守卫（`_open_file`/`_handle_simple`/`stat_result`）；`httpx<0.30`；CI registry job 改 `requirements-dev`；229 passed。
+  - `fix-web-iso-compat`：深链日期接受 basic date/+08/小写 z 并归一化，`24:00`/非法日历/反序仍拒；517 files / 4,134 tests。
+  - `verify-round-257`：P1 bundle 漂移、P2 fail_prepare 取消窗口 / 5s reap 超 admin 3s / CI 依赖 / 文件名唯一性；全部收口。
+- 集成：bundle 真实重打 `source-digest 31936130…` / 字节 `c255476b…`；atlas `1322 / 1586 / 502 / 184`；docs 合计 1519；CI registry install 改 requirements-dev。
+- **验证终态**：守卫链 146/146；admin-api 686 / 10,932 / 14 skipped；admin-web 517 / 4,134 / 1 skipped；executor-node 96 / 2,489 / 14 skipped；executor-python 2,855 passed / 5 skipped（89.68%）；registry 229；make check 7/7。
+- 验收级别：node 单测+临时目录；python 单测/内存替身；registry 导入期子进程+单测；web jsdom；无真实停机时序/浏览器/真机。
+- 本轮未收口（进 Round 258）：node 落盘失败降级；python D 状态/Windows 真机；registry Starlette 签名级校验；web 带符号年份/周日期；架构 P1 产品决策。
+
+### Round 258 — 2026-12-08（node 停机取消产物上传 + agent 运行时 3 缺陷 + Workbench 2 缺陷 + registry 签名守卫）
+
+- 输入：4 个并行写 agent（executor-node artifacts / agent runtime / Workbench / registry signature）+ 1 个独立复核。
+  - `fix-node-artifact-abort`：`ArtifactGatherAbortedError` + AbortSignal 贯穿 gather/hash/bounded runner/uploadOne/fetch；停机先 abort 再立即 resolve；token 前后检查点；50 tests 定向，96/2,498 全量。
+  - `audit-agent-runtime`：导出泄漏 `reviewKey`（改 `toSessionReadView`）、审批 retention 漏 `expired`、上下文摘要切半 surrogate（`truncateAtCodeUnitBoundary`）；93 suites/1,366 tests。
+  - `audit-workbench-page`：无 seq delta 并入 user step、terminalNotice 跨会话残留、seq 冲突覆盖同 role 尾部；workbench 22 files/98 tests。
+  - `fix-registry-starlette-signature`：签名级 `file_response_contract_problems`（path/filename/stat_result、`_handle_simple` 参数、`_open_file` async generator、required keyword-only）；247 passed。
+  - `verify-round-258`：P2 交付项（未跟踪测试/handoff）已补，P3 已修/登记。
+- 集成：atlas `663 / 9719 / 97 / 1595 / 195 / 504`；bundle 真实重打 `source-digest d3a6af49…` / 字节 `90f7fb4d…`；STC-108/136 specLine 更新（809/627），selftest 61/61。
+- **验证终态**：守卫链 146/146；admin-api 686 / 10,936 / 14 skipped；admin-web 519 / 4,139 / 1 skipped；executor-node 96 / 2,498 / 14 skipped；executor-python 2,855 passed / 5 skipped（89.68%）；registry 247；make check 15/15。
+- 验收级别：node 单测+临时目录；agent 单测/内存替身；web jsdom；registry 导入期子进程+ASGI TestClient；无真实浏览器/真机/停机时序。
+- 本轮未收口（进 Round 259）：node shared token refresh 取消；agent runtime 循环前异常/scope/LLM abort；Workbench synced snapshot/tool-loop；registry 签名类型/升级演练；CI `executor-python-test-macos` 连续两次约 16m cancelled（其余 jobs success）需定位；架构 P1 产品决策。
+
+### Round 259 — 2026-12-08（agent 预循环失败收敛 + Workbench synced 合并 + node token 取消等待 + Inbox 双缺陷）
+
+- 输入：4 个并行写 agent（agent runtime / Workbench synced / executor-node token / Inbox）+ 1 个独立复核。
+  - `fix-agent-runtime-preloop`：`prepareLoopContext` 预循环异常收敛到 `finish('failed')`；主循环 catch 复用脱敏分类；replay 平移 collaborator；94 suites/1,372 tests。
+  - `fix-workbench-synced`：synced 按 step seq/role 合并保留本地更长内容，conclusion null 不覆盖终态，空 snapshot 仍 fetch；12 tests。
+  - `fix-node-token-abort`：`getCurrentToken(signal?)`/`forceTokenRefresh(signal?)` 可取消等待但不取消共享 refresh；artifacts gather/401 自愈接 signal；97/2,504 tests。
+  - `audit-inbox-page`：Dashboard `?sections=` 深链被忽略；卡住 `sop_publish` 仍显示批准/拒绝；2 缺陷修复，3 tests。
+  - `verify-round-259`：P2 主循环 SQL 泄漏 / Workbench conclusion·空 snapshot 已修，P3 登记。
+- 集成：atlas `664 / 9725 / 98 / 1601 / 506 / 1322 / 195`；STC-136 specLine 627→669；i18n dynamic `PublishApprovalCard`；bundle `dbbbe01b…` / `a82d2f17…`。
+- **验证终态**：守卫链 146/146；admin-api 687 / 10,942 / 14 skipped；admin-web 521 / 4,154 / 1 skipped；executor-node 97 / 2,504 / 14 skipped；executor-python 2,855 passed / 5 skipped（89.68%）；registry 247；make check 15/15。
+- 验收级别：agent 单测/内存替身；web jsdom；node 单测+临时目录；无真实浏览器/真机/PG/Redis。
+- 本轮未收口（进 Round 260）：agent 主循环原始 reason；Workbench tool-loop snapshot 归属/轮询 replace；node 底层 /token 不可取消；Inbox 隐藏小节空组；架构 P1 产品决策。
+
+### Round 260 — 2026-12-08（capability-activation 3 缺陷 + registry 并发 8 修 + Workbench 轮询/跨 session + Inbox 隐藏小节）
+
+- 输入：4 个并行写 agent（capability / registry concurrency / workbench polling / Inbox hidden）+ 1 个独立复核。
+  - `audit-capability-activation`：部分计价 top-level 改 null/PRICE_MISSING、软阈值告警先占位、配额坏行完整校验；13 suites/157 tests。
+  - `audit-registry-concurrency`：回滚 inode 比对、setup lock、active uploads、auth clamp/锁、sidecar 不覆盖、ETag ns；复核补 INM/IMS、body/ETag 单快照；258 passed。
+  - `fix-workbench-polling-merge`：polling/resync merge，保留本地更长流式内容/终态；跨 session 重置 lastSeqRef/清旧 detail；22 files/107 tests。
+  - `fix-inbox-hidden-section`：隐藏小节不渲染空组；10 files/153 tests。
+  - `verify-round-260`：P1 既有金额硬闸 fail-open 登记；P2 ETag/IMS、包索引快照、多 worker 锁；P2 已修。
+- 集成：atlas `664 / 9729 / 98 / 1601 / 507 / 1322 / 206`；bundle 不变；新 `workbench-session-switch` spec。
+- **验证终态**：守卫链 146/146；admin-api 687 / 10,946 / 14 skipped；admin-web 522 / 4,161 / 1 skipped；executor-node 97 / 2,504 / 14 skipped；executor-python 2,855 passed / 5 skipped（89.68%）；registry 258；make check 8/8。
+- 验收级别：capability 单测/内存替身；registry TestClient+真临时目录；web jsdom；无真实浏览器/真机/PG/Redis。
+- 本轮未收口（进 Round 261）：capability 金额硬闸行级投影/硬阈 TOCTOU；registry 多 worker 假安全/delete-upload 双 500；Workbench tool-loop snapshot；Inbox 全隐藏空态；架构 P1 产品决策。
+
+### Round 261 — 2026-12-08（registry sidecar 自愈 + capability 金额闸诚实标缺 + workbench tool-loop 草稿 + mcp-server 2 缺陷）
+
+- 输入：4 个并行写 agent（registry sidecar / capability amount / workbench toolloop / mcp-server）+ 1 个独立复核。
+  - `fix-registry-sidecar`：非法 UTF-8 sidecar 重写、rollback 必填 stat、1s 旧代自愈（inode 双快照、完整性锚点保留）；268 passed。
+  - `fix-capability-amount-gate`：方案 B——拒 unit=amount 写入、status 恒 null + NO_PROJECT_ATTRIBUTION、list 标 unavailable、target trim、webhookUrl 校验、删假绿；162 tests。
+  - `fix-workbench-toolloop`：tool-loop 累计文本只进观测字段、Timeline 实时草稿、tool step 边界抑制重复；23 files/118 tests。
+  - `audit-mcp-server`：update_task 漏 runOnUpstreamFailure、trigger_task 缺 [redacted] 守卫；446 passed。
+  - `verify-round-261`：2 P2（sidecar hash→replace 换代、草稿重复）已修补回归。
+- 集成：atlas `9734 / 508 / 216`；前端 PriceReason 补 NO_PROJECT_ATTRIBUTION。
+- **验证终态**：守卫链 146/146；admin-api 687 / 10,951 / 14 skipped；admin-web 523 / 4,172 / 1 skipped；registry 268；mcp 446；executor-node/python 零改动沿用基线；make check 15/15。
+- 验收级别：registry TestClient+临时目录；capability 单测/内存替身；web jsdom；mcp 假传输层；无真实浏览器/真机/多进程。
+- 本轮未收口（进 Round 262）：registry 1s 阈值启发式与跨进程 flock；capability 行级金额归因 ADR；workbench 真实 SSE；mcp error-hints 清洗；架构 P1 产品决策。
+
+### Round 262 — 2026-12-08（收件箱筛选与全清、费用配额读面、执行器停机）
+
+- 收件箱由 `inbox` 负责筛选恢复，`queue-health` 负责全清判定。`browser` 用真实 Chromium 和健康队列快照复现两个旧版空白页，并以读取失败及未知计数作对照。
+- 费用配额由 `quota-view` 对齐历史金额行的实际返回字段，`quota-browser` 验证中英文按需加载后的显示，两组浏览器验收共用构建。
+- 执行器由 `executor` 补上停机信号，`runtime-check` 以独立 Node 进程、回环 HTTP 和真实终态文件验证共享刷新。lead 重打桌面产物并核对清单。`make check` 6/6，真实 Chromium 的两个完整 spec 共 8/8，执行器进程实测一次共享刷新和一份成功终态回调落盘。回归命令、覆盖边界及后续项见[第 242 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 263 — 2026-12-08（收件箱降级口径、回调重启补投与逐项失败重投）
+
+- 输入：`r243b-banner`/`visible`/`browser`/`replay` 四个新模型 agent 与真栈、预检 agent；旧模型 agent 已停止并由显式 `magpie/remote-magpie/auto/hy4flash-free` 路由重建。
+- 收件箱：队列结构降级显示「判定不完整」，计数零与行数据冲突时保留事项并显示「已列出 1 条」，孤儿文案键接入；Playwright 生产构建 8/8。
+- 执行器：新增跨进程重启补投 spec；修复 201 + `results[].success=false` 被当作成功吞掉的问题，整批保留重投，stale-attempt 成功语义不变。callback/auth 相关 110 passed / 1 skipped 旁证，定向 29/29。
+- 真栈：隔离 PG/Redis + Nest 的收件箱 7/7、attemptseq 3/3、回调回包探针 1/1；桌面 bundle 重打后摘要 `9ec8884f…`、SHA `0aeb5e59…`。
+- 验收级别：浏览器 4 级；真 PG/Redis 进程内集成 3 级；执行器多进程/回环 HTTP 2–3 级。无桌面安装包与真中台多副本。详见[第 243 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 264 — 2026-12-08（工作台终态 synced 竞态 + 回调落盘跨进程唯一段）
+
+- 输入：`r244-synced` 主修、`r244-filename` 执行器切片、`r244-browser` 独立浏览器验收；三者文件边界互斥，均显式使用 `magpie/remote-magpie/auto/hy4flash-free`。
+- 工作台：终态 `synced.status` 不再等待详情 REST，先收敛状态；迟到 running REST 由既有 `keepLocalTerminal` 挡住。旧单测 5 红，修复后相邻 workbench 34/34；真实 Chromium 红 3/3、绿 3/3。
+- 执行器：普通失败回调文件名加入 4 字节随机段，修复共享 WORK_DIR 同毫秒撞名；callback 四份测试 39/39。桌面 ncc 重打，摘要 `c12396fb…`、SHA `ea7ac8ea…`。
+- 验收级别：浏览器级（真 Vite 产物 + Chromium + API/SSE 替身）与单测级（真实模块/文件替身）。未做真 PG/Redis 工作台重连或真双 OS 进程碰撞。详见[第 244 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 265 — 2026-12-08（工作台真栈 L4、SSE 响应头修复与回调碰撞反证）
+
+- 输入：`r245-collision-real` 真实双进程红/绿、`r245-wb-realstack` 真栈 L3/L4、`r245-sse-header` 修复真实缺陷。所有新 agent 显式使用 `magpie/remote-magpie/auto/hy4flash-free`。
+- 回调：旧模板在共享 WORK_DIR 同毫秒仅存活 1/2；随机段模板保留两个 executionId，第三进程按生产 glob 消费。工作台真栈发现并修复重复 setHeader/flushHeaders 导致的 ERR_HTTP_HEADERS_SENT；修复后真 Chromium + 真 PG/Redis + 真 SSE 的 L4 1/1 绿。
+- 验收级别：L3 真 Nest+PG/Redis 两条断言；L4 真浏览器+真后端+真 SSE 1/1；回调双 OS 进程+回环 HTTP。未覆盖重放内含历史终态事件时 synced 路径与真多副本 SSE。详见[第 245 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 266 — 2026-12-08（工作台重放终态补齐、registry sidecar 锁与 MCP 参数清洗）
+
+- 输入：四个新模型 agent 互斥切片：workbench replay、registry sidecar、MCP error-hints、浏览器验收。
+- 工作台：重放期 durable 终态不再提前关闭 SSE，synced 调度 REST 补齐后再关闭；真实 Chromium 2/2 红→绿，相关单测 40/40。
+- registry：sidecar 自愈持 per-artifact flock，248/248；限制是协作锁、上传/删除面与多副本共享卷尚未闭合。
+- MCP：hint params 长度上限、控制字符与换行清洗；当前路径不可达，作为纵深防御，全量 450/450。
+- 验收级别：浏览器级（API/SSE 替身）与单测级（真 flock/mock fetch）。详见[第 246 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 267 — 2026-12-08（registry sidecar 共享卷协作锁生产闭环）
+
+- 输入：`r247-lock-write` 实现、`r247-lock-verify` 多真实 OS 进程红/绿，显式新模型。
+- 自愈、上传 CAS/落位/回滚、删除 rmtree 共用 per-artifact flock；锁落在共享卷 PACKAGES_DIR 根，thread-local 重入避免自锁，锁文件被 is_meta_file 过滤。
+- registry 全量 256/256；新增 8 例改前 7 红、改后 8/8；独立 harness RED 4 项一致性失败、最终 GREEN 18/18。
+- 验收级别：单测 + 真实多进程集成（产品函数直调 + 真文件系统），未走 HTTP/浏览器。详见[第 247 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 268 — 2026-12-08（MCP 错误文本、工作台真栈 L4 与回调幂等）
+
+- 输入：三个新模型 agent 互斥切片，lead 复核并集成。
+- MCP：detail/raw text 与 params 共用单行、有限长、去控制字符清洗；全量 455/455。
+- 工作台：真 PG/Redis + Nest + Chromium 验证重放终态 → synced → REST 权威补齐，修复 1/1 绿、旧版 1/1 红。
+- 回调：真 PG/Nest HTTP 验证 mixed 结果整批重投幂等 5/5，stale-attempt 停止重投语义不变。
+- 验收级别：MCP 单测；工作台 L4 真栈（bootstrap 旧快照受控）；回调 L3 真进程内集成。详见[第 248 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 269 — 2026-12-08（MCP path 注入修复与广播槽位真栈验收）
+
+- 输入：`r249-path-audit` 找真可达缺陷、`r249-path-fix` 修复、`r249-broadcast` 真栈验收，均显式新模型。
+- MCP：两处 API 响应 id 直拼 path 可伪造成功错误行；sink 清洗 + 源端 UUID 校验，原红例不再复现，新增 8 例，全量 463/463。
+- 广播：真 Nest callback + scheduler/executor 并发释放验证 SETNX 只减一次；预占跳过、Redis 故障 fail-open；4/4，无双减/泄漏。
+- 验收级别：MCP 单测/mock fetch；广播 L3 真进程内集成。详见[第 249 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 270 — 2026-12-08（MCP path 机械守卫与广播完整扫描/kill 扇出）
+
+- 输入：`r250-path-guard` 新增并自证守卫，`r250-broadcast-full` 真栈验收；lead 补 CI 接线和 atlas 计数。
+- MCP：新守卫扫 16 文件/71 call/66 插值，旧缺陷反例必须红；selftest 9/9，guard-wired 124/124，liveness 103/113。
+- 广播：真服务扫描体三场景（executor lost / callback winner / scheduler stale）+ 重复扫描 + 重复回调，4/4；槽位与 kill 都只发生一次，未跑 @Cron/真实执行器端点。
+- 文档计数按现场同步：admin-api 9735、executor-node 99/1608、admin-web 510、registry 228。详见[第 250 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 271 — 2026-12-08（广播活性边界与 MCP path 控制路径守卫）
+
+- 输入：`r251-broadcast-defer` 真栈验收、`r251-path-guard-flow` 守卫增强，均显式新模型。
+- 广播：ONLINE+fresh defer、删除目标与 OFFLINE 混合、17 目标超 16 上限保守跳过，4/4；scheduler 超上限等分支未覆盖。
+- MCP：path 守卫从“块内出现过校验”改为控制路径/作用域覆盖，支持安全间接布尔，剥注释判定 schema；selftest 13/13，真仓 66/66，wired/liveness 绿。
+- 验收级别：广播 L3 真进程内集成；守卫静态 + 黑盒 selftest。详见[第 251 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 272 — 2026-12-08（scheduler 超上限边界与 MCP path 组合条件）
+
+- 输入：`r252-scheduler-cap` 真栈验收、`r252-path-combo` 守卫增强，均显式新模型。
+- scheduler：17 OFFLINE 全终态化/释放/kill，1 ONLINE+fresh 即 defer；无上限是设计差异，4/4。
+- MCP：守卫支持安全合取与 continue/break 早退，||/取反/三元仍保守红；selftest 21/21，真仓 66/66，wired 124/124。
+- 验收级别：scheduler L3 真进程内集成；守卫静态 + 黑盒 selftest。详见[第 252 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 273 — 2026-12-08（kill HTTP 端点与工作台抖动真栈验收）
+
+- 输入：`r253-kill-http`、`r253-wb-jitter` 独立真栈验收，显式新模型；本轮无产品代码改动。
+- kill：admin 生产 notifyExecutorKill 经真实私网 HTTP 到 executor-node，组长/忽略 SIGTERM 孙进程均被回收，回调与 meta 均 failed/killed/137。
+- 工作台：L4 真 PG/Redis/Nest/Chromium 覆盖 bootstrap 延迟、503 重试、SSE abort 重连与迟到 REST，4/4 绿；权威数据来自真 PG，不回退 running。
+- 边界：未走 admin-api DB kill 状态/属主守卫；resync_required 未稳定复现，生产 bundle+真栈抖动未覆盖。详见[第 253 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 274 — 2026-12-08（admin kill 全流程与生产 bundle 抖动验收）
+
+- 输入：`r254-kill-db`、`r254-wb-prod-jitter` 独立真栈验收，显式新模型；本轮无产品代码改动。
+- kill：真 Nest DB 属主/admin 201 并落 killed/审计/事件/HTTP kill；非属主 403 无副作用，重复 kill 400 无重复副作用。
+- 工作台：生产 bundle + 真 PG/Redis/Nest/Chromium 抖动 4/4，bundle SHA `6cb22d50…`，浏览器全程只读。
+- 边界：kill executor 为 HTTP stub（真进程终止由 R273 覆盖）；pull、并发双 kill、SSRF、真实 resync_required 未覆盖。详见[第 254 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 275 — 2026-12-08（kill 同址 pull 修复与锁文件 GC 边界）
+
+- 输入：`r255-kill-race-pull` 真栈发现 D1、`r255-kill-slot-fix` 修复、`r255-lock-gc` 治理，显式新模型。
+- kill：并发双 kill 唯一 winner；同址多 pull 的 D1 由按 RETURNING executorId 冲槽修复，真栈 12/12，单测 462/462。
+- registry：证明 per-artifact 锁文件在当前设计下不可安全 GC，新增 5 例与 strict xfail，284 passed / 1 xfailed；锁文件常驻限制保留。
+- 验收级别：kill 单测 + L3 真栈；GC 单测（真 flock）。详见[第 255 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 276 — 2026-12-08（存量 pull kill 的 fail-closed 与锁代际设计）
+
+- 输入：`r256-kill-legacy` 真栈发现并复跑、`r256-kill-legacy-fix` 修复、`r256-lock-generation` 只读设计。
+- kill：存量 executorId=null 的同址多行 kill 由 500 改为 201，audit/事件恢复；address-only 多行统一 unresolved，不再误投 sibling；单测 766/766、真栈 12/12。
+- registry：给出常驻全局锚 + 代际文件 + 在途持有者记录的 GC 协议设计，仅静态推演，未实现。
+- 验收级别：kill 单测 + L3 真栈；设计报告不产生产品结论。详见[第 256 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 277 — 2026-12-08（控制面歧义分流与 registry 代际锁实现）
+
+- 输入：`r257-control-ambiguous`、`r257-lock-generation-impl`，显式新模型；lead 复核默认 gate 与集成测试。
+- 控制面：reload/deploy/update-package/stop 按 `executor-address-ambiguous` 分流，不再误称行不存在或假成功；R257 8/8，相关 296/296，集成复核 604/604。
+- registry：常驻锚 + 代际文件 + 在途账 + 代际锁实现，默认开关关闭时完全走旧路径；定向 16/16、全量 296/296；NFS flock 语义仍未验证，开关不得置位。
+- 验收级别：控制面单测/mock；registry 单测 + 真 flock/fork。详见[第 257 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 278 — 2026-12-08（代际锁开启态与控制面歧义真栈验收）
+
+- 输入：`r258-generation-proc`、`r258-control-http` 独立真栈验收，显式新模型；本轮无产品代码改动。
+- registry：开关置位后 21 个真 Python 进程、34/34；挡 GC、换代、SIGKILL 恢复、并发哈希一致和元数据不泄露；NFS 语义未验证。
+- 控制面：真 PG/Redis/Nest HTTP 26/26；ambiguous 四条路径零 push/入队，文案/状态分流；deploy/reload/package 用接缝验证下游，stop 的 legacy 行自然到达。
+- 验收级别：L3 真进程内集成（registry 多 OS 进程 + 真 flock；控制面真 Nest + stub）。详见[第 258 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 279 — 2026-12-08（歧义文案可见性与自然可达路径审计）
+
+- 输入：`r259-ui-messages` 覆盖率补强、`r259-legacy-audit` 只读审计，显式新模型。
+- 前端：精确歧义文案进入 deploy/package 测试，相关 3 files 19/19；生产代码未改。
+- 审计：address-ambiguous 自然可达不止 stop，还包括 upgrade、手动 kill、删除 fan-out；scheduler 两处被 PG 21000 阻断，待下一轮裁决修复。
+- 验收级别：前端单测/mock API；审计为静态探查（引用既有真栈证据）。详见[第 259 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 280 — 2026-12-08（fan-out 歧义文案与 scheduler 冲槽 best-effort）
+
+- 输入：`r260-fanout-upgrade`、`r260-scheduler-slot`，显式新模型，写面互斥。
+- fan-out：unresolved 按 reason 分流，ambiguous 不再误称行不存在；单测红→绿，upgrade 无接缝真栈 8/8、零 push/入队。
+- scheduler：按地址冲槽 PG 21000 降级 best-effort，COVER_EARLY 不再吞 kill；3 suites 242/242。
+- 边界：删除应用真栈、executor heartbeat/task wrapper 的同类 21000 阻断、用户可见“未通知”仍待后续。详见[第 260 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 281 — 2026-12-08（冲销 wrapper、删除审计与歧义真栈）
+
+- 输入：`r261-wrapper-best-effort`、`r261-delete-fanout-real`、`r261-audit-id`，显式新模型。
+- wrapper：heartbeat/task 无 id 冲槽失败降级 best-effort，后续 notify/终态事件不再被 PG 21000 吞掉。
+- 删除 fanout：真 Nest 18/18，ambiguous 审计文案正确、零 push/入队，正向对照有效；审计主键 snapshot 修复 remove 清空 app.id 导致 resourceId/appId 丢失。
+- 合并回归 admin-api 4 suites 692/692；边界：wrapper 与审计主键仍为单测级，需真 PG 复核。详见[第 261 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 282 — 2026-12-08（审计主键与冲销 wrapper 真 PG 复核）
+
+- 输入：`r262-audit-real`、`r262-wrapper-real`，显式新模型；本轮无产品代码改动。
+- 审计：真 SQL 证明 delete/fanout 两条审计 resourceId 均为真实 app UUID，fanout detail.appId/appName 正确，25/25。
+- wrapper：真 PG 21000 下 lost-execution 恢复与 kill 路径仅 warn，终态/审计/事件/relay/通知链完整且不盲减槽位，16/16。
+- 边界：L3 真实进程内集成；ambiguous 下 fail-closed 是既有 R256 语义。详见[第 262 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 283 — 2026-12-08（callback 真栈与带 id kill 入队复核）
+
+- 输入：`r263-callback-real`、`r263-kill-id-queue` 独立真栈验收，显式新模型；本轮无产品代码改动。
+- callback：真 HTTP 回调 + PG21000 下终态/事件/日志/下游审计完整，10/10；带 id kill 精确入 target 队列、sibling 零队列/零 push，16/16。
+- 验收级别：L3 真进程内集成，executor 为 stub、无浏览器；真实 executor 取件/杀进程与 NFS 代际锁仍待后续。详见[第 263 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 284 — 2026-12-08（真实执行器 kill 与 NFS 前置 NO-GO）
+
+- 输入：`r264-exec-kill-real`、`r264-nfs-preflight`，显式新模型；本轮无产品代码改动。
+- executor：真进程三轮 PASS，pull 命令链与直接 HTTP kill 都杀掉真实进程树，回调/meta failed/killed/137，命令结果上报；中台为 stub。
+- NFS：本环境不能创建隔离 NFS，APFS 测试不能替代；代际锁开关 NO-GO，报告给出 staging 上线检查清单。
+- 验收级别：executor L3 真进程内集成；NFS 静态+本机能力实测。详见[第 264 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 285 — 2026-12-08（NFS preflight、审批重放闭环与体量治理）
+
+- 输入：`r265-nfs-script`、`r265-replay-audit`、`r265-replay-test`、`r265-mcp-split`，显式新模型。
+- NFS：preflight 脚本 selftest 10/10，本机 --check NO-GO；双节点 staging 仍待联调。
+- 审批重放：审计确认 key 由真实入参重算，防御 spec 2/2；无授权缺口。
+- 治理：13 条既有基线按实测重签、条目数 99 不变；MCP api.test.ts 拆出 9 例到新 spec，mcp 463/463，size-caps 绿。详见[第 265 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 286 — 2026-12-08（consume 后台账收敛与 NFS peer CLI 缺口）
+
+- 输入：`r266-consume-converge`、`r266-nfs-peer`，显式新模型。
+- consume：副作用前领取审批保持正确，但终局 persist 异常可让台账停在 in_flight；现由统一 try/catch 收敛 error，红→绿 2 例，相邻 9 suites 157/157。
+- NFS：真实 CLI 下 peer 未触达是 volume gate 的预期安全行为；helper 单独 spawn 12 次证明日志有效，双节点 peer 留待真实 NFS staging。
+- 验收级别：consume 单测/内存替身；NFS 真实 CLI 仅覆盖 NO-GO gate。详见[第 266 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 287 — 2026-12-08（consume 收敛真栈与本地提交前聚合门）
+
+- 输入：`r267-consume-real`、`r267-commit-guard`，显式新模型。
+- consume：真 PG/Redis/Nest 5/5，终局 persist 异常后 DB 行收敛 error、审批保持 consumed、重复提交零新副作用。
+- devx：新增可选 `npm run check:precommit`，四门 4/4；红夹具分别点名 size/guards/typecheck；非 hook、不进 CI。
+- 验收级别：consume L3 真进程内集成；precommit 本地 CLI 真跑。详见[第 267 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 288 — 2026-12-08（Dashboard 计数口径与 consume 双写边界）
+
+- 输入：`r268-dashboard-degraded`、`r268-consume-write-fail`、`r268-compensation-design`、`r268-inbox-counts`，显式新模型。
+- Dashboard：degraded 聚合标志不再一票否决已知字段，2 红转绿，目标 22/22、相邻 33/33。
+- consume：真 PG 双写失败 5/5，确认只能做到不抛错/日志/回话正确，台账仍 in_flight；补偿设计给出 return-signal + 条件 UPDATE 方案。
+- 验收级别：Dashboard 组件单测；consume L3 真 PG；补偿仅静态设计。详见[第 268 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 289 — 2026-12-08（双写失败补偿与非 ADMIN 计数门控）
+
+- 输入：`r269-compensation-impl`、`r269-counts-scope`，显式新模型。
+- 补偿：execute 返回内部 settle 信号，guarded 条件 UPDATE 收敛 in_flight error，红→绿；9 suites 311/311、合并 139/139。
+- counts：非 ADMIN 不再下查/暴露 backlogged/queueStall/deployments，3 suites 44/44。
+- 治理：precommit 门拦住体量红灯，4 条既有基线按实测重签、条目数不变。补偿仍为单测级，待真 PG。详见[第 269 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 290 — 2026-12-08（补偿真栈与 approved-replay 同源补偿）
+
+- 输入：`r270-compensation-real`、`r270-replay-compensation`，显式新模型。
+- 真栈：guarded 补偿 6/6，error 事件、argsJson/durationMs、幂等与零误伤均由真 SQL 证明。
+- replay：可选补偿端口复用 guarded 实现，红 4/7→绿 7/7；严格类型问题已修，合并 96/96。
+- 治理：precommit 门拦住类型与体量红灯，1 条既有基线按实测重签。replay 真 PG 与长 outage 清扫仍待后续。详见[第 270 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 291 — 2026-12-08（replay 补偿真栈与长期清扫设计）
+
+- 输入：`r271-replay-real`、`r271-sweep-design`，显式新模型；本轮无产品代码改动。
+- replay：真实生产装配入口触发补偿，6/6；DB error、事件、审批、幂等与零误伤均由真 SQL 证明。
+- 清扫：Redis ZSET outbox + leader cron 第四段的条件收敛设计，静态级；不增 DB 列/事件类型。
+- 验收级别：replay L3 真进程内集成；清扫静态设计。详见[第 271 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 292 — 2026-12-08（deferred-settle outbox 与 cron 第四段）
+
+- 输入：`r272-outbox-runtime`、`r272-sweep-replay`，显式新模型，共享契约固定。
+- 实现：Redis ZSET outbox 落 settle 决策，guarded/replay 双路径入列，leader cron 第四段条件收敛；合并 42/42。
+- 治理：precommit 拦住体量漂移，2 条既有基线按实测重签、条目数 99；真 Redis/PG 未验。详见[第 272 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 293 — 2026-12-08（outbox 长中断真栈与并发对抗验收）
+
+- 输入：`r273-outbox-real`、`r273-outbox-adversarial`，显式新模型；本轮无产品代码改动。
+- 真栈：长中断 + 恢复 sweep 6/6，ZSET/TTL/宽限/条件 UPDATE/error 事件/幂等与零误伤均由真 SQL+Redis 证明。
+- 对抗：双进程并发 drain 57/57，NX/TTL/批量/畸形成员/Redis 故障/无凭据泄露；记录 outbox 自不脱敏的契约前提。
+- 验收级别：L3 真进程内集成。详见[第 273 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 294 — 2026-12-08（outbox 脱敏与工作台重连/重放幂等）
+
+- 输入：`r274-outbox-sanitize`、`r274-wb-reconnect`、`r274-wb-seq-dedup`，显式新模型。
+- outbox：args 二次 sanitize，红 2 例转绿，12/12。
+- 工作台：二次断线不再永久轮询（27/27）；durable delta 按 step 存在性去重（143/143）。
+- 验收级别：单测/内存替身；浏览器 L4 与 NFS staging 仍待后续。详见[第 274 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 295 — 2026-12-08（工作台重连与重放去重的浏览器 L4）
+
+- 输入：`r275-wb-reconnect-l4`、`r275-wb-dedup-l4`，显式新模型；本轮无产品代码改动。
+- 二次断线：真生产 bundle + Chromium + EventSource.onerror，两次断流后建立 stream#2/#3，横幅消失，1/1。
+- 重放去重：真 SSE 线帧、DOM 正文无翻倍且无 seq delta 正常追加，1/1。
+- 验收级别：L4 浏览器，数据面为 stub。详见[第 275 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 296 — 2026-12-08（工作台修复的真后端+浏览器同场验收）
+
+- 输入：`r276-reconnect-realstack`、`r276-dedup-realstack`，显式新模型；本轮无产品代码改动。
+- reconnect：真 PG/Redis/Nest/生产 bundle/Chromium，SSE 传输层两次 EOF；stream#1→#2→#3、横幅两消、DB 不变，1/1。
+- dedup：真 SSE 字节级重放，当前源码绿 1/1、修复前红 1/1；DOM 不翻倍、DB 不变。
+- 验收级别：L4 浏览器 + 真数据面，仅 SSE 传输层可控。详见[第 276 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 297 — 2026-12-08（组合 L4、帧级 seq 门与 resync deferred close）
+
+- 输入：`r277-combined-l4`、`r277-combined-audit`、`r277-seq-gate`、`r277-deferred-close`，显式新模型。
+- 组合 L4：真数据面两断流+同 seq 重放+真终态 REST，10/10；role-conflict/resync 乱序未覆盖。
+- P1：handleFrame 帧级 seq 门挡住 role-conflict 路径同 seq 重放，甲甲→甲；P3：rebuildStream 保存恢复 replayTerminalSeen，终态 synced 关流恢复。
+- 合并 8 files 39/39，precommit 4/4；P1/P3 为单测级，待真浏览器专项。详见[第 277 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 298 — 2026-12-08（P1/P3 真后端 L4 红绿对照）
+
+- 输入：`r278-roleconflict-l4`、`r278-resync-close-l4`，显式新模型；本轮无产品代码改动。
+- role-conflict：真 SSE 原字节重放，当前源码 DOM 正文 1 次，回退帧级门 red bundle 2 次；DB 不变。
+- resync：真 durable 终态 + 真 resync 字节乱序，当前源码 closes=[1,2,3]，回退 P3 两行 red bundle stream#3 残留。
+- 级别：L4 真数据面 + 生产 bundle，red 为 sandbox 最小差异。详见[第 278 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 299 — 2026-12-08（Agent 日志工具参数与日志读面真栈）
+
+- 输入：`r279-logs-audit`、`r279-logs-tool-fix`、`r279-logs-real`，显式新模型。
+- 工具：get_execution_logs 改位置分页参数并钳制，红→绿，42/42 与相邻 211/211。
+- 真栈：日志读面 20/22；路径 alias 纠偏、分页/S3/行号对账通过；跨用户可读列为需产品裁决的读面口径。
+- 验收级别：工具单测、日志 L3 真进程内集成（S3 HTTP stub）。详见[第 279 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 307 — 2026-12-09（ask 真审批、审计终态回填、sweep 指标、private 记忆上下文）
+
+- 输入：`r288-ask-approval`、`r288-observability`、`r288-memory-context`、`r288-verify`，显式新模型。
+- A：`ASK_PENDING_APPROVAL` 升级为 pending 审批单（稳定键幂等，批准前零执行）；`audit_action.result_status/approval_id` 覆盖 ok/error/deny/expire；lead 补 controller/sweep 两处接线。
+- B：两 sweep 的 Prometheus counter（每 tick 恒 +1，5 档 outcome）；`NODE_HEARTBEAT_TIMEOUT_MS` 进 Joi + `.env.example`。
+- C：private 记忆按服务端 `(employee, owner)` 注入 system 首段，system 主体零注入；端口惰性装配。
+- 独立验收发现 4 缺陷（原生 TS import / 死链 / size 基线 / mutation-residue）均由 lead 修复；补 controller deny 回填单测 3/3。
+- 验收：`precommit` 4/4、`guards:chain` 146/146（393.8s）、真 PG 6 套件 28/28；最高 L3，未跑浏览器 L4。详见[第 288 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 308 — 2026-12-09（审批闭环真机 L4、告警接线、ask 策略来源修复）
+
+- 输入：`r289-l4-approval`、`r289-alerts`、`r289-test-hardening`、`r289-ask-policy-source`，显式新模型。
+- L4：真 bundle + 真 Chromium + 真 Nest/PG，收件箱 pending → 批准 → 重放 3/3；拒绝 → rejected；403 红对照有效。模型/SSE 仍 stub，故只到 L4 浏览器路径、L3 模型链路。
+- 真缺陷：employee 四层策略硬编码 allow 使 ask 永不可达；改为能力注册表治理决策 + 注册来源守卫，真 PG 4/4 + 6 回归全绿。
+- 告警：新增 3 条 sweep 规则（43 条全绿）；停摆判据排除 leader_skipped，风暴改 1h increase ≥3。
+- 测试硬化：并发审批 3/3、private 预算/负面路径、回填旁路；顶格 spec 拆分避免 ratchet 红。
+- 验收：`precommit` 4/4、`guards:chain` 146/146（284.7s）、8 份真 PG 35/35、四套件全绿。详见[第 289 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 309 — 2026-12-09（真 LLM 记忆证明、移动端 L4、审计面板降级、两笔债收口）
+
+- 输入：`r290-real-llm`、`r290-fixture-config`、`r290-mobile-l4`、`r290-audit-mobile-fix`、`r290-workbench-memory`，显式新模型。
+- 真 LLM（授权本机端点）：A 会话逐字复述 private 标记（6938/734/5897ms），B 零出现；workbench 数字主体口径缺陷修复并真模型复测 43/43。
+- L4：390×844 Playwright 5/5；审计面板卡片降级修掉首屏不可见（Tag left 562→46），反证 1280/固定 isMobile 均真红后还原。
+- 债收口：capabilities 夹具泄漏修+反证；agent.policy DB 开关只认 env 写入 ADR 裁决（同步快照方案，下一轮 P0）。
+- 验收：`precommit` 4/4、`guards:chain` 146/146（496.0s）、9 份真 PG 40/40、四套件全绿；最高 L4 浏览器/真机，真 LLM 链路 L3。详见[第 290 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 310 — 2026-12-09（DB 策略同步快照、指纹同源、多实例真栈验收）
+
+- 输入：`r291-policy-snapshot`、`r291-fixture-unify`、`r291-inbox-fingerprint`、`r291-multinode-verify`，显式新模型。
+- P0：新增同步策略快照（fail-closed 首帧 + 失效广播 + 30s 自刷），boundary/tool-executor/inbox 三处指纹同源；DB `system_configs` 真生效。
+- 多实例真栈：A/B 生效 85ms/0ms 时差、首帧 fail-closed、断链反证红绿、四指纹一致；无真实缺陷；冷启动首 PUBLISH 丢失记为设计内注意项。
+- 债收口：capabilities 夹具统一走真实注册（保留唯一负向裸插）；enum-drift 登记 AGENT_POLICY_KEYS。
+- 验收：`precommit` 4/4、`guards:chain` 146/146（400.8s）、10 份真 PG 44/44、四套件全绿；最高 L3 真进程集成。详见[第 291 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 311 — 2026-12-09（冷启动广播预热、策略快照读面、真 LLM×DB 闭环、批准键修复）
+
+- 输入：`r292-prewarm`、`r292-policy-snapshot-api`、`r292-real-llm`、`r292-acceptance`，显式新模型。
+- A：publisher 预热 + 有界就绪等待；真栈首写 66ms 跟随（反证 5012ms 不跟随），19/19 单测。
+- B：ADMIN-only `GET /agent/policy/snapshot`（source/refreshedAt/fingerprint），5/5 + 426 回归 + OpenAPI 五步链。
+- C：真 LLM×真 PG/Redis 双实例闭环跑通 ask→pending→grant→replay；暴露 binder 二次求值硬拒真实缺陷，按「内部批准键、deny 恒拒、ask 双键相等才放行」修复；真栈 ALL_PASS、员工 webhook 0→1、audit 单行、exactly-once。
+- D：独立验收 diff 逐条符合、116 例全绿、7 闸门 exit 0、密钥卫生 0 命中；401/403 仅静态核对。
+- 验收：`make check` 5/5、`precommit` 4/4、size-caps 961/694；4 提交在 develop 未 push。详见[第 292 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 312 — 2026-12-09（策略快照 HTTP 权限矩阵、预热竞态补测、批准键安全论证）
+
+- 输入：`r293-policy-http-e2e`、`r293-prewarm-race`，显式新模型。
+- A：新增真 AppModule+PG/Redis+supertest e2e，401/403/200 三态 + 响应契约/指纹同源/无密钥字段；临时 USER 清理 0 残留；lead 独立复跑 3/3。
+- B：补 ready/destroy/永不 ready 三条竞态用例（22/22），反证跳过等待 → 红，产品文件字节还原。
+- C：ADR-047 补记批准键来源与不可伪造边界（executor 独占注入、deny 优先、无第二真相源）。
+- 验收：`make check` 5/5、size-caps 回到 1710、`check:docs` exit 0；4 提交在 develop 未 push。详见[第 293 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 313 — 2026-12-09（策略快照写→失效→快照→恢复真栈闭环）
+
+- 输入：`r294-policy-http-write-loop`。
+- 新增 e2e 第 4 例：PUT /config 写 4 个 agent.policy.* → source=db/指纹变化 → finally 恢复 → 指纹回写前、4 键 0 残留；81ms、4/4 绿。
+- 证据：env/d42dbe3c… → db/02809369… → env/d42dbe3c…；config_history +8 属审计预期。
+- 验收：eslint 通过、e2e 4/4（lead 复跑）；提交 `4b2e58c39`（develop 未 push）。详见[第 294 轮交接](../../AGENT_HANDOFF.md)。
+
+### Round 314 — 2026-12-10（审批作用域「仅本次 / 本会话」显式选择）
+
+- 输入：`r295-approval-scope`（参考库 R1 审批 choice 对照）。
+- 后端：grant 端点可选 `scope: once|session`（缺省 session），service `deriveSessionGrant` 开关只在 granted 且显式 false 时关闭；deny 永不派生。
+- 列表：审批行追加只读 `sessionGrantEligible`，委托既有 3 工具白名单；派生行继续隐藏。
+- 前端：eligible 单显示「仅本次 / 批准（本会话）/ 拒绝」，否则回落单「批准」；确认框按 scope 换不可撤销文案；按钮组与正文外提组件，页面不回破 size 基线。
+- 验收：admin 11+10、web 23、`make check` 8/8、size-caps/i18n 通过；最高单测/组件级，未做 `scope=once` 真栈 HTTP e2e。提交 `608f12305`、`07a661424`（develop 未 push）。
+
+### Round 315 — 2026-12-10（会话生效免审授权只读读面与审批 tab 可见面板）
+
+- 输入：`r296-session-grants`（参考库 R1 展示“已记住的授权”对照）。
+- 后端：新增 ADMIN-only `GET /agent/sessions/:id/grants`；service 只查 scope=session + granted + 未过期，expiresAt 升序、take 100；8 字段白名单投影，不出 preview/指纹。
+- 前端：审批 tab 顶部 `SessionGrantsPanel` 自取数，loading/error+重试/空态/表格四态，注明执行时仍按当前策略指纹与白名单复核；旧测试替身缺失方法时降级失败态。
+- 验收：admin 3/3、web 面板 3/3 + approvals 23/23、make check 8/8（web 187）、size-caps/api-i18n/api-reference/i18n 全绿；最高单测/组件级，未做真栈 HTTP e2e。提交 `ddb97c8d7`（develop 未 push）。
+
+### Round 316 — 2026-12-10（审批 scope / 会话授权读面真栈 HTTP e2e）
+
+- 输入：`r297-approval-scope-e2e`。
+- 新增 `test/agent-approval-scope-http.e2e-spec.ts`：真 AppModule + 真 PG/Redis + supertest，5 例——once 不派生、缺省派生同参绑定、grants 只回 active/8 字段/不出 preview+指纹、eligibility 投影、401/403。
+- 实测：5/5 绿，与既有 policy-snapshot e2e 同跑 9/9；临时 sessions/approvals/events/USER 全 0 残留；eslint/size-caps 通过。
+- 边界：直插表行证明 HTTP→service→DB 副作用，不等同 LLM 发起审批链路；grant 触发的 resume 队列 job 未清。提交 `81be4f36d`（develop 未 push）。
+
+### Round 317 — 2026-12-10（会话级免审授权撤销闭环）
+
+- 输入：`r298-grant-revoke`（R296 只读面的安全闭环）。
+- 迁移 218：`agent_approvals` 加 `revokedAt/revokedBy`；状态增 `revoked`；active 查询显式 `revokedAt IS NULL`；保留扫描把 revoked 纳入终态。
+- 后端：条件 UPDATE 撤销（affected=0 → 409/404），ADMIN-only `POST /agent/sessions/:id/grants/:key/revoke`，不覆盖原 `decidedBy`，不补 `approval_decided` 事件。
+- 前端：面板每行撤销 + 二次确认 + 409 reload；i18n 成对。
+- 验收：撤销 spec 9/9、面板 6/6、真栈 e2e 6/6（含撤销 ⑥）、make check 8/8、migration/symmetry/size/api/i18n/docs 全绿。提交 `fb4dbc4de`（develop 未 push）。
+
+### Round 318 — 2026-12-10（会话授权当前策略一致性状态）
+
+- 输入：`r299-grant-policy-state`（R298 撤销后的“是否仍可用”读面）。
+- 后端：grants 每行加 `policyState: current|stale|unknown`、`usable: boolean|null`；快照指纹只读一次，原始指纹不出域；快照缺席 unknown 且列表 200。
+- 前端：策略状态列（绿/橙+tooltip/灰），旧响应回落 unknown，撤销入口不受状态影响。
+- 验收：policy-state spec 6/6、面板 9/9、真栈 e2e 7/7、make check 8/8、size/api/i18n 全绿。提交 `6f9026d48`（develop 未 push）。
+
+### Round 319 — 2026-12-10（撤销会话授权写入通用审计）
+
+- 输入：`r300-revoke-audit`（R298 撤销留痕长期可查）。
+- 后端：AgentModule 引入 AuditModule；Controller 末尾 @Optional AuditService；撤销成功写 `audit_logs`（action=agent.session_grant.revoke，resourceId=aprs-key），detail 仅脱敏核对字段；`auditRecorded` 标记 best-effort，失败仍 2xx 并记 error。
+- 验收：审计 spec 6/6 + 撤销 9/9，真栈 e2e 7/7（/audit 回读 detail/时间/脱敏），make check/size/api 全绿。提交 `7d986bd49`（develop 未 push）。
+
+### Round 320 — 2026-12-10（授权面板自动刷新 + stale 优先）
+
+- 输入：`r301-grants-refresh`。
+- 前端：SessionGrantsPanel 接 refreshToken；页面用 pending 审批计数（非 approvals.length）触发；展示层 stale→unknown→current 稳定排序，不改后端契约。
+- 验收：面板 11/11、审批页 23/23、make check 4/4、size-caps 通过。提交 `d4f9dd039`（develop 未 push）。
+
+### Round 321 — 2026-12-10（会话内撤销历史读面）
+
+- 输入：`r302-grant-revocations`。
+- 后端：AuditService 参数化查询 detail->>'sessionId'；部分表达式索引 219；ADMIN-only 端点 + 7 字段白名单；审计缺席/失败 503。
+- 前端：SessionGrantRevocationsPanel 四态 + 审批键短码；撤销终态不提供恢复。
+- 验收：后端 15/15、前端 17/17、e2e 7/7、make check 8/8、size/api/type-drift 全绿。提交 `9be0dbca1`（develop 未 push）。
+
+### Round 322 — 2026-12-10（批量撤销策略失效授权）
+
+- 输入：`r303-bulk-revoke-stale`。
+- 后端：service 只挑 stale，逐行复用条件撤销；ADMIN-only 批量端点，策略快照缺席 503；逐行审计 + 部分失败报告。
+- 前端：面板 stale 计数 + 二次确认 + 三态 toast + 重拉。
+- 验收：后端 12/12、面板 18/18、独立真栈 e2e 1/1、make check 8/8、api/type 全绿。提交 `54a0fc520`（develop 未 push）。
+
+### Round 323 — 2026-12-10（撤销历史索引计划证据）
+
+- 输入：`r304-index-plan`。
+- 证据：新真 PG spec 断言部分表达式索引存在/有效、迁移定义一致；`enable_seqscan=off` 下 EXPLAIN 命中 `idx_audit_logs_agent_grant_revoke_session`，实际 `Index Scan` + `Index Cond`。
+- 验收：3/3、typecheck/lint/size 通过；零生产代码。提交 `beeb9c014`（develop 未 push）。
+
+### Round 324 — 2026-12-10（浏览器验收：批量撤销 → 收口 → 历史留痕）
+
+- 输入：`r305-browser-acceptance`。
+- 证据：`e2e/agent-session-journey.spec.ts` 新增 1 例，真实 `vite build` + `vite preview` + Chromium 走完整路径：面板 stale 行 → 「撤销全部已失效（1）」→ 确认框三句正文 → POST 恰 1 次 → toast「已撤销 1 条授权，跳过 0 条」→ stale 消失 / current 保留 / 批量按钮消失 → 切 tab 重挂载后历史面板出现本次撤销键短码与 `admin`。
+- 夹具：`grants` / `grant-revocations` / `revoke-stale` 三个端点走**内存态**（撤销真实改写夹具，避免静态桩上「收口」假绿）；未登记写请求仍 abort + teardown 断言为空。
+- 验收：`playwright test -c playwright.agent.config.ts` **5 passed / 19.8s**（新增例 1.7s）；eslint / typecheck:web / size-caps 通过。提交 `adc3b8dbc`（develop 未 push）。
+- 缺口：`make check` 的 test 步会拿 vitest 跑 `e2e/*.spec.ts` → `No test files found` 退 1；本轮未改 Makefile（用户文件），如实记录，建议加 `e2e/` 分支。
+
+### Round 325 — 2026-12-10（授权面板下沉：窄屏审批视图回归修复）
+
+- 输入：`r306-panel-below-table`（lead 独立复跑 R305 发现 4/5：窄屏 `toBeInViewport()` 超时）。
+- 复现：HEAD 上同样 `4 passed / 1 failed`，`viewport ratio 0`；根因是 R302/R303 的授权面板与撤销历史面板被挂在审批表**上方**，390px 首屏被占满、审批行出视口。
+- 修复：approvals tab 顺序改为「关联提示 → 审批表/空态 → 授权面板 → 历史面板」；两表加 `scroll.x`（880 / 760）；撤销历史表头断言改按 `columnheader` 角色取（antd `scroll.x` 会复制表头文本到测宽 div）；R305 浏览器例新增 boundingBox 层级断言，窄屏断言一字未改。
+- 验收：全量 playwright 连跑 3 次 **5 passed**（19.7 / 19.3 / 19.8s）；admin-web vitest **4310 passed / 1 skipped**；`make check` 3/3；size-caps 0。提交 `d1f56d27b`（develop 未 push）。
+- 更正：R305 段的「5 passed」标注为 organizer 单次观测，稳定结论以 lead 独立复跑为准（已在该段追加更正，不改原文）。
+
+### Round 326 — 2026-12-10（撤销会话授权支持可选原因并写入审计历史）
+
+- 输入：`r307-revoke-reason`（用户口径：撤销从「谁在何时撤了」升级为「为什么撤」；零迁移；旧请求兼容；超长 400 不截断）。
+- 安全口径（lead 追加，优先于「原样落库」）：reason 是自由文本，落 `audit_logs.detail.reason` 前必须过既有 `sanitizeSecrets(reason, { maxLength: 200 })`，再 trim/判空；不自写第二套脱敏；前端提示「请勿填写密钥 / 令牌」；历史展示已脱敏文本。
+- 质量控制（lead 追加）：不许靠抬高 controller `maxLines` 吞新增。`normalizeRevokeReason` / `readRevokeReason` 外提到 `apps/admin-api/src/modules/agent/runtime/agent-grant-revoke-reason.ts`（37 行 / 15 非注释 / 2 exports），controller 只调用；controller 基线按官方 `scanSource` 实测 **1286→1303** 重签（why 记载外提事实与回滚值 1286，分支密度 17.1→17.0），未保留虚高值。
+- 后端：新 `dto/agent-session-grant-revoke-reason.dto.ts`（`AgentSessionGrantRevokeDto` / `AgentSessionGrantRevokeStaleRequestDto`，各仅可选 `reason`，`@MaxLength(200)`）；两端点可选 `@Body`（`required:false`）；`recordGrantRevokeAudit(row,user,reason?)` 仅非空写 `detail.reason`（键缺失 vs null 区分）；历史 DTO 增 `reason: string|null`，`readRevokeReason` 宽松回落不抛、不二次脱敏。零迁移、零新依赖。
+- 前端：`api/agent.ts` 两个撤销函数只在 trim 后非空才发 `{ reason }`（留空保持无 body POST）；两个 `Modal.confirm` 加可选 `Input.TextArea`（`maxLength=200` / `showCount` / `aria-label="撤销原因"`），受控 state 收在 `RevokeReasonField` 子组件、经 ref 回写供 `onOk` 回读；撤销历史面板加「撤销原因」列（ellipsis + Tooltip，null ⇒ `—`），`scroll.x` 760→1020；i18n zh/en 成对补 5 键（含「请勿填写密钥 / 令牌」）。
+- 证据分层：真栈 e2e（第 3 级）6 例全绿 3.5s——批量两行审计同 reason、单行 trim、`token=abc123456` 脱敏为 `[REDACTED]` 未落原值、省略/纯空格不写键、400 三态不回显原文、二次批量 0/0 且审计不新增；浏览器 e2e（第 4 级）R305 例扩展为「填原因 → POST body 含 reason → 历史显示原因」+ 单行无原因对照（`postData()` 为 `null`、历史 `—`），全量连续两次 5 passed（21.5 / 21.6s），lead 独立复跑 5 passed / 21.3s。
+- 验收：`make check` 7/7；后端 `modules/agent` 1625 passed / 2 skipped；admin-web vitest 4317 passed / 1 skipped；size-caps / api-i18n / api-reference / web-type-drift / docs 全 0；OpenAPI 链重生成（两个可选 requestBody + `reason: string|null`）。
+- 既有隐患（入后续队列）：① 撤销历史面板切 tab 不重拉（antd 非激活页签保持挂载）+ `aprs-` 派生键前 8 位短码同文，曾双重遮蔽 R305 的「历史出现」断言——本轮用 `page.reload()` + 工具名消歧加固，正确修法是给面板接外部刷新信号；② `page.waitForRequest` 早于 route handler 体 resolve，读留痕必须用 `expect.poll`。
+
+### Round 327 — 2026-12-10（撤销授权后历史面板自动刷新）
+
+- 输入：`r308-revocation-refresh`（R307 自曝缺陷：历史面板只在挂载时取数、切 tab 不重拉、浏览器例靠 `page.reload()` 绕过）。
+- 实现：`SessionGrantRevocationsPanel` 加 `refreshToken?`（effect 依赖，沿用 AbortController 防先发后至）、`SessionGrantsPanel` 加 `onRevocationChanged?`（单行成功/409、批量 HTTP 成功通知，失败不通知，同步且异常吞掉）、页面一个 state + 两处 prop；零后端零迁移。
+- 证据（分层）：面板单测 42 例（token 0→1 重拉、同值/省略不重拉、重拉失败落错误态、换会话只拉新 id；回调 7 例）；页面级 2 例（`listSessionGrantRevocations` 1→2 / 失败仍 1）；浏览器删掉两处 `page.reload()` 改切 tab，全量连续两次 5 passed（20.2 / 20.4s）。
+- 反假绿：把页面回调临时改 no-op ⇒ 浏览器例 1 failed、页面单测失败；还原复绿。
+- 连带修正：撤销后历史立刻出现被撤工具名，R306/R307 遗留的「stale 工具名整抽屉 count 0」断言改按「策略状态」列头定位授权表再断言（钉到正确的表，非放宽）。
+- 验收：`make check` 3/3、admin-web 全量 vitest 4330 passed / 1 skipped、size-caps 0（基线未改）；`AgentSessionsPage` 到达 1024 基线顶格（下一轮改该文件须先外提 approvals tab）。
+
+### Round 328 — 2026-12-10（全局免审授权总览读面）
+
+- 输入：`r309-grant-inventory`。
+- 落地：新 `agent-grant-inventory.controller.ts`（ADMIN-only `GET /agent/grants`，**agent.controller.ts 零 diff**）+ `runtime/agent-grant-inventory.service.ts` + `dto/agent-grant-inventory.dto.ts`，`agent.module.ts` 注册；零迁移零写操作零新依赖。
+- 口径：active session 授权（scope=session ∧ granted ∧ 未过期 ∧ 未撤销）+ innerJoin 会话（孤儿不展示）；排序 expiresAt/approvalKey 稳定分页；summary（total/current/stale/unknown/expiringSoon）与分页无关、与 `classifyGrantPolicyState` 逐分支等价；快照缺席 ⇒ unknown=total、仍 200；白名单 `.select()` 投影，`preview/argsDigest/reason` 连读都不读。
+- 证据：单测 2 suites / 11 passed（mock QB 替身，只到谓语/分页算术层）；真栈 e2e `agent-grants-inventory-http.e2e-spec.ts` 6 passed / 2.8–3.5s（2 会话 7 条授权、排除集、summary 五数、双前缀、toolName、分页稳定、白名单键名、401/403）；`modules/agent` 128 suites / 1636 passed。
+- 踩坑：TypeORM `skip()/take()` 在 `getRawMany()` 上不生效 ⇒ 改 `.offset()/.limit()`（e2e 首次实测 LIMIT 未落地）。
+- 验收：size-caps（基线未编辑）/ api-i18n(2621) / api-reference(302 路径) / web-type-drift / docs / typecheck api+specs / make check 4/4 全 0；OpenAPI 链重跑。
+- 后续：R310 用 EXPLAIN 判是否需要补索引（username/toolName 选择性）；前端消费面另起切片（已由 Round 329 落地）。
+
+### Round 329 — 2026-12-10（全局免审授权总览页）
+
+- 输入：`r310-agent-grants-page`。
+- 落地（纯前端，零后端零迁移）：新 `pages/AgentGrantsPage.tsx`（336 行 / 293 ncl）+ 新 `__tests__/agent-grants-page.test.tsx`（6 例）；改 `api/agent.ts`（`getAgentGrantInventory`，合同派生、空过滤键不进 query）、`router.tsx`（`/agent-grants` + `RequireAdmin` + `gatedPage(['agentSessions'])`）、`routes/route-registry.ts`（条目 + 入 `g-adm-exec`）、`buildShellMenu`/`CommandPalette`（复用 `SafetyCertificateOutlined`）、`MainLayout`（标题映射）、`shell.{zh,en}` + `agentSessions.{zh,en}`（成对键，zh/en 各 5423）。`AgentSessionsPage.tsx` 未动（顶格 1024）。
+- 页面口径：URL 受控 page/pageSize/username/toolName 走既有 `useUrlStateSync`（replace、等于默认不写 URL）+ `utils/pageSize` 回落；筛选草稿态、查询/回车提交回第 1 页；四卡取 `summary`、`unknown>0` 出 warning；七列表格（无指纹/参数/原因、无撤销按钮）；`Table loading` 不清旧数据、首拍骨架、失败 Result+重试；竞态复用 `useRaceGuard`。
+- 两处 lead 口径更正：会话跳转改 react-router `Link`（非原生 `<a>`，避免整页重载）；筛选包 `<form onSubmit>` 并删掉两个 `onPressEnter`（回车单路径，单测以「1+1=2 次调用」钉死）。
+- 证据（分层）：页面单测 6 passed（mock api，只到装配/交互/URL/三态/竞态）；浏览器第 4 级新增 1 例（夹具补 `GET /api/agent/grants` 3 行 + 把 `/agent-grants` 加进文档导航白名单），全量 **6 passed 连跑三次（21.5 / 21.6 / 21.5s）**，两次为 lead 独立复跑。
+- 反假绿：① 从 `g-adm-exec` 移除 `/agent-grants` ⇒ 仍 6 passed（实测出「分组只决定归位、不决定可见性，`sidebar` 才决定」）；② 条目改 `sidebar:false` ⇒ 1 failed（侧栏项不可见）；③ `api/agent.ts` 删 `query.username` ⇒ 1 failed（等不到 `username=alice`）。②③ 还原后复绿。
+- 验收：admin-web 全量 vitest **4336 passed / 1 skipped**（基线 4330/1）；`typecheck:web`、eslint、size-caps（基线未编辑）、web-type-drift（187 处不变）、lint:i18n、check:docs、`make check NO_SYNC=1` 全 0。
+- 后续：浏览器层补 toolName 过滤 / 真实翻页 / 空态 / 错误态重试；`pageSize` 深链 1..100 与 UI 三档口径统一；R309 遗留 EXPLAIN 索引评估。
+
+### Round 330 — 2026-12-10（全局授权总览按策略态筛选）
+
+- 输入：`r311-grant-inventory-policy-filter`。
+- 后端：`GET /agent/grants` 新增可选 `policyState`（`@IsIn`，非法 400）；`summary` 恒定按 username/toolName 统计全集（`summarize()` 不接 state），`items` 与响应 `total` 吃过滤（`total` 改用受限 QB 的 `clone().getCount()`，不再复用 `summary.total`）。谓词：快照可用 current⇒`= :fp`、stale⇒`IS DISTINCT FROM :fp`（含 NULL 指纹）、unknown⇒`1=0`；快照缺席 unknown⇒无谓词、current/stale⇒`1=0`；未传⇒无谓词。`agent.controller.ts` 零 diff。
+- 前端：`agentApi` 加 `policyState?`（未传不拼 query）；URL 状态加 `policyState`（非法值忽略）；KPI 卡改原生 `<button>`（`aria-pressed` + 激活边框/底色，键盘可达），「生效授权」清除、「策略一致/已失效」toggle、「24h 内到期」故意不可点；可关 Tag「策略状态：已失效 ×」；空态区分有无筛选；点「重置」一并清 state。
+- size-caps 逼迫拆分：`AgentGrantsPage.tsx` 组件函数体 338 > 300 ⇒ 外提 `pages/agent-grants/{GrantKpiCards,GrantFilters,GrantColumns,shared}`，主页面 ncl 183 / 函数体 187；未用 ALLOW、未改基线。
+- 证据：后端单测 15 passed（SQL 片段 + total/summary 分离 + DTO 400）；真栈 e2e 9 passed / 2.7s（三态 items/total、三次 summary 完全相同、AND 组合、非法 400、①–⑥ 回归）；页面单测 15 passed；浏览器第 4 级 6 passed 连跑多次（点卡捕获 `policyState=stale` + 表格剩 1 行 + KPI 不变；关 Tag 回三行）。
+- 反假绿：前端去掉请求里的 `policyState` ⇒ 单测 3 failed + 浏览器 1 failed；lead 独立把 `IS DISTINCT FROM` 改 `<>` ⇒ 真栈 ⑦ failed（NULL 指纹行丢失），还原后 9 passed。
+- 验收：admin-web 全量 vitest 4345/1；`modules/agent` 128 suites / 1640 passed；make check 7/7；size-caps / api-i18n(2621) / api-reference(302, 枚举 40) / web-type-drift(187) / lint:i18n(zh/en 5425) / docs 全 0；OpenAPI 链重生成（`policyState` 入参数，`api-types` 同步）。
+- 运维口径：本机真栈 e2e 需 `DB_DATABASE=autoflow_test` + `ADMIN_TEST_PASS=$INITIAL_ADMIN_PASSWORD`（来自 `apps/admin-api/.env`）+ `--runInBand`；`admin/admin123` 仅 CI 成立。
+- 后续：浏览器层补 state+真实翻页组合；`unknown` 是否需 KPI 入口（快照缺席时）待定；后端谓词 EXPLAIN 仍未做。
+
+### Round 331 — 2026-12-10（全局授权盘点部分索引与计划证据）
+
+- 输入：`r312-grant-inventory-partial-index`。
+- 落地：迁移 220 `idx_agent_approvals_active_session_grants ON agent_approvals ("expiresAt","approvalKey") WHERE scope='session' AND status='granted' AND "revokedAt" IS NULL`；`CONCURRENTLY` + `transaction=false` + 会话级 `statement_timeout` 豁免（**up/down 两侧对称**，down 侧为 lead 复核时补）+ `IF [NOT] EXISTS` 幂等。零业务代码、零 API 变更、零数据行改动。
+- 取舍：不放 `policyFingerprint`（只在 heap 派生、不改选择率）；不建 `(toolName, expiresAt)`（次级低频，先不付第二份写放大）。
+- 证据（第 3 级真 PG，直连 DataSource 不启 AppModule，只允许 `_test` 库）：`test/agent-grant-inventory-index.e2e-spec.ts` 4 例——①索引存在 + `indisvalid=true` + indexdef 列与三谓词；②迁移源码交叉校验（含两侧 timeout 豁免按真实执行语句计 2+2）；③关 seqscan+sort 后递归计划树命中目标索引；④COUNT 形态留证。实测计划 `Limit → Index Only Scan idx_agent_approvals_active_session_grants`；`COUNT(*)` 走既有 `idx_agent_approvals_status_createdAt`（小表偏置，如实记录）。
+- 额外演练：真库 down→up 往返（drop 后 `pg_class` 0 行、up 重建、spec 复绿、up 内 `WHERE NOT indisvalid` 检查为空）。
+- 踩坑：`migration:show` 经 typeorm CLI 不透传 `.env` 连接参数 ⇒ 用 `migration-lock-cli.ts show|up|down`；源码断言不能按裸字符串计 `SET statement_timeout = 0`（注释里也有一次），要按 `queryRunner.query(...)` 形态。
+- 验收：typecheck:api / typecheck:specs / make check 3/3 / migrations.spec 18 / size-caps / check:docs 全 0；索引 spec 4 passed 连跑多次。openapi/api-types/api-reference 零 diff。
+- 未覆盖：生产大表 CONCURRENTLY 构建时长与锁行为、COUNT 是否 index-only、生产库 down 演练。
+
+### Round 332 — 2026-12-10（免审授权总览的可访问性与窄屏验收）
+
+- 输入：`r313-grants-a11y-narrow`。
+- 落地（前端，零后端零 API 零新 i18n 键）：`GrantFilters` 两个 `Input` 加 `aria-label`（复用「发起人」/「工具」列头词条，placeholder 保留）；`GrantColumns` 操作列链接 `aria-label` 带上会话标题/短码（会话格链接不重复加）；KPI 卡保留既有 `aria-pressed`。
+- 截图暴露的真实缺陷（lead 复核要求补修）：工具列 `rollback_task_version` 被断成 `rollback_task_vers`/`ion` ⇒ 列宽 180→200 + `whiteSpace:nowrap` + 原生 `title` 兜底，并加计算样式 + 完整文本断言。**除此之外未改布局样式**（`console-v5.css` 未动）。
+- 浏览器（第 4 级，8 例）：新增窄屏例（390×844：四卡 `x=12`/`width=366`/纵向递增、`doc.scrollWidth==clientWidth==390`、表格容器 1100/364 自滚、筛选可见可点）与键盘例（Enter ⇒ `aria-pressed=true` + URL/请求带 `policyState=stale`；Space ⇒ 取消；`getByLabel('发起人')`/`getByLabel('工具')` 填值回车 ⇒ 请求带 `username`/`toolName`）。
+- 截图交付：`artifacts/verification/r313-agent-grants-{desktop,narrow}.png`（fullPage，artifacts/ 已 gitignore）。
+- 单测：页面 17 例（+⑯ aria-label 定位 +⑰ 两行链接名不雷同；原 ① 链接名放宽为正则属适配而非弱化）。
+- 反假绿：删 `aria-label` ⇒ 键盘例 1 failed，还原复绿。
+- 验收：全量 vitest 4347/1；Playwright 8 passed 连跑多次（24.1/24.4/24.0/24.2/24.2s）；typecheck/lint/size-caps/lint:i18n/docs/make check 全 0。
+- 未覆盖：真实读屏软件、Safari/Firefox、完整 Tab 序、<360px 视口。
+
+### Round 333 — 2026-12-10（授权清单 CSV 导出与工具条排版修复）
+
+- 输入：`r314-grant-inventory-csv-export`。
+- 后端（零迁移、零写操作、零新依赖）：新纯函数 `runtime/agent-grant-inventory-csv.ts`（11 列固定序、ISO-8601 UTC、null 空串、usable 三态、共享 `toCsvRow/escapeCsvCell`、BOM + `\n`、10 000 行上限 + `# truncated at 10000 rows`）；`AgentGrantInventoryService.exportCsv` 复用 `buildBaseQuery/applyPolicyStateFilter/attachInventoryProjection`，`.limit(10001)` 判截断、不跑 summary；`AgentGrantInventoryController` 新增 ADMIN-only `GET /agent/grants/export`，`@Res()` 直发三个响应头；新 export DTO 只收 username/toolName/policyState，传 page 400。`agent.controller.ts` 零 diff。
+- 前端：`agentApi.downloadGrantInventoryCsv` 只拼已应用筛选（不带 page/pageSize），blob + `<a download>` 下载；`AgentGrantsPage` 顶部工具条 `flexDirection:'row'` 修复 `.cx-toolbar` 默认 column 的真实排版缺陷，右侧「导出 CSV」+「刷新」，导出 loading/防重入/失败 toast；i18n 成对新增 2 键（zh/en 5425→5427）；页面测试 17→21。
+- 证据（第 2/3/4 级）：后端单测 17 passed / 0.499s（含超限 10001→10000 + 标记 + 表头 11 列 + BOM 仅开头一次）；真栈 e2e 16 passed / 2.947s（401/403、200 头、BOM/逐字表头、全量非分页、三过滤对齐、page=2 400、公式注入转义、白名单无敏感键）；页面单测 21 passed；Playwright 全量 9 passed / 27.1s（筛选进请求、文件名字节、BOM/表头/行数/公式前缀）；admin-web 全量 vitest 538 files / 4351 passed / 1 skipped；`make check` 8/8、size-caps、api-reference(303)、api-i18n(2621)、web-type-drift(187)、lint:i18n(5427)、docs、typecheck:specs 全 0。
+- 截图：`artifacts/verification/r313-agent-grants-{desktop,narrow}.png` 由本轮 Playwright 重生成（106137B / 55578B），目视确认工具条与窄屏布局修复。
+- 踩坑/边界：① 导出**未写审计**（谁/何时/哪些筛选/多少行/是否截断），企业合规后续补；② 10 000 行上限只截断不分段；③ 浏览器夹具是离线 route，不证明真实 Nest/PG，由第 3 级 e2e 覆盖；④ 仅 Chromium；⑤ `URL.revokeObjectURL` 紧接 click，旧 Firefox/Safari 需验证。
+
+### Round 334 — 2026-12-10（导出审计与截断可观测）
+
+- 输入：`r315-export-audit-truncation`。
+- 后端：新增 `AGENT_SESSION_GRANT_EXPORT_AUDIT_ACTION="agent.session_grant.export"`（resource 复用 `agent_session_grant`，与撤销 action 分离）；`AgentGrantInventoryController` 末尾 `@Optional() AuditService`，导出成功 best-effort 写 `audit_logs`，detail 只含脱敏 `filters{username,toolName,policyState}`/`rowCount`/`limit`/`truncated`/`exportedBy`，不写 CSV 内容/指纹/原始参数；审计失败 `X-Audit-Recorded:0` + logger.warn，不阻塞下载。响应增加 `X-Result-Truncated:0|1`、`X-Result-Limit:10000`（main.ts 已 expose）。`exportCsv` 改为返回 `{csv,rowCount,limit,truncated}`；新纯函数 `buildGrantInventoryCsvWithMeta` 保证文本与元数据同一次截断判定，旧 `buildGrantInventoryCsv` 保留兼容包装。
+- 前端：`downloadGrantInventoryCsv` 用 per-request `transformResponse` 捕获 `X-Result-*` 头（共享 client 已拆响应），返回 `{truncated,limit}`；页面在截断时 warning「仅包含前 {{limit}} 行，请缩小筛选范围后分批导出」；i18n zh/en 各 +1（5428）。
+- 证据：后端 3 suites / 25 passed（新增元数据同源）；真栈 e2e 17 passed / 4.83s（⑰ 按 audit id 增量精确取行，断言 filters/rowCount/limit/truncated/exportedBy 且无 page；另断言导出未混入 R302 撤销读面）；页面 22 passed（新增截断 warning）；Playwright 10 passed / 25.5s（新增截断响应头用例）；全量 web vitest 4352 passed / 1 skipped；`make check` 8/8、size-caps、api-reference(303)、api-i18n(2621)、web-type-drift(187)、lint:i18n(5428)、docs、typecheck api/web/specs 全 0。
+- 边界：审计沿用 180 天保留期、无采样/去重；GET 导出产生审计副作用；`X-Audit-Recorded` 未 expose；仅 Chromium；审计失败不重试/不回滚下载。
+
+### Round 335 — 2026-12-10（交付收口报告与最终回归）
+
+- 输入：`r316-final-report`。
+- 动作：零产品代码；新增 `docs/archive/reports/agent-grant-governance-2026-12-10.md`，汇总 R295–R315 时间线、架构/数据流、接口契约、安全设计、分层证据、复跑命令、迁移/环境、Git 状态、10 条边界与 3–5 个后续切片；handoff 增加第 316 轮收口段。
+- 最终提交：`0260b3797` + `2bf5646d5`（R315），`3b0d47bcb` + `73e0f5b78`（R314）；develop 未 push，用户 `AGENTS.md`/`Makefile` 未纳入。
+- 最终证据：后端 25 passed；真栈 e2e 17 passed / 4.83s；页面 22 passed；Playwright 10 passed / 25.5s；全量 web 4352 passed / 1 skipped；`make check` 8/8、size-caps、api-reference(303)、api-i18n(2621)、web-type-drift(187)、lint:i18n(5428)、docs、typecheck api/web/specs 全 0。
+- 截图：桌面 105827B / 窄屏 55576B，由 R315 全量 Playwright 重生成并目视确认。
+- 边界：沿用报告第 8 节 10 条，不新增“已验收”结论。
+
+### Round 336 — 2026-12-10（治理运行手册与审计可发现性）
+
+- 输入：`r317-governance-runbook`。
+- 动作：零产品代码/零迁移；新增 `docs/agent-grant-governance.md`（状态口径、巡检、撤销、导出/审计、只读 SQL、FAQ、权限边界、已知限制），`docs/README.md` 核心文档表加入口。
+- 证据：真栈 e2e ⑰ 扩展为导出后请求 `/audit/actions` 并断言包含 `agent.session_grant.export`（审计页 action 过滤器可发现），**17 passed / 3.629s**；`check:docs` 通过。
+- 边界：手册不替代第 3/4 级证据；已知限制与报告第 8 节同源。
+
+### Round 337 — 2026-12-10（审计页识别授权治理动作）
+
+- 输入：`r318-audit-labels`。
+- 动作：`pages/audit/index.tsx` 的 `ACTION_LABEL_KEYS` 新增 `agent.session_grant.revoke` / `agent.session_grant.export`；`audit.zh.ts` / `audit.en.ts` 各 +2 词条。
+- 证据：`audit-action-labels.test.ts` + `audit-page.test.tsx` **54 passed**；`lint:i18n` 通过（zh/en 各 5430，无缺键）。
+- 边界：仅展示层；action 代码与审计存储不变，保持可检索。
+
+### Round 338 — 2026-12-10（员工工位 v1：使用者入口 + 服务端闸门）
+
+- 输入：`employee-desk-v1`（契约 `docs/plan/employee-desk-v1.md`，路线 Phase 1 首切片）。
+- 编排：三切片并行 —— A 后端核心（新控制器/服务/DTO/单测）、B 前端工位（api 派生层 + 左栏员工区 + 员工态 + i18n/CSS）、C 验收（真栈 e2e + 反假绿 + route-stub 浏览器旅程）；lead 冻结 schema 名与文件名契约、解跨切片阻塞（A 先导 OpenAPI 解 B 的类型阻塞）、集成期复核 diff 并修三个真缺陷。
+- 后端（零迁移、零新依赖）：`employee-desk` 控制器三端点（我的可用员工 / 启动员工会话 / 我的历史）；11 步闸门（published 员工+版本 → active grant → `E∩G` 非空 → 能力 key 存在 → 建 `employee_chat` 会话 `scope={}` → 建线程锁版本+`sessionCapabilities=E∩G`（失败先 `finish('failed')`）→ `sendMessageAndResume` → best-effort 审计 `employee.session.start`）；三错误码 409/403/403；`AGENT_SESSION_KINDS`/`AGENT_KINDS` 同步；`employee_chat` 只读工具白名单（`READ_ONLY_TOOL_NAMES` 冻结复用，与 `ops_watch` 同口径）。
+- 前端：`api/employee-desk.ts` 全量 `components['schemas']` 派生；左栏「我的员工」仅非空渲染（首字头像/姓名/岗位/能力徽标、键盘可达）；点击行进草稿态（不建会话）；中栏 chip 可退出；员工态提交走新端点并切到回执 `sessionId`；`employee_chat` kind 文案与筛选；审计 label「发起员工会话」；状态抽 `useEmployeeDesk`/`useAutoGrant`/`WorkbenchEmployeeSection`，样式末尾追加（12 选择器、0 硬编码色）。
+- 集成期修掉的三个真缺陷：① desk 默认分页 20→拆 DTO 使 50 生效；② 历史 SQL `s."created_at"` → `s."createdAt"`（`agent_sessions` 列是带引号驼峰，否则接口必 500，只能真栈证明）；③ `check:size-caps`（CI 内）被顶红 5 条 → 全部真拆分/净减行收口，未调基线未加豁免。
+- 证据（分层）：后端单测 **5 suites / 70 passed / 0.748s**；前端 **14 passed / act 警告 0**；真栈 e2e **11 passed / 1.667s**（独立 schema 真迁移、真 Nest HTTP、断言行级副作用）；route-stub 浏览器旅程 **1 passed / 10.8s** + 3 张截图；反假绿两组均转红（删 grant 闸门 403→500；删空交集闸门 403→201 且探针实测 `sessions=1/threads=1/audit=1/stream=1` 泄露），还原复跑全绿；`make check` 8/8、size-caps、api-reference(305)、api-i18n(2648/映射 2366)、web-type-drift(手写 187/派生 66/schema 408)、error-i18n(456)、lint:i18n(zh/en 5439)、docs 8/8、route-authz(353/48) 全 0。
+- 边界：**第 4 级（真栈浏览器）未覆盖**（无员工/grant 种子，未起真实栈）；SSE 仅替身；`employee_chat` 只有只读工具面、工具级求值审计留下片；`scope={}` 拒资源绑定工具；不做使用管理面/市场/团队记忆/计量；前端历史列表未接线、错误码未逐码映射、chip 不随会话持续、窄屏与长列表未验；仅 Chromium。本机 node v22 需用 v26 驱动 jest（CI Node 24）。
+
+### Round 340 — 2026-12-10（员工工位 v3：审批闭环推到真栈 UI + 可用性尾巴 + 使用情况导出）
+
+- 输入：`employee-desk-v3`（契约 `docs/plan/employee-desk-v3.md`，数字员工 M3）。编排：三切片并行 —— A（mock LLM + 真栈装配 + 浏览器硬断言）、B（rail toggle / 历史会话 / 错误码文案）、C（使用情况时间窗 + CSV + 导出审计）；lead 冻结 v3 契约、集成期复核 diff、**亲自修 A 的最大缺口**（审批改成管理员 UI 真点）、硬化 seed restore、清本地库残留、修既有守卫漂移、回写 handoff/ledger。
+- A（P0）：`scripts/mock-llm-server.mjs`（零依赖 OpenAI 兼容 mock，`/v1/chat/completions`·`/hook`·`/__stats`·`/__reset`，按 `messages` 有无 `role:"tool"` 判两段，SSE+非流式，绑私网 IPv4——**loopback 按 ADR-029/032 恒拒，`AI_ALLOW_PRIVATE_NETWORK` 只解锁 private-lan**）；`scripts/demo-employee-desk-approval-seed.mjs`（幂等造 ask/deny 员工 + 业务用户 + 授权 + mock provider/路由/webhook，`--clean` 反序回滚；**restore 新增 `isContaminatedBaseline()`：快照已指向 `mock-llm`/`*/hook` 时不回写，改写空路由 + 关渠道并留 `restoredWarnings`**）；`apps/admin-web/e2e/employee-desk-approval-real-stack.spec.ts` + `apps/admin-web/scripts/playwright.employee-desk-approval.config.ts`（真 `dist/main`@3105 + 真 PG `autoflow` + 真 Redis + 真 Chromium，desktop/narrow 双视口）。
+- A 的最大缺口（lead 亲自修）：批准原本走 API 直批回落（`uiGranted:false`）。改为新开管理员 `browser.newContext()` → 登录 → `/agent-sessions?session=…&tab=approvals&approvalKey=…` → 命中该审批行 → 把抽屉审批表横向滚到最右（`scroll.x=1250` vs 抽屉 ~920，操作列在裁切区外）→ 点行内按钮 → 点二次确认「批准并执行」。两个真坑：① antd 对两字中文按钮插空格，「批准」的可访问名是 `批 准` ⇒ 正则须 `/批\s*准/`（`/批准/` 恒不命中）；② antd 关闭后的 Modal 留 DOM，`.ant-modal-footer .ant-btn-primary` 的 `.first()` 会命中不可见旧弹窗 ⇒ 恒等超时，改按可访问名 + `.last()`。并加硬断言 `expect(uiGranted).toBe(true)`，API 回落不再可能通过。
+- B（可用性尾巴）：`WorkbenchShell` rail 真 toggle（`railOpen ? onCloseRail() : onOpenRail()`，`aria-expanded` 保留）；`useEmployeeDesk` 历史三态 + 竞态序号 + 重试；`translateByErrorCode` 三码取文案回落 `failureMessage`；新增/扩展 3 个测试文件（断言不含原始码）。
+- C（P1）：`GET /api/employees/:id/usage/export`（ADMIN、窗口同 `/usage`、limit 上限 10 000、`X-Result-Truncated`/`X-Result-Limit`/`X-Audit-Recorded`、审计 `employee.usage.export` 仅 7 字段）；`employee-usage-window.util.ts`（字面日期 UTC 落当天首尾、缺省 30 天、单边补齐、`from>to`/跨度>366 天 400）；`employee-usage-export.csv.ts`（8 列中文表头 + 公式注入转义 + BOM + 截断痕）；前端面板 RangePicker/「近 30 天」/导出按钮/截断 warning；e2e 13 例、面板 8 例；反假绿两条证红后还原。
+- 集成期修掉：① C 把两个前端类型登记进 web-type-drift 基线「冻结换绿」⇒ 内联回 `api/employees.ts` + `git checkout --` 还原基线，两个守卫转绿（手写 187 = 152 + 豁免 35）；② 审计动作登记 `employee.session.start`/`employee.usage.export`（audit.md 105→107）；③ REST 地图补 2 行 + 新增「员工工位」3 路由一节（48 controller / 39 前缀）并修掉 `../plan/...` 死链；④ 审计页标签映射 + zh/en（109 键），该文件 588→589 非注释行按先例重签 size 基线；⑤ C 留的 2 条 i18n 孤儿接成 RangePicker placeholder；⑥ 既有守卫漂移（HEAD 即红）：两个真栈 spec 补 `CI-SKIP:` 头注、atlas spec 数 682→738（`--update`）、selftest 45→46 并登记 M2 遗留的 `demo-employee-desk-seed.selftest.mjs`、迁移自述 173→176 补 218/219/220 说明。
+- 证据（分层，AGENTS.md §4.4）：**第 4 级真栈浏览器 2 passed / 20.2s**（desktop+narrow，`uiGranted:true`、`gaps:[]`、`notifySends=1`、审批单 `pending→consumed`、台账 `awaiting_approval→ok`、审计 `approval_id` 桥接、deny `rejected`+`approval_id NULL`）+ 8 截图 + 2 evidence JSON；反假绿（mock 第一段不出 tool_call）转红在 `approval pending + ledger awaiting_approval`，`cmp` 字节还原（SHA256 `33d0d27e…`）后复跑 2 passed；**全量回归 admin-api 760 suites / 11758 passed / 16 skipped / 0 failed、admin-web 543 files / 4384 passed / 1 skipped / 0 failed**；守卫链 docs/audit-doc/interface-maps/api-reference/api-i18n/web-type-drift/field-drift/error-i18n/lint:i18n/size-caps/mutation-residue/admin-web-e2e-wired/typecheck-covers-specs/atlas-counts/guards-wired 全 0，`tsc -b` + eslint 全 0；本地 dev 库残留已 `--clean` 清掉（`ai.routes.agent.provider` 空、webhook 关、mock provider/密钥 0 行、演示用户已删）。
+- 边界：仅 Chromium；webhook 为本地 mock（真实第三方渠道未验）；只走 `notify.send` 一条非只读工具（未证终端执行产物）；seed 每次留一对 archived 员工（产品无硬删端点）；使用情况无配额/游标分页/多格式导出。
+
+### Round 339 — 2026-12-10（员工工位 v2：受控做事 + 使用情况可见）
+
+- 输入：`employee-desk-v2`（契约 `docs/plan/employee-desk-v2.md`，路线 Phase 1 第二切片）。
+- 编排：三切片并行 —— D 后端 `employee_chat` 工具级治理、E 管理面使用情况读面、F 演示种子 + 真栈浏览器旅程；lead 冻结 v2 契约（响应字段/语义/文件边界/验收矩阵）、集成期复核 diff、修既有 CI 红灯、独立复跑真栈 e2e、回写 handoff/ledger。
+- D（P0）：`employee_chat` 白名单 = 只读集 + **唯一** `notify.send`；新 `employee-chat-gate.ts`（`handleEmployeeChatGate` + `employeeSessionGate` 平行分发，端口化零 DB 依赖）实现 能力映射→身份快照（employeeId 取会话 context、subject 取 createdBy）→ evaluator 缺失/求值抛错一律 fail-closed → ask 建单 + 审计行桥接 / granted 复用 / denied 拒绝 / 缺指纹 fail-closed；新 `evaluateUserEmployeeChatTool`（threadId 反查 + S 取 thread 持久值、缺 thread 不降级、能力策略复用 system 同一实现）；两条 bridge 加可选 `principalId`（run 缺省 `system:schedule`，行为逐字不变）；`backfill` kind 扩 `employee_run|employee_chat`。为守 size-caps 把 HEAD run 分支内联闭包下沉到 eval 侧 `buildEmployeeGatePorts` 工厂（executor 931/667，基线 961/694）。
+- E（P1）：`GET /api/employees/:id/usage`（ADMIN、只读、唯一参数 limit）——4 条 SQL（聚合/决策分组/会话列表/username 批量回填，无 N+1、零新表零迁移）；`sessionCount` 含 user+system、`userCount` 只数 user 去重、`decisionCounts` 缺项补 0、未知值 fail-closed、`last_active_at DESC NULLS LAST`；前端详情页一张 Card + `EmployeeUsagePanel`（KPI/分布/会话表/三态）+ 16 条 zh/en 词条 + 合同派生类型；生成链重跑（openapi 306 路径、api-types 纯增 92 行、api-reference 306/357、en-map +19）。
+- F：`scripts/demo-employee-desk-seed.mjs`（零依赖幂等种子，`--clean`，末行摘要）+ `selftest.mjs`（16 断言）+ `e2e/employee-desk-real-stack.spec.ts`（真 admin-api + 真 PG `autoflow` + 真 Redis + 真 Chromium，desktop/narrow 双视口）。
+- 集成期修掉：① 既有 CI 红灯 `test/employee-ask-approval-real-pg.e2e-spec.ts` 迁移清单缺 `1790000000218`（`AgentApproval.revokedAt` 不存在，5 例全红）→ 补齐后 5 passed / 2.366s；② `check:docs` 因 v2 契约成孤儿文档 → 在 `digital-employee-program.md` 加入口后 8/8。
+- 证据（分层）：单测 12（chat-gate）+ 6（usage）+ 48（run/审批相邻回归）+ 5（前端面板）；**全量回归 admin-api 759 suites / 11747 passed / 0 failed（6G 堆会 OOM，用 10G + `--experimental-vm-modules`）、admin-web 4371 passed / 1 skipped**；真栈 e2e **4 suites / 26 passed / 2.942s**（chat-governance 6 + desk v1 回归 + usage 7 + tool-executor-employee-gate）；**浏览器第 4 级 2 passed / 11.5s** + 8 截图 + 2 evidence JSON；种子自检 16 条、幂等复用、`--clean` 可回滚；反假绿把 chat 分支短路 ⇒ 4 条转红、⑤⑥ 仍绿、还原字节一致；`make check` 8/8、size-caps、api-reference(306)、api-i18n(2668/映射 2385)、web-type-drift、error-i18n、lint:i18n(4423/5455)、docs 8/8、route-authz(354/48) 全 0。
+- 边界：**审批 ask→批准→重放仅到第 3 级**（本机 `AI_PROVIDER=disabled`、无 chat 模型，会话在模型调用步被 SSRF 闸拒 `192.168.1.1`；浏览器旅程审批段为条件断言记 gap，不写成真栈已验收）；传输层/通知仍为计数桩；`employee_chat` 只放开 `notify.send`；`scope={}` 仍拒资源绑定工具；使用情况无时间窗/导出/配额；`agent_sessions.created_at` 无时区只断言非空；窄屏抽屉 header 开关只开不关（未修，待分派）；`--clean` 为归档软删会累积行。
+
+### Round 341 — 2026-12-10（员工配额治理 v1：让 grant.quota 成为真闸门）
+
+- 输入：用户授予绝对权限并要求自定目标 / 多 agent 编排，选数字员工成本边界（R-03）为 G4；契约 `docs/plan/employee-quota-v1.md`（lead 冻结，参考 R3/R1/R6 的语义、不搬代码，记录写在参考库 notes）。
+- 编排：三切片 —— `quota-backend`（A：纯函数 + 批量计数 + 开会话闸门 + 错误码 + 生成链）、`quota-frontend`（B：授权弹窗/列表 + 工位剩余提示 + i18n）、`quota-verify`（C：真 PG e2e + 反假绿）。A/B 并行，C 在 A 落地后启动（真实依赖）；三个 recon agent 先并行勘察参考库语义与前后端接线点，lead 据此写契约。并发写域互斥，未 stage 用户工作区的 AGENTS.md / Makefile。
+- 决策：Q-04 用授权拍板 **取最小 + 各层独立计量**；v1 落地 grant 层三规则（dailyRuns UTC 自然日 / monthlyRuns 滚动 30 天 / maxActive 非终态线程），报错指 layer/rule/used/limit/resetsAt，user/node 层留抽象到 Phase 2。
+- A：`employee-quota.util.ts`（parseQuota / evaluateQuota / nextUtcMidnight，binding 取 used/limit 最大、并列固定序）；`EmployeeThreadService.aggregateQuotaUsage` 一条 IN 查询 + 内存三桶（事实源 `agent_thread`，`createdAt` 列名 CodeGraph 先证），构造器参数不变（仍 8）；`EmployeeDeskService.startSession` 在 ④ 后 ⑦ 前零写入点插闸门，429 + 审计复用 `employee.session.start` detail `result:'quota_exceeded'`（不新增 action，避开 audit 文档漂移）；typed `EmployeeQuotaDto` + 跨字段断言；错误码/生成链二次运行逐字节一致。
+- B：授权弹窗三可选数字输入（空值不写键 + `dailyRuns<=monthlyRuns` 校验）、列表/移动卡配额摘要、工位「今日剩余 N 次」（新字段 `remainingDailyRuns`，不用 threadCount 冒充）；zh/en 成对；未动 UsagePanel 与主路径。
+- C：独立 `employee-quota-real-pg.e2e-spec.ts`（4 例、schema `quota_${RUN}`）；Q1 dailyRuns=1 首 201/次 429 且零新增行 + 审计 detail；Q2 monthlyRuns 绑定证独立计量；Q3 `{}` 两次 201；Q4 真 SQL 置 `closed` 后放行。反假绿短路 evaluateQuota ⇒ 1 passed/3 failed，行级断言转红；cp 还原 `diff -q` 0、sha256 回 `47cf96aa…`、复跑 4/4。
+- 集成期 lead 收口：① C 首版扩原 spec 到 988>900 非注释行触 size-caps error，契约禁调基线 ⇒ 新开 spec 并 `git checkout --` 还原原文件（现 3474 文件 / 22173 函数 / 136 构造器全绿）；② 契约两处勘误（WorkbenchEmployeeSection 真实路径在 components/workbench；事实源单数 `agent_thread` + 非终态口径）；③ 独立跑合并 `make check FILES="<15 文件>"` **7/7 PASS**、typecheck:web、check:docs 8/8、error-i18n / api-reference / web-type-drift / api-error-format / api-i18n / lint:i18n / atlas-counts 全 0。
+- 证据（分层）：**第 3 级真 PG 4/4 passed / 2.33s**（lead 独立复跑 4/4 / 1.509s）；第 2 级 verdict 10/10 + 定向 42/42 + 前端 12/13 passed；反假绿字节还原。未证明浏览器 L4、user/node 层、token/金额计量、真审计表落库、跨 UTC 日界。
+- 边界与后续：无在途预留（并发竞态窗口已写进契约 §6）；`docs/api-reference.md` 的 431 码为存量陈旧（生成 457），本轮不动生成物；原 e2e spec 的 211 down/up 会冲掉后加列，新 spec 不重放该闭环。
+
+### Round 342 — 2026-12-10（员工配额治理 v2：可调整、真审计、真栈浏览器闭环）
+
+- 输入：自定 G5（收掉 v1 三个边界：授权配额不可改 / 报错暴露 UUID 与原码 / 验收只到第 3 级且审计用桩）；契约 `docs/plan/employee-quota-v2.md`（lead 冻结，由 v1 文档索引）。
+- 编排：四切片并行 —— `quota2-backend`（PATCH + 审计 + 生成链）、`quota2-frontend`（调整弹窗 + 业务化文案 + 工位刷新）、`quota2-verify`（真 PG + 反假绿）、`quota2-browser`（真栈 L4 旅程）。C/D 先写 spec 再按 lead 的 GO 跑，避免依赖未就绪时假失败；写域互斥。
+- 裁决：契约初稿「非 active grant ⇒ 409」与既有 400 `EMPLOYEE_GRANT_INVALID` 冲突，A 开工前回报；lead 选保持既有 400（不改 catalog / 不新增码），当场改契约并通知 A/C —— 避免把 v1 create/revoke 的 400 语义一并改动。
+- A：`PATCH /employees/:id/grants/:grantId/quota`，三字段 optional+nullable（省略/清键/覆盖），事务内 advisory lock 串行化读改写，构造器仍 4 参；审计字面量 action `employee.grant.quota.updated`，detail before/after，无变化不写；生成链二次无 diff。
+- B：共享 `QuotaFields`（create/edit 复用）；调整弹窗预填 + PATCH 成功后重拉；`translateEmployeeQuotaError` 不把 `params` 交给 i18next，覆盖全局 429 toast；工位成功后重拉 desk 使徽标即时更新。
+- C：`employee-grant-quota-real-pg.e2e-spec.ts` 5 例（独立 schema、真 `AuditService` 写真 `audit_logs` 行、before===after 不写）；反假绿短路 `grantRepo.update` ⇒ C1/C2 DB 回读转红，还原 `diff -q` 0。
+- D：`employee-quota-real-stack.spec.ts` + 独立 config（API 3109 / web 5176，真 dist + 真 PG/Redis + Chromium，双视口）。D1–D5：会话 `0→1→1→2`、quota `1→2`、429 业务文案、预填 `1`、反假绿 API 直改使 D4 UI 回读转红。8 截图 + evidence + anti-false-green 证据。
+- 集成期 lead 收口：① 真机揪出 B 的 Modal 预填缺陷（antd v6 CSSMotion children 晚挂载，`setFieldsValue` 落在未注册 Form store；jsdom 无动画掩盖）⇒ `<Form initialValues>` + `afterOpenChange` 双修 + 组件用例，D4 硬断言恢复后全绿；② 全量回归抓到两处跨切片漂移并亲修——四个 `workbench.employees.quota.*` 键经 `utils/error.ts` 落在 shell 静态图却声明在 workbench 单元（首帧闪 raw key）⇒ 迁到 `shell.{zh,en}`；新审计动作缺前端标签 ⇒ `audit/index.tsx` + `audit.{zh,en}` 补映射；③ 新审计动作标签使 `pages/audit/index.tsx` 589→590 触逐文件棘轮，按该文件 `why` 里连续六次「功能必需标签映射」先例重签 maxLines/ceiling 589→590（回滚 589，函数体/exports/密度未升，v2 契约 §3 已记唯一例外）；④ `make check FILES="<12 文件>"` 7/7、docs/size-caps/atlas-counts/audit-actions-doc/error-i18n/api-reference/web-type-drift/api-i18n/lint:i18n/route-authz/admin-web-e2e-wired/guards-wired 全 0。
+- 证据（分层）：第 4 级真栈浏览器 **2 passed / 20.1s**；第 3 级真 PG **5/5**（lead 独立复跑 1.384s）；第 2 级定向后端 15/15 + 前端 55 + 合并 make check 7/7；全量 admin-api **761 suites / 11785 passed / 16 skipped / 324.0s**、admin-web **543 files / 4406 passed / 1 skipped / 112.3s**（修复漂移后 exit 0）。
+- 边界：user/node 层未实现；无在途预留；不做配额变更审批；token/金额未计量；浏览器旅程无 LLM/执行器（模型调用与工具执行未验，已写 evidence gaps）；仅 Chromium；dev 库 admin 口令经进程 env 注入、未落盘。
+
+### Round 343 — 2026-12-10（数字员工批量授权 v1：一次把员工发给一批用户）
+
+- 输入：自定 G6（解百人规模逐个点选的入职瓶颈，对应 digital-employee-program D-31 的批量分配面）；契约 `docs/plan/employee-grant-batch-v1.md`（lead 冻结，由 program Phase 1 的 M5 索引）。
+- 编排：四切片并行 —— `batch-backend`（批量端点/原子/审计/生成链）、`batch-frontend`（独立多选弹窗 + 派生 API 类型 + 审计标签）、`batch-verify`（真 PG + 反假绿）、`batch-browser`（真栈 L4）。C/D 先写 spec 再由 lead 发 GO；写域互斥，实测一次跨切片编译错误由负责方自行修复。
+- A：`POST /employees/:id/grants/batch`（ADMIN），`userIds` 1–200 去重、`quota` 复用 v1 typed、`expiryAt`；不做能力收窄。事务 + `manager.getRepository(User)` 批量校验 + 员工 advisory lock；缺 id ⇒ 400 零写入；已 active grant ⇒ skipped 且不覆盖既有行；只对新 id 插入，任何 DB 错误整批回滚；响应 created/skipped/ids；审计字面量 `employee.grant.batch_create` detail 含 created/skipped/userIds。构造器仍 4 参。
+- B：新增独立 `EmployeeGrantBatchModal.tsx`（用户多选/搜索/已选数 + QuotaFields 复用 + 结果提示），面板净增 2 行；api 类型从生成 schema 派生；审计标签 + zh/en 词条；弹窗文案归 employeeDetail 单元（避开 v2 把键误放 shell 的坑）。
+- C：`employee-grant-batch-real-pg.e2e-spec.ts` 4 例（真实 `employee_grant` 行逐字断言、幂等哨兵、全成全不成、真 `audit_logs`）；反假绿短路插入 ⇒ C1/C2/C4 DB 断言转红，`diff -q` 0 + 复跑 4/4。
+- D：`employee-grant-batch-real-stack.spec.ts` + config（API 3111 / web 5178），真 UI 勾选 2 人 → grant 0→2 → 重提 skipped=2 行数不变；6 截图 + evidence；反假绿 UI 勾选换 API 直提 ⇒ 锚点断言转红，还原复跑 2 passed / 11.8s。
+- 集成期 lead 收口：① 审计页 590→591 按连续重签先例独占重签基线（回滚 590）；② A 的 `openapi:export` 被 C 在写 spec 的 TS2352 阻断，A 只回报不越界、C 自行修复后全链幂等；③ B 从 `react-i18next` 导入当前版本不存在的 `TFunction` 令 `typecheck:web` 红，lead 改为 `ReturnType<typeof useTranslation>['t']`，合并 make check 7/7 绿；④ docs/size-caps/atlas-counts/audit-actions-doc/error-i18n/api-reference/web-type-drift/api-i18n/lint:i18n/e2e-wired/leak-check 全 0。
+- 证据（分层）：第 4 级真栈浏览器 **2 passed / 13.4s**（还原后 2 passed / 11.8s）；第 3 级真 PG **4/4**（lead 独立复跑 1.648s）；第 2 级后端 22/22 + 前端 43/43 + make check 7/7；全量 admin-api **761 suites / 11792 passed / 16 skipped / 315.9s**、admin-web **543 files / 4411 passed / 1 skipped / 116.3s**（均 exit 0）。
+- 边界：只发已有用户、不收窄能力、不更新既有 grant；未压测 200 用户与并发竞态；e2e 鉴权用 `x-test-role` 桩 + 真 RolesGuard，未验真 JWT；浏览器无 LLM/执行器、审计直接断言由第 3 级覆盖；仅 Chromium；用户列表无独立姓名字段（弹窗以 email 承载）；dev 库 admin 口令经进程 env 注入未落盘。
+
+### Round 344 — 2026-12-10（员工授权生命周期 v1：到期自动失效 + 批量撤销）
+
+- 输入：自定 G7（收掉 R343 暴露的授权生命周期缺口：到期行仍 active 占唯一索引、管理端显示「生效中」、撤销只能逐行）；契约 `docs/plan/employee-grant-lifecycle-v1.md`（lead 冻结，由 program Phase 1 的 M6 索引）。参考语义来自 R1 `clearGrant`/`grantMessage` 与 R6 `ownerLifecycleEvents`（到期即撤权/断连，只借思路），笔记写在参考库 `notes/员工授权生命周期-v1.md`，主仓只用代号。
+- 编排：四切片并行 —— `lifecycle-backend`（expired 状态/迁移 221/懒失效/清扫/批量撤销/生成链）、`lifecycle-frontend`（过期标签 + 批量撤销弹窗 + 审计标签）、`lifecycle-verify`（真 PG C1–C6 + 反假绿）、`lifecycle-browser`（真栈 L4 D1–D5）。写域互斥；C/D 先写 spec，A 就绪后跑。
+- A：迁移 221 扩 `status` 值域并重建 `chk_employee_grant_revoked_ts`（expired 需 revoked_at）；`expireOverdue(now)` 单条 UPDATE+RETURNING、事务外逐行 sweep 审计；`create`/`batchCreate`/`batchRevoke` 事务内懒失效（lazy 审计在提交后）；`batchRevoke` + `POST /employees/:id/grants/batch-revoke`（201，ADMIN，缺失 user 400 零写入，单条条件 UPDATE，幂等 skipped，reason 只进审计）；`EmployeeGrantExpiryService`（5 分钟 cron + leader gate + guardedCron）；`list()` 一次批量查 users 附 username/email，DTO 计算有效 expired。
+- B：状态三分支 + 过期行隐藏行内入口 + 用户身份三级回退；新增独立 `EmployeeGrantBatchRevokeModal`（只列有效 active、勾选/全选/已选数、reason ≤200、成功 toast、失败不关不重拉；成功后保持打开以支持同批幂等重提）；`EmployeeGrantsPanel` 净增 1 import + 1 JSX；审计页 + zh/en 词条。
+- C：`employee-grant-lifecycle-real-pg.e2e-spec.ts` + `.helpers.ts`（独立 schema、真 PG/TypeORM/Nest/HTTP/真 AuditService，迁移 209/210/211/215/221）C1–C6 全绿；反假绿①短路懒失效 ⇒ C1 created=0、C2 409；②短路批量撤销 UPDATE ⇒ C4 DB 行断言红；`cp` 逐字还原 + `diff -q` 0 + sha256 一致。
+- D：`employee-grant-lifecycle-real-stack.spec.ts` + config（API 3112 / web 5179，真 dist + 真 PG/Redis + Chromium，双视口）。D1 能力→员工→版本发布→2 用户→1 过期 + 1 active；D2「已过期」可见/无行内入口；D3 UI 重发 created=1 skipped=0；D5a desk 201；D4 UI 批量撤销 2 条 + reason → DB active 0、同批重提 0/2；D5b desk 403 `EMPLOYEE_GRANT_MISSING`。反假绿 UI 勾选换 API 直提 ⇒「已选 N」红，还原后 2 passed。
+- **集成期 lead 收口**：① **D 真栈抓到 A 的 P0**——TypeORM/PG 对 `UPDATE…RETURNING` 的 `query()` 返回 `[rows,rowCount]`，A 三处当裸 rows 用 ⇒ `revokedGrantIds=["undefined"]`、skipped 全量、sweep 行全 undefined；A 加 `unwrapReturningRows()` 统一解包 + 单测补真实形态，C 加 `expectFlat*` 断言，D 重建 dist 后复跑绿。② C 新 spec 923>900 触 size-caps ⇒ 按 lead 指令真拆 spec 775 + helpers 407（零 ALLOW）。③ A 的 service spec 921 非注释行曾用 ALLOW ⇒ 收口要求真拆出 `employee-grant-lifecycle.service.spec.ts`（612 行 / 11 例），ALLOW 38→37。④ 审计页两条新标签按先例拆独立行 ⇒ 非注释 591→593，lead 独占重签 size 基线（回滚 591）。⑤ openapi 曾出现未排序形态（inject 缺映射提前退出）⇒ 补 9 条 en-map 后重跑，diff 收敛到 130/2 行。⑥ `PLAN-CLAIMS` 221 分配行 + R344 claim 行、audit.md 111/21、atlas README 176→177、rest-api batch-revoke 行。
+- 证据（分层）：**第 4 级真栈浏览器 2 passed / 10.7s**（双视口、6 截图、evidence ×2、`revokedGrantIds` 真 UUID、`pageErrors=[]`、反假绿两处转红）；**第 3 级真 PG 6/6 / 1.705s**（lead 独立复跑 6/6 / 1.537s，含真 `audit_logs` 与迁移 221 up/down/up）；第 2 级后端 4 套件 53/53 + 前端 3 文件 28/28 + `make check` 8/8；全量 admin-api **763 suites / 11810 passed / 16 skipped / 321.4s**、admin-web **545 files / 4419 passed / 1 skipped / 113.5s**（均 exit 0）。
+- 守卫链：`test:guards:chain` 146 段中 **144 通过**；2 段为 HEAD~1 已复现的既有红（`check:user-facing-language` 的 46 处英文 DTO 描述、`check:mcp-admin-dto-reconcile` 的 `grantApproval` body 映射），不在本轮写域。本轮顺带修掉 8 段既有红（infra-doc-counts / pg-session-timezone-wiring / selftests-wired / script-main-guard / response-schema / spec-coupling-surfaces / lint:api / e2e-migration-readiness），并单独提交 `6bc50b42d`。
+- 边界：只对已有用户发/撤；撤销/到期只停新会话与新工具求值，不终止在途会话；不做到期提醒/批量延期/审批；reason 只进审计；200/批；C3 直接调 `expireOverdue`，cron 多副本 leader 选举未真验；浏览器仅 Chromium、无 LLM/执行器；batch-revoke 只按 userId（system 主体走单条）；dev 库留 `glife-*` 测试数据，迁移 221 已应用 dev 库、未动生产。
+
+### Round 345 — 2026-12-10（员工记忆中心 v1：我的记忆，我能看见、能搜、能删）
+
+- 输入：自定 G8（补齐 Phase 1 私人记忆的用户面：存储/隔离/上下文注入已有，但用户看不到、搜不到、删不掉）；契约 `docs/plan/employee-memory-center-v1.md`（lead 冻结，由 program Phase 1 的 M7 索引）。参考 R1 `AgentMemoryService`/`AgentMemoryStore` 的「用户读/删自己的记忆」与 R4 的 scope 分离，笔记写在参考库 `notes/员工记忆中心-v1.md`，主仓只用代号。
+- 编排：四切片并行 —— `memory-backend`（审计 + optional 注入）、`memory-frontend`（API/抽屉/工作台接线/审计标签）、`memory-verify`（真 PG C1–C4 + 反假绿）、`memory-browser`（真栈 L4 D1–D6）。写域互斥；D 用临时 ADMIN，跑完删除。
+- A：`employee.memory.create` / `employee.memory.delete` 元数据级审计（detail 无 content/ownerUserId、审计失败 fail-open）；`MemoryService` `@Optional()` AuditService，`rememberPrivate/deletePrivate` 带 actor，`MEMORY_DELETE_SQL` RETURNING 扩 id/employeeId/sensitivity；`AuditModule @Global()` 避免三套 standalone memory e2e 被 AuditLog/AuditAction 实体拖红；list/search owner/scope 谓词零改动。
+- B：`api/memories.ts`（生成合同派生）+ `EmployeeMemoryDrawer`（加载/搜索/加载更多/新增/删除/空态/错误重试；空态「只有你能看见」；不显示 UUID）；`WorkbenchEmployeeSection`「私人记忆」入口 + `WorkbenchSessionRail` 4 行透传 + `WorkbenchPage` 抽屉；审计标签 + `workbench.memory.*` 32 对键。
+- C：`employee-memory-center-real-pg.e2e-spec.ts`（独立 schema、真 PG/TypeORM/Nest/HTTP/真 AuditService，迁移 209/211/212）C1–C4 全绿；反假绿 M1 去掉 `MEMORY_LIST_SQL` owner 谓词 ⇒ B 的 `data` 泄漏红；M2 去掉 create 审计 ⇒ C3 红；`cp` 逐字还原 + `diff -q` 0 + sha256 `1838935a…` 复绿。
+- D：`employee-memory-center-real-stack.spec.ts` + config（API 3113 / web 5180，真 dist + 真 PG/Redis + Chromium，双视口）。D1 能力→员工→版本发布→2 用户+2 grant；D2 A 抽屉空态；D3 UI 新增中文+特殊字符 → total=1/DB owner=A；D4 搜索/清除；D5 UI 删除 → DB 0 行 + 真审计 delete 1 行 detail 无正文；D6 B 同员工零可见。反假绿 D3 UI 提交换 API 直提 ⇒ 列表出现断言红，还原 2 passed。
+- 集成期 lead 收口：① `AuditModule` 装配改为 `@Global()` + `@Optional()`，保三套 standalone e2e 零改动；② 删 `workbench.memory.retry` i18n 孤儿；③ STC-146 `memory-private.spec.ts` specLine 282→460；④ `pages/audit/index.tsx` 593→595 size 基线重签（回滚 593），`EmployeeMemoryDrawer` 主函数 350 行由 B 拆成 76/157/252；⑤ C4 按 `PageQueryDto @Max(100)` 的真实 400 口径修正断言；⑥ audit.md 111→113 / PLAN-CLAIMS R345 / program M7。
+- 证据（分层）：**第 4 级真栈浏览器 2 passed**（desktop 10.8s / narrow 11.3s、6 截图、2 evidence、pageErrors=[]、反假绿转红后还原）；**第 3 级真 PG 4/4 / 1.752s**（最终复跑 4/4 / 3.105s，含真 audit_logs）；第 2 级后端 memory 24/24 + 前端 31/31 + `make check` 8/8；全量 admin-api **763 suites / 11816 passed / 16 skipped / 393.1s**、admin-web **546 files / 4433 passed / 1 skipped / 121.0s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`user-facing-language` 46 处英文 DTO 描述、`mcp-admin-dto-reconcile` grantApproval body 映射），本轮未新增红；R344 已修 8 段保持绿。
+- 边界：不做团队记忆/升格审批/task_board/编辑/导出；不证明 LLM 下一轮读到记忆；删除只影响下一次上下文组装；ADMIN 无读他人 private 记忆旁路；仅 Chromium、无 LLM/执行器；账号导入不在本程。
+
+### Round 346 — 2026-12-10（员工离职治理 v1：一键停用、授权回收、节点脱管、审计留痕）
+
+- 输入：自定 G9（补 D-28 离职闭环：停用账号 + grant 失效 + personal 节点 orphaned + 停派新任务）；契约 `docs/plan/user-offboarding-v1.md`（lead 冻结，由 program Phase 1 的 M8 索引）。参考 R1 主动撤权与 R6 生命周期事件组，笔记写在参考库 `notes/员工离职治理-v1.md`，主仓只用代号。
+- 编排：四切片并行 —— `offboard-backend`（事务 + 新错误码 + 生成链）、`offboard-frontend`（影响说明弹窗 + 行/卡入口 + 审计标签）、`offboard-verify`（真 PG C1–C5 + 反假绿）、`offboard-browser`（真栈 L4 D1–D4）。写域互斥；D 用临时 ADMIN，跑完删除。
+- A：`POST /api/users/:id/offboard`（ADMIN、200）；`UserOffboardingService` 事务内停用账号 + `sessionVersion+1`、`employee_grant` active→revoked、personal online/offline→orphaned、`agent_thread` active/idle→closed、逐项 `RETURNING id` 计数；自离职/最后管理员 400，目标不存在 404；提交后 best-effort `user.offboard` 审计（detail 计数 + reason，无密码/令牌）；`UsersModule` 只加实体与 provider，不 import 其它模块；新增两个 400 错误码并生成 error-i18n/openapi/api-types/api-reference。
+- B：`usersApi.offboard` + `UserOffboardingModal`（影响说明五项、reason ≤200、成功 toast 三类计数、失败不关）；因 D 首跑发现行内 local modal 随 fixed-right 单元格重挂载丢失，重构为页面根部单实例受控 Modal + 行内 Trigger（桌面/移动同款）；审计页 `user.offboard` 标签与 zh/en 词条。
+- C：`user-offboarding-real-pg.e2e-spec.ts`（独立 schema、真 PG/TypeORM/Nest/HTTP/真 AuditService，迁移覆盖 users/employee/grant/node/thread）C1–C5 全绿：四类副作用逐行对账（2/2/2，哨兵不动）、重复全零/sessionVersion 不变、原密码登录 401 `ACCOUNT_INACTIVE`、自离职/最后管理员/404/非 ADMIN 零副作用、真审计严格五键；反假绿 grant/node UPDATE 短路均转红并逐字还原（sha256 `743b45b0…`）。
+- D：`user-offboarding-real-stack.spec.ts` + config（API 3114 / web 5181，真 dist + 真 PG/Redis + Chromium，双视口）。D1 员工/版本/用户/grant/node 真 API；D2 ADMIN UI 用户页「离职处理」弹窗五项影响；D3 确认 → toast 计数/行「已禁用」/真 DB 四类副作用 + audit；D4 原密码登录失败（页面「账号已被禁用」、API 401）。反假绿 D3 UI 确认换 API 直提 ⇒「弹窗确认后应关闭」红，还原 2 passed。
+- 集成期 lead 收口：① `deep-link-id-shape.integration.spec.ts` 手工装配 UsersController 缺 UserOffboardingService provider ⇒ 21 例红，补 mock provider 后定向 21/21、全量 764 suites/11828 passed；② 契约勘误 `ACCOUNT_INACTIVE` 是 401 不是 403、D config 路径修正；③ 新 e2e 登记 `pg-session-timezone-wiring-exemptions.json`；④ audit 页 `user.offboard` 与 `user.delete` 并同一行，非注释净增 0；⑤ 生成链二次 sha256 一致、补 7 条 en-map。
+- 证据（分层）：**第 4 级真栈浏览器 2 passed**（desktop 6.3s / narrow 5.8s、6 截图、2 evidence、pageErrors=[]、反假绿 PASS）；**第 3 级真 PG 8/8 / 2.569s**（baseline 2.217s，含真 audit_logs 与真登录 401）；第 2 级后端 users 5 套件 99/99 + 前端 66/66 + `make check` 8/8；全量 admin-api **764 suites / 11828 passed / 16 skipped / 325.5s**、admin-web **547 files / 4445 passed / 1 skipped / 142.8s**（均 exit 0）。
+- 守卫补充：`check:response-schema` 基线 345→346、`check:api-error-format` error-status-registry 重生 459 码（守卫提交 `657f1720c`）。
+- 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`user-facing-language` 46 处英文 DTO 描述、`mcp-admin-dto-reconcile` grantApproval body 映射），本轮未新增红。
+- 边界：不硬删/不做交接工单/审批/批量离职；不删 RefreshToken/API Key/memory/audit；只处理 personal 节点；线程关闭不杀执行器；并发竞态/旧 JWT 401 未在 C 展开；仅 Chromium、无 LLM/执行器；账号导入不在本程。
+
+### Round 347 — 2026-12-10（员工授权申请 v1：使用者可发现、可申请，管理员一键审批）
+
+- 输入：自定 G10（补 D-31/Phase 1 的「用户如何获得员工」入口：此前只能 ADMIN 主动发授权，业务用户看不到未授权已发布员工、无申请路径）；契约 `docs/plan/employee-grant-request-v1.md`（lead 冻结，由 program Phase 1 的 M9 索引）。参考 R1 显式授权动作与 R6 审批可见记录，笔记写在参考库 `notes/员工授权申请-v1.md`，主仓只用代号。
+- 编排：五切片并行 —— `grantreq-backend`（迁移 222/申请+审批服务/生成链）、`grantreq-frontend-user`（发现员工+申请抽屉+审计标签）、`grantreq-frontend-admin`（员工列表页角标+审批抽屉）、`grantreq-verify`（真 PG C1–C6 + 反假绿）、`grantreq-browser`（真栈 L4 D1–D4）。写域互斥；D 临时 ADMIN 跑完删除。
+- A：迁移 222 `employee_grant_request`（pending/approved/rejected 生命周期 CHECK、`uq_employee_grant_request_pending` 部分唯一索引、两个查询索引）；用户目录 `grantState=granted|pending|none`；申请三种 409；管理列表/summary/approve/reject；approve 事务锁行→发布校验→advisory lock→复用/创建默认 grant（SAVEPOINT 23505 回读）→同事务 approved；审计 `employee.grant.request.create/approve/reject`；error-i18n 462 码、openapi 318 路径。
+- B：`api/employee-desk.ts` 派生目录/申请类型 + `EmployeeDirectoryDrawer`（三态/申请理由 ≤500/我的申请最近 5 条）；`WorkbenchEmployeeSection`「发现员工」+ rail 透传 + page 根部抽屉；审计三标签与 zh/en。
+- C：`employeeGrantRequests.ts` + `EmployeeGrantRequestsDrawer`（summary/pending/筛选/批准/拒绝/note/三态）+ `EmployeeGrantRequestsEntry`（页头角标，size-caps 拆出）；`EmployeeListPage` +2 行。
+- D：`employee-grant-request-real-pg.e2e-spec.ts` + helper（独立 schema、真 PG/TypeORM/Nest/HTTP/真 AuditService，迁移 103/107/209/210/211/213/215/217/222）C1–C6 全绿；反假绿 approve 不插 grant / 目录 pending 映射缺失均转红并逐字还原。
+- E：`employee-grant-request-real-stack.spec.ts` + config（API 3115 / web 5182，真 dist + 真 PG/Redis + Chromium，双视口）。A UI 发现→申请→待审批；ADMIN UI 角标→抽屉→批准；A 刷新「我的员工」可见 E1 + 真 DB grant active。D5 拒绝路径保留（第二次申请用真 API 前置，ADMIN 拒绝/A 的 rejected 可见仍真 UI），双视口 2 passed；反假绿 D3 UI 批准换 API 直提转红并还原。
+- 集成期 lead 收口：① 全量回归 4 处漂移亲修——审计 resource 缺 `employee_grant_request`、6 个 i18n 孤儿键、两条旧「空员工区不渲染」测试与发现入口冲突；② C 发现 approve note 只进审计未写 `decision_note`，服务补 `decisionNote` 后 C 复跑 6/6；③ 契约 D config 路径修正、atlas 迁移数 177→178、D 删可选 D5、`adminUserId` 改 DB 查询；④ 审计页 595→598 size 基线重签（回滚 595）、新 C spec/helper 时区豁免；⑤ 生成链二次 sha256 一致、补 24 条 en-map、error-status-registry 462 码/response schema 353/369 更新。
+- 证据（分层）：**第 4 级真栈浏览器 2 passed / 28.2s**（6 截图、2 evidence、pageErrors=[]、反假绿 PASS）；**第 3 级真 PG 6/6 / 2.462s**（还原后 6/6 / 2.586s，含真 audit_logs）；第 2 级后端 4 套件 65/65 + 前端 5 文件 48/48 + `make check` 8/8；全量 admin-api **766 suites / 11856 passed / 16 skipped / 322.6s**、admin-web **549 files / 4466 passed / 1 skipped / 131.3s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（`user-facing-language` 46 处英文 DTO 描述、`mcp-admin-dto-reconcile` grantApproval body 映射），本轮未新增红。
+- 边界：不做申请取消/批量/多级会签/通知/SLA、员工市场排序/推荐/高级搜索；申请不指定 quota/expiry/能力收窄；批准默认 grant；不做账号导入；审批人限制未额外加；D 未证明批准后的真实 LLM 会话；仅 Chromium。
+
+### Round 348 — 2026-12-10（用户批量导入 v1：CSV 一次建一批账号，初始口令一次性交付）
+
+- 输入：自定 G11（D-31 账号批量导入缺位：ADMIN 只能一次一个 POST /users，百人入职与 R343 批量授权/R347 授权申请脱节）；契约 `docs/plan/user-import-v1.md`（lead 冻结，program Phase 1 M10）。参考 R6 一次性凭据回显/读面掩码与 R1 邀请 vs 准入分离，笔记写在参考库 `notes/用户批量导入-v1.md`，主仓只用代号。
+- 编排：四切片并行 —— `userimport-backend`（端点/事务/密码生成/生成链）、`userimport-frontend`（CSV 向导/预览/结果 CSV）、`userimport-verify`（真 PG C1–C5 + 反假绿）、`userimport-browser`（真栈 D1–D5）。写域互斥；D 临时 ADMIN。
+- A：`POST /api/users/import`（ADMIN/201/Cache-Control no-store）+ `UserImportService.importUsers`：同批/库内/23505 冲突 409 `USER_IMPORT_CONFLICT` 零写入；单事务逐行 bcrypt(12)+insert（role=user/isActive=true）；16 位强初始口令（crypto.randomInt，四类字符各≥1）；响应一次性 `{count,users:[{id,username,email,initialPassword}]}`；`user.import` 审计 detail `{count,userIds,usernames}` 无口令；DTO nested 1..50；error-i18n 463 码 / openapi 319 路径。
+- B：`usersApi.import` + `UserImportModal` 三步（上传/粘贴 CSV → 预览行号/错误 → 结果表 + 初始口令 CSV 下载；BOM/CRLF/表头/空行/坏列/重复/非法邮箱/超 50 按源行号报错；关闭清空内存口令）；UserManagementPage 接入；36 对 `users.import.*`；审计 `user.import` 标签。
+- C：`user-import-real-pg.e2e-spec.ts`（独立 schema、真 PG/TypeORM/Nest/HTTP/真 AuditService + 真登录）C1–C5 全绿：2 行 bcrypt 建号/真实登录、四类冲突 409 零新增、空/51/非法 email 400、真审计无口令、真实唯一索引 23505 整批回滚；反假绿 insert 短路/审计加口令均转红并逐字还原（sha256 `5b1757e5…70c1`）。
+- D：`user-import-real-stack.spec.ts` + config（API 3116 / web 5183，真 dist + 真 PG/Redis + Chromium，双视口）。ADMIN UI 批量导入 → 上传 2 行 CSV → 预览 → 导入 → 结果表 2 个口令 + 下载 CSV → 真 DB 2 行 active + 真登录 201 + `user.import` 审计 1 行无口令 → 同 CSV 重复 409 冲突；6 截图 + evidence；反假绿 D3 UI 提交换 API 直提转红，还原 2 passed。
+- 集成期 lead 收口：① 全量回归抓到 `deep-link-id-shape.integration.spec.ts` 缺 `UserImportService` provider ⇒ 21 例红，补 mock provider 后 21/21、全量 767 suites/11872 passed；② B 首版测试 `ResizeObserver` 缺失 + `maskClosable` v6 弃用，补 polyfill/改 `mask={{closable:!submitting}}`；③ 契约 D config 裸路径修正；④ error-status-registry 463 码/response schema 354/370 更新、user-import e2e 时区豁免；⑤ 生成链两轮 6 文件 sha256 一致。
+- 证据（分层）：**第 4 级真栈浏览器 2 passed / 17.6s**（6 截图、2 evidence、pageErrors=[]、反假绿 PASS）；**第 3 级真 PG 5/5 / 3.619s**（真登录/真 audit_logs/真实唯一索引回滚）；第 2 级后端 3 套件 99/99 + 前端 38/38 + `make check` 8/8；全量 admin-api **767 suites / 11872 passed / 16 skipped / 339.0s**、admin-web **550 files / 4479 passed / 1 skipped / 132.1s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **144/146 通过**；2 段为 HEAD 既有红（user-facing-language 46 处英文 DTO 描述、mcp-admin-dto-reconcile grantApproval body 映射），本轮未新增红。
+- 边界：不做企微/钉钉/LDAP、不做部门/角色/手机号（角色固定 user）、不发邮件/短信、不做强制首次改密、不做部分成功/跳过（≤50 行/批）；仅 Chromium；D 不证明邮件/执行器/LLM；初始口令只在响应一次性返回。
+
+### Round 349 — 2026-12-10（契约收口 v1：MCP 审批 scope 透传 + API 文档中文化）
+
+- 输入：两笔长期守卫债——`check:mcp-admin-dto-reconcile` 的 `decide_agent_approval` noBody/真实 `@Body()` 漂移；`check:user-facing-language` 54 处英文正文。契约 `docs/plan/contract-closure-v1.md`（lead 冻结）。
+- 编排：两切片并行 —— `mcp-scope`（MCP 工具/测试/映射/解析器）、`lang-zh`（54 处文案 + en-map + 生成链）；lead 集成 deny 可选 `@Body`、size 重签、文档入口。
+- A：`decide_agent_approval` 增 `scope=once|session`；grant 发送 `{scope}`/`{}`、deny 无 body；`denyApproval` 后端补可选 `@Body() _body?: AgentApprovalGrantDto`（忽略 scope，仅对账同形）；`mcp-admin-dto-map` 改 `kind:"body"`；`@Body()` 解析器兼容 `body?: Type` + selftest 34/34；MCP 全量 17 files/465 tests。
+- B：54 处英文正文翻译为中文（agent 授权盘点/撤销 DTO、`/agent/grants` 控制器、Git 凭据 catalog、registry DTO、task-template category、NotificationSettings Webhook 等），en-map +50；`check-user-facing-language` 54→1（仅保留技术名词 Webhook），基线 `--update` 8→1（owner/review_by 沿用）；`check:api-i18n` 2795 节点、api-reference 319 路径、生成链三次 sha256 一致。
+- 集成修复：`lint:api` 11 处 prettier 折行已 `eslint --fix`；`agent.controller.ts` deny 可选 `@Body` + 折行 1303→1304，lead 重签 `source-size-baseline.json`（回滚 1303，函数体/ctor/exports/分支密度未升）；`contract-closure-v1.md` 补 docs/README 入口；`gen:error-i18n` 463 码重生成；`mcp-tools.md` 参数列同步。
+- 证据：MCP 全量 **465/465**；admin-api **767 suites / 11872 passed / 16 skipped / 367.1s**；admin-web **550 files / 4479 passed / 1 skipped / 136.3s**；`check:user-facing-language` / `check:mcp-admin-dto-reconcile` / `check:mcp-doc-params` / `check:api-i18n` / `check:api-reference` / `check:interface-maps` / `check:size-caps` / `check:docs` / `check:error-i18n` / `check:audit-doc` 全绿。
+- **守卫链 `test:guards:chain` 146/146 全绿**（历史首次；此前 2 段长期红已清零）。
+- 边界：仅文案/契约与 MCP scope；不改 API 字段/类型/默认值/路由；Webhook 保留为技术名词（基线 1 条，有 owner/review_by）；不做真实 MCP 传输层 e2e。
+
+### Round 350 — 2026-12-10（员工授权体验 v2：目录搜索 + 批量审批）
+
+- 输入：R347 申请闭环进入日常运营后，目录 20/页难找、ADMIN 逐条审批；契约 `docs/plan/employee-grant-experience-v2.md`（lead 冻结，program M11）。
+- 编排：五切片并行 —— `grantv2-backend`（目录 q + batch-approve/reject）、`grantv2-user`（目录搜索）、`grantv2-admin`（rowSelection 批量）、`grantv2-verify`（真 PG D1–D5 + 反假绿）、`grantv2-browser`（真栈 E1–E4）。写域互斥。
+- A：`GET /employee-desk/directory?q=` name/title 子串过滤（trim 空串等价、过滤后分页/total）；`POST /employee-grant-requests/batch-approve|batch-reject`（ids 1..50 `@ArrayUnique` + uuid、note? ≤500）；`approveMany/rejectMany` 逐条复用单条方法（独立事务/锁/审计），AppError 记 errorCode 继续、非 AppError 上抛；允许部分成功；无迁移/新错误码；REST 321 路径、api-i18n 2806。
+- B：`fetchEmployeeDirectory(q)`；`EmployeeDirectoryDrawer` `Input.Search`（`employee-directory-search`，回车/按钮、清空恢复、无匹配 vs 暂无员工文案）；14 条组件测试。
+- C：`batchApproveGrantRequests`/`batchRejectGrantRequests`；pending `rowSelection`（非 pending 禁用）+ 已选 N 条 + 批量批准/拒绝 + note 确认、成功/部分成功 toast、刷新列表+summary、清空选择；14 条组件测试。
+- D：`employee-grant-request-batch-decision-real-pg.e2e-spec.ts` + helper（独立 schema `egbd_*`，迁移 103/107/209/210/211/213/215/217/222）D1–D5：搜索/分页、2 条批量批准真 grant+audit+desk、3 条部分成功 2/1 NOT_PENDING、2 条批量拒绝、400/403/不存在 id 继续；反假绿 approve 短路/失败计成功均转红并逐字还原（sha256 `8d652e54…a311`）。
+- E：`employee-grant-request-batch-real-stack.spec.ts` + config（API 3117/web 5184，双视口）：搜索→2 条申请→ADMIN 勾选批量批准→A 工作台 2 员工→批量拒绝；2 passed/30.3s，6 截图 + evidence，反假绿 UI 批变换 API 直提转红并还原。
+- 集成：R343 已占 `employee-grant-batch-*`，R350 全部改用 `employee-grant-request-batch-*`；A 首版 spec 1010>900 用 ALLOW，已真拆 `employee-grant-request-batch.service.spec.ts`（138）+ `employee-grant-request-test.helpers.ts`（224），原 spec 670、删除 ALLOW；补 batch e2e 时区豁免；response-schema 356/372；PLAN-CLAIMS R350 done + `caa471c53`（并修复误改的 LANG-ERR-01 status）。
+- 证据：**L4 2 passed/30.3s**（6 截图/evidence/pageErrors=[]/反假绿 PASS）；**L3 5/5/1.916s**（还原后 5/5/8.391s）；L2 后端 4 套件 64/64 + 前端 2 文件 28/28；全量 admin-api **768 suites /11884 passed/16 skipped/417.5s**、admin-web **550 files/4488 passed/1 skipped/152.6s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，414.8s）。
+- 边界：批量逐条独立事务、可部分成功，不整体回滚/撤销；不做跨页全选/通知/SLA/目录高级筛选；仅 Chromium；不证明真实 LLM/执行器会话。
+
+### Round 351 — 2026-12-10（员工定时运行可见性 v1：定时计划 + 最近运行）
+
+- 输入：后端已有 `employee_trigger` 每分钟扫描与 `employee_run` 执行，但无读面/页面；契约 `docs/plan/employee-trigger-visibility-v1.md`（lead 冻结，program M12）。
+- 编排：四切片并行 —— `triggerpanel-backend`（只读 API/DTO）、`triggerpanel-ui`（员工详情面板）、`triggerpanel-verify`（真 PG C1–C3 + 反假绿）、`triggerpanel-browser`（真栈双视口）。写域互斥。
+- A：`EmployeeTriggerVisibilityService` + `GET /employees/:id/triggers`（ADMIN，仅 enabled，nextRunAt 排序）与 `GET /employees/:id/runs`（ADMIN，page/pageSize，`agent_thread.employee_id + agent_sessions.kind='employee_run'`，createdAt DESC，不串员工/chat）；DTO 4 个；无迁移/错误码；REST 323 路径、api-i18n 2823。
+- B：`employeesApi.getEmployeeTriggers/getEmployeeRuns`；`EmployeeTriggerPanel`（定时计划表 + 最近运行表、分页、空/错/重试、无触发器空态）；员工详情 usage 后接线；6 条组件测试。
+- C：`employee-trigger-visibility-real-pg.e2e-spec.ts` + helper（独立 schema `etrg_*`，迁移 209/210/211/213/215/217/222）C1–C3：真实发布链 2 条 cron（旧 disabled 保留）、runs 只同员工 2 条 + 分页、403/404/空态；反假绿 runs 去员工过滤/triggers 全表均转红并逐字还原 `2c243ded…`。
+- D：`employee-trigger-visibility-real-stack.spec.ts` + config（API 3118/web 5185，双视口）：2 条定时计划 + 2 条运行（succeeded/failed + cron:employee_trigger）、无触发器空态；2 passed/10.9s，5 截图 + evidence，反假绿 dist 伪造空/查询全表均转红，还原 `c45ef55d…`。
+- 集成：契约 config 裸路径修正；response-schema 356/372→358/374；trigger visibility spec/helper 时区豁免 ×2；R351 claim 回填 `f940369a9`；全量回归。
+- 证据：L4 **2 passed/10.9s**；L3 **3/3/2.742s**（final；baseline 2.854s）；L2 后端 2 套件 11/11 + 相邻 30/30、前端 6/6；全量 admin-api **770 suites/11895 passed/16 skipped/361.972s**、admin-web **551 files/4494 passed/1 skipped/131.4s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，406.3s）。
+- 边界：只读，不改调度器/运行语义；不显示 employee_chat；D 的 run 会话为 seed，不证明真实 cron/LLM；仅 Chromium。
+
+### Round 352 — 2026-12-10（员工定时运行控制 v1：启停 + 立即运行）
+
+- 输入：R351 只读面板需要可运营；契约 `docs/plan/employee-trigger-control-v1.md`（lead 冻结，program M13）。
+- 编排：四切片并行 —— `triggerctl-backend`（control service/3 POST/includeDisabled）、`triggerctl-ui`（操作列/审计标签）、`triggerctl-verify`（真 PG C1–C4 + 反假绿）、`triggerctl-browser`（真栈双视口）。写域互斥。
+- A：`EmployeeTriggerControlService` + `POST /employees/:id/triggers/:triggerId/{disable,enable,run-now}`（ADMIN）；disable/ enable 条件写+幂等（no-op 不写审计），enable 重算 nextRunAt/非法 cron 409，run-now 复用 EmployeeRunService.execute 且不改 next/last；审计 `employee.trigger.enable/disable/run`；GET triggers 加 `includeDisabled?`（默认 false 保持 R351）；错误码 465、REST 326。
+- B：`employeesApi` 三动作；`EmployeeTriggerPanel` 操作列/确认/刷新/skipped 提示，固定 `includeDisabled=true`；审计页 3 标签；23 条单测。
+- C：`employee-trigger-control-real-pg.e2e-spec.ts` + helper（独立 schema `etrc_*`，迁移 209/210/211/213/215/217/222）C1–C4：停用/启用/审计/时间戳、run-now 真 session/thread/queue/审计且 next/last 不变、skipped、404/403/409；反假绿 disable 仅内存/run-now 短路均转红，逐字还原 `996d0ce0…00ec`。
+- D：`employee-trigger-control-real-stack.spec.ts` + config（API 3119/web 5186，双视口）：停用→已停用、启用→已启用、立即运行 toast+最近运行+1；真 DB/审计；2 passed/13.0s，6 截图 + evidence，反假绿 page.route 模块替换转红，还原 2 passed。
+- 集成：契约 config 路径修正；R352 claim `ba1d37f88`；includeDisabled B 方案；错误码 registry 465/465；response schema 361/377；R352 e2e 时区豁免；i18n-route-units 许可清单补 `empDetail.triggers.yes/no`（R352 删键）；mutation-residue 对 config 注释「变异」误报改写为「反证替换」。
+- 证据：L4 **2 passed/13.0s**；L3 **4/4/2.853s**（baseline 2.908s）；L2 后端 3 套件 28/28、前端 23/23、make check 5/5；全量 admin-api **771 suites/11912 passed/16 skipped/407.288s**、admin-web **551 files/4501 passed/1 skipped/123.9s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，405.1s）。
+- 边界：不做 cron 编辑/批量启停/新增删除；手动运行不推进调度拍；D 不证明真实 worker/LLM；仅 Chromium。
+
+### Round 353 — 2026-12-10（员工收藏与置顶 v1：个人常用员工一键置顶）
+
+- 输入：目录超过一页后常用员工被排序淹没；契约 `docs/plan/employee-favorites-v1.md`（lead 冻结，program M14）。
+- 编排：四切片并行 —— `fav-backend`（迁移 223/收藏 API/favorite 字段）、`fav-ui`（目录+工位星标/最小刷新接线）、`fav-verify`（真 PG C1–C4 + 反假绿）、`fav-browser`（真栈双视口）。写域互斥。
+- A：迁移 `1790000000223-CreateEmployeeFavorite` 建 `employee_favorite`（user+employee 唯一、user+created 索引）；`PUT/DELETE /employee-desk/:employeeId/favorite`（幂等/404/409）；`GET /employee-desk` 行 favorite + 排序 favorite DESC→lastActive/name；目录行 favorite + favorite DESC/name；一次 IN 查收藏；无新错误码；REST 327。
+- B：目录/工位星标按钮、成功只改行/刷新 desk、失败保原状；`WorkbenchPage`/`useEmployeeDesk`/rail 最小接线（lead 授权扩域）；19+17 单测。
+- C：`employee-favorites-real-pg.e2e-spec.ts` + helper（独立 schema `efav_*`，迁移 103/107/209/210/211/213/215/217/222/223）C1–C4：表行/幂等/删除、双用户隔离、工位/目录排序、404/409/401 零副作用；反假绿内存收藏/排序缺失均转红，逐字还原 `fd9a0e55…bba9226`。
+- D：`employee-favorites-real-stack.spec.ts` + config（API 3120/web 5187，双视口）：目录星标→工位置顶→刷新持久化→取消恢复；2 passed/19.9s，6 截图 + evidence，反假绿 UI 本地假星标转红，还原 2 passed。
+- 集成：契约 config 裸路径修正；openapi-en-map +4 条；A 首版 spec 1082>900 与构造器 9 参已真拆/属性注入；response schema 363/379；favorites e2e 时区豁免；atlas 179；R353 claim `695705582`；D 首跑旧 dist 2 失败，22:55 重建后 2 passed。
+- 证据：L4 **2 passed/19.9s**；L3 **4/4/3.0s**（final 3.8s）；L2 后端 3 套件 41/41 + 前端 36/36；全量 admin-api **772 suites/11924 passed/16 skipped/373.28s**、admin-web **551 files/4508 passed/1 skipped/134.3s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，400.2s）。
+- 边界：收藏不是授权；不做分组/排序拖拽/跨用户共享；仅 Chromium；D 不证明真实 LLM 会话。
+
+### Round 354 — 2026-12-10（员工授权申请撤销 v1：pending 可撤回）
+
+- 输入：R347 申请只有管理员批准/拒绝；契约 `docs/plan/employee-grant-cancel-v1.md`（lead 冻结，program M15）。
+- 编排：四切片并行 —— `cancel-backend`（迁移 224/cancel API/状态枚举）、`cancel-ui`（撤回按钮/审计标签）、`cancel-verify`（真 PG C1–C4 + 反假绿）、`cancel-browser`（真栈双视口）。写域互斥。
+- A：迁移 `1790000000224-AddEmployeeGrantRequestCancelled` 重建 status/decision CHECK（cancelled 同 rejected，down 转 rejected 保历史）；`POST /employee-desk/access-requests/:requestId/cancel`（JWT、reason≤200、id+user+status=pending 条件写、404/409、不建 grant、审计 cancel）；mine/admin enum/filter 加 cancelled；REST 328、api-i18n 2838、audit 122。
+- B：`cancelMyGrantRequest`；「我的申请」pending 撤回按钮+确认+reason，成功刷新/失败保态，cancelled 标签；审计标签；35 条相关单测。
+- C：`employee-grant-cancel-real-pg.e2e-spec.ts`（独立 schema `egcn_*`，迁移 209/210/211/215/217/222/224）C1–C4：真 DB/审计/无 grant/可重新申请、他人 404、非 pending 409、ADMIN 队列与 summary、401/404/400；反假绿 cancel 不写 DB / 条件写去 pending 均转红，逐字还原 `95237f5a…e855fc`。
+- D：`employee-grant-cancel-real-stack.spec.ts` + config（API 3121/web 5188，双视口）：申请→撤回→已撤回、ADMIN 不显示、可重新申请；2 passed/25s，6 截图+evidence，反假绿本地隐藏不调 API 转红，还原 2 passed。
+- 集成：契约 config 路径修正；管理抽屉 cancelled 标签补 2 处；C 快照回退 A 两行审计注释已恢复并重跑；response schema 364/380；R354 e2e 时区豁免；atlas 180；R354 claim `2d21d00e7`；D spec 908>900 已压缩。
+- 证据：L4 **2 passed/25s**；L3 **4/4/2.814s**（final 3.242s）；L2 后端 3 套件 56/56、前端 35/35；全量 admin-api **772 suites/11936 passed/16 skipped/419.145s**、admin-web **551 files/4512 passed/1 skipped/142.88s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，399.6s）。
+- 边界：只撤本人 pending；已批准/拒绝/撤销 409；管理员撤回已批准走既有 revoke/offboard；down cancelled→rejected；仅 Chromium。
+
+### Round 355 — 2026-12-11（团队记忆升格 v1：私人事实经审批共享）
+
+- 输入：R345 私人记忆仅本人可见，团队事实无法沉淀；契约 `docs/plan/team-memory-promotion-v1.md`（lead 冻结，program M16）。团队 v1 口径=有员工 active grant 的用户集合；team_id=员工 projectId/默认项目。
+- 编排：四切片并行 —— `mempromo-backend`（迁移 225/申请/审批/团队读面）、`mempromo-ui`（记忆 tabs/申请/管理面板）、`mempromo-verify`（真 PG C1–C4 + 反假绿）、`mempromo-browser`（真栈双视口）。
+- A：迁移 `1790000000225-CreateMemoryPromotionRequest`；`POST /employees/:id/memories/:memoryId/promote`（owner private、sensitive/重复 409、404）；`GET /employees/:id/memories/team`（ADMIN/active grant）；`GET /employees/:id/memory-promotions`（ADMIN）；approve 事务锁行→插 team memory（scope=team/owner null/team_id/promoted_from）→更新 request→审计 `employee.memory.promote`；reject 审计 promote_reject；4 个错误码；REST 333、error 469。
+- B：`EmployeeMemoryDrawer` 私人/团队 Tabs、申请升格+reason、团队空态/无 grant；员工详情 `EmployeeMemoryPromotionsPanel` ADMIN 批准/拒绝+note；审计 3 标签；41 条相关单测。
+- C：`memory-promotion-real-pg.e2e-spec.ts` + helper（独立 schema `mprm_*`，迁移 209/210/211/213/215/217/225）C1–C4：申请/重复/sensitive/他人 404；approve 真 team 行/request/audit/团队读面/无 grant 403；reject 无 team/审计；403/404/400/源失效零副作用；反假绿 approve 不插 team / team read 去 scope 均转红，逐字还原。
+- D：`memory-promotion-real-stack.spec.ts` + config（API 3122/web 5189，双视口）：A UI 申请→ADMIN 详情批准→A/B 团队 tab 可见；2 passed/33.8s，6 截图+evidence，反假绿 UI 批准改 API 直提转红，还原 2 passed。
+- 集成：契约 config 路径修正；C 发现 A `import type AuditService` 擦除 DI token 致审计恒 0（A 改值导入）+ approve/reject 201→200，C 复跑 4/4；UI 首轮 7 红修至 11/11；response schema 369/385、error registry 469、e2e 时区豁免、atlas 181、R355 claim `7254a9abe`。
+- 证据：L4 **2 passed/33.8s**；L3 **4/4/4.772s**（final）；L2 后端 48/48 + 相邻 32/32、前端 41/41；全量 admin-api **774 suites/11960 passed/16 skipped/415.681s**、admin-web **551 files/4525 passed/1 skipped/128.9s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，407.4s）。
+- 边界：v1 不引入 team 实体/项目成员模型；团队=有员工 active grant 的用户；team_id 仅元数据；sensitive 永不可升格；不注入 LLM 上下文；仅 Chromium。
+
+### Round 356 — 2026-12-11（团队记忆上下文注入 v1：升格事实进入员工对话）
+
+- 输入：R355 团队记忆可审批/可查看，但 `withPrivateMemoryContext` 只注入 private 段；契约 `docs/plan/team-memory-context-v1.md`（lead 冻结，program M17）。
+- 实现：`private-memory-context.ts` 抽出通用 `renderMemorySection`；新增 team 段（600 tokens/20 行/单条 200 字符）与可选 `listTeam` 端口；private 段后按剩余预算追加 team，端口缺失/无权限/抛错/空只保留已有文本；AgentModule 装配 `memory.listTeam(...,false,...)`。
+- 测试：`private-memory-context.spec.ts` 覆盖顺序/预算/截断/端口缺失/抛错/无主体；runtime wiring 覆盖 AgentModule 参数；定向 2 套件 60/60；verifier 在独立快照 62/62 + 两刀反假绿（去掉 listTeam 注入 → 5 红、AgentModule listTeam 恒空 → 1 红）。
+- 验证：`make check` 4 文件 **5/5 PASS**；admin-api typecheck/typecheck:specs exit 0；check:size-caps 通过；全量 `npm test`（默认 workers）**774 suites passed / 5 skipped，11973 tests passed / 16 skipped / 59.318s**；`test:guards:chain` **146/146 / 484.2s**；check:precommit 4/4。无 API/DB/UI。
+- 边界：`jest --runInBand` 两次因 4GB/8GB heap OOM（环境限制、非断言失败）；最高证据第 2 级（字符串组装/端口契约）；未证明真 PG/Nest team 注入链路（契约不新增）与真实 LLM；无浏览器。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

@@ -36,6 +36,9 @@ import audit from './groups/audit.zh';
 import capabilities from './groups/capabilities.zh';
 import activationStats from './groups/activationStats.zh';
 import applicationList from './groups/applicationList.zh';
+import employeeList from './groups/employeeList.zh';
+import employeeDetail from './groups/employeeDetail.zh';
+import nodes from './groups/nodes.zh';
 import projects from './groups/projects.zh';
 import projectDetail from './groups/projectDetail.zh';
 import applicationDetail from './groups/applicationDetail.zh';
@@ -71,6 +74,9 @@ export default {
   ...capabilities,
   ...activationStats,
   ...applicationList,
+  ...employeeList,
+  ...employeeDetail,
+  ...nodes,
   ...projects,
   ...projectDetail,
   ...applicationDetail,

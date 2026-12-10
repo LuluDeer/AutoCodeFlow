@@ -37,19 +37,29 @@ describe("Quota amount observability (real PG e2e)", () => {
   });
 
   it("unit=amount 零样本：quota-status 显式标'金额不可得/硬闸跳过'，不说未超限", async () => {
-    await request(app.getHttpServer())
-      .put("/capability-activation/quota")
-      .set("Authorization", `Bearer ${admin}`)
-      .send({
-        scope: "project",
-        target: `e2e-amount-${runId}`,
-        softLimit: 1,
-        hardLimit: 10,
-        windowDays: 30,
-        unit: "amount",
-        amountHardLimit: 1,
-      })
-      .expect(200);
+    // 写面自「金额硬闸不可用」结论落地起**显式拒写** unit=amount
+    // （quota.service.assertValid：「配额 unit=amount 暂不可用」⇒ 400）。
+    // 但读面必须继续把**历史遗留行**标成「金额不可得 / 硬闸已跳过」，否则运维会
+    // 把静默 fail-open 误读成「未超限」。所以这里直接落一行历史形态的
+    // system_configs（key 与 QuotaService.keyOf 同构），只验读面投影。
+    await db.query(
+      `INSERT INTO system_configs ("key", value, description, "valueType")
+       VALUES ($1, $2, $3, 'json')
+       ON CONFLICT ("key") DO UPDATE SET value = EXCLUDED.value`,
+      [
+        quotaKey,
+        JSON.stringify({
+          scope: "project",
+          target: `e2e-amount-${runId}`,
+          softLimit: 1,
+          hardLimit: 10,
+          windowDays: 30,
+          unit: "amount",
+          amountHardLimit: 1,
+        }),
+        "N20 showback quota: project/e2e-amount (历史行)",
+      ],
+    );
 
     const res = await request(app.getHttpServer())
       .get("/capability-activation/quota-status")

@@ -137,7 +137,7 @@
  *
  * ## 反证（`--selftest` 逐条真跑子进程）
  *
- * 见 `runSelftest()`（33 条）：一致绿 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
+ * 见 `runSelftest()`（34 条）：一致绿 / optional @Body 正例 / 上限漂移红·schema 侧（R20 ①）/ 上限漂移红·DTO 侧 /
  * 幽灵参数红·body（R20 ②）/ 幽灵参数红·noBody / 缺登记红 / 扫描面塌方红（tools.ts 缺失、
  * schema 不可解析）/ 映射表过期红 / 计数口径红 / DTO 有上限而 schema 没有 ⇒ 红 / local 缺 why ⇒ 红 /
  * R22 6 条：@Min 漂移红 / 枚举集合不等红 / min+enum 一致绿 / @Min 常量不可解析结构红 /
@@ -642,6 +642,19 @@ export class ThingDto {
         const { result, repo } = run(fixture());
         try {
           expectExit(result, { code: 0, contains: "OK", absent: ["BOUND_DRIFT", "GHOST_PARAM"] });
+        } finally {
+          repo.cleanup();
+        }
+      },
+    },
+    {
+      name: "optional @Body 正例：@Body() dto?: ThingDto 仍解析出 DTO 类型 ⇒ exit 0",
+      fn: () => {
+        const { result, repo } = run(
+          fixture({ controller: controller('postMessage(@Param("id") id: string, @Body() dto?: ThingDto) { return dto; }') }),
+        );
+        try {
+          expectExit(result, { code: 0, contains: "OK", absent: ["CONTROLLER_BODY_MISMATCH", "DTO_CLASS_MISSING"] });
         } finally {
           repo.cleanup();
         }

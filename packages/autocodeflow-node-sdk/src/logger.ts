@@ -9,13 +9,122 @@ import { LogEntry, LogLevel } from './types';
  * 打不出来。context.ts 的 stringifyError 早已用 try/catch 兜住同一风险
  * （注释直指 "circular structures etc."），logger 这边漏了。
  *
- * 兜底策略：序列化失败时退化为 String(meta)，日志行为不变、绝不抛错。
+ * R254：BigInt 不再走「整段 String(meta)」降级——那会把所有字段丢成
+ * `[object Object]`。replacer 把 BigInt 转成带 `n` 后缀的字符串（如
+ * `9007199254740993n` → `"9007199254740993n"`），嵌套对象/数组都覆盖。
+ * 循环引用先由 redactMeta 换成 `[Circular]`；其它无法序列化的异常仍保留
+ * String(value) 兜底，日志行为不变、绝不抛错。
  */
 function safeStringify(value: unknown): string {
   try {
-    return JSON.stringify(value) ?? String(value);
+    return (
+      JSON.stringify(value, (_key: string, val: unknown) =>
+        typeof val === 'bigint' ? `${val.toString()}n` : val,
+      ) ?? String(value)
+    );
   } catch {
     return String(value);
+  }
+}
+
+/**
+ * P3（安全）：meta 脱敏。
+ *
+ * 用户把 `process.env` 或 axios `AxiosError` 直接当 meta 传入时，
+ * `config.headers.Authorization`、`*_TOKEN`、`DB_PASSWORD` 等会原样进入
+ * 执行日志（stdout 随执行记录持久化，可被管理员/日志系统读取）。这里在
+ * 序列化前递归复制并把敏感键的值替换成 `[REDACTED]`；只影响 console 输出，
+ * `entry.meta` 仍保留调用方原对象（不改原对象，调用方后续读到的值不变）。
+ *
+ * 键名用**子串**大小写不敏感匹配：真实来源的键名常带前缀
+ * （`AUTOFLOW_CALLBACK_TOKEN` / `GITHUB_TOKEN` / `DB_PASSWORD` / `X-Api-Key`），
+ * 全等匹配会漏掉它们。深度上限 + WeakSet 同时兜住循环引用；WeakSet 在
+ * 递归返回时删除，兄弟节点共享同一对象不会被误标为环。
+ */
+const SENSITIVE_META_KEY =
+  /(authorization|token|password|secret|api[-_]?key|cookie)/i;
+const MAX_META_DEPTH = 8;
+const REDACTED = '[REDACTED]';
+const MAX_DEPTH_MARKER = '[MaxDepth]';
+const CIRCULAR_MARKER = '[Circular]';
+/** R254：无法展开的 meta 节点（revoked Proxy / 抛错 getter 等）。 */
+const UNSUPPORTED_MARKER = '[Unsupported]';
+
+function redactMeta(
+  value: unknown,
+  depth = 0,
+  seen = new WeakSet<object>(),
+): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= MAX_META_DEPTH) return MAX_DEPTH_MARKER;
+  if (seen.has(value)) return CIRCULAR_MARKER;
+  seen.add(value);
+  try {
+    // Date / AxiosError 等自带 toJSON：先按 JSON 语义展开（AxiosError 的
+    // toJSON 会带出 message/config，config.headers 再走下面的脱敏）。
+    //
+    // 访问 `toJSON` 本身也可能抛错（对象用 `get toJSON() { throw … }` 定义
+    // 访问器）：同样按「无法展开」处理，退回属性遍历，绝不让日志调用崩溃。
+    let toJSON: unknown;
+    try {
+      toJSON = (value as { toJSON?: unknown }).toJSON;
+    } catch {
+      toJSON = undefined;
+    }
+    if (typeof toJSON === 'function') {
+      try {
+        return redactMeta(
+          (toJSON as () => unknown).call(value),
+          depth + 1,
+          seen,
+        );
+      } catch {
+        // toJSON 自身抛错时退回按属性遍历，绝不让一条日志变成崩溃。
+        //
+        // 注意：不能把抛错的 `toJSON` 函数原样复制进副本——safeStringify 的
+        // JSON.stringify 会对副本**再次调用**它并再次抛错，整条日志退化成
+        // `String(副本)` = "[object Object]"，脱敏结果与所有兄弟字段全部丢失。
+        // 下面的遍历会跳过函数型 `toJSON`（函数本来也不会被 JSON 序列化）。
+      }
+    }
+    if (Array.isArray(value)) {
+      // R254：数组元素读取也可能抛错（元素 getter / 原型链 getter），而且
+      // `.map` 一抛就会中断整个数组。改为逐元素兜底：坏元素记
+      // `[Unsupported]`，兄弟元素照常输出。
+      const out: unknown[] = new Array(value.length);
+      for (let index = 0; index < value.length; index += 1) {
+        try {
+          out[index] = redactMeta(value[index], depth + 1, seen);
+        } catch {
+          out[index] = UNSUPPORTED_MARKER;
+        }
+      }
+      return out;
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+      let child: unknown;
+      try {
+        child = (value as Record<string, unknown>)[key];
+      } catch {
+        // 抛错的 getter：跳过该键。一条日志不能因为某个属性读不出来就崩溃。
+        continue;
+      }
+      // 见上：抛错的 toJSON 若进入副本，会让后续 JSON.stringify 再次抛错。
+      if (key === 'toJSON' && typeof child === 'function') continue;
+      out[key] = SENSITIVE_META_KEY.test(key)
+        ? REDACTED
+        : redactMeta(child, depth + 1, seen);
+    }
+    return out;
+  } catch {
+    // R254：顶层兜底——revoked Proxy 的 `Array.isArray` / `Object.keys`
+    // （以及被篡改的 ownKeys 等）都可能直接抛 TypeError。日志是排障的最后
+    // 一条观测通道，任何「为了打日志反而把异常抛回用户任务代码」都必须
+    // 收敛成可见标记，而不是崩溃。
+    return UNSUPPORTED_MARKER;
+  } finally {
+    seen.delete(value);
   }
 }
 
@@ -77,7 +186,7 @@ export class TaskLogger {
     }
 
     const prefix = `[${entry.timestamp}] [${level.toUpperCase()}]`;
-    const suffix = meta ? ` ${safeStringify(meta)}` : '';
+    const suffix = meta ? ` ${safeStringify(redactMeta(meta))}` : '';
     const formatted = `${prefix} ${message}${suffix}`;
 
     switch (level) {

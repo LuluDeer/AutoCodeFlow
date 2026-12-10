@@ -1,3 +1,7 @@
+# R254: main.py 的 _OpenFileResponse 继承 FileResponse 并覆盖 _open_file /
+# _handle_simple（1.10.0 的 FileResponse 只接受路径，file-like 会 TypeError）。
+# 锁定该版本，避免上游内部实现漂移时下载面静默退化。
+starlette==1.10.0
 fastapi==0.141.1
 uvicorn[standard]==0.53.0
 python-multipart==0.0.32

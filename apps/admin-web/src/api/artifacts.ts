@@ -49,6 +49,33 @@ export type ArtifactPreview = components['schemas']['ArtifactPreviewResponseDto'
 /** 有界产物预览默认上限（后端默认 64 KiB，允许 1024..262144）。 */
 export const ARTIFACT_PREVIEW_MAX_BYTES = 65_536;
 
+/**
+ * 下载在途去重（模块级同步闸门）：页面表格/移动卡片走 ArtifactsPage 的
+ * `runArtifactDownload`，但预览 Modal 与 ArtifactsList 直接调用本 API。只在页面层
+ * 放 Set 覆盖不了这些入口：预览里点下载 → 关闭弹窗 → 再点行内下载，同一产物会
+ * 发两次 GET、落两次文件。把闸门下沉到 API 层，按 `execId + name` 复用同一个
+ * Promise；成功/失败都在 finally 释放。返回同一个 Promise 意味着所有调用方
+ * 看到的完成/失败语义一致，不会出现「第二次调用假装成功但没下载」。
+ */
+const inFlightArtifactDownloads = new Map<string, Promise<void>>();
+
+async function downloadArtifactBlob(execId: string, name: string): Promise<void> {
+  const blob = await client.get<Blob>(
+    `/tasks/executions/${execId}/artifacts/${encodeURIComponent(name)}`,
+    { responseType: 'blob' },
+  );
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  // 产物名来自执行回调清单（后端视为不可信文件名），objectURL 下载下浏览器
+  // 不读 Content-Disposition，故在此净化路径分隔符与 C0 控制字符。
+  a.download = sanitizeExportFilename(name) || 'artifact';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export const artifactsApi = {
   /**
    * 读取某次执行的产物清单
@@ -72,22 +99,19 @@ export const artifactsApi = {
    * ⚠️ 下载端点位于全局 JwtAuthGuard 之后、且 JWT 仅从 Authorization 头提取，
    * `<a href>` 直链无法携带鉴权头（会 401），因此用 axios blob 请求 + objectURL
    * 触发保存——与 api/executor-packages.ts 的 download() 同一写法。
+   *
+   * 并发/连点去重见模块级 `inFlightArtifactDownloads`：同一 `execId + name`
+   * 在途时复用同一 Promise（页面按钮、预览 Modal、ArtifactsList 共用）。
    */
-  downloadArtifact: async (execId: string, name: string): Promise<void> => {
-    const blob = await client.get<Blob>(
-      `/tasks/executions/${execId}/artifacts/${encodeURIComponent(name)}`,
-      { responseType: 'blob' },
-    );
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    // 产物名来自执行回调清单（后端视为不可信文件名），objectURL 下载下浏览器
-    // 不读 Content-Disposition，故在此净化路径分隔符与 C0 控制字符。
-    a.download = sanitizeExportFilename(name) || 'artifact';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+  downloadArtifact: (execId: string, name: string): Promise<void> => {
+    const key = `${execId}\u0000${name}`;
+    const existing = inFlightArtifactDownloads.get(key);
+    if (existing) return existing;
+    const task = downloadArtifactBlob(execId, name).finally(() => {
+      inFlightArtifactDownloads.delete(key);
+    });
+    inFlightArtifactDownloads.set(key, task);
+    return task;
   },
 
   /**

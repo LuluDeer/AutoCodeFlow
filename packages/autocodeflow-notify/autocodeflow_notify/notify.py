@@ -1,6 +1,20 @@
 """Notification utilities for AutoCodeFlow task code.
 
 Allows task code to send notifications through the AutoCodeFlow admin API.
+
+Auth note: ``/api/notification/send`` is ADMIN-only. ``auth_token`` must be a
+user JWT with the admin role: a manage-scope API Key does **not** pass
+``@Roles(ADMIN)`` today because ``RolesGuard`` reads ``user.role`` only. The
+executor-injected ``AUTOFLOW_CALLBACK_TOKEN`` is only valid for
+``/api/executions/callback`` and will be rejected here. Passing
+``auth_token=None`` remains constructible for legacy callers/tests, but the
+send call will return False on 401.
+
+Timeout note: ``timeout`` is a **single HTTP stage** timeout, not an end-to-end
+delivery budget. The server fans out to channels with 3 attempts x 10s plus
+1s/2s backoff (~33s worst case), so the default is 45s to avoid a client-side
+false negative while the server is still delivering. Pass a larger value
+explicitly when the deployment's fan-out budget is longer.
 """
 from __future__ import annotations
 
@@ -111,21 +125,37 @@ class NotifyClient:
 
     Usage::
 
-        client = NotifyClient(admin_api_url="http://localhost:3105")
+        client = NotifyClient(
+            admin_api_url="http://localhost:3105",
+            auth_token="<admin user JWT; manage-scope API Keys do not pass @Roles(ADMIN)>",
+        )
         await client.notify(
             task_name="daily-report",
             message="Report generation completed",
             level="info",
             channels=[NotifyChannel.WECOM],
         )
+
+    ``auth_token`` is normally required: the send endpoint is ``@Roles(ADMIN)``
+    and the only effective credential today is an admin **user JWT** (a
+    manage-scope API Key does not pass ``RolesGuard``). The executor-injected
+    ``AUTOFLOW_CALLBACK_TOKEN`` is scoped to ``/api/executions/callback`` only
+    and cannot be used here (401). ``None`` is still accepted so legacy
+    executors/tests can construct a client, but calls without a valid token
+    will be rejected by the server.
+
+    ``timeout`` (default 45s) is a single-stage HTTP timeout. Server-side
+    fan-out can take ~33s worst case (3 attempts x 10s + 1s/2s backoff), so the
+    default intentionally exceeds it; raise it explicitly for slower setups.
     """
 
     def __init__(
         self,
         admin_api_url: Optional[str] = None,
         auth_token: Optional[str] = None,
-        timeout: float = 10.0,
+        timeout: float = 45.0,
     ):
+        """Create a client; see the class docstring for auth/timeout semantics."""
         # ``admin_api_url`` defaults to the executor-injected
         # AUTOFLOW_ADMIN_API_URL, then to localhost for standalone runs.
         self._base = _normalise_admin_api_url(admin_api_url)
@@ -196,6 +226,12 @@ class NotifyClient:
         misspelt channel name is a programmer error, and silently returning
         False would send the caller looking at the network instead of its own
         argument.
+
+        ``timeout`` is a single-stage HTTP timeout (default 45s > the server's
+        ~33s fan-out worst case). It is not a delivery deadline: a 2xx here
+        means the request was accepted, and ``last_results`` reports each
+        channel's outcome. Increase it via the constructor if your server's
+        fan-out budget is longer.
         """
         # 每次调用先清空排障面，参数校验失败也不残留上一次的失败/回执。
         self.last_error = None

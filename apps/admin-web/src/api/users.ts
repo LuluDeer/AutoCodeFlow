@@ -13,6 +13,15 @@ export type UpdateUserDto = Partial<components['schemas']['UpdateUserDto']> & {
   /** 账号启用/禁用（ADMIN-only；禁用后在途会话与 API-Key 立即失效） */
   isActive?: boolean;
 };
+// R346 员工离职治理 v1（契约 §2.2 B-1）：请求/响应均从生成契约派生，不手写字段。
+export type OffboardUserDto = components['schemas']['OffboardUserDto'];
+export type UserOffboardResponseDto =
+  components['schemas']['UserOffboardResponseDto'];
+// R348 用户批量导入 v1（契约 §2.2 B-1）：请求/响应均从生成契约派生，不手写字段。
+export type ImportUserRowDto = components['schemas']['ImportUserRowDto'];
+export type ImportUsersDto = components['schemas']['ImportUsersDto'];
+export type ImportUsersResponseDto =
+  components['schemas']['ImportUsersResponseDto'];
 
 export interface User {
   id: number;
@@ -88,8 +97,19 @@ export const usersApi = {
   create: (data: CreateUserDto) =>
     apiClient.post<User>('/users', data),
 
+  // R348 用户批量导入（ADMIN-only）：成功响应一次性返回初始口令，前端不得持久化。
+  import: (rows: ImportUserRowDto[]) =>
+    apiClient.post<ImportUsersResponseDto>('/users/import', {
+      users: rows,
+    } satisfies ImportUsersDto),
+
   update: (id: number, data: UpdateUserDto) =>
     apiClient.patch<User>(`/users/${id}`, data),
+
+  // R346 离职治理：软离职（停用账号/撤回员工授权/个人节点转 orphaned/关闭员工线程）。
+  // reason 可选且只进审计；空对象等价于「未填原因」。
+  offboard: (id: number, data?: OffboardUserDto) =>
+    apiClient.post<UserOffboardResponseDto>(`/users/${id}/offboard`, data ?? {}),
 
   remove: (id: number) =>
     apiClient.delete<{ deleted: boolean }>(`/users/${id}`),

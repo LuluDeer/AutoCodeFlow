@@ -1,3 +1,4 @@
+/* ALLOW: R279 日志工具位置参数与分页钳制回归用例，非注释行超过 900；测试拆分属独立任务。 */
 import {
   AGENT_DEPLOY_APPROVAL_REQUIRED_KEY,
   ToolBinderService,
@@ -183,7 +184,59 @@ describe("ToolBinderService · 绑定完备性", () => {
     await api.call("get_execution_logs", { executionId: "e-1" });
     expect(tasks.getExecutionLogs).toHaveBeenCalledWith(
       "e-1",
-      expect.objectContaining({ fromLine: 0, limit: 500 }),
+      0,
+      500,
+      undefined,
+    );
+  });
+
+  // R279-01：位置参数 + REST 钳制；旧对象入参致 S3 空页/DB integer 绑定错。
+  it("R279: get_execution_logs 以位置参数调用并钳制越界分页", async () => {
+    const { api, tasks } = harness();
+    await api.call("get_execution_logs", {
+      executionId: "e-1",
+      fromLine: -5,
+      limit: 1e9,
+    });
+    expect(tasks.getExecutionLogs).toHaveBeenCalledWith(
+      "e-1",
+      0,
+      2000,
+      undefined,
+    );
+
+    await api.call("get_execution_logs", {
+      executionId: "e-2",
+      fromLine: 1e20,
+      limit: 0,
+    });
+    expect(tasks.getExecutionLogs).toHaveBeenLastCalledWith(
+      "e-2",
+      Number.MAX_SAFE_INTEGER,
+      1,
+      undefined,
+    );
+  });
+
+  it("R279: get_execution_logs 非整数分页先 trunc 再钳制", async () => {
+    const { api, tasks } = harness();
+    await api.call("get_execution_logs", {
+      executionId: "e-1",
+      fromLine: 3.7,
+      limit: 2.9,
+    });
+    expect(tasks.getExecutionLogs).toHaveBeenCalledWith("e-1", 3, 2, undefined);
+
+    await api.call("get_execution_logs", {
+      executionId: "e-2",
+      fromLine: -1.2,
+      limit: 0.4,
+    });
+    expect(tasks.getExecutionLogs).toHaveBeenLastCalledWith(
+      "e-2",
+      0,
+      1,
+      undefined,
     );
   });
 

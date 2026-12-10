@@ -201,7 +201,7 @@ export class RegistryPackagesResponseDto {
   @ApiProperty({
     type: [String],
     description:
-      "Package names parsed from the upstream index (empty = upstream reachable but no packages; 上游非 2xx/超时会以 502/504 透出而非空 200——失败与空态语义分离)",
+      "从上游索引解析出的包名（空数组 = 上游可达但无包；上游非 2xx/超时以 502/504 透出而非空 200——失败与空态语义分离）",
   })
   packages: string[];
 }
@@ -231,7 +231,7 @@ export class RegistryNpmPackagesResponseDto {
   @ApiProperty({
     type: [RegistryNpmPackageDto],
     description:
-      "Verdaccio 包数组映射（empty = upstream reachable but no packages；上游非 2xx/非 JSON/形状漂移以 502 透出，超时 504）",
+      "Verdaccio 包数组映射（空数组 = 上游可达但无包；上游非 2xx/非 JSON/形状漂移以 502 透出，超时 504）",
   })
   packages: RegistryNpmPackageDto[];
 }

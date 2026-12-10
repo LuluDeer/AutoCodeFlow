@@ -127,3 +127,23 @@ make check NO_SYNC=1                         # 跳过 codegraph sync
 - Claude Code：MCP 已在 `~/.claude.json` 注册（`codegraph serve --mcp`，带 `alwaysLoad: true`，否则工具会被 deferred 到工具搜索之后）。
 - Hermes Agent：MCP 在 `~/.hermes/config.yaml` 的 `mcp_servers.codegraph`，`command` 用绝对路径（本机 `~/.local/bin/codegraph`，即 `$HOME/.local/bin/codegraph`，`readlink -f` 指向当前版本），避免 PATH 命中 `/www/server/nodejs/*/bin` 下的旧版；换机器时用 `readlink -f ~/.local/bin/codegraph` 现场取，不要写死别人的家目录。
 - 其他编码 CLI（Codex / Cursor / Gemini CLI / opencode / Kiro / Copilot 等）：如未配置 MCP，执行 `codegraph install -y` 自动注册；只想看配置片段用 `codegraph install --print-config <id>`。注意 `install` 会往 agent 指令文件里写一段 `<!-- CODEGRAPH_START -->` 标记块，本文件已自带等价规则，重复写入只会冗余。
+
+## 6. 参考库：代号制（硬规则）
+
+`/Users/zou/project/opensource` 下放了一批带 codegraph 索引的参考项目，用于对照与启发。**本仓库任何文件（代码/注释/文档/提交信息）都不得出现这些项目的真名、owner 或仓库地址**，一律用代号：
+
+| 代号 | 参照定位 |
+|---|---|
+| R1 | 值守型 Agent 运行时（常驻会话、职责/记忆/权限、桌面端拆分） |
+| R2 | 聊天机器人平台（插件体系、多渠道、Provider 抽象） |
+| R3 | 模型/账号路由（订阅池化、配额、本地代理） |
+| R4 | Agent 框架（消息总线、上下文图、通道、cron） |
+| R5 | 多智能体协作（角色分工、任务编排） |
+| R6 | 助手网关（可信网关/不可信执行、渠道、插件、cron、凭据隔离） |
+
+- 代号 ↔ 真名的映射只存在于该目录的 `REFS.md` / `refs.json`，不要复制进本仓库。
+- 已有的 ADR/归档引用是历史证据链，保留原样、不追溯改写；只约束**新增**内容。
+- 找参考：`make ref Q="中文需求" EN="english keywords"`；命中后用 `python3 /Users/zou/project/opensource/tools/refsearch.py code R1 "<符号>"` 看逐字实现。
+- 跨项目对照：`python3 /Users/zou/project/opensource/tools/refsearch.py analog R6 src/gateway/xxx.ts`，找其他库的同类实现。
+- 只借结构与思路，不复制代码（R2 为 AGPL-3.0，搬运会传染整仓许可）；借鉴记录写在该目录 `notes/`。
+- 提交前跑 `python3 /Users/zou/project/opensource/tools/ref-leak-check.py`，有命中就改成代号。

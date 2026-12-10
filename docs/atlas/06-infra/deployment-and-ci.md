@@ -46,7 +46,7 @@ sudo ./deploy.sh --mode source --env production --i-know-its-production --build
 |---|---|
 | 分支拓扑 | `branch-topology-guard`（PR/schedule 事件下验远端 develop 存在 + ci.yml `push.branches` 含 develop，防 auto-delete 误删 develop 导致 push 触发器与 coverage 门静默失效；2026-11-24） |
 | 镜像闸 | `docker-multiarch-build`：admin-api / executor-node / executor-python 三镜像 matrix，`linux/amd64+arm64` **只 build 不 push**（BUG-20） |
-| admin-api | `admin-api-test`（PG16+Redis7 services；typecheck+lint+jest coverage+迁移+e2e `--runInBand`）；`admin-api-migrations`（空库全链 164 个迁移 + 二跑幂等守卫 + 每次触发均执行 revert drill 与副作用断言；schedule 轮追加实体/迁移漂移检查） |
+| admin-api | `admin-api-test`（PG16+Redis7 services；typecheck+lint+jest coverage+迁移+e2e `--runInBand`）；`admin-api-migrations`（空库全链 181 个迁移 + 二跑幂等守卫 + 每次触发均执行 revert drill 与副作用断言；schedule 轮追加实体/迁移漂移检查） |
 | Node 包 | `executor-node-test`、`acf-cli-test`、`mcp-server-test`、`autocodeflow-node-sdk-test`（coverage）、`admin-web-build`（lint+build） |
 | 安全 | `npm-audit`（5 项目 matrix，moderate 红灯，GHSA 豁免清单 fail-closed）；`lockfile-integrity`（8 项目含 `packages/docs-site` 执行 `npm ci --dry-run --ignore-scripts` 防锁文件漂移）；`secret-scan`（gitleaks 全量历史） |
 | Python | `executor-python-test`、`autoflow-sdk-python-test`、`python-packages-test`（autocodeflow-http/notify/db/ai matrix）、`registry-pypi-test`（均 py3.12） |
@@ -97,6 +97,7 @@ Release PR merge ─► release-please 自动打 GitHub Release/tag v* ─► �
 3. `e2e-full-windows` 仅 PR/手动触发；windows 侧 PG 是 runner 预装服务、Redis 是 portable zip。
 4. 发版前确认 `environment: release` 已配置审批人，否则 GitHub 隐式放行、闸门形同虚设。
 5. 本地复刻全部 CI job：`bash scripts/ci-local.sh`（见 [scripts.md](scripts.md)）。
+6. 部署时若显式设置 `NODE_HEARTBEAT_TIMEOUT_MS`，必须是 30000..3600000 的整数（默认 180000）；Joi 在启动时拒绝越界值。该键控制 admin 侧 5 分钟 leader cron 把超时 `online` 节点置 `offline` 的阈值，指标契约（`autoflow_node_heartbeat_sweep_total{outcome}` / `autoflow_employee_thread_sweep_total{outcome}`）与告警建议见 [运维手册 Prometheus 指标段](../../operations.md)。
 
 ## 相关文档
 

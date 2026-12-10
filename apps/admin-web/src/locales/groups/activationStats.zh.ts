@@ -49,6 +49,7 @@ export default {
   'activation.updating': '正在更新用量数据…',
   'costReason.INVALID_PRICE': '价目配置非法',
   'costReason.INVALID_TOKEN_COUNT': 'token 样本损坏',
+  'costReason.NO_PROJECT_ATTRIBUTION': '缺少项目或能力的金额归因',
   'costReason.NO_TOKEN_SAMPLE': '无 token 样本',
   'costReason.OK': '已折算',
   'costReason.PRICE_MISSING': '缺价目配置',

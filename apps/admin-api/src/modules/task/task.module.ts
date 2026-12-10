@@ -24,6 +24,8 @@ import { Project } from "../project/project.entity";
 // 同位置写入，见 task.service.handleCallback）。同款跨模块 forFeature，无运行时依赖环。
 import { ExecutionArtifactRow } from "../artifacts/entities/execution-artifact.entity";
 import { LogRetentionCleanupService } from "./log-retention/log-retention-cleanup.service"; // Stream D/DB-002
+// E-02（D-34）：TASK_LOG_READ_SCOPE=compat 的 SUNSET 到期启动检查（只告警不阻断）。
+import { TaskLogReadScopeService } from "./task-log-read-scope.service";
 import { S3LogObjectRetentionService } from "./log-retention/s3-log-object-retention.service"; // WIKI-LOG-S3GC
 // FIX-4.2: webhook 同步等待的终态唤醒（Redis pub/sub，发布侧 task.service/
 // task.processor，订阅侧 task-webhook.service；轮询兜底仍保留）。
@@ -38,6 +40,11 @@ import { NotificationModule } from "../notification/notification.module";
 import { AuditModule } from "../audit/audit.module";
 import { SchedulerModule } from "../scheduler/scheduler.module";
 import { SystemConfigModule } from "../config/config.module";
+// E-02（D-33）：日志读面 owner 档需要 ProjectAccessService（项目 editor+ 放行）。
+// 此前 TaskModule 未 import ProjectsModule，@Optional 的 projectAccess 在**生产
+// 装配里恒为 null**（真栈实测：TASK_PROJ_ASSIGN_ADMIN_ONLY / owner 档无法识别
+// 项目 editor）。ProjectsModule 不 import TaskModule，无环；exports 已含该服务。
+import { ProjectsModule } from "../project/projects.module";
 // SEC-02: 任务级 secrets 落库加密（无状态 provider，task/executor 两模块共用）
 import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.service";
 
@@ -65,6 +72,8 @@ import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.serv
     AuditModule,
     forwardRef(() => SchedulerModule),
     SystemConfigModule,
+    // E-02：ProjectAccessService（owner 档项目 editor+ 判定 / TASK-PROJ-01 归属校验）。
+    ProjectsModule,
   ],
   controllers: [
     TaskController,
@@ -83,6 +92,8 @@ import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.serv
     // SEC-02: secrets 加密服务（Key 生命周期：env SEC_SECRETS_KEY，未配置降级明文）
     SecretsCryptoService,
     LogRetentionCleanupService,
+    // E-02（D-34）：compat 档 SUNSET 到期检查（启动时 logger.error + gauge）。
+    TaskLogReadScopeService,
     // WIKI-LOG-S3GC: S3 日志对象保留期回收（每日 03:35，与 03:30 DB 行清理
     // / 03:45 产物清理错峰——独立 cron 入口互不阻塞）
     S3LogObjectRetentionService,

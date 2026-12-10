@@ -30,7 +30,7 @@ import {
   MaxLength,
   Min,
   MinLength,
-  Contains,
+  Matches,
 } from "class-validator";
 import { Transform } from "class-transformer";
 import { ApiKeysService } from "./api-keys.service";
@@ -64,17 +64,27 @@ export class CreateApiKeyDto {
   scope: ApiKeyScope;
 
   /**
-   * NF-01: optional extra narrow-domain scopes (space-separated word list).
-   * Only `task:trigger` is accepted today — it allows the key to call
-   * POST /tasks/:id/trigger (single-task trigger) in addition to the
-   * legacy tier's surface, for CI/script dispatch without a user JWT.
+   * NF-01 / E-01: optional extra narrow-domain scopes (space-separated word
+   * list). Allowed words: `task:trigger`（单任务触发）与 `task:logs`
+   * （执行日志读取）。Word list must be non-empty when provided and must not
+   * contain unknown words — the legacy `@Contains` allowed arbitrary extra
+   * words, which let typos silently grant nothing (or, worse, be mistaken for
+   * a supported scope).
+   *
+   * Transform normalizes arrays (defensive) and whitespace, and deliberately
+   * preserves `undefined`/`null` so `@IsOptional` still skips an omitted
+   * field — `String(value ?? "")` used to turn an omitted field into `""`
+   * before validation, which class-validator would then reject.
    */
   @IsOptional()
-  @Transform(({ value }) =>
-    Array.isArray(value) ? value.join(" ") : String(value ?? ""),
-  )
-  @Contains("task:trigger", {
-    message: "scopes 仅支持 task:trigger（空格分隔词表；当前无其他扩展域）",
+  @Transform(({ value }) => {
+    if (value === undefined || value === null) return value;
+    const joined = Array.isArray(value) ? value.join(" ") : String(value);
+    return joined.trim().replace(/\s+/g, " ");
+  })
+  @Matches(/^(?:task:trigger|task:logs)(?: (?:task:trigger|task:logs))*$/, {
+    message:
+      "scopes 必须为空格分隔的扩展域词表，仅允许 task:trigger / task:logs，且不得为空或包含未知词",
   })
   @MaxLength(128)
   scopes?: string;

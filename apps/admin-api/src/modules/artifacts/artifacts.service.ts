@@ -35,7 +35,6 @@ import { paginate } from "../../common/dto/pagination.dto";
 import { SystemConfigService } from "../config/config.service";
 import { ExecutorService } from "../executor/executor.service";
 import { verifyExecutorToken } from "../../common/utils/verify-executor-token.util";
-import { createResponseReadStream } from "../../common/utils/response-stream.util";
 // LANG-ERR-01: 用户可见报错改为稳定错误码（文案由前端按用户语言渲染）。
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -43,14 +42,25 @@ import {
   ARTIFACT_EXTENSION_FILTERS,
   getArtifactRootDir,
   isArtifactPathWithin,
+  isArtifactTmpName,
   MAX_ARTIFACT_COUNT,
   MAX_ARTIFACT_SIZE_BYTES,
   SAFE_ARTIFACT_NAME_RE,
 } from "./artifacts.constants";
+// P2-1: 同一 execId 的计数预检→写入串行化（实现外提，控制本文件体量）。
+import {
+  ArtifactUploadLock,
+  artifactUploadLockKey,
+} from "./artifact-upload-lock";
+// P2-2: 单次 open(fd) 读取快照（size / sha256 / 流同源），根治按路径多次访问的 TOCTOU。
+import { openArtifactSnapshot } from "./artifact-open-snapshot";
 // NETOPT-3⑤ 同款先例：ILIKE 的 `_`/`%` 一律转义按字面量匹配（与 audit/users/project 共用工具）。
 import { escapeLikePattern } from "../audit/audit.service";
 // GCO §5：产物读面复用既有任务属主 + 项目角色底座，不新造归属列/权限体系。
-import { AuthUser } from "../../common/interfaces/auth-user.interface";
+import {
+  AuthUser,
+  type ApiKeyUser,
+} from "../../common/interfaces/auth-user.interface";
 import { UserRole } from "../users/entities/user.entity";
 import { Task, TaskStatus } from "../task/entities/task.entity";
 import { ProjectAccessService } from "../project/project-access.service";
@@ -73,6 +83,12 @@ export type ArtifactViewer = Pick<AuthUser, "id" | "role"> & {
   username?: string;
   isAdmin?: boolean;
 };
+
+/**
+ * P2-3：读面主体还可能是 API Key（AUTH-03：只有 userId、没有 id）。
+ * 归一只在 assertArtifactReadable 入口做，listArtifactRows 的既有 JWT 口径不变。
+ */
+export type ArtifactReadViewer = ArtifactViewer | ApiKeyUser;
 
 const CONTENT_TYPE_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -97,6 +113,18 @@ const CONTENT_TYPE_BY_EXT: Record<string, string> = {
 @Injectable()
 export class ArtifactsService {
   private readonly logger = new Logger(ArtifactsService.name);
+
+  /**
+   * P2-1：同一 execId 的「**权威**计数预检 → rename」串行化（**进程内**）。
+   * P2-2：进程内锁只解决同进程并发；跨副本的互斥由
+   * `withUploadQuotaLock`（PG 会话级 advisory lock）负责，两层叠加。
+   * P2（本轮）：tmp 写入已移到这两层锁之外，锁内只保留 readdir + rename，
+   * 避免一次 100MB 写盘独占 1 条 PG 池连接（见 writeArtifact）。
+   */
+  private readonly uploadLock = new ArtifactUploadLock();
+
+  /** P2-2：生产环境缺跨实例锁 provider 时只 error 一次（避免刷屏），随后每次 fail-closed。 */
+  private missingQuotaLockWarned = false;
 
   constructor(
     @InjectRepository(TaskExecution)
@@ -135,12 +163,34 @@ export class ArtifactsService {
     return path.join(base, name);
   }
 
-  /** 目录内文件数上限预检（上传前）。 */
-  private assertWithinCountCap(execId: string): void {
+  /**
+   * 目录内文件数上限预检；excludeName = 重传同名不占新名额。
+   *
+   * P2（本轮）：`.name.tmp-*` 临时文件不计入配额。正式产物名由
+   * `SAFE_ARTIFACT_NAME_RE` 约束必须以字母/数字开头，永远不可能带前导点，
+   * 故这类条目只可能是未完成上传的 tmp（详见 ARTIFACT_TMP_NAME_RE 注释）。
+   * 同一判据同时用于锁外快速预检和锁内权威检查——快速预检只是省掉「目录已满
+   * 还白写 100MB tmp」的浪费，**最终判据永远是持锁后的这一次**。
+   *
+   * P3（Round 255）：新增 `failClosed`（默认 false = 锁外快速预检的 best-effort
+   * 语义）。锁内权威检查传 true：`readdirSync` 的非 `BadRequestException`
+   * 异常（EACCES/EPERM/EIO 等权限/IO 故障）必须原样抛出（→ 500），不能让配额
+   * 保护静默失效（旧实现一律吞掉后照常 rename）。业务上的满额拒绝仍是
+   * `BadRequestException`（AppError 按状态码挂到该原型），两种模式都照常抛。
+   */
+  private assertWithinCountCap(
+    execId: string,
+    excludeName?: string,
+    failClosed = false,
+  ): void {
     const dir = path.join(getArtifactRootDir(), execId);
     try {
       if (fs.existsSync(dir)) {
-        const n = fs.readdirSync(dir).length;
+        const n = fs
+          .readdirSync(dir)
+          .filter(
+            (entry) => entry !== excludeName && !isArtifactTmpName(entry),
+          ).length;
         if (n >= MAX_ARTIFACT_COUNT) {
           throw new AppError(ErrorCode.ARTIFACT_COUNT_LIMIT_REACHED, {
             max: MAX_ARTIFACT_COUNT,
@@ -149,16 +199,107 @@ export class ArtifactsService {
       }
     } catch (err) {
       if (err instanceof BadRequestException) throw err;
-      // readdir 失败（竞态删除等）——不阻断，落盘阶段自然处理。
+      // 锁外快速预检（failClosed=false）：readdir 失败（竞态删除等）不阻断，
+      // 落盘阶段自然处理——这里只是省流量的优化，不是配额判据。
+      // 锁内权威检查（failClosed=true）：权限/IO 故障下宁可 500 也不能放行，
+      // 否则「配额保护」在故障期间静默退化为无保护。原样抛出，保留 errno/code。
+      if (failClosed) throw err;
     }
   }
 
   /**
    * 落盘一个产物文件（buffer 已在内存，multer memoryStorage 已限 100MB）。
-   * 若提供 declaredSha256 且与实际不符 → BadRequest（完整性核对，防清单/文件错配）。
-   * 原子写：先写 `<name>.tmp-<rand>` 再 rename。返回清单条目 {name,size,sha256}。
+   *
+   * 锁范围（P2 运营风险：降低上传对 DB 连接池的占用）：
+   *  - **锁外**：路径/大小/sha 校验、mkdir、writeFile(tmp)，以及一次只读快速预检；
+   *  - **锁内**（进程内锁 → PG advisory lock）：只做权威的 assertWithinCountCap +
+   *    rename(tmp, full)。
+   * rename 是元数据操作，advisory lock 独占池连接的时间从「一次最多 100MB 的
+   * 写盘」降为「一次 readdir + 一次 rename」，高并发上传不再长期挤占普通 API 的
+   * DB 连接池。
+   *
+   * 并发语义不变：同一 execId 的「读目录 → 发布」仍被两层锁严格串行，后到者的
+   * 权威预检必然看见先到者已 rename 的文件；重传同名计数时排除自身（manifest
+   * key 不变，不占新名额）。
    */
   async saveArtifact(
+    execId: string,
+    name: string,
+    buf: Buffer,
+    declaredSha256?: string,
+  ): Promise<ExecutionArtifact> {
+    return this.writeArtifact(execId, name, buf, declaredSha256);
+  }
+
+  /**
+   * P2-2：跨实例互斥「权威计数预检 + rename」。
+   *
+   * 复用 SystemConfigService 的 `withAdvisoryLock`（PG 会话级
+   * `pg_advisory_lock`，key 经 FNV 哈希；拿锁失败 fail-closed，绝不退化成
+   * 无锁 RMW）。key = `artifacts.upload.<execId>`：只按 execId 分域，不同执行
+   * 的上传互不排队；同一执行无论落在哪个副本都争同一把锁。
+   *
+   * 为什么锁内只剩「readdir + rename」：配额判据是「目录内文件数」，只有
+   * 「读目录 → 发布」原子段互斥才能让后到者的 readdir 看见先到者已 rename 的
+   * 文件；而 tmp 写入（可能 100MB）与这判据无关，放到锁外可以避免写盘期间
+   * 独占 1 条 PG 池连接。锁内回调只做一次 readdirSync + 一次 rename，不使用
+   * `read` 读面。
+   *
+   * 连接成本：`withAdvisoryLock` 每次独占 1 条池连接直到回调结束（见该方法
+   * 注释），改造后按「并发上传数 × rename 时长」占用连接，而非 × 写盘时长；
+   * 执行器侧单次回调的上传并发上限为 4（ARTIFACT_UPLOAD_CONCURRENCY），不同
+   * execId 之间不互相阻塞。
+   *
+   * 降级边界：只有 **app.nodeEnv === "test"**（或测试替身未提供该配置）的构造
+   * 替身（只有 `findOne`、没有 `withAdvisoryLock`）允许退化为仅进程内锁——否则
+   * 会把「跨实例配额锁没接上」静默降级成单机锁，多副本下重新出现 21 个产物。
+   * 生产/开发环境缺该方法一律 fail-closed（500），并在首次命中时 error 一次，
+   * 避免 DI 换实现后保护静默消失。生产 Nest 注入的真实 provider 恒有该方法
+   * （ArtifactsModule 引入 SystemConfigModule）。
+   */
+  private async withUploadQuotaLock<T>(
+    execId: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const locker = this.systemConfigService as
+      | { withAdvisoryLock?: SystemConfigService["withAdvisoryLock"] }
+      | null
+      | undefined;
+    if (typeof locker?.withAdvisoryLock !== "function") {
+      const nodeEnv = this.configService.get<string>("app.nodeEnv");
+      // 单测替身常只实现 get(...) => undefined；此时按测试态处理（显式注入的
+      // ConfigService 缺失值不可能是生产装配——生产 configuration.ts 必有默认值）。
+      if (nodeEnv !== undefined && nodeEnv !== "test") {
+        if (!this.missingQuotaLockWarned) {
+          this.missingQuotaLockWarned = true;
+          this.logger.error(
+            "ArtifactsService: SystemConfigService.withAdvisoryLock unavailable — refusing artifact writes (cross-instance quota lock is required outside tests)",
+          );
+        }
+        throw new Error(
+          "产物服务缺少跨实例配额锁（SystemConfigService.withAdvisoryLock 未装配），已拒绝在无锁状态下落盘产物",
+        );
+      }
+      return run();
+    }
+    return locker.withAdvisoryLock(artifactUploadLockKey(execId), () => run());
+  }
+
+  /**
+   * 若提供 declaredSha256 且与实际不符 → BadRequest。
+   *
+   * 执行顺序（P2 运营风险：昂贵写盘移出跨实例锁）：
+   *  1. **锁外**：路径/大小/sha 校验、只读快速预检、mkdir、writeFile(tmp)；
+   *  2. **锁内**（进程内锁 → advisory lock）：权威 assertWithinCountCap
+   *     （failClosed=true：非 BadRequest 的 readdir 异常原样抛出）+ rename(tmp, full)
+   *     （原子发布）；
+   *  3. 失败清理：任意失败 unlink(tmp)；rename 成功后失败 unlink(full)。
+   *
+   * 快速预检只是「目录已满时别白写 100MB tmp」的优化，**不能作为最终判据**：
+   * 它不在锁内，两个副本可能同时看到 19；真正的配额决定永远是持锁后的第二次
+   * assertWithinCountCap（此时先到者已 rename，后到者必然看到 20）。
+   */
+  private async writeArtifact(
     execId: string,
     name: string,
     buf: Buffer,
@@ -168,12 +309,15 @@ export class ArtifactsService {
     if (buf.length > MAX_ARTIFACT_SIZE_BYTES) {
       throw new AppError(ErrorCode.ARTIFACT_TOO_LARGE);
     }
-    this.assertWithinCountCap(execId);
 
     const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     if (declaredSha256 && declaredSha256.toLowerCase() !== sha256) {
       throw new AppError(ErrorCode.ARTIFACT_SHA256_MISMATCH);
     }
+
+    // 锁外只读快速预检（best-effort，failClosed 默认 false）：满额时提前拒绝，
+    // 避免白写整个 tmp；readdir 的偶发失败不阻断（真正的判据在锁内）。
+    this.assertWithinCountCap(execId, name);
 
     const dir = path.dirname(full);
     await fs.promises.mkdir(dir, { recursive: true });
@@ -185,12 +329,24 @@ export class ArtifactsService {
     // 更要命的是发布后的登记失败时，已 publish 的文件没有任何 DB 行指向它——
     // 保留期清理只扫有行的目录，扫不到这个孤儿。三条路径统一收干净再抛原始
     // 异常（对齐 ai-media/sop-media.save 与 external-agent-bypass.atomicWrite）。
+    // 另：崩溃/挂死遗留的 tmp 由 ArtifactsRetentionService 每日按 mtime 清理。
     let published = false;
     try {
+      // 昂贵写盘在锁外：此时尚未申请 advisory lock，不占用任何 PG 池连接。
       await fs.promises.writeFile(tmp, buf);
-      // 原子发布：下载端只可能看到完整文件
-      await fs.promises.rename(tmp, full);
-      published = true;
+
+      await this.uploadLock.runExclusive(execId, () =>
+        this.withUploadQuotaLock(execId, async () => {
+          // 锁内只做两件事：权威判据 + 原子发布。
+          // 权威判据：持锁后重新读目录，必须看见先到者已 rename 的文件。
+          // P3：failClosed=true——权限/IO 故障必须 500（原样抛出），不能把
+          // 「读不到目录」当成「目录没满」放行。
+          this.assertWithinCountCap(execId, name, true);
+          // 原子发布：下载端只可能看到完整文件
+          await fs.promises.rename(tmp, full);
+          published = true;
+        }),
+      );
 
       this.logger.log(
         `FEAT-05: stored artifact ${execId}/${name} (${buf.length} bytes, sha256=${sha256.slice(0, 12)}…)`,
@@ -214,20 +370,14 @@ export class ArtifactsService {
     }
   }
 
-  /** 流式计算文件 sha256（不整文件入内存）。 */
-  private hashFile(full: string): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const hash = crypto.createHash("sha256");
-      const input = fs.createReadStream(full);
-      input.on("error", reject);
-      input.on("data", (chunk) => hash.update(chunk));
-      input.on("end", () => resolve(hash.digest("hex")));
-    });
-  }
-
   /** 打开产物用于流式下载。缺文件 → NotFound。
    *  E-P2-P6：同时计算实际字节 sha256 返回，由下载路由写入 X-SHA256 响应头，
-   *  供安装/消费侧解压前做完整性核对。 */
+   *  供安装/消费侧解压前做完整性核对。
+   *
+   *  P2-2：整段改为**单次 open(fd)** 快照（见 artifact-open-snapshot.ts）——
+   *  旧实现按路径 existsSync → statSync → hashFile → createReadStream 访问四次，
+   *  期间被 rename 覆盖时 size/hash/流可能来自不同版本。现在三者同源于一个 fd，
+   *  Content-Length 与 X-SHA256 描述的必然就是客户端收到的那份字节。 */
   async openArtifact(
     execId: string,
     name: string,
@@ -238,16 +388,13 @@ export class ArtifactsService {
     sha256: string;
   }> {
     const full = this.resolveArtifactPath(execId, name);
-    if (!fs.existsSync(full)) {
-      throw new AppError(ErrorCode.ARTIFACT_NOT_FOUND);
-    }
-    const fileSize = fs.statSync(full).size;
     const ext = path.extname(name).toLowerCase();
-    const sha256 = await this.hashFile(full);
-    // P1-2（ARCH-008）：existsSync/statSync 之后、流 open 之前文件被删的竞态下，
-    // ENOENT 降级为该次下载失败（warn + destroy），不再无监听 error 冒泡。
+    const { stream, fileSize, sha256 } = await openArtifactSnapshot(
+      full,
+      this.logger,
+    );
     return {
-      stream: createResponseReadStream(full, this.logger),
+      stream,
       fileSize,
       contentType: CONTENT_TYPE_BY_EXT[ext] ?? "application/octet-stream",
       sha256,
@@ -330,10 +477,15 @@ export class ArtifactsService {
     return exec.artifacts ?? [];
   }
 
-  private isAdminViewer(viewer?: ArtifactViewer): boolean {
-    return (
-      !!viewer && (viewer.isAdmin === true || viewer.role === UserRole.ADMIN)
-    );
+  private isAdminViewer(viewer?: ArtifactReadViewer): boolean {
+    if (!viewer || !("role" in viewer)) return false;
+    return viewer.isAdmin === true || viewer.role === UserRole.ADMIN;
+  }
+
+  /** AUTH-03/P2-3：JWT 主体看 id，API Key 主体只有 userId；皆无 = 无主体。 */
+  private viewerUserId(viewer: ArtifactReadViewer): number | undefined {
+    const principal = viewer as { id?: number; userId?: number };
+    return principal.id ?? principal.userId;
   }
 
   /** 复用既有 ProjectAccessService.hasProjectRole，不在产物模块复制角色判据。 */
@@ -414,10 +566,12 @@ export class ArtifactsService {
    * GCO §5：按 execId 反查执行行的 taskId → tasks.ownerUserId/projectId，
    * 与 listArtifactRows 同口径校验。无主任务恒 403；ADMIN 与旧的无主体进程内
    * 调用保持全量（controller 三个读端点恒传已认证主体）。
+   * P2-3：主体按 `viewer.id ?? viewer.userId` 归一（API Key 只有 userId）；
+   * 两者皆缺即 fail-closed（403），不再把 undefined 交给 TypeORM 换成 500。
    */
   async assertArtifactReadable(
     execId: string,
-    viewer?: ArtifactViewer,
+    viewer?: ArtifactReadViewer,
   ): Promise<TaskExecution> {
     if (!isUUID(execId)) {
       throw new AppError(ErrorCode.ARTIFACT_EXECUTION_ID_INVALID);
@@ -425,6 +579,9 @@ export class ArtifactsService {
     const exec = await this.execRepo.findOne({ where: { id: execId } });
     if (!exec) throw new AppError(ErrorCode.TASK_EXECUTION_NOT_FOUND);
     if (!viewer || this.isAdminViewer(viewer)) return exec;
+
+    const viewerId = this.viewerUserId(viewer);
+    if (viewerId == null) throw new AppError(ErrorCode.TASK_NOT_OWNER);
 
     const manager = this.execRepo.manager;
     if (!manager || !exec.taskId) throw new AppError(ErrorCode.TASK_NOT_OWNER);
@@ -436,11 +593,11 @@ export class ArtifactsService {
     if (!task || task.ownerUserId == null) {
       throw new AppError(ErrorCode.TASK_NOT_OWNER);
     }
-    if (task.ownerUserId === viewer.id) return exec;
+    if (task.ownerUserId === viewerId) return exec;
     if (
       task.projectId &&
       (await this.projectAccessOf(manager).hasProjectRole(
-        viewer.id,
+        viewerId,
         task.projectId,
         "editor",
       ))

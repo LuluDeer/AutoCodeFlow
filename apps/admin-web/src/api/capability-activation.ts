@@ -27,7 +27,9 @@ export type PriceReason =
   | 'NO_TOKEN_SAMPLE'
   | 'PRICE_MISSING'
   | 'INVALID_TOKEN_COUNT'
-  | 'INVALID_PRICE';
+  | 'INVALID_PRICE'
+  // R261：行级金额归因未实现，amount 恒 null、金额硬闸跳过（不是「未超限」）。
+  | 'NO_PROJECT_ATTRIBUTION';
 
 export interface ActivationStatsDualBasis {
   basis: string;

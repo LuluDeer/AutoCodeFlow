@@ -6,6 +6,7 @@ import {
   ClusterOutlined,
   DashboardOutlined,
   DatabaseOutlined,
+  DesktopOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
   HistoryOutlined,
@@ -46,6 +47,7 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/executions': <HistoryOutlined />,
   '/inbox': <MailOutlined />,
   '/executors': <ClusterOutlined />,
+  '/nodes': <DesktopOutlined />,
   '/executor-packages': <DatabaseOutlined />,
   '/applications': <AppstoreOutlined />,
   '/registry': <DatabaseOutlined />,
@@ -58,6 +60,7 @@ const ROUTE_ICON: Readonly<Record<string, ReactNode>> = {
   '/settings': <SettingOutlined />,
   '/sops': <FileTextOutlined />,
   '/agent-sessions': <RobotOutlined />,
+  '/agent-grants': <SafetyCertificateOutlined />,
   '/workbench': <AppstoreOutlined />,
 };
 

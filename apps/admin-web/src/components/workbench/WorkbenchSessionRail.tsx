@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import type { ComposerCadence, WorkbenchSessionListItem } from '../../pages/workbench/types-public';
 import { sessionFallbackTitle, statusTone } from '../../pages/workbench/format';
 import { formatDateTime, formatRelativeTime } from '../../utils/timeFormat';
+import WorkbenchEmployeeSection, { type WorkbenchEmployeeSectionProps } from './WorkbenchEmployeeSection';
 // 状态文案只此一份（statusLabel.ts 的 sessionStatusLabel 是事实标准）。
 // C-12 D1：这里原先有一份私有副本，漂移出两处差异 —— ① 它独有 waiting_approval
 // 分支（已补回模块）；② 未知状态兜底直接回显英文原值 status（现统一为
@@ -47,7 +48,7 @@ const STARTERS: Starter[] = [
 
 const STATUS_FILTERS = ['all', 'running', 'waiting_input', 'succeeded', 'failed'] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
-const KIND_FILTERS = ['all', 'chat', 'sop_authoring', 'plan'] as const;
+const KIND_FILTERS = ['all', 'chat', 'sop_authoring', 'plan', 'employee_chat'] as const;
 type KindFilter = (typeof KIND_FILTERS)[number];
 
 function kindLabel(t: (k: string) => string, kind: string): string {
@@ -55,6 +56,7 @@ function kindLabel(t: (k: string) => string, kind: string): string {
     case 'chat': return t('workbench.kind.chat');
     case 'sop_authoring': return t('workbench.kind.sop');
     case 'plan': return t('workbench.kind.plan');
+    case 'employee_chat': return t('workbench.kind.employee');
     default: return kind;
   }
 }
@@ -72,11 +74,29 @@ export interface WorkbenchSessionRailProps {
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
+  /** 我的可用员工分区（员工工位 v1）；空列表时整块不渲染。 */
+  employees?: WorkbenchEmployeeSectionProps['employees'];
+  activeEmployeeId?: string | null;
+  onSelectEmployee?: WorkbenchEmployeeSectionProps['onSelect'];
+  /** 当前草稿员工的历史会话（三态）；纯转发到员工分区，不在此持状态。 */
+  historySessions?: WorkbenchEmployeeSectionProps['historySessions'];
+  historyState?: WorkbenchEmployeeSectionProps['historyState'];
+  onRetryHistory?: WorkbenchEmployeeSectionProps['onRetryHistory'];
+  onRestoreSession?: WorkbenchEmployeeSectionProps['onRestoreSession'];
+  /** 打开当前员工的「私人记忆」抽屉（员工记忆中心 v1）。 */
+  onOpenMemory?: WorkbenchEmployeeSectionProps['onOpenMemory'];
+  /** 打开「发现员工」抽屉（员工授权申请 v1）；纯透传，不在此持状态。 */
+  onOpenDiscover?: WorkbenchEmployeeSectionProps['onOpenDiscover'];
+  /** R353：员工收藏切换后的页面级刷新通知；纯透传，不在此持状态。 */
+  onToggleFavorite?: WorkbenchEmployeeSectionProps['onToggleFavorite'];
 }
 
 export default function WorkbenchSessionRail({
   sessions, state, error, activeId, onNew, onStarter, onRestore, onReload,
   total = 0, hasMore = false, loadingMore = false, onLoadMore,
+  employees = [], activeEmployeeId = null, onSelectEmployee,
+  historySessions = [], historyState = 'loading', onRetryHistory, onRestoreSession,
+  onOpenMemory, onOpenDiscover, onToggleFavorite,
 }: WorkbenchSessionRailProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -230,6 +250,18 @@ export default function WorkbenchSessionRail({
             </div>
           ) : null}
         </div>
+        <WorkbenchEmployeeSection
+          employees={employees}
+          activeEmployeeId={activeEmployeeId}
+          onSelect={onSelectEmployee ?? (() => {})}
+          historySessions={historySessions}
+          historyState={historyState}
+          onRetryHistory={onRetryHistory ?? (() => {})}
+          onRestoreSession={onRestoreSession ?? (() => {})}
+          onOpenMemory={onOpenMemory}
+          onOpenDiscover={onOpenDiscover}
+          onToggleFavorite={onToggleFavorite}
+        />
         {error ? (
           <div className="cxwb-rail-error">
             <span>{error}</span>
@@ -270,7 +302,7 @@ export default function WorkbenchSessionRail({
           </div>
         ) : (
           <>
-            {startersOpen ? (
+            {startersOpen && !activeEmployeeId ? (
               <div className="cxwb-starters">
                 <div className="cxwb-group-label">
                   <span>{t('workbench.starter.title')}</span>

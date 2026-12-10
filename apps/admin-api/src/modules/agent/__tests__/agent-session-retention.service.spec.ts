@@ -294,12 +294,38 @@ describe("AgentSessionRetentionService · cron 门禁与容错（B-10）", () =>
     const where = q.find((c) => c.sql.includes("sessionId IN (:...ids)"))!;
     expect(where.params.ids).toEqual(["s-done"]); // 非终态会话的审批单不动
     const status = q.find((c) => c.sql.includes("status IN (:...statuses)"))!;
-    expect(status.params.statuses).toEqual(["granted", "consumed", "denied"]);
+    expect(status.params.statuses).toEqual([
+      "granted",
+      "consumed",
+      "denied",
+      "expired",
+      "revoked",
+    ]);
     expect(status.params.statuses).not.toContain("pending");
     const cutoff = q.find((c) => c.sql.includes("createdAt < :cutoff"))!;
     expect((cutoff.params.cutoff as Date).getTime()).toBe(
       NOW.getTime() - AGENT_APPROVAL_RETENTION_DEFAULT_DAYS * DAY,
     );
+  });
+
+  it("expired 也是已处置状态：TTL 超时的审批单必须进清理谓词（否则永久残留）", async () => {
+    const h = harness({
+      sessions: [{ id: "s-done", status: "failed" }],
+    });
+    await h.svc.cleanupExpiredRows(NOW);
+    const status = h.approvalQb.calls.find((c) =>
+      c.sql.includes("status IN (:...statuses)"),
+    )!;
+    // expired = 维护扫描给出的系统结论（无人处置），不是待办工作项；
+    // 与 granted/consumed/denied 一样已经终局，必须按保留期清理。
+    // revoked（R298-A）是管理员撤销的会话级授权终态，同样进清理谓词。
+    expect(status.params.statuses).toEqual([
+      "granted",
+      "consumed",
+      "denied",
+      "expired",
+      "revoked",
+    ]);
   });
 
   it("审批单保留期可被 AGENT_APPROVAL_RETENTION_DAYS 覆盖（非法值回落默认）", async () => {

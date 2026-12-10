@@ -1,0 +1,390 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Button, Card, Empty, Pagination, Select, Space, Spin, Table, Tag, Typography } from 'antd';
+import type { TableProps } from 'antd';
+import { DeleteOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+import { nodesApi, type NodeItem, type NodeStatus } from '../api/nodes';
+import { showApiError } from '../utils/error';
+import { message } from '../utils/toast';
+import { Modal as confirmModal } from '../utils/modal';
+import { formatDateTime } from '../utils/timeFormat';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { useRaceGuard } from '../utils/raceGuard';
+import PageHeader from '../components/PageHeader';
+import StateError from '../components/StateError';
+import '../i18n';
+import '../styles/resource-pages-v5.css';
+
+const { Text } = Typography;
+
+/** 客户端分页大小（GET /nodes 返回全量数组；设备级规模，20 行/页可读性最佳）。 */
+const NODES_PAGE_SIZE = 20;
+
+/** 状态 → Tag 语义色：online 绿 / offline 金 / orphaned 橙 / revoked 红。 */
+const STATUS_TONE: Readonly<Record<NodeStatus, string>> = {
+  online: 'green',
+  offline: 'gold',
+  orphaned: 'orange',
+  revoked: 'red',
+};
+
+/** 状态筛选下拉的全部取值（顺序与状态机生命周期一致）。 */
+const STATUS_OPTIONS: readonly NodeStatus[] = ['online', 'offline', 'orphaned', 'revoked'];
+
+function renderStatusTag(t: TFunction, status: NodeStatus): ReactNode {
+  return <Tag color={STATUS_TONE[status]}>{t(`nodes.status.${status}`)}</Tag>;
+}
+
+/** 可空文本统一占位：「—」而非空白；copyable 用于指纹/执行器 ID 等长标识。 */
+function optionalText(value: string | number | null | undefined, copyable = false): ReactNode {
+  if (value === null || value === undefined || value === '') {
+    return <Text type="secondary">—</Text>;
+  }
+  const text = String(value);
+  return copyable ? (
+    <Text copyable={{ text }} ellipsis={{ tooltip: text }} style={{ maxWidth: 220 }}>
+      {text}
+    </Text>
+  ) : (
+    <Text>{text}</Text>
+  );
+}
+
+/** 表格列定义（纯构建函数，避免列数组撑大页面主函数体）。 */
+function buildColumns(
+  t: TFunction,
+  actionButtons: (node: NodeItem, block?: boolean) => ReactNode,
+): TableProps<NodeItem>['columns'] {
+  return [
+    {
+      title: t('nodes.col.status'),
+      dataIndex: 'status',
+      key: 'status',
+      width: 100,
+      render: (value: NodeStatus) => renderStatusTag(t, value),
+    },
+    {
+      title: t('nodes.col.deviceFingerprint'),
+      dataIndex: 'deviceFingerprint',
+      key: 'deviceFingerprint',
+      width: 220,
+      render: (value: string) => optionalText(value, true),
+    },
+    {
+      title: t('nodes.col.capabilityProfile'),
+      dataIndex: 'capabilityProfile',
+      key: 'capabilityProfile',
+      width: 110,
+      render: (value: NodeItem['capabilityProfile']) => <Tag>{t(`nodes.profile.${value}`)}</Tag>,
+    },
+    {
+      title: t('nodes.col.ownerUserId'),
+      dataIndex: 'ownerUserId',
+      key: 'ownerUserId',
+      width: 100,
+      render: (value: number | null | undefined) => optionalText(value),
+    },
+    {
+      title: t('nodes.col.lastHeartbeatAt'),
+      dataIndex: 'lastHeartbeatAt',
+      key: 'lastHeartbeatAt',
+      width: 170,
+      render: (value: string | null | undefined) =>
+        value ? formatDateTime(value) : <Text type="secondary">—</Text>,
+    },
+    {
+      title: t('nodes.col.clientVersion'),
+      dataIndex: 'clientVersion',
+      key: 'clientVersion',
+      width: 120,
+      render: (value: string | null | undefined) => optionalText(value),
+    },
+    {
+      title: t('nodes.col.executorId'),
+      dataIndex: 'executorId',
+      key: 'executorId',
+      width: 180,
+      render: (value: string | null | undefined) => optionalText(value, true),
+    },
+    {
+      title: t('nodes.col.actions'),
+      key: 'actions',
+      width: 140,
+      render: (_: unknown, node: NodeItem) => actionButtons(node),
+    },
+  ];
+}
+
+interface NodeManagementPageProps {
+  /** 测试注入点：默认走真实 nodesApi。 */
+  api?: typeof nodesApi;
+}
+
+/**
+ * `/nodes` 节点管理页（ADMIN-only）。
+ *
+ * 数据面：`GET /nodes` 返回全量数组（服务端 createdAt DESC），页面侧做状态筛选 +
+ * 客户端分页。状态机动作严格按后端条件写口径展示入口：
+ *   - `online/offline` 行 → 「标记 orphaned」（停止派发新任务，记录保留）；
+ *   - `orphaned` 行 → 「吊销」（revoked 不可恢复）；
+ *   - `revoked` 行无动作。
+ * 两类动作都走主题化 `utils/modal` 二次确认 + `okButtonProps.danger`。
+ *
+ * 移动端（≤768px）表格结构级降级为卡片列表（同 EmployeeGrantsPanel 口径）。
+ */
+export default function NodeManagementPage({ api = nodesApi }: NodeManagementPageProps) {
+  const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const raceGuard = useRaceGuard();
+
+  const [nodes, setNodes] = useState<NodeItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [statusFilter, setStatusFilter] = useState<NodeStatus | undefined>(undefined);
+  const [page, setPage] = useState(1);
+  const [actingId, setActingId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const seq = raceGuard.next();
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const rows = await api.list();
+      if (!raceGuard.isLatest(seq)) return;
+      setNodes(rows ?? []);
+    } catch (err: unknown) {
+      if (!raceGuard.isLatest(seq)) return;
+      setLoadError(err);
+    } finally {
+      if (raceGuard.isLatest(seq)) setLoading(false);
+    }
+  }, [api, raceGuard]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // 筛选变化回到第 1 页，避免停留在只有旧数据时才存在的页码。
+  useEffect(() => {
+    setPage(1);
+  }, [statusFilter]);
+
+  const filteredNodes = useMemo(
+    () => (statusFilter ? nodes.filter((node) => node.status === statusFilter) : nodes),
+    [nodes, statusFilter],
+  );
+
+  const pagedNodes = useMemo(() => {
+    const start = (page - 1) * NODES_PAGE_SIZE;
+    return filteredNodes.slice(start, start + NODES_PAGE_SIZE);
+  }, [filteredNodes, page]);
+
+  const runOrphan = async (node: NodeItem) => {
+    setActingId(node.id);
+    try {
+      await api.markOrphaned(node.id);
+      message.success(t('nodes.orphanDone'));
+      await load();
+    } catch (err: unknown) {
+      showApiError(err, t('nodes.orphanFail'));
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const runRevoke = async (node: NodeItem) => {
+    setActingId(node.id);
+    try {
+      await api.revoke(node.id);
+      message.success(t('nodes.revokeDone'));
+      await load();
+    } catch (err: unknown) {
+      showApiError(err, t('nodes.revokeFail'));
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const confirmOrphan = (node: NodeItem) => {
+    confirmModal.confirm({
+      title: t('nodes.orphanConfirmTitle'),
+      content: t('nodes.orphanConfirmDesc'),
+      okText: t('nodes.orphanOk'),
+      okButtonProps: { danger: true },
+      cancelText: t('nodes.orphanCancel'),
+      onOk: () => runOrphan(node),
+    });
+  };
+
+  const confirmRevoke = (node: NodeItem) => {
+    confirmModal.confirm({
+      title: t('nodes.revokeConfirmTitle'),
+      content: t('nodes.revokeConfirmDesc'),
+      okText: t('nodes.revokeOk'),
+      okButtonProps: { danger: true },
+      cancelText: t('nodes.revokeCancel'),
+      onOk: () => runRevoke(node),
+    });
+  };
+
+  const actionButtons = (node: NodeItem, block = false) => {
+    if (node.status === 'online' || node.status === 'offline') {
+      return (
+        <Button
+          type="link"
+          size="small"
+          danger
+          block={block}
+          icon={<StopOutlined />}
+          loading={actingId === node.id}
+          onClick={() => confirmOrphan(node)}
+        >
+          {t('nodes.orphan')}
+        </Button>
+      );
+    }
+    if (node.status === 'orphaned') {
+      return (
+        <Button
+          type="link"
+          size="small"
+          danger
+          block={block}
+          icon={<DeleteOutlined />}
+          loading={actingId === node.id}
+          onClick={() => confirmRevoke(node)}
+        >
+          {t('nodes.revoke')}
+        </Button>
+      );
+    }
+    return null;
+  };
+
+  const columns = buildColumns(t, actionButtons);
+
+  const renderMobileCards = () => {
+    if (loading) {
+      return (
+        <div style={{ textAlign: 'center', padding: 24 }}>
+          <Spin />
+        </div>
+      );
+    }
+    if (pagedNodes.length === 0) {
+      return <Empty description={t('nodes.empty')} />;
+    }
+    return (
+      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+        {pagedNodes.map((node) => (
+          <Card
+            key={node.id}
+            size="small"
+            data-testid="nodes-mobile-card"
+            title={
+              <Space wrap>
+                {renderStatusTag(t, node.status)}
+                {optionalText(node.deviceFingerprint, true)}
+              </Space>
+            }
+          >
+            <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+              <div>
+                <Text type="secondary">{`${t('nodes.col.capabilityProfile')}: `}</Text>
+                <Tag>{t(`nodes.profile.${node.capabilityProfile}`)}</Tag>
+              </div>
+              <div>
+                <Text type="secondary">{`${t('nodes.col.ownerUserId')}: `}</Text>
+                {optionalText(node.ownerUserId)}
+              </div>
+              <div>
+                <Text type="secondary">{`${t('nodes.col.lastHeartbeatAt')}: `}</Text>
+                {node.lastHeartbeatAt ? formatDateTime(node.lastHeartbeatAt) : <Text type="secondary">—</Text>}
+              </div>
+              <div>
+                <Text type="secondary">{`${t('nodes.col.clientVersion')}: `}</Text>
+                {optionalText(node.clientVersion)}
+              </div>
+              <div>
+                <Text type="secondary">{`${t('nodes.col.executorId')}: `}</Text>
+                {optionalText(node.executorId, true)}
+              </div>
+              {actionButtons(node, true)}
+            </Space>
+          </Card>
+        ))}
+      </Space>
+    );
+  };
+
+  return (
+    <div className="cx-page cx-res-page">
+      <PageHeader
+        title={t('nodes.title')}
+        description={t('nodes.description')}
+        extra={
+          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+            {t('nodes.refresh')}
+          </Button>
+        }
+      />
+
+      <Card variant="borderless">
+        <Space style={{ marginBottom: 12 }} wrap>
+          <Select<NodeStatus>
+            allowClear
+            aria-label={t('nodes.filter.status')}
+            placeholder={t('nodes.filter.status')}
+            style={{ width: 180 }}
+            value={statusFilter}
+            onChange={(value) => setStatusFilter(value)}
+            options={STATUS_OPTIONS.map((status) => ({
+              value: status,
+              label: t(`nodes.status.${status}`),
+            }))}
+          />
+          <Text type="secondary">{t('nodes.total', { total: filteredNodes.length })}</Text>
+        </Space>
+
+        {loadError !== null && (
+          <StateError
+            error={loadError}
+            title={t('nodes.loadFail')}
+            onRetry={() => void load()}
+            style={{ marginBottom: 16 }}
+          />
+        )}
+
+        {loadError === null &&
+          (isMobile ? (
+            renderMobileCards()
+          ) : (
+            <Table<NodeItem>
+              rowKey="id"
+              data-testid="nodes-table"
+              size="middle"
+              dataSource={pagedNodes}
+              columns={columns}
+              loading={loading}
+              pagination={false}
+              scroll={{ x: 1150 }}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('nodes.empty')} /> }}
+            />
+          ))}
+
+        {loadError === null && filteredNodes.length > 0 && (
+          <Pagination
+            style={{ marginTop: 16, textAlign: 'right' }}
+            current={page}
+            pageSize={NODES_PAGE_SIZE}
+            total={filteredNodes.length}
+            showSizeChanger={false}
+            onChange={(nextPage) => setPage(nextPage)}
+          />
+        )}
+      </Card>
+    </div>
+  );
+}

@@ -925,3 +925,127 @@ describe('P1-1 /token 409 conflict backoff + health exposure', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// R259（executor-node token 刷新取消切片）：等待 token 刷新的调用方可以被
+// 自己的 AbortSignal 取消，但**不取消共享 refreshInFlight**。
+//
+// 复现：/token 请求挂起（最长约 60s）时停机 abort —— 等待方必须立即 reject，
+// 不能等底层请求返回；底层刷新仍要完成，供心跳/回调/admin-client 等其它
+// 调用者复用同一 promise 与同一 token。
+// ---------------------------------------------------------------------------
+describe('R259 token 刷新等待可取消（不取消共享 refresh）', () => {
+  async function freshAuth() {
+    jest.resetModules();
+    const axiosDefault = ((await import('axios')) as any).default;
+    const { getCurrentToken, forceTokenRefresh } = await import('./auth');
+    return { post: axiosDefault.post as jest.Mock, getCurrentToken, forceTokenRefresh };
+  }
+
+  async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+    const start = Date.now();
+    while (!predicate()) {
+      if (Date.now() - start > timeoutMs) throw new Error('waitFor timeout');
+      await new Promise((r) => setImmediate(r));
+    }
+  }
+
+  it('getCurrentToken(signal)：共享刷新挂起时 abort → 立即 AbortError；底层刷新继续且其它调用者复用同一 /token', async () => {
+    const { post, getCurrentToken } = await freshAuth();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    post.mockImplementation(async () => {
+      await held;
+      return { status: 201, data: { code: 201, message: 'ok', data: { token: 'shared-token' } } };
+    });
+
+    const controller = new AbortController();
+    const abortedWait = getCurrentToken(controller.signal);
+    await waitFor(() => post.mock.calls.length === 1);
+
+    const startedAt = Date.now();
+    controller.abort();
+    await expect(abortedWait).rejects.toMatchObject({ name: 'AbortError' });
+    // 挂起的 /token 从未返回，这一断言同时证明「没有等 60s」。
+    expect(Date.now() - startedAt).toBeLessThan(500);
+
+    // 共享刷新没有被取消：另一个无 signal 调用者加入同一个 in-flight，
+    // 不会额外发第二次 /token，并在底层完成后拿到同一 token。
+    const other = getCurrentToken();
+    await new Promise((r) => setImmediate(r));
+    expect(post).toHaveBeenCalledTimes(1);
+    release();
+    await expect(other).resolves.toBe('shared-token');
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborted 等待者不会提前清空 in-flight 门闩：底层完成后仍可再次强制刷新', async () => {
+    const { post, getCurrentToken, forceTokenRefresh } = await freshAuth();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    post.mockImplementation(async () => {
+      await held;
+      return { status: 201, data: { code: 201, message: 'ok', data: { token: 'first' } } };
+    });
+
+    const controller = new AbortController();
+    const abortedWait = getCurrentToken(controller.signal);
+    await waitFor(() => post.mock.calls.length === 1);
+    controller.abort();
+    await expect(abortedWait).rejects.toMatchObject({ name: 'AbortError' });
+
+    release();
+    // 底层刷新仍完成并写入 dynamicToken（其它调用者拿得到）。
+    await expect(getCurrentToken()).resolves.toBe('first');
+    // 门闩在底层 settle 后正常清除：强制刷新还能真实发第二次 /token。
+    post.mockResolvedValue({
+      status: 201,
+      data: { code: 201, message: 'ok', data: { token: 'second' } },
+    });
+    await expect(forceTokenRefresh()).resolves.toBe('second');
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it('forceTokenRefresh(signal)：刷新挂起时 abort → 立即 AbortError；底层刷新完成且其它调用者拿到 token', async () => {
+    const { post, getCurrentToken, forceTokenRefresh } = await freshAuth();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    post.mockImplementation(async () => {
+      await held;
+      return { status: 201, data: { code: 201, message: 'ok', data: { token: 'forced-token' } } };
+    });
+
+    const controller = new AbortController();
+    const abortedWait = forceTokenRefresh(controller.signal);
+    await waitFor(() => post.mock.calls.length === 1);
+
+    const startedAt = Date.now();
+    controller.abort();
+    await expect(abortedWait).rejects.toMatchObject({ name: 'AbortError' });
+    expect(Date.now() - startedAt).toBeLessThan(500);
+
+    const other = getCurrentToken();
+    await new Promise((r) => setImmediate(r));
+    expect(post).toHaveBeenCalledTimes(1);
+    release();
+    await expect(other).resolves.toBe('forced-token');
+  });
+
+  it('signal 已 abort：getCurrentToken / forceTokenRefresh 直接 AbortError，不发 /token', async () => {
+    const { post, getCurrentToken, forceTokenRefresh } = await freshAuth();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(getCurrentToken(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(forceTokenRefresh(controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
+});

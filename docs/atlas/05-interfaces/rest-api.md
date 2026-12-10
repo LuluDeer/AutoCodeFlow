@@ -1,8 +1,8 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-04 · 对应代码: apps/admin-api/src/modules/*（**41** 个 controller 文件，**35** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-10 · 对应代码: apps/admin-api/src/modules/*（**49** 个 controller 文件，**40** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
-> 本页是**地图**不是全量清单（全量 240 个操作 / 206 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 346 个操作 / 296 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -32,7 +32,7 @@
 
 ## Users / Projects / API Keys（RBAC 面）
 
-- `/users`：`POST`(ADMIN)、`GET` 列表(ADMIN)、`GET/PATCH /users/:id`、`DELETE /users/:id`(ADMIN)。
+- `/users`：`POST`(ADMIN)、`GET` 列表(ADMIN)、`GET/PATCH /users/:id`、`DELETE /users/:id`(ADMIN)、`POST /users/:id/offboard`(ADMIN，离职处理：停用账号 + 撤销员工授权 + personal 节点脱管 + 关闭在途线程，响应逐项计数)、`POST /users/import`(ADMIN，批量导入 ≤50 行 `username,email`；同批/库内重复 409 `USER_IMPORT_CONFLICT` 整批回滚；201 响应含一次性 16 位初始口令，`Cache-Control: no-store`)。
 - `/projects`：CRUD + `GET/POST /:id/members`、`PATCH/DELETE /:id/members/:userId`（写面 ADMIN/Owner）、`GET /projects/me/roles`。
 - `/api-keys`：`GET/POST`、`DELETE /:id`、`POST /:id/revoke`、`POST /:id/rotate`（轮换，ADMIN）、`PATCH /:id/limit`（spendLimit，ADMIN，仅 trigger scope）（JWT；API Key 限权访问见 [api-keys 模块](../01-apps/admin-api/modules/api-keys.md)）。
 
@@ -78,6 +78,80 @@
 - `/applications`：CRUD、`GET :id/versions·releases`、`POST :id/upgrade-all·sync-tasks·analyze·rollback/:deploymentId`（JWT）；`POST upload`（应用包 ≤200MB）；`POST webhook`（@Public，CI 机器回调，`ALERT_WEBHOOK_SECRET` 同族语义）。
 - `/app-deployments`：`GET` 列表/`:id`、`POST applications/:appId/deploy`、`POST :id/upgrade·stop`、`GET approvals/pending`、`POST :id/approval/approve·reject·cancel`（JWT；DEP-04 第二人审批，[审批流](../04-flows/approval-flow.md)）；`POST heartbeat`（@Public，部署实例心跳）。
 
+## Employees（数字员工，[employee 模块](../01-apps/admin-api/modules/employee.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET/POST | `/employees` | JWT / JWT+ADMIN | 列表（projectId/status 过滤 + 分页）/ 创建员工 |
+| GET/PATCH | `/employees/:id` | JWT / JWT+ADMIN | 详情（含当前版本快照）/ 更新（改名、岗位、头像） |
+| POST | `/employees/:id/archive` | JWT+ADMIN | 归档员工（归档后不可再创建/发布版本） |
+| GET/POST | `/employees/:id/versions` | JWT / JWT+ADMIN | 版本列表（版本号倒序）/ 创建草稿版本（version 自增 +1） |
+| GET/PATCH | `/employees/:id/versions/:vid` | JWT / JWT+ADMIN | 版本详情 / 更新草稿（仅 draft 可改） |
+| POST | `/employees/:id/versions/:vid/publish` | JWT+ADMIN | 发布版本（旧 published 置 deprecated；active grant 能力未被新版本覆盖时 409 `EMPLOYEE_GRANT_PUBLISH_BLOCKED`） |
+| GET/POST | `/employees/:id/grants` | JWT+ADMIN | 员工授权列表 / 创建授权（DB 触发器校验收窄子集，越岗 400 `EMPLOYEE_GRANT_INVALID`） |
+| POST | `/employees/:id/grants/:grantId/revoke` | JWT+ADMIN | 撤销授权（条件写，仅 active 可撤销；重复撤销 409） |
+| POST | `/employees/:id/grants/batch-revoke` | JWT+ADMIN | 批量撤销授权（≤200 用户；事务内先懒失效到期行、缺失 user 400 `VALIDATION_FAILED` 零写入；同批重提幂等跳过，响应 `{revoked,skipped,revokedGrantIds,skippedUserIds}`） |
+| GET | `/employees/:id/usage` | JWT+ADMIN | 员工使用情况（会话数 / 使用人数 / allow·ask·deny 决策分布 / 最近会话；`from`/`to` 窗口默认近 30 天、上限 366 天，越界 400 `VALIDATION_FAILED`；`limit` 默认 20 上限 50） |
+| GET | `/employees/:id/usage/export` | JWT+ADMIN | 使用情况 CSV 导出（窗口同上，`limit` 上限 10 000；截断走 `X-Result-Truncated`/`X-Result-Limit`；写审计 `employee.usage.export`） |
+| GET | `/employees/:id/triggers` | JWT+ADMIN | 员工定时计划（默认仅 `enabled=true`；`?includeDisabled=true` 返回全部含已停用行，按 `enabled DESC, nextRunAt ASC NULLS LAST, createdAt ASC`；字段 `id/kind/cronExpression/timezone/enabled/nextRunAt/lastRunAt`；无触发器 `[]`；员工不存在 404 `EMPLOYEE_NOT_FOUND`） |
+| POST | `/employees/:id/triggers/:triggerId/disable` | JWT+ADMIN | 停用定时计划（200；幂等，重复停用不写审计；不改 `lastRunAt`/`nextRunAt`；trigger 不属于该员工 404 `EMPLOYEE_TRIGGER_NOT_FOUND`；审计 `employee.trigger.disable`） |
+| POST | `/employees/:id/triggers/:triggerId/enable` | JWT+ADMIN | 启用定时计划（200；已启用幂等；从停用恢复时重算 `nextRunAt`，非法 cron 409 `EMPLOYEE_TRIGGER_INVALID_CRON` 零副作用；审计 `employee.trigger.enable`） |
+| POST | `/employees/:id/triggers/:triggerId/run-now` | JWT+ADMIN | 立即运行一次（201；返回 `{status:"ran"\|"skipped",sessionId?}`；不推进调度拍、不改 `nextRunAt`/`lastRunAt`；skipped 也写审计 `employee.trigger.run`） |
+| GET | `/employees/:id/runs` | JWT+ADMIN | 员工最近运行（只查 `agent_thread.employee_id=:id` 且 `agent_sessions.kind='employee_run'`，不串员工/`employee_chat`；`createdAt DESC`；默认 20 上限 100；行 `sessionId/threadId/status/title/triggerSource/createdAt/lastActiveAt`，信封 `{data,total,page,pageSize}`） |
+
+## 员工工位（employee-desk，[employee-desk 契约](../../plan/employee-desk-v3.md)｜[v2 演示旅程](../../plan/employee-desk-v2.md)）
+
+业务用户以员工身份开会话的入口（与 ADMIN 面 `/employees` 分开前缀，避免 `:id` 吞路径）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employee-desk` | JWT | 我的可用员工（published 员工 + published 版本 + active 授权 + `E∩G` 非空；行含 `favorite`；排序 `favorite DESC, lastActiveAt DESC NULLS LAST, name ASC`；默认 50 上限 100） |
+| GET | `/employee-desk/directory` | JWT | 已发布员工目录（published 员工 + current version published；`q` 按员工名/岗位大小写不敏感子串过滤（trim 后空串=不过滤，分页/总数为过滤后）；每行 `grantState=granted\|pending\|none` + `pendingRequestId` + `favorite`；排序 `favorite DESC, name ASC`；默认 20 上限 100；只读本人 grant/申请） |
+| PUT | `/employee-desk/:employeeId/favorite` | JWT | 收藏员工（幂等 `INSERT ... ON CONFLICT DO NOTHING`；员工不存在 404 `EMPLOYEE_NOT_FOUND` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；200 `{employeeId,favorite:true}`） |
+| DELETE | `/employee-desk/:employeeId/favorite` | JWT | 取消收藏（幂等；员工不存在 404 `EMPLOYEE_NOT_FOUND` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；200 `{employeeId,favorite:false}`） |
+| POST | `/employee-desk/:employeeId/access-requests` | JWT | 申请开通员工授权（`{reason? ≤500}`；未发布 409 `EMPLOYEE_NOT_PUBLISHED` / 已有 active grant 409 `EMPLOYEE_GRANT_ALREADY_ACTIVE` / 已有 pending 409 `EMPLOYEE_GRANT_REQUEST_PENDING`；成功 201 `{id,status:'pending',requestedAt}` + 审计 `employee.grant.request.create`） |
+| GET | `/employee-desk/access-requests` | JWT | 我的员工授权申请列表（含 `employeeName/status/reason/requestedAt/decidedAt/decisionNote`；status 为 `pending\|approved\|rejected\|cancelled`；默认 20 上限 100） |
+| POST | `/employee-desk/access-requests/:requestId/cancel` | JWT | 本人撤销待审批申请（body `{reason? ≤200}`；仅 `id+user_id+status=pending` 条件写；不存在/他人 404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND`，本人但非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING`；200 `{id,status:'cancelled',decidedAt}`，写 decidedBy/decisionNote、不建 grant、释放 pending 槽位；审计 `employee.grant.request.cancel`，detail 含 requestId/employeeId/userId/reason） |
+| POST | `/employee-desk/:employeeId/sessions` | JWT | 以员工身份开会话（11 步闸门：发布/版本/授权/能力交集；失败按 `EMPLOYEE_NOT_PUBLISHED` 409、`EMPLOYEE_GRANT_MISSING` 403、`EMPLOYEE_NO_EFFECTIVE_CAPABILITY` 403 等码返回） |
+| GET | `/employee-desk/:employeeId/sessions` | JWT | 我的该员工历史会话（不要求当前仍有 grant；默认 20 上限 100） |
+
+## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
+
+ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命周期实体（`employee_grant_request`），批准后桥接并复用/创建 `employee_grant`。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employee-grant-requests` | JWT+ADMIN | 申请队列（`status=pending\|approved\|rejected\|cancelled` 可选；join employee.name + users.username/email；`requestedAt DESC, id DESC`；默认 20 上限 100；cancelled 仍可查，但不计入 summary 的 pending） |
+| GET | `/employee-grant-requests/summary` | JWT+ADMIN | 待审批数 `{pending:number}`（员工列表页角标） |
+| POST | `/employee-grant-requests/:id/approve` | JWT+ADMIN | 批准（事务锁申请行；404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND` / 非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING` / 未发布 409 `EMPLOYEE_NOT_PUBLISHED`；复用或创建默认 active grant（subset=[]/quota={}/expiry=null），200 `{id,status:'approved',grantId,decidedAt}`） |
+| POST | `/employee-grant-requests/:id/reject` | JWT+ADMIN | 拒绝（仅 pending；写 `decisionNote`，200 `{id,status:'rejected',decidedAt}`；不建 grant） |
+| POST | `/employee-grant-requests/batch-approve` | JWT+ADMIN | 批量批准（body `{ids: uuid[1..50] 去重, note?: string≤500}`；按 ids 顺序逐条调用单条 approve（每条独立事务/锁/审计），可部分成功；200 `{requested,succeeded:[{id,status:'approved',grantId}],failed:[{id,errorCode}]}`，失败项原状态不变、不建 grant/审计） |
+| POST | `/employee-grant-requests/batch-reject` | JWT+ADMIN | 批量拒绝（同形 body；成功项 `{id,status:'rejected'}` 无 grantId；失败项同上；不建 grant，逐条写 `employee.grant.request.reject` 审计） |
+
+## Nodes（设备 / 工位节点，[node 模块](../01-apps/admin-api/modules/node.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/nodes/register` | JWT | 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌；跨 owner 409） |
+| POST | `/nodes/:id/heartbeat` | JWT | 心跳（仅 owner；online/offline 可续命；非本人/非法态统一 422） |
+| GET | `/nodes/mine` | JWT | 当前用户的节点列表（含历史状态） |
+| GET | `/nodes` | JWT+ADMIN | 全部节点列表 |
+| POST | `/nodes/:id/orphaned` | JWT+ADMIN | 标记 orphaned（停止派发新任务） |
+| POST | `/nodes/:id/revoke` | JWT+ADMIN | 吊销节点（revoked 不可恢复） |
+
+## Memories（私人记忆 / 团队记忆升格，[memory 模块](../01-apps/admin-api/modules/memory.md)）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employees/:id/memories` | JWT | 当前用户在某员工下的私人记忆（可选 `q` 搜索、`page/pageSize`） |
+| POST | `/employees/:id/memories` | JWT | 写一条仅当前用户可见的私人记忆（owner 由 JWT 注入，DTO 不接受） |
+| DELETE | `/memories/:id` | JWT | 删除自己的私人记忆（非本人统一 404，不泄露存在性） |
+| GET | `/employees/:id/memories/team` | JWT + 该员工 active grant 或 ADMIN | 团队记忆（`scope=team`）分页列表；无授权 403 `EMPLOYEE_GRANT_MISSING` |
+| POST | `/employees/:id/memories/:memoryId/promote` | JWT | 本人 private 记忆申请升格（body `reason?` ≤500）；sensitive/重复 pending 409 |
+| GET | `/employees/:id/memory-promotions` | JWT+ADMIN | 升格申请队列（`status=pending\|approved\|rejected` 过滤、分页 20/100） |
+| POST | `/employees/:id/memory-promotions/:requestId/approve` | JWT+ADMIN | 批准：锁申请行、生成团队记忆行、回填批准人（body `decisionNote?`） |
+| POST | `/employees/:id/memory-promotions/:requestId/reject` | JWT+ADMIN | 拒绝：只写决定列，不生成团队记忆（body `decisionNote?`） |
+
 ## Metrics / Notification / AI / Audit / Config / Registry / Events
 
 - `/metrics`：`GET` `·summary` `·trend` `·executors` `·failures` `·scheduler`（JWT）。
@@ -88,6 +162,7 @@
 - `/ai/sop-draft`：`POST from-video`（JWT+ADMIN，只出草稿不落库）。
 - `/ai/sop-sessions`：`POST` 开会话、`GET` 本人会话列表、`GET :id`、`POST :id/turns`、`POST :id/turns/stream`（SSE）、`POST :id/saved`（JWT+ADMIN；每轮全量重发视频，回合锁防并发）。
 - `/audit`：`GET`（filters 白名单）、`GET export`（JWT）。
+- `/audit-actions`：`GET` 分页查询员工能力求值审计 `audit_action`（JWT+ADMIN；按 employeeId / principalId / capabilityId / decision / reasonCode / 时间闭区间过滤；只返回 argsHash 摘要，不含参数原值）。
 - `/config`：`GET`、`GET :key`、`PUT`、`POST batch`、`DELETE :key`、`GET history(/:key)`、`POST history/:id/rollback`、`GET/POST executor-shared-token(/generate)`（读 JWT，写面 ADMIN，[config 模块](../01-apps/admin-api/modules/config.md)）。
 - `/registry`：`GET pypi/packages`、`GET npm/packages`、`POST pypi/upload`（JWT，私服代理面）。
 - `/event-subscriptions`：CRUD、`GET :id/dead-letters`、`POST :id/dead-letters/:dlId/replay`（JWT）。

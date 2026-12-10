@@ -96,6 +96,236 @@
       "file": "apps/admin-api/src/modules/config/__tests__/config.advisory-lock.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "真 PG 集成夹具（R244 池容量反证）：自建 r244adv_* 独立 schema + 独立连接池，只验证 advisory lock 在 pool=1/2 下的连接占用语义；不建业务表、不写 business/naive 时间列，会话时区对本用例无影响"
+    },
+    {
+      "file": "apps/admin-api/src/modules/artifacts/__tests__/artifacts-upload-quota.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 集成夹具（R253 跨实例配额）：两个 DataSource 模拟两个副本，只用 pg_advisory_lock 验证上传串行化；synchronize=false、不建业务表、不写 business/naive 时间列，会话时区对本用例无影响"
+    },
+    {
+      "file": "apps/admin-api/test/digital-employee-phase1-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R282 Phase 1 表结构真 PG 夹具：两个 DataSource 分别跑迁移 up/down 与断言（独立 schema + 独立库），只读写自己创建的 employee_grant/node/agent_thread/memory 表，不写 business/naive 时间列；时间列均为 timestamptz，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/__tests__/employee-version.publish-atomic.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "Phase 0 发布原子性真 PG 夹具（R281 遗留）：独立 schema + 自建 DataSource，只读写 employee/employee_version/employee_trigger/audit_logs 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R283-A employee_grant 真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/独立库内自建，只读写 employee/employee_version/employee_grant 自己的行；所有时间列为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-evaluation-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R284-A 求值真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 employee/employee_version/employee_grant/audit_action 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-publish-grant-lock.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R284-C 并发锁真 PG 夹具：两个独立 DataSource 模拟双连接持锁/等待，独立 schema 只读写 employee/employee_version/employee_grant；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-thread-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R285-A agent_thread 真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 employee/employee_version/agent_thread 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/node-registration-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R285-B 节点注册真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 node/users 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/memory-private-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R285-C 私人记忆真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 memory/employee 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/r288-memory-context-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R288-C private 记忆上下文真 PG 夹具：独立 schema 自建双 DataSource 与 TypeOrmModule.forRoot，只读写自己创建的 users/employee/memory 行；断言的是实际 system 正文的隔离内容，时间列均为 timestamptz，会话时区不影响结论"
+    },
+    {
+      "file": "apps/admin-api/test/audit-actions-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R285-D audit_action 查询真 PG 夹具：两个 DataSource + 一个 TypeOrmModule.forRoot 均在独立 schema/库内自建，只读写 audit_action/employee 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-notify-gate-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R286-A employee_run 求值门禁真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 employee/employee_version/employee_grant/agent_session/audit_action 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/node-heartbeat-sweep-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R286-C 节点心跳 sweep 真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 node 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/node-owner-profile-check-migration-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R286-C 迁移 214 真 PG 夹具：自建 DataSource 在独立 schema/库内只跑 node 表约束 DDL 与断言；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/users-remove-node-orphan-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R286-C 用户删除 orphan 节点真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 users/node/refresh_token/api_key 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-run-thread-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R287-C employee_run 线程锚点真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 employee/employee_version/agent_sessions/agent_thread/audit_action 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-system-principal-migration-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R287-B 迁移 215/216 真 PG 夹具：admin + 业务两个 DataSource 均在独立 schema/库内只跑 employee_grant DDL 与断言，不写 business/naive 时间列；时间列全为 timestamptz，会话时区不影响列/约束/索引/回填计数断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-system-grant-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R287-B 系统主体授权行真 PG 夹具：admin + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 employee/employee_version/employee_grant/audit_action 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响决策与审计行断言"
+    },
+    {
+      "file": "apps/admin-api/test/tool-executor-employee-gate-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R287-A employee_run 工具门禁真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema/库内，只读写 employee/employee_version/audit_action/agent_sessions/agent_tool_calls 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响审计/台账行断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-ask-approval-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R288-A ask→真审批真 PG 夹具：自建 DataSource + TypeOrmModule.forRoot 均在独立 schema（r288ap_*）内，只读写 employee/audit_action/agent_sessions/agent_tool_calls/agent_approvals 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响审批状态/审计终值断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-ask-concurrency-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R289-C 审批并发幂等真 PG 夹具：admin + 业务两个 DataSource 与 TypeOrmModule.forRoot 均在独立 schema（r289conc_*）内自建，只读写 employee/audit_action/agent_sessions/agent_tool_calls/agent_approvals 自己的行；时间列全为 timestamptz，不写 business/naive 时间列，会话时区不影响唯一键约束/审批状态/台账与审计终值断言"
+    },
+    {
+      "file": "apps/admin-api/test/employee-ask-policy-source-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R289 ask 策略来源真 PG 夹具：admin + 业务 DataSource 与 TypeOrmModule.forRoot 均在独立 schema（r289ps_*）内自建，跑真迁移后只读写 capabilities/employee/employee_version/employee_grant/audit_action 自己的行；断言的是能力治理决策映射与审计终值，时间列全为 timestamptz，会话时区不影响结论"
+    },
+    {
+      "file": "apps/admin-api/test/r290-workbench-memory-context-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R290 workbench 数字主体 private 记忆上下文真 PG 夹具：独立 schema（r290wbctx_*）自建双 DataSource 与 TypeOrmModule.forRoot，只读写自己创建的 users/employee/memory 行；断言的是真实 system 正文的注入与隔离内容，时间列均为 timestamptz，会话时区不影响结论"
+    },
+    {
+      "file": "apps/admin-api/test/agent-policy-snapshot-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R291 策略快照真 PG 夹具：独立 schema（r291aps_*）自建 admin + 业务双 DataSource 与 TypeOrmModule.forRoot，只读写自己创建的 system_configs/config_history 行；断言的是布尔开关生效与策略指纹一致，会话时区不影响结论"
+    },
+    {
+      "file": "apps/admin-api/test/agent-grant-inventory-index.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/agent-grant-revocation-index.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-chat-governance-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-desk-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-batch-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-lifecycle-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-quota-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-quota-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-usage-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG e2e 夹具：在独立 schema 内自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee / employee_grant / audit_logs / agent_sessions 行；断言授权状态、审计终值与会话闸门，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-memory-center-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R345 记忆中心真 PG 夹具：独立 schema（memcen_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/memory/audit_logs 行；断言记忆 CRUD 与审计元数据，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/user-offboarding-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R346 离职治理真 PG 夹具：独立 schema（offb_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee_grant/node/agent_thread/audit_logs 行；断言离职四类副作用与审计，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-request-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R347 授权申请真 PG 夹具：独立 schema（egreq_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee/employee_grant/employee_grant_request/audit_logs 行；断言申请状态机与审批建 grant，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-request-real-pg.helpers.ts",
+      "kind": "test-fixture",
+      "reason": "R347 授权申请真 PG 夹具 helper：独立 schema（egreq_*）自建 admin/ds 连接池，只做 schema/DDL 与 seed，不写生产数据、不依赖会话时区。"
+    },
+    {
+      "file": "apps/admin-api/test/user-import-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R348 用户批量导入真 PG 夹具：独立 schema（uimp_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/audit_logs 行；断言导入事务与哈希，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-request-batch-decision-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R350 授权申请批量审批真 PG 夹具：独立 schema（egbd_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/employee_grant*/users/audit_logs 行；断言批量审批与审计，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-trigger-visibility-real-pg.helpers.ts",
+      "kind": "test-fixture",
+      "reason": "R351 员工定时运行可见性真 PG 夹具 helper：独立 schema（etrg_*）自建 admin/ds 连接池，只做 schema/DDL 与 seed，不写生产数据、不依赖会话时区。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-trigger-visibility-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R351 员工定时运行可见性真 PG 夹具：独立 schema（etrg_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/employee_trigger/agent_session/agent_thread 行；断言只读查询隔离，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-trigger-control-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R352 员工定时运行控制真 PG 夹具：独立 schema（etrc_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 employee/employee_trigger/agent_session/agent_thread 行；断言启停/立即运行，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-favorites-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R353 员工收藏真 PG 夹具：独立 schema（efav_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee/employee_grant/employee_favorite 行；断言收藏持久化与排序，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/employee-grant-cancel-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R354 员工授权申请撤销真 PG 夹具：独立 schema（egcn_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee/employee_grant_request/audit_logs 行；断言撤回状态机与审计，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/memory-promotion-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R355 团队记忆升格真 PG 夹具：独立 schema（mprm_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 memory/memory_promotion_request/employee/audit_logs 行；断言审批与团队读面，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/memory-promotion-real-pg.helpers.ts",
+      "kind": "test-fixture",
+      "reason": "R355 团队记忆升格真 PG 夹具 helper：独立 schema（mprm_*）自建 admin/ds 连接池，只做 schema/DDL 与 seed，不写生产数据、不依赖会话时区。"
     }
   ]
 }

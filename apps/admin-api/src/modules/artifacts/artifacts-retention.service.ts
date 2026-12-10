@@ -5,7 +5,11 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { DataSource, In, Repository } from "typeorm";
 import * as fs from "fs";
 import * as path from "path";
-import { getArtifactRootDir } from "./artifacts.constants";
+import {
+  ARTIFACT_TMP_STALE_MS,
+  getArtifactRootDir,
+  isArtifactTmpName,
+} from "./artifacts.constants";
 import { TaskExecution } from "../task/entities/task-execution.entity";
 // ARTIFACTS-INDEX-46: 产物索引表（TTL 清理与 jsonb 清单列同批回收）。
 import { ExecutionArtifactRow } from "./entities/execution-artifact.entity";
@@ -36,6 +40,22 @@ import { LeaderGateService } from "../../common/leader-gate/leader-gate.service"
  * DL-2：产物根下的目录名在进 IN() 前必须过 uuid 形状校验——task_executions.id
  * 是 uuid 列，混入任何非 UUID 目录名都会让 PG 抛 22P02，整 chunk（最多 1000
  * 行）在磁盘已删后每晚永久失败。
+ * P2-3（本轮）：形状校验**前移到删除阶段**。此前先对 root 下所有过期目录
+ * `rm -rf`、只在 DB 回收阶段过滤非 UUID——`LOG_ARTIFACT_DIR` 一旦指向共享/误配
+ * 目录，root 下别人的过期子目录会被直接删除（不可逆），事后只剩一条 warn。
+ * 现在只删除 UUID 形状目录（= 本模块的 execId），非 UUID **目录**跳过并汇总
+ * warn 留证，非 UUID 普通文件照旧不在清理面（不告警，避免 .DS_Store 刷屏）。
+ * 没有引入额外 marker 文件：删除判据已经是「目录名 == 本模块唯一会创建的
+ * execId 形状」，marker 会让存量部署在升级后首轮上传前完全停止清理，且
+ * marker 自身也会成为 root 下的非 UUID 条目——收益不抵复杂度（残余风险见
+ * 报告：共享目录里恰好存在 UUID 形状子目录时仍会被当作产物目录）。
+ * P2（Round 254）：每日清理顺带遍历 UUID 目录，best-effort 删除 mtime 超过
+ * ARTIFACT_TMP_STALE_MS（24h）的 `.name.tmp-*` 上传残留（见 sweepStaleTmpFiles）。
+ * P3（Round 255）：root 条目改用 lstatSync 做类型判定——UUID 形状的 symlink
+ * 目录一律跳过并汇总 warn（不跟随、不删除链接本身），普通文件也显式跳过；
+ * sweepStaleTmpFiles 对候选 tmp 同样先 lstat，symlink 不 unlink。这样即使 root
+ * 下被放入指向外部目录的链接，也不会经由 `statSync` 跟随进入该目录，更不会
+ * unlink 目标目录里的 `.tmp-*` 或 `rm -rf` 链接路径。
  */
 
 @Injectable()
@@ -106,13 +126,21 @@ export class ArtifactsRetentionService {
     const root = getArtifactRootDir();
     if (!fs.existsSync(root)) return 0;
     const retentionDays = this.resolveRetentionDays();
-    const cutoffMs = now.getTime() - retentionDays * 86_400_000;
+    const nowMs = now.getTime();
+    const cutoffMs = nowMs - retentionDays * 86_400_000;
 
     let removed = 0;
+    // P2（本轮）：本轮清掉的崩溃遗留上传 tmp 数（只用于日志；返回值仍是目录数）。
+    let removedTmpFiles = 0;
     let entries: string[] = [];
     // NETOPT-8⑦: 本轮被清盘的 execId（目录名即执行 id）——清盘后同步置空
     // 这些执行的 DB artifacts 清单列
     const removedExecIds: string[] = [];
+    // P2-3（本轮）：root 下被跳过的非 UUID **目录**（汇总 warn，不逐条刷屏）。
+    const skippedNonUuidDirs: string[] = [];
+    // P3（Round 255）：root 下被跳过的符号链接条目（无论名字是否 UUID 形状）。
+    // 一律不跟随、不删除链接本身，汇总一条 warn 留证（不逐条刷屏）。
+    const skippedSymlinkEntries: string[] = [];
     try {
       entries = fs.readdirSync(root);
     } catch (err) {
@@ -125,16 +153,52 @@ export class ArtifactsRetentionService {
     for (const entry of entries) {
       const dir = path.join(root, entry);
       try {
+        // P3（Round 255）：root 条目一律用 lstat 做类型判定，绝不跟随链接。
+        // `statSync` 会跟随 symlink：root 下若出现 UUID 形状的链接目录，旧实现
+        // 会按目标目录的 mtime 判断过期、甚至进入 sweepStaleTmpFiles 把目标
+        // 目录里的 `.tmp-*` unlink 掉（或对链接路径 rm）。lstat 下 symlink 一律
+        // 跳过并汇总 warn：不跟随、不删除链接本身，链接目标完全不受影响。
+        const entryStat = fs.lstatSync(dir);
+        if (entryStat.isSymbolicLink()) {
+          skippedSymlinkEntries.push(entry);
+          continue;
+        }
+        // 非目录条目（普通文件）从来不在清理面：显式跳过，避免对文件路径做
+        // readdir/rm 之类的目录操作（.DS_Store / 运维笔记等不告警）。
+        if (!entryStat.isDirectory()) continue;
+        // P2-3（本轮）：**删除阶段**就只考虑 UUID 形状的目录名（= 本模块的
+        // execId）。旧实现是「先 rm -rf，再在 DB 回收阶段过滤非 UUID」：一旦
+        // LOG_ARTIFACT_DIR 指到共享/误配目录，root 下**所有**过期子目录（别的
+        // 服务的数据）都会在删除阶段被递归删掉，事后只剩一句「非 UUID 已清盘」
+        // 的 warn——数据已经没了。形状校验前移到删除面后，非 UUID 条目连
+        // rm 都不会碰到。
+        if (!ArtifactsRetentionService.UUID_SHAPE.test(entry)) {
+          // 非 UUID **目录**才是「根目录可能指错」的信号，汇总留证。
+          skippedNonUuidDirs.push(entry);
+          continue;
+        }
         // A-10: 过期判据用目录内**最新** mtime——此前取最旧 mtime，长执行
         // （运行数日，期间持续产出新产物）的目录因旧文件先行过期而被整目录
         // 连坐清除，近期产物一并丢失。最新 mtime 早于保留期 ⟺ 整目录在保留
         // 期内无任何更新，删除才安全。
-        const newest = this.newestMtimeMs(dir);
+        //
+        // P2（Round 254 复核）：目录 mtime 必须在清理 tmp **之前**取。unlink
+        // 目录项会刷新父目录 mtime；旧顺序「先 sweep tmp 再 newestMtimeMs」
+        // 会让刚清过 tmp 的目录看起来「刚刚更新」，把已过期目录额外续命一轮。
+        // 这里先取原始 dir mtime，且 newestMtimeMs 忽略 tmp 条目；tmp 清理放
+        // 在**确认目录未过期之后**（过期目录直接整目录 rm，tmp 随之消失）。
+        // 该 mtime 取自上面的 lstat（真实目录，无链接跟随）。
+        const dirMtimeBefore = entryStat.mtimeMs;
+        const newest = this.newestMtimeMs(dir, dirMtimeBefore);
         if (newest !== null && newest < cutoffMs) {
           await fs.promises.rm(dir, { recursive: true, force: true });
           removed++;
           removedExecIds.push(entry);
+          continue;
         }
+        // 未过期目录：best-effort 清理 mtime 超过 ARTIFACT_TMP_STALE_MS 的
+        // `.name.tmp-*`（正在写的 tmp mtime 是新的，不会被误删）。
+        removedTmpFiles += await this.sweepStaleTmpFiles(dir, nowMs);
       } catch (err) {
         // best-effort：跳过该目录，等下一轮。
         this.logger.debug(
@@ -143,25 +207,33 @@ export class ArtifactsRetentionService {
       }
     }
 
-    // DL-2: 目录名即 execId，只有与 task_executions.id（uuid 列）同形的才能
-    // 进 IN()。此前把 readdir 的原始目录名直接塞进 IN(chunk)：产物根下一旦出
-    // 现非 UUID 子目录（手工目录/临时目录/历史遗留），PG 解析绑定参数即抛
-    // 22P02，整个 chunk（最多 1000 行）在磁盘已删后每晚永久失败，只留一条 warn。
-    const dbExecIds = removedExecIds.filter((id) =>
-      ArtifactsRetentionService.UUID_SHAPE.test(id),
-    );
-    if (dbExecIds.length !== removedExecIds.length) {
-      const skipped = removedExecIds.filter(
-        (id) => !ArtifactsRetentionService.UUID_SHAPE.test(id),
-      );
-      // 磁盘已删是事实（rm -rf 不因形状校验回滚），故只跳过 DB 回收并留证。
+    if (skippedSymlinkEntries.length > 0) {
+      // P3：一条汇总 warn（数量 + 前 5 个名字），不逐条刷屏。
+      const preview = skippedSymlinkEntries.slice(0, 5).join(", ");
+      const suffix = skippedSymlinkEntries.length > 5 ? " …" : "";
       this.logger.warn(
-        `FEAT-05: 产物根目录下 ${skipped.length} 个非 UUID 子目录已清盘但不参与 DB 清单回收（首个: ${skipped[0]}，目录名与 task_executions.id(uuid) 不同形）`,
+        `FEAT-05: 产物根目录下 ${skippedSymlinkEntries.length} 个符号链接条目已跳过（不跟随、不删除链接本身，链接目标不受影响）：${preview}${suffix}`,
       );
-      // 差值显式入日志：删目录数 ≠ 参与 DB 清理数时，运维能立刻看出有多少目录
-      // 只是清了盘、DB 清单仍未收口。
+    }
+
+    if (skippedNonUuidDirs.length > 0) {
+      // 一条汇总 warn（带数量与前 5 个名字）：逐条 warn 会让误配目录下成百上千
+      // 个条目把日志刷爆，反而看不见「根目录指错了」这个结论。
+      const preview = skippedNonUuidDirs.slice(0, 5).join(", ");
+      const suffix = skippedNonUuidDirs.length > 5 ? " …" : "";
+      this.logger.warn(
+        `FEAT-05: 产物根目录下 ${skippedNonUuidDirs.length} 个非 UUID 子目录已跳过（不删除；目录名与 task_executions.id(uuid) 不同形，疑似 LOG_ARTIFACT_DIR 指向共享/误配目录）：${preview}${suffix}`,
+      );
+    }
+
+    // DL-2：删除面已经只放行 UUID 形状的目录名，故 `removedExecIds` 全部与
+    // task_executions.id（uuid 列）同形——此前「先删再过滤」的 DB 侧形状校验
+    // 不再是必需的兜底，保留在删除面即可（非 UUID 条目根本没进 removedExecIds，
+    // 不会出现 PG 22P02 让整 chunk 永久失败）。
+
+    if (removedTmpFiles > 0) {
       this.logger.log(
-        `FEAT-05: 本轮删目录 ${removed} 个，参与 DB 清单回收 ${dbExecIds.length} 个（差值 ${removed - dbExecIds.length} 个仅清盘）`,
+        `FEAT-05: 清理 ${removedTmpFiles} 个崩溃遗留的产物临时文件（mtime 超过 ${ARTIFACT_TMP_STALE_MS / 3_600_000}h）`,
       );
     }
 
@@ -169,15 +241,15 @@ export class ArtifactsRetentionService {
     // 天窗口内「详情仍列产物但下载 404」的两侧不一致。DB 侧整体 best-effort：
     // 失败只 warn，不回滚已完成的磁盘回收（磁盘已回收是事实），但同一 chunk
     // 的两个写必须同进同退（DL-1，见 sweepChunkDb），失败样本留给下一轮。
-    if (dbExecIds.length === 0) return removed;
+    if (removedExecIds.length === 0) return removed;
     if (!this.execRepo && !this.artifactIndexRepo) return removed;
 
     for (
       let i = 0;
-      i < dbExecIds.length;
+      i < removedExecIds.length;
       i += ArtifactsRetentionService.ARTIFACTS_DB_SWEEP_CHUNK
     ) {
-      const chunk = dbExecIds.slice(
+      const chunk = removedExecIds.slice(
         i,
         i + ArtifactsRetentionService.ARTIFACTS_DB_SWEEP_CHUNK,
       );
@@ -264,16 +336,77 @@ export class ArtifactsRetentionService {
   }
 
   /**
+   * P2（本轮）：清理一个 execId 目录内挂死/崩溃遗留的上传临时文件。
+   *
+   * 只认 `.name.tmp-*` 形态（`ARTIFACT_TMP_NAME_RE`）且 mtime 早于
+   * now - ARTIFACT_TMP_STALE_MS（24h）的**普通文件**：
+   *  - 正式产物名不允许前导点（SAFE_ARTIFACT_NAME_RE），不会误伤正式产物；
+   *  - 正在写的 tmp mtime 是刚刚（一次 100MB 内存写最多秒级），24h 阈值远大于
+   *    任何正常上传耗时，不会误删在写文件；
+   *  - P3（Round 255）：**入口先 `lstatSync(dir)`**——root 条目在循环里 lstat
+   *    之后、真正进入本方法之前若被替换成 symlink，这里直接返回 0，绝不跟随；
+   *    非目录同样返回 0（TOCTOU 纵深防御）；
+   *  - 候选条目先 `lstatSync`，`isSymbolicLink()` 一律跳过（不 unlink）——
+   *    否则 `statSync` 会跟随链接并把**目标目录**里的旧文件当成本目录的 tmp
+   *    删掉；
+   *  - 单文件 lstat/unlink 失败只跳过（best-effort），不影响目录级 TTL 判断。
+   *
+   * 返回清理的文件数（仅用于日志）。
+   */
+  private async sweepStaleTmpFiles(
+    dir: string,
+    nowMs: number,
+  ): Promise<number> {
+    const cutoffMs = nowMs - ARTIFACT_TMP_STALE_MS;
+    let entries: string[];
+    try {
+      // P3（Round 255 复核）：入口再 lstat 一次，防「root 循环 lstat 通过后、
+      // 调用前被替换成 symlink」的 TOCTOU——不跟随、不清理任何东西。
+      const dirStat = fs.lstatSync(dir);
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return 0;
+      entries = fs.readdirSync(dir);
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    for (const entry of entries) {
+      if (!isArtifactTmpName(entry)) continue;
+      try {
+        const file = path.join(dir, entry);
+        // P3：绝不跟随 symlink——lstat 下 symlink 的 isFile() 为 false，这里
+        // 显式先判 isSymbolicLink()，语义更清楚，也防止未来有人放宽 isFile 判断。
+        const st = fs.lstatSync(file);
+        if (st.isSymbolicLink()) continue;
+        if (!st.isFile() || st.mtimeMs >= cutoffMs) continue;
+        await fs.promises.unlink(file);
+        removed += 1;
+      } catch {
+        // best-effort：可能已被同轮其他实例删除/权限不足，跳过即可。
+      }
+    }
+    return removed;
+  }
+
+  /**
    * A-10: 目录内最新文件 mtime（毫秒）；空目录/不可读回退目录自身 mtime。
    * 判据语义：目录内最近一次产物落盘时间早于保留期才过期——新旧产物混合的
    * 目录因新产物而整体保留（此前取最旧 mtime 会把近期产物连坐清除）。
+   *
+   * P3（Round 255 复核）：目录自身与每个子项都用 `lstatSync` 判定，symlink
+   * 子项一律跳过（不参与「最新 mtime」）——否则链接目标的新 mtime 会伪造
+   * 「目录最近有产物更新」，让本应过期的目录无限续命。
    */
-  private newestMtimeMs(dir: string): number | null {
-    const st = fs.statSync(dir);
-    if (!st.isDirectory()) return null;
-    let newest = st.mtimeMs;
+  private newestMtimeMs(dir: string, dirMtimeBefore?: number): number | null {
+    const st = fs.lstatSync(dir);
+    if (st.isSymbolicLink() || !st.isDirectory()) return null;
+    // 目录 mtime 用调用方在 sweep 前取的快照（若提供）：unlink tmp 会刷新它。
+    let newest = dirMtimeBefore ?? st.mtimeMs;
     for (const f of fs.readdirSync(dir)) {
-      const fst = fs.statSync(path.join(dir, f));
+      // tmp 是未完成上传的中间态，不是「产物更新」——不能延长目录保留期。
+      if (isArtifactTmpName(f)) continue;
+      const fst = fs.lstatSync(path.join(dir, f));
+      // P3：symlink 不参与 mtime 判断（不跟随、不把链接目标的 mtime 当产物）。
+      if (fst.isSymbolicLink()) continue;
       if (fst.mtimeMs > newest) newest = fst.mtimeMs;
     }
     return newest;

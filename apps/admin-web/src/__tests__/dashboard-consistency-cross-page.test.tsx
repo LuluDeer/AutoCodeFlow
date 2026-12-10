@@ -251,4 +251,42 @@ describe('Dashboard 跨页口径一致性（用户可验收路径）', () => {
     expect(screen.queryByTestId('trend-line')).toBeNull();
     expect(document.body.textContent ?? '').not.toContain('0 次');
   });
+
+  // R268：degraded 是聚合标志，stalled/backlogged/queueStall 三项各自 typeof==='number'
+  // 即已知 ⇒ 显示合计，不再要求 degraded!==true（r268-inbox-counts 审计缺陷）。
+  it('#4 R268-红. degraded=true 且 failedSessions=null 但三项已知 ⇒ stuck 显示合计 6', async () => {
+    mockAll(countsFixture({ degraded: true, failedSessions: null }));
+    renderPage();
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-attention-stuck-breakdown').textContent).toContain('卡住 2');
+    }, { timeout: 5000 });
+    const stuck = screen.getByTestId('dashboard-attention-stuck');
+    const detail = screen.getByTestId('dashboard-attention-stuck-breakdown').textContent ?? '';
+    expect(detail).toContain('积压 3');
+    expect(detail).toContain('队列停摆 1');
+    expect(detail).toContain('合计 6');
+    expect(stuck.querySelector('.cx-count')?.textContent).toContain('6');
+  });
+
+  it('#4 R268-对照组. stalled=null ⇒ stuck 未知（—），不伪造合计 6', async () => {
+    mockAll(countsFixture({ stalled: null }));
+    renderPage();
+    // 审批卡出现 4 证明 inboxCounts 已 resolve，避免测到首帧。
+    await waitFor(() => {
+      expect(screen.getByTestId('boss-approval-count').textContent).toContain('4');
+    }, { timeout: 5000 });
+    const countText = screen.getByTestId('dashboard-attention-stuck').querySelector('.cx-count')?.textContent ?? '';
+    expect(countText).toContain('—');
+    expect(countText).not.toContain('6');
+  });
+
+  it('#4 R268-对照组. inboxCounts 请求错误 ⇒ stuck 未知（—），不伪造合计', async () => {
+    mockAll();
+    mockedAgent.inboxCounts.mockRejectedValue(new Error('500 inbox counts'));
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('dashboard-attention-stuck')).toBeTruthy(), { timeout: 5000 });
+    const countText = screen.getByTestId('dashboard-attention-stuck').querySelector('.cx-count')?.textContent ?? '';
+    expect(countText).toContain('—');
+    expect(countText).not.toContain('6');
+  });
 });

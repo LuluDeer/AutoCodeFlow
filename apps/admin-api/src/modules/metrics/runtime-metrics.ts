@@ -14,6 +14,31 @@ import { ExecutionStatus } from "../task/entities/task-execution.entity";
  */
 
 /**
+ * R288：两个 leader cron sweep 的 `outcome` 标签全集（代码闭集，基数恒 5）。
+ *
+ * 与 `autoflow_sweep_timeout_action_total{action}` 的关键差异：**每次 cron tick
+ * 只加一次**，不是每命中一行加一次——
+ *   · `leader_skipped` — leader gate 拦下（门禁在前，零 DB 查询）；
+ *   · `no_candidate`   — leader 执行了扫描，但本轮 0 行需收敛；
+ *   · `offline` / `closed` — 命中行已收敛（成功档，各 sweep 一个专属值）；
+ *   · `error`          — 扫描抛错，由 guardedCron 吞掉（不吞掉原有 warn 语义）。
+ *
+ * 两条 sweep 各有独立指标名，但共享这组标签值：`outcome=offline` 只会出现在
+ * node sweep 上、`closed` 只会出现在 employee thread sweep 上；渲染时两指标
+ * 都铺全部 5 档 0 值基线，告警表达式无需处理「series 消失」。
+ */
+export const SWEEP_OUTCOME_LABELS = [
+  "leader_skipped",
+  "no_candidate",
+  "offline",
+  "closed",
+  "error",
+] as const;
+
+/** `outcome` 标签的取值类型（sweep 侧记录只接受这五档之一）。 */
+export type SweepOutcomeLabel = (typeof SWEEP_OUTCOME_LABELS)[number];
+
+/**
  * autoflow_execution_result_total 的 status 标签全集。
  *
  * 第二轮审计（A4）：记录点已从「回调 winner」下沉到 transitionToTerminal
@@ -187,7 +212,29 @@ export type RuntimeCounterName =
   // 不是用户/模型可写字符串 ⇒ 基数恒为 5，不随任务数/流量增长。
   // 取值刻意包含 kill/kill_retry/default（常态档）：它们全是 0 或稳定增长同样有
   // 用——不给常态铺 0 值基线，`notify_only` 的 increase 就无法用同一分母归一。
-  | "autoflow_sweep_timeout_action_total";
+  // R288（本轮）：两个 leader cron sweep 的每 tick 结局计数（见
+  // SWEEP_OUTCOME_LABELS 注释：每 tick 恒 +1，不是每命中行 +1）。两条指标
+  // 分别记录「node 心跳超时 sweep」与「employee 线程关闭 sweep」；成功档
+  // 用各自专属 outcome（offline / closed），共享其余档位。
+  | "autoflow_node_heartbeat_sweep_total"
+  | "autoflow_employee_thread_sweep_total"
+  | "autoflow_sweep_timeout_action_total"
+  // E-02（D-33 / D-34，第 279 轮真栈验收后拍板）：**执行日志读面的跨主体
+  // 读取**。compat 档默认放行旧语义，但 D-34 要求「compat 必须可被观测」，
+  // 否则这个开关就是永久豁免：没有计数，运维永远不知道还有多少跨主体读取
+  // 在发生、也就没有切 owner 的依据。
+  //
+  // 两个 outcome 不是同一件事的两种写法：
+  //   · `compat_allowed` — compat 档**真的放行了一次**跨主体读取（非 ADMIN、
+  //     非属主、非项目 editor+）。增长 = 切 owner 的阻力面（谁会被打断）；
+  //   · `owner_denied`   — owner 档**拒绝了一次**越权读取（403）。增长 =
+  //     有人在按旧习惯读别人的日志，是迁移后的求助/误用信号。
+  // 二者分母不同（一个是放行、一个是拒绝），故必须分标签，不能合流。
+  //
+  // 为什么 owner 档的 503（项目角色判定不可用）**不计入**：那是依赖故障，
+  // 不是授权结论；把它记成 denied 会让「有人在越权」与「权限表抖了」混在
+  // 一起，误导迁移评估。503 走 HTTP 指标面观察。
+  | "autoflow_task_log_cross_subject_read_total";
 
 /**
  * S3-C5：`autoflow_stale_finalization_deferred_total` 的 `reason` 标签全集。
@@ -307,6 +354,10 @@ export const AGENT_KINDS = [
   "chat",
   // N11（ADR-044）：Plan 只读身份作为一等会话 kind，指标标签方可枚举。
   "plan",
+  // 切片 B（Phase 0 数字员工）：无人值守定时执行。
+  "employee_run",
+  // 员工工位 v1（§2.1）：有人值守员工会话。
+  "employee_chat",
 ] as const;
 
 export const AGENT_TERMINAL_STATUSES = [
@@ -381,6 +432,19 @@ export const RUNTIME_AGENT_EVENT_TRIGGER_STAGES = [
 /** `stage` 标签的取值类型（触发器只允许写这两个值之一）。 */
 export type RuntimeAgentEventTriggerStage =
   (typeof RUNTIME_AGENT_EVENT_TRIGGER_STAGES)[number];
+
+/**
+ * E-02（D-33 / D-34）：`autoflow_task_log_cross_subject_read_total{outcome}`
+ * 的 outcome 闭集。
+ *
+ * 取值来自 `ExecutionLogRead.assertCanReadExecutionLogs` 的**两个真实写点**
+ * （放行 / 拒绝），不是「先占个标签位」：每个值都有生产者，否则就是一条永远 0
+ * 的假 series（同 RUNTIME_METRICS_RENDER_QUERIES 的纪律）。
+ */
+export const TASK_LOG_READ_OUTCOMES = [
+  "compat_allowed",
+  "owner_denied",
+] as const;
 
 export interface RuntimeCounterSpec {
   help: string;
@@ -806,10 +870,39 @@ export const RUNTIME_COUNTERS: Record<RuntimeCounterName, RuntimeCounterSpec> =
     // 计数口径＝**每 tick 每档的行数**（不是每 tick 恒 +1）：一行超时执行被
     // 恢复就记 1，因此 `sum by (action) (increase(...[1h]))` 就是「这一小时被
     // 超时桶恢复的执行按策略分布」。
+    // R288：每 tick 一次的 sweep 结局计数（写点唯一：各 sweep 的 cron 入口/
+    // guardedCron 外围；直接调 sweep 方法不计数，避免同一 tick 重复计）。
+    autoflow_node_heartbeat_sweep_total: {
+      help: "Node-heartbeat sweep outcome per cron tick (leader_skipped = gate short-circuit, no DB hit; no_candidate = 0 offline rows; offline = at least one online node marked offline; error = guardedCron caught a scan failure). Exactly one outcome per tick, per instance; stays 0 on healthy ticks.",
+      labelNames: ["outcome"],
+      labelValueSets: SWEEP_OUTCOME_LABELS.map((outcome) => ({ outcome })),
+    },
+    autoflow_employee_thread_sweep_total: {
+      help: "Employee-thread sweep outcome per cron tick (leader_skipped = gate short-circuit, no DB hit; no_candidate = 0 stale threads closed; closed = at least one active thread closed; error = guardedCron caught a scan failure). Exactly one outcome per tick, per instance; stays 0 on healthy ticks.",
+      labelNames: ["outcome"],
+      labelValueSets: SWEEP_OUTCOME_LABELS.map((outcome) => ({ outcome })),
+    },
     autoflow_sweep_timeout_action_total: {
       help: "Stale-sweep timeout-bucket recoveries by the task's timeoutAction: notify_only = deliberately neither killed nor retried this round; unknown = invalid value, killed but NOT retried (needs config fix); kill / kill_retry / default = normal paths (killed, retry subject to budget). Counts rows per tick, so increase(...[1h]) is the policy distribution over recovered executions.",
       labelNames: ["action"],
       labelValueSets: SWEEP_TIMEOUT_ACTION_LABELS.map((action) => ({ action })),
+    },
+    // E-02（D-33 / D-34）：执行日志读面跨主体读取计数。写点唯一：
+    // `ExecutionLogRead.assertCanReadExecutionLogs`（REST / compat alias / SSE
+    // 三条路径共用同一个入口，故不会重复计数，也不会漏掉某条路径）。
+    //
+    // 为什么必须有（否则 compat 永久化）：`TASK_LOG_READ_SCOPE` 默认 compat，
+    // 而 compat 的语义就是「维持 200 的旧行为」。如果跨主体读取只有日志、没有
+    // 指标，运维在决定切 owner 时拿不到「会影响多少人」的事实——D-34 因此
+    // 明确要求埋点。切 owner 后本指标的 `compat_allowed` 应降为 0（compat
+    // 不再生效），`owner_denied` 的增长则回答「谁还在按旧习惯读」。
+    //
+    // 标签基数：`outcome` 是代码闭集（2 个值），不随用户/任务/流量增长；
+    // 不登记 actorId/taskId（无界维度，OBS3-02 的基数事故教训）。
+    autoflow_task_log_cross_subject_read_total: {
+      help: "Execution-log reads that crossed principal boundaries, by outcome: compat_allowed = TASK_LOG_READ_SCOPE=compat let a non-admin/non-owner/non-project-editor read through (the legacy open surface, i.e. who would break if you switch to owner); owner_denied = TASK_LOG_READ_SCOPE=owner rejected such a read with 403. Project-role lookup failures (503) are NOT counted here — they are dependency failures, not authorization decisions.",
+      labelNames: ["outcome"],
+      labelValueSets: TASK_LOG_READ_OUTCOMES.map((outcome) => ({ outcome })),
     },
   };
 
@@ -827,7 +920,15 @@ export type RuntimeGaugeName =
   | "autoflow_sse_streams_active"
   | "autoflow_sse_streams_limit"
   | "autoflow_metrics_streams_active"
-  | "autoflow_metrics_streams_limit";
+  | "autoflow_metrics_streams_limit"
+  // E-02（D-34）：compat 档越过 SUNSET 截止的**配置姿态**（0/1）。
+  //
+  // 为什么是 gauge 而不是 counter：这是「本进程启动时配置处于什么状态」的
+  // 瞬时事实，不是事件计数。`1` = `TASK_LOG_READ_SCOPE=compat` 且
+  // `TASK_LOG_READ_SCOPE_SUNSET` 已过——控制面仍在用旧开放读面，治理上必须
+  // 切换 owner（启动日志另有 logger.error，指标让它在看板上可告警/可查询）。
+  // 未配置 SUNSET 或已是 owner 档 ⇒ 0（未到期不是异常）。
+  | "autoflow_task_log_read_scope_sunset_expired";
 
 export interface RuntimeGaugeSpec {
   help: string;
@@ -847,5 +948,12 @@ export const RUNTIME_GAUGES: Record<RuntimeGaugeName, RuntimeGaugeSpec> = {
   },
   autoflow_metrics_streams_limit: {
     help: "Configured global metrics summary SSE stream concurrency limit of this instance (METRICS_STREAM_MAX_GLOBAL)",
+  },
+  // E-02（D-34）：compat 读面越过 SUNSET 截止的配置姿态。
+  //   · 1 = TASK_LOG_READ_SCOPE=compat 且 TASK_LOG_READ_SCOPE_SUNSET 已过：
+  //     旧开放读面仍在生效，必须切换 owner（启动日志同时有 logger.error）；
+  //   · 0 = 未配置 SUNSET / 未到期 / 已切 owner（都不是异常）。
+  autoflow_task_log_read_scope_sunset_expired: {
+    help: "1 = TASK_LOG_READ_SCOPE=compat is still active AFTER its TASK_LOG_READ_SCOPE_SUNSET deadline (the legacy open execution-log read surface is overdue and should be switched to owner); 0 = no sunset configured, not yet due, or already on owner",
   },
 };

@@ -1304,9 +1304,55 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
     // 澄清，或澄清所属 SOP ∈ 会话 scope.sops 白名单。
     resourceKind: "none",
   },
+  /**
+   * P1.2 · 受控外发例外（产品明确授权，2026-12-08）。
+   *
+   * Phase 0 原本规定无人值守员工「不放外发」；本轮产品决定只放开这一个受控
+   * 例外：员工执行可以把一条通知发到中台**已配置且启用**的渠道。边界：
+   *   · 不接受 channels / webhookUrl / url / recipients / endpoint 等任何
+   *     控制参数——渠道由服务端按 ChannelConfigStore 里启用的配置决定；
+   *   · args 里任何 http(s) 地址 / webhook 控制参数一律硬拒绝（正文文本除外）；
+   *   · 范围：员工所属 project 的通知配置；projectId 为空只允许全局渠道
+   *     （Phase 0 渠道配置实体尚无 projectId 维度，范围分支见执行体注释）；
+   *   · 无可用渠道时明确失败、零投递，不静默成功。
+   *
+   * tier 取 write：语义上是对外副作用；不标 dangerous、不挂逐工具审批，是
+   * 因为 Phase 0 无人值守会话没有人工点头环节，且发送面被「只能发到已配置
+   * 渠道」收窄——上游渠道配置本身由管理员在中台开启。无门理由登记在
+   * GATE_INVENTORY 的 upstream-gated。
+   */
+  {
+    name: "notify.send",
+    description:
+      "Send a notification to the channels configured and enabled in this platform. " +
+      "Controlled outbound exception for unattended employee_run sessions. " +
+      "Channels, recipients and addresses are decided server-side; this tool accepts NO " +
+      "channel, webhook, URL or recipient parameter. Title and content are free text; a URL " +
+      "appearing inside the text is never used as a send destination.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: str("Notification title (free text)"),
+        content: str(
+          "Notification body (free text; a URL written in the text is not a send destination)",
+        ),
+        level: {
+          type: "string",
+          enum: ["info", "warning", "critical"],
+          description: "Severity level (default info)",
+        },
+      },
+      required: ["title", "content"],
+      additionalProperties: false,
+    },
+    freeTextFields: ["title", "content"],
+    tier: "write",
+    effectBound: "call",
+    resourceKind: "none",
+  },
 ];
 
-/** 闸门与 LLM 可见的全集：47 收编 + 6 内部工具（设计文档 10 §调整2）。 */
+/** 闸门与 LLM 可见的全集：收编工具 + 内部工具（设计文档 10 §调整2）。 */
 export const ALL_AGENT_TOOL_SPECS: readonly AgentToolSpec[] = [
   ...AGENT_TOOL_SPECS,
   ...AGENT_INTERNAL_TOOL_SPECS,
@@ -1326,15 +1372,22 @@ export const AGENT_TOOL_BY_NAME: ReadonlyMap<string, AgentToolSpec> = new Map(
  * 这是**第一维**。第二维（阶段）见 `SESSION_PHASE_TOOL_ALLOWLIST`——
  * 阶段只做**收窄**，永远不可能把这里没有的工具放出去。
  */
+/**
+ * 只读工具名集合（`tier === "read"`）。供纯只读会话类型（`ops_watch` / `plan` /
+ * `employee_chat`）共用，避免同一过滤表达式散落多处；冻结数组，下游只能读、
+ * 不能就地改写。
+ */
+const READ_ONLY_TOOL_NAMES: readonly string[] = Object.freeze(
+  ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map((t) => t.name),
+);
+
 export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
   {
     /**
      * 运维值守：**纯只读**。定时巡检不应有副作用——它每小时醒一次，
      * 任何写操作都会被重复执行很多次。
      */
-    ops_watch: ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map(
-      (t) => t.name,
-    ),
+    ops_watch: READ_ONLY_TOOL_NAMES,
 
     /**
      * 事件处置：只读 + 有限的收敛性写操作（触发/重试/暂停/终止）。
@@ -1410,9 +1463,30 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
     /** 人工对话：不限工具（管理员与 Agent 对话，等价于管理员自己在操作）。 */
     chat: null,
 
-    plan: ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map(
-      (t) => t.name,
-    ), // N11/ADR-044：Plan 只读面，写/destructive 由 plan-agent-gate 恒拒
+    plan: READ_ONLY_TOOL_NAMES, // N11/ADR-044：Plan 只读面，写/destructive 由 plan-agent-gate 恒拒
+
+    /**
+     * 数字员工无人值守执行（切片 B，Phase 0）：只读面 + 唯一一个受控外发
+     * 例外 `notify.send`（P1.2，产品明确授权；规格与边界见该条目注释）。
+     * 除此之外不放任何写操作、删除、部署、触发类工具；其余有副作用的工具
+     * 留待 Phase 1 接入 human-in-the-loop 后再评估。
+     */
+    employee_run: [
+      ...ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map(
+        (t) => t.name,
+      ),
+      // P1.2 受控例外：唯一放行给无人值守员工的外发工具（见 notify.send 规格）。
+      "notify.send",
+    ],
+
+    /**
+     * 员工工位 v2（契约 §2.1）：业务人员以员工身份发起的有人值守会话。
+     * 只读集之上，唯一受控外发例外 `notify.send`（服务端决定渠道/收件人，
+     * 工具不接受任何渠道/URL/收件人参数，规格见该条目注释）；其余写/外发/
+     * 删除/部署/触发类工具一律不放。该例外调用先过 user 主体的 E∩G∩S +
+     * 能力策略求值（executor 侧 employee_chat 门禁），allow 才发送。
+     */
+    employee_chat: [...READ_ONLY_TOOL_NAMES, "notify.send"],
   };
 
 /**

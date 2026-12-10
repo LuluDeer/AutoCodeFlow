@@ -1,3 +1,4 @@
+// ALLOW: R282 停机闸门回归 3 例加入既有 executor-pull spec，非注释行 907 > 900；拆分需先抽出共享 makeService/clientOf 夹具，属独立测试重构任务，本轮先登记理由。
 import { Test } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
 import { ExecutorPullService } from "../executor-pull.service";
@@ -1105,5 +1106,47 @@ describe("ExecutorPullService — CORRECTNESS-5 协议门禁（wantCommands）",
       String(key).startsWith("acf:cmd:"),
     );
     expect(cmdPops).toHaveLength(0);
+  });
+
+  // R282：S0c 实测「空闲 admin + 在线 PULL 执行器，SIGTERM 15103ms exit 1」——
+  // server.close 只 destroy socket，长轮询 handler 的 while(true) 会按 waitMs
+  // （最长 25s）继续跑并 hold 事件循环。shuttingDown 是唯一停机取消信号。
+  describe("R282: shuttingDown 停机闸门", () => {
+    it("onModuleDestroy 先置位再 quit（顺序反了会在窗口内继续 RPOP）", async () => {
+      const svc = await makeService();
+      const client = clientOf(svc);
+      await svc.onModuleDestroy();
+      expect((svc as unknown as { shuttingDown: boolean }).shuttingDown).toBe(
+        true,
+      );
+      expect(client.quit).toHaveBeenCalledTimes(1);
+    });
+
+    it("停机后 pullWork 立即返回合法空载荷，且不再访问 Redis", async () => {
+      const svc = await makeService();
+      const client = clientOf(svc);
+      await svc.onModuleDestroy();
+      client.rpop.mockClear();
+
+      const startedAt = Date.now();
+      await expect(
+        svc.pullWork("exec-1", 25_000, { wantTask: true }),
+      ).resolves.toEqual({ task: null, commands: [] });
+      expect(Date.now() - startedAt).toBeLessThan(200);
+      expect(client.rpop).not.toHaveBeenCalled();
+    });
+
+    it("长轮询进行中触发停机 ⇒ 在 500ms 轮询节拍内退出，不产生未处理异常", async () => {
+      const svc = await makeService();
+      const client = clientOf(svc);
+      client.rpop.mockResolvedValue(null);
+      const pending = svc.pullWork("exec-1", 25_000, { wantTask: true });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const startedAt = Date.now();
+      await svc.onModuleDestroy();
+      await expect(pending).resolves.toEqual({ task: null, commands: [] });
+      expect(Date.now() - startedAt).toBeLessThan(1_200);
+      expect(client.quit).toHaveBeenCalledTimes(1);
+    });
   });
 });

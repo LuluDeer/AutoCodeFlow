@@ -201,6 +201,9 @@ export const EXEMPT_TOKENS = [
   'URL', 'URI', 'UUID', 'SHA', 'MD5', 'HMAC', 'AES', 'TLS', 'SSL', 'IP', 'DNS',
   'API', 'SDK', 'CLI', 'MCP', 'UI', 'UX', 'ID', 'OK', 'CPU', 'RAM', 'GPU',
   'SQL', 'PG', 'TTL', 'UID', 'RPC', 'IPC', 'MIME', 'CDN', 'JVM', 'PID', 'AI',
+  // 状态机枚举字面量（`draft / published / archived` 这类描述是接口合同的**取值域**，
+  // 属技术标识而非英文散文；译成中文会让前端按枚举比较时对不上值）。
+  'draft', 'published', 'archived', 'deprecated', 'active', 'revoked',
   // ⚠️ 这里**刻意不放 `Webhook`**（虽然它是常见技术词）：它是**可译的普通名词**
   //    （中文文案里一贯写作「Webhook」或「回调」，视上下文），不是品牌名。
   //
@@ -238,6 +241,10 @@ export const EXEMPT_TOKENS = [
 export const MIXED_EXEMPT_TOKENS = [
   // 产品概念（本仓文档/UI 里一贯沿用英文，译成「智能体/钩子」反而与界面不一致）
   'Webhook', 'Token', 'Agent', 'Cron', 'Glue', 'Runbook', 'Ollama', 'Verdaccio',
+  // 项目阶段命名（Phase 0 / Phase 1 / Phase 2 是 ADR 与任务书里的阶段标识，
+  // 属技术标识而非英文散文；出现在「记忆策略（Phase 0 只存不用）」这类正确中文
+  // 文案里，译成「阶段 0」会与 ADR/任务书失去一一对应）。
+  'Phase',
   // OAuth2 / JWT 里成对出现的专有名词（`返回 Access Token 与 Refresh Token` 是惯用中文）
   'Access', 'Refresh', 'Events', 'EventSource',
   'Commit', 'Pull', 'Push', 'Sandbox', 'Runtime', 'Workflow', 'Prompt',

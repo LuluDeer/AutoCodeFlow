@@ -232,11 +232,15 @@ export class TaskContext {
    *   registered with; required on every callback item and auto-filled by
    *   `ctx.http` on `/api/executions/callback` requests
    *
+   * Trace:
+   * - `AUTOFLOW_TRACE_ID` — W3C traceparent injected by executor-node
+   *   (OBS-01); takes precedence when present
+   * - `TRACE_ID` — legacy fallback (manual/self-hosted setups)
+   *
    * Legacy / manual overrides (take precedence when set, e.g. tests or
    * self-hosted setups that provide a full shared token):
    * - `ADMIN_API_URL`
    * - `EXECUTOR_TOKEN`
-   * - `TRACE_ID`
    *
    * When no credentials are present at all (old executor versions, dev
    * executor without a configured secret), construction still succeeds and
@@ -269,7 +273,9 @@ export class TaskContext {
       // ADR-017 阶段 3 (protocol v6): stable install identity of the executor
       // row — same optional, omit-when-absent semantics as the address above.
       deviceFingerprint: process.env['AUTOFLOW_DEVICE_FINGERPRINT'],
-      traceId: process.env['TRACE_ID'],
+      // OBS-01: executor-node injects the dispatch traceparent as
+      // AUTOFLOW_TRACE_ID; legacy manual/self-hosted setups still use TRACE_ID.
+      traceId: process.env['AUTOFLOW_TRACE_ID'] || process.env['TRACE_ID'],
       // A-11R: typed params channel (protocol v5+). Absent on older executors.
       params: loadTypedParams(),
     };

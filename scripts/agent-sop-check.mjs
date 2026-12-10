@@ -1250,11 +1250,11 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
       agentOnly.every((n) => AGENT_ONLY_EXPECTED.includes(n)),
     `实际 ${agentOnly.join(",")}，期望 ${AGENT_ONLY_EXPECTED.join(",")}`,
   );
-  check("内部 SOP 工具 6 个", reg.AGENT_INTERNAL_TOOL_SPECS.length === 6);
+  check("内部 SOP 工具 7 个", reg.AGENT_INTERNAL_TOOL_SPECS.length === 7);
   const allNames = reg.ALL_AGENT_TOOL_SPECS.map((t) => t.name);
-  const expectedAll = reg.AGENT_TOOL_SPECS.length + 6;
+  const expectedAll = reg.AGENT_TOOL_SPECS.length + 7;
   check(
-    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + 6 = ${expectedAll}）且无重复`,
+    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + 7 = ${expectedAll}）且无重复`,
     allNames.length === expectedAll && new Set(allNames).size === expectedAll,
     `实际 ${allNames.length}`,
   );

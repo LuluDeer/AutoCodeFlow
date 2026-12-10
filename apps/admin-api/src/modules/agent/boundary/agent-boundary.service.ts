@@ -8,6 +8,7 @@ import {
   type AgentToolSpec,
 } from "../tools/tool-registry";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
+import type { AgentPolicySnapshotSource } from "./agent-policy-snapshot.service";
 
 /**
  * P3（agent-and-deployment）：边界闸门（设计文档 03 §5）。
@@ -161,6 +162,9 @@ export class AgentBoundaryService {
    * 让每次工具调用都多一次写，得不偿失。
    */
   private readonly consecutiveFailures = new Map<string, number>();
+
+  /** R291: 可选的同步策略快照；缺席即沿用原 env/default readBool 路径。 */
+  private policySnapshot: AgentPolicySnapshotSource | null = null;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -623,7 +627,20 @@ export class AgentBoundaryService {
 
   // ── 配置解析 ────────────────────────────────────────────────────
 
+  /**
+   * R291: 挂载同步策略快照（由 agent.module.ts 接线，不改构造器参数——既有 spec
+   * 按位置装配，新增位置参数会静默错位）。挂上后 resolve* 与指纹同源：两者都
+   * 读这里；缺席时逐字保留原 readBool 路径（env/default），既有单测零影响。
+   */
+  attachPolicySnapshot(snapshot: AgentPolicySnapshotSource): void {
+    this.policySnapshot = snapshot;
+  }
+
   resolveApprovalPolicy(): ApprovalPolicy {
+    const snapshot = this.policySnapshot;
+    if (snapshot) {
+      return "getPolicy" in snapshot ? snapshot.getPolicy() : snapshot.policy;
+    }
     return {
       writeRequiresApproval: this.readBool(
         "agent.policy.writeRequiresApproval",
@@ -649,6 +666,12 @@ export class AgentBoundaryService {
    * 「没配」变成「放开」（G3.6）。关闸与否都不影响 chat 会话的审批语义。
    */
   resolveExecutableSourceGate(): boolean {
+    const snapshot = this.policySnapshot;
+    if (snapshot) {
+      return "getExecutableSourceGate" in snapshot
+        ? snapshot.getExecutableSourceGate()
+        : snapshot.executableSourceGate;
+    }
     return this.readBool("agent.policy.executableSourceGate", true);
   }
 

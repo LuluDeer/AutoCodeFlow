@@ -9,6 +9,11 @@ import { ApiKeyScope } from "./entities/api-key.entity";
  *   (`/tasks/:id/trigger`, `/tasks/batch/trigger`).
  * - `manage`: everything else (all non-excluded writes).
  *
+ * NF-01 / E-01 extended word list (`api_keys.scopes`, space-separated):
+ * - `task:trigger` lifts the denial for single-task POST trigger paths only;
+ * - `task:logs` is **required** (unless scope = manage) to read execution
+ *   logs on the three read surfaces matched by `isExecutionLogReadPath`.
+ *
  * Exclusions are enforced BEFORE the guard even runs: the ApiKey branch of
  * JwtAuthGuard refuses to authenticate on JWT-only surfaces (see
  * JWT_ONLY_API_KEY_PATHS in jwt-auth.guard.ts), so no scope here can ever
@@ -32,6 +37,32 @@ export const TRIGGER_PATHS: readonly string[] = ["tasks/batch/trigger"];
 export function isTaskTriggerPath(path: string): boolean {
   // `batch` is not a task id — the batch trigger is whitelisted explicitly.
   return /^tasks\/(?!batch\b)[^/]+\/trigger$/.test(path);
+}
+
+/**
+ * E-01（D-35）：执行日志读面路径识别。
+ *
+ * Matches exactly the two REST read surfaces and their SSE variant:
+ *   - `tasks/<taskId>/executions/<execId>/logs[/stream]`
+ *   - `tasks/executions/<execId>/logs[/stream]`（compat alias，无 taskId）
+ *
+ * The caller passes the result of `normalizeApiPath()` (global `api` prefix
+ * already stripped). Case/leading/trailing slashes and any query string are
+ * normalized here too, so this pure predicate is safe to call in isolation
+ * (and a raw URL can never bypass the scope gate through its query string).
+ *
+ * Deliberately anchored per segment: extra path segments (`.../logs/extra`),
+ * missing ids and lookalike paths are NOT matched — the scope gate must not
+ * accidentally cover other GET surfaces.
+ */
+export function isExecutionLogReadPath(path: string): boolean {
+  const normalized = path
+    .split("?")[0]
+    .replace(/^\/+|\/+$/g, "")
+    .toLowerCase();
+  return /^(?:tasks\/[^/]+\/executions\/[^/]+\/logs|tasks\/executions\/[^/]+\/logs)(?:\/stream)?$/.test(
+    normalized,
+  );
 }
 
 /**

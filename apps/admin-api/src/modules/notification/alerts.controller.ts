@@ -134,7 +134,7 @@ export class AlertsController {
   @ApiOperation({
     summary: "Alertmanager v2 Webhook 接收端",
     description:
-      "入站 Alertmanager v2 告警回调。HMAC-SHA256 over `${timestamp}.${rawBody}`，需携带 " +
+      "入站 Alertmanager v2 告警回调。对 `${timestamp}.${rawBody}` 计算 HMAC-SHA256，需携带 " +
       "X-AutoCodeFlow-Timestamp 与 X-Hub-Signature-256 头（secret = ALERT_WEBHOOK_SECRET，未配置时 503）。" +
       "alerts[] 为空数组返回 400。",
   })

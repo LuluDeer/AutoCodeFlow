@@ -338,7 +338,7 @@ export class ExecutorController extends ExecutorBindingApiBase {
   @ApiCreatedResponse({
     type: ExecutorRegisterResponseDto,
     description:
-      "Registered；含 perExecutorToken/tokenHash 回调凭据与 protocolCompliant 协议门禁读数",
+      "已注册；含 perExecutorToken/tokenHash 回调凭据与 protocolCompliant 协议门禁读数",
   })
   async register(
     @Body()
@@ -1539,8 +1539,16 @@ export class ExecutorController extends ExecutorBindingApiBase {
       payload: body as Record<string, unknown>,
     });
     if (routed.delivered === "unresolved") {
-      // 行在 findOne(id) 之后被删除（极小窗口）。不存在"推送回退"——直接报不可用。
-      throw new AppError("EXECUTOR_NOT_FOUND");
+      // R257：行身份无法唯一解析——findOne(id) 之后行被删（row-missing），
+      // 或 legacy 行无 executorId、同址多行（address-ambiguous）。两者都
+      // 没有"推送回退"：直接报不可用，绝不拿快照地址发 HTTP。
+      // 错误码沿用 row-missing 的 EXECUTOR_NOT_FOUND（同口径），reason 作为
+      // 稳定参数透出到响应载荷，让 ambiguous 不再伪装成"记录不存在"。
+      const reason = routed.reason ?? "unknown";
+      this.logger.warn(
+        `Config reload for executor ${id} not delivered: transport unresolved (${reason}) — no HTTP push`,
+      );
+      throw new AppError("EXECUTOR_NOT_FOUND", { reason });
     }
     if (routed.delivered === "pull") {
       return {

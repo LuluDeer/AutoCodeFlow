@@ -1,7 +1,7 @@
 # AutoCodeFlow 文档中心
 
 > 本文件是 `docs/` 的**唯一入口**。按「我要做什么」找路径，不要凭文件名猜。
-> 当前发布：**v2.4.0**（2026-12-04）· 桌面 **desktop-v1.12.2** · 最后核对：2026-12-04 · 维护规则见文末。
+> 当前发布：**v2.5.0**（2026-12-07）· 桌面 **desktop-v1.12.3** · 最后核对：2026-12-10 · 维护规则见文末。
 
 ---
 
@@ -9,8 +9,10 @@
 
 | 你是谁 | 从这几篇开始 |
 |---|---|
-| **业务人员 / 流程负责人** | [产品总览](atlas/00-overview/01-product-overview.md) → [核心概念](atlas/00-overview/05-core-concepts.md) → [业务工作台策略](plan/agent-workbench-strategy.md) → [引导式能力编排](plan/guided-capability-mode.md) |
+| **运维 / 自动化工程师（主用户）** | [产品总览](atlas/00-overview/01-product-overview.md) → [快速上手](quickstart.md) → [任务生命周期](atlas/04-flows/task-lifecycle.md) → [执行器](atlas/01-apps/executor-node/README.md) |
 | **第一次接触项目** | `./scripts/demo.sh` → [快速上手](quickstart.md) → [产品定位](POSITIONING.md) → [路线图](ROADMAP.md) |
+| **管理员 / 员工治理（Preview）** | [数字员工专项规划](plan/digital-employee-program.md) → [员工模块](atlas/01-apps/admin-api/modules/employee.md) → [工作台模块](atlas/01-apps/admin-api/modules/workbench.md) → [记忆模块](atlas/01-apps/admin-api/modules/memory.md) |
+| **业务人员 / 流程负责人** | [产品总览](atlas/00-overview/01-product-overview.md) → [工作台契约](design/workbench-contract.md) → [业务工作台策略](plan/agent-workbench-strategy.md) → [数字员工专项规划（Preview）](plan/digital-employee-program.md) |
 | **要部署到生产** | [部署指南](deployment.md) → [运维手册](operations.md) → [发布检查清单](release-checklist.md) → [升级手册](UPGRADING.md) |
 | **要开发后端模块** | [开发指南](development.md) → [新增 API 模块](atlas/08-workflows/add-new-api-module.md) → [数据实体](atlas/03-data/README.md) |
 | **要开发前端页面** | [开发指南](development.md) → [新增 Web 页面](atlas/08-workflows/add-new-web-page.md) → [admin-web 拆解](atlas/01-apps/admin-web/README.md) |
@@ -29,6 +31,7 @@
 | [quickstart.md](quickstart.md) | 一键 demo（隔离栈）+ 手动 Docker / 源码路径 |
 | [deployment.md](deployment.md) | 部署形态、环境变量、升级与回滚 |
 | [operations.md](operations.md) | 日常运维、备份恢复、扩容、故障排查 |
+| [agent-grant-governance.md](agent-grant-governance.md) | 会话级免审授权：状态判断、巡检、撤销、导出与审计 |
 | [development.md](development.md) | 本地开发、测试、代码规范 |
 | [UPGRADING.md](UPGRADING.md) | 升级手册：v1.15 → v2.x 迁移矩阵与破坏性变更、回滚判据 |
 | [api-reference.md](api-reference.md) | REST 端点契约、认证、错误码 |
@@ -119,6 +122,9 @@
 | [sop-success-rate.md](plan/sop-success-rate.md) | SOP 成功率 / 人工接管率先行指标 |
 | [metrics-health.md](plan/metrics-health.md) | 先行指标健康度判定 |
 | [metrics-health-collect.md](plan/metrics-health-collect.md) | 健康度采集入口（一条命令跑三指标） |
+| [digital-employee-program.md](plan/digital-employee-program.md) | 数字员工层（Preview）：定位、领域模型、分阶段计划与已交付切片（Phase 0 已交付；Phase 1 多数切片已交付；客户端员工未交付） |
+| [digital-employee-phase0-tasks.md](plan/digital-employee-phase0-tasks.md) | 数字员工 Phase 0 任务书：切片 A/B/C/D 划分、文件边界与验收清单 |
+| [contract-closure-v1.md](plan/contract-closure-v1.md) | 契约收口：MCP 审批 scope 透传 + API 文档中文化 |
 | [plan/rounds/](plan/rounds/README.md) | 历史轮次记录与里程碑复盘 |
 
 ### 2.7 归档区

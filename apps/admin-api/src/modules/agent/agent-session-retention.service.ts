@@ -32,8 +32,8 @@ import { LeaderGateService } from "../../common/leader-gate/leader-gate.service"
  *   会把挂起会话作废；
  * · **tool_calls**：按 tier 分别保留——read 30 天、write/dangerous 180 天
  *   （与审计保留期对齐，见 agent-tool-call.entity 头注）；
- * · **approvals**：已处置（granted/consumed/denied）且所属会话已终态的、超
- *   180 天的行——审批单是**审计物证**（谁批准、何时真的执行），保留期与
+ * · **approvals**：已处置（granted/consumed/denied/expired）且所属会话已终态的、
+ *   超 180 天的行——审批单是**审计物证**（谁批准、何时真的执行），保留期与
  *   write/dangerous 的 tool_calls 对齐；`pending` **不删**：它是待办工作项，
  *   删掉等于静默抹掉一个还在等人点头的请求（会话会停在 waiting_input 且无迹可查）。
  * 默认值即上表；`AGENT_STEP_RETENTION_DAYS` /
@@ -79,8 +79,24 @@ const ENV_TOOL_CALL_WRITE_RETENTION_DAYS =
 const ENV_APPROVAL_RETENTION_DAYS = "AGENT_APPROVAL_RETENTION_DAYS";
 const ENV_EVENT_RETENTION_DAYS = "AGENT_EVENT_RETENTION_DAYS";
 
-/** 已处置的审批状态（pending 是待办工作项，绝不由清理任务删除）。 */
-const SETTLED_APPROVAL_STATUSES = ["granted", "consumed", "denied"] as const;
+/**
+ * 已处置的审批状态（pending 是待办工作项，绝不由清理任务删除）。
+ *
+ * `expired` 是维护扫描给出的**系统结论**（无人处置的超时收口），与
+ * granted/consumed/denied 一样已经终局、不可再执行；漏掉它会让 TTL 过期的
+ * 审批单永远留在表里（会话行永不删除，这些行没有任何其它清理路径）。
+ *
+ * `revoked`（R298-A）是管理员主动撤销的会话级授权终态，同样不可再执行；
+ * 不在这里收口的话，被撤销的 `aprs-` 派生行会随会话永久留表（与 expired
+ * 同款漏网风险）。
+ */
+const SETTLED_APPROVAL_STATUSES = [
+  "granted",
+  "consumed",
+  "denied",
+  "expired",
+  "revoked",
+] as const;
 
 @Injectable()
 export class AgentSessionRetentionService {

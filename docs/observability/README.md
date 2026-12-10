@@ -858,6 +858,28 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
    AND f."recoveryHistory" @> '[{"kind":"finalization_deferred"}]'::jsonb;`
    —— 周期核对这个数是否在涨（涨 = 有新的容量泄漏）。
 
+### autoflow_sweep_stalled
+
+**触发**：`sum(rate(autoflow_node_heartbeat_sweep_total{outcome!="leader_skipped"}[30m])) == 0 or sum(rate(autoflow_employee_thread_sweep_total{outcome!="leader_skipped"}[30m])) == 0` 持续 30m。
+
+两个 sweep counter 都是「每 tick 每实例恒 +1」的结局计数（R288）：非 leader 实例记 `leader_skipped`，leader 记 `no_candidate` / `offline`（thread 为 `closed`）/ `error` 之一。因此裸 `sum(rate(...)) == 0` 会被 follower 的 +1 顶住，**必须**先排除 `leader_skipped`——排除后求和为 0 才等价于「没有任何实例真的在扫描」。抓取全失联时表达式无样本而非 0，由 `AUTOFLOW_METRICS_TARGET_DOWN` 兜底。
+
+首响：① 看 leader 竞选与 Redis 租约（leader 锁依赖 Redis，伴生 `AUTOFLOW_SCHEDULER_DOWN`）；② 确认两条 sweep 的 cron 入口没被关；③ 查 DB 可达性（扫描要读 online 节点 / active thread）。完整判据见 `config/monitoring/alerts.yml` 同名规则与 `docs/operations.md`「维护 sweep 告警建议」。
+
+### autoflow_sweep_error
+
+**触发**：`sum(increase(autoflow_node_heartbeat_sweep_total{outcome="error"}[15m])) > 0 or sum(increase(autoflow_employee_thread_sweep_total{outcome="error"}[15m])) > 0` 持续 5m。
+
+`error` 是 guardedCron 吞掉的扫描异常：执行/部署主链照常，只是那一轮扫描没做成（日志里原有的 `CRON-GUARD:` warn 同源）。首响：按 `CRON-GUARD:` 过滤 admin-api 日志拿异常栈 → 查 PG 连接与条件 UPDATE 面 → 按 `instance` 定位是哪个实例的 leader 在报错。恢复后该 tick 不补跑，下一 tick 正常即自愈；持续增长按真故障处置。
+
+### autoflow_node_sweep_offline_storm
+
+**触发**：`sum(increase(autoflow_node_heartbeat_sweep_total{outcome="offline"}[1h])) >= 3` 持续 10m。
+
+⚠️ `docs/operations.md` 早期建议的 `rate(...{outcome="offline"}[15m]) > 0.05` 在「每 tick 恒 +1、不是每命中行 +1」口径下**不可达**：node sweep 每 5m 一 tick，理论上限 1/300 ≈ 0.0033/s。因此接线规则改用 1h 窗口的 `increase >= 3`（约 12 轮里 ≥3 轮扫出掉线）——它数的是「有多少轮出现掉线」，与本轮命中多少台节点无关，才是该计数器的正确风暴口径。
+
+首响：① 对照 `autoflow_executors_online` 与 `GET /api/metrics/executors` 的 `lastHeartbeat` / `offlineReason`，判断是真批量离线还是网络抖动；② `NODE_HEARTBEAT_TIMEOUT_MS` 是否被调得过小（默认 180000ms，显式配置下限 30000ms）；③ 若只有单个 `instance` 报 offline，核对实例时钟与 DB 时间源。
+
 ## 4. 指标字典
 
 业务 series（注册于 `prometheus-metrics.service.ts`；均为 per-process 计数，
@@ -904,6 +926,8 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
 | `autoflow_agent_approval_status_read_failed_total` | counter | — | 重建重放上下文时**审批单状态读失败**的次数（静默降级轮）：`loadApprovalStatuses` 的 `listForSession` 抛错就 +1，同一个 catch 里同时落一条 warn（`session=… pending=… cause=…`）。fail-open 方向不变（读不到绝不放行未批准的调用），但重放文案从「仍在等待审批（批准后会恢复）」改成「审批状态读不到」（**不**承诺恢复）；本计数器就是「这次会话被展示了猜测而非事实」的唯一可查询信号。**无标签**（唯一写点一个 catch，可拆维度只有无界错误文本）。**服务未装配不计数**（部署形态，不是故障）。语义与处置见 §3.6 `autoflow_agent_approval_status_read_failed_total`。 |
 | `autoflow_agent_watch_breaker_check_failed_total` | counter | — | 巡检熔断器**判定读失败**的次数（静默降级轮）：`watchBreakerVerdict` 里 `sessions.list` 抛错就 +1（先计数后 warn，同一 catch ⇒ 计数与 `watch breaker check failed (fail-open, will still schedule)` 同源）。fail-open 方向不变（熔断器坏了不该让巡检停摆）⇒ 返回 `blocked=false`，但那**不是判定结果而是默认值**：闸门失明时每个 cron 周期继续派发注定失败的 `ops_watch` 会话（烧 LLM 额度 + 刷错误会话），而业务指标上与「provider 真病了一小时」同形。**恒 0 = 闸门看得见**；`increase(...[1h]) > 0` = 至少一轮判定是瞎的，此时自动熔断等于不存在，需人工确认 `agent_sessions` 可查并考虑**手工** `agent.trigger.cronEnabled=false` 止损。**无标签**（唯一写点一个 catch，可拆维度只有无界错误文本）；非 leader / cron 关闭 / 总开关关闭在判定前直接返回，不计数。语义与处置见 §3.6 同名小节。 |
 | `autoflow_agent_event_trigger_failed_total` | counter | `stage=session_create\|enqueue` | 聚合事件**过阈值后没能起成 Agent 会话**的次数（静默降级轮）：`handleEvent` 的 catch 里 +1（先计数后 warn，同源 `Agent event trigger failed (fail-open)`）。与熔断器那条方向相反——不是「多跑一次」而是「**该跑的那轮根本没跑**」，而执行/部署主链与指标面全部正常。`stage` 是**闭集 2 值**（`RUNTIME_AGENT_EVENT_TRIGGER_STAGES`，代码字面量、不取错误文本）：`session_create` = 会话行没建出来（该轮不存在，查写入面 DB/约束）；`enqueue` = 行在、`queue.add` 失败（**永远不会跑**却在列表上像「刚建好」，查队列面 Redis/BullMQ）。两者分诊方向相反，**不得混计**。**未达阈值（ignored/accumulate）与 `agent.trigger.enabled=false` 不计数**（聚合节流与部署形态不是故障）。语义与处置见 §3.6 同名小节。 |
+| `autoflow_node_heartbeat_sweep_total` | counter | `outcome=leader_skipped\|no_candidate\|offline\|error`（5 档基线另含 `closed`，该指标不用） | node 心跳维护 sweep（R288，5m leader cron）：**每 tick 每实例恒 +1**（非每命中节点行 +1）。非 leader 记 `leader_skipped`，leader 记 `no_candidate`（0 行）/ `offline`（≥1 台 online 节点被置 offline）/ `error`（guardedCron 吞掉异常）之一。告警见 §3.6 `autoflow_sweep_stalled` / `autoflow_sweep_error` / `autoflow_node_sweep_offline_storm`；**裸 `sum(rate(...)) == 0` 会把 follower 的 +1 算进去**，停摆判据必须先排除 `leader_skipped`。 |
+| `autoflow_employee_thread_sweep_total` | counter | `outcome=leader_skipped\|no_candidate\|closed\|error`（5 档基线另含 `offline`，该指标不用） | employee thread 维护 sweep（R288，10m leader cron）：同款「每 tick 每实例恒 +1」口径；leader 的真实结局为 `closed`（≥1 个 active thread 置 closed）/ `no_candidate` / `error`。两指标均铺 `SWEEP_OUTCOME_LABELS` 全部 5 档 0 值基线，首次命中前 series 即稳定。告警见 §3.6 `autoflow_sweep_stalled` / `autoflow_sweep_error`。 |
 | `autoflow_stale_finalization_deferred_total` | counter | `reason=newer_execution_exists\|task_occupied_by_another_run\|lease_held\|unknown_guard` | stale sweep 的「不得覆盖更新工作」门禁**拒绝收尾**的次数（S3-C5；`RUNTIME_STALE_FINALIZATION_DEFERRED_REASONS` 登记、四条均铺 0 值基线）：护栏拒绝是正确的（否则会用旧快照重跑覆盖新成果），代价是被拒行**保持 RUNNING 并继续占着执行器槽位**（槽位只随终态释放 ⇒ `runningTaskCount` 虚高）。**只在真的新写入一条 deferral 证据时 +1**（同一 `reason`+`successor` 的重复拒绝被 `recoveryHistory @> …` 去重），因此 `increase(...[1h]) > 0` = 新出现被挡住的僵尸行（容量泄漏起点），稳定存量积压不会持续增长；**恒 0 = 门禁没造成积压**。语义与处置见 §3.6 `autoflow_stale_finalization_deferred` 与 `docs/operations.md`「僵尸执行被门禁挡住」。 |
 
 ### 4.2 容量水位 Gauge 四件套（OBS-05）

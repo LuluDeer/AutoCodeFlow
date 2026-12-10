@@ -150,6 +150,7 @@ describe('TaskContext', () => {
           'ADMIN_API_URL',
           'EXECUTOR_TOKEN',
           'TRACE_ID',
+          'AUTOFLOW_TRACE_ID',
           'AUTOFLOW_ADMIN_API_URL',
           'AUTOFLOW_CALLBACK_TOKEN',
           'AUTOFLOW_EXECUTOR_ADDRESS',
@@ -161,6 +162,7 @@ describe('TaskContext', () => {
         delete process.env['ADMIN_API_URL'];
         delete process.env['EXECUTOR_TOKEN'];
         delete process.env['TRACE_ID'];
+        delete process.env['AUTOFLOW_TRACE_ID'];
         delete process.env['AUTOFLOW_ADMIN_API_URL'];
         delete process.env['AUTOFLOW_CALLBACK_TOKEN'];
         delete process.env['AUTOFLOW_EXECUTOR_ADDRESS'];
@@ -292,6 +294,35 @@ describe('TaskContext', () => {
           });
           const ctx = TaskContext.fromEnv();
           expect(ctx.deviceFingerprint).toBeUndefined();
+        });
+
+        // OBS-01: executor-node injects the dispatch traceparent as
+        // AUTOFLOW_TRACE_ID (execute.ts:1626). The SDK must consume that key
+        // and keep TRACE_ID only as the legacy fallback.
+        describe('OBS-01 — trace id env contract', () => {
+          const TRACEPARENT =
+            '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
+
+          it('prefers AUTOFLOW_TRACE_ID when both keys are present', () => {
+            Object.assign(process.env, trio, {
+              AUTOFLOW_TRACE_ID: TRACEPARENT,
+              TRACE_ID: 'legacy-trace',
+            });
+            const ctx = TaskContext.fromEnv();
+            expect(ctx.env.traceId).toBe(TRACEPARENT);
+          });
+
+          it('falls back to legacy TRACE_ID when AUTOFLOW_TRACE_ID is absent', () => {
+            Object.assign(process.env, trio, { TRACE_ID: 'legacy-trace' });
+            const ctx = TaskContext.fromEnv();
+            expect(ctx.env.traceId).toBe('legacy-trace');
+          });
+
+          it('leaves traceId undefined when neither key is present (old behavior)', () => {
+            Object.assign(process.env, trio);
+            const ctx = TaskContext.fromEnv();
+            expect(ctx.env.traceId).toBeUndefined();
+          });
         });
       });
 

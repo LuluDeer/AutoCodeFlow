@@ -277,12 +277,36 @@ function groupMessages(messages: readonly MultimodalMessage[]): MessageGroup[] {
   return groups;
 }
 
+/**
+ * 按 UTF-16 code unit 预算截断，但**绝不切半 surrogate pair**。
+ *
+ * 摘要会进入发给 provider 的 JSON 请求体。`String#slice` 只按 code unit 计数，
+ * 切点落在 emoji / 生僻字（代理对）中间时会产生孤立 high surrogate；序列化
+ * 后要么被 provider 判成非法 UTF-8（400），要么被替换成 U+FFFD（数据损坏）。
+ * 这里只在「切点恰好是 high surrogate 且下一个 unit 是 low surrogate」时回退
+ * 一个 unit——最多少留 1 个 code unit，不改变其它截断语义。
+ */
+function truncateAtCodeUnitBoundary(
+  text: string,
+  maxCodeUnits: number,
+): string {
+  if (maxCodeUnits <= 0) return "";
+  if (text.length <= maxCodeUnits) return text;
+  let end = maxCodeUnits;
+  const last = text.charCodeAt(end - 1);
+  const next = text.charCodeAt(end);
+  if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
+
 /** 把一条消息压成摘要里的一行（确定性、不编造）。 */
 function renderLine(message: MultimodalMessage): string {
   const text = contentToText(message.content);
   const clipped =
     text.length > DIGEST_LINE_MAX_CHARS
-      ? `${text.slice(0, DIGEST_LINE_MAX_CHARS)}…`
+      ? `${truncateAtCodeUnitBoundary(text, DIGEST_LINE_MAX_CHARS)}…`
       : text;
   const role =
     message.role === "assistant"
@@ -364,7 +388,10 @@ function buildDigest(
         const rawId = typeof c?.id === "string" ? c.id.trim() : "";
         const name = c?.function?.name ?? "unknown";
         const rawArgs = (c?.function?.arguments ?? "").replace(/\s+/g, " ");
-        const args = rawArgs.length > 80 ? `${rawArgs.slice(0, 80)}…` : rawArgs;
+        const args =
+          rawArgs.length > 80
+            ? `${truncateAtCodeUnitBoundary(rawArgs, 80)}…`
+            : rawArgs;
         if (rawId && !renderedIds.includes(rawId)) renderedIds.push(rawId);
         return `${rawId ? `#${rawId} ` : ""}${name}(${args})`;
       });
@@ -375,7 +402,7 @@ function buildDigest(
         .join(" | ");
       const answer =
         answers.length > DIGEST_LINE_MAX_CHARS
-          ? `${answers.slice(0, DIGEST_LINE_MAX_CHARS)}…`
+          ? `${truncateAtCodeUnitBoundary(answers, DIGEST_LINE_MAX_CHARS)}…`
           : answers;
       lines.push(
         `· 调用 ${rendered.join("、")}` +
@@ -389,7 +416,7 @@ function buildDigest(
 
   let digest = lines.join("\n");
   if (digest.length > maxChars) {
-    let cut = digest.slice(0, Math.max(0, maxChars - 1));
+    let cut = truncateAtCodeUnitBoundary(digest, Math.max(0, maxChars - 1));
     // A1 后续硬化（2026-10-31）：不要把 `#<toolCallId>` 切成半截。
     //
     // 摘要里的 `#id` 是模型回读原文的**唯一句柄**。`#call_abc123` 被尾部截断

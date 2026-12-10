@@ -231,6 +231,19 @@ export function registerDeploymentDeployTools(
           available: rows.map((a) => a?.name).filter(Boolean),
         });
       }
+      // R249（纵深）：app.id 来自 API 响应，此前只有 TS 类型断言、无运行时校验。
+      // 畸形 id（换行 / 控制字符 / 斜杠 / 路径穿越）若直接拼进 path，会进入下一次
+      // 请求的 URL 并经 sink 落进模型可读文案。这里先按入站同款 UUID 形状校验，
+      // 失败即返回既有 JSON_ERROR 风格，**不发第二次请求**。不回显原始 id，避免
+      // 把攻击者控制的串再塞回模型。
+      if (!UUID_PATH_ID.safeParse(app.id).success) {
+        return JSON_ERROR({
+          error: "UNEXPECTED_ID_SHAPE",
+          message:
+            `Application "${appName}" resolved to a malformed id; refusing to build the deploy path. ` +
+            "Re-run list_applications and retry with an exact application name.",
+        });
+      }
       const effectiveRunMode = runMode ?? "scheduled";
       const body = Object.fromEntries(
         Object.entries({

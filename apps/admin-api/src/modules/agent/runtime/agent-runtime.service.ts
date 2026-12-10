@@ -21,6 +21,10 @@ import {
   planContextWindow,
   type ContextWindowOptions,
 } from "./agent-context";
+// R288-C：private 记忆上下文直接从 memory 模块导入；不要在 agent-context.ts
+// 里 re-export —— 后者被 scripts/agent-context-token-audit.mjs 用 Node 原生
+// TS import() 加载，无扩展名的相对 re-export 会触发 ERR_MODULE_NOT_FOUND。
+import { withPrivateMemoryContext } from "../../memory/private-memory-context";
 import {
   isRetryableLlmError,
   withLlmRetry,
@@ -32,7 +36,10 @@ import {
   type AgentSession,
 } from "../entities/agent-session.entity";
 import type { AgentStep } from "../entities/agent-step.entity";
-import type { AgentToolCall } from "../entities/agent-tool-call.entity";
+import type {
+  AgentToolCall,
+  AgentToolTier,
+} from "../entities/agent-tool-call.entity";
 import { shapeToolResultForModel } from "../tools/tool-result-shaping";
 import type { ReplayDeclaration } from "../tools/tool-call-context";
 // N8：steer inbox 只以注入口进入热路径——缺席时 drain 不调用，主链逐字不变。
@@ -52,6 +59,12 @@ import {
 } from "./agent-runtime-realtime.collaborator";
 import type { AgentEventStreamService } from "./agent-event-stream.service";
 import type { AgentDoomLoopGuard } from "./agent-doom-loop.guard";
+import {
+  convergePreLoopFailure,
+  describePreLoopFailure,
+} from "./agent-preloop-failure";
+import { replayApprovedToolCalls as replayApprovedToolCallsFromLedger } from "./agent-approved-replay.collaborator";
+import type { DeferredSettleOutbox } from "./deferred-settle-outbox.service";
 
 /**
  * 重放进上下文时单条工具结果的上限（字符）。
@@ -330,22 +343,6 @@ const READ_TOOL_CONCURRENCY = 4;
 const AGENT_OUTPUT_RESERVE_TOKENS = 2000;
 
 /**
- * 重放取参的配对键：`(stepId, toolCallId)`。
- *
- * 必须**两者都对上**才算命中。只按 toolCallId 不够：模型在一个 assistant 步里
- * 并行发起两个同名调用（`get_execution` ×2）是常见形态，而 `agent_tool_calls`
- * 的同一 session 内 toolCallId 由模型给出、历史数据里还可能重复 ⇒ 单键会让
- * 两次重放拿到同一行参数。`stepId` 为 NULL（迁移前的存量行）时用空串占位：
- * 那类行与任何真实 step 都不会配对，按「取不到原文」处理（不猜）。
- */
-function replayKey(
-  stepId: string | null | undefined,
-  toolCallId: string | null | undefined,
-): string {
-  return `${stepId ?? ""}::${toolCallId ?? ""}`;
-}
-
-/**
  * 一批工具调用里「没有执行」的两种情况与回给模型的应答文本。
  *
  * 为什么必须回一条（而不是静默跳过）：OpenAI 兼容协议要求每个 tool_call
@@ -420,6 +417,26 @@ export interface AgentToolDefinition {
 }
 
 /**
+ * r269：consume 成功后**兜底收敛写也失败**时，由 `AgentToolExecutor.execute`
+ * 回给上层的进程内窄回执。它不是 DB 列 / DTO / API 字段，只供
+ * `executeToolCallGuarded` 在 DB 短暂恢复后做幂等条件收敛。
+ *
+ * 四个「回填」字段的存在理由：既有 `updateToolCallByToolCallId` 会无条件写
+ * `argsJson: patch.args ?? null` 与 `durationMs: patch.durationMs ?? 0`，不带回
+ * 就会把 in_flight 行里已有的脱敏参数/真实耗时冲成 NULL/0——那是新的审计损伤。
+ */
+export interface ToolCallSettleSignal {
+  /** = consumedOneTimeApprovalKey（一次性审批单键，不可回退）。 */
+  approvalKey: string;
+  toolName: string;
+  tier: AgentToolTier;
+  args: Record<string, unknown> | null;
+  /** 与模型可见 `content` 同源：`${safe}；${hint}`。 */
+  errorMessage: string;
+  durationMs: number;
+}
+
+/**
  * 工具执行器接口（P3 实现）。
  *
  * 为什么现在就用接口而不是直接留 TODO：循环与工具是**两个独立变化的维度**
@@ -445,7 +462,13 @@ export interface AgentToolExecutor {
      * R63：只能**声明意图**；身份由实现侧入口按真实入参重建，声明不参与写入判定。
      */
     declaration?: ReplayDeclaration,
-  ): Promise<{ content: string; truncated: boolean; needsApproval?: boolean }>;
+  ): Promise<{
+    content: string;
+    truncated: boolean;
+    needsApproval?: boolean;
+    /** r269：可选的内部补偿信号；不对外（模型 / run / batch）暴露。 */
+    settle?: ToolCallSettleSignal;
+  }>;
 }
 
 @Injectable()
@@ -512,6 +535,17 @@ export class AgentRuntimeService {
   /** TOOLS-02 装配点：注入审批单读取口（生产由 AgentModule 装配）。 */
   setApprovals(approvals: Pick<AgentApprovalsService, "listForSession">): void {
     this.approvals = approvals;
+  }
+
+  /**
+   * r272：settle 持久标记的入列口。可写字段 + setter（刻意不改构造函数——
+   * 既有构造点不该为一个故障时才走的分支加参数）；缺席即 fail-open：
+   * 跳过入列、补偿照常，退化为 r270 行为。
+   */
+  private deferredSettleOutbox: DeferredSettleOutbox | null = null;
+
+  setDeferredSettleOutbox(outbox: DeferredSettleOutbox): void {
+    this.deferredSettleOutbox = outbox;
   }
 
   /**
@@ -609,20 +643,20 @@ export class AgentRuntimeService {
       } as RunOutcome;
     }
 
-    // TOOLS-02 硬化：审批已批准但尚未执行的调用，由运行时**确定性地**重放
-    // 一次（模型不重提也不会让已批准的动作空转）。必须发生在 rebuildMessages
-    // 之前——重放会把台账行从 awaiting_approval 就地更新为 ok/error，重建时
-    // 模型就能看到真实结果，而不是「等待审批」的旧文案。
-    const replaySession = await this.sessionService.requireById(sessionId);
-    const replayed = await this.replayApprovedToolCalls(replaySession);
-    if (replayed > 0) {
-      recordRuntime(LLM_RETRY_METRIC, { result: "approved_replay" });
-      this.logger.log(
-        `Agent approved tool call(s) replayed before loop: session=${sessionId} count=${replayed}`,
+    // TOOLS-02：先重放已批准调用再重建消息（顺序与副作用语义见下方
+    // prepareLoopContext）。pre-loop 的 DB 异常必须在这里收敛为 failed：
+    // 异常若逃到 AgentProcessor 会被「不重抛」吞成永久 running。
+    let messages: MultimodalMessage[];
+    try {
+      messages = await this.prepareLoopContext(sessionId);
+    } catch (err: unknown) {
+      return convergePreLoopFailure(
+        this.sessionService,
+        this.logger,
+        sessionId,
+        err,
       );
     }
-
-    let messages = await this.rebuildMessages(sessionId);
 
     // 跨副本 abort 消费：本地 requestAbort 与 relay abort 都走 subscribeAbort。
     // 订阅必须在循环开始前挂上，dispose 在 finally 成对释放。
@@ -1326,13 +1360,44 @@ export class AgentRuntimeService {
       }
       await this.sessionService
         .finish(sessionId, "failed", {
-          errorMessage: `runtime error: ${msg}`,
+          errorMessage: `runtime error: ${describePreLoopFailure(err)}`,
         })
         .catch(() => undefined);
       return { status: "failed", steps, reason: msg };
     } finally {
       abortBinding.dispose();
     }
+  }
+
+  /**
+   * pre-loop 的上下文准备：重放已批准调用 + 从 DB 重建消息。
+   *
+   * TOOLS-02 硬化：审批已批准但尚未执行的调用，由运行时**确定性地**重放
+   * 一次（模型不重提也不会让已批准的动作空转）。必须发生在 rebuildMessages
+   * 之前——重放会把台账行从 awaiting_approval 就地更新为 ok/error，重建时
+   * 模型就能看到真实结果，而不是「等待审批」的旧文案。
+   *
+   * 这一段已经过 markRunning，但位于循环 try 之外：listSteps / listToolCalls
+   * 等 DB 读取若在这里抛错，会一路逃到 AgentProcessor（它明确不重抛）——
+   * 会话没有终态、没有 worker，只能等 30 分钟陈旧清扫。调用方的 try/catch
+   * 因此必须把失败收敛为 failed，而不是让异常继续上抛。
+   *
+   * 单独成方法而不是内联在 run()：① 失败兜底需要一个明确的「pre-loop 只有
+   * 这两件事」边界；② run() 在 size-caps 棘轮里已顶格，新增 try/catch 不能
+   * 继续抬高它的函数体。
+   */
+  private async prepareLoopContext(
+    sessionId: string,
+  ): Promise<MultimodalMessage[]> {
+    const replaySession = await this.sessionService.requireById(sessionId);
+    const replayed = await this.replayApprovedToolCalls(replaySession);
+    if (replayed > 0) {
+      recordRuntime(LLM_RETRY_METRIC, { result: "approved_replay" });
+      this.logger.log(
+        `Agent approved tool call(s) replayed before loop: session=${sessionId} count=${replayed}`,
+      );
+    }
+    return this.rebuildMessages(sessionId);
   }
 
   /**
@@ -1347,151 +1412,29 @@ export class AgentRuntimeService {
    * 应答 + finish(failed)）——与模块纪律「一切失败收敛为可判定终态」一致；
    * 这不是吞错，是把「崩溃」如实变成「该调用失败了、会话结束了」。
    */
-  /**
-   * 重放「已批准但还没执行」的工具调用（TOOLS-02）。
-   *
-   * 为什么需要：审批闭环里副作用只在**模型重提**时发生，而模型是否服从
-   * 提示并不可靠。把「批准 = 执行许可」变成运行时的确定性动作，才是
-   * 「管理员批准后自动恢复并执行本次调用」这句承诺的兑现。
-   *
-   * 安全边界：
-   *   · 只处理 approval 状态为 granted 的行（denied/consumed/pending 不动）；
-   *   · 执行体内部的原子 consume 保证一张批准单只放行一次——并发双 worker
-   *     由 markRunning 的 CAS 挡在更外层；
-   *   · 就地更新原台账行（同 toolCallId），满足 GAP-5 唯一索引与「一次调用
-   *     一行台账」；
-   *   · 执行体自身把失败收敛为结果；这里再兜一层 try/catch，单个调用异常
-   *     不影响其余调用与会话主流程（失败会落成 error 行，模型下一轮能看到）。
-   *
-   * ## 入参的事实源是 `agent_steps.toolCallsJson`，**不是**台账 `argsJson`
-   *
-   * 这条纪律优先于本函数的其它细节，改这里之前先读完（audit correctness #1，
-   * P1 / 参数含脚本或凭据时 P0）：
-   *
-   *   · `agent_tool_calls.argsJson` 是**脱敏 + 截断**后的副本——落库前过了
-   *     `sanitizeArgs`（凭据键 → `[REDACTED]`、32+ hex → `[REDACTED_HEX]`、
-   *     字符串切 4000 字）。按它重建 `function.arguments` 有两条独立后果：
-   *       ① 审批键由**原始**参数确定性派生（`buildKey` = sha256(tool|canonical args)），
-   *          参数任一字节被改写 ⇒ 重放出另一个 key ⇒ 新建第二张 pending 单，
-   *          原批准单永挂 `granted` 且 `consumedAt` 恒 NULL（四眼对账永久失真）；
-   *       ② 人工批掉第二张单之后，**以截断/脱敏参数真正执行**——`glueSource`
-   *          被切半截落库并被调度，是静默数据破坏（且不可恢复）。
-   *   · ⇒ `argsJson` 在本模块里**只用于展示 / 审计 / 对账**，不得用于重建入参。
-   *   · 真正的事实源是 assistant 步的 `toolCallsJson`：模型原始 tool_calls，
-   *     写入点（本文件 `appendStep` 的 `toolCallsJson`）**不脱敏、不截断**，
-   *     它本来就是「模型当初说了什么」的唯一存档。
-   *
-   * 取参规则：按 `(stepId, toolCallId)` **精确配对**（见 `replayKey`），两者都
-   * 对上才命中。命中且 `arguments` 是字符串 ⇒ **原样透传**，不做 `JSON.parse`
-   * 再 `stringify`（键序/空白漂移同样会改掉审批键）。
-   *
-   * ## 取不到原文时**不执行**，而不是退回脱敏副本
-   *
-   * steps 可能因保留期清理、历史数据缺失、或折叠步只剩摘要而没有这条调用。
-   * 此时台账行收敛为 `error` 并写明原因，让模型重新发起该调用（它会带着原始
-   * 参数重走审批）。绝不「拿另一份参数冒充」：那既以错误参数产生副作用，又
-   * 污染审批对账。单条不可重放不 throw，同批其它候选照常处理。
-   *
-   * @returns 实际重放的调用数（0 = 没有待重放的已批准调用）。
-   */
+  /** 重放已批准调用的薄接线（实现与纪律见 collaborator 头注）。 */
   private async replayApprovedToolCalls(
     session: AgentSession,
   ): Promise<number> {
     if (!this.toolExecutor || !this.approvals) return 0;
-    const rows = await this.sessionService.listToolCalls(session.id);
-    const candidates = rows.filter(
-      (r) => r.status === "awaiting_approval" && r.approvalId && r.toolCallId,
-    );
-    if (candidates.length === 0) return 0;
-    const approvals = await this.approvals.listForSession(session.id);
-    const granted = new Set(
-      approvals.filter((a) => a.status === "granted").map((a) => a.approvalKey),
-    );
-    const pending = candidates.filter((r) =>
-      granted.has(r.approvalId as string),
-    );
-    if (pending.length === 0) return 0;
-    // 只查一次 steps，之后是纯内存索引（重放发生在每次 run 的入口）。
-    const originals = await this.indexOriginalToolCalls(session.id);
-    let replayed = 0;
-    for (const row of pending) {
-      const call = originals.get(replayKey(row.stepId, row.toolCallId));
-      if (!call || typeof call.function?.arguments !== "string") {
-        await this.convergeUnreplayable(session.id, row);
-        continue;
-      }
-      try {
-        // R63：只声明意图；身份由 execute 入口按真实入参重建。
-        await this.toolExecutor.execute(session, call, row.stepId, {
-          replayDeclared: true,
-        });
-        replayed += 1;
-      } catch (err: unknown) {
-        this.logger.warn(
-          `Agent approved-call replay failed: session=${session.id} tool=${row.toolName} — ` +
-            `${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
-    return replayed;
-  }
-
-  /**
-   * `agent_steps.toolCallsJson` → `(stepId, toolCallId)` 索引（重放入参的事实源）。
-   *
-   * 值 `null` = **不唯一**（同一步里出现两条同 id 的调用，只可能是脏数据或
-   * 事件重放重写）——此时按「取不到」处理，绝不随便挑一条当原文。
-   */
-  private async indexOriginalToolCalls(
-    sessionId: string,
-  ): Promise<Map<string, ToolCall | null>> {
-    const index = new Map<string, ToolCall | null>();
-    const steps = await this.sessionService.listSteps(sessionId);
-    for (const s of steps) {
-      if (!Array.isArray(s.toolCallsJson)) continue;
-      for (const raw of s.toolCallsJson as ToolCall[]) {
-        if (typeof raw?.id !== "string") continue;
-        const key = replayKey(s.id, raw.id);
-        index.set(key, index.has(key) ? null : raw);
-      }
-    }
-    return index;
-  }
-
-  /**
-   * 已批准但**原始参数不可复原** ⇒ 台账行收敛为 `error`：不执行、不新建审批单。
-   *
-   * 收敛而不是 throw：一条不可重放的行不该拦住同批其它候选，也不该让整轮
-   * run 失败（会话主流程与别的已批准调用无关）。
-   */
-  private async convergeUnreplayable(
-    sessionId: string,
-    row: AgentToolCall,
-  ): Promise<void> {
-    const toolCallId = row.toolCallId as string;
-    this.logger.warn(
-      `Agent approved-call replay skipped — original arguments unrecoverable: ` +
-        `session=${sessionId} tool=${row.toolName} toolCallId=${toolCallId}`,
-    );
-    try {
-      await this.sessionService.updateToolCallByToolCallId(
-        sessionId,
-        toolCallId,
-        {
-          toolName: row.toolName,
-          tier: row.tier ?? "write",
-          status: "error",
-          errorMessage:
-            "已批准，但原始调用参数不可复原（agent_steps 里没有该 tool_call 的原文），" +
-            "未执行；请让模型重新发起该调用（将以原始参数重新走审批）。",
-        },
-      );
-    } catch (err: unknown) {
-      this.logger.warn(
-        `Agent approved-call ledger convergence failed: session=${sessionId} ` +
-          `toolCallId=${toolCallId} — ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    // 变量形式传入：多出的 enqueueDeferredSettle 由 slice B 在 collaborator 消费；
+    // 用变量而非字面量避免此处的多余属性检查（两切片可独立落地）。
+    const ports = {
+      sessionService: this.sessionService,
+      approvals: this.approvals,
+      toolExecutor: this.toolExecutor,
+      logger: this.logger,
+      settleAfterConsumeWriteFailure: (sid, toolCall, signal) =>
+        this.settleAfterConsumeWriteFailure(sid, toolCall, signal),
+      enqueueDeferredSettle: (
+        sid: string,
+        tid: string,
+        signal: ToolCallSettleSignal,
+      ) =>
+        this.deferredSettleOutbox?.enqueue(sid, tid, signal) ??
+        Promise.resolve(false),
+    };
+    return replayApprovedToolCallsFromLedger(ports, session);
   }
 
   /**
@@ -1535,7 +1478,24 @@ export class AgentRuntimeService {
   ): Promise<{ content: string; truncated: boolean; needsApproval?: boolean }> {
     const toolName = call.function?.name ?? "unknown";
     try {
-      return await this.toolExecutor!.execute(session, call, stepId);
+      const result = await this.toolExecutor!.execute(session, call, stepId);
+      // r269：只在显式信号存在时补偿——绝不能靠「返回后查库发现仍是 in_flight」
+      // 来触发（那会误伤「结果未知」的重启护栏行，还每次多一次 DB 读）。
+      if (result.settle) {
+        // r272：先落持久标记再做有界重试——长 outage / 进程崩溃后由 sweep 收敛；
+        // enqueue 内部已 try/catch，这里再吞一层，入列失败绝不阻断补偿。
+        await this.deferredSettleOutbox
+          ?.enqueue(session.id, call.id, result.settle)
+          .catch(() => false);
+        await this.settleAfterConsumeWriteFailure(
+          session.id,
+          call,
+          result.settle,
+        );
+      }
+      // 回执不外泄给 run()/executeReadOnlyBatch：对外形状逐字不变。
+      const { settle: _drop, ...observation } = result;
+      return observation;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.error(
@@ -1563,6 +1523,69 @@ export class AgentRuntimeService {
         truncated: false,
       };
     }
+  }
+
+  /**
+   * r269：consume 后兜底收敛写也失败时的**有界退避收敛**。
+   *
+   * 触发完全由 `settle` 信号门控（见调用点注释），因此「结果未知」的 in_flight
+   * 护栏行永不被触碰。每次都是**条件 UPDATE**：expectedStatus=in_flight +
+   * expectedApprovalId，已落 ok/error/denied/awaiting_approval 的行天然 0 行命中；
+   * 命中后才复用既有指标/事件写入，0 行不产事件 ⇒ 幂等。
+   */
+  private async settleAfterConsumeWriteFailure(
+    sessionId: string,
+    call: ToolCall,
+    signal: ToolCallSettleSignal,
+  ): Promise<void> {
+    const delaysMs = [0, 100, 300];
+    for (let attempt = 0; attempt < delaysMs.length; attempt++) {
+      if (delaysMs[attempt] > 0) {
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, delaysMs[attempt]),
+        );
+      }
+      try {
+        const converged = await this.sessionService.updateToolCallByToolCallId(
+          sessionId,
+          call.id,
+          {
+            toolName: signal.toolName,
+            tier: signal.tier,
+            args: signal.args,
+            status: "error",
+            errorMessage: signal.errorMessage,
+            durationMs: signal.durationMs,
+            expectedStatus: "in_flight",
+            expectedApprovalId: signal.approvalKey,
+            // 命中后不再读因果失败造成「假失败」；读侧按既有启发式配对。
+            causedBySeq: null,
+          },
+        );
+        if (converged) {
+          this.logger.log(
+            `Agent post-consume deferred convergence applied: session=${sessionId} ` +
+              `tool=${signal.toolName} toolCallId=${call.id} ` +
+              `approval=${signal.approvalKey} attempt=${attempt}`,
+          );
+        }
+        // 命中与 0 行（已被 r266/r267 收敛或行已清理）都是终局：幂等 no-op。
+        return;
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Agent post-consume deferred convergence attempt ${attempt} failed: ` +
+            `session=${sessionId} tool=${signal.toolName} ` +
+            `approval=${signal.approvalKey} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    // 三次都写不动：只留痕，不叠加异常、不改变 execute 的返回内容。
+    this.logger.error(
+      `Agent post-consume deferred convergence exhausted: session=${sessionId} ` +
+        `tool=${signal.toolName} toolCallId=${call.id} ` +
+        `approval=${signal.approvalKey}`,
+    );
   }
 
   /**
@@ -1682,7 +1705,8 @@ export class AgentRuntimeService {
     // W1-S2：系统提示词按会话 kind 分派（chi/orchestration identity），
     // 上下文仍作为「用户提供的数据」注入——判定体抽到 collaborator，避免本
     // 棘轮文件增长；缺省 kind/无上下文时逐字回落既有口径。
-    const systemContent = resolveSystemContent(session);
+    // prettier-ignore
+    const systemContent = await withPrivateMemoryContext(session, resolveSystemContent(session));
     const messages: MultimodalMessage[] = [
       { role: "system", content: systemContent },
     ];

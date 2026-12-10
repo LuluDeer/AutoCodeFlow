@@ -369,6 +369,20 @@ describe('审计动作标签映射：覆盖后端可能写入的全部 action', 
   });
 });
 
+describe('批量授权审计动作标签（employee-grant-batch-v1 §2.2 B-4，v2 漏标签教训）', () => {
+  const BATCH_ACTION = 'employee.grant.batch_create';
+  const BATCH_KEY = 'audit.action.employee_grant_batch_create';
+
+  it('ACTION_LABEL_KEYS 显式映射批量动作（否则审计列表渲染原始 code）', () => {
+    expect(labelMap.get(BATCH_ACTION)).toBe(BATCH_KEY);
+  });
+
+  it('批量动作词条在 zh / en 成对存在（首帧不渲染裸 key）', () => {
+    expect(zhRec[BATCH_KEY]).toBeTruthy();
+    expect(enRec[BATCH_KEY]).toBeTruthy();
+  });
+});
+
 describe('守卫自身有牙（反证：不改真实仓库也能证明判据会红）', () => {
   it('映射提取只认 ACTION_LABEL_KEYS，形状不对会明确报错', () => {
     const sample = `

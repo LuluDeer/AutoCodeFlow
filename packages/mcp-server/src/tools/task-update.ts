@@ -228,6 +228,17 @@ const UPDATE_TASK_SCHEMA = {
         .describe(
           "Upstream task dependencies: { display-name: upstream-task-id } — the VALUE is the dependency task id (consumed by cycle detection / dependency fan-out). Every value must be an existing task id; self-dependency and cycles are rejected. Explicit null = clear.",
         ),
+      // G6 失败边：CreateTaskDto.runOnUpstreamFailure（@IsBoolean @IsOptional，
+      // create-task.dto.ts:224-230），UpdateTaskDto = PartialType(CreateTaskDto)
+      // 继承同一字段；后端 taskPatchFromDto 按「DTO 里出现的键」逐字落列级 patch。
+      // create_task 已暴露该开关，SDK 的 z.object(shape).parse 会剥掉未声明的键，
+      // 故 update_task 必须同样声明，否则「关掉失败边」静默变成 NO_UPDATABLE_FIELDS。
+      runOnUpstreamFailure: z
+        .boolean()
+        .optional()
+        .describe(
+          "Also trigger when an upstream dependency ends in a failure terminal state (FAILED/TIMEOUT/KILLED/CANCELLED). Omit to keep the current value; the backend default on creation is false.",
+        ),
       // NF-04（create-task.dto.ts:334-350）：OR 亲和；null/[] = 清除。
       executorAffinityTags: z
         .array(z.string())
@@ -348,7 +359,7 @@ export function registerTaskUpdateTools(server: McpServer, call: ApiCall): void 
           message:
             "update_task received no updatable field, so nothing would change. " +
             "Pass at least one of: name, cronExpression, timezone, fixedRate, maintenanceWindows, " +
-            "runtime, runtimeVersion, requirements, dependencies, timeout, timeoutSeconds, " +
+            "runtime, runtimeVersion, requirements, dependencies, runOnUpstreamFailure, timeout, timeoutSeconds, " +
             "timeoutAction, timeoutWarnRatio, maxRetry, retryDelay, estimatedDurationSec, " +
             "retryableErrors, priority, executeMode, blockStrategy, misfireStrategy, alarmChannels, " +
             "params, secrets, deploymentPolicy, executorTags, executorAffinityTags, " +

@@ -50,6 +50,30 @@ export const DB_POOL_SIZE_SCHEMA = Joi.number()
     "number.min":
       "[AutoFlow] DB_POOL_SIZE 必须 ≥ 2：配置注册表的 advisory lock 会独占 1 条数据库连接，锁内写还需 1 条；pool=1 会在运行时连接池自锁（挂起或 5s 超时），故启动即拒绝。",
   });
+
+// R288: node 心跳超时 sweep 的阈值。Joi 只接受 [30s, 1h] 的**显式配置**，与
+// node-heartbeat-sweep.service.ts 的 resolveNodeHeartbeatTimeoutMs 同范围；
+// Joi 拒绝越界值（fail-fast），是「显式配置语义」的唯一裁决。运行时 resolver
+// 的 clamp 仅兜住绕过 ConfigModule 的调用（stand-alone 单测 / 直接构造 service），
+// 两者分工见 .env.example 注释。默认 180s 与 resolver 的 DEFAULT 同源。
+export const NODE_HEARTBEAT_TIMEOUT_MS_SCHEMA = Joi.number()
+  .integer()
+  .min(30_000)
+  .max(3_600_000)
+  .default(180_000);
+
+/**
+ * P1.2 优雅停机：BullMQ 根共享 Redis 实例句柄。
+ *
+ * `BullModule.forRootAsync` 工厂自建 ioredis（唯一目的是挂离线队列只读监控）；
+ * BullMQ 把外部传入的实例视为「调用方所有」，Queue/Worker.close() 不会替它
+ * quit。实测停机后该实例是唯一仍挂住事件循环的 Redis 连接（status=ready 不
+ * 回落 end），其余 DI 自有客户端均已 end；进程因此拖到 15s 兜底强退（exit 1）。
+ * 这里把句柄存到模块级变量，由 AppModule 内的停机 provider 在最后一轮
+ * `onApplicationShutdown` 统一 quit（Nest 按模块注册逆序触发，AppModule 钩子
+ * 晚于各业务模块的 Queue/Worker 关闭，不会在途 job 仍用连接时提前断链）。
+ */
+let bullRootRedis: Redis | null = null;
 import { AuthModule } from "./modules/auth/auth.module";
 import { UsersModule } from "./modules/users/users.module";
 import { TaskModule } from "./modules/task/task.module";
@@ -64,6 +88,7 @@ import { MetricsModule } from "./modules/metrics/metrics.module";
 import { SystemConfigModule } from "./modules/config/config.module";
 import { AuditModule } from "./modules/audit/audit.module";
 import { HealthModule } from "./modules/health/health.module";
+import { PrivateNetworkPreflightModule } from "./modules/health/private-network-preflight.module";
 import { ApplicationModule } from "./modules/application/application.module";
 import { ExecutorPackageModule } from "./modules/executor-package/executor-package.module";
 import { RegistryModule } from "./modules/registry/registry.module";
@@ -94,6 +119,11 @@ import { CapabilityModule } from "./modules/capability/capability.module";
 import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 // N15 / GCO §11: 运行时能力激活审计（独立高频表，不进 audit_logs）。
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
+// Phase 0 切片 A：数字员工实体与版本发布。
+import { EmployeeModule } from "./modules/employee/employee.module";
+// Phase 1 切片 4a/5：节点（设备/工位）与私人记忆——与 employee 同属数字员工域。
+import { NodeModule } from "./modules/node/node.module";
+import { MemoryModule } from "./modules/memory/memory.module";
 
 @Module({
   imports: [
@@ -202,6 +232,8 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
           .min(0)
           .max(600000)
           .default(1000),
+        // R288: node 心跳超时 sweep 阈值（见 NODE_HEARTBEAT_TIMEOUT_MS_SCHEMA）
+        NODE_HEARTBEAT_TIMEOUT_MS: NODE_HEARTBEAT_TIMEOUT_MS_SCHEMA,
 
         // Redis
         REDIS_HOST: Joi.string().hostname().default("localhost"),
@@ -543,6 +575,19 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
         EVENT_OUTBOX_ENABLED: Joi.string()
           .valid("true", "false")
           .default("true"),
+        // E-02（D-33 / D-34）：执行日志读面归属口径。**功能开关**，非法值
+        // 直接拒绝启动（与 SUNSET 的「解析失败按未配置」姿态刻意不同）：
+        // 档位拼错若被静默回落成 compat，运维会以为已收紧而实际没有。
+        //   · compat（默认）= 保持现状放行（跨主体读取埋点 + warn）；
+        //   · owner = 仅 ADMIN / 任务属主 / 项目 editor+ 可读。
+        TASK_LOG_READ_SCOPE: Joi.string()
+          .valid("compat", "owner")
+          .default("compat"),
+        // E-02：compat 档的 SUNSET 截止（ISO 日期/日期时间）。**治理提醒**，
+        // 不是功能开关——故只校验「是字符串」，非法值由
+        // configuration.ts 的 parseTaskLogReadSunset 按未配置处理并 warn，
+        // 绝不因此阻断启动（手滑日期不该让控制面起不来）。
+        TASK_LOG_READ_SCOPE_SUNSET: Joi.string().allow("").optional(),
         // users.service admin 种子账号（initialAdmin 节；密码缺省 = 跳过 seed）。
         INITIAL_ADMIN_PASSWORD: Joi.string().allow("").optional(),
         INITIAL_ADMIN_EMAIL: Joi.string().default("admin@autoflow.local"),
@@ -732,6 +777,8 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
           // retryStrategy 语义对齐：Redis 恢复可达后连接自动重放并冲刷离线队列。
           retryStrategy: (times: number) => Math.min(times * 100, 3000),
         });
+        // P1.2：登记根连接句柄，供停机 provider 统一 quit（见模块级注释）。
+        bullRootRedis = redis;
 
         // Observable offline windows: warn when we drop offline, log recovery.
         redis.on("status", (status: string) => {
@@ -802,6 +849,7 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
     SystemConfigModule,
     AuditModule,
     HealthModule,
+    PrivateNetworkPreflightModule,
     ApplicationModule,
     ExecutorPackageModule,
     RegistryModule,
@@ -818,6 +866,9 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
     CapabilityModule,
     ImIdentityModule,
     CapabilityActivationModule,
+    EmployeeModule,
+    NodeModule,
+    MemoryModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally
@@ -835,6 +886,24 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
     // A2-B: 写面授权**缺省拒绝**——本拦截器不依赖任何人记得在 service 里调
     // assertCanWrite；调了会落证，没落证的 ownership/project-role 写端点一律 500。
     { provide: APP_INTERCEPTOR, useClass: WriteGuardEnforcementInterceptor },
+    // P1.2：关闭 BullMQ 根共享 Redis 实例（见模块级 `bullRootRedis` 注释）。
+    // 这里只做 best-effort quit；quit 竞态（已在重连 / 已 end）时 disconnect 兜底，
+    // 避免外部实例的句柄与内部定时器泄漏、拖住进程自然退出。
+    {
+      provide: "BULL_ROOT_REDIS_SHUTDOWN",
+      useFactory: () => ({
+        async onApplicationShutdown(): Promise<void> {
+          const client = bullRootRedis;
+          bullRootRedis = null;
+          if (!client) return;
+          try {
+            await client.quit();
+          } catch {
+            client.disconnect();
+          }
+        },
+      }),
+    },
   ],
 })
 export class AppModule implements NestModule {

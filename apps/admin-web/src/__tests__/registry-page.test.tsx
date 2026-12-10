@@ -9,7 +9,7 @@
  * ahooks useRequest 真实现仅 mock api 层（dashboard-ui04 先例）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, act, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import RegistryPage from '../pages/RegistryPage';
 import { registryApi } from '../api/registry';
@@ -54,6 +54,13 @@ const findBtn = (root: ParentNode, text: string): HTMLButtonElement | null =>
   (Array.from(root.querySelectorAll('button')) as HTMLButtonElement[]).find(
     (b) => (b.textContent ?? '').replace(/\s/g, '') === text,
   ) ?? null;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
 
 beforeEach(() => {
   cleanup();
@@ -299,5 +306,201 @@ describe('RegistryPage — A7 上传面收敛（管理员专属）', () => {
     const btn = findBtn(document.body, '上传包');
     expect(btn).toBeTruthy();
     expect(btn!.disabled).toBe(false);
+  });
+});
+
+// ─── Round 254：移动分页越界 / 上传弹窗状态与并发 ──────────────────────────
+describe('RegistryPage 移动分页越界自愈（R254）', () => {
+  it('移动 PyPI：第 2 页时刷新后数据收缩到 5 条 → 回第 1 页并显示提示，不渲染空卡片列表', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    const many = Array.from({ length: 21 }, (_, i) => `pkg-${i}`);
+    listPypiMock
+      .mockReset()
+      .mockResolvedValueOnce(many as never)
+      .mockResolvedValueOnce(many.slice(0, 5) as never);
+
+    renderPage();
+    const list = await screen.findByTestId('registry-pypi-mobile-list');
+    fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    expect(await within(list).findByText('pkg-20')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
+    await waitFor(() => expect(listPypiMock).toHaveBeenCalledTimes(2));
+
+    // 旧实现：mobilePage 仍为 2 → slice(20,40) 为空数组，卡片区空白且分页器消失。
+    await waitFor(() => expect(within(list).getByText('pkg-0')).toBeTruthy());
+    expect(list.querySelectorAll('.ant-card').length).toBe(5);
+    expect(screen.getByTestId('registry-pypi-page-clamped')).toBeTruthy();
+    expect(within(list).getByText('第 2 页超出范围（共 5 个包），已自动跳到第 1 页')).toBeTruthy();
+  });
+
+  it('移动 NPM：第 2 页时刷新后数据收缩到 5 条 → 回第 1 页并显示提示，不渲染空卡片列表', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    const many = Array.from({ length: 21 }, (_, i) => ({
+      name: `npm-${i}`, versions: ['1.0.0'], description: '', latest: '1.0.0',
+    }));
+    listNpmMock
+      .mockReset()
+      .mockResolvedValueOnce(many as never)
+      .mockResolvedValueOnce(many.slice(0, 5) as never);
+
+    renderPage();
+    await screen.findByText('acme-core');
+    fireEvent.click(screen.getByText(/npm \(Node\.js\)/));
+    const list = await screen.findByTestId('registry-npm-mobile-list');
+    fireEvent.click(screen.getByRole('button', { name: 'Page 2' }));
+    expect(await within(list).findByText('npm-20')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
+    await waitFor(() => expect(listNpmMock).toHaveBeenCalledTimes(2));
+
+    await waitFor(() => expect(within(list).getByText('npm-0')).toBeTruthy());
+    expect(list.querySelectorAll('.ant-card').length).toBe(5);
+    expect(screen.getByTestId('registry-npm-page-clamped')).toBeTruthy();
+  });
+});
+
+describe('RegistryPage 上传 Modal 状态与并发（R254）', () => {
+  it('取消后重新打开：不残留上次的包名/版本/文件', async () => {
+    renderPage();
+    await screen.findByText('acme-core');
+    fireEvent.click(findBtn(document.body, '上传包')!);
+    const modal = (await screen.findByText('上传 PyPI 包')).closest('.ant-modal') as HTMLElement;
+    const fileInput = modal.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['x'], 'acme-0.1.0.whl', { type: 'application/octet-stream' });
+    await act(async () => { fireEvent.change(fileInput, { target: { files: [file] } }); });
+    fireEvent.change(within(modal).getByPlaceholderText('my-package'), { target: { value: 'acme-new' } });
+    fireEvent.change(within(modal).getByPlaceholderText('1.0.0'), { target: { value: '0.1.0' } });
+    expect(within(modal).getByText('acme-0.1.0.whl')).toBeTruthy();
+
+    fireEvent.click(findBtn(modal, '取消')!);
+    // 反证：修复前 cancel 只 setUploadOpen(false)，重开后 name 仍为 'acme-new'
+    //（实测红：expected 'acme-new' to be ''）；文件列表同理残留。
+    // jsdom 下 antd 关闭动画不结束、内容节点不卸载；给一拍让 open=false 提交。
+    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+
+    fireEvent.click(findBtn(document.body, '上传包')!);
+    const reopened = (await screen.findByText('上传 PyPI 包')).closest('.ant-modal') as HTMLElement;
+    expect((within(reopened).getByPlaceholderText('my-package') as HTMLInputElement).value).toBe('');
+    expect((within(reopened).getByPlaceholderText('1.0.0') as HTMLInputElement).value).toBe('');
+    expect(within(reopened).queryByText('acme-0.1.0.whl')).toBeNull();
+  });
+
+  it('首传在途时再次提交：不发起第二个 uploadPypiPackage（同步锁必须覆盖 loading 态之前）', async () => {
+    const gate = deferred<void>();
+    mockedRegistry.uploadPypiPackage.mockReset().mockReturnValue(gate.promise);
+
+    renderPage();
+    await screen.findByText('acme-core');
+    fireEvent.click(findBtn(document.body, '上传包')!);
+    const modal = (await screen.findByText('上传 PyPI 包')).closest('.ant-modal') as HTMLElement;
+    const fileInput = modal.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(fileInput, {
+        target: { files: [new File(['x'], 'acme-0.1.0.whl', { type: 'application/octet-stream' })] },
+      });
+    });
+    fireEvent.change(within(modal).getByPlaceholderText('my-package'), { target: { value: 'acme-new' } });
+    fireEvent.change(within(modal).getByPlaceholderText('1.0.0'), { target: { value: '0.1.0' } });
+
+    const form = findBtn(modal, '上传')!.closest('form')!;
+    await act(async () => { fireEvent.submit(form); });
+    await waitFor(() => expect(mockedRegistry.uploadPypiPackage).toHaveBeenCalledTimes(1));
+
+    // 第一发仍在途（gate 未 resolve）：Enter/表单提交再次触发 onFinish 时
+    // 若只靠 loading 按钮，第二次 handleUpload 会再次发请求（重复上传）。
+    // 反证：修复前此处实测 2 次调用（expected 1 times, but got 2 times）；
+    // 修复后 ref 锁在 setUploading 之前生效，第二次 onFinish 直接 return。
+    await act(async () => { fireEvent.submit(form); });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockedRegistry.uploadPypiPackage).toHaveBeenCalledTimes(1);
+    await act(async () => { gate.resolve(); });
+  });
+});
+
+describe('RegistryPage 桌面 Table 分页复位（R254 审计证据）', () => {
+  it('桌面 PyPI：第 2 页时刷新后数据收缩到 5 条 → 表格展示第 1 页内容（antd 内部钳制）', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => `pkg-${i}`);
+    listPypiMock
+      .mockReset()
+      .mockResolvedValueOnce(many as never)
+      .mockResolvedValueOnce(many.slice(0, 5) as never);
+
+    renderPage();
+    await screen.findByText('pkg-0');
+    fireEvent.click(document.querySelector('.ant-pagination-item-2 a') as HTMLElement);
+    expect(await screen.findByText('pkg-20')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
+    await waitFor(() => expect(listPypiMock).toHaveBeenCalledTimes(2));
+
+    expect(await screen.findByText('pkg-0')).toBeTruthy();
+    expect(screen.queryByText('pkg-20')).toBeNull();
+    expect(document.querySelector('.ant-pagination-item-active')?.textContent).toBe('1');
+  });
+});
+
+describe('RegistryPage 三态与分页边界（R254 审计证据）', () => {
+  it('首拉未完成 → PageSkeleton；成功后骨架消失、列表出现', async () => {
+    const gate = deferred<string[]>();
+    listPypiMock.mockReset().mockReturnValueOnce(gate.promise as never);
+    renderPage();
+
+    expect(await screen.findByTestId('page-skeleton')).toBeTruthy();
+    expect(screen.queryByText('暂无 PyPI 包，点击上传添加第一个包')).toBeNull();
+
+    await act(async () => { gate.resolve(['skeleton-pkg']); });
+    expect(await screen.findByText('skeleton-pkg')).toBeTruthy();
+    expect(screen.queryByTestId('page-skeleton')).toBeNull();
+  });
+
+  it('移动端空列表：不渲染分页器（0 条时不存在页码边界）', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    listPypiMock.mockReset().mockResolvedValue([] as never);
+    renderPage();
+
+    expect(await screen.findByText('暂无 PyPI 包，点击上传添加第一个包')).toBeTruthy();
+    expect(document.querySelector('.ant-pagination')).toBeNull();
+  });
+
+  it('移动端 20 条：单页不渲染分页器；21 条时才渲染（既有切片口径）', async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    listPypiMock.mockReset().mockResolvedValue(
+      Array.from({ length: 20 }, (_, i) => `exact-${i}`) as never,
+    );
+    const first = renderPage();
+    const list = await screen.findByTestId('registry-pypi-mobile-list');
+    expect(within(list).getByText('exact-0')).toBeTruthy();
+    expect(document.querySelector('.ant-pagination')).toBeNull();
+    first.unmount();
+
+    listPypiMock.mockReset().mockResolvedValue(
+      Array.from({ length: 21 }, (_, i) => `exact-${i}`) as never,
+    );
+    renderPage();
+    await screen.findByTestId('registry-pypi-mobile-list');
+    expect(document.querySelector('.ant-pagination')).not.toBeNull();
+  });
+});
+
+describe('RegistryPage 复制命令口径（R254 审计证据）', () => {
+  it('PyPI 安装命令带 --index-url、npm config 指向 /npm/，基址同源且与 registryBaseUrl 一致', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const base = window.location.origin;
+
+    renderPage();
+    const pypiRow = (await screen.findByText('acme-core')).closest('tr') as HTMLElement;
+    fireEvent.click(pypiRow.querySelector('button.ant-typography-copy') as HTMLButtonElement);
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(`pip install acme-core --index-url ${base}/pypi/simple/`);
+    });
+
+    fireEvent.click(screen.getByText(/npm \(Node\.js\)/));
+    const npmCmd = await screen.findByTestId('registry-npm-cmd');
+    fireEvent.click(npmCmd.querySelector('button.ant-typography-copy') as HTMLButtonElement);
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(`npm config set registry ${base}/npm/`);
+    });
   });
 });

@@ -4,7 +4,11 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from "@nestjs/common";
-import { Lock, RedisLockService } from "../services/redis-lock.service";
+import {
+  Lock,
+  RedisLockService,
+  LOCK_SHUTDOWN_RELEASE_TIMEOUT_MS,
+} from "../services/redis-lock.service";
 
 /**
  * ARCH-31 §5: cron 维护任务统一 Leader 门禁——竞选锁 key。
@@ -107,7 +111,7 @@ export class LeaderGateService implements OnModuleInit, OnModuleDestroy {
     await this.tryAcquireLeadership();
   }
 
-  /** 停止竞选/续期定时器并 best-effort 释放 Leader 锁，加快 failover */
+  /** 停止竞选/续期定时器并有界等待释放 Leader 锁，加快 failover */
   async onModuleDestroy(): Promise<void> {
     this.destroyed = true;
     if (this.retryTimer) {
@@ -119,7 +123,30 @@ export class LeaderGateService implements OnModuleInit, OnModuleDestroy {
     this.leaderLock = null;
     this.leader = false;
     if (lock) {
-      lock.release().catch(() => undefined);
+      // 有界等待释放：Redis 不可达/超时只 warn，不抛、不把停机拖回 15s 强退。
+      await this.boundedRelease(lock);
+    }
+  }
+
+  /** 单把 cron Leader 锁的有界释放（race release vs 超时），失败仅 warn。 */
+  private async boundedRelease(lock: Lock): Promise<void> {
+    let timer: NodeJS.Timeout | null = null;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("release timeout")),
+        LOCK_SHUTDOWN_RELEASE_TIMEOUT_MS,
+      );
+      timer.unref();
+    });
+    try {
+      await Promise.race([lock.release(), timeout]);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Shutdown: cron leader lock release not confirmed: ${msg}`,
+      );
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

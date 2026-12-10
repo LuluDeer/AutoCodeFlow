@@ -69,6 +69,7 @@ import {
   applyBlockStrategyGate,
   canonicalizeParams,
   releaseExecutorSlotByAddress,
+  releaseExecutorSlotById,
   releaseBroadcastSlotByAddress,
 } from "./block-strategy-gate"; // A4: DB 优先级(4=紧急) → BullMQ 出队优先级(1=最高)的方向换算。
 import { toBullPriority } from "../../common/utils/task-priority.util";
@@ -115,6 +116,8 @@ import {
 } from "./task-version.collaborator";
 // T2-B4 收尾刀：执行日志读面协作者（分页 / SSE / AI 分析）。
 import { ExecutionLogRead } from "./execution-log-read.collaborator";
+// E-02（D-33）：日志读面主体判定入口的入参类型（JWT 会话 / API-Key 联合）。
+import type { RequestUser } from "../../common/interfaces/auth-user.interface";
 // R284-LOGPURGE-01：日志保留期配置服务（@Optional + 置尾 ⇒ 既有 11 处位置装配不错位）
 import { SystemConfigService } from "../config/config.service";
 // A6b：与调度器同源的「下一个 cron 落点」计算（登记侧与消费侧共用同一实现）
@@ -704,6 +707,9 @@ export class TaskService implements OnModuleInit {
         // AUTH 守卫留 Facade。
         assertCanWriteExecution: (execution, user) =>
           this.assertCanWriteExecution(execution, user),
+        // E-02（D-33）：读面项目角色三态（与写面同一入口，含二态替身垫片）。
+        resolveLogReadRoleState: (userId, projectId) =>
+          this.resolveOperateRoleState(userId, projectId),
         configService: this.configService,
         systemConfig: this.taskModuleSystemConfig ?? null,
       });
@@ -3823,6 +3829,28 @@ export class TaskService implements OnModuleInit {
    */
 
   /**
+   * E-02（D-33）：执行日志读面的主体判定（**转发层**，实现在协作者）。
+   *
+   * 三条路径（REST / compat alias / SSE）在控制器里调用本方法，判定发生在
+   * 读日志**之前**；SSE 因此在写出响应头之前就能以标准 JSON 403/503 拒绝。
+   * 语义见 `ExecutionLogRead.assertCanReadExecutionLogs`。
+   */
+  async assertCanReadExecutionLogs(
+    execution: { id: string; taskId?: string | null },
+    user: RequestUser | null | undefined,
+  ): Promise<void> {
+    return this.executionLogRead.assertCanReadExecutionLogs(execution, user);
+  }
+
+  /** E-02：compat alias（只有 execId）的主体判定——由执行行反查 taskId。 */
+  async assertCanReadExecutionLogsById(
+    execId: string,
+    user: RequestUser | null | undefined,
+  ): Promise<void> {
+    return this.executionLogRead.assertCanReadExecutionLogsById(execId, user);
+  }
+
+  /**
    * T2-B4 收尾刀：实现已迁至 `ExecutionLogRead` 协作者（**转发层**）。
    *
    * ⚠️ 本方法是 **public** 且被既有 spec **直接调用 14 处**（全 ① 直调）
@@ -4097,9 +4125,37 @@ export class TaskService implements OnModuleInit {
    * ⇒ 协作者经 **`deps.releaseSlot` 回调**调本方法；四步链的**调用点**仍全部
    *   在协作者内（`handleCallback`），顺序不变量（终态落库 → 释放槽位）
    *   因而不受影响。
+   *
+   * R255-P2/D1：新增可选 `executorId`——持有行身份时走按 id 的无歧义冲销
+   * （不经地址标量子查询，同址多 pull executor 不会 PG 21000）；只有没有
+   * executorId（存量行）才回退按地址。既有两个调用点都只传 address ⇒ 语义不变，
+   * 「地址多行时按地址冲销保守失败」的语义保留在 block-strategy-gate。
+   *
+   * R261（第 261 轮）：**按地址**冲销降级为 best-effort。同址多 pull executor
+   * 时 util 的标量子查询抛 PG 21000（cardinality_violation）；util 刻意保持
+   * 保守失败语义不动（其它调用点照旧抛错），但本 wrapper 的调用方
+   * （`ExecutionCallback` 的 release→emitTerminalEvent/notify、kill 主链）绝不能
+   * 被收尾冲销阻断——只 warn 留证。有 executorId 时仍走按 id 无歧义冲销
+   * （既有分支，不吞错）；零地址早退（无槽位可冲销，不查询也不 warn）。
    */
-  private async releaseExecutorSlot(address?: string | null): Promise<void> {
-    await releaseExecutorSlotByAddress(this.dataSource, address);
+  private async releaseExecutorSlot(
+    address?: string | null,
+    executorId?: string | null,
+  ): Promise<void> {
+    if (executorId) {
+      await releaseExecutorSlotById(this.dataSource, executorId);
+      return;
+    }
+    if (!address) return;
+    try {
+      await releaseExecutorSlotByAddress(this.dataSource, address);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to release executor slot for ${address} (task callback path): ${
+          err instanceof Error ? err.message : String(err)
+        } — terminal event / notify proceeds (best-effort slot release)`,
+      );
+    }
   }
 
   /**
@@ -5463,17 +5519,31 @@ export class TaskService implements OnModuleInit {
     // 都由统一入口完成，此处不再自行解析（旧实现在本文件里重复了两版解析）。
     const executorAddress =
       result.rows[0]?.executorAddress ?? execution.executorAddress ?? null;
+    // R255-P2/D1：行身份同样优先取 RETURNING 的库中实际行、再退读时快照；一次
+    // 算出同时供槽位冲销（按 id 无歧义）与执行器通知使用，二者目标必须一致。
+    const executorId = result.rows[0]?.executorId ?? execution.executorId;
 
-    await this.releaseExecutorSlot(executorAddress);
+    // R256-P2/D1-A：槽位释放降级为 best-effort。仍按 `releaseExecutorSlot` 的既有
+    // 优先级——有 executorId 时按 id 无歧义冲销；只有存量行（无 id）才回退按地址。
+    // 按地址冲销经 block-strategy-gate 的标量子查询，同址多行会 PG 21000；它在该
+    // util 内部保持**保守失败**语义不动（其它调用点照旧抛错），但本处（kill 主链）
+    // 只 warn 不抛出，绝不阻断后续 notify/audit。KILLED 终态已先落库，槽位虚高
+    // 是可观测的运维问题，而 500 + 无 kill 命令是用户可感知的事故。
+    try {
+      await this.releaseExecutorSlot(executorAddress, executorId);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to release executor slot for execution ${execId} ` +
+          `(address=${executorAddress ?? "n/a"}, executorId=${executorId ?? "n/a"}): ` +
+          `${err instanceof Error ? err.message : String(err)} — ` +
+          `continuing with kill notification (best-effort; DB terminal state unaffected)`,
+      );
+    }
     // 改动5: 通知执行器真正终止进程（best-effort；地址为空则跳过，
     // 任何失败都在 notifyExecutorKill 内被吞掉）。
     // P2-3: 优先透传 RETURNING 命中的库中行身份（覆盖 dispatch 落库窗口），
     // 读时快照仅在该列未取到时兜底（存量行为 null → 上层回落 address 寻路）。
-    await this.notifyExecutorKill(
-      execId,
-      executorAddress,
-      result.rows[0]?.executorId ?? execution.executorId,
-    );
+    await this.notifyExecutorKill(execId, executorAddress, executorId);
     this.logger.warn(`Execution ${execId} has been manually terminated`);
     return { success: true, message: "Execution marked as terminated" };
   }

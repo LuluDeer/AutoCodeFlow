@@ -1,8 +1,6 @@
-// AUTO-GENERATED（i18n 按路由分包，F1 web-perf 2026-12-01）。请勿手改。
-//
-// 每个单元 = 一个「按需装载」的双语词条包（zh+en 同块）。`shell` 是首屏同步
-// 注册的那一份，不在本表里（它由 i18n/index.ts 静态 import，保证首帧就有键）。
-// 其余单元由 router.tsx 的 RouteI18nGate 在对应路由渲染前 await 装载。
+// 本文件由 `scripts/gen-i18n-units.mjs` 生成（`npm run i18n:units`），请勿手改。
+// 真值源：`src/locales/groups/bundle/*.ts` 的文件名；`shell` 由 i18n/index.ts 静态注册，不在加载器表里。
+// 改词条请改 `src/locales/groups/<unit>.{zh,en}.ts` 后重跑 `npm run i18n:units`；不要直接改本文件。
 
 export type I18nUnit =
   | 'shell'
@@ -29,6 +27,9 @@ export type I18nUnit =
   | 'capabilities'
   | 'activationStats'
   | 'applicationList'
+  | 'employeeList'
+  | 'employeeDetail'
+  | 'nodes'
   | 'projects'
   | 'projectDetail'
   | 'applicationDetail'
@@ -66,6 +67,9 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   capabilities: () => import('../locales/groups/bundle/capabilities'),
   activationStats: () => import('../locales/groups/bundle/activationStats'),
   applicationList: () => import('../locales/groups/bundle/applicationList'),
+  employeeList: () => import('../locales/groups/bundle/employeeList'),
+  employeeDetail: () => import('../locales/groups/bundle/employeeDetail'),
+  nodes: () => import('../locales/groups/bundle/nodes'),
   projects: () => import('../locales/groups/bundle/projects'),
   projectDetail: () => import('../locales/groups/bundle/projectDetail'),
   applicationDetail: () => import('../locales/groups/bundle/applicationDetail'),

@@ -22,7 +22,9 @@ export class ApiKeyViewDto {
   @ApiProperty({ description: "粗粒度范围桶" })
   scope: string;
 
-  @ApiProperty({ description: "额外的细粒度范围（词表，例如 'task:trigger'）" })
+  @ApiProperty({
+    description: "额外的细粒度范围（词表，例如 'task:trigger' / 'task:logs'）",
+  })
   scopes: string[];
 
   @ApiProperty({ nullable: true })

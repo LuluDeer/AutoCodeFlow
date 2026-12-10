@@ -41,14 +41,16 @@ describe('workbench stream reducer', () => {
     expect(next.steps[1].content).toBe('world');
   });
 
-  it('appends token deltas to the current assistant step', () => {
+  it('appends a seq-less realtime delta to the current assistant step', () => {
     const next = applyWorkbenchFrame(base, {
       type: 'token_delta',
       seq: 2,
       text: 'Hello',
     });
     expect(next.steps.find((s) => s.seq === 2)?.content).toBe('Hello');
-    const next2 = applyWorkbenchFrame(next, { type: 'token_delta', seq: 2, delta: ' world' });
+    // 实时 delta 无 event seq：续写同一条 assistant step。带 seq 的 durable
+    // token_delta 一个 event 只对应一次，重放去重见 workbench-stream-delta-role。
+    const next2 = applyWorkbenchFrame(next, { type: 'token_delta', delta: ' world' });
     expect(next2.steps.find((s) => s.seq === 2)?.content).toBe('Hello world');
   });
 

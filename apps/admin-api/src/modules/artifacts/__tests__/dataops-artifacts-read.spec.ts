@@ -6,6 +6,7 @@ import { ProjectMember } from "../../project/entities/project-member.entity";
 import { Project } from "../../project/project.entity";
 import { UserRole } from "../../users/entities/user.entity";
 import { ErrorCode } from "../../../common/errors/error-codes";
+import type { ApiKeyUser } from "../../../common/interfaces/auth-user.interface";
 
 /**
  * DATAOPS 产物读面定向验收（单测/内存替身级）。
@@ -262,5 +263,55 @@ describe("DATAOPS：产物读面批量角色查询、删除态过滤与分页排
 
     await svc.listArtifactRows({ page: 1, pageSize: 20 }, U1);
     expect(lastOpts().order).toEqual({ createdAt: "DESC", id: "DESC" });
+  });
+
+  /** P2-3：API Key 主体只有 userId（无 id），归一后走既有属主/项目判据。 */
+  describe("assertArtifactReadable 主体归一（P2-3）", () => {
+    const apiKeyViewer = (userId: number) =>
+      ({
+        type: "apiKey",
+        userId,
+        keyPrefix: "acf_",
+        apiKeyId: 1,
+        scope: "read",
+      }) as unknown as ApiKeyUser;
+
+    it("只带 userId 的 API Key 访问本人执行 → 放行", async () => {
+      await expect(
+        svc.assertArtifactReadable(E_OWN, apiKeyViewer(1)),
+      ).resolves.toMatchObject({ id: E_OWN });
+    });
+
+    it("只带 userId 的 API Key 访问他人执行 → 403，不是 500", async () => {
+      const err = await svc
+        .assertArtifactReadable(E_OWN, apiKeyViewer(2))
+        .catch((e: unknown) => e);
+      expect(err).toMatchObject({ errorCode: ErrorCode.TASK_NOT_OWNER });
+      expect((err as { getStatus?: () => number }).getStatus?.()).toBe(403);
+    });
+
+    it("主体缺 id/userId → fail-closed 403，不把 undefined 交给 TypeORM", async () => {
+      const err = await svc
+        .assertArtifactReadable(E_OWN, { type: "apiKey" } as never)
+        .catch((e: unknown) => e);
+      expect(err).toMatchObject({ errorCode: ErrorCode.TASK_NOT_OWNER });
+      expect(taskFindOne).not.toHaveBeenCalled();
+    });
+
+    it("JWT 用户行为不变：id 优先于 userId", async () => {
+      await expect(
+        svc.assertArtifactReadable(E_OWN, { ...U1, id: 1, userId: 2 } as never),
+      ).resolves.toMatchObject({ id: E_OWN });
+    });
+
+    it("id 显式为 undefined 时回落 userId（?? 语义）", async () => {
+      await expect(
+        svc.assertArtifactReadable(E_OWN, {
+          ...U1,
+          id: undefined,
+          userId: 1,
+        } as never),
+      ).resolves.toMatchObject({ id: E_OWN });
+    });
   });
 });

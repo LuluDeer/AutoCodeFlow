@@ -10,7 +10,11 @@ import {
 } from "../../common/guards/jwt-auth.guard";
 import { isApiKeyUser } from "../../common/interfaces/auth-user.interface";
 import { ApiKeysService } from "./api-keys.service";
-import { scopeAllows, isTaskTriggerPath } from "./api-key-scope.util";
+import {
+  scopeAllows,
+  isTaskTriggerPath,
+  isExecutionLogReadPath,
+} from "./api-key-scope.util";
 import { parseApiKeyScopes } from "./entities/api-key.entity";
 
 /**
@@ -25,9 +29,10 @@ import { parseApiKeyScopes } from "./entities/api-key.entity";
  *   2. sha256 lookup (unknown → fail).
  *   3. revokedAt set → fail (revocation is immediate).
  *   4. expiresAt past → fail.
- *   5. scope enforcement over method+path (readonly/trigger/manage) → 403
- *      with a scope-naming message (this one IS distinguishable, by design:
- *      the credential itself is valid).
+ *   5. scope enforcement over method+path (readonly/trigger/manage) plus the
+ *      extended word list (`task:trigger` lift, `task:logs` requirement on
+ *      execution-log reads) → 403 with a scope-naming message (this one IS
+ *      distinguishable, by design: the credential itself is valid).
  *   6. success → req.user = { type:'apiKey', userId, keyPrefix, apiKeyId,
  *      scope }; lastUsedAt throttled-refresh + audit handled by the service.
  */
@@ -88,6 +93,22 @@ export class ApiKeyAuth implements ApiKeyAuthFacade {
       // 参数原样透传：码负责可翻译的「权限不足」外壳，具体所需 scope 属
       // 结构化诊断信息，且 util 归另一 workstream 所有，不在此改写其文案。
       throw new AppError("API_KEY_SCOPE_DENIED", { reason: verdict.reason });
+    }
+
+    // E-01（D-35）：执行日志读面在 API-Key 主体下必须显式持有 `task:logs`
+    // 扩展域——readonly 的「只读」不等于「读一切」，trigger 的「只读+触发」
+    // 同理不自动包含日志。manage 是宽 credential，保留放行（无需冗余词）。
+    // E-02（TASK_LOG_READ_SCOPE）的主体归属判定仍在 controller/service 层
+    // 叠加，本检查只是认证层 scope 闸，不替代它。
+    if (
+      isExecutionLogReadPath(path) &&
+      apiKey.scope !== "manage" &&
+      !parseApiKeyScopes(apiKey.scopes).includes("task:logs")
+    ) {
+      throw new AppError("API_KEY_SCOPE_DENIED", {
+        reason:
+          "读取执行日志需要 API Key 额外持有 task:logs 扩展域；manage 级 Key 可直接读取",
+      });
     }
 
     req.user = {

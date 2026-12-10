@@ -1,0 +1,179 @@
+import type { ErrorCodeDef } from "../error-code-def";
+
+/**
+ * LANG-ERR-01 · 数字员工域错误码分片（ADR-047 / Phase 1 切片 2）。
+ *
+ * 文案要求：`zh` 自足（裸 API / CLI / MCP / 日志直接消费），`en` 供前端生成词条；
+ * 两侧 `{{param}}` 占位符集合必须一致（`check-error-i18n.mjs` 判据 D）。
+ */
+export const EMPLOYEE_CODES = {
+  EMPLOYEE_NOT_FOUND: {
+    status: 404,
+    zh: "员工 {{employeeId}} 不存在",
+    en: "Employee {{employeeId}} not found",
+  },
+  EMPLOYEE_VERSION_NOT_FOUND: {
+    status: 404,
+    zh: "员工版本 {{versionId}} 不存在",
+    en: "Employee version {{versionId}} not found",
+  },
+  EMPLOYEE_ARCHIVED_CANNOT_CREATE_VERSION: {
+    status: 400,
+    zh: "已归档的员工不可再创建版本",
+    en: "Archived employees cannot create new versions",
+  },
+  EMPLOYEE_ARCHIVED_CANNOT_PUBLISH: {
+    status: 400,
+    zh: "已归档的员工不可发布版本",
+    en: "Archived employees cannot publish versions",
+  },
+  EMPLOYEE_VERSION_NOT_DRAFT: {
+    status: 400,
+    zh: "仅草稿版本可执行此操作（当前动作：{{action}}）",
+    en: "Only draft versions can be modified (action: {{action}})",
+  },
+  EMPLOYEE_CAPABILITY_NOT_FOUND: {
+    status: 400,
+    zh: "能力 key 不存在：{{keys}}",
+    en: "Capability keys do not exist: {{keys}}",
+  },
+  EMPLOYEE_GRANT_INVALID: {
+    status: 400,
+    zh: "员工授权无效：{{reason}}",
+    en: "Invalid employee grant: {{reason}}",
+  },
+  EMPLOYEE_GRANT_ALREADY_ACTIVE: {
+    status: 409,
+    zh: "员工 {{employeeId}} 与用户 {{userId}} 已存在生效授权",
+    en: "An active grant already exists for employee {{employeeId}} and user {{userId}}",
+  },
+  /**
+   * R347 员工授权申请 v1（§2.1 A-2）：同一员工 × 用户已有 pending 申请。
+   */
+  EMPLOYEE_GRANT_REQUEST_PENDING: {
+    status: 409,
+    zh: "员工 {{employeeId}} 已有待审批的授权申请",
+    en: "A pending employee grant request already exists for employee {{employeeId}}",
+  },
+  /**
+   * R347 员工授权申请 v1（§2.1 A-3）：审批/拒绝的目标申请不存在。
+   */
+  EMPLOYEE_GRANT_REQUEST_NOT_FOUND: {
+    status: 404,
+    zh: "员工授权申请 {{requestId}} 不存在",
+    en: "Employee grant request {{requestId}} not found",
+  },
+  /**
+   * R347 员工授权申请 v1（§2.1 A-3）：申请已被决定（approved/rejected），
+   * 不能重复审批。
+   */
+  EMPLOYEE_GRANT_REQUEST_NOT_PENDING: {
+    status: 409,
+    zh: "员工授权申请 {{requestId}} 不是待审批状态（当前：{{status}}）",
+    en: "Employee grant request {{requestId}} is not pending (current: {{status}})",
+  },
+  EMPLOYEE_GRANT_NOT_FOUND: {
+    status: 404,
+    zh: "员工授权 {{grantId}} 不存在",
+    en: "Employee grant {{grantId}} not found",
+  },
+  EMPLOYEE_GRANT_NOT_ACTIVE: {
+    status: 409,
+    zh: "员工授权 {{grantId}} 不是生效状态，无法撤销",
+    en: "Employee grant {{grantId}} is not active and cannot be revoked",
+  },
+  /**
+   * 工位 v1（§2.3）：员工/当前版本未发布，不能发起员工会话。
+   */
+  EMPLOYEE_NOT_PUBLISHED: {
+    status: 409,
+    zh: "员工 {{employeeId}} 未发布，不能发起会话",
+    en: "Employee {{employeeId}} is not published and cannot start a session",
+  },
+  /**
+   * 工位 v1（§2.3）：当前用户没有该员工的有效授权（无授权 / 已撤销 / 已过期
+   * 同码，不泄露细节差异）。
+   */
+  EMPLOYEE_GRANT_MISSING: {
+    status: 403,
+    zh: "当前用户没有员工 {{employeeId}} 的有效授权",
+    en: "No active grant for employee {{employeeId}} for the current user",
+  },
+  /**
+   * 工位 v1（§2.3）：E ∩ G 为空——授权未包含任何员工当前版本的有效能力。
+   */
+  EMPLOYEE_NO_EFFECTIVE_CAPABILITY: {
+    status: 403,
+    zh: "员工 {{employeeId}} 的授权未包含任何有效能力",
+    en: "The grant for employee {{employeeId}} contains no effective capabilities",
+  },
+  /**
+   * 员工配额治理 v1（§3.2 A-3）：grant 层配额越界，开会话 fail-closed。
+   * 429 在 AppError 里保持 HttpException 原型，filter 仍按 getStatus() 出码。
+   * 占位符集合中英一致（employeeId / rule / used / limit）。
+   */
+  EMPLOYEE_QUOTA_EXCEEDED: {
+    status: 429,
+    zh: "员工 {{employeeId}} 的配额已用尽（{{rule}}：{{used}}/{{limit}}）",
+    en: "Quota exceeded for employee {{employeeId}} ({{rule}}: {{used}}/{{limit}})",
+  },
+  EMPLOYEE_GRANT_PUBLISH_BLOCKED: {
+    status: 409,
+    zh: "发布被阻塞：{{count}} 个生效授权的能力子集未被新版本覆盖（授权 ID：{{grantIds}}）",
+    en: "Publish blocked: capability subsets of {{count}} active grants are not covered by the new version (grant ids: {{grantIds}})",
+  },
+  /**
+   * R285-C 切片 5（私人记忆 / D-41）：删除一条**不属于当前用户**或已不存在的
+   * private 记忆时统一 404。文案刻意把两种原因合并（「不存在**或**无权访问」），
+   * 不区分「不存在」与「别人的」——否则 404/403 的差异会变成存在性预言机。
+   */
+  MEMORY_NOT_FOUND: {
+    status: 404,
+    zh: "私人记忆 {{id}} 不存在或无权访问",
+    en: "Private memory {{id}} does not exist or is not accessible",
+  },
+  /**
+   * R355 团队记忆升格 v1（§2.1 A-2）：sensitive 记忆永远不可升格（D-18）。
+   */
+  MEMORY_TEAM_SENSITIVE_FORBIDDEN: {
+    status: 409,
+    zh: "敏感记忆 {{memoryId}} 不允许升格为团队记忆",
+    en: "Sensitive memory {{memoryId}} cannot be promoted to a team memory",
+  },
+  /** R355 §2.1 A-2：同一条记忆已有 pending 升格申请。 */
+  MEMORY_PROMOTION_PENDING: {
+    status: 409,
+    zh: "记忆 {{memoryId}} 已有待审批的升格申请",
+    en: "A pending promotion request already exists for memory {{memoryId}}",
+  },
+  /** R355 §2.1 A-3：申请已被决定，不能重复审批/拒绝。 */
+  MEMORY_PROMOTION_NOT_PENDING: {
+    status: 409,
+    zh: "升格申请 {{requestId}} 不是待审批状态（当前：{{status}}）",
+    en: "Memory promotion request {{requestId}} is not pending (current: {{status}})",
+  },
+  /** R355 §2.1 A-3：审批时源记忆已改域/改员工/变为 sensitive。 */
+  MEMORY_PROMOTION_SOURCE_INVALID: {
+    status: 409,
+    zh: "升格源记忆 {{memoryId}} 已失效，无法生成团队记忆",
+    en: "Promotion source memory {{memoryId}} is no longer valid",
+  },
+  /**
+   * R352 员工定时运行控制 v1（§2.1 A-1）：路径里的 trigger 不存在，或存在但
+   * 不属于该员工——两种原因统一 404，不泄露别的员工是否有这条 trigger。
+   */
+  EMPLOYEE_TRIGGER_NOT_FOUND: {
+    status: 404,
+    zh: "员工 {{employeeId}} 的定时计划 {{triggerId}} 不存在",
+    en: "Scheduled trigger {{triggerId}} does not exist for employee {{employeeId}}",
+  },
+  /**
+   * R352 员工定时运行控制 v1（§2.1 A-2）：启用时 cron 表达式无法解析出下一次
+   * 落点（空/非法/时区非法），fail-closed：不写 enabled、不写 next_run_at。
+   */
+  EMPLOYEE_TRIGGER_INVALID_CRON: {
+    status: 409,
+    zh: "定时计划 {{triggerId}} 的 cron 表达式无法解析出下一次触发时间：{{cronExpression}}",
+    en: "Scheduled trigger {{triggerId}} has an unparseable cron expression: {{cronExpression}}",
+  },
+} as const satisfies Record<string, ErrorCodeDef>;

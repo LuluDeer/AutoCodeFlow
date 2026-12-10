@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash } from "node:crypto";
-import { In, LessThan, MoreThan, Repository } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, Repository } from "typeorm";
 import { AppError } from "../../../common/errors/app-error";
 import {
   AgentApproval,
@@ -147,6 +147,42 @@ export function explainConsumeFailureFromRow(
 }
 
 /**
+ * R299-A：授权行在**当前策略**下的派生一致性状态（三态闭集）。
+ *
+ *   · `current` —— 行记录的策略指纹与当前一致 ⇒ 授权仍可用（`usable=true`）；
+ *   · `stale`   —— 快照可用，但行指纹与当前不一致（**含历史行指纹为 NULL**）⇒
+ *     下一次同参命中会在 consume 处被 `policy_changed` 拒（与
+ *     `explainConsumeFailureFromRow` 同一判据），需重新审批（`usable=false`）；
+ *   · `unknown` —— **策略快照服务缺席/不可用**，无法判断（`usable=null`）。
+ *
+ * **`unknown` 不等于 `stale`**：它既不代表授权已失效，也不代表可用；前端不得把
+ * `null` 当 `false` 渲染成「不可用」。
+ *
+ * 取舍：列表面**只回派生状态**，不回传原始 `policyFingerprint`（指纹可能成为策略
+ * 版本侧信道）；与 consume 失败口径严格对齐——被判 `stale` 的行，正是
+ * `explainConsumeFailure` 会归到 `policy_changed` 的那一类。
+ */
+export type GrantPolicyState = "current" | "stale" | "unknown";
+
+/**
+ * 授权行指纹 vs 当前策略指纹 → 派生状态。`current=null` 表示策略快照不可用。
+ *
+ * 纯函数：不碰仓储、不抛异常；快照缺席时调用方拿 `unknown`/`null`，列表仍 200。
+ */
+export function classifyGrantPolicyState(
+  rowFingerprint: string | null,
+  currentFingerprint: string | null,
+): { policyState: GrantPolicyState; usable: boolean | null } {
+  if (currentFingerprint === null) {
+    return { policyState: "unknown", usable: null };
+  }
+  if (rowFingerprint !== null && rowFingerprint === currentFingerprint) {
+    return { policyState: "current", usable: true };
+  }
+  return { policyState: "stale", usable: false };
+}
+
+/**
  * **会话级同参免审的准入门槛**（S1-C2 / R9）：只有这 3 个「收敛操作」可进。
  *
  * 共同点：**效果收敛、可再操作收口**——
@@ -205,6 +241,18 @@ export function buildSessionGrantKey(
     .slice(0, 16);
   return `aprs-${sessionId}-${digest}`;
 }
+
+/**
+ * R300/R302：撤销会话级免审授权的审计 action/resource 字面量。
+ *
+ * 事实源在 `common/constants/agent-audit-actions`（避免 audit 模块为读面谓词
+ * 反向依赖 agent 模块）；这里再导出只是为了保持既有 import 路径不断——
+ * controller 与 e2e 仍从本 service 导入 `AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION`。
+ */
+export {
+  AGENT_SESSION_GRANT_REVOKE_AUDIT_ACTION,
+  AGENT_SESSION_GRANT_AUDIT_RESOURCE,
+} from "../../../common/constants/agent-audit-actions";
 
 /** 该工具是否可进会话级免审（白名单 ∧ 不在排除清单）。 */
 export function isSessionScopeEligible(toolName: string): boolean {
@@ -479,6 +527,202 @@ export class AgentApprovalsService {
   }
 
   /**
+   * 本会话当前生效的免审授权（scope=session + granted + 未过期），只读，不做撤销。
+   *
+   * R296-A：`listForSession` 刻意藏掉 `aprs-` 派生行，操作者看不到本会话当前
+   * 有哪些免审授权在生效；本条只读面把它们列出来供核对。
+   *
+   * 口径边界（刻意如此）：
+   *   · **不过滤白名单**——历史行若在白名单外也要能看见（核对面，不是准入判定）；
+   *   · 不返回过期 / denied / once 行；
+   *   · 不改 `findActiveSessionGrant` 的三项校验（白名单 / status+expiresAt /
+   *     argsDigest+policyFingerprint 匹配）。
+   *
+   * R298-A：谓词补 `revokedAt: IsNull()` 显式约束——已撤销的派生行状态已翻到
+   * `revoked`（本就不在 `status='granted'` 命中面内）；这道谓词是**防历史脏行**
+   * 的双保险（万一存在状态未翻转但撤销痕迹已落的行），只加约束、不改既有语义。
+   */
+  async listActiveSessionGrants(
+    sessionId: string,
+    now: Date = new Date(),
+  ): Promise<AgentApproval[]> {
+    return this.approvals.find({
+      where: {
+        sessionId,
+        scope: "session",
+        status: "granted",
+        expiresAt: MoreThan(now),
+        revokedAt: IsNull(),
+      },
+      order: { expiresAt: "ASC" },
+      take: 100,
+    });
+  }
+
+  /**
+   * 撤销本会话的会话级免审授权（R298-A；R296 只读面的安全闭环）。
+   *
+   * ## 做什么 / 不做什么
+   *
+   * 条件 UPDATE 钉住 `approvalKey ∧ scope='session' ∧ status='granted' ∧
+   * revokedAt IS NULL`，命中后把派生行翻到终态 `revoked` 并落 `revokedAt` /
+   * `revokedBy`。并发竞争（另一次撤销、TTL 收口）由条件写的 affected 行数
+   * 仲裁，与 `decide` / `consume` 同一纪律（ADR-026 规则 4）。
+   *
+   * 返回契约与 `decide` 对齐：
+   *   · 返回 `null` —— 条件写 0 行且回读发现**单行不存在**（key 对不上）；
+   *   · 抛 `AGENT_APPROVAL_ALREADY_DECIDED`（409）—— 行存在但当前不可撤销：
+   *     已被撤销（`revoked`）、非会话级（`scope='once'`）、或已不是 `granted`
+   *     （consumed/denied/expired）。`detail` / params 带当前 `status` 与 `scope`
+   *     供排查，不复用新错误码。
+   *
+   * ## 为什么**不**补发 `approval_decided` 事件
+   *
+   * 撤销改变的不是**已发生调用**的投影，而是「下一次同参免审」的准入：被撤销
+   * 的派生行此前只在 `findActiveSessionGrant` 准入判定里被命中，不对应一条
+   * 已经落库的待决工具调用。`approval_decided` 事件的口径是「一次人工决定」
+   * （granted/denied/consumed 白名单，见 `ApprovalDecidedStatus`）；补发一条
+   * `revoked` 事件，会让事件目录多一个既不驱动会话状态、也不驱动 UI 文案的
+   * 类型，投影侧白名单又必须为它补分支——污染决定状态口径。撤销留痕只落库
+   * （本方法的条件写 + 下面一行审计日志），与派生行本身「从不自己发事件」的
+   * 纪律一致。
+   *
+   * 边界：本方法**不**回滚已经入队 / 已 resume 的会话动作；已在执行体手里的
+   * 调用按既有 consume 链路走完，撤销只封住后续同参命中。
+   */
+  async revokeSessionGrant(
+    approvalKey: string,
+    revokedBy: string,
+    now: Date = new Date(),
+  ): Promise<AgentApproval | null> {
+    const updated = await this.approvals.update(
+      {
+        approvalKey,
+        scope: "session",
+        status: "granted",
+        revokedAt: IsNull(),
+      },
+      { status: "revoked", revokedAt: now, revokedBy },
+    );
+    if ((updated.affected ?? 0) === 0) {
+      const row = await this.findByKey(approvalKey);
+      if (!row) return null;
+      // 并发输家 / 不可撤销形态：行存在，但当前状态或范围不满足撤销前置。
+      throw new AppError("AGENT_APPROVAL_ALREADY_DECIDED", {
+        approvalKey,
+        status: row.status,
+        scope: row.scope,
+        detail:
+          row.scope !== "session"
+            ? "非会话级授权不可撤销（仅 aprs- 派生行可被收回）"
+            : `当前状态 ${row.status} 不可撤销（仅生效中的 granted 会话级授权可被收回）`,
+      });
+    }
+    const row = await this.findByKey(approvalKey);
+    if (!row) return null;
+    this.logger.log(
+      `Agent session grant revoked: approval=${approvalKey} session=${row.sessionId} ` +
+        `tool=${row.toolName} revokedBy=${revokedBy} — 后续同参免审准入已关闭`,
+    );
+    return row;
+  }
+
+  /**
+   * R303：批量撤销本会话内「策略已变更（stale）」的会话级免审授权（一键收口）。
+   *
+   * ## 复用既有写面，不写第二套 UPDATE
+   *
+   * 逐行委托 `revokeSessionGrant`（条件 UPDATE 钉 `approvalKey ∧ scope='session' ∧
+   * status='granted' ∧ revokedAt IS NULL`，并发竞争由 affected 行数 + 回读仲裁）；
+   * 本方法只做选行与归集成败，**不另造撤销 SQL / 条件写**。
+   *
+   * ## 选行口径
+   *
+   * `listActiveSessionGrants` 取出当前生效的会话级派生行；按
+   * `classifyGrantPolicyState(row.policyFingerprint, currentFingerprint)` 过滤，只留
+   * `policyState === "stale"`。历史行指纹为 NULL 天然落在 stale（该纯函数语义），
+   * 无需额外分支。`current` 一致的行保持放行，不动。
+   *
+   * ## `currentFingerprint === null`：防御性返空
+   *
+   * 快照服务缺席 / 不可用 ⇒ 状态判定只能落到 `unknown`，**不能**把「读不到策略」当成
+   * 「全部要撤」。这里直接返回 `{ revoked: [], skipped: [] }` 且**不查库**；controller
+   * 在更外层先 503，本方法再兜一层，避免被别的调用方绕过后把 unknown 当 stale 乱撤。
+   *
+   * ## 串行 + 部分成功语义
+   *
+   * **串行执行**（不 `Promise.all` 打满池）：撤销是条件写 + 回读，并发压同一批行会
+   * 放大行锁竞争与重复回读；逐行顺序走，每行的仲裁结果都确定可见、可归集。
+   *
+   * **部分成功是正确语义**：每行条件写独立仲裁——一笔失败（并发输家 / 已被 TTL 收口 /
+   * 回读不存在）不该回滚另一笔已落库的撤销，也不该被一笔 DB 故障误伤。因此：
+   *   · `revokeSessionGrant` 返回 `null`（key 回读不存在）⇒ `skipped`；
+   *   · 抛 `AGENT_APPROVAL_ALREADY_DECIDED`（409，并发输家 / 已不可撤形态）⇒
+   *     `skipped`；
+   *   · **其它异常上抛**（DB 故障 / 连接断开）：不吞，交 controller 按 5xx 收口；
+   *     已撤销的行保持撤销状态，不回滚。
+   */
+  async revokeStaleSessionGrants(
+    sessionId: string,
+    currentFingerprint: string | null,
+    revokedBy: string,
+    now: Date = new Date(),
+  ): Promise<{ revoked: AgentApproval[]; skipped: string[] }> {
+    const revoked: AgentApproval[] = [];
+    const skipped: string[] = [];
+    // 防御性兜层：unknown 不参与撤销判定，不查库、不撤任何行。
+    if (currentFingerprint === null) {
+      return { revoked, skipped };
+    }
+    const rows = await this.listActiveSessionGrants(sessionId, now);
+    for (const row of rows) {
+      const { policyState } = classifyGrantPolicyState(
+        row.policyFingerprint,
+        currentFingerprint,
+      );
+      if (policyState !== "stale") continue;
+      try {
+        const updated = await this.revokeSessionGrant(
+          row.approvalKey,
+          revokedBy,
+          now,
+        );
+        if (updated) {
+          revoked.push(updated);
+        } else {
+          // 条件写 0 行且回读不存在：并发方刚删掉该行（理论不可达），归 skipped。
+          skipped.push(row.approvalKey);
+        }
+      } catch (err) {
+        // AppError 按状态码挂到 Nest 内置异常原型上（见 app-error.ts），instanceof
+        // AppError 不可靠；按稳定错误码判定，只收 409 ALREADY_DECIDED。
+        const code =
+          typeof err === "object" && err !== null && "errorCode" in err
+            ? (err as AppError).errorCode
+            : null;
+        if (code === "AGENT_APPROVAL_ALREADY_DECIDED") {
+          // 并发输家 / 已 revoked / once / 非 granted：本笔不撤，其余行继续。
+          skipped.push(row.approvalKey);
+          continue;
+        }
+        // DB 故障等其它异常不吞：上抛由上层 5xx 收口，已落库的撤销不回滚。
+        throw err;
+      }
+    }
+    return { revoked, skipped };
+  }
+
+  /**
+   * 该工具批准时是否会派生「本会话同参免审」（白名单准入，代码即策略）。
+   *
+   * R295-B：审批列表的只读投影面——判定口径与内部派生 `deriveSessionGrant`
+   * 同源，委托导出函数，不在本服务内复制第二份白名单；不改 grant/deny 语义。
+   */
+  isSessionGrantEligible(toolName: string): boolean {
+    return isSessionScopeEligible(toolName);
+  }
+
+  /**
    * 处置（批准/拒绝）。条件写钉住 status='pending'——终态竞争由数据库行锁
    * 仲裁，撞上的调用方收 APPROVAL_ALREADY_DECIDED（409）。
    * 返回 null = 单不存在；返回行 = 本次调用完成了处置。
@@ -497,6 +741,12 @@ export class AgentApprovalsService {
      * 让下游能在 status 同为 denied 时区分撤回与拒绝。
      */
     decisionKind?: ApprovalDecisionKind,
+    /**
+     * R295：派生开关。`deriveSessionGrant === false` 时**只批本次**，不派生
+     * 会话级同参免审行；缺省 true（与改造前「granted 即派生」逐字等价）。
+     * 仅在 `decision === "granted"` 时生效；deny 永不派生。
+     */
+    options?: { deriveSessionGrant?: boolean },
   ): Promise<AgentApproval | null> {
     // 时间戳**先算好再写库**：条件 UPDATE 与随后的 `approval_decided` 事件
     // 必须携带同一个时刻，否则「事件说 10:00批的、行说 10:01」每次取证都要解释。
@@ -538,7 +788,7 @@ export class AgentApprovalsService {
     // 为什么要"派生"而不是"把这行改成 scope=session"：源单必须照旧被 consume
     // 一次（一次点头 = 一次执行），会话级授权是**另一个**授权事实（本会话内
     // 同参免审），它有自己的行、自己的有效期、自己的一生。
-    if (decision === "granted") {
+    if (decision === "granted" && options?.deriveSessionGrant !== false) {
       await this.deriveSessionGrant(row);
     }
     return row;
@@ -836,6 +1086,9 @@ export class AgentApprovalsService {
         status: "granted",
         policyFingerprint: input.policyFingerprint,
         expiresAt: MoreThan(now),
+        // R298-A：已撤销的派生行不再命中准入（与 listActiveSessionGrants 同谓词；
+        // 显式 IsNull 防历史脏行，不改上面三项校验的语义）。
+        revokedAt: IsNull(),
       },
       order: { expiresAt: "DESC" },
     });

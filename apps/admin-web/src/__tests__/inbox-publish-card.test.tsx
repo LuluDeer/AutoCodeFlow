@@ -302,4 +302,29 @@ describe('ADR-045 收件箱发布审批卡', () => {
     expect(card.textContent?.match(/sop_publish/g) ?? []).toHaveLength(0);
     expect(card.textContent).toContain('发布审批');
   });
+
+  /**
+   * R396 · 卡点行（`consumeFailureReason`）与 ADR-045 发布卡的交叉分支：
+   * 后端把「已批准但工具未执行」的发布单也放进 `stalled` 列表（`toolName` 仍是
+   * `sop_publish`）。该行已经 granted，不能再给「批准 / 拒绝」——重复 grant 会 409，
+   * 拒绝一个 granted 行更是错误操作。必须退化为「查看会话事件」+ 卡点原因。
+   */
+  it('R396：卡住的发布审批不再显示批准/拒绝，显示卡点原因与查看会话事件', async () => {
+    const base = publishItem();
+    const stuck = publishItem({
+      id: 'stl-pub-1',
+      consumeFailureReason: 'policy_changed',
+      approval: { ...base.approval!, status: 'granted' },
+    });
+    vi.mocked(loadInbox).mockResolvedValue(sections([stuck]));
+    renderPage();
+
+    const card = await screen.findByTestId('inbox-publish-card');
+    expect(within(card).getByTestId('inbox-stall-reason-policy_changed')).toBeTruthy();
+    expect(within(card).getByText('策略变更，需重新审批')).toBeTruthy();
+    expect(within(card).queryByRole('button', { name: '批准' })).toBeNull();
+    expect(within(card).queryByRole('button', { name: '拒绝' })).toBeNull();
+    const link = within(card).getByRole('link', { name: '查看会话事件' });
+    expect(link.getAttribute('href')).toBe(stuck.detailUrl);
+  });
 });

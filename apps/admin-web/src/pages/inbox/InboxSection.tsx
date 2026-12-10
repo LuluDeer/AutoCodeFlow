@@ -145,6 +145,10 @@ export default function InboxSection({
     </div>
   );
 
+  // 结构观测失败时，服务仍可能按已读到的暂停状态返回 stalled:true。
+  const queueVerdictIncomplete = queueStall?.degraded || queueStall?.workersKnown === false;
+  const queueStalled = !queueVerdictIncomplete && queueStall?.stalled;
+
   // 这是**版式**判定（要不要压成一行），不是口径判定：口径仍由 emptySectionText 决定。
   const isEmpty = section.status === 'ready'
     && sectionKey !== 'queueStall'
@@ -183,26 +187,22 @@ export default function InboxSection({
       ) : sectionKey === 'queueStall' ? (
         queueStall ? (
           <Alert
-            type={queueStall.stalled ? 'error' : queueStall.degraded ? 'warning' : 'success'}
+            type={queueVerdictIncomplete ? 'warning' : queueStalled ? 'error' : 'success'}
             showIcon
-            title={queueStall.stalled ? t('inbox.queueStall.stalled') : t('inbox.queueStall.ok')}
+            title={queueVerdictIncomplete ? t('inbox.queueStall.degraded')
+              : queueStalled ? t('inbox.queueStall.stalled') : t('inbox.queueStall.ok')}
             description={
               <div>
-                {queueStall.stalled && (
+                {queueStalled && (
                   <Paragraph style={{ margin: '4px 0' }}>
-                    {/* R211：reason 是后端枚举代码（paused / no-worker），必须走 i18n 映射；
-                        workersKnown=false 时不得断言「没有 worker」，与 QueueStallBadge 同口径。 */}
                     {queueStall.reason === 'paused'
-                      ? t('agents.queueStall.pausedHint', { pending: queueStall.pendingJobs })
-                      : queueStall.workersKnown !== false
-                        ? t('agents.queueStall.noWorkerHint', { pending: queueStall.pendingJobs })
-                        : t('agents.queueStall.workerUnknownHint', { pending: queueStall.pendingJobs })}
+                      ? t('agents.queueStall.pausedHint', { pending: queueStallPendingLabel(queueStall) })
+                      : t('agents.queueStall.noWorkerHint', { pending: queueStallPendingLabel(queueStall) })}
                   </Paragraph>
                 )}
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   {t('inbox.queueStall.pendingJobs', { n: queueStallPendingLabel(queueStall) })}
                   {queueStall.degradedCounts ? ` · ${t('agents.queueStall.countsPartialHint')}` : ''}
-                  {queueStall.degraded ? ` · ${t('inbox.queueStall.degraded')}` : ''}
                 </Text>
                 {/* WEBUX：/agent-sessions 是 ADMIN-only 路由；业务用户看到链接只会撞 403。 */}
                 {canFollowSessions && (

@@ -220,6 +220,10 @@ describe("S1-C3 · 审批端点原样返回新字段（旧单 NULL 不报错）"
       listForSession: jest.fn(async () => rows),
       findByKey: jest.fn(async () => null),
       hasPendingForSession: jest.fn(async () => false),
+      // R295-B：listApprovals 投影 `sessionGrantEligible` 委托白名单判定；
+      // 本 fake 只断言返回字段，统一回 false（白名单口径由 policy-fingerprint
+      // / session-grant-eligible 专属 spec 钉住）。
+      isSessionGrantEligible: jest.fn(() => false),
     };
     const sessions = {
       requireById: jest.fn(async () => ({

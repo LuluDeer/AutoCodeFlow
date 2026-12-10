@@ -483,3 +483,65 @@ groups:
           summary: 'Agent 上下文折叠**折了但没收敛**（会话被终止）'
           description: '15 分钟内 {{ $value }} 个会话连续 ≥2 轮「确实折掉了消息但折完仍超预算」而被收敛为 failed（`errorMessage=context_not_converging`）。这说明**折叠本身失效**，不是 provider 故障、也不是「历史太长」。排查：读 `errorMessage` 里的 `folded / tokensAfter / 窗口` 三个数，再看 `agent_sessions.contextFoldLedger` 最近几行（`foldedMessages`/`tokensAfter`/`maxTokens`/`foldedToolCallIds`/`digestHash`）——连续几行 `tokensAfter` 不降 ⇒ 保留段自己就超预算。两条常见成因：`minRecentMessages` 下限过大（保留的最近几条本身就是大工具结果）→ 调小；摘要行太多导致预留不够 → 缩小保留段或换更大窗口模型。'
           runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_agent_context_not_converging_total"
+
+  # ── 维护 sweep（R289 接线同步）──────────────────────────────────────────
+  # 两条 sweep counter 都是「每 tick 每实例恒 +1」的结局计数（R288）：非 leader
+  # 记 leader_skipped（follower 每 tick 也在 +1），leader 记真实结局之一。
+  # 所以停摆判据**不能**用裸 sum(rate(...)) == 0 —— follower 会把和顶住；必须先
+  # 在 selector 里排除 leader_skipped。expr 与接线版逐字一致（test:alerts 对账）。
+  - name: autoflow-sweep
+    rules:
+      - alert: AUTOFLOW_SWEEP_STALLED
+        expr: |
+          sum(rate(autoflow_node_heartbeat_sweep_total{outcome!="leader_skipped"}[30m])) == 0 or sum(rate(autoflow_employee_thread_sweep_total{outcome!="leader_skipped"}[30m])) == 0
+        for: 30m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: '维护 sweep 停摆：node 与 employee-thread 均无实例真正执行扫描'
+          description: >-
+            两条 leader 维护 sweep（node 心跳 5m / employee thread 10m）在 30m
+            窗口内排除 leader_skipped 后的结局计数速率为 0：没有任何实例真正跑过
+            扫描。裸 sum(rate(...)) == 0 会被 follower 的每 tick +1 顶住，故先过滤
+            该档。排查：① leader 竞选与 Redis 租约（对照 AUTOFLOW_SCHEDULER_DOWN）；
+            ② 两条 sweep 的 cron 入口是否被关；③ DB 可达性。
+          runbook: "docs/observability/README.md#autoflow_sweep_stalled"
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_sweep_stalled"
+
+      - alert: AUTOFLOW_SWEEP_ERROR
+        expr: |
+          sum(increase(autoflow_node_heartbeat_sweep_total{outcome="error"}[15m])) > 0 or sum(increase(autoflow_employee_thread_sweep_total{outcome="error"}[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: '维护 sweep 扫描失败：outcome=error 增长（主链无感的静默漏扫）'
+          description: >-
+            15m 内两条 sweep 中任一条的 outcome=error 计数增长：guardedCron 吞掉
+            扫描异常，主链照常但那一轮没扫成（同源 CRON-GUARD: warn）。排查：
+            ① 日志过滤 CRON-GUARD: 拿异常栈；② PG 连接与条件 UPDATE 面；
+            ③ 按 instance 定位报错的 leader。恢复后不补跑该 tick。
+          runbook: "docs/observability/README.md#autoflow_sweep_error"
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_sweep_error"
+
+      # 文档早期建议的 rate(...[15m]) > 0.05 在每 tick 恒 +1 口径下不可达
+      # （上限 1/300 ≈ 0.0033/s）⇒ 改用 1h increase >= 3：数「有多少轮扫出掉线」。
+      - alert: AUTOFLOW_NODE_SWEEP_OFFLINE_STORM
+        expr: |
+          sum(increase(autoflow_node_heartbeat_sweep_total{outcome="offline"}[1h])) >= 3
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: '节点掉线风暴：1 小时内 ≥3 轮 node sweep 扫出 offline'
+          description: >-
+            1h 内 outcome=offline 的 tick 数 ≥ 3（每 5m 一 tick，约 12 轮里 ≥3 轮
+            扫出掉线）。排查：① 对照 autoflow_executors_online 与
+            GET /api/metrics/executors 的 lastHeartbeat/offlineReason；
+            ② NODE_HEARTBEAT_TIMEOUT_MS 是否过小（默认 180000ms）；
+            ③ 单 instance 报 offline 时核对该实例时钟与 DB 时间源。
+          runbook: "docs/observability/README.md#autoflow_node_sweep_offline_storm"
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_node_sweep_offline_storm"

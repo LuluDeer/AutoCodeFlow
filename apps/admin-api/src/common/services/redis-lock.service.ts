@@ -24,10 +24,29 @@ export const REDIS_READY_WAIT_MS = 3_000;
  */
 export const REDIS_LOCK_WATCHDOG_MAX_CONSECUTIVE_FAILURES = 3;
 
+/**
+ * 停机释放持锁的有界等待窗口（毫秒）。
+ *
+ * 优雅停机必须主动释放 Leader 租约，否则接管方要等整段 TTL（90s）过期才能抢锁——
+ * "优雅停机也没换来快速接管"。但释放命令若卡在 Redis 不可达上，不能把停机拖回
+ * ShutdownGuard 的 15s 强退；故每把锁 `Promise.race(release, 1s 超时)`，超时/失败
+ * 仅 warn，进程照常退出（租约自然过期，接管延迟退化为 TTL 兜底，不卡死停机）。
+ */
+export const LOCK_SHUTDOWN_RELEASE_TIMEOUT_MS = 1_000;
+
 @Injectable()
 export class RedisLockService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisLockService.name);
   private client: Redis | null = null;
+
+  /**
+   * 本机当前持有的活动锁（key → 租约句柄）。停机时据此先停 watchdog、再有界释放，
+   * 避免「释放后又被续一次」的竞态，也确保所有 Leader 租约在退出前被主动交还。
+   */
+  private activeLocks = new Map<
+    string,
+    { lockId: string; watchdog: { stop: () => void } | null }
+  >();
 
   constructor(private configService: ConfigService) {}
 
@@ -94,8 +113,54 @@ export class RedisLockService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    // ① 先停全部 watchdog，杜绝「先释放、又被旧续期定时器再续一次」的竞态。
+    for (const entry of this.activeLocks.values()) {
+      entry.watchdog?.stop();
+    }
+    // ② 再有界等待释放所有持锁；失败/超时仅 warn，不抛、不拖停机。
+    const releases = [...this.activeLocks.entries()].map(
+      async ([key, entry]) => {
+        try {
+          await this.boundedRelease(key, entry.lockId);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.logger.warn(
+            `Shutdown: release lock ${key} did not finish within ` +
+              `${LOCK_SHUTDOWN_RELEASE_TIMEOUT_MS}ms: ${msg}`,
+          );
+        }
+      },
+    );
+    await Promise.allSettled(releases);
+    this.activeLocks.clear();
+
+    // ③ 关闭连接：quit 竞态（已在重连/已 end）时 disconnect 兜底，绝不抛。
     if (this.client) {
-      await this.client.quit();
+      try {
+        await this.client.quit();
+      } catch {
+        this.client.disconnect();
+      }
+    }
+  }
+
+  /**
+   * 单把锁的有界释放：`race(release, 超时)`。超时不取消底层命令（ioredis 命令
+   * 不可中途取消），但本调用方不再等待；超时定时器 unref，不阻止进程退出。
+   */
+  private async boundedRelease(key: string, lockId: string): Promise<void> {
+    let timer: NodeJS.Timeout | null = null;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`release timeout`)),
+        LOCK_SHUTDOWN_RELEASE_TIMEOUT_MS,
+      );
+      timer.unref();
+    });
+    try {
+      await Promise.race([this.releaseLock(key, lockId), timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -176,6 +241,7 @@ export class RedisLockService implements OnModuleInit, OnModuleDestroy {
       // its TTL elapses. The watchdog is the only path that knows the lockId,
       // so a foreign release race is impossible.
       const watchdog = renew ? this.startWatchdog(key, lockId, ttlMs) : null;
+      this.activeLocks.set(key, { lockId, watchdog });
 
       const lock: Lock = {
         key,
@@ -186,7 +252,10 @@ export class RedisLockService implements OnModuleInit, OnModuleDestroy {
           if (lock.released) return false;
           watchdog?.stop();
           const ok = await this.releaseLock(key, lockId);
-          if (ok) lock.released = true;
+          if (ok) {
+            lock.released = true;
+            this.activeLocks.delete(key);
+          }
           return ok;
         },
       };

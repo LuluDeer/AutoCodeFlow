@@ -12,6 +12,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Button,
   DatePicker,
   Empty,
@@ -58,6 +59,203 @@ import ArtifactPreviewModal from '../components/ArtifactPreviewModal';
 import '../styles/list-pages-v5.css';
 
 const { Text } = Typography;
+
+/**
+ * 深链筛选参数的「前端可发现」校验（P3）：`from/to/ext/q` 由地址栏原样下推后端，
+ * 非法 ISO / 白名单外 ext / 超长 q 会稳定 400，页面只剩错误态。这里给出与后端
+ * 同口径的最小校验；非法值在 state 初始化、URL→state 回填与请求边界三处统一丢弃
+ * （不进入请求），地址栏由 useUrlStateSync 回写清掉，丢弃项在页面上可见。
+ *
+ * applicationId/taskId 的 UUID 校验不在本片范围（它们只由站内链接生成）。
+ */
+const ARTIFACT_KEYWORD_MAX_LENGTH = 100;
+
+/**
+ * 后端 `@IsCalendarDate()` 的实际准入面（class-validator 0.15.1 → validator 13.15.35，
+ * `isISO8601` 默认 `strict: false`）：完整日期 `YYYY-MM-DD` / `YYYYMMDD`，可选
+ * `T`/空格分隔的时间（`HH`、`HH:mm`、`HH:mm:ss(.sss)`）与 `Z/z` / `±HH` /
+ * `±HHmm` / `±HH:mm` 偏移；另兼容仅日期粒度的 `YYYY` / `YYYY-MM`。
+ *
+ * 刻意不收周日期（`2026-W45-6`）与序数日期（`2026-365`）：没有字面 Y/M/D 可做
+ * 日历回读，`Date.parse` 也不认；也不收 `24:00`（validator 放行 `T24:00`，但 JS
+ * 会静默归一成次日，与本文件「非法日期不静默平移」的 fail-closed 纪律冲突）。
+ */
+const ARTIFACT_DATE_RE = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?|(\d{2})(\d{2}))?$/;
+const ARTIFACT_TIME_RE =
+  /^(\d{2})(?:(:?)(\d{2})(?:\2(\d{2})(?:[.,](\d+))?)?)?(?:([Zz])|([+-])(\d{2})(?::?(\d{2}))?)?$/;
+
+/** 字面 Y/M/D 必须是真实日历日：`2026-02-30` 会被 `Date.parse` 静默归一成 3/2。 */
+function isRealArtifactCalendarDay(year: string, month: string, day: string): boolean {
+  const dateSegment = `${year}-${month}-${day}`;
+  const dayMs = Date.parse(`${dateSegment}T00:00:00Z`);
+  return !Number.isNaN(dayMs) && new Date(dayMs).toISOString().slice(0, 10) === dateSegment;
+}
+
+/**
+ * `from/to` 校验 + 归一：接受后端 validator 的日历日期子集，返回**扩展式** ISO。
+ *
+ * 归一不是美化，是让「后端 DTO 接受但 `Date.parse` 不认」的值真正可用：
+ *   · `20261101` / `20261101T000000Z` → 扩展式（`Date.parse` 与后端 service 的
+ *     `new Date()` 都只认扩展式；基本式会让 service 抛 400）；
+ *   · `+08` / `+0800` → `+08:00`（同上，`Date.parse('...+08')` 为 NaN）；
+ *   · 逗号小数 `,123` → `.123`（validator 收，`Date.parse` 不收）。
+ * 非法值返回 undefined，调用方丢弃；`2026-02-30` / `24:00` / 小写 `t` 一律拒绝。
+ */
+function sanitizeArtifactDate(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const separatorIndex = raw.search(/[T ]/);
+  const datePart = separatorIndex === -1 ? raw : raw.slice(0, separatorIndex);
+  const timePart = separatorIndex === -1 ? undefined : raw.slice(separatorIndex + 1);
+  const dateMatch = ARTIFACT_DATE_RE.exec(datePart);
+  if (!dateMatch) return undefined;
+
+  const year = dateMatch[1];
+  const month = dateMatch[2] ?? dateMatch[4];
+  const day = dateMatch[3] ?? dateMatch[5];
+  if (month !== undefined && (Number(month) < 1 || Number(month) > 12)) return undefined;
+  if (day !== undefined && (Number(day) < 1 || Number(day) > 31)) return undefined;
+  // 月级前缀带时间（validator 接受 `2026-11T00:00`）按 JS/后端 `new Date` 的语义
+  // 取当月 1 日；年+时间（`2026T00`）validator 本身就不收，不猜月份。
+  const calendarDay =
+    day ?? (timePart !== undefined && month !== undefined ? '01' : undefined);
+  if (timePart !== undefined && calendarDay === undefined) return undefined;
+
+  let normalizedDate = year;
+  if (month !== undefined) normalizedDate += `-${month}`;
+  if (calendarDay !== undefined) {
+    if (month === undefined || !isRealArtifactCalendarDay(year, month, calendarDay)) {
+      return undefined;
+    }
+    normalizedDate += `-${calendarDay}`;
+  }
+  if (timePart === undefined) return normalizedDate;
+
+  const timeMatch = ARTIFACT_TIME_RE.exec(timePart);
+  if (!timeMatch) return undefined;
+  const hour = Number(timeMatch[1]);
+  const minute = timeMatch[3] ?? '00';
+  const second = timeMatch[4];
+  if (hour > 23 || Number(minute) > 59 || (second !== undefined && Number(second) > 59)) {
+    return undefined;
+  }
+  let normalized = `${normalizedDate}T${timeMatch[1]}:${minute}`;
+  if (second !== undefined) normalized += `:${second}`;
+  if (timeMatch[5]) normalized += `.${timeMatch[5]}`;
+  if (timeMatch[6]) {
+    normalized += timeMatch[6];
+  } else if (timeMatch[7]) {
+    const offsetHour = Number(timeMatch[8]);
+    const offsetMinute = timeMatch[9] ?? '00';
+    if (offsetHour > 23 || Number(offsetMinute) > 59) return undefined;
+    normalized += `${timeMatch[7]}${timeMatch[8]}:${offsetMinute}`;
+  }
+  return normalized;
+}
+
+/** `ext` 校验：与后端 `@Transform(trim+toLowerCase)` + `@IsIn(白名单)` 同口径。 */
+function sanitizeArtifactExt(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const ext = raw.trim().toLowerCase();
+  return (ARTIFACT_EXTENSION_FILTERS as readonly string[]).includes(ext) ? ext : undefined;
+}
+
+/** `q` 校验：trim 后长度 ≤ 100（后端 `@MaxLength(100)`；空串按未提供处理）。 */
+function sanitizeArtifactQuery(raw: string | null | undefined): string | undefined {
+  const q = raw?.trim();
+  return q && q.length <= ARTIFACT_KEYWORD_MAX_LENGTH ? q : undefined;
+}
+
+/** `from/to` 同时合法但时间反序（后端 `from > to` 直接 400）：反序区间整体丢弃。 */
+function isArtifactDateRangeReversed(
+  from: string | null | undefined,
+  to: string | null | undefined,
+): boolean {
+  const safeFrom = sanitizeArtifactDate(from);
+  const safeTo = sanitizeArtifactDate(to);
+  return Boolean(safeFrom && safeTo && Date.parse(safeFrom) > Date.parse(safeTo));
+}
+
+/** 成对校验：两端都合法但反序时整体丢弃；单端非法只丢该端（开区间仍合法）。 */
+function sanitizeArtifactDateRange(
+  from: string | null | undefined,
+  to: string | null | undefined,
+): { from?: string; to?: string } {
+  if (isArtifactDateRangeReversed(from, to)) return {};
+  return { from: sanitizeArtifactDate(from), to: sanitizeArtifactDate(to) };
+}
+
+type ArtifactDeepLinkFilter = 'from' | 'to' | 'ext' | 'q';
+
+/** 地址栏里实际存在且不合法的筛选参数（空串按「未提供」处理，与 useUrlStateSync 一致）。 */
+function invalidArtifactDeepLinkFilters(params: URLSearchParams): ArtifactDeepLinkFilter[] {
+  const invalid: ArtifactDeepLinkFilter[] = [];
+  for (const key of ['from', 'to'] as const) {
+    const raw = params.get(key);
+    if (raw && !sanitizeArtifactDate(raw)) invalid.push(key);
+  }
+  const ext = params.get('ext');
+  if (ext && !sanitizeArtifactExt(ext)) invalid.push('ext');
+  const q = params.get('q');
+  if (q && !sanitizeArtifactQuery(q)) invalid.push('q');
+  if (
+    !invalid.includes('from') &&
+    !invalid.includes('to') &&
+    isArtifactDateRangeReversed(params.get('from'), params.get('to'))
+  ) {
+    invalid.push('from', 'to');
+  }
+  return invalid;
+}
+
+/**
+ * 非法深链筛选的可见提示：URL 被 useUrlStateSync 清掉后提示仍保留（直到用户关闭），
+ * 避免「链接里的筛选悄悄没生效」。再次进入带非法参数的新深链会重新出现。
+ */
+function InvalidDeepLinkFilterNotice() {
+  const { t } = useTranslation();
+  const [searchParams] = useSearchParams();
+  const [invalid, setInvalid] = useState<ArtifactDeepLinkFilter[]>(() =>
+    invalidArtifactDeepLinkFilters(searchParams),
+  );
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    const next = invalidArtifactDeepLinkFilters(searchParams);
+    if (next.length === 0) return;
+    setInvalid((prev) => (prev.join(',') === next.join(',') ? prev : next));
+    setDismissed(false);
+  }, [searchParams]);
+  if (invalid.length === 0 || dismissed) return null;
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      closable
+      data-testid="artifacts-invalid-deep-link"
+      style={{ marginBottom: 16 }}
+      title={t('artifactLibrary.filter.invalidDeepLink', { fields: invalid.join(', ') })}
+      onClose={() => setDismissed(true)}
+    />
+  );
+}
+
+/**
+ * URL→state 回填会逐字段写入 from/to；两端都合法但反序时后端的 `from > to` 校验
+ * 会 400。请求边界（sanitizeArtifactDateRange）已兜底不发，这里再把 state/URL 里的
+ * 反序值清掉，避免地址栏长期挂着一个无效区间。
+ */
+function useArtifactDateRangeGuard(
+  from: string | undefined,
+  to: string | undefined,
+  setFrom: (value: string | undefined) => void,
+  setTo: (value: string | undefined) => void,
+): void {
+  useEffect(() => {
+    if (isArtifactDateRangeReversed(from, to)) {
+      setFrom(undefined);
+      setTo(undefined);
+    }
+  }, [from, to, setFrom, setTo]);
+}
 
 /**
  * 下载连点保护：同一次执行内产物名唯一，但本页是跨执行聚合视图，故按行 id 去重。
@@ -128,6 +326,7 @@ function ArtifactFilterBar({
     <Space wrap style={{ marginBottom: 16 }}>
       <Input.Search
         allowClear
+        maxLength={ARTIFACT_KEYWORD_MAX_LENGTH}
         style={{ minWidth: 200 }}
         placeholder={t('artifactLibrary.filter.keywordPlaceholder')}
         value={q}
@@ -379,12 +578,16 @@ export default function ArtifactsPage() {
   const [pageSize, setPageSize] = useState(() =>
     parsePageSize(searchParams.get('pageSize')),
   );
-  const [applicationId, setApplicationId] = useState<string | undefined>();
-  const [taskId, setTaskId] = useState<string | undefined>();
-  const [q, setQ] = useState<string | undefined>();
-  const [from, setFrom] = useState<string | undefined>();
-  const [to, setTo] = useState<string | undefined>();
-  const [ext, setExt] = useState<string | undefined>();
+  // 深链首屏：筛选必须与 page/pageSize 一样从 URL 同步初始化。只靠 useUrlStateSync
+  // 的挂载后 effect 回填会让第一帧先发「无过滤」请求：不仅多打一发，未过滤响应的
+  // total 还会在桌面端越界钳制里把 ?page=3&taskId=... 的页码静默改成 1。
+  const [applicationId, setApplicationId] = useState(searchParams.get('applicationId') || undefined);
+  const [taskId, setTaskId] = useState(searchParams.get('taskId') || undefined);
+  const [q, setQ] = useState(sanitizeArtifactQuery(searchParams.get('q')));
+  const initialRange = sanitizeArtifactDateRange(searchParams.get('from'), searchParams.get('to'));
+  const [from, setFrom] = useState(initialRange.from);
+  const [to, setTo] = useState(initialRange.to);
+  const [ext, setExt] = useState(sanitizeArtifactExt(searchParams.get('ext')));
 
   useUrlStateSync(
     { page, pageSize, applicationId, taskId, q, from, to, ext },
@@ -403,12 +606,13 @@ export default function ArtifactsPage() {
       pageSize: (v) => setPageSize(parsePageSize(v)),
       applicationId: (v) => setApplicationId(v || undefined),
       taskId: (v) => setTaskId(v || undefined),
-      q: (v) => setQ(v || undefined),
-      from: (v) => setFrom(v || undefined),
-      to: (v) => setTo(v || undefined),
-      ext: (v) => setExt(v || undefined),
+      q: (v) => setQ(sanitizeArtifactQuery(v)),
+      from: (v) => setFrom(sanitizeArtifactDate(v)),
+      to: (v) => setTo(sanitizeArtifactDate(v)),
+      ext: (v) => setExt(sanitizeArtifactExt(v)),
     },
   );
+  useArtifactDateRangeGuard(from, to, setFrom, setTo);
 
   const indexQuery = {
     // 请求边界兜底：任何 state 写入路径都发不出 page>10000（后端 @Max(10000)）。
@@ -416,10 +620,9 @@ export default function ArtifactsPage() {
     pageSize,
     applicationId: applicationId || undefined,
     taskId: taskId || undefined,
-    q: q?.trim() || undefined,
-    from,
-    to,
-    ext,
+    q: sanitizeArtifactQuery(q),
+    ...sanitizeArtifactDateRange(from, to),
+    ext: sanitizeArtifactExt(ext),
   };
   const { data: indexPage, isLoading, isFetching, isError, error, refetch } =
     useArtifactsIndex(indexQuery);
@@ -457,12 +660,12 @@ export default function ArtifactsPage() {
   const outOfRange =
     totalPages !== undefined && totalPages >= 1 && page > totalPages;
   // 桌面端分页器会把越界 current 视觉夹到末页却不触发 onChange；数据到达后主动
-  // 钳制到 totalPages。移动端保留「当前页无数据 + 回到第一页」出口（同 ProjectsPage）。
+  // 钳制到 totalPages。真·空库（后端 paginate 对 total=0 返回 totalPages=0）时
+  // 残留的 page>1 也收回第 1 页。移动端保留「当前页无数据 + 回到第一页」出口（同 ProjectsPage）。
   useEffect(() => {
-    if (!isMobile && totalPages !== undefined && totalPages >= 1 && page > totalPages) {
-      setPage(totalPages);
-    }
-  }, [isMobile, page, totalPages]);
+    if (indexPage && !isError && total === 0 && page > 1) setPage(1);
+    else if (!isMobile && totalPages !== undefined && totalPages >= 1 && page > totalPages) setPage(totalPages);
+  }, [indexPage, isError, isMobile, page, total, totalPages]);
 
   const resetPage = () => setPage(1);
 
@@ -544,6 +747,8 @@ export default function ArtifactsPage() {
           </Button>
         }
       />
+
+      <InvalidDeepLinkFilterNotice />
 
       {isError ? (
         <StateError error={error} onRetry={() => refetch()} title={t('artifactLibrary.error.title')} />
@@ -657,7 +862,7 @@ export default function ArtifactsPage() {
         </div>
       </section>
 
-      <ArtifactPreviewModal row={previewRow} onClose={() => setPreviewRow(null)} />
+      <ArtifactPreviewModal key={previewRow?.id ?? 'closed'} row={previewRow} onClose={() => setPreviewRow(null)} />
     </div>
   );
 }

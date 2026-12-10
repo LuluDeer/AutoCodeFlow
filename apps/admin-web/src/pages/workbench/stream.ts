@@ -11,6 +11,7 @@ import type {
   WorkbenchToolCall,
 } from './types';
 import { stripActorPrefix } from './format';
+import { isTerminalStatus } from './session-status';
 
 export type WorkbenchStreamStatus = 'connecting' | 'live' | 'polling';
 
@@ -121,6 +122,21 @@ function frameText(frame: WorkbenchDeltaFrame): string {
   return frame.text ?? frame.delta ?? '';
 }
 
+/**
+ * Free-text delta frames (token/reasoning) have no seq. They belong to the
+ * step being streamed now: keep appending while the tail step already has the
+ * same role, otherwise open a new step after the highest known seq.
+ *
+ * The tail step can be the user message that started this turn (`step_appended`
+ * is published before the LLM call), so appending blindly to `steps[last].seq`
+ * would move the model's answer into the user's bubble and change its role.
+ */
+function deltaStepSeq(steps: WorkbenchStep[], role: string): number {
+  const last = steps[steps.length - 1];
+  if (last && last.role === role) return last.seq;
+  return steps.reduce((max, step) => Math.max(max, step.seq), 0) + 1;
+}
+
 function previewArgs(value: unknown): string | null {
   if (typeof value === 'string') return value;
   if (value === undefined || value === null) return null;
@@ -186,14 +202,33 @@ export function applyWorkbenchFrame(
   const text = frameText(frame);
   if (text && frame.type.includes('delta')) {
     // Delta frames from the realtime channel carry no seq: append to the
-    // current step instead of minting a new step for every token.
-    const seq = typeof frame.seq === 'number'
-      ? frame.seq
-      : (next.steps.length > 0 ? next.steps[next.steps.length - 1].seq : 1);
+    // current streaming step of the same role instead of contaminating the
+    // last persisted step (often the user message that started this turn).
     const role = frame.type.startsWith('reasoning') ? 'reasoning' : 'assistant';
-    const previous = next.steps.find((s) => s.seq === seq);
-    const content = `${previous?.content ?? ''}${text}`;
-    next = { ...next, steps: mergeStep(next.steps, { seq, role, content }) };
+    const explicitSeq = typeof frame.seq === 'number' ? frame.seq : null;
+    let seq = explicitSeq ?? deltaStepSeq(next.steps, role);
+    let previous = next.steps.find((s) => s.seq === seq);
+    // A durable delta with an explicit seq must never overwrite a step of a
+    // different role (event seq and step seq are independent namespaces).
+    if (previous && previous.role !== role) {
+      seq = deltaStepSeq(next.steps, role);
+      // `deltaStepSeq` may return the tail step's seq when that step already
+      // has the target role; re-resolve after rewriting `seq`, otherwise the
+      // existing content is overwritten instead of appended.
+      previous = next.steps.find((s) => s.seq === seq);
+    }
+    // R274: a durable event seq identifies exactly one token_delta. When the
+    // replay queue overlaps the live stream the same seq can arrive twice;
+    // re-appending would double the text. If the target step already exists
+    // for this explicit seq (and still matches the role), the event was
+    // already applied — skip it. The role-conflict path above rewrites `seq`
+    // away from `explicitSeq`, so it stays appendable; seq-less realtime
+    // deltas (which carry no event seq) also stay appendable.
+    const alreadyApplied = explicitSeq !== null && seq === explicitSeq && !!previous;
+    if (!alreadyApplied) {
+      const content = `${previous?.content ?? ''}${text}`;
+      next = { ...next, steps: mergeStep(next.steps, { seq, role, content }) };
+    }
   }
 
   if (frame.type.includes('phase') && frame.phase) {
@@ -435,4 +470,250 @@ export function parseWorkbenchFrame(
 export function maxObservedSeq(detail: WorkbenchSessionDetail): number {
   const stepSeq = detail.steps.reduce((max, step) => Math.max(max, step.seq), 0);
   return stepSeq;
+}
+
+/**
+ * R259：`synced` 边界的 REST 快照可能落后于本地流式尾部（最后一拍 delta 尚未
+ * 落库）。全量 replace 会把已显示的 assistant/reasoning 文本截短，因此按
+ * `step.seq` + role 合并：同一步本地更长时保留本地，服务端更长/新增步骤才采用。
+ */
+function longerText(
+  local: string | null | undefined,
+  server: string | null | undefined,
+): string | null | undefined {
+  const localLength = typeof local === 'string' ? local.length : 0;
+  const serverLength = typeof server === 'string' ? server.length : 0;
+  if (localLength > serverLength) return local;
+  return server !== undefined ? server : local;
+}
+
+function mergeSyncedStep(local: WorkbenchStep, server: WorkbenchStep): WorkbenchStep {
+  // seq 是步骤身份；role 不一致说明服务端已把该序号落成另一条消息，不能
+  // 把本地助手文本塞进服务端权威步骤里。
+  if (local.role !== server.role) return server;
+  const merged: WorkbenchStep = { ...server };
+  const content = longerText(local.content, server.content);
+  if (content !== undefined) merged.content = content;
+  const preview = longerText(local.contentPreview, server.contentPreview);
+  if (preview !== undefined) merged.contentPreview = preview;
+  merged.createdAt = server.createdAt ?? local.createdAt ?? null;
+  return merged;
+}
+
+/** 按 seq 合并服务端快照与本地流式步骤；本地独有的尾部步骤保留（尚未落库）。 */
+export function mergeSyncedSteps(
+  localSteps: WorkbenchStep[],
+  serverSteps: WorkbenchStep[],
+): WorkbenchStep[] {
+  const bySeq = new Map<number, WorkbenchStep>();
+  for (const step of serverSteps) bySeq.set(step.seq, { ...step });
+  for (const step of localSteps) {
+    const server = bySeq.get(step.seq);
+    bySeq.set(step.seq, server ? mergeSyncedStep(step, server) : { ...step });
+  }
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+function stateTime(value: string | null | undefined): number {
+  const time = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(time) ? time : 0;
+}
+
+function mergeSyncedToolCall(local: WorkbenchToolCall, server: WorkbenchToolCall): WorkbenchToolCall {
+  // 同一把工具调用：REST 是权威，但本地 stateChangedAt 更新时保留本地状态
+  // （REST 请求在途期间可能又收到 tool_call_status_changed）。
+  return stateTime(local.stateChangedAt) > stateTime(server.stateChangedAt)
+    ? { ...server, ...local }
+    : server;
+}
+
+/** 工具调用按 `id ?? toolName` 合并：服务端列表为主，保留本地尚未落库的行。 */
+export function mergeSyncedToolCalls(
+  localCalls: WorkbenchToolCall[],
+  serverCalls: WorkbenchToolCall[],
+): WorkbenchToolCall[] {
+  const keyOf = (call: WorkbenchToolCall) => call.id ?? call.toolName;
+  const byKey = new Map<string, WorkbenchToolCall>();
+  for (const call of serverCalls) byKey.set(keyOf(call), { ...call });
+  for (const call of localCalls) {
+    const server = byKey.get(keyOf(call));
+    byKey.set(keyOf(call), server ? mergeSyncedToolCall(call, server) : { ...call });
+  }
+  return [...byKey.values()];
+}
+
+function mergeSyncedApprovals(local: WorkbenchApprovalItem[], server: WorkbenchApprovalItem[]): WorkbenchApprovalItem[] {
+  const byKey = new Map<string, WorkbenchApprovalItem>();
+  for (const item of server) byKey.set(item.approvalKey, { ...item });
+  for (const item of local) {
+    // 已知审批键以服务端状态为准；本地独有的增量行（尚未进 REST）不能丢。
+    if (!byKey.has(item.approvalKey)) byKey.set(item.approvalKey, { ...item });
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * `synced` 帧的 REST 快照与本地 detail 合并。除步骤外还处理工具调用/审批
+ * 增量行、stepCount/toolCallCount 以及本地已落定的终态，避免一次慢查询把
+ * 界面从「已完成」打回「运行中」。
+ */
+export function mergeSyncedDetail(
+  local: WorkbenchSessionDetail | null,
+  server: WorkbenchSessionDetail,
+): WorkbenchLiveTextDetail {
+  if (!local) return server;
+  // 终态 REST 带完整落库文本，是权威 steps：本地流式/快照文本一律让位，
+  // 否则「本地更长」会把 mid-stream 的临时文本永久留在终态时间线里。
+  const serverTerminal = isTerminalStatus(server.status);
+  const steps = serverTerminal ? server.steps : mergeSyncedSteps(local.steps, server.steps);
+  const toolCalls = mergeSyncedToolCalls(local.toolCalls, server.toolCalls);
+  const approvalItems = mergeSyncedApprovals(local.approvalItems, server.approvalItems);
+  const keepLocalTerminal = isTerminalStatus(local.status) && !isTerminalStatus(server.status);
+  const localConclusionPresent = local.conclusion !== null && local.conclusion !== undefined;
+  const serverConclusionPresent = server.conclusion !== null && server.conclusion !== undefined;
+  // 生产读面把 conclusion 投影为 `resultJson ?? null`：滞后的 running 快照
+  // 会带 null，不能覆盖本地终态里已有的结论。
+  const conclusion = localConclusionPresent && (keepLocalTerminal || !serverConclusionPresent)
+    ? local.conclusion
+    : serverConclusionPresent
+      ? server.conclusion
+      : local.conclusion;
+  const live = local as WorkbenchLiveTextDetail;
+  return {
+    ...server,
+    // 观测字段只在非终态保留：终态由权威 steps 收敛，避免累计文本残影。
+    ...(!serverTerminal && live.liveStreamText !== undefined
+      ? { liveStreamText: live.liveStreamText } : {}),
+    ...(!serverTerminal && live.liveReasoningText !== undefined
+      ? { liveReasoningText: live.liveReasoningText } : {}),
+    status: keepLocalTerminal ? local.status : server.status,
+    conclusion,
+    errorMessage: server.errorMessage ?? local.errorMessage,
+    waitingFor: server.waitingFor ?? local.waitingFor,
+    phase: server.phase ?? local.phase,
+    stepCount: Math.max(server.stepCount ?? 0, steps.length),
+    steps,
+    toolCallCount: Math.max(server.toolCallCount ?? 0, toolCalls.length),
+    toolCalls,
+    approvals: server.approvals ?? local.approvals,
+    approvalItems,
+  };
+}
+
+/** `synced.snapshot` 契约：mid-stream 刷新时补回的累计文本/推理/阶段。 */
+export interface WorkbenchLiveSnapshot {
+  content?: string;
+  reasoning?: string;
+  phase?: string;
+}
+
+/**
+ * R261：`synced.snapshot` 的 content/reasoning 是**会话级累计**文本（后端
+ * `ActiveStreamAccumulator` 只在终态清空），没有 step 边界。工具循环等一轮里
+ * 出现多次 LLM 调用时，累计文本无法归属到某个具体 step —— 塞进尾部 assistant
+ * step 会把上一轮的正文重复一遍。这类文本只落到 detail 上的观测字段，
+ * **绝不写进 steps**；steps 仍由增量 delta 帧与终态 REST 权威快照驱动。
+ */
+export interface WorkbenchLiveTextDetail extends WorkbenchSessionDetail {
+  liveStreamText?: string;
+  liveReasoningText?: string;
+}
+
+/**
+ * 最后一个 user step 之后是否夹着 tool/system 等非文本步骤。
+ * 有 ⇒ 当前处于 tool-loop（user → assistant(tool call) → tool → assistant streaming），
+ * 尾部 assistant 是上一轮或新开一轮，累计快照都不能按「尾部同类 step」归属。
+ */
+function hasInterleavedToolStep(steps: WorkbenchStep[]): boolean {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const role = steps[i].role;
+    if (role === 'user') return false;
+    if (role !== 'assistant' && role !== 'reasoning') return true;
+  }
+  return false;
+}
+
+export function parseWorkbenchLiveSnapshot(value: unknown): WorkbenchLiveSnapshot | null {
+  if (!isRecord(value)) return null;
+  const out: WorkbenchLiveSnapshot = {};
+  // 空串不是可用的累计文本：它既不能补回内容，也不能证明 REST 已无新增数据。
+  // 只有非空字符串才把 snapshot 视为权威、允许调用方跳过 REST。
+  const content = asString(value.content);
+  if (content !== null) out.content = content;
+  const reasoning = asString(value.reasoning);
+  if (reasoning !== null) out.reasoning = reasoning;
+  const phase = asString(value.phase);
+  if (phase !== null) out.phase = phase;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * 单轮（最后一个 user step 之后没有 tool 步骤）的快照归属：累计文本等于当前
+ * LLM 回合文本，按「尾部同类 step」覆盖式取更长；没有目标步骤时新建一步。
+ * tool-loop 由 `mergeWorkbenchLiveSnapshot` 提前分流，不会走到这里。
+ */
+function mergeSnapshotRole(
+  detail: WorkbenchSessionDetail,
+  role: 'assistant' | 'reasoning',
+  text: string,
+): WorkbenchSessionDetail {
+  // 只找当前回合（最后一个 user step 之后）的同类步骤：更早回合的 assistant
+  // 不能吃掉本回合快照；尾部没有同类步骤时在最大 seq 之后新建一步。
+  let targetIndex = -1;
+  for (let i = detail.steps.length - 1; i >= 0; i -= 1) {
+    const step = detail.steps[i];
+    if (step.role === 'user') break;
+    if (step.role === role) {
+      targetIndex = i;
+      break;
+    }
+  }
+  if (targetIndex >= 0) {
+    const target = detail.steps[targetIndex];
+    if ((target.content ?? '').length >= text.length) return detail;
+    const nextSteps = [...detail.steps];
+    nextSteps[targetIndex] = { ...target, content: text };
+    return {
+      ...detail,
+      steps: nextSteps,
+      stepCount: Math.max(detail.stepCount ?? 0, nextSteps.length),
+    };
+  }
+  if (!text) return detail;
+  const maxSeq = detail.steps.reduce((max, step) => Math.max(max, step.seq), 0);
+  const nextSteps = [...detail.steps, { seq: maxSeq + 1, role, content: text }];
+  return {
+    ...detail,
+    steps: nextSteps,
+    stepCount: Math.max(detail.stepCount ?? 0, nextSteps.length),
+  };
+}
+
+/**
+ * 用 `synced.snapshot` 的累计文本合并本地 detail（覆盖式取更长，绝不缩短）。
+ * 先 reasoning 后 assistant，保持「思考步骤在前、回答步骤在后」的时间线顺序。
+ *
+ * 两条边界：终态让位给 REST 权威 steps；tool-loop 的会话级累计文本只进观测
+ * 字段，不写 steps（避免把上一轮正文重复进 assistant step）。
+ */
+export function mergeWorkbenchLiveSnapshot(
+  detail: WorkbenchSessionDetail,
+  snapshot: WorkbenchLiveSnapshot,
+): WorkbenchLiveTextDetail {
+  let next: WorkbenchLiveTextDetail = detail;
+  if (snapshot.phase) next = { ...next, phase: snapshot.phase };
+  // 终态会话的落库文本已由 REST steps 全量承载；迟到的 snapshot 不得再改 steps。
+  if (isTerminalStatus(detail.status)) return next;
+  if (hasInterleavedToolStep(detail.steps)) {
+    if (snapshot.reasoning !== undefined) next = { ...next, liveReasoningText: snapshot.reasoning };
+    if (snapshot.content !== undefined) next = { ...next, liveStreamText: snapshot.content };
+    return next;
+  }
+  if (snapshot.reasoning !== undefined) {
+    next = mergeSnapshotRole(next, 'reasoning', snapshot.reasoning);
+  }
+  if (snapshot.content !== undefined) {
+    next = mergeSnapshotRole(next, 'assistant', snapshot.content);
+  }
+  return next;
 }

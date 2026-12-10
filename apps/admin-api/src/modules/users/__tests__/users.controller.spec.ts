@@ -4,12 +4,19 @@ import {
   BadRequestException,
   ConflictException,
 } from "@nestjs/common";
+import { PATH_METADATA, HTTP_CODE_METADATA } from "@nestjs/common/constants";
+import { HEADERS_METADATA } from "@nestjs/common/constants";
+import { Reflector } from "@nestjs/core";
 import bcrypt from "bcrypt";
 import { UsersController } from "../users.controller";
 import { UsersService } from "../users.service";
+import { UserOffboardingService } from "../user-offboarding.service";
+import { UserImportService } from "../user-import.service";
 import { AuditService } from "../../audit/audit.service";
 import { UserRole } from "../entities/user.entity";
 import { AuthUser } from "../../../common/interfaces/auth-user.interface";
+import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
+import { RolesGuard } from "../../../common/guards/roles.guard";
 
 const mockUsersService = () => ({
   create: jest.fn(),
@@ -29,6 +36,14 @@ const mockAuditService = () => ({
   log: jest.fn().mockResolvedValue(undefined),
 });
 
+const mockOffboardingService = () => ({
+  offboard: jest.fn(),
+});
+
+const mockImportService = () => ({
+  importUsers: jest.fn(),
+});
+
 const adminUser: AuthUser = {
   id: 1,
   username: "admin",
@@ -45,6 +60,8 @@ describe("UsersController", () => {
   let controller: UsersController;
   let usersSvc: ReturnType<typeof mockUsersService>;
   let auditSvc: ReturnType<typeof mockAuditService>;
+  let offboardingSvc: ReturnType<typeof mockOffboardingService>;
+  let importSvc: ReturnType<typeof mockImportService>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -52,12 +69,19 @@ describe("UsersController", () => {
       providers: [
         { provide: UsersService, useFactory: mockUsersService },
         { provide: AuditService, useFactory: mockAuditService },
+        {
+          provide: UserOffboardingService,
+          useFactory: mockOffboardingService,
+        },
+        { provide: UserImportService, useFactory: mockImportService },
       ],
     }).compile();
 
     controller = module.get(UsersController);
     usersSvc = module.get(UsersService);
     auditSvc = module.get(AuditService);
+    offboardingSvc = module.get(UserOffboardingService);
+    importSvc = module.get(UserImportService);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -320,6 +344,102 @@ describe("UsersController", () => {
       expect(auditSvc.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: "user.delete", resourceId: "5" }),
       );
+    });
+  });
+
+  describe("offboard (R346)", () => {
+    it("registers POST /users/:id/offboard as a 200 response route", () => {
+      expect(
+        Reflect.getMetadata(PATH_METADATA, UsersController.prototype.offboard),
+      ).toBe(":id/offboard");
+      // Nest 的 POST 默认 201；离职是同步完成的管理动作，契约要求 200。
+      expect(
+        Reflect.getMetadata(
+          HTTP_CODE_METADATA,
+          UsersController.prototype.offboard,
+        ),
+      ).toBe(200);
+    });
+
+    it("is ADMIN-only via @Roles metadata", () => {
+      expect(
+        Reflect.getMetadata(ROLES_KEY, UsersController.prototype.offboard),
+      ).toEqual([UserRole.ADMIN]);
+    });
+
+    it("denies a non-admin in RolesGuard before any service call", () => {
+      const guard = new RolesGuard(new Reflector());
+      const context = {
+        getHandler: () => UsersController.prototype.offboard,
+        getClass: () => UsersController,
+        switchToHttp: () => ({ getRequest: () => ({ user: normalUser }) }),
+      } as any;
+
+      expect(guard.canActivate(context)).toBe(false);
+      expect(offboardingSvc.offboard).not.toHaveBeenCalled();
+      expect(auditSvc.log).not.toHaveBeenCalled();
+    });
+
+    it("passes id, actor and dto through to the offboarding service", async () => {
+      const response = {
+        userId: 5,
+        deactivated: true,
+        grantsRevoked: 2,
+        nodesOrphaned: 1,
+        threadsClosed: 3,
+      };
+      const dto = { reason: "组织调整" };
+      offboardingSvc.offboard.mockResolvedValue(response);
+
+      await expect(controller.offboard(5, dto, adminUser)).resolves.toBe(
+        response,
+      );
+      expect(offboardingSvc.offboard).toHaveBeenCalledWith(5, adminUser, dto);
+    });
+  });
+
+  describe("importUsers (R348)", () => {
+    it("registers POST /users/import as ADMIN-only with Cache-Control: no-store", () => {
+      expect(
+        Reflect.getMetadata(
+          PATH_METADATA,
+          UsersController.prototype.importUsers,
+        ),
+      ).toBe("import");
+      expect(
+        Reflect.getMetadata(ROLES_KEY, UsersController.prototype.importUsers),
+      ).toEqual([UserRole.ADMIN]);
+      expect(
+        Reflect.getMetadata(
+          HEADERS_METADATA,
+          UsersController.prototype.importUsers,
+        ),
+      ).toEqual([{ name: "Cache-Control", value: "no-store" }]);
+    });
+
+    it("denies a non-admin in RolesGuard before any service call", () => {
+      const guard = new RolesGuard(new Reflector());
+      const context = {
+        getHandler: () => UsersController.prototype.importUsers,
+        getClass: () => UsersController,
+        switchToHttp: () => ({ getRequest: () => ({ user: normalUser }) }),
+      } as any;
+
+      expect(guard.canActivate(context)).toBe(false);
+      expect(importSvc.importUsers).not.toHaveBeenCalled();
+    });
+
+    it("passes rows and actor through to UserImportService", async () => {
+      const response = { count: 1, users: [] };
+      const dto = {
+        users: [{ username: "alice", email: "alice@example.com" }],
+      };
+      importSvc.importUsers.mockResolvedValue(response);
+
+      await expect(controller.importUsers(dto as any, adminUser)).resolves.toBe(
+        response,
+      );
+      expect(importSvc.importUsers).toHaveBeenCalledWith(dto.users, adminUser);
     });
   });
 });

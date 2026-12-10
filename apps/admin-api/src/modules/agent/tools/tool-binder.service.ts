@@ -1,3 +1,4 @@
+/* ALLOW: R279 日志工具参数/分页修正 + R286-3b-2 employee_run 求值门禁接线，非注释行 1086；拆分 binder 属独立重构任务。 */
 import {
   Injectable,
   Logger,
@@ -38,8 +39,19 @@ import { AuditService } from "../../audit/audit.service";
 import { SchedulerService } from "../../scheduler/scheduler.service";
 import { MutexGroupService } from "../../application/mutex-group.service";
 import { SopService } from "../../sop/sop.service";
+import {
+  NotificationService,
+  AlertLevel,
+  AlertChannel,
+} from "../../notification/notification.service";
+import { ChannelConfigStore } from "../../notification/channel-config.store";
 import { AgentToolCall } from "../entities/agent-tool-call.entity";
 import { AgentStep } from "../entities/agent-step.entity";
+import { AgentSession } from "../entities/agent-session.entity";
+// Phase 1 切片 3b-2：employee_run 的受控外发（notify.send）必须先过员工能力求值。
+// 只 import 服务类（不做模块级依赖），运行期经 ModuleRef 惰性解析，保持 AgentModule
+// 不 import EmployeeModule 的单向依赖（EmployeeModule → AgentModule，见模块头注）。
+import { EmployeeEvaluationService } from "../../employee/evaluation/employee-evaluation.service";
 
 /**
  * 逃生门：Agent 侧部署是否强制要求人工审批。
@@ -101,6 +113,16 @@ export class ToolBinderService implements OnModuleInit {
     // 按位置装配的单测无需改动（未传时相关执行体给出明确的装配错误）。
     @Optional()
     private readonly moduleRef?: ModuleRef,
+    // P1.2 notify.send：既有通知服务 + 渠道配置存储（NotificationModule 已在
+    // AgentModule imports 内，无循环依赖）。@Optional 同 moduleRef 姿态：既有按
+    // 位置装配的单测不传，相关执行体给明确装配错误，不静默成功。
+    @Optional()
+    private readonly notifications?: NotificationService,
+    @Optional()
+    private readonly channelStore?: ChannelConfigStore,
+    @Optional()
+    @InjectRepository(AgentSession)
+    private readonly sessionRepo?: Repository<AgentSession>,
   ) {}
 
   onModuleInit(): void {
@@ -112,6 +134,8 @@ export class ToolBinderService implements OnModuleInit {
     // 不绑则模型调用一律「尚未实现」，事件处置/SOP 编排两大场景残废）
     this.bindWriteTools();
     this.bindAgentTools();
+    // P1.2：受控外发例外（notify.send，仅 employee_run 白名单放行）
+    this.bindNotifyTools();
     // 剩余声明工具的收口绑定（此前「声明了却没人 register」的那一批）
     this.bindRemainingTools();
     this.logger.log(
@@ -282,12 +306,25 @@ export class ToolBinderService implements OnModuleInit {
       this.tasks.getExecution(this.str(args.executionId)),
     );
 
-    this.api.register("get_execution_logs", async (args) =>
-      this.tasks.getExecutionLogs(this.str(args.executionId), {
-        fromLine: this.num(args.fromLine, 0),
-        limit: this.num(args.limit, 500),
-      } as never),
-    );
+    this.api.register("get_execution_logs", async (args) => {
+      // R279-01：位置参数签名 (execId, fromLine, limit, level)；旧代码误传
+      // options 对象致 S3 空页/DB integer 绑定错。按 REST 钳制，小数 trunc；
+      // 工具 schema 无 level，显式传 undefined 占第 4 位。
+      const fromLine = Math.min(
+        Math.max(0, Math.trunc(this.num(args.fromLine, 0))),
+        Number.MAX_SAFE_INTEGER,
+      );
+      const limit = Math.min(
+        Math.max(1, Math.trunc(this.num(args.limit, 500))),
+        2000,
+      );
+      return this.tasks.getExecutionLogs(
+        this.str(args.executionId),
+        fromLine,
+        limit,
+        undefined,
+      );
+    });
 
     this.api.register("get_execution_stats", async (args) =>
       this.tasks.getExecutionStats(this.str(args.taskId)),
@@ -993,6 +1030,271 @@ export class ToolBinderService implements OnModuleInit {
     // 只有显式的 false / 0 才放行；任何看不懂的值都按安全侧（要审批）处理。
     if (s === "false" || s === "0") return false;
     return true;
+  }
+
+  // ── P1.2 受控外发：notify.send ──────────────────────────────────
+
+  /** 工具接受的参数白名单；其余键一律视为控制面参数硬拒绝。 */
+  private static readonly NOTIFY_ALLOWED_KEYS = ["title", "content", "level"];
+
+  /** 键名命中这些词 = 目的地/渠道/收件人控制面（schema 漏放也拒）。 */
+  private static readonly NOTIFY_DESTINATION_KEY_RE =
+    /webhook|url|channel|recipient|endpoint|address|hook|target|\bto\b/i;
+
+  /** 控制位置出现的 http(s) 地址（正文字段 title/content 除外）。 */
+  private static readonly NOTIFY_URL_RE = /^\s*https?:\/\//i;
+
+  private bindNotifyTools(): void {
+    this.api.register("notify.send", async (args, ctx) => {
+      // ① 参数形状闸：模型给的是自由 JSON，先挡非对象/数组/null。
+      if (args === null || typeof args !== "object" || Array.isArray(args)) {
+        throw new Error("notify.send: 参数必须是对象");
+      }
+      const raw = args as Record<string, unknown>;
+
+      // ② 控制面硬拒绝：未知键 / 目的地键名一律拒；控制位置出现的 URL 一并拒。
+      //    正文白名单字段只有 title/content——level 是枚举控制字段，不允许带地址。
+      const rejected: string[] = [];
+      for (const key of Object.keys(raw)) {
+        if (
+          !ToolBinderService.NOTIFY_ALLOWED_KEYS.includes(key) ||
+          ToolBinderService.NOTIFY_DESTINATION_KEY_RE.test(key)
+        ) {
+          rejected.push(key);
+          continue;
+        }
+        if (
+          key === "level" &&
+          typeof raw[key] === "string" &&
+          ToolBinderService.NOTIFY_URL_RE.test(raw[key] as string)
+        ) {
+          rejected.push(key);
+        }
+      }
+      if (rejected.length > 0) {
+        throw new Error(
+          `notify.send: 不允许的参数 ${rejected.join(", ")}` +
+            "（渠道/收件人/地址由服务端决定，工具不接受控制参数）",
+        );
+      }
+
+      // ③ 正文（自由文本）。title/content 里出现的文本 URL 允许保留，
+      //    但绝不据此构造请求——发送目标只来自 ⑤ 里的服务端渠道集合。
+      const title = typeof raw.title === "string" ? raw.title.trim() : "";
+      const content = typeof raw.content === "string" ? raw.content.trim() : "";
+      if (!title || !content) {
+        throw new Error("notify.send: title 与 content 为必填正文");
+      }
+      const level = this.mapNotifyLevel(raw.level);
+
+      // ④ 范围：员工所属 project（会话创建时快照进 contextJson，模型不可改）。
+      const projectId = await this.resolveNotifyProjectId(ctx?.sessionId);
+
+      // ④b 员工能力门禁（Phase 1 切片 3b-2）：employee_run 的外发必须先由
+      //     EmployeeEvaluationService 求值（能力收窄），deny/ask/装配缺失一律在
+      //     渠道检查与发送**之前**失败 ⇒ 零发送。非 employee_run 不触碰 evaluator，
+      //     行为与本切片前逐字一致。
+      const session = await this.resolveNotifySession(ctx?.sessionId);
+      if (session?.kind === "employee_run") {
+        await this.assertEmployeeNotifyAllowed(session, projectId, raw, ctx);
+      }
+
+      // ⑤ 渠道：只取中台已配置且启用的渠道，再按范围过滤。
+      const eligible = this.eligibleNotifyChannels(projectId);
+      if (eligible.length === 0) {
+        // 无可用渠道 = 工具失败、零副作用；不回落到 sendAll 全渠道兜底。
+        throw new Error(
+          "notify.send: 当前范围内无可用通知渠道（未配置或全部已禁用），未发出任何通知",
+        );
+      }
+
+      const notifications = this.notifications;
+      if (!notifications) {
+        throw new Error("notify.send: 通知服务未装配（内部装配错误）");
+      }
+
+      // ⑥ 复用既有通知服务：不传 webhookUrl / 收件人，渠道只来自 eligible。
+      await notifications.notify(
+        title.length > 80 ? `${title.slice(0, 77)}...` : title,
+        content,
+        level,
+        undefined,
+        eligible,
+      );
+      return { ok: true, channels: eligible, level };
+    });
+  }
+
+  /** level 枚举归一；非法值硬拒绝（不静默回落 info）。 */
+  private mapNotifyLevel(raw: unknown): AlertLevel {
+    switch (raw) {
+      case undefined:
+      case "info":
+        return AlertLevel.INFO;
+      case "warning":
+        return AlertLevel.WARNING;
+      case "critical":
+        return AlertLevel.CRITICAL;
+      default:
+        throw new Error("notify.send: level 仅允许 info | warning | critical");
+    }
+  }
+
+  /**
+   * 解析会话快照里的 projectId。读不到会话上下文 → null（全局分支），
+   * 不抛栈阻断；projectId 来自服务端会话行，模型参数里带不进来。
+   */
+  private async resolveNotifyProjectId(
+    sessionId?: string,
+  ): Promise<string | null> {
+    const repo = this.sessionRepo;
+    if (!repo || !sessionId) return null;
+    try {
+      const session = await repo.findOne({ where: { id: sessionId } });
+      const context = (session?.contextJson ?? null) as Record<
+        string,
+        unknown
+      > | null;
+      const pid = context?.projectId;
+      return typeof pid === "string" && pid.trim() ? pid.trim() : null;
+    } catch (e: unknown) {
+      this.logger.warn(
+        `[notify.send] 读取会话 projectId 失败，按无项目处理: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * 读取 `notify.send` 门禁所需的会话行（`kind` + `contextJson`）。
+   *
+   * 无 sessionId → null（非会话调用，与既有无会话上下文路径一致）。
+   * **有 sessionId 但仓储未装配** → 抛装配错误（fail-closed）：无法判定会话类型
+   * 时不能把 employee_run 当成非员工放行。查询异常同样**不吞**。
+   */
+  private async resolveNotifySession(
+    sessionId?: string,
+  ): Promise<AgentSession | null> {
+    if (!sessionId) return null;
+    const repo = this.sessionRepo;
+    if (!repo) {
+      throw new Error(
+        "notify.send: 会话仓储未装配（内部装配错误），已拒绝发送",
+      );
+    }
+    return repo.findOne({ where: { id: sessionId } });
+  }
+
+  /**
+   * Phase 1 切片 3b-2：`employee_run` 的 `notify.send` 能力门禁。
+   *
+   * `employeeId` 只从会话快照 `contextJson` 读取（模型不可改）；缺失即 fail-closed。
+   * evaluator 经 `ModuleRef.get(..., { strict: false })` 惰性解析——生产装配缺失
+   * 时抛明确装配错误而不是静默放行。`decision !== 'allow'`（含 `ask`）一律拒绝，
+   * 错误信息带稳定 `reasonCode` 供调用侧/前端归因。
+   */
+  private async assertEmployeeNotifyAllowed(
+    session: AgentSession,
+    projectId: string | null,
+    args: Record<string, unknown>,
+    ctx?: ToolInvokeContext,
+  ): Promise<void> {
+    const context = (session.contextJson ?? null) as Record<
+      string,
+      unknown
+    > | null;
+    const employeeId =
+      typeof context?.employeeId === "string" ? context.employeeId.trim() : "";
+    if (!employeeId) {
+      throw new Error(
+        "notify.send: employee_run 会话缺少 employeeId 快照（内部装配错误），已拒绝发送",
+      );
+    }
+
+    const evaluator = this.resolveEmployeeEvaluationService();
+    const evaluation = await evaluator.evaluateSystemEmployeeRun({
+      employeeId,
+      projectId,
+      capabilityKey: "notify.send",
+      args,
+      // R287-A：executor 侧已对同一调用写唯一一条 audit_action，binder 侧只做
+      // 纵深防御判定，不再重复落审计（一次调用一条）。
+      audit: false,
+    });
+    // deny 优先，一律拒绝（不被任何批准键覆盖）。
+    if (evaluation.decision === "deny") {
+      throw new Error(
+        `notify.send: 员工能力求值拒绝（${evaluation.reasonCode ?? "UNKNOWN"}）`,
+      );
+    }
+    // ask：仅当 executor 传入且与本次调用键相等的已批准键命中时放行——
+    // 表示该 ask 已由人工批准并被 executor 领取，binder 不再二次拦截。
+    // 缺失/不相等/装配缺失维持 fail-closed；binder 不自行读审批状态。
+    if (evaluation.decision === "ask") {
+      const approved =
+        ctx?.approvalKey &&
+        ctx.approvedApprovalKey &&
+        ctx.approvedApprovalKey === ctx.approvalKey;
+      if (!approved) {
+        throw new Error(
+          `notify.send: 员工能力求值拒绝（${evaluation.reasonCode ?? "UNKNOWN"}）`,
+        );
+      }
+      return;
+    }
+    // decision === "allow"：放行。
+  }
+
+  /**
+   * 惰性解析 `EmployeeEvaluationService`（EmployeeModule 已在 AppModule 装配，
+   * 但 AgentModule 刻意不 import 它，避免破坏单向依赖）。未装配 / 解析失败均按
+   * 装配错误 fail-closed——employee_run 绝不能降级成「无门禁发送」。
+   */
+  private resolveEmployeeEvaluationService(): EmployeeEvaluationService {
+    let evaluator: EmployeeEvaluationService | null = null;
+    try {
+      evaluator =
+        this.moduleRef?.get(EmployeeEvaluationService, { strict: false }) ??
+        null;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `[notify.send] EmployeeEvaluationService 解析失败: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+    if (!evaluator) {
+      throw new Error(
+        "notify.send: EmployeeEvaluationService 未装配（内部装配错误），employee_run 已拒绝发送",
+      );
+    }
+    return evaluator;
+  }
+
+  /**
+   * 已配置且启用的渠道（复用 ChannelConfigStore，不直读 env / config 文件）。
+   *
+   * 「已配置」判据：store 里有该渠道的非空保存配置；「启用」判据：isEnabled。
+   * 范围分支（Phase 0 渠道配置实体尚无 projectId 维度，现存渠道全部为全局）：
+   *   · projectId 为空 → 允许全局渠道；
+   *   · projectId 非空 → 只允许归属该项目的渠道；Phase 0 无项目级渠道配置入口，
+   *     该分支当前恒为空（fail-closed，不回落到全局渠道，避免跨项目泄漏）。
+   *     待渠道配置加 projectId 后，在此按项目过滤全局/项目渠道。
+   */
+  private eligibleNotifyChannels(projectId: string | null): AlertChannel[] {
+    const store = this.channelStore;
+    if (!store) return [];
+    const configured = Object.values(AlertChannel).filter((ch) => {
+      if (!store.isEnabled(ch)) return false;
+      const cfg = store.get(ch);
+      return (
+        !!cfg &&
+        Object.values(cfg).some((v) => typeof v === "string" && v.trim() !== "")
+      );
+    });
+    if (!projectId) return configured;
+    return [];
   }
 
   private str(v: unknown): string {

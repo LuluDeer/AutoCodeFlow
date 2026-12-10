@@ -31,6 +31,7 @@ export default {
   'registry.npmStep2': '2. Log in',
   'registry.npmStep3': '3. Publish',
   'registry.publish': 'Publish guide',
+  'registry.pageClamped': 'Page {{from}} is out of range ({{total}} packages in total) — jumped to page {{page}}',
   'registry.pypiCredHint': 'This endpoint requires the private registry credentials issued with the deployment (REGISTRY_USER / REGISTRY_PASS); pip will prompt for them.',
   'registry.pypiEmpty': 'No PyPI packages yet. Upload to add the first one.',
   'registry.pypiErrorTitle': 'Failed to load PyPI packages',

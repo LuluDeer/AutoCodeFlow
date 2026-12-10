@@ -1,0 +1,297 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Table,
+  Button,
+  Space,
+  Tag,
+  Input,
+  Select,
+  Empty,
+  Tooltip,
+} from 'antd';
+import {
+  PlusOutlined,
+  ReloadOutlined,
+  EyeOutlined,
+  LockOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { Link, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { message } from '../utils/toast';
+import { Modal as confirmModal } from '../utils/modal';
+import { employeesApi, type Employee, type EmployeeStatus } from '../api/employees';
+import { showApiError, isFormValidationError } from '../utils/error';
+import { formatRelativeTime } from '../utils/timeFormat';
+import { useRaceGuard } from '../utils/raceGuard';
+import { useProjectFilter } from '../hooks/useProjectFilter';
+import PageHeader from '../components/PageHeader';
+import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton';
+import StateError from '../components/StateError';
+import CreateEmployeeModal, { type CreateEmployeeValues } from './employee-list/CreateEmployeeModal';
+import EmployeeGrantRequestsEntry from '../components/employee-list/EmployeeGrantRequestsEntry';
+import '../i18n';
+import '../styles/resource-pages-v5.css';
+
+const STATUS_COLORS: Record<EmployeeStatus, string> = {
+  draft: 'default',
+  published: 'green',
+  archived: 'default',
+};
+
+/** 列表页：数字员工实体清单（名称 / 岗位 / 状态 / 当前版本 / 更新时间）。 */
+export default function EmployeeListPage() {
+  const nav = useNavigate();
+  const { t } = useTranslation();
+  const { backendProjectId } = useProjectFilter();
+  const raceGuard = useRaceGuard();
+
+  const [rows, setRows] = useState<Employee[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [statusFilter, setStatusFilter] = useState<EmployeeStatus | undefined>();
+
+  const fetchList = useCallback(async () => {
+    const seq = raceGuard.next();
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const envelope = await employeesApi.list({
+        projectId: backendProjectId,
+        status: statusFilter,
+        page: 1,
+        pageSize: 100,
+      });
+      if (!raceGuard.isLatest(seq)) return;
+      setRows(envelope.items ?? []);
+    } catch (err: unknown) {
+      if (!raceGuard.isLatest(seq)) return;
+      setLoadError(err);
+      showApiError(err, t('empList.loadFail'));
+    } finally {
+      if (raceGuard.isLatest(seq)) setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raceGuard, backendProjectId, statusFilter]);
+
+  useEffect(() => {
+    void fetchList();
+  }, [fetchList]);
+
+  const refreshAfterMutation = useCallback(() => {
+    void fetchList();
+  }, [fetchList]);
+
+  const filtered = useMemo(() => rows.filter((e) => {
+    const matchSearch = !searchText
+      || e.name.toLowerCase().includes(searchText.toLowerCase())
+      || (e.title?.toLowerCase().includes(searchText.toLowerCase()) ?? false);
+    const matchStatus = !statusFilter || e.status === statusFilter;
+    return matchSearch && matchStatus;
+  }), [rows, searchText, statusFilter]);
+
+  const statusLabel = (status: EmployeeStatus): string =>
+    t(`empList.status.${status}`);
+
+  const handleCreate = async (values: CreateEmployeeValues) => {
+    setSaving(true);
+    try {
+      await employeesApi.create({
+        name: values.name,
+        ...(values.title?.trim() ? { title: values.title.trim() } : {}),
+        ...(values.avatar?.trim() ? { avatar: values.avatar.trim() } : {}),
+        ...(backendProjectId ? { projectId: backendProjectId } : {}),
+      });
+      message.success(t('empList.created'));
+      setModalOpen(false);
+      refreshAfterMutation();
+    } catch (err: unknown) {
+      if (isFormValidationError(err)) return;
+      showApiError(err, t('empList.createFail'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleArchive = (employee: Employee) => {
+    confirmModal.confirm({
+      title: t('empList.archive.confirm'),
+      content: t('empList.archive.confirmDesc'),
+      okText: t('empList.archive.ok'),
+      okButtonProps: { danger: true },
+      cancelText: t('empList.archive.cancel'),
+      onOk: async () => {
+        try {
+          await employeesApi.archive(employee.id);
+          message.success(t('empList.archiveDone'));
+          refreshAfterMutation();
+        } catch (err: unknown) {
+          showApiError(err, t('empList.archiveFail'));
+        }
+      },
+    });
+  };
+
+  const columns = [
+    {
+      title: t('empList.col.name'),
+      dataIndex: 'name',
+      key: 'name',
+      width: 260,
+      render: (name: string, record: Employee) => (
+        <Link to={`/employees/${record.id}`}>{name}</Link>
+      ),
+    },
+    {
+      title: t('empList.col.title'),
+      dataIndex: 'title',
+      key: 'title',
+      width: 160,
+      render: (title?: string | null) => title || <span>—</span>,
+    },
+    {
+      title: t('empList.col.status'),
+      dataIndex: 'status',
+      key: 'status',
+      width: 110,
+      render: (status: EmployeeStatus) => (
+        <Tag color={STATUS_COLORS[status] || 'default'}>{statusLabel(status)}</Tag>
+      ),
+    },
+    {
+      title: t('empList.col.currentVersion'),
+      key: 'currentVersion',
+      width: 120,
+      render: (_: unknown, record: Employee) =>
+        record.currentVersion
+          ? <Tag>{`v${record.currentVersion.version}`}</Tag>
+          : <span style={{ color: 'var(--chart-axis-text)' }}>{t('empList.currentVersion.none')}</span>,
+    },
+    {
+      title: t('empList.col.updatedAt'),
+      dataIndex: 'updatedAt',
+      key: 'updatedAt',
+      width: 130,
+      render: (value: string) => formatRelativeTime(value, t),
+    },
+    {
+      title: t('empList.col.actions'),
+      key: 'actions',
+      width: 200,
+      fixed: 'right' as const,
+      render: (_: unknown, record: Employee) => (
+        <Space>
+          <Button
+            type="link"
+            size="small"
+            icon={<EyeOutlined />}
+            onClick={() => nav(`/employees/${record.id}`)}
+          >
+            {t('empList.action.detail')}
+          </Button>
+          <Tooltip title={record.status === 'archived' ? t('empList.archive.alreadyArchived') : undefined}>
+            <Button
+              type="link"
+              size="small"
+              danger
+              disabled={record.status === 'archived'}
+              icon={<LockOutlined />}
+              onClick={() => handleArchive(record)}
+            >
+              {t('empList.action.archive')}
+            </Button>
+          </Tooltip>
+        </Space>
+      ),
+    },
+  ];
+
+  const showSkeleton = shouldShowPageSkeleton(loading, loadError, rows.length);
+
+  return (
+    <div className="cx-page cx-list-page cx-res-page">
+      <PageHeader
+        title={t('empList.title')}
+        description={t('empList.description')}
+        extra={
+          <>
+            <EmployeeGrantRequestsEntry />
+            <Button icon={<ReloadOutlined />} onClick={refreshAfterMutation} loading={loading}>
+              {t('empList.refresh')}
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
+              {t('empList.create')}
+            </Button>
+          </>
+        }
+      />
+
+      {loadError !== null && !loading && (
+        <StateError error={loadError} onRetry={fetchList} style={{ marginBottom: 16 }} />
+      )}
+
+      <section className="cx-card cx-res-panel">
+        <div className="cx-card-head">
+          <div className="cx-card-tools">
+            <Input
+              placeholder={t('empList.searchPlaceholder')}
+              prefix={<SearchOutlined />}
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              allowClear
+              style={{ width: 220 }}
+            />
+            <Select
+              placeholder={t('empList.statusFilter')}
+              allowClear
+              style={{ width: 160 }}
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={([
+                { value: 'draft', label: t('empList.status.draft') },
+                { value: 'published', label: t('empList.status.published') },
+                { value: 'archived', label: t('empList.status.archived') },
+              ] as const)}
+            />
+          </div>
+        </div>
+
+        <div className="cx-card-body cx-card-body--table">
+          <Table
+            columns={columns}
+            dataSource={filtered}
+            rowKey="id"
+            loading={loading}
+            scroll={{ x: 980 }}
+            pagination={{ showSizeChanger: true, showTotal: (n) => t('empList.total', { count: n }) }}
+            locale={{
+              emptyText: showSkeleton
+                ? <PageSkeleton variant="table" />
+                : (loadError
+                  ? null
+                  : (searchText || statusFilter
+                    ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('empList.empty.noMatch')} />
+                    : (
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('empList.empty.none')}>
+                        <Button type="primary" onClick={() => setModalOpen(true)}>
+                          {t('empList.empty.createFirst')}
+                        </Button>
+                      </Empty>
+                    ))),
+            }}
+          />
+        </div>
+      </section>
+
+      <CreateEmployeeModal
+        open={modalOpen}
+        saving={saving}
+        onOk={handleCreate}
+        onCancel={() => setModalOpen(false)}
+      />
+    </div>
+  );
+}

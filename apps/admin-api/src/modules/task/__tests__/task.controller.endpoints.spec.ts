@@ -35,6 +35,9 @@ describe("TaskController — 主链路端点委托与审计（QA-02）", () => {
       getExecutions: jest.fn().mockResolvedValue({ items: [], total: 0 }),
       getAllExecutions: jest.fn().mockResolvedValue({ items: [], total: 0 }),
       getExecution: jest.fn().mockResolvedValue({ id: "exec-1" }),
+      // E-02（D-33）：三条日志读路径的主体判定入口（本 spec 只测委托，判定直通）。
+      assertCanReadExecutionLogs: jest.fn().mockResolvedValue(undefined),
+      assertCanReadExecutionLogsById: jest.fn().mockResolvedValue(undefined),
       getExecutionReport: jest.fn().mockResolvedValue({ execution: {} }),
       getExecutionLogs: jest
         .fn()

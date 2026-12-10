@@ -3198,6 +3198,47 @@ describe("ExecutorService (__tests__)", () => {
         warnSpy.mockRestore();
       }
     });
+
+    // R256-P2/D1-B（真栈 D2）：executorId=null 的存量行按 address 寻路时，
+    // 同址两行并存 => resolveExecutorTransport 返回 unresolved（fail-closed）。
+    // 旧实现 findOne 任取一行入 sibling 队列；修后绝不入队、也不 POST 快照地址。
+    it("R256-P2/D1-B: ambiguous address → unresolved, no enqueue and no push to snapshot address", async () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, "warn")
+        .mockImplementation(() => {});
+      executorRepo.find.mockResolvedValueOnce([
+        {
+          id: "row-a",
+          address: "10.0.0.9:8002",
+          dispatchMode: "pull",
+          protocolVersion: 3,
+        },
+        {
+          id: "row-b",
+          address: "10.0.0.9:8002",
+          dispatchMode: "pull",
+          protocolVersion: 3,
+        },
+      ]);
+      const enqueue = jest.fn().mockResolvedValue("cmd-1");
+      (service as unknown as { pullService: unknown }).pullService = {
+        enqueueCommand: enqueue,
+      };
+      mockedAxios.post.mockResolvedValue({ data: { ok: true } });
+      try {
+        await service.notifyExecutorKill("e1", "10.0.0.9:8002");
+        // 旧实现：findOne 任取一行 → enqueue 进 sibling 队列，本断言必红。
+        expect(enqueue).not.toHaveBeenCalled();
+        // 旧实现 unresolved 未拦截 → 继续 POST 快照地址，本断言必红。
+        expect(mockedAxios.post).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("executor-address-ambiguous"),
+        );
+      } finally {
+        (service as unknown as { pullService: unknown }).pullService = null;
+        warnSpy.mockRestore();
+      }
+    });
   });
 
   // SEC-SSRF-02 守卫语义：用真实实现，证明被守卫的地址确实会被拒绝、
@@ -11294,6 +11335,59 @@ describe("ExecutorService — ADR-017 阶段 3 指纹定位与冲突分叉", () 
 
     expect(transport.mode).toBe("push");
     expect(transport.executor).toBeNull();
+  });
+
+  // R256-P2/D1-B：address-only 分支不得 findOne 任取一行。同址多行一律
+  // fail-closed 为 unresolved（稳定原因码 executor-address-ambiguous），
+  // 单行 / 零行的既有语义逐字不变。
+  it("resolveExecutorTransport：只给 address 且同址多行 → unresolved/executor-address-ambiguous（不任取一行）", async () => {
+    const svc = await buildService();
+    const rowA = {
+      id: "row-a",
+      address: "10.0.0.9:8002",
+      dispatchMode: "pull",
+      protocolVersion: 3,
+    };
+    const rowB = { ...rowA, id: "row-b" };
+    executorRepo.find.mockResolvedValueOnce([rowA, rowB]);
+    // 旧实现任取的那一行（若仍走 findOne，会被当成可下发目标）。
+    executorRepo.findOne.mockResolvedValueOnce(rowA);
+
+    const transport = await svc.resolveExecutorTransport({
+      address: "10.0.0.9:8002",
+    });
+
+    // 旧实现返回 mode:"pull" + rowA，下面两断言必红。
+    expect(transport.mode).toBe("unresolved");
+    if (transport.mode === "unresolved") {
+      expect(transport.reason).toBe("executor-address-ambiguous");
+      expect(transport.executor).toBeNull();
+    }
+  });
+
+  it("deliverControlCommand：同址多行 → unresolved 直通（绝不入队、也不假装 push）", async () => {
+    const svc = await buildService();
+    const rowA = {
+      id: "row-a",
+      address: "10.0.0.9:8002",
+      dispatchMode: "pull",
+      protocolVersion: 3,
+    };
+    executorRepo.find.mockResolvedValueOnce([rowA, { ...rowA, id: "row-b" }]);
+    executorRepo.findOne.mockResolvedValueOnce(rowA);
+    const enqueueSpy = jest
+      .spyOn(svc, "enqueueExecutorCommand")
+      .mockResolvedValue("cmd-1");
+
+    const routed = await svc.deliverControlCommand({
+      address: "10.0.0.9:8002",
+      type: "kill-execution",
+      payload: { executionId: "e1" },
+    });
+
+    expect(routed.delivered).toBe("unresolved");
+    expect(routed.reason).toBe("executor-address-ambiguous");
+    expect(enqueueSpy).not.toHaveBeenCalled();
   });
 
   it("deliverControlCommand：悬空 executorId 直通 unresolved（绝不入队、也不假装 push）", async () => {
