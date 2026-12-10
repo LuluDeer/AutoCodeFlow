@@ -3014,6 +3014,19 @@
 - 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，400.2s）。
 - 边界：收藏不是授权；不做分组/排序拖拽/跨用户共享；仅 Chromium；D 不证明真实 LLM 会话。
 
+### Round 354 — 2026-12-10（员工授权申请撤销 v1：pending 可撤回）
+
+- 输入：R347 申请只有管理员批准/拒绝；契约 `docs/plan/employee-grant-cancel-v1.md`（lead 冻结，program M15）。
+- 编排：四切片并行 —— `cancel-backend`（迁移 224/cancel API/状态枚举）、`cancel-ui`（撤回按钮/审计标签）、`cancel-verify`（真 PG C1–C4 + 反假绿）、`cancel-browser`（真栈双视口）。写域互斥。
+- A：迁移 `1790000000224-AddEmployeeGrantRequestCancelled` 重建 status/decision CHECK（cancelled 同 rejected，down 转 rejected 保历史）；`POST /employee-desk/access-requests/:requestId/cancel`（JWT、reason≤200、id+user+status=pending 条件写、404/409、不建 grant、审计 cancel）；mine/admin enum/filter 加 cancelled；REST 328、api-i18n 2838、audit 122。
+- B：`cancelMyGrantRequest`；「我的申请」pending 撤回按钮+确认+reason，成功刷新/失败保态，cancelled 标签；审计标签；35 条相关单测。
+- C：`employee-grant-cancel-real-pg.e2e-spec.ts`（独立 schema `egcn_*`，迁移 209/210/211/215/217/222/224）C1–C4：真 DB/审计/无 grant/可重新申请、他人 404、非 pending 409、ADMIN 队列与 summary、401/404/400；反假绿 cancel 不写 DB / 条件写去 pending 均转红，逐字还原 `95237f5a…e855fc`。
+- D：`employee-grant-cancel-real-stack.spec.ts` + config（API 3121/web 5188，双视口）：申请→撤回→已撤回、ADMIN 不显示、可重新申请；2 passed/25s，6 截图+evidence，反假绿本地隐藏不调 API 转红，还原 2 passed。
+- 集成：契约 config 路径修正；管理抽屉 cancelled 标签补 2 处；C 快照回退 A 两行审计注释已恢复并重跑；response schema 364/380；R354 e2e 时区豁免；atlas 180；R354 claim `2d21d00e7`；D spec 908>900 已压缩。
+- 证据：L4 **2 passed/25s**；L3 **4/4/2.814s**（final 3.242s）；L2 后端 3 套件 56/56、前端 35/35；全量 admin-api **772 suites/11936 passed/16 skipped/419.145s**、admin-web **551 files/4512 passed/1 skipped/142.88s**（均 exit 0）。
+- 守卫链：`test:guards:chain` **146/146 全绿**（lead 独立跑，399.6s）。
+- 边界：只撤本人 pending；已批准/拒绝/撤销 409；管理员撤回已批准走既有 revoke/offboard；down cancelled→rejected；仅 Chromium。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

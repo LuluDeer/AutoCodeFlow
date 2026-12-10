@@ -13,6 +13,36 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 354 轮 · 员工授权申请撤销 v1：pending 可撤回）
+
+**一句话：R347 申请只有管理员批准/拒绝两个出口；本轮让申请人撤回自己的 pending 申请（`cancelled`），不生成 grant、释放 pending 唯一槽、可立即重新申请，ADMIN 队列不再出现，审计留痕。**
+
+- **契约**：[employee-grant-cancel-v1.md](plan/employee-grant-cancel-v1.md)（lead 冻结）；program M15。
+- **切片 A（后端）**：迁移 `1790000000224-AddEmployeeGrantRequestCancelled` 重建 status/decision CHECK（`pending|approved|rejected|cancelled`；cancelled 同 rejected 形状，down 先转 rejected 再恢复旧约束）；`POST /employee-desk/access-requests/:requestId/cancel`（JWT，body `{reason? ≤200}`；id+user_id+status=pending 条件写；不存在/他人 404、非 pending 409；不建 grant；审计 `employee.grant.request.cancel`）；mine/admin status enum/filter 加 cancelled，summary 仍只计 pending；REST 328、api-i18n 2838、audit 122。
+- **切片 B（前端）**：`cancelMyGrantRequest`；「我的申请」pending 行撤回按钮 + 确认 + reason ≤200 + 成功刷新/失败保态；cancelled 标签；审计标签；员工目录 23 条测试 + 审计 12 条；管理抽屉补 cancelled 标签（lead 集成补 2 处）。
+- **切片 C（真 PG）**：`employee-grant-cancel-real-pg.e2e-spec.ts`（独立 schema `egcn_*`，迁移 209/210/211/215/217/222/224）C1–C4：cancel 真 DB/审计/无 grant/可重新申请；他人 404、approved/rejected/cancelled 409 零副作用；ADMIN pending/summary 不含 cancelled、`?status=cancelled` 可查；401/404/400。反假绿 cancel 不写 DB / 条件写去掉 pending 均转红，逐字还原 `95237f5a…e855fc`。
+- **切片 D（真栈）**：`employee-grant-cancel-real-stack.spec.ts` + config（API 3121 / web 5188，双视口）：A 真 UI 申请→撤回→「已撤回」toast；ADMIN pending 不显示；同员工可重新申请；2 passed/25s，6 截图 + evidence ×2；反假绿本地隐藏不调 API 转红，还原 2 passed。
+
+- **集成期 lead 收口**
+  1. 契约 D config 裸路径修正；`EmployeeGrantRequestsDrawer` 的 status/颜色 map 补 cancelled（否则 tsc 红），`employeeList.{zh,en}` 补 `status.cancelled`。
+  2. A 首轮生成链后，C 反假绿快照回退了 A 补的 2 行审计注释；A 按 diff 恢复，C 从新 sha `95237f5a…` 重新快照整链重跑 4/4。
+  3. response schema 363→364（364/380）、openapi-en-map +2、R354 e2e 时区豁免、atlas 迁移 180；`PLAN-CLAIMS` R354 回填 `2d21d00e7`。
+  4. D spec 首版 908>900，D 压缩后 size green。
+
+- **分层证据**
+  - **第 4 级（真栈，本轮最高）**：Playwright **2 passed / 25s**（desktop + narrow）；6 截图、evidence ×2、`pageErrors=[]`；反假绿 PASS。
+  - **第 3 级（真 PG）**：**4/4 passed / 2.814s**（final 3.242s）；真状态/审计/无 grant/队列过滤；反假绿两条转红并逐字还原 `95237f5a…e855fc`。
+  - **第 2 级**：后端 3 套件 **56/56**（相邻 37/37）；前端目录 23 + 审计 12 = **35/35**。
+  - **全量回归（lead 独立跑，exit 0）**：admin-api **772 suites / 11936 passed / 16 skipped / 419.145s**；admin-web **551 files / 4512 passed / 1 skipped / 142.88s**。
+  - **门禁**：`check:error-i18n` 465、`check:api-i18n` 2838、`check:api-reference` 328、`check:audit-doc` 122/21、`check:interface-maps` 99/124、`check:size-caps`、`check:response-schema` 364/380、`check:api-error-format` 465/465、`check:web-type-drift` 446、`check:web-type-field-drift`、`lint:i18n` 4687、`check:source-text-contracts`、`check:mutation-residue`、`check:atlas-counts`、`check:docs`、`check:precommit` 4/4 全绿。
+  - **守卫链**：`test:guards:chain` **146/146 全绿**（lead 独立跑，399.6s；R353 的 146/146 保持）。
+
+- **边界**：撤销只对本人 pending；已批准/拒绝/撤销 409；ADMIN 撤回已批准授权走既有 revoke/offboard；down 把 cancelled 转 rejected（数据保真）；仅 Chromium；D 不证明真实 LLM 会话。
+
+- **Git**：功能提交 `2d21d00e7 feat(employee): R354 授权申请撤销`；本交接与 PLAN-CLAIMS 所在 docs 提交紧随其后。未 push；用户工作区 `AGENTS.md` / `Makefile` 未 stage。
+
+---
+
 ## 本次交接（2026-12-10 第 353 轮 · 员工收藏与置顶 v1：个人常用员工一键置顶）
 
 **一句话：员工目录超过一页后，业务用户每天要用的员工容易被排序淹没。本轮补服务端持久化的员工收藏：目录/工位星标、工位收藏优先排序；收藏是个人偏好，不改变 grant/申请/可见性。**
