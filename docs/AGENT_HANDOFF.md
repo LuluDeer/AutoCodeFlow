@@ -13,6 +13,32 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 340 轮 · 员工工位 v3：审批闭环推到真栈 UI + 可用性尾巴 + 使用情况导出）
+
+**一句话：v2 把 ask→批准→重放做到真 PG（第 3 级），但浏览器里批准那一步是 API 直批、旅程不敢硬断言；管理面使用情况也没有时间窗和导出。本轮在不引入真实大模型的前提下，用自建 OpenAI 兼容 mock provider 把审批闭环推到**第 4 级真栈浏览器**（管理员在审批页真点「批 准」→ 二次确认 → 审批单 consumed → 重放恰好一次），并收掉窄屏 rail 只能开不能关、员工历史会话无接线、三个员工错误码漏文案这三条 v1 起的尾巴，给使用情况补上时间窗 + CSV 导出 + 导出审计。零新表、零迁移、零新依赖。**
+
+- **契约**：`docs/plan/employee-desk-v3.md` 冻结（§2.1 A mock LLM + 真栈装配 + 旅程硬断言、§2.2 B rail/历史/错误码、§2.3 C 时间窗/CSV/审计、§3 三切片文件边界、§4 验证矩阵与反假绿、§5 非目标、§6 五段汇报格式）；`docs/plan/digital-employee-program.md` 加 M3 入口。契约里写明 loopback 恒拒事实：`safe-http.util.ts` 对 `127.0.0.1`/`localhost` 在任何开关下都拒（ADR-029/ADR-032），`AI_ALLOW_PRIVATE_NETWORK=true` 只解锁 private-lan ⇒ mock 必须绑私网 IPv4。
+- **切片 A（P0 审批闭环 → 第 4 级）**
+  - `scripts/mock-llm-server.mjs`：零依赖 Node `http` OpenAI 兼容端点（`/v1/chat/completions`、`/hook` 204、`/__stats`、`/__reset`），按 `messages` 是否含 `role:"tool"` 判「先发 tool_call」还是「收 tool 结果后出最终答复」，SSE + 非流式双形态，绑 `os.networkInterfaces()` 里的私网 IPv4。
+  - `scripts/demo-employee-desk-approval-seed.mjs`：幂等造全局 ask 员工（能力集 `notify.send`(ask) + 只读 `report.daily`）、deny 员工（只读，`notify.send` 落 `NOT_IN_EMPLOYEE`）、业务用户 + active 授权、mock provider/路由/webhook 渠道；`--clean` 反序回滚。**restore 硬化**：新增 `isContaminatedBaseline()`——快照若已指向 `mock-llm` 或 `*/hook`，不认该快照，改写空路由（跟随全局 `AI_PROVIDER`）+ 清空 webhook url 并关渠道，`restoredWarnings` 留痕（治「快照本身被上一轮污染 ⇒ 回写把 mock 固化下来」这类静默坏死）。
+  - `apps/admin-web/e2e/employee-desk-approval-real-stack.spec.ts` + `apps/admin-web/scripts/playwright.employee-desk-approval.config.ts`：真 Chromium + 真 `dist/main`(3105) + 真 PG `autoflow` + 真 Redis，desktop 1440×900 / narrow 390×844 双视口；行级断言 pending 单 / `awaiting_approval` / `notifySends 0→1` / `consumed` / 台账 `ok` / 审计 `approval_id` 桥接 / deny `rejected` + `approval_id NULL`。
+  - **本轮把批准动作从 API 直批改成真 UI 点击**：新开管理员 `browser.newContext()` → 登录 → 打开 `/agent-sessions?session=<id>&tab=approvals&approvalKey=<key>` → 命中该 `approvalKey` 行 → 把抽屉内审批表横向滚到最右（`scroll.x=1250` vs 抽屉约 920，操作列在可视区外）→ 点行内按钮 → 点二次确认「批准并执行」。两处坑记进 spec 注释：① antd 给两字中文按钮自动插空格，「批准」的可访问名是 `批 准`，正则必须 `/批\s*准/`（旧写法 `/批准/` 恒不命中）；② antd 关闭后的 Modal 留在 DOM，`.ant-modal-footer .ant-btn-primary` 的 `.first()` 会命中不可见的旧弹窗而恒等超时，须按可访问名 + `.last()`。另有硬断言 `expect(uiGranted).toBe(true)`，API 回落路径不可能通过。
+- **切片 B（可用性尾巴）**：`WorkbenchShell` rail 改真 toggle（`railOpen ? onCloseRail() : onOpenRail()`，`aria-expanded` 保留）；`useEmployeeDesk` 补历史三态（loading/ready/empty/error + 竞态序号 + 重试）；`translateByErrorCode` 按码取文案（`EMPLOYEE_NOT_PUBLISHED`/`EMPLOYEE_GRANT_MISSING`/`EMPLOYEE_NO_EFFECTIVE_CAPABILITY`）回落 `failureMessage`，测试断言不泄露原始码；新增 `workbench-shell-rail-toggle.test.tsx`、`workbench-employee-history.test.tsx` 并扩 `workbench-employee-desk.test.tsx`。
+- **切片 C（时间窗 + CSV + 审计）**：`employee-usage-window.util.ts`（字面日期按 UTC 落当天首尾、缺省近 30 天、单边补齐、`from>to`/跨度 >366 天 ⇒ 400 `VALIDATION_FAILED`）；`employee-usage-export.csv.ts`（8 列中文表头、公式注入转义、BOM、`truncated at <limit> rows` 有痕）；`GET /api/employees/:id/usage/export`（ADMIN、`Content-Disposition` 日期化文件名、`X-Result-Truncated`/`X-Result-Limit`/`X-Audit-Recorded`、`recordExportAudit` 写 `employee.usage.export`）；`/usage` 加窗口谓词；前端面板加 RangePicker + 「近 30 天」+ 导出按钮 + 截断 warning。反假绿两条（截断头恒 0、绕过 escape）均证红后还原。
+- **集成期我收口的东西**
+  1. **撤掉 C 的「冻结换绿」**：C 把 `EmployeeUsageParams`/`EmployeeUsageExportResult` 登记进两份 web-type-drift 基线；我把两个前端类型内联回 `api/employees.ts`、`git checkout --` 还原基线文件，`check:web-type-drift`（手写 187 = 152 + 豁免 35）与 `check:web-type-field-drift` 转绿。
+  2. **审计动作登记**：`docs/atlas/01-apps/admin-api/modules/audit.md` 补 `employee.session.start`、`employee.usage.export`，头部计数 105→107。
+  3. **REST 地图**：`docs/atlas/05-interfaces/rest-api.md` 补 `/employees/:id/usage`、`/employees/:id/usage/export` + 新增「员工工位（employee-desk）」一节 3 条路由（48 controller / 39 前缀）；顺带修掉该节指向 `../plan/...` 的死链（应为 `../../plan/...`，改指 v3 契约 + v2 旅程）。
+  4. **审计页标签**：`pages/audit/index.tsx` 加 `employee.usage.export` 映射 + zh/en 词条（109 键）；因此本文件非注释行 588→589，按既有先例重签 `scripts/source-size-baseline.json` 的 `maxLines`/`ceiling.nonCommentLines` 并写清回滚值。
+  5. **C 留的 2 条 i18n 孤儿**（`empDetail.usage.filterFrom/filterTo`）在 RangePicker 上接成 placeholder，`lint:i18n` 转绿。
+  6. **既有守卫漂移**（HEAD 即红，非本轮引入）：`check:admin-web-e2e-wired` 里两个真栈 spec 未登记 ⇒ 补 `CI-SKIP:` 头注（本机真 PG/Redis/Chromium + 私网 mock，CI 无此基建）；`check:atlas-counts` 的 admin-api spec 数 682→738（`--update`）、selftest 45→46 并把 M2 遗留未登记的 `demo-employee-desk-seed.selftest.mjs` 补进「其余工具自检」表、迁移自述 173→176 且补 218/219/220 三行说明。
+- **分层证据（按 AGENTS.md §4.4）**
+  - **第 4 级（真栈浏览器，本轮最高）**：`2 passed / 20.2s`（desktop + narrow），`uiGranted:true`、`gaps:[]`、`notifySends=1`；8 张截图 + 2 份 evidence JSON + `mutation-evidence.json` + `pristine-sha256.txt` 在 `artifacts/verification/employee-desk-v3-approval/`。反假绿：mock 第一段不出 `tool_call` ⇒ 转红在 `approval pending + ledger awaiting_approval`，还原后 `cmp` 字节一致（SHA256 `33d0d27e…`）复跑 2 passed。
+  - **第 2 级（单测/前端）**：全量 **admin-api `jest` 760 suites / 11758 passed / 16 skipped / 0 failed**（`NODE_OPTIONS="--experimental-vm-modules --max-old-space-size=10240"`）；**admin-web `vitest run` 543 files / 4384 passed / 1 skipped / 0 failed / 112s**。
+  - **第 4 级的历史缺口已关闭**：v2 时代「审批段是条件断言、`uiGranted:false`」不再成立；本地 dev 库的 mock 路由/webhook 残留已用 `--clean` 清掉（`ai.routes.agent.provider` 空、webhook `enabled=false`/`url=""`、mock provider 与密钥行 0 行、演示用户已删）。
+  - **守卫链**：`check:docs`、`check:audit-doc`、`check:interface-maps`、`check:api-reference`、`check:api-i18n`、`check:web-type-drift`、`check:web-type-field-drift`、`check:error-i18n`、`lint:i18n`、`check:size-caps`、`check:mutation-residue`、`check:admin-web-e2e-wired`、`check:typecheck-covers-specs`、`check:atlas-counts`、`check:guards-wired` 全 0；`tsc -b` + 改动文件 `eslint` 全 0。
+- **边界（不写成已验收）**：仅 Chromium；webhook 接收端是本地 mock，真实第三方渠道（企微/飞书/邮件）投递未验；本切片只走 `notify.send` 一条非只读工具，未证明终端执行产物；seed 每次运行留一对 archived 员工（产品无硬删端点）；`--clean` 在**干净库**才回写原路由，污染库走空路由。使用情况仍未做配额/分页游标/多个导出格式。
+
 ## 本次交接（2026-12-10 第 339 轮 · 员工工位 v2 受控做事 + 使用情况可见）
 
 **一句话：v1 的业务用户已经能在工位里开会话，但员工只能读、管理员看不到“谁在用、用了多少、被拦了多少”；本轮把「唯一一个受控外发动作」打开（`notify.send` 走 user 主体求值：allow/ask/deny，ask 走真审批单 + 批准后重放），并给管理面加了员工使用情况读面（会话数 / 使用人数 / 决策分布 / 最近会话），配套可重复的演示种子与真栈浏览器旅程。零新表、零迁移、零新依赖。**

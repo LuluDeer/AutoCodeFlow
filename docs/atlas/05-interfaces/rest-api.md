@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-09 · 对应代码: apps/admin-api/src/modules/*（**46** 个 controller 文件，**38** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-10 · 对应代码: apps/admin-api/src/modules/*（**48** 个 controller 文件，**39** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 346 个操作 / 296 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -90,6 +90,18 @@
 | POST | `/employees/:id/versions/:vid/publish` | JWT+ADMIN | 发布版本（旧 published 置 deprecated；active grant 能力未被新版本覆盖时 409 `EMPLOYEE_GRANT_PUBLISH_BLOCKED`） |
 | GET/POST | `/employees/:id/grants` | JWT+ADMIN | 员工授权列表 / 创建授权（DB 触发器校验收窄子集，越岗 400 `EMPLOYEE_GRANT_INVALID`） |
 | POST | `/employees/:id/grants/:grantId/revoke` | JWT+ADMIN | 撤销授权（条件写，仅 active 可撤销；重复撤销 409） |
+| GET | `/employees/:id/usage` | JWT+ADMIN | 员工使用情况（会话数 / 使用人数 / allow·ask·deny 决策分布 / 最近会话；`from`/`to` 窗口默认近 30 天、上限 366 天，越界 400 `VALIDATION_FAILED`；`limit` 默认 20 上限 50） |
+| GET | `/employees/:id/usage/export` | JWT+ADMIN | 使用情况 CSV 导出（窗口同上，`limit` 上限 10 000；截断走 `X-Result-Truncated`/`X-Result-Limit`；写审计 `employee.usage.export`） |
+
+## 员工工位（employee-desk，[employee-desk 契约](../../plan/employee-desk-v3.md)｜[v2 演示旅程](../../plan/employee-desk-v2.md)）
+
+业务用户以员工身份开会话的入口（与 ADMIN 面 `/employees` 分开前缀，避免 `:id` 吞路径）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employee-desk` | JWT | 我的可用员工（published 员工 + published 版本 + active 授权 + `E∩G` 非空；`lastActiveAt DESC NULLS LAST`；默认 50 上限 100） |
+| POST | `/employee-desk/:employeeId/sessions` | JWT | 以员工身份开会话（11 步闸门：发布/版本/授权/能力交集；失败按 `EMPLOYEE_NOT_PUBLISHED` 409、`EMPLOYEE_GRANT_MISSING` 403、`EMPLOYEE_NO_EFFECTIVE_CAPABILITY` 403 等码返回） |
+| GET | `/employee-desk/:employeeId/sessions` | JWT | 我的该员工历史会话（不要求当前仍有 grant；默认 20 上限 100） |
 
 ## Nodes（设备 / 工位节点，[node 模块](../01-apps/admin-api/modules/node.md)）
 

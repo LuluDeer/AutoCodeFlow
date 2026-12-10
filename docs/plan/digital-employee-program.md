@@ -403,6 +403,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > [employee-desk-v2.md](employee-desk-v2.md)——只放开 `notify.send` 一个非只读工具并接用户主体
 > 求值门禁（allow/ask/deny，ask 走真审批），管理面新增员工使用情况（会话数 / 使用人数 /
 > 决策分布 / 最近会话）。
+>
+> **M3（2026-12-10）**：第三个切片「审批闭环上 L4 + 可用性收尾」契约见
+> [employee-desk-v3.md](employee-desk-v3.md)——用本地 OpenAI 兼容 mock provider 在真栈把
+> ask → 批准 → 重放 → 恰好一次发送走到浏览器级，并收窄屏抽屉开关、员工历史接线、
+> 错误码文案，给使用情况补时间窗与 CSV 导出。
 
 **范围**
 
