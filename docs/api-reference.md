@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 358 个操作，覆盖 307 个路径。
+共 359 个操作，覆盖 308 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1617,6 +1617,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/employees/{id}/archive` | 归档员工 |
 | GET | `/employees/{id}/grants` | 某员工的授权列表（新建在前） |
 | POST | `/employees/{id}/grants` | 创建员工授权（收窄校验由 DB 触发器执行） |
+| PATCH | `/employees/{id}/grants/{grantId}/quota` | 调整已发授权配额（省略不变 / null 清规则） |
 | POST | `/employees/{id}/grants/{grantId}/revoke` | 撤销员工授权（条件写，仅 active 可撤销） |
 | GET | `/employees/{id}/memories` | 当前用户在某员工下的私人记忆（可选 q 搜索、page/pageSize） |
 | POST | `/employees/{id}/memories` | 写一条仅当前用户可见的私人记忆 |

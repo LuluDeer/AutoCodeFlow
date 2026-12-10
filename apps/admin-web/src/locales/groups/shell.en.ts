@@ -289,6 +289,11 @@ export default {
   'workbench.approval.status.expired': 'Expired',
   'workbench.approval.status.granted': 'Approved',
   'workbench.approval.status.pending': 'Pending',
+  // v2: quota errors are translated from utils/error.ts (shell static graph), so these keys must live in shell.
+  'workbench.employees.quota.dailyRuns': "Today's run limit is reached. Please try later or contact your administrator.",
+  'workbench.employees.quota.monthlyRuns': 'The 30-day run limit is reached. Please try later or contact your administrator.',
+  'workbench.employees.quota.maxActive': 'The concurrent session limit is reached. Close an existing session or contact your administrator.',
+  'workbench.employees.quota.generic': 'The run limit is reached. Please try later or contact your administrator.',
   'workbench.session.status.cancelled': 'Cancelled',
   'workbench.session.status.failed': 'Failed',
   'workbench.session.status.pending': 'Pending',

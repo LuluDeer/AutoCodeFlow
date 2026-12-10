@@ -1,4 +1,12 @@
-import { Controller, Get, Post, Body, Param, UseGuards } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  Patch,
+  Post,
+  Body,
+  Param,
+  UseGuards,
+} from "@nestjs/common";
 import {
   ApiTags,
   ApiBearerAuth,
@@ -18,12 +26,13 @@ import {
   CreateEmployeeGrantDto,
   EmployeeGrantResponseDto,
   toEmployeeGrantDto,
+  UpdateEmployeeGrantQuotaDto,
 } from "./dto/employee-grant.dto";
 
 /**
  * 切片 2（R283-A）：数字员工授权管理面。路由前缀 /api/employees（全局前缀 `api`）。
  *
- * 鉴权口径：类级 `JwtAuthGuard` + 三个端点全部 `@Roles(UserRole.ADMIN)`——授权
+ * 鉴权口径：类级 `JwtAuthGuard` + 四个端点全部 `@Roles(UserRole.ADMIN)`——授权
  * 涉及「谁能代表员工做事」，属管理员写面；读列表也仅 ADMIN（与员工管理写面一致）。
  */
 @ApiTags("Employee")
@@ -54,6 +63,21 @@ export class EmployeeGrantController {
     @CurrentUser() user: AuthUser,
   ): Promise<EmployeeGrantResponseDto> {
     return toEmployeeGrantDto(await this.grantService.create(id, dto, user));
+  }
+
+  @Patch(":id/grants/:grantId/quota")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "调整已发授权配额（省略不变 / null 清规则）" })
+  @ApiOkResponse({ type: EmployeeGrantResponseDto })
+  async updateQuota(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Param("grantId", ParseUuidShapePipe) grantId: string,
+    @Body() dto: UpdateEmployeeGrantQuotaDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<EmployeeGrantResponseDto> {
+    return toEmployeeGrantDto(
+      await this.grantService.updateQuota(id, grantId, dto, user),
+    );
   }
 
   @Post(":id/grants/:grantId/revoke")

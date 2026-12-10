@@ -15,6 +15,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent, within, act } from '@testing-library/react';
 import EmployeeGrantsPanel from '../pages/employee-detail/EmployeeGrantsPanel';
+import { EmployeeGrantQuotaModal } from '../pages/employee-detail/EmployeeGrantCreateModal';
 import { employeesApi, type EmployeeGrant } from '../api/employees';
 import type { Capability } from '../api/capabilities';
 import { Modal as confirmModal } from '../utils/modal';
@@ -26,6 +27,7 @@ vi.mock('../api/employees', () => ({
     listGrants: vi.fn(),
     createGrant: vi.fn(),
     revokeGrant: vi.fn(),
+    updateEmployeeGrantQuota: vi.fn(),
   },
 }));
 
@@ -134,10 +136,21 @@ async function openCreateModal(): Promise<HTMLElement> {
   return modal as HTMLElement;
 }
 
+/** 打开 active 行的「调整配额」弹窗。 */
+async function openQuotaModal(): Promise<HTMLElement> {
+  const buttons = await screen.findAllByRole('button', { name: /调\s*整\s*配\s*额/ });
+  fireEvent.click(buttons[0]);
+  const title = await screen.findByText('调整授权配额');
+  const modal = title.closest('.ant-modal');
+  if (!modal) throw new Error('quota modal not found');
+  return modal as HTMLElement;
+}
+
 beforeEach(() => {
   vi.mocked(employeesApi.listGrants).mockReset().mockResolvedValue([]);
   vi.mocked(employeesApi.createGrant).mockReset();
   vi.mocked(employeesApi.revokeGrant).mockReset();
+  vi.mocked(employeesApi.updateEmployeeGrantQuota).mockReset();
 });
 
 afterEach(() => {
@@ -323,6 +336,108 @@ describe('创建授权', () => {
     expect(String(errorSpy.mock.calls[0][0])).toContain('越岗');
     // 失败时 Modal 保持打开，用户可修正后重试。
     expect(screen.getByText('新建员工授权')).toBeTruthy();
+  });
+});
+
+describe('调整配额', () => {
+  const QUOTA_GRANT = grantFixture({
+    id: 'grant-quota-active',
+    userId: 42,
+    status: 'active',
+    quota: { dailyRuns: 1, monthlyRuns: 30, maxActive: 3 },
+  });
+
+  it('打开后字段预填当前 quota：dailyRuns=1 落到输入框（B-2 真栈 D4 回归）', async () => {
+    // 直接挂载调整弹窗，隔离面板；覆盖 destroyOnHidden + preserve={false} 下
+    // afterOpenChange / initialValues / effect 三条写入路径的预填结果。
+    render(
+      <EmployeeGrantQuotaModal
+        open
+        updating={false}
+        grant={grantFixture({
+          id: 'grant-prefill',
+          userId: 42,
+          status: 'active',
+          quota: { dailyRuns: 1 },
+        })}
+        onOk={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    const daily = (await screen.findByLabelText('每日会话上限')) as HTMLInputElement;
+    expect(daily.value).toBe('1');
+    expect(((await screen.findByLabelText('30 天会话上限')) as HTMLInputElement).value).toBe('');
+  });
+
+  it('仅 active 行出现「调整配额」入口，撤销行不出现', async () => {
+    vi.mocked(employeesApi.listGrants).mockResolvedValue([QUOTA_GRANT, REVOKED_GRANT]);
+    renderPanel();
+    await screen.findByText('42');
+
+    const buttons = screen.getAllByRole('button').filter((b) => /调\s*整\s*配\s*额/.test(b.textContent ?? ''));
+    expect(buttons).toHaveLength(1);
+  });
+
+  it('预填当前配额；提交三键（空输入 null 清规则）→ PATCH → 成功后重拉列表', async () => {
+    const updated = { ...QUOTA_GRANT, quota: { dailyRuns: 2 } };
+    vi.mocked(employeesApi.listGrants)
+      .mockResolvedValueOnce([QUOTA_GRANT])
+      .mockResolvedValueOnce([updated]);
+    vi.mocked(employeesApi.updateEmployeeGrantQuota).mockResolvedValue(updated);
+    const successSpy = vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+
+    renderPanel();
+    const modal = await openQuotaModal();
+    expect((within(modal).getByLabelText('每日会话上限') as HTMLInputElement).value).toBe('1');
+    expect((within(modal).getByLabelText('30 天会话上限') as HTMLInputElement).value).toBe('30');
+    expect((within(modal).getByLabelText('并发会话上限') as HTMLInputElement).value).toBe('3');
+
+    fireEvent.change(within(modal).getByLabelText('每日会话上限'), { target: { value: '2' } });
+    // 清空另两条规则 → 提交 null（后端清规则），不是省略、也不是原值。
+    fireEvent.change(within(modal).getByLabelText('30 天会话上限'), { target: { value: '' } });
+    fireEvent.change(within(modal).getByLabelText('并发会话上限'), { target: { value: '' } });
+    fireEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => expect(employeesApi.updateEmployeeGrantQuota).toHaveBeenCalledTimes(1));
+    expect(employeesApi.updateEmployeeGrantQuota).toHaveBeenCalledWith('emp-1', 'grant-quota-active', {
+      dailyRuns: 2,
+      monthlyRuns: null,
+      maxActive: null,
+    });
+    // 成功后必须 fetchGrants()：列表回到第二份假数据，配额摘要随之更新。
+    await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('每日 2')).toBeTruthy();
+    expect(successSpy).toHaveBeenCalledWith('配额已更新');
+    // 弹窗关闭走 antd CSSMotion，jsdom 下节点可能延迟卸载；用成功提示 + 列表刷新证明流程闭环。
+  });
+
+  it('dailyRuns > monthlyRuns 时共用校验拦截，不发 PATCH', async () => {
+    vi.mocked(employeesApi.listGrants).mockResolvedValue([QUOTA_GRANT]);
+    renderPanel();
+    const modal = await openQuotaModal();
+
+    fireEvent.change(within(modal).getByLabelText('每日会话上限'), { target: { value: '40' } });
+    fireEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
+
+    expect(await within(modal).findByText('每日上限不能大于 30 天上限')).toBeTruthy();
+    expect(employeesApi.updateEmployeeGrantQuota).not.toHaveBeenCalled();
+  });
+
+  it('PATCH 失败不吞错：toast 提示且弹窗保持打开', async () => {
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+    vi.mocked(employeesApi.listGrants).mockResolvedValue([QUOTA_GRANT]);
+    vi.mocked(employeesApi.updateEmployeeGrantQuota).mockRejectedValue(
+      { errorCode: 'VALIDATION_FAILED', message: 'dailyRuns 必须 <= monthlyRuns' } as never,
+    );
+
+    renderPanel();
+    const modal = await openQuotaModal();
+    fireEvent.click(within(modal).getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledTimes(1));
+    expect(employeesApi.listGrants).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('调整授权配额')).toBeTruthy();
   });
 });
 

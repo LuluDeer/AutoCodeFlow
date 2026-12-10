@@ -254,6 +254,31 @@ describe('工作台「我的员工」入口', () => {
     expect(screen.queryByTestId('workbench-employee-chip')).toBeNull();
   });
 
+  it('开会话成功后重拉 desk 列表，剩余次数即时从 5 变 0', async () => {
+    const deskPage = (remaining: number | null) => ({
+      data: [{ ...EMPLOYEE, remainingDailyRuns: remaining }],
+      total: 1,
+      page: 1,
+      pageSize: 50,
+    });
+    vi.mocked(fetchEmployeeDesk)
+      .mockReset()
+      .mockResolvedValueOnce(deskPage(5) as never)
+      .mockResolvedValueOnce(deskPage(0) as never);
+
+    await renderPage();
+    expect((await screen.findByTestId('workbench-employee-remaining')).textContent).toBe('今日剩余 5 次');
+
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+    await screen.findByTestId('workbench-employee-chip');
+    await submitPrompt('开一次会话');
+
+    await waitFor(() => expect(fetchEmployeeDesk).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.getByTestId('workbench-employee-remaining').textContent).toBe('今日剩余 0 次'),
+    );
+  });
+
   it('× 退出草稿态回到通用路径，通用提交仍走 chat-sessions', async () => {
     await renderPage();
     fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
@@ -339,5 +364,40 @@ describe('员工错误码 → 业务文案', () => {
       expect(alert.textContent ?? '').not.toContain(code);
     });
     expect(startEmployeeSession).toHaveBeenCalledWith('emp-1', { prompt: '触发闸门失败' });
+  });
+
+  it('EMPLOYEE_QUOTA_EXCEEDED 只显示业务文案：不含员工 UUID / 英文规则码 / 后端原文', async () => {
+    const UUID = '22222222-2222-4222-8222-222222222222';
+    vi.mocked(startEmployeeSession).mockReset().mockRejectedValue({
+      errorCode: 'EMPLOYEE_QUOTA_EXCEEDED',
+      params: {
+        employeeId: UUID,
+        layer: 'grant',
+        rule: 'dailyRuns',
+        used: 1,
+        limit: 1,
+        resetsAt: null,
+      },
+      // 后端兜底 message 里带 UUID 与原码：UI 绝不能透传它。
+      message: `员工 ${UUID} 的配额已用尽（dailyRuns：1/1）`,
+    } as never);
+
+    await renderPage();
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+    await screen.findByTestId('workbench-employee-chip');
+    await submitPrompt('触发配额闸门');
+
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert.textContent).toContain('今日次数已用完');
+      const text = alert.textContent ?? '';
+      expect(text).not.toContain(UUID);
+      expect(text).not.toContain('EMPLOYEE_QUOTA_EXCEEDED');
+      for (const raw of ['dailyRuns', 'monthlyRuns', 'maxActive']) expect(text).not.toContain(raw);
+      // 后端原文（含 UUID）未被透传。
+      expect(text).not.toContain('配额已用尽');
+    });
+    // 失败分支不重拉 desk：只有成功才刷新剩余次数。
+    expect(fetchEmployeeDesk).toHaveBeenCalledTimes(1);
   });
 });

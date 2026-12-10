@@ -17743,6 +17743,35 @@
         },
         "type": "object"
       },
+      "UpdateEmployeeGrantQuotaDto": {
+        "properties": {
+          "dailyRuns": {
+            "description": "UTC 自然日会话上限；null 清除该规则，省略保持原值",
+            "maximum": 10000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "UTC daily session cap; null clears the rule, omitting keeps the current value"
+          },
+          "maxActive": {
+            "description": "当前非终态会话数上限；null 清除该规则，省略保持原值",
+            "maximum": 1000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Cap on currently non-terminal sessions; null clears the rule, omitting keeps the current value"
+          },
+          "monthlyRuns": {
+            "description": "滚动 30 天会话上限；null 清除该规则，省略保持原值",
+            "maximum": 100000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Rolling 30-day session cap; null clears the rule, omitting keeps the current value"
+          }
+        },
+        "type": "object"
+      },
       "UpdateEmployeeVersionDto": {
         "properties": {
           "approvalPolicy": {
@@ -26588,6 +26617,63 @@
         ],
         "x-i18n-en": {
           "summary": "Create an employee grant (narrowing validation is enforced by a DB trigger)"
+        }
+      }
+    },
+    "/employees/{id}/grants/{grantId}/quota": {
+      "patch": {
+        "operationId": "EmployeeGrantController_updateQuota",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "grantId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEmployeeGrantQuotaDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeGrantResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "调整已发授权配额（省略不变 / null 清规则）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Adjust an existing grant's quota (omitted = unchanged / null = clear rule)"
         }
       }
     },

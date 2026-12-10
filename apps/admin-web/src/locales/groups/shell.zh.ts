@@ -290,6 +290,11 @@ export default {
   'workbench.approval.status.expired': '已过期',
   'workbench.approval.status.granted': '已批准',
   'workbench.approval.status.pending': '待审批',
+  // v2：配额越界文案经 utils/error.ts（shell 静态图）解析，必须在 shell 单元，否则首帧闪 raw key。
+  'workbench.employees.quota.dailyRuns': '今日次数已用完，请稍后或联系管理员',
+  'workbench.employees.quota.monthlyRuns': '30 天次数已用完，请稍后或联系管理员',
+  'workbench.employees.quota.maxActive': '同时进行数已达上限，请结束已有会话或联系管理员',
+  'workbench.employees.quota.generic': '操作次数已达上限，请稍后或联系管理员',
   'workbench.session.status.cancelled': '已取消',
   'workbench.session.status.failed': '失败',
   'workbench.session.status.pending': '等待开始',

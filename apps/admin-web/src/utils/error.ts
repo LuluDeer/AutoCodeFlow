@@ -144,6 +144,11 @@ export function translateByErrorCode(data: {
 } | null | undefined): string | null {
   const code = data?.errorCode;
   if (typeof code !== 'string' || !code) return null;
+  // v2 §2.2 B-3：配额越界的 err.* 词条带 employeeId / rule 原值，而 api/client.ts
+  // 的全局 429 toast 也走本函数。这里同样收口到业务化文案，避免「页面文案干净、
+  // 但 toast 仍泄露 UUID 与英文规则码」。translateEmployeeQuotaError 对本码不再
+  // 回调本函数，故无递归。
+  if (code === 'EMPLOYEE_QUOTA_EXCEEDED') return translateEmployeeQuotaError(data);
   const key = `err.${code}`;
   // 用 `i18n.exists` 而非 try/catch：i18next 在缺失 key 时**不抛错**，它会把 key
   // 原样返回——直接 `t(key)` 会把 `err.EXECUTOR_NOT_FOUND` 这种标识符渲染给
@@ -153,6 +158,35 @@ export function translateByErrorCode(data: {
   // F-8：params 是后端错误体原样对象——先中和 `$t(` 再交给 i18next（见
   // neutralizeI18nNesting 注释），nesting 注入面在本层关闭。
   return i18n.t(key, sanitizeI18nParams(params));
+}
+
+/**
+ * v2 §2.2 B-3：员工配额越界的**业务化文案**。
+ *
+ * 后端 `err.EMPLOYEE_QUOTA_EXCEEDED` 的 zh/en 词条含 `{{employeeId}}` 与
+ * `{{rule}}` 原值（排障用），直接走 `translateByErrorCode` 会把员工 UUID 与
+ * `dailyRuns` 这类英文规则码暴露给业务用户。这里按 `params.rule` 映射到
+ * 不含 UUID / 不含原码的业务词条；未知规则码落到通用文案，绝不把后端
+ * `params` 交给 i18next。其它错误码保持既有「码 → err.<CODE>」口径。
+ */
+const EMPLOYEE_QUOTA_RULE_KEYS: Record<string, string> = {
+  dailyRuns: 'workbench.employees.quota.dailyRuns',
+  monthlyRuns: 'workbench.employees.quota.monthlyRuns',
+  maxActive: 'workbench.employees.quota.maxActive',
+};
+
+export function translateEmployeeQuotaError(data: {
+  errorCode?: unknown;
+  params?: unknown;
+} | null | undefined): string | null {
+  if (data?.errorCode !== 'EMPLOYEE_QUOTA_EXCEEDED') {
+    return translateByErrorCode(data);
+  }
+  const params = (data?.params ?? {}) as Record<string, unknown>;
+  const rule = typeof params['rule'] === 'string' ? params['rule'] : '';
+  const key = EMPLOYEE_QUOTA_RULE_KEYS[rule] ?? 'workbench.employees.quota.generic';
+  if (!i18n.exists(key)) return null;
+  return i18n.t(key);
 }
 
 /**

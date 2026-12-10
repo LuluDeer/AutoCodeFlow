@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, Empty, Space, Spin, Table, Tag, Typography } from 'antd';
 import type { TableProps } from 'antd';
-import { DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import type { TFunction } from 'i18next';
+import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
   employeesApi,
   type CreateEmployeeGrantPayload,
   type EmployeeGrant,
+  type UpdateEmployeeGrantQuotaPayload,
 } from '../../api/employees';
 import type { Capability } from '../../api/capabilities';
 import { showApiError } from '../../utils/error';
@@ -15,7 +17,9 @@ import { Modal as confirmModal } from '../../utils/modal';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
-import EmployeeGrantCreateModal from './EmployeeGrantCreateModal';
+import EmployeeGrantCreateModal, {
+  EmployeeGrantQuotaModal,
+} from './EmployeeGrantCreateModal';
 import '../../i18n';
 
 const { Text } = Typography;
@@ -28,15 +32,187 @@ interface EmployeeGrantsPanelProps {
   capabilitiesLoadError: unknown;
 }
 
+// ─── 行内视图小件（模块级，保持面板主函数体在 size-caps 阈值内）─────────────
+
+const statusTag = (status: string, t: TFunction) =>
+  status === 'active' ? (
+    <Tag color="green">{t('empDetail.grants.status.active')}</Tag>
+  ) : (
+    <Tag>{t('empDetail.grants.status.revoked')}</Tag>
+  );
+
+const renderSubset = (subset: string[] | undefined, t: TFunction) =>
+  subset && subset.length > 0 ? (
+    <Space size={[0, 4]} wrap>
+      {subset.map((key) => (
+        <Tag key={key}>{key}</Tag>
+      ))}
+    </Space>
+  ) : (
+    <Text type="secondary">{t('empDetail.grants.noSubset')}</Text>
+  );
+
+const renderExpiry = (value: string | null | undefined, t: TFunction) =>
+  value ? (
+    formatDateTime(value)
+  ) : (
+    <Text type="secondary">{t('empDetail.grants.neverExpires')}</Text>
+  );
+
+const renderParent = (value: string | null | undefined) =>
+  value ? (
+    <Text copyable={{ text: value }} ellipsis style={{ maxWidth: 200 }}>
+      {value}
+    </Text>
+  ) : (
+    <Text type="secondary">—</Text>
+  );
+
+/** 配额摘要：只展示三条已有规则名；空 / 非正整数按「不限」处理，绝不渲染 null/undefined。 */
+function renderQuota(quota: EmployeeGrant['quota'] | undefined | null, t: TFunction) {
+  const raw = (quota ?? {}) as Record<string, unknown>;
+  const read = (key: 'dailyRuns' | 'monthlyRuns' | 'maxActive'): number | null => {
+    const value = raw[key];
+    return typeof value === 'number' && Number.isFinite(value) && value > 0
+      ? Math.trunc(value)
+      : null;
+  };
+  const daily = read('dailyRuns');
+  const monthly = read('monthlyRuns');
+  const active = read('maxActive');
+  const parts: string[] = [];
+  if (daily !== null) parts.push(t('empDetail.grants.quota.daily', { count: daily }));
+  if (monthly !== null) parts.push(t('empDetail.grants.quota.monthly', { count: monthly }));
+  if (active !== null) parts.push(t('empDetail.grants.quota.maxActive', { count: active }));
+  return parts.length > 0 ? (
+    <Text>{parts.join(' · ')}</Text>
+  ) : (
+    <Text type="secondary">{t('empDetail.grants.quota.unlimited')}</Text>
+  );
+}
+
+/** active 行才提供「调整配额」入口；撤销后入口随行消失。 */
+const adjustButton = (
+  grant: EmployeeGrant,
+  t: TFunction,
+  onAdjust: (grant: EmployeeGrant) => void,
+  block = false,
+) =>
+  grant.status === 'active' ? (
+    <Button
+      type="link"
+      size="small"
+      block={block}
+      icon={<EditOutlined />}
+      onClick={() => onAdjust(grant)}
+    >
+      {t('empDetail.grants.adjustQuota')}
+    </Button>
+  ) : null;
+
+const revokeButton = (
+  grant: EmployeeGrant,
+  t: TFunction,
+  onRevoke: (grant: EmployeeGrant) => void,
+  revokingId: string | null,
+  block = false,
+) =>
+  grant.status === 'active' ? (
+    <Button
+      type="link"
+      size="small"
+      danger
+      block={block}
+      icon={<DeleteOutlined />}
+      loading={revokingId === grant.id}
+      onClick={() => onRevoke(grant)}
+    >
+      {t('empDetail.grants.revoke')}
+    </Button>
+  ) : null;
+
+interface MobileGrantCardsProps {
+  grants: EmployeeGrant[];
+  loading: boolean;
+  t: TFunction;
+  revokingId: string | null;
+  onAdjust: (grant: EmployeeGrant) => void;
+  onRevoke: (grant: EmployeeGrant) => void;
+}
+
+function MobileGrantCards({
+  grants,
+  loading,
+  t,
+  revokingId,
+  onAdjust,
+  onRevoke,
+}: MobileGrantCardsProps) {
+  if (loading) {
+    return (
+      <div style={{ textAlign: 'center', padding: 24 }}>
+        <Spin />
+      </div>
+    );
+  }
+  if (grants.length === 0) {
+    return <Empty description={t('empDetail.grants.empty')} />;
+  }
+  return (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      {grants.map((grant) => (
+        <Card
+          key={grant.id}
+          size="small"
+          title={
+            <Space wrap>
+              {statusTag(grant.status, t)}
+              <Text>{`${t('empDetail.grants.col.userId')}: ${grant.userId}`}</Text>
+            </Space>
+          }
+        >
+          <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+            <div>
+              <Text type="secondary">{`${t('empDetail.grants.col.capabilitySubset')}: `}</Text>
+              {renderSubset(grant.capabilitySubset, t)}
+            </div>
+            <div>
+              <Text type="secondary">{`${t('empDetail.grants.col.quota')}: `}</Text>
+              {renderQuota(grant.quota, t)}
+            </div>
+            <div>
+              <Text type="secondary">{`${t('empDetail.grants.col.expiryAt')}: `}</Text>
+              {renderExpiry(grant.expiryAt, t)}
+            </div>
+            <div>
+              <Text type="secondary">{`${t('empDetail.grants.col.grantedAt')}: `}</Text>
+              {formatDateTime(grant.grantedAt)}
+            </div>
+            <div>
+              <Text type="secondary">{`${t('empDetail.grants.col.parentGrantId')}: `}</Text>
+              {renderParent(grant.parentGrantId)}
+            </div>
+            <Space wrap style={{ width: '100%' }}>
+              {adjustButton(grant, t, onAdjust, true)}
+              {revokeButton(grant, t, onRevoke, revokingId, true)}
+            </Space>
+          </Space>
+        </Card>
+      ))}
+    </Space>
+  );
+}
+
 /**
  * 员工授权管理面板（Phase 1 切片 2）。
  *
- * 独立组件承载「列表 + 创建 + 撤销」整条交互，EmployeeDetailPage 只负责接线，
- * 避免详情页主函数体继续膨胀（体量守卫盯防）。创建表单再拆到
- * EmployeeGrantCreateModal，保持本组件主函数体在 300 行阈值内。
+ * 独立组件承载「列表 + 创建 + 撤销 + 调整配额」整条交互，EmployeeDetailPage 只负责接线，
+ * 避免详情页主函数体继续膨胀（体量守卫盯防）。创建/调整表单拆到
+ * EmployeeGrantCreateModal（两者共用 QuotaFields），行内视图小件落在模块级，
+ * 保持本组件主函数体在 300 行阈值内。
  *
  * 归档语义：员工归档只停定时触发与版本发布（后端守卫），**不影响授权管理**——
- * 本面板不接收 archived，创建/撤销对归档员工保持可用。
+ * 本面板不接收 archived，创建/撤销/调整对归档员工保持可用。
  */
 export default function EmployeeGrantsPanel({
   employeeId,
@@ -52,6 +228,9 @@ export default function EmployeeGrantsPanel({
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  /** 正在调整配额的授权行（null = 弹窗关闭）；仅 active 行会被设入。 */
+  const [quotaTarget, setQuotaTarget] = useState<EmployeeGrant | null>(null);
+  const [updatingQuota, setUpdatingQuota] = useState(false);
 
   const fetchGrants = useCallback(async () => {
     setLoading(true);
@@ -70,78 +249,6 @@ export default function EmployeeGrantsPanel({
     void fetchGrants();
   }, [fetchGrants]);
 
-  const statusTag = (status: string) =>
-    status === 'active' ? (
-      <Tag color="green">{t('empDetail.grants.status.active')}</Tag>
-    ) : (
-      <Tag>{t('empDetail.grants.status.revoked')}</Tag>
-    );
-
-  const renderSubset = (subset: string[] | undefined) =>
-    subset && subset.length > 0 ? (
-      <Space size={[0, 4]} wrap>
-        {subset.map((key) => (
-          <Tag key={key}>{key}</Tag>
-        ))}
-      </Space>
-    ) : (
-      <Text type="secondary">{t('empDetail.grants.noSubset')}</Text>
-    );
-
-  const renderExpiry = (value: string | null | undefined) =>
-    value ? (
-      formatDateTime(value)
-    ) : (
-      <Text type="secondary">{t('empDetail.grants.neverExpires')}</Text>
-    );
-
-  const renderParent = (value: string | null | undefined) =>
-    value ? (
-      <Text copyable={{ text: value }} ellipsis style={{ maxWidth: 200 }}>
-        {value}
-      </Text>
-    ) : (
-      <Text type="secondary">—</Text>
-    );
-
-  /** 配额摘要：只展示三条已有规则名；空 / 非正整数按「不限」处理，绝不渲染 null/undefined。 */
-  const renderQuota = (quota: EmployeeGrant['quota'] | undefined | null) => {
-    const raw = (quota ?? {}) as Record<string, unknown>;
-    const read = (key: 'dailyRuns' | 'monthlyRuns' | 'maxActive'): number | null => {
-      const value = raw[key];
-      return typeof value === 'number' && Number.isFinite(value) && value > 0
-        ? Math.trunc(value)
-        : null;
-    };
-    const daily = read('dailyRuns');
-    const monthly = read('monthlyRuns');
-    const active = read('maxActive');
-    const parts: string[] = [];
-    if (daily !== null) parts.push(t('empDetail.grants.quota.daily', { count: daily }));
-    if (monthly !== null) parts.push(t('empDetail.grants.quota.monthly', { count: monthly }));
-    if (active !== null) parts.push(t('empDetail.grants.quota.maxActive', { count: active }));
-    return parts.length > 0 ? (
-      <Text>{parts.join(' · ')}</Text>
-    ) : (
-      <Text type="secondary">{t('empDetail.grants.quota.unlimited')}</Text>
-    );
-  };
-
-  const revokeButton = (grant: EmployeeGrant, block = false) =>
-    grant.status === 'active' ? (
-      <Button
-        type="link"
-        size="small"
-        danger
-        block={block}
-        icon={<DeleteOutlined />}
-        loading={revokingId === grant.id}
-        onClick={() => handleRevokeClick(grant)}
-      >
-        {t('empDetail.grants.revoke')}
-      </Button>
-    ) : null;
-
   const columns: TableProps<EmployeeGrant>['columns'] = [
     {
       title: t('empDetail.grants.col.userId'),
@@ -154,28 +261,28 @@ export default function EmployeeGrantsPanel({
       dataIndex: 'capabilitySubset',
       key: 'capabilitySubset',
       width: 200,
-      render: (value: string[] | undefined) => renderSubset(value),
+      render: (value: string[] | undefined) => renderSubset(value, t),
     },
     {
       title: t('empDetail.grants.col.quota'),
       dataIndex: 'quota',
       key: 'quota',
       width: 180,
-      render: (value: EmployeeGrant['quota'] | undefined) => renderQuota(value),
+      render: (value: EmployeeGrant['quota'] | undefined) => renderQuota(value, t),
     },
     {
       title: t('empDetail.grants.col.status'),
       dataIndex: 'status',
       key: 'status',
       width: 90,
-      render: (value: string) => statusTag(value),
+      render: (value: string) => statusTag(value, t),
     },
     {
       title: t('empDetail.grants.col.expiryAt'),
       dataIndex: 'expiryAt',
       key: 'expiryAt',
       width: 140,
-      render: (value: string | null | undefined) => renderExpiry(value),
+      render: (value: string | null | undefined) => renderExpiry(value, t),
     },
     {
       title: t('empDetail.grants.col.grantedAt'),
@@ -194,12 +301,15 @@ export default function EmployeeGrantsPanel({
     {
       title: t('empDetail.grants.col.actions'),
       key: 'actions',
-      width: 90,
-      render: (_: unknown, record: EmployeeGrant) => revokeButton(record),
+      width: 180,
+      render: (_: unknown, record: EmployeeGrant) => (
+        <Space size={0}>
+          {adjustButton(record, t, setQuotaTarget)}
+          {revokeButton(record, t, handleRevokeClick, revokingId)}
+        </Space>
+      ),
     },
   ];
-
-  const openCreate = () => setCreateOpen(true);
 
   const handleCreate = async (payload: CreateEmployeeGrantPayload) => {
     setCreating(true);
@@ -212,6 +322,23 @@ export default function EmployeeGrantsPanel({
       showApiError(err, t('empDetail.grants.createFail'));
     } finally {
       setCreating(false);
+    }
+  };
+
+  /** 调整配额：PATCH 三键齐备（空输入 null 清规则），成功后必须重拉列表。 */
+  const handleUpdateQuota = async (body: UpdateEmployeeGrantQuotaPayload) => {
+    if (!quotaTarget) return;
+    setUpdatingQuota(true);
+    try {
+      await employeesApi.updateEmployeeGrantQuota(employeeId, quotaTarget.id, body);
+      message.success(t('empDetail.grants.quota.updated'));
+      setQuotaTarget(null);
+      await fetchGrants();
+    } catch (err: unknown) {
+      // 不吞 400（如 dailyRuns > monthlyRuns）：toast 展示后端错误码对应的本地化文案。
+      showApiError(err, t('empDetail.grants.quota.updateFail'));
+    } finally {
+      setUpdatingQuota(false);
     }
   };
 
@@ -240,63 +367,15 @@ export default function EmployeeGrantsPanel({
     });
   }
 
-  const renderMobileCards = () => {
-    if (loading) {
-      return (
-        <div style={{ textAlign: 'center', padding: 24 }}>
-          <Spin />
-        </div>
-      );
-    }
-    if (grants.length === 0) {
-      return <Empty description={t('empDetail.grants.empty')} />;
-    }
-    return (
-      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-        {grants.map((grant) => (
-          <Card
-            key={grant.id}
-            size="small"
-            title={
-              <Space wrap>
-                {statusTag(grant.status)}
-                <Text>{`${t('empDetail.grants.col.userId')}: ${grant.userId}`}</Text>
-              </Space>
-            }
-          >
-            <Space orientation="vertical" size={6} style={{ width: '100%' }}>
-              <div>
-                <Text type="secondary">{`${t('empDetail.grants.col.capabilitySubset')}: `}</Text>
-                {renderSubset(grant.capabilitySubset)}
-              </div>
-              <div>
-                <Text type="secondary">{`${t('empDetail.grants.col.quota')}: `}</Text>
-                {renderQuota(grant.quota)}
-              </div>
-              <div>
-                <Text type="secondary">{`${t('empDetail.grants.col.expiryAt')}: `}</Text>
-                {renderExpiry(grant.expiryAt)}
-              </div>
-              <div>
-                <Text type="secondary">{`${t('empDetail.grants.col.grantedAt')}: `}</Text>
-                {formatDateTime(grant.grantedAt)}
-              </div>
-              <div>
-                <Text type="secondary">{`${t('empDetail.grants.col.parentGrantId')}: `}</Text>
-                {renderParent(grant.parentGrantId)}
-              </div>
-              {revokeButton(grant, true)}
-            </Space>
-          </Card>
-        ))}
-      </Space>
-    );
-  };
-
   return (
     <div>
       <Space style={{ marginBottom: 12 }} wrap>
-        <Button type="primary" ghost icon={<PlusOutlined />} onClick={openCreate}>
+        <Button
+          type="primary"
+          ghost
+          icon={<PlusOutlined />}
+          onClick={() => setCreateOpen(true)}
+        >
           {t('empDetail.grants.create')}
         </Button>
         <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchGrants()}>
@@ -316,7 +395,14 @@ export default function EmployeeGrantsPanel({
 
       {loadError === null &&
         (isMobile ? (
-          renderMobileCards()
+          <MobileGrantCards
+            grants={grants}
+            loading={loading}
+            t={t}
+            revokingId={revokingId}
+            onAdjust={setQuotaTarget}
+            onRevoke={handleRevokeClick}
+          />
         ) : (
           <Table<EmployeeGrant>
             rowKey="id"
@@ -337,6 +423,14 @@ export default function EmployeeGrantsPanel({
         capabilitiesLoadError={capabilitiesLoadError}
         onOk={(payload) => void handleCreate(payload)}
         onCancel={() => setCreateOpen(false)}
+      />
+
+      <EmployeeGrantQuotaModal
+        open={quotaTarget !== null}
+        updating={updatingQuota}
+        grant={quotaTarget}
+        onOk={(body) => void handleUpdateQuota(body)}
+        onCancel={() => setQuotaTarget(null)}
       />
     </div>
   );

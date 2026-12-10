@@ -2358,6 +2358,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/grants/{grantId}/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 调整已发授权配额（省略不变 / null 清规则） */
+        patch: operations["EmployeeGrantController_updateQuota"];
+        trace?: never;
+    };
     "/employees/{id}/grants/{grantId}/revoke": {
         parameters: {
             query?: never;
@@ -12279,6 +12296,14 @@ export interface components {
             /** @description 岗位头衔 */
             title?: string;
         };
+        UpdateEmployeeGrantQuotaDto: {
+            /** @description UTC 自然日会话上限；null 清除该规则，省略保持原值 */
+            dailyRuns?: number | null;
+            /** @description 当前非终态会话数上限；null 清除该规则，省略保持原值 */
+            maxActive?: number | null;
+            /** @description 滚动 30 天会话上限；null 清除该规则，省略保持原值 */
+            monthlyRuns?: number | null;
+        };
         UpdateEmployeeVersionDto: {
             /** @description 审批策略（Phase 0 只存不用） */
             approvalPolicy?: {
@@ -16544,6 +16569,32 @@ export interface operations {
         };
         responses: {
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeGrantResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeGrantController_updateQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEmployeeGrantQuotaDto"];
+            };
+        };
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -2395,5 +2395,9 @@
   "滚动 30 天内该员工 × 该用户可创建的会话上限；留空不限": "Maximum sessions this employee × user may create within a rolling 30-day window; empty = unlimited",
   "当前非终态（active/idle）会话数上限；留空不限": "Maximum number of currently non-terminal (active/idle) sessions; empty = unlimited",
   "配额（三条规则留空即不限）": "Quota (any of the three rules left empty means unlimited)",
-  "UTC 当日剩余会话数；null = 未配置 dailyRuns（不限）": "Remaining sessions for the current UTC day; null = dailyRuns not configured (unlimited)"
+  "UTC 当日剩余会话数；null = 未配置 dailyRuns（不限）": "Remaining sessions for the current UTC day; null = dailyRuns not configured (unlimited)",
+  "UTC 自然日会话上限；null 清除该规则，省略保持原值": "UTC daily session cap; null clears the rule, omitting keeps the current value",
+  "滚动 30 天会话上限；null 清除该规则，省略保持原值": "Rolling 30-day session cap; null clears the rule, omitting keeps the current value",
+  "当前非终态会话数上限；null 清除该规则，省略保持原值": "Cap on currently non-terminal sessions; null clears the rule, omitting keeps the current value",
+  "调整已发授权配额（省略不变 / null 清规则）": "Adjust an existing grant's quota (omitted = unchanged / null = clear rule)"
 }

@@ -7,7 +7,7 @@ import {
   type EmployeeDeskItem,
   type EmployeeDeskSessionItem,
 } from '../../api/employee-desk';
-import { translateByErrorCode } from '../../utils/error';
+import { translateEmployeeQuotaError } from '../../utils/error';
 
 /**
  * 员工工位 v1：工作台「我的员工」状态与行为，从 WorkbenchPage 抽出的独立 hook。
@@ -59,21 +59,30 @@ export function useEmployeeDesk({ onStarted, onRefresh, failureMessage }: UseEmp
   // 竞态序号：切员工 / 退出草稿时递增，丢弃上一次未落地的历史响应。
   const historySeqRef = useRef(0);
 
-  useEffect(() => {
-    let cancelled = false;
-    void fetchEmployeeDesk()
-      .then((desk) => {
-        if (cancelled) return;
-        setEmployees(desk.data ?? []);
-      })
-      .catch(() => {
-        // 列表读失败不挡住通用会话路径；空态整块不渲染，重试由会话列表刷新承担。
-        if (!cancelled) setEmployees([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+  // 工位行数据源：初次加载与「开会话成功后重拉」共用一条出口。seq 保证先发后到的
+  // 两个响应不会互相覆盖（v2 §2.2 B-4：remainingDailyRuns 必须即时反映新配额）。
+  const deskSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const fetchDesk = useCallback(async () => {
+    const seq = ++deskSeqRef.current;
+    try {
+      const desk = await fetchEmployeeDesk();
+      if (!mountedRef.current || deskSeqRef.current !== seq) return;
+      setEmployees(desk.data ?? []);
+    } catch {
+      // 列表读失败不挡住通用会话路径；空态整块不渲染，重试由会话列表刷新承担。
+      if (!mountedRef.current || deskSeqRef.current !== seq) return;
+      setEmployees([]);
+    }
   }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void fetchDesk();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [fetchDesk]);
 
   const loadHistory = useCallback((employee: EmployeeDeskItem) => {
     const seq = ++historySeqRef.current;
@@ -139,9 +148,10 @@ export function useEmployeeDesk({ onStarted, onRefresh, failureMessage }: UseEmp
 
   /**
    * 员工草稿态提交：走员工工位闸门，不再调通用 chat-sessions；
-   * 成功后 `onStarted(sessionId)` 沿用既有时间线渲染。
-   * 失败优先按 `errorCode` 取 `err.<CODE>` 本地化词条；取不到才回落通用
-   * `failureMessage`，绝不把原始码渲染给用户。
+   * 成功后 `onStarted(sessionId)` 沿用既有时间线渲染，并重拉 desk 列表让
+   * `remainingDailyRuns` 即时归零/回升。失败优先按业务化配额文案解析
+   * （`translateEmployeeQuotaError` 对其它码回落通用翻译），绝不把原始码或
+   * 员工 UUID 渲染给用户。
    */
   const startEmployee = useCallback(
     async (employee: EmployeeDeskItem, composer: ComposerDraft) => {
@@ -154,12 +164,13 @@ export function useEmployeeDesk({ onStarted, onRefresh, failureMessage }: UseEmp
         setDraft(null);
         clearHistory();
         onRefresh?.();
+        await fetchDesk();
       } catch (err) {
-        const localized = translateByErrorCode(extractErrorData(err));
+        const localized = translateEmployeeQuotaError(extractErrorData(err));
         setError(localized ?? failureMessage);
       }
     },
-    [onStarted, onRefresh, failureMessage, clearHistory],
+    [onStarted, onRefresh, failureMessage, clearHistory, fetchDesk],
   );
 
   return {

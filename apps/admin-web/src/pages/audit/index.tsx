@@ -143,6 +143,7 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'employee.create': 'audit.action.employee_create',
   'employee.grant.create': 'audit.action.employee_grant_create',
   'employee.grant.revoke': 'audit.action.employee_grant_revoke',
+  'employee.grant.quota.updated': 'audit.action.employee_grant_quota_updated',
   'employee.run': 'audit.action.employee_run',
   'employee.session.start': 'audit.action.employee_session_start',
   'employee.usage.export': 'audit.action.employee_usage_export',

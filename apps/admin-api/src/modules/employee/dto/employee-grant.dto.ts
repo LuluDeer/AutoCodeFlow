@@ -62,6 +62,55 @@ export class EmployeeQuotaDto {
 }
 
 /**
+ * 调整已发授权的配额（PATCH /api/employees/:id/grants/:grantId/quota，v2 §2.1）。
+ *
+ * 三字段全部可选且可传 null：省略 = 保持原值，null = 清除该规则，正整数 = 覆盖。
+ * 范围与 `EmployeeQuotaDto` 一致；「至少一个键」与合并后跨字段约束由 service 收口，
+ * 复用 v1 `assertQuotaCompatible`。class-validator 的 `@IsOptional` 对 null 跳过
+ * 后续校验，故 null 天然放行（本仓 class-validator 未提供 `IsNullable` 装饰器）。
+ */
+export class UpdateEmployeeGrantQuotaDto {
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    minimum: 1,
+    maximum: 10000,
+    description: "UTC 自然日会话上限；null 清除该规则，省略保持原值",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  dailyRuns?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    minimum: 1,
+    maximum: 100000,
+    description: "滚动 30 天会话上限；null 清除该规则，省略保持原值",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  monthlyRuns?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    minimum: 1,
+    maximum: 1000,
+    description: "当前非终态会话数上限；null 清除该规则，省略保持原值",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  maxActive?: number | null;
+}
+
+/**
  * 创建员工授权（POST /api/employees/:id/grants）。
  *
  * 收窄校验由 DB 触发器 `employee_grant_narrowing_guard` 承担（ADR-047 §2.1）：

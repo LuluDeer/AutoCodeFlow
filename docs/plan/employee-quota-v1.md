@@ -5,6 +5,7 @@
 > [employee-desk-v3.md](employee-desk-v3.md)（M3，已交付 Round 340）
 > **本文件由主会话（lead）冻结。子 agent 不得自行改契约；发现契约与代码冲突先回报，由 lead 裁决。**
 > 参考语义来自 R3（模型/账号路由）、R1（值守型 Agent 运行时）、R6（助手网关），只借思路不搬代码。
+> **后续（Round 342）**：[employee-quota-v2.md](employee-quota-v2.md) 在本切片之上补「管理员可调整配额 + 真审计 + 真栈浏览器验收」；v1 verdict 语义不变。
 
 ---
 

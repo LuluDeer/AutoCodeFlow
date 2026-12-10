@@ -57,6 +57,15 @@ export type EmployeeGrant = components['schemas']['EmployeeGrantResponseDto'];
 export type CreateEmployeeGrantPayload =
   components['schemas']['CreateEmployeeGrantDto'];
 
+/**
+ * PATCH /api/employees/:id/grants/:grantId/quota 请求体。
+ *
+ * 语义（v2 §2.1 A-2）：省略 = 保持原值；`null` = 清除该规则；正整数 = 覆盖。
+ * 类型直接派生自生成 schema，不写顶层手写镜像（web-type-drift 守卫）。
+ */
+export type UpdateEmployeeGrantQuotaPayload =
+  components['schemas']['UpdateEmployeeGrantQuotaDto'];
+
 /** GET /api/employees/:id/usage 响应（KPI + 决策分布 + 最近会话，切片 E）。 */
 export type EmployeeUsage = components['schemas']['EmployeeUsageResponseDto'];
 
@@ -170,6 +179,21 @@ export const employeesApi = {
   revokeGrant: (employeeId: string, grantId: string) =>
     client.post<EmployeeGrant>(
       `/employees/${encodeURIComponent(employeeId)}/grants/${encodeURIComponent(grantId)}/revoke`,
+    ),
+
+  /**
+   * PATCH /api/employees/:id/grants/:grantId/quota（v2 调整配额）。
+   * 请求体三键均可选：省略=不变 / null=清规则 / 正整数=覆盖；至少一键存在。
+   * 成功后返回合并后的授权行（响应 quota 只带有值键）。
+   */
+  updateEmployeeGrantQuota: (
+    employeeId: string,
+    grantId: string,
+    data: UpdateEmployeeGrantQuotaPayload,
+  ) =>
+    client.patch<EmployeeGrant>(
+      `/employees/${encodeURIComponent(employeeId)}/grants/${encodeURIComponent(grantId)}/quota`,
+      data,
     ),
 };
 

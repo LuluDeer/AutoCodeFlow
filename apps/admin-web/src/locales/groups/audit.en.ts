@@ -41,6 +41,7 @@ export default {
   'audit.action.employee_create': 'Create digital employee',
   'audit.action.employee_grant_create': 'Create employee grant',
   'audit.action.employee_grant_revoke': 'Revoke employee grant',
+  'audit.action.employee_grant_quota_updated': 'Update employee grant quota',
   'audit.action.employee_run': 'Trigger digital employee run',
   'audit.action.employee_session_start': 'Start employee session',
   'audit.action.employee_usage_export': 'Export employee usage',

@@ -1,5 +1,6 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
+import { validateSync } from "class-validator";
 import { randomUUID } from "node:crypto";
 import {
   DataSource,
@@ -12,8 +13,15 @@ import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
 import { AuditService } from "../audit/audit.service";
-import { CreateEmployeeGrantDto } from "./dto/employee-grant.dto";
-import { assertQuotaCompatible } from "./employee-quota.util";
+import {
+  CreateEmployeeGrantDto,
+  UpdateEmployeeGrantQuotaDto,
+} from "./dto/employee-grant.dto";
+import {
+  assertQuotaCompatible,
+  parseQuota,
+  QUOTA_RULE_KEYS,
+} from "./employee-quota.util";
 import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { Employee } from "./entities/employee.entity";
 
@@ -273,6 +281,115 @@ export class EmployeeGrantService {
       },
     });
     return revoked;
+  }
+
+  /**
+   * v2 PATCH：原地调整已发授权的配额（只动传入的三条规则）。
+   *
+   * 与 create 同一把员工级 advisory lock 串行化「读 → 合并 → 写」，事务内持锁，
+   * 避免两个并发 PATCH 各读旧 quota 后互相覆盖。列级 update 不回写整行快照。
+   * 审计留在事务外 best-effort：失败只 warn，不回滚已落库的配额。
+   */
+  async updateQuota(
+    employeeId: string,
+    grantId: string,
+    dto: UpdateEmployeeGrantQuotaDto,
+    user?: AuthUser | null,
+  ): Promise<EmployeeGrant> {
+    const provided = QUOTA_RULE_KEYS.filter((key) =>
+      Object.prototype.hasOwnProperty.call(dto, key),
+    );
+    if (provided.length === 0) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail:
+          "quota patch must contain at least one of dailyRuns/monthlyRuns/maxActive",
+      });
+    }
+    // HTTP 全局 pipe 已先校验一轮；这里再守一次，避免直接调用 service 绕过范围校验。
+    // `@IsOptional` 对 null 跳过Int/Min/Max，故「清除规则」天然放行。
+    const violations = validateSync(
+      Object.assign(new UpdateEmployeeGrantQuotaDto(), dto),
+      { whitelist: true, forbidNonWhitelisted: true },
+    );
+    if (violations.length > 0) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: violations
+          .flatMap((v) => Object.values(v.constraints ?? {}))
+          .join("; "),
+      });
+    }
+
+    const { grant, before, after } = await this.dataSource.transaction(
+      async (manager) => {
+        await this.requireEmployee(employeeId, manager);
+        await manager.query(EMPLOYEE_ADVISORY_LOCK_SQL, [employeeId]);
+        const grantRepo = manager.getRepository(EmployeeGrant);
+        const existing = await grantRepo.findOne({
+          where: { id: grantId, employeeId },
+        });
+        if (!existing) {
+          throw new AppError(ErrorCode.EMPLOYEE_GRANT_NOT_FOUND, { grantId });
+        }
+        if (
+          existing.status !== "active" ||
+          (existing.expiryAt && existing.expiryAt.getTime() <= Date.now())
+        ) {
+          throw new AppError(ErrorCode.EMPLOYEE_GRANT_INVALID, {
+            reason: "配额调整仅允许 active 且未过期的授权",
+          });
+        }
+
+        const rawBefore =
+          existing.quota &&
+          typeof existing.quota === "object" &&
+          !Array.isArray(existing.quota)
+            ? { ...existing.quota }
+            : {};
+        const before = parseQuota(rawBefore);
+        const rawAfter: Record<string, unknown> = { ...rawBefore };
+        for (const key of provided) {
+          const value = dto[key];
+          // null = 清规则：删除键（不落显式 null），保持 v1 响应里「有值键才出现」的形状。
+          if (value === null || value === undefined) delete rawAfter[key];
+          else rawAfter[key] = value;
+        }
+        assertQuotaCompatible(rawAfter);
+        const after = parseQuota(rawAfter);
+
+        await grantRepo.update(
+          { id: grantId, employeeId },
+          { quota: rawAfter },
+        );
+        const updated = await grantRepo.findOne({
+          where: { id: grantId, employeeId },
+        });
+        if (!updated) {
+          throw new AppError(ErrorCode.EMPLOYEE_GRANT_NOT_FOUND, { grantId });
+        }
+        return { grant: updated, before, after };
+      },
+    );
+
+    const unchanged = QUOTA_RULE_KEYS.every(
+      (key) => before[key] === after[key],
+    );
+    if (!unchanged) {
+      await this.writeAudit({
+        userId: user?.id,
+        username: user?.username,
+        action: "employee.grant.quota.updated",
+        resourceId: grantId,
+        detail: {
+          employeeId,
+          grantId,
+          userId: grant.userId,
+          before,
+          after,
+          updatedBy: user?.username ?? null,
+        },
+      });
+    }
+    return grant;
   }
 
   private async requireEmployee(
