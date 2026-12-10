@@ -2632,6 +2632,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/memories/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队记忆列表（ADMIN 或该员工 active grant 持有者） */
+        get: operations["MemoryPromotionController_listTeam"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/memories/{memoryId}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 申请把自己的私人记忆升格为团队记忆 */
+        post: operations["MemoryPromotionController_promote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/memory-promotions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** ADMIN 查看某员工的升格申请队列 */
+        get: operations["MemoryPromotionController_listPromotions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/memory-promotions/{requestId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** ADMIN 批准升格并生成团队记忆 */
+        post: operations["MemoryPromotionController_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/memory-promotions/{requestId}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** ADMIN 拒绝升格申请（不生成团队记忆） */
+        post: operations["MemoryPromotionController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/runs": {
         parameters: {
             query?: never;
@@ -10933,6 +11018,68 @@ export interface components {
             pageSize: number;
             total: number;
         };
+        MemoryPromotionApproveResponseDto: {
+            promotedMemoryId: string;
+            requestId: string;
+            /** @enum {string} */
+            status: "approved";
+        };
+        MemoryPromotionDecisionDto: {
+            decisionNote?: string;
+        };
+        MemoryPromotionItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            decidedBy: string | null;
+            decisionNote: string | null;
+            employeeId: string;
+            id: string;
+            memoryContent: string;
+            memoryId: string;
+            /** @enum {string} */
+            memorySensitivity: "public" | "internal" | "sensitive";
+            promotedMemoryId: string | null;
+            reason: string | null;
+            requesterUserId: number;
+            requesterUsername: string | null;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected";
+            teamId: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        MemoryPromotionListDto: {
+            data: components["schemas"]["MemoryPromotionItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        MemoryPromotionRejectResponseDto: {
+            requestId: string;
+            /** @enum {string} */
+            status: "rejected";
+        };
+        MemoryPromotionRequestResponseDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            decidedBy: string | null;
+            decisionNote: string | null;
+            employeeId: string;
+            id: string;
+            memoryId: string;
+            promotedMemoryId: string | null;
+            reason: string | null;
+            requesterUserId: number;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected";
+            teamId: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         MemoryResponseDto: {
             /** @description 记忆内容（已 trim） */
             content: string;
@@ -11460,6 +11607,9 @@ export interface components {
              * @description 最后更新时间（ISO-8601）
              */
             updatedAt: string;
+        };
+        PromoteMemoryDto: {
+            reason?: string;
         };
         PublicHealthDto: {
             /** @enum {string} */
@@ -12641,6 +12791,23 @@ export interface components {
              * @description 本次触发创建的执行行 id
              */
             executionId: string;
+        };
+        TeamMemoryPageDto: {
+            data: components["schemas"]["TeamMemoryResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        TeamMemoryResponseDto: {
+            content: string;
+            /** Format: date-time */
+            createdAt: string;
+            employeeId: string;
+            id: string;
+            promotedFrom: string | null;
+            scope: string;
+            /** @enum {string} */
+            sensitivity: "public" | "internal" | "sensitive";
         };
         TelemetryOptinInstallViewDto: {
             /** @description 匿名安装标识 */
@@ -17665,6 +17832,133 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryResponseDto"];
+                };
+            };
+        };
+    };
+    MemoryPromotionController_listTeam: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemoryPageDto"];
+                };
+            };
+        };
+    };
+    MemoryPromotionController_promote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                memoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoteMemoryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPromotionRequestResponseDto"];
+                };
+            };
+        };
+    };
+    MemoryPromotionController_listPromotions: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                status?: "pending" | "approved" | "rejected";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPromotionListDto"];
+                };
+            };
+        };
+    };
+    MemoryPromotionController_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryPromotionDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPromotionApproveResponseDto"];
+                };
+            };
+        };
+    };
+    MemoryPromotionController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryPromotionDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPromotionRejectResponseDto"];
                 };
             };
         };

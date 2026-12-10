@@ -316,6 +316,16 @@
       "file": "apps/admin-api/test/employee-grant-cancel-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R354 员工授权申请撤销真 PG 夹具：独立 schema（egcn_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 users/employee/employee_grant_request/audit_logs 行；断言撤回状态机与审计，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/memory-promotion-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R355 团队记忆升格真 PG 夹具：独立 schema（mprm_*）自建 DataSource / TypeOrmModule.forRoot，只读写自己创建的 memory/memory_promotion_request/employee/audit_logs 行；断言审批与团队读面，不写 business/naive 时间列，会话时区不影响结论。"
+    },
+    {
+      "file": "apps/admin-api/test/memory-promotion-real-pg.helpers.ts",
+      "kind": "test-fixture",
+      "reason": "R355 团队记忆升格真 PG 夹具 helper：独立 schema（mprm_*）自建 admin/ds 连接池，只做 schema/DDL 与 seed，不写生产数据、不依赖会话时区。"
     }
   ]
 }

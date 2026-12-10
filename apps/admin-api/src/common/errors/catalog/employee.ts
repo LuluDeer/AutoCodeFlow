@@ -133,6 +133,32 @@ export const EMPLOYEE_CODES = {
     en: "Private memory {{id}} does not exist or is not accessible",
   },
   /**
+   * R355 团队记忆升格 v1（§2.1 A-2）：sensitive 记忆永远不可升格（D-18）。
+   */
+  MEMORY_TEAM_SENSITIVE_FORBIDDEN: {
+    status: 409,
+    zh: "敏感记忆 {{memoryId}} 不允许升格为团队记忆",
+    en: "Sensitive memory {{memoryId}} cannot be promoted to a team memory",
+  },
+  /** R355 §2.1 A-2：同一条记忆已有 pending 升格申请。 */
+  MEMORY_PROMOTION_PENDING: {
+    status: 409,
+    zh: "记忆 {{memoryId}} 已有待审批的升格申请",
+    en: "A pending promotion request already exists for memory {{memoryId}}",
+  },
+  /** R355 §2.1 A-3：申请已被决定，不能重复审批/拒绝。 */
+  MEMORY_PROMOTION_NOT_PENDING: {
+    status: 409,
+    zh: "升格申请 {{requestId}} 不是待审批状态（当前：{{status}}）",
+    en: "Memory promotion request {{requestId}} is not pending (current: {{status}})",
+  },
+  /** R355 §2.1 A-3：审批时源记忆已改域/改员工/变为 sensitive。 */
+  MEMORY_PROMOTION_SOURCE_INVALID: {
+    status: 409,
+    zh: "升格源记忆 {{memoryId}} 已失效，无法生成团队记忆",
+    en: "Promotion source memory {{memoryId}} is no longer valid",
+  },
+  /**
    * R352 员工定时运行控制 v1（§2.1 A-1）：路径里的 trigger 不存在，或存在但
    * 不属于该员工——两种原因统一 404，不泄露别的员工是否有这条 trigger。
    */

@@ -13313,6 +13313,243 @@
         ],
         "type": "object"
       },
+      "MemoryPromotionApproveResponseDto": {
+        "properties": {
+          "promotedMemoryId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "approved"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "status",
+          "promotedMemoryId"
+        ],
+        "type": "object"
+      },
+      "MemoryPromotionDecisionDto": {
+        "properties": {
+          "decisionNote": {
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "MemoryPromotionItemDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "decidedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "decisionNote": {
+            "nullable": true,
+            "type": "string"
+          },
+          "employeeId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memoryContent": {
+            "type": "string"
+          },
+          "memoryId": {
+            "type": "string"
+          },
+          "memorySensitivity": {
+            "enum": [
+              "public",
+              "internal",
+              "sensitive"
+            ],
+            "type": "string"
+          },
+          "promotedMemoryId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "requesterUserId": {
+            "type": "number"
+          },
+          "requesterUsername": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "memoryId",
+          "employeeId",
+          "requesterUserId",
+          "teamId",
+          "status",
+          "reason",
+          "decisionNote",
+          "decidedAt",
+          "decidedBy",
+          "promotedMemoryId",
+          "createdAt",
+          "updatedAt",
+          "requesterUsername",
+          "memoryContent",
+          "memorySensitivity"
+        ],
+        "type": "object"
+      },
+      "MemoryPromotionListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryPromotionItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "MemoryPromotionRejectResponseDto": {
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "rejected"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "MemoryPromotionRequestResponseDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "decidedBy": {
+            "nullable": true,
+            "type": "string"
+          },
+          "decisionNote": {
+            "nullable": true,
+            "type": "string"
+          },
+          "employeeId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memoryId": {
+            "type": "string"
+          },
+          "promotedMemoryId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "requesterUserId": {
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "memoryId",
+          "employeeId",
+          "requesterUserId",
+          "teamId",
+          "status",
+          "reason",
+          "decisionNote",
+          "decidedAt",
+          "decidedBy",
+          "promotedMemoryId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "MemoryResponseDto": {
         "properties": {
           "content": {
@@ -14885,6 +15122,15 @@
           "createdAt",
           "updatedAt"
         ],
+        "type": "object"
+      },
+      "PromoteMemoryDto": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "PublicHealthDto": {
@@ -18069,6 +18315,74 @@
         "required": [
           "executionId",
           "execution"
+        ],
+        "type": "object"
+      },
+      "TeamMemoryPageDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/TeamMemoryResponseDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "TeamMemoryResponseDto": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "employeeId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "promotedFrom": {
+            "nullable": true,
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "sensitivity": {
+            "enum": [
+              "public",
+              "internal",
+              "sensitive"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "scope",
+          "content",
+          "sensitivity",
+          "createdAt",
+          "promotedFrom"
         ],
         "type": "object"
       },
@@ -28557,6 +28871,308 @@
         ],
         "x-i18n-en": {
           "summary": "Write a private memory visible only to the current user"
+        }
+      }
+    },
+    "/employees/{id}/memories/team": {
+      "get": {
+        "operationId": "MemoryPromotionController_listTeam",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMemoryPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "团队记忆列表（ADMIN 或该员工 active grant 持有者）",
+        "tags": [
+          "Memory"
+        ],
+        "x-i18n-en": {
+          "summary": "Team memory list (ADMIN or holders of an active grant for the employee)"
+        }
+      }
+    },
+    "/employees/{id}/memories/{memoryId}/promote": {
+      "post": {
+        "operationId": "MemoryPromotionController_promote",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "memoryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteMemoryDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPromotionRequestResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "申请把自己的私人记忆升格为团队记忆",
+        "tags": [
+          "Memory"
+        ],
+        "x-i18n-en": {
+          "summary": "Request promotion of your own private memory to team memory"
+        }
+      }
+    },
+    "/employees/{id}/memory-promotions": {
+      "get": {
+        "operationId": "MemoryPromotionController_listPromotions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "approved",
+                "rejected"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPromotionListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "ADMIN 查看某员工的升格申请队列",
+        "tags": [
+          "Memory"
+        ],
+        "x-i18n-en": {
+          "summary": "ADMIN view of an employee’s memory promotion request queue"
+        }
+      }
+    },
+    "/employees/{id}/memory-promotions/{requestId}/approve": {
+      "post": {
+        "operationId": "MemoryPromotionController_approve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryPromotionDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPromotionApproveResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "ADMIN 批准升格并生成团队记忆",
+        "tags": [
+          "Memory"
+        ],
+        "x-i18n-en": {
+          "summary": "ADMIN approve a promotion and create the team memory"
+        }
+      }
+    },
+    "/employees/{id}/memory-promotions/{requestId}/reject": {
+      "post": {
+        "operationId": "MemoryPromotionController_reject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryPromotionDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPromotionRejectResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "ADMIN 拒绝升格申请（不生成团队记忆）",
+        "tags": [
+          "Memory"
+        ],
+        "x-i18n-en": {
+          "summary": "ADMIN reject a promotion request (no team memory is created)"
         }
       }
     },

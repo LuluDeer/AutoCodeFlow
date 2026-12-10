@@ -20,6 +20,37 @@ export type MemoryPageDto = components['schemas']['MemoryPageDto'];
 /** POST /api/employees/:id/memories 请求体（ownerUserId 只能来自 JWT，绝不入 body）。 */
 export type CreateMemoryDto = components['schemas']['CreateMemoryDto'];
 
+/** POST /api/employees/:id/memories/:memoryId/promote 请求体（reason ≤500）。 */
+export type PromoteMemoryDto = components['schemas']['PromoteMemoryDto'];
+
+/** 升格申请行（申请成功后返回，字段与后端 MemoryPromotionRequestResponseDto 同源）。 */
+export type MemoryPromotionRequestDto =
+  components['schemas']['MemoryPromotionRequestResponseDto'];
+
+/** GET /api/employees/:id/memories/team 一行：`scope='team'` 的共享记忆。 */
+export type TeamMemoryResponseDto = components['schemas']['TeamMemoryResponseDto'];
+
+/** GET /api/employees/:id/memories/team 分页信封。 */
+export type TeamMemoryPageDto = components['schemas']['TeamMemoryPageDto'];
+
+/** GET /api/employees/:id/memory-promotions 一行：申请 + 申请人 + 记忆正文/敏感级。 */
+export type MemoryPromotionItemDto = components['schemas']['MemoryPromotionItemDto'];
+
+/** GET /api/employees/:id/memory-promotions 分页信封。 */
+export type MemoryPromotionListDto = components['schemas']['MemoryPromotionListDto'];
+
+/** 批准 / 拒绝共用请求体（decisionNote ≤500，可选）。 */
+export type MemoryPromotionDecisionDto =
+  components['schemas']['MemoryPromotionDecisionDto'];
+
+/** POST /api/employees/:id/memory-promotions/:requestId/approve 响应。 */
+export type MemoryPromotionApproveResponseDto =
+  components['schemas']['MemoryPromotionApproveResponseDto'];
+
+/** POST /api/employees/:id/memory-promotions/:requestId/reject 响应。 */
+export type MemoryPromotionRejectResponseDto =
+  components['schemas']['MemoryPromotionRejectResponseDto'];
+
 /**
  * GET /api/employees/:id/memories 查询参数视图模型。
  *
@@ -54,5 +85,68 @@ export function deleteMemory(
 ): Promise<{ id: string; deleted: boolean }> {
   return client.delete<{ id: string; deleted: boolean }>(
     `/memories/${encodeURIComponent(memoryId)}`,
+  );
+}
+
+/**
+ * GET /api/employees/:id/memories/team：团队记忆只读列表。
+ *
+ * 可读面 = ADMIN 或拥有该员工 active 未过期 grant 的用户；无 grant 时后端
+ * 403 `EMPLOYEE_GRANT_MISSING`，由调用方渲染「暂无权查看」空态。
+ */
+export function listTeamMemories(
+  employeeId: string,
+  params?: { page?: number; pageSize?: number },
+): Promise<TeamMemoryPageDto> {
+  return client.get<TeamMemoryPageDto>(
+    `/employees/${encodeURIComponent(employeeId)}/memories/team`,
+    params ? { params } : undefined,
+  );
+}
+
+/** POST /api/employees/:id/memories/:memoryId/promote：提交私人记忆升格申请。 */
+export function requestMemoryPromotion(
+  employeeId: string,
+  memoryId: string,
+  body: PromoteMemoryDto,
+): Promise<MemoryPromotionRequestDto> {
+  return client.post<MemoryPromotionRequestDto>(
+    `/employees/${encodeURIComponent(employeeId)}/memories/${encodeURIComponent(memoryId)}/promote`,
+    body,
+  );
+}
+
+/** GET /api/employees/:id/memory-promotions：ADMIN 审批队列（可按状态过滤）。 */
+export function listMemoryPromotions(
+  employeeId: string,
+  params?: { status?: 'pending' | 'approved' | 'rejected'; page?: number; pageSize?: number },
+): Promise<MemoryPromotionListDto> {
+  return client.get<MemoryPromotionListDto>(
+    `/employees/${encodeURIComponent(employeeId)}/memory-promotions`,
+    params ? { params } : undefined,
+  );
+}
+
+/** POST /api/employees/:id/memory-promotions/:requestId/approve：批准并生成团队记忆。 */
+export function approveMemoryPromotion(
+  employeeId: string,
+  requestId: string,
+  body?: MemoryPromotionDecisionDto,
+): Promise<MemoryPromotionApproveResponseDto> {
+  return client.post<MemoryPromotionApproveResponseDto>(
+    `/employees/${encodeURIComponent(employeeId)}/memory-promotions/${encodeURIComponent(requestId)}/approve`,
+    body ?? {},
+  );
+}
+
+/** POST /api/employees/:id/memory-promotions/:requestId/reject：拒绝申请（不生成团队记忆）。 */
+export function rejectMemoryPromotion(
+  employeeId: string,
+  requestId: string,
+  body?: MemoryPromotionDecisionDto,
+): Promise<MemoryPromotionRejectResponseDto> {
+  return client.post<MemoryPromotionRejectResponseDto>(
+    `/employees/${encodeURIComponent(employeeId)}/memory-promotions/${encodeURIComponent(requestId)}/reject`,
+    body ?? {},
   );
 }

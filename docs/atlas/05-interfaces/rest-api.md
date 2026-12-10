@@ -139,13 +139,18 @@ ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命�
 | POST | `/nodes/:id/orphaned` | JWT+ADMIN | 标记 orphaned（停止派发新任务） |
 | POST | `/nodes/:id/revoke` | JWT+ADMIN | 吊销节点（revoked 不可恢复） |
 
-## Memories（私人记忆，[memory 模块](../01-apps/admin-api/modules/memory.md)）
+## Memories（私人记忆 / 团队记忆升格，[memory 模块](../01-apps/admin-api/modules/memory.md)）
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
 | GET | `/employees/:id/memories` | JWT | 当前用户在某员工下的私人记忆（可选 `q` 搜索、`page/pageSize`） |
 | POST | `/employees/:id/memories` | JWT | 写一条仅当前用户可见的私人记忆（owner 由 JWT 注入，DTO 不接受） |
 | DELETE | `/memories/:id` | JWT | 删除自己的私人记忆（非本人统一 404，不泄露存在性） |
+| GET | `/employees/:id/memories/team` | JWT + 该员工 active grant 或 ADMIN | 团队记忆（`scope=team`）分页列表；无授权 403 `EMPLOYEE_GRANT_MISSING` |
+| POST | `/employees/:id/memories/:memoryId/promote` | JWT | 本人 private 记忆申请升格（body `reason?` ≤500）；sensitive/重复 pending 409 |
+| GET | `/employees/:id/memory-promotions` | JWT+ADMIN | 升格申请队列（`status=pending\|approved\|rejected` 过滤、分页 20/100） |
+| POST | `/employees/:id/memory-promotions/:requestId/approve` | JWT+ADMIN | 批准：锁申请行、生成团队记忆行、回填批准人（body `decisionNote?`） |
+| POST | `/employees/:id/memory-promotions/:requestId/reject` | JWT+ADMIN | 拒绝：只写决定列，不生成团队记忆（body `decisionNote?`） |
 
 ## Metrics / Notification / AI / Audit / Config / Registry / Events
 

@@ -464,6 +464,11 @@ personal:online ──锁屏/退出──▶ personal:offline
 > **M15（2026-12-10）**：申请生命周期切片「员工授权申请撤销 v1」契约见
 > [employee-grant-cancel-v1.md](employee-grant-cancel-v1.md)——申请人可撤回自己的
 > pending 申请（cancelled）、不生成 grant、可重新申请；ADMIN 队列不再出现。
+>
+> **M16（2026-12-11）**：团队记忆切片「团队记忆升格 v1」契约见
+> [team-memory-promotion-v1.md](team-memory-promotion-v1.md)——私人记忆经 ADMIN
+> 审批升格为员工团队记忆（sensitive 永不升格），拥有员工 active grant 的用户可读；
+> v1 不引入 team 实体，team_id 取员工项目/默认项目。
 
 **范围**
 

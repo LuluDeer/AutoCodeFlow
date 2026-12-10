@@ -1222,6 +1222,22 @@
         {
           "code": "MEMORY_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "MEMORY_PROMOTION_NOT_PENDING",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_PROMOTION_PENDING",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_PROMOTION_SOURCE_INVALID",
+          "status": 409
+        },
+        {
+          "code": "MEMORY_TEAM_SENSITIVE_FORBIDDEN",
+          "status": 409
         }
       ]
     },

@@ -26,6 +26,7 @@ import VersionEditor from './employee-detail/VersionEditor';
 import EmployeeGrantsPanel from './employee-detail/EmployeeGrantsPanel';
 import EmployeeAuditPanel from './employee-detail/EmployeeAuditPanel';
 import EmployeeUsagePanel from './employee-detail/EmployeeUsagePanel';
+import EmployeeMemoryPromotionsPanel from './employee-detail/EmployeeMemoryPromotionsPanel';
 import EmployeeTriggerPanel from './employee-detail/EmployeeTriggerPanel';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
@@ -304,6 +305,16 @@ export default function EmployeeDetailPage() {
           title={t('empDetail.section.usage')}
         >
           <EmployeeUsagePanel employeeId={id} />
+        </Card>
+      )}
+
+      {id && (
+        <Card
+          variant="borderless"
+          style={{ marginTop: 16 }}
+          title={t('empDetail.section.memoryPromotions')}
+        >
+          <EmployeeMemoryPromotionsPanel employeeId={id} />
         </Card>
       )}
 

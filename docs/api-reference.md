@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 380 个操作，覆盖 328 个路径。
+共 385 个操作，覆盖 333 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1635,6 +1635,11 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/employees/{id}/grants/batch-revoke` | 批量撤销员工授权（幂等跳过无 active 授权的用户） |
 | GET | `/employees/{id}/memories` | 当前用户在某员工下的私人记忆（可选 q 搜索、page/pageSize） |
 | POST | `/employees/{id}/memories` | 写一条仅当前用户可见的私人记忆 |
+| POST | `/employees/{id}/memories/{memoryId}/promote` | 申请把自己的私人记忆升格为团队记忆 |
+| GET | `/employees/{id}/memories/team` | 团队记忆列表（ADMIN 或该员工 active grant 持有者） |
+| GET | `/employees/{id}/memory-promotions` | ADMIN 查看某员工的升格申请队列 |
+| POST | `/employees/{id}/memory-promotions/{requestId}/approve` | ADMIN 批准升格并生成团队记忆 |
+| POST | `/employees/{id}/memory-promotions/{requestId}/reject` | ADMIN 拒绝升格申请（不生成团队记忆） |
 | GET | `/employees/{id}/runs` | 会话列表 |
 | GET | `/employees/{id}/triggers` | 触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行） |
 | POST | `/employees/{id}/triggers/{triggerId}/disable` | 停用定时计划（幂等；不修改 nextRunAt/lastRunAt） |

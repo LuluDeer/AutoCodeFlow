@@ -151,7 +151,7 @@ const ACTION_LABEL_KEYS: Record<string, string> = {
   'employee.grant.request.approve': 'audit.action.employee_grant_request_approve',
   'employee.grant.request.reject': 'audit.action.employee_grant_request_reject', 'employee.grant.request.cancel': 'audit.action.employee_grant_request_cancel',
   'employee.memory.create': 'audit.action.employee_memory_create',
-  'employee.memory.delete': 'audit.action.employee_memory_delete',
+  'employee.memory.delete': 'audit.action.employee_memory_delete', 'employee.memory.promote': 'audit.action.employee_memory_promote', 'employee.memory.promote_reject': 'audit.action.employee_memory_promote_reject', 'employee.memory.promote_request': 'audit.action.employee_memory_promote_request',
   'employee.run': 'audit.action.employee_run', 'employee.trigger.enable': 'audit.action.employee_trigger_enable',
   'employee.session.start': 'audit.action.employee_session_start', 'employee.trigger.disable': 'audit.action.employee_trigger_disable', 'employee.trigger.run': 'audit.action.employee_trigger_run',
   'employee.usage.export': 'audit.action.employee_usage_export',

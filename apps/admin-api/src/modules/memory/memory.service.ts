@@ -33,6 +33,59 @@ export interface PrivateMemoryPage {
   pageSize: number;
 }
 
+/** 团队读面返回行：scope 永为 team，promotedFrom 为升格来源（直写团队记忆为 NULL）。 */
+export interface TeamMemoryRow {
+  id: string;
+  employeeId: string;
+  scope: string;
+  content: string;
+  sensitivity: MemorySensitivity;
+  createdAt: Date;
+  promotedFrom: string | null;
+}
+
+export interface TeamMemoryPage {
+  data: TeamMemoryRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/**
+ * 团队读面授权谓词（R355 §2.1 A-2）：ADMIN 跳过；其余用户必须持有该员工
+ * user 主体、active、未过期的授权。无命中统一 403 EMPLOYEE_GRANT_MISSING，
+ * 不泄露「无授权 / 已撤销 / 已过期」差异（与工位同口径）。
+ */
+export const ACTIVE_EMPLOYEE_GRANT_SQL = `
+  SELECT 1
+    FROM "employee_grant"
+   WHERE "employee_id" = $1
+     AND "user_id" = $2
+     AND "principal_kind" = 'user'
+     AND "status" = 'active'
+     AND ("expiry_at" IS NULL OR "expiry_at" > now())
+   LIMIT 1
+`;
+
+/** 团队记忆谓词：`scope='team'` 是 SQL 字面量，调用方无法传参改写为 private。 */
+export const TEAM_MEMORY_PREDICATE = `"employee_id" = $1 AND "scope" = 'team'`;
+
+export const TEAM_MEMORY_LIST_SQL = `
+  SELECT "id", "employee_id" AS "employeeId", "scope", "content",
+         "sensitivity", "created_at" AS "createdAt",
+         "promoted_from" AS "promotedFrom"
+    FROM "memory"
+   WHERE ${TEAM_MEMORY_PREDICATE}
+   ORDER BY "created_at" DESC, "id" DESC
+   LIMIT $2 OFFSET $3
+`;
+
+export const TEAM_MEMORY_COUNT_SQL = `
+  SELECT count(*)::int AS "total"
+    FROM "memory"
+   WHERE ${TEAM_MEMORY_PREDICATE}
+`;
+
 /**
  * 私人记忆的隔离谓词（**唯一**入口）。
  *
@@ -272,6 +325,45 @@ export class MemoryService {
       employeeId,
       ownerUserId,
       escaped,
+    ])) as { total: number }[];
+    return {
+      data: rows,
+      total: counts[0]?.total ?? 0,
+      page: safePage,
+      pageSize: safePageSize,
+    };
+  }
+
+  /**
+   * 团队读面（R355 §2.1 A-2）：ADMIN 或有该员工 active 未过期 grant 的用户，
+   * 只返回 `scope='team' AND employee_id=:id`，按 created_at DESC 分页。
+   * private 行无论归属谁都不进入本读面（谓词在 SQL 层，非内存过滤）。
+   */
+  async listTeam(
+    employeeId: string,
+    userId: number,
+    isAdmin: boolean,
+    page = 1,
+    pageSize = 20,
+  ): Promise<TeamMemoryPage> {
+    if (!isAdmin) {
+      const grants = (await this.repo.manager.query(ACTIVE_EMPLOYEE_GRANT_SQL, [
+        employeeId,
+        userId,
+      ])) as unknown[];
+      if (grants.length === 0) {
+        throw new AppError(ErrorCode.EMPLOYEE_GRANT_MISSING, { employeeId });
+      }
+    }
+    const safePage = clampPage(page);
+    const safePageSize = clampPageSize(pageSize);
+    const rows = (await this.repo.manager.query(TEAM_MEMORY_LIST_SQL, [
+      employeeId,
+      safePageSize,
+      (safePage - 1) * safePageSize,
+    ])) as TeamMemoryRow[];
+    const counts = (await this.repo.manager.query(TEAM_MEMORY_COUNT_SQL, [
+      employeeId,
     ])) as { total: number }[];
     return {
       data: rows,
