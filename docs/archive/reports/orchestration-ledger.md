@@ -2824,6 +2824,17 @@
 - 证据（分层）：后端单测 **5 suites / 70 passed / 0.748s**；前端 **14 passed / act 警告 0**；真栈 e2e **11 passed / 1.667s**（独立 schema 真迁移、真 Nest HTTP、断言行级副作用）；route-stub 浏览器旅程 **1 passed / 10.8s** + 3 张截图；反假绿两组均转红（删 grant 闸门 403→500；删空交集闸门 403→201 且探针实测 `sessions=1/threads=1/audit=1/stream=1` 泄露），还原复跑全绿；`make check` 8/8、size-caps、api-reference(305)、api-i18n(2648/映射 2366)、web-type-drift(手写 187/派生 66/schema 408)、error-i18n(456)、lint:i18n(zh/en 5439)、docs 8/8、route-authz(353/48) 全 0。
 - 边界：**第 4 级（真栈浏览器）未覆盖**（无员工/grant 种子，未起真实栈）；SSE 仅替身；`employee_chat` 只有只读工具面、工具级求值审计留下片；`scope={}` 拒资源绑定工具；不做使用管理面/市场/团队记忆/计量；前端历史列表未接线、错误码未逐码映射、chip 不随会话持续、窄屏与长列表未验；仅 Chromium。本机 node v22 需用 v26 驱动 jest（CI Node 24）。
 
+### Round 339 — 2026-12-10（员工工位 v2：受控做事 + 使用情况可见）
+
+- 输入：`employee-desk-v2`（契约 `docs/plan/employee-desk-v2.md`，路线 Phase 1 第二切片）。
+- 编排：三切片并行 —— D 后端 `employee_chat` 工具级治理、E 管理面使用情况读面、F 演示种子 + 真栈浏览器旅程；lead 冻结 v2 契约（响应字段/语义/文件边界/验收矩阵）、集成期复核 diff、修既有 CI 红灯、独立复跑真栈 e2e、回写 handoff/ledger。
+- D（P0）：`employee_chat` 白名单 = 只读集 + **唯一** `notify.send`；新 `employee-chat-gate.ts`（`handleEmployeeChatGate` + `employeeSessionGate` 平行分发，端口化零 DB 依赖）实现 能力映射→身份快照（employeeId 取会话 context、subject 取 createdBy）→ evaluator 缺失/求值抛错一律 fail-closed → ask 建单 + 审计行桥接 / granted 复用 / denied 拒绝 / 缺指纹 fail-closed；新 `evaluateUserEmployeeChatTool`（threadId 反查 + S 取 thread 持久值、缺 thread 不降级、能力策略复用 system 同一实现）；两条 bridge 加可选 `principalId`（run 缺省 `system:schedule`，行为逐字不变）；`backfill` kind 扩 `employee_run|employee_chat`。为守 size-caps 把 HEAD run 分支内联闭包下沉到 eval 侧 `buildEmployeeGatePorts` 工厂（executor 931/667，基线 961/694）。
+- E（P1）：`GET /api/employees/:id/usage`（ADMIN、只读、唯一参数 limit）——4 条 SQL（聚合/决策分组/会话列表/username 批量回填，无 N+1、零新表零迁移）；`sessionCount` 含 user+system、`userCount` 只数 user 去重、`decisionCounts` 缺项补 0、未知值 fail-closed、`last_active_at DESC NULLS LAST`；前端详情页一张 Card + `EmployeeUsagePanel`（KPI/分布/会话表/三态）+ 16 条 zh/en 词条 + 合同派生类型；生成链重跑（openapi 306 路径、api-types 纯增 92 行、api-reference 306/357、en-map +19）。
+- F：`scripts/demo-employee-desk-seed.mjs`（零依赖幂等种子，`--clean`，末行摘要）+ `selftest.mjs`（16 断言）+ `e2e/employee-desk-real-stack.spec.ts`（真 admin-api + 真 PG `autoflow` + 真 Redis + 真 Chromium，desktop/narrow 双视口）。
+- 集成期修掉：① 既有 CI 红灯 `test/employee-ask-approval-real-pg.e2e-spec.ts` 迁移清单缺 `1790000000218`（`AgentApproval.revokedAt` 不存在，5 例全红）→ 补齐后 5 passed / 2.366s；② `check:docs` 因 v2 契约成孤儿文档 → 在 `digital-employee-program.md` 加入口后 8/8。
+- 证据（分层）：单测 12（chat-gate）+ 6（usage）+ 48（run/审批相邻回归）+ 5（前端面板）；**全量回归 admin-api 759 suites / 11747 passed / 0 failed（6G 堆会 OOM，用 10G + `--experimental-vm-modules`）、admin-web 4371 passed / 1 skipped**；真栈 e2e **4 suites / 26 passed / 2.942s**（chat-governance 6 + desk v1 回归 + usage 7 + tool-executor-employee-gate）；**浏览器第 4 级 2 passed / 11.5s** + 8 截图 + 2 evidence JSON；种子自检 16 条、幂等复用、`--clean` 可回滚；反假绿把 chat 分支短路 ⇒ 4 条转红、⑤⑥ 仍绿、还原字节一致；`make check` 8/8、size-caps、api-reference(306)、api-i18n(2668/映射 2385)、web-type-drift、error-i18n、lint:i18n(4423/5455)、docs 8/8、route-authz(354/48) 全 0。
+- 边界：**审批 ask→批准→重放仅到第 3 级**（本机 `AI_PROVIDER=disabled`、无 chat 模型，会话在模型调用步被 SSRF 闸拒 `192.168.1.1`；浏览器旅程审批段为条件断言记 gap，不写成真栈已验收）；传输层/通知仍为计数桩；`employee_chat` 只放开 `notify.send`；`scope={}` 仍拒资源绑定工具；使用情况无时间窗/导出/配额；`agent_sessions.created_at` 无时区只断言非空；窄屏抽屉 header 开关只开不关（未修，待分派）；`--clean` 为归档软删会累积行。
+
 ## 5. 模块后续队列（滚动维护）
 
 由各模块负责人在每轮返回「后续 3–5 个切片建议」，lead 去重后入板。当前已知候选：

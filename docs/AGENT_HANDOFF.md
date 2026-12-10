@@ -13,6 +13,43 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-10 第 339 轮 · 员工工位 v2 受控做事 + 使用情况可见）
+
+**一句话：v1 的业务用户已经能在工位里开会话，但员工只能读、管理员看不到“谁在用、用了多少、被拦了多少”；本轮把「唯一一个受控外发动作」打开（`notify.send` 走 user 主体求值：allow/ask/deny，ask 走真审批单 + 批准后重放），并给管理面加了员工使用情况读面（会话数 / 使用人数 / 决策分布 / 最近会话），配套可重复的演示种子与真栈浏览器旅程。零新表、零迁移、零新依赖。**
+
+- **契约**：`docs/plan/employee-desk-v2.md` 冻结（响应字段、语义 1–7、三切片文件边界、验收矩阵与反假绿要求、非目标）；`docs/plan/digital-employee-program.md` Phase 1 加入口（同时解掉 docs 孤儿文档判据）。
+- **切片 D（P0 后端：employee_chat 工具级治理）**
+  - 白名单：`SESSION_TOOL_ALLOWLIST["employee_chat"] = [...READ_ONLY_TOOL_NAMES, "notify.send"]`——**唯一**受控外发例外，其余写/删除/部署/触发一律不放；`employee_run` 白名单不变。
+  - 新门禁 `evaluation/employee-chat-gate.ts`：`handleEmployeeChatGate`（① 能力映射未映射即拒 ② employeeId 取会话 context（模型不可改）、subject 取 `createdBy` 且必须解析为合法 user 主体 ③ evaluator 缺失 fail-closed ④ 求值抛错 fail-closed ⑤ ask：同键 granted 复用 / denied 拒 / 缺会话或指纹 fail-closed / 建单并桥接审计行）；同文件 `employeeSessionGate` 只做 `employee_run`（system 主体）与 `employee_chat`（user 主体）的平行分发与端口装配。
+  - 求值：`EmployeeEvaluationService.evaluateUserEmployeeChatTool({employeeId, subject, sessionId, capabilityKey, args})`——threadId 由 sessionId 反查并取 thread 持久化的能力集 S（**缺 thread 不退回 E∩G**）；能力策略复用既有 `resolveSystemEmployeeCapabilityDecision`（system 路径逐字不变）；`policyLayers = {managed:allow, employee:policy.decision, grant:allow, session:allow}`；审计仍由 `evaluate()` 自身写 `audit_action`，不新增表。
+  - 审计闭环：`linkEmployeeRunAuditApproval` / `backfillEmployeeRunAudit` 增可选 `principalId`（缺省 `system:schedule`，run 路径不传、行为不变）；`backfillEmployeeAuditOutcome` 的 kind 扩为 `employee_run | employee_chat`。
+  - 工程性说明（为守住 executor size-caps 零余量）：把 HEAD 里 `employee_run` 分支的内联闭包下沉到 eval 侧 `buildEmployeeGatePorts` 工厂，executor 只剩一行委托；run 的 `awaitingRow` 参数次序、能力键/employeeId 守卫、`linkAuditApproval` 参数与 HEAD 一一对应，run 单测与真栈 e2e 全绿。
+- **切片 E（P1 管理面：使用情况）**
+  - `GET /api/employees/:id/usage`（ADMIN，唯一参数 `limit`）：响应 `{employeeId, sessionCount, userCount, lastActiveAt, decisionCounts{allow,ask,deny}, limit, sessions[]}`；`sessionCount` 含 user+system 主体、`userCount` 只数 user 去重、`decisionCounts` 缺项补 0、未知 decision 值 fail-closed 忽略、`sessions` 默认 20 上限 50 且 `last_active_at DESC NULLS LAST`、username 批量回填、零副作用（只读）、404 `EMPLOYEE_NOT_FOUND`。
+  - 实现口径：4 条 SQL（聚合 / 决策分组 / 会话列表 / username 批量回填），**无 N+1、零新表零迁移**；`userCount` 与 `lastActiveAt` 的 FILTER 都带 `session_id IS NOT NULL`——无会话线程不计入使用人数与最近活跃（e2e 用一条无 session_id 的线程钉住了这条）。
+  - 前端：详情页追加一张 Card，取数与聚合全在新面板 `pages/employee-detail/EmployeeUsagePanel.tsx`（KPI + 决策分布 + 会话表 + 加载/空/错误三态），页面函数体未塞逻辑；`api/employees.ts` 新增 3 个合同派生类型 + `fetchEmployeeUsage`（零手写镜像）；`empDetail.usage.*` zh/en 成对 16 键 + section 标题。
+- **切片 F（演示种子 + 真栈旅程）**
+  - `scripts/demo-employee-desk-seed.mjs`：Node ≥18 原生零依赖，幂等建「能力 → 员工 → 已发布版本 → 业务用户 → active 授权」；`--clean` 撤销授权/归档员工/删用户；末行 `ACF_EMPLOYEE_DESK_SEED_SUMMARY {...}` 供脚本与旅程共用；缺口令非零退出。`scripts/demo-employee-desk-seed.selftest.mjs` 16 条离线断言（含信封拆包、幂等复用、500/缺 id 反证）。
+  - `apps/admin-web/e2e/employee-desk-real-stack.spec.ts` + `apps/admin-web/scripts/playwright.employee-desk-real.config.ts`：**真栈**（真 admin-api 进程 + 真 PG `autoflow` + 真 Redis + 真 Chromium）旅程——业务用户 UI 登录 → 我的员工行 → 草稿 chip → 开会话 → 回读会话历史 → 审计页 `employee.session.start`；desktop 1440×900 与 narrow 390×844 双视口。
+- **集成期我修掉/收口的东西（超出三切片边界但属 lead 职责）**
+  1. **既有 CI 红灯**：`test/employee-ask-approval-real-pg.e2e-spec.ts` 的迁移清单缺 `1790000000218-AddAgentApprovalRevocation` ⇒ 实体 `AgentApproval.revokedAt` 不存在 ⇒ 5 例全红（HEAD 即如此，CI 的 `npm run test:e2e` 会跑到）。补两行后 **5 passed / 2.366s**。
+  2. **docs 孤儿文档判据**：v2 契约未被引用 ⇒ `check:docs` 8/8 变 7/8；在 `digital-employee-program.md` Phase 1 上下文加入口后恢复 8/8。
+- **分层证据（我独立复跑，按 AGENTS.md §4.4 分级）**
+  - 单测（第 2 级）：chat-gate **12 passed**；usage service **6 passed**；employee_run/审批相邻回归 **48 passed**（11 + 37）；前端 usage 面板 **5 passed**；`make check` 覆盖的 157 后端用例全绿。**全量回归**：admin-api `jest --runInBand` **759 suites / 11747 passed / 16 skipped / 0 failed**（需 `NODE_OPTIONS="--experimental-vm-modules --max-old-space-size=10240"`，6G 会 OOM）；admin-web `vitest run` **4371 passed / 1 skipped / 0 failed / 114.5s**。
+  - 真栈 e2e（第 3 级）：**4 suites / 26 passed / 2.942s**（`employee-chat-governance` 6 + `employee-desk` v1 回归 + `employee-usage` 7 + `tool-executor-employee-gate`），独立 schema、真 Nest + 真 TypeORM，断言落到行级副作用（审计行 `result_status`/`approval_id`、审批单 `pending→consumed|denied`、台账 `ok|denied|awaiting_approval`、跨用户零发送、只读工具零审计）。
+  - 浏览器（**第 4 级：真栈**）：`2 passed / 11.5s`（desktop + narrow），8 张截图 + 2 份 evidence JSON 在 `artifacts/verification/employee-desk-v2-browser/`；种子自检 16 条，重复跑全 reused、`--clean` 可回滚。
+  - 反假绿：D 做 mutation——把编排器 `employee_chat` 分支短路为 false（fail-open）⇒ ①allow 回放、②E 不含能力零发送、④跨用户零发送、③ask 挂起/拒绝零发送 **4 条转红**，⑤run 回归与⑥只读工具仍绿；逐字还原后 6 passed 且 `diff -q` 字节一致。我另复核了断言来源：发送计数全部落在 `apiInvoke` 的 `toHaveBeenCalledTimes(1)` / `not.toHaveBeenCalled()`，不是看 HTTP 200 或文案。
+  - 门禁：`make check` **8/8**（26 个源码/测试文件）、`check:size-caps` 绿（3465 文件 / 22062 函数 / 136 构造器）、`check:api-reference`（306 路径）、`check:api-i18n`（2668 节点 / 映射 2385）、`check:web-type-drift`、`check:error-i18n`、`lint:i18n`（4423 静态键 vs zh/en 5455）、`check:docs` 8/8、`check:route-authz`（354 路由 / 48 控制器）。
+- **未覆盖边界（不许当已验收）**
+  1. **审批重放的浏览器级闭环未验**：本机 `AI_PROVIDER=disabled`，LM Studio 只挂了 embedding/语音模型（无 chat 模型），会话在模型调用步失败（`LLM call failed: URL host 192.168.1.1 在拒绝名单内`——SSRF 闸拒私有网段）；因此 `notify.send` 的 ask→建单→批准→重放只到**第 3 级真 PG**（D 的 e2e 已断言审批单状态迁移与重放恰好一次发送），浏览器旅程里的审批段是条件断言并记录为 gap，**不写成真栈已验收**。
+  2. 传输层与通知投递仍为桩（`AgentApiClient.invoke` / `AgentNotifyService.notify` 计数替身），未验证真实渠道下发与出站 HTTP。
+  3. `employee_chat` 仍只放开 `notify.send` 一个非只读工具；`scope={}` ⇒ 资源绑定工具仍一律拒绝；其余写/删除/部署/触发工具不在白名单。
+  4. 使用情况只做只读读面，无时间窗过滤/导出/配额计量；`agent_sessions.created_at` 是无时区 `TIMESTAMP`，e2e 只断言非空日期串不断言逐字时刻（`last_active_at` 为 timestamptz，逐字比对通过）。
+  5. 产品侧观察（未修，待分派）：窄屏 rail 抽屉的 header 开关按钮只负责打开、不负责关闭（只能点抽屉内 ✕）。
+  6. `--clean` 走归档软删（后端无硬删员工接口），重复 clean/reseed 会累积归档行。
+  7. 本机默认 `node` v22.23.2（engines ≥24）跑 jest 需 `PATH=/opt/homebrew/opt/node@26/bin:$PATH`；CI 是 Node 24。
+- **Git**：提交到 `develop`，**未 push**；用户工作区既有的 `AGENTS.md` / `Makefile` 改动未 stage、未提交。
+
 ## 本次交接（2026-12-10 第 338 轮 · 员工工位 v1 可用闭环）
 
 **一句话：数字员工此前只是管理台资产（ADMIN 能建能发，业务用户既看不见也开不了会话）；本轮补上「使用者入口 + 服务端闸门」——被授权的业务用户在工作台看见「我的员工」，点开能以该员工身份开会话，得到岗位人设 + 能力收窄 + 会话锚点，无授权者既看不见也开不了，且会话起点有审计。**
