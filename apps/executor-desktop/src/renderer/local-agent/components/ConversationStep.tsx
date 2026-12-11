@@ -126,10 +126,10 @@ export function segmentMessageText(raw: string): MessageSegment[] {
 }
 
 /** CV-11：结构化消息文本。文本节点由 React 转义，绝不使用 innerHTML。 */
-export function MessageText({ text }: { text: string }): React.JSX.Element {
+export function MessageText({ text, className, testId }: { text: string; className?: string; testId?: string }): React.JSX.Element {
   const segments = segmentMessageText(text);
   return (
-    <div className="wb-msg-text">
+    <div className={`wb-msg-text${className ? ` ${className}` : ''}`} data-testid={testId}>
       {segments.map((segment, index) => {
         const key = `${segment.type}-${index}`;
         if (segment.type === 'code') {
@@ -423,7 +423,7 @@ export function ConversationReceiptCard({
           <strong>{t('localWb.msg.receiptTitle')}</strong>
           {time ? <time dateTime={time}>{formatClock(time)}</time> : null}
         </div>
-        <p className="wb-receipt-summary" data-testid="wb-receipt-summary">{summary}</p>
+        <MessageText text={summary} className="wb-receipt-summary" testId="wb-receipt-summary" />
         <div className="wb-receipt-artifacts">
           <span>{t('localWb.msg.receiptArtifacts')}</span>
           {files.length > 0 ? (

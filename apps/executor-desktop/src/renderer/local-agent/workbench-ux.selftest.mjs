@@ -398,3 +398,99 @@ function loadTsModule(file, deps = {}) {
 
   console.log('R13 对话区滚动锚点自检: CV-01/03/04/05/08 纯函数 19 断言通过');
 }
+
+// ── ⑤ R14 对话区消息分段：CV-11 纯函数真执行 ───────────────────────────────
+{
+  // 组件模块需要的最小 React 替身：本段只直调纯函数 / 无 hooks 的 MessageText。
+  const react = {
+    __esModule: true,
+    createElement(type, props, ...children) {
+      return {
+        type: typeof type === 'function' ? (type.name || 'component') : String(type),
+        props: props || {},
+        children: children.flat(Infinity).filter((v) => v !== null && v !== undefined && v !== false && v !== true),
+      };
+    },
+    Fragment: Symbol.for('wb-ux.Fragment'),
+    useState(init) { return [typeof init === 'function' ? init() : init, () => {}]; },
+    useRef(value) { return { current: value }; },
+  };
+  react.default = react;
+  const step = loadTsModule(resolve(here, 'components', 'ConversationStep.tsx'), {
+    react,
+    '../../components/Icon': { __esModule: true, default: () => null },
+    '../view-model': { formatClock: () => '' },
+    './shared': { t: (key) => key },
+    '../texts': { lt: (key) => key },
+  });
+  const segment = step.segmentMessageText;
+  const types = (segments) => segments.map((s) => s.type);
+  const textOf = (segments) => segments.filter((s) => s.type === 'text').map((s) => s.text).join('');
+
+  // ① fenced code：语言放 data-lang，代码保留换行，围栏标记不泄漏到文本。
+  const fenced = segment('执行：\n```bash\nset -euo pipefail\necho ok\n```\n完成');
+  assert.deepEqual(types(fenced), ['text', 'code', 'text'], 'CV-11：fenced code 切出独立块');
+  assert.equal(fenced[1].lang, 'bash', 'CV-11：lang 记录为 bash');
+  assert.equal(fenced[1].text, 'set -euo pipefail\necho ok', 'CV-11：代码块保留换行且不含围栏');
+  assert.ok(!textOf(fenced).includes('```'), 'CV-11：正文文本不再出现字面反引号围栏');
+
+  // ② 未闭合围栏按代码块处理（不整段吞成 HTML，纯文本仍是 React 转义）。
+  const unclosed = segment('```js\nconst a = 1;');
+  assert.deepEqual(types(unclosed), ['code'], 'CV-11：未闭合围栏也走代码块');
+  assert.equal(unclosed[0].lang, 'js', 'CV-11：未闭合围栏保留 lang');
+
+  // ③ 行内 code：仅配对反引号才成为 inlineCode，未配对按普通文本保留。
+  const inline = segment('运行 `npm run typecheck:renderer` 后检查');
+  assert.deepEqual(types(inline), ['text', 'inlineCode', 'text'], 'CV-11：行内 code 单独成段');
+  assert.equal(inline[1].text, 'npm run typecheck:renderer', 'CV-11：行内 code 内容完整');
+  const unmatched = segment('半个 ` 反引号');
+  assert.equal(textOf(unmatched), '半个 ` 反引号', 'CV-11：未配对反引号原样保留');
+
+  // ④ URL：http/https 自动成 url 段，尾随中英文标点留在文本。
+  const linked = segment('文档 https://example.com/a?b=1&c=2。以及 http://127.0.0.1:9/x');
+  const links = linked.filter((s) => s.type === 'url');
+  assert.equal(links.length, 2, 'CV-11：两条 URL 都识别');
+  assert.equal(links[0].href, 'https://example.com/a?b=1&c=2', 'CV-11：URL 尾随中文句号不并入 URL');
+  assert.equal(links[1].href, 'http://127.0.0.1:9/x', 'CV-11：http URL 也识别');
+  assert.ok(linked.some((s) => s.type === 'text' && s.text.includes('。')), 'CV-11：标点保留在文本段');
+
+  // ⑤ 普通文本：换行/制表符原样保留，HTML 片段不解析、不丢字符。
+  const plain = segment('第一行\n第二行\t缩进\n<b>不是粗体</b> & <script>alert(1)</script>');
+  assert.equal(textOf(plain), '第一行\n第二行\t缩进\n<b>不是粗体</b> & <script>alert(1)</script>',
+    'CV-11：普通文本逐字保留（无 innerHTML 解析）');
+
+  // ⑥ 渲染层：pre > code[data-lang]、inline code、URL title 文本（渲染层禁导航）。
+  const tree = step.MessageText({ text: '前 `x` https://example.com/p\n```bash\nls -la\n```' });
+  assert.equal(tree.props.className, 'wb-msg-text', 'CV-11：消息文本容器不再是单个 p');
+  const nodes = [];
+  (function walk(node) {
+    if (!node || typeof node !== 'object') return;
+    nodes.push(node);
+    for (const child of node.children || []) walk(child);
+  })(tree);
+  const pre = nodes.find((n) => n.type === 'pre');
+  assert.ok(pre && pre.props.className === 'wb-msg-code', 'CV-11：代码块渲染为 pre.wb-msg-code');
+  const code = nodes.find((n) => n.type === 'code' && n.props['data-lang'] === 'bash');
+  assert.equal(code.children[0], 'ls -la', 'CV-11：pre 内 code 带 data-lang 并保留代码');
+  assert.equal(nodes.filter((n) => n.type === 'code' && n.props.className === 'wb-msg-inline-code').length, 1, 'CV-11：行内 code 渲染为 code');
+  const urlNode = nodes.find((n) => n.type === 'span' && n.props.className === 'wb-msg-url');
+  assert.equal(urlNode.props.title, 'https://example.com/p', 'CV-11：URL 文本带 title 提示');
+  assert.equal(urlNode.props['data-url'], 'https://example.com/p', 'CV-11：URL 原文可读取/复制');
+  assert.equal(nodes.filter((n) => n.type === 'a').length, 0, 'CV-11：渲染层不走 <a>（R102-A1/D 禁导航）');
+
+  // CV-12：idle + 0 步不出标题气泡；非 idle / 有历史步骤时 fallback 不变。
+  const sessionOf = (status, steps = [], goal = '新会话（空）') => ({ status, steps, goal });
+  assert.deepEqual(step.conversationTurns(sessionOf('idle')), [], 'CV-12：idle 0 步不再用标题造用户消息');
+  const failedTurns = step.conversationTurns(sessionOf('failed'));
+  assert.equal(failedTurns.length, 1, 'CV-12：failed 0 步仍保留标题 fallback');
+  assert.equal(failedTurns[0].role, 'user', 'CV-12：failed fallback 仍是用户轮次');
+  assert.equal(step.conversationTurns(sessionOf('running'))[0].step.summary, '新会话（空）', 'CV-12：running 0 步 fallback 不变');
+  assert.equal(step.conversationTurns(sessionOf('idle', [
+    { seq: 2, kind: 'assistant', summary: '已有回复', timestamp: '' },
+  ]))[0].step.summary, '已有回复', 'CV-12：idle 有历史步骤时照常出消息');
+  assert.equal(step.conversationTurns(sessionOf('idle', [
+    { seq: 2, kind: 'tool', summary: '工具', timestamp: '' },
+  ])).length, 1, 'CV-12：idle 有历史工具步骤时仍保留标题 fallback');
+
+  console.log('R14 消息分段/空轮次自检: CV-11 fenced/inline/URL/转义/渲染 + CV-12 idle 边界通过');
+}

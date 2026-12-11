@@ -53,6 +53,12 @@ import { changedEntriesOf, dirtySectionsOf } from './config/dirty';
 import { classifyConnectionTest, shouldPromptRetestAfterSave } from './config/connection-test-view';
 import { type NumRule, commitFromDraft, draftOrDisplay, settleDraft, withoutKey } from './config/num-draft';
 import { normalizeSearchTerm, searchResultsOf } from './config/search-index';
+// CF-07：端口失焦「已钳制」与「范围错误」互斥的判定（纯函数；0/负数/非数字仍报错）。
+import { portRangeErrorOf } from './config/port-range';
+// CF-09：右栏「当前生效」按当前分区生成（卡片外提，连接页四项不回归）。
+import EffectiveCard from './config/EffectiveCard';
+// CF-08：搜索范围配置（仅搜索字段 + 字段同义词）外提，主函数不再维护两张表。
+import { FIELD_SEARCH_KEYWORDS, searchFieldKeysOf } from './config/search-config';
 import { fieldErrorProps } from './config/agent-matrix';
 import AgentPermissionMatrix from './config/AgentPermissionMatrix';
 import ConfigSearchBox from './config/ConfigSearchBox';
@@ -181,6 +187,10 @@ const SECTION_KEYS: Record<SectionId, string[]> = {
   about: ['logLevel', 'autoStartExecutor', 'notifyEnabled', 'notifyQuietHoursEnabled', 'notifyQuietStart', 'notifyQuietEnd', 'uiLanguage'],
 };
 
+// CF-08：搜索键表 = 脏点键表 + 仅搜索字段（themeMode / autoLaunch）。
+// 两张表都在 pages/config/search-config.ts，避免主函数继续变大。
+const SEARCH_FIELD_KEYS = searchFieldKeysOf(SECTION_KEYS);
+
 // UI V5：左侧导航按「基础 / 运行时 / 系统」分组，组内保持原有 5 个分区顺序。
 // 分组标题走 cfgx.nav.*（11px / --text3），不再是每项下方的副标题。
 const NAV_GROUPS: { labelKey: string; sections: SectionId[] }[] = [
@@ -254,6 +264,10 @@ const FIELD_LABEL_KEYS: Array<[string, string]> = [
   ['notifyQuietHoursEnabled', 'cfg.gen.quietHoursTitle'],
   ['notifyQuietStart', 'cfg.gen.quietStart'],
   ['notifyQuietEnd', 'cfg.gen.quietEnd'],
+  // CF-08：即时生效字段（不存 form，走 localStorage / autolaunch IPC）也要能被
+  // 搜索命中并显示人话标签；它们不进 SECTION_KEYS，故不参与脏点与改动清单。
+  ['themeMode', 'cfg.gen.themeLabel'],
+  ['autoLaunch', 'cfg.gen.autoLaunchTitle'],
 ];
 
 /** 改动清单取值格式化：密钥一律掩码（改动清单不能变成密钥泄露面），数组
@@ -381,12 +395,15 @@ export default function ConfigPage() {
    * 数值输入 onBlur：完整 parseBoundedInt 收口（空串=默认/越界钳制）+ 清草稿。
    * P3-7：越界钳制不再静默——原始输入是合法整数但被改写时给一次性提示
    * （空串/非数字回落默认是「未指定」既定语义，不算钳制，不打扰）。
+   * CF-07：返回收口结果，调用方（端口）据 settled.parsed 做范围校验，
+   * 不再拿钳制前的原始值再报一次范围错误。
    */
-  function numBlur(key: string, rule: NumRule, raw: string): void {
+  function numBlur(key: string, rule: NumRule, raw: string): { parsed: number; clamped: boolean } {
     setNumDrafts((d) => withoutKey(d, key));
     const settled = settleDraft(rule, raw);
     if (settled.clamped) reportClamp(key, settled.parsed);
     set(key, settled.parsed);
+    return settled;
   }
   const changedEntries = useMemo(
     () => changedEntriesOf(form, savedForm, FIELD_LABEL_KEYS),
@@ -512,15 +529,14 @@ export default function ConfigPage() {
     else clearFieldError(key);
   }
 
-  /** UI V5：端口区间校验——与保存路径的 1–65535 钳制同口径，但不阻断。 */
-  function validatePortRange(raw: string): void {
-    const trimmed = raw.trim();
-    if (trimmed === '') {
-      clearFieldError('executorPort');
-      return;
-    }
-    const n = Number.parseInt(trimmed, 10);
-    if (!Number.isFinite(n) || n < 1 || n > 65535) {
+  /**
+   * UI V5：端口区间校验——与保存路径的 1–65535 钳制同口径，但不阻断。
+   * CF-07：`raw` 是用户原始输入，`settled` 是失焦收口后真正写进表单的值。
+   * 99999 已被钳成 65535 并由 clampNotice 显示「已调整为 65535」，此时不再
+   * 叠一条红色「端口范围」把钳制结果说成非法；0/负数/非数字仍按原规则报错。
+   */
+  function validatePortRange(raw: string, settled: number): void {
+    if (portRangeErrorOf({ raw, settled, min: EXECUTOR_PORT.min, max: EXECUTOR_PORT.max })) {
       setFieldError('executorPort', t('cfgx.validation.port'));
     } else {
       clearFieldError('executorPort');
@@ -698,7 +714,12 @@ export default function ConfigPage() {
   // 搜索范围 = 分区名 + 该分区字段名（标签走既有双语表）。空词不显示结果。
   const searchTerm = normalizeSearchTerm(searchQuery);
   const searchResults = searchResultsOf({
-    query: searchTerm, sections: SECTIONS, sectionKeys: SECTION_KEYS, fieldLabelKeys: FIELD_LABEL_KEYS, t,
+    query: searchTerm,
+    sections: SECTIONS,
+    sectionKeys: SEARCH_FIELD_KEYS,
+    fieldLabelKeys: FIELD_LABEL_KEYS,
+    fieldKeywords: FIELD_SEARCH_KEYWORDS,
+    t,
   });
 
   function pickSearchResult(result: { kind: 'section' | 'field'; id: string; section: SectionId }): void {
@@ -741,51 +762,12 @@ export default function ConfigPage() {
     })
     && !isDirty;
 
-  const renderEffective = () => (
-    <div className="cfgx-effective">
-      <div className="cfgx-effective-title">
-        <Icon name="activity" className="icon-xs" /> {t('cfgx.effective.title')}
-      </div>
-      <div className={`cfgx-effective-status ${effectiveResult ? (effectiveResult.ok ? 'is-ok' : 'is-fail') : 'is-idle'}`} role="status">
-        <Icon name={effectiveResult ? (effectiveResult.ok ? 'check' : 'close') : 'clock'} className="icon-xs" />
-        <span>
-          {effectiveResult
-            ? (effectiveResult.ok ? t('cfgx.status.connected') : t('cfgx.status.failed'))
-            : t('cfgx.status.untested')}
-        </span>
-        {effectiveResult?.ok && testLatency !== null && (
-          <span className="cfgx-effective-latency">{t('cfgx.status.latency', testLatency)}</span>
-        )}
-      </div>
-      {effectiveResult && !effectiveResult.ok && effectiveResult.message && (
-        <div className="cfgx-effective-msg">{effectiveResult.message}</div>
-      )}
-      <dl className="cfgx-effective-list">
-        <div className="cfgx-effective-item">
-          <dt>{t('cfgx.effective.platform')}</dt>
-          <dd>{String(savedForm.adminApiUrl || '—')}</dd>
-        </div>
-        <div className="cfgx-effective-item">
-          <dt>{t('cfgx.effective.public')}</dt>
-          <dd>{String(savedForm.executorAddressPublic || '—')}</dd>
-        </div>
-        <div className="cfgx-effective-item">
-          <dt>{t('cfgx.effective.concurrency')}</dt>
-          <dd>{displayNumber(savedForm.maxConcurrentTasks, MAX_CONCURRENT_TASKS.fallback)}</dd>
-        </div>
-        <div className="cfgx-effective-item">
-          <dt>{t('cfgx.effective.agent')}</dt>
-          <dd data-raw-enum={String(savedForm.agentPermissionProfile || 'minimal')}>
-            {agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}
-          </dd>
-        </div>
-      </dl>
-      {isDirty && effectiveRestartDirty && (
-        <div className="cfgx-effective-restart">
-          <Icon name="warning" className="icon-xs" /> {t('cfgx.effective.restart')}
-        </div>
-      )}
-    </div>
+  // CF-09：连接页「当前生效」的 Agent 档位——可见文本走双语，原枚举退到
+  // data-*（agent-matrix.selftest 钉住这个契约，节点由 EffectiveCard 挂载）。
+  const agentRawNode = (
+    <dd data-raw-enum={String(savedForm.agentPermissionProfile || 'minimal')}>
+      {agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}
+    </dd>
   );
 
   if (!loaded) return (
@@ -993,7 +975,19 @@ export default function ConfigPage() {
               </div>
 
               <aside className="cfg-aside">
-                {renderEffective()}
+                <EffectiveCard
+                  section="connection"
+                  saved={savedForm}
+                  agentLabel={agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}
+                  agentRawNode={agentRawNode}
+                  portFallback={EXECUTOR_PORT.fallback}
+                  concurrencyFallback={MAX_CONCURRENT_TASKS.fallback}
+                  effectiveResult={effectiveResult}
+                  testLatency={testLatency}
+                  isDirty={isDirty}
+                  restartDirty={effectiveRestartDirty}
+                  t={t}
+                />
                 {/* G-01 同源引导：首次配置的三步路标（宽屏右栏/窄屏文末）。
                     UI V5 审计：默认收起为一行 summary，避免与「当前生效」抢首屏；
                     内容（三步 + 重跑向导）完整保留，展开即可见。 */}
@@ -1070,7 +1064,10 @@ export default function ConfigPage() {
                           回填默认；显示层仍走 numValue（脏值回落默认）。 */}
                       <input aria-label={t('cfg.net.portLabel')} {...fieldErrorProps(fieldErrors, 'executorPort')} type="number" min={1} max={65535} value={numValue('executorPort', form.executorPort, EXECUTOR_PORT.fallback)}
                         onChange={(e) => numChange('executorPort', EXECUTOR_PORT, e.target.value)}
-                        onBlur={(e) => { numBlur('executorPort', EXECUTOR_PORT, e.target.value); validatePortRange(e.target.value); }} />
+                        onBlur={(e) => {
+                          const settled = numBlur('executorPort', EXECUTOR_PORT, e.target.value);
+                          validatePortRange(e.target.value, settled.parsed);
+                        }} />
                     </SettingRow>
                   </div>
                 </div>
@@ -1153,7 +1150,19 @@ export default function ConfigPage() {
               </div>
 
               <aside className="cfg-aside">
-                {renderEffective()}
+                <EffectiveCard
+                  section="network"
+                  saved={savedForm}
+                  agentLabel={agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}
+                  agentRawNode={agentRawNode}
+                  portFallback={EXECUTOR_PORT.fallback}
+                  concurrencyFallback={MAX_CONCURRENT_TASKS.fallback}
+                  effectiveResult={effectiveResult}
+                  testLatency={testLatency}
+                  isDirty={isDirty}
+                  restartDirty={effectiveRestartDirty}
+                  t={t}
+                />
               </aside>
             </div>
           )}

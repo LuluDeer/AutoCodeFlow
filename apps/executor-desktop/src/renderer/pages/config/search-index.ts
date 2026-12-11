@@ -50,12 +50,19 @@ export function searchResultsOf<Id extends string>(input: {
   sections: ReadonlyArray<{ id: Id; labelKey: string }>;
   sectionKeys: Record<Id, readonly string[]>;
   fieldLabelKeys: ReadonlyArray<readonly [string, string]>;
+  /**
+   * CF-08：字段的口头同义词（用户说「开机启动」，正式标签是「开机自动启动桌面端」，
+   * 两者不是连续子串）。键 = 字段名，值 = 说法列表；大小写不敏感。
+   */
+  fieldKeywords?: Readonly<Record<string, readonly string[]>>;
   t: (key: string) => string;
 }): SearchHit<Id>[] {
   const term = normalizeSearchTerm(input.query);
   if (term === '') return [];
   const labelKeyOf = (key: string): string =>
     input.fieldLabelKeys.find(([fieldKey]) => fieldKey === key)?.[1] ?? key;
+  const keywordHit = (key: string): boolean =>
+    (input.fieldKeywords?.[key] ?? []).some((word) => word.toLowerCase().includes(term));
   return [
     ...input.sections
       .filter((section) => input.t(section.labelKey).toLowerCase().includes(term))
@@ -67,7 +74,10 @@ export function searchResultsOf<Id extends string>(input: {
       })),
     ...input.sections.flatMap((section) =>
       input.sectionKeys[section.id]
-        .filter((key) => key.toLowerCase().includes(term) || input.t(labelKeyOf(key)).toLowerCase().includes(term))
+        .filter((key) =>
+          key.toLowerCase().includes(term)
+          || input.t(labelKeyOf(key)).toLowerCase().includes(term)
+          || keywordHit(key))
         .map((key) => ({
           kind: 'field' as const,
           id: key,
