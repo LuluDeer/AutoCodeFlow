@@ -197,6 +197,9 @@ try {
         resolveNoSessionWorkspaceRoot: (raw) => path.resolve(String(raw)),
       },
       './provider': { probeLocalProviders: async () => ({ candidates: [], failures: [] }) },
+      // R5：ipc.ts 的待审批通知判定（纯函数，反向依赖 notifier 单例由 index.ts 注入）。
+      // 本用例只驱动 revealWorkspacePath，不经过通知路径，按纯函数桩注入即可。
+      '../notifier': { shouldEmitLocalSessionAttention: () => false },
     });
     // 主进程注册面强制要求传入 sender 闸产物（GuardedIpcMain）；本用例只驱动
     // handler 的路径 containment，故传入 electron 桩的 ipcMain 记录 handler。

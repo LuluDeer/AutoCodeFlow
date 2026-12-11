@@ -13,6 +13,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 369 轮 · 错误恢复、跨 Tab 通知与累计回归修复）
+
+- **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一产品改动对象。交付 GAP-04（错误死胡同）、跨 Tab 系统通知、英文截断与历史文案修正；另做一次全量视觉/交互回归审计（48 张基础截图 + 27 条交互），并**在轮内修复审计发现的 REG-01/02/03/04/05/06/07 全部七条**（其中 REG-01 是 R368 角标点击的真实回归）。最高达到**浏览器/真机级**。
+- **GAP-04 错误恢复**。`actionError` 对外仍是 string（不改 `LocalWorkbench` 接线），结构化信息走 `getActionErrorSnapshot()` 快照桥（沿用 `getConversationFileBridge` 先例）；新增纯函数 `classifyActionError` / `planActionErrorRecovery` 与安全重入闭包（send/decide/cancel/export 等，不可重入时不给假按钮）。`ConversationNotice` 扩展为可选多动作；失败卡按 kind 给「重试 / 打开配置 / 关闭」；`forkError` 原位重试；`SessionRail` 的 `providerError` 接上已存在的 `onRetry`（「重试加载模型」）。真机 send/decide/fork/provider 四类全过（IPC 计数真实增加、错误清除、跳转正确）。
+- **跨 Tab 系统通知**。本地会话首次进入 `waiting_approval` 时复用现有 `Notifier`（开关/静默时段/5s 合并全部沿用，未自建第二套配置）；同会话重复事件去重、离开后再次进入重新提醒；点击通知回到主窗工作台 Tab（新增 `WindowManager.openWorkbenchTab`，与 `openStatusTab` 同形态）。**顺带修复跨层白名单不一致**：`preload` 的 `SWITCH_TAB_VALUES` 只有 4 个 tab，而渲染层白名单有 6 个，`workbench`/`console` 的主进程跳转会被静默吞掉——已对齐为 6 个。系统通知在 macOS 通知中心的实际弹出未验证（受权限/无头限制），链路与去重由 selftest + 真机 tab 跳转覆盖。
+- **累计回归审计与修复**。审计 `artifacts/verification/client-ui-r5/regression-audit.md`：48/48 基础截图无横向滚动、无 <24px 点击目标、无低对比正文、无「截断且无 title」；R365–R368 关键路径 24/25 PASS。唯一 FAIL 是 **REG-01**：角标点击只清零、不定位待处理会话。轮内已修：角标把 `firstNeedSessionId` 交给工作台真正 `selectSession(id)` 后才清零（1440 与 800×600 审批卡 top 333/216 可见）；REG-02 筛选/搜索把选中项过滤后自动选中第一条可见；REG-03 状态页 ≤959px 用 `order:-1` 把右栏提到日志前（最近失败 top 653→361）；REG-04 审批卡增加 ResizeObserver，1440→800 缩放后重新对齐；REG-05 英文筛选改短标签（All/Review/Failed/Done）；REG-06 配置页滚动区底部预留 64px（页脚高 51px）；REG-07 `.copy-val` 12.5px→`--fs-sm`(12px)。
+- **英文与文案**。`StatusWindow` 的「最近失败」任务名与执行器名补 `title`（不增行，基线 1083/953 未动），真机英文 19/19；`i18n.ts` 的 `history.empty.goWorkbench` 由「打开中台工作台创建一个任务」修正为「打开本地工作台创建任务」（与实际跳转一致）。
+- **验收**。最终重建 renderer/main 上四套 e2e（r4-cross-tab + workbench-ux + cold-resume + r3-tray-config）**23/23 通过（25.8s）**，含本轮新增的 REG-02 联动与 send/decide/fork/provider 四类错误恢复用例。全门禁：`make check` 3/3、`test:renderer`（36 个 selftest 全接线）、`test:main`、i18n 424 键成对、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 全绿。重签 `renderer.selftest.mjs` 1959→1960（新 action-error selftest 接线）。证据与报告在本机 `artifacts/verification/client-ui-r5/`（被 git 忽略，不作文档链接）。
+- **下一优先级**：审计第 6 轮候选 + 本轮遗留——① 跨 Tab 失败提醒（当前只通知 `waiting_approval`，`failed` 预留在 notifier 但未接）；② 工作台「会话详情」抽屉在 800×600 的可用性复审；③ 英文长会话名可读性（title 已有，但左栏 260px 仍截断到 ~8 字符）；④ `check.mjs` 无 selftest 接线（开发脚本，非守卫）；⑤ 中台侧两条真栈 e2e 的按钮名断言已同步但未在 CI 前本地跑（需完整 admin-api + DB）。
+
+---
+
 ## 本次交接（2026-12-11 第 368 轮 · 跨 Tab 信号、列表信息层级与弹层键盘闭环）
 
 - **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一产品改动对象。第 3 轮对标审计的 5 个候选中交付 3 个（GAP-01/02/03 + GAP-05），GAP-04（错误死胡同）有完整设计草案但**未实现**，留下一轮。另做一次纯重构解决体量棘轮。最高达到**浏览器/真机级**。

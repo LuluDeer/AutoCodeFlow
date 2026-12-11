@@ -22,6 +22,7 @@ import * as path from 'node:path';
 import { dialog, BrowserWindow, shell } from 'electron';
 import type { GuardedIpcMain } from '../ipc-sender-guard';
 import log from '../logger';
+import { shouldEmitLocalSessionAttention } from '../notifier';
 import { localAgentService } from './service';
 import { revertChangeFragment } from './revert';
 import { connectionService } from './connection';
@@ -44,12 +45,51 @@ type LocalAgentProviderConfigLike = {
   maxTokens?: number;
 };
 
+/**
+ * R5：本地会话待审批事件（ipc 事件桥 → notifier 的注入面）。
+ * 回调注入而非直接 import index.ts：index.ts 已经 import 本模块注册 IPC，
+ * 反向依赖会形成循环；notifier 单例只由 index.ts 注入一次。
+ */
+export type LocalSessionAttentionEvent = {
+  sessionId: string;
+  status: 'waiting_approval' | 'failed';
+  title: string;
+  goal: string;
+};
+
+let attentionHandler: ((e: LocalSessionAttentionEvent) => void) | null = null;
+
+/** 注入待审批通知回调（index.ts 接线到 notifier.notifyLocalSessionAttention）。 */
+export function setLocalSessionAttentionHandler(
+  handler: ((e: LocalSessionAttentionEvent) => void) | null,
+): void {
+  attentionHandler = handler;
+}
+
+/**
+ * 各会话最近一次见到的状态：只在「进入 waiting_approval」那一次事件触发。
+ * 同状态重复事件（runner 每次 persist 都会广播）不重复提醒；离开后再次
+ * 进入（同一会话的下一轮审批）会重新提醒。
+ */
+const lastSessionStatus = new Map<string, string>();
+
 let localAgentEventsBridged = false;
 
 function bridgeLocalAgentEvents(): void {
   if (localAgentEventsBridged) return;
   localAgentEventsBridged = true;
   localAgentService.subscribe((event) => {
+    const nextStatus = event.session.status;
+    const previousStatus = lastSessionStatus.get(event.sessionId);
+    lastSessionStatus.set(event.sessionId, nextStatus);
+    if (attentionHandler && shouldEmitLocalSessionAttention(previousStatus, nextStatus)) {
+      attentionHandler({
+        sessionId: event.sessionId,
+        status: 'waiting_approval',
+        title: event.session.title,
+        goal: event.session.goal,
+      });
+    }
     const payload = { sessionId: event.sessionId, type: event.type, session: event.session };
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('localAgent:event', payload);

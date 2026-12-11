@@ -1512,7 +1512,9 @@ html[lang='en'] .cfg-nav { width: 228px; }
      V4-3（V-02）：限宽 1200，多出的宽度留给右上下文栏（cfg-aside）。 */
   max-width: var(--content-max);
   margin-inline: auto;
-  padding: 26px 32px 26px;
+  /* REG-06：底部预留与固定保存栏同高（实测 800×600 下 .cfg-footer 约 51px，
+     取 64px 含间距）的滚动余量，保证最后一行字段聚焦/滚到底时完整露出。 */
+  padding: 26px 32px 64px;
 }
 .cfg-scroll::-webkit-scrollbar { width: 9px; }
 
@@ -2184,18 +2186,20 @@ html[lang='en'] .confirm-key { width: 148px; }
 }
 
 @media (max-width: 959px) {
-  /* V4-3/V4 终验修正（I-03）：窄窗下右栏卡片移到日志区**下方**，且整页改为
+  /* V4-3/V4 终验修正（I-03）：窄窗下右栏卡片置于日志区之前，且整页改为
      自然滚动——定高双行 grid 下「日志 1fr + 右栏 auto」会互相挤压（右栏四卡
-     的 auto 行把 1fr 日志行压成 0 后溢出叠压），窄窗标准形态是纵向滚动：
-     日志区限高内部滚动，右栏卡片顺流排在下方。 */
+     的 auto 行把 1fr 日志行压成 0 后溢出叠压）。先排右栏让「最近失败」在
+     800×600 首屏可见（REG-03），日志区限高内部滚动，仍可滚动访问。 */
   .status-page { height: auto; min-height: 100%; overflow-y: visible; }
   .status-body { display: flex; flex-direction: column; }
   .log-section { min-height: 280px; max-height: 52vh; }
-  /* 窄窗口：整高面板拆回独立浮卡（双卡一行） */
+  /* 窄窗口：整高面板拆回独立浮卡（双卡一行），整栏排在日志前；
+     卡片顺序沿用 DOM：最近失败 → 日志文件 → Agent 托管 → 中台连接 → 连接信息 */
   .status-side {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: var(--space-3);
+    order: -1;
     overflow: visible;
     background: transparent;
     border: none;
@@ -2219,7 +2223,7 @@ html[lang='en'] .confirm-key { width: 148px; }
   .cfg-nav-heading { margin-bottom: 9px; }
   .cfg-nav-item { gap: 8px; padding: 9px 9px; }
   .cfg-nav-sub { display: none; }
-  .cfg-scroll-inner { padding: 22px 20px; }
+  .cfg-scroll-inner { padding: 22px 20px 64px; }
   .cfg-footer { padding: 11px 20px 13px; }
   .cfg-footer-inner { max-width: none; gap: 9px; }
   .cfg-footer-inner .cfg-save-error { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }

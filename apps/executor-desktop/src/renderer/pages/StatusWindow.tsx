@@ -916,7 +916,7 @@ export default function StatusWindow({ active }: { active: boolean }) {
             <span className={`hero-indicator-dot${status === 'pending' ? ' is-pending' : ''}`} />
           </div>
           <div className="hero-info">
-            <div className="hero-eyebrow">{t('status.eyebrow')} <span aria-hidden="true">/</span> {name}</div>
+            <div className="hero-eyebrow" title={name}>{t('status.eyebrow')} <span aria-hidden="true">/</span> {name}</div>
             <div className="hero-status-row">
               {/* M-03：状态翻转 crossfade——key 触发重挂 + 120ms fadeIn，
                   大字/描述不再硬替换（颜色过渡由 hero 边框/图块既有 transition 承担） */}
@@ -1150,7 +1150,7 @@ export default function StatusWindow({ active }: { active: boolean }) {
                 ) : (
                   <div className="rail-failures">
                     {recentFailures.map((record) => (
-                      <button
+                      <button aria-label={formatFailureTitle(record, t('status.unnamedTask'), t('status.viewHistory'))}
                         key={record.executionId || record.startTime}
                         type="button"
                         className="rail-failure-item"
@@ -1162,7 +1162,7 @@ export default function StatusWindow({ active }: { active: boolean }) {
                         })}
                       >
                         <span className="rail-failure-time">{formatFailureTime(record.startTime)}</span>
-                        <span className="rail-failure-name">{record.taskName || t('status.unnamedTask')}</span>
+                        <span className="rail-failure-name" title={record.taskName || t('status.unnamedTask')}>{record.taskName || t('status.unnamedTask')}</span>
                       </button>
                     ))}
                   </div>

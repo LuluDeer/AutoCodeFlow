@@ -464,6 +464,25 @@ export class WindowManager {
     if (!isNew) sendTabWhenReady(win, 'status');
   }
 
+  /**
+   * R5：本地会话待审批通知的点击落点——主窗「工作台」Tab。
+   * 与 openStatusTab 同形态：新建窗用 pendingInitialTab 走入口 hash
+   * （App.readInitialTab 的 TAB_ORDER 已含 workbench），已有窗立即发
+   * switch-tab；preload 的 SWITCH_TAB_VALUES 已与渲染层 TAB_WHITELIST 对齐，
+   * 不会再把 workbench 静默归一成空串。
+   */
+  openWorkbenchTab(): void {
+    const isNew = !this.statusWindow || this.statusWindow.isDestroyed();
+    if (isNew) {
+      this.pendingInitialTab = 'workbench';
+      this.pendingDeepLink = null; // 非历史入口不得复用上一次未消费的深链
+    }
+    this.focusOrOpenStatus();
+    const win = this.statusWindow;
+    if (!win) return;
+    if (!isNew) sendTabWhenReady(win, 'workbench');
+  }
+
   openStatus(): void {
     // D-02：同上——两条窗口创建路径都必须先装权限闸门，不能只挂一处。
     installSessionPermissionPolicy();

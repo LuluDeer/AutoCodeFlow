@@ -7,7 +7,12 @@ import LocalWorkbench from './pages/LocalWorkbench';
 import AcfConsole from './pages/AcfConsole';
 import Icon from './components/Icon';
 import { subscribeLocalWorkbenchOpen } from './local-agent/events';
-import { useWorkbenchAttention } from './local-agent/useWorkbenchAttention';
+import {
+  WORKBENCH_FOCUS_SESSION_EVENT,
+  useWorkbenchAttention,
+  type WorkbenchAttentionBadge,
+  type WorkbenchFocusSessionDetail,
+} from './local-agent/useWorkbenchAttention';
 // L-UI 新增样式：在 main.tsx 的基础样式之后加载，localwb-* 可稳定覆盖遗留规则。
 import './styles/local-workbench.css';
 // P1：全屏日志查看器开合计数 —— 查看器本体 portal 到 document.body，
@@ -162,6 +167,45 @@ function useLogViewerInert(): React.RefObject<HTMLDivElement | null> {
   return ref;
 }
 
+/**
+ * REG-01：Tab 选择器。角标与目标会话用 ref 读取最新值——它会被空依赖的
+ * Ctrl+1..6 键盘 effect 长期持有，不能用首次渲染的闭包快照。
+ * 切到工作台且角标 > 0 时派发 focus 事件，角标清零交给 LocalWorkbench 选中回调。
+ */
+function useTabSelector(
+  setTab: (tab: Tab) => void,
+  badge: WorkbenchAttentionBadge,
+  firstNeedSessionId: string | null,
+): (next: Tab, focus?: boolean) => void {
+  const badgeRef = useRef(badge);
+  badgeRef.current = badge;
+  const firstNeedSessionIdRef = useRef(firstNeedSessionId);
+  firstNeedSessionIdRef.current = firstNeedSessionId;
+  return (next: Tab, focus = false): void => {
+    setTab(next);
+    if (next === 'workbench') {
+      const badgeCount = badgeRef.current.count;
+      const sessionId = firstNeedSessionIdRef.current;
+      if (badgeCount > 0 && sessionId) {
+        window.requestAnimationFrame(() => {
+          try {
+            window.dispatchEvent(new CustomEvent<WorkbenchFocusSessionDetail>(
+              WORKBENCH_FOCUS_SESSION_EVENT,
+              { detail: { sessionId } },
+            ));
+          } catch {
+            /* CustomEvent 不可用（极端环境）：保留角标，不阻断 Tab 切换 */
+          }
+        });
+      }
+    }
+    if (focus) {
+      const meta = TABS.find((t) => t.key === next);
+      if (meta) document.getElementById(meta.id)?.focus();
+    }
+  };
+}
+
 function MainWindow() {
   // 初始态从 localStorage 恢复（重开窗口记住上次 Tab），而非恒为 status。
   const [tab, setTab] = useState<Tab>(readInitialTab);
@@ -171,7 +215,10 @@ function MainWindow() {
   const [showCloseTip, setShowCloseTip] = useState(false);
 
   // GAP-01（R4-S1）：跨 Tab 角标逻辑原样提取到 useWorkbenchAttention（纯重构，行为不变）。
-  const { badge: workbenchBadge, clearOnWorkbench } = useWorkbenchAttention(tab);
+  // REG-01：额外提供 firstNeedSessionId / markSeen——角标点击直达待处理会话，
+  // 会话真正选中后才由 LocalWorkbench 回调 markSeen 清零。
+  const { badge: workbenchBadge, firstNeedSessionId, markSeen } = useWorkbenchAttention(tab);
+  const selectTab = useTabSelector(setTab, workbenchBadge, firstNeedSessionId);
   const appRootRef = useLogViewerInert();
 
   useEffect(() => {
@@ -272,27 +319,6 @@ function MainWindow() {
     window.addEventListener(TAB_SWITCH_EVENT, onSwitch);
     return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
   }, []);
-
-  /** 选中某 Tab；focus=true 时把焦点跟随到该 Tab 按钮（roving tabindex 约定）。 */
-  const selectTab = (next: Tab, focus = false) => {
-    setTab(next);
-    if (next === 'workbench') {
-      clearOnWorkbench();
-      // 角标存在时顺手定位到审批卡锚点（GAP-01「点击直达」）。tab-switch.ts 的
-      // detail 白名单暂无工作台 focus 字段且不在本切片边界，故走 DOM 锚点的最佳
-      // 努力定位；参数化深链留待集成。
-      if (workbenchBadge.count > 0) {
-        window.requestAnimationFrame(() => {
-          document.querySelector('[data-testid="timeline-approvals"]')
-            ?.scrollIntoView({ block: 'nearest' });
-        });
-      }
-    }
-    if (focus) {
-      const meta = TABS.find((t) => t.key === next);
-      if (meta) document.getElementById(meta.id)?.focus();
-    }
-  };
 
   /**
    * Roving tabindex 键盘导航（WAI-ARIA Tabs 模式）：
@@ -453,7 +479,7 @@ function MainWindow() {
           面板 DOM 序随六 Tab 顺序（状态→本地工作台→历史→应用→中台操作→配置），显隐由 hidden 控制。 */}
       <main className="main-content">
         <div id="status-panel" role="tabpanel" aria-labelledby="status-tab" hidden={tab !== 'status'} className={tab === 'status' ? 'tab-panel is-active' : 'tab-panel'}><StatusWindow active={tab === 'status'} /></div>
-        <div id="workbench-panel" role="tabpanel" aria-labelledby="workbench-tab" hidden={tab !== 'workbench'} className={tab === 'workbench' ? 'tab-panel is-active' : 'tab-panel'}><LocalWorkbench active={tab === 'workbench'} /></div>
+        <div id="workbench-panel" role="tabpanel" aria-labelledby="workbench-tab" hidden={tab !== 'workbench'} className={tab === 'workbench' ? 'tab-panel is-active' : 'tab-panel'}><LocalWorkbench active={tab === 'workbench'} onFocusSessionSeen={markSeen} /></div>
         <div id="history-panel" role="tabpanel" aria-labelledby="history-tab" hidden={tab !== 'history'} className={tab === 'history' ? 'tab-panel is-active' : 'tab-panel'}><HistoryPage active={tab === 'history'} /></div>
         <div id="apps-panel" role="tabpanel" aria-labelledby="apps-tab" hidden={tab !== 'apps'} className={tab === 'apps' ? 'tab-panel is-active' : 'tab-panel'}><AppsPage /></div>
         <div id="console-panel" role="tabpanel" aria-labelledby="console-tab" hidden={tab !== 'console'} className={tab === 'console' ? 'tab-panel is-active' : 'tab-panel'}><AcfConsole active={tab === 'console'} /></div>

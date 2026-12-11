@@ -3135,3 +3135,12 @@
 - **体量棘轮约束**：基线 99/99 已满不能新增条目，故做纯重构而非放宽：App 角标逻辑抽 `useWorkbenchAttention.ts`（MainWindow 385→300）、SessionRail 抽 4 个模块级组件/函数（347→249）；行为等价性逐项论证，真机 11/11 复跑通过。
 - 验收：最终重建 renderer 上 r4-cross-tab + workbench-ux + cold-resume **13/13 通过**。全门禁绿（make check / test:renderer / i18n 418 键 / size-caps / selftests-wired 35 个 / docs）。最高级别：浏览器/真机级。系统通知未做（Notifier click 路由在边界外，避免第二条真相）；英文长名省略无 title 留下一轮。
 - 下一优先级：GAP-04 错误死胡同（设计草案在 `artifacts/verification/client-ui-r4/error-recovery.md`）。详见 AGENT_HANDOFF.md 顶部。
+
+### Round 369 — 2026-12-11（错误恢复、跨 Tab 通知与累计回归修复）
+
+- 输入：第 368 轮遗留的 GAP-04 + 跨 Tab 通知 + 英文 title；另派全量视觉/交互回归审计（R365–R368 累计）。
+- 策略：3 个实现切片并行（错误恢复 / 主进程通知 / 英文与文案），另 1 个只读回归审计；审计发现 7 条 REG 后，轮内再派 2 个修复切片（选中态联动、窄窗布局与字号），全部文件边界互斥。
+- 交付：GAP-04 actionError 快照桥 + 分类/恢复计划纯函数 + 多动作提示 + providerError 重试 + fork 原位重试；本地会话待审批系统通知（复用 Notifier 开关/静默/合并）+ 点击回工作台 + preload tab 白名单 4→6 跨层修复；英文 title 与历史空态文案。
+- **回归审计**：48/48 基础截图（6 Tab × 4 视口 × 亮暗）无布局事故；前四轮关键路径 24/25 PASS。唯一 FAIL REG-01（角标点击只清零不定位）轮内修复；REG-02/03/04/05/06/07 全部修复。
+- 验收：最终重建 renderer/main 上四套 e2e **23/23 通过**；全门禁绿（make check / test:renderer 36 个 / test:main / i18n 424 键 / size-caps / selftests-wired / docs）。重签 renderer.selftest.mjs 1959→1960。
+- 最高级别：浏览器/真机级。未验证：macOS 通知中心实际弹窗（受权限/无头限制）、中台侧真栈 e2e（需完整 admin-api + DB，待 CI）。下一优先级：failed 跨 Tab 通知、会话详情抽屉 800×600 复审、英文长名左栏可读性。

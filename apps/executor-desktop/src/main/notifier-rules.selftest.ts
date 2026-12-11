@@ -5,6 +5,12 @@
  * 下直接 import 断言。Run via: npm run test:main
  */
 import * as assert from 'node:assert';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import ts from 'typescript';
+import * as notifierRulesModule from './notifier-rules';
+import * as uiLanguageModule from './ui-language';
+import * as uiTextsModule from './ui-texts';
 import {
   TASK_NAME_MAX_LEN,
   META_KNOWN_LIMIT,
@@ -25,7 +31,224 @@ import {
   NOTIFY_COALESCE_WINDOW_MS,
 } from './notifier-rules';
 
+/**
+ * R5：Notifier 真实行为面替身。notifier.ts 顶层 import electron，裸 Node 不能
+ * 直接 import；这里用 typescript.transpileModule + require shim（同
+ * token-crypto.selftest 的 config-store 做法）加载**真实** notifier.ts，
+ * 只把 electron.Notification/logger 换成记录替身，从而真执行 notify() 的
+ * 开关 / 静默 / 合并 / 点击路由分支，而不是复刻一份逻辑。
+ */
+class FakeNotification {
+  static isSupportedFlag = true;
+  static instances: FakeNotification[] = [];
+  title: string;
+  body: string;
+  silent: boolean;
+  shown = 0;
+  private handlers = new Map<string, () => void>();
+
+  constructor(options: { title: string; body: string; silent?: boolean }) {
+    this.title = options.title;
+    this.body = options.body;
+    this.silent = options.silent === true;
+    FakeNotification.instances.push(this);
+  }
+
+  static isSupported(): boolean {
+    return FakeNotification.isSupportedFlag;
+  }
+
+  static reset(): void {
+    FakeNotification.instances = [];
+    FakeNotification.isSupportedFlag = true;
+  }
+
+  on(event: string, cb: () => void): this {
+    this.handlers.set(event, cb);
+    return this;
+  }
+
+  show(): void {
+    this.shown += 1;
+  }
+
+  click(): void {
+    this.handlers.get('click')?.();
+  }
+}
+
+function loadNotifierModule(): {
+  Notifier: new () => {
+    getUiLanguage: ((() => string | undefined) | null);
+    onOpenStatusCallback: (() => void) | null;
+    onOpenWorkbenchCallback: (() => void) | null;
+    notifyLocalSessionAttention: (payload: unknown) => void;
+    setEnabled: (enabled: boolean) => void;
+    setQuietHours: (cfg: { enabled: boolean; start: string; end: string }) => void;
+    coalesced: Map<string, unknown>;
+  };
+  shouldEmitLocalSessionAttention: (previous: string | undefined, next: string) => boolean;
+  localSessionAttentionTitle: (raw: unknown) => string | null;
+} {
+  const sourcePath = path.join(__dirname, '..', 'src', 'main', 'notifier.ts');
+  const js = ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+    fileName: 'notifier.ts',
+  }).outputText;
+  const mod: { exports: Record<string, unknown> } = { exports: {} };
+  const fakeLogger = {
+    info: () => undefined,
+    debug: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+  };
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, (spec: string) => {
+    if (spec === 'electron') return { Notification: FakeNotification, app: { getLocale: () => 'en' } };
+    if (spec === 'fs') return fs;
+    if (spec === 'path') return path;
+    if (spec === './logger') return fakeLogger;
+    if (spec === './notifier-rules') return notifierRulesModule;
+    if (spec === './ui-language') return uiLanguageModule;
+    if (spec === './ui-texts') return uiTextsModule;
+    throw new Error(`notifier selftest: unmocked dependency ${spec}`);
+  });
+  return mod.exports as ReturnType<typeof loadNotifierModule>;
+}
+
+function localSessionAttentionSelftest(): void {
+  const notifierModule = loadNotifierModule();
+
+  // ── 去重判据：只在进入 waiting_approval 的那一次事件为真 ──
+  const emit = notifierModule.shouldEmitLocalSessionAttention;
+  assert.equal(emit(undefined, 'waiting_approval'), true, '首次进入待审批要提醒');
+  assert.equal(emit('running', 'waiting_approval'), true, 'running → waiting_approval 要提醒');
+  assert.equal(emit('queued', 'waiting_approval'), true, 'queued → waiting_approval 要提醒');
+  assert.equal(emit('waiting_approval', 'waiting_approval'), false, '同状态重复事件不得重复提醒');
+  assert.equal(emit('waiting_approval', 'running'), false, '离开待审批不提醒');
+  assert.equal(emit('failed', 'waiting_approval'), true, '失败后重新进入审批要提醒（fail-safe）');
+
+  // ── 标题安全：绝对路径一律丢弃，回退通用文案 ──
+  const safeTitle = notifierModule.localSessionAttentionTitle;
+  assert.equal(safeTitle('修复登录'), '修复登录', '普通标题原样保留');
+  assert.equal(safeTitle('  修复   登录  '), '修复 登录', '空白折叠');
+  assert.equal(safeTitle('看看 /Users/me/secret 的日志'), null, 'POSIX 绝对路径必须丢弃');
+  assert.equal(safeTitle('C:\\Users\\me\\secret\\a.txt'), null, 'Windows 绝对路径必须丢弃');
+  assert.equal(safeTitle('\\\\server\\share\\x'), null, 'UNC 路径必须丢弃');
+  assert.equal(safeTitle(''), null, '空标题回退通用文案');
+
+  // ── 真实 Notifier.notifyLocalSessionAttention：文案 / target / coalesceKey / 点击 ──
+  FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  let statusClicks = 0;
+  let workbenchClicks = 0;
+  notifier.onOpenStatusCallback = () => { statusClicks += 1; };
+  notifier.onOpenWorkbenchCallback = () => { workbenchClicks += 1; };
+
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-1',
+    status: 'waiting_approval',
+    title: '修复登录页',
+    goal: '帮我修复登录页在 /Users/me/app 下的问题',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '待审批事件必须弹一条通知');
+  const first = FakeNotification.instances[0];
+  assert.equal(first.title, '本地会话待审批', '标题走 uiText zh 文案');
+  assert.ok(first.body.includes('修复登录页'), '正文带会话标题');
+  assert.ok(!first.body.includes('/Users/'), '正文不得出现绝对路径');
+  assert.ok(first.shown === 1, '通知必须 show()');
+  assert.ok(notifier.coalesced.has('local-approval:s-approval-1'), 'coalesceKey 必须是 local-approval:<sessionId>');
+  first.click();
+  assert.equal(workbenchClicks, 1, '点击必须路由到工作台回调');
+  assert.equal(statusClicks, 0, '点击不得回落状态窗');
+
+  // 同会话重复事件（合并窗口内）：复用同一条 notification，不新增实例。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-1',
+    status: 'waiting_approval',
+    title: '修复登录页',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '同会话重复通知必须复用（coalesce）');
+  assert.equal(first.shown, 2, '复用路径必须再次 show');
+
+  // 静默时段：不弹新通知（已有条目保持不动）。
+  notifier.setQuietHours({ enabled: true, start: '00:00', end: '23:59' });
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-2',
+    status: 'waiting_approval',
+    title: '静默会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '静默时段内不得弹通知');
+  notifier.setQuietHours({ enabled: false, start: '00:00', end: '23:59' });
+
+  // 总开关关闭：不弹。
+  notifier.setEnabled(false);
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-3',
+    status: 'waiting_approval',
+    title: '关闭会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, 'notifyEnabled=false 时不得弹通知');
+  notifier.setEnabled(true);
+
+  // 系统通知不支持：静默跳过（不抛错）。
+  FakeNotification.isSupportedFlag = false;
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-4',
+    status: 'waiting_approval',
+    title: '不支持会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, 'Notification.isSupported()=false 时不得弹通知');
+
+  // failed 状态当前不弹（预留给后续失败提醒）。
+  FakeNotification.isSupportedFlag = true;
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-5',
+    status: 'failed',
+    title: '失败会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, 'failed 不在本轮通知范围');
+
+  // 英文界面文案。
+  notifier.getUiLanguage = () => 'en';
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-6',
+    status: 'waiting_approval',
+    title: 'Fix login',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 2, '英文界面也要弹通知');
+  assert.equal(FakeNotification.instances[1].title, 'Local session awaiting approval', '英文标题走 uiText en 文案');
+
+  // ── 接线锚点：ipc 事件桥 / index 注入 / window-manager / preload 白名单 ──
+  const root = path.join(__dirname, '..', 'src');
+  const ipc = fs.readFileSync(path.join(root, 'main', 'local-agent', 'ipc.ts'), 'utf8');
+  const index = fs.readFileSync(path.join(root, 'main', 'index.ts'), 'utf8');
+  const wm = fs.readFileSync(path.join(root, 'main', 'window-manager.ts'), 'utf8');
+  const preload = fs.readFileSync(path.join(root, 'preload', 'index.ts'), 'utf8');
+  assert.ok(ipc.includes('setLocalSessionAttentionHandler'), 'ipc 必须暴露可注入回调');
+  assert.ok(ipc.includes('shouldEmitLocalSessionAttention(previousStatus, nextStatus)'),
+    'ipc 事件桥必须用纯函数做状态转移去重');
+  assert.ok(index.includes('notifier.onOpenWorkbenchCallback = () => windowManager.openWorkbenchTab()'),
+    'index 必须把工作台点击路由接到 windowManager');
+  assert.ok(index.includes('setLocalSessionAttentionHandler((e) => notifier.notifyLocalSessionAttention(e))'),
+    'index 必须注入 notifier 通知器');
+  assert.ok(wm.includes('openWorkbenchTab(): void'), 'window-manager 必须提供 openWorkbenchTab');
+  assert.ok(preload.includes("'status', 'workbench', 'history', 'apps', 'console', 'config'"),
+    'preload switch-tab 白名单必须与渲染层 TAB_WHITELIST 对齐（workbench/console）');
+}
+
 function main(): void {
+  localSessionAttentionSelftest();
   // ── sanitizeNotifyText ────────────────────────────────────
   assert.equal(sanitizeNotifyText('my-task', 40), 'my-task', 'plain name passthrough');
   assert.equal(sanitizeNotifyText('  spaced   out  ', 40), 'spaced out', 'whitespace collapse');

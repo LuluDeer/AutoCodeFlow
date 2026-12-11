@@ -30,30 +30,42 @@ const SESSION = {
   approvals: [{ key: 'apr-qa-1', title: '执行本地脚本', detail: '将写入 report.md', tool: 'local.trialRun', status: 'pending', createdAt: NOW }],
 };
 
-function writeFixtureStub(mode, overrides = {}) {
+function writeFixtureStub(mode, overrides = {}, failOnce = {}, extraSessions = []) {
   const file = path.join(os.tmpdir(), `acf-new-ia-${mode}-${process.pid}-${Date.now()}.js`);
   const session = { ...SESSION, ...overrides };
-  const list = mode === 'session' ? [session] : [];
+  const list = mode === 'session' ? [session, ...extraSessions] : [];
   const delay = mode === 'loading' ? 8000 : 0;
   fs.writeFileSync(file, [
     "const electron = require('electron');",
     'const fs = require("fs");',
     'const orig = electron.ipcMain.handle.bind(electron.ipcMain);',
     `const SESSION = ${JSON.stringify(session)};`,
+    `const ALL_SESSIONS = ${JSON.stringify(list)};`,
     `const PROVIDER = ${JSON.stringify(PROVIDER)};`,
+    `const FAIL_ONCE = ${JSON.stringify(failOnce)};`,
+    'const FAILED = new Set();',
+    'const failOnce = (channel) => {',
+    '  if (Object.prototype.hasOwnProperty.call(FAIL_ONCE, channel) && !FAILED.has(channel)) {',
+    '    FAILED.add(channel);',
+    '    return { ok: false, error: FAIL_ONCE[channel] };',
+    '  }',
+    '  return null;',
+    '};',
     'electron.ipcMain.handle = (channel, listener) => {',
     '  if (channel === "localAgent:listSessions" || channel === "localAgent:listSessionsWithDeleted") {',
     '    return orig(channel, async () => {',
     `      await new Promise((r) => setTimeout(r, ${delay}));`,
-    `      return { ok: true, data: ${JSON.stringify(list)} };`,
+    `      return { ok: true, data: ALL_SESSIONS };`,
     '    });',
     '  }',
-    '  if (channel === "localAgent:getSession") return orig(channel, async () => ({ ok: true, data: SESSION }));',
-    '  if (channel === "localAgent:getProviders") return orig(channel, async () => ({ ok: true, data: [PROVIDER] }));',
+    '  if (channel === "localAgent:getSession") return orig(channel, async (_e, id) => ({ ok: true, data: ALL_SESSIONS.find((s) => s.id === id) || null }));',
+    '  if (channel === "localAgent:getProviders") return orig(channel, async () => failOnce("localAgent:getProviders") || { ok: true, data: [PROVIDER] });',
     '  if (channel === "config:get") return orig(channel, async () => ({ ok: true, data: { agentPermissionProfile: "standard", agentCodeExecution: "sandbox" } }));',
     '  if (channel === "localAgent:readRecentWorkspaces") return orig(channel, async () => ({ ok: true, data: ["/tmp/qa-ia-ws"] }));',
     '  if (channel === "localAgent:createSession") return orig(channel, async () => ({ ok: true, data: SESSION }));',
-    '  if (channel === "localAgent:decideApproval") return orig(channel, async () => ({ ok: true, data: SESSION }));',
+    '  if (channel === "localAgent:sendMessage") return orig(channel, async () => failOnce("localAgent:sendMessage") || { ok: true, data: SESSION });',
+    '  if (channel === "localAgent:decideApproval") return orig(channel, async () => failOnce("localAgent:decideApproval") || { ok: true, data: { ...SESSION, approvals: SESSION.approvals.map((a) => ({ ...a, status: "granted" })) } });',
+    '  if (channel === "localAgent:forkSession") return orig(channel, async () => failOnce("localAgent:forkSession") || { ok: true, data: { ...SESSION, id: "qa-forked", title: "分叉会话" } });',
     '  if (channel === "localAgent:getConnectionStatus") return orig(channel, async () => ({ ok: true, data: { state: "connected", reason: "ok", message: "中台连接正常", checkedAt: "", baseUrlMasked: "http://stub.local", version: "2.1.0" } }));',
     '  if (channel === "localAgent:listWorkspaceFiles") return orig(channel, async () => ({ ok: true, data: ["README.md", "src/main.ts"] }));',
     '  if (channel === "localAgent:readWorkspaceFile") return orig(channel, async (_e, input) => ({ ok: true, data: { path: input.path, content: "stub content", size: 12 } }));',
@@ -90,8 +102,8 @@ async function openWorkbench(app, size = { width: 1440, height: 900 }) {
   return { win, panel: win.locator('#workbench-panel') };
 }
 
-async function launchWith(mode, size, overrides = {}) {
-  const stub = writeFixtureStub(mode, overrides);
+async function launchWith(mode, size, overrides = {}, failOnce = {}, extraSessions = []) {
+  const stub = writeFixtureStub(mode, overrides, failOnce, extraSessions);
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), `acf-new-ia-${mode}-`));
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const app = await electron.launch({
@@ -365,6 +377,141 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await expect(panel.locator('[data-testid="wb-clear-filter"]')).toBeVisible();
       await panel.locator('[data-testid="wb-clear-filter"]').click();
       await expect(rows).toHaveCount(1);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 REG-02 状态筛选联动主区：失败筛选自动选中可见失败会话', async () => {
+    const failed = {
+      ...SESSION,
+      id: 'qa-failed-filter-1',
+      title: '失败会话：汇总 yesterday 数据',
+      goal: 'failed filter fixture',
+      status: 'failed',
+      approvals: [],
+      error: 'spawn npm ENOENT',
+    };
+    const ctx = await launchWith(
+      'session',
+      { width: 1440, height: 900 },
+      { status: 'running', title: '执行中的会话', goal: 'running filter fixture', approvals: [] },
+      {},
+      [failed],
+    );
+    try {
+      const { panel, win } = ctx;
+      await expect(panel.locator('.wb-session-row')).toHaveCount(2, { timeout: 15_000 });
+      await expect(panel.locator('[data-testid="wb-session-head"]')).toContainText('执行中的会话');
+      await expect(panel.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', 'qa-ia-session');
+
+      await panel.locator('[data-testid="wb-status-filter-failed"]').click();
+      await expect(panel.locator('.wb-session-row')).toHaveCount(1);
+      await expect(panel.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', failed.id);
+      await expect(panel.locator('[data-testid="wb-session-head"]')).toContainText(failed.title);
+      await win.screenshot({ path: path.join(SHOT_DIR, 'r5-reg02-status-filter-linked.png') });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // ── r5-error-recovery：GAP-04 错误态必须有可点的下一步（稳定锚点） ──────
+  test('R5 send 失败：错误卡给「重试」，点击后回到可操作态并真实重发', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, { status: 'running' }, {
+      'localAgent:sendMessage': '连接失败（timeout）',
+    });
+    try {
+      const { panel } = ctx;
+      const input = panel.locator('.wb-composer-input');
+      await expect(input).toBeVisible({ timeout: 15_000 });
+      await input.fill('继续执行');
+      await panel.locator('.wb-composer-actions button.btn-primary').click();
+      const card = panel.locator('[data-testid="wb-action-error"]');
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('连接失败');
+      await expect(card.locator('[data-testid="wb-action-error-retry"]')).toBeVisible();
+      await card.locator('[data-testid="wb-action-error-retry"]').click();
+      await expect(card).toHaveCount(0);
+      await expect(input).toHaveValue('');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 审批失败：错误卡给「重试 + 打开配置」，重试复用同一决策', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {}, {
+      'localAgent:decideApproval': '权限不足：denied by policy',
+    });
+    try {
+      const { panel } = ctx;
+      await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toBeVisible({ timeout: 15_000 });
+      await panel.locator('[data-testid="timeline-approvals"] .wb-approval-card button.btn-primary').click();
+      const card = panel.locator('[data-testid="wb-action-error"]');
+      await expect(card).toBeVisible();
+      await expect(card.locator('[data-testid="wb-action-error-retry"]')).toBeVisible();
+      await expect(card.locator('[data-testid="wb-action-error-config"]')).toBeVisible();
+      await card.locator('[data-testid="wb-action-error-retry"]').click();
+      await expect(card).toHaveCount(0);
+      await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toHaveCount(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 审批失败：「打开配置」真实切到配置 tab', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {}, {
+      'localAgent:decideApproval': '权限不足：denied by policy',
+    });
+    try {
+      const { panel, win } = ctx;
+      await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toBeVisible({ timeout: 15_000 });
+      await panel.locator('[data-testid="timeline-approvals"] .wb-approval-card button.btn-primary').click();
+      const card = panel.locator('[data-testid="wb-action-error"]');
+      await expect(card).toBeVisible();
+      await card.locator('[data-testid="wb-action-error-config"]').click();
+      await expect(win.locator('#config-tab')).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 分叉失败：错误卡原位重试同一 stepId', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'running',
+      steps: SESSION.steps.map((step, index) => ({ ...step, stepId: `qa-step-${index + 1}` })),
+    }, {
+      'localAgent:forkSession': '分叉服务暂时不可用',
+    });
+    try {
+      const { panel } = ctx;
+      const details = panel.locator('[data-testid="wb-execution-details"]');
+      await expect(details).toBeVisible({ timeout: 15_000 });
+      await details.locator('summary.wb-execution-toggle').click();
+      await panel.locator('[data-testid="step-action-menu"]').first().click();
+      await panel.locator('[data-testid="step-action-fork"]').first().click();
+      const card = panel.locator('[data-testid="wb-fork-error"]');
+      await expect(card).toBeVisible();
+      await expect(card.locator('[data-testid="wb-fork-error-retry"]')).toBeVisible();
+      await card.locator('[data-testid="wb-fork-error-retry"]').click();
+      await expect(card).toHaveCount(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 provider 加载失败：左栏「重试加载模型」真实触发 bootstrap 并清除错误', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {}, {
+      'localAgent:getProviders': '模型服务不可用',
+    });
+    try {
+      const { panel } = ctx;
+      const alert = panel.locator('[data-testid="wb-provider-error"]');
+      await expect(alert).toBeVisible({ timeout: 15_000 });
+      const retry = alert.locator('[data-testid="wb-provider-retry"]');
+      await expect(retry).toHaveText(/重试加载模型|Retry loading models/);
+      await retry.click();
+      await expect(alert).toHaveCount(0);
+      await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible();
     } finally {
       await ctx.close();
     }

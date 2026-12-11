@@ -39,23 +39,32 @@ const SESSION = {
     createdAt: NOW,
   }],
 };
+/** REG-01：列表首项是执行中会话，确保初始选中不是待审批项，点击角标必须真的换会话。 */
+const RUNNING = {
+  ...SESSION,
+  id: 'r4-crosstab-running-1',
+  title: '执行中的本地会话',
+  goal: 'r4 cross tab running',
+  status: 'running',
+  approvals: [],
+};
 const PROVIDER = {
   id: 'qa-provider', label: 'QA Provider', model: 'qa-model',
   baseUrlMasked: 'http://stub.local/v1', apiKeyMasked: true, apiKeyPlaintext: false, enabled: true,
 };
 
-/** 夹具入口：拦截 IPC 返回 1 条待审批会话；其余通道走真实实现。 */
-function writeFixtureStub() {
+/** 夹具入口：拦截 IPC 返回给定会话（默认 1 条待审批）；其余通道走真实实现。 */
+function writeFixtureStub(sessions = [SESSION]) {
   const file = path.join(os.tmpdir(), `acf-r4-crosstab-${process.pid}-${Date.now()}.js`);
   fs.writeFileSync(file, [
     "const electron = require('electron');",
     'const orig = electron.ipcMain.handle.bind(electron.ipcMain);',
-    `const SESSION = ${JSON.stringify(SESSION)};`,
+    `const SESSIONS = ${JSON.stringify(sessions)};`,
     `const PROVIDER = ${JSON.stringify(PROVIDER)};`,
     'electron.ipcMain.handle = (channel, listener) => {',
     '  if (channel === "localAgent:listSessions" || channel === "localAgent:listSessionsWithDeleted")',
-    '    return orig(channel, async () => ({ ok: true, data: [SESSION] }));',
-    '  if (channel === "localAgent:getSession") return orig(channel, async () => ({ ok: true, data: SESSION }));',
+    '    return orig(channel, async () => ({ ok: true, data: SESSIONS }));',
+    '  if (channel === "localAgent:getSession") return orig(channel, async (_e, id) => ({ ok: true, data: SESSIONS.find((s) => s.id === id) || null }));',
     '  if (channel === "localAgent:getProviders") return orig(channel, async () => ({ ok: true, data: [PROVIDER] }));',
     '  if (channel === "config:get") return orig(channel, async () => ({ ok: true, data: { agentPermissionProfile: "standard", agentCodeExecution: "sandbox" } }));',
     '  if (channel === "localAgent:readRecentWorkspaces") return orig(channel, async () => ({ ok: true, data: ["ws"] }));',
@@ -138,9 +147,13 @@ test.describe('GAP-01 本地会话跨 Tab 信号', () => {
 
       await win.screenshot({ path: path.join(RESULT_DIR, 'r4-crosstab-badge.png') });
 
-      // 点击角标所在 tab：切回工作台且角标清零。
+      // 点击角标所在 tab：切回工作台且角标清零；主区必须在待审批会话上。
       await win.locator('#workbench-tab').click();
       await expect(win.locator('#workbench-panel')).toBeVisible();
+      await expect(win.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', SESSION.id);
+      await expect(
+        win.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending'),
+      ).toBeVisible({ timeout: 10000 });
       await expect(win.getByTestId('workbench-tab-badge')).toHaveCount(0);
       await expect(win.locator('#workbench-tab')).not.toHaveAttribute('aria-label', /待处理/);
 
@@ -156,6 +169,61 @@ test.describe('GAP-01 本地会话跨 Tab 信号', () => {
       await expect(errorBadge).toBeVisible({ timeout: 10000 });
       await expect(errorBadge).toContainText('1');
       await expect(errorBadge).toHaveClass(/is-error/);
+    } finally {
+      if (app) await app.close();
+      fs.rmSync(userData, { recursive: true, force: true });
+      fs.rmSync(stub, { force: true });
+    }
+  });
+
+  test('REG-01 角标点击直达：主区从执行中会话切到待审批会话', async () => {
+    const stub = writeFixtureStub([RUNNING, SESSION]);
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-r4-crosstab-ud-'));
+    fs.mkdirSync(RESULT_DIR, { recursive: true });
+    let app;
+    try {
+      app = await electron.launch({
+        executablePath: ELECTRON_BIN,
+        args: ['--no-sandbox', '--ozone-platform=headless', '--lang=zh-CN', stub],
+        env: {
+          ...process.env,
+          LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8',
+          ELECTRON_USER_DATA_DIR: userData,
+        },
+      });
+      const first = await app.firstWindow();
+      await first.waitForLoadState('domcontentloaded');
+      const skip = first.locator('[data-testid="wizard-skip-local"]');
+      if (await skip.count()) await skip.click();
+      const win = await waitForMainPage(app);
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setSize(1440, 900);
+      });
+
+      // 首屏默认选中列表首项（执行中），不是待审批项。
+      await expect(win.locator('[data-testid="wb-session-head"]')).toContainText('执行中的本地会话', { timeout: 20000 });
+      await expect(win.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', RUNNING.id);
+
+      // 用户离开工作台，期间等待审批会话出现新信号。
+      await win.locator('#status-tab').click();
+      await expect(win.locator('#status-panel')).toBeVisible();
+      await app.evaluate(({ BrowserWindow }, payload) => {
+        for (const w of BrowserWindow.getAllWindows()) {
+          if (!w.isDestroyed()) w.webContents.send('localAgent:event', payload);
+        }
+      }, { sessionId: SESSION.id, type: 'approval', session: SESSION });
+      await expect(win.getByTestId('workbench-tab-badge')).toContainText('1', { timeout: 10000 });
+
+      // 点击角标：必须真的切换到 waiting_approval 会话并露出审批卡，而不是只清角标。
+      await win.locator('#workbench-tab').click();
+      await expect(win.locator('#workbench-panel')).toBeVisible();
+      await expect(win.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', SESSION.id);
+      await expect(
+        win.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending'),
+      ).toBeVisible({ timeout: 10000 });
+      await expect(win.locator('[data-testid="wb-session-head"]')).toContainText('等待审批的本地会话');
+      await expect(win.getByTestId('workbench-tab-badge')).toHaveCount(0);
+      await win.screenshot({ path: path.join(RESULT_DIR, 'r4-crosstab-badge-routes-pending.png') });
     } finally {
       if (app) await app.close();
       fs.rmSync(userData, { recursive: true, force: true });

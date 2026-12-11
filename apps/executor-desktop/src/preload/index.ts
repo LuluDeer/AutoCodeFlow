@@ -37,7 +37,9 @@ ipcRenderer.on('switch-tab', (_: Electron.IpcRendererEvent, raw: unknown) => {
 /** T1/T3：switch-tab 载荷二次白名单。主进程已归一一次，桥上再收一次形状：
  *  只放 tab + 三枚 history* 字段；未知键、超长串、非法值一律掉，字符串 tab
  *  保持旧形态（托盘菜单仍走纯字符串）。不新增 IPC channel。 */
-const SWITCH_TAB_VALUES = ['status', 'config', 'history', 'apps'];
+// R5：与渲染层 tab-switch.ts 的 TAB_WHITELIST 完全一致。此前只有 4 个 tab，
+// 主进程发起的 workbench / console 跳转会被 preload 静默归一成空串。
+const SWITCH_TAB_VALUES = ['status', 'workbench', 'history', 'apps', 'console', 'config'];
 const SWITCH_TAB_FILTERS = ['success', 'failed', 'running'];
 const SWITCH_TAB_FIELD_MAX = 256;
 

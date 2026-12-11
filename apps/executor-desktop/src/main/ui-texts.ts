@@ -35,6 +35,10 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'notify.updateAvailable.body': '新版本 {version} 已可升级，可在状态页下载安装',
     'notify.updateAvailable.bodyCached':
       '新版本 {version} 此前已下载完成，可在状态页直接安装（复用本地缓存）',
+    // R5：本地会话待审批（notifier.notifyLocalSessionAttention；正文只带清洗后的会话标题）
+    'notify.localApproval.title': '本地会话待审批',
+    'notify.localApproval.body': '会话「{title}」正在等待你的审批，点击回到工作台处理',
+    'notify.localApproval.bodyGeneric': '有本地会话正在等待你的审批，点击回到工作台处理',
     // ── 原生对话框（ipc-handlers.ts）──
     // R105 破坏性确认（confirmViaNativeDialog；按钮顺序 = [取消, 继续]）
     'dialog.confirm.cancel': '取消',
@@ -70,6 +74,10 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'notify.updateAvailable.body': 'Version {version} is available. Download and install it from the status page.',
     'notify.updateAvailable.bodyCached':
       'Version {version} was downloaded earlier and can be installed directly from the status page (reusing the local cache).',
+    // R5: local session awaiting approval (body only carries the sanitized session title)
+    'notify.localApproval.title': 'Local session awaiting approval',
+    'notify.localApproval.body': 'Session "{title}" is waiting for your approval. Click to open the workbench.',
+    'notify.localApproval.bodyGeneric': 'A local session is waiting for your approval. Click to open the workbench.',
     // ── Native dialogs (ipc-handlers.ts) ──
     'dialog.confirm.cancel': 'Cancel',
     'dialog.confirm.continue': 'Continue',

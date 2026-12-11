@@ -17,6 +17,10 @@ import WorkbenchHeader from '../local-agent/components/WorkbenchHeader';
 import SessionInspector from '../local-agent/components/SessionInspector';
 import ConnectionPanel from '../local-agent/components/ConnectionPanel';
 import { useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
+import {
+  WORKBENCH_FOCUS_SESSION_EVENT,
+  type WorkbenchFocusSessionDetail,
+} from '../local-agent/useWorkbenchAttention';
 import { lt } from '../local-agent/texts';
 import Icon from '../components/Icon';
 
@@ -44,7 +48,46 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-export default function LocalWorkbench({ active }: { active: boolean }): React.JSX.Element {
+/**
+ * REG-01：承接 App.selectTab 的「角标点击直达」事件。LocalWorkbench 常驻挂载
+ * （hidden 切换），因此隐藏态也能先完成 selectSession；真正提交 selectedId 后
+ * 再回调 onSeen（→ App markSeen）清零角标，避免「角标先清零、主区没换」。
+ */
+function useFocusSessionRequest(
+  selectedId: string | null,
+  selectSession: (id: string) => void,
+  onSeen?: (sessionId: string) => void,
+): void {
+  const requestRef = useRef<string | null>(null);
+  useEffect(() => {
+    const handler = (event: Event): void => {
+      const detail = (event as CustomEvent<WorkbenchFocusSessionDetail | undefined>).detail;
+      const sessionId = detail && typeof detail.sessionId === 'string' ? detail.sessionId.trim() : '';
+      if (!sessionId) return;
+      if (selectedId === sessionId) {
+        requestRef.current = null;
+        onSeen?.(sessionId);
+        return;
+      }
+      requestRef.current = sessionId;
+      selectSession(sessionId);
+    };
+    window.addEventListener(WORKBENCH_FOCUS_SESSION_EVENT, handler);
+    return () => window.removeEventListener(WORKBENCH_FOCUS_SESSION_EVENT, handler);
+  }, [selectedId, selectSession, onSeen]);
+  useEffect(() => {
+    const requested = requestRef.current;
+    if (!requested || selectedId !== requested) return;
+    requestRef.current = null;
+    onSeen?.(requested);
+  }, [selectedId, onSeen]);
+}
+
+export default function LocalWorkbench({ active, onFocusSessionSeen }: {
+  active: boolean;
+  /** REG-01：目标会话真正成为 selectedId 后回调，App 据此 markSeen 清零角标。 */
+  onFocusSessionSeen?: (sessionId: string) => void;
+}): React.JSX.Element {
   const c = useLocalWorkbenchController(active);
   const loading = Boolean(c.bootstrapLoading);
   // WB-02：控制器以「首次成功列出且从未有过会话」判定首启；此处只消费该判据，
@@ -54,6 +97,8 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
   const [connectionOpen, setConnectionOpen] = useState(false);
   const centerRef = useRef<HTMLDivElement>(null);
   const connectionPopoverRef = useRef<HTMLDivElement>(null);
+  useFocusSessionRequest(c.selectedId, c.selectSession, onFocusSessionSeen);
+
 
   const railDrawer = (narrow900 || railCollapsed) && c.drawer === 'rail';
   const inspectorDrawer = c.drawer === 'inspector';

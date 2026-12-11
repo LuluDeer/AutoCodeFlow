@@ -152,12 +152,20 @@ export function ConversationApprovalCard({
 
 export type NoticeTone = 'error' | 'warn' | 'muted';
 
+/** GAP-04：一条提示可带多个动作（最多两个计划动作 + Dismiss），旧单 CTA props 保持兼容。 */
+export interface ConversationNoticeAction {
+  label: string;
+  onClick: () => void;
+  testId?: string;
+}
+
 export function ConversationNotice({
   tone,
   title,
   description,
   ctaLabel,
   onCta,
+  actions,
   technical,
   testId,
 }: {
@@ -166,6 +174,7 @@ export function ConversationNotice({
   description?: string;
   ctaLabel?: string;
   onCta?: () => void;
+  actions?: ConversationNoticeAction[];
   technical?: string;
   testId?: string;
 }): React.JSX.Element {
@@ -182,7 +191,22 @@ export function ConversationNotice({
           </details>
         ) : null}
       </div>
-      {ctaLabel && onCta ? (
+      {actions && actions.length > 0 ? (
+        <div
+          className="wb-notice-actions"
+          style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', justifyContent: 'flex-end' }}
+        >
+          {actions.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              className="btn btn-sm btn-outline"
+              data-testid={action.testId}
+              onClick={action.onClick}
+            >{action.label}</button>
+          ))}
+        </div>
+      ) : ctaLabel && onCta ? (
         <button type="button" className="btn btn-sm btn-outline" onClick={onCta}>{ctaLabel}</button>
       ) : null}
     </article>

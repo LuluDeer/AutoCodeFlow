@@ -14,6 +14,7 @@ import { HeartbeatMonitor } from './heartbeat';
 import { TrayManager } from './tray';
 import { WindowManager } from './window-manager';
 import { registerIpcHandlers, startHeartbeat, sweepReleasesWithCurrentConfig, openTaskLogFolder } from './ipc-handlers';
+import { setLocalSessionAttentionHandler } from './local-agent/ipc';
 import { setAutoLaunchEnabled } from './autolaunch';
 import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesUserInitiated } from './updater';
 import { Notifier } from './notifier';
@@ -405,6 +406,9 @@ app.whenReady().then(async () => {
   // 任务终态（executor-node writeExecMeta 落盘）。
   notifier.onOpenStatusCallback = () => windowManager.focusOrOpenStatus();
   notifier.onOpenHistoryCallback = (payload) => windowManager.openHistory(payload);
+  // R5：本地会话待审批 → 系统通知；点击回到主窗工作台 Tab（不是只聚焦窗口）。
+  notifier.onOpenWorkbenchCallback = () => windowManager.openWorkbenchTab();
+  setLocalSessionAttentionHandler((e) => notifier.notifyLocalSessionAttention(e));
   // F-27（UIUX 审计 2026-10-25）：通知文案随设置页 uiLanguage 走（同托盘
   // getUiLanguage 的注入先例——每次构造通知实时读，保存语言后无需重启）。
   notifier.getUiLanguage = () => savedUiLanguage();

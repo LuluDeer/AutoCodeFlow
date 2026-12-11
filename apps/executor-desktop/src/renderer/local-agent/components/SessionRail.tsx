@@ -4,7 +4,7 @@
  * 相对时间与状态点；删除/导出/改名收进 hover 出现的 ⋯ 菜单。
  * 常驻新建表单、导出 JSON、显示已删除等开发者控件已移除（收进 ⋯ 菜单）。
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Icon from '../../components/Icon';
 import {
   filterSessionsByStatus,
@@ -264,6 +264,26 @@ export default function SessionRail({
   // WB-07：排队序号按当前可见列表顺序生成（纯函数原样提取，读屏/视觉同一口径）。
   const queuedPositions = computeQueuedPositions(visibleSessions);
 
+  /**
+   * REG-02：状态筛选 / 搜索把当前选中会话过滤掉后，自动选中第一条可见会话，
+   * 避免左栏只剩失败行、主区还停在已隐藏的旧会话。selectedId=null 是用户主动
+   * 「新会话」态，不抢选；可见结果为空时保留 RailEmptyState 与主区现状。
+   */
+  useEffect(() => {
+    if (!selectedId || sessions.length === 0) return;
+    const next = filterSessionsByStatus(sessions, statusFilter);
+    if (next.length === 0 || next.some((item) => item.id === selectedId)) return;
+    onSelect(next[0].id);
+  }, [sessions, statusFilter, selectedId, onSelect]);
+
+  /** 状态 chip 的即时联动：先按新筛选档位判断，再交给上面的 effect 兜底 query 变化。 */
+  function changeStatusFilter(value: SessionStatusFilter): void {
+    setStatusFilter(value);
+    const next = filterSessionsByStatus(sessions, value);
+    if (!selectedId || next.length === 0 || next.some((item) => item.id === selectedId)) return;
+    onSelect(next[0].id);
+  }
+
   function beginRename(item: LocalSessionView): void {
     setRenamingId(item.id);
     setRenameDraft(item.title || item.goal || '');
@@ -445,7 +465,7 @@ export default function SessionRail({
           aria-label={lt('localWb4.rail.filter.label')}
           data-testid="wb-status-filter"
         >
-          <StatusFilterChips statusFilter={statusFilter} counts={statusCounts} onChange={setStatusFilter} />
+          <StatusFilterChips statusFilter={statusFilter} counts={statusCounts} onChange={changeStatusFilter} />
         </div>
       </div>
 
@@ -455,7 +475,19 @@ export default function SessionRail({
           {onRetry ? <button type="button" className="btn btn-xs btn-outline" onClick={onRetry}>{lt('localWb4.rail.retry')}</button> : null}
         </div>
       ) : null}
-      {providerError ? <div className="wb-alert is-warn" role="status">{providerError} {lt('localWb4.action.retryHint')}</div> : null}
+      {providerError ? (
+        <div className="wb-alert is-warn" role="status" data-testid="wb-provider-error">
+          <span>{providerError} {lt('localWb4.action.retryHint')}</span>
+          {onRetry ? (
+            <button
+              type="button"
+              className="btn btn-xs btn-outline"
+              data-testid="wb-provider-retry"
+              onClick={onRetry}
+            >{lt('localWb4.rail.providerRetry')}</button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="wb-rail-list">
         {visibleSessions.length === 0 ? (
@@ -464,7 +496,7 @@ export default function SessionRail({
             query={query}
             statusFilter={statusFilter}
             onQueryChange={onQueryChange}
-            onClearFilter={() => setStatusFilter('all')}
+            onClearFilter={() => changeStatusFilter('all')}
           />
         ) : (
           <>

@@ -43,13 +43,17 @@ import {
   type RewindResult,
   type RewindScope,
 } from '../rewind-bridge';
-import { lt } from '../texts';
+import { lt, type LtKey } from '../texts';
 import { tSession } from '../texts-session';
 import { tDiag } from '../texts-diag';
 import { tCtx } from '../texts-context';
 import { hasRevertBridge, tRevert } from '../texts-revert';
 import { useInjectedContextSnapshot } from './useWorkspaceFileContext';
-import { getConversationFileBridge } from './useLocalWorkbenchController';
+import {
+  getActionErrorSnapshot,
+  getConversationFileBridge,
+  type ActionErrorHint,
+} from './useLocalWorkbenchController';
 import {
   ConversationMessage,
   ConversationApprovalCard,
@@ -62,6 +66,14 @@ const reactHooks = React as unknown as {
 };
 const usePaneRef: typeof React.useRef = reactHooks.useRef ?? ((value: unknown) => ({ current: value })) as typeof React.useRef;
 const usePaneEffect: typeof React.useEffect = reactHooks.useEffect ?? (() => undefined);
+
+/** GAP-04：错误恢复计划里的 hint 档位 → 文案键（pane 只做映射，不做分类判断）。 */
+const ACTION_ERROR_HINT_KEY: Record<ActionErrorHint, LtKey> = {
+  permission: 'localWb4.error.hint.permission',
+  provider: 'localWb4.error.hint.provider',
+  validation: 'localWb4.error.hint.validation',
+  generic: 'localWb4.error.hint.generic',
+};
 
 export interface ConversationPaneProps {
   activeSession: LocalSession;
@@ -130,6 +142,8 @@ export default function ConversationPane({
   const [executionOpen, setExecutionOpen] = useState(false);
   const [forkBusy, setForkBusy] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
+  /** GAP-04：记住本次分叉的 stepId，错误卡才能原位重开同一个 fork。 */
+  const [forkStepId, setForkStepId] = useState<string | null>(null);
   const [rewindTarget, setRewindTarget] = useState<RewindCheckpoint | null>(null);
   const [rewindBusy, setRewindBusy] = useState(false);
   const [rewindResult, setRewindResult] = useState<RewindResult | null>(null);
@@ -175,10 +189,19 @@ export default function ConversationPane({
     : tRevert('change.entry.unsupported');
   const fileBridge = getConversationFileBridge();
   const injected = useInjectedContextSnapshot();
+  // 快照与 error 文案不一致时（例如组件单测只注入了旧桥方法）退化为旧版单 CTA 错误卡：
+  // 绝不借用上一次操作的 retry 闭包。
+  const actionErrorSnapshot = error && typeof getActionErrorSnapshot === 'function'
+    ? getActionErrorSnapshot()
+    : null;
+  const recoveryPlan = error && actionErrorSnapshot?.info.message === error
+    ? actionErrorSnapshot.plan
+    : null;
 
   usePaneEffect(() => {
     setExecutionOpen(false);
     setForkError(null);
+    setForkStepId(null);
     setRewindResult(null);
     setRewindTarget(null);
     setApprovalCursor(0);
@@ -234,6 +257,33 @@ export default function ConversationPane({
     frame = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(frame);
   }, [turns.length, approvals.length, pendingApproval, activeSession.id, firstApprovalKey]);
+
+  /**
+   * REG-04：窗口从大缩到 800×600 时，审批卡不会因 turns/approvals 数组变化重新对齐，
+   * 可能被 composer 截断。观察对话滚动区尺寸，仅在「有待审批 && 视口过短」时重跑
+   * alignApprovalsTop()；大窗/无审批保持原行为，不改变滚动位置。
+   */
+  usePaneEffect(() => {
+    if (!pendingApproval) return undefined;
+    const node = scrollRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (!pendingApproval || !approvalsViewportTooShort()) return;
+      setAtBottom(false);
+      if (typeof requestAnimationFrame !== 'function') {
+        alignApprovalsTop();
+        return;
+      }
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => alignApprovalsTop());
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+    };
+  }, [pendingApproval, activeSession.id, firstApprovalKey]);
 
   function handleScroll(event: React.UIEvent<HTMLDivElement>): void {
     const node = event.currentTarget;
@@ -308,6 +358,7 @@ export default function ConversationPane({
   async function handleFork(stepId: string): Promise<void> {
     if (!stepId || forkBusy || !forkBridgeOk) return;
     setForkBusy(true);
+    setForkStepId(stepId);
     setForkError(null);
     try {
       await api.forkSession({ id: activeSession.id, targetStepId: stepId });
@@ -368,12 +419,39 @@ export default function ConversationPane({
             </div>
           ) : null}
           {error ? (
-            <ConversationNotice
-              tone="error"
-              title={error}
-              ctaLabel={t('localWb.action.dismiss')}
-              onCta={onDismissError}
-            />
+            recoveryPlan ? (
+              <ConversationNotice
+                tone="error"
+                title={error}
+                description={recoveryPlan.hint ? lt(ACTION_ERROR_HINT_KEY[recoveryPlan.hint]) : undefined}
+                testId="wb-action-error"
+                actions={[
+                  ...recoveryPlan.actions.map((kind) => kind === 'retry'
+                    ? {
+                      label: lt('localWb4.action.retry'),
+                      testId: 'wb-action-error-retry',
+                      onClick: () => actionErrorSnapshot?.retry?.(),
+                    }
+                    : {
+                      label: lt('localWb4.action.openConfig'),
+                      testId: 'wb-action-error-config',
+                      onClick: onOpenConfig,
+                    }),
+                  {
+                    label: t('localWb.action.dismiss'),
+                    testId: 'wb-action-error-dismiss',
+                    onClick: onDismissError,
+                  },
+                ]}
+              />
+            ) : (
+              <ConversationNotice
+                tone="error"
+                title={error}
+                ctaLabel={t('localWb.action.dismiss')}
+                onCta={onDismissError}
+              />
+            )
           ) : null}
           {detailError ? (
             <ConversationNotice
@@ -413,7 +491,25 @@ export default function ConversationPane({
           ) : notice === 'interrupted' ? (
             <ConversationNotice tone="warn" title={lt('localWb2.recovery.interrupted')} />
           ) : null}
-          {forkError ? <ConversationNotice tone="error" title={forkError} /> : null}
+          {forkError ? (
+            <ConversationNotice
+              tone="error"
+              title={forkError}
+              testId="wb-fork-error"
+              actions={[
+                ...(forkStepId ? [{
+                  label: lt('localWb4.action.retry'),
+                  testId: 'wb-fork-error-retry',
+                  onClick: () => { void handleFork(forkStepId); },
+                }] : []),
+                {
+                  label: t('localWb.action.dismiss'),
+                  testId: 'wb-fork-error-dismiss',
+                  onClick: () => setForkError(null),
+                },
+              ]}
+            />
+          ) : null}
           <RewindFeedback result={rewindResult} />
 
           {turns.map(({ role, step }) => (

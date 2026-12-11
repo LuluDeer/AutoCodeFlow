@@ -24,6 +24,7 @@ import {
   notifyCoalesceKey,
   normalizeHistoryNotificationLink,
   pruneSeenByLiveFiles,
+  sanitizeNotifyText,
   shouldNotifyExecutorStatus,
   shouldReuseCoalesce,
 } from './notifier-rules';
@@ -39,11 +40,47 @@ import { uiText } from './ui-texts';
 export const META_POLL_INTERVAL_MS = 4_000;
 
 /** 通知点击路由目标（C-03）：'history' = 任务终态通知开历史窗口；
- *  'status' = 状态类通知（离线等）聚焦状态窗口。 */
-type NotifyTarget = 'status' | 'history';
+ *  'status' = 状态类通知（离线等）聚焦状态窗口；
+ *  'workbench' = 本地会话待审批通知回到主窗工作台 Tab。 */
+type NotifyTarget = 'status' | 'history' | 'workbench';
 
 /** T1：点击任务通知时带给窗口管理器的深链载荷（已经主进程白名单归一）。 */
 type HistoryOpenPayload = ReturnType<typeof normalizeHistoryNotificationLink>;
+
+/** R5：本地会话待审批事件（local-agent/ipc.ts 的事件桥注入 notifier）。 */
+export interface LocalSessionAttentionPayload {
+  sessionId: string;
+  status: 'waiting_approval' | 'failed';
+  title: string;
+  goal: string;
+}
+
+/** 通知正文里的会话标题上限（比 UI 的 80 字更短，避免系统通知被截断后只剩省略号）。 */
+export const LOCAL_ATTENTION_TITLE_MAX = 40;
+
+/**
+ * R5 去重判据（纯函数，ipc.ts 事件桥每个事件调用一次并自行保存上一状态）：
+ * 只在**进入** waiting_approval 的那次事件提醒；同状态重复事件不重复提醒；
+ * 离开后再次进入（同一会话的下一轮审批）重新提醒。
+ */
+export function shouldEmitLocalSessionAttention(
+  previousStatus: string | undefined,
+  nextStatus: string,
+): boolean {
+  return nextStatus === 'waiting_approval' && previousStatus !== 'waiting_approval';
+}
+
+/**
+ * R5：待审批通知正文只允许出现清洗后的会话标题——命中绝对路径特征
+ * （POSIX / Windows / UNC / ~ 开头）时整段丢弃，回退通用文案。通知是锁屏
+ * 可见面，绝不能把 workspaceRoot 或用户 prompt 里的路径带出去。
+ */
+export function localSessionAttentionTitle(raw: unknown): string | null {
+  const cleaned = sanitizeNotifyText(raw, LOCAL_ATTENTION_TITLE_MAX);
+  if (!cleaned) return null;
+  if (/(^|\s)(\/|~[\\/]|[A-Za-z]:[\\/]|\\\\\S)/.test(cleaned)) return null;
+  return cleaned;
+}
 
 /**
  * C-03：从定稿 meta（executor-node writeExecMeta 的 merge 产物）提取任务
@@ -129,6 +166,8 @@ export class Notifier {
   /** C-03 / T1：任务终态通知的点击路由目标（缺省回落状态窗口）。载荷为
    *  executionId/taskId/taskName/status 归一后的深链对象，null 表示只切 Tab。 */
   private onOpenHistory: ((payload?: HistoryOpenPayload) => void) | null = null;
+  /** R5：点击本地会话待审批通知 → 主窗工作台 Tab（index.ts 注入；缺省回落状态窗）。 */
+  onOpenWorkbenchCallback: (() => void) | null = null;
   /**
    * F-27：已落盘的界面语言设置（uiLanguage）读取回调，由 index.ts 注入（同
    * tray.ts getUiLanguage 的注入方式——notifier 不能 import index.ts 的
@@ -230,6 +269,29 @@ export class Notifier {
       ? uiText(locale, 'notify.updateAvailable.bodyCached', { version })
       : uiText(locale, 'notify.updateAvailable.body', { version });
     this.notify(uiText(locale, 'notify.updateAvailable.title'), body, 'status');
+  }
+
+  /**
+   * R5：本地会话进入等待审批 → 系统通知。复用 notify() 的开关/静默/合并语义，
+   * 不再自建 Notification 或第二套配置。去重由事件桥（ipc.ts 的纯函数
+   * shouldEmitLocalSessionAttention + Map 上一状态）负责，本方法只做文案与路由。
+   * 正文只带清洗后的会话标题（≤40 字；命中绝对路径时回退通用文案），不带
+   * goal 原文 / workspaceRoot / 工具参数等敏感内容。
+   */
+  notifyLocalSessionAttention(payload: LocalSessionAttentionPayload): void {
+    // 当前只覆盖 waiting_approval；failed 预留给后续失败提醒，避免误弹。
+    if (payload.status !== 'waiting_approval') return;
+    const locale = this.locale();
+    const sessionTitle = localSessionAttentionTitle(payload.title);
+    const body = sessionTitle
+      ? uiText(locale, 'notify.localApproval.body', { title: sessionTitle })
+      : uiText(locale, 'notify.localApproval.bodyGeneric');
+    this.notify(
+      uiText(locale, 'notify.localApproval.title'),
+      body,
+      'workbench',
+      `local-approval:${payload.sessionId}`,
+    );
   }
 
   /** 单轮扫描 meta 目录：读终态 → 规则判断 → 通知。所有异常静默（通知
@@ -368,6 +430,10 @@ export class Notifier {
       }
       const n = new Notification({ title, body, silent: false });
       n.on('click', () => {
+        if (target === 'workbench' && this.onOpenWorkbenchCallback) {
+          this.onOpenWorkbenchCallback();
+          return;
+        }
         if (target === 'history' && this.onOpenHistory) {
           // 点击事件可能发生在合并窗口内多次更新之后——从桶里现取最新载荷。
           const payload = (coalesceKey ? this.coalesced.get(coalesceKey)?.deepLink : null) ?? deepLink;

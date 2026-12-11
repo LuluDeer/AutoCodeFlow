@@ -339,7 +339,8 @@ select.input {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  /* REG-07：12.5px 不在 11/12/13/14/16/20/24 字号阶梯，等宽值取 12px */
+  font-size: var(--fs-sm);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
