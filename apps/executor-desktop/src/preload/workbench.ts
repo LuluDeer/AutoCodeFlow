@@ -3,7 +3,7 @@
  *
  * 这是与四页全量桥（`src/preload/index.ts`）刻意分离的第二座桥：本文件只保留
  * 最小桥面——只读桌面上下文、Agent 事件订阅、受限本地文件选择（只返回文件名/
- * 大小/MIME/≤64KB 文本预览，绝不返回路径）、取消当前 Agent 指派与最近事件回放。
+ * 大小/MIME/≤64KB 文本预览，绝不返回路径）、员工文件访问许可、取消指派与事件回放。
  *
  * 执行器配置 / 凭据、子进程控制、应用卸载、更新安装、Agent 状态等执行器
  * channel **刻意不暴露**：业务人员工作台的权限面与执行器管理面隔离。即便
@@ -28,6 +28,9 @@ contextBridge.exposeInMainWorld('workbenchApi', {
     ipcRenderer.invoke('workbench:cancelAgentAssignment', assignmentId),
   /** 选择本地文件：只返回 {name,size,mimeType,textPreview?}；路径永不越桥。 */
   pickLocalFiles: () => ipcRenderer.invoke('workbench:pickLocalFiles'),
+  /** 只提交中台发放的请求编号和所问问题，主进程管理原生选择和确认。 */
+  requestEmployeeFileAccess: (requestId: string, question: string) =>
+    ipcRenderer.invoke('workbench:requestEmployeeFileAccess', requestId, question),
   /** 打开窗口前的最近 Agent 事件回放（有界）。 */
   getRecentAgentEvents: () => ipcRenderer.invoke('workbench:getRecentAgentEvents'),
   /** 订阅实时 Agent 事件；返回取消订阅函数。 */

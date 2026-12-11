@@ -8,6 +8,7 @@ import {
   getDesktopBridgeCapabilities,
   type DesktopBridge,
 } from './desktop-bridge';
+import { normalizeEmployeeFileAccessResult } from '../utils/employee-file-access-result';
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
@@ -25,6 +26,7 @@ function makeCompleteBridge(): WorkbenchApi {
     getDesktopContext: async () => ({}),
     cancelAgentAssignment: async () => ({ ok: true }),
     pickLocalFiles: async () => [],
+    requestEmployeeFileAccess: async () => ({ status: 'denied' }),
     getRecentAgentEvents: async () => [],
     onAgentEvent: () => () => {},
   };
@@ -40,8 +42,19 @@ afterEach(() => {
   setWorkbenchApi(undefined);
 });
 
+describe('employee file access response', () => {
+  it('projects the permitted answer and ignores unrelated bridge fields', () => {
+    expect(normalizeEmployeeFileAccessResult({ status: 'answered', answer: 'result', path: 'private' })).toEqual({
+      status: 'answered', answer: 'result',
+    });
+    expect(normalizeEmployeeFileAccessResult({ status: 'denied', answer: 'private' })).toEqual({ status: 'denied' });
+    expect(normalizeEmployeeFileAccessResult({ status: 'answered', answer: 'a'.repeat(8_001) })).toEqual({ status: 'failed' });
+    expect(normalizeEmployeeFileAccessResult({ status: 'other' })).toEqual({ status: 'failed' });
+  });
+});
+
 describe('getDesktopBridge: capability-level degradation', () => {
-  it('returns non-null when all five methods are present and every key is a function', () => {
+  it('returns non-null when all six methods are present and every key is a function', () => {
     setWorkbenchApi(makeCompleteBridge());
     const bridge = getDesktopBridge();
     expect(bridge).not.toBeNull();
@@ -54,6 +67,7 @@ describe('getDesktopBridge: capability-level degradation', () => {
       getRecentAgentEvents: true,
       onAgentEvent: true,
       cancelAgentAssignment: true,
+      requestEmployeeFileAccess: true,
     });
   });
 
@@ -85,7 +99,7 @@ describe('getDesktopBridge: capability-level degradation', () => {
 });
 
 describe('retired channels counter-evidence', () => {
-  it('type level: DesktopBridge keys exactly equal the five capability methods', () => {
+  it('type level: DesktopBridge keys exactly equal the six capability methods', () => {
     const exact: Equal<keyof DesktopBridge, (typeof CAPABILITIES)[number]> = true;
     expect(exact).toBe(true);
   });

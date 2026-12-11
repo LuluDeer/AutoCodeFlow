@@ -8,10 +8,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { _electron as electron, expect, test, type APIRequestContext, type ElectronApplication, type Page } from '@playwright/test';
-import { apiPath, clientDatabaseRows, responseData, type Fixtures, type NodeFixture } from '../scripts/playwright.client-employees.setup';
+import { _electron as electron, expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { apiPath, clientDatabaseRows, closeEmployeeStackElectron, responseData } from '../scripts/playwright.employee-stack';
+import type { Fixtures, NodeFixture } from '../scripts/playwright.client-employees.setup';
 
 const desktopDir = fileURLToPath(new URL('../../executor-desktop/', import.meta.url));
 const desktopRequire = createRequire(join(desktopDir, 'package.json'));
@@ -48,25 +48,6 @@ function monitorPage(page: Page) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   return errors;
-}
-
-async function closeElectron(app: ElectronApplication) {
-  const child = app.process();
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<true>((resolve) => child.once('exit', () => resolve(true)));
-  // Close workbench streams before waiting for Playwright's graceful app shutdown.
-  const closing = app.evaluate(({ BrowserWindow }) => {
-    for (const window of BrowserWindow.getAllWindows()) window.destroy();
-  }).catch(() => undefined).then(() => app.close());
-  const closed = await Promise.race([
-    Promise.all([closing, exited]).then(() => true, () => false),
-    delay(10_000, false, { ref: false }),
-  ]);
-  if (closed) return;
-
-  test.info().annotations.push({ type: 'electron-teardown', description: 'Graceful close did not finish. Stopped the test Electron process.' });
-  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-  expect(await Promise.race([exited, delay(5_000, false, { ref: false })]), 'test Electron process exited').toBe(true);
 }
 
 async function readHistory(request: APIRequestContext, user: Fixtures['owner']) {
@@ -293,7 +274,9 @@ test('Electron 工作台刷新后恢复员工，浏览器可读取桌面发起�
       expect(browserErrors).toEqual([]);
       await page.screenshot({ path: test.info().outputPath('browser-reopened-desktop-session.png') });
     } finally {
-      await closeElectron(app);
+      if (await closeEmployeeStackElectron(app)) {
+        test.info().annotations.push({ type: 'electron-teardown', description: 'Graceful close did not finish. Stopped the test Electron process.' });
+      }
     }
   } finally {
     await rm(userData, { recursive: true, force: true });

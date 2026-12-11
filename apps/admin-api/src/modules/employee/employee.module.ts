@@ -30,6 +30,11 @@ import { EmployeeTriggerControlService } from "./employee-trigger-control.servic
 import { EmployeeDeskController } from "./employee-desk.controller";
 import { EmployeeDeskService } from "./employee-desk.service";
 import { EmployeeTaskBoardService } from "./employee-task-board.service";
+import { EmployeeLocalFileAccessController } from "./local-file-access/employee-local-file-access.controller";
+import { EmployeeLocalFileAccess } from "./local-file-access/employee-local-file-access.entity";
+import { EmployeeLocalFileAccessService } from "./local-file-access/employee-local-file-access.service";
+import { EmployeeLocalFileAnalysis } from "./local-file-access/employee-local-file-analysis";
+import { AiModule } from "../ai/ai.module";
 import { AuditModule } from "../audit/audit.module";
 import { UserNotificationModule } from "../user-notification/user-notification.module";
 import { AgentModule } from "../agent/agent.module";
@@ -57,7 +62,9 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
       AuditAction,
       AgentThread,
       Capability,
+      EmployeeLocalFileAccess,
     ]),
+    AiModule,
     AuditModule,
     UserNotificationModule,
     AgentModule,
@@ -69,6 +76,7 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeGrantController,
     EmployeeGrantRequestController,
     EmployeeDeskController,
+    EmployeeLocalFileAccessController,
   ],
   providers: [
     EmployeeService,
@@ -86,6 +94,8 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeRunService,
     EmployeeDeskService,
     EmployeeTaskBoardService,
+    EmployeeLocalFileAccessService,
+    EmployeeLocalFileAnalysis,
   ],
   exports: [
     EmployeeService,

@@ -18,13 +18,13 @@
 
 ## 当前阶段：2.x 稳定化（主叙事）+ 数字员工层 Preview（2026-12）
 
-> 截至 2026-12-11，v2.5.0 已发布。数字员工 Phase 0 已交付，Phase 1 多数切片已在中台 + Web 工作台交付（工作台 v1–v3、授权/配额/记忆/定时运行/离职治理），Phase 2 部分交付，Phase 3 待启动。**客户端员工 C1 设备绑定和 C2 已授权员工会话在 develop 完成，下一阶段为 C3 会话级本地授权。** 详见 [digital-employee-program.md](plan/digital-employee-program.md) 与 [ADR-046](adr/adr-046-digital-employee-identity.md) / [ADR-047](adr/adr-047-digital-employee-phase1-evaluation-and-grants.md)。
+> 截至 2026-12-11，v2.5.0 已发布。数字员工 Phase 0 已交付，Phase 1 多数切片已在中台和 Web 工作台交付，包括工作台 v1–v3、授权、配额、记忆、定时运行与离职治理。Phase 2 部分交付，Phase 3 待启动。**客户端员工 C1、C2 与 C3 单文件问答 v1 已在 develop 完成，下一阶段为 C4 隔离验收。** 详见 [digital-employee-program.md](plan/digital-employee-program.md) 与 [ADR-046](adr/adr-046-digital-employee-identity.md) / [ADR-047](adr/adr-047-digital-employee-phase1-evaluation-and-grants.md)。
 
 ### 下一优先级：客户端员工 C1–C4
 
 1. ~~**C1 — 设备绑定 + personal 节点**~~（R361 已交付：稳定指纹、幂等注册、心跳/退避、锁屏/退出/重启转 offline，中台 `POST /nodes/:id/offline` + 桌面「本机节点」卡 + 真栈 3 用例）。
 2. ~~**C2 — 客户端员工列表**~~（R362：从桌面或浏览器选择已授权员工，员工深链可分享、可刷新，会话历史跨客户端一致。`/client-employees` 按角色查看个人工位）。
-3. **C3 — 本地能力按会话申请**：先验证工作台登录会话、个人节点与审计绑定，随后接入用户明确确认的只读文件能力。
+3. **C3 — 本地能力按会话申请**。R364 完成 [单个文本文件问答 v1](plan/client-employee-local-file-access-v1.md)，支持原生确认、单次许可与审计。目录和应用级授权继续演进。
 4. **C4 — 隔离红队**：personal 节点拒绝他人任务派发（403）；同一设备 A/B 切换零跨用户会话与记忆泄漏。
 
 验收口径：一个业务用户能在自己电脑上让员工读一个本地文件并拿到回答，有用户确认、有审计、跨用户零泄漏。不是“管理台又多了几个页面”。

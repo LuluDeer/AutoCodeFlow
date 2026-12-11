@@ -1,6 +1,6 @@
 # 数字员工专项规划（Digital Employee Program）
 
-> 状态：**Phase 0 已交付，Phase 1 的中台与 Web 工作台多数切片已交付。客户端员工 C1、C2 已在 develop 完成，C3、C4 待交付。**
+> 状态：**Phase 0 已交付，Phase 1 的中台与 Web 工作台多数切片已交付。客户端员工 C1、C2 和 C3 单文件问答 v1 已在 develop 完成，C4 待验收。**
 > 日期：2026-12-10（2026-12-08 更新：Q-01/02/03/07/08/10 已拍板，见 §2.7 与 §6）
 > 代码基线：`develop` @ 2026-12-10
 > 上游文档：[ADR-040 Scope 合并](../adr/adr-040-capability-and-merge-rules.md) · [ADR-042 工作台垂直切片](../adr/adr-042-workbench-vertical-slice.md) · [ADR-044 企业管控 + 客户端自主](../adr/adr-044-enterprise-control-client-autonomy.md) · [09-permission-profiles](../design/agent-and-deployment/09-permission-profiles.md)
@@ -530,7 +530,7 @@ personal:online ──锁屏/退出──▶ personal:offline
 |---|---|---|---|
 | **C1 设备绑定 + personal 节点** | 客户端长期登录态、稳定设备指纹、幂等注册 `personal` 节点、锁屏/退出转离线 | 同一设备重启/重登不产生重复节点；锁屏或退出后心跳停止，节点转 offline | 已交付（R361：见 `docs/plan/client-employee-device-binding-v1.md`，真栈 3/3） |
 | **C2 客户端员工列表** | 桌面工作台「通用助手 + 已授权员工」，中台 `/client-employees` 设备视图 | 员工深链可分享与刷新，有授权可发起 `employee_chat`，无授权返回 403。桌面与 Web 看到同一账户的会话历史 | R362，见 [C2 契约](client-employee-employee-list-v1.md) |
-| **C3 本地能力按会话申请** | 先只读文件/目录能力；用户显式确认；每次授予写审计 | 员工读本地文件前弹出确认；拒绝则工具不执行；批准后审计可见且只对本次会话有效 | 未开始 |
+| **C3 本地能力按会话申请** | 桌面员工会话中对单个 UTF-8 文本文件发起临时问答 | 原生确认后读取；批准与拒绝可审计；同账号在线个人节点只能用票据一次；失效后不向模型发送内容 | R364 单文件 v1 已交付，见 [C3 契约](client-employee-local-file-access-v1.md)。目录和应用级授权待交付 |
 | **C4 隔离红队** | personal 节点派发校验、同设备 A/B 隔离测试 | 向 personal 节点派发他人任务返回 403 并落审计；A 退出 B 登录同设备，零跨用户会话/记忆泄漏 | 未开始 |
 
 **统一验收场景**：一个业务用户在自己的电脑上登录客户端，让已授权员工读取一个本地文件并拿到回答；全过程有用户确认、有审计、跨用户零泄漏。完成 C1–C4 之前，对外只称"中台 + Web 工作台 Preview"，不称"客户端数字员工已可用"。

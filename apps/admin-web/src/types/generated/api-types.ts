@@ -2320,6 +2320,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-desk/local-file-access/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 为本人的员工会话申请单次本地文件访问 */
+        post: operations["EmployeeLocalFileAccessController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/local-file-access/{requestId}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 根据一次性许可使用已确认的本地文本回答问题 */
+        post: operations["EmployeeLocalFileAccessController_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/local-file-access/{requestId}/bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 将本地文件访问申请绑定到个人桌面节点 */
+        post: operations["EmployeeLocalFileAccessController_bind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-desk/local-file-access/{requestId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 记录个人桌面节点上的本地文件访问决定 */
+        post: operations["EmployeeLocalFileAccessController_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-desk/{employeeId}/access-requests": {
         parameters: {
             query?: never;
@@ -9335,6 +9403,49 @@ export interface components {
             title?: string | null;
             /** Format: date-time */
             updatedAt: string;
+        };
+        EmployeeLocalFileAnswerDto: {
+            /**
+             * Format: uuid
+             * @description 当前桌面节点 ID
+             */
+            nodeId: string;
+            question: string;
+            text: string;
+        };
+        EmployeeLocalFileAnswerResponseDto: {
+            answer: string;
+        };
+        EmployeeLocalFileBindResponseDto: {
+            employeeName: string;
+            /** Format: uuid */
+            sessionId: string;
+        };
+        EmployeeLocalFileDecisionDto: {
+            /** @enum {string} */
+            decision: "approve" | "deny";
+            /**
+             * Format: uuid
+             * @description 当前桌面节点 ID
+             */
+            nodeId: string;
+        };
+        EmployeeLocalFileDecisionResponseDto: {
+            /** @enum {string} */
+            state: "approved" | "denied";
+        };
+        EmployeeLocalFileNodeDto: {
+            /**
+             * Format: uuid
+             * @description 当前桌面节点 ID
+             */
+            nodeId: string;
+        };
+        EmployeeLocalFileRequestResponseDto: {
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            requestId: string;
         };
         EmployeePageDto: {
             data: components["schemas"]["EmployeeListItemDto"][];
@@ -17478,6 +17589,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeDirectoryListDto"];
+                };
+            };
+        };
+    };
+    EmployeeLocalFileAccessController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeLocalFileRequestResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeLocalFileAccessController_answer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 桌面节点凭据 */
+                "x-acf-node-token": string;
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeLocalFileAnswerDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeLocalFileAnswerResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeLocalFileAccessController_bind: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 桌面节点凭据 */
+                "x-acf-node-token": string;
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeLocalFileNodeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeLocalFileBindResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeLocalFileAccessController_decide: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 桌面节点凭据 */
+                "x-acf-node-token": string;
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeLocalFileDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeLocalFileDecisionResponseDto"];
                 };
             };
         };

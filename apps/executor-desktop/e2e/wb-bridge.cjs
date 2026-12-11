@@ -29,6 +29,7 @@ const EXPECTED_INVOKE_CHANNELS = [
   'workbench:getDesktopContext',
   'workbench:getRecentAgentEvents',
   'workbench:pickLocalFiles',
+  'workbench:requestEmployeeFileAccess',
 ];
 const EXPECTED_EVENT_CHANNEL = 'workbench:agentEvent';
 const EXPECTED_API_KEYS = [
@@ -37,6 +38,7 @@ const EXPECTED_API_KEYS = [
   'getRecentAgentEvents',
   'onAgentEvent',
   'pickLocalFiles',
+  'requestEmployeeFileAccess',
 ];
 const WORKBENCH_FLAG = 'persist:acf-workbench';
 const FIRST_WINDOW_TIMEOUT_MS = 40_000;
@@ -372,7 +374,7 @@ async function run() {
     return { appEntry: APP_ENTRY, workbenchPreload: WB_PRELOAD, mainPreload: MAIN_PRELOAD };
   });
 
-  await assertThat('A02', 'dist/preload/workbench.js channel 集合 == 4 invoke + 1 event', () => {
+  await assertThat('A02', 'dist/preload/workbench.js channel 集合 == 5 invoke + 1 event', () => {
     const source = readSource(WB_PRELOAD);
     const { invokes, events } = extractChannels(source);
     strict.deepStrictEqual(invokes, EXPECTED_INVOKE_CHANNELS);

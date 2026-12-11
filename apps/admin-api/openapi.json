@@ -8545,6 +8545,128 @@
         ],
         "type": "object"
       },
+      "EmployeeLocalFileAnswerDto": {
+        "properties": {
+          "nodeId": {
+            "description": "当前桌面节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Current desktop node ID"
+          },
+          "question": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 16384,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeId",
+          "question",
+          "text"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileAnswerResponseDto": {
+        "properties": {
+          "answer": {
+            "maxLength": 8000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileBindResponseDto": {
+        "properties": {
+          "employeeName": {
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "employeeName",
+          "sessionId"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileDecisionDto": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "nodeId": {
+            "description": "当前桌面节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Current desktop node ID"
+          }
+        },
+        "required": [
+          "nodeId",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileDecisionResponseDto": {
+        "properties": {
+          "state": {
+            "enum": [
+              "approved",
+              "denied"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileNodeDto": {
+        "properties": {
+          "nodeId": {
+            "description": "当前桌面节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Current desktop node ID"
+          }
+        },
+        "required": [
+          "nodeId"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileRequestResponseDto": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
       "EmployeePageDto": {
         "properties": {
           "data": {
@@ -27970,6 +28092,222 @@
         ],
         "x-i18n-en": {
           "summary": "Published employee directory (with my request/grant state)"
+        }
+      }
+    },
+    "/employee-desk/local-file-access/sessions/{sessionId}": {
+      "post": {
+        "operationId": "EmployeeLocalFileAccessController_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeLocalFileRequestResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "为本人的员工会话申请单次本地文件访问",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Request one-time local file access for your employee session"
+        }
+      }
+    },
+    "/employee-desk/local-file-access/{requestId}/answer": {
+      "post": {
+        "operationId": "EmployeeLocalFileAccessController_answer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "桌面节点凭据",
+            "in": "header",
+            "name": "x-acf-node-token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Desktop node credential"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeLocalFileAnswerDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeLocalFileAnswerResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "根据一次性许可使用已确认的本地文本回答问题",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Answer a question from approved local text using a one-time authorization"
+        }
+      }
+    },
+    "/employee-desk/local-file-access/{requestId}/bind": {
+      "post": {
+        "operationId": "EmployeeLocalFileAccessController_bind",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "桌面节点凭据",
+            "in": "header",
+            "name": "x-acf-node-token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Desktop node credential"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeLocalFileNodeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeLocalFileBindResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "将本地文件访问申请绑定到个人桌面节点",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Bind the local file access request to a personal desktop node"
+        }
+      }
+    },
+    "/employee-desk/local-file-access/{requestId}/decision": {
+      "post": {
+        "operationId": "EmployeeLocalFileAccessController_decide",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "桌面节点凭据",
+            "in": "header",
+            "name": "x-acf-node-token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Desktop node credential"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeLocalFileDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeLocalFileDecisionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "记录个人桌面节点上的本地文件访问决定",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Record the local file access decision from the personal desktop node"
         }
       }
     },

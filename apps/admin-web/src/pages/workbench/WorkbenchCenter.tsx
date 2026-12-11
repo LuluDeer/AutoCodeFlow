@@ -19,6 +19,7 @@ import WorkbenchComposer, { type ComposerDraft } from '../../components/workbenc
 import WorkbenchTimeline, { type WorkbenchApprovalAction } from '../../components/workbench/WorkbenchTimeline';
 import type { WorkbenchSessionDetail } from './types-public';
 import type { EmployeeDeskItem } from '../../api/employee-desk';
+import EmployeeLocalFileAccess from './EmployeeLocalFileAccess';
 
 export interface WorkbenchCenterProps {
   detail: WorkbenchSessionDetail | null;
@@ -276,6 +277,7 @@ export default function WorkbenchCenter({
         data-testid="workbench-center-timeline"
         tabIndex={-1}
       >
+        {detail ? <EmployeeLocalFileAccess sessionId={sessionKey} kind={detail.kind} status={detail.status} /> : null}
         {detail ? (
           <WorkbenchTimeline
             detail={detail}

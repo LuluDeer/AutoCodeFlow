@@ -114,6 +114,10 @@
 | POST | `/employee-desk/access-requests/:requestId/cancel` | JWT | 本人撤销待审批申请（body `{reason? ≤200}`；仅 `id+user_id+status=pending` 条件写；不存在/他人 404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND`，本人但非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING`；200 `{id,status:'cancelled',decidedAt}`，写 decidedBy/decisionNote、不建 grant、释放 pending 槽位；审计 `employee.grant.request.cancel`，detail 含 requestId/employeeId/userId/reason） |
 | POST | `/employee-desk/:employeeId/sessions` | JWT | 以员工身份开会话（11 步闸门：发布/版本/授权/能力交集；失败按 `EMPLOYEE_NOT_PUBLISHED` 409、`EMPLOYEE_GRANT_MISSING` 403、`EMPLOYEE_NO_EFFECTIVE_CAPABILITY` 403 等码返回） |
 | GET | `/employee-desk/:employeeId/sessions` | JWT | 我的该员工历史会话（不要求当前仍有 grant；默认 20 上限 100） |
+| POST | `/employee-desk/local-file-access/sessions/:sessionId` | JWT | 从本人有授权的员工会话申请本地文件访问，返回五分钟有效的票据 |
+| POST | `/employee-desk/local-file-access/:requestId/bind` | JWT + 设备令牌 | 同账号下的在线个人节点领取票据，返回员工名和会话 ID |
+| POST | `/employee-desk/local-file-access/:requestId/decision` | JWT + 设备令牌 | 当前绑定工位批准或拒绝，事务写入员工能力审计 |
+| POST | `/employee-desk/local-file-access/:requestId/answer` | JWT + 设备令牌 | 消耗已批准票据，由配置的模型回答所选文件的问题。正文和结果只在本次请求处理中使用 |
 | GET | `/employee-desk/:employeeId/task-board` | JWT | 员工工作事实列表（active grant 或 ADMIN；`{data,total,page,pageSize}`，默认 20 上限 100，`updated_at DESC, id DESC`；无 grant 403 `EMPLOYEE_GRANT_MISSING`） |
 | GET | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 单条工作事实（active grant 或 ADMIN；不存在 404 `TASK_BOARD_NOT_FOUND`） |
 | PUT | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 新建/更新工作事实（body `{state: object ≤64KiB, expectedVersion?: int ≥0}`；不存在且 expectedVersion 省略/0 ⇒ 201 version=1，已存在则 409 `TASK_BOARD_ALREADY_EXISTS`；已存在必须 expectedVersion，条件写 0 行 ⇒ 409 `TASK_BOARD_VERSION_CONFLICT`（params `currentVersion`/`currentState`），成功 version+1/200；state 非 object/超限 400 `TASK_BOARD_INVALID_STATE`；审计 `employee.task_board.create`/`employee.task_board.update`，detail 不含 state 明文） |

@@ -429,6 +429,8 @@ app.whenReady().then(async () => {
   // ipc-handlers.ts 是棘轮文件，新增段放在 workbench-ipc.ts（既有 handler 零改动）。
   registerWorkbenchIpcHandlers({
     getAdminApiUrl: () => configStore.get('adminApiUrl'),
+    getPersonalNode: () => configStore.getPersonalNode(),
+    getUiLanguage: savedUiLanguage,
     log,
     getDesktopContext: () => {
       const cfg = configStore.getAll();

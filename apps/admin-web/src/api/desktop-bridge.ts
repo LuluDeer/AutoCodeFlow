@@ -7,6 +7,7 @@
  *  - 按方法粒度降级：缺失的方法不暴露，已实现的能力照常可用；
  *  - 过桥数据一律按不可信输入归一化后再进入 React 状态。
  */
+import type { EmployeeFileAccessResult } from '../utils/employee-file-access-result';
 
 export type DesktopAgentEventType =
   | 'phase'
@@ -59,6 +60,7 @@ export interface DesktopBridge {
   getRecentAgentEvents?: () => Promise<readonly DesktopAgentEvent[]>;
   onAgentEvent?: (listener: (event: unknown) => void) => () => void;
   cancelAgentAssignment?: (assignmentId?: string) => Promise<DesktopCancelResult>;
+  requestEmployeeFileAccess?: (requestId: string, question: string) => Promise<EmployeeFileAccessResult>;
 }
 
 export interface DesktopBridgeCapabilities {
@@ -67,6 +69,7 @@ export interface DesktopBridgeCapabilities {
   getRecentAgentEvents: boolean;
   onAgentEvent: boolean;
   cancelAgentAssignment: boolean;
+  requestEmployeeFileAccess: boolean;
 }
 
 export const DESKTOP_BRIDGE_METHODS = [
@@ -75,6 +78,7 @@ export const DESKTOP_BRIDGE_METHODS = [
   'getRecentAgentEvents',
   'onAgentEvent',
   'cancelAgentAssignment',
+  'requestEmployeeFileAccess',
 ] as const satisfies readonly (keyof DesktopBridge)[];
 
 type UnknownRecord = Record<string, unknown>;
@@ -94,6 +98,7 @@ export function getDesktopBridgeCapabilities(bridge: DesktopBridge | null): Desk
     getRecentAgentEvents: typeof bridge?.getRecentAgentEvents === 'function',
     onAgentEvent: typeof bridge?.onAgentEvent === 'function',
     cancelAgentAssignment: typeof bridge?.cancelAgentAssignment === 'function',
+    requestEmployeeFileAccess: typeof bridge?.requestEmployeeFileAccess === 'function',
   };
 }
 

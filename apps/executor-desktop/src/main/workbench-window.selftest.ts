@@ -33,6 +33,7 @@ import {
   type RawIpcMainLike,
 } from './ipc-sender-guard';
 import { normalizeAssignmentId } from './ipc-input-guards';
+import { runWorkbenchLocalFileAccessSelftest } from './workbench-local-file-access.selftest';
 
 const ROOT = path.join(__dirname, '..');
 const PRELOAD_SRC = path.join(ROOT, 'src', 'preload', 'workbench.ts');
@@ -45,6 +46,7 @@ const EXPECTED_INVOKE = [
   'workbench:getDesktopContext',
   'workbench:cancelAgentAssignment',
   'workbench:pickLocalFiles',
+  'workbench:requestEmployeeFileAccess',
   'workbench:getRecentAgentEvents',
 ].sort();
 
@@ -52,6 +54,7 @@ const EXPECTED_INVOKE_KEYS = [
   'getDesktopContext',
   'cancelAgentAssignment',
   'pickLocalFiles',
+  'requestEmployeeFileAccess',
   'getRecentAgentEvents',
 ].sort();
 
@@ -78,13 +81,14 @@ function check(label: string, fn: () => void): void {
   const re = /\bipcRenderer\.(?:invoke|invokeSync|send|sendSync|on|once|postMessage)\(\s*['"]([^'"]+)['"]/g;
   for (const match of source.matchAll(re)) exposed.add(match[1]);
 
-  check('workbench preload expose 的 channel 集合严格等于四 invoke + 一 event', () => {
+  check('workbench preload expose 的 channel 集合严格等于五 invoke + 一 event', () => {
     assert.deepStrictEqual([...exposed].sort(), EXPECTED_EXPOSED);
     assert.deepStrictEqual([...WORKBENCH_CHANNEL_VALUES].sort(), EXPECTED_INVOKE);
     assert.deepStrictEqual(Object.keys(WORKBENCH_CHANNELS).sort(), EXPECTED_INVOKE_KEYS);
     assert.strictEqual(WORKBENCH_CHANNELS.getDesktopContext, 'workbench:getDesktopContext');
     assert.strictEqual(WORKBENCH_CHANNELS.cancelAgentAssignment, 'workbench:cancelAgentAssignment');
     assert.strictEqual(WORKBENCH_CHANNELS.pickLocalFiles, 'workbench:pickLocalFiles');
+    assert.strictEqual(WORKBENCH_CHANNELS.requestEmployeeFileAccess, 'workbench:requestEmployeeFileAccess');
     assert.strictEqual(WORKBENCH_CHANNELS.getRecentAgentEvents, 'workbench:getRecentAgentEvents');
     // 新增能力只暴露安全面：路径/凭据/执行器子进程 channel 仍一个都没有。
     assert.ok(!source.includes('filePath'), '预加载不得过桥文件路径');
@@ -341,4 +345,9 @@ function check(label: string, fn: () => void): void {
   });
 }
 
-console.log('\nworkbench-window selftest passed');
+void runWorkbenchLocalFileAccessSelftest().then(() => {
+  console.log('\nworkbench-window selftest passed');
+}).catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -63,6 +63,7 @@ export const WORKBENCH_CHANNELS = {
   getDesktopContext: 'workbench:getDesktopContext',
   cancelAgentAssignment: 'workbench:cancelAgentAssignment',
   pickLocalFiles: 'workbench:pickLocalFiles',
+  requestEmployeeFileAccess: 'workbench:requestEmployeeFileAccess',
   getRecentAgentEvents: 'workbench:getRecentAgentEvents',
 } as const;
 
