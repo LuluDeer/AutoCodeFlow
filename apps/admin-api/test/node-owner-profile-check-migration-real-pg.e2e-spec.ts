@@ -26,6 +26,7 @@ import { DataSource, QueryRunner } from "typeorm";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { FixNodeOwnerProfileCheck1790000000214 } from "../src/migrations/1790000000214-FixNodeOwnerProfileCheck";
+import { WidenNodeAssetOwnership1790000000228 } from "../src/migrations/1790000000228-WidenNodeAssetOwnership";
 
 jest.setTimeout(180_000);
 
@@ -236,5 +237,79 @@ describe("R286-C 迁移 214：chk_node_owner_profile 放宽（真实 PG up/down�
     await expect(
       insertPersonalNode({ status: "orphaned", ownerUserId: null }),
     ).resolves.toBeTruthy();
+  });
+});
+
+describe("迁移 228：扩大节点资产归属列（真实 PG up/down）", () => {
+  const migration = new WidenNodeAssetOwnership1790000000228();
+
+  async function insertAsset(ownership: string): Promise<string> {
+    const [row] = (await qr.query(
+      `INSERT INTO "node" ("device_fingerprint", "machine_token_hash", "capability_profile", "asset_ownership")
+       VALUES ($1, 'hash', 'shared', $2) RETURNING "id"`,
+      [nextFingerprint(), ownership],
+    )) as { id: string }[];
+    return row.id;
+  }
+
+  async function assets() {
+    return (await qr.query(
+      `SELECT "id", "asset_ownership" FROM "node" ORDER BY "id"`,
+    )) as { id: string; asset_ownership: string }[];
+  }
+
+  async function columnWidth(): Promise<number> {
+    const [column] = (await qr.query(
+      `SELECT character_maximum_length FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'node' AND column_name = 'asset_ownership'`,
+    )) as { character_maximum_length: number }[];
+    return column.character_maximum_length;
+  }
+
+  it("保留原归属值和 CHECK，允许共用工位，并在有长值时完整保留数据和列宽", async () => {
+    const corporateId = await insertAsset("corporate");
+    const before = await assets();
+    expect(before).toContainEqual({
+      id: corporateId,
+      asset_ownership: "corporate",
+    });
+    expect(await columnWidth()).toBe(16);
+    await expect(insertAsset("shared_workstation")).rejects.toMatchObject({
+      code: "22001",
+    });
+
+    await migration.up(qr);
+    expect(await columnWidth()).toBe(32);
+    expect(await assets()).toEqual(before);
+    const sharedId = await insertAsset("shared_workstation");
+    await expect(insertAsset("unknown_ownership")).rejects.toMatchObject({
+      code: "23514",
+      constraint: "chk_node_asset",
+    });
+    const widened = await assets();
+    expect(widened).toHaveLength(before.length + 1);
+    expect(widened).toContainEqual({
+      id: sharedId,
+      asset_ownership: "shared_workstation",
+    });
+
+    await expect(migration.down(qr)).rejects.toMatchObject({
+      code: "22001",
+      message: expect.stringContaining("1790000000228 rollback blocked"),
+    });
+    expect(await columnWidth()).toBe(32);
+    expect(await assets()).toEqual(widened);
+
+    await qr.query(`DELETE FROM "node" WHERE "id" = $1`, [sharedId]);
+    await migration.down(qr);
+    expect(await columnWidth()).toBe(16);
+    expect(await assets()).toEqual(before);
+    await expect(insertAsset("shared_workstation")).rejects.toMatchObject({
+      code: "22001",
+    });
+    await expect(insertAsset("unknown")).rejects.toMatchObject({
+      code: "23514",
+      constraint: "chk_node_asset",
+    });
   });
 });

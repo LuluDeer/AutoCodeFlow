@@ -122,9 +122,9 @@
 | [sop-success-rate.md](plan/sop-success-rate.md) | SOP 成功率 / 人工接管率先行指标 |
 | [metrics-health.md](plan/metrics-health.md) | 先行指标健康度判定 |
 | [metrics-health-collect.md](plan/metrics-health-collect.md) | 健康度采集入口（一条命令跑三指标） |
-| [digital-employee-program.md](plan/digital-employee-program.md) | 数字员工层（Preview）：定位、领域模型、分阶段计划与已交付切片（Phase 0 已交付；Phase 1 多数切片已交付；客户端员工未交付） |
+| [digital-employee-program.md](plan/digital-employee-program.md) | 数字员工层（Preview）：定位、领域模型、分阶段计划与已交付切片，含客户端员工 C1 和 C2 |
 | [client-employee-device-binding-v1.md](plan/client-employee-device-binding-v1.md) | 客户端员工 C1 契约：设备身份/注册/心跳/主动下线、桌面状态面与真栈验收（R361） |
-| [client-employee-employee-list-v1.md](plan/client-employee-employee-list-v1.md) | 客户端员工 C2 设计稿：员工列表读面、工作台 `employeeId` 深链与验收分级（未开工） |
+| [client-employee-employee-list-v1.md](plan/client-employee-employee-list-v1.md) | 客户端员工 C2：工位读面、工作台员工深链与跨客户端会话历史 |
 | [digital-employee-phase0-tasks.md](plan/digital-employee-phase0-tasks.md) | 数字员工 Phase 0 任务书：切片 A/B/C/D 划分、文件边界与验收清单 |
 | [contract-closure-v1.md](plan/contract-closure-v1.md) | 契约收口：MCP 审批 scope 透传 + API 文档中文化 |
 | [plan/rounds/](plan/rounds/README.md) | 历史轮次记录与里程碑复盘 |

@@ -117,6 +117,7 @@ export const router = createBrowserRouter(
           path: 'nodes',
           element: <RequireAdmin>{gatedPage(['nodes'], () => import('./pages/NodeManagementPage'))}</RequireAdmin>,
         },
+        { path: 'client-employees', element: gatedPage(['nodes'], () => import('./pages/ClientEmployeesPage')) },
         {
           path: 'users',
           element: <RequireAdmin>{gatedPage(['users'], () => import('./pages/UserManagementPage'))}</RequireAdmin>,

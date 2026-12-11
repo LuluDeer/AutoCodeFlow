@@ -628,13 +628,14 @@ export function useWorkbenchSession(
   const restore = useCallback((id: string) => {
     if (!isSessionId(id)) return;
     persistSessionId(id);
+    if (id === sessionId) return;
     setSessionId(id);
     setDetail(null);
     setError(null);
     setActionError(null);
     setHistoryTruncated(false);
     lastSeqRef.current = 0;
-  }, [setDetail]);
+  }, [sessionId, setDetail]);
 
   const reset = useCallback(() => {
     clearSessionId();

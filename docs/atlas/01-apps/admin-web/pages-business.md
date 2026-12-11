@@ -8,7 +8,8 @@
 
 | 路径 | 组件（行数） | 职责 | 主要 API 模块 |
 |---|---|---|---|
-| `/workbench` | WorkbenchPage（326） | 自然语言入口，单一流程走到完成 | 直接经 `/workbench` 与 `/agent*` 端点 |
+| `/workbench` | WorkbenchPage | 通用助手、已授权员工及会话历史 | `api/employee-desk.ts`、`/workbench` 与 `/agent*` 端点 |
+| `/client-employees` | ClientEmployeesPage | 查看个人工位归属与在线状态 | `api/nodes.ts` |
 | `/inbox` | InboxPage（620） | 统一待办收件箱：批准/拒绝/接管恢复 | `api/inbox.ts` |
 | `/artifacts` | ArtifactsPage（621） | 跨执行产物聚合与下载 | `api/artifacts.ts` + `queries` |
 | `/sops` | SopsPage（1237） | SOP 定义、版本、发布、指派 | `api/sops.ts` |
@@ -23,6 +24,11 @@
 - 版式由 `console-v5.css`（页面设计系统）+ `workbench-v5.css`（本页细节）承担，`workbench-v2.css` 只保留兼容钩子。
 - `data-testid` 与 `wb-ux-*` 钩子**逐字保留**，E2E 直接依赖这些选择器。
 - 登录后首屏就落这里（`homePathForRole()` 对两种角色都返回 `/workbench`），所以它必须能在无任何项目上下文时给出可用空态。
+- 选择「我的员工」会生成 `/workbench#workbench?employeeId=<UUID>`。桌面「打开工作台」加载相同页面，员工聊天和本人历史使用中台同一套会话数据。
+
+## ClientEmployeesPage（`/client-employees`）
+
+普通用户通过 `/nodes/mine` 查看本人登记的个人工位，管理员通过 `/nodes` 查看企业范围的个人工位。页面按 `capabilityProfile='personal'` 显示归属、状态、心跳、版本及指纹末 8 位。进入「打开工作台」后可从授权列表选择员工。
 
 ## InboxPage（`/inbox`）
 

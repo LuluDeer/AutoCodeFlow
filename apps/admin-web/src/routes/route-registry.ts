@@ -49,6 +49,7 @@ export interface RouteDescriptor {
 /** 全站页面注册表。顺序即命令面板/侧栏的默认展示顺序（分组由消费方决定）。 */
 export const ROUTES: readonly RouteDescriptor[] = [
   { path: '/workbench', labelKey: 'nav.workbench', descriptionKey: 'palette.pageNav.workbenchDesc', sidebar: true, palette: true, adminOnly: false },
+  { path: '/client-employees', labelKey: 'nav.clientEmployees', descriptionKey: 'palette.pageNav.clientEmployeesDesc', sidebar: true, palette: true, adminOnly: false },
   { path: '/dashboard', labelKey: 'nav.dashboard', descriptionKey: 'palette.pageNav.dashboardDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/tasks', labelKey: 'nav.tasks', descriptionKey: 'palette.pageNav.tasksDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/task-templates', labelKey: 'nav.taskTemplates', descriptionKey: 'palette.pageNav.taskTemplatesDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
@@ -148,7 +149,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
   // SOP 主线：SOP 定义与任务模板同域，模板不再是「自动化」下的孤立项。
   { key: 'g-adm-sop', labelKey: 'nav.group.sop', paths: ['/sops', '/task-templates'] },
   // 资源：能跑 SOP 的机器/注册能力与已部署应用。
-  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/nodes', '/registry', '/applications', '/employees', '/executor-packages'] },
+  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/nodes', '/client-employees', '/registry', '/applications', '/employees', '/executor-packages'] },
   // 系统：管理与治理面（原「治理」并入此处，不再单独占一级）。
   { key: 'g-adm-sys', labelKey: 'nav.group.system', paths: ['/settings', '/users', '/notifications', '/audit', '/projects', '/capabilities', '/activation-stats'] },
 ];

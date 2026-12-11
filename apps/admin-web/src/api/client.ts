@@ -12,6 +12,7 @@ import i18n from '../i18n';
 import { translateByErrorCode } from '../utils/error';
 // R8：轮询请求的「免传输层重试」登记表（Query 层写入、本层读取；无环，见 queryClient.ts 注释）。
 import { isNoTransportRetrySignal } from './queryClient';
+import { loginPath, workbenchEmployeeReturnPath } from '../routes/login-return';
 
 const RAW_API_URL_INTERNAL = import.meta.env.VITE_API_URL_INTERNAL || '/api';
 const RAW_API_URL_EXTERNAL = import.meta.env.VITE_API_URL_EXTERNAL || '';
@@ -448,12 +449,9 @@ client.interceptors.response.use(
     // 「密码被改」「账号被禁用」还是「系统故障」。这里带一个 reason 参数，
     // 由登录页说明原因（与 ?redirect= 同一条 URL，同属站内可控值）。
     const redirectToLogin = (reason?: 'expired') => {
-      const current = window.location.pathname + window.location.search;
-      const params = new URLSearchParams();
-      if (current && current !== '/login') params.set('redirect', current);
-      if (reason) params.set('reason', reason);
-      const qs = params.toString();
-      window.location.href = `/login${qs ? `?${qs}` : ''}`;
+      const location = window.location;
+      const current = workbenchEmployeeReturnPath(location) ?? `${location.pathname}${location.search}`;
+      window.location.href = loginPath(current === '/login' ? null : current, reason);
     };
     // F-1（UIUX 审计 P1-1）：公开认证端点的失败语义本来就是 401 ——
     // /auth/login 的 INVALID_USERNAME_OR_PASSWORD / ACCOUNT_INACTIVE、

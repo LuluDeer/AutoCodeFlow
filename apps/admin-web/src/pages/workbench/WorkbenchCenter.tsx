@@ -37,7 +37,8 @@ export interface WorkbenchCenterProps {
   starterPrompt: string;
   starterCadence: 'once' | 'hourly' | 'daily' | 'weekly' | 'monthly';
   seedToken: number;
-  onSend: (draft: ComposerDraft) => void;
+  onSend: (draft: ComposerDraft) => void | false | Promise<boolean>;
+  onDraftChange?: (dirty: boolean) => void;
   onCancel: () => void;
   cancelConfirmation?: { description: string; okText: string; cancelText: string };
   onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
@@ -47,14 +48,40 @@ export interface WorkbenchCenterProps {
   employeeDraft?: EmployeeDeskItem | null;
   /** 退出员工草稿态，回到通用会话路径。 */
   onExitEmployee?: () => void;
+  employeeLinkStatus?: 'loading' | 'error' | 'invalid';
+  employeeAccessBusy?: boolean;
+  employeeLinkMessage?: string | null;
+  onRetryEmployeeLink?: () => void;
+}
+
+function EmployeeLinkNotice({
+  status, message, onRetry, onExit,
+}: {
+  status: NonNullable<WorkbenchCenterProps['employeeLinkStatus']>;
+  message?: string | null;
+  onRetry?: () => void;
+  onExit?: () => void;
+}) {
+  const { t } = useTranslation();
+  if (status === 'loading') return <div role="status">{t('workbench.employees.link.loading')}</div>;
+  return (
+    <>
+      <p role="alert" data-testid="workbench-employee-link-error">
+        {status === 'error' ? t('workbench.employees.link.loadFailed') : t('workbench.employees.link.invalid')}
+        {message ? <span>{` · ${message}`}</span> : null}
+      </p>
+      {status === 'error' ? <Button autoInsertSpace={false} onClick={onRetry}>{t('workbench.action.retry')}</Button> : null}
+      <Button onClick={onExit}>{t('workbench.employees.link.useAssistant')}</Button>
+    </>
+  );
 }
 
 export default function WorkbenchCenter({
   detail, sessionId, live, running, sending, actingKey,
   sessionAutoGrant = false, onDisableAutoGrant, hideError = false,
   starterPrompt, starterCadence, seedToken,
-  onSend, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
-  employeeDraft = null, onExitEmployee,
+  onSend, onDraftChange, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
+  employeeDraft = null, onExitEmployee, employeeLinkStatus, employeeAccessBusy, employeeLinkMessage, onRetryEmployeeLink,
 }: WorkbenchCenterProps) {
   const { t } = useTranslation();
 
@@ -105,10 +132,13 @@ export default function WorkbenchCenter({
     >
       <WorkbenchComposer
         onSend={onSend}
+        onDraftChange={onDraftChange}
+        textOnly={Boolean(employeeDraft || employeeLinkStatus)}
         onCancel={onCancel}
         cancelConfirmation={cancelConfirmation}
         running={running}
         sending={sending}
+        disabled={employeeLinkStatus !== undefined || employeeAccessBusy}
         initialPrompt={starterPrompt}
         initialCadence={starterCadence}
         seedToken={seedToken}
@@ -143,15 +173,16 @@ export default function WorkbenchCenter({
               </button>
             </div>
           ) : null}
+          {employeeLinkStatus ? <EmployeeLinkNotice status={employeeLinkStatus} message={employeeLinkMessage} onRetry={onRetryEmployeeLink} onExit={onExitEmployee} /> : (
           <div className="cxwb-hero-head">
             <span className="cxwb-hero-eyebrow">{t('console.wb.eyebrow')}</span>
             <h2 className="cxwb-hero-title">{t('workbench.empty.title')}</h2>
             <p className="cxwb-hero-desc">{t('workbench.empty.desc')}</p>
-          </div>
+          </div>)}
 
           {composer('workbench-empty-composer', true)}
 
-          {!employeeDraft ? (
+          {!employeeDraft && !employeeLinkStatus ? (
           <div className="cxwb-suggest-block">
             <div className="cxwb-suggest-label">{t('console.wb.suggestTitle')}</div>
             <div
@@ -167,7 +198,7 @@ export default function WorkbenchCenter({
                   className={`cxwb-suggest-item${index === 0 ? ' cxwb-suggest-item--lead' : ''}`}
                   data-testid={starterTestId(index, item.key)}
                   title={item.prompt}
-                  onClick={() => onSend({
+                  onClick={() => void onSend({
                     prompt: item.prompt,
                     cadence: 'once',
                     params: {},

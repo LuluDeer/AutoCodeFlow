@@ -34,3 +34,4 @@ modules/node/
 - **状态机（ADR-047 §3.3）**：`online ↔ offline`；`online/offline → orphaned → revoked`。所有状态写均为条件化 UPDATE（ADR-026），0 行先读回真实状态再给可解释错误（不存在 422 / 状态不允许 400），不用整行 `save()` 回写旧快照。
 - **注册幂等（D-15）**：`uq_node_fingerprint` 全局唯一索引；并发重复注册撞 23505 时按约束名精确识别后重读，同 owner 走复用、跨 owner `RESOURCE_EXISTS`(409) fail-closed。
 - **凭据最小暴露**：`machine_token_hash` 只由服务端对明文 token 做 sha256，DTO 不接受客户端传入的 hash，响应 DTO 不含该列。
+- **资产归属**：迁移 `1790000000228-WidenNodeAssetOwnership` 将 `asset_ownership` 扩为 `varchar(32)`，可以写入 CHECK 已允许的 `shared_workstation`。缩回 16 字符前会在同一锁内检查现有值。发现超长值时，回滚以 `22001` 终止，列宽和数据均保留。

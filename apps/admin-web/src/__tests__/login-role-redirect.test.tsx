@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import LoginPage from '../pages/LoginPage';
+import PrivateRoute from '../components/PrivateRoute';
 import { RoleHomeRedirect } from '../layouts/RoleHomeRedirect';
 import { authApi } from '../api/auth';
 import { useAuthStore } from '../store/auth';
@@ -62,7 +63,7 @@ function renderLogin() {
 
 function LocationProbe() {
   const location = useLocation();
-  return <div data-testid="location">{location.pathname}</div>;
+  return <div data-testid="location">{location.pathname + location.search + location.hash}</div>;
 }
 
 function submitLogin(username = 'alice', password = 'pw123456') {
@@ -101,6 +102,33 @@ afterEach(() => {
 });
 
 describe('LoginPage 登录成功按角色跳转', () => {
+  it('未登录打开员工深链，登录回跳只保留员工目标', async () => {
+    const employeeHash = '#workbench?employeeId=ac4da950-a518-4dd8-9c07-46227b4452cf';
+    const employeePath = `/workbench${employeeHash}`;
+    const loginUrl = `/login?redirect=${encodeURIComponent(employeePath)}`;
+    useAuthStore.setState({ _hasHydrated: true });
+    render(
+      <MemoryRouter initialEntries={[`/workbench/?session=old${employeeHash}&extra=ignored`]}>
+        <Routes>
+          <Route path="/workbench" element={<PrivateRoute>protected</PrivateRoute>} />
+          <Route path="/login" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect((await screen.findByTestId('location')).textContent).toBe(loginUrl);
+
+    cleanup();
+    window.history.replaceState({}, '', loginUrl);
+    vi.mocked(authApi.login).mockResolvedValue({
+      accessToken: 'user-at',
+      refreshToken: 'user-rt',
+    });
+    renderLogin();
+    submitLogin();
+
+    await waitFor(() => expect(mockNav).toHaveBeenCalledWith(employeePath, { replace: true }));
+  });
+
   it('ADMIN：登录成功跳 /workbench', async () => {
     vi.mocked(authApi.login).mockResolvedValue({
       accessToken: 'admin-at',

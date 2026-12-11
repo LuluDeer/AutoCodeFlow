@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom';
 import SsoCompletePage, { resolveErrorHint } from '../pages/SsoCompletePage';
 import { useAuthStore } from '../store/auth';
 import { authApi } from '../api/auth';
+import { saveSsoEmployeeReturn, takeSsoEmployeeReturn } from '../routes/login-return';
 
 const navMock = vi.fn();
 vi.mock('react-router-dom', async (importOriginal) => {
@@ -48,6 +49,7 @@ const renderPage = () =>
   );
 
 beforeEach(() => {
+  sessionStorage.clear();
   navMock.mockReset();
   vi.mocked(authApi.me).mockClear();
   useAuthStore.setState({ token: null, refreshToken: null, user: null });
@@ -59,6 +61,26 @@ afterEach(() => {
 });
 
 describe('SsoCompletePage（AUTH-04）', () => {
+  const employeePath = '/workbench#workbench?employeeId=ac4da950-a518-4dd8-9c07-46227b4452cf';
+
+  it('SSO 登录完成后回到发起页签的员工深链，并消费回跳地址', () => {
+    saveSsoEmployeeReturn(employeePath);
+    window.location.hash = '#access_token=at-1&refresh_token=rt-1&username=alice';
+    renderPage();
+
+    expect(navMock).toHaveBeenCalledWith(employeePath, { replace: true });
+    expect(takeSsoEmployeeReturn()).toBeNull();
+  });
+
+  it('SSO 失败后返回登录页，仍可用密码登录回到原员工', () => {
+    saveSsoEmployeeReturn(employeePath);
+    window.location.hash = '#error=account_not_linked';
+    renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: '返回登录页' }));
+    expect(navMock).toHaveBeenCalledWith(`/login?redirect=${encodeURIComponent(employeePath)}`, { replace: true });
+  });
+
   it('成功 fragment：写 store（token/user）并跳工作台，且拉 profile 补全', () => {
     window.location.hash = '#access_token=at-1&refresh_token=rt-1&username=alice';
     renderPage();

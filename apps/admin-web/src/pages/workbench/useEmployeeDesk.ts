@@ -30,10 +30,18 @@ export interface UseEmployeeDeskOptions {
   onRefresh?: () => void;
   /** 本地解析后的提交失败文案（错误码取不到本地化词条时回落）。 */
   failureMessage: string;
+  /** URL 中待定位的已校验员工 ID。 */
+  employeeId?: string | null;
 }
 
 /** 历史会话面板三态（error 态自带重试入口）。 */
 export type EmployeeHistoryState = 'loading' | 'ready' | 'empty' | 'error';
+
+const DESK_PAGE_SIZE = 100;
+const DESK_MAX_PAGE = 10_000;
+const UNAVAILABLE_EMPLOYEE_CODES = new Set([
+  'EMPLOYEE_GRANT_MISSING', 'EMPLOYEE_NOT_FOUND', 'EMPLOYEE_NOT_PUBLISHED', 'EMPLOYEE_NO_EFFECTIVE_CAPABILITY',
+]);
 
 /**
  * 从 catch 值里抽出错误体：client 拦截器 reject 的是 `err.response?.data`
@@ -50,44 +58,77 @@ function extractErrorData(err: unknown): { errorCode?: unknown; params?: unknown
   };
 }
 
-export function useEmployeeDesk({ onStarted, onRefresh, failureMessage }: UseEmployeeDeskOptions) {
+export function useEmployeeDesk({ employeeId, onStarted, onRefresh, failureMessage }: UseEmployeeDeskOptions) {
   const [employees, setEmployees] = useState<EmployeeDeskItem[]>([]);
-  const [draft, setDraft] = useState<EmployeeDeskItem | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unavailableEmployeeId, setUnavailableEmployeeId] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [deskStatus, setDeskStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [hasMoreEmployees, setHasMoreEmployees] = useState(false);
   const [historySessions, setHistorySessions] = useState<EmployeeDeskSessionItem[]>([]);
   const [historyState, setHistoryState] = useState<EmployeeHistoryState>('loading');
+  const [historyEmployeeId, setHistoryEmployeeId] = useState<string | null>(null);
   // 竞态序号：切员工 / 退出草稿时递增，丢弃上一次未落地的历史响应。
   const historySeqRef = useRef(0);
 
   // 工位行数据源：初次加载与「开会话成功后重拉」共用一条出口。seq 保证先发后到的
   // 两个响应不会互相覆盖（v2 §2.2 B-4：remainingDailyRuns 必须即时反映新配额）。
   const deskSeqRef = useRef(0);
+  const deskPageRef = useRef(0);
   const mountedRef = useRef(true);
-  const fetchDesk = useCallback(async () => {
+  const fetchDesk = useCallback(async (page: number) => {
     const seq = ++deskSeqRef.current;
+    setDeskStatus('loading');
     try {
-      const desk = await fetchEmployeeDesk();
+      const desk = await fetchEmployeeDesk({ page, pageSize: DESK_PAGE_SIZE });
       if (!mountedRef.current || deskSeqRef.current !== seq) return;
-      setEmployees(desk.data ?? []);
+      const rows = desk.data ?? [];
+      setEmployees((previous) => {
+        if (page === 1) return rows;
+        const merged = new Map(previous.map((item) => [item.employeeId, item]));
+        rows.forEach((item) => merged.set(item.employeeId, item));
+        return [...merged.values()];
+      });
+      deskPageRef.current = page;
+      setHasMoreEmployees(page < DESK_MAX_PAGE && page * desk.pageSize < desk.total);
+      setDeskStatus('ready');
     } catch {
-      // 列表读失败不挡住通用会话路径；空态整块不渲染，重试由会话列表刷新承担。
       if (!mountedRef.current || deskSeqRef.current !== seq) return;
-      setEmployees([]);
+      setDeskStatus('error');
     }
   }, []);
+  const refreshDesk = useCallback(() => fetchDesk(1), [fetchDesk]);
+  const loadMoreEmployees = useCallback(() => fetchDesk(deskPageRef.current + 1), [fetchDesk]);
 
   useEffect(() => {
     mountedRef.current = true;
-    void fetchDesk();
+    void refreshDesk();
     return () => {
       mountedRef.current = false;
+      historySeqRef.current += 1;
     };
-  }, [fetchDesk]);
+  }, [refreshDesk]);
 
-  const loadHistory = useCallback((employee: EmployeeDeskItem) => {
+  const busy = deskStatus === 'loading';
+  const blocked = Boolean(employeeId && unavailableEmployeeId === employeeId);
+  const draft = (deskStatus !== 'error' && employeeId && !blocked)
+    ? employees.find((item) => item.employeeId === employeeId) ?? null
+    : null;
+  const draftId = draft?.employeeId ?? null;
+  useEffect(() => {
+    if (employeeId && !draftId && !blocked && hasMoreEmployees && deskStatus === 'ready') void loadMoreEmployees();
+  }, [employeeId, draftId, blocked, hasMoreEmployees, deskStatus, loadMoreEmployees]);
+
+  useEffect(() => {
+    setUnavailableEmployeeId(null);
+  }, [employeeId]);
+
+  const loadHistory = useCallback((id: string) => {
     const seq = ++historySeqRef.current;
+    setHistoryEmployeeId(id);
+    setHistorySessions([]);
     setHistoryState('loading');
-    void fetchEmployeeSessions(employee.employeeId, { pageSize: 20 })
+    void fetchEmployeeSessions(id, { pageSize: 20 })
       .then((list) => {
         if (historySeqRef.current !== seq) return;
         const items = list.data ?? [];
@@ -102,32 +143,14 @@ export function useEmployeeDesk({ onStarted, onRefresh, failureMessage }: UseEmp
       });
   }, []);
 
-  const clearHistory = useCallback(() => {
-    historySeqRef.current += 1;
-    setHistorySessions([]);
-    setHistoryState('loading');
-  }, []);
-
-  const selectEmployee = useCallback(
-    (employee: EmployeeDeskItem) => {
-      setDraft(employee);
-      setError(null);
-      loadHistory(employee);
-    },
-    [loadHistory],
-  );
-
-  const exitEmployee = useCallback(() => {
-    setDraft(null);
+  useEffect(() => {
     setError(null);
-    clearHistory();
-  }, [clearHistory]);
+  }, [employeeId]);
 
-  const clearDraft = useCallback(() => {
-    setDraft(null);
-    setError(null);
-    clearHistory();
-  }, [clearHistory]);
+  useEffect(() => {
+    if (draftId) loadHistory(draftId);
+    return () => { historySeqRef.current += 1; };
+  }, [draftId, loadHistory]);
 
   /**
    * 恢复一条历史会话：把 sessionId 交给页面既有的 restore 路径，并退出草稿态。
@@ -135,16 +158,14 @@ export function useEmployeeDesk({ onStarted, onRefresh, failureMessage }: UseEmp
   const restoreEmployeeSession = useCallback(
     (sessionId: string) => {
       onStarted(sessionId);
-      setDraft(null);
-      clearHistory();
       onRefresh?.();
     },
-    [onStarted, onRefresh, clearHistory],
+    [onStarted, onRefresh],
   );
 
   const retryHistory = useCallback(() => {
-    if (draft) loadHistory(draft);
-  }, [draft, loadHistory]);
+    if (draftId) loadHistory(draftId);
+  }, [draftId, loadHistory]);
 
   /**
    * 员工草稿态提交：走员工工位闸门，不再调通用 chat-sessions；
@@ -153,37 +174,52 @@ export function useEmployeeDesk({ onStarted, onRefresh, failureMessage }: UseEmp
    * （`translateEmployeeQuotaError` 对其它码回落通用翻译），绝不把原始码或
    * 员工 UUID 渲染给用户。
    */
+  const startingRef = useRef(false);
   const startEmployee = useCallback(
-    async (employee: EmployeeDeskItem, composer: ComposerDraft) => {
+    async (employee: EmployeeDeskItem, composer: ComposerDraft): Promise<boolean> => {
+      if (startingRef.current || busy || blocked) return false;
+      startingRef.current = true;
+      setStarting(true);
       setError(null);
       try {
         const started = await startEmployeeSession(employee.employeeId, {
           prompt: composer.prompt.trim(),
         });
         onStarted(started.sessionId);
-        setDraft(null);
-        clearHistory();
         onRefresh?.();
-        await fetchDesk();
+        void refreshDesk();
+        return true;
       } catch (err) {
-        const localized = translateEmployeeQuotaError(extractErrorData(err));
+        const errorData = extractErrorData(err);
+        const localized = translateEmployeeQuotaError(errorData);
+        if (typeof errorData?.errorCode === 'string' && UNAVAILABLE_EMPLOYEE_CODES.has(errorData.errorCode)) {
+          setUnavailableEmployeeId(employee.employeeId);
+          void refreshDesk();
+        }
         setError(localized ?? failureMessage);
+        return false;
+      } finally {
+        startingRef.current = false;
+        setStarting(false);
       }
     },
-    [onStarted, onRefresh, failureMessage, clearHistory, fetchDesk],
+    [blocked, busy, onStarted, onRefresh, failureMessage, refreshDesk],
   );
 
+  const currentHistory = draftId !== null && draftId === historyEmployeeId;
   return {
     employees,
     draft,
     error,
-    historySessions,
-    historyState,
-    /** R353：收藏/授权变更后由页面主动重拉 desk（收藏优先排序 + favorite 即时反映）。 */
-    refreshDesk: fetchDesk,
-    selectEmployee,
-    exitEmployee,
-    clearDraft,
+    starting,
+    blocked,
+    busy,
+    historySessions: currentHistory ? historySessions : [],
+    historyState: currentHistory ? historyState : 'loading' as const,
+    deskStatus,
+    hasMoreEmployees,
+    loadMoreEmployees,
+    refreshDesk,
     restoreEmployeeSession,
     retryHistory,
     startEmployee,

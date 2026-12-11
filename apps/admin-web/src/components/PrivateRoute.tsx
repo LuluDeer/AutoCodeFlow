@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
+import { loginPath, workbenchEmployeeReturnPath } from '../routes/login-return';
 import { useAuthStore } from '../store/auth';
 import PageFallback from './PageFallback';
 
@@ -15,6 +16,7 @@ export default function PrivateRoute({ children }: { children: ReactNode }) {
   // request when the persisted access token has expired.
   const refreshToken = useAuthStore((state) => state.refreshToken);
   const hasHydrated = useAuthStore((state) => state._hasHydrated);
+  const location = useLocation();
   // UX-FIRST-FRAME：persist 恢复前 refreshToken 仍是初始值 null，直接判会话会把
   // 已登录用户弹到 /login；旧实现返回 null 则首帧纯白。两种都不对——hydration
   // 未完成时渲染与路由 lazy 同款骨架屏，完成后再决定放行/跳登录。
@@ -25,5 +27,7 @@ export default function PrivateRoute({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  return refreshToken ? <>{children}</> : <Navigate to="/login" replace />;
+  return refreshToken ? <>{children}</> : (
+    <Navigate to={loginPath(workbenchEmployeeReturnPath(location))} replace />
+  );
 }

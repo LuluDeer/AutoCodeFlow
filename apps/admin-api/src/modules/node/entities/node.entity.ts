@@ -83,7 +83,8 @@ export class Node {
   @Column({
     name: "asset_ownership",
     type: "varchar",
-    length: 16,
+    // Migration 228 accommodates the existing shared_workstation value.
+    length: 32,
     default: "personal",
   })
   assetOwnership: NodeAssetOwnership;

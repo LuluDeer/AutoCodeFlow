@@ -10,6 +10,16 @@ export default {
   'nodes.empty': 'No nodes yet',
   'nodes.loadFail': 'Failed to load nodes',
 
+  'nodes.client.description': 'View registered desktop devices, their status, and their latest heartbeat.',
+  'nodes.client.openWorkbench': 'Open Workbench',
+  'nodes.client.emptyAdmin': 'No desktop devices registered yet',
+  'nodes.client.emptyMine': 'Sign in to the desktop app with this account to register your device.',
+  'nodes.client.loadFail': 'Could not load desktop devices',
+  'nodes.client.fingerprint': 'Last 8 fingerprint characters',
+  'nodes.client.ownerId': 'User #{{id}}',
+  'nodes.client.ownerUnknown': 'Unassigned',
+  'nodes.client.notDispatchable': '{{status}} · Unavailable for dispatch',
+
   'nodes.status.online': 'Online',
   'nodes.status.offline': 'Offline',
   'nodes.status.orphaned': 'Orphaned',
