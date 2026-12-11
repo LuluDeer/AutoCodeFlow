@@ -240,7 +240,7 @@ test('Electron 工作台刷新后恢复员工，浏览器可读取桌面发起�
       const main = await app.firstWindow();
       await main.locator('#status-tab').click();
       const entry = main.getByRole('region', { name: /^(执行器状态|Executor Status)$/ })
-        .getByRole('button', { name: /^(中台工作台|Central Workbench)$/ });
+        .getByRole('button', { name: /^(打开中台网页版|Open platform web app)$/ });
       await expect(entry).toBeEnabled();
       const [workbench] = await Promise.all([app.waitForEvent('window'), entry.click()]);
       const errors = monitorPage(workbench);

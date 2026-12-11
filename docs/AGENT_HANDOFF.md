@@ -13,6 +13,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 367 轮 · 客户端配置入口、命名与交互收尾）
+
+- **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一产品改动对象；另修一处由本轮改动触发的测试门禁缺陷。3 个文件边界互斥的实现切片 + 1 份只读对标审计（参考库只用代号 R1/R4/R6）并行交付。最高达到**浏览器/真机级**。
+- **FR-09 配置入口**（主进程）。新增零依赖纯函数 `src/main/setup-judgment.ts`（`hasCompletedSetup` / `setupEntryMode`）：`configured===true` **或** adminApiUrl 非空即视为已走完连接流程；托盘 `onOpenConfig` 与 second-instance 共用同一判据，`ACF_FORCE_WIZARD=1` 优先走向导。**`configured` 的安全语义逐字未动**（仍在 `RENDERER_IMMUTABLE_KEYS` 里、置位点只在向导完成链路），没有给渲染层开写权限。B-14/P3-3 两条 selftest 从源码文本共现断言升级为真执行判据 + 共享接线断言。真机托盘 e2e **3/3**（全新→向导、已保存地址仍 configured=false→配置页、forceWizard→向导）。**裁决记录**：首启/重启路径 `:540` 仍按原始 configured 走工作台，与托盘语义不同但都是合理产品行为（工作台是主入口、托盘是明确的设置意图），本轮不强行统一；second-instance 未配置态改为向导已接受。
+- **命名与审批交互**。按钮「中台工作台」→「打开中台网页版」（en "Open platform web app"），tooltip/错误文案同步，中台操作页头部加一句区分说明；中台侧两条真栈 e2e 的按钮 name 正则同步（**真栈未跑**，需完整 admin-api + DB + 双登录，待 CI）。WB-10：拒绝理由输入框改为两段式——默认隐藏，点「拒绝」后展开且按钮变「确认拒绝」，再点才提交；「允许」仍直接提交且理由框不出现，reason 契约与权限语义不变。
+- **顶栏视觉分组**（WB-03，不改名方案）。「执行器」副标加 `aria-hidden` 并去掉竖线弱化；tab 间插 `aria-hidden` 的分隔线，把工作台与其余页面分成两组；**六个 tab 文案、id、顺序、TAB_STORAGE_KEY 全部不变**，避免 8 条按中文名定位的 e2e 变红。真机 83/83 断言通过，并做了负对照（移除分隔线后新断言失败）。
+- **门禁缺陷修复**。`scripts/check.mjs` 把 `e2e/*.spec.ts` 当 vitest 单测传给 `npx vitest run`，而 admin-web 明确 `exclude: ['e2e/**']`，导致只改真栈 e2e 时 `make check` 假红。新增 `isE2eSpec()` 在相邻测试选择阶段过滤，修复后 `make check` 从 6/7 变 5/5 全绿。这是本轮改动触发的真实集成问题，非既有无关问题。
+- **真机验收**。最终重建的 renderer/main 上跑 `cold-resume` + `workbench-ux` + 新增 `r3-tray-config` 三套 e2e：**14/14 通过（18.0s）**。各切片独立真机断言：托盘 3/3、审批与命名 6/6、顶栏 83/83。英文界面两档视口无溢出/按钮不折行（审计截图 10 张）；部分切片截图因并行 agent 清理 `test-results/` 未留存，结论以各报告实测数值与本轮 14/14 e2e 为准。证据与报告在本机 `artifacts/verification/client-ui-r3/`（被 git 忽略，不作文档链接）。
+- **门禁**。`make check NO_SYNC=1` 5/5、`npm run test:renderer`、i18n 409 键、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 全绿。按实测重签两个测试文件体量基线（`main-index.selftest.ts`、`renderer.selftest.mjs`），`why` 写明判据升级与守卫新增。
+- **对标与下一优先级**。只读对标审计发现的最高缺口是 **GAP-01（高）**：本地会话进入待审批/失败时，顶栏 6 个 tab 角标全为 0，用户切到其它页就看不到会话被卡住——信息流转缺最后一公里。其余候选：GAP-02 搜索无命中误报「No tasks yet」且无清空出口；GAP-03 文件弹层 `role=dialog` 但无初始焦点/Esc/焦点归还；GAP-04 工作台失败只有 Dismiss 或「请重试」死胡同（历史/应用页有原位重试）；GAP-05 英文长名 ellipsis 无 `title`。另记：`i18n.ts:1125` 的 `history.empty.goWorkbench` 仍写「打开中台工作台创建任务」但实际跳本地工作台，文案与行为不符。后续事项：`check.mjs` 尚无 selftest 接线；中台侧 e2e 还有第三处按「中台操作」tab 名定位（`:355`），将来 tab 改名须同步。
+
+---
+
 ## 本次交接（2026-12-11 第 366 轮 · 客户端状态表达与信息流转）
 
 - **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一改动对象（中台未改）。上一轮审计报告里的 4 个高/中优先级路径切成 4 个文件边界互斥的切片并行交付：桥接层 queued、状态页右栏、工作台空态与状态形状、对话区状态与动作。最高达到**浏览器/真机级**。

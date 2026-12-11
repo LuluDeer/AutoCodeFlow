@@ -70,6 +70,10 @@ const PKGS = [
 
 const CODE_EXT = /\.(ts|tsx|mjs|cjs|js|jsx|py)$/
 const TEST_RE = /\.(spec|test)\.(ts|tsx|mjs|js|jsx)$|__tests__\//
+// e2e/** 下的 spec 由 Playwright 跑，且 admin-web 的 vite.config.ts 明确
+// exclude: ['e2e/**']，把它交给 vitest 会报「No test files found」后失败。
+// 本函数只判断路径，不改变相邻单测的选择逻辑（R3 门禁修复）。
+const isE2eSpec = (file) => /(^|\/)e2e\//.test(file) && TEST_RE.test(file)
 
 function sh(cmd, cwd, label) {
   const t = Date.now()
@@ -93,8 +97,8 @@ function adjacentTests(file) {
   const abs = path.join(ROOT, file)
   if (!fs.existsSync(abs)) return []
   const dir = path.dirname(abs)
-  // 改的就是测试本身：直接跑它
-  if (TEST_RE.test(file)) return [file]
+  // 改的就是测试本身：直接跑它（但 e2e spec 不走 vitest，交给 Playwright）
+  if (TEST_RE.test(file)) return isE2eSpec(file) ? [] : [file]
   const base = path.basename(file).replace(CODE_EXT, '')
   const cands = ['.spec.ts', '.test.ts', '.spec.tsx', '.test.tsx', '.spec.mjs', '.test.mjs']
     .map((ext) => path.join(dir, base + ext))
@@ -109,7 +113,7 @@ function adjacentTests(file) {
     if (parent === d || !parent.startsWith(ROOT)) break
     d = parent
   }
-  return [...new Set(cands)].filter((p) => fs.existsSync(p)).map((p) => path.relative(ROOT, p))
+  return [...new Set(cands)].filter((p) => fs.existsSync(p) && !isE2eSpec(p)).map((p) => path.relative(ROOT, p))
 }
 
 const files = changedFiles().filter((f) => fs.existsSync(path.join(ROOT, f)))

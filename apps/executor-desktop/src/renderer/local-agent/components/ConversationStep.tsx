@@ -62,6 +62,8 @@ export function ConversationApprovalCard({
 }): React.JSX.Element {
   const [scope, setScope] = useState<ApprovalScope>('once');
   const [reason, setReason] = useState('');
+  // WB-10：理由输入框只在用户选择「拒绝」后出现；允许仍是一次性提交的正向主操作。
+  const [decision, setDecision] = useState<'grant' | 'deny' | null>(null);
   const acting = actingKey === item.key;
   const pending = item.status === 'pending';
   return (
@@ -91,17 +93,19 @@ export function ConversationApprovalCard({
                   <option value="workspace">{lt('localWb2.approval.workspace')}</option>
                 </select>
               </label>
-              <label className="wb-field">
-                <span>{lt('localWb2.approval.reason')}</span>
-                <input
-                  value={reason}
-                  maxLength={500}
-                  disabled={acting}
-                  aria-busy={acting}
-                  placeholder={lt('localWb2.approval.reason')}
-                  onChange={(e) => setReason(e.target.value)}
-                />
-              </label>
+              {decision === 'deny' ? (
+                <label className="wb-field">
+                  <span>{lt('localWb2.approval.reason')}</span>
+                  <input
+                    value={reason}
+                    maxLength={500}
+                    disabled={acting}
+                    aria-busy={acting}
+                    placeholder={lt('localWb2.approval.reason')}
+                    onChange={(e) => setReason(e.target.value)}
+                  />
+                </label>
+              ) : null}
             </div>
             <div className="wb-approval-actions">
               <button
@@ -109,7 +113,7 @@ export function ConversationApprovalCard({
                 className="btn btn-sm btn-primary"
                 disabled={acting}
                 aria-busy={acting}
-                onClick={() => onDecide(item.key, 'grant', { scope })}
+                onClick={() => { setDecision('grant'); onDecide(item.key, 'grant', { scope }); }}
               >
                 <Icon name="check" className="icon-xs" />
                 {acting ? t('localWb.approval.working') : grantLabel(scope)}
@@ -119,9 +123,12 @@ export function ConversationApprovalCard({
                 className="btn btn-sm btn-danger-subtle"
                 disabled={acting}
                 aria-busy={acting}
-                onClick={() => onDecide(item.key, 'deny', { reason })}
+                onClick={() => {
+                  if (decision !== 'deny') { setDecision('deny'); return; }
+                  onDecide(item.key, 'deny', { reason });
+                }}
               >
-                {lt('localWb2.approval.deny2')}
+                {decision === 'deny' ? t('localWb.approval.denyConfirm') : lt('localWb2.approval.deny2')}
               </button>
             </div>
             <details className="wb-approval-technical">

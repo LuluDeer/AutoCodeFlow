@@ -83,6 +83,7 @@ export default function ConsoleHeader({
         <div>
           <h2>{t('acfConsole.title')}</h2>
           <p className="acfc-subtitle">{t('acfConsole.subtitle')}</p>
+          <p className="acfc-subtitle">{t('acfConsole.namingNote')}</p>
         </div>
         {stage === 'ready' && session ? (
           <div className="acfc-session" aria-live="polite">

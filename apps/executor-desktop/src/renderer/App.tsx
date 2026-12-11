@@ -324,7 +324,7 @@ function MainWindow() {
             draggable={false}
           />
           <span className="titlebar-title">AutoCodeFlow</span>
-          <span className="titlebar-edition">{shellT('shell.edition')}</span>
+          <span className="titlebar-edition" aria-hidden="true">{shellT('shell.edition')}</span>
         </div>
         <div className="topbar-tabs">
           {/* Tab 导航：roving tabindex + ←/→/Home/End 键盘穿梭 */}
@@ -337,24 +337,32 @@ function MainWindow() {
             {TABS.map((meta, idx) => {
               const active = tab === meta.key;
               return (
-                <button
-                  key={meta.key}
-                  type="button"
-                  className={`tab${active ? ' active' : ''}`}
-                  onClick={() => selectTab(meta.key)}
-                  role="tab"
-                  aria-selected={active}
-                  aria-controls={meta.panel}
-                  id={meta.id}
-                  // P3-12①：快捷键提示走词条（zh 全角/en 半角括号，双语表
-                  // shell.tabTooltip 承接），不再模板字符串硬拼全角括号。
-                  title={shellT('shell.tabTooltip', meta.label, idx + 1)}
-                  // roving tabindex：仅当前选中 Tab 可被 Tab 键聚焦
-                  tabIndex={active ? 0 : -1}
-                >
-                  <TabIcon kind={meta.key} />
-                  {meta.label}
-                </button>
+                <React.Fragment key={meta.key}>
+                  {/* R3/WB-03：视觉分组——工作台（默认落地页）之后加一道轻分隔，
+                      把「状态监控 + 工作台」与「记录 / 管理」两组区分开。
+                      纯装饰 aria-hidden 节点：不进 tablist 的 tab 序列，
+                      不改变 TAB_ORDER / roving tabindex / 持久化键。 */}
+                  {meta.key === 'history' && (
+                    <span className="tab-divider" aria-hidden="true" />
+                  )}
+                  <button
+                    type="button"
+                    className={`tab${active ? ' active' : ''}`}
+                    onClick={() => selectTab(meta.key)}
+                    role="tab"
+                    aria-selected={active}
+                    aria-controls={meta.panel}
+                    id={meta.id}
+                    // P3-12①：快捷键提示走词条（zh 全角/en 半角括号，双语表
+                    // shell.tabTooltip 承接），不再模板字符串硬拼全角括号。
+                    title={shellT('shell.tabTooltip', meta.label, idx + 1)}
+                    // roving tabindex：仅当前选中 Tab 可被 Tab 键聚焦
+                    tabIndex={active ? 0 : -1}
+                  >
+                    <TabIcon kind={meta.key} />
+                    {meta.label}
+                  </button>
+                </React.Fragment>
               );
             })}
           </div>

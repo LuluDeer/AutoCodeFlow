@@ -8,15 +8,15 @@ type WorkbenchTextEntry = string | ((...args: (string | number | boolean)[]) => 
 
 export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEntry>> = {
   zh: {
-    // ── 中台工作台入口（独立窗口；未配置平台地址时禁用并提示）──
+    // ── 中台网页版入口（独立窗口；未配置平台地址时禁用并提示）──
     'status.workbenchOpenFailed': '工作台打开失败，请检查平台地址配置',
-    // ── 状态页入口：本地 / 中台两个工作台并列命名，去掉重复的「打开工作台」──
+    // ── 状态页入口：本地工作台 / 中台网页版并列命名，避免与「中台操作」页混淆──
     'status.openLocalWorkbench': '本地工作台',
     'status.openLocalWorkbenchTitle': '打开离线可用的本地 Agent 工作台',
-    'status.connectRemoteWorkbench': '中台工作台',
-    'status.connectRemoteWorkbenchTitle': '在独立窗口打开中台业务工作台（需配置平台地址）',
-    'status.remoteWorkbenchUnconfigured': '未配置中台地址，无法连接中台工作台',
-    'status.remoteWorkbenchConfigError': '中台地址读取失败，无法连接中台工作台',
+    'status.connectRemoteWorkbench': '打开中台网页版',
+    'status.connectRemoteWorkbenchTitle': '在独立窗口打开中台网页版（需配置平台地址）',
+    'status.remoteWorkbenchUnconfigured': '未配置中台地址，无法打开中台网页版',
+    'status.remoteWorkbenchConfigError': '中台地址读取失败，无法打开中台网页版',
     // ── 第五个壳层 Tab ──
     'shell.tab.workbench': '工作台',
     // ── 本地工作台页面 ──
@@ -86,6 +86,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'localWb.approval.working': '提交中...',
     'localWb.approval.grant': '允许',
     'localWb.approval.deny': '拒绝',
+    'localWb.approval.denyConfirm': '确认拒绝',
     'localWb.approval.granted': '已允许',
     'localWb.approval.denied': '已拒绝',
     'localWb.composer.placeholder': '继续对话或补充要求...',
@@ -111,6 +112,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'shell.tab.console': '中台操作',
     'acfConsole.title': '中台操作台',
     'acfConsole.subtitle': '使用当前用户的中台身份处理审批、发布与指派 SOP，并只读查看执行器、项目与配置。',
+    'acfConsole.namingNote': '这里处理审批与发布；网页版工作台在中台网站里，可从状态页「打开中台网页版」进入。',
     'acfConsole.intro.title': '中台操作能带来什么',
     'acfConsole.intro.desc': '登录一次即可在这里完成日常运维闭环：审批、发布、指派与排障都在同一处，动作可追溯。',
     'acfConsole.intro.point1Title': '审批集中处理',
@@ -209,10 +211,10 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'status.workbenchOpenFailed': 'Could not open the workbench; check the platform URL setting',
     'status.openLocalWorkbench': 'Local Workbench',
     'status.openLocalWorkbenchTitle': 'Open the offline-capable local Agent workbench',
-    'status.connectRemoteWorkbench': 'Central Workbench',
-    'status.connectRemoteWorkbenchTitle': 'Open the central workbench in a separate window (platform URL required)',
-    'status.remoteWorkbenchUnconfigured': 'No platform URL configured; cannot connect to the central workbench',
-    'status.remoteWorkbenchConfigError': 'Could not read the platform URL; cannot connect to the central workbench',
+    'status.connectRemoteWorkbench': 'Open platform web app',
+    'status.connectRemoteWorkbenchTitle': 'Open the platform web app in a separate window (platform URL required)',
+    'status.remoteWorkbenchUnconfigured': 'No platform URL configured; cannot open the platform web app',
+    'status.remoteWorkbenchConfigError': 'Could not read the platform URL; cannot open the platform web app',
     'shell.tab.workbench': 'Workbench',
     'localWb.title': 'Local Workbench',
     'localWb.subtitle': 'Create sessions, send messages, inspect steps and decide approvals without the central platform',
@@ -280,6 +282,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'localWb.approval.working': 'Submitting...',
     'localWb.approval.grant': 'Grant',
     'localWb.approval.deny': 'Deny',
+    'localWb.approval.denyConfirm': 'Confirm denial',
     'localWb.approval.granted': 'Granted',
     'localWb.approval.denied': 'Denied',
     'localWb.composer.placeholder': 'Continue the conversation or add requirements...',
@@ -305,6 +308,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'shell.tab.console': 'Operations',
     'acfConsole.title': 'Central Operations',
     'acfConsole.subtitle': 'Use your central-platform identity to decide approvals, publish and assign SOPs, and inspect executors, projects and configuration read-only.',
+    'acfConsole.namingNote': 'Approvals and publishing live here; the web workbench is on the platform site — open it from the Status page via “Open platform web app”.',
     'acfConsole.intro.title': 'What central operations give you',
     'acfConsole.intro.desc': 'Sign in once to close the daily loop here: approvals, publishing, assignment and troubleshooting stay in one place, with every action traceable.',
     'acfConsole.intro.point1Title': 'Approvals in one place',

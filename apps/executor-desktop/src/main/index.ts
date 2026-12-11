@@ -36,6 +36,8 @@ import { PersonalNodeLifecycle } from './personal-node/lifecycle';
 import { setPersonalNodeManager } from './personal-node/manager';
 import { getActiveContext } from './acf-console/auth';
 import { heartbeatNode, offlineNode, registerPersonalNode } from './personal-node/node-client';
+// FR-09：托盘「打开配置」与 second-instance 共用的主进程判据（纯函数，零 electron 依赖）。
+import { setupEntryMode } from './setup-judgment';
 
 /**
  * i18n-DESK-01：主进程侧读取「界面语言」设置的唯一入口。
@@ -218,15 +220,13 @@ app.on('second-instance', (_event, argv) => {
     }
     return;
   }
-  // ONE-LINE-START：未配置不再强制向导——用户第一眼就是离线工作台的输入框。
-  // ACF_FORCE_WIZARD=1 走旧路径，E2E 的平台连接链路保持可验证。
-  const secondMode = startupWindowMode(configStore.get('configured'), process.env.ACF_FORCE_WIZARD === '1');
-  if (secondMode !== 'status') {
-    if (secondMode === 'wizard') windowManager.openWizard();
-    else windowManager.focusOrOpenStatus();
-    return;
-  }
-  windowManager.focusOrOpenStatus();
+  // FR-09：与托盘 onOpenConfig 共用同一份「已走完连接流程」判据（setupEntryMode
+  // → hasCompletedSetup）。configured 仍是主进程独占的安全标志，这里不改它；
+  // 配置页保存后 adminApiUrl 非空即视为已连接，不再重复弹 5 步向导。
+  // ACF_FORCE_WIZARD=1 由 setupEntryMode 优先走向导，E2E 平台连接链路保持可验证。
+  const secondMode = setupEntryMode(configStore.getAll(), process.env.ACF_FORCE_WIZARD === '1');
+  if (secondMode === 'wizard') windowManager.openWizard();
+  else windowManager.focusOrOpenStatus();
 });
 
 // 托盘应用不随最后一个窗口关闭而退出
@@ -332,11 +332,12 @@ app.whenReady().then(async () => {
   // 历史/应用页时点它看不出任何变化；窗口关闭后新建又按 localStorage 恢复到
   // 旧页签）。走 openStatusTab 与其余三个托盘页签入口同形态。
   trayManager.onOpenStatus = () => windowManager.openStatusTab();
-  // B-14：未完成向导时，「打开配置」此前会拉起主窗口的状态页——页面上只有
-  // 空状态与「未配置」的执行器，配置入口和用户意图错位。改为打开/聚焦向导，
-  // 与首次启动行为一致；已完成配置时保持原语义。
+  // FR-09：托盘「打开配置」与 second-instance 共用 setupEntryMode 判据。
+  // 未走完连接流程（含首启）仍开向导，与首次启动行为一致；已走完（向导完成
+  // 或配置页已保存 adminApiUrl，configured 可能仍为 false）直接开配置页，
+  // 不再重复弹 5 步向导。ACF_FORCE_WIZARD=1 由判据优先走向导。
   trayManager.onOpenConfig = () => {
-    if (!configStore.get('configured')) {
+    if (setupEntryMode(configStore.getAll(), process.env.ACF_FORCE_WIZARD === '1') === 'wizard') {
       windowManager.openWizard();
       return;
     }

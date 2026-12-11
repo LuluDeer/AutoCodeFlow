@@ -3117,3 +3117,12 @@
 - 验收：最终重建 renderer/main 上 `cold-resume` + `workbench-ux` 两套真机 e2e **11/11 通过**。切片独立断言：桥接 2/2（详情+列表+排队元数据）、状态右栏 14/14、工作台 8/8、对话区 16/16。反假绿用磁盘夹具前置断言与变异反证。证据与截图在本机 `artifacts/verification/client-ui-r2/`（被 git 忽略）。
 - 门禁：make check 3/3、test:renderer 全绿、i18n 409 键、size-caps / selftests-wired / docs 全通过；本轮无需重签体量基线。
 - 最高级别：浏览器/真机级。未覆盖：Windows/Linux、英文界面、真实鼠标拖拽区、原生托盘菜单点击（FR-09 的托盘探针方案已勘察存档）。下一优先级 FR-09（托盘配置入口重复弹向导，须保留 configured 安全语义并同步重写 B-14/P3-3 selftest）。详见 AGENT_HANDOFF.md 顶部。
+
+### Round 367 — 2026-12-11（客户端配置入口、命名与交互收尾 · 3 切片 + 对标审计）
+
+- 输入：第 366 轮交接的 FR-09、WB-10、WB-03；用户持续指定桌面客户端优先。另派一份只读对标审计（R1/R4/R6 只借结构）找第 4 轮候选。
+- 策略：3 个文件边界互斥切片并行（主进程判据 / 审批交互与命名 / 顶栏视觉分组），主 agent 裁决 `i18n.ts` 只由文案切片独占、顶栏切片只改 App.tsx + base.css；构建用 `/tmp/acf-ui-r1/build.lock` 串行化。
+- 交付：新增 setup-judgment 纯函数，托盘与第二实例共用「configured 或地址非空」判据（configured 安全不变量逐字未动，B-14/P3-3 升级为真执行断言）；拒绝理由两段式（默认隐藏→点拒绝展开→确认拒绝）；「中台工作台」改名并同步中台侧两条真栈 e2e；顶栏副标弱化 + 可见分组分隔，六个 tab 文案/id/顺序/持久化键不变（避免 8 条 e2e 变红）。
+- **门禁修复**：本轮改 e2e 文件触发 `scripts/check.mjs` 把 `e2e/*.spec.ts` 误传给 vitest（admin-web 明确 exclude e2e）的假红；新增 `isE2eSpec()` 过滤，make check 6/7→5/5。按实测重签两个 selftest 文件体量基线。
+- 验收：最终重建 renderer/main 上三套 e2e **14/14 通过**（cold-resume + workbench-ux + r3-tray-config）。切片独立真机断言：托盘 3/3、审批命名 6/6、顶栏 83/83（含负对照）。英文两档视口审计无溢出。最高级别：浏览器/真机级。中台侧真栈 e2e 只同步断言，待 CI。
+- 对标发现第 4 轮最高优先级 GAP-01（高）：会话待审批/失败无跨 Tab 信号，顶栏角标全 0，用户切页后看不到会话卡住；候选还有搜索空态误报、弹层焦点、错误死胡同、英文省略无 title。详见 AGENT_HANDOFF.md 顶部与 `artifacts/verification/client-ui-r3/`（被 git 忽略）。

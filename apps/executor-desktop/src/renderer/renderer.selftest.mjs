@@ -2628,4 +2628,36 @@ await import('./local-agent/workbench-ux.selftest.mjs');
   }
 }
 
-console.log('renderer selftest: design tokens, accessibility, contrast, focus, layout, spacing, IPC anchors, F-21/F-22/F-37, DSK-05, PERF-DSK-01, SEC-DSK-01, EXP-04/05/06/09, ErrorBoundary, NETOPT-7⑤⑥, tab roving+persist, app-management, N-04 renderer bilingual parity (all migrated pages/components), audit B-3/B-6/B-8/B-9/B-11, UX-walkthrough ①-⑥, export/import extension pack guards, 4.2 release notes, 5.2 diagnostic report, 2.1 concurrency gauge, 5.1 health panel, R102-A1 renderer/preload five-axis audit (theme sync sendSync whitelist + Web Storage credential-key ban), R7-B config-io layer, R-UX apps/config/history/status pure-logic selftests, T1/T2/T3/T4 read-failure honesty guards passed');
+// ── R3/WB-03：顶栏视觉分组 + 副标弱化（tab id/顺序/持久化键保持原样）──────
+{
+  const appSrc = app; // stripComments 后的 App.tsx
+  const baseCss = stripComments(cssByFile.get('base.css'));
+  // ① 副标必须明确不可交互（aria-hidden），且去掉竖线（不再像 tab / 当前分组）
+  if (!/className="titlebar-edition" aria-hidden="true"/.test(appSrc)) {
+    throw new Error('R3/WB-03: 「执行器」副标缺 aria-hidden——仍可能被当作可点击入口');
+  }
+  if (/\.titlebar-edition\s*\{[^}]*border-left/s.test(baseCss)) {
+    throw new Error('R3/WB-03: .titlebar-edition 仍有 border-left——竖线仍在制造「品牌 | 入口」观感');
+  }
+  // ② 视觉分组：aria-hidden 的分隔节点必须插在「工作台」之后（history 之前）
+  if (!/meta\.key === 'history' && \(\s*<span className="tab-divider" aria-hidden="true"/s.test(appSrc)) {
+    throw new Error('R3/WB-03: 顶栏缺工作台之后的分隔节点，或分隔位置错误');
+  }
+  if (!/\.tab-divider\s*\{[^}]*width:\s*1px/s.test(baseCss)
+      || !/\.tab-divider\s*\{[^}]*pointer-events:\s*none/s.test(baseCss)) {
+    throw new Error('R3/WB-03: .tab-divider 样式缺失（1px 轻分隔 / 不吞点击）');
+  }
+  // ③ 兼容性钉子：六个 tab 的 key/id、顺序与持久化键不得漂移
+  const expectedOrder = "['status', 'workbench', 'history', 'apps', 'console', 'config']";
+  if (!appSrc.includes(`const TAB_ORDER: Tab[] = ${expectedOrder};`)) {
+    throw new Error('R3/WB-03: TAB_ORDER 被改动（会破坏 Ctrl+1..6 与 roving tabindex）');
+  }
+  if (!appSrc.includes("const TAB_STORAGE_KEY = 'autoflow-executor-tab';")) {
+    throw new Error('R3/WB-03: TAB_STORAGE_KEY 被改动（会丢失用户上次停留的页签）');
+  }
+  for (const id of ['status-tab', 'workbench-tab', 'history-tab', 'apps-tab', 'console-tab', 'config-tab']) {
+    if (!appSrc.includes(`id: '${id}'`)) throw new Error(`R3/WB-03: tab id ${id} 丢失`);
+  }
+}
+
+console.log('renderer selftest: design tokens, accessibility, contrast, focus, layout, spacing, IPC anchors, F-21/F-22/F-37, DSK-05, PERF-DSK-01, SEC-DSK-01, EXP-04/05/06/09, ErrorBoundary, NETOPT-7⑤⑥, tab roving+persist, app-management, N-04 renderer bilingual parity (all migrated pages/components), audit B-3/B-6/B-8/B-9/B-11, UX-walkthrough ①-⑥, export/import extension pack guards, 4.2 release notes, 5.2 diagnostic report, 2.1 concurrency gauge, 5.1 health panel, R102-A1 renderer/preload five-axis audit (theme sync sendSync whitelist + Web Storage credential-key ban), R7-B config-io layer, R-UX apps/config/history/status pure-logic selftests, T1/T2/T3/T4 read-failure honesty guards, R3/WB-03 topbar grouping passed');

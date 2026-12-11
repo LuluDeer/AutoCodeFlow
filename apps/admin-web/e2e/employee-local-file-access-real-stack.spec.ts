@@ -359,7 +359,7 @@ async function enterWorkbench(app: ElectronApplication) {
   await expect(main.getByTestId('personal-node-card').getByText('在线').first()).toBeVisible();
   await main.locator('#status-tab').click();
   const entry = main.getByRole('region', { name: /^(执行器状态|Executor Status)$/ })
-    .getByRole('button', { name: /^(中台工作台|Central Workbench)$/ });
+    .getByRole('button', { name: /^(打开中台网页版|Open platform web app)$/ });
   const [workbench] = await Promise.all([app.waitForEvent('window'), entry.click()]);
   await loginWebUi(workbench, fixture.desktopUser);
   return workbench;
