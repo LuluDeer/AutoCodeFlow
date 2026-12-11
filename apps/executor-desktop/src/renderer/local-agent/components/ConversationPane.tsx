@@ -64,7 +64,16 @@ import {
   ConversationMessage,
   ConversationApprovalCard,
   ConversationNotice,
+  EmptySessionCard,
+  conversationTurns,
 } from './ConversationStep';
+// P1 S3：追加式导入与助手；上面的 CV-12/14 改动保持不动。
+import { ConversationAskCard, ConversationReceiptCard, EmployeeStateLine } from './ConversationStep';
+import {
+  messageViewOf,
+  visibleMessageText,
+  decisionDeepLink,
+} from '../view-model';
 import {
   decidedApprovalsOf,
   decidedSummaryText,
@@ -93,6 +102,38 @@ const ACTION_ERROR_HINT_KEY: Record<ActionErrorHint, LtKey> = {
   generic: 'localWb4.error.hint.generic',
 };
 
+/**
+ * P1 S3：员工状态只从 session/status 与 ask payload 的真实值派生；
+ * 任何缺数据（status 不在白名单、无可展示文案）返回 null，组件不渲染假状态。
+ */
+function employeeStateText(session: LocalSession, turns: ReturnType<typeof conversationTurns>): string | null {
+  const pendingAskTurn = [...turns].reverse().find((turn) => messageViewOf(turn.step).displayKind === 'ask');
+  const askStatus = pendingAskTurn ? messageViewOf(pendingAskTurn.step).ask?.status : undefined;
+  if (askStatus === 'proposed') return t('localWb.msg.employee.awaiting');
+  switch (session.status) {
+    case 'running':
+    case 'queued': return t('localWb.msg.employee.working');
+    case 'waiting_approval': return t('localWb.msg.employee.awaiting');
+    case 'idle':
+    case 'succeeded': return t('localWb.msg.employee.onDuty');
+    case 'failed':
+    case 'cancelled': return t('localWb.msg.employee.offDuty');
+    default: return null;
+  }
+}
+
+/** 深链动作：复用桌面已有的打开中台窗口通道（api.openWorkbench，无新 IPC），并派发决策深链事件。 */
+function openDecisionDeepLink(decisionId: string, href: string): void {
+  try {
+    window.dispatchEvent(new CustomEvent('acf:open-employee-decision', {
+      detail: { decisionId, path: href },
+    }));
+  } catch { /* 事件不可用不影响回退路径 */ }
+  // 打开中台窗口：既有 openWorkbench 桥（preload 已白名单），目标路由由事件/detail 提供。
+  const bridge = (window as unknown as { electronAPI?: { openWorkbench?: () => Promise<{ ok?: boolean } | undefined> } }).electronAPI;
+  if (typeof bridge?.openWorkbench === 'function') void bridge.openWorkbench().catch(() => undefined);
+}
+
 export interface ConversationPaneProps {
   activeSession: LocalSession;
   steps: LocalStep[];
@@ -118,21 +159,6 @@ export interface ConversationPaneProps {
   /** CV-09：仅「查看产物」使用；缺省回退 onToggleInspector，保持旧调用方行为。 */
   onViewArtifacts?: () => void;
   onRewindComplete?: (result: RewindResult) => void;
-}
-
-function conversationTurns(session: LocalSession): Array<{ role: 'user' | 'assistant'; step: LocalStep }> {
-  const turns: Array<{ role: 'user' | 'assistant'; step: LocalStep }> = [];
-  const ordered = Array.isArray(session.steps) ? [...session.steps].sort((a, b) => a.seq - b.seq) : [];
-  for (const step of ordered) {
-    if (step.kind === 'user' || step.kind === 'assistant') turns.push({ role: step.kind, step });
-  }
-  if (turns.length === 0 && session.goal) {
-    turns.push({
-      role: 'user',
-      step: { seq: 0, kind: 'user', summary: session.goal, timestamp: session.createdAt },
-    });
-  }
-  return turns;
 }
 
 export default function ConversationPane({
@@ -196,6 +222,8 @@ export default function ConversationPane({
   const forkBridgeOk = api.hasForkBridge();
   const rewindBridgeOk = hasRewindBridge();
   const turns = conversationTurns(activeSession);
+  // CV-12：只有 idle + 0 步才走空态卡；任何历史/进行中会话都保留原对话流。
+  const idleEmpty = activeSession.status === 'idle' && steps.length === 0 && turns.length === 0;
   const pendingItems = approvals.filter((item) => item.status === 'pending');
   // CV-05：C3 契约下 approvals 是全部审批（pending 在前、decided 在后），
   // 这里只过滤，不重排、不另造数据源。
@@ -205,9 +233,7 @@ export default function ConversationPane({
   /** CV-06：等待审批且确有 pending 时，composer 提示与发送按钮必须同语义。 */
   const sendBlockedByApproval = activeSession.status === 'waiting_approval' && pendingApproval;
   const sendDisabled = !canSend || busy || sendBlockedByApproval;
-  const primaryApproval = pendingItems.length > 0
-    ? pendingItems[approvalCursor % pendingItems.length]
-    : null;
+  const primaryApproval = pendingItems.length > 0 ? pendingItems[approvalCursor % pendingItems.length] : null;
   const active = isActiveStatus(activeSession.status);
   // FV-05：运行期不再只显示一句静态文案；阶段从最后一条非对话 step 派生。
   // queued 已有独立排队提示、待审批已有主卡，故沿用旧可见性条件，避免重复。
@@ -238,12 +264,8 @@ export default function ConversationPane({
   const injected = useInjectedContextSnapshot();
   // 快照与 error 文案不一致时（例如组件单测只注入了旧桥方法）退化为旧版单 CTA 错误卡：
   // 绝不借用上一次操作的 retry 闭包。
-  const actionErrorSnapshot = error && typeof getActionErrorSnapshot === 'function'
-    ? getActionErrorSnapshot()
-    : null;
-  const recoveryPlan = error && actionErrorSnapshot?.info.message === error
-    ? actionErrorSnapshot.plan
-    : null;
+  const actionErrorSnapshot = error && typeof getActionErrorSnapshot === 'function' ? getActionErrorSnapshot() : null;
+  const recoveryPlan = error && actionErrorSnapshot?.info.message === error ? actionErrorSnapshot.plan : null;
 
   usePaneEffect(() => {
     setExecutionOpen(false);
@@ -540,6 +562,7 @@ export default function ConversationPane({
       <header className="wb-session-head" data-testid="wb-session-head">
         <div className="wb-session-head-main">
           <StatusChip status={activeSession.status} text={t(`localWb.status.${activeSession.status}`)} />
+          <EmployeeStateLine stateText={employeeStateText(activeSession, turns)} />
           <strong className="wb-session-title" title={activeSession.title || activeSession.goal}>
             {activeSession.title || activeSession.goal}
           </strong>
@@ -674,15 +697,43 @@ export default function ConversationPane({
           ) : null}
           <RewindFeedback result={rewindResult} />
 
-          {turns.map(({ role, step }) => (
-            <ConversationMessage
-              key={`turn-${step.seq}-${step.timestamp}`}
-              role={role}
-              text={step.summary}
-              detail={step.detail}
-              time={step.timestamp}
-            />
-          ))}
+          {idleEmpty ? <EmptySessionCard /> : turns.map(({ role, step }) => {
+            const meta = messageViewOf(step);
+            const key = `turn-${step.seq}-${step.timestamp}`;
+            if (meta.displayKind === 'ask') {
+              return (
+                <ConversationAskCard
+                  key={key}
+                  meta={meta}
+                  question={visibleMessageText(step.summary, meta)}
+                  time={step.timestamp}
+                  deepLinkPath={meta.decisionId ? decisionDeepLink(meta.decisionId) : undefined}
+                  onOpenDecision={openDecisionDeepLink}
+                />
+              );
+            }
+            if (meta.displayKind === 'receipt') {
+              return (
+                <ConversationReceiptCard
+                  key={key}
+                  summary={step.summary}
+                  artifacts={step.writtenFiles}
+                  detail={step.detail}
+                  time={step.timestamp}
+                  onDetails={onToggleInspector}
+                />
+              );
+            }
+            return (
+              <ConversationMessage
+                key={key}
+                role={role}
+                text={step.summary}
+                detail={step.detail}
+                time={step.timestamp}
+              />
+            );
+          })}
 
           {/* 结果 action row：完成态固定给「查看产物 / 复制结论」，两个按钮都有真实桥回调。 */}
           {resultActionsVisible ? (
@@ -815,7 +866,7 @@ export default function ConversationPane({
             </div>
           ) : null}
 
-          <details className="wb-execution" data-testid="wb-execution-details" ref={executionRef} open={executionOpen}>
+          <details className="wb-execution" data-testid="wb-execution-details" ref={executionRef} open={executionOpen} hidden={idleEmpty}>
             <summary
               className="wb-execution-toggle"
               onClick={(e) => {
@@ -826,33 +877,36 @@ export default function ConversationPane({
               <Icon name="expand" className="icon-xs" />
               <span>{executionOpen ? lt('localWb4.execution.hide') : lt('localWb4.execution.view', steps.length)}</span>
             </summary>
-            <div className="wb-execution-list">
-              {steps.length === 0 ? (
-                <p className="wb-hint">{t('localWb.timeline.empty')}</p>
-              ) : (
-                steps.map((step) => (
-                  <div className="wb-execution-step" key={step.stepId ?? `${step.seq}-${step.timestamp}`} data-step-id={step.stepId ?? ''}>
-                    <StepRow
-                      step={step}
-                      texts={t as CfgText}
-                      sessionId={activeSession.id}
-                      actions={(
-                        <StepActionMenu
-                          step={step}
-                          sessionId={activeSession.id}
-                          forkReady={forkBridgeOk}
-                          forkBusy={forkBusy}
-                          rewindReady={rewindBridgeOk}
-                          rewindBusy={rewindBusy}
-                          onFork={(stepId) => { void handleFork(stepId); }}
-                          onRewind={(checkpoint) => { setRewindResult(null); setRewindTarget(checkpoint); }}
-                        />
-                      )}
-                    />
-                  </div>
-                ))
-              )}
-            </div>
+            {/* CV-14：折叠时不挂载 StepRow，避免 DOM 随步数线性增长；展开后再渲染。 */}
+            {executionOpen ? (
+              <div className="wb-execution-list">
+                {steps.length === 0 ? (
+                  <p className="wb-hint">{t('localWb.timeline.empty')}</p>
+                ) : (
+                  steps.map((step) => (
+                    <div className="wb-execution-step" key={step.stepId ?? `${step.seq}-${step.timestamp}`} data-step-id={step.stepId ?? ''}>
+                      <StepRow
+                        step={step}
+                        texts={t as CfgText}
+                        sessionId={activeSession.id}
+                        actions={(
+                          <StepActionMenu
+                            step={step}
+                            sessionId={activeSession.id}
+                            forkReady={forkBridgeOk}
+                            forkBusy={forkBusy}
+                            rewindReady={rewindBridgeOk}
+                            rewindBusy={rewindBusy}
+                            onFork={(stepId) => { void handleFork(stepId); }}
+                            onRewind={(checkpoint) => { setRewindResult(null); setRewindTarget(checkpoint); }}
+                          />
+                        )}
+                      />
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : null}
           </details>
         </div>
       </div>

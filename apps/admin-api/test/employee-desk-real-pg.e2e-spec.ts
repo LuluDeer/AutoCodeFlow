@@ -63,9 +63,11 @@ import { AddCapabilityAttestation1790000000107 } from "../src/migrations/1790000
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeTriggers1790000000210 } from "../src/migrations/1790000000210-AddEmployeeTriggers";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
+import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
@@ -197,9 +199,11 @@ const migrations = [
   new AddEmployeeTables1790000000209(),
   new AddEmployeeTriggers1790000000210(),
   new AddDigitalEmployeePhase1Tables1790000000211(),
+  new CreateAuditAction1790000000212(),
   new AddThreadSessionCapabilities1790000000213(),
   new AddEmployeeGrantSystemPrincipal1790000000215(),
   new AddThreadSystemPrincipal1790000000217(),
+  new AddEmployeeClone1790000000231(),
 ];
 
 /** 夹具 id 表（beforeAll 里 seed 回填）。 */
@@ -924,13 +928,17 @@ describe("员工工位 v1（真实 PG · 独立 schema · 真 Nest HTTP）", () 
   });
 
   // ── ⑦ 迁移可重放 ────────────────────────────────────────────────────────
-  it("⑦ 迁移 209/210/211 在独立 schema 幂等重放；211 down/up 闭环收敛", async () => {
+  it("⑦ 迁移 209/210/211/212/231 在独立 schema 幂等重放；211 down/up 闭环收敛", async () => {
     const t0 = Date.now();
-    // 二次 up：幂等（CREATE TABLE / INDEX IF NOT EXISTS）。
+    // 二次 up：幂等（CREATE TABLE / INDEX / COLUMN IF NOT EXISTS）。
     await new AddEmployeeTables1790000000209().up(qr);
     await new AddEmployeeTriggers1790000000210().up(qr);
     const migration211 = new AddDigitalEmployeePhase1Tables1790000000211();
+    const migration212 = new CreateAuditAction1790000000212();
+    const migration231 = new AddEmployeeClone1790000000231();
     await migration211.up(qr);
+    await migration212.up(qr);
+    await migration231.up(qr);
     const replayMs = Date.now() - t0;
 
     for (const table of [
@@ -940,6 +948,8 @@ describe("员工工位 v1（真实 PG · 独立 schema · 真 Nest HTTP）", () 
       "employee_grant",
       "agent_thread",
       "memory",
+      "audit_action",
+      "employee_clone",
     ]) {
       const rows = (await exec(`SELECT to_regclass($1) AS t`, [
         `${SCHEMA}.${table}`,
@@ -949,12 +959,17 @@ describe("员工工位 v1（真实 PG · 独立 schema · 真 Nest HTTP）", () 
 
     // 211 down/up 闭环（同 employee-grant-real-pg ⑨ 口径）。
     // 注意限定 schema：autoflow_test 的 public 下残留同名表，裸 to_regclass 会命中 public。
+    // 231 的 agent_thread.clone_id / 212 的 audit_action 均依赖 211 的表，先逆序拆。
+    await migration231.down(qr);
+    await migration212.down(qr);
     await migration211.down(qr);
     const gone = (await exec(`SELECT to_regclass($1) AS t`, [
       `${SCHEMA}.employee_grant`,
     ])) as { t: string | null }[];
     expect(gone[0].t).toBeNull();
     await migration211.up(qr);
+    await migration212.up(qr);
+    await migration231.up(qr);
     const back = (await exec(`SELECT to_regclass($1) AS t`, [
       `${SCHEMA}.employee_grant`,
     ])) as { t: string | null }[];

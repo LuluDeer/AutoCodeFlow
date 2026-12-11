@@ -13,6 +13,7 @@ import {
 } from "./entities/task-execution.entity";
 import { UserRole } from "../users/entities/user.entity";
 import { TASK_PARAMS_MAX_BYTES, TaskService } from "./task.service";
+import { buildWebhookTriggerContext } from "./execution-trigger.util";
 import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.service";
 import { isEncryptedSecret } from "../../common/utils/secret-crypto.util";
 import {
@@ -374,6 +375,8 @@ export class TaskWebhookService {
         dto.params !== undefined ? { params: dto.params } : {},
         null,
         "webhook",
+        // ADR-048：source=webhook、actorId=webhook:<taskId>、client=webhook。
+        buildWebhookTriggerContext(task.id),
       );
     } catch (err: unknown) {
       // 触发失败必须释放幂等键：否则上游按签名重投同一请求会被判成

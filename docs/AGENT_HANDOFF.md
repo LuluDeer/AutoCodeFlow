@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-12 · P1 S2 主脑裁决 + S3 聊天三类消息 + S4 待裁决视图，P1 收口）
+
+- **范围**。承接上一批 S0/S1，继续按 [P1 任务书](plan/employee-clone-p1-tasks.md) 并行派发 S2/S3/S4，并收口深链与体量门禁。最高达到**浏览器级 + 真实进程内集成**；桌面 S3 仅到**单测/纯函数级**（当前环境 Electron 进程无法启动，见下）。
+- **S2 主脑裁决**。迁移 1790000000232 落 `employee_decision`（16 列、三条 CHECK、两个部分索引）；`raise_decision` 工具只在 `employee_chat` allowlist，创建 decision(proposed, SLA 30min) 与 ask step，不挂起回合；`BrainDecisionService` 走既有 `AiService.chatMultimodal`，低置信/AI 失败/非法 JSON/红档一律 `proposed + needsHuman=true`，绝不 brain 代批；`resolve/override` 四个 ADMIN API 与冻结契约逐字一致，override 旧行 `superseded`。`raise_decision` 明确为控制面 read-tier（请示权不应受岗位 capability 限制），已在注册表注释固化理由，未改求值顺序。
+- **S3 聊天三类消息**。桌面视图模型从 S2 的 `[[ask|decisionId=<uuid>]]` 标记派生 `displayKind/decisionId`，旧消息逐字节不变；ask 卡显示 question/选项/真实状态与「去工作台裁决」，receipt 卡显示结论/产物/详情；员工状态只从真实 session/decision 状态派生；i18n zh/en 成对。并发的 CV-11/12/13/14 未提交改动全程保留。
+- **S4 待裁决视图**。中台新增 `/employee-decisions`（ADMIN）列表 + 详情抽屉 + resolve/override + SLA 倒计时；超时置顶标红、空态有出口；支持 `?decisionId=` 深链与桌面 `acf:open-employee-decision` CustomEvent；员工详情页 Badge 入口抽成独立组件，避免主函数超体量。
+- **验收**。`make check FILES=...` **15/15 全绿**；`check-size-caps` 全绿（tool-registry 非注释行按 P1 S2 受控增长重签至 1212，理由已入基线）；`check-migrations` **188/188**、下一号 0233；`gen-error-i18n --check`、`check:docs`/`check-doc-style`、`lint:i18n` 全绿。真 PG：S2 **4/4**（事实冲突、brain 裁决、override superseded、红档拒 brain）；S0/S1 既有 21/21、7/7、25 e2e 150/150 保持。中台：S4 9/9 + 既有 1440/1024 × 亮暗截图、深链真浏览器复核；S3 renderer 全绿 + 新增 8 组断言手工真跑。
+- **未覆盖**：S2 未接真实 LLM provider（仅 stub）；S3 未做 Electron 真机截图与键盘路径（`Process failed to launch!`，环境问题），新增 `message-kinds.spec.ts` 未被 `test:renderer` 自动发现（手工 esbuild+node 真跑通过）；S4 未跑真后端 resolve/override 全链（用冻结契约 fixture）。
+- **下一优先级**：① 在可用 Electron 环境补 S3 真机截图与键盘验收，并把 `message-kinds.spec.ts` 接进 renderer runner；② 用真 LLM/真后端跑 S2→S4 全链；③ 回到组织模型的 P1.5 设计锁与视觉精修。
+
+---
+
+## 本次交接（2026-12-12 · S0 触发来源与执行谱系 + P1 S1 分身隔离）
+
+- **范围**。按 [ADR-048](adr/adr-048-trigger-provenance.md) 与 [P1 任务书](plan/employee-clone-p1-tasks.md) §3.0/§4，主 agent 拆成 4 个文件边界互斥的切片并行派发：S0-a 后端、S0-b MCP 读面、S0-c 中台展示、P1 S1 分身后端。最高达到**浏览器/真机级**（迁移 230/231 真 PG、25 个 e2e、Vite dev + 真实 Chromium 截图）。
+- **S0-a 后端**：`task_executions` 增 `trigger_source` / `trigger_context` / `correlation_id` / `parent_execution_id` 四列与 3 索引（迁移 230）；`TaskService.trigger` 增可选 `TriggerContext` 并持久化；控制器按凭证推导——JWT→human、API Key→agent（兼容 `triggerType='agent'`）、webhook/scheduler/dependency/tool-binder 各自标源；链深 >5 拒绝；`trigger_context` 写失败 warn 回退不阻断。DTO 同步四字段，错误码 `EXECUTION_TRIGGER_CHAIN_TOO_DEEP` 入码表并生成前端 i18n。
+- **S0-b MCP**：不新增工具，`get_execution` 增 `waitSeconds`(0–60) / `fromLine` / `includeProgress`，返回 `phase/elapsedMs/logLineCount/nextFromLine`，不伪造百分比；无新参时响应逐字节不变。函数体按 `check:size-caps` 外提 helper，275 行合规。
+- **S0-c 中台**：`TaskExecution` 类型补四字段；执行信息卡改为子组件 `ExecutionTriggerProvenance` 展示来源/触发者/谱系；列表「触发方式」列追加 actorLabel 次要文本，不新增列；旧数据四字段全空时不渲染新块，保持改动前读面。
+- **P1 S1 分身**：迁移 231 新增 `employee_clone`（`owner_user_id int`、唯一 `(employee, owner)`、三色 autonomy）、`agent_thread.clone_id`、`audit_action` 四可空列；`startSession` 自动取/建分身，`paused/revoked` 403；autonomy 只能更紧；ADMIN 五个分身接口；三个错误码入码表并生成 i18n；25 个手工列迁移的 e2e 夹具补齐 231（9 个补 212）。
+- **验收**：`make check FILES=...` **14/14 全绿**；`check:migrations` 187/187、`gen-error-i18n --check`、`check:docs`/`check-doc-style` 全绿。真 PG：`execution-trigger-provenance.spec.ts` **21/21**、`employee-clone-isolation.real-pg.spec.ts` **7/7**、受影响 25 个 e2e 夹具 **150/150**。MCP：18 文件 / 482 测试全过。中台：新用例 20/20、邻近 194+57+47 例全过；真实 Chromium 1440×1000 截图验证 `triggerSource=Agent`、`actorLabel=ops-agent`、`correlationId` 短 id 均渲染。
+- **本次未覆盖**：未做真实 Nest AppModule + HTTP 五入口端到端；未验证 Cron/Webhook 真链路；未做数字员工 S2 裁决 / S3 聊天 / S4 待裁决视图；`check:size-caps` 全局仍有 `apps/executor-desktop/src/renderer/pages/ConfigPage.tsx` 超基线（**另一并发切片改动，非本批文件**，本批所有文件均通过）。
+- **下一优先级**：P1 S2 主脑裁决（`employee_decision` + `raise_decision` + `BrainDecisionService`，迁移 232）→ S3 聊天三类消息 → S4 待裁决视图；随后跑全量回归与本批的浏览器/真机复验。
+
+---
+
 ## 本次交接（2026-12-12 第 377 轮 · 客户端对话区两条高 + 长会话导航/审批记录、配置页健康面板与本地模型表单）
 
 - **范围**。桌面客户端 5 个实现切片（CV-01/03/04/06/07/08 对话区、CV-02 工具输出、CV-05/09/10 审批记录、CF-01/02/03/11/13/14 健康面板与深色、CF-04/05/06/12 本地模型表单）。最高达到**真机级**。

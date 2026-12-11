@@ -19,6 +19,7 @@ import type {
   LocalSendMessageInput,
   LocalStep,
   LocalToolPart,
+  MessageViewMeta, AskMessagePayload,
   WorkspaceFileEntry,
 } from './types';
 import { RELAY_MODEL_ID } from './types';
@@ -57,22 +58,12 @@ export function expectArray<T>(value: unknown, fallbackMessage: string): T[] {
 /** 全量会话 → 列表摘要（契约：列表不含 steps/approvals）。 */
 export function sessionSummaryOf(session: LocalSession): LocalSessionSummary {
   return {
-    id: session.id,
-    title: session.title,
-    goal: session.goal,
-    workspaceRoot: session.workspaceRoot,
-    status: session.status,
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-    model: session.model,
-    error: session.error,
+    id: session.id, title: session.title, goal: session.goal, workspaceRoot: session.workspaceRoot,
+    status: session.status, createdAt: session.createdAt, updatedAt: session.updatedAt,
+    model: session.model, error: session.error,
     ...(session.resumeState === 'queued' ? { resumeState: 'queued' as const } : {}),
-    ...(typeof session.resumeQueuePosition === 'number' && Number.isFinite(session.resumeQueuePosition) && session.resumeQueuePosition >= 1
-      ? { resumeQueuePosition: Math.floor(session.resumeQueuePosition) }
-      : {}),
-    ...(typeof session.resumeQueueTotal === 'number' && Number.isFinite(session.resumeQueueTotal) && session.resumeQueueTotal >= 1
-      ? { resumeQueueTotal: Math.floor(session.resumeQueueTotal) }
-      : {}),
+    ...(typeof session.resumeQueuePosition === 'number' && Number.isFinite(session.resumeQueuePosition) && session.resumeQueuePosition >= 1 ? { resumeQueuePosition: Math.floor(session.resumeQueuePosition) } : {}),
+    ...(typeof session.resumeQueueTotal === 'number' && Number.isFinite(session.resumeQueueTotal) && session.resumeQueueTotal >= 1 ? { resumeQueueTotal: Math.floor(session.resumeQueueTotal) } : {}),
   };
 }
 
@@ -88,10 +79,7 @@ export function sortSessionsByUpdatedAt(sessions: readonly LocalSessionSummary[]
 }
 
 /** 事件/操作返回的会话合并进列表：同 id 替换，不同 id 置顶。 */
-export function mergeSessionIntoList(
-  sessions: readonly LocalSessionSummary[],
-  session: LocalSession,
-): LocalSessionSummary[] {
+export function mergeSessionIntoList(sessions: readonly LocalSessionSummary[], session: LocalSession): LocalSessionSummary[] {
   const summary = sessionSummaryOf(session);
   const rest = sessions.filter((item) => item.id !== session.id);
   return sortSessionsByUpdatedAt([summary, ...rest]);
@@ -167,10 +155,8 @@ export function projectKeyOf(session: {
 }
 
 export interface SessionProjectGroup<T> {
-  key: string;
-  /** 只给 UI 展示：basename，绝不带 hash/绝对路径。 */
-  label: string;
-  sessions: T[];
+  key: string; /** 只给 UI 展示：basename，绝不带 hash/绝对路径。 */
+  label: string; sessions: T[];
 }
 
 /**
@@ -861,8 +847,7 @@ export function isPlatformConfigured(config: unknown): boolean {
  */
 export function relayConfigReady(config: unknown): boolean {
   if (!isRecord(config)) return false;
-  const text = (value: unknown): string =>
-    typeof value === 'string' && value.trim() ? value.trim() : '';
+  const text = (value: unknown): string => typeof value === 'string' && value.trim() ? value.trim() : '';
   if (!text(config.adminApiUrl) || !text(config.executorToken) || !text(config.workDir)) {
     return false;
   }
@@ -1183,3 +1168,22 @@ export function buildMarkdownReport(session: LocalSession, exportedAt: string = 
   lines.push('', '---', '', '> 脱敏说明：apiKey/token/secret 与绝对路径不会进入本报告；工作区仅记录目录名。');
   return `${lines.join('\n')}\n`;
 }
+
+/* P1 S3：聊天三类消息派生（紧凑，size-caps 900 行闸内）。 */
+const ASK_MARKER = /^\[\[ask\|decisionId=([^\]|\s]+)\]\]/;
+export function messageViewOf(step: Pick<LocalStep, 'kind' | 'summary' | 'detail'>, explicit?: MessageViewMeta | null): MessageViewMeta {
+  if (explicit?.displayKind) return explicit;
+  const raw = typeof step.summary === 'string' ? step.summary : '';
+  const i = raw.indexOf('[[ask|decisionId='); const m = i >= 0 ? ASK_MARKER.exec(raw.slice(i)) : null;
+  if (m?.[1]) { const tail = raw.slice(i + m[0].length).trim(); let ask: AskMessagePayload | undefined;
+    if (tail.startsWith('{')) try { const o: unknown = JSON.parse(tail); if (o && typeof o === 'object' && !Array.isArray(o)) { const r = o as Record<string, unknown>;
+      const opt = Array.isArray(r.options) ? r.options.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object').map((x) => ({ key: typeof x.key === 'string' ? x.key : undefined, label: typeof x.label === 'string' ? x.label : undefined })) : undefined;
+      ask = { decisionId: typeof r.decisionId === 'string' ? r.decisionId : undefined, question: typeof r.question === 'string' ? r.question : undefined, options: opt, status: typeof r.status === 'string' ? r.status : undefined, slaAt: typeof r.slaAt === 'string' ? r.slaAt : null };
+    } } catch { /* 坏 JSON 只保留 id */ }
+    return { displayKind: 'ask', decisionId: ask?.decisionId || m[1], ask };
+  }
+  return isConclusionStep(step) ? { displayKind: 'receipt' } : { displayKind: 'text' };
+}
+export function visibleMessageText(raw: string, meta: MessageViewMeta): string { if (meta.displayKind !== 'ask') return raw; const i = raw.indexOf('[[ask|decisionId='); return i === 0 ? '' : raw.slice(0, i).trimEnd(); }
+export function askStatusOf(meta: MessageViewMeta): string | undefined { return meta.ask?.status; }
+export function decisionDeepLink(id: string): string { return `/employee-decisions?decisionId=${encodeURIComponent(typeof id === 'string' ? id.trim() : '')}`; }

@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from "@nestjs/common";
+import { Injectable, Logger, Optional, Inject } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 
@@ -19,6 +19,7 @@ import { EmployeeGrant } from "./entities/employee-grant.entity";
 import { EmployeeGrantRequest } from "./entities/employee-grant-request.entity";
 import { EmployeeFavorite } from "./entities/employee-favorite.entity";
 import { EmployeeThreadService } from "./employee-thread.service";
+import { EmployeeCloneService } from "./employee-clone.service";
 import { evaluateQuota, hasQuotaRule, parseQuota } from "./employee-quota.util";
 import {
   EmployeeDeskStartSessionRequestDto,
@@ -57,6 +58,48 @@ export interface DeskItem {
 }
 
 /**
+ * P1 S2：把一条待裁决 decision 派生为聊天窗里的 `ask` 展示视图。
+ *
+ * 刻意放在工位服务而不是控制器：这是**展示派生**（同一事实的另一种投影），
+ * 不新增/修改任何 API DTO 字段。桌面侧（S3）按无 `displayKind` 回落 text 的
+ * 兼容规则渲染；后端只在 step 正文里带一个可解析的标记，供客户端识别请示卡。
+ */
+export interface EmployeeAskMessageView {
+  displayKind: "ask";
+  decisionId: string;
+  question: string;
+  options: { key: string; label: string }[];
+  status: "proposed" | "decided" | "applied" | "superseded";
+  slaAt: string | null;
+}
+
+export function deriveAskMessage(input: {
+  id: string;
+  question: string;
+  options: { key: string; label: string }[];
+  status: EmployeeAskMessageView["status"];
+  slaAt: string | null;
+}): EmployeeAskMessageView {
+  return {
+    displayKind: "ask",
+    decisionId: input.id,
+    question: input.question,
+    options: input.options.map((o) => ({ key: o.key, label: o.label })),
+    status: input.status,
+    slaAt: input.slaAt,
+  };
+}
+
+/** ask 视图 → step 正文（含 decisionId 的机器可读标记 + 人类可读摘要）。 */
+export function formatAskStepContent(view: EmployeeAskMessageView): string {
+  const choices = view.options.map((o) => `  ${o.key}. ${o.label}`).join("\n");
+  return (
+    `【请示】${view.question}\n${choices}\n` +
+    `[[ask|decisionId=${view.decisionId}]]${JSON.stringify(view)}`
+  );
+}
+
+/**
  * 员工工位 v1（切片 A）：面向使用者的「我的可用员工」读面 + 服务端强制的
  * 员工会话创建闸门 + 我的员工会话历史。
  *
@@ -88,6 +131,15 @@ export class EmployeeDeskService {
   @Optional()
   @InjectRepository(EmployeeFavorite)
   private favoriteRepo: Repository<EmployeeFavorite> | null = null;
+
+  /**
+   * P1 S1：分身取/建。同样用属性注入把构造器保持在 8 个位置参数内
+   * （体量守卫上限）；`@Optional` 让既有直接 `new EmployeeDeskService(...)`
+   * 单测装配继续可用（缺席时跳过分身逻辑），生产由 EmployeeModule 注入。
+   */
+  @Optional()
+  @Inject(EmployeeCloneService)
+  private clones: EmployeeCloneService | null = null;
 
   constructor(
     @InjectRepository(Employee)
@@ -527,6 +579,8 @@ export class EmployeeDeskService {
             rule,
             used,
             limit,
+            cloneId: null,
+            humanOwner: user.id,
           },
         });
         throw new AppError(ErrorCode.EMPLOYEE_QUOTA_EXCEEDED, {
@@ -539,6 +593,13 @@ export class EmployeeDeskService {
         });
       }
     }
+
+    // 4.6 P1 S1：按 (employeeId, 当前用户) 取/建分身；非 active 直接 403，
+    //     零会话落库。锁定版本由 clone 记录（当前 published），会话线程写 clone_id。
+    //     放在配额闸门之后：配额越界仍是「零写入 fail-closed」。
+    const clone = this.clones
+      ? await this.clones.getOrCreate(employee.id, user.id)
+      : null;
 
     // 5. effective = E ∩ G（G 空 = G 取 E）。
     const effective = this.intersectEffective(
@@ -578,6 +639,7 @@ export class EmployeeDeskService {
         capabilitySet: effective,
         grantId: grant.id,
         projectId: employee.projectId ?? null,
+        cloneId: clone?.id ?? null,
       },
       scope: {},
     });
@@ -589,6 +651,7 @@ export class EmployeeDeskService {
         employeeId: employee.id,
         userId: user.id,
         employeeVersionId: version.id,
+        cloneId: clone?.id ?? null,
         sessionId: session.id,
         principalKind: "user",
         sessionCapabilities: effective,
@@ -635,6 +698,8 @@ export class EmployeeDeskService {
         threadId,
         versionId: version.id,
         grantId: grant.id,
+        cloneId: clone?.id ?? null,
+        humanOwner: user.id,
       },
     });
 

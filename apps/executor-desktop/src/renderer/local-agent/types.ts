@@ -67,6 +67,31 @@ export interface LocalStepUsage {
   costUsd?: number;
 }
 
+/**
+ * P1 S3：聊天消息展示类型（本地派生，不改 IPC 载荷）。
+ * - text：无标记旧消息，逐字节保持原渲染；
+ * - receipt：结论/产物步骤，一句话结论 + 产物入口；
+ * - ask：含 S2 `[[ask|decisionId=...]]` 标记，展示请示卡。
+ */
+export type MessageDisplayKind = 'text' | 'receipt' | 'ask';
+
+/** S2 ask JSON 载荷的渲染侧形状（与 deriveAskMessage 输出同形，未知字段忽略）。 */
+export interface AskMessagePayload {
+  displayKind?: 'ask';
+  decisionId?: string;
+  question?: string;
+  options?: Array<{ key?: string; label?: string }>;
+  status?: 'proposed' | 'decided' | 'applied' | 'superseded' | string;
+  slaAt?: string | null;
+}
+
+/** 一条消息经视图模型派生后的展示元数据。 */
+export interface MessageViewMeta {
+  displayKind: MessageDisplayKind;
+  decisionId?: string;
+  ask?: AskMessagePayload;
+}
+
 export interface LocalStep {
   seq: number;
   /** 稳定身份锚点；旧 preload 未投影时缺省，「从这里重试」按钮依赖它。 */

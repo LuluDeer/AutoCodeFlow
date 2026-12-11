@@ -133,6 +133,7 @@ export default {
   "nav.executors": "Executors",
   "nav.employees": "Digital employees",
   "nav.employeesDetail": "Employee details",
+  "nav.employeeDecisions": "Pending decisions",
   "nav.fromVideo": "SOP from video",
   "nav.group.applications": "Apps",
   "nav.group.execution": "Execution Center",
@@ -241,6 +242,7 @@ export default {
   "palette.pageNav.executorsDesc": "Online executor nodes",
   "palette.pageNav.employeesDesc":
     "Unattended digital employees and version publishing",
+  "palette.pageNav.employeeDecisionsDesc": "Fact and strategy conflict decision queue",
   "palette.pageNav.fromVideoDesc": "Upload a screen recording to draft an SOP",
   "palette.pageNav.nodesDesc": "Device nodes and lifecycle status",
   "palette.pageNav.clientEmployeesDesc": "View desktop devices and their status",

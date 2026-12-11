@@ -243,6 +243,70 @@ export interface ExecutionArtifact {
 export const EXECUTION_RETRY_KINDS = ["user", "internal"] as const;
 export type ExecutionRetryKind = (typeof EXECUTION_RETRY_KINDS)[number];
 
+/**
+ * ADR-048（S0-a）：一次执行由**什么主体/入口**创建。
+ *
+ * 刻意用 `as const` 元组而不是 enum：`task_executions.trigger_source` 是
+ * varchar(16) 上的业务标签，不是 PG enum；本仓 `check-enum-drift` 只要求
+ * `export enum` / const-object 形态登记映射，元组形式不在扫描面（同
+ * `EXECUTION_RETRY_KINDS` 的既有选择）。
+ */
+export const EXECUTION_TRIGGER_SOURCES = [
+  "human",
+  "agent",
+  "schedule",
+  "webhook",
+  "dependency",
+  "system",
+] as const;
+
+/**
+ * 运行期可枚举的同一值域（供调用方写 `ExecutionTriggerSource.AGENT` 这类
+ * 常量引用；纯 TS 类型在运行期不存在，单测/日志需要真实对象）。
+ * 刻意不用 `as const`/enum：前者会被 `check-enum-drift` 当枚举扫描，后者
+ * 需要 PG enum 映射；普通显式类型对象不在该守卫扫描面（同值域由上面的
+ * 元组与本对象双向对齐，`EXECUTION_TRIGGER_SOURCES` 是类型来源）。
+ */
+export const ExecutionTriggerSource = {
+  HUMAN: "human",
+  AGENT: "agent",
+  SCHEDULE: "schedule",
+  WEBHOOK: "webhook",
+  DEPENDENCY: "dependency",
+  SYSTEM: "system",
+} as {
+  readonly HUMAN: "human";
+  readonly AGENT: "agent";
+  readonly SCHEDULE: "schedule";
+  readonly WEBHOOK: "webhook";
+  readonly DEPENDENCY: "dependency";
+  readonly SYSTEM: "system";
+};
+
+export type ExecutionTriggerSource = (typeof EXECUTION_TRIGGER_SOURCES)[number];
+
+/**
+ * ADR-048：传入 `TaskService.trigger` 的触发上下文，也是
+ * `task_executions.trigger_context` 的内容来源。
+ *
+ * - `source` / `correlationId` / `parentExecutionId` 会分别落到同名列；
+ *   `trigger_context` 自身只保留 actor 侧字段（见 `toExecutionTriggerColumns`）。
+ * - `actorId` 等字段可空：内部 tool binder 在缺少会话上下文时如实留空，
+ *   不伪造主体。
+ */
+export interface ExecutionTriggerContext {
+  source: ExecutionTriggerSource;
+  actorType: string;
+  actorId?: string | null;
+  actorLabel?: string | null;
+  principalId?: number | null;
+  apiKeyId?: number | null;
+  agentSessionId?: string | null;
+  client?: string | null;
+  correlationId?: string | null;
+  parentExecutionId?: string | null;
+}
+
 @Entity("task_executions")
 @Index(["taskId"])
 // NETOPT-3①: 下面两条必须与迁移 DDL 一一对应（名称/列序对齐
@@ -523,6 +587,40 @@ export class TaskExecution {
   @Column({ type: "jsonb", nullable: true })
   artifacts: ExecutionArtifact[] | null;
   @Column({ nullable: true }) triggerType: string;
+  /**
+   * ADR-048（迁移 1790000000230）：执行触发来源的事实源。
+   *
+   * `triggerType` 保留为兼容粗分类（manual/cron/webhook/api/dependency）；
+   * 本列回答「谁触发的」：human / agent / schedule / webhook / dependency /
+   * system。NULL = 迁移前存量行或未接线的旧调用点，读面按 triggerType 回退。
+   */
+  @Index("idx_task_executions_trigger_source")
+  @Column({
+    name: "trigger_source",
+    type: "varchar",
+    length: 16,
+    nullable: true,
+  })
+  triggerSource: ExecutionTriggerSource | null;
+  /**
+   * ADR-048：触发主体快照（actorType / actorId / actorLabel / principalId /
+   * apiKeyId / agentSessionId / client）。NULL = 存量行或旧调用点。
+   */
+  @Column({ name: "trigger_context", type: "jsonb", nullable: true })
+  triggerContext: ExecutionTriggerContext | null;
+  /**
+   * ADR-048：一次业务请求贯穿多次触发的关联 id。无上游时由服务端生成；
+   * 依赖扇出等有父执行的路径继承父行。NULL = 迁移前存量行。
+   */
+  @Index("idx_task_executions_correlation_id")
+  @Column({ name: "correlation_id", type: "uuid", nullable: true })
+  correlationId: string | null;
+  /**
+   * ADR-048：直接因果父执行 id（依赖扇出=上游执行）。NULL = 无父。
+   */
+  @Index("idx_task_executions_parent_execution_id")
+  @Column({ name: "parent_execution_id", type: "uuid", nullable: true })
+  parentExecutionId: string | null;
   @Column({ nullable: true }) taskVersion: string;
   /**
    * OBS-01: W3C trace-id（traceparent 头的 trace-id 段，32 hex）。

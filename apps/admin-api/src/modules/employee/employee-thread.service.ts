@@ -73,6 +73,12 @@ export interface CreateEmployeeThreadForSessionInput {
   principalKind?: AgentThreadPrincipalKind;
   /** 未传 = 取 `employee.currentVersionId`；传入则校验归属 + published。 */
   employeeVersionId?: string | null;
+  /**
+   * 会话归属的分身（`employee_clone.id`，P1 S1）。可选：存量调用不传 =
+   * NULL（不 backfill）。传入时服务层校验分身属于该员工、状态 active，且
+   * `agent_thread.user_id` 必须等于 `employee_clone.owner_user_id`。
+   */
+  cloneId?: string | null;
   nodeId?: string | null;
   sessionId?: string | null;
   /** 会话级授予 S（`Capability.key`）；必须 ⊆ 锁定版本的 `capabilitySet`。 */
@@ -162,6 +168,21 @@ export class EmployeeThreadService {
   ) {}
 
   /**
+   * `cloneId` 归一化：缺省 / NULL / 空串 = 未归属（存量语义）；非字符串
+   * fail-closed 拒绝，不把畸形值静默降级成 NULL。
+   */
+  private normalizeCloneId(value: unknown): string | null {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== "string") {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "cloneId must be a uuid string or null",
+      });
+    }
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  }
+
+  /**
    * 为一次员工会话创建 `agent_thread` 锚点（锁定版本 + 持久化会话级 S）。
    *
    * 校验顺序：employee 存在 → 版本归属 + published → userId 存在 → S ⊆ E →
@@ -247,6 +268,48 @@ export class EmployeeThreadService {
       }
     }
 
+    // 分身归属（P1 S1）：clone_id 可选；一旦传入必须与员工 / 用户一致且 active。
+    // 服务层校验 + 单测双重保证 `agent_thread.user_id = employee_clone.owner_user_id`。
+    const cloneId = this.normalizeCloneId(input.cloneId);
+    if (cloneId) {
+      if (principalKind !== "user") {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: "cloneId is only allowed for principalKind='user' threads",
+        });
+      }
+      const cloneRows = (await this.dataSource.query(
+        `SELECT "employee_id" AS "employeeId", "owner_user_id" AS "ownerUserId",
+                "status"
+           FROM "employee_clone" WHERE "id" = $1 LIMIT 1`,
+        [cloneId],
+      )) as {
+        employeeId: string;
+        ownerUserId: number;
+        status: string;
+      }[];
+      const clone = cloneRows[0];
+      if (!clone) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: `employee clone ${cloneId} not found`,
+        });
+      }
+      if (clone.employeeId !== employeeId) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: `employee clone ${cloneId} does not belong to employee ${employeeId}`,
+        });
+      }
+      if (Number(clone.ownerUserId) !== Number(input.userId)) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: `employee clone ${cloneId} owner ${String(clone.ownerUserId)} does not match thread user ${String(input.userId)}`,
+        });
+      }
+      if (clone.status !== "active") {
+        throw new AppError(ErrorCode.EMPLOYEE_CLONE_INACTIVE, {
+          status: clone.status,
+        });
+      }
+    }
+
     const sessionCapabilities = normalizeCapabilityKeys(
       input.sessionCapabilities ?? [],
     );
@@ -283,6 +346,7 @@ export class EmployeeThreadService {
       principalKind,
       userId: principalKind === "system" ? null : (input.userId as number),
       employeeVersionId: version.id,
+      cloneId: cloneId ?? null,
       nodeId: input.nodeId ?? null,
       sessionId: input.sessionId ?? null,
       status: "active",

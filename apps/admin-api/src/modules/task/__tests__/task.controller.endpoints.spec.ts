@@ -114,6 +114,16 @@ describe("TaskController — 主链路端点委托与审计（QA-02）", () => {
       { params: { k: "v" } },
       // AUTH-02: 控制器把主体透传给 service（执行类写面按项目角色判定）
       expect.objectContaining({ id: 7 }),
+      // ADR-048: JWT→human 来源上下文
+      undefined,
+      expect.objectContaining({
+        source: "human",
+        actorType: "user",
+        actorId: "7",
+        principalId: 7,
+        client: "web",
+        correlationId: expect.any(String),
+      }),
     );
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({ action: "task.trigger", resourceId: "task-1" }),

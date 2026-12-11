@@ -416,6 +416,26 @@
 .wb-msg-meta strong { font-size: var(--fs-xs); color: var(--text2); }
 .wb-msg-meta time { font-size: var(--fs-xs); color: var(--text4); }
 .wb-msg-text { margin: 0; font-size: 14px; line-height: 1.6; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* CV-11：消息内联 code / fenced code / URL 的轻量结构化样式，全部走字号阶梯与主题令牌。 */
+.wb-msg-text code { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.wb-msg-inline-code {
+  padding: 1px 4px; border-radius: var(--radius-sm);
+  background: var(--surface-3); color: var(--text);
+}
+.wb-msg-code {
+  display: block; margin: var(--space-2) 0; padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--log-bg); color: var(--text);
+  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* R102-A1/D：渲染层无导航能力，URL 只做可选中文本 + title 提示（不伪装成可点击链接）。 */
+.wb-msg-url {
+  color: var(--text2); text-decoration: underline dotted var(--text4);
+  text-underline-offset: 2px; overflow-wrap: anywhere; cursor: text;
+}
+/* CV-12：空会话引导卡（0 步 idle）；仅补充描边，排版复用 wb-state-card。 */
+.wb-empty-session { border: 1px dashed var(--border); border-radius: var(--radius-md); background: var(--surface-1); }
 .wb-msg.is-user .wb-msg-text {
   padding: var(--space-2) var(--space-3); border-radius: 10px;
   background: var(--surface-2); color: var(--text);
@@ -900,3 +920,21 @@
   display: flex; align-items: center; gap: var(--space-2);
   margin: var(--space-2) 0; font-size: var(--fs-xs); color: var(--text3);
 }
+
+/* ── P1 S3：聊天三类消息（只新增类，不改既有规则） ───────────────── */
+.wb-msg-kind-receipt { border-left: 3px solid var(--green); }
+.wb-receipt-card { display: flex; flex-direction: column; gap: var(--space-2); }
+.wb-receipt-summary { margin: 0; font-size: 14px; line-height: 1.6; color: var(--text); }
+.wb-receipt-artifacts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--text3); }
+.wb-receipt-artifacts ul { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.wb-receipt-artifacts li { max-width: 100%; overflow-wrap: anywhere; }
+.wb-msg-kind-ask { border-left: 3px solid var(--yellow); }
+.wb-ask-card { display: flex; flex-direction: column; gap: var(--space-2); }
+.wb-ask-question { margin: 0; font-size: 14px; line-height: 1.6; color: var(--text); }
+.wb-ask-options { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-1); }
+.wb-ask-options li { font-size: var(--fs-sm); line-height: 1.5; color: var(--text2); overflow-wrap: anywhere; }
+.wb-ask-option-key { display: inline-block; min-width: 1.5em; font-weight: 600; color: var(--text); }
+.wb-ask-status { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--text3); }
+.wb-ask-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.wb-msg-employee-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--text3); }
+.wb-msg-employee-state.is-awaiting { color: var(--yellow-text); }

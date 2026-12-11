@@ -21,6 +21,7 @@ import { useRaceGuard } from '../utils/raceGuard';
 import PageHeader from '../components/PageHeader';
 import StateError from '../components/StateError';
 import { type EmployeeInfoValues } from './employee-detail/EmployeeInfoForm';
+import EmployeeDecisionBadge from './employee-detail/EmployeeDecisionBadge';
 import {
   EmployeeAuditTab,
   EmployeeGrantsTab,
@@ -306,7 +307,8 @@ export default function EmployeeDetailPage() {
           { title: employee?.name ?? t('empDetail.title') },
         ]}
         extra={
-          <Space>
+          <Space wrap>
+            {id && <EmployeeDecisionBadge employeeId={id} />}
             <Button icon={<ArrowLeftOutlined />} onClick={() => nav('/employees')}>
               {t('empDetail.back')}
             </Button>

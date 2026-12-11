@@ -43,9 +43,11 @@ import { IdempotencyService } from "../../common/services/idempotency.service";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import {
   AuthUser,
+  RequestUser,
   isApiKeyUser,
 } from "../../common/interfaces/auth-user.interface";
 import { TaskService } from "./task.service";
+import { resolveHttpTriggerContext } from "./execution-trigger.util";
 import { TaskWebhookService } from "./task-webhook.service";
 import { CreateTaskDto } from "./dto/create-task.dto";
 import { UpdateTaskDto } from "./dto/update-task.dto";
@@ -984,12 +986,17 @@ export class TaskController {
     // F-9: 写端点 :id 统一 ParseUuidShapePipe（对照 findOne 既有形态）
     @Param("id", ParseUuidShapePipe) id: string,
     @Body() dto: TriggerTaskDto,
-    @CurrentUser() user: AuthUser,
+    @CurrentUser() user: RequestUser,
     @Req() req: Request,
     // G10（OSS 对照审计）：可选幂等键（Stripe/trigger.dev 惯例）。同键同参在
     // 24h 内只触发一次；同键不同参 409。缺省行为与改动前逐字节一致。
     @Headers("idempotency-key") idempotencyKey?: string,
   ) {
+    // ADR-048：来源只从认证主体推导；X-ACF-Correlation-Id 非法直接 400。
+    const { triggerTypeOverride, triggerContext } = resolveHttpTriggerContext(
+      user,
+      req.headers,
+    );
     let releaseClaim: (() => Promise<void>) | null = null;
     const idemKey = idempotencyKey?.trim();
     // 只要客户端带了 Idempotency-Key 头就必须校验：空串/纯空白是非法键，
@@ -1031,10 +1038,17 @@ export class TaskController {
     // 失败必须保留键——否则同键重试会重复落库 execution 并入队（重复副作用）。
     let triggered = false;
     try {
-      const result = await this.taskService.trigger(id, dto, user);
+      const result = await this.taskService.trigger(
+        id,
+        dto,
+        user,
+        triggerTypeOverride,
+        triggerContext,
+      );
       triggered = true;
-      // NF-01: API-Key 主体（CI/脚本免登录触发）——execution 行 triggerType
-      // 已由 service 固定 manual；审计以 task.trigger_api 区分机器触发。
+      // NF-01: API-Key 主体（CI/脚本免登录触发）——执行行 source=agent，
+      // 同时 triggerType='agent'（ADR-048 兼容口径），审计以 task.trigger_api
+      // 区分机器触发。
       if (isApiKeyUser(user)) {
         await this.audit.log({
           userId: user.userId,

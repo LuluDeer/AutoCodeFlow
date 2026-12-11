@@ -159,6 +159,11 @@ export const router = createBrowserRouter(
           // gate 必须同拍装载 capabilities 单元，否则冷进详情页会闪 raw key。
           element: <RequireAdmin>{gatedPage(['employeeDetail', 'capabilities'], () => import('./pages/EmployeeDetailPage'))}</RequireAdmin>,
         },
+        // P1 S4 待裁决视图：ADMIN-only；复用 employeeDetail 词条单元，避免新建 i18n 路由单元。
+        {
+          path: 'employee-decisions',
+          element: <RequireAdmin>{gatedPage(['employeeDetail'], () => import('./pages/employee-decisions/EmployeeDecisionsPage'))}</RequireAdmin>,
+        },
         { path: 'projects', element: gatedPage(['projects'], () => import('./pages/ProjectsPage')) },
         // P1-2：项目详情统计。置于静态 `projects` 之后；`projects/:id` 单段动态，
         // 与 `projects/me/roles`（两段）不冲突。

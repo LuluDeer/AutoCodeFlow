@@ -14,6 +14,9 @@ import '../i18n';
 import { message } from '../utils/toast';
 import { copyText } from '../utils/clipboard';
 import { formatDateTime, formatDuration } from '../utils/timeFormat';
+// ADR-048（S0-c）：触发来源/触发者/执行谱系独立子组件（函数体体积上限）；
+// 信息卡只负责传参与渲染。
+import ExecutionTriggerProvenance from './ExecutionTriggerProvenance';
 // ADR-017 阶段 3（决策 §7 读面富化）：执行器可读名解析（id 优先、地址回落）。
 // 阶段 3 起 pull 允许同址多行并存，只显示 IP:端口 无法回答「哪台机器」。
 import { useExecutorNames } from '../hooks/useExecutorNames';
@@ -193,6 +196,10 @@ export default function ExecutionInfoCard({ taskId, data }: {
           </Descriptions.Item>
         )}
       </Descriptions>
+      {/* ADR-048（S0-c）：触发来源 / 触发者 / 执行谱系。
+          子组件内部以「任一事实源字段非空」为唯一门控——存量执行四字段全为
+          null 时返回 null，保持改动前读面。 */}
+      <ExecutionTriggerProvenance data={data} triggerLabels={triggerLabels} column={UI09_DESCRIPTIONS_COLUMN} />
       {/* UI 打磨：失败分类/错误信息独占整行——单独用一个单列 Descriptions 渲染，
           长错误信息不再被挤在 1/3 列宽里。（注：antd 6.6.5 起 span 已支持
           'filled'/断点对象，此处拆分为布局选择而非 API 限制，详见上方常量注释。） */}

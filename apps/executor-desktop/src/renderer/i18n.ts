@@ -502,7 +502,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'shell.tabTooltip': (label, n) => `${label}（Ctrl+${n}）`,
     // GAP-01（R4-S1）：工作台角标进 tab 可访问名（仅视觉数字不够）。
     'shell.tabPendingAria': (label, n) => `${label}，${n} 项待处理`,
-    'shell.loading': '加载中...',
+    'shell.loading': '加载中...', 'localWb.msg.receiptTitle': '工作回执', 'localWb.msg.receiptArtifacts': '产物', 'localWb.msg.receiptNoArtifacts': '无产物文件', 'localWb.msg.receiptDetails': '详情', 'localWb.msg.askTitle': '请示', 'localWb.msg.askQuestion': '需要你决定', 'localWb.msg.askOptions': '选项', 'localWb.msg.askStatus': '当前状态', 'localWb.msg.askStatus.proposed': '待裁决', 'localWb.msg.askStatus.decided': '已裁决', 'localWb.msg.askStatus.applied': '已执行', 'localWb.msg.askStatus.superseded': '已覆盖', 'localWb.msg.askOpenDecision': '去工作台裁决', 'localWb.msg.employee.onDuty': '在岗', 'localWb.msg.employee.working': '工作中', 'localWb.msg.employee.awaiting': '等你决定', 'localWb.msg.employee.offDuty': '离岗',
     // FR-08：X 的语义只是「窗口关闭 + 应用驻留托盘」。默认首启路径不会启动执行器，
     // 不能在这里断言「执行器继续运行」（审计实测：新用户会误以为后台已在跑任务）。
     'shell.closeTipLine1': '窗口会关闭，应用会留在系统托盘。',
@@ -1475,7 +1475,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'shell.tabTooltip': (label, n) => `${label} (Ctrl+${n})`,
     // GAP-01 (R4-S1): workbench badge also joins the tab accessible name.
     'shell.tabPendingAria': (label, n) => `${label}, ${n} pending`,
-    'shell.loading': 'Loading...',
+    'shell.loading': 'Loading...', 'localWb.msg.receiptTitle': 'Work receipt', 'localWb.msg.receiptArtifacts': 'Artifacts', 'localWb.msg.receiptNoArtifacts': 'No artifact files', 'localWb.msg.receiptDetails': 'Details', 'localWb.msg.askTitle': 'Decision request', 'localWb.msg.askQuestion': 'Your decision is needed', 'localWb.msg.askOptions': 'Options', 'localWb.msg.askStatus': 'Current status', 'localWb.msg.askStatus.proposed': 'Awaiting decision', 'localWb.msg.askStatus.decided': 'Decided', 'localWb.msg.askStatus.applied': 'Applied', 'localWb.msg.askStatus.superseded': 'Superseded', 'localWb.msg.askOpenDecision': 'Decide in workbench', 'localWb.msg.employee.onDuty': 'On duty', 'localWb.msg.employee.working': 'Working', 'localWb.msg.employee.awaiting': 'Awaiting your decision', 'localWb.msg.employee.offDuty': 'Off duty',
     // FR-08: closing the window only hides it to the tray; it says nothing about
     // the executor, which is not started on the default first-run path.
     'shell.closeTipLine1': 'The window will close and the app will stay in the system tray.',

@@ -44,9 +44,11 @@ import { AddCapabilityAttestation1790000000107 } from "../src/migrations/1790000
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeTriggers1790000000210 } from "../src/migrations/1790000000210-AddEmployeeTriggers";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
+import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 import { CreateEmployeeGrantRequest1790000000222 } from "../src/migrations/1790000000222-CreateEmployeeGrantRequest";
 import { AddEmployeeGrantRequestCancelled1790000000224 } from "../src/migrations/1790000000224-AddEmployeeGrantRequestCancelled";
 
@@ -253,9 +255,11 @@ beforeAll(async () => {
     new AddEmployeeTables1790000000209(),
     new AddEmployeeTriggers1790000000210(),
     new AddDigitalEmployeePhase1Tables1790000000211(),
+    new CreateAuditAction1790000000212(),
     new AddThreadSessionCapabilities1790000000213(),
     new AddEmployeeGrantSystemPrincipal1790000000215(),
     new AddThreadSystemPrincipal1790000000217(),
+    new AddEmployeeClone1790000000231(),
     new CreateEmployeeGrantRequest1790000000222(),
     // R354：cancelled 枚举/decision CHECK（迁移 224）。
     new AddEmployeeGrantRequestCancelled1790000000224(),
