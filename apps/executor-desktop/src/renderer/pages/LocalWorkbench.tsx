@@ -14,7 +14,7 @@ import SessionRail from '../local-agent/components/SessionRail';
 import ConversationPane from '../local-agent/components/ConversationPane';
 import WorkbenchLanding from '../local-agent/components/WorkbenchLanding';
 import WorkbenchHeader from '../local-agent/components/WorkbenchHeader';
-import SessionInspector from '../local-agent/components/SessionInspector';
+import SessionInspector, { type InspectorTab } from '../local-agent/components/SessionInspector';
 import ConnectionPanel from '../local-agent/components/ConnectionPanel';
 import { useLocalWorkbenchController } from '../local-agent/components/useLocalWorkbenchController';
 import {
@@ -175,12 +175,34 @@ function useSelectSessionAndMark(
   }, [selectSession, onSeen]);
 }
 
+/**
+ * CV-09：Inspector 初始 Tab 与打开入口。完成态「查看产物」传 'files'，其余入口默认概览；
+ * 放在组件外，避免主组件函数体超过 300 行（size-caps）。
+ */
+function useInspectorTabState(setDrawer: (value: 'none' | 'rail' | 'inspector') => void): {
+  inspectorTab: InspectorTab;
+  openInspector: (tab?: InspectorTab) => void;
+  toggleInspector: (open: boolean) => void;
+} {
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('overview');
+  const openInspector = useCallback((tab: InspectorTab = 'overview'): void => {
+    setInspectorTab(tab);
+    setDrawer('inspector');
+  }, [setDrawer]);
+  const toggleInspector = useCallback((open: boolean): void => {
+    if (open) setDrawer('none');
+    else openInspector('overview');
+  }, [openInspector, setDrawer]);
+  return { inspectorTab, openInspector, toggleInspector };
+}
+
 export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   active: boolean;
   /** REG-01：目标会话真正成为 selectedId 后回调，App 据此 markSeen 清零角标。 */
   onFocusSessionSeen?: (sessionId: string) => void;
 }): React.JSX.Element {
   const c = useLocalWorkbenchController(active);
+  const { inspectorTab, openInspector, toggleInspector } = useInspectorTabState(c.setDrawer);
   const loading = Boolean(c.bootstrapLoading);
   // WB-02：控制器以「首次成功列出且从未有过会话」判定首启；此处只消费该判据，
   // 不在页面层另造一套（列表失败时空数组不算首启，避免把错误态误当空态收起）。
@@ -213,15 +235,12 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
     setStatusFilter('all');
   }, [c.setQuery]);
 
-
   const railDrawer = (narrow900 || railCollapsed) && c.drawer === 'rail';
   const inspectorDrawer = c.drawer === 'inspector';
   const drawerOpen = railDrawer || inspectorDrawer;
   const railPanel = railPanelState(narrow900, railCollapsed, c.drawer, inspectorDrawer);
 
-  const closeDrawer = useCallback((): void => {
-    c.setDrawer('none');
-  }, [c.setDrawer]);
+  const closeDrawer = useCallback((): void => { c.setDrawer('none'); }, [c.setDrawer]);
 
   const focusApprovals = useCallback((): void => {
     closeDrawer();
@@ -417,7 +436,8 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
               onOpenConfig={c.openConfig}
               onRelaunch={onRelaunch}
               onRetryDetail={() => { if (c.selectedId) void c.loadDetail(c.selectedId); }}
-              onToggleInspector={() => c.setDrawer(inspectorDrawer ? 'none' : 'inspector')}
+              onToggleInspector={() => toggleInspector(inspectorDrawer)}
+              onViewArtifacts={() => openInspector('files')}
               onRewindComplete={(result) => {
                 void (async () => {
                   await c.bootstrap();
@@ -461,6 +481,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
             loading={loading}
             panelId={INSPECTOR_ID}
             drawerOpen
+            initialTab={inspectorTab}
             onClose={closeDrawer}
             onFocusApprovals={focusApprovals}
             onOpenConfig={c.openConfig}

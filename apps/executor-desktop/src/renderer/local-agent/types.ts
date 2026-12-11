@@ -46,6 +46,12 @@ export interface LocalToolPart {
   status: 'running' | 'ok' | 'error';
   input?: string;
   output?: string;
+  /** preload 截断标记：input 仅为前 2,000 个字符（码点）。 */
+  inputTruncated?: true;
+  /** preload 截断标记：output 仅为前 2,000 个字符（码点）。 */
+  outputTruncated?: true;
+  /** 截断前 output 的码点数；未截断时不带。 */
+  outputChars?: number;
   /** edit 成功的替换片段（before/after 已脱敏、各 ≤2KB）；缺字段表示无 diff。 */
   change?: { path: string; before: string; after: string };
 }
@@ -73,6 +79,8 @@ export interface LocalStep {
   // L-BRIDGE 安全投影：toolArgs 恒省略；渲染层缺省视为「无参数」。
   toolArgs?: Record<string, unknown>;
   toolPart?: LocalToolPart;
+  /** 结论步的结构化产物清单（preload 白名单：相对路径、去重、最多 50 条）。 */
+  writtenFiles?: string[];
   usage?: LocalStepUsage;
 }
 

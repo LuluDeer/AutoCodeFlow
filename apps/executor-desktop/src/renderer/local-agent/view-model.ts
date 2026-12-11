@@ -97,12 +97,18 @@ export function mergeSessionIntoList(
   return sortSessionsByUpdatedAt([summary, ...rest]);
 }
 
+/** 全部审批记录：pending 在前、decided 在后；两组内各自按 createdAt 升序，老审批先处理。 */
+export function allApprovals(session: LocalSession | null): LocalApproval[] {
+  if (!session || !Array.isArray(session.approvals)) return [];
+  const rank = (item: LocalApproval): number => (item?.status === 'pending' ? 0 : 1);
+  return [...session.approvals]
+    .filter((item) => Boolean(item?.status))
+    .sort((a, b) => rank(a) - rank(b) || timeOf(a.createdAt) - timeOf(b.createdAt));
+}
+
 /** 只留 pending 审批；按创建时间升序，老审批先处理。 */
 export function pendingApprovals(session: LocalSession | null): LocalApproval[] {
-  if (!session || !Array.isArray(session.approvals)) return [];
-  return session.approvals
-    .filter((item) => item?.status === 'pending')
-    .sort((a, b) => timeOf(a.createdAt) - timeOf(b.createdAt));
+  return allApprovals(session).filter((item) => item.status === 'pending');
 }
 
 /** 步骤按 seq 升序；非法 seq 按 0 处理，保持后端给出次序。 */
@@ -1002,10 +1008,30 @@ export function conclusionFileList(detail: unknown): string[] {
   return out;
 }
 
+export interface CompletionCounts {
+  changedFiles: number;
+  artifacts: number;
+}
+
 /**
- * 本次改动集：toolPart.change.path + 结构化 writtenFiles + 结论 detail 的产物清单。
+ * 完成页计数：真正编辑过的文件只取 toolPart.change.path；产物 = 改动集（含 writtenFiles /
+ * 结论清单）去重后剔除已改动路径的剩余量。两项均来自现有 steps，互不重复计数。
+ */
+export function completionCountsOf(steps: readonly LocalStep[]): CompletionCounts {
+  const changed = new Set<string>();
+  for (const step of Array.isArray(steps) ? steps : []) {
+    const path = hasChange(step) ? isResultRelativePath(step.toolPart?.change?.path) : '';
+    if (path) changed.add(path);
+  }
+  const total = changedPathsOf(steps).length;
+  return { changedFiles: changed.size, artifacts: Math.max(0, total - changed.size) };
+}
+
+/**
+ * 本次改动集（含产物）：toolPart.change.path + 结构化 writtenFiles + 结论 detail 的产物清单。
  * 第三项是 preload 白名单尚未投影 step.writtenFiles 时的端到端兼容口径（runner 结论
- * detail 本身由已落盘事实生成）；改动文件树筛选与「本会话改动」计数共用此函数。
+ * detail 本身由已落盘事实生成）；改动文件树筛选与「本会话改动」展示共用此函数。
+ * 完成页的「改动 X 个文件 · 产物 Y 个」请用 completionCountsOf，不要用本函数的长度。
  */
 export function changedPathsOf(steps: readonly LocalStep[]): string[] {
   const out: string[] = [];

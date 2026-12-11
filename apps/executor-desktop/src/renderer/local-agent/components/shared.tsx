@@ -372,6 +372,31 @@ export function ConclusionCopyButton({ step }: { step: LocalStep }): React.JSX.E
   );
 }
 
+/**
+ * 工具输出截断提示。texts.ts 不在本切片文件边界，这里按当前渲染语言给固定文案；
+ * 后续可由 i18n 表统一接管（键建议 localWb2.tool.outputTruncated）。
+ */
+function toolOutputTruncatedText(max: number): string {
+  const locale = resolveRendererLocale(() => (typeof navigator !== 'undefined' ? navigator.language : 'zh-CN'));
+  const count = max.toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN');
+  return locale === 'en'
+    ? `Output truncated (first ${count} characters)`
+    : `输出已截断（前 ${count} 字符）`;
+}
+
+/** 渲染层兜底：按码点截断到 max，绝不把代理对切成半个字符。 */
+function clipCodePoints(value: string, max: number): string {
+  if (value.length <= max) return value;
+  let chars = 0;
+  let end = 0;
+  for (const ch of value) {
+    if (chars === max) return value.slice(0, end);
+    chars += 1;
+    end += ch.length;
+  }
+  return value;
+}
+
 export function StepRow({
   step,
   texts,
@@ -391,6 +416,11 @@ export function StepRow({
   const hasDetail = typeof step.detail === 'string' && step.detail.trim() !== '';
   const part = isToolPart(step.toolPart) ? step.toolPart : null;
   const diff = hasChange(step) ? formatDiff(step.toolPart?.change) : null;
+  // preload 已按 2,000 码点截断；这里只做渲染前兜底脱敏 + 码点安全二次截断，
+  // 避免旧会话/异常载荷超过 2,000 时再次把代理对切坏。
+  const outputText = part
+    ? clipCodePoints(sanitizeToolText(part.output, Number.MAX_SAFE_INTEGER), 2000)
+    : '';
   return (
     <article
       className={`localwb-step kind-${step.kind}${isConclusion ? ' is-conclusion' : ''}`}
@@ -440,7 +470,12 @@ export function StepRow({
           </div>
           <div className="localwb-step-detail-row">
             <span>{lt('localWb2.tool.output')}</span>
-            <pre>{sanitizeToolText(part.output, 2000) || lt('localWb2.tool.noOutput')}</pre>
+            <pre data-testid="tool-output-text">{outputText || (part.outputTruncated ? '' : lt('localWb2.tool.noOutput'))}</pre>
+            {part.outputTruncated ? (
+              <p className="localwb-diff-hint" role="note" data-testid="tool-output-truncated">
+                {toolOutputTruncatedText(2000)}
+              </p>
+            ) : null}
           </div>
         </details>
       ) : ((isTool || hasDetail || args !== '') ? (

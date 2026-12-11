@@ -16,6 +16,7 @@ import { localModelConfigEvent, markLocalModelConfigRequested } from '../../page
 import { markLocalModelWorkbenchRequested } from '../../pages/config/use-local-model-deeplink';
 import * as api from '../api';
 import {
+  allApprovals,
   buildInjectedMessages,
   codeExecutionOff,
   decisionOptions,
@@ -24,7 +25,6 @@ import {
   isRelayModel,
   isUnseenSessionId,
   mergeSessionIntoList,
-  pendingApprovals,
   sortSessionsByUpdatedAt,
   sortSteps,
 } from '../view-model';
@@ -470,7 +470,8 @@ export function useLocalWorkbenchController(active: boolean) {
   const models = useMemo(() => enabledProviders(providers), [providers]);
   const selectedProvider = models.find((p) => p.id === model) ?? null;
   const activeSession = detail && detail.id === selectedId ? detail : null;
-  const approvals = pendingApprovals(activeSession);
+  // 对话区与 Inspector 共用全部审批（pending 在前、decided 在后）；待处理卡由消费方自行过滤。
+  const approvals = allApprovals(activeSession);
   const steps = sortSteps(activeSession?.steps ?? []);
   const bridgeOk = useMemo(() => api.isLocalAgentBridgeAvailable(), []);
   const relayHint = isRelayModel(model) && !fileCtx.relayReady

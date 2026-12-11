@@ -133,10 +133,18 @@ interface LocalStepView {
     status: 'running' | 'ok' | 'error';
     input?: string;
     output?: string;
+    /** input 超过 2,000 码点被截断，input 仅为前 2,000 个字符。 */
+    inputTruncated?: true;
+    /** output 超过 2,000 码点被截断，output 仅为前 2,000 个字符。 */
+    outputTruncated?: true;
+    /** 截断前 output 的码点数；未截断时不带。 */
+    outputChars?: number;
     change?: { path: string; before: string; after: string };
   };
   /** 只投影实际存在的有限非负数；缺字段的 step 不带 usage，UI 显示「—」。 */
   usage?: LocalStepUsageView;
+  /** 结论步的结构化产物清单：相对路径白名单、去重、最多 50 条。 */
+  writtenFiles?: string[];
 }
 interface LocalApprovalView {
   key: string;
@@ -144,6 +152,9 @@ interface LocalApprovalView {
   detail: string;
   createdAt: string;
   status: 'pending' | 'granted' | 'denied';
+  scope?: 'once' | 'session' | 'workspace';
+  reason?: string;
+  tool?: string;
 }
 interface LocalSessionView extends LocalSessionSummaryView {
   steps: LocalStepView[];
@@ -204,8 +215,7 @@ function boundedText(value: unknown, max = 256): string {
 }
 
 /** 令牌/路径消毒：只留下安全文本，绝不把 apiKey 或绝对路径交给 renderer。 */
-function safeLocalText(value: unknown, max = MAX_STRING_ARG): string {
-  if (typeof value !== 'string' || value.length > max) return '';
+function sanitizeLocalText(value: string): string {
   const withoutSecrets = value
     .replace(LOCAL_SECRET_TOKEN_RE, '[redacted]')
     .replace(LOCAL_SECRET_FIELD_RE, '$1=[redacted]');
@@ -217,6 +227,46 @@ function safeLocalText(value: unknown, max = MAX_STRING_ARG): string {
       return part;
     })
     .join('');
+}
+
+/** 标识型短文本：超长仍按缺失丢弃（path/ID 等调用点保持旧语义）。 */
+function safeLocalText(value: unknown, max = MAX_STRING_ARG): string {
+  if (typeof value !== 'string' || value.length > max) return '';
+  return sanitizeLocalText(value);
+}
+
+/** 按 Unicode 码点计数：代理对算 1 个字符。 */
+function localTextChars(value: string): number {
+  let count = 0;
+  for (const _ of value) count += 1;
+  return count;
+}
+
+/**
+ * 按码点安全截断到 max：最多保留 max 个 Unicode 码点，绝不切开代理对。
+ * 返回的 chars 是原文本码点数；截断点为第 max 个码点的末位 UTF-16 下标。
+ */
+function localTextClip(value: string, max: number): { text: string; truncated: boolean; chars: number } {
+  let chars = 0;
+  let end = 0;
+  for (const ch of value) {
+    chars += 1;
+    if (chars <= max) end += ch.length;
+  }
+  if (chars <= max) return { text: value, truncated: false, chars };
+  return { text: value.slice(0, end), truncated: true, chars };
+}
+
+/**
+ * 工具 input/output 专用：先整体脱敏再码点安全截断，超长时不再整段丢弃。
+ * 截断前脱敏保证跨截断边界的 token 片段不会以「不完整 token」形式漏出。
+ * 短文本路径与 safeLocalText 完全同口径；其它调用点仍用 safeLocalText。
+ */
+function safeLocalTextClamped(value: unknown, max: number): { text: string; truncated: boolean; chars: number } {
+  if (typeof value !== 'string' || value.length === 0) return { text: '', truncated: false, chars: 0 };
+  const chars = localTextChars(value);
+  const clipped = localTextClip(sanitizeLocalText(value), max);
+  return { text: clipped.text, truncated: chars > max || clipped.truncated, chars };
 }
 
 /**
@@ -267,6 +317,27 @@ function projectLocalStepUsage(raw: unknown): LocalStepUsageView | undefined {
   return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
+/** writtenFiles 白名单投影：只收相对路径，脱敏、去重、最多 50 条。 */
+function projectWrittenFiles(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const files: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (files.length >= 50) break;
+    if (typeof item !== 'string') continue;
+    const value = item.trim();
+    if (!value || value.length > MAX_STRING_ARG) continue;
+    if (value.startsWith('/') || value.startsWith('\\')) continue;
+    if (/^[A-Za-z]:/.test(value) || value.includes('://')) continue;
+    if (value.split(/[\\/]+/).some((segment) => segment === '..')) continue;
+    const safe = safeLocalText(value, 200);
+    if (!safe || seen.has(safe)) continue;
+    seen.add(safe);
+    files.push(safe);
+  }
+  return files.length > 0 ? files : undefined;
+}
+
 function projectLocalStep(raw: unknown): LocalStepView | null {
   if (!isLocalRecord(raw)) return null;
   if (typeof raw.seq !== 'number' || !Number.isFinite(raw.seq)) return null;
@@ -298,10 +369,19 @@ function projectLocalStep(raw: unknown): LocalStepView | null {
         tool,
         status: p.status === 'ok' || p.status === 'error' || p.status === 'running' ? p.status : 'running',
       };
-      const input = safeLocalText(p.input, 2_000);
-      if (input) view.input = input;
-      const output = safeLocalText(p.output, 2_000);
-      if (output) view.output = output;
+      const input = safeLocalTextClamped(p.input, 2_000);
+      if (input.text) {
+        view.input = input.text;
+        if (input.truncated) view.inputTruncated = true;
+      }
+      const output = safeLocalTextClamped(p.output, 2_000);
+      if (output.text) {
+        view.output = output.text;
+        if (output.truncated) {
+          view.outputTruncated = true;
+          view.outputChars = output.chars;
+        }
+      }
       const ch = p.change;
       if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
         const c = ch as Record<string, unknown>;
@@ -314,6 +394,8 @@ function projectLocalStep(raw: unknown): LocalStepView | null {
       step.toolPart = view;
     }
   }
+  const writtenFiles = projectWrittenFiles(raw.writtenFiles);
+  if (writtenFiles) step.writtenFiles = writtenFiles;
   return step;
 }
 
@@ -322,13 +404,20 @@ function projectLocalApproval(raw: unknown): LocalApprovalView | null {
   const key = boundedText(raw.key);
   const createdAt = boundedText(raw.createdAt, 64);
   if (!key || !createdAt) return null;
-  return {
+  const view: LocalApprovalView = {
     key,
     title: safeLocalText(raw.title, 512),
     detail: safeLocalText(raw.detail, MAX_CLIPBOARD_ARG),
     createdAt,
     status: oneOf(raw.status, ['pending', 'granted', 'denied'] as const, 'pending'),
   };
+  const scope = raw.scope;
+  if (scope === 'once' || scope === 'session' || scope === 'workspace') view.scope = scope;
+  const reason = safeLocalText(raw.reason, 2_000);
+  if (reason) view.reason = reason;
+  const tool = boundedText(raw.tool, 120);
+  if (tool) view.tool = tool;
+  return view;
 }
 
 /** 失败投影：稳定码/阶段白名单 + 有界脱敏 hint；绝不把原始 error 正文过桥。 */

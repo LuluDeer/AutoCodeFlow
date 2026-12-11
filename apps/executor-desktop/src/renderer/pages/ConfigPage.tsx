@@ -20,7 +20,8 @@ import { createCfgTexts, resolveRendererLocale, type RendererLocale } from '../i
 // ⑤ 暗色分面：主题模式纯决策层（localStorage 持久化 + 已解析主题镜像主进程）。
 import {
   applyThemeAttribute,
-  readStoredMode,
+  parseThemeMode,
+  readStoredModeOrFallback,
   resolveTheme,
   writeStoredMode,
   type ThemeMode,
@@ -58,6 +59,7 @@ import ConfigSearchBox from './config/ConfigSearchBox';
 // Round10：本地模型配置分区（离线闭环的最后一环）——UI 与深链接收各自独立成文件，
 // 本页只留 import + 挂载，守住 size-caps 棘轮预算。
 import LocalModelSection from './config/LocalModelSection';
+import ConfigFooter from './config/ConfigFooter';
 import { useLocalModelDeepLink, useConnectionDeepLink, useConfigSectionDeepLink } from './config/use-local-model-deeplink';
 import { useConfigIo } from './config/use-config-io';
 // R7-B 第三刀（写路径出仓）：save / requestSave / 4 个写路径原子 / Ctrl+S 键盘
@@ -100,6 +102,16 @@ function safeThemeStorage(): Storage | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * CF-14：外观 select 的初值必须与**实际已应用主题**同源。
+ * theme-init / main.tsx 的优先级是「localStorage → preload 注入的 config.theme
+ * 快照（bootTheme）→ system」；旧实现只看 localStorage，config.theme=dark 且
+ * 未写过 localStorage 时 data-theme=dark 而 select 显示「跟随系统」。
+ */
+function initialThemeMode(): ThemeMode {
+  return readStoredModeOrFallback(safeThemeStorage(), parseThemeMode(window.electronAPI?.bootTheme));
 }
 
 function Toggle({ id, label, checked, onChange }: {
@@ -314,8 +326,9 @@ export default function ConfigPage() {
   // DSK-04：开机自启走独立 IPC（autolaunch:get/set，即时生效，不经保存按钮），
   // 与托盘菜单的「开机自启」复选框同源（setAutoLaunch 后主进程会 rebuildMenu）。
   const [autoLaunch, setAutoLaunch] = useState(false);
-  // ⑤ 主题模式：渲染层 localStorage 偏好（不经后端 config 保存链路），切换即生效。
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => readStoredMode(safeThemeStorage()));
+  // ⑤ 主题模式：localStorage 偏好，缺失时回落 preload 的 config.theme 快照
+  //（与 theme-init/main.tsx 的 data-theme 解析同一优先级，CF-14）；切换即生效。
+  const [themeMode, setThemeMode] = useState<ThemeMode>(initialThemeMode);
   // DSK-05 / 拓展包 / 5.2：检查更新、配置导出导入、诊断报告导出的 state 与
   // 写路径已归 pages/config/use-config-io.ts（R7-B 第一刀，见下方 hook 调用点）。
   // autoLaunch 的真值留在页面：它由 loadConfig() 首屏播种（读路径）。
@@ -556,10 +569,11 @@ export default function ConfigPage() {
   // 体内读 `.current`，自己从不赋值。故「每次 render 刷新成最新 requestSave」
   // 仍由下面那一行赋值承担，与拆分前逐字一致。
   //
-  // Alt+1..5 的分区表与 setActive 是页面的（hook 只管"按键 → 序号"）；
+  // Alt+1..6 的分区表与 setActive 是页面的（hook 只管"按键 → 序号"）；
   // onSwitchSection 用 useCallback([]) 锁住身份，否则键盘 effect 每渲染重挂。
+  // CF-13：序号可能来自 Alt+7..9（hook 按 1–9 收键），越界时保持当前分区。
   const onSwitchSection = useCallback((index: number) => {
-    setActive(SECTIONS[index].id);
+    setActive((prev) => SECTIONS[index]?.id ?? prev);
   }, []);
   // 工作台「去配置本地模型」：切 tab 后落到本分区（早到事件由 pending 标记补跳）。
   const localModelFromWorkbench = useLocalModelDeepLink(useCallback(() => setActive('localModel'), []));
@@ -569,6 +583,10 @@ export default function ConfigPage() {
   // 初值只服务于"首次渲染、监听器尚未可能被触发"的那一瞬（渲染期紧接着就被
   // 赋值成真正的 requestSave）——留空实现在于让类型不必带 null 分支。
   const requestSaveRef = useRef<() => Promise<void>>(async () => {});
+  // CF-11：确认条关闭后的焦点归还目标（保存按钮在确认条打开期间 disabled，
+  // 「查看更改」是同一 footer 里的可聚焦兜底）。
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+  const viewChangesRef = useRef<HTMLButtonElement>(null);
   // T1：确认条开合由页面写入 ref，hook 在事件体内读最新值（避免解构语句内 TDZ）。
   const confirmOpenRef = useRef(false);
   const {
@@ -1748,6 +1766,8 @@ export default function ConfigPage() {
             confirmLabel={saveImpact === 'running' ? t('cfg.impact.confirmRunning') : t('cfg.impact.confirmAnyway')}
             cancelLabel={t('cfg.impact.cancel')}
             confirmDisabled={saving}
+            returnFocusRef={saveButtonRef}
+            fallbackFocusSelector=".cfg-footer button:not(:disabled)"
             onConfirm={() => void save()}
             onCancel={() => setSaveImpact(null)}
           />
@@ -1769,42 +1789,23 @@ export default function ConfigPage() {
           </div>
         )}
 
-        {/* 底部保存栏 */}
-        <div className="cfg-footer">
-          <div className="cfg-footer-inner">
-          {saveError && (
-            <div className="cfg-save-error" role="alert"><Icon name="warning" className="icon-xs" /> {saveError}</div>
-          )}
-          {saved && !isDirty && <div className="saved-toast"><Icon name="check" className="icon-xs" /> {t('cfg.footer.savedToast')}</div>}
-          {isDirty && (
-            <>
-              <div className="cfgx-footer-dirty">
-                <span className="cfg-unsaved" role="status"><span aria-hidden="true" />{t('cfgx.dirty.count', changedEntries.length)}</span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setShowDiff((v) => !v)}
-                aria-expanded={showDiff}
-              >
-                <Icon name={showDiff ? 'chevron-down' : 'chevron-right'} className="icon-xs" />
-                {t('cfg.footer.viewChanges', changedEntries.length)}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={discardChanges}
-                disabled={saving || checkingSaveImpact}
-              >
-                {t('cfg.footer.discard')}
-              </button>
-            </>
-          )}
-          <button className="btn btn-primary btn-lg" onClick={requestSave} disabled={saving || checkingSaveImpact || !isDirty || saveImpact !== null}>
-            {saving ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.footer.saving')}</> : checkingSaveImpact ? t('cfg.footer.checkingStatus') : t('cfg.footer.save')}
-          </button>
-          </div>
-        </div>
+        {/* 底部保存栏（纯展示组件外提，守 ConfigPage 函数体 size-cap；CF-11 的焦点 ref 在此接线） */}
+        <ConfigFooter
+          t={t}
+          isDirty={isDirty}
+          changedCount={changedEntries.length}
+          showDiff={showDiff}
+          saving={saving}
+          checkingSaveImpact={checkingSaveImpact}
+          saveImpact={saveImpact}
+          saveError={saveError}
+          saved={saved}
+          onToggleDiff={() => setShowDiff((v) => !v)}
+          onDiscard={discardChanges}
+          onRequestSave={() => void requestSave()}
+          saveButtonRef={saveButtonRef}
+          viewChangesRef={viewChangesRef}
+        />
       </div>
     </div>
   );

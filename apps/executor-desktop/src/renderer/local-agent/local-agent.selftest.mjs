@@ -24,8 +24,8 @@ new Function('exports', 'module', 'require', js)(mod.exports, mod, requireShim);
 const vm = mod.exports;
 
 /** 通用：把 TS 源转 CJS 后在内存里求值（依赖必须显式注入，缺一个就红）。 */
-function loadTsModule(file, deps = {}) {
-  const sourceText = readFileSync(file, 'utf8');
+function loadTsModule(file, deps = {}, sourceOverride) {
+  const sourceText = sourceOverride ?? readFileSync(file, 'utf8');
   const output = ts.transpileModule(sourceText, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
     fileName: file,
@@ -36,6 +36,21 @@ function loadTsModule(file, deps = {}) {
     throw new Error(`local-agent selftest 出现未注入依赖 ${spec}`);
   });
   return loaded.exports;
+}
+
+/** preload/index.ts 依赖 electron；这里注入最小 IPC 替身并追加测试导出，驱动真实投影分支。 */
+function loadPreloadForTest() {
+  const preloadFile = resolve(root, '..', '..', 'preload', 'index.ts');
+  const electronMock = {
+    contextBridge: { exposeInMainWorld: () => undefined },
+    ipcRenderer: { sendSync: () => null, on: () => () => undefined, invoke: async () => ({}) },
+  };
+  return loadTsModule(preloadFile, {
+    electron: electronMock,
+    './bridge-args': loadTsModule(resolve(root, '..', '..', 'preload', 'bridge-args.ts')),
+    './local-app-control-view': loadTsModule(resolve(root, '..', '..', 'preload', 'local-app-control-view.ts')),
+    '../main/switch-tab-buffer': loadTsModule(resolve(root, '..', '..', 'main', 'switch-tab-buffer.ts')),
+  }, `${readFileSync(preloadFile, 'utf8')}\nexport { safeLocalText, projectLocalStep, projectLocalApproval };\n`);
 }
 
 const session = (id, updatedAt, status = 'idle') => ({
@@ -590,7 +605,56 @@ assert.deepEqual(vm.changedPathsOf([newFileStep]), ['new.md'], '新建文件仍�
   }
 }
 
-console.log(`L-UI local-agent 纯函数自检: 38 组断言通过（含 CR10-04 产品 locale / CR10-06 角标基线）`);
+// ㊴ CV-02：preload 工具 input/output 超限改为「码点安全截断 + 标记」，不再整段丢弃；
+//     path/ID 等 safeLocalText 旧调用点仍保持超长丢弃。
+{
+  const preload = loadPreloadForTest();
+  const toolPart = (part) => preload.projectLocalStep({
+    seq: 1, kind: 'tool', summary: '读取文件', timestamp: '2026-01-01T00:00:00.000Z',
+    toolPart: { tool: 'local.read', status: 'ok', ...part },
+  }).toolPart;
+  for (const [raw, shown, truncated] of [[1999, 1999, false], [2000, 2000, false], [2001, 2000, true], [12000, 2000, true]]) {
+    const part = toolPart({ output: 'x'.repeat(raw) });
+    assert.equal(part.output.length, shown, `${raw} 字符输出保留 ${shown}`);
+    assert.equal(part.outputTruncated === true, truncated, `${raw} 字符截断标记`);
+    if (truncated) assert.equal(part.outputChars, raw, `${raw} 字符输出记录原始码点数`);
+  }
+  assert.equal('output' in toolPart({ output: 42 }), false, '非字符串输出仍视为无输出');
+  assert.equal('output' in toolPart({ output: '' }), false, '空串输出仍视为无输出');
+  assert.equal(preload.safeLocalText('x'.repeat(2000), 2000).length, 2000, 'safeLocalText 短文本边界不变');
+  assert.equal(preload.safeLocalText('x'.repeat(2001), 2000), '', 'safeLocalText 超长仍丢弃（其他调用点语义不变）');
+  const redacted = toolPart({ output: `token sk-abcdefghijklmnop at /abs/path/secret.log\n${'x'.repeat(2100)}` });
+  assert.match(redacted.output, /\[redacted\]/);
+  assert.match(redacted.output, /\[path\]/);
+  assert.ok(!redacted.output.includes('sk-abcdefgh') && !redacted.output.includes('/abs/path'), '截断后仍脱敏');
+  const crossing = toolPart({ output: `${'x'.repeat(1995)} sk-abcdefghijklmnopqrstuvwxyz` });
+  assert.ok(!crossing.output.includes('sk-'), '跨截断边界的 token 片段也不得泄漏');
+  const emoji = toolPart({ output: '😀'.repeat(2100) });
+  assert.equal(emoji.output, '😀'.repeat(2000), '按码点截断不拆代理对');
+  assert.equal(toolPart({ input: 'i'.repeat(2001) }).input.length, 2000, 'input 同样截断并保留前 2,000 字符');
+  // CV-05 跨切片：审批 reason/scope/tool 白名单投影；CV-10：writtenFiles 相对路径白名单。
+  const approval = (extra) => preload.projectLocalApproval({
+    key: 'ap-1', title: '审批', detail: '详情', createdAt: '2026-01-01T00:00:00.000Z', status: 'granted', ...extra,
+  });
+  assert.equal(approval({ reason: '拒绝理由', scope: 'workspace', tool: 'local.write' }).reason, '拒绝理由');
+  assert.equal(approval({ reason: '拒绝理由', scope: 'workspace', tool: 'local.write' }).scope, 'workspace');
+  assert.equal(approval({ reason: '拒绝理由', scope: 'workspace', tool: 'local.write' }).tool, 'local.write');
+  assert.equal(approval({ reason: 42, scope: 'bad' }).reason, undefined);
+  assert.equal(approval({ reason: 42, scope: 'bad' }).scope, undefined);
+  assert.equal(approval({ reason: '', scope: 'session' }).reason, undefined);
+  const filesOf = (writtenFiles) => preload.projectLocalStep({
+    seq: 1, kind: 'assistant', summary: '完成', timestamp: '2026-01-01T00:00:00.000Z', writtenFiles,
+  }).writtenFiles;
+  assert.deepEqual(
+    filesOf(['src/a.ts', 'src/a.ts', '/abs/path', '../escape', 'C:\\tmp\\x', 'https://x/a', '  ', 'docs/readme.md']),
+    ['src/a.ts', 'docs/readme.md'],
+  );
+  assert.equal(filesOf(42), undefined);
+  assert.equal(filesOf(['/abs/path', 42, '']), undefined);
+  assert.equal(filesOf(Array.from({ length: 60 }, (_, i) => `out/f${i}.md`)).length, 50);
+}
+
+console.log(`L-UI local-agent 纯函数自检: 38 组断言通过（含 CR10-04 产品 locale / CR10-06 角标基线 / CV-02 工具文本边界）`);
 
 // 工作台 UX 行为自检（首屏 loading / 抽屉语义 / 审批跳转 / 回退 scope 弹层）：
 // 独立文件，真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。

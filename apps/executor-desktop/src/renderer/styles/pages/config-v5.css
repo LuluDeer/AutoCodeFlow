@@ -206,6 +206,16 @@ html[lang='en'] .cfg-nav { width: 208px; }
   overflow-wrap: anywhere;
 }
 .cfgx-row-label .cfg-label-count { margin-left: var(--space-1); }
+/* CF-05：本地模型表单标签。此前 .cfgx-row-title 全仓无 CSS，实测 13px/400/正文色，
+   与全站设置标签（.cfgx-row-label 12px/600/--text2）不一致。 */
+.cfgx-row-title {
+  padding-top: var(--space-2);
+  color: var(--text2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
 .cfgx-row-control {
   display: flex;
   flex-direction: column;
@@ -530,7 +540,8 @@ html[lang='en'] .cfg-nav { width: 208px; }
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--space-1);
   }
-  .cfgx-row-label { padding-top: 0; }
+  .cfgx-row-label,
+  .cfgx-row-title { padding-top: 0; }
   .cfgx-row-pair { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-2); }
   /* 单列下标签不再占一列，控件列本身只有约 700px：560 的输入上限会在每行
      右侧空出 165px（实测 1024 宽 controlFill 0.77）。单列不需要限宽，输入框
@@ -564,15 +575,20 @@ html[lang='en'] .cfg-nav { width: 208px; }
   .cfgx-row-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* CR10-05（第 375 轮）：1024×700 英文下连接分区最后一条 hint（Max concurrent
-   tasks 说明）bottom≈643.9，而 footerTop=633——底部被保存栏切掉约 11px（半行）。
-   footer 本身是 .cfg-body 的静态兄弟（不是覆盖层），滚动到底虽可见，但初始
-   视口就露出半行仍属视觉缺陷。短视口且 ≥960（避开 800×600 的既有紧凑档）把
-   英文设置行纵向 padding 12→8，4 行共省 32px，hint 完整落在 footer 上方。
-   只收紧英文：中文 hint 更短，1024×700 中文现状无需改动。 */
+/* CF-12（第 377 轮）：短视口纵向 padding 收口。760×700 中文连接分区最后一条
+   hint bottom 662 > footerTop 649（切 13px）、1024×700 中文 638 > 633（5px）。
+   直接改 pages.css 的 .cfg-scroll-inner 归 C4，本文件用短视口 padding 覆盖解决：
+   · ≥960：设置行 padding 12→8，4 行省 32px（覆盖原 R375 仅英文的规则，中文同样受用）；
+   · <960（760 档）：滚动区顶部 padding 22→8、页头下间距 24→12、分组上 padding
+     12→8，共省 34px。800×600 本来已完整，只会更宽松，不回归。 */
 @media (max-height: 720px) and (min-width: 960px) {
-  html[lang='en'] .cfgx-row,
-  html[lang='en'] .cfgx-row-pair .cfgx-row { padding-top: var(--space-2); padding-bottom: var(--space-2); }
+  .cfgx-row,
+  .cfgx-row-pair .cfgx-row { padding-top: var(--space-2); padding-bottom: var(--space-2); }
+}
+@media (max-height: 720px) and (max-width: 959px) {
+  .cfg-scroll-inner { padding-top: var(--space-2); }
+  .cfg-body .page-header { margin-bottom: var(--space-3); }
+  .cfgx-group { padding-top: var(--space-2); }
 }
 
 @media (max-width: 480px) {

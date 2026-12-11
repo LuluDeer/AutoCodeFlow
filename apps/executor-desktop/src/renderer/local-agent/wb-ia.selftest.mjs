@@ -104,6 +104,7 @@ const conversationStep = loadTsModule(resolve(here, 'components/ConversationStep
   './shared': shared,
   '../texts': texts,
 });
+const scrollAnchors = loadTsModule(resolve(here, 'conversation/scroll-anchors.ts'));
 const pane = loadTsModule(resolve(here, 'components/ConversationPane.tsx'), {
   react,
   '../../components/Icon': IconStub,
@@ -123,6 +124,7 @@ const pane = loadTsModule(resolve(here, 'components/ConversationPane.tsx'), {
   },
   './useLocalWorkbenchController': { getConversationFileBridge: () => fileBridgeSnapshot },
   './ConversationStep': conversationStep,
+  '../conversation/scroll-anchors': scrollAnchors,
 }).default;
 
 let passed = 0;
@@ -374,7 +376,7 @@ test('⑨ WB-05：有改动时在消息下方直接给查看/撤销轻量入口'
   const tree = render(pane, paneProps(session, { steps }));
   const entry = byTestId(tree, 'wb-changes-entry')[0];
   assert.ok(entry, '缺改动入口');
-  assert.ok(textOf(entry).includes(T('change.entry.count', 1)), '入口应报改动文件数');
+  assert.ok(textOf(entry).includes(T('localWb4.result.changeCounts', 1, 0)), '入口应报改动文件数与产物数');
   assert.equal(byTestId(tree, 'wb-changes-undo').length, 0, '桥缺失时不应渲染可点的撤销');
   assert.ok(textOf(entry).includes(T('change.entry.unsupported')), '不可用时给出具体原因');
   byTestId(tree, 'wb-changes-view')[0].props.onClick();
@@ -400,7 +402,7 @@ test('⑩ FV-02：结论产物进入改动入口，完成态固定 action row �
   }));
   const entry = byTestId(tree, 'wb-changes-entry')[0];
   assert.ok(entry, '结论 detail 的 2 个产物应触发改动入口');
-  assert.ok(textOf(entry).includes(T('change.entry.count', 2)), '改动入口应报实际数量 2');
+  assert.ok(textOf(entry).includes(T('localWb4.result.changeCounts', 0, 2)), '改动入口应报实际数量 0 改动 + 2 产物');
   const actions = byTestId(tree, 'wb-result-actions')[0];
   assert.ok(actions, '完成态应渲染结果 action row');
   const viewButton = byTestId(tree, 'wb-result-view-artifacts')[0];

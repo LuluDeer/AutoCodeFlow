@@ -1,4 +1,4 @@
-/** ALLOW: 本地模型自动探测与候选注册入口集中在配置组件，LocalModelSection 函数体 360 行；拆分属独立重构任务。 */
+/** ALLOW: 本地模型自动探测与候选注册入口集中在配置组件，LocalModelSection 函数体 446 行；拆分属独立重构任务。 */
 /**
  * 设置页「本地模型」分区：把 localAgent:getProviders / saveProvider 的既有 IPC
  * 第一次接上可见 UI——离线机器不必再手改 userData/config.json。
@@ -10,13 +10,14 @@
  *  ③ IPC 面没有 deleteProvider，「删除」走 config:save 只翻 enabled=false，
  *     baseUrl 明文 / apiKeyEnc=TOKEN_MASK 原样保留。
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../../components/Icon';
 import PageHeader from '../../components/PageHeader';
 import * as api from '../../local-agent/api';
 import type { LocalProviderView } from '../../local-agent/types';
 import { getRendererLocale } from '../../i18n';
 import { requestTabSwitch } from '../../tab-switch';
+import { fieldErrorProps } from './agent-matrix';
 import {
   apiKeyPlaceholder,
   buildSavePayload,
@@ -99,16 +100,22 @@ function ProviderRow({ provider, t, busy, bridgeReady, onEdit, onRemove }: {
   );
 }
 
-function Field({ label, error, hint, children }: {
-  label: string; error?: string; hint?: string; children: React.ReactNode;
+function Field({ label, field, error, hint, children }: {
+  label: string; field: string; error?: string; hint?: string; children: React.ReactNode;
 }) {
   return (
-    <div className="cfgx-row">
+    <div className="cfgx-row" data-cfgx-field={field}>
       <div className="cfgx-row-title">{label}</div>
-      {children}
-      {error
-        ? <div className="cfg-hint" role="alert"><Icon name="warning" className="icon-xs" /> {error}</div>
-        : hint ? <span className="cfg-hint">{hint}</span> : null}
+      <div className="cfgx-row-control">
+        {children}
+        {error
+          ? (
+            <span id={`cfgx-err-${field}`} className="cfgx-error" role="alert">
+              <Icon name="warning" className="icon-xs cfgx-error-icon" /> {error}
+            </span>
+          )
+          : hint ? <div className="cfg-hint">{hint}</div> : null}
+      </div>
     </div>
   );
 }
@@ -138,6 +145,9 @@ export default function LocalModelSection({ t, onProvidersChanged, fromWorkbench
   const [hasProbed, setHasProbed] = useState(false);
   const [autoHint, setAutoHint] = useState<string | null>(null);
   const [savedForWorkbench, setSavedForWorkbench] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreAddFocusRef = useRef(false);
 
   const locale = getRendererLocale();
   const probeText = localAutodetectText(locale);
@@ -164,6 +174,25 @@ export default function LocalModelSection({ t, onProvidersChanged, fromWorkbench
   }, [t]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // CF-04：表单挂载后聚焦首个 input 并滚到表单顶部；关闭（取消/保存成功）后
+  // 把焦点还给「新增模型」按钮——内联表单也必须给出明确的焦点落点。
+  useEffect(() => {
+    if (!editing) {
+      if (restoreAddFocusRef.current) {
+        restoreAddFocusRef.current = false;
+        addButtonRef.current?.focus();
+      }
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const form = formRef.current;
+      if (!form) return;
+      form.scrollIntoView({ block: 'start' });
+      form.querySelector<HTMLInputElement>('input[data-autofocus]')?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editing]);
 
   /**
    * 自动探测：lead 若接了 localAgent:probeLocalProviders 桥优先走主进程
@@ -279,6 +308,7 @@ export default function LocalModelSection({ t, onProvidersChanged, fromWorkbench
   }
 
   function cancel(): void {
+    restoreAddFocusRef.current = true;
     setEditing(false);
     setForm(emptyLocalModelForm());
     setErrors({});
@@ -297,6 +327,7 @@ export default function LocalModelSection({ t, onProvidersChanged, fromWorkbench
       const payload = buildSavePayload(form);
       const result = await api.saveProvider(payload);
       if (!result.saved) throw new Error(t('cfg.localModel.saveRejected'));
+      restoreAddFocusRef.current = true;
       setEditing(false);
       setForm(emptyLocalModelForm());
       setNotice(t('cfg.localModel.saved', payload.id));
@@ -382,7 +413,7 @@ export default function LocalModelSection({ t, onProvidersChanged, fromWorkbench
               />
             ))}
             {!editing && (
-              <button type="button" className="btn btn-sm" disabled={!bridgeReady || busy} onClick={add}>
+              <button ref={addButtonRef} type="button" className="btn btn-sm" disabled={!bridgeReady || busy} onClick={add}>
                 <Icon name="zap" className="icon-xs" /> {t('cfg.localModel.add')}
               </button>
             )}
@@ -460,26 +491,34 @@ export default function LocalModelSection({ t, onProvidersChanged, fromWorkbench
           </div>
 
           {editing && (
-            <form className="cfgx-group" onSubmit={(event) => void submit(event)}>
+            <form ref={formRef} className="cfgx-group" onSubmit={(event) => void submit(event)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && !busy) {
+                  event.preventDefault();
+                  cancel();
+                }
+              }}>
               <div className="cfgx-group-title">{form.id ? t('cfg.localModel.editTitle') : t('cfg.localModel.addTitle')}</div>
-              <Field label={t('cfg.localModel.fieldId')} hint={t('cfg.localModel.idHint')}>
-                <input className="input" readOnly value={form.id} aria-label={t('cfg.localModel.fieldId')} />
+              <Field label={t('cfg.localModel.fieldId')} field="id" hint={t('cfg.localModel.idHint')}>
+                <input className="input" readOnly value={form.id} aria-label={t('cfg.localModel.fieldId')} data-autofocus />
               </Field>
-              <Field label={t('cfg.localModel.fieldLabel')}>
+              <Field label={t('cfg.localModel.fieldLabel')} field="label">
                 <input className="input" value={form.label} aria-label={t('cfg.localModel.fieldLabel')}
                   onChange={(e) => set('label', e.target.value)} />
               </Field>
-              <Field label={t('cfg.localModel.fieldBaseUrl')} error={errors.baseUrl}
-                hint={`${t('cfg.localModel.baseUrlHint')}｜示例：${LOCAL_MODEL_EXAMPLES.baseUrl}`}>
-                <input className="input" value={form.baseUrl} aria-label={t('cfg.localModel.fieldBaseUrl')}
+              <Field label={t('cfg.localModel.fieldBaseUrl')} field="baseUrl" error={errors.baseUrl}
+                hint={`${t('cfg.localModel.baseUrlHint')}｜${t('cfg.localModel.example')}${LOCAL_MODEL_EXAMPLES.baseUrl}`}>
+                <input value={form.baseUrl} aria-label={t('cfg.localModel.fieldBaseUrl')}
+                  {...fieldErrorProps(errors, 'baseUrl')}
                   placeholder="http://127.0.0.1:11434/v1" onChange={(e) => set('baseUrl', e.target.value)} />
               </Field>
-              <Field label={t('cfg.localModel.fieldModel')} error={errors.model}
-                hint={`示例：${LOCAL_MODEL_EXAMPLES.model}`}>
-                <input className="input" value={form.model} aria-label={t('cfg.localModel.fieldModel')}
+              <Field label={t('cfg.localModel.fieldModel')} field="model" error={errors.model}
+                hint={`${t('cfg.localModel.example')}${LOCAL_MODEL_EXAMPLES.model}`}>
+                <input value={form.model} aria-label={t('cfg.localModel.fieldModel')}
+                  {...fieldErrorProps(errors, 'model')}
                   placeholder="qwen2.5:7b" onChange={(e) => set('model', e.target.value)} />
               </Field>
-              <Field label={t('cfg.localModel.fieldApiKey')}
+              <Field label={t('cfg.localModel.fieldApiKey')} field="apiKey"
                 hint={apiKeyPlaceholder(keyMasked) === 'keep' ? t('cfg.localModel.apiKeyKeepHint') : undefined}>
                 <input className="input" type="password" value={form.apiKey} aria-label={t('cfg.localModel.fieldApiKey')}
                   placeholder={t(apiKeyPlaceholder(keyMasked) === 'keep' ? 'cfg.localModel.apiKeyKeep' : 'cfg.localModel.apiKeyNew')}
@@ -491,15 +530,17 @@ export default function LocalModelSection({ t, onProvidersChanged, fromWorkbench
                   <span><strong>{plaintextWarn.tag}</strong>：{plaintextWarn.hint}</span>
                 </div>
               )}
-              <Field label={t('cfg.localModel.fieldTemperature')} error={errors.temperature} hint={t('cfg.localModel.temperatureHint')}>
-                <input className="input" type="number" min={0} max={2} step={0.1} value={form.temperature}
-                  aria-label={t('cfg.localModel.fieldTemperature')} onChange={(e) => set('temperature', e.target.value)} />
+              <Field label={t('cfg.localModel.fieldTemperature')} field="temperature" error={errors.temperature} hint={t('cfg.localModel.temperatureHint')}>
+                <input type="number" min={0} max={2} step={0.1} value={form.temperature}
+                  aria-label={t('cfg.localModel.fieldTemperature')} {...fieldErrorProps(errors, 'temperature')}
+                  onChange={(e) => set('temperature', e.target.value)} />
               </Field>
-              <Field label={t('cfg.localModel.fieldMaxTokens')} error={errors.maxTokens}>
-                <input className="input" type="number" min={1} max={128000} value={form.maxTokens}
-                  aria-label={t('cfg.localModel.fieldMaxTokens')} onChange={(e) => set('maxTokens', e.target.value)} />
+              <Field label={t('cfg.localModel.fieldMaxTokens')} field="maxTokens" error={errors.maxTokens}>
+                <input type="number" min={1} max={128000} value={form.maxTokens}
+                  aria-label={t('cfg.localModel.fieldMaxTokens')} {...fieldErrorProps(errors, 'maxTokens')}
+                  onChange={(e) => set('maxTokens', e.target.value)} />
               </Field>
-              <Field label={t('cfg.localModel.fieldEnabled')} hint={t('cfg.localModel.enabledHint')}>
+              <Field label={t('cfg.localModel.fieldEnabled')} field="enabled" hint={t('cfg.localModel.enabledHint')}>
                 <input type="checkbox" checked={form.enabled} disabled aria-label={t('cfg.localModel.fieldEnabled')}
                   onChange={(e) => set('enabled', e.target.checked)} />
               </Field>

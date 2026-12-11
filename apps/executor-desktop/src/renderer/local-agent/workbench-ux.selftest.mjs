@@ -360,3 +360,41 @@ function loadTsModule(file, deps = {}) {
 
   console.log('CR10-01/03 会话列表 roving 自检: 纯函数/唯一 Tab 站/aria-current/菜单退出 Tab 序/空态 通过');
 }
+
+// ── ④ R13 对话区滚动锚点：CV-01/03/04/05/08 纯函数真执行 ───────────────────
+{
+  const S = loadTsModule(resolve(here, 'conversation', 'scroll-anchors.ts'));
+
+  assert.equal(S.jumpLatestText(0, '回到最新', (n) => `${n} 条新消息`), '回到最新', 'CV-03：无新消息只显示「回到最新」');
+  assert.equal(S.jumpLatestText(3, '回到最新', (n) => `${n} 条新消息`), '回到最新 · 3 条新消息', 'CV-03：有 newCount 追加条数');
+
+  const approvals = [
+    { key: 'a1', status: 'pending', title: 'p', detail: '', createdAt: '2026-01-01T00:00:00.000Z' },
+    { key: 'a2', status: 'granted', title: 'g', detail: '', createdAt: '2026-01-01T00:01:00.000Z' },
+    { key: 'a3', status: 'denied', title: 'd', detail: '', createdAt: '2026-01-01T00:02:00.000Z' },
+  ];
+  assert.deepEqual(S.decidedApprovalsOf(approvals).map((item) => item.key), ['a2', 'a3'], 'CV-05：只取 granted/denied 且保持顺序');
+  assert.deepEqual(S.decidedApprovalsOf(null), [], 'CV-05：缺省审批数组安全为空');
+
+  assert.equal(S.decidedSummaryText('已处理', '审批', 2), '已处理审批（2）', 'CV-05：中文折叠标题');
+  assert.equal(S.decidedSummaryText('Decided', 'Approvals', 3), 'Decided Approvals(3)', 'CV-05：英文折叠标题');
+
+  const viewport = { top: 100, bottom: 471, height: 371 };
+  assert.equal(S.keepCardVisibleDelta({ top: 120, bottom: 375, height: 255 }, viewport), 0, 'CV-08：卡片完整可见不位移');
+  assert.equal(S.keepCardVisibleDelta({ top: 444, bottom: 699, height: 255 }, viewport), 240, 'CV-08：卡片底部被裁时向下补 240px');
+  assert.equal(S.keepCardVisibleDelta({ top: 90, bottom: 345, height: 255 }, viewport), -18, 'CV-08：卡片顶部越界时向上补 18px');
+  assert.equal(S.keepCardVisibleDelta({ top: 120, bottom: 620, height: 500 }, viewport), 12, 'CV-08：卡片高于视口时顶部对齐');
+  assert.equal(S.keepCardVisibleDelta({ top: 100, bottom: 100, height: 0 }, viewport), 0, 'CV-08：无卡片不产生位移');
+
+  assert.equal(S.executionRevealDelta({ top: 200, bottom: 250, height: 50 }, viewport), 0, 'CV-04：首条工具行完整可见不滚动');
+  assert.equal(S.executionRevealDelta({ top: 430, bottom: 480, height: 50 }, viewport), 17, 'CV-04：行底被裁时最小上移 17px');
+  assert.equal(S.executionRevealDelta({ top: 600, bottom: 650, height: 50 }, viewport), 187, 'CV-04：行在视口下方时滚到行底露出');
+  assert.equal(S.executionRevealDelta(null, viewport), 0, 'CV-04：没有工具行不滚动');
+
+  assert.equal(S.shouldAnchorFailureFirstScreen('failed', '', 's1'), true, 'CV-01：failed 首次进入锚定顶部');
+  assert.equal(S.shouldAnchorFailureFirstScreen('failed', 's1', 's1'), false, 'CV-01：同会话回填不重复锚定');
+  assert.equal(S.shouldAnchorFailureFirstScreen('succeeded', '', 's1'), false, 'CV-01：成功态保持滚到底');
+  assert.equal(S.shouldAnchorFailureFirstScreen('running', '', 's1'), false, 'CV-01：运行态保持滚到底');
+
+  console.log('R13 对话区滚动锚点自检: CV-01/03/04/05/08 纯函数 19 断言通过');
+}

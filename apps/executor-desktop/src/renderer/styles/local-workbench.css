@@ -396,6 +396,8 @@
 .wb-session-head-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
 
 .wb-conversation-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4); }
+/* CV-07：滚动区是 Tab 站，焦点环画在内部避免被裁剪。 */
+.wb-conversation-scroll:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .wb-conversation {
   width: 100%; max-width: var(--wb-content-max); margin: 0 auto;
   display: flex; flex-direction: column; gap: var(--space-4);
@@ -632,7 +634,7 @@
 @keyframes wb-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
 /* 高级步骤行（来自 shared.tsx StepRow / StepActionMenu），只在展开区出现 */
-.localwb-step { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); }
+.localwb-step { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); }
 .localwb-step-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--fs-xs); }
 .localwb-step-seq { color: var(--text4); }
 .localwb-step-kind { color: var(--text3); }
@@ -819,6 +821,31 @@
   padding: var(--space-2) var(--space-3); border-left: 3px solid var(--accent);
   border-radius: 6px; background: var(--surface-1); font-size: var(--fs-xs); color: var(--text2);
 }
+/* CV-05：已处理审批折叠区。默认收起，列表项按 title / decision / time / reason 排布。 */
+.wb-decided-approvals { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-0); }
+.wb-decided-summary {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); cursor: pointer;
+  font-size: var(--fs-xs); color: var(--text2); list-style: none;
+}
+.wb-decided-summary::-webkit-details-marker { display: none; }
+.wb-decided-summary:hover { color: var(--text); }
+.wb-decided-list {
+  display: flex; flex-direction: column; gap: var(--space-2);
+  margin: 0; padding: 0 var(--space-3) var(--space-3); list-style: none;
+}
+.wb-decided-item {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--border);
+  border-radius: var(--radius-md); background: var(--surface-1);
+  font-size: var(--fs-xs); color: var(--text2); overflow-wrap: anywhere;
+}
+.wb-decided-status { flex: none; font-weight: 600; color: var(--text); }
+.wb-decided-status.is-granted { color: var(--green); }
+.wb-decided-status.is-denied { color: var(--red-text); }
+.wb-decided-title { flex: 1 1 auto; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.wb-decided-item time { flex: none; color: var(--text3); }
+.wb-decided-reason { flex-basis: 100%; color: var(--text3); overflow-wrap: anywhere; }
 .wb-jump-latest {
   position: absolute; right: var(--space-6); bottom: 118px; z-index: 12;
   padding: 7px 12px; border: 1px solid var(--accent-border); border-radius: 999px;

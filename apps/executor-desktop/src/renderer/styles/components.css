@@ -872,3 +872,10 @@ select.input {
 [data-theme='dark'] .btn-success,
 [data-theme='dark'] .btn-danger { color: var(--color-on-primary); }
 
+/* CF-03：上面的暗色覆盖与 `.btn-primary:disabled` 同特异性（0,2,0）且更靠后，
+   把禁用态文字重新刷成 --color-on-primary（#052e16）落在 --surface-2（#273449）
+   上只有 1.19:1，深色下按钮文字几乎不可见。这里用更高特异性（0,3,0）把禁用态
+   拉回 --text3；亮色主题不受影响，启用态品牌绿也不变。 */
+[data-theme='dark'] .btn-primary:disabled,
+[data-theme='dark'] .btn-success:disabled,
+[data-theme='dark'] .btn-danger:disabled { color: var(--text3); }

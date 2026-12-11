@@ -25,6 +25,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fieldErrorProps } from './agent-matrix.ts';
 
 const here = resolve(import.meta.dirname);
 const read = (rel) => readFileSync(resolve(here, rel), 'utf8');
@@ -134,3 +135,59 @@ check(/checkMsgTimerRef[\s\S]{0,200}?clearTimeout/.test(ioLayer),
 }
 
 console.log(`R7-B 配置 IO 取数面: ${checked} 条断言通过（取数面自检 / 实现体唯一性 / 页面接线）`);
+
+// R377 CF-04/05/06/12：本地模型表单的焦点/滚动/错误 aria/英文示例/短视口契约。
+// 单独成文件（与实现在同目录），由本入口统一接线，避免撑大既有守卫或
+// renderer.selftest.mjs 的体量棘轮。
+const lmSection = read('./LocalModelSection.tsx');
+const lmCss = read('../../styles/pages/config-v5.css');
+const lmI18n = read('../../i18n.ts');
+
+let lmChecked = 0;
+const lmCheck = (cond, msg) => {
+  lmChecked += 1;
+  if (!cond) throw new Error(`R377 本地模型表单: ${msg}`);
+};
+
+// ── CF-05：标签样式 ─────────────────────────────────────────────────
+const titleRule = /\.cfgx-row-title \{([\s\S]*?)\}/.exec(lmCss)?.[1] ?? '';
+lmCheck(/font-size:\s*var\(--fs-sm\)/.test(titleRule), '.cfgx-row-title 必须用全站标签字号 --fs-sm（12px）');
+lmCheck(/font-weight:\s*600/.test(titleRule), '.cfgx-row-title 必须 600 字重');
+lmCheck(/color:\s*var\(--text2\)/.test(titleRule), '.cfgx-row-title 必须用 --text2 标签色');
+
+// ── CF-05：错误节点 + 输入 ARIA 关联 ────────────────────────────────
+lmCheck(lmSection.includes('id={`cfgx-err-${field}`}'), '错误节点 id 必须是 cfgx-err-<field>');
+lmCheck(lmSection.includes('className="cfgx-error" role="alert"'), '错误节点必须用 .cfgx-error + role=alert（不得回到 .cfg-hint 灰色）');
+const errProps = fieldErrorProps({ baseUrl: 'x' }, 'baseUrl');
+lmCheck(errProps.className === 'input error', 'fieldErrorProps 有错时必须加 .error');
+lmCheck(errProps['aria-invalid'] === true, 'fieldErrorProps 有错时必须 aria-invalid=true');
+lmCheck(errProps['aria-describedby'] === 'cfgx-err-baseUrl', 'aria-describedby 必须指向错误节点 id');
+for (const field of ['baseUrl', 'model', 'temperature', 'maxTokens']) {
+  lmCheck(lmSection.includes(`fieldErrorProps(errors, '${field}')`), `校验字段 ${field} 的输入必须接 fieldErrorProps`);
+}
+
+// ── CF-04：聚焦 / 滚动 / 焦点归还 ───────────────────────────────────
+lmCheck(lmSection.includes('ref={formRef}') && lmSection.includes('ref={addButtonRef}'), '表单与「新增模型」按钮必须持有 ref');
+lmCheck(lmSection.includes("form.scrollIntoView({ block: 'start' })"), '打开表单必须 scrollIntoView 到顶部');
+lmCheck(lmSection.includes("querySelector<HTMLInputElement>('input[data-autofocus]')"), '必须定位表单首个 input');
+lmCheck(lmSection.includes('focus({ preventScroll: true })'), '首个 input 必须获得焦点（避免与滚动互相抢）');
+lmCheck((lmSection.match(/restoreAddFocusRef\.current = true/g) ?? []).length >= 2, '取消与保存成功两条关闭路径都必须标记归还焦点');
+lmCheck(lmSection.includes('addButtonRef.current?.focus()'), '关闭后焦点必须回到「新增模型」按钮');
+
+// ── CF-06：示例文案走 i18n，英文值无中文 ─────────────────────────────
+const zhBlock = lmI18n.slice(lmI18n.indexOf('  zh: {'), lmI18n.indexOf('  en: {'));
+const enBlock = lmI18n.slice(lmI18n.indexOf('  en: {'));
+const zhExample = /'cfg\.localModel\.example': '([^']*)'/.exec(zhBlock)?.[1];
+const enExample = /'cfg\.localModel\.example': '([^']*)'/.exec(enBlock)?.[1];
+lmCheck(zhExample === '示例：', `zh 示例词条应为「示例：」（得到 ${JSON.stringify(zhExample)}）`);
+lmCheck(typeof enExample === 'string' && enExample.trim() !== '' && !/[\u4e00-\u9fff]/.test(enExample), `en 示例词条必须非空且无中文（得到 ${JSON.stringify(enExample)}）`);
+lmCheck((lmSection.match(/t\('cfg\.localModel\.example'\)/g) ?? []).length >= 2, 'Base URL 与模型名两条 hint 都必须走 cfg.localModel.example');
+lmCheck(!lmSection.includes('示例：'), 'LocalModelSection 不得再硬编码「示例：」');
+
+// ── CF-12：短视口 padding 不再只限英文 ──────────────────────────────
+const shortWide = /@media \(max-height: 720px\) and \(min-width: 960px\) \{([\s\S]*?)\n\}/.exec(lmCss)?.[1] ?? '';
+lmCheck(shortWide.includes('.cfgx-row') && !shortWide.includes("html[lang='en']"), '≥960 短视口 padding 必须对中文生效（不得只限 html[lang=en]）');
+lmCheck(lmCss.includes('@media (max-height: 720px) and (max-width: 959px)'), '760 档必须有短视口 padding 覆盖');
+
+console.log(`R377 本地模型表单 a11y: ${lmChecked} 条断言通过（焦点/滚动/错误 aria/英文示例/短视口）`);
+

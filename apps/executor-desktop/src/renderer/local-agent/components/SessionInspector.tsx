@@ -29,7 +29,7 @@ const INSPECTOR_TABS = [
   { id: 'approvals', label: 'localWb4.inspector.tab.approvals' },
 ] as const;
 
-type InspectorTab = (typeof INSPECTOR_TABS)[number]['id'];
+export type InspectorTab = (typeof INSPECTOR_TABS)[number]['id'];
 type InspectorFeedback = { tone: 'ok' | 'error'; text: string } | null;
 
 interface OverviewContentProps {
@@ -238,28 +238,81 @@ function FilesContent({
   );
 }
 
+interface ApprovalHistoryProps {
+  approvals: LocalApproval[];
+}
+
+/** 审批状态文案复用既有表：granted/denied 与 pending 都不新造术语。 */
+function approvalStatusLabel(status: LocalApproval['status']): string {
+  if (status === 'granted') return t('localWb.approval.granted');
+  if (status === 'denied') return t('localWb.approval.denied');
+  return t('localWb.status.waiting_approval');
+}
+
+/** 审批记录（只读）：完整历史，pending 仍由上方摘要/跳转区承担处置。 */
+function ApprovalHistory({ approvals }: ApprovalHistoryProps): React.JSX.Element {
+  return (
+    <section className="wb-inspector-block" data-testid="inspector-approval-history">
+      <h3>{lt('localWb4.inspector.approvalHistory')}</h3>
+      {approvals.length === 0 ? (
+        <p className="wb-state-card is-inline" data-testid="inspector-approval-history-empty">
+          {lt('localWb4.inspector.approvalHistoryEmpty')}
+        </p>
+      ) : (
+        <ul className="wb-revert-list" data-testid="inspector-approval-history-list">
+          {approvals.map((item) => {
+            const reason = typeof item.reason === 'string' ? item.reason.trim() : '';
+            return (
+              <li
+                key={item.key}
+                className="wb-approval-history-row"
+                data-testid="inspector-approval-history-row"
+                data-status={item.status}
+                data-created-at={item.createdAt}
+              >
+                <div className="wb-revert-row">
+                  <span title={item.title}>{item.title}</span>
+                  <span>{approvalStatusLabel(item.status)} · <time dateTime={item.createdAt}>{formatClock(item.createdAt)}</time></span>
+                </div>
+                {reason ? (
+                  <p className="wb-inspector-hint" data-testid="inspector-approval-reason" style={{ overflowWrap: 'anywhere' }}>
+                    {lt('localWb4.inspector.approvalReason', reason)}
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 interface ApprovalsContentProps {
   approvals: LocalApproval[];
   changedPaths: string[];
   onFocusApprovals?: () => void;
 }
 
-/** 审批与回退：审批记录摘要 + 只读的回退/撤销说明（真正的撤销仍在时间线 step 行内）。 */
+/** 审批与回退：待处理摘要 + 只读审批记录 + 回退/撤销说明（真正的处置仍在时间线 step 行内）。 */
 function ApprovalsContent({ approvals, changedPaths, onFocusApprovals }: ApprovalsContentProps): React.JSX.Element {
+  const pending = approvals.filter((item) => item.status === 'pending');
   return (
     <>
       <section className="wb-inspector-block" data-testid="inspector-approvals-summary">
         <h3>{t('localWb.inspector.approvals')}</h3>
         <p className="wb-inspector-hint" data-testid="inspector-approval-count">
-          {approvals.length === 0 ? tRevert('ia.approvals.none') : tRevert('ia.approvals.count', approvals.length)}
+          {pending.length === 0 ? tRevert('ia.approvals.none') : tRevert('ia.approvals.count', pending.length)}
         </p>
-        {approvals.length > 0 && onFocusApprovals ? (
+        {pending.length > 0 && onFocusApprovals ? (
           <button type="button" className="btn btn-xs btn-outline wb-approvals-jump" data-testid="inspector-approvals-jump" onClick={onFocusApprovals}>
             <Icon name="eye" className="icon-xs" />
             {lt('localWb2.inspector.goApprovals')}
           </button>
         ) : null}
       </section>
+
+      <ApprovalHistory approvals={approvals} />
 
       <section className="wb-inspector-block wb-revert-summary is-readonly" data-testid="inspector-revert-note">
         <h3>{lt('localWb4.inspector.revert.title')}</h3>
@@ -278,6 +331,8 @@ export interface SessionInspectorProps {
   loading: boolean;
   panelId?: string;
   drawerOpen?: boolean;
+  /** 打开时落到的 Tab；完成态「查看产物」由页面层传 'files'，默认概览。 */
+  initialTab?: InspectorTab;
   onClose?: () => void;
   onFocusApprovals?: () => void;
   onOpenConfig: () => void;
@@ -300,6 +355,7 @@ export default function SessionInspector({
   loading,
   panelId,
   drawerOpen = true,
+  initialTab = 'overview',
   onClose,
   onFocusApprovals,
   onOpenConfig,
@@ -314,7 +370,7 @@ export default function SessionInspector({
   onRefreshFiles,
 }: SessionInspectorProps): React.JSX.Element {
   const injected = useInjectedContextSnapshot();
-  const [tab, setTab] = useState<InspectorTab>('overview');
+  const [tab, setTab] = useState<InspectorTab>(initialTab);
   const [fileFilter, setFileFilter] = useState<'all' | 'changed'>('all');
   const [exportFeedback, setExportFeedback] = useState<InspectorFeedback>(null);
   const [revealFeedback, setRevealFeedback] = useState<InspectorFeedback>(null);

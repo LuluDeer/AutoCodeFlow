@@ -1874,6 +1874,8 @@ html[lang='en'] .health-panel-title { font-size: var(--fs-sm); }
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
+/* CF-01：缺失值占位「—」用次要色，不抢正常值的视觉权重。 */
+.health-row-value.is-empty { color: var(--text3); }
 .health-row-detail {
   flex: 1 1 0;
   min-width: 0;
@@ -1891,6 +1893,37 @@ html[lang='en'] .health-panel-title { font-size: var(--fs-sm); }
 }
 .health-row.is-bad .health-row-state { color: var(--red-text); font-weight: 600; }
 .health-row.is-warn .health-row-state { color: var(--yellow-text); }
+
+/* CF-02：≥1280 时右侧上下文栏固定 320px，健康面板内容宽仅约 278px。
+   旧的单行 flex（label 固定 118px）把 value/detail 压到 0–70px，端口/目录等
+   关键值被省略。这里让行允许换行：图标+标签+值+状态占第一行，detail
+   （端口/池不可读等）独占第二行；宽列（1024/800 单列）完全不受影响。 */
+@media (min-width: 1280px) {
+  .health-row {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  .health-row-label { flex: 0 0 auto; }
+  .health-row-value {
+    flex: 0 1 auto;
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  .health-row-detail {
+    flex: 1 1 100%;
+    order: 3;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  /* 状态必须在 detail 之前排（DOM 里 state 在最后）：否则 detail 的 100%
+     基线会先把 state 挤到第三行，执行器行会变成「状态 / 端口 / 正常」三行。 */
+  .health-row-state { order: 2; }
+}
 
 /* Python 环境诊断块 */
 .py-env-status {

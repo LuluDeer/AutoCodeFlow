@@ -12,6 +12,7 @@ import type { LocalApproval, LocalSession, LocalStep } from '../types';
 import {
   canRelaunch,
   changedPathsOf,
+  completionCountsOf,
   conclusionCopyText,
   deriveRunStage,
   failureCardOf,
@@ -64,6 +65,15 @@ import {
   ConversationApprovalCard,
   ConversationNotice,
 } from './ConversationStep';
+import {
+  decidedApprovalsOf,
+  decidedSummaryText,
+  executionRevealDelta,
+  jumpLatestText,
+  keepCardVisibleDelta,
+  shouldAnchorFailureFirstScreen,
+  type AnchorRect,
+} from '../conversation/scroll-anchors';
 
 const reactHooks = React as unknown as {
   useRef?: typeof React.useRef;
@@ -105,6 +115,8 @@ export interface ConversationPaneProps {
   onRelaunch: () => void;
   onRetryDetail: () => void;
   onToggleInspector: () => void;
+  /** CV-09：仅「查看产物」使用；缺省回退 onToggleInspector，保持旧调用方行为。 */
+  onViewArtifacts?: () => void;
   onRewindComplete?: (result: RewindResult) => void;
 }
 
@@ -145,6 +157,7 @@ export default function ConversationPane({
   onRelaunch,
   onRetryDetail,
   onToggleInspector,
+  onViewArtifacts,
   onRewindComplete,
 }: ConversationPaneProps): React.JSX.Element {
   const [executionOpen, setExecutionOpen] = useState(false);
@@ -163,6 +176,11 @@ export default function ConversationPane({
   const [copyFeedback, setCopyFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const scrollRef = usePaneRef<HTMLDivElement | null>(null);
   const approvalsAnchorRef = usePaneRef<HTMLDivElement | null>(null);
+  const executionRef = usePaneRef<HTMLDetailsElement | null>(null);
+  /** CV-01：记录已经做过失败首屏锚定的会话，后续消息/审批回填不再把人拉回顶部。 */
+  const failureAnchoredRef = usePaneRef('');
+  /** CV-08：resize 前审批卡是否完整可见；只有原先可见才在缩窗后重新对齐。 */
+  const approvalVisibleRef = usePaneRef(false);
   const prevTurnCountRef = usePaneRef(0);
   const filePickerRef = usePaneRef<HTMLDivElement | null>(null);
   const addFileRef = usePaneRef<HTMLButtonElement | null>(null);
@@ -179,8 +197,14 @@ export default function ConversationPane({
   const rewindBridgeOk = hasRewindBridge();
   const turns = conversationTurns(activeSession);
   const pendingItems = approvals.filter((item) => item.status === 'pending');
+  // CV-05：C3 契约下 approvals 是全部审批（pending 在前、decided 在后），
+  // 这里只过滤，不重排、不另造数据源。
+  const decidedItems = decidedApprovalsOf(approvals);
   const firstApprovalKey = pendingItems[0]?.key ?? '';
   const pendingApproval = pendingItems.length > 0;
+  /** CV-06：等待审批且确有 pending 时，composer 提示与发送按钮必须同语义。 */
+  const sendBlockedByApproval = activeSession.status === 'waiting_approval' && pendingApproval;
+  const sendDisabled = !canSend || busy || sendBlockedByApproval;
   const primaryApproval = pendingItems.length > 0
     ? pendingItems[approvalCursor % pendingItems.length]
     : null;
@@ -200,6 +224,8 @@ export default function ConversationPane({
   const notice = recoveryNotice(activeSession);
   const relaunchable = canRelaunch(activeSession) && !busy;
   const changedPaths = changedPathsOf(steps);
+  // CV-10：改动文件与产物分开计数（不要用 changedPaths.length 合并计数）。
+  const completionCounts = completionCountsOf(steps);
   const conclusionStep = [...steps].reverse().find((step) => isConclusionStep(step)) ?? null;
   const resultActionsVisible = activeSession.status === 'succeeded' && !pendingApproval;
   const copyBridgeReady = typeof api.hasClipboardBridge === 'function' && api.hasClipboardBridge();
@@ -232,6 +258,8 @@ export default function ConversationPane({
     setAtBottom(true);
     setNewCount(0);
     prevTurnCountRef.current = 0;
+    failureAnchoredRef.current = '';
+    approvalVisibleRef.current = false;
   }, [activeSession.id]);
 
   usePaneEffect(() => {
@@ -241,16 +269,34 @@ export default function ConversationPane({
   }, [turns.length, atBottom]);
 
   /**
-   * 默认定位分两支：大窗/无审批保持「滚到底」；小窗有待审批时把审批卡顶部对齐视口顶部，
-   * 否则标题/操作标题会被滚出视口，只剩允许/拒绝按钮（WB-06）。
+   * 默认定位分三支：failed 会话首次进入锚定顶部（CV-01：失败卡与重试 CTA 必须在首屏）；
+   * 大窗/无审批保持「滚到底」；小窗有待审批时把审批卡顶部对齐视口顶部（WB-06）。
    * 短视口分支不依赖 atBottom，避免用户手动滚动时被拉回；但消息/审批数变化会重新对齐，
    * 因为详情回填时消息数是分两次到位的。
    */
   usePaneEffect(() => {
     if (pendingApproval && approvalsViewportTooShort()) return;
     const node = scrollRef.current;
-    if (node && atBottom) node.scrollTop = node.scrollHeight;
-  }, [turns.length, approvals.length, atBottom, pendingApproval, activeSession.id, firstApprovalKey]);
+    if (!node) return;
+    if (shouldAnchorFailureFirstScreen(activeSession.status, failureAnchoredRef.current, activeSession.id)) {
+      failureAnchoredRef.current = activeSession.id;
+      const failureCard = node.querySelector<HTMLElement>('[data-testid="failure-card"]');
+      // 有失败卡时把卡顶对齐视口顶（上方若有全局错误条也不会把卡顶出首屏）；否则回到顶部。
+      if (failureCard && typeof failureCard.getBoundingClientRect === 'function') {
+        const delta = failureCard.getBoundingClientRect().top - node.getBoundingClientRect().top - 8;
+        node.scrollTop = Math.max(0, node.scrollTop + delta);
+      } else {
+        node.scrollTop = 0;
+      }
+      // 长失败会话：atBottom=false 同时让「回到最新」可用；短会话仍按实际距离保持原行为。
+      setAtBottom(node.scrollHeight - node.clientHeight <= 32);
+      return;
+    }
+    if (atBottom) {
+      node.scrollTop = node.scrollHeight;
+      approvalVisibleRef.current = approvalCardFullyVisible();
+    }
+  }, [turns.length, approvals.length, atBottom, pendingApproval, activeSession.id, activeSession.status, firstApprovalKey]);
 
   usePaneEffect(() => {
     if (!pendingApproval || !approvalsViewportTooShort()) return;
@@ -281,24 +327,37 @@ export default function ConversationPane({
   }, [turns.length, approvals.length, pendingApproval, activeSession.id, firstApprovalKey]);
 
   /**
-   * REG-04：窗口从大缩到 800×600 时，审批卡不会因 turns/approvals 数组变化重新对齐，
-   * 可能被 composer 截断。观察对话滚动区尺寸，仅在「有待审批 && 视口过短」时重跑
-   * alignApprovalsTop()；大窗/无审批保持原行为，不改变滚动位置。
+   * REG-04 / CV-08：窗口缩放后审批卡不会因 turns/approvals 数组变化重新对齐，
+   * 可能被 composer 截断。两种路径：
+   * ① 视口过短（既有）→ 顶部对齐；
+   * ② 视口不算短、但缩放前卡片完整可见 → 用最小位移把卡片重新完整放进视口。
+   * 用户已主动滚走（缩放前不可见）时不打扰。
    */
   usePaneEffect(() => {
     if (!pendingApproval) return undefined;
     const node = scrollRef.current;
     if (!node || typeof ResizeObserver === 'undefined') return undefined;
     let frame = 0;
-    const observer = new ResizeObserver(() => {
-      if (!pendingApproval || !approvalsViewportTooShort()) return;
-      setAtBottom(false);
-      if (typeof requestAnimationFrame !== 'function') {
+    let wasVisible = false;
+    const apply = (): void => {
+      if (!pendingApproval) return;
+      if (approvalsViewportTooShort()) {
+        setAtBottom(false);
         alignApprovalsTop();
+      } else if (wasVisible && !approvalCardFullyVisible()) {
+        setAtBottom(false);
+        alignApprovalsVisible();
+      }
+      approvalVisibleRef.current = approvalCardFullyVisible();
+    };
+    const observer = new ResizeObserver(() => {
+      wasVisible = approvalVisibleRef.current;
+      if (typeof requestAnimationFrame !== 'function') {
+        apply();
         return;
       }
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => alignApprovalsTop());
+      frame = requestAnimationFrame(apply);
     });
     observer.observe(node);
     return () => {
@@ -312,6 +371,7 @@ export default function ConversationPane({
     const bottom = node.scrollHeight - node.scrollTop - node.clientHeight <= 32;
     setAtBottom(bottom);
     if (bottom) setNewCount(0);
+    approvalVisibleRef.current = approvalCardFullyVisible();
   }
 
   function jumpToLatest(): void {
@@ -344,6 +404,65 @@ export default function ConversationPane({
     const cardTop = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect().top : 0;
     const nodeTop = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect().top : 0;
     node.scrollTop = Math.max(0, node.scrollTop + (cardTop - nodeTop));
+  }
+
+  function anchorRectOf(element: Element): AnchorRect {
+    const rect = element.getBoundingClientRect();
+    return { top: rect.top, bottom: rect.bottom, height: rect.height };
+  }
+
+  /** CV-08：审批卡是否整体落在滚动视口内（1px 容差，避免亚像素舍入误判）。 */
+  function approvalCardFullyVisible(): boolean {
+    const node = scrollRef.current;
+    const anchor = approvalsAnchorRef.current;
+    if (!node || !anchor || typeof node.getBoundingClientRect !== 'function') return false;
+    const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
+    if (typeof card.getBoundingClientRect !== 'function') return false;
+    const viewport = anchorRectOf(node);
+    const rect = anchorRectOf(card);
+    return rect.height > 0 && rect.top >= viewport.top - 1 && rect.bottom <= viewport.bottom + 1;
+  }
+
+  /** CV-08：最小位移把审批卡完整放回视口，底部留安全间距。 */
+  function alignApprovalsVisible(): void {
+    const node = scrollRef.current;
+    const anchor = approvalsAnchorRef.current;
+    if (!node || !anchor || typeof node.getBoundingClientRect !== 'function') return;
+    const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
+    if (typeof card.getBoundingClientRect !== 'function') return;
+    const delta = keepCardVisibleDelta(anchorRectOf(card), anchorRectOf(node));
+    if (delta !== 0) node.scrollTop = Math.max(0, node.scrollTop + delta);
+  }
+
+  /** CV-04：展开时把首条工具行带进视口；折叠时补偿 scrollTop 夹取，保持视图位置稳定。 */
+  function toggleExecution(): void {
+    const node = scrollRef.current;
+    const details = executionRef.current;
+    const beforeTop = node && details && typeof details.getBoundingClientRect === 'function'
+      ? details.getBoundingClientRect().top - node.getBoundingClientRect().top
+      : 0;
+    const next = !executionOpen;
+    setExecutionOpen(next);
+    if (!node || !details || typeof requestAnimationFrame !== 'function') return;
+    requestAnimationFrame(() => {
+      const scroller = scrollRef.current;
+      const current = executionRef.current;
+      if (!scroller || !current || typeof scroller.getBoundingClientRect !== 'function') return;
+      const viewport = anchorRectOf(scroller);
+      const executionTop = current.getBoundingClientRect().top;
+      if (!next) {
+        const afterTop = executionTop - viewport.top;
+        if (Math.abs(afterTop - beforeTop) > 2) {
+          scroller.scrollTop = Math.max(0, scroller.scrollTop + (afterTop - beforeTop));
+        }
+        return;
+      }
+      // 优先以首条工具行作为锚点（需求原文），没有工具步骤时退化为首条执行行。
+      const firstRow = current.querySelector<HTMLElement>('.wb-execution-step .localwb-step.kind-tool')
+        ?? current.querySelector<HTMLElement>('.wb-execution-step');
+      const delta = executionRevealDelta(firstRow ? anchorRectOf(firstRow) : null, viewport);
+      if (delta !== 0) scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+    });
   }
 
   function jumpToApprovals(): void {
@@ -445,7 +564,14 @@ export default function ConversationPane({
         </div>
       </header>
 
-      <div className="wb-conversation-scroll" ref={scrollRef} onScroll={handleScroll}>
+      <div
+        className="wb-conversation-scroll"
+        ref={scrollRef}
+        onScroll={handleScroll}
+        tabIndex={0}
+        role="region"
+        aria-label={t('localWb.title')}
+      >
         <div className="wb-conversation" data-testid="wb-conversation">
           {queueHint ? (
             <div className="wb-hint wb-hint-pending wb-queue-hint" data-testid="wb-queue-hint" role="status" aria-live="polite">
@@ -570,7 +696,7 @@ export default function ConversationPane({
                 type="button"
                 className="btn btn-xs btn-outline"
                 data-testid="wb-result-view-artifacts"
-                onClick={onToggleInspector}
+                onClick={onViewArtifacts ?? onToggleInspector}
               >
                 <Icon name="eye" className="icon-xs" />
                 {tDiag('diag.result.viewArtifacts')}
@@ -598,7 +724,7 @@ export default function ConversationPane({
           {/* WB-05：有文件改动时直接在最后一条消息下方给轻量入口，不必先展开执行过程。 */}
           {changedPaths.length > 0 ? (
             <div className="wb-hint wb-changes-entry" data-testid="wb-changes-entry" role="group" aria-label={tRevert('revert.summary.title')}>
-              <span>{tRevert('change.entry.count', changedPaths.length)}</span>
+              <span>{lt('localWb4.result.changeCounts', completionCounts.changedFiles, completionCounts.artifacts)}</span>
               <button type="button" className="btn btn-xs btn-ghost" data-testid="wb-changes-view" onClick={() => setExecutionOpen(true)}>
                 {tRevert('change.entry.view')}
               </button>
@@ -643,6 +769,33 @@ export default function ConversationPane({
                 {lt('localWb4.approval.receipt', scopeText(receipt.scope), formatClock(receipt.at))} · {receipt.title}
               </div>
             ) : null}
+            {/* CV-05：已处理审批折叠区（默认收起），只消费 C3 传进来的全部审批。 */}
+            {decidedItems.length > 0 ? (
+              <details className="wb-decided-approvals" data-testid="wb-decided-approvals">
+                <summary className="wb-decided-summary">
+                  <Icon name="shield" className="icon-xs" />
+                  <span>
+                    {decidedSummaryText(
+                      lt('localWb4.approval.receipt', '', '').split('·')[0].trim(),
+                      t('localWb.inspector.approvals'),
+                      decidedItems.length,
+                    )}
+                  </span>
+                </summary>
+                <ul className="wb-decided-list">
+                  {decidedItems.map((item) => (
+                    <li className="wb-decided-item" key={item.key} data-approval-key={item.key}>
+                      <span className={`wb-decided-status is-${item.status}`}>
+                        {item.status === 'granted' ? t('localWb.approval.granted') : t('localWb.approval.denied')}
+                      </span>
+                      <span className="wb-decided-title">{item.title || t('localWb.approval.untitled')}</span>
+                      {item.createdAt ? <time dateTime={item.createdAt}>{formatClock(item.createdAt)}</time> : null}
+                      {item.reason ? <span className="wb-decided-reason">{item.reason}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
           </div>
 
           {workingStage ? (
@@ -662,12 +815,12 @@ export default function ConversationPane({
             </div>
           ) : null}
 
-          <details className="wb-execution" data-testid="wb-execution-details" open={executionOpen}>
+          <details className="wb-execution" data-testid="wb-execution-details" ref={executionRef} open={executionOpen}>
             <summary
               className="wb-execution-toggle"
               onClick={(e) => {
                 e.preventDefault();
-                setExecutionOpen((v) => !v);
+                toggleExecution();
               }}
             >
               <Icon name="expand" className="icon-xs" />
@@ -704,9 +857,13 @@ export default function ConversationPane({
         </div>
       </div>
 
-      {!atBottom && newCount > 0 ? (
-        <button type="button" className="wb-jump-latest" onClick={jumpToLatest}>
-          {lt('localWb4.conversation.backToLatest')} · {lt('localWb4.conversation.newMessages', newCount)}
+      {!atBottom ? (
+        <button type="button" className="wb-jump-latest" data-testid="wb-jump-latest" onClick={jumpToLatest}>
+          {jumpLatestText(
+            newCount,
+            lt('localWb4.conversation.backToLatest'),
+            (count) => lt('localWb4.conversation.newMessages', count),
+          )}
         </button>
       ) : null}
 
@@ -744,7 +901,8 @@ export default function ConversationPane({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
-              onSend();
+              // CV-06：快捷键与按钮同语义，等待审批时不得绕过 disabled。
+              if (!sendBlockedByApproval) onSend();
             }
           }}
         />
@@ -817,7 +975,15 @@ export default function ConversationPane({
               </div>
             ) : null}
           </div>
-          <button type="button" className="btn btn-sm btn-primary" disabled={!canSend || busy} aria-busy={busy} onClick={onSend}>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            data-testid="wb-send"
+            disabled={sendDisabled}
+            aria-disabled={sendDisabled}
+            aria-busy={busy}
+            onClick={onSend}
+          >
             <Icon name="arrow-up" className="icon-xs" />
             {busy ? lt('localWb2.action.sending') : lt('localWb.action.send')}
           </button>

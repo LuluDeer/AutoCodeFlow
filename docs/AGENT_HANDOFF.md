@@ -13,6 +13,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-12 第 377 轮 · 客户端对话区两条高 + 长会话导航/审批记录、配置页健康面板与本地模型表单）
+
+- **范围**。桌面客户端 5 个实现切片（CV-01/03/04/06/07/08 对话区、CV-02 工具输出、CV-05/09/10 审批记录、CF-01/02/03/11/13/14 健康面板与深色、CF-04/05/06/12 本地模型表单）。最高达到**真机级**。
+- **CV-01 长失败会话失败卡首屏（高）**。首屏定位改为「failed 会话首次进入锚定失败卡顶部」：44 步 failed 会话 1440/1024/760 × 亮暗失败卡可见比例 **0%→100%**、「重新发起」CTA 可见，仍可向下滚动看历史；短 failed / running 行为不变。
+- **CV-02 工具输出截断（高）**。preload 新增 `safeLocalTextClamped`（先脱敏再按 Unicode 码点截断，不切代理对）：1,900→1,900；2,100/12,000→**2,000 字符 +「输出已截断（前 2,000 字符）」**（不再「（无输出）」）；投影 `outputTruncated` / `outputChars`；同时补齐 `LocalApproval.reason/scope/tool` 与 `LocalStepView.writtenFiles` 白名单（CV-05/10 真机链路）。
+- **CV-03/04/06/07/08 长会话（中）**。无新消息也显示「回到最新」（200 步 6,556px/12.48 屏 → 一次点击 gap 0）；展开执行过程后首条工具行进入视口（滚动增量 182px，不再 10 屏）；等待审批时发送按钮 `disabled+aria-disabled` 与提示一致；对话滚动区 `tabIndex=0 / role=region`，PageDown 80→611；1440→1024 resize 后审批卡与允许/拒绝按钮仍 100% 可见（缩放前 ratio 1→缩放后 1，fresh mount 同）。
+- **CV-05/09/10 审批记录（中/低）**。`allApprovals`（pending 在前、decided 在后）贯通 controller；Inspector 新增「审批记录」块（3 行 pending/granted/denied，denied reason 显示，空态「暂无审批记录」）；对话区新增「已处理审批（N）」折叠区（2 条）；「查看产物」打开「文件与改动」tab；完成页文案「改动 5 个文件 · 产物 3 个」（不再合并成 8）。
+- **CF-01/02 健康面板（中）**。诊断空数据整体改「无法判定」（正常 1 / 未知 7 不再谎报「全部正常」）；执行器端口缺失不再渲染「端口 undefined」；1440/1280 健康行 detail 可换行（端口 detail 宽 0→246px），5/8 截断行全部可读，主表单 839px 不变。
+- **CF-03 深色禁用主按钮（中）**。深色禁用保存按钮 1.19:1→**4.89:1**（≥4.5），亮色 4.61:1 不变，启用态品牌绿不变。
+- **CF-04/05/06/12 本地模型表单（中/低）**。新增模型后首个 input 获焦且表单顶部可见（1024 formTop 49 / 800 87），取消/保存后焦点回「新增模型」；`.cfgx-row-title` 12px/600、错误红 11px + `role=alert` + `aria-invalid/describedby`；英文「示例：」改 i18n `Example:`；760/1024 中文最后 hint 完整（bottom 616/598 ≤ footerTop-4），800/1024 English 不回归。
+- **CF-11/13/14（中/低）**。确认条 Esc 后焦点回可聚焦「保存配置」（不再落 titlebar）；Alt+6 生效、Alt+7..9 不崩；`config.theme=dark` 回退时主题 select 显示「深色」。
+- **集成**：`ConversationPane` 新增 `onViewArtifacts`；`LocalWorkbench` inspectorTab 状态外提 hook（函数体 313→300）；`ConfigPage` 保存栏外提 `ConfigFooter.tsx`（主函数 1537→1525）；`i18n.ts` 非注释行 1802/1803（+2）。
+- **验收**。`npm run build` 5.1s exit 0（02:43 产物）；五探针 **18/18（CV-02）+ 17/17（CV-05）+ 58/58（CF-01）+ 17/17（CF-04）+ 47/49（CV-01-03，2 条 CV-08 探针场景不成立）**；独立复核 **56/56**（含正确 CV-08 场景：缩放前后 ratio 1、按钮全可见）；全量 e2e **52/52**；`make check` 4/4（executor 包）、`test:main`、i18n **465 键**、`check:desktop-selftests-wired` 全绿。工作区存在外部并行改动（`apps/admin-api/**`、`packages/mcp-server/**`、`apps/admin-web/**`），未触碰；全局 size-caps 当前因外部 `ExecutionInfoCard.tsx` 改动报红，与本轮文件无关。
+- **下一优先级**：客户端 CV-11/12/13/14（代码块/空会话/拒绝确认 Esc/200 步 DOM）→ 配置页 CF-07 端口钳制矛盾、CF-08 搜索缺字段、CF-09 网络地址重复、CF-10 关于页 3+ 屏；随后可再排客户端全量交互审计。
+
+---
+
 ## 本次交接（2026-12-12 第 376 轮 · 中台设置二级导航/收件箱 375、客户端历史页键盘与双份深度审计）
 
 - **范围**。中台 2 个实现切片（R10-03/04/11 设置页二级导航、R10-07 收件箱 375）+ 客户端 1 个实现切片（CR10-07 历史页键盘与三态）；另做**客户端对话区 / 配置页两份只读审计**（各 68 / 105 张截图）。最高达到**浏览器/真机级**。
