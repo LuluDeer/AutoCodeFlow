@@ -358,5 +358,44 @@ const cfPage = configPage;
   cfCheck(effectiveCard.includes('agentRawNode') && cfPage.includes('data-raw-enum={String(savedForm.agentPermissionProfile'),
     '连接页 Agent 档位原枚举必须仍退到 data-*（既有守卫）');
 
-  console.log(`R378 CF-07/08/09: ${cfChecked} 条断言通过（端口钳制/搜索命中/右栏分区）`);
+  // ── CF-10：关于页 IA 拆分（同分区两组 + 诊断默认折叠）──────────────────
+  const aboutView = read('./AboutSection.tsx');
+  const aboutViewHelper = read('./about-view.ts');
+  const cfgTexts = read('../../local-agent/texts.ts');
+  const cfgI18n = read('../../i18n.ts');
+  const cfgCss = read('../../styles/pages/config-v5.css');
+  cfCheck(cfPage.includes("import AboutSection from './config/AboutSection'")
+    && cfPage.includes('<AboutSection'), '关于页 JSX 必须外提到 AboutSection 并只剩一次挂载');
+  cfCheck(!cfPage.includes('cfg-about-group-needs-save')
+    && !cfPage.includes('data-cfgx-field="notifyEnabled"'), '旧内联关于页 JSX 不得留在主函数（体量棘轮）');
+  cfCheck(cfPage.includes("{ labelKey: 'cfgx.nav.system', sections: ['about'] }"),
+    'NAV_GROUPS / 分区 key 不因 IA 重组而改变（深链与 Alt 序号同步）');
+  cfCheck(aboutView.includes('data-testid="cfg-about-group-needs-save"')
+    && aboutView.includes('data-testid="cfg-about-group-instant"'),
+  '两个带标题的分组块必须保留既有 testid（回归探针锚点）');
+  const aboutFields = ['uiLanguage', 'logLevel', 'autoStartExecutor', 'notifyEnabled',
+    'notifyQuietHoursEnabled', 'notifyQuietStart', 'themeMode', 'autoLaunch'];
+  cfCheck(aboutFields.every((key) => aboutView.includes(`field="${key}"`)),
+    '8 个字段的 data-cfgx-field 锚点必须逐一保留（搜索命中/编辑/保存不回归）');
+  const coreOrder = ['uiLanguage', 'themeMode', 'notifyEnabled']
+    .map((key) => aboutView.indexOf(`field="${key}"`));
+  cfCheck(coreOrder.every((n) => n >= 0) && coreOrder[0] < coreOrder[1] && coreOrder[1] < coreOrder[2],
+    '首屏三项核心字段顺序：界面语言 → 外观主题 → 系统通知');
+  cfCheck(/<details\s+className="cfgx-maint"\s+data-testid="cfg-about-maintenance">/.test(aboutView)
+    && !/<details[^>]*\bopen\b/.test(aboutView),
+  '诊断与维护必须是默认折叠的原生 <details>（无 open 属性）');
+  cfCheck(['checkUpdate', 'exportConfig', 'importConfig', 'exportDiagnostics', 'HealthPanelCard']
+    .every((anchor) => aboutView.includes(anchor)),
+  '折叠区内三张运维卡与既有 IO 接线逐字保留');
+  cfCheck(aboutViewHelper.includes('export function uiLanguageValue')
+    && cfPage.includes("import { uiLanguageValue } from './config/about-view'"),
+  '界面语言受控值判定共用一份，页面不再内联');
+  for (const key of ['cfgx.ia.groupCore', 'cfgx.ia.groupAdvanced', 'cfgx.ia.maintenance', 'cfgx.ia.maintenanceHint']) {
+    cfEq(cfgTexts.split(`'${key}':`).length - 1, 2, `新文案 ${key} 必须 zh/en 成对（texts.ts，各一份）`);
+  }
+  cfCheck(!cfgI18n.includes('cfgx.ia.'), 'CF-10 新文案不得占 i18n.ts 棘轮（+0 行）');
+  cfCheck(cfgCss.includes('.cfgx-maint > .cfgx-maint-summary') && cfgCss.includes('.cfgx-maint[open]'),
+    'config-v5.css 必须自带折叠摘要/展开态样式（不改 C1 的 pages.css）');
+
+  console.log(`R378 CF-07/08/09 + R380 CF-10: ${cfChecked} 条断言通过（端口钳制/搜索命中/右栏分区/IA 折叠）`);
 }

@@ -598,12 +598,11 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   if (!status.includes("statusConfigNumber(config, 'maxConcurrentTasks')")) {
     throw new Error('2.1: max 必须取自 executor:status 已返回的 config.maxConcurrentTasks（缺字段由纯函数降级）');
   }
-  // ⑥ 零组件库 + 零 inline style：进度条必须是原生 <progress>
-  if (!/<progress[\s\S]{0,400}?className="today-summary-gauge-bar"/.test(status)) {
-    throw new Error('2.1: 并发条必须用原生 <progress>（零组件库，自带 role=progressbar）');
-  }
-  if (!/aria-label=\{t\('status\.concurrencyAria'/.test(status)) {
-    throw new Error('2.1: <progress> 必须有 aria-label（屏幕阅读器要知道占用情况）');
+  // ⑥ 零组件库 + 零 inline style：进度条必须是原生 <progress>（R16 外提到 TodaySummaryBar）
+  const summaryBar = readFileSync(resolve(root, 'pages', 'status', 'TodaySummaryBar.tsx'), 'utf8');
+  if (!/<progress[\s\S]{0,400}?className="today-summary-gauge-bar"/.test(summaryBar)
+      || !/aria-label=\{t\('status\.concurrencyAria'/.test(summaryBar)) {
+    throw new Error('2.1: 并发条必须用带 aria-label 的原生 <progress>（零组件库，自带 role=progressbar）');
   }
   for (const cls of ['.today-summary-gauge', '.today-summary-gauge-bar', '.today-summary-gauge-num']) {
     if (!css.includes(cls)) throw new Error(`2.1: 缺少样式 ${cls}`);
@@ -613,10 +612,10 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   }
   // T3：上限未知必须渲染 is-unknown class（中性色规则在 styles 里由 D-B 提供），
   // 且 full/over 标签必须先过 gauge.known 守卫——否则「3/—」还会被染红标「超额」。
-  if (!status.includes('today-summary-gauge is-${gauge.state}')) {
+  if (!summaryBar.includes('today-summary-gauge is-${gauge.state}')) {
     throw new Error('T3: 并发条必须把 gauge.state 映射成 is-* class（含 is-unknown）');
   }
-  if (!/\{gauge\.known && \(gauge\.state === 'full' \|\| gauge\.state === 'over'\)\s*&&/.test(status)) {
+  if (!/\{gauge\.known && \(gauge\.state === 'full' \|\| gauge\.state === 'over'\)\s*&&/.test(summaryBar)) {
     throw new Error("T3: full/over 标签渲染必须先判 gauge.known（上限未知时不得标「已打满/已超额」）");
   }
   if (!css.includes('.today-summary-gauge.is-unknown')) {
@@ -1049,8 +1048,9 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     || !statusPage.includes("t('status.stopConfirmUnknownDesc')")) {
     throw new Error('T2: 任务列表读不到的确认态必须给出专门说明文案');
   }
+  const r16SummaryBar = readFileSync(resolve(root, 'pages', 'status', 'TodaySummaryBar.tsx'), 'utf8');
   if (/function formatRunningMs\(/.test(statusPage)
-    || !statusPage.includes('formatRunningMs,')) {
+    || !r16SummaryBar.includes('formatRunningMs,')) {
     throw new Error('T4: 时长格式化必须只有 status-helpers 一份实现（页面不得再内联）');
   }
   const i18nSrc = readFileSync(resolve(root, 'i18n.ts'), 'utf8');
@@ -1410,8 +1410,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     'i18n.ts 的判定必须复用 main/ui-language.ts（不得再写第二份规则）',
   );
   check(
-    config.includes("set('uiLanguage'") && config.includes('uiLanguageValue(form.uiLanguage)'),
-    'ConfigPage 必须有界面语言下拉（受控值走 uiLanguageValue，非法值显示默认中文）',
+    readFileSync(resolve(root, 'pages', 'config', 'AboutSection.tsx'), 'utf8').includes("set('uiLanguage'") && readFileSync(resolve(root, 'pages', 'config', 'AboutSection.tsx'), 'utf8').includes('uiLanguageValue(form.uiLanguage)'),
+    'AboutSection 必须有界面语言下拉（受控值走 uiLanguageValue，非法值显示默认中文）',
   );
   check(
     config.includes('languageChangeReloadsUi(') && config.includes('window.location.reload()'),
@@ -1899,7 +1899,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
 {
   // 页面只留按钮接线与 JSX；通道名 / typeof 守卫 / try-finally 的实现已在
   // R7-B 搬到 IO 层 ⇒ 取数面 = 页面 + IO 层（见文件头「取数面自检」）。
-  const configSrcDiag = config + configIo + configIoResult;
+  const configSrcDiag = config + configIo + configIoResult + readFileSync(resolve(root, 'pages', 'config', 'AboutSection.tsx'), 'utf8');
   const ipcDiag = readFileSync(resolve(root, '..', 'main', 'ipc-handlers.ts'), 'utf8');
   const preloadDiag = readFileSync(resolve(root, '..', 'preload', 'index.ts'), 'utf8');
   const i18nDiag = readFileSync(resolve(root, 'i18n.ts'), 'utf8');
@@ -1914,9 +1914,9 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   // 按钮接线仍必须在页面（IO 层只有写路径，没有 JSX）；通道名/try-finally/
   // typeof 守卫等**实现面**断言随实现搬到 pages/config/io-layer.selftest.mjs。
   if (!config.includes('exportDiagnostics')) {
-    throw new Error('5.2: 「导出诊断报告」按钮的 onClick 接线不在 ConfigPage.tsx');
+    throw new Error('5.2: 「导出诊断报告」接线的 hook 调用必须在 ConfigPage.tsx（按钮 JSX 在 AboutSection，见 io-layer.selftest）');
   }
-  // ② 按钮必须落在「关于」分区（低频运维项收拢处，与配置备份同栏）
+  // ② 按钮必须落在「关于」分区（低频运维项收拢处，与配置备份同栏；CF-10 后进折叠区）
   if (!configSrcDiag.includes("cfg.about.groupDiagnostics")) {
     throw new Error('5.2: 诊断报告入口必须落在「关于」分区的诊断组');
   }
@@ -1969,8 +1969,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   if (!preloadHealth.includes('diagnostics:health-panel')) {
     throw new Error('5.1: preload 未暴露 diagnostics:health-panel');
   }
-  if (!config.includes('HealthPanelCard')) {
-    throw new Error('5.1: 设置页未挂载健康检查面板');
+  if (!readFileSync(resolve(root, 'pages', 'config', 'AboutSection.tsx'), 'utf8').includes('HealthPanelCard')) {
+    throw new Error('5.1: 设置页未挂载健康检查面板（CF-10 后随诊断组进折叠区）');
   }
   // ② **单一真值源**（本守卫的核心）：handler 必须复用既有的
   //    collectDiagnosticInputs + buildDiagnosticReport，不得自建采集
@@ -2568,7 +2568,7 @@ await import('./local-agent/__tests__/action-error.selftest.mjs');
     [historySrc, "target.scrollIntoView({ block: 'center' })", 'T3 命中后未滚到目标行'],
     [historySrc, 'useNowTicker(active, records)', 'T2 HistoryPage 未接共享 ticker'],
     [statusSrc, 'useNowTicker(active, allRecords)', 'T2 StatusWindow 未接共享 ticker'],
-    [statusSrc, "formatRunningDuration(task.since, formatRunningMs", 'T2 活动条时长未吃推进的 now'],
+    [readFileSync(resolve(root, 'pages', 'status', 'TodaySummaryBar.tsx'), 'utf8'), "formatRunningDuration(task.since, formatRunningMs", 'T2 活动条时长未吃推进的 now'],
     [statusSrc, 'historyExecutionId: record.executionId', 'T3 最近失败入口未带执行深链'],
     [statusSrc, 'data-agent-assignment-id={shortAssignmentId(agentStatus.lastAssignmentId)}', 'T4 状态卡缺 Agent 指派 ID 锚点'],
     [statusSrc, 'display={shortAssignmentId(agentStatus.lastAssignmentId)}', 'T4 状态卡短 ID 未接复制通道'],

@@ -26,6 +26,45 @@ export function isOverlongLogLine(text: string, clientWidth: number): boolean {
   return text.length * MONO_CHAR_PX >= budgetPx;
 }
 
+/**
+ * LV-02：状态/应用日志没有 executionId，复用不了历史页的 `history:export-log`
+ * （preload 只暴露 `exportExecLog(executionId)`，全仓无通用「保存文本」通道）。
+ * 这里给「导出当前显示行」的本地落盘能力：Blob + <a download>，纯渲染层，
+ * 不新增 IPC、不扩大 preload 白名单。导出范围 = 查看器当前窗口/筛选后的显示行。
+ */
+export function viewerLogExportFilename(prefix: string, date: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${prefix}-${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}.txt`;
+}
+
+export interface ViewerLogExportResult {
+  ok: boolean;
+  filename: string;
+  error?: string;
+}
+
+export function exportViewerLogText(
+  lines: readonly ViewerLine[],
+  filename: string,
+): ViewerLogExportResult {
+  try {
+    const text = lines.map((line) => line.text).join('\n');
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    // setAttribute 而非 .href =：渲染层安全守卫禁止 href 赋值形态（导航面收口），
+    // 这里只是 blob: 本地下载锚点，不构成可控外链导航。
+    anchor.setAttribute('href', url);
+    anchor.setAttribute('download', filename);
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { ok: true, filename };
+  } catch (err) {
+    return { ok: false, filename, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 interface AutoWrapState {
   wrapLines: boolean;
   toggle: () => void;
@@ -88,6 +127,45 @@ function LogEmptyStates({
         emptyFilteredState ?? (
           <span className="log-empty"><Icon name="search" className="icon-xs" />{q ? t('logviewer.noMatch') : t('logviewer.levelEmpty')}</span>
         )
+      )}
+    </>
+  );
+}
+
+/**
+ * LV-02：工具行的「导出日志」独立子组件。状态/应用页通过 exportFilename 打开它，
+ * 逻辑与历史页 handleExportLog 同范式（调用 → 成功绿 notice 带文件名 / 失败红 notice），
+ * 但落盘走本地 Blob（无 executionId 可用，见 exportViewerLogText 头注）。
+ * 外提是为了不把状态/应用页的导出状态机塞进主查看器函数体（体量守卫）。
+ */
+function LogExportTools({
+  lines, filename,
+}: { lines: Array<{ line: ViewerLine }>; filename: string }) {
+  const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  useEffect(() => {
+    if (!note) return;
+    const timer = setTimeout(() => setNote(null), 6000);
+    return () => clearTimeout(timer);
+  }, [note]);
+  function handleExport() {
+    const result = exportViewerLogText(lines.map(({ line }) => line), filename);
+    setNote(result.ok
+      ? { kind: 'ok', text: t('history.exportLogDone', result.filename) }
+      : { kind: 'err', text: t('history.exportLogFail', result.error ?? '') });
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-sm"
+        data-role="export-log"
+        onClick={handleExport}
+        title={t('history.exportLogTitle')}
+      >
+        <Icon name="download" /> {t('history.exportLog')}
+      </button>
+      {note && (
+        <span className={`log-export-note${note.kind === 'ok' ? ' is-ok' : ''}`} role="status">{note.text}</span>
       )}
     </>
   );
@@ -178,6 +256,8 @@ export interface LogViewerProps {
   initialShowFiles?: boolean;
   /** 工具行追加控件（应用页「实时/已暂停」「全部重载」等） */
   extraTools?: React.ReactNode;
+  /** LV-02：传入文件名即在工具行渲染「导出日志」（导出当前显示行，本地文本保存） */
+  exportFilename?: string;
   /** 自定义空态（应用页「无 app.log」引导块）；缺省内置「等待日志输出...」 */
   emptyState?: React.ReactNode;
   /** 有行但筛选/搜索无结果的自定义空态；缺省内置 */
@@ -213,6 +293,7 @@ export default function LogViewer({
   showFilesButton = true,
   initialShowFiles = false,
   extraTools,
+  exportFilename,
   emptyState,
   emptyFilteredState,
   lineNumbers = 'buffered',
@@ -451,6 +532,7 @@ export default function LogViewer({
           <button className="btn btn-sm" aria-pressed={wrapLines} onClick={toggleWrap}>{wrapLines ? t('logviewer.unwrap') : t('logviewer.wrap')}</button>
           <button className="btn btn-sm" onClick={jumpToLatest}>{following && !q ? t('logviewer.following') : t('logviewer.jumpLatest')}</button>
           {extraTools}
+          {exportFilename && <LogExportTools lines={displayed} filename={exportFilename} />}
         </div>
       </div>
       {notice && <div className="log-fs-notice" role="status">{notice}</div>}

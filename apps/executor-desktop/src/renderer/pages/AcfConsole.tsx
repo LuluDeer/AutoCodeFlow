@@ -38,7 +38,7 @@ import ConsoleHeader from '../acf-console/components/ConsoleHeader';
 import DevicePanel from '../acf-console/components/DevicePanel';
 import PersonalNodeCard from '../acf-console/components/PersonalNodeCard';
 import type { DeviceRegistrationConfig } from '../acf-console/components/ConsoleHeader';
-import LoginPanel from '../acf-console/components/LoginPanel';
+import LoginPanel, { readRememberedUsername, writeRememberedUsername } from '../acf-console/components/LoginPanel';
 import PlatformIntro from '../acf-console/components/PlatformIntro';
 import ReadOnlyPanel from '../acf-console/components/ReadOnlyPanel';
 import SopPanel from '../acf-console/components/SopPanel';
@@ -101,7 +101,9 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
   const [session, setSession] = useState<AcfSessionView | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [sessionLoading, setSessionLoading] = useState(false);
-  const [username, setUsername] = useState('');
+  // CN-01：默认「不记住」；只有合法（字符串/长度/控制字符）白名单值才带入用户名并勾上。
+  const [rememberUsername, setRememberUsername] = useState(() => Boolean(readRememberedUsername()));
+  const [username, setUsername] = useState(() => readRememberedUsername());
   const [password, setPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -237,6 +239,8 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
     setLoginError(null);
     try {
       await api.login({ username: name, password });
+      // 只在登录成功后写白名单键；密码永不进入 localStorage。
+      writeRememberedUsername(name, rememberUsername);
       setPassword('');
       const next = sanitizeSessionView(await api.getSession());
       if (!next) throw new Error(t('acfConsole.login.error'));
@@ -253,7 +257,12 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
     try {
       await api.logout();
       setSession(null);
+      // 密码始终清空；用户名只在「记住用户名」勾选时保留，否则恢复旧行为并清白名单键。
       setPassword('');
+      if (!rememberUsername) {
+        setUsername('');
+        writeRememberedUsername('', false);
+      }
       setApprovals([]);
       setSops([]);
       setExecutors([]);
@@ -382,6 +391,12 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
       {stage === 'login' ? (
         <div className="acfc-login-layout">
           <LoginPanel username={username} password={password}
+            rememberUsername={rememberUsername}
+            onRememberChange={(checked) => {
+              setRememberUsername(checked);
+              // 取消勾选即刻撤掉白名单键，避免退出前残留旧值。
+              if (!checked) writeRememberedUsername('', false);
+            }}
             submitting={loginBusy} sessionLoading={sessionLoading} error={loginError}
             onUsernameChange={setUsername} onPasswordChange={setPassword}
             onSubmit={() => { void submitLogin(); }} onRetry={() => { void submitLogin(); }}

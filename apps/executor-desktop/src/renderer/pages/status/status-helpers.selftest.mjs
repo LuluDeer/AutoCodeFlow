@@ -17,7 +17,9 @@ import {
   statusConfigNumber,
   statusConfigText,
   stopActionGate,
+  summarizeToday,
 } from './status-helpers.ts';
+import { makeStatusLabels, statusHeroCopy } from './status-hero-copy.ts';
 
 // 1. formatFailureTime: 今日只显 HH:mm，跨日补 MM/DD HH:mm
 const now = new Date(2026, 10, 23, 14, 30, 0).getTime(); // 2026-11-23 14:30 local
@@ -226,5 +228,42 @@ assert.equal(view({ centerOverall: 'unknown' }).hero, 'normal');
 assert.equal(view({ totalLines: 3000, loadedLines: 500 }).logTruncated, true);
 assert.equal(view({ totalLines: 500, loadedLines: 500 }).logTruncated, false);
 assert.equal(view({ totalLines: 350, loadedLines: 350 }).logTruncated, false);
+
+// 13. R16 ST-08：running 无 startTime 不再被整条隐藏（概览不得谎报「今日暂无执行记录」）。
+const r16Now = new Date(2026, 11, 12, 14, 0, 0); // 2026-12-12 14:00 本地
+const r16Today = new Date(2026, 11, 12, 9, 0, 0).getTime();
+const r16Yesterday = new Date(2026, 11, 11, 9, 0, 0).getTime();
+const runningNoStart = summarizeToday([
+  { status: 'running', taskName: '长任务' },
+], '未命名任务', r16Now);
+assert.equal(runningNoStart.total, 1, 'ST-08: running 无 startTime 必须计入今日总数');
+assert.equal(runningNoStart.running, 1);
+assert.equal(runningNoStart.runningTasks.length, 1);
+assert.equal(runningNoStart.runningTasks[0].since, null);
+assert.equal(runningNoStart.runningTasks[0].name, '长任务');
+const mixed = summarizeToday([
+  { status: 'running', taskName: '长任务' },
+  { status: 'success', startTime: r16Today },
+  { status: 'failed', startTime: r16Today + 1000, errorMessage: 'boom' },
+  { status: 'running', startTime: r16Yesterday, taskName: '昨天遗留' },
+], '未命名任务', r16Now);
+assert.equal(mixed.total, 3, 'ST-08: 今日 2 条 + 无开始时间 running 1 条；昨天遗留不计总数');
+assert.equal(mixed.success, 1);
+assert.equal(mixed.failed, 1);
+assert.equal(mixed.running, 1);
+assert.equal(mixed.runningTasks.length, 2, '运行明细仍收全量（昨天遗留不丢）');
+assert.equal(summarizeToday([], '未命名任务', r16Now).total, 0, '真空列表仍是 0（不误报）');
+
+// 14. R16 ST-09：crashed 中文文案 + 状态色 class（颜色本身由 pages.css token 承担）。
+const heroText = (key) => ({
+  'status.centerState.bad': '异常',
+  'status.desc.unknown': '执行器状态未知',
+}[key] ?? key);
+assert.equal(makeStatusLabels(heroText).crashed, '异常', 'crashed 大字必须复用既有「异常」key');
+const crashedCopy = statusHeroCopy(heroText, 'normal', 'crashed');
+assert.equal(crashedCopy.label, '异常');
+assert.equal(crashedCopy.cls, 'crashed', 'hero-crashed 由 CSS 上色，不再裸色值');
+assert.equal(crashedCopy.desc, '执行器状态未知');
+assert.equal(statusHeroCopy(heroText, 'normal', 'weird-state').label, 'weird-state', '其他表外状态仍原样透出');
 
 console.log('status-helpers selftest: all assertions passed');

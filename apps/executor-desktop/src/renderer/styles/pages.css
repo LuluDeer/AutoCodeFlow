@@ -48,6 +48,8 @@
 .hero-card.hero-offline { border-left-color: var(--red); }
 .hero-card.hero-pending { border-left-color: var(--yellow); }
 .hero-card.hero-stopped { border-left-color: var(--text4); }
+/* ST-09：crashed 用既有错误 token 着色，不再裸色值 / 退灰。 */
+.hero-card.hero-crashed { border-left-color: var(--red); }
 
 /* 状态图块：状态色浅底面片 + 内嵌状态点（48→40px，R3 矮化随 hero 收紧） */
 .hero-glyph {
@@ -68,6 +70,7 @@
 .hero-offline .hero-glyph { border-color: var(--red-border); background: var(--red-bg); color: var(--red-text); }
 .hero-pending .hero-glyph { border-color: var(--yellow-border); background: var(--yellow-bg); color: var(--yellow-text); }
 .hero-stopped .hero-glyph { border-color: var(--border-strong); background: var(--surface-2); color: var(--text3); }
+.hero-crashed .hero-glyph { border-color: var(--red-border); background: var(--red-bg); color: var(--red-text); }
 
 .hero-indicator-dot {
   position: absolute;
@@ -82,6 +85,7 @@
 .hero-offline .hero-indicator-dot { background: var(--red); }
 .hero-pending .hero-indicator-dot { background: var(--yellow); }
 .hero-stopped .hero-indicator-dot { background: var(--text4); }
+.hero-crashed .hero-indicator-dot { background: var(--red); }
 .hero-indicator-dot.is-pending { animation: pulse 1.2s infinite; }
 
 .hero-info { flex: 1; min-width: 0; }
@@ -171,6 +175,8 @@
 .today-summary-num.is-ok { color: var(--accent-hover); }
 .today-summary-num.is-fail { color: var(--red-text); }
 .today-summary-num.is-run { color: var(--blue-text); }
+/* ST-08：运行中计数用同一蓝 token，和并发条同色系但范围不同（今日 vs 全量）。 */
+.today-summary-running-count { color: var(--blue-text); font-weight: 600; }
 .today-summary-sep { color: var(--text4); }
 .today-summary-arrow { flex: none; color: var(--text4); }
 /* V4-3（I-01）运行中任务明细段：与计数行同条可点，任务名一行截断 */
@@ -642,6 +648,35 @@
   background: var(--green-bg);
   color: var(--accent-hover);
 }
+
+/* LV-02：查看器工具行的导出反馈（成功带文件名 / 失败带原因），沿用历史页 notice 的绿/红语义。 */
+.log-export-note {
+  align-self: center;
+  max-width: 480px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--red-text);
+  font-size: 11px;
+}
+.log-export-note.is-ok { color: var(--accent-hover); }
+
+/* ST-11：连接信息卡里的工作台入口降级为次级文字链接（与 hero 主按钮不同名/不同形态）。 */
+.workbench-secondary-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent-hover);
+  font-size: var(--fs-xs);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.workbench-secondary-link:disabled { color: var(--text4); cursor: not-allowed; text-decoration: none; }
+.workbench-secondary-link .icon { width: 12px; height: 12px; }
 
 .log-fs-body { flex: 1; display: flex; min-height: 0; overflow: hidden; }
 .log-fs-content { flex: 1; border-radius: 0; padding: 12px 16px; border: none; }
@@ -2401,7 +2436,12 @@ html[lang='en'] .confirm-key { width: 148px; }
      log-header 的发丝线分隔。 */
   border: none;
   border-radius: 0;
+  /* ST-10：预览区必须能收缩到容器宽，否则 2800 字符单行会把整屏撑出横向滚动。 */
+  min-width: 0;
 }
+/* ST-10：预览默认折行（与全屏查看器 LV-03 的 .log-viewer.wrap 同口径）；
+   2800 字符行不再令 scrollWidth 远大于 clientWidth。 */
+.log-preview-wrap .log-viewer.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .log-preview-fade {
   position: absolute;
   top: 0;

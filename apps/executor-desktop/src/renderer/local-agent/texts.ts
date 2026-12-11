@@ -5,7 +5,7 @@
  * 新增的四组文案（能力解锁 / 文件上下文 / 工具结构化 / 审批粒度）。
  * 缺键时回退键名，与 i18n.createCfgTexts 的口径一致。
  */
-import { resolveRendererLocale } from '../i18n';
+import { resolveRendererLocale, type RendererLocale } from '../i18n';
 
 type TextEntry = string | ((...args: (string | number | boolean)[]) => string);
 
@@ -213,6 +213,11 @@ export const ZH = {
   'localWb4.setup.itemDone': '已完成',
   'localWb4.setup.itemTodo': '待完成',
   'localWb4.setup.permissionAutoEnabled': '已为本次任务启用沙箱执行（可在配置中调整）',
+  // CF-10：关于页 IA 重组文案（不进 i18n.ts 棘轮；zh/en 成对，EN 同键同序）。
+  'cfgx.ia.groupCore': '界面与通知',
+  'cfgx.ia.groupAdvanced': '启动与日志',
+  'cfgx.ia.maintenance': '诊断与维护',
+  'cfgx.ia.maintenanceHint': '检查更新、备份或恢复配置、导出诊断报告（报障时附上）。',
 } as const satisfies Record<string, TextEntry>;
 
 export const EN = {
@@ -415,6 +420,11 @@ export const EN = {
   'localWb4.setup.itemDone': 'Done',
   'localWb4.setup.itemTodo': 'Pending',
   'localWb4.setup.permissionAutoEnabled': 'Sandbox execution was enabled for this task (change it in settings)',
+  // CF-10：关于页 IA 重组文案（zh/en 成对，与 ZH 同键同序）。
+  'cfgx.ia.groupCore': 'Interface & notifications',
+  'cfgx.ia.groupAdvanced': 'Startup & logging',
+  'cfgx.ia.maintenance': 'Diagnostics & maintenance',
+  'cfgx.ia.maintenanceHint': 'Check for updates, back up or restore configuration, and export a diagnostic report to attach to a bug report.',
 } as const satisfies Record<keyof typeof ZH, TextEntry>;
 
 export type LtKey = keyof typeof ZH;
@@ -422,6 +432,15 @@ export type LtKey = keyof typeof ZH;
 /** 与 createCfgTexts 同口径：SSR/selftest 无 navigator 时按 zh。键集由 LtKey 收口。 */
 export function lt(key: LtKey, ...args: (string | number | boolean)[]): string {
   const locale = typeof navigator === 'undefined' ? 'zh' : resolveRendererLocale(() => navigator.language);
+  return ltForLocale(locale, key, ...args);
+}
+
+/**
+ * CF-10：显式 locale 版 lt。配置页的语言来自用户「界面语言」设置（不是
+ * navigator.language），所以必须把 createCfgTexts 用的同一个 locale 传进来，
+ * 否则英文界面下新分组标题会退回中文。
+ */
+export function ltForLocale(locale: RendererLocale, key: LtKey, ...args: (string | number | boolean)[]): string {
   const entry: TextEntry | undefined = (locale === 'en' ? EN : ZH)[key];
   if (entry == null) return key;
   return typeof entry === 'function' ? String(entry(...args)) : entry;

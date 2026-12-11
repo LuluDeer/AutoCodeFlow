@@ -172,4 +172,14 @@ eq(sortAriaOf('name', 'app'), 'ascending', 'name 排序映射 aria-sort');
 eq(sortAriaOf('recent', 'deployed'), 'descending', 'recent 排序映射 aria-sort');
 eq(sortAriaOf('recent', 'app'), 'none', '非当前排序列为 none');
 
+// AP-02：本机台账口径说明（一次只处理一个应用）必须中英成对、落在工具区之后的首屏。
+{
+  const src = readFileSync(resolve(here, '..', 'AppsPage.tsx'), 'utf8');
+  const noteIdx = src.indexOf('data-testid="apps-one-app-at-a-time"');
+  eq(noteIdx > -1, true, 'AP-02 说明需有稳定探针锚点');
+  eq(src.includes('一次只处理一个应用'), true, 'AP-02 中文说明存在');
+  eq(src.includes('One app at a time'), true, 'AP-02 英文说明成对');
+  eq(noteIdx > src.indexOf('className="apps-controls"'), true, 'AP-02 说明紧随工具区（首屏可见）');
+}
+
 console.log('apps-helpers selftest passed');

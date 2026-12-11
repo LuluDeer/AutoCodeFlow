@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import UpdateBanner from '../components/UpdateBanner';
 import Icon from '../components/Icon';
-import LogViewer from '../components/LogViewer';
+import LogViewer, { viewerLogExportFilename } from '../components/LogViewer';
 import LogLineList from '../components/LogLineList';
 import ConfirmBar from '../components/ConfirmBar';
 import { agentActivityLabel, agentOutcomeLabel, type AgentStatusSnapshot } from '../../main/agent-status-view';
@@ -13,7 +13,7 @@ import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../
 // PLAN-EXECUTOR-DESKTOP-UX 2.1：并发饱和度是纯算术（除零/NaN/超额/阈值配色
 // 都只在一处），抽到 concurrency-gauge.ts 由 test:renderer 真执行断言。
 import { concurrencyGauge } from '../concurrency-gauge';
-import RunningTaskChip from './status/RunningTaskChip';
+import TodaySummaryBar from './status/TodaySummaryBar';
 import WorkbenchOpenButton from './status/WorkbenchOpenButton';
 import { makeStatusLabels, statusHeroCopy } from './status/status-hero-copy';
 import {
@@ -22,30 +22,28 @@ import {
   formatCopyLiveText,
   formatFailureTime,
   formatFailureTitle,
-  formatRunningDuration,
-  formatRunningMs,
   normalizeConnectionCenter,
   resolveStatusView,
   statusConfigNumber, statusConfigText,
   stopActionGate,
+  summarizeToday,
   useStatusCtrlF,
   type ConnectionCenterView,
+  type TodaySummaryRecord,
 } from './status/status-helpers';
 import { useNowTicker } from '../time-tick';
 const locale = resolveRendererLocale(() => navigator.language);
 const t = createCfgTexts(locale);
+// R16 ST-07 / ST-10：i18n.ts 本轮由 C3 独占，这两条新增文案只在本地做双语
+// （先例：LogViewer.AUTO_WRAP_HINT），不改共享表、不新增 key。
+const REFRESH_STATUS_LABEL = locale === 'zh' ? '刷新状态' : 'Refresh status';
+const PREVIEW_WRAP_HINT = locale === 'zh'
+  ? '超长行已自动折行，完整内容请打开日志查看器'
+  : 'Long lines are wrapped here; open the log viewer for full text';
 
-// B-02：今日概览条的数据源（history:get）。本页只读少量字段，
-// 不需要 HistoryPage 的完整 ExecRecord 形状——保持最小依赖，避免跨页耦合。
-// V4-3（I-01）：补充 taskName/executionId/errorMessage——「运行中任务」可见化
-// 与右栏「最近失败」卡的数据面（均来自同一份 records，无新 IPC）。
-interface TodaySummaryRecord {
-  startTime?: number;
-  status?: 'running' | 'success' | 'failed';
-  taskName?: string;
-  executionId?: string;
-  errorMessage?: string;
-}
+// B-02：今日概览条的数据源与字段形状见 status-helpers.TodaySummaryRecord。
+// 本页只读少量字段，不依赖 HistoryPage 的完整 ExecRecord 形状——保持最小耦合，
+// 且纯汇总函数可脱离 React 被 test:renderer 真执行断言（R16 ST-08）。
 
 // D-01：托盘常驻一次性提示的「已读」标记。读写失败（隐私模式等）降级为
 // 不显示/仅本会话隐藏——教育条缺位好过每次启动都打扰。
@@ -331,55 +329,10 @@ function LogFilesPanel() {
 //   · 「最近失败」取今天最近一条 failed 记录的 startTime，拼成本地 HH:mm；
 //   · 读取失败 → 返回 null（整条概览不渲染，不谎报「今日暂无」——那是成功读到
 //     但 0 条记录时的空态文案）。
-interface TodaySummary {
-  total: number;
-  success: number;
-  failed: number;
-  running: number;
-  lastFailedClock: string | null;
-  /** V4-3（I-01）：运行中任务明细（全量不限今日——running 可能来自昨天）。
-      startTime 缺失时只显任务名不带时长。 */
-  runningTasks: Array<{ id: string; name: string; since: number | null }>;
-}
-
-function summarizeToday(records: TodaySummaryRecord[]): TodaySummary | null {
-  const since = new Date();
-  since.setHours(0, 0, 0, 0);
-  const sinceTs = since.getTime();
-  const summary: TodaySummary = {
-    total: 0, success: 0, failed: 0, running: 0, lastFailedClock: null, runningTasks: [],
-  };
-  let lastFailedAt = 0;
-  for (const record of records) {
-    // R7 类型门禁：startTime 先归一成一个**单一表达式**再判（`number | null`）。
-    // 旧写法 `const started = typeof record?.startTime === 'number' && …` 把布尔
-    // 结果存成别名，作用在 `record?.startTime` / `record.startTime` 两个不同引用
-    // 上——TS 不认为它收窄了任何一个，于是后面 3 处 `record.startTime` 报
-    // TS18048/TS2322。别名 → 归一值之后窄化就成立（`startTime === null` 收窄到
-    // number），实现语义不变：缺字段 / 非有限数一律当「无时间」，不当 0 用。
-    const startTime = typeof record.startTime === 'number' && Number.isFinite(record.startTime) ? record.startTime : null;
-    if (record.status === 'running') {
-      // running 明细按全量收集（不限今天）；缺 id 的异常记录用下标兜底键。
-      summary.runningTasks.push({
-        id: record.executionId || `idx-${summary.runningTasks.length}`,
-        name: record.taskName || t('status.unnamedTask'),
-        since: startTime,
-      });
-    }
-    if (startTime === null) continue;
-    if (startTime < sinceTs) continue;
-    if (record.status !== 'success' && record.status !== 'failed' && record.status !== 'running') continue;
-    summary.total += 1;
-    summary[record.status] += 1;
-    if (record.status === 'failed' && startTime >= lastFailedAt) lastFailedAt = startTime;
-  }
-  if (lastFailedAt > 0) {
-    const d = new Date(lastFailedAt);
-    const p = (n: number) => String(n).padStart(2, '0');
-    summary.lastFailedClock = `${p(d.getHours())}:${p(d.getMinutes())}`;
-  }
-  return summary;
-}
+// 计算口径已外提为纯函数 status-helpers.summarizeToday（R16 ST-08 真执行断言）：
+//   · startTime 落在今天 0 点后且 status ∈ success/failed/running → 计入「今日 N 次」；
+//   · running 但缺 startTime 也计入（ST-08：运行中任务不得被整条隐藏）；
+//   · 「最近失败」取今天最近一条 failed 的 startTime；读取失败 → 概览整条不渲染。
 
 // ── 主状态页 ──────────────────────────────────────────
 export default function StatusWindow({ active }: { active: boolean }) {
@@ -413,7 +366,7 @@ export default function StatusWindow({ active }: { active: boolean }) {
   // T2：面板可见且存在 running 行时每秒推进，活动条时长不再冻结到 60s 刷新。
   const nowMs = useNowTicker(active, allRecords);
   const todaySummary = useMemo(
-    () => (allRecords === null ? null : summarizeToday(allRecords)),
+    () => (allRecords === null ? null : summarizeToday(allRecords, t('status.unnamedTask'))),
     [allRecords],
   );
   // C-01：运行中任务计数（全量 records，不限今天——running 记录可能来自昨天）。
@@ -875,6 +828,11 @@ export default function StatusWindow({ active }: { active: boolean }) {
   const statusLabel = heroCopy.label || (STATUS_LABEL[status] ?? status);
   const statusDescription = heroCopy.desc;
   const heroError = statusReadError ?? actionError;
+  // ST-07：离线 / 注册失败 / 心跳断连给显式「刷新状态」（3s/10s 自动重读之外的人控入口）。
+  // readError 已有「重试」钮，不重复放第二个。
+  const showHeroRefresh = statusView.hero === 'offlineUnknown'
+    || statusView.hero === 'offlineRunning'
+    || statusView.hero === 'degradedOnline';
 
   return (
     <>
@@ -891,6 +849,8 @@ export default function StatusWindow({ active }: { active: boolean }) {
           bufferNote={statusView.logTruncated ? t('history.overlay.truncatedNote', logs.length, logTotal) : undefined}
           arriveAnimation
           onOpenFile={openTodayLogFile}
+          // LV-02：无 executionId 可用，走查看器内置的本地文本导出（当前显示行）。
+          exportFilename={viewerLogExportFilename('executor-status')}
           extraTools={(
             /* X-06：「清空显示」从页面工具行迁入查看器（本就是查看器级能力，
                 页面级三钮竞争消失；点击即清但作用域只限当前窗口显示） */
@@ -934,6 +894,18 @@ export default function StatusWindow({ active }: { active: boolean }) {
             {heroError && <div className="hero-error" role="alert">{heroError}</div>}
           </div>
           <div className="hero-controls">
+            {showHeroRefresh && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-role="refresh-status"
+                onClick={() => void loadStatus()}
+                disabled={acting}
+                title={REFRESH_STATUS_LABEL}
+              >
+                <Icon name="refresh" /> {REFRESH_STATUS_LABEL}
+              </button>
+            )}
             <WorkbenchOpenButton />
             {statusView.hero === 'offlineRunning' && (
               <button className="btn btn-primary" onClick={() => requestTabSwitch('config')}>
@@ -944,7 +916,7 @@ export default function StatusWindow({ active }: { active: boolean }) {
               <button className="btn btn-success" disabled>
                 <Icon name="refresh" className="icon-spin" /> {t('status.reading')}
               </button>
-            ) : statusView.control === 'retry' || statusView.control === 'refresh' ? (
+            ) : statusView.control === 'retry' || (statusView.control === 'refresh' && !showHeroRefresh) ? (
               <button className="btn btn-sm" onClick={() => void loadStatus()} disabled={acting} title={t('status.heroAria')}>
                 <Icon name="refresh" /> {statusView.control === 'retry' ? t('ui.retry') : t('ui.refresh')}
               </button>
@@ -985,88 +957,14 @@ export default function StatusWindow({ active }: { active: boolean }) {
           />
         )}
 
-        {/* B-02：今日概览条——「今日 N 次执行 · 成功 a · 失败 b · 运行中 c · 最近失败 HH:mm」。
-            V4-3（I-01）：右侧新增「运行中任务」明细段（最多 2 个 + 溢出计数）——
-            监控工具的核心对象第一次在状态页可见；数据源与计数同源（无新 IPC）。
-            语义用 <button>（整条可点进历史页），数字 tabular-nums 并按语义着色。
-            读取失败（todaySummary === null）时整条不渲染，不谎报；成功读到但 0 条
-            才显示「今日暂无执行记录」空态。 */}
+        {/* B-02 / ST-08：今日概览条渲染外提到 status/TodaySummaryBar（体量守卫）。 */}
         {todaySummary && (
-          <button
-            type="button"
-            className="today-summary"
-            onClick={() => requestTabSwitch('history')}
-            title={t('status.viewHistory')}
-          >
-            <span className="today-summary-main">
-            {todaySummary.total === 0 ? (
-              <span>{t('status.todayNone')}</span>
-            ) : (
-              <>
-                <span>{t('status.todayPrefix')} <b className="today-summary-num">{todaySummary.total}</b> {t('status.todayExecSuffix')}</span>
-                <span className="today-summary-sep" aria-hidden="true">·</span>
-                <span>{t('status.todayOk')} <b className="today-summary-num is-ok">{todaySummary.success}</b></span>
-                <span className="today-summary-sep" aria-hidden="true">·</span>
-                <span>{t('status.todayFail')} <b className="today-summary-num is-fail">{todaySummary.failed}</b></span>
-                {/* 「运行中 N」原本按"今日"口径计数，而右侧并发条按全量（现在）
-                    计数——同一行里出现「运行中 0 / 并发 1/10」的自相矛盾。
-                    运行中状态本就有两处更准确的表达（并发条 + 任务明细），
-                    这里去掉重复且口径混乱的那一段。 */}
-                {/* 去掉「今日运行中」后，失败计数与并发条之间必须保留分隔，
-                    否则「失败 0 并发 0/10」会被读成同一段。 */}
-                <span className="today-summary-sep" aria-hidden="true">·</span>
-                {/* 2.1：并发饱和度（running/max + 零依赖进度条）。数字就在
-                    这一行里，不再新开卡片——计划原文是"在既有「今日汇总」块上补"。
-                    <progress> 是原生元素（自带 role=progressbar），零组件库；
-                    max 未知时退化成「N/—」文本，不画一条 0% 的假条。 */}
-                <span
-                  className={`today-summary-gauge is-${gauge.state}`}
-                  title={gauge.known
-                    ? t('status.concurrencyAria', gauge.running, gauge.max, gauge.percent)
-                    : t('status.concurrencyAriaUnknown', gauge.running)}
-                >
-                  <span className="today-summary-gauge-label">{t('status.concurrency')}</span>
-                  <b className="today-summary-gauge-num">
-                    {gauge.known
-                      ? t('status.concurrencyValue', gauge.running, gauge.max)
-                      : t('status.concurrencyUnknown', gauge.running)}
-                  </b>
-                  {gauge.known && (
-                    <progress
-                      className="today-summary-gauge-bar"
-                      value={gauge.percent}
-                      max={100}
-                      aria-label={t('status.concurrencyAria', gauge.running, gauge.max, gauge.percent)}
-                    />
-                  )}
-                  {gauge.known && (gauge.state === 'full' || gauge.state === 'over') && (
-                    <span className="today-summary-gauge-tag">
-                      {gauge.state === 'over' ? t('status.concurrencyOver') : t('status.concurrencyFull')}
-                    </span>
-                  )}
-                </span>
-                {todaySummary.lastFailedClock && (
-                  <>
-                    <span className="today-summary-sep" aria-hidden="true">·</span>
-                    <span>{t('status.todayLastFail', todaySummary.lastFailedClock)}</span>
-                  </>
-                )}
-                {todaySummary.runningTasks.length > 0 && (
-                  <span className="today-summary-running">
-                    <Icon name="play" className="today-summary-runicon" />
-                    {todaySummary.runningTasks.slice(0, 2).map((task) => (
-                      <RunningTaskChip key={task.id} name={task.name} duration={formatRunningDuration(task.since, formatRunningMs, (d) => t('status.runningFor', d), nowMs)} />
-                    ))}
-                    {todaySummary.runningTasks.length > 2 && (
-                      <span className="today-summary-task">+{todaySummary.runningTasks.length - 2}</span>
-                    )}
-                  </span>
-                )}
-              </>
-            )}
-            </span>
-            <Icon name="chevron-right" className="today-summary-arrow icon-xs" />
-          </button>
+          <TodaySummaryBar
+            summary={todaySummary}
+            gauge={gauge}
+            nowMs={nowMs}
+            onOpen={() => requestTabSwitch('history')}
+          />
         )}
 
         {/* 主体双栏：左日志工作区（吃满剩余高度），右连接/Agent 信息栏 */}
@@ -1094,9 +992,9 @@ export default function StatusWindow({ active }: { active: boolean }) {
               </div>
             </div>
             {/* 包裹层承载 C-06 的顶部渐隐遮罩与「查看更早」胶囊（定位锚点） */}
-            <div className="log-preview-wrap">
+            <div className="log-preview-wrap" title={PREVIEW_WRAP_HINT}>
               <div
-                className="log-viewer"
+                className="log-viewer wrap"
                 ref={logRef}
                 tabIndex={0}
                 onScroll={handleScroll}
@@ -1321,7 +1219,9 @@ export default function StatusWindow({ active }: { active: boolean }) {
                 <span className="overview-label"><Icon name="link" className="overview-label-icon" />{t('status.publicLabel')}</span>
                 <CopyValue value={addr || t('ui.publicAuto', port)} />
               </div>
-              <WorkbenchOpenButton />
+              {/* ST-11：这里降级为次级文字链接（文案取 title 键、不带 .btn），
+                  主按钮只在 hero 出现一次；两条通路都可达。 */}
+              <WorkbenchOpenButton secondary />
             </section>
             {/* R2 滚动提示：内容超出时底缘渐隐 + 向下箭头，滚到底自动消失。
                 纯 CSS（sticky + scroll timeline），无 React state、不拦截点击。 */}

@@ -4,9 +4,6 @@ import PageHeader from '../components/PageHeader';
 import ConfirmBar from '../components/ConfirmBar';
 // UI V5：设置工作台的行结构（左标签 / 右控件 / 下方 hint）。
 import SettingRow from '../components/SettingRow';
-// PLAN-EXECUTOR-DESKTOP-UX 5.1：健康检查面板（纯展示层，判定逻辑在
-// main/health-panel.ts 的纯函数里，行为由 health-panel.selftest.ts 钉住）。
-import HealthPanelCard from '../components/HealthPanelCard';
 import {
   DOWNLOAD_TIMEOUT_MS,
   EXECUTOR_PORT,
@@ -29,7 +26,9 @@ import {
 // i18n-DESK-01：「界面语言」下拉的合法取值与默认值——与主进程
 // config-sanitize.ts 的 ENUM_FIELDS / config-store defaults 同源同一份常量，
 // 避免三处各写一遍 zh/en/auto 清单而漂移。
-import { UI_LANGUAGE_DEFAULT, UI_LANGUAGE_VALUES } from '../../main/ui-language';
+// CF-10：界面语言下拉的受控值判定外提到 pages/config/about-view.ts，
+// 与外提后的 AboutSection 共用同一份合法值口径（主进程消毒层同源）。
+import { uiLanguageValue } from './config/about-view';
 // Agent 最近结果（lastOutcome）是英文枚举（delivered / deliver_failed / …），
 // 与状态页共用 main/agent-status-view 的查表映射——已知值出双语标签、表外
 // 未知值原样透出。不在设置页再写一份裸枚举直出。
@@ -65,6 +64,9 @@ import ConfigSearchBox from './config/ConfigSearchBox';
 // Round10：本地模型配置分区（离线闭环的最后一环）——UI 与深链接收各自独立成文件，
 // 本页只留 import + 挂载，守住 size-caps 棘轮预算。
 import LocalModelSection from './config/LocalModelSection';
+// CF-10：关于页 IA 切片（两个带标题分组 + 默认折叠的诊断与维护）外提，
+// 字段/保存/搜索/深链口径不变，主函数只留一次挂载。
+import AboutSection from './config/AboutSection';
 import ConfigFooter from './config/ConfigFooter';
 import { useLocalModelDeepLink, useConnectionDeepLink, useConfigSectionDeepLink } from './config/use-local-model-deeplink';
 import { useConfigIo } from './config/use-config-io';
@@ -220,17 +222,6 @@ const AGENT_VALUE_LABEL_KEYS: Record<string, string> = {
   'deploy-only': 'cfg.agent.taskDeployOnly',
   'isolated-runner': 'cfg.agent.taskIsolated',
 };
-
-/**
- * i18n-DESK-01：界面语言下拉的受控值——非法/缺失（手改配置文件、旧版残值）
- * 一律显示默认值「中文」，与主进程消毒层（ENUM_FIELDS fallback: 'zh'）同口径：
- * select 的 value 必须是它自己某个 option 的 value，否则浏览器会静默显示第一项，
- * 于是"盘上的值和界面显示的值不是一回事"。
- */
-function uiLanguageValue(raw: unknown): string {
-  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  return (UI_LANGUAGE_VALUES as readonly string[]).includes(v) ? v : UI_LANGUAGE_DEFAULT;
-}
 
 // ── V4-4（X-02）：配置改动清单 ──────────────────────────────────────
 // 字段 → i18n label 键（改动清单里显示人话字段名，不露内部键名）。
@@ -1508,258 +1499,32 @@ export default function ConfigPage() {
 
           {active === 'localModel' && <LocalModelSection t={t} onProvidersChanged={loadConfig} fromWorkbench={localModelFromWorkbench} />}
 
-          {/* B-03：原「基本设置」更名「关于与更新」——executorName/maxConcurrentTasks
-              已迁入「连接与身份」，此处收拢低频运维项：日志、自启/通知三开关、
-              版本更新（DSK-05 手动检查）；autoLaunch 走独立 IPC 即时生效不经保存。 */}
+          {/* CF-10：关于页 IA 切片——8 个字段与三张运维卡的行为不变，
+              分组重排 + 诊断与维护默认折叠把页高压回 ≤1200（见 AboutSection.tsx）。 */}
           {active === 'about' && (
-            <div className="cfg-section">
-              <PageHeader
-                icon={<Icon name="gear" />}
-                title={t('cfg.about.title')}
-                meta={t('cfg.about.subtitle')}
-              />
-
-              <div className="cfg-main">
-              <div className="cfgx-panel">
-                {/* LG-14：按**生效方式**拆成两组，组标题即说明——此前「开机自动启动
-                    桌面端 [即时生效]」夹在两个需保存的开关之间，唯一区分是一个
-                    11px 灰色标签；「外观主题」同为即时生效却没有标签。
-                    两组各自的行内顺序不变，只调整了行所属的组。 */}
-                <div className="cfgx-group" data-testid="cfg-about-group-needs-save">
-                  <div className="cfgx-group-title">{t('cfg.gen.groupNeedsSave')}</div>
-                  {/* i18n-DESK-01：界面语言（可切换，默认跟随系统）。它是全应用级
-                      偏好，与日志级别同属低频设置项。三个选项 = config 键
-                      uiLanguage 的三个合法取值。 */}
-                  <SettingRow
-                    label={t('cfg.gen.uiLanguageLabel')}
-                    field="uiLanguage"
-                    hint={t('cfg.gen.uiLanguageHint')}
-                  >
-                    <select aria-label={t('cfg.gen.uiLanguageLabel')} className="input"
-                      value={uiLanguageValue(form.uiLanguage)}
-                      onChange={(e) => set('uiLanguage', e.target.value)}>
-                      <option value="zh">{t('cfg.gen.uiLanguageZh')}</option>
-                      <option value="en">{t('cfg.gen.uiLanguageEn')}</option>
-                      <option value="auto">{t('cfg.gen.uiLanguageAuto')}</option>
-                    </select>
-                  </SettingRow>
-
-                  <SettingRow
-                    label={t('cfg.gen.logLevelLabel')}
-                    field="logLevel"
-                    hint={t('cfg.gen.logHint')}
-                  >
-                    {/* P3-1：logLevel 此前是没有任何消费者的死字段（向导硬编码 info、
-                        设置页无入口、executor-node logger 也不读 LOG_LEVEL）。现已
-                        两端打通：桌面文件日志 + 子进程 winston 均按此级别输出。 */}
-                    <select aria-label={t('cfg.gen.logLevelLabel')} className="input"
-                      value={['debug', 'info', 'error'].includes(String(form.logLevel))
-                        ? String(form.logLevel) : 'info'}
-                      onChange={(e) => set('logLevel', e.target.value)}>
-                      <option value="debug">{t('cfg.gen.logDebug')}</option>
-                      <option value="info">{t('cfg.gen.logInfo')}</option>
-                      <option value="error">{t('cfg.gen.logError')}</option>
-                    </select>
-                  </SettingRow>
-
-                  <SettingRow
-                    label={t('cfg.gen.autoRunTitle')}
-                    field="autoStartExecutor"
-                    hint={t('cfg.gen.autoRunDesc')}
-                  >
-                    <Toggle id="autoStart" label={t('cfg.gen.autoRunTitle')} checked={Boolean(form.autoStartExecutor)}
-                      onChange={(v) => set('autoStartExecutor', v)} />
-                  </SettingRow>
-
-                  <SettingRow
-                    label={t('cfg.gen.notifyTitle')}
-                    field="notifyEnabled"
-                    hint={t('cfg.gen.notifyDesc')}
-                  >
-                    <Toggle id="notifyEnabled" label={t('cfg.gen.notifyTitle')} checked={form.notifyEnabled !== false}
-                      onChange={(v) => set('notifyEnabled', v)} />
-                  </SettingRow>
-
-                  {/* ③ 静默时段：开关默认关；起止双时间选择器，跨夜区间由规则层判定。 */}
-                  <SettingRow
-                    label={t('cfg.gen.quietHoursTitle')}
-                    field="notifyQuietHoursEnabled"
-                    hint={t('cfg.gen.quietHoursDesc')}
-                  >
-                    <Toggle id="notifyQuietHoursEnabled" label={t('cfg.gen.quietHoursTitle')}
-                      checked={form.notifyQuietHoursEnabled === true}
-                      onChange={(v) => set('notifyQuietHoursEnabled', v)} />
-                  </SettingRow>
-                  {/* LG-15：时间行的标签与上方开关区分（此前两行都叫「静默时段」），
-                      两个时间框各带**可见**的「开始 / 结束」小标签（此前只有
-                      aria-label）。cfgx-time-label 用 id 关联，点击标签聚焦对应输入框。 */}
-                  <SettingRow label={t('cfg.gen.quietHoursRange')} field="notifyQuietStart">
-                    <div className="cfg-time-row">
-                      <div className="cfg-time-field">
-                        <label className="cfgx-time-label" htmlFor="notifyQuietStart">{t('cfg.gen.quietStart')}</label>
-                        <input
-                          id="notifyQuietStart"
-                          type="time"
-                          aria-label={t('cfg.gen.quietStart')}
-                          className="input"
-                          disabled={form.notifyQuietHoursEnabled !== true}
-                          value={String(form.notifyQuietStart ?? '22:00')}
-                          onChange={(e) => set('notifyQuietStart', e.target.value)}
-                        />
-                      </div>
-                      <div className="cfg-time-field">
-                        <label className="cfgx-time-label" htmlFor="notifyQuietEnd">{t('cfg.gen.quietEnd')}</label>
-                        <input
-                          id="notifyQuietEnd"
-                          type="time"
-                          aria-label={t('cfg.gen.quietEnd')}
-                          className="input"
-                          disabled={form.notifyQuietHoursEnabled !== true}
-                          value={String(form.notifyQuietEnd ?? '08:00')}
-                          onChange={(e) => set('notifyQuietEnd', e.target.value)}
-                        />
-                      </div>
-                    </div>
-                  </SettingRow>
-                </div>
-
-                <div className="cfgx-group" data-testid="cfg-about-group-instant">
-                  <div className="cfgx-group-title">{t('cfg.gen.groupInstant')}</div>
-                  {/* ⑤ 外观主题：三态，默认跟随系统；localStorage 持久化，切换即生效（不经保存链路）。 */}
-                  <SettingRow
-                    label={<>{t('cfg.gen.themeLabel')}<span className="cfg-inline-tag">{t('cfg.gen.instantTag')}</span></>}
-                    field="themeMode"
-                    hint={t('cfg.gen.groupInstantDesc')}
-                  >
-                    <select aria-label={t('cfg.gen.themeLabel')} className="input"
-                      value={themeMode}
-                      onChange={(e) => applyThemeMode(e.target.value as ThemeMode)}>
-                      <option value="light">{t('cfg.gen.themeLight')}</option>
-                      <option value="dark">{t('cfg.gen.themeDark')}</option>
-                      <option value="system">{t('cfg.gen.themeSystem')}</option>
-                    </select>
-                  </SettingRow>
-
-                  {/* I-04：即时生效/需保存两种契约——autolaunch 独立 IPC 即时生效，
-                      界面必须标注，否则与需保存的开关无从区分 */}
-                  <SettingRow
-                    label={<>{t('cfg.gen.autoLaunchTitle')}<span className="cfg-inline-tag">{t('cfg.gen.instantTag')}</span></>}
-                    field="autoLaunch"
-                    hint={t('cfg.gen.autoLaunchDesc')}
-                  >
-                    {typeof window.electronAPI.getAutoLaunch === 'function' ? (
-                      <Toggle id="autoLaunch" label={t('cfg.gen.autoLaunchTitle')} checked={autoLaunch}
-                        onChange={(v) => void toggleAutoLaunch(v)} />
-                    ) : (
-                      <span className="unsupported-label">{t('cfg.gen.unsupported')}</span>
-                    )}
-                  </SettingRow>
-                </div>
-              </div>
-              </div>
-
-              <aside className="cfg-aside">
-                {/* DSK-05：手动检查更新（自动检查为启动后延迟 30s，仅生产包启用）。
-                    V4-3：低频运维项收进右上下文栏（宽屏）/文末（窄屏）。 */}
-                <div className="cfg-group">
-                  <div className="cfg-group-title">{t('cfg.about.groupUpdate')}</div>
-                  <div className="cfg-field">
-                    <div className="cfg-row">
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={checkUpdate}
-                        disabled={checking || typeof window.electronAPI.checkForUpdate !== 'function'}
-                      >
-                        {checking ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.gen.checking')}</> : <><Icon name="refresh" /> {t('cfg.gen.checkUpdate')}</>}
-                      </button>
-                    </div>
-                    {checkMsg && <span className="cfg-hint" role="status">{checkMsg}</span>}
-                  </div>
-                </div>
-
-                {/* 拓展包：配置备份（导出/导入）。与「检查更新」同栏收拢的低频
-                    运维项；导出走主进程 saveDialog（掩码配置，token 不落明文），
-                    导入成功后由 importConfig() 重读配置刷新整页表单。 */}
-                <div className="cfg-group">
-                  <div className="cfg-group-title">{t('cfg.about.groupBackup')}</div>
-                  <div className="cfg-field">
-                    <div className="cfg-row">
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => void exportConfig()}
-                        disabled={ioBusy !== null || !ioSupported}
-                        title={!ioSupported ? t('cfg.gen.unsupported') : undefined}
-                      >
-                        {ioBusy === 'export'
-                          ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.io.exporting')}</>
-                          : <><Icon name="download" /> {t('cfg.io.export')}</>}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => void importConfig()}
-                        disabled={ioBusy !== null || !ioSupported}
-                        title={!ioSupported ? t('cfg.gen.unsupported') : undefined}
-                      >
-                        {ioBusy === 'import'
-                          ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.io.importing')}</>
-                          : <><Icon name="upload" /> {t('cfg.io.import')}</>}
-                      </button>
-                    </div>
-                    <span className="cfg-hint">{t('cfg.about.backupHint')}</span>
-                    {ioMsg && (
-                      <div
-                        className={ioMsg.kind === 'ok' ? 'test-result ok' : 'test-result fail'}
-                        role={ioMsg.kind === 'ok' ? 'status' : 'alert'}
-                      >
-                        <Icon name={ioMsg.kind === 'ok' ? 'check' : 'warning'} className="icon-xs" /> {ioMsg.text}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* PLAN-EXECUTOR-DESKTOP-UX 5.2：诊断报告。
-                    报障的第一句话永远是「把日志发我」，但日志里没有版本、没有
-                    配置、没有工作目录状态——运维得追问四五轮才能开工。这里一次
-                    打包现场（脱敏配置 + 健康 + 目录可写性 + 剩余空间 + 最近日志），
-                    用户点一下就能给出全部信息。 */}
-                <div className="cfg-group">
-                  <div className="cfg-group-title">{t('cfg.about.groupDiagnostics')}</div>
-                  <div className="cfg-field">
-                    {/* PLAN-EXECUTOR-DESKTOP-UX 5.1：健康检查面板。纯展示层——
-                        数据来自主进程对**同一份** buildDiagnosticReport 输出的
-                        投影（runtime/health/workDir）+ 既有 python-env-status +
-                        既有 test-connection；渲染层不自行采集任何指标。
-                        放在诊断组内导出按钮之上：先看"当前怎么样"，再看"要不要打包"。 */}
-                    <HealthPanelCard apiUrl={String(savedForm.adminApiUrl || '')} />
-                    <div className="cfg-row">
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => void exportDiagnostics()}
-                        disabled={diagBusy || !diagSupported}
-                        title={!diagSupported ? t('cfg.gen.unsupported') : undefined}
-                      >
-                        {diagBusy
-                          ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.io.diagnosticExporting')}</>
-                          : <><Icon name="download" /> {t('cfg.io.diagnosticExport')}</>}
-                      </button>
-                    </div>
-                    <span className="cfg-hint">{t('cfg.about.diagnosticsHint')}</span>
-                    {diagMsg && (
-                      <div
-                        className={diagMsg.kind === 'ok' ? 'test-result ok' : 'test-result fail'}
-                        role={diagMsg.kind === 'ok' ? 'status' : 'alert'}
-                      >
-                        <Icon name={diagMsg.kind === 'ok' ? 'check' : 'warning'} className="icon-xs" /> {diagMsg.text}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </aside>
-            </div>
+            <AboutSection
+              t={t}
+              locale={locale}
+              form={form}
+              savedForm={savedForm}
+              themeMode={themeMode}
+              autoLaunch={autoLaunch}
+              set={set}
+              applyThemeMode={applyThemeMode}
+              toggleAutoLaunch={toggleAutoLaunch}
+              checking={checking}
+              checkMsg={checkMsg}
+              checkUpdate={checkUpdate}
+              ioBusy={ioBusy}
+              ioMsg={ioMsg}
+              ioSupported={ioSupported}
+              exportConfig={exportConfig}
+              importConfig={importConfig}
+              diagBusy={diagBusy}
+              diagMsg={diagMsg}
+              diagSupported={diagSupported}
+              exportDiagnostics={exportDiagnostics}
+            />
           )}
 
           </div>

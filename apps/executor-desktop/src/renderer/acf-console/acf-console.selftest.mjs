@@ -434,4 +434,91 @@ test('D3 envelope：readEnvelopeData 归一三分支', () => {
   });
 }
 
+  // ── CN-01：记住用户名——白名单字段、默认关、宽松输入拒绝、密码不落盘 ──────
+  const loadTsxModule = (file, deps = {}) => {
+    const js = ts.transpileModule(readFileSync(file, 'utf8'), {
+      fileName: file,
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2020,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+    }).outputText;
+    const mod = { exports: {} };
+    new Function('exports', 'module', 'require', js)(mod.exports, mod, (spec) => {
+      if (Object.prototype.hasOwnProperty.call(deps, spec)) return deps[spec];
+      throw new Error(`CN-01 selftest: ${file} 出现未注入依赖 ${spec}`);
+    });
+    return mod.exports;
+  };
+  const loginPanel = loadTsxModule(resolve(here, 'components', 'LoginPanel.tsx'), {
+    react: {},
+    '../../i18n': { getRendererLocale: () => 'zh' },
+    './shared': { ErrorBar: () => null, t: (key) => key },
+  });
+  const {
+    REMEMBERED_USERNAME_KEY: REMEMBER_KEY,
+    sanitizeRememberedUsername: sanitizeUser,
+    readRememberedUsername: readUser,
+    writeRememberedUsername: writeUser,
+  } = loginPanel;
+  const fakeStore = (initial = {}) => {
+    const map = new Map(Object.entries(initial));
+    return {
+      map,
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => { map.set(k, String(v)); },
+      removeItem: (k) => { map.delete(k); },
+    };
+  };
+
+  test('CN-01：白名单键固定，默认关（无存储/无桥不带入用户名）', () => {
+    check(REMEMBER_KEY === 'acfConsole.rememberedUsername', '记住用户名键必须是白名单字段');
+    check(readUser(fakeStore()) === '', '空存储不得带入用户名');
+    check(readUser(null) === '', 'localStorage 不可用不得带入用户名');
+  });
+
+  test('CN-01：非字符串 / 超长 / 控制字符拒绝带入，合法值 trim', () => {
+    for (const bad of [123, null, undefined, {}, [], '   ']) {
+      check(sanitizeUser(bad) === '', `非法值不得带入：${String(bad)}`);
+    }
+    check(sanitizeUser('a'.repeat(129)) === '', '超过 128 字符不得带入');
+    check(sanitizeUser('ok'.repeat(64)) === 'ok'.repeat(64), '128 字符边界内保留');
+    check(sanitizeUser('bad\u0001name') === '', '控制字符不得带入');
+    check(sanitizeUser('  alice  ') === 'alice', '合法值 trim 后保留');
+  });
+
+  test('CN-01：勾选写入、取消移除，密码不落盘', () => {
+    const store = fakeStore();
+    writeUser('alice', true, store);
+    check(store.getItem(REMEMBER_KEY) === 'alice', '勾选后写入用户名');
+    check([...store.map.keys()].every((k) => k === REMEMBER_KEY), '只写白名单键');
+    writeUser('p@ssw0rd', false, store);
+    check(store.getItem(REMEMBER_KEY) === null, '取消勾选移除白名单键');
+    check(![...store.map.values()].some((v) => /p@ssw0rd/.test(v)), '密码绝不落盘');
+  });
+
+  test('CN-01：存储超长值不带入；读写抛错静默降级', () => {
+    check(readUser(fakeStore({ [REMEMBER_KEY]: 'x'.repeat(200) })) === '', '超长存储值不得带入');
+    const denied = {
+      getItem() { throw new Error('denied'); },
+      setItem() { throw new Error('quota'); },
+      removeItem() { throw new Error('denied'); },
+    };
+    check(readUser(denied) === '', '读取失败不得带入');
+    let threw = false;
+    try { writeUser('alice', true, denied); } catch { threw = true; }
+    check(!threw, '写入失败应静默降级');
+  });
+
+  test('CN-01 接线：登录成功后写白名单键；退出密码始终清空，仅未勾选清用户名', () => {
+    const src = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+    const login = src.slice(src.indexOf('async function submitLogin()'), src.indexOf('async function logout()'));
+    const logout = src.slice(src.indexOf('async function logout()'), src.indexOf('async function runRowAction'));
+    check(/writeRememberedUsername\(name, rememberUsername\)/.test(login), '登录成功后才写白名单键');
+    check(/setPassword\(''\)/.test(logout), '退出必须清空密码');
+    check(/if \(!rememberUsername\) \{[\s\S]*?setUsername\(''\)/.test(logout), '未勾选退出必须清空用户名');
+  });
+
 console.log(`acf-console selftest: ${passed} cases passed`);

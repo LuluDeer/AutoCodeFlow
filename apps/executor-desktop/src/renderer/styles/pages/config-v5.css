@@ -168,6 +168,41 @@ html[lang='en'] .cfg-nav { width: 208px; }
    保持同一层级（13px / 600），避免同一页出现两档分组标题。 */
 .cfg-aside .cfg-group-title { font-size: var(--fs-base); font-weight: 600; }
 
+/* CF-10：关于页「诊断与维护」默认折叠。原生 <details> 承接原右栏三张运维卡
+   （版本更新 / 配置备份 / 诊断），收起态只留一行摘要；展开后内容逐字不变。
+   页高收益：不再常驻健康检查 8 行 + 两个卡片，1024/800 目标 ≤1200。 */
+.cfgx-maint { min-width: 0; }
+.cfgx-maint > .cfgx-maint-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-0);
+  color: var(--text2);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  list-style: none;
+}
+.cfgx-maint > .cfgx-maint-summary::-webkit-details-marker { display: none; }
+.cfgx-maint > .cfgx-maint-summary::marker { content: ''; }
+.cfgx-maint > .cfgx-maint-summary:hover { background: var(--surface-2); }
+.cfgx-maint > .cfgx-maint-summary .cfgx-maint-caret {
+  flex: none; color: var(--text3); transition: transform var(--transition-fast);
+}
+.cfgx-maint[open] > .cfgx-maint-summary .cfgx-maint-caret { transform: rotate(90deg); }
+.cfgx-maint > .cfgx-maint-summary .cfgx-maint-title { flex: none; }
+.cfgx-maint > .cfgx-maint-summary .cfgx-maint-hint {
+  color: var(--text3); font-size: var(--fs-xs); font-weight: 400; line-height: 1.5;
+}
+.cfgx-maint[open] > .cfgx-maint-summary {
+  border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+}
+.cfgx-maint > .cfgx-maint-body { padding: var(--space-3) var(--space-4) var(--space-4); }
+
 /* ==========================================================================
  * 设置行：左 180px 标签列 + 右控件列（自适应，输入控件封顶 560px）
  * ========================================================================== */

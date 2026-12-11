@@ -3,7 +3,7 @@ import Icon from '../components/Icon';
 import PageHeader from '../components/PageHeader';
 import ConfirmBar from '../components/ConfirmBar';
 import EmptyState from '../components/EmptyState';
-import LogViewer, { ViewerLine, ViewerLogLevel } from '../components/LogViewer';
+import LogViewer, { ViewerLine, ViewerLogLevel, viewerLogExportFilename } from '../components/LogViewer';
 import { requestTabSwitch } from '../tab-switch';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
@@ -46,6 +46,8 @@ import {
 import { closeAppxMenuOnEscape } from './apps/apps-menu';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
+// AP-02：产品口径=本机部署台账一次只处理一个应用；无批量入口，明确说明避免误以为漏了入口。
+const oneAppAtATime = resolveRendererLocale(() => navigator.language) === 'zh' ? '一次只处理一个应用：卸载或删除版本请逐行操作。' : 'One app at a time: uninstall or delete versions row by row.';
 
 type AppEntry = {
   appId: string;
@@ -255,6 +257,8 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
       onOpenFile={openFolder}
       onOpenFileTitle={t('apps.openDeployDir')}
       notice={folderNote ?? undefined}
+      // LV-02：应用日志无 executionId，复用查看器内置「导出当前显示行」本地文本保存。
+      exportFilename={viewerLogExportFilename(`app-${entry.appId.replace(/[^\w-]/g, '_')}`)}
       extraTools={(
         <>
           <button
@@ -983,6 +987,7 @@ export default function AppsPage() {
         </select>
       </div>
       )}
+      {apps.length > 0 && <p className="apps-notice apps-single-app-note" data-testid="apps-one-app-at-a-time" role="note">{oneAppAtATime}</p>}
 
       {error && (
         <div className="apps-error" role="alert">

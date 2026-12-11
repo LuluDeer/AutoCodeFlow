@@ -1,15 +1,62 @@
 /** AcfConsole 登录区：凭据输入、提交门禁、原位错误与登录中状态。 */
 import React from 'react';
+import { getRendererLocale } from '../../i18n';
 import { ErrorBar, t } from './shared';
+
+/** CN-01：只记住用户名的白名单键；密码永不落盘，任何键都不存密码。 */
+export const REMEMBERED_USERNAME_KEY = 'acfConsole.rememberedUsername';
+const MAX_REMEMBERED_USERNAME_LENGTH = 128;
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
+
+/** 非字符串 / 超长 / 含控制字符的值一律拒绝，绝不带入输入框。 */
+export function sanitizeRememberedUsername(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const value = raw.trim();
+  if (!value || value.length > MAX_REMEMBERED_USERNAME_LENGTH) return '';
+  if (CONTROL_CHAR.test(value)) return '';
+  return value;
+}
+
+function localStore(): Storage | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readRememberedUsername(store?: Storage | null): string {
+  try {
+    return sanitizeRememberedUsername((store ?? localStore())?.getItem(REMEMBERED_USERNAME_KEY));
+  } catch {
+    return '';
+  }
+}
+
+export function writeRememberedUsername(value: string, remember: boolean, store?: Storage | null): void {
+  try {
+    const target = store ?? localStore();
+    if (!target) return;
+    const safe = remember ? sanitizeRememberedUsername(value) : '';
+    if (safe) target.setItem(REMEMBERED_USERNAME_KEY, safe);
+    else target.removeItem(REMEMBERED_USERNAME_KEY);
+  } catch {
+    // 隐私模式 / 配额失败：静默降级为「不记住」，不影响登录本身。
+  }
+}
+
+const rememberLabel = getRendererLocale() === 'zh' ? '记住用户名' : 'Remember username';
 
 export interface LoginPanelProps {
   username: string;
   password: string;
+  rememberUsername: boolean;
   submitting: boolean;
   sessionLoading: boolean;
   error: string | null;
   onUsernameChange: (value: string) => void;
   onPasswordChange: (value: string) => void;
+  onRememberChange: (checked: boolean) => void;
   onSubmit: () => void;
   onRetry: () => void;
 }
@@ -17,11 +64,13 @@ export interface LoginPanelProps {
 export default function LoginPanel({
   username,
   password,
+  rememberUsername,
   submitting,
   sessionLoading,
   error,
   onUsernameChange,
   onPasswordChange,
+  onRememberChange,
   onSubmit,
   onRetry,
 }: LoginPanelProps): React.JSX.Element {
@@ -54,6 +103,17 @@ export default function LoginPanel({
           onChange={(e) => onPasswordChange(e.target.value)}
           disabled={submitting}
         />
+      </label>
+      <label className="acfc-field acfc-remember">
+        <input
+          type="checkbox"
+          className="acfc-remember-checkbox"
+          data-testid="acfc-remember-username"
+          checked={rememberUsername}
+          onChange={(e) => onRememberChange(e.target.checked)}
+          disabled={submitting}
+        />
+        <span>{rememberLabel}</span>
       </label>
       <ErrorBar message={error} onRetry={error ? onRetry : undefined} />
       <button

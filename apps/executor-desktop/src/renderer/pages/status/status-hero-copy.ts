@@ -21,6 +21,8 @@ export function makeStatusLabels(t: T): Record<string, string> {
     offline: t('status.label.offline'),
     pending: t('status.label.pending'),
     stopped: t('status.label.stopped'),
+    // ST-09：表外 crashed 不再以英文原词当大字；复用中台状态色 token 的中文「异常」。
+    crashed: t('status.centerState.bad'),
   };
 }
 
@@ -47,13 +49,14 @@ export function statusHeroCopy(t: T, hero: StatusHeroKind, status: string): Stat
     desc: `${t('status.label.online')}，${t('status.centerHeading')}${t('status.centerState.bad')}`,
     cls: 'offline',
   };
-  // 表外状态原样透出：大字有值、描述也有中性兜底，不留白。
+  // 表外状态原样透出（crashed 已在表内映射为中文「异常」）：大字有值、描述也有中性兜底，不留白。
   const labels = makeStatusLabels(t);
   const descs: Record<string, string> = {
     online: t('status.desc.online'),
     offline: t('status.desc.offline'),
     pending: t('status.desc.pending'),
     stopped: t('status.desc.stopped'),
+    crashed: t('status.desc.unknown'),
   };
   return {
     label: labels[status] ?? status,

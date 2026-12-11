@@ -417,3 +417,76 @@ export function resolveStatusView(input: StatusViewInput): {
     logTruncated: input.totalLines > input.loadedLines,
   };
 }
+
+/**
+ * B-02 今日概览的纯汇总口（R16 ST-08 从 StatusWindow 外提，便于真执行断言）。
+ *
+ * 口径：
+ *   · running 明细按**全量**收集（运行中任务可能从昨天延续）；
+ *   · 有时间且落在今天 00:00 之后的 success/failed/running 计入「今日 N 次执行」；
+ *   · ST-08：running 但**缺 startTime** 的记录仍算「今日进行中」——此前
+ *     `startTime === null → continue` 会把整条记录藏掉，概览谎报「今日暂无执行记录」；
+ *   · 「最近失败」只取今天最近一条 failed 的 startTime；
+ *   · 本函数不读 IPC / i18n / Date.now（now 由调用方注入），缺名任务文案也由参数注入。
+ */
+export interface TodaySummaryRecord {
+  startTime?: number;
+  status?: 'running' | 'success' | 'failed';
+  taskName?: string;
+  executionId?: string;
+  errorMessage?: string;
+}
+
+export interface TodaySummary {
+  total: number;
+  success: number;
+  failed: number;
+  running: number;
+  lastFailedClock: string | null;
+  runningTasks: Array<{ id: string; name: string; since: number | null }>;
+}
+
+export function summarizeToday(
+  records: readonly TodaySummaryRecord[],
+  unnamedTask: string,
+  now: Date = new Date(),
+): TodaySummary {
+  const since = new Date(now);
+  since.setHours(0, 0, 0, 0);
+  const sinceTs = since.getTime();
+  const summary: TodaySummary = {
+    total: 0, success: 0, failed: 0, running: 0, lastFailedClock: null, runningTasks: [],
+  };
+  let lastFailedAt = 0;
+  for (const record of records) {
+    // 单一归一化表达式再判（TS 收窄与 R7 类型门禁的既有做法）。
+    const startTime = typeof record.startTime === 'number' && Number.isFinite(record.startTime)
+      ? record.startTime : null;
+    if (record.status === 'running') {
+      summary.runningTasks.push({
+        id: record.executionId || `idx-${summary.runningTasks.length}`,
+        name: record.taskName || unnamedTask,
+        since: startTime,
+      });
+    }
+    if (startTime === null) {
+      // ST-08：无开始时间的运行中任务没有可比对的日期，按「今日进行中」计入。
+      if (record.status === 'running') {
+        summary.total += 1;
+        summary.running += 1;
+      }
+      continue;
+    }
+    if (startTime < sinceTs) continue;
+    if (record.status !== 'success' && record.status !== 'failed' && record.status !== 'running') continue;
+    summary.total += 1;
+    summary[record.status] += 1;
+    if (record.status === 'failed' && startTime >= lastFailedAt) lastFailedAt = startTime;
+  }
+  if (lastFailedAt > 0) {
+    const d = new Date(lastFailedAt);
+    const p = (n: number) => String(n).padStart(2, '0');
+    summary.lastFailedClock = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  return summary;
+}
