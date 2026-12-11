@@ -13,9 +13,11 @@ import {
   canRelaunch,
   changedPathsOf,
   conclusionCopyText,
+  deriveRunStage,
   failureCardOf,
   failureRootCauseExcerpt,
   formatClock,
+  formatRunElapsed,
   isActiveStatus,
   isConclusionStep,
   isTerminalStatus,
@@ -24,6 +26,7 @@ import {
   resumeQueueHint,
   stallHintOf,
 } from '../view-model';
+import { useNowTicker } from '../../time-tick';
 import {
   StatusChip,
   StepRow,
@@ -68,6 +71,9 @@ const reactHooks = React as unknown as {
 };
 const usePaneRef: typeof React.useRef = reactHooks.useRef ?? ((value: unknown) => ({ current: value })) as typeof React.useRef;
 const usePaneEffect: typeof React.useEffect = reactHooks.useEffect ?? (() => undefined);
+
+/** useNowTicker 只要求「存在 running 行」才走每秒时钟；这里仅借它驱动重渲染。 */
+const STAGE_TICKER_RECORDS = [{ status: 'running', startTime: 0 }];
 
 /** GAP-04：错误恢复计划里的 hint 档位 → 文案键（pane 只做映射，不做分类判断）。 */
 const ACTION_ERROR_HINT_KEY: Record<ActionErrorHint, LtKey> = {
@@ -179,6 +185,15 @@ export default function ConversationPane({
     ? pendingItems[approvalCursor % pendingItems.length]
     : null;
   const active = isActiveStatus(activeSession.status);
+  // FV-05：运行期不再只显示一句静态文案；阶段从最后一条非对话 step 派生。
+  // queued 已有独立排队提示、待审批已有主卡，故沿用旧可见性条件，避免重复。
+  const workingStage = active && activeSession.status !== 'queued' && !pendingApproval
+    ? deriveRunStage(activeSession)
+    : null;
+  const stageNow = useNowTicker(workingStage?.sinceMs !== undefined, STAGE_TICKER_RECORDS);
+  const stagedElapsed = workingStage?.sinceMs !== undefined
+    ? formatRunElapsed(Math.max(stageNow, Date.now()) - workingStage.sinceMs)
+    : '';
   const queueHint = resumeQueueHint(activeSession);
   const failureCard = failureCardOf(activeSession);
   const stall = stallHintOf(activeSession);
@@ -630,10 +645,20 @@ export default function ConversationPane({
             ) : null}
           </div>
 
-          {active && activeSession.status !== 'queued' && !pendingApproval ? (
-            <div className="wb-msg is-working" role="status" aria-live="polite">
+          {workingStage ? (
+            <div
+              className="wb-msg is-working"
+              data-testid="wb-working"
+              data-stage={workingStage.kind}
+              role="status"
+              aria-live="polite"
+              aria-atomic="false"
+            >
               <span className="wb-working-dots" aria-hidden="true"><i /><i /><i /></span>
-              <span>{lt('localWb4.conversation.working')}</span>
+              <span className="wb-working-stage">{tDiag(workingStage.labelKey)}</span>
+              {stagedElapsed ? (
+                <span className="wb-working-elapsed" aria-hidden="true"> · {stagedElapsed}</span>
+              ) : null}
             </div>
           ) : null}
 

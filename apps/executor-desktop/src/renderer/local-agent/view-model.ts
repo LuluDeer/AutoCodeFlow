@@ -272,6 +272,98 @@ function viewStageOf(steps: readonly LocalStep[]): LocalFailureStage {
   return 'run';
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// FV-05 运行期阶段：working 行只显示「阶段 · 已耗时」，阶段由最后一条非对话 step 派生。
+// 纯函数、无 React/Electron 依赖；文案键集中在 texts-diag.ts（diag.runStage.*）。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** working 行展示的稳定阶段枚举；data-stage 与 selftest 均以它为准。 */
+export type RunStageKind =
+  | 'queued' | 'waiting_approval' | 'plan' | 'read' | 'tool' | 'write' | 'trial' | 'verify' | 'file' | 'processing';
+
+export interface RunStageView {
+  kind: RunStageKind;
+  /** texts-diag.ts 的文案键，调用方用 tDiag(labelKey) 取本地化阶段名。 */
+  labelKey: string;
+  /** 当前阶段起点（updatedAt / 最后一条 step 时间，取较近者）；非法时间缺省=只显示阶段。 */
+  sinceMs?: number;
+}
+
+const RUN_STAGE_LABEL_KEY: Record<RunStageKind, string> = {
+  queued: 'diag.runStage.queued',
+  waiting_approval: 'diag.runStage.waitingApproval',
+  plan: 'diag.runStage.plan',
+  read: 'diag.runStage.read',
+  tool: 'diag.runStage.tool',
+  write: 'diag.runStage.write',
+  trial: 'diag.runStage.trial',
+  verify: 'diag.runStage.verify',
+  file: 'diag.runStage.file',
+  processing: 'diag.runStage.processing',
+};
+
+/** 只读类工具名（预检/浏览/搜索）→「正在读取工作区」；其余工具 →「正在调用工具」。 */
+const READ_TOOL_RE = /(read|list|glob|grep|search|find|preflight|\bls\b|\bcat\b)/i;
+
+function runStageOfTool(step: LocalStep): RunStageKind {
+  if (hasChange(step)) return 'write';
+  const name = `${step.toolName ?? ''} ${step.toolPart?.tool ?? ''}`.trim();
+  if (name === '') return 'tool';
+  if (/trial/i.test(name)) return 'trial';
+  return READ_TOOL_RE.test(name) ? 'read' : 'tool';
+}
+
+function runStageSinceMs(
+  session: Pick<LocalSession, 'updatedAt'>,
+  last: LocalStep | null,
+): number | undefined {
+  const times = [timeOf(session.updatedAt), last ? timeOf(last.timestamp) : 0].filter((ms) => ms > 0);
+  return times.length > 0 ? Math.max(...times) : undefined;
+}
+
+/**
+ * 从会话状态与最后一条非 user/assistant step 派生运行阶段：
+ * queued / waiting_approval 优先；plan/tool/trial/verify/file 依次映射；
+ * 无 step 或 system 等未知 kind 兜底 processing；终态/空闲返回 null（working 行不渲染）。
+ */
+export function deriveRunStage(
+  session: Pick<LocalSession, 'status' | 'steps' | 'updatedAt'> | null | undefined,
+): RunStageView | null {
+  if (!session) return null;
+  const { status } = session;
+  if (status !== 'queued' && status !== 'waiting_approval' && status !== 'running') return null;
+  const steps = Array.isArray(session.steps) ? session.steps : [];
+  let last: LocalStep | null = null;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step && step.kind !== 'user' && step.kind !== 'assistant') {
+      last = step;
+      break;
+    }
+  }
+  let kind: RunStageKind;
+  if (status === 'queued') kind = 'queued';
+  else if (status === 'waiting_approval') kind = 'waiting_approval';
+  else if (!last) kind = 'processing';
+  else if (last.kind === 'plan') kind = 'plan';
+  else if (last.kind === 'tool') kind = runStageOfTool(last);
+  else if (last.kind === 'trial') kind = 'trial';
+  else if (last.kind === 'verify') kind = 'verify';
+  else if (last.kind === 'file') kind = 'file';
+  else kind = 'processing';
+  const sinceMs = runStageSinceMs(session, last);
+  return { kind, labelKey: RUN_STAGE_LABEL_KEY[kind], ...(sinceMs !== undefined ? { sinceMs } : {}) };
+}
+
+/** 运行耗时显示：<60s 为「12s」，≥60s 为「1m 05s」；非法/负数返回空串。 */
+export function formatRunElapsed(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const total = Math.round(ms / 1000);
+  const seconds = total % 60;
+  if (total < 60) return `${seconds}s`;
+  return `${Math.floor(total / 60)}m ${String(seconds).padStart(2, '0')}s`;
+}
+
 export type FailureCta = 'config' | 'relaunch' | null;
 
 export interface FailureCardView {

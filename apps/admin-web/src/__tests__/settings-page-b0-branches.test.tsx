@@ -998,3 +998,36 @@ describe('settings/index.tsx 提交幂等（FORM-IDEM-03 反证）', () => {
     }
   });
 });
+
+/**
+ * S5 / R8：设置页 9 个 Tab 的可达性结构契约。
+ * jsdom 不跑布局，「1024 是否折叠」由浏览器取证覆盖；单测钉住：
+ * 页面专用外壳存在、admin 渲染 9 个 Tab（含末尾 TTFV/价目表）、tablist 有
+ * 可访问名称、?tab=price 深链激活末尾 Tab。
+ */
+describe('设置页：Tab 横向滚动外壳（S5 / R8）', () => {
+  it('㉕ admin 渲染 9 个 Tab，设置页专用外壳与 tablist 可访问名称存在', async () => {
+    renderSettings();
+    await screen.findAllByRole('tab');
+
+    const host = document.querySelector('.sys-settings-tabs');
+    expect(host, '缺 .sys-settings-tabs 页面专用外壳').toBeTruthy();
+    expect(screen.getAllByRole('tab')).toHaveLength(9);
+
+    const labels = screen.getAllByRole('tab').map((el) => el.textContent ?? '');
+    expect(labels.some((label) => label.includes('TTFV 授权'))).toBe(true);
+    expect(labels.some((label) => label.includes('价目表'))).toBe(true);
+
+    expect(screen.getByRole('tablist').getAttribute('aria-label')).toBe('系统设置');
+    expect((host as HTMLElement).className).toContain('is-at-start');
+  });
+
+  it('㉖ ?tab=price 深链激活末尾「价目表」Tab（key 不变）', async () => {
+    renderSettings(['/settings?tab=price']);
+    const priceTab = await screen.findByRole('tab', { name: '价目表' });
+    expect(priceTab.getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search').textContent).toContain('tab=price');
+    });
+  });
+});

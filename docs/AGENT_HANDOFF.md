@@ -13,6 +13,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 372 轮 · 运行阶段进度与中台三项结构性修复）
+
+- **范围**。桌面客户端 1 个切片（FV-05 运行阶段进度）+ 中台 `apps/admin-web` 3 个切片（S3 五类核心列表 1024 响应式、S4 员工详情 IA、S5 设置页 Tab）。最高达到**浏览器/真机级**（桌面真实 Electron；中台真实 Chromium + Vite dev + API 路由夹具）。
+- **FV-05 运行期黑盒**。`view-model.deriveRunStage` / `formatRunElapsed` 按最后一条 step 与状态派生阶段（排队/等待确认/规划/读取工作区/写文件/试跑/验收/整理产物/处理），`ConversationPane` working 行显示「阶段 · 已耗时」，用 `useNowTicker` 每秒刷新，阶段 `role=status aria-live=polite`、耗时 `aria-hidden`。真机 2s stub 三采样：1.2s「正在处理 · 1s」→ 2.6s「正在读取工作区 · 0s」→ 4.0s「正在读取工作区 · 1s」（修复前三点全为「正在处理你的要求…」）。
+- **中台 S3 五类核心列表 1024**。任务/执行/应用/用户/员工五页在 1024 内部横滚全部归零（`scrollWidth/clientWidth` 762/762；修复前 940/1158/1100/1070/980 对 762），状态/关键时间/操作列首屏可见；1440 列数与列宽逐列不变（7/9/7/6/6）；新增共享 `.cx-table-scroll` 纯 CSS 滚动提示（overflow-x + scrollbar-gutter + local/scroll 边缘阴影）。36 个测试文件 308 用例全过。
+- **中台 S4 员工详情 IA**。7 段纵向卡片收敛为 4 个 Tab（概览 / 授权与权限 / 运行与使用 / 审计与记忆），7 个 panel 全部可达；页高 1440 **3731→1517px**、1024 **3864→1619px**；`?tab=` 深链刷新恢复；可见面包屑 1 条且不含裸 `emp-1001`（ID 移入详情字段并保留复制）。新增 `EmployeeGrantAuditSummary` 轻量摘要。`employee-detail` 8/8 + 相关 69/69 测试通过。
+- **中台 S5 设置页 Tab**。1024 下 ADMIN 9 个 Tab 全部留在 DOM 并可点（修复前仅 7 个可见 + 「…」折叠），Tab 条横向滚动 + 左右渐隐 + 隐藏 antd more；`?tab=` 更新与刷新恢复通过；1440 逐项与修复前一致（9/9、宽度一致）。18 个 settings 测试 204 全过。
+- **体量守卫修复（主 agent 集成）**。两处新增超限按 99/99 硬上限真实重构：`EmployeeDetailPage` 把 4 个 Tab 面板体提取到 `EmployeeDetailTabPanels.tsx`（函数体 322→<300）；`UserManagementPage` 把列 render 的两段内联纯展示提到模块级（674→≤669）。重构后 `tsc` 0、`employee-detail` 8/8、`user-management` 39/39、`check:size-caps` 通过。
+- **验收**。桌面最终重建产物 e2e（workbench-ux + cold-resume + r4-cross-tab + r3-tray-config）全部通过；`make check` **6/6**（含 admin-web typecheck/lint/test）、`test:main`/`test:renderer`、i18n **453 键**成对、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 全绿。证据与报告在 `artifacts/verification/client-ui-r8/`（被 git 忽略，不作文档链接）。
+- **下一优先级**：中台 S6 工作台空态入口统一（审计最后一条低风险候选）；S3 剩余边界（1200 宽全列恢复时的滚动提示复核）；S4 Tab 内各 panel 自身的空态/加载态复审；S5 第二阶段 IA 分组（平台配置 / 集成与计费）。客户端其余：会话详情抽屉在小窗的 Tab 化、`check.mjs` selftest 接线（开发脚本，非守卫）。
+
+---
+
 ## 本次交接（2026-12-11 第 371 轮 · 会话数据保真、首启引导收口与中台首批修复）
 
 - **范围**。桌面客户端 `apps/executor-desktop` 4 个切片（会话保真 / 首启与模型配置）+ 中台 `apps/admin-web` 首批 2 个切片（员工列表工具条 / 仪表盘趋势图）。最高达到**浏览器/真机级**（桌面真实 Electron；中台真实 Chromium + Vite dev + API 路由夹具）。

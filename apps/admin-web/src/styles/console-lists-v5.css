@@ -181,6 +181,55 @@
   }
 }
 
+/* ── 表格横向滚动提示（S3 / R8） ─────────────────────────────────────────
+   用法：给 antd Table 加 `rootClassName="cx-table-scroll"`（五类核心列表已接）。
+
+   目标：任何残留/用户勾选恢复导致的内部横滚都必须「可感知」，且不遮内容、
+   不影响点击。实现用经典 scroll-shadow 技巧（纯 CSS，无 JS 监听）：
+
+   · 两层 `background-attachment: local` 的表面色渐变随内容滚动，只在到达
+     对应边缘时盖住阴影；
+   · 两层 `background-attachment: scroll` 的 radial 阴影固定在容器两端，
+     只有内容真正溢出时才会露出来（无溢出时 local 层把两端全部盖住）；
+   · `overflow-x:auto` + `scrollbar-gutter:stable` + 细滚动条保证可拖动；
+   · 所有层都是背景，`pointer-events` 天然不挡按钮/链接点击。
+
+   1024×768 下五页已在 <1200 收掉低优先列、目标无内部横滚；本类是对
+   「用户手动恢复被收起列」「1200 附近内容区更窄」等残留场景的兜底提示。 */
+.cx-table-scroll {
+  min-width: 0;
+}
+
+.cx-table-scroll .ant-table-content {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  background-color: var(--cx-surface);
+  background-image:
+    linear-gradient(to right, var(--cx-surface) 40%, transparent),
+    linear-gradient(to left, var(--cx-surface) 40%, transparent),
+    radial-gradient(farthest-side at 0% 50%, color-mix(in srgb, var(--cx-ink) 22%, transparent), transparent),
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--cx-ink) 22%, transparent), transparent);
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 40px 100%, 40px 100%, 16px 100%, 16px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+.cx-table-scroll .ant-table-content::-webkit-scrollbar {
+  height: 8px;
+}
+
+.cx-table-scroll .ant-table-content::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cx-ink-3) 45%, transparent);
+}
+
+.cx-table-scroll .ant-table-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 /* ── 页级状态网格：把一行「待接管 5 / 卡住 5 / 积压 1」收成可扫读的格子 ── */
 
 .cx-stat-grid {

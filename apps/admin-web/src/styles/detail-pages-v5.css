@@ -88,6 +88,57 @@
   margin-top: 16px;
 }
 
+/* ── 员工详情（S4）：4 个 Tab 的纵向节奏与页头面包屑去重 ────────────────── */
+
+/**
+ * 页内 PageHeader 已渲染「数字员工 / 员工名称」语义面包屑；MainLayout 的 URL
+ * 段面包屑在本页会重复出现，并把动态段 `emp-1001` 原样暴露在顶栏。这里只在
+ * 员工详情页作用域内隐藏顶栏自动面包屑，不改全局面包屑逻辑。
+ */
+body:has(.cx-emp-detail-page) .header-breadcrumb {
+  display: none;
+}
+
+.cx-emp-detail-page .emp-detail-tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.cx-emp-detail-page .emp-detail-tab-stack > .ant-card {
+  margin: 0;
+}
+
+.cx-emp-detail-page .emp-detail-id-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-xs);
+  color: var(--cx-ink-3);
+  font-size: var(--fs-xs);
+}
+
+.cx-emp-detail-page .emp-detail-audit-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-md);
+  margin-top: var(--space-md);
+}
+
+.cx-emp-detail-page .emp-detail-audit-counts .ant-statistic {
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-lg);
+  background: var(--cx-surface);
+}
+
+@media (max-width: 819px) {
+  .cx-emp-detail-page .emp-detail-audit-counts {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ── 任务表单：锚点条 + 内容列 + 常驻提交条 ───────────────────────────── */
 
 /**

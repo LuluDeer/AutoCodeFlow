@@ -30,6 +30,8 @@ import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton
 import StateError from '../components/StateError';
 import CreateEmployeeModal, { type CreateEmployeeValues } from './employee-list/CreateEmployeeModal';
 import EmployeeGrantRequestsEntry from '../components/employee-list/EmployeeGrantRequestsEntry';
+// S3（R8）：<1200 收掉低优先列；≥1200 全列恢复。
+import { useListTableCompact } from './task-list/useListTableCompact';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 
@@ -45,6 +47,9 @@ export default function EmployeeListPage() {
   const { t } = useTranslation();
   const { backendProjectId } = useProjectFilter();
   const raceGuard = useRaceGuard();
+  // S3（R8）：1024 内容宽 762，六列 980 会内部横滚 218px。
+  // <1200 只保留名称/状态/更新时间/操作；岗位/当前版本收进紧凑模式，≥1200 全部恢复。
+  const isCompactTable = useListTableCompact();
 
   const [rows, setRows] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(false);
@@ -209,6 +214,12 @@ export default function EmployeeListPage() {
     },
   ];
 
+  // S3（R8）：紧凑模式过滤岗位/当前版本两个低优先列（700px < 762 内容宽）。
+  const compactHiddenKeys = new Set(['title', 'currentVersion']);
+  const tableColumns = isCompactTable
+    ? columns.filter((c) => !compactHiddenKeys.has(String(c.key)))
+    : columns;
+
   const showSkeleton = shouldShowPageSkeleton(loading, loadError, rows.length);
 
   return (
@@ -263,11 +274,14 @@ export default function EmployeeListPage() {
 
         <div className="cx-card-body cx-card-body--table">
           <Table
-            columns={columns}
+            rootClassName="cx-table-scroll"
+            columns={tableColumns}
             dataSource={filtered}
             rowKey="id"
             loading={loading}
-            scroll={{ x: 980 }}
+            // S3（R8）：紧凑四列（260+110+130+200=700）在 1024 内容宽内，无内部横滚；
+            // ≥1200 仍为修复前的 980（六列全宽）。
+            scroll={{ x: isCompactTable ? 700 : 980 }}
             pagination={{ showSizeChanger: true, showTotal: (n) => t('empList.total', { count: n }) }}
             locale={{
               emptyText: showSkeleton

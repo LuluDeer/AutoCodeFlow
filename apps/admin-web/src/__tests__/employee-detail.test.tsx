@@ -7,8 +7,8 @@
  *    点取消不发请求；确认文案必须提示「发布后旧版本将标记为 deprecated」。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, act } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { render, screen, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import EmployeeDetailPage from '../pages/EmployeeDetailPage';
 import { employeesApi, type EmployeeVersion } from '../api/employees';
 import { capabilitiesApi } from '../api/capabilities';
@@ -94,9 +94,15 @@ const VERSIONS = [
   versionFixture({ id: 'ver-2', version: 2, status: 'deprecated', changelog: '旧版' }),
 ];
 
-function renderDetail() {
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location-probe">{`${location.pathname}${location.search}`}</div>;
+}
+
+function renderDetail(initialEntry = '/employees/emp-1') {
   return render(
-    <MemoryRouter initialEntries={['/employees/emp-1']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <LocationProbe />
       <Routes>
         <Route path="/employees/:id" element={<EmployeeDetailPage />} />
       </Routes>
@@ -191,10 +197,63 @@ describe('归档员工的草稿版本', () => {
     vi.mocked(employeesApi.get).mockResolvedValue(archivedEmployee as never);
     renderDetail();
 
+    const grantsTab = await screen.findByRole('tab', { name: /授权与权限/ });
+    fireEvent.click(grantsTab);
+
     await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledWith('emp-1'));
     const createButton = (await screen.findByRole('button', {
       name: /新\s*建\s*授\s*权/,
     })) as HTMLButtonElement;
     expect(createButton.disabled).toBe(false);
+  });
+});
+
+/**
+ * S4：员工详情 7 段卡片收敛为 4 个 Tab，Tab 状态写 URL ?tab=。
+ * 验收口径：深链直接恢复目标 Tab；点击切换回写 URL；面包屑/标题不暴露裸 ID。
+ */
+describe('S4 Tab 深链与面包屑', () => {
+  it('?tab=grants 深链直接恢复「授权与权限」Tab', async () => {
+    renderDetail('/employees/emp-1?tab=grants');
+
+    const grantsTab = await screen.findByRole('tab', { name: /授权与权限/ });
+    await waitFor(() => expect(grantsTab.getAttribute('aria-selected')).toBe('true'));
+    expect(await screen.findByTestId('emp-tab-grants')).toBeTruthy();
+    await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledWith('emp-1'));
+    expect(screen.getByTestId('location-probe').textContent).toBe('/employees/emp-1?tab=grants');
+  });
+
+  it('点击 Tab 会把 ?tab= 写回 URL，并保留其他查询参数', async () => {
+    renderDetail('/employees/emp-1?project=proj-1');
+
+    const auditTab = await screen.findByRole('tab', { name: /审计与记忆/ });
+    fireEvent.click(auditTab);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('location-probe').textContent).toBe(
+        '/employees/emp-1?project=proj-1&tab=audit',
+      ),
+    );
+    expect(await screen.findByTestId('emp-tab-audit')).toBeTruthy();
+  });
+
+  it('非法 ?tab= 回退概览，不渲染空白内容区', async () => {
+    renderDetail('/employees/emp-1?tab=history');
+
+    const overviewTab = await screen.findByRole('tab', { name: /概览/ });
+    await waitFor(() => expect(overviewTab.getAttribute('aria-selected')).toBe('true'));
+    expect(await screen.findByTestId('emp-tab-overview')).toBeTruthy();
+  });
+
+  it('页头面包屑只出现一条，显示员工名称且不含裸 ID', async () => {
+    renderDetail();
+    await screen.findAllByText('日报员工');
+
+    const crumbs = document.querySelectorAll('.acf-page-crumb');
+    expect(crumbs).toHaveLength(1);
+    expect(crumbs[0].textContent).toContain('日报员工');
+    expect(crumbs[0].textContent).not.toContain('emp-1');
+    expect(document.querySelector('.acf-page-title')?.textContent).toBe('日报员工');
+    expect(document.querySelector('.acf-page-title')?.textContent).not.toContain('emp-1');
   });
 });

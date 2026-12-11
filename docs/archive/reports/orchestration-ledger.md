@@ -3160,3 +3160,11 @@
 - 交付：lastFailure 双向持久化 + 类型化失败 CTA（重启后仍有效）；writtenFiles 结构化落盘 + 完成页「查看产物/复制结论」+ 抽屉改动数与文件树刷新；首屏就绪清单、保存后返回工作台、provider 两行、embedding 过滤、漏译修正、权限披露；中台员工列表卡头 83→56px 同行、仪表盘单轴失败线 7.7→135.2px。
 - 验收：桌面最终产物四套 e2e **27/27 通过**；make check **6/6**（含 admin-web typecheck/lint/test）、test:main/renderer、i18n 424 键、size-caps、selftests-wired 全绿；中台 employee-list 18 tests、dashboard 103 tests 通过。最高级别：浏览器/真机级。
 - 下一优先级：FV-05 运行阶段进度、中台 S3 1024 表格响应式（影响最大）、S4 员工详情 IA、S5 设置 Tab。详见 AGENT_HANDOFF.md 顶部。
+
+### Round 372 — 2026-12-11（运行阶段进度与中台三项结构性修复）
+
+- 输入：第 371 轮遗留 FV-05 + 中台审计 S3/S4/S5。
+- 策略：桌面 1 切片 + 中台 3 切片并行（文件边界跨页互斥）；集成时两处中台新增超限（99/99 基线满）由主 agent 真实重构：员工详情 Tab 面板体外提到 EmployeeDetailTabPanels.tsx、用户管理列 render 提到模块级。
+- 交付：FV-05 阶段派生 + 已耗时（三采样点 2 种阶段）；S3 五类核心列表 1024 横滚全部 762/762（修复前 940–1158），1440 列宽逐列不变；S4 员工详情 3731→1517px、4 Tab + ?tab= 深链、单面包屑无裸 ID；S5 设置 9 Tab 在 1024 全可达（修复前 7 + more）、?tab= 保留。
+- 验收：make check 6/6、size-caps、selftests-wired、i18n 453 键、docs 全绿；中台 36 文件 308 用例（S3）、employee-detail 8/8 + 69/69、settings 204 全过；桌面 e2e 全过。最高级别：浏览器/真机级。
+- 下一优先级：中台 S6 工作台空态入口统一、S5 第二阶段 IA 分组、S4 各 panel 空态复审。详见 AGENT_HANDOFF.md 顶部。

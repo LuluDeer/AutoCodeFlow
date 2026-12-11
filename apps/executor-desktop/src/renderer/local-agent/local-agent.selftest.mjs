@@ -343,7 +343,100 @@ assert.equal(vm.isUnseenSessionId('old', new Set(['old'])), false, '已见过的
 assert.equal(vm.isUnseenSessionId('', new Set()), false, '空 id 不触发自动选中');
 assert.equal(vm.isUnseenSessionId(undefined, new Set()), false, '缺 id 不触发自动选中');
 
-console.log(`L-UI local-agent 纯函数自检: 32 组断言通过`);
+// ㉝ FV-05 运行期阶段派生：状态优先，每种 step kind 与边界都有确定阶段
+const stageSession = (status, steps = [], updatedAt = '2026-01-01T00:00:00.000Z') => ({
+  id: 'stage', title: 'stage', goal: 'stage', workspaceRoot: 'demo',
+  status, createdAt: updatedAt, updatedAt, model: 'm', steps, approvals: [],
+});
+const stageStep = (kind, extra = {}) => ({
+  seq: 1, kind, summary: kind, timestamp: '2026-01-01T00:00:05.000Z', ...extra,
+});
+const stageOf = (sessionValue) => vm.deriveRunStage(sessionValue);
+assert.equal(stageOf(null), null);
+assert.equal(stageOf(stageSession('idle')), null, 'idle 不是运行期');
+assert.equal(stageOf(stageSession('succeeded')), null, '终态不显示 working 行');
+assert.equal(stageOf(stageSession('failed')), null);
+assert.equal(stageOf(stageSession('cancelled')), null);
+assert.deepEqual(stageOf(stageSession('queued')), {
+  kind: 'queued', labelKey: 'diag.runStage.queued', sinceMs: Date.parse('2026-01-01T00:00:00.000Z'),
+});
+assert.equal(stageOf(stageSession('waiting_approval', [stageStep('tool', { toolName: 'local.trialRun' })])).kind, 'waiting_approval', '等待审批优先于最后一步 kind');
+assert.equal(stageOf(stageSession('queued', [stageStep('plan')])).kind, 'queued', '排队优先于最后一步 kind');
+assert.equal(stageOf(stageSession('running')).kind, 'processing', '无 step 兜底 processing');
+assert.equal(stageOf(stageSession('running', [stageStep('user'), stageStep('assistant')])).kind, 'processing');
+assert.equal(stageOf(stageSession('running', [stageStep('plan')])).kind, 'plan');
+assert.equal(stageOf(stageSession('running', [stageStep('trial')])).kind, 'trial');
+assert.equal(stageOf(stageSession('running', [stageStep('verify')])).kind, 'verify');
+assert.equal(stageOf(stageSession('running', [stageStep('file')])).kind, 'file');
+assert.equal(stageOf(stageSession('running', [stageStep('system')])).kind, 'processing', 'system 归兜底');
+assert.equal(stageOf(stageSession('running', [stageStep('tool', { toolName: 'local.preflight' })])).kind, 'read');
+assert.equal(stageOf(stageSession('running', [stageStep('tool', { toolName: 'local.readWorkspace' })])).kind, 'read');
+assert.equal(stageOf(stageSession('running', [stageStep('tool', { toolName: 'local.trialRun' })])).kind, 'trial');
+assert.equal(stageOf(stageSession('running', [stageStep('tool', { toolName: 'shell' })])).kind, 'tool');
+assert.equal(stageOf(stageSession('running', [stageStep('tool', {
+  toolName: 'local.preflight',
+  toolPart: { tool: 'local.preflight', status: 'ok', change: { path: 'a.ts', before: 'A', after: 'B' } },
+})])).kind, 'write', 'tool step 有 change 即写入文件');
+assert.equal(
+  stageOf(stageSession('running', [stageStep('user'), stageStep('plan'), stageStep('assistant'), stageStep('verify')])).kind,
+  'verify', '最后一条非 user/assistant step 决定阶段',
+);
+assert.equal(stageOf(stageSession('running', [stageStep('plan')])).sinceMs, Date.parse('2026-01-01T00:00:05.000Z'), 'sinceMs 取 updatedAt/step 的较近者');
+assert.equal(stageOf(stageSession('running', [], 'bad-time')).sinceMs, undefined, '坏时间只显示阶段');
+assert.equal(stageOf(stageSession('running', [stageStep('plan', { timestamp: 'bad' })], 'bad-time')).sinceMs, undefined);
+
+// ㉞ 耗时格式化：秒/分钟补零/四舍五入/非法值
+assert.equal(vm.formatRunElapsed(0), '0s');
+assert.equal(vm.formatRunElapsed(12_400), '12s');
+assert.equal(vm.formatRunElapsed(12_500), '13s');
+assert.equal(vm.formatRunElapsed(60_000), '1m 00s');
+assert.equal(vm.formatRunElapsed(65_000), '1m 05s');
+assert.equal(vm.formatRunElapsed(-1), '');
+assert.equal(vm.formatRunElapsed(Number.NaN), '');
+
+// ㉟ FV-05 阶段文案 zh/en 成对（texts-diag.ts；缺键会回退键名）
+{
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  if (!prevNav) {
+    Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true });
+  }
+  try {
+    let locale = 'zh';
+    const diagJs = ts.transpileModule(readFileSync(resolve(root, 'texts-diag.ts'), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+      fileName: 'texts-diag.ts',
+    }).outputText;
+    const diagMod = { exports: {} };
+    new Function('exports', 'module', 'require', diagJs)(diagMod.exports, diagMod, (spec) => {
+      if (spec === '../i18n') return { resolveRendererLocale: () => locale };
+      throw new Error(`texts-diag selftest 出现未注入依赖 ${spec}`);
+    });
+    const diagText = diagMod.exports.tDiag;
+    const pairs = [
+      ['diag.runStage.queued', '排队等待', 'Queued'],
+      ['diag.runStage.waitingApproval', '等待你的确认', 'Waiting for your approval'],
+      ['diag.runStage.plan', '正在规划', 'Planning'],
+      ['diag.runStage.read', '正在读取工作区', 'Reading workspace'],
+      ['diag.runStage.tool', '正在调用工具', 'Calling tool'],
+      ['diag.runStage.write', '正在写入文件', 'Writing files'],
+      ['diag.runStage.trial', '正在试跑', 'Running a trial'],
+      ['diag.runStage.verify', '正在验收', 'Verifying'],
+      ['diag.runStage.file', '正在整理产物', 'Preparing artifacts'],
+      ['diag.runStage.processing', '正在处理', 'Working'],
+    ];
+    for (const [key, zh, en] of pairs) {
+      locale = 'zh';
+      assert.equal(diagText(key), zh, `${key} 中文`);
+      locale = 'en';
+      assert.equal(diagText(key), en, `${key} 英文`);
+    }
+    locale = 'zh';
+  } finally {
+    if (!prevNav) delete globalThis.navigator;
+  }
+}
+
+console.log(`L-UI local-agent 纯函数自检: 35 组断言通过`);
 
 // 工作台 UX 行为自检（首屏 loading / 抽屉语义 / 审批跳转 / 回退 scope 弹层）：
 // 独立文件，真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。

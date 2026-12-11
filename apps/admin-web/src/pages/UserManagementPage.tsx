@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { Table,
   Button,
   Space,
@@ -55,6 +56,8 @@ import UserOffboardingModal, {
 import UserImportModal from '../components/users/UserImportModal';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
+// S3（R8）：<1200 收掉低优先列；≥1200 全列恢复。
+import { useListTableCompact } from './task-list/useListTableCompact';
 // USER-SEARCH-01：搜索防抖（列表查询跟随 debounced 值，输入框即时回显）
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
@@ -75,6 +78,15 @@ const ROLE_LABELS = (t: (k: string) => string): Record<string, string> => ({
   admin: t('users.role.admin'),
   user: t('users.role.user'),
 });
+
+/** R8 体积守卫：列 render 的两段纯展示内联体提到模块级（行为逐字不变）。 */
+function renderRoleTag(role: string, roleLabels: Record<string, string>): ReactElement {
+  return <Tag color={ROLE_COLORS[role] ?? 'default'}>{roleLabels[role] ?? role}</Tag>;
+}
+
+function renderEmailCell(text: string, quaternary: string): ReactNode {
+  return text || <span style={{ color: quaternary }}>—</span>;
+}
 
 /**
  * P1-1（对齐后端 ad5bdef4 isActive 写面）：行内启用/禁用开关（桌面状态列与
@@ -391,6 +403,9 @@ export default function UserManagementPage() {
 
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
+  // S3（R8）：1024 内容宽 762，六列 1070 会内部横滚 308px。
+  // <1200 只保留用户名/状态/创建时间/操作；邮箱/角色收进紧凑模式，≥1200 全部恢复。
+  const isCompactTable = useListTableCompact();
 
   // 桌面端：越界 page 数据到达后钳到末页（antd 分页器只视觉夹取、不触发 onChange，
   // 不主动 setPage 会停在「暂无用户 + 共 1 条」）；移动端保留「回到第一页」出口。
@@ -415,19 +430,14 @@ export default function UserManagementPage() {
         key: 'email',
         width: 250,
         ellipsis: true,
-        render: (text: string) =>
-          text || <span style={{ color: token.colorTextQuaternary }}>—</span>,
-      },
+        render: (text: string) => renderEmailCell(text, token.colorTextQuaternary),
+    },
     {
       title: t('users.col.role'),
       dataIndex: 'role',
       key: 'role',
       width: 100,
-      render: (role: string) => (
-        <Tag color={ROLE_COLORS[role] ?? 'default'}>
-          {roleLabels[role] ?? role}
-        </Tag>
-      ),
+      render: (role: string) => renderRoleTag(role, roleLabels),
     },
     {
       // P1-1：状态列补行内启用/禁用开关（对齐 TaskListPage 行内启停形态）。
@@ -506,6 +516,12 @@ export default function UserManagementPage() {
       ),
     },
   ];
+
+  // S3（R8）：紧凑模式过滤邮箱/角色两个低优先列（720px < 762 内容宽）。
+  const compactHiddenKeys = new Set(['email', 'role']);
+  const tableColumns = isCompactTable
+    ? columns.filter((c) => !compactHiddenKeys.has(String(c.key)))
+    : columns;
 
   return (
     // UI 打磨：去掉页级 padding 24——MainLayout Content 已有 20/24 内边距，
@@ -625,15 +641,17 @@ export default function UserManagementPage() {
             </div>
           ) : (
           <Table
+            rootClassName="cx-table-scroll"
             rowKey="id"
-            columns={columns}
+            columns={tableColumns}
             dataSource={users}
             // UI 打磨：loading 直传——此前恒 false，refetch 期间无任何反馈；
             // emptyText 首屏骨架保留（UI-08 语义不变）
             loading={isLoading}
             // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50。
             // R17 task-68：操作列 240→250 修掉 fixed-end 5px 缝隙，scroll.x 同步 1070。
-            scroll={{ x: 1070 }}
+            // S3（R8）：紧凑四列（160+130+180+250=720）在 1024 内容宽内，无内部横滚。
+            scroll={{ x: isCompactTable ? 720 : 1070 }}
             pagination={error ? false : {
               current: displayPage,
               pageSize,

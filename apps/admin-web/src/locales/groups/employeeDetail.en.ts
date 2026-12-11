@@ -8,7 +8,13 @@ export default {
   'empDetail.loadFail': 'Failed to load employee',
   'empDetail.archivedNotice': 'This employee is archived: scheduled triggers are disabled, and no new versions can be created or published. Existing versions remain readable.',
 
+  'empDetail.tab.overview': 'Overview',
+  'empDetail.tab.grants': 'Grants & access',
+  'empDetail.tab.usage': 'Runs & usage',
+  'empDetail.tab.audit': 'Audit & memory',
+
   'empDetail.section.info': 'Basic information',
+  'empDetail.field.id': 'Employee ID',
   'empDetail.field.name': 'Name',
   'empDetail.field.title': 'Role',
   'empDetail.field.avatar': 'Avatar URL',
@@ -36,6 +42,11 @@ export default {
   'empDetail.version.empty': 'No versions yet',
 
   'empDetail.section.grants': 'Grant management',
+  'empDetail.grants.auditSummary': 'Related evaluation audit summary',
+  'empDetail.grants.auditSummaryDesc': 'Latest {{count}} permission evaluation records ({{total}} in total).',
+  'empDetail.grants.auditSummaryLoadFail': 'Failed to load audit summary',
+  'empDetail.grants.auditSummaryLatest': 'Latest: {{time}} · {{capability}}',
+  'empDetail.grants.viewFullAudit': 'View full evaluation audit',
   'empDetail.grants.desc': 'Manage who this employee can act for: capability subset, resource scope, device binding and expiry. Grants remain manageable for archived employees.',
   'empDetail.grants.adjustQuota': 'Adjust quota',
   'empDetail.grants.create': 'New grant',

@@ -9,7 +9,13 @@ export default {
   'empDetail.loadFail': '员工详情加载失败',
   'empDetail.archivedNotice': '该员工已归档：定时触发器已停用，不可再新建版本或发布；已有版本保留可查。',
 
+  'empDetail.tab.overview': '概览',
+  'empDetail.tab.grants': '授权与权限',
+  'empDetail.tab.usage': '运行与使用',
+  'empDetail.tab.audit': '审计与记忆',
+
   'empDetail.section.info': '基本信息',
+  'empDetail.field.id': '员工 ID',
   'empDetail.field.name': '名称',
   'empDetail.field.title': '岗位',
   'empDetail.field.avatar': '头像 URL',
@@ -37,6 +43,11 @@ export default {
   'empDetail.version.empty': '暂无版本',
 
   'empDetail.section.grants': '授权管理',
+  'empDetail.grants.auditSummary': '相关求值审计摘要',
+  'empDetail.grants.auditSummaryDesc': '最近 {{count}} 条权限求值记录（共 {{total}} 条）。',
+  'empDetail.grants.auditSummaryLoadFail': '审计摘要加载失败',
+  'empDetail.grants.auditSummaryLatest': '最近记录：{{time}} · {{capability}}',
+  'empDetail.grants.viewFullAudit': '查看完整求值审计',
   'empDetail.grants.desc': '管理该员工对使用者的授权：能力子集、资源边界、设备绑定与有效期。归档员工仍可管理授权。',
   'empDetail.grants.adjustQuota': '调整配额',
   'empDetail.grants.create': '新建授权',

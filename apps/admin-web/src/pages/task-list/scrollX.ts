@@ -32,9 +32,10 @@ export interface TaskListWidthColumn {
 export function computeTaskListScrollX(
   columns: readonly TaskListWidthColumn[],
   selectionColumnWidth: number = TASK_LIST_SELECTION_COLUMN_WIDTH,
+  nameMinWidth: number = TASK_LIST_NAME_MIN_WIDTH,
 ): number {
   return columns.reduce(
     (sum, column) => sum + (typeof column.width === 'number' ? column.width : 0),
-    TASK_LIST_NAME_MIN_WIDTH + selectionColumnWidth,
+    nameMinWidth + selectionColumnWidth,
   );
 }

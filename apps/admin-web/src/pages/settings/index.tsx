@@ -1214,6 +1214,104 @@ export default function SettingsPage() {
   const rawTab = searchParams.get('tab');
   const activeKey = rawTab && tabKeys.includes(rawTab) ? rawTab : tabKeys[0];
 
+  /**
+   * R8 / S5：设置页 9 个 Tab 在 1024 下被 antd 收进「…」下拉，后两个分区
+   * 既看不见也点不到。`sys-settings-tabs` 是页面专用外壳：≥820px 把
+   * `.ant-tabs-nav-wrap` 改为横向滚动（隐藏滚动条），并在可滚动且未到边缘时
+   * 显示左右渐隐提示；≤819px 仍走 system-pages-v5.css 已有的折行方案。
+   *
+   * 这里只负责两件 CSS 做不到的事：量出可滚动/边缘状态，以及深链落到
+   * 末尾 Tab 时把激活项滚进视口（antd 的 translate 已按需求禁用）。
+   */
+  const tabsHostRef = useRef<HTMLDivElement>(null);
+  const [tabScroll, setTabScroll] = useState({ scrollable: false, atStart: true, atEnd: true });
+
+  useEffect(() => {
+    const host = tabsHostRef.current;
+    if (!host) return;
+    const wrap = host.querySelector<HTMLElement>('.ant-tabs-nav-wrap');
+    if (!wrap) return;
+
+    const sync = () => {
+      const max = wrap.scrollWidth - wrap.clientWidth;
+      const next = {
+        scrollable: max > 1,
+        atStart: wrap.scrollLeft <= 1,
+        atEnd: wrap.scrollLeft >= max - 1,
+      };
+      setTabScroll((prev) => (
+        prev.scrollable === next.scrollable
+        && prev.atStart === next.atStart
+        && prev.atEnd === next.atEnd
+          ? prev
+          : next
+      ));
+    };
+
+    sync();
+    wrap.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('resize', sync);
+
+    /**
+     * rc-tabs 的 TabNode.onFocus 里有一句 `tabsWrapperRef.current.scrollLeft = 0`
+     * （为它自己的 translate 方案服务）。横向原生滚动下，鼠标按下会让
+     * Tab 获得焦点、滚动位置在 click 前被归零，元素从指针下移走 → 点击落空。
+     * 在 capture 阶段拦掉 Tab 的 mousedown 默认焦点即可（click 仍正常触发）；
+     * 键盘 Tab 聚焦不受影响。
+     */
+    const preventTabMouseFocus = (event: MouseEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('.ant-tabs-tab')) {
+        event.preventDefault();
+      }
+    };
+    wrap.addEventListener('mousedown', preventTabMouseFocus, true);
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null;
+    ro?.observe(wrap);
+    const list = wrap.querySelector<HTMLElement>('.ant-tabs-nav-list');
+    if (list) ro?.observe(list);
+
+    return () => {
+      wrap.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+      wrap.removeEventListener('mousedown', preventTabMouseFocus, true);
+      ro?.disconnect();
+    };
+  }, [isAdmin]);
+
+  useEffect(() => {
+    const host = tabsHostRef.current;
+    const wrap = host?.querySelector<HTMLElement>('.ant-tabs-nav-wrap');
+    const active = wrap?.querySelector<HTMLElement>('.ant-tabs-tab-active');
+    if (!wrap || !active) return;
+    const max = wrap.scrollWidth - wrap.clientWidth;
+    if (max <= 1) return;
+
+    const wrapRect = wrap.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    if (activeRect.left >= wrapRect.left - 1 && activeRect.right <= wrapRect.right + 1) return;
+
+    const target = wrap.scrollLeft
+      + (activeRect.left - wrapRect.left)
+      - (wrap.clientWidth - activeRect.width) / 2;
+    wrap.scrollLeft = Math.min(Math.max(target, 0), max);
+  }, [activeKey]);
+
+  // 可访问性（S5 可选项）：antd 把 role="tablist" 放在内层 nav 上，Tabs 的
+  // aria-label 只会落到外层 div，因此在挂载后补到真正承载 tablist 的元素上。
+  useEffect(() => {
+    const nav = tabsHostRef.current?.querySelector<HTMLElement>('[role="tablist"]');
+    nav?.setAttribute('aria-label', t('sysSettings.title'));
+  }, [t]);
+
+  const tabScrollClass = [
+    'sys-settings-tabs',
+    tabScroll.scrollable ? 'is-scrollable' : '',
+    tabScroll.atStart ? 'is-at-start' : '',
+    tabScroll.atEnd ? 'is-at-end' : '',
+  ].filter(Boolean).join(' ');
+
   return (
     // UI 打磨（用户反馈）：去掉 maxWidth 900——本页多数 Tab（系统配置/API Keys/
     // 安全/事件订阅）是宽表格，900 上限在宽屏右侧留大片空白，与其它整宽页不一致
@@ -1224,20 +1322,23 @@ export default function SettingsPage() {
         description={t('sysSettings.description')}
       />
       {/* `sysset-tabs`：Tab 条与页头/内容之间的间距统一在 system-pages-v5.css
-          （此前 8 个 Tab 各自一套「卡片 + 表单」，间距与标题尺度不齐）。 */}
-      <Tabs
-        className="sysset-tabs"
-        activeKey={activeKey}
-        onChange={(key) => {
-          // D-P2-14：Tab 选择写进 URL ?tab=，刷新/深链/前进后退均保留。
-          setSearchParams((prev) => {
-            const next = new URLSearchParams(prev);
-            next.set('tab', key);
-            return next;
-          });
-        }}
-        items={tabs}
-      />
+          （此前 8 个 Tab 各自一套「卡片 + 表单」，间距与标题尺度不齐）。
+          `sys-settings-tabs`：S5 专用外壳，只控制本页 Tab 条横向滚动与渐隐提示。 */}
+      <div className={tabScrollClass} ref={tabsHostRef}>
+        <Tabs
+          className="sysset-tabs"
+          activeKey={activeKey}
+          onChange={(key) => {
+            // D-P2-14：Tab 选择写进 URL ?tab=，刷新/深链/前进后退均保留。
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.set('tab', key);
+              return next;
+            });
+          }}
+          items={tabs}
+        />
+      </div>
     </div>
   );
 }

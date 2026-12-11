@@ -356,6 +356,41 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
     }
   });
 
+  test('FV-05 运行期阶段：working 行显示「阶段 · 耗时」，耗时节点不参与播报且每秒推进', async () => {
+    const now = new Date().toISOString();
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'running',
+      updatedAt: now,
+      approvals: [],
+      steps: [
+        { seq: 1, kind: 'user', summary: '观察运行期阶段', timestamp: now },
+        {
+          seq: 2, kind: 'tool', summary: '第 1 轮请求沙箱试跑', timestamp: now, toolName: 'local.trialRun',
+          toolPart: { tool: 'local.trialRun', status: 'running' },
+        },
+      ],
+    });
+    try {
+      const { panel, win } = ctx;
+      const working = panel.locator('[data-testid="wb-working"]');
+      await expect(working).toBeVisible({ timeout: 15_000 });
+      await expect(working).toHaveAttribute('role', 'status');
+      await expect(working).toHaveAttribute('aria-live', 'polite');
+      await expect(working).toHaveAttribute('data-stage', 'trial');
+      await expect(working.locator('.wb-working-stage')).toHaveText('正在试跑');
+      const elapsed = working.locator('.wb-working-elapsed');
+      await expect(elapsed).toHaveAttribute('aria-hidden', 'true');
+      await expect(elapsed).toHaveText(/· (?:\d+s|\d+m \d{2}s)/);
+      const first = await elapsed.textContent();
+      await win.waitForTimeout(1200);
+      const second = await elapsed.textContent();
+      expect(second, `耗时未每秒推进：${first} -> ${second}`).not.toBe(first);
+      await win.screenshot({ path: path.join(SHOT_DIR, 'r8-progress-working-stage.png') });
+    } finally {
+      await ctx.close();
+    }
+  });
+
   test('WB-09 失败卡：正文直出根因，会话头不再有第二个「重新发起」', async () => {
     const root = 'spawn npm ENOENT：解释器未就绪';
     const ctx = await launchWith('session', { width: 1440, height: 900 }, {

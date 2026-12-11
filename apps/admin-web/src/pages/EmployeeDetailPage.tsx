@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Empty, Space, Typography } from 'antd';
+import { Alert, Button, Empty, Space, Tabs } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { message } from '../utils/toast';
 import { Modal as confirmModal } from '../utils/modal';
@@ -20,25 +20,41 @@ import {
 import { useRaceGuard } from '../utils/raceGuard';
 import PageHeader from '../components/PageHeader';
 import StateError from '../components/StateError';
-import EmployeeInfoForm, { type EmployeeInfoValues } from './employee-detail/EmployeeInfoForm';
-import VersionList from './employee-detail/VersionList';
-import VersionEditor from './employee-detail/VersionEditor';
-import EmployeeGrantsPanel from './employee-detail/EmployeeGrantsPanel';
-import EmployeeAuditPanel from './employee-detail/EmployeeAuditPanel';
-import EmployeeUsagePanel from './employee-detail/EmployeeUsagePanel';
-import EmployeeMemoryPromotionsPanel from './employee-detail/EmployeeMemoryPromotionsPanel';
-import EmployeeTriggerPanel from './employee-detail/EmployeeTriggerPanel';
+import { type EmployeeInfoValues } from './employee-detail/EmployeeInfoForm';
+import {
+  EmployeeAuditTab,
+  EmployeeGrantsTab,
+  EmployeeOverviewTab,
+  EmployeeUsageTab,
+} from './employee-detail/EmployeeDetailTabPanels';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
+import '../styles/detail-pages-v5.css';
 
-const { Text } = Typography;
 
-/** 员工详情：基本信息 + 版本列表（倒序）+ 草稿版本编辑与发布。 */
+/**
+ * S4：员工详情按用户任务收敛为 4 个 Tab（概览 / 授权与权限 / 运行与使用 / 审计与记忆）。
+ * Tab 状态写进 URL `?tab=`，与 settings/index.tsx、ExecutionDetailPage 同源；
+ * 非法值回退默认概览，刷新/深链/前进后退均保留。
+ */
+const EMP_DETAIL_TAB_DEFAULT = 'overview';
+const EMP_DETAIL_TABS = ['overview', 'grants', 'usage', 'audit'] as const;
+type EmployeeDetailTabKey = (typeof EMP_DETAIL_TABS)[number];
+
+function normalizeEmployeeDetailTab(raw: string | null): EmployeeDetailTabKey {
+  return (EMP_DETAIL_TABS as readonly string[]).includes(raw || '')
+    ? (raw as EmployeeDetailTabKey)
+    : EMP_DETAIL_TAB_DEFAULT;
+}
+
+/** 员工详情：4 个 Tab 组织基本信息/版本、授权与权限、运行与使用、审计与记忆。 */
 export default function EmployeeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const nav = useNavigate();
   const { t } = useTranslation();
   const raceGuard = useRaceGuard();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = normalizeEmployeeDetailTab(searchParams.get('tab'));
 
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [versions, setVersions] = useState<EmployeeVersion[]>([]);
@@ -201,6 +217,65 @@ export default function EmployeeDetailPage() {
     });
   };
 
+  /** S4：Tab 切换只改 `tab` 键，保留 project 等全局查询参数。 */
+  const handleTabChange = (key: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', normalizeEmployeeDetailTab(key));
+      return next;
+    }, { replace: true });
+  };
+
+  const tabItems = [
+    {
+      key: 'overview',
+      label: t('empDetail.tab.overview'),
+      children: (
+        <EmployeeOverviewTab
+          employee={employee}
+          infoSaving={infoSaving}
+          archived={archived}
+          onInfoSave={handleInfoSave}
+          versions={sortedVersions}
+          loading={loading}
+          loadError={loadError}
+          selectedVersion={selectedVersion}
+          onSelectVersion={setSelectedVersionId}
+          onCreateVersion={handleCreateVersion}
+          onRetry={refreshAfterMutation}
+          capabilities={capabilities}
+          capabilitiesLoadError={capabilitiesLoadError}
+          versionSaving={versionSaving}
+          publishing={publishing}
+          onVersionSave={handleVersionSave}
+          onPublish={handlePublishClick}
+        />
+      ),
+    },
+    {
+      key: 'grants',
+      label: t('empDetail.tab.grants'),
+      children: id ? (
+        <EmployeeGrantsTab
+          employeeId={id}
+          capabilities={capabilities}
+          capabilitiesLoadError={capabilitiesLoadError}
+          onOpenFullAudit={() => handleTabChange('audit')}
+        />
+      ) : null,
+    },
+    {
+      key: 'usage',
+      label: t('empDetail.tab.usage'),
+      children: id ? <EmployeeUsageTab employeeId={id} /> : null,
+    },
+    {
+      key: 'audit',
+      label: t('empDetail.tab.audit'),
+      children: id ? <EmployeeAuditTab employeeId={id} /> : null,
+    },
+  ];
+
   if (notFound) {
     return (
       <div className="cx-page">
@@ -210,10 +285,14 @@ export default function EmployeeDetailPage() {
   }
 
   return (
-    <div className="cx-page cx-res-page">
+    <div className="cx-page cx-res-page cx-emp-detail-page">
       <PageHeader
         title={employee?.name ?? t('empDetail.title')}
-        breadcrumb={[{ title: t('nav.employees'), to: '/employees' }, { title: t('empDetail.title') }]}
+        description={employee?.title || undefined}
+        breadcrumb={[
+          { title: t('nav.employees'), to: '/employees' },
+          { title: employee?.name ?? t('empDetail.title') },
+        ]}
         extra={
           <Space>
             <Button icon={<ArrowLeftOutlined />} onClick={() => nav('/employees')}>
@@ -234,91 +313,13 @@ export default function EmployeeDetailPage() {
         <Alert type="warning" showIcon style={{ marginBottom: 16 }} title={t('empDetail.archivedNotice')} />
       )}
 
-      {employee && (
-        <Card variant="borderless" style={{ marginBottom: 16 }} title={t('empDetail.section.info')}>
-          <EmployeeInfoForm
-            employee={employee}
-            saving={infoSaving}
-            disabled={archived}
-            onSave={handleInfoSave}
-          />
-        </Card>
-      )}
-
-      <Card variant="borderless" title={t('empDetail.section.versions')}>
-        <VersionList
-          versions={sortedVersions}
-          currentVersionId={employee?.currentVersion?.id ?? employee?.currentVersionId}
-          selectedId={selectedVersion?.id ?? null}
-          loading={loading}
-          loadError={loadError}
-          disabledCreate={archived}
-          onSelect={setSelectedVersionId}
-          onCreate={handleCreateVersion}
-          onRetry={refreshAfterMutation}
-        />
-        {selectedVersion && (
-          <div style={{ marginTop: 24 }}>
-            <Text type="secondary">{`v${selectedVersion.version}`}</Text>
-            <VersionEditor
-              version={selectedVersion}
-              capabilities={capabilities}
-              capabilitiesLoadError={capabilitiesLoadError}
-              saving={versionSaving}
-              publishing={publishing}
-              archived={archived}
-              onSave={handleVersionSave}
-              onPublish={handlePublishClick}
-            />
-          </div>
-        )}
-      </Card>
-
-      {id && (
-        <Card
-          variant="borderless"
-          style={{ marginTop: 16 }}
-          title={t('empDetail.section.grants')}
-        >
-          <EmployeeGrantsPanel
-            employeeId={id}
-            capabilities={capabilities}
-            capabilitiesLoadError={capabilitiesLoadError}
-          />
-        </Card>
-      )}
-
-      {id && (
-        <Card
-          variant="borderless"
-          style={{ marginTop: 16 }}
-          title={t('empDetail.section.audit')}
-        >
-          <EmployeeAuditPanel employeeId={id} />
-        </Card>
-      )}
-
-      {id && (
-        <Card
-          variant="borderless"
-          style={{ marginTop: 16 }}
-          title={t('empDetail.section.usage')}
-        >
-          <EmployeeUsagePanel employeeId={id} />
-        </Card>
-      )}
-
-      {id && (
-        <Card
-          variant="borderless"
-          style={{ marginTop: 16 }}
-          title={t('empDetail.section.memoryPromotions')}
-        >
-          <EmployeeMemoryPromotionsPanel employeeId={id} />
-        </Card>
-      )}
-
-      {id && <EmployeeTriggerPanel employeeId={id} />}
+      <Tabs
+        className="cx-res-tabs cx-res-tabs--scroll-hint emp-detail-tabs"
+        activeKey={activeTab}
+        onChange={handleTabChange}
+        destroyOnHidden={false}
+        items={tabItems}
+      />
     </div>
   );
 }

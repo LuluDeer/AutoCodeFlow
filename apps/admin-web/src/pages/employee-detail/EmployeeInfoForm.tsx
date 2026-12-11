@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
-import { Button, Form, Input, Space } from 'antd';
+import { Button, Form, Input, Space, Typography } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { Employee } from '../../api/employees';
 import '../../i18n';
+
+const { Text } = Typography;
 
 export interface EmployeeInfoValues {
   name: string;
@@ -38,6 +40,13 @@ export default function EmployeeInfoForm({ employee, saving, disabled, onSave }:
 
   return (
     <Form form={form} layout="vertical" disabled={disabled}>
+      {/* S4：原始 ID 只作为详情字段展示（保留复制），不进页面标题/面包屑。 */}
+      <div className="emp-detail-id-row">
+        <Text type="secondary">{t('empDetail.field.id')}</Text>
+        <Text code copyable={{ text: employee.id }}>
+          {employee.id}
+        </Text>
+      </div>
       <Space size={16} style={{ display: 'flex' }} wrap>
         <Form.Item
           name="name"

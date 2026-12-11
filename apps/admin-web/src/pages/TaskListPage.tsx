@@ -40,6 +40,8 @@ import { buildTaskListColumns } from './task-list-columns';
 // R17 task-68：scroll.x 不再写死数字，从可见列声明宽现算（同一事实源）。
 import { computeTaskListScrollX, TASK_LIST_SELECTION_COLUMN_WIDTH } from './task-list/scrollX';
 import { useTaskListPageRecovery } from './task-list/useTaskListPageRecovery';
+// S3（R8）：<1200 收掉低优先列（1024 首屏不再内部横滚）；≥1200 全列恢复。
+import { useListTableCompact } from './task-list/useListTableCompact';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级）
 import { useIsMobile } from '../hooks/useIsMobile';
 // COLSET-01：列显隐 + 顺序偏好（localStorage 信封持久化；列定义/列宽不动）
@@ -189,6 +191,10 @@ export default function TaskListPage() {
   const nav = useNavigate();
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
+  // S3（R8）：1024×768 内容宽 762，缺省六列 940 会内部横滚 178px；
+  // <1200 只保留值班首查五列（名称/状态/上次执行/启用/操作），
+  // 「下次执行」与四个可勾选的辅助列收进紧凑模式，≥1200 全部恢复。
+  const isCompactTable = useListTableCompact();
   // P1-5：写操作仅管理员可用（普通用户按钮禁用+提示，不发起会 403 的请求）。
   const isAdmin = isAdminUser(useAuthStore((s) => s.user));
   const { t } = useTranslation();
@@ -699,13 +705,24 @@ export default function TaskListPage() {
   });
 
   // COLSET-01：显隐 + 顺序——按偏好序列重排可见列（列定义/列宽契约不变）
+  // S3（R8）：紧凑模式（<1200）只收「下次执行」与四个低频辅助列——
+  // 用户若在列设置里勾选过辅助列，窄屏也不渲染，避免把 1024 首屏重新撑爆；
+  // ≥1200 时列设置偏好逐字生效。
+  const compactHiddenKeys = new Set(['nextRun', 'trigger', 'priority', 'schedule', 'runtime']);
   const visibleColumns = cols.orderedVisible
     .map((k) => columns.find((c) => String(c.key) === k))
-    .filter((c): c is (typeof columns)[number] => Boolean(c));
+    .filter((c): c is (typeof columns)[number] => Boolean(c))
+    .filter((c) => !isCompactTable || !compactHiddenKeys.has(String(c.key)));
 
   // R17 task-68：scroll.x 随可见列宽推导（名称列无 width，由 NAME_MIN_WIDTH 兜底）。
   // 缺省六列 = 112+190+170+80+160 = 712，+ 名称 196 + 勾选 32 = 940px。
-  const taskListScrollX = computeTaskListScrollX(visibleColumns);
+  // S3（R8）：紧凑五列（112+190+80+160+勾选 32）下名称下限降到 176——
+  // 合计 750 < 1024 的 762 内容宽，名称列由 min-width:100% 吸收余量。
+  const taskListScrollX = computeTaskListScrollX(
+    visibleColumns,
+    TASK_LIST_SELECTION_COLUMN_WIDTH,
+    isCompactTable ? 176 : undefined,
+  );
 
   /** 应用已保存视图：回填筛选 / 分页并重置游标栈 */
   const applyTaskView = (view: SavedView<TaskListViewFilters>) => {
@@ -941,6 +958,7 @@ export default function TaskListPage() {
           ) : (
           <Table
             className="acf-table-enhanced acf-table-striped"
+            rootClassName="cx-table-scroll"
             rowKey="id"
             rowSelection={rowSelection}
             columns={visibleColumns}

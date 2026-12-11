@@ -190,6 +190,7 @@ try {
       '../view-model': vm,
       './shared': shared,
       '../rewind-bridge': { callRewindToCheckpoint: async () => ({ ok: false }), hasRewindBridge: () => false },
+      '../../time-tick': { useNowTicker: () => Date.now() },
       '../texts': texts,
       '../texts-session': { tSession: (key) => key },
       '../texts-diag': tDiagMod,

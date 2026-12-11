@@ -347,3 +347,72 @@
     margin-bottom: 12px;
   }
 }
+
+/* ── 8. 设置页 Tab 横向滚动（R8 / S5：1024 下 9 个 Tab 全部可达）──────────
+   antd 默认在宽度不足时把尾部 Tab 收进「…」下拉；设置页 9 个管理分区在
+   1024×768 下最后两个（TTFV 授权 / 价目表）完全不可见。这里只在设置页专用
+   外壳 `.sys-settings-tabs` 上改为横向滚动：
+   - 禁用 rc-tabs 的 nav-list translate 与「更多」按钮，保留原生滚动；
+   - 隐藏滚动条但保留 wheel / trackpad / 键盘滚动能力；
+   - 可滚动且未到边缘时显示左右渐隐，提示「后面还有」。
+   ≥820px 生效；≤819px 继续用上面已有的折行方案（避免小屏横向滚动）。 */
+
+.sys-settings-tabs {
+  position: relative;
+  min-width: 0;
+}
+
+@media (min-width: 820px) {
+  .sys-settings-tabs::before,
+  .sys-settings-tabs::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    width: 24px;
+    height: 38px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 120ms ease;
+    z-index: 2;
+  }
+
+  .sys-settings-tabs::before {
+    left: 0;
+    background: linear-gradient(to right, var(--cx-surface), transparent);
+  }
+
+  .sys-settings-tabs::after {
+    right: 0;
+    background: linear-gradient(to left, var(--cx-surface), transparent);
+  }
+
+  .sys-settings-tabs.is-scrollable:not(.is-at-start)::before,
+  .sys-settings-tabs.is-scrollable:not(.is-at-end)::after {
+    opacity: 1;
+  }
+
+  .sys-settings-tabs .ant-tabs > .ant-tabs-nav .ant-tabs-nav-wrap {
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    overscroll-behavior-x: contain;
+  }
+
+  .sys-settings-tabs .ant-tabs > .ant-tabs-nav .ant-tabs-nav-wrap::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sys-settings-tabs .ant-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .sys-settings-tabs .ant-tabs > .ant-tabs-nav .ant-tabs-nav-operations {
+    display: none;
+  }
+
+  .sys-settings-tabs .ant-tabs > .ant-tabs-nav .ant-tabs-tab {
+    flex: 0 0 auto;
+  }
+}
