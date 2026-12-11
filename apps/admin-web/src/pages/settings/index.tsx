@@ -41,6 +41,13 @@ import { copyText } from '../../utils/clipboard';
 import { useAuthStore, isAdminUser } from '../../store/auth';
 import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../../components/PageHeader';
+// R12 / IA-SETTINGS：9 个管理 Tab 收为 3 个一级分组 + 组内二级 Tab。
+import SettingsGroupNav from '../../components/SettingsGroupNav';
+import {
+  SETTINGS_GROUPS,
+  SETTINGS_GROUP_OF,
+  type SettingsGroupKey,
+} from './settingsGroups';
 // UX-08：整页加载改用骨架屏（UI-08 契约「骨架屏替代 Spin」）。
 import PageSkeleton from '../../components/PageSkeleton';
 import StateError from '../../components/StateError';
@@ -1238,139 +1245,44 @@ export default function SettingsPage() {
   const activeKey = rawTab && tabKeys.includes(rawTab) ? rawTab : tabKeys[0];
 
   /**
-   * R8 / S5：设置页 9 个 Tab 在 1024 下被 antd 收进「…」下拉，后两个分区
-   * 既看不见也点不到。`sys-settings-tabs` 是页面专用外壳：≥820px 把
-   * `.ant-tabs-nav-wrap` 改为横向滚动（隐藏滚动条），并在可滚动且未到边缘时
-   * 显示左右渐隐提示；≤819px 仍走 system-pages-v5.css 已有的折行方案。
+   * R12 / IA-SETTINGS：9 个平铺 Tab 收为「3 个一级分组 × 组内 3 个二级 Tab」。
    *
-   * 这里只负责两件 CSS 做不到的事：量出可滚动/边缘状态，以及深链落到
-   * 末尾 Tab 时把激活项滚进视口（antd 的 translate 已按需求禁用）。
+   * - 分组不落 URL：`?tab=` 仍是唯一真源，`activeGroup` 由 activeKey 反推；
+   * - 点一级分组 = 跳到该组首个 Tab 并写 `?tab=`（replace，不产生多余历史）；
+   * - 二级只渲染当前组的 3 个 Tab，宽度天然放得下 375–1440，不再需要横向滚动，
+   *   因此 R8/R10 的 `sys-settings-tabs` 量测、wheel 拦截、mousedown 拦截与
+   *   activeKey 居中滚动四个补丁全部删除。
    */
+  const activeGroup = SETTINGS_GROUP_OF[activeKey] ?? null;
+  const activeGroupDef = SETTINGS_GROUPS.find((group) => group.key === activeGroup);
+  // 按组定义顺序（而不是原 9 Tab 的数组顺序）排列二级 Tab：组首 key 即点组默认落点。
+  const groupTabs = activeGroupDef
+    ? activeGroupDef.tabKeys
+      .map((key) => tabs.find((tb) => tb.key === key))
+      .filter((tb): tb is (typeof tabs)[number] => Boolean(tb))
+    : tabs;
+
+  const selectTab = (key: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', key);
+      return next;
+    }, { replace: true });
+  };
+
+  const handleGroupChange = (group: SettingsGroupKey) => {
+    const def = SETTINGS_GROUPS.find((item) => item.key === group);
+    const firstKey = def?.tabKeys.find((key) => tabKeys.includes(key));
+    if (firstKey) selectTab(firstKey);
+  };
+
+  // 可访问性：antd 把 role="tablist" 放在内层 nav 上，Tabs 的 aria-label 只会
+  // 落到外层 div，因此在挂载后补到真正承载 tablist 的元素上（只对二级 Tabs）。
   const tabsHostRef = useRef<HTMLDivElement>(null);
-  const [tabScroll, setTabScroll] = useState({ scrollable: false, atStart: true, atEnd: true });
-
-  useEffect(() => {
-    const host = tabsHostRef.current;
-    if (!host) return;
-    const wrap = host.querySelector<HTMLElement>('.ant-tabs-nav-wrap');
-    if (!wrap) return;
-
-    const sync = () => {
-      const max = wrap.scrollWidth - wrap.clientWidth;
-      const next = {
-        scrollable: max > 1,
-        atStart: wrap.scrollLeft <= 1,
-        atEnd: wrap.scrollLeft >= max - 1,
-      };
-      setTabScroll((prev) => (
-        prev.scrollable === next.scrollable
-        && prev.atStart === next.atStart
-        && prev.atEnd === next.atEnd
-          ? prev
-          : next
-      ));
-    };
-
-    sync();
-    wrap.addEventListener('scroll', sync, { passive: true });
-    window.addEventListener('resize', sync);
-
-    /**
-     * rc-tabs 的 TabNode.onFocus 里有一句 `tabsWrapperRef.current.scrollLeft = 0`
-     * （为它自己的 translate 方案服务）。横向原生滚动下，鼠标按下会让
-     * Tab 获得焦点、滚动位置在 click 前被归零，元素从指针下移走 → 点击落空。
-     * 在 capture 阶段拦掉 Tab 的 mousedown 默认焦点即可（click 仍正常触发）；
-     * 键盘 Tab 聚焦不受影响。
-     */
-    const preventTabMouseFocus = (event: MouseEvent) => {
-      const target = event.target;
-      if (target instanceof Element && target.closest('.ant-tabs-tab')) {
-        event.preventDefault();
-      }
-    };
-    wrap.addEventListener('mousedown', preventTabMouseFocus, true);
-
-    /**
-     * R10 / S5 回归：Tab 条滚轮完全无效（1024/1100 实测 scrollLeft 恒 0）。
-     *
-     * 根因：`@rc-component/tabs` 的 `useTouchMove` 在 nav 上挂了**非 passive** 的
-     * `wheel` 监听，`onOffset(-mixed,-mixed)` 返回真就 `preventDefault()`（实测
-     * defaultPrevented=true）——它靠给 `.ant-tabs-nav-list` 设 `transform` 移动；
-     * 而 R8 为了启用原生滚动写了 `transform: none !important`。结果：浏览器默认
-     * 滚动被 preventDefault 吃掉、rc-tabs 的 transform 又被 CSS 禁用，两边都不动。
-     * 只有键盘 ArrowRight（走原生 scroll）能滚。
-     *
-     * 修法：在 wrap 上挂 **capture + passive:false** 的 wheel 监听，自己做原生
-     * 滚动并 `stopPropagation()` 截断 rc-tabs（它在 nav 上是冒泡阶段监听，capture
-     * 先于它触发）。到边缘时**不 preventDefault**，让页头/整页继续正常滚动。
-     */
-    const onWheel = (event: WheelEvent) => {
-      const max = wrap.scrollWidth - wrap.clientWidth;
-      if (max <= 1) return;
-      const absX = Math.abs(event.deltaX);
-      const absY = Math.abs(event.deltaY);
-      // deltaMode：0=像素 1=行 2=页 —— 统一折算成像素，否则行模式一格只滚 3px。
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? wrap.clientWidth : 1;
-      const mixed = (absX >= absY ? event.deltaX : event.deltaY) * unit;
-      if (!mixed) return;
-      const next = Math.min(Math.max(wrap.scrollLeft + mixed, 0), max);
-      if (next === wrap.scrollLeft) {
-        // 到边缘：不 preventDefault（页面要能继续滚），但仍要截断 rc-tabs——
-        // 它的 onOffset 判据基于被 CSS 禁用的 transform 状态，放它进来会误吃滚动。
-        event.stopPropagation();
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      wrap.scrollLeft = next;
-    };
-    wrap.addEventListener('wheel', onWheel, { passive: false, capture: true });
-
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null;
-    ro?.observe(wrap);
-    const list = wrap.querySelector<HTMLElement>('.ant-tabs-nav-list');
-    if (list) ro?.observe(list);
-
-    return () => {
-      wrap.removeEventListener('scroll', sync);
-      window.removeEventListener('resize', sync);
-      wrap.removeEventListener('mousedown', preventTabMouseFocus, true);
-      wrap.removeEventListener('wheel', onWheel, true);
-      ro?.disconnect();
-    };
-  }, [isAdmin]);
-
-  useEffect(() => {
-    const host = tabsHostRef.current;
-    const wrap = host?.querySelector<HTMLElement>('.ant-tabs-nav-wrap');
-    const active = wrap?.querySelector<HTMLElement>('.ant-tabs-tab-active');
-    if (!wrap || !active) return;
-    const max = wrap.scrollWidth - wrap.clientWidth;
-    if (max <= 1) return;
-
-    const wrapRect = wrap.getBoundingClientRect();
-    const activeRect = active.getBoundingClientRect();
-    if (activeRect.left >= wrapRect.left - 1 && activeRect.right <= wrapRect.right + 1) return;
-
-    const target = wrap.scrollLeft
-      + (activeRect.left - wrapRect.left)
-      - (wrap.clientWidth - activeRect.width) / 2;
-    wrap.scrollLeft = Math.min(Math.max(target, 0), max);
-  }, [activeKey]);
-
-  // 可访问性（S5 可选项）：antd 把 role="tablist" 放在内层 nav 上，Tabs 的
-  // aria-label 只会落到外层 div，因此在挂载后补到真正承载 tablist 的元素上。
   useEffect(() => {
     const nav = tabsHostRef.current?.querySelector<HTMLElement>('[role="tablist"]');
     nav?.setAttribute('aria-label', t('sysSettings.title'));
   }, [t]);
-
-  const tabScrollClass = [
-    'sys-settings-tabs',
-    tabScroll.scrollable ? 'is-scrollable' : '',
-    tabScroll.atStart ? 'is-at-start' : '',
-    tabScroll.atEnd ? 'is-at-end' : '',
-  ].filter(Boolean).join(' ');
 
   return (
     // UI 打磨（用户反馈）：去掉 maxWidth 900——本页多数 Tab（系统配置/API Keys/
@@ -1381,22 +1293,19 @@ export default function SettingsPage() {
         title={t('sysSettings.title')}
         description={t('sysSettings.description')}
       />
-      {/* `sysset-tabs`：Tab 条与页头/内容之间的间距统一在 system-pages-v5.css
-          （此前 8 个 Tab 各自一套「卡片 + 表单」，间距与标题尺度不齐）。
-          `sys-settings-tabs`：S5 专用外壳，只控制本页 Tab 条横向滚动与渐隐提示。 */}
-      <div className={tabScrollClass} ref={tabsHostRef}>
+      <SettingsGroupNav
+        tabKeys={tabKeys}
+        activeGroup={activeGroup}
+        onChange={handleGroupChange}
+      />
+      {/* `sysset-tabs`：二级 Tab 条与页头/一级分组之间的间距统一在
+          system-pages-v5.css（内容卡片自带间距，不在这里另加 margin）。 */}
+      <div ref={tabsHostRef}>
         <Tabs
           className="sysset-tabs"
           activeKey={activeKey}
-          onChange={(key) => {
-            // D-P2-14：Tab 选择写进 URL ?tab=，刷新/深链/前进后退均保留。
-            setSearchParams((prev) => {
-              const next = new URLSearchParams(prev);
-              next.set('tab', key);
-              return next;
-            });
-          }}
-          items={tabs}
+          onChange={selectTab}
+          items={groupTabs}
         />
       </div>
     </div>

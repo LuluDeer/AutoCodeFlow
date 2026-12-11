@@ -25,6 +25,28 @@ export function nextHistoryIndex(key: string, currentIndex: number, total: numbe
   return null;
 }
 
+/** CR10-07：行的上下文菜单快捷键（Shift+F10 / ContextMenu）。 */
+export function isHistoryMenuKey(key: string, shiftKey: boolean): boolean {
+  return key === 'ContextMenu' || (shiftKey && key === 'F10');
+}
+
+/**
+ * CR10-07：台账行的 roving tabindex 落点。同一时刻只有一行可 Tab 进入：
+ * 优先当前选中行；未选中/选中行不在当前筛选结果里时，退回最近一次键盘
+ * 焦点行；都没有则为第一行。空列表返回 -1（不渲染任何行）。
+ */
+export function rovingHistoryIndex(
+  selectedId: string | null,
+  focusedId: string | null,
+  ids: ReadonlyArray<string>,
+): number {
+  if (ids.length === 0) return -1;
+  const selected = selectedId ? ids.indexOf(selectedId) : -1;
+  if (selected >= 0) return selected;
+  const focused = focusedId ? ids.indexOf(focusedId) : -1;
+  return focused >= 0 ? focused : 0;
+}
+
 /**
  * 窄窗详情抽屉的焦点环判定（与 SessionRail / SessionInspector 的首尾循环同口径）。
  *

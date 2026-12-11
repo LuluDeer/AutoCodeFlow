@@ -100,6 +100,11 @@ function renderSettings() {
   );
 }
 
+/** R12：AI 配置在「平台配置」组，默认「集成与计费」组不渲染该二级 Tab。 */
+async function openPlatformGroup() {
+  fireEvent.click(await screen.findByRole('radio', { name: '平台配置' }));
+}
+
 describe('settings 页 AI 配置区块（R6 ADMIN-only 降级）', () => {
   it('非管理员：只有账号 Tab，无 AI Tab，不发 ADMIN-only 请求', async () => {
     useAuthStore.setState({ user: { id: 2, username: 'dev', role: 'user' } });
@@ -122,6 +127,7 @@ describe('settings 页 AI 配置区块（R6 ADMIN-only 降级）', () => {
     useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
     renderSettings();
     // 管理员首个 Tab 是执行器 Token，需切到 AI 配置
+    await openPlatformGroup();
     fireEvent.click(screen.getByRole('tab', { name: /AI 配置/ }));
     await waitFor(() => expect(aiApi.getConfig).toHaveBeenCalled());
     expect(await screen.findByText('保存配置')).toBeTruthy();
@@ -134,6 +140,7 @@ describe('settings 页 AI 配置区块（R6 ADMIN-only 降级）', () => {
       Object.assign(new Error('bad'), { response: { data: { message: 'AI 配置校验未通过' } } }),
     );
     renderSettings();
+    await openPlatformGroup();
     fireEvent.click(screen.getByRole('tab', { name: /AI 配置/ }));
     await screen.findByText('保存配置');
 

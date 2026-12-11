@@ -124,6 +124,11 @@ function renderPage(ui: ReactNode) {
   );
 }
 
+/** R12：系统配置 / AI 配置在「平台配置」组，默认组不渲染这两个二级 Tab。 */
+async function openPlatformGroup() {
+  fireEvent.click(await screen.findByRole('radio', { name: '平台配置' }));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
@@ -178,6 +183,7 @@ describe('UI-16 第四批：P2 页面读请求错误态', () => {
       .mockResolvedValueOnce([] as never);
 
     renderPage(<SettingsPage />);
+    await openPlatformGroup();
     fireEvent.click(await screen.findByRole('tab', { name: '系统配置' }));
 
     expect(await screen.findByText('系统配置加载失败')).toBeTruthy();
@@ -195,6 +201,7 @@ describe('UI-16 第四批：P2 页面读请求错误态', () => {
     vi.mocked(aiApi.getConfig).mockRejectedValue(new Error('AI 服务不可用'));
 
     renderPage(<SettingsPage />);
+    await openPlatformGroup();
     fireEvent.click(await screen.findByRole('tab', { name: /AI 配置/ }));
 
     expect(await screen.findByText('AI 配置加载失败')).toBeTruthy();

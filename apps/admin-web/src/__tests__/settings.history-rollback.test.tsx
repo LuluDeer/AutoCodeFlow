@@ -133,11 +133,17 @@ function renderSettings() {
   );
 }
 
+/** R12：系统配置在「平台配置」组，默认组不渲染该二级 Tab。 */
+async function openSystemConfigTab() {
+  fireEvent.click(await screen.findByRole('radio', { name: '平台配置' }));
+  fireEvent.click(await screen.findByRole('tab', { name: '系统配置' }));
+}
+
 /** 管理员路径：进入系统配置 Tab 并打开 feature.x 的变更历史抽屉（等待历史数据渲染） */
 async function openHistoryAsAdmin() {
   useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
   renderSettings();
-  fireEvent.click(screen.getByText('系统配置'));
+  await openSystemConfigTab();
   const keyCell = await screen.findByText('feature.x');
   const row = keyCell.closest('tr') as HTMLElement;
   const historyBtn = row.querySelector('button .anticon-history')?.closest('button') as HTMLButtonElement;
@@ -297,7 +303,7 @@ describe('A11Y-OVERLAY-01：条件挂载 Modal 关闭后焦点归还触发按钮
     const user = userEvent.setup();
     useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
     renderSettings();
-    fireEvent.click(screen.getByText('系统配置'));
+    await openSystemConfigTab();
     const keyCell = await screen.findByText('feature.x');
     const row = keyCell.closest('tr') as HTMLElement;
     const editBtn = row.querySelector('button .anticon-edit')?.closest('button') as HTMLButtonElement;
@@ -321,7 +327,7 @@ describe('A11Y-OVERLAY-01：条件挂载 Modal 关闭后焦点归还触发按钮
     const user = userEvent.setup();
     useAuthStore.setState({ user: { id: 1, username: 'root', role: 'admin' } });
     renderSettings();
-    fireEvent.click(screen.getByText('系统配置'));
+    await openSystemConfigTab();
     const keyCell = await screen.findByText('feature.x');
     const row = keyCell.closest('tr') as HTMLElement;
     const historyBtn = row.querySelector('button .anticon-history')?.closest('button') as HTMLButtonElement;

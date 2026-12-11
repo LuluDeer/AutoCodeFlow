@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
+
 const {
   nextHistoryIndex,
+  isHistoryMenuKey,
+  rovingHistoryIndex,
   formatDuration,
   statusTone,
   rowErrorSummary,
@@ -26,6 +30,30 @@ eq(nextHistoryIndex('Home', 3, 5), 0, 'Home 跳转首行');
 eq(nextHistoryIndex('End', 1, 5), 4, 'End 跳转末行');
 eq(nextHistoryIndex('Enter', 1, 5), null, '非方向键不拦截');
 eq(nextHistoryIndex('ArrowDown', 0, 0), null, '空列表返回 null');
+
+// CR10-07：roving tabindex —— 选中行优先，其次最近焦点行，最后首行。
+eq(rovingHistoryIndex('run-3', null, ['run-1', 'run-2', 'run-3']), 2, '选中行决定唯一 Tab 站');
+eq(rovingHistoryIndex(null, 'run-2', ['run-1', 'run-2', 'run-3']), 1, '未选中时回退最近焦点行');
+eq(rovingHistoryIndex(null, null, ['run-1', 'run-2']), 0, '无选中/焦点时首行可 Tab');
+eq(rovingHistoryIndex('gone', 'run-2', ['run-1', 'run-2']), 1, '选中行被筛掉时回退焦点行');
+eq(rovingHistoryIndex('gone', 'gone', ['run-1', 'run-2']), 0, '选中/焦点都不在列表时回退首行');
+eq(rovingHistoryIndex(null, null, []), -1, '空列表返回 -1');
+// CR10-07：行菜单快捷键识别（Shift+F10 / ContextMenu）。
+eq(isHistoryMenuKey('F10', true), true, 'Shift+F10 打开行菜单');
+eq(isHistoryMenuKey('ContextMenu', false), true, 'ContextMenu 键打开行菜单');
+eq(isHistoryMenuKey('F10', false), false, '裸 F10 不拦截');
+eq(isHistoryMenuKey('Enter', true), false, 'Enter 不误判为菜单键');
+
+// CR10-07：页面接线（roving / 行菜单 / 错误重试 / 空态三态）静态锚点。
+const historyPageSrc = readFileSync(new URL('../HistoryPage.tsx', import.meta.url), 'utf8');
+const emptyStateSrc = readFileSync(new URL('./HistoryEmptyState.tsx', import.meta.url), 'utf8');
+eq(historyPageSrc.includes('tabIndex={idx === activeRowIndex ? 0 : -1}'), true, '行按钮走 roving tabindex');
+eq(historyPageSrc.includes('historyx-row-menu'), true, '每行动作区接入行菜单');
+eq(historyPageSrc.includes('isHistoryMenuKey(e.key, e.shiftKey)'), true, '行按钮接 Shift+F10/ContextMenu');
+eq(historyPageSrc.includes("tabIndex={-1}"), true, '行菜单 summary 不占 Tab 站');
+eq(historyPageSrc.includes('historyx-error-retry') && historyPageSrc.includes("t('ui.retry')"), true, '加载失败有原位重试');
+eq(emptyStateSrc.includes("t('history.empty.errorTitle')") && emptyStateSrc.includes("t('history.empty.noneTitle')"), true, '空态区分加载失败与无记录');
+eq(emptyStateSrc.includes("t('history.empty.clearFilters')"), true, '筛选零命中提供清除筛选');
 
 // 窄窗详情抽屉焦点环：末项 Tab→首项、首项 Shift+Tab→末项、焦点丢失到 body 回收。
 eq(nextDrawerFocusIndex(4, 5, false), 0, '抽屉末项 Tab 回到首项');

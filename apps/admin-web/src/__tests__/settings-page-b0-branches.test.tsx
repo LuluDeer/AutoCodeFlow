@@ -66,7 +66,7 @@
  * QueryClientProvider 包裹、MemoryRouter、jsdom 的 ResizeObserver/matchMedia shim。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { Form } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -157,8 +157,28 @@ const findBtn = (root: ParentNode, text: string): HTMLButtonElement | null =>
     (b) => norm(b.textContent) === norm(text),
   ) ?? null;
 
-/** 打开某个 Tab（按可见标签文字）。 */
+/** R12：二级 Tab 归属的一级分组（按可见标签文字匹配）。 */
+const SETTINGS_TAB_GROUPS: Array<{ group: string; pattern: RegExp }> = [
+  { group: '平台配置', pattern: /系统配置|AI 配置|Agent 触发器/ },
+  { group: '集成与计费', pattern: /执行器 Token|事件订阅|价目表/ },
+  { group: '安全与审计', pattern: /安全设置|API Keys|TTFV 授权/ },
+];
+
+/** 点一级分组（Segmented 的 radio）。 */
+const openGroup = async (label: string) => {
+  fireEvent.click(await screen.findByRole('radio', { name: label }));
+};
+
+/**
+ * 打开某个二级 Tab（按可见标签文字）。
+ * R12 起默认组只渲染 3 个 Tab：目标不在当前组时，先点对应一级分组再点 Tab。
+ */
 const openTab = async (label: string | RegExp) => {
+  const existing = screen.queryByRole('tab', { name: label });
+  if (!existing) {
+    const group = SETTINGS_TAB_GROUPS.find(({ pattern }) => pattern.test(String(label)))?.group;
+    if (group) await openGroup(group);
+  }
   const tab = await screen.findByRole('tab', { name: label });
   fireEvent.click(tab);
   return tab;
@@ -889,6 +909,11 @@ describe('设置页：?tab= 深链与 Tab 切换', () => {
 
   it('㉓ 点 Tab → 选择写进 URL ?tab=（刷新/深链/前进后退保留位置）', async () => {
     renderSettings();
+    // R12：默认落「集成与计费」，系统配置在「平台配置」组——不在默认组的
+    // 二级 Tab 不进入 DOM（这正是分组导航避免 9 Tab 平铺的关键）。
+    expect(screen.queryByRole('tab', { name: '系统配置' })).toBeNull();
+    expect((screen.getByRole('radio', { name: '集成与计费' }) as HTMLInputElement).checked).toBe(true);
+    await openGroup('平台配置');
     await openTab('系统配置');
     await screen.findByText('feature.x');
 
@@ -1000,32 +1025,41 @@ describe('settings/index.tsx 提交幂等（FORM-IDEM-03 反证）', () => {
 });
 
 /**
- * S5 / R8：设置页 9 个 Tab 的可达性结构契约。
- * jsdom 不跑布局，「1024 是否折叠」由浏览器取证覆盖；单测钉住：
- * 页面专用外壳存在、admin 渲染 9 个 Tab（含末尾 TTFV/价目表）、tablist 有
- * 可访问名称、?tab=price 深链激活末尾 Tab。
+ * R12 / IA-SETTINGS：设置页两级导航结构契约。
+ * 旧 S5/R8 的 9 Tab 横滚外壳（.sys-settings-tabs）已删除，改为
+ * 「3 个一级分组 + 当前组 3 个二级 Tab」；分组不落 URL，?tab= 仍为唯一真源。
  */
-describe('设置页：Tab 横向滚动外壳（S5 / R8）', () => {
-  it('㉕ admin 渲染 9 个 Tab，设置页专用外壳与 tablist 可访问名称存在', async () => {
+describe('设置页：两级分组导航（R12 / IA-SETTINGS）', () => {
+  it('㉕ admin 渲染 3 个一级分组 + 当前组 3 个二级 Tab，tablist 可访问名称存在', async () => {
     renderSettings();
     await screen.findAllByRole('tab');
 
-    const host = document.querySelector('.sys-settings-tabs');
-    expect(host, '缺 .sys-settings-tabs 页面专用外壳').toBeTruthy();
-    expect(screen.getAllByRole('tab')).toHaveLength(9);
+    const groupNav = document.querySelector('.sys-settings-groups') as HTMLElement | null;
+    expect(groupNav, '缺 .sys-settings-groups 一级分组导航').toBeTruthy();
+    const groups = within(groupNav!).getAllByRole('radio');
+    expect(groups).toHaveLength(3);
+    expect(
+      Array.from(groupNav!.querySelectorAll('.ant-segmented-item-label')).map((el) => el.textContent),
+    ).toEqual(['平台配置', '集成与计费', '安全与审计']);
+    expect((screen.getByRole('radio', { name: '集成与计费' }) as HTMLInputElement).checked).toBe(true);
 
+    // 二级只渲染当前组（默认「集成与计费」）的 3 个 Tab，而不是 9 个平铺。
     const labels = screen.getAllByRole('tab').map((el) => el.textContent ?? '');
-    expect(labels.some((label) => label.includes('TTFV 授权'))).toBe(true);
+    expect(labels).toHaveLength(3);
+    expect(labels[0]).toContain('执行器 Token');
+    expect(labels.some((label) => label.includes('事件订阅'))).toBe(true);
     expect(labels.some((label) => label.includes('价目表'))).toBe(true);
 
     expect(screen.getByRole('tablist').getAttribute('aria-label')).toBe('系统设置');
-    expect((host as HTMLElement).className).toContain('is-at-start');
+    // 旧的横滚外壳已删除（滚动补丁不再有挂载点）。
+    expect(document.querySelector('.sys-settings-tabs')).toBeNull();
   });
 
-  it('㉖ ?tab=price 深链激活末尾「价目表」Tab（key 不变）', async () => {
+  it('㉖ ?tab=price 深链激活末尾「价目表」Tab（自动落「集成与计费」组，URL key 不变）', async () => {
     renderSettings(['/settings?tab=price']);
     const priceTab = await screen.findByRole('tab', { name: '价目表' });
     expect(priceTab.getAttribute('aria-selected')).toBe('true');
+    expect((screen.getByRole('radio', { name: '集成与计费' }) as HTMLInputElement).checked).toBe(true);
     await waitFor(() => {
       expect(screen.getByTestId('location-search').textContent).toContain('tab=price');
     });

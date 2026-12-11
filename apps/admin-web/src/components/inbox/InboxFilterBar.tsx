@@ -20,6 +20,7 @@ export default function InboxFilterBar({ value, onChange }: InboxFilterBarProps)
   return (
     <Segmented<InboxFilterMode>
       data-testid="inbox-filter-bar"
+      className="qp-filterbar"
       size="small"
       value={value}
       onChange={(next) => onChange(next)}

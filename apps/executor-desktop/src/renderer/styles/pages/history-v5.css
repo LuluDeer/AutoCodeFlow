@@ -360,6 +360,31 @@
   white-space: nowrap;
 }
 
+/* CR10-07：台账行的「查看日志/定位」并入每行 ⋯ 菜单。summary 不占 Tab 站
+   （tabIndex=-1），键盘经行按钮 Shift+F10/ContextMenu 打开并把焦点送到首项；
+   菜单项只在 details 展开时进入 Tab 序。 */
+.historyx-row-menu .historyx-menu-pop { min-width: 168px; }
+.historyx-row-menu .historyx-menu-item {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+.historyx-row-menu .historyx-action-text { display: inline; }
+
+/* CR10-07：加载失败的错误块 + 原位重试（窄窗允许换行，不横向溢出）。 */
+.history-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.historyx-error-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.historyx-error-retry { flex: none; }
+
 /* ==========================================================================
  * 详情面板（>=1400px 常驻右侧） / 抽屉（<1400px，带点击关闭遮罩）
  * ========================================================================== */

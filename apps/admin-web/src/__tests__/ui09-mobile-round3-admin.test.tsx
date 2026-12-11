@@ -357,7 +357,8 @@ describe('UI-09 R3 settings 系统配置 375px 产物', () => {
   it('a11y：随文字的刷新/新建图标纯装饰（aria-hidden）', async () => {
     renderPage(<SettingsPage />, '/settings?tab=config');
     await screen.findByText('runtime.mode');
-    for (const sel of ['.anticon-reload', '.anticon-plus', '.anticon-key']) {
+    // R12：系统配置 Tab 属「平台配置」组，执行器 Token（`.anticon-key`）不再同页渲染。
+    for (const sel of ['.anticon-reload', '.anticon-plus']) {
       const icon = document.querySelector(sel) as HTMLElement | null;
       expect(icon).not.toBeNull();
       expect(icon!.getAttribute('aria-hidden')).toBe('true');
