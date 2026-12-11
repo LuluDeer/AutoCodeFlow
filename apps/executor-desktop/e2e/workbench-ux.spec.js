@@ -274,8 +274,26 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await expect(inspector).toBeVisible();
       await expect(inspector).toHaveAttribute('role', 'dialog');
       await expect(inspector).toHaveAttribute('aria-modal', 'true');
+      // R9：默认概览 Tab；打开时焦点落在第一个 Tab（不是 body/抽屉容器）。
+      const overviewTab = inspector.locator('[data-testid="wb-inspector-tab-overview"]');
+      await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+      await expect(overviewTab).toBeFocused();
+      await expect(inspector.locator('[role="tabpanel"]')).toHaveAttribute('aria-labelledby', /-tab-overview$/);
+      // 审批摘要与导出按钮分属不同 Tab：先切 Tab 再断言可见。
+      const approvalsTab = inspector.locator('[data-testid="wb-inspector-tab-approvals"]');
+      await approvalsTab.click();
+      await expect(approvalsTab).toHaveAttribute('aria-selected', 'true');
       await expect(inspector.locator('[data-testid="inspector-approvals-summary"]')).toBeVisible();
+      await expect(inspector.locator('[role="tabpanel"]')).toHaveAttribute('aria-labelledby', /-tab-approvals$/);
+      const filesTab = inspector.locator('[data-testid="wb-inspector-tab-files"]');
+      await filesTab.click();
+      await expect(filesTab).toHaveAttribute('aria-selected', 'true');
       await expect(inspector.locator('[data-testid="inspector-export-markdown"]')).toBeVisible();
+      await expect(inspector.locator('[data-testid="inspector-revert-summary"]')).toBeVisible();
+      // Esc 关闭并把焦点归还触发按钮。
+      await win.keyboard.press('Escape');
+      await expect(inspector).toHaveCount(0);
+      await expect(panel.locator('[data-testid="wb-inspector-toggle"]')).toBeFocused();
     } finally {
       await ctx.close();
     }
@@ -453,6 +471,8 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
 
       await panel.locator('[data-testid="wb-inspector-toggle"]').click();
       const inspector = panel.locator('[data-testid="wb-inspector"]');
+      // R9：「本会话改动清单」在「文件与改动」Tab。
+      await inspector.locator('[data-testid="wb-inspector-tab-files"]').click();
       await expect(inspector.locator('[data-testid="inspector-revert-summary"]')).toContainText('· 2');
       await expect(inspector.locator('[data-testid="inspector-changed-paths"]')).toContainText('main.js');
       await expect(inspector.locator('[data-testid="inspector-changed-paths"]')).toContainText('verify.js');

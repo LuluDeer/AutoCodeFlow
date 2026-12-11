@@ -1,8 +1,12 @@
 /**
  * Console V5 —— 工作台壳层：一条顶栏 + 卡片化三栏控制台。
  *
- * 职责：只做布局与顶栏（标题 / 会话计数 / 实时态 / 抽屉开关 / 新建任务），
+ * 职责：只做布局与顶栏（标题 / 会话计数 / 实时态 / 抽屉开关 / 新建会话），
  * 以及错误与降级横幅。不持业务状态、不发请求。
+ *
+ * 空态（0 个会话）只保留 rail 里的唯一新建入口，顶栏全局入口随之隐藏，
+ * 避免「发起任务」与「新建会话」两个同义 CTA 同屏；非空态顶栏保留全局入口。
+ * 单栏窄屏 rail 收在抽屉里，顶栏入口保留，避免空态没有任何可见的新建入口。
  *
  * 断点：≥1280 三栏（rail 264 / center / inspector 320）；820–1279 两栏
  * （inspector 走 Drawer）；<820 单栏（rail 与 inspector 都走 Drawer）。
@@ -89,6 +93,10 @@ export default function WorkbenchShell({
   const narrow = useMediaFlag('(max-width: 819px)');
   const singleColumn = isMobile || narrow;
   const inlineInspector = wide && !singleColumn;
+  // 空态只保留一个新建入口：宽屏/两栏由 rail 空态 CTA 承担，顶栏全局入口隐藏。
+  // 单栏时 rail 收在抽屉里，若也隐藏顶栏会让空态没有任何可见入口，故保留顶栏。
+  // sessionCount 为 '—'（会话列表加载失败）时按未知处理，不隐藏。
+  const showTopNewSession = singleColumn || sessionCount !== 0;
 
   // 中栏的「检查面板」入口在窄屏必须真的打开抽屉：只翻 inspectorOpen 时
   // 抽屉状态不动，用户点了没反应（390/1024 实测）。
@@ -187,15 +195,17 @@ export default function WorkbenchShell({
             >
               {t('workbench.layout.inspector')}
             </Button>
-            <Button
-              type="primary"
-              className="wb2-primary"
-              icon={<PlusOutlined aria-hidden />}
-              onClick={onNewTask}
-              data-testid="workbench-start-task"
-            >
-              {t('workbench.v2.startTask')}
-            </Button>
+            {showTopNewSession ? (
+              <Button
+                type="primary"
+                className="wb2-primary"
+                icon={<PlusOutlined aria-hidden />}
+                onClick={onNewTask}
+                data-testid="workbench-start-task"
+              >
+                {t('workbench.v2.startTask')}
+              </Button>
+            ) : null}
           </div>
         </header>
 

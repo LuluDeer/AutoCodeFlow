@@ -13,6 +13,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-12 第 373 轮 · 会话详情 Tab 化、中台空态入口与双端回归审计）
+
+- **范围**。桌面客户端会话详情抽屉 Tab 化 + 中台 S6 工作台空态入口统一；另做**双端改动后回归审计**（客户端 48 张基础 + 146 张交互态；中台 13 页 × 1440/1024 × 亮暗共 52 组 104 张）。最高达到**浏览器/真机级**。
+- **会话详情三 Tab**。`SessionInspector` 从 8 段纵向卡片改为「概览 / 文件与改动 / 审批与回退」3 个 Tab（`role=tablist/tab/tabpanel`），8 段信息全部保留；默认 overview、关闭重开重置；`useDialogFocus` 首焦点落在首个 Tab、Tab/Shift+Tab 圈闭、Esc 归还。1440/800/375 × 亮/暗 18 张截图：无横向溢出、关闭按钮常驻、内容区独立滚动；`workbench-ux` 21/21。
+- **中台 S6 工作台空态**。空会话时只保留左栏「新建会话」1 个入口（修复前实测 2 个：顶栏「发起任务」+ 左栏「新建会话」）；非空态顶栏入口保留并与左栏底部统一为「新建会话」术语；`onNewTask` 与会话创建逻辑未动。workbench 34 文件 207 测试全过。
+- **客户端回归审计**（`artifacts/verification/client-ui-r9/client-regression-audit.md`）：6 Tab × 4 视口 × 亮暗 48 张基础截图全部通过（无横向滚动、无低对比正文、无「截断且无 title」、基础页无 <24 点击目标）；R365–R372 关键路径复核 **41/41 PASS**（角标直达、筛选联动、800 审批、配置满宽/必填、应用 1024/1100、运行阶段进度、失败通知、错误恢复）。剩余 4 条**低**：CR-01 配置 800 页脚首屏压边（可滚到可点）、CR-02 首屏清单按钮 23px、CR-03 搜索零命中主区仍显示旧会话、CR-04 写文件阶段可能显示「正在调用工具」。
+- **中台回归审计**（`artifacts/verification/client-ui-r9/admin-regression-audit.md`）：R7–R8 五项改动（S1 员工工具条 / S2 仪表盘单轴 / S3 五类列表 1024 / S4 员工详情 Tab / S5 设置 Tab）**全部 PASS，无累积损伤**；3998 处对比度抽样 0 失败、body 横向溢出 0、<11px 正文 0。新发现 5 条：**AR-01（中）** 1200–1366 五类列表仍内部横滚且错误信息被固定操作列盖住；AR-02（中）设置配置表 1024 操作列被裁；AR-03（低）员工列表 375 无移动卡片；AR-04（低）Switch 28×16 且任务 Switch 无 aria-label；AR-05（低）设置 Tab 末尾发现性。
+- **验收**。`make check` **5/5**（admin-web typecheck/lint；executor 类型/lint）、`test:renderer`、i18n **459 键**、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 全绿；桌面最终产物四套 e2e **28/28 通过**；中台 workbench 空态新增测试 4/4。证据与报告在 `artifacts/verification/client-ui-r9/`（被 git 忽略，不作文档链接）。
+- **下一优先级**：AR-01（1200–1366 列表错误列可见性，中）→ AR-02（设置配置表 1024 操作列）→ CR-01/02/03/04（均为低）；中台 S5 第二阶段 Tab 分组 IA、S4 各 panel 空态复审仍待排。
+
+---
+
 ## 本次交接（2026-12-11 第 372 轮 · 运行阶段进度与中台三项结构性修复）
 
 - **范围**。桌面客户端 1 个切片（FV-05 运行阶段进度）+ 中台 `apps/admin-web` 3 个切片（S3 五类核心列表 1024 响应式、S4 员工详情 IA、S5 设置页 Tab）。最高达到**浏览器/真机级**（桌面真实 Electron；中台真实 Chromium + Vite dev + API 路由夹具）。

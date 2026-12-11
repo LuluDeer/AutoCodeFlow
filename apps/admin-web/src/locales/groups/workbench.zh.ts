@@ -351,7 +351,7 @@ export default {
   'workbench.v2.quickStartCollapsed': '快速开始',
   'workbench.v2.readOnlyNote': '此处只做只读摘要；审批请在主区审批卡处理。',
   'workbench.v2.sessionHead': '会话概览',
-  'workbench.v2.startTask': '发起任务',
+  'workbench.v2.startTask': '新建会话',
   'workbench.v2.starterReview': '复盘最近失败',
   'workbench.v2.starterReviewPrompt': '帮我复盘最近一次失败的执行，给出原因和下一步建议',
   'workbench.v2.topValue': '一句话描述目标，助手分步执行并交付结果。',

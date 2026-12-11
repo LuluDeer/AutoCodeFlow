@@ -351,7 +351,7 @@ export default {
   'workbench.v2.quickStartCollapsed': 'Quick start',
   'workbench.v2.readOnlyNote': 'Read-only summary; approve in the main approval card.',
   'workbench.v2.sessionHead': 'Session overview',
-  'workbench.v2.startTask': 'Start a task',
+  'workbench.v2.startTask': 'New session',
   'workbench.v2.starterReview': 'Review recent failure',
   'workbench.v2.starterReviewPrompt': 'Review the latest failed execution and suggest causes and next steps',
   'workbench.v2.topValue': 'Describe your goal in one line; the agent executes step by step and delivers.',

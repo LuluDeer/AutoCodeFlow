@@ -1,8 +1,12 @@
 /**
  * 会话详情抽屉（产品级重构）：默认不显示，只在会话头/顶栏点「会话详情」时以抽屉出现。
  * 承载模型/时间/文件上下文/审批记录/导出 Markdown 等高级信息；不渲染第二套可执行审批。
+ *
+ * R9：8 段纵向卡片收敛为「概览 / 文件与改动 / 审批与回退」3 个 Tab，Tab 内容区独立滚动，
+ * 抽屉头部（标题 + 关闭按钮）常驻；焦点语义沿用 useDialogFocus（Esc 关闭、Tab 圈闭、
+ * 打开落在第一个 Tab、关闭归还触发元素）。
  */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import Icon from '../../components/Icon';
 import {
   buildMarkdownReport,
@@ -12,20 +16,259 @@ import {
 } from '../view-model';
 import type { LocalApproval, LocalProviderView, LocalSession, WorkspaceFileEntry } from '../types';
 import { exportMarkdown, hasRevealBridge, revealWorkspacePath } from '../api';
-import { t, StatusChip } from './shared';
+import { t, StatusChip, useDialogFocus } from './shared';
 import { lt } from '../texts';
 import { tResult } from '../texts-result';
 import { ctxCost, ctxNumber, tCtx } from '../texts-context';
 import { tRevert } from '../texts-revert';
 import { useInjectedContextSnapshot } from './useWorkspaceFileContext';
 
-function focusableIn(root: HTMLElement): HTMLElement[] {
-  const selector = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
-  return Array.from(root.querySelectorAll<HTMLElement>(selector))
-    .filter((el) => !el.hasAttribute('hidden') && el.getAttribute('aria-hidden') !== 'true');
+const INSPECTOR_TABS = [
+  { id: 'overview', label: 'localWb4.inspector.tab.overview' },
+  { id: 'files', label: 'localWb4.inspector.tab.files' },
+  { id: 'approvals', label: 'localWb4.inspector.tab.approvals' },
+] as const;
+
+type InspectorTab = (typeof INSPECTOR_TABS)[number]['id'];
+type InspectorFeedback = { tone: 'ok' | 'error'; text: string } | null;
+
+interface OverviewContentProps {
+  activeSession: LocalSession;
+  selectedProvider: LocalProviderView | null;
+  relayReady: boolean;
+  onOpenConfig: () => void;
 }
 
-let focusBeforeInspectorDrawer: HTMLElement | null = null;
+/** 概览：状态/模型与时间、上下文用量、工作区与模型来源。 */
+function OverviewContent({ activeSession, selectedProvider, relayReady, onOpenConfig }: OverviewContentProps): React.JSX.Element {
+  return (
+    <>
+      <section className="wb-inspector-block">
+        <h3>{t('localWb.inspector.state')}</h3>
+        <dl className="wb-kv">
+          <div><dt>{t('localWb.inspector.status')}</dt><dd><StatusChip status={activeSession.status} text={t(`localWb.status.${activeSession.status}`)} /></dd></div>
+          <div><dt>{t('localWb.inspector.model')}</dt><dd>{activeSession.model}</dd></div>
+          <div><dt>{t('localWb.inspector.created')}</dt><dd>{formatClock(activeSession.createdAt)}</dd></div>
+          <div><dt>{t('localWb.inspector.updated')}</dt><dd>{formatClock(activeSession.updatedAt)}</dd></div>
+        </dl>
+      </section>
+
+      <section className="wb-inspector-block">
+        <h3>{tCtx('ctx.usage.title')}</h3>
+        {(() => {
+          const usageSteps = activeSession.steps.filter((step) => step.usage);
+          return usageSteps.length === 0 ? (
+            <p className="wb-state-card is-inline">{tCtx('ctx.usage.empty')}</p>
+          ) : (
+            <ul className="wb-usage-list">
+              {usageSteps.map((step) => (
+                <li key={step.seq} className="wb-usage-row" data-step-seq={step.seq}>
+                  <span>{tCtx('ctx.usage.tokens',
+                    ctxNumber(step.usage?.promptTokens),
+                    ctxNumber(step.usage?.completionTokens),
+                    ctxNumber(step.usage?.totalTokens))}</span>
+                  <span>{tCtx('ctx.usage.cost', ctxCost(step.usage?.costUsd))}</span>
+                </li>
+              ))}
+            </ul>
+          );
+        })()}
+      </section>
+
+      <section className="wb-inspector-block">
+        <h3>{t('localWb.inspector.workspace')}</h3>
+        <p className="wb-inspector-value" title={activeSession.workspaceRoot}>
+          {activeSession.workspaceRoot.split(/[\\/]/).pop() || activeSession.workspaceRoot}
+        </p>
+        <p className="wb-inspector-hint">{t('localWb.inspector.workspaceHint')}</p>
+      </section>
+
+      <section className="wb-inspector-block">
+        <h3>{t('localWb.inspector.provider')}</h3>
+        {selectedProvider ? (
+          <dl className="wb-kv">
+            <div><dt>{t('localWb.inspector.providerName')}</dt><dd>{selectedProvider.label}</dd></div>
+            <div><dt>{t('localWb.inspector.providerUrl')}</dt><dd>{selectedProvider.baseUrlMasked || '—'}</dd></div>
+            <div><dt>{t('localWb.inspector.providerKey')}</dt><dd>{selectedProvider.apiKeyMasked ? t('localWb.inspector.keyReady') : t('localWb.inspector.keyMissing')}</dd></div>
+          </dl>
+        ) : (
+          <p className="wb-state-card is-inline">{relayReady ? lt('localWb2.model.relay') : t('localWb.empty.noProvider')}</p>
+        )}
+        <button type="button" className="btn btn-xs btn-outline" onClick={onOpenConfig}>{lt('localWb4.action.settings')}</button>
+      </section>
+    </>
+  );
+}
+
+interface FilesContentProps {
+  activeSession: LocalSession;
+  workspaceFiles: WorkspaceFileEntry[];
+  selectedPaths: string[];
+  filesError: string | null;
+  filesLoading: boolean;
+  filePreview: { path: string; content: string; size: number } | null;
+  previewError: string | null;
+  onToggleFile: (path: string) => void;
+  onPreviewFile: (path: string) => void;
+  onRefreshFiles: () => void;
+  onReveal: (path: string) => void;
+  revealReady: boolean;
+  fileFilter: 'all' | 'changed';
+  onFileFilterChange: (value: 'all' | 'changed') => void;
+  exportFeedback: InspectorFeedback;
+  revealFeedback: InspectorFeedback;
+  onExportMarkdown: () => void;
+  injectedFiles: number;
+  injectedChars: number;
+}
+
+/** 文件与改动：工作区文件上下文、本会话改动清单、导出 Markdown。 */
+function FilesContent({
+  activeSession,
+  workspaceFiles,
+  selectedPaths,
+  filesError,
+  filesLoading,
+  filePreview,
+  previewError,
+  onToggleFile,
+  onPreviewFile,
+  onRefreshFiles,
+  onReveal,
+  revealReady,
+  fileFilter,
+  onFileFilterChange,
+  exportFeedback,
+  revealFeedback,
+  onExportMarkdown,
+  injectedFiles,
+  injectedChars,
+}: FilesContentProps): React.JSX.Element {
+  const changedPaths = changedPathsOf(activeSession.steps);
+  const changeSteps = activeSession.steps
+    .filter(hasChange)
+    .map((step) => ({ step, path: step.toolPart?.change?.path ?? '' }));
+  const changedSet = new Set(changedPaths);
+  const visibleFiles = fileFilter === 'changed'
+    ? workspaceFiles.filter((entry) => changedSet.has(entry.path))
+    : workspaceFiles;
+  return (
+    <>
+      <section className="wb-inspector-block">
+        <h3>
+          {lt('localWb2.files.title')}
+          <button type="button" className="btn btn-xs btn-ghost" onClick={onRefreshFiles} aria-label={lt('localWb2.files.refresh')}>
+            <Icon name="refresh" className="icon-xs" />
+          </button>
+        </h3>
+        <div className="wb-file-filter" role="group" aria-label={tResult('result.files.changed')}>
+          <button type="button" className={`btn btn-xs ${fileFilter === 'all' ? 'btn-primary' : 'btn-outline'}`} aria-pressed={fileFilter === 'all'} onClick={() => onFileFilterChange('all')}>{tResult('result.files.all')}</button>
+          <button type="button" className={`btn btn-xs ${fileFilter === 'changed' ? 'btn-primary' : 'btn-outline'}`} aria-pressed={fileFilter === 'changed'} onClick={() => onFileFilterChange('changed')}>{tResult('result.files.changed')}</button>
+        </div>
+        {filesError ? <p className="wb-alert is-error" role="alert">{filesError}</p> : null}
+        {filesLoading ? <p className="wb-hint">{lt('localWb2.files.loading')}</p> : null}
+        {!filesError && !filesLoading && visibleFiles.length === 0 ? (
+          <p className="wb-state-card is-inline">{fileFilter === 'changed' ? tResult('result.files.changedEmpty') : lt('localWb2.files.empty')}</p>
+        ) : null}
+        <div className="wb-file-tree">
+          {visibleFiles.map((entry) => (
+            <label key={entry.path} className="wb-file-item">
+              <input type="checkbox" checked={selectedPaths.includes(entry.path)} onChange={() => onToggleFile(entry.path)} />
+              <button type="button" className="wb-file-name" title={entry.path} onClick={() => void onPreviewFile(entry.path)}>{entry.path}</button>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                disabled={!revealReady}
+                title={revealReady ? undefined : tResult('result.files.noBridge')}
+                onClick={() => void onReveal(entry.path)}
+              >{tResult('result.files.openDir')}</button>
+            </label>
+          ))}
+        </div>
+        {revealFeedback ? <p className={`wb-feedback is-${revealFeedback.tone}`} role={revealFeedback.tone === 'error' ? 'alert' : 'status'}>{revealFeedback.text}</p> : null}
+        {injectedFiles > 0 || injectedChars > 0 ? (
+          <p className="wb-inspector-hint">{tCtx('ctx.files.pending', injectedFiles, injectedChars)}</p>
+        ) : null}
+        {previewError ? <p className="wb-alert is-error" role="alert">{previewError}</p> : null}
+        {filePreview ? (
+          <div className="wb-file-preview">
+            <strong title={filePreview.path}>{lt('localWb2.files.preview')} · {filePreview.path}</strong>
+            <pre>{filePreview.content}</pre>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="wb-inspector-block wb-revert-summary is-readonly" data-testid="inspector-revert-summary">
+        <h3>{tRevert('revert.summary.title')} · {changedPaths.length}</h3>
+        <p className="wb-inspector-hint">{tRevert('ia.revert.summary.readonly')}</p>
+        {changedPaths.length === 0 ? (
+          <p className="wb-state-card is-inline">{tRevert('revert.summary.empty')}</p>
+        ) : (
+          <ul className="wb-revert-list" data-testid="inspector-changed-paths">
+            {changedPaths.map((path) => {
+              const hit = changeSteps.find((entry) => entry.path === path);
+              return (
+                <li key={path} className="wb-revert-row" data-path={path} data-step-seq={hit?.step.seq}>
+                  <span title={path}>{hit ? tRevert('revert.summary.seq', hit.step.seq, path) : path}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="wb-inspector-block">
+        <h3>{tResult('result.md.button')}</h3>
+        <button
+          type="button"
+          className="btn btn-xs btn-outline wb-export-btn"
+          data-testid="inspector-export-markdown"
+          onClick={onExportMarkdown}
+        >
+          <Icon name="download" className="icon-xs" />
+          {tResult('result.md.button')}
+        </button>
+        {exportFeedback ? (
+          <span className={`wb-feedback is-${exportFeedback.tone}`} role={exportFeedback.tone === 'error' ? 'alert' : 'status'} data-testid="inspector-export-feedback">
+            {exportFeedback.text}
+          </span>
+        ) : null}
+      </section>
+    </>
+  );
+}
+
+interface ApprovalsContentProps {
+  approvals: LocalApproval[];
+  changedPaths: string[];
+  onFocusApprovals?: () => void;
+}
+
+/** 审批与回退：审批记录摘要 + 只读的回退/撤销说明（真正的撤销仍在时间线 step 行内）。 */
+function ApprovalsContent({ approvals, changedPaths, onFocusApprovals }: ApprovalsContentProps): React.JSX.Element {
+  return (
+    <>
+      <section className="wb-inspector-block" data-testid="inspector-approvals-summary">
+        <h3>{t('localWb.inspector.approvals')}</h3>
+        <p className="wb-inspector-hint" data-testid="inspector-approval-count">
+          {approvals.length === 0 ? tRevert('ia.approvals.none') : tRevert('ia.approvals.count', approvals.length)}
+        </p>
+        {approvals.length > 0 && onFocusApprovals ? (
+          <button type="button" className="btn btn-xs btn-outline wb-approvals-jump" data-testid="inspector-approvals-jump" onClick={onFocusApprovals}>
+            <Icon name="eye" className="icon-xs" />
+            {lt('localWb2.inspector.goApprovals')}
+          </button>
+        ) : null}
+      </section>
+
+      <section className="wb-inspector-block wb-revert-summary is-readonly" data-testid="inspector-revert-note">
+        <h3>{lt('localWb4.inspector.revert.title')}</h3>
+        <p className="wb-inspector-hint">{tRevert('ia.revert.summary.readonly')}</p>
+        <p className="wb-inspector-hint">{changedPaths.length === 0 ? tRevert('revert.summary.empty') : lt('localWb4.inspector.revert.count', changedPaths.length)}</p>
+      </section>
+    </>
+  );
+}
 
 export interface SessionInspectorProps {
   activeSession: LocalSession | null;
@@ -71,20 +314,16 @@ export default function SessionInspector({
   onRefreshFiles,
 }: SessionInspectorProps): React.JSX.Element {
   const injected = useInjectedContextSnapshot();
+  const [tab, setTab] = useState<InspectorTab>('overview');
   const [fileFilter, setFileFilter] = useState<'all' | 'changed'>('all');
-  const [exportFeedback, setExportFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-  const [revealFeedback, setRevealFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [exportFeedback, setExportFeedback] = useState<InspectorFeedback>(null);
+  const [revealFeedback, setRevealFeedback] = useState<InspectorFeedback>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
 
-  // 「本会话改动」和文件树的「仅本次改动」共用 changedPathsOf，避免计数与路径两套口径。
   const changedPaths = changedPathsOf(activeSession?.steps ?? []);
-  const changeSteps = (activeSession?.steps ?? [])
-    .filter(hasChange)
-    .map((step) => ({ step, path: step.toolPart?.change?.path ?? '' }));
-  const changedSet = new Set(changedPaths);
-  const visibleFiles = fileFilter === 'changed'
-    ? workspaceFiles.filter((entry) => changedSet.has(entry.path))
-    : workspaceFiles;
   const revealReady = hasRevealBridge();
+  const baseId = panelId ?? 'wb-inspector';
 
   async function onExportMarkdown(): Promise<void> {
     if (!activeSession) return;
@@ -104,53 +343,47 @@ export default function SessionInspector({
       : { tone: 'error', text: `${tResult('result.files.openDirFail')}${result.error ? `：${result.error}` : ''}` });
   }
 
-  function handleDrawerKey(event: React.KeyboardEvent<HTMLElement>): void {
-    if (!drawerOpen) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onClose?.();
-      return;
-    }
-    if (event.key !== 'Tab') return;
-    const node = event.currentTarget;
-    const items = focusableIn(node);
-    if (items.length === 0) {
-      event.preventDefault();
-      node.focus();
-      return;
-    }
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === node)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-
+  // 关闭时 LocalWorkbench 会在 effect 里解除主区 inert；提交阶段同步 focus 会被仍处于
+  // inert 的祖先吞掉，延后到下一帧再归还（与第 370 轮修复同口径）。
   const handlePanelRef = useCallback((node: HTMLElement | null): void => {
-    if (!node) {
-      // 卸载时归还焦点。关闭时 LocalWorkbench 会在 effect 里解除主区 inert；
-      // 提交阶段同步 focus 会被仍处于 inert 的祖先吞掉，延后到下一帧再归还。
-      const target = focusBeforeInspectorDrawer;
-      focusBeforeInspectorDrawer = null;
-      if (target?.isConnected) {
-        window.requestAnimationFrame(() => {
-          if (target.isConnected) target.focus();
-        });
+    if (node) {
+      panelRef.current = node;
+      const active = document.activeElement;
+      if (returnFocusRef.current === null && active instanceof HTMLElement && !node.contains(active)) {
+        returnFocusRef.current = active;
       }
       return;
     }
-    if (drawerOpen) {
-      if (!node.contains(document.activeElement)) {
-        const active = document.activeElement;
-        focusBeforeInspectorDrawer = active instanceof HTMLElement ? active : null;
-        node.focus();
-      }
+    panelRef.current = null;
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (target?.isConnected) {
+      window.requestAnimationFrame(() => {
+        if (target.isConnected) target.focus();
+      });
     }
-  }, [drawerOpen]);
+  }, []);
+
+  const dialogFocus = useDialogFocus({
+    open: drawerOpen,
+    onClose: () => onClose?.(),
+    containerRef: panelRef,
+    initialFocusSelector: '[role="tab"][aria-selected="true"]',
+  });
+
+  function onTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>): void {
+    const index = INSPECTOR_TABS.findIndex((entry) => entry.id === tab);
+    let next = -1;
+    if (event.key === 'ArrowRight') next = (index + 1) % INSPECTOR_TABS.length;
+    else if (event.key === 'ArrowLeft') next = (index + INSPECTOR_TABS.length - 1) % INSPECTOR_TABS.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = INSPECTOR_TABS.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    setTab(INSPECTOR_TABS[next].id);
+    const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]');
+    buttons?.[next]?.focus();
+  }
 
   const panelProps = {
     id: panelId,
@@ -159,8 +392,18 @@ export default function SessionInspector({
     role: drawerOpen ? 'dialog' : undefined,
     'aria-modal': drawerOpen ? true : undefined,
     'aria-label': lt('localWb4.action.details'),
-    onKeyDown: drawerOpen ? handleDrawerKey : undefined,
+    onKeyDown: drawerOpen ? dialogFocus.onKeyDown : undefined,
   } as const;
+
+  const status = loading
+    ? <div className="wb-skeleton" data-testid="wb-loading-inspector"><span className="wb-skeleton-line is-md" /><span className="wb-skeleton-line" /></div>
+    : !activeSession ? (
+      <div className="wb-state-card">
+        <Icon name="eye" className="wb-empty-icon" />
+        <strong>{t('localWb.inspector.empty')}</strong>
+        <p>{t('localWb.subtitle')}</p>
+      </div>
+    ) : null;
 
   return (
     <aside {...panelProps} className="wb-inspector" data-testid="wb-inspector" aria-busy={loading ? true : undefined}>
@@ -171,177 +414,83 @@ export default function SessionInspector({
         </button>
       </div>
 
-      {/* 高级抽屉内说明中台能力的价值，不占据首屏。 */}
-      <section className="wb-inspector-block wb-capability" aria-live="polite">
-        <h3>{lt('localWb2.capability.title')}</h3>
-        <p className={`wb-inspector-value is-${relayReady ? 'unlocked' : 'offline'}`}>
-          {relayReady ? lt('localWb2.capability.connected') : lt('localWb2.capability.offline')}
-        </p>
-        {relayReady ? (
-          <p className="wb-inspector-hint">{lt('localWb2.capability.connectedDetail')}</p>
-        ) : (
-          <button type="button" className="btn btn-xs btn-outline" onClick={onOpenConfig}>{lt('localWb2.capability.configure')}</button>
-        )}
-      </section>
+      <div className="wb-inspector-tabs" role="tablist" aria-label={lt('localWb4.inspector.tabsLabel')}>
+        {INSPECTOR_TABS.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            role="tab"
+            id={`${baseId}-tab-${entry.id}`}
+            className="wb-inspector-tab"
+            data-testid={`wb-inspector-tab-${entry.id}`}
+            aria-selected={tab === entry.id}
+            aria-controls={`${baseId}-panel-${entry.id}`}
+            tabIndex={tab === entry.id ? 0 : -1}
+            onClick={() => setTab(entry.id)}
+            onKeyDown={onTabKeyDown}
+          >
+            {lt(entry.label)}
+          </button>
+        ))}
+      </div>
 
-      {loading ? (
-        <div className="wb-skeleton" data-testid="wb-loading-inspector">
-          <span className="wb-skeleton-line is-md" />
-          <span className="wb-skeleton-line" />
+      <div className="wb-inspector-panels" data-testid="wb-inspector-panels">
+        <div
+          className="wb-inspector-panel"
+          role="tabpanel"
+          id={`${baseId}-panel-${tab}`}
+          aria-labelledby={`${baseId}-tab-${tab}`}
+          tabIndex={0}
+        >
+          {status ?? (tab === 'overview' ? (
+            <>
+              <section className="wb-inspector-block wb-capability" aria-live="polite">
+                <h3>{lt('localWb2.capability.title')}</h3>
+                <p className={`wb-inspector-value is-${relayReady ? 'unlocked' : 'offline'}`}>
+                  {relayReady ? lt('localWb2.capability.connected') : lt('localWb2.capability.offline')}
+                </p>
+                {relayReady ? (
+                  <p className="wb-inspector-hint">{lt('localWb2.capability.connectedDetail')}</p>
+                ) : (
+                  <button type="button" className="btn btn-xs btn-outline" onClick={onOpenConfig}>{lt('localWb2.capability.configure')}</button>
+                )}
+              </section>
+              {activeSession ? (
+                <OverviewContent
+                  activeSession={activeSession}
+                  selectedProvider={selectedProvider}
+                  relayReady={relayReady}
+                  onOpenConfig={onOpenConfig}
+                />
+              ) : null}
+            </>
+          ) : tab === 'files' && activeSession ? (
+            <FilesContent
+              activeSession={activeSession}
+              workspaceFiles={workspaceFiles}
+              selectedPaths={selectedPaths}
+              filesError={filesError}
+              filesLoading={filesLoading}
+              filePreview={filePreview}
+              previewError={previewError}
+              onToggleFile={onToggleFile}
+              onPreviewFile={onPreviewFile}
+              onRefreshFiles={onRefreshFiles}
+              onReveal={(path) => void onReveal(path)}
+              revealReady={revealReady}
+              fileFilter={fileFilter}
+              onFileFilterChange={setFileFilter}
+              exportFeedback={exportFeedback}
+              revealFeedback={revealFeedback}
+              onExportMarkdown={() => void onExportMarkdown()}
+              injectedFiles={injected.files.length}
+              injectedChars={injected.totalChars}
+            />
+          ) : tab === 'approvals' ? (
+            <ApprovalsContent approvals={approvals} changedPaths={changedPaths} onFocusApprovals={onFocusApprovals} />
+          ) : null)}
         </div>
-      ) : !activeSession ? (
-        <div className="wb-state-card">
-          <Icon name="eye" className="wb-empty-icon" />
-          <strong>{t('localWb.inspector.empty')}</strong>
-          <p>{t('localWb.subtitle')}</p>
-        </div>
-      ) : (
-        <>
-          <section className="wb-inspector-block">
-            <h3>{t('localWb.inspector.state')}</h3>
-            <dl className="wb-kv">
-              <div><dt>{t('localWb.inspector.status')}</dt><dd><StatusChip status={activeSession.status} text={t(`localWb.status.${activeSession.status}`)} /></dd></div>
-              <div><dt>{t('localWb.inspector.model')}</dt><dd>{activeSession.model}</dd></div>
-              <div><dt>{t('localWb.inspector.created')}</dt><dd>{formatClock(activeSession.createdAt)}</dd></div>
-              <div><dt>{t('localWb.inspector.updated')}</dt><dd>{formatClock(activeSession.updatedAt)}</dd></div>
-            </dl>
-            <button
-              type="button"
-              className="btn btn-xs btn-outline wb-export-btn"
-              data-testid="inspector-export-markdown"
-              onClick={() => void onExportMarkdown()}
-            >
-              <Icon name="download" className="icon-xs" />
-              {tResult('result.md.button')}
-            </button>
-            {exportFeedback ? (
-              <span className={`wb-feedback is-${exportFeedback.tone}`} role={exportFeedback.tone === 'error' ? 'alert' : 'status'} data-testid="inspector-export-feedback">
-                {exportFeedback.text}
-              </span>
-            ) : null}
-          </section>
-
-          <section className="wb-inspector-block" data-testid="inspector-approvals-summary">
-            <h3>{t('localWb.inspector.approvals')}</h3>
-            <p className="wb-inspector-hint" data-testid="inspector-approval-count">
-              {approvals.length === 0 ? tRevert('ia.approvals.none') : tRevert('ia.approvals.count', approvals.length)}
-            </p>
-            {approvals.length > 0 && onFocusApprovals ? (
-              <button type="button" className="btn btn-xs btn-outline wb-approvals-jump" data-testid="inspector-approvals-jump" onClick={onFocusApprovals}>
-                <Icon name="eye" className="icon-xs" />
-                {lt('localWb2.inspector.goApprovals')}
-              </button>
-            ) : null}
-          </section>
-
-          <section className="wb-inspector-block wb-revert-summary is-readonly" data-testid="inspector-revert-summary">
-            <h3>{tRevert('revert.summary.title')} · {changedPaths.length}</h3>
-            <p className="wb-inspector-hint">{tRevert('ia.revert.summary.readonly')}</p>
-            {changedPaths.length === 0 ? (
-              <p className="wb-state-card is-inline">{tRevert('revert.summary.empty')}</p>
-            ) : (
-              <ul className="wb-revert-list" data-testid="inspector-changed-paths">
-                {changedPaths.map((path) => {
-                  const hit = changeSteps.find((entry) => entry.path === path);
-                  return (
-                    <li key={path} className="wb-revert-row" data-path={path} data-step-seq={hit?.step.seq}>
-                      <span title={path}>{hit ? tRevert('revert.summary.seq', hit.step.seq, path) : path}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-
-          <section className="wb-inspector-block">
-            <h3>{tCtx('ctx.usage.title')}</h3>
-            {(() => {
-              const usageSteps = activeSession.steps.filter((step) => step.usage);
-              return usageSteps.length === 0 ? (
-                <p className="wb-state-card is-inline">{tCtx('ctx.usage.empty')}</p>
-              ) : (
-                <ul className="wb-usage-list">
-                  {usageSteps.map((step) => (
-                    <li key={step.seq} className="wb-usage-row" data-step-seq={step.seq}>
-                      <span>{tCtx('ctx.usage.tokens',
-                        ctxNumber(step.usage?.promptTokens),
-                        ctxNumber(step.usage?.completionTokens),
-                        ctxNumber(step.usage?.totalTokens))}</span>
-                      <span>{tCtx('ctx.usage.cost', ctxCost(step.usage?.costUsd))}</span>
-                    </li>
-                  ))}
-                </ul>
-              );
-            })()}
-          </section>
-
-          <section className="wb-inspector-block">
-            <h3>
-              {lt('localWb2.files.title')}
-              <button type="button" className="btn btn-xs btn-ghost" onClick={onRefreshFiles} aria-label={lt('localWb2.files.refresh')}>
-                <Icon name="refresh" className="icon-xs" />
-              </button>
-            </h3>
-            <div className="wb-file-filter" role="group" aria-label={tResult('result.files.changed')}>
-              <button type="button" className={`btn btn-xs ${fileFilter === 'all' ? 'btn-primary' : 'btn-outline'}`} aria-pressed={fileFilter === 'all'} onClick={() => setFileFilter('all')}>{tResult('result.files.all')}</button>
-              <button type="button" className={`btn btn-xs ${fileFilter === 'changed' ? 'btn-primary' : 'btn-outline'}`} aria-pressed={fileFilter === 'changed'} onClick={() => setFileFilter('changed')}>{tResult('result.files.changed')}</button>
-            </div>
-            {filesError ? <p className="wb-alert is-error" role="alert">{filesError}</p> : null}
-            {filesLoading ? <p className="wb-hint">{lt('localWb2.files.loading')}</p> : null}
-            {!filesError && !filesLoading && visibleFiles.length === 0 ? (
-              <p className="wb-state-card is-inline">{fileFilter === 'changed' ? tResult('result.files.changedEmpty') : lt('localWb2.files.empty')}</p>
-            ) : null}
-            <div className="wb-file-tree">
-              {visibleFiles.map((entry) => (
-                <label key={entry.path} className="wb-file-item">
-                  <input type="checkbox" checked={selectedPaths.includes(entry.path)} onChange={() => onToggleFile(entry.path)} />
-                  <button type="button" className="wb-file-name" title={entry.path} onClick={() => void onPreviewFile(entry.path)}>{entry.path}</button>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-outline"
-                    disabled={!revealReady}
-                    title={revealReady ? undefined : tResult('result.files.noBridge')}
-                    onClick={() => void onReveal(entry.path)}
-                  >{tResult('result.files.openDir')}</button>
-                </label>
-              ))}
-            </div>
-            {revealFeedback ? <p className={`wb-feedback is-${revealFeedback.tone}`} role={revealFeedback.tone === 'error' ? 'alert' : 'status'}>{revealFeedback.text}</p> : null}
-            {tCtx('ctx.files.pending', injected.files.length, injected.totalChars) ? (
-              <p className="wb-inspector-hint">{tCtx('ctx.files.pending', injected.files.length, injected.totalChars)}</p>
-            ) : null}
-            {previewError ? <p className="wb-alert is-error" role="alert">{previewError}</p> : null}
-            {filePreview ? (
-              <div className="wb-file-preview">
-                <strong title={filePreview.path}>{lt('localWb2.files.preview')} · {filePreview.path}</strong>
-                <pre>{filePreview.content}</pre>
-              </div>
-            ) : null}
-          </section>
-
-          <section className="wb-inspector-block">
-            <h3>{t('localWb.inspector.workspace')}</h3>
-            <p className="wb-inspector-value" title={activeSession.workspaceRoot}>
-              {activeSession.workspaceRoot.split(/[\\/]/).pop() || activeSession.workspaceRoot}
-            </p>
-            <p className="wb-inspector-hint">{t('localWb.inspector.workspaceHint')}</p>
-          </section>
-
-          <section className="wb-inspector-block">
-            <h3>{t('localWb.inspector.provider')}</h3>
-            {selectedProvider ? (
-              <dl className="wb-kv">
-                <div><dt>{t('localWb.inspector.providerName')}</dt><dd>{selectedProvider.label}</dd></div>
-                <div><dt>{t('localWb.inspector.providerUrl')}</dt><dd>{selectedProvider.baseUrlMasked || '—'}</dd></div>
-                <div><dt>{t('localWb.inspector.providerKey')}</dt><dd>{selectedProvider.apiKeyMasked ? t('localWb.inspector.keyReady') : t('localWb.inspector.keyMissing')}</dd></div>
-              </dl>
-            ) : (
-              <p className="wb-state-card is-inline">{relayReady ? lt('localWb2.model.relay') : t('localWb.empty.noProvider')}</p>
-            )}
-            <button type="button" className="btn btn-xs btn-outline" onClick={onOpenConfig}>{lt('localWb4.action.settings')}</button>
-          </section>
-        </>
-      )}
+      </div>
     </aside>
   );
 }
