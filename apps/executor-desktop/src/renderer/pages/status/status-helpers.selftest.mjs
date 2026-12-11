@@ -13,6 +13,7 @@ import {
   isEditableTarget,
   maskAdminApiUrl,
   normalizeConnectionCenter,
+  resolveStatusView,
   statusConfigNumber,
   statusConfigText,
   stopActionGate,
@@ -97,6 +98,14 @@ for (const [raw, want] of [
   ['https://user:pass@admin.example.com:8443/api/v1?token=abc#frag', 'https://admin.example.com:8443/…/v1'],
   ['http://127.0.0.1:3105/health?access_token=secret', 'http://127.0.0.1:3105/…/health'],
   ['https://admin.example.com/api/secret-token?x=1', 'https://admin.example.com/…/[redacted]'],
+  // ST-05：前缀型与 ≥16 位混合字母数字一律脱敏；正常路径/版本号不误伤。
+  ['https://api.example.com/tenant/tok_abcdef1234567890', 'https://api.example.com/…/[redacted]'],
+  ['https://api.example.com/tenant/sk_proj_abc123', 'https://api.example.com/…/[redacted]'],
+  ['https://api.example.com/api/BearerAbc123', 'https://api.example.com/…/[redacted]'],
+  ['https://api.example.com/api/abcDEF1234567890', 'https://api.example.com/…/[redacted]'],
+  ['https://api.example.com/tenant/v1', 'https://api.example.com/…/v1'],
+  ['https://api.example.com/tenant/v1.2.3', 'https://api.example.com/…/v1.2.3'],
+  ['https://api.example.com/tenant/1234567890123456', 'https://api.example.com/…/1234567890123456'],
   ['—', null],
   ['', null],
   ['not a url', null],
@@ -185,5 +194,37 @@ assert.equal(statusConfigNumber(undefined, 'maxConcurrentTasks'), 0, '缺 config
 assert.equal(statusConfigNumber({ maxConcurrentTasks: NaN }, 'maxConcurrentTasks'), 0, 'NaN → 上限未知');
 assert.equal(statusConfigNumber({ maxConcurrentTasks: 6 }, 'maxConcurrentTasks', 8002), 6);
 assert.equal(statusConfigNumber({}, 'executorPort', 8002), 8002, '部分字段缺失 → 端口默认值');
+
+// 12. R15 ST-01/02/03/06 + LV-01：状态页单一事实入口的真值表。
+function view(patch = {}) {
+  return resolveStatusView({
+    status: 'online', running: true, statusLoaded: true, statusReadError: null,
+    pendingAction: null, centerOverall: 'ok',
+    totalLines: 0, loadedLines: 0, ...patch,
+  });
+}
+// ST-01：offline 推送后 running 未知（不是从字符串反推 true），停止钮退场。
+const offlinePush = view({ status: 'offline', running: null });
+assert.equal(offlinePush.hero, 'offlineUnknown');
+assert.equal(offlinePush.control, 'refresh', '未知进程态不能给停止/启动主钮');
+// 仅在权威 getStatus 明确 running=true 时才允许「本地进程仍在运行」文案。
+assert.equal(view({ status: 'offline', running: true }).hero, 'offlineRunning');
+assert.equal(view({ status: 'offline', running: true }).control, 'stop');
+// ST-02：读取失败与「未加载」分开，失败只给重试，不回落 stopped/start。
+const readFail = view({ status: 'stopped', running: null, statusReadError: 'boom' });
+assert.equal(readFail.hero, 'readError');
+assert.equal(readFail.control, 'retry');
+// ST-03：加载中不预设 stopped/starting。
+const loading = view({ status: 'stopped', running: null, statusLoaded: false });
+assert.equal(loading.hero, 'reading');
+assert.equal(loading.control, 'loading');
+// ST-06：中心异常时在线 hero 不宣称「正在接收任务」。
+assert.equal(view({ centerOverall: 'bad' }).hero, 'degradedOnline');
+assert.equal(view({ centerOverall: 'warn' }).hero, 'degradedOnline');
+assert.equal(view({ centerOverall: 'unknown' }).hero, 'normal');
+// LV-01：3000→500 是截断；500→500 / 350→350 不是截断。
+assert.equal(view({ totalLines: 3000, loadedLines: 500 }).logTruncated, true);
+assert.equal(view({ totalLines: 500, loadedLines: 500 }).logTruncated, false);
+assert.equal(view({ totalLines: 350, loadedLines: 350 }).logTruncated, false);
 
 console.log('status-helpers selftest: all assertions passed');

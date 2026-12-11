@@ -494,3 +494,86 @@ function loadTsModule(file, deps = {}) {
 
   console.log('R14 消息分段/空轮次自检: CV-11 fenced/inline/URL/转义/渲染 + CV-12 idle 边界通过');
 }
+
+// ── R15 LV-03 / ST-04：日志查看器判据真执行 ───────────────────────────────
+// 真执行两个组件模块导出的纯函数（TSX 内存转 CJS、依赖显式注入）；DOM 焦点链与
+// scrollWidth 由 artifacts/verification/client-ui-r15/lv-03-st-04-probe.cjs 真机断言。
+{
+  const reactStub = {
+    memo: (fn) => fn,
+    useCallback: (fn) => fn,
+    useEffect: () => {},
+    useMemo: (fn) => fn(),
+    useRef: (v) => ({ current: v }),
+    useState: (v) => [v, () => {}],
+    useId: () => 'stub-id',
+    createElement: () => null,
+    Fragment: Symbol('Fragment'),
+  };
+  const i18nStub = {
+    createCfgTexts: () => (key) => key,
+    resolveRendererLocale: () => 'zh',
+  };
+  const iconStub = { __esModule: true, default: () => null };
+  const viewer = loadTsModule(resolve(here, '../components/LogViewer.tsx'), {
+    react: reactStub,
+    'react-dom': { createPortal: () => null },
+    './Icon': iconStub,
+    './LogLineList': { __esModule: true, default: () => null },
+    '../i18n': i18nStub,
+  });
+  const list = loadTsModule(resolve(here, '../components/LogLineList.tsx'), {
+    react: reactStub,
+    './Icon': iconStub,
+    './HighlightText': { __esModule: true, default: () => null },
+    './FormattedLogText': { __esModule: true, default: () => null, extractLineTrace: () => null },
+    '../i18n': i18nStub,
+  });
+
+  // LV-03 判据：2 屏宽、5000 字行、窄窗缩放与无 DOM 兜底边界。
+  const longLine = 'x'.repeat(5000);
+  assert.equal(viewer.AUTO_WRAP_VIEWPORTS, 2, 'LV-03：超长行判据必须是 2 屏宽');
+  assert.equal(viewer.isOverlongLogLine(longLine, 1440), true, 'LV-03：5000 字行 @1440 默认折行');
+  assert.equal(viewer.isOverlongLogLine('x'.repeat(80), 1440), false, 'LV-03：短行不触发自动折行');
+  assert.equal(viewer.isOverlongLogLine('x'.repeat(200), 760), true, 'LV-03：760 窄窗 200 字超 2 屏');
+  assert.equal(viewer.isOverlongLogLine('x'.repeat(100), 760), false, 'LV-03：100 字 @760 未超 2 屏');
+  assert.equal(viewer.isOverlongLogLine('x'.repeat(380), 0), true, 'LV-03：无 DOM 时 380 字兜底为真');
+  assert.equal(viewer.isOverlongLogLine('x'.repeat(379), 0), false, 'LV-03：379 字兜底边界为假');
+
+  // ST-04 roving 纯函数：方向键/Home/End 与越界钳制，非导航键交还容器。
+  const move = list.rovingToolIndex;
+  assert.equal(move('ArrowDown', 0, 4), 1, 'ST-04：ArrowDown 下一个工具');
+  assert.equal(move('ArrowDown', 3, 4), 0, 'ST-04：末尾 ArrowDown 回环到首工具');
+  assert.equal(move('ArrowUp', 0, 4), 3, 'ST-04：首工具 ArrowUp 回环到末尾');
+  assert.equal(move('ArrowUp', 2, 4), 1, 'ST-04：ArrowUp 上一个工具');
+  assert.equal(move('Home', 2, 4), 0, 'ST-04：Home 到首工具');
+  assert.equal(move('End', 1, 4), 3, 'ST-04：End 到末工具');
+  assert.equal(move('Tab', 1, 4), null, 'ST-04：非导航键不吞（交还容器）');
+  assert.equal(move('ArrowDown', 0, 0), null, 'ST-04：0 工具时无移动');
+  assert.equal(move('ArrowDown', 99, 4), 0, 'ST-04：越界 current 钳制后回环');
+
+  // 接线锚点：纯函数存在还不够，必须真接到 tabIndex/onKeyDown 与折行容器上。
+  const listSrc = readFileSync(resolve(here, '../components/LogLineList.tsx'), 'utf8');
+  const viewerSrc = readFileSync(resolve(here, '../components/LogViewer.tsx'), 'utf8');
+  const cssSrc = readFileSync(resolve(here, '../styles/components.css'), 'utf8');
+  assert.equal(
+    (listSrc.match(/tabIndex=\{[^}]*rovingIdx[^}]*\? 0 : -1\}/g) || []).length,
+    2,
+    'ST-04：打开/复制两个行工具都必须接 roving tabIndex',
+  );
+  assert.equal(
+    (listSrc.match(/onKeyDown=\{\(e\) => onToolKeyDown\(e,/g) || []).length,
+    2,
+    'ST-04：两个行工具都必须接方向键处理',
+  );
+  assert.ok(viewerSrc.includes('useAutoWrap(displayed, containerRef)'), 'LV-03：查看器必须调用自动折行 hook');
+  assert.ok(viewerSrc.includes('new ResizeObserver(measure)'), 'LV-03：必须随内容区宽度重算判据');
+  assert.ok(viewerSrc.includes('log-fs-autowrap'), 'LV-03：工具行必须渲染可见提示');
+  assert.match(
+    cssSrc,
+    /\.log-viewer\.wrap\s*\{[^}]*white-space:\s*pre-wrap[^}]*overflow-wrap:\s*anywhere/s,
+    'LV-03：wrap 模式必须 anywhere 断长词',
+  );
+
+  console.log('R15 LV-03/ST-04 日志查看器自检: 判据 7 + roving 9 + 接线 7 断言通过');
+}

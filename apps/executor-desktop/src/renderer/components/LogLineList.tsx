@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon';
 import HighlightText from './HighlightText';
 import FormattedLogText, { extractLineTrace } from './FormattedLogText';
@@ -53,6 +53,22 @@ export interface LogLineListProps {
 
 type CopyFeedback = 'none' | 'copied' | 'error';
 
+/**
+ * ST-04 roving tabindex：方向键/Home/End 在行工具间移动焦点，返回下一个全局工具下标；
+ * 非导航键返回 null（交还容器原有的滚动/语义）。纯函数，selftest 直接断言全分支。
+ */
+export function rovingToolIndex(key: string, current: number, count: number): number | null {
+  if (count <= 0) return null;
+  const at = Math.min(Math.max(current, 0), count - 1);
+  switch (key) {
+    case 'ArrowDown': return (at + 1) % count;
+    case 'ArrowUp': return (at - 1 + count) % count;
+    case 'Home': return 0;
+    case 'End': return count - 1;
+    default: return null;
+  }
+}
+
 interface LogRowProps {
   line: ViewerLine;
   i: number;
@@ -70,6 +86,12 @@ interface LogRowProps {
   onOpenFile?: () => void;
   onOpenFileTitle: string;
   onCopy: (text: string, i: number) => void;
+  /** 全局行工具下标（打开/复制），同一时刻仅 rovingIdx 对应项 tabIndex=0 */
+  openToolIdx?: number;
+  copyToolIdx: number;
+  rovingIdx: number;
+  onToolFocus: (idx: number) => void;
+  onToolKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>, idx: number) => void;
 }
 
 const LogRow = memo(function LogRow({
@@ -87,6 +109,11 @@ const LogRow = memo(function LogRow({
   onOpenFile,
   onOpenFileTitle,
   onCopy,
+  openToolIdx,
+  copyToolIdx,
+  rovingIdx,
+  onToolFocus,
+  onToolKeyDown,
 }: LogRowProps) {
   return (
     <div
@@ -102,6 +129,9 @@ const LogRow = memo(function LogRow({
             className="log-line-tool"
             title={onOpenFileTitle}
             aria-label={onOpenFileTitle}
+            tabIndex={openToolIdx === rovingIdx ? 0 : -1}
+            onFocus={() => onToolFocus(openToolIdx!)}
+            onKeyDown={(e) => onToolKeyDown(e, openToolIdx!)}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={onOpenFile}
           >
@@ -113,6 +143,9 @@ const LogRow = memo(function LogRow({
           className={`log-line-tool${copyFeedback === 'copied' ? ' is-ok' : copyFeedback === 'error' ? ' is-err' : ''}`}
           title={copyFeedback === 'error' ? copyFailTitle : t('logviewer.copyLine')}
           aria-label={t('logviewer.copyLine')}
+          tabIndex={copyToolIdx === rovingIdx ? 0 : -1}
+          onFocus={() => onToolFocus(copyToolIdx)}
+          onKeyDown={(e) => onToolKeyDown(e, copyToolIdx)}
           onClick={() => onCopy(line.text, i)}
         >
           <Icon name={copyFeedback === 'copied' ? 'check' : copyFeedback === 'error' ? 'close' : 'copy'} className="icon-xs" />
@@ -145,6 +178,32 @@ export default function LogLineList({
   // 仅复制反馈按行下标下发至对应 memo 行组件。
   const [copyIdx, setCopyIdx] = useState<number | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>('none');
+  // ST-04：整列表同一时刻只有 1 个行工具在 Tab 序（tabIndex=0），其余 -1；
+  // 焦点进入工具后方向键/Home/End 在同一 .log-viewer 容器内遍历全部工具。
+  // DOM 顺序：warn/error 行「打开文件」在前，「复制此行」在后，逐行累计全局下标。
+  const [rovingIdx, setRovingIdx] = useState(0);
+  const toolIndexByRow = useMemo(() => {
+    const map = new Map<number, { open?: number; copy: number }>();
+    let seq = 0;
+    for (const { line, i } of displayed) {
+      const entry: { open?: number; copy: number } = { copy: 0 };
+      if (onOpenFile && line.level !== '') entry.open = seq++;
+      entry.copy = seq++;
+      map.set(i, entry);
+    }
+    return { map, count: seq };
+  }, [displayed, onOpenFile]);
+  const effectiveRovingIdx = Math.min(rovingIdx, Math.max(0, toolIndexByRow.count - 1));
+  const handleToolFocus = useCallback((idx: number) => setRovingIdx(idx), []);
+  const handleToolKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    const next = rovingToolIndex(event.key, idx, toolIndexByRow.count);
+    if (next === null) return;
+    event.preventDefault();
+    setRovingIdx(next);
+    const tools = event.currentTarget.closest('.log-viewer')
+      ?.querySelectorAll<HTMLElement>('.log-line-tool');
+    tools?.[next]?.focus();
+  }, [toolIndexByRow.count]);
   // P3-3：最近一次复制失败是否因内容过大（超 1MiB 被 preload 拒绝）——
   // 失败 title 据此区分「内容过大 / 一般失败」。
   const copyFailTooLargeRef = useRef(false);
@@ -227,6 +286,11 @@ export default function LogLineList({
             onOpenFile={onOpenFile}
             onOpenFileTitle={onOpenFileTitle}
             onCopy={handleCopy}
+            openToolIdx={toolIndexByRow.map.get(i)?.open}
+            copyToolIdx={toolIndexByRow.map.get(i)?.copy ?? 0}
+            rovingIdx={effectiveRovingIdx}
+            onToolFocus={handleToolFocus}
+            onToolKeyDown={handleToolKeyDown}
           />
         );
       })}

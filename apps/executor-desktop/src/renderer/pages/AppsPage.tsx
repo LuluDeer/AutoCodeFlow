@@ -42,6 +42,8 @@ import {
   hasRealAppControl,
   resolveAppControlInvoke,
 } from './apps/apps-control';
+// AP-01：原生 <details> 不认 Esc，helper 外提以守住本文件的体量棘轮。
+import { closeAppxMenuOnEscape } from './apps/apps-menu';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
 
@@ -1197,12 +1199,8 @@ export default function AppsPage() {
                                 ? (status === 'running' ? t('apps.controlStop') : t('apps.controlStart'))
                                 : t('apps.controlViaStatusShort')}
                           </button>
-                          <details className="appx-menu">
-                            <summary
-                              className="btn btn-sm appx-menu-trigger"
-                              aria-label={t('appx.col.actions')}
-                              title={t('appx.col.actions')}
-                            >⋯</summary>
+                          <details className="appx-menu" onKeyDown={closeAppxMenuOnEscape}>
+                            <summary className="btn btn-sm appx-menu-trigger" aria-label={t('appx.col.actions')} title={t('appx.col.actions')}>⋯</summary>
                             <div className="appx-menu-pop">
                               <button
                                 type="button"

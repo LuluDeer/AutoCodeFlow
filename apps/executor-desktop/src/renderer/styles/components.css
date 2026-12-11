@@ -464,6 +464,14 @@ select.input {
 }
 .log-viewer.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .log-viewer:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* LV-03：超长行自动折行提示（工具行内，非按钮，不占 Tab 序）。 */
+.log-fs-autowrap {
+  align-self: center;
+  color: var(--yellow-text);
+  font-size: 11px;
+  white-space: nowrap;
+  user-select: none;
+}
 
 /* 单条日志行（position:relative 供 V4-2 行内工具 hover 浮现定位） */
 .log-line { display: block; position: relative; min-height: 0; padding: 0 2px; border-radius: 3px; }
@@ -512,6 +520,8 @@ select.input {
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .log-line-tool:hover { color: var(--text); background: var(--surface-2); }
+/* ST-04：roving tabindex 使多数工具 tabIndex=-1，方向键聚焦仍须有可见焦点环。 */
+.log-line-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .log-line-tool.is-ok { color: var(--accent); }
 .log-line-tool.is-err { color: var(--red-text); }
 .log-line-tool .icon { width: 12px; height: 12px; }

@@ -6,6 +6,92 @@ import { createCfgTexts, resolveRendererLocale } from '../i18n';
 
 /** V4 后续优化（6）：查看器内置文案入双语表（zh 值与原硬编码逐字一致）。 */
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
+/** LV-03：i18n.ts 本轮由 C1 持有，这一条新增提示只在本地做双语，不改共享表。 */
+const AUTO_WRAP_HINT = resolveRendererLocale(() => navigator.language) === 'zh'
+  ? '超长行已自动折行'
+  : 'Long line auto-wrapped';
+
+/**
+ * LV-03 判据：单条日志行估算宽度达到「内容区 2 屏宽」即默认折行（1440 客户区
+ * ≈ 2880px / 等宽字体约 7.6px/字 ≈ 379 字）。clientWidth=0（首帧/无 DOM）时用
+ * 380 字兜底。纯函数，selftest 直接断言边界与缩放视口。
+ */
+export const AUTO_WRAP_VIEWPORTS = 2;
+export const AUTO_WRAP_FALLBACK_CHARS = 380;
+const MONO_CHAR_PX = 7.6;
+export function isOverlongLogLine(text: string, clientWidth: number): boolean {
+  const budgetPx = clientWidth > 0
+    ? clientWidth * AUTO_WRAP_VIEWPORTS
+    : MONO_CHAR_PX * AUTO_WRAP_FALLBACK_CHARS;
+  return text.length * MONO_CHAR_PX >= budgetPx;
+}
+
+interface AutoWrapState {
+  wrapLines: boolean;
+  toggle: () => void;
+  hint: React.ReactNode;
+}
+
+/**
+ * LV-03：超长行默认折行；用户手动切一次后以用户选择为准，后续新行不覆盖。
+ * ResizeObserver 实时跟踪内容宽度，1440/1024/760 切换都会重算判据。
+ */
+function useAutoWrap(
+  displayed: Array<{ line: ViewerLine }>,
+  containerRef: React.RefObject<HTMLDivElement | null>,
+): AutoWrapState {
+  const [userChoice, setUserChoice] = useState<boolean | null>(null);
+  const [clientWidth, setClientWidth] = useState(0);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => setClientWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [containerRef]);
+  const overlong = displayed.some(({ line }) => isOverlongLogLine(line.text, clientWidth));
+  const wrapLines = userChoice ?? overlong;
+  return {
+    wrapLines,
+    toggle: () => setUserChoice(!wrapLines),
+    hint: overlong && wrapLines
+      ? <span className="log-fs-autowrap" title={AUTO_WRAP_HINT}>{AUTO_WRAP_HINT}</span>
+      : null,
+  };
+}
+
+interface EmptyStatesProps {
+  lines: ViewerLine[];
+  error: string | null;
+  loading: boolean;
+  filteredCount: number;
+  q: string;
+  emptyState?: React.ReactNode;
+  emptyFilteredState?: React.ReactNode;
+}
+
+/** 空态/筛选空态抽成子组件，保持主查看器函数体在 300 行体量闸内。 */
+function LogEmptyStates({
+  lines, error, loading, filteredCount, q, emptyState, emptyFilteredState,
+}: EmptyStatesProps) {
+  return (
+    <>
+      {lines.length === 0 && !error && (
+        loading
+          ? <span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('logviewer.loadingLogs')}</span>
+          : (emptyState ?? <span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('logviewer.waiting')}</span>)
+      )}
+      {filteredCount === 0 && lines.length > 0 && (
+        emptyFilteredState ?? (
+          <span className="log-empty"><Icon name="search" className="icon-xs" />{q ? t('logviewer.noMatch') : t('logviewer.levelEmpty')}</span>
+        )
+      )}
+    </>
+  );
+}
 
 /**
  * 共享全屏日志查看器（日志工作台 v3 第一步：从 StatusWindow 原样抽取）。
@@ -145,7 +231,6 @@ export default function LogViewer({
   const [matchIdx, setMatchIdx] = useState(0);
   const [visibleCount, setVisibleCount] = useState(LOG_VIEWER_PAGE);
   const [following, setFollowing] = useState(true);
-  const [wrapLines, setWrapLines] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [showFiles, setShowFiles] = useState(initialShowFiles === true);
@@ -173,6 +258,8 @@ export default function LogViewer({
     ? filtered.slice(searchStart, searchStart + LOG_VIEWER_PAGE)
     : filtered.slice(-visibleCount);
   const hiddenCount = filtered.length - displayed.length;
+  // LV-03：超长行默认折行 hook 必须在 displayed 之后调用（判据吃当前窗口行）。
+  const { wrapLines, toggle: toggleWrap, hint: autoWrapHint } = useAutoWrap(displayed, containerRef);
 
   // ── 暂停跟随新行提示：跟随暂停期间逐行累计新到的行；恢复跟随（回到底部 /
   // 点击胶囊）即清零。用「上一次最后一行的 id」从尾部回扫计数，缓冲截断
@@ -360,7 +447,8 @@ export default function LogViewer({
           </span>
         )}
         <div className="log-fs-tools-actions">
-          <button className="btn btn-sm" aria-pressed={wrapLines} onClick={() => setWrapLines((value) => !value)}>{wrapLines ? t('logviewer.unwrap') : t('logviewer.wrap')}</button>
+          {autoWrapHint}
+          <button className="btn btn-sm" aria-pressed={wrapLines} onClick={toggleWrap}>{wrapLines ? t('logviewer.unwrap') : t('logviewer.wrap')}</button>
           <button className="btn btn-sm" onClick={jumpToLatest}>{following && !q ? t('logviewer.following') : t('logviewer.jumpLatest')}</button>
           {extraTools}
         </div>
@@ -412,16 +500,10 @@ export default function LogViewer({
               onOpenFile={onOpenFile}
               onOpenFileTitle={onOpenFileTitle}
             />
-            {lines.length === 0 && !error && (
-              loading
-                ? <span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('logviewer.loadingLogs')}</span>
-                : (emptyState ?? <span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('logviewer.waiting')}</span>)
-            )}
-            {filtered.length === 0 && lines.length > 0 && (
-              emptyFilteredState ?? (
-                <span className="log-empty"><Icon name="search" className="icon-xs" />{q ? t('logviewer.noMatch') : t('logviewer.levelEmpty')}</span>
-              )
-            )}
+            <LogEmptyStates
+              lines={lines} error={error} loading={loading} filteredCount={filtered.length}
+              q={q} emptyState={emptyState} emptyFilteredState={emptyFilteredState}
+            />
           </div>
           {/* 跟随暂停期间有新行到达：顶部中央胶囊，点击回底并恢复跟随 */}
           {newCount > 0 && !following && (

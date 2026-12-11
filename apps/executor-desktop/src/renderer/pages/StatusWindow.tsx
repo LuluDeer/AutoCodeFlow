@@ -15,6 +15,7 @@ import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../
 import { concurrencyGauge } from '../concurrency-gauge';
 import RunningTaskChip from './status/RunningTaskChip';
 import WorkbenchOpenButton from './status/WorkbenchOpenButton';
+import { makeStatusLabels, statusHeroCopy } from './status/status-hero-copy';
 import {
   agentPollingLabelKey,
   connectionStatusLabelKey,
@@ -24,6 +25,7 @@ import {
   formatRunningDuration,
   formatRunningMs,
   normalizeConnectionCenter,
+  resolveStatusView,
   statusConfigNumber, statusConfigText,
   stopActionGate,
   useStatusCtrlF,
@@ -51,19 +53,7 @@ const TRAY_TIP_DISMISSED_KEY = 'acf-tray-tip-dismissed';
 
 type Status = 'online' | 'offline' | 'pending' | 'stopped';
 
-const STATUS_LABEL: Record<Status, string> = {
-  online:  t('status.label.online'),
-  offline: t('status.label.offline'),
-  pending: t('status.label.pending'),
-  stopped: t('status.label.stopped'),
-};
-
-const STATUS_DESC: Record<Status, string> = {
-  online:  t('status.desc.online'),
-  offline: t('status.desc.offline'),
-  pending: t('status.desc.pending'),
-  stopped: t('status.desc.stopped'),
-};
+const STATUS_LABEL = makeStatusLabels(t);
 
 /** T4：状态卡只展示短 ID（首 8 + 末 4），复制仍走 CopyValue 的完整值通道。 */
 function shortAssignmentId(id: string): string {
@@ -394,8 +384,12 @@ function summarizeToday(records: TodaySummaryRecord[]): TodaySummary | null {
 // ── 主状态页 ──────────────────────────────────────────
 export default function StatusWindow({ active }: { active: boolean }) {
   const [status, setStatus] = useState<Status>('stopped');
-  const [running, setRunning] = useState(false);
+  // null = 权威值尚未读到 / 推送后待确认（ST-01），不再把字符串当进程存活证据。
+  const [running, setRunning] = useState<boolean | null>(null);
   const [statusLoaded, setStatusLoaded] = useState(false);
+  const [statusReadError, setStatusReadError] = useState<string | null>(null);
+  // LV-01：当日日志真实行数与渲染缓冲分离（slice(-500) 不再抹掉总数）。
+  const [totalLines, setTotalLines] = useState(0);
   const [config, setConfig] = useState<Record<string, unknown>>({});
   const [agentStatus, setAgentStatus] = useState<AgentStatusSnapshot | null>(null);
   const [agentStatusError, setAgentStatusError] = useState<string | null>(null);
@@ -487,34 +481,40 @@ export default function StatusWindow({ active }: { active: boolean }) {
   const logRef = useRef<HTMLDivElement>(null);
   const autoScroll = useRef(true);
 
-  // 页面常驻挂载；切回状态页时重取配置与进程状态，避免设置保存后仍显示旧值。
-  // P3-4：getStatus 补 typeof 守卫（EXP-09 口径——旧版/降级 preload 缺通道时
-  // 同步 TypeError 会炸整棵渲染树；对齐下方 listLogFiles/loadRailFiles 先例）。
-  useEffect(() => {
-    if (!active) return;
+  // ST-02：读取失败是独立状态（statusReadError），绝不再让 hero 回落「已停止」
+  // 并放出启动钮。loadStatus 同时服务首发加载、重试与推送后的权威重读。
+  const loadStatus = useCallback(async () => {
     const getStatus = window.electronAPI.getStatus;
     if (typeof getStatus !== 'function') {
-      setStatusLoaded(true);
-      setActionError(t('status.statusApiError', t('status.statusUnsupported')));
+      setRunning(null);
+      setStatusReadError(t('status.statusApiError', t('status.statusUnsupported')));
       return;
     }
-    let cancelled = false;
+    // 保留 .then/.catch/.finally 链形态：EXP-04 静态守卫要求 reject 路径
+    // 必须落到页内错误条且复位 statusLoaded，不能只靠 try/catch。
     window.electronAPI
       .getStatus()
       .then((snapshot) => {
-        if (cancelled) return;
         setStatus(snapshot.status as Status);
         setRunning(snapshot.running);
         setConfig(snapshot.config ?? {});
+        setStatusReadError(null);
         setActionError(null);
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
-        setActionError(t('status.statusApiError', ipcErrorMessage(err)));
+        const message = t('status.statusApiError', ipcErrorMessage(err));
+        setRunning(null);
+        setStatusReadError(message);
+        setActionError(message);
       })
-      .finally(() => { if (!cancelled) setStatusLoaded(true); });
-    return () => { cancelled = true; };
-  }, [active]);
+      .finally(() => { setStatusLoaded(true); });
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    setStatusLoaded(false);
+    loadStatus();
+  }, [active, loadStatus]);
 
   // F-32（UIUX 审计）：当日历史日志加载。此前 `.catch(() => {})` 静默吞掉
   // IPC 失败——日志区顶着「等待日志输出…」的空态冒充一切正常。改为如实
@@ -532,13 +532,18 @@ export default function StatusWindow({ active }: { active: boolean }) {
         // 过滤掉空行；落盘行是 electron-log+winston 双时间戳形态，
         // 统一经 normalizeLogLine 收敛为单时间戳展示。
         const validLines = (result.lines as string[]).filter((l) => l.trim().length > 0);
+        // LV-01：截断前先记下真实总行数，否则 3000 行夹具在 UI 里只剩 500 行。
+        setTotalLines(validLines.length);
         if (!clearedRef.current) {
           const historical = validLines.slice(-500).map(normalizeLogLine);
           setLogs((live) => mergeHistoryWithLive(historical, live));
         }
+      } else {
+        setTotalLines(0);
       }
     }).catch(() => {
       setLogsLoadError(t('status.logsLoadFailed'));
+      setTotalLines(0);
     });
   }, []);
 
@@ -554,7 +559,9 @@ export default function StatusWindow({ active }: { active: boolean }) {
     });
     const offStatus = window.electronAPI.onStatusChange((s) => {
       setStatus(s as Status);
-      setRunning(s !== 'stopped');
+      // ST-01：offline 同时覆盖「进程退出」与「进程存活但心跳断」两条真实路径，
+      // 事件不带 running，只能置未知；权威值留给 getStatus/刷新按钮。
+      setRunning((prev) => (s === 'stopped' ? false : s === 'pending' ? prev : null));
     });
     return () => { offLog(); offStatus(); };
   }, [loadTodayLogs]);
@@ -824,6 +831,7 @@ export default function StatusWindow({ active }: { active: boolean }) {
   function clearDisplayedLogs() {
     clearedRef.current = true;
     setLogs([]);
+    setTotalLines(0);
     setUnreadLogs(0);
   }
   function toggleHeartbeatFilter() {
@@ -846,21 +854,6 @@ export default function StatusWindow({ active }: { active: boolean }) {
   const port = String(statusConfigNumber(config, 'executorPort', 8002));
   const addr = statusConfigText(config, 'executorAddressPublic'), name = statusConfigText(config, 'executorName', 'Executor');
 
-  // status 经 IPC 以裸字符串到达（snapshot.status as Status 只是断言）：主进程
-  // 未来新增状态（或异常值）时不得让状态大字渲染成空白——已知值查表、未知值
-  // 原样透出（与 HistoryPage.statusBadge 的「未知」回退、agentOutcomeLabel 的
-  // 表外透传同口径）。
-  const statusLabel = !statusLoaded ? t('status.reading') : status === 'pending' && pendingAction === 'stop'
-    ? t('status.stopping')
-    : (STATUS_LABEL[status] ?? status);
-  // F-30（UIUX 审计）：statusLabel 对表外值有 `?? status` 兜底，描述行此前
-  // 直接查 STATUS_DESC——主进程新增状态 / 异常值时大字有值、描述整行空白。
-  // 补与 label 同风格的默认描述（status.desc.unknown，双语），未知态不再留白。
-  const statusDescription = status === 'offline' && running
-    ? t('status.desc.offlineRunning')
-    : status === 'pending' && pendingAction === 'stop'
-      ? t('status.desc.stopping')
-      : (STATUS_DESC[status] ?? t('status.desc.unknown'));
   const centerView: ConnectionCenterView = useMemo(
     () => normalizeConnectionCenter({
       adminApiUrl: statusConfigText(config, 'adminApiUrl'),
@@ -872,18 +865,30 @@ export default function StatusWindow({ active }: { active: boolean }) {
     }),
     [config, centerPanel, centerProbe, agentStatus, agentStatusError, centerPanelError],
   );
+  // 单一事实入口：hero 文案 / 启停按钮 / 日志截断注记都从这一份判定派生。
+  const logTotal = Math.max(totalLines, logs.length);
+  const statusView = resolveStatusView({ status, running, statusLoaded, statusReadError, pendingAction,
+    centerOverall: centerView.overall, totalLines: logTotal, loadedLines: logs.length });
+  // 表外状态原样透出；其余态文案在独立模块里一次成形（体量守卫要求外提）。
+  const heroCopy = statusHeroCopy(t, statusView.hero, status);
+  // UX 走查①：表外状态原样透出（封闭表回退仍在，防止文案模块未来返回空串）。
+  const statusLabel = heroCopy.label || (STATUS_LABEL[status] ?? status);
+  const statusDescription = heroCopy.desc;
+  const heroError = statusReadError ?? actionError;
 
   return (
     <>
       {fullscreen && (
         <LogViewer
-          title={<>{t('status.logTitle')} <small>{t('status.logRows', logs.length)}</small></>}
+          title={<>{t('status.logTitle')} <small>{statusView.logTruncated ? t('history.overlay.truncatedNote', logs.length, logTotal) : t('status.logRows', logs.length)}</small></>}
           lines={logs}
           onClose={handleClose}
           initialLevelFilter={logViewerFilter}
           initialShowFiles={logViewerShowFiles}
           filesPanel={<LogFilesPanel />}
-          bufferNote={logs.length === MAX_LOG_LINES ? t('status.bufferNote') : undefined}
+          // LV-01：与历史/应用查看器同口径的截断注记；判据是真实总数而非
+          // `logs.length === MAX_LOG_LINES`（500 截断下那个条件恒假）。
+          bufferNote={statusView.logTruncated ? t('history.overlay.truncatedNote', logs.length, logTotal) : undefined}
           arriveAnimation
           onOpenFile={openTodayLogFile}
           extraTools={(
@@ -910,10 +915,10 @@ export default function StatusWindow({ active }: { active: boolean }) {
           </div>
         )}
 
-        <section className={`hero-card hero-${status}`} aria-label={t('status.heroAria')}>
+        <section className={`hero-card hero-${heroCopy.cls}`} aria-label={t('status.heroAria')}>
           <div className="hero-glyph" aria-hidden="true">
-            <Icon name={status === 'online' ? 'activity' : status === 'offline' ? 'warning' : 'server'} />
-            <span className={`hero-indicator-dot${status === 'pending' ? ' is-pending' : ''}`} />
+            <Icon name={heroCopy.cls === 'online' ? 'activity' : heroCopy.cls === 'offline' ? 'warning' : 'server'} />
+            <span className={`hero-indicator-dot${heroCopy.cls === 'pending' ? ' is-pending' : ''}`} />
           </div>
           <div className="hero-info">
             <div className="hero-eyebrow" title={name}>{t('status.eyebrow')} <span aria-hidden="true">/</span> {name}</div>
@@ -925,22 +930,29 @@ export default function StatusWindow({ active }: { active: boolean }) {
                   （在线运行中 + 在线运行中），既重复又占宽。状态色已由
                   hero 边框/图块与下方描述承担，徽章整体移除。 */}
             </div>
-            <p className="hero-status-text" key={statusDescription}>{statusDescription}</p>
-            {actionError && <div className="hero-error" role="alert">{actionError}</div>}
+            {heroCopy.desc && <p className="hero-status-text" key={statusDescription}>{statusDescription}</p>}
+            {heroError && <div className="hero-error" role="alert">{heroError}</div>}
           </div>
           <div className="hero-controls">
             <WorkbenchOpenButton />
-            {status === 'offline' && running && (
+            {statusView.hero === 'offlineRunning' && (
               <button className="btn btn-primary" onClick={() => requestTabSwitch('config')}>
                 {t('status.checkConnection')}
               </button>
             )}
-            {!statusLoaded || status === 'pending' ? (
+            {statusView.control === 'loading' ? (
               <button className="btn btn-success" disabled>
-                <Icon name="refresh" className="icon-spin" />
-                {pendingAction === 'stop' ? t('status.stoppingShort') : t('status.startingShort')}
+                <Icon name="refresh" className="icon-spin" /> {t('status.reading')}
               </button>
-            ) : running ? (
+            ) : statusView.control === 'retry' || statusView.control === 'refresh' ? (
+              <button className="btn btn-sm" onClick={() => void loadStatus()} disabled={acting} title={t('status.heroAria')}>
+                <Icon name="refresh" /> {statusView.control === 'retry' ? t('ui.retry') : t('ui.refresh')}
+              </button>
+            ) : statusView.control === 'stopping' ? (
+              <button className="btn btn-success" disabled>
+                <Icon name="refresh" className="icon-spin" /> {t('status.stoppingShort')}
+              </button>
+            ) : statusView.control === 'stop' ? (
               /* C-01：点击改为进 requestStop——存在运行中任务时先出页内确认条，
                   否则维持单击即停。按钮文案不变（红线：确认前文案不动）。 */
               <button className="btn btn-outline-danger" onClick={requestStop} disabled={acting}>
@@ -1063,7 +1075,7 @@ export default function StatusWindow({ active }: { active: boolean }) {
             <div className="log-header">
               <div className="log-heading">
                 <span className="log-title"><Icon name="terminal" className="log-title-icon" />{t('status.logTitle')}</span>
-                <span className="log-count">{t('status.logCount', logs.length, logs.length > PREVIEW_LOG_LINES ? PREVIEW_LOG_LINES : 0)}</span>
+                <span className="log-count">{t('status.logCount', logTotal, logs.length > PREVIEW_LOG_LINES ? PREVIEW_LOG_LINES : 0)}</span>
                 {severityCounts.warn > 0 && <button className="log-severity warn" onClick={() => openLogViewer('warn')}>{t('logviewer.levelWarn')} {severityCounts.warn}</button>}
                 {severityCounts.error > 0 && <button className="log-severity error" onClick={() => openLogViewer('error')}>{t('logviewer.levelError')} {severityCounts.error}</button>}
               </div>
@@ -1114,7 +1126,8 @@ export default function StatusWindow({ active }: { active: boolean }) {
                     <div className="log-empty-block">
                       <span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('logviewer.waiting')}</span>
                       <span className="log-empty-hint">
-                        {running ? t('status.logWaitingRunning') : t('status.logWaitingHint')}
+                        {!statusLoaded ? t('status.reading')
+                        : running ? t('status.logWaitingRunning') : t('status.logWaitingHint')}
                       </span>
                     </div>
                   ))

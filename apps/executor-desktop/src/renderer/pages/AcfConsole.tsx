@@ -390,12 +390,13 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
         </div>
       ) : null}
       {notice ? <p className="acfc-notice" role="status" data-testid="acfc-notice">{notice}</p> : null}
-      {/* C1：设备身份与登录态无关——未登录也要说明「登录后自动注册」，所以放
-          分区网格之外；未登录时卡片自身只显示提示，不发 IPC 请求。 */}
-      <PersonalNodeCard active={active} authenticated={stage === 'ready'} />
+      {/* C1：设备身份与登录态无关——未登录时卡片自身只显示提示，不发 IPC 请求，
+          所以仍在网格外常驻。CN-02：ready 态把本机节点作为网格一等公民，宽窗
+          仍整行置顶（1280/1440 布局不变），≤1150 改落右栏，让审批/SOP 上移。 */}
+      {stage !== 'ready' ? <PersonalNodeCard active={active} authenticated={false} /> : null}
       {stage === 'ready' ? (
         <div className="acfc-grid">
-          <div className="acfc-column">
+          <div className="acfc-column acfc-primary-column">
             <ApprovalsPanel admin={isAdmin} items={approvals} loading={sectionLoading.approvals}
               error={sectionErrors.approvals} rowBusy={rowBusy} rowErrors={rowErrors} denyReasons={denyReasons}
               onRefresh={() => { void loadSection('approvals'); }}
@@ -412,26 +413,31 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
             />
             <DevicePanel active={active} refreshToken={deviceRefresh} />
           </div>
-          <ReadOnlyPanel admin={isAdmin} executors={executors} projects={projects}
-            sectionLoading={sectionLoading} sectionErrors={sectionErrors}
-            configKey={configKey} configValue={configValue} configBusy={configBusy} configError={configError}
-            onRefreshExecutors={() => { void loadSection('executors'); }}
-            onAssignExecutor={(item) => {
-              setPrefillExecutor({ id: item.id, address: item.address });
-              setAssignInputs((prev) => {
-                const next = prefillAssignInputs(prev, item.id, item.address);
-                // 行未加载也补齐：版本取草稿当前版本，地址/id 只来自选中的执行器。
-                for (const sop of sops) {
-                  if (!next[sop.id]) next[sop.id] = { version: sop.currentVersion, executorId: item.id, executorAddress: item.address };
-                }
-                return next;
-              });
-              setNotice(tConn('connection.assignPrefilled', item.name || item.id));
-            }}
-            onRefreshProjects={() => { void loadSection('projects'); }}
-            onConfigKeyChange={setConfigKey} onSubmitConfig={() => { void queryConfig(); }}
-            onRetryConfig={configRetryRef.current ? () => configRetryRef.current?.() : undefined}
-          />
+          <div className="acfc-node-slot">
+            <PersonalNodeCard active={active} authenticated />
+          </div>
+          <div className="acfc-column acfc-secondary-column">
+            <ReadOnlyPanel admin={isAdmin} executors={executors} projects={projects}
+              sectionLoading={sectionLoading} sectionErrors={sectionErrors}
+              configKey={configKey} configValue={configValue} configBusy={configBusy} configError={configError}
+              onRefreshExecutors={() => { void loadSection('executors'); }}
+              onAssignExecutor={(item) => {
+                setPrefillExecutor({ id: item.id, address: item.address });
+                setAssignInputs((prev) => {
+                  const next = prefillAssignInputs(prev, item.id, item.address);
+                  // 行未加载也补齐：版本取草稿当前版本，地址/id 只来自选中的执行器。
+                  for (const sop of sops) {
+                    if (!next[sop.id]) next[sop.id] = { version: sop.currentVersion, executorId: item.id, executorAddress: item.address };
+                  }
+                  return next;
+                });
+                setNotice(tConn('connection.assignPrefilled', item.name || item.id));
+              }}
+              onRefreshProjects={() => { void loadSection('projects'); }}
+              onConfigKeyChange={setConfigKey} onSubmitConfig={() => { void queryConfig(); }}
+              onRetryConfig={configRetryRef.current ? () => configRetryRef.current?.() : undefined}
+            />
+          </div>
         </div>
       ) : null}
     </section>

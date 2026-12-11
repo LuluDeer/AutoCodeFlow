@@ -193,6 +193,16 @@ export interface ConnectionCenterView {
 
 const PLACEHOLDER_URLS = new Set(['', '—', '-', 'none', 'null', 'n/a']);
 const SENSITIVE_PATH_SEGMENT_RE = /(token|secret|credential|password|passwd|apikey|api-key)/i;
+// ST-05：关键字之外的两类高风险末段——带 tok_/sk_/Bearer 前缀，或 ≥16 位
+// 混合字母数字（令牌/哈希常见形态）。纯数字版本号、短路径段不误伤。
+const SENSITIVE_PATH_PREFIX_RE = /^(?:tok_|sk_|bearer)/i;
+
+function isSensitivePathSegment(segment: string): boolean {
+  if (SENSITIVE_PATH_SEGMENT_RE.test(segment) || segment.length > 64) return true;
+  if (SENSITIVE_PATH_PREFIX_RE.test(segment)) return true;
+  const alnum = segment.replace(/[^a-z0-9]/gi, '');
+  return alnum.length >= 16 && /[a-z]/i.test(alnum) && /\d/.test(alnum);
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -213,7 +223,7 @@ function truncateError(value: string): string {
 /**
  * 中台地址只展示 origin + 末段路径：
  *  · userinfo（user:pass@host）、query、hash 一律丢掉——token 常藏在这里；
- *  · 末段命中 token/secret/key 等词时写 [redacted]，不猜“这段是不是凭据”；
+ *  · 末尾敏感词、tok_/sk_/Bearer 前缀与 ≥16 位混合字母数字一律 redact（ST-05），不猜“这段是不是凭据”；
  *  · 非法地址返回 null，宁可不显示，也不把整串原样贴进截图。
  */
 export function maskAdminApiUrl(raw: unknown): string | null {
@@ -231,7 +241,7 @@ export function maskAdminApiUrl(raw: unknown): string | null {
   const lastRaw = segments[segments.length - 1];
   let last = lastRaw;
   try { last = decodeURIComponent(lastRaw); } catch { /* 保留编码形态即可 */ }
-  const safe = SENSITIVE_PATH_SEGMENT_RE.test(last) || last.length > 64
+  const safe = isSensitivePathSegment(last)
     ? '[redacted]'
     : last.replace(/[/?#]/g, '');
   return `${url.origin}/…/${safe || '[redacted]'}`;
@@ -361,4 +371,49 @@ export function appControlVisibility(api: unknown): AppControlVisibility {
   const hasStart = ['startApp', 'appStart'].some((key) => typeof record[key] === 'function');
   const hasStop = ['stopApp', 'appStop'].some((key) => typeof record[key] === 'function');
   return hasStart && hasStop ? 'buttons' : 'guidance';
+}
+
+/**
+ * ST-01/02/03/06 + LV-01：状态页的单一事实入口。
+ * · running 只认 getStatus 的权威布尔值；推送 offline 后置 null（未知），
+ *   绝不由状态字符串反推「进程仍在运行」；
+ * · statusReadError 与「未加载」分开，读取失败不回落「已停止」；
+ * · 中心连接态异常时在线 hero 不宣称「正在接收任务」；
+ * · 日志总数与渲染缓冲分离，total > loaded 才算截断。
+ */
+type StatusViewInput = {
+  status: string;
+  running: boolean | null;
+  statusLoaded: boolean;
+  statusReadError: string | null;
+  pendingAction: 'start' | 'stop' | null;
+  centerOverall: ConnectionState;
+  totalLines: number;
+  loadedLines: number;
+};
+
+export function resolveStatusView(input: StatusViewInput): {
+  hero: 'reading' | 'readError' | 'stopping' | 'offlineUnknown' | 'offlineRunning'
+    | 'degradedOnline' | 'normal';
+  control: 'loading' | 'retry' | 'stopping' | 'refresh' | 'stop' | 'start';
+  logTruncated: boolean;
+} {
+  const { status, running, statusLoaded, statusReadError, pendingAction, centerOverall } = input;
+  const hero = !statusLoaded ? 'reading'
+    : statusReadError ? 'readError'
+      : status === 'pending' && pendingAction === 'stop' ? 'stopping'
+        : status === 'offline' && running === true ? 'offlineRunning'
+          : status === 'offline' ? 'offlineUnknown'
+            : status === 'online' && (centerOverall === 'bad' || centerOverall === 'warn') ? 'degradedOnline'
+              : 'normal';
+  const control = !statusLoaded ? 'loading'
+    : statusReadError ? 'retry'
+      : pendingAction === 'stop' ? 'stopping'
+        : running === null ? 'refresh'
+          : running ? 'stop' : 'start';
+  return {
+    hero,
+    control,
+    logTruncated: input.totalLines > input.loadedLines,
+  };
 }
