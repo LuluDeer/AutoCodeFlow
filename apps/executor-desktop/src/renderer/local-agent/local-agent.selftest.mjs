@@ -436,7 +436,39 @@ assert.equal(vm.formatRunElapsed(Number.NaN), '');
   }
 }
 
-console.log(`L-UI local-agent 纯函数自检: 35 组断言通过`);
+// ㊱ CR-04 新建文件（before 空串）仍算写入：preload 已保留空串，renderer 判据与阶段派生都必须认。
+//    语义决定：{path, before:'', after:''} 仍算有变更（新建空文件/清空文件确实改了文件系统），
+//    diff 面板显示空原文/空新文；只有非字符串才算无效（保持 hasChange 现状，不收紧）。
+assert.equal(vm.hasChange(changeStep({ path: 'a.ts', before: '', after: 'x' })), true, '新建文件：before 空串仍算变更');
+assert.equal(vm.hasChange(changeStep({ path: 'a.ts', before: '', after: '' })), true, '空文件新建/清空：三字段是字符串即算变更');
+assert.equal(vm.hasChange(changeStep({ path: 'a.ts', before: 'A', after: '' })), true, '删除文件：after 空串仍算变更');
+assert.equal(vm.hasChange(changeStep({ path: 'a.ts', before: null, after: 'x' })), false, '非字符串 before 仍是无效 change');
+assert.equal(vm.hasChange(changeStep({ path: 'a.ts', before: '', after: 42 })), false, '非字符串 after 仍是无效 change');
+// 最小 session fixture：deriveRunStage 只读 status/steps/updatedAt，最后一步是新建文件 tool。
+const newFileStep = {
+  seq: 3, kind: 'tool', summary: '工作区 edit 变更：new.md', timestamp: '2026-01-01T00:00:05.000Z',
+  toolName: 'local.preflight',
+  toolPart: { tool: 'local.preflight', status: 'ok', change: { path: 'new.md', before: '', after: '# hi' } },
+};
+const newFileSession = { status: 'running', updatedAt: '2026-01-01T00:00:05.000Z', steps: [newFileStep] };
+assert.deepEqual(vm.deriveRunStage(newFileSession), {
+  kind: 'write', labelKey: 'diag.runStage.write', sinceMs: Date.parse('2026-01-01T00:00:05.000Z'),
+}, '最后一步是新建文件 tool → 正在写入文件');
+assert.equal(
+  vm.deriveRunStage({ ...newFileSession, steps: [{ ...newFileStep, toolPart: { tool: 'local.preflight', status: 'ok', change: { path: 'new.md', before: 'old', after: '# hi' } } }] }).kind,
+  'write', '对照：覆盖已有文件同样是 write',
+);
+assert.equal(
+  vm.deriveRunStage({ ...newFileSession, steps: [{ ...newFileStep, toolPart: { tool: 'local.preflight', status: 'ok', change: { path: 'empty.md', before: '', after: '' } } }] }).kind,
+  'write', '空文件新建同样落 write',
+);
+assert.equal(
+  vm.deriveRunStage({ ...newFileSession, steps: [{ ...newFileStep, toolPart: { tool: 'local.preflight', status: 'ok' } }] }).kind,
+  'read', '无 change 时保持原判据（preflight → read）',
+);
+assert.deepEqual(vm.changedPathsOf([newFileStep]), ['new.md'], '新建文件仍进「本会话改动」清单');
+
+console.log(`L-UI local-agent 纯函数自检: 36 组断言通过`);
 
 // 工作台 UX 行为自检（首屏 loading / 抽屉语义 / 审批跳转 / 回退 scope 弹层）：
 // 独立文件，真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。

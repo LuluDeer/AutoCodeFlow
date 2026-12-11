@@ -31,6 +31,59 @@ const RAIL_ID = 'localwb-session-rail';
 const INSPECTOR_ID = 'localwb-session-inspector';
 const CONNECTION_ID = 'wb-connection-popover';
 
+/**
+ * CR-03：主区占位判定（纯函数，供自检直接驱动）。
+ *
+ * 触发条件必须同时满足：已加载完成、工作台里有会话、**确有搜索或状态筛选在生效**
+ * 且可见结果为 0、用户已选中会话且该会话详情在手。四个反例各守一条边界：
+ * - `loading`：首屏骨架还在，不能提前闪占位；
+ * - `totalSessions === 0`：空工作台走首启空态 / 落地页，不重复显示；
+ * - `selectedId === null`：用户主动「新会话」态必须留在落地页，占位不许抢；
+ * - `hasActiveFilter === false`：没有搜索/筛选却可见为 0（例如只剩软删会话），
+ *   不是本占位要解释的场景，按钮也会是空动作，保持原样。
+ */
+export interface FilteredOutMainInput {
+  loading: boolean;
+  totalSessions: number;
+  visibleCount: number;
+  selectedId: string | null;
+  hasActiveSession: boolean;
+  hasActiveFilter: boolean;
+}
+
+export function shouldShowFilteredOutMain(input: FilteredOutMainInput): boolean {
+  return !input.loading
+    && input.totalSessions > 0
+    && input.hasActiveFilter
+    && input.visibleCount === 0
+    && input.selectedId !== null
+    && input.hasActiveSession;
+}
+
+/**
+ * CR-03：搜索/状态筛选把当前会话藏起来时的主区轻量占位。
+ * 只做「说明 + 清空」两件事；`role="status"` 只播报文案，不自动聚焦（不抢焦点），
+ * 按钮是原生 button，Tab 可达、Enter/Space 可触发。
+ */
+export function FilteredOutMain({ query, onClear }: {
+  query: string;
+  onClear: () => void;
+}): React.JSX.Element {
+  return (
+    <div className="wb-main-empty" data-testid="wb-main-filtered-out" role="status">
+      <Icon name="search" className="wb-main-empty-icon" />
+      <strong>{lt('localWb4.main.filteredOutTitle')}</strong>
+      <p>{lt('localWb4.main.filteredOutBody')}</p>
+      <button
+        type="button"
+        className="btn btn-sm btn-outline"
+        data-testid="wb-main-clear-filter"
+        onClick={onClear}
+      >{query.trim() ? lt('localWb4.rail.clearSearch') : lt('localWb4.rail.clearFilter')}</button>
+    </div>
+  );
+}
+
 function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => (
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -99,6 +152,26 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   const connectionPopoverRef = useRef<HTMLDivElement>(null);
   useFocusSessionRequest(c.selectedId, c.selectSession, onFocusSessionSeen);
 
+  /**
+   * CR-03：状态筛选由本层持有，主区与左栏用同一份「可见会话」判定；
+   * query 仍由 controller 持有（c.visibleSessions 已按 query 过滤）。
+   */
+  const [statusFilter, setStatusFilter] = useState<api.SessionStatusFilter>('all');
+  const railVisibleSessions = api.filterSessionsByStatus(c.visibleSessions, statusFilter);
+  const filteredOutMain = shouldShowFilteredOutMain({
+    loading,
+    totalSessions: c.sessions.length,
+    visibleCount: railVisibleSessions.length,
+    selectedId: c.selectedId,
+    hasActiveSession: Boolean(c.activeSession),
+    hasActiveFilter: c.query.trim() !== '' || statusFilter !== 'all',
+  });
+
+  /** 清空搜索 + 重置筛选：选中项不变即回到原会话；原会话已不在列表时 REG-02 兜底选第一条。 */
+  const clearSearchAndFilter = useCallback((): void => {
+    c.setQuery('');
+    setStatusFilter('all');
+  }, [c.setQuery]);
 
   const railDrawer = (narrow900 || railCollapsed) && c.drawer === 'rail';
   const inspectorDrawer = c.drawer === 'inspector';
@@ -268,6 +341,8 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
           drawerOpen={railDrawer}
           emptyRail={railCollapsed}
           onClose={closeDrawer}
+          statusFilter={statusFilter}
+          onStatusFilterChange={setStatusFilter}
         />
 
         <div ref={centerRef} className="wb-main" role="region" data-testid="wb-timeline" aria-label={lt('localWb.title')}>
@@ -277,6 +352,8 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
               <span className="wb-skeleton-line is-md" />
               <span className="wb-skeleton-line" />
             </div>
+          ) : c.activeSession && filteredOutMain ? (
+            <FilteredOutMain query={c.query} onClear={clearSearchAndFilter} />
           ) : c.activeSession ? (
             <ConversationPane
               activeSession={c.activeSession}

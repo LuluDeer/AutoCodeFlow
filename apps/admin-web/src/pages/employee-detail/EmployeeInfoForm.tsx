@@ -7,6 +7,26 @@ import '../../i18n';
 
 const { Text } = Typography;
 
+/**
+ * AR-04（R374）：员工 ID 复制按钮的点击盒。
+ *
+ * 真 Chromium 实测：antd 6 的 `.ant-typography-copy` 只有 13.3×15px（图标本身
+ * 1em，无内距）——远低于 24×24 最小点击目标，鼠标/触控都难命中。这里用 antd 6
+ * 的语义样式 `styles.action` 把按钮抬到 24×24 并居中图标；不改 `copyable`
+ * 语义（仍是 Typography 内建复制，tooltip/aria-label 由 antd 提供：
+ * 实测 DOM `aria-label="复制"`，locale 词条）。
+ * 用内联语义样式而非 CSS：员工详情的样式表是 `styles/detail-pages-v5.css`，
+ * 不归本切片改（本切片只有 `system-pages-v5.css`，那是系统设置域的样式）。
+ */
+const COPY_BTN_HIT_STYLE = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  minWidth: 24,
+  minHeight: 24,
+  verticalAlign: 'middle',
+} as const;
+
 export interface EmployeeInfoValues {
   name: string;
   title?: string;
@@ -43,7 +63,12 @@ export default function EmployeeInfoForm({ employee, saving, disabled, onSave }:
       {/* S4：原始 ID 只作为详情字段展示（保留复制），不进页面标题/面包屑。 */}
       <div className="emp-detail-id-row">
         <Text type="secondary">{t('empDetail.field.id')}</Text>
-        <Text code copyable={{ text: employee.id }}>
+        <Text
+          code
+          copyable={{ text: employee.id }}
+          // AR-04：复制图标按钮 13.3×15 → 24×24（见 COPY_BTN_HIT_STYLE）。
+          styles={{ action: COPY_BTN_HIT_STYLE }}
+        >
           {employee.id}
         </Text>
       </div>
@@ -66,7 +91,9 @@ export default function EmployeeInfoForm({ employee, saving, disabled, onSave }:
       <Form.Item>
         <Button
           type="primary"
-          icon={<SaveOutlined />}
+          // AR-04：随文字出现的保存图标是纯装饰（可访问名由「保存」文字承担），
+          // 与全站 `<Icon aria-hidden />` 惯例一致，避免读屏重复播报 "save"。
+          icon={<SaveOutlined aria-hidden />}
           loading={saving}
           disabled={disabled}
           onClick={handleOk}

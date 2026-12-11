@@ -287,6 +287,22 @@
 }
 .wb-main-skeleton { margin: var(--space-6) auto; width: min(100%, 680px); }
 
+/* CR-03：搜索/筛选把当前会话隐藏时，主区用轻量占位替代旧会话内容（不抢焦点）。 */
+.wb-main-empty {
+  height: 100%; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--space-2); padding: var(--space-6) var(--space-4);
+  text-align: center; color: var(--text3);
+  font-size: var(--fs-sm); line-height: 1.6;
+}
+.wb-main-empty-icon { width: 28px; height: 28px; flex: none; color: var(--text4); }
+.wb-main-empty strong { color: var(--text); font-size: var(--fs-lg); font-weight: 600; }
+.wb-main-empty p { margin: 0; max-width: 320px; overflow-wrap: anywhere; }
+.wb-main-empty .btn { margin-top: var(--space-2); }
+@media (max-width: 720px) {
+  .wb-main-empty { padding: var(--space-4) var(--space-3); }
+}
+
 /* 首屏着陆 */
 .wb-landing {
   height: 100%; overflow-y: auto;

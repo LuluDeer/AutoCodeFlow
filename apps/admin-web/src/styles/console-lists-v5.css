@@ -230,6 +230,19 @@
   background: transparent;
 }
 
+/* AR-04：行内 Switch 的视觉尺寸仍是 28×16（不改变列宽/行高），
+   用透明伪元素把命中区扩到 36×24，满足行内可点击控件 ≥24px 的验收口径。
+   仅作用于列表表格内部，不影响设置页/卡片里的开关。 */
+.cx-table-scroll .ant-switch {
+  position: relative;
+}
+
+.cx-table-scroll .ant-switch::after {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+
 /* ── 页级状态网格：把一行「待接管 5 / 卡住 5 / 积压 1」收成可扫读的格子 ── */
 
 .cx-stat-grid {
@@ -380,4 +393,12 @@ button.cx-stat:hover {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* AR-04：行内文本链接（任务名/应用名/员工名等）的点击盒补到 ≥24px。
+   只加 min-height 与 inline-block，不改字号/颜色/省略号；任务名/执行任务名
+   已有行内 display:block，min-height 同样生效。 */
+.cx-table-scroll .ant-table-tbody td a:not(.ant-btn) {
+  display: inline-block;
+  min-height: 24px;
 }

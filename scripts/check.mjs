@@ -9,6 +9,9 @@
  *   2. 受影响包 typecheck     —— 只跑改动落在哪个包；跨 3 个以上包才退回全量
  *   3. 改动文件 lint          —— eslint 只跑这些文件，秒级
  *   4. 相邻测试               —— 同目录 foo.spec.ts / __tests__/*foo* ，规模可控
+ *   4b. 桌面 renderer selftest —— 该包没有 vitest；改 src/renderer/** 时补跑
+ *       `npm run test:renderer`（实测 1.8s）。main/preload 的 test:main 要 tsc
+ *       编译 selftest（实测 64s），不进本门，改由显式 `npm run test:main` 跑。
  *
  * 注意：不要用 `codegraph affected` 决定测试范围。它按传递依赖扩散，单文件改动
  * 也会返回 200+ 个测试（实测 admin-api 527 个），等于全量，跑不动。
@@ -178,6 +181,14 @@ if (!has('--no-test')) {
     results.push(sh([...p.test, ...new Set(tests)], path.join(ROOT, dir), `test ${dir}`))
   }
   if (!byPkg.size) console.log(C.dim('\n没有找到与改动相邻的测试文件，已跳过。'))
+
+  // 4b. 桌面 renderer：没有 vitest，相邻测试恒为空 ⇒ 此前改 renderer 只过
+  // typecheck+lint，测试其实一次没跑。这里按进程补跑 renderer selftest。
+  // main/preload 的 test:main 需先 tsc 编译 selftest（实测 64s），会破坏
+  // 「15~30s」的门禁预算，保持显式调用。
+  if (codeFiles.some((f) => f.startsWith('apps/executor-desktop/src/renderer/'))) {
+    results.push(sh(['npm', 'run', 'test:renderer'], path.join(ROOT, 'apps/executor-desktop'), 'test renderer selftests'))
+  }
 }
 
 // 汇总

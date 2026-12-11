@@ -56,7 +56,7 @@ import UserOffboardingModal, {
 import UserImportModal from '../components/users/UserImportModal';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
-// S3（R8）：<1200 收掉低优先列；≥1200 全列恢复。
+// S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
 import { useListTableCompact } from './task-list/useListTableCompact';
 // USER-SEARCH-01：搜索防抖（列表查询跟随 debounced 值，输入框即时回显）
 import { useDebounce } from '../hooks/useDebounce';
@@ -404,7 +404,7 @@ export default function UserManagementPage() {
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
   // S3（R8）：1024 内容宽 762，六列 1070 会内部横滚 308px。
-  // <1200 只保留用户名/状态/创建时间/操作；邮箱/角色收进紧凑模式，≥1200 全部恢复。
+  // <1440 只保留用户名/状态/创建时间/操作；邮箱/角色收进紧凑模式，≥1440 全部恢复。
   const isCompactTable = useListTableCompact();
 
   // 桌面端：越界 page 数据到达后钳到末页（antd 分页器只视觉夹取、不触发 onChange，

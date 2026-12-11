@@ -263,3 +263,13 @@ describe('TaskListPage 列设置 — 显隐过滤与持久化（COLSET）', () =
     expect(headerTexts()).toContain(col('name'));
   });
 });
+
+describe('AR-04 行内启用 Switch 可访问名', () => {
+  it('桌面行内 Switch 带 aria-label，与移动卡片同一 i18n 文案', async () => {
+    renderPage();
+    await screen.findByText('备份任务');
+    const switchEl = document.querySelector('.ant-table-row .ant-switch') as HTMLElement | null;
+    expect(switchEl).toBeTruthy();
+    expect(switchEl!.getAttribute('aria-label')).toBe(i18n.t('taskList.col.enabled'));
+  });
+});

@@ -161,6 +161,9 @@ export const ZH = {
   'localWb4.rail.noMatchBody': '当前搜索或筛选条件下没有会话，试试清空搜索或切换为「全部」。',
   'localWb4.rail.clearSearch': '清空搜索',
   'localWb4.rail.clearFilter': '重置筛选',
+  // CR-03：主区占位——搜索/状态筛选把当前会话藏起来时，说明「会话被筛掉」并给清空出口。
+  'localWb4.main.filteredOutTitle': '当前会话不在筛选结果中',
+  'localWb4.main.filteredOutBody': '搜索或状态筛选把当前会话隐藏了。清空后可回到原会话。',
   'localWb4.rail.advanced': '高级操作',
   'localWb4.rail.retry': '重试加载',
   'localWb4.rail.providerRetry': '重试加载模型',
@@ -356,6 +359,9 @@ export const EN = {
   'localWb4.rail.noMatchBody': 'No sessions match the current search or status filter. Clear the search or switch to All.',
   'localWb4.rail.clearSearch': 'Clear search',
   'localWb4.rail.clearFilter': 'Reset filter',
+  // CR-03: main-area placeholder when the selected session is hidden by search/status filter.
+  'localWb4.main.filteredOutTitle': 'This session is hidden by your filter',
+  'localWb4.main.filteredOutBody': 'Your search or status filter hides the current session. Clear it to get back to the conversation.',
   'localWb4.rail.advanced': 'Advanced actions',
   'localWb4.rail.retry': 'Retry loading',
   'localWb4.rail.providerRetry': 'Retry loading models',

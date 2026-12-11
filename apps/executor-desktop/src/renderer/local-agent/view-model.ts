@@ -306,6 +306,7 @@ const RUN_STAGE_LABEL_KEY: Record<RunStageKind, string> = {
 const READ_TOOL_RE = /(read|list|glob|grep|search|find|preflight|\bls\b|\bcat\b)/i;
 
 function runStageOfTool(step: LocalStep): RunStageKind {
+  // 有结构化 change 就是写盘：新建文件 before='' 同样命中（见 hasChange 的空串语义）。
   if (hasChange(step)) return 'write';
   const name = `${step.toolName ?? ''} ${step.toolPart?.tool ?? ''}`.trim();
   if (name === '') return 'tool';
@@ -747,7 +748,12 @@ export function isToolPart(value: unknown): value is LocalToolPart {
     && (value.status === 'running' || value.status === 'ok' || value.status === 'error');
 }
 
-/** edit 结构化 diff 判据：path/before/after 三字段齐全才渲染「查看变更」。 */
+/**
+ * edit 结构化 diff 判据：path/before/after 三字段**都是字符串**才渲染「查看变更」。
+ * before/after 允许空串——新建文件 before=''、删除文件 after=''，空串是值不是缺字段；
+ * 两者都为空串（新建空文件/清空文件）同样算有变更（文件系统确实变了），diff 面板
+ * 会显示空原文/空新文，比把这次变更整个藏起来更诚实。非字符串才算无效。
+ */
 export function hasChange(
   step: Pick<LocalStep, 'toolPart'> | null | undefined,
 ): boolean {

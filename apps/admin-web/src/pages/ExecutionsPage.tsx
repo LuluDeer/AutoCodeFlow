@@ -46,7 +46,7 @@ import { LoadingTable, LoadingList } from '../components/LoadingState';
 import StateError from '../components/StateError';
 // MOBILE-CARD-01：≤768px 时表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
-// S3（R8）：<1200 收掉低优先列；≥1200 全列恢复。
+// S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
 import { useListTableCompact } from './task-list/useListTableCompact';
 // P1-17（UX 审计）：触发方式列此前直接输出后端裸 token（cron/manual/fixed_rate），
 // 与同列相邻的中文状态 Badge 中英混排。收敛到 utils/trigger-label 唯一事实源，
@@ -271,8 +271,8 @@ export default function ExecutionsPage() {
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
   // S3（R8）：1024 内容宽 762，九列 1158 会内部横滚 396px。
-  // <1200 只保留值班首查五列（任务/状态/开始时间/错误/操作）；
-  // 触发方式/执行器/耗时收进紧凑模式，≥1200 全部恢复。
+  // <1440 只保留值班首查五列（任务/状态/开始时间/错误/操作）；
+  // 触发方式/执行器/耗时收进紧凑模式，≥1440 全部恢复。
   const isCompactTable = useListTableCompact();
   // ARCH-26: 写后失效句柄（kill 后 invalidate 执行列表+Dashboard 汇总缓存）
   const queryClient = useQueryClient();
@@ -763,7 +763,7 @@ export default function ExecutionsPage() {
   const columns = buildExecColumns({ t, statusMap, nameOf, nav, onKill: handleKill, killingId });
 
   // COLSET：显隐 + 顺序——按偏好序列重排可见列（列定义/列宽契约不变）
-  // S3（R8）：紧凑模式（<1200）收掉触发方式/执行器/耗时三个低优先列；
+  // S3（R8）：紧凑模式（<1440）收掉触发方式/执行器/耗时三个低优先列；
   // 用户显式勾选的列在窄屏也不渲染，避免把 1024 首屏重新撑爆。
   const compactHiddenAccessors = new Set(['triggerType', 'executorAddress', 'duration']);
   const visibleColumns = cols.orderedVisible

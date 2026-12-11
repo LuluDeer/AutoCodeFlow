@@ -222,6 +222,12 @@ export interface SessionRailProps {
   onClose?: () => void;
   /** 首启空态：左栏折叠为抽屉，抽屉内不再放第二个绿色主 CTA（顶栏保留唯一主 CTA）。 */
   emptyRail?: boolean;
+  /**
+   * CR-03：状态筛选上提到页面组合层。主区占位判定必须与左栏「可见会话」用同一份
+   * 口径（query 由 controller 持有 + status 由这里筛选），否则两边会各算一套。
+   */
+  statusFilter: SessionStatusFilter;
+  onStatusFilterChange: (value: SessionStatusFilter) => void;
 }
 
 export default function SessionRail({
@@ -250,12 +256,13 @@ export default function SessionRail({
   drawerOpen = false,
   onClose,
   emptyRail = false,
+  statusFilter,
+  onStatusFilterChange,
 }: SessionRailProps): React.JSX.Element {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  /** 状态筛选是 Rail 本地投影；query 仍由 controller 持有，两者取交集显示。 */
-  const [statusFilter, setStatusFilter] = useState<SessionStatusFilter>('all');
 
+  /** 状态筛选由页面组合层持有（CR-03：主区占位要读同一份可见结果）；query 仍在 controller。 */
   const statusCounts = sessionStatusCounts(sessions);
   const visibleSessions = filterSessionsByStatus(sessions, statusFilter);
   const active = visibleSessions.filter((s) => isActiveStatus(s.status));
@@ -267,7 +274,8 @@ export default function SessionRail({
   /**
    * REG-02：状态筛选 / 搜索把当前选中会话过滤掉后，自动选中第一条可见会话，
    * 避免左栏只剩失败行、主区还停在已隐藏的旧会话。selectedId=null 是用户主动
-   * 「新会话」态，不抢选；可见结果为空时保留 RailEmptyState 与主区现状。
+   * 「新会话」态，不抢选；可见结果为空时这里不动选中（CR-03 起由页面组合层把
+   * 主区换成「当前会话被筛选隐藏」占位，不再让旧会话内容留在主区）。
    */
   useEffect(() => {
     if (!selectedId || sessions.length === 0) return;
@@ -278,7 +286,7 @@ export default function SessionRail({
 
   /** 状态 chip 的即时联动：先按新筛选档位判断，再交给上面的 effect 兜底 query 变化。 */
   function changeStatusFilter(value: SessionStatusFilter): void {
-    setStatusFilter(value);
+    onStatusFilterChange(value);
     const next = filterSessionsByStatus(sessions, value);
     if (!selectedId || next.length === 0 || next.some((item) => item.id === selectedId)) return;
     onSelect(next[0].id);

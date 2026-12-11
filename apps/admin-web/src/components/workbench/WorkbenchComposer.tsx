@@ -38,6 +38,17 @@ const { Text } = Typography;
 
 const CADENCES: ComposerCadence[] = ['once', 'hourly', 'daily', 'weekly', 'monthly'];
 
+/**
+ * AR-04（R374）：频次 chip 的点击盒下限 24×24。
+ *
+ * `styles/workbench-v5.css` 把 `.cxwb-chip-btn` 压到 `height: 22px`（hero 底栏
+ * 与 ≤1360px 紧凑档各写了一次），真 Chromium 实测 38×22 / 51×22——低于
+ * 24px 最小点击目标。这里用**内联** minHeight/height 抬到 24（内联优先于类），
+ * 不动那份样式表（它有 hero / ≤1360 / ≤768 多档，改一处会牵动底栏换行）。
+ * 只改高度不改横向 padding：chip 宽度不变，1024/1440 底栏换行行为不受影响。
+ */
+const CADENCE_CHIP_HIT_STYLE = { height: 24, minHeight: 24 } as const;
+
 export const WORKBENCH_ATTACHMENT_MAX_BYTES = 1024 * 1024;
 export const WORKBENCH_ATTACHMENT_TOTAL_BYTES = 4 * 1024 * 1024;
 const STAGED_ATTACHMENTS_KEY = 'workbench.attachments.staged.v1';
@@ -432,6 +443,9 @@ export default function WorkbenchComposer({
           size="small"
           type="text"
           className="cxwb-chip-btn"
+          // AR-04：24px 点击盒（见 CADENCE_CHIP_HIT_STYLE）。可访问名 = 按钮文字
+          // （单次/每小时/…），组名由外层 role="group" aria-label 提供。
+          style={CADENCE_CHIP_HIT_STYLE}
           aria-pressed={cadence === value}
           onClick={() => setCadence(value)}
           disabled={disabled}

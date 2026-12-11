@@ -556,6 +556,14 @@ html[lang='en'] .cfg-nav { width: 208px; }
   .cfgx-row { padding: var(--space-2); }
 }
 
+/* CR-01（第 374 轮）：800×600 这类「窄且矮」的窗口里，身份与并发的两个短字段
+   保持并排（名称/并发各一列）。@media (max-width:1100px) 把 .cfgx-row-pair
+   收成单列后，这一组会把「最大并发任务数」推到首屏之外；并排后两个输入同排，
+   最后字段落在窗口内。720px 以下仍走单列，避免输入框过窄。 */
+@media (max-height: 640px) and (min-width: 720px) {
+  .cfgx-row-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 480px) {
   .cfg-aside .health-panel-head { flex-wrap: wrap; }
 }
@@ -616,6 +624,10 @@ html[lang='en'] .cfg-nav { width: 208px; }
   gap: 4px;
   max-width: 100%;
   min-width: 0;
+  /* CR-02（第 374 轮）：2px padding + 11px×1.5 行高实测只有 23px，低于
+     24×24 命中口径。只加 min-height（目标 28px），不动字号/行高/nowrap，
+     三枚按钮仍单行；:focus-visible 的描边画在 border-box 上，不因增高变形。 */
+  min-height: 28px;
   padding: 2px var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);

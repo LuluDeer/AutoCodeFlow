@@ -30,7 +30,7 @@ import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton
 import StateError from '../components/StateError';
 import CreateEmployeeModal, { type CreateEmployeeValues } from './employee-list/CreateEmployeeModal';
 import EmployeeGrantRequestsEntry from '../components/employee-list/EmployeeGrantRequestsEntry';
-// S3（R8）：<1200 收掉低优先列；≥1200 全列恢复。
+// S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
 import { useListTableCompact } from './task-list/useListTableCompact';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
@@ -48,7 +48,7 @@ export default function EmployeeListPage() {
   const { backendProjectId } = useProjectFilter();
   const raceGuard = useRaceGuard();
   // S3（R8）：1024 内容宽 762，六列 980 会内部横滚 218px。
-  // <1200 只保留名称/状态/更新时间/操作；岗位/当前版本收进紧凑模式，≥1200 全部恢复。
+  // <1440 只保留名称/状态/更新时间/操作；岗位/当前版本收进紧凑模式，≥1440 全部恢复。
   const isCompactTable = useListTableCompact();
 
   const [rows, setRows] = useState<Employee[]>([]);
@@ -280,7 +280,7 @@ export default function EmployeeListPage() {
             rowKey="id"
             loading={loading}
             // S3（R8）：紧凑四列（260+110+130+200=700）在 1024 内容宽内，无内部横滚；
-            // ≥1200 仍为修复前的 980（六列全宽）。
+            // ≥1440 仍为修复前的 980（六列全宽）。
             scroll={{ x: isCompactTable ? 700 : 980 }}
             pagination={{ showSizeChanger: true, showTotal: (n) => t('empList.total', { count: n }) }}
             locale={{

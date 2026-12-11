@@ -13,6 +13,24 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-12 第 374 轮 · 客户端四项低项收口、中台列表 1200–1366 断点与设置表三档）
+
+- **范围**。桌面客户端 3 个实现切片（CR-01/02 CSS、CR-03 搜索零命中主区、CR-04 新建文件阶段）+ 中台 2 个实现切片（AR-01 五类列表断点、AR-02 设置表 + AR-04 小目标 + S5 滚轮回归）；另做**双端只读审计**（客户端 78 组 / 77 张、中台 124 张 + 10 JSON）。最高达到**浏览器/真机级**。
+- **CR-01 配置 800×600 首屏字段被裁**。根因不是 z 序/fixed footer，而是 `(max-width:1100px)` 把 `.cfgx-row-pair` 收成单列后内容超出滚动视口（input 567–601 vs footerTop 549）。短视口 `(max-height:640px) and (min-width:720px)` 恢复两列：800×600 input **bottom 491.7 / footerTop 549 / gap 57.3px**，中心命中 input，保存按钮 558–592 常驻可点；1440/1024 不命中，页脚与列宽零变化。**没有**把 footer 放进滚动流（曾实现后按取舍撤回）。
+- **CR-02 首屏清单按钮 23→28px**。`.wb-setup-item { min-height:28px }`：800×600 / 1024×700 / 1440×900 × 亮暗均 `28/28/28`、同一行、无横向溢出；`:focus-visible` 不因增高变形。
+- **CR-03 搜索/筛选零命中主区占位**。`shouldShowFilteredOutMain` 纯函数（loading/空工作台/selectedId=null/无筛选四反例），占位 `wb-main-filtered-out`（`role=status`、不抢焦点）+「清空搜索/重置筛选」；状态筛选上提到组合层与左栏同口径。真机 1440：旧会话标题/消息消失、清空后原会话恢复；800×600 抽屉态无溢出。i18n **459→461 键**（381 引用，zh/en 成对；两对文案在 `local-agent/texts.ts`）。
+- **CR-04 新建文件阶段**。preload `projectChangeFragment` 以「是不是字符串」为判据（空串合法），新建文件 `before:''` 不再被丢；真机 `data-stage="write"`、文案「正在写入文件」。`local-agent.selftest` **35→36 组**（空串/删除/空文件/对照 10 条断言）。
+- **AR-01 五类列表 1200–1366 断点**。R9 实测 1200–1366 恢复全列后内部横滚（executions 1200 +228 / 1280 +148 / 1366 +62）。紧凑断点 `(max-width:1199px)` → `(max-width:1439px)`：25 组（1024/1200/1280/1366/1440 × 五页）overflow **全部 0**、关键列被固定操作列覆盖 **0**；1440 与 1024 逐列表头 text/width/left 与改动前**逐项一致**。AR-04：任务行内 Switch `aria-label="启用"`，透明 `::after` 把命中区 28×16→**36×24**（四方向 elementFromPoint 均命中）。顺带修复 R8 遗留的 **R16 静态守卫红**（`computeTaskListScrollX` 多行调用不被守卫识别）。
+- **AR-02 设置「系统配置」表三档**。新增 `configTableLayout.ts`：wide ≥1200（220/180/80/100/120，x=820）/ compact 900–1199（180/140/76/84/104，x=704）/ ultra <900（170/150/不收类型标签/104，x=544，整列不渲染避免 colgroup 错位）。1024 overflow **56→0**、3 个操作按钮全部可见且可点（编辑/历史/删除弹窗实测）；769/800 溢出 55/24→**0**；1440 逐列宽与表宽 **1172 完全一致**。新增 9 用例。
+- **S5 Tab 条滚轮回归（R10-01，审计新发现·高）**。R8 把 nav 改成原生横滚并 `transform:none !important`，rc-tabs 的 wheel 监听又 `preventDefault` ⇒ 1024/1100 滚轮/触控板**完全无效**，末尾「TTFV 授权/价目表」鼠标不可达、more 按钮被隐藏。修法：wrap 上 capture+passive:false wheel 做原生 `scrollLeft` 并 `stopPropagation`，到边缘放行页面滚动。1024 实测 `scrollLeft 0→60→155(max)`、末尾 Tab 可见且鼠标点击 `?tab=price`；末端再滚 `prevented=0`、页面 `pageY=212`；1440 无副作用。
+- **AR-04 其余**。工作台频次 chip 22→24px；员工信息表单复制按钮 13.3×15→24×24（aria-label 保持）。
+- **集成期清障**（主 agent）：① 全量 admin-web 4606 用例发现 `console.scope.label` 为 R7 遗留孤儿键（无引用）→ 删除 zh/en 两行；② 全量 e2e 发现 `desktop-smoke` 通道白名单滞后（`personalNode` 4 通道，R361 已落地）→ 补齐白名单（全量 e2e 52/52）；③ `scripts/check.mjs` 新增「改 `src/renderer/**` 补跑 `test:renderer`（1.8s）」，此前 desktop 的 renderer 改动在 make check 里**一次测试都不跑**。
+- **审计**（只读，`artifacts/verification/client-ui-r10/`）：中台 10 条候选（R10-01 本轮已修；**R10-02 高**：工作台会话详情 500 → 永久 spinner +「等待开始」25s 轮询无错误无重试；R10-03 设置 IA 3/3/3 分组；R10-04 键盘焦点落在裁切 Tab；R10-05~11 中低）。客户端 8 条（**CR10-01 高**：760 产品最小宽下离屏 rail 仍可聚焦，Tab 连续 19 站落在 x≈-361 不可见控件；CR10-02 760/800 状态页日志被推到 1.9 屏；CR10-03 32 次 Tab 到输入框；CR10-04 中文系统下选 English 无效；CR10-05~07 低）。
+- **验收**。构建 `npm run build` 5s exit 0；三探针 + 独立复核 **39/39 PASS**（CR-01/02 183 PASS + 4 条探针口径 FAIL 已判非产品缺陷；CR-04 2 条探针口径 FAIL 已判）；`env -u ELECTRON_RUN_AS_NODE` 全量 e2e **52/52 通过**（首轮 51/52 的 desktop-smoke 白名单滞后已补齐）；`make check` **8/8**（含新 renderer selftest 步）；`test:main` / `test:renderer`、i18n **461 键**、`check:size-caps`（99 基线未动）、`check:desktop-selftests-wired`（96 main / 36 renderer）全绿；admin-web 全量 **560 文件 / 4605 通过 + 1 skip，0 失败**（修孤儿键并登记删除许可后复跑）。
+- **下一优先级**：客户端 **CR10-01（高，rail inert）** → CR10-02/03/04（中）；中台 **R10-02（高，详情错误态）** → R10-03 设置二级导航（3/3/3）/R10-04 焦点 → R10-05~07。详见 `artifacts/verification/client-ui-r10/{client,admin}-audit.md`（git 忽略）。
+
+---
+
 ## 本次交接（2026-12-12 第 373 轮 · 会话详情 Tab 化、中台空态入口与双端回归审计）
 
 - **范围**。桌面客户端会话详情抽屉 Tab 化 + 中台 S6 工作台空态入口统一；另做**双端改动后回归审计**（客户端 48 张基础 + 146 张交互态；中台 13 页 × 1440/1024 × 亮暗共 52 组 104 张）。最高达到**浏览器/真机级**。

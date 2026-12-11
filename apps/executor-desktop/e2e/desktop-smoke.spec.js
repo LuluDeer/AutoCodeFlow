@@ -183,6 +183,11 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'onWindowMaximizeChange',
           'onUpdateError', 'onUpdateProgress', 'openAppFolder', 'openLogFile',
           'openReleaseFolder', 'openTaskLogFolder', 'openWizard', 'openWorkbench', 'pickWorkspace', 'probeLocalProviders', 'probeConnection', 'purgeSession', 'readAppLog', 'readRecentWorkspaces', 'readLog', 'readWorkspaceFile', 'renameSession', 'revealWorkspacePath', 'restoreSession', 'revealExecLog', 'revertFile', 'rewindToCheckpoint',
+          // 客户端员工 C1（R361）：personalNode 桥是「设备绑定 + personal 节点状态」
+          // 的嵌套对象（值 + getStatus/onChanged/reconnect 三个方法）。实现早在
+          // 136396f4c 落地，白名单一直没跟上；用 HEAD 纯净快照重跑同样红 ⇒ 属
+          // 「实现已落地、白名单没跟上」，补进后仍保持「新增即红」。
+          'personalNode', 'personalNode.getStatus', 'personalNode.onChanged', 'personalNode.reconnect',
           'saveAndCloseWizard', 'saveConfig', 'saveProvider', 'saveTheme', 'sendMessage', 'setAutoLaunch', 'softDeleteSession', 'startApp', 'startExecutor',
           'stopApp', 'stopExecutor', 'testConnection', 'testInterpreterSource', 'toggleMaximizeWindow', 'uninstallApp', 'writeClipboardText',
         ].sort(),

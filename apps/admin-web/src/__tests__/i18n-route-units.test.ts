@@ -187,12 +187,20 @@ const REMOVED_BY_R352_TRIGGER_ACTIONS = [
   'empDetail.triggers.no',
 ] as const;
 
+/**
+ * 2026-12-12 R374：R7 S2 把仪表盘页头重复的「项目范围」chip 收敛为单一筛选项后，
+ * `console.scope.label` 已零引用（全量 vitest 的 i18n 孤儿棘轮发现）。删除死键，
+ * 与既有死键许可清单同口径登记；反向断言仍钉住「它确实不在单元里」。
+ */
+const REMOVED_BY_R374_SCOPE_LABEL = ['console.scope.label'] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
   ...REMOVED_BY_R25_STATUS_WORDING,
   ...REMOVED_BY_R26_STREAM_CHIP,
   ...REMOVED_BY_R352_TRIGGER_ACTIONS,
+  ...REMOVED_BY_R374_SCOPE_LABEL,
 ]);
 
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */

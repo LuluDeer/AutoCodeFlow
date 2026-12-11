@@ -219,6 +219,17 @@ function safeLocalText(value: unknown, max = MAX_STRING_ARG): string {
     .join('');
 }
 
+/**
+ * change 片段投影：**空串是合法值**（新建文件 before=''、删除文件 after=''），
+ * 判据只能是「是不是字符串」——safeLocalText 对非字符串同样返回 ''，直接用它
+ * 兜底会把缺字段冒充成空文件。非字符串/超长仍按缺失丢弃：超长内容若折成空串，
+ * UI 会把整段旧文误报成新建。
+ */
+function projectChangeFragment(value: unknown, max = 2_048): string | null {
+  if (typeof value !== 'string' || value.length > max) return null;
+  return safeLocalText(value, max);
+}
+
 function projectWorkspaceRoot(raw: unknown): string {
   const value = typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_STRING_ARG ? raw : '';
   if (!value) return '';
@@ -295,9 +306,10 @@ function projectLocalStep(raw: unknown): LocalStepView | null {
       if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
         const c = ch as Record<string, unknown>;
         const path = safeLocalText(c.path, 200);
-        const before = safeLocalText(c.before, 2_048);
-        const after = safeLocalText(c.after, 2_048);
-        if (path && before && after) view.change = { path, before, after };
+        const before = projectChangeFragment(c.before);
+        const after = projectChangeFragment(c.after);
+        // path 非空仍是前提；before/after 允许空串（新建/删除），空串不能被当缺字段丢掉。
+        if (path && before !== null && after !== null) view.change = { path, before, after };
       }
       step.toolPart = view;
     }

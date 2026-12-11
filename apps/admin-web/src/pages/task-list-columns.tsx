@@ -277,6 +277,9 @@ export function buildTaskListColumns(deps: TaskListColumnsDeps) {
             size="small"
             checked={r.status === 'active'}
             loading={togglingId === r.id}
+            // AR-04：桌面行内开关此前没有可访问名，读屏只能念「开关」；与移动卡片
+            // （mobileCards.tsx）同一 i18n 文案，保证两端可访问名一致。
+            aria-label={t('taskList.col.enabled')}
             onChange={checked => checked ? onResume(r.id) : onPause(r.id)}
             disabled={r.status === 'failed' || r.status === 'inactive' || (!!togglingId && togglingId !== r.id) || !isAdmin || batchLoading}
           />

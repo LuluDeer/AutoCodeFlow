@@ -16,6 +16,9 @@
  */
 export const TASK_LIST_NAME_MIN_WIDTH = 196;
 
+/** 紧凑档名称列下限：1024 内容宽 762 下，750 的 scroll.x 留 12px 余量。 */
+export const TASK_LIST_COMPACT_NAME_MIN_WIDTH = 176;
+
 /** 勾选列宽（`TaskListPage` 的 `rowSelection.columnWidth` 与推导共用）。 */
 export const TASK_LIST_SELECTION_COLUMN_WIDTH = 32;
 
