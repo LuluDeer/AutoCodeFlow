@@ -82,7 +82,7 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
 type LocalAgentResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: string; retryable?: true };
-type LocalSessionStatus = 'idle' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
+type LocalSessionStatus = 'idle' | 'running' | 'waiting_approval' | 'queued' | 'succeeded' | 'failed' | 'cancelled';
 type LocalStepKind = 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
 type LocalAgentEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
 
@@ -171,7 +171,7 @@ interface LocalAgentEventView {
 }
 
 const LOCAL_AGENT_STATUSES: readonly LocalSessionStatus[] = [
-  'idle', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled',
+  'idle', 'running', 'waiting_approval', 'queued', 'succeeded', 'failed', 'cancelled',
 ];
 const LOCAL_AGENT_STEP_KINDS: readonly LocalStepKind[] = [
   'user', 'assistant', 'plan', 'tool', 'trial', 'file', 'verify', 'system',

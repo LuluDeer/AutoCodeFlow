@@ -72,6 +72,8 @@ export interface SessionRailProps {
   panelId?: string;
   drawerOpen?: boolean;
   onClose?: () => void;
+  /** 首启空态：左栏折叠为抽屉，抽屉内不再放第二个绿色主 CTA（顶栏保留唯一主 CTA）。 */
+  emptyRail?: boolean;
 }
 
 export default function SessionRail({
@@ -99,12 +101,75 @@ export default function SessionRail({
   panelId,
   drawerOpen = false,
   onClose,
+  emptyRail = false,
 }: SessionRailProps): React.JSX.Element {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
   const active = sessions.filter((s) => isActiveStatus(s.status));
   const recent = sessions.filter((s) => !isActiveStatus(s.status));
+
+  // WB-07：排队序号按当前可见列表顺序生成，读屏与视觉显示同一口径。
+  const queuedPositions = new Map<string, number>();
+  let queuedCount = 0;
+  for (const item of sessions) {
+    if (item.status === 'queued') queuedPositions.set(item.id, ++queuedCount);
+  }
+
+  function statusAria(item: LocalSessionView): string {
+    const label = t(`localWb.status.${item.status}`) || t('localWb.status.idle');
+    const position = queuedPositions.get(item.id);
+    return position
+      ? lt('localWb4.rail.statusAria', `${label} · ${t('localWb4.rail.queuePosition', position)}`)
+      : lt('localWb4.rail.statusAria', label);
+  }
+
+  /**
+   * 状态不只靠颜色：运行中=旋转环+活动图标，排队中=序号徽标，
+   * 等待审批=琥珀感叹号徽标，失败=红色警告图标；每个符号都有可读名称。
+   */
+  function statusSymbol(item: LocalSessionView): React.JSX.Element {
+    const ariaLabel = statusAria(item);
+    const base = `wb-status-symbol is-${statusTone(item.status)}`;
+    switch (item.status) {
+      case 'running':
+        return (
+          <span className={`${base} is-running`} role="img" aria-label={ariaLabel}>
+            <Icon name="activity" className="wb-status-symbol-icon" />
+          </span>
+        );
+      case 'queued':
+        return (
+          <span className={`${base} is-queued`} role="img" aria-label={ariaLabel}>
+            <span className="wb-status-symbol-queue" aria-hidden="true">{queuedPositions.get(item.id) ?? 1}</span>
+          </span>
+        );
+      case 'waiting_approval':
+        return (
+          <span className={`${base} is-waiting`} role="img" aria-label={ariaLabel}>
+            <span className="wb-status-symbol-alert" aria-hidden="true">!</span>
+          </span>
+        );
+      case 'failed':
+        return (
+          <span className={`${base} is-failed`} role="img" aria-label={ariaLabel}>
+            <Icon name="warning" className="wb-status-symbol-icon" />
+          </span>
+        );
+      case 'succeeded':
+        return (
+          <span className={`${base} is-done`} role="img" aria-label={ariaLabel}>
+            <Icon name="check-circle" className="wb-status-symbol-icon" />
+          </span>
+        );
+      default:
+        return (
+          <span className={`${base} is-idle`} role="img" aria-label={ariaLabel}>
+            <span className="wb-status-dot" aria-hidden="true" />
+          </span>
+        );
+    }
+  }
 
   function beginRename(item: LocalSessionView): void {
     setRenamingId(item.id);
@@ -203,8 +268,7 @@ export default function SessionRail({
               onClick={() => onSelect(item.id)}
               onDoubleClick={() => beginRename(item)}
             >
-              <span className={`wb-status-dot is-${statusTone(item.status)}`} aria-hidden="true" />
-              <span className="localwb-sr-only">{lt('localWb4.rail.statusAria', t(`localWb.status.${item.status}`))}</span>
+              {statusSymbol(item)}
               <span className="wb-session-title" title={title}>{title}</span>
               {pending ? <span className="wb-pending-badge">{lt('localWb4.rail.pending')}</span> : null}
               <span className="wb-session-time">{relativeTime(item.updatedAt)}</span>
@@ -262,15 +326,17 @@ export default function SessionRail({
   return (
     <aside {...panelProps} className="wb-rail" data-testid="wb-rail">
       <div className="wb-rail-top">
-        <button
-          type="button"
-          className="btn btn-sm btn-primary wb-rail-new"
-          disabled={busy}
-          onClick={onNewSession}
-        >
-          <Icon name="spark" className="icon-xs" />
-          {lt('localWb4.action.newSession')}
-        </button>
+        {emptyRail ? null : (
+          <button
+            type="button"
+            className="btn btn-sm btn-primary wb-rail-new"
+            disabled={busy}
+            onClick={onNewSession}
+          >
+            <Icon name="spark" className="icon-xs" />
+            {lt('localWb4.action.newSession')}
+          </button>
+        )}
         <input
           className="wb-search"
           type="search"
@@ -295,7 +361,9 @@ export default function SessionRail({
             <Icon name="spark" className="wb-rail-empty-icon" />
             <strong>{lt('localWb4.rail.emptyTitle')}</strong>
             <p>{lt('localWb4.rail.emptyBody')}</p>
-            <button type="button" className="btn btn-sm btn-primary" onClick={onNewSession}>{lt('localWb4.rail.emptyCta')}</button>
+            {emptyRail ? null : (
+              <button type="button" className="btn btn-sm btn-primary" onClick={onNewSession}>{lt('localWb4.rail.emptyCta')}</button>
+            )}
           </div>
         ) : (
           <>

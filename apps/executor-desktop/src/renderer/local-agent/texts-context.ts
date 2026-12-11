@@ -10,6 +10,7 @@ export type CtxTextKey =
   | 'ctx.files.truncated'
   | 'ctx.files.omitted'
   | 'ctx.files.failed'
+  | 'ctx.files.ready'
   | 'ctx.files.reading'
   | 'ctx.files.unavailable'
   | 'ctx.usage.title'
@@ -24,6 +25,7 @@ const ZH: Record<CtxTextKey, string> = {
   'ctx.files.truncated': '已截断',
   'ctx.files.omitted': '超出总量，未注入',
   'ctx.files.failed': '读取失败，未注入',
+  'ctx.files.ready': '已就绪',
   'ctx.files.reading': '正文读取中',
   'ctx.files.unavailable': '文件读取桥不可用',
   'ctx.usage.title': '本步用量 / 成本',
@@ -39,6 +41,7 @@ const EN: Record<CtxTextKey, string> = {
   'ctx.files.truncated': 'Truncated',
   'ctx.files.omitted': 'Skipped: total limit exceeded',
   'ctx.files.failed': 'Read failed, not injected',
+  'ctx.files.ready': 'Ready',
   'ctx.files.reading': 'Reading file content',
   'ctx.files.unavailable': 'File read bridge unavailable',
   'ctx.usage.title': 'Usage / cost for this step',

@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 366 轮 · 客户端状态表达与信息流转）
+
+- **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一改动对象（中台未改）。上一轮审计报告里的 4 个高/中优先级路径切成 4 个文件边界互斥的切片并行交付：桥接层 queued、状态页右栏、工作台空态与状态形状、对话区状态与动作。最高达到**浏览器/真机级**。
+- **状态不再误导**。WB-01（高）根治：preload 的 `LOCAL_AGENT_STATUSES` 与本地类型补齐 `queued`（此前两处缺值让 `oneOf(..., 'idle')` 吞掉排队态），所有状态投影共用 `projectLocalSessionSummary`，无第二处白名单；真机 e2e 同时覆盖 `getSession` 详情与 `listSessions` 列表两条读路径及排队元数据透传（**2/2**）。界面接上 `resumeQueueHint()`：会话头显示「待续跑」、左栏显示带序号的排队标记、`queued` 纳入活跃态使「取消」可用。用户不再把未完成任务误读为「空闲」。
+- **信息流转**。状态页右栏重排为「最近失败 → 日志文件 → Agent 托管 → 中台连接 → 连接信息」，排障信息首屏可见（实测最近失败 `top=290px`），去掉重复的平台地址（出现次数 2→1），新增纯 CSS 滚动提示（scroll timeline，无溢出/滚到底自动隐藏，`pointer-events:none`，reduced-motion 友好），右栏与日志 10px 文本归零（14/14 真机断言）。工作台空态按 `firstRun` 折叠 280px 左栏，主区 1107→1399px，顶栏只留一个主 CTA。对话区：失败卡正文直出根因并去掉重复「重新发起」；800×600 待审批会话打开后审批卡顶部对齐视口（实测 `top=216.4px`，修复前约 408px）；composer 新增「添加文件」弹层与 chip 载入状态；消息下方出现「改动了 N 个文件 · 查看/撤销」入口；文件 chip 可访问名含「移除」，终态隐藏取消。
+- **真机验收**。最终重建的 renderer/main 上运行 `e2e/cold-resume.spec.js` + `e2e/workbench-ux.spec.js`：**11/11 通过（15.5s）**，覆盖 queued 投影、排队提示与取消、失败根因、800×600 审批可见、文件入口与无障碍名。各切片另有独立真机断言：桥接 2/2、状态右栏 14/14（1440 亮暗 + 1024 + 900/800 断点）、工作台左栏 8/8（含 workbench-ux 5/5）、对话区 16/16（双视口 × 双主题 × 4 场景）。反假绿用变异反证与磁盘夹具前置断言。截图与指标见本机 `artifacts/verification/client-ui-r2/`（被 git 忽略，不作文档链接）。
+- **门禁**。`make check NO_SYNC=1` 3/3、`npm run test:renderer` 全绿（409 键 i18n 成对）、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 通过。本轮无需重签体量基线（各切片把增长控制在既有余量内）；跨切片 CSS 契约已复核：对话区需要的 `.wb-queue-hint` / `.wb-file-picker` / `.wb-file-chip-status` / `.wb-changes-entry` 四类名由工作台切片加入 `local-workbench.css`，组件与样式一一对应。
+- **边界与后续**。WB-10（拒绝理由输入仅在选「拒绝」时显示）落点 `ConversationStep.tsx` 不在本批任何切片边界，审计严重度为「低」，留下一轮。WB-03（顶栏分组/命名）需同时改 `App.tsx` / `base.css` / `i18n.ts` 且有 8 个 e2e 按中文 tab 名定位，需单独排期。**下一优先级 FR-09**：通过配置页连接的用户（configured 仍为 false）从托盘「打开配置」会重复弹 5 步向导；裁决是保留 `configured` 的渲染层不可写安全语义，改托盘与第二实例用主进程自推判据（如 adminApiUrl 非空），并同步重写 `main-index.selftest.ts` 的 B-14 / P3-3 两条旧断言。勘察与真机托盘探针方案已存本机 `artifacts/verification/client-ui-r2/FR09-PLAN.md`。其余后续：`connect-render.selftest.ts` 未接线；「中台工作台」按钮改名须同步中台侧两条真机 e2e。
+
+---
+
 ## 本次交接（2026-12-11 第 365 轮 · 桌面客户端 UI/UX 整体优化）
 
 - **范围与口径**。用户明确本次优先级是**客户端**（`apps/executor-desktop`，Electron 渲染层），不是中台；中台仅做副产品基线、未改代码。四份只读审计（首启与中台连接 15 条、台账与配置 27 条、外壳与状态页 9 条、本地工作台 15 条）全部基于**真实 Electron 构建 + 带夹具数据**完成，共 66 条发现；按用户可感知路径切成 7 个文件边界互斥的实现切片并行交付，主 agent 集成时另补一条通用分区深链。最高达到**浏览器/真机级**。

@@ -201,7 +201,8 @@ export function formatStepArgs(args: Record<string, unknown> | undefined): strin
 }
 
 export function isActiveStatus(status: LocalSessionStatus | undefined): boolean {
-  return status === 'running' || status === 'waiting_approval';
+  // queued 是「等待续跑」而非空闲：取消按钮、会话分组、卡顿提示都按活跃态处理。
+  return status === 'queued' || status === 'running' || status === 'waiting_approval';
 }
 
 export function isTerminalStatus(status: LocalSessionStatus | undefined): boolean {
@@ -893,6 +894,18 @@ export function changedPathsOf(steps: readonly LocalStep[]): string[] {
   }
   for (const path of structuredWrittenFiles(steps)) push(path);
   return out;
+}
+
+/**
+ * 失败卡正文直出根因：只取首行并截断到 120 字，完整错误仍留在技术细节折叠区。
+ * 不把 hint 混进来——hint 由 tDiag(hintKey) 单独负责，避免同义反复。
+ */
+export function failureRootCauseExcerpt(rootCause: string | undefined, max = 120): string {
+  const text = typeof rootCause === 'string' ? rootCause.trim() : '';
+  if (!text) return '';
+  const firstLine = (text.split(/\r?\n/, 1)[0] ?? '').trim();
+  if (!firstLine) return '';
+  return firstLine.length > max ? `${firstLine.slice(0, max)}…` : firstLine;
 }
 
 /** 失败会话的错误码/原因：结论 detail 以前段为先，缺段时回落 session.error。 */

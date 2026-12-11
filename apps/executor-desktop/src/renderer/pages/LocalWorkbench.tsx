@@ -47,11 +47,14 @@ function useMediaQuery(query: string): boolean {
 export default function LocalWorkbench({ active }: { active: boolean }): React.JSX.Element {
   const c = useLocalWorkbenchController(active);
   const loading = Boolean(c.bootstrapLoading);
+  // WB-02：控制器以「首次成功列出且从未有过会话」判定首启；此处只消费该判据，
+  // 不在页面层另造一套（列表失败时空数组不算首启，避免把错误态误当空态收起）。
+  const railCollapsed = Boolean(c.firstRun);
   const narrow900 = useMediaQuery('(max-width: 899px)');
   const [connectionOpen, setConnectionOpen] = useState(false);
   const centerRef = useRef<HTMLDivElement>(null);
 
-  const railDrawer = narrow900 && c.drawer === 'rail';
+  const railDrawer = (narrow900 || railCollapsed) && c.drawer === 'rail';
   const inspectorDrawer = c.drawer === 'inspector';
   const drawerOpen = railDrawer || inspectorDrawer;
 
@@ -142,7 +145,7 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
   const connectionTone: 'ok' | 'local' | 'warn' = c.relayReady ? 'ok' : c.bridgeOk ? 'local' : 'warn';
 
   return (
-    <section className="localwb" aria-label={lt('localWb.title')}>
+    <section className={`localwb${railCollapsed ? ' is-rail-collapsed' : ''}`} aria-label={lt('localWb.title')}>
       <WorkbenchHeader
         connectionText={connectionText}
         connectionTone={connectionTone}
@@ -222,6 +225,7 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
           onRetry={() => void c.bootstrap()}
           panelId={RAIL_ID}
           drawerOpen={railDrawer}
+          emptyRail={railCollapsed}
           onClose={closeDrawer}
         />
 

@@ -27,12 +27,14 @@ import {
   sortSessionsByUpdatedAt,
   sortSteps,
 } from '../view-model';
+import type { InjectedContextSnapshot } from '../view-model';
 import type {
   ApprovalScope,
   LocalAgentEvent,
   LocalProviderView,
   LocalSession,
   LocalSessionSummary,
+  WorkspaceFileEntry,
 } from '../types';
 import { RELAY_MODEL_ID } from '../types';
 import { t } from './shared';
@@ -45,6 +47,26 @@ import { useWorkspaceFileContext } from './useWorkspaceFileContext';
 export interface DecisionExtras {
   scope?: ApprovalScope;
   reason?: string;
+}
+
+/**
+ * composer 的「添加文件」弹层与 controller 共用同一份文件上下文。
+ * LocalWorkbench.tsx 不在本切片边界内，不能新增 props，故用模块级只读快照桥接，
+ * 避免 composer 自己 new 一份 hook 造成选中态/注入缓存分叉。
+ */
+export interface ConversationFileBridge {
+  workspaceFiles: WorkspaceFileEntry[];
+  selectedPaths: string[];
+  filesError: string | null;
+  filesLoading: boolean;
+  injectedContext: InjectedContextSnapshot;
+  toggleFile: (path: string) => void;
+  removeFile: (path: string) => void;
+  refreshFiles: () => void;
+}
+let conversationFileBridge: ConversationFileBridge | null = null;
+export function getConversationFileBridge(): ConversationFileBridge | null {
+  return conversationFileBridge;
 }
 
 /** 只读当前 electronAPI 的配置方法；缺桥/SSR 时返回 null，调用方走 typeof 守卫。 */
@@ -295,6 +317,16 @@ export function useLocalWorkbenchController(active: boolean) {
   };
 
   const fileCtx = useWorkspaceFileContext(active, selectedId);
+  conversationFileBridge = {
+    workspaceFiles: fileCtx.workspaceFiles,
+    selectedPaths: fileCtx.selectedPaths,
+    filesError: fileCtx.filesError,
+    filesLoading: fileCtx.filesLoading,
+    injectedContext: fileCtx.injectedContext,
+    toggleFile: fileCtx.toggleFile,
+    removeFile: fileCtx.removeFile,
+    refreshFiles: () => { void fileCtx.refreshFiles(); },
+  };
   const models = useMemo(() => enabledProviders(providers), [providers]);
   const selectedProvider = models.find((p) => p.id === model) ?? null;
   const activeSession = detail && detail.id === selectedId ? detail : null;

@@ -132,7 +132,7 @@
 .wb-rail-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); }
 .wb-group-title {
   margin: 0 0 var(--space-1); padding: 0 var(--space-1);
-  font-size: var(--fs-xs); font-weight: 600; color: var(--text4); letter-spacing: 0.04em;
+  font-size: var(--fs-xs); font-weight: 600; color: var(--text3); letter-spacing: 0.04em;
 }
 .wb-group-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 
@@ -153,13 +153,55 @@
 .wb-status-dot.is-fail { background: var(--red); }
 .wb-status-dot.is-warn { background: var(--yellow); }
 .wb-status-dot.is-live { background: var(--blue); }
+
+/* WB-07：状态符号按形状区分，颜色只是第二层信号；外层 role=img 提供可读名称。 */
+.wb-status-symbol {
+  position: relative; width: 14px; height: 14px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; color: var(--text3);
+}
+.wb-status-symbol-icon { width: 12px; height: 12px; }
+.wb-status-symbol.is-ok { color: var(--accent); }
+.wb-status-symbol.is-fail { color: var(--red-text); }
+.wb-status-symbol.is-warn { color: var(--yellow-text); }
+.wb-status-symbol.is-live { color: var(--blue-text); }
+/* 运行中：蓝色旋转环 + 活动图标（图标反向自转，保持线条可读）。 */
+.wb-status-symbol.is-running {
+  border: 2px solid var(--blue);
+  border-top-color: transparent;
+  animation: wb-status-spin 1.2s linear infinite;
+}
+.wb-status-symbol.is-running .wb-status-symbol-icon {
+  width: 9px; height: 9px;
+  animation: wb-status-spin-reverse 1.2s linear infinite;
+}
+@keyframes wb-status-spin { to { transform: rotate(360deg); } }
+@keyframes wb-status-spin-reverse { to { transform: rotate(-360deg); } }
+/* 排队中：带序号的方形徽标，序号由可见列表顺序生成。 */
+.wb-status-symbol.is-queued {
+  border: 1px solid var(--blue-border); border-radius: var(--radius-xs);
+  background: var(--blue-bg); color: var(--blue-text);
+  font-size: var(--fs-xs); font-weight: 600; line-height: 1;
+}
+/* 等待审批：琥珀感叹号徽标；与失败态的三角警告图标形状不同。 */
+.wb-status-symbol.is-waiting {
+  border: 1px solid var(--yellow-border); border-radius: var(--radius-xs);
+  background: var(--yellow-bg); color: var(--yellow-text);
+  font-size: var(--fs-sm); font-weight: 700; line-height: 1;
+}
+.wb-status-symbol.is-failed {
+  border: 1px solid var(--red-border); background: var(--red-bg);
+}
+.wb-status-symbol.is-failed .wb-status-symbol-icon { width: 11px; height: 11px; }
+.wb-status-symbol.is-done .wb-status-symbol-icon { width: 13px; height: 13px; }
+.wb-status-symbol.is-idle .wb-status-dot { width: 7px; height: 7px; background: var(--text4); }
 .wb-session-title {
   flex: 1; min-width: 0; font-size: 13px; line-height: 1.3;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .wb-session-time { flex: none; font-size: 11px; color: var(--text4); }
 .wb-pending-badge {
-  flex: none; font-size: 10px; padding: 1px 6px; border-radius: 999px;
+  flex: none; font-size: var(--fs-xs); padding: 1px 6px; border-radius: 999px;
   color: var(--yellow-text); background: var(--yellow-bg);
 }
 .wb-row-menu { position: relative; flex: none; }
@@ -595,9 +637,24 @@
   .wb-composer-actions .wb-hint { display: none; }
 }
 
+/* WB-02：首启空态复用窄屏抽屉机制——左栏默认滑出视口，顶部「会话」按钮打开它。
+   与 max-width:899px 的抽屉共用 .is-drawer-rail 开关/遮罩/焦点闭环，不新造第二套。 */
+.localwb.is-rail-collapsed .wb-rail-toggle { display: inline-flex; }
+.localwb.is-rail-collapsed .localwb-grid { grid-template-columns: minmax(0, 1fr); }
+.localwb.is-rail-collapsed .wb-rail {
+  position: absolute; top: 0; left: 0; bottom: 0; z-index: 30;
+  width: var(--wb-rail-drawer-w); max-width: 90vw; border-radius: 12px;
+  transform: translateX(-110%);
+  transition: transform 160ms ease;
+  box-shadow: var(--shadow-lg);
+}
+.localwb.is-rail-collapsed .localwb-grid.is-drawer-rail .wb-rail { transform: translateX(0); }
+
 @media (prefers-reduced-motion: reduce) {
   .wb-quick-card, .wb-conn-pill, .localwb-step, .wb-working-dots i { transition: none; animation: none; }
+  .wb-status-symbol.is-running, .wb-status-symbol.is-running .wb-status-symbol-icon { animation: none; }
   .wb-skeleton-line, .localwb-skeleton-line { animation: none; }
+  .wb-rail { transition: none; }
 }
 
 /* ── 细节打磨（产品级重构收尾）──────────────────────────────────────── */
@@ -698,4 +755,23 @@
 @media (max-width: 899px) {
   .wb-composer-actions > .wb-hint:has(.wb-hint-pending) { display: inline-flex; }
   .wb-inspector-block .wb-state-card.is-inline { padding: 6px 8px; background: transparent; border-radius: 0; }
+}
+
+/* 对话区追加样式（应 r2-conversation 请求提供；组件由对话区 agent 负责，这里只放令牌化样式）。 */
+.wb-queue-hint {
+  display: inline-flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--yellow-border); border-radius: var(--radius-sm);
+  background: var(--yellow-bg); color: var(--yellow-text); font-size: var(--fs-xs);
+}
+.wb-file-picker {
+  display: flex; flex-direction: column; gap: var(--space-1);
+  max-height: 260px; overflow-y: auto;
+}
+.wb-file-chip-status {
+  margin-left: var(--space-1); font-size: var(--fs-xs); color: var(--text3);
+}
+.wb-changes-entry {
+  display: flex; align-items: center; gap: var(--space-2);
+  margin: var(--space-2) 0; font-size: var(--fs-xs); color: var(--text3);
 }

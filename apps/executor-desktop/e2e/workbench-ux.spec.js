@@ -30,15 +30,16 @@ const SESSION = {
   approvals: [{ key: 'apr-qa-1', title: '执行本地脚本', detail: '将写入 report.md', tool: 'local.trialRun', status: 'pending', createdAt: NOW }],
 };
 
-function writeFixtureStub(mode) {
+function writeFixtureStub(mode, overrides = {}) {
   const file = path.join(os.tmpdir(), `acf-new-ia-${mode}-${process.pid}-${Date.now()}.js`);
-  const list = mode === 'session' ? [SESSION] : [];
+  const session = { ...SESSION, ...overrides };
+  const list = mode === 'session' ? [session] : [];
   const delay = mode === 'loading' ? 8000 : 0;
   fs.writeFileSync(file, [
     "const electron = require('electron');",
     'const fs = require("fs");',
     'const orig = electron.ipcMain.handle.bind(electron.ipcMain);',
-    `const SESSION = ${JSON.stringify(SESSION)};`,
+    `const SESSION = ${JSON.stringify(session)};`,
     `const PROVIDER = ${JSON.stringify(PROVIDER)};`,
     'electron.ipcMain.handle = (channel, listener) => {',
     '  if (channel === "localAgent:listSessions" || channel === "localAgent:listSessionsWithDeleted") {',
@@ -54,6 +55,8 @@ function writeFixtureStub(mode) {
     '  if (channel === "localAgent:createSession") return orig(channel, async () => ({ ok: true, data: SESSION }));',
     '  if (channel === "localAgent:decideApproval") return orig(channel, async () => ({ ok: true, data: SESSION }));',
     '  if (channel === "localAgent:getConnectionStatus") return orig(channel, async () => ({ ok: true, data: { state: "connected", reason: "ok", message: "中台连接正常", checkedAt: "", baseUrlMasked: "http://stub.local", version: "2.1.0" } }));',
+    '  if (channel === "localAgent:listWorkspaceFiles") return orig(channel, async () => ({ ok: true, data: ["README.md", "src/main.ts"] }));',
+    '  if (channel === "localAgent:readWorkspaceFile") return orig(channel, async (_e, input) => ({ ok: true, data: { path: input.path, content: "stub content", size: 12 } }));',
     '  return orig(channel, listener);',
     '};',
     `require(${JSON.stringify(APP_ENTRY)});`,
@@ -87,8 +90,8 @@ async function openWorkbench(app, size = { width: 1440, height: 900 }) {
   return { win, panel: win.locator('#workbench-panel') };
 }
 
-async function launchWith(mode, size) {
-  const stub = writeFixtureStub(mode);
+async function launchWith(mode, size, overrides = {}) {
+  const stub = writeFixtureStub(mode, overrides);
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), `acf-new-ia-${mode}-`));
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const app = await electron.launch({
@@ -120,6 +123,15 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await expect(panel.locator('[data-testid^="wb-quick-start-"]')).toHaveCount(5);
       await expect(panel.locator('[data-testid="wb-connection-status"]')).toBeVisible();
       await expect(panel.locator('.wb-more-options')).toBeVisible();
+      // WB-02：空态首屏左栏收进抽屉，主区拿满宽；顶栏仍保留唯一主 CTA。
+      await expect(panel.locator('.localwb.is-rail-collapsed')).toHaveCount(1);
+      await expect(panel.getByTestId('wb-new-session')).toBeVisible();
+      const width = await panel.evaluate(() => ({
+        main: document.querySelector('.wb-main')?.getBoundingClientRect().width || 0,
+        railLeft: document.querySelector('.wb-rail')?.getBoundingClientRect().left ?? 0,
+      }));
+      expect(width.main, `首屏主区宽度 ${width.main}`).toBeGreaterThan(1000);
+      expect(width.railLeft, `首屏左栏仍在视口内 x=${width.railLeft}`).toBeLessThan(0);
       await win.screenshot({ path: path.join(SHOT_DIR, 'first-screen-1440x900.png') });
 
       await panel.locator('[data-testid="wb-quick-start-risk"]').click();
@@ -140,6 +152,13 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toHaveCount(1);
       await expect(panel.locator('[data-testid="timeline-approvals"] button.btn-primary')).toHaveCount(1);
       await expect(panel.locator('[data-testid="wb-inspector"]')).toHaveCount(0);
+      // WB-07：状态符号有可访问名称，「待确认」徽标走 11px 字号阶梯。
+      const statusSymbol = panel.locator('[data-session-id="qa-ia-session"] .wb-status-symbol');
+      await expect(statusSymbol).toHaveAttribute('role', 'img');
+      await expect(statusSymbol).toHaveAttribute('aria-label', /等待审批|Awaiting approval/);
+      const pendingBadge = panel.locator('.wb-pending-badge').first();
+      await expect(pendingBadge).toBeVisible();
+      expect(await pendingBadge.evaluate((el) => getComputedStyle(el).fontSize)).toBe('11px');
 
       const details = panel.locator('[data-testid="wb-execution-details"]');
       await expect(details).not.toHaveAttribute('open', '');
@@ -211,6 +230,97 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await input.fill('帮我梳理今天的风险');
       await input.press('Control+Enter');
       await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible({ timeout: 15_000 });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // ── r2-conversation：对话区 UX 五条真机断言 ───────────────────────────
+  test('WB-01 排队会话：待续跑提示上屏且「取消」可用', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'queued',
+      resumeState: 'queued', resumeQueuePosition: 2, resumeQueueTotal: 3,
+    });
+    try {
+      const { panel } = ctx;
+      const hint = panel.locator('[data-testid="wb-queue-hint"]');
+      await expect(hint).toBeVisible({ timeout: 15_000 });
+      await expect(hint).toContainText('待恢复（第 2 位）');
+      const cancel = panel.locator('.wb-composer-actions').getByRole('button', { name: '取消', exact: true });
+      await expect(cancel).toBeVisible();
+      await expect(cancel).toBeEnabled({ timeout: 15_000 });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('WB-09 失败卡：正文直出根因，会话头不再有第二个「重新发起」', async () => {
+    const root = 'spawn npm ENOENT：解释器未就绪';
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'failed', error: `${root}\n完整错误第二段`,
+      lastFailure: { code: 'unknown', stage: 'run', hint: root, retryable: true },
+    });
+    try {
+      const { panel } = ctx;
+      const card = panel.locator('[data-testid="failure-card"]');
+      await expect(card).toBeVisible({ timeout: 15_000 });
+      await expect(card).toContainText('spawn npm ENOENT');
+      await expect(panel.locator('[data-testid="timeline-relaunch"]')).toHaveCount(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('WB-06 800×600 待审批：审批卡标题在视口内（不滚到底）', async () => {
+    // 追加 6 条助手消息把审批卡推到滚动区下方——修复前「滚到底」必然把标题顶出视口。
+    const ctx = await launchWith('session', { width: 800, height: 600 }, {
+      steps: [
+        ...SESSION.steps,
+        ...Array.from({ length: 6 }, (_, i) => ({
+          seq: 4 + i, kind: 'assistant', timestamp: NOW,
+          summary: `补充结论 ${i + 1}：用于把审批卡推到视口下方的长文本。`,
+        })),
+      ],
+    });
+    try {
+      const { panel, win } = ctx;
+      await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toBeVisible({ timeout: 15_000 });
+      await win.waitForTimeout(800);
+      const tops = await panel.evaluate(() => {
+        const pick = (sel) => {
+          const el = document.querySelector(sel);
+          return el ? el.getBoundingClientRect().top : -9999;
+        };
+        return {
+          title: pick('[data-testid="timeline-approvals"] .wb-approval-head strong'),
+          action: pick('[data-testid="timeline-approvals"] .wb-approval-action-title'),
+        };
+      });
+      expect(tops.title, `审批卡标题 top=${tops.title}`).toBeGreaterThanOrEqual(0);
+      expect(tops.action, `审批卡操作标题 top=${tops.action}`).toBeGreaterThanOrEqual(0);
+      await win.screenshot({ path: path.join(SHOT_DIR, 'r2-conv-approval-800.png') });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('WB-04/14 composer 添加文件：弹层列文件，chip 可访问名含「移除」', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 });
+    try {
+      const { panel } = ctx;
+      await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible({ timeout: 15_000 });
+      const add = panel.locator('[data-testid="wb-add-file"]');
+      await expect(add).toBeVisible();
+      await add.click();
+      const picker = panel.locator('[data-testid="wb-file-picker"]');
+      await expect(picker).toBeVisible();
+      await expect(picker).toContainText('src/main.ts');
+      await picker.locator('input[type="checkbox"]').first().check();
+      const chip = panel.locator('.wb-file-chip').filter({ hasText: 'README.md' });
+      await expect(chip).toHaveCount(1, { timeout: 15_000 });
+      await expect(chip).toHaveAttribute('aria-label', /移除.*README\.md/);
+      await expect(chip).toContainText('已就绪');
+      await ctx.win.screenshot({ path: path.join(SHOT_DIR, 'r2-conv-file-entry.png') });
     } finally {
       await ctx.close();
     }

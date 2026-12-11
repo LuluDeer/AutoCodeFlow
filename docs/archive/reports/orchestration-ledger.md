@@ -3108,3 +3108,12 @@
 - 验收：最终重建的 renderer/main 上采集 66 张亮/暗 × 四档视口真实 Electron 截图（0 断言问题，暗色与视口断言全通过，无横向滚动）。各切片独立真机断言：首屏 3/3、历史 51/51、应用亮暗各 44/44、配置 11/11、中台 13/13；通用深链 5/5。反假绿用变异反证与产物哈希/时间戳双重核对。
 - 门禁：`make check` 3/3、`test:renderer` 全绿、i18n 402 键、`check:docs` / `check:size-caps` / `check-desktop-selftests-wired` 通过。按实测重签 6 个体量基线；修复 HEAD 遗留的 `workbench-local-file-access.selftest.ts` 接线（main 96 + renderer 34 全接线）。
 - 最高级别：浏览器/真机级。未覆盖真实鼠标拖拽区、Windows/Linux、英文界面、原生对话框/托盘、独立工作台 WebView。详见 [AGENT_HANDOFF.md](../../AGENT_HANDOFF.md) 顶部与 `artifacts/verification/client-ui-r1/`（本机证据，被 git 忽略）。
+
+### Round 366 — 2026-12-11（客户端状态表达与信息流转 · 4 切片并行）
+
+- 输入：第 365 轮交接的下一优先级（WB-01 状态误导、状态页右栏、工作台入口/状态表达、对话区动作）。用户持续指定优先级为桌面客户端，中台不改。
+- 策略：4 个文件边界互斥切片并行交付（preload 桥接 / 状态页右栏 / 工作台空态与状态形状 / 对话区），构建用 `/tmp/acf-ui-r1/build.lock` 串行化；跨切片 CSS 契约由主 agent 裁决（对话区不得改 CSS，所需四类名由工作台切片加入 local-workbench.css）。
+- 交付：preload 类型+白名单补 queued（根治「未完成任务显示空闲」）；界面接 resumeQueueHint 且 queued 可取消；状态页右栏按排障优先级重排 + 去重复地址 + 纯 CSS 滚动提示 + 10px 归零；工作台空态折叠左栏（主区 1107→1399）+ 四态形状符号 + 11px/--text3 对比度修正；对话区失败根因前置、800×600 审批卡顶部对齐、添加文件弹层、改动入口前置、chip 无障碍名。
+- 验收：最终重建 renderer/main 上 `cold-resume` + `workbench-ux` 两套真机 e2e **11/11 通过**。切片独立断言：桥接 2/2（详情+列表+排队元数据）、状态右栏 14/14、工作台 8/8、对话区 16/16。反假绿用磁盘夹具前置断言与变异反证。证据与截图在本机 `artifacts/verification/client-ui-r2/`（被 git 忽略）。
+- 门禁：make check 3/3、test:renderer 全绿、i18n 409 键、size-caps / selftests-wired / docs 全通过；本轮无需重签体量基线。
+- 最高级别：浏览器/真机级。未覆盖：Windows/Linux、英文界面、真实鼠标拖拽区、原生托盘菜单点击（FR-09 的托盘探针方案已勘察存档）。下一优先级 FR-09（托盘配置入口重复弹向导，须保留 configured 安全语义并同步重写 B-14/P3-3 selftest）。详见 AGENT_HANDOFF.md 顶部。

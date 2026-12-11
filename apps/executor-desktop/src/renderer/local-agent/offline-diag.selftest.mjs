@@ -154,6 +154,7 @@ try {
       StepActionMenu: () => createElement('div', null),
       RewindScopePicker: () => createElement('div', null),
       RewindFeedback: () => createElement('div', null),
+      rewindCheckpoints: () => [],
       rewindRequestOf: () => null,
     };
     const conversationStep = loadTs('components/ConversationStep.tsx', {
@@ -174,6 +175,12 @@ try {
       '../texts': texts,
       '../texts-session': { tSession: (key) => key },
       '../texts-diag': tDiagMod,
+      '../texts-context': { tCtx: (key) => key },
+      '../texts-revert': { tRevert: (key) => key, hasRevertBridge: () => false },
+      './useWorkspaceFileContext': {
+        useInjectedContextSnapshot: () => ({ sessionId: null, files: [], totalChars: 0, lastSent: null }),
+      },
+      './useLocalWorkbenchController': { getConversationFileBridge: () => null },
       './ConversationStep': conversationStep,
     }).default;
 

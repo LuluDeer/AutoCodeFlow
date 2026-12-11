@@ -11,11 +11,15 @@ import { ipcErrorMessage } from '../../ipc-error';
 import type { LocalApproval, LocalSession, LocalStep } from '../types';
 import {
   canRelaunch,
+  changedPathsOf,
   failureCardOf,
+  failureRootCauseExcerpt,
   formatClock,
   isActiveStatus,
+  isTerminalStatus,
   recoveryNotice,
   redactResultText,
+  resumeQueueHint,
   stallHintOf,
 } from '../view-model';
 import {
@@ -24,6 +28,7 @@ import {
   StepActionMenu,
   RewindScopePicker,
   RewindFeedback,
+  rewindCheckpoints,
   rewindRequestOf,
   t,
   type CfgText,
@@ -40,6 +45,10 @@ import {
 import { lt } from '../texts';
 import { tSession } from '../texts-session';
 import { tDiag } from '../texts-diag';
+import { tCtx } from '../texts-context';
+import { hasRevertBridge, tRevert } from '../texts-revert';
+import { useInjectedContextSnapshot } from './useWorkspaceFileContext';
+import { getConversationFileBridge } from './useLocalWorkbenchController';
 import {
   ConversationMessage,
   ConversationApprovalCard,
@@ -127,6 +136,7 @@ export default function ConversationPane({
   const [newCount, setNewCount] = useState(0);
   const [approvalCursor, setApprovalCursor] = useState(0);
   const [receipt, setReceipt] = useState<{ decision: 'grant' | 'deny'; scope: string; at: string; title: string } | null>(null);
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
   const scrollRef = usePaneRef<HTMLDivElement | null>(null);
   const approvalsAnchorRef = usePaneRef<HTMLDivElement | null>(null);
   const prevTurnCountRef = usePaneRef(0);
@@ -135,15 +145,25 @@ export default function ConversationPane({
   const rewindBridgeOk = hasRewindBridge();
   const turns = conversationTurns(activeSession);
   const pendingItems = approvals.filter((item) => item.status === 'pending');
+  const firstApprovalKey = pendingItems[0]?.key ?? '';
   const pendingApproval = pendingItems.length > 0;
   const primaryApproval = pendingItems.length > 0
     ? pendingItems[approvalCursor % pendingItems.length]
     : null;
   const active = isActiveStatus(activeSession.status);
+  const queueHint = resumeQueueHint(activeSession);
   const failureCard = failureCardOf(activeSession);
   const stall = stallHintOf(activeSession);
   const notice = recoveryNotice(activeSession);
   const relaunchable = canRelaunch(activeSession) && !busy;
+  const changedPaths = changedPathsOf(steps);
+  const rewindPoint = rewindCheckpoints(steps).find((point) => !point.disabled) ?? null;
+  const canUndoHere = rewindBridgeOk && hasRevertBridge() && Boolean(activeSession.id) && Boolean(rewindPoint);
+  const undoDisabledReason = rewindBridgeOk && hasRevertBridge() && activeSession.id
+    ? tRevert('change.entry.noCheckpoint')
+    : tRevert('change.entry.unsupported');
+  const fileBridge = getConversationFileBridge();
+  const injected = useInjectedContextSnapshot();
 
   usePaneEffect(() => {
     setExecutionOpen(false);
@@ -152,6 +172,7 @@ export default function ConversationPane({
     setRewindTarget(null);
     setApprovalCursor(0);
     setReceipt(null);
+    setFilePickerOpen(false);
     setAtBottom(true);
     setNewCount(0);
     prevTurnCountRef.current = 0;
@@ -163,9 +184,45 @@ export default function ConversationPane({
     if (turns.length > previous && !atBottom) setNewCount((value) => value + turns.length - previous);
   }, [turns.length, atBottom]);
 
+  /**
+   * 默认定位分两支：大窗/无审批保持「滚到底」；小窗有待审批时把审批卡顶部对齐视口顶部，
+   * 否则标题/操作标题会被滚出视口，只剩允许/拒绝按钮（WB-06）。
+   * 短视口分支不依赖 atBottom，避免用户手动滚动时被拉回；但消息/审批数变化会重新对齐，
+   * 因为详情回填时消息数是分两次到位的。
+   */
   usePaneEffect(() => {
-    if (atBottom && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [turns.length, approvals.length, atBottom]);
+    if (pendingApproval && approvalsViewportTooShort()) return;
+    const node = scrollRef.current;
+    if (node && atBottom) node.scrollTop = node.scrollHeight;
+  }, [turns.length, approvals.length, atBottom, pendingApproval, activeSession.id, firstApprovalKey]);
+
+  usePaneEffect(() => {
+    if (!pendingApproval || !approvalsViewportTooShort()) return;
+    setAtBottom(false);
+    // 详情回填与消息高度计算分多帧完成；连续几帧把审批卡拉到视口顶部，
+    // 避免先对齐后又被新增消息顶下去（800×600 实测过这个竞态）。
+    if (typeof requestAnimationFrame !== 'function') {
+      alignApprovalsTop();
+      return;
+    }
+    let frame = 0;
+    let tries = 0;
+    const settle = (): void => {
+      const node = scrollRef.current;
+      const anchor = approvalsAnchorRef.current;
+      if (!node || !anchor) return;
+      const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
+      if (typeof card.getBoundingClientRect !== 'function') return;
+      const delta = card.getBoundingClientRect().top - node.getBoundingClientRect().top;
+      if (Math.abs(delta) > 8 && tries < 12) {
+        node.scrollTop = Math.max(0, node.scrollTop + delta);
+        tries += 1;
+        frame = requestAnimationFrame(settle);
+      }
+    };
+    frame = requestAnimationFrame(settle);
+    return () => cancelAnimationFrame(frame);
+  }, [turns.length, approvals.length, pendingApproval, activeSession.id, firstApprovalKey]);
 
   function handleScroll(event: React.UIEvent<HTMLDivElement>): void {
     const node = event.currentTarget;
@@ -181,11 +238,45 @@ export default function ConversationPane({
     setNewCount(0);
   }
 
+  /** 小视口判据：审批卡自身高度已接近/超过对话区可视高度时，滚到底必然把标题顶出视口。 */
+  function approvalsViewportTooShort(): boolean {
+    const node = scrollRef.current;
+    const anchor = approvalsAnchorRef.current;
+    // 主判据：对话区可视高度不足 320px（800×600 档实测 245px）时审批卡与 composer
+    // 无法同屏，「滚到底」会把标题/操作标题顶出视口。大窗保持原行为。
+    // 不用 window.innerHeight：真机 BrowserWindow 内容尺寸与渲染窗口高度不一致。
+    if (node && node.clientHeight > 0 && node.clientHeight < 320) return true;
+    if (!node || !anchor || typeof anchor.getBoundingClientRect !== 'function') return false;
+    const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
+    const height = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect().height : 0;
+    return node.clientHeight > 0 && height + 24 > node.clientHeight;
+  }
+
+  /** 把审批卡顶部对齐对话区顶部（视口内），只改几何属性，不引入主题令牌。 */
+  function alignApprovalsTop(): void {
+    const node = scrollRef.current;
+    const anchor = approvalsAnchorRef.current;
+    if (!node || !anchor || typeof anchor.getBoundingClientRect !== 'function') return;
+    const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
+    const cardTop = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect().top : 0;
+    const nodeTop = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect().top : 0;
+    node.scrollTop = Math.max(0, node.scrollTop + (cardTop - nodeTop));
+  }
+
   function jumpToApprovals(): void {
     const anchor = approvalsAnchorRef.current;
     if (!anchor) return;
-    anchor.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (approvalsViewportTooShort()) alignApprovalsTop();
+    else anchor.scrollIntoView({ block: 'center', behavior: 'smooth' });
     anchor.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
+  }
+
+  function injectedStatusOf(path: string): { label: string; detail: string } {
+    const file = injected.files.find((entry) => entry.path === path);
+    if (!file) return { label: tCtx('ctx.files.reading'), detail: '' };
+    if (file.failed) return { label: tCtx('ctx.files.failed'), detail: file.error ?? '' };
+    if (file.omitted) return { label: tCtx('ctx.files.omitted'), detail: '' };
+    return { label: tCtx('ctx.files.ready'), detail: file.truncated ? tCtx('ctx.files.truncated') : '' };
   }
 
   function scopeText(scope: string): string {
@@ -238,7 +329,7 @@ export default function ConversationPane({
           </strong>
         </div>
         <div className="wb-session-head-actions">
-          {relaunchable ? (
+          {relaunchable && !failureCard ? (
             <button type="button" className="btn btn-xs btn-outline" data-testid="timeline-relaunch" onClick={onRelaunch}>
               <Icon name="refresh" className="icon-xs" />
               {lt('localWb2.relaunch.button')}
@@ -259,6 +350,12 @@ export default function ConversationPane({
 
       <div className="wb-conversation-scroll" ref={scrollRef} onScroll={handleScroll}>
         <div className="wb-conversation" data-testid="wb-conversation">
+          {queueHint ? (
+            <div className="wb-hint wb-hint-pending wb-queue-hint" data-testid="wb-queue-hint" role="status" aria-live="polite">
+              <Icon name="clock" className="icon-xs" />
+              <span>{t(`localWb.status.${activeSession.status}`)} · {queueHint.text}</span>
+            </div>
+          ) : null}
           {error ? (
             <ConversationNotice
               tone="error"
@@ -281,8 +378,9 @@ export default function ConversationPane({
             <ConversationNotice
               tone="error"
               title={lt('localWb4.notice.failed')}
-              description={tDiag(failureCard.hintKey)}
+              description={failureRootCauseExcerpt(failureCard.rootCause) || tDiag(failureCard.hintKey)}
               technical={[
+                tDiag(failureCard.hintKey),
                 `${tDiag(failureCard.stageKey)} · ${tDiag('diag.failure.root')}：${failureCard.rootCause}`,
                 activeSession.error
                   ? `${tDiag('diag.failure.original')}：${redactResultText(activeSession.error, 600)}`
@@ -317,6 +415,28 @@ export default function ConversationPane({
             />
           ))}
 
+          {/* WB-05：有文件改动时直接在最后一条消息下方给轻量入口，不必先展开执行过程。 */}
+          {changedPaths.length > 0 ? (
+            <div className="wb-hint wb-changes-entry" data-testid="wb-changes-entry" role="group" aria-label={tRevert('revert.summary.title')}>
+              <span>{tRevert('change.entry.count', changedPaths.length)}</span>
+              <button type="button" className="btn btn-xs btn-ghost" data-testid="wb-changes-view" onClick={() => setExecutionOpen(true)}>
+                {tRevert('change.entry.view')}
+              </button>
+              {canUndoHere && rewindPoint ? (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  data-testid="wb-changes-undo"
+                  onClick={() => { setRewindResult(null); setRewindTarget(rewindPoint); }}
+                >
+                  {tRevert('rewind.button')}
+                </button>
+              ) : (
+                <span title={undoDisabledReason}>{undoDisabledReason}</span>
+              )}
+            </div>
+          ) : null}
+
           {/* 顺序契约：会话头 → 对话消息 → 审批主卡 → 执行过程折叠 → composer。
               审批卡移到对话消息之后；data-testid 保持不变供 Inspector 跳转与 e2e 定位。 */}
           <div
@@ -345,7 +465,7 @@ export default function ConversationPane({
             ) : null}
           </div>
 
-          {active && !pendingApproval ? (
+          {active && activeSession.status !== 'queued' && !pendingApproval ? (
             <div className="wb-msg is-working" role="status" aria-live="polite">
               <span className="wb-working-dots" aria-hidden="true"><i /><i /><i /></span>
               <span>{lt('localWb4.conversation.working')}</span>
@@ -403,13 +523,24 @@ export default function ConversationPane({
       <footer className="wb-composer" aria-busy={busy}>
         {selectedPaths.length > 0 ? (
           <div className="wb-composer-files">
-            {selectedPaths.map((path) => (
-              <button key={path} type="button" className="wb-file-chip" title={path} onClick={() => onRemoveFile(path)}>
-                <Icon name="doc" className="icon-xs" />
-                <span>{path}</span>
-                <span aria-hidden="true">×</span>
-              </button>
-            ))}
+            {selectedPaths.map((path) => {
+              const status = injectedStatusOf(path);
+              return (
+                <button
+                  key={path}
+                  type="button"
+                  className="wb-file-chip"
+                  title={path}
+                  aria-label={`${lt('localWb2.files.remove')}：${path}`}
+                  onClick={() => onRemoveFile(path)}
+                >
+                  <Icon name="doc" className="icon-xs" />
+                  <span>{path}</span>
+                  <span className="wb-file-chip-status" title={status.detail || undefined}>{status.label}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              );
+            })}
           </div>
         ) : null}
         <textarea
@@ -436,13 +567,71 @@ export default function ConversationPane({
               </span>
             ) : lt('localWb4.composer.hint')}
           </span>
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
+              data-testid="wb-add-file"
+              aria-haspopup="dialog"
+              aria-expanded={filePickerOpen}
+              onClick={() => {
+                const next = !filePickerOpen;
+                setFilePickerOpen(next);
+                if (next) fileBridge?.refreshFiles();
+              }}
+            >
+              <Icon name="doc" className="icon-xs" />
+              {lt('localWb2.files.add')}
+            </button>
+            {filePickerOpen ? (
+              <div
+                className="localwb-step-action-popover wb-file-picker"
+                data-testid="wb-file-picker"
+                role="dialog"
+                aria-label={lt('localWb2.files.title')}
+                style={{ top: 'auto', bottom: 'calc(100% + 8px)', right: 'auto', left: 0, width: 'min(320px, 88vw)' }}
+              >
+                <div className="wb-inspector-head">
+                  <strong>{lt('localWb2.files.title')}</strong>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    aria-label={lt('localWb2.files.closePicker')}
+                    onClick={() => setFilePickerOpen(false)}
+                  >
+                    <Icon name="close" className="icon-xs" />
+                  </button>
+                </div>
+                {fileBridge?.filesError ? <p className="wb-alert is-error" role="alert">{fileBridge.filesError}</p> : null}
+                {fileBridge?.filesLoading ? <p className="wb-hint">{lt('localWb2.files.loading')}</p> : null}
+                {fileBridge && !fileBridge.filesError && !fileBridge.filesLoading && fileBridge.workspaceFiles.length === 0 ? (
+                  <p className="wb-state-card is-inline">{lt('localWb2.files.empty')}</p>
+                ) : null}
+                <div className="wb-file-tree">
+                  {(fileBridge?.workspaceFiles ?? []).map((entry) => (
+                    <div className="wb-file-item" key={entry.path}>
+                      <input
+                        type="checkbox"
+                        checked={(fileBridge?.selectedPaths ?? []).includes(entry.path)}
+                        aria-label={entry.path}
+                        onChange={() => fileBridge?.toggleFile(entry.path)}
+                      />
+                      <span className="wb-file-name" title={entry.path}>{entry.path}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
           <button type="button" className="btn btn-sm btn-primary" disabled={!canSend || busy} aria-busy={busy} onClick={onSend}>
             <Icon name="arrow-up" className="icon-xs" />
             {busy ? lt('localWb2.action.sending') : lt('localWb.action.send')}
           </button>
-          <button type="button" className="btn btn-sm btn-outline" disabled={!canCancel} onClick={onCancel}>
-            {lt('localWb.action.cancel')}
-          </button>
+          {isTerminalStatus(activeSession.status) ? null : (
+            <button type="button" className="btn btn-sm btn-outline" disabled={!canCancel} onClick={onCancel}>
+              {lt('localWb.action.cancel')}
+            </button>
+          )}
         </div>
       </footer>
 

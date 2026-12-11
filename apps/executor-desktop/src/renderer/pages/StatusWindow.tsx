@@ -1137,115 +1137,8 @@ export default function StatusWindow({ active }: { active: boolean }) {
           </div>
 
           <aside className="status-side">
-            <section className="overview-card" aria-label={t('status.connHeading')}>
-              <div className="overview-heading">{t('status.connHeading')}</div>
-              {/* V4-3（I-03）：连接三项与配置页全量重复——降级为两行摘要
-                  （平台地址 + 对外地址；端口已含在对外地址里），省出的卡位
-                  让给「最近失败」高频信息 */}
-              <div className="overview-row">
-                <span className="overview-label"><Icon name="server" className="overview-label-icon" />{t('status.platformLabel')}</span>
-                <CopyValue
-                  value={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
-                  display={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
-                />
-              </div>
-              <div className="overview-row">
-                <span className="overview-label"><Icon name="link" className="overview-label-icon" />{t('status.publicLabel')}</span>
-                <CopyValue value={addr || t('ui.publicAuto', port)} />
-              </div>
-              <WorkbenchOpenButton />
-            </section>
-
-            {/* 中台连接并列主视图：在线态显示脱敏地址 + 探针 + 心跳 + Agent 轮询；
-                未配置中台时明确显示离线工作台模式，不拿空白/错误冒充。 */}
-            <section className="overview-card" aria-label={t('status.centerHeading')}>
-              <div className="overview-heading">{t('status.centerHeading')}</div>
-              {centerView.offlineMode ? (
-                <div className="overview-agent-entry">
-                  <span className="overview-agent-entry-text">{t('status.centerOfflineMode')}</span>
-                </div>
-              ) : (
-                <>
-                  <div className="overview-row">
-                    <span className="overview-label"><Icon name="server" className="overview-label-icon" />{t('status.centerApiLabel')}</span>
-                    <CopyValue
-                      value={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
-                      display={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
-                    />
-                  </div>
-                  <div className="overview-row">
-                    <span className="overview-label"><Icon name="activity" className="overview-label-icon" />{t('status.centerProbeLabel')}</span>
-                    <span className={`health-badge is-${centerView.adminApi}`}>{t(connectionStatusLabelKey(centerView.adminApi))}</span>
-                  </div>
-                  <div className="overview-row">
-                    <span className="overview-label"><Icon name="link" className="overview-label-icon" />{t('status.centerHeartbeatLabel')}</span>
-                    <span className={`health-badge is-${centerView.heartbeat}`}>{t(connectionStatusLabelKey(centerView.heartbeat))}</span>
-                  </div>
-                  <div className="overview-agent-meta">
-                    <span>{t('status.centerHeartbeatAt', centerView.heartbeatLastSuccessAt !== null
-                      ? formatLocaleDateTime(centerView.heartbeatLastSuccessAt)
-                      : t('status.centerHeartbeatNever'))}</span>
-                    <span>{t('status.centerRegistration', t(connectionStatusLabelKey(centerView.adminRegistration)))}</span>
-                    <span>{t('status.centerAgentPolling', t(agentPollingLabelKey(centerView.agentPolling)))}</span>
-                    {centerView.recentError && (
-                      <span className="overview-agent-hint" title={centerView.recentError}>
-                        {t('status.centerRecentError', centerView.recentError)}
-                      </span>
-                    )}
-                  </div>
-                </>
-              )}
-            </section>
-
-            {agentStatus && !agentStatus.enabled ? (
-              <section className="overview-card" aria-label={t('status.agentHeading')}>
-                <div className="overview-heading">{t('status.agentHeading')}</div>
-                <div className="overview-agent-entry">
-                  <span className="overview-agent-entry-text">
-                    <span className="agent-status-dot" aria-hidden="true" />
-                    <span>{t('status.agentEntryHint', agentActivityLabel(agentStatus, locale))}</span>
-                  </span>
-                  <button type="button" className="btn btn-sm" onClick={() => requestTabSwitch('config')} title={t('status.agentEntryTitle')}>
-                    {t('status.agentOpen')}
-                  </button>
-                </div>
-              </section>
-            ) : (
-              <section className="overview-card" aria-label={t('status.agentHeading')}>
-                <div className="overview-heading">{t('status.agentHeading')}</div>
-                <div className="overview-agent-head">
-                  <span className={`agent-status-dot${agentStatus?.working ? ' is-working' : agentStatus?.enabled ? ' is-ok' : ''}`} aria-hidden="true" />
-                  <div className="overview-agent-status" role="status" aria-live="polite">
-                    {agentStatusError ?? (agentStatus ? agentActivityLabel(agentStatus, locale) : t('status.readingAgent'))}
-                  </div>
-                </div>
-                <div className="overview-agent-meta">
-                  {/* 状态读取失败（agentStatus 为 null）时不得谎报「已处理 0 个」——
-                      未知就显示 —，与下方「最近结果：—」同一空态口径。 */}
-                <span>{t('status.agentProcessed', agentStatus?.processed ?? '—')}</span>
-                <span>{t('status.agentLastResult', agentStatus ? agentOutcomeLabel(agentStatus.lastOutcome, locale) : '—')}</span>
-                {agentStatus?.lastEffectiveProfile && <span>{t('status.agentLastProfile', agentStatus.lastEffectiveProfile)}</span>}
-                {/* T4：Agent 已上报的指派 ID 不再只留在内存里——状态卡给短 ID +
-                    既有 CopyValue 复制完整值通道（不新增 IPC / i18n 键）。 */}
-                {agentStatus?.lastAssignmentId && (
-                  <div
-                    className="overview-agent-assignment"
-                    data-agent-assignment-id={shortAssignmentId(agentStatus.lastAssignmentId)}
-                  >
-                    <span>{t('historyx.detail.execId')}</span>
-                    <CopyValue
-                      value={agentStatus.lastAssignmentId}
-                      display={shortAssignmentId(agentStatus.lastAssignmentId)}
-                    />
-                  </div>
-                )}
-                {/* 未启用不是错误态而是入口态：给出开启路径（2026-10 指引升级） */}
-                {agentStatus && !agentStatus.enabled && (
-                  <span className="overview-agent-hint">{t('status.agentEnableHint')}</span>
-                )}
-                </div>
-              </section>
-            )}
+            {/* R2 信息架构：按排障优先级自上而下——先看到「最近失败」与「日志文件」，
+                再是连接态与通用信息。仅调整 section 顺序，卡片内部数据流不变。 */}
             {/* V4-3（I-01/I-03）：最近失败 Top3——排障高频信息进右栏，
                 点击进历史页（数据与活动条同源，无新 IPC）。records 未知时
                 整卡不渲染，不谎报「没有失败」。 */}
@@ -1315,6 +1208,111 @@ export default function StatusWindow({ active }: { active: boolean }) {
                   </div>
                 ))}
             </section>
+            {agentStatus && !agentStatus.enabled ? (
+              <section className="overview-card" aria-label={t('status.agentHeading')}>
+                <div className="overview-heading">{t('status.agentHeading')}</div>
+                <div className="overview-agent-entry">
+                  <span className="overview-agent-entry-text">
+                    <span className="agent-status-dot" aria-hidden="true" />
+                    <span>{t('status.agentEntryHint', agentActivityLabel(agentStatus, locale))}</span>
+                  </span>
+                  <button type="button" className="btn btn-sm" onClick={() => requestTabSwitch('config')} title={t('status.agentEntryTitle')}>
+                    {t('status.agentOpen')}
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <section className="overview-card" aria-label={t('status.agentHeading')}>
+                <div className="overview-heading">{t('status.agentHeading')}</div>
+                <div className="overview-agent-head">
+                  <span className={`agent-status-dot${agentStatus?.working ? ' is-working' : agentStatus?.enabled ? ' is-ok' : ''}`} aria-hidden="true" />
+                  <div className="overview-agent-status" role="status" aria-live="polite">
+                    {agentStatusError ?? (agentStatus ? agentActivityLabel(agentStatus, locale) : t('status.readingAgent'))}
+                  </div>
+                </div>
+                <div className="overview-agent-meta">
+                  {/* 状态读取失败（agentStatus 为 null）时不得谎报「已处理 0 个」——
+                      未知就显示 —，与下方「最近结果：—」同一空态口径。 */}
+                <span>{t('status.agentProcessed', agentStatus?.processed ?? '—')}</span>
+                <span>{t('status.agentLastResult', agentStatus ? agentOutcomeLabel(agentStatus.lastOutcome, locale) : '—')}</span>
+                {agentStatus?.lastEffectiveProfile && <span>{t('status.agentLastProfile', agentStatus.lastEffectiveProfile)}</span>}
+                {/* T4：Agent 已上报的指派 ID 不再只留在内存里——状态卡给短 ID +
+                    既有 CopyValue 复制完整值通道（不新增 IPC / i18n 键）。 */}
+                {agentStatus?.lastAssignmentId && (
+                  <div
+                    className="overview-agent-assignment"
+                    data-agent-assignment-id={shortAssignmentId(agentStatus.lastAssignmentId)}
+                  >
+                    <span>{t('historyx.detail.execId')}</span>
+                    <CopyValue
+                      value={agentStatus.lastAssignmentId}
+                      display={shortAssignmentId(agentStatus.lastAssignmentId)}
+                    />
+                  </div>
+                )}
+                {/* 未启用不是错误态而是入口态：给出开启路径（2026-10 指引升级） */}
+                {agentStatus && !agentStatus.enabled && (
+                  <span className="overview-agent-hint">{t('status.agentEnableHint')}</span>
+                )}
+                </div>
+              </section>
+            )}
+
+            {/* 中台连接并列主视图：在线态显示脱敏地址 + 探针 + 心跳 + Agent 轮询；
+                未配置中台时明确显示离线工作台模式，不拿空白/错误冒充。 */}
+            <section className="overview-card" aria-label={t('status.centerHeading')}>
+              <div className="overview-heading">{t('status.centerHeading')}</div>
+              {centerView.offlineMode ? (
+                <div className="overview-agent-entry">
+                  <span className="overview-agent-entry-text">{t('status.centerOfflineMode')}</span>
+                </div>
+              ) : (
+                <>
+                  <div className="overview-row">
+                    <span className="overview-label"><Icon name="server" className="overview-label-icon" />{t('status.centerApiLabel')}</span>
+                    <CopyValue
+                      value={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
+                      display={centerView.adminApiMasked ?? t('status.centerMaskUnavailable')}
+                    />
+                  </div>
+                  <div className="overview-row">
+                    <span className="overview-label"><Icon name="activity" className="overview-label-icon" />{t('status.centerProbeLabel')}</span>
+                    <span className={`health-badge is-${centerView.adminApi}`}>{t(connectionStatusLabelKey(centerView.adminApi))}</span>
+                  </div>
+                  <div className="overview-row">
+                    <span className="overview-label"><Icon name="link" className="overview-label-icon" />{t('status.centerHeartbeatLabel')}</span>
+                    <span className={`health-badge is-${centerView.heartbeat}`}>{t(connectionStatusLabelKey(centerView.heartbeat))}</span>
+                  </div>
+                  <div className="overview-agent-meta">
+                    <span>{t('status.centerHeartbeatAt', centerView.heartbeatLastSuccessAt !== null
+                      ? formatLocaleDateTime(centerView.heartbeatLastSuccessAt)
+                      : t('status.centerHeartbeatNever'))}</span>
+                    <span>{t('status.centerRegistration', t(connectionStatusLabelKey(centerView.adminRegistration)))}</span>
+                    <span>{t('status.centerAgentPolling', t(agentPollingLabelKey(centerView.agentPolling)))}</span>
+                    {centerView.recentError && (
+                      <span className="overview-agent-hint" title={centerView.recentError}>
+                        {t('status.centerRecentError', centerView.recentError)}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+
+            <section className="overview-card" aria-label={t('status.connHeading')}>
+              <div className="overview-heading">{t('status.connHeading')}</div>
+              {/* V4-3（I-03）：连接三项与配置页全量重复——降级为对外地址一行摘要
+                  （端口已含在对外地址里）。平台地址与「中台连接」卡的中台地址
+                  同源，R2 去重后只在中台连接卡（带探针/心跳上下文）保留一处。 */}
+              <div className="overview-row">
+                <span className="overview-label"><Icon name="link" className="overview-label-icon" />{t('status.publicLabel')}</span>
+                <CopyValue value={addr || t('ui.publicAuto', port)} />
+              </div>
+              <WorkbenchOpenButton />
+            </section>
+            {/* R2 滚动提示：内容超出时底缘渐隐 + 向下箭头，滚到底自动消失。
+                纯 CSS（sticky + scroll timeline），无 React state、不拦截点击。 */}
+            <div className="status-side-more" aria-hidden="true"><Icon name="chevron-down" className="icon-xs" /></div>
           </aside>
         </div>
       </div>
