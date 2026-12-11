@@ -68,6 +68,11 @@ const shim: Shim = (spec) => {
   if (spec === './token-crypto') {
     return { encryptToken: () => null, decryptToken: (v: unknown) => v, isValueEncrypted: () => true };
   }
+  if (spec === './personal-node/node-store') {
+    // C1（R361）：config-store 新增设备绑定依赖。本用例只驱动 recentWorkspaces，
+    // 不触碰 personalNode 路径；绑定形状的真实验证在 personal-node/lifecycle.selftest。
+    return { normalizeBinding: () => null };
+  }
   if (spec === './config-recovery') {
     return {
       createStoreToleratingCorruption: ({ createStore }: { createStore: () => unknown }) => ({ store: createStore() }),

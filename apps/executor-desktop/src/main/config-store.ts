@@ -10,6 +10,7 @@ import { decryptToken, encryptToken, isValueEncrypted } from './token-crypto';
 import { createStoreToleratingCorruption, hardenConfigFilePermissions } from './config-recovery';
 import type { UiLanguage } from './ui-language';
 import type { AcfSession } from './acf-console/types';
+import { normalizeBinding, type PersonalNodeBinding } from './personal-node/node-store';
 import log from './logger';
 
 export interface AppConfig {
@@ -148,6 +149,16 @@ export interface AppConfig {
    * 信封（enc:ss:...），绝不落明文；IPC 读面只回脱敏 AcfSessionView（无 token）。
    */
   acfConsoleSession?: AcfSession;
+
+  /**
+   * C1（R361）：本机作为 personal 节点的绑定记录。
+   *
+   * 只允许经 `setPersonalNode` / `clearPersonalNodeBinding` 写入（setRaw 白名单
+   * 会拒绝）；`machineTokenEnc` 必须是 safeStorage 信封，明文令牌绝不落盘。
+   * 该键**不**出现在 getAllMasked / config:get 的返回里——渲染层只通过
+   * `personalNode:getStatus` 拿脱敏状态。
+   */
+  personalNode?: PersonalNodeBinding;
 }
 
 /** 本地 provider 落盘形状（apiKeyEnc 为 safeStorage 信封）。 */
@@ -449,7 +460,7 @@ export class ConfigStore {
         }
         continue;
       }
-      if (k === 'localAgentProviders' || k === 'acfConsoleSession') {
+      if (k === 'localAgentProviders' || k === 'acfConsoleSession' || k === 'personalNode') {
         // 白名单键走专用 setter（逐项消毒 + clone），不接受调用方塞进来的裸对象图。
         continue;
       }
@@ -486,9 +497,14 @@ export class ConfigStore {
     // P2（本轮）：把「凭据/白名单键必须走专用写入方法」从注释升级为运行时闸。
     // setRaw 是公开泛型入口，若不拦，未来任何调用方都能绕过 setLocalAgentProviders
     // 的 apiKeyEnc 写入闸或 save() 的 executorToken 加密分支。
-    if (key === 'executorToken' || key === 'localAgentProviders' || key === 'acfConsoleSession') {
+    if (
+      key === 'executorToken' ||
+      key === 'localAgentProviders' ||
+      key === 'acfConsoleSession' ||
+      key === 'personalNode'
+    ) {
       throw new Error(
-        `${String(key)} 必须经专用写入方法（save / setLocalAgentProviders / setAcfConsoleSession），禁止 setRaw 绕过`,
+        `${String(key)} 必须经专用写入方法（save / setLocalAgentProviders / setAcfConsoleSession / setPersonalNode），禁止 setRaw 绕过`,
       );
     }
     // electron-store 12（底层 conf 14）收紧了 set 的泛型：value 必须是
@@ -683,6 +699,43 @@ export class ConfigStore {
     this.store.delete('acfConsoleSession' as keyof AppConfig);
   }
 
+  /** C1：本机节点绑定白名单读取（坏形状归一化为 undefined，不抛）。 */
+  getPersonalNode(): PersonalNodeBinding | undefined {
+    return normalizeBinding(this.store.get('personalNode'));
+  }
+
+  /**
+   * C1：本机节点绑定白名单写入。
+   *
+   * 只接受已经过归一化的形状；`machineTokenEnc` 缺失（例如在无 keyring 的
+   * 环境里试图写入明文令牌）直接拒绝——绝不把明文凭据写进 config.json。
+   */
+  setPersonalNode(binding: PersonalNodeBinding): void {
+    const clean = normalizeBinding(binding);
+    if (!clean || !clean.machineTokenEnc) {
+      log.warn('[personal-node] binding rejected: missing or malformed credential envelope');
+      return;
+    }
+    this.store.set('personalNode', clean);
+  }
+
+  /**
+   * C1：退出登录只清节点归属，保留设备身份（installId / fingerprint / 令牌）。
+   * 整键删除会让下次登录变成「一台新设备」，破坏幂等目标。
+   */
+  clearPersonalNodeBinding(): void {
+    const current = normalizeBinding(this.store.get('personalNode'));
+    if (!current) {
+      this.store.delete('personalNode' as keyof AppConfig);
+      return;
+    }
+    this.store.set('personalNode', {
+      installId: current.installId,
+      fingerprint: current.fingerprint,
+      machineTokenEnc: current.machineTokenEnc,
+    });
+  }
+
   /**
    * IPC-facing read: like getAll() but the token is replaced by the mask
    * sentinel so the plaintext/ciphertext never crosses the bridge.
@@ -707,6 +760,9 @@ export class ConfigStore {
             authenticated: acf.expiresAt > Date.now(),
           } as unknown as AcfSession)
         : undefined,
+      // C1：本机节点绑定含设备令牌信封与全量指纹，**整键不跨桥**；
+      // 渲染层只能经 `personalNode:getStatus` 拿脱敏状态。
+      personalNode: undefined,
     };
   }
 }

@@ -18,11 +18,11 @@
 
 ## 当前阶段：2.x 稳定化（主叙事）+ 数字员工层 Preview（2026-12）
 
-> 截至 2026-12-10，v2.5.0 已发布；自动化底座稳定。数字员工 Phase 0 已交付，Phase 1 多数切片已在中台 + Web 工作台交付（工作台 v1–v3、授权/配额/记忆/定时运行/离职治理），Phase 2 部分、Phase 3 未开始。**客户端员工尚未交付**。详见 [digital-employee-program.md](plan/digital-employee-program.md) 与 [ADR-046](adr/adr-046-digital-employee-identity.md) / [ADR-047](adr/adr-047-digital-employee-phase1-evaluation-and-grants.md)。
+> 截至 2026-12-10，v2.5.0 已发布；自动化底座稳定。数字员工 Phase 0 已交付，Phase 1 多数切片已在中台 + Web 工作台交付（工作台 v1–v3、授权/配额/记忆/定时运行/离职治理），Phase 2 部分、Phase 3 未开始。**客户端员工 C1（设备绑定 + personal 节点）已于 R361 交付；C2–C4 未开始**。详见 [digital-employee-program.md](plan/digital-employee-program.md) 与 [ADR-046](adr/adr-046-digital-employee-identity.md) / [ADR-047](adr/adr-047-digital-employee-phase1-evaluation-and-grants.md)。
 
 ### 下一优先级：客户端员工 C1–C4
 
-1. **C1 — 设备绑定 + personal 节点**：长期登录、稳定设备指纹、自动注册（幂等）、锁屏/退出离线。
+1. ~~**C1 — 设备绑定 + personal 节点**~~（R361 已交付：稳定指纹、幂等注册、心跳/退避、锁屏/退出/重启转 offline，中台 `POST /nodes/:id/offline` + 桌面「本机节点」卡 + 真栈 3 用例）。
 2. **C2 — 客户端员工列表**：桌面工作台显示「通用助手 + 已授权员工」，复用中台 `employee_chat`。
 3. **C3 — 本地能力按会话申请**：先只读文件/目录，用户显式确认，每次授予留审计。
 4. **C4 — 隔离红队**：personal 节点拒绝他人任务派发（403）；同一设备 A/B 切换零跨用户会话与记忆泄漏。

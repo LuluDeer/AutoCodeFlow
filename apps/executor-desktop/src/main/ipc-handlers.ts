@@ -37,6 +37,7 @@ import type { AppConfig } from './config-store';
 import { registerLocalAgentIpcHandlers } from './local-agent/ipc';
 // A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
 import { registerAcfConsoleIpcHandlers } from './acf-console/ipc';
+import { registerPersonalNodeIpcHandlers } from './personal-node/ipc';
 import { EXECUTOR_RESTART_REQUIRED_FIELDS } from './config-restart';
 import { decryptToken } from './token-crypto';
 import { setAutoLaunchEnabled, getAutoLaunchEnabled } from './autolaunch';
@@ -1716,6 +1717,8 @@ export function registerIpcHandlers(): void {
 
   // A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
   registerAcfConsoleIpcHandlers();
+  // C1（R361）：本机 personal 节点状态 / 重连（独立模块，避免棘轮文件加行）。
+  registerPersonalNodeIpcHandlers();
 
 }
 

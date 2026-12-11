@@ -238,6 +238,22 @@ export interface AcfSessionView {
 export type AcfApprovalDecision = 'grant' | 'deny';
 export type AcfSopBump = boolean | 'patch' | 'minor' | 'major';
 
+// ── C1（R361）：本机 personal 节点（嵌套命名空间 personalNode）────────────────
+/** 与主进程 PersonalNodeStatus 同形；nodeId 已截断前 8 位、令牌永不过桥。 */
+export interface PersonalNodeStatusView {
+  state: 'unauthenticated' | 'idle' | 'registering' | 'online' | 'offline' | 'conflict' | 'error';
+  nodeId: string | null;
+  fingerprintTail: string;
+  lastHeartbeatAt: string | null;
+  lastError: string | null;
+  clientVersion: string;
+}
+export interface PersonalNodeBridge {
+  getStatus: () => Promise<AcfConsoleResult<PersonalNodeStatusView | null>>;
+  reconnect: () => Promise<AcfConsoleResult<PersonalNodeStatusView | null>>;
+  onChanged: (cb: (status: PersonalNodeStatusView) => void) => () => void;
+}
+
 /** 挂在 window.electronAPI.acfConsole.* —— 避免与 localAgent 的扁平同名方法冲突。 */
 export interface AcfConsoleBridge {
   login: (input: {
@@ -505,6 +521,8 @@ export interface ElectronApiBridge {
 
   // ── A-BRIDGE：连接中台高级操作（嵌套命名空间）────────────────────────────
   acfConsole: AcfConsoleBridge;
+  /** C1（R361）：本机节点状态与重连（见上 PersonalNodeBridge）。 */
+  personalNode: PersonalNodeBridge;
 }
 
 // ── 本轮新增方法的编译期存在性 / 形状断言（仿 _SwitchTabAcceptsString）──────

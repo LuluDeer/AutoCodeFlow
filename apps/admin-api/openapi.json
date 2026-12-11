@@ -33958,6 +33958,45 @@
         }
       }
     },
+    "/nodes/{id}/offline": {
+      "post": {
+        "operationId": "NodeController_markOffline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "节点主动下线（仅 owner；online→offline 幂等，不改归属与心跳时间）",
+        "tags": [
+          "Node"
+        ],
+        "x-i18n-en": {
+          "summary": "Take a node offline (owner only; online→offline is idempotent; ownership and last heartbeat time are unchanged)"
+        }
+      }
+    },
     "/nodes/{id}/orphaned": {
       "post": {
         "operationId": "NodeController_markOrphaned",

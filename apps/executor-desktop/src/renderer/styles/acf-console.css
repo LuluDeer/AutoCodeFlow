@@ -492,3 +492,62 @@
 @media (max-width: 900px) {
   .acfc-login-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── C1（R361）：本机节点状态卡片 ─────────────────────────────────────────
+ * 与「我的设备」区分：本卡只讲本机工位身份（state/指纹尾段/心跳/版本），
+ * 不含执行器列表与关联申请。 */
+.acfc-node-block {
+  margin: 0 0 16px;
+}
+
+.acfc-node-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.acfc-node-hint {
+  margin: 0;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.acfc-node-error {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--red-border);
+  border-radius: var(--radius-sm);
+  background: var(--red-bg);
+  color: var(--red-text);
+  font-size: var(--fs-xs);
+  word-break: break-word;
+}
+
+.acfc-node-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.acfc-node-grid dt {
+  margin: 0 0 2px;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+}
+
+.acfc-node-grid dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  word-break: break-all;
+}
+
+.acfc-node-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}

@@ -472,6 +472,44 @@ function acfInput(value: unknown): Record<string, unknown> {
   return isLocalRecord(value) ? value : {};
 }
 
+// ── C1（R361）：本机节点状态投影 ─────────────────────────────────────────────
+const PERSONAL_NODE_STATES = [
+  'unauthenticated', 'idle', 'registering', 'online', 'offline', 'conflict', 'error',
+] as const;
+export type PersonalNodeStateView = (typeof PERSONAL_NODE_STATES)[number];
+
+export interface PersonalNodeStatusView {
+  state: PersonalNodeStateView;
+  nodeId: string | null;
+  fingerprintTail: string;
+  lastHeartbeatAt: string | null;
+  lastError: string | null;
+  clientVersion: string;
+}
+
+function isPersonalNodeState(value: unknown): value is PersonalNodeStateView {
+  return typeof value === 'string' && (PERSONAL_NODE_STATES as readonly string[]).includes(value);
+}
+
+/**
+ * 字段白名单投影：state 非法时回落 `error`（宁可显示异常，也不把坏状态当在线）。
+ * nodeId 只保留前 8 位（排障锚点，不是身份凭据）。
+ */
+function projectPersonalNodeStatus(raw: unknown): PersonalNodeStatusView | null {
+  if (!isLocalRecord(raw)) return null;
+  const text = (value: unknown, max: number): string =>
+    typeof value === 'string' ? value.slice(0, max) : '';
+  const nodeIdRaw = text(raw.nodeId, 64);
+  return {
+    state: isPersonalNodeState(raw.state) ? raw.state : 'error',
+    nodeId: nodeIdRaw ? nodeIdRaw.slice(0, 8) : null,
+    fingerprintTail: text(raw.fingerprintTail, 8),
+    lastHeartbeatAt: text(raw.lastHeartbeatAt, 40) || null,
+    lastError: text(raw.lastError, 300) || null,
+    clientVersion: text(raw.clientVersion, 32),
+  };
+}
+
 /** 会话字段白名单：token/refreshToken/user.id 等多余字段一律丢弃。 */
 function projectAcfSession(raw: unknown): AcfSessionViewLike | null {
   if (!isLocalRecord(raw)) return null;
@@ -1286,6 +1324,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return { candidates, failures };
     },
   ),
+
+  // C1（R361）：本机 personal 节点状态（只读 + 重连）。载荷是白名单投影：
+  // 全量指纹 / 设备令牌 / 原始错误串永不跨桥。
+  personalNode: {
+    getStatus: () => invokeAcfConsole(
+      () => ipcRenderer.invoke('personalNode:getStatus'),
+      (data) => projectPersonalNodeStatus(data),
+    ),
+    reconnect: () => invokeAcfConsole(
+      () => ipcRenderer.invoke('personalNode:reconnect'),
+      (data) => projectPersonalNodeStatus(data),
+    ),
+    onChanged: (cb: (status: PersonalNodeStatusView) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+        const view = projectPersonalNodeStatus(raw);
+        if (view) cb(view);
+      };
+      ipcRenderer.on('personalNode:changed', handler);
+      return () => ipcRenderer.removeListener('personalNode:changed', handler);
+    },
+  },
 
   // A-BRIDGE：连接中台高级操作。嵌套命名空间，避开 localAgent 的
   // getSession/decideApproval 与 config 的 testConnection 同名冲突。

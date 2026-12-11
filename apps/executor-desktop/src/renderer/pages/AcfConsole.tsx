@@ -36,6 +36,7 @@ import type {
 import ApprovalsPanel from '../acf-console/components/ApprovalsPanel';
 import ConsoleHeader from '../acf-console/components/ConsoleHeader';
 import DevicePanel from '../acf-console/components/DevicePanel';
+import PersonalNodeCard from '../acf-console/components/PersonalNodeCard';
 import type { DeviceRegistrationConfig } from '../acf-console/components/ConsoleHeader';
 import LoginPanel from '../acf-console/components/LoginPanel';
 import PlatformIntro from '../acf-console/components/PlatformIntro';
@@ -389,6 +390,9 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
         </div>
       ) : null}
       {notice ? <p className="acfc-notice" role="status" data-testid="acfc-notice">{notice}</p> : null}
+      {/* C1：设备身份与登录态无关——未登录也要说明「登录后自动注册」，所以放
+          分区网格之外；未登录时卡片自身只显示提示，不发 IPC 请求。 */}
+      <PersonalNodeCard active={active} authenticated={stage === 'ready'} />
       {stage === 'ready' ? (
         <div className="acfc-grid">
           <div className="acfc-column">

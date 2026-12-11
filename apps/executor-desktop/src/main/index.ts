@@ -32,6 +32,10 @@ import { registerWorkbenchIpcHandlers } from './workbench-ipc';
 import { createGuardedIpcMain } from './ipc-sender-guard';
 import { resolveRendererIndex } from './window-manager';
 import { readLocalFileSelection, WORKBENCH_EVENT_REPLAY_MAX } from './workbench-window-helpers';
+import { PersonalNodeLifecycle } from './personal-node/lifecycle';
+import { setPersonalNodeManager } from './personal-node/manager';
+import { getActiveContext } from './acf-console/auth';
+import { heartbeatNode, offlineNode, registerPersonalNode } from './personal-node/node-client';
 
 /**
  * i18n-DESK-01：主进程侧读取「界面语言」设置的唯一入口。
@@ -128,6 +132,35 @@ setWorkbenchResolvedTheme(resolveStoredTheme(configStore.get('theme'), nativeThe
 // DSK-04：系统通知（任务终态 / 执行器离线）
 export const notifier = new Notifier();
 
+/**
+ * C1（R361）：本机 personal 节点生命周期。
+ *
+ * 构造在这里而不是 personal-node 模块内部：它依赖 configStore 单例、electron
+ * app 版本与窗口广播，三项都只有本文件能安全拿到。真正的网络动作在首次
+ * `start()`（whenReady 后）/ 登录成功钩子里发生，构造期不碰网络。
+ */
+export const personalNodeManager = new PersonalNodeLifecycle({
+  store: {
+    getPersonalNode: () => configStore.getPersonalNode(),
+    setPersonalNode: (binding) => configStore.setPersonalNode(binding),
+    clearPersonalNodeBinding: () => configStore.clearPersonalNodeBinding(),
+  },
+  client: {
+    register: registerPersonalNode,
+    heartbeat: heartbeatNode,
+    offline: offlineNode,
+  },
+  session: () => {
+    const ctx = getActiveContext();
+    if (!ctx) return null;
+    return { userId: ctx.session.user.id, username: ctx.session.user.username };
+  },
+  clientVersion: () => app.getVersion(),
+  broadcast: (status) => broadcastPersonalNodeChanged(status),
+  log: { info: (message) => log.info(message), warn: (message) => log.warn(message) },
+});
+setPersonalNodeManager(personalNodeManager);
+
 // getHistory 推送化（战役遗留 #4）：meta 目录（executor-node 子进程写）的
 // 文件变更哨。fs.watch + debounce → 广播 history:changed，历史页/状态页据此
 // 刷新（10s 轮询退役，60s 兜底轮询保留为 fs.watch 失灵的最后一张网）。
@@ -137,6 +170,15 @@ function broadcastHistoryChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send('history:changed');
+    }
+  }
+}
+
+/** C1：本机节点状态广播（四页与工作台窗口都可订阅；无窗口时静默跳过）。 */
+function broadcastPersonalNodeChanged(status: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('personalNode:changed', status);
     }
   }
 }
@@ -199,6 +241,10 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   isQuitting = true;
   log.info('App quitting, stopping executor and heartbeat...');
+  // C1：best-effort 下线（内部 3s 硬上限），与执行器停机并行，不拖慢退出。
+  void personalNodeManager.shutdown().catch((err: unknown) => {
+    log.warn(`personal-node shutdown failed: ${err instanceof Error ? err.message : String(err)}`);
+  });
   heartbeat.stop();
   historyWatcher.stop();
   // N-06①：agent worker 硬杀——中断的指派由 journal running 阶段恢复
@@ -451,6 +497,27 @@ app.whenReady().then(async () => {
       // 重置失败绝不能变成第二个崩溃源（兜底链上不叠新险）
       log.warn(`resume reset failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+    // C1：唤醒后本机节点立即补一次心跳（休眠期间服务端看到的是离线态）。
+    personalNodeManager.resume('resume');
+  });
+
+  // C1（R361）：锁屏 / 休眠 → 主动下线并暂停心跳；解锁 → 立即恢复。
+  // 锁屏时用户不在场，服务端不应继续认为这台设备的员工节点可用。
+  powerMonitor.on('lock-screen', () => {
+    log.info('powerMonitor: lock-screen — personal node offline');
+    void personalNodeManager.suspend('lock-screen').catch((err: unknown) => {
+      log.warn(`personal-node suspend failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  });
+  powerMonitor.on('unlock-screen', () => {
+    log.info('powerMonitor: unlock-screen — personal node resume');
+    personalNodeManager.resume('unlock-screen');
+  });
+  powerMonitor.on('suspend', () => {
+    log.info('powerMonitor: suspend — personal node offline');
+    void personalNodeManager.suspend('suspend').catch((err: unknown) => {
+      log.warn(`personal-node suspend failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
   });
 
   // B-13：启动后触发一次 releases 保留期清扫（另一次触发在部署成功的日志
@@ -462,6 +529,9 @@ app.whenReady().then(async () => {
   void sweepReleasesWithCurrentConfig();
 
   const cfg = configStore.getAll();
+  // C1：有可恢复的登录态就注册本机 personal 节点并开始心跳（无会话则静默转
+  // unauthenticated，不打扰首启流程）。失败只影响节点状态卡，不阻塞窗口。
+  void personalNodeManager.start();
   // ONE-LINE-START：全新 userData 默认开主窗并停在 workbench tab；只有显式
   // ACF_FORCE_WIZARD=1 才复现「首启必须连平台」的旧流程（E2E 兼容开关）。
   const startupMode = startupWindowMode(cfg.configured, process.env.ACF_FORCE_WIZARD === '1');

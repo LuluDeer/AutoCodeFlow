@@ -15,6 +15,8 @@
  * Run via: npm run test:main
  */
 import * as assert from 'node:assert';
+import * as nodeCrypto from 'node:crypto';
+import * as nodeChildProcess from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -107,6 +109,41 @@ interface ConfigStoreModule {
   ConfigStore: new () => ConfigStoreLike;
 }
 
+
+/** C1（R361）：config-store 新增 `./personal-node/node-store` 依赖后，真实
+ * config-store 的 require shim 必须能拿到它。这里按同一 transpile 方式加载
+ * 真实 node-store + device-identity（都是纯模块，不 import electron），避免
+ * 在自测里复刻指纹/信封校验逻辑。 */
+function loadTsModuleWithShim(sourcePath: string, shim: (spec: string) => unknown): unknown {
+  const js = ts.transpileModule(readFileSync(sourcePath, 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+    fileName: path.basename(sourcePath),
+  }).outputText;
+  const mod: { exports: unknown } = { exports: {} };
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, shim);
+  return mod.exports;
+}
+
+function loadPersonalNodeStoreModule(sourcePath: string): unknown {
+  const mainDir = path.dirname(sourcePath);
+  const identity = loadTsModuleWithShim(path.join(mainDir, 'personal-node', 'device-identity.ts'), (spec) => {
+    if (spec === 'crypto') return nodeCrypto;
+    if (spec === 'child_process') return nodeChildProcess;
+    if (spec === 'fs') return { readFileSync };
+    throw new Error(`token-crypto selftest: device-identity 未注入依赖 ${spec}`);
+  });
+  return loadTsModuleWithShim(path.join(mainDir, 'personal-node', 'node-store.ts'), (spec) => {
+    if (spec === 'crypto') return nodeCrypto;
+    if (spec === '../token-crypto') return { decryptToken, encryptToken, isValueEncrypted };
+    if (spec === './device-identity') return identity;
+    throw new Error(`token-crypto selftest: node-store 未注入依赖 ${spec}`);
+  });
+}
+
 /**
  * 加载真实 config-store.ts：transpile 成 CJS + require shim 注入假 electron /
  * electron-store / logger 等顶层依赖（与 workspace-hub.selftest.ts 同款）。
@@ -147,6 +184,7 @@ function loadConfigStoreModule(): ConfigStoreModule {
       return { warn: () => {}, info: () => {}, error: () => {} };
     }
     if (spec === './token-crypto') return { encryptToken, decryptToken, isValueEncrypted };
+    if (spec === './personal-node/node-store') return loadPersonalNodeStoreModule(sourcePath);
     if (spec === './config-recovery') {
       return {
         createStoreToleratingCorruption: ({ createStore }: { createStore: () => unknown }) => ({

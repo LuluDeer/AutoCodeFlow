@@ -13,6 +13,8 @@
 import { ipcErrorMessage } from '../ipc-error';
 import type {
   AcfAssignInput,
+  PersonalNodeBridge,
+  PersonalNodeStatusView,
   AcfConsoleBridge,
   AcfDecisionInput,
   AcfEnvelope,
@@ -23,7 +25,7 @@ import type {
   AcfSessionView,
   BridgeMethod,
 } from './types';
-import { expectOk, readEnvelopeData } from './view-model';
+import { expectOk, normalizeEnvelope, readEnvelopeData } from './view-model';
 import type { SopBump } from './view-model';
 
 /** 门禁切片新增：按档位发布；types.ts 的 boolean bump 仍向后兼容。 */
@@ -220,6 +222,61 @@ export async function testConnection(): Promise<{ ok: boolean; error?: string }>
     return { ok: true };
   } catch (err) {
     return { ok: false, error: ipcErrorMessage(err) || '连接探测失败' };
+  }
+}
+
+/* ── C1（R361）：本机 personal 节点 ──────────────────────────────────────── */
+
+function personalNodeBridge(): Partial<PersonalNodeBridge> | null {
+  if (typeof window === 'undefined') return null;
+  const host = (window as unknown as {
+    electronAPI?: { personalNode?: Partial<PersonalNodeBridge> };
+  }).electronAPI;
+  return host?.personalNode ?? null;
+}
+
+function requirePersonalNodeFn(name: keyof PersonalNodeBridge): (...args: unknown[]) => Promise<unknown> {
+  const fn = personalNodeBridge()?.[name];
+  if (typeof fn !== 'function') {
+    throw new Error('本机节点状态接口不可用（请更新执行器桌面端）');
+  }
+  return fn as (...args: unknown[]) => Promise<unknown>;
+}
+
+/** 读取本机节点脱敏状态；未登录/未安装时返回 null（页面据此显示提示）。 */
+export async function getPersonalNodeStatus(): Promise<PersonalNodeStatusView | null> {
+  const fn = requirePersonalNodeFn('getStatus');
+  let raw: unknown;
+  try {
+    raw = await fn();
+  } catch (err) {
+    throw new Error(ipcErrorMessage(err) || '本机节点状态读取失败');
+  }
+  const env = normalizeEnvelope<PersonalNodeStatusView | null>(raw, '本机节点状态读取失败');
+  return env.data ?? null;
+}
+
+/** 手动重连：清退避并立即重新注册/心跳。 */
+export async function reconnectPersonalNode(): Promise<PersonalNodeStatusView | null> {
+  const fn = requirePersonalNodeFn('reconnect');
+  let raw: unknown;
+  try {
+    raw = await fn();
+  } catch (err) {
+    throw new Error(ipcErrorMessage(err) || '本机节点重连失败');
+  }
+  const env = normalizeEnvelope<PersonalNodeStatusView | null>(raw, '本机节点重连失败');
+  return env.data ?? null;
+}
+
+/** 订阅主进程状态广播；桥缺失时返回空退订函数（页面不炸）。 */
+export function onPersonalNodeChanged(cb: (status: PersonalNodeStatusView) => void): () => void {
+  const fn = personalNodeBridge()?.onChanged;
+  if (typeof fn !== 'function') return () => undefined;
+  try {
+    return fn(cb);
+  } catch {
+    return () => undefined;
   }
 }
 

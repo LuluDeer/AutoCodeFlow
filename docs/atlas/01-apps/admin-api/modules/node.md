@@ -11,7 +11,7 @@ personal 节点（设备 / 工位）注册与生命周期状态机：设备指�
 ```text
 modules/node/
 ├── node.module.ts          装配（entity / service / controller；stand-alone 可测）
-├── node.controller.ts     @Controller("nodes")：注册 / 心跳 / 列表 / orphaned / revoke
+├── node.controller.ts     @Controller("nodes")：注册 / 心跳 / 下线 / 列表 / orphaned / revoke
 ├── node.service.ts        设备指纹幂等注册 + 条件写状态机
 ├── entities/node.entity.ts Node（capabilityProfile / assetOwnership / status）
 └── dto/                    RegisterPersonalNodeDto / NodeHeartbeatDto / NodeResponseDto
@@ -23,6 +23,7 @@ modules/node/
 |---|---|---|---|
 | POST | `/nodes/register` | JWT | 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌；跨 owner 409） |
 | POST | `/nodes/:id/heartbeat` | JWT | 心跳（仅 owner；online/offline 可续命；非本人/非法态统一 422，不泄露归属） |
+| POST | `/nodes/:id/offline` | JWT | 主动下线（仅 owner；online→offline，offline 幂等直返；不改归属/凭据/心跳时间；orphaned/revoked 400） |
 | GET | `/nodes/mine` | JWT | 当前用户的节点列表（含历史状态） |
 | GET | `/nodes` | JWT+ADMIN | 全部节点列表 |
 | POST | `/nodes/:id/orphaned` | JWT+ADMIN | 标记 orphaned（停止派发新任务） |

@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 392 个操作，覆盖 339 个路径。
+共 393 个操作，覆盖 340 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1730,6 +1730,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | PUT | `/mutex-groups/{id}` | 更新互斥组（名称 / maxConcurrentPerDevice） |
 | GET | `/nodes` | 全部节点列表（ADMIN） |
 | POST | `/nodes/{id}/heartbeat` | 节点心跳（仅 owner；online/offline 可续命） |
+| POST | `/nodes/{id}/offline` | 节点主动下线（仅 owner；online→offline 幂等，不改归属与心跳时间） |
 | POST | `/nodes/{id}/orphaned` | 标记节点 orphaned（ADMIN；停止派发新任务） |
 | POST | `/nodes/{id}/revoke` | 吊销节点（ADMIN；revoked 不可恢复） |
 | GET | `/nodes/mine` | 当前用户的节点列表（含历史状态） |

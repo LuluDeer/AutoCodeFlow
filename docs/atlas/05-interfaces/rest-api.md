@@ -1,8 +1,8 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-10 · 对应代码: apps/admin-api/src/modules/*（**49** 个 controller 文件，**40** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-11 · 对应代码: apps/admin-api/src/modules/*（**51** 个 controller 文件，**41** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
-> 本页是**地图**不是全量清单（全量 346 个操作 / 296 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -150,6 +150,7 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 |---|---|---|---|
 | POST | `/nodes/register` | JWT | 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌；跨 owner 409） |
 | POST | `/nodes/:id/heartbeat` | JWT | 心跳（仅 owner；online/offline 可续命；非本人/非法态统一 422） |
+| POST | `/nodes/:id/offline` | JWT | 主动下线（仅 owner；online→offline，offline 幂等直返；不改归属/凭据/心跳时间；非本人 422、orphaned/revoked 400；桌面端锁屏/退出调用） |
 | GET | `/nodes/mine` | JWT | 当前用户的节点列表（含历史状态） |
 | GET | `/nodes` | JWT+ADMIN | 全部节点列表 |
 | POST | `/nodes/:id/orphaned` | JWT+ADMIN | 标记 orphaned（停止派发新任务） |

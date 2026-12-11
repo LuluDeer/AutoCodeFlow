@@ -115,6 +115,9 @@ export const IMPORTABLE_CONFIG_KEYS = [
   // acfConsoleSession 是加密的用户登录态；登记只为 SYNC 逐键对齐，
   // 下方 parseConfigImport 无条件剥离 + DIAGNOSTIC_SECRET_KEYS 排除，绝不随配置迁移。
   'acfConsoleSession',
+  // C1（R361）personalNode 是本机设备身份与加密设备令牌的绑定记录；
+  // 与登录态同理，登记只为 SYNC 逐键对齐，导入侧无条件剥离。
+  'personalNode',
 ] as const satisfies readonly (keyof AppConfig)[];
 
 export type ImportParseResult =
@@ -151,6 +154,9 @@ export function parseImportedConfig(raw: unknown): ImportParseResult {
   // 用户登录态绝不从配置文件导入：导入文件是任意外部内容，塞一个伪造的
   // accessEnc 会冒充别人的登录身份。无条件剥离。
   delete out.acfConsoleSession;
+  // 设备绑定同样绝不从外部文件导入：伪造的 fingerprint/nodeId 会让本机
+  // 冒充另一台工位，machineTokenEnc 也不该由文件决定。
+  delete out.personalNode;
   if (Object.keys(out).length === 0) {
     return { ok: false, error: '配置文件中没有可导入的配置项' };
   }
@@ -221,6 +227,7 @@ export const DIAGNOSTIC_SECRET_KEYS = [
   'privateKey',
   'clientSecret',
   'acfConsoleSession',
+  'personalNode',
 ] as const;
 
 /** 报告里的敏感值统一替换成这个哨兵（与 EXPORT_TOKEN_MASK 同值，便于比对）。 */

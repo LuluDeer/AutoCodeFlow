@@ -13,6 +13,31 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 361 轮 · 客户端员工 C1：设备绑定 + personal 节点闭环）
+
+**一句话：把「执行器在线」和「员工工位在线」拆开后，第一次让这台电脑以 personal 节点身份出现在中台：桌面端自动派生设备指纹、注册/心跳/锁屏休眠下线，中台新增 owner 作用域主动下线端点，桌面「本机节点」卡显示 7 态与脱敏身份；真栈 Electron + 真 PG 三用例证明登录在线、退出离线、重启不换设备。**
+
+- **契约**：[client-employee-device-binding-v1.md](plan/client-employee-device-binding-v1.md)（R361 冻结）；A §2.1 / B/C §2.2 / C §2.3 / D §2.4。
+- **切片 A（后端，唯一 Organizer 执行）**：新增 `POST /api/nodes/:id/offline`（JWT + `@WriteGuard('node',{scope:'authenticated'})`，200，`NodeResponseDto`）；`markOfflineForOwner(nodeId,userId)`：online→offline 条件写、offline 幂等零写入、他人/不存在统一 422、orphaned/revoked 400；不改归属/令牌/画像/心跳时间。单测 24/24、真 PG e2e 5/5、生成链重跑（393 operations / 340 paths），反假绿去掉 owner 谓词转红后逐字还原。
+- **切片 B（桌面主进程）**：`personal-node/{device-identity,node-store,node-client,lifecycle,manager,ipc}.ts`；指纹 `desk-`+sha256[:32]（darwin IOPlatformUUID / linux machine-id / win32 MachineGuid），令牌只存 `enc:ss:` 信封（无 safeStorage 拒绝注册），60s 心跳 + 15/30/60/120/180s 退避，401/422/conflict 三态分流，`powerMonitor` lock/unlock/suspend/resume + login/logout 钩子，`shutdown` 3s 上限；`personalNode:getStatus|reconnect` + `personalNode:changed` 广播，nodeId 跨桥截前 8 位。
+- **切片 C（桌面渲染层）**：`PersonalNodeCard` 放在「我的设备」之上、登录分区之外（未登录只显示提示、不发 IPC）；7 态徽标、指纹末 8 位、心跳相对时间、版本与「重连」；只在激活且已登录时拉取并订阅，卸载退订；zh/en 成对文案。
+- **切片 D（真栈 L4 + C2 设计）**：`e2e/personal-node-real-stack.e2e.js` + 专用 config（独立库 `autoflow_r361_e2e`、端口 3131、独立 userData、生产姿态 + `ALLOW_LOOPBACK_CORS=true`）；C2 设计稿 `docs/plan/client-employee-employee-list-v1.md` 冻结（复用 `/api/nodes/mine` + `/api/employee-desk`，`#workbench?employeeId=` 深链，无新端点/迁移）。
+
+- **真栈抓到的既有缺陷（本轮修复）**：`POST /api/auth/login` 只回 token 不回 user；旧 `asString` 把 Postgres 数字 `id` 吞成空串 ⇒ 生命周期永远 unauthenticated、管理员被显示成普通用户。新增 `asUserId`（number/纯数字）+ 一次 `GET /api/auth/profile`（3s 上限，失败不阻断登录）取权威 id/username/role。
+
+- **分层证据**
+  - **第 4 级（真栈 Electron，本轮最高）**：Playwright **3/3 passed / 4.0s**——① PG 行 personal/online/owner + UI 在线 + 只露指纹末 8 位与 nodeId 前 8 位；② 退出登录同一行转 offline（id 不变、行数 1）；③ 同 userData 重启 node id 不变、不新增行。反假绿：注释 `takeOffline('logout')` 后 ② 20s 超时转红，逐字还原并重建后复跑 3/3 绿。
+  - **第 3 级（后端真 PG）**：`node-offline-real-pg` **5/5**（online→offline 且归属/令牌/心跳不变、他人 422、幂等、orphaned/revoked 400、401）。
+  - **第 2 级**：后端 jest 24/24、`typecheck`/`typecheck:specs` exit 0；桌面 `tsc` 主/渲染/selftest 三套 exit 0；`device-identity` / `lifecycle`（11+4 组）/ `personal-node-ui`（6 组）/ `acf-live` / `token-crypto`（补 node-store 依赖加载）全绿；`lint:renderer` 0 error；`test:renderer` 全绿。
+  - **门禁（本轮实测）**：`check:docs`（含新增 C1/C2 文档登记与 node.md 端点表 7 行）、`check:size-caps`、`check:api-reference`、`check:api-i18n`、`check:interface-maps`、`check:response-schema`、`check:api-error-format`、`check:route-authz` 均绿（后端切片 A 侧由 Organizer 跑并回报）。
+  - **未跑**全量 admin-api jest / admin-web 回归；桌面 `test:main` 全量见本轮 CI 结果（本轮修复了 config-store 新增依赖导致的 token-crypto 自测加载失败）。
+
+- **边界**：不模拟 OS 级锁屏/休眠事件（只有 login/logout/restart 走真 Electron）；machine_token 服务端仍不校验（契约 §6 明确边界）；真栈库保留供人工复查、不自动 DROP；C2/C3/C4 未开工，C2 仅有设计稿。
+
+- **Git**：本轮改动未提交（lead 收口后统一提交 develop，不 push）；main 保持与 origin/main 一致。ROADMAP 客户端员工线：C1 本轮交付，下一优先级 C2（员工列表 + 深链）。
+
+---
+
 ## 本次交接（2026-12-11 第 360 轮 · 记忆升格结果通知 v1：升格批准/拒绝主动送达）
 
 **一句话：R355 团队记忆升格审批后，申请人不会主动收到结果通知；本轮在既有站内通知中心链路上补 memory promotion 两类结果通知——approve/reject 成功+审计后 best-effort 写 `user_notification`，顶栏铃铛展示，点开标记已读；v1 只通知升格结果，不替代审计或其他渠道。本轮为既有 A/B/C/D 代码的验收收口：补齐此前欠验收的 C（真 PG 第 3 级）与 D（真栈浏览器第 4 级）证据，并回填台账。**

@@ -2405,7 +2405,7 @@ await import('./local-agent/wb-ia.selftest.mjs');
 await import('./local-agent/first-run-workbench.selftest.mjs');
 await import('./local-agent/result-util.selftest.mjs');
 await import('./local-agent/offline-diag.selftest.mjs');
-await import('./acf-console/console-gate.selftest.mjs');
+await import('./acf-console/console-gate.selftest.mjs'); await import('./acf-console/personal-node-ui.selftest.mjs');
 await import('./pages/config/local-model-autodetect.selftest.mjs');
 await import('./pages/config/probe-cors-fallback.selftest.mjs');
 await import('./local-agent/relay-dynamic.selftest.mjs');

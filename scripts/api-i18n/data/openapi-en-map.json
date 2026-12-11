@@ -2549,5 +2549,6 @@
   "我的站内通知收件箱（createdAt 倒序分页）": "My in-app notification inbox (paginated, newest first)",
   "我的未读通知数": "My unread notification count",
   "我的通知全部标记已读（仅本人，幂等）": "Mark all my notifications as read (current user only, idempotent)",
-  "单条标记已读（仅本人，幂等）": "Mark a single notification as read (current user only, idempotent)"
+  "单条标记已读（仅本人，幂等）": "Mark a single notification as read (current user only, idempotent)",
+  "节点主动下线（仅 owner；online→offline 幂等，不改归属与心跳时间）": "Take a node offline (owner only; online→offline is idempotent; ownership and last heartbeat time are unchanged)"
 }
