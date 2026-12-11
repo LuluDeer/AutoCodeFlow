@@ -89,6 +89,28 @@ describe('EmployeeListPage 列表渲染', () => {
     expect(screen.queryByText('暂无数字员工，点击右上角「新建员工」开始')).toBeNull();
   });
 
+  it('卡头使用工具条变体：搜索框与状态筛选同属一个 .cx-card-tools 行容器', async () => {
+    vi.mocked(employeesApi.list).mockResolvedValue({
+      items: [EMPLOYEE_FIXTURE],
+      total: 1,
+    } as never);
+
+    const { container } = render(
+      <MemoryRouter>
+        <EmployeeListPage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('日报员工');
+    const head = container.querySelector('.cx-card-head');
+    expect(head?.classList.contains('cx-card-head--toolbar')).toBe(true);
+    const tools = head?.querySelector('.cx-card-tools');
+    expect(tools).toBeTruthy();
+    expect(head?.firstElementChild).toBe(tools);
+    expect(tools?.querySelector('.ant-input-affix-wrapper')).toBeTruthy();
+    expect(tools?.querySelector('.ant-select')).toBeTruthy();
+  });
+
   it('空列表渲染真空态与创建引导，不出现错误块', async () => {
     vi.mocked(employeesApi.list).mockResolvedValue({ items: [], total: 0 } as never);
 

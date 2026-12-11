@@ -94,6 +94,7 @@ const landing = loadTsModule(resolve(here, 'components/WorkbenchLanding.tsx'), {
   react,
   '../../components/Icon': IconStub,
   '../texts': texts,
+  '../texts-workspace': { tWs: T },
   './shared': shared,
 }).default;
 const conversationStep = loadTsModule(resolve(here, 'components/ConversationStep.tsx'), {
@@ -378,6 +379,36 @@ test('⑨ WB-05：有改动时在消息下方直接给查看/撤销轻量入口'
   byTestId(tree, 'wb-changes-view')[0].props.onClick();
   assert.equal(byTestId(render(pane, paneProps(session, { steps })), 'wb-execution-details')[0].props.open, true,
     '「查看」应展开执行过程');
+});
+
+test('⑩ FV-02：结论产物进入改动入口，完成态固定 action row 有真实回调', () => {
+  slots = [];
+  let inspectorClicks = 0;
+  const session = {
+    id: 's-1', title: '产物任务', goal: '产物任务', workspaceRoot: '/tmp/w',
+    status: 'succeeded', createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:01:00.000Z',
+    model: 'm', steps: [], approvals: [],
+  };
+  const steps = [{
+    seq: 2, kind: 'assistant', summary: '已完成：产物任务', timestamp: session.createdAt,
+    detail: '已创建/修改 2 个文件：main.js、verify.js；试跑 1 轮通过，验收通过。',
+  }];
+  const tree = render(pane, paneProps(session, {
+    steps,
+    onToggleInspector: () => { inspectorClicks += 1; },
+  }));
+  const entry = byTestId(tree, 'wb-changes-entry')[0];
+  assert.ok(entry, '结论 detail 的 2 个产物应触发改动入口');
+  assert.ok(textOf(entry).includes(T('change.entry.count', 2)), '改动入口应报实际数量 2');
+  const actions = byTestId(tree, 'wb-result-actions')[0];
+  assert.ok(actions, '完成态应渲染结果 action row');
+  const viewButton = byTestId(tree, 'wb-result-view-artifacts')[0];
+  assert.ok(viewButton, '缺「查看产物」按钮');
+  viewButton.props.onClick();
+  assert.equal(inspectorClicks, 1, '「查看产物」触发打开会话详情/文件区');
+  const copyButton = byTestId(tree, 'wb-result-copy')[0];
+  assert.ok(copyButton, '缺「复制结论」按钮');
+  assert.equal(copyButton.props.disabled, true, '复制桥缺失时按钮禁用而不是空按钮');
 });
 
 console.log(`wb-ia selftest ok (${passed} cases)`);

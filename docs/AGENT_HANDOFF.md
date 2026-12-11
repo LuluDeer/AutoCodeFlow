@@ -13,6 +13,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 371 轮 · 会话数据保真、首启引导收口与中台首批修复）
+
+- **范围**。桌面客户端 `apps/executor-desktop` 4 个切片（会话保真 / 首启与模型配置）+ 中台 `apps/admin-web` 首批 2 个切片（员工列表工具条 / 仪表盘趋势图）。最高达到**浏览器/真机级**（桌面真实 Electron；中台真实 Chromium + Vite dev + API 路由夹具）。
+- **FV-01（高）失败分类落盘**。`session-store.normalizeLocalSession` 双向白名单持久化 `lastFailure`；`view-model.failureCardOf` 按 `code` 输出类型化 CTA：401/不可达→「去配置模型」、tool/unknown/aborted→「重新发起」、approval_denied 无按钮、preflight 工作区不可写用 hint 说明。真机验证：网络失败与工作区 0555 两类，重启后 `lastFailure` 仍非 null、失败卡显示类型化 CTA。
+- **FV-02（高）完成页产物可见性**。`runner` 将 `writtenFiles` 结构化写入结论 step，`changedPathsOf` 兼容；完成页新增固定 action row「查看产物 / 复制结论」，Inspector「本会话改动 · 2」列出路径，文件树在 done 后自动刷新。真机实测：stub 任务写 2 个文件 → 结论/磁盘/抽屉/文件树四处一致。
+- **首启与模型配置（FV-03/04/06/07/08/09）**。① 首屏常驻就绪清单（工作文件夹/模型/权限，与 `actionMissing` 同源），完成后其它项仍可见；② 模型深链保存后出现「返回工作台并继续」，模型已选中、prompt 保留；③ provider 行两行布局，1440/1280/1024 无竖排；④ 自动探测区分 chat/embedding，embedding 标「仅向量」不提供「使用」，4 候选中 3 个被过滤；⑤ `ws.recent` 改用 `tWs`，原始 key 消失；⑥ 首屏披露权限档位，首次自动提权（minimal→standard+sandbox）后一次性提示。
+- **中台 S1 员工列表工具条**。根因是共享 `.cx-card-head > div:first-child` 的 `flex-direction:column` 命中了无标题块的卡头；新增只在员工列表启用的 `.cx-card-head--toolbar` 局部变体。1440/1024 搜索与筛选同一行（top 差 35→0px），卡头高 83→56px；768 高 105→74px；tasks/executions/applications/users 卡头裁剪像素差 0。
+- **中台 S2 仪表盘趋势图**。双 Y 轴改单 Y 轴（次数），成功/失败同轴堆叠，失败线距 0 基线 **7.7→135.2px**，成功率改为脚注 + hover tooltip；页头移除重复「项目范围」chip，`scope-group-project` 锚点改 sr-only 保留。dashboard 15 个测试文件 103 测试全过。
+- **验收**。桌面最终重建产物上四套 e2e **27/27 通过（29.7s）**；`make check`（含 admin-web typecheck/lint/test）**6/6**、`test:main` / `test:renderer`、i18n 424 键、`check:size-caps` / `check-desktop-selftests-wired` 全绿；中台 `employee-list.test.tsx` 18 tests、dashboard 103 tests 通过。证据与报告在 `artifacts/verification/client-ui-r7/`（被 git 忽略，不作文档链接）。
+- **下一优先级**：FV-05 运行期阶段进度（本轮未做，审计有 3 采样点证据）；中台 S3 1024 表格响应式（影响面最大，六类核心表）；S4 员工详情 IA 收敛（3731px）；S5 设置页 9 Tab。另：跨 Tab 失败通知已在第 370 轮完成；`check.mjs` selftest 接线仍为开发脚本后续项。
+
+---
+
 ## 本次交接（2026-12-11 第 370 轮 · 失败通知、会话名可读性与首次成功审计）
 
 - **范围**。桌面客户端 `apps/executor-desktop` 两项实现 + 两份只读审计（客户端「首次成功」旅程、中台 Web 整体设计盘点）。最高达到**浏览器/真机级**。

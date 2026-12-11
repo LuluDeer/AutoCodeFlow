@@ -15,6 +15,9 @@ import { randomUUID } from 'node:crypto';
 import type {
   LocalApproval,
   LocalApprovalRule,
+  LocalFailure,
+  LocalFailureCode,
+  LocalFailureStage,
   LocalSession,
   LocalSessionStatus,
   LocalStep,
@@ -67,6 +70,36 @@ function defaultUserDataDir(): string {
 
 function clampText(value: unknown, max: number, fallback = ''): string {
   return typeof value === 'string' ? value.slice(0, max) : fallback;
+}
+
+const FAILURE_CODES = new Set<LocalFailureCode>([
+  'llm_unauthorized', 'llm_unreachable', 'approval_denied', 'aborted',
+  'tool_failed', 'executor_restart', 'unknown',
+]);
+const FAILURE_STAGES = new Set<LocalFailureStage>(['preflight', 'plan', 'trial', 'verify', 'run']);
+
+/**
+ * 失败卡唯一事实源的落盘白名单：码/阶段必须在稳定集合内，hint 有界，retryable 必须是
+ * 显式 boolean；任一不合法就整条丢弃，绝不让脏字段跨重启变成可执行 CTA。
+ */
+function normalizeLastFailure(raw: unknown): LocalFailure | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.code !== 'string' || !FAILURE_CODES.has(r.code as LocalFailureCode)) return undefined;
+  if (typeof r.stage !== 'string' || !FAILURE_STAGES.has(r.stage as LocalFailureStage)) return undefined;
+  if (typeof r.retryable !== 'boolean') return undefined;
+  const hint = typeof r.hint === 'string' ? r.hint.trim().slice(0, 256) : '';
+  if (!hint) return undefined;
+  const failure: LocalFailure = {
+    code: r.code as LocalFailureCode,
+    stage: r.stage as LocalFailureStage,
+    retryable: r.retryable,
+    hint,
+  };
+  if (typeof r.stepSeq === 'number' && Number.isFinite(r.stepSeq) && r.stepSeq >= 1) {
+    failure.stepSeq = Math.floor(r.stepSeq);
+  }
+  return failure;
 }
 
 function normalizeStep(raw: unknown, index: number, timestamp: string): LocalStep | null {
@@ -123,6 +156,17 @@ function normalizeStep(raw: unknown, index: number, timestamp: string): LocalSte
       }
       step.toolPart = part;
     }
+  }
+  // 结论步的结构化产物清单：路径白名单（字符串/有界/去重）；旧数据缺字段时保持缺省。
+  if (Array.isArray(r.writtenFiles)) {
+    const files: string[] = [];
+    for (const value of r.writtenFiles) {
+      if (typeof value !== 'string') continue;
+      const file = value.trim().replace(/\s+/g, ' ').slice(0, 512);
+      if (file && !files.includes(file)) files.push(file);
+      if (files.length >= 24) break;
+    }
+    if (files.length > 0) step.writtenFiles = files;
   }
   // desk-ctx 契约：token/cost 用量随步骤落盘，跨重启不丢；只收有限非负数。
   const rawUsage = r.usage;
@@ -197,6 +241,8 @@ export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
     approvals,
   };
   if (approvalRules.length > 0) normalized.approvalRules = approvalRules;
+  const lastFailure = normalizeLastFailure(raw.lastFailure);
+  if (lastFailure) normalized.lastFailure = lastFailure;
   if (Number.isFinite(raw.runEpoch) && Number(raw.runEpoch) > 0) {
     normalized.runEpoch = Math.min(1_000_000, Math.floor(Number(raw.runEpoch)));
   }

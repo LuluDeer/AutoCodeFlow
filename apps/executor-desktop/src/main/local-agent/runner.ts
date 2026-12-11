@@ -209,7 +209,7 @@ export function classifyLocalFailure(err: unknown, input: FailureClassifyInput =
   const aborted = input.cancelled === true || input.signal?.aborted === true ||
     err instanceof AbortError || /用户取消|aborted/i.test(text);
   if (aborted) return { ...base, code: 'aborted', retryable: true, hint: LOCAL_FAILURE_HINTS.aborted };
-  if (/拒绝|denied|approval_denied/i.test(text)) {
+  if (/拒绝|approval[ _-]?denied/i.test(text)) {
     return { ...base, code: 'approval_denied', stage: 'trial', retryable: true, hint: LOCAL_FAILURE_HINTS.approval_denied };
   }
   if (/status=401|\b401\b|unauthorized|密钥无效|invalid[_-]?api[_-]?key/i.test(text)) {
@@ -220,6 +220,20 @@ export function classifyLocalFailure(err: unknown, input: FailureClassifyInput =
   }
   if (/重启|中断|restart|interrupt/i.test(text)) {
     return { ...base, code: 'executor_restart', retryable: true, hint: LOCAL_FAILURE_HINTS.executor_restart };
+  }
+  // 权限档位拒绝执行：给「去配置」可执行出口，不把用户送进必然复现的重新发起。
+  if (/codeExecution\s*=\s*off|权限档位|权限.*不允许|permission[ _-]?denied.*(?:exec|trial|run)/i.test(text)) {
+    return {
+      ...base, code: 'tool_failed', retryable: false,
+      hint: '当前权限不允许执行，请在配置中启用沙箱执行后重新发起',
+    };
+  }
+  // 工作区写入失败：本页无法自动重选目录，在 hint 里明确下一步，CTA 保持重新发起。
+  if (/(?:工作区|workspace).*(?:不可写|只读|read-only)|EACCES|EPERM|permission denied/i.test(text)) {
+    return {
+      ...base, code: 'tool_failed', retryable: true,
+      hint: '工作区不可写，请调整目录权限或重新选择工作区后重新发起',
+    };
   }
   if (/试跑|sandbox|exit code|工具失败|tool_failed/i.test(text)) {
     return { ...base, code: 'tool_failed', stage: 'trial', retryable: true, hint: LOCAL_FAILURE_HINTS.tool_failed };
@@ -267,14 +281,21 @@ function appendStep(session: LocalSession, step: Omit<LocalStep, 'seq' | 'timest
 }
 
 /** 终态结论：旧结论先清掉（重跑不重复追加），新结论恒在 steps 末尾。 */
-function appendConclusion(session: LocalSession, content: ConclusionContent, timestamp: string): void {
+function appendConclusion(
+  session: LocalSession,
+  content: ConclusionContent,
+  timestamp: string,
+  writtenFiles: readonly string[] = [],
+): void {
   for (let i = session.steps.length - 1; i >= 0; i -= 1) {
     if (session.steps[i].kind === 'assistant') session.steps.splice(i, 1);
   }
+  const files = [...new Set(writtenFiles.map((file) => file.trim()).filter(Boolean))].slice(0, 24);
   appendStep(session, {
     kind: 'assistant',
     summary: content.summary,
     detail: content.detail,
+    ...(files.length > 0 ? { writtenFiles: files } : {}),
   }, timestamp);
 }
 
@@ -289,7 +310,7 @@ function writeConclusion(
   const content = buildConclusion({
     goal: session.goal, status, error, steps: session.steps, files: writtenFiles,
   });
-  appendConclusion(session, content, timestamp);
+  appendConclusion(session, content, timestamp, writtenFiles);
 }
 
 /** 用户 goal → 最小 SopPayload（非 command acceptance 让 verify 只做逻辑自检，不跑外部命令）。 */

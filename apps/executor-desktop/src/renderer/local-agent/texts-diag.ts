@@ -34,6 +34,12 @@ const ZH: Record<string, TextEntry> = {
   'diag.hint.tool_failed': '试跑失败，检查方案后重新发起',
   'diag.hint.executor_restart': '执行器已重启，请重新发起',
   'diag.hint.unknown': '任务失败，查看原因后重新发起',
+  'diag.result.aria': '结果操作',
+  'diag.result.viewArtifacts': '查看产物',
+  'diag.result.copy': '复制结论',
+  'diag.result.copyOk': '结论已复制',
+  'diag.result.copyFail': '复制失败',
+  'diag.result.copyUnavailable': '当前桥不支持复制，请更新执行器桌面端',
 };
 
 const EN: Record<string, TextEntry> = {
@@ -64,6 +70,12 @@ const EN: Record<string, TextEntry> = {
   'diag.hint.tool_failed': 'Trial run failed. Review the plan and relaunch.',
   'diag.hint.executor_restart': 'The executor restarted. Please relaunch.',
   'diag.hint.unknown': 'Task failed. Review the cause and relaunch.',
+  'diag.result.aria': 'Result actions',
+  'diag.result.viewArtifacts': 'View artifacts',
+  'diag.result.copy': 'Copy result',
+  'diag.result.copyOk': 'Result copied',
+  'diag.result.copyFail': 'Copy failed',
+  'diag.result.copyUnavailable': 'Copy is unavailable in this bridge; update the desktop executor',
 };
 
 /** 与 texts.ts 同口径：缺键回退键名；SSR/selftest 无 navigator 时按 zh。 */

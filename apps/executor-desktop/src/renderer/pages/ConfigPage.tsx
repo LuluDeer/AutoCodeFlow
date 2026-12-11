@@ -562,7 +562,7 @@ export default function ConfigPage() {
     setActive(SECTIONS[index].id);
   }, []);
   // 工作台「去配置本地模型」：切 tab 后落到本分区（早到事件由 pending 标记补跳）。
-  useLocalModelDeepLink(useCallback(() => setActive('localModel'), []));
+  const localModelFromWorkbench = useLocalModelDeepLink(useCallback(() => setActive('localModel'), []));
   useConnectionDeepLink(useCallback(() => setActive('connection'), []));
   // LG-25「相关设置」：历史页直达 Python / 网络分区（白名单由 hook 保证）。
   useConfigSectionDeepLink(useCallback((section) => setActive(section), []));
@@ -1479,7 +1479,7 @@ export default function ConfigPage() {
             </div>
           )}
 
-          {active === 'localModel' && <LocalModelSection t={t} onProvidersChanged={loadConfig} />}
+          {active === 'localModel' && <LocalModelSection t={t} onProvidersChanged={loadConfig} fromWorkbench={localModelFromWorkbench} />}
 
           {/* B-03：原「基本设置」更名「关于与更新」——executorName/maxConcurrentTasks
               已迁入「连接与身份」，此处收拢低频运维项：日志、自启/通知三开关、

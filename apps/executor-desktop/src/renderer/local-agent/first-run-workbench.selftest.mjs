@@ -66,6 +66,7 @@ function extractJsFn(js, name) {
     '../../ipc-error': { ipcErrorMessage: (e) => String(e) },
     '../../tab-switch': { requestTabSwitch: () => undefined },
     '../../pages/config/local-model-form': { localModelConfigEvent: () => '', markLocalModelConfigRequested: () => undefined },
+    '../../pages/config/use-local-model-deeplink': { markLocalModelWorkbenchRequested: () => undefined },
     '../api': {},
     '../view-model': { isRelayModel: (m) => m === 'relay', codeExecutionOff: () => false, enabledProviders: () => [] },
     '../types': { RELAY_MODEL_ID: 'relay' },

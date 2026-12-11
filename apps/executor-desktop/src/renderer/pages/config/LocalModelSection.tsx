@@ -16,6 +16,7 @@ import PageHeader from '../../components/PageHeader';
 import * as api from '../../local-agent/api';
 import type { LocalProviderView } from '../../local-agent/types';
 import { getRendererLocale } from '../../i18n';
+import { requestTabSwitch } from '../../tab-switch';
 import {
   apiKeyPlaceholder,
   buildSavePayload,
@@ -38,9 +39,65 @@ import {
   type LocalProbeFailure,
   type LocalProbeResult,
 } from './local-model-form';
-import { useLocalModelAutoProbe } from './use-local-model-deeplink';
+import {
+  useLocalModelAutoProbe,
+  probeCandidateCapability,
+  splitProbeCandidates,
+  PROBE_CAPABILITY_TEXT,
+  type ProbeCandidateCapability,
+} from './use-local-model-deeplink';
 
 type T = (key: string, ...args: (string | number | boolean)[]) => string;
+type ProbeCandidate = LocalProbeCandidate & { capability: ProbeCandidateCapability };
+
+/** FV-04：仅工作台/首启深链保存后显示的返回 CTA（i18n.ts 是零余额文件，此处自持双语）。 */
+const RETURN_WORKBENCH_TEXT = {
+  zh: '返回工作台并继续',
+  en: 'Back to the workbench and continue',
+} as const;
+
+/** 首启 provider 行：两行排布（名称/模型/状态 → 地址/密钥/操作），宽度不足时也不逐字竖排。 */
+function ProviderRow({ provider, t, busy, bridgeReady, onEdit, onRemove }: {
+  provider: LocalProviderView;
+  t: T;
+  busy: boolean;
+  bridgeReady: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
+}): React.JSX.Element {
+  const plaintext = keyStoredPlaintext(provider);
+  const plaintextWarn = plaintextWarningText(getRendererLocale());
+  return (
+    <div className="cfgx-row cfgx-provider-row" data-testid={`config-provider-${provider.id}`}>
+      <div className="cfgx-provider-main">
+        <strong>{provider.label}</strong>
+        <span className="cfgx-provider-model" title={provider.model}>{provider.model}</span>
+        <span className={`cfgx-provider-chip ${provider.enabled ? 'is-ok' : 'is-fail'}`}>
+          {provider.enabled ? t('cfg.localModel.enabled') : t('cfg.localModel.disabled')}
+        </span>
+      </div>
+      <div className="cfgx-provider-meta">
+        <code>{provider.id}</code>
+        <span className="cfgx-provider-url" title={provider.baseUrlMasked}>{provider.baseUrlMasked}</span>
+        <span className="cfgx-provider-chip">{provider.apiKeyMasked ? t('cfg.localModel.keySet') : t('cfg.localModel.keyNone')}</span>
+        <span className="cfgx-provider-actions">
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={onEdit}>
+            {t('cfg.localModel.edit')}
+          </button>
+          <button type="button" className="btn btn-sm" disabled={busy || !provider.enabled || !bridgeReady} onClick={onRemove}>
+            {t('cfg.localModel.remove')}
+          </button>
+        </span>
+      </div>
+      {plaintext && (
+        <div className="info-banner warn" role="note">
+          <Icon name="warning" className="icon-xs" />
+          <span><strong>{plaintextWarn.tag}</strong>：{plaintextWarn.hint}</span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function Field({ label, error, hint, children }: {
   label: string; error?: string; hint?: string; children: React.ReactNode;
@@ -60,9 +117,11 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof Error ? (err.message || fallback) : String(err) || fallback;
 }
 
-export default function LocalModelSection({ t, onProvidersChanged }: {
+export default function LocalModelSection({ t, onProvidersChanged, fromWorkbench = false }: {
   t: T;
   onProvidersChanged?: () => void;
+  /** FV-04：true = 从工作台/首启「接入模型」深链进来；保存成功后给返回 CTA。 */
+  fromWorkbench?: boolean;
 }) {
   const [providers, setProviders] = useState<LocalProviderView[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -73,11 +132,12 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<LocalModelFormState>(() => emptyLocalModelForm());
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [candidates, setCandidates] = useState<LocalProbeCandidate[]>([]);
+  const [candidates, setCandidates] = useState<ProbeCandidate[]>([]);
   const [probeFailures, setProbeFailures] = useState<LocalProbeFailure[]>([]);
   const [probing, setProbing] = useState(false);
   const [hasProbed, setHasProbed] = useState(false);
   const [autoHint, setAutoHint] = useState<string | null>(null);
+  const [savedForWorkbench, setSavedForWorkbench] = useState(false);
 
   const locale = getRendererLocale();
   const probeText = localAutodetectText(locale);
@@ -137,7 +197,15 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
         } catch { /* 读已有地址失败不阻塞默认端点探测 */ }
         raw = await probeLocalModels({ baseUrls });
       }
-      const result = normalizeProbeResult(raw);
+      const normalized = normalizeProbeResult(raw);
+      // FV-07：normalizeProbeResult 只保留白名单字段，capability 在渲染层按模型名补标。
+      const result = {
+        ...normalized,
+        candidates: normalized.candidates.map((candidate) => ({
+          ...candidate,
+          capability: probeCandidateCapability(candidate.model),
+        })),
+      };
       setCandidates(result.candidates);
       setProbeFailures(result.failures);
       return result;
@@ -174,6 +242,7 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
       setCandidates([]);
       setProbeFailures([]);
       setAutoHint(null);
+      if (fromWorkbench) setSavedForWorkbench(true);
       await load();
       onProvidersChanged?.();
     } catch (err) {
@@ -231,6 +300,7 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
       setEditing(false);
       setForm(emptyLocalModelForm());
       setNotice(t('cfg.localModel.saved', payload.id));
+      if (fromWorkbench) setSavedForWorkbench(true);
       await load();
       onProvidersChanged?.();
     } catch (err) {
@@ -268,6 +338,9 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
   const keyMasked = editingProvider?.apiKeyMasked === true;
   const formKeyPlaintext = keyStoredPlaintext(editingProvider);
   const plaintextWarn = plaintextWarningText(getRendererLocale());
+  // FV-07：默认只显示可对话候选；向量/重排模型单独归组标注「仅向量」且不给「使用」。
+  const { chat: chatCandidates, embedding: vectorCandidates } = splitProbeCandidates(candidates);
+  const capabilityText = PROBE_CAPABILITY_TEXT[locale === 'en' ? 'en' : 'zh'];
 
   return (
     <div className="cfg-section" data-testid="config-local-model-section">
@@ -298,30 +371,15 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
               <div className="info-banner"><span className="cfg-hint">{t('cfg.localModel.empty')}</span></div>
             )}
             {providers.map((p) => (
-              <div className="cfgx-row" key={p.id}>
-                <div className="cfgx-inline">
-                  <strong>{p.label}</strong>
-                  <code>{p.id}</code>
-                  <span>{p.model}</span>
-                  <span>{p.baseUrlMasked}</span>
-                  <span>{p.apiKeyMasked ? t('cfg.localModel.keySet') : t('cfg.localModel.keyNone')}</span>
-                  <span className={p.enabled ? 'is-ok' : 'is-fail'}>
-                    {p.enabled ? t('cfg.localModel.enabled') : t('cfg.localModel.disabled')}
-                  </span>
-                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => edit(p)}>
-                    {t('cfg.localModel.edit')}
-                  </button>
-                  <button type="button" className="btn btn-sm" disabled={busy || !p.enabled || !bridgeReady} onClick={() => void remove(p)}>
-                    {t('cfg.localModel.remove')}
-                  </button>
-                </div>
-                {keyStoredPlaintext(p) && (
-                  <div className="info-banner warn" role="note">
-                    <Icon name="warning" className="icon-xs" />
-                    <span><strong>{plaintextWarn.tag}</strong>：{plaintextWarn.hint}</span>
-                  </div>
-                )}
-              </div>
+              <ProviderRow
+                key={p.id}
+                provider={p}
+                t={t}
+                busy={busy}
+                bridgeReady={bridgeReady}
+                onEdit={() => edit(p)}
+                onRemove={() => void remove(p)}
+              />
             ))}
             {!editing && (
               <button type="button" className="btn btn-sm" disabled={!bridgeReady || busy} onClick={add}>
@@ -342,10 +400,10 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
               {autoHint && <span className="cfg-hint">{autoHint}</span>}
             </div>
             {probing && <div className="cfg-hint">{probeText.busy}</div>}
-            {candidates.length > 0 && (
+            {chatCandidates.length > 0 && (
               <>
                 <div className="cfg-hint">{probeText.found}</div>
-                {candidates.map((c) => (
+                {chatCandidates.map((c) => (
                   <div className="cfgx-row cfgx-inline" key={`${c.id}:${c.model}`}
                     data-testid={`config-probe-candidate-${c.id}`}>
                     <strong>{c.model}</strong>
@@ -359,8 +417,27 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
                 ))}
               </>
             )}
+            {vectorCandidates.length > 0 && (
+              <details className="cfgx-vector-models" data-testid="config-probe-vector-models">
+                <summary className="cfg-hint">{capabilityText.vectorSummary(vectorCandidates.length)}</summary>
+                {vectorCandidates.map((c) => (
+                  <div className="cfgx-vector-row" key={`${c.id}:${c.model}`}
+                    data-testid={`config-probe-vector-${c.id}`}>
+                    <strong>{c.model}</strong>
+                    <code>{probeText.source[c.source]}</code>
+                    <span>{c.baseUrl}</span>
+                    <span className="cfgx-provider-chip">{capabilityText.embeddingOnly}</span>
+                  </div>
+                ))}
+              </details>
+            )}
             {hasProbed && !probing && candidates.length === 0 && (
               <div className="info-banner"><span className="cfg-hint">{probeText.none}；{probeText.manual}</span></div>
+            )}
+            {hasProbed && !probing && candidates.length > 0 && chatCandidates.length === 0 && (
+              <div className="info-banner" data-testid="config-probe-no-chat">
+                <span className="cfg-hint">{capabilityText.noChat}</span>
+              </div>
             )}
             {probeFailures.length > 0 && (
               <div className="cfg-save-error" role="alert">
@@ -442,6 +519,17 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
         <div className="info-banner"><span className="cfg-hint">{t('cfg.localModel.guideBody')}</span></div>
         {notice && <div className="test-result ok" role="status"><Icon name="check" className="icon-xs" /> {notice}</div>}
         {actionError && <div className="test-result fail" role="alert"><Icon name="warning" className="icon-xs" /> {actionError}</div>}
+        {/* FV-04：来自工作台/首启深链时，保存成功给 primary「返回工作台并继续」；draft 由常驻工作台组件保留。 */}
+        {savedForWorkbench && fromWorkbench ? (
+          <button
+            type="button"
+            className="btn btn-primary cfgx-return-workbench"
+            data-testid="config-model-return-workbench"
+            onClick={() => { setSavedForWorkbench(false); requestTabSwitch('workbench'); }}
+          >
+            <Icon name="play" className="icon-xs" /> {RETURN_WORKBENCH_TEXT[locale === 'en' ? 'en' : 'zh']}
+          </button>
+        ) : null}
       </aside>
     </div>
   );

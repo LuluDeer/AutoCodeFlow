@@ -8,7 +8,6 @@ import {
   buildMarkdownReport,
   changedPathsOf,
   formatClock,
-  formatDiff,
   hasChange,
 } from '../view-model';
 import type { LocalApproval, LocalProviderView, LocalSession, WorkspaceFileEntry } from '../types';
@@ -76,10 +75,12 @@ export default function SessionInspector({
   const [exportFeedback, setExportFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [revealFeedback, setRevealFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
-  const changes = (activeSession?.steps ?? [])
+  // 「本会话改动」和文件树的「仅本次改动」共用 changedPathsOf，避免计数与路径两套口径。
+  const changedPaths = changedPathsOf(activeSession?.steps ?? []);
+  const changeSteps = (activeSession?.steps ?? [])
     .filter(hasChange)
-    .map((step) => ({ step, diff: formatDiff(step.toolPart?.change) }));
-  const changedSet = new Set(changedPathsOf(activeSession?.steps ?? []));
+    .map((step) => ({ step, path: step.toolPart?.change?.path ?? '' }));
+  const changedSet = new Set(changedPaths);
   const visibleFiles = fileFilter === 'changed'
     ? workspaceFiles.filter((entry) => changedSet.has(entry.path))
     : workspaceFiles;
@@ -234,17 +235,20 @@ export default function SessionInspector({
           </section>
 
           <section className="wb-inspector-block wb-revert-summary is-readonly" data-testid="inspector-revert-summary">
-            <h3>{tRevert('revert.summary.title')} · {changes.length}</h3>
+            <h3>{tRevert('revert.summary.title')} · {changedPaths.length}</h3>
             <p className="wb-inspector-hint">{tRevert('ia.revert.summary.readonly')}</p>
-            {changes.length === 0 ? (
+            {changedPaths.length === 0 ? (
               <p className="wb-state-card is-inline">{tRevert('revert.summary.empty')}</p>
             ) : (
-              <ul className="wb-revert-list">
-                {changes.map(({ step, diff }) => (
-                  <li key={step.seq} className="wb-revert-row" data-step-seq={step.seq}>
-                    <span title={diff.path}>{tRevert('revert.summary.seq', step.seq, diff.path)}</span>
-                  </li>
-                ))}
+              <ul className="wb-revert-list" data-testid="inspector-changed-paths">
+                {changedPaths.map((path) => {
+                  const hit = changeSteps.find((entry) => entry.path === path);
+                  return (
+                    <li key={path} className="wb-revert-row" data-path={path} data-step-seq={hit?.step.seq}>
+                      <span title={path}>{hit ? tRevert('revert.summary.seq', hit.step.seq, path) : path}</span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>

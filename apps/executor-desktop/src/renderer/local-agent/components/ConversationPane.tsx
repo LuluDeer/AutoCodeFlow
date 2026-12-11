@@ -12,10 +12,12 @@ import type { LocalApproval, LocalSession, LocalStep } from '../types';
 import {
   canRelaunch,
   changedPathsOf,
+  conclusionCopyText,
   failureCardOf,
   failureRootCauseExcerpt,
   formatClock,
   isActiveStatus,
+  isConclusionStep,
   isTerminalStatus,
   recoveryNotice,
   redactResultText,
@@ -152,6 +154,7 @@ export default function ConversationPane({
   const [approvalCursor, setApprovalCursor] = useState(0);
   const [receipt, setReceipt] = useState<{ decision: 'grant' | 'deny'; scope: string; at: string; title: string } | null>(null);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const scrollRef = usePaneRef<HTMLDivElement | null>(null);
   const approvalsAnchorRef = usePaneRef<HTMLDivElement | null>(null);
   const prevTurnCountRef = usePaneRef(0);
@@ -182,6 +185,9 @@ export default function ConversationPane({
   const notice = recoveryNotice(activeSession);
   const relaunchable = canRelaunch(activeSession) && !busy;
   const changedPaths = changedPathsOf(steps);
+  const conclusionStep = [...steps].reverse().find((step) => isConclusionStep(step)) ?? null;
+  const resultActionsVisible = activeSession.status === 'succeeded' && !pendingApproval;
+  const copyBridgeReady = typeof api.hasClipboardBridge === 'function' && api.hasClipboardBridge();
   const rewindPoint = rewindCheckpoints(steps).find((point) => !point.disabled) ?? null;
   const canUndoHere = rewindBridgeOk && hasRevertBridge() && Boolean(activeSession.id) && Boolean(rewindPoint);
   const undoDisabledReason = rewindBridgeOk && hasRevertBridge() && activeSession.id
@@ -207,6 +213,7 @@ export default function ConversationPane({
     setApprovalCursor(0);
     setReceipt(null);
     setFilePickerOpen(false);
+    setCopyFeedback(null);
     setAtBottom(true);
     setNewCount(0);
     prevTurnCountRef.current = 0;
@@ -369,6 +376,19 @@ export default function ConversationPane({
     }
   }
 
+  async function handleCopyConclusion(): Promise<void> {
+    if (!conclusionStep) return;
+    if (!copyBridgeReady) {
+      setCopyFeedback({ tone: 'error', text: tDiag('diag.result.copyUnavailable') });
+      return;
+    }
+    setCopyFeedback(null);
+    const result = await api.copyConclusionText(conclusionCopyText(conclusionStep, activeSession.error));
+    setCopyFeedback(result.ok
+      ? { tone: 'ok', text: tDiag('diag.result.copyOk') }
+      : { tone: 'error', text: `${tDiag('diag.result.copyFail')}${result.error ? `：${result.error}` : ''}` });
+  }
+
   async function runRewind(scope: RewindScope): Promise<void> {
     const payload = rewindRequestOf(activeSession.id, rewindTarget, scope);
     if (!payload || rewindBusy || !rewindBridgeOk) return;
@@ -467,16 +487,17 @@ export default function ConversationPane({
             <ConversationNotice
               tone="error"
               title={lt('localWb4.notice.failed')}
-              description={failureRootCauseExcerpt(failureCard.rootCause) || tDiag(failureCard.hintKey)}
+              description={failureRootCauseExcerpt(failureCard.hint) || tDiag(failureCard.hintKey)}
               technical={[
-                tDiag(failureCard.hintKey),
-                `${tDiag(failureCard.stageKey)} · ${tDiag('diag.failure.root')}：${failureCard.rootCause}`,
-                activeSession.error
-                  ? `${tDiag('diag.failure.original')}：${redactResultText(activeSession.error, 600)}`
-                  : '',
+                `${tDiag(failureCard.stageKey)} · ${tDiag('diag.failure.steps', failureCard.stepCount)}`,
+                `${tDiag('diag.failure.root')}：${failureCard.rootCause ? redactResultText(failureCard.rootCause, 600) : '—'}`,
               ].filter(Boolean).join('\n')}
-              ctaLabel={tDiag(failureCard.cta === 'config' ? 'diag.failure.gotoConfig' : 'diag.failure.relaunch')}
-              onCta={failureCard.cta === 'config' ? onOpenConfig : onRelaunch}
+              ctaLabel={failureCard.cta
+                ? tDiag(failureCard.cta === 'config' ? 'diag.failure.gotoConfig' : 'diag.failure.relaunch')
+                : undefined}
+              onCta={failureCard.cta
+                ? (failureCard.cta === 'config' ? onOpenConfig : onRelaunch)
+                : undefined}
               testId="failure-card"
             />
           ) : stall ? (
@@ -521,6 +542,43 @@ export default function ConversationPane({
               time={step.timestamp}
             />
           ))}
+
+          {/* 结果 action row：完成态固定给「查看产物 / 复制结论」，两个按钮都有真实桥回调。 */}
+          {resultActionsVisible ? (
+            <div
+              className="wb-hint wb-result-actions"
+              data-testid="wb-result-actions"
+              role="group"
+              aria-label={tDiag('diag.result.aria')}
+            >
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                data-testid="wb-result-view-artifacts"
+                onClick={onToggleInspector}
+              >
+                <Icon name="eye" className="icon-xs" />
+                {tDiag('diag.result.viewArtifacts')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                data-testid="wb-result-copy"
+                disabled={!copyBridgeReady || !conclusionStep}
+                onClick={() => void handleCopyConclusion()}
+              >
+                <Icon name="doc" className="icon-xs" />
+                {tDiag('diag.result.copy')}
+              </button>
+              {copyFeedback ? (
+                <span
+                  className={`wb-feedback is-${copyFeedback.tone}`}
+                  role={copyFeedback.tone === 'error' ? 'alert' : 'status'}
+                  data-testid="wb-result-copy-feedback"
+                >{copyFeedback.text}</span>
+              ) : null}
+            </div>
+          ) : null}
 
           {/* WB-05：有文件改动时直接在最后一条消息下方给轻量入口，不必先展开执行过程。 */}
           {changedPaths.length > 0 ? (

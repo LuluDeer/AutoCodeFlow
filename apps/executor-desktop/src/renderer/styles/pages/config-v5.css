@@ -586,3 +586,117 @@ html[lang='en'] .cfg-nav { width: 208px; }
 .cfg-time-field .cfgx-time-label { color: var(--text3); font-size: var(--fs-xs); line-height: 1.4; }
 .cfg-time-field .input { width: 132px; }
 
+
+/* ==========================================================================
+ * R7 首启修复：常驻就绪清单（FV-03/FV-09）与本地模型 provider 两行布局（FV-06/FV-07）
+ * 注：本文件是渲染层唯一允许新增的样式文件；工作台/配置共用，均只用 tokens。
+ * ========================================================================== */
+/* 首屏就绪清单：单行紧凑布局，窄窗自动换行；完成项弱化、未完成项可点。 */
+.wb-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: var(--wb-content-max);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  font-size: var(--fs-xs);
+  color: var(--text2);
+  line-height: 1.5;
+}
+.wb-setup-lead { flex: none; font-weight: 600; color: var(--text2); }
+.wb-setup-items { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
+.wb-setup-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text2);
+  font: inherit;
+  white-space: nowrap;
+}
+button.wb-setup-item { cursor: pointer; }
+button.wb-setup-item:hover:not(:disabled),
+button.wb-setup-item:focus-visible { border-color: var(--border-strong); background: var(--surface-2); }
+.wb-setup-item:disabled { cursor: default; }
+.wb-setup-item.is-missing { color: var(--yellow-text); border-color: var(--yellow-border); background: var(--yellow-bg); }
+.wb-setup-item.is-done { color: var(--text3); }
+.wb-setup-mark { flex: none; font-weight: 700; }
+.wb-setup-item.is-done .wb-setup-mark { color: var(--green); }
+.wb-setup-value { color: var(--text3); font-weight: 400; }
+.wb-setup-item.is-missing .wb-setup-value { color: var(--yellow-text); text-decoration: underline; }
+.wb-setup-status { flex: none; margin-left: auto; color: var(--text3); }
+.wb-setup-status.is-ready { color: var(--accent-hover); font-weight: 600; }
+@media (max-width: 720px) {
+  .wb-setup { gap: var(--space-1); padding: var(--space-2); }
+  .wb-setup-status { margin-left: 0; }
+}
+
+/* FV-06：provider 行改成两行 grid（首行名称/模型/启用，次行地址/密钥/操作）。 */
+.cfgx-row.cfgx-provider-row { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); }
+.cfgx-provider-main,
+.cfgx-provider-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.cfgx-provider-main strong { color: var(--text); font-size: var(--fs-sm); }
+.cfgx-provider-model {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text2);
+  font-size: var(--fs-sm);
+}
+.cfgx-provider-meta { color: var(--text3); font-size: var(--fs-xs); }
+.cfgx-provider-meta code {
+  flex: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text2);
+}
+.cfgx-provider-url { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.cfgx-provider-chip { flex: none; white-space: nowrap; color: var(--text3); font-size: var(--fs-xs); }
+.cfgx-provider-chip.is-ok { color: var(--accent-hover); font-weight: 600; }
+.cfgx-provider-chip.is-fail { color: var(--text3); }
+.cfgx-provider-actions { display: flex; flex: none; flex-wrap: nowrap; gap: var(--space-1); margin-left: auto; }
+@media (max-width: 1100px) {
+  .cfgx-provider-actions { margin-left: 0; }
+}
+
+/* FV-07：仅向量候选组与无聊天模型提示（默认折叠，避免把向量模型混进聊天候选）。 */
+.cfgx-vector-models { margin-top: var(--space-1); }
+.cfgx-vector-models > summary { cursor: pointer; color: var(--text3); }
+.cfgx-vector-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  color: var(--text3);
+  font-size: var(--fs-xs);
+}
+.cfgx-vector-row strong { color: var(--text2); font-weight: 500; }
+.cfgx-vector-row code { color: var(--text3); }
+
+/* FV-04：工作台深链保存后的 primary 返回 CTA。 */
+.cfgx-return-workbench { display: inline-flex; align-items: center; gap: 6px; width: 100%; justify-content: center; margin-top: var(--space-2); }
+
+/* FV-09：首次自动提权的页内浮条（controller 在任务创建成功后挂载，8s 自动消退）。 */
+.wb-exec-auto-notice {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--space-6) + 64px);
+  z-index: 60;
+  max-width: min(520px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  box-shadow: var(--shadow-lg);
+}

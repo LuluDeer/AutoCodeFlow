@@ -13,6 +13,7 @@ import { requestTabSwitch } from '../../tab-switch';
 // Round10：工作台「去配置本地模型」深链——切 tab 后同步打标并发事件，
 // ConfigPage 在你新分区挂载后消费（事件可能比挂载早，标记负责兜底）。
 import { localModelConfigEvent, markLocalModelConfigRequested } from '../../pages/config/local-model-form';
+import { markLocalModelWorkbenchRequested } from '../../pages/config/use-local-model-deeplink';
 import * as api from '../api';
 import {
   buildInjectedMessages,
@@ -353,6 +354,25 @@ function applyLocalAgentEvent(
   setDrawer('none');
 }
 
+/**
+ * FV-09：首次自动把权限从 minimal 提到 standard+sandbox 的一次性可见披露。
+ * 只在任务创建成功后调用；用页内浮条而非 alert/确认框，不打断首跑，也不会重复弹
+ * （配置已落盘后 execOff=false，后续 create 不再走自动提权分支）。
+ */
+function showExecAutoNotice(): void {
+  if (typeof document === 'undefined' || !document.body) return;
+  const existing = document.getElementById('acf-exec-auto-enabled-notice');
+  if (existing) existing.remove();
+  const note = document.createElement('div');
+  note.id = 'acf-exec-auto-enabled-notice';
+  note.className = 'wb-alert is-warn wb-exec-auto-notice';
+  note.setAttribute('role', 'status');
+  note.setAttribute('data-testid', 'wb-exec-auto-notice');
+  note.textContent = lt('localWb4.setup.permissionAutoEnabled');
+  document.body.appendChild(note);
+  window.setTimeout(() => note.remove(), 8000);
+}
+
 export function useLocalWorkbenchController(active: boolean) {
   const [sessions, setSessions] = useState<LocalSessionSummary[]>([]);
   // 「曾经有过会话」与「当前列表为空」不同：删掉最后一个会话后仍要显示工具栏，
@@ -372,12 +392,6 @@ export function useLocalWorkbenchController(active: boolean) {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [actionError, setActionErrorState] = useState<string | null>(null);
   /**
-   * 与 actionError 配对的结构化缺项：仅当本次错误是「创建缺工作区/模型」时非空，
-   * Landing 据此渲染可点击的下一步。任何新的 actionError 写入（含清空）都会把它一并重置，
-   * 保证错误条文案与按钮永不错位。
-   */
-  const [actionMissing, setActionMissing] = useState<CreateMissingItem[]>([]);
-  /**
    * 兼容页面的 string | null 调用；结构化信息与重入闭包只走模块级快照。
    * `retry` 只在安全可重入时传入——没有登记就不给「重试」按钮，不造假的下一步。
    */
@@ -395,7 +409,6 @@ export function useLocalWorkbenchController(active: boolean) {
       };
       setActionErrorState(info.message);
     }
-    setActionMissing([]);
   }
   /** 失败点统一入口：分类 + 文案不变 + 可选重入闭包。 */
   function fail(message: string, action: ActionErrorAction, retry?: (() => void) | null): void {
@@ -684,7 +697,8 @@ export function useLocalWorkbenchController(active: boolean) {
     // 首次创建一键授权：离线默认档是 minimal/off，自动写 standard+sandbox；
     // 授权失败就地报错并停止创建，绝不静默无操作。设置页仍可随时降级。
     const explicitOff = execConfig != null && execConfig.agentCodeExecution === 'off';
-    if (execOff && !explicitOff && !(await enableStandardExecution())) {
+    const autoEnabled = execOff && !explicitOff;
+    if (autoEnabled && !(await enableStandardExecution())) {
       fail(tSession('localWb3.guide.execGrantFailed'), 'exec', () => { void enableStandardExecution(); });
       return;
     }
@@ -703,6 +717,7 @@ export function useLocalWorkbenchController(active: boolean) {
         writeDetail(session);
         setGoal('');
         setDrawer('none');
+        if (autoEnabled) showExecAutoNotice();
       },
     );
   }
@@ -745,7 +760,6 @@ export function useLocalWorkbenchController(active: boolean) {
       if (items.length > 0) {
         const message = items.map((item) => lt(MISSING_ITEM_TEXT[item.field])).join('；');
         setActionError(classifyActionError(message, 'create'));
-        setActionMissing(items);
       } else {
         setActionError(classifyActionError(missingHint, 'create'));
       }
@@ -753,7 +767,8 @@ export function useLocalWorkbenchController(active: boolean) {
     }
 
     const explicitOff = execConfig != null && execConfig.agentCodeExecution === 'off';
-    if (execOff && !explicitOff && !(await enableStandardExecution())) {
+    const autoEnabled = execOff && !explicitOff;
+    if (autoEnabled && !(await enableStandardExecution())) {
       fail(tSession('localWb3.guide.execGrantFailed'), 'exec', () => { void enableStandardExecution(); });
       return;
     }
@@ -769,6 +784,7 @@ export function useLocalWorkbenchController(active: boolean) {
         setMessage('');
         fileCtx.clearSelection();
         setDrawer('none');
+        if (autoEnabled) showExecAutoNotice();
       },
     );
     } finally {
@@ -991,6 +1007,8 @@ export function useLocalWorkbenchController(active: boolean) {
   function openConfig(): void {
     requestTabSwitch('config');
     markLocalModelConfigRequested(window as unknown as Record<string, unknown>);
+    // FV-04：记录「深链来源=工作台」；配置页保存后据此显示「返回工作台并继续」。
+    markLocalModelWorkbenchRequested(window as unknown as Record<string, unknown>);
     window.dispatchEvent(localModelConfigEvent());
   }
 
@@ -1016,6 +1034,11 @@ export function useLocalWorkbenchController(active: boolean) {
   const createHint = !bootstrapLoading && sessionsLoaded && sessions.length === 0
     ? createMissingHint(createInput, tSession)
     : null;
+  /**
+   * FV-03：首屏常驻就绪清单与错误条共用这一份「按当前表单派生」的缺项，
+   * 不再是一次性 state——完成工作区后模型项仍在，反之亦然。
+   */
+  const actionMissing = missingCreateItems(createInput);
   // 首屏引导只在「首次列表成功回填且从未有过会话」时出现；loading / 列表失败都不抢跑。
   const firstRun = !bootstrapLoading && sessionsLoaded && sessions.length === 0 && !everHadSessions;
 

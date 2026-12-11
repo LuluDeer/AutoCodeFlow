@@ -36,6 +36,9 @@ const requireShim = (spec) => {
       localModelConfigEvent: () => '',
       markLocalModelConfigRequested: () => undefined,
     };
+    case '../../pages/config/use-local-model-deeplink': return {
+      markLocalModelWorkbenchRequested: () => undefined,
+    };
     case '../api': return {};
     case '../view-model': return {
       isRelayModel: (model) => model === 'relay',

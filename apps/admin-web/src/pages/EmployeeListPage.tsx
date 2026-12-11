@@ -234,7 +234,9 @@ export default function EmployeeListPage() {
       )}
 
       <section className="cx-card cx-res-panel">
-        <div className="cx-card-head">
+        {/* 本页卡头没有标题块，只承载搜索 + 状态筛选；--toolbar 变体避免
+            `.cx-card-head > div:first-child` 把工具条误当标题块竖排（AW-05）。 */}
+        <div className="cx-card-head cx-card-head--toolbar">
           <div className="cx-card-tools">
             <Input
               placeholder={t('empList.searchPlaceholder')}

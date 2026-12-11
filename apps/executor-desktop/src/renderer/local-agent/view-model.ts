@@ -272,20 +272,44 @@ function viewStageOf(steps: readonly LocalStep[]): LocalFailureStage {
   return 'run';
 }
 
+export type FailureCta = 'config' | 'relaunch' | null;
+
 export interface FailureCardView {
   code: LocalFailureCode;
   stage: LocalFailureStage;
   stageKey: string;
   hintKey: string;
-  /** 可行动短句；缺 lastFailure 时回落 error 正文（仍受长度限制）。 */
+  /** 卡片主文案：lastFailure.hint（固定可行动短句）；缺字段时回落 error 首行。 */
+  hint: string;
+  /** 原始错误正文，只进技术细节；缺 lastFailure 时才作为主文案兜底。 */
   rootCause: string;
   stepCount: number;
   stepSeq?: number;
-  cta: 'config' | 'relaunch';
+  cta: FailureCta;
   retryable: boolean;
 }
 
-/** 失败卡纯函数：只有 failed 会话出卡；配置类失败定向「去配置模型」，其余「重新发起」。 */
+/**
+ * 失败码 → 可执行 CTA 的稳定矩阵（纯函数，文案不参与分类）：
+ * 配置类去配置；审批拒绝只提示；preflight 的工作区/权限提示走各自出口。
+ * 返回 null 表示卡片不渲染按钮，而不是造一个无回调的空按钮。
+ */
+export function failureCtaOf(
+  code: LocalFailureCode,
+  stage: LocalFailureStage,
+  hint: string,
+): FailureCta {
+  if (code === 'llm_unauthorized' || code === 'llm_unreachable') return 'config';
+  if (code === 'approval_denied') return null;
+  if (code === 'aborted') return 'relaunch';
+  if (stage === 'preflight' || code === 'tool_failed') {
+    if (/工作区|workspace|目录.*(?:不可写|只读)|EACCES|EPERM|read-only/i.test(hint)) return 'relaunch';
+    if (/权限|permission|codeExecution|沙箱/i.test(hint)) return 'config';
+  }
+  return 'relaunch';
+}
+
+/** 失败卡纯函数：只有 failed 会话出卡；主文案用 hint，原始 error 只进技术细节。 */
 export function failureCardOf(
   session: Pick<LocalSession, 'status' | 'error' | 'steps' | 'lastFailure'> | null | undefined,
 ): FailureCardView | null {
@@ -302,10 +326,11 @@ export function failureCardOf(
     stage,
     stageKey: `diag.stage.${stage}`,
     hintKey: `diag.hint.${code}`,
-    rootCause: hint || error || '未知错误',
+    hint: hint || error || '未知错误',
+    rootCause: error || hint,
     stepCount,
     ...(typeof failure?.stepSeq === 'number' && failure.stepSeq >= 1 ? { stepSeq: failure.stepSeq } : {}),
-    cta: code === 'llm_unauthorized' ? 'config' : 'relaunch',
+    cta: failureCtaOf(code, stage, hint),
     retryable: failure?.retryable ?? true,
   };
 }
@@ -879,7 +904,11 @@ export function conclusionFileList(detail: unknown): string[] {
   return out;
 }
 
-/** 本次改动集：toolPart.change.path + 结构化 writtenFiles；改动文件树筛选的唯一口径。 */
+/**
+ * 本次改动集：toolPart.change.path + 结构化 writtenFiles + 结论 detail 的产物清单。
+ * 第三项是 preload 白名单尚未投影 step.writtenFiles 时的端到端兼容口径（runner 结论
+ * detail 本身由已落盘事实生成）；改动文件树筛选与「本会话改动」计数共用此函数。
+ */
 export function changedPathsOf(steps: readonly LocalStep[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -893,6 +922,10 @@ export function changedPathsOf(steps: readonly LocalStep[]): string[] {
     if (hasChange(step)) push(step.toolPart?.change?.path);
   }
   for (const path of structuredWrittenFiles(steps)) push(path);
+  for (const step of Array.isArray(steps) ? steps : []) {
+    if (step.kind !== 'assistant') continue;
+    for (const path of conclusionFileList(step.detail)) push(path);
+  }
   return out;
 }
 

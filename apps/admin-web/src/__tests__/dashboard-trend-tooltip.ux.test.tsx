@@ -7,26 +7,32 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { cloneElement, type ReactElement, type ReactNode } from 'react';
 import TrendChart from '../components/dashboard/TrendChart';
 import { CHART_COLORS, DARK_TOKENS, LIGHT_TOKENS } from '../theme/tokens';
 
 type TooltipFormatter = (value: number, name: string, item: { dataKey: string }) => [string, string];
 let lastStyle: Record<string, string> | undefined;
 let lastFormatter: TooltipFormatter | undefined;
+let lastContent: ReactElement | undefined;
 
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   AreaChart: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Area: () => <div data-testid="trend-area" />,
+  Area: (props: { dataKey?: string; stackId?: string }) => (
+    <div data-testid="trend-area" data-key={props.dataKey} data-stack={props.stackId ?? ''} />
+  ),
   Line: () => <div data-testid="trend-line" />,
   XAxis: () => null,
-  YAxis: () => null,
+  YAxis: (props: { orientation?: string }) => (
+    <div data-testid={props.orientation === 'right' ? 'trend-yaxis-right' : 'trend-yaxis-count'} />
+  ),
   CartesianGrid: () => null,
   Legend: () => null,
-  Tooltip: (props: { contentStyle: Record<string, string>; formatter: TooltipFormatter }) => {
+  Tooltip: (props: { contentStyle: Record<string, string>; formatter: TooltipFormatter; content?: ReactElement }) => {
     lastStyle = props.contentStyle;
     lastFormatter = props.formatter;
+    lastContent = props.content;
     return <div data-testid="chart-tooltip" />;
   },
 }));
@@ -66,6 +72,42 @@ describe('T3 P2：趋势图 Tooltip 双主题 + 单位', () => {
 
     expect(lastStyle).toEqual(CHART_COLORS.tooltip(false));
     expect(lastStyle?.backgroundColor).toBe(LIGHT_TOKENS.container);
+  });
+
+  it('S2 单轴契约：只有一个次数 Y 轴、无右侧成功率轴、无 rate 折线', () => {
+    render(<TrendChart trendData={[point]} isDark t={(key: string) => key} />);
+
+    expect(screen.getByTestId('trend-yaxis-count')).toBeTruthy();
+    expect(screen.queryByTestId('trend-yaxis-right')).toBeNull();
+    expect(screen.queryByTestId('trend-line')).toBeNull();
+  });
+
+  it('S2 堆叠契约：success/failed 都用次数，且同一 stackId 让失败脱离 0 基线', () => {
+    render(<TrendChart trendData={[point]} isDark t={(key: string) => key} />);
+
+    const areas = screen.getAllByTestId('trend-area');
+    expect(areas.map(el => el.getAttribute('data-key'))).toEqual(['success', 'failed']);
+    expect(areas.every(el => el.getAttribute('data-stack') === 'runs')).toBe(true);
+  });
+
+  it('S2 tooltip 契约：hover 补一行成功率文字，不新增 rate 系列', () => {
+    render(<TrendChart trendData={[point]} isDark t={(key: string) => key} />);
+
+    expect(lastContent).toBeTruthy();
+    const tooltipContent = lastContent as ReactElement<{
+      active?: boolean;
+      label?: string | number;
+      payload?: Array<Record<string, unknown>>;
+    }>;
+    render(cloneElement(tooltipContent, {
+      active: true,
+      label: '01-01',
+      payload: [
+        { dataKey: 'success', name: 'Success', value: 3, color: '#22c55e', payload: point },
+        { dataKey: 'failed', name: 'Failed', value: 1, color: '#ef4444', payload: point },
+      ],
+    }));
+    expect(screen.getByTestId('trend-tip-rate').textContent).toContain('75%');
   });
 
   it('readFailed：显示「数据暂不可用」占位，不画 area/line（不伪造零平线）', () => {

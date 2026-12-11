@@ -142,7 +142,8 @@ check(configPage.includes("labelKey: 'cfg.section.localModel'"), 'SECTIONS 已�
 check(configPage.includes('localModel: []'), 'SECTION_KEYS 已登记 localModel');
 check(configPage.includes("sections: ['python', 'agent', 'localModel']"), 'NAV_GROUPS 运行时组已含 localModel');
 check(configPage.includes('useLocalModelDeepLink('), 'ConfigPage 接了深链监听 hook');
-check(configPage.includes("<LocalModelSection t={t} onProvidersChanged={loadConfig} />"), 'ConfigPage 挂载了 LocalModelSection');
+check(/<LocalModelSection t=\{t\} onProvidersChanged=\{loadConfig\} fromWorkbench=\{localModelFromWorkbench\} \/>/.test(configPage), 'ConfigPage 挂载了 LocalModelSection 并传入工作台深链来源');
+check(configPage.includes('const localModelFromWorkbench = useLocalModelDeepLink('), 'ConfigPage 消费深链来源（FV-04 返回 CTA）');
 
 // ── 11. 明文密钥警告：UI 判据（只信主进程布尔）+ zh/en 自持文案 ────────
 eq(m.keyStoredPlaintext({ apiKeyPlaintext: true }), true, '主进程明文=true → 显示警告');
@@ -168,7 +169,7 @@ check(!/apiKeyPlaintext:[^\n]*apiKey\s*===/.test(preload), 'preload 不从 apiKe
 
 // ── 13. UI 接线：列表与编辑表单两处都显示警告 ─────────────────────────
 const section = readFileSync(`${here}LocalModelSection.tsx`, 'utf8');
-check(section.includes('keyStoredPlaintext(p)'), '列表按 provider 明文态显示警告');
+check(/keyStoredPlaintext\((?:p|provider)\)/.test(section), '列表按 provider 明文态显示警告');
 check(section.includes('formKeyPlaintext'), '编辑表单按明文态显示警告');
 check(section.includes('plaintextWarningText(getRendererLocale())'), '警告文案按当前 locale 选 zh/en');
 check((section.match(/info-banner warn/g) || []).length >= 2, '列表与表单各有一处黄色 info-banner.warn 警告');

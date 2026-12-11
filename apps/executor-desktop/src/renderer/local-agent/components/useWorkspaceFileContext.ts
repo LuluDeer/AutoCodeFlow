@@ -43,6 +43,8 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
   const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const selectedPathsRef = useRef<string[]>([]);
+  /** 终态只刷新一次：done 事件可能重放，避免变相轮询。 */
+  const refreshedOnDoneRef = useRef(false);
 
   // 「连接即解锁」：复用现有 getConfig().adminApiUrl，不碰 preload/d.ts。
   useEffect(() => {
@@ -53,6 +55,7 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
   // 会话切换时重取文件列表；旧 preload 无 listWorkspaceFiles 时只显示提示。
   useEffect(() => {
     selectedPathsRef.current = [];
+    refreshedOnDoneRef.current = false;
     resetInjectedContext(selectedId);
     setSelectedPaths([]);
     setFilePreview(null);
@@ -79,6 +82,20 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
       })
       .finally(() => { if (!cancelled) setFilesLoading(false); });
     return () => { cancelled = true; };
+  }, [active, selectedId]);
+
+  // 会话进入成功终态后刷新一次文件树（不轮询）：新产物是 run 的副作用，
+  // 只在 done 事件或首次观察到 succeeded 时补一次列表，避免用户手动点刷新。
+  useEffect(() => {
+    if (!active || !selectedId) return;
+    return api.subscribeLocalAgentEvent((event) => {
+      if (event.sessionId !== selectedId) return;
+      const terminal = event.type === 'done' || event.session?.status === 'succeeded';
+      if (!terminal || refreshedOnDoneRef.current) return;
+      refreshedOnDoneRef.current = true;
+      void refreshFiles();
+    });
+    // refreshFiles 每次渲染重建，但只依赖当前 selectedId；重新订阅会造成重复刷新。
   }, [active, selectedId]);
 
   /**

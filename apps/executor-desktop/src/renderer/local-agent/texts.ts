@@ -185,6 +185,20 @@ export const ZH = {
   'localWb4.setup.connectModel': '接入模型',
   // 「更多选项」里没有可用模型时：一句说明 + 动作，替代只有一句「暂无可用本地模型」。
   'localWb4.setup.noModelHint': '还没有接入模型，任务暂时无法开始。',
+  // ── 首启常驻就绪清单（FV-03/FV-09）：清单与 actionMissing 同源，权限档位在发送前可见 ──
+  'localWb4.setup.checklistAria': '开始前准备状态',
+  'localWb4.setup.checklistLead': '开始前准备',
+  'localWb4.setup.workspace': '工作文件夹',
+  'localWb4.setup.model': '模型',
+  'localWb4.setup.permission': '权限',
+  'localWb4.setup.permissionReadonly': '只读（首次运行将启用沙箱执行）',
+  'localWb4.setup.permissionSandbox': '沙箱执行',
+  'localWb4.setup.permissionConfigure': '打开配置',
+  'localWb4.setup.checklistDone': '准备就绪，可以开始',
+  'localWb4.setup.checklistTodo': '完成以上项后即可开始',
+  'localWb4.setup.itemDone': '已完成',
+  'localWb4.setup.itemTodo': '待完成',
+  'localWb4.setup.permissionAutoEnabled': '已为本次任务启用沙箱执行（可在配置中调整）',
 } as const satisfies Record<string, TextEntry>;
 
 export const EN = {
@@ -359,6 +373,20 @@ export const EN = {
   'localWb4.setup.pickWorkspace': 'Choose work folder',
   'localWb4.setup.connectModel': 'Connect a model',
   'localWb4.setup.noModelHint': 'No model is connected yet, so tasks cannot start for now.',
+  // ── First-run persistent readiness checklist (FV-03/FV-09): same source as actionMissing; permission tier visible before send ──
+  'localWb4.setup.checklistAria': 'Pre-start readiness',
+  'localWb4.setup.checklistLead': 'Before we start',
+  'localWb4.setup.workspace': 'Work folder',
+  'localWb4.setup.model': 'Model',
+  'localWb4.setup.permission': 'Permissions',
+  'localWb4.setup.permissionReadonly': 'Read-only (sandbox will be enabled on first run)',
+  'localWb4.setup.permissionSandbox': 'Sandbox execution',
+  'localWb4.setup.permissionConfigure': 'Open settings',
+  'localWb4.setup.checklistDone': 'Ready to start',
+  'localWb4.setup.checklistTodo': 'Finish the items above to start',
+  'localWb4.setup.itemDone': 'Done',
+  'localWb4.setup.itemTodo': 'Pending',
+  'localWb4.setup.permissionAutoEnabled': 'Sandbox execution was enabled for this task (change it in settings)',
 } as const satisfies Record<keyof typeof ZH, TextEntry>;
 
 export type LtKey = keyof typeof ZH;

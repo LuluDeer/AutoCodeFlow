@@ -136,6 +136,51 @@
   line-height: 1.4;
 }
 
+/* ── 卡头变体：仅工具行（员工列表） ──────────────────────────────────────
+   AW-05：`console-v5.css` 的 `.cx-card-head > div:first-child` 是「标题块」
+   布局（column / gap 3）。员工列表卡头没有标题块，第一个子 div 就是
+   `.cx-card-tools`，于是搜索框与状态筛选被竖排、卡头高度随内容抖动。
+   这里用显式变体把同一个卡头声明成工具行：单行、垂直居中、左右分布；
+   窄屏允许换行，但不允许退化成 column 的单字堆叠。作用域限定在启用变体的
+   卡头，不改变其它页面的 `.cx-card-head`。 */
+.cx-card-head.cx-card-head--toolbar {
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+}
+
+.cx-card-head.cx-card-head--toolbar > .cx-card-tools {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* 搜索左、筛选右：两端分布；窄屏换行时筛选仍贴右缘。 */
+.cx-card-head.cx-card-head--toolbar > .cx-card-tools > .ant-input-affix-wrapper {
+  flex: 0 1 220px;
+  width: 220px;
+  max-width: 100%;
+}
+
+.cx-card-head.cx-card-head--toolbar > .cx-card-tools > .ant-select {
+  flex: 0 0 160px;
+  width: 160px;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+@media (max-width: 819px) {
+  .cx-card-head.cx-card-head--toolbar {
+    padding: 10px 12px;
+  }
+}
+
 /* ── 页级状态网格：把一行「待接管 5 / 卡住 5 / 积压 1」收成可扫读的格子 ── */
 
 .cx-stat-grid {

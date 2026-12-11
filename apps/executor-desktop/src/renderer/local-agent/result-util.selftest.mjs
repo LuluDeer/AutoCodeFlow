@@ -113,7 +113,7 @@ try {
     '报告不含 apiKey/token/绝对路径（只保留目录名）');
   ok(report.includes('[redacted]') && report.includes('[path]'), '脱敏标记诚实可见');
 
-  // ④ 改动集：change.path + 结构化 writtenFiles；结论文案中的路径不自动入改动集
+  // ④ 改动集：change.path + 结构化 writtenFiles + 结论 detail（preload 未投影 writtenFiles 时的兼容口径）
   const steps = [
     { seq: 1, kind: 'tool', summary: 'edit', timestamp: 't', toolPart: { tool: 'local.edit', status: 'ok', change: { path: 'src/a.ts', before: 'A', after: 'B' } } },
     { seq: 2, kind: 'tool', summary: 'dup', timestamp: 't', toolPart: { tool: 'local.edit', status: 'ok', change: { path: 'src/a.ts', before: 'A', after: 'C' } }, writtenFiles: ['docs/structured.md'] },
@@ -121,7 +121,10 @@ try {
     { seq: 4, kind: 'file', summary: 'unsafe', timestamp: 't', writtenFiles: ['/etc/passwd', '../escape.ts', '[path]'] },
   ];
   eq(vm.changedPathsOf(steps), ['src/a.ts', 'docs/structured.md'], '改动集正确去重且拒绝不安全路径');
-  ok(!vm.changedPathsOf(steps).includes('docs/b.md'), '仅结论文案里的路径不进改动集');
+  eq(vm.changedPathsOf([...steps, conclusion]), ['src/a.ts', 'docs/structured.md', 'docs/b.md'],
+    '结论 detail 的产物清单进入改动集（去重、拒绝绝对路径）');
+  eq(vm.changedPathsOf([...steps, { ...conclusion, writtenFiles: ['docs/structured.md', 'docs/b.md'] }]),
+    ['src/a.ts', 'docs/structured.md', 'docs/b.md'], '结论 step 结构化 writtenFiles 与 detail 同口径');
   eq(vm.conclusionFileList(conclusion.detail), ['src/a.ts', 'docs/b.md'], '结论文案产物抽取正确');
 
   // ⑤ 桥封装：复制/打开目录/导出

@@ -8,6 +8,7 @@ import React, { useRef, useState } from 'react';
 import Icon from '../../components/Icon';
 import type { LocalProviderView } from '../types';
 import { lt, type LtKey } from '../texts';
+import { tWs } from '../texts-workspace';
 import { t } from './shared';
 import type { CreateMissingItem } from './useLocalWorkbenchController';
 
@@ -97,12 +98,80 @@ export default function WorkbenchLanding({
     inputRef.current?.focus();
   }
 
+  // FV-03：清单直接消费 controller 派生的 actionMissing（与错误条同源），不另做判定。
+  const missingFields = new Set(missingItems.map((item) => item.field));
+  const workspaceDone = !missingFields.has('workspace');
+  const modelDone = !missingFields.has('model');
+  const permissionDone = !execOff;
+  const setupDone = workspaceDone && modelDone && permissionDone;
+  const modelLabel = models.find((item) => item.id === model)?.label
+    ?? (model === '__relay__' ? lt('localWb2.model.relay') : lt('localWb4.setup.model'));
+
   return (
     <div className="wb-landing" data-testid="first-run-guide">
       <section className="wb-hero" aria-labelledby="wb-hero-title">
         <span className="wb-hero-mark" aria-hidden="true"><Icon name="spark" className="wb-hero-icon" /></span>
         <h1 className="wb-hero-title" id="wb-hero-title">{lt('localWb4.landing.title')}</h1>
         <p className="wb-hero-sub">{lt('localWb4.landing.subtitle')}</p>
+      </section>
+
+      {/* FV-03：常驻就绪清单——完成一项后其余项与下一步仍在，不再随错误条一次性消失。 */}
+      <section
+        className="wb-setup"
+        data-testid="wb-readiness"
+        data-ready={setupDone ? 'true' : 'false'}
+        aria-label={lt('localWb4.setup.checklistAria')}
+      >
+        <span className="wb-setup-lead">{lt('localWb4.setup.checklistLead')}</span>
+        <span className="wb-setup-items">
+          <button
+            type="button"
+            className={`wb-setup-item ${workspaceDone ? 'is-done' : 'is-missing'}`}
+            data-testid="wb-check-workspace"
+            data-done={workspaceDone ? 'true' : 'false'}
+            disabled={busy || workspaceDone}
+            title={workspace || undefined}
+            onClick={onPick}
+          >
+            <span className="wb-setup-mark" aria-hidden="true">{workspaceDone ? '✓' : '○'}</span>
+            <span>{lt('localWb4.setup.workspace')}</span>
+            <span className="wb-setup-value">
+              {workspaceDone ? (workspace.split(/[\\/]/).pop() || workspace) : lt('localWb4.setup.pickWorkspace')}
+            </span>
+            <span className="sr-only">{workspaceDone ? lt('localWb4.setup.itemDone') : lt('localWb4.setup.itemTodo')}</span>
+          </button>
+          <button
+            type="button"
+            className={`wb-setup-item ${modelDone ? 'is-done' : 'is-missing'}`}
+            data-testid="wb-check-model"
+            data-done={modelDone ? 'true' : 'false'}
+            disabled={busy || modelDone}
+            onClick={onOpenConfig}
+          >
+            <span className="wb-setup-mark" aria-hidden="true">{modelDone ? '✓' : '○'}</span>
+            <span>{lt('localWb4.setup.model')}</span>
+            <span className="wb-setup-value">{modelDone ? modelLabel : lt('localWb4.setup.connectModel')}</span>
+            <span className="sr-only">{modelDone ? lt('localWb4.setup.itemDone') : lt('localWb4.setup.itemTodo')}</span>
+          </button>
+          <button
+            type="button"
+            className={`wb-setup-item ${permissionDone ? 'is-done' : 'is-missing'}`}
+            data-testid="wb-check-permission"
+            data-done={permissionDone ? 'true' : 'false'}
+            disabled={busy || permissionDone}
+            onClick={onOpenConfig}
+          >
+            <span className="wb-setup-mark" aria-hidden="true">{permissionDone ? '✓' : '○'}</span>
+            <span>{lt('localWb4.setup.permission')}</span>
+            <span className="wb-setup-value">
+              {permissionDone ? lt('localWb4.setup.permissionSandbox') : lt('localWb4.setup.permissionReadonly')}
+            </span>
+            <span className="sr-only">{permissionDone ? lt('localWb4.setup.itemDone') : lt('localWb4.setup.itemTodo')}</span>
+          </button>
+        </span>
+        <span className={`wb-setup-status ${setupDone ? 'is-ready' : ''}`} data-testid="wb-readiness-status" role="status">
+          {setupDone ? lt('localWb4.setup.checklistDone') : lt('localWb4.setup.checklistTodo')}
+        </span>
       </section>
 
       {error ? (
@@ -183,9 +252,9 @@ export default function WorkbenchLanding({
             </label>
             {recentWorkspaces.length > 0 ? (
               <label className="wb-field">
-                <span>{t('ws.recent.label')}</span>
-                <select value="" disabled={busy} aria-label={t('ws.recent.label')} onChange={(e) => { if (e.target.value) onUseRecent(e.target.value); }}>
-                  <option value="">{t('ws.recent.placeholder')}</option>
+                <span>{tWs('ws.recent.label')}</span>
+                <select value="" disabled={busy} aria-label={tWs('ws.recent.label')} onChange={(e) => { if (e.target.value) onUseRecent(e.target.value); }}>
+                  <option value="">{tWs('ws.recent.placeholder')}</option>
                   {recentWorkspaces.map((item) => <option key={item} value={item} title={item}>{item.split(/[\\/]/).pop() || item}</option>)}
                 </select>
               </label>
