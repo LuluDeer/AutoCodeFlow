@@ -104,49 +104,59 @@ export default function PersonalNodeCard({
         onRefresh={() => { void refresh(); }}
         refreshHidden={!authenticated}
       >
-        {!authenticated ? (
-          <p className="acfc-node-hint">{tx('node.hint.unauthenticated')}</p>
-        ) : (
-          <>
-            <div className="acfc-node-state">
-              <StatusBadge token={personalNodeBadgeToken(state)} label={tx(`node.state.${state}`)} />
-              <span className="acfc-node-hint">{tx(personalNodeHintKey(state))}</span>
-            </div>
-            {status?.lastError && (state === 'error' || state === 'conflict') ? (
-              <p className="acfc-node-error" role="status">{status.lastError}</p>
-            ) : null}
-            {showValues ? (
-              <dl className="acfc-node-grid">
-                <div>
-                  <dt>{tx('node.label.nodeId')}</dt>
-                  <dd>{status.nodeId}</dd>
-                </div>
-                <div>
-                  <dt>{tx('node.label.fingerprint')}</dt>
-                  <dd>{status.fingerprintTail ? `…${status.fingerprintTail}` : tx('node.unknown')}</dd>
-                </div>
-                <div>
-                  <dt>{tx('node.label.lastHeartbeat')}</dt>
-                  <dd>{heartbeat ?? tx('node.never')}</dd>
-                </div>
-                <div>
-                  <dt>{tx('node.label.clientVersion')}</dt>
-                  <dd>{status.clientVersion || tx('node.unknown')}</dd>
-                </div>
-              </dl>
-            ) : null}
-            <div className="acfc-node-actions">
-              <button
-                type="button"
-                className="acfc-btn"
-                disabled={busy || loading}
-                onClick={() => { void reconnect(); }}
-              >
-                {tx('node.action.reconnect')}
-              </button>
-            </div>
-          </>
-        )}
+        {/* FR-07：正文包一层带内边距的容器——.acfc-card 本身只是带边框的外壳，
+            内边距由各内容子元素自带（同页 .acfc-empty/.acfc-row 都是 16px 横向）。
+            本卡此前只有 .acfc-node-hint（无 padding），文字会贴着卡片左边框。 */}
+        <div className="acfc-node-body" data-testid="personal-node-body">
+          <ul className="acfc-node-explain">
+            <li>{tx('node.explain.auto')}</li>
+            <li>{tx('node.explain.distinct')}</li>
+            {!authenticated ? <li>{tx('node.explain.sent')}</li> : null}
+          </ul>
+          {!authenticated ? (
+            <p className="acfc-node-hint">{tx('node.hint.unauthenticated')}</p>
+          ) : (
+            <>
+              <div className="acfc-node-state">
+                <StatusBadge token={personalNodeBadgeToken(state)} label={tx(`node.state.${state}`)} />
+                <span className="acfc-node-hint">{tx(personalNodeHintKey(state))}</span>
+              </div>
+              {status?.lastError && (state === 'error' || state === 'conflict') ? (
+                <p className="acfc-node-error" role="status">{status.lastError}</p>
+              ) : null}
+              {showValues ? (
+                <dl className="acfc-node-grid">
+                  <div>
+                    <dt>{tx('node.label.nodeId')}</dt>
+                    <dd>{status.nodeId}</dd>
+                  </div>
+                  <div>
+                    <dt>{tx('node.label.fingerprint')}</dt>
+                    <dd>{status.fingerprintTail ? `…${status.fingerprintTail}` : tx('node.unknown')}</dd>
+                  </div>
+                  <div>
+                    <dt>{tx('node.label.lastHeartbeat')}</dt>
+                    <dd>{heartbeat ?? tx('node.never')}</dd>
+                  </div>
+                  <div>
+                    <dt>{tx('node.label.clientVersion')}</dt>
+                    <dd>{status.clientVersion || tx('node.unknown')}</dd>
+                  </div>
+                </dl>
+              ) : null}
+              <div className="acfc-node-actions">
+                <button
+                  type="button"
+                  className="acfc-btn"
+                  disabled={busy || loading}
+                  onClick={() => { void reconnect(); }}
+                >
+                  {tx('node.action.reconnect')}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </SectionCard>
     </div>
   );

@@ -500,12 +500,35 @@
   margin: 0 0 16px;
 }
 
+/* FR-07：卡片正文容器。.acfc-card 只是带边框的外壳（自身无 padding），内边距由
+ * 各内容子元素自带——同页 .acfc-empty / .acfc-row 的横向内边距都是 16px。本卡此前
+ * 只有 .acfc-node-hint（无 padding），文字会贴着卡片左边框（审计基线截图可见）。
+ * 这里把内边距收口到容器，内部各子元素只管自己的间距。字号/间距/颜色全走令牌。 */
+.acfc-node-body {
+  padding: var(--space-3) var(--space-4);
+}
+
 .acfc-node-state {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: var(--space-3);
+}
+
+/* FR-07：概念说明（自动完成 / 与「我的设备」的区别 / 发送什么与谁可见）。
+ * 弱化为次级说明文字，不与状态徽标抢注意力；用列表项承载，读屏可逐条朗读。 */
+.acfc-node-explain {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+  color: var(--text3);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.acfc-node-explain li + li {
+  margin-top: var(--space-1);
 }
 
 .acfc-node-hint {

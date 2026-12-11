@@ -268,9 +268,14 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
       const closed = status.waitForEvent('close');
       await status.getByRole('button', { name: '关闭窗口' }).click();
       // C-04（v3 R4 落地，本用例此前未随门禁运行）：首次关闭被一次性托盘驻留
-      // 气泡拦截——点「知道了」才真正关窗。气泡文案经 V4-5 迁入 shell 双语键，
-      // zh 值与硬编码期逐字一致。
-      await expect(status.getByText('窗口会关闭，但应用驻留系统托盘，执行器继续运行。')).toBeVisible();
+      // 气泡拦截——点「知道了」才真正关窗。FR-08：气泡只陈述「窗口关闭 +
+      // 应用留在系统托盘」，不得断言执行器状态（默认首启路径并未启动执行器）。
+      // 断言锚定稳定语义（出现 + 含「系统托盘」+ 不含「执行器继续运行」），
+      // 不做整句匹配，避免再次改措辞时碎掉。
+      const closeTip = status.locator('.close-tip');
+      await expect(closeTip).toBeVisible();
+      await expect(closeTip).toContainText('系统托盘');
+      await expect(closeTip).not.toContainText('执行器继续运行');
       // 状态页首启还有托盘常驻提示条（D-01）也带「知道了」——锚定 close-tip 气泡作用域
       await status.locator('.close-tip').getByRole('button', { name: '知道了' }).click();
       await closed;

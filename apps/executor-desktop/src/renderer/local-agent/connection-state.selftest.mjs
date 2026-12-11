@@ -68,6 +68,8 @@ const panel = loadTsModule(resolve(here, 'components/ConnectionPanel.tsx'), {
   '../../tab-switch': tabSwitch,
   '../../acf-console/api': acfApiStub,
   '../../acf-console/view-model': vm,
+  '../../i18n': { createCfgTexts: (locale) => (key) => ({ zh: { 'acfConsole.guide.action': '去配置平台地址' }, en: { 'acfConsole.guide.action': 'Open platform settings' } })[locale]?.[key] ?? key, resolveRendererLocale: () => 'zh' },
+  '../../pages/config/local-model-form': { connectionConfigEvent: () => ({ type: 'acf:open-connection-config' }), markConnectionConfigRequested: () => {} },
 });
 
 const CONNECTED = {

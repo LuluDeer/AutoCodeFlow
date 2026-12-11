@@ -71,6 +71,8 @@ export default function AppsDrawer({
           ><Icon name="close" /></button>
         </header>
         <div className="appx-drawer-body">
+          {/* 卸载确认（没有具体触发行）：确认条仍在抽屉 body 顶部。删除版本确认
+              已下沉到被删版本行下方（LG-08，由 ReleaseList 插入），不经过这里。 */}
           {confirmBar}
           <section className="appx-detail-hero">
             <span className={avatarClass} aria-hidden="true">{avatarInitialText}</span>
@@ -83,9 +85,11 @@ export default function AppsDrawer({
               >
                 {group.name ?? t('apps.unknownName')}
               </strong>
-              <span className="appx-detail-sub">
-                {group.runModePrefix}{group.appId.slice(0, 8)}
-              </span>
+              {/* LG-10：8 位 ID 不再在副标题里重复——完整应用 ID 就在正下方的 ID 行；
+                  副标题只留部署模式（无模式时不渲染，避免出现孤零零的分隔符）。 */}
+              {group.runModePrefix && (
+                <span className="appx-detail-sub">{group.runModePrefix.replace(/ · $/, '')}</span>
+              )}
             </span>
           </section>
 
@@ -132,7 +136,10 @@ export default function AppsDrawer({
 
           <section className="appx-detail-section appx-danger-zone">
             <h3 className="appx-detail-heading">{t('appx.detail.danger')}</h3>
+            {/* LG-09：说清影响范围——只动本机（停进程 + 删目录），中台记录不变
+                （依据 main/app-uninstall.ts：只回环调用执行器本地路由或本地删目录）。 */}
             <p className="appx-danger-hint">{t('appx.detail.uninstallHint')}</p>
+            <p className="appx-danger-hint">{t('appx.detail.uninstallPlatformNote')}</p>
             <button
               type="button"
               className="btn btn-sm btn-outline-danger"

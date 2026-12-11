@@ -37,7 +37,7 @@ import type {
 import { RELAY_MODEL_ID } from '../types';
 import { t } from './shared';
 import type { Decision } from './shared';
-import { lt } from '../texts';
+import { lt, type LtKey } from '../texts';
 import { tSession } from '../texts-session';
 import type { FirstRunGuide } from './SessionTimeline';
 import { useWorkspaceFileContext } from './useWorkspaceFileContext';
@@ -92,6 +92,31 @@ export function createMissingHint(
     ? text('localWb3.guide.missing', missing.map((key) => text(MISSING_LABEL_KEY[key])).join('、'))
     : null;
 }
+
+/** 首屏错误条可操作缺项：带「去哪一步」的动作出口，供 Landing 渲染按钮（不含 goal）。 */
+export interface CreateMissingItem {
+  field: Exclude<CreateMissingField, 'goal'>;
+  action: 'pick-workspace' | 'open-config';
+}
+
+/**
+ * 结构化缺项（向后兼容新增，不改 missingCreateFields / createMissingHint 的签名与语义）。
+ * 直接复用 missingCreateFields 的判定，保证「拦截口径」与「可操作出口」永远一致；
+ * 'goal' 不在此列——首屏输入框非空才会触发提交，且它没有可跳转的下一步。
+ */
+export function missingCreateItems(input: CreateInputShape): CreateMissingItem[] {
+  return missingCreateFields(input).flatMap((field): CreateMissingItem[] => {
+    if (field === 'workspace') return [{ field, action: 'pick-workspace' }];
+    if (field === 'model') return [{ field, action: 'open-config' }];
+    return [];
+  });
+}
+
+/** 缺项 → 说人话的错误条文案（不含「provider」这类术语）。 */
+const MISSING_ITEM_TEXT: Record<CreateMissingItem['field'], LtKey> = {
+  workspace: 'localWb4.setup.missing.workspace',
+  model: 'localWb4.setup.missing.model',
+};
 
 /** sessionStorage 视图状态：仅当前标签页有效，刷新/崩溃后不污染其他窗口。 */
 const WB_STORE = {
@@ -216,7 +241,17 @@ export function useLocalWorkbenchController(active: boolean) {
   const [listError, setListError] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionErrorState] = useState<string | null>(null);
+  /**
+   * 与 actionError 配对的结构化缺项：仅当本次错误是「创建缺工作区/模型」时非空，
+   * Landing 据此渲染可点击的下一步。任何新的 actionError 写入（含清空）都会把它一并重置，
+   * 保证错误条文案与按钮永不错位。
+   */
+  const [actionMissing, setActionMissing] = useState<CreateMissingItem[]>([]);
+  function setActionError(message: string | null): void {
+    setActionErrorState(message);
+    setActionMissing([]);
+  }
   const [busy, setBusy] = useState(false);
   const [actingKey, setActingKey] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<'none' | 'rail' | 'inspector'>('none');
@@ -537,7 +572,14 @@ export function useLocalWorkbenchController(active: boolean) {
     };
     const missingHint = createMissingHint(createInput, tSession);
     if (missingHint) {
+      // 校验口径不变（仍由 createMissingHint 拦截）；只改拦截后的出口：
+      // 缺工作区/模型时附带结构化缺项，让错误条给出可点击的下一步，而不是只有一句术语。
       setActionError(missingHint);
+      const items = missingCreateItems(createInput);
+      if (items.length > 0) {
+        setActionErrorState(items.map((item) => lt(MISSING_ITEM_TEXT[item.field])).join('；'));
+        setActionMissing(items);
+      }
       return;
     }
 
@@ -772,7 +814,7 @@ export function useLocalWorkbenchController(active: boolean) {
   return {
     sessions, visibleSessions, query, showDeleted, bootstrapLoading, selectedId, detail, providers, goal, workspace, model, message,
     recentWorkspaces,
-    listError, providerError, detailError, actionError, busy, actingKey, drawer,
+    listError, providerError, detailError, actionError, actionMissing, busy, actingKey, drawer,
     confirmDeleteId, expanded, models, selectedProvider, activeSession, approvals,
     steps, bridgeOk, relayHint, execOff, enableStandardExecution, canSend, canCancel, canCreate,
     guide, createHint, firstRun,

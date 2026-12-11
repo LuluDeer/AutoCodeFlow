@@ -147,7 +147,46 @@ test('② quick card 真填词，提交把 prompt 交给 onStart', () => {
   assert.equal(started, T('localWb4.quick.planPrompt'), '提交应带真实 prompt');
 });
 
-test('③ 会话态：审批唯一主卡 + 执行过程默认折叠/可展开', () => {
+test('③ 缺项错误条可操作：每个缺项一个动作按钮 + 保留关闭，点击走对应出口', () => {
+  slots = [];
+  const calls = [];
+  const base = {
+    busy: false, error: '还没有选择工作文件夹；还没有接入模型', onDismissError: () => calls.push('dismiss'),
+    onStart() {}, models: [], model: '', onModelChange() {}, workspace: '', recentWorkspaces: [],
+    onUseRecent() {}, onPick: () => calls.push('pick'), execOff: true, onEnableExec() {}, relayReady: false,
+    relayHint: null, advancedGoal: '', onAdvancedGoalChange() {}, onAdvancedCreate() {},
+    canAdvancedCreate: false, onOpenConfig: () => calls.push('config'),
+  };
+  const missing = [
+    { field: 'workspace', action: 'pick-workspace' }, { field: 'model', action: 'open-config' },
+  ];
+  const tree = render(landing, { ...base, missingItems: missing });
+  const alert = walk(tree).find((n) => n.props?.role === 'alert');
+  assert.ok(alert, '错误条应为 role=alert');
+  const buttons = walk(alert).filter((n) => n.type === 'button' && typeof n.props?.onClick === 'function');
+  assert.equal(buttons.length, 3, '两个缺项动作 + 关闭');
+  assert.equal(byTestId(tree, 'wb-missing-pick-workspace').length, 1, '缺工作区应有「选择工作文件夹」动作');
+  assert.equal(byTestId(tree, 'wb-missing-open-config').length, 1, '缺模型应有「接入模型」动作');
+  byTestId(tree, 'wb-missing-pick-workspace')[0].props.onClick();
+  byTestId(tree, 'wb-missing-open-config')[0].props.onClick();
+  walk(alert).filter((n) => n.type === 'button').at(-1).props.onClick();
+  assert.deepEqual(calls, ['pick', 'config', 'dismiss'], '动作按钮分别走选目录 / 去配置 / 关闭');
+
+  // 不传 missingItems（旧调用方）保持纯文案错误条：只有「关闭」，不凭空出现动作。
+  const plain = render(landing, { ...base, missingItems: undefined });
+  const plainAlert = walk(plain).find((n) => n.props?.role === 'alert');
+  assert.equal(walk(plainAlert).filter((n) => n.type === 'button').length, 1, '无缺项时错误条只有关闭');
+
+  // 没有任何可用模型时，「更多选项」不再只有灰掉的「暂无可用本地模型」，而是给出「接入模型」出口。
+  const connect = byTestId(tree, 'wb-model-connect');
+  assert.equal(connect.length, 1, '无模型时应有「接入模型」动作');
+  connect[0].props.onClick();
+  assert.equal(calls.at(-1), 'config', '「接入模型」应跳到配置');
+  assert.equal(walk(tree).some((n) => n.type === 'option' && n.props?.value === ''), false,
+    '无模型时不再渲染空的「暂无可用本地模型」下拉项');
+});
+
+test('④ 会话态：审批唯一主卡 + 执行过程默认折叠/可展开', () => {
   slots = [];
   const decided = [];
   let inspectorToggles = 0;

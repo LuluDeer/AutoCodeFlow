@@ -49,6 +49,7 @@ import { pickRecommendedIp } from '../network-address';
 // （pages/config/pure-logic.selftest.mjs 由 test:renderer 驱动）。
 import { restartRequiredFieldsDiffer } from '../../main/config-restart';
 import { changedEntriesOf, dirtySectionsOf } from './config/dirty';
+import { classifyConnectionTest, shouldPromptRetestAfterSave } from './config/connection-test-view';
 import { type NumRule, commitFromDraft, draftOrDisplay, settleDraft, withoutKey } from './config/num-draft';
 import { normalizeSearchTerm, searchResultsOf } from './config/search-index';
 import { fieldErrorProps } from './config/agent-matrix';
@@ -57,7 +58,7 @@ import ConfigSearchBox from './config/ConfigSearchBox';
 // Round10：本地模型配置分区（离线闭环的最后一环）——UI 与深链接收各自独立成文件，
 // 本页只留 import + 挂载，守住 size-caps 棘轮预算。
 import LocalModelSection from './config/LocalModelSection';
-import { useLocalModelDeepLink, useConnectionDeepLink } from './config/use-local-model-deeplink';
+import { useLocalModelDeepLink, useConnectionDeepLink, useConfigSectionDeepLink } from './config/use-local-model-deeplink';
 import { useConfigIo } from './config/use-config-io';
 // R7-B 第三刀（写路径出仓）：save / requestSave / 4 个写路径原子 / Ctrl+S 键盘
 // 绑定搬到 pages/config/use-config-writer.ts；其中的**判定**分支（保存前置三态、
@@ -296,6 +297,11 @@ export default function ConfigPage() {
   const [saved, setSaved] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  // FR-04：未保存的私网地址被「测试连接」拦下时记下该地址——保存成功且地址
+  // 未再变动时提示「现在可以测试连接了」。随任何一次编辑/放弃/回滚清除。
+  // 同时记下**当时**的已保存地址：保存后的提示只在「地址确实被这次保存改掉、
+  // 且改成的正是被拦下的那个」时出现（判定见 connection-test-view.ts）。
+  const [retestPending, setRetestPending] = useState<{ testedUrl: string; savedBefore: string } | null>(null);
   // UI V5：「当前生效」卡片里的连接耗时（只测量本页测试动作，不新增 IPC）。
   const [testLatency, setTestLatency] = useState<number | null>(null);
   // UI V5：左栏设置搜索（仅本页本地态，不持久化）。
@@ -456,7 +462,7 @@ export default function ConfigPage() {
   function set(key: string, value: unknown) {
     setForm((f) => ({ ...f, [key]: value }));
     setSaved(false);
-    if (key === 'adminApiUrl') setTestResult(null);
+    if (key === 'adminApiUrl') { setTestResult(null); setRetestPending(null); }
     // 用户重新编辑即清掉该字段上一次的失焦校验提示（不再持续报旧错）。
     setFieldErrors((prev) => withoutKey(prev, key));
   }
@@ -558,6 +564,8 @@ export default function ConfigPage() {
   // 工作台「去配置本地模型」：切 tab 后落到本分区（早到事件由 pending 标记补跳）。
   useLocalModelDeepLink(useCallback(() => setActive('localModel'), []));
   useConnectionDeepLink(useCallback(() => setActive('connection'), []));
+  // LG-25「相关设置」：历史页直达 Python / 网络分区（白名单由 hook 保证）。
+  useConfigSectionDeepLink(useCallback((section) => setActive(section), []));
   // 初值只服务于"首次渲染、监听器尚未可能被触发"的那一瞬（渲染期紧接着就被
   // 赋值成真正的 requestSave）——留空实现在于让类型不必带 null 分支。
   const requestSaveRef = useRef<() => Promise<void>>(async () => {});
@@ -574,11 +582,18 @@ export default function ConfigPage() {
   requestSaveRef.current = requestSave;
 
   async function test() {
-    setTesting(true); setTestResult(null); setTestLatency(null);
+    setTesting(true); setTestResult(null); setTestLatency(null); setRetestPending(null);
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // 地址在请求期间被改动时，结果与输入框不再对应——丢弃，不给出错误的保存引导。
+    const testedUrl = String(form.adminApiUrl || '').trim();
     try {
       const r = await window.electronAPI.testConnection(String(form.adminApiUrl || ''));
       setTestResult(r);
+      // FR-04：未保存的私网地址被安全策略拦下不是「连接失败」——记下地址，由
+      // 行内改用中性提示 + 保存入口（文案归类见 connection-test-view.ts）。
+      if (classifyConnectionTest(r).needsSave) {
+        setRetestPending({ testedUrl, savedBefore: String(savedForm.adminApiUrl ?? '') });
+      }
       if (r.ok) {
         const finishedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
         setTestLatency(Math.max(0, Math.round(finishedAt - startedAt)));
@@ -603,6 +618,7 @@ export default function ConfigPage() {
     for (const timer of Object.values(clampTimersRef.current)) clearTimeout(timer);
     clampTimersRef.current = {};
     setTestResult(null);
+    setRetestPending(null);
     setShowDiff(false);
     setSaveError(null);
   }
@@ -683,24 +699,48 @@ export default function ConfigPage() {
   // （含连接/网络/并发与 5 个 Python 字段，不与实际重启行为漂移）。
   const effectiveRestartDirty = restartRequiredFieldsDiffer(savedForm, form);
 
+  // FR-04：当前这条测试结果是否为「未保存的私网地址被拦下」。此时不按失败呈现
+  //（行内给中性提示 + 保存入口；右栏「当前生效」回到「未测试」且不回显拒绝原文）。
+  // 被拦下的那条结果在地址保存后即**过期**：此后不再显示「保存后即可测试」，
+  // 改为下面的「现在可以测试连接了」——保存流程本身（use-config-writer）
+  // 不认识连接测试状态，这一步换页在渲染期由 savedForm 派生，不新增 effect
+  //（本页 useEffect 的声明序号是被 selftest 钉住的语义，见 use-config-source 头注）。
+  const blockedResult = testResult !== null && classifyConnectionTest(testResult).needsSave;
+  const blockedAddressSaved = retestPending !== null
+    && String(savedForm.adminApiUrl ?? '').trim() === retestPending.testedUrl;
+  const needsSaveNotice = blockedResult && !blockedAddressSaved;
+  // 右栏「当前生效」状态卡所依据的结果：被拦下的那一条不参与（它不是连接结果）。
+  const effectiveResult = blockedResult ? null : testResult;
+  // FR-04：保存成功后的「现在可以测试连接了」——地址刚被保存且此前未能测试。
+  // 三个条件（此前被拦下 / 已保存地址变成了被拦下的那个 / 表单已无未保存改动）
+  // 缺一不提示，其它任何保存都不会冒出这句话。
+  const promptRetest = retestPending !== null
+    && shouldPromptRetestAfterSave({
+      pendingRetest: true,
+      testedUrl: retestPending.testedUrl,
+      savedBefore: retestPending.savedBefore,
+      savedAfter: savedForm.adminApiUrl,
+    })
+    && !isDirty;
+
   const renderEffective = () => (
     <div className="cfgx-effective">
       <div className="cfgx-effective-title">
         <Icon name="activity" className="icon-xs" /> {t('cfgx.effective.title')}
       </div>
-      <div className={`cfgx-effective-status ${testResult ? (testResult.ok ? 'is-ok' : 'is-fail') : 'is-idle'}`} role="status">
-        <Icon name={testResult ? (testResult.ok ? 'check' : 'close') : 'clock'} className="icon-xs" />
+      <div className={`cfgx-effective-status ${effectiveResult ? (effectiveResult.ok ? 'is-ok' : 'is-fail') : 'is-idle'}`} role="status">
+        <Icon name={effectiveResult ? (effectiveResult.ok ? 'check' : 'close') : 'clock'} className="icon-xs" />
         <span>
-          {testResult
-            ? (testResult.ok ? t('cfgx.status.connected') : t('cfgx.status.failed'))
+          {effectiveResult
+            ? (effectiveResult.ok ? t('cfgx.status.connected') : t('cfgx.status.failed'))
             : t('cfgx.status.untested')}
         </span>
-        {testResult?.ok && testLatency !== null && (
+        {effectiveResult?.ok && testLatency !== null && (
           <span className="cfgx-effective-latency">{t('cfgx.status.latency', testLatency)}</span>
         )}
       </div>
-      {testResult && !testResult.ok && testResult.message && (
-        <div className="cfgx-effective-msg">{testResult.message}</div>
+      {effectiveResult && !effectiveResult.ok && effectiveResult.message && (
+        <div className="cfgx-effective-msg">{effectiveResult.message}</div>
       )}
       <dl className="cfgx-effective-list">
         <div className="cfgx-effective-item">
@@ -836,9 +876,43 @@ export default function ConfigPage() {
                         {testing ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.conn.testing')}</> : <><Icon name="zap" /> {t('cfg.conn.test')}</>}
                       </button>
                     </div>
-                    {testResult && (
+                    {testResult && needsSaveNotice && (
+                      <div className="cfgx-needs-save" role="status" data-testid="cfg-private-addr-notice">
+                        <Icon name="clock" className="icon-xs" />
+                        <span className="cfgx-needs-save-text">{t('cfg.conn.privateNeedsSave')}</span>
+                        {/* 复用页脚同一条保存流程（requestSave：含运行中执行器的重启
+                            确认条与全部保存前校验），禁用条件与页脚「保存配置」逐字一致。 */}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid="cfg-private-addr-save"
+                          onClick={() => void requestSave()}
+                          disabled={saving || checkingSaveImpact || !isDirty || saveImpact !== null}
+                        >
+                          {saving ? t('cfg.footer.saving') : t('cfg.conn.privateSaveAction')}
+                        </button>
+                      </div>
+                    )}
+                    {testResult && !needsSaveNotice && (
                       <div className={`test-result ${testResult.ok ? 'ok' : 'fail'}`}>
                         <Icon name={testResult.ok ? 'check' : 'close'} className="icon-xs" /> {testResult.message}
+                      </div>
+                    )}
+                    {/* FR-04(c)：地址刚被保存、此前被拦下的那次测试现在可以做了。
+                        只在 promptRetest 为真时出现（其它保存不会有这句提示）。 */}
+                    {promptRetest && (
+                      <div className="cfgx-needs-save is-ready" role="status" data-testid="cfg-retest-ready">
+                        <Icon name="check" className="icon-xs" />
+                        <span className="cfgx-needs-save-text">{t('cfg.conn.retestReady')}</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid="cfg-retest-action"
+                          onClick={() => void test()}
+                          disabled={testing}
+                        >
+                          {testing ? t('cfg.conn.testing') : t('cfg.conn.retestAction')}
+                        </button>
                       </div>
                     )}
                   </SettingRow>
@@ -869,7 +943,7 @@ export default function ConfigPage() {
                       hint={t('cfg.gen.nameHint')}
                       compact
                     >
-                      <input aria-label={t('cfg.gen.nameLabel')} {...fieldErrorProps(fieldErrors, 'executorName')} placeholder="my-executor-1"
+                      <input aria-label={t('cfg.gen.nameLabel')} {...fieldErrorProps(fieldErrors, 'executorName')} placeholder={t('cfg.gen.namePlaceholder')}
                         value={String(form.executorName || '')}
                         onChange={(e) => set('executorName', e.target.value)}
                         onBlur={(e) => validateRequired('executorName', e.target.value)} />
@@ -1420,11 +1494,15 @@ export default function ConfigPage() {
 
               <div className="cfg-main">
               <div className="cfgx-panel">
-                {/* i18n-DESK-01：界面语言（可切换，默认跟随系统）。放在「关于与更新」
-                    分区的首组：它是全应用级偏好，与下方日志级别同属低频设置项。
-                    三个选项 = config 键 uiLanguage 的三个合法取值。 */}
-                <div className="cfgx-group">
-                  <div className="cfgx-group-title">{t('cfg.gen.groupInterface')}</div>
+                {/* LG-14：按**生效方式**拆成两组，组标题即说明——此前「开机自动启动
+                    桌面端 [即时生效]」夹在两个需保存的开关之间，唯一区分是一个
+                    11px 灰色标签；「外观主题」同为即时生效却没有标签。
+                    两组各自的行内顺序不变，只调整了行所属的组。 */}
+                <div className="cfgx-group" data-testid="cfg-about-group-needs-save">
+                  <div className="cfgx-group-title">{t('cfg.gen.groupNeedsSave')}</div>
+                  {/* i18n-DESK-01：界面语言（可切换，默认跟随系统）。它是全应用级
+                      偏好，与日志级别同属低频设置项。三个选项 = config 键
+                      uiLanguage 的三个合法取值。 */}
                   <SettingRow
                     label={t('cfg.gen.uiLanguageLabel')}
                     field="uiLanguage"
@@ -1438,20 +1516,7 @@ export default function ConfigPage() {
                       <option value="auto">{t('cfg.gen.uiLanguageAuto')}</option>
                     </select>
                   </SettingRow>
-                  {/* ⑤ 外观主题：三态，默认跟随系统；localStorage 持久化，切换即生效（不经保存链路）。 */}
-                  <SettingRow label={t('cfg.gen.themeLabel')} field="themeMode">
-                    <select aria-label={t('cfg.gen.themeLabel')} className="input"
-                      value={themeMode}
-                      onChange={(e) => applyThemeMode(e.target.value as ThemeMode)}>
-                      <option value="light">{t('cfg.gen.themeLight')}</option>
-                      <option value="dark">{t('cfg.gen.themeDark')}</option>
-                      <option value="system">{t('cfg.gen.themeSystem')}</option>
-                    </select>
-                  </SettingRow>
-                </div>
 
-                <div className="cfgx-group">
-                  <div className="cfgx-group-title">{t('cfg.gen.groupLog')}</div>
                   <SettingRow
                     label={t('cfg.gen.logLevelLabel')}
                     field="logLevel"
@@ -1469,10 +1534,7 @@ export default function ConfigPage() {
                       <option value="error">{t('cfg.gen.logError')}</option>
                     </select>
                   </SettingRow>
-                </div>
 
-                <div className="cfgx-group">
-                  <div className="cfgx-group-title">{t('cfgx.nav.system')}</div>
                   <SettingRow
                     label={t('cfg.gen.autoRunTitle')}
                     field="autoStartExecutor"
@@ -1480,21 +1542,6 @@ export default function ConfigPage() {
                   >
                     <Toggle id="autoStart" label={t('cfg.gen.autoRunTitle')} checked={Boolean(form.autoStartExecutor)}
                       onChange={(v) => set('autoStartExecutor', v)} />
-                  </SettingRow>
-
-                  {/* I-04：即时生效/需保存两种契约——autolaunch 独立 IPC 即时生效，
-                      界面必须标注，否则与旁边需保存的开关无从区分 */}
-                  <SettingRow
-                    label={<>{t('cfg.gen.autoLaunchTitle')}<span className="cfg-inline-tag">{t('cfg.gen.instantTag')}</span></>}
-                    field="autoLaunch"
-                    hint={t('cfg.gen.autoLaunchDesc')}
-                  >
-                    {typeof window.electronAPI.getAutoLaunch === 'function' ? (
-                      <Toggle id="autoLaunch" label={t('cfg.gen.autoLaunchTitle')} checked={autoLaunch}
-                        onChange={(v) => void toggleAutoLaunch(v)} />
-                    ) : (
-                      <span className="unsupported-label">{t('cfg.gen.unsupported')}</span>
-                    )}
                   </SettingRow>
 
                   <SettingRow
@@ -1516,25 +1563,69 @@ export default function ConfigPage() {
                       checked={form.notifyQuietHoursEnabled === true}
                       onChange={(v) => set('notifyQuietHoursEnabled', v)} />
                   </SettingRow>
-                  <SettingRow label={t('cfg.gen.quietHoursTitle')} field="notifyQuietStart">
+                  {/* LG-15：时间行的标签与上方开关区分（此前两行都叫「静默时段」），
+                      两个时间框各带**可见**的「开始 / 结束」小标签（此前只有
+                      aria-label）。cfgx-time-label 用 id 关联，点击标签聚焦对应输入框。 */}
+                  <SettingRow label={t('cfg.gen.quietHoursRange')} field="notifyQuietStart">
                     <div className="cfg-time-row">
-                      <input
-                        type="time"
-                        aria-label={t('cfg.gen.quietStart')}
-                        className="input"
-                        disabled={form.notifyQuietHoursEnabled !== true}
-                        value={String(form.notifyQuietStart ?? '22:00')}
-                        onChange={(e) => set('notifyQuietStart', e.target.value)}
-                      />
-                      <input
-                        type="time"
-                        aria-label={t('cfg.gen.quietEnd')}
-                        className="input"
-                        disabled={form.notifyQuietHoursEnabled !== true}
-                        value={String(form.notifyQuietEnd ?? '08:00')}
-                        onChange={(e) => set('notifyQuietEnd', e.target.value)}
-                      />
+                      <div className="cfg-time-field">
+                        <label className="cfgx-time-label" htmlFor="notifyQuietStart">{t('cfg.gen.quietStart')}</label>
+                        <input
+                          id="notifyQuietStart"
+                          type="time"
+                          aria-label={t('cfg.gen.quietStart')}
+                          className="input"
+                          disabled={form.notifyQuietHoursEnabled !== true}
+                          value={String(form.notifyQuietStart ?? '22:00')}
+                          onChange={(e) => set('notifyQuietStart', e.target.value)}
+                        />
+                      </div>
+                      <div className="cfg-time-field">
+                        <label className="cfgx-time-label" htmlFor="notifyQuietEnd">{t('cfg.gen.quietEnd')}</label>
+                        <input
+                          id="notifyQuietEnd"
+                          type="time"
+                          aria-label={t('cfg.gen.quietEnd')}
+                          className="input"
+                          disabled={form.notifyQuietHoursEnabled !== true}
+                          value={String(form.notifyQuietEnd ?? '08:00')}
+                          onChange={(e) => set('notifyQuietEnd', e.target.value)}
+                        />
+                      </div>
                     </div>
+                  </SettingRow>
+                </div>
+
+                <div className="cfgx-group" data-testid="cfg-about-group-instant">
+                  <div className="cfgx-group-title">{t('cfg.gen.groupInstant')}</div>
+                  {/* ⑤ 外观主题：三态，默认跟随系统；localStorage 持久化，切换即生效（不经保存链路）。 */}
+                  <SettingRow
+                    label={<>{t('cfg.gen.themeLabel')}<span className="cfg-inline-tag">{t('cfg.gen.instantTag')}</span></>}
+                    field="themeMode"
+                    hint={t('cfg.gen.groupInstantDesc')}
+                  >
+                    <select aria-label={t('cfg.gen.themeLabel')} className="input"
+                      value={themeMode}
+                      onChange={(e) => applyThemeMode(e.target.value as ThemeMode)}>
+                      <option value="light">{t('cfg.gen.themeLight')}</option>
+                      <option value="dark">{t('cfg.gen.themeDark')}</option>
+                      <option value="system">{t('cfg.gen.themeSystem')}</option>
+                    </select>
+                  </SettingRow>
+
+                  {/* I-04：即时生效/需保存两种契约——autolaunch 独立 IPC 即时生效，
+                      界面必须标注，否则与需保存的开关无从区分 */}
+                  <SettingRow
+                    label={<>{t('cfg.gen.autoLaunchTitle')}<span className="cfg-inline-tag">{t('cfg.gen.instantTag')}</span></>}
+                    field="autoLaunch"
+                    hint={t('cfg.gen.autoLaunchDesc')}
+                  >
+                    {typeof window.electronAPI.getAutoLaunch === 'function' ? (
+                      <Toggle id="autoLaunch" label={t('cfg.gen.autoLaunchTitle')} checked={autoLaunch}
+                        onChange={(v) => void toggleAutoLaunch(v)} />
+                    ) : (
+                      <span className="unsupported-label">{t('cfg.gen.unsupported')}</span>
+                    )}
                   </SettingRow>
                 </div>
               </div>

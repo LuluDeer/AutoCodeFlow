@@ -5,6 +5,9 @@ import foxImg from '../assets/acf-fox.png';
 // V4-5（I-07 门面四件）+ V4 后续优化（6）i18n 二期：向导全部文案入双语表
 // （zh 值与原硬编码逐字一致，e2e 依赖的渲染锚点不变）。
 import { createCfgTexts, resolveRendererLocale } from '../i18n';
+// FR-04：向导第 2 步与配置页共用「测试连接」结果的展示归类（未保存的内网地址
+// 被安全策略拦下 ≠ 连接失败，按中性提示呈现；归类与字面量钉在同目录 selftest）。
+import { classifyConnectionTest } from './config/connection-test-view';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // P3-5：推荐网卡判定抽取到共享模块（与 ConfigPage 同源，原 D-04 实现迁移）。
@@ -390,6 +393,10 @@ function StepConnect({
   // 重新发起测试都会撤销该确认。
   const [confirmSkip, setConfirmSkip] = useState(false);
   const testedOk = testResult?.ok === true;
+  // FR-04：未保存的内网地址被安全策略拦下。向导里没有单独的「保存」动作（地址
+  // 在最后一步「完成」时才随整份配置落盘），所以这里不提供保存按钮，只把结果
+  // 显示成中性提示并引导继续——不标红输入框、也不当成「连接失败」。
+  const needsSaveNotice = testResult !== null && classifyConnectionTest(testResult).needsSave;
 
   function handleNext() {
     if (testedOk) {
@@ -412,7 +419,7 @@ function StepConnect({
           <label className="label">{t('wizard.connect.urlLabel')}</label>
           <div className="input-group">
             <input aria-label={t('wizard.connect.urlLabel')}
-              className={`input${testResult && !testResult.ok ? ' error' : ''}`}
+              className={`input${testResult && !testResult.ok && !needsSaveNotice ? ' error' : ''}`}
               placeholder="http://192.168.1.10:3001"
               value={url}
               onChange={(e) => { onUrlChange(e.target.value); setConfirmSkip(false); }}
@@ -423,12 +430,18 @@ function StepConnect({
             </button>
           </div>
           <span className="hint">{t('wizard.connect.hint')}</span>
-          {testResult && (
+          {testResult && needsSaveNotice && (
+            <div className="test-result neutral" role="status" aria-live="polite" data-testid="wizard-private-addr-notice">
+              <Icon name="clock" className="icon-xs" /> {t('wizard.connect.privateNeedsSave')}
+              <button type="button" className="btn btn-sm" onClick={onNext}>{t('wizard.connect.privateContinue')}</button>
+            </div>
+          )}
+          {testResult && !needsSaveNotice && (
             <div className={`test-result ${testResult.ok ? 'ok' : 'fail'}`} role="status" aria-live="polite">
               <Icon name={testResult.ok ? 'check' : 'close'} className="icon-xs" /> {testResult.message}
             </div>
           )}
-          {confirmSkip && !testedOk && (
+          {confirmSkip && !testedOk && !needsSaveNotice && (
             <div className="test-result fail" role="alert">
               <Icon name="warning" className="icon-xs" /> {t('wizard.connect.skipWarning')}
               <button type="button" className="btn btn-sm" onClick={onTest} disabled={!url || testing}>{t('wizard.connect.retryTest')}</button>

@@ -55,7 +55,9 @@ export const ZH = {
   'localWb2.recovery.interrupted': '执行器已重启，任务中断，请重新发起。',
   'localWb2.recovery.stalled': '任务可能已中断（长时间无更新），可重新发起。',
   // Round21 权限档位提示：新建会话区告知 minimal/非法档位跑不了，并可一键切到 standard。
-  'localWb2.exec.offHint': '当前权限档位不允许执行代码，任务会失败',
+  // 首启权限提示：如实描述只读档的实际表现（实测：模型产出的文件会落盘，但不运行代码，任务以未完成收尾），
+  // 不写「任务会失败」这种像故障的话，也不谎称「不改动文件」。
+  'localWb2.exec.offHint': '当前为只读权限：助手可以写出方案文件，但不会运行代码，因此任务无法验证完成。可在配置中调整。',
   'localWb2.exec.enableStandard': '启用沙箱执行（standard）',
   'localWb2.exec.enableFailed': '启用沙箱执行失败',
   // 工作台重排：加载/忙碌状态、审批跳转、空态卡片与审批参数标签。
@@ -92,7 +94,8 @@ export const ZH = {
   'localWb4.action.sessions': '会话',
   'localWb4.action.details': '会话详情',
   'localWb4.landing.title': '今天想让智能助手做什么？',
-  'localWb4.landing.subtitle': '一句话描述任务，本地直接执行；无需先连接中台或配置模型。',
+  // 首启诚实承诺：全新安装必须先选工作文件夹并接入模型，副标题不得再声称「无需配置」。
+  'localWb4.landing.subtitle': '一句话描述任务，助手在你的电脑上直接完成。开始前需要先选一个工作文件夹并接入一个模型，只需设置一次。',
   'localWb4.landing.placeholder': '例如：整理当前工作区并给出可执行的计划…',
   'localWb4.landing.start': '开始新任务',
   'localWb4.landing.starting': '正在创建…',
@@ -157,6 +160,14 @@ export const ZH = {
   'localWb4.action.retryHint': '请检查桌面端组件后重试；若反复失败，请重启应用。',
   'localWb4.aria.approvals': '审批区域',
   'localWb4.aria.advancedOps': '高级操作',
+  // ── 首启可操作缺项：提交时缺工作区/模型，错误条每一项都给可点的下一步（zh/en 成对）──
+  'localWb4.setup.missingLead': '开始前还需要完成：',
+  'localWb4.setup.missing.workspace': '还没有选择工作文件夹',
+  'localWb4.setup.missing.model': '还没有接入模型',
+  'localWb4.setup.pickWorkspace': '选择工作文件夹',
+  'localWb4.setup.connectModel': '接入模型',
+  // 「更多选项」里没有可用模型时：一句说明 + 动作，替代只有一句「暂无可用本地模型」。
+  'localWb4.setup.noModelHint': '还没有接入模型，任务暂时无法开始。',
 } as const satisfies Record<string, TextEntry>;
 
 export const EN = {
@@ -205,7 +216,7 @@ export const EN = {
   'localWb2.recovery.interrupted': 'The executor restarted and the task was interrupted. Please relaunch.',
   'localWb2.recovery.stalled': 'This task may have been interrupted (no updates for a while). You can relaunch it.',
   // Round21 permission-profile hint: warn about minimal/invalid profiles before creating a session.
-  'localWb2.exec.offHint': 'The current permission profile does not allow code execution; the task will fail',
+  'localWb2.exec.offHint': 'Permissions are read-only: the assistant can write plan files but will not run code, so the task cannot be verified. You can change this in settings.',
   'localWb2.exec.enableStandard': 'Enable sandbox execution (standard)',
   'localWb2.exec.enableFailed': 'Failed to enable sandbox execution',
   // Workbench refresh: loading/busy status, approval jump, empty-state cards and approval labels.
@@ -242,7 +253,7 @@ export const EN = {
   'localWb4.action.sessions': 'Sessions',
   'localWb4.action.details': 'Session details',
   'localWb4.landing.title': 'What should the assistant do today?',
-  'localWb4.landing.subtitle': 'One sentence is enough. Runs locally.',
+  'localWb4.landing.subtitle': 'Describe the task in one sentence and the assistant does it on your computer. Before the first run, choose a work folder and connect a model — a one-time setup.',
   'localWb4.landing.placeholder': 'e.g. Review this workspace and draft an actionable plan…',
   'localWb4.landing.start': 'Start task',
   'localWb4.landing.starting': 'Creating…',
@@ -307,6 +318,13 @@ export const EN = {
   'localWb4.action.retryHint': 'Check the desktop component and retry; restart the app if it keeps failing.',
   'localWb4.aria.approvals': 'Approval area',
   'localWb4.aria.advancedOps': 'Advanced actions',
+  // ── First-run actionable missing setup: each missing item offers a clickable next step (zh/en pairs) ──
+  'localWb4.setup.missingLead': 'Before starting, please finish:',
+  'localWb4.setup.missing.workspace': 'No work folder selected yet',
+  'localWb4.setup.missing.model': 'No model connected yet',
+  'localWb4.setup.pickWorkspace': 'Choose work folder',
+  'localWb4.setup.connectModel': 'Connect a model',
+  'localWb4.setup.noModelHint': 'No model is connected yet, so tasks cannot start for now.',
 } as const satisfies Record<keyof typeof ZH, TextEntry>;
 
 export type LtKey = keyof typeof ZH;

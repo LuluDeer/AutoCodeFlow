@@ -210,6 +210,32 @@ export function consumeConnectionConfigRequested(target: Record<string, unknown>
   return true;
 }
 
+// ── 「历史页 → 通用配置分区」深链（LG-25：相关设置直达 Python / 网络）──────
+// 与上面两种深链同构：打标 + 事件；事件早于配置页挂载时由 pending 标记补跳。
+// 只接受明确的分区白名单，避免把任意外部字符串当成 SectionId 用。
+export const CONFIG_SECTION_EVENT = 'acf:open-config-section';
+const CONFIG_SECTION_PENDING_KEY = '__acfOpenConfigSectionPending';
+export type ConfigDeepLinkSection = 'python' | 'network';
+const CONFIG_SECTION_IDS: readonly string[] = ['python', 'network'];
+
+export function isConfigDeepLinkSection(value: unknown): value is ConfigDeepLinkSection {
+  return typeof value === 'string' && CONFIG_SECTION_IDS.includes(value);
+}
+
+export function configSectionEvent(section: ConfigDeepLinkSection): CustomEvent<ConfigDeepLinkSection> {
+  return new CustomEvent(CONFIG_SECTION_EVENT, { detail: section });
+}
+
+export function markConfigSectionRequested(target: Record<string, unknown>, section: ConfigDeepLinkSection): void {
+  target[CONFIG_SECTION_PENDING_KEY] = section;
+}
+
+export function consumeConfigSectionRequested(target: Record<string, unknown>): ConfigDeepLinkSection | null {
+  const raw = target[CONFIG_SECTION_PENDING_KEY];
+  delete target[CONFIG_SECTION_PENDING_KEY];
+  return isConfigDeepLinkSection(raw) ? raw : null;
+}
+
 // ── 本机 OpenAI 兼容端点自动探测 ────────────────────────────────────────
 // 主进程 probeLocalProviders() 是首选通道（lead 若接了 localAgent:probeLocalProviders
 // 桥，UI 走它）；本文件是缺桥时的降级实现：CSP connect-src 已放行 loopback http，

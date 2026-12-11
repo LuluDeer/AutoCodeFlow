@@ -14,17 +14,21 @@ import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../
 import HistoryDetailPanel from './history/HistoryDetailPanel';
 import {
   dateBucketOf,
+  elapsedSinceText,
   formatDuration,
   historyDeepLinkFromDetail,
   isStaleRunning,
   nextDrawerFocusIndex,
   nextHistoryIndex,
+  recentSameTaskView,
   resolveHistoryDeepLink,
   rowErrorSummary,
   startOf,
   statusTone,
   taskKeyOf,
 } from './history/history-nav';
+import { relatedSettingOf } from './history/history-error-link';
+import { configSectionEvent, markConfigSectionRequested } from './config/local-model-form';
 import { formatRunningDuration, formatRunningMs } from './status/status-helpers';
 import { useNowTicker } from '../time-tick';
 
@@ -483,6 +487,11 @@ export default function HistoryPage({ active }: { active: boolean }) {
   const [filterBarHeight, setFilterBarHeight] = useState(58);
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia(DETAIL_NARROW_QUERY).matches);
   const [exportingId, setExportingId] = useState<string | null>(null);
+  // LG-03（2026-12 台账审计）：空态要知道「执行器是否在运行」来决定主次行动，
+  // 并显示当前工作目录。两者都来自既有的 executor:status 通道（config 为
+  // 脱敏配置，含 workDir）；读不到就保持 null → 不编造。
+  const [executorRunning, setExecutorRunning] = useState<boolean | null>(null);
+  const [workDir, setWorkDir] = useState<string | null>(null);
 
   // V4-4（X-05）：列表页搜索快捷键——查看器有 Ctrl+F，列表页同键不同域；
   // 查看器打开时让位（viewingLog 守卫），键盘动线两态不打架。
@@ -601,6 +610,39 @@ export default function HistoryPage({ active }: { active: boolean }) {
     return () => { clearInterval(timer); offChanged?.(); };
   }, [active, load]);
 
+  // LG-03：执行器运行状态 + 工作目录（空态的行动主次与「目录是否配错」线索）。
+  // getStatus 自带脱敏 config；typeof 守卫沿用状态页的 EXP-09 口径（旧 preload
+  // 缺通道不得炸整页）。任何失败都只让空态退回「不显示目录、两个按钮同为次级」。
+  useEffect(() => {
+    if (!active) return;
+    const api = window.electronAPI;
+    const getStatus = api?.getStatus;
+    if (typeof getStatus !== 'function') {
+      setExecutorRunning(null);
+      setWorkDir(null);
+      return;
+    }
+    let cancelled = false;
+    const read = () => {
+      getStatus()
+        .then((snapshot) => {
+          if (cancelled) return;
+          setExecutorRunning(snapshot?.running === true);
+          const dir = snapshot?.config?.workDir;
+          setWorkDir(typeof dir === 'string' && dir.trim() !== '' ? dir : null);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setExecutorRunning(null);
+          setWorkDir(null);
+        });
+    };
+    read();
+    // 执行器启停后主进程广播状态；历史页常驻挂载，靠订阅保持新鲜。
+    const offStatus = typeof api.onStatusChange === 'function' ? api.onStatusChange(read) : null;
+    return () => { cancelled = true; offStatus?.(); };
+  }, [active]);
+
   // V4-4（X-05）：Ctrl+F 聚焦搜索框（查看器打开时归查看器的同键处理）
   useEffect(() => {
     if (!active) return;
@@ -665,17 +707,22 @@ export default function HistoryPage({ active }: { active: boolean }) {
   const deferredQuery = useDeferredValue(query);
   const q = deferredQuery.trim().toLowerCase();
 
-  const filtered = useMemo(() => records.filter((r) => {
-    if (statusFilter !== 'all' && (r.status || '') !== statusFilter) return false;
+  // 搜索谓词（任务 / 执行 ID / 任务 ID / 失败描述都可作为排障线索）。
+  // filtered 与 taskScoped 共用同一份，避免两处各写一遍后漂移。
+  const matchesQuery = useCallback((r: ExecRecord): boolean => {
     if (!q) return true;
-    // 任务、执行 ID、失败描述都可作为排障线索。
     return (
       (r.taskName || '').toLowerCase().includes(q) ||
       (r.executionId || '').toLowerCase().includes(q) ||
       (r.taskId || '').toLowerCase().includes(q) ||
       (r.errorMessage || '').toLowerCase().includes(q)
     );
-  }), [records, statusFilter, q]);
+  }, [q]);
+
+  const filtered = useMemo(() => records.filter((r) => {
+    if (statusFilter !== 'all' && (r.status || '') !== statusFilter) return false;
+    return matchesQuery(r);
+  }), [records, statusFilter, matchesQuery]);
 
   // 任务维度的下拉选项（全量记录，不随当前任务筛选收缩——否则选中后
   // 选项里只剩自己，无法切回其它任务）。
@@ -704,6 +751,11 @@ export default function HistoryPage({ active }: { active: boolean }) {
     }
     return count;
   }, [filtered]);
+
+  // 任务 + 搜索口径（不含状态筛选）：供筛选片计数（见 LG-06 的 chipTotals）。
+  // 不排序、不改 records；只是 filtered 的「去掉状态维度」视图。
+  const taskScoped = useMemo(() => records.filter((r) =>
+    (!taskFilter || taskKeyOf(r) === taskFilter) && matchesQuery(r)), [records, taskFilter, matchesQuery]);
 
   // 台账：状态/搜索过滤 → 任务过滤 → 按开始时间倒序（单列，时间即骨架）。
   const ledger = useMemo(() => {
@@ -880,20 +932,53 @@ export default function HistoryPage({ active }: { active: boolean }) {
     return counts;
   }, { success: 0, failed: 0, running: 0 }), [records]);
 
+  // LG-06（2026-12 台账审计）：筛选片数字改为「当前任务筛选下的计数」。
+  // 此前用全量 statusTotals：选了某个任务后片上的「失败 13」与列表条数对不上。
+  // 口径 = 任务筛选 + 搜索（与列表一致），但**不含状态筛选**——否则点「失败」后
+  // 「成功 0」会把其它状态入口显示成 0。不改变记录的读取/筛选/排序本身。
+  const chipTotals = useMemo(() => taskScoped.reduce((counts, rec) => {
+    if (rec.status === 'success' || rec.status === 'failed' || rec.status === 'running') {
+      counts[rec.status] += 1;
+    }
+    counts.all += 1;
+    return counts;
+  }, { all: 0, success: 0, failed: 0, running: 0 }), [taskScoped]);
+
   const selected = useMemo(
     () => (selectedId ? records.find((r) => r.executionId === selectedId) ?? null : null),
     [records, selectedId],
   );
 
-  // 详情面板的「同任务最近 5 次」小列表。
-  const recentSameTask = useMemo(() => {
-    if (!selected) return [] as ExecRecord[];
-    const key = taskKeyOf(selected);
-    return records
-      .filter((r) => taskKeyOf(r) === key)
-      .sort((a, b) => startOf(b) - startOf(a))
-      .slice(0, 5);
-  }, [records, selected]);
+  // 详情面板的「同任务最近」小列表（LG-02：4 条近邻 + 必要时追加一条更早的成功）。
+  const recentView = useMemo(
+    () => (selected ? recentSameTaskView(records, selected) : null),
+    [records, selected],
+  );
+  const recentSameTask = recentView?.rows ?? [];
+  const consecutiveFailures = recentView?.consecutiveFailures ?? 0;
+  const lastSuccess = recentView?.lastSuccess ?? null;
+  // 间隔以当前选中项为基准（「上次成功是这一次的多久之前」）。
+  const lastSuccessGap = lastSuccess && selected
+    ? elapsedSinceText(startOf(lastSuccess), startOf(selected), {
+      d: t('historyx.detail.agoDay'), h: t('historyx.detail.agoHour'), m: t('historyx.detail.agoMinute'),
+    })
+    : '';
+
+  // LG-25：失败记录 → 至多一个最相关的配置分区入口。
+  const relatedSetting = useMemo(() => {
+    if (!selected) return null;
+    const link = relatedSettingOf(selected.status === 'failed' ? selected.errorMessage : null);
+    if (!link) return null;
+    return {
+      label: link.section === 'python' ? t('cfg.section.python') : t('cfg.section.network'),
+      onClick: () => {
+        const win = window as unknown as Record<string, unknown>;
+        markConfigSectionRequested(win, link.section);
+        window.dispatchEvent(configSectionEvent(link.section));
+        requestTabSwitch('config');
+      },
+    };
+  }, [selected, t]);
 
   // V4-2（X-03）：同任务的邻次执行（查看器顶栏「上一次/下一次」切换）。
   // 基于全量 records（不受筛选影响），按开始时间倒序与台账口径一致。
@@ -931,10 +1016,10 @@ export default function HistoryPage({ active }: { active: boolean }) {
       </div>
       <div className="history-filter-chips" role="group" aria-label={t('history.filterAria')}>
         {([
-          ['all', t('history.chip.all', totalRuns)],
-          ['success', t('history.chip.success', statusTotals.success)],
-          ['failed', t('history.chip.failed', statusTotals.failed)],
-          ['running', t('history.chip.running', statusTotals.running)],
+          ['all', t('history.chip.all', chipTotals.all)],
+          ['success', t('history.chip.success', chipTotals.success)],
+          ['failed', t('history.chip.failed', chipTotals.failed)],
+          ['running', t('history.chip.running', chipTotals.running)],
         ] as const).map(([value, label]) => (
           <button
             key={value}
@@ -1056,10 +1141,33 @@ export default function HistoryPage({ active }: { active: boolean }) {
           {!error && records.length === 0 && (
             <>
               <span className="empty-hint">{t('history.empty.hint')}</span>
-              {/* 空态给行动出口：历史为空最常见的根因是执行器没在跑（2026-10 指引升级） */}
-              <button className="btn btn-sm" onClick={() => requestTabSwitch('status')}>
-                <Icon name="activity" className="icon-xs" /> {t('history.empty.goStatus')}
-              </button>
+              {/* LG-03（2026-12 台账审计）：空态给两个行动。空历史更常见的原因是
+                  「还没创建并触发任务」；执行器未运行时则先去状态页。主次据此切换：
+                  运行状态未知（读不到）时不预设主按钮，两个同为次级。 */}
+              <div className="historyx-empty-actions" data-testid="history-empty-actions">
+                <button
+                  type="button"
+                  className={`btn btn-sm${executorRunning === false ? ' btn-primary' : ''}`}
+                  onClick={() => requestTabSwitch('status')}
+                >
+                  <Icon name="activity" className="icon-xs" /> {t('history.empty.checkStatus')}
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm${executorRunning === true ? ' btn-primary' : ''}`}
+                  onClick={() => requestTabSwitch('workbench')}
+                >
+                  <Icon name="bot" className="icon-xs" /> {t('history.empty.goWorkbench')}
+                </button>
+              </div>
+              {/* 工作目录：读自现有配置来源（executor:status 的脱敏 config）；
+                  取不到就不显示，不编造默认路径。 */}
+              {workDir && (
+                <span className="historyx-empty-workdir" data-testid="history-empty-workdir">
+                  {t('history.empty.workDir')}
+                  <code title={workDir}>{workDir}</code>
+                </span>
+              )}
             </>
           )}
           {records.length > 0 && (
@@ -1167,6 +1275,10 @@ export default function HistoryPage({ active }: { active: boolean }) {
             closeBtnRef={closeBtnRef}
             exportingId={exportingId}
             recentSameTask={recentSameTask}
+            consecutiveFailures={consecutiveFailures}
+            lastSuccess={lastSuccess}
+            lastSuccessGap={lastSuccessGap}
+            relatedSetting={relatedSetting}
             copyIdButton={selected ? <CopyExecIdButton key={selected.executionId} id={selected.executionId} /> : null}
             statusBadge={statusBadge}
             statusTone={statusTone}

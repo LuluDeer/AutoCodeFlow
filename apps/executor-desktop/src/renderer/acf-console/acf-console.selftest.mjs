@@ -270,6 +270,66 @@ await asyncTest('D3 api：registerForUser/listMyExecutors/requestBinding 缺方�
   delete globalThis.window;
 });
 
+// ── FR-10：网络错误归类与面向用户的改写（正例/反例/双语/端到端接线）──────
+test('FR-10 判据：网络类失败命中，业务错误不误判', () => {
+  for (const sample of [
+    '网络请求失败：fetch failed',
+    '网络请求失败：fetch failed',
+    '网络请求失败：connect ECONNREFUSED 127.0.0.1:3001',
+    '网络请求失败：read ECONNRESET',
+    '请求超时 (15000ms)',
+    'getaddrinfo ENOTFOUND admin.example.com',
+  ]) {
+    check(vm.isConsoleNetworkError(sample), `网络类失败未命中：${sample}`);
+  }
+  // 业务错误（含会话失效）绝不能归成网络问题——否则「密码错误」会被说成「连不上」
+  for (const sample of [
+    '用户名或密码错误', 'HTTP 401', 'HTTP 403', 'HTTP 500',
+    '管理面返回 code=40001', '权限不足', '登录态已失效，请重新登录',
+    '登录已失效，请重新登录', '用户名/密码缺失', '管理面地址未配置',
+    '登录响应缺少 accessToken/refreshToken', 'invalid login payload',
+    'acf_console_failed', '未登录或会话已失效', 'conflict', 'no permission',
+  ]) {
+    check(!vm.isConsoleNetworkError(sample), `业务错误被误判成网络类：${sample}`);
+  }
+});
+
+test('FR-10 改写：网络错误只换文案，业务错误/空值原样', () => {
+  const zh = vm.CONSOLE_NETWORK_ERROR_TEXTS.zh;
+  const en = vm.CONSOLE_NETWORK_ERROR_TEXTS.en;
+  check(zh.includes('平台地址') && zh.includes('中台服务'), 'zh 文案必须指向平台地址与服务');
+  check(/platform URL/i.test(en) && /service/i.test(en), 'en 文案必须指向平台地址与服务');
+  check(vm.consoleErrorText('网络请求失败：fetch failed', 'fb', 'zh') === zh, 'zh 改写不正确');
+  check(vm.consoleErrorText('网络请求失败：fetch failed', 'fb', 'en') === en, 'en 改写不正确');
+  check(vm.consoleErrorText('用户名或密码错误', 'fb', 'zh') === '用户名或密码错误', '业务错误不得改写');
+  check(vm.consoleErrorText('   ', 'fb', 'zh') === 'fb', '空文案应回退 fallback');
+});
+
+test('FR-10 双语：DEVICE_TEXTS 与 texts-connect 文案逐字成对', () => {
+  const tc = readFileSync(resolve(rendererRoot, 'local-agent', 'texts-connect.ts'), 'utf8');
+  check(tc.includes(`'connection.error.network': '${vm.CONSOLE_NETWORK_ERROR_TEXTS.zh}'`),
+    'texts-connect zh 与 view-model 内联文案不一致');
+  check(tc.includes(`'connection.error.network': '${vm.CONSOLE_NETWORK_ERROR_TEXTS.en}'`),
+    'texts-connect en 与 view-model 内联文案不一致');
+  // 按钮提示要讲用途并与工位划界
+  check(vm.DEVICE_TEXTS.zh['device.register.hint'].includes('接收中台') &&
+    vm.DEVICE_TEXTS.zh['device.register.hint'].includes('无关'), '注册按钮缺用途/划界说明');
+  check(/tasks/i.test(vm.DEVICE_TEXTS.en['device.register.hint']), 'en 注册按钮缺用途说明');
+});
+
+await asyncTest('FR-10 端到端：登录信封的网络错误改写成用户文案，业务错误原样', async () => {
+  globalThis.window = { electronAPI: { acfConsole: {
+    login: async () => ({ ok: false, error: '网络请求失败：fetch failed' }),
+  } } };
+  await rejects(api.login({ username: 'u', password: 'p' }),
+    /无法连接到中台.*平台地址.*中台服务.*本机网络/);
+  globalThis.window = { electronAPI: { acfConsole: {
+    login: async () => ({ ok: false, error: '用户名或密码错误' }),
+  } } };
+  await rejects(api.login({ username: 'u', password: 'p' }), /用户名或密码错误/);
+  delete globalThis.window;
+});
+
 // ── 12. D3 envelope 归一：合法 data 读取 / 缺 data 抛 / ok:false 透传错误 ─
 test('D3 envelope：readEnvelopeData 归一三分支', () => {
   check(Array.isArray(vm.readEnvelopeData({ ok: true, data: [] }, 'fallback')), 'data 应透传');

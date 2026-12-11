@@ -210,4 +210,20 @@ for (const anchor of [
   check(section.includes(anchor), `LocalModelSection 含 data-testid 锚点 ${anchor}`);
 }
 
+// ── LG-25：历史页「相关设置」→ 通用配置分区深链（python / network）────────
+// 与既有连接深链同构；白名单拒绝任意字符串；事件 detail 与 pending 标记一致。
+check(m.isConfigDeepLinkSection('python'), 'python 是合法深链分区');
+check(m.isConfigDeepLinkSection('network'), 'network 是合法深链分区');
+check(!m.isConfigDeepLinkSection('about'), '未列入白名单的分区不被接受');
+check(!m.isConfigDeepLinkSection('../../evil'), '路径形状的非法值不被接受');
+{
+  const target = {};
+  m.markConfigSectionRequested(target, 'python');
+  eq(m.consumeConfigSectionRequested(target), 'python', 'pending 标记给出分区 id');
+  eq(m.consumeConfigSectionRequested(target), null, 'pending 只消费一次');
+  m.markConfigSectionRequested(target, 'not-a-section');
+  eq(m.consumeConfigSectionRequested(target), null, '非法 pending 值不泄漏给消费方');
+}
+eq(m.configSectionEvent('network').detail, 'network', '事件 detail 携带分区 id');
+
 console.log(`local-model-form selftest: ${checked} checks passed`);

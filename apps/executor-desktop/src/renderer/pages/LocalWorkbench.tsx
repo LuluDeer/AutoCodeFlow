@@ -267,6 +267,7 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
               busy={c.busy}
               error={c.actionError}
               onDismissError={() => c.setActionError(null)}
+              missingItems={c.actionMissing}
               onStart={(prompt) => void c.createFromPrompt(prompt)}
               models={c.models}
               model={c.model}

@@ -22,6 +22,14 @@ interface HistoryDetailPanelProps {
   closeBtnRef: React.RefObject<HTMLButtonElement | null>;
   exportingId: string | null;
   recentSameTask: HistoryDetailRecord[];
+  /** LG-02：该任务从最近一次算起连续失败的次数（0 = 没有连败）。 */
+  consecutiveFailures: number;
+  /** LG-02：recentSameTask 里被追加的「更早的成功记录」；没有则为 null。 */
+  lastSuccess: HistoryDetailRecord | null;
+  /** LG-02：上次成功距当前选中项的间隔文案（如「3 天前」）；空串则不显示。 */
+  lastSuccessGap: string;
+  /** LG-25：按错误信息分类出的配置分区链接；null = 整块不渲染。 */
+  relatedSetting: { label: string; onClick: () => void } | null;
   copyIdButton: React.ReactNode;
   statusBadge: (status?: string) => React.ReactNode;
   statusTone: (status?: string) => string;
@@ -37,6 +45,20 @@ interface HistoryDetailPanelProps {
   t: Translate;
 }
 
+/** LG-02：「同任务最近」标题旁的结论性提示（没有可陈述的规律时返回空串）。 */
+function recentSummaryText(
+  consecutiveFailures: number,
+  rows: HistoryDetailRecord[],
+  t: Translate,
+): string {
+  if (consecutiveFailures >= 2) return t('historyx.detail.recentStreak', consecutiveFailures);
+  // 没有连败，但展示的近邻全是失败（例如选中项本身是成功、此前连续失败）。
+  if (rows.length >= 2 && rows.every((run) => run.status === 'failed')) {
+    return t('historyx.detail.recentAllFailed', rows.length);
+  }
+  return '';
+}
+
 /**
  * 历史台账右侧详情面板（>=1400px 常驻并排；<1400px 带遮罩抽屉；<900px 整宽详情层）。
  */
@@ -47,6 +69,10 @@ export default function HistoryDetailPanel({
   closeBtnRef,
   exportingId,
   recentSameTask,
+  consecutiveFailures,
+  lastSuccess,
+  lastSuccessGap,
+  relatedSetting,
   copyIdButton,
   statusBadge,
   statusTone,
@@ -167,23 +193,60 @@ export default function HistoryDetailPanel({
               ><Icon name="download" /> {t('history.exportLog')}</button>
             </div>
 
-            {recentSameTask.length > 1 && (
-              <section className="historyx-section">
-                <h3 className="historyx-section-title">{t('historyx.detail.recent')}</h3>
+            {/* LG-25：看完失败后的下一步。至多一个链接；分类不出时整块不渲染。 */}
+            {relatedSetting && (
+              <section className="historyx-section" data-testid="history-related-setting">
+                <h3 className="historyx-section-title">{t('historyx.detail.related')}</h3>
+                <div className="historyx-related">
+                  <span className="historyx-related-text">{t('historyx.detail.relatedHint')}</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm historyx-related-link"
+                    onClick={relatedSetting.onClick}
+                  ><Icon name="gear" /> {relatedSetting.label}</button>
+                </div>
+              </section>
+            )}
+
+            {recentSameTask.length > 0 && (
+              <section className="historyx-section" data-testid="history-recent">
+                <div className="historyx-recent-head">
+                  <h3 className="historyx-section-title">{t('historyx.detail.recentTitle')}</h3>
+                  {(() => {
+                    const summary = recentSummaryText(consecutiveFailures, recentSameTask, t);
+                    return summary ? (
+                      <span
+                        className={`historyx-recent-summary${consecutiveFailures >= 2 ? ' is-streak' : ''}`}
+                        data-testid="history-recent-summary"
+                      >{summary}</span>
+                    ) : null;
+                  })()}
+                </div>
                 <div className="historyx-recent">
                   {recentSameTask.map((run) => {
                     const active = run.executionId === selected.executionId;
+                    // 被追加的「更早的成功记录」是连续失败的起点锚点。
+                    const isAnchor = lastSuccess !== null && run.executionId === lastSuccess.executionId;
                     return (
                       <button
                         key={run.executionId}
                         type="button"
-                        className={`historyx-recent-row${active ? ' is-active' : ''}`}
+                        className={`historyx-recent-row${active ? ' is-active' : ''}${isAnchor ? ' historyx-recent-anchor' : ''}`}
                         onClick={() => onSelectRunId(run.executionId)}
                         aria-current={active ? 'true' : undefined}
+                        data-anchor={isAnchor ? 'last-success' : undefined}
                       >
                         <span className={`historyx-status-dot ${statusTone(run.status)}`} aria-hidden="true" />
                         <span className="historyx-recent-time">{formatTime(run.startTime)}</span>
-                        <span className="historyx-recent-dur">{runDurationText(run)}</span>
+                        {isAnchor ? (
+                          <span className="historyx-recent-gap">
+                            {lastSuccessGap
+                              ? t('historyx.detail.lastSuccessAgo', lastSuccessGap)
+                              : t('historyx.detail.lastSuccess')}
+                          </span>
+                        ) : (
+                          <span className="historyx-recent-dur">{runDurationText(run)}</span>
+                        )}
                         <span className={`historyx-recent-status ${statusTone(run.status)}`}>{statusText(run.status)}</span>
                       </button>
                     );

@@ -9,7 +9,8 @@ import { useEffect, useRef } from 'react';
 import {
   LOCAL_MODEL_CONFIG_EVENT, consumeLocalModelConfigRequested,
   CONNECTION_CONFIG_EVENT, consumeConnectionConfigRequested,
-  localAutodetectText, type LocalProbeResult,
+  CONFIG_SECTION_EVENT, consumeConfigSectionRequested,
+  localAutodetectText, type ConfigDeepLinkSection, type LocalProbeResult,
 } from './local-model-form';
 
 export function useLocalModelDeepLink(onOpen: () => void): void {
@@ -37,6 +38,22 @@ export function useConnectionDeepLink(onOpen: () => void): void {
     window.addEventListener(CONNECTION_CONFIG_EVENT, onEvent);
     if (consumeConnectionConfigRequested(target)) onOpen();
     return () => window.removeEventListener(CONNECTION_CONFIG_EVENT, onEvent);
+  }, [onOpen]);
+}
+
+/** 「历史页 → 相关设置」：带分区 id 的通用深链，早到事件由 pending 标记补跳。 */
+export function useConfigSectionDeepLink(onOpen: (section: ConfigDeepLinkSection) => void): void {
+  useEffect(() => {
+    const target = window as unknown as Record<string, unknown>;
+    const onEvent = (event: Event): void => {
+      const detail = (event as CustomEvent<ConfigDeepLinkSection>).detail;
+      const section = consumeConfigSectionRequested(target) ?? detail;
+      if (section === 'python' || section === 'network') onOpen(section);
+    };
+    window.addEventListener(CONFIG_SECTION_EVENT, onEvent);
+    const pending = consumeConfigSectionRequested(target);
+    if (pending) onOpen(pending);
+    return () => window.removeEventListener(CONFIG_SECTION_EVENT, onEvent);
   }, [onOpen]);
 }
 

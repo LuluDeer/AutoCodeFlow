@@ -249,7 +249,12 @@ assert.equal(vm.recoveryNotice(null), null);
     assert.equal(text('localWb2.diff.truncated'), '仅显示前 40 行');
     assert.equal(text('localWb2.diff.before'), '原文');
     assert.equal(text('localWb2.diff.after'), '新文');
-    assert.equal(text('localWb2.exec.offHint'), '当前权限档位不允许执行代码，任务会失败');
+    // offHint 改为如实描述只读档的实际表现（模型产出文件会落盘、但不运行代码）；不再逐字匹配整句，
+    // 只断言稳定关键短语 + 已移除的旧说法「任务会失败」不回归。
+    assert.equal(typeof text('localWb2.exec.offHint'), 'string');
+    assert.ok(text('localWb2.exec.offHint').length > 0);
+    assert.match(text('localWb2.exec.offHint'), /只读/);
+    assert.doesNotMatch(text('localWb2.exec.offHint'), /任务会失败/);
     assert.equal(text('localWb2.exec.enableStandard'), '启用沙箱执行（standard）');
     assert.equal(text('localWb2.exec.enableFailed'), '启用沙箱执行失败');
     locale = 'en';
@@ -262,7 +267,8 @@ assert.equal(vm.recoveryNotice(null), null);
     assert.equal(text('localWb2.diff.truncated'), 'First 40 lines only');
     assert.equal(text('localWb2.diff.before'), 'Before');
     assert.equal(text('localWb2.diff.after'), 'After');
-    assert.match(text('localWb2.exec.offHint'), /permission profile/i);
+    assert.match(text('localWb2.exec.offHint'), /permission profile|read-only/i);
+    assert.doesNotMatch(text('localWb2.exec.offHint'), /will fail/);
     assert.equal(text('localWb2.exec.enableStandard'), 'Enable sandbox execution (standard)');
     assert.equal(text('localWb2.exec.enableFailed'), 'Failed to enable sandbox execution');
     assert.equal(text('localWb2.no.such.key'), 'localWb2.no.such.key');

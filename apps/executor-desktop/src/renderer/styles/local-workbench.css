@@ -380,6 +380,14 @@
 .wb-alert.is-error { border-color: var(--red-border); background: var(--red-bg); color: var(--red-text); }
 .wb-alert.is-warn { border-color: var(--yellow-border); background: var(--yellow-bg); }
 .wb-landing-error { width: 100%; max-width: var(--wb-content-max); margin-bottom: var(--space-3); }
+/* 可操作错误条：文案可收缩，动作按钮成组并允许换行；窄窗口下整体折成两行，不把「关闭」挤到中间。
+   颜色全部继承 .wb-alert 的亮/暗令牌，这里只管排布。 */
+.wb-landing-error-text { flex: 1 1 auto; min-width: 0; }
+.wb-landing-error-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+@media (max-width: 720px) {
+  .wb-landing-error { flex-wrap: wrap; }
+  .wb-landing-error-text { flex-basis: 100%; }
+}
 
 /* 执行过程：默认折叠的高级区 */
 .wb-execution { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-0); }

@@ -180,6 +180,7 @@
     "src/main/personal-node/lifecycle.selftest.ts",
     "src/main/local-app-control.ts",
     "src/main/local-app-control.selftest.ts",
+    "src/main/workbench-local-file-access.selftest.ts",
     "src/main/i18n-keys-wiring.selftest.ts"
   ],
   "exclude": []

@@ -12,7 +12,17 @@ type Locale = 'zh' | 'en';
 export const PERSONAL_NODE_TEXTS: Record<Locale, Record<string, string>> = {
   zh: {
     'node.title': '本机节点',
-    'node.desc': '这台电脑作为数字员工工位的设备身份（仅当前账号可见）',
+    // FR-07：可见范围按实现写——GET /api/nodes/mine 仅本人，全部节点列表仅管理员
+    // （node.controller.ts 的 @Roles(ADMIN)），所以是「本人和管理员」而非「仅本人」。
+    'node.desc': '这台电脑作为数字员工工位的设备身份（仅本人和管理员可见）',
+    // FR-07：把组件头注里的区别搬到界面。三句话都必须与实现一致：
+    // ① 登录即自动注册（ipc.ts 登录成功钩子 notifyPersonalNodeLogin），无需点击；
+    // ② 发送内容 = 设备指纹（哈希，原始硬件标识不出本机）+ 设备令牌 + 客户端版本
+    //    （personal-node/lifecycle.ts register/heartbeat 的 body），之后定期心跳；
+    // ③ 它与「我的设备」（账号关联的执行器）是两个独立注册，互不替代。
+    'node.explain.auto': '这是这台电脑作为员工工位的身份，登录后自动完成，不需要点击。',
+    'node.explain.sent': '注册时会向中台发送设备标识（指纹）和客户端版本，之后定期发送心跳；仅本人和管理员可见。',
+    'node.explain.distinct': '它与下方的「我的设备」不是一回事：「我的设备」是账号关联的执行器，用来接收中台任务。',
     'node.state.unauthenticated': '未登录',
     'node.state.idle': '待命中',
     'node.state.registering': '注册中',
@@ -41,7 +51,10 @@ export const PERSONAL_NODE_TEXTS: Record<Locale, Record<string, string>> = {
   },
   en: {
     'node.title': 'This device',
-    'node.desc': 'Device identity of this computer as a digital-employee workstation (visible to you only)',
+    'node.desc': 'Device identity of this computer as a digital-employee workstation (visible to you and admins only)',
+    'node.explain.auto': 'This is how this computer is identified as an employee workstation. Sign-in completes it automatically; there is nothing to click.',
+    'node.explain.sent': 'Registration sends a device identifier (fingerprint) and the client version to the platform, followed by periodic heartbeats. Only you and admins can see it.',
+    'node.explain.distinct': 'It is separate from "My Devices" below: those are the executors linked to your account that receive platform tasks.',
     'node.state.unauthenticated': 'Not signed in',
     'node.state.idle': 'Idle',
     'node.state.registering': 'Registering',

@@ -90,6 +90,37 @@ test('取值行只在真正绑定且 online/offline 时展示', () => {
   check(texts.shouldShowNodeValues({ ...base, state: 'offline' }) === true, 'offline 应展示');
 });
 
+test('FR-07 概念解释：本机节点 ≠ 我的设备，自动完成且讲清发送内容与可见范围', () => {
+  const zh = texts.createPersonalNodeTexts('zh');
+  const en = texts.createPersonalNodeTexts('en');
+  for (const tx of [zh, en]) {
+    for (const key of ['node.explain.auto', 'node.explain.sent', 'node.explain.distinct']) {
+      check(typeof tx(key) === 'string' && tx(key).length > 0, `${key} 缺少文案`);
+    }
+  }
+  // 三件事必须在界面上讲出来：不用点、与「我的设备」不是一回事、发送内容+可见范围
+  check(/登录|自动/.test(zh('node.explain.auto')), '自动完成未说明');
+  check(/不是一回事|执行器/.test(zh('node.explain.distinct')), '与「我的设备」的区别未说明');
+  check(/指纹|客户端版本|心跳/.test(zh('node.explain.sent')), '发送内容未说明');
+  check(/本人|管理员/.test(zh('node.explain.sent') + zh('node.desc')), '可见范围未说明');
+  // 不得写「仅当前账号可见」——后端 GET /api/nodes 对管理员开放
+  check(!/仅当前账号/.test(zh('node.desc')), '可见范围与后端不符（管理员可看全部节点）');
+  // en 也必须独立成立（不是把中文塞进 en 表）
+  check(/automatically/i.test(en('node.explain.auto')), 'en 自动完成未说明');
+  check(/administrators|admins/i.test(en('node.explain.sent') + en('node.desc')), 'en 可见范围未说明');
+});
+
+test('FR-07 内边距：本机节点卡片正文有带令牌的内边距容器', () => {
+  const card = readFileSync(resolve(here, 'components/PersonalNodeCard.tsx'), 'utf8');
+  const css = readFileSync(resolve(desktopRoot, 'src/renderer/styles/acf-console.css'), 'utf8');
+  check(card.includes('className="acfc-node-body"'), '正文缺内边距容器接线');
+  check(card.includes('acfc-node-explain'), '概念说明未渲染');
+  check(/\.acfc-node-body\s*\{[^}]*padding:\s*var\(--space-\d+\)/.test(css),
+    '.acfc-node-body 必须用 --space-* 令牌设置 padding');
+  check(/\.acfc-node-explain\s*\{[^}]*font-size:\s*var\(--fs-(xs|sm|base|md|lg|xl|2xl)\)/.test(css),
+    '.acfc-node-explain 字号必须走字号阶梯令牌');
+});
+
 test('组件不渲染令牌/全量指纹，且订阅状态广播', () => {
   const src = readFileSync(resolve(here, 'components/PersonalNodeCard.tsx'), 'utf8');
   for (const banned of ['machineToken', 'accessToken', 'refreshToken', 'machineTokenEnc']) {

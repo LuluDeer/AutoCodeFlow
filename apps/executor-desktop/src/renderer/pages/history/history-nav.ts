@@ -174,5 +174,79 @@ export function resolveHistoryDeepLink(
   return {};
 }
 
+/**
+ * LG-02（2026-12 台账审计）：详情面板「同任务最近」小列表的派生结果。
+ *  - rows：按开始时间倒序的展示行（**不含当前选中项**，最多 4 条同类近邻 +
+ *    至多 1 条更早的成功记录）；
+ *  - consecutiveFailures：该任务**从最近一次执行算起**连续失败的次数（最近一次
+ *    不是失败则为 0）；
+ *  - lastSuccess：rows 里被追加的那条更早成功记录（没有则为 null）。
+ */
+export interface RecentSameTaskView<R> {
+  rows: R[];
+  consecutiveFailures: number;
+  lastSuccess: R | null;
+}
+
+/** 「最近」小列表保留的近邻条数（不含当前选中项）。 */
+export const RECENT_NEIGHBORS = 4;
+
+/**
+ * 同任务最近记录：连续失败时用户要回答的是「从哪次开始坏的、上次成功是何时」。
+ * 固定取最近 5 条且包含当前项时，连败 ≥5 次列表全是红点，起点不可见。
+ *
+ * 规则：
+ *  1. 取同任务、开始时间严格早于当前项的记录，倒序保留前 4 条；
+ *  2. 这 4 条里没有成功（或不足 4 条且都没有成功）→ 再往后找第一条成功记录追加；
+ *  3. 当前项之后（更新）的执行不属于「最近历史」，不进列表。
+ *
+ * 输入顺序随意（函数内按 startOf 倒序、同刻按 executionId 稳定排序）；
+ * 不修改入参。
+ */
+export function recentSameTaskView<R extends HistoryRecordLike>(
+  records: ReadonlyArray<R>,
+  selected: R,
+): RecentSameTaskView<R> {
+  const key = taskKeyOf(selected);
+  const selectedStart = startOf(selected);
+  const sorted = records
+    .filter((r) => taskKeyOf(r) === key)
+    .sort((a, b) => (startOf(b) - startOf(a)) || (a.executionId < b.executionId ? -1 : a.executionId > b.executionId ? 1 : 0));
+  // 当前项在倒序列表里的位置：其后的元素即「更早的执行」。
+  const selfIndex = sorted.findIndex((r) => r.executionId === selected.executionId);
+  const earlier = selfIndex === -1
+    ? sorted.filter((r) => startOf(r) < selectedStart)
+    : sorted.slice(selfIndex + 1);
+
+  const neighbors = earlier.slice(0, RECENT_NEIGHBORS);
+  let lastSuccess: R | null = null;
+  if (!neighbors.some((r) => r.status === 'success')) {
+    // 近邻里没有成功：往后（更早）找第一条成功，作为「失败从何时开始」的锚点。
+    lastSuccess = earlier.find((r) => r.status === 'success') ?? null;
+  }
+  // 连续失败：从同任务**最近一次**执行往回数，遇到非失败即停。
+  let consecutiveFailures = 0;
+  for (const r of sorted) {
+    if (r.status !== 'failed') break;
+    consecutiveFailures += 1;
+  }
+  return { rows: lastSuccess ? [...neighbors, lastSuccess] : neighbors, consecutiveFailures, lastSuccess };
+}
+
+/** 两次执行之间的粗粒度间隔（「3 天」「2 小时」），不足 1 分钟返回空串。 */
+export function elapsedSinceText(
+  fromMs: number,
+  toMs: number,
+  units: { d: string; h: string; m: string },
+): string {
+  const ms = toMs - fromMs;
+  if (!Number.isFinite(ms) || ms < 60_000) return '';
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `${minutes}${units.m}`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}${units.h}`;
+  return `${Math.floor(hours / 24)}${units.d}`;
+}
+
 /** 保留类型再导出，页面无需分别 import 两份白名单定义。 */
 export type { HistoryDeepLinkFields };

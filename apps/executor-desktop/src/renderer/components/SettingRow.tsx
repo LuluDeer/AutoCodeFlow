@@ -1,4 +1,5 @@
 import React from 'react';
+import Icon from './Icon';
 
 /**
  * UI V5：设置工作台的一行。
@@ -9,6 +10,11 @@ import React from 'react';
  *
  * `field` 会渲染成 `data-cfgx-field`，供左侧搜索定位/滚动使用——不改变任何
  * 表单语义（控件的 value/onChange 仍由调用方持有）。
+ *
+ * LG-16：有校验错误时**用错误替换说明文字**（两者不同时显示）。此前错误与
+ * hint 是上下两行同样式的 11px 小字，扫读时分不清哪句是当前状态；现在错误
+ * 带红色警示图标独占该位置，说明文字等错误清除后再回来。纯展示分支，
+ * 不触碰任何校验规则。
  */
 export default function SettingRow({
   label,
@@ -31,8 +37,14 @@ export default function SettingRow({
       <div className="cfgx-row-label">{label}</div>
       <div className="cfgx-row-control">
         {children}
-        {error ? <span id={errorId} className="cfgx-error" role="alert">{error}</span> : null}
-        {hint ? <div className="cfgx-hint">{hint}</div> : null}
+        {error ? (
+          <span id={errorId} className="cfgx-error" role="alert">
+            <Icon name="warning" className="icon-xs cfgx-error-icon" />
+            {error}
+          </span>
+        ) : hint ? (
+          <div className="cfgx-hint">{hint}</div>
+        ) : null}
       </div>
     </div>
   );

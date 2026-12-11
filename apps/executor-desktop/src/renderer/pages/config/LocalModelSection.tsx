@@ -279,6 +279,12 @@ export default function LocalModelSection({ t, onProvidersChanged }: {
 
       <div className="cfg-main">
         <div className="cfgx-panel">
+          {/* LG-19：本分区的保存走独立通道（下方「保存模型」即生效），不参与页脚
+              的未保存判定——此前页脚仍显示其它分区的「N 项未保存」，用户会以为
+              本地模型的改动也要点页脚保存。沿用 hint 的 11px/text3，不新增视觉。 */}
+          <div className="cfgx-hint cfgx-section-note" data-testid="config-local-model-save-note">
+            <Icon name="bulb" className="icon-xs" /> {t('cfg.localModel.saveNote')}
+          </div>
           <div className="cfgx-group">
             <div className="cfgx-group-title">{t('cfg.localModel.groupList')}</div>
             {loadError && (
