@@ -19,6 +19,7 @@ import type { CommitResult } from '../api/workbench';
 import type { WorkbenchSessionView } from '../components/workbench/WorkbenchSessionPanel';
 import type { WorkbenchStreamStatus } from '../pages/workbench/stream';
 import { useWorkbenchLiveSession } from './workbench/useWorkbenchLiveSession';
+import { useDetailErrorState } from './workbench/detail-error';
 import { stripActorPrefix } from '../pages/workbench/format';
 import type {
   WorkbenchApprovalDecision,
@@ -61,6 +62,11 @@ export interface UseWorkbenchSessionResult {
   sessionId: string | null;
   session: WorkbenchSessionView | null;
   detail: WorkbenchSessionDetail | null;
+  /** 首屏详情请求失败（R10-02）；null 表示无错误。 */
+  detailError: unknown | null;
+  /** 用户点「重试」后的 loading 反馈。 */
+  detailRetrying: boolean;
+  retryDetail: () => void;
   streamStatus: WorkbenchStreamStatus;
   historyTruncated: boolean;
   error: string | null;
@@ -346,6 +352,8 @@ export function useWorkbenchSession(
 ): UseWorkbenchSessionResult {
   const { t } = useTranslation();
   const [sessionId, setSessionId] = useState<string | null>(() => readSessionId());
+  const detailUi = useDetailErrorState(sessionId);
+  const { setDetailError, setDetailRetrying, clearDetailError } = detailUi;
   const [detail, setDetailState] = useState<WorkbenchSessionDetail | null>(null);
   const [session, setSession] = useState<WorkbenchSessionView | null>(null);
   const [streamStatus, setStreamStatus] = useState<WorkbenchStreamStatus>('connecting');
@@ -484,7 +492,7 @@ export function useWorkbenchSession(
     setError(t('workbench.session.createFail.notFound'));
   }, [setDetail, t]);
 
-  useWorkbenchLiveSession({
+  const liveSession = useWorkbenchLiveSession({
     sessionId,
     detailRef,
     lastSeqRef,
@@ -493,6 +501,9 @@ export function useWorkbenchSession(
     setHistoryTruncated,
     fetchDetail,
     onUnauthorized,
+    onDetailError: setDetailError,
+    onDetailReady: clearDetailError,
+    onDetailRetrying: setDetailRetrying,
   });
 
   const errorText = useCallback((err: unknown): string => {
@@ -634,8 +645,10 @@ export function useWorkbenchSession(
     setError(null);
     setActionError(null);
     setHistoryTruncated(false);
+    setDetailError(null);
+    setDetailRetrying(false);
     lastSeqRef.current = 0;
-  }, [sessionId, setDetail]);
+  }, [sessionId, setDetail, setDetailError, setDetailRetrying]);
 
   const reset = useCallback(() => {
     clearSessionId();
@@ -644,13 +657,19 @@ export function useWorkbenchSession(
     setError(null);
     setActionError(null);
     setHistoryTruncated(false);
+    setDetailError(null);
+    setDetailRetrying(false);
     lastSeqRef.current = 0;
-  }, [setDetail]);
+  }, [setDetail, setDetailError, setDetailRetrying]);
 
   return {
     sessionId,
     session,
     detail,
+    detailError: detailUi.detailError,
+    detailRetrying: detailUi.detailRetrying,
+    // 兼容只 mock useWorkbenchLiveSession 且不返回值的既有测试替身。
+    retryDetail: liveSession?.retryDetail ?? (() => {}),
     streamStatus,
     historyTruncated,
     error,

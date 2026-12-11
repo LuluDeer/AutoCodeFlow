@@ -564,6 +564,17 @@ html[lang='en'] .cfg-nav { width: 208px; }
   .cfgx-row-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* CR10-05（第 375 轮）：1024×700 英文下连接分区最后一条 hint（Max concurrent
+   tasks 说明）bottom≈643.9，而 footerTop=633——底部被保存栏切掉约 11px（半行）。
+   footer 本身是 .cfg-body 的静态兄弟（不是覆盖层），滚动到底虽可见，但初始
+   视口就露出半行仍属视觉缺陷。短视口且 ≥960（避开 800×600 的既有紧凑档）把
+   英文设置行纵向 padding 12→8，4 行共省 32px，hint 完整落在 footer 上方。
+   只收紧英文：中文 hint 更短，1024×700 中文现状无需改动。 */
+@media (max-height: 720px) and (min-width: 960px) {
+  html[lang='en'] .cfgx-row,
+  html[lang='en'] .cfgx-row-pair .cfgx-row { padding-top: var(--space-2); padding-bottom: var(--space-2); }
+}
+
 @media (max-width: 480px) {
   .cfg-aside .health-panel-head { flex-wrap: wrap; }
 }

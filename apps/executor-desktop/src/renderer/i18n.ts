@@ -72,17 +72,15 @@ export function getRendererLanguageSetting(): string | undefined {
  *                    自动判定——12 个既有调用点因此**不需要改动**。
  */
 /**
- * 产品运行态（Electron renderer 有桥）默认简体中文；只有显式选 en 且
- * 桥/系统语言非 zh 时才英文。Node 自检无桥，保持既有判定口径。
+ * CR10-04：产品运行态（Electron renderer 有桥）直接复用 main/ui-language.ts 的唯一判定：
+ * 显式 uiLanguage（zh / en）一律压过系统语言；auto/未设置才按 getLocale() 系统语言
+ * （zh*→中文，其它→英文）；非法值默认英文。Node 自检无桥，保持既有判定口径。
  */
 const PRODUCT_RENDERER = typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 function resolveProductLocale(): RendererLocale {
   const api = (window as { electronAPI?: { getLocale?: () => string } }).electronAPI;
   const sys = typeof api?.getLocale === 'function' ? String(api.getLocale() || '') : (typeof navigator !== 'undefined' ? navigator.language : '');
-  const setting = getRendererLanguageSetting()?.trim().toLowerCase();
-  if (setting === 'zh') return 'zh';
-  if (setting === 'en' && !/^zh\b/i.test(sys)) return 'en';
-  return 'zh';
+  return resolveUiLanguage(() => sys, getRendererLanguageSetting());
 }
 
 export function resolveRendererLocale(

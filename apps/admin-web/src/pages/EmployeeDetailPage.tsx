@@ -53,6 +53,8 @@ export default function EmployeeDetailPage() {
   const nav = useNavigate();
   const { t } = useTranslation();
   const raceGuard = useRaceGuard();
+  // 版本请求独立守卫：与员工本体请求分开编号，避免「保存/重试」互相作废。
+  const versionsRaceGuard = useRaceGuard();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = normalizeEmployeeDetailTab(searchParams.get('tab'));
 
@@ -60,6 +62,9 @@ export default function EmployeeDetailPage() {
   const [versions, setVersions] = useState<EmployeeVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
+  // R10-05：版本列表独立错误/加载态——版本失败只落在概览面板内，不再冒充「整页加载失败」。
+  const [versionsError, setVersionsError] = useState<unknown>(null);
+  const [versionsLoading, setVersionsLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
 
   const [capabilities, setCapabilities] = useState<Capability[]>([]);
@@ -96,13 +101,20 @@ export default function EmployeeDetailPage() {
 
   const fetchVersions = useCallback(async () => {
     if (!id) return;
+    const seq = versionsRaceGuard.next();
+    setVersionsLoading(true);
+    setVersionsError(null);
     try {
       const rows = await employeesApi.listVersions(id);
+      if (!versionsRaceGuard.isLatest(seq)) return;
       setVersions(rows ?? []);
     } catch (err: unknown) {
-      setLoadError(err);
+      if (!versionsRaceGuard.isLatest(seq)) return;
+      setVersionsError(err);
+    } finally {
+      if (versionsRaceGuard.isLatest(seq)) setVersionsLoading(false);
     }
-  }, [id]);
+  }, [id, versionsRaceGuard]);
 
   const fetchCapabilities = useCallback(async () => {
     try {
@@ -237,12 +249,12 @@ export default function EmployeeDetailPage() {
           archived={archived}
           onInfoSave={handleInfoSave}
           versions={sortedVersions}
-          loading={loading}
-          loadError={loadError}
+          loading={versionsLoading}
+          loadError={versionsError}
           selectedVersion={selectedVersion}
           onSelectVersion={setSelectedVersionId}
           onCreateVersion={handleCreateVersion}
-          onRetry={refreshAfterMutation}
+          onRetry={() => void fetchVersions()}
           capabilities={capabilities}
           capabilitiesLoadError={capabilitiesLoadError}
           versionSaving={versionSaving}

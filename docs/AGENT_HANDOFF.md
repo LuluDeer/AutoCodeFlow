@@ -13,6 +13,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-12 第 375 轮 · 客户端键盘可达性/窄窗/语言与角标、中台详情错误态与员工详情移动端）
+
+- **范围**。桌面客户端 3 个实现切片（CR10-01+03 工作台键盘、CR10-02+05 状态页窄窗与配置短视口、CR10-04+06 语言与角标）+ 中台 2 个实现切片（R10-02+10 工作台详情错误态、R10-05/06/08/09 员工详情）；另做一轮真机验收。最高达到**浏览器/真机级**。
+- **CR10-01 离屏 rail 退出 Tab 序（高）**。新增 `railPanelState()`：`(narrow900||railCollapsed) && drawer!=='rail'` 时 `<aside>` 加 `inert`+`aria-hidden`，打开抽屉撤销；760 实测 Tab 80 次 `[INVISIBLE]` **19→0**、到 composer **14 站**（≤16）；抽屉 Tab 圈闭（`focusableIn` 排除关闭的 details 内容）+ Esc 关闭并归还 `.wb-rail-toggle`，rail 恢复 inert。
+- **CR10-03 会话列表 roving（中）**。会话行外提 `SessionRow`，只有唯一 Tab 站（选中行；否则第一条可见）；`ArrowUp/Down/Home/End` 移动并同步选中，`aria-current`；行菜单 summary 退出 Tab 序，`Shift+F10/ContextMenu` 打开菜单、Esc 归还；状态 chip 4→1 个 Tab 站（role=toolbar）。1440 到 composer **32→18 站**、会话行 Tab 站 12→**1**、审批「允许一次」≤22 站；所有焦点站可见。
+- **CR10-02 状态页窄窗（中）**。≤959 `.status-body` 改 2 列网格 + `.status-side {display:contents}`；「最近失败」压成跨两列摘要条（order:-2）+ `.log-section`（order:-1）紧随其后，其余 4 卡两列在日志后。760 `.log-section top` **1319→451.1**、800 **1340→437.1**；最近失败 375–439 / 361–425 均在首屏；1024/1440 log/side top **289.1 不变**。
+- **CR10-05 配置短视口（低）**。1024×700 英文最后一条 hint bottom **643.9→615.9**、footerTop 633、**gap 17.1**；800×600 中文字段 gap **57.3** 保持（R374 复验）。
+- **CR10-04 显式语言优先（中）**。`resolveProductLocale` 直接委托 `main/ui-language.ts` 的 `resolveUiLanguage`：显式 `uiLanguage=zh/en` 压过系统语言，auto/未设置才按系统判定。真机：`--lang=zh-CN`+`en` → `lang=en`、6 Tab 英文；`--lang=en-US`+`zh` → 中文；auto 两向正确。`i18n.ts` 非注释行 1803→**1800**（未增）。
+- **CR10-06 角标基线（低）**。基线只 `syncBadge()`，不再因首屏工作台整批清零；「已读」只由用户主动选中/角标直达触发（新增 `useSelectSessionAndMark`）。真机夹具 1 待审批+3 失败：初始 **4**、点击角标 → **3**（只清被看到的一个）、状态页往返仍 **3**。
+- **R10-02 工作台详情错误态（高）**。新增 `DetailRetryController`（首查失败立即错误块 + 0/2/4s 有界重试、最多 4 次请求）+ `useDetailErrorState`；`WorkbenchCenter` 显示「会话详情获取失败（不代表会话不存在）」+ 重试，标题改「会话详情不可用」，隐藏误导的 SSE 降级条。真机：错误块 **93–117ms** 出现、spinner 0、25s 调用 **4 次**（旧 15 次）；重试恢复 200 后详情正常。R10-10 加载中头部「— 个会话 · — 个进行中」。
+- **R10-05/06/08/09 员工详情（中/低）**。版本列表独立 `versionsError/versionsLoading`：500 时只有 **1 条**面板错误（旧 2 条），重试只重查 versions（+1 versions / +0 employee）。375 下 overview/usage/audit `.ant-layout-content` **591/449/759 → 375/375/375**（整页零横滑），版本 2 卡 / 使用 2 卡 / 审计 2 卡 + 记忆升格 1 卡；1440 列数不变（6 / 6·4·4 / 7·6）。audit 加载中骨架不显示空态；grants 空态用 `.ant-empty`。
+- **集成清障**（主 agent）：① R374 引入的 `i18n-route-units.test.ts` 非注释行 901>900 压回 900；② `workbench-approval-result` mock 补 `retryDetail` 返回；③ e2e 夹具按 CR10-04 显式钉住 `uiLanguage:'zh'`（workbench-ux、r4-cross-tab），r4 角标用例改按 CR10-06 新语义（初始 1、点击会话行清零）；④ `LocalWorkbench` 函数体 308→300（`useSelectSessionAndMark` 外提）。
+- **验收**。`npm run build` 5s exit 0（01:49 产物）；三探针 **25/25 + 43/43 + 16/16 全 PASS**；独立复核 34/34 PASS；全量 e2e **52/52**；`make check` **7/7**；admin-web 全量 **561 文件 / 4614 通过 + 1 skip，0 失败**；`test:renderer`、`test:main`、i18n **461 键**、`check:size-caps`（99 基线未动）、`check:desktop-selftests-wired` 全绿。
+- **下一优先级**：中台 **R10-03 设置页二级导航 3/3/3（中）** → R10-04 裁切 Tab 焦点 / R10-07 收件箱 375 触控与分页 / R10-11 375 Tab 折行；客户端剩余 CR10-07 历史每行 3 焦点站、CR-08 参考项；可再排一轮客户端全量交互审计。
+
+---
+
 ## 本次交接（2026-12-12 第 374 轮 · 客户端四项低项收口、中台列表 1200–1366 断点与设置表三档）
 
 - **范围**。桌面客户端 3 个实现切片（CR-01/02 CSS、CR-03 搜索零命中主区、CR-04 新建文件阶段）+ 中台 2 个实现切片（AR-01 五类列表断点、AR-02 设置表 + AR-04 小目标 + S5 滚轮回归）；另做**双端只读审计**（客户端 78 组 / 77 张、中台 124 张 + 10 JSON）。最高达到**浏览器/真机级**。

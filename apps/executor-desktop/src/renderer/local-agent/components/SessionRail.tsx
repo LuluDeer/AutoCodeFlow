@@ -62,6 +62,32 @@ function computeQueuedPositions(sessions: LocalSessionView[]): Map<string, numbe
   return positions;
 }
 
+/**
+ * CR10-03：会话列表 roving 的下一个焦点索引；非导航键返回 null。
+ * 边界不循环：ArrowUp/Down 到端点即停，Home/End 直达首尾。
+ */
+export function nextSessionIndex(current: number, count: number, key: string): number | null {
+  if (count <= 0) return null;
+  const index = Math.max(0, Math.min(current, count - 1));
+  switch (key) {
+    case 'ArrowDown': return Math.min(index + 1, count - 1);
+    case 'ArrowUp': return Math.max(index - 1, 0);
+    case 'Home': return 0;
+    case 'End': return count - 1;
+    default: return null;
+  }
+}
+
+/**
+ * CR10-03：列表唯一的 Tab 站归属——优先当前选中行；选中项被筛选隐藏或
+ * selectedId=null（新建态）时落到第一条可见会话，保证列表始终恰有 1 个 Tab 站。
+ */
+export function resolveRovingSessionId(sessions: LocalSessionView[], selectedId: string | null): string | null {
+  if (sessions.length === 0) return null;
+  if (selectedId && sessions.some((item) => item.id === selectedId)) return selectedId;
+  return sessions[0].id;
+}
+
 function statusAriaLabel(item: LocalSessionView, position: number | undefined): string {
   const label = t(`localWb.status.${item.status}`) || t('localWb.status.idle');
   return position
@@ -117,6 +143,24 @@ function StatusSymbol({ item, position }: { item: LocalSessionView; position?: n
   }
 }
 
+/** 工具栏 roving：方向键/Home/End 只在 chip 之间移动焦点，激活仍走 Enter/Space/点击。 */
+function moveFilterFocus(event: React.KeyboardEvent<HTMLButtonElement>, index: number): void {
+  const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+  if (!keys.includes(event.key)) return;
+  const buttons = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('button') ?? []);
+  if (buttons.length === 0) return;
+  event.preventDefault();
+  const last = buttons.length - 1;
+  const next = event.key === 'Home'
+    ? 0
+    : event.key === 'End'
+      ? last
+      : event.key === 'ArrowLeft'
+        ? (index + last) % buttons.length
+        : (index + 1) % buttons.length;
+  buttons[next]?.focus();
+}
+
 /** 四档状态筛选 chip：计数由当前搜索结果推导，与原内联渲染逐字一致。 */
 function StatusFilterChips({ statusFilter, counts, onChange }: {
   statusFilter: SessionStatusFilter;
@@ -125,7 +169,7 @@ function StatusFilterChips({ statusFilter, counts, onChange }: {
 }): React.JSX.Element {
   return (
     <>
-      {STATUS_FILTERS.map((item) => (
+      {STATUS_FILTERS.map((item, index) => (
         <button
           key={item.key}
           type="button"
@@ -133,6 +177,8 @@ function StatusFilterChips({ statusFilter, counts, onChange }: {
           data-testid={`wb-status-filter-${item.key}`}
           aria-label={`${lt(item.textKey)} ${counts[item.key]}`}
           aria-pressed={statusFilter === item.key}
+          tabIndex={statusFilter === item.key ? 0 : -1}
+          onKeyDown={(event) => moveFilterFocus(event, index)}
           onClick={() => onChange(item.key)}
         >
           <span>{lt(item.textKey)}</span>
@@ -187,10 +233,22 @@ function RailEmptyState({ emptyRail, query, statusFilter, onQueryChange, onClear
   );
 }
 
+/** 关闭的 details 内容（summary 本身除外）不可聚焦，也不参与 Tab 圈闭首尾。 */
+function isInClosedDetails(el: HTMLElement): boolean {
+  const closed = el.closest<HTMLDetailsElement>('details:not([open])');
+  if (!closed) return false;
+  const summary = closed.querySelector<HTMLElement>(':scope > summary');
+  return !summary || !summary.contains(el);
+}
+
 function focusableIn(root: HTMLElement): HTMLElement[] {
   const selector = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
   return Array.from(root.querySelectorAll<HTMLElement>(selector))
-    .filter((el) => !el.hasAttribute('hidden') && el.getAttribute('aria-hidden') !== 'true');
+    .filter((el) => el.tabIndex >= 0
+      && !el.hasAttribute('hidden')
+      && el.getAttribute('aria-hidden') !== 'true'
+      && el.getClientRects().length > 0
+      && !isInClosedDetails(el));
 }
 
 let focusBeforeRailDrawer: HTMLElement | null = null;
@@ -220,6 +278,10 @@ export interface SessionRailProps {
   panelId?: string;
   drawerOpen?: boolean;
   onClose?: () => void;
+  /** CR10-01：离屏关闭态（或他抽屉打开）时整栏 inert；打开本栏抽屉时必须为 false。 */
+  panelInert?: boolean;
+  /** CR10-01：离屏关闭态同时从无障碍树移除（与 inert 成对使用）。 */
+  panelAriaHidden?: boolean;
   /** 首启空态：左栏折叠为抽屉，抽屉内不再放第二个绿色主 CTA（顶栏保留唯一主 CTA）。 */
   emptyRail?: boolean;
   /**
@@ -228,6 +290,157 @@ export interface SessionRailProps {
    */
   statusFilter: SessionStatusFilter;
   onStatusFilterChange: (value: SessionStatusFilter) => void;
+}
+
+interface SessionRowProps {
+  item: LocalSessionView;
+  selected: boolean;
+  tabIndex: number;
+  queuedPosition?: number;
+  renaming: boolean;
+  renameDraft: string;
+  confirming: boolean;
+  busy: boolean;
+  onSelect: (id: string) => void;
+  onBeginRename: (item: LocalSessionView) => void;
+  onRenameDraftChange: (value: string) => void;
+  onCommitRename: () => void;
+  onCancelRename: () => void;
+  onExport: (id: string) => void;
+  onAskDelete: (id: string) => void;
+  onRemove: (id: string) => void;
+  onRestore: (id: string) => void;
+  onCancelDelete: () => void;
+  onNavigate: (event: React.KeyboardEvent<HTMLButtonElement>, id: string) => void;
+}
+
+/**
+ * CR10-03：单行会话。会话行主体是列表唯一的 roving Tab 站（由父级传 tabIndex），
+ * ⋯ 菜单 summary 退出 Tab 序（鼠标点击不变）；键盘可用 Shift+F10/ContextMenu 打开
+ * 菜单并聚焦第一项，Esc 关菜单并把焦点还给行主体。双击重命名/删除确认原样保留。
+ */
+function SessionRow({
+  item,
+  selected,
+  tabIndex,
+  queuedPosition,
+  renaming,
+  renameDraft,
+  confirming,
+  busy,
+  onSelect,
+  onBeginRename,
+  onRenameDraftChange,
+  onCommitRename,
+  onCancelRename,
+  onExport,
+  onAskDelete,
+  onRemove,
+  onRestore,
+  onCancelDelete,
+  onNavigate,
+}: SessionRowProps): React.JSX.Element {
+  const title = item.title || item.goal || t('localWb.session.untitled');
+  const pending = item.status === 'waiting_approval';
+
+  function handleMainKeyDown(event: React.KeyboardEvent<HTMLButtonElement>): void {
+    if (event.key === 'Shift+F10' || event.key === 'ContextMenu') {
+      event.preventDefault();
+      const details = event.currentTarget.closest('li')?.querySelector<HTMLDetailsElement>('details.wb-row-menu');
+      if (!details) return;
+      details.open = true;
+      details.querySelector<HTMLElement>('.wb-row-menu-list button')?.focus();
+      return;
+    }
+    onNavigate(event, item.id);
+  }
+
+  function handleMenuKeyDown(event: React.KeyboardEvent<HTMLDetailsElement>): void {
+    if (event.key !== 'Escape') return;
+    // Esc 属于行菜单：无论开合都不要冒泡给抽屉的 Esc（避免顺手关掉整个 rail）。
+    event.stopPropagation();
+    if (!event.currentTarget.open) return;
+    event.preventDefault();
+    event.currentTarget.open = false;
+    event.currentTarget.closest('li')?.querySelector<HTMLButtonElement>('.wb-session-main')?.focus();
+  }
+
+  return (
+    <li
+      className={`wb-session-row${selected ? ' is-active' : ''}${item.deletedAt ? ' is-deleted' : ''}`}
+      data-session-id={item.id}
+    >
+      {renaming ? (
+        <form
+          className="wb-rename-form"
+          onSubmit={(e) => { e.preventDefault(); onCommitRename(); }}
+        >
+          <input
+            autoFocus
+            value={renameDraft}
+            maxLength={120}
+            aria-label={t('localWb.session.rename')}
+            onChange={(e) => onRenameDraftChange(e.target.value)}
+            onBlur={onCommitRename}
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onCancelRename(); } }}
+          />
+        </form>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="wb-session-main"
+            tabIndex={tabIndex}
+            aria-current={selected ? 'true' : undefined}
+            onClick={() => onSelect(item.id)}
+            onDoubleClick={() => onBeginRename(item)}
+            onKeyDown={handleMainKeyDown}
+          >
+            <StatusSymbol item={item} position={queuedPosition} />
+            <span className="wb-session-title" title={title}>{title}</span>
+            {pending ? <span className="wb-pending-badge">{lt('localWb4.rail.pending')}</span> : null}
+            <span className="wb-session-time">{relativeTime(item.updatedAt)}</span>
+          </button>
+
+          <details className="wb-row-menu" onKeyDown={handleMenuKeyDown}>
+            <summary
+              tabIndex={-1}
+              aria-label={lt('localWb4.rail.more')}
+              title={lt('localWb4.rail.more')}
+            >⋯</summary>
+            <div className="wb-row-menu-list">
+              {item.deletedAt ? (
+                <button type="button" onClick={() => onRestore(item.id)}>{tSession('localWb3.session.restore')}</button>
+              ) : (
+                <>
+                  <button type="button" onClick={() => onBeginRename(item)}>{tSession('localWb3.session.rename')}</button>
+                  <button type="button" onClick={() => onExport(item.id)}>{tSession('localWb3.session.export')}</button>
+                  <button
+                    type="button"
+                    className="is-danger"
+                    disabled={busy}
+                    onClick={() => onAskDelete(item.id)}
+                  >{t('localWb.session.delete')}</button>
+                </>
+              )}
+            </div>
+          </details>
+
+          {confirming ? (
+            <div className="wb-row-confirm" role="group" aria-label={t('localWb.session.confirmDelete')}>
+              <span id={`wb-delete-hint-${item.id}`}>{t('localWb.session.confirmDelete')}</span>
+              <button type="button" className="btn btn-xs btn-primary" disabled={busy} aria-describedby={`wb-delete-hint-${item.id}`} onClick={() => onRemove(item.id)}>
+                {t('localWb.action.confirm')}
+              </button>
+              <button type="button" className="btn btn-xs btn-outline" autoFocus onClick={onCancelDelete}>
+                {t('localWb.action.cancel')}
+              </button>
+            </div>
+          ) : null}
+        </>
+      )}
+    </li>
+  );
 }
 
 export default function SessionRail({
@@ -255,6 +468,8 @@ export default function SessionRail({
   panelId,
   drawerOpen = false,
   onClose,
+  panelInert = false,
+  panelAriaHidden = false,
   emptyRail = false,
   statusFilter,
   onStatusFilterChange,
@@ -270,6 +485,9 @@ export default function SessionRail({
 
   // WB-07：排队序号按当前可见列表顺序生成（纯函数原样提取，读屏/视觉同一口径）。
   const queuedPositions = computeQueuedPositions(visibleSessions);
+  // CR10-03：roving 顺序 = 实际渲染顺序（进行中分组在前、最近分组在后）。
+  const rovingSessions = [...active, ...recent];
+  const rovingId = resolveRovingSessionId(rovingSessions, selectedId);
 
   /**
    * REG-02：状态筛选 / 搜索把当前选中会话过滤掉后，自动选中第一条可见会话，
@@ -283,6 +501,22 @@ export default function SessionRail({
     if (next.length === 0 || next.some((item) => item.id === selectedId)) return;
     onSelect(next[0].id);
   }, [sessions, statusFilter, selectedId, onSelect]);
+
+  /**
+   * CR10-01：aria-modal 抽屉的 Esc 兜底。正常情况下 Esc 由 aside 的
+   * handleDrawerKey 处理；若焦点因浏览器/用户点击落到栏外，document 监听仍能关闭
+   * 抽屉（handleDrawerKey 已 stopPropagation，不会双触发）。
+   */
+  useEffect(() => {
+    if (!drawerOpen || typeof document === 'undefined') return undefined;
+    const onDocumentKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      onClose?.();
+    };
+    document.addEventListener('keydown', onDocumentKeyDown);
+    return () => document.removeEventListener('keydown', onDocumentKeyDown);
+  }, [drawerOpen, onClose]);
 
   /** 状态 chip 的即时联动：先按新筛选档位判断，再交给上面的 effect 兜底 query 变化。 */
   function changeStatusFilter(value: SessionStatusFilter): void {
@@ -303,10 +537,25 @@ export default function SessionRail({
     if (id && title) onRename(id, title);
   }
 
+  /** CR10-03：方向键/Home/End 移动 roving 焦点，并同步选中（onSelect）。 */
+  function moveSessionFocus(event: React.KeyboardEvent<HTMLButtonElement>, itemId: string): void {
+    const current = rovingSessions.findIndex((item) => item.id === itemId);
+    const next = nextSessionIndex(current, rovingSessions.length, event.key);
+    if (next === null) return;
+    event.preventDefault();
+    if (next === current) return;
+    const target = rovingSessions[next];
+    onSelect(target.id);
+    document
+      .querySelector<HTMLButtonElement>(`[data-testid="wb-rail"] [data-session-id="${CSS.escape(target.id)}"] .wb-session-main`)
+      ?.focus();
+  }
+
   function handleDrawerKey(event: React.KeyboardEvent<HTMLElement>): void {
     if (!drawerOpen) return;
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       onClose?.();
       return;
     }
@@ -349,6 +598,8 @@ export default function SessionRail({
     id: panelId,
     ref: handlePanelRef,
     tabIndex: drawerOpen ? -1 : undefined,
+    inert: panelInert ? true : undefined,
+    'aria-hidden': panelAriaHidden ? 'true' : undefined,
     role: drawerOpen ? 'dialog' : undefined,
     'aria-modal': drawerOpen ? true : undefined,
     'aria-label': lt('localWb4.action.sessions'),
@@ -356,79 +607,29 @@ export default function SessionRail({
   } as const;
 
   function renderRow(item: LocalSessionView): React.JSX.Element {
-    const title = item.title || item.goal || t('localWb.session.untitled');
-    const pending = item.status === 'waiting_approval';
-    const isRenaming = renamingId === item.id;
-    const confirming = confirmDeleteId === item.id;
     return (
-      <li
+      <SessionRow
         key={item.id}
-        className={`wb-session-row${selectedId === item.id ? ' is-active' : ''}${item.deletedAt ? ' is-deleted' : ''}`}
-        data-session-id={item.id}
-      >
-        {isRenaming ? (
-          <form
-            className="wb-rename-form"
-            onSubmit={(e) => { e.preventDefault(); commitRename(); }}
-          >
-            <input
-              autoFocus
-              value={renameDraft}
-              maxLength={120}
-              aria-label={t('localWb.session.rename')}
-              onChange={(e) => setRenameDraft(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setRenamingId(null); } }}
-            />
-          </form>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="wb-session-main"
-              onClick={() => onSelect(item.id)}
-              onDoubleClick={() => beginRename(item)}
-            >
-              <StatusSymbol item={item} position={queuedPositions.get(item.id)} />
-              <span className="wb-session-title" title={title}>{title}</span>
-              {pending ? <span className="wb-pending-badge">{lt('localWb4.rail.pending')}</span> : null}
-              <span className="wb-session-time">{relativeTime(item.updatedAt)}</span>
-            </button>
-
-            <details className="wb-row-menu">
-              <summary aria-label={lt('localWb4.rail.more')} title={lt('localWb4.rail.more')}>⋯</summary>
-              <div className="wb-row-menu-list">
-                {item.deletedAt ? (
-                  <button type="button" onClick={() => onRestore(item.id)}>{tSession('localWb3.session.restore')}</button>
-                ) : (
-                  <>
-                    <button type="button" onClick={() => beginRename(item)}>{tSession('localWb3.session.rename')}</button>
-                    <button type="button" onClick={() => onExport(item.id)}>{tSession('localWb3.session.export')}</button>
-                    <button
-                      type="button"
-                      className="is-danger"
-                      disabled={busy}
-                      onClick={() => onAskDelete(item.id)}
-                    >{t('localWb.session.delete')}</button>
-                  </>
-                )}
-              </div>
-            </details>
-
-            {confirming ? (
-              <div className="wb-row-confirm" role="group" aria-label={t('localWb.session.confirmDelete')}>
-                <span id={`wb-delete-hint-${item.id}`}>{t('localWb.session.confirmDelete')}</span>
-                <button type="button" className="btn btn-xs btn-primary" disabled={busy} aria-describedby={`wb-delete-hint-${item.id}`} onClick={() => onRemove(item.id)}>
-                  {t('localWb.action.confirm')}
-                </button>
-                <button type="button" className="btn btn-xs btn-outline" autoFocus onClick={onCancelDelete}>
-                  {t('localWb.action.cancel')}
-                </button>
-              </div>
-            ) : null}
-          </>
-        )}
-      </li>
+        item={item}
+        selected={selectedId === item.id}
+        tabIndex={item.id === rovingId ? 0 : -1}
+        queuedPosition={queuedPositions.get(item.id)}
+        renaming={renamingId === item.id}
+        renameDraft={renameDraft}
+        confirming={confirmDeleteId === item.id}
+        busy={busy}
+        onSelect={onSelect}
+        onBeginRename={beginRename}
+        onRenameDraftChange={setRenameDraft}
+        onCommitRename={commitRename}
+        onCancelRename={() => setRenamingId(null)}
+        onExport={onExport}
+        onAskDelete={onAskDelete}
+        onRemove={onRemove}
+        onRestore={onRestore}
+        onCancelDelete={onCancelDelete}
+        onNavigate={moveSessionFocus}
+      />
     );
   }
 
@@ -469,7 +670,8 @@ export default function SessionRail({
         />
         <div
           className="wb-status-filter"
-          role="group"
+          role="toolbar"
+          aria-orientation="horizontal"
           aria-label={lt('localWb4.rail.filter.label')}
           data-testid="wb-status-filter"
         >

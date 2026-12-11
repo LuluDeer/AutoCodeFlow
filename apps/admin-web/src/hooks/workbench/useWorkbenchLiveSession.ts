@@ -10,7 +10,7 @@
  * `synced.lastSeq` as the last replayed seq. The next stream must send that
  * exact `lastSeq`, never `lastSeq + 1` (which would drop the next event).
  */
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { getApiBaseUrl } from '../../api/client';
 import { createSseClient, type SseClient, type SseClientStatus } from '../../api/sse-client';
 import {
@@ -23,6 +23,7 @@ import {
 } from '../../pages/workbench/stream';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
 import type { WorkbenchSessionDetail } from '../../pages/workbench/types-public';
+import { createRestPolling, DetailRetryController } from './detail-error';
 
 export interface WorkbenchLiveSessionOptions {
   sessionId: string | null;
@@ -33,6 +34,16 @@ export interface WorkbenchLiveSessionOptions {
   setHistoryTruncated?: (truncated: boolean) => void;
   fetchDetail: (id: string) => Promise<WorkbenchSessionDetail | null>;
   onUnauthorized: () => void;
+  /** 首屏详情失败：右栏据此切错误块（R10-02）。 */
+  onDetailError?: (error: unknown) => void;
+  /** 首屏详情恢复（bootstrap / 重试成功）。 */
+  onDetailReady?: () => void;
+  /** 用户手动重试的 loading 反馈。 */
+  onDetailRetrying?: (retrying: boolean) => void;
+}
+
+export interface WorkbenchLiveSessionResult {
+  retryDetail: () => void;
 }
 
 /**
@@ -77,10 +88,14 @@ export function useWorkbenchLiveSession({
   setHistoryTruncated,
   fetchDetail,
   onUnauthorized,
-}: WorkbenchLiveSessionOptions): void {
+  onDetailError,
+  onDetailReady,
+  onDetailRetrying,
+}: WorkbenchLiveSessionOptions): WorkbenchLiveSessionResult {
   // `popstate` / URL 切换只改 sessionId，不会清 detailRef/lastSeqRef；在 effect
   // 入口记录上一会话，切换时统一丢弃旧会话的游标与时间线（同 session 重跑不动）。
   const activeSessionRef = useRef<string | null>(null);
+  const retryDetailRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const previousSessionId = activeSessionRef.current;
@@ -105,8 +120,6 @@ export function useWorkbenchLiveSession({
 
     let alive = true;
     let client: SseClient | null = null;
-    let pollTimer: ReturnType<typeof setTimeout> | undefined;
-    let polling = false;
     let streamEpoch = 0;
     // R246：`synced` 边界到达前属于重放期。重放期的终态 durable event 不能
     // 关闭流，否则后端紧随其后的权威 `synced`（及其 REST 补齐）会被 epoch guard
@@ -139,44 +152,25 @@ export function useWorkbenchLiveSession({
       return merged;
     };
 
-    const stopPolling = () => {
-      polling = false;
-      if (pollTimer !== undefined) clearTimeout(pollTimer);
-      pollTimer = undefined;
-    };
+    // SSE 断线后的 REST 轮询兜底（2s 一拍、失败继续、终态停止、健康后提升回 SSE）。
+    // 实现抽到 detail-error.ts 以控制本函数体量，语义与旧 startPolling 一致。
+    const restPolling = createRestPolling({
+      intervalMs: POLL_INTERVAL_MS,
+      load: () => fetchDetail(activeId),
+      apply: (next) => applySnapshot(next, 'merge'),
+      isTerminal: (detail) => isTerminalStatus(detail.status),
+      canPromote: () => !promotedFromPolling && typeof EventSource !== 'undefined',
+      onPromote: () => {
+        promotedFromPolling = true;
+        attachStream();
+      },
+    });
 
+    const stopPolling = () => restPolling.stop();
     const startPolling = () => {
-      if (!alive || polling) return;
-      polling = true;
+      if (!alive || restPolling.isActive()) return;
       setStreamStatus('polling');
-      const poll = async () => {
-        if (!alive || !polling) return;
-        try {
-          const next = await fetchDetail(activeId);
-          if (!alive || !polling) return;
-          // 轮询快照只含已落库步骤：与本地 detail 合并，避免 SSE 断开后把
-          // 已流式显示的 assistant/reasoning 尾部截短，或把终态打回运行中。
-          const merged = applySnapshot(next, 'merge');
-          if (merged && isTerminalStatus(merged.status)) { stopPolling(); return; }
-          // A transient bootstrap failure must not downgrade the whole session.
-          // The first healthy poll restores the SSE primary; epoch guard below
-          // keeps frames queued by the pre-recovery client out of the new one.
-          if (
-            !promotedFromPolling
-            && next
-            && typeof EventSource !== 'undefined'
-          ) {
-            promotedFromPolling = true;
-            stopPolling();
-            attachStream();
-            return;
-          }
-        } catch {
-          // Keep the last snapshot; retry on the next tick.
-        }
-        if (alive && polling) pollTimer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
-      };
-      void poll();
+      restPolling.start();
     };
 
     function attachStream() {
@@ -328,10 +322,12 @@ export function useWorkbenchLiveSession({
       }
     };
 
-    const bootstrap = async () => {
-      try {
-        const snapshot = await fetchDetail(activeId);
+    // R10-02：首屏详情失败 → 立即错误态 + 有界退避重试，而不是无限 2s 轮询。
+    const detailRetry = new DetailRetryController({
+      load: () => fetchDetail(activeId),
+      onLoaded: (snapshot) => {
         if (!alive) return;
+        onDetailReady?.();
         // bootstrap 是权威首屏：返回 null 表示当前 session 没有可展示详情，必须
         // 清空旧 detail，不能把上一个会话的时间线留在页面上。
         if (!snapshot) {
@@ -339,34 +335,51 @@ export function useWorkbenchLiveSession({
           setHistoryTruncated?.(false);
           return;
         }
-        applySnapshot(snapshot);
+        const applied = applySnapshot(snapshot);
         setHistoryTruncated?.(false);
-      } catch (err: unknown) {
+        if (!applied || isTerminalStatus(applied.status)) return;
+        // jsdom/SSR has no EventSource: the REST snapshot above is the only read,
+        // so existing tests still observe exactly one getWorkbenchSession call.
+        if (typeof EventSource === 'undefined') return;
+        attachStream();
+      },
+      onError: (err: unknown) => {
         if (!alive) return;
+        onDetailError?.(err);
+        // 旧语义：详情失败进入“定时刷新”。错误块存在时 WorkbenchPage 会隐藏
+        // 容易误导排查方向的 SSE 降级横幅，chip 状态本身仍按原链路维护。
+        setStreamStatus('polling');
+      },
+      onAuthError: (err: unknown) => {
         const obj = err as { __status?: number; status?: number; response?: { status?: number } } | null;
         const code = obj?.__status ?? obj?.status ?? obj?.response?.status;
-        if (code === 403 || code === 404) {
-          onUnauthorized();
-          return;
-        }
-        startPolling();
-        return;
-      }
-      if (!alive || !detailRef.current || isTerminalStatus(detailRef.current.status)) return;
-      // jsdom/SSR has no EventSource: the REST snapshot above is the only read,
-      // so existing tests still observe exactly one getWorkbenchSession call.
-      if (typeof EventSource === 'undefined') return;
-      attachStream();
-    };
-
-    void bootstrap();
+        if (code !== 403 && code !== 404) return false;
+        if (alive) onUnauthorized();
+        return true;
+      },
+      onRetryingChange: (retrying) => {
+        if (alive) onDetailRetrying?.(retrying);
+      },
+    });
+    retryDetailRef.current = () => detailRetry.retry();
+    detailRetry.start();
 
     return () => {
       alive = false;
       streamEpoch += 1;
+      detailRetry.dispose();
+      retryDetailRef.current = null;
       stopPolling();
       client?.close();
       client = null;
     };
-  }, [sessionId, detailRef, lastSeqRef, setDetail, setStreamStatus, fetchDetail, onUnauthorized]);
+  }, [
+    sessionId, detailRef, lastSeqRef, setDetail, setStreamStatus, fetchDetail, onUnauthorized,
+    onDetailError, onDetailReady, onDetailRetrying,
+  ]);
+
+  const retryDetail = useCallback(() => {
+    retryDetailRef.current?.();
+  }, []);
+  return { retryDetail };
 }

@@ -232,5 +232,131 @@ function loadTsModule(file, deps = {}) {
   // ②-7 占位文案的键在 local-agent/texts.ts（lt 的表，不是 i18n.ts 的 CFG_TEXTS）；
   // 真 lt + zh/en 双侧解析由上面 ① 断言，这里不再重复读表。
 
+  // ②-8 CR10-01：rail 关闭态 inert/aria-hidden 判定（纯函数四象限）。
+  const rail = workbench.railPanelState;
+  assert.deepEqual(rail(true, false, 'none', false), { offscreen: true, inert: true, ariaHidden: true }, '760 关闭态：rail 离屏 → inert + aria-hidden');
+  assert.deepEqual(rail(true, false, 'inspector', false), { offscreen: true, inert: true, ariaHidden: true }, '760 Inspector 抽屉：rail 仍离屏 → inert + aria-hidden');
+  assert.deepEqual(rail(true, false, 'rail', false), { offscreen: false, inert: false, ariaHidden: false }, '760 打开 rail 抽屉：撤销 inert/aria-hidden（焦点可进入）');
+  assert.deepEqual(rail(false, true, 'none', false), { offscreen: true, inert: true, ariaHidden: true }, '桌面首启折叠：rail 同样离屏 → inert + aria-hidden');
+  assert.deepEqual(rail(false, false, 'inspector', true), { offscreen: false, inert: true, ariaHidden: false }, '桌面 Inspector 抽屉：保持原 inert 语义，不误加 aria-hidden');
+  assert.deepEqual(rail(false, false, 'none', false), { offscreen: false, inert: false, ariaHidden: false }, '桌面常驻 rail：完全可交互');
+
   console.log('CR-03 主区占位自检: 判定/分支/组件/文案 通过（真机 DOM 见 artifacts/verification/client-ui-r10/cr03-probe.cjs）');
+}
+
+// ── ③ CR10-03：会话列表 roving tabindex（纯函数 + 真执行组件树）────────────
+{
+  let slots = [];
+  let cursor = 0;
+  function createElement(type, props, ...children) {
+    const kids = children.flat(Infinity).filter((v) => v !== null && v !== undefined && v !== false && v !== true);
+    // 这里要断言子组件真实产出的 props，因此函数组件直接展开求值（无 hooks 的子组件）。
+    if (typeof type === 'function') return type({ ...(props || {}), children: kids });
+    return {
+      type: String(type),
+      props: props || {},
+      children: kids,
+    };
+  }
+  const react = {
+    __esModule: true,
+    createElement,
+    Fragment: Symbol.for('wb-ux.Fragment'),
+    useState(init) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;
+      return [slots[i], (v) => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; }];
+    },
+    useEffect() {},
+  };
+  react.default = react;
+
+  function Icon() { return null; }
+  const sessions = [
+    { id: 's1', title: '运行中', goal: '运行中', status: 'running', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', steps: [], approvals: [] },
+    { id: 's2', title: '失败中', goal: '失败中', status: 'failed', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', steps: [], approvals: [] },
+    { id: 's3', title: '已完成', goal: '已完成', status: 'succeeded', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', steps: [], approvals: [] },
+  ];
+  const rail = loadTsModule(resolve(here, 'components', 'SessionRail.tsx'), {
+    react,
+    '../../components/Icon': { __esModule: true, default: Icon },
+    '../api': {
+      filterSessionsByStatus: (list, status) => (status === 'all' ? list : list.filter((item) => item.status === status)),
+      sessionStatusCounts: () => ({ all: 3, waiting_approval: 0, failed: 1, succeeded: 1 }),
+    },
+    '../view-model': { isActiveStatus: (status) => status === 'running' || status === 'queued' },
+    './shared': { t: (key) => key },
+    '../texts': { lt: (key) => key },
+    '../texts-session': { tSession: (key) => key },
+  });
+
+  function walk(node, out = []) {
+    if (Array.isArray(node)) { for (const child of node) walk(child, out); return out; }
+    if (!node || typeof node !== 'object') return out;
+    out.push(node);
+    for (const child of node.children || []) walk(child, out);
+    return out;
+  }
+
+  const baseProps = {
+    sessions, selectedId: 's2', query: '', onQueryChange() {}, onSelect() {},
+    onNewSession() {}, onRename() {}, onExport() {}, onAskDelete() {}, onCancelDelete() {},
+    onRemove() {}, onRestore() {}, confirmDeleteId: null, showDeleted: false,
+    onToggleShowDeleted() {}, onExportAll() {}, busy: false, loading: false, listError: null,
+    statusFilter: 'all', onStatusFilterChange() {},
+  };
+  function renderRail(overrides = {}) {
+    slots = [];
+    cursor = 0;
+    return rail.default({ ...baseProps, ...overrides });
+  }
+
+  // ③-1 纯函数：方向键边界、Home/End 与 roving 归属。
+  assert.equal(rail.nextSessionIndex(0, 6, 'ArrowDown'), 1, 'ArrowDown 前移一格');
+  assert.equal(rail.nextSessionIndex(5, 6, 'ArrowDown'), 5, 'ArrowDown 末行不越界');
+  assert.equal(rail.nextSessionIndex(0, 6, 'ArrowUp'), 0, 'ArrowUp 首行不越界');
+  assert.equal(rail.nextSessionIndex(2, 6, 'Home'), 0, 'Home 到首行');
+  assert.equal(rail.nextSessionIndex(2, 6, 'End'), 5, 'End 到末行');
+  assert.equal(rail.nextSessionIndex(2, 0, 'ArrowDown'), null, '空列表无 roving 目标');
+  assert.equal(rail.nextSessionIndex(2, 6, 'Enter'), null, '非导航键不接管');
+  assert.equal(rail.resolveRovingSessionId(sessions, 's3'), 's3', '选中项在列表 → 选中行是唯一 Tab 站');
+  assert.equal(rail.resolveRovingSessionId(sessions, 'missing'), 's1', '选中项被筛掉 → 第一条可见行兜底');
+  assert.equal(rail.resolveRovingSessionId(sessions, null), 's1', 'selectedId=null（新建态）→ 第一条可见行兜底');
+  assert.equal(rail.resolveRovingSessionId([], 's2'), null, '空列表没有 Tab 站');
+
+  // ③-2 组件树：3 行只留 1 个 tabIndex=0，选中行带 aria-current，菜单 summary 退出 Tab 序。
+  const tree = renderRail();
+  const nodes = walk(tree);
+  const rowLis = nodes.filter((node) => node.type === 'li' && node.props && node.props['data-session-id']);
+  assert.equal(rowLis.length, 3, '三行会话都渲染');
+  const mainTabs = {};
+  for (const li of rowLis) {
+    const main = walk(li).find((node) => typeof node.props?.className === 'string' && node.props.className.includes('wb-session-main'));
+    assert.ok(main, `行 ${li.props['data-session-id']} 有行主体按钮`);
+    mainTabs[li.props['data-session-id']] = main.props.tabIndex;
+  }
+  assert.deepEqual(mainTabs, { s1: -1, s2: 0, s3: -1 }, '列表恰有 1 个 Tab 站（selectedId=s2）');
+  const selectedMain = walk(rowLis.find((li) => li.props['data-session-id'] === 's2'))
+    .find((node) => typeof node.props?.className === 'string' && node.props.className.includes('wb-session-main'));
+  assert.equal(selectedMain.props['aria-current'], 'true', '选中行用 aria-current 表达当前项');
+  for (const details of nodes.filter((node) => node.props?.className === 'wb-row-menu')) {
+    const summary = walk(details).find((node) => node.type === 'summary');
+    assert.equal(summary.props.tabIndex, -1, '行菜单 summary 默认退出 Tab 序（鼠标点击不变）');
+  }
+
+  // ③-3 状态筛选工具栏：4 个 chip 也只有 1 个 Tab 站（方向键在组内移动）。
+  const filterButtons = nodes.filter((node) => typeof node.props?.['data-testid'] === 'string' && node.props['data-testid'].startsWith('wb-status-filter-'));
+  assert.equal(filterButtons.filter((node) => node.props.tabIndex === 0).length, 1, '筛选 chip 恰有 1 个 Tab 站');
+  assert.equal(filterButtons.filter((node) => node.props.tabIndex === -1).length, 3, '其余 chip 用 tabIndex=-1');
+  const toolbar = nodes.find((node) => node.props?.className === 'wb-status-filter');
+  assert.equal(toolbar.props.role, 'toolbar', '筛选组是 toolbar（不是 tablist，避免嵌套）');
+
+  // ③-4 EmptyRail / 搜索零命中：不被 roving 逻辑破坏（仍然渲染各自空态）。
+  const firstRun = walk(renderRail({ sessions: [], selectedId: null, emptyRail: true }));
+  assert.ok(firstRun.some((node) => node.props?.['data-testid'] === 'wb-rail-empty-first'), '首启空态 EmptyRail 保留');
+  assert.equal(firstRun.filter((node) => typeof node.props?.className === 'string' && node.props.className.includes('wb-session-main')).length, 0, '首启空态没有会话 Tab 站');
+  const noMatch = walk(renderRail({ sessions: [], selectedId: null, query: 'zzz' }));
+  assert.ok(noMatch.some((node) => node.props?.['data-testid'] === 'wb-rail-no-match'), '搜索零命中 RailEmptyState 保留');
+
+  console.log('CR10-01/03 会话列表 roving 自检: 纯函数/唯一 Tab 站/aria-current/菜单退出 Tab 序/空态 通过');
 }

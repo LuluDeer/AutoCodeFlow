@@ -1143,7 +1143,7 @@ export default function StatusWindow({ active }: { active: boolean }) {
                 点击进历史页（数据与活动条同源，无新 IPC）。records 未知时
                 整卡不渲染，不谎报「没有失败」。 */}
             {allRecords !== null && (
-              <section className="overview-card" aria-label={t('status.failuresHeading')}>
+              <section className="overview-card status-card-failures" aria-label={t('status.failuresHeading')}>
                 <div className="overview-heading">{t('status.failuresHeading')}</div>
                 {recentFailures.length === 0 ? (
                   <div className="log-files-empty">{t('status.noFailures')}</div>

@@ -13,6 +13,7 @@ import { useRaceGuard } from '../../utils/raceGuard';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
+import PageSkeleton from '../../components/PageSkeleton';
 import '../../i18n';
 
 const { Text } = Typography;
@@ -235,6 +236,9 @@ export default function EmployeeAuditPanel({ employeeId }: EmployeeAuditPanelPro
       {loadError === null &&
         (isMobile ? (
           renderMobileCards()
+        ) : loading && rows.length === 0 ? (
+          // R10-08：桌面首屏加载与空态互斥——骨架期间不得露出「暂无求值审计记录」。
+          <PageSkeleton variant="table" rows={4} />
         ) : (
           <Table<AuditActionListItem>
             rowKey="id"

@@ -23,6 +23,21 @@ const requireShim = (spec) => {
 new Function('exports', 'module', 'require', js)(mod.exports, mod, requireShim);
 const vm = mod.exports;
 
+/** 通用：把 TS 源转 CJS 后在内存里求值（依赖必须显式注入，缺一个就红）。 */
+function loadTsModule(file, deps = {}) {
+  const sourceText = readFileSync(file, 'utf8');
+  const output = ts.transpileModule(sourceText, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    fileName: file,
+  }).outputText;
+  const loaded = { exports: {} };
+  new Function('exports', 'module', 'require', output)(loaded.exports, loaded, (spec) => {
+    if (Object.prototype.hasOwnProperty.call(deps, spec)) return deps[spec];
+    throw new Error(`local-agent selftest 出现未注入依赖 ${spec}`);
+  });
+  return loaded.exports;
+}
+
 const session = (id, updatedAt, status = 'idle') => ({
   id,
   title: id,
@@ -468,7 +483,114 @@ assert.equal(
 );
 assert.deepEqual(vm.changedPathsOf([newFileStep]), ['new.md'], '新建文件仍进「本会话改动」清单');
 
-console.log(`L-UI local-agent 纯函数自检: 36 组断言通过`);
+// ㊲ CR10-04：产品态 resolveProductLocale —— 显式 uiLanguage 必须优先于 --lang/系统语言。
+//    节点自检没有 electronAPI，故先注入 window.electronAPI.getLocale 再求值 i18n.ts，
+//    让模块走真实产品分支（PRODUCT_RENDERER=true），而不是 resolveUiLanguage 的测试分支。
+{
+  const uiLanguage = loadTsModule(resolve(root, '..', '..', 'main', 'ui-language.ts'));
+  const workbenchTexts = loadTsModule(resolve(root, '..', 'workbench-texts.ts'));
+  let systemLocale = 'zh-CN';
+  const previousWindow = globalThis.window;
+  globalThis.window = { electronAPI: { getLocale: () => systemLocale } };
+  try {
+    const i18n = loadTsModule(resolve(root, '..', 'i18n.ts'), {
+      '../main/ui-language': uiLanguage,
+      './workbench-texts': workbenchTexts,
+    });
+    const locale = (setting, sys) => {
+      systemLocale = sys;
+      i18n.setRendererLanguageSetting(setting);
+      return i18n.resolveRendererLocale(() => 'fr-FR');
+    };
+    assert.equal(locale('en', 'zh-CN'), 'en', 'CR10-04：显式 en 必须赢过 zh 系统语言');
+    assert.equal(locale('zh', 'en-US'), 'zh', 'CR10-04：显式 zh 必须赢过 en 系统语言');
+    assert.equal(locale('auto', 'zh-CN'), 'zh', 'CR10-04：auto + zh 系统 → 中文');
+    assert.equal(locale('auto', 'en-US'), 'en', 'CR10-04：auto + en 系统 → 英文');
+    assert.equal(locale(undefined, 'zh-CN'), 'zh', 'CR10-04：未设置 + zh 系统 → 中文（跟随系统）');
+    assert.equal(locale(undefined, 'en-US'), 'en', 'CR10-04：未设置 + en 系统 → 英文（跟随系统）');
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+}
+
+// ㊳ CR10-06：首屏落在工作台时，基线只同步角标，不得把历史待处理会话整批标已读。
+//    用最小 React hook 运行时真执行 useWorkbenchAttention：listSessions 返回
+//    1 待审批 + 3 失败，断言 badge=4；markSeen 只清一个；切走再回仍保留剩余角标。
+{
+  const previousWindow = globalThis.window;
+  const sessions = [
+    { id: 'need-approval', status: 'waiting_approval' },
+    { id: 'fail-1', status: 'failed' },
+    { id: 'fail-2', status: 'failed' },
+    { id: 'fail-3', status: 'failed' },
+    { id: 'done', status: 'succeeded' },
+  ];
+  globalThis.window = {
+    electronAPI: {
+      listSessions: async () => ({ ok: true, data: sessions }),
+      onLocalAgentEvent: () => () => {},
+    },
+  };
+  try {
+    const slots = [];
+    let cursor = 0;
+    let pendingEffects = [];
+    const react = {
+      useState: (initial) => {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+        return [slots[index], (next) => {
+          slots[index] = typeof next === 'function' ? next(slots[index]) : next;
+        }];
+      },
+      useRef: (initial) => {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = { current: initial };
+        return slots[index];
+      },
+      useCallback: (fn) => {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = fn;
+        return slots[index];
+      },
+      useEffect: (fn) => { pendingEffects.push(fn); },
+    };
+    const hookModule = loadTsModule(resolve(root, 'useWorkbenchAttention.ts'), { react });
+    let currentTab = 'workbench';
+    const hook = () => hookModule.useWorkbenchAttention(currentTab);
+    let mounted = false;
+    const render = () => {
+      cursor = 0;
+      pendingEffects = [];
+      const result = hook();
+      if (!mounted) {
+        mounted = true;
+        for (const effect of pendingEffects) effect();
+      }
+      return result;
+    };
+    let state = render();
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 20));
+    state = render();
+    assert.deepEqual(state.badge, { count: 4, failed: true }, 'CR10-06：首屏工作台基线必须保留 1 待审批 + 3 失败');
+    assert.equal(state.firstNeedSessionId, 'need-approval', 'CR10-06：角标直达目标为首个待处理会话');
+    assert.equal(typeof state.clearOnWorkbench, 'undefined', 'CR10-06：整批清角标的 clearOnWorkbench 必须删除');
+    state.markSeen('need-approval');
+    state = render();
+    assert.deepEqual(state.badge, { count: 3, failed: true }, 'CR10-06：markSeen 只清被看到的那一个');
+    currentTab = 'status';
+    state = render();
+    currentTab = 'workbench';
+    state = render();
+    assert.deepEqual(state.badge, { count: 3, failed: true }, 'CR10-06：切到状态页再回工作台不得误清剩余角标');
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+}
+
+console.log(`L-UI local-agent 纯函数自检: 38 组断言通过（含 CR10-04 产品 locale / CR10-06 角标基线）`);
 
 // 工作台 UX 行为自检（首屏 loading / 抽屉语义 / 审批跳转 / 回退 scope 弹层）：
 // 独立文件，真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。

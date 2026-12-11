@@ -134,6 +134,20 @@ body:has(.cx-emp-detail-page) .header-breadcrumb {
 }
 
 @media (max-width: 819px) {
+  /* R10-06：员工详情窄屏兜底——仍以表格呈现的内嵌表，只允许在自己的滚动容器里横滚，
+     不允许把宽度逃逸到 .ant-layout-content（769–819px 尚未进入卡片断点时同样生效）。 */
+  .cx-emp-detail-page .ant-table-wrapper {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .cx-emp-detail-page .ant-table-content {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: var(--cx-border) transparent;
+  }
+
   .cx-emp-detail-page .emp-detail-audit-counts {
     grid-template-columns: 1fr;
   }

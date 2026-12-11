@@ -5,6 +5,8 @@
  * 新事件重新点亮——均保留；REG-01 起「已读」的触发点从「切回工作台」改为
  * 「待处理会话真正被选中/带到视野」（角标点击直达，见 App.selectTab 与
  * LocalWorkbench 的 WORKBENCH_FOCUS_SESSION_EVENT 监听）。
+ * CR10-06：首屏基线不再因「落点=工作台」把历史待处理项整批标已读——基线只同步
+ * 角标；「已读」只由 markSeen（真正选中会话/角标直达）触发。
  * 不引入第二条需要持久化的真相：「已读」只在渲染层内存里记。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -27,11 +29,9 @@ export interface WorkbenchAttention {
   firstNeedSessionId: string | null;
   /** 标记单个会话已读：会话真正被选中/带到视野后调用（角标递减/清零）。 */
   markSeen: (id: string) => void;
-  /** 标记全部待处理项已读（仅保留给「工作台首屏已在看」的基线场景）。 */
-  clearOnWorkbench: () => void;
 }
 
-export function useWorkbenchAttention(tab: string): WorkbenchAttention {
+export function useWorkbenchAttention(_tab: string): WorkbenchAttention {
   // 「需要处理的会话」由会话状态 + 实时事件共同投影到 attentionRef；
   // 「已读」只在渲染层内存里记（会话被选中后），不落盘、不写配置——
   // 不引入第二条需要持久化的真相。
@@ -39,7 +39,6 @@ export function useWorkbenchAttention(tab: string): WorkbenchAttention {
   const [firstNeedSessionId, setFirstNeedSessionId] = useState<string | null>(null);
   const attentionRef = useRef<Map<string, { need: boolean; failed: boolean }>>(new Map());
   const seenRef = useRef<Set<string>>(new Set());
-  const tabRef = useRef(tab);
 
   const syncBadge = useCallback(() => {
     let count = 0;
@@ -62,21 +61,6 @@ export function useWorkbenchAttention(tab: string): WorkbenchAttention {
     syncBadge();
   }, [syncBadge]);
 
-  /** 兼容旧语义：把当前全部待处理会话标记为已读（首屏工作台基线用）。 */
-  const clearOnWorkbench = useCallback(() => {
-    for (const [id, value] of attentionRef.current) {
-      if (value.need) seenRef.current.add(id);
-    }
-    syncBadge();
-  }, [syncBadge]);
-
-  // 所有切 tab 路径都收敛到 tab state（按钮 / Ctrl+1..6 / 托盘 / tab-switch / 状态页入口）。
-  // REG-01：这里不再「切到工作台即已读」——否则角标会在目标会话真正选中前被清掉；
-  // 已读改由 App.selectTab → WORKBENCH_FOCUS_SESSION_EVENT → LocalWorkbench 选中后 markSeen。
-  useEffect(() => {
-    tabRef.current = tab;
-  }, [tab]);
-
   useEffect(() => {
     const api = window.electronAPI;
     const project = (status: unknown): { need: boolean; failed: boolean } => {
@@ -86,8 +70,8 @@ export function useWorkbenchAttention(tab: string): WorkbenchAttention {
     let disposed = false;
 
     // ① 首屏基线：从会话列表读当前待处理项（重启后仍看得到历史待审批 / 失败）。
-    //    若首屏就停在已挂载的工作台，视为用户已在看工作台（保留原有「不误报」口径）；
-    //    之后新到的 approval/error 事件仍会重新点亮。
+    //    CR10-06：基线只同步角标，不再因「首屏落在工作台」把全部历史项标已读——
+    //    那会让用户从未真正打开过的待审批/失败在首屏就从角标上消失。
     if (typeof api?.listSessions === 'function') {
       void api.listSessions()
         .then((res) => {
@@ -96,8 +80,7 @@ export function useWorkbenchAttention(tab: string): WorkbenchAttention {
             if (typeof s?.id !== 'string' || s.deletedAt) continue;
             attentionRef.current.set(s.id, project(s.status));
           }
-          if (tabRef.current === 'workbench') clearOnWorkbench();
-          else syncBadge();
+          syncBadge();
         })
         .catch(() => { /* 基线读取失败不阻断实时事件 */ });
     }
@@ -120,7 +103,7 @@ export function useWorkbenchAttention(tab: string): WorkbenchAttention {
         })
       : null;
     return () => { disposed = true; if (typeof off === 'function') off(); };
-  }, [syncBadge, clearOnWorkbench]);
+  }, [syncBadge]);
 
-  return { badge, firstNeedSessionId, markSeen, clearOnWorkbench };
+  return { badge, firstNeedSessionId, markSeen };
 }

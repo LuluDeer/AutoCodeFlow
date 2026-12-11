@@ -73,7 +73,9 @@ function cancelConfirmationText(t: import('i18next').TFunction) {
 function workbenchSessionCounts(
   { sessions, sessionsState, sessionsTotal }: ReturnType<typeof useWorkbenchSession>, unknownCount: string,
 ) {
-  const sessionsUnknown = sessionsState === 'error';
+  // R10-10：加载中（含首帧 idle）同样不能宣称「0 个会话」，用未知占位；
+  // 只有列表真正 ready 后才显示真实计数（错误态原本就是「—」）。
+  const sessionsUnknown = sessionsState !== 'ready';
   const sessionCount = sessionsUnknown ? unknownCount : sessionsTotal || sessions.length;
   const activeCount = sessionsUnknown ? unknownCount : sessions.filter(
     ({ status }) => status === 'running' || status === 'waiting_input' || status === 'waiting_approval',
@@ -295,6 +297,9 @@ export default function WorkbenchPage() {
   const center = (
     <WorkbenchCenter
       detail={detail}
+      detailError={desk.active ? null : sessionCtl.detailError}
+      detailRetrying={sessionCtl.detailRetrying}
+      onRetryDetail={sessionCtl.retryDetail}
       sessionId={sessionId}
       live={isLive}
       running={running}
@@ -346,9 +351,9 @@ export default function WorkbenchPage() {
           errorTitle={errorTitle}
           errorDescription={errorDescription}
           onRetry={aggregatedRetry}
-          fallback={!desk.active && !terminal && streamStatus === 'polling'}
+          fallback={!desk.active && !terminal && !(sessionCtl.detailError && !detail) && streamStatus === 'polling'}
           working={running}
-          streamStatus={sessionId && !terminal ? streamStatus : null}
+          streamStatus={sessionId && !terminal && !(sessionCtl.detailError && !detail) ? streamStatus : null}
           sessionCount={sessionCount}
           activeCount={activeCount}
           contextTitle={detail?.title?.trim() || null}

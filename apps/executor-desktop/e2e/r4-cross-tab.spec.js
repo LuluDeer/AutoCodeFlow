@@ -66,7 +66,9 @@ function writeFixtureStub(sessions = [SESSION]) {
     '    return orig(channel, async () => ({ ok: true, data: SESSIONS }));',
     '  if (channel === "localAgent:getSession") return orig(channel, async (_e, id) => ({ ok: true, data: SESSIONS.find((s) => s.id === id) || null }));',
     '  if (channel === "localAgent:getProviders") return orig(channel, async () => ({ ok: true, data: [PROVIDER] }));',
-    '  if (channel === "config:get") return orig(channel, async () => ({ ok: true, data: { agentPermissionProfile: "standard", agentCodeExecution: "sandbox" } }));',
+    // R375：CR10-04 后 locale 按「显式 uiLanguage > 系统语言」判定，夹具显式钉住中文，
+    // 否则 headless Electron 的 navigator.language 是 en-US，中文 aria-label 断言会假红。
+    '  if (channel === "config:get") return orig(channel, async () => ({ agentPermissionProfile: "standard", agentCodeExecution: "sandbox", uiLanguage: "zh" }));',
     '  if (channel === "localAgent:readRecentWorkspaces") return orig(channel, async () => ({ ok: true, data: ["ws"] }));',
     '  if (channel === "localAgent:listWorkspaceFiles") return orig(channel, async () => ({ ok: true, data: ["README.md"] }));',
     '  if (channel === "localAgent:readWorkspaceFile") return orig(channel, async (_e, input) => ({ ok: true, data: { path: input.path, content: "stub", size: 4 } }));',
@@ -122,8 +124,11 @@ test.describe('GAP-01 本地会话跨 Tab 信号', () => {
       await expect(
         win.locator('#workbench-panel [data-testid="timeline-approvals"] .wb-approval-card.is-pending').first(),
       ).toBeVisible({ timeout: 20000 });
-      // 此刻在工作台，基线会话已被视为「已读」，角标应为 0（不误报）。
-      await expect(win.getByTestId('workbench-tab-badge')).toHaveCount(0);
+      // CR10-06（R375）：首屏只显示，不等于用户已读——基线不再整批清零，
+      // 角标应保留 1（用户主动打开会话/点角标后才清）。
+      const initialBadge = win.getByTestId('workbench-tab-badge');
+      await expect(initialBadge).toBeVisible();
+      await expect(initialBadge).toContainText('1');
 
       // 用户切到「状态」tab（GAP-01 的静默路径）。
       await win.locator('#status-tab').click();
@@ -147,10 +152,11 @@ test.describe('GAP-01 本地会话跨 Tab 信号', () => {
 
       await win.screenshot({ path: path.join(RESULT_DIR, 'r4-crosstab-badge.png') });
 
-      // 点击角标所在 tab：切回工作台且角标清零；主区必须在待审批会话上。
+      // 切回工作台后用户主动打开该会话（点击会话行）→ 标记已读、角标清零。
       await win.locator('#workbench-tab').click();
       await expect(win.locator('#workbench-panel')).toBeVisible();
       await expect(win.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', SESSION.id);
+      await win.locator(`.wb-session-row[data-session-id="${SESSION.id}"] .wb-session-main`).click();
       await expect(
         win.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending'),
       ).toBeVisible({ timeout: 10000 });

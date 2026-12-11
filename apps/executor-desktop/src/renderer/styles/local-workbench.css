@@ -140,6 +140,7 @@
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 .wb-status-filter-btn:hover { background: var(--surface-2); }
+.wb-status-filter-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .wb-status-filter-btn[aria-pressed='true'] {
   border-color: var(--accent-border); background: var(--accent-muted); color: var(--color-primary);
 }
@@ -174,6 +175,11 @@
   display: flex; align-items: center; gap: var(--space-2);
   width: 100%; min-height: 34px; padding: 4px var(--space-2);
   border: 0; background: none; color: var(--text); text-align: left; cursor: pointer;
+}
+/* CR10-03：roving Tab 站必须有清晰可见的焦点环（行主体本身无边框）。 */
+.wb-session-main:focus-visible {
+  outline: 2px solid var(--border-focus); outline-offset: -2px;
+  border-radius: var(--radius-sm);
 }
 .wb-status-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--text4); }
 .wb-status-dot.is-ok { background: var(--green); }

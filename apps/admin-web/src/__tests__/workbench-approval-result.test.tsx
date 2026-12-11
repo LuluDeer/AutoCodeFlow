@@ -50,6 +50,8 @@ const detailFixture: WorkbenchSessionDetail = {
 // 给 hook 一个真实 detail：mock 掉 SSE 协作体，只在挂载时写一次快照。
 vi.mocked(useWorkbenchLiveSession).mockImplementation(({ setDetail }) => {
   useEffect(() => { setDetail(detailFixture); }, [setDetail]);
+  // R10-02：hook 返回值新增 retryDetail（详情错误态重试入口）。
+  return { retryDetail: () => undefined };
 });
 
 function mount() {

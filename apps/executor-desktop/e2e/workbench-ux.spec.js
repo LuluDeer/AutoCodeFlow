@@ -36,9 +36,12 @@ function writeFixtureStub(mode, overrides = {}, failOnce = {}, extraSessions = [
   const list = mode === 'session' ? [session, ...extraSessions] : [];
   const delay = mode === 'loading' ? 8000 : 0;
   const firstRun = mode === 'firstrun';
+  // CR10-04（R375）：产品 locale 现在按「显式设置 > 系统语言」判定。e2e 的
+  // `--lang=zh-CN` 在 Playwright/headless Electron 下不一定反映到 navigator.language，
+  // 夹具必须像真实用户配置一样显式钉住中文，否则中文文案断言会随宿主语言漂移。
   const initialConfig = mode === 'minimal'
-    ? { agentPermissionProfile: 'minimal', agentCodeExecution: '' }
-    : { agentPermissionProfile: 'standard', agentCodeExecution: 'sandbox' };
+    ? { agentPermissionProfile: 'minimal', agentCodeExecution: '', uiLanguage: 'zh' }
+    : { agentPermissionProfile: 'standard', agentCodeExecution: 'sandbox', uiLanguage: 'zh' };
   // FV-04/FV-07：首启深链的自动探测固定返回 1 个 chat + 3 个 embedding，避免依赖本机 LM Studio。
   const probeCandidates = [
     { id: 'stub-chat', baseUrl: 'http://stub.local/v1', model: 'stub-model', source: 'lm-studio' },

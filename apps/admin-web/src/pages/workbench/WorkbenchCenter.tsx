@@ -17,12 +17,17 @@ import {
 import { useTranslation } from 'react-i18next';
 import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
 import WorkbenchTimeline, { type WorkbenchApprovalAction } from '../../components/workbench/WorkbenchTimeline';
+import StateError from '../../components/StateError';
 import type { WorkbenchSessionDetail } from './types-public';
 import type { EmployeeDeskItem } from '../../api/employee-desk';
 import EmployeeLocalFileAccess from './EmployeeLocalFileAccess';
 
 export interface WorkbenchCenterProps {
   detail: WorkbenchSessionDetail | null;
+  /** 首屏详情请求失败（R10-02）：与列表失败态同范式，给出重试出口。 */
+  detailError?: unknown | null;
+  detailRetrying?: boolean;
+  onRetryDetail?: () => void;
   /**
    * 已有会话（含刚提交、详情还在路上）的判据：只看 detail 会让「首发提交 →
    * 详情到达」之间闪回空态 hero，时间线容器与 composer 形态也跟着抖一帧。
@@ -78,7 +83,8 @@ function EmployeeLinkNotice({
 }
 
 export default function WorkbenchCenter({
-  detail, sessionId, live, running, sending, actingKey,
+  detail, detailError = null, detailRetrying = false, onRetryDetail,
+  sessionId, live, running, sending, actingKey,
   sessionAutoGrant = false, onDisableAutoGrant, hideError = false,
   starterPrompt, starterCadence, seedToken,
   onSend, onDraftChange, onCancel, cancelConfirmation, onDecide, onRetry, onOpenInspector,
@@ -226,7 +232,12 @@ export default function WorkbenchCenter({
   }
 
   const sessionKey = detail?.sessionId ?? sessionId ?? '';
-  const title = detail?.title?.trim() || `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`;
+  // 请求失败不能伪装成「还没开始」：有错误且没有详情时用明确的不可用标题。
+  const detailUnavailable = !detail && detailError != null;
+  const title = detail?.title?.trim()
+    || (detailUnavailable
+      ? t('workbench.session.detailUnavailable')
+      : `${t('workbench.session.status.pending')} · ${sessionKey.slice(0, 8)}`);
   const pending = detail ? detail.approvalItems.filter((item) => item.status === 'pending').length : 0;
 
   return (
@@ -289,6 +300,30 @@ export default function WorkbenchCenter({
             onDecide={onDecide}
             onRetry={onRetry}
           />
+        ) : detailError != null ? (
+          <div
+            className="cxwb-center-error"
+            data-testid="workbench-detail-error"
+            aria-busy={detailRetrying || undefined}
+            style={{ paddingTop: 8 }}
+          >
+            <StateError
+              error={detailError}
+              title={t('workbench.session.detailLoadFail')}
+              onRetry={onRetryDetail}
+            />
+            {detailRetrying ? (
+              <div
+                className="cxwb-center-loading cxwb-center-retrying"
+                role="status"
+                aria-live="polite"
+                data-testid="workbench-detail-retrying"
+              >
+                <Spin size="small" />
+                <span>{t('workbench.session.detailRetrying')}</span>
+              </div>
+            ) : null}
+          </div>
         ) : (
           <div className="cxwb-center-loading" role="status" aria-live="polite">
             <Spin size="small" />

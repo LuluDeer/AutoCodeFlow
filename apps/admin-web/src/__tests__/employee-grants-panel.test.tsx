@@ -238,9 +238,12 @@ describe('授权列表渲染', () => {
     expect(screen.getByText('不限')).toBeTruthy();
   });
 
-  it('空列表展示空态文案', async () => {
+  it('空列表展示统一 Empty 空态（.ant-empty）', async () => {
     renderPanel();
     expect(await screen.findByText('暂无授权')).toBeTruthy();
+    const empty = document.querySelector('.ant-empty');
+    expect(empty).toBeTruthy();
+    expect(empty?.textContent).toContain('暂无授权');
   });
 
   it('移动端（useIsMobile=true）渲染卡片列表而非表格', async () => {

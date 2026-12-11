@@ -84,6 +84,31 @@ export function FilteredOutMain({ query, onClear }: {
   );
 }
 
+export interface RailPanelState {
+  /** rail 被 CSS 平移到视口外（关闭态抽屉）。 */
+  offscreen: boolean;
+  /** 整栏 inert：离屏，或 Inspector 抽屉打开（原有语义）。 */
+  inert: boolean;
+  /** 离屏时同步 aria-hidden；打开 rail 抽屉时必须为 false。 */
+  ariaHidden: boolean;
+}
+
+/**
+ * CR10-01：rail 关闭态的可达性判定（纯函数，供自检直接驱动）。
+ * 窄屏（narrow900）或首启折叠（railCollapsed）时 rail 是屏外抽屉；只要不是
+ * 「本栏抽屉打开」，就必须 inert + aria-hidden，否则 Tab 会连续落进 x≈-361 的
+ * 屏外控件。打开本栏抽屉时两者都撤销，handlePanelRef 才能把焦点送进 aside。
+ */
+export function railPanelState(
+  narrow900: boolean,
+  railCollapsed: boolean,
+  drawer: Drawer,
+  inspectorOpen: boolean,
+): RailPanelState {
+  const offscreen = (narrow900 || railCollapsed) && drawer !== 'rail';
+  return { offscreen, inert: offscreen || inspectorOpen, ariaHidden: offscreen };
+}
+
 function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => (
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -136,6 +161,20 @@ function useFocusSessionRequest(
   }, [selectedId, onSeen]);
 }
 
+/**
+ * CR10-06：只有**用户主动选中**的会话才算已读（点击行 / 方向键 / 角标直达）；
+ * 首屏自动选中的会话不自动标记，否则历史待审批/失败会在用户没操作前消失。
+ */
+function useSelectSessionAndMark(
+  selectSession: (id: string) => void,
+  onSeen?: (sessionId: string) => void,
+): (id: string) => void {
+  return useCallback((id: string): void => {
+    selectSession(id);
+    onSeen?.(id);
+  }, [selectSession, onSeen]);
+}
+
 export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   active: boolean;
   /** REG-01：目标会话真正成为 selectedId 后回调，App 据此 markSeen 清零角标。 */
@@ -152,6 +191,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   const connectionPopoverRef = useRef<HTMLDivElement>(null);
   useFocusSessionRequest(c.selectedId, c.selectSession, onFocusSessionSeen);
 
+  const selectSessionAndMark = useSelectSessionAndMark(c.selectSession, onFocusSessionSeen);
   /**
    * CR-03：状态筛选由本层持有，主区与左栏用同一份「可见会话」判定；
    * query 仍由 controller 持有（c.visibleSessions 已按 query 过滤）。
@@ -173,9 +213,11 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
     setStatusFilter('all');
   }, [c.setQuery]);
 
+
   const railDrawer = (narrow900 || railCollapsed) && c.drawer === 'rail';
   const inspectorDrawer = c.drawer === 'inspector';
   const drawerOpen = railDrawer || inspectorDrawer;
+  const railPanel = railPanelState(narrow900, railCollapsed, c.drawer, inspectorDrawer);
 
   const closeDrawer = useCallback((): void => {
     c.setDrawer('none');
@@ -226,13 +268,10 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   useEffect(() => {
     const node = centerRef.current;
     if (node) node.inert = drawerOpen;
-    const rail = document.getElementById(RAIL_ID);
-    if (rail) rail.inert = inspectorDrawer;
     return () => {
       if (node) node.inert = false;
-      if (rail) rail.inert = false;
     };
-  }, [drawerOpen, inspectorDrawer]);
+  }, [drawerOpen]);
 
   const onDecide = (key: string, decision: Decision, extras?: DecisionExtras): void => {
     void c.decide(key, decision, extras);
@@ -320,7 +359,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
           selectedId={c.selectedId}
           query={c.query}
           onQueryChange={c.setQuery}
-          onSelect={c.selectSession}
+          onSelect={selectSessionAndMark}
           onNewSession={startNewSession}
           onRename={(id, title) => void c.rename(id, title)}
           onExport={(id) => void c.exportOne(id)}
@@ -339,6 +378,8 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
           onRetry={() => void c.bootstrap()}
           panelId={RAIL_ID}
           drawerOpen={railDrawer}
+          panelInert={railPanel.inert}
+          panelAriaHidden={railPanel.ariaHidden}
           emptyRail={railCollapsed}
           onClose={closeDrawer}
           statusFilter={statusFilter}

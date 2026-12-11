@@ -2215,6 +2215,41 @@ html[lang='en'] .confirm-key { width: 148px; }
   .status-side .overview-card + .overview-card { border-top: none; }
   /* 窄窗右栏是自然流双卡网格（无内部滚动），底缘滚动提示无意义 */
   .status-side-more { display: none; }
+
+  /* CR10-02（第 375 轮）：窄窗不再把右栏 5 张卡堆在日志前（760/800 实测
+     日志区被推到 y≈1319/1340，首屏看不到日志入口；900–959 的 2 列前置同样
+     把日志推离首屏）。改为 2 列网格：「最近失败」摘要条跨两列排在日志之前
+     （首屏可见），日志区紧随其后，其余 4 卡继续两列排在日志之后。窄窗侧栏
+     本身不再出盒子背景，display:contents 让卡片直接参与 .status-body 的
+     网格排布（order 控制前后），960+ 的双栏结构不进入本媒体查询。 */
+  .status-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .status-side { display: contents; }
+  .status-side .status-card-failures {
+    grid-column: 1 / -1;
+    order: -2;
+    /* 压缩为一条横向摘要：三点失败一行放得下，比整卡纵向 148px 省出 ~70px，
+       让日志区在 800×600 首屏露出工作区而不只是标题。 */
+    padding: var(--space-2) var(--space-3);
+  }
+  .status-side .status-card-failures .overview-heading { margin-bottom: var(--space-1); }
+  .status-side .status-card-failures .rail-failures {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+  }
+  .status-side .status-card-failures .rail-failure-item {
+    flex: 1 1 180px;
+    min-width: 0;
+    padding: var(--space-1) var(--space-2);
+  }
+  .log-section { grid-column: 1 / -1; order: -1; }
+  /* display:contents 后卡片是网格项，必须各自保留完整描边（本块前面的相邻
+     分隔线规则会吃掉第 2–5 张卡的上边框）。 */
+  .status-side .overview-card + .overview-card { border-top: 1px solid var(--border); }
 }
 
 @media (max-width: 820px) {
@@ -2234,7 +2269,6 @@ html[lang='en'] .confirm-key { width: 148px; }
   .hero-glyph { width: 44px; height: 44px; }
   .hero-controls { width: 100%; }
   .hero-controls .btn { flex: 1; min-width: 0; }
-  .status-side { grid-template-columns: 1fr; }
 
   .history-page { --page-pad-x: 16px; padding: 14px var(--page-pad-x); gap: 10px; }
   .history-group-header { gap: 8px; flex-wrap: wrap; }
