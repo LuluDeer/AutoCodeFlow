@@ -46,7 +46,7 @@ type LocalAgentProviderConfigLike = {
 };
 
 /**
- * R5：本地会话待审批事件（ipc 事件桥 → notifier 的注入面）。
+ * R5/R6：本地会话待审批 / 失败事件（ipc 事件桥 → notifier 的注入面）。
  * 回调注入而非直接 import index.ts：index.ts 已经 import 本模块注册 IPC，
  * 反向依赖会形成循环；notifier 单例只由 index.ts 注入一次。
  */
@@ -55,6 +55,8 @@ export type LocalSessionAttentionEvent = {
   status: 'waiting_approval' | 'failed';
   title: string;
   goal: string;
+  /** failed 事件的原始失败原因；通知层负责清洗、截断与路径/凭据过滤。 */
+  error?: string;
 };
 
 let attentionHandler: ((e: LocalSessionAttentionEvent) => void) | null = null;
@@ -67,9 +69,9 @@ export function setLocalSessionAttentionHandler(
 }
 
 /**
- * 各会话最近一次见到的状态：只在「进入 waiting_approval」那一次事件触发。
- * 同状态重复事件（runner 每次 persist 都会广播）不重复提醒；离开后再次
- * 进入（同一会话的下一轮审批）会重新提醒。
+ * 各会话最近一次见到的状态：只在「进入 waiting_approval / failed」那一次
+ * 事件触发。同状态重复事件（runner 每次 persist 都会广播）不重复提醒；
+ * 离开后再次进入（同一会话的下一轮审批 / 失败后重试再失败）会重新提醒。
  */
 const lastSessionStatus = new Map<string, string>();
 
@@ -82,12 +84,19 @@ function bridgeLocalAgentEvents(): void {
     const nextStatus = event.session.status;
     const previousStatus = lastSessionStatus.get(event.sessionId);
     lastSessionStatus.set(event.sessionId, nextStatus);
-    if (attentionHandler && shouldEmitLocalSessionAttention(previousStatus, nextStatus)) {
+    if (
+      attentionHandler
+      && (nextStatus === 'waiting_approval' || nextStatus === 'failed')
+      && shouldEmitLocalSessionAttention(previousStatus, nextStatus)
+    ) {
       attentionHandler({
         sessionId: event.sessionId,
-        status: 'waiting_approval',
+        status: nextStatus,
         title: event.session.title,
         goal: event.session.goal,
+        ...(nextStatus === 'failed'
+          ? { error: event.session.error ?? event.session.lastFailure?.hint }
+          : {}),
       });
     }
     const payload = { sessionId: event.sessionId, type: event.type, session: event.session };

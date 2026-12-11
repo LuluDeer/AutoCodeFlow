@@ -13,6 +13,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 370 轮 · 失败通知、会话名可读性与首次成功审计）
+
+- **范围**。桌面客户端 `apps/executor-desktop` 两项实现 + 两份只读审计（客户端「首次成功」旅程、中台 Web 整体设计盘点）。最高达到**浏览器/真机级**。
+- **失败跨 Tab 通知**（第 369 轮遗留①）。`notifyLocalSessionAttention` 增加 failed 分支：「任务失败」标题 + 清洗后的会话标题（≤40 字，命中绝对路径回退通用文案）+ 失败原因摘要（≤80 字）；coalesce key `local-failed:${sessionId}`；点击仍回工作台。`shouldEmitLocalSessionAttention` 扩展为「进入 waiting_approval 或 failed 的新态」才触发：waiting→failed 会发失败通知，failed→failed 不发，failed→running→failed 会再发。真机主进程 + Notification 替身验证：首次一次、重复不弹、点击路由正确、路径不泄漏；`test:main` / `size-caps` 全绿。
+- **会话名可读性与会话详情抽屉**。`.wb-session-title` 改为两行 clamp（两处声明都改），1440 实测可见字符 21→39（`clientWidth/scrollWidth` 114/114 vs 修复前 114/373），行高 56→61.19px 无重叠，时间/徽标保持单行；rail 保持 280（1024 下改 300 会压窄审批卡/输入框）。**抽屉复审发现真实缺陷并修复**：滚到底时关闭按钮 `top=-749`（不可见）→ sticky 头部后 `top=168`；焦点归还 `BODY`→`wb-inspector-toggle`；800×600 与 375×812 无横向溢出、未被遮挡。真机探针 33/33 PASS。
+- **首次成功旅程审计**（`artifacts/verification/client-ui-r6/first-value-audit.md`，真 Electron + 真 IPC + 本地 stub LLM 跑通选目录→自动探测→发送→审批→成功）。结论：约 **10 个交互、2 个必填项**，模型配置已不是最大门槛（4 个候选一键保存 66ms；relay 2 字段可完成）。高优先问题：**FV-01** 首次失败无出口（`lastFailure` 在 `normalizeLocalSession` 落盘时丢失，三类真实失败都只显示原始错误 +「重新发起」）；**FV-02** 完成页不展示产物且报「本会话改动 · 0」（runner 的 `writtenFiles` 未结构化回写 step，`changedPathsOf` 读不到，文件树不刷新）。中优先：FV-03 首启缺项提示一次性（选完目录后「接入模型」出口消失）；FV-04 模型保存后无「返回工作台」CTA；FV-05 运行期黑盒（2.6s 仍只有「正在处理你的要求…」，阶段藏在折叠区）；FV-06 provider 行在 1440 宽逐字竖排；FV-07 自动探测把 embedding 模型当聊天候选；FV-09 首次发送静默把权限从 minimal 改为 standard+sandbox。低：FV-08 `ws.recent` 原始 key 漏译。
+- **中台 Web 整体设计盘点**。对 `apps/admin-web` 完成只读审计：**13 个核心页面 × 1440/1024 × 亮/暗 = 52 组、104 张截图**（真实 Chromium + Vite dev + API 路由夹具）。三个结构性问题：① **1024 是事实上的半响应断点**——任务/执行/应用/用户/员工/配置六类核心表都进入内部横向滚动（如 executions `scrollWidth/clientWidth=1158/762`），首屏只见 4–5 列且无滚动提示；② **员工详情是唯一未收敛的管理详情页**——7 段卡片纵向堆叠，1440 页高 **3731px**、1024 **3864px**（任务详情 1035），且有两条面包屑；③ 已重构的 dashboard/workbench 仍有设计稿指出的残留（趋势图双 Y 轴、工作台空态两个同义新建入口、设置页 9 Tab 在 1024 溢出）。全站无 body 级横向溢出、无控件重叠、无 <11px 正文。第 7 轮候选 S1–S6（员工列表工具条、趋势图去双轴、1024 表格响应式、员工详情 IA、设置 Tab、工作台空态入口）见 `artifacts/verification/client-ui-r6/adminweb-audit.md`。
+- **验证**。`make check` 3/3、`test:renderer`、`test:main`、i18n 424 键、`check:size-caps` 全绿；改动文件均有真机证据（失败通知主进程链路、rail 33/33、抽屉 800/375）。
+- **下一优先级**：FV-01/FV-02（高，数据保真与结果可见性）→ FV-03/04/05/06/07/09 → 中台审计候选。FV 报告含每条的改动面与验收级别。
+
+---
+
 ## 本次交接（2026-12-11 第 369 轮 · 错误恢复、跨 Tab 通知与累计回归修复）
 
 - **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一产品改动对象。交付 GAP-04（错误死胡同）、跨 Tab 系统通知、英文截断与历史文案修正；另做一次全量视觉/交互回归审计（48 张基础截图 + 27 条交互），并**在轮内修复审计发现的 REG-01/02/03/04/05/06/07 全部七条**（其中 REG-01 是 R368 角标点击的真实回归）。最高达到**浏览器/真机级**。

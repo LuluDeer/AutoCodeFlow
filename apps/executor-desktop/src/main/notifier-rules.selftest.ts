@@ -89,6 +89,7 @@ function loadNotifierModule(): {
   };
   shouldEmitLocalSessionAttention: (previous: string | undefined, next: string) => boolean;
   localSessionAttentionTitle: (raw: unknown) => string | null;
+  localSessionFailureReason: (raw: unknown) => string | null;
 } {
   const sourcePath = path.join(__dirname, '..', 'src', 'main', 'notifier.ts');
   const js = ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
@@ -122,7 +123,7 @@ function loadNotifierModule(): {
 function localSessionAttentionSelftest(): void {
   const notifierModule = loadNotifierModule();
 
-  // ── 去重判据：只在进入 waiting_approval 的那一次事件为真 ──
+  // ── 去重判据：只在进入 waiting_approval / failed 的那一次事件为真 ──
   const emit = notifierModule.shouldEmitLocalSessionAttention;
   assert.equal(emit(undefined, 'waiting_approval'), true, '首次进入待审批要提醒');
   assert.equal(emit('running', 'waiting_approval'), true, 'running → waiting_approval 要提醒');
@@ -130,6 +131,10 @@ function localSessionAttentionSelftest(): void {
   assert.equal(emit('waiting_approval', 'waiting_approval'), false, '同状态重复事件不得重复提醒');
   assert.equal(emit('waiting_approval', 'running'), false, '离开待审批不提醒');
   assert.equal(emit('failed', 'waiting_approval'), true, '失败后重新进入审批要提醒（fail-safe）');
+  assert.equal(emit('waiting_approval', 'failed'), true, 'waiting_approval → failed 要提醒（状态变了）');
+  assert.equal(emit('failed', 'failed'), false, 'failed 同状态重复事件不得重复提醒');
+  assert.equal(emit('failed', 'running'), false, 'failed → running（重试）不提醒');
+  assert.equal(emit('running', 'failed'), true, 'running → failed 要提醒');
 
   // ── 标题安全：绝对路径一律丢弃，回退通用文案 ──
   const safeTitle = notifierModule.localSessionAttentionTitle;
@@ -208,15 +213,8 @@ function localSessionAttentionSelftest(): void {
   });
   assert.equal(FakeNotification.instances.length, 1, 'Notification.isSupported()=false 时不得弹通知');
 
-  // failed 状态当前不弹（预留给后续失败提醒）。
+  // 恢复系统通知支持，供后续英文界面用例使用（failed 通知用例见独立函数）。
   FakeNotification.isSupportedFlag = true;
-  notifier.notifyLocalSessionAttention({
-    sessionId: 's-approval-5',
-    status: 'failed',
-    title: '失败会话',
-    goal: '...',
-  });
-  assert.equal(FakeNotification.instances.length, 1, 'failed 不在本轮通知范围');
 
   // 英文界面文案。
   notifier.getUiLanguage = () => 'en';
@@ -247,8 +245,125 @@ function localSessionAttentionSelftest(): void {
     'preload switch-tab 白名单必须与渲染层 TAB_WHITELIST 对齐（workbench/console）');
 }
 
+/**
+ * R6：失败通知真实行为面替身（加载方式同 localSessionAttentionSelftest）。
+ * 覆盖：进入 failed 的去重真值、文案 / coalesceKey / 点击路由、静默时段、
+ * 标题含路径回退、失败原因含路径/凭据时整段丢弃。
+ */
+function localSessionFailedSelftest(): void {
+  const notifierModule = loadNotifierModule();
+
+  // ── 去重判据真值表：进入 failed 才为真，同状态/离开不报 ──
+  const emit = notifierModule.shouldEmitLocalSessionAttention;
+  assert.equal(emit(undefined, 'failed'), true, '首次进入 failed 要提醒');
+  assert.equal(emit('running', 'failed'), true, 'running → failed 要提醒');
+  assert.equal(emit('waiting_approval', 'failed'), true, 'waiting_approval → failed 要提醒（状态变了）');
+  assert.equal(emit('failed', 'failed'), false, 'failed 同状态重复事件不得重复提醒');
+  assert.equal(emit('failed', 'running'), false, 'failed → running（重试）不提醒');
+  assert.equal(emit('succeeded', 'failed'), true, 'succeeded → failed 要提醒');
+
+  // ── 失败原因清洗：路径/凭据整段丢弃，超长截断 ≤80 ──
+  const reasonOf = notifierModule.localSessionFailureReason;
+  assert.equal(reasonOf('模型连接超时（第 3 次重试）'), '模型连接超时（第 3 次重试）', '普通原因保留');
+  assert.equal(reasonOf('读取 /Users/me/secret/config.json 失败'), null, '原因含 POSIX 路径整段丢弃');
+  assert.equal(reasonOf('读取"/Users/me/secret/config.json"失败'), null, '原因含引号粘连路径整段丢弃');
+  assert.equal(reasonOf('C:\\Users\\me\\secret\\a.txt 不存在'), null, '原因含 Windows 路径整段丢弃');
+  assert.equal(reasonOf('apiKey=sk-abcdefgh12345678'), null, '原因含凭据整段丢弃');
+  const longReason = reasonOf('x'.repeat(200));
+  assert.ok(longReason !== null && longReason.length <= 80 && longReason.endsWith('…'), '原因截断 ≤80 字');
+
+  // ── 真实 Notifier：failed 弹一次、文案 / coalesceKey / 点击路由 ──
+  FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  let statusClicks = 0;
+  let workbenchClicks = 0;
+  notifier.onOpenStatusCallback = () => { statusClicks += 1; };
+  notifier.onOpenWorkbenchCallback = () => { workbenchClicks += 1; };
+
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-1',
+    status: 'failed',
+    title: '修复登录页',
+    goal: '...',
+    error: '模型连接超时（第 3 次重试）',
+  });
+  assert.equal(FakeNotification.instances.length, 1, 'failed 事件必须弹一条通知');
+  const failed = FakeNotification.instances[0];
+  assert.equal(failed.title, '任务失败', '失败通知标题走 uiText zh 文案');
+  assert.ok(failed.body.includes('修复登录页'), '失败正文带清洗后的会话标题');
+  assert.ok(failed.body.includes('模型连接超时'), '失败正文带失败原因摘要');
+  assert.ok(failed.shown === 1, '失败通知必须 show()');
+  assert.ok(notifier.coalesced.has('local-failed:s-failed-1'), 'coalesceKey 必须是 local-failed:<sessionId>');
+  failed.click();
+  assert.equal(workbenchClicks, 1, '点击失败通知必须路由到工作台回调');
+  assert.equal(statusClicks, 0, '点击失败通知不得回落状态窗');
+
+  // 同会话重复 failed：合并窗口内复用同一条通知，不新增实例（不重复刷屏）。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-1',
+    status: 'failed',
+    title: '修复登录页',
+    goal: '...',
+    error: '模型连接超时（第 3 次重试）',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '同会话重复失败通知必须复用（coalesce）');
+  assert.equal(failed.shown, 2, '复用路径必须再次 show');
+
+  // 原因含绝对路径 → 整段丢弃，只保留标题文案。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-2',
+    status: 'failed',
+    title: '修复登录页',
+    goal: '...',
+    error: '读取 /Users/me/secret/config.json 失败',
+  });
+  assert.equal(FakeNotification.instances.length, 2, '新会话失败必须弹通知');
+  const pathReason = FakeNotification.instances[1];
+  assert.ok(!pathReason.body.includes('/Users/'), '失败正文不得出现绝对路径');
+  assert.ok(pathReason.body.includes('修复登录页'), '原因被丢弃后仍保留标题');
+
+  // 标题含绝对路径 → 回退通用文案（复用 localSessionAttentionTitle）。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-3',
+    status: 'failed',
+    title: '看看 /Users/me/secret 的日志',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 3, '标题不安全也不得丢通知');
+  assert.equal(
+    FakeNotification.instances[2].body,
+    '有本地会话执行失败，点击回到工作台查看',
+    '标题含绝对路径时回退通用文案',
+  );
+
+  // 静默时段：failed 也不弹。
+  notifier.setQuietHours({ enabled: true, start: '00:00', end: '23:59' });
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-4',
+    status: 'failed',
+    title: '静默失败会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 3, '静默时段内 failed 不得弹通知');
+  notifier.setQuietHours({ enabled: false, start: '00:00', end: '23:59' });
+
+  // 英文界面失败文案。
+  notifier.getUiLanguage = () => 'en';
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-5',
+    status: 'failed',
+    title: 'Fix login',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 4, '英文界面失败也要弹通知');
+  assert.equal(FakeNotification.instances[3].title, 'Task failed', '英文失败标题走 uiText en 文案');
+  assert.ok(FakeNotification.instances[3].body.includes('Fix login'), '英文失败正文带会话标题');
+}
+
 function main(): void {
   localSessionAttentionSelftest();
+  localSessionFailedSelftest();
   // ── sanitizeNotifyText ────────────────────────────────────
   assert.equal(sanitizeNotifyText('my-task', 40), 'my-task', 'plain name passthrough');
   assert.equal(sanitizeNotifyText('  spaced   out  ', 40), 'spaced out', 'whitespace collapse');

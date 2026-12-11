@@ -39,6 +39,12 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'notify.localApproval.title': '本地会话待审批',
     'notify.localApproval.body': '会话「{title}」正在等待你的审批，点击回到工作台处理',
     'notify.localApproval.bodyGeneric': '有本地会话正在等待你的审批，点击回到工作台处理',
+    // R6：本地会话进入失败终态（正文只带清洗后的标题 + 可选失败原因摘要）
+    'notify.localFailed.title': '任务失败',
+    'notify.localFailed.body': '会话「{title}」执行失败：{reason}。点击回到工作台查看',
+    'notify.localFailed.bodyWithTitle': '会话「{title}」执行失败，点击回到工作台查看',
+    'notify.localFailed.bodyWithReason': '有本地会话执行失败：{reason}。点击回到工作台查看',
+    'notify.localFailed.bodyGeneric': '有本地会话执行失败，点击回到工作台查看',
     // ── 原生对话框（ipc-handlers.ts）──
     // R105 破坏性确认（confirmViaNativeDialog；按钮顺序 = [取消, 继续]）
     'dialog.confirm.cancel': '取消',
@@ -78,6 +84,12 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'notify.localApproval.title': 'Local session awaiting approval',
     'notify.localApproval.body': 'Session "{title}" is waiting for your approval. Click to open the workbench.',
     'notify.localApproval.bodyGeneric': 'A local session is waiting for your approval. Click to open the workbench.',
+    // R6: local session reached failed (body only carries sanitized title + optional failure summary)
+    'notify.localFailed.title': 'Task failed',
+    'notify.localFailed.body': 'Session "{title}" failed: {reason}. Click to open the workbench.',
+    'notify.localFailed.bodyWithTitle': 'Session "{title}" failed. Click to open the workbench.',
+    'notify.localFailed.bodyWithReason': 'A local session failed: {reason}. Click to open the workbench.',
+    'notify.localFailed.bodyGeneric': 'A local session failed. Click to open the workbench.',
     // ── Native dialogs (ipc-handlers.ts) ──
     'dialog.confirm.cancel': 'Cancel',
     'dialog.confirm.continue': 'Continue',

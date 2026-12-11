@@ -222,14 +222,18 @@
 .wb-status-symbol.is-failed .wb-status-symbol-icon { width: 11px; height: 11px; }
 .wb-status-symbol.is-done .wb-status-symbol-icon { width: 13px; height: 13px; }
 .wb-status-symbol.is-idle .wb-status-dot { width: 7px; height: 7px; background: var(--text4); }
+/* 会话名最多两行：英文长标题在 280px 栏内也能读到约两倍字符；第三行截断。
+   两处 .wb-session-title 声明都带完整 clamp，后一处不再用 nowrap 覆盖。
+   title 属性保留完整文案，hover 可读。 */
 .wb-session-title {
   flex: 1; min-width: 0; font-size: 13px; line-height: 1.3;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; text-overflow: ellipsis; white-space: normal;
 }
-.wb-session-time { flex: none; font-size: 11px; color: var(--text4); }
+.wb-session-time { flex: none; font-size: 11px; color: var(--text4); white-space: nowrap; }
 .wb-pending-badge {
   flex: none; font-size: var(--fs-xs); padding: 1px 6px; border-radius: 999px;
-  color: var(--yellow-text); background: var(--yellow-bg);
+  color: var(--yellow-text); background: var(--yellow-bg); white-space: nowrap;
 }
 .wb-row-menu { position: relative; flex: none; }
 .wb-row-menu > summary {
@@ -361,9 +365,11 @@
   border-bottom: 1px solid var(--border); background: var(--surface-0);
 }
 .wb-session-head-main { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+/* 会话头标题与 Rail 行共用两行 clamp；这里只覆盖字号/字重/颜色，不再恢复 nowrap。 */
 .wb-session-title {
   font-size: var(--fs-sm); font-weight: 600; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; text-overflow: ellipsis; white-space: normal;
 }
 .wb-session-head-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
 
@@ -508,6 +514,15 @@
   background: var(--surface-0); box-shadow: var(--shadow-lg); outline: none;
 }
 .wb-inspector-head { display: flex; align-items: center; justify-content: space-between; flex: none; }
+/* 仅抽屉本体的标题吸顶；composer 文件弹层复用同一 class，不能继承这里的负 margin。 */
+.wb-inspector > .wb-inspector-head {
+  /* 抽屉整体滚动时标题与关闭按钮吸顶，滚到任何位置都可关闭；
+     横向负 margin 让吸顶底色铺满抽屉，纵向保持原 padding 布局。 */
+  position: sticky; top: 0; z-index: 2;
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0 var(--space-3);
+  background: var(--surface-0);
+}
 .wb-inspector-title { margin: 0; font-size: var(--fs-sm); font-weight: 650; color: var(--text); }
 .wb-inspector-block { padding: var(--space-3); border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); }
 .wb-inspector-block h3 {

@@ -47,27 +47,36 @@ type NotifyTarget = 'status' | 'history' | 'workbench';
 /** T1：点击任务通知时带给窗口管理器的深链载荷（已经主进程白名单归一）。 */
 type HistoryOpenPayload = ReturnType<typeof normalizeHistoryNotificationLink>;
 
-/** R5：本地会话待审批事件（local-agent/ipc.ts 的事件桥注入 notifier）。 */
+/** R5/R6：本地会话待审批 / 失败事件（local-agent/ipc.ts 的事件桥注入 notifier）。 */
 export interface LocalSessionAttentionPayload {
   sessionId: string;
   status: 'waiting_approval' | 'failed';
   title: string;
   goal: string;
+  /** failed 事件的可选失败原因（原始 error / lastFailure.hint）；通知层清洗截断 ≤80 字。 */
+  error?: string;
 }
 
 /** 通知正文里的会话标题上限（比 UI 的 80 字更短，避免系统通知被截断后只剩省略号）。 */
 export const LOCAL_ATTENTION_TITLE_MAX = 40;
 
+/** 失败通知正文里的失败原因上限。 */
+export const LOCAL_ATTENTION_ERROR_MAX = 80;
+
 /**
- * R5 去重判据（纯函数，ipc.ts 事件桥每个事件调用一次并自行保存上一状态）：
- * 只在**进入** waiting_approval 的那次事件提醒；同状态重复事件不重复提醒；
- * 离开后再次进入（同一会话的下一轮审批）重新提醒。
+ * R5/R6 去重判据（纯函数，ipc.ts 事件桥每个事件调用一次并自行保存上一状态）：
+ * 只在**进入** waiting_approval / failed 的那次事件提醒；同状态重复事件不重复
+ * 提醒；离开后再次进入（同一会话的下一轮审批 / 失败后重试再失败）重新提醒。
+ * waiting_approval → failed 是状态变化，按失败通知提醒。
  */
 export function shouldEmitLocalSessionAttention(
   previousStatus: string | undefined,
   nextStatus: string,
 ): boolean {
-  return nextStatus === 'waiting_approval' && previousStatus !== 'waiting_approval';
+  return (
+    (nextStatus === 'waiting_approval' || nextStatus === 'failed') &&
+    previousStatus !== nextStatus
+  );
 }
 
 /**
@@ -79,6 +88,22 @@ export function localSessionAttentionTitle(raw: unknown): string | null {
   const cleaned = sanitizeNotifyText(raw, LOCAL_ATTENTION_TITLE_MAX);
   if (!cleaned) return null;
   if (/(^|\s)(\/|~[\\/]|[A-Za-z]:[\\/]|\\\\\S)/.test(cleaned)) return null;
+  return cleaned;
+}
+
+/**
+ * R6：失败通知的失败原因清洗。通知是锁屏可见面：先 sanitizeNotifyText
+ * （去控制字符 / 压单行 / 截断 ≤80 字），命中绝对路径或凭据特征时整段丢弃，
+ * 由调用方回落 title-only / 通用文案——绝不赌脱敏残留。
+ */
+export function localSessionFailureReason(raw: unknown): string | null {
+  const cleaned = sanitizeNotifyText(raw, LOCAL_ATTENTION_ERROR_MAX);
+  if (!cleaned) return null;
+  // 失败原因不是标题（没有「用户可读」义务），隐私口径取最保守：只要出现
+  // 斜杠/反斜杠就按路径处理整段丢弃（含引号/冒号粘连、URL、相对路径）。
+  if (/[\\/]/.test(cleaned)) return null;
+  if (/(sk-|ghp_|github_pat_|eyJ)[A-Za-z0-9._~+/=-]{8,}/i.test(cleaned)) return null;
+  if (/(api[_-]?key|token|secret|password|authorization|credential)\s*[:=]/i.test(cleaned)) return null;
   return cleaned;
 }
 
@@ -272,25 +297,43 @@ export class Notifier {
   }
 
   /**
-   * R5：本地会话进入等待审批 → 系统通知。复用 notify() 的开关/静默/合并语义，
-   * 不再自建 Notification 或第二套配置。去重由事件桥（ipc.ts 的纯函数
-   * shouldEmitLocalSessionAttention + Map 上一状态）负责，本方法只做文案与路由。
-   * 正文只带清洗后的会话标题（≤40 字；命中绝对路径时回退通用文案），不带
-   * goal 原文 / workspaceRoot / 工具参数等敏感内容。
+   * R5/R6：本地会话进入等待审批 / 首次进入失败终态 → 系统通知。复用 notify()
+   * 的开关/静默/合并语义，不再自建 Notification 或第二套配置。去重由事件桥
+   * （ipc.ts 的纯函数 shouldEmitLocalSessionAttention + Map 上一状态）负责，
+   * 本方法只做文案与路由。
+   * 正文只带清洗后的会话标题（≤40 字；命中绝对路径时回退通用文案）和可选的
+   * 失败原因摘要（≤80 字；命中路径/凭据时整段丢弃），不带 goal 原文 /
+   * workspaceRoot / 工具参数等敏感内容。
    */
   notifyLocalSessionAttention(payload: LocalSessionAttentionPayload): void {
-    // 当前只覆盖 waiting_approval；failed 预留给后续失败提醒，避免误弹。
-    if (payload.status !== 'waiting_approval') return;
     const locale = this.locale();
     const sessionTitle = localSessionAttentionTitle(payload.title);
+    if (payload.status === 'waiting_approval') {
+      const body = sessionTitle
+        ? uiText(locale, 'notify.localApproval.body', { title: sessionTitle })
+        : uiText(locale, 'notify.localApproval.bodyGeneric');
+      this.notify(
+        uiText(locale, 'notify.localApproval.title'),
+        body,
+        'workbench',
+        `local-approval:${payload.sessionId}`,
+      );
+      return;
+    }
+    if (payload.status !== 'failed') return;
+    const reason = localSessionFailureReason(payload.error);
     const body = sessionTitle
-      ? uiText(locale, 'notify.localApproval.body', { title: sessionTitle })
-      : uiText(locale, 'notify.localApproval.bodyGeneric');
+      ? reason
+        ? uiText(locale, 'notify.localFailed.body', { title: sessionTitle, reason })
+        : uiText(locale, 'notify.localFailed.bodyWithTitle', { title: sessionTitle })
+      : reason
+        ? uiText(locale, 'notify.localFailed.bodyWithReason', { reason })
+        : uiText(locale, 'notify.localFailed.bodyGeneric');
     this.notify(
-      uiText(locale, 'notify.localApproval.title'),
+      uiText(locale, 'notify.localFailed.title'),
       body,
       'workbench',
-      `local-approval:${payload.sessionId}`,
+      `local-failed:${payload.sessionId}`,
     );
   }
 

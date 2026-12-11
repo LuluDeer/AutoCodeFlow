@@ -2,7 +2,7 @@
  * 会话详情抽屉（产品级重构）：默认不显示，只在会话头/顶栏点「会话详情」时以抽屉出现。
  * 承载模型/时间/文件上下文/审批记录/导出 Markdown 等高级信息；不渲染第二套可执行审批。
  */
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import Icon from '../../components/Icon';
 import {
   buildMarkdownReport,
@@ -129,21 +129,27 @@ export default function SessionInspector({
     }
   }
 
-  function handlePanelRef(node: HTMLElement | null): void {
-    if (!node) return;
+  const handlePanelRef = useCallback((node: HTMLElement | null): void => {
+    if (!node) {
+      // 卸载时归还焦点。关闭时 LocalWorkbench 会在 effect 里解除主区 inert；
+      // 提交阶段同步 focus 会被仍处于 inert 的祖先吞掉，延后到下一帧再归还。
+      const target = focusBeforeInspectorDrawer;
+      focusBeforeInspectorDrawer = null;
+      if (target?.isConnected) {
+        window.requestAnimationFrame(() => {
+          if (target.isConnected) target.focus();
+        });
+      }
+      return;
+    }
     if (drawerOpen) {
       if (!node.contains(document.activeElement)) {
         const active = document.activeElement;
         focusBeforeInspectorDrawer = active instanceof HTMLElement ? active : null;
         node.focus();
       }
-      return;
     }
-    if (focusBeforeInspectorDrawer?.isConnected) {
-      focusBeforeInspectorDrawer.focus();
-      focusBeforeInspectorDrawer = null;
-    }
-  }
+  }, [drawerOpen]);
 
   const panelProps = {
     id: panelId,
