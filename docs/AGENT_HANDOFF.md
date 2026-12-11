@@ -13,6 +13,35 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 360 轮 · 记忆升格结果通知 v1：升格批准/拒绝主动送达）
+
+**一句话：R355 团队记忆升格审批后，申请人不会主动收到结果通知；本轮在既有站内通知中心链路上补 memory promotion 两类结果通知——approve/reject 成功+审计后 best-effort 写 `user_notification`，顶栏铃铛展示，点开标记已读；v1 只通知升格结果，不替代审计或其他渠道。本轮为既有 A/B/C/D 代码的验收收口：补齐此前欠验收的 C（真 PG 第 3 级）与 D（真栈浏览器第 4 级）证据，并回填台账。**
+
+- **契约**：[memory-promotion-notification-v1.md](plan/memory-promotion-notification-v1.md)（lead 冻结）；A §2.1 / B §2.2 / C §2.3 / D §2.4。
+- **切片 A（后端，已提交 `7edf06b21`）**：`MemoryPromotionService` 末尾 `@Optional() UserNotificationService｜null` 注入，审计之后 best-effort 调 `service.create`；approve 写 kind `employee.memory.promotion.approved`、payload `{requestId,employeeId,memoryId,promotedMemoryId,note?,decidedBy}`、userId=`req.requesterUserId`；reject 写 `...rejected`、无 `promotedMemoryId`；note 仅 decisionNote 有值时出现；通知失败只 warn 不回滚审批/team 行/审计，无通知服务静默降级。按 lead 裁决不改 `MemoryModule` 导入/导出，改 `UserNotificationModule` 加 `@Global()`（AppModule 已注册 → 真栈全局可注入，standalone e2e 注入 null 跳过）。
+- **切片 B（前端）**：`NotificationBell.tsx` 两个 promotion kind 分支命中 `approved/rejected`，zh/en 文案「记忆升格已批准/被驳回」；未读计数、单条已读、下拉清单复用既有通知中心链路。
+- **切片 C（真 PG，本轮收口）**：`memory-promotion-notification-real-pg.e2e-spec.ts` + helper，独立 schema `mpn_${RUN}`，迁移 209/210/211/213/215/217/225/227；C1 approve 落 approved kind + unread=1 + team 行保留；C2 reject 落 rejected kind、无 promotedMemoryId、B 用户隔离；C3 通知写入失败注入仍 200，team 行/审计照常。反假绿两条：① `writeNotification` create→no-op 转红 C1/C2；②（本轮补）list/unreadCount where 去掉归属 userId 转红 C2 跨用户隔离；均逐字还原、sha256 往返匹配后复跑绿。
+- **切片 D（真栈，本轮收口）**：`memory-promotion-notification-real-stack.spec.ts` + config（API 3125 / web 5192，`--strictPort`，双视口）；全链路 provision → 写记忆+申请 pending → ADMIN 批准 + promotedMemory + approved 通知 unread=1 → 铃铛「记忆升格已批准」→ 单条已读 readAt 写入 → 计数 0 刷新仍 0、真 PG `read_at` 落库。反假绿 `markReadViaUi`→`markReadLocalHide`（仅本地隐藏、不调 read API）转红在「计数应归零」badge 仍 visible；还原后双视口复跑绿。
+
+- **本轮验收收口动作**
+  1. 复核工作区干净（git 仅 `M docs/PLAN-CLAIMS.md`）；size-caps 红灯经实跑确认已在前序体量修复收口（exit 0，warn 不计红）；`test:docs` exit 0（D config 落地 admin-web/scripts 后契约裸路径已解析）。
+  2. C 真 PG 正向 3/3；补齐第二条隔离反假绿后还原复跑 3/3；D 真栈双视口 2/2、反假绿 PASS；跑完清理临时账号 2、员工 5、能力 5，复核三类残留计数 0，库外口令 env 已删。
+  3. 代码面定向复核：A service jest 26/26、B bell vitest 9/9；admin-api / admin-web `tsc --noEmit` exit 0；B 文件 eslint exit 0。
+  4. `PLAN-CLAIMS` R360-MPNOTIFY-A-01 行回填 B/C/D 分层证据、最高级别 L4 与未证明项；功能提交仍 `7edf06b21`、夹具/时区豁免 `c4b880945`，本轮无新代码提交。
+
+- **分层证据**
+  - **第 4 级（真栈浏览器，本轮最高）**：Playwright **2 passed / 23.1s**（desktop 9.6s + narrow 8.9s）；6 截图、evidence ×2、`pageErrors=[]`；unread 链 `0→1→0→0`、kind `employee.memory.promotion.approved`；反假绿 exit 1 转红 → 还原 shaMatch → 复跑 2 passed / 20.6s，verdict PASS。
+  - **第 3 级（真 PG）**：**3/3 passed / 2.205s**；反假绿① 2 failed、反假绿② 1 failed，还原复跑 **3/3 / 2.197s**；真通知行/payload/归属/隔离/故障注入不回滚。
+  - **第 2 级**：后端 A service **26/26**（0.434s）；前端 B bell **9/9**（263ms）；api/web tsc exit 0、eslint exit 0。
+  - **本轮未跑**全量 admin-api/admin-web 回归（仅定向单测 + 真 PG + 真栈）；全量面以 R359 轮结果为准。
+  - **门禁（本轮实测）**：`check:size-caps` exit 0；`test:docs` exit 0；真库 `autoflow` 迁移 225/227 已应用、`public.user_notification` 存在。
+
+- **边界**：真实 LLM 会话/执行器未启动；拒绝路径浏览器 UI 旅程未走（拒绝通知由 A 单测 + C 真 PG 覆盖）；浏览器仅 Chromium，未覆盖 Firefox/WebKit；他人通知不可见的第二视角 UI 旅程未在浏览器走（跨用户隔离由 C 真 PG 证明）；通知写入失败不回滚由 A 单测 + C 故障注入证明，未在浏览器复现；无新表/错误码/端点/迁移。
+
+- **Git**：功能提交 `7edf06b21`、夹具/豁免 `c4b880945`（均在 develop，未 push）；本轮仅文档回填（PLAN-CLAIMS 本行 + 本交接段），无 src 改动。main 保持与 origin/main 一致；R357 遗留的 CI 复核项（真栈 e2e、windows runner）与 `develop→main` 合并属另一未决线。ROADMAP 下一主线为客户端员工 C1–C4（设备绑定/列表/本地能力申请/隔离红队，均未开工）。
+
+---
+
 ## 本次交接（2026-12-11 第 359 轮 · 站内通知中心 v1：授权结果主动送达）
 
 **一句话：用户提交员工授权申请后只能反复刷新「我的申请」才知道 ADMIN 是否批准/拒绝；本轮补站内通知：批准/拒绝时 best-effort 写一条 `user_notification`，顶栏铃铛显示未读气泡，点开查看并标记已读；v1 只覆盖授权申请结果，不替代审计或 webhook channel。**
