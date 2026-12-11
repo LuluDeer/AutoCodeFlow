@@ -501,6 +501,8 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     // P3-12①：Tab 快捷键提示词条化——zh 全角括号、en 半角括号（en 下全角
     // 括号是观感缺陷；label/数字由 App.tsx 传入）。
     'shell.tabTooltip': (label, n) => `${label}（Ctrl+${n}）`,
+    // GAP-01（R4-S1）：工作台角标进 tab 可访问名（仅视觉数字不够）。
+    'shell.tabPendingAria': (label, n) => `${label}，${n} 项待处理`,
     'shell.loading': '加载中...',
     // FR-08：X 的语义只是「窗口关闭 + 应用驻留托盘」。默认首启路径不会启动执行器，
     // 不能在这里断言「执行器继续运行」（审计实测：新用户会误以为后台已在跑任务）。
@@ -1471,6 +1473,8 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     // P3-12①：Tab 快捷键提示词条化——zh 全角括号、en 半角括号（en 下全角
     // 括号是观感缺陷；label/数字由 App.tsx 传入）。
     'shell.tabTooltip': (label, n) => `${label} (Ctrl+${n})`,
+    // GAP-01 (R4-S1): workbench badge also joins the tab accessible name.
+    'shell.tabPendingAria': (label, n) => `${label}, ${n} pending`,
     'shell.loading': 'Loading...',
     // FR-08: closing the window only hides it to the tray; it says nothing about
     // the executor, which is not started on the default first-run path.

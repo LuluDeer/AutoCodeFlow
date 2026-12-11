@@ -13,6 +13,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-11 第 368 轮 · 跨 Tab 信号、列表信息层级与弹层键盘闭环）
+
+- **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一产品改动对象。第 3 轮对标审计的 5 个候选中交付 3 个（GAP-01/02/03 + GAP-05），GAP-04（错误死胡同）有完整设计草案但**未实现**，留下一轮。另做一次纯重构解决体量棘轮。最高达到**浏览器/真机级**。
+- **GAP-01（高）跨 Tab 信号**。会话进入待审批/失败后，即使用户切到状态/历史/设置等页，工作台 tab 上也会显示数字角标（等待琥珀、失败红），aria-label 带「N 项待处理」，点击切回工作台并定位审批锚点；切回即清零，新事件重新点亮。状态投影只走主进程已有的 `onLocalAgentEvent` + 首屏 `listSessions()`，**不改 controller、不落盘、不造第二条真相**。系统通知未做：`Notifier` 实例的 click 路由在边界外的 `index.ts`，另建实例会复制静默时段/开关配置，裁决跳过。深链参数化（`tab-switch.ts` 白名单）也留待集成。真机 e2e 1/1，反假绿依据审计实测的「六个 tab badgeCount 全 0」。
+- **GAP-02/05 列表信息层级**。搜索无命中不再误报「还没有任务」+「新建任务」，改为「没有匹配的会话」+「清空搜索」（复用 `onQueryChange('')`），总数 N 越界拿不到就没有编造。新增四档状态筛选（全部/待审批/失败/已完成，中英成对、带计数），与 query 取交集，纯过滤/计数函数下沉 `api.ts` 并补 selftest（47/47）。空态折叠判据仍是未过滤的 `firstRun`，无需 controller 配合。真机四组（1440/1024 × 亮/暗）全 PASS。
+- **GAP-03 弹层键盘闭环**。在 `shared.tsx` 提炼共用 `useDialogFocus` hook（首个复选框优先聚焦、Tab/Shift+Tab 圈闭、Esc 关闭、焦点归还、`aria-modal`），接入 R366 新增的文件弹层与连接浮层；`wb-add-file` 锚点未变，ConnectionPanel 保持 `role="region"`。未动被 renderer.selftest 钉死的 ConfirmBar，也没复制第三份焦点逻辑。真实 Electron **纯键盘**探针 16/16（修复前审计实测 `activeInsideDialog=false`、`afterEscape.dialogExists=true`）。
+- **体量棘轮纯重构**。`source-size-baseline.json` 的条目已达硬上限 99/99，不能新增豁免。因此把新增逻辑真实提取：`App.tsx` 角标逻辑抽成 `useWorkbenchAttention.ts`（另把日志 inert effect 抽成 `useLogViewerInert`），MainWindow 函数体 385→300；`SessionRail.tsx` 模块级抽出 `computeQueuedPositions` / `StatusSymbol` / `StatusFilterChips` / `RailEmptyState`，函数体 347→249。**行为等价性逐项论证**，真机 11/11 复跑通过（r4-cross-tab 1/1 + workbench-ux 10/10）。
+- **验收**。最终重建 renderer 上三套 e2e（r4-cross-tab + workbench-ux + cold-resume）**13/13 通过（17.2s）**。全门禁：`make check` 3/3、`test:renderer`（含新接线 session-filter.selftest）、i18n 418 键成对、`check:size-caps` / `check-desktop-selftests-wired`（35 个 renderer selftest 全接线）/ `check:docs` 全绿。重签了 i18n.ts（1801→1803）与 renderer.selftest.mjs（1958→1959）两条基线，理由写明来源。证据与报告在本机 `artifacts/verification/client-ui-r4/`（被 git 忽略，不作文档链接）。
+- **下一优先级 GAP-04（中）**：工作台错误态多为死胡同——`actionError` 只有 Dismiss、`forkError` 无 CTA、`providerError` 只有「请重试」文字。设计草案已在 `artifacts/verification/client-ui-r4/error-recovery.md`（每类错误的动作表、`providerError` 的最小接线点：`onRetry` prop 已存在，只需在 rail 加按钮）。注意 `ConversationNotice` 目前只支持单 CTA，需扩展；`LocalWorkbench` 的 relaunch 调用点在下一轮边界内。后续事项：跨 Tab 通知（需 `index.ts` 接 Notifier click 路由）、tab 参数化深链、`check.mjs` 加 selftest 接线；英文长名省略无 `title`（GAP-05 低）仍未做。
+
+---
+
 ## 本次交接（2026-12-11 第 367 轮 · 客户端配置入口、命名与交互收尾）
 
 - **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一产品改动对象；另修一处由本轮改动触发的测试门禁缺陷。3 个文件边界互斥的实现切片 + 1 份只读对标审计（参考库只用代号 R1/R4/R6）并行交付。最高达到**浏览器/真机级**。

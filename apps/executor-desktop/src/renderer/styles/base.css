@@ -280,6 +280,33 @@ textarea:focus-visible,
    且下划线用 -7px/-5px 两个魔数适配折行，视觉上像是没对齐的装饰线。 */
 .tab-icon { width: 16px; height: 16px; flex: none; }
 
+/* GAP-01（R4-S1）：工作台未处理会话角标。绝对定位贴在 tab 右上角，不挤压
+   文字/图标，也不改 tab 宽度（避免 roving tabindex / 布局抖动）。11px 琥珀底
+   = 等待审批；有失败会话时改红底。pointer-events:none 保证点击落在 tab 按钮
+   （已带 no-drag）上。aria-hidden：可访问名由 App.tsx 的 aria-label 承载，
+   读屏不会重复念一遍数字。 */
+.tab-badge {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--yellow);
+  color: var(--color-on-primary);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px var(--surface-0);
+}
+.tab-badge.is-error { background: var(--red); }
+
 /* R3/WB-03：顶栏视觉分组的轻分隔线（工作台之后 / 历史之前）。
    aria-hidden 的装饰节点，不占 tab 序号、不参与 roving tabindex；
    pointer-events:none 让点击落到拖拽区，不吞掉双击最大化。 */

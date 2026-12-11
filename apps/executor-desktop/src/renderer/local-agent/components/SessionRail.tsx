@@ -6,11 +6,24 @@
  */
 import React, { useState } from 'react';
 import Icon from '../../components/Icon';
-import type { LocalSessionView } from '../api';
+import {
+  filterSessionsByStatus,
+  sessionStatusCounts,
+  type LocalSessionView,
+  type SessionStatusFilter,
+} from '../api';
 import { isActiveStatus } from '../view-model';
 import { t } from './shared';
 import { lt } from '../texts';
 import { tSession } from '../texts-session';
+
+/** 状态筛选项：紧凑单行，计数由当前搜索结果（Rail 收到的 sessions）推导。 */
+const STATUS_FILTERS = [
+  { key: 'all', textKey: 'localWb4.rail.filter.all', tone: 'all' },
+  { key: 'waiting_approval', textKey: 'localWb4.rail.filter.waiting_approval', tone: 'warn' },
+  { key: 'failed', textKey: 'localWb4.rail.filter.failed', tone: 'fail' },
+  { key: 'succeeded', textKey: 'localWb4.rail.filter.succeeded', tone: 'ok' },
+] as const;
 
 /** 分叉标识只从 title 读取；保留导出供 IA 判断使用。 */
 export function forkLabelOf(title: string | undefined): string | null {
@@ -37,6 +50,141 @@ function statusTone(status: string | undefined): string {
   if (status === 'waiting_approval') return 'warn';
   if (status === 'running' || status === 'queued') return 'live';
   return 'idle';
+}
+
+/** WB-07：排队序号按当前可见列表顺序生成，读屏与视觉显示同一口径。 */
+function computeQueuedPositions(sessions: LocalSessionView[]): Map<string, number> {
+  const positions = new Map<string, number>();
+  let count = 0;
+  for (const item of sessions) {
+    if (item.status === 'queued') positions.set(item.id, ++count);
+  }
+  return positions;
+}
+
+function statusAriaLabel(item: LocalSessionView, position: number | undefined): string {
+  const label = t(`localWb.status.${item.status}`) || t('localWb.status.idle');
+  return position
+    ? lt('localWb4.rail.statusAria', `${label} · ${t('localWb4.rail.queuePosition', position)}`)
+    : lt('localWb4.rail.statusAria', label);
+}
+
+/**
+ * 状态不只靠颜色：运行中=旋转环+活动图标，排队中=序号徽标，
+ * 等待审批=琥珀感叹号徽标，失败=红色警告图标；每个符号都有可读名称。
+ * 从 SessionRail 原样提取（纯重构），props 仅传 item 与排队序号。
+ */
+function StatusSymbol({ item, position }: { item: LocalSessionView; position?: number }): React.JSX.Element {
+  const ariaLabel = statusAriaLabel(item, position);
+  const base = `wb-status-symbol is-${statusTone(item.status)}`;
+  switch (item.status) {
+    case 'running':
+      return (
+        <span className={`${base} is-running`} role="img" aria-label={ariaLabel}>
+          <Icon name="activity" className="wb-status-symbol-icon" />
+        </span>
+      );
+    case 'queued':
+      return (
+        <span className={`${base} is-queued`} role="img" aria-label={ariaLabel}>
+          <span className="wb-status-symbol-queue" aria-hidden="true">{position ?? 1}</span>
+        </span>
+      );
+    case 'waiting_approval':
+      return (
+        <span className={`${base} is-waiting`} role="img" aria-label={ariaLabel}>
+          <span className="wb-status-symbol-alert" aria-hidden="true">!</span>
+        </span>
+      );
+    case 'failed':
+      return (
+        <span className={`${base} is-failed`} role="img" aria-label={ariaLabel}>
+          <Icon name="warning" className="wb-status-symbol-icon" />
+        </span>
+      );
+    case 'succeeded':
+      return (
+        <span className={`${base} is-done`} role="img" aria-label={ariaLabel}>
+          <Icon name="check-circle" className="wb-status-symbol-icon" />
+        </span>
+      );
+    default:
+      return (
+        <span className={`${base} is-idle`} role="img" aria-label={ariaLabel}>
+          <span className="wb-status-dot" aria-hidden="true" />
+        </span>
+      );
+  }
+}
+
+/** 四档状态筛选 chip：计数由当前搜索结果推导，与原内联渲染逐字一致。 */
+function StatusFilterChips({ statusFilter, counts, onChange }: {
+  statusFilter: SessionStatusFilter;
+  counts: Record<SessionStatusFilter, number>;
+  onChange: (value: SessionStatusFilter) => void;
+}): React.JSX.Element {
+  return (
+    <>
+      {STATUS_FILTERS.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          className={`wb-status-filter-btn is-${item.tone}`}
+          data-testid={`wb-status-filter-${item.key}`}
+          aria-label={`${lt(item.textKey)} ${counts[item.key]}`}
+          aria-pressed={statusFilter === item.key}
+          onClick={() => onChange(item.key)}
+        >
+          <span>{lt(item.textKey)}</span>
+          <span className="wb-status-filter-count" aria-hidden="true">{counts[item.key]}</span>
+        </button>
+      ))}
+    </>
+  );
+}
+
+/** 空态两支：首启引导 / 无命中（含清空搜索与清空筛选出口），逐字搬移。 */
+function RailEmptyState({ emptyRail, query, statusFilter, onQueryChange, onClearFilter }: {
+  emptyRail: boolean;
+  query: string;
+  statusFilter: SessionStatusFilter;
+  onQueryChange: (value: string) => void;
+  onClearFilter: () => void;
+}): React.JSX.Element {
+  if (emptyRail) {
+    return (
+      <div className="wb-rail-empty" data-testid="wb-rail-empty-first">
+        <Icon name="spark" className="wb-rail-empty-icon" />
+        <strong>{lt('localWb4.rail.emptyTitle')}</strong>
+        <p>{lt('localWb4.rail.emptyBody')}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="wb-rail-empty is-no-match" data-testid="wb-rail-no-match" role="status">
+      <Icon name="search" className="wb-rail-empty-icon" />
+      <strong>{lt('localWb4.rail.noMatchTitle')}</strong>
+      <p>{lt('localWb4.rail.noMatchBody')}</p>
+      <div className="wb-rail-empty-actions">
+        {query.trim() ? (
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            data-testid="wb-clear-search"
+            onClick={() => onQueryChange('')}
+          >{lt('localWb4.rail.clearSearch')}</button>
+        ) : null}
+        {statusFilter !== 'all' ? (
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            data-testid="wb-clear-filter"
+            onClick={onClearFilter}
+          >{lt('localWb4.rail.clearFilter')}</button>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 function focusableIn(root: HTMLElement): HTMLElement[] {
@@ -105,71 +253,16 @@ export default function SessionRail({
 }: SessionRailProps): React.JSX.Element {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  /** 状态筛选是 Rail 本地投影；query 仍由 controller 持有，两者取交集显示。 */
+  const [statusFilter, setStatusFilter] = useState<SessionStatusFilter>('all');
 
-  const active = sessions.filter((s) => isActiveStatus(s.status));
-  const recent = sessions.filter((s) => !isActiveStatus(s.status));
+  const statusCounts = sessionStatusCounts(sessions);
+  const visibleSessions = filterSessionsByStatus(sessions, statusFilter);
+  const active = visibleSessions.filter((s) => isActiveStatus(s.status));
+  const recent = visibleSessions.filter((s) => !isActiveStatus(s.status));
 
-  // WB-07：排队序号按当前可见列表顺序生成，读屏与视觉显示同一口径。
-  const queuedPositions = new Map<string, number>();
-  let queuedCount = 0;
-  for (const item of sessions) {
-    if (item.status === 'queued') queuedPositions.set(item.id, ++queuedCount);
-  }
-
-  function statusAria(item: LocalSessionView): string {
-    const label = t(`localWb.status.${item.status}`) || t('localWb.status.idle');
-    const position = queuedPositions.get(item.id);
-    return position
-      ? lt('localWb4.rail.statusAria', `${label} · ${t('localWb4.rail.queuePosition', position)}`)
-      : lt('localWb4.rail.statusAria', label);
-  }
-
-  /**
-   * 状态不只靠颜色：运行中=旋转环+活动图标，排队中=序号徽标，
-   * 等待审批=琥珀感叹号徽标，失败=红色警告图标；每个符号都有可读名称。
-   */
-  function statusSymbol(item: LocalSessionView): React.JSX.Element {
-    const ariaLabel = statusAria(item);
-    const base = `wb-status-symbol is-${statusTone(item.status)}`;
-    switch (item.status) {
-      case 'running':
-        return (
-          <span className={`${base} is-running`} role="img" aria-label={ariaLabel}>
-            <Icon name="activity" className="wb-status-symbol-icon" />
-          </span>
-        );
-      case 'queued':
-        return (
-          <span className={`${base} is-queued`} role="img" aria-label={ariaLabel}>
-            <span className="wb-status-symbol-queue" aria-hidden="true">{queuedPositions.get(item.id) ?? 1}</span>
-          </span>
-        );
-      case 'waiting_approval':
-        return (
-          <span className={`${base} is-waiting`} role="img" aria-label={ariaLabel}>
-            <span className="wb-status-symbol-alert" aria-hidden="true">!</span>
-          </span>
-        );
-      case 'failed':
-        return (
-          <span className={`${base} is-failed`} role="img" aria-label={ariaLabel}>
-            <Icon name="warning" className="wb-status-symbol-icon" />
-          </span>
-        );
-      case 'succeeded':
-        return (
-          <span className={`${base} is-done`} role="img" aria-label={ariaLabel}>
-            <Icon name="check-circle" className="wb-status-symbol-icon" />
-          </span>
-        );
-      default:
-        return (
-          <span className={`${base} is-idle`} role="img" aria-label={ariaLabel}>
-            <span className="wb-status-dot" aria-hidden="true" />
-          </span>
-        );
-    }
-  }
+  // WB-07：排队序号按当前可见列表顺序生成（纯函数原样提取，读屏/视觉同一口径）。
+  const queuedPositions = computeQueuedPositions(visibleSessions);
 
   function beginRename(item: LocalSessionView): void {
     setRenamingId(item.id);
@@ -268,7 +361,7 @@ export default function SessionRail({
               onClick={() => onSelect(item.id)}
               onDoubleClick={() => beginRename(item)}
             >
-              {statusSymbol(item)}
+              <StatusSymbol item={item} position={queuedPositions.get(item.id)} />
               <span className="wb-session-title" title={title}>{title}</span>
               {pending ? <span className="wb-pending-badge">{lt('localWb4.rail.pending')}</span> : null}
               <span className="wb-session-time">{relativeTime(item.updatedAt)}</span>
@@ -340,11 +433,20 @@ export default function SessionRail({
         <input
           className="wb-search"
           type="search"
+          data-testid="wb-search"
           value={query}
           placeholder={tSession('localWb3.search.placeholder')}
           aria-label={tSession('localWb3.search.placeholder')}
           onChange={(e) => onQueryChange(e.target.value)}
         />
+        <div
+          className="wb-status-filter"
+          role="group"
+          aria-label={lt('localWb4.rail.filter.label')}
+          data-testid="wb-status-filter"
+        >
+          <StatusFilterChips statusFilter={statusFilter} counts={statusCounts} onChange={setStatusFilter} />
+        </div>
       </div>
 
       {listError ? (
@@ -356,15 +458,14 @@ export default function SessionRail({
       {providerError ? <div className="wb-alert is-warn" role="status">{providerError} {lt('localWb4.action.retryHint')}</div> : null}
 
       <div className="wb-rail-list">
-        {sessions.length === 0 ? (
-          <div className="wb-rail-empty">
-            <Icon name="spark" className="wb-rail-empty-icon" />
-            <strong>{lt('localWb4.rail.emptyTitle')}</strong>
-            <p>{lt('localWb4.rail.emptyBody')}</p>
-            {emptyRail ? null : (
-              <button type="button" className="btn btn-sm btn-primary" onClick={onNewSession}>{lt('localWb4.rail.emptyCta')}</button>
-            )}
-          </div>
+        {visibleSessions.length === 0 ? (
+          <RailEmptyState
+            emptyRail={emptyRail}
+            query={query}
+            statusFilter={statusFilter}
+            onQueryChange={onQueryChange}
+            onClearFilter={() => setStatusFilter('all')}
+          />
         ) : (
           <>
             {active.length > 0 ? (

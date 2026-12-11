@@ -7,6 +7,7 @@ import LocalWorkbench from './pages/LocalWorkbench';
 import AcfConsole from './pages/AcfConsole';
 import Icon from './components/Icon';
 import { subscribeLocalWorkbenchOpen } from './local-agent/events';
+import { useWorkbenchAttention } from './local-agent/useWorkbenchAttention';
 // L-UI 新增样式：在 main.tsx 的基础样式之后加载，localwb-* 可稳定覆盖遗留规则。
 import './styles/local-workbench.css';
 // P1：全屏日志查看器开合计数 —— 查看器本体 portal 到 document.body，
@@ -144,6 +145,23 @@ export default function App() {
   return <MainWindow />;
 }
 
+/**
+ * P1 背景圈闭：全屏日志查看器打开期间给背景根节点加 inert——原生屏蔽整个
+ * 子树（Tab 不能越过覆盖层进入状态页/历史页控件，读屏也不会读到被遮挡内容）。
+ * 查看器经 portal 挂在 document.body，不在本节点内，不会被连带屏蔽。
+ * 从 MainWindow 原样提取（纯重构），仅改为 hook 返回 ref。
+ */
+function useLogViewerInert(): React.RefObject<HTMLDivElement | null> {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => subscribeLogViewerCount((count) => {
+    const el = ref.current;
+    if (!el) return;
+    if (count > 0) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }), []);
+  return ref;
+}
+
 function MainWindow() {
   // 初始态从 localStorage 恢复（重开窗口记住上次 Tab），而非恒为 status。
   const [tab, setTab] = useState<Tab>(readInitialTab);
@@ -152,16 +170,9 @@ function MainWindow() {
   // 「是否提示过」以 localStorage 标记为准，见 readCloseTipShown）。
   const [showCloseTip, setShowCloseTip] = useState(false);
 
-  // P1 背景圈闭：全屏日志查看器打开期间给背景根节点加 inert——原生屏蔽整个
-  // 子树（Tab 不能越过覆盖层进入状态页/历史页控件，读屏也不会读到被遮挡内容）。
-  // 查看器经 portal 挂在 document.body，不在本节点内，不会被连带屏蔽。
-  const appRootRef = useRef<HTMLDivElement>(null);
-  useEffect(() => subscribeLogViewerCount((count) => {
-    const el = appRootRef.current;
-    if (!el) return;
-    if (count > 0) el.setAttribute('inert', '');
-    else el.removeAttribute('inert');
-  }), []);
+  // GAP-01（R4-S1）：跨 Tab 角标逻辑原样提取到 useWorkbenchAttention（纯重构，行为不变）。
+  const { badge: workbenchBadge, clearOnWorkbench } = useWorkbenchAttention(tab);
+  const appRootRef = useLogViewerInert();
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -265,6 +276,18 @@ function MainWindow() {
   /** 选中某 Tab；focus=true 时把焦点跟随到该 Tab 按钮（roving tabindex 约定）。 */
   const selectTab = (next: Tab, focus = false) => {
     setTab(next);
+    if (next === 'workbench') {
+      clearOnWorkbench();
+      // 角标存在时顺手定位到审批卡锚点（GAP-01「点击直达」）。tab-switch.ts 的
+      // detail 白名单暂无工作台 focus 字段且不在本切片边界，故走 DOM 锚点的最佳
+      // 努力定位；参数化深链留待集成。
+      if (workbenchBadge.count > 0) {
+        window.requestAnimationFrame(() => {
+          document.querySelector('[data-testid="timeline-approvals"]')
+            ?.scrollIntoView({ block: 'nearest' });
+        });
+      }
+    }
     if (focus) {
       const meta = TABS.find((t) => t.key === next);
       if (meta) document.getElementById(meta.id)?.focus();
@@ -356,11 +379,26 @@ function MainWindow() {
                     // P3-12①：快捷键提示走词条（zh 全角/en 半角括号，双语表
                     // shell.tabTooltip 承接），不再模板字符串硬拼全角括号。
                     title={shellT('shell.tabTooltip', meta.label, idx + 1)}
+                    // GAP-01：角标同时进可访问名，不只靠视觉数字。
+                    aria-label={
+                      meta.key === 'workbench' && workbenchBadge.count > 0
+                        ? shellT('shell.tabPendingAria', meta.label, workbenchBadge.count)
+                        : undefined
+                    }
                     // roving tabindex：仅当前选中 Tab 可被 Tab 键聚焦
                     tabIndex={active ? 0 : -1}
                   >
                     <TabIcon kind={meta.key} />
                     {meta.label}
+                    {meta.key === 'workbench' && workbenchBadge.count > 0 && (
+                      <span
+                        className={`tab-badge${workbenchBadge.failed ? ' is-error' : ''}`}
+                        data-testid="workbench-tab-badge"
+                        aria-hidden="true"
+                      >
+                        {workbenchBadge.count > 99 ? '99+' : workbenchBadge.count}
+                      </span>
+                    )}
                   </button>
                 </React.Fragment>
               );

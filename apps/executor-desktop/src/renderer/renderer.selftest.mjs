@@ -2415,6 +2415,7 @@ await import('./pages/config/local-model-form.selftest.mjs');
 await import('./pages/config/connection-test-view.selftest.mjs');
 await import('./pages/history/history-error-link.selftest.mjs');
 await import('./local-agent/workbench-ux.selftest.mjs');
+await import('./local-agent/__tests__/session-filter.selftest.mjs');
 
 // ── P1 全屏日志查看器 dialog 语义 / 背景 inert + P2 主进程底色单源守卫 ────
 {

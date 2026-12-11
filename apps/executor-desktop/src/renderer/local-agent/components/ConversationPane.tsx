@@ -30,6 +30,7 @@ import {
   RewindFeedback,
   rewindCheckpoints,
   rewindRequestOf,
+  useDialogFocus,
   t,
   type CfgText,
   type Decision,
@@ -140,6 +141,16 @@ export default function ConversationPane({
   const scrollRef = usePaneRef<HTMLDivElement | null>(null);
   const approvalsAnchorRef = usePaneRef<HTMLDivElement | null>(null);
   const prevTurnCountRef = usePaneRef(0);
+  const filePickerRef = usePaneRef<HTMLDivElement | null>(null);
+  const addFileRef = usePaneRef<HTMLButtonElement | null>(null);
+  // GAP-03：文件弹层的键盘闭环——首个复选框优先聚焦，Tab 圈闭，Esc 关闭并归还到 wb-add-file。
+  const filePickerFocus = useDialogFocus({
+    open: filePickerOpen,
+    onClose: () => setFilePickerOpen(false),
+    containerRef: filePickerRef,
+    returnFocusRef: addFileRef,
+    initialFocusSelector: 'input[type="checkbox"]:not([disabled])',
+  });
 
   const forkBridgeOk = api.hasForkBridge();
   const rewindBridgeOk = hasRewindBridge();
@@ -569,6 +580,7 @@ export default function ConversationPane({
           </span>
           <div style={{ position: 'relative' }}>
             <button
+              ref={addFileRef}
               type="button"
               className="btn btn-xs btn-ghost"
               data-testid="wb-add-file"
@@ -585,10 +597,13 @@ export default function ConversationPane({
             </button>
             {filePickerOpen ? (
               <div
+                ref={filePickerRef}
                 className="localwb-step-action-popover wb-file-picker"
                 data-testid="wb-file-picker"
                 role="dialog"
+                aria-modal="true"
                 aria-label={lt('localWb2.files.title')}
+                onKeyDown={filePickerFocus.onKeyDown}
                 style={{ top: 'auto', bottom: 'calc(100% + 8px)', right: 'auto', left: 0, width: 'min(320px, 88vw)' }}
               >
                 <div className="wb-inspector-head">

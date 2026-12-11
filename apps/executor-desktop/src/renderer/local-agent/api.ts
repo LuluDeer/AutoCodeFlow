@@ -74,6 +74,9 @@ interface SessionMeta {
 type SessionMetaMap = Record<string, SessionMeta>;
 const SESSION_META_KEY = 'localwb.session.meta.v1';
 
+/** 状态筛选档位：全部 + 三种用户可操作的终态/阻塞态。 */
+export type SessionStatusFilter = 'all' | 'waiting_approval' | 'failed' | 'succeeded';
+
 /** 标题/goal 即时过滤；空 query 原样返回（不改排序、不复制数组）。 */
 export function filterSessionsByQuery<T extends LocalSessionView>(items: T[], query: string): T[] {
   const q = query.trim().toLocaleLowerCase();
@@ -81,6 +84,45 @@ export function filterSessionsByQuery<T extends LocalSessionView>(items: T[], qu
   return items.filter((item) =>
     (typeof item.title === 'string' && item.title.toLocaleLowerCase().includes(q)) ||
     (typeof item.goal === 'string' && item.goal.toLocaleLowerCase().includes(q)));
+}
+
+/**
+ * 状态筛选纯函数：'all' 原样返回（不改排序、不复制数组）；
+ * 其余档位只保留 status 精确命中的会话。
+ */
+export function filterSessionsByStatus<T extends LocalSessionView>(
+  items: T[],
+  status: SessionStatusFilter,
+): T[] {
+  if (status === 'all') return items;
+  return items.filter((item) => item.status === status);
+}
+
+/** query + 状态组合过滤（交集）；供纯函数自检与未来控制器复用。 */
+export function filterSessionsByQueryAndStatus<T extends LocalSessionView>(
+  items: T[],
+  query: string,
+  status: SessionStatusFilter,
+): T[] {
+  return filterSessionsByStatus(filterSessionsByQuery(items, query), status);
+}
+
+/**
+ * 各档位计数（all 为传入列表总长，其余为精确 status 计数）。
+ * 调用方传入的列表可以是 query 过滤后的结果——计数口径即「当前搜索结果内」。
+ */
+export function sessionStatusCounts<T extends LocalSessionView>(
+  items: T[],
+): Record<SessionStatusFilter, number> {
+  const counts: Record<SessionStatusFilter, number> = {
+    all: items.length, waiting_approval: 0, failed: 0, succeeded: 0,
+  };
+  for (const item of items) {
+    if (item.status === 'waiting_approval' || item.status === 'failed' || item.status === 'succeeded') {
+      counts[item.status] += 1;
+    }
+  }
+  return counts;
 }
 
 /** 文件名：日期 + 会话标题短串，只留文件系统安全字符。 */

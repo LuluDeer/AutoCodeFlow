@@ -156,6 +156,8 @@ try {
       RewindFeedback: () => createElement('div', null),
       rewindCheckpoints: () => [],
       rewindRequestOf: () => null,
+      // GAP-03：焦点 hook 在真机验证；自检替身只提供稳定 API 形状。
+      useDialogFocus: () => ({ onKeyDown: () => {} }),
     };
     const conversationStep = loadTs('components/ConversationStep.tsx', {
       react,

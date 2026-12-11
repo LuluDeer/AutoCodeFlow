@@ -55,6 +55,110 @@ export function setWorkbenchPortal(factory: PortalFactory): void {
 let focusBeforeRewindPicker: HTMLElement | null = null;
 let stepMenuCleanup: (() => void) | null = null;
 
+/**
+ * R4 GAP-03：弹层键盘闭环共用 hook（进入聚焦 / Tab 圈闭 / Esc 关闭 / 焦点归还）。
+ *
+ * 来源：ConfirmBar 的「进入聚焦主钮 + 卸载归还触发钮 + Esc 取消」与
+ * RewindScopePicker 的「首元素聚焦 + Tab 圈闭」都是组件内联实现，仓内没有
+ * 可导出的等价 hook，故在此提炼一份供文件选择弹层与连接浮层共用，
+ * 不再为第三个弹层复制粘贴同一套逻辑。ConfirmBar 自身带 F-35 捕获阶段
+ * 守卫（renderer.selftest 钉住源码），本轮不改它的文件。
+ *
+ * 只负责键盘语义：不引入任何动画，focus 可见性沿用全局 :focus-visible 绿环，
+ * prefers-reduced-motion 由全局 CSS 统一收口。
+ */
+const a11yReactHooks = React as unknown as {
+  useEffect?: typeof React.useEffect;
+  useRef?: typeof React.useRef;
+};
+/** 自检替身只注入 useState 时退化为 no-op / 普通对象，不把组件渲染带崩。 */
+const useA11yEffect: typeof React.useEffect = a11yReactHooks.useEffect ?? (() => undefined);
+const useA11yRef: typeof React.useRef = a11yReactHooks.useRef ?? ((value: unknown) => ({ current: value })) as typeof React.useRef;
+
+/** 弹层内可聚焦元素候选（与 RewindScopePicker 同口径，补 hidden 过滤）。 */
+export const DIALOG_FOCUSABLE_SELECTOR = 'button:not([disabled]),[href],input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+export function dialogFocusables(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR))
+    .filter((node) => node.isConnected && !node.hasAttribute('hidden'));
+}
+
+export interface FocusTargetRef<T extends HTMLElement = HTMLElement> {
+  current: T | null;
+}
+
+export interface UseDialogFocusOptions<T extends HTMLElement> {
+  /** 弹层是否打开；false 时不做聚焦，卸载/false 时归还焦点 */
+  open: boolean;
+  /** Esc / 关闭按钮共用的关闭回调 */
+  onClose: () => void;
+  /** 弹层容器 ref；首个焦点与圈闭都限定在容器内 */
+  containerRef: FocusTargetRef<T>;
+  /** 触发元素 ref；关闭后焦点归还这里 */
+  returnFocusRef?: FocusTargetRef;
+  /** 打开时优先聚焦的选择器；未命中回落容器第一个可聚焦元素 */
+  initialFocusSelector?: string;
+}
+
+export interface DialogFocusHandlers {
+  onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
+}
+
+export function useDialogFocus<T extends HTMLElement>({
+  open,
+  onClose,
+  containerRef,
+  returnFocusRef,
+  initialFocusSelector,
+}: UseDialogFocusOptions<T>): DialogFocusHandlers {
+  // onClose 每次渲染可能是新箭头函数；只存 ref 不进依赖，避免勾选/异步刷新重渲染时
+  // effect 反复「归还 → 重聚焦」把用户正在操作的元素抢走。
+  const closeRef = useA11yRef(onClose);
+  closeRef.current = onClose;
+
+  useA11yEffect(() => {
+    if (!open) return undefined;
+    const node = containerRef.current;
+    if (!node) return undefined;
+    const preferred = initialFocusSelector ? node.querySelector<HTMLElement>(initialFocusSelector) : null;
+    const target = preferred ?? dialogFocusables(node)[0] ?? node;
+    target.focus();
+    return () => {
+      const back = returnFocusRef?.current;
+      if (back?.isConnected) back.focus();
+    };
+  }, [open]);
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeRef.current();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const node = containerRef.current ?? event.currentTarget;
+    const items = dialogFocusables(node);
+    if (items.length === 0) {
+      event.preventDefault();
+      node.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || active === node)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  return { onKeyDown };
+}
+
 export function StatusChip({ status, text }: { status: LocalSessionStatus | undefined; text: string }): React.JSX.Element {
   return <span className={`localwb-status is-${statusTone(status)}`}>{text}</span>;
 }

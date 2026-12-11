@@ -3126,3 +3126,12 @@
 - **门禁修复**：本轮改 e2e 文件触发 `scripts/check.mjs` 把 `e2e/*.spec.ts` 误传给 vitest（admin-web 明确 exclude e2e）的假红；新增 `isE2eSpec()` 过滤，make check 6/7→5/5。按实测重签两个 selftest 文件体量基线。
 - 验收：最终重建 renderer/main 上三套 e2e **14/14 通过**（cold-resume + workbench-ux + r3-tray-config）。切片独立真机断言：托盘 3/3、审批命名 6/6、顶栏 83/83（含负对照）。英文两档视口审计无溢出。最高级别：浏览器/真机级。中台侧真栈 e2e 只同步断言，待 CI。
 - 对标发现第 4 轮最高优先级 GAP-01（高）：会话待审批/失败无跨 Tab 信号，顶栏角标全 0，用户切页后看不到会话卡住；候选还有搜索空态误报、弹层焦点、错误死胡同、英文省略无 title。详见 AGENT_HANDOFF.md 顶部与 `artifacts/verification/client-ui-r3/`（被 git 忽略）。
+
+### Round 368 — 2026-12-11（跨 Tab 信号、列表信息层级与弹层键盘闭环）
+
+- 输入：第 367 轮对标审计的 5 个候选（R4-S1~S5）。交付 GAP-01/02/03/05；GAP-04 有设计草案未实现，留下一轮。用户持续指定桌面客户端优先。
+- 策略：4 个文件边界互斥切片并行；GAP-04 因与列表/弹层切片共用 controller / ConversationPane / SessionRail，按文件冲突串行原则未派发实现（agent 只产出设计草案）。GAP-01 复用主进程已有 `localAgent:event` 通道，不改 controller、不落盘。
+- 交付：工作台 tab 数字角标（跨 Tab 可见待审批/失败，切回清零，新事件重亮）；会话搜索无命中给清空出口、四档状态筛选带计数（纯函数下沉 api.ts）；文件弹层与连接浮层提炼共用 `useDialogFocus` hook（纯键盘 16/16）。
+- **体量棘轮约束**：基线 99/99 已满不能新增条目，故做纯重构而非放宽：App 角标逻辑抽 `useWorkbenchAttention.ts`（MainWindow 385→300）、SessionRail 抽 4 个模块级组件/函数（347→249）；行为等价性逐项论证，真机 11/11 复跑通过。
+- 验收：最终重建 renderer 上 r4-cross-tab + workbench-ux + cold-resume **13/13 通过**。全门禁绿（make check / test:renderer / i18n 418 键 / size-caps / selftests-wired 35 个 / docs）。最高级别：浏览器/真机级。系统通知未做（Notifier click 路由在边界外，避免第二条真相）；英文长名省略无 title 留下一轮。
+- 下一优先级：GAP-04 错误死胡同（设计草案在 `artifacts/verification/client-ui-r4/error-recovery.md`）。详见 AGENT_HANDOFF.md 顶部。

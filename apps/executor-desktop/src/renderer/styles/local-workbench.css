@@ -129,6 +129,33 @@
 }
 .wb-search:focus { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 
+/* 状态筛选：紧凑分行 chip，计数同屏；选中态只借既有状态色令牌，不新造颜色。 */
+.wb-status-filter { display: flex; flex-wrap: wrap; column-gap: 0; row-gap: var(--space-1); flex: none; }
+.wb-status-filter-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 24px; padding: 2px var(--space-1);
+  border: 1px solid var(--border); border-radius: var(--radius-xs);
+  background: var(--surface-0); color: var(--text2);
+  font-size: var(--fs-xs); line-height: 1.4; white-space: nowrap; cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.wb-status-filter-btn:hover { background: var(--surface-2); }
+.wb-status-filter-btn[aria-pressed='true'] {
+  border-color: var(--accent-border); background: var(--accent-muted); color: var(--color-primary);
+}
+.wb-status-filter-btn.is-waiting[aria-pressed='true'] {
+  border-color: var(--yellow-border); background: var(--yellow-bg); color: var(--yellow-text);
+}
+.wb-status-filter-btn.is-fail[aria-pressed='true'] {
+  border-color: var(--red-border); background: var(--red-bg); color: var(--red-text);
+}
+.wb-status-filter-btn.is-ok[aria-pressed='true'] {
+  border-color: var(--green-border); background: var(--green-bg); color: var(--color-primary);
+}
+.wb-status-filter-count {
+  min-width: 12px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--text3);
+}
+
 .wb-rail-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); }
 .wb-group-title {
   margin: 0 0 var(--space-1); padding: 0 var(--space-1);
@@ -691,6 +718,10 @@
 .wb-rail-empty-icon { width: 28px; height: 28px; color: var(--accent); }
 .wb-rail-empty strong { color: var(--text); font-size: var(--fs-sm); }
 .wb-rail-empty p { margin: 0; max-width: 220px; }
+.wb-rail-empty.is-no-match { gap: var(--space-2); }
+.wb-rail-empty.is-no-match .wb-rail-empty-icon { color: var(--text4); }
+.wb-rail-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-1); }
+.wb-rail-empty-actions .btn { font-size: var(--fs-xs); }
 .wb-session-row.is-active { box-shadow: inset 3px 0 0 var(--accent); }
 .wb-session-time, .wb-msg-meta time, .wb-approval-head time,
 .localwb-step-time, .wb-inspector-hint { color: var(--text3); }

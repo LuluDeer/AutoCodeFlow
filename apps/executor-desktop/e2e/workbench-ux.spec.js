@@ -325,4 +325,48 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await ctx.close();
     }
   });
+
+  test('R4 rail 搜索无命中与状态筛选：清空出口 + 与 query 组合（稳定锚点）', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 });
+    try {
+      const { panel } = ctx;
+      const search = panel.locator('[data-testid="wb-search"]');
+      const rows = panel.locator('.wb-session-row');
+      await expect(search).toBeVisible({ timeout: 15_000 });
+      await expect(rows).toHaveCount(1);
+
+      // 无命中：只出无命中态 + 清空出口，不再误报「还没有任务」给新建 CTA
+      await search.fill('zzzzz-no-match-r4');
+      const noMatch = panel.locator('[data-testid="wb-rail-no-match"]');
+      await expect(noMatch).toBeVisible();
+      await expect(noMatch).toContainText(/没有匹配的会话|No matching sessions/);
+      await expect(noMatch.locator('[data-testid="wb-clear-search"]')).toBeVisible();
+      await expect(noMatch.locator('.btn-primary')).toHaveCount(0);
+      await expect(rows).toHaveCount(0);
+      // 有会话但没搜到：折叠判据走 firstRun，不得把左栏收起来
+      await expect(panel.locator('.localwb.is-rail-collapsed')).toHaveCount(0);
+
+      await noMatch.locator('[data-testid="wb-clear-search"]').click();
+      await expect(search).toHaveValue('');
+      await expect(rows).toHaveCount(1);
+
+      const filterAll = panel.locator('[data-testid="wb-status-filter-all"]');
+      const filterWaiting = panel.locator('[data-testid="wb-status-filter-waiting_approval"]');
+      const filterFailed = panel.locator('[data-testid="wb-status-filter-failed"]');
+      await expect(filterAll).toHaveAttribute('aria-pressed', 'true');
+      await expect(filterWaiting.locator('.wb-status-filter-count')).toHaveText('1');
+      await expect(filterFailed.locator('.wb-status-filter-count')).toHaveText('0');
+      await filterWaiting.click();
+      await expect(filterWaiting).toHaveAttribute('aria-pressed', 'true');
+      await expect(rows).toHaveCount(1);
+      await filterFailed.click();
+      await expect(rows).toHaveCount(0);
+      await expect(panel.locator('[data-testid="wb-rail-no-match"]')).toBeVisible();
+      await expect(panel.locator('[data-testid="wb-clear-filter"]')).toBeVisible();
+      await panel.locator('[data-testid="wb-clear-filter"]').click();
+      await expect(rows).toHaveCount(1);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

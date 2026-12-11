@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import * as api from '../local-agent/api';
 import { relaunchRequest } from '../local-agent/view-model';
 import type { Decision, DecisionExtras, Drawer } from '../local-agent/components/shared';
-import { setWorkbenchPortal, t } from '../local-agent/components/shared';
+import { setWorkbenchPortal, t, useDialogFocus } from '../local-agent/components/shared';
 import SessionRail from '../local-agent/components/SessionRail';
 import ConversationPane from '../local-agent/components/ConversationPane';
 import WorkbenchLanding from '../local-agent/components/WorkbenchLanding';
@@ -53,6 +53,7 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
   const narrow900 = useMediaQuery('(max-width: 899px)');
   const [connectionOpen, setConnectionOpen] = useState(false);
   const centerRef = useRef<HTMLDivElement>(null);
+  const connectionPopoverRef = useRef<HTMLDivElement>(null);
 
   const railDrawer = (narrow900 || railCollapsed) && c.drawer === 'rail';
   const inspectorDrawer = c.drawer === 'inspector';
@@ -95,8 +96,14 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
   }, []);
   const closeConnection = useCallback((): void => {
     setConnectionOpen(false);
-    window.requestAnimationFrame(() => connectionReturnFocusRef.current?.focus());
   }, []);
+  // GAP-03 顺手项：连接浮层补同样的焦点闭环；role 保持 region，不改语义/e2e 锚点。
+  const connectionFocus = useDialogFocus({
+    open: connectionOpen,
+    onClose: closeConnection,
+    containerRef: connectionPopoverRef,
+    returnFocusRef: connectionReturnFocusRef,
+  });
 
   useEffect(() => {
     const node = centerRef.current;
@@ -108,20 +115,6 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
       if (rail) rail.inert = false;
     };
   }, [drawerOpen, inspectorDrawer]);
-
-  useEffect(() => {
-    if (!connectionOpen) return;
-    const popover = document.getElementById(CONNECTION_ID);
-    popover?.querySelector<HTMLElement>('button')?.focus();
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      closeConnection();
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [connectionOpen, closeConnection]);
 
   const onDecide = (key: string, decision: Decision, extras?: DecisionExtras): void => {
     void c.decide(key, decision, extras);
@@ -170,10 +163,13 @@ export default function LocalWorkbench({ active }: { active: boolean }): React.J
             onClick={closeConnection}
           />
           <div
+            ref={connectionPopoverRef}
             id={CONNECTION_ID}
             className="wb-connection-popover"
             role="region"
             aria-label={lt('localWb4.connection.expand')}
+            tabIndex={-1}
+            onKeyDown={connectionFocus.onKeyDown}
           >
             <div className="wb-connection-popover-head">
               <strong>{lt('localWb4.connection.expand')}</strong>
