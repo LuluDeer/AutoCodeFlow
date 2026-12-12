@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as api from '../local-agent/api';
 import { relaunchRequest } from '../local-agent/view-model';
+import { railLoadErrorKeyOf, type RailLoadErrorKey } from '../local-agent/error-copy';
 import type { Decision, DecisionExtras, Drawer } from '../local-agent/components/shared';
 import { setWorkbenchPortal, t, useDialogFocus } from '../local-agent/components/shared';
 import SessionRail from '../local-agent/components/SessionRail';
@@ -80,6 +81,31 @@ export function FilteredOutMain({ query, onClear }: {
         data-testid="wb-main-clear-filter"
         onClick={onClear}
       >{query.trim() ? lt('localWb4.rail.clearSearch') : lt('localWb4.rail.clearFilter')}</button>
+    </div>
+  );
+}
+
+/**
+ * WB-03：窄屏/首启折叠时 rail 是离屏抽屉，列表加载失败若只留在 rail 内，
+ * 用户在主区只会看到首启落地页，误以为「没有会话」。这里在 rail 离屏时把
+ * 错误提升为主区唯一的错误块，并提供与 rail 相同的重试入口。
+ */
+export function MainLoadError({ onRetry, messageKey = 'localWb4.rail.loadFailed' }: {
+  onRetry: () => void;
+  messageKey?: RailLoadErrorKey;
+}): React.JSX.Element {
+  return (
+    <div className="wb-main-empty wb-main-load-error" data-testid="wb-main-load-error" role="alert">
+      <Icon name="warning" className="wb-main-empty-icon wb-main-load-error-icon" />
+      <strong>{lt('localWb4.main.loadErrorTitle')}</strong>
+      <p>{lt(messageKey)}</p>
+      <p className="wb-main-load-error-hint">{lt('localWb4.main.loadErrorBody')}</p>
+      <button
+        type="button"
+        className="btn btn-sm btn-outline"
+        data-testid="wb-main-load-error-retry"
+        onClick={onRetry}
+      >{lt('localWb4.action.retry')}</button>
     </div>
   );
 }
@@ -204,9 +230,9 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   const c = useLocalWorkbenchController(active);
   const { inspectorTab, openInspector, toggleInspector } = useInspectorTabState(c.setDrawer);
   const loading = Boolean(c.bootstrapLoading);
-  // WB-02：控制器以「首次成功列出且从未有过会话」判定首启；此处只消费该判据，
-  // 不在页面层另造一套（列表失败时空数组不算首启，避免把错误态误当空态收起）。
+  // WB-02：首启判据由控制器给出（列表失败空数组不算首启），页面只消费不在本地另造。
   const railCollapsed = Boolean(c.firstRun);
+  const mainLoadErrorKey = railLoadErrorKeyOf(c.listError, c.providerError);
   const narrow900 = useMediaQuery('(max-width: 899px)');
   const [connectionOpen, setConnectionOpen] = useState(false);
   const centerRef = useRef<HTMLDivElement>(null);
@@ -214,10 +240,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   useFocusSessionRequest(c.selectedId, c.selectSession, onFocusSessionSeen);
 
   const selectSessionAndMark = useSelectSessionAndMark(c.selectSession, onFocusSessionSeen);
-  /**
-   * CR-03：状态筛选由本层持有，主区与左栏用同一份「可见会话」判定；
-   * query 仍由 controller 持有（c.visibleSessions 已按 query 过滤）。
-   */
+  /** CR-03：状态筛选由本层持有，主区与左栏共用同一份「可见会话」判定（query 在 controller）。 */
   const [statusFilter, setStatusFilter] = useState<api.SessionStatusFilter>('all');
   const railVisibleSessions = api.filterSessionsByStatus(c.visibleSessions, statusFilter);
   const filteredOutMain = shouldShowFilteredOutMain({
@@ -381,7 +404,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
           onSelect={selectSessionAndMark}
           onNewSession={startNewSession}
           onRename={(id, title) => void c.rename(id, title)}
-          onExport={(id) => void c.exportOne(id)}
+          onExport={(id) => c.exportOne(id)}
           onAskDelete={c.setConfirmDeleteId}
           onCancelDelete={() => c.setConfirmDeleteId(null)}
           onRemove={(id) => void c.remove(id)}
@@ -412,6 +435,8 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
               <span className="wb-skeleton-line is-md" />
               <span className="wb-skeleton-line" />
             </div>
+          ) : mainLoadErrorKey && railPanel.offscreen && !c.activeSession ? (
+            <MainLoadError onRetry={() => void c.bootstrap()} messageKey={mainLoadErrorKey} />
           ) : c.activeSession && filteredOutMain ? (
             <FilteredOutMain query={c.query} onClear={clearSearchAndFilter} />
           ) : c.activeSession ? (

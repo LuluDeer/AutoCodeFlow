@@ -11,6 +11,7 @@
  */
 
 import { ipcErrorMessage } from '../ipc-error';
+import { createCfgTexts, resolveRendererLocale } from '../i18n';
 import type {
   AcfAssignInput,
   PersonalNodeBridge,
@@ -37,6 +38,9 @@ export interface GatePublishInput {
 
 type InvokeFn = (...args: unknown[]) => Promise<unknown>;
 
+/** EN-04：fallback 一律走 i18n key（本层不保留中文硬编码）。 */
+const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
+
 const REQUIRED_METHODS: BridgeMethod[] = [
   'login', 'logout', 'getSession', 'listPendingApprovals', 'decideApproval',
   'listSopDrafts', 'publishSop', 'assignSop', 'listExecutors', 'listProjects',
@@ -55,7 +59,7 @@ function bridge(): Partial<AcfConsoleBridge> | null {
 function requireFn(name: BridgeMethod): InvokeFn {
   const fn = bridge()?.[name];
   if (typeof fn !== 'function') {
-    throw new Error(`中台控制台接口不可用：electronAPI.acfConsole.${String(name)} 缺失（请更新执行器桌面端）`);
+    throw new Error(t('acfConsole.error.bridgeMissing'));
   }
   return fn as InvokeFn;
 }
@@ -84,8 +88,22 @@ async function invokeData<T>(name: BridgeMethod, args: unknown[], fallback: stri
 
 function nonempty(value: unknown, label: string): string {
   const result = typeof value === 'string' ? value.trim() : '';
-  if (result === '') throw new Error(`${label}不能为空`);
+  if (result === '') throw new Error(t(label));
   return result;
+}
+
+const INTERNAL_ERROR_CODES = new Set(['acf_console_failed', 'local_agent_failed']);
+
+/**
+ * EN-04：把内部错误码 / i18n 键名收敛成页面兜底文案。业务错误原样返回，
+ * 只有 preload 兜底码与裸键名不直接暴露给用户。
+ */
+export function acfErrorMessage(err: unknown, fallbackKey: string): string {
+  const message = ipcErrorMessage(err).trim();
+  if (message === '' || INTERNAL_ERROR_CODES.has(message)) return t(fallbackKey);
+  const key = message.match(/^acfConsole\.[A-Za-z0-9_.]+/)?.[0];
+  if (key) return t(key);
+  return message;
 }
 
 /** 页面启动时判定整条桥是否可用；缺方法时不抛，页面显式报错。 */
@@ -97,23 +115,23 @@ export function isAcfConsoleBridgeAvailable(): boolean {
 
 export async function login(input: AcfLoginInput): Promise<void> {
   const payload = {
-    username: nonempty(input?.username, '用户名'),
-    password: nonempty(input?.password, '密码'),
+    username: nonempty(input?.username, 'acfConsole.error.requiredField'),
+    password: nonempty(input?.password, 'acfConsole.error.requiredField'),
   };
   // 故意不读返回 data：它可能含 token，渲染层不持有、不缓存。
-  await invokeOk('login', [payload], '登录中台失败');
+  await invokeOk('login', [payload], t('acfConsole.login.error'));
 }
 
 export async function logout(): Promise<void> {
-  await invokeOk('logout', [], '退出登录失败');
+  await invokeOk('logout', [], t('acfConsole.error.logoutFailed'));
 }
 
 /** 未登录时主进程回 data:null；归一后仍返回 null（不伪造已登录对象）。 */
 export async function getSession(): Promise<AcfSessionView | null> {
-  const raw = await invokeData<unknown>('getSession', [], '登录态读取失败');
+  const raw = await invokeData<unknown>('getSession', [], t('acfConsole.error.sessionFailed'));
   if (raw === null) return null;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('登录态视图格式错误');
+    throw new Error(t('acfConsole.error.sessionShape'));
   }
   const obj = raw as Record<string, unknown>;
   if (obj.authenticated !== true) return null;
@@ -127,23 +145,23 @@ export async function getSession(): Promise<AcfSessionView | null> {
 
 export async function listPendingApprovals(limit?: number): Promise<unknown> {
   const args = typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? [limit] : [];
-  return invokeData<unknown>('listPendingApprovals', args, '待审批列表读取失败');
+  return invokeData<unknown>('listPendingApprovals', args, t('acfConsole.load.approvals.error'));
 }
 
 export async function decideApproval(input: AcfDecisionInput): Promise<void> {
   const decision = input?.decision;
-  if (decision !== 'grant' && decision !== 'deny') throw new Error('审批决策只能是 grant 或 deny');
+  if (decision !== 'grant' && decision !== 'deny') throw new Error(t('acfConsole.error.badDecision'));
   const payload: Record<string, unknown> = {
-    sessionId: nonempty(input?.sessionId, '会话 ID'),
-    key: nonempty(input?.key, '审批项'),
+    sessionId: nonempty(input?.sessionId, 'acfConsole.error.requiredField'),
+    key: nonempty(input?.key, 'acfConsole.error.requiredField'),
     decision,
   };
   if (typeof input.reason === 'string' && input.reason.trim() !== '') payload.reason = input.reason.trim();
-  await invokeOk('decideApproval', [payload], '审批提交失败');
+  await invokeOk('decideApproval', [payload], t('acfConsole.approval.error'));
 }
 
 export async function listSopDrafts(): Promise<unknown> {
-  return invokeData<unknown>('listSopDrafts', [], 'SOP 草稿列表读取失败');
+  return invokeData<unknown>('listSopDrafts', [], t('acfConsole.load.sops.error'));
 }
 
 export async function publishSop(input: AcfPublishInput | GatePublishInput): Promise<void> {
@@ -151,36 +169,36 @@ export async function publishSop(input: AcfPublishInput | GatePublishInput): Pro
   const tier: SopBump | null =
     raw === 'patch' || raw === 'minor' || raw === 'major' ? raw : null;
   const payload: Record<string, unknown> = {
-    id: nonempty(input?.id, 'SOP ID'),
+    id: nonempty(input?.id, 'acfConsole.error.requiredField'),
     // 档位字符串优先；旧 boolean 契约原样透传，主进程两种都认。
     bump: tier ?? (input?.bump === true),
   };
   if (typeof input?.changelog === 'string' && input.changelog.trim() !== '') {
     payload.changelog = input.changelog.trim();
   }
-  await invokeOk('publishSop', [payload], 'SOP 发布失败');
+  await invokeOk('publishSop', [payload], t('acfConsole.sop.error'));
 }
 
 export async function assignSop(input: AcfAssignInput): Promise<void> {
   const payload = {
-    id: nonempty(input?.id, 'SOP ID'),
-    version: nonempty(input?.version, 'SOP 版本'),
-    executorId: nonempty(input?.executorId, '执行器 ID'),
-    executorAddress: nonempty(input?.executorAddress, '执行器地址'),
+    id: nonempty(input?.id, 'acfConsole.error.requiredField'),
+    version: nonempty(input?.version, 'acfConsole.error.requiredField'),
+    executorId: nonempty(input?.executorId, 'acfConsole.error.requiredField'),
+    executorAddress: nonempty(input?.executorAddress, 'acfConsole.error.requiredField'),
   };
-  await invokeOk('assignSop', [payload], 'SOP 指派失败');
+  await invokeOk('assignSop', [payload], t('acfConsole.sop.error'));
 }
 
 export async function listExecutors(): Promise<unknown> {
-  return invokeData<unknown>('listExecutors', [], '执行器列表读取失败');
+  return invokeData<unknown>('listExecutors', [], t('acfConsole.load.executors.error'));
 }
 
 export async function listProjects(): Promise<unknown> {
-  return invokeData<unknown>('listProjects', [], '项目列表读取失败');
+  return invokeData<unknown>('listProjects', [], t('acfConsole.load.projects.error'));
 }
 
 export async function getSystemConfig(key: string): Promise<unknown> {
-  return invokeData<unknown>('getSystemConfig', [nonempty(key, '配置键')], '配置读取失败');
+  return invokeData<unknown>('getSystemConfig', [nonempty(key, 'acfConsole.error.requiredField')], t('acfConsole.config.error'));
 }
 
 /**
@@ -190,8 +208,8 @@ export async function getSystemConfig(key: string): Promise<unknown> {
  */
 export async function registerForUser(input: AcfRegisterInput): Promise<unknown> {
   const payload: Record<string, unknown> = {
-    appName: nonempty(input?.appName, '执行器名称'),
-    address: nonempty(input?.address, '执行器地址'),
+    appName: nonempty(input?.appName, 'acfConsole.error.requiredField'),
+    address: nonempty(input?.address, 'acfConsole.error.requiredField'),
   };
   if (typeof input?.deviceFingerprint === 'string' && input.deviceFingerprint.trim() !== '') {
     payload.deviceFingerprint = input.deviceFingerprint.trim();
@@ -200,28 +218,28 @@ export async function registerForUser(input: AcfRegisterInput): Promise<unknown>
   if (typeof input?.version === 'string' && input.version.trim() !== '') payload.version = input.version.trim();
   if (Array.isArray(input?.capabilities)) payload.capabilities = input.capabilities;
   if (Array.isArray(input?.runtime)) payload.runtime = input.runtime;
-  return invokeData<unknown>('registerForUser', [payload], '一键注册失败');
+  return invokeData<unknown>('registerForUser', [payload], t('acfConsole.device.registerFailed'));
 }
 
 export async function listMyExecutors(): Promise<unknown> {
-  return invokeData<unknown>('listMyExecutors', [], '我的设备列表读取失败');
+  return invokeData<unknown>('listMyExecutors', [], t('acfConsole.device.listFailed'));
 }
 
 export async function requestBinding(input: AcfBindingRequestInput): Promise<unknown> {
-  const payload = { executorId: nonempty(input?.executorId, '设备 ID') };
-  return invokeData<unknown>('requestBinding', [payload], '关联申请提交失败');
+  const payload = { executorId: nonempty(input?.executorId, 'acfConsole.error.requiredField') };
+  return invokeData<unknown>('requestBinding', [payload], t('acfConsole.device.bindingFailed'));
 }
 
 /** 可选探针；后端未提供时返回 ok:false，不打断任何主流程。 */
 export async function testConnection(): Promise<{ ok: boolean; error?: string }> {
   const fn = bridge()?.testConnection;
-  if (typeof fn !== 'function') return { ok: false, error: '连接探测接口不可用' };
+  if (typeof fn !== 'function') return { ok: false, error: t('acfConsole.error.testConnectionUnavailable') };
   try {
     const raw = await fn();
-    expectOk(raw, '连接探测失败');
+    expectOk(raw, t('acfConsole.error.testConnectionFailed'));
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: ipcErrorMessage(err) || '连接探测失败' };
+    return { ok: false, error: ipcErrorMessage(err) || t('acfConsole.error.testConnectionFailed') };
   }
 }
 
@@ -238,7 +256,7 @@ function personalNodeBridge(): Partial<PersonalNodeBridge> | null {
 function requirePersonalNodeFn(name: keyof PersonalNodeBridge): (...args: unknown[]) => Promise<unknown> {
   const fn = personalNodeBridge()?.[name];
   if (typeof fn !== 'function') {
-    throw new Error('本机节点状态接口不可用（请更新执行器桌面端）');
+    throw new Error(t('acfConsole.error.nodeBridgeMissing'));
   }
   return fn as (...args: unknown[]) => Promise<unknown>;
 }
@@ -250,9 +268,9 @@ export async function getPersonalNodeStatus(): Promise<PersonalNodeStatusView | 
   try {
     raw = await fn();
   } catch (err) {
-    throw new Error(ipcErrorMessage(err) || '本机节点状态读取失败');
+    throw new Error(ipcErrorMessage(err) || t('acfConsole.error.nodeStatusFailed'));
   }
-  const env = normalizeEnvelope<PersonalNodeStatusView | null>(raw, '本机节点状态读取失败');
+  const env = normalizeEnvelope<PersonalNodeStatusView | null>(raw, t('acfConsole.error.nodeStatusFailed'));
   return env.data ?? null;
 }
 
@@ -263,9 +281,9 @@ export async function reconnectPersonalNode(): Promise<PersonalNodeStatusView | 
   try {
     raw = await fn();
   } catch (err) {
-    throw new Error(ipcErrorMessage(err) || '本机节点重连失败');
+    throw new Error(ipcErrorMessage(err) || t('acfConsole.error.nodeReconnectFailed'));
   }
-  const env = normalizeEnvelope<PersonalNodeStatusView | null>(raw, '本机节点重连失败');
+  const env = normalizeEnvelope<PersonalNodeStatusView | null>(raw, t('acfConsole.error.nodeReconnectFailed'));
   return env.data ?? null;
 }
 

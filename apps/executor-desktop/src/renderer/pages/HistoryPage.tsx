@@ -7,7 +7,7 @@ import { TAB_SWITCH_EVENT, requestTabSwitch } from '../tab-switch';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // P2-1：增量日志读取响应分类（missing/error 标记 → 错误态而非清空缓冲）。
-import { classifyLogRead, MISSING_AFTER_START_MESSAGE } from '../log-read-classify';
+import { classifyLogRead } from '../log-read-classify';
 // V4 后续优化（6）i18n 二期：历史页文案入双语表（zh 值与原硬编码逐字一致）。
 import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../i18n';
 import HistoryDetailPanel from './history/HistoryDetailPanel';
@@ -210,7 +210,7 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
       const previousTotal = linesRef.current;
       const verdict = classifyLogRead(res, previousTotal);
       if (verdict.kind === 'error') {
-        setError(verdict.message || MISSING_AFTER_START_MESSAGE);
+        setError('reason' in verdict ? t('log.missingAfterStart') : verdict.message);
         pollStoppedRef.current = true;
         if (timerRef.current) {
           clearInterval(timerRef.current);

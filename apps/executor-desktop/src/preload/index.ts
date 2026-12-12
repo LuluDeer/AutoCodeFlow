@@ -160,6 +160,24 @@ interface LocalSessionView extends LocalSessionSummaryView {
   steps: LocalStepView[];
   approvals: LocalApprovalView[];
 }
+/** WB-06：单会话导出与「导出全部」共用同一份显式白名单契约。 */
+interface LocalSessionExportView {
+  format: 'auto-code-flow-local-session';
+  version: 1;
+  exportedAt: string;
+  id: string;
+  title: string;
+  goal: string;
+  workspaceRoot: string;
+  model: string;
+  status: LocalSessionStatus;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+  steps: LocalStepView[];
+  approvals: LocalApprovalView[];
+  conclusion?: { summary: string; detail?: string; timestamp: string };
+}
 interface LocalProviderView {
   id: string;
   label: string;
@@ -479,6 +497,45 @@ function projectLocalSession(raw: unknown): LocalSessionView | null {
       ? source.approvals.map(projectLocalApproval).filter((approval): approval is LocalApprovalView => approval !== null)
       : [],
   };
+}
+
+/**
+ * WB-06：导出信封投影。不能复用 projectLocalSession——它只返回会话视图，
+ * 会把 format/version/exportedAt/conclusion 全部丢掉，导致单会话导出与
+ * 「导出全部」契约不一致。这里保留白名单字段并复用会话/步骤/审批投影。
+ */
+function projectLocalSessionExport(raw: unknown): LocalSessionExportView | null {
+  if (!isLocalRecord(raw) || raw.format !== 'auto-code-flow-local-session' || raw.version !== 1) return null;
+  const exportedAt = boundedText(raw.exportedAt, 64);
+  const session = projectLocalSession(raw);
+  if (!exportedAt || !session) return null;
+  const result: LocalSessionExportView = {
+    format: 'auto-code-flow-local-session',
+    version: 1,
+    exportedAt,
+    id: session.id,
+    title: session.title,
+    goal: session.goal,
+    workspaceRoot: session.workspaceRoot,
+    model: session.model,
+    status: session.status,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    steps: session.steps,
+    approvals: session.approvals,
+  };
+  if (session.deletedAt) result.deletedAt = session.deletedAt;
+  const conclusion = isLocalRecord(raw.conclusion) ? raw.conclusion : null;
+  if (conclusion) {
+    const summary = safeLocalText(conclusion.summary, MAX_STRING_ARG);
+    const timestamp = boundedText(conclusion.timestamp, 64);
+    if (summary && timestamp) {
+      result.conclusion = { summary, timestamp };
+      const detail = safeLocalText(conclusion.detail, MAX_STRING_ARG);
+      if (detail) result.conclusion.detail = detail;
+    }
+  }
+  return result;
 }
 
 function maskLocalBaseUrl(raw: unknown): string {
@@ -1199,7 +1256,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportSession: (id: string) =>
     invokeLocalAgent(
       () => ipcRenderer.invoke('localAgent:exportSession', asString(id)),
-      (data) => (data === null ? null : projectLocalSession(data)),
+      (data) => (data === null ? null : projectLocalSessionExport(data)),
     ),
   forkSession: (input: { id: string; targetStepId: string }) => {
     const value = localAgentInput(input);

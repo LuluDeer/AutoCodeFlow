@@ -933,11 +933,11 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     throw new Error('P2-1: 主进程 log:read / readLogIncremental 未返回 missing 标记（渲染层无法区分「未落盘」与「文件消失」）');
   }
   // ⑥ 分类纯函数：missing/error/shrink/append 四态
-  const { classifyLogRead, MISSING_AFTER_START_MESSAGE } = await import('./log-read-classify.ts');
+  const { classifyLogRead, MISSING_AFTER_START_REASON } = await import('./log-read-classify.ts');
   eq(classifyLogRead({ missing: true }, 0).kind, 'missing', '首读 missing = 合法空态');
   eq(classifyLogRead({ missing: true }, 500).kind, 'error', '已有缓冲后 missing = 错误态');
-  eq(classifyLogRead({ missing: true }, 500).message.length > 0, true, 'missing 错误态必须带人话文案');
-  eq(MISSING_AFTER_START_MESSAGE.length > 0, true, 'missing 兜底文案必须非空');
+  eq(classifyLogRead({ missing: true }, 500).reason, MISSING_AFTER_START_REASON, 'missing 错误态必须带结构化 reason');
+  eq(MISSING_AFTER_START_REASON, 'log_missing_after_start', 'missing reason code 固定');
   eq(classifyLogRead({ error: '被拒绝' }, 0).kind, 'error', 'error 标记 = 错误态');
   eq(classifyLogRead({ lines: ['x'], totalLines: 3 }, 9).kind, 'shrink', 'totalLines 回退 = 轮转');
   eq(classifyLogRead({ lines: ['a', 'b'], totalLines: 5 }, 3).kind, 'append', '正常增量');
@@ -946,7 +946,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   eq(classifyLogRead({}, 0).kind, 'append', '畸形返回不得抛错');
   eq(classifyLogRead(null, 0).kind, 'append', 'null 返回不得抛错');
   // ⑦ 两页查看器必须走分类点（改回裸 totalLines 比较会重新引入静默清空）
-  if (!pages[2].includes('classifyLogRead(') || !pages[0].includes('classifyLogRead(')) {
+  if (![pages[2], pages[0]].every((page) => page.includes('classifyLogRead(') && page.includes("t('log.missingAfterStart')"))) {
     throw new Error('P2-1: HistoryPage/AppsPage 查看器未走 classifyLogRead 分类（轮转/失败语义会漂移）');
   }
   // ⑧ 既有「IPC reject 终止轮询」守卫不回退（NETOPT-7⑥ 口径）

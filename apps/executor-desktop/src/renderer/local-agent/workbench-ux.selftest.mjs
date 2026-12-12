@@ -50,6 +50,11 @@ function loadTsModule(file, deps = {}) {
     'localWb4.connection.online', 'localWb4.connection.offline',
     // CR-03：主区占位两对文案必须真在 texts.ts 的 ZH/EN 块里（lt 缺键会回退键名）。
     'localWb4.main.filteredOutTitle', 'localWb4.main.filteredOutBody',
+    // EN-03：错误态去码后的可读文案（会话/模型/两者同时失败）。
+    'localWb4.rail.loadFailed', 'localWb4.rail.providerLoadFailed', 'localWb4.rail.loadFailedBoth',
+    // WB-03/13/15：主区错误块、导出成功提示与已删除徽标文案。
+    'localWb4.main.loadErrorTitle', 'localWb4.main.loadErrorBody',
+    'localWb4.export.done', 'localWb4.rail.deleted',
   ];
   // Node 22+ 自带 navigator；更早的 Node 需要补一个，否则真 lt 恒走 zh 分支。
   const prevNavigator = globalThis.navigator;
@@ -121,6 +126,7 @@ function loadTsModule(file, deps = {}) {
       sendMessage: async () => ({}),
       filterSessionsByStatus: (list, status) => (status === 'all' ? list : list.filter((s) => s.status === status)),
     },
+    '../local-agent/error-copy': loadTsModule(resolve(here, 'error-copy.ts')),
     '../local-agent/view-model': { relaunchRequest: () => null },
     '../local-agent/components/shared': {
       setWorkbenchPortal() {},
@@ -229,6 +235,26 @@ function loadTsModule(file, deps = {}) {
   const filterNotice = workbench.FilteredOutMain({ query: '', onClear() {} });
   assert.equal(walk(filterNotice).find((node) => node.type === 'button').children[0], 'localWb4.rail.clearFilter', '只有筛选时按钮文案=重置筛选');
 
+  // ②-9 WB-03：760 rail 离屏且列表加载失败 → 主区错误块替代首启落地页，重试可用。
+  let retried = 0;
+  const loadError = workbench.MainLoadError({ onRetry: () => { retried += 1; } });
+  assert.equal(loadError.props.role, 'alert', 'WB-03：主区加载失败用 role=alert');
+  assert.equal(loadError.props['data-testid'], 'wb-main-load-error', 'WB-03：主区错误块 testid 可定位');
+  const loadErrorNodes = walk(loadError);
+  assert.equal(loadErrorNodes.find((node) => node.type === 'strong').children[0], 'localWb4.main.loadErrorTitle', 'WB-03：错误标题走双语键');
+  const loadErrorParas = loadErrorNodes.filter((node) => node.type === 'p').map((node) => node.children[0]);
+  assert.deepEqual(loadErrorParas, ['localWb4.rail.loadFailed', 'localWb4.main.loadErrorBody'], 'WB-03：错误正文与提示走双语键');
+  const retryBtn = loadErrorNodes.find((node) => node.type === 'button');
+  assert.equal(retryBtn.props['data-testid'], 'wb-main-load-error-retry', 'WB-03：重试按钮可定位');
+  retryBtn.props.onClick();
+  assert.equal(retried, 1, 'WB-03：点击重试触发 bootstrap');
+  controller = fakeController({ listError: 'local_agent_failed', firstRun: true, sessions: [], visibleSessions: [] });
+  const mainErrorTypes = typesOf(renderPage({ active: true }));
+  assert.ok(mainErrorTypes.includes('MainLoadError'), 'WB-03：rail 离屏 + 列表失败 → 主区错误块');
+  assert.ok(!mainErrorTypes.includes('WorkbenchLanding'), 'WB-03：错误态不再回落首启落地页');
+  controller = fakeController({ providerError: 'provider_unavailable', firstRun: true, sessions: [], visibleSessions: [] });
+  assert.ok(typesOf(renderPage({ active: true })).includes('MainLoadError'), 'EN-03：仅模型失败 + rail 离屏 → 主区错误块');
+
   // ②-7 占位文案的键在 local-agent/texts.ts（lt 的表，不是 i18n.ts 的 CFG_TEXTS）；
   // 真 lt + zh/en 双侧解析由上面 ① 断言，这里不再重复读表。
 
@@ -285,6 +311,7 @@ function loadTsModule(file, deps = {}) {
       sessionStatusCounts: () => ({ all: 3, waiting_approval: 0, failed: 1, succeeded: 1 }),
     },
     '../view-model': { isActiveStatus: (status) => status === 'running' || status === 'queued' },
+    '../error-copy': loadTsModule(resolve(here, 'error-copy.ts')),
     './shared': { t: (key) => key },
     '../texts': { lt: (key) => key },
     '../texts-session': { tSession: (key) => key },
@@ -312,6 +339,12 @@ function loadTsModule(file, deps = {}) {
   }
 
   // ③-1 纯函数：方向键边界、Home/End 与 roving 归属。
+  const railCopy = loadTsModule(resolve(here, 'error-copy.ts'));
+  assert.equal(railCopy.railLoadErrorKeyOf(null, null), null, 'EN-03：两路都无错误 → 不渲染错误卡');
+  assert.equal(railCopy.railLoadErrorKeyOf('x', null), 'localWb4.rail.loadFailed', 'EN-03：仅会话失败');
+  assert.equal(railCopy.railLoadErrorKeyOf(null, 'y'), 'localWb4.rail.providerLoadFailed', 'EN-03：仅模型失败');
+  assert.equal(railCopy.railLoadErrorKeyOf('x', 'y'), 'localWb4.rail.loadFailedBoth', 'EN-03：两路同时失败合并');
+
   assert.equal(rail.nextSessionIndex(0, 6, 'ArrowDown'), 1, 'ArrowDown 前移一格');
   assert.equal(rail.nextSessionIndex(5, 6, 'ArrowDown'), 5, 'ArrowDown 末行不越界');
   assert.equal(rail.nextSessionIndex(0, 6, 'ArrowUp'), 0, 'ArrowUp 首行不越界');
@@ -357,6 +390,68 @@ function loadTsModule(file, deps = {}) {
   assert.equal(firstRun.filter((node) => typeof node.props?.className === 'string' && node.props.className.includes('wb-session-main')).length, 0, '首启空态没有会话 Tab 站');
   const noMatch = walk(renderRail({ sessions: [], selectedId: null, query: 'zzz' }));
   assert.ok(noMatch.some((node) => node.props?.['data-testid'] === 'wb-rail-no-match'), '搜索零命中 RailEmptyState 保留');
+  // WB-03：列表加载失败时错误优先，不得叠加「没有匹配的会话」。
+  const listErrorEmpty = walk(renderRail({ sessions: [], selectedId: null, listError: 'local_agent_failed' }));
+  assert.ok(listErrorEmpty.some((node) => node.props?.['data-testid'] === 'wb-rail-load-error'), 'WB-03：rail 失败提示仍在');
+  assert.ok(!listErrorEmpty.some((node) => node.props?.['data-testid'] === 'wb-rail-no-match'), 'WB-03：错误态不叠加 no-match 空态');
+
+  // WB-15：已删除行有显式「已删除」徽标（不只是 opacity）。
+  const deletedSession = { ...sessions[1], deletedAt: '2026-01-02T00:00:00.000Z' };
+  const deletedTree = walk(renderRail({ sessions: [deletedSession], selectedId: 's2' }));
+  assert.ok(deletedTree.some((node) => typeof node.props?.className === 'string' && node.props.className.includes('wb-deleted-badge')), 'WB-15：已删除行显示徽标');
+
+  // WB-19：Shift+F10（event.key=F10）+ 普通 F10 / ContextMenu 都打开菜单并聚焦首项。
+  const f10Tree = renderRail();
+  const f10Main = walk(f10Tree).find((node) => typeof node.props?.className === 'string'
+    && node.props.className.includes('wb-session-main') && node.props.tabIndex === 0);
+  for (const [key, shiftKey] of [['F10', true], ['F10', false], ['ContextMenu', false]]) {
+    let opened = false;
+    let focused = 0;
+    let prevented = 0;
+    const details = {
+      open: false,
+      querySelector: (selector) => (selector.includes('button') ? { focus: () => { focused += 1; } } : null),
+    };
+    const li = { querySelector: (selector) => (selector.includes('details') ? details : null) };
+    f10Main.props.onKeyDown({
+      key, shiftKey,
+      preventDefault: () => { prevented += 1; },
+      currentTarget: { closest: () => li },
+    });
+    opened = details.open;
+    assert.equal(opened, true, `WB-19：${key}${shiftKey ? '+Shift' : ''} 打开行菜单`);
+    assert.equal(focused, 1, `WB-19：${key}${shiftKey ? '+Shift' : ''} 聚焦菜单首项`);
+    assert.equal(prevented, 1, `WB-19：${key}${shiftKey ? '+Shift' : ''} 阻止默认行为`);
+  }
+
+  // WB-04：菜单项点击后 details 关闭（删除确认/恢复不再被菜单压住）。
+  const actionTree = renderRail({ sessions: [deletedSession], selectedId: 's2' });
+  const restoreButton = walk(actionTree).find((node) => node.type === 'button' && node.children?.[0] === 'localWb3.session.restore');
+  const actionDetails = { open: true };
+  restoreButton.props.onClick({ currentTarget: { closest: () => actionDetails } });
+  assert.equal(actionDetails.open, false, 'WB-04：菜单项点击后关闭菜单');
+
+  // ③-5 EN-03：会话与模型同时失败 → rail 只渲染一张可读错误卡，内部码不得出现。
+  const flattenText = (node) => {
+    if (typeof node === 'string') return node;
+    if (Array.isArray(node)) return node.map(flattenText).join(' ');
+    if (!node || typeof node !== 'object') return '';
+    return (node.children || []).map(flattenText).join(' ');
+  };
+  const loadErrorTree = renderRail({ listError: 'local_agent_failed', providerError: 'local_agent_failed', onRetry() {} });
+  const alerts = walk(loadErrorTree).filter((node) => typeof node.props?.className === 'string' && node.props.className.includes('wb-alert'));
+  assert.equal(alerts.length, 1, 'EN-03：rail 两张错误卡必须去重为一张');
+  const loadErrorText = flattenText(alerts[0]);
+  assert.ok(loadErrorText.includes('localWb4.rail.loadFailedBoth'), 'EN-03：失败卡必须走双语键渲染');
+  assert.ok(!loadErrorText.includes('local_agent_failed'), 'EN-03：不得暴露 local_agent_failed 内部码');
+  assert.ok(walk(loadErrorTree).some((node) => node.props?.['data-testid'] === 'wb-provider-retry'), 'EN-03：重试按钮必须可用');
+
+  // ③-6 WB-02/WB-05 布局回归的静态判据（真实几何由 wb-fixes-probe.cjs 断言）。
+  const css = readFileSync(resolve(here, '..', 'styles', 'local-workbench.css'), 'utf8');
+  assert.match(css, /\.wb-session-row\.is-menu-open\s*\{[^}]*z-index/, 'WB-05：菜单打开行必须提升 z-index');
+  assert.doesNotMatch(css, /\.wb-session-row\.is-deleted\s*\{\s*opacity/, 'WB-05：已删除行不得整行 opacity 形成 stacking context');
+  const paneSrc = readFileSync(resolve(here, 'components', 'ConversationPane.tsx'), 'utf8');
+  assert.match(paneSrc, /APPROVAL_TOP_SAFE_GAP\s*=\s*24/, 'WB-02：审批卡顶部安全距离常量必须为 24px');
 
   console.log('CR10-01/03 会话列表 roving 自检: 纯函数/唯一 Tab 站/aria-current/菜单退出 Tab 序/空态 通过');
 }

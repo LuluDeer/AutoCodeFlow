@@ -170,7 +170,12 @@
 }
 .wb-session-row:hover { background: var(--surface-2); }
 .wb-session-row.is-active { background: var(--accent-muted); }
-.wb-session-row.is-deleted { opacity: 0.6; }
+/* WB-05/WB-15：只淡化行主体，不在整行上开 opacity stacking context；
+   否则菜单 z-index 会被下一行覆盖，「恢复」点击不到。 */
+.wb-session-row.is-deleted .wb-session-main { opacity: 0.6; }
+/* WB-04/05：菜单打开期间把行提升到同一列表的顶层（行间 z-index 生效）。 */
+.wb-session-row.is-menu-open { z-index: 40; }
+.wb-session-row:has(.wb-row-menu[open]) { z-index: 40; }
 .wb-session-main {
   display: flex; align-items: center; gap: var(--space-2);
   width: 100%; min-height: 34px; padding: 4px var(--space-2);
@@ -237,11 +242,21 @@
   overflow: hidden; overflow-wrap: anywhere; text-overflow: ellipsis; white-space: normal;
 }
 .wb-session-time { flex: none; font-size: 11px; color: var(--text4); white-space: nowrap; }
+.wb-session-export-hint {
+  padding: 2px var(--space-2) 4px;
+  font-size: var(--fs-xs); color: var(--green); overflow-wrap: anywhere;
+}
 .wb-pending-badge {
   flex: none; font-size: var(--fs-xs); padding: 1px 6px; border-radius: 999px;
   color: var(--yellow-text); background: var(--yellow-bg); white-space: nowrap;
 }
+.wb-deleted-badge {
+  flex: none; font-size: var(--fs-xs); padding: 1px 6px; border-radius: 999px;
+  color: var(--text3); background: var(--surface-2); border: 1px dashed var(--border-strong);
+  white-space: nowrap;
+}
 .wb-row-menu { position: relative; flex: none; }
+.wb-row-menu[open] { z-index: 60; }
 .wb-row-menu > summary {
   list-style: none; cursor: pointer; color: var(--text3);
   width: 22px; height: 22px; display: flex; align-items: center; justify-content: center;
@@ -252,11 +267,13 @@
 .wb-row-menu > summary::-webkit-details-marker { display: none; }
 .wb-row-menu > summary:focus-visible { opacity: 1; outline: 2px solid var(--border-focus); }
 .wb-row-menu-list {
-  position: absolute; top: 22px; right: 0; z-index: 20;
+  position: absolute; top: 22px; right: 0; z-index: 60;
   min-width: 140px; padding: var(--space-1);
   border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--surface-0); box-shadow: var(--shadow-md);
 }
+/* 列表内最后一行的菜单向上展开，避免被 .wb-rail-list 的 overflow-y 裁掉。 */
+.wb-group-list > .wb-session-row:last-child .wb-row-menu-list { top: auto; bottom: 22px; }
 .wb-row-menu-list button {
   display: block; width: 100%; padding: 6px var(--space-2);
   border: 0; border-radius: var(--radius-xs); background: none;
@@ -302,6 +319,7 @@
   font-size: var(--fs-sm); line-height: 1.6;
 }
 .wb-main-empty-icon { width: 28px; height: 28px; flex: none; color: var(--text4); }
+.wb-main-load-error-icon { color: var(--red-text); }
 .wb-main-empty strong { color: var(--text); font-size: var(--fs-lg); font-weight: 600; }
 .wb-main-empty p { margin: 0; max-width: 320px; overflow-wrap: anywhere; }
 .wb-main-empty .btn { margin-top: var(--space-2); }
@@ -751,6 +769,8 @@
   .wb-inspector { width: min(var(--wb-inspector-drawer-w), 100%); }
   .wb-option-fields { grid-template-columns: 1fr; }
   .wb-composer-actions .wb-hint { display: none; }
+  /* WB-02：窄屏顶部对齐审批卡时保留安全距离（即使卡前没有消息也不贴顶）。 */
+  .wb-approvals-anchor { padding-top: 24px; }
 }
 
 /* WB-02：首启空态复用窄屏抽屉机制——左栏默认滑出视口，顶部「会话」按钮打开它。

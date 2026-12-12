@@ -57,7 +57,7 @@ import UserImportModal from '../components/users/UserImportModal';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
 // S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
-import { useListTableCompact } from './task-list/useListTableCompact';
+import { LIST_TABLE_NARROW_HIDDEN_KEYS, useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
 // USER-SEARCH-01：搜索防抖（列表查询跟随 debounced 值，输入框即时回显）
 import { useDebounce } from '../hooks/useDebounce';
 // URL-SYNC-02（审计 P2）：双向 URL 同步（外部深链/前进后退真正生效）
@@ -128,6 +128,17 @@ function UserActiveSwitch(props: {
       <span style={{ display: 'inline-flex' }}>{sw}</span>
     </Tooltip>
   );
+}
+
+const USER_COMPACT_HIDDEN_KEYS = new Set(['email', 'role']);
+
+/** AR-381-06：<1024 再收「创建时间」；列过滤与页面 state 解耦，避免主函数体变长。 */
+function visibleUserColumns<T extends { key?: unknown }>(columns: T[], narrow: boolean): T[] {
+  return columns.filter((c) => {
+    const key = String(c.key);
+    if (USER_COMPACT_HIDDEN_KEYS.has(key)) return false;
+    return !(narrow && (LIST_TABLE_NARROW_HIDDEN_KEYS.users as readonly string[]).includes(key));
+  });
 }
 
 export default function UserManagementPage() {
@@ -406,6 +417,8 @@ export default function UserManagementPage() {
   // S3（R8）：1024 内容宽 762，六列 1070 会内部横滚 308px。
   // <1440 只保留用户名/状态/创建时间/操作；邮箱/角色收进紧凑模式，≥1440 全部恢复。
   const isCompactTable = useListTableCompact();
+  // AR-381-06：<1024 第二档——820 内容宽 698，再收「创建时间」（720→540）。
+  const isNarrowTable = useListTableNarrow();
 
   // 桌面端：越界 page 数据到达后钳到末页（antd 分页器只视觉夹取、不触发 onChange，
   // 不主动 setPage 会停在「暂无用户 + 共 1 条」）；移动端保留「回到第一页」出口。
@@ -517,11 +530,9 @@ export default function UserManagementPage() {
     },
   ];
 
-  // S3（R8）：紧凑模式过滤邮箱/角色两个低优先列（720px < 762 内容宽）。
-  const compactHiddenKeys = new Set(['email', 'role']);
-  const tableColumns = isCompactTable
-    ? columns.filter((c) => !compactHiddenKeys.has(String(c.key)))
-    : columns;
+  // S3（R8）：紧凑模式过滤邮箱/角色两个低优先列（720px < 762 内容宽）；
+  // AR-381-06：<1024 再收「创建时间」→ 540（820 内容宽 698）。
+  const tableColumns = isCompactTable ? visibleUserColumns(columns, isNarrowTable) : columns;
 
   return (
     // UI 打磨：去掉页级 padding 24——MainLayout Content 已有 20/24 内边距，
@@ -651,7 +662,7 @@ export default function UserManagementPage() {
             // P1-1：状态列 80→130（Switch+Tag 并排），scroll.x 成对 +50。
             // R17 task-68：操作列 240→250 修掉 fixed-end 5px 缝隙，scroll.x 同步 1070。
             // S3（R8）：紧凑四列（160+130+180+250=720）在 1024 内容宽内，无内部横滚。
-            scroll={{ x: isCompactTable ? 720 : 1070 }}
+            scroll={{ x: isNarrowTable ? 540 : isCompactTable ? 720 : 1070 }}
             pagination={error ? false : {
               current: displayPage,
               pageSize,

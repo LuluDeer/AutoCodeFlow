@@ -83,6 +83,7 @@ import { useConfigWriter } from './config/use-config-writer';
 // 本页只留 hook 调用点（见下方「配置源层」）与两处 JSX 接线（错误行 / 同步提示）。
 import { listText } from './config/config-source';
 import { useConfigSource } from './config/use-config-source';
+import { rememberLanguageReloadView, takeLanguageReloadView } from './config/language-reload-view';
 // T4：JS 显式 behavior 绕过 CSS 的 reduced-motion 兜底，调用点先问系统偏好。
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 
@@ -201,6 +202,16 @@ const NAV_GROUPS: { labelKey: string; sections: SectionId[] }[] = [
   { labelKey: 'cfgx.nav.system', sections: ['about'] },
 ];
 
+/** EN-01：语言切换重载时的视图快照（模块求值即消费，仅本次重载有效）。 */
+const languageReloadView = takeLanguageReloadView();
+/** 供模块级 languageChangeReloadsUi 读取当前分区（每次渲染同步）。 */
+let activeSectionForLanguageReload: SectionId = 'connection';
+
+function initialConfigSection(): SectionId {
+  const saved = languageReloadView?.section;
+  return SECTIONS.some((section) => section.id === saved) ? (saved as SectionId) : 'connection';
+}
+
 // UI V5：域名校验只做 UI 提示（不去重、不阻断保存）。字形规则与主进程
 // agent/domain-allowlist.ts 同源：至少一个点、标签首尾非连字符、无通配符。
 const DOMAIN_RE = /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
@@ -279,10 +290,11 @@ function formatDiffValue(t: (key: string, ...args: (string | number | boolean)[]
  */
 function languageChangeReloadsUi(before: unknown, after: unknown): boolean {
   const getLanguage = () => navigator.language;
-  return (
+  const changed =
     resolveRendererLocale(getLanguage, uiLanguageValue(before)) !==
-    resolveRendererLocale(getLanguage, uiLanguageValue(after))
-  );
+    resolveRendererLocale(getLanguage, uiLanguageValue(after));
+  if (changed) rememberLanguageReloadView(activeSectionForLanguageReload);
+  return changed;
 }
 
 function parseListText(value: string): string[] {
@@ -327,7 +339,8 @@ export default function ConfigPage() {
   const [pendingField, setPendingField] = useState<string | null>(null);
   // UI V5：失焦校验提示（仅 UI 提示，不改变既有 clamp/save 语义）。
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [active, setActive] = useState<SectionId>('connection');
+  const [active, setActive] = useState<SectionId>(initialConfigSection);
+  activeSectionForLanguageReload = active;
   // DSK-04：开机自启走独立 IPC（autolaunch:get/set，即时生效，不经保存按钮），
   // 与托盘菜单的「开机自启」复选框同源（setAutoLaunch 后主进程会 rebuildMenu）。
   const [autoLaunch, setAutoLaunch] = useState(false);
@@ -346,6 +359,8 @@ export default function ConfigPage() {
   // 合法值）；blur 才走完整 parseBoundedInt（空串=回落默认、越界钳制）并清
   // 草稿——「所见即所存」的保存语义不变，输入过程中不再被回填打断。
   const [numDrafts, setNumDrafts] = useState<Record<string, string>>({});
+  // EN-01：语言重载后恢复 .cfg-scroll 的滚动位置（只消费一次视图快照）。
+  const scrollRestoredRef = useRef(false);
   // P3-7：失焦钳制的一次性可读提示（key=字段名，渲染于对应字段 hint 位）。
   // 向导对同场景有显式 portRange/portRequired 错误条，设置页此前静默改写，
   // 用户不知道自己填的值被改了。6s 自动消退（同 checkMsg 的 timer 纪律）。
@@ -819,7 +834,15 @@ export default function ConfigPage() {
 
       {/* 内容区 */}
       <div className="cfg-body">
-        <div className="cfg-scroll">
+        <div
+          className="cfg-scroll"
+          ref={(node) => {
+            if (!node || scrollRestoredRef.current) return;
+            scrollRestoredRef.current = true;
+            const top = languageReloadView?.scrollTop ?? 0;
+            if (top > 0) requestAnimationFrame(() => { node.scrollTop = top; });
+          }}
+        >
           <div className="cfg-scroll-inner">
 
           {/* NETOPT-7⑤：首屏配置读取失败——脱离「加载中」后必须把原因呈现出来，

@@ -94,6 +94,13 @@ const usePaneEffect: typeof React.useEffect = reactHooks.useEffect ?? (() => und
 /** useNowTicker 只要求「存在 running 行」才走每秒时钟；这里仅借它驱动重渲染。 */
 const STAGE_TICKER_RECORDS = [{ status: 'running', startTime: 0 }];
 
+/**
+ * WB-02：小视口把审批卡顶对齐滚动区时保留的安全距离。
+ * 760×700 实测原实现把卡顶对齐到滚动区 top（0px），标题行被会话头裁掉约 20px；
+ * 这里统一留 24px，保证「需要你确认」标题整行可见。
+ */
+const APPROVAL_TOP_SAFE_GAP = 24;
+
 /** GAP-04：错误恢复计划里的 hint 档位 → 文案键（pane 只做映射，不做分类判断）。 */
 const ACTION_ERROR_HINT_KEY: Record<ActionErrorHint, LtKey> = {
   permission: 'localWb4.error.hint.permission',
@@ -321,7 +328,10 @@ export default function ConversationPane({
   }, [turns.length, approvals.length, atBottom, pendingApproval, activeSession.id, activeSession.status, firstApprovalKey]);
 
   usePaneEffect(() => {
-    if (!pendingApproval || !approvalsViewportTooShort()) return;
+    if (!pendingApproval) return;
+    // WB-02：即使滚动区高度够（760×700 实测 clientHeight=345），滚到底也可能把
+    // 审批卡顶部顶出视口（card top 196 < scroll top 216）。只要卡不完整可见就顶对齐。
+    if (!approvalsViewportTooShort() && approvalCardFullyVisible() && approvalTopGap() >= APPROVAL_TOP_SAFE_GAP - 2) return;
     setAtBottom(false);
     // 详情回填与消息高度计算分多帧完成；连续几帧把审批卡拉到视口顶部，
     // 避免先对齐后又被新增消息顶下去（800×600 实测过这个竞态）。
@@ -337,8 +347,8 @@ export default function ConversationPane({
       if (!node || !anchor) return;
       const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
       if (typeof card.getBoundingClientRect !== 'function') return;
-      const delta = card.getBoundingClientRect().top - node.getBoundingClientRect().top;
-      if (Math.abs(delta) > 8 && tries < 12) {
+      const delta = card.getBoundingClientRect().top - node.getBoundingClientRect().top - APPROVAL_TOP_SAFE_GAP;
+      if (Math.abs(delta) > 2 && tries < 12) {
         node.scrollTop = Math.max(0, node.scrollTop + delta);
         tries += 1;
         frame = requestAnimationFrame(settle);
@@ -403,6 +413,16 @@ export default function ConversationPane({
     setNewCount(0);
   }
 
+  /** WB-02：审批卡顶与滚动区顶的当前间距（px）；无布局信息时按 0 处理。 */
+  function approvalTopGap(): number {
+    const node = scrollRef.current;
+    const anchor = approvalsAnchorRef.current;
+    if (!node || !anchor || typeof node.getBoundingClientRect !== 'function' || typeof anchor.getBoundingClientRect !== 'function') return 0;
+    const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
+    if (typeof card.getBoundingClientRect !== 'function') return 0;
+    return card.getBoundingClientRect().top - node.getBoundingClientRect().top;
+  }
+
   /** 小视口判据：审批卡自身高度已接近/超过对话区可视高度时，滚到底必然把标题顶出视口。 */
   function approvalsViewportTooShort(): boolean {
     const node = scrollRef.current;
@@ -417,7 +437,7 @@ export default function ConversationPane({
     return node.clientHeight > 0 && height + 24 > node.clientHeight;
   }
 
-  /** 把审批卡顶部对齐对话区顶部（视口内），只改几何属性，不引入主题令牌。 */
+  /** 把审批卡顶部对齐对话区顶部（留 WB-02 安全距离），只改几何属性，不引入主题令牌。 */
   function alignApprovalsTop(): void {
     const node = scrollRef.current;
     const anchor = approvalsAnchorRef.current;
@@ -425,7 +445,7 @@ export default function ConversationPane({
     const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
     const cardTop = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect().top : 0;
     const nodeTop = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect().top : 0;
-    node.scrollTop = Math.max(0, node.scrollTop + (cardTop - nodeTop));
+    node.scrollTop = Math.max(0, node.scrollTop + (cardTop - nodeTop - APPROVAL_TOP_SAFE_GAP));
   }
 
   function anchorRectOf(element: Element): AnchorRect {

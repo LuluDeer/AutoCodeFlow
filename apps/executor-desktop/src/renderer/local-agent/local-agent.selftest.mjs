@@ -50,7 +50,7 @@ function loadPreloadForTest() {
     './bridge-args': loadTsModule(resolve(root, '..', '..', 'preload', 'bridge-args.ts')),
     './local-app-control-view': loadTsModule(resolve(root, '..', '..', 'preload', 'local-app-control-view.ts')),
     '../main/switch-tab-buffer': loadTsModule(resolve(root, '..', '..', 'main', 'switch-tab-buffer.ts')),
-  }, `${readFileSync(preloadFile, 'utf8')}\nexport { safeLocalText, projectLocalStep, projectLocalApproval };\n`);
+  }, `${readFileSync(preloadFile, 'utf8')}\nexport { safeLocalText, projectLocalStep, projectLocalApproval, projectLocalSessionExport };\n`);
 }
 
 const session = (id, updatedAt, status = 'idle') => ({
@@ -523,6 +523,13 @@ assert.deepEqual(vm.changedPathsOf([newFileStep]), ['new.md'], '新建文件仍�
     assert.equal(locale('auto', 'en-US'), 'en', 'CR10-04：auto + en 系统 → 英文');
     assert.equal(locale(undefined, 'zh-CN'), 'zh', 'CR10-04：未设置 + zh 系统 → 中文（跟随系统）');
     assert.equal(locale(undefined, 'en-US'), 'en', 'CR10-04：未设置 + en 系统 → 英文（跟随系统）');
+    // EN-01：产品态下显式 setting 必须覆盖启动期持久值（语言切换判定依赖这一点）。
+    systemLocale = 'zh-CN';
+    i18n.setRendererLanguageSetting('zh');
+    assert.equal(i18n.resolveRendererLocale(() => 'zh-CN', 'en'), 'en', 'EN-01：zh→en 的 after 必须解析为 en（不得沿用启动值）');
+    i18n.setRendererLanguageSetting('en');
+    assert.equal(i18n.resolveRendererLocale(() => 'zh-CN', 'auto'), 'zh', 'EN-01：auto + zh 系统必须解析为 zh');
+    assert.equal(i18n.resolveRendererLocale(() => 'zh-CN', 'zh'), 'zh', 'EN-01：en→zh 的 after 必须解析为 zh');
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
@@ -654,7 +661,32 @@ assert.deepEqual(vm.changedPathsOf([newFileStep]), ['new.md'], '新建文件仍�
   assert.equal(filesOf(Array.from({ length: 60 }, (_, i) => `out/f${i}.md`)).length, 50);
 }
 
-console.log(`L-UI local-agent 纯函数自检: 38 组断言通过（含 CR10-04 产品 locale / CR10-06 角标基线 / CV-02 工具文本边界）`);
+// ㊵ WB-06：单会话导出必须保留 format/version/exportedAt/conclusion 信封，
+//     不能退化成只有会话字段的 projectLocalSession 投影。
+{
+  const preload = loadPreloadForTest();
+  const exported = preload.projectLocalSessionExport({
+    format: 'auto-code-flow-local-session',
+    version: 1,
+    exportedAt: '2026-12-13T00:00:00.000Z',
+    id: 's-export', title: '导出会话', goal: '导出', workspaceRoot: '/data/project/acf-demo',
+    model: 'local/demo', status: 'succeeded',
+    createdAt: '2026-12-12T00:00:00.000Z', updatedAt: '2026-12-13T00:00:00.000Z',
+    steps: [{ seq: 1, kind: 'assistant', summary: '完成', detail: 'ok', timestamp: '2026-12-13T00:00:00.000Z' }],
+    approvals: [],
+    conclusion: { summary: '完成', detail: 'ok', timestamp: '2026-12-13T00:00:00.000Z' },
+  });
+  assert.equal(exported.format, 'auto-code-flow-local-session', 'WB-06：format 信封保留');
+  assert.equal(exported.version, 1, 'WB-06：version 保留');
+  assert.equal(exported.exportedAt, '2026-12-13T00:00:00.000Z', 'WB-06：exportedAt 保留');
+  assert.equal(exported.conclusion?.summary, '完成', 'WB-06：conclusion 保留');
+  assert.equal(exported.steps.length, 1, 'WB-06：steps 保留');
+  assert.equal(exported.workspaceRoot, 'acf-demo', 'WB-06：workspaceRoot 仍按既有基名投影');
+  assert.equal(preload.projectLocalSessionExport({ format: 'wrong', version: 1, exportedAt: 'x' }), null, 'WB-06：非契约信封拒绝');
+  assert.equal(preload.projectLocalSessionExport({ format: 'auto-code-flow-local-session', version: 1 }), null, 'WB-06：缺 exportedAt 拒绝');
+}
+
+console.log(`L-UI local-agent 纯函数自检: 39 组断言通过（含 CR10-04 产品 locale / CR10-06 角标基线 / WB-06 导出契约）`);
 
 // 工作台 UX 行为自检（首屏 loading / 抽屉语义 / 审批跳转 / 回退 scope 弹层）：
 // 独立文件，真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。

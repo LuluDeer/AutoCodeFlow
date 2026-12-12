@@ -10,7 +10,6 @@
  * 页面常驻挂载，非 active 不发任何中台请求。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ipcErrorMessage } from '../ipc-error';
 import * as api from '../acf-console/api';
 import {
   AUTH_INVALIDATION_MESSAGE,
@@ -64,7 +63,11 @@ function emptySectionLoading(): Record<AcfSectionKey, boolean> {
 }
 
 function errText(err: unknown, fallbackKey: string): string {
-  return ipcErrorMessage(err) || t(fallbackKey);
+  // EN-04：内部错误码/裸键名统一收敛到当前语言的兜底文案，绝不直出。
+  if (err instanceof Error && err.message === AUTH_INVALIDATION_MESSAGE) {
+    return t('acfConsole.error.authInvalid');
+  }
+  return api.acfErrorMessage(err, fallbackKey);
 }
 
 /**
@@ -77,7 +80,7 @@ async function refreshInvalidatedSession(
   try {
     if (!sanitizeSessionView(await api.getSession())) {
       setSession(null);
-      return AUTH_INVALIDATION_MESSAGE;
+      return t('acfConsole.error.authInvalid');
     }
   } catch {
     // 回读失败属"可能是别的错误"：不伪造登出，沿用原操作错误。
@@ -176,9 +179,9 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
     setSectionErrors((prev) => ({ ...prev, [section]: null }));
     try {
       if (section === 'approvals') {
-        setApprovals(toApprovalViews(await api.listPendingApprovals(), t('acfConsole.approval.error')));
+        setApprovals(toApprovalViews(await api.listPendingApprovals(), t('acfConsole.load.approvals.error')));
       } else if (section === 'sops') {
-        const views = toSopDraftViews(await api.listSopDrafts(), t('acfConsole.sop.error'));
+        const views = toSopDraftViews(await api.listSopDrafts(), t('acfConsole.load.sops.error'));
         setSops(views);
         setAssignInputs((prev) => {
           const next = { ...prev };
@@ -198,15 +201,15 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
           return next;
         });
       } else if (section === 'executors') {
-        setExecutors(toExecutorViews(await api.listExecutors(), t('acfConsole.executor.error')));
+        setExecutors(toExecutorViews(await api.listExecutors(), t('acfConsole.load.executors.error')));
       } else {
-        setProjects(toProjectViews(await api.listProjects(), t('acfConsole.project.error')));
+        setProjects(toProjectViews(await api.listProjects(), t('acfConsole.load.projects.error')));
       }
     } catch (err) {
-      const fallback = section === 'approvals' ? 'acfConsole.approval.error'
-        : section === 'sops' ? 'acfConsole.sop.error'
-          : section === 'executors' ? 'acfConsole.executor.error'
-            : 'acfConsole.project.error';
+      const fallback = section === 'approvals' ? 'acfConsole.load.approvals.error'
+        : section === 'sops' ? 'acfConsole.load.sops.error'
+          : section === 'executors' ? 'acfConsole.load.executors.error'
+            : 'acfConsole.load.projects.error';
       const message = errText(err, fallback);
       const authMessage = isAuthInvalidationError(err) ? await refreshInvalidatedSession(setSession) : null;
       setSectionErrors((prev) => ({ ...prev, [section]: authMessage ?? message }));

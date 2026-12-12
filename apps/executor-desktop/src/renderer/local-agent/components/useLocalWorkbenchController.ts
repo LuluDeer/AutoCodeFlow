@@ -906,18 +906,22 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
-  async function exportOne(id: string): Promise<void> {
+  /** WB-13：返回实际导出的文件名（失败返回 null），供行内给出可见成功提示。 */
+  async function exportOne(id: string): Promise<string | null> {
     setActionError(null);
     try {
       const data = await api.exportSession(id);
       if (!data) throw new Error(tSession('localWb3.session.exportFailed'));
-      api.downloadJsonFile(api.sessionExportFileName(data.title), data);
+      const filename = api.sessionExportFileName(data.title);
+      api.downloadJsonFile(filename, data);
+      return filename;
     } catch (err) {
       fail(
         ipcErrorMessage(err) || tSession('localWb3.session.exportFailed'),
         'export',
         () => { void exportOne(id); },
       );
+      return null;
     }
   }
 

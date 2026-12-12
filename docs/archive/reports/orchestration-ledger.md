@@ -3269,3 +3269,12 @@
 - 交付：任务/执行详情 AD-03/04/06/09/10/11 全 PASS；AD-01 1024 内滚 237→0；AD-02 信息卡横向溢出 389/797/881→0；桌面通用文本导出桥（5MB、saveDialog、文件名消毒、取消/超限结构化）；审计 decision 标签与 employee_decision resource；`desktop-smoke` 白名单补 exportTextFile。
 - 验收：桌面 build exit 0 / e2e 52/52 / test:main+renderer 全绿；make check 27 文件 7/7；size-caps 全绿；admin 定向 25 文件 132 测试、全量 565 文件见日志。最高级别：桌面真机级 / 中台浏览器级。
 - 下一优先级：admin 全量复跑、AR-381-06、客户端新一轮全量交互审计。
+
+
+### Round 384 — 2026-12-13（英文切换、工作台菜单/760、中台 820 列表）
+
+- 输入：R384 工作台深度审计（19 条）、英文+暗色全站审计（1 高/3 中/7 低）、R381 AR-381-06。
+- 策略：2 客户端实现切片 + 1 中台切片并行；lead 裁决 SessionRail/texts 共享文件冲突，EN-03 文案 helper 由 C2 提供、C3 接线；集成后补 approval gap 与 provider 重试文案。
+- 交付：EN-01 定向 reload 保留 Tab/滚动（12–23ms）、EN-02 reason、EN-03/04 错误可读化；WB-04/05 菜单层级/关闭/已删除徽标、WB-02 24px、WB-03 760 错误、WB-06 导出契约；AR-381-06 820 五页内滚清零。
+- 验收：build 4s、e2e 52/52、EN 29/29、WB 90/96（6 口径）、独立 69/69；make check 7/7、i18n 509、size-caps 全绿；admin 566 文件 4672 测试、独立 273/273。
+- 下一优先级：WB-01 Inspector IA、EN/WB 低项批次、375/暗色抽查。

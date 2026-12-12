@@ -29,8 +29,10 @@ function loadTsModule(file, deps = {}) {
 
 const ipcError = loadTsModule(resolve(rendererRoot, 'ipc-error.ts'));
 const vm = loadTsModule(resolve(here, 'view-model.ts'));
+const i18nStub = { createCfgTexts: () => (key) => key, resolveRendererLocale: () => 'zh' };
 const api = loadTsModule(resolve(here, 'api.ts'), {
   '../ipc-error': ipcError,
+  '../i18n': i18nStub,
   './view-model': vm,
 });
 
@@ -150,7 +152,7 @@ await asyncTest('api：桥缺失/信封错误均可读，getSession 脱敏且不
   let pending;
   try { pending = api.login({ username: 'u', password: 'p' }); } catch { syncThrew = true; }
   check(!syncThrew, '桥方法缺失时不得同步抛（StatusWindow.tsx:261 事故）');
-  await rejects(pending, /acfConsole\.login 缺失/);
+  await rejects(pending, /acfConsole\.error\.bridgeMissing/);
 
   const base = { ok: true, data: null };
   globalThis.window = { electronAPI: { acfConsole: {
@@ -180,6 +182,23 @@ await asyncTest('api：桥缺失/信封错误均可读，getSession 脱敏且不
   globalThis.window = {};
   check(!api.isAcfConsoleBridgeAvailable(), '无桥时应显式不可用');
   delete globalThis.window;
+});
+
+// ── 6b. EN-04：内部错误码不直出，四分区兜底文案走双语键 ─────────────────
+test('EN-04：acf_console_failed 映射为可读兜底，api.ts 无中文硬编码', () => {
+  check(api.acfErrorMessage(new Error('acf_console_failed'), 'acfConsole.load.approvals.error') === 'acfConsole.load.approvals.error',
+    'acf_console_failed 必须映射到 i18n 兜底键');
+  check(api.acfErrorMessage(new Error('permission denied'), 'acfConsole.load.approvals.error') === 'permission denied',
+    '业务错误必须原样保留');
+  const apiCode = readFileSync(resolve(here, 'api.ts'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+  check(!/[\u4e00-\u9fff]/.test(apiCode), 'api.ts 非注释代码不得含中文硬编码');
+  const consolePage = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+  for (const section of ['approvals', 'sops', 'executors', 'projects']) {
+    check(consolePage.includes(`acfConsole.load.${section}.error`), `AcfConsole 四分区缺少 ${section} 可读兜底键`);
+  }
+  check(consolePage.includes('api.acfErrorMessage'), 'AcfConsole 未接线内部错误码映射');
 });
 
 // ── 7. 双语文案成对（静态源码判据） ─────────────────────────────────
@@ -250,7 +269,7 @@ await asyncTest('D3 api：registerForUser/listMyExecutors/requestBinding 缺方�
     let pending;
     try { pending = call(); } catch { syncThrew = true; }
     check(!syncThrew, '桥方法缺失不得同步抛');
-    await rejects(pending, /缺失/);
+    await rejects(pending, /acfConsole\.error\.bridgeMissing/);
   }
   const ok = { ok: true, data: [] };
   globalThis.window = { electronAPI: { acfConsole: {
@@ -266,7 +285,7 @@ await asyncTest('D3 api：registerForUser/listMyExecutors/requestBinding 缺方�
   const reg = await api.registerForUser({ appName: 'a', address: 'b' });
   check(reg.executor.id === 'd-1', '注册应透传 data');
   await rejects(api.requestBinding({ executorId: 'd-1' }), /conflict/);
-  await rejects(api.registerForUser({ appName: '', address: 'b' }), /不能为空/);
+  await rejects(api.registerForUser({ appName: '', address: 'b' }), /acfConsole\.error\.requiredField/);
   delete globalThis.window;
 });
 

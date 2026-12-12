@@ -77,17 +77,17 @@ export function getRendererLanguageSetting(): string | undefined {
  * （zh*→中文，其它→英文）；非法值默认英文。Node 自检无桥，保持既有判定口径。
  */
 const PRODUCT_RENDERER = typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
-function resolveProductLocale(): RendererLocale {
+function resolveProductLocale(setting?: unknown): RendererLocale {
   const api = (window as { electronAPI?: { getLocale?: () => string } }).electronAPI;
   const sys = typeof api?.getLocale === 'function' ? String(api.getLocale() || '') : (typeof navigator !== 'undefined' ? navigator.language : '');
-  return resolveUiLanguage(() => sys, getRendererLanguageSetting());
+  return resolveUiLanguage(() => sys, setting !== undefined ? setting : getRendererLanguageSetting());
 }
 
 export function resolveRendererLocale(
   getLanguage: () => string,
   setting?: unknown,
 ): RendererLocale {
-  if (PRODUCT_RENDERER) return resolveProductLocale();
+  if (PRODUCT_RENDERER) return resolveProductLocale(setting);
   return resolveUiLanguage(
     getLanguage,
     setting !== undefined ? setting : persistedLanguageSetting,

@@ -19,6 +19,14 @@ export const TASK_LIST_NAME_MIN_WIDTH = 196;
 /** 紧凑档名称列下限：1024 内容宽 762 下，750 的 scroll.x 留 12px 余量。 */
 export const TASK_LIST_COMPACT_NAME_MIN_WIDTH = 176;
 
+/**
+ * 窄屏档（<1024）名称列下限：769 起桌面表（768 及以下走移动卡片）最窄内容区
+ * 647px，固定列合计 574，名称下限取 72 ⇒ scroll.x 646，整个 769–1023 区间不内滚；
+ * 820 内容宽 698 时表格按 min-width:100% 铺满，名称列实际仍有 124px。
+ * 任务列集合不藏列，保留「上次执行」值班信息。
+ */
+export const TASK_LIST_NARROW_NAME_MIN_WIDTH = 72;
+
 /** 勾选列宽（`TaskListPage` 的 `rowSelection.columnWidth` 与推导共用）。 */
 export const TASK_LIST_SELECTION_COLUMN_WIDTH = 32;
 

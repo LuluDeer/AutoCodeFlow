@@ -8,7 +8,7 @@ import { requestTabSwitch } from '../tab-switch';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // P2-1：增量日志读取响应分类（missing/error 标记 → 错误态而非清空缓冲）。
-import { classifyLogRead, MISSING_AFTER_START_MESSAGE } from '../log-read-classify';
+import { classifyLogRead } from '../log-read-classify';
 // V4 后续优化（6）i18n 二期：应用页文案入双语表（zh 值与原硬编码逐字一致）。
 import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../i18n';
 import {
@@ -153,7 +153,7 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
       // → 合法空态；totalLines 回退且未报 missing → 真轮转，整体换新尾部。
       const verdict = classifyLogRead(result, totalLinesRef.current);
       if (verdict.kind === 'error') {
-        setError(verdict.message || MISSING_AFTER_START_MESSAGE);
+        setError('reason' in verdict ? t('log.missingAfterStart') : verdict.message);
         // 停止轮询（对齐 HistoryPage 查看器）：持续失败时不再每 2s 重抛刷屏；
         // 按钮随之显示「已暂停」，用户排除问题后可手动点「实时」重试。
         setAutoRefresh(false);

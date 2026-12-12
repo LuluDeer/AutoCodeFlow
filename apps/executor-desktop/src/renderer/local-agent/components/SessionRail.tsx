@@ -13,6 +13,7 @@ import {
   type SessionStatusFilter,
 } from '../api';
 import { isActiveStatus } from '../view-model';
+import { railLoadErrorKeyOf } from '../error-copy';
 import { t } from './shared';
 import { lt } from '../texts';
 import { tSession } from '../texts-session';
@@ -261,7 +262,8 @@ export interface SessionRailProps {
   onSelect: (id: string) => void;
   onNewSession: () => void;
   onRename: (id: string, title: string) => void;
-  onExport: (id: string) => void;
+  /** WB-13：返回实际导出文件名（失败 null/void）时，行内显示成功提示。 */
+  onExport: (id: string) => void | Promise<string | null>;
   onAskDelete: (id: string) => void;
   onCancelDelete: () => void;
   onRemove: (id: string) => void;
@@ -306,7 +308,7 @@ interface SessionRowProps {
   onRenameDraftChange: (value: string) => void;
   onCommitRename: () => void;
   onCancelRename: () => void;
-  onExport: (id: string) => void;
+  onExport: (id: string) => void | Promise<string | null>;
   onAskDelete: (id: string) => void;
   onRemove: (id: string) => void;
   onRestore: (id: string) => void;
@@ -342,9 +344,12 @@ function SessionRow({
 }: SessionRowProps): React.JSX.Element {
   const title = item.title || item.goal || t('localWb.session.untitled');
   const pending = item.status === 'waiting_approval';
+  const [exportedName, setExportedName] = useState<string | null>(null);
 
   function handleMainKeyDown(event: React.KeyboardEvent<HTMLButtonElement>): void {
-    if (event.key === 'Shift+F10' || event.key === 'ContextMenu') {
+    // WB-19：浏览器实际把 Shift+F10 报成 key='F10' + shiftKey=true；同时兼容
+    // 部分键盘/读屏直接发 F10 或 ContextMenu。三者都打开行菜单并聚焦首项。
+    if (event.key === 'F10' || event.key === 'ContextMenu') {
       event.preventDefault();
       const details = event.currentTarget.closest('li')?.querySelector<HTMLDetailsElement>('details.wb-row-menu');
       if (!details) return;
@@ -365,6 +370,29 @@ function SessionRow({
     event.currentTarget.closest('li')?.querySelector<HTMLButtonElement>('.wb-session-main')?.focus();
   }
 
+  /** WB-12：重命名输入卸载后焦点回到同一会话行主体（Enter/Esc 两条路径）。 */
+  function restoreRowFocus(li: Element | null): void {
+    if (!li) return;
+    const focus = (): void => {
+      li.querySelector<HTMLButtonElement>('.wb-session-main')?.focus();
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus);
+    else focus();
+  }
+
+  /** WB-04：任何菜单项动作前先关掉 details，避免菜单浮层压住删除确认/恢复目标。 */
+  function runMenuAction(event: React.MouseEvent<HTMLButtonElement>, action: () => void): void {
+    const details = event.currentTarget.closest('details');
+    if (details) details.open = false;
+    action();
+  }
+
+  /** WB-13：导出成功后把文件名留在行内，给出可见反馈（失败由全局错误条负责）。 */
+  async function exportViaMenu(): Promise<void> {
+    const name = await onExport(item.id);
+    if (typeof name === 'string' && name) setExportedName(name);
+  }
+
   return (
     <li
       className={`wb-session-row${selected ? ' is-active' : ''}${item.deletedAt ? ' is-deleted' : ''}`}
@@ -373,7 +401,12 @@ function SessionRow({
       {renaming ? (
         <form
           className="wb-rename-form"
-          onSubmit={(e) => { e.preventDefault(); onCommitRename(); }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const li = e.currentTarget.closest('li');
+            onCommitRename();
+            restoreRowFocus(li);
+          }}
         >
           <input
             autoFocus
@@ -382,7 +415,13 @@ function SessionRow({
             aria-label={t('localWb.session.rename')}
             onChange={(e) => onRenameDraftChange(e.target.value)}
             onBlur={onCommitRename}
-            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onCancelRename(); } }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return;
+              e.stopPropagation();
+              const li = e.currentTarget.closest('li');
+              onCancelRename();
+              restoreRowFocus(li);
+            }}
           />
         </form>
       ) : (
@@ -398,11 +437,20 @@ function SessionRow({
           >
             <StatusSymbol item={item} position={queuedPosition} />
             <span className="wb-session-title" title={title}>{title}</span>
+            {item.deletedAt ? <span className="wb-deleted-badge">{lt('localWb4.rail.deleted')}</span> : null}
             {pending ? <span className="wb-pending-badge">{lt('localWb4.rail.pending')}</span> : null}
             <span className="wb-session-time">{relativeTime(item.updatedAt)}</span>
           </button>
 
-          <details className="wb-row-menu" onKeyDown={handleMenuKeyDown}>
+          <details
+            className="wb-row-menu"
+            onKeyDown={handleMenuKeyDown}
+            onToggle={(e) => {
+              // 行级 z-index 只在菜单打开期间抬升；关掉即恢复，避免已删除行
+              // 的 opacity stacking context 让「恢复」菜单项落到下一行下面（WB-05）。
+              e.currentTarget.closest('li')?.classList.toggle('is-menu-open', e.currentTarget.open);
+            }}
+          >
             <summary
               tabIndex={-1}
               aria-label={lt('localWb4.rail.more')}
@@ -410,21 +458,27 @@ function SessionRow({
             >⋯</summary>
             <div className="wb-row-menu-list">
               {item.deletedAt ? (
-                <button type="button" onClick={() => onRestore(item.id)}>{tSession('localWb3.session.restore')}</button>
+                <button type="button" onClick={(e) => runMenuAction(e, () => onRestore(item.id))}>{tSession('localWb3.session.restore')}</button>
               ) : (
                 <>
-                  <button type="button" onClick={() => onBeginRename(item)}>{tSession('localWb3.session.rename')}</button>
-                  <button type="button" onClick={() => onExport(item.id)}>{tSession('localWb3.session.export')}</button>
+                  <button type="button" onClick={(e) => runMenuAction(e, () => onBeginRename(item))}>{tSession('localWb3.session.rename')}</button>
+                  <button type="button" onClick={(e) => runMenuAction(e, () => { void exportViaMenu(); })}>{tSession('localWb3.session.export')}</button>
                   <button
                     type="button"
                     className="is-danger"
                     disabled={busy}
-                    onClick={() => onAskDelete(item.id)}
+                    onClick={(e) => runMenuAction(e, () => onAskDelete(item.id))}
                   >{t('localWb.session.delete')}</button>
                 </>
               )}
             </div>
           </details>
+
+          {exportedName ? (
+            <div className="wb-session-export-hint" role="status" data-testid="wb-export-feedback">
+              {lt('localWb4.export.done', exportedName)}
+            </div>
+          ) : null}
 
           {confirming ? (
             <div className="wb-row-confirm" role="group" aria-label={t('localWb.session.confirmDelete')}>
@@ -476,6 +530,7 @@ export default function SessionRail({
 }: SessionRailProps): React.JSX.Element {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const railLoadErrorKey = railLoadErrorKeyOf(listError, providerError);
 
   /** 状态筛选由页面组合层持有（CR-03：主区占位要读同一份可见结果）；query 仍在 controller。 */
   const statusCounts = sessionStatusCounts(sessions);
@@ -679,35 +734,37 @@ export default function SessionRail({
         </div>
       </div>
 
-      {listError ? (
-        <div className="wb-alert is-error" role="alert">
-          <span>{listError} {lt('localWb4.action.retryHint')}</span>
-          {onRetry ? <button type="button" className="btn btn-xs btn-outline" onClick={onRetry}>{lt('localWb4.rail.retry')}</button> : null}
-        </div>
-      ) : null}
-      {providerError ? (
-        <div className="wb-alert is-warn" role="status" data-testid="wb-provider-error">
-          <span>{providerError} {lt('localWb4.action.retryHint')}</span>
+      {railLoadErrorKey ? (
+        <div
+          className="wb-alert is-error"
+          role="alert"
+          data-testid={providerError && !listError ? 'wb-provider-error' : 'wb-rail-load-error'}
+        >
+          <span>{lt(railLoadErrorKey)}</span>
           {onRetry ? (
             <button
               type="button"
               className="btn btn-xs btn-outline"
               data-testid="wb-provider-retry"
               onClick={onRetry}
-            >{lt('localWb4.rail.providerRetry')}</button>
+            >{lt(providerError && !listError ? 'localWb4.rail.providerRetry' : 'localWb4.action.retry')}</button>
           ) : null}
         </div>
       ) : null}
 
       <div className="wb-rail-list">
         {visibleSessions.length === 0 ? (
-          <RailEmptyState
-            emptyRail={emptyRail}
-            query={query}
-            statusFilter={statusFilter}
-            onQueryChange={onQueryChange}
-            onClearFilter={() => changeStatusFilter('all')}
-          />
+          // WB-03：列表加载失败时错误优先——不要再叠加「没有匹配的会话」空态，
+          // 否则用户会把失败误读成筛选零命中。
+          listError ? null : (
+            <RailEmptyState
+              emptyRail={emptyRail}
+              query={query}
+              statusFilter={statusFilter}
+              onQueryChange={onQueryChange}
+              onClearFilter={() => changeStatusFilter('all')}
+            />
+          )
         ) : (
           <>
             {active.length > 0 ? (

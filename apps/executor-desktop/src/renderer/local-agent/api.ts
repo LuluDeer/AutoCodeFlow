@@ -378,7 +378,9 @@ export async function purgeSession(id: string): Promise<{ deleted: boolean }> {
 export async function exportSession(id: string): Promise<LocalSessionExportView | null> {
   const target = nonempty(id, '会话 ID');
   const remote = await invokeOptional<LocalSessionExportView>('exportSession', [target], '导出会话失败');
-  if (remote) return remote;
+  // WB-06：旧 preload 可能把裸会话当导出对象返回；只接受带完整信封的契约，
+  // 否则回退到 getSession + buildSessionExport，绝不把缺 format/version 的 JSON 落盘。
+  if (remote && remote.format === 'auto-code-flow-local-session' && remote.version === 1) return remote;
   const session = await getSession(target);
   return session ? buildSessionExport(session) : null;
 }

@@ -279,6 +279,7 @@ try {
       '../../components/Icon': { __esModule: true, default: () => null },
       '../api': { filterSessionsByQuery: (list) => list },
       '../view-model': vm,
+      '../error-copy': { railLoadErrorKeyOf: () => null },
       '../types': { RELAY_MODEL_ID: '__relay__' },
       './shared': shared,
       '../texts': { lt: (key) => key },

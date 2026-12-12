@@ -35,19 +35,21 @@ export interface LogReadResultLike {
   error?: string;
 }
 
+/** EN-02：结构化错误原因码——文案由消费页面按当前界面语言渲染。 */
+export type LogReadErrorReason = 'log_missing_after_start';
+
 export type LogReadVerdict =
   | { kind: 'error'; message: string }
+  | { kind: 'error'; reason: LogReadErrorReason }
   | { kind: 'missing' }
   | { kind: 'shrink'; lines: string[]; totalLines: number; truncated: boolean }
   | { kind: 'append'; lines: string[]; totalLines: number; truncated: boolean };
 
 /**
- * 「读着读着文件没了」的渲染层兜底文案：主进程的 missing 标记不带措辞
- * （missing 就是语义），分类层补一句人话——对齐「日志已被保留期清理」的
- * 主进程既有口径（history:reveal-log 的双分支错误文案）。
+ * 「读着读着文件没了」的渲染层原因码：主进程的 missing 标记不带措辞
+ * （missing 就是语义），消费页面据此查 zh/en 文案表（log.missingAfterStart）。
  */
-export const MISSING_AFTER_START_MESSAGE =
-  '日志文件已不存在（可能已被保留期清理），已停止自动刷新';
+export const MISSING_AFTER_START_REASON: LogReadErrorReason = 'log_missing_after_start';
 
 /**
  * 把一次增量读响应分类。`previousTotal` 是渲染层已有的全局行号水位
@@ -64,7 +66,7 @@ export function classifyLogRead(
   // 明确 missing 标记：首读=合法空态，非首读=文件消失错误态。
   if (res?.missing === true) {
     return previousTotal > 0
-      ? { kind: 'error', message: MISSING_AFTER_START_MESSAGE }
+      ? { kind: 'error', reason: MISSING_AFTER_START_REASON }
       : { kind: 'missing' };
   }
   const totalLines =
