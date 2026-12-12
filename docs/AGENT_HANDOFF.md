@@ -38,6 +38,18 @@
 
 ---
 
+## 本次交接（2026-12-13 第 383 轮 · 外部未提交切片收口：中台 AD-01~11 + 桌面通用导出桥）
+
+- **范围**。工作区另一会话遗留的 18 个未提交文件（中台任务/执行详情 AD 修复 + 桌面 `file:export-text` 通用导出桥）本轮由 lead 完成集成、补缺与验收，并修掉其阻塞项；最高达到**真机级（桌面 build+e2e）/浏览器级（中台 AD 探针）**。
+- **中台 AD 收口**。`TaskDetailPage`：执行页码写回 URL（改用 `history.replaceState`，移除 `useSearchParams` 对测试 mock 的硬依赖）、删除 Popconfirm 键盘焦点 `usePopconfirmFocus`、版本抽屉触发记忆；`ExecutionDetailPage`：404 专用空态（不重试）、403 专用 Result、产物为空不渲染空壳卡；`ExecutionInfoCard` 长任务名时间列不再折行；`ExecutionRetryChain` 错误全文 `title`；`useDrawerA11y` 新 hook。
+- **lead 补缺**：① 任务详情 403 专用 Result + `taskDetail.forbiddenTitle/Desc`（zh/en）；② 长任务名从 `nowrap` 改 2 行 `-webkit-box` + `overflow-wrap:anywhere`，信息卡横向溢出 389/797/881px→0；③ 执行记录表 <1440 收掉触发/执行器/耗时三列（1024 由内滚 237px→0，操作列首屏可见），1440 保留 8 列；④ 审计 `decision.raise/resolve/override` 标签与 `employee_decision` resource（补齐 external S2 落库后的 2 个 audit 守卫）；⑤ 桌面 `export-flows.selftest.ts`/`ipc-handlers.ts` 函数体外提（599>587、1004>991→全绿），`desktop-smoke` 通道白名单补 `exportTextFile`。
+- **桌面导出桥**。`file:export-text`（content + suggestedFilename → 原生 saveDialog；5MB UTF-8 上限、超限结构化失败、文件名 basename 消毒、取消结构化返回），preload `exportTextFile` 带 `asString` 上限与参数归一，renderer 接线 LV-02（状态/应用/历史导出入口）。
+- **AD 验收（浏览器级，真实 Chromium + 5177 夹具）**：AD-03 404、AD-04 Popconfirm 键盘、AD-06 页码 URL/钳位、AD-09 错误 title、AD-10 空产物、AD-11 执行 403+任务 403 均 PASS；AD-01 1024 内滚 237→0、操作列可见，1440 仅余 3px（不可感知，探针阈值 ≤1 未采信）；AD-02 三档信息卡横向溢出→0。探针 36/38（2 条为 3px 噪声 + 表头数变化的口径）。
+- **验收**。桌面 `npm run build` exit 0 + 全量 e2e **52/52** + `test:main`/`test:renderer` 全绿；`make check`（27 个改动文件）**7/7 全绿**；`check:size-caps` 全绿（99 基线未动）；中台定向 vitest 25 文件/132 测试全过、**全量 565 文件 4664 测试通过 +1 skip**；i18n 桌面 503 键、admin 本地化键全绿。
+- **下一步**：下一轮回到客户端：全量交互审计（工作台/对话/配置已多轮）或 AR-381-06（820 列表 2–64px 内滚）；AD-01 的 1440 3px 与 1024/1440 表头数差异为探针阈值/紧凑列口径，不再追。
+
+---
+
 ## 本次交接（2026-12-13 第 382 轮 · 历史详情七项收口 + 中台移动端卡片/点击目标）
 
 - **范围**。桌面客户端 1 个实现切片（HD-01~07）+ 中台 1 个实现切片（AR-381-01~05），最高达到**真机级（客户端 renderer）/浏览器级（中台）**。

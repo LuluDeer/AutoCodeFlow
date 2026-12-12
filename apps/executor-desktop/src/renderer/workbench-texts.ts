@@ -19,6 +19,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'status.remoteWorkbenchConfigError': '中台地址读取失败，无法打开中台网页版',
     // ── 第五个壳层 Tab ──
     'shell.tab.workbench': '工作台',
+    'apps.singleAppAtATime': '一次只处理一个应用：卸载或删除版本请逐行操作。',
     // ── 本地工作台页面 ──
     'localWb.title': '本地工作台',
     'localWb.subtitle': '不连接中台也能新建任务、发送消息、查看结果与处理确认',
@@ -153,6 +154,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'acfConsole.login.passwordPlaceholder': '输入密码',
     'acfConsole.login.error': '登录失败，请核对用户名与密码后重试。',
     'acfConsole.login.hint': '密码只通过本机安全通道提交给主进程，不会保存在界面或本地存储中。',
+    'acfConsole.login.rememberUsername': '记住用户名',
     'acfConsole.session.label': '当前身份',
     'acfConsole.session.role': '角色',
     'acfConsole.session.unknownRole': '未知角色',
@@ -216,6 +218,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'status.remoteWorkbenchUnconfigured': 'No platform URL configured; cannot open the platform web app',
     'status.remoteWorkbenchConfigError': 'Could not read the platform URL; cannot open the platform web app',
     'shell.tab.workbench': 'Workbench',
+    'apps.singleAppAtATime': 'One app at a time: uninstall or delete versions row by row.',
     'localWb.title': 'Local Workbench',
     'localWb.subtitle': 'Create sessions, send messages, inspect steps and decide approvals without the central platform',
     'localWb.action.refresh': 'Refresh',
@@ -349,6 +352,7 @@ export const WORKBENCH_TEXTS: Record<'zh' | 'en', Record<string, WorkbenchTextEn
     'acfConsole.login.passwordPlaceholder': 'Password',
     'acfConsole.login.error': 'Sign-in failed. Check your username and password, then retry.',
     'acfConsole.login.hint': 'The password is sent only to the main process over the local IPC channel; it is never stored in the UI or local storage.',
+    'acfConsole.login.rememberUsername': 'Remember username',
     'acfConsole.session.label': 'Signed in as',
     'acfConsole.session.role': 'Role',
     'acfConsole.session.unknownRole': 'Unknown role',

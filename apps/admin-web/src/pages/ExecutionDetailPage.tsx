@@ -1,4 +1,4 @@
-import { Tag, Typography, Button, Space, Badge, Alert, Popconfirm, Result, Tabs, theme, Modal, Card, Checkbox, Tooltip } from 'antd';
+import { Tag, Typography, Button, Space, Badge, Alert, Popconfirm, Result, Tabs, theme, Modal, Card, Checkbox, Tooltip, Empty } from 'antd';
 import { message } from '../utils/toast';
 import { ArrowLeftOutlined, SyncOutlined, RedoOutlined, StopOutlined, RobotOutlined, FieldTimeOutlined, AppstoreOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,10 +9,11 @@ import {
   useExecutionDetail,
   useExecutionReport,
   useExecutionRetryChain,
+  useExecutionArtifacts,
   useTaskDetail,
   invalidateExecutionData,
 } from '../api/queries';
-import { getErrMsg, showApiError } from '../utils/error';
+import { getErrMsg, isNotFoundError, showApiError } from '../utils/error';
 import { formatDateTime } from '../utils/timeFormat';
 import { hasAiAnalysis } from '../utils/ai-analysis-result';
 import { useTranslation } from 'react-i18next';
@@ -72,6 +73,23 @@ const RETRIGGERABLE_STATUSES = ['failed', 'timeout', 'killed'];
 
 function normalizeTabKey(raw: string | null): TabKey {
   return (TAB_KEYS as readonly string[]).includes(raw || '') ? (raw as TabKey) : TAB_KEY_DEFAULT;
+}
+
+/**
+ * AD-10：产物为空时不再渲染「执行产物」空壳 Card（body 36px / 文字 0）。
+ * 数据由本组件取一次并传给 ArtifactsList（同 queryKey 复用缓存，不重复请求）：
+ * 加载中/读失败仍保留 Card，让 ArtifactsList 的 Spin / StateError 正常出现；
+ * **确认为空**才整卡不渲染。
+ */
+function ExecutionArtifactsPanel({ execId }: { execId: string }) {
+  const { t } = useTranslation();
+  const { data, isLoading, error } = useExecutionArtifacts(execId, true);
+  if (!isLoading && !error && (!data || data.length === 0)) return null;
+  return (
+    <Card title={t('execDetail.context.artifactsTitle')}>
+      <ArtifactsList execId={execId} artifacts={data} />
+    </Card>
+  );
 }
 
 export default function ExecutionDetailPage() {
@@ -212,8 +230,35 @@ export default function ExecutionDetailPage() {
     return <PageSkeleton variant="table" rows={6} style={{ padding: 24 }} />;
   }
 
-  // U7: 请求失败 ≠ 记录不存在——给出错误态与重试，而非全 '-' 空壳
+  // U7: 请求失败 ≠ 记录不存在——错误态给重试入口，数据确空才显示 Empty
   if (!data && error) {
+    // AD-03：404 是确定性「这条执行不存在」，重试必然再失败——复用任务详情
+    // 的分流口径（isNotFoundError），给专用空态 + 返回列表，不给「重试」。
+    if (isNotFoundError(error)) {
+      return (
+        <Empty description={t('execDetail.notFoundTitle')} style={{ padding: 80 }}>
+          <div style={{ color: antdToken.colorTextSecondary, marginBottom: 16 }}>
+            {t('execDetail.notFoundDesc')}
+          </div>
+          <Button onClick={() => nav('/executions')}>{t('execDetail.backToList')}</Button>
+        </Empty>
+      );
+    }
+    // AD-11：403 是权限问题，重试不会改变授权——给专用文案与出口。
+    const errorStatus = (error as { __status?: number; response?: { status?: number } })?.__status
+      ?? (error as { response?: { status?: number } })?.response?.status;
+    if (errorStatus === 403) {
+      return (
+        <Result
+          status="403"
+          title={t('execDetail.forbiddenTitle')}
+          subTitle={t('execDetail.forbiddenDesc')}
+          extra={
+            <Button onClick={() => nav('/executions')}>{t('execDetail.backToList')}</Button>
+          }
+        />
+      );
+    }
     return (
       <Result
         status="error"
@@ -511,11 +556,9 @@ export default function ExecutionDetailPage() {
                   onRetry={retryPanelRetry}
                   runbook={taskData?.runbook ?? null}
                 />
-                {/* FEAT-05 UI 半场（003）：产物列表组件单点接入——
-                    空清单整段不渲染（组件内 return null），故外层不包空态。 */}
-                <Card title={t('execDetail.context.artifactsTitle')}>
-                  <ArtifactsList execId={execId!} />
-                </Card>
+                {/* AD-10：空产物由面板自行判定——确认为空整卡不渲染；
+                    加载中/读取失败仍保留 Card 内的 Spin / StateError。 */}
+                <ExecutionArtifactsPanel execId={execId!} />
               </>
             ),
           },

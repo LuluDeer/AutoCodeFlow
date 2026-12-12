@@ -177,8 +177,10 @@ eq(sortAriaOf('recent', 'app'), 'none', '非当前排序列为 none');
   const src = readFileSync(resolve(here, '..', 'AppsPage.tsx'), 'utf8');
   const noteIdx = src.indexOf('data-testid="apps-one-app-at-a-time"');
   eq(noteIdx > -1, true, 'AP-02 说明需有稳定探针锚点');
-  eq(src.includes('一次只处理一个应用'), true, 'AP-02 中文说明存在');
-  eq(src.includes('One app at a time'), true, 'AP-02 英文说明成对');
+  eq(src.includes("t('apps.singleAppAtATime')"), true, 'AP-02 说明必须走双语表，不再内联');
+  const texts = readFileSync(resolve(here, '..', '..', 'workbench-texts.ts'), 'utf8');
+  eq(texts.includes("'apps.singleAppAtATime': '一次只处理一个应用"), true, 'AP-02 中文说明在双语表');
+  eq(texts.includes("'apps.singleAppAtATime': 'One app at a time"), true, 'AP-02 英文说明成对');
   eq(noteIdx > src.indexOf('className="apps-controls"'), true, 'AP-02 说明紧随工具区（首屏可见）');
 }
 

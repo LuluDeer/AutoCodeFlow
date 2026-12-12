@@ -1770,8 +1770,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
 // （DSK-05 同款守卫哲学：通道完整但零调用 = 用户永远点不到）。
 {
   const preloadSrcExport = readFileSync(resolve(root, '..', 'preload', 'index.ts'), 'utf8');
-  // 三条新 IPC：main handler 与 preload 通道必须成对在位
-  for (const ch of ['config:export', 'config:import', 'history:export-log']) {
+  // 四条 IPC：main handler 与 preload 通道必须成对在位（R381 加 file:export-text）
+  for (const ch of ['config:export', 'config:import', 'history:export-log', 'file:export-text']) {
     if (!ipcHandlers.includes(`ipcMain.handle('${ch}'`)) {
       throw new Error(`拓展包：缺少 ${ch} 主进程 handler`);
     }
@@ -2256,8 +2256,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     for (const hostile of [undefined, null, 42, true, {}, [], { toString: () => 'C:/x.log' }, Symbol('x')]) {
       eq(asString(hostile), '', 'asString 必须拒绝非字符串入参');
     }
-    eq(asString('C:/logs/a.log'), 'C:/logs/a.log', '合法字符串必须原样通过');
-    eq(asString('a'.repeat(MAX_STRING_ARG)), 'a'.repeat(MAX_STRING_ARG), '边界长度必须通过');
+    eq(asString('C:/logs/a.log'), 'C:/logs/a.log', '合法字符串必须原样通过'); eq(asString('a'.repeat(MAX_STRING_ARG)), 'a'.repeat(MAX_STRING_ARG), '边界长度必须通过');
     eq(asString('a'.repeat(MAX_STRING_ARG + 1)), '', '超长入参必须判空（不截断——截断会把非法路径修成另一个合法路径）');
     eq(asString('0123456789', 4), '', '自定义上限必须生效');
     // 行号：只接受非负有限数，其余归 0（主进程 fromLine 默认 0）
@@ -2276,7 +2275,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
       throw new Error('R102-A1/C: 剪贴板上限必须大于路径/ID 上限（否则复制长日志会被判空）');
     }
     // 静态接线：字符串形参必须经 asString，布尔形参必须经 asBool
-    for (const param of ['url', 'filePath', 'logPath', 'executionId', 'appId', 'releaseKey', 'deploymentId', 'text']) {
+    for (const param of ['url', 'filePath', 'logPath', 'executionId', 'appId', 'releaseKey', 'deploymentId', 'text', 'content', 'suggestedFilename']) {
       if (!preloadCode.includes('asString(' + param)) {
         throw new Error('R102-A1/C: preload 形参 ' + param + ' 未过 asString 归一（页面可把任意形状投递给主进程）');
       }
@@ -2287,6 +2286,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     if (!preloadCode.includes('asLineNumber(fromLine')) {
       throw new Error('R102-A1/C: preload 形参 fromLine 未过 asLineNumber 归一');
     }
+    if (!preloadCode.includes('exportTextFile:')) throw new Error('R102-A1/C: 通用保存文本桥 exportTextFile 缺失');
   }
 
   // ── D 轴：外链与导航 ──────────────────────────────────────────────

@@ -3260,3 +3260,12 @@
 - 交付：HD-01~07（失败/取消/超时/被杀语义、taskId 身份、筛选一致、长错误折叠、command/workDir/artifactPaths/envKeys、深链 45 条定位）；AR-381-01~05（Switch 36×24、summary 24px、分页 24px、员工/事件订阅 375 卡片，桌面列不变）。
 - 验收：build:renderer 0s；HD 独立 52/52、e2e 52/52；make check 6/6、i18n 503、selftests-wired 全绿；中台独立 260/260、6 文件/109 vitest、tsc/eslint 全绿。最高级别：客户端真机 renderer / 中台浏览器级。
 - 下一优先级：外部提交后全量 build + AD-01~04；WZ-02；AR-381-06；新一轮客户端审计。
+
+
+### Round 383 — 2026-12-13（外部未提交 AD/导出桥切片集成收口）
+
+- 输入：另一会话遗留的 18 个未提交文件（AD-01~11 + file:export-text）停滞约 1.5h，阻塞全量构建与 AD 验收。
+- 策略：lead 接管集成——先验证差异完整性，再补 5 处缺口并真实重构 2 个超限函数，最后统一构建/测试/浏览器探针。
+- 交付：任务/执行详情 AD-03/04/06/09/10/11 全 PASS；AD-01 1024 内滚 237→0；AD-02 信息卡横向溢出 389/797/881→0；桌面通用文本导出桥（5MB、saveDialog、文件名消毒、取消/超限结构化）；审计 decision 标签与 employee_decision resource；`desktop-smoke` 白名单补 exportTextFile。
+- 验收：桌面 build exit 0 / e2e 52/52 / test:main+renderer 全绿；make check 27 文件 7/7；size-caps 全绿；admin 定向 25 文件 132 测试、全量 565 文件见日志。最高级别：桌面真机级 / 中台浏览器级。
+- 下一优先级：admin 全量复跑、AR-381-06、客户端新一轮全量交互审计。

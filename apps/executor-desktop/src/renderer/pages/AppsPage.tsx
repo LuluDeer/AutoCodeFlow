@@ -47,7 +47,7 @@ import { closeAppxMenuOnEscape } from './apps/apps-menu';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
 // AP-02：产品口径=本机部署台账一次只处理一个应用；无批量入口，明确说明避免误以为漏了入口。
-const oneAppAtATime = resolveRendererLocale(() => navigator.language) === 'zh' ? '一次只处理一个应用：卸载或删除版本请逐行操作。' : 'One app at a time: uninstall or delete versions row by row.';
+const oneAppAtATime = t('apps.singleAppAtATime');
 
 type AppEntry = {
   appId: string;

@@ -60,6 +60,31 @@ export function logExportTooLarge(sizeBytes: number): boolean {
   return Number.isFinite(sizeBytes) && sizeBytes > LOG_EXPORT_MAX_BYTES;
 }
 
+/**
+ * R381 LV-02 通用「保存文本」：正文上限 5MB（按 UTF-8 字节，不是 JS 码元），
+ * 超限返回结构化 tooLarge 而不是静默截断——截断会把一份日志悄悄变成另一份。
+ * 非字符串入参同样判超限（fail-closed，调用点不会拿到空串冒充的空文件）。
+ */
+export const EXPORT_TEXT_MAX_BYTES = 5 * 1024 * 1024;
+export function exportTextTooLarge(content: unknown): boolean {
+  if (typeof content !== 'string') return true;
+  return Buffer.byteLength(content, 'utf8') > EXPORT_TEXT_MAX_BYTES;
+}
+
+/** 建议文件名只做**命名建议**：最长 120 码点，空/非法值回落 export.txt。 */
+export const EXPORT_FILENAME_MAX_CHARS = 120;
+export const EXPORT_FILENAME_FALLBACK = 'export.txt';
+/**
+ * basename 消毒：剥 POSIX/Windows 路径与盘符、剥控制字符、限长。
+ * 真正的写入路径永远来自 dialog.showSaveDialog 的用户选择，此值只进 defaultPath。
+ */
+export function sanitizeExportFilename(raw: unknown): string {
+  if (typeof raw !== 'string') return EXPORT_FILENAME_FALLBACK;
+  const base = raw.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '';
+  const clean = base.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, EXPORT_FILENAME_MAX_CHARS);
+  return clean || EXPORT_FILENAME_FALLBACK;
+}
+
 /** 配置导入文件大小上限：配置是 KB 级 JSON，超限几乎必然是拿错了文件。 */
 export const CONFIG_IMPORT_MAX_BYTES = 1024 * 1024;
 

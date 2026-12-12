@@ -85,6 +85,7 @@ import { validateWorkDirForSave } from './config-recovery';
 // 加载即崩，行为回归闸由 export-flows.selftest.ts 直接驱动该模块。
 import {
   CONFIG_IMPORT_MAX_BYTES,
+  EXPORT_TEXT_MAX_BYTES,
   LOG_EXPORT_MAX_BYTES,
   buildConfigExportPayload,
   buildDiagnosticReport,
@@ -92,8 +93,10 @@ import {
   configExportFileName,
   diagnosticReportFileName,
   execLogExportFileName,
+  exportTextTooLarge,
   logExportTooLarge,
   parseImportedConfig,
+  sanitizeExportFilename,
 } from './export-flows';
 import type { DiagnosticInputs, DiagnosticWorkDirInfo } from './export-flows';
 // PLAN-EXECUTOR-DESKTOP-UX 5.1：健康面板只投影诊断报告的三段（纯函数，
@@ -742,6 +745,33 @@ function applyConfigWritePolicy(
   const policy = evaluateConfigWritePolicy({ patch, before });
   for (const warning of policy.warnings) log.warn(warning);
   return policy.ok ? { ok: true, patch: policy.patch } : { ok: false, error: policy.error };
+}
+
+/**
+ * R381 LV-02：通用「保存文本」通道实现（外提以控制 registerIpcHandlers 函数体量）。
+ * 只收 content + 建议文件名；落盘路径一律来自用户原生 saveDialog，5MB 超限结构化失败。
+ */
+async function handleFileExportText(input: unknown) {
+  const rec = (input !== null && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+  const content = typeof rec.content === 'string' ? rec.content : '';
+  if (exportTextTooLarge(content)) {
+    return { ok: false, tooLarge: true, error: `导出内容超过 ${Math.round(EXPORT_TEXT_MAX_BYTES / 1024 / 1024)} MB` };
+  }
+  const filename = sanitizeExportFilename(rec.suggestedFilename);
+  const result = await dialog.showSaveDialog({
+    title: uiText(currentUiLocale(), 'dialog.exportExecLog.title'),
+    defaultPath: path.join(app.getPath('downloads'), filename),
+    filters: [{ name: '日志文件', extensions: ['log', 'txt'] }, { name: '所有文件', extensions: ['*'] }],
+  });
+  if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+  try {
+    await fs.promises.writeFile(result.filePath, content, 'utf8');
+    log.info(`text exported -> ${result.filePath}`);
+    return { ok: true, path: result.filePath };
+  } catch (err: unknown) {
+    log.warn(`text export failed: ${(err instanceof Error ? err.message : undefined) ?? err}`);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 export function registerIpcHandlers(): void {
@@ -1413,6 +1443,8 @@ export function registerIpcHandlers(): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
+
+  ipcMain.handle('file:export-text', (_event, input: unknown) => handleFileExportText(input));
 
   // ── 日志文件管理 ───────────────────────────────────────
   // 列出过往日志文件（桌面端自身日志 + 任务日志）

@@ -27,10 +27,11 @@ export function isOverlongLogLine(text: string, clientWidth: number): boolean {
 }
 
 /**
- * LV-02：状态/应用日志没有 executionId，复用不了历史页的 `history:export-log`
- * （preload 只暴露 `exportExecLog(executionId)`，全仓无通用「保存文本」通道）。
- * 这里给「导出当前显示行」的本地落盘能力：Blob + <a download>，纯渲染层，
- * 不新增 IPC、不扩大 preload 白名单。导出范围 = 查看器当前窗口/筛选后的显示行。
+ * LV-02 → R381：状态/应用日志没有 executionId，复用不了历史页的
+ * `history:export-log`。R380 用 Blob + <a download> 本地落盘（无 IPC）；
+ * R381 起优先走通用 `exportTextFile` 桥（原生 saveDialog + 主进程写入，
+ * 成功绿 notice 带真实路径），桥缺失时仍回退 Blob（旧版本/自检环境不崩）。
+ * 导出范围 = 查看器当前窗口/筛选后的显示行。
  */
 export function viewerLogExportFilename(prefix: string, date: Date = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -133,9 +134,9 @@ function LogEmptyStates({
 }
 
 /**
- * LV-02：工具行的「导出日志」独立子组件。状态/应用页通过 exportFilename 打开它，
- * 逻辑与历史页 handleExportLog 同范式（调用 → 成功绿 notice 带文件名 / 失败红 notice），
- * 但落盘走本地 Blob（无 executionId 可用，见 exportViewerLogText 头注）。
+ * LV-02 / R381：工具行的「导出日志」独立子组件。状态/应用页通过 exportFilename
+ * 打开它。R381 起调用链为：exportTextFile 桥（原生保存对话框，成功绿 notice 带
+ * 真实路径 / 取消静默 / 失败红 notice）→ 桥缺失回退 exportViewerLogText（Blob）。
  * 外提是为了不把状态/应用页的导出状态机塞进主查看器函数体（体量守卫）。
  */
 function LogExportTools({
@@ -147,8 +148,29 @@ function LogExportTools({
     const timer = setTimeout(() => setNote(null), 6000);
     return () => clearTimeout(timer);
   }, [note]);
-  function handleExport() {
-    const result = exportViewerLogText(lines.map(({ line }) => line), filename);
+  async function handleExport() {
+    const rows = lines.map(({ line }) => line);
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.exportTextFile;
+    if (typeof bridge === 'function') {
+      try {
+        const res = await bridge({
+          content: rows.map((row) => row.text).join('\n'),
+          suggestedFilename: filename,
+        });
+        if (res?.ok === true) {
+          setNote({ kind: 'ok', text: t('history.exportLogDone', res.path ?? filename) });
+          return;
+        }
+        if (res?.canceled === true) return; // 用户取消：不留红条、不报错
+        setNote({ kind: 'err', text: t('history.exportLogFail', res?.error ?? 'bridge_failed') });
+        return;
+      } catch (err) {
+        setNote({ kind: 'err', text: t('history.exportLogFail', err instanceof Error ? err.message : String(err)) });
+        return;
+      }
+    }
+    // 桥缺失（旧版 preload / 自检环境）：回退既有 Blob 下载，功能不退化。
+    const result = exportViewerLogText(rows, filename);
     setNote(result.ok
       ? { kind: 'ok', text: t('history.exportLogDone', result.filename) }
       : { kind: 'err', text: t('history.exportLogFail', result.error ?? '') });

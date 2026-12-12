@@ -965,6 +965,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 大文件返回 tooLarge，由 UI 引导走「打开日志文件夹」手动复制）。
   exportExecLog: (executionId: string) =>
     ipcRenderer.invoke('history:export-log', asString(executionId)),
+  // R381 LV-02：通用「保存文本」——状态/应用日志无 executionId，走原生保存对话框。
+  // content 是内容不是标识：5MB 上限 + 超限诚实失败（不静默变空串）；
+  // suggestedFilename 只作命名建议，basename 消毒在主进程再做一遍。
+  exportTextFile: (input: { content: string; suggestedFilename: string }) => {
+    const value = localAgentInput(input);
+    const content = typeof value.content === 'string' ? value.content : '';
+    const suggestedFilename = typeof value.suggestedFilename === 'string' ? value.suggestedFilename : '';
+    if (content.length > 5 * 1024 * 1024) return Promise.resolve({ ok: false, tooLarge: true, error: 'tooLarge' });
+    return ipcRenderer.invoke('file:export-text', {
+      content: asString(content, 5 * 1024 * 1024),
+      suggestedFilename: asString(suggestedFilename, 200),
+    });
+  },
 
   // 当天日志（主进程日志，用于主窗口启动时加载历史）——此前 StatusWindow
   // 误用 window.electronAPI.invoke('logs:getToday')，而 preload 从未暴露 invoke，

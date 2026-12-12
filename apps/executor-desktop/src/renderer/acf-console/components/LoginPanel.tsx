@@ -1,6 +1,5 @@
 /** AcfConsole 登录区：凭据输入、提交门禁、原位错误与登录中状态。 */
 import React from 'react';
-import { getRendererLocale } from '../../i18n';
 import { ErrorBar, t } from './shared';
 
 /** CN-01：只记住用户名的白名单键；密码永不落盘，任何键都不存密码。 */
@@ -45,7 +44,7 @@ export function writeRememberedUsername(value: string, remember: boolean, store?
   }
 }
 
-const rememberLabel = getRendererLocale() === 'zh' ? '记住用户名' : 'Remember username';
+const rememberLabel = t('acfConsole.login.rememberUsername');
 
 export interface LoginPanelProps {
   username: string;

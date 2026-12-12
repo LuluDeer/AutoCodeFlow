@@ -67,6 +67,19 @@ type _SwitchTabAcceptsDetail = Assert<
 type _BootThemeSnapshot = Assert<
   ElectronApiBridge['bootTheme'] extends ThemeMode | null ? true : false
 >;
+/** R381：通用保存文本的返回形状——成功带真实路径，取消/超限/失败各自结构化。 */
+export type ExportTextResult = {
+  ok: boolean;
+  path?: string;
+  canceled?: boolean;
+  tooLarge?: boolean;
+  error?: string;
+};
+type _ExportTextBridge = Assert<
+  NonNullable<ElectronApiBridge['exportTextFile']> extends (input: infer I) => Promise<ExportTextResult>
+    ? ('content' extends keyof I ? ('suggestedFilename' extends keyof I ? true : false) : false)
+    : false
+>;
 type _Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 
 // ── L-BRIDGE：本地 Agent 工作台跨 IPC 契约 ──────────────────────────────────
@@ -363,6 +376,8 @@ export interface ElectronApiBridge {
   revealExecLog: (executionId: string) => Promise<any>;
   openTaskLogFolder: () => Promise<any>;
   exportExecLog: (executionId: string) => Promise<any>;
+  /** R381：通用「保存文本」；旧版 preload 无此方法，调用点必须做存在性检查并回退 Blob。 */
+  exportTextFile?: (input: { content: string; suggestedFilename: string }) => Promise<ExportTextResult>;
 
   // ── 日志 ──
   getTodayLogs: () => Promise<{ lines: string[]; date: string }>;
