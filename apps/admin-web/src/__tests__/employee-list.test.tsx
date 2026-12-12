@@ -6,7 +6,7 @@
  *  · 空态、加载态、错误态齐全；列表请求失败不得伪装成「真的 0 个员工」。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import EmployeeListPage from '../pages/EmployeeListPage';
 import { employeesApi } from '../api/employees';
@@ -47,6 +47,20 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
+/** useIsMobile 桩：仅 `(max-width: 768px)` 命中移动端分支。 */
+function stubMatchMedia(isMobile: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: isMobile && q.includes('max-width: 768px'),
+    media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
 const NOW = '2026-12-08T08:00:00.000Z';
 
 const EMPLOYEE_FIXTURE = {
@@ -60,6 +74,7 @@ const EMPLOYEE_FIXTURE = {
 } as never;
 
 beforeEach(() => {
+  stubMatchMedia(false);
   vi.mocked(employeesApi.list).mockReset();
   useAuthStore.setState({ user: { id: 1, username: 'admin', role: 'admin' } } as never);
 });
@@ -144,5 +159,30 @@ describe('EmployeeListPage 列表渲染', () => {
     await waitFor(() => {
       expect(employeesApi.list).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it('375：移动卡片呈现名称/状态/更新时间/操作，桌面表格不渲染（AR-381-04）', async () => {
+    stubMatchMedia(true);
+    vi.mocked(employeesApi.list).mockResolvedValue({
+      items: [EMPLOYEE_FIXTURE],
+      total: 1,
+    } as never);
+
+    const { container } = render(
+      <MemoryRouter>
+        <EmployeeListPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('employee-mobile-list')).toBeTruthy();
+    const card = await screen.findByTestId('employee-mobile-card-emp-1');
+    expect(within(card).getByText('日报员工')).toBeTruthy();
+    expect(within(card).getByText('已发布')).toBeTruthy();
+    expect(card.textContent).toContain('更新时间');
+    expect(within(card).getByText('详情')).toBeTruthy();
+    expect(within(card).getByText('归档')).toBeTruthy();
+    // 卡片容器挂 cx-mobile-cards：Switch 命中区/分页宽度规则的作用域锚点。
+    expect(container.querySelector('.cx-mobile-cards')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 });

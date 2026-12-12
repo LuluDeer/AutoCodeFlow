@@ -10,10 +10,20 @@ export interface HistoryRecordLike {
   taskName: string;
   startTime: number;
   endTime?: number;
-  status?: 'running' | 'success' | 'failed';
+  status?: HistoryStatus;
   exitCode?: number;
   errorMessage?: string;
+  /** 终态原因（HD-02）：新 meta 直接写入，旧 meta 由 terminalReasonOf 推断。 */
+  terminalReason?: TerminalReason;
+  signal?: string;
+  command?: string;
+  workDir?: string;
+  artifactPaths?: string[];
+  envKeys?: string[];
 }
+
+export type HistoryStatus = 'running' | 'success' | 'failed' | 'canceled';
+export type TerminalReason = 'canceled' | 'timeout' | 'killed' | 'failed';
 
 /** 键盘上下导航：ArrowDown/ArrowUp/Home/End 返回目标下标，其余返回 null。 */
 export function nextHistoryIndex(key: string, currentIndex: number, total: number): number | null {
@@ -96,11 +106,98 @@ export function statusTone(status?: string): string {
   if (status === 'success') return 'is-success';
   if (status === 'failed') return 'is-failed';
   if (status === 'running') return 'is-running';
+  if (status === 'canceled') return 'is-canceled';
   return 'is-unknown';
 }
 
 export function taskKeyOf(r: HistoryRecordLike): string {
-  return r.taskName || r.taskId || r.executionId;
+  return r.taskId || r.taskName || r.executionId;
+}
+
+/**
+ * HD-02：终态原因的单一派生口径。
+ *
+ * 新 meta 由 execute-task-report 写入 terminalReason；旧 meta 没有该字段时，
+ * 这里只做保守回退：显式 status=canceled → canceled；信号字段/信号文案 →
+ * killed；明确超时文案或 124 退出码 → timeout；「按请求终止/已取消」→
+ * canceled；其余失败 → failed。无法判定时宁可按 failed，不瞎猜。
+ */
+export function terminalReasonOf(run: HistoryRecordLike): TerminalReason | undefined {
+  if (run.terminalReason) return run.terminalReason;
+  if (run.status === 'canceled') return 'canceled';
+  if (run.status !== 'failed') return undefined;
+  const message = run.errorMessage?.trim() ?? '';
+  if (run.signal || /进程被信号|SIGKILL|SIGTERM|killed/i.test(message)) return 'killed';
+  if (/执行超时|任务超时|timed?\s*out|timeout/i.test(message)) return 'timeout';
+  if (/已取消|取消执行|按.{0,12}请求终止|cancell?ed|cancell?ation|aborted?/i.test(message)) return 'canceled';
+  if (run.exitCode === 124) return 'timeout';
+  if (run.exitCode === 137 || run.exitCode === 143) return 'killed';
+  return 'failed';
+}
+
+/** HD-01/HD-02：详情错误区的展示分类（文案由组件按 kind/reason 本地化）。 */
+export interface HistoryErrorView {
+  kind: 'error' | 'reason' | 'neutral';
+  errorText?: string;
+  reason?: TerminalReason;
+}
+
+export function historyErrorView(run: HistoryRecordLike): HistoryErrorView {
+  const reason = terminalReasonOf(run);
+  const message = run.errorMessage?.trim();
+  // 取消不是「错误」：结构化原因优先于原始 message（后者多是通用终止文案）。
+  if (run.status === 'canceled' || reason === 'canceled') return { kind: 'reason', reason: 'canceled' };
+  if (message) return { kind: 'error', errorText: message, reason };
+  if (run.status === 'failed') {
+    if (reason === 'timeout' || reason === 'killed') return { kind: 'reason', reason };
+    // HD-01：失败但无 errorMessage（仅有 exitCode 也一样）→ 中性，不重复退出码。
+    return { kind: 'neutral' };
+  }
+  return { kind: 'neutral' };
+}
+
+/** HD-05：约 6 行（含多行小文本/长单行）以上才需要折叠。 */
+export function isLongErrorMessage(text: string): boolean {
+  const lines = text.split('\n');
+  return text.length > 220 || lines.length > 6 || lines.some((line) => line.length > 180);
+}
+
+/** HD-03：任务下拉选项按 taskId 优先去重；同名不同任务用短 ID 后缀区分。 */
+export function buildTaskOptions<R extends HistoryRecordLike>(
+  records: ReadonlyArray<R>,
+  unnamedLabel: string,
+): Array<{ value: string; label: string }> {
+  const seen = new Map<string, string>();
+  for (const rec of records) {
+    const key = taskKeyOf(rec);
+    if (!seen.has(key)) seen.set(key, rec.taskName || unnamedLabel);
+  }
+  const labelCounts = new Map<string, number>();
+  for (const label of seen.values()) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  return Array.from(seen.entries(), ([value, label]) => ({
+    value,
+    label: (labelCounts.get(label) ?? 0) > 1 ? `${label} · ${value.slice(-8)}` : label,
+  })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export interface HistoryStatusCounts {
+  all: number;
+  success: number;
+  failed: number;
+  running: number;
+  canceled: number;
+}
+
+/** HD-02：筛选 chip 的唯一计数口径（all 必须包含 canceled，与行徽章一致）。 */
+export function statusChipTotals<R extends HistoryRecordLike>(records: ReadonlyArray<R>): HistoryStatusCounts {
+  const counts: HistoryStatusCounts = { all: 0, success: 0, failed: 0, running: 0, canceled: 0 };
+  for (const rec of records) {
+    if (rec.status === 'success' || rec.status === 'failed' || rec.status === 'running' || rec.status === 'canceled') {
+      counts[rec.status] += 1;
+    }
+    counts.all += 1;
+  }
+  return counts;
 }
 
 export function isStaleRunning(run: HistoryRecordLike, nowMs: number, staleThresholdMs: number): boolean {
@@ -111,6 +208,7 @@ export function rowErrorSummary(
   run: HistoryRecordLike,
   formatExitCode: (code: number) => string,
 ): string {
+  if (run.status === 'canceled') return '';
   if (run.errorMessage) return run.errorMessage.replace(/\s+/g, ' ').trim();
   if (run.status === 'failed' && run.exitCode !== undefined) return formatExitCode(run.exitCode);
   return '';

@@ -38,6 +38,17 @@
 
 ---
 
+## 本次交接（2026-12-13 第 382 轮 · 历史详情七项收口 + 中台移动端卡片/点击目标）
+
+- **范围**。桌面客户端 1 个实现切片（HD-01~07）+ 中台 1 个实现切片（AR-381-01~05），最高达到**真机级（客户端 renderer）/浏览器级（中台）**。
+- **HD-01~07（中）**。failed 无 errorMessage 不再红框「没有错误信息」、仅 exitCode 不重复；`terminalReason`（canceled/timeout/killed）+ `signal` 结构化原因与「已取消」chip（chip 合计=成功+失败+已取消+运行中）；`taskKeyOf=taskId||taskName||executionId`，同名不同任务筛选 2 项、最近列表不串任务；筛选/深链后选中项不在列表则清空详情；1532 字错误默认折叠（「展开全部」）且动作行首屏可见；meta 新增 command/workDir/artifactPaths/envKeys（仅 key），详情新增任务 ID/命令/工作目录/产物/环境变量、缺字段 —；深链第 45 条自动扩 visibleCount 并滚动到目标、目标行高亮。`HistoryPage` 972/827 ≤1033/853，`HistoryDetailPanel` 224/166。独立复核 **52/52**（曾 2 条严格 `data-reason` 缺口，lead 补 `.historyx-detail-reason[data-reason]` 后通过）。
+- **AR-381-01~05（低）**。移动卡片 Switch `::after` 扩到 36×24（任务 5/用户 20 个，四方向 elementFromPoint 命中）、375 工具条「稳定翻页」Switch 同步补齐；仪表盘两个 summary 24px；用户分页项 24×44 且点击第 2 页生效；员工列表 375 转移动卡片（4 卡：名称/状态/更新时间/详情/归档，无 `.ant-table`、无横向溢出，1024 4 列/1440 6 列不变）；事件订阅 375 转卡片（3 订阅 + 2 死信，URL/状态/操作可见，1440 5+6 列不变）。独立复核 **260/260**，定向 vitest 6 文件/109 测试全过。
+- **外部并行状态**：另一会话仍有 18 个未提交文件（桌面 `main/export-flows*`、`ipc-handlers`、`preload`、`LogViewer`、`AppsPage`、`acf-console`、`workbench-texts`、`renderer.selftest`；中台 `ExecutionInfoCard`/`ExecutionRetryChain`/`useDrawerA11y`/`ExecutionDetailPage`/`TaskDetailPage`/`execDetail locales`），本轮未触碰；其未完成改动导致全量 admin vitest 47 个 `task-detail-*`/detail 类失败与 size-caps 2 个 `export-flows/ipc-handlers` error，均与非本轮文件相关。
+- **验收**。客户端 `build:renderer` 0s exit 0（04:14 产物）+ 全量 e2e **52/52** + HD 独立 **52/52**；`make check` 6/6（executor-desktop + executor-node）、i18n **503 键**、selftests-wired 全绿；`check:size-caps` 本轮文件 0 违规。中台独立 **260/260**、tsc/eslint/定向 vitest 全绿。
+- **下一优先级**：① 等外部会话提交后做全量 build + e2e + AD-01~04 验收；② WZ-02 首启入口决策确认；③ AR-381-06（820 列表 2–64px 内滚）、ENG 其它低项；④ 新一轮客户端全量交互审计（工作台/配置/状态已多轮，向导与历史已收口）。
+
+---
+
 ## 本次交接（2026-12-13 第 381 轮 · 首启向导数据丢失修复 + 历史详情/中台回归审计）
 
 - **范围**。桌面客户端 1 个实现切片（首启向导 WZ-01 高 + WZ-03~11 中低）+ 2 个只读审计（客户端历史详情、中台全站回归）。最高达到**真机级（renderer）**。

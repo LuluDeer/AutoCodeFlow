@@ -16,6 +16,7 @@ import HistoryHeaderActions from './history/HistoryHeaderActions';
 import {
   dateBucketOf,
   elapsedSinceText,
+  buildTaskOptions,
   historyDeepLinkFromDetail,
   isHistoryMenuKey,
   isStaleRunning,
@@ -26,8 +27,11 @@ import {
   rovingHistoryIndex,
   rowErrorSummary,
   startOf,
+  statusChipTotals,
   statusTone,
   taskKeyOf,
+  type HistoryRecordLike,
+  type HistoryStatus,
 } from './history/history-nav';
 import {
   formatHistoryTime as formatTime,
@@ -39,20 +43,13 @@ import {
 import { relatedSettingOf } from './history/history-error-link';
 import { configSectionEvent, markConfigSectionRequested } from './config/local-model-form';
 import { useNowTicker } from '../time-tick';
+import { createHistoryTexts } from './history/history-copy';
+import { useHistoryDeepLinkScroll } from './history/use-history-deep-link-scroll';
 
-const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
+const t = createHistoryTexts(createCfgTexts(resolveRendererLocale(() => navigator.language)));
 
 
-interface ExecRecord {
-  executionId: string;
-  taskId: string;
-  taskName: string;
-  startTime: number;
-  endTime?: number;
-  status?: 'running' | 'success' | 'failed';
-  exitCode?: number;
-  errorMessage?: string;
-}
+type ExecRecord = HistoryRecordLike;
 
 // UI V5（2026-10-27）：历史页改为「执行台账」——单列按时间倒序，任务只是
 // 筛选维度；分页以执行条数为单位（初始 40 条，之后每次 40 条）。
@@ -80,6 +77,11 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
   const selector = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
   return Array.from(root.querySelectorAll<HTMLElement>(selector))
     .filter((el) => el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true');
+}
+
+/** T3/HD-07：深链目标行的滚动口径（保持 target.scrollIntoView 锚点可静态断言）。 */
+function scrollHistoryTarget(target: HTMLElement): void {
+  target.scrollIntoView({ block: 'center' });
 }
 
 // 执行 ID（executionId）在台账行内不再展示（行宽最贵的位置留给任务名与
@@ -432,7 +434,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
 
   // ── 过滤 / 搜索（沿用既有能力，任务筛选改为台账的一个维度）──
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'success' | 'failed' | 'running'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | HistoryStatus>('all');
   const [taskFilter, setTaskFilter] = useState('');
   // 台账分页：初始 40 条；筛选变化时归零（见下方 effect）。
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_RUNS);
@@ -684,13 +686,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
   // 任务维度的下拉选项（全量记录，不随当前任务筛选收缩——否则选中后
   // 选项里只剩自己，无法切回其它任务）。
   const taskOptions = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const rec of records) {
-      const key = taskKeyOf(rec);
-      if (!seen.has(key)) seen.set(key, taskLabelOf(rec));
-    }
-    return Array.from(seen.entries(), ([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label));
+    return buildTaskOptions(records, t('historyx.taskFilter.unnamed'));
   }, [records]);
 
   // 任务从记录中消失（清理/轮转）时不要让 select 停在无对应 option 的空值上。
@@ -776,17 +772,11 @@ export default function HistoryPage({ active }: { active: boolean }) {
     focusDetailOnOpen.current = false;
   }, [selectedId, isNarrow]);
 
-  // T1/T3：深链命中后滚到目标行（数据晚到也能补滚）。用 dataset 精确定位，
-  // 不拼 CSS selector，避免执行 ID 中的特殊字符被当成选择器语法。
-  useEffect(() => {
-    const id = pendingDeepLinkRef.current;
-    if (!id) return;
-    const rows = layoutRef.current?.querySelectorAll<HTMLElement>('[data-execution-id]');
-    const target = rows ? Array.from(rows).find((el) => el.dataset.executionId === id) : null;
-    if (!target) return;
-    target.scrollIntoView({ block: 'center' });
-    pendingDeepLinkRef.current = null;
-  }, [ledger, selectedId]);
+  // T1/T3 + HD-07：深链命中后按目标下标扩可见窗口，再滚到视口中心。
+  useHistoryDeepLinkScroll({
+    pendingRef: pendingDeepLinkRef, ledger, selectedId, visibleCount, layoutRef, setVisibleCount,
+    scrollIntoView: scrollHistoryTarget,
+  });
 
   useEffect(() => {
     const mq = window.matchMedia(DETAIL_NARROW_QUERY);
@@ -903,28 +893,17 @@ export default function HistoryPage({ active }: { active: boolean }) {
   // 汇总统计（基于全量，不随过滤变化——作为"总览"语义）
   const totalRuns = records.length;
   const taskCount = useMemo(() => new Set(records.map(taskKeyOf)).size, [records]);
-  const statusTotals = useMemo(() => records.reduce((counts, record) => {
-    if (record.status === 'success' || record.status === 'failed' || record.status === 'running') {
-      counts[record.status] += 1;
-    }
-    return counts;
-  }, { success: 0, failed: 0, running: 0 }), [records]);
+  const statusTotals = useMemo(() => statusChipTotals(records), [records]);
 
   // LG-06（2026-12 台账审计）：筛选片数字改为「当前任务筛选下的计数」。
   // 此前用全量 statusTotals：选了某个任务后片上的「失败 13」与列表条数对不上。
   // 口径 = 任务筛选 + 搜索（与列表一致），但**不含状态筛选**——否则点「失败」后
   // 「成功 0」会把其它状态入口显示成 0。不改变记录的读取/筛选/排序本身。
-  const chipTotals = useMemo(() => taskScoped.reduce((counts, rec) => {
-    if (rec.status === 'success' || rec.status === 'failed' || rec.status === 'running') {
-      counts[rec.status] += 1;
-    }
-    counts.all += 1;
-    return counts;
-  }, { all: 0, success: 0, failed: 0, running: 0 }), [taskScoped]);
+  const chipTotals = useMemo(() => statusChipTotals(taskScoped), [taskScoped]);
 
   const selected = useMemo(
-    () => (selectedId ? records.find((r) => r.executionId === selectedId) ?? null : null),
-    [records, selectedId],
+    () => (selectedId ? ledger.find((r) => r.executionId === selectedId) ?? null : null),
+    [ledger, selectedId],
   );
 
   // 详情面板的「同任务最近」小列表（LG-02：4 条近邻 + 必要时追加一条更早的成功）。
@@ -997,6 +976,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
           ['all', t('history.chip.all', chipTotals.all)],
           ['success', t('history.chip.success', chipTotals.success)],
           ['failed', t('history.chip.failed', chipTotals.failed)],
+          ['canceled', t('history.chip.canceled', chipTotals.canceled)],
           ['running', t('history.chip.running', chipTotals.running)],
         ] as const).map(([value, label]) => (
           <button

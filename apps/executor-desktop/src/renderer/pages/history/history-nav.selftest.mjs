@@ -13,6 +13,12 @@ const {
   nextDrawerFocusIndex,
   recentSameTaskView,
   elapsedSinceText,
+  taskKeyOf,
+  buildTaskOptions,
+  terminalReasonOf,
+  historyErrorView,
+  isLongErrorMessage,
+  statusChipTotals,
 } = await import('./history-nav.ts');
 const { normalizeTabSwitchDetail } = await import('../../tab-switch.ts');
 
@@ -129,8 +135,8 @@ eq(resolveHistoryDeepLink([], { executionId: 'pending' }).executionId,
 
 // ── LG-02：「同任务最近」必须让人看出连续失败从哪里开始 ──────────────────
 const MIN = 60_000;
-const rec = (executionId, offsetMin, status, taskName = '日报') => ({
-  executionId, taskId: 't-1', taskName, startTime: 1_000_000_000_000 - offsetMin * MIN,
+const rec = (executionId, offsetMin, status, taskName = '日报', taskId = 't-1') => ({
+  executionId, taskId, taskName, startTime: 1_000_000_000_000 - offsetMin * MIN,
   status,
 });
 // 夹具 A：同一任务最近 8 次全失败，更早有 1 次成功（间隔 3 天），成功之前又有失败。
@@ -177,7 +183,7 @@ eq(viewD.rows.length, 1, '只剩一条更早的失败');
 const newer = [rec('new', -30, 'success'), ...streak];
 const viewE = recentSameTaskView(newer, streak[0]);
 eq(viewE.rows.some((r) => r.executionId === 'new'), false, '比当前项更新的执行不进列表');
-eq(recentSameTaskView([...streak, rec('other', 1, 'failed', '别的任务')], streak[0]).rows.length, 5,
+eq(recentSameTaskView([...streak, rec('other', 1, 'failed', '别的任务', 't-other')], streak[0]).rows.length, 5,
   '其它任务的记录不混入');
 
 // 夹具 F：连败计数基于任务全量，而不是只看当前项之前（当前项不是最新一条时也成立）。
@@ -196,5 +202,74 @@ eq(elapsedSinceText(0, 3 * 60 * MIN, { d: 'd', h: 'h', m: 'm' }), '3h', '小时�
 eq(elapsedSinceText(0, 26 * 60 * MIN, { d: 'd', h: 'h', m: 'm' }), '1d', '超过一天按天向下取整');
 eq(elapsedSinceText(0, 0, { d: 'd', h: 'h', m: 'm' }), '', '同一时刻不显示间隔');
 eq(elapsedSinceText(10, 0, { d: 'd', h: 'h', m: 'm' }), '', '负间隔（数据异常）不显示');
+
+// ── HD-03：taskId 优先，同名不同任务不得合并 ─────────────────────────
+const collisionA = { executionId: 'e-a', taskId: 'task-collision-a', taskName: '部署生产', startTime: 1 };
+const collisionB = { executionId: 'e-b', taskId: 'task-collision-b', taskName: '部署生产', startTime: 2 };
+eq(taskKeyOf(collisionA) === taskKeyOf(collisionB), false, 'HD-03 同名不同 taskId 必须得到不同 key');
+eq(taskKeyOf({ executionId: 'old', taskId: '', taskName: '旧任务', startTime: 1 }), '旧任务', 'HD-03 无 taskId 旧数据回退 taskName');
+eq(taskKeyOf({ executionId: 'only-id', taskId: '', taskName: '', startTime: 1 }), 'only-id', 'HD-03 全空回退 executionId');
+const collisionOptions = buildTaskOptions([collisionA, collisionB], '未命名任务');
+eq(collisionOptions.length, 2, 'HD-03 同名不同任务在筛选下拉出现 2 项');
+eq(collisionOptions[0].label === collisionOptions[1].label, false, 'HD-03 同名选项用短 taskId 区分');
+
+// ── HD-01/HD-02：错误区语义与终态原因 ───────────────────────────────
+eq(statusTone('canceled'), 'is-canceled', 'HD-02 取消状态有独立色调');
+eq(terminalReasonOf({ executionId: 'c', taskId: 't', taskName: 'T', startTime: 1, status: 'canceled' }), 'canceled', 'HD-02 取消状态归一为 canceled');
+eq(terminalReasonOf({ executionId: 't', taskId: 't', taskName: 'T', startTime: 1, status: 'failed', errorMessage: '任务执行超时（300s）' }), 'timeout', 'HD-02 超时文案归一为 timeout');
+eq(terminalReasonOf({ executionId: 'k', taskId: 't', taskName: 'T', startTime: 1, status: 'failed', signal: 'SIGKILL' }), 'killed', 'HD-02 信号终止归一为 killed');
+eq(terminalReasonOf({ executionId: 'k2', taskId: 't', taskName: 'T', startTime: 1, status: 'failed', exitCode: 137 }), 'killed', 'HD-02 退出码 137 归一为 killed');
+eq(terminalReasonOf({ executionId: 'f', taskId: 't', taskName: 'T', startTime: 1, status: 'failed', errorMessage: 'ECONNREFUSED' }), 'failed', 'HD-02 普通失败保持 failed');
+const noErrorView = historyErrorView({ executionId: 'n', taskId: 't', taskName: 'T', startTime: 1, status: 'failed' });
+eq(noErrorView.kind, 'neutral', 'HD-01 失败且无 errorMessage/exitCode 用中性样式');
+const exitOnlyView = historyErrorView({ executionId: 'x', taskId: 't', taskName: 'T', startTime: 1, status: 'failed', exitCode: 137 });
+eq(exitOnlyView.kind === 'error', false, 'HD-01 仅 exitCode 不进红框');
+eq(exitOnlyView.reason, 'killed', 'HD-01 137 仅作为结构化原因（不重复到红框）');
+eq(historyErrorView({ executionId: 'y', taskId: 't', taskName: 'T', startTime: 1, status: 'failed', exitCode: 1 }).kind,
+  'neutral', 'HD-01 普通非零退出码无错误消息时用中性样式');
+const realErrorView = historyErrorView({ executionId: 'r', taskId: 't', taskName: 'T', startTime: 1, status: 'failed', errorMessage: 'boom' });
+eq(realErrorView.kind, 'error', 'HD-01 真错误才进红框');
+eq(realErrorView.errorText, 'boom', 'HD-01 红框内容等于真实错误');
+const canceledView = historyErrorView({ executionId: 'c', taskId: 't', taskName: 'T', startTime: 1, status: 'canceled' });
+eq(canceledView.kind, 'reason', 'HD-02 取消显示结构化原因');
+eq(canceledView.reason, 'canceled', 'HD-02 结构化原因为 canceled');
+eq(historyErrorView({ executionId: 'c2', taskId: 't', taskName: 'T', startTime: 1, status: 'failed', errorMessage: '任务已按中台请求终止' }).kind,
+  'reason', 'HD-02 旧数据按请求终止文案回退为结构化取消');
+eq(isLongErrorMessage('line\n'.repeat(7)), true, 'HD-05 超过 6 行判定为长错误');
+eq(isLongErrorMessage('short error'), false, 'HD-05 短错误不折叠');
+eq(isLongErrorMessage('x'.repeat(260)), true, 'HD-05 超长单行判定为长错误');
+
+// ── HD-02：筛选 chip 计数与行徽章一致（all = 四态之和）────────────────
+const chipRecords = [
+  { executionId: '1', taskId: 'a', taskName: 'A', startTime: 1, status: 'success' },
+  { executionId: '2', taskId: 'a', taskName: 'A', startTime: 2, status: 'failed' },
+  { executionId: '3', taskId: 'a', taskName: 'A', startTime: 3, status: 'canceled' },
+  { executionId: '4', taskId: 'a', taskName: 'A', startTime: 4, status: 'running' },
+];
+const chipCounts = statusChipTotals(chipRecords);
+eq(chipCounts.all, 4, 'HD-02 all chip 覆盖全部记录');
+eq(chipCounts.canceled, 1, 'HD-02 canceled chip 计数与行徽章一致');
+eq(chipCounts.success + chipCounts.failed + chipCounts.running + chipCounts.canceled, chipCounts.all,
+  'HD-02 四态 chip 之和等于 all');
+
+// ── HD-05/06/07：组件/页面接线静态锚点（行为面由 hd-01-07-probe 覆盖）──
+const detailPanelSrc = readFileSync(new URL('./HistoryDetailPanel.tsx', import.meta.url), 'utf8');
+const detailErrorSrc = readFileSync(new URL('./HistoryDetailError.tsx', import.meta.url), 'utf8');
+const detailMetaSrc = readFileSync(new URL('./HistoryDetailMeta.tsx', import.meta.url), 'utf8');
+eq(detailPanelSrc.includes('<HistoryDetailError'), true, 'HD-01/02/05 详情接入错误/原因子组件');
+eq(detailPanelSrc.includes('<HistoryDetailMeta'), true, 'HD-06 详情接入命令/目录/产物/环境变量子组件');
+eq(detailErrorSrc.includes('historyx-error-clip') && detailErrorSrc.includes('historyx.detail.errorExpand'),
+  true, 'HD-05 长错误折叠入口接线');
+eq(detailMetaSrc.includes("t('historyx.detail.command')") && detailMetaSrc.includes("t('historyx.detail.workDir')")
+  && detailMetaSrc.includes("t('historyx.detail.artifacts')") && detailMetaSrc.includes("t('historyx.detail.envKeys')"),
+true, 'HD-06 四类字段区块接线');
+eq(historyPageSrc.includes('useHistoryDeepLinkScroll'), true, 'HD-07 深链分页滚动 hook 接线');
+eq(historyPageSrc.includes('ledger.find((r) => r.executionId === selectedId)'), true, 'HD-04 选中项从 ledger 取');
+const historyCssSrc = readFileSync(new URL('../../styles/pages/history-v5.css', import.meta.url), 'utf8');
+eq(historyCssSrc.includes('.historyx-error-clip.is-collapsed .historyx-detail-error'), true, 'HD-05 折叠高度样式接线');
+eq(historyCssSrc.includes('.historyx-field'), true, 'HD-06 字段区块样式接线');
+eq(historyCssSrc.includes('.historyx-status-text.is-canceled'), true, 'HD-02 取消状态样式接线');
+const historyTextsSrc = readFileSync(new URL('../../local-agent/texts.ts', import.meta.url), 'utf8');
+eq((historyTextsSrc.match(/'history\.status\.canceled'/g) ?? []).length, 2, 'HD-02 取消徽章 zh/en 文案成对');
 
 console.log('history-nav selftest passed');

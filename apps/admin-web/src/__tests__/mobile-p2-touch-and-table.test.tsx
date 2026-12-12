@@ -6,12 +6,11 @@
  *    min-height:32px / padding-block:5px）。jsdom 无布局引擎，按本仓
  *    「源码形态守卫」先例（design-audit-shard-b.ux.test.ts）钉住 CSS 声明；
  *    像素级 32px 由真栈 Playwright 量测承担。
- * ② 事件订阅空表：390 下 .ant-table-content scrollWidth 350 > clientWidth 332
- *    且 overflow-x:visible（卡片内容区仅 332）。修复为移动端挂
- *    scroll={{ x: 760 }}：定宽列 80+140+130=350 + eventTypes/url 两个弹性列
- *    各 205。jsdom 不产布局，断言 rc-table 产物——移动端 table 内联
- *    width=760px；桌面不挂 scroll.x（antd 空表占位层会比表宽多 6px，
- *    1440 会凭空出现横向滚动条）。像素级量测同样由真栈 Playwright 承担。
+ * ② 事件订阅表：390 下桌面表 760px 需要在 332px 卡片内容区里内滚。
+ *    AR-381-05 起 ≤768px 改为结构级卡片列表（sub-mobile-list / 死信
+ *    dead-letter-mobile-list），不再渲染任何 .ant-table；1440 桌面表保持
+ *    不挂 scroll.x（antd 空表占位层会比表宽多 6px，1440 会凭空出现横向
+ *    滚动条）。像素级量测由真栈 Playwright 承担。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
@@ -101,16 +100,14 @@ describe('工作台失败横幅 CTA：≥32px 触控目标（CSS 契约）', () 
   });
 });
 
-describe('事件订阅主表：移动端横向滚动，桌面不产生无谓滚动', () => {
-  it('390（≤768）按 scroll.x=760 渲染，宽度 ≥ 定宽列之和 350', async () => {
+describe('事件订阅表：移动端卡片降级，桌面不产生无谓滚动', () => {
+  it('390（≤768）改渲染移动卡片，不渲染任何桌面表', async () => {
     setViewportMobile(true);
     renderPage();
-    await screen.findByTestId('sub-table');
-
-    const table = document.querySelector('.ant-table-content table') as HTMLElement | null;
-    expect(table).not.toBeNull();
-    expect(table!.style.width).toBe('760px');
-    expect(Number.parseFloat(table!.style.width)).toBeGreaterThanOrEqual(80 + 140 + 130);
+    expect(await screen.findByTestId('sub-mobile-list')).toBeTruthy();
+    expect(screen.queryByTestId('sub-table')).toBeNull();
+    expect(screen.queryByTestId('dead-letter-table')).toBeNull();
+    expect(document.querySelector('.ant-table')).toBeNull();
   });
 
   it('1440（>768）不挂 scroll.x，空表保持 baseline 宽度（scrollWidth 不溢出）', async () => {

@@ -237,6 +237,23 @@ export const ZH = {
   'cfgx.ia.groupAdvanced': '启动与日志',
   'cfgx.ia.maintenance': '诊断与维护',
   'cfgx.ia.maintenanceHint': '检查更新、备份或恢复配置、导出诊断报告（报障时附上）。',
+  // R382 / HD-01~07：历史详情失败语义、取消状态与字段补全文案（不进 i18n.ts 棘轮）。
+  'history.status.canceled': '已取消',
+  'history.chip.canceled': (n) => `已取消 ${n}`,
+  'historyx.detail.noErrorDetail': '执行器未上报错误详情',
+  'historyx.detail.reasonTitle': '结束原因',
+  'historyx.detail.reason.canceled': '已取消',
+  'historyx.detail.reason.timeout': '执行超时',
+  'historyx.detail.reason.killed': '执行被终止',
+  'historyx.detail.reason.failed': '执行失败',
+  'historyx.detail.errorExpand': '展开全部',
+  'historyx.detail.errorCollapse': '收起',
+  'historyx.detail.fields': '执行信息',
+  'historyx.detail.taskId': '任务 ID',
+  'historyx.detail.command': '命令',
+  'historyx.detail.workDir': '工作目录',
+  'historyx.detail.artifacts': '产物',
+  'historyx.detail.envKeys': '环境变量',
 } as const satisfies Record<string, TextEntry>;
 
 export const EN = {
@@ -463,6 +480,23 @@ export const EN = {
   'cfgx.ia.groupAdvanced': 'Startup & logging',
   'cfgx.ia.maintenance': 'Diagnostics & maintenance',
   'cfgx.ia.maintenanceHint': 'Check for updates, back up or restore configuration, and export a diagnostic report to attach to a bug report.',
+  // R382 / HD-01~07: history detail failure semantics, canceled status and missing-field copy.
+  'history.status.canceled': 'Canceled',
+  'history.chip.canceled': (n) => `Canceled ${n}`,
+  'historyx.detail.noErrorDetail': 'No error details were reported',
+  'historyx.detail.reasonTitle': 'Terminal reason',
+  'historyx.detail.reason.canceled': 'Canceled',
+  'historyx.detail.reason.timeout': 'Timed out',
+  'historyx.detail.reason.killed': 'Killed',
+  'historyx.detail.reason.failed': 'Failed',
+  'historyx.detail.errorExpand': 'Show all',
+  'historyx.detail.errorCollapse': 'Show less',
+  'historyx.detail.fields': 'Run info',
+  'historyx.detail.taskId': 'Task ID',
+  'historyx.detail.command': 'Command',
+  'historyx.detail.workDir': 'Working directory',
+  'historyx.detail.artifacts': 'Artifacts',
+  'historyx.detail.envKeys': 'Environment variables',
 } as const satisfies Record<keyof typeof ZH, TextEntry>;
 
 export type LtKey = keyof typeof ZH;

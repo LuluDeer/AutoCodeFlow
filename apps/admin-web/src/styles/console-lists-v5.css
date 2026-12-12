@@ -243,6 +243,38 @@
   content: '';
 }
 
+/* AR-381-01：≤768px 移动卡片内的行内 Switch 与桌面表内开关同口径。
+   卡片容器没有 .cx-table-scroll，按页面挂两个容器类：
+     · .lpx-card-stack —— 任务列表移动卡片栈（TaskListPage）
+     · .cx-mobile-cards —— 用户管理 / 员工列表 / 事件订阅移动卡片容器
+   视觉尺寸仍为 28×16，透明伪元素向外扩 4px → 36×24 有效命中区。 */
+.lpx-card-stack .ant-switch,
+.cx-mobile-cards .ant-switch {
+  position: relative;
+}
+
+.lpx-card-stack .ant-switch::after,
+.cx-mobile-cards .ant-switch::after {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+
+/* AR-381-01 观测补齐：任务列表 375 工具条的「稳定翻页」Switch 不在移动卡片内，
+   命中区同样扩到 36×24（视觉仍 28×16，不改布局）。 */
+.cx-toolbar .ant-switch::after {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+
+/* AR-381-03：用户管理移动端分页项 <a> 实际宽 22px（<li> 24px），
+   把链接盒补到 24px，保持分页外观与点击行为不变。 */
+.cx-mobile-cards .ant-pagination-item a {
+  display: block;
+  min-width: 24px;
+}
+
 /* ── 页级状态网格：把一行「待接管 5 / 卡住 5 / 积压 1」收成可扫读的格子 ── */
 
 .cx-stat-grid {

@@ -102,11 +102,13 @@
 .history-run-row.is-running { box-shadow: inset 3px 0 0 var(--blue); }
 .history-run-row.is-success { box-shadow: inset 3px 0 0 var(--green); }
 .history-run-row.is-unknown { box-shadow: inset 3px 0 0 var(--border-strong); }
+.history-run-row.is-canceled { box-shadow: inset 3px 0 0 var(--text4); }
 
 .history-run-row.is-failed:hover { background: color-mix(in srgb, var(--red) 12%, var(--surface-0)); }
 .history-run-row.is-running:hover { background: color-mix(in srgb, var(--blue) 12%, var(--surface-0)); }
 .history-run-row.is-success:hover { background: var(--surface-2); }
 .history-run-row.is-unknown:hover { background: var(--surface-2); }
+.history-run-row.is-canceled:hover { background: var(--surface-2); }
 
 /* 选中态必须明显强于 hover：色条保留状态色，底色提到 24% 并加 1px 状态描边。 */
 .history-run-row.is-selected,
@@ -115,10 +117,14 @@
 .history-run-row.is-selected.is-success:hover { box-shadow: inset 3px 0 0 var(--green), inset 0 0 0 1px var(--green-border); }
 .history-run-row.is-selected.is-unknown,
 .history-run-row.is-selected.is-unknown:hover { box-shadow: inset 3px 0 0 var(--border-strong), inset 0 0 0 1px var(--border-strong); }
+.history-run-row.is-selected.is-canceled,
+.history-run-row.is-selected.is-canceled:hover { box-shadow: inset 3px 0 0 var(--text4), inset 0 0 0 1px var(--border-strong); }
 .history-run-row.is-selected.is-success,
 .history-run-row.is-selected.is-success:hover,
 .history-run-row.is-selected.is-unknown,
-.history-run-row.is-selected.is-unknown:hover { background: var(--surface-3); }
+.history-run-row.is-selected.is-unknown:hover,
+.history-run-row.is-selected.is-canceled,
+.history-run-row.is-selected.is-canceled:hover { background: var(--surface-3); }
 .history-run-row.is-failed.is-selected,
 .history-run-row.is-failed.is-selected:hover {
   background: color-mix(in srgb, var(--red) 24%, var(--surface-0));
@@ -174,6 +180,7 @@
 .historyx-status-dot.is-failed { background: var(--red); box-shadow: 0 0 0 3px var(--red-bg); }
 .historyx-status-dot.is-running { background: var(--blue); box-shadow: 0 0 0 3px var(--blue-bg); }
 .historyx-status-dot.is-unknown { background: var(--text4); box-shadow: 0 0 0 3px var(--surface-2); }
+.historyx-status-dot.is-canceled { background: var(--text3); box-shadow: 0 0 0 3px var(--surface-2); }
 
 .historyx-status-text {
   min-width: 0;
@@ -186,6 +193,7 @@
 .historyx-status-text.is-success { color: var(--accent-hover); }
 .historyx-status-text.is-failed { color: var(--red-text); }
 .historyx-status-text.is-running { color: var(--blue-text); }
+.historyx-status-text.is-canceled { color: var(--text3); }
 
 .historyx-run-main {
   grid-area: task;
@@ -536,10 +544,97 @@
   white-space: pre-wrap;
   user-select: text;
 }
+.historyx-error-clip { position: relative; }
+.historyx-error-clip.is-collapsed .historyx-detail-error {
+  /* 6.5 行 × 1.6 行高；约 6 行正文 + 上下 padding 的折叠窗口。 */
+  max-height: 10.4em;
+  overflow: hidden;
+}
+/* 折叠时底部渐变提示还有内容；颜色与错误块自身底色一致，亮/暗都不突兀。 */
+.historyx-error-clip.is-collapsed::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2.4em;
+  background: linear-gradient(to bottom, transparent, var(--red-bg));
+  pointer-events: none;
+}
+.historyx-error-toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-hover);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.historyx-error-toggle:hover { text-decoration: underline; }
+.historyx-reason-chip {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.historyx-reason-chip.is-timeout,
+.historyx-reason-chip.is-killed {
+  border-color: var(--yellow-border);
+  background: var(--yellow-bg);
+  color: var(--yellow-text);
+}
+.historyx-detail-reason { display: flex; margin: 0; }
 .historyx-detail-noerror {
   margin: 0;
   color: var(--text3);
   font-size: var(--fs-sm);
+}
+
+.historyx-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+.historyx-field {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+.historyx-field dt {
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.historyx-field dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.historyx-field code {
+  color: var(--text2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+.historyx-field-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .historyx-detail-actions {
@@ -663,6 +758,7 @@
 .historyx-recent-status.is-success { color: var(--accent-hover); }
 .historyx-recent-status.is-failed { color: var(--red-text); }
 .historyx-recent-status.is-running { color: var(--blue-text); }
+.historyx-recent-status.is-canceled { color: var(--text3); }
 
 /* ==========================================================================
  * 响应式：<1400 抽屉 + 遮罩；窄窗行内按钮只留图标

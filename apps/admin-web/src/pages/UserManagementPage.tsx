@@ -566,7 +566,7 @@ export default function UserManagementPage() {
           {isMobile ? (
             /* MOBILE-CARD-01：≤768px 卡片列表——6 列定宽表格在 375px 需横向滚动。
                卡片按首查信息组织：用户名+角色·状态 / 邮箱 / 创建时间 / 操作。 */
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 0' }}>
+            <div className="cx-mobile-cards" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 0' }}>
               {users.length === 0 ? (
                 error ? null : isLoading
                   ? <PageSkeleton variant="table" rows={4} />

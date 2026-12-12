@@ -6,8 +6,9 @@ import React from 'react';
 import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../../i18n';
 import { formatDuration, startOf } from './history-nav';
 import { formatRunningDuration, formatRunningMs } from '../status/status-helpers';
+import { createHistoryTexts } from './history-copy';
 
-const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
+const t = createHistoryTexts(createCfgTexts(resolveRendererLocale(() => navigator.language)));
 
 export interface HistoryRowRecord {
   executionId: string;
@@ -15,7 +16,7 @@ export interface HistoryRowRecord {
   taskName: string;
   startTime: number;
   endTime?: number;
-  status?: 'running' | 'success' | 'failed';
+  status?: 'running' | 'success' | 'failed' | 'canceled';
   exitCode?: number;
   errorMessage?: string;
 }
@@ -34,12 +35,13 @@ export function historyStatusBadge(status?: string) {
   // A-04（2026-10 审计）：「运行中」一词三色——历史徽章此前用 pending 黄，
   // 与「等待/启动中」语义冲突；统一状态色映射后运行中=蓝（badge-blue）。
   const map: Record<string, string> = {
-    success: 'badge-success', failed: 'badge-error', running: 'badge-blue',
+    success: 'badge-success', failed: 'badge-error', running: 'badge-blue', canceled: 'badge-offline',
   };
   const labels: Record<string, string> = {
     success: t('history.status.success'),
     failed: t('history.status.failed'),
     running: t('history.status.running'),
+    canceled: t('history.status.canceled'),
   };
   const cls = map[status || ''] || 'badge-offline';
   return <span className={`badge ${cls}`}>{labels[status || ''] || t('history.status.unknown')}</span>;
@@ -50,6 +52,7 @@ export function historyStatusText(status?: string): string {
     success: t('history.status.success'),
     failed: t('history.status.failed'),
     running: t('history.status.running'),
+    canceled: t('history.status.canceled'),
   };
   return labels[status || ''] || t('history.status.unknown');
 }
@@ -71,4 +74,3 @@ export function historyRunDurationText(run: HistoryRowRecord, nowMs: number): st
   }
   return '—';
 }
-

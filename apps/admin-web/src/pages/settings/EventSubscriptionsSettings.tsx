@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { Card,
-  Table,
   Button,
   Space,
   Tag,
@@ -43,7 +42,7 @@ import StateError from '../../components/StateError';
 // SUB-SCOPE-01：新建订阅收紧为 ADMIN-only（后端 @Roles）。前端据此隐藏入口，
 // 避免非管理员点了才吃 403（与 ApiKeysSettings / 设置页其他 Tab 同款「不可见或禁用」先例）。
 import { useAuthStore, isAdminUser } from '../../store/auth';
-import { useIsMobile } from '../../hooks/useIsMobile';
+import { SubscriptionsTable, DeadLetterTable } from './EventSubscriptionsMobileList';
 
 const { Text, Paragraph } = Typography;
 
@@ -343,18 +342,11 @@ function DeadLetterSection({
           onRetry={() => { void refetchDeadLetters(); }}
         />
       ) : (
-        <Table
-          rowKey="id"
-          size="small"
+        <DeadLetterTable
+          rows={deadLetters?.data ?? []}
           columns={cols}
-          dataSource={deadLetters?.data ?? []}
           loading={isLoading}
-          // UI 打磨：定宽列 180+90+160+90=520 + payload/error 弹性列最小宽
-          // 180/160 → 860（操作列 fixed right 必须与 scroll.x 成对出现）
-          scroll={{ x: 860 }}
-          pagination={false}
-          data-testid="dead-letter-table"
-          locale={{ emptyText: t('eventSub.deadLetter.empty') }}
+          emptyText={t('eventSub.deadLetter.empty')}
         />
       )}
     </>
@@ -530,7 +522,6 @@ function SubscriptionFormModal(props: {
 export default function EventSubscriptionsSettings() {
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const isMobile = useIsMobile();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<EventSubscription | null>(null);
   // SUB-SCOPE-01：新建仅 ADMIN；已有行按后端 assertCanManage（ADMIN 或属主）
@@ -691,23 +682,10 @@ export default function EventSubscriptionsSettings() {
           onRetry={() => { void refetchSubs(); }}
         />
       ) : (
-        <Table
-          rowKey="id"
-          size="small"
+        <SubscriptionsTable
+          rows={subscriptions}
           columns={columns}
-          dataSource={subscriptions}
           loading={isLoading}
-          // 移动端 390 实测：无 scroll.x 时表格按 350px（80+140+130 定宽列）撑开，
-          // 溢出 332px 的卡片内容区且 .ant-table-content 不可滚动（overflow-x:visible）。
-          // 定宽列 80+140+130=350 + eventTypes/url 两个弹性列各 205 → 760；与死信表
-          // 的 scroll.x=860 同口径。
-          // 仅移动端启用：rc-table 的「空数据 + scroll.x」占位层（.ant-table-expanded-row-fixed）
-          // 负 margin 取 antd small 令牌 8px，而本页 td 内边距是主题 14px，占位层会比
-          // 表宽多 6px——1440 空表凭空出现横向滚动条（实测 scrollWidth 1140 > 1134）。
-          // 桌面容器 1134 > 760 本就不需要滚动；移动端才挂 scroll.x。
-          scroll={isMobile ? { x: 760 } : undefined}
-          pagination={false}
-          data-testid="sub-table"
         />
       )}
 

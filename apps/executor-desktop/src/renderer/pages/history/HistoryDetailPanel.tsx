@@ -1,19 +1,13 @@
 import React from 'react';
 import Icon from '../../components/Icon';
 import { formatLocaleDateTime } from '../../i18n';
+import HistoryDetailError from './HistoryDetailError';
+import HistoryDetailMeta from './HistoryDetailMeta';
+import type { HistoryRecordLike } from './history-nav';
 
 type Translate = (key: string, ...args: (string | number | boolean)[]) => string;
 
-export interface HistoryDetailRecord {
-  executionId: string;
-  taskId: string;
-  taskName: string;
-  startTime: number;
-  endTime?: number;
-  status?: 'running' | 'success' | 'failed';
-  exitCode?: number;
-  errorMessage?: string;
-}
+export type HistoryDetailRecord = HistoryRecordLike;
 
 interface HistoryDetailPanelProps {
   selected: HistoryDetailRecord | null;
@@ -161,19 +155,7 @@ export default function HistoryDetailPanel({
               </div>
             </section>
 
-            <section className="historyx-section">
-              <h3 className="historyx-section-title">{t('historyx.detail.error')}</h3>
-              {selected.errorMessage ? (
-                <p className="historyx-detail-error">{selected.errorMessage}</p>
-              ) : selected.status === 'failed' ? (
-                <p className="historyx-detail-error">
-                  {selected.exitCode !== undefined ? t('history.run.exitCode', selected.exitCode) : t('historyx.detail.noError')}
-                </p>
-              ) : (
-                <p className="historyx-detail-noerror">{t('historyx.detail.noError')}</p>
-              )}
-            </section>
-
+            {/* HD-05：动作行上移到错误区之前，长错误折叠时也永远在首屏可见区。 */}
             <div className="historyx-detail-actions">
               <button
                 type="button"
@@ -192,6 +174,10 @@ export default function HistoryDetailPanel({
                 disabled={exportingId === selected.executionId}
               ><Icon name="download" /> {t('history.exportLog')}</button>
             </div>
+
+            <HistoryDetailMeta record={selected} t={t} />
+
+            <HistoryDetailError key={selected.executionId} record={selected} t={t} />
 
             {/* LG-25：看完失败后的下一步。至多一个链接；分类不出时整块不渲染。 */}
             {relatedSetting && (

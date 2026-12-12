@@ -11,7 +11,8 @@
  *   · 工具栏/卡头操作行 flexWrap（内联样式，桌面单行不受影响）；
  *   · 弹窗超屏由 index.css 既有 .ant-modal max-width 兜底（无抽屉，无 JS 分支）。
  * 故 jsdom 里 mobile/desktop 的 DOM 一致，移动用例断言类与样式契约，桌面回归
- * 用例断言列内容不丢。
+ * 用例断言列内容不丢。例外：EventSubscriptionsSettings 自 AR-381-05 起 375
+ * 结构级卡片化（sub-mobile-list / dead-letter-mobile-list），移动用例改断言卡片。
  *
  * a11y 断言：icon-only 按钮显式 aria-label（antd Tooltip 不自动注入）；
  * 随文字出现的装饰图标 aria-hidden；Typography copyable 复制按钮以显式
@@ -442,14 +443,18 @@ describe('UI-09 R3 ApiKeysSettings 375px 产物', () => {
 
 // ──────────────────── EventSubscriptionsSettings ────────────────────
 describe('UI-09 R3 EventSubscriptionsSettings 375px 产物', () => {
-  it('移动端：投递状态列 + 死信尝试次数/时间列挂 ui09-hide-mobile 类', async () => {
+  it('移动端：订阅与死信改渲染卡片列表（不再依赖 ui09-hide-mobile）', async () => {
     renderPage(<EventSubscriptionsSettings />);
     expect(await screen.findByText('https://ci.example.com/hooks')).toBeTruthy();
-    // 死信查询独立于订阅列表，等骨架屏落为表格再断言
+    // 死信查询独立于订阅列表，等骨架屏落为卡片再断言
     await screen.findByText('boom');
-    // 订阅表 1 列（投递状态）+ 死信表 2 列（尝试次数/时间）
-    expect(document.querySelectorAll('th.ui09-hide-mobile').length).toBe(3);
-    expect(document.querySelectorAll('td.ui09-hide-mobile').length).toBe(3);
+    expect(screen.getByTestId('sub-mobile-list')).toBeTruthy();
+    expect(screen.getByTestId('dead-letter-mobile-list')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeNull();
+    // 次要列（投递状态/尝试次数/时间）在卡片内仍然可见
+    expect(screen.getAllByText('投递状态').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('尝试次数').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('时间').length).toBeGreaterThanOrEqual(1);
   });
 
   it('a11y：重放按钮可访问名可读（文字），装饰图标 aria-hidden，删除 icon-only 按钮 aria-label', async () => {

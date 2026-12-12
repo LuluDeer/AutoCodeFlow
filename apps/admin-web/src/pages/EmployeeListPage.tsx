@@ -32,6 +32,9 @@ import CreateEmployeeModal, { type CreateEmployeeValues } from './employee-list/
 import EmployeeGrantRequestsEntry from '../components/employee-list/EmployeeGrantRequestsEntry';
 // S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
 import { useListTableCompact } from './task-list/useListTableCompact';
+// MOBILE-CARD-01 / AR-381-04：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
+import { useIsMobile } from '../hooks/useIsMobile';
+import EmployeeMobileList from './employee-list/EmployeeMobileList';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 
@@ -50,6 +53,7 @@ export default function EmployeeListPage() {
   // S3（R8）：1024 内容宽 762，六列 980 会内部横滚 218px。
   // <1440 只保留名称/状态/更新时间/操作；岗位/当前版本收进紧凑模式，≥1440 全部恢复。
   const isCompactTable = useListTableCompact();
+  const isMobile = useIsMobile();
 
   const [rows, setRows] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(false);
@@ -273,6 +277,18 @@ export default function EmployeeListPage() {
         </div>
 
         <div className="cx-card-body cx-card-body--table">
+          {isMobile ? (
+            <EmployeeMobileList
+              rows={filtered}
+              loading={loading}
+              error={loadError}
+              filtered={Boolean(searchText || statusFilter)}
+              statusLabel={statusLabel}
+              onCreate={() => setModalOpen(true)}
+              onOpen={(id) => nav(`/employees/${id}`)}
+              onArchive={handleArchive}
+            />
+          ) : (
           <Table
             rootClassName="cx-table-scroll"
             columns={tableColumns}
@@ -299,6 +315,7 @@ export default function EmployeeListPage() {
                     ))),
             }}
           />
+          )}
         </div>
       </section>
 
