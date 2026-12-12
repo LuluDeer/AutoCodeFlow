@@ -38,6 +38,18 @@
 
 ---
 
+## 本次交接（2026-12-13 第 385 轮 · Inspector 信息架构 WB-01：执行/产物一级入口）
+
+- **范围**。桌面客户端 1 个实现切片：`SessionInspector` 从 3 Tab 扩为 **5 Tab：概览 / 执行 / 文件与改动 / 产物 / 审批与回退**。最高达到**真机级**。
+- **执行 Tab**：新建 `SessionInspectorExecution.tsx`（67 行），只读复用 `shared.tsx` 的 `StepRow`（无 StepActionMenu），展示全部步骤（assistant/tool/file/verify/system）、工具输出（2000 字符截断提示）、diff before/after、失败徽标、序号/时间；顶部汇总「共 N 步 / 工具 M 次 / 失败 K 步 / 执行中」；空态；只在 Tab 激活时挂载、切走卸载（200 步会话 200→0→200，DOM 4439 元素，首渲染 893ms/再回 366ms）。
+- **产物 Tab**：新建 `SessionInspectorArtifacts.tsx`（107 行），聚合 `steps[].writtenFiles` + `toolPart.writtenFiles`，去重、相对路径白名单、≤50；计数徽标、「定位」按钮复用 `onReveal`/`revealReady`（无桥时禁用 + title），空态「本会话暂无产物」；不参与上下文勾选。完成态「查看产物」入口改落 `artifacts` Tab（LocalWorkbench 1 行）。
+- **a11y/布局**：5 Tab `role=tablist/tab/tabpanel`、方向键/Home/End 循环、唯一 `aria-selected`、roving tabIndex；400px 抽屉下 tablist/panel/doc 横向溢出 0（11px 字号 + 允许折行）。
+- **验收**。全量 build 4s exit 0（06:16 产物）；inspector-ia 探针 **83/83**；全量 e2e **52/52**；独立复核 **31/31**（5 Tab 顺序、执行 8 步全类型、工具输出 length=2000+截断提示、diff+失败徽标、产物 3 项去重+定位、200 步懒挂载、完成态入口、Esc 焦点归还）；`make check` 3/3、i18n **521 键**、size-caps 全绿（99 基线未动）。
+- **风险**：`toolPart.writtenFiles` 尚未被 preload `projectLocalStep` 投影，真实 Electron 仅能观测 step 级 `writtenFiles`（组件级已覆盖）；产物 50 条上限/非法路径白名单仅组件级覆盖。
+- **下一优先级**：EN-05~11 与 WB-07~11/14/16~18 低项批次（二进制预览/截断提示/上下文用量格式/空态文案/工具输出查看全部）→ 375/暗色交互抽查。
+
+---
+
 ## 本次交接（2026-12-13 第 384 轮 · 英文切换高优、工作台菜单/760 状态、中台 820 列表）
 
 - **范围**。桌面客户端 2 个实现切片（EN-01~04 英文/错误态、WB-02~06/12/13/15/19 工作台）+ 中台 1 个实现切片（AR-381-06 820 列表）；另出工作台深度审计（19 条：0 高/6 中/13 低）与英文+暗色全站审计（1 高/3 中/7 低）。最高达到**真机级（客户端）/浏览器级（中台）**。

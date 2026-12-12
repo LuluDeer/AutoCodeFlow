@@ -202,7 +202,7 @@ function useSelectSessionAndMark(
 }
 
 /**
- * CV-09：Inspector 初始 Tab 与打开入口。完成态「查看产物」传 'files'，其余入口默认概览；
+ * CV-09：Inspector 初始 Tab 与打开入口。完成态「查看产物」传 'artifacts'，其余入口默认概览；
  * 放在组件外，避免主组件函数体超过 300 行（size-caps）。
  */
 function useInspectorTabState(setDrawer: (value: 'none' | 'rail' | 'inspector') => void): {
@@ -462,7 +462,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
               onRelaunch={onRelaunch}
               onRetryDetail={() => { if (c.selectedId) void c.loadDetail(c.selectedId); }}
               onToggleInspector={() => toggleInspector(inspectorDrawer)}
-              onViewArtifacts={() => openInspector('files')}
+              onViewArtifacts={() => openInspector('artifacts')}
               onRewindComplete={(result) => {
                 void (async () => {
                   await c.bootstrap();

@@ -588,17 +588,18 @@
 }
 .wb-inspector-title { margin: 0; font-size: var(--fs-sm); font-weight: 650; color: var(--text); }
 
-/* R9：3 个 Tab —— 分段控件（按钮组 + role=tablist），窄窗不折行、不溢出。 */
+/* R9：Tab 分段控件（按钮组 + role=tablist）；R385 WB-01 扩为 5 个，400px 抽屉内不横向溢出。 */
 .wb-inspector-tabs {
-  flex: none; display: flex; gap: 2px; padding: 3px;
+  flex: none; display: flex; gap: 1px; padding: 3px;
   border: 1px solid var(--border); border-radius: 10px;
   background: var(--surface-2);
 }
 .wb-inspector-tab {
   flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center;
-  padding: 6px var(--space-2); border: 1px solid transparent; border-radius: 8px;
+  padding: 5px 3px; border: 1px solid transparent; border-radius: 8px;
   background: transparent; color: var(--text3); cursor: pointer;
-  font-size: var(--fs-sm); font-weight: 600; line-height: 1.4; white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: 600; line-height: 1.25;
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
 }
 .wb-inspector-tab:hover { color: var(--text); background: var(--surface-hover); }
 .wb-inspector-tab[aria-selected='true'] {
@@ -621,6 +622,31 @@
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
   margin: 0 0 var(--space-2); font-size: var(--fs-xs); font-weight: 600; color: var(--text2);
 }
+.wb-inspector-count {
+  flex: none; padding: 1px 8px; border-radius: 999px;
+  background: var(--surface-2); color: var(--text3); font-size: var(--fs-xs); font-weight: 600;
+}
+/* 执行 Tab：顶部汇总 + 只读 StepRow 列表（复用 .localwb-step 全套样式）。 */
+.wb-exec-summary {
+  display: flex; flex-wrap: wrap; gap: 4px var(--space-2);
+  margin: 0 0 var(--space-2); font-size: var(--fs-xs); color: var(--text3);
+}
+.wb-exec-summary > span { white-space: nowrap; }
+.wb-exec-summary .wb-exec-running { color: var(--accent); font-weight: 600; }
+.wb-exec-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: var(--space-2);
+}
+.wb-exec-item { min-width: 0; }
+.wb-exec-item .localwb-step { min-width: 0; }
+/* 产物 Tab：只读路径清单 + 定位按钮。 */
+.wb-artifact-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.wb-artifact-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--fs-xs); }
+.wb-artifact-row .btn { flex: none; }
+.wb-artifact-path { flex: 1; min-width: 0; color: var(--text2); overflow-wrap: anywhere; }
 .wb-inspector-hint { margin: var(--space-2) 0 0; font-size: var(--fs-xs); color: var(--text4); line-height: 1.6; }
 .wb-inspector-value { margin: 0; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
 .wb-kv { margin: 0; display: flex; flex-direction: column; gap: 6px; }

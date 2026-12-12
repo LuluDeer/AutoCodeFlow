@@ -2,9 +2,9 @@
  * 会话详情抽屉（产品级重构）：默认不显示，只在会话头/顶栏点「会话详情」时以抽屉出现。
  * 承载模型/时间/文件上下文/审批记录/导出 Markdown 等高级信息；不渲染第二套可执行审批。
  *
- * R9：8 段纵向卡片收敛为「概览 / 文件与改动 / 审批与回退」3 个 Tab，Tab 内容区独立滚动，
- * 抽屉头部（标题 + 关闭按钮）常驻；焦点语义沿用 useDialogFocus（Esc 关闭、Tab 圈闭、
- * 打开落在第一个 Tab、关闭归还触发元素）。
+ * R9：8 段纵向卡片收敛为 Tab，Tab 内容区独立滚动；R385 WB-01 扩为 5 个：
+ * 「概览 / 执行 / 文件与改动 / 产物 / 审批与回退」。抽屉头部（标题 + 关闭按钮）常驻；
+ * 焦点语义沿用 useDialogFocus（Esc 关闭、Tab 圈闭、打开落在第一个 Tab、关闭归还触发元素）。
  */
 import React, { useCallback, useRef, useState } from 'react';
 import Icon from '../../components/Icon';
@@ -22,10 +22,14 @@ import { tResult } from '../texts-result';
 import { ctxCost, ctxNumber, tCtx } from '../texts-context';
 import { tRevert } from '../texts-revert';
 import { useInjectedContextSnapshot } from './useWorkspaceFileContext';
+import SessionInspectorExecution from './SessionInspectorExecution';
+import SessionInspectorArtifacts from './SessionInspectorArtifacts';
 
 const INSPECTOR_TABS = [
   { id: 'overview', label: 'localWb4.inspector.tab.overview' },
+  { id: 'execution', label: 'localWb4.inspector.tab.execution' },
   { id: 'files', label: 'localWb4.inspector.tab.files' },
+  { id: 'artifacts', label: 'localWb4.inspector.tab.artifacts' },
   { id: 'approvals', label: 'localWb4.inspector.tab.approvals' },
 ] as const;
 
@@ -331,7 +335,7 @@ export interface SessionInspectorProps {
   loading: boolean;
   panelId?: string;
   drawerOpen?: boolean;
-  /** 打开时落到的 Tab；完成态「查看产物」由页面层传 'files'，默认概览。 */
+  /** 打开时落到的 Tab；完成态「查看产物」由页面层传 'artifacts'，默认概览。 */
   initialTab?: InspectorTab;
   onClose?: () => void;
   onFocusApprovals?: () => void;
@@ -520,6 +524,8 @@ export default function SessionInspector({
                 />
               ) : null}
             </>
+          ) : tab === 'execution' && activeSession ? (
+            <SessionInspectorExecution activeSession={activeSession} />
           ) : tab === 'files' && activeSession ? (
             <FilesContent
               activeSession={activeSession}
@@ -541,6 +547,13 @@ export default function SessionInspector({
               onExportMarkdown={() => void onExportMarkdown()}
               injectedFiles={injected.files.length}
               injectedChars={injected.totalChars}
+            />
+          ) : tab === 'artifacts' && activeSession ? (
+            <SessionInspectorArtifacts
+              activeSession={activeSession}
+              revealReady={revealReady}
+              revealFeedback={revealFeedback}
+              onReveal={(path) => void onReveal(path)}
             />
           ) : tab === 'approvals' ? (
             <ApprovalsContent approvals={approvals} changedPaths={changedPaths} onFocusApprovals={onFocusApprovals} />

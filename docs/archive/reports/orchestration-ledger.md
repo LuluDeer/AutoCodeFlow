@@ -3278,3 +3278,11 @@
 - 交付：EN-01 定向 reload 保留 Tab/滚动（12–23ms）、EN-02 reason、EN-03/04 错误可读化；WB-04/05 菜单层级/关闭/已删除徽标、WB-02 24px、WB-03 760 错误、WB-06 导出契约；AR-381-06 820 五页内滚清零。
 - 验收：build 4s、e2e 52/52、EN 29/29、WB 90/96（6 口径）、独立 69/69；make check 7/7、i18n 509、size-caps 全绿；admin 566 文件 4672 测试、独立 273/273。
 - 下一优先级：WB-01 Inspector IA、EN/WB 低项批次、375/暗色抽查。
+
+
+### Round 385 — 2026-12-13（Inspector 5 Tab IA）
+
+- 输入：R384 工作台深审 WB-01（Inspector 仅 3 Tab，执行/工具输出/diff/产物藏在折叠区）。
+- 交付：SessionInspector 5 Tab；执行 Tab 复用 StepRow（只读，2000 字符输出提示/diff/失败徽标/汇总），产物 Tab 聚合 writtenFiles（去重白名单≤50）+ 定位，完成态入口落 artifacts；a11y/400px 无溢出。
+- 验收：build 4s；inspector-ia 83/83；e2e 52/52；独立 31/31；make check 3/3、i18n 521、size-caps 全绿。最高级别：真机级。
+- 下一优先级：EN/WB 低项批次、375/暗色抽查。

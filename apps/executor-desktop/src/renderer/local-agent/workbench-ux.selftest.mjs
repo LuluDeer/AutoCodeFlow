@@ -55,6 +55,13 @@ function loadTsModule(file, deps = {}) {
     // WB-03/13/15：主区错误块、导出成功提示与已删除徽标文案。
     'localWb4.main.loadErrorTitle', 'localWb4.main.loadErrorBody',
     'localWb4.export.done', 'localWb4.rail.deleted',
+    // R385 WB-01：Inspector 5 Tab IA / 执行汇总 / 产物清单文案（zh/en 成对）。
+    'localWb4.inspector.tab.execution', 'localWb4.inspector.tab.artifacts',
+    'localWb4.inspector.execution.title', 'localWb4.inspector.execution.total',
+    'localWb4.inspector.execution.tools', 'localWb4.inspector.execution.failed',
+    'localWb4.inspector.execution.running', 'localWb4.inspector.execution.empty',
+    'localWb4.inspector.artifacts.title', 'localWb4.inspector.artifacts.count',
+    'localWb4.inspector.artifacts.empty', 'localWb4.inspector.artifacts.locate',
   ];
   // Node 22+ 自带 navigator；更早的 Node 需要补一个，否则真 lt 恒走 zh 分支。
   const prevNavigator = globalThis.navigator;
@@ -671,4 +678,291 @@ function loadTsModule(file, deps = {}) {
   );
 
   console.log('R15 LV-03/ST-04 日志查看器自检: 判据 7 + roving 9 + 接线 7 断言通过');
+}
+
+// ── ③ R385 WB-01：Inspector 5 Tab IA / 执行 StepRow / 产物聚合 ─────────────
+{
+  // 独立 React stub：记录 hook 槽位，支持 setState 后重新调用组件函数。
+  let slots = [];
+  let cursor = 0;
+  function createElement(type, props, ...children) {
+    return {
+      type: typeof type === 'function' ? (type.name || 'component') : String(type),
+      props: props || {},
+      children: children.flat(Infinity).filter((v) => v !== null && v !== undefined && v !== false && v !== true),
+    };
+  }
+  const react = {
+    __esModule: true,
+    createElement,
+    Fragment: Symbol.for('wb-ux.inspector.Fragment'),
+    useState(init) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;
+      return [slots[i], (v) => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; }];
+    },
+    useRef(value) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = { current: value };
+      return slots[i];
+    },
+    useEffect() {},
+    useCallback(fn) { return fn; },
+  };
+  react.default = react;
+
+  function render(Comp, props) { cursor = 0; return Comp(props); }
+  function walk(node, out = []) {
+    if (!node || typeof node !== 'object') return out;
+    out.push(node);
+    (node.children || []).forEach((child) => walk(child, out));
+    return out;
+  }
+  function byTestId(tree, id) { return walk(tree).filter((n) => n.props?.['data-testid'] === id); }
+  function byType(tree, name) { return walk(tree).filter((n) => n.type === name); }
+  function textOf(node) {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    if (typeof node === 'object') return textOf(node.children);
+    return '';
+  }
+
+  const T = (key, ...args) => key + (args.length ? `(${args.join('|')})` : '');
+  const IconStub = { __esModule: true, default: () => createElement('span', null) };
+  const vm = loadTsModule(resolve(here, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' } });
+
+  const steps = [
+    { seq: 1, kind: 'user', summary: '请执行任务', timestamp: '2026-12-13T00:00:00.000Z' },
+    { seq: 2, kind: 'assistant', summary: '开始执行', timestamp: '2026-12-13T00:00:01.000Z', detail: '先读取文件。' },
+    { seq: 3, kind: 'tool', summary: '读取 build.log', timestamp: '2026-12-13T00:00:02.000Z', toolName: 'local.read', toolPart: { tool: 'local.read', status: 'error', input: '{"path":"build.log"}', output: 'line1\nline2\n'.repeat(400), outputTruncated: true } },
+    { seq: 4, kind: 'file', summary: '写入 docs/a.md', timestamp: '2026-12-13T00:00:03.000Z' },
+    { seq: 5, kind: 'verify', summary: '校验通过', timestamp: '2026-12-13T00:00:04.000Z' },
+    { seq: 6, kind: 'system', summary: '运行结束', timestamp: '2026-12-13T00:00:05.000Z' },
+  ];
+  const session = {
+    id: 's-exec', title: '执行会话', goal: '执行', workspaceRoot: '/tmp/w', status: 'running',
+    createdAt: '2026-12-13T00:00:00.000Z', updatedAt: '2026-12-13T00:01:00.000Z', model: 'm',
+    steps, approvals: [],
+  };
+
+  // ③-1 执行 Tab：全量 StepRow、汇总、空态、200 步一次渲染。
+  {
+    const execution = loadTsModule(resolve(here, 'components/SessionInspectorExecution.tsx'), {
+      react,
+      './shared': {
+        t: T,
+        StepRow: function StepRow() { return null; },
+      },
+      '../texts': { lt: T },
+      '../types': {},
+    });
+    const Execution = execution.default;
+
+    const tree = render(Execution, { activeSession: session });
+    assert.equal(byTestId(tree, 'inspector-execution-list').length, 1, '执行 Tab 必须渲染步骤列表');
+    const rows = byType(tree, 'StepRow');
+    assert.equal(rows.length, 6, '执行 Tab 必须渲染 steps 全量（6 步）');
+    assert.deepEqual(rows.map((row) => row.props.step.kind),
+      ['user', 'assistant', 'tool', 'file', 'verify', 'system'], 'assistant/tool/file/verify/system 步骤都必须交给 StepRow');
+    assert.ok(rows.every((row) => row.props.sessionId === 's-exec'), 'StepRow 必须带 activeSession.id');
+    assert.ok(rows.every((row) => row.props.actions === undefined), '执行 Tab 的 StepRow 必须只读（无 StepActionMenu）');
+    assert.equal(textOf(byTestId(tree, 'inspector-execution-total')[0]), T('localWb4.inspector.execution.total', 6), '汇总：共 6 步');
+    assert.equal(textOf(byTestId(tree, 'inspector-execution-tools')[0]), T('localWb4.inspector.execution.tools', 1), '汇总：工具 1 次');
+    assert.equal(textOf(byTestId(tree, 'inspector-execution-failed')[0]), T('localWb4.inspector.execution.failed', 1), '汇总：失败 1 步');
+    assert.equal(textOf(byTestId(tree, 'inspector-execution-running')[0]), T('localWb4.inspector.execution.running'), 'running 会话必须显示「执行中」');
+
+    const emptyTree = render(Execution, { activeSession: { ...session, steps: [] } });
+    assert.equal(byTestId(emptyTree, 'inspector-execution-empty').length, 1, '空 steps 必须显示执行空态');
+    assert.equal(byTestId(emptyTree, 'inspector-execution-list').length, 0, '空 steps 不得渲染步骤列表');
+
+    const stressSteps = Array.from({ length: 200 }, (_, i) => ({
+      seq: i + 1, kind: 'tool', summary: `工具 ${i + 1}`, timestamp: '2026-12-13T00:00:00.000Z',
+      toolPart: { tool: 'local.read', status: 'ok', output: `out ${i + 1}` },
+    }));
+    const stressTree = render(Execution, { activeSession: { ...session, steps: stressSteps } });
+    assert.equal(byType(stressTree, 'StepRow').length, 200, '200 步会话一次渲染恰好 200 个 StepRow（无重复挂载）');
+  }
+
+  // ③-2 产物 Tab：聚合去重、最多 50、定位按钮与禁用原因、空态。
+  {
+    const artifacts = loadTsModule(resolve(here, 'components/SessionInspectorArtifacts.tsx'), {
+      react,
+      '../../components/Icon': IconStub,
+      '../texts': { lt: T },
+      '../texts-result': { tResult: T },
+      '../types': {},
+    });
+    const artifactSteps = [
+      { seq: 1, kind: 'assistant', summary: '完成', timestamp: '2026-12-13T00:00:00.000Z', writtenFiles: ['out/a.md', 'out/b.md'] },
+      { seq: 2, kind: 'tool', summary: '写入', timestamp: '2026-12-13T00:00:01.000Z', toolPart: { tool: 'local.write', status: 'ok', writtenFiles: ['out/b.md', 'out/c.md'] } },
+      { seq: 3, kind: 'assistant', summary: '补记', timestamp: '2026-12-13T00:00:02.000Z', writtenFiles: ['out/a.md', 'out/d.md'] },
+    ];
+    assert.deepEqual(artifacts.aggregateArtifacts(artifactSteps), ['out/a.md', 'out/b.md', 'out/c.md', 'out/d.md'],
+      '产物必须聚合 step/toolPart 两层 writtenFiles 并按首次出现去重');
+    const many = [{ seq: 1, kind: 'assistant', summary: '多产物', timestamp: 'x', writtenFiles: Array.from({ length: 60 }, (_, i) => `f/${i}.txt`) }];
+    assert.equal(artifacts.aggregateArtifacts(many).length, 50, '产物最多 50 条');
+    const unsafe = [{ seq: 1, kind: 'assistant', summary: '异常产物', timestamp: 'x', writtenFiles: ['/etc/passwd', '..\\secret', 'https://x/y', 'C:\\x', 'out/ok.md'] }];
+    assert.deepEqual(artifacts.aggregateArtifacts(unsafe), ['out/ok.md'], '产物白名单拒绝绝对路径/盘符/协议/.. 段');
+
+    const Artifacts = artifacts.default;
+    const locateCalls = [];
+    const tree = render(Artifacts, {
+      activeSession: { ...session, steps: artifactSteps },
+      revealReady: true,
+      revealFeedback: null,
+      onReveal: (path) => locateCalls.push(path),
+    });
+    const rows = byTestId(tree, 'inspector-artifact-row');
+    assert.equal(rows.length, 4, '产物列表按路径列出 4 项');
+    assert.equal(textOf(byTestId(tree, 'inspector-artifacts-count')[0]), T('localWb4.inspector.artifacts.count', 4), '产物计数徽标显示 4');
+    assert.deepEqual(rows.map((row) => row.props['data-path']), ['out/a.md', 'out/b.md', 'out/c.md', 'out/d.md'], '产物路径顺序稳定');
+    const buttons = byTestId(tree, 'inspector-artifact-locate');
+    assert.equal(buttons.length, 4, '每条产物都要有定位按钮');
+    assert.equal(buttons[0].props.disabled, false, '定位桥可用时按钮可点');
+    buttons[0].props.onClick();
+    assert.deepEqual(locateCalls, ['out/a.md'], '定位按钮复用 onReveal(路径)');
+
+    const disabledTree = render(Artifacts, {
+      activeSession: { ...session, steps: artifactSteps }, revealReady: false, revealFeedback: null, onReveal: () => {},
+    });
+    const disabled = byTestId(disabledTree, 'inspector-artifact-locate')[0];
+    assert.equal(disabled.props.disabled, true, '定位桥不可用时按钮必须禁用');
+    assert.equal(disabled.props.title, T('result.files.noBridge'), '禁用按钮必须用 title 说明原因');
+
+    const emptyTree = render(Artifacts, {
+      activeSession: { ...session, steps: [] }, revealReady: true, revealFeedback: null, onReveal: () => {},
+    });
+    assert.equal(byTestId(emptyTree, 'inspector-artifacts-empty').length, 1, '无产物必须显示「本会话暂无产物」');
+    assert.equal(textOf(byTestId(emptyTree, 'inspector-artifacts-empty')[0]), T('localWb4.inspector.artifacts.empty'), '产物空态文案');
+  }
+
+  // ③-3 SessionInspector：5 Tab 顺序、aria 关联、方向键循环、执行/产物懒挂载。
+  {
+    const Inspector = loadTsModule(resolve(here, 'components/SessionInspector.tsx'), {
+      react,
+      '../../components/Icon': IconStub,
+      '../view-model': vm,
+      '../types': {},
+      '../api': {
+        exportMarkdown: () => ({ ok: true }),
+        hasRevealBridge: () => true,
+        revealWorkspacePath: async () => ({ ok: true }),
+      },
+      './shared': {
+        t: T,
+        StatusChip: () => createElement('span', null),
+        useDialogFocus: () => ({ onKeyDown() {} }),
+      },
+      '../texts': { lt: T },
+      '../texts-result': { tResult: T },
+      '../texts-context': { tCtx: T, ctxNumber: String, ctxCost: String },
+      '../texts-revert': { tRevert: T },
+      './useWorkspaceFileContext': { useInjectedContextSnapshot: () => ({ sessionId: null, files: [], totalChars: 0, lastSent: null }) },
+      './SessionInspectorExecution': { __esModule: true, default: function SessionInspectorExecution() { return null; } },
+      './SessionInspectorArtifacts': { __esModule: true, default: function SessionInspectorArtifacts() { return null; } },
+    }).default;
+    const inspectorProps = {
+      activeSession: session,
+      approvals: [],
+      selectedProvider: null,
+      relayReady: false,
+      loading: false,
+      onOpenConfig: () => {},
+      workspaceFiles: [],
+      selectedPaths: [],
+      filesError: null,
+      filesLoading: false,
+      filePreview: null,
+      previewError: null,
+      onToggleFile: () => {},
+      onPreviewFile: () => {},
+      onRefreshFiles: () => {},
+    };
+
+    slots = [];
+    let tree = render(Inspector, { ...inspectorProps, initialTab: 'overview' });
+    let tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    assert.equal(tabs.length, 5, 'Inspector 必须有 5 个 Tab');
+    assert.deepEqual(tabs.map(textOf), [
+      'localWb4.inspector.tab.overview',
+      'localWb4.inspector.tab.execution',
+      'localWb4.inspector.tab.files',
+      'localWb4.inspector.tab.artifacts',
+      'localWb4.inspector.tab.approvals',
+    ], 'Tab 顺序：概览 / 执行 / 文件与改动 / 产物 / 审批与回退');
+    assert.equal(walk(tree).filter((node) => node.props?.role === 'tablist').length, 1, '必须有 role=tablist');
+    assert.equal(tabs.filter((tab) => tab.props['aria-selected'] === true).length, 1, '同一时刻只能有一个 aria-selected=true');
+    const panel = walk(tree).find((node) => node.props?.role === 'tabpanel');
+    assert.equal(panel?.props['aria-labelledby'], 'wb-inspector-tab-overview', '面板 aria-labelledby 必须指向当前 Tab');
+    assert.equal(tabs[0].props.tabIndex, 0, '当前 Tab 必须可聚焦');
+    assert.equal(tabs[1].props.tabIndex, -1, '非当前 Tab 用 roving tabIndex=-1');
+
+    // 方向键循环 + Home/End（复用真实 onKeyDown 逻辑）。
+    let focused = null;
+    for (const tab of tabs) tab.focus = () => { focused = tab; };
+    const press = (key) => {
+      const current = walk(tree).filter((node) => node.props?.role === 'tab');
+      current.forEach((tab) => { tab.focus = () => { focused = tab; }; });
+      const event = {
+        key,
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        currentTarget: { parentElement: { querySelectorAll: () => current } },
+      };
+      current.find((tab) => tab.props['aria-selected'] === true).props.onKeyDown(event);
+      assert.equal(event.defaultPrevented, true, `${key} 必须 preventDefault`);
+      tree = render(Inspector, { ...inspectorProps, initialTab: 'overview' });
+    };
+    press('ArrowRight');
+    tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    assert.equal(tabs[1].props['aria-selected'], true, 'ArrowRight → 执行');
+    assert.equal(focused?.props['data-testid'], tabs[1].props['data-testid'], '方向键后焦点落到新 Tab');
+    press('ArrowRight');
+    tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    assert.equal(tabs[2].props['aria-selected'], true, 'ArrowRight → 文件与改动');
+    press('End');
+    tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    assert.equal(tabs[4].props['aria-selected'], true, 'End → 审批与回退');
+    press('ArrowRight');
+    tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    assert.equal(tabs[0].props['aria-selected'], true, '末尾 ArrowRight 回环到概览');
+    press('ArrowLeft');
+    tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    assert.equal(tabs[4].props['aria-selected'], true, '首端 ArrowLeft 回环到审批与回退');
+    press('Home');
+    tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    assert.equal(tabs[0].props['aria-selected'], true, 'Home → 概览');
+
+    // 懒挂载：仅当前 Tab 的子组件出现在树里，切走即消失。
+    slots = [];
+    tree = render(Inspector, { ...inspectorProps, initialTab: 'execution' });
+    const executionNode = byType(tree, 'SessionInspectorExecution')[0];
+    assert.equal(executionNode === undefined ? 0 : 1, 1, '执行 Tab 打开时挂载执行组件');
+    assert.equal(executionNode?.props.activeSession, session, '执行组件必须收到 activeSession');
+    assert.equal(byType(tree, 'SessionInspectorArtifacts').length, 0, '其他 Tab 不预渲染产物组件');
+    tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    tabs[2].props.onClick();
+    tree = render(Inspector, { ...inspectorProps, initialTab: 'execution' });
+    assert.equal(byType(tree, 'SessionInspectorExecution').length, 0, '切到文件与改动后执行组件必须卸载');
+    assert.equal(byType(tree, 'FilesContent').length, 1, '文件与改动内容正常渲染');
+    tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    tabs[3].props.onClick();
+    tree = render(Inspector, { ...inspectorProps, initialTab: 'execution' });
+    const artifactsNode = byType(tree, 'SessionInspectorArtifacts')[0];
+    assert.equal(artifactsNode === undefined ? 0 : 1, 1, '产物 Tab 打开时挂载产物组件');
+    assert.equal(artifactsNode?.props.revealReady, true, '产物组件必须收到 revealReady');
+    assert.equal(typeof artifactsNode?.props.onReveal, 'function', '产物组件必须收到 onReveal');
+    tabs = walk(tree).filter((node) => node.props?.role === 'tab');
+    tabs[1].props.onClick();
+    tree = render(Inspector, { ...inspectorProps, initialTab: 'execution' });
+    assert.equal(byType(tree, 'SessionInspectorExecution').length, 1, '返回执行 Tab 重新挂载且仅一份');
+    assert.equal(byType(tree, 'SessionInspectorArtifacts').length, 0, '返回执行 Tab 后产物组件卸载');
+
+    const cssSrc = readFileSync(resolve(here, '../styles/local-workbench.css'), 'utf8');
+    assert.match(cssSrc, /\.wb-inspector-tab\s*\{[^}]*font-size:\s*var\(--fs-xs\)[^}]*white-space:\s*normal/s,
+      '5 Tab 在 400px 抽屉内用 11px 字号并允许折行（不横向溢出）');
+  }
+
+  console.log('R385 WB-01 Inspector IA 自检: 5 Tab / 执行 StepRow / 产物聚合与定位 / 键盘循环 断言通过');
 }
