@@ -38,6 +38,19 @@
 
 ---
 
+## 本次交接（2026-12-13 第 381 轮 · 首启向导数据丢失修复 + 历史详情/中台回归审计）
+
+- **范围**。桌面客户端 1 个实现切片（首启向导 WZ-01 高 + WZ-03~11 中低）+ 2 个只读审计（客户端历史详情、中台全站回归）。最高达到**真机级（renderer）**。
+- **WZ-01（高，数据丢失）已修**。已配置机器从配置页重跑向导点「跳过，仅本地使用」原会用 `DEFAULT_FORM` 清空 adminApiUrl/名称/token/对外地址/下载源、端口回 8002。新增 `wizard-form.ts` 的 `buildSkipPayload()`：已配置时从 `config:get` 已落盘值构造载荷（保留 URL/名称/端口 9100/对外地址/下载源/回连/并发/logLevel/token 掩码），只置 `autoStartExecutor=false`；并 await 预填 Promise 消除竞态。真机真实 `config:save-and-close-wizard` 载荷 13 字段 + 落盘 10 字段全保留，token 密文前后一致且 safeStorage 解密回原值。
+- **WZ-03/04/05/06/07/08/09/10/11（中）**。步骤2 内网提示态主按钮第一次点击即前进（去掉「继续下一步/仍要继续」双入口）；URL 在步骤2 内联校验（私网/回环放行，userinfo/query/hash 拒绝）+ 字段 aria + 焦点，主进程错误映射为友好文案不暴露 `adminApiUrl`；名称空点 Next 出 `role=alert` 错误并聚焦；跳过失败步骤1 出错误条 + 重试；步骤条 `role=progressbar` + aria-valuenow + `aria-current=step`，端口失败 `role=alert`；Token `******` 旁「保持原值」说明 + 眼睛禁用；回连开时不再自动填对外地址、标签改「可选」；≤640 高紧凑 CSS 使 800×600 步骤1/3/5 footer 常驻、body 可滚到底；≥900 宽 max-width 760。`Wizard.tsx` 非注释 832 ≤900，i18n.ts +0，新增文案 17 对进 `texts.ts`（487 键）。
+- **WZ-02 前提级**：现有 dist 全新 userData 首启直接进工作台（#main），仅 `ACF_FORCE_WIZARD=1`/配置页入口进向导。这是 R371「首屏落地工作台 + 就绪清单」的产品决策，不是本轮回归；已在审计报告记录，待产品确认是否保留。
+- **历史详情审计**（`client-ui-r17/history-detail-audit.md`，92/92 检查）：无高、7 中——HD-01 失败无 errorMessage 红框写「没有错误信息」/仅 exitCode 重复；HD-02 canceled/timeout 折叠成 failed；HD-03 taskKeyOf 以 taskName 优先导致同名任务合并；HD-04 筛选后详情仍显示被筛记录；HD-05 1532 字错误把动作推到折叠线下；HD-06 详情缺 taskId/命令/工作目录/环境变量/产物；HD-07 深链第 45 条目标不可见。低 7 条。
+- **中台回归审计**（`admin-regression-audit.md`，151 PNG / 100 组）：S1–S6 + R374–R380 全部 PASS（0 高 0 中）；9,544 处对比度 <4.5 为 0、pageerror 0。新候选 6 条均低：375 移动卡片 Switch 28×16 未继承 36×24（AR-381-01）、仪表盘 summary 17px（-02）、用户分页项 22×44（-03）、员工列表 375 无移动卡片（-04，存量 AR-03）、事件订阅 375 表内滚（-05）、列表 820 内滚 2–64px（-06）。
+- **验收**。`npm run build:renderer` 1s exit 0（03:29 产物；main/preload 沿用 12-12 04:34 既有产物，**因外部会话未提交 main/preload 改动，本轮不做全量 build**）；向导探针 64/65 执行通过 + 6 条因探针 `uncheck` 崩溃未执行（独立复核全过），唯一 FAIL 为 token 密文 vs 明文的探针口径；独立复核 **160/160**；全量 e2e **52/52**；`make check` 3/3、i18n **487 键**、`check-desktop-selftests-wired`（96 main / 36 renderer）全绿；`check:size-caps` 仅剩外部并行文件 `main/export-flows.selftest.ts`（599>587）与 `main/ipc-handlers.ts`（1004>991）的未完成改动，与本轮文件无关。
+- **下一优先级**：客户端 **HD-01~07**（历史详情失败态/取消语义/任务身份/筛选一致性/长错误折叠/详情字段/深链定位）→ AR-381-01/02/03 移动点击目标；中台 **AD-01~04**（待外部并行会话提交后验收）；向导待确认 WZ-02 首启入口决策。
+
+---
+
 ## 本次交接（2026-12-12 第 380 轮 · 客户端剩余低项收尾、配置「关于与更新」IA）
 
 - **范围**。桌面客户端 3 个实现切片（状态/日志 LV-02+ST-07~11、应用与控制台 CN-01+AP-02、配置 CF-10）。最高达到**真机级**。
