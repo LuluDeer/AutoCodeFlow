@@ -2,6 +2,14 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [0.3.5](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-notify-v0.3.4...autocodeflow-notify-v0.3.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **admin-api,admin-web,registry-pypi,autocodeflow-node-sdk,autocodeflow-notify,devx:** artifacts 跨实例配额 + registry-pypi 三缺陷 + Agent 积压深链 + node-sdk P3 收口 ([660a9fd](https://github.com/LuluDeer/AutoCodeFlow/commit/660a9fd05a56bef73fd7ce2a3bfacdd9a33b0774))
+* **admin-api,autocodeflow-node-sdk,autocodeflow-notify,autocodeflow-ai:** node-sdk P3 收口 + artifacts P2 + notify/ai P2 + 架构约束文档 ([bab80b6](https://github.com/LuluDeer/AutoCodeFlow/commit/bab80b6b11951d19d6fe03d56b61e9a72f388882))
+
 ## [0.3.4](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-notify-v0.3.3...autocodeflow-notify-v0.3.4) (2026-12-07)
 
 
