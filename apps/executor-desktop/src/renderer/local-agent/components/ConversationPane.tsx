@@ -515,12 +515,17 @@ export default function ConversationPane({
     anchor.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
   }
 
-  function injectedStatusOf(path: string): { label: string; detail: string } {
+  function injectedStatusOf(path: string): { label: string; detail: string; truncated: boolean } {
     const file = injected.files.find((entry) => entry.path === path);
-    if (!file) return { label: tCtx('ctx.files.reading'), detail: '' };
-    if (file.failed) return { label: tCtx('ctx.files.failed'), detail: file.error ?? '' };
-    if (file.omitted) return { label: tCtx('ctx.files.omitted'), detail: '' };
-    return { label: tCtx('ctx.files.ready'), detail: file.truncated ? tCtx('ctx.files.truncated') : '' };
+    if (!file) return { label: tCtx('ctx.files.reading'), detail: '', truncated: false };
+    if (file.failed) return { label: tCtx('ctx.files.failed'), detail: file.error ?? '', truncated: false };
+    if (file.omitted) return { label: tCtx('ctx.files.omitted'), detail: '', truncated: false };
+    const truncated = Boolean(file.truncated);
+    return {
+      label: truncated ? `${tCtx('ctx.files.ready')} · ${tCtx('ctx.files.truncated')}` : tCtx('ctx.files.ready'),
+      detail: truncated ? tCtx('ctx.files.truncated') : '',
+      truncated,
+    };
   }
 
   function scopeText(scope: string): string {
@@ -674,7 +679,7 @@ export default function ConversationPane({
               description={failureRootCauseExcerpt(failureCard.hint) || tDiag(failureCard.hintKey)}
               technical={[
                 `${tDiag(failureCard.stageKey)} · ${tDiag('diag.failure.steps', failureCard.stepCount)}`,
-                `${tDiag('diag.failure.root')}：${failureCard.rootCause ? redactResultText(failureCard.rootCause, 600) : '—'}`,
+                `${tDiag('diag.failure.root')}: ${failureCard.rootCause ? redactResultText(failureCard.rootCause, 600) : '—'}`,
               ].filter(Boolean).join('\n')}
               ctaLabel={failureCard.cta
                 ? tDiag(failureCard.cta === 'config' ? 'diag.failure.gotoConfig' : 'diag.failure.relaunch')
@@ -952,7 +957,8 @@ export default function ConversationPane({
                   type="button"
                   className="wb-file-chip"
                   title={path}
-                  aria-label={`${lt('localWb2.files.remove')}：${path}`}
+                  data-truncated={status.truncated ? 'true' : undefined}
+                  aria-label={`${lt('localWb2.files.remove')}: ${path}`}
                   onClick={() => onRemoveFile(path)}
                 >
                   <Icon name="doc" className="icon-xs" />

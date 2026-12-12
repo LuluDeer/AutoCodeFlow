@@ -54,7 +54,7 @@ export default function WorkbenchHeader({
           data-testid="wb-connection-status"
           aria-expanded={connectionOpen}
           aria-controls={connectionOpen ? connectionId : undefined}
-          aria-label={`${lt('localWb4.connection.expand')}：${connectionText}`}
+          aria-label={`${lt('localWb4.connection.expand')}: ${connectionText}`}
           onClick={onToggleConnection}
         >
           <span className="wb-conn-dot" aria-hidden="true" />

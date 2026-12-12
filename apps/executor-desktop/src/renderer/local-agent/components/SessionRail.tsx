@@ -190,20 +190,71 @@ function StatusFilterChips({ statusFilter, counts, onChange }: {
   );
 }
 
-/** 空态两支：首启引导 / 无命中（含清空搜索与清空筛选出口），逐字搬移。 */
-function RailEmptyState({ emptyRail, query, statusFilter, onQueryChange, onClearFilter }: {
-  emptyRail: boolean;
+/**
+ * WB-14：左栏空态原因唯一口径。
+ * · first-run   —— 首次使用、从未有过会话（含列表成功回填的空列表）；
+ * · filtered    —— 有搜索词或状态筛选，才说「没有匹配的会话」；
+ * · error       —— 会话/模型加载失败，错误卡优先，空态不叠加；
+ * · deleted-last—— 确实有过会话但当前一个不剩（含删除最后一个），显示「暂无会话」+ 新建入口。
+ */
+export type EmptyRailReason = 'first-run' | 'filtered' | 'error' | 'deleted-last';
+
+export function emptyRailReasonOf({
+  firstRun,
+  query,
+  statusFilter,
+  hasLoadError,
+}: {
+  firstRun: boolean;
+  query: string;
+  statusFilter: SessionStatusFilter;
+  hasLoadError: boolean;
+}): EmptyRailReason {
+  if (hasLoadError) return 'error';
+  if (query.trim() !== '' || statusFilter !== 'all') return 'filtered';
+  return firstRun ? 'first-run' : 'deleted-last';
+}
+
+/** 空态：首启引导 / 无命中（含清空搜索与清空筛选出口）/ 无会话（新建入口）。 */
+function RailEmptyState({
+  reason,
+  query,
+  statusFilter,
+  onQueryChange,
+  onClearFilter,
+  onNewSession,
+}: {
+  reason: EmptyRailReason;
   query: string;
   statusFilter: SessionStatusFilter;
   onQueryChange: (value: string) => void;
   onClearFilter: () => void;
-}): React.JSX.Element {
-  if (emptyRail) {
+  onNewSession: () => void;
+}): React.JSX.Element | null {
+  if (reason === 'error') return null;
+  if (reason === 'first-run') {
     return (
       <div className="wb-rail-empty" data-testid="wb-rail-empty-first">
         <Icon name="spark" className="wb-rail-empty-icon" />
         <strong>{lt('localWb4.rail.emptyTitle')}</strong>
         <p>{lt('localWb4.rail.emptyBody')}</p>
+      </div>
+    );
+  }
+  if (reason === 'deleted-last') {
+    return (
+      <div className="wb-rail-empty" data-testid="wb-rail-empty-session" role="status">
+        <Icon name="spark" className="wb-rail-empty-icon" />
+        <strong>{lt('localWb4.rail.emptySessionTitle')}</strong>
+        <p>{lt('localWb4.rail.emptySessionBody')}</p>
+        <div className="wb-rail-empty-actions">
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            data-testid="wb-rail-empty-new"
+            onClick={onNewSession}
+          >{lt('localWb4.action.newSession')}</button>
+        </div>
       </div>
     );
   }
@@ -531,6 +582,12 @@ export default function SessionRail({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const railLoadErrorKey = railLoadErrorKeyOf(listError, providerError);
+  const emptyRailReason = emptyRailReasonOf({
+    firstRun: emptyRail,
+    query,
+    statusFilter,
+    hasLoadError: Boolean(listError || providerError),
+  });
 
   /** 状态筛选由页面组合层持有（CR-03：主区占位要读同一份可见结果）；query 仍在 controller。 */
   const statusCounts = sessionStatusCounts(sessions);
@@ -754,15 +811,16 @@ export default function SessionRail({
 
       <div className="wb-rail-list">
         {visibleSessions.length === 0 ? (
-          // WB-03：列表加载失败时错误优先——不要再叠加「没有匹配的会话」空态，
-          // 否则用户会把失败误读成筛选零命中。
-          listError ? null : (
+          // WB-03/WB-14：列表加载失败时错误优先——不要再叠加「没有匹配的会话」空态，
+          // 否则用户会把失败误读成筛选零命中；无搜索/筛选时也绝不显示 no-match。
+          emptyRailReason === 'error' ? null : (
             <RailEmptyState
-              emptyRail={emptyRail}
+              reason={emptyRailReason}
               query={query}
               statusFilter={statusFilter}
               onQueryChange={onQueryChange}
               onClearFilter={() => changeStatusFilter('all')}
+              onNewSession={onNewSession}
             />
           )
         ) : (

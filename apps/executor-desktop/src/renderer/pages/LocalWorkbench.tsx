@@ -222,6 +222,18 @@ function useInspectorTabState(setDrawer: (value: 'none' | 'rail' | 'inspector') 
   return { inspectorTab, openInspector, toggleInspector };
 }
 
+/** WB-11：抽屉关闭后把焦点交给审批区；无审批卡时退回「会话详情」入口。 */
+function focusApprovalsInTimeline(): void {
+  const anchor = document.querySelector<HTMLElement>('[data-testid="timeline-approvals"]');
+  if (!anchor) {
+    document.querySelector<HTMLElement>('[data-testid="wb-inspector-toggle"]')?.focus();
+    return;
+  }
+  anchor.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const button = anchor.querySelector<HTMLButtonElement>('button:not([disabled])');
+  (button ?? anchor).focus();
+}
+
 export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   active: boolean;
   /** REG-01：目标会话真正成为 selectedId 后回调，App 据此 markSeen 清零角标。 */
@@ -267,14 +279,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
 
   const focusApprovals = useCallback((): void => {
     closeDrawer();
-    window.requestAnimationFrame(() => {
-      const anchor = document.querySelector<HTMLElement>('[data-testid="timeline-approvals"]');
-      if (!anchor) return;
-      anchor.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      const button = anchor.querySelector<HTMLButtonElement>('button:not([disabled])');
-      if (button) button.focus();
-      else anchor.focus();
-    });
+    window.requestAnimationFrame(focusApprovalsInTimeline);
   }, [closeDrawer]);
 
   const startNewSession = useCallback((): void => {

@@ -14,9 +14,9 @@ import {
   formatClock,
   hasChange,
 } from '../view-model';
-import type { LocalApproval, LocalProviderView, LocalSession, WorkspaceFileEntry } from '../types';
+import type { LocalApproval, LocalProviderView, LocalSession, LocalStep, WorkspaceFileEntry } from '../types';
 import { exportMarkdown, hasRevealBridge, revealWorkspacePath } from '../api';
-import { t, StatusChip, useDialogFocus } from './shared';
+import { formatFileSize, t, StatusChip, useDialogFocus } from './shared';
 import { lt } from '../texts';
 import { tResult } from '../texts-result';
 import { ctxCost, ctxNumber, tCtx } from '../texts-context';
@@ -36,6 +36,19 @@ const INSPECTOR_TABS = [
 export type InspectorTab = (typeof INSPECTOR_TABS)[number]['id'];
 type InspectorFeedback = { tone: 'ok' | 'error'; text: string } | null;
 
+function usageSum(steps: readonly LocalStep[], key: 'promptTokens' | 'completionTokens' | 'totalTokens'): number | null {
+  let sum = 0;
+  let seen = false;
+  for (const step of steps) {
+    const value = step.usage?.[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      sum += value;
+      seen = true;
+    }
+  }
+  return seen ? sum : null;
+}
+
 interface OverviewContentProps {
   activeSession: LocalSession;
   selectedProvider: LocalProviderView | null;
@@ -44,7 +57,7 @@ interface OverviewContentProps {
 }
 
 /** 概览：状态/模型与时间、上下文用量、工作区与模型来源。 */
-function OverviewContent({ activeSession, selectedProvider, relayReady, onOpenConfig }: OverviewContentProps): React.JSX.Element {
+export function OverviewContent({ activeSession, selectedProvider, relayReady, onOpenConfig }: OverviewContentProps): React.JSX.Element {
   return (
     <>
       <section className="wb-inspector-block">
@@ -60,21 +73,34 @@ function OverviewContent({ activeSession, selectedProvider, relayReady, onOpenCo
       <section className="wb-inspector-block">
         <h3>{tCtx('ctx.usage.title')}</h3>
         {(() => {
-          const usageSteps = activeSession.steps.filter((step) => step.usage);
-          return usageSteps.length === 0 ? (
-            <p className="wb-state-card is-inline">{tCtx('ctx.usage.empty')}</p>
-          ) : (
-            <ul className="wb-usage-list">
-              {usageSteps.map((step) => (
-                <li key={step.seq} className="wb-usage-row" data-step-seq={step.seq}>
-                  <span>{tCtx('ctx.usage.tokens',
-                    ctxNumber(step.usage?.promptTokens),
-                    ctxNumber(step.usage?.completionTokens),
-                    ctxNumber(step.usage?.totalTokens))}</span>
-                  <span>{tCtx('ctx.usage.cost', ctxCost(step.usage?.costUsd))}</span>
-                </li>
-              ))}
-            </ul>
+          const steps = activeSession.steps;
+          if (steps.length === 0) {
+            return <p className="wb-state-card is-inline" data-testid="wb-usage-empty">{tCtx('ctx.usage.empty')}</p>;
+          }
+          const usageSteps = steps.filter((step) => step.usage);
+          if (usageSteps.length === 0) {
+            return <p className="wb-state-card is-inline" data-testid="wb-usage-empty">{tCtx('ctx.usage.noUsage')}</p>;
+          }
+          const prompt = usageSum(usageSteps, 'promptTokens');
+          const completion = usageSum(usageSteps, 'completionTokens');
+          const total = usageSum(usageSteps, 'totalTokens');
+          return (
+            <>
+              <p className="wb-inspector-hint" data-testid="wb-usage-summary">
+                {tCtx('ctx.usage.summary', ctxNumber(prompt), ctxNumber(completion), ctxNumber(total))}
+              </p>
+              <ul className="wb-usage-list">
+                {usageSteps.map((step) => (
+                  <li key={step.seq} className="wb-usage-row" data-testid="wb-usage-row" data-step-seq={step.seq}>
+                    <span>{tCtx('ctx.usage.tokens',
+                      ctxNumber(step.usage?.promptTokens),
+                      ctxNumber(step.usage?.completionTokens),
+                      ctxNumber(step.usage?.totalTokens))}</span>
+                    <span>{tCtx('ctx.usage.cost', ctxCost(step.usage?.costUsd))}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
           );
         })()}
       </section>
@@ -110,7 +136,14 @@ interface FilesContentProps {
   selectedPaths: string[];
   filesError: string | null;
   filesLoading: boolean;
-  filePreview: { path: string; content: string; size: number } | null;
+  filePreview: {
+    path: string;
+    content: string;
+    size: number;
+    binary?: boolean;
+    truncated?: boolean;
+    totalChars?: number;
+  } | null;
   previewError: string | null;
   onToggleFile: (path: string) => void;
   onPreviewFile: (path: string) => void;
@@ -127,7 +160,7 @@ interface FilesContentProps {
 }
 
 /** 文件与改动：工作区文件上下文、本会话改动清单、导出 Markdown。 */
-function FilesContent({
+export function FilesContent({
   activeSession,
   workspaceFiles,
   selectedPaths,
@@ -195,9 +228,23 @@ function FilesContent({
         ) : null}
         {previewError ? <p className="wb-alert is-error" role="alert">{previewError}</p> : null}
         {filePreview ? (
-          <div className="wb-file-preview">
+          <div className="wb-file-preview" data-testid="wb-file-preview" data-binary={filePreview.binary ? 'true' : undefined}>
             <strong title={filePreview.path}>{lt('localWb2.files.preview')} · {filePreview.path}</strong>
-            <pre>{filePreview.content}</pre>
+            {filePreview.binary ? (
+              <>
+                <p className="wb-inspector-hint" role="note" data-testid="wb-file-preview-binary">{lt('localWb2.files.binary')}</p>
+                <p className="wb-inspector-hint" data-testid="wb-file-preview-size">{lt('localWb2.files.binarySize', formatFileSize(filePreview.size))}</p>
+              </>
+            ) : (
+              <>
+                <pre>{filePreview.content}</pre>
+                {filePreview.truncated ? (
+                  <p className="wb-inspector-hint" role="note" data-testid="wb-file-preview-truncated">
+                    {lt('localWb2.files.previewTruncated', ctxNumber(filePreview.totalChars))}
+                  </p>
+                ) : null}
+              </>
+            )}
           </div>
         ) : null}
       </section>
@@ -344,7 +391,14 @@ export interface SessionInspectorProps {
   selectedPaths: string[];
   filesError: string | null;
   filesLoading: boolean;
-  filePreview: { path: string; content: string; size: number } | null;
+  filePreview: {
+    path: string;
+    content: string;
+    size: number;
+    binary?: boolean;
+    truncated?: boolean;
+    totalChars?: number;
+  } | null;
   previewError: string | null;
   onToggleFile: (path: string) => void;
   onPreviewFile: (path: string) => void;
@@ -380,6 +434,8 @@ export default function SessionInspector({
   const [revealFeedback, setRevealFeedback] = useState<InspectorFeedback>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  /** WB-11：「去确认」主动交棒给审批卡，关闭时不得再把焦点抢回「会话详情」。 */
+  const skipReturnFocusRef = useRef(false);
 
   const changedPaths = changedPathsOf(activeSession?.steps ?? []);
   const revealReady = hasRevealBridge();
@@ -417,6 +473,10 @@ export default function SessionInspector({
     panelRef.current = null;
     const target = returnFocusRef.current;
     returnFocusRef.current = null;
+    if (skipReturnFocusRef.current) {
+      skipReturnFocusRef.current = false;
+      return;
+    }
     if (target?.isConnected) {
       window.requestAnimationFrame(() => {
         if (target.isConnected) target.focus();
@@ -444,6 +504,11 @@ export default function SessionInspector({
     const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]');
     buttons?.[next]?.focus();
   }
+
+  const handleFocusApprovals = useCallback((): void => {
+    skipReturnFocusRef.current = true;
+    onFocusApprovals?.();
+  }, [onFocusApprovals]);
 
   const panelProps = {
     id: panelId,
@@ -556,7 +621,7 @@ export default function SessionInspector({
               onReveal={(path) => void onReveal(path)}
             />
           ) : tab === 'approvals' ? (
-            <ApprovalsContent approvals={approvals} changedPaths={changedPaths} onFocusApprovals={onFocusApprovals} />
+            <ApprovalsContent approvals={approvals} changedPaths={changedPaths} onFocusApprovals={onFocusApprovals ? handleFocusApprovals : undefined} />
           ) : null)}
         </div>
       </div>

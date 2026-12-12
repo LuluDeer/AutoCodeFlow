@@ -438,7 +438,7 @@ function ReleaseList({
 // ── Main apps page ────────────────────────────────────────────────────────────
 export default function AppsPage() {
   const [apps, setApps] = useState<AppEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<AppFilter>('all');
   const [sortOrder, setSortOrder] = useState<AppSort>('recent');
@@ -751,8 +751,7 @@ export default function AppsPage() {
   }
 
   // V4 后续优化（4）：搜索过滤走 useDeferredValue（同 HistoryPage 口径）
-  const deferredSearch = useDeferredValue(search);
-  const query = deferredSearch.trim().toLocaleLowerCase();
+  const deferredSearch = useDeferredValue(search); const query = deferredSearch.trim().toLocaleLowerCase();
   const tokens = useMemo(() => query.split(/\s+/).filter(Boolean), [query]);
   const grouped = useMemo(() => buildAppGroups(apps, running, tokens), [apps, running, tokens]);
 
@@ -775,8 +774,7 @@ export default function AppsPage() {
     }
   }, [detailAppId, grouped]);
 
-  const releaseCount = apps.filter(entry => Boolean(entry.releaseKey)).length;
-  const runningCount = apps.filter(entry => Boolean(running[entry.deploymentId]?.running)).length;
+  const releaseCount = apps.filter(entry => Boolean(entry.releaseKey)).length; const runningCount = apps.filter(entry => Boolean(running[entry.deploymentId]?.running)).length;
   const detailGroup = detailAppId
     ? grouped.find(group => group.appId === detailAppId) ?? null
     : null;
@@ -937,7 +935,7 @@ export default function AppsPage() {
       <PageHeader
         icon={<Icon name="box" />}
         title={t('apps.title')}
-        meta={<>{t('apps.meta', grouped.length, releaseCount)}{runningCount > 0 && t('apps.metaRunning', runningCount)}</>}
+        meta={loading && apps.length === 0 ? '—' : <>{t('apps.meta', grouped.length, releaseCount)}{runningCount > 0 && t('apps.metaRunning', runningCount)}</>}
         actions={
           <button className="btn btn-sm" onClick={() => void refresh(false)} disabled={loading}>
             {loading ? t('shell.loading') : <><Icon name="refresh" /> {t('ui.refresh')}</>}
@@ -1085,7 +1083,8 @@ export default function AppsPage() {
         </div>
       )}
 
-      <div className="apps-list">
+      {filteredGroups.length > 0 ? (
+        <div className="apps-list">
         <div className="appx-table-wrap">
             <table className="appx-table" aria-label={t('apps.title')}>
               <thead>
@@ -1312,7 +1311,8 @@ export default function AppsPage() {
             );
           })}
         </div>
-      </div>
+        </div>
+      ) : null}
 
       {detailGroup && renderDrawer(detailGroup)}
     </div>

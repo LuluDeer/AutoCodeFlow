@@ -304,6 +304,10 @@ test('⑥ WB-09：失败卡正文直出根因首行，会话头不再重复「�
   assert.equal(vm.failureRootCauseExcerpt(`${root}\n第二段完整错误`), root, '根因应取首行');
   assert.equal(vm.failureRootCauseExcerpt('x'.repeat(200)).length, 121, '超长根因截断到 120 + 省略号');
   assert.ok(String(card.props.description).includes(root), `失败卡正文应直出根因：${card.props.description}`);
+  // EN-05：技术细节里的根因标签统一半角冒号（根因正文自身的中文标点不动）。
+  const technical = String(card.props.technical || '');
+  assert.ok(technical.includes(`${T('diag.failure.root')}: `), 'EN-05：根因标签后必须是半角冒号');
+  assert.ok(!technical.includes(`${T('diag.failure.root')}：`), 'EN-05：根因标签后不得出现全角冒号');
   assert.equal(byTestId(tree, 'timeline-relaunch').length, 0, '失败态会话头不得有第二个重新发起');
   assert.equal(card.props.ctaLabel, T('diag.failure.relaunch'), '失败卡内应保留重新发起');
 });
@@ -357,6 +361,9 @@ test('⑧ WB-14/15：chip 可访问名含「移除」+ 载入状态；终态隐�
   assert.ok(chip, '缺文件 chip');
   assert.ok(String(chip.props['aria-label']).includes(T('localWb2.files.remove')), 'chip aria-label 应带移除动作');
   assert.ok(String(chip.props['aria-label']).includes('a.txt'), 'chip aria-label 应带路径');
+  // EN-05：aria-label 的「移除该文件: 路径」统一半角冒号。
+  assert.ok(String(chip.props['aria-label']).includes(`${T('localWb2.files.remove')}: `), 'EN-05：文件 chip aria-label 应为半角冒号');
+  assert.ok(!String(chip.props['aria-label']).includes('：'), 'EN-05：文件 chip aria-label 不得出现全角冒号');
   assert.ok(textOf(chip).includes(T('ctx.files.ready')), 'chip 应显示已就绪状态');
   assert.equal(findButtonByText(tree, T('localWb.action.cancel')), undefined, '终态不应渲染禁用的取消按钮');
   injectedSnapshot = { sessionId: null, files: [], totalChars: 0, lastSent: null };
@@ -412,6 +419,32 @@ test('⑩ FV-02：结论产物进入改动入口，完成态固定 action row �
   const copyButton = byTestId(tree, 'wb-result-copy')[0];
   assert.ok(copyButton, '缺「复制结论」按钮');
   assert.equal(copyButton.props.disabled, true, '复制桥缺失时按钮禁用而不是空按钮');
+});
+
+test('⑪ EN-05：连接胶囊 aria-label 使用半角冒号', () => {
+  slots = [];
+  const header = loadTsModule(resolve(here, 'components/WorkbenchHeader.tsx'), {
+    react,
+    '../../components/Icon': IconStub,
+    '../texts': texts,
+    './shared': {},
+  }).default;
+  const tree = header({
+    connectionText: 'Works offline · runs locally',
+    connectionTone: 'local',
+    connectionOpen: false,
+    hasSession: false,
+    busy: false,
+    drawer: 'none',
+    railId: 'wb-rail',
+    connectionId: 'wb-connection',
+    onToggleConnection() {}, onNewSession() {}, onOpenConfig() {}, onToggleRail() {},
+  });
+  const pill = byTestId(tree, 'wb-connection-status')[0];
+  assert.ok(pill, '缺连接胶囊');
+  const label = String(pill.props['aria-label']);
+  assert.ok(label.includes(`${T('localWb4.connection.expand')}: `), 'EN-05：连接胶囊 aria-label 应为半角冒号');
+  assert.ok(!label.includes('：'), 'EN-05：连接胶囊 aria-label 不得出现全角冒号');
 });
 
 console.log(`wb-ia selftest ok (${passed} cases)`);

@@ -20,23 +20,45 @@ function loadTs(filePath, deps = {}) {
 }
 
 const appsView = loadTs(resolve(here, '../../apps-view.ts'));
+const uiLanguage = loadTs(resolve(here, '../../../main/ui-language.ts'));
+const i18n = loadTs(resolve(here, '../../i18n.ts'), {
+  '../main/ui-language': uiLanguage,
+  './workbench-texts': loadTs(resolve(here, '../../workbench-texts.ts')),
+});
 const {
   buildAppGroups,
   countAppFilters,
   deleteActionInfo,
   firstDeletable,
+  formatDeployTime,
   formatDeployLocator,
   groupStatus,
   runningActionGate,
   runModePrefix,
   sortAriaOf,
-} = loadTs(resolve(here, './apps-helpers.ts'), { '../../apps-view': appsView });
+} = loadTs(resolve(here, './apps-helpers.ts'), { '../../apps-view': appsView, '../../i18n': i18n });
 
 const eq = (got, want, msg) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) {
     throw new Error(`apps-helpers.selftest: ${msg} (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`);
   }
 };
+
+// EN-06：部署时间与历史页同口径（Intl.DateTimeFormat），en/zh 各自可读；跨年保留年份。
+{
+  const year = new Date().getFullYear();
+  const sameYear = new Date(year, 11, 13, 4, 19).getTime();
+  const previousYear = new Date(year - 1, 11, 13, 4, 19).getTime();
+  i18n.setRendererLanguageSetting('en');
+  eq(formatDeployTime(sameYear), '12/13, 04:19', 'EN-06：en-US 同年格式');
+  eq(formatDeployTime(previousYear), `12/13/${year - 1}, 04:19`, 'EN-06：en-US 跨年保留年份');
+  i18n.setRendererLanguageSetting('zh');
+  eq(formatDeployTime(sameYear), '12/13 04:19', 'EN-06：zh-CN 同年格式');
+  eq(formatDeployTime(previousYear), `${year - 1}/12/13 04:19`, 'EN-06：zh-CN 跨年保留年份');
+  eq(formatDeployTime(null), '', 'EN-06：空时间不渲染');
+  eq(formatDeployTime(0), '', 'EN-06：0 视为无时间');
+  i18n.setRendererLanguageSetting(undefined);
+}
 
 eq(countAppFilters([]), { all: 0, running: 0, hasCurrent: 0, noCurrent: 0, unnamed: 0, hasLog: 0 }, '空分组计数归零');
 

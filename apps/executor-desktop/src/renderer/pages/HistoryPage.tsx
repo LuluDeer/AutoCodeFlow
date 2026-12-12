@@ -1010,7 +1010,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
       <PageHeader
         icon={<Icon name="clock" />}
         title={t('history.title')}
-        meta={hasFilters
+        meta={loading && records.length === 0 ? '—' : hasFilters
           ? t('historyx.metaFiltered', ledger.length, totalRuns, failedVisible)
           : t('historyx.meta', totalRuns, taskCount, statusTotals.failed)}
         actions={

@@ -373,15 +373,12 @@ export function ConclusionCopyButton({ step }: { step: LocalStep }): React.JSX.E
 }
 
 /**
- * 工具输出截断提示。texts.ts 不在本切片文件边界，这里按当前渲染语言给固定文案；
- * 后续可由 i18n 表统一接管（键建议 localWb2.tool.outputTruncated）。
+ * WB-16：工具输出截断提示只陈述真实可见范围——前 2,000 字符、当前可见行数、
+ * 已截断；outputChars 是 preload 记录的截断前码点数，旧会话缺失时不编造总数。
  */
-function toolOutputTruncatedText(max: number): string {
-  const locale = resolveRendererLocale(() => (typeof navigator !== 'undefined' ? navigator.language : 'zh-CN'));
-  const count = max.toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN');
-  return locale === 'en'
-    ? `Output truncated (first ${count} characters)`
-    : `输出已截断（前 ${count} 字符）`;
+function toolOutputTruncatedText(max: number, shownText: string, totalChars?: number): string {
+  const lines = shownText ? shownText.split('\n').length : 0;
+  return lt('localWb2.tool.outputTruncated', max, lines, totalChars ?? 0);
 }
 
 /** 渲染层兜底：按码点截断到 max，绝不把代理对切成半个字符。 */
@@ -395,6 +392,86 @@ function clipCodePoints(value: string, max: number): string {
     end += ch.length;
   }
   return value;
+}
+
+/** WB-16：复制工具输出当前可见的 2,000 字符；成功/失败都在原位反馈。 */
+export function ToolOutputCopyButton({ text }: { text: string }): React.JSX.Element {
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const bridgeReady = hasClipboardBridge();
+
+  async function run(): Promise<void> {
+    if (busy || !bridgeReady) return;
+    setBusy(true);
+    setFeedback(null);
+    const result = await copyConclusionText(text);
+    setBusy(false);
+    setFeedback(result.ok
+      ? { tone: 'ok', text: lt('localWb2.tool.copyOk') }
+      : { tone: 'error', text: `${lt('localWb2.tool.copyFail')}${result.error ? `: ${result.error}` : ''}` });
+  }
+
+  return (
+    <span className="localwb-result-copy">
+      <button
+        type="button"
+        className="btn btn-xs btn-outline"
+        data-testid="tool-output-copy"
+        disabled={!bridgeReady || busy}
+        title={bridgeReady ? undefined : tResult('result.copy.noBridge')}
+        onClick={() => void run()}
+      >
+        {busy ? tResult('result.copy.busy') : lt('localWb2.tool.copyOutput')}
+      </button>
+      {feedback ? (
+        <span
+          className={`localwb-result-copy-feedback is-${feedback.tone}`}
+          role={feedback.tone === 'error' ? 'alert' : 'status'}
+          data-testid="tool-output-copy-feedback"
+        >{feedback.text}</span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * 二进制判定（WB-07）：NUL 直接判二进制；U+FFFD / 除 \t\n\r 外的控制字符
+ * 占比达到 10% 也判二进制。预览与 diff 共用同一判据，避免一处渲染乱码。
+ */
+export function looksBinaryText(value: string): boolean {
+  if (!value) return false;
+  if (value.includes('\u0000')) return true;
+  let total = 0;
+  let suspicious = 0;
+  for (const ch of value) {
+    total += 1;
+    const code = ch.codePointAt(0) ?? 0;
+    if (code === 0xfffd || code === 0x7f || (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d)) {
+      suspicious += 1;
+    }
+  }
+  return total > 0 && suspicious / total >= 0.1;
+}
+
+/** 预览截断（WB-09）：按 Unicode 码点截断，totalChars 是截断前码点数。 */
+export function clipPreviewText(
+  value: string,
+  maxChars = 4000,
+): { content: string; truncated: boolean; totalChars: number } {
+  const chars = Array.from(value);
+  return {
+    content: chars.slice(0, maxChars).join(''),
+    truncated: chars.length > maxChars,
+    totalChars: chars.length,
+  };
+}
+
+/** 二进制预览必须给出文件大小；字节单位足够，KB/MB 保留一位小数。 */
+export function formatFileSize(size: number): string {
+  if (!Number.isFinite(size) || size < 0) return '—';
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function StepRow({
@@ -416,6 +493,7 @@ export function StepRow({
   const hasDetail = typeof step.detail === 'string' && step.detail.trim() !== '';
   const part = isToolPart(step.toolPart) ? step.toolPart : null;
   const diff = hasChange(step) ? formatDiff(step.toolPart?.change) : null;
+  const diffBinary = diff ? looksBinaryText(diff.before) || looksBinaryText(diff.after) : false;
   // preload 已按 2,000 码点截断；这里只做渲染前兜底脱敏 + 码点安全二次截断，
   // 避免旧会话/异常载荷超过 2,000 时再次把代理对切坏。
   const outputText = part
@@ -473,9 +551,10 @@ export function StepRow({
             <pre data-testid="tool-output-text">{outputText || (part.outputTruncated ? '' : lt('localWb2.tool.noOutput'))}</pre>
             {part.outputTruncated ? (
               <p className="localwb-diff-hint" role="note" data-testid="tool-output-truncated">
-                {toolOutputTruncatedText(2000)}
+                {toolOutputTruncatedText(2000, outputText, part.outputChars)}
               </p>
             ) : null}
+            {outputText ? <ToolOutputCopyButton text={outputText} /> : null}
           </div>
         </details>
       ) : ((isTool || hasDetail || args !== '') ? (
@@ -504,14 +583,20 @@ export function StepRow({
           <summary>{lt('localWb2.diff.view')}</summary>
           <p className="localwb-diff-caption">{lt('localWb2.diff.content')}</p>
           <div className="localwb-diff-path"><code>{diff.path}</code></div>
-          <div className="localwb-step-detail-row">
-            <span>{lt('localWb2.diff.before')}</span>
-            <pre className="localwb-diff-before">{diff.before}</pre>
-          </div>
-          <div className="localwb-step-detail-row">
-            <span>{lt('localWb2.diff.after')}</span>
-            <pre className="localwb-diff-after">{diff.after}</pre>
-          </div>
+          {diffBinary ? (
+            <p className="localwb-diff-hint" role="note" data-testid="diff-binary">{lt('localWb2.diff.binary')}</p>
+          ) : (
+            <>
+              <div className="localwb-step-detail-row">
+                <span>{lt('localWb2.diff.before')}</span>
+                <pre className="localwb-diff-before">{diff.before}</pre>
+              </div>
+              <div className="localwb-step-detail-row">
+                <span>{lt('localWb2.diff.after')}</span>
+                <pre className="localwb-diff-after">{diff.after}</pre>
+              </div>
+            </>
+          )}
           {diff.redacted ? <p className="localwb-diff-hint" role="note">{lt('localWb2.diff.redacted')}</p> : null}
           {diff.truncated ? <p className="localwb-diff-hint">{lt('localWb2.diff.truncated')}</p> : null}
           {/* 撤销入口已收敛到 step 行的「⋯ 操作」，此处只作只读 diff 展示。 */}

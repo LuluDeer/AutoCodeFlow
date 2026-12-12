@@ -15,6 +15,8 @@ export type CtxTextKey =
   | 'ctx.files.unavailable'
   | 'ctx.usage.title'
   | 'ctx.usage.empty'
+  | 'ctx.usage.noUsage'
+  | 'ctx.usage.summary'
   | 'ctx.usage.tokens'
   | 'ctx.usage.cost'
   | 'ctx.usage.missing';
@@ -30,6 +32,8 @@ const ZH: Record<CtxTextKey, string> = {
   'ctx.files.unavailable': '文件读取桥不可用',
   'ctx.usage.title': '本步用量 / 成本',
   'ctx.usage.empty': '暂无步骤',
+  'ctx.usage.noUsage': '此步骤未记录用量',
+  'ctx.usage.summary': '汇总：输入 {0} · 输出 {1} · 合计 {2}',
   'ctx.usage.tokens': '输入 {0} · 输出 {1} · 合计 {2}',
   'ctx.usage.cost': '成本 {0}',
   'ctx.usage.missing': '—',
@@ -46,6 +50,8 @@ const EN: Record<CtxTextKey, string> = {
   'ctx.files.unavailable': 'File read bridge unavailable',
   'ctx.usage.title': 'Usage / cost for this step',
   'ctx.usage.empty': 'No steps yet',
+  'ctx.usage.noUsage': 'No usage recorded for this step',
+  'ctx.usage.summary': 'Summary: in {0} · out {1} · total {2}',
   'ctx.usage.tokens': 'In {0} · out {1} · total {2}',
   'ctx.usage.cost': 'Cost {0}',
   'ctx.usage.missing': '—',
@@ -63,7 +69,7 @@ export function tCtx(key: CtxTextKey, ...args: Array<string | number>): string {
 /** 只有真实存在的有限数字才显示；其余一律「—」，不伪造 0。 */
 export function ctxNumber(value: unknown): string {
   return typeof value === 'number' && Number.isFinite(value)
-    ? String(value)
+    ? value.toLocaleString('en-US')
     : tCtx('ctx.usage.missing');
 }
 

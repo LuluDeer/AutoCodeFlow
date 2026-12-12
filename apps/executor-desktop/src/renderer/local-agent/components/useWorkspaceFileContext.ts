@@ -9,6 +9,7 @@ import { ipcErrorMessage } from '../../ipc-error';
 import * as api from '../api';
 import { lt } from '../texts';
 import type { WorkspaceFileEntry } from '../types';
+import { clipPreviewText, looksBinaryText } from './shared';
 import {
   CTX_FILE_MAX_CHARS,
   clearInjectedFiles,
@@ -32,6 +33,12 @@ export interface FilePreview {
   path: string;
   content: string;
   size: number;
+  /** WB-07：二进制文件不渲染正文，只给提示与大小。 */
+  binary: boolean;
+  /** WB-09：预览只保留前 4,000 字符时必须显式告知。 */
+  truncated: boolean;
+  /** 截断前总字符数（按 Unicode 码点）。 */
+  totalChars: number;
 }
 
 export function useWorkspaceFileContext(active: boolean, selectedId: string | null) {
@@ -177,7 +184,17 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     }
     try {
       const result = await api.readWorkspaceFile({ sessionId: selectedId, path });
-      setFilePreview({ path: result.path, content: result.content.slice(0, 4000), size: result.size });
+      const content = typeof result.content === 'string' ? result.content : '';
+      const binary = looksBinaryText(content);
+      const body = clipPreviewText(content, 4000);
+      setFilePreview({
+        path: result.path,
+        content: binary ? '' : body.content,
+        size: result.size,
+        binary,
+        truncated: body.truncated,
+        totalChars: body.totalChars,
+      });
     } catch (err) {
       setPreviewError(`${lt('localWb2.files.previewError')}: ${ipcErrorMessage(err)}`);
     }

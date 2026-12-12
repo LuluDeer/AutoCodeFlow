@@ -52,6 +52,9 @@ function loadTsModule(file, deps = {}) {
     'localWb4.main.filteredOutTitle', 'localWb4.main.filteredOutBody',
     // EN-03：错误态去码后的可读文案（会话/模型/两者同时失败）。
     'localWb4.rail.loadFailed', 'localWb4.rail.providerLoadFailed', 'localWb4.rail.loadFailedBoth',
+    // WB-14/WB-16：无会话空态与工具输出复制文案（zh/en 成对）。
+    'localWb4.rail.emptySessionTitle', 'localWb4.rail.emptySessionBody',
+    'localWb2.tool.copyOutput', 'localWb2.tool.copyOk', 'localWb2.tool.copyFail', 'localWb2.tool.outputTruncated',
     // WB-03/13/15：主区错误块、导出成功提示与已删除徽标文案。
     'localWb4.main.loadErrorTitle', 'localWb4.main.loadErrorBody',
     'localWb4.export.done', 'localWb4.rail.deleted',
@@ -62,6 +65,9 @@ function loadTsModule(file, deps = {}) {
     'localWb4.inspector.execution.running', 'localWb4.inspector.execution.empty',
     'localWb4.inspector.artifacts.title', 'localWb4.inspector.artifacts.count',
     'localWb4.inspector.artifacts.empty', 'localWb4.inspector.artifacts.locate',
+    // R386 WB-07/09：二进制预览、文件大小与预览截断提示（zh/en 成对）。
+    'localWb2.files.binary', 'localWb2.files.binarySize', 'localWb2.files.previewTruncated',
+    'localWb2.diff.binary',
   ];
   // Node 22+ 自带 navigator；更早的 Node 需要补一个，否则真 lt 恒走 zh 分支。
   const prevNavigator = globalThis.navigator;
@@ -363,6 +369,12 @@ function loadTsModule(file, deps = {}) {
   assert.equal(rail.resolveRovingSessionId(sessions, 'missing'), 's1', '选中项被筛掉 → 第一条可见行兜底');
   assert.equal(rail.resolveRovingSessionId(sessions, null), 's1', 'selectedId=null（新建态）→ 第一条可见行兜底');
   assert.equal(rail.resolveRovingSessionId([], 's2'), null, '空列表没有 Tab 站');
+  // WB-14：空态原因四档纯函数真值表。
+  assert.equal(rail.emptyRailReasonOf({ firstRun: true, query: '', statusFilter: 'all', hasLoadError: false }), 'first-run', 'WB-14：首启');
+  assert.equal(rail.emptyRailReasonOf({ firstRun: false, query: 'zzz', statusFilter: 'all', hasLoadError: false }), 'filtered', 'WB-14：搜索零命中');
+  assert.equal(rail.emptyRailReasonOf({ firstRun: false, query: '', statusFilter: 'failed', hasLoadError: false }), 'filtered', 'WB-14：状态筛选零命中');
+  assert.equal(rail.emptyRailReasonOf({ firstRun: false, query: '', statusFilter: 'all', hasLoadError: true }), 'error', 'WB-14：加载失败优先');
+  assert.equal(rail.emptyRailReasonOf({ firstRun: false, query: '', statusFilter: 'all', hasLoadError: false }), 'deleted-last', 'WB-14：无搜索/筛选且无会话 = 删除最后一个');
 
   // ③-2 组件树：3 行只留 1 个 tabIndex=0，选中行带 aria-current，菜单 summary 退出 Tab 序。
   const tree = renderRail();
@@ -397,10 +409,24 @@ function loadTsModule(file, deps = {}) {
   assert.equal(firstRun.filter((node) => typeof node.props?.className === 'string' && node.props.className.includes('wb-session-main')).length, 0, '首启空态没有会话 Tab 站');
   const noMatch = walk(renderRail({ sessions: [], selectedId: null, query: 'zzz' }));
   assert.ok(noMatch.some((node) => node.props?.['data-testid'] === 'wb-rail-no-match'), '搜索零命中 RailEmptyState 保留');
+  // WB-14：无搜索/无筛选且无会话（含删除最后一个）→「暂无会话」+ 新建入口，不显示 no-match。
+  let emptyNewClicks = 0;
+  const deletedLast = walk(renderRail({ sessions: [], selectedId: null, onNewSession: () => { emptyNewClicks += 1; } }));
+  assert.ok(deletedLast.some((node) => node.props?.['data-testid'] === 'wb-rail-empty-session'), 'WB-14：无会话显示「暂无会话」空态');
+  assert.ok(!deletedLast.some((node) => node.props?.['data-testid'] === 'wb-rail-no-match'), 'WB-14：无筛选时不得显示「没有匹配的会话」');
+  assert.ok(deletedLast.some((node) => typeof node.props?.className === 'string' && node.props.className.includes('wb-rail-empty')), 'WB-14：空态容器在位');
+  const emptyNew = deletedLast.find((node) => node.props?.['data-testid'] === 'wb-rail-empty-new');
+  assert.ok(emptyNew, 'WB-14：空态提供新建入口');
+  emptyNew.props.onClick();
+  assert.equal(emptyNewClicks, 1, 'WB-14：新建入口可点击');
   // WB-03：列表加载失败时错误优先，不得叠加「没有匹配的会话」。
   const listErrorEmpty = walk(renderRail({ sessions: [], selectedId: null, listError: 'local_agent_failed' }));
   assert.ok(listErrorEmpty.some((node) => node.props?.['data-testid'] === 'wb-rail-load-error'), 'WB-03：rail 失败提示仍在');
   assert.ok(!listErrorEmpty.some((node) => node.props?.['data-testid'] === 'wb-rail-no-match'), 'WB-03：错误态不叠加 no-match 空态');
+  assert.ok(!listErrorEmpty.some((node) => node.props?.['data-testid'] === 'wb-rail-empty-session'), 'WB-14：错误态也不叠加「暂无会话」');
+  const providerErrorEmpty = walk(renderRail({ sessions: [], selectedId: null, providerError: 'local_agent_failed', onRetry() {} }));
+  assert.ok(!providerErrorEmpty.some((node) => node.props?.['data-testid'] === 'wb-rail-no-match'), 'WB-14：模型加载失败同样不得显示 no-match');
+  assert.ok(!providerErrorEmpty.some((node) => node.props?.['data-testid'] === 'wb-rail-empty-session'), 'WB-14：模型加载失败同样不得显示「暂无会话」');
 
   // WB-15：已删除行有显式「已删除」徽标（不只是 opacity）。
   const deletedSession = { ...sessions[1], deletedAt: '2026-01-02T00:00:00.000Z' };
@@ -729,6 +755,10 @@ function loadTsModule(file, deps = {}) {
   }
 
   const T = (key, ...args) => key + (args.length ? `(${args.join('|')})` : '');
+  /** 与 texts-context.ctxNumber 同口径：千分位，缺值「—」。 */
+  const ctxNumberStub = (value) => (typeof value === 'number' && Number.isFinite(value)
+    ? value.toLocaleString('en-US')
+    : '—');
   const IconStub = { __esModule: true, default: () => createElement('span', null) };
   const vm = loadTsModule(resolve(here, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' } });
 
@@ -839,7 +869,7 @@ function loadTsModule(file, deps = {}) {
 
   // ③-3 SessionInspector：5 Tab 顺序、aria 关联、方向键循环、执行/产物懒挂载。
   {
-    const Inspector = loadTsModule(resolve(here, 'components/SessionInspector.tsx'), {
+    const InspectorModule = loadTsModule(resolve(here, 'components/SessionInspector.tsx'), {
       react,
       '../../components/Icon': IconStub,
       '../view-model': vm,
@@ -853,15 +883,17 @@ function loadTsModule(file, deps = {}) {
         t: T,
         StatusChip: () => createElement('span', null),
         useDialogFocus: () => ({ onKeyDown() {} }),
+        formatFileSize: (size) => `${size} B`,
       },
       '../texts': { lt: T },
       '../texts-result': { tResult: T },
-      '../texts-context': { tCtx: T, ctxNumber: String, ctxCost: String },
+      '../texts-context': { tCtx: T, ctxNumber: ctxNumberStub, ctxCost: String },
       '../texts-revert': { tRevert: T },
       './useWorkspaceFileContext': { useInjectedContextSnapshot: () => ({ sessionId: null, files: [], totalChars: 0, lastSent: null }) },
       './SessionInspectorExecution': { __esModule: true, default: function SessionInspectorExecution() { return null; } },
       './SessionInspectorArtifacts': { __esModule: true, default: function SessionInspectorArtifacts() { return null; } },
-    }).default;
+    });
+    const Inspector = InspectorModule.default;
     const inspectorProps = {
       activeSession: session,
       approvals: [],
@@ -958,6 +990,64 @@ function loadTsModule(file, deps = {}) {
     tree = render(Inspector, { ...inspectorProps, initialTab: 'execution' });
     assert.equal(byType(tree, 'SessionInspectorExecution').length, 1, '返回执行 Tab 重新挂载且仅一份');
     assert.equal(byType(tree, 'SessionInspectorArtifacts').length, 0, '返回执行 Tab 后产物组件卸载');
+
+    // R386 WB-07/WB-09：二进制预览不渲染正文；预览截断给出「仅显示前 4,000 字符（共 N 字符）」。
+    const filesProps = { activeSession: session, workspaceFiles: [], selectedPaths: [], filesError: null, filesLoading: false, previewError: null, onToggleFile: () => {}, onPreviewFile: () => {}, onRefreshFiles: () => {}, onReveal: () => {}, revealReady: false, fileFilter: 'all', onFileFilterChange: () => {}, exportFeedback: null, revealFeedback: null, onExportMarkdown: () => {}, injectedFiles: 0, injectedChars: 0 };
+    tree = InspectorModule.FilesContent({ ...filesProps,
+      filePreview: { path: 'assets/logo.bin', content: '', size: 209, binary: true, truncated: false, totalChars: 209 } });
+    assert.equal(byTestId(tree, 'wb-file-preview-binary').length, 1, 'WB-07：二进制文件必须显示「二进制文件，无法预览」');
+    assert.equal(textOf(byTestId(tree, 'wb-file-preview-binary')[0]), T('localWb2.files.binary'), 'WB-07：二进制提示文案');
+    assert.equal(textOf(byTestId(tree, 'wb-file-preview-size')[0]), T('localWb2.files.binarySize', '209 B'), 'WB-07：二进制预览必须显示文件大小'); assert.equal(walk(tree).filter((node) => node.type === 'pre').length, 0, 'WB-07：二进制预览不得渲染 <pre> 乱码');
+
+    tree = InspectorModule.FilesContent({ ...filesProps,
+      filePreview: { path: 'src/long.ts', content: 'a'.repeat(4000), size: 4101, binary: false, truncated: true, totalChars: 4101 } });
+    assert.equal(textOf(byTestId(tree, 'wb-file-preview-truncated')[0]), T('localWb2.files.previewTruncated', '4,101'), 'WB-09：预览截断必须显示总数（千分位）'); assert.equal(walk(tree).filter((node) => node.type === 'pre').length, 1, '文本文件仍渲染 <pre> 正文');
+
+    // R386 WB-10/EN-11：用量千分位 + 汇总；有步骤无 usage 与无步骤文案区分。
+    const usageSession = { ...session, steps: [
+      { seq: 1, kind: 'user', summary: '开始', timestamp: '2026-12-13T00:00:00.000Z' },
+      { seq: 2, kind: 'assistant', summary: '调用模型', timestamp: '2026-12-13T00:00:01.000Z', usage: { promptTokens: 32000, completionTokens: 48000, totalTokens: 80000, costUsd: 0.0123 } },
+      { seq: 3, kind: 'tool', summary: '写文件', timestamp: '2026-12-13T00:00:02.000Z' } ] };
+    tree = InspectorModule.OverviewContent({ activeSession: usageSession, selectedProvider: null, relayReady: false, onOpenConfig: () => {} });
+    assert.equal(textOf(byTestId(tree, 'wb-usage-summary')[0]), T('ctx.usage.summary', '32,000', '48,000', '80,000'), 'WB-10：汇总 token 必须千分位'); assert.match(textOf(byTestId(tree, 'wb-usage-row')[0]), /32,000/, 'WB-10：单步 token 必须千分位');
+
+    const noUsageSession = { ...session, steps: session.steps.slice(0, 3) };
+    tree = InspectorModule.OverviewContent({ activeSession: noUsageSession, selectedProvider: null, relayReady: false, onOpenConfig: () => {} });
+    assert.equal(textOf(byTestId(tree, 'wb-usage-empty')[0]), T('ctx.usage.noUsage'), 'EN-11：有步骤无 usage → 此步骤未记录用量');
+    tree = InspectorModule.OverviewContent({ activeSession: { ...session, steps: [] }, selectedProvider: null, relayReady: false, onOpenConfig: () => {} });
+    assert.equal(textOf(byTestId(tree, 'wb-usage-empty')[0]), T('ctx.usage.empty'), 'EN-11：无步骤文案保持「暂无步骤」');
+
+    // R386 WB-07：二进制 diff 走提示分支，不渲染控制字符。
+    const sharedMod = loadTsModule(resolve(here, 'components/shared.tsx'), { react,
+      '../../i18n': { createCfgTexts: () => T, resolveRendererLocale: () => 'zh' }, '../view-model': vm,
+      '../api': { copyConclusionText: async () => ({ ok: true }), hasClipboardBridge: () => false },
+      '../texts': { lt: T }, '../texts-result': { tResult: T },
+      '../texts-context': { tCtx: T, ctxNumber: ctxNumberStub, ctxCost: String },
+      '../texts-revert': { callRevertFile: async () => ({ ok: true }), hasRevertBridge: () => false, revertErrorText: String, rewindFailureText: String, tRevert: T } });
+    assert.equal(sharedMod.looksBinaryText('\u0000abc'), true, 'WB-07：含 NUL 判二进制'); assert.equal(sharedMod.looksBinaryText('x'.repeat(90) + '\uFFFD'.repeat(10)), true, 'WB-07：≥10% U+FFFD 判二进制');
+    assert.equal(sharedMod.looksBinaryText('x'.repeat(91) + '\uFFFD'.repeat(9)), false, 'WB-07：<10% U+FFFD 仍是文本'); assert.equal(sharedMod.looksBinaryText('ok\n\ttext'), false, 'WB-07：换行/Tab 不算控制字符');
+    assert.deepEqual(sharedMod.clipPreviewText('a'.repeat(4101), 4000),
+      { content: 'a'.repeat(4000), truncated: true, totalChars: 4101 }, 'WB-09：预览按 4,000 码点截断并记录总数');
+    assert.equal(sharedMod.formatFileSize(209), '209 B', 'WB-07：文件大小格式');
+    const binaryDiffTree = sharedMod.StepRow({ step: { seq: 9, kind: 'tool', summary: '写入 assets/logo.bin', timestamp: '2026-12-13T00:00:00.000Z', toolPart: { tool: 'edit', status: 'ok', change: { path: 'assets/logo.bin', before: '\u0000' + '\uFFFD'.repeat(200), after: '' } } }, texts: T, sessionId: 's-exec' });
+    assert.equal(byTestId(binaryDiffTree, 'diff-binary').length, 1, 'WB-07：二进制 diff 必须显示提示'); assert.equal(walk(binaryDiffTree).some((node) => node.type === 'pre' && /[\u0000\uFFFD]/.test(textOf(node))), false, 'WB-07：二进制 diff 不得渲染控制字符');
+
+    // R386 WB-11：去确认交棒标记存在；无审批时 LocalWorkbench 退回「会话详情」。
+    const inspectorSrc = readFileSync(resolve(here, 'components/SessionInspector.tsx'), 'utf8');
+    assert.ok(inspectorSrc.includes('skipReturnFocusRef.current = true'), 'WB-11：去确认必须先置跳过焦点归还标记');
+    const workbenchSrc = readFileSync(resolve(here, '..', 'pages', 'LocalWorkbench.tsx'), 'utf8');
+    assert.ok(workbenchSrc.includes("focusApprovalsInTimeline") && workbenchSrc.includes('wb-inspector-toggle'), 'WB-11：无审批时必须退回「会话详情」入口');
+
+    // R386 文案：texts-context 真执行（ctxNumber 千分位 + 中英成对）。
+    const ctxTexts = loadTsModule(resolve(here, 'texts-context.ts'), { '../i18n': { getRendererLocale: () => 'zh' } });
+    assert.equal(ctxTexts.ctxNumber(32000), '32,000', 'WB-10：ctxNumber 32000 → 32,000'); assert.equal(ctxTexts.ctxNumber(48000), '48,000', 'WB-10：ctxNumber 48000 → 48,000');
+    assert.equal(ctxTexts.ctxNumber(undefined), '—', 'WB-10：缺字段保持 —'); assert.equal(ctxTexts.tCtx('ctx.usage.noUsage'), '此步骤未记录用量', 'EN-11：中文无用量文案');
+
+    // R386 EN-09/10：应用空态不渲染表头；两页 loading 首帧用「—」占位而不是 0。
+    const appsPageSrc = readFileSync(resolve(here, '..', 'pages', 'AppsPage.tsx'), 'utf8');
+    assert.ok(appsPageSrc.includes('loading && apps.length === 0 ? \'—\'') && appsPageSrc.includes('filteredGroups.length > 0 ? ('), 'EN-09/10：应用空态/loading 页头统计接线');
+    const historyPageSrc = readFileSync(resolve(here, '..', 'pages', 'HistoryPage.tsx'), 'utf8');
+    assert.ok(historyPageSrc.includes('loading && records.length === 0 ? \'—\''), 'EN-10：历史 loading 页头统计占位');
 
     const cssSrc = readFileSync(resolve(here, '../styles/local-workbench.css'), 'utf8');
     assert.match(cssSrc, /\.wb-inspector-tab\s*\{[^}]*font-size:\s*var\(--fs-xs\)[^}]*white-space:\s*normal/s,
