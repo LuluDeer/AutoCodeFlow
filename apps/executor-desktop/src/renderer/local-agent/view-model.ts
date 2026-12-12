@@ -999,16 +999,24 @@ export interface CompletionCounts {
 }
 
 /**
+ * 会话级 token 总量：只累加真实存在的有限 totalTokens；一条都没有返回 null，不补 0
+ * （顶栏据此显示「—」而不是伪造 0 或上下文窗口占比）。
+ */
+export function usageTotalTokensOf(steps: readonly LocalStep[]): number | null {
+  const values = (Array.isArray(steps) ? steps : []).map((step) => step.usage?.totalTokens)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) : null;
+}
+
+/**
  * 完成页计数：真正编辑过的文件只取 toolPart.change.path；产物 = 改动集（含 writtenFiles /
  * 结论清单）去重后剔除已改动路径的剩余量。两项均来自现有 steps，互不重复计数。
+ * 等待审批、尚未执行的 running toolPart 不算「已改动」：写入没发生前不制造改动事实。
  */
 export function completionCountsOf(steps: readonly LocalStep[]): CompletionCounts {
-  const changed = new Set<string>();
-  for (const step of Array.isArray(steps) ? steps : []) {
-    const path = hasChange(step) ? isResultRelativePath(step.toolPart?.change?.path) : '';
-    if (path) changed.add(path);
-  }
-  const total = changedPathsOf(steps).length;
+  const active = Array.isArray(steps) ? steps.filter((step) => step.toolPart?.status !== 'running') : [];
+  const changed = new Set(active.filter(hasChange).map((step) => isResultRelativePath(step.toolPart?.change?.path)).filter(Boolean));
+  const total = changedPathsOf(active).length;
   return { changedFiles: changed.size, artifacts: Math.max(0, total - changed.size) };
 }
 
@@ -1017,21 +1025,18 @@ export function completionCountsOf(steps: readonly LocalStep[]): CompletionCount
  * 第三项是 preload 白名单尚未投影 step.writtenFiles 时的端到端兼容口径（runner 结论
  * detail 本身由已落盘事实生成）；改动文件树筛选与「本会话改动」展示共用此函数。
  * 完成页的「改动 X 个文件 · 产物 Y 个」请用 completionCountsOf，不要用本函数的长度。
+ * running toolPart（等待审批/仍在执行）不纳入：未执行的写入不得提前出现在改动清单。
  */
 export function changedPathsOf(steps: readonly LocalStep[]): string[] {
+  const active = Array.isArray(steps) ? steps.filter((step) => step.toolPart?.status !== 'running') : [];
   const out: string[] = [];
   const seen = new Set<string>();
-  const push = (raw: unknown): void => {
-    const path = isResultRelativePath(raw);
-    if (!path || seen.has(path)) return;
-    seen.add(path);
-    out.push(path);
-  };
-  for (const step of Array.isArray(steps) ? steps : []) {
+  const push = (raw: unknown): void => { const path = isResultRelativePath(raw); if (!path || seen.has(path)) return; seen.add(path); out.push(path); };
+  for (const step of active) {
     if (hasChange(step)) push(step.toolPart?.change?.path);
   }
-  for (const path of structuredWrittenFiles(steps)) push(path);
-  for (const step of Array.isArray(steps) ? steps : []) {
+  for (const path of structuredWrittenFiles(active)) push(path);
+  for (const step of active) {
     if (step.kind !== 'assistant') continue;
     for (const path of conclusionFileList(step.detail)) push(path);
   }

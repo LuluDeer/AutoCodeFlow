@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname);
 const ts = (await import('typescript')).default;
 const source = readFileSync(resolve(root, 'view-model.ts'), 'utf8');
 const js = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
   fileName: 'view-model.ts',
 }).outputText;
 const mod = { exports: {} };
@@ -27,7 +27,7 @@ const vm = mod.exports;
 function loadTsModule(file, deps = {}, sourceOverride) {
   const sourceText = sourceOverride ?? readFileSync(file, 'utf8');
   const output = ts.transpileModule(sourceText, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
     fileName: file,
   }).outputText;
   const loaded = { exports: {} };
@@ -497,6 +497,21 @@ assert.equal(
   'read', '无 change 时保持原判据（preflight → read）',
 );
 assert.deepEqual(vm.changedPathsOf([newFileStep]), ['new.md'], '新建文件仍进「本会话改动」清单');
+// R387 WB-17/WB-08：会话 token 汇总只累加真实有限数字；running 写入不计入改动与产物。
+assert.equal(vm.usageTotalTokensOf([
+  { seq: 1, kind: 'assistant', summary: 'a', timestamp: 'x', usage: { totalTokens: 2000 } },
+  { seq: 2, kind: 'assistant', summary: 'b', timestamp: 'x', usage: { totalTokens: 500 } },
+  { seq: 3, kind: 'assistant', summary: 'c', timestamp: 'x' },
+]), 2500, 'WB-17：usageTotalTokensOf 累加 totalTokens');
+assert.equal(vm.usageTotalTokensOf([]), null, 'WB-17：无 usage 返回 null 而不是 0');
+assert.equal(vm.usageTotalTokensOf([{ seq: 1, kind: 'tool', summary: 'x', timestamp: 'x', usage: { promptTokens: 12 } }]), null,
+  'WB-17：缺 totalTokens 保持 null（不伪造 0）');
+const runningChangeStep = {
+  seq: 9, kind: 'tool', summary: '等待审批的写入', timestamp: '2026-01-01T00:00:09.000Z',
+  toolPart: { tool: 'local.edit', status: 'running', change: { path: 'pending.md', before: '', after: '# x' } },
+};
+assert.deepEqual(vm.changedPathsOf([newFileStep, runningChangeStep]), ['new.md'], 'WB-08：running 写入不进入改动清单');
+assert.deepEqual(vm.completionCountsOf([newFileStep, runningChangeStep]), { changedFiles: 1, artifacts: 0 }, 'WB-08：running 写入不计入改动数');
 
 // ㊲ CR10-04：产品态 resolveProductLocale —— 显式 uiLanguage 必须优先于 --lang/系统语言。
 //    节点自检没有 electronAPI，故先注入 window.electronAPI.getLocale 再求值 i18n.ts，
@@ -684,6 +699,180 @@ assert.deepEqual(vm.changedPathsOf([newFileStep]), ['new.md'], '新建文件仍�
   assert.equal(exported.workspaceRoot, 'acf-demo', 'WB-06：workspaceRoot 仍按既有基名投影');
   assert.equal(preload.projectLocalSessionExport({ format: 'wrong', version: 1, exportedAt: 'x' }), null, 'WB-06：非契约信封拒绝');
   assert.equal(preload.projectLocalSessionExport({ format: 'auto-code-flow-local-session', version: 1 }), null, 'WB-06：缺 exportedAt 拒绝');
+}
+
+// ── R387 WB-17 / WB-08：顶栏模型选择、未配置、token 用量；改动/产物分列（running 排除）──
+// 独立块而非塞进 workbench-ux：后者非注释行已贴 900 上限（899），不能继续增长。
+{
+  function createElement(type, props, ...children) {
+    return {
+      type: typeof type === 'function' ? (type.name || 'component') : String(type),
+      props: props || {},
+      children: children.flat(Infinity).filter((v) => v !== null && v !== undefined && v !== false && v !== true),
+    };
+  }
+  const react = {
+    __esModule: true,
+    createElement,
+    Fragment: Symbol.for('wb17.Fragment'),
+    useState(init) { return [typeof init === 'function' ? init() : init, () => {}]; },
+    useRef(value) { return { current: value }; },
+    useEffect() {},
+    useCallback(fn) { return fn; },
+  };
+  react.default = react;
+  function walk(node, out = []) {
+    if (!node || typeof node !== 'object') return out;
+    out.push(node);
+    (node.children || []).forEach((child) => walk(child, out));
+    return out;
+  }
+  const byTestId = (tree, id) => walk(tree).filter((n) => n.props?.['data-testid'] === id);
+  function textOf(node) {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    if (typeof node === 'object') return textOf(node.children);
+    return '';
+  }
+  const T = (key, ...args) => key + (args.length ? `(${args.join('|')})` : '');
+  const IconStub = { __esModule: true, default: () => createElement('span', null) };
+
+  // ① 文案：WB-17/WB-08 新键 zh/en 成对可解析。
+  {
+    let locale = 'zh';
+    const texts = loadTsModule(resolve(root, 'texts.ts'), {
+      '../i18n': { resolveRendererLocale: () => locale, createCfgTexts: () => T },
+    });
+    const keys = [
+      'localWb4.header.model.label', 'localWb4.header.model.empty', 'localWb4.header.model.configure',
+      'localWb4.header.usage.label', 'localWb4.header.usage.title', 'localWb4.header.usage.emptyTitle',
+      'localWb4.inspector.changeCounts',
+    ];
+    for (const key of keys) {
+      locale = 'zh';
+      const zh = texts.lt(key, '12,345', 2);
+      locale = 'en';
+      const en = texts.lt(key, '12,345', 2);
+      assert.notEqual(zh, key, `${key} 中文可解析`);
+      assert.notEqual(en, key, `${key} 英文可解析`);
+      assert.notEqual(zh, en, `${key} zh/en 不同`);
+    }
+    locale = 'zh';
+    assert.equal(texts.lt('localWb4.inspector.changeCounts', 2, 2), '改动 2 · 产物 2', 'WB-08 中文计数文案');
+    locale = 'en';
+    assert.equal(texts.lt('localWb4.inspector.changeCounts', 2, 2), 'Changed 2 · Artifacts 2', 'WB-08 英文计数文案');
+  }
+
+  // ② WB-08：completionCountsOf / changedPathsOf running 排除与去重。
+  const wb08Steps = [
+    { seq: 1, kind: 'tool', summary: '改 a', timestamp: 'x', toolPart: { tool: 'edit', status: 'ok', change: { path: 'src/a.ts', before: 'a', after: 'b' } } },
+    { seq: 2, kind: 'tool', summary: '改 b', timestamp: 'x', toolPart: { tool: 'edit', status: 'ok', change: { path: 'src/b.ts', before: 'a', after: 'b' } } },
+    { seq: 3, kind: 'assistant', summary: '产物', timestamp: 'x', writtenFiles: ['out/a.md', 'out/b.md'] },
+    { seq: 4, kind: 'tool', summary: '等待审批', timestamp: 'x', toolPart: { tool: 'edit', status: 'running', change: { path: 'src/pending.ts', before: '', after: 'x' } } },
+  ];
+  assert.deepEqual(vm.completionCountsOf(wb08Steps), { changedFiles: 2, artifacts: 2 }, 'WB-08：2 真实改动 + 2 产物分列，running 排除');
+  assert.deepEqual(vm.changedPathsOf(wb08Steps), ['src/a.ts', 'src/b.ts', 'out/a.md', 'out/b.md'], 'WB-08：running 不进入改动清单');
+  assert.deepEqual(vm.completionCountsOf([
+    { seq: 1, kind: 'tool', summary: '改 a', timestamp: 'x', toolPart: { tool: 'edit', status: 'ok', change: { path: 'src/a.ts', before: 'a', after: 'b' } } },
+    { seq: 2, kind: 'assistant', summary: '产物', timestamp: 'x', writtenFiles: ['src/a.ts', 'out/x.md'] },
+  ]), { changedFiles: 1, artifacts: 1 }, 'WB-08：writtenFiles 与真实改动同路径不重复计数');
+  assert.deepEqual(vm.completionCountsOf([wb08Steps[3]]), { changedFiles: 0, artifacts: 0 }, 'WB-08：只有 running 写入时 0 改动 0 产物');
+
+  // ③ WB-17：usageTotalTokensOf 只累加真实有限 totalTokens。
+  assert.equal(vm.usageTotalTokensOf([
+    { seq: 1, kind: 'assistant', summary: 'a', timestamp: 'x', usage: { totalTokens: 2000 } },
+    { seq: 2, kind: 'assistant', summary: 'b', timestamp: 'x', usage: { totalTokens: 500 } },
+    { seq: 3, kind: 'assistant', summary: 'c', timestamp: 'x' },
+  ]), 2500, 'WB-17：sum step.usage.totalTokens');
+  assert.equal(vm.usageTotalTokensOf([]), null, 'WB-17：无 usage 返回 null');
+  assert.equal(vm.usageTotalTokensOf([{ seq: 1, kind: 'tool', summary: 'x', timestamp: 'x', usage: { promptTokens: 12 } }]), null, 'WB-17：缺 totalTokens 返回 null');
+
+  // ④ WB-17：WorkbenchHeader 模型选择 / 未配置 / token 用量。
+  const Header = loadTsModule(resolve(root, 'components/WorkbenchHeader.tsx'), {
+    react,
+    '../../components/Icon': IconStub,
+    '../texts': { lt: T },
+    './shared': {},
+  }).default;
+  const providers = [
+    { id: 'p1', label: 'Provider One', model: 'model-1' },
+    { id: 'p2', label: 'Provider Two', model: 'model-2' },
+  ];
+  const baseProps = {
+    connectionText: '在线', connectionTone: 'ok', connectionOpen: false, hasSession: true, busy: false,
+    drawer: 'none', railId: 'rail', connectionId: 'conn',
+    models: providers, model: 'p2', relayReady: false, onModelChange: () => {}, usageTotal: 12345,
+    onToggleConnection() {}, onNewSession() {}, onOpenConfig() {}, onToggleRail() {},
+  };
+  const changes = [];
+  const headerTree = Header({ ...baseProps, onModelChange: (value) => changes.push(value) });
+  const select = byTestId(headerTree, 'wb-model-select')[0];
+  assert.ok(select, 'WB-17：有模型时渲染选择器');
+  assert.equal(select.type, 'select', 'WB-17：原生 select（键盘可达）');
+  assert.equal(select.props.value, 'p2', 'WB-17：当前值 = controller.model');
+  assert.equal(select.props.title, 'Provider Two · model-2', 'WB-17：title 显示完整 label · model');
+  assert.deepEqual(select.children.map((option) => option.props.value), ['p1', 'p2'], 'WB-17：列出全部可用模型');
+  select.props.onChange({ target: { value: 'p1' } });
+  assert.deepEqual(changes, ['p1'], 'WB-17：切换调用 onModelChange（即 c.setModel）');
+  const usage = byTestId(headerTree, 'wb-header-usage')[0];
+  assert.ok(textOf(usage).includes('12,345'), 'WB-17：token 千分位');
+  assert.equal(usage.props.title, T('localWb4.header.usage.title', '12,345'), 'WB-17：title 说明总 token');
+  const emptyUsage = byTestId(Header({ ...baseProps, usageTotal: null }), 'wb-header-usage')[0];
+  assert.ok(textOf(emptyUsage).includes('—'), 'WB-17：无 usage 显示「—」');
+  assert.equal(emptyUsage.props.title, T('localWb4.header.usage.emptyTitle'), 'WB-17：无 usage title');
+  assert.equal(byTestId(Header({ ...baseProps, hasSession: false }), 'wb-header-usage').length, 0, 'WB-17：无 activeSession 不显示用量');
+  let opened = 0;
+  const emptyTree = Header({ ...baseProps, models: [], model: '', onOpenConfig: () => { opened += 1; } });
+  assert.equal(byTestId(emptyTree, 'wb-model-select').length, 0, 'WB-17：无模型不渲染空 select');
+  assert.ok(textOf(byTestId(emptyTree, 'wb-model-empty')[0]).includes('localWb4.header.model.empty'), 'WB-17：显示未配置模型');
+  const configButton = byTestId(emptyTree, 'wb-model-config')[0];
+  assert.equal(textOf(configButton), 'localWb4.header.model.configure', 'WB-17：去配置入口');
+  configButton.props.onClick();
+  assert.equal(opened, 1, 'WB-17：去配置复用 onOpenConfig');
+  const relaySelect = byTestId(Header({ ...baseProps, models: [], model: '__relay__', relayReady: true }), 'wb-model-select')[0];
+  assert.equal(relaySelect.children[0].props.value, '__relay__', 'WB-17：中台模型可选项');
+
+  // ⑤ WB-08：SessionInspector「文件与改动」标题两数分列。
+  const inspector = loadTsModule(resolve(root, 'components/SessionInspector.tsx'), {
+    react,
+    '../../components/Icon': IconStub,
+    '../view-model': vm,
+    '../types': {},
+    '../api': {
+      exportMarkdown: () => ({ ok: true }),
+      hasRevealBridge: () => true,
+      revealWorkspacePath: async () => ({ ok: true }),
+    },
+    './shared': {
+      t: T,
+      StatusChip: () => createElement('span', null),
+      useDialogFocus: () => ({ onKeyDown() {} }),
+      formatFileSize: (size) => `${size} B`,
+    },
+    '../texts': { lt: T },
+    '../texts-result': { tResult: T },
+    '../texts-context': { tCtx: T, ctxNumber: String, ctxCost: String },
+    '../texts-revert': { tRevert: T },
+    './useWorkspaceFileContext': { useInjectedContextSnapshot: () => ({ sessionId: null, files: [], totalChars: 0, lastSent: null }) },
+    './SessionInspectorExecution': { __esModule: true, default: function SessionInspectorExecution() { return null; } },
+    './SessionInspectorArtifacts': { __esModule: true, default: function SessionInspectorArtifacts() { return null; } },
+  });
+  const inspectSession = { id: 's1', title: 't', goal: 'g', workspaceRoot: '/tmp/w', status: 'succeeded', createdAt: 'x', updatedAt: 'x', model: 'm', approvals: [] };
+  const filesProps = {
+    workspaceFiles: [], selectedPaths: [], filesError: null, filesLoading: false, previewError: null,
+    onToggleFile: () => {}, onPreviewFile: () => {}, onRefreshFiles: () => {}, onReveal: () => {},
+    revealReady: false, fileFilter: 'all', onFileFilterChange: () => {}, exportFeedback: null,
+    revealFeedback: null, onExportMarkdown: () => {}, injectedFiles: 0, injectedChars: 0, filePreview: null,
+  };
+  let filesTree = inspector.FilesContent({ ...filesProps, activeSession: { ...inspectSession, steps: wb08Steps } });
+  assert.equal(textOf(byTestId(filesTree, 'inspector-change-counts')[0]), T('localWb4.inspector.changeCounts', 2, 2), 'WB-08：改动 2 · 产物 2');
+  assert.equal(byTestId(filesTree, 'inspector-changed-paths')[0].children.length, 4, 'WB-08：改动清单完整可定位');
+  filesTree = inspector.FilesContent({ ...filesProps, activeSession: { ...inspectSession, steps: [wb08Steps[3]] } });
+  assert.equal(textOf(byTestId(filesTree, 'inspector-change-counts')[0]), T('localWb4.inspector.changeCounts', 0, 0), 'WB-08：running 显示 0 改动 0 产物');
+  assert.equal(byTestId(filesTree, 'inspector-changed-paths').length, 0, 'WB-08：running 不渲染改动清单');
+
+  console.log('R387 WB-17/WB-08 自检: 模型选择/未配置/无用量/token 汇总/改动产物分列/running 排除 断言通过');
 }
 
 console.log(`L-UI local-agent 纯函数自检: 39 组断言通过（含 CR10-04 产品 locale / CR10-06 角标基线 / WB-06 导出契约）`);

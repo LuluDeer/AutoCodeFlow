@@ -140,7 +140,7 @@ function loadTsModule(file, deps = {}) {
       filterSessionsByStatus: (list, status) => (status === 'all' ? list : list.filter((s) => s.status === status)),
     },
     '../local-agent/error-copy': loadTsModule(resolve(here, 'error-copy.ts')),
-    '../local-agent/view-model': { relaunchRequest: () => null },
+    '../local-agent/view-model': { relaunchRequest: () => null, usageTotalTokensOf: () => null },
     '../local-agent/components/shared': {
       setWorkbenchPortal() {},
       t: (key) => key,

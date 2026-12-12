@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as api from '../local-agent/api';
-import { relaunchRequest } from '../local-agent/view-model';
+import { relaunchRequest, usageTotalTokensOf } from '../local-agent/view-model';
 import { railLoadErrorKeyOf, type RailLoadErrorKey } from '../local-agent/error-copy';
 import type { Decision, DecisionExtras, Drawer } from '../local-agent/components/shared';
 import { setWorkbenchPortal, t, useDialogFocus } from '../local-agent/components/shared';
@@ -340,6 +340,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
     ? lt('localWb4.connection.online')
     : c.bridgeOk ? lt('localWb4.connection.offline') : lt('localWb4.connection.degraded');
   const connectionTone: 'ok' | 'local' | 'warn' = c.relayReady ? 'ok' : c.bridgeOk ? 'local' : 'warn';
+  const usageTotal = usageTotalTokensOf(c.activeSession?.steps ?? []);
 
   return (
     <section className={`localwb${railCollapsed ? ' is-rail-collapsed' : ''}`} aria-label={lt('localWb.title')}>
@@ -352,6 +353,11 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
         drawer={c.drawer as Drawer}
         railId={RAIL_ID}
         connectionId={CONNECTION_ID}
+        models={c.models}
+        model={c.model}
+        relayReady={c.relayReady}
+        onModelChange={c.setModel}
+        usageTotal={usageTotal}
         onToggleConnection={toggleConnection}
         onNewSession={startNewSession}
         onOpenConfig={c.openConfig}

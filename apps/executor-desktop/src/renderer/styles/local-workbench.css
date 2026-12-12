@@ -79,6 +79,30 @@
 .wb-conn-text { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-conn-caret { width: 12px; height: 12px; opacity: 0.6; }
 
+/* ── WB-17：顶栏模型/provider 选择与会话 token 总量 ───────────────────── */
+.wb-head-context { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.wb-model-picker { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.wb-model-picker-label { font-size: var(--fs-xs); color: var(--text3); white-space: nowrap; }
+.wb-model-select {
+  height: 32px; max-width: 200px; padding: 0 var(--space-2);
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-1); color: var(--text2);
+  font-size: var(--fs-xs); text-overflow: ellipsis; cursor: pointer;
+}
+.wb-model-select:hover { border-color: var(--border-strong); }
+.wb-model-select:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.wb-model-empty {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  font-size: var(--fs-xs); color: var(--text3); white-space: nowrap;
+}
+.wb-usage {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  padding: 4px var(--space-2); border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-1); font-size: var(--fs-xs); color: var(--text3); white-space: nowrap;
+}
+.wb-usage-value { font-variant-numeric: tabular-nums; color: var(--text2); font-weight: 600; }
+.wb-usage-value[data-empty='true'] { color: var(--text4); font-weight: 500; }
+
 .wb-new-btn { display: inline-flex; align-items: center; gap: 6px; }
 .wb-icon-btn { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .icon-sm { width: 16px; height: 16px; }
@@ -780,6 +804,9 @@
   .wb-rail-toggle { display: inline-flex; }
   .wb-brand-sub { display: none; }
   .wb-conn-text { max-width: 120px; }
+  /* WB-17：窄屏优先保住模型值与 token 数值，隐藏两个说明性小标签，截断交给 title。 */
+  .wb-model-picker-label, .wb-usage-label { display: none; }
+  .wb-model-select { max-width: 132px; }
   /* 窄屏：主区全宽优先，Rail 默认以抽屉形式隐藏在屏幕外；
      只有 grid.is-drawer-rail（点「会话」按钮）才滑入。遮罩 top 从主区顶部起，
      避开 topbar 折行后的第二行 Tab（topbar 不属于 .localwb）。 */
@@ -932,6 +959,9 @@
   .wb-head { padding: 0 var(--space-2); gap: var(--space-1); }
   .wb-brand-sub, .wb-conn-text, .wb-new-btn span { display: none; }
   .wb-head-actions { gap: var(--space-1); }
+  .wb-head-context { gap: var(--space-1); }
+  .wb-model-select { max-width: 96px; }
+  .wb-model-empty > span:first-child { display: none; }
   .wb-quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wb-quick-card, .wb-quick-card:nth-child(4), .wb-quick-card:nth-child(5) { grid-column: auto; }
   .wb-hero-title { font-size: var(--fs-xl); text-wrap: balance; }

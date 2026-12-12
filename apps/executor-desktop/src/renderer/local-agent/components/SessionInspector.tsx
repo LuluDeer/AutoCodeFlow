@@ -11,6 +11,7 @@ import Icon from '../../components/Icon';
 import {
   buildMarkdownReport,
   changedPathsOf,
+  completionCountsOf,
   formatClock,
   hasChange,
 } from '../view-model';
@@ -182,6 +183,8 @@ export function FilesContent({
   injectedChars,
 }: FilesContentProps): React.JSX.Element {
   const changedPaths = changedPathsOf(activeSession.steps);
+  // WB-08：改动 = 真正落盘的 edit；产物 = writtenFiles/结论清单去重后非改动部分。
+  const completionCounts = completionCountsOf(activeSession.steps);
   const changeSteps = activeSession.steps
     .filter(hasChange)
     .map((step) => ({ step, path: step.toolPart?.change?.path ?? '' }));
@@ -250,7 +253,13 @@ export function FilesContent({
       </section>
 
       <section className="wb-inspector-block wb-revert-summary is-readonly" data-testid="inspector-revert-summary">
-        <h3>{tRevert('revert.summary.title')} · {changedPaths.length}</h3>
+        <h3>
+          {tRevert('revert.summary.title')}
+          {' · '}
+          <span className="wb-inspector-counts" data-testid="inspector-change-counts">
+            {lt('localWb4.inspector.changeCounts', completionCounts.changedFiles, completionCounts.artifacts)}
+          </span>
+        </h3>
         <p className="wb-inspector-hint">{tRevert('ia.revert.summary.readonly')}</p>
         {changedPaths.length === 0 ? (
           <p className="wb-state-card is-inline">{tRevert('revert.summary.empty')}</p>

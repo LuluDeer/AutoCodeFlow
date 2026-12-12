@@ -476,7 +476,7 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       const inspector = panel.locator('[data-testid="wb-inspector"]');
       // R9：「本会话改动清单」在「文件与改动」Tab。
       await inspector.locator('[data-testid="wb-inspector-tab-files"]').click();
-      await expect(inspector.locator('[data-testid="inspector-revert-summary"]')).toContainText('· 2');
+      await expect(inspector.locator('[data-testid="inspector-revert-summary"]')).toContainText('改动 0 · 产物 2');
       await expect(inspector.locator('[data-testid="inspector-changed-paths"]')).toContainText('main.js');
       await expect(inspector.locator('[data-testid="inspector-changed-paths"]')).toContainText('verify.js');
     } finally {
