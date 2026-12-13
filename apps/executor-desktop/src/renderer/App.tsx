@@ -66,12 +66,19 @@ function readCloseTipShown(): boolean {
   }
 }
 
-/** 落一次性标记；写失败静默（气泡显隐由 state 兜住，本次交互不受影响）。 */
-function markCloseTipShown(): void {
+/**
+ * 落一次性标记；返回是否写成功。
+ *
+ * TR-07：主进程的 close 教育读同一个 localStorage 键来避免重复弹框。写失败
+ * 时不能只弹渲染层气泡（主进程读不到 → 关闭时再弹一次原生框），此时直接
+ * 把本次关闭交给主进程做唯一一次教育（见 requestClose）。
+ */
+function markCloseTipShown(): boolean {
   try {
     window.localStorage.setItem(CLOSE_TIP_STORAGE_KEY, '1');
+    return true;
   } catch {
-    /* localStorage 不可用时静默降级 */
+    return false;
   }
 }
 
@@ -254,7 +261,11 @@ function MainWindow() {
       window.electronAPI?.closeWindow?.();
       return;
     }
-    markCloseTipShown();
+    if (!markCloseTipShown()) {
+      // 标记写不进去：渲染层气泡与主进程标记会失配，交给主进程 close 教育兜底。
+      window.electronAPI?.closeWindow?.();
+      return;
+    }
     setShowCloseTip(true);
   }
 

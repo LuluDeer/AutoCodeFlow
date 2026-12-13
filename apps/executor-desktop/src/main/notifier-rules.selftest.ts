@@ -40,6 +40,8 @@ import {
  */
 class FakeNotification {
   static isSupportedFlag = true;
+  /** TR-08：模拟通知服务异常/权限拒绝时 show() 抛错。 */
+  static throwOnShow = false;
   static instances: FakeNotification[] = [];
   title: string;
   body: string;
@@ -61,6 +63,7 @@ class FakeNotification {
   static reset(): void {
     FakeNotification.instances = [];
     FakeNotification.isSupportedFlag = true;
+    FakeNotification.throwOnShow = false;
   }
 
   on(event: string, cb: () => void): this {
@@ -69,6 +72,7 @@ class FakeNotification {
   }
 
   show(): void {
+    if (FakeNotification.throwOnShow) throw new Error('audit: notification service unavailable');
     this.shown += 1;
   }
 
@@ -83,6 +87,7 @@ function loadNotifierModule(): {
     onOpenStatusCallback: (() => void) | null;
     onOpenWorkbenchCallback: (() => void) | null;
     notifyLocalSessionAttention: (payload: unknown) => void;
+    getLastFailure: () => { reason: string; time: number } | null;
     setEnabled: (enabled: boolean) => void;
     setQuietHours: (cfg: { enabled: boolean; start: string; end: string }) => void;
     coalesced: Map<string, unknown>;
@@ -361,9 +366,97 @@ function localSessionFailedSelftest(): void {
   assert.ok(FakeNotification.instances[3].body.includes('Fix login'), '英文失败正文带会话标题');
 }
 
+/**
+ * TR-08：系统通知不可用的降级状态。
+ *  · `Notification.isSupported()===false` → getLastFailure() 返回 not-supported；
+ *  · show() 抛错 → 返回 show-failed 且不崩；
+ *  · 后续成功发送 → 清除（设置页不显示陈旧提示）；
+ *  · 重复失败不新增通知实例（不重复弹）。
+ */
+function notifierFailureSelftest(): void {
+  const notifierModule = loadNotifierModule();
+
+  // 支持通知且尚未失败：无降级状态。
+  FakeNotification.reset();
+  const supported = new notifierModule.Notifier();
+  assert.equal(supported.getLastFailure(), null, 'Notification 可用时不得报降级');
+
+  // isSupported=false：即使还没调用 notify，getLastFailure 也主动探测并记录。
+  FakeNotification.isSupportedFlag = false;
+  const unsupported = supported.getLastFailure();
+  assert.ok(unsupported !== null, 'isSupported=false 必须记录降级状态');
+  assert.equal(unsupported!.reason, 'not-supported', '原因码必须是 not-supported');
+  assert.ok(
+    typeof unsupported!.time === 'number' && Number.isFinite(unsupported!.time) && unsupported!.time > 0,
+    '失败记录必须带可用的 time',
+  );
+
+  // 不重复弹：不支持时 notify 只记录，不构造/展示任何通知实例。
+  const before = FakeNotification.instances.length;
+  supported.notifyLocalSessionAttention({
+    sessionId: 's-tr08-unsupported',
+    status: 'waiting_approval',
+    title: '通知不可用会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, before, 'isSupported=false 时不得构造通知（不重复弹）');
+  assert.equal(supported.getLastFailure()!.reason, 'not-supported', 'notify 路径同样记录原因');
+
+  // show() 抛错：捕获后记录 show-failed，进程不崩。
+  FakeNotification.reset();
+  const failing = new notifierModule.Notifier();
+  FakeNotification.throwOnShow = true;
+  assert.doesNotThrow(() => {
+    failing.notifyLocalSessionAttention({
+      sessionId: 's-tr08-throw',
+      status: 'waiting_approval',
+      title: '通知服务异常会话',
+      goal: '...',
+    });
+  }, 'show() 抛错必须被 notifier 捕获（不得让主进程崩溃）');
+  const failed = failing.getLastFailure();
+  assert.ok(failed !== null, 'show() 抛错必须记录降级状态');
+  assert.equal(failed!.reason, 'show-failed', '原因码必须是 show-failed');
+
+  // 下一次成功发送必须清除降级状态（权限恢复后设置页不再误报）。
+  FakeNotification.throwOnShow = false;
+  failing.notifyLocalSessionAttention({
+    sessionId: 's-tr08-recovered',
+    status: 'waiting_approval',
+    title: '通知恢复会话',
+    goal: '...',
+  });
+  assert.equal(failing.getLastFailure(), null, '成功发送后必须清除降级状态');
+
+  // 接线锚点：主进程只读取数 + preload 桥 + 设置页提示（缺一段则用户看不到）。
+  const root = path.join(__dirname, '..', 'src');
+  const ipc = fs.readFileSync(path.join(root, 'main', 'ipc-handlers.ts'), 'utf8');
+  assert.ok(
+    ipc.includes("ipcMain.handle('notifier:get-last-failure'") &&
+      ipc.includes('notifier.getLastFailure()'),
+    'TR-08: ipc-handlers 必须注册 notifier:get-last-failure 并回 getLastFailure()',
+  );
+  const preload = fs.readFileSync(path.join(root, 'preload', 'index.ts'), 'utf8');
+  assert.ok(
+    preload.includes('getNotifierFailure') && preload.includes("'notifier:get-last-failure'"),
+    'TR-08: preload 必须暴露 getNotifierFailure() 桥',
+  );
+  const about = fs.readFileSync(
+    path.join(root, 'renderer', 'pages', 'config', 'AboutSection.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    about.includes('getNotifierFailure') &&
+      about.includes("'cfgx.notifyUnavailable'") &&
+      about.includes('cfg-notify-unavailable'),
+    'TR-08: 设置页「系统通知」下方必须渲染降级提示（走 texts.ts 键）',
+  );
+}
+
 function main(): void {
   localSessionAttentionSelftest();
   localSessionFailedSelftest();
+  notifierFailureSelftest();
   // ── sanitizeNotifyText ────────────────────────────────────
   assert.equal(sanitizeNotifyText('my-task', 40), 'my-task', 'plain name passthrough');
   assert.equal(sanitizeNotifyText('  spaced   out  ', 40), 'spaced out', 'whitespace collapse');

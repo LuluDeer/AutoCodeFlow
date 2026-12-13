@@ -281,6 +281,12 @@ export const ZH = {
   'cfgx.ia.groupAdvanced': '启动与日志',
   'cfgx.ia.maintenance': '诊断与维护',
   'cfgx.ia.maintenanceHint': '检查更新、备份或恢复配置、导出诊断报告（报障时附上）。',
+  // TR-05：设置页检查更新的无更新终态（i18n.ts 棘轮零增量）。
+  'cfgx.checkUpToDate': (version) => `已是最新版本 v${version}`,
+  // TR-08：系统通知不可用的应用内降级提示（原因由主进程稳定原因码映射）。
+  'cfgx.notifyUnavailable': (reason) => `系统通知不可用：${reason}`,
+  'cfgx.notifyUnavailableUnsupported': '当前系统不支持通知',
+  'cfgx.notifyUnavailableShowFailed': '通知服务异常或权限被拒绝',
   // R382 / HD-01~07：历史详情失败语义、取消状态与字段补全文案（不进 i18n.ts 棘轮）。
   'history.status.canceled': '已取消',
   'history.chip.canceled': (n) => `已取消 ${n}`,
@@ -568,6 +574,12 @@ export const EN = {
   'cfgx.ia.groupAdvanced': 'Startup & logging',
   'cfgx.ia.maintenance': 'Diagnostics & maintenance',
   'cfgx.ia.maintenanceHint': 'Check for updates, back up or restore configuration, and export a diagnostic report to attach to a bug report.',
+  // TR-05: terminal "no update" state for the settings-page check button.
+  'cfgx.checkUpToDate': (version) => `You are up to date (v${version})`,
+  // TR-08: in-app degradation hint when system notifications are unavailable.
+  'cfgx.notifyUnavailable': (reason) => `System notifications unavailable: ${reason}`,
+  'cfgx.notifyUnavailableUnsupported': 'notifications are not supported on this system',
+  'cfgx.notifyUnavailableShowFailed': 'the notification service failed or permission was denied',
   // R382 / HD-01~07: history detail failure semantics, canceled status and missing-field copy.
   'history.status.canceled': 'Canceled',
   'history.chip.canceled': (n) => `Canceled ${n}`,

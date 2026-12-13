@@ -1,4 +1,4 @@
-import { Tray, Menu, nativeImage, app } from 'electron';
+import { Tray, Menu, nativeImage, app, BrowserWindow, dialog } from 'electron';
 import * as path from 'path';
 import { existsSync } from 'fs';
 import { ExecutorStatus } from './executor-process';
@@ -6,6 +6,8 @@ import { agentActivityLabel, agentOutcomeLabel, agentStatusSignature, type Agent
 import { TRAY_TEXTS, resolveTrayLocale, traySupportsClick, type TrayLocale, type TrayTexts } from './tray-texts';
 import { isTrayStopActive, trayStopGate } from './tray-stop-gate';
 import { TrayAutoLaunchState } from './tray-autolaunch';
+import { getWorkbenchWindow } from './workbench-window';
+import { WORKBENCH_SETUP_TEXTS } from './close-tip-texts';
 import log from './logger';
 
 export class TrayManager {
@@ -30,7 +32,7 @@ export class TrayManager {
   confirmStop: (() => Promise<boolean>) | null = null;
   onOpenStatus: (() => void) | null = null;
   /** 阶段 A（ADR-044）：打开独立工作台窗口（由 index.ts 注入）。 */
-  onOpenWorkbench: (() => void) | null = null;
+  onOpenWorkbench: (() => void | Promise<void>) | null = null;
   onOpenConfig: (() => void) | null = null;
   onOpenHistory: (() => void) | null = null;
   onOpenApps: (() => void) | null = null;
@@ -63,6 +65,9 @@ export class TrayManager {
 
   /** TR-03：托盘勾选态缓存（OS 真值），见 tray-autolaunch.ts。 */
   private autoLaunchState: TrayAutoLaunchState | null = null;
+
+  /** TR-06：工作台回落提示在飞互斥（托盘菜单可连点，不叠加原生对话框）。 */
+  private workbenchFallbackInFlight = false;
 
   /** B7 / P1-TRAY-STOP：启停点击在飞互斥 + 托盘 stop 的 active 二次确认。 */
   private runStartStop(kind: 'start' | 'stop'): void {
@@ -108,6 +113,57 @@ export class TrayManager {
   /** 当前 locale 对应的文案表（同一轮渲染共用一个 locale，杜绝混语）。 */
   private texts(locale: TrayLocale = this.locale()): TrayTexts {
     return TRAY_TEXTS[locale];
+  }
+
+  /**
+   * TR-06：托盘「打开工作台...」入口。
+   *
+   * `createWorkbenchWindow` 在 `adminApiUrl` 缺失/非法时会同步抛明确错误，
+   * 而 index.ts 注入的回调把异常收敛为日志（历史行为）。因此这里用
+   * `getWorkbenchWindow()` 做**真实结果探测**：点击后仍没有工作台窗口 =
+   * 本次点击没有任何用户可见结果，必须回落到配置入口。
+   *
+   * 回落不直接 new 向导：index.ts 注入的 `onOpenConfig` 已按
+   * `setupEntryMode` 选择「首次配置向导 / 已连接配置页」，且 `openWizard()`
+   * 自身幂等（已开则只聚焦），多次点击不会弹重复向导。
+   */
+  private async openWorkbench(): Promise<void> {
+    try {
+      await this.onOpenWorkbench?.();
+    } catch (err) {
+      log.warn(`open workbench from tray failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const win = getWorkbenchWindow();
+    if (win && !win.isDestroyed()) return;
+    void this.promptWorkbenchSetup();
+  }
+
+  /** TR-06 回落：原生双语提示「请先配置中台地址」，确认后跳配置入口。 */
+  private async promptWorkbenchSetup(): Promise<void> {
+    if (this.workbenchFallbackInFlight) return;
+    this.workbenchFallbackInFlight = true;
+    try {
+      const t = WORKBENCH_SETUP_TEXTS[this.locale()];
+      const focused = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
+      const options = {
+        type: 'warning' as const,
+        buttons: [t.cancel, t.configure],
+        defaultId: 1,
+        cancelId: 0,
+        noLink: true,
+        title: t.title,
+        message: t.message,
+        detail: t.detail,
+      };
+      const result = focused
+        ? await dialog.showMessageBox(focused, options)
+        : await dialog.showMessageBox(options);
+      if (result.response === 1) this.onOpenConfig?.();
+    } catch (err) {
+      log.warn(`tray workbench setup prompt failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.workbenchFallbackInFlight = false;
+    }
   }
 
   init(): void {
@@ -230,13 +286,7 @@ export class TrayManager {
       },
       {
         label: t.openWorkbench,
-        click: () => {
-          try {
-            this.onOpenWorkbench?.();
-          } catch (err) {
-            log.warn(`open workbench from tray failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        },
+        click: () => { void this.openWorkbench(); },
       },
       {
         label: t.openConfig,

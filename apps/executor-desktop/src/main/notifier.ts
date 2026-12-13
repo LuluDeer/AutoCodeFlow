@@ -64,6 +64,20 @@ export const LOCAL_ATTENTION_TITLE_MAX = 40;
 export const LOCAL_ATTENTION_ERROR_MAX = 80;
 
 /**
+ * TR-08：系统通知不可用的稳定原因码。UI 侧据此渲染双语原因；绝不把系统
+ * 原始错误串（可能含路径/驱动细节）直接带进设置页。
+ *  - `not-supported`：`Notification.isSupported()===false`（无通知服务/权限被策略禁用）；
+ *  - `show-failed`：构造或 `show()` 抛错（通知服务异常/权限拒绝的等价路径）。
+ */
+export type NotifyFailureReason = 'not-supported' | 'show-failed';
+
+export interface NotifyFailure {
+  reason: NotifyFailureReason;
+  /** 失败发生时刻（epoch ms）。 */
+  time: number;
+}
+
+/**
  * R5/R6 去重判据（纯函数，ipc.ts 事件桥每个事件调用一次并自行保存上一状态）：
  * 只在**进入** waiting_approval / failed 的那次事件提醒；同状态重复事件不重复
  * 提醒；离开后再次进入（同一会话的下一轮审批 / 失败后重试再失败）重新提醒。
@@ -160,6 +174,8 @@ function formatDuration(ms: number): string {
  */
 export class Notifier {
   private enabled = true;
+  /** TR-08：最近一次「系统通知不可用」的失败；成功后清除，避免陈旧降级提示。 */
+  private lastFailure: NotifyFailure | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private metaDir: string | null = null;
   /** NETOPT-F P3-1: 扫描重入守卫——慢盘时上一轮 Promise.all 未归零、下一轮
@@ -223,6 +239,31 @@ export class Notifier {
 
   isEnabled(): boolean {
     return this.enabled;
+  }
+
+  /**
+   * TR-08：读取最近一次系统通知失败。设置页打开时即便尚未触发过任何通知，
+   * 也主动探测一次 `Notification.isSupported()`——「系统不支持」应在用户打开
+   * 设置页时立即可见，而不是等下一次任务失败/离线通知才暴露。
+   */
+  getLastFailure(): NotifyFailure | null {
+    if (this.lastFailure === null) {
+      try {
+        if (!Notification.isSupported()) this.recordFailure('not-supported');
+      } catch {
+        this.recordFailure('show-failed');
+      }
+    }
+    return this.lastFailure;
+  }
+
+  /** 记录失败（同原因连续失败只落一条 warn，避免日志刷屏；time 始终刷新）。 */
+  private recordFailure(reason: NotifyFailureReason): void {
+    const previous = this.lastFailure;
+    this.lastFailure = { reason, time: Date.now() };
+    if (previous === null || previous.reason !== reason) {
+      log.warn(`notify unavailable (${reason})`);
+    }
   }
 
   /** 同步静默时段配置（config-store 启动注入 + 保存后刷新；坏时刻由消毒层兜底）。 */
@@ -454,6 +495,7 @@ export class Notifier {
     this.pruneCoalesced(nowMs);
     try {
       if (!Notification.isSupported()) {
+        this.recordFailure('not-supported');
         log.debug(`notify skipped (not supported): ${title}`);
         return;
       }
@@ -467,6 +509,8 @@ export class Notifier {
           // 合并桶保留最新事件的深链：点击必须落到用户刚看到的那次执行。
           existing.deepLink = deepLink;
           existing.notification.show();
+          // 合并路径也是一次成功展示：清除降级提示（同首弹路径）。
+          this.lastFailure = null;
           log.info(`notify coalesced: ${title} — ${body}`);
           return;
         }
@@ -489,9 +533,13 @@ export class Notifier {
       if (coalesceKey) {
         this.coalesced.set(coalesceKey, { notification: n, lastAt: nowMs, deepLink });
       }
+      // 真的弹出来了：清除降级提示（权限/服务恢复后设置页不应继续报不可用）。
+      this.lastFailure = null;
       log.info(`notify: ${title} — ${body}`);
     } catch (err: unknown) {
-      // Linux 无 libnotify / Windows 通知服务异常等——只落日志
+      // Linux 无 libnotify / Windows 通知服务异常等——记录降级状态供设置页展示
+      // （TR-08：旧实现只落日志，用户以为通知开启却收不到）。
+      this.recordFailure('show-failed');
       log.warn(`notify failed: ${(err instanceof Error ? err.message : undefined) ?? err}`);
     }
   }

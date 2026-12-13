@@ -84,6 +84,8 @@ import { useConfigWriter } from './config/use-config-writer';
 import { listText } from './config/config-source';
 import { useConfigSource } from './config/use-config-source';
 import { rememberLanguageReloadView, takeLanguageReloadView } from './config/language-reload-view';
+// TR-05：检查更新终态文案走 local-agent/texts.ts（i18n.ts 零增量，zh/en 成对）。
+import { ltForLocale } from '../local-agent/texts';
 // T4：JS 显式 behavior 绕过 CSS 的 reduced-motion 兜底，调用点先问系统偏好。
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 
@@ -685,6 +687,7 @@ export default function ConfigPage() {
   // 分支判定本身在 pages/config/io-result.ts（纯函数，可真执行断言）。
   const updateCheckTexts = {
     initiated: t('cfg.gen.checkInitiated'),
+    upToDate: (version: string) => ltForLocale(locale, 'cfgx.checkUpToDate', version),
     unsupportedInstall: t('cfg.gen.updateUnsupportedInstall'),
     unsupportedSentinel: 'UPDATER_UNSUPPORTED_INSTALL',
   };

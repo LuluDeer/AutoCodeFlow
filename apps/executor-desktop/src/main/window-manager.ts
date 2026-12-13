@@ -1,4 +1,4 @@
-import { BrowserWindow, app, screen, session, nativeTheme } from 'electron';
+import { BrowserWindow, app, dialog, screen, session, nativeTheme } from 'electron';
 import * as path from 'path';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import log from './logger';
@@ -18,6 +18,15 @@ import {
 import { windowBackground } from './theme-colors';
 // T1：通知点击的可选深链载荷。主进程侧只认白名单字段，不把 meta 原文过桥。
 import { normalizeHistoryNotificationLink } from './notifier-rules';
+import { resolveUiLanguage } from './ui-language';
+import {
+  CLOSE_TIP_MARKER_FILE,
+  CLOSE_TIP_STORAGE_KEY,
+  CLOSE_TIP_TEXTS,
+  parseCloseTipMarker,
+  serializeCloseTipMarker,
+  shouldInterceptClose,
+} from './close-tip-texts';
 
 const PRELOAD_PATH = path.join(__dirname, '../preload/index.js');
 
@@ -50,6 +59,27 @@ export function resolveRendererIndex(): string {
 
 function statusWindowStatePath(): string {
   return path.join(app.getPath('userData'), 'status-window.json');
+}
+
+/** TR-07：主进程一次性关闭教育标记（userData，跨重启保持）。 */
+function closeTipMarkerPath(): string {
+  return path.join(app.getPath('userData'), CLOSE_TIP_MARKER_FILE);
+}
+
+function readCloseTipMarkerFile(): boolean {
+  try {
+    return parseCloseTipMarker(readFileSync(closeTipMarkerPath(), 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function writeCloseTipMarkerFile(): void {
+  try {
+    writeFileSync(closeTipMarkerPath(), serializeCloseTipMarker());
+  } catch (error) {
+    log.warn('Could not save close-tip marker:', error);
+  }
 }
 
 /** 读取落盘的窗口状态（兼容旧形状；损坏 / 缺尺寸返回 null）。 */
@@ -344,6 +374,37 @@ export class WindowManager {
   private resolvedTheme: 'light' | 'dark' = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
   /** move/resize 落盘防抖定时器（避免拖动过程中高频写盘）。 */
   private persistTimer: NodeJS.Timeout | null = null;
+  /**
+   * i18n-DESK-01：原生对话框语言读取（index.ts 注入，同 tray / notifier 的
+   * getUiLanguage 先例）。未注入时回落 app.getLocale()，不影响默认路径。
+   */
+  getUiLanguage: (() => string | undefined) | null = null;
+  /** TR-07：本会话是否已展示过关闭教育（文件标记的进程内缓存）。 */
+  private closeTipShown = false;
+  /** TR-07：是否已从 userData 读过标记文件（懒加载，构造期不碰 app.getPath）。 */
+  private closeTipMarkerLoaded = false;
+  /** TR-07：教育对话框在飞标记——吞掉期间的第二次 close，避免叠两个框。 */
+  private closeTipPending = false;
+  /** TR-07：before-quit 后所有 close 一律放行，绝不把退出流程拦死。 */
+  private appQuitting = false;
+  /** TR-07：向导窗正在构造（browser-window-created 同步触发时用于跳过教育）。 */
+  private creatingWizardWindow = false;
+
+  constructor() {
+    // index.ts 的 before-quit 会 preventDefault 并异步停机；只要事件一到就
+    // 记住「正在退出」，后续窗口 close 不再触发教育（等价于 isQuitting 排除）。
+    app.on('before-quit', () => {
+      this.appQuitting = true;
+    });
+    // TR-07：状态窗（StatusWindow 所在 BrowserWindow）与工作台主窗都从同一
+    // 入口挂关闭教育；向导窗按口径不参与。browser-window-created 在
+    // `new BrowserWindow` 内同步触发，用 creatingWizardWindow 标志区分
+    // （此时 this.wizardWindow 尚未赋值）。
+    app.on('browser-window-created', (_event, win) => {
+      if (this.creatingWizardWindow) return;
+      this.installCloseEducation(win);
+    });
+  }
 
   /**
    * 镜像渲染层解析出的主题到窗口底色（⑤ 暗色分面）。新窗构造时读同一字段；
@@ -355,6 +416,119 @@ export class WindowManager {
     for (const win of [this.statusWindow, this.wizardWindow]) {
       if (win && !win.isDestroyed()) win.setBackgroundColor(bg);
     }
+  }
+
+  /** TR-07：主进程原生对话框语言（显式设置 > 系统语言；未注入时跟随系统）。 */
+  private closeTipLocale(): 'zh' | 'en' {
+    return resolveUiLanguage(() => app.getLocale(), this.getUiLanguage?.());
+  }
+
+  private isCloseTipShown(): boolean {
+    if (!this.closeTipMarkerLoaded) {
+      this.closeTipShown = readCloseTipMarkerFile();
+      this.closeTipMarkerLoaded = true;
+    }
+    return this.closeTipShown;
+  }
+
+  /** 记录「已教育」到主进程文件 + 镜像渲染层 localStorage（两处同一事实）。 */
+  private markCloseTipShown(): void {
+    this.closeTipShown = true;
+    this.closeTipMarkerLoaded = true;
+    writeCloseTipMarkerFile();
+    for (const target of BrowserWindow.getAllWindows()) {
+      void this.writeRendererCloseTipShown(target);
+    }
+  }
+
+  /** 读渲染层自定义 X 已有的一次性标记（localStorage 不可用时按未提示处理）。 */
+  private async rendererCloseTipShown(win: BrowserWindow): Promise<boolean> {
+    if (win.isDestroyed()) return false;
+    try {
+      const shown = await win.webContents.executeJavaScript(
+        `(() => { try { return window.localStorage.getItem(${JSON.stringify(CLOSE_TIP_STORAGE_KEY)}) === '1'; } catch (_) { return false; } })()`,
+      );
+      return shown === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 把主进程的「已教育」镜像回渲染层，保证自定义 X 不再弹第二次气泡。 */
+  private async writeRendererCloseTipShown(win: BrowserWindow): Promise<void> {
+    if (win.isDestroyed()) return;
+    try {
+      await win.webContents.executeJavaScript(
+        `(() => { try { window.localStorage.setItem(${JSON.stringify(CLOSE_TIP_STORAGE_KEY)}, '1'); } catch (_) {} })()`,
+      );
+    } catch (error) {
+      log.warn('Could not mirror close-tip marker to renderer:', error);
+    }
+  }
+
+  /** 启动/重载时对齐两侧标记：文件已教育 → 补写 localStorage；反之亦然。 */
+  private async reconcileCloseTipMarker(win: BrowserWindow): Promise<void> {
+    try {
+      const persisted = this.isCloseTipShown();
+      const inRenderer = await this.rendererCloseTipShown(win);
+      if (persisted && !inRenderer) await this.writeRendererCloseTipShown(win);
+      else if (!persisted && inRenderer) this.markCloseTipShown();
+    } catch (error) {
+      log.warn('Could not reconcile close-tip marker:', error);
+    }
+  }
+
+  private async showCloseTipDialog(win: BrowserWindow): Promise<void> {
+    const t = CLOSE_TIP_TEXTS[this.closeTipLocale()];
+    try {
+      await dialog.showMessageBox(win, {
+        type: 'info',
+        buttons: [t.confirm],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: t.title,
+        message: t.message,
+        detail: t.detail,
+      });
+    } catch (error) {
+      log.warn('Close-tip dialog failed:', error);
+    }
+  }
+
+  /**
+   * TR-07：给 BrowserWindow 挂一次性关闭教育（状态页/主窗共用）。
+   *
+   * 自定义 X 与 OS 原生关闭都汇到 Electron 的 `close` 事件：渲染层气泡
+   * 已在弹出时写过 localStorage 标记，这里读到就放行；否则拦截本次 close，
+   * 展示一次原生「应用会留在系统托盘」，确认后再真正关闭。标记落 userData
+   * 文件，第二次关闭（含重启后）不再弹。
+   */
+  private installCloseEducation(win: BrowserWindow): void {
+    win.on('close', (event) => {
+      const action = shouldInterceptClose({
+        isQuitting: this.appQuitting,
+        alreadyShown: this.isCloseTipShown(),
+        pending: this.closeTipPending,
+      });
+      if (action === 'allow') return;
+      event.preventDefault();
+      if (action === 'block-pending') return;
+      this.closeTipPending = true;
+      void (async () => {
+        try {
+          if (await this.rendererCloseTipShown(win)) {
+            this.markCloseTipShown();
+            return;
+          }
+          this.markCloseTipShown();
+          await this.showCloseTipDialog(win);
+        } finally {
+          this.closeTipPending = false;
+          if (!win.isDestroyed()) win.close();
+        }
+      })();
+    });
   }
 
   openWizard(): void {
@@ -383,6 +557,7 @@ export class WindowManager {
     const winW = Math.min(660, workArea.width);
     const winH = Math.min(780, workArea.height);
 
+    this.creatingWizardWindow = true;
     this.wizardWindow = new BrowserWindow({
       width: winW,
       height: winH,
@@ -398,6 +573,7 @@ export class WindowManager {
       backgroundColor: windowBackground(this.resolvedTheme),
       webPreferences: sharedWebPreferences(),
     });
+    this.creatingWizardWindow = false;
 
     showWhenReady(this.wizardWindow);
     // SEC-DSK-01：导航/弹窗/webview 守卫（每个窗口都必须挂）
@@ -533,6 +709,8 @@ export class WindowManager {
     win.on('maximize', () => win.webContents.send('window:maximize-change', true));
     win.on('unmaximize', () => win.webContents.send('window:maximize-change', false));
     win.on('close', () => { if (!win.isDestroyed()) persistWindowState(win); });
+    // TR-07：本窗（状态页/主窗）的 close 教育由构造函数里的
+    // browser-window-created 统一挂载（此处不得重复 install，否则 close 会双跑）。
     // 拖动 / 缩放防抖落盘（400ms）；关闭时再补一次全量持久化。
     const schedulePersist = () => {
       if (this.persistTimer) clearTimeout(this.persistTimer);
@@ -561,6 +739,13 @@ export class WindowManager {
     this.pendingInitialTab = null;
     this.pendingDeepLink = null;
     loadPage(this.statusWindow, initialTab);
+    // TR-07：页面加载后对齐 localStorage 与主进程标记（老用户已看过渲染层
+    // 气泡的，不因升级再被原生框教育一次；主进程已教育过的，自定义 X 也不再弹）。
+    this.statusWindow.webContents.on('did-finish-load', () => {
+      if (this.statusWindow && !this.statusWindow.isDestroyed()) {
+        void this.reconcileCloseTipMarker(this.statusWindow);
+      }
+    });
     if (deepLink !== null) {
       // R23：新窗深链不能塞进 hash（hash 只承载页签）。等页面加载完再补发
       // 一次 switch-tab；即使 did-finish-load 早于 React 订阅，preload 顶层

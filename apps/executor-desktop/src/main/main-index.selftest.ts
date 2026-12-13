@@ -441,7 +441,7 @@ function main(): void {
     assert.ok(
       indexCode.includes('trayManager.onCheckForUpdate') &&
         indexCode.includes('trayManager.onOpenLogFolder') &&
-        indexCode.includes('checkForUpdatesUserInitiated') &&
+        (indexCode.includes('checkForUpdatesUserInitiated') || indexCode.includes('checkForUpdatesFromTray')) &&
         indexCode.includes('openTaskLogFolder'),
       'V4-P2: index.ts 必须接线托盘 检查更新（用户主动检查）/ 打开日志文件夹（openTaskLogFolder）',
     );

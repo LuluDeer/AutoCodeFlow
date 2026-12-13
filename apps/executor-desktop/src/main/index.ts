@@ -16,7 +16,7 @@ import { WindowManager } from './window-manager';
 import { registerIpcHandlers, startHeartbeat, sweepReleasesWithCurrentConfig, openTaskLogFolder } from './ipc-handlers';
 import { setLocalSessionAttentionHandler } from './local-agent/ipc';
 import { getAutoLaunchEnabled, setAutoLaunchEnabled } from './autolaunch';
-import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesUserInitiated } from './updater';
+import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesFromTray } from './updater';
 import { Notifier } from './notifier';
 import { HistoryWatcher, metaDirFor } from './history-watcher';
 import { scanRunningCount } from './running-count';
@@ -355,7 +355,9 @@ app.whenReady().then(async () => {
   // 按钮同口径：错误经 updater:error 广播显性化，dev 未打包时静默 no-op）；
   // 「打开日志文件夹」与 IPC history:open-log-folder 共用同一实现，托盘态
   // 无 UI 可承载失败反馈，只落日志。
-  trayManager.onCheckForUpdate = () => { void checkForUpdatesUserInitiated(); };
+  // TR-05：托盘菜单没有可展示检查结果的界面——走 dialog 版入口（无更新/有新
+  // 版本/dev·安装形态不支持/检查失败四态都有可见反馈；不依赖系统通知可用性）。
+  trayManager.onCheckForUpdate = () => { void checkForUpdatesFromTray(); };
   trayManager.onOpenLogFolder = () => {
     void openTaskLogFolder().then((res) => {
       if (!res.ok) log.warn(`tray: open log folder failed: ${res.error ?? 'unknown'}`);
@@ -381,6 +383,8 @@ app.whenReady().then(async () => {
   // 保存后 ipc-handlers 的 finalizeConfigSave 会 rebuildMenu → 当场切换）。
   // `?? UI_LANGUAGE_DEFAULT` 兜的是"键缺失/被清空"——默认中文（产品要求）。
   trayManager.getUiLanguage = () => savedUiLanguage();
+  // TR-07 关闭教育也跟随设置页界面语言（与 tray/notifier 同先例）。
+  windowManager.getUiLanguage = () => savedUiLanguage();
 
   // 执行器状态变化 → 同步托盘图标 + 系统通知（DSK-04：仅 offline 转移报）
   executorProcess.setStatusCallback((status) => {
@@ -389,11 +393,11 @@ app.whenReady().then(async () => {
     refreshRunningCount();
   });
 
-  // 心跳结果 → 同步托盘图标 + 系统通知
+  // 心跳结果 → 同步执行器进程状态机（TR-09：getStatus / executor:status-change /
+  // 托盘 / 通知一次收敛）。不直接调 tray/notifier：ExecutorProcess.notifyStatus
+  // 会经上面的 setStatusCallback 统一更新，避免两套回调重复弹通知。
   heartbeat.setCallback((status) => {
-    trayManager.setStatus(status);
-    notifier.onExecutorStatus(status);
-    refreshRunningCount();
+    executorProcess.applyHeartbeatStatus(status);
   });
 
   // 托盘入口（阶段 A）：与状态页「打开工作台」同一条安全启动链。

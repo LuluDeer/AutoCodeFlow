@@ -338,6 +338,8 @@ export interface ElectronApiBridge {
   // ── 诊断 ──
   exportDiagnosticReport: () => Promise<any>;
   getHealthPanel: () => Promise<any>;
+  /** TR-08：最近一次系统通知不可用的失败（null=无失败）；旧版 preload 可能缺失。 */
+  getNotifierFailure?: () => Promise<{ reason: string; time: number } | null>;
 
   // ── 执行器 / agent ──
   getAgentStatus: () => Promise<any>;
@@ -423,6 +425,8 @@ export interface ElectronApiBridge {
   }) => void) => () => void;
   onUpdateDownloaded: (cb: (payload: { version: string }) => void) => () => void;
   onUpdateError: (cb: (payload: { message: string }) => void) => () => void;
+  /** TR-05：无更新终态（主进程 update-not-available 事件；背景检查同样广播）。 */
+  onUpdateNotAvailable: (cb: (payload: { version: string }) => void) => () => void;
   /** 工作台安全启动入口（独立 partition，不带任何执行器凭据）。 */
   openWorkbench: () => Promise<{ ok: boolean; error?: string }>;
   /** Agent 实时事件订阅（返回取消订阅函数）。 */

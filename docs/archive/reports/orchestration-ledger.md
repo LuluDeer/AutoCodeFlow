@@ -3343,3 +3343,10 @@
 - 交付：TR-01 高（workbench close 缓存 bounds，关闭不再 TypeError/crashGuard 退出）；TR-02 status 通知切状态监控；TR-03 托盘自启读 OS 真值；TR-04 失败 dialog 可见；TR-10 bounds 落 userData；message-kinds/ctx-injected 接入 test:renderer（40 selftest）。
 - 验收：build 4s；托盘独立 34/34；e2e 52/52；make check 4/4、i18n 545、size-caps 全绿。TR-05~09 低项与探针夹具缺陷另记。
 - 下一优先级：TR-05~09、暗色/宽窄抽查、中台回归。
+
+
+### Round 393 — 2026-12-13（托盘 TR-05~09 收口）
+
+- 交付：TR-05 无更新终态（广播/结构化/设置页/托盘 dialog）；TR-08 通知失败状态与设置页降级；TR-09 heartbeat 统一走 executorProcess 广播；TR-06 未配置托盘入口；TR-07 主窗+状态窗 OS 关闭教育（userData+localStorage 镜像）；e2e 白名单/close-tip 适配。
+- 验收：build 4s；探针 14/14 + 13/13；e2e 52/52；独立 48/48；test:main 0；make check 4/4、i18n 549、size-caps 全绿。托盘审计 TR-01~10 全收口。
+- 下一优先级：客户端全站暗色/宽窄最终抽查、中台回归、用户反馈。

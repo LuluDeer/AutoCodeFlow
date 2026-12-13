@@ -66,6 +66,16 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'dialog.importConfig.title': '导入配置',
     'dialog.exportDiagnostics.title': '导出诊断报告（执行器密钥已脱敏）',
     'dialog.exportExecLog.title': '导出执行日志',
+    // TR-05：托盘「检查更新」的原生对话框（四态；不依赖系统通知可用性）
+    'dialog.update.title': '检查更新',
+    'dialog.update.ok': '知道了',
+    'dialog.update.upToDate': '已是最新版本 v{version}',
+    'dialog.update.available': '发现新版本 v{version}，可在状态页下载安装',
+    'dialog.update.checkDone': '检查已完成',
+    'dialog.update.devUnsupported': '开发模式不支持自更新检查',
+    'dialog.update.unsupportedInstall':
+      '当前安装形态不支持应用内自动更新（deb/rpm 安装请用包管理器升级，例如 sudo apt upgrade）。',
+    'dialog.update.failed': '检查更新失败：{error}',
   },
   en: {
     // ── System notifications (notifier.ts) ──
@@ -108,6 +118,16 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'dialog.importConfig.title': 'Import configuration',
     'dialog.exportDiagnostics.title': 'Export diagnostic report (executor secrets redacted)',
     'dialog.exportExecLog.title': 'Export execution log',
+    // TR-05: native dialog for the tray "Check for updates" entry (four states).
+    'dialog.update.title': 'Check for updates',
+    'dialog.update.ok': 'OK',
+    'dialog.update.upToDate': 'You are up to date (v{version})',
+    'dialog.update.available': 'Version v{version} is available — download it from the status page',
+    'dialog.update.checkDone': 'Check completed',
+    'dialog.update.devUnsupported': 'Update checks are not available in development mode',
+    'dialog.update.unsupportedInstall':
+      'This installation does not support in-app updates (deb/rpm installs must be upgraded with the package manager, e.g. sudo apt upgrade).',
+    'dialog.update.failed': 'Update check failed: {error}',
   },
 };
 

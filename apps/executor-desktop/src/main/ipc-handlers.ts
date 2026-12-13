@@ -32,7 +32,7 @@ import {
 // 轮 #7（桌面轴）：uv PATH 探测与「工作目录可写性」判定的真实现抽到
 // diag-probes.ts——零 electron 依赖，selftest 才能直接驱动真行为；本文件只做接线。
 import { createUvPathProbe, probeWorkDirWritable } from './diag-probes';
-import { configStore, executorProcess, getAgentHostStatus, heartbeat, syncAgentHostWithConfig, syncNotifierWithConfig, trayManager, windowManager } from './index';
+import { configStore, executorProcess, getAgentHostStatus, heartbeat, notifier, syncAgentHostWithConfig, syncNotifierWithConfig, trayManager, windowManager } from './index';
 import type { AppConfig } from './config-store';
 import { registerLocalAgentIpcHandlers } from './local-agent/ipc';
 // A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
@@ -808,6 +808,8 @@ export function registerIpcHandlers(): void {
 
   // P7b：Agent 托管状态（设置页 Agent 组的状态行；只读、无敏感字段）
   ipcMain.handle('agent:get-status', () => getAgentHostStatus());
+  // TR-08：系统通知不可用降级提示的只读取数（reason/time，无原始错误串）。
+  ipcMain.handle('notifier:get-last-failure', () => notifier.getLastFailure());
 
   // BUG-12: the save face only accepts plain-object string|number|boolean
   // values. An array (or nested object carrying getters) would otherwise
@@ -1257,8 +1259,9 @@ export function registerIpcHandlers(): void {
     );
     if (!support.ok) return support;
     // NETOPT-C P3: 用户主动检查——错误显性化（后台定时检查保持静默）
-    await checkForUpdatesUserInitiated();
-    return { ok: true };
+    // TR-05：把结构化终态原样回传（无更新/有更新/失败），渲染层不再停在
+    // 「已发起检查」；不支持形态已在上面的统一闸门提前返回。
+    return checkForUpdatesUserInitiated();
   });
 
   // 用户确认升级第一步：下载新版本。autoDownload=false 时 electron-updater

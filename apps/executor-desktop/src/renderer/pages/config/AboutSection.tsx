@@ -10,7 +10,7 @@
  * 首屏可见），其余低频项放第二组；三张右栏卡整体进 <details>，默认收起，
  * 这是页高从 1830/1754 降到 ≤1200 的主要来源（不再常驻健康面板 8 行）。
  */
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Icon from '../../components/Icon';
 import PageHeader from '../../components/PageHeader';
 import SettingRow from '../../components/SettingRow';
@@ -71,6 +71,31 @@ export default function AboutSection({
   // 与 ConfigPage 同一个 locale（来自用户「界面语言」），不能用 navigator 默认。
   const tx = (key: Parameters<typeof ltForLocale>[1]) => ltForLocale(locale, key);
   const instantTag = <span className="cfg-inline-tag">{t('cfg.gen.instantTag')}</span>;
+  // TR-08：系统通知不可用的应用内降级提示。主进程 Notifier 记录最近一次失败
+  // （isSupported=false 或 show() 抛错）；打开设置页即拉取一次，内联展示而非
+  // 弹窗——不重复打扰，也不让用户误以为通知开关生效。
+  const [notifyFailure, setNotifyFailure] = useState<{ reason: string; time: number } | null>(null);
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (typeof api.getNotifierFailure !== 'function') return;
+    let cancelled = false;
+    void api.getNotifierFailure()
+      .then((failure) => { if (!cancelled) setNotifyFailure(failure ?? null); })
+      .catch(() => undefined); // 旧版主进程/通道缺失不影响设置页主链
+    return () => { cancelled = true; };
+  }, []);
+  const notifyFailureText = notifyFailure
+    ? ltForLocale(
+        locale,
+        'cfgx.notifyUnavailable',
+        ltForLocale(
+          locale,
+          notifyFailure.reason === 'not-supported'
+            ? 'cfgx.notifyUnavailableUnsupported'
+            : 'cfgx.notifyUnavailableShowFailed',
+        ),
+      )
+    : null;
 
   return (
     <div className="cfg-section" data-cfgx-ia="cf10">
@@ -123,6 +148,11 @@ export default function AboutSection({
               <AboutToggle id="notifyEnabled" label={t('cfg.gen.notifyTitle')} checked={form.notifyEnabled !== false}
                 onChange={(v) => set('notifyEnabled', v)} />
             </SettingRow>
+            {notifyFailureText && form.notifyEnabled !== false && (
+              <div className="test-result fail" role="alert" data-testid="cfg-notify-unavailable">
+                <Icon name="warning" className="icon-xs" /> {notifyFailureText}
+              </div>
+            )}
 
             <SettingRow
               label={t('cfg.gen.quietHoursTitle')}

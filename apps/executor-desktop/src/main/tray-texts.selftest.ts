@@ -17,6 +17,87 @@ import { TRAY_TEXTS, resolveTrayLocale, traySupportsClick } from './tray-texts';
 import { resolveUiLanguage } from './ui-language';
 import { TrayAutoLaunchState } from './tray-autolaunch';
 import { autoLaunchFailureText, AUTO_LAUNCH_ERROR_DETAIL_MAX } from './autolaunch-texts';
+import {
+  CLOSE_TIP_MARKER_FILE,
+  CLOSE_TIP_STORAGE_KEY,
+  CLOSE_TIP_TEXTS,
+  WORKBENCH_SETUP_TEXTS,
+  parseCloseTipMarker,
+  serializeCloseTipMarker,
+  shouldInterceptClose,
+} from './close-tip-texts';
+
+/**
+ * TR-06/TR-07：托盘入口未配置回落 + 主进程首次关闭教育的纯判定/文案/接线断言。
+ *
+ * 行为面（electron 无法在裸 node 启动）拆成两层：
+ *   · 纯函数真执行：文案键对齐、标记解析、close 拦截真值表；
+ *   · 接线锚点：tray.ts / window-manager.ts / App.tsx 的调用点存在且形态正确。
+ */
+function trayEntryCloseSelftest(): void {
+  for (const [locale, texts] of Object.entries(CLOSE_TIP_TEXTS)) {
+    assert.deepEqual(Object.keys(texts).sort(), ['confirm', 'detail', 'message', 'title'], `${locale} close-tip keys`);
+    for (const [key, value] of Object.entries(texts)) {
+      assert.ok(value.trim().length > 0, `${locale}.${key} 必须非空`);
+    }
+  }
+  assert.ok(CLOSE_TIP_TEXTS.zh.message.includes('系统托盘'), 'zh close-tip 必须说清应用留在系统托盘');
+  assert.ok(CLOSE_TIP_TEXTS.en.message.toLowerCase().includes('system tray'), 'en close-tip 必须说清 system tray');
+  for (const [locale, texts] of Object.entries(WORKBENCH_SETUP_TEXTS)) {
+    assert.deepEqual(Object.keys(texts).sort(), ['cancel', 'configure', 'detail', 'message', 'title'], `${locale} workbench-setup keys`);
+    for (const [key, value] of Object.entries(texts)) {
+      assert.ok(value.trim().length > 0, `${locale}.${key} 必须非空`);
+    }
+  }
+  assert.equal(WORKBENCH_SETUP_TEXTS.zh.message, '请先配置中台地址', 'TR-06 zh 提示文案');
+  assert.ok(WORKBENCH_SETUP_TEXTS.en.message.includes('Admin API URL'), 'TR-06 en 提示文案');
+
+  // 标记文件：损坏/缺失一律视为未提示（宁可多教育一次，也不静默跳过）。
+  assert.equal(parseCloseTipMarker(null), false);
+  assert.equal(parseCloseTipMarker(''), false);
+  assert.equal(parseCloseTipMarker('not-json'), false);
+  assert.equal(parseCloseTipMarker('{}'), false);
+  assert.equal(parseCloseTipMarker('{"shown":false}'), false);
+  assert.equal(parseCloseTipMarker(serializeCloseTipMarker()), true, '序列化→解析必须闭环');
+  assert.ok(CLOSE_TIP_STORAGE_KEY.includes('close-tip'), 'TR-07 必须复用渲染层同一个 localStorage 键');
+  assert.ok(CLOSE_TIP_MARKER_FILE.endsWith('.json'), 'TR-07 主进程标记必须是 userData JSON 文件');
+
+  // close 拦截真值表：退出/已提示放行；在飞吞掉重复；首次才教育。
+  assert.equal(shouldInterceptClose({ isQuitting: false, alreadyShown: false, pending: false }), 'educate');
+  assert.equal(shouldInterceptClose({ isQuitting: false, alreadyShown: true, pending: false }), 'allow');
+  assert.equal(shouldInterceptClose({ isQuitting: true, alreadyShown: false, pending: false }), 'allow');
+  assert.equal(shouldInterceptClose({ isQuitting: true, alreadyShown: false, pending: true }), 'allow');
+  assert.equal(shouldInterceptClose({ isQuitting: false, alreadyShown: false, pending: true }), 'block-pending');
+
+  const readMain = (rel: string): string => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf-8');
+  const traySrc = readMain('tray.ts');
+  const wmSrc = readMain('window-manager.ts');
+  const indexSrc = readMain('index.ts');
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'App.tsx'), 'utf-8');
+
+  // TR-06：托盘点击必须探测真实窗口结果，失败走原生提示 + onOpenConfig 回落。
+  assert.ok(traySrc.includes('getWorkbenchWindow()'), 'TR-06: tray.ts 必须用 getWorkbenchWindow() 探测真实打开结果');
+  assert.ok(traySrc.includes('await dialog.showMessageBox'), 'TR-06: 未配置时必须弹原生提示');
+  assert.ok(traySrc.includes('this.onOpenConfig?.()'), 'TR-06: 提示确认后必须回落到配置入口（setupEntryMode 已在该回调内）');
+  assert.ok(traySrc.includes('void this.openWorkbench()'), 'TR-06: 托盘菜单必须走统一 openWorkbench 入口');
+  assert.ok(indexSrc.includes('trayManager.onOpenWorkbench = () => {'), 'TR-06: 既有 index 注入保持不变（已配置路径行为不变）');
+
+  // TR-07：主进程 close 教育接线（状态页/主窗同一 BrowserWindow）。
+  assert.ok(wmSrc.includes("win.on('close', (event) =>"), 'TR-07: window-manager 必须挂 close 事件');
+  assert.ok(wmSrc.includes('shouldInterceptClose({'), 'TR-07: close 必须走统一拦截决策');
+  assert.ok(wmSrc.includes('event.preventDefault()'), 'TR-07: 首次关闭必须先阻止销毁再教育');
+  assert.ok(wmSrc.includes('this.installCloseEducation(win)'), 'TR-07: 状态页/主窗创建路径必须安装关闭教育');
+  assert.ok(wmSrc.includes("app.on('before-quit'"), 'TR-07: 必须排除退出流程（等价 isQuitting）');
+  assert.ok(wmSrc.includes('CLOSE_TIP_STORAGE_KEY') && wmSrc.includes('executeJavaScript'),
+    'TR-07: 主进程必须读取/镜像渲染层同一 localStorage 标记');
+  assert.ok(wmSrc.includes('dialog.showMessageBox(win'), 'TR-07: 必须展示原生一次性提示');
+
+  // 自定义 X 协调：写标记失败时交给主进程唯一教育，避免气泡+原生框双弹。
+  assert.ok(appSrc.includes('function markCloseTipShown(): boolean'), 'TR-07: App 标记写入必须可报告失败');
+  assert.ok(appSrc.includes('if (!markCloseTipShown())'), 'TR-07: 标记写失败必须回落主进程 close 教育');
+
+  console.log('tray-entry-close selftest: all assertions passed (TR-06 fallback + TR-07 close education)');
+}
 
 /** TR-03/04：纯模块行为面（异步刷新、并发合并、失败回退、双语文案）。 */
 async function trayAutoLaunchSelftest(): Promise<void> {
@@ -238,6 +319,7 @@ async function main(): Promise<void> {
       'R22: sendTabWhenReady 必须走 switch-tab 通道');
   }
 
+  trayEntryCloseSelftest();
   await trayAutoLaunchSelftest();
 
   console.log('tray-texts selftest: all assertions passed (bilingual table + locale/click rules + TR-02/03/04 tray autolaunch)');

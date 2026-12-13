@@ -38,6 +38,21 @@
 
 ---
 
+## 本次交接（2026-12-13 第 393 轮 · 托盘剩余 TR-05~09 全量收口）
+
+- **范围**。桌面客户端 2 个实现切片（TR-05/08/09、TR-06/07），完成 R392 托盘审计全部 10 条（TR-01~10）收口。最高达到**真机级**。
+- **TR-05 无更新终态**：`updater:not-available` 广播带 version；`updater:check` 返回 `{ok,upToDate,version}`；设置页显示「已是最新版本 vX」；托盘检查更新原生 dialog 四态（dev/无更新/有更新/失败）。
+- **TR-08 通知降级**：Notifier 记录 `{reason:not-supported|show-failed,time}`，`getLastFailure()`；设置页「系统通知」下显示「系统通知不可用：<原因>」，成功发送清除；不崩不重复。
+- **TR-09 心跳同源**：heartbeat 回调统一走 `executorProcess.applyHeartbeatStatus()` → `notifyStatus` 一次收敛 `getStatus()`/`executor:status-change`/托盘/通知；8s 轮询兜底保留；offline/online 三面一致。
+- **TR-06 未配置入口**：托盘打开工作台无窗口时原生双语提示「请先配置中台地址」，确认进配置/向导（openWizard 自身去重）；配置后正常打开。
+- **TR-07 OS 关闭教育**：`app.on('browser-window-created')` 给主窗+状态窗挂 `close` 一次性教育（userData 标记 + localStorage 镜像，自定义 X 不重复；wizard 跳过）；原生 Alt+F4/Cmd+W 首次弹一次、确认后关窗/托盘存活、二次不弹。`windowManager.getUiLanguage` 已接入设置页语言。
+- **e2e 适配**：whitelist 补 `getNotifierFailure/onUpdateNotAvailable`；round22×2/round23 预置 `close-tip-shown.json` 避免 TR-07 原生框阻塞；全量 52/52。
+- **验收**。全量 build 4s exit 0（11:16 产物，语言接线后重建）；TR-06/07 探针 14/14、TR-05/08/09 13/13（原探针 2 处 infra 已记录）；全量 e2e **52/52**；独立复核 **48/48**（TR05 8、TR08 7、TR09 4、TR06 5、TR07 12、回归 12）；`test:main` exit 0、`make check` 4/4、i18n **549 键**、size-caps 全绿（99 基线未动）。
+- **托盘审计 10/10 完成**：TR-01 高（关闭工作台退出）→ TR-10 全部修复。剩余未验证项仅为真实 OS 托盘鼠标/通知中心/真实安装包/Windows-Linux，非代码缺口。
+- **下一优先级**：客户端全站暗色/宽窄最终抽查（1440/1024/760/375 × 7 Tab）；中台持续回归；真实用户反馈优先。
+
+---
+
 ## 本次交接（2026-12-13 第 392 轮 · 托盘/关闭驻留修复 + TS spec 接线）
 
 - **范围**。桌面客户端 2 个实现切片（托盘 TR-01~04 + 测试门禁 spec wiring）+ 1 份托盘/通知系统审计（TR-01~10）。最高达到**真机级**。

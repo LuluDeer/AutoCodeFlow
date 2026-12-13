@@ -19,6 +19,7 @@
     "src/main/token-crypto.ts",
     "src/main/token-crypto.selftest.ts",
     "src/main/updater.selftest.ts",
+    "src/main/tr-05-09.selftest.ts",
     "src/main/updater-runcheck.ts",
     "src/main/updater-runcheck.selftest.ts",
     "src/main/update-marker.ts",

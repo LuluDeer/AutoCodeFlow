@@ -957,6 +957,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // runtime / health / workDir 三段（不带 config 与 recentLogs）；渲染层
   // 因此不必自己探 /health 或 statfs（那会形成第二套真值源）。
   getHealthPanel: () => ipcRenderer.invoke('diagnostics:health-panel'),
+  // TR-08：最近一次系统通知不可用的原因（isSupported=false / show() 抛错）。
+  // 只读布尔级状态；设置页据此在「系统通知」下方显示应用内降级提示。
+  getNotifierFailure: () => ipcRenderer.invoke('notifier:get-last-failure'),
 
   // Agent 托管状态（P7b，只读）——设置页 Agent 组的状态行；旧版 preload
   // 未暴露时渲染层容错降级为不显示（同 getAutoLaunch 先例）。
@@ -1143,6 +1146,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = (_: Electron.IpcRendererEvent, payload: { message: string }) => cb(payload);
     ipcRenderer.on('updater:error', handler);
     return () => ipcRenderer.removeListener('updater:error', handler);
+  },
+  // TR-05：无更新终态（背景检查也会发；渲染层可按需订阅，不默认弹界面）。
+  onUpdateNotAvailable: (cb: (payload: { version: string }) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, payload: { version?: unknown }) =>
+      cb({ version: typeof payload?.version === 'string' ? payload.version : '' });
+    ipcRenderer.on('updater:not-available', handler);
+    return () => ipcRenderer.removeListener('updater:not-available', handler);
   },
 
   // ── 本地 Agent 工作台 ──────────────────────────────────
