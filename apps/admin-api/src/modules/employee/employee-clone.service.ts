@@ -263,7 +263,11 @@ export class EmployeeCloneService {
       version: 1,
       rules: normalized,
     };
-    await this.cloneRepo.update({ id: clone.id }, { autonomyPolicy });
+    const result = await this.cloneRepo.update(
+      { id: clone.id, status: clone.status },
+      { autonomyPolicy },
+    );
+    if (result.affected !== 1) throw cloneInactive(clone.status);
     const updated = { ...clone, autonomyPolicy };
     const owners = await this.loadOwnerIdentities([clone.ownerUserId]);
     return toEmployeeCloneDto(updated, owners.get(clone.ownerUserId) ?? null);
@@ -361,7 +365,10 @@ export class EmployeeCloneService {
     }
     if (clone.status === "active") {
       const now = new Date();
-      await this.cloneRepo.update({ id: clone.id }, { lastActiveAt: now });
+      await this.cloneRepo.update(
+        { id: clone.id, status: "active" },
+        { lastActiveAt: now },
+      );
       clone.lastActiveAt = now;
     }
     return clone;

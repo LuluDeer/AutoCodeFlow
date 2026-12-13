@@ -346,6 +346,16 @@
       "file": "apps/admin-api/test/memory-promotion-notification-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R360 记忆升格结果通知真 PG 夹具：test/ 下独立连接（TypeOrmModule.forRoot）只造/清自己的行，断言不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/__tests__/employee-clone-isolation.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 分身隔离 e2e：每个用例自建独立 schema + 独立 DataSource，只造/清自己的行，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/decision/__tests__/employee-decision.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "真 PG 裁决 e2e：独立 schema 与独立 DataSource，断言的约束/状态都限定在临时 schema"
     }
   ]
 }
