@@ -1,7 +1,8 @@
 /**
  * P1 S3：聊天三类消息派生单测。
  *
- * 纯函数层测试，不依赖 React/Electron；用 esbuild 打成 CJS 后直接 node 执行：
+ * 纯函数层测试，不依赖 React/Electron；由同级 spec-tests.selftest.mjs
+ * 用 esbuild 打成 CJS 后直接 node 执行（也可手工按下面命令复跑）：
  *   node_modules/.bin/esbuild src/renderer/local-agent/__tests__/message-kinds.spec.ts \
  *     --bundle --platform=node --format=cjs --outfile=/tmp/message-kinds.spec.cjs \
  *     && node /tmp/message-kinds.spec.cjs

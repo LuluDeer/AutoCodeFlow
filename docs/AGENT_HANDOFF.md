@@ -38,6 +38,18 @@
 
 ---
 
+## 本次交接（2026-12-13 第 392 轮 · 托盘/关闭驻留修复 + TS spec 接线）
+
+- **范围**。桌面客户端 2 个实现切片（托盘 TR-01~04 + 测试门禁 spec wiring）+ 1 份托盘/通知系统审计（TR-01~10）。最高达到**真机级**。
+- **TR-01（高）托盘打开工作台后关闭导致应用退出**：`workbench-window.ts` 新增 `createWorkbenchBoundsPersistence`：`close` 事件销毁前缓存 bounds，`closed` 只 flush 缓存，绝不对已销毁窗口调用 `getBounds()`。真机 3 轮开/关：app/tray/主窗存活、executor 状态不变、无 `Object has been destroyed`/crashGuard、bounds 保存与重开恢复一致。
+- **TR-02**：更新/离线等 status 通知点击改走 `openStatusTab()`（工作台→状态监控），待审批仍回工作台。**TR-03**：托盘开机自启勾选只读 OS 真值（与设置页 `autolaunch:get` 同源），config 仅作期望值；双向冲突实测一致。**TR-04**：enable/disable 失败 `dialog.showErrorBox` 双语错误 + 回滚，不静默；dev 拒绝不弹生产框。**TR-10**：工作台 bounds 默认落 `app.getPath('userData')`。
+- **spec 接线**：`message-kinds.spec.ts` / `ctx-injected.test.ts` 通过 `spec-tests.selftest.mjs`（esbuild bundle→node）接入 `test:renderer`，日志含 `message-kinds.spec OK`/`ctx-injected OK`；renderer selftest **39→40** 全接线，renderer.selftest 非注释保持 1960。
+- **托盘审计（TR-01~10）**：19 项托盘菜单/启停/首次关闭气泡/second-instance/Quit/通知去重/静默/更新横幅四态实测通过；候选 1 高 3 中 6 低，本轮修 4 条 + TR-10。剩余低项：TR-05 无更新终态、TR-06 未配置中台托盘打开静默、TR-07 OS 原生关闭绕过首次教育、TR-08 系统通知不可用无降级提示、TR-09 心跳 offline 托盘/状态页短窗口。
+- **验收**。全量 build 4s exit 0（10:49 产物）；tray-fixes 探针 12/14（2 条为 checkbox 预置口径）+ 独立复核 **34/34**（TR-01 3 轮、bounds、TR-02/03/04、spec wiring、回归全过）；全量 e2e **52/52**；`make check` 4/4、i18n **545 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：TR-05~09 低项（更新终态/未配置入口/关闭教育/通知降级/心跳一致）；客户端全量暗色/宽窄抽查；中台持续回归。
+
+---
+
 ## 本次交接（2026-12-13 第 391 轮 · 工作台待审批会话入口）
 
 - **范围**。桌面客户端 1 个实现切片：WorkbenchHeader 新增真实「待审批会话」入口。最高达到**真机级**。

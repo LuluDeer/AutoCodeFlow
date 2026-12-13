@@ -15,7 +15,7 @@ import { TrayManager } from './tray';
 import { WindowManager } from './window-manager';
 import { registerIpcHandlers, startHeartbeat, sweepReleasesWithCurrentConfig, openTaskLogFolder } from './ipc-handlers';
 import { setLocalSessionAttentionHandler } from './local-agent/ipc';
-import { setAutoLaunchEnabled } from './autolaunch';
+import { getAutoLaunchEnabled, setAutoLaunchEnabled } from './autolaunch';
 import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesUserInitiated } from './updater';
 import { Notifier } from './notifier';
 import { HistoryWatcher, metaDirFor } from './history-watcher';
@@ -281,6 +281,10 @@ app.whenReady().then(async () => {
   // 移除默认菜单栏（File/Edit/View 等），Linux/Windows 上会显示原生菜单
   Menu.setApplicationMenu(null);
   log.info(`App ready. userData: ${app.getPath('userData')}`);
+  // TR-10（顺带）：工作台 bounds 默认落 userData。旧默认 process.cwd() 在 Finder /
+  // 开机自启启动时可能是只读目录或不一致的 cwd，导致位置不记忆、甚至污染仓库根。
+  // 显式设置的环境变量（e2e 隔离）优先，不覆盖。
+  process.env.ACF_WORKBENCH_BOUNDS_DIR ??= app.getPath('userData');
 
   // 初始化日志清理（自动删除旧日志）
   initLogCleanup();
@@ -363,9 +367,16 @@ app.whenReady().then(async () => {
     // 会误显示「已开启」而系统层其实没有自启项（且历史残留已被清理）。
     const applied = await setAutoLaunchEnabled(enable);
     if (applied) configStore.save({ autoStart: enable });
+    // TR-03：无论成败都回读 OS 真值重建菜单——勾选态必须与系统登录项一致，
+    // 不能拿 config.autoStart（期望值）冒充。
+    await trayManager.refreshAutoLaunch();
+    // 菜单项在点击时已被 Electron 就地翻转（失败时缓存值未变不会触发上面的
+    // onChange 重建），这里无条件重建一次，用 OS 真值覆盖视觉勾选。
     trayManager.rebuildMenu();
   };
-  trayManager.getAutoLaunch = () => configStore.get('autoStart');
+  // TR-03：托盘勾选读 OS 真值，与设置页 `autolaunch:get` 同源；
+  // config.autoStart 只作为期望值（写入成功后落盘），不参与渲染。
+  trayManager.queryAutoLaunch = () => getAutoLaunchEnabled();
   // i18n-DESK-01：托盘语言跟随设置页的 uiLanguage 设置（每次重建菜单实时读，
   // 保存后 ipc-handlers 的 finalizeConfigSave 会 rebuildMenu → 当场切换）。
   // `?? UI_LANGUAGE_DEFAULT` 兜的是"键缺失/被清空"——默认中文（产品要求）。
@@ -402,9 +413,11 @@ app.whenReady().then(async () => {
   trayManager.init();
 
   // DSK-04：系统通知初始化——开关读配置；点击通知按类型路由（C-03：任务
-  // 终态通知开历史窗、离线等状态通知聚焦状态窗）；轮询 workDir/meta 捕获
+  // 终态通知开历史窗、离线等状态类通知切状态页）；轮询 workDir/meta 捕获
   // 任务终态（executor-node writeExecMeta 落盘）。
-  notifier.onOpenStatusCallback = () => windowManager.focusOrOpenStatus();
+  // TR-02：status 类通知（更新可用 / 执行器离线）点击必须切到状态监控 Tab，
+  // 不能只 focus——用户停在工作台/历史页时看不到更新横幅与状态卡。
+  notifier.onOpenStatusCallback = () => windowManager.openStatusTab();
   notifier.onOpenHistoryCallback = (payload) => windowManager.openHistory(payload);
   // R5：本地会话待审批 → 系统通知；点击回到主窗工作台 Tab（不是只聚焦窗口）。
   notifier.onOpenWorkbenchCallback = () => windowManager.openWorkbenchTab();

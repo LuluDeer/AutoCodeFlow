@@ -1,6 +1,6 @@
 /**
  * 文件正文注入单测（内存替身）：断言注入消息真的含正文、单文件截断标记、总量上限。
- * 运行：见报告中的 esbuild + node 命令，不跑全量 typecheck:all / e2e。
+ * 运行：由同级 spec-tests.selftest.mjs 用 esbuild + node 自动执行；不跑全量 typecheck:all / e2e。
  */
 import assert from 'node:assert/strict';
 import {
@@ -63,4 +63,4 @@ function caseMissingBody(): void {
 caseBodyAndTruncation();
 caseTotalBudget();
 caseMissingBody();
-console.log('ctx-injected.test OK');
+console.log('ctx-injected OK');

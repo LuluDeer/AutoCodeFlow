@@ -3335,3 +3335,11 @@
 - 交付：WorkbenchHeader 真实待审批入口（count/99+/aria/title 前3），点击选中首个等待审批会话并聚焦审批区；审批/删除/恢复实时同步。产品决策：WB-18 不引入 OS 附件；PERF-05 窗口维持 300。
 - 验收：build 5s；pending-approvals 79/79；e2e 52/52；独立 89/89；make check 3/3、i18n 545、size-caps 全绿。最高级别：真机级。
 - 下一优先级：持续回归与真实用户反馈。
+
+
+### Round 392 — 2026-12-13（托盘/关闭驻留修复与 spec 门禁）
+
+- 输入：R392 托盘/关闭/通知系统审计（TR-01~10）。
+- 交付：TR-01 高（workbench close 缓存 bounds，关闭不再 TypeError/crashGuard 退出）；TR-02 status 通知切状态监控；TR-03 托盘自启读 OS 真值；TR-04 失败 dialog 可见；TR-10 bounds 落 userData；message-kinds/ctx-injected 接入 test:renderer（40 selftest）。
+- 验收：build 4s；托盘独立 34/34；e2e 52/52；make check 4/4、i18n 545、size-caps 全绿。TR-05~09 低项与探针夹具缺陷另记。
+- 下一优先级：TR-05~09、暗色/宽窄抽查、中台回归。

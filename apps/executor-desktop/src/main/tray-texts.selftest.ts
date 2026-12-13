@@ -15,8 +15,95 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { TRAY_TEXTS, resolveTrayLocale, traySupportsClick } from './tray-texts';
 import { resolveUiLanguage } from './ui-language';
+import { TrayAutoLaunchState } from './tray-autolaunch';
+import { autoLaunchFailureText, AUTO_LAUNCH_ERROR_DETAIL_MAX } from './autolaunch-texts';
 
-function main(): void {
+/** TR-03/04：纯模块行为面（异步刷新、并发合并、失败回退、双语文案）。 */
+async function trayAutoLaunchSelftest(): Promise<void> {
+  // TR-03：勾选态只跟 query() 返回的 OS 真值走。
+  let changes = 0;
+  const state = new TrayAutoLaunchState(async () => true, () => { changes += 1; });
+  assert.equal(state.checked, false, '初始未查询前不冒充已开启');
+  assert.equal(await state.refresh(), true);
+  assert.equal(state.checked, true, 'OS 真值 true → 勾选 true');
+  assert.equal(changes, 1, '真值变化触发一次菜单重建');
+  await state.refresh();
+  assert.equal(changes, 1, '真值不变不得反复重建');
+
+  // 并发 refresh 合并为一次 OS 查询（托盘连续 rebuild 不打满 isEnabled）。
+  let queries = 0;
+  let release!: (value: boolean) => void;
+  const gated = new TrayAutoLaunchState(() => {
+    queries += 1;
+    return new Promise<boolean>((resolve) => { release = resolve; });
+  });
+  const first = gated.refresh();
+  const second = gated.refresh();
+  assert.equal(queries, 1, '并发 refresh 必须合并为单次查询');
+  release(false);
+  assert.deepEqual(await Promise.all([first, second]), [false, false]);
+  assert.equal(gated.checked, false);
+
+  // 查询失败：保留上一次真值（不把未知冒充关闭）并落日志。
+  const warnings: string[] = [];
+  const failing = new TrayAutoLaunchState(
+    async () => { throw new Error('os query boom'); },
+    () => undefined,
+    { warn: (message) => warnings.push(message) },
+  );
+  failing.set(true);
+  assert.equal(await failing.refresh(), true);
+  assert.equal(failing.checked, true, '查询失败必须保留上次真值');
+  assert.strictEqual(warnings.length, 1);
+  assert.ok(warnings[0].includes('os query boom'));
+
+  // 接线面：tray.ts 只消费 OS 真值缓存；index.ts 注入 getAutoLaunchEnabled。
+  const readMain = (rel: string): string => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf-8');
+  const traySrc = readMain('tray.ts');
+  const indexSrc = readMain('index.ts');
+  assert.ok(traySrc.includes('private autoLaunchState: TrayAutoLaunchState | null'), 'TrayManager 必须持有 OS 真值缓存');
+  assert.ok(traySrc.includes('this.autoLaunchState?.checked ?? false'), '勾选态必须读 OS 真值缓存');
+  assert.ok(!traySrc.includes('this.getAutoLaunch?.()'), '托盘不得再读 config.autoStart 的旧回调');
+  assert.ok(
+    indexSrc.includes('trayManager.queryAutoLaunch = () => getAutoLaunchEnabled()'),
+    'index.ts 必须注入 getAutoLaunchEnabled（与设置页 autolaunch:get 同源）',
+  );
+  assert.ok(
+    !indexSrc.includes("trayManager.getAutoLaunch = () => configStore.get('autoStart')"),
+    '托盘勾选不得再读 config.autoStart',
+  );
+  const toggleStart = indexSrc.indexOf('trayManager.onToggleAutoLaunch');
+  const toggleBlock = indexSrc.slice(toggleStart, indexSrc.indexOf('trayManager.queryAutoLaunch', toggleStart));
+  assert.ok(
+    toggleBlock.includes('trayManager.rebuildMenu();'),
+    'TR-03: 托盘切换后必须无条件重建菜单（点击已就地翻转 checked，失败时用 OS 真值覆盖）',
+  );
+
+  // TR-02：status 类通知点击必须切状态 Tab（而非只聚焦）。
+  assert.ok(
+    indexSrc.includes('notifier.onOpenStatusCallback = () => windowManager.openStatusTab()'),
+    'TR-02: 通知点击必须调用 openStatusTab()',
+  );
+  assert.ok(
+    !indexSrc.includes('notifier.onOpenStatusCallback = () => windowManager.focusOrOpenStatus()'),
+    'TR-02: 不得退回只聚焦的 focusOrOpenStatus()',
+  );
+
+  // TR-04：autolaunch 失败必须弹用户可见错误（dialog.showErrorBox），并记录最近失败。
+  const autoSrc = readMain('autolaunch.ts');
+  assert.ok(autoSrc.includes('dialog.showErrorBox('), 'TR-04: 失败必须调用 dialog.showErrorBox');
+  assert.ok(autoSrc.includes('getLastAutoLaunchFailure'), 'TR-04: 必须暴露最近失败（供设置页行内错误条后续接入）');
+  assert.ok(autoSrc.includes('reportAutoLaunchFailure('), 'TR-04: enable/disable catch 必须走统一失败上报');
+
+  const zh = autoLaunchFailureText('zh-CN', 'enable', 'EACCES: permission denied');
+  assert.ok(zh.title.includes('开机自启') && zh.body.includes('无法开启') && zh.body.includes('EACCES'), 'TR-04 zh 文案');
+  const en = autoLaunchFailureText('en-US', 'disable');
+  assert.ok(/Launch at login/i.test(en.title) && /Failed to disable/.test(en.body), 'TR-04 en 文案');
+  const long = autoLaunchFailureText('zh-CN', 'enable', 'x'.repeat(500));
+  assert.ok(!long.body.includes('x'.repeat(AUTO_LAUNCH_ERROR_DETAIL_MAX + 1)), '失败详情必须截断');
+}
+
+async function main(): Promise<void> {
   // ── locale 判定 ──────────────────────────────────────────────
   assert.equal(resolveTrayLocale(() => 'en-US'), 'en', 'en-US → en');
   assert.equal(resolveTrayLocale(() => 'en'), 'en', 'en → en');
@@ -151,7 +238,12 @@ function main(): void {
       'R22: sendTabWhenReady 必须走 switch-tab 通道');
   }
 
-  console.log('tray-texts selftest: all assertions passed (bilingual table + locale/click rules)');
+  await trayAutoLaunchSelftest();
+
+  console.log('tray-texts selftest: all assertions passed (bilingual table + locale/click rules + TR-02/03/04 tray autolaunch)');
 }
 
-main();
+void main().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

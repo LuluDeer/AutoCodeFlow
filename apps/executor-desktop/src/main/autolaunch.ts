@@ -1,6 +1,8 @@
 import AutoLaunch from 'auto-launch';
-import { app } from 'electron';
+import { app, dialog } from 'electron';
 import log from './logger';
+import { autoLaunchFailureText, type AutoLaunchAction } from './autolaunch-texts';
+import { resolveTrayLocale } from './tray-texts';
 
 /**
  * DSK-02 (Linux): auto-launch 5.0.6 按平台分发实现（已核对 node_modules 源码
@@ -20,7 +22,8 @@ import log from './logger';
  *    管理器实现了 XDG autostart。
  *
  * Windows/macOS 行为（既有，勿动）：win→注册表 Run 键（winreg）、mac→
- * AppleScript 登录项。enable/disable 失败已统一静默降级为 log.warn。
+ * AppleScript 登录项。TR-04：enable/disable 失败不再静默——统一 log + 原生
+ * 错误对话框（设置页 / 托盘两条入口都可见），并记录 getLastAutoLaunchFailure。
  *
  * DEV-AUTOLAUNCH (2026-09-20, Windows 开机自启弹 Electron 帮助页故障)：
  * 开发模式（npm run dev / electron .）下 `app.getPath('exe')` 解析为
@@ -40,6 +43,43 @@ const autoLauncher = new AutoLaunch({
   name: 'AutoCodeFlow Executor',
   path: app.getPath('exe'),
 });
+
+/** TR-04：最近一次 enable/disable 失败（设置页 / 托盘 / 向导共用同一次记录）。 */
+export interface AutoLaunchFailure {
+  action: AutoLaunchAction;
+  message: string;
+  at: number;
+}
+
+let lastFailure: AutoLaunchFailure | null = null;
+
+export function getLastAutoLaunchFailure(): AutoLaunchFailure | null {
+  return lastFailure;
+}
+
+/**
+ * TR-04：失败不再静默回滚。
+ *
+ * 设置页与托盘点击都最终落到本函数：前者只拿到 `{ok:false}` 并回滚开关，
+ * 后者只重建设置项——两边都没有承载错误的面。统一在这里弹原生错误框
+ * （托盘无行内 UI；设置页复用同一原生反馈，跨平台都可见），并保留
+ * `getLastAutoLaunchFailure()` 供后续 UI 做行内错误条。
+ */
+function reportAutoLaunchFailure(action: AutoLaunchAction, err: unknown): false {
+  const message = err instanceof Error ? err.message : String(err);
+  lastFailure = { action, message, at: Date.now() };
+  log.warn(`autolaunch.set(${action === 'enable'}) failed: ${message}`);
+  try {
+    // 与托盘菜单同一语言判定（未支持语言回落到默认英文，不硬判非 en 即中文）。
+    const locale = resolveTrayLocale(() => app.getLocale());
+    const text = autoLaunchFailureText(locale, action, message);
+    dialog.showErrorBox(text.title, text.body);
+  } catch (dialogErr: unknown) {
+    // 对话框本身不可用时也不能把异常漏给全局兜底（同 B-1 纪律）。
+    log.warn(`autolaunch error dialog failed: ${dialogErr instanceof Error ? dialogErr.message : String(dialogErr)}`);
+  }
+  return false;
+}
 
 export async function getAutoLaunchEnabled(): Promise<boolean> {
   // DEV-AUTOLAUNCH：开发模式的系统自启状态无意义（后台本就不能这样自启），
@@ -66,6 +106,7 @@ export async function setAutoLaunchEnabled(enable: boolean): Promise<boolean> {
     }
     if (enable) {
       log.warn('Auto-launch refused in dev mode: bare electron.exe cannot self-start an app');
+      lastFailure = { action: 'enable', message: 'dev-mode-refused', at: Date.now() };
     }
     return false;
   }
@@ -77,9 +118,9 @@ export async function setAutoLaunchEnabled(enable: boolean): Promise<boolean> {
       await autoLauncher.disable();
       log.info('Auto-launch disabled');
     }
+    lastFailure = null;
     return true;
   } catch (err: unknown) {
-    log.warn(`autolaunch.set(${enable}) failed: ${err instanceof Error ? err.message : String(err)}`);
-    return false;
+    return reportAutoLaunchFailure(enable ? 'enable' : 'disable', err);
   }
 }

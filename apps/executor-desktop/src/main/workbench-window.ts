@@ -180,6 +180,47 @@ export function getWorkbenchWindow(): import('electron').BrowserWindow | null {
   return workbenchWindow;
 }
 
+/**
+ * TR-01：工作台窗口 bounds 的销毁前缓存。
+ *
+ * Electron 的 `closed` 事件触发时 BrowserWindow 已销毁，此时再调
+ * `win.getBounds()` 会抛 `TypeError: Object has been destroyed`，而该回调不在
+ * 任何业务 try/catch 内——异常进全局 crashGuard 后会 `app.quit()`，一次关闭
+ * 工作台窗口就把托盘 / 主窗 / 执行器一起带走（R392 真机实测）。
+ *
+ * 约定：`close`（销毁前）与 resize/move 防抖回调只调用 `remember()` 缓存；
+ * `closed` 只调用 `flush()` 写缓存，**永远不触碰窗口对象**。本函数不依赖
+ * electron，selftest 可直接驱动销毁后的行为。
+ */
+export interface WorkbenchBoundsPersistence {
+  /** 读取并缓存当前 bounds；窗口已销毁/读取失败时保持上一份缓存（安全 no-op）。 */
+  remember(): void;
+  /** 把最近缓存的 bounds 落盘（闭包外负责实际写入）。 */
+  flush(): void;
+}
+
+export function createWorkbenchBoundsPersistence(input: {
+  getBounds: () => Rect | null;
+  write: (bounds: Rect) => void;
+  log?: WorkbenchLog;
+}): WorkbenchBoundsPersistence {
+  const logger = input.log ?? NO_LOG;
+  let cached: Rect | null = null;
+  return {
+    remember(): void {
+      try {
+        const bounds = input.getBounds();
+        if (bounds !== null) cached = bounds;
+      } catch (err: unknown) {
+        logger.warn(`[workbench] bounds capture failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    flush(): void {
+      if (cached !== null) input.write(cached);
+    },
+  };
+}
+
 export function setWorkbenchResolvedTheme(theme: ResolvedTheme): void {
   const win = workbenchWindow;
   if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground(theme));
@@ -321,22 +362,32 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
   win.once('ready-to-show', doShow);
   const showTimer = setTimeout(doShow, 3000);
   showTimer.unref?.();
+  const boundsPersistence = createWorkbenchBoundsPersistence({
+    // 独立函数：窗口销毁后返回 null，绝不把 getBounds 的 TypeError 漏给全局兜底。
+    getBounds: () => (win.isDestroyed() ? null : win.getBounds()),
+    write: (bounds) => writeWorkbenchBounds(bounds, logger),
+    log: logger,
+  });
   let boundsTimer: NodeJS.Timeout | null = null;
   const onBoundsChange = () => {
     if (boundsTimer !== null) clearTimeout(boundsTimer);
     boundsTimer = setTimeout(() => {
       boundsTimer = null;
-      if (!win.isDestroyed()) writeWorkbenchBounds(win.getBounds(), logger);
+      boundsPersistence.remember();
+      boundsPersistence.flush();
     }, 400);
     boundsTimer.unref?.();
   };
   win.on('resize', onBoundsChange);
   win.on('move', onBoundsChange);
+  // TR-01：close 在窗口销毁前触发——这是唯一可靠的最终 bounds 捕获点。
+  win.on('close', () => boundsPersistence.remember());
   win.once('closed', () => {
     clearTimeout(showTimer);
     if (boundsTimer !== null) clearTimeout(boundsTimer);
     if (workbenchWindow === win) workbenchWindow = null;
-    writeWorkbenchBounds(win.getBounds(), logger);
+    // 只写 close 前缓存；此处再读 win.getBounds() = Object has been destroyed。
+    boundsPersistence.flush();
   });
 
   // UIAUD-B1-P0-1：fallback 页内嵌「重试」动作——重试=重新导航到**真实工作台

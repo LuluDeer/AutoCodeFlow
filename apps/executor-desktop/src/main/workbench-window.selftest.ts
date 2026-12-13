@@ -21,12 +21,14 @@ import {
   WORKBENCH_SENDER_FLAG,
   WORKBENCH_SESSION_PARTITION,
   buildWorkbenchWebPreferences,
+  createWorkbenchBoundsPersistence,
   isAllowedWorkbenchExternalUrl,
   isAllowedWorkbenchUrl,
   isWorkbenchSender,
   normalizePartition,
   resolveWorkbenchUrl,
 } from './workbench-window';
+import type { Rect } from './window-bounds';
 import {
   createGuardedIpcMain,
   isTrustedSenderUrl,
@@ -342,6 +344,55 @@ function check(label: string, fn: () => void): void {
     assert.strictEqual(isWorkbenchSender({ id: 1, session: { partition: WORKBENCH_SESSION_PARTITION } }), false);
     assert.strictEqual(isWorkbenchSender({ id: 1, session: { partition: 'acf-workbench' } }), false);
     assert.strictEqual(isWorkbenchSender({ id: 1, [WORKBENCH_SENDER_FLAG]: WORKBENCH_SESSION_PARTITION }), false);
+  });
+}
+
+// ── 5. TR-01：关闭工作台窗口不得因 closed 回调触碰已销毁窗口而崩溃 ──────
+{
+  check('TR-01 close 缓存 bounds，closed 只写缓存；窗口销毁后不再 getBounds（重复 3 次稳定）', () => {
+    let alive = true;
+    const writes: Rect[] = [];
+    const persistence = createWorkbenchBoundsPersistence({
+      getBounds: () => {
+        if (!alive) throw new TypeError('Object has been destroyed');
+        return { x: 11, y: 22, width: 1111, height: 777 };
+      },
+      write: (bounds) => writes.push(bounds),
+    });
+    // 第一次：close 前缓存，销毁后 flush 只写缓存。
+    persistence.remember();
+    alive = false;
+    assert.doesNotThrow(() => persistence.flush(), 'closed 阶段不得调用 getBounds（旧缺陷：Object has been destroyed）');
+    assert.deepStrictEqual(writes, [{ x: 11, y: 22, width: 1111, height: 777 }]);
+    // 重复 3 次「关闭 → 重开」生命周期：每次都必须无异常且有新写入。
+    for (let i = 0; i < 3; i++) {
+      alive = true;
+      persistence.remember();
+      alive = false;
+      assert.doesNotThrow(() => persistence.flush(), `第 ${i + 2} 次关闭不得崩溃`);
+    }
+    assert.strictEqual(writes.length, 4, '每次关闭都要落一次 bounds');
+    // 窗口在销毁后才第一次 remember：安全 no-op，不写入半截值。
+    alive = false;
+    const empty = createWorkbenchBoundsPersistence({
+      getBounds: () => { throw new TypeError('Object has been destroyed'); },
+      write: (bounds) => writes.push(bounds),
+    });
+    assert.doesNotThrow(() => empty.remember());
+    assert.doesNotThrow(() => empty.flush());
+    assert.strictEqual(writes.length, 4, '没有成功缓存时不得写盘');
+  });
+
+  check('TR-01 源码接线：win.on(close) 捕获 + closed 不再直接 win.getBounds()', () => {
+    const source = fs.readFileSync(WINDOW_SRC, 'utf8');
+    // 去注释后再断言：解释缺陷的注释里会引用 win.getBounds()，不能自我触发。
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    const closedStart = code.indexOf("win.once('closed'");
+    assert.ok(closedStart >= 0, 'closed 回调必须存在');
+    const closedBlock = code.slice(closedStart, code.indexOf('});', closedStart));
+    assert.ok(!closedBlock.includes('win.getBounds('), 'closed 回调不得直接调用已销毁窗口的 getBounds');
+    assert.ok(code.includes("win.on('close'"), '必须在 close（销毁前）缓存 bounds');
+    assert.ok(closedBlock.includes('boundsPersistence.flush()'), 'closed 只写 close 前缓存');
   });
 }
 
