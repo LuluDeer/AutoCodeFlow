@@ -924,6 +924,12 @@ test('21. settings AI — admin 读取 AiProvidersSettings 并渲染可编辑表
   await page.waitForLoadState('networkidle');
   await expect(page.getByRole('tab', { name: '执行器 Token', exact: true })).toBeVisible();
 
+  // R12/IA-SETTINGS：9 个平铺 Tab 收为 3 组二级导航，AI Tab 属「平台配置」组，
+  // 默认落点是「集成与计费」组 ⇒ 必须先切一级分组，二级 Tab 才会渲染。
+  // antd Segmented 的 <input type=radio> 视觉隐藏（opacity:0），Playwright 不能直接点；
+  // 点可见的分段标签文本，事件会冒泡到 label 触发 onChange。
+  await page.getByText('平台配置', { exact: true }).click();
+
   // 当前 AI Tab 的主面是 AiProvidersSettings（旧 /ai/config 表单折叠在 details 内），
   // 故以 GET /api/ai/providers 200 为权威证据；waitForResponse 必须在点击前注册。
   const respPromise = page.waitForResponse(
@@ -1208,6 +1214,9 @@ test('26. pinned 全链 — 详情页绑定可见、UI 触发、执行记录 exe
   console.log(`  ✓ API 造 pinned 任务 ${seeded.id} → ${executor.appName}@${executor.address}`);
 
   await login(page);
+  // 1280 默认视口会触发列表紧凑列（<1440 收起 executor/duration 等列），
+  // 本用例断言执行历史行的执行器可读名，需放宽到完整列宽。
+  await page.setViewportSize({ width: 1600, height: 900 });
   // 详情页：绑定关系可见（调度模式 + 指定执行器名称）
   await page.goto(`${BASE}/tasks/${seeded.id}`);
   await page.waitForLoadState('networkidle');
@@ -1365,6 +1374,8 @@ test('28. pinned 目标不存在 — executorId 幽灵 uuid trigger FAILED，UI 
 test('29. UI 向导建 pinned 任务 → 触发执行 executorAddress=绑定执行器（全 UI 闭环）', async ({ page, request }) => {
   const executor = await getFirstOnlineExecutor(request);
   await login(page);
+  // 同 26：<1440 紧凑列会收起 executor 列，本用例需断言行内执行器名。
+  await page.setViewportSize({ width: 1600, height: 900 });
   // 创建向导（对齐用例 25 的 pinned 提交路径）
   await page.goto(`${BASE}/tasks/new`);
   await page.waitForLoadState('networkidle');

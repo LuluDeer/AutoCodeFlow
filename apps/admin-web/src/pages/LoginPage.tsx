@@ -9,6 +9,7 @@ import { authApi } from '../api/auth';
 // AUTH-04：SSO 整页跳转需与 axios client 同源 base（不走 client 实例）
 import { getApiBaseUrl } from '../api/client';
 import { useAuthStore, type AuthUser } from '../store/auth';
+import { readLoginRedirect, saveSsoEmployeeReturn } from '../routes/login-return';
 import { homePathForRole } from '../routes/route-registry';
 import { getErrMsg } from '../utils/error';
 // UX-AUDIT：SSO 可用性探测（含失败提示/重试）外提为 hook，守住本函数体行数天花板。
@@ -27,17 +28,9 @@ import { APP_VERSION } from '../version';
 
 const { Title, Text } = Typography;
 
-/**
- * 仅允许站内绝对路径回跳：按 origin 比对，而非只查 `//` 前缀——WHATWG URL 把
- * `/\evil.com` 也当协议相对 URL（反斜杠归一化成斜杠），会绕过纯字符串前缀判断。
- */
-function isSameOriginRedirect(raw: string | null): raw is string {
-  if (!raw?.startsWith('/')) return false;
-  try {
-    return new URL(raw, window.location.origin).origin === window.location.origin;
-  } catch {
-    return false;
-  }
+function beginSsoLogin() {
+  saveSsoEmployeeReturn(readLoginRedirect(window.location.search));
+  window.location.href = `${getApiBaseUrl()}/auth/oidc/login`;
 }
 
 export default function LoginPage() {
@@ -89,9 +82,9 @@ export default function LoginPage() {
     // 无 redirect 且 role 已确定时直接按 homePathForRole 落到角色首页；
     // role 未随登录响应返回时先回壳层索引路由，由 MainLayout 拉 /auth/profile，
     // 再由 RoleHomeRedirect 在 role 落定后决定首页，避免把 ADMIN 首帧送进 /workbench。
-    const redirect = new URLSearchParams(window.location.search).get('redirect');
+    const redirect = readLoginRedirect(window.location.search);
     const roleHome = res.user?.role ? homePathForRole(res.user.role) : '/';
-    nav(isSameOriginRedirect(redirect) ? redirect : roleHome, { replace: true });
+    nav(redirect ?? roleHome, { replace: true });
   };
 
   const handleLogin = async (values: { username: string; password: string }) => {
@@ -331,9 +324,7 @@ export default function LoginPage() {
                 block
                 data-testid="login-sso"
                 style={{ height: 44, borderRadius: 10, fontSize: 15 }}
-                onClick={() => {
-                  window.location.href = `${getApiBaseUrl()}/auth/oidc/login`;
-                }}
+                onClick={beginSsoLogin}
               >
                 {t('login.sso')}
               </Button>

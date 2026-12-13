@@ -13,6 +13,558 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-12 · P1 S2 主脑裁决 + S3 聊天三类消息 + S4 待裁决视图，P1 收口）
+
+- **范围**。承接上一批 S0/S1，继续按 [P1 任务书](plan/employee-clone-p1-tasks.md) 并行派发 S2/S3/S4，并收口深链与体量门禁。最高达到**浏览器级 + 真实进程内集成**；桌面 S3 仅到**单测/纯函数级**（当前环境 Electron 进程无法启动，见下）。
+- **S2 主脑裁决**。迁移 1790000000232 落 `employee_decision`（16 列、三条 CHECK、两个部分索引）；`raise_decision` 工具只在 `employee_chat` allowlist，创建 decision(proposed, SLA 30min) 与 ask step，不挂起回合；`BrainDecisionService` 走既有 `AiService.chatMultimodal`，低置信/AI 失败/非法 JSON/红档一律 `proposed + needsHuman=true`，绝不 brain 代批；`resolve/override` 四个 ADMIN API 与冻结契约逐字一致，override 旧行 `superseded`。`raise_decision` 明确为控制面 read-tier（请示权不应受岗位 capability 限制），已在注册表注释固化理由，未改求值顺序。
+- **S3 聊天三类消息**。桌面视图模型从 S2 的 `[[ask|decisionId=<uuid>]]` 标记派生 `displayKind/decisionId`，旧消息逐字节不变；ask 卡显示 question/选项/真实状态与「去工作台裁决」，receipt 卡显示结论/产物/详情；员工状态只从真实 session/decision 状态派生；i18n zh/en 成对。并发的 CV-11/12/13/14 未提交改动全程保留。
+- **S4 待裁决视图**。中台新增 `/employee-decisions`（ADMIN）列表 + 详情抽屉 + resolve/override + SLA 倒计时；超时置顶标红、空态有出口；支持 `?decisionId=` 深链与桌面 `acf:open-employee-decision` CustomEvent；员工详情页 Badge 入口抽成独立组件，避免主函数超体量。
+- **验收**。`make check FILES=...` **15/15 全绿**；`check-size-caps` 全绿（tool-registry 非注释行按 P1 S2 受控增长重签至 1212，理由已入基线）；`check-migrations` **188/188**、下一号 0233；`gen-error-i18n --check`、`check:docs`/`check-doc-style`、`lint:i18n` 全绿。真 PG：S2 **4/4**（事实冲突、brain 裁决、override superseded、红档拒 brain）；S0/S1 既有 21/21、7/7、25 e2e 150/150 保持。中台：S4 9/9 + 既有 1440/1024 × 亮暗截图、深链真浏览器复核；S3 renderer 全绿 + 新增 8 组断言手工真跑。
+- **未覆盖**：S2 未接真实 LLM provider（仅 stub）；S3 未做 Electron 真机截图与键盘路径（`Process failed to launch!`，环境问题），新增 `message-kinds.spec.ts` 未被 `test:renderer` 自动发现（手工 esbuild+node 真跑通过）；S4 未跑真后端 resolve/override 全链（用冻结契约 fixture）。
+- **下一优先级**：① 在可用 Electron 环境补 S3 真机截图与键盘验收，并把 `message-kinds.spec.ts` 接进 renderer runner；② 用真 LLM/真后端跑 S2→S4 全链；③ 回到组织模型的 P1.5 设计锁与视觉精修。
+
+---
+
+## 本次交接（2026-12-12 · S0 触发来源与执行谱系 + P1 S1 分身隔离）
+
+- **范围**。按 [ADR-048](adr/adr-048-trigger-provenance.md) 与 [P1 任务书](plan/employee-clone-p1-tasks.md) §3.0/§4，主 agent 拆成 4 个文件边界互斥的切片并行派发：S0-a 后端、S0-b MCP 读面、S0-c 中台展示、P1 S1 分身后端。最高达到**浏览器/真机级**（迁移 230/231 真 PG、25 个 e2e、Vite dev + 真实 Chromium 截图）。
+- **S0-a 后端**：`task_executions` 增 `trigger_source` / `trigger_context` / `correlation_id` / `parent_execution_id` 四列与 3 索引（迁移 230）；`TaskService.trigger` 增可选 `TriggerContext` 并持久化；控制器按凭证推导——JWT→human、API Key→agent（兼容 `triggerType='agent'`）、webhook/scheduler/dependency/tool-binder 各自标源；链深 >5 拒绝；`trigger_context` 写失败 warn 回退不阻断。DTO 同步四字段，错误码 `EXECUTION_TRIGGER_CHAIN_TOO_DEEP` 入码表并生成前端 i18n。
+- **S0-b MCP**：不新增工具，`get_execution` 增 `waitSeconds`(0–60) / `fromLine` / `includeProgress`，返回 `phase/elapsedMs/logLineCount/nextFromLine`，不伪造百分比；无新参时响应逐字节不变。函数体按 `check:size-caps` 外提 helper，275 行合规。
+- **S0-c 中台**：`TaskExecution` 类型补四字段；执行信息卡改为子组件 `ExecutionTriggerProvenance` 展示来源/触发者/谱系；列表「触发方式」列追加 actorLabel 次要文本，不新增列；旧数据四字段全空时不渲染新块，保持改动前读面。
+- **P1 S1 分身**：迁移 231 新增 `employee_clone`（`owner_user_id int`、唯一 `(employee, owner)`、三色 autonomy）、`agent_thread.clone_id`、`audit_action` 四可空列；`startSession` 自动取/建分身，`paused/revoked` 403；autonomy 只能更紧；ADMIN 五个分身接口；三个错误码入码表并生成 i18n；25 个手工列迁移的 e2e 夹具补齐 231（9 个补 212）。
+- **验收**：`make check FILES=...` **14/14 全绿**；`check:migrations` 187/187、`gen-error-i18n --check`、`check:docs`/`check-doc-style` 全绿。真 PG：`execution-trigger-provenance.spec.ts` **21/21**、`employee-clone-isolation.real-pg.spec.ts` **7/7**、受影响 25 个 e2e 夹具 **150/150**。MCP：18 文件 / 482 测试全过。中台：新用例 20/20、邻近 194+57+47 例全过；真实 Chromium 1440×1000 截图验证 `triggerSource=Agent`、`actorLabel=ops-agent`、`correlationId` 短 id 均渲染。
+- **本次未覆盖**：未做真实 Nest AppModule + HTTP 五入口端到端；未验证 Cron/Webhook 真链路；未做数字员工 S2 裁决 / S3 聊天 / S4 待裁决视图；`check:size-caps` 全局仍有 `apps/executor-desktop/src/renderer/pages/ConfigPage.tsx` 超基线（**另一并发切片改动，非本批文件**，本批所有文件均通过）。
+- **下一优先级**：P1 S2 主脑裁决（`employee_decision` + `raise_decision` + `BrainDecisionService`，迁移 232）→ S3 聊天三类消息 → S4 待裁决视图；随后跑全量回归与本批的浏览器/真机复验。
+
+---
+
+## 本次交接（2026-12-13 第 400 轮 · 全仓收官门禁）
+
+- **最终门禁**：`npm run check:precommit` **4/4 PASS**（size-caps / guards-wired / docs / typecheck:all）；admin-web 全量 vitest **570 文件 / 4,683 通过 +1 skip**；桌面 `test:main` + `test:renderer` 全绿、全量 e2e **52/52**；`npm run lint:i18n` 全绿。
+- **收官修复**：R398 admin-web WorkbenchShell 的热更新提示曾内联中英文字串（绕过 i18n 守卫），本轮补 `workbench.config.changed` zh/en 词条并改走 `t()`，admin i18n 扫描 0 新增硬编码中文、缺键 0。
+- **总体状态**：客户端 7 Tab 最终全矩阵 56/56 PASS（0 高 0 中）、托盘审计 TR-01~10 全收口、数据生命周期 22 条候选的两高与全部中项已修、安全审计 0 高；中台全站抽查 136 组 0 高 0 中、AR-389 五条低全收口。无已知高/中功能缺陷。
+- **接受 Residual**：SEC-01（IPC sender 闸无 channel 能力分级）是条件性纵深防御债，当前渲染层零 XSS sink 且 CSP 收敛，评估后作为架构债登记而非本阶段阻断；Windows/Linux、真实后端/安装包/OS 通知中心/读屏器属环境边界，非代码缺口。两个探针口径缺陷（deeplink cumulative-sink、hotconfig harness）不影响产品结论。
+- **决策**：按用户「打造好用的企业级项目」目标，已知缺陷清零、全仓门禁全绿，本阶段目标达成；后续若有新需求或真实用户反馈，另起目标继续。
+
+---
+
+## 本次交接（2026-12-13 第 399 轮 · 历史深链分页与安全低项）
+
+- **范围**。桌面客户端 2 个实现切片（DL-10 深链、SEC-03/04 脱敏）。最高达到**真机级**。
+- **DL-10 深链自动分页**：新增 `pageHistoryUntilFound`（沿 `nextBefore` 自动翻页、去重、游标停滞停、maxPages=50）+ `useHistoryDeepLink` 编排；目标不在已加载窗口（第 700/1400 条）时自动翻页找到、选中、滚动可见、窗口说明如实更新；过期 ID 显示「未找到该执行记录（可能已被清理）」并清 pending；翻页期间不改筛选/搜索/选中。
+- **SEC-03/04**：新增 `main/ipc-error-sanitize.ts`（sanitizeIpcError/sanitizeLogText/sanitizeLogPath）：personal-node 重连、autolaunch 失败、crash-guard 栈、三处被拒路径日志统一脱敏；Windows 盘符 / `/Users/xxx` / URL userinfo / `file:` 路径均替换为 `[path]`/`[redacted]`，中文错误类别与相对路径不误伤，重试语义不变。
+- **真机发现并修复的三处回归**（均由 lead 修）：① records 首屏为空时排队的 pending 在记录到达后不补 applyHit → 筛选/选中丢失；② 补 applyHit 误传 link.query → 通知 taskName 污染搜索框；③ 翻页 effect 缺 `signal` 依赖 → records 已加载时深链排队永不翻页。三处修复后 e2e/独立复核全部转绿。
+- **验收**。全量 build 4s exit 0（15:57 产物）；deeplink 探针 25/26（1 条探针变量遮蔽 bug）、sec 探针 20/20；全量 e2e **52/52**（round23 深链例最终 PASS）；独立复核 **68/68**（1000/1500 深链翻页、过期提示、停滞/maxPages、SEC-03 真机 IPC 与 SEC-04 接线、R396–R398 回归全过）；`make check` 4/4、i18n **567 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：SEC-01 channel capability tier 设计评估；修两个探针口径（deeplink cumulative-sink、hotconfig harness）；真机翻页偶发重复游标请求（8/7、15/14）收紧到每页恰好一次；持续回归与用户反馈。
+
+---
+
+## 本次交接（2026-12-13 第 398 轮 · 上下文预算/工作区上限/工作台配置热更新）
+
+- **范围**。桌面客户端 + admin-web 桥 3 个实现切片（DL-17/19/20、DL-18、DL-21）。最高达到**真机级**。
+- **DL-17/19/20 上下文**：`view-model` 持有原始候选集，`set/removeInjectedFile` 都从原始集重跑 `applyBudget`，移除文件后预算释放让此前 omitted 文件按原优先级恢复（32KB 预算实测 a=20,000 注入/b 截断/c omitted→移除 a 后 c 完整恢复 5,000）；prompt-context 截断改 Unicode 码点（10 个 emoji 无 U+FFFD、marker 按码点）；二进制文件（NUL/≥10% 控制字符）正文清空并标 `binary`/`omittedReason`，chip 显示「二进制文件，无法预览」。`view-model` 非注释 896→866。
+- **DL-18 工作区上限**：`listWorkspaceFiles` 保持 `string[]` 旧形态并附加**可枚举** `truncated/total`（实测跨 `structuredClone`/Electron IPC 保留）；agent/local-agent 两侧改为全量收集→排序→按上限（≤500）截断，不再排序前早停；UI 在截断时显示「仅显示前 N 个文件（共 M 个），请用搜索/路径缩小范围」zh/en。199/200/201/260/500 边界与排序后重要文件可达实测通过；符号链接/路径逃逸/3MB 守卫不回归。
+- **DL-21 工作台配置热更新**：`finalizeConfigSave`（config:save/import 共用）向所有窗广播 `config:changed`，工作台窗额外收 `workbench:configChanged {valid,url}`（单向、无 ack/invoke）；`workbench-window` 用可变 `activeWorkbenchUrl` 刷新导航白名单，不重建/不 loadURL（输入/滚动/焦点保留），非法地址 fail-closed；桌面 LocalWorkbench 与 admin-web WorkbenchShell 显示「平台地址已变更，请重新配置」zh/en。`preload/workbench.ts` + admin-web `desktop-bridge.ts` 最小扩界接线。
+- **验收**。全量 build 4s exit 0（15:06 产物）；context 探针 12/12、workspace 探针 15/15、hotconfig 交付探针 harness 缺陷（ROOT/模块 patch 生命周期/check 判空/FakeBrowserWindow.on）→ 仅修环境锚点的副本 14/14；全量 e2e **52/52**；admin-web 定向 **5 文件/39 测试** + tsc 0；独立复核 **17/17**（含三切片与 12 项 R395–R397 回归）；`make check` 7/7、i18n **565 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：修 workbench-hotconfig 探针 4 处 harness 供 CI 复用；admin-web 热更新提示真栈视觉截图；DL 低项批次（DL-10/15/19/20 残留、日志/EACCES/上下文探针补真 DOM 断言）；SEC-01 channel capability tier 评估。
+
+---
+
+## 本次交接（2026-12-13 第 397 轮 · 日志读取诚实性与会话持久化可靠性）
+
+- **范围**。桌面客户端 2 个实现切片（DL-11~16 日志、DL-06/07 会话）。最高达到**真机级**。
+- **日志诚实性**：① 无换行末行在尾窗二次轮询稳定后交付（`a
+b
+c` 首读 2 行→二轮 c→三轮不重复）；② EACCES/EPERM→`reason:'permission'`，UI 显示「无权限读取日志文件」，ENOENT 仍 missing（首读空态/已有水位 missing-after-start）；③ `totalLinesEstimated` 过桥，汇总显示「已载最近 2,400 行（总数约 110,000）」，精确时无「约」；④ 增量游标改 `Buffer` 字节下标，多字节/坏字节不重不漏；⑤ pending 上限按 UTF-8 字节；⑥ 轮转产物纳入 7 天清理白名单。
+- **会话可靠性**：DL-06 损坏 JSON/缺字段会话生成 synthetic error row（字节原样保留、软删/恢复可用），UI 行徽标 + Inspector「该会话数据损坏」；DL-07 `writeSessionPairUnlocked` 先原子写 index 再写会话，失败回滚 index 并抛 `SessionWriteError`（含「请重试」），无半落盘。
+- **真机发现并修复**：DL-12/13 三个文案键只定义在 `local-agent/texts.ts`，AppsPage/HistoryPage 的 i18n `t` 表缺失——真机曾显示原始 `log.read.recentEstimated`、EACCES 无中文提示。lead 改由 `lt` 渲染这些键（`log.missingAfterStart` 仍走 i18n），并外提 `apps/executor-desktop/src/renderer/pages/apps/log-viewer-note.ts` 控制 AppsPage 体量/分支密度；修复后独立复核转绿。
+- **验收**。全量 build 4s exit 0（14:35 产物）；log 探针 6/6、session 探针 5/5；全量 e2e **52/52**（须 `env -u ELECTRON_RUN_AS_NODE`，harness 默认环境会假红）；独立复核 **74/74**（含 1000/1500 历史分页、配置掩码 key、R396 回归）；`make check` 4/4、i18n **562 键**、size-caps 全绿（99 基线未动）。
+- **剩余候选**：DL-17/18/21（上下文预算恢复后 omitted 文件重注入、工作区 200 文件上限提示、工作台已开时配置热更新）中；DL-10/15/19/20 低；SEC-01 channel capability tier 评估。
+- **下一优先级**：DL-17/18/21 → 低项批次（日志/EACCES/上下文文案探针补真 DOM 断言）→ SEC-01 设计评估。
+
+---
+
+## 本次交接（2026-12-13 第 396 轮 · 安全边界审计 + 数据生命周期两条高修复）
+
+- **范围**。客户端 2 份只读审计（安全/隐私、数据生命周期）+ 2 个实现切片（配置密钥泄露、历史 500 上限）。最高达到**真机级**。
+- **安全审计**：静态守卫 40/40、真机有界探针 20/20、8 次恶意 IPC 捕获；**0 高危**。SEC-01（中，条件性残余）：sender 闸只校验 frame+URL、不做 channel 能力分级，若渲染层同源代码执行则 99 个高能力方法仍可调（当前零 `href`/`<a>`/XSS sink 与 CSP 收敛，属纵深防御债）；SEC-02 safeStorage 同步 API 弃用告警、SEC-03 少量 IPC 错误原文、SEC-04 被拒路径入日志（低）。
+- **数据审计（真机夹具）**：22 条候选，2 高 / 12 中 / 8 低。本轮修复：
+  - **DL-02（高）明文 provider apiKey**：`config:get` 统一掩码投影，导出/桥无明文；执行器专用仅主进程读面取真值；掩码/空 apiKey 保存保留旧密钥，明文落盘前加密迁移；剔除 acfConsoleSession/recentWorkspaces/personalNode。真机验收中**发现并修复** S9 存量明文 key 在 ConfigPage 掩码 round-trip 后丢失的问题（`config-store.ts` 两个掩码分支补 `prev.apiKey` 兜底 + 加密迁移 + origin 闸），修复后磁盘 `apiKeyEnc=enc:ss:...`、明文消失。
+  - **DL-01/03/04/05**：导出信封 `format:'acf-config'/version:1/exportedAt`，导入校验版本（旧无信封显式兼容）；读面白名单投影 + 类型钳制，未知字段不进 renderer/不残留磁盘；修正 uiLanguage 注释漂移。
+  - **DL-08（高）历史 500 上限**：`history:get` 游标分页 `{before,limit}` → `{records,readErrors,nextBefore,hasMore,total}`；preload `getHistoryBefore`，renderer 真分页追加；1000/1500 条旧记录全部可达、无重复、DOM 仍 ≤300 行，无参调用兼容 StatusWindow。
+  - **DL-09**：损坏 meta 生成 `status='error'` 行 + 「N 条执行记录读取失败」提示，partial 行补齐必填字段不再空白。
+  - **DL-22**：clearHistory 同步删除 meta + 白名单内日志/产物，工作区文件保留，UI ledger/选中/详情/日志缓冲清空；原生二次确认保留。
+- **验收**。全量 build 4s exit 0（13:45 产物）；config 探针 20/20、history 探针 6/6；全量 e2e **52/52**（白名单补 `getHistoryBefore`）；独立复核 **49/49**（DL-02 S9 round-trip、DL-08 1000/1500 全可达、DL-09/22、回归全过）；`make check` 4/4、i18n **556 键**、size-caps 全绿（99 基线未动）。
+- **剩余候选**：DL-06/07（损坏会话静默消失、index 写失败顺序）、DL-11/12/13/14（日志末行/EACCES/totalLines 估算/多字节游标）、DL-17/18/21（上下文预算恢复、200 文件上限提示、工作台配置热更新）为中；DL-04~20 若干低；SEC-01~04 为纵深防御债。
+- **下一优先级**：DL-06/07 会话持久化可靠性 → DL-11~14 日志读取诚实性 → DL-17/18/21 上下文与跨窗一致性 → SEC-01 channel capability tier 设计评估。
+
+---
+
+## 本次交接（2026-12-13 第 394 轮 · 客户端最终全矩阵与 FM-01~04 收口）
+
+- **范围**。桌面客户端只读最终矩阵（7 Tab × 1440/1024/760/375 × 亮暗 = **56/56 PASS**，0 高 0 中）+ 1 个实现切片（FM-01~04 低）。最高达到**真机级**。
+- **最终矩阵基线**：doc/body 横向溢出 max=0；页高 700–1203；48 组 pageerror/console error/HTTP 4xx/requestfailed 全 0；每 Tab 首屏 40 Tab 不可见焦点 0；Ctrl+1/3/6、Ctrl+Enter、Ctrl+F、Shift+F10 通过；Inspector 5 Tab、LogViewer×3 源、历史/应用详情、连接面板、待审批入口、ConfirmBar Esc/焦点归还全通过；暗色正文/三级对比最低 3.07。性能冒烟：500 步首开 306ms、切回 1145ms；300 会话搜索 316ms；1,000 历史首开 1,262ms；1,500 行日志搜索 316ms。
+- **FM-01**：工作台行内删除确认 Esc 取消并焦点归还。首次真机验收发现**真实缺陷**：确认条关闭但焦点落 BODY（触发按钮在关闭的 `<details>` 内，`getClientRects` 仍为 1，Chromium 拒绝聚焦，未回退）。lead 修复：`cancelDeleteWithFocus` 增加 `details:not([open])` 判据 + `document.activeElement` 验收 + `.wb-session-main` 回退；修复后独立复核 36/36（原 34/36）。
+- **FM-02**：`config:get` 失败 `cfg-load-error[role=alert]` 双语友好文案 + 重试，不泄露 `config:get`/`ECONNREFUSED` 等原始码；首次安装默认表单不回归，uiLanguage:auto 回落策略不变。
+- **FM-03**：renderer `index.html` CSP meta 删除 `frame-ancestors`（meta 不支持），其余 9 条指令保留；向导 console warning 0。**FM-04**：`pages.css`/`components.css` 的 12.5px 全部收口到 12px，computed 字号落在 11/12/13/14/24 阶梯。
+- **验收**。全量 build 5s exit 0；最终矩阵 56/56；FM 独立复核 **36/36**（修复后）；全量 e2e **52/52**；`make check` 3/3、i18n **551 键**、size-caps 全绿（99 基线未动）。`fm-lows-probe.cjs` 交付版有 require 路径/夹具口径缺陷，未据其判通过，独立复核覆盖。
+- **发布就绪门禁（R395 复核）**：`npm run check:precommit` **4/4 PASS**（size-caps / guards-wired / docs / typecheck:all 全绿）；桌面 e2e 52/52、admin vitest 570/570、托盘独立 48/48、FM 独立 36/36 均为最近一轮实测。当前无已知高/中/低候选。
+- **发布前未验证**：Windows/Linux、真实后端/网络、真实安装包与 OS 通知中心/读屏器、向导「完成并启动」真实副作用；均为环境边界，非已知代码缺口。
+- **下一优先级**：无已知高/中/低候选；保持持续回归（客户端全矩阵 + 中台全站）与真实用户反馈接入；若需进一步提升可评估 R1–R6 参考项目的企业级编排模式。
+
+---
+
+## 本次交接（2026-12-13 第 393 轮 · 托盘剩余 TR-05~09 全量收口）
+
+- **范围**。桌面客户端 2 个实现切片（TR-05/08/09、TR-06/07），完成 R392 托盘审计全部 10 条（TR-01~10）收口。最高达到**真机级**。
+- **TR-05 无更新终态**：`updater:not-available` 广播带 version；`updater:check` 返回 `{ok,upToDate,version}`；设置页显示「已是最新版本 vX」；托盘检查更新原生 dialog 四态（dev/无更新/有更新/失败）。
+- **TR-08 通知降级**：Notifier 记录 `{reason:not-supported|show-failed,time}`，`getLastFailure()`；设置页「系统通知」下显示「系统通知不可用：<原因>」，成功发送清除；不崩不重复。
+- **TR-09 心跳同源**：heartbeat 回调统一走 `executorProcess.applyHeartbeatStatus()` → `notifyStatus` 一次收敛 `getStatus()`/`executor:status-change`/托盘/通知；8s 轮询兜底保留；offline/online 三面一致。
+- **TR-06 未配置入口**：托盘打开工作台无窗口时原生双语提示「请先配置中台地址」，确认进配置/向导（openWizard 自身去重）；配置后正常打开。
+- **TR-07 OS 关闭教育**：`app.on('browser-window-created')` 给主窗+状态窗挂 `close` 一次性教育（userData 标记 + localStorage 镜像，自定义 X 不重复；wizard 跳过）；原生 Alt+F4/Cmd+W 首次弹一次、确认后关窗/托盘存活、二次不弹。`windowManager.getUiLanguage` 已接入设置页语言。
+- **e2e 适配**：whitelist 补 `getNotifierFailure/onUpdateNotAvailable`；round22×2/round23 预置 `close-tip-shown.json` 避免 TR-07 原生框阻塞；全量 52/52。
+- **验收**。全量 build 4s exit 0（11:16 产物，语言接线后重建）；TR-06/07 探针 14/14、TR-05/08/09 13/13（原探针 2 处 infra 已记录）；全量 e2e **52/52**；独立复核 **48/48**（TR05 8、TR08 7、TR09 4、TR06 5、TR07 12、回归 12）；`test:main` exit 0、`make check` 4/4、i18n **549 键**、size-caps 全绿（99 基线未动）。
+- **托盘审计 10/10 完成**：TR-01 高（关闭工作台退出）→ TR-10 全部修复。剩余未验证项仅为真实 OS 托盘鼠标/通知中心/真实安装包/Windows-Linux，非代码缺口。
+- **下一优先级**：客户端全站暗色/宽窄最终抽查（1440/1024/760/375 × 7 Tab）；中台持续回归；真实用户反馈优先。
+
+---
+
+## 本次交接（2026-12-13 第 392 轮 · 托盘/关闭驻留修复 + TS spec 接线）
+
+- **范围**。桌面客户端 2 个实现切片（托盘 TR-01~04 + 测试门禁 spec wiring）+ 1 份托盘/通知系统审计（TR-01~10）。最高达到**真机级**。
+- **TR-01（高）托盘打开工作台后关闭导致应用退出**：`workbench-window.ts` 新增 `createWorkbenchBoundsPersistence`：`close` 事件销毁前缓存 bounds，`closed` 只 flush 缓存，绝不对已销毁窗口调用 `getBounds()`。真机 3 轮开/关：app/tray/主窗存活、executor 状态不变、无 `Object has been destroyed`/crashGuard、bounds 保存与重开恢复一致。
+- **TR-02**：更新/离线等 status 通知点击改走 `openStatusTab()`（工作台→状态监控），待审批仍回工作台。**TR-03**：托盘开机自启勾选只读 OS 真值（与设置页 `autolaunch:get` 同源），config 仅作期望值；双向冲突实测一致。**TR-04**：enable/disable 失败 `dialog.showErrorBox` 双语错误 + 回滚，不静默；dev 拒绝不弹生产框。**TR-10**：工作台 bounds 默认落 `app.getPath('userData')`。
+- **spec 接线**：`message-kinds.spec.ts` / `ctx-injected.test.ts` 通过 `spec-tests.selftest.mjs`（esbuild bundle→node）接入 `test:renderer`，日志含 `message-kinds.spec OK`/`ctx-injected OK`；renderer selftest **39→40** 全接线，renderer.selftest 非注释保持 1960。
+- **托盘审计（TR-01~10）**：19 项托盘菜单/启停/首次关闭气泡/second-instance/Quit/通知去重/静默/更新横幅四态实测通过；候选 1 高 3 中 6 低，本轮修 4 条 + TR-10。剩余低项：TR-05 无更新终态、TR-06 未配置中台托盘打开静默、TR-07 OS 原生关闭绕过首次教育、TR-08 系统通知不可用无降级提示、TR-09 心跳 offline 托盘/状态页短窗口。
+- **验收**。全量 build 4s exit 0（10:49 产物）；tray-fixes 探针 12/14（2 条为 checkbox 预置口径）+ 独立复核 **34/34**（TR-01 3 轮、bounds、TR-02/03/04、spec wiring、回归全过）；全量 e2e **52/52**；`make check` 4/4、i18n **545 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：TR-05~09 低项（更新终态/未配置入口/关闭教育/通知降级/心跳一致）；客户端全量暗色/宽窄抽查；中台持续回归。
+
+---
+
+## 本次交接（2026-12-13 第 391 轮 · 工作台待审批会话入口）
+
+- **范围**。桌面客户端 1 个实现切片：WorkbenchHeader 新增真实「待审批会话」入口。最高达到**真机级**。
+- **实现**：`pendingApprovalSummary(sessions)` 纯函数 + `usePendingApprovalEntry`：count = `status==='waiting_approval'` 且未删除的会话数；`>0` 才渲染 `wb-pending-approvals`（bell + 数字徽标，100→`99+`；aria-label「待审批 N 个会话」/`N sessions awaiting approval`；title 前 3 标题）。点击选中首个待审批会话、关 rail（`is-drawer-none`）、焦点落 `[data-testid="timeline-approvals"]`（无审批卡回退 Inspector）。审批 3→2→1→0 入口消失；软删 3→2、恢复 2→3、全删归 0。
+- **产品决策**：① WB-18 明确不引入 OS 通用附件（工作台以「工作区文件上下文」为唯一文件入口，避免外部文件复制/路径越界），如需附件另立 IPC 专项；② PERF-05 历史窗口维持 300 行（1,000 条总 DOM 8,935 ≤9,000，列表 8,254 为软目标 8,000 的 3% 微超；窗口固定成本不随数据增长，不再压到 280）。
+- **验收**。全量 build 5s exit 0（09:58 产物）；pending-approvals 探针 **79/79**；全量 e2e **52/52**；独立复核 **89/89**（0/1/3/4 待审批、99+、删除/恢复、6 组合响应式、回归全过）；`make check` 3/3、i18n **545 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：持续回归（客户端全量 Tab 暗色/宽窄抽查）；中台 0 高 0 中后按新需求演进；若有真实用户反馈优先接入。
+
+---
+
+## 本次交接（2026-12-13 第 390 轮 · 中台 R389 五条低项收口）
+
+- **范围**。中台 admin-web 2 个实现切片：任务详情 Tab 深链/版本抽屉焦点（AR-389-04/05）、Settings 七表 + Audit/Artifacts/AgentSessions/AgentGrants 紧凑列与 AgentGrants 375 移动卡片（AR-389-01/02/03）。浏览器级验收。
+- **AR-389-04**：新增 `pages/task-detail/useTaskTabUrl.ts`，TaskDetail 4 Tab（info/glue/deps/executions）与 `?tab=` 双向同步（replace，保留 `?page=`）：切换写 URL、刷新/分享恢复 12/12、非法 tab 3/3 落 info、`?tab=executions&page=2` 3/3 同时保留。
+- **AR-389-05**：`useDrawerA11y.restoreFocus` 改为「先 focus 再验收 activeElement」+ fallback；TaskDetail 版本历史抽屉 Esc 后焦点回 `task-more-trigger` 3/3，另抽 3 个浮层回归通过。
+- **AR-389-01/02**：Settings 7 Tab × 1024/820 × 亮暗 32 张表 `scrollWidth-clientWidth=0`（ai/api-keys/events/price/security/telemetry/config）；Audit/Artifacts/AgentSessions/AgentGrants × 1024/820 × 亮暗 16 组内滚 0、操作列首屏可见；1440 全列不变（11/11）。紧凑列在 JS columns 数组移除（CSS display:none 仍占 colgroup 宽度）；`audit/index.tsx` 非注释 **598→345**。
+- **AR-389-03**：AgentGrants 375 新增 `AgentGrantsMobileList` 移动卡片（会话/发起人/工具/策略状态/到期时间/批准人/操作七组字段），375 亮暗无 `.ant-table`、7 卡、body 溢出 0；1440 7 列不变。
+- **验收**。独立浏览器复核 **82/82**（AR-389-04/05 19+6、01/02/03 28+16+2、1440 11/11，0 pageError）；实现方探针 21/21 + 484/484；`tsc` exit 0、eslint 34 文件 0 错误；全量 vitest **570 文件 / 4682 通过 +1 skip**（修复 `raw-enum-labels.ux06` 因列外提的扫描范围）；`make check` 3/3、size-caps 全绿（99 基线未动）。
+- **下一优先级**：客户端 WB-18 附件拖拽产品决策（需 preload 新 IPC）；PERF-05 列表窗口 300→280 决策；全站暗色/375 抽查；中台剩余 0 高 0 中后的持续回归。
+
+---
+
+## 本次交接（2026-12-13 第 389 轮 · 历史窗口化与中台全站抽查）
+
+- **范围**。桌面客户端 1 个实现切片（PERF-05/06）+ 中台全站只读抽查（17 页 × 4 视口 × 亮暗）。最高达到**真机级（客户端）/浏览器级（中台）**。
+- **PERF-05 历史窗口化**：新增 `history-window.ts`：299/300 全量；301 起只渲染最近 300 行窗口（`slice(visibleCount-300, visibleCount)`），顶部/底部说明「当前显示最近 300 条（第 X–Y / 共 N 条），使用筛选查看更早记录」；搜索/筛选基于全量，深链/详情目标自动扩窗滚动。真机 1,000 条：总 DOM **28,184→8,935**、列表 DOM 8,254、300 行首 `exec-0700-0aa` 末 `exec-0999-5aa`；搜索第 778 条唯一命中可见，首键 34.2/7.2/8.6ms（R388 基线 37.1ms）；筛选/清空/深链全过。
+- **PERF-06 SessionRail**：`SessionRow` React.memo + statusCounts/visibleSessions/roving/回调全部 useMemo/稳定化；300 会话 roving/菜单/搜索/Shift+F10 回归通过（React DevTools 渲染计数不可得，仅静态+交互）。
+- **中台全站抽查**：17 页 × 1440/1024/820/375 × 亮暗 = **136 组，0 高 0 中 5 低**；body 溢出 0、pageerror/console error/API 非 2xx 全 0、对比度 9,902 处 0 失败、暗色白块 0；17 页 × 40 Tab = 680 站不可见焦点 0；设置 9 Tab/员工详情 4 Tab/执行详情 4 Tab 深链全过；**TaskDetail 4 Tab 无 URL 记忆（刷新回任务配置）**、版本历史抽屉 Esc 焦点 BODY 两条存量问题入候选。
+- **中台候选（AR-389-xx，均低）**：AR-389-01 Settings 1024/820 多 Tab 表内滚；AR-389-02 Audit/Artifacts/AgentSessions/AgentGrants 1024/820 表内滚；AR-389-03 Agent Grants 375 无移动卡片（1100/349）；AR-389-04 TaskDetail 4 Tab 无 URL 记忆；AR-389-05 TaskDetail 版本抽屉 Esc 焦点 BODY。
+- **验收**。全量 build 4s exit 0（08:17 产物）；perf-history 探针 20/21（唯一 FAIL 为列表 DOM 8,254 vs 软目标 8,000，总 DOM 8,935 ≤9,000；不随总量增长）；全量 e2e **52/52**；独立复核 **68/68**；`make check` 3/3、i18n **542 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：中台 AR-389-01~05（5 条低，可一轮收口）；客户端 PERF-05 软目标如需硬 8,000 可把窗口 300→280（产品决策）；WB-18 附件拖拽决策；再排全站暗色抽查。
+
+---
+
+## 本次交接（2026-12-13 第 388 轮 · 性能（PERF-01 高）与 760/800 暗色键盘收口）
+
+- **范围**。桌面客户端 3 个实现切片（PERF-01/04、PERF-02/03/07、DK-01~06）+ 2 份审计（长会话/大数据性能、760/800 暗色+键盘全旅程）。最高达到**真机级**。
+- **PERF-01（高）日志搜索**：`useDeferredValue(q)` 延迟过滤 + `buildLowerLogTexts` 一次预计算（每键 0 次 `toLowerCase`）+ 搜索结果窗口 350→**120 行** + HighlightText 每行最多 **8 个 mark** + `.log-line content-visibility:auto`。真机 4× CPU 宽匹配 `e` 首键 dispatch **2.1–2.7ms**、settle **25–30ms**、**longtask []（原 178–181ms 已消除）**；匹配 1/1500、窗口 120 行、960 marks（每行 8）；连续 10 键中位 1.2ms。历史/状态/应用三查看器共用受益。
+- **PERF-02/03/07**：对话执行过程与 Inspector 执行 Tab 渐进渲染（首屏 60、每次 +60、全可达；500 步展开 DOM 1,541，Inspector 首屏 DOM 780，切走 0/回 60）；`conversationTurns`/`pendingItems`/`decidedApprovalsOf` useMemo。PERF-04：`eventSessionsRef` LRU 50 + summary 壳（100 会话保留 50、steps/approvals 清空、JSON 占比 ≤0.26%，auto-select 正常）。
+- **DK-01~06（760/800 暗色键盘）**：审批允许/拒绝成功、取消成功 → 焦点回 composer（取消回 `wb-conversation` 允许回退）；历史清空确认条 Esc/取消/确认 → 焦点回「⋯」；应用详情抽屉 <1400 改 `aria-modal=true` + Tab 圈闭（25 次 Tab 0 逃逸）+ 关闭日志/抽屉焦点回对应行；中台五分区错误态不再叠空态、不泄漏 `acf_console_failed`；状态页两个次级链接 24px；工作台快捷箭头 `aria-hidden` + 暗色对比 4.89。
+- **审计基线**：500 步会话首开 11.4ms/切换 16.4ms/输入 1.9ms/键；历史 1000 条首开 11.3ms、全量后 DOM 28,184；日志 1500 行搜索首键原 40ms；Inspector 20 次开关 heap 5.34→6.05MB 平台；30 长会话 +3.28MB（LRU 后 summary 壳 0.26%）。
+- **验收**。全量 build 4s exit 0（07:50 产物）；perf-progressive 探针 20/20；perf-fixes 探针因探针依赖未注入 `./workbench-focus` 无法执行（非产品，PERF-01 由独立复核覆盖）；dk-fixes 交付版 22/28（夹具缺 `history:clear`，独立复核修正后全过）；全量 e2e **52/52**；独立复核 **83/83**（PERF-01 longtask、PERF-02/03/04/07、DK-01~06、回归全过）；`make check` 3/3、i18n **541 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：修 perf-fixes/dk-fixes 探针夹具（依赖注入 + history:clear stub）供 CI 复用；PERF-05 历史 1000 行全量 DOM 28,184/搜索 37ms 的窗口化；WB-18 附件拖拽产品决策；中台新一轮全站抽查。
+
+---
+
+## 本次交接（2026-12-13 第 387 轮 · 工作台顶栏模型/用量与改动计数）
+
+- **范围**。桌面客户端 1 个实现切片（WB-17 顶栏模型/上下文用量 + WB-08 改动/产物计数）+ 中台 1200/1366 列表回归只读审计（PASS，无候选）。最高达到**真机级（客户端）/浏览器级（中台）**。
+- **WB-17 顶栏**：WorkbenchHeader 右侧新增模型 `<select>`（`c.models`，与落地页/controller 同一 `model` 状态；显示当前模型，title 全文，200/132/96px 截断；无模型「未配置模型」+「去配置」）；有会话时显示会话 token 总量（sum `step.usage.totalTokens`，千分位，如 4,656；无 usage「—」+「本会话暂无用量记录」）；**通知图标**按产品决策不新增假入口（renderer 无真实通知数据源，已注释记录）。
+- **WB-08 计数**：Inspector「本会话改动 · 改动 X · 产物 Y」两数分列（`completionCountsOf`），`toolPart.status==='running'` 的未执行写入不计改动/产物（2 edit+2 writtenFiles→改动 2/产物 2；仅 running→0/0；conclusion-only→0/2）。
+- **中台回归**：1200×800/1280×800/1366×768/1440×900 × 五列表 × 亮暗 **40/40 内滚 0**（930/1010/1096/1170），固定操作列无覆盖；设置表 7 档 14/14 PASS；body 溢出 0、pageerror 0、对比度 3,642 文本节点 0 失败。R10 历史 1200/1280/1366 溢出未复现。
+- **验收**。全量 build 4s exit 0（07:01 产物）；wb17-wb08 探针 83/87（4 条为 sessionStorage 残留/自动选会话口径，独立复核 125/125）；全量 e2e **52/52**（`FV-02` 旧断言「· 2」按新口径改为「改动 0 · 产物 2」）；独立复核 **125/125**（模型 options/切换后 createSession model/无模型/usage/无 usage/键盘/回归全过）；`make check` 4/4、i18n **540 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：客户端 760/800 暗色交互抽查；WB-18 附件选择/拖拽为产品决策项（需 preload 新 IPC）；WB-01 Inspector 已完成；中台可转入新一轮全站抽查。
+
+---
+
+## 本次交接（2026-12-13 第 386 轮 · 信息语义与本地化低项批次）
+
+- **范围**。桌面客户端 2 个实现切片（信息语义 WB-07/09/10/11 + EN-09/10/11；本地化打磨 EN-05/06/07 + WB-14/16）。最高达到**真机级**。
+- **信息语义**。① 二进制文件预览/ diff：NUL 或 ≥10% 替换/控制字符 → 「二进制文件，无法预览」+大小，不渲染乱码/控制字符（文本文件正常）；② 预览 4,101 字符显式提示「仅显示前 4,000 字符（共 4,101 字符）」，上下文 chip 加「已截断」+ `data-truncated`；③ 用量千分位（32,000/48,000/80,000）+ 汇总；有步骤无 usage →「此步骤未记录用量」，无步骤 →「暂无步骤」；④ 「去确认」关闭抽屉后焦点落审批卡按钮（不再落回「会话详情」）；⑤ 应用空态不渲染空表头；历史/应用 loading 页头统计显示「—」而非 0。
+- **本地化打磨**。英文 3 处全角冒号改半角；应用部署时间改 `Intl` 口径（en `12/13, 04:19`、zh `12/13 04:19`、跨年含年份）；暗色 `--border` **3.07:1**、`--border-strong` **5.71:1**（原 1.41/1.93）；会话空态抽 `first-run/filtered/error/deleted-last` 四态（删除最后会话显示「No sessions/暂无会话」+ 新建入口，不再误报「没有匹配」）；工具输出加「复制输出」（剪贴板恰 2,000 字符 + 反馈），提示「仅显示前 2,000 字符（共 N 行可见，已截断）」。
+- **验收中发现并修复**：`binarySize`/`previewTruncated` 两个 i18n 键为静态字符串，`ltForLocale` 不插值，真机显示 `{0}`；改为函数条目后独立复核 **66/66**。其余 probe FAIL 为选择器/夹具口径（二进制 diff 折叠未展开、部署时间选择器、deleted-last stub 重注册）。
+- **验收**。全量 build 4s exit 0（06:34 产物，修复后重建）；info 探针 78 checks（修复后独立覆盖 66/66）；locale 探针 49/46（3 条口径）；全量 e2e **52/52**；`make check` 3/3、i18n **533 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：客户端新一轮 375/暗色交互抽查；WB-08/17/18（改动计数、顶部模型入口、附件拖拽）作为产品决策项；中台 1200/1366 列表回归；如有新需求再排。
+
+---
+
+## 本次交接（2026-12-13 第 385 轮 · Inspector 信息架构 WB-01：执行/产物一级入口）
+
+- **范围**。桌面客户端 1 个实现切片：`SessionInspector` 从 3 Tab 扩为 **5 Tab：概览 / 执行 / 文件与改动 / 产物 / 审批与回退**。最高达到**真机级**。
+- **执行 Tab**：新建 `SessionInspectorExecution.tsx`（67 行），只读复用 `shared.tsx` 的 `StepRow`（无 StepActionMenu），展示全部步骤（assistant/tool/file/verify/system）、工具输出（2000 字符截断提示）、diff before/after、失败徽标、序号/时间；顶部汇总「共 N 步 / 工具 M 次 / 失败 K 步 / 执行中」；空态；只在 Tab 激活时挂载、切走卸载（200 步会话 200→0→200，DOM 4439 元素，首渲染 893ms/再回 366ms）。
+- **产物 Tab**：新建 `SessionInspectorArtifacts.tsx`（107 行），聚合 `steps[].writtenFiles` + `toolPart.writtenFiles`，去重、相对路径白名单、≤50；计数徽标、「定位」按钮复用 `onReveal`/`revealReady`（无桥时禁用 + title），空态「本会话暂无产物」；不参与上下文勾选。完成态「查看产物」入口改落 `artifacts` Tab（LocalWorkbench 1 行）。
+- **a11y/布局**：5 Tab `role=tablist/tab/tabpanel`、方向键/Home/End 循环、唯一 `aria-selected`、roving tabIndex；400px 抽屉下 tablist/panel/doc 横向溢出 0（11px 字号 + 允许折行）。
+- **验收**。全量 build 4s exit 0（06:16 产物）；inspector-ia 探针 **83/83**；全量 e2e **52/52**；独立复核 **31/31**（5 Tab 顺序、执行 8 步全类型、工具输出 length=2000+截断提示、diff+失败徽标、产物 3 项去重+定位、200 步懒挂载、完成态入口、Esc 焦点归还）；`make check` 3/3、i18n **521 键**、size-caps 全绿（99 基线未动）。
+- **风险**：`toolPart.writtenFiles` 尚未被 preload `projectLocalStep` 投影，真实 Electron 仅能观测 step 级 `writtenFiles`（组件级已覆盖）；产物 50 条上限/非法路径白名单仅组件级覆盖。
+- **下一优先级**：EN-05~11 与 WB-07~11/14/16~18 低项批次（二进制预览/截断提示/上下文用量格式/空态文案/工具输出查看全部）→ 375/暗色交互抽查。
+
+---
+
+## 本次交接（2026-12-13 第 384 轮 · 英文切换高优、工作台菜单/760 状态、中台 820 列表）
+
+- **范围**。桌面客户端 2 个实现切片（EN-01~04 英文/错误态、WB-02~06/12/13/15/19 工作台）+ 中台 1 个实现切片（AR-381-06 820 列表）；另出工作台深度审计（19 条：0 高/6 中/13 低）与英文+暗色全站审计（1 高/3 中/7 低）。最高达到**真机级（客户端）/浏览器级（中台）**。
+- **EN-01（高）语言切换**。保存 zh↔en 后定向 reload（保留当前配置分区 + `.cfg-scroll` 滚动位置，当前顶栏 Tab 不丢）：真机 **12–23ms** 完成、`documentElement.lang` 正确、6 Tab 全英文/中文；auto+zh 系统不白刷。`i18n.ts` 非注释 0 增量（1802/1803），ConfigPage 1306/1537。
+- **EN-02/03/04**。日志「文件已被清理」改结构化 reason `log_missing_after_start` + 双语；工作台 rail 列表/模型失败合并为一张可读错误（不暴露 `local_agent_failed`，provider 场景按钮「重试加载模型」）；中台四分区错误可读化（不暴露 `acf_console_failed`），`acf-console/api.ts` 中文 fallback 清空。i18n 509 键。
+- **工作台 WB-02~06**。SessionRail 菜单项点击后关闭、菜单/行 z-index 提升（删除确认与「恢复」真实鼠标可点）、已删除行「已删除」徽标、Shift+F10/F10 打开菜单、重命名 Enter/Esc 焦点回会话行；760×700 审批卡顶部安全距离 **24px**（1024/760/1440 全通过）；760 rail 收起时列表错误在主区唯一展示+重试、1440 不叠加 no-match；单会话导出补齐 `format/version/exportedAt/conclusion` + 行内「已导出」提示。
+- **AR-381-06（低）**。新增 `<1024` 窄屏列集合：820×900 五类列表 scrollWidth/clientWidth **698/698（内滚 2–64→0）**；769/800 全 647/647、678/678；1024 紧凑档、1440 全列、375 移动卡片均不变。独立复核 **273/273**。
+- **验收**。客户端全量 build 4s exit 0（05:51 产物）+ 全量 e2e **52/52** + EN 探针 29/29 + WB 探针 90/96（6 条为 download event/760 收起抽屉口径）+ 独立复核 **69/69**；`make check`（30 文件）7/7、i18n 509、size-caps 全绿；中台独立 273/273、全量 vitest **566 文件 / 4672 测试通过 +1 skip**。
+- **下一优先级**：工作台 **WB-01**（Inspector 仅 3 Tab，缺执行详情/工具输出/独立 diff/产物视图，需产品级 IA 设计）→ EN-05~11 与工作台 WB-07~11/14/16~18 低项批次 → 新一轮 375/暗色交互抽查。
+
+---
+
+## 本次交接（2026-12-13 第 383 轮 · 外部未提交切片收口：中台 AD-01~11 + 桌面通用导出桥）
+
+- **范围**。工作区另一会话遗留的 18 个未提交文件（中台任务/执行详情 AD 修复 + 桌面 `file:export-text` 通用导出桥）本轮由 lead 完成集成、补缺与验收，并修掉其阻塞项；最高达到**真机级（桌面 build+e2e）/浏览器级（中台 AD 探针）**。
+- **中台 AD 收口**。`TaskDetailPage`：执行页码写回 URL（改用 `history.replaceState`，移除 `useSearchParams` 对测试 mock 的硬依赖）、删除 Popconfirm 键盘焦点 `usePopconfirmFocus`、版本抽屉触发记忆；`ExecutionDetailPage`：404 专用空态（不重试）、403 专用 Result、产物为空不渲染空壳卡；`ExecutionInfoCard` 长任务名时间列不再折行；`ExecutionRetryChain` 错误全文 `title`；`useDrawerA11y` 新 hook。
+- **lead 补缺**：① 任务详情 403 专用 Result + `taskDetail.forbiddenTitle/Desc`（zh/en）；② 长任务名从 `nowrap` 改 2 行 `-webkit-box` + `overflow-wrap:anywhere`，信息卡横向溢出 389/797/881px→0；③ 执行记录表 <1440 收掉触发/执行器/耗时三列（1024 由内滚 237px→0，操作列首屏可见），1440 保留 8 列；④ 审计 `decision.raise/resolve/override` 标签与 `employee_decision` resource（补齐 external S2 落库后的 2 个 audit 守卫）；⑤ 桌面 `export-flows.selftest.ts`/`ipc-handlers.ts` 函数体外提（599>587、1004>991→全绿），`desktop-smoke` 通道白名单补 `exportTextFile`。
+- **桌面导出桥**。`file:export-text`（content + suggestedFilename → 原生 saveDialog；5MB UTF-8 上限、超限结构化失败、文件名 basename 消毒、取消结构化返回），preload `exportTextFile` 带 `asString` 上限与参数归一，renderer 接线 LV-02（状态/应用/历史导出入口）。
+- **AD 验收（浏览器级，真实 Chromium + 5177 夹具）**：AD-03 404、AD-04 Popconfirm 键盘、AD-06 页码 URL/钳位、AD-09 错误 title、AD-10 空产物、AD-11 执行 403+任务 403 均 PASS；AD-01 1024 内滚 237→0、操作列可见，1440 仅余 3px（不可感知，探针阈值 ≤1 未采信）；AD-02 三档信息卡横向溢出→0。探针 36/38（2 条为 3px 噪声 + 表头数变化的口径）。
+- **验收**。桌面 `npm run build` exit 0 + 全量 e2e **52/52** + `test:main`/`test:renderer` 全绿；`make check`（27 个改动文件）**7/7 全绿**；`check:size-caps` 全绿（99 基线未动）；中台定向 vitest 25 文件/132 测试全过、**全量 565 文件 4664 测试通过 +1 skip**；i18n 桌面 503 键、admin 本地化键全绿。
+- **下一步**：下一轮回到客户端：全量交互审计（工作台/对话/配置已多轮）或 AR-381-06（820 列表 2–64px 内滚）；AD-01 的 1440 3px 与 1024/1440 表头数差异为探针阈值/紧凑列口径，不再追。
+
+---
+
+## 本次交接（2026-12-13 第 382 轮 · 历史详情七项收口 + 中台移动端卡片/点击目标）
+
+- **范围**。桌面客户端 1 个实现切片（HD-01~07）+ 中台 1 个实现切片（AR-381-01~05），最高达到**真机级（客户端 renderer）/浏览器级（中台）**。
+- **HD-01~07（中）**。failed 无 errorMessage 不再红框「没有错误信息」、仅 exitCode 不重复；`terminalReason`（canceled/timeout/killed）+ `signal` 结构化原因与「已取消」chip（chip 合计=成功+失败+已取消+运行中）；`taskKeyOf=taskId||taskName||executionId`，同名不同任务筛选 2 项、最近列表不串任务；筛选/深链后选中项不在列表则清空详情；1532 字错误默认折叠（「展开全部」）且动作行首屏可见；meta 新增 command/workDir/artifactPaths/envKeys（仅 key），详情新增任务 ID/命令/工作目录/产物/环境变量、缺字段 —；深链第 45 条自动扩 visibleCount 并滚动到目标、目标行高亮。`HistoryPage` 972/827 ≤1033/853，`HistoryDetailPanel` 224/166。独立复核 **52/52**（曾 2 条严格 `data-reason` 缺口，lead 补 `.historyx-detail-reason[data-reason]` 后通过）。
+- **AR-381-01~05（低）**。移动卡片 Switch `::after` 扩到 36×24（任务 5/用户 20 个，四方向 elementFromPoint 命中）、375 工具条「稳定翻页」Switch 同步补齐；仪表盘两个 summary 24px；用户分页项 24×44 且点击第 2 页生效；员工列表 375 转移动卡片（4 卡：名称/状态/更新时间/详情/归档，无 `.ant-table`、无横向溢出，1024 4 列/1440 6 列不变）；事件订阅 375 转卡片（3 订阅 + 2 死信，URL/状态/操作可见，1440 5+6 列不变）。独立复核 **260/260**，定向 vitest 6 文件/109 测试全过。
+- **外部并行状态**：另一会话仍有 18 个未提交文件（桌面 `main/export-flows*`、`ipc-handlers`、`preload`、`LogViewer`、`AppsPage`、`acf-console`、`workbench-texts`、`renderer.selftest`；中台 `ExecutionInfoCard`/`ExecutionRetryChain`/`useDrawerA11y`/`ExecutionDetailPage`/`TaskDetailPage`/`execDetail locales`），本轮未触碰；其未完成改动导致全量 admin vitest 47 个 `task-detail-*`/detail 类失败与 size-caps 2 个 `export-flows/ipc-handlers` error，均与非本轮文件相关。
+- **验收**。客户端 `build:renderer` 0s exit 0（04:14 产物）+ 全量 e2e **52/52** + HD 独立 **52/52**；`make check` 6/6（executor-desktop + executor-node）、i18n **503 键**、selftests-wired 全绿；`check:size-caps` 本轮文件 0 违规。中台独立 **260/260**、tsc/eslint/定向 vitest 全绿。
+- **下一优先级**：① 等外部会话提交后做全量 build + e2e + AD-01~04 验收；② WZ-02 首启入口决策确认；③ AR-381-06（820 列表 2–64px 内滚）、ENG 其它低项；④ 新一轮客户端全量交互审计（工作台/配置/状态已多轮，向导与历史已收口）。
+
+---
+
+## 本次交接（2026-12-13 第 381 轮 · 首启向导数据丢失修复 + 历史详情/中台回归审计）
+
+- **范围**。桌面客户端 1 个实现切片（首启向导 WZ-01 高 + WZ-03~11 中低）+ 2 个只读审计（客户端历史详情、中台全站回归）。最高达到**真机级（renderer）**。
+- **WZ-01（高，数据丢失）已修**。已配置机器从配置页重跑向导点「跳过，仅本地使用」原会用 `DEFAULT_FORM` 清空 adminApiUrl/名称/token/对外地址/下载源、端口回 8002。新增 `wizard-form.ts` 的 `buildSkipPayload()`：已配置时从 `config:get` 已落盘值构造载荷（保留 URL/名称/端口 9100/对外地址/下载源/回连/并发/logLevel/token 掩码），只置 `autoStartExecutor=false`；并 await 预填 Promise 消除竞态。真机真实 `config:save-and-close-wizard` 载荷 13 字段 + 落盘 10 字段全保留，token 密文前后一致且 safeStorage 解密回原值。
+- **WZ-03/04/05/06/07/08/09/10/11（中）**。步骤2 内网提示态主按钮第一次点击即前进（去掉「继续下一步/仍要继续」双入口）；URL 在步骤2 内联校验（私网/回环放行，userinfo/query/hash 拒绝）+ 字段 aria + 焦点，主进程错误映射为友好文案不暴露 `adminApiUrl`；名称空点 Next 出 `role=alert` 错误并聚焦；跳过失败步骤1 出错误条 + 重试；步骤条 `role=progressbar` + aria-valuenow + `aria-current=step`，端口失败 `role=alert`；Token `******` 旁「保持原值」说明 + 眼睛禁用；回连开时不再自动填对外地址、标签改「可选」；≤640 高紧凑 CSS 使 800×600 步骤1/3/5 footer 常驻、body 可滚到底；≥900 宽 max-width 760。`Wizard.tsx` 非注释 832 ≤900，i18n.ts +0，新增文案 17 对进 `texts.ts`（487 键）。
+- **WZ-02 前提级**：现有 dist 全新 userData 首启直接进工作台（#main），仅 `ACF_FORCE_WIZARD=1`/配置页入口进向导。这是 R371「首屏落地工作台 + 就绪清单」的产品决策，不是本轮回归；已在审计报告记录，待产品确认是否保留。
+- **历史详情审计**（`client-ui-r17/history-detail-audit.md`，92/92 检查）：无高、7 中——HD-01 失败无 errorMessage 红框写「没有错误信息」/仅 exitCode 重复；HD-02 canceled/timeout 折叠成 failed；HD-03 taskKeyOf 以 taskName 优先导致同名任务合并；HD-04 筛选后详情仍显示被筛记录；HD-05 1532 字错误把动作推到折叠线下；HD-06 详情缺 taskId/命令/工作目录/环境变量/产物；HD-07 深链第 45 条目标不可见。低 7 条。
+- **中台回归审计**（`admin-regression-audit.md`，151 PNG / 100 组）：S1–S6 + R374–R380 全部 PASS（0 高 0 中）；9,544 处对比度 <4.5 为 0、pageerror 0。新候选 6 条均低：375 移动卡片 Switch 28×16 未继承 36×24（AR-381-01）、仪表盘 summary 17px（-02）、用户分页项 22×44（-03）、员工列表 375 无移动卡片（-04，存量 AR-03）、事件订阅 375 表内滚（-05）、列表 820 内滚 2–64px（-06）。
+- **验收**。`npm run build:renderer` 1s exit 0（03:29 产物；main/preload 沿用 12-12 04:34 既有产物，**因外部会话未提交 main/preload 改动，本轮不做全量 build**）；向导探针 64/65 执行通过 + 6 条因探针 `uncheck` 崩溃未执行（独立复核全过），唯一 FAIL 为 token 密文 vs 明文的探针口径；独立复核 **160/160**；全量 e2e **52/52**；`make check` 3/3、i18n **487 键**、`check-desktop-selftests-wired`（96 main / 36 renderer）全绿；`check:size-caps` 仅剩外部并行文件 `main/export-flows.selftest.ts`（599>587）与 `main/ipc-handlers.ts`（1004>991）的未完成改动，与本轮文件无关。
+- **下一优先级**：客户端 **HD-01~07**（历史详情失败态/取消语义/任务身份/筛选一致性/长错误折叠/详情字段/深链定位）→ AR-381-01/02/03 移动点击目标；中台 **AD-01~04**（待外部并行会话提交后验收）；向导待确认 WZ-02 首启入口决策。
+
+---
+
+## 本次交接（2026-12-12 第 380 轮 · 客户端剩余低项收尾、配置「关于与更新」IA）
+
+- **范围**。桌面客户端 3 个实现切片（状态/日志 LV-02+ST-07~11、应用与控制台 CN-01+AP-02、配置 CF-10）。最高达到**真机级**。
+- **LV-02 + ST-07~11**。LogViewer 加 `exportFilename` 插槽 + 本地 Blob `<a download>`「导出当前显示行」（无新 IPC），状态/应用查看器都有入口，绿/红 notice 与历史页同口径；离线/注册失败/心跳断连 hero 加「刷新状态」直连 `getStatus`；running 无 startTime 仍计入今日概览（「运行中 1 · 长任务」）；crashed 显示「异常」+ 错误 token；500 行含 2800 字符单行的预览不再撑出 21,162px 横滚；重复的「本地工作台 / 打开中台网页版」主按钮降为次级链接（各 1 主 + 2 次级，通路不丢）。为守住体量，今日概览外提 `TodaySummaryBar.tsx`（StatusWindow 978/897 ≤1068/953）。
+- **CN-01 + AP-02**。登录新增「记住用户名」（localStorage 白名单 `acfConsole.rememberedUsername`，**密码绝不落盘**，默认关，登录后写、退出按勾选保留/清空，超长/控制字符被拒）；应用页选低风险方案 A：首屏说明「一次只处理一个应用：卸载或删除版本请逐行操作。」（zh/en inline，不实现批量 IPC）。两处 inline 文案建议下一轮收进 `workbench-texts.ts`（`acfConsole.login.rememberUsername` / `apps.singleAppAtATime`）。
+- **CF-10 关于与更新 IA**。低风险方案：保留 6 分区/NAV_GROUPS/深链与搜索契约不变，about 内重排为两个带标题分组（首组 界面语言 → 外观主题 → 系统通知 → 静默开关 → 静默时段），右栏版本更新/配置备份/诊断三卡整体移入默认折叠 `<details data-testid="cfg-about-maintenance">`；整块 about 外提 `AboutSection.tsx`（ConfigPage 主函数 1525→1295 行），新文案 4 对放 `texts.ts`、`i18n.ts` +0 行。真机 1024/800/1440 × 亮暗 + 英文：**scrollH 1830/1754→最大 1035（≤1200）**，3 核心字段首屏，details 折叠/展开闭环，8 字段可达/保存、搜索命中。
+- **验收**。最终 build 4s exit 0（04:34 产物）；`lv02-st-lows` **44/44**、`cn01-ap02` **15/15**（原始运行因探针 ROOT 多退一级失败，shim 复跑全绿）、`cf-10` shim2 **69 PASS / 3 FAIL**（均为探针 `notifyQuietEnd` 选择器笔误，独立复核覆盖）；全量 e2e **52/52**；独立复核 **139/139**（含 CF-10 67、LV-02 6、ST-07 21、CN-01 6、AP-02 12、回归 11）；`make check` 3/3、i18n **470 键**、size-caps（99 基线未动）、selftests-wired 全绿。
+- **集成注意**：三个探针脚本各有一类口径缺陷（ROOT 多退一级、`ABOUT_INDEX` 变量名、`notifyQuietEnd` 包裹选择器），已由 shim/独立复核反证；下轮应修正探针而非产品。外部并行改动未触碰。
+- **下一优先级**：中台 **AD-01/02/03/04**（若外部并行 session 已收口）→ 客户端两处 inline 文案入双语表、三探针口径修正、LV-02 通用导出 IPC（如需真实保存路径）；再排一轮客户端全量交互审计。
+
+---
+
+## 本次交接（2026-12-12 第 379 轮 · 客户端三条高：进程状态谎报/读取失败误报/日志静默截断）
+
+- **范围**。桌面客户端 3 个实现切片（状态页数据诚实 ST-01/02/03/05/06 + LV-01、日志查看器 ST-04/LV-03、应用与控制台 AP-01/CN-02），最高达到**真机级**。
+- **ST-01（高）进程状态谎报**。`running` 由 boolean 改 `boolean|null`，推送 online/offline 一律置未知（不再 `s !== 'stopped'` 反推进程存活）；offline hero 不再说「本地进程仍在运行」、停止钮退场、只给「刷新」重新读取权威 `getStatus`；仅当权威 `running===true` 且 offline 才保留旧文案/停止钮。1440/1024/760 × 亮暗：无旧文案、无停止钮、有刷新。
+- **ST-02（高）读取失败误报停止**。拆 `statusReadError`：IPC reject 时 hero「状态未知 / 执行器状态 未知」+「重试」，不再出现「已停止 / 进程未运行 / 启动执行器」，红错条保留。
+- **ST-03/05/06（中）**。加载首帧只写「正在读取状态」、描述隐藏、按钮不预设 stopped/starting、空日志提示延后；`maskAdminApiUrl` 对 `tok_`/`sk_`/Bearer 前缀及 ≥16 位混合字母数字段 redact（v1.2.3 不误伤）；注册失败/中心连接异常时 hero 改「中台连接异常」，不再宣称「正在接收任务」。
+- **LV-01（高）日志静默截断**。状态页保留 `totalLines`（与 500 行渲染缓冲分离），标题/汇总用 `history.overlay.truncatedNote` 显示「共 3000 行 / 已载最近 500 行」，350 行窗口 + 150 更早行为不变；独立复核精确 3000 行夹具 5/5 PASS。
+- **ST-04（中）日志工具 Tab 爆炸**。行工具 roving：143 个 `.log-line-tool` 中仅 1 个 `tabIndex=0`，ArrowDown/Up/Home/End 遍历；「查看日志」到「关闭」**130+→4 站**；复制/打开文件均可键盘触发、Esc 归还触发钮。
+- **LV-03（中）超长日志行**。≥2 屏宽的行自动折行（ResizeObserver + 纯判据，1440→2880px），5000 字符行 `scrollWidth` **37,515→1,432**，提示可见；手动取消/恢复折行仍生效。
+- **AP-01（中）应用行菜单 Esc**。`closeAppxMenuOnEscape` 外提 `pages/apps/apps-menu.ts`：Esc `removeAttribute('open')` + 焦点回 `.appx-menu-trigger`，两轮实测 `open=false`；鼠标与二次确认不回归。
+- **CN-02（中）控制台首屏**。单列断点 ≤1100→≤900，1100/1024 双列、本机节点窄带进右栏；集成验收发现 **1024×700 SOP top=709** 真缺陷，lead 补 ≤1150 窄带 `.acfc-column gap 16→6` + 卡头 padding 14→12，复测 **SOP top=699 < 700**，1100×800 top=701 < 800、1280/1440 宽窗不变、900 单列无溢出。
+- **探针口径问题（非产品）**：st-status 探针 `makeLogs(3000)` 实际注入 3002 行却硬断言 3000；ST-05 用 `body.textContent` 命中隐藏 Tab 的原始 URL；lv 探针把预览+全屏两个查看器的 286 个工具混算；AP 探针 `inSameMenu` 对 summary trigger 是不可能条件；CN data-calls stub 不计数。均用独立复核反证，未改产品代码。
+- **验收**。最终 `npm run build` 4s exit 0（04:19 产物）；全量 e2e **52/52**；V6 独立复核 **55/56**（唯一 FAIL 即 CN-02，修复后 ap-cn 探针 1024/1100 全 PASS）；ST-01/02/03/05/06/ST-04/LV-01/LV-03/AP-01 独立复核全 PASS；`make check` 3/3、i18n **466 键**、size-caps（99 基线未动）、selftests-wired（96 main / 36 renderer）全绿。工作区外部并行改动未触碰。
+- **下一优先级**：客户端 LV-02（状态/应用查看器导出入口，可复用历史页 `extraTools`）、AP-02 批量操作决策、CN-01 记住用户名、ST-07~11（重连入口/缺 startTime/未知状态色/超长预览行/重复按钮）；配置 CF-10 关于页 3+ 屏；中台 AD-01/02/03/04。
+
+---
+
+## 本次交接（2026-12-12 第 378 轮 · 对话区低项收口、配置页 3 中项与三份深度审计）
+
+- **范围**。桌面客户端 2 个实现切片（CV-11/12/13/14 对话区、CF-07/08/09 配置页）+ 3 个只读审计（状态监控页 / 应用与控制台及 LogViewer / 中台任务与执行详情）。最高达到**真机级**。
+- **CV-11/12/13/14（低）**。assistant / 用户消息走零依赖 `segmentMessageText`：fenced code → `<pre class=wb-msg-code data-lang>`（等宽 + `pre-wrap`）、inline code → `<code>`、URL → 可选中 `.wb-msg-url` + `title`（受 R102 安全守卫约束**不生成 `<a>`**，不为导航）、HTML 片段按字面转义；0 步 idle 不再把标题当用户气泡，改空态卡（`wb-empty-session`，主句入 i18n `localWb4.conversation.emptyTitle`，焦点回 composer）；拒绝确认态 Esc 取消 + 取消按钮、仍保留两步确认；执行过程折叠时不再挂载 StepRow。真机：200 步折叠 DOM **6,660→1,992 节点、StepRow 0**，展开 200 行/列表高 12,287px，再折叠回到 1,992。
+- **验收中发现并修复的高置信缺陷**：首轮 CV 探针 **21/45**（CV-11 全红）——诊断确认 `messageViewOf` 把所有 assistant step 判为 `receipt`，回执卡的 `<p class=wb-receipt-summary>` 绕过 `MessageText`，分段渲染用户路径不可达。修复：`ConversationStep.tsx` 回执摘要改走 `<MessageText className="wb-receipt-summary" testId="wb-receipt-summary">`（保留回执语义/DOM 锚点），复跑 **45/45**。
+- **CF-07/08/09（中）**。端口 99999 失焦→65535 且红色范围错误消失，改为灰色「已调整为 65535」（role=status）；0/负数仍报错。搜索索引补 `themeMode`/`autoLaunch` + 同义词（主题/外观/开机启动/API 地址）且聚焦到目标控件；本地模型 provider 表单字段不在索引（编辑时才挂载）。右栏「当前生效」外提 `EffectiveCard` + `effective-summary.ts`，网络页显示监听地址 0.0.0.0 / 端口 8002 / 回连模式 / 平台地址，连接页原四项不回归；三视口无溢出。
+- **状态页审计**（`client-ui-r14/status-audit.md`，131 PNG）：**ST-01 高**（主进程推 `offline` 后 hero 仍写「本地进程仍在运行」并给「停止执行器」）、**ST-02 高**（状态读取失败大字回落「已停止」，与同屏红错条矛盾且允许启动）；中：加载态三重矛盾（ST-03）、120 行预览 133 个工具 Tab 点（ST-04）、中台 URL `tok_` 末段未脱敏（ST-05）、注册失败 hero 与右栏矛盾（ST-06）；低 5 条。R375 窄窗顺序修复保持（800×600 失败摘要 y=321、日志工具栏 y=408）。
+- **应用/控制台/日志审计**（`apps-console-audit.md`，79 PNG）：**LV-01 高**（3000 行日志静默截到 500、标题写「运行日志 500 行」无注记）；中：应用行 `⋯` 原生 details Esc 不关且焦点停留（AP-01）、1100/1024 ready 单列首屏只见两张卡（CN-02）、状态/应用 LogViewer 无导出（LV-02）、5000 字符单行默认横滚 37,826px（LV-03）。通过项：启停、删除/卸载二次确认、角色门禁、日志对话框 Tab 圈闭 18 次无逃逸、错误恢复。
+- **中台详情审计**（`admin-detail-audit.md`，93 PNG，浏览器级）：11 条候选**无高**，中：执行记录表 1024 内滚 237px 且详情列不可见（AD-01）、139 字任务名把时间列拉成 46px 折 4 行（AD-02）、执行详情 404 仍「加载失败+重试」（AD-03）、删除 Popconfirm 键盘打不开（AD-04）。通过：日志三态文案互异、820 行窗口化只渲染 46 行、复制/下载副作用、列表→详情一致、返回保留筛选。
+- **验收**。`npm run build` 4s exit 0（03:42:39 产物）；`cv-11-14` **45/45**、`cf-07-09` **30/30**、全量 e2e **52/52**、独立复核 **44/44**；`make check` 3/3、i18n **466 键**、`check:size-caps`（99 基线未动）、selftests-wired（96 main / 36 renderer）全绿。工作区外部并行会话于 03:38 产生 commit `ac9a4551b`，其中已包含本轮 C1 的部分客户端文件（ConversationStep/ConversationPane/local-workbench.css）与相关文档；本提交补入其后完成的「回执摘要走 MessageText」修复、i18n key、CF-07/08/09 配置切片与本轮交接文档，最终工作树包含完整交付。其余外部改动（admin-api/admin-web/mcp-server/baseline）未触碰、未纳入本提交。
+- **下一优先级**：客户端 **ST-01 / ST-02 / LV-01 三条高**（offline 谎报进程存活、读取失败误报停止、日志截断不诚实）→ ST-03/04/05/06、AP-01/CN-02/LV-02/03；配置 CF-10 关于页 3+ 屏；中台 AD-01/02/03/04。
+
+---
+
+## 本次交接（2026-12-12 第 377 轮 · 客户端对话区两条高 + 长会话导航/审批记录、配置页健康面板与本地模型表单）
+
+- **范围**。桌面客户端 5 个实现切片（CV-01/03/04/06/07/08 对话区、CV-02 工具输出、CV-05/09/10 审批记录、CF-01/02/03/11/13/14 健康面板与深色、CF-04/05/06/12 本地模型表单）。最高达到**真机级**。
+- **CV-01 长失败会话失败卡首屏（高）**。首屏定位改为「failed 会话首次进入锚定失败卡顶部」：44 步 failed 会话 1440/1024/760 × 亮暗失败卡可见比例 **0%→100%**、「重新发起」CTA 可见，仍可向下滚动看历史；短 failed / running 行为不变。
+- **CV-02 工具输出截断（高）**。preload 新增 `safeLocalTextClamped`（先脱敏再按 Unicode 码点截断，不切代理对）：1,900→1,900；2,100/12,000→**2,000 字符 +「输出已截断（前 2,000 字符）」**（不再「（无输出）」）；投影 `outputTruncated` / `outputChars`；同时补齐 `LocalApproval.reason/scope/tool` 与 `LocalStepView.writtenFiles` 白名单（CV-05/10 真机链路）。
+- **CV-03/04/06/07/08 长会话（中）**。无新消息也显示「回到最新」（200 步 6,556px/12.48 屏 → 一次点击 gap 0）；展开执行过程后首条工具行进入视口（滚动增量 182px，不再 10 屏）；等待审批时发送按钮 `disabled+aria-disabled` 与提示一致；对话滚动区 `tabIndex=0 / role=region`，PageDown 80→611；1440→1024 resize 后审批卡与允许/拒绝按钮仍 100% 可见（缩放前 ratio 1→缩放后 1，fresh mount 同）。
+- **CV-05/09/10 审批记录（中/低）**。`allApprovals`（pending 在前、decided 在后）贯通 controller；Inspector 新增「审批记录」块（3 行 pending/granted/denied，denied reason 显示，空态「暂无审批记录」）；对话区新增「已处理审批（N）」折叠区（2 条）；「查看产物」打开「文件与改动」tab；完成页文案「改动 5 个文件 · 产物 3 个」（不再合并成 8）。
+- **CF-01/02 健康面板（中）**。诊断空数据整体改「无法判定」（正常 1 / 未知 7 不再谎报「全部正常」）；执行器端口缺失不再渲染「端口 undefined」；1440/1280 健康行 detail 可换行（端口 detail 宽 0→246px），5/8 截断行全部可读，主表单 839px 不变。
+- **CF-03 深色禁用主按钮（中）**。深色禁用保存按钮 1.19:1→**4.89:1**（≥4.5），亮色 4.61:1 不变，启用态品牌绿不变。
+- **CF-04/05/06/12 本地模型表单（中/低）**。新增模型后首个 input 获焦且表单顶部可见（1024 formTop 49 / 800 87），取消/保存后焦点回「新增模型」；`.cfgx-row-title` 12px/600、错误红 11px + `role=alert` + `aria-invalid/describedby`；英文「示例：」改 i18n `Example:`；760/1024 中文最后 hint 完整（bottom 616/598 ≤ footerTop-4），800/1024 English 不回归。
+- **CF-11/13/14（中/低）**。确认条 Esc 后焦点回可聚焦「保存配置」（不再落 titlebar）；Alt+6 生效、Alt+7..9 不崩；`config.theme=dark` 回退时主题 select 显示「深色」。
+- **集成**：`ConversationPane` 新增 `onViewArtifacts`；`LocalWorkbench` inspectorTab 状态外提 hook（函数体 313→300）；`ConfigPage` 保存栏外提 `ConfigFooter.tsx`（主函数 1537→1525）；`i18n.ts` 非注释行 1802/1803（+2）。
+- **验收**。`npm run build` 5.1s exit 0（02:43 产物）；五探针 **18/18（CV-02）+ 17/17（CV-05）+ 58/58（CF-01）+ 17/17（CF-04）+ 47/49（CV-01-03，2 条 CV-08 探针场景不成立）**；独立复核 **56/56**（含正确 CV-08 场景：缩放前后 ratio 1、按钮全可见）；全量 e2e **52/52**；`make check` 4/4（executor 包）、`test:main`、i18n **465 键**、`check:desktop-selftests-wired` 全绿。工作区存在外部并行改动（`apps/admin-api/**`、`packages/mcp-server/**`、`apps/admin-web/**`），未触碰；全局 size-caps 当前因外部 `ExecutionInfoCard.tsx` 改动报红，与本轮文件无关。
+- **下一优先级**：客户端 CV-11/12/13/14（代码块/空会话/拒绝确认 Esc/200 步 DOM）→ 配置页 CF-07 端口钳制矛盾、CF-08 搜索缺字段、CF-09 网络地址重复、CF-10 关于页 3+ 屏；随后可再排客户端全量交互审计。
+
+---
+
+## 本次交接（2026-12-12 第 376 轮 · 中台设置二级导航/收件箱 375、客户端历史页键盘与双份深度审计）
+
+- **范围**。中台 2 个实现切片（R10-03/04/11 设置页二级导航、R10-07 收件箱 375）+ 客户端 1 个实现切片（CR10-07 历史页键盘与三态）；另做**客户端对话区 / 配置页两份只读审计**（各 68 / 105 张截图）。最高达到**浏览器/真机级**。
+- **R10-03 设置页 IA 二级导航（中）**。9 个平铺 Tab 收为 3 组（平台配置 / 集成与计费 / 安全与审计）× 组内 3 Tab，一级用 `Segmented`（radiogroup，非 tablist），`?tab=` 仍是唯一真源、9 个深链全部保留（`?tab=price`→集成与计费、`?tab=ai`→平台配置、非法→token）。1440/1024/820/375 四档 × 亮暗：一级 3 组、二级 3 Tab、**横向溢出 0**、nav 高 **100.4 / 94.4px**（375），页高 980/900；USER 角色 1 个 Tab 不渲染一级组。删除横滚补丁（sync/wheel/mousedown/居中滚动 + CSS 渐隐/more）约 90 行，`settings/index.tsx` 非注释行 1102→1044；R10-04 焦点裁切消失（方向键焦点项 visibleRatio 1.0）。
+- **R10-07 收件箱 375（中）**。文字链 `.qp-tap-link` 补到 **56×24**（原 48×14），分段 label 24px；≤768 三组手风琴 + 每组 10 条「加载更多」；修复 `.qp-row-main { flex:1 1 260px }` 在 column 布局下把 260px 当行高的 bug。实测：walkthrough 夹具页高 **7828→812**、40 条夹具 **14391→2638**；<24px 目标 **24/31→0/11（展开后 0/87）**；首个「批准」top **490<812**、12 条等待输入夹具首个「接管/恢复」top 548；1024/1440 页高与列表 0% 变化。
+- **CR10-07 历史页键盘（低）**。行 roving：`.historyx-row-select` 同时刻唯一 `tabIndex=0`（其余 -1），ArrowUp/Down/Home/End 移动并选中；行菜单 summary 全部 -1，`Shift+F10/ContextMenu` 打开并聚焦首项、Esc 归还；「查看日志/定位」并入菜单，展开后动作只在 open 时进 Tab 序。实测 40 行：从首行到「加载更多」**2 站**（原约 120+）、其它行 Tab 站 0；760 抽屉/日志查看器焦点闭环、Esc 归还；空态/错误态（含重试）/筛选零命中三态 760/1024/1440 无溢出。`HistoryPage.tsx` 非注释行 993/1033、主函数 849/853（外提 `HistoryEmptyState` / `HistoryHeaderActions` / `history-row-bits`）。
+- **对话区审计**（`artifacts/verification/client-ui-r12/conversation-audit.md`，9 探针 / 68 截图）：14 条候选，**2 高**——CV-01 长失败会话首屏自动滚底后失败卡完全在视口外（top −773、可见 0%，易误判成功）；CV-02 工具输出 >2000 字符被 preload 整段丢弃显示「（无输出）」（非截断、无查看全部）。6 中：无新消息时无「回到最新」（200 步 12.48 屏）、执行过程展开不跟随、已决定审批无记录、等待审批 composer 仍可发送、滚动区不可键盘聚焦、resize 后审批卡被截断。
+- **配置页审计**（`config-audit.md`，60 组矩阵 / 105 张）：14 条候选，无高、10 中——CF-01 诊断空态徽标仍「全部正常」且「端口 undefined」；CF-02 右栏健康面板 5/8 行文本截断；**CF-03 深色禁用主按钮 1.19:1**（启用 8.55:1）；CF-04「新增模型」焦点仍在 BODY、表单首屏仅 22px；CF-05 标签无样式、错误与说明同色且无 aria；CF-06 英文界面硬编码「示例：」；CF-07 端口 99999 钳成 65535 同时报错；CF-08 搜索不含主题/自动启动/本地模型；CF-09 网络地址右栏重复连接页；CF-10 关于页 3.1–3.8 屏；CF-11 保存确认条 Esc 后焦点丢到 titlebar；CF-12 中文 760/1024 最后 hint 被切 13/5px；CF-13 Alt+6 缺失；CF-14 主题 select 不回显。
+- **集成清障**：`pages/inbox/InboxGroupCard.tsx` 的 `t(group.labelKey)` 属动态键，已在 `apps/admin-web/scripts/i18n-key-baseline.json` 的 `dynamicCallFiles` 登记并写明取键来源（INBOX_GROUPS 常量表），i18n 守卫恢复绿。
+- **验收**。客户端 `npm run build` 5s exit 0（02:14 产物）；`cr10-07` 探针 **32/33 PASS**（唯一 FAIL 为探针把 roving 期望写成「首行后 39 个行站」，与唯一 Tab 站定义互斥，独立复核以 `rowStopsAfterStart=0 / stopsToMore=2` 判 PASS）；独立复核 **51/51**；全量 e2e **52/52**；admin-web 全量 **563 文件 / 4630 通过 + 1 skip，0 失败**；`make check` 6/6、i18n 守卫（4837 静态键 / 54 动态文件）、`check:size-caps`（99 基线未动）、`check:desktop-selftests-wired` 全绿。
+- **下一优先级**：客户端 **CV-01 长失败失败卡首屏（高）** + **CV-02 工具输出截断（高）** → CV-03/04/07 长会话导航 → CV-05/06/08；随后配置页 **CF-03 深色禁用 CTA** + CF-01/02 健康面板可信度 → CF-04/05/06/11。中台剩余 R10-04 已随二级导航消失、R10-11 已消失；R10-08/09 已完成。
+
+---
+
+## 本次交接（2026-12-12 第 375 轮 · 客户端键盘可达性/窄窗/语言与角标、中台详情错误态与员工详情移动端）
+
+- **范围**。桌面客户端 3 个实现切片（CR10-01+03 工作台键盘、CR10-02+05 状态页窄窗与配置短视口、CR10-04+06 语言与角标）+ 中台 2 个实现切片（R10-02+10 工作台详情错误态、R10-05/06/08/09 员工详情）；另做一轮真机验收。最高达到**浏览器/真机级**。
+- **CR10-01 离屏 rail 退出 Tab 序（高）**。新增 `railPanelState()`：`(narrow900||railCollapsed) && drawer!=='rail'` 时 `<aside>` 加 `inert`+`aria-hidden`，打开抽屉撤销；760 实测 Tab 80 次 `[INVISIBLE]` **19→0**、到 composer **14 站**（≤16）；抽屉 Tab 圈闭（`focusableIn` 排除关闭的 details 内容）+ Esc 关闭并归还 `.wb-rail-toggle`，rail 恢复 inert。
+- **CR10-03 会话列表 roving（中）**。会话行外提 `SessionRow`，只有唯一 Tab 站（选中行；否则第一条可见）；`ArrowUp/Down/Home/End` 移动并同步选中，`aria-current`；行菜单 summary 退出 Tab 序，`Shift+F10/ContextMenu` 打开菜单、Esc 归还；状态 chip 4→1 个 Tab 站（role=toolbar）。1440 到 composer **32→18 站**、会话行 Tab 站 12→**1**、审批「允许一次」≤22 站；所有焦点站可见。
+- **CR10-02 状态页窄窗（中）**。≤959 `.status-body` 改 2 列网格 + `.status-side {display:contents}`；「最近失败」压成跨两列摘要条（order:-2）+ `.log-section`（order:-1）紧随其后，其余 4 卡两列在日志后。760 `.log-section top` **1319→451.1**、800 **1340→437.1**；最近失败 375–439 / 361–425 均在首屏；1024/1440 log/side top **289.1 不变**。
+- **CR10-05 配置短视口（低）**。1024×700 英文最后一条 hint bottom **643.9→615.9**、footerTop 633、**gap 17.1**；800×600 中文字段 gap **57.3** 保持（R374 复验）。
+- **CR10-04 显式语言优先（中）**。`resolveProductLocale` 直接委托 `main/ui-language.ts` 的 `resolveUiLanguage`：显式 `uiLanguage=zh/en` 压过系统语言，auto/未设置才按系统判定。真机：`--lang=zh-CN`+`en` → `lang=en`、6 Tab 英文；`--lang=en-US`+`zh` → 中文；auto 两向正确。`i18n.ts` 非注释行 1803→**1800**（未增）。
+- **CR10-06 角标基线（低）**。基线只 `syncBadge()`，不再因首屏工作台整批清零；「已读」只由用户主动选中/角标直达触发（新增 `useSelectSessionAndMark`）。真机夹具 1 待审批+3 失败：初始 **4**、点击角标 → **3**（只清被看到的一个）、状态页往返仍 **3**。
+- **R10-02 工作台详情错误态（高）**。新增 `DetailRetryController`（首查失败立即错误块 + 0/2/4s 有界重试、最多 4 次请求）+ `useDetailErrorState`；`WorkbenchCenter` 显示「会话详情获取失败（不代表会话不存在）」+ 重试，标题改「会话详情不可用」，隐藏误导的 SSE 降级条。真机：错误块 **93–117ms** 出现、spinner 0、25s 调用 **4 次**（旧 15 次）；重试恢复 200 后详情正常。R10-10 加载中头部「— 个会话 · — 个进行中」。
+- **R10-05/06/08/09 员工详情（中/低）**。版本列表独立 `versionsError/versionsLoading`：500 时只有 **1 条**面板错误（旧 2 条），重试只重查 versions（+1 versions / +0 employee）。375 下 overview/usage/audit `.ant-layout-content` **591/449/759 → 375/375/375**（整页零横滑），版本 2 卡 / 使用 2 卡 / 审计 2 卡 + 记忆升格 1 卡；1440 列数不变（6 / 6·4·4 / 7·6）。audit 加载中骨架不显示空态；grants 空态用 `.ant-empty`。
+- **集成清障**（主 agent）：① R374 引入的 `i18n-route-units.test.ts` 非注释行 901>900 压回 900；② `workbench-approval-result` mock 补 `retryDetail` 返回；③ e2e 夹具按 CR10-04 显式钉住 `uiLanguage:'zh'`（workbench-ux、r4-cross-tab），r4 角标用例改按 CR10-06 新语义（初始 1、点击会话行清零）；④ `LocalWorkbench` 函数体 308→300（`useSelectSessionAndMark` 外提）。
+- **验收**。`npm run build` 5s exit 0（01:49 产物）；三探针 **25/25 + 43/43 + 16/16 全 PASS**；独立复核 34/34 PASS；全量 e2e **52/52**；`make check` **7/7**；admin-web 全量 **561 文件 / 4614 通过 + 1 skip，0 失败**；`test:renderer`、`test:main`、i18n **461 键**、`check:size-caps`（99 基线未动）、`check:desktop-selftests-wired` 全绿。
+- **下一优先级**：中台 **R10-03 设置页二级导航 3/3/3（中）** → R10-04 裁切 Tab 焦点 / R10-07 收件箱 375 触控与分页 / R10-11 375 Tab 折行；客户端剩余 CR10-07 历史每行 3 焦点站、CR-08 参考项；可再排一轮客户端全量交互审计。
+
+---
+
+## 本次交接（2026-12-12 第 374 轮 · 客户端四项低项收口、中台列表 1200–1366 断点与设置表三档）
+
+- **范围**。桌面客户端 3 个实现切片（CR-01/02 CSS、CR-03 搜索零命中主区、CR-04 新建文件阶段）+ 中台 2 个实现切片（AR-01 五类列表断点、AR-02 设置表 + AR-04 小目标 + S5 滚轮回归）；另做**双端只读审计**（客户端 78 组 / 77 张、中台 124 张 + 10 JSON）。最高达到**浏览器/真机级**。
+- **CR-01 配置 800×600 首屏字段被裁**。根因不是 z 序/fixed footer，而是 `(max-width:1100px)` 把 `.cfgx-row-pair` 收成单列后内容超出滚动视口（input 567–601 vs footerTop 549）。短视口 `(max-height:640px) and (min-width:720px)` 恢复两列：800×600 input **bottom 491.7 / footerTop 549 / gap 57.3px**，中心命中 input，保存按钮 558–592 常驻可点；1440/1024 不命中，页脚与列宽零变化。**没有**把 footer 放进滚动流（曾实现后按取舍撤回）。
+- **CR-02 首屏清单按钮 23→28px**。`.wb-setup-item { min-height:28px }`：800×600 / 1024×700 / 1440×900 × 亮暗均 `28/28/28`、同一行、无横向溢出；`:focus-visible` 不因增高变形。
+- **CR-03 搜索/筛选零命中主区占位**。`shouldShowFilteredOutMain` 纯函数（loading/空工作台/selectedId=null/无筛选四反例），占位 `wb-main-filtered-out`（`role=status`、不抢焦点）+「清空搜索/重置筛选」；状态筛选上提到组合层与左栏同口径。真机 1440：旧会话标题/消息消失、清空后原会话恢复；800×600 抽屉态无溢出。i18n **459→461 键**（381 引用，zh/en 成对；两对文案在 `local-agent/texts.ts`）。
+- **CR-04 新建文件阶段**。preload `projectChangeFragment` 以「是不是字符串」为判据（空串合法），新建文件 `before:''` 不再被丢；真机 `data-stage="write"`、文案「正在写入文件」。`local-agent.selftest` **35→36 组**（空串/删除/空文件/对照 10 条断言）。
+- **AR-01 五类列表 1200–1366 断点**。R9 实测 1200–1366 恢复全列后内部横滚（executions 1200 +228 / 1280 +148 / 1366 +62）。紧凑断点 `(max-width:1199px)` → `(max-width:1439px)`：25 组（1024/1200/1280/1366/1440 × 五页）overflow **全部 0**、关键列被固定操作列覆盖 **0**；1440 与 1024 逐列表头 text/width/left 与改动前**逐项一致**。AR-04：任务行内 Switch `aria-label="启用"`，透明 `::after` 把命中区 28×16→**36×24**（四方向 elementFromPoint 均命中）。顺带修复 R8 遗留的 **R16 静态守卫红**（`computeTaskListScrollX` 多行调用不被守卫识别）。
+- **AR-02 设置「系统配置」表三档**。新增 `configTableLayout.ts`：wide ≥1200（220/180/80/100/120，x=820）/ compact 900–1199（180/140/76/84/104，x=704）/ ultra <900（170/150/不收类型标签/104，x=544，整列不渲染避免 colgroup 错位）。1024 overflow **56→0**、3 个操作按钮全部可见且可点（编辑/历史/删除弹窗实测）；769/800 溢出 55/24→**0**；1440 逐列宽与表宽 **1172 完全一致**。新增 9 用例。
+- **S5 Tab 条滚轮回归（R10-01，审计新发现·高）**。R8 把 nav 改成原生横滚并 `transform:none !important`，rc-tabs 的 wheel 监听又 `preventDefault` ⇒ 1024/1100 滚轮/触控板**完全无效**，末尾「TTFV 授权/价目表」鼠标不可达、more 按钮被隐藏。修法：wrap 上 capture+passive:false wheel 做原生 `scrollLeft` 并 `stopPropagation`，到边缘放行页面滚动。1024 实测 `scrollLeft 0→60→155(max)`、末尾 Tab 可见且鼠标点击 `?tab=price`；末端再滚 `prevented=0`、页面 `pageY=212`；1440 无副作用。
+- **AR-04 其余**。工作台频次 chip 22→24px；员工信息表单复制按钮 13.3×15→24×24（aria-label 保持）。
+- **集成期清障**（主 agent）：① 全量 admin-web 4606 用例发现 `console.scope.label` 为 R7 遗留孤儿键（无引用）→ 删除 zh/en 两行；② 全量 e2e 发现 `desktop-smoke` 通道白名单滞后（`personalNode` 4 通道，R361 已落地）→ 补齐白名单（全量 e2e 52/52）；③ `scripts/check.mjs` 新增「改 `src/renderer/**` 补跑 `test:renderer`（1.8s）」，此前 desktop 的 renderer 改动在 make check 里**一次测试都不跑**。
+- **审计**（只读，`artifacts/verification/client-ui-r10/`）：中台 10 条候选（R10-01 本轮已修；**R10-02 高**：工作台会话详情 500 → 永久 spinner +「等待开始」25s 轮询无错误无重试；R10-03 设置 IA 3/3/3 分组；R10-04 键盘焦点落在裁切 Tab；R10-05~11 中低）。客户端 8 条（**CR10-01 高**：760 产品最小宽下离屏 rail 仍可聚焦，Tab 连续 19 站落在 x≈-361 不可见控件；CR10-02 760/800 状态页日志被推到 1.9 屏；CR10-03 32 次 Tab 到输入框；CR10-04 中文系统下选 English 无效；CR10-05~07 低）。
+- **验收**。构建 `npm run build` 5s exit 0；三探针 + 独立复核 **39/39 PASS**（CR-01/02 183 PASS + 4 条探针口径 FAIL 已判非产品缺陷；CR-04 2 条探针口径 FAIL 已判）；`env -u ELECTRON_RUN_AS_NODE` 全量 e2e **52/52 通过**（首轮 51/52 的 desktop-smoke 白名单滞后已补齐）；`make check` **8/8**（含新 renderer selftest 步）；`test:main` / `test:renderer`、i18n **461 键**、`check:size-caps`（99 基线未动）、`check:desktop-selftests-wired`（96 main / 36 renderer）全绿；admin-web 全量 **560 文件 / 4605 通过 + 1 skip，0 失败**（修孤儿键并登记删除许可后复跑）。
+- **下一优先级**：客户端 **CR10-01（高，rail inert）** → CR10-02/03/04（中）；中台 **R10-02（高，详情错误态）** → R10-03 设置二级导航（3/3/3）/R10-04 焦点 → R10-05~07。详见 `artifacts/verification/client-ui-r10/{client,admin}-audit.md`（git 忽略）。
+
+---
+
+## 本次交接（2026-12-12 第 373 轮 · 会话详情 Tab 化、中台空态入口与双端回归审计）
+
+- **范围**。桌面客户端会话详情抽屉 Tab 化 + 中台 S6 工作台空态入口统一；另做**双端改动后回归审计**（客户端 48 张基础 + 146 张交互态；中台 13 页 × 1440/1024 × 亮暗共 52 组 104 张）。最高达到**浏览器/真机级**。
+- **会话详情三 Tab**。`SessionInspector` 从 8 段纵向卡片改为「概览 / 文件与改动 / 审批与回退」3 个 Tab（`role=tablist/tab/tabpanel`），8 段信息全部保留；默认 overview、关闭重开重置；`useDialogFocus` 首焦点落在首个 Tab、Tab/Shift+Tab 圈闭、Esc 归还。1440/800/375 × 亮/暗 18 张截图：无横向溢出、关闭按钮常驻、内容区独立滚动；`workbench-ux` 21/21。
+- **中台 S6 工作台空态**。空会话时只保留左栏「新建会话」1 个入口（修复前实测 2 个：顶栏「发起任务」+ 左栏「新建会话」）；非空态顶栏入口保留并与左栏底部统一为「新建会话」术语；`onNewTask` 与会话创建逻辑未动。workbench 34 文件 207 测试全过。
+- **客户端回归审计**（`artifacts/verification/client-ui-r9/client-regression-audit.md`）：6 Tab × 4 视口 × 亮暗 48 张基础截图全部通过（无横向滚动、无低对比正文、无「截断且无 title」、基础页无 <24 点击目标）；R365–R372 关键路径复核 **41/41 PASS**（角标直达、筛选联动、800 审批、配置满宽/必填、应用 1024/1100、运行阶段进度、失败通知、错误恢复）。剩余 4 条**低**：CR-01 配置 800 页脚首屏压边（可滚到可点）、CR-02 首屏清单按钮 23px、CR-03 搜索零命中主区仍显示旧会话、CR-04 写文件阶段可能显示「正在调用工具」。
+- **中台回归审计**（`artifacts/verification/client-ui-r9/admin-regression-audit.md`）：R7–R8 五项改动（S1 员工工具条 / S2 仪表盘单轴 / S3 五类列表 1024 / S4 员工详情 Tab / S5 设置 Tab）**全部 PASS，无累积损伤**；3998 处对比度抽样 0 失败、body 横向溢出 0、<11px 正文 0。新发现 5 条：**AR-01（中）** 1200–1366 五类列表仍内部横滚且错误信息被固定操作列盖住；AR-02（中）设置配置表 1024 操作列被裁；AR-03（低）员工列表 375 无移动卡片；AR-04（低）Switch 28×16 且任务 Switch 无 aria-label；AR-05（低）设置 Tab 末尾发现性。
+- **验收**。`make check` **5/5**（admin-web typecheck/lint；executor 类型/lint）、`test:renderer`、i18n **459 键**、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 全绿；桌面最终产物四套 e2e **28/28 通过**；中台 workbench 空态新增测试 4/4。证据与报告在 `artifacts/verification/client-ui-r9/`（被 git 忽略，不作文档链接）。
+- **下一优先级**：AR-01（1200–1366 列表错误列可见性，中）→ AR-02（设置配置表 1024 操作列）→ CR-01/02/03/04（均为低）；中台 S5 第二阶段 Tab 分组 IA、S4 各 panel 空态复审仍待排。
+
+---
+
+## 本次交接（2026-12-11 第 372 轮 · 运行阶段进度与中台三项结构性修复）
+
+- **范围**。桌面客户端 1 个切片（FV-05 运行阶段进度）+ 中台 `apps/admin-web` 3 个切片（S3 五类核心列表 1024 响应式、S4 员工详情 IA、S5 设置页 Tab）。最高达到**浏览器/真机级**（桌面真实 Electron；中台真实 Chromium + Vite dev + API 路由夹具）。
+- **FV-05 运行期黑盒**。`view-model.deriveRunStage` / `formatRunElapsed` 按最后一条 step 与状态派生阶段（排队/等待确认/规划/读取工作区/写文件/试跑/验收/整理产物/处理），`ConversationPane` working 行显示「阶段 · 已耗时」，用 `useNowTicker` 每秒刷新，阶段 `role=status aria-live=polite`、耗时 `aria-hidden`。真机 2s stub 三采样：1.2s「正在处理 · 1s」→ 2.6s「正在读取工作区 · 0s」→ 4.0s「正在读取工作区 · 1s」（修复前三点全为「正在处理你的要求…」）。
+- **中台 S3 五类核心列表 1024**。任务/执行/应用/用户/员工五页在 1024 内部横滚全部归零（`scrollWidth/clientWidth` 762/762；修复前 940/1158/1100/1070/980 对 762），状态/关键时间/操作列首屏可见；1440 列数与列宽逐列不变（7/9/7/6/6）；新增共享 `.cx-table-scroll` 纯 CSS 滚动提示（overflow-x + scrollbar-gutter + local/scroll 边缘阴影）。36 个测试文件 308 用例全过。
+- **中台 S4 员工详情 IA**。7 段纵向卡片收敛为 4 个 Tab（概览 / 授权与权限 / 运行与使用 / 审计与记忆），7 个 panel 全部可达；页高 1440 **3731→1517px**、1024 **3864→1619px**；`?tab=` 深链刷新恢复；可见面包屑 1 条且不含裸 `emp-1001`（ID 移入详情字段并保留复制）。新增 `EmployeeGrantAuditSummary` 轻量摘要。`employee-detail` 8/8 + 相关 69/69 测试通过。
+- **中台 S5 设置页 Tab**。1024 下 ADMIN 9 个 Tab 全部留在 DOM 并可点（修复前仅 7 个可见 + 「…」折叠），Tab 条横向滚动 + 左右渐隐 + 隐藏 antd more；`?tab=` 更新与刷新恢复通过；1440 逐项与修复前一致（9/9、宽度一致）。18 个 settings 测试 204 全过。
+- **体量守卫修复（主 agent 集成）**。两处新增超限按 99/99 硬上限真实重构：`EmployeeDetailPage` 把 4 个 Tab 面板体提取到 `EmployeeDetailTabPanels.tsx`（函数体 322→<300）；`UserManagementPage` 把列 render 的两段内联纯展示提到模块级（674→≤669）。重构后 `tsc` 0、`employee-detail` 8/8、`user-management` 39/39、`check:size-caps` 通过。
+- **验收**。桌面最终重建产物 e2e（workbench-ux + cold-resume + r4-cross-tab + r3-tray-config）全部通过；`make check` **6/6**（含 admin-web typecheck/lint/test）、`test:main`/`test:renderer`、i18n **453 键**成对、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 全绿。证据与报告在 `artifacts/verification/client-ui-r8/`（被 git 忽略，不作文档链接）。
+- **下一优先级**：中台 S6 工作台空态入口统一（审计最后一条低风险候选）；S3 剩余边界（1200 宽全列恢复时的滚动提示复核）；S4 Tab 内各 panel 自身的空态/加载态复审；S5 第二阶段 IA 分组（平台配置 / 集成与计费）。客户端其余：会话详情抽屉在小窗的 Tab 化、`check.mjs` selftest 接线（开发脚本，非守卫）。
+
+---
+
+## 本次交接（2026-12-11 第 371 轮 · 会话数据保真、首启引导收口与中台首批修复）
+
+- **范围**。桌面客户端 `apps/executor-desktop` 4 个切片（会话保真 / 首启与模型配置）+ 中台 `apps/admin-web` 首批 2 个切片（员工列表工具条 / 仪表盘趋势图）。最高达到**浏览器/真机级**（桌面真实 Electron；中台真实 Chromium + Vite dev + API 路由夹具）。
+- **FV-01（高）失败分类落盘**。`session-store.normalizeLocalSession` 双向白名单持久化 `lastFailure`；`view-model.failureCardOf` 按 `code` 输出类型化 CTA：401/不可达→「去配置模型」、tool/unknown/aborted→「重新发起」、approval_denied 无按钮、preflight 工作区不可写用 hint 说明。真机验证：网络失败与工作区 0555 两类，重启后 `lastFailure` 仍非 null、失败卡显示类型化 CTA。
+- **FV-02（高）完成页产物可见性**。`runner` 将 `writtenFiles` 结构化写入结论 step，`changedPathsOf` 兼容；完成页新增固定 action row「查看产物 / 复制结论」，Inspector「本会话改动 · 2」列出路径，文件树在 done 后自动刷新。真机实测：stub 任务写 2 个文件 → 结论/磁盘/抽屉/文件树四处一致。
+- **首启与模型配置（FV-03/04/06/07/08/09）**。① 首屏常驻就绪清单（工作文件夹/模型/权限，与 `actionMissing` 同源），完成后其它项仍可见；② 模型深链保存后出现「返回工作台并继续」，模型已选中、prompt 保留；③ provider 行两行布局，1440/1280/1024 无竖排；④ 自动探测区分 chat/embedding，embedding 标「仅向量」不提供「使用」，4 候选中 3 个被过滤；⑤ `ws.recent` 改用 `tWs`，原始 key 消失；⑥ 首屏披露权限档位，首次自动提权（minimal→standard+sandbox）后一次性提示。
+- **中台 S1 员工列表工具条**。根因是共享 `.cx-card-head > div:first-child` 的 `flex-direction:column` 命中了无标题块的卡头；新增只在员工列表启用的 `.cx-card-head--toolbar` 局部变体。1440/1024 搜索与筛选同一行（top 差 35→0px），卡头高 83→56px；768 高 105→74px；tasks/executions/applications/users 卡头裁剪像素差 0。
+- **中台 S2 仪表盘趋势图**。双 Y 轴改单 Y 轴（次数），成功/失败同轴堆叠，失败线距 0 基线 **7.7→135.2px**，成功率改为脚注 + hover tooltip；页头移除重复「项目范围」chip，`scope-group-project` 锚点改 sr-only 保留。dashboard 15 个测试文件 103 测试全过。
+- **验收**。桌面最终重建产物上四套 e2e **27/27 通过（29.7s）**；`make check`（含 admin-web typecheck/lint/test）**6/6**、`test:main` / `test:renderer`、i18n 424 键、`check:size-caps` / `check-desktop-selftests-wired` 全绿；中台 `employee-list.test.tsx` 18 tests、dashboard 103 tests 通过。证据与报告在 `artifacts/verification/client-ui-r7/`（被 git 忽略，不作文档链接）。
+- **下一优先级**：FV-05 运行期阶段进度（本轮未做，审计有 3 采样点证据）；中台 S3 1024 表格响应式（影响面最大，六类核心表）；S4 员工详情 IA 收敛（3731px）；S5 设置页 9 Tab。另：跨 Tab 失败通知已在第 370 轮完成；`check.mjs` selftest 接线仍为开发脚本后续项。
+
+---
+
+## 本次交接（2026-12-11 第 370 轮 · 失败通知、会话名可读性与首次成功审计）
+
+- **范围**。桌面客户端 `apps/executor-desktop` 两项实现 + 两份只读审计（客户端「首次成功」旅程、中台 Web 整体设计盘点）。最高达到**浏览器/真机级**。
+- **失败跨 Tab 通知**（第 369 轮遗留①）。`notifyLocalSessionAttention` 增加 failed 分支：「任务失败」标题 + 清洗后的会话标题（≤40 字，命中绝对路径回退通用文案）+ 失败原因摘要（≤80 字）；coalesce key `local-failed:${sessionId}`；点击仍回工作台。`shouldEmitLocalSessionAttention` 扩展为「进入 waiting_approval 或 failed 的新态」才触发：waiting→failed 会发失败通知，failed→failed 不发，failed→running→failed 会再发。真机主进程 + Notification 替身验证：首次一次、重复不弹、点击路由正确、路径不泄漏；`test:main` / `size-caps` 全绿。
+- **会话名可读性与会话详情抽屉**。`.wb-session-title` 改为两行 clamp（两处声明都改），1440 实测可见字符 21→39（`clientWidth/scrollWidth` 114/114 vs 修复前 114/373），行高 56→61.19px 无重叠，时间/徽标保持单行；rail 保持 280（1024 下改 300 会压窄审批卡/输入框）。**抽屉复审发现真实缺陷并修复**：滚到底时关闭按钮 `top=-749`（不可见）→ sticky 头部后 `top=168`；焦点归还 `BODY`→`wb-inspector-toggle`；800×600 与 375×812 无横向溢出、未被遮挡。真机探针 33/33 PASS。
+- **首次成功旅程审计**（`artifacts/verification/client-ui-r6/first-value-audit.md`，真 Electron + 真 IPC + 本地 stub LLM 跑通选目录→自动探测→发送→审批→成功）。结论：约 **10 个交互、2 个必填项**，模型配置已不是最大门槛（4 个候选一键保存 66ms；relay 2 字段可完成）。高优先问题：**FV-01** 首次失败无出口（`lastFailure` 在 `normalizeLocalSession` 落盘时丢失，三类真实失败都只显示原始错误 +「重新发起」）；**FV-02** 完成页不展示产物且报「本会话改动 · 0」（runner 的 `writtenFiles` 未结构化回写 step，`changedPathsOf` 读不到，文件树不刷新）。中优先：FV-03 首启缺项提示一次性（选完目录后「接入模型」出口消失）；FV-04 模型保存后无「返回工作台」CTA；FV-05 运行期黑盒（2.6s 仍只有「正在处理你的要求…」，阶段藏在折叠区）；FV-06 provider 行在 1440 宽逐字竖排；FV-07 自动探测把 embedding 模型当聊天候选；FV-09 首次发送静默把权限从 minimal 改为 standard+sandbox。低：FV-08 `ws.recent` 原始 key 漏译。
+- **中台 Web 整体设计盘点**。对 `apps/admin-web` 完成只读审计：**13 个核心页面 × 1440/1024 × 亮/暗 = 52 组、104 张截图**（真实 Chromium + Vite dev + API 路由夹具）。三个结构性问题：① **1024 是事实上的半响应断点**——任务/执行/应用/用户/员工/配置六类核心表都进入内部横向滚动（如 executions `scrollWidth/clientWidth=1158/762`），首屏只见 4–5 列且无滚动提示；② **员工详情是唯一未收敛的管理详情页**——7 段卡片纵向堆叠，1440 页高 **3731px**、1024 **3864px**（任务详情 1035），且有两条面包屑；③ 已重构的 dashboard/workbench 仍有设计稿指出的残留（趋势图双 Y 轴、工作台空态两个同义新建入口、设置页 9 Tab 在 1024 溢出）。全站无 body 级横向溢出、无控件重叠、无 <11px 正文。第 7 轮候选 S1–S6（员工列表工具条、趋势图去双轴、1024 表格响应式、员工详情 IA、设置 Tab、工作台空态入口）见 `artifacts/verification/client-ui-r6/adminweb-audit.md`。
+- **验证**。`make check` 3/3、`test:renderer`、`test:main`、i18n 424 键、`check:size-caps` 全绿；改动文件均有真机证据（失败通知主进程链路、rail 33/33、抽屉 800/375）。
+- **下一优先级**：FV-01/FV-02（高，数据保真与结果可见性）→ FV-03/04/05/06/07/09 → 中台审计候选。FV 报告含每条的改动面与验收级别。
+
+---
+
+## 本次交接（2026-12-11 第 369 轮 · 错误恢复、跨 Tab 通知与累计回归修复）
+
+- **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一产品改动对象。交付 GAP-04（错误死胡同）、跨 Tab 系统通知、英文截断与历史文案修正；另做一次全量视觉/交互回归审计（48 张基础截图 + 27 条交互），并**在轮内修复审计发现的 REG-01/02/03/04/05/06/07 全部七条**（其中 REG-01 是 R368 角标点击的真实回归）。最高达到**浏览器/真机级**。
+- **GAP-04 错误恢复**。`actionError` 对外仍是 string（不改 `LocalWorkbench` 接线），结构化信息走 `getActionErrorSnapshot()` 快照桥（沿用 `getConversationFileBridge` 先例）；新增纯函数 `classifyActionError` / `planActionErrorRecovery` 与安全重入闭包（send/decide/cancel/export 等，不可重入时不给假按钮）。`ConversationNotice` 扩展为可选多动作；失败卡按 kind 给「重试 / 打开配置 / 关闭」；`forkError` 原位重试；`SessionRail` 的 `providerError` 接上已存在的 `onRetry`（「重试加载模型」）。真机 send/decide/fork/provider 四类全过（IPC 计数真实增加、错误清除、跳转正确）。
+- **跨 Tab 系统通知**。本地会话首次进入 `waiting_approval` 时复用现有 `Notifier`（开关/静默时段/5s 合并全部沿用，未自建第二套配置）；同会话重复事件去重、离开后再次进入重新提醒；点击通知回到主窗工作台 Tab（新增 `WindowManager.openWorkbenchTab`，与 `openStatusTab` 同形态）。**顺带修复跨层白名单不一致**：`preload` 的 `SWITCH_TAB_VALUES` 只有 4 个 tab，而渲染层白名单有 6 个，`workbench`/`console` 的主进程跳转会被静默吞掉——已对齐为 6 个。系统通知在 macOS 通知中心的实际弹出未验证（受权限/无头限制），链路与去重由 selftest + 真机 tab 跳转覆盖。
+- **累计回归审计与修复**。审计 `artifacts/verification/client-ui-r5/regression-audit.md`：48/48 基础截图无横向滚动、无 <24px 点击目标、无低对比正文、无「截断且无 title」；R365–R368 关键路径 24/25 PASS。唯一 FAIL 是 **REG-01**：角标点击只清零、不定位待处理会话。轮内已修：角标把 `firstNeedSessionId` 交给工作台真正 `selectSession(id)` 后才清零（1440 与 800×600 审批卡 top 333/216 可见）；REG-02 筛选/搜索把选中项过滤后自动选中第一条可见；REG-03 状态页 ≤959px 用 `order:-1` 把右栏提到日志前（最近失败 top 653→361）；REG-04 审批卡增加 ResizeObserver，1440→800 缩放后重新对齐；REG-05 英文筛选改短标签（All/Review/Failed/Done）；REG-06 配置页滚动区底部预留 64px（页脚高 51px）；REG-07 `.copy-val` 12.5px→`--fs-sm`(12px)。
+- **英文与文案**。`StatusWindow` 的「最近失败」任务名与执行器名补 `title`（不增行，基线 1083/953 未动），真机英文 19/19；`i18n.ts` 的 `history.empty.goWorkbench` 由「打开中台工作台创建一个任务」修正为「打开本地工作台创建任务」（与实际跳转一致）。
+- **验收**。最终重建 renderer/main 上四套 e2e（r4-cross-tab + workbench-ux + cold-resume + r3-tray-config）**23/23 通过（25.8s）**，含本轮新增的 REG-02 联动与 send/decide/fork/provider 四类错误恢复用例。全门禁：`make check` 3/3、`test:renderer`（36 个 selftest 全接线）、`test:main`、i18n 424 键成对、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 全绿。重签 `renderer.selftest.mjs` 1959→1960（新 action-error selftest 接线）。证据与报告在本机 `artifacts/verification/client-ui-r5/`（被 git 忽略，不作文档链接）。
+- **下一优先级**：审计第 6 轮候选 + 本轮遗留——① 跨 Tab 失败提醒（当前只通知 `waiting_approval`，`failed` 预留在 notifier 但未接）；② 工作台「会话详情」抽屉在 800×600 的可用性复审；③ 英文长会话名可读性（title 已有，但左栏 260px 仍截断到 ~8 字符）；④ `check.mjs` 无 selftest 接线（开发脚本，非守卫）；⑤ 中台侧两条真栈 e2e 的按钮名断言已同步但未在 CI 前本地跑（需完整 admin-api + DB）。
+
+---
+
+## 本次交接（2026-12-11 第 368 轮 · 跨 Tab 信号、列表信息层级与弹层键盘闭环）
+
+- **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一产品改动对象。第 3 轮对标审计的 5 个候选中交付 3 个（GAP-01/02/03 + GAP-05），GAP-04（错误死胡同）有完整设计草案但**未实现**，留下一轮。另做一次纯重构解决体量棘轮。最高达到**浏览器/真机级**。
+- **GAP-01（高）跨 Tab 信号**。会话进入待审批/失败后，即使用户切到状态/历史/设置等页，工作台 tab 上也会显示数字角标（等待琥珀、失败红），aria-label 带「N 项待处理」，点击切回工作台并定位审批锚点；切回即清零，新事件重新点亮。状态投影只走主进程已有的 `onLocalAgentEvent` + 首屏 `listSessions()`，**不改 controller、不落盘、不造第二条真相**。系统通知未做：`Notifier` 实例的 click 路由在边界外的 `index.ts`，另建实例会复制静默时段/开关配置，裁决跳过。深链参数化（`tab-switch.ts` 白名单）也留待集成。真机 e2e 1/1，反假绿依据审计实测的「六个 tab badgeCount 全 0」。
+- **GAP-02/05 列表信息层级**。搜索无命中不再误报「还没有任务」+「新建任务」，改为「没有匹配的会话」+「清空搜索」（复用 `onQueryChange('')`），总数 N 越界拿不到就没有编造。新增四档状态筛选（全部/待审批/失败/已完成，中英成对、带计数），与 query 取交集，纯过滤/计数函数下沉 `api.ts` 并补 selftest（47/47）。空态折叠判据仍是未过滤的 `firstRun`，无需 controller 配合。真机四组（1440/1024 × 亮/暗）全 PASS。
+- **GAP-03 弹层键盘闭环**。在 `shared.tsx` 提炼共用 `useDialogFocus` hook（首个复选框优先聚焦、Tab/Shift+Tab 圈闭、Esc 关闭、焦点归还、`aria-modal`），接入 R366 新增的文件弹层与连接浮层；`wb-add-file` 锚点未变，ConnectionPanel 保持 `role="region"`。未动被 renderer.selftest 钉死的 ConfirmBar，也没复制第三份焦点逻辑。真实 Electron **纯键盘**探针 16/16（修复前审计实测 `activeInsideDialog=false`、`afterEscape.dialogExists=true`）。
+- **体量棘轮纯重构**。`source-size-baseline.json` 的条目已达硬上限 99/99，不能新增豁免。因此把新增逻辑真实提取：`App.tsx` 角标逻辑抽成 `useWorkbenchAttention.ts`（另把日志 inert effect 抽成 `useLogViewerInert`），MainWindow 函数体 385→300；`SessionRail.tsx` 模块级抽出 `computeQueuedPositions` / `StatusSymbol` / `StatusFilterChips` / `RailEmptyState`，函数体 347→249。**行为等价性逐项论证**，真机 11/11 复跑通过（r4-cross-tab 1/1 + workbench-ux 10/10）。
+- **验收**。最终重建 renderer 上三套 e2e（r4-cross-tab + workbench-ux + cold-resume）**13/13 通过（17.2s）**。全门禁：`make check` 3/3、`test:renderer`（含新接线 session-filter.selftest）、i18n 418 键成对、`check:size-caps` / `check-desktop-selftests-wired`（35 个 renderer selftest 全接线）/ `check:docs` 全绿。重签了 i18n.ts（1801→1803）与 renderer.selftest.mjs（1958→1959）两条基线，理由写明来源。证据与报告在本机 `artifacts/verification/client-ui-r4/`（被 git 忽略，不作文档链接）。
+- **下一优先级 GAP-04（中）**：工作台错误态多为死胡同——`actionError` 只有 Dismiss、`forkError` 无 CTA、`providerError` 只有「请重试」文字。设计草案已在 `artifacts/verification/client-ui-r4/error-recovery.md`（每类错误的动作表、`providerError` 的最小接线点：`onRetry` prop 已存在，只需在 rail 加按钮）。注意 `ConversationNotice` 目前只支持单 CTA，需扩展；`LocalWorkbench` 的 relaunch 调用点在下一轮边界内。后续事项：跨 Tab 通知（需 `index.ts` 接 Notifier click 路由）、tab 参数化深链、`check.mjs` 加 selftest 接线；英文长名省略无 `title`（GAP-05 低）仍未做。
+
+---
+
+## 本次交接（2026-12-11 第 367 轮 · 客户端配置入口、命名与交互收尾）
+
+- **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一产品改动对象；另修一处由本轮改动触发的测试门禁缺陷。3 个文件边界互斥的实现切片 + 1 份只读对标审计（参考库只用代号 R1/R4/R6）并行交付。最高达到**浏览器/真机级**。
+- **FR-09 配置入口**（主进程）。新增零依赖纯函数 `src/main/setup-judgment.ts`（`hasCompletedSetup` / `setupEntryMode`）：`configured===true` **或** adminApiUrl 非空即视为已走完连接流程；托盘 `onOpenConfig` 与 second-instance 共用同一判据，`ACF_FORCE_WIZARD=1` 优先走向导。**`configured` 的安全语义逐字未动**（仍在 `RENDERER_IMMUTABLE_KEYS` 里、置位点只在向导完成链路），没有给渲染层开写权限。B-14/P3-3 两条 selftest 从源码文本共现断言升级为真执行判据 + 共享接线断言。真机托盘 e2e **3/3**（全新→向导、已保存地址仍 configured=false→配置页、forceWizard→向导）。**裁决记录**：首启/重启路径 `:540` 仍按原始 configured 走工作台，与托盘语义不同但都是合理产品行为（工作台是主入口、托盘是明确的设置意图），本轮不强行统一；second-instance 未配置态改为向导已接受。
+- **命名与审批交互**。按钮「中台工作台」→「打开中台网页版」（en "Open platform web app"），tooltip/错误文案同步，中台操作页头部加一句区分说明；中台侧两条真栈 e2e 的按钮 name 正则同步（**真栈未跑**，需完整 admin-api + DB + 双登录，待 CI）。WB-10：拒绝理由输入框改为两段式——默认隐藏，点「拒绝」后展开且按钮变「确认拒绝」，再点才提交；「允许」仍直接提交且理由框不出现，reason 契约与权限语义不变。
+- **顶栏视觉分组**（WB-03，不改名方案）。「执行器」副标加 `aria-hidden` 并去掉竖线弱化；tab 间插 `aria-hidden` 的分隔线，把工作台与其余页面分成两组；**六个 tab 文案、id、顺序、TAB_STORAGE_KEY 全部不变**，避免 8 条按中文名定位的 e2e 变红。真机 83/83 断言通过，并做了负对照（移除分隔线后新断言失败）。
+- **门禁缺陷修复**。`scripts/check.mjs` 把 `e2e/*.spec.ts` 当 vitest 单测传给 `npx vitest run`，而 admin-web 明确 `exclude: ['e2e/**']`，导致只改真栈 e2e 时 `make check` 假红。新增 `isE2eSpec()` 在相邻测试选择阶段过滤，修复后 `make check` 从 6/7 变 5/5 全绿。这是本轮改动触发的真实集成问题，非既有无关问题。
+- **真机验收**。最终重建的 renderer/main 上跑 `cold-resume` + `workbench-ux` + 新增 `r3-tray-config` 三套 e2e：**14/14 通过（18.0s）**。各切片独立真机断言：托盘 3/3、审批与命名 6/6、顶栏 83/83。英文界面两档视口无溢出/按钮不折行（审计截图 10 张）；部分切片截图因并行 agent 清理 `test-results/` 未留存，结论以各报告实测数值与本轮 14/14 e2e 为准。证据与报告在本机 `artifacts/verification/client-ui-r3/`（被 git 忽略，不作文档链接）。
+- **门禁**。`make check NO_SYNC=1` 5/5、`npm run test:renderer`、i18n 409 键、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 全绿。按实测重签两个测试文件体量基线（`main-index.selftest.ts`、`renderer.selftest.mjs`），`why` 写明判据升级与守卫新增。
+- **对标与下一优先级**。只读对标审计发现的最高缺口是 **GAP-01（高）**：本地会话进入待审批/失败时，顶栏 6 个 tab 角标全为 0，用户切到其它页就看不到会话被卡住——信息流转缺最后一公里。其余候选：GAP-02 搜索无命中误报「No tasks yet」且无清空出口；GAP-03 文件弹层 `role=dialog` 但无初始焦点/Esc/焦点归还；GAP-04 工作台失败只有 Dismiss 或「请重试」死胡同（历史/应用页有原位重试）；GAP-05 英文长名 ellipsis 无 `title`。另记：`i18n.ts:1125` 的 `history.empty.goWorkbench` 仍写「打开中台工作台创建任务」但实际跳本地工作台，文案与行为不符。后续事项：`check.mjs` 尚无 selftest 接线；中台侧 e2e 还有第三处按「中台操作」tab 名定位（`:355`），将来 tab 改名须同步。
+
+---
+
+## 本次交接（2026-12-11 第 366 轮 · 客户端状态表达与信息流转）
+
+- **范围**。继续以桌面客户端 `apps/executor-desktop` 为唯一改动对象（中台未改）。上一轮审计报告里的 4 个高/中优先级路径切成 4 个文件边界互斥的切片并行交付：桥接层 queued、状态页右栏、工作台空态与状态形状、对话区状态与动作。最高达到**浏览器/真机级**。
+- **状态不再误导**。WB-01（高）根治：preload 的 `LOCAL_AGENT_STATUSES` 与本地类型补齐 `queued`（此前两处缺值让 `oneOf(..., 'idle')` 吞掉排队态），所有状态投影共用 `projectLocalSessionSummary`，无第二处白名单；真机 e2e 同时覆盖 `getSession` 详情与 `listSessions` 列表两条读路径及排队元数据透传（**2/2**）。界面接上 `resumeQueueHint()`：会话头显示「待续跑」、左栏显示带序号的排队标记、`queued` 纳入活跃态使「取消」可用。用户不再把未完成任务误读为「空闲」。
+- **信息流转**。状态页右栏重排为「最近失败 → 日志文件 → Agent 托管 → 中台连接 → 连接信息」，排障信息首屏可见（实测最近失败 `top=290px`），去掉重复的平台地址（出现次数 2→1），新增纯 CSS 滚动提示（scroll timeline，无溢出/滚到底自动隐藏，`pointer-events:none`，reduced-motion 友好），右栏与日志 10px 文本归零（14/14 真机断言）。工作台空态按 `firstRun` 折叠 280px 左栏，主区 1107→1399px，顶栏只留一个主 CTA。对话区：失败卡正文直出根因并去掉重复「重新发起」；800×600 待审批会话打开后审批卡顶部对齐视口（实测 `top=216.4px`，修复前约 408px）；composer 新增「添加文件」弹层与 chip 载入状态；消息下方出现「改动了 N 个文件 · 查看/撤销」入口；文件 chip 可访问名含「移除」，终态隐藏取消。
+- **真机验收**。最终重建的 renderer/main 上运行 `e2e/cold-resume.spec.js` + `e2e/workbench-ux.spec.js`：**11/11 通过（15.5s）**，覆盖 queued 投影、排队提示与取消、失败根因、800×600 审批可见、文件入口与无障碍名。各切片另有独立真机断言：桥接 2/2、状态右栏 14/14（1440 亮暗 + 1024 + 900/800 断点）、工作台左栏 8/8（含 workbench-ux 5/5）、对话区 16/16（双视口 × 双主题 × 4 场景）。反假绿用变异反证与磁盘夹具前置断言。截图与指标见本机 `artifacts/verification/client-ui-r2/`（被 git 忽略，不作文档链接）。
+- **门禁**。`make check NO_SYNC=1` 3/3、`npm run test:renderer` 全绿（409 键 i18n 成对）、`check:size-caps` / `check-desktop-selftests-wired` / `check:docs` 通过。本轮无需重签体量基线（各切片把增长控制在既有余量内）；跨切片 CSS 契约已复核：对话区需要的 `.wb-queue-hint` / `.wb-file-picker` / `.wb-file-chip-status` / `.wb-changes-entry` 四类名由工作台切片加入 `local-workbench.css`，组件与样式一一对应。
+- **边界与后续**。WB-10（拒绝理由输入仅在选「拒绝」时显示）落点 `ConversationStep.tsx` 不在本批任何切片边界，审计严重度为「低」，留下一轮。WB-03（顶栏分组/命名）需同时改 `App.tsx` / `base.css` / `i18n.ts` 且有 8 个 e2e 按中文 tab 名定位，需单独排期。**下一优先级 FR-09**：通过配置页连接的用户（configured 仍为 false）从托盘「打开配置」会重复弹 5 步向导；裁决是保留 `configured` 的渲染层不可写安全语义，改托盘与第二实例用主进程自推判据（如 adminApiUrl 非空），并同步重写 `main-index.selftest.ts` 的 B-14 / P3-3 两条旧断言。勘察与真机托盘探针方案已存本机 `artifacts/verification/client-ui-r2/FR09-PLAN.md`。其余后续：`connect-render.selftest.ts` 未接线；「中台工作台」按钮改名须同步中台侧两条真机 e2e。
+
+---
+
+## 本次交接（2026-12-11 第 365 轮 · 桌面客户端 UI/UX 整体优化）
+
+- **范围与口径**。用户明确本次优先级是**客户端**（`apps/executor-desktop`，Electron 渲染层），不是中台；中台仅做副产品基线、未改代码。四份只读审计（首启与中台连接 15 条、台账与配置 27 条、外壳与状态页 9 条、本地工作台 15 条）全部基于**真实 Electron 构建 + 带夹具数据**完成，共 66 条发现；按用户可感知路径切成 7 个文件边界互斥的实现切片并行交付，主 agent 集成时另补一条通用分区深链。最高达到**浏览器/真机级**。
+- **首启与连接**。工作台空态副标题不再承诺「无需配置模型」，改为如实说明需先选工作文件夹并接入模型；缺项错误条给出「选择工作文件夹 / 接入模型 / 关闭」三个可点击出口。连接浮层首开不再只显示「·」：IPC 信封经拆包与形状守卫，非法态显式显示「未知」；「未配置」时主行动改为「去配置平台地址」，文案与中台操作页同源。关闭提示去掉「执行器继续运行」这一与事实不符的断言（默认首启并不启动执行器）。详见本机 `artifacts/verification/client-ui-r1/audit-first-run.md`（`artifacts/` 被 git 忽略，为本机证据，不作文档链接）。
+- **信息呈现**。历史页失败行从整行红底改为白底 + 左色条（实测常态失败/成功/运行中行底均为 `rgb(255,255,255)`，选中红分量差 44、hover 差 22），「同任务最近」改为 4 近邻 + 最近成功锚点并显示连续失败次数；失败详情的「相关设置」按错误关键词直达配置页 Python / 网络分区（新增通用分区深链，白名单只接受这两个分区，5/5 真机断言通过）。应用页断点按设计规范从 960 对齐到 1100，窄窗切紧凑列表后 20+ 字应用名完整可见，删除版本确认条从抽屉顶部下沉到版本行下方（实测间距 8px）。配置页区分「需保存 / 即时生效」、静默时段显示可见起止标签、必填占位改「必填」、1024 宽输入框右侧空白 165px→0px；未保存内网地址点测试连接改为中性提示 + 就地保存入口（**安全策略不放宽**，仍拒绝未保存私网目标）。中台操作页解释「本机节点 / 我的设备」区别并补容器内边距（实测文字距边 17px），登录网络错误不再外露 `fetch failed`。
+- **真机验收**。最终产物（renderer 与 main 均为本轮重建）上运行 `ui-baseline.cjs`：**66 张截图（六页 × 亮/暗 × 1440/1280/1024/800 四档）+ 同名指标 JSON**，暗色 `data-theme=dark` 全通过、四档视口断言通过、全部 `scrollX=false`、夹具历史 10 条与应用 7 版本全命中。各切片另有独立断言：首屏 3/3、连接浮层真机全通、历史 51/51、应用亮暗各 44/44、配置 11/11、中台文案 13/13。反假绿采用变异反证与「构建产物包含新标识/构建晚于最后编辑」双重核对。证据见 `artifacts/verification/client-ui-r1/{baseline,after}/`。
+- **门禁**。`make check NO_SYNC=1` 3/3、`npm run test:renderer` 全绿（含新接线的 `connection-test-view.selftest.mjs` 与 `history-error-link.selftest.mjs`）、i18n 402 键成对 + 7/7、`check:docs` / `check:size-caps` / `check-desktop-selftests-wired` 通过。本轮按实测重签了 6 个体量基线（renderer.selftest.mjs、HistoryPage、ConfigPage、AppsPage、i18n.ts 等），每条都在 `why` 写明改动来源；顺带修好 HEAD 遗留的 `workbench-local-file-access.selftest.ts` 未接线问题（main 96 + renderer 34 个自测现全部接线）。
+- **发布前置与边界**。桌面端需随中台一起发布新 renderer/main 构建；设计规范已同步（应用页断点 1100、删除确认就地锚定）。未覆盖：暗色下部分新组件外观（大部分已由 66 张基线覆盖）、英文界面、Windows/Linux、原生对话框/托盘真实鼠标点击、独立工作台 WebView 窗、执行器在线态的部分徽章。真实鼠标下拖拽区是否吞点击，自动化无法证明，需真机点验。
+- **下一优先级**（见 [ROADMAP](ROADMAP.md)）：工作台 WB-01——重启后未完成会话被显示成「空闲」（preload 白名单缺 `queued`，主进程确实会写入该值，渲染层「待续跑」文案与排队提示函数已存在但不可达）；状态页右栏按排障优先级重排（在线时「最近失败/日志文件」被挤到视口外，且平台地址重复显示）；工作台入口与状态表达（WB-02/04/05/06/07/09）；托盘「打开配置」改用「地址非空」判据（FR-09，保留 `configured` 的渲染层不可写安全语义）。后续事项：`connect-render.selftest.ts` 未接线 npm script；「中台工作台」按钮改名须同步中台侧两条真机 e2e。
+
+---
+
+## 本次交接（2026-12-11 第 364 轮 · 桌面员工本地文件问答）
+
+- **使用路径**。用同一账号登录桌面中台连接和「打开工作台」。管理员启用 `local.file.read` 并将其加入员工的已发布版本及用户授权。在该员工的会话中打开「询问本地文件」，输入问题并选择一个 UTF-8 文本文件。原生确认显示员工名、文件名和模型接收范围，批准后才读取。回答在当前面板临时显示，收起、切换会话或退出登录会清空。详见 [本地文件问答契约](plan/client-employee-local-file-access-v1.md)。
+- **许可与审计**。迁移 229 为单次许可绑定员工会话、使用者、工作台与桌面登录会话、在线个人节点及其凭据摘要。票据最多有效五分钟，确认与审计在同一事务提交。消费前复核身份、节点和授权，再使用该会话锁定版本的人设调用中台配置的模型。`audit_action` 可按 `local.file.read` 筛选批准与拒绝。应用仅当次处理问题、正文和回答，路径及文件名保留在本机。
+- **第 4 级**。重建 Nest 和 Electron 并运行 Web 生产构建，Playwright **5/5 通过（24.3 秒）**。真 PostgreSQL 和 Redis 下验证同账号双登录、并发批准只审计一次、并发消费只送一次模型请求、原生对话边界拒绝与允许、回答回显、关开面板清空、普通浏览器隐藏入口。独立验证离线、过期、撤销登录、撤销员工授权以及设备凭据轮换。旧票拒绝且模型零调用，新票仍可用。本机证据见 `artifacts/verification/employee-local-file-access-v1/evidence.json`，复跑命令为 `cd apps/admin-web && npx playwright test -c scripts/playwright.employee-local-file-access.config.ts`。
+- **覆盖边界**。真栈使用 macOS Electron 与 Chromium。原生选择与确认方法由测试返回选择结果，仍核查应用传入的窗口和文案。使用本机确定性模型替身，未连接生产模型。真栈业务断言完成后，Electron 正常退出超过十秒，测试只终止本次启动的进程并确认清理。隔离数据库、Redis 容器、目录和端口均无残留。
+- **单测与门禁**。`make check NO_SYNC=1` 通过 13 项，其中后端相邻测试 5/5，Web 相邻测试 17/17。桌面主进程与桥接自测通过，覆盖安全文件读取和同步阻止登录切换期间启动问答。提交前门禁 4/4，迁移 185 项登记、路由鉴权、OpenAPI Schema 和双语文案检查通过。
+- **发布前置**。后端应用迁移 229，部署匹配的桌面和 Web 构建。功能面向已授权员工会话中的单个 UTF-8 普通文本文件，最多 16 KiB。启用地址须为 HTTPS 或同机回环 HTTP，桌面需要支持安全只读打开。生产模型使用自身的数据留存策略。后续按 [数字员工专项规划](plan/digital-employee-program.md) 推进 C4 的跨账号会话与记忆隔离和个人节点派发隔离验收。
+
+---
+
+## 本次交接（2026-12-11 第 362–363 轮 · 桌面员工会话与个人工位）
+
+- **工作台**。桌面端从「打开工作台」进入，Web 从 `/workbench` 进入。同一中台账户可在「我的员工」选择已授权员工，分享 `/workbench#workbench?employeeId=<UUID>` 或刷新后继续使用该员工。发起与历史沿用 `employee_chat`。员工目标解析期间或失效时禁发，切换目标时提示保留或放弃未发送草稿。密码与 TOTP 共用回跳路径，同页签 SSO 回调消费一次暂存目标。产品契约见 [客户端员工 C2](plan/client-employee-employee-list-v1.md)。
+- **工位视图**。`/client-employees` 从普通用户的侧栏或管理员「资源」进入。普通用户读取 `/api/nodes/mine`，管理员读取 `/api/nodes`。页面仅显示个人节点和指纹末 8 位，账户变化时销毁上一账户的列表并取消旧请求。已有节点 DTO 用 `ownerUserId` 表示归属。
+- **真实缺陷修复**。工作台从浏览器共享存储预先加载会话后，点击同一个历史会话曾清空已加载的时间线，新用例在旧实现上复现。重复恢复同一个 ID 现在保留详情和 SSE。PostgreSQL 验收还发现旧列宽 16 无法保存已允许的 `shared_workstation`。迁移 228 将列拓宽到 32 字符，保留 CHECK 和存量数据。
+- **第 4 级（C2）**。在 Vite 生产构建、Nest、PostgreSQL、Redis 上运行 `cd apps/admin-web && npx playwright test -c scripts/playwright.client-employees.config.ts`，**3/3 通过**。普通用户只见本人的工位，管理员在窄屏见到两人的工位，列表排除共用节点。真实登录回跳后刷新能恢复所选员工，点击侧栏「工作台」后选择继续编辑会保留员工深链和未发送正文。新标签页打开同一历史会话后仍显示首条消息。从 Electron 发起会话后，用同一账号在 Chromium 打开真实会话历史。数据库核对 owner、thread、员工版本和首条消息 `seq=1`。无授权用户收到 403，数据库中会话与线程均零新增。本机证据见 `artifacts/verification/client-employees-v1/evidence.json`。Electron 完成业务断言后正常退出超时，测试只终止其启动的进程。隔离库、Redis 容器、子进程和端口均已清理。
+- **第 3 级（R363）**。隔离 PostgreSQL 16 中运行 `node-owner-profile-check-migration-real-pg`，**5/5 通过**。迁移前 `22001`，迁移后接受合法枚举，未知值仍触发 `chk_node_asset`。无长值时可恢复列宽。有长值时收到 `22001`，PG 保留原数据和列宽。生产构建验收使用重建的 Nest 进程，实测启动应用迁移 228、列宽 32、共用工位写入和 API 回读。部署 API 构建产物需执行 228。仍需保留当前资产归属时，应维持放宽后的列宽。
+- **第 2 级及门禁**。`make sem-sync` 后 `make check NO_SYNC=1` 通过 6 项，邻近测试 177/177。管理台全量 555 个测试文件、4567 条通过、1 条跳过。体量、i18n、文档、迁移登记与对称性、时区及类型漂移检查通过。C2 浏览器只覆盖 Chromium/Electron，实际发起会话落库已证实，外部 SSO、真实模型与执行器另需验收。
+- **下一交付**。先为 C3 验证工作台的当前会话与在线个人节点的身份绑定，以及原生确认、事务审计和一次性票据的失效。现有文本预览通道只用于显示，正文读取继续依赖这条授权链经真机验收。设备 Console 与工作台 WebView 分别持有不同登录会话，工作台窗口来源与节点指纹都不足以证明两边是同一账号。
+
+---
+
+## 本次交接（2026-12-11 第 361 轮 · 客户端员工 C1：设备绑定 + personal 节点闭环）
+
+**一句话：把「执行器在线」和「员工工位在线」拆开后，第一次让这台电脑以 personal 节点身份出现在中台：桌面端自动派生设备指纹、注册/心跳/锁屏休眠下线，中台新增 owner 作用域主动下线端点，桌面「本机节点」卡显示 7 态与脱敏身份；真栈 Electron + 真 PG 三用例证明登录在线、退出离线、重启不换设备。**
+
+- **契约**：[client-employee-device-binding-v1.md](plan/client-employee-device-binding-v1.md)（R361 冻结）；A §2.1 / B/C §2.2 / C §2.3 / D §2.4。
+- **切片 A（后端，唯一 Organizer 执行）**：新增 `POST /api/nodes/:id/offline`（JWT + `@WriteGuard('node',{scope:'authenticated'})`，200，`NodeResponseDto`）；`markOfflineForOwner(nodeId,userId)`：online→offline 条件写、offline 幂等零写入、他人/不存在统一 422、orphaned/revoked 400；不改归属/令牌/画像/心跳时间。单测 24/24、真 PG e2e 5/5、生成链重跑（393 operations / 340 paths），反假绿去掉 owner 谓词转红后逐字还原。
+- **切片 B（桌面主进程）**：`personal-node/{device-identity,node-store,node-client,lifecycle,manager,ipc}.ts`；指纹 `desk-`+sha256[:32]（darwin IOPlatformUUID / linux machine-id / win32 MachineGuid），令牌只存 `enc:ss:` 信封（无 safeStorage 拒绝注册），60s 心跳 + 15/30/60/120/180s 退避，401/422/conflict 三态分流，`powerMonitor` lock/unlock/suspend/resume + login/logout 钩子，`shutdown` 3s 上限；`personalNode:getStatus|reconnect` + `personalNode:changed` 广播，nodeId 跨桥截前 8 位。
+- **切片 C（桌面渲染层）**：`PersonalNodeCard` 放在「我的设备」之上、登录分区之外（未登录只显示提示、不发 IPC）；7 态徽标、指纹末 8 位、心跳相对时间、版本与「重连」；只在激活且已登录时拉取并订阅，卸载退订；zh/en 成对文案。
+- **切片 D（真栈 L4 + C2 设计）**：`e2e/personal-node-real-stack.e2e.js` + 专用 config（独立库 `autoflow_r361_e2e`、端口 3131、独立 userData、生产姿态 + `ALLOW_LOOPBACK_CORS=true`）；C2 设计稿 `docs/plan/client-employee-employee-list-v1.md` 冻结（复用 `/api/nodes/mine` + `/api/employee-desk`，`#workbench?employeeId=` 深链，无新端点/迁移）。<!-- metric-docs:ignore-unknown 这是 e2e 专用数据库名，不是 Prometheus 指标 -->
+
+- **真栈抓到的既有缺陷（本轮修复）**：`POST /api/auth/login` 只回 token 不回 user；旧 `asString` 把 Postgres 数字 `id` 吞成空串 ⇒ 生命周期永远 unauthenticated、管理员被显示成普通用户。新增 `asUserId`（number/纯数字）+ 一次 `GET /api/auth/profile`（3s 上限，失败不阻断登录）取权威 id/username/role。
+
+- **分层证据**
+  - **第 4 级（真栈 Electron，本轮最高）**：Playwright **3/3 passed / 4.0s**——① PG 行 personal/online/owner + UI 在线 + 只露指纹末 8 位与 nodeId 前 8 位；② 退出登录同一行转 offline（id 不变、行数 1）；③ 同 userData 重启 node id 不变、不新增行。反假绿：注释 `takeOffline('logout')` 后 ② 20s 超时转红，逐字还原并重建后复跑 3/3 绿。
+  - **第 3 级（后端真 PG）**：`node-offline-real-pg` **5/5**（online→offline 且归属/令牌/心跳不变、他人 422、幂等、orphaned/revoked 400、401）。
+  - **第 2 级**：后端 jest 24/24、`typecheck`/`typecheck:specs` exit 0；桌面 `tsc` 主/渲染/selftest 三套 exit 0；`device-identity` / `lifecycle`（11+4 组）/ `personal-node-ui`（6 组）/ `acf-live` / `token-crypto`（补 node-store 依赖加载）全绿；`lint:renderer` 0 error；`test:renderer` 全绿。
+  - **门禁（本轮实测）**：`check:docs`（含新增 C1/C2 文档登记与 node.md 端点表 7 行）、`check:size-caps`、`check:api-reference`、`check:api-i18n`、`check:interface-maps`、`check:response-schema`、`check:api-error-format`、`check:route-authz` 均绿（后端切片 A 侧由 Organizer 跑并回报）。
+  - **未跑**全量 admin-api jest / admin-web 回归；桌面 `test:main` 全量见本轮 CI 结果（本轮修复了 config-store 新增依赖导致的 token-crypto 自测加载失败）。
+
+- **边界**：不模拟 OS 级锁屏/休眠事件（只有 login/logout/restart 走真 Electron）；machine_token 服务端仍不校验（契约 §6 明确边界）；真栈库保留供人工复查、不自动 DROP；C2/C3/C4 未开工，C2 仅有设计稿。
+
+- **Git**：本轮改动未提交（lead 收口后统一提交 develop，不 push）；main 保持与 origin/main 一致。ROADMAP 客户端员工线：C1 本轮交付，下一优先级 C2（员工列表 + 深链）。
+
+---
+
+## 本次交接（2026-12-11 第 360 轮 · 记忆升格结果通知 v1：升格批准/拒绝主动送达）
+
+**一句话：R355 团队记忆升格审批后，申请人不会主动收到结果通知；本轮在既有站内通知中心链路上补 memory promotion 两类结果通知——approve/reject 成功+审计后 best-effort 写 `user_notification`，顶栏铃铛展示，点开标记已读；v1 只通知升格结果，不替代审计或其他渠道。本轮为既有 A/B/C/D 代码的验收收口：补齐此前欠验收的 C（真 PG 第 3 级）与 D（真栈浏览器第 4 级）证据，并回填台账。**
+
+- **契约**：[memory-promotion-notification-v1.md](plan/memory-promotion-notification-v1.md)（lead 冻结）；A §2.1 / B §2.2 / C §2.3 / D §2.4。
+- **切片 A（后端，已提交 `7edf06b21`）**：`MemoryPromotionService` 末尾 `@Optional() UserNotificationService｜null` 注入，审计之后 best-effort 调 `service.create`；approve 写 kind `employee.memory.promotion.approved`、payload `{requestId,employeeId,memoryId,promotedMemoryId,note?,decidedBy}`、userId=`req.requesterUserId`；reject 写 `...rejected`、无 `promotedMemoryId`；note 仅 decisionNote 有值时出现；通知失败只 warn 不回滚审批/team 行/审计，无通知服务静默降级。按 lead 裁决不改 `MemoryModule` 导入/导出，改 `UserNotificationModule` 加 `@Global()`（AppModule 已注册 → 真栈全局可注入，standalone e2e 注入 null 跳过）。
+- **切片 B（前端）**：`NotificationBell.tsx` 两个 promotion kind 分支命中 `approved/rejected`，zh/en 文案「记忆升格已批准/被驳回」；未读计数、单条已读、下拉清单复用既有通知中心链路。
+- **切片 C（真 PG，本轮收口）**：`memory-promotion-notification-real-pg.e2e-spec.ts` + helper，独立 schema `mpn_${RUN}`，迁移 209/210/211/213/215/217/225/227；C1 approve 落 approved kind + unread=1 + team 行保留；C2 reject 落 rejected kind、无 promotedMemoryId、B 用户隔离；C3 通知写入失败注入仍 200，team 行/审计照常。反假绿两条：① `writeNotification` create→no-op 转红 C1/C2；②（本轮补）list/unreadCount where 去掉归属 userId 转红 C2 跨用户隔离；均逐字还原、sha256 往返匹配后复跑绿。
+- **切片 D（真栈，本轮收口）**：`memory-promotion-notification-real-stack.spec.ts` + config（API 3125 / web 5192，`--strictPort`，双视口）；全链路 provision → 写记忆+申请 pending → ADMIN 批准 + promotedMemory + approved 通知 unread=1 → 铃铛「记忆升格已批准」→ 单条已读 readAt 写入 → 计数 0 刷新仍 0、真 PG `read_at` 落库。反假绿 `markReadViaUi`→`markReadLocalHide`（仅本地隐藏、不调 read API）转红在「计数应归零」badge 仍 visible；还原后双视口复跑绿。
+
+- **本轮验收收口动作**
+  1. 复核工作区干净（git 仅 `M docs/PLAN-CLAIMS.md`）；size-caps 红灯经实跑确认已在前序体量修复收口（exit 0，warn 不计红）；`test:docs` exit 0（D config 落地 admin-web/scripts 后契约裸路径已解析）。
+  2. C 真 PG 正向 3/3；补齐第二条隔离反假绿后还原复跑 3/3；D 真栈双视口 2/2、反假绿 PASS；跑完清理临时账号 2、员工 5、能力 5，复核三类残留计数 0，库外口令 env 已删。
+  3. 代码面定向复核：A service jest 26/26、B bell vitest 9/9；admin-api / admin-web `tsc --noEmit` exit 0；B 文件 eslint exit 0。
+  4. `PLAN-CLAIMS` R360-MPNOTIFY-A-01 行回填 B/C/D 分层证据、最高级别 L4 与未证明项；功能提交仍 `7edf06b21`、夹具/时区豁免 `c4b880945`，本轮无新代码提交。
+
+- **分层证据**
+  - **第 4 级（真栈浏览器，本轮最高）**：Playwright **2 passed / 23.1s**（desktop 9.6s + narrow 8.9s）；6 截图、evidence ×2、`pageErrors=[]`；unread 链 `0→1→0→0`、kind `employee.memory.promotion.approved`；反假绿 exit 1 转红 → 还原 shaMatch → 复跑 2 passed / 20.6s，verdict PASS。
+  - **第 3 级（真 PG）**：**3/3 passed / 2.205s**；反假绿① 2 failed、反假绿② 1 failed，还原复跑 **3/3 / 2.197s**；真通知行/payload/归属/隔离/故障注入不回滚。
+  - **第 2 级**：后端 A service **26/26**（0.434s）；前端 B bell **9/9**（263ms）；api/web tsc exit 0、eslint exit 0。
+  - **本轮未跑**全量 admin-api/admin-web 回归（仅定向单测 + 真 PG + 真栈）；全量面以 R359 轮结果为准。
+  - **门禁（本轮实测）**：`check:size-caps` exit 0；`test:docs` exit 0；真库 `autoflow` 迁移 225/227 已应用、`public.user_notification` 存在。
+
+- **边界**：真实 LLM 会话/执行器未启动；拒绝路径浏览器 UI 旅程未走（拒绝通知由 A 单测 + C 真 PG 覆盖）；浏览器仅 Chromium，未覆盖 Firefox/WebKit；他人通知不可见的第二视角 UI 旅程未在浏览器走（跨用户隔离由 C 真 PG 证明）；通知写入失败不回滚由 A 单测 + C 故障注入证明，未在浏览器复现；无新表/错误码/端点/迁移。
+
+- **Git**：功能提交 `7edf06b21`、夹具/豁免 `c4b880945`（均在 develop，未 push）；本轮仅文档回填（PLAN-CLAIMS 本行 + 本交接段），无 src 改动。main 保持与 origin/main 一致；R357 遗留的 CI 复核项（真栈 e2e、windows runner）与 `develop→main` 合并属另一未决线。ROADMAP 下一主线为客户端员工 C1–C4（设备绑定/列表/本地能力申请/隔离红队，均未开工）。
+
+---
+
 ## 本次交接（2026-12-11 第 359 轮 · 站内通知中心 v1：授权结果主动送达）
 
 **一句话：用户提交员工授权申请后只能反复刷新「我的申请」才知道 ADMIN 是否批准/拒绝；本轮补站内通知：批准/拒绝时 best-effort 写一条 `user_notification`，顶栏铃铛显示未读气泡，点开查看并标记已读；v1 只覆盖授权申请结果，不替代审计或 webhook channel。**

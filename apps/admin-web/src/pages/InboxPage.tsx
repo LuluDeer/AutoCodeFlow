@@ -32,6 +32,7 @@ import { INBOX_GROUPS, matchesInboxQuery } from '../components/inbox/InboxGroups
 import { useInboxWriteActions } from '../components/inbox/useInboxWriteActions';
 import PublishApprovalCard, { PUBLISH_TOOL_NAME } from './inbox/PublishApprovalCard';
 import InboxSection from './inbox/InboxSection';
+import InboxGroupCard from './inbox/InboxGroupCard';
 import { parseInboxSectionsParam } from './inbox/inboxSectionsParam';
 // QUEUE-PAGES-V5：本页私有版式词汇（分组小节 / 行内主次 / 空小节压行）
 import '../styles/queue-pages-v5.css';
@@ -41,6 +42,7 @@ import { agentKindLabel } from '../utils/agent-label';
 import { formatRelativeTime } from '../utils/timeFormat';
 import { useAuthStore, isAdminUser } from '../store/auth';
 import { isAdminOnlyRoute } from '../routes/route-registry';
+import { useIsMobile } from '../hooks/useIsMobile';
 import {
   isInboxAllClear,
   isSectionVisible,
@@ -227,7 +229,7 @@ function InboxRowActions({
 
   if (READONLY_SECTIONS.has(item.section)) {
     return canFollowDetailUrl(item.detailUrl, canWrite) ? (
-      <Link to={item.detailUrl!} style={{ fontSize: 12 }}>
+      <Link to={item.detailUrl!} className="qp-act-link qp-tap-link">
         {t('inbox.action.viewDetail')}
       </Link>
     ) : null;
@@ -264,7 +266,7 @@ function InboxRowActions({
             </Button>
           </Tooltip>
           {canFollowDetailUrl(item.detailUrl, canWrite) && (
-            <Link to={item.detailUrl!} style={{ fontSize: 12 }}>
+            <Link to={item.detailUrl!} className="qp-act-link qp-tap-link">
               {t('inbox.action.viewDetail')}
             </Link>
           )}
@@ -277,7 +279,7 @@ function InboxRowActions({
       return (
         <Space size={4} wrap>
           {canFollowDetailUrl(item.detailUrl, canWrite) && (
-            <Link to={item.detailUrl!} style={{ fontSize: 12 }}>
+            <Link to={item.detailUrl!} className="qp-act-link qp-tap-link">
               {t(stalled ? 'diaginbox.action.viewEvents' : 'inbox.action.reviewApproval')}
             </Link>
           )}
@@ -311,7 +313,7 @@ function InboxRowActions({
               {t('inbox.action.resume')}
             </Button>
           )}
-          {canFollowDetailUrl(item.detailUrl, canWrite) && <Link to={item.detailUrl!} style={{ fontSize: 12 }}>{t('inbox.action.viewSession')}</Link>}
+          {canFollowDetailUrl(item.detailUrl, canWrite) && <Link to={item.detailUrl!} className="qp-act-link qp-tap-link">{t('inbox.action.viewSession')}</Link>}
         </Space>
       );
     default:
@@ -425,6 +427,13 @@ export default function InboxPage() {
   const [loadError, setLoadError] = useState<unknown>(null);
   const [filterMode, setFilterMode] = useState<InboxFilterMode>('all');
   const [query, setQuery] = useState('');
+  // R12 · 375：小屏把三张分组卡做成手风琴——默认只展开第一组（首屏主操作可见），
+  // 其余组折叠。桌面端 isMobile=false ⇒ 全部展开，DOM 与改动前一致。
+  const isMobile = useIsMobile();
+  const [groupOverrides, setGroupOverrides] = useState<Record<string, boolean>>({});
+  const toggleGroup = (key: string, defaultExpanded: boolean) => {
+    setGroupOverrides((prev) => ({ ...prev, [key]: !(prev[key] ?? defaultExpanded) }));
+  };
 
   const guard = useRaceGuard();
   // UX-H1：AbortController 与序号守卫互补——序号守卫丢「晚到的旧响应」，
@@ -496,6 +505,11 @@ export default function InboxPage() {
       && (filterMode === 'all' || (filterMode === 'readonly') === READONLY_SECTIONS.has(section.key)),
     ),
   })).filter((group) => group.sections.length > 0) : [];
+  // 375 首屏默认展开组：优先第一个**有行**的分组（部署/审批都为空时自动落到
+  // 等待输入组，接管/恢复主按钮仍会在首屏）；全空时展开第一组显示空态说明。
+  const defaultExpandedGroupKey = visibleGroups.find((group) =>
+    group.sections.some((section) => section.items.length > 0),
+  )?.key ?? visibleGroups[0]?.key;
 
   const showFullInbox = () => {
     setFilterMode('all');
@@ -544,6 +558,7 @@ export default function InboxPage() {
         queueStall={queueStall ?? undefined}
         canFollowSessions={canFollowDetailUrl('/agent-sessions', canWrite)}
         onRetry={() => void reload()}
+        mobile={isMobile}
       />
     );
   };
@@ -600,8 +615,8 @@ export default function InboxPage() {
           </div>
           {!canWrite && (
             <Space wrap data-testid="inbox-user-actions">
-              <Link to="/workbench">{t('nav.workbench')}</Link>
-              <Link to="/executions">{t('nav.executions')}</Link>
+              <Link to="/workbench" className="qp-tap-link">{t('nav.workbench')}</Link>
+              <Link to="/executions" className="qp-tap-link">{t('nav.executions')}</Link>
             </Space>
           )}
           {visibleGroups.length === 0 && (
@@ -612,18 +627,26 @@ export default function InboxPage() {
               </div>
             </div>
           )}
-          {visibleGroups.map((group) => (
-            <section key={group.key} className="cx-card qp-group" data-testid={`inbox-group-${group.key}`}>
-              <div className="cx-card-head">
-                <div>
-                  <h2 className="cx-card-title">{t(group.labelKey)}</h2>
-                </div>
-              </div>
-              <div className="cx-card-body qp-group-body">
+          {visibleGroups.map((group) => {
+            // 搜索时强制展开全部组：否则命中项藏在折叠组里，等于「搜了但看不见」。
+            const defaultExpanded = group.key === defaultExpandedGroupKey;
+            const expanded = !isMobile
+              || query.trim().length > 0
+              || (groupOverrides[group.key] ?? defaultExpanded);
+            const itemCount = group.sections.reduce((sum, section) => sum + section.items.length, 0);
+            return (
+              <InboxGroupCard
+                key={group.key}
+                group={group}
+                itemCount={itemCount}
+                mobile={isMobile}
+                expanded={expanded}
+                onToggle={() => toggleGroup(group.key, defaultExpanded)}
+              >
                 {group.sections.map(renderSection)}
-              </div>
-            </section>
-          ))}
+              </InboxGroupCard>
+            );
+          })}
         </>
       )}
 

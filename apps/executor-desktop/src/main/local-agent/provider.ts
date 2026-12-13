@@ -204,12 +204,16 @@ export function saveLocalProvider(
 
 // ── 本机 OpenAI 兼容端点自动探测（纯逻辑；无 Electron 依赖，selftest 可独立加载）──
 
-/** 探测候选：只有 id / baseUrl / model / source，绝无 apiKey、query、header。 */
+/** 候选能力：chat = 可对话；embedding = 向量/重排模型，不能当聊天模型用。 */
+export type LocalProviderProbeCapability = 'chat' | 'embedding';
+
+/** 探测候选：只有 id / baseUrl / model / source / capability，绝无 apiKey、query、header。 */
 export interface LocalProviderProbeCandidate {
   id: string;
   baseUrl: string;
   model: string;
   source: 'ollama' | 'lm-studio' | 'configured';
+  capability: LocalProviderProbeCapability;
 }
 
 export type ProbeFailureReason =
@@ -286,20 +290,39 @@ function probeFailure(
   return { baseUrl: where, reason, detail };
 }
 
+/**
+ * FV-07：已知 embedding / rerank 模型族判定（大小写不敏感）。
+ * 渲染层 use-local-model-deeplink.ts 有一份等价判据（不能跨 main/renderer import），
+ * 两处 selftest 用同一组样本钉住；宁可漏标也别把普通聊天模型误判为向量。
+ */
+const EMBEDDING_OR_RERANK = /(?:^|[^a-z0-9])(?:embed(?:ding)?|rerank|bge[-_.]|nomic[-_.]?embed|mxbai[-_.]?embed|snowflake[-_.]?arctic[-_.]?embed|jina[-_.]?embed(?:dings?)?|voyage[-_.]?embed|minilm|sentence[-_.]?transformers|e5[-_.]|gte[-_.]|instructor|xlm[-_.]?roberta|paraphrase[-_.]?multilingual)/i;
+
+export function probeModelCapability(model: unknown): LocalProviderProbeCapability {
+  const text = typeof model === 'string' ? model : '';
+  return EMBEDDING_OR_RERANK.test(text) ? 'embedding' : 'chat';
+}
+
+/**
+ * 从 /v1/models 响应挑选候选：**先 chat 后 embedding**，chat 最多 max 个。
+ * 这样即使端点先返回三个 embedding 模型，可对话模型也不会被前 N 截断挤掉；
+ * embedding 候选仍保留（带 capability 标记），UI 单独标注「仅向量」且不提供「使用」。
+ */
 function modelNamesFrom(raw: unknown, max: number): string[] {
   const list = Array.isArray(raw) ? raw : null;
   if (!list) return [];
-  const out: string[] = [];
+  const seen = new Set<string>();
   for (const item of list) {
     const name = typeof item === 'string'
       ? item
       : item && typeof item === 'object' ? (item as { id?: unknown }).id : '';
     if (typeof name !== 'string') continue;
     const model = cleanModel(name);
-    if (model && !out.includes(model)) out.push(model);
-    if (out.length >= max) break;
+    if (model) seen.add(model);
   }
-  return out;
+  const all = [...seen];
+  const chat = all.filter((model) => probeModelCapability(model) === 'chat').slice(0, max);
+  const embedding = all.filter((model) => probeModelCapability(model) === 'embedding').slice(0, max);
+  return [...chat, ...embedding];
 }
 
 async function probeEndpoint(
@@ -340,6 +363,7 @@ async function probeEndpoint(
         baseUrl: endpoint.baseUrl,
         model,
         source: endpoint.source,
+        capability: probeModelCapability(model),
       })),
       failure: null,
     };

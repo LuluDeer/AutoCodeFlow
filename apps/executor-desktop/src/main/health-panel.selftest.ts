@@ -74,6 +74,54 @@ function report(
   };
 }
 
+/**
+ * CF-01 回归：诊断三段全缺失时，整体不得被唯一一条「中台连接 ok」带成
+ * 「全部正常」；执行器行也不得把缺失端口渲染成「端口 undefined」。
+ * 独立成函数是为了守住 size-caps 的「单函数 ≤300 行」（main 已接近上限）。
+ */
+function assertCf01EmptyData(): void {
+  const empty = buildHealthPanel(
+    { sections: { runtime: null, health: null, workDir: null } },
+    null,
+    { ok: true, message: '连接成功（HTTP 200）' },
+  );
+  assert.strictEqual(empty.summary.ok, 1, 'CF-01: 独立通道的中台连接仍计 1 条正常');
+  assert.strictEqual(empty.summary.unknown, 7, 'CF-01: 诊断段缺失的其余 7 行必须计未知');
+  assert.strictEqual(empty.summary.overall, 'unknown', 'CF-01: 正常 1 / 未知 7 必须判「无法判定」，不得报「全部正常」');
+
+  const execEmpty = empty.rows.find((r) => r.id === 'executor')!;
+  assert.strictEqual(execEmpty.detailKey, null, 'CF-01: 端口缺失时不得产出 port 详情（旧实现渲染「端口 undefined」）');
+  assert.deepStrictEqual(execEmpty.detailArgs, [], 'CF-01: 端口缺失时 detailArgs 必须为空');
+  assert.ok(
+    !JSON.stringify(empty).includes('undefined'),
+    'CF-01: 面板序列化结果不得出现字符串 undefined（否则界面会显示「端口 undefined」）',
+  );
+
+  // 部分未知但正常行占多数：维持既有 ok 语义（只有未知占多数才降级）。
+  const partial = buildHealthPanel(
+    { sections: { runtime: null, health: null, workDir: null } },
+    { uvPath: 'C:\\uv\\uv.exe', uvSource: 'config', uvFromSystemEnv: false, poolEntries: [], poolReadable: true },
+    { ok: true, message: '' },
+  );
+  assert.strictEqual(partial.summary.ok, 2);
+  assert.strictEqual(partial.summary.unknown, 6);
+  assert.strictEqual(partial.summary.overall, 'unknown', 'CF-01: 未知 6 / 正常 2 仍是数据不足');
+
+  // 有正常数据（完整 report）时 overall 维持 ok——现有第 6 节已断言，这里再钉
+  // 一个「仅端口未知、其余健康」的边界：不得因单项缺失把整体降级。
+  const healthyWithoutPort = buildHealthPanel(
+    report({ health: { executorPort: undefined as unknown as number } }),
+    { uvPath: 'C:\\uv\\uv.exe', uvSource: 'config', uvFromSystemEnv: false, poolEntries: [], poolReadable: true },
+    { ok: true, message: '' },
+  );
+  assert.strictEqual(healthyWithoutPort.summary.overall, 'ok', 'CF-01: 有正常健康数据时维持原 ok 逻辑');
+  assert.strictEqual(
+    healthyWithoutPort.rows.find((r) => r.id === 'executor')!.detailKey,
+    null,
+    'CF-01: executorPort=undefined（旧 preload 缺字段）同样不得产生 port 详情',
+  );
+}
+
 function main(): void {
   // ── 1. 三个纯映射函数的状态判定 ──────────────────────────────────────
   {
@@ -183,7 +231,7 @@ function main(): void {
     assert.deepStrictEqual(exec.detailArgs, [8002], '5.1: 执行器行必须带端口');
   }
 
-  // ── 7. 整体判定优先级：bad > warn > unknown > ok ──────────────────────
+  // ── 7. 整体判定优先级：bad > warn > 未知占多数 > ok ───────────────────
   {
     const panel = buildHealthPanel(
       report({
@@ -210,6 +258,9 @@ function main(): void {
     assert.strictEqual(allUnknown.summary.ok, 0);
     assert.strictEqual(allUnknown.rows.length, 8, '5.1: 无数据时仍出 8 行（unknown 行，不是空面板）');
   }
+
+  // ── 7b. CF-01：诊断段全缺失时不得因「中台连接 ok」把整体报成全部正常 ──
+  assertCf01EmptyData();
 
   // ── 8. 绝不抛错：畸形载荷一律降级 ────────────────────────────────────
   {

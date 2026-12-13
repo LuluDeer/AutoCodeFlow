@@ -52,6 +52,7 @@ const react = {
   __esModule: true,
   createElement,
   Fragment: Symbol.for('rewind.Fragment'),
+  memo: (fn) => fn,
   useState(init) {
     const i = cursor++;
     if (!(i in slots)) slots[i] = init;
@@ -67,6 +68,13 @@ function byTestId(node, id, out = []) {
   if (!node || typeof node !== 'object') return out;
   if (node.props?.['data-testid'] === id) out.push(node);
   (node.children || []).forEach((child) => byTestId(child, id, out));
+  return out;
+}
+function walkTree(node, out = []) {
+  if (Array.isArray(node)) { node.forEach((item) => walkTree(item, out)); return out; }
+  if (!node || typeof node !== 'object') return out;
+  out.push(node);
+  (node.children || []).forEach((child) => walkTree(child, out));
   return out;
 }
 function flatten(node, out = []) {
@@ -87,9 +95,24 @@ const i18nStub = {
 };
 let locale = 'zh';
 const textsRevert = loadTs('texts-revert.ts', { '../i18n': i18nStub });
-const vm = loadTs('view-model.ts', { './types': { RELAY_MODEL_ID: '__relay__' } });
+const vm = loadTs('view-model.ts', {
+  './types': { RELAY_MODEL_ID: '__relay__' },
+  './context-budget': loadTs('context-budget.ts', {}),
+});
 const bridge = loadTs('rewind-bridge.ts', {});
-const resultApiStub = { exportMarkdown: async () => ({ ok: true }), hasRevealBridge: () => false, revealWorkspacePath: async () => ({ ok: false }) };
+let clipboardReady = true;
+let clipboardResult = { ok: true };
+const clipboardWrites = [];
+const resultApiStub = {
+  exportMarkdown: async () => ({ ok: true }),
+  hasRevealBridge: () => false,
+  revealWorkspacePath: async () => ({ ok: false }),
+  hasClipboardBridge: () => clipboardReady,
+  copyConclusionText: async (text) => {
+    clipboardWrites.push(text);
+    return clipboardResult;
+  },
+};
 const resultTextsStub = { tResult: (key) => key };
 const shared = loadTs('components/shared.tsx', {
   react,
@@ -279,6 +302,7 @@ try {
       '../../components/Icon': { __esModule: true, default: () => null },
       '../api': { filterSessionsByQuery: (list) => list },
       '../view-model': vm,
+      '../error-copy': { railLoadErrorKeyOf: () => null },
       '../types': { RELAY_MODEL_ID: '__relay__' },
       './shared': shared,
       '../texts': { lt: (key) => key },
@@ -292,7 +316,72 @@ try {
     // 列表项外观由真机 e2e 断言，不再读源码字符串。
   }
 
-  // ── ⑨ 回退桥 guard 用真执行覆盖（②/③）；时间线接线由真机 e2e 断言。 ──
+  // ── ⑨ WB-16：工具输出复制按钮只复制当前可见文本，成功/失败原位反馈 ──────
+  {
+    const output = Array.from(
+      { length: 63 },
+      (_, index) => `line ${String(index + 1).padStart(3, '0')} ${'x'.repeat(24)}`,
+    ).join('\n');
+    const step = {
+      seq: 1,
+      kind: 'tool',
+      summary: '读取 build.log',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      toolPart: { tool: 'local.read', status: 'ok', output, outputTruncated: true, outputChars: 64_000 },
+    };
+    const renderStep = () => {
+      beginRender();
+      return shared.StepRow({ step, texts: (key) => key });
+    };
+
+    clipboardReady = true;
+    clipboardResult = { ok: true };
+    clipboardWrites.length = 0;
+    resetHooks();
+    const tree = renderStep();
+    const hint = byTestId(tree, 'tool-output-truncated')[0];
+    ok(hint, 'WB-16：截断提示在位');
+    eq(textOf(hint), 'localWb2.tool.outputTruncated', 'WB-16：截断提示走 texts.ts 键，不写死文案');
+    ok(walkTree(tree).some((node) => node.type === 'ToolOutputCopyButton'), 'WB-16：工具输出块挂载复制按钮');
+    const copyText = output.slice(0, 2000);
+    const renderCopy = () => {
+      beginRender();
+      return shared.ToolOutputCopyButton({ text: copyText });
+    };
+    resetHooks();
+    const copyTree = renderCopy();
+    const copy = byTestId(copyTree, 'tool-output-copy')[0];
+    ok(copy, 'WB-16：复制输出按钮在位');
+    eq(copy.props.disabled, false, 'WB-16：复制桥可用时按钮可点');
+    copy.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const afterCopy = renderCopy();
+    eq(clipboardWrites.length, 1, 'WB-16：点击只写一次剪贴板');
+    eq(clipboardWrites[0].length, 2000, 'WB-16：只复制当前可见的 2,000 字符');
+    const copiedFeedback = byTestId(afterCopy, 'tool-output-copy-feedback')[0];
+    ok(copiedFeedback, 'WB-16：成功反馈原位可见');
+    eq(textOf(copiedFeedback), 'localWb2.tool.copyOk', 'WB-16：成功反馈走双语键');
+
+    clipboardResult = { ok: false, error: 'clipboard_denied' };
+    resetHooks();
+    const failTree = renderCopy();
+    byTestId(failTree, 'tool-output-copy')[0].props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const failAfter = renderCopy();
+    const failFeedback = byTestId(failAfter, 'tool-output-copy-feedback')[0];
+    ok(failFeedback, 'WB-16：失败反馈原位可见');
+    ok(textOf(failFeedback).includes('localWb2.tool.copyFail'), 'WB-16：失败反馈走双语键');
+    ok(textOf(failFeedback).includes('clipboard_denied'), 'WB-16：失败原因上屏');
+
+    clipboardReady = false;
+    resetHooks();
+    const noBridge = renderCopy();
+    eq(byTestId(noBridge, 'tool-output-copy')[0].props.disabled, true, 'WB-16：复制桥缺失时按钮禁用');
+    clipboardReady = true;
+    clipboardResult = { ok: true };
+  }
+
+  // ── ⑩ 回退桥 guard 用真执行覆盖（②/③）；时间线接线由真机 e2e 断言。 ──
 
   console.log(`rewind-ui selftest: ${checks} checks passed`);
 } catch (err) {

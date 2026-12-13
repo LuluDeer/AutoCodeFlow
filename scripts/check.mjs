@@ -9,6 +9,9 @@
  *   2. 受影响包 typecheck     —— 只跑改动落在哪个包；跨 3 个以上包才退回全量
  *   3. 改动文件 lint          —— eslint 只跑这些文件，秒级
  *   4. 相邻测试               —— 同目录 foo.spec.ts / __tests__/*foo* ，规模可控
+ *   4b. 桌面 renderer selftest —— 该包没有 vitest；改 src/renderer/** 时补跑
+ *       `npm run test:renderer`（实测 1.8s）。main/preload 的 test:main 要 tsc
+ *       编译 selftest（实测 64s），不进本门，改由显式 `npm run test:main` 跑。
  *
  * 注意：不要用 `codegraph affected` 决定测试范围。它按传递依赖扩散，单文件改动
  * 也会返回 200+ 个测试（实测 admin-api 527 个），等于全量，跑不动。
@@ -70,6 +73,10 @@ const PKGS = [
 
 const CODE_EXT = /\.(ts|tsx|mjs|cjs|js|jsx|py)$/
 const TEST_RE = /\.(spec|test)\.(ts|tsx|mjs|js|jsx)$|__tests__\//
+// e2e/** 下的 spec 由 Playwright 跑，且 admin-web 的 vite.config.ts 明确
+// exclude: ['e2e/**']，把它交给 vitest 会报「No test files found」后失败。
+// 本函数只判断路径，不改变相邻单测的选择逻辑（R3 门禁修复）。
+const isE2eSpec = (file) => /(^|\/)e2e\//.test(file) && TEST_RE.test(file)
 
 function sh(cmd, cwd, label) {
   const t = Date.now()
@@ -93,8 +100,8 @@ function adjacentTests(file) {
   const abs = path.join(ROOT, file)
   if (!fs.existsSync(abs)) return []
   const dir = path.dirname(abs)
-  // 改的就是测试本身：直接跑它
-  if (TEST_RE.test(file)) return [file]
+  // 改的就是测试本身：直接跑它（但 e2e spec 不走 vitest，交给 Playwright）
+  if (TEST_RE.test(file)) return isE2eSpec(file) ? [] : [file]
   const base = path.basename(file).replace(CODE_EXT, '')
   const cands = ['.spec.ts', '.test.ts', '.spec.tsx', '.test.tsx', '.spec.mjs', '.test.mjs']
     .map((ext) => path.join(dir, base + ext))
@@ -109,7 +116,7 @@ function adjacentTests(file) {
     if (parent === d || !parent.startsWith(ROOT)) break
     d = parent
   }
-  return [...new Set(cands)].filter((p) => fs.existsSync(p)).map((p) => path.relative(ROOT, p))
+  return [...new Set(cands)].filter((p) => fs.existsSync(p) && !isE2eSpec(p)).map((p) => path.relative(ROOT, p))
 }
 
 const files = changedFiles().filter((f) => fs.existsSync(path.join(ROOT, f)))
@@ -174,6 +181,14 @@ if (!has('--no-test')) {
     results.push(sh([...p.test, ...new Set(tests)], path.join(ROOT, dir), `test ${dir}`))
   }
   if (!byPkg.size) console.log(C.dim('\n没有找到与改动相邻的测试文件，已跳过。'))
+
+  // 4b. 桌面 renderer：没有 vitest，相邻测试恒为空 ⇒ 此前改 renderer 只过
+  // typecheck+lint，测试其实一次没跑。这里按进程补跑 renderer selftest。
+  // main/preload 的 test:main 需先 tsc 编译 selftest（实测 64s），会破坏
+  // 「15~30s」的门禁预算，保持显式调用。
+  if (codeFiles.some((f) => f.startsWith('apps/executor-desktop/src/renderer/'))) {
+    results.push(sh(['npm', 'run', 'test:renderer'], path.join(ROOT, 'apps/executor-desktop'), 'test renderer selftests'))
+  }
 }
 
 // 汇总

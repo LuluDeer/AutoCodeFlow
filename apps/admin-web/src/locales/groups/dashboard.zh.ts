@@ -11,7 +11,6 @@ export default {
   'console.dash.recentEmptyDesc': '从工作台发起目标，执行记录会出现在这里。',
   'console.dash.stuckWindow': '卡住与积压',
   'console.dash.trendEmpty': '所选时间范围内暂无执行样本',
-  'console.scope.label': '项目范围',
   'dashGuide.createFirst': '创建第一个任务',
   'dashGuide.subtitle': '创建第一个任务后，这里将展示执行量、成功率与调度健康度总览',
   'dashboard.attention.allClear': '当前没有待处理项，按下方快捷入口开始下一步。',

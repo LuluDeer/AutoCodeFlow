@@ -41,9 +41,9 @@ import { classifySaveResult, planSave, saveStatusOf, type SaveStatus } from './s
  * ## ② effect 声明顺序仍是语义 ⇒ 本 hook 的调用点被钉在原位
  *
  * 拆分前实测 9 个 `useEffect`（见 `use-config-source.ts` 头注的表）。本 hook 收
- * **#8 Ctrl/Cmd+S + Alt+1..5 键盘**（实测 2026-11-04，`grep -n 'useEffect('`），
+ * **#8 Ctrl/Cmd+S + Alt+1..6 键盘**（实测 2026-11-04，`grep -n 'useEffect('`），
  * 且 hook 体内只声明这 1 条 ⇒ 页面把它放在原 #8 那一行（`requestSaveRef` 处），
- * 9 个 effect 的声明序号逐位不变。Alt+1..5 的"分区表 + setActive"归页面，故以
+ * 9 个 effect 的声明序号逐位不变。Alt+1..6 的"分区表 + setActive"归页面，故以
  * `onSwitchSection(序号)` 注入（页面用 `useCallback([])` 保证身份稳定，否则
  * 本 effect 的 deps 会每渲染变一次 ⇒ 监听器被反复解绑重挂，行为等价但不再是
  * "只挂一次"）。
@@ -116,7 +116,7 @@ export interface ConfigWriterDeps {
   requestSaveRef: { current: () => Promise<void> };
   /** i18n-DESK-01：语言真的变了才重载窗口（页面注入，模块作用域函数 ⇒ 身份稳定）。 */
   languageChangeReloadsUi: (before: unknown, after: unknown) => boolean;
-  /** Alt+1..5：按序号切分区（分区表与 `setActive` 都在页面）。 */
+  /** Alt+1..6：按序号切分区（分区表与 `setActive` 都在页面）。 */
   onSwitchSection: (index: number) => void;
 }
 
@@ -219,7 +219,7 @@ export function useConfigWriter(deps: ConfigWriterDeps): ConfigWriter {
     }
   }
 
-  // UI V5：Ctrl/Cmd+S 走既有 requestSave（未保存时才动作）；Alt+1..5 切分区。
+  // UI V5：Ctrl/Cmd+S 走既有 requestSave（未保存时才动作）；Alt+1..6 切分区。
   // requestSave 每次渲染都会重建，用 ref 取最新闭包，监听只挂一次——故这里
   // **只在事件体内读 `.current`**（头注①的第三个必要条件）。
   useEffect(() => {
@@ -231,7 +231,7 @@ export function useConfigWriter(deps: ConfigWriterDeps): ConfigWriter {
         if (isDirty && !confirmOpenRef.current) void requestSaveRef.current();
         return;
       }
-      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^[1-5]$/.test(e.key)) {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
         onSwitchSection(Number(e.key) - 1);
       }

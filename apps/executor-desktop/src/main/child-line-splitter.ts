@@ -37,7 +37,10 @@ export class LineSplitter {
       this.onLine(line);
     }
     // 防失控：无换行的超长输出不让缓冲无限增长。
-    if (this.buffer.length > MAX_PENDING_LINE_BYTES) {
+    // DL-15：上限单位是字节，不能用 UTF-16 码元数——中文 2 字 = 6 字节但
+    // length=2，emoji = 4 字节但 length=2；按 length 判会把完整的多字节文本
+    // 误当超长整行冲出。Buffer.byteLength 与磁盘字节口径一致。
+    if (Buffer.byteLength(this.buffer, 'utf8') > MAX_PENDING_LINE_BYTES) {
       const rest = this.buffer;
       this.buffer = '';
       this.onLine(rest);

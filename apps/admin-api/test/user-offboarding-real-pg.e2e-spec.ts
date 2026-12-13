@@ -59,10 +59,12 @@ import { AddUserLastTotpCounter1790000000031 } from "../src/migrations/179000000
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddEmployeeTriggers1790000000210 } from "../src/migrations/1790000000210-AddEmployeeTriggers";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
+import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
 import { FixNodeOwnerProfileCheck1790000000214 } from "../src/migrations/1790000000214-FixNodeOwnerProfileCheck";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 
 import { User } from "../src/modules/users/entities/user.entity";
 import { RefreshToken } from "../src/modules/auth/entities/refresh-token.entity";
@@ -419,10 +421,12 @@ beforeAll(async () => {
     new AddEmployeeTables1790000000209(),
     new AddEmployeeTriggers1790000000210(),
     new AddDigitalEmployeePhase1Tables1790000000211(),
+    new CreateAuditAction1790000000212(),
     new AddThreadSessionCapabilities1790000000213(),
     new FixNodeOwnerProfileCheck1790000000214(),
     new AddEmployeeGrantSystemPrincipal1790000000215(),
     new AddThreadSystemPrincipal1790000000217(),
+    new AddEmployeeClone1790000000231(),
   ];
   for (const migration of migrations) {
     await migration.up(qr);

@@ -30,30 +30,66 @@ const SESSION = {
   approvals: [{ key: 'apr-qa-1', title: '执行本地脚本', detail: '将写入 report.md', tool: 'local.trialRun', status: 'pending', createdAt: NOW }],
 };
 
-function writeFixtureStub(mode) {
+function writeFixtureStub(mode, overrides = {}, failOnce = {}, extraSessions = []) {
   const file = path.join(os.tmpdir(), `acf-new-ia-${mode}-${process.pid}-${Date.now()}.js`);
-  const list = mode === 'session' ? [SESSION] : [];
+  const session = { ...SESSION, ...overrides };
+  const list = mode === 'session' ? [session, ...extraSessions] : [];
   const delay = mode === 'loading' ? 8000 : 0;
+  const firstRun = mode === 'firstrun';
+  // CR10-04（R375）：产品 locale 现在按「显式设置 > 系统语言」判定。e2e 的
+  // `--lang=zh-CN` 在 Playwright/headless Electron 下不一定反映到 navigator.language，
+  // 夹具必须像真实用户配置一样显式钉住中文，否则中文文案断言会随宿主语言漂移。
+  const initialConfig = mode === 'minimal'
+    ? { agentPermissionProfile: 'minimal', agentCodeExecution: '', uiLanguage: 'zh' }
+    : { agentPermissionProfile: 'standard', agentCodeExecution: 'sandbox', uiLanguage: 'zh' };
+  // FV-04/FV-07：首启深链的自动探测固定返回 1 个 chat + 3 个 embedding，避免依赖本机 LM Studio。
+  const probeCandidates = [
+    { id: 'stub-chat', baseUrl: 'http://stub.local/v1', model: 'stub-model', source: 'lm-studio' },
+    { id: 'stub-emb-1', baseUrl: 'http://stub.local/v1', model: 'text-embedding-3-small', source: 'lm-studio' },
+    { id: 'stub-emb-2', baseUrl: 'http://stub.local/v1', model: 'text-embedding-3-large', source: 'lm-studio' },
+    { id: 'stub-emb-3', baseUrl: 'http://stub.local/v1', model: 'nomic-embed-text-v1.5', source: 'lm-studio' },
+  ];
   fs.writeFileSync(file, [
     "const electron = require('electron');",
     'const fs = require("fs");',
     'const orig = electron.ipcMain.handle.bind(electron.ipcMain);',
-    `const SESSION = ${JSON.stringify(SESSION)};`,
+    `const SESSION = ${JSON.stringify(session)};`,
+    `const ALL_SESSIONS = ${JSON.stringify(list)};`,
     `const PROVIDER = ${JSON.stringify(PROVIDER)};`,
+    `const FIRST_RUN = ${JSON.stringify(firstRun)};`,
+    `const PROBE_CANDIDATES = ${JSON.stringify(probeCandidates)};`,
+    `let CONFIG = ${JSON.stringify(initialConfig)};`,
+    'let SAVED_PROVIDERS = [];',
+    `const FAIL_ONCE = ${JSON.stringify(failOnce)};`,
+    'const FAILED = new Set();',
+    'const failOnce = (channel) => {',
+    '  if (Object.prototype.hasOwnProperty.call(FAIL_ONCE, channel) && !FAILED.has(channel)) {',
+    '    FAILED.add(channel);',
+    '    return { ok: false, error: FAIL_ONCE[channel] };',
+    '  }',
+    '  return null;',
+    '};',
     'electron.ipcMain.handle = (channel, listener) => {',
     '  if (channel === "localAgent:listSessions" || channel === "localAgent:listSessionsWithDeleted") {',
     '    return orig(channel, async () => {',
     `      await new Promise((r) => setTimeout(r, ${delay}));`,
-    `      return { ok: true, data: ${JSON.stringify(list)} };`,
+    `      return { ok: true, data: ALL_SESSIONS };`,
     '    });',
     '  }',
-    '  if (channel === "localAgent:getSession") return orig(channel, async () => ({ ok: true, data: SESSION }));',
-    '  if (channel === "localAgent:getProviders") return orig(channel, async () => ({ ok: true, data: [PROVIDER] }));',
-    '  if (channel === "config:get") return orig(channel, async () => ({ ok: true, data: { agentPermissionProfile: "standard", agentCodeExecution: "sandbox" } }));',
-    '  if (channel === "localAgent:readRecentWorkspaces") return orig(channel, async () => ({ ok: true, data: ["/tmp/qa-ia-ws"] }));',
+    '  if (channel === "localAgent:getSession") return orig(channel, async (_e, id) => ({ ok: true, data: ALL_SESSIONS.find((s) => s.id === id) || null }));',
+    '  if (channel === "localAgent:getProviders") return orig(channel, async () => failOnce("localAgent:getProviders") || { ok: true, data: FIRST_RUN ? SAVED_PROVIDERS : [PROVIDER] });',
+    '  if (channel === "localAgent:saveProvider") return orig(channel, async (_e, input) => { const id = String(input?.id ?? "saved"); const cfg = input?.config ?? {}; SAVED_PROVIDERS.push({ id, label: id, model: String(cfg.model ?? ""), baseUrlMasked: "http://stub.local/v1", apiKeyMasked: false, apiKeyPlaintext: false, enabled: true }); return { ok: true, data: { saved: true } }; });',
+    '  if (channel === "config:get") return orig(channel, async () => ({ ...CONFIG }));',
+    '  if (channel === "config:save") return orig(channel, async (_e, next) => { CONFIG = { ...CONFIG, ...(next || {}) }; return { ok: true, data: CONFIG }; });',
+    '  if (channel === "localAgent:probeLocalProviders") return orig(channel, async () => ({ ok: true, data: { candidates: PROBE_CANDIDATES, failures: [] } }));',
+    '  if (channel === "localAgent:readRecentWorkspaces") return orig(channel, async () => ({ ok: true, data: FIRST_RUN ? [] : ["/tmp/qa-ia-ws"] }));',
     '  if (channel === "localAgent:createSession") return orig(channel, async () => ({ ok: true, data: SESSION }));',
-    '  if (channel === "localAgent:decideApproval") return orig(channel, async () => ({ ok: true, data: SESSION }));',
+    '  if (channel === "localAgent:sendMessage") return orig(channel, async () => failOnce("localAgent:sendMessage") || { ok: true, data: SESSION });',
+    '  if (channel === "localAgent:decideApproval") return orig(channel, async () => failOnce("localAgent:decideApproval") || { ok: true, data: { ...SESSION, approvals: SESSION.approvals.map((a) => ({ ...a, status: "granted" })) } });',
+    '  if (channel === "localAgent:forkSession") return orig(channel, async () => failOnce("localAgent:forkSession") || { ok: true, data: { ...SESSION, id: "qa-forked", title: "分叉会话" } });',
     '  if (channel === "localAgent:getConnectionStatus") return orig(channel, async () => ({ ok: true, data: { state: "connected", reason: "ok", message: "中台连接正常", checkedAt: "", baseUrlMasked: "http://stub.local", version: "2.1.0" } }));',
+    '  if (channel === "localAgent:listWorkspaceFiles") return orig(channel, async () => ({ ok: true, data: ["README.md", "src/main.ts"] }));',
+    '  if (channel === "localAgent:readWorkspaceFile") return orig(channel, async (_e, input) => ({ ok: true, data: { path: input.path, content: "stub content", size: 12 } }));',
     '  return orig(channel, listener);',
     '};',
     `require(${JSON.stringify(APP_ENTRY)});`,
@@ -87,8 +123,8 @@ async function openWorkbench(app, size = { width: 1440, height: 900 }) {
   return { win, panel: win.locator('#workbench-panel') };
 }
 
-async function launchWith(mode, size) {
-  const stub = writeFixtureStub(mode);
+async function launchWith(mode, size, overrides = {}, failOnce = {}, extraSessions = []) {
+  const stub = writeFixtureStub(mode, overrides, failOnce, extraSessions);
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), `acf-new-ia-${mode}-`));
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const app = await electron.launch({
@@ -120,12 +156,93 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await expect(panel.locator('[data-testid^="wb-quick-start-"]')).toHaveCount(5);
       await expect(panel.locator('[data-testid="wb-connection-status"]')).toBeVisible();
       await expect(panel.locator('.wb-more-options')).toBeVisible();
+      // FV-08：最近工作区文案走 tWs，展开「更多选项」不得出现原始 key。
+      await panel.locator('details.wb-more-options > summary').click();
+      await expect(panel.locator('details.wb-more-options')).not.toContainText('ws.recent');
+      // FV-03：首屏常驻就绪清单可见（此 fixture 已有 provider + 最近工作区，两项应为 ✓）。
+      await expect(panel.getByTestId('wb-readiness')).toBeVisible();
+      await expect(panel.getByTestId('wb-check-workspace')).toHaveAttribute('data-done', 'true');
+      await expect(panel.getByTestId('wb-check-model')).toHaveAttribute('data-done', 'true');
+      // WB-02：空态首屏左栏收进抽屉，主区拿满宽；顶栏仍保留唯一主 CTA。
+      await expect(panel.locator('.localwb.is-rail-collapsed')).toHaveCount(1);
+      await expect(panel.getByTestId('wb-new-session')).toBeVisible();
+      const width = await panel.evaluate(() => ({
+        main: document.querySelector('.wb-main')?.getBoundingClientRect().width || 0,
+        railLeft: document.querySelector('.wb-rail')?.getBoundingClientRect().left ?? 0,
+      }));
+      expect(width.main, `首屏主区宽度 ${width.main}`).toBeGreaterThan(1000);
+      expect(width.railLeft, `首屏左栏仍在视口内 x=${width.railLeft}`).toBeLessThan(0);
       await win.screenshot({ path: path.join(SHOT_DIR, 'first-screen-1440x900.png') });
 
       await panel.locator('[data-testid="wb-quick-start-risk"]').click();
       await expect(panel.locator('[data-testid="wb-start-input"]')).not.toHaveValue('');
       await expect(panel.locator('[data-testid="wb-start-submit"]')).toBeEnabled();
       await win.screenshot({ path: path.join(SHOT_DIR, 'quick-card-filled-1440x900.png') });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('FV-03/FV-04/FV-07 首启清单→接入模型→返回工作台：完成目录后模型出口仍在，向量候选不混入', async () => {
+    const ctx = await launchWith('firstrun');
+    try {
+      const { panel, win, app } = ctx;
+      const readiness = panel.getByTestId('wb-readiness');
+      await expect(readiness).toBeVisible({ timeout: 15_000 });
+      await expect(panel.getByTestId('wb-check-workspace')).toHaveAttribute('data-done', 'false');
+      await expect(panel.getByTestId('wb-check-model')).toHaveAttribute('data-done', 'false');
+      await expect(panel.getByTestId('wb-check-permission')).toHaveAttribute('data-done', 'true');
+
+      // 选目录：清单即时更新为 ✓，模型项仍可点（不是一次性错误条）。
+      await app.evaluate(({ dialog }) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: ['/tmp'] });
+      });
+      await panel.getByTestId('wb-check-workspace').click();
+      await expect(panel.getByTestId('wb-check-workspace')).toHaveAttribute('data-done', 'true');
+      await expect(panel.getByTestId('wb-check-model')).toBeEnabled();
+      await expect(panel.getByTestId('wb-check-model')).toContainText(/接入模型|Connect a model/);
+
+      // 「接入模型」→ 配置页：默认只显示 1 个 chat 候选，3 个 embedding 归到「仅向量」组。
+      await panel.getByTestId('wb-check-model').click();
+      const config = win.locator('#config-panel');
+      await expect(config.getByTestId('config-local-model-section')).toBeVisible({ timeout: 15_000 });
+      await expect(config.locator('[data-testid^="config-probe-candidate-"]')).toHaveCount(1, { timeout: 20_000 });
+      await expect(config.getByTestId('config-probe-vector-models')).toBeVisible();
+      expect(await config.locator('.cfgx-vector-row').count()).toBeGreaterThanOrEqual(3);
+      await expect(config.getByTestId('config-probe-vector-models')).toContainText('text-embedding-3-small');
+      await expect(config.getByTestId('config-probe-vector-models')).toContainText('nomic-embed-text-v1.5');
+      await expect(config.getByTestId('config-probe-use-stub-chat')).toBeVisible();
+
+      // 保存后出现 primary「返回工作台并继续」；一键返回后模型清单 ✓。
+      await config.getByTestId('config-probe-use-stub-chat').click();
+      await expect(config.getByTestId('config-model-return-workbench')).toBeVisible({ timeout: 15_000 });
+      await config.getByTestId('config-model-return-workbench').click();
+      await expect(win.locator('#workbench-tab')).toHaveAttribute('aria-selected', 'true');
+      await expect(panel.getByTestId('wb-check-model')).toHaveAttribute('data-done', 'true', { timeout: 15_000 });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('FV-09 首启权限清单披露只读档，首次发送后自动启用沙箱并给一次性提示', async () => {
+    const ctx = await launchWith('minimal');
+    try {
+      const { panel, win } = ctx;
+      const permission = panel.getByTestId('wb-check-permission');
+      await expect(permission).toBeVisible({ timeout: 15_000 });
+      await expect(permission).toHaveAttribute('data-done', 'false');
+      await expect(permission).toContainText(/只读（首次运行将启用沙箱执行）|Read-only \(sandbox will be enabled/);
+
+      await panel.locator('[data-testid="wb-start-input"]').fill('帮我梳理今天的风险');
+      await panel.locator('[data-testid="wb-start-submit"]').click();
+      await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible({ timeout: 15_000 });
+      const notice = win.getByTestId('wb-exec-auto-notice');
+      await expect(notice).toBeVisible({ timeout: 10_000 });
+      await expect(notice).toHaveCount(1);
+      await expect(notice).toContainText(/已为本次任务启用沙箱执行|Sandbox execution was enabled/);
+      const cfg = await win.evaluate(() => window.electronAPI.getConfig());
+      expect(cfg.agentPermissionProfile).toBe('standard');
+      expect(cfg.agentCodeExecution).toBe('sandbox');
     } finally {
       await ctx.close();
     }
@@ -140,6 +257,13 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toHaveCount(1);
       await expect(panel.locator('[data-testid="timeline-approvals"] button.btn-primary')).toHaveCount(1);
       await expect(panel.locator('[data-testid="wb-inspector"]')).toHaveCount(0);
+      // WB-07：状态符号有可访问名称，「待确认」徽标走 11px 字号阶梯。
+      const statusSymbol = panel.locator('[data-session-id="qa-ia-session"] .wb-status-symbol');
+      await expect(statusSymbol).toHaveAttribute('role', 'img');
+      await expect(statusSymbol).toHaveAttribute('aria-label', /等待审批|Awaiting approval/);
+      const pendingBadge = panel.locator('.wb-pending-badge').first();
+      await expect(pendingBadge).toBeVisible();
+      expect(await pendingBadge.evaluate((el) => getComputedStyle(el).fontSize)).toBe('11px');
 
       const details = panel.locator('[data-testid="wb-execution-details"]');
       await expect(details).not.toHaveAttribute('open', '');
@@ -153,8 +277,26 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await expect(inspector).toBeVisible();
       await expect(inspector).toHaveAttribute('role', 'dialog');
       await expect(inspector).toHaveAttribute('aria-modal', 'true');
+      // R9：默认概览 Tab；打开时焦点落在第一个 Tab（不是 body/抽屉容器）。
+      const overviewTab = inspector.locator('[data-testid="wb-inspector-tab-overview"]');
+      await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+      await expect(overviewTab).toBeFocused();
+      await expect(inspector.locator('[role="tabpanel"]')).toHaveAttribute('aria-labelledby', /-tab-overview$/);
+      // 审批摘要与导出按钮分属不同 Tab：先切 Tab 再断言可见。
+      const approvalsTab = inspector.locator('[data-testid="wb-inspector-tab-approvals"]');
+      await approvalsTab.click();
+      await expect(approvalsTab).toHaveAttribute('aria-selected', 'true');
       await expect(inspector.locator('[data-testid="inspector-approvals-summary"]')).toBeVisible();
+      await expect(inspector.locator('[role="tabpanel"]')).toHaveAttribute('aria-labelledby', /-tab-approvals$/);
+      const filesTab = inspector.locator('[data-testid="wb-inspector-tab-files"]');
+      await filesTab.click();
+      await expect(filesTab).toHaveAttribute('aria-selected', 'true');
       await expect(inspector.locator('[data-testid="inspector-export-markdown"]')).toBeVisible();
+      await expect(inspector.locator('[data-testid="inspector-revert-summary"]')).toBeVisible();
+      // Esc 关闭并把焦点归还触发按钮。
+      await win.keyboard.press('Escape');
+      await expect(inspector).toHaveCount(0);
+      await expect(panel.locator('[data-testid="wb-inspector-toggle"]')).toBeFocused();
     } finally {
       await ctx.close();
     }
@@ -211,6 +353,369 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await input.fill('帮我梳理今天的风险');
       await input.press('Control+Enter');
       await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible({ timeout: 15_000 });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // ── r2-conversation：对话区 UX 五条真机断言 ───────────────────────────
+  test('WB-01 排队会话：待续跑提示上屏且「取消」可用', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'queued',
+      resumeState: 'queued', resumeQueuePosition: 2, resumeQueueTotal: 3,
+    });
+    try {
+      const { panel } = ctx;
+      const hint = panel.locator('[data-testid="wb-queue-hint"]');
+      await expect(hint).toBeVisible({ timeout: 15_000 });
+      await expect(hint).toContainText('待恢复（第 2 位）');
+      const cancel = panel.locator('.wb-composer-actions').getByRole('button', { name: '取消', exact: true });
+      await expect(cancel).toBeVisible();
+      await expect(cancel).toBeEnabled({ timeout: 15_000 });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('FV-05 运行期阶段：working 行显示「阶段 · 耗时」，耗时节点不参与播报且每秒推进', async () => {
+    const now = new Date().toISOString();
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'running',
+      updatedAt: now,
+      approvals: [],
+      steps: [
+        { seq: 1, kind: 'user', summary: '观察运行期阶段', timestamp: now },
+        {
+          seq: 2, kind: 'tool', summary: '第 1 轮请求沙箱试跑', timestamp: now, toolName: 'local.trialRun',
+          toolPart: { tool: 'local.trialRun', status: 'running' },
+        },
+      ],
+    });
+    try {
+      const { panel, win } = ctx;
+      const working = panel.locator('[data-testid="wb-working"]');
+      await expect(working).toBeVisible({ timeout: 15_000 });
+      await expect(working).toHaveAttribute('role', 'status');
+      await expect(working).toHaveAttribute('aria-live', 'polite');
+      await expect(working).toHaveAttribute('data-stage', 'trial');
+      await expect(working.locator('.wb-working-stage')).toHaveText('正在试跑');
+      const elapsed = working.locator('.wb-working-elapsed');
+      await expect(elapsed).toHaveAttribute('aria-hidden', 'true');
+      await expect(elapsed).toHaveText(/· (?:\d+s|\d+m \d{2}s)/);
+      const first = await elapsed.textContent();
+      await win.waitForTimeout(1200);
+      const second = await elapsed.textContent();
+      expect(second, `耗时未每秒推进：${first} -> ${second}`).not.toBe(first);
+      await win.screenshot({ path: path.join(SHOT_DIR, 'r8-progress-working-stage.png') });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('WB-09 失败卡：正文直出根因，会话头不再有第二个「重新发起」', async () => {
+    const root = 'spawn npm ENOENT：解释器未就绪';
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'failed', error: `${root}\n完整错误第二段`,
+      lastFailure: { code: 'unknown', stage: 'run', hint: root, retryable: true },
+    });
+    try {
+      const { panel } = ctx;
+      const card = panel.locator('[data-testid="failure-card"]');
+      await expect(card).toBeVisible({ timeout: 15_000 });
+      await expect(card).toContainText('spawn npm ENOENT');
+      await expect(panel.locator('[data-testid="timeline-relaunch"]')).toHaveCount(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('FV-01 失败卡：lastFailure 跨桥投影后按 code 给类型化 CTA', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'failed',
+      error: 'llm relay 不可用：fetch failed',
+      approvals: [],
+      lastFailure: {
+        code: 'llm_unreachable', stage: 'preflight', retryable: true,
+        hint: '模型服务不可达，检查连接后重试',
+      },
+    });
+    try {
+      const { panel } = ctx;
+      const card = panel.locator('[data-testid="failure-card"]');
+      await expect(card).toBeVisible({ timeout: 15_000 });
+      await expect(card).toContainText('模型服务不可达');
+      await expect(card.getByRole('button', { name: '去配置模型' })).toBeVisible();
+      // 原始错误只在技术细节里，主文案不直出 error。
+      await expect(card.locator('p')).not.toContainText('fetch failed');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('FV-02 完成态：结论产物进入改动入口，action row 与 Inspector 同口径', async () => {
+    const steps = [
+      { seq: 1, kind: 'user', summary: '生成两个文件', timestamp: NOW },
+      {
+        seq: 2, kind: 'assistant', summary: '已完成：生成两个文件', timestamp: NOW,
+        detail: '已创建/修改 2 个文件：main.js、verify.js；试跑 1 轮通过，验收通过。',
+      },
+    ];
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'succeeded', steps, approvals: [],
+    });
+    try {
+      const { panel } = ctx;
+      const entry = panel.locator('[data-testid="wb-changes-entry"]');
+      await expect(entry).toBeVisible({ timeout: 15_000 });
+      await expect(entry).toContainText('2');
+      await expect(panel.locator('[data-testid="wb-result-actions"]')).toBeVisible();
+      await expect(panel.locator('[data-testid="wb-result-view-artifacts"]')).toBeVisible();
+      await expect(panel.locator('[data-testid="wb-result-copy"]')).toBeVisible();
+
+      await panel.locator('[data-testid="wb-inspector-toggle"]').click();
+      const inspector = panel.locator('[data-testid="wb-inspector"]');
+      // R9：「本会话改动清单」在「文件与改动」Tab。
+      await inspector.locator('[data-testid="wb-inspector-tab-files"]').click();
+      await expect(inspector.locator('[data-testid="inspector-revert-summary"]')).toContainText('改动 0 · 产物 2');
+      await expect(inspector.locator('[data-testid="inspector-changed-paths"]')).toContainText('main.js');
+      await expect(inspector.locator('[data-testid="inspector-changed-paths"]')).toContainText('verify.js');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('WB-06 800×600 待审批：审批卡标题在视口内（不滚到底）', async () => {
+    // 追加 6 条助手消息把审批卡推到滚动区下方——修复前「滚到底」必然把标题顶出视口。
+    const ctx = await launchWith('session', { width: 800, height: 600 }, {
+      steps: [
+        ...SESSION.steps,
+        ...Array.from({ length: 6 }, (_, i) => ({
+          seq: 4 + i, kind: 'assistant', timestamp: NOW,
+          summary: `补充结论 ${i + 1}：用于把审批卡推到视口下方的长文本。`,
+        })),
+      ],
+    });
+    try {
+      const { panel, win } = ctx;
+      await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toBeVisible({ timeout: 15_000 });
+      await win.waitForTimeout(800);
+      const tops = await panel.evaluate(() => {
+        const pick = (sel) => {
+          const el = document.querySelector(sel);
+          return el ? el.getBoundingClientRect().top : -9999;
+        };
+        return {
+          title: pick('[data-testid="timeline-approvals"] .wb-approval-head strong'),
+          action: pick('[data-testid="timeline-approvals"] .wb-approval-action-title'),
+        };
+      });
+      expect(tops.title, `审批卡标题 top=${tops.title}`).toBeGreaterThanOrEqual(0);
+      expect(tops.action, `审批卡操作标题 top=${tops.action}`).toBeGreaterThanOrEqual(0);
+      await win.screenshot({ path: path.join(SHOT_DIR, 'r2-conv-approval-800.png') });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('WB-04/14 composer 添加文件：弹层列文件，chip 可访问名含「移除」', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 });
+    try {
+      const { panel } = ctx;
+      await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible({ timeout: 15_000 });
+      const add = panel.locator('[data-testid="wb-add-file"]');
+      await expect(add).toBeVisible();
+      await add.click();
+      const picker = panel.locator('[data-testid="wb-file-picker"]');
+      await expect(picker).toBeVisible();
+      await expect(picker).toContainText('src/main.ts');
+      await picker.locator('input[type="checkbox"]').first().check();
+      const chip = panel.locator('.wb-file-chip').filter({ hasText: 'README.md' });
+      await expect(chip).toHaveCount(1, { timeout: 15_000 });
+      await expect(chip).toHaveAttribute('aria-label', /移除.*README\.md/);
+      await expect(chip).toContainText('已就绪');
+      await ctx.win.screenshot({ path: path.join(SHOT_DIR, 'r2-conv-file-entry.png') });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R4 rail 搜索无命中与状态筛选：清空出口 + 与 query 组合（稳定锚点）', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 });
+    try {
+      const { panel } = ctx;
+      const search = panel.locator('[data-testid="wb-search"]');
+      const rows = panel.locator('.wb-session-row');
+      await expect(search).toBeVisible({ timeout: 15_000 });
+      await expect(rows).toHaveCount(1);
+
+      // 无命中：只出无命中态 + 清空出口，不再误报「还没有任务」给新建 CTA
+      await search.fill('zzzzz-no-match-r4');
+      const noMatch = panel.locator('[data-testid="wb-rail-no-match"]');
+      await expect(noMatch).toBeVisible();
+      await expect(noMatch).toContainText(/没有匹配的会话|No matching sessions/);
+      await expect(noMatch.locator('[data-testid="wb-clear-search"]')).toBeVisible();
+      await expect(noMatch.locator('.btn-primary')).toHaveCount(0);
+      await expect(rows).toHaveCount(0);
+      // 有会话但没搜到：折叠判据走 firstRun，不得把左栏收起来
+      await expect(panel.locator('.localwb.is-rail-collapsed')).toHaveCount(0);
+
+      await noMatch.locator('[data-testid="wb-clear-search"]').click();
+      await expect(search).toHaveValue('');
+      await expect(rows).toHaveCount(1);
+
+      const filterAll = panel.locator('[data-testid="wb-status-filter-all"]');
+      const filterWaiting = panel.locator('[data-testid="wb-status-filter-waiting_approval"]');
+      const filterFailed = panel.locator('[data-testid="wb-status-filter-failed"]');
+      await expect(filterAll).toHaveAttribute('aria-pressed', 'true');
+      await expect(filterWaiting.locator('.wb-status-filter-count')).toHaveText('1');
+      await expect(filterFailed.locator('.wb-status-filter-count')).toHaveText('0');
+      await filterWaiting.click();
+      await expect(filterWaiting).toHaveAttribute('aria-pressed', 'true');
+      await expect(rows).toHaveCount(1);
+      await filterFailed.click();
+      await expect(rows).toHaveCount(0);
+      await expect(panel.locator('[data-testid="wb-rail-no-match"]')).toBeVisible();
+      await expect(panel.locator('[data-testid="wb-clear-filter"]')).toBeVisible();
+      await panel.locator('[data-testid="wb-clear-filter"]').click();
+      await expect(rows).toHaveCount(1);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 REG-02 状态筛选联动主区：失败筛选自动选中可见失败会话', async () => {
+    const failed = {
+      ...SESSION,
+      id: 'qa-failed-filter-1',
+      title: '失败会话：汇总 yesterday 数据',
+      goal: 'failed filter fixture',
+      status: 'failed',
+      approvals: [],
+      error: 'spawn npm ENOENT',
+    };
+    const ctx = await launchWith(
+      'session',
+      { width: 1440, height: 900 },
+      { status: 'running', title: '执行中的会话', goal: 'running filter fixture', approvals: [] },
+      {},
+      [failed],
+    );
+    try {
+      const { panel, win } = ctx;
+      await expect(panel.locator('.wb-session-row')).toHaveCount(2, { timeout: 15_000 });
+      // 默认选中项由「最近会话」决定，fixture 里失败会话更新时间更晚，不能假设
+      // 启动即落在 running 会话上；先显式选中，再断言失败筛选会接管主区。
+      await panel.locator('.wb-session-row[data-session-id="qa-ia-session"]').click();
+      await expect(panel.locator('[data-testid="wb-session-head"]')).toContainText('执行中的会话');
+      await expect(panel.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', 'qa-ia-session');
+
+      await panel.locator('[data-testid="wb-status-filter-failed"]').click();
+      await expect(panel.locator('.wb-session-row')).toHaveCount(1);
+      await expect(panel.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', failed.id);
+      await expect(panel.locator('[data-testid="wb-session-head"]')).toContainText(failed.title);
+      await win.screenshot({ path: path.join(SHOT_DIR, 'r5-reg02-status-filter-linked.png') });
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // ── r5-error-recovery：GAP-04 错误态必须有可点的下一步（稳定锚点） ──────
+  test('R5 send 失败：错误卡给「重试」，点击后回到可操作态并真实重发', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, { status: 'running' }, {
+      'localAgent:sendMessage': '连接失败（timeout）',
+    });
+    try {
+      const { panel } = ctx;
+      const input = panel.locator('.wb-composer-input');
+      await expect(input).toBeVisible({ timeout: 15_000 });
+      await input.fill('继续执行');
+      await panel.locator('.wb-composer-actions button.btn-primary').click();
+      const card = panel.locator('[data-testid="wb-action-error"]');
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('连接失败');
+      await expect(card.locator('[data-testid="wb-action-error-retry"]')).toBeVisible();
+      await card.locator('[data-testid="wb-action-error-retry"]').click();
+      await expect(card).toHaveCount(0);
+      await expect(input).toHaveValue('');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 审批失败：错误卡给「重试 + 打开配置」，重试复用同一决策', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {}, {
+      'localAgent:decideApproval': '权限不足：denied by policy',
+    });
+    try {
+      const { panel } = ctx;
+      await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toBeVisible({ timeout: 15_000 });
+      await panel.locator('[data-testid="timeline-approvals"] .wb-approval-card button.btn-primary').click();
+      const card = panel.locator('[data-testid="wb-action-error"]');
+      await expect(card).toBeVisible();
+      await expect(card.locator('[data-testid="wb-action-error-retry"]')).toBeVisible();
+      await expect(card.locator('[data-testid="wb-action-error-config"]')).toBeVisible();
+      await card.locator('[data-testid="wb-action-error-retry"]').click();
+      await expect(card).toHaveCount(0);
+      await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toHaveCount(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 审批失败：「打开配置」真实切到配置 tab', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {}, {
+      'localAgent:decideApproval': '权限不足：denied by policy',
+    });
+    try {
+      const { panel, win } = ctx;
+      await expect(panel.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending')).toBeVisible({ timeout: 15_000 });
+      await panel.locator('[data-testid="timeline-approvals"] .wb-approval-card button.btn-primary').click();
+      const card = panel.locator('[data-testid="wb-action-error"]');
+      await expect(card).toBeVisible();
+      await card.locator('[data-testid="wb-action-error-config"]').click();
+      await expect(win.locator('#config-tab')).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 分叉失败：错误卡原位重试同一 stepId', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {
+      status: 'running',
+      steps: SESSION.steps.map((step, index) => ({ ...step, stepId: `qa-step-${index + 1}` })),
+    }, {
+      'localAgent:forkSession': '分叉服务暂时不可用',
+    });
+    try {
+      const { panel } = ctx;
+      const details = panel.locator('[data-testid="wb-execution-details"]');
+      await expect(details).toBeVisible({ timeout: 15_000 });
+      await details.locator('summary.wb-execution-toggle').click();
+      await panel.locator('[data-testid="step-action-menu"]').first().click();
+      await panel.locator('[data-testid="step-action-fork"]').first().click();
+      const card = panel.locator('[data-testid="wb-fork-error"]');
+      await expect(card).toBeVisible();
+      await expect(card.locator('[data-testid="wb-fork-error-retry"]')).toBeVisible();
+      await card.locator('[data-testid="wb-fork-error-retry"]').click();
+      await expect(card).toHaveCount(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test('R5 provider 加载失败：左栏「重试加载模型」真实触发 bootstrap 并清除错误', async () => {
+    const ctx = await launchWith('session', { width: 1440, height: 900 }, {}, {
+      'localAgent:getProviders': '模型服务不可用',
+    });
+    try {
+      const { panel } = ctx;
+      const alert = panel.locator('[data-testid="wb-provider-error"]');
+      await expect(alert).toBeVisible({ timeout: 15_000 });
+      const retry = alert.locator('[data-testid="wb-provider-retry"]');
+      await expect(retry).toHaveText(/重试加载模型|Retry loading models/);
+      await retry.click();
+      await expect(alert).toHaveCount(0);
+      await expect(panel.locator('[data-testid="wb-session-head"]')).toBeVisible();
     } finally {
       await ctx.close();
     }

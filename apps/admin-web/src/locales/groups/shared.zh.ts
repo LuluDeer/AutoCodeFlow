@@ -197,6 +197,8 @@ export default {
   'taskDetail.loadErrorDesc': '请求失败，请重试',
   'taskDetail.loadErrorTitle': '任务详情加载失败',
   'taskDetail.notFound': '任务不存在',
+  'taskDetail.forbiddenTitle': '无权查看此任务',
+  'taskDetail.forbiddenDesc': '当前账号没有读取该任务的权限。重试不会改变权限；如确需查看，请联系管理员开通。',
   'taskDetail.refresh': '刷新',
   'taskDetail.retry': '重试',
   'taskDetail.runbook.collapse': '收起',

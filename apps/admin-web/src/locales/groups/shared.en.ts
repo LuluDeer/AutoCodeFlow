@@ -197,6 +197,8 @@ export default {
   'taskDetail.loadErrorDesc': 'Request failed, please retry',
   'taskDetail.loadErrorTitle': 'Failed to load task details',
   'taskDetail.notFound': 'Task not found',
+  'taskDetail.forbiddenTitle': 'Access to this task denied',
+  'taskDetail.forbiddenDesc': 'Your account does not have permission to read this task. Retrying will not change permissions; contact an administrator if access is required.',
   'taskDetail.refresh': 'Refresh',
   'taskDetail.retry': 'Retry',
   'taskDetail.runbook.collapse': 'Collapse',

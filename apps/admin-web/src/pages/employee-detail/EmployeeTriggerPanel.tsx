@@ -355,7 +355,6 @@ export default function EmployeeTriggerPanel({ employeeId }: EmployeeTriggerPane
   return (
     <Card
       variant="borderless"
-      style={{ marginTop: 16 }}
       title={t('empDetail.triggers.title')}
       data-testid="employee-trigger-panel"
     >

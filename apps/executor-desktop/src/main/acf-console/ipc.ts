@@ -24,8 +24,10 @@
 import { ipcMain as electronIpcMain } from 'electron';
 import { createGuardedIpcMain } from '../ipc-sender-guard';
 import { resolveRendererIndex } from '../window-manager';
+import { duringWorkbenchConsoleAuthTransition } from '../workbench-ipc';
 import log from '../logger';
 import { login, logout, getSessionView } from './auth';
+import { notifyPersonalNodeLogin, notifyPersonalNodeLogout } from '../personal-node/manager';
 import type { AcfResult, AcfSessionView } from './types';
 import {
   listPendingApprovals,
@@ -148,10 +150,20 @@ export function registerAcfConsoleIpcHandlers(): void {
       return { ok: false, error: 'invalid login payload' };
     }
     // baseUrl 刻意不取渲染层值：URL 只能来自 ConfigStore.adminApiUrl。
-    return acfCall(() => login({ username, password }));
+    const result = await duringWorkbenchConsoleAuthTransition(() => acfCall(() => login({ username, password })));
+    // C1：登录成功后确保本机注册为 personal 节点并开始心跳。生命周期内部
+    // 吞掉所有异常——节点绑定失败绝不能让「登录成功」变成失败。
+    if (result.ok) void notifyPersonalNodeLogin();
+    return result;
   });
 
-  acfIpc.handle('acfConsole:logout', () => acfVoid(() => logout()));
+  acfIpc.handle('acfConsole:logout', async () => {
+    return duringWorkbenchConsoleAuthTransition(async () => {
+      // C1：先下线本机节点（best-effort），再清会话；下线请求仍需要 Bearer。
+      await notifyPersonalNodeLogout();
+      return acfVoid(() => logout());
+    });
+  });
 
   acfIpc.handle('acfConsole:getSession', async () => {
     try {

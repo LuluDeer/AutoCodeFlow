@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   THEME_STORAGE_KEY,
   applyThemeAttribute,
@@ -54,5 +56,41 @@ assert.equal(root.style.colorScheme, 'dark');
 applyThemeAttribute(root, 'light');
 assert.equal(root.dataset.theme, 'light');
 assert.equal(root.style.colorScheme, 'light');
+
+// 6. EN-07：暗色非文本边框 ≥3:1（纯函数计算，相对 #1e293b 面板）；亮色令牌保持不变。
+{
+  const hexLuminance = (hex) => {
+    const value = String(hex).replace('#', '');
+    const channels = [0, 2, 4].map((index) => parseInt(value.slice(index, index + 2), 16) / 255);
+    const linear = channels.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  };
+  const contrastRatio = (foreground, background) => {
+    const a = hexLuminance(foreground);
+    const b = hexLuminance(background);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+  const tokens = readFileSync(resolve(import.meta.dirname, '../styles/tokens.css'), 'utf8');
+  const darkStart = tokens.indexOf("[data-theme='dark']");
+  assert.ok(darkStart >= 0, 'EN-07：tokens.css 缺暗色分面');
+  const darkBlock = tokens.slice(darkStart);
+  const tokenOf = (block, name) => {
+    const match = block.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`));
+    assert.ok(match, `EN-07：缺令牌 --${name}`);
+    return match[1];
+  };
+  const panel = '#1e293b';
+  const darkBorder = contrastRatio(tokenOf(darkBlock, 'border'), panel);
+  const darkBorderStrong = contrastRatio(tokenOf(darkBlock, 'border-strong'), panel);
+  assert.ok(darkBorder >= 3, `EN-07：暗色 --border 对面板仅 ${darkBorder.toFixed(2)}:1（需 ≥3:1）`);
+  assert.ok(darkBorderStrong >= 3, `EN-07：暗色 --border-strong 对面板仅 ${darkBorderStrong.toFixed(2)}:1（需 ≥3:1）`);
+  assert.ok(darkBorderStrong > darkBorder, 'EN-07：--border-strong 应强于 --border');
+  const lightBlock = tokens.slice(0, darkStart);
+  assert.equal(tokenOf(lightBlock, 'border'), '#e6e9ef', 'EN-07：亮色 --border 保持不变');
+  assert.equal(tokenOf(lightBlock, 'border-strong'), '#d4d9e2', 'EN-07：亮色 --border-strong 保持不变');
+  const components = readFileSync(resolve(import.meta.dirname, '../styles/components.css'), 'utf8');
+  assert.match(components, /\.input\s*\{[^}]*border:\s*1px solid var\(--border-strong\)/, 'EN-07：输入框必须消费 --border-strong');
+  console.log(`EN-07 暗色边框对比度: border=${darkBorder.toFixed(2)}:1, border-strong=${darkBorderStrong.toFixed(2)}:1（面板 ${panel}）`);
+}
 
 console.log('theme-mode selftest: all assertions passed');

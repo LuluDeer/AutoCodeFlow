@@ -192,6 +192,74 @@ button.cx-stat.qp-stat--unknown .cx-stat-value {
   color: var(--cx-accent-ink);
 }
 
+/*
+ * R12 · WCAG 2.5.8：文字链保持「链」的外观，但有效高度补到 24px。
+ * 只作用于 `a.qp-tap-link`（收件箱的动作/深链），不影响 SopsPage 复用
+ * `.qp-act-link` 的 Button 视觉。负外边距把补出来的 8px 吃掉，行高不膨胀。
+ */
+a.qp-tap-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 4px;
+}
+
+a.qp-tap-link:focus-visible {
+  outline: 2px solid var(--cx-accent-line);
+  outline-offset: 1px;
+}
+
+/* ── 分组折叠（仅 ≤768px 由 InboxGroupCard 渲染开关） ───────────────── */
+
+.qp-group-head {
+  padding: 0;
+}
+
+.qp-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 18px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.qp-group-toggle:focus-visible {
+  outline: 2px solid var(--cx-accent-line);
+  outline-offset: -2px;
+}
+
+.qp-group-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--cx-ink-3);
+  font-size: 12px;
+}
+
+.qp-group-toggle .qp-count {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+/* 小节「加载更多」：分页按钮本身也是触控目标，保持 ≥24px。 */
+.qp-section-more {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 0;
+}
+
+.qp-load-more {
+  min-height: 24px;
+}
+
 /* ── 页头描述：原文保留，但收窄可读宽度并限行（两行以上的技术定义不进页头） ── */
 
 .qp-page-desc {
@@ -233,8 +301,29 @@ button.cx-stat.qp-stat--unknown .cx-stat-value {
     gap: 8px;
   }
 
+  /*
+   * R12 · 375 页高：`.qp-row-main` 的 `flex: 1 1 260px` 是桌面**横向**布局的
+   * 宽度语义；一旦父级改成 column，260px 就变成每行的**高度**（实测 329px/行，
+   * 38 行撑到 13657px）。小屏把主轴基准归零，让内容自然定高。
+   */
+  .qp-row-main {
+    flex: 0 0 auto;
+  }
+
   .qp-row-actions {
     justify-content: flex-start;
+  }
+
+  /* 收件箱视图分段（全部/需处理/只读关注）的可点高度补到 24px。 */
+  .qp-filterbar .ant-segmented-item {
+    min-height: 24px;
+  }
+
+  .qp-filterbar .ant-segmented-item-label {
+    display: flex;
+    align-items: center;
+    min-height: 24px;
+    line-height: 24px;
   }
 
   .qp-tpl-grid {

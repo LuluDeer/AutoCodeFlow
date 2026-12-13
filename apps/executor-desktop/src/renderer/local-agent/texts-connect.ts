@@ -28,6 +28,9 @@ const ZH = {
   'connection.programs.status': '状态',
   'connection.programs.address': '地址',
   'connection.bridgeMissing': '中台连接桥不可用，请更新执行器桌面端',
+  // FR-10：主进程把 fetch failed / ECONNREFUSED / 超时等网络类失败透传成技术原文；
+  // 渲染层按稳定前缀归类后改用这句面向用户的话（见 acf-console/view-model.ts）。
+  'connection.error.network': '无法连接到中台，请检查平台地址是否正确、中台服务是否已启动，以及本机网络。',
   'connection.openConsole': '打开中台操作台',
   'connection.loginConsole': '登录中台',
   'connection.credential.deviceOnly': '已连设备 / 未登录中台',
@@ -105,6 +108,7 @@ const EN: Record<keyof typeof ZH, string> = {
   'connection.programs.status': 'Status',
   'connection.programs.address': 'Address',
   'connection.bridgeMissing': 'Connection bridge unavailable; update the desktop executor',
+  'connection.error.network': 'Cannot reach the platform. Check that the platform URL is correct, the platform service is running, and this computer has network access.',
   'connection.openConsole': 'Open console',
   'connection.loginConsole': 'Log in to console',
   'connection.credential.deviceOnly': 'Device connected / console not signed in',

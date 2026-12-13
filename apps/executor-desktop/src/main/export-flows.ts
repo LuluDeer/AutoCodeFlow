@@ -29,6 +29,21 @@ import type { AppConfig } from './config-store';
  */
 export const EXPORT_TOKEN_MASK = '******';
 
+/** 配置导出的信封标识与版本（R396 / DL-01）。 */
+export const CONFIG_EXPORT_FORMAT = 'acf-config';
+export const CONFIG_EXPORT_VERSION = 1;
+
+/**
+ * 配置导出文件信封：format/version/exportedAt + 配置正文。
+ * version 只在显式支持时导入（拒绝未知/更高版本），避免静默误读新格式。
+ */
+export interface ConfigExportEnvelope {
+  format: typeof CONFIG_EXPORT_FORMAT;
+  version: number;
+  exportedAt: string;
+  config: Record<string, unknown>;
+}
+
 /** 导出默认文件名：acf-executor-config-YYYYMMDD.json（建议命名，按本地时区）。 */
 export function configExportFileName(now: Date): string {
   return `acf-executor-config-${yyyymmdd(now)}.json`;
@@ -58,6 +73,31 @@ export function logExportTooLarge(sizeBytes: number): boolean {
   // stat 失败（-1 / NaN）按"不拦"处理：把错误留给 copyFile 自己抛，别让
   // 大小探测的偶发失败把导出整条路堵死。
   return Number.isFinite(sizeBytes) && sizeBytes > LOG_EXPORT_MAX_BYTES;
+}
+
+/**
+ * R381 LV-02 通用「保存文本」：正文上限 5MB（按 UTF-8 字节，不是 JS 码元），
+ * 超限返回结构化 tooLarge 而不是静默截断——截断会把一份日志悄悄变成另一份。
+ * 非字符串入参同样判超限（fail-closed，调用点不会拿到空串冒充的空文件）。
+ */
+export const EXPORT_TEXT_MAX_BYTES = 5 * 1024 * 1024;
+export function exportTextTooLarge(content: unknown): boolean {
+  if (typeof content !== 'string') return true;
+  return Buffer.byteLength(content, 'utf8') > EXPORT_TEXT_MAX_BYTES;
+}
+
+/** 建议文件名只做**命名建议**：最长 120 码点，空/非法值回落 export.txt。 */
+export const EXPORT_FILENAME_MAX_CHARS = 120;
+export const EXPORT_FILENAME_FALLBACK = 'export.txt';
+/**
+ * basename 消毒：剥 POSIX/Windows 路径与盘符、剥控制字符、限长。
+ * 真正的写入路径永远来自 dialog.showSaveDialog 的用户选择，此值只进 defaultPath。
+ */
+export function sanitizeExportFilename(raw: unknown): string {
+  if (typeof raw !== 'string') return EXPORT_FILENAME_FALLBACK;
+  const base = raw.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '';
+  const clean = base.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, EXPORT_FILENAME_MAX_CHARS);
+  return clean || EXPORT_FILENAME_FALLBACK;
 }
 
 /** 配置导入文件大小上限：配置是 KB 级 JSON，超限几乎必然是拿错了文件。 */
@@ -90,10 +130,13 @@ export const IMPORTABLE_CONFIG_KEYS = [
   'notifyQuietEnd',
   'theme',
   'logLevel',
-  // i18n-DESK-01：界面语言设置（zh/en/auto，默认 zh）。进白名单 = 配置备份
-  // 跨机迁移时语言设置一并带走（导入侧仍走同一消毒通道，落盘前 clamp）。
+  // i18n-DESK-01：界面语言设置（zh/en/auto；默认 auto=跟随系统，未支持语言
+  // 回落英文）。进白名单 = 配置备份跨机迁移时语言设置一并带走（导入侧仍走
+  // 同一消毒通道，落盘前 clamp；旧注释写"默认 zh"已按 config-store defaults 修正）。
   'uiLanguage',
-  // 最近工作区（最多 10 条绝对路径）随配置备份迁移；导入侧仍按白名单消毒。
+  // 最近工作区（最多 10 条绝对路径）：R396 / DL-04 起**不随配置备份迁移**
+  // （含本机用户名/内部目录名）。保留在白名单只为与 AppConfig 逐键 SYNC 对齐；
+  // 导出/导入路径均无条件剥离（见 buildConfigExportPayload / parseImportedConfig）。
   'recentWorkspaces',
   'uvPath',
   'uvPythonInstallDir',
@@ -115,6 +158,9 @@ export const IMPORTABLE_CONFIG_KEYS = [
   // acfConsoleSession 是加密的用户登录态；登记只为 SYNC 逐键对齐，
   // 下方 parseConfigImport 无条件剥离 + DIAGNOSTIC_SECRET_KEYS 排除，绝不随配置迁移。
   'acfConsoleSession',
+  // C1（R361）personalNode 是本机设备身份与加密设备令牌的绑定记录；
+  // 与登录态同理，登记只为 SYNC 逐键对齐，导入侧无条件剥离。
+  'personalNode',
 ] as const satisfies readonly (keyof AppConfig)[];
 
 export type ImportParseResult =
@@ -122,18 +168,53 @@ export type ImportParseResult =
   | { ok: false; error: string };
 
 /**
+ * 配置导入信封校验（R396 / DL-01）。
+ *
+ * 产品口径：**仅显式兼容旧无信封文件并迁移**——历史扁平配置（本功能上线前
+ * 用户手工备份的 JSON）仍可导入，进入函数后按同一白名单/消毒链路迁移；但
+ * 一旦声明 format/version，必须是本应用支持的格式与版本，未知 format 或
+ * version 一律给出用户可见错误（敌意 `format:999` 不再 ok:true）。
+ */
+export type EnvelopeVerdict =
+  | { ok: true; config: Record<string, unknown> }
+  | { ok: false; error: string };
+
+export function readConfigExportEnvelope(raw: unknown): EnvelopeVerdict {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: '配置文件格式无效：根节点必须是 JSON 对象' };
+  }
+  const root = raw as Record<string, unknown>;
+  const hasFormat = 'format' in root;
+  const hasVersion = 'version' in root;
+  if (!hasFormat && !hasVersion) {
+    // 旧扁平配置：整体就是 config（迁移口径：只信任白名单键，见 parseImportedConfig）。
+    return { ok: true, config: root };
+  }
+  if (root.format !== CONFIG_EXPORT_FORMAT) {
+    return { ok: false, error: `不支持的配置文件格式：${String(root.format)}（需要 ${CONFIG_EXPORT_FORMAT}）` };
+  }
+  if (root.version !== CONFIG_EXPORT_VERSION) {
+    return { ok: false, error: `不支持的配置版本：${String(root.version)}（当前支持版本 ${CONFIG_EXPORT_VERSION}）` };
+  }
+  const config = root.config;
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    return { ok: false, error: '配置文件内容无效：config 必须是 JSON 对象' };
+  }
+  return { ok: true, config: config as Record<string, unknown> };
+}
+
+/**
  * 把导入文件里 JSON.parse 出来的值规整成一个可交给 sanitizeConfigInput →
  * ConfigStore.save 的补丁（返回**新对象**，不改入参）。
  *
- * 顺序即契约：本函数只做「形状校验 + 白名单过滤 + 掩码剥离」；数值钳制、
+ * 顺序即契约：本函数只做「信封/形状校验 + 白名单过滤 + 掩码剥离」；数值钳制、
  * 枚举归一化、布尔白名单等消毒由调用方走**既有的** sanitizeConfigInput
  * 通道（与「保存配置」同一条链路），消毒语义不在这里复制第二份。
  */
 export function parseImportedConfig(raw: unknown): ImportParseResult {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: '配置文件格式无效：根节点必须是 JSON 对象' };
-  }
-  const source = raw as Record<string, unknown>;
+  const envelope = readConfigExportEnvelope(raw);
+  if (!envelope.ok) return { ok: false, error: envelope.error };
+  const source = envelope.config;
   // 白名单过滤：未登记的键（含 __proto__ / constructor 等危险名）一律不进
   // 补丁——JSON.parse 的自有属性不会污染原型，但 electron-store 的写入面
   // 不该被任意键名试探（防御在先，不赌下游实现）。
@@ -151,6 +232,41 @@ export function parseImportedConfig(raw: unknown): ImportParseResult {
   // 用户登录态绝不从配置文件导入：导入文件是任意外部内容，塞一个伪造的
   // accessEnc 会冒充别人的登录身份。无条件剥离。
   delete out.acfConsoleSession;
+  // 设备绑定同样绝不从外部文件导入：伪造的 fingerprint/nodeId 会让本机
+  // 冒充另一台工位，machineTokenEnc 也不该由文件决定。
+  delete out.personalNode;
+  // R396 / DL-04：recentWorkspaces 是本机绝对路径（可能含用户名/内部目录名），
+  // 不作为跨机备份内容迁移；旧文件里带它时静默剥离。
+  delete out.recentWorkspaces;
+  // R396 / DL-02：provider 记录的明文 apiKey / 非掩码 apiKeyEnc 不允许从
+  // 外部文件直接落盘；掩码哨兵保留「沿用旧密钥」语义（由 ConfigStore.save
+  // 的写入闸解释）。逐条重建，剥掉未知字段。
+  if (Array.isArray(out.localAgentProviders)) {
+    const rawProviders = (out.localAgentProviders as unknown[])
+      .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && !Array.isArray(p));
+    for (const p of rawProviders) {
+      const secret = p.apiKeyEnc ?? p.apiKey;
+      // constant-time-exempt: 与公开掩码哨兵比较，判断导入文件是否被导出层脱敏，不是验凭据
+      if (secret !== undefined && !(typeof secret === 'string' && (secret === EXPORT_TOKEN_MASK || secret === ''))) {
+        return {
+          ok: false,
+          error: '配置文件中含未掩码的 provider 密钥，已拒绝导入（请重新输入 API Key）',
+        };
+      }
+    }
+    out.localAgentProviders = rawProviders.map((p) => {
+      const clean: Record<string, unknown> = {};
+      for (const key of ['id', 'label', 'baseUrl', 'model', 'temperature', 'maxTokens', 'enabled']) {
+        if (key in p) clean[key] = p[key];
+      }
+      const secret = p.apiKeyEnc ?? p.apiKey;
+      // constant-time-exempt: 只与展示用占位符 EXPORT_TOKEN_MASK 或空串比较，判断“未修改”
+      if (typeof secret === 'string' && (secret === EXPORT_TOKEN_MASK || secret === '')) {
+        clean.apiKeyEnc = secret;
+      }
+      return clean;
+    });
+  }
   if (Object.keys(out).length === 0) {
     return { ok: false, error: '配置文件中没有可导入的配置项' };
   }
@@ -158,19 +274,56 @@ export function parseImportedConfig(raw: unknown): ImportParseResult {
 }
 
 /**
- * 导出载荷守卫：直接透传 getAllMasked() 的完整掩码配置。唯一职责是把
- * "密钥绝不落明文"钉成运行时契约——传入配置的 token 若既非空串（未配置
- * 过密钥）也非掩码哨兵（明文/加密信封都算"真值"），直接抛错，调用侧拿错
- * 真值源的 bug 在导出瞬间炸出来，而不是被写进用户选择的任意路径。
+ * 导出载荷守卫 + 信封封装（R396 / DL-01·DL-02·DL-04）。
+ *
+ * ① token 若既非空串（未配置过密钥）也非掩码哨兵（明文/加密信封都算"真值"），
+ *    直接抛错——调用侧拿错真值源的 bug 在导出瞬间炸出来，而不是被写进用户
+ *    选择的任意路径；provider 密钥同样逐条校验，明文/信封一律拒绝导出；
+ * ② 输出加 `format/version/exportedAt` 信封，供导入侧做版本校验；
+ * ③ 剥掉 acfConsoleSession（用户视图）与 recentWorkspaces（本机绝对路径）。
+ *
+ * 入参是 getAllMasked() 的返回值（已投影：未知字段/密钥已剔除）。这里作为
+ * 最后一道运行时守卫，不信任调用侧——即使拿到原始配置也绝不外泄密钥。
  */
-export function buildConfigExportPayload(cfg: object): Record<string, unknown> {
+export function buildConfigExportPayload(cfg: object, now: Date = new Date()): ConfigExportEnvelope {
   // AppConfig 等接口类型没有 index signature，入参按 object 收窄后读取
   // （调用侧传 getAllMasked() 的返回值，类型上正是 AppConfig）。
-  const token = (cfg as Record<string, unknown>).executorToken;
+  const source = cfg as Record<string, unknown>;
+  const token = source.executorToken;
   if (typeof token === 'string' && token !== '' && token !== EXPORT_TOKEN_MASK) {
     throw new Error('refusing to export an unmasked executor token');
   }
-  return cfg as Record<string, unknown>;
+  const config: Record<string, unknown> = {};
+  for (const key of IMPORTABLE_CONFIG_KEYS) {
+    if (key === 'acfConsoleSession' || key === 'personalNode' || key === 'recentWorkspaces') continue;
+    if (key in source) config[key] = source[key];
+  }
+  if (Array.isArray(config.localAgentProviders)) {
+    config.localAgentProviders = (config.localAgentProviders as unknown[]).map((p) => {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) {
+        throw new Error('refusing to export malformed provider record');
+      }
+      const src = p as Record<string, unknown>;
+      const clean: Record<string, unknown> = {};
+      for (const k of ['id', 'label', 'baseUrl', 'model', 'temperature', 'maxTokens', 'enabled']) {
+        if (k in src) clean[k] = src[k];
+      }
+      const key = src.apiKeyEnc ?? src.apiKey;
+      // constant-time-exempt: 同上，展示占位符/空串判断，不比较真实密钥
+      if (typeof key === 'string' && (key === EXPORT_TOKEN_MASK || key === '')) {
+        clean.apiKeyEnc = key;
+      } else if (key !== undefined) {
+        throw new Error('refusing to export an unmasked provider apiKey');
+      }
+      return clean;
+    });
+  }
+  return {
+    format: CONFIG_EXPORT_FORMAT,
+    version: CONFIG_EXPORT_VERSION,
+    exportedAt: now.toISOString(),
+    config,
+  };
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -221,6 +374,7 @@ export const DIAGNOSTIC_SECRET_KEYS = [
   'privateKey',
   'clientSecret',
   'acfConsoleSession',
+  'personalNode',
 ] as const;
 
 /** 报告里的敏感值统一替换成这个哨兵（与 EXPORT_TOKEN_MASK 同值，便于比对）。 */

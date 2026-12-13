@@ -11,7 +11,6 @@ export default {
   'console.dash.recentEmptyDesc': 'Start a goal in the Workbench and runs will show up here.',
   'console.dash.stuckWindow': 'Stalled & backlogged',
   'console.dash.trendEmpty': 'No execution samples in the selected range',
-  'console.scope.label': 'Project scope',
   'dashGuide.createFirst': 'Create your first task',
   'dashGuide.subtitle': 'Once you create your first task, this area shows execution volume, success rate, and scheduling health',
   'dashboard.attention.allClear': 'Nothing needs your attention right now. Start with a shortcut below.',

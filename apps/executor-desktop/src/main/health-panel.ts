@@ -21,13 +21,14 @@
 /** 诊断报告的形状（只取面板用得到的字段，避免把整个 DiagnosticReport 拖进来）。 */
 export interface HealthPanelReport {
   sections: {
+    /** 段缺失时显式置 null（渲染层不得用空对象冒充"已取到"）。 */
     runtime: {
       appVersion: string;
       electronVersion: string;
       nodeVersion: string;
       platform: string;
       arch: string;
-    };
+    } | null;
     health: {
       executorStatus: string | null;
       executorRunning: boolean | null;
@@ -35,7 +36,7 @@ export interface HealthPanelReport {
       adminRegistration: string | null;
       heartbeatStatus: string | null;
       executorPort: number | null;
-    };
+    } | null;
     workDir: {
       path: string | null;
       exists: boolean | null;
@@ -44,7 +45,7 @@ export interface HealthPanelReport {
       freeBytes: number | null;
       totalBytes: number | null;
       freeHuman: string | null;
-    };
+    } | null;
   };
 }
 
@@ -98,7 +99,10 @@ export interface HealthPanelSummary {
   warn: number;
   bad: number;
   unknown: number;
-  /** 整体判定：任一行 bad → 'bad'；否则任一 warn → 'warn'；全 unknown → 'unknown'；否则 'ok'。 */
+  /**
+   * 整体判定：任一行 bad → 'bad'；否则任一 warn → 'warn'；否则**未知行多于正常行**
+   * → 'unknown'（数据不足，绝不把 1 正常 + 7 未知说成「全部正常」）；否则 'ok'。
+   */
   overall: HealthRowState;
 }
 
@@ -215,7 +219,14 @@ export function executorState(
   return 'unknown';
 }
 
-/** 由行状态汇总出整体判定（顺序：bad > warn > unknown > ok）。 */
+/**
+ * 由行状态汇总出整体判定（顺序：bad > warn > 未知占多数 > ok）。
+ *
+ * CF-01：诊断数据全空时，中台连接（独立通道）仍可能是 ok，于是面板会出现
+ * 「正常 1 / 未知 7」——旧规则只要有一条 ok 就报 ok，徽标因此谎报「全部正常」。
+ * 现在未知行**多于**正常行时整体退回 unknown（数据不足）；正常数据占多数时
+ * 仍维持原 ok 语义，避免把偶发单项未探测的面板整体降级。
+ */
 export function summarizeHealthRows(rows: readonly HealthRow[]): HealthPanelSummary {
   const summary: HealthPanelSummary = { ok: 0, warn: 0, bad: 0, unknown: 0, overall: 'unknown' };
   for (const row of rows) {
@@ -226,6 +237,7 @@ export function summarizeHealthRows(rows: readonly HealthRow[]): HealthPanelSumm
   }
   if (summary.bad > 0) summary.overall = 'bad';
   else if (summary.warn > 0) summary.overall = 'warn';
+  else if (summary.unknown > summary.ok) summary.overall = 'unknown';
   else if (summary.ok > 0) summary.overall = 'ok';
   else summary.overall = 'unknown';
   return summary;
@@ -294,13 +306,19 @@ export function buildHealthPanel(
   });
 
   // ② 执行器进程 + 本地健康探针
+  // CF-01：`executorPort` 缺失时旧写法 `!== null` 会把 undefined 当成有效值，
+  // 渲染出「端口 undefined」；只认真正的有限数字。
+  const executorPort =
+    typeof health?.executorPort === 'number' && Number.isFinite(health.executorPort)
+      ? health.executorPort
+      : null;
   rows.push({
     id: 'executor',
     state: executorState(health?.executorRunning ?? null, health?.executorStatus ?? null, health?.localHealthLive ?? null),
     valueKey: health?.executorStatus ? 'status' : null,
     args: health?.executorStatus ? [health.executorStatus] : [],
-    detailKey: health && health.executorPort !== null ? 'port' : null,
-    detailArgs: health && health.executorPort !== null ? [health.executorPort] : [],
+    detailKey: executorPort !== null ? 'port' : null,
+    detailArgs: executorPort !== null ? [executorPort] : [],
   });
 
   // ③ 中台注册

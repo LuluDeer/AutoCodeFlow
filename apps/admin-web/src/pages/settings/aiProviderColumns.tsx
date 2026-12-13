@@ -13,16 +13,19 @@ import type { TFunction } from 'i18next';
 // 实测 rgb(26,30,47)）。本列是设置区最后一个漏网的静态调用点。
 import { Modal } from '../../utils/modal';
 import type { AiProviderView } from '../../api/ai';
+import { omitColumns, resizeColumns } from './tableColumns';
 
 export function buildAiProviderColumns(
   t: TFunction,
   openEditor: (row: AiProviderView) => void,
   remove: (id: string) => void,
+  compact = false,
 ): ColumnsType<AiProviderView> {
-  return [
+  const columns: ColumnsType<AiProviderView> = [
     {
       title: t('aiProviders.col.id'),
       dataIndex: 'id',
+      key: 'id',
       width: 150,
       render: (id: string, row) => (
         <Space size={4} wrap>
@@ -32,11 +35,12 @@ export function buildAiProviderColumns(
         </Space>
       ),
     },
-    { title: t('aiProviders.col.model'), dataIndex: 'model', width: 160 },
-    { title: 'baseUrl', dataIndex: 'baseUrl', ellipsis: true },
+    { title: t('aiProviders.col.model'), dataIndex: 'model', key: 'model', width: 160 },
+    { title: 'baseUrl', dataIndex: 'baseUrl', key: 'baseUrl', ellipsis: true },
     {
       title: t('aiProviders.col.video'),
       dataIndex: 'supportsVideo',
+      key: 'supportsVideo',
       width: 108,
       render: (v: boolean) => (
         <Tag color={v ? 'green' : 'default'}>
@@ -47,6 +51,7 @@ export function buildAiProviderColumns(
     {
       title: t('aiProviders.col.key'),
       dataIndex: 'hasApiKey',
+      key: 'hasApiKey',
       width: 108,
       render: (v: boolean) => (
         <Tag color={v ? 'blue' : 'orange'}>
@@ -57,11 +62,13 @@ export function buildAiProviderColumns(
     {
       title: t('aiProviders.col.status'),
       dataIndex: 'enabled',
+      key: 'enabled',
       width: 108,
       render: (v: boolean) => (v ? t('aiProviders.enabled') : t('aiProviders.disabled')),
     },
     {
       title: t('aiProviders.col.actions'),
+      key: 'actions',
       width: 150,
       render: (_v, row) => (
         <Space size={4}>
@@ -86,4 +93,14 @@ export function buildAiProviderColumns(
       ),
     },
   ];
+  if (!compact) return columns;
+  // AR-389-01：1024/820 收掉「模型 / 支持视频」两列（页面仍可在编辑弹窗里改），
+  // 其余列收紧但保留标识、baseUrl、密钥状态、启停状态与操作入口。
+  return resizeColumns(omitColumns(columns, ['model', 'supportsVideo']), {
+    id: 140,
+    baseUrl: 150,
+    hasApiKey: 100,
+    enabled: 100,
+    actions: 140,
+  });
 }

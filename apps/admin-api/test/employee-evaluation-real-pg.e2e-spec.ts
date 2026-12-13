@@ -41,6 +41,7 @@ import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
 import { EmployeeGrant } from "../src/modules/employee/entities/employee-grant.entity";
@@ -290,6 +291,7 @@ beforeAll(async () => {
   await new AddEmployeeGrantSystemPrincipal1790000000215().up(qr);
   // R287-C：AgentThread 实体新增 principal_kind，查询需 schema 同步到 217。
   await new AddThreadSystemPrincipal1790000000217().up(qr);
+  await new AddEmployeeClone1790000000231().up(qr);
 
   moduleRef = await Test.createTestingModule({
     imports: [

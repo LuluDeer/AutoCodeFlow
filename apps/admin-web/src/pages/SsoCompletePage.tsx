@@ -3,6 +3,7 @@ import { Button, Card, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore, type AuthUser } from '../store/auth';
+import { loginPath, takeSsoEmployeeReturn } from '../routes/login-return';
 import { homePathForRole } from '../routes/route-registry';
 import { authApi } from '../api/auth';
 import '../i18n';
@@ -61,14 +62,14 @@ export function resolveErrorHint(errorCode: string): ErrorHint {
  *
  * 后端 /auth/oidc/callback 完成换码/验签/建号后 302 回本页，token 放在
  * URL #fragment（浏览器不发送 fragment——不进服务器/代理日志）。本页解析
- * fragment → 写入 auth store → 跳 dashboard；#error= 分支展示稳定错误码
+ * fragment → 写入 auth store → 跳工作台；#error= 分支展示稳定错误码
  * 对应的指引文案（不展示原始错误，避免泄露内部细节）。
  */
 export default function SsoCompletePage() {
   const { t } = useTranslation();
   const nav = useNavigate();
   const setAuth = useAuthStore((s) => s.setAuth);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ code: string; redirect: string | null } | null>(null);
   const handledRef = useRef(false);
 
   useEffect(() => {
@@ -84,16 +85,17 @@ export default function SsoCompletePage() {
     const accessToken = params.get('access_token');
     const refreshToken = params.get('refresh_token');
     const username = params.get('username') ?? '';
+    const redirect = takeSsoEmployeeReturn();
 
     // 无论成功失败，fragment 一旦消费即从地址栏抹掉（防历史记录/剪贴板残留）
     window.history.replaceState(null, '', window.location.pathname);
 
     if (errorCode) {
-      setError(errorCode);
+      setError({ code: errorCode, redirect });
       return;
     }
     if (!accessToken || !refreshToken) {
-      setError('missing');
+      setError({ code: 'missing', redirect });
       return;
     }
 
@@ -105,10 +107,10 @@ export default function SsoCompletePage() {
       .me()
       .then((me) => setAuth(accessToken, refreshToken, { ...user, ...me }))
       .catch(() => undefined);
-    nav(homePathForRole(user?.role), { replace: true });
+    nav(redirect ?? homePathForRole(user.role), { replace: true });
   }, [nav, setAuth, t]);
 
-  const hintInfo = error ? resolveErrorHint(error) : null;
+  const hintInfo = error ? resolveErrorHint(error.code) : null;
   const hint = hintInfo ? t(hintInfo.key, hintInfo.params ?? {}) : '';
   return (
     <div
@@ -125,7 +127,7 @@ export default function SsoCompletePage() {
         {error ? (
           <>
             <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>{hint}</Text>
-            <Button type="primary" onClick={() => nav('/login', { replace: true })}>
+            <Button type="primary" onClick={() => nav(loginPath(error.redirect), { replace: true })}>
               {t('sso.backToLogin')}
             </Button>
           </>

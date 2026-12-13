@@ -22,12 +22,16 @@ import * as assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { scanLogTail } from './log-tail-scan';
+import { scanLogTail, splitConsumableBytes } from './log-tail-scan';
 
 // ── SYNC：与 src/main/ipc-handlers.ts 的 readLogIncremental 等价实现 ──
 interface LogCursor {
   offset: number;
   totalLines: number;
+  peekedBytes?: number;
+  peekedText?: string;
+  peekedSize?: number;
+  peekedMtimeMs?: number;
 }
 const logCursors = new Map<string, LogCursor>();
 const LOG_CURSOR_LIMIT = 64;
@@ -37,7 +41,7 @@ function readLogIncremental(
   fromLine: number,
 ): { lines: string[]; totalLines: number; truncated?: boolean; error?: string } {
   try {
-    const { size } = fs.statSync(filePath);
+    const { size, mtimeMs } = fs.statSync(filePath);
     let cursor = logCursors.get(filePath);
     let freshCursor = false;
 
@@ -59,6 +63,20 @@ function readLogIncremental(
       if (scan) {
         cursor.offset = scan.consumedBytes;
         cursor.totalLines = scan.totalLines;
+        cursor.peekedBytes = scan.consumedBytes < size ? size : scan.consumedBytes;
+        if (scan.consumedBytes < size) {
+          const fdTail = fs.openSync(filePath, 'r');
+          try {
+            const pendingTail = size - scan.consumedBytes;
+            const buf = Buffer.allocUnsafe(Math.min(pendingTail, 4 * 1024 * 1024));
+            const n = fs.readSync(fdTail, buf, 0, buf.length, scan.consumedBytes);
+            cursor.peekedText = buf.subarray(0, n).toString('utf-8');
+            cursor.peekedSize = size;
+            cursor.peekedMtimeMs = mtimeMs;
+          } finally {
+            fs.closeSync(fdTail);
+          }
+        }
         return { lines: scan.lines, totalLines: scan.totalLines, truncated: scan.truncated };
       }
     }
@@ -84,25 +102,49 @@ function readLogIncremental(
     if (length <= 0) {
       return { lines: [], totalLines: cursor.totalLines };
     }
+    const peeked = cursor.peekedBytes ?? 0;
+    if (peeked >= size && peeked > cursor.offset) {
+      const stable = cursor.peekedSize === size && cursor.peekedMtimeMs === mtimeMs;
+      if (stable && typeof cursor.peekedText === 'string') {
+        let tail = cursor.peekedText;
+        if (tail.endsWith('\r')) tail = tail.slice(0, -1);
+        cursor.peekedText = undefined;
+        cursor.peekedSize = undefined;
+        cursor.peekedMtimeMs = undefined;
+        cursor.offset = size;
+        cursor.peekedBytes = size;
+        if (tail.length === 0) return { lines: [], totalLines: cursor.totalLines };
+        cursor.totalLines += 1;
+        return { lines: [tail], totalLines: cursor.totalLines };
+      }
+      return { lines: [], totalLines: cursor.totalLines };
+    }
     const fd = fs.openSync(filePath, 'r');
-    let chunk: string;
+    let chunkBytes: Buffer;
+    let readBytes: number;
     try {
       const buf = Buffer.allocUnsafe(length);
       const read = fs.readSync(fd, buf, 0, length, cursor.offset);
-      chunk = buf.subarray(0, read).toString('utf-8');
+      chunkBytes = buf;
+      readBytes = read;
     } finally {
       fs.closeSync(fd);
     }
-
-    const lastNl = chunk.lastIndexOf('\n');
-    if (lastNl === -1) {
+    // DL-14：与生产同源——字节下标推进，不重编码。
+    const consumable = splitConsumableBytes(chunkBytes, readBytes);
+    const chunk = consumable.text;
+    if (consumable.byteCount === 0) {
+      cursor.peekedBytes = size;
+      cursor.peekedText = chunkBytes.subarray(0, readBytes).toString('utf-8');
+      cursor.peekedSize = size;
+      cursor.peekedMtimeMs = mtimeMs;
       return { lines: [], totalLines: cursor.totalLines };
     }
-    const consumable = chunk.slice(0, lastNl);
-    const newLines = consumable.split('\n').filter((l) => l.length > 0);
+    const newLines = chunk.split('\n').filter((l) => l.length > 0);
 
-    cursor.offset += Buffer.byteLength(chunk.slice(0, lastNl + 1), 'utf-8');
+    cursor.offset += consumable.byteCount;
     cursor.totalLines += newLines.length;
+    cursor.peekedBytes = cursor.offset;
 
     const skip = Math.max(0, fromLine - (cursor.totalLines - newLines.length));
     return { lines: newLines.slice(skip), totalLines: cursor.totalLines };
@@ -260,6 +302,24 @@ try {
     assert.deepStrictEqual(r4.lines, [], '刷新后游标已到 EOF，增量读应为空');
     assert.strictEqual(r4.totalLines, 3201);
   }
+
+  // 场景 8（DL-11）：无换行末行在文件稳定后必须交付，游标推到 EOF 且不重复。
+  // a\nb\nc 首读只交付 2 行（半行暂扣）；下一次轮询 size/mtime 未变 ⇒ 交付 c；
+  // 再轮询不得重复。
+  {
+    const f = path.join(dir, 'dl11-stable-tail.log');
+    fs.writeFileSync(f, 'a\nb\nc');
+    let r = readLogIncremental(f, 0);
+    assert.deepStrictEqual(r.lines, ['a', 'b'], '未终结尾行首读不得提前交付');
+    assert.strictEqual(r.totalLines, 2);
+    r = readLogIncremental(f, r.totalLines);
+    assert.deepStrictEqual(r.lines, ['c'], 'DL-11：稳定后的末行必须交付');
+    assert.strictEqual(r.totalLines, 3);
+    assert.strictEqual(logCursors.get(f)!.offset, fs.statSync(f).size, '交付后游标推到 EOF');
+    const r3 = readLogIncremental(f, r.totalLines);
+    assert.deepStrictEqual(r3.lines, [], '稳定末行交付后不得重复');
+    assert.strictEqual(r3.totalLines, 3);
+  }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
@@ -274,8 +334,8 @@ const ipcSource = fs.readFileSync(ipcSourcePath, 'utf-8');
 for (const needle of [
   'function readLogIncremental(',
   'const logCursors = new Map<string, LogCursor>();',
-  'const lastNl = chunk.lastIndexOf',
-  'cursor.offset += Buffer.byteLength',
+  'const consumable = splitConsumableBytes(chunkBytes, readBytes)',
+  'cursor.offset += consumable.byteCount',
   'return readLogIncremental(target, fromLine);',
   // F-22：首读尾窗分支的接线锚点（实现本体由 log-tail.selftest 行为驱动）。
   'const scan = scanLogTail(filePath);',

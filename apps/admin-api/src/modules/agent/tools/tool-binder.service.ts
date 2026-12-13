@@ -24,6 +24,7 @@ import {
 import { AgentApiClient } from "./agent-api.client";
 import type { ToolInvokeContext } from "./agent-api.client";
 import { TaskService } from "../../task/task.service";
+import { buildAgentSessionTriggerContext } from "../../task/execution-trigger.util";
 import { TaskTemplateService } from "../../task-template/task-template.service";
 import { ExecutorService } from "../../executor/executor.service";
 import { ApplicationService } from "../../application/application.service";
@@ -52,6 +53,9 @@ import { AgentSession } from "../entities/agent-session.entity";
 // 只 import 服务类（不做模块级依赖），运行期经 ModuleRef 惰性解析，保持 AgentModule
 // 不 import EmployeeModule 的单向依赖（EmployeeModule → AgentModule，见模块头注）。
 import { EmployeeEvaluationService } from "../../employee/evaluation/employee-evaluation.service";
+// P1 S2 同理：raise_decision 执行体只经 ModuleRef 惰性解析，AgentModule 不 import
+// EmployeeModule（模块依赖方向保持单向）。
+import { EmployeeDecisionService } from "../../employee/decision/employee-decision.service";
 
 /**
  * 逃生门：Agent 侧部署是否强制要求人工审批。
@@ -136,6 +140,8 @@ export class ToolBinderService implements OnModuleInit {
     this.bindAgentTools();
     // P1.2：受控外发例外（notify.send，仅 employee_run 白名单放行）
     this.bindNotifyTools();
+    // P1 S2：员工会话的 raise_decision（仅 employee_chat 白名单放行）
+    this.bindDecisionTools();
     // 剩余声明工具的收口绑定（此前「声明了却没人 register」的那一批）
     this.bindRemainingTools();
     this.logger.log(
@@ -485,7 +491,7 @@ export class ToolBinderService implements OnModuleInit {
 
   private bindWriteTools(): void {
     // trigger_task：排障主力（收敛性、幂等意图、可终止）
-    this.api.register("trigger_task", async (args) =>
+    this.api.register("trigger_task", async (args, ctx) =>
       this.tasks.trigger(
         this.str(args.taskId),
         {
@@ -493,6 +499,9 @@ export class ToolBinderService implements OnModuleInit {
         } as never,
         undefined,
         "agent",
+        // ADR-048：source=agent、actorType=agent_session、actorId/agentSessionId
+        // 取执行器注入的会话 id（模型参数不可控），principalId 取已批准主体。
+        buildAgentSessionTriggerContext(ctx),
       ),
     );
 
@@ -1043,6 +1052,21 @@ export class ToolBinderService implements OnModuleInit {
 
   /** 控制位置出现的 http(s) 地址（正文字段 title/content 除外）。 */
   private static readonly NOTIFY_URL_RE = /^\s*https?:\/\//i;
+
+  /**
+   * P1 S2：raise_decision 的执行体。会话 id 来自执行器注入的 ctx（模型不可控），
+   * 服务层据此读取服务端写入的 employeeId/cloneId 上下文；工具返回 proposed
+   * 事实，不挂起会话、不触发续跑。
+   */
+  private bindDecisionTools(): void {
+    this.api.register("raise_decision", async (args, ctx) => {
+      const decisions = this.resolveAdjacent(
+        EmployeeDecisionService,
+        "raise_decision",
+      );
+      return decisions.raiseFromSession(args, ctx?.sessionId);
+    });
+  }
 
   private bindNotifyTools(): void {
     this.api.register("notify.send", async (args, ctx) => {

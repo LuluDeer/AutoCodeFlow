@@ -26,6 +26,8 @@ import {
 import { UI_LANGUAGE_DEFAULT, UI_LANGUAGE_VALUES, resolveUiLanguage } from './ui-language';
 // 保存影响判据（渲染层与主进程共用同一份字段清单）
 import { restartRequiredFieldsDiffer } from './config-restart';
+// R396 / DL-02~04：读面投影断言本体在纯模块内（本文件有 size-caps 基线，不能增长）。
+import { runReadProjectionChecks } from './config-read-projection';
 
 /** 最小化复刻 config-store.ts 的 defaults（只留被测字段，语义逐条一致）。 */
 const DEFAULTS = {
@@ -51,12 +53,11 @@ function makeStore(dir: string): any {
 
 /** 把补丁按 ConfigStore.save 的形态逐键写入（每键一次 set）。 */
 function applyPatch(store: any, patch: Record<string, unknown>): void {
-  for (const [k, v] of Object.entries(patch)) {
-    store.set(k, v);
-  }
+  for (const [k, v] of Object.entries(patch)) store.set(k, v);
 }
 
 function main(): void {
+  runReadProjectionChecks(); // R396 / DL-02~04：磁盘坏类型/密钥/用户视图不进 renderer
   // ── 0. 保存影响：只有真正进子进程的字段才需要"会重启执行器"提示 ─────
   {
     const base: Record<string, unknown> = {
@@ -79,16 +80,10 @@ function main(): void {
       uiLanguage: 'zh',
       agentEnabled: false,
     };
-    assert.strictEqual(
-      restartRequiredFieldsDiffer(base, { ...base, uiLanguage: 'en' }),
-      false,
-      '仅改界面语言不得提示重启执行器',
-    );
-    assert.strictEqual(
-      restartRequiredFieldsDiffer(base, { ...base, logLevel: 'debug', notifyEnabled: false }),
-      false,
-      '仅改日志级别/通知开关不得提示重启执行器',
-    );
+    assert.strictEqual(restartRequiredFieldsDiffer(base, { ...base, uiLanguage: 'en' }), false,
+      '仅改界面语言不得提示重启执行器');
+    assert.strictEqual(restartRequiredFieldsDiffer(base, { ...base, logLevel: 'debug', notifyEnabled: false }), false,
+      '仅改日志级别/通知开关不得提示重启执行器');
     for (const [key, value] of [
       ['maxConcurrentTasks', 11],
       ['executorPort', 8003],

@@ -7,7 +7,19 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { HTMLAttributes } from 'react';
-import { Button, Input, Modal, Space, Table, Tag, Typography, type TableProps } from 'antd';
+import {
+  Button,
+  Card,
+  Empty,
+  Input,
+  Modal,
+  Space,
+  Spin,
+  Table,
+  Tag,
+  Typography,
+  type TableProps,
+} from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
@@ -18,6 +30,7 @@ import {
 } from '../../api/memories';
 import { isAdminUser, useAuthStore } from '../../store/auth';
 import StateError from '../../components/StateError';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { formatDateTime } from '../../utils/timeFormat';
 import { message } from '../../utils/toast';
 import { showApiError } from '../../utils/error';
@@ -50,6 +63,98 @@ function statusColor(status: string): string {
   return 'orange';
 }
 
+interface MobilePromotionCardsProps {
+  items: MemoryPromotionItemDto[];
+  loading: boolean;
+  onApprove: (row: MemoryPromotionItemDto) => void;
+  onReject: (row: MemoryPromotionItemDto) => void;
+}
+
+/**
+ * R10-06：≤768px 结构级卡片降级（MOBILE-CARD-01 同口径）。
+ * 申请人 / 记忆预览 / 理由 / 申请时间 / 状态 / 操作全部在卡片内可达。
+ */
+function MobilePromotionCards({
+  items,
+  loading,
+  onApprove,
+  onReject,
+}: MobilePromotionCardsProps) {
+  const { t } = useTranslation();
+  if (loading) {
+    return (
+      <div style={{ textAlign: 'center', padding: 24 }}>
+        <Spin />
+      </div>
+    );
+  }
+  if (items.length === 0) {
+    return (
+      <div data-testid="employee-memory-promotions-empty">
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={t('empDetail.memoryPromotions.empty')}
+        />
+      </div>
+    );
+  }
+  return (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      {items.map((row) => (
+        <Card
+          key={row.id}
+          size="small"
+          data-testid="memory-promotion-mobile-card"
+          title={
+            <Space wrap>
+              <Tag color={statusColor(row.status)}>{statusLabel(t, row.status)}</Tag>
+              <Typography.Text strong>
+                {row.requesterUsername ?? `#${row.requesterUserId}`}
+              </Typography.Text>
+            </Space>
+          }
+        >
+          <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+            <div>
+              <Typography.Text type="secondary">{`${t('empDetail.memoryPromotions.col.preview')}: `}</Typography.Text>
+              <Typography.Text>{row.memoryContent}</Typography.Text>
+            </div>
+            <div>
+              <Typography.Text type="secondary">{`${t('empDetail.memoryPromotions.col.reason')}: `}</Typography.Text>
+              {row.reason ?? <Typography.Text type="secondary">—</Typography.Text>}
+            </div>
+            <div>
+              <Typography.Text type="secondary">{`${t('empDetail.memoryPromotions.col.requestedAt')}: `}</Typography.Text>
+              {formatDateTime(row.createdAt)}
+            </div>
+            {row.status === 'pending' && (
+              <Space size={4} wrap>
+                <Button
+                  type="link"
+                  size="small"
+                  data-testid="employee-memory-promotion-approve"
+                  onClick={() => onApprove(row)}
+                >
+                  {t('empDetail.memoryPromotions.approve')}
+                </Button>
+                <Button
+                  type="link"
+                  size="small"
+                  danger
+                  data-testid="employee-memory-promotion-reject"
+                  onClick={() => onReject(row)}
+                >
+                  {t('empDetail.memoryPromotions.reject')}
+                </Button>
+              </Space>
+            )}
+          </Space>
+        </Card>
+      ))}
+    </Space>
+  );
+}
+
 export interface EmployeeMemoryPromotionsPanelProps {
   employeeId: string;
 }
@@ -59,6 +164,7 @@ export default function EmployeeMemoryPromotionsPanel({
 }: EmployeeMemoryPromotionsPanelProps) {
   const { t } = useTranslation();
   const isAdmin = isAdminUser(useAuthStore((state) => state.user));
+  const isMobile = useIsMobile();
   const [items, setItems] = useState<MemoryPromotionItemDto[]>([]);
   const [total, setTotal] = useState(0);
   const [state, setState] = useState<LoadState>('loading');
@@ -242,6 +348,13 @@ export default function EmployeeMemoryPromotionsPanel({
             onRetry={() => void load()}
           />
         </div>
+      ) : isMobile ? (
+        <MobilePromotionCards
+          items={items}
+          loading={state === 'loading'}
+          onApprove={(row) => openDecision(row, 'approve')}
+          onReject={(row) => openDecision(row, 'reject')}
+        />
       ) : (
         <Table<MemoryPromotionItemDto>
           data-testid="employee-memory-promotions-table"
@@ -251,12 +364,15 @@ export default function EmployeeMemoryPromotionsPanel({
           columns={columns}
           dataSource={items}
           pagination={false}
+          scroll={{ x: 760 }}
           locale={{
-            emptyText: (
-              <div data-testid="employee-memory-promotions-empty">
-                {t('empDetail.memoryPromotions.empty')}
-              </div>
-            ),
+            // 加载中由 Table spinner 承担，避免空态文案与加载态叠加。
+            emptyText:
+              state === 'loading' ? null : (
+                <div data-testid="employee-memory-promotions-empty">
+                  {t('empDetail.memoryPromotions.empty')}
+                </div>
+              ),
           }}
           onRow={() => ({ 'data-testid': 'employee-memory-promotion-row' } as unknown as HTMLAttributes<HTMLTableRowElement>)}
         />

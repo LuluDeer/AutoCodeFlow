@@ -432,6 +432,9 @@
 }
 
 .dash5-ns-guard > summary {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
   cursor: pointer;
   list-style: none;
   color: var(--cx-ink-3);

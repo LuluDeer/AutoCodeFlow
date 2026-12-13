@@ -14,8 +14,9 @@ import { HeartbeatMonitor } from './heartbeat';
 import { TrayManager } from './tray';
 import { WindowManager } from './window-manager';
 import { registerIpcHandlers, startHeartbeat, sweepReleasesWithCurrentConfig, openTaskLogFolder } from './ipc-handlers';
-import { setAutoLaunchEnabled } from './autolaunch';
-import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesUserInitiated } from './updater';
+import { setLocalSessionAttentionHandler } from './local-agent/ipc';
+import { getAutoLaunchEnabled, setAutoLaunchEnabled } from './autolaunch';
+import { initUpdater, setUpdateAvailableNotifier, checkForUpdatesFromTray } from './updater';
 import { Notifier } from './notifier';
 import { HistoryWatcher, metaDirFor } from './history-watcher';
 import { scanRunningCount } from './running-count';
@@ -32,6 +33,12 @@ import { registerWorkbenchIpcHandlers } from './workbench-ipc';
 import { createGuardedIpcMain } from './ipc-sender-guard';
 import { resolveRendererIndex } from './window-manager';
 import { readLocalFileSelection, WORKBENCH_EVENT_REPLAY_MAX } from './workbench-window-helpers';
+import { PersonalNodeLifecycle } from './personal-node/lifecycle';
+import { setPersonalNodeManager } from './personal-node/manager';
+import { getActiveContext } from './acf-console/auth';
+import { heartbeatNode, offlineNode, registerPersonalNode } from './personal-node/node-client';
+// FR-09：托盘「打开配置」与 second-instance 共用的主进程判据（纯函数，零 electron 依赖）。
+import { setupEntryMode } from './setup-judgment';
 
 /**
  * i18n-DESK-01：主进程侧读取「界面语言」设置的唯一入口。
@@ -128,6 +135,35 @@ setWorkbenchResolvedTheme(resolveStoredTheme(configStore.get('theme'), nativeThe
 // DSK-04：系统通知（任务终态 / 执行器离线）
 export const notifier = new Notifier();
 
+/**
+ * C1（R361）：本机 personal 节点生命周期。
+ *
+ * 构造在这里而不是 personal-node 模块内部：它依赖 configStore 单例、electron
+ * app 版本与窗口广播，三项都只有本文件能安全拿到。真正的网络动作在首次
+ * `start()`（whenReady 后）/ 登录成功钩子里发生，构造期不碰网络。
+ */
+export const personalNodeManager = new PersonalNodeLifecycle({
+  store: {
+    getPersonalNode: () => configStore.getPersonalNode(),
+    setPersonalNode: (binding) => configStore.setPersonalNode(binding),
+    clearPersonalNodeBinding: () => configStore.clearPersonalNodeBinding(),
+  },
+  client: {
+    register: registerPersonalNode,
+    heartbeat: heartbeatNode,
+    offline: offlineNode,
+  },
+  session: () => {
+    const ctx = getActiveContext();
+    if (!ctx) return null;
+    return { userId: ctx.session.user.id, username: ctx.session.user.username };
+  },
+  clientVersion: () => app.getVersion(),
+  broadcast: (status) => broadcastPersonalNodeChanged(status),
+  log: { info: (message) => log.info(message), warn: (message) => log.warn(message) },
+});
+setPersonalNodeManager(personalNodeManager);
+
 // getHistory 推送化（战役遗留 #4）：meta 目录（executor-node 子进程写）的
 // 文件变更哨。fs.watch + debounce → 广播 history:changed，历史页/状态页据此
 // 刷新（10s 轮询退役，60s 兜底轮询保留为 fs.watch 失灵的最后一张网）。
@@ -137,6 +173,15 @@ function broadcastHistoryChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send('history:changed');
+    }
+  }
+}
+
+/** C1：本机节点状态广播（四页与工作台窗口都可订阅；无窗口时静默跳过）。 */
+function broadcastPersonalNodeChanged(status: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('personalNode:changed', status);
     }
   }
 }
@@ -176,15 +221,13 @@ app.on('second-instance', (_event, argv) => {
     }
     return;
   }
-  // ONE-LINE-START：未配置不再强制向导——用户第一眼就是离线工作台的输入框。
-  // ACF_FORCE_WIZARD=1 走旧路径，E2E 的平台连接链路保持可验证。
-  const secondMode = startupWindowMode(configStore.get('configured'), process.env.ACF_FORCE_WIZARD === '1');
-  if (secondMode !== 'status') {
-    if (secondMode === 'wizard') windowManager.openWizard();
-    else windowManager.focusOrOpenStatus();
-    return;
-  }
-  windowManager.focusOrOpenStatus();
+  // FR-09：与托盘 onOpenConfig 共用同一份「已走完连接流程」判据（setupEntryMode
+  // → hasCompletedSetup）。configured 仍是主进程独占的安全标志，这里不改它；
+  // 配置页保存后 adminApiUrl 非空即视为已连接，不再重复弹 5 步向导。
+  // ACF_FORCE_WIZARD=1 由 setupEntryMode 优先走向导，E2E 平台连接链路保持可验证。
+  const secondMode = setupEntryMode(configStore.getAll(), process.env.ACF_FORCE_WIZARD === '1');
+  if (secondMode === 'wizard') windowManager.openWizard();
+  else windowManager.focusOrOpenStatus();
 });
 
 // 托盘应用不随最后一个窗口关闭而退出
@@ -199,6 +242,10 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   isQuitting = true;
   log.info('App quitting, stopping executor and heartbeat...');
+  // C1：best-effort 下线（内部 3s 硬上限），与执行器停机并行，不拖慢退出。
+  void personalNodeManager.shutdown().catch((err: unknown) => {
+    log.warn(`personal-node shutdown failed: ${err instanceof Error ? err.message : String(err)}`);
+  });
   heartbeat.stop();
   historyWatcher.stop();
   // N-06①：agent worker 硬杀——中断的指派由 journal running 阶段恢复
@@ -234,6 +281,10 @@ app.whenReady().then(async () => {
   // 移除默认菜单栏（File/Edit/View 等），Linux/Windows 上会显示原生菜单
   Menu.setApplicationMenu(null);
   log.info(`App ready. userData: ${app.getPath('userData')}`);
+  // TR-10（顺带）：工作台 bounds 默认落 userData。旧默认 process.cwd() 在 Finder /
+  // 开机自启启动时可能是只读目录或不一致的 cwd，导致位置不记忆、甚至污染仓库根。
+  // 显式设置的环境变量（e2e 隔离）优先，不覆盖。
+  process.env.ACF_WORKBENCH_BOUNDS_DIR ??= app.getPath('userData');
 
   // 初始化日志清理（自动删除旧日志）
   initLogCleanup();
@@ -286,11 +337,12 @@ app.whenReady().then(async () => {
   // 历史/应用页时点它看不出任何变化；窗口关闭后新建又按 localStorage 恢复到
   // 旧页签）。走 openStatusTab 与其余三个托盘页签入口同形态。
   trayManager.onOpenStatus = () => windowManager.openStatusTab();
-  // B-14：未完成向导时，「打开配置」此前会拉起主窗口的状态页——页面上只有
-  // 空状态与「未配置」的执行器，配置入口和用户意图错位。改为打开/聚焦向导，
-  // 与首次启动行为一致；已完成配置时保持原语义。
+  // FR-09：托盘「打开配置」与 second-instance 共用 setupEntryMode 判据。
+  // 未走完连接流程（含首启）仍开向导，与首次启动行为一致；已走完（向导完成
+  // 或配置页已保存 adminApiUrl，configured 可能仍为 false）直接开配置页，
+  // 不再重复弹 5 步向导。ACF_FORCE_WIZARD=1 由判据优先走向导。
   trayManager.onOpenConfig = () => {
-    if (!configStore.get('configured')) {
+    if (setupEntryMode(configStore.getAll(), process.env.ACF_FORCE_WIZARD === '1') === 'wizard') {
       windowManager.openWizard();
       return;
     }
@@ -303,7 +355,9 @@ app.whenReady().then(async () => {
   // 按钮同口径：错误经 updater:error 广播显性化，dev 未打包时静默 no-op）；
   // 「打开日志文件夹」与 IPC history:open-log-folder 共用同一实现，托盘态
   // 无 UI 可承载失败反馈，只落日志。
-  trayManager.onCheckForUpdate = () => { void checkForUpdatesUserInitiated(); };
+  // TR-05：托盘菜单没有可展示检查结果的界面——走 dialog 版入口（无更新/有新
+  // 版本/dev·安装形态不支持/检查失败四态都有可见反馈；不依赖系统通知可用性）。
+  trayManager.onCheckForUpdate = () => { void checkForUpdatesFromTray(); };
   trayManager.onOpenLogFolder = () => {
     void openTaskLogFolder().then((res) => {
       if (!res.ok) log.warn(`tray: open log folder failed: ${res.error ?? 'unknown'}`);
@@ -315,13 +369,22 @@ app.whenReady().then(async () => {
     // 会误显示「已开启」而系统层其实没有自启项（且历史残留已被清理）。
     const applied = await setAutoLaunchEnabled(enable);
     if (applied) configStore.save({ autoStart: enable });
+    // TR-03：无论成败都回读 OS 真值重建菜单——勾选态必须与系统登录项一致，
+    // 不能拿 config.autoStart（期望值）冒充。
+    await trayManager.refreshAutoLaunch();
+    // 菜单项在点击时已被 Electron 就地翻转（失败时缓存值未变不会触发上面的
+    // onChange 重建），这里无条件重建一次，用 OS 真值覆盖视觉勾选。
     trayManager.rebuildMenu();
   };
-  trayManager.getAutoLaunch = () => configStore.get('autoStart');
+  // TR-03：托盘勾选读 OS 真值，与设置页 `autolaunch:get` 同源；
+  // config.autoStart 只作为期望值（写入成功后落盘），不参与渲染。
+  trayManager.queryAutoLaunch = () => getAutoLaunchEnabled();
   // i18n-DESK-01：托盘语言跟随设置页的 uiLanguage 设置（每次重建菜单实时读，
   // 保存后 ipc-handlers 的 finalizeConfigSave 会 rebuildMenu → 当场切换）。
   // `?? UI_LANGUAGE_DEFAULT` 兜的是"键缺失/被清空"——默认中文（产品要求）。
   trayManager.getUiLanguage = () => savedUiLanguage();
+  // TR-07 关闭教育也跟随设置页界面语言（与 tray/notifier 同先例）。
+  windowManager.getUiLanguage = () => savedUiLanguage();
 
   // 执行器状态变化 → 同步托盘图标 + 系统通知（DSK-04：仅 offline 转移报）
   executorProcess.setStatusCallback((status) => {
@@ -330,11 +393,11 @@ app.whenReady().then(async () => {
     refreshRunningCount();
   });
 
-  // 心跳结果 → 同步托盘图标 + 系统通知
+  // 心跳结果 → 同步执行器进程状态机（TR-09：getStatus / executor:status-change /
+  // 托盘 / 通知一次收敛）。不直接调 tray/notifier：ExecutorProcess.notifyStatus
+  // 会经上面的 setStatusCallback 统一更新，避免两套回调重复弹通知。
   heartbeat.setCallback((status) => {
-    trayManager.setStatus(status);
-    notifier.onExecutorStatus(status);
-    refreshRunningCount();
+    executorProcess.applyHeartbeatStatus(status);
   });
 
   // 托盘入口（阶段 A）：与状态页「打开工作台」同一条安全启动链。
@@ -354,10 +417,15 @@ app.whenReady().then(async () => {
   trayManager.init();
 
   // DSK-04：系统通知初始化——开关读配置；点击通知按类型路由（C-03：任务
-  // 终态通知开历史窗、离线等状态通知聚焦状态窗）；轮询 workDir/meta 捕获
+  // 终态通知开历史窗、离线等状态类通知切状态页）；轮询 workDir/meta 捕获
   // 任务终态（executor-node writeExecMeta 落盘）。
-  notifier.onOpenStatusCallback = () => windowManager.focusOrOpenStatus();
+  // TR-02：status 类通知（更新可用 / 执行器离线）点击必须切到状态监控 Tab，
+  // 不能只 focus——用户停在工作台/历史页时看不到更新横幅与状态卡。
+  notifier.onOpenStatusCallback = () => windowManager.openStatusTab();
   notifier.onOpenHistoryCallback = (payload) => windowManager.openHistory(payload);
+  // R5：本地会话待审批 → 系统通知；点击回到主窗工作台 Tab（不是只聚焦窗口）。
+  notifier.onOpenWorkbenchCallback = () => windowManager.openWorkbenchTab();
+  setLocalSessionAttentionHandler((e) => notifier.notifyLocalSessionAttention(e));
   // F-27（UIUX 审计 2026-10-25）：通知文案随设置页 uiLanguage 走（同托盘
   // getUiLanguage 的注入先例——每次构造通知实时读，保存语言后无需重启）。
   notifier.getUiLanguage = () => savedUiLanguage();
@@ -383,6 +451,8 @@ app.whenReady().then(async () => {
   // ipc-handlers.ts 是棘轮文件，新增段放在 workbench-ipc.ts（既有 handler 零改动）。
   registerWorkbenchIpcHandlers({
     getAdminApiUrl: () => configStore.get('adminApiUrl'),
+    getPersonalNode: () => configStore.getPersonalNode(),
+    getUiLanguage: savedUiLanguage,
     log,
     getDesktopContext: () => {
       const cfg = configStore.getAll();
@@ -451,6 +521,27 @@ app.whenReady().then(async () => {
       // 重置失败绝不能变成第二个崩溃源（兜底链上不叠新险）
       log.warn(`resume reset failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+    // C1：唤醒后本机节点立即补一次心跳（休眠期间服务端看到的是离线态）。
+    personalNodeManager.resume('resume');
+  });
+
+  // C1（R361）：锁屏 / 休眠 → 主动下线并暂停心跳；解锁 → 立即恢复。
+  // 锁屏时用户不在场，服务端不应继续认为这台设备的员工节点可用。
+  powerMonitor.on('lock-screen', () => {
+    log.info('powerMonitor: lock-screen — personal node offline');
+    void personalNodeManager.suspend('lock-screen').catch((err: unknown) => {
+      log.warn(`personal-node suspend failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  });
+  powerMonitor.on('unlock-screen', () => {
+    log.info('powerMonitor: unlock-screen — personal node resume');
+    personalNodeManager.resume('unlock-screen');
+  });
+  powerMonitor.on('suspend', () => {
+    log.info('powerMonitor: suspend — personal node offline');
+    void personalNodeManager.suspend('suspend').catch((err: unknown) => {
+      log.warn(`personal-node suspend failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
   });
 
   // B-13：启动后触发一次 releases 保留期清扫（另一次触发在部署成功的日志
@@ -462,6 +553,9 @@ app.whenReady().then(async () => {
   void sweepReleasesWithCurrentConfig();
 
   const cfg = configStore.getAll();
+  // C1：有可恢复的登录态就注册本机 personal 节点并开始心跳（无会话则静默转
+  // unauthenticated，不打扰首启流程）。失败只影响节点状态卡，不阻塞窗口。
+  void personalNodeManager.start();
   // ONE-LINE-START：全新 userData 默认开主窗并停在 workbench tab；只有显式
   // ACF_FORCE_WIZARD=1 才复现「首启必须连平台」的旧流程（E2E 兼容开关）。
   const startupMode = startupWindowMode(cfg.configured, process.env.ACF_FORCE_WIZARD === '1');

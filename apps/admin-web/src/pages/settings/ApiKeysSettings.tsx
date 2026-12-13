@@ -30,6 +30,8 @@ import '../../i18n';
 import StateError from '../../components/StateError';
 import ApiKeysMobileList from './ApiKeysMobileList';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { useListTableCompact, useListTableNarrow } from '../task-list/useListTableCompact';
+import { omitColumns, resizeColumns } from './tableColumns';
 import type { ColumnsType } from 'antd/es/table';
 
 const { Text, Paragraph } = Typography;
@@ -200,6 +202,9 @@ function ApiKeyExtraScopeFields({ t }: { t: TFunction }) {
 export default function ApiKeysSettings() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  // AR-389-01：<1440 收掉密钥前缀/最后使用；<1024 再收过期时间，移动端卡片用全列。
+  const isCompactTable = useListTableCompact() && !isMobile;
+  const isNarrowTable = useListTableNarrow() && !isMobile;
   const qc = useQueryClient();
   const [form] = Form.useForm();
   const [createOpen, setCreateOpen] = useState(false);
@@ -347,6 +352,14 @@ export default function ApiKeysSettings() {
         ),
     },
   ];
+  const visibleColumns = isCompactTable
+    ? resizeColumns(
+        omitColumns(columns, isNarrowTable
+          ? ['keyPrefix', 'lastUsedAt', 'expiresAt']
+          : ['keyPrefix', 'lastUsedAt']),
+        { name: 200, scope: 140, expiresAt: 150, status: 100, action: 96 },
+      )
+    : columns;
 
   return (
     <Card
@@ -406,13 +419,14 @@ export default function ApiKeysSettings() {
           <Table
             rowKey="id"
             size="small"
-            columns={columns}
+            columns={visibleColumns}
             dataSource={keys}
             loading={isLoading}
             // 与列表宽合计一致（220+130+150+165+165+110+96）；tableLayout=fixed 让
             // 上面写死的列宽成为权威，宽屏下不再由某一列吞掉全部剩余宽度。
             tableLayout="fixed"
-            scroll={{ x: 1036 }}
+            className={isCompactTable ? 'sys-table-compact' : undefined}
+            scroll={{ x: isCompactTable ? (isNarrowTable ? 536 : 686) : 1036 }}
             pagination={false}
             data-testid="apikey-table"
           />

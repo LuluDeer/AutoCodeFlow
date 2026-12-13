@@ -15,8 +15,11 @@ function getLogFileName(): string {
   return `executor-${y}-${m}-${d}.log`;
 }
 
-// 配置日志文件路径——按日期命名，每天一个文件
-log.transports.file.resolvePathFn = () => {
+// 配置日志文件路径——按日期命名，每天一个文件。
+// DL-16：electron-log 在 maxSize 触发时调用 resolvePathFn(vars, msg) 并把旧文件
+// 轮转为 executor-YYYY-MM-DD.log.old.log；这里显式接收但不使用轮转参数——
+// 名称始终由日期决定，避免轮转产物落到清理白名单之外。
+log.transports.file.resolvePathFn = (_variables, _message) => {
   const logDir = path.join(app.getPath('userData'), 'logs');
   // 确保目录存在
   if (!fs.existsSync(logDir)) {
@@ -53,8 +56,11 @@ function cleanOldLogs(): void {
     const files = fs.readdirSync(logDir);
 
     for (const file of files) {
-      // 只处理 executor-YYYY-MM-DD.log 格式的文件
-      if (!file.startsWith('executor-') || !file.endsWith('.log')) continue;
+      // DL-16：保守白名单——只清理 `executor-YYYY-MM-DD.log` 及其轮转产物
+      // `executor-YYYY-MM-DD.log.old[.old...].log`（electron-log archiveLogFn 的
+      // `<name>.old<ext>` 命名）。不认任意 `.log`，避免误删同目录其他日志。
+      if (!/^executor-\d{4}-\d{2}-\d{2}\.log(?:\.old)*\.log$/.test(file) &&
+          !/^executor-\d{4}-\d{2}-\d{2}\.log$/.test(file)) continue;
       const fullPath = path.join(logDir, file);
       const stat = fs.statSync(fullPath);
       if (stat.mtimeMs < cutoff) {

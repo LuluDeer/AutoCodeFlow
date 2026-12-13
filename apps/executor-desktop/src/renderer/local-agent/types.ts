@@ -46,6 +46,12 @@ export interface LocalToolPart {
   status: 'running' | 'ok' | 'error';
   input?: string;
   output?: string;
+  /** preload 截断标记：input 仅为前 2,000 个字符（码点）。 */
+  inputTruncated?: true;
+  /** preload 截断标记：output 仅为前 2,000 个字符（码点）。 */
+  outputTruncated?: true;
+  /** 截断前 output 的码点数；未截断时不带。 */
+  outputChars?: number;
   /** edit 成功的替换片段（before/after 已脱敏、各 ≤2KB）；缺字段表示无 diff。 */
   change?: { path: string; before: string; after: string };
 }
@@ -61,6 +67,31 @@ export interface LocalStepUsage {
   costUsd?: number;
 }
 
+/**
+ * P1 S3：聊天消息展示类型（本地派生，不改 IPC 载荷）。
+ * - text：无标记旧消息，逐字节保持原渲染；
+ * - receipt：结论/产物步骤，一句话结论 + 产物入口；
+ * - ask：含 S2 `[[ask|decisionId=...]]` 标记，展示请示卡。
+ */
+export type MessageDisplayKind = 'text' | 'receipt' | 'ask';
+
+/** S2 ask JSON 载荷的渲染侧形状（与 deriveAskMessage 输出同形，未知字段忽略）。 */
+export interface AskMessagePayload {
+  displayKind?: 'ask';
+  decisionId?: string;
+  question?: string;
+  options?: Array<{ key?: string; label?: string }>;
+  status?: 'proposed' | 'decided' | 'applied' | 'superseded' | string;
+  slaAt?: string | null;
+}
+
+/** 一条消息经视图模型派生后的展示元数据。 */
+export interface MessageViewMeta {
+  displayKind: MessageDisplayKind;
+  decisionId?: string;
+  ask?: AskMessagePayload;
+}
+
 export interface LocalStep {
   seq: number;
   /** 稳定身份锚点；旧 preload 未投影时缺省，「从这里重试」按钮依赖它。 */
@@ -73,6 +104,8 @@ export interface LocalStep {
   // L-BRIDGE 安全投影：toolArgs 恒省略；渲染层缺省视为「无参数」。
   toolArgs?: Record<string, unknown>;
   toolPart?: LocalToolPart;
+  /** 结论步的结构化产物清单（preload 白名单：相对路径、去重、最多 50 条）。 */
+  writtenFiles?: string[];
   usage?: LocalStepUsage;
 }
 

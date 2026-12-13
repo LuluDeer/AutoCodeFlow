@@ -217,6 +217,11 @@ function wrap(qc: QueryClient, ui: React.ReactNode) {
   );
 }
 
+/** R12：系统设置收为两级导航，进入「平台配置」组后才渲染系统配置 / AI 配置二级 Tab。 */
+async function openPlatformGroup() {
+  fireEvent.click(await screen.findByRole('radio', { name: '平台配置' }));
+}
+
 const configFixture = [
   {
     id: 1,
@@ -332,6 +337,7 @@ describe('缓存键契约 ①：读取方注册的键就是约定的字面形状
   it('settings/index：系统配置 Tab 注册 [system-configs]', async () => {
     const { qc } = makeClient();
     wrap(qc, <SettingsPage />);
+    await openPlatformGroup();
     fireEvent.click(await screen.findByRole('tab', { name: '系统配置' }));
     await screen.findByText('feature.x');
 
@@ -341,6 +347,7 @@ describe('缓存键契约 ①：读取方注册的键就是约定的字面形状
   it('settings/index：变更历史注册 [config-history, <key>]（key 必须在键里，不能共用条目）', async () => {
     const { qc } = makeClient();
     wrap(qc, <SettingsPage />);
+    await openPlatformGroup();
     fireEvent.click(await screen.findByRole('tab', { name: '系统配置' }));
     const row = (await screen.findByText('feature.x')).closest('tr') as HTMLElement;
     fireEvent.click(
@@ -355,6 +362,7 @@ describe('缓存键契约 ①：读取方注册的键就是约定的字面形状
   it('settings/index：AI 配置 Tab 注册 [ai-config]', async () => {
     const { qc } = makeClient();
     wrap(qc, <SettingsPage />);
+    await openPlatformGroup();
     fireEvent.click(await screen.findByRole('tab', { name: /AI 配置/ }));
     await waitFor(() => expect(aiApi.getConfig).toHaveBeenCalled());
 
@@ -444,6 +452,7 @@ describe('缓存键契约 ②：写后失效的键必须真的能命中读取方
   it('新增配置项后失效 [system-configs]（能命中配置列表键）', async () => {
     const h = makeClient();
     wrap(h.qc, <SettingsPage />);
+    await openPlatformGroup();
     fireEvent.click(await screen.findByRole('tab', { name: '系统配置' }));
     await screen.findByText('feature.x');
 
@@ -493,6 +502,7 @@ describe('缓存键契约 ②：写后失效的键必须真的能命中读取方
 
     const h = makeClient();
     wrap(h.qc, <SettingsPage />);
+    await openPlatformGroup();
     fireEvent.click(await screen.findByRole('tab', { name: '系统配置' }));
     const row = (await screen.findByText('feature.x')).closest('tr') as HTMLElement;
     fireEvent.click(
@@ -523,6 +533,7 @@ describe('缓存键契约 ②：写后失效的键必须真的能命中读取方
   it('保存 AI 配置后失效 [ai-config]', async () => {
     const h = makeClient();
     wrap(h.qc, <SettingsPage />);
+    await openPlatformGroup();
     fireEvent.click(await screen.findByRole('tab', { name: /AI 配置/ }));
     await screen.findByText('保存配置');
 

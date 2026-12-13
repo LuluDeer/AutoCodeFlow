@@ -40,6 +40,21 @@ function asString(value: unknown, max: number): string {
   return s.length > max ? s.slice(0, max) : s;
 }
 
+/**
+ * C1（R361）：用户 id 归一化。admin-api 的 `users.id` 是 Postgres 自增
+ * **数字**，而旧 `asString` 只接受 string ⇒ 数字 id 被吞成 ''，导致
+ * personal 节点生命周期拿不到 userId（真栈验收抓到的真实缺陷）：
+ * 状态永远停在 unauthenticated，且不影响登录本身，属"静默失联"。
+ * 只接受 number（有限、正整数）与纯数字/短字符串，其余仍回落 ''。
+ */
+function asUserId(value: unknown): string {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return String(Math.trunc(value));
+  }
+  const s = asString(value, 120);
+  return /^[0-9]+$/.test(s) ? s : '';
+}
+
 /** 过期时刻：优先显式字段（秒/毫秒自动判），其次解 JWT exp，最后默认 TTL。 */
 function resolveExpiresAt(token: string, explicit?: unknown): number {
   const now = Date.now();
@@ -118,6 +133,33 @@ function resolveBaseUrl(explicit?: string): string {
   return explicit || getAcfConsoleStore().getAdminApiUrl();
 }
 
+/** 登录后补读权威身份（id/username/role）；任何失败都回落空值，不阻断登录。 */
+async function fetchProfile(
+  base: string,
+  accessToken: string,
+): Promise<{ id: string; username: string; role: string }> {
+  try {
+    const res = await acfFetch<{ id?: unknown; username?: unknown; role?: unknown }>(
+      base,
+      '/api/auth/profile',
+      {
+        method: 'GET',
+        token: accessToken,
+        fetchImpl: getAcfFetchImpl(),
+        timeoutMs: 3_000,
+      },
+    );
+    if (!res.ok || !res.data) return { id: '', username: '', role: '' };
+    return {
+      id: asUserId(res.data.id),
+      username: asString(res.data.username, 120),
+      role: asString(res.data.role, 60),
+    };
+  } catch {
+    return { id: '', username: '', role: '' };
+  }
+}
+
 interface LoginPayload {
   accessToken?: unknown;
   refreshToken?: unknown;
@@ -159,13 +201,31 @@ export async function login(
       return { ok: false, error: '登录响应缺少 accessToken/refreshToken' };
     }
     const user: { id?: unknown; username?: unknown; role?: unknown } = payload.user ?? {};
+    // C1（R361）：admin-api 的 /api/auth/login **只回 token**，不回 user 对象；
+    // 旧实现把 id/role 一律回落成 ''/'user'，导致 personal 节点生命周期拿不到
+    // userId（永远 unauthenticated）、且管理员被显示成普通用户。这里补一次
+    // /api/auth/profile（带同一个 access token，3s 上限）取权威身份；失败时
+    // 仍退回 payload.user / 输入用户名，登录本身绝不因此失败。
+    let identity = {
+      id: asUserId(user.id),
+      username: asString(user.username, 120),
+      role: asString(user.role, 60),
+    };
+    if (!identity.id || !identity.username || !identity.role) {
+      const profile = await fetchProfile(base, accessToken);
+      identity = {
+        id: identity.id || profile.id,
+        username: identity.username || profile.username,
+        role: identity.role || profile.role,
+      };
+    }
     const session: AcfSession = {
       accessEnc: '',
       refreshEnc: '',
       user: {
-        id: asString(user.id, 120),
-        username: asString(user.username, 120) || normalized.username,
-        role: asString(user.role, 60) || 'user',
+        id: identity.id,
+        username: identity.username || normalized.username,
+        role: identity.role || 'user',
       },
       expiresAt: resolveExpiresAt(accessToken, payload.expiresAt),
     };

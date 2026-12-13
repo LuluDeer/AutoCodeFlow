@@ -267,9 +267,12 @@
   --input-bg-hover: #273449;
   --bg-glass: rgb(15 23 42 / 0.85);
 
-  --border: #334155;
-  --border-strong: #475569;
-  --border-light: #3f4c63;
+  /* EN-07：暗色非文本边框须相对 #1e293b 面板 ≥3:1（WCAG 非文本对比度）。
+     实测：--border #64748b 3.07:1；--border-light #7c8ba1 4.23:1；
+     --border-strong #94a3b8 5.71:1。亮色分面保持原值不变。 */
+  --border: #64748b;
+  --border-strong: #94a3b8;
+  --border-light: #7c8ba1;
   --border-focus: rgb(74 222 128 / 0.45);
 
   --text: #f1f5f9;

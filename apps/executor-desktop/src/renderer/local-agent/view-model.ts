@@ -19,9 +19,16 @@ import type {
   LocalSendMessageInput,
   LocalStep,
   LocalToolPart,
+  MessageViewMeta, AskMessagePayload,
   WorkspaceFileEntry,
 } from './types';
 import { RELAY_MODEL_ID } from './types';
+import {
+  type InjectedFile,
+  removeCandidate,
+  rebalanceCandidates,
+  upsertCandidate,
+} from './context-budget';
 
 export interface NormalizedEnvelope<T> {
   ok: true;
@@ -57,22 +64,12 @@ export function expectArray<T>(value: unknown, fallbackMessage: string): T[] {
 /** 全量会话 → 列表摘要（契约：列表不含 steps/approvals）。 */
 export function sessionSummaryOf(session: LocalSession): LocalSessionSummary {
   return {
-    id: session.id,
-    title: session.title,
-    goal: session.goal,
-    workspaceRoot: session.workspaceRoot,
-    status: session.status,
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-    model: session.model,
-    error: session.error,
+    id: session.id, title: session.title, goal: session.goal, workspaceRoot: session.workspaceRoot,
+    status: session.status, createdAt: session.createdAt, updatedAt: session.updatedAt,
+    model: session.model, error: session.error,
     ...(session.resumeState === 'queued' ? { resumeState: 'queued' as const } : {}),
-    ...(typeof session.resumeQueuePosition === 'number' && Number.isFinite(session.resumeQueuePosition) && session.resumeQueuePosition >= 1
-      ? { resumeQueuePosition: Math.floor(session.resumeQueuePosition) }
-      : {}),
-    ...(typeof session.resumeQueueTotal === 'number' && Number.isFinite(session.resumeQueueTotal) && session.resumeQueueTotal >= 1
-      ? { resumeQueueTotal: Math.floor(session.resumeQueueTotal) }
-      : {}),
+    ...(typeof session.resumeQueuePosition === 'number' && Number.isFinite(session.resumeQueuePosition) && session.resumeQueuePosition >= 1 ? { resumeQueuePosition: Math.floor(session.resumeQueuePosition) } : {}),
+    ...(typeof session.resumeQueueTotal === 'number' && Number.isFinite(session.resumeQueueTotal) && session.resumeQueueTotal >= 1 ? { resumeQueueTotal: Math.floor(session.resumeQueueTotal) } : {}),
   };
 }
 
@@ -88,21 +85,24 @@ export function sortSessionsByUpdatedAt(sessions: readonly LocalSessionSummary[]
 }
 
 /** 事件/操作返回的会话合并进列表：同 id 替换，不同 id 置顶。 */
-export function mergeSessionIntoList(
-  sessions: readonly LocalSessionSummary[],
-  session: LocalSession,
-): LocalSessionSummary[] {
+export function mergeSessionIntoList(sessions: readonly LocalSessionSummary[], session: LocalSession): LocalSessionSummary[] {
   const summary = sessionSummaryOf(session);
   const rest = sessions.filter((item) => item.id !== session.id);
   return sortSessionsByUpdatedAt([summary, ...rest]);
 }
 
+/** 全部审批记录：pending 在前、decided 在后；两组内各自按 createdAt 升序，老审批先处理。 */
+export function allApprovals(session: LocalSession | null): LocalApproval[] {
+  if (!session || !Array.isArray(session.approvals)) return [];
+  const rank = (item: LocalApproval): number => (item?.status === 'pending' ? 0 : 1);
+  return [...session.approvals]
+    .filter((item) => Boolean(item?.status))
+    .sort((a, b) => rank(a) - rank(b) || timeOf(a.createdAt) - timeOf(b.createdAt));
+}
+
 /** 只留 pending 审批；按创建时间升序，老审批先处理。 */
 export function pendingApprovals(session: LocalSession | null): LocalApproval[] {
-  if (!session || !Array.isArray(session.approvals)) return [];
-  return session.approvals
-    .filter((item) => item?.status === 'pending')
-    .sort((a, b) => timeOf(a.createdAt) - timeOf(b.createdAt));
+  return allApprovals(session).filter((item) => item.status === 'pending');
 }
 
 /** 步骤按 seq 升序；非法 seq 按 0 处理，保持后端给出次序。 */
@@ -161,10 +161,8 @@ export function projectKeyOf(session: {
 }
 
 export interface SessionProjectGroup<T> {
-  key: string;
-  /** 只给 UI 展示：basename，绝不带 hash/绝对路径。 */
-  label: string;
-  sessions: T[];
+  key: string; /** 只给 UI 展示：basename，绝不带 hash/绝对路径。 */
+  label: string; sessions: T[];
 }
 
 /**
@@ -201,7 +199,8 @@ export function formatStepArgs(args: Record<string, unknown> | undefined): strin
 }
 
 export function isActiveStatus(status: LocalSessionStatus | undefined): boolean {
-  return status === 'running' || status === 'waiting_approval';
+  // queued 是「等待续跑」而非空闲：取消按钮、会话分组、卡顿提示都按活跃态处理。
+  return status === 'queued' || status === 'running' || status === 'waiting_approval';
 }
 
 export function isTerminalStatus(status: LocalSessionStatus | undefined): boolean {
@@ -271,20 +270,137 @@ function viewStageOf(steps: readonly LocalStep[]): LocalFailureStage {
   return 'run';
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// FV-05 运行期阶段：working 行只显示「阶段 · 已耗时」，阶段由最后一条非对话 step 派生。
+// 纯函数、无 React/Electron 依赖；文案键集中在 texts-diag.ts（diag.runStage.*）。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** working 行展示的稳定阶段枚举；data-stage 与 selftest 均以它为准。 */
+export type RunStageKind =
+  | 'queued' | 'waiting_approval' | 'plan' | 'read' | 'tool' | 'write' | 'trial' | 'verify' | 'file' | 'processing';
+
+export interface RunStageView {
+  kind: RunStageKind;
+  /** texts-diag.ts 的文案键，调用方用 tDiag(labelKey) 取本地化阶段名。 */
+  labelKey: string;
+  /** 当前阶段起点（updatedAt / 最后一条 step 时间，取较近者）；非法时间缺省=只显示阶段。 */
+  sinceMs?: number;
+}
+
+const RUN_STAGE_LABEL_KEY: Record<RunStageKind, string> = {
+  queued: 'diag.runStage.queued',
+  waiting_approval: 'diag.runStage.waitingApproval',
+  plan: 'diag.runStage.plan',
+  read: 'diag.runStage.read',
+  tool: 'diag.runStage.tool',
+  write: 'diag.runStage.write',
+  trial: 'diag.runStage.trial',
+  verify: 'diag.runStage.verify',
+  file: 'diag.runStage.file',
+  processing: 'diag.runStage.processing',
+};
+
+/** 只读类工具名（预检/浏览/搜索）→「正在读取工作区」；其余工具 →「正在调用工具」。 */
+const READ_TOOL_RE = /(read|list|glob|grep|search|find|preflight|\bls\b|\bcat\b)/i;
+
+function runStageOfTool(step: LocalStep): RunStageKind {
+  // 有结构化 change 就是写盘：新建文件 before='' 同样命中（见 hasChange 的空串语义）。
+  if (hasChange(step)) return 'write';
+  const name = `${step.toolName ?? ''} ${step.toolPart?.tool ?? ''}`.trim();
+  if (name === '') return 'tool';
+  if (/trial/i.test(name)) return 'trial';
+  return READ_TOOL_RE.test(name) ? 'read' : 'tool';
+}
+
+function runStageSinceMs(
+  session: Pick<LocalSession, 'updatedAt'>,
+  last: LocalStep | null,
+): number | undefined {
+  const times = [timeOf(session.updatedAt), last ? timeOf(last.timestamp) : 0].filter((ms) => ms > 0);
+  return times.length > 0 ? Math.max(...times) : undefined;
+}
+
+/**
+ * 从会话状态与最后一条非 user/assistant step 派生运行阶段：
+ * queued / waiting_approval 优先；plan/tool/trial/verify/file 依次映射；
+ * 无 step 或 system 等未知 kind 兜底 processing；终态/空闲返回 null（working 行不渲染）。
+ */
+export function deriveRunStage(
+  session: Pick<LocalSession, 'status' | 'steps' | 'updatedAt'> | null | undefined,
+): RunStageView | null {
+  if (!session) return null;
+  const { status } = session;
+  if (status !== 'queued' && status !== 'waiting_approval' && status !== 'running') return null;
+  const steps = Array.isArray(session.steps) ? session.steps : [];
+  let last: LocalStep | null = null;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step && step.kind !== 'user' && step.kind !== 'assistant') {
+      last = step;
+      break;
+    }
+  }
+  let kind: RunStageKind;
+  if (status === 'queued') kind = 'queued';
+  else if (status === 'waiting_approval') kind = 'waiting_approval';
+  else if (!last) kind = 'processing';
+  else if (last.kind === 'plan') kind = 'plan';
+  else if (last.kind === 'tool') kind = runStageOfTool(last);
+  else if (last.kind === 'trial') kind = 'trial';
+  else if (last.kind === 'verify') kind = 'verify';
+  else if (last.kind === 'file') kind = 'file';
+  else kind = 'processing';
+  const sinceMs = runStageSinceMs(session, last);
+  return { kind, labelKey: RUN_STAGE_LABEL_KEY[kind], ...(sinceMs !== undefined ? { sinceMs } : {}) };
+}
+
+/** 运行耗时显示：<60s 为「12s」，≥60s 为「1m 05s」；非法/负数返回空串。 */
+export function formatRunElapsed(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const total = Math.round(ms / 1000);
+  const seconds = total % 60;
+  if (total < 60) return `${seconds}s`;
+  return `${Math.floor(total / 60)}m ${String(seconds).padStart(2, '0')}s`;
+}
+
+export type FailureCta = 'config' | 'relaunch' | null;
+
 export interface FailureCardView {
   code: LocalFailureCode;
   stage: LocalFailureStage;
   stageKey: string;
   hintKey: string;
-  /** 可行动短句；缺 lastFailure 时回落 error 正文（仍受长度限制）。 */
+  /** 卡片主文案：lastFailure.hint（固定可行动短句）；缺字段时回落 error 首行。 */
+  hint: string;
+  /** 原始错误正文，只进技术细节；缺 lastFailure 时才作为主文案兜底。 */
   rootCause: string;
   stepCount: number;
   stepSeq?: number;
-  cta: 'config' | 'relaunch';
+  cta: FailureCta;
   retryable: boolean;
 }
 
-/** 失败卡纯函数：只有 failed 会话出卡；配置类失败定向「去配置模型」，其余「重新发起」。 */
+/**
+ * 失败码 → 可执行 CTA 的稳定矩阵（纯函数，文案不参与分类）：
+ * 配置类去配置；审批拒绝只提示；preflight 的工作区/权限提示走各自出口。
+ * 返回 null 表示卡片不渲染按钮，而不是造一个无回调的空按钮。
+ */
+export function failureCtaOf(
+  code: LocalFailureCode,
+  stage: LocalFailureStage,
+  hint: string,
+): FailureCta {
+  if (code === 'llm_unauthorized' || code === 'llm_unreachable') return 'config';
+  if (code === 'approval_denied') return null;
+  if (code === 'aborted') return 'relaunch';
+  if (stage === 'preflight' || code === 'tool_failed') {
+    if (/工作区|workspace|目录.*(?:不可写|只读)|EACCES|EPERM|read-only/i.test(hint)) return 'relaunch';
+    if (/权限|permission|codeExecution|沙箱/i.test(hint)) return 'config';
+  }
+  return 'relaunch';
+}
+
+/** 失败卡纯函数：只有 failed 会话出卡；主文案用 hint，原始 error 只进技术细节。 */
 export function failureCardOf(
   session: Pick<LocalSession, 'status' | 'error' | 'steps' | 'lastFailure'> | null | undefined,
 ): FailureCardView | null {
@@ -301,10 +417,11 @@ export function failureCardOf(
     stage,
     stageKey: `diag.stage.${stage}`,
     hintKey: `diag.hint.${code}`,
-    rootCause: hint || error || '未知错误',
+    hint: hint || error || '未知错误',
+    rootCause: error || hint,
     stepCount,
     ...(typeof failure?.stepSeq === 'number' && failure.stepSeq >= 1 ? { stepSeq: failure.stepSeq } : {}),
-    cta: code === 'llm_unauthorized' ? 'config' : 'relaunch',
+    cta: failureCtaOf(code, stage, hint),
     retryable: failure?.retryable ?? true,
   };
 }
@@ -477,20 +594,11 @@ export function normalizeWorkspaceFiles(raw: unknown, max = 200): WorkspaceFileE
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 文件正文注入：正文只能由主进程 IPC 读取后进入 renderer 缓存，这里负责有界打包。
+// 纯判据（码点截断 / 二进制识别 / 预算分配 / 候选集增删）外提 context-budget.ts；
+// 本文件只持有「当前会话的原始候选集 + 已发布快照」，移除文件后从原始集重跑预算。
 
-export const CTX_FILE_MAX_CHARS = 8 * 1024;
-export const CTX_TOTAL_MAX_CHARS = 32 * 1024;
-
-export interface InjectedFile {
-  path: string;
-  content: string;
-  size: number;
-  chars: number;
-  truncated: boolean;
-  omitted?: boolean;
-  failed?: boolean;
-  error?: string;
-}
+export { CTX_FILE_MAX_CHARS, CTX_TOTAL_MAX_CHARS, truncateInjectedContent } from './context-budget';
+export type { InjectedFile } from './context-budget';
 
 export interface InjectedContextSnapshot {
   sessionId: string | null;
@@ -503,6 +611,11 @@ const EMPTY_INJECTED_CONTEXT: InjectedContextSnapshot = {
   sessionId: null, files: [], totalChars: 0, lastSent: null,
 };
 let injectedContext: InjectedContextSnapshot = EMPTY_INJECTED_CONTEXT;
+/**
+ * 原始候选集（未过预算）。预算裁剪只改 applyBudget 的返回值，绝不写回这里；
+ * 移除文件后从这份集合重跑，释放的预算让此前 omitted 的文件按原优先级恢复。
+ */
+let ctxCandidates: InjectedFile[] = [];
 const ctxListeners = new Set<() => void>();
 
 function publishInjectedContext(next: InjectedContextSnapshot): void {
@@ -520,61 +633,28 @@ export function getInjectedContextSnapshot(): InjectedContextSnapshot {
 }
 
 export function resetInjectedContext(sessionId: string | null): void {
+  ctxCandidates = [];
   publishInjectedContext({ ...EMPTY_INJECTED_CONTEXT, sessionId, files: [] });
 }
 
 export function clearInjectedFiles(sessionId: string | null): void {
   if (injectedContext.sessionId !== sessionId) return;
+  ctxCandidates = [];
   publishInjectedContext({ ...injectedContext, files: [], totalChars: 0 });
-}
-
-/** 单文件 8KB 上限；超限保留前缀并显式标 truncated，不静默丢尾。 */
-export function truncateInjectedContent(
-  content: unknown,
-  maxChars = CTX_FILE_MAX_CHARS,
-): { content: string; truncated: boolean; chars: number } {
-  const text = typeof content === 'string' ? content : '';
-  if (text.length <= maxChars) return { content: text, truncated: false, chars: text.length };
-  return { content: text.slice(0, maxChars), truncated: true, chars: maxChars };
-}
-
-/** 总量 32KB 上限：按加入顺序分配预算，超出的文件标 omitted（UI/注入文案都说明未注入）。 */
-function applyBudget(files: readonly InjectedFile[]): InjectedFile[] {
-  let used = 0;
-  return files.map((file) => {
-    if (file.failed) return { ...file, content: '', chars: 0, omitted: true };
-    const room = Math.max(0, CTX_TOTAL_MAX_CHARS - used);
-    const take = Math.min(file.content.length, room);
-    used += take;
-    return {
-      ...file,
-      content: file.content.slice(0, take),
-      chars: take,
-      truncated: file.truncated || take < file.content.length,
-      omitted: take === 0,
-    };
-  });
 }
 
 export function setInjectedFile(sessionId: string | null, file: InjectedFile): void {
   if (sessionId === null || injectedContext.sessionId !== sessionId) return;
-  const files = injectedContext.files.some((f) => f.path === file.path)
-    ? injectedContext.files.map((f) => (f.path === file.path ? file : f))
-    : [...injectedContext.files, file];
-  const budgeted = applyBudget(files);
-  publishInjectedContext({
-    ...injectedContext,
-    files: budgeted,
-    totalChars: budgeted.reduce((n, f) => n + f.chars, 0),
-  });
+  ctxCandidates = upsertCandidate(ctxCandidates, file);
+  const { files, totalChars } = rebalanceCandidates(ctxCandidates);
+  publishInjectedContext({ ...injectedContext, files, totalChars });
 }
 
 export function removeInjectedFile(sessionId: string | null, path: string): void {
   if (injectedContext.sessionId !== sessionId) return;
-  const files = injectedContext.files.filter((f) => f.path !== path);
-  publishInjectedContext({
-    ...injectedContext, files, totalChars: files.reduce((n, f) => n + f.chars, 0),
-  });
+  ctxCandidates = removeCandidate(ctxCandidates, path);
+  const { files, totalChars } = rebalanceCandidates(ctxCandidates);
+  publishInjectedContext({ ...injectedContext, files, totalChars });
 }
 
 /** 发送瞬间记住实际交付量：controller 随后 clearSelection 也不会抹掉这段事实。 */
@@ -608,6 +688,9 @@ export function buildInjectedMessages(paths: readonly string[]): string[] {
       out.push(`参考工作区文件：${path}（正文尚未载入，本次未注入）`);
     } else if (file.failed) {
       out.push(`参考工作区文件：${path}（读取失败，本次未注入）`);
+    } else if (file.binary || file.omittedReason === 'binary') {
+      // 二进制正文绝不进 prompt；必须先于 omitted/预算分支判，否则文案会说成「超总量」。
+      out.push(`参考工作区文件：${path}（二进制文件，未注入正文）`);
     } else if (file.omitted) {
       out.push(`参考工作区文件：${path}（超出注入总量上限，本次未注入）`);
     } else {
@@ -629,7 +712,12 @@ export function isToolPart(value: unknown): value is LocalToolPart {
     && (value.status === 'running' || value.status === 'ok' || value.status === 'error');
 }
 
-/** edit 结构化 diff 判据：path/before/after 三字段齐全才渲染「查看变更」。 */
+/**
+ * edit 结构化 diff 判据：path/before/after 三字段**都是字符串**才渲染「查看变更」。
+ * before/after 允许空串——新建文件 before=''、删除文件 after=''，空串是值不是缺字段；
+ * 两者都为空串（新建空文件/清空文件）同样算有变更（文件系统确实变了），diff 面板
+ * 会显示空原文/空新文，比把这次变更整个藏起来更诚实。非字符串才算无效。
+ */
 export function hasChange(
   step: Pick<LocalStep, 'toolPart'> | null | undefined,
 ): boolean {
@@ -731,8 +819,7 @@ export function isPlatformConfigured(config: unknown): boolean {
  */
 export function relayConfigReady(config: unknown): boolean {
   if (!isRecord(config)) return false;
-  const text = (value: unknown): string =>
-    typeof value === 'string' && value.trim() ? value.trim() : '';
+  const text = (value: unknown): string => typeof value === 'string' && value.trim() ? value.trim() : '';
   if (!text(config.adminApiUrl) || !text(config.executorToken) || !text(config.workDir)) {
     return false;
   }
@@ -878,21 +965,66 @@ export function conclusionFileList(detail: unknown): string[] {
   return out;
 }
 
-/** 本次改动集：toolPart.change.path + 结构化 writtenFiles；改动文件树筛选的唯一口径。 */
+export interface CompletionCounts {
+  changedFiles: number;
+  artifacts: number;
+}
+
+/**
+ * 会话级 token 总量：只累加真实存在的有限 totalTokens；一条都没有返回 null，不补 0
+ * （顶栏据此显示「—」而不是伪造 0 或上下文窗口占比）。
+ */
+export function usageTotalTokensOf(steps: readonly LocalStep[]): number | null {
+  const values = (Array.isArray(steps) ? steps : []).map((step) => step.usage?.totalTokens)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) : null;
+}
+
+/**
+ * 完成页计数：真正编辑过的文件只取 toolPart.change.path；产物 = 改动集（含 writtenFiles /
+ * 结论清单）去重后剔除已改动路径的剩余量。两项均来自现有 steps，互不重复计数。
+ * 等待审批、尚未执行的 running toolPart 不算「已改动」：写入没发生前不制造改动事实。
+ */
+export function completionCountsOf(steps: readonly LocalStep[]): CompletionCounts {
+  const active = Array.isArray(steps) ? steps.filter((step) => step.toolPart?.status !== 'running') : [];
+  const changed = new Set(active.filter(hasChange).map((step) => isResultRelativePath(step.toolPart?.change?.path)).filter(Boolean));
+  const total = changedPathsOf(active).length;
+  return { changedFiles: changed.size, artifacts: Math.max(0, total - changed.size) };
+}
+
+/**
+ * 本次改动集（含产物）：toolPart.change.path + 结构化 writtenFiles + 结论 detail 的产物清单。
+ * 第三项是 preload 白名单尚未投影 step.writtenFiles 时的端到端兼容口径（runner 结论
+ * detail 本身由已落盘事实生成）；改动文件树筛选与「本会话改动」展示共用此函数。
+ * 完成页的「改动 X 个文件 · 产物 Y 个」请用 completionCountsOf，不要用本函数的长度。
+ * running toolPart（等待审批/仍在执行）不纳入：未执行的写入不得提前出现在改动清单。
+ */
 export function changedPathsOf(steps: readonly LocalStep[]): string[] {
+  const active = Array.isArray(steps) ? steps.filter((step) => step.toolPart?.status !== 'running') : [];
   const out: string[] = [];
   const seen = new Set<string>();
-  const push = (raw: unknown): void => {
-    const path = isResultRelativePath(raw);
-    if (!path || seen.has(path)) return;
-    seen.add(path);
-    out.push(path);
-  };
-  for (const step of Array.isArray(steps) ? steps : []) {
+  const push = (raw: unknown): void => { const path = isResultRelativePath(raw); if (!path || seen.has(path)) return; seen.add(path); out.push(path); };
+  for (const step of active) {
     if (hasChange(step)) push(step.toolPart?.change?.path);
   }
-  for (const path of structuredWrittenFiles(steps)) push(path);
+  for (const path of structuredWrittenFiles(active)) push(path);
+  for (const step of active) {
+    if (step.kind !== 'assistant') continue;
+    for (const path of conclusionFileList(step.detail)) push(path);
+  }
   return out;
+}
+
+/**
+ * 失败卡正文直出根因：只取首行并截断到 120 字，完整错误仍留在技术细节折叠区。
+ * 不把 hint 混进来——hint 由 tDiag(hintKey) 单独负责，避免同义反复。
+ */
+export function failureRootCauseExcerpt(rootCause: string | undefined, max = 120): string {
+  const text = typeof rootCause === 'string' ? rootCause.trim() : '';
+  if (!text) return '';
+  const firstLine = (text.split(/\r?\n/, 1)[0] ?? '').trim();
+  if (!firstLine) return '';
+  return firstLine.length > max ? `${firstLine.slice(0, max)}…` : firstLine;
 }
 
 /** 失败会话的错误码/原因：结论 detail 以前段为先，缺段时回落 session.error。 */
@@ -1013,3 +1145,22 @@ export function buildMarkdownReport(session: LocalSession, exportedAt: string = 
   lines.push('', '---', '', '> 脱敏说明：apiKey/token/secret 与绝对路径不会进入本报告；工作区仅记录目录名。');
   return `${lines.join('\n')}\n`;
 }
+
+/* P1 S3：聊天三类消息派生（紧凑，size-caps 900 行闸内）。 */
+const ASK_MARKER = /^\[\[ask\|decisionId=([^\]|\s]+)\]\]/;
+export function messageViewOf(step: Pick<LocalStep, 'kind' | 'summary' | 'detail'>, explicit?: MessageViewMeta | null): MessageViewMeta {
+  if (explicit?.displayKind) return explicit;
+  const raw = typeof step.summary === 'string' ? step.summary : '';
+  const i = raw.indexOf('[[ask|decisionId='); const m = i >= 0 ? ASK_MARKER.exec(raw.slice(i)) : null;
+  if (m?.[1]) { const tail = raw.slice(i + m[0].length).trim(); let ask: AskMessagePayload | undefined;
+    if (tail.startsWith('{')) try { const o: unknown = JSON.parse(tail); if (o && typeof o === 'object' && !Array.isArray(o)) { const r = o as Record<string, unknown>;
+      const opt = Array.isArray(r.options) ? r.options.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object').map((x) => ({ key: typeof x.key === 'string' ? x.key : undefined, label: typeof x.label === 'string' ? x.label : undefined })) : undefined;
+      ask = { decisionId: typeof r.decisionId === 'string' ? r.decisionId : undefined, question: typeof r.question === 'string' ? r.question : undefined, options: opt, status: typeof r.status === 'string' ? r.status : undefined, slaAt: typeof r.slaAt === 'string' ? r.slaAt : null };
+    } } catch { /* 坏 JSON 只保留 id */ }
+    return { displayKind: 'ask', decisionId: ask?.decisionId || m[1], ask };
+  }
+  return isConclusionStep(step) ? { displayKind: 'receipt' } : { displayKind: 'text' };
+}
+export function visibleMessageText(raw: string, meta: MessageViewMeta): string { if (meta.displayKind !== 'ask') return raw; const i = raw.indexOf('[[ask|decisionId='); return i === 0 ? '' : raw.slice(0, i).trimEnd(); }
+export function askStatusOf(meta: MessageViewMeta): string | undefined { return meta.ask?.status; }
+export function decisionDeepLink(id: string): string { return `/employee-decisions?decisionId=${encodeURIComponent(typeof id === 'string' ? id.trim() : '')}`; }

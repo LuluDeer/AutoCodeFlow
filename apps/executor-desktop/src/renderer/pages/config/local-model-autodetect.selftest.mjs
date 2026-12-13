@@ -32,6 +32,14 @@ function loadTs(rel, deps = {}) {
 }
 
 const form = loadTs('local-model-form.ts', {});
+const deeplink = loadTs('use-local-model-deeplink.ts', {
+  react: {
+    useEffect: () => {},
+    useRef: (value) => ({ current: value }),
+    useState: (value) => [typeof value === 'function' ? value() : value, () => {}],
+  },
+  './local-model-form': form,
+});
 const api = loadTs('../../local-agent/api.ts', {
   '../ipc-error': { ipcErrorMessage: (e) => String(e?.message ?? e) },
   './view-model': {
@@ -78,6 +86,35 @@ async function main() {
   assert.match(form.LOCAL_MODEL_EXAMPLES.baseUrl, /11434\/v1/);
   assert.match(form.LOCAL_MODEL_EXAMPLES.baseUrl, /1234\/v1/);
   console.log('ok - 双语探测文案 + baseUrl/model inline 示例齐备');
+
+  // 1b) FV-07：4 个候选里 3 个 embedding → 默认只给 1 个 chat；只有 embedding 时给出「无可用聊天模型」。
+  for (const name of ['text-embedding-3-small', 'nomic-embed-text-v1.5', 'bge-m3', 'bge-reranker-v2-m3', 'mxbai-embed-large', 'all-minilm']) {
+    assert.equal(deeplink.probeCandidateCapability(name), 'embedding', `${name} 应判为仅向量`);
+  }
+  for (const name of ['stub-model', 'qwen2.5:7b', 'llama3', 'gpt-4o-mini']) {
+    assert.equal(deeplink.probeCandidateCapability(name), 'chat', `${name} 应判为可对话`);
+  }
+  const split = deeplink.splitProbeCandidates([
+    { id: 'e1', model: 'text-embedding-3-small' },
+    { id: 'c1', model: 'stub-model' },
+    { id: 'e2', model: 'bge-m3' },
+    { id: 'e3', model: 'nomic-embed-text-v1.5' },
+  ]);
+  assert.deepEqual(split.chat.map((c) => c.model), ['stub-model'], '默认聊天候选只保留 chat');
+  assert.equal(split.embedding.length, 3, '3 个向量候选单独归组');
+  const onlyVector = deeplink.splitProbeCandidates([{ id: 'e1', model: 'text-embedding-3-small' }]);
+  assert.equal(onlyVector.chat.length, 0);
+  assert.match(deeplink.PROBE_CAPABILITY_TEXT.zh.noChat, /没有可用聊天模型/);
+  assert.match(deeplink.PROBE_CAPABILITY_TEXT.en.noChat, /No chat-capable model/);
+  console.log('ok - FV-07：4 候选（3 向量）默认只显示 chat；仅向量时提示无可用聊天模型');
+
+  // 1c) FV-04：工作台深链来源标记一次性消费，不与普通本地模型深链混淆。
+  const linkTarget = {};
+  assert.equal(deeplink.consumeLocalModelWorkbenchRequested(linkTarget), false, '未打标不显示返回 CTA');
+  deeplink.markLocalModelWorkbenchRequested(linkTarget);
+  assert.equal(deeplink.consumeLocalModelWorkbenchRequested(linkTarget), true, '工作台来源打标后消费 → 显示 CTA');
+  assert.equal(deeplink.consumeLocalModelWorkbenchRequested(linkTarget), false, '来源标记只消费一次');
+  console.log('ok - FV-04：深链来源一次性标记');
 
   // 2) URL 消毒：query/userinfo 不得进入候选。
   assert.equal(form.normalizeLocalProbeBaseUrl('http://127.0.0.1:11434'), 'http://127.0.0.1:11434/v1');

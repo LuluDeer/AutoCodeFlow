@@ -3,9 +3,10 @@
  * pages.css but are no longer rendered. Imported after pages.css so appx
  * rules win.
  *
- * Layout rule: >=960px renders the run-ledger table; <960px renders the
- * compact list. Both markups live in the DOM and are toggled here by media
- * query, so there is no view switcher and no localStorage view preference.
+ * Layout rule: >=1100px renders the run-ledger table; <1100px renders the
+ * compact list (design-system/executor-desktop.md §8). Both markups live in
+ * the DOM and are toggled here by media query, so there is no view switcher
+ * and no localStorage view preference.
  */
 
 /* pages.css turns .apps-list into a flex column (and a 2-col grid >=1200px).
@@ -63,7 +64,7 @@
 }
 
 /* ==========================================================================
- * 表格视图（运行台账，>=960px）
+ * 表格视图（运行台账，>=1100px）
  * ========================================================================== */
 .appx-table-wrap {
   display: none;
@@ -100,15 +101,17 @@
 .appx-table thead th:first-child { border-top-left-radius: var(--radius-lg); }
 .appx-table thead th:last-child { border-top-right-radius: var(--radius-lg); }
 
-/* 收紧固定列宽合计 ~112px（782 → 670px），给应用名称列留足空间，避免 1440+抽屉或 960–1024 下名称硬切半。 */
+/* 固定列宽合计 552px（LG-07 前为 670px / 七列）：「版本数」并入「当前版本」列
+ * （徽章后跟灰色小字「共 N 个版本」），「日志」并入「操作」列（有应用日志时
+ * 「日志」钮打开查看器，无日志时「执行日志」钮带应用名跳历史页）。
+ * 省下的宽度全部让给「应用」列，避免 1100–1440 宽下中文名被硬切。 */
 .appx-cell-app { width: auto; }
-.appx-cell-current { width: 104px; }
-.appx-cell-versions { width: 78px; }
+.appx-cell-current { width: 132px; }
 .appx-cell-status { width: 104px; }
 .appx-cell-deployed { width: 136px; }
-.appx-cell-log { width: 68px; }
 .appx-cell-actions { width: 180px; }
 html[lang='en'] .appx-cell-actions { width: 192px; }
+html[lang='en'] .appx-cell-current { width: 140px; }
 
 .appx-row { cursor: pointer; }
 .appx-row td {
@@ -181,7 +184,28 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
 .appx-num { font-variant-numeric: tabular-nums; }
 .appx-muted { color: var(--text3); }
 
+/* 「当前版本」列：徽章 + 灰色小字版本数（LG-07：原独立「版本数」列并入此处）。
+   纵向堆叠而非并排：并排会把「v1.4.3 共 N 个版本」的整串宽度压在固定列上，
+   吃掉合并两列省给「应用」列的空间；两行堆叠则列宽只取决于较宽的那一件。 */
+.appx-current-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
 .appx-cell-current .app-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.appx-version-count {
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+/* 「操作」列的日志钮与启停钮同一尺寸。无应用日志时它不是禁用态而是跨页入口
+   （LG-11：带应用名跳历史页，title 说明原因）——禁用会让「没有 app.log」变成
+   死胡同（renderer.selftest 的「无日志必须有出路」守卫）。 */
+.appx-action-btn:disabled { cursor: not-allowed; opacity: 0.55; }
 
 /* 运行状态：蓝点 = 运行中，琥珀 = 定时，灰点 = 已停止 */
 .appx-status {
@@ -207,9 +231,6 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
    与点色表示「读不到状态」，既不与蓝/琥珀撞义，也不谎报停止。 */
 .appx-status-unknown { color: var(--text3); }
 .appx-dot-unknown { background: var(--text3); box-shadow: 0 0 0 3px var(--surface-2); }
-
-.appx-log-state { color: var(--text3); font-size: var(--fs-sm); }
-.appx-log-state-present { color: var(--text2); }
 
 /* 操作列 */
 .appx-row-actions {
@@ -276,7 +297,7 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
 .appx-menu-item-danger:hover:not(:disabled) { background: var(--red-bg); color: var(--red-text); }
 
 /* ==========================================================================
- * 紧凑列表（<960px）：两行、60–64px，点击打开同一详情抽屉
+ * 紧凑列表（<1100px）：两行、60–64px，点击打开同一详情抽屉
  * ========================================================================== */
 .appx-compact-list {
   display: flex;
@@ -524,6 +545,18 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
 .appx-drawer .app-release-more { padding: 9px 0; }
 .appx-drawer .app-releases-heading { padding-left: 0; }
 
+/* LG-08：删除版本的确认条就地渲染在被删版本行的正下方（紧贴触发点），并以
+   左侧红条 + 浅红底标出「将被删除的那一行」，用户不必回头核对。
+   版本列表所在的 .appx-detail-section 是列向 flex（gap = --space-2），确认条
+   容器是它的直接子节点，与目标行之间只隔这一个 gap（不加额外 margin）。 */
+.appx-release-row.is-delete-target {
+  padding-left: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--red-bg);
+  box-shadow: inset 3px 0 0 var(--red);
+}
+.appx-release-confirm-host { flex: none; }
+
 /* 与 .btn-sm 等重的轻量描边钮（保留绿字跨页语义与 .app-no-log-link 类名，文字 --accent-hover 过 AA）。 */
 .app-no-log-link,
 .appx-drawer .app-no-log-link {
@@ -553,9 +586,9 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
 .appx-confirm-host { flex: none; }
 
 /* ==========================================================================
- * 响应式：>=960 表格，<960 紧凑列表；<1400 抽屉遮罩；<900 整宽详情层
+ * 响应式：>=1100 表格，<1100 紧凑列表（规范 §8）；<1400 抽屉遮罩；<900 整宽详情层
  * ========================================================================== */
-@media (min-width: 960px) {
+@media (min-width: 1100px) {
   .appx-table-wrap { display: block; }
   .appx-compact-list { display: none; }
 }
@@ -587,6 +620,7 @@ html[lang='en'] .appx-cell-actions { width: 192px; }
 }
 
 @media (max-width: 959px) {
+  /* 控件栏自身折行（搜索框独占一行）：与表格断点无关，维持原阈值。 */
   .apps-controls { grid-template-columns: minmax(0, 1fr) auto; }
   .apps-search { grid-column: 1 / -1; }
   .apps-filters { justify-self: start; flex-wrap: wrap; white-space: normal; }

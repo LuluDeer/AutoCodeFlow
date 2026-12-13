@@ -101,7 +101,7 @@ jobs:
       # NETOPT-4：SHA 钉死（v5.0.0 = 45996ed）。本 action 持 RELEASE_PLEASE_TOKEN
       # （PAT contents:write + pull-requests:write），tag 漂移即权限面漂移；
       # 升级走 dependabot（github-actions 生态，weekly）受控 PR。
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         id: release-pr
         with:
           # token：**必须用 PAT**（仓库 secret `RELEASE_PLEASE_TOKEN`），否则

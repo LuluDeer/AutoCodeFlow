@@ -44,13 +44,13 @@ App.tsx 是空壳占位（`return null`），路由不经它。
 
 ## 守卫实现
 
-### PrivateRoute（components/PrivateRoute.tsx，29 行）
+### PrivateRoute（components/PrivateRoute.tsx）
 
 - 判据是 **refreshToken**（不是 accessToken）
   - token 与 refreshToken 都经 zustand persist 落在 localStorage（`store/auth.ts` 的 partialize）；用 refreshToken 判会话是因为它生命周期长于短效 access token
   - 首个鉴权请求由 axios 拦截器自动刷新拿新 access token
 - `_hasHydrated` 为 false（persist 回灌未完成）时**渲染 `PageFallback` 骨架屏**（`data-testid="private-route-hydration-fallback"`），不是返回 null——早期实现返回 null 会让首帧纯白
-- 无 refreshToken → `<Navigate to="/login" replace />`
+- 无 refreshToken 时跳转登录。工作台员工深链保留已规范化的员工目标，登录后按当前账户授权解析。
 
 ### RequireAdmin（components/RequireAdmin.tsx，100 行）
 
@@ -79,11 +79,11 @@ App.tsx 是空壳占位（`return null`），路由不经它。
 页面请求 → 请求拦截器注入 Bearer token（来源 useAuthStore）
 401 → 单飞 tryRefreshToken（POST /auth/refresh，裸 axios，防循环）
   ├ 成功 → setToken(+新 refreshToken) → 重放原请求
-  └ 失败/再次 401 → logout() + window.location.href='/login?redirect=<当前路径+query>'
+  └ 失败/再次 401 → logout() + 跳转登录（员工深链保留员工目标，其余位置保留路径及查询参数）
 登出 → logoutRemote()（POST /auth/logout，best-effort 4s）→ 本地 logout → nav('/login')
 ```
 
-- LoginPage 对 `?redirect=` 只接受站内路径（`startsWith('/')` 且非 `//` 开头），防开放重定向
+- `login-return.ts` 解析 `?redirect=` 并校验同源。SSO 同页签通过 `sessionStorage` 往返员工目标，回调消费一次。
 - SSE 流（/metrics/stream、/executions/stream、日志流）不走 Authorization 头，用 `?access_token=` 查询参数鉴权（jwt.strategy 白名单）——token 过期时流失败，靠 hooks 的退避重建
 - 会话管理 UI 在 settings/SecuritySettings：listSessions / revokeSession / revokeOtherSessions（DR-04 撤销语义）+ TOTP 启停
 

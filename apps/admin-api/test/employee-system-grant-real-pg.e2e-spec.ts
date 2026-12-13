@@ -24,6 +24,7 @@ import { TypeOrmModule, getRepositoryToken } from "@nestjs/typeorm";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { CreateSystemEmployeeGrants1790000000216 } from "../src/migrations/1790000000216-CreateSystemEmployeeGrants";
@@ -205,6 +206,7 @@ beforeAll(async () => {
     new AddEmployeeTables1790000000209(),
     new AddDigitalEmployeePhase1Tables1790000000211(),
     new CreateAuditAction1790000000212(),
+    new AddEmployeeClone1790000000231(),
     new AddThreadSessionCapabilities1790000000213(),
     new AddEmployeeGrantSystemPrincipal1790000000215(),
     new CreateSystemEmployeeGrants1790000000216(),

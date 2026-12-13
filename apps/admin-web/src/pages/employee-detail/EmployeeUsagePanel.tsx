@@ -6,6 +6,7 @@ import {
   DatePicker,
   Empty,
   Space,
+  Spin,
   Statistic,
   Table,
   Tag,
@@ -23,6 +24,7 @@ import {
 } from '../../api/employees';
 import { message } from '../../utils/toast';
 import { useRaceGuard } from '../../utils/raceGuard';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
 import PageSkeleton from '../../components/PageSkeleton';
@@ -46,6 +48,64 @@ const SESSION_STATUS_TONE: Record<string, string> = {
   running: 'blue',
 };
 
+interface MobileUsageCardsProps {
+  sessions: EmployeeUsageSession[];
+  loading: boolean;
+}
+
+/**
+ * R10-06：≤768px 的会话卡片列表（与 grants/audit 的 MOBILE-CARD-01 同口径）。
+ * 关键列——最近活跃时间 / 用户 / 状态 / 标题——全部首屏可达，不再依赖整页横滑。
+ */
+function MobileUsageCards({ sessions, loading }: MobileUsageCardsProps) {
+  const { t } = useTranslation();
+  if (loading) {
+    return (
+      <div style={{ textAlign: 'center', padding: 24 }}>
+        <Spin />
+      </div>
+    );
+  }
+  if (sessions.length === 0) {
+    return (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={t('empDetail.usage.empty')}
+      />
+    );
+  }
+  return (
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+      {sessions.map((row) => (
+        <Card
+          key={row.sessionId}
+          size="small"
+          data-testid="usage-mobile-card"
+          title={
+            <Space wrap>
+              <Tag color={SESSION_STATUS_TONE[row.status] ?? 'default'}>{row.status}</Tag>
+              <Text strong>
+                {row.username || (row.userId != null ? String(row.userId) : t('empDetail.usage.systemPrincipal'))}
+              </Text>
+            </Space>
+          }
+        >
+          <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+            <div>
+              <Text type="secondary">{`${t('empDetail.usage.col.lastActiveAt')}: `}</Text>
+              {row.lastActiveAt ? formatDateTime(row.lastActiveAt) : <Text type="secondary">—</Text>}
+            </div>
+            <div>
+              <Text type="secondary">{`${t('empDetail.usage.col.title')}: `}</Text>
+              {row.title || <Text type="secondary">—</Text>}
+            </div>
+          </Space>
+        </Card>
+      ))}
+    </Space>
+  );
+}
+
 /**
  * 员工详情「使用情况」面板（切片 E，契约 §2.6）。
  *
@@ -58,6 +118,7 @@ const SESSION_STATUS_TONE: Record<string, string> = {
  */
 export default function EmployeeUsagePanel({ employeeId }: EmployeeUsagePanelProps) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const raceGuard = useRaceGuard();
 
   const [result, setResult] = useState<EmployeeUsage | null>(null);
@@ -283,6 +344,8 @@ export default function EmployeeUsagePanel({ employeeId }: EmployeeUsagePanelPro
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={t('empDetail.usage.empty')}
         />
+      ) : isMobile ? (
+        <MobileUsageCards sessions={sessions} loading={loading} />
       ) : (
         <Table<EmployeeUsageSession>
           rowKey="sessionId"

@@ -10,6 +10,7 @@ import { decryptToken, encryptToken, isValueEncrypted } from './token-crypto';
 import { createStoreToleratingCorruption, hardenConfigFilePermissions } from './config-recovery';
 import type { UiLanguage } from './ui-language';
 import type { AcfSession } from './acf-console/types';
+import { normalizeBinding, type PersonalNodeBinding } from './personal-node/node-store';
 import log from './logger';
 
 export interface AppConfig {
@@ -148,6 +149,16 @@ export interface AppConfig {
    * 信封（enc:ss:...），绝不落明文；IPC 读面只回脱敏 AcfSessionView（无 token）。
    */
   acfConsoleSession?: AcfSession;
+
+  /**
+   * C1（R361）：本机作为 personal 节点的绑定记录。
+   *
+   * 只允许经 `setPersonalNode` / `clearPersonalNodeBinding` 写入（setRaw 白名单
+   * 会拒绝）；`machineTokenEnc` 必须是 safeStorage 信封，明文令牌绝不落盘。
+   * 该键**不**出现在 getAllMasked / config:get 的返回里——渲染层只通过
+   * `personalNode:getStatus` 拿脱敏状态。
+   */
+  personalNode?: PersonalNodeBinding;
 }
 
 /** 本地 provider 落盘形状（apiKeyEnc 为 safeStorage 信封）。 */
@@ -157,6 +168,11 @@ export interface LocalAgentProviderRecord {
   baseUrl: string;
   model: string;
   apiKeyEnc?: string;
+  /**
+   * R396 / DL-02：历史/手工注入的明文密钥字段（非本应用写路径产物）。
+   * 读面一律掩码、写路径一律不落明文；仅保留类型声明以让消毒逻辑显式处理。
+   */
+  apiKey?: string;
   temperature?: number;
   maxTokens?: number;
   enabled: boolean;
@@ -449,7 +465,7 @@ export class ConfigStore {
         }
         continue;
       }
-      if (k === 'localAgentProviders' || k === 'acfConsoleSession') {
+      if (k === 'localAgentProviders' || k === 'acfConsoleSession' || k === 'personalNode') {
         // 白名单键走专用 setter（逐项消毒 + clone），不接受调用方塞进来的裸对象图。
         continue;
       }
@@ -486,9 +502,14 @@ export class ConfigStore {
     // P2（本轮）：把「凭据/白名单键必须走专用写入方法」从注释升级为运行时闸。
     // setRaw 是公开泛型入口，若不拦，未来任何调用方都能绕过 setLocalAgentProviders
     // 的 apiKeyEnc 写入闸或 save() 的 executorToken 加密分支。
-    if (key === 'executorToken' || key === 'localAgentProviders' || key === 'acfConsoleSession') {
+    if (
+      key === 'executorToken' ||
+      key === 'localAgentProviders' ||
+      key === 'acfConsoleSession' ||
+      key === 'personalNode'
+    ) {
       throw new Error(
-        `${String(key)} 必须经专用写入方法（save / setLocalAgentProviders / setAcfConsoleSession），禁止 setRaw 绕过`,
+        `${String(key)} 必须经专用写入方法（save / setLocalAgentProviders / setAcfConsoleSession / setPersonalNode），禁止 setRaw 绕过`,
       );
     }
     // electron-store 12（底层 conf 14）收紧了 set 的泛型：value 必须是
@@ -573,6 +594,15 @@ export class ConfigStore {
             );
           }
           rec.apiKeyEnc = prev.apiKeyEnc;
+        } else if (prev?.apiKey) {
+          // R396 S9 存量：磁盘只有旧明文 apiKey（无 apiKeyEnc）时也要保留并趁保存加密迁移。
+          if (!isSameProviderOrigin(prev.baseUrl, baseUrl)) {
+            throw new Error(
+              `provider「${id}」baseUrl 变更后需重新输入 API Key（掩码不能跨 origin 复用旧密钥）`,
+            );
+          }
+          const migrated = encryptToken(prev.apiKey, { requireEncryption: isStrictTokenEncryption() });
+          rec.apiKeyEnc = migrated ?? prev.apiKey;
         }
       } else if (typeof p.apiKeyEnc === 'string' && p.apiKeyEnc !== '') {
         if (isValueEncrypted(p.apiKeyEnc)) {
@@ -591,6 +621,46 @@ export class ConfigStore {
             `[L-CORE] provider ${id} 的 apiKeyEnc 以明文落盘：本机 safeStorage 不可用（ADR-012 降级姿态）`,
           );
           rec.apiKeyEnc = p.apiKeyEnc;
+        }
+      }
+      // R396 / DL-02：历史明文 apiKey 字段（真机 S9 注入形态）按 executorToken
+      // 同语义处理：掩码/空串 = 保留旧密钥（不覆盖、不清空），真实值先加密再
+      // 落到 apiKeyEnc，绝不让明文 key 原样留盘。明文字段本身永不写入 rec。
+      if (p.apiKey !== undefined && typeof p.apiKey !== 'string') {
+        throw new Error(`provider「${id}」的 apiKey 类型非法：只接受字符串`);
+      }
+      // constant-time-exempt: 只与展示用占位符 TOKEN_MASK 或空串比较，判断“未修改”，不比较真实密钥
+      if (p.apiKey === TOKEN_MASK || p.apiKey === '') {
+        // 掩码/空串 = 保留存量（executorToken 同语义）：从头注的 existing 里
+        // 取回旧信封；空串不清空——这是「读面掩码回写」，不是用户主动清 key
+        // （显式清空走 setLocalAgentProviders 的 apiKeyEnc:'' 分支）。
+        const prev = existing.find((e) => e.id === id);
+        if (prev?.apiKeyEnc && !isSameProviderOrigin(prev.baseUrl, baseUrl)) {
+          throw new Error(
+            `provider「${id}」baseUrl 变更后需重新输入 API Key（掩码不能跨 origin 复用旧密钥）`,
+          );
+        }
+        if (prev?.apiKeyEnc) rec.apiKeyEnc = prev.apiKeyEnc;
+        else if (prev?.apiKey) {
+          // R396 S9：旧明文 key 的掩码回写必须保留（并在此刻迁移到加密信封）。
+          if (!isSameProviderOrigin(prev.baseUrl, baseUrl)) {
+            throw new Error(
+              `provider「${id}」baseUrl 变更后需重新输入 API Key（掩码不能跨 origin 复用旧密钥）`,
+            );
+          }
+          const migrated = encryptToken(prev.apiKey, { requireEncryption: isStrictTokenEncryption() });
+          rec.apiKeyEnc = migrated ?? prev.apiKey;
+        }
+      } else if (typeof p.apiKey === 'string') {
+        const enc = encryptToken(p.apiKey, { requireEncryption: isStrictTokenEncryption() });
+        if (enc !== null) {
+          rec.apiKeyEnc = enc;
+        } else if (isStrictTokenEncryption()) {
+          throw new Error(`provider「${id}」的 apiKey 加密不可用（严格模式），拒绝明文落盘`);
+        } else {
+          // ADR-012 降级姿态：与 apiKeyEnc 的明文分支同款 warn-once。
+          log.warn(`[L-CORE] provider ${id} 的 apiKey 以明文落盘：safeStorage 不可用（ADR-012 降级）`);
+          rec.apiKeyEnc = p.apiKey;
         }
       }
       if (Number.isFinite(p.temperature)) {
@@ -683,30 +753,121 @@ export class ConfigStore {
     this.store.delete('acfConsoleSession' as keyof AppConfig);
   }
 
+  /** C1：本机节点绑定白名单读取（坏形状归一化为 undefined，不抛）。 */
+  getPersonalNode(): PersonalNodeBinding | undefined {
+    return normalizeBinding(this.store.get('personalNode'));
+  }
+
   /**
-   * IPC-facing read: like getAll() but the token is replaced by the mask
-   * sentinel so the plaintext/ciphertext never crosses the bridge.
+   * C1：本机节点绑定白名单写入。
+   *
+   * 只接受已经过归一化的形状；`machineTokenEnc` 缺失（例如在无 keyring 的
+   * 环境里试图写入明文令牌）直接拒绝——绝不把明文凭据写进 config.json。
+   */
+  setPersonalNode(binding: PersonalNodeBinding): void {
+    const clean = normalizeBinding(binding);
+    if (!clean || !clean.machineTokenEnc) {
+      log.warn('[personal-node] binding rejected: missing or malformed credential envelope');
+      return;
+    }
+    this.store.set('personalNode', clean);
+  }
+
+  /**
+   * C1：退出登录只清节点归属，保留设备身份（installId / fingerprint / 令牌）。
+   * 整键删除会让下次登录变成「一台新设备」，破坏幂等目标。
+   */
+  clearPersonalNodeBinding(): void {
+    const current = normalizeBinding(this.store.get('personalNode'));
+    if (!current) {
+      this.store.delete('personalNode' as keyof AppConfig);
+      return;
+    }
+    this.store.set('personalNode', {
+      installId: current.installId,
+      fingerprint: current.fingerprint,
+      machineTokenEnc: current.machineTokenEnc,
+    });
+  }
+
+  /**
+   * R396 / DL-02：**仅主进程**读取 provider 原始记录（含真实 apiKeyEnc，
+   * 供 resolveProviderLlm 解密后发送 Bearer）。绝不跨 IPC 桥、绝不进导出。
+   * 与 getAllMasked 刻意分离：读面投影会掩码密钥，执行器需要的是真值。
+   */
+  getProviderRecordsForExecution(): LocalAgentProviderRecord[] {
+    return this.getLocalAgentProviders();
+  }
+
+  /**
+   * IPC-facing read (DL-02/03/04): 磁盘原始配置 → 对外安全投影。
+   *
+   * 刻意在本文件内联实现（而非 import 纯模块）：config-store 被多个裸 Node
+   * selftest 经 require shim 加载，新增顶层依赖会要求所有 shim 同步改动；
+   * 读面投影本体另有纯模块 config-read-projection.ts 供 selftest/export-flows
+   * 驱动，两者行为由 config-sanitize.selftest 的对照断言钉住（同一规则集）。
+   *
+   * ① 已知字段白名单 + 类型钳制（DL-03：磁盘坏类型/未知字段不进 renderer）；
+   * ② provider 逐条字段白名单 + 密钥掩码（DL-02：明文 apiKey 不外泄）；
+   * ③ 剔除用户视图/绝对路径/设备绑定（DL-04）。
    */
   getAllMasked(): AppConfig {
-    const cfg = this.getAll();
-    const acf = this.getAcfConsoleSession();
-    return {
-      ...cfg,
-      executorToken: cfg.executorToken ? TOKEN_MASK : '',
-      localAgentProviders: this.getLocalAgentProviders().map((p) => ({
-        ...p,
-        apiKeyEnc: p.apiKeyEnc ? TOKEN_MASK : '',
-      })),
-      // A-CORE：管理面会话只回脱敏视图（用户名/角色/过期态），信封绝不跨桥。
-      // 运行形状是 AcfSessionView；AppConfig 的字段类型仅描述落盘形状，故此处断言。
-      acfConsoleSession: acf
-        ? ({
-            username: acf.user.username,
-            role: acf.user.role,
-            expiresAt: acf.expiresAt,
-            authenticated: acf.expiresAt > Date.now(),
-          } as unknown as AcfSession)
-        : undefined,
-    };
+    const raw = this.getAll() as unknown as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    // 与 config-sanitize 的 KNOWN_CONFIG_KEYS 对齐；IMMUTABLE 键中只有
+    // `configured`（布尔标志，Wizard 首屏依赖）在**读面**回传，session 不回传。
+    const readKeys = [
+      'configured', 'adminApiUrl', 'executorName', 'executorHost', 'executorPort',
+      'executorAddressPublic', 'workDir', 'maxConcurrentTasks', 'autoStart',
+      'autoStartExecutor', 'notifyEnabled', 'notifyQuietHoursEnabled',
+      'notifyQuietStart', 'notifyQuietEnd', 'theme', 'logLevel', 'uiLanguage',
+      'uvPath', 'uvPythonInstallDir', 'uvPythonInstallMirror',
+      'interpreterDownloadTimeoutMs', 'pypiRegistryUrl', 'pullMode',
+      'agentPermissionProfile', 'agentCodeExecution', 'agentSandboxBackend',
+      'agentHostAccess', 'agentTaskExecution', 'agentAllowedApps',
+      'agentAllowedDomains', 'agentEnabled',
+    ] as const;
+    for (const key of readKeys) if (key in raw) out[key] = raw[key];
+    // DL-03：数值/枚举/布尔/清单的坏类型按 config-store defaults 钳制；这里只
+    // 做读面防御，写面的完整消毒语义（域名白名单等）仍以 config-sanitize 为准。
+    const numeric: [string, number, number, number][] = [
+      ['executorPort', 8002, 1, 65535],
+      ['maxConcurrentTasks', 10, 1, 100],
+      ['interpreterDownloadTimeoutMs', 0, 0, 86_400_000],
+    ];
+    for (const [key, dflt, min, max] of numeric) {
+      const n = Number(out[key]);
+      out[key] = Number.isFinite(n) ? Math.min(Math.max(Math.round(n), min), max) : dflt;
+    }
+    const enums: [string, string[], string][] = [
+      ['uiLanguage', ['zh', 'en', 'auto'], 'en'],
+      ['theme', ['light', 'dark', 'system'], 'system'],
+      ['logLevel', ['info', 'debug', 'error'], 'info'],
+    ];
+    for (const [key, values, dflt] of enums) {
+      const v = typeof out[key] === 'string' ? (out[key] as string).trim().toLowerCase() : '';
+      out[key] = values.includes(v) ? v : dflt;
+    }
+    for (const key of ['autoStart', 'autoStartExecutor', 'notifyEnabled', 'notifyQuietHoursEnabled', 'pullMode', 'agentEnabled']) {
+      if (key in out && typeof out[key] !== 'boolean') delete out[key];
+    }
+    out.configured = raw.configured === true;
+    out.executorToken = typeof raw.executorToken === 'string' && raw.executorToken !== '' ? TOKEN_MASK : '';
+    // executorToken 不走通用白名单（密钥键单独处理）。
+    const providers = Array.isArray(raw.localAgentProviders) ? raw.localAgentProviders : [];
+    out.localAgentProviders = providers
+      .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && !Array.isArray(p))
+      .map((p) => {
+        const view: Record<string, unknown> = {};
+        for (const key of ['id', 'label', 'baseUrl', 'model', 'temperature', 'maxTokens', 'enabled']) {
+          if (key in p) view[key] = p[key];
+        }
+        const hasKey =
+          (typeof p.apiKeyEnc === 'string' && p.apiKeyEnc !== '') ||
+          (typeof p.apiKey === 'string' && p.apiKey !== '');
+        view.apiKeyEnc = hasKey ? TOKEN_MASK : '';
+        return view;
+      });
+    return out as unknown as AppConfig;
   }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /**
  * A11Y-DRAWER-01（P2 审计）：AntD Drawer 打开后的焦点管理。
@@ -36,24 +36,66 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+/** AD-05：触发元素 + 卸载后的回退选择器（「更多」按钮这类常驻入口） */
+interface FocusReturn {
+  primary: HTMLElement | null;
+  fallbackSelector?: string;
+}
+
+/**
+ * AR-389-05：焦点候选是否真正接收焦点。
+ *
+ * 旧实现只判 `isConnected`：版本历史从「更多」下拉进入时，document.activeElement
+ * 可能是即将随下拉卸载的菜单项（或 body）——它们 `isConnected` 为 true、也带
+ * `focus()`，但隐藏项/body 的 focus() 不生效，焦点最终留在 BODY。这里改为
+ * 「试聚焦后验收 activeElement」：不可见候选自然淘汰，再回退常驻入口。
+ */
+function focusIfAcceptable(el: HTMLElement | null): boolean {
+  if (!el || el === document.body || !el.isConnected || typeof el.focus !== 'function') return false;
+  el.focus();
+  return document.activeElement === el;
+}
+
 export function useDrawerA11y() {
   /** 挂在 Drawer children 根节点（内容包一层 div），把查询收窄到本抽屉 */
   const contentRef = useRef<HTMLDivElement | null>(null);
   /** open=true 时刻的 document.activeElement（= 触发按钮），关闭时归还 */
-  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const returnFocusRef = useRef<FocusReturn | null>(null);
+
+  /**
+   * AD-05：菜单项触发抽屉时，antd 在 afterOpenChange 之前可能已把焦点移走，
+   * 且菜单项在 open 后立即卸载 ⇒ 关闭时 isConnected=false，焦点落 body。
+   * 触发时显式登记一次，并带一个常驻回退入口（「更多」按钮）。
+   */
+  const rememberTrigger = useCallback((fallbackSelector?: string) => {
+    const active = document.activeElement;
+    returnFocusRef.current = {
+      primary: active instanceof HTMLElement && active !== document.body ? active : null,
+      fallbackSelector,
+    };
+  }, []);
 
   /** 焦点归还（幂等：ref 取空即 no-op；onClose 与 afterOpenChange 双路都可达） */
   const restoreFocus = useCallback(() => {
-    const el = returnFocusRef.current;
+    const ref = returnFocusRef.current;
     returnFocusRef.current = null;
-    if (el && el.isConnected && typeof el.focus === 'function') el.focus();
+    if (!ref) return;
+    const fallback = ref.fallbackSelector
+      ? document.querySelector<HTMLElement>(ref.fallbackSelector)
+      : null;
+    if (focusIfAcceptable(ref.primary) || focusIfAcceptable(fallback)) return;
   }, []);
 
   const afterOpenChange = useCallback(
     (open: boolean) => {
       if (open) {
-        returnFocusRef.current =
-          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        // rememberTrigger 已在点击菜单项时登记；这里只兜底未登记的常规触发入口。
+        if (!returnFocusRef.current) {
+          const active = document.activeElement;
+          returnFocusRef.current = {
+            primary: active instanceof HTMLElement && active !== document.body ? active : null,
+          };
+        }
         const panel = contentRef.current;
         if (!panel) return;
         const first = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
@@ -68,5 +110,61 @@ export function useDrawerA11y() {
     [restoreFocus],
   );
 
-  return { contentRef, afterOpenChange, restoreFocus };
+  return { contentRef, afterOpenChange, restoreFocus, rememberTrigger };
+}
+
+/**
+ * AD-04：删除确认 Popconfirm 的键盘闭环。
+ *
+ * AntD 6 的 Popconfirm 打开后焦点仍留在触发按钮，Tab 会穿过背景页；这里把 open
+ * 受控化，并在弹层出现后把焦点落到「取消」按钮（不可逆操作的更安全首站），
+ * Tab/Shift+Tab 在弹层按钮间循环，Esc 取消后由 rc-trigger 的 onOpenChange(false)
+ * 归还触发按钮。鼠标点击路径照旧打开同一弹层，只是焦点也落在取消按钮上。
+ */
+export function usePopconfirmFocus(focusSelector: string, triggerSelector: string) {
+  const [open, setOpen] = useState(false);
+  const returnRef = useRef<HTMLElement | null>(null);
+
+  const onOpenChange = useCallback((next: boolean) => {
+    if (next) {
+      returnRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setOpen(true);
+      // Popconfirm 是按需挂载的浮层：下一帧才能查到按钮。
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(focusSelector)?.focus();
+      });
+      return;
+    }
+    setOpen(false);
+    const el = returnRef.current;
+    returnRef.current = null;
+    const trigger = document.querySelector<HTMLElement>(triggerSelector);
+    const target = el?.isConnected ? el : trigger;
+    target?.focus();
+  }, [focusSelector, triggerSelector]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const popup = document.querySelector<HTMLElement>(focusSelector)?.closest('.ant-popover');
+      if (!popup) return;
+      const items = Array.from(popup.querySelectorAll<HTMLElement>('button:not([disabled])'));
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [open, focusSelector]);
+
+  const popconfirmProps = useMemo(() => ({ open, onOpenChange }), [open, onOpenChange]);
+  return { popconfirmProps };
 }

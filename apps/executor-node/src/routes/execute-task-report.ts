@@ -45,6 +45,7 @@
  *      `aborted` / `killedByRequest` / `traceparent` 三个字段，与搬迁前
  *      `liveExecutions.get()` 的读取面逐字相同。
  */
+import path from 'node:path';
 import { pushCallback, type CallbackFailureReason } from '../callback';
 import { logger } from '../logger';
 import { isExecutorShuttingDown, onExecutorShutdown } from '../shutdown-state';
@@ -80,6 +81,57 @@ export interface TaskRunContext {
   ):
     | (Pick<AbortableExecution, 'aborted' | 'killedByRequest'> & { traceparent?: string })
     | undefined;
+}
+
+export type TerminalReason = 'canceled' | 'timeout' | 'killed' | 'failed';
+
+const CANCEL_MESSAGE_RE = /已取消|取消执行|按.{0,12}请求终止|cancell?ed|cancell?ation|aborted?/i;
+const TIMEOUT_MESSAGE_RE = /执行超时|任务超时|timed?\s*out|timeout/i;
+const KILL_MESSAGE_RE = /进程被信号|SIGKILL|SIGTERM|killed/i;
+
+/**
+ * HD-02：把终态证据收敛成结构化原因。新 meta 直接落该字段；desktop 历史页
+ * 只负责读取/展示，不再靠 UI 猜。信号优先于文案里的「超时」提示（SIGKILL 的
+ * 说明文本本身会提到执行器超时，但它不代表本次一定超时）。
+ */
+export function classifyTerminalReason(input: {
+  message?: string;
+  exitCode?: number;
+  signal?: string;
+  killedByRequest?: boolean;
+}): TerminalReason {
+  if (input.killedByRequest) return 'canceled';
+  const message = (input.message ?? '').trim();
+  if (input.signal || KILL_MESSAGE_RE.test(message)) return 'killed';
+  if (TIMEOUT_MESSAGE_RE.test(message)) return 'timeout';
+  if (CANCEL_MESSAGE_RE.test(message)) return 'canceled';
+  if (input.exitCode === 124) return 'timeout';
+  if (input.exitCode === 137 || input.exitCode === 143) return 'killed';
+  return 'failed';
+}
+
+/** HD-06：cmd + args 拼接（仅元数据展示；超长截断，避免 meta 膨胀）。 */
+export function formatCommandLine(cmd: unknown, args: unknown): string {
+  const argList = Array.isArray(args) ? args : args === undefined || args === null ? [] : [args];
+  const parts = [cmd, ...argList]
+    .map((part) => (typeof part === 'string' ? part : String(part ?? '')))
+    .filter((part) => part.trim() !== '');
+  return parts.join(' ').slice(0, 2000);
+}
+
+/** HD-06：env 只留 key，不落任何值（迁移/排障都不需要明文 secret）。 */
+export function envKeysOf(env: unknown): string[] {
+  if (!env || typeof env !== 'object' || Array.isArray(env)) return [];
+  return Object.keys(env as Record<string, unknown>).slice(0, 200);
+}
+
+function artifactPathsOf(entries: ArtifactManifestEntry[] | undefined, workDir: unknown): string[] {
+  if (!entries?.length) return [];
+  return entries.map((entry) => (
+    typeof workDir === 'string' && workDir.trim() !== ''
+      ? path.join(workDir, 'artifacts', entry.name)
+      : entry.name
+  ));
 }
 
 /**
@@ -179,6 +231,8 @@ export async function runTaskInner(
 ): Promise<void> {
   const { cmd, args, workDir, env, timeout } = task;
   const startTime = Date.now();
+  const command = formatCommandLine(cmd, args);
+  const envKeys = envKeysOf(env);
 
   // Write start metadata
   ctx.writeExecMeta(executionId, {
@@ -187,6 +241,9 @@ export async function runTaskInner(
     taskName: String(task.name || task.id || executionId),
     startTime,
     status: 'running',
+    ...(command ? { command } : {}),
+    ...(typeof workDir === 'string' && workDir.trim() !== '' ? { workDir } : {}),
+    ...(envKeys.length ? { envKeys } : {}),
   });
 
   try {
@@ -203,10 +260,12 @@ export async function runTaskInner(
       ctx.getExecution,
     );
 
+    const artifacts = await collectTerminalArtifactsUnlessShuttingDown(executionId, workDir);
     ctx.writeExecMeta(executionId, {
       status: 'success',
       endTime: Date.now(),
       exitCode: result.exitCode,
+      ...(artifacts?.length ? { artifactPaths: artifactPathsOf(artifacts, workDir) } : {}),
     });
 
     pushCallback({
@@ -220,7 +279,7 @@ export async function runTaskInner(
       // 退出，随后入队的终态回调随进程退出丢失。停机路径的产物清单价值远
       // 低于终态回调本身。R256：判据同时覆盖「收集已在途」的窗口（见
       // collectTerminalArtifactsUnlessShuttingDown）。
-      artifacts: await collectTerminalArtifactsUnlessShuttingDown(executionId, workDir),
+      artifacts,
       ...(ctx.getExecution(executionId)?.traceparent
         ? { traceparent: ctx.getExecution(executionId)!.traceparent }
         : {}),
@@ -239,15 +298,21 @@ export async function runTaskInner(
     // 节点侧窄正则不命中 → 不设 failureReason ⇒ admin 的 TIMEOUT_PATTERN 会把
     // 外部 SIGKILL（OOM / kill -9）误标 timeout。显式带中性值 unknown，文案的证据
     // 价值照旧保留（cb.failureReason ?? infer 不再走兜底）。
-    const signaled = typeof processErr?.signal === 'string';
+    const signal = typeof processErr?.signal === 'string' ? processErr.signal : undefined;
+    const signaled = signal !== undefined;
     const abortReported = abortFailureReason(abortReason, { phase: 'running', signaled });
     const killedMessage = abortTerminalMessage('killed_by_request', 'running') ?? message;
+    const terminalReason = classifyTerminalReason({ message, exitCode, signal, killedByRequest: killed });
+    const artifacts = await collectTerminalArtifactsUnlessShuttingDown(executionId, workDir);
 
     ctx.writeExecMeta(executionId, {
-      status: 'failed',
+      status: terminalReason === 'canceled' ? 'canceled' : 'failed',
       endTime: Date.now(),
       exitCode,
       errorMessage: message,
+      terminalReason,
+      ...(signal ? { signal } : {}),
+      ...(artifacts?.length ? { artifactPaths: artifactPathsOf(artifacts, workDir) } : {}),
     });
 
     pushCallback({
@@ -271,7 +336,7 @@ export async function runTaskInner(
       // NETOPT-D P3-3: 同成功路径——停机时跳过 artifacts 收集，防 flush 窗口
       // 被 gather 消耗导致终态回调丢失。R256：同款在途中断（见
       // collectTerminalArtifactsUnlessShuttingDown）。
-      artifacts: await collectTerminalArtifactsUnlessShuttingDown(executionId, workDir),
+      artifacts,
       ...(ctx.getExecution(executionId)?.traceparent
         ? { traceparent: ctx.getExecution(executionId)!.traceparent }
         : {}),

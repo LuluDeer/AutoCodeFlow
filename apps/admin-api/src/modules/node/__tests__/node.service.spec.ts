@@ -15,6 +15,8 @@ import { hashMachineToken, NodeService } from "../node.service";
  *  - fail-closed：不同 owner 占用同一指纹 → 409 `RESOURCE_EXISTS`，不抢设备；
  *  - 并发：INSERT 撞 `uq_node_fingerprint` 后按同 owner 重读复用、跨 owner 409；
  *  - 状态机：heartbeat 仅 owner、markOffline/markOrphaned/revoke 条件写与非法转换；
+ *  - R361 HTTP 主动下线：markOfflineForOwner 的 online→offline / offline 幂等零写入 /
+ *    跨用户 422 / orphaned|revoked 400，且不改归属、凭据与心跳时间；
  *  - revoked 不可恢复、orphaned 需管理员回收、0 行后给出可解释错误；
  *  - 读面 listMine 过滤 / listAll 全量。
  *
@@ -379,6 +381,94 @@ describe("NodeService（Phase 1 切片 4a）", () => {
     );
     expect(String(err.params?.detail)).toContain("mark offline");
     expect(repo.rows[0].status).toBe("offline");
+  });
+
+  // ── R361：HTTP 主动下线（owner 作用域 + 幂等）──────────────────────────
+
+  it("markOfflineForOwner：owner online → offline，条件写带 owner，patch 只改 status", async () => {
+    repo.rows.push(seedRow({ status: "online", ownerUserId: 1 }));
+    const heartbeatBefore = repo.rows[0].lastHeartbeatAt;
+
+    const node = await service.markOfflineForOwner("node-1", 1);
+
+    expect(node.status).toBe("offline");
+    expect(node.ownerUserId).toBe(1);
+    const [where, patch] = repo.update.mock.calls[0];
+    expect(where).toMatchObject({
+      id: "node-1",
+      ownerUserId: 1,
+      status: "online",
+    });
+    // 不改归属 / 凭据 / 心跳时间：下线不是治理动作，也不伪造心跳。
+    expect(patch).toEqual({ status: "offline" });
+    expect(repo.rows[0].lastHeartbeatAt).toBe(heartbeatBefore);
+    expect(repo.rows[0].machineTokenHash).toBe(hashMachineToken("old-token"));
+  });
+
+  it("markOfflineForOwner：offline 幂等直返当前行（零写入、心跳不变）", async () => {
+    const heartbeatBefore = new Date("2026-12-08T00:00:00.000Z");
+    const existing = seedRow({
+      status: "offline",
+      ownerUserId: 1,
+      lastHeartbeatAt: heartbeatBefore,
+    });
+    repo.rows.push(existing);
+
+    const node = await service.markOfflineForOwner("node-1", 1);
+
+    expect(node.id).toBe(existing.id);
+    expect(node.status).toBe("offline");
+    // 唯一一次 update 是条件写尝试（0 行），幂等分支不得再写库。
+    expect(repo.update).toHaveBeenCalledTimes(1);
+    expect(repo.rows[0].lastHeartbeatAt).toBe(heartbeatBefore);
+    expect(repo.rows[0].updatedAt).toBe(NOW);
+  });
+
+  it("markOfflineForOwner：跨用户 / 不存在统一 422，行状态与归属不变", async () => {
+    repo.rows.push(seedRow({ status: "online", ownerUserId: 1 }));
+
+    await expectAppError(
+      service.markOfflineForOwner("node-1", 2),
+      ErrorCode.RELATED_RESOURCE_NOT_FOUND,
+      422,
+    );
+    await expectAppError(
+      service.markOfflineForOwner("node-does-not-exist", 1),
+      ErrorCode.RELATED_RESOURCE_NOT_FOUND,
+      422,
+    );
+
+    expect(repo.rows).toHaveLength(1);
+    expect(repo.rows[0]).toMatchObject({ status: "online", ownerUserId: 1 });
+  });
+
+  it("markOfflineForOwner：orphaned / revoked → 400，detail 含当前状态且行不变", async () => {
+    repo.rows.push(seedRow({ id: "n-orphan", status: "orphaned" }));
+    repo.rows.push(
+      seedRow({
+        id: "n-revoked",
+        deviceFingerprint: "fp-r",
+        status: "revoked",
+      }),
+    );
+
+    const orphanErr = await expectAppError(
+      service.markOfflineForOwner("n-orphan", 1),
+      ErrorCode.VALIDATION_FAILED,
+      400,
+    );
+    expect(String(orphanErr.params?.detail)).toContain("orphaned");
+    expect(String(orphanErr.params?.detail)).toContain("mark offline");
+
+    const revokedErr = await expectAppError(
+      service.markOfflineForOwner("n-revoked", 1),
+      ErrorCode.VALIDATION_FAILED,
+      400,
+    );
+    expect(String(revokedErr.params?.detail)).toContain("revoked");
+
+    expect(repo.rows[0].status).toBe("orphaned");
+    expect(repo.rows[1].status).toBe("revoked");
   });
 
   it("markOrphaned：online/offline → orphaned；重复 orphaned → 400；不存在 → 422", async () => {

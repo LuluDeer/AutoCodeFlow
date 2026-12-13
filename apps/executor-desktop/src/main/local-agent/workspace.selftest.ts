@@ -43,7 +43,51 @@ async function main(): Promise<void> {
     assert.equal(files.includes('big.bin'), false, '>2MB 文件不得出现');
     assert.equal(files.every((f) => !path.isAbsolute(f) && !f.includes(':') && !f.includes('\\')), true);
     assert.ok(files.length <= 200, `列表上限 200，实际 ${files.length}`);
-    assert.deepEqual(files, [...files].sort(), '结果稳定排序');
+    assert.deepEqual([...files], [...files].sort(), '结果稳定排序');
+    assert.equal(files.truncated, true, '250+ 个候选必须标记截断');
+    assert.ok((files.total ?? 0) > 200, 'total 必须是全量命中数，不是列表长度');
+
+    // 1b. DL-18：199/200/201/260/500 边界 + 排序后截断 + 元信息跨 structuredClone
+    for (const count of [199, 200, 201, 260, 500]) {
+      const d = fs.mkdtempSync(path.join(os.tmpdir(), `local-ws-cap-${count}-`));
+      try {
+        for (let i = 0; i < count; i++) fs.writeFileSync(path.join(d, `f${String(i).padStart(3, '0')}.txt`), 'x');
+        const list = listWorkspaceFiles(d);
+        assert.equal(list.length, Math.min(count, 200), `${count} 文件应返回 min(count,200) 条`);
+        assert.equal(list.truncated, count > 200, `${count} 文件 truncated 判定`);
+        assert.equal(list.total, count, `${count} 文件 total 必须为真数`);
+        assert.equal(list[0], 'f000.txt', '排序后截断：首条必须是排序最小的路径');
+        if (count === 260) {
+          const cloned = structuredClone(list) as typeof list;
+          assert.equal(cloned.truncated, true, '可枚举元信息必须跨 structuredClone（IPC 前提）');
+          assert.equal(cloned.total, 260, 'total 必须跨 structuredClone');
+        }
+      } finally {
+        fs.rmSync(d, { recursive: true, force: true });
+      }
+    }
+    {
+      // 排序后截断：DFS 先塞满 250 个 a* 文件，关键产物在 zdir 里；默认 200 必须
+      // 仍按全局排序取前 200（而不是 DFS 先到先得），提高上限后才能拿到 zdir。
+      const d = fs.mkdtempSync(path.join(os.tmpdir(), 'local-ws-order-'));
+      try {
+        for (let i = 0; i < 250; i++) fs.writeFileSync(path.join(d, `a${String(i).padStart(3, '0')}.txt`), 'x');
+        fs.mkdirSync(path.join(d, 'zdir'));
+        fs.writeFileSync(path.join(d, 'zdir', 'important.txt'), 'x');
+        const narrow = listWorkspaceFiles(d);
+        assert.equal(narrow[0], 'a000.txt');
+        assert.equal(narrow.total, 251);
+        assert.equal(narrow.truncated, true);
+        assert.equal(narrow.includes('zdir/important.txt'), false, '默认 200 条不含排序最末的产物');
+        const wide = listWorkspaceFiles(d, 500);
+        assert.ok(wide.includes('zdir/important.txt'), '上限 500 时必须包含排序靠后的产物');
+        assert.equal(wide.truncated, false);
+        const clamped = listWorkspaceFiles(d, 9999);
+        assert.equal(clamped.length, 251, '注入值超过硬顶 500 时按 500 处理（此处共 251 个文件）');
+      } finally {
+        fs.rmSync(d, { recursive: true, force: true });
+      }
+    }
 
     // 2. 读取正常
     const source = 'export const a = 1;\n';
@@ -181,7 +225,20 @@ async function main(): Promise<void> {
       /system directory/,
     );
 
-    console.log('local-agent/workspace selftest ok (8 groups)');
+    // 9. DL-20：二进制文件在桥返回带 binary/omittedReason，正文保留供预览判据使用。
+    const binaryBytes = Buffer.from([0x00, 0x01, 0x02, 0x50, 0x4e, 0x47, 0x03]);
+    fs.writeFileSync(path.join(root, 'image.bin'), binaryBytes);
+    const binaryRead = readWorkspaceFile(root, 'image.bin');
+    assert.equal(binaryRead.binary, true, 'NUL 必须标 binary');
+    assert.equal(binaryRead.omittedReason, 'binary', '省略原因必须是机读标签');
+    assert.equal(binaryRead.size, binaryBytes.length);
+    assert.ok(binaryRead.content.length > 0, '正文仍留在桥里，预览侧据此显示「二进制」');
+    // 普通文本必须零增量（第 2 组 deepEqual 已钉住三字段形状）。
+    const textRead = readWorkspaceFile(root, 'README.md');
+    assert.equal(textRead.binary, undefined, '普通文本不得误标 binary');
+    assert.equal(textRead.omittedReason, undefined, '普通文本不得带省略原因');
+
+    console.log('local-agent/workspace selftest ok (9 groups)');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

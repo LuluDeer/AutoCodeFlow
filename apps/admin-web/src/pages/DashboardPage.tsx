@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Alert, Button, Segmented, Tooltip } from 'antd';
 import {
   CheckCircleOutlined,
-  ProjectOutlined,
   ReloadOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
@@ -102,22 +101,24 @@ function deriveFleetCounts(
   return null;
 }
 
-/** 页头项目口径 chip：只读，不作为筛选器本体（筛选在项目切换器里完成）。 */
-function ScopeChip({ isScoped }: { isScoped: boolean }) {
+/**
+ * 页头范围去重（审计 AW-08 / S2）：项目范围只在全局顶栏的项目选择器出现一次，
+ * 页头不再渲染只读「项目范围」chip。保留既有 `scope-group-project` /
+ * `scope-badge-project` 契约锚点（sr-only，不占视觉空间、不引第二个控件）。
+ */
+function ScopeAnchors({ isScoped }: { isScoped: boolean }) {
   const { t } = useTranslation();
   return (
     <span
-      className="cx-chip dash5-scope-chip"
+      className="dash-v2-sr-only"
       data-testid="scope-group-project"
       title={t('dashboard.scope.groupProject.desc')}
     >
-      <ProjectOutlined />
-      <span className="dash5-chip-label">{t('console.scope.label')}</span>
-      <span className="dash5-chip-sep" aria-hidden>·</span>
-      <span className="dash5-chip-value" data-testid="scope-badge-project">
+      {t('dashboard.scope.groupProject.title')}
+      {' · '}
+      <span data-testid="scope-badge-project">
         {isScoped ? t('projectCtx.scopedScope') : t('projectCtx.all')}
       </span>
-      <span className="dash-v2-sr-only">{t('dashboard.scope.groupProject.title')}</span>
     </span>
   );
 }
@@ -281,7 +282,8 @@ export default function DashboardPage() {
     />
   );
 
-  // 区2 左：执行趋势（时间范围 Segmented 收进卡头，页头只留范围口径 chip）。
+  // 区2 左：执行趋势（时间范围 Segmented 收进卡头；单 Y 轴后成功率摘要与
+  // 口径说明落到图例下方的卡片脚注，不再占右轴/第二条线）。
   const trendSection = (
     <section className="cx-card cx-col-8 dash5-trend">
       <div className="cx-card-head">
@@ -289,10 +291,6 @@ export default function DashboardPage() {
           <h2 className="cx-card-title">{t('dashboard.trend')}</h2>
         </div>
         <div className="cx-card-tools dash5-trend-tools">
-          <span className="dash5-rate-summary">
-            <span>{t('dashboard.trend.rate')}</span>
-            <b>{latestRate == null ? '—' : `${latestRate}%`}</b>
-          </span>
           <Segmented
             size="small"
             value={trendDays}
@@ -311,11 +309,18 @@ export default function DashboardPage() {
         ) : (
           <>
             <TrendChart trendData={trendData} isDark={isDark} t={t} readFailed={!!trendError} />
-            <Tooltip title={t('dashboard.trend.rateHint')}>
-              <p className="dash5-foot" title={t('dashboard.trend.rateHint')}>
-                {t('dashboard.trend.rateHint')}
-              </p>
-            </Tooltip>
+            <div className="dash5-trend-foot">
+              <span className="dash5-rate-summary" data-testid="dashboard-trend-rate">
+                <span>{t('dashboard.trend.rate')}</span>
+                <b>{latestRate == null ? '—' : `${latestRate}%`}</b>
+              </span>
+              <span className="dash5-foot-sep" aria-hidden>·</span>
+              <Tooltip title={t('dashboard.trend.rateHint')}>
+                <p className="dash5-foot" title={t('dashboard.trend.rateHint')}>
+                  {t('dashboard.trend.rateHint')}
+                </p>
+              </Tooltip>
+            </div>
           </>
         )}
       </div>
@@ -400,7 +405,7 @@ export default function DashboardPage() {
           description={t('dashboard.description')}
           extra={
             <>
-              <ScopeChip isScoped={isScoped} />
+              <ScopeAnchors isScoped={isScoped} />
               <SchedulerChip stats={schedulerStats} error={schedStatsError} />
               {streamDegraded && !dashboardError ? (
                 <Tooltip title={t('dashboard.stream.degradedTooltip')}>

@@ -46,7 +46,13 @@ export function listText(value: unknown): string {
  * 来"上会撒谎（用户会以为自己刚保存失败）。错误正文走 `ipcErrorMessage` 剥
  * Electron 包装前缀，与全渲染层统一入口同口径。
  */
-export function loadErrorMessage(err: unknown, t: CfgText): string {
+export function loadErrorMessage(
+  err: unknown,
+  t: CfgText,
+  render?: (err: unknown) => string,
+): string {
+  // FM-02：调用方可注入脱敏文案（不暴露原始错误码）；缺省保持既有文案契约。
+  if (render) return render(err);
   return t('cfg.error.loadError', ipcErrorMessage(err));
 }
 

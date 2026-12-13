@@ -33,6 +33,22 @@
   --wb-diff-after-bg: rgb(74 222 128 / 0.14);
 }
 
+/* DL-21：配置变更提示。compact banner，**不得**用 height:100%（见 LocalWorkbench
+   注释）——它是顶栏之上的窄条，不能吃掉网格高度。 */
+.wb-config-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--yellow-border);
+  background: var(--yellow-bg);
+  color: var(--yellow-text);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+.wb-config-banner strong { font-weight: 600; }
+
 /* ── 顶栏 ─────────────────────────────────────────────────────────────── */
 .wb-head {
   flex: none;
@@ -79,8 +95,35 @@
 .wb-conn-text { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-conn-caret { width: 12px; height: 12px; opacity: 0.6; }
 
+/* ── WB-17：顶栏模型/provider 选择与会话 token 总量 ───────────────────── */
+.wb-head-context { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.wb-model-picker { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.wb-model-picker-label { font-size: var(--fs-xs); color: var(--text3); white-space: nowrap; }
+.wb-model-select {
+  height: 32px; max-width: 200px; padding: 0 var(--space-2);
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-1); color: var(--text2);
+  font-size: var(--fs-xs); text-overflow: ellipsis; cursor: pointer;
+}
+.wb-model-select:hover { border-color: var(--border-strong); }
+.wb-model-select:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.wb-model-empty {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  font-size: var(--fs-xs); color: var(--text3); white-space: nowrap;
+}
+.wb-usage {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  padding: 4px var(--space-2); border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-1); font-size: var(--fs-xs); color: var(--text3); white-space: nowrap;
+}
+.wb-usage-value { font-variant-numeric: tabular-nums; color: var(--text2); font-weight: 600; }
+.wb-usage-value[data-empty='true'] { color: var(--text4); font-weight: 500; }
+
 .wb-new-btn { display: inline-flex; align-items: center; gap: 6px; }
 .wb-icon-btn { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.wb-pending-btn { position: relative; color: var(--yellow-text); }
+.wb-pending-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.wb-pending-badge { position: absolute; top: 2px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--yellow-border); border-radius: 999px; background: var(--yellow-bg); color: var(--yellow-text); font-size: 9px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
 .icon-sm { width: 16px; height: 16px; }
 .wb-rail-toggle { display: none; position: relative; }
 .wb-rail-toggle-dot {
@@ -129,10 +172,38 @@
 }
 .wb-search:focus { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 
+/* 状态筛选：紧凑分行 chip，计数同屏；选中态只借既有状态色令牌，不新造颜色。 */
+.wb-status-filter { display: flex; flex-wrap: wrap; column-gap: 0; row-gap: var(--space-1); flex: none; }
+.wb-status-filter-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 24px; padding: 2px var(--space-1);
+  border: 1px solid var(--border); border-radius: var(--radius-xs);
+  background: var(--surface-0); color: var(--text2);
+  font-size: var(--fs-xs); line-height: 1.4; white-space: nowrap; cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.wb-status-filter-btn:hover { background: var(--surface-2); }
+.wb-status-filter-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.wb-status-filter-btn[aria-pressed='true'] {
+  border-color: var(--accent-border); background: var(--accent-muted); color: var(--color-primary);
+}
+.wb-status-filter-btn.is-waiting[aria-pressed='true'] {
+  border-color: var(--yellow-border); background: var(--yellow-bg); color: var(--yellow-text);
+}
+.wb-status-filter-btn.is-fail[aria-pressed='true'] {
+  border-color: var(--red-border); background: var(--red-bg); color: var(--red-text);
+}
+.wb-status-filter-btn.is-ok[aria-pressed='true'] {
+  border-color: var(--green-border); background: var(--green-bg); color: var(--color-primary);
+}
+.wb-status-filter-count {
+  min-width: 12px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--text3);
+}
+
 .wb-rail-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); }
 .wb-group-title {
   margin: 0 0 var(--space-1); padding: 0 var(--space-1);
-  font-size: var(--fs-xs); font-weight: 600; color: var(--text4); letter-spacing: 0.04em;
+  font-size: var(--fs-xs); font-weight: 600; color: var(--text3); letter-spacing: 0.04em;
 }
 .wb-group-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 
@@ -142,27 +213,93 @@
 }
 .wb-session-row:hover { background: var(--surface-2); }
 .wb-session-row.is-active { background: var(--accent-muted); }
-.wb-session-row.is-deleted { opacity: 0.6; }
+/* WB-05/WB-15：只淡化行主体，不在整行上开 opacity stacking context；
+   否则菜单 z-index 会被下一行覆盖，「恢复」点击不到。 */
+.wb-session-row.is-deleted .wb-session-main { opacity: 0.6; }
+/* WB-04/05：菜单打开期间把行提升到同一列表的顶层（行间 z-index 生效）。 */
+.wb-session-row.is-menu-open { z-index: 40; }
+.wb-session-row:has(.wb-row-menu[open]) { z-index: 40; }
 .wb-session-main {
   display: flex; align-items: center; gap: var(--space-2);
   width: 100%; min-height: 34px; padding: 4px var(--space-2);
   border: 0; background: none; color: var(--text); text-align: left; cursor: pointer;
+}
+/* CR10-03：roving Tab 站必须有清晰可见的焦点环（行主体本身无边框）。 */
+.wb-session-main:focus-visible {
+  outline: 2px solid var(--border-focus); outline-offset: -2px;
+  border-radius: var(--radius-sm);
 }
 .wb-status-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--text4); }
 .wb-status-dot.is-ok { background: var(--green); }
 .wb-status-dot.is-fail { background: var(--red); }
 .wb-status-dot.is-warn { background: var(--yellow); }
 .wb-status-dot.is-live { background: var(--blue); }
+
+/* WB-07：状态符号按形状区分，颜色只是第二层信号；外层 role=img 提供可读名称。 */
+.wb-status-symbol {
+  position: relative; width: 14px; height: 14px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; color: var(--text3);
+}
+.wb-status-symbol-icon { width: 12px; height: 12px; }
+.wb-status-symbol.is-ok { color: var(--accent); }
+.wb-status-symbol.is-fail { color: var(--red-text); }
+.wb-status-symbol.is-warn { color: var(--yellow-text); }
+.wb-status-symbol.is-live { color: var(--blue-text); }
+/* 运行中：蓝色旋转环 + 活动图标（图标反向自转，保持线条可读）。 */
+.wb-status-symbol.is-running {
+  border: 2px solid var(--blue);
+  border-top-color: transparent;
+  animation: wb-status-spin 1.2s linear infinite;
+}
+.wb-status-symbol.is-running .wb-status-symbol-icon {
+  width: 9px; height: 9px;
+  animation: wb-status-spin-reverse 1.2s linear infinite;
+}
+@keyframes wb-status-spin { to { transform: rotate(360deg); } }
+@keyframes wb-status-spin-reverse { to { transform: rotate(-360deg); } }
+/* 排队中：带序号的方形徽标，序号由可见列表顺序生成。 */
+.wb-status-symbol.is-queued {
+  border: 1px solid var(--blue-border); border-radius: var(--radius-xs);
+  background: var(--blue-bg); color: var(--blue-text);
+  font-size: var(--fs-xs); font-weight: 600; line-height: 1;
+}
+/* 等待审批：琥珀感叹号徽标；与失败态的三角警告图标形状不同。 */
+.wb-status-symbol.is-waiting {
+  border: 1px solid var(--yellow-border); border-radius: var(--radius-xs);
+  background: var(--yellow-bg); color: var(--yellow-text);
+  font-size: var(--fs-sm); font-weight: 700; line-height: 1;
+}
+.wb-status-symbol.is-failed {
+  border: 1px solid var(--red-border); background: var(--red-bg);
+}
+.wb-status-symbol.is-failed .wb-status-symbol-icon { width: 11px; height: 11px; }
+.wb-status-symbol.is-done .wb-status-symbol-icon { width: 13px; height: 13px; }
+.wb-status-symbol.is-idle .wb-status-dot { width: 7px; height: 7px; background: var(--text4); }
+/* 会话名最多两行：英文长标题在 280px 栏内也能读到约两倍字符；第三行截断。
+   两处 .wb-session-title 声明都带完整 clamp，后一处不再用 nowrap 覆盖。
+   title 属性保留完整文案，hover 可读。 */
 .wb-session-title {
   flex: 1; min-width: 0; font-size: 13px; line-height: 1.3;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; text-overflow: ellipsis; white-space: normal;
 }
-.wb-session-time { flex: none; font-size: 11px; color: var(--text4); }
+.wb-session-time { flex: none; font-size: 11px; color: var(--text4); white-space: nowrap; }
+.wb-session-export-hint {
+  padding: 2px var(--space-2) 4px;
+  font-size: var(--fs-xs); color: var(--green); overflow-wrap: anywhere;
+}
 .wb-pending-badge {
-  flex: none; font-size: 10px; padding: 1px 6px; border-radius: 999px;
-  color: var(--yellow-text); background: var(--yellow-bg);
+  flex: none; font-size: var(--fs-xs); padding: 1px 6px; border-radius: 999px;
+  color: var(--yellow-text); background: var(--yellow-bg); white-space: nowrap;
+}
+.wb-deleted-badge {
+  flex: none; font-size: var(--fs-xs); padding: 1px 6px; border-radius: 999px;
+  color: var(--text3); background: var(--surface-2); border: 1px dashed var(--border-strong);
+  white-space: nowrap;
 }
 .wb-row-menu { position: relative; flex: none; }
+.wb-row-menu[open] { z-index: 60; }
 .wb-row-menu > summary {
   list-style: none; cursor: pointer; color: var(--text3);
   width: 22px; height: 22px; display: flex; align-items: center; justify-content: center;
@@ -173,11 +310,13 @@
 .wb-row-menu > summary::-webkit-details-marker { display: none; }
 .wb-row-menu > summary:focus-visible { opacity: 1; outline: 2px solid var(--border-focus); }
 .wb-row-menu-list {
-  position: absolute; top: 22px; right: 0; z-index: 20;
+  position: absolute; top: 22px; right: 0; z-index: 60;
   min-width: 140px; padding: var(--space-1);
   border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--surface-0); box-shadow: var(--shadow-md);
 }
+/* 列表内最后一行的菜单向上展开，避免被 .wb-rail-list 的 overflow-y 裁掉。 */
+.wb-group-list > .wb-session-row:last-child .wb-row-menu-list { top: auto; bottom: 22px; }
 .wb-row-menu-list button {
   display: block; width: 100%; padding: 6px var(--space-2);
   border: 0; border-radius: var(--radius-xs); background: none;
@@ -213,6 +352,23 @@
   overflow: hidden; outline: none;
 }
 .wb-main-skeleton { margin: var(--space-6) auto; width: min(100%, 680px); }
+
+/* CR-03：搜索/筛选把当前会话隐藏时，主区用轻量占位替代旧会话内容（不抢焦点）。 */
+.wb-main-empty {
+  height: 100%; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--space-2); padding: var(--space-6) var(--space-4);
+  text-align: center; color: var(--text3);
+  font-size: var(--fs-sm); line-height: 1.6;
+}
+.wb-main-empty-icon { width: 28px; height: 28px; flex: none; color: var(--text4); }
+.wb-main-load-error-icon { color: var(--red-text); }
+.wb-main-empty strong { color: var(--text); font-size: var(--fs-lg); font-weight: 600; }
+.wb-main-empty p { margin: 0; max-width: 320px; overflow-wrap: anywhere; }
+.wb-main-empty .btn { margin-top: var(--space-2); }
+@media (max-width: 720px) {
+  .wb-main-empty { padding: var(--space-4) var(--space-3); }
+}
 
 /* 首屏着陆 */
 .wb-landing {
@@ -282,7 +438,7 @@
 .wb-quick-card:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .wb-quick-icon { width: 18px; height: 18px; flex: none; color: var(--accent); }
 .wb-quick-card strong { flex: 1; font-size: var(--fs-xs); font-weight: 550; line-height: 1.4; }
-.wb-quick-arrow { color: var(--text4); }
+.wb-quick-arrow { color: var(--text3); }
 
 /* 会话对话流 */
 .wb-conversation-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -292,13 +448,17 @@
   border-bottom: 1px solid var(--border); background: var(--surface-0);
 }
 .wb-session-head-main { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+/* 会话头标题与 Rail 行共用两行 clamp；这里只覆盖字号/字重/颜色，不再恢复 nowrap。 */
 .wb-session-title {
   font-size: var(--fs-sm); font-weight: 600; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; text-overflow: ellipsis; white-space: normal;
 }
 .wb-session-head-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
 
 .wb-conversation-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4); }
+/* CV-07：滚动区是 Tab 站，焦点环画在内部避免被裁剪。 */
+.wb-conversation-scroll:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .wb-conversation {
   width: 100%; max-width: var(--wb-content-max); margin: 0 auto;
   display: flex; flex-direction: column; gap: var(--space-4);
@@ -317,6 +477,26 @@
 .wb-msg-meta strong { font-size: var(--fs-xs); color: var(--text2); }
 .wb-msg-meta time { font-size: var(--fs-xs); color: var(--text4); }
 .wb-msg-text { margin: 0; font-size: 14px; line-height: 1.6; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* CV-11：消息内联 code / fenced code / URL 的轻量结构化样式，全部走字号阶梯与主题令牌。 */
+.wb-msg-text code { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.wb-msg-inline-code {
+  padding: 1px 4px; border-radius: var(--radius-sm);
+  background: var(--surface-3); color: var(--text);
+}
+.wb-msg-code {
+  display: block; margin: var(--space-2) 0; padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--log-bg); color: var(--text);
+  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* R102-A1/D：渲染层无导航能力，URL 只做可选中文本 + title 提示（不伪装成可点击链接）。 */
+.wb-msg-url {
+  color: var(--text2); text-decoration: underline dotted var(--text4);
+  text-underline-offset: 2px; overflow-wrap: anywhere; cursor: text;
+}
+/* CV-12：空会话引导卡（0 步 idle）；仅补充描边，排版复用 wb-state-card。 */
+.wb-empty-session { border: 1px dashed var(--border); border-radius: var(--radius-md); background: var(--surface-1); }
 .wb-msg.is-user .wb-msg-text {
   padding: var(--space-2) var(--space-3); border-radius: 10px;
   background: var(--surface-2); color: var(--text);
@@ -380,6 +560,14 @@
 .wb-alert.is-error { border-color: var(--red-border); background: var(--red-bg); color: var(--red-text); }
 .wb-alert.is-warn { border-color: var(--yellow-border); background: var(--yellow-bg); }
 .wb-landing-error { width: 100%; max-width: var(--wb-content-max); margin-bottom: var(--space-3); }
+/* 可操作错误条：文案可收缩，动作按钮成组并允许换行；窄窗口下整体折成两行，不把「关闭」挤到中间。
+   颜色全部继承 .wb-alert 的亮/暗令牌，这里只管排布。 */
+.wb-landing-error-text { flex: 1 1 auto; min-width: 0; }
+.wb-landing-error-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+@media (max-width: 720px) {
+  .wb-landing-error { flex-wrap: wrap; }
+  .wb-landing-error-text { flex-basis: 100%; }
+}
 
 /* 执行过程：默认折叠的高级区 */
 .wb-execution { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-0); }
@@ -426,17 +614,84 @@
   position: absolute; top: 0; right: 0; bottom: 0; z-index: 30;
   width: var(--wb-inspector-drawer-w); max-width: 100vw;
   display: flex; flex-direction: column; gap: var(--space-3);
-  padding: var(--space-3); overflow-y: auto;
+  /* R9：头部与 Tab 常驻，只有下方 panel 滚动；关闭按钮在任何滚动位置都可见。 */
+  padding: var(--space-3); overflow: hidden;
   border: 1px solid var(--border); border-radius: var(--wb-radius-card);
   background: var(--surface-0); box-shadow: var(--shadow-lg); outline: none;
 }
 .wb-inspector-head { display: flex; align-items: center; justify-content: space-between; flex: none; }
+/* 仅抽屉本体的标题吸顶；composer 文件弹层复用同一 class，不能继承这里的负 margin。 */
+.wb-inspector > .wb-inspector-head {
+  /* 抽屉整体滚动时标题与关闭按钮吸顶，滚到任何位置都可关闭；
+     横向负 margin 让吸顶底色铺满抽屉，纵向保持原 padding 布局。 */
+  position: sticky; top: 0; z-index: 2;
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0 var(--space-3);
+  background: var(--surface-0);
+}
 .wb-inspector-title { margin: 0; font-size: var(--fs-sm); font-weight: 650; color: var(--text); }
+
+/* R9：Tab 分段控件（按钮组 + role=tablist）；R385 WB-01 扩为 5 个，400px 抽屉内不横向溢出。 */
+.wb-inspector-tabs {
+  flex: none; display: flex; gap: 1px; padding: 3px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-2);
+}
+.wb-inspector-tab {
+  flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center;
+  padding: 5px 3px; border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--text3); cursor: pointer;
+  font-size: var(--fs-xs); font-weight: 600; line-height: 1.25;
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
+}
+.wb-inspector-tab:hover { color: var(--text); background: var(--surface-hover); }
+.wb-inspector-tab[aria-selected='true'] {
+  color: var(--text); background: var(--surface-0);
+  border-color: var(--border); box-shadow: var(--shadow-xs);
+}
+.wb-inspector-tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+/* Tab 内容区独立滚动：头部/Tab 不滚，block 列表在 panel 内滚。 */
+.wb-inspector-panels {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3);
+  overflow-y: auto; overscroll-behavior: contain; padding: 2px; scrollbar-gutter: stable;
+}
+.wb-inspector-panel {
+  display: flex; flex-direction: column; gap: var(--space-3);
+  flex: none; outline: none; border-radius: var(--radius-sm);
+}
+.wb-inspector-panel:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .wb-inspector-block { padding: var(--space-3); border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); }
 .wb-inspector-block h3 {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
   margin: 0 0 var(--space-2); font-size: var(--fs-xs); font-weight: 600; color: var(--text2);
 }
+.wb-inspector-count {
+  flex: none; padding: 1px 8px; border-radius: 999px;
+  background: var(--surface-2); color: var(--text3); font-size: var(--fs-xs); font-weight: 600;
+}
+/* 执行 Tab：顶部汇总 + 只读 StepRow 列表（复用 .localwb-step 全套样式）。 */
+.wb-exec-summary {
+  display: flex; flex-wrap: wrap; gap: 4px var(--space-2);
+  margin: 0 0 var(--space-2); font-size: var(--fs-xs); color: var(--text3);
+}
+.wb-exec-summary > span { white-space: nowrap; }
+.wb-exec-summary .wb-exec-running { color: var(--accent); font-weight: 600; }
+.wb-exec-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: var(--space-2);
+}
+.wb-exec-item { min-width: 0; }
+.wb-exec-item .localwb-step { min-width: 0; }
+/* PERF-02/03：渐进渲染的「显示更多」按钮，对话折叠区与 Inspector 执行 Tab 共用。 */
+.wb-execution-more { display: block; margin: var(--space-2) auto 0; }
+/* 产物 Tab：只读路径清单 + 定位按钮。 */
+.wb-artifact-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.wb-artifact-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--fs-xs); }
+.wb-artifact-row .btn { flex: none; }
+.wb-artifact-path { flex: 1; min-width: 0; color: var(--text2); overflow-wrap: anywhere; }
 .wb-inspector-hint { margin: var(--space-2) 0 0; font-size: var(--fs-xs); color: var(--text4); line-height: 1.6; }
 .wb-inspector-value { margin: 0; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
 .wb-kv { margin: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -488,7 +743,7 @@
 @keyframes wb-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
 /* 高级步骤行（来自 shared.tsx StepRow / StepActionMenu），只在展开区出现 */
-.localwb-step { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); }
+.localwb-step { padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); }
 .localwb-step-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--fs-xs); }
 .localwb-step-seq { color: var(--text4); }
 .localwb-step-kind { color: var(--text3); }
@@ -570,6 +825,9 @@
   .wb-rail-toggle { display: inline-flex; }
   .wb-brand-sub { display: none; }
   .wb-conn-text { max-width: 120px; }
+  /* WB-17：窄屏优先保住模型值与 token 数值，隐藏两个说明性小标签，截断交给 title。 */
+  .wb-model-picker-label, .wb-usage-label { display: none; }
+  .wb-model-select { max-width: 132px; }
   /* 窄屏：主区全宽优先，Rail 默认以抽屉形式隐藏在屏幕外；
      只有 grid.is-drawer-rail（点「会话」按钮）才滑入。遮罩 top 从主区顶部起，
      避开 topbar 折行后的第二行 Tab（topbar 不属于 .localwb）。 */
@@ -585,11 +843,28 @@
   .wb-inspector { width: min(var(--wb-inspector-drawer-w), 100%); }
   .wb-option-fields { grid-template-columns: 1fr; }
   .wb-composer-actions .wb-hint { display: none; }
+  /* WB-02：窄屏顶部对齐审批卡时保留安全距离（即使卡前没有消息也不贴顶）。 */
+  .wb-approvals-anchor { padding-top: 24px; }
 }
+
+/* WB-02：首启空态复用窄屏抽屉机制——左栏默认滑出视口，顶部「会话」按钮打开它。
+   与 max-width:899px 的抽屉共用 .is-drawer-rail 开关/遮罩/焦点闭环，不新造第二套。 */
+.localwb.is-rail-collapsed .wb-rail-toggle { display: inline-flex; }
+.localwb.is-rail-collapsed .localwb-grid { grid-template-columns: minmax(0, 1fr); }
+.localwb.is-rail-collapsed .wb-rail {
+  position: absolute; top: 0; left: 0; bottom: 0; z-index: 30;
+  width: var(--wb-rail-drawer-w); max-width: 90vw; border-radius: 12px;
+  transform: translateX(-110%);
+  transition: transform 160ms ease;
+  box-shadow: var(--shadow-lg);
+}
+.localwb.is-rail-collapsed .localwb-grid.is-drawer-rail .wb-rail { transform: translateX(0); }
 
 @media (prefers-reduced-motion: reduce) {
   .wb-quick-card, .wb-conn-pill, .localwb-step, .wb-working-dots i { transition: none; animation: none; }
+  .wb-status-symbol.is-running, .wb-status-symbol.is-running .wb-status-symbol-icon { animation: none; }
   .wb-skeleton-line, .localwb-skeleton-line { animation: none; }
+  .wb-rail { transition: none; }
 }
 
 /* ── 细节打磨（产品级重构收尾）──────────────────────────────────────── */
@@ -626,6 +901,10 @@
 .wb-rail-empty-icon { width: 28px; height: 28px; color: var(--accent); }
 .wb-rail-empty strong { color: var(--text); font-size: var(--fs-sm); }
 .wb-rail-empty p { margin: 0; max-width: 220px; }
+.wb-rail-empty.is-no-match { gap: var(--space-2); }
+.wb-rail-empty.is-no-match .wb-rail-empty-icon { color: var(--text4); }
+.wb-rail-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-1); }
+.wb-rail-empty-actions .btn { font-size: var(--fs-xs); }
 .wb-session-row.is-active { box-shadow: inset 3px 0 0 var(--accent); }
 .wb-session-time, .wb-msg-meta time, .wb-approval-head time,
 .localwb-step-time, .wb-inspector-hint { color: var(--text3); }
@@ -656,6 +935,31 @@
   padding: var(--space-2) var(--space-3); border-left: 3px solid var(--accent);
   border-radius: 6px; background: var(--surface-1); font-size: var(--fs-xs); color: var(--text2);
 }
+/* CV-05：已处理审批折叠区。默认收起，列表项按 title / decision / time / reason 排布。 */
+.wb-decided-approvals { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-0); }
+.wb-decided-summary {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); cursor: pointer;
+  font-size: var(--fs-xs); color: var(--text2); list-style: none;
+}
+.wb-decided-summary::-webkit-details-marker { display: none; }
+.wb-decided-summary:hover { color: var(--text); }
+.wb-decided-list {
+  display: flex; flex-direction: column; gap: var(--space-2);
+  margin: 0; padding: 0 var(--space-3) var(--space-3); list-style: none;
+}
+.wb-decided-item {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--border);
+  border-radius: var(--radius-md); background: var(--surface-1);
+  font-size: var(--fs-xs); color: var(--text2); overflow-wrap: anywhere;
+}
+.wb-decided-status { flex: none; font-weight: 600; color: var(--text); }
+.wb-decided-status.is-granted { color: var(--green); }
+.wb-decided-status.is-denied { color: var(--red-text); }
+.wb-decided-title { flex: 1 1 auto; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.wb-decided-item time { flex: none; color: var(--text3); }
+.wb-decided-reason { flex-basis: 100%; color: var(--text3); overflow-wrap: anywhere; }
 .wb-jump-latest {
   position: absolute; right: var(--space-6); bottom: 118px; z-index: 12;
   padding: 7px 12px; border: 1px solid var(--accent-border); border-radius: 999px;
@@ -676,6 +980,9 @@
   .wb-head { padding: 0 var(--space-2); gap: var(--space-1); }
   .wb-brand-sub, .wb-conn-text, .wb-new-btn span { display: none; }
   .wb-head-actions { gap: var(--space-1); }
+  .wb-head-context { gap: var(--space-1); }
+  .wb-model-select { max-width: 96px; }
+  .wb-model-empty > span:first-child { display: none; }
   .wb-quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wb-quick-card, .wb-quick-card:nth-child(4), .wb-quick-card:nth-child(5) { grid-column: auto; }
   .wb-hero-title { font-size: var(--fs-xl); text-wrap: balance; }
@@ -691,3 +998,40 @@
   .wb-composer-actions > .wb-hint:has(.wb-hint-pending) { display: inline-flex; }
   .wb-inspector-block .wb-state-card.is-inline { padding: 6px 8px; background: transparent; border-radius: 0; }
 }
+
+/* 对话区追加样式（应 r2-conversation 请求提供；组件由对话区 agent 负责，这里只放令牌化样式）。 */
+.wb-queue-hint {
+  display: inline-flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--yellow-border); border-radius: var(--radius-sm);
+  background: var(--yellow-bg); color: var(--yellow-text); font-size: var(--fs-xs);
+}
+.wb-file-picker {
+  display: flex; flex-direction: column; gap: var(--space-1);
+  max-height: 260px; overflow-y: auto;
+}
+.wb-file-chip-status {
+  margin-left: var(--space-1); font-size: var(--fs-xs); color: var(--text3);
+}
+.wb-changes-entry {
+  display: flex; align-items: center; gap: var(--space-2);
+  margin: var(--space-2) 0; font-size: var(--fs-xs); color: var(--text3);
+}
+
+/* ── P1 S3：聊天三类消息（只新增类，不改既有规则） ───────────────── */
+.wb-msg-kind-receipt { border-left: 3px solid var(--green); }
+.wb-receipt-card { display: flex; flex-direction: column; gap: var(--space-2); }
+.wb-receipt-summary { margin: 0; font-size: 14px; line-height: 1.6; color: var(--text); }
+.wb-receipt-artifacts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--text3); }
+.wb-receipt-artifacts ul { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.wb-receipt-artifacts li { max-width: 100%; overflow-wrap: anywhere; }
+.wb-msg-kind-ask { border-left: 3px solid var(--yellow); }
+.wb-ask-card { display: flex; flex-direction: column; gap: var(--space-2); }
+.wb-ask-question { margin: 0; font-size: 14px; line-height: 1.6; color: var(--text); }
+.wb-ask-options { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-1); }
+.wb-ask-options li { font-size: var(--fs-sm); line-height: 1.5; color: var(--text2); overflow-wrap: anywhere; }
+.wb-ask-option-key { display: inline-block; min-width: 1.5em; font-weight: 600; color: var(--text); }
+.wb-ask-status { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-xs); color: var(--text3); }
+.wb-ask-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.wb-msg-employee-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--text3); }
+.wb-msg-employee-state.is-awaiting { color: var(--yellow-text); }

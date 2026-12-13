@@ -46,6 +46,7 @@ import request from "supertest";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 import { AuditAction } from "../src/modules/employee/entities/audit-action.entity";
 import { AuditActionReadController } from "../src/modules/audit/audit-action-read.controller";
 import { AuditActionReadService } from "../src/modules/audit/audit-action-read.service";
@@ -329,6 +330,7 @@ beforeAll(async () => {
   await new AddEmployeeTables1790000000209().up(qr);
   await new AddDigitalEmployeePhase1Tables1790000000211().up(qr);
   await new CreateAuditAction1790000000212().up(qr);
+  await new AddEmployeeClone1790000000231().up(qr);
 
   await seedAll();
 

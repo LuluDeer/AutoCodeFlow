@@ -9,7 +9,7 @@
  * ⑤ 错误态：reject ⇒ StateError + 重试；第二次成功后表格出现。
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent, act } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, fireEvent, act, within } from '@testing-library/react';
 import '../i18n';
 import EmployeeUsagePanel from '../pages/employee-detail/EmployeeUsagePanel';
 import {
@@ -36,6 +36,22 @@ if (!window.matchMedia) {
   window.matchMedia = ((q: string) => ({
     matches: false,
     media: q,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+const originalMatchMedia = window.matchMedia;
+
+/** useIsMobile 只认 '(max-width: 768px)'；true 模拟 375 视口。 */
+function setMobile(mobile: boolean) {
+  window.matchMedia = ((query: string) => ({
+    matches: mobile && query === '(max-width: 768px)',
+    media: query,
     onchange: null,
     addListener: () => {},
     removeListener: () => {},
@@ -82,6 +98,7 @@ const usageOf = (over: Partial<EmployeeUsage> = {}): EmployeeUsage => ({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  window.matchMedia = originalMatchMedia;
 });
 
 describe('EmployeeUsagePanel（切片 E · 使用情况）', () => {
@@ -213,5 +230,24 @@ describe('EmployeeUsagePanel（切片 E · 使用情况）', () => {
     expect(
       await screen.findByText(/导出已截断|truncated/i),
     ).toBeTruthy();
+  });
+});
+
+/** R10-06：375 视口会话表卡片化。 */
+describe('R10-06 使用情况移动卡片', () => {
+  it('≤768px 渲染会话卡片、无表格，用户/状态/标题/时间可达', async () => {
+    setMobile(true);
+    vi.mocked(fetchEmployeeUsage).mockResolvedValue(usageOf());
+
+    render(<EmployeeUsagePanel employeeId="emp-1" />);
+
+    const cards = await screen.findAllByTestId('usage-mobile-card');
+    expect(cards).toHaveLength(2);
+    expect(document.querySelector('.ant-table')).toBeNull();
+
+    expect(within(cards[0]).getByText('alice')).toBeTruthy();
+    expect(within(cards[0]).getByText('waiting_input')).toBeTruthy();
+    expect(within(cards[0]).getByText('会话 A2')).toBeTruthy();
+    expect(within(cards[1]).getByText('系统')).toBeTruthy();
   });
 });

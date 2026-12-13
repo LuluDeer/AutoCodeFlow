@@ -55,6 +55,7 @@ import {
   TaskExecution,
   ExecutionStatus,
   ExecutionFailureReason,
+  type ExecutionTriggerContext,
 } from "./entities/task-execution.entity";
 // A1: 终态跃迁（条件 UPDATE + RETURNING + 驱动兜底）的单一入口。
 import {
@@ -294,6 +295,12 @@ import {
 import { ClaimExecutionWatch } from "./dependency-fanout-observability.util";
 import { loadPrevLastTriggerTimes } from "./dependency-fanout-prev-read.util";
 import { triggerClaimedDependent } from "./dependency-fanout-exec.util";
+import {
+  buildDependencyTriggerContext,
+  prepareExecutionTriggerProvenance,
+  saveExecutionWithTriggerProvenance,
+  toExecutionTriggerColumns,
+} from "./execution-trigger.util";
 export { MAX_DEPENDENCY_EXECUTION_SCAN };
 
 /**
@@ -3317,14 +3324,17 @@ export class TaskService implements OnModuleInit {
   private async auditConsumedFirePoint(
     task: Task,
     next: Date,
-    user?: { id: number; role: UserRole } | null,
+    user?: { id?: number; userId?: number; role?: UserRole } | null,
   ): Promise<void> {
+    // ADR-048 起 user 形参也承载 API Key（只有 userId）——审计主体按
+    // id ?? userId 归一，缺主体时如实写 system。
+    const userId = user?.id ?? user?.userId;
     try {
       await this.audit?.log({
-        userId: user?.id,
-        // trigger() 的 user 形参只有 {id, role}（无 username）——不假装知道
-        // 用户名，用 id 定位即可（审计行仍可读）。
-        username: user ? `user:${user.id}` : "system",
+        userId,
+        // trigger() 的 user 形参只有 id/userId/role（无 username）——不假装
+        // 知道用户名，用主体 id 定位即可（审计行仍可读）。
+        username: userId !== undefined ? `user:${userId}` : "system",
         action: "task.fire_point_consumed",
         resource: "task",
         resourceId: task.id,
@@ -3348,12 +3358,15 @@ export class TaskService implements OnModuleInit {
   async trigger(
     id: string,
     dto: TriggerTaskDto,
-    user?: { id: number; role: UserRole } | null,
+    user?: { id?: number; userId?: number; role?: UserRole } | null,
     // R-28（DEEP_REVIEW 0ef3bbe）: triggerType 覆盖——依赖触发链路（
     // triggerDependentTasks）此前经 this.trigger(id, {}) 把 execution.triggerType
     // 错记为 "manual"。默认仍 "manual"（手动/控制器/API-Key 路径不变），
     // 依赖触发方传入 "dependency"。
     triggerTypeOverride?: string,
+    // ADR-048（S0-a）：触发来源/谱系。缺省（旧调用点）四列保持 NULL 语义，
+    // 由读面按 triggerType 回退；新入口一律显式传入。
+    triggerContext?: ExecutionTriggerContext | null,
   ) {
     // F-10（语义钉死，2026-10-25 审计）：trigger 刻意**只排除 DELETED**——
     // findOne 的行谓词是 Not(DELETED)，PAUSED 任务手动/API/依赖触发照常
@@ -3366,6 +3379,13 @@ export class TaskService implements OnModuleInit {
     const task = await this.findOne(id);
     // AUTH-02: 执行类写面归属（viewer 只读；其余维持既有行为）
     await this.assertCanOperate(task, user);
+    // ADR-048：链深校验与四列构造在闸门副作用之前——超深链直接拒绝，不
+    // 消耗 fire-point、不触发 blockStrategy 的 kill/覆盖动作。
+    const triggerProvenance = await prepareExecutionTriggerProvenance(
+      this.execRepo,
+      triggerContext,
+      (message) => this.logger.warn(message),
+    );
     // A6b：**提前触发并消耗下一个计划落点**（产品 2026-11-03 拍板）。
     //
     // 口径：「手动执行不算覆盖计划落点；**除非**给一个入口**提前触发**，去
@@ -3443,8 +3463,9 @@ export class TaskService implements OnModuleInit {
             consumedFirePointAt,
           );
         }
-        return manager.save(
-          manager.create(TaskExecution, {
+        return saveExecutionWithTriggerProvenance(
+          manager,
+          {
             taskId: task.id,
             taskName: task.name,
             status: ExecutionStatus.PENDING,
@@ -3461,7 +3482,9 @@ export class TaskService implements OnModuleInit {
             // MUTEX-01：互斥组快照（task→application；未挂组为 null）。
             mutexGroupId: await resolveTaskMutexGroupId(manager, task),
             traceId: this.tracing?.isValidTraceId(traceId) ? traceId : null,
-          }),
+          },
+          triggerProvenance,
+          (message) => this.logger.warn(message),
         );
       });
     } finally {
@@ -4295,6 +4318,17 @@ export class TaskService implements OnModuleInit {
           (completedStatus === ExecutionStatus.SUCCESS ||
             t.runOnUpstreamFailure === true),
       );
+      // ADR-048：依赖扇出的来源上下文一次构造、本批复用——父执行存在时
+      // 继承其 correlationId，无父（历史/防御分支）则生成新链。
+      const dependencyTriggerContext = await buildDependencyTriggerContext(
+        this.execRepo,
+        completedExecutionId,
+        (message) => this.logger.warn(message),
+      );
+      const dependencyTriggerColumns = toExecutionTriggerColumns(
+        dependencyTriggerContext,
+        (message) => this.logger.warn(message),
+      );
 
       // FEAT-21: 上游执行上下文（opt-in 哨兵注入用）。**查询门**：仅当本批
       // 下游有任务声明哨兵时才读上游执行行——无人 opt-in 的存量扇出零新增
@@ -4359,6 +4393,8 @@ export class TaskService implements OnModuleInit {
             // 复用上面为哨兵注入取的同一份上下文（无人声明哨兵时为 null，
             // helper 内部会按需补读——见其注释）。
             upstreamContext: upstreamCtx,
+            // ADR-048：合成 cancelled 行同样属于依赖来源，父执行/关联链一致。
+            triggerColumns: dependencyTriggerColumns,
           });
         } catch (err: unknown) {
           // 建行失败 = 扇出未完成：不落 depsFiredAt，留给重复回调重放
@@ -4509,9 +4545,11 @@ export class TaskService implements OnModuleInit {
           claimedAt,
           prevLastTriggerTime: prevLastTriggerTime?.lastTriggerTime ?? null,
           completedTaskId,
+          // ADR-048：依赖来源（父执行 id + 继承的 correlationId）。
+          triggerContext: dependencyTriggerContext,
           // 回调都指向搬迁前调用的同一个方法 ⇒ 行为零变化（见 util 头注）。
-          trigger: (taskId, payload, user, triggerType) =>
-            this.trigger(taskId, payload, user, triggerType),
+          trigger: (taskId, payload, user, triggerType, context) =>
+            this.trigger(taskId, payload, user, triggerType, context),
           rollbackClaim: (taskId, claimed, prev) =>
             this.rollbackDependencyClaim(taskId, claimed, prev),
           auditLog: (entry) => this.audit?.log(entry) ?? Promise.resolve(),
@@ -4558,6 +4596,7 @@ export class TaskService implements OnModuleInit {
     upstreamStatus: ExecutionStatus;
     upstreamExecutionId: string;
     upstreamContext: UpstreamExecutionContext | null;
+    triggerColumns: ReturnType<typeof toExecutionTriggerColumns>;
   }): Promise<void> {
     const { tasks, upstreamTaskId, upstreamStatus, upstreamExecutionId } =
       input;
@@ -4635,6 +4674,8 @@ export class TaskService implements OnModuleInit {
           // （cancelled）与 errorMessage 表达——不新造 triggerType 取值，避免
           // 三端枚举/前端类型漂移。
           triggerType: "dependency",
+          // ADR-048：依赖来源四列（parentExecutionId=上游执行、correlationId 继承）。
+          ...input.triggerColumns,
           // G2-风险 1（S7 §G2「风险 1」· 迁移 1790000000091）：**为可见性而合成**，
           // 不是一次真实尝试。这一行让 `list_executions` 能显示「它因上游失败而
           // 没跑」，但绝不能让依赖闸门把它当成该下游的「最新一次执行」——否则孙

@@ -7,8 +7,8 @@
  *    点取消不发请求；确认文案必须提示「发布后旧版本将标记为 deprecated」。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, act } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { render, screen, cleanup, waitFor, act, fireEvent, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import EmployeeDetailPage from '../pages/EmployeeDetailPage';
 import { employeesApi, type EmployeeVersion } from '../api/employees';
 import { capabilitiesApi } from '../api/capabilities';
@@ -61,6 +61,22 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia;
 }
 
+const originalMatchMedia = window.matchMedia;
+
+/** useIsMobile 只认 '(max-width: 768px)'；true 模拟 375 视口。 */
+function setMobile(mobile: boolean) {
+  window.matchMedia = ((query: string) => ({
+    matches: mobile && query === '(max-width: 768px)',
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
 const EMPLOYEE = {
   id: 'emp-1',
   name: '日报员工',
@@ -94,9 +110,15 @@ const VERSIONS = [
   versionFixture({ id: 'ver-2', version: 2, status: 'deprecated', changelog: '旧版' }),
 ];
 
-function renderDetail() {
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location-probe">{`${location.pathname}${location.search}`}</div>;
+}
+
+function renderDetail(initialEntry = '/employees/emp-1') {
   return render(
-    <MemoryRouter initialEntries={['/employees/emp-1']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <LocationProbe />
       <Routes>
         <Route path="/employees/:id" element={<EmployeeDetailPage />} />
       </Routes>
@@ -119,6 +141,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  window.matchMedia = originalMatchMedia;
 });
 
 describe('版本列表倒序', () => {
@@ -191,10 +214,107 @@ describe('归档员工的草稿版本', () => {
     vi.mocked(employeesApi.get).mockResolvedValue(archivedEmployee as never);
     renderDetail();
 
+    const grantsTab = await screen.findByRole('tab', { name: /授权与权限/ });
+    fireEvent.click(grantsTab);
+
     await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledWith('emp-1'));
     const createButton = (await screen.findByRole('button', {
       name: /新\s*建\s*授\s*权/,
     })) as HTMLButtonElement;
     expect(createButton.disabled).toBe(false);
+  });
+});
+
+/**
+ * S4：员工详情 7 段卡片收敛为 4 个 Tab，Tab 状态写 URL ?tab=。
+ * 验收口径：深链直接恢复目标 Tab；点击切换回写 URL；面包屑/标题不暴露裸 ID。
+ */
+describe('S4 Tab 深链与面包屑', () => {
+  it('?tab=grants 深链直接恢复「授权与权限」Tab', async () => {
+    renderDetail('/employees/emp-1?tab=grants');
+
+    const grantsTab = await screen.findByRole('tab', { name: /授权与权限/ });
+    await waitFor(() => expect(grantsTab.getAttribute('aria-selected')).toBe('true'));
+    expect(await screen.findByTestId('emp-tab-grants')).toBeTruthy();
+    await waitFor(() => expect(employeesApi.listGrants).toHaveBeenCalledWith('emp-1'));
+    expect(screen.getByTestId('location-probe').textContent).toBe('/employees/emp-1?tab=grants');
+  });
+
+  it('点击 Tab 会把 ?tab= 写回 URL，并保留其他查询参数', async () => {
+    renderDetail('/employees/emp-1?project=proj-1');
+
+    const auditTab = await screen.findByRole('tab', { name: /审计与记忆/ });
+    fireEvent.click(auditTab);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('location-probe').textContent).toBe(
+        '/employees/emp-1?project=proj-1&tab=audit',
+      ),
+    );
+    expect(await screen.findByTestId('emp-tab-audit')).toBeTruthy();
+  });
+
+  it('非法 ?tab= 回退概览，不渲染空白内容区', async () => {
+    renderDetail('/employees/emp-1?tab=history');
+
+    const overviewTab = await screen.findByRole('tab', { name: /概览/ });
+    await waitFor(() => expect(overviewTab.getAttribute('aria-selected')).toBe('true'));
+    expect(await screen.findByTestId('emp-tab-overview')).toBeTruthy();
+  });
+
+  it('页头面包屑只出现一条，显示员工名称且不含裸 ID', async () => {
+    renderDetail();
+    await screen.findAllByText('日报员工');
+
+    const crumbs = document.querySelectorAll('.acf-page-crumb');
+    expect(crumbs).toHaveLength(1);
+    expect(crumbs[0].textContent).toContain('日报员工');
+    expect(crumbs[0].textContent).not.toContain('emp-1');
+    expect(document.querySelector('.acf-page-title')?.textContent).toBe('日报员工');
+    expect(document.querySelector('.acf-page-title')?.textContent).not.toContain('emp-1');
+  });
+});
+
+/**
+ * R10-05：版本列表失败与员工本体失败必须分离。
+ * 口径：错误块只有面板级一条、文案点名「版本列表」、重试只重试 versions。
+ */
+describe('R10-05 版本列表错误态', () => {
+  it('只让 versions 500 时仅一条面板级错误块，重试只重试版本列表', async () => {
+    vi.mocked(employeesApi.listVersions)
+      .mockRejectedValueOnce(new Error('internal server error'))
+      .mockResolvedValueOnce(VERSIONS);
+
+    renderDetail();
+
+    // 员工本体 200：姓名 / 标题照常显示，基本信息表单仍在。
+    await screen.findAllByText('日报员工');
+    const errors = await screen.findAllByTestId('state-error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].textContent).toContain('版本列表加载失败');
+    expect(screen.getByText('报表自动化')).toBeTruthy();
+
+    fireEvent.click(within(errors[0]).getByRole('button', { name: /重\s*试/ }));
+    await waitFor(() => expect(employeesApi.listVersions).toHaveBeenCalledTimes(2));
+    // 页面级刷新没有搭车重拉员工本体。
+    expect(employeesApi.get).toHaveBeenCalledTimes(1);
+    await screen.findAllByText('第三次迭代');
+  });
+});
+
+/** R10-06：375 视口概览 Tab 的版本表必须卡片化，不得再撑出整页横滑。 */
+describe('R10-06 版本列表移动卡片', () => {
+  it('≤768px 渲染 3 张版本卡、无表格，版本/状态/时间/操作可达', async () => {
+    setMobile(true);
+    renderDetail();
+
+    const cards = await screen.findAllByTestId('version-mobile-card');
+    expect(cards).toHaveLength(3);
+    expect(document.querySelector('.ant-table')).toBeNull();
+
+    expect(within(cards[0]).getByText('v3')).toBeTruthy();
+    expect(within(cards[0]).getByText('草稿')).toBeTruthy();
+    expect(within(cards[0]).getByText('第三次迭代')).toBeTruthy();
+    expect(within(cards[0]).getByRole('button', { name: /查\s*看/ })).toBeTruthy();
   });
 });

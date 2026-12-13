@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { Task } from "./entities/task.entity";
+import type { ExecutionTriggerContext } from "./entities/task-execution.entity";
 
 /**
  * R7 · task-31①：依赖扇出的**逐下游执行段**（触发 + 失败回滚 + 审计）——
@@ -39,12 +40,15 @@ export async function triggerClaimedDependent(input: {
   claimedAt: Date;
   prevLastTriggerTime: Date | null;
   completedTaskId: string;
+  /** ADR-048：依赖来源上下文（parentExecutionId + 继承的 correlationId）。 */
+  triggerContext: ExecutionTriggerContext;
   /** Facade 的 trigger（保持既有语义：blockStrategy 闸门 + 审计都在它后面）。 */
   trigger: (
     taskId: string,
     payload: { params?: Record<string, unknown> },
     user: null,
     triggerType: "dependency",
+    triggerContext: ExecutionTriggerContext,
   ) => Promise<unknown>;
   rollbackClaim: (
     taskId: string,
@@ -65,7 +69,13 @@ export async function triggerClaimedDependent(input: {
 }): Promise<"triggered" | "discarded" | "failed"> {
   const { task, triggerPayload, claimedAt, prevLastTriggerTime } = input;
   try {
-    await input.trigger(task.id, triggerPayload, null, "dependency");
+    await input.trigger(
+      task.id,
+      triggerPayload,
+      null,
+      "dependency",
+      input.triggerContext,
+    );
   } catch (triggerErr) {
     // N-14：discard 闸门命中（同参在跑）= 有意的抑制而非链路故障——
     // 与一般失败同走 claim 回滚（depsFiredAt 留 NULL 供重放，活跃执行

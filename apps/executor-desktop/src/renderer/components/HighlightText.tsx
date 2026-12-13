@@ -2,6 +2,7 @@ import React from 'react';
 
 // 日志搜索关键词高亮：大小写不敏感地切分文本，命中片段包 <mark class="log-mark">。
 // StatusWindow 全屏查看器与 AppsPage 应用日志查看器共用，避免两处各写一份。
+const MAX_MARKS_PER_LINE = 8;
 export default function HighlightText({ text, query }: { text: string; query: string }) {
   const q = query.toLowerCase();
   if (!q) return <>{text}</>;
@@ -9,9 +10,13 @@ export default function HighlightText({ text, query }: { text: string; query: st
   const lower = text.toLowerCase();
   let last = 0;
   let idx = lower.indexOf(q, last);
+  let marks = 0;
   while (idx !== -1) {
     if (idx > last) parts.push(text.slice(last, idx));
-    parts.push(<mark key={idx} className="log-mark">{text.slice(idx, idx + q.length)}</mark>);
+    if (marks < MAX_MARKS_PER_LINE) {
+      parts.push(<mark key={idx} className="log-mark">{text.slice(idx, idx + q.length)}</mark>);
+      marks += 1;
+    }
     last = idx + q.length;
     idx = lower.indexOf(q, last);
   }

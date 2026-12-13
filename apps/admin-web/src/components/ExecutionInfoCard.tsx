@@ -8,12 +8,15 @@
 import { Card, Descriptions, Tag, Typography, Button, Space, Alert, Tooltip } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { Link } from 'react-router-dom';
-import { useMemo } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import '../i18n';
 import { message } from '../utils/toast';
 import { copyText } from '../utils/clipboard';
 import { formatDateTime, formatDuration } from '../utils/timeFormat';
+// ADR-048（S0-c）：触发来源/触发者/执行谱系独立子组件（函数体体积上限）；
+// 信息卡只负责传参与渲染。
+import ExecutionTriggerProvenance from './ExecutionTriggerProvenance';
 // ADR-017 阶段 3（决策 §7 读面富化）：执行器可读名解析（id 优先、地址回落）。
 // 阶段 3 起 pull 允许同址多行并存，只显示 IP:端口 无法回答「哪台机器」。
 import { useExecutorNames } from '../hooks/useExecutorNames';
@@ -88,6 +91,19 @@ export default function ExecutionInfoCard({ taskId, data }: {
   const { t } = useTranslation();
   const triggerLabels = TRIGGER_LABEL(t);
   const failureReasonMap = FAILURE_REASON_MAP(t);
+  // AD-02：Descriptions 的 table-layout 由 antd 6.x 样式固定为 fixed，但
+  // **首行内容仍会决定各列初始宽度**。139 字任务名若与其它字段同行，会把
+  // 第一列拉到 707px（1440）/436px（800），挤压结束时间到 197/139px 并折行。
+  // 这里按长度分流：仅长名称独占整行 + 省略号（native title 给全文），
+  // 短名称维持原三列布局不回归。阈值 40：覆盖审计 139 字样本，也留足常见标题。
+  const taskName = data?.taskName ?? '';
+  const longTaskName = taskName.length > 40;
+  const ellipsisStyle: CSSProperties | undefined = longTaskName
+    ? {
+      display: '-webkit-box', maxWidth: '100%', overflow: 'hidden',
+      WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflowWrap: 'anywhere', wordBreak: 'break-word',
+    }
+    : undefined;
   // ADR-017 阶段 3（决策 §7）：执行器可读名（自拉一次清单，失败静默降级为地址）。
   const { nameOf } = useExecutorNames();
 
@@ -115,9 +131,19 @@ export default function ExecutionInfoCard({ taskId, data }: {
   return (
     <Card title={t('execDetail.card.info')} style={{ marginBottom: 16 }}>
       <Descriptions column={UI09_DESCRIPTIONS_COLUMN} size="small">
-        <Descriptions.Item label={t('execDetail.field.taskName')}>
+        <Descriptions.Item
+          label={t('execDetail.field.taskName')}
+          span={longTaskName ? 'filled' : 1}
+        >
           {/* F-33（DEEP_REVIEW 0ef3bbe）：原 <a onClick> 无 href，改 <Link>（键盘可达 + 真实 href） */}
-          <Link to={`/tasks/${taskId}`}>{data?.taskName}</Link>
+          <Link
+            to={`/tasks/${taskId}`}
+            title={taskName || undefined}
+            style={ellipsisStyle}
+            data-testid="exec-info-task-name-link"
+          >
+            {data?.taskName}
+          </Link>
         </Descriptions.Item>
         <Descriptions.Item label={t('execDetail.field.trigger')}>
           {triggerLabels[data?.triggerType || ''] ?? data?.triggerType ?? '—'}
@@ -149,10 +175,15 @@ export default function ExecutionInfoCard({ taskId, data }: {
         <Descriptions.Item label={t('execDetail.field.taskVersion')}>{data?.taskVersion || '—'}</Descriptions.Item>
         <Descriptions.Item label={t('execDetail.field.retryCount')}>{data?.retryCount ?? 0}</Descriptions.Item>
         <Descriptions.Item label={t('execDetail.field.startTime')}>
-          {data?.startTime ? formatDateTime(data.startTime) : '—'}
+          {/* AD-02：时间戳整段 nowrap，避免被窄列拆成 `2026/1 2/12 ...` */}
+          <span style={{ whiteSpace: 'nowrap' }} title={data?.startTime || undefined}>
+            {data?.startTime ? formatDateTime(data.startTime) : '—'}
+          </span>
         </Descriptions.Item>
         <Descriptions.Item label={t('execDetail.field.endTime')}>
-          {data?.endTime ? formatDateTime(data.endTime) : '—'}
+          <span style={{ whiteSpace: 'nowrap' }} title={data?.endTime || undefined}>
+            {data?.endTime ? formatDateTime(data.endTime) : '—'}
+          </span>
         </Descriptions.Item>
         <Descriptions.Item label={t('execDetail.field.duration')}>
           {data?.duration != null ? formatDuration(data.duration, t) : '—'}
@@ -193,6 +224,10 @@ export default function ExecutionInfoCard({ taskId, data }: {
           </Descriptions.Item>
         )}
       </Descriptions>
+      {/* ADR-048（S0-c）：触发来源 / 触发者 / 执行谱系。
+          子组件内部以「任一事实源字段非空」为唯一门控——存量执行四字段全为
+          null 时返回 null，保持改动前读面。 */}
+      <ExecutionTriggerProvenance data={data} triggerLabels={triggerLabels} column={UI09_DESCRIPTIONS_COLUMN} />
       {/* UI 打磨：失败分类/错误信息独占整行——单独用一个单列 Descriptions 渲染，
           长错误信息不再被挤在 1/3 列宽里。（注：antd 6.6.5 起 span 已支持
           'filled'/断点对象，此处拆分为布局选择而非 API 限制，详见上方常量注释。） */}

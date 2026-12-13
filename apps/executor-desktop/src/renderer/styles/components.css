@@ -339,7 +339,8 @@ select.input {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  /* REG-07：12.5px 不在 11/12/13/14/16/20/24 字号阶梯，等宽值取 12px */
+  font-size: var(--fs-sm);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -450,7 +451,7 @@ select.input {
   background: var(--log-bg);
   color: var(--text2);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.75;
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -463,6 +464,14 @@ select.input {
 }
 .log-viewer.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .log-viewer:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* LV-03：超长行自动折行提示（工具行内，非按钮，不占 Tab 序）。 */
+.log-fs-autowrap {
+  align-self: center;
+  color: var(--yellow-text);
+  font-size: 11px;
+  white-space: nowrap;
+  user-select: none;
+}
 
 /* 单条日志行（position:relative 供 V4-2 行内工具 hover 浮现定位） */
 .log-line { display: block; position: relative; min-height: 0; padding: 0 2px; border-radius: 3px; }
@@ -511,6 +520,8 @@ select.input {
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .log-line-tool:hover { color: var(--text); background: var(--surface-2); }
+/* ST-04：roving tabindex 使多数工具 tabIndex=-1，方向键聚焦仍须有可见焦点环。 */
+.log-line-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .log-line-tool.is-ok { color: var(--accent); }
 .log-line-tool.is-err { color: var(--red-text); }
 .log-line-tool .icon { width: 12px; height: 12px; }
@@ -519,6 +530,8 @@ select.input {
    用 flex 而非 grid——行内正文是 FormattedLogText 的多个内联 span，
    grid 会把它们当独立格子逐个换行 */
 .log-fs-content .log-line {
+  content-visibility: auto;
+  contain-intrinsic-size: 20px;
   display: flex;
   align-items: baseline;
   gap: 12px;
@@ -871,3 +884,10 @@ select.input {
 [data-theme='dark'] .btn-success,
 [data-theme='dark'] .btn-danger { color: var(--color-on-primary); }
 
+/* CF-03：上面的暗色覆盖与 `.btn-primary:disabled` 同特异性（0,2,0）且更靠后，
+   把禁用态文字重新刷成 --color-on-primary（#052e16）落在 --surface-2（#273449）
+   上只有 1.19:1，深色下按钮文字几乎不可见。这里用更高特异性（0,3,0）把禁用态
+   拉回 --text3；亮色主题不受影响，启用态品牌绿也不变。 */
+[data-theme='dark'] .btn-primary:disabled,
+[data-theme='dark'] .btn-success:disabled,
+[data-theme='dark'] .btn-danger:disabled { color: var(--text3); }

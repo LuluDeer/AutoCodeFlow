@@ -30,6 +30,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { configApi, SystemConfig, ConfigHistory, type UpsertConfigPayload } from '../../api/config';
 import ConfigMobileList from './ConfigMobileList';
+import { CONFIG_TABLE_SECONDARY_COLUMNS, configTableLayout, useConfigTableTier } from './configTableLayout';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { aiApi, SaveAiConfigPayload } from '../../api/ai';
 import { agentApi } from '../../api/agent';
@@ -40,6 +41,13 @@ import { copyText } from '../../utils/clipboard';
 import { useAuthStore, isAdminUser } from '../../store/auth';
 import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../../components/PageHeader';
+// R12 / IA-SETTINGS：9 个管理 Tab 收为 3 个一级分组 + 组内二级 Tab。
+import SettingsGroupNav from '../../components/SettingsGroupNav';
+import {
+  SETTINGS_GROUPS,
+  SETTINGS_GROUP_OF,
+  type SettingsGroupKey,
+} from './settingsGroups';
 // UX-08：整页加载改用骨架屏（UI-08 契约「骨架屏替代 Spin」）。
 import PageSkeleton from '../../components/PageSkeleton';
 import StateError from '../../components/StateError';
@@ -503,6 +511,9 @@ function HistoryModal({ configKey, onClose }: { configKey: string; onClose: () =
 function SystemConfigTab() {
   const [editTarget, setEditTarget] = useState<SystemConfig | null | 'new'>();
   const isMobile = useIsMobile();
+  // AR-02：<1200 走紧凑列宽、<900 再收起次要列（宽档列宽与改动前逐列一致，1440 不受影响）。
+  const tableLayout = configTableLayout(useConfigTableTier());
+  const tableWidths = tableLayout.widths;
   const [historyKey, setHistoryKey] = useState<string | null>(null);
   const qc = useQueryClient();
   const isAdmin = useIsAdmin();
@@ -531,32 +542,39 @@ function SystemConfigTab() {
   });
 
   const cols: ColumnsType<SystemConfig> = [
-    { title: t('sysSettings.config.col.key'), dataIndex: 'key', width: 220, ellipsis: true,
+    { key: 'key', title: t('sysSettings.config.col.key'), dataIndex: 'key', width: tableWidths.key, ellipsis: true,
       render: (v: string) => <Text code style={{ fontSize: 12 }}>{v}</Text> },
     // UX-WALK 2026-10：值列声明 width——它和说明列本是全表唯二无宽度列，整表又无
     // scroll.x，375px 下表格按 min-content(~520px) 溢出且被祖先 overflow:hidden 裁剪、
-    // 无滚动条，值列不可达。声明 width 后配合下方 scroll.x（键220+值180+类型80+
-    // 标签100+操作120=700 + 说明列弹性下限 120 = 820），窄屏走 antd 自建横滚容器。
-    { title: t('sysSettings.config.col.value'), dataIndex: 'value', width: 180, ellipsis: true,
+    // 无滚动条，值列不可达。声明 width 后配合下方 scroll.x（见 configTableLayout.ts：
+    // 宽档 820 / 紧凑档 704 = 定宽列合计 + 说明列弹性下限 120），窄屏走 antd 自建横滚容器。
+    { key: 'value', title: t('sysSettings.config.col.value'), dataIndex: 'value', width: tableWidths.value, ellipsis: true,
       render: (v: string, r: SystemConfig) => r.isSecret
         ? <Text type="secondary">••••••</Text>
         : (v ?? <Text type="secondary">-</Text>) },
     // UI-09 第三轮：类型/标签/说明是次要列——窄屏（≤768px）由媒体查询隐藏
     // （onHeaderCell/onCell 双端挂类，对齐 AppDeploymentPage 既有模式；断点与
     // index.css ui09 媒体查询同值）。键/值/操作三列承载值班首查信息，保留。
-    { title: t('sysSettings.config.col.type'), dataIndex: 'valueType', width: 80,
+    // AR-02：<900px（ultra）由下方 tableCols **整列不渲染**——不用 CSS 隐藏：
+    // 实测 `display:none` 只藏 th/td，`<colgroup>` 仍按 6 个 col 输出，隐藏列
+    // 的宽度会被顺位挪给后面的可见列（描述 76 / 操作 84），操作列反而装不下
+    // 3 个按钮、按钮溢出单元格。整列不渲染时 colgroup 才是 4 列。
+    { key: 'type', title: t('sysSettings.config.col.type'), dataIndex: 'valueType', width: tableWidths.type,
       onHeaderCell: () => ({ className: 'ui09-hide-mobile' }),
       onCell: () => ({ className: 'ui09-hide-mobile' }),
       render: (v: string) => <Tag>{valueTypeLabel(v, t)}</Tag> },
-    { title: t('sysSettings.config.col.tag'), dataIndex: 'tag', width: 100,
+    { key: 'tag', title: t('sysSettings.config.col.tag'), dataIndex: 'tag', width: tableWidths.tag,
       onHeaderCell: () => ({ className: 'ui09-hide-mobile' }),
       onCell: () => ({ className: 'ui09-hide-mobile' }),
       render: (v: string) => v ? <Tag color="blue">{v}</Tag> : null },
-    { title: t('sysSettings.config.col.desc'), dataIndex: 'description', ellipsis: true,
+    // 说明列是全表唯一的无 width 弹性列：<900px 必须留着吸收剩余宽度，
+    // 否则表格右侧留死白、操作按钮停在表格中间（实测见 configTableLayout.ts）。
+    { key: 'desc', title: t('sysSettings.config.col.desc'), dataIndex: 'description', ellipsis: true,
       onHeaderCell: () => ({ className: 'ui09-hide-mobile' }),
       onCell: () => ({ className: 'ui09-hide-mobile' }),
       render: (v: string) => v ? <Text type="secondary" style={{ fontSize: 12 }}>{v}</Text> : null },
-    { title: '', width: 120,
+    // AR-02：操作列紧凑档 104 = 3×24 图标按钮 + 2×4 间距 + 2×8 单元格内距（96）+ 8 余量
+    { key: 'actions', title: '', width: tableWidths.actions,
       render: (_: unknown, row: SystemConfig) => (
         <Space size={4}>
           <Tooltip title={isAdmin ? t('sysSettings.config.edit') : t('sysSettings.config.editAdminOnly')}>
@@ -575,6 +593,13 @@ function SystemConfigTab() {
   ];
 
   const list: SystemConfig[] = Array.isArray(configs) ? configs : [];
+
+  // AR-02：ultra 档（<900px）桌面表整列不渲染「类型/标签」（移动端卡片列表仍用完整
+  // cols，不受影响——那是另一条渲染路径）。整列不渲染才能让 antd 的 colgroup 与
+  // 可见列对齐；CSS 隐藏只藏 th/td 会留下宽度错位（见上方 type 列注释）。
+  const tableCols = tableLayout.hideSecondary
+    ? cols.filter((c) => !(CONFIG_TABLE_SECONDARY_COLUMNS as readonly string[]).includes(String(c.key)))
+    : cols;
 
   return (
     <div>
@@ -640,16 +665,21 @@ function SystemConfigTab() {
             loading={isLoading}
             dataSource={list}
             rowKey="id"
-            columns={cols}
+            columns={tableCols}
             size="small"
             pagination={{ pageSize: 20, showTotal: (n) => t('sysSettings.config.count', { count: n }) }}
             // UX-WALK 2026-10：此前无 scroll 属性——375px 下表格按定宽列 min-content
             // （~520px）溢出，祖先链全 overflow:visible 被外层 hidden 裁剪且无滚动条，
             // 值/类型/标签/说明列移动端不可达。补 scroll.x 走 antd 自建横滚容器
             // （对齐全站其他表与本页 HistoryModal scroll.x=640 先例；R7-F 的
-            // ui09-hide-mobile 列级隐藏不受影响）。820 = 定宽列 700 + 说明列弹性下限 120，
-            // 新增/加宽定宽列时同步上调（ui09-mobile-round3-admin 契约测试钉住）。
-            scroll={{ x: 820 }}
+            // ui09-hide-mobile 列级隐藏不受影响）。宽度由 configTableLayout.ts 统一
+            // 计算：宽档 820（= 定宽列 700 + 说明列弹性下限 120）/ 紧凑档 704。
+            // 新增/加宽定宽列时改那张表（ui09-mobile-round3-admin 契约测试钉住宽档）。
+            scroll={{ x: tableLayout.scrollX }}
+            // AR-02：769–1440 实测已无横滚（三档 scroll.x 均 ≤ 该视口内容区）。
+            // 该层是对「浏览器缩放 / 超长内容」等残留横滚的兜底（与五类列表页同一个
+            // `.cx-table-scroll` 边缘阴影类）：无溢出时它不显形、不挡点击。
+            rootClassName="cx-table-scroll"
           />
         )
       )}
@@ -1214,6 +1244,46 @@ export default function SettingsPage() {
   const rawTab = searchParams.get('tab');
   const activeKey = rawTab && tabKeys.includes(rawTab) ? rawTab : tabKeys[0];
 
+  /**
+   * R12 / IA-SETTINGS：9 个平铺 Tab 收为「3 个一级分组 × 组内 3 个二级 Tab」。
+   *
+   * - 分组不落 URL：`?tab=` 仍是唯一真源，`activeGroup` 由 activeKey 反推；
+   * - 点一级分组 = 跳到该组首个 Tab 并写 `?tab=`（replace，不产生多余历史）；
+   * - 二级只渲染当前组的 3 个 Tab，宽度天然放得下 375–1440，不再需要横向滚动，
+   *   因此 R8/R10 的 `sys-settings-tabs` 量测、wheel 拦截、mousedown 拦截与
+   *   activeKey 居中滚动四个补丁全部删除。
+   */
+  const activeGroup = SETTINGS_GROUP_OF[activeKey] ?? null;
+  const activeGroupDef = SETTINGS_GROUPS.find((group) => group.key === activeGroup);
+  // 按组定义顺序（而不是原 9 Tab 的数组顺序）排列二级 Tab：组首 key 即点组默认落点。
+  const groupTabs = activeGroupDef
+    ? activeGroupDef.tabKeys
+      .map((key) => tabs.find((tb) => tb.key === key))
+      .filter((tb): tb is (typeof tabs)[number] => Boolean(tb))
+    : tabs;
+
+  const selectTab = (key: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', key);
+      return next;
+    }, { replace: true });
+  };
+
+  const handleGroupChange = (group: SettingsGroupKey) => {
+    const def = SETTINGS_GROUPS.find((item) => item.key === group);
+    const firstKey = def?.tabKeys.find((key) => tabKeys.includes(key));
+    if (firstKey) selectTab(firstKey);
+  };
+
+  // 可访问性：antd 把 role="tablist" 放在内层 nav 上，Tabs 的 aria-label 只会
+  // 落到外层 div，因此在挂载后补到真正承载 tablist 的元素上（只对二级 Tabs）。
+  const tabsHostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const nav = tabsHostRef.current?.querySelector<HTMLElement>('[role="tablist"]');
+    nav?.setAttribute('aria-label', t('sysSettings.title'));
+  }, [t]);
+
   return (
     // UI 打磨（用户反馈）：去掉 maxWidth 900——本页多数 Tab（系统配置/API Keys/
     // 安全/事件订阅）是宽表格，900 上限在宽屏右侧留大片空白，与其它整宽页不一致
@@ -1223,21 +1293,21 @@ export default function SettingsPage() {
         title={t('sysSettings.title')}
         description={t('sysSettings.description')}
       />
-      {/* `sysset-tabs`：Tab 条与页头/内容之间的间距统一在 system-pages-v5.css
-          （此前 8 个 Tab 各自一套「卡片 + 表单」，间距与标题尺度不齐）。 */}
-      <Tabs
-        className="sysset-tabs"
-        activeKey={activeKey}
-        onChange={(key) => {
-          // D-P2-14：Tab 选择写进 URL ?tab=，刷新/深链/前进后退均保留。
-          setSearchParams((prev) => {
-            const next = new URLSearchParams(prev);
-            next.set('tab', key);
-            return next;
-          });
-        }}
-        items={tabs}
+      <SettingsGroupNav
+        tabKeys={tabKeys}
+        activeGroup={activeGroup}
+        onChange={handleGroupChange}
       />
+      {/* `sysset-tabs`：二级 Tab 条与页头/一级分组之间的间距统一在
+          system-pages-v5.css（内容卡片自带间距，不在这里另加 margin）。 */}
+      <div ref={tabsHostRef}>
+        <Tabs
+          className="sysset-tabs"
+          activeKey={activeKey}
+          onChange={selectTab}
+          items={groupTabs}
+        />
+      </div>
     </div>
   );
 }

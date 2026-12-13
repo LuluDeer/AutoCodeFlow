@@ -163,7 +163,12 @@ function MobileGrantCards({
     );
   }
   if (grants.length === 0) {
-    return <Empty description={t('empDetail.grants.empty')} />;
+    return (
+      <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        description={t('empDetail.grants.empty')}
+      />
+    );
   }
   return (
     <Space orientation="vertical" size={12} style={{ width: '100%' }}>
@@ -423,7 +428,16 @@ export default function EmployeeGrantsPanel({
             loading={loading}
             pagination={{ pageSize: 10, hideOnSinglePage: true }}
             scroll={{ x: 1040 }}
-            locale={{ emptyText: t('empDetail.grants.empty') }}
+            locale={{
+              // R10-09：空态用统一 .ant-empty 表达，而不是表内一行裸文字；
+              // 加载中不展示空态，避免与 Table 的 loading spinner 叠加。
+              emptyText: loading ? null : (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={t('empDetail.grants.empty')}
+                />
+              ),
+            }}
           />
         ))}
 

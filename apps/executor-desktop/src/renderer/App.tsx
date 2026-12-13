@@ -7,6 +7,12 @@ import LocalWorkbench from './pages/LocalWorkbench';
 import AcfConsole from './pages/AcfConsole';
 import Icon from './components/Icon';
 import { subscribeLocalWorkbenchOpen } from './local-agent/events';
+import {
+  WORKBENCH_FOCUS_SESSION_EVENT,
+  useWorkbenchAttention,
+  type WorkbenchAttentionBadge,
+  type WorkbenchFocusSessionDetail,
+} from './local-agent/useWorkbenchAttention';
 // L-UI 新增样式：在 main.tsx 的基础样式之后加载，localwb-* 可稳定覆盖遗留规则。
 import './styles/local-workbench.css';
 // P1：全屏日志查看器开合计数 —— 查看器本体 portal 到 document.body，
@@ -60,12 +66,19 @@ function readCloseTipShown(): boolean {
   }
 }
 
-/** 落一次性标记；写失败静默（气泡显隐由 state 兜住，本次交互不受影响）。 */
-function markCloseTipShown(): void {
+/**
+ * 落一次性标记；返回是否写成功。
+ *
+ * TR-07：主进程的 close 教育读同一个 localStorage 键来避免重复弹框。写失败
+ * 时不能只弹渲染层气泡（主进程读不到 → 关闭时再弹一次原生框），此时直接
+ * 把本次关闭交给主进程做唯一一次教育（见 requestClose）。
+ */
+function markCloseTipShown(): boolean {
   try {
     window.localStorage.setItem(CLOSE_TIP_STORAGE_KEY, '1');
+    return true;
   } catch {
-    /* localStorage 不可用时静默降级 */
+    return false;
   }
 }
 
@@ -144,6 +157,62 @@ export default function App() {
   return <MainWindow />;
 }
 
+/**
+ * P1 背景圈闭：全屏日志查看器打开期间给背景根节点加 inert——原生屏蔽整个
+ * 子树（Tab 不能越过覆盖层进入状态页/历史页控件，读屏也不会读到被遮挡内容）。
+ * 查看器经 portal 挂在 document.body，不在本节点内，不会被连带屏蔽。
+ * 从 MainWindow 原样提取（纯重构），仅改为 hook 返回 ref。
+ */
+function useLogViewerInert(): React.RefObject<HTMLDivElement | null> {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => subscribeLogViewerCount((count) => {
+    const el = ref.current;
+    if (!el) return;
+    if (count > 0) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }), []);
+  return ref;
+}
+
+/**
+ * REG-01：Tab 选择器。角标与目标会话用 ref 读取最新值——它会被空依赖的
+ * Ctrl+1..6 键盘 effect 长期持有，不能用首次渲染的闭包快照。
+ * 切到工作台且角标 > 0 时派发 focus 事件，角标清零交给 LocalWorkbench 选中回调。
+ */
+function useTabSelector(
+  setTab: (tab: Tab) => void,
+  badge: WorkbenchAttentionBadge,
+  firstNeedSessionId: string | null,
+): (next: Tab, focus?: boolean) => void {
+  const badgeRef = useRef(badge);
+  badgeRef.current = badge;
+  const firstNeedSessionIdRef = useRef(firstNeedSessionId);
+  firstNeedSessionIdRef.current = firstNeedSessionId;
+  return (next: Tab, focus = false): void => {
+    setTab(next);
+    if (next === 'workbench') {
+      const badgeCount = badgeRef.current.count;
+      const sessionId = firstNeedSessionIdRef.current;
+      if (badgeCount > 0 && sessionId) {
+        window.requestAnimationFrame(() => {
+          try {
+            window.dispatchEvent(new CustomEvent<WorkbenchFocusSessionDetail>(
+              WORKBENCH_FOCUS_SESSION_EVENT,
+              { detail: { sessionId } },
+            ));
+          } catch {
+            /* CustomEvent 不可用（极端环境）：保留角标，不阻断 Tab 切换 */
+          }
+        });
+      }
+    }
+    if (focus) {
+      const meta = TABS.find((t) => t.key === next);
+      if (meta) document.getElementById(meta.id)?.focus();
+    }
+  };
+}
+
 function MainWindow() {
   // 初始态从 localStorage 恢复（重开窗口记住上次 Tab），而非恒为 status。
   const [tab, setTab] = useState<Tab>(readInitialTab);
@@ -152,16 +221,12 @@ function MainWindow() {
   // 「是否提示过」以 localStorage 标记为准，见 readCloseTipShown）。
   const [showCloseTip, setShowCloseTip] = useState(false);
 
-  // P1 背景圈闭：全屏日志查看器打开期间给背景根节点加 inert——原生屏蔽整个
-  // 子树（Tab 不能越过覆盖层进入状态页/历史页控件，读屏也不会读到被遮挡内容）。
-  // 查看器经 portal 挂在 document.body，不在本节点内，不会被连带屏蔽。
-  const appRootRef = useRef<HTMLDivElement>(null);
-  useEffect(() => subscribeLogViewerCount((count) => {
-    const el = appRootRef.current;
-    if (!el) return;
-    if (count > 0) el.setAttribute('inert', '');
-    else el.removeAttribute('inert');
-  }), []);
+  // GAP-01（R4-S1）：跨 Tab 角标逻辑原样提取到 useWorkbenchAttention（纯重构，行为不变）。
+  // REG-01：额外提供 firstNeedSessionId / markSeen——角标点击直达待处理会话，
+  // 会话真正选中后才由 LocalWorkbench 回调 markSeen 清零。
+  const { badge: workbenchBadge, firstNeedSessionId, markSeen } = useWorkbenchAttention(tab);
+  const selectTab = useTabSelector(setTab, workbenchBadge, firstNeedSessionId);
+  const appRootRef = useLogViewerInert();
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -196,7 +261,11 @@ function MainWindow() {
       window.electronAPI?.closeWindow?.();
       return;
     }
-    markCloseTipShown();
+    if (!markCloseTipShown()) {
+      // 标记写不进去：渲染层气泡与主进程标记会失配，交给主进程 close 教育兜底。
+      window.electronAPI?.closeWindow?.();
+      return;
+    }
     setShowCloseTip(true);
   }
 
@@ -262,15 +331,6 @@ function MainWindow() {
     return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
   }, []);
 
-  /** 选中某 Tab；focus=true 时把焦点跟随到该 Tab 按钮（roving tabindex 约定）。 */
-  const selectTab = (next: Tab, focus = false) => {
-    setTab(next);
-    if (focus) {
-      const meta = TABS.find((t) => t.key === next);
-      if (meta) document.getElementById(meta.id)?.focus();
-    }
-  };
-
   /**
    * Roving tabindex 键盘导航（WAI-ARIA Tabs 模式）：
    * ←/→ 在 Tab 间循环切换并把焦点跟随到新 Tab；Home/End 跳到首/末。
@@ -324,7 +384,7 @@ function MainWindow() {
             draggable={false}
           />
           <span className="titlebar-title">AutoCodeFlow</span>
-          <span className="titlebar-edition">{shellT('shell.edition')}</span>
+          <span className="titlebar-edition" aria-hidden="true">{shellT('shell.edition')}</span>
         </div>
         <div className="topbar-tabs">
           {/* Tab 导航：roving tabindex + ←/→/Home/End 键盘穿梭 */}
@@ -337,24 +397,47 @@ function MainWindow() {
             {TABS.map((meta, idx) => {
               const active = tab === meta.key;
               return (
-                <button
-                  key={meta.key}
-                  type="button"
-                  className={`tab${active ? ' active' : ''}`}
-                  onClick={() => selectTab(meta.key)}
-                  role="tab"
-                  aria-selected={active}
-                  aria-controls={meta.panel}
-                  id={meta.id}
-                  // P3-12①：快捷键提示走词条（zh 全角/en 半角括号，双语表
-                  // shell.tabTooltip 承接），不再模板字符串硬拼全角括号。
-                  title={shellT('shell.tabTooltip', meta.label, idx + 1)}
-                  // roving tabindex：仅当前选中 Tab 可被 Tab 键聚焦
-                  tabIndex={active ? 0 : -1}
-                >
-                  <TabIcon kind={meta.key} />
-                  {meta.label}
-                </button>
+                <React.Fragment key={meta.key}>
+                  {/* R3/WB-03：视觉分组——工作台（默认落地页）之后加一道轻分隔，
+                      把「状态监控 + 工作台」与「记录 / 管理」两组区分开。
+                      纯装饰 aria-hidden 节点：不进 tablist 的 tab 序列，
+                      不改变 TAB_ORDER / roving tabindex / 持久化键。 */}
+                  {meta.key === 'history' && (
+                    <span className="tab-divider" aria-hidden="true" />
+                  )}
+                  <button
+                    type="button"
+                    className={`tab${active ? ' active' : ''}`}
+                    onClick={() => selectTab(meta.key)}
+                    role="tab"
+                    aria-selected={active}
+                    aria-controls={meta.panel}
+                    id={meta.id}
+                    // P3-12①：快捷键提示走词条（zh 全角/en 半角括号，双语表
+                    // shell.tabTooltip 承接），不再模板字符串硬拼全角括号。
+                    title={shellT('shell.tabTooltip', meta.label, idx + 1)}
+                    // GAP-01：角标同时进可访问名，不只靠视觉数字。
+                    aria-label={
+                      meta.key === 'workbench' && workbenchBadge.count > 0
+                        ? shellT('shell.tabPendingAria', meta.label, workbenchBadge.count)
+                        : undefined
+                    }
+                    // roving tabindex：仅当前选中 Tab 可被 Tab 键聚焦
+                    tabIndex={active ? 0 : -1}
+                  >
+                    <TabIcon kind={meta.key} />
+                    {meta.label}
+                    {meta.key === 'workbench' && workbenchBadge.count > 0 && (
+                      <span
+                        className={`tab-badge${workbenchBadge.failed ? ' is-error' : ''}`}
+                        data-testid="workbench-tab-badge"
+                        aria-hidden="true"
+                      >
+                        {workbenchBadge.count > 99 ? '99+' : workbenchBadge.count}
+                      </span>
+                    )}
+                  </button>
+                </React.Fragment>
               );
             })}
           </div>
@@ -407,7 +490,7 @@ function MainWindow() {
           面板 DOM 序随六 Tab 顺序（状态→本地工作台→历史→应用→中台操作→配置），显隐由 hidden 控制。 */}
       <main className="main-content">
         <div id="status-panel" role="tabpanel" aria-labelledby="status-tab" hidden={tab !== 'status'} className={tab === 'status' ? 'tab-panel is-active' : 'tab-panel'}><StatusWindow active={tab === 'status'} /></div>
-        <div id="workbench-panel" role="tabpanel" aria-labelledby="workbench-tab" hidden={tab !== 'workbench'} className={tab === 'workbench' ? 'tab-panel is-active' : 'tab-panel'}><LocalWorkbench active={tab === 'workbench'} /></div>
+        <div id="workbench-panel" role="tabpanel" aria-labelledby="workbench-tab" hidden={tab !== 'workbench'} className={tab === 'workbench' ? 'tab-panel is-active' : 'tab-panel'}><LocalWorkbench active={tab === 'workbench'} onFocusSessionSeen={markSeen} /></div>
         <div id="history-panel" role="tabpanel" aria-labelledby="history-tab" hidden={tab !== 'history'} className={tab === 'history' ? 'tab-panel is-active' : 'tab-panel'}><HistoryPage active={tab === 'history'} /></div>
         <div id="apps-panel" role="tabpanel" aria-labelledby="apps-tab" hidden={tab !== 'apps'} className={tab === 'apps' ? 'tab-panel is-active' : 'tab-panel'}><AppsPage /></div>
         <div id="console-panel" role="tabpanel" aria-labelledby="console-tab" hidden={tab !== 'console'} className={tab === 'console' ? 'tab-panel is-active' : 'tab-panel'}><AcfConsole active={tab === 'console'} /></div>

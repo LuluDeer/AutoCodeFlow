@@ -41,6 +41,7 @@ import { useAllTasksForNames, useApplicationsList, useArtifactsIndex } from '../
 import { artifactsApi, type ArtifactRow } from '../api/artifacts';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useListTableCompact } from './task-list/useListTableCompact';
 import { formatArtifactSize } from '../utils/artifactSize';
 import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
 import { copyText } from '../utils/clipboard';
@@ -398,13 +399,14 @@ interface ArtifactColumnsDeps {
 function buildArtifactColumns(
   t: ReturnType<typeof useTranslation>['t'],
   { taskMap, appMap, onPreview, onDownload, onCopyLink, onGoto }: ArtifactColumnsDeps,
+  compact = false,
 ) {
-  return [
+  const columns = [
     {
       title: t('artifactLibrary.col.name'),
       dataIndex: 'name',
       key: 'name',
-      minWidth: 220,
+      minWidth: compact ? 190 : 220,
       ellipsis: { showTitle: false },
       render: (name: string, row: ArtifactRow) => (
         <Text
@@ -436,7 +438,7 @@ function buildArtifactColumns(
       title: t('artifactLibrary.col.execution'),
       dataIndex: 'executionId',
       key: 'executionId',
-      width: 150,
+      width: compact ? 120 : 150,
       render: (execId: string, row: ArtifactRow) => (
         <Link to={executionDeepLink(row)} title={execId}>
           #{execId.slice(0, 8)}
@@ -446,6 +448,7 @@ function buildArtifactColumns(
     {
       title: t('artifactLibrary.col.taskApp'),
       key: 'taskApp',
+      minWidth: compact ? 130 : undefined,
       render: (_: unknown, row: ArtifactRow) => (
         <div>
           <Link to={`/tasks/${row.taskId}`}>{taskMap[row.taskId] ?? row.taskId}</Link>
@@ -475,7 +478,7 @@ function buildArtifactColumns(
     {
       title: t('artifactLibrary.col.action'),
       key: 'action',
-      width: 290,
+      width: compact ? 220 : 290,
       render: (_: unknown, row: ArtifactRow) => (
         <Space size={4} wrap>
           <Button size="small" icon={<EyeOutlined />} onClick={() => onPreview(row)}>
@@ -504,6 +507,9 @@ function buildArtifactColumns(
       ),
     },
   ];
+  if (!compact) return columns;
+  // AR-389-02：<1440 收掉「类型/大小」「产出时间」两列，名称/执行/任务/操作保留。
+  return columns.filter((column) => column.key !== 'typeSize' && column.key !== 'createdAt');
 }
 
 /**
@@ -567,10 +573,47 @@ function renderArtifactCard(
   );
 }
 
+/** 空态渲染（模块级，避免主组件函数体越过 size-caps 的 300 行上限）。 */
+function renderArtifactsEmpty(
+  t: ReturnType<typeof useTranslation>['t'],
+  opts: {
+    outOfRange: boolean;
+    total: number;
+    hasFilters: boolean;
+    onFirst: () => void;
+    onClear: () => void;
+  },
+) {
+  const { outOfRange, total, hasFilters, onFirst, onClear } = opts;
+  return outOfRange ? (
+    <Empty
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={t('artifactLibrary.empty.outOfRange', { count: total })}
+    >
+      <Button type="primary" onClick={onFirst}>
+        {t('artifactLibrary.backToFirstPage')}
+      </Button>
+    </Empty>
+  ) : (
+    <Empty
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={hasFilters ? t('artifactLibrary.empty.noMatch') : t('artifactLibrary.empty.desc')}
+    >
+      {hasFilters && (
+        <Button type="link" size="small" onClick={onClear}>
+          {t('artifactLibrary.clearFilters')}
+        </Button>
+      )}
+    </Empty>
+  );
+}
+
 export default function ArtifactsPage() {
   const { t } = useTranslation();
   const nav = useNavigate();
   const isMobile = useIsMobile();
+  // AR-389-02：<1440 收掉类型/大小与产出时间两列；移动端卡片继续用全列。
+  const isCompactTable = useListTableCompact() && !isMobile;
 
   // ── URL 双向同步：筛选与分页都进地址栏，支持从详情页深链预填 ──────────────
   const [searchParams] = useSearchParams();
@@ -689,14 +732,18 @@ export default function ArtifactsPage() {
     label: e.toUpperCase(),
   }));
 
-  const columns = buildArtifactColumns(t, {
-    taskMap,
-    appMap,
-    onPreview: (row) => setPreviewRow(row),
-    onDownload: handleDownload,
-    onCopyLink: handleCopyLink,
-    onGoto: (row) => nav(executionDeepLink(row)),
-  });
+  const columns = buildArtifactColumns(
+    t,
+    {
+      taskMap,
+      appMap,
+      onPreview: (row) => setPreviewRow(row),
+      onDownload: handleDownload,
+      onCopyLink: handleCopyLink,
+      onGoto: (row) => nav(executionDeepLink(row)),
+    },
+    isCompactTable,
+  );
 
   const clearAllFilters = () => {
     setApplicationId(undefined);
@@ -708,30 +755,13 @@ export default function ArtifactsPage() {
     resetPage();
   };
 
-  const renderEmpty = () =>
-    outOfRange ? (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description={t('artifactLibrary.empty.outOfRange', { count: total })}
-      >
-        <Button type="primary" onClick={() => setPage(1)}>
-          {t('artifactLibrary.backToFirstPage')}
-        </Button>
-      </Empty>
-    ) : (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description={
-          hasFilters ? t('artifactLibrary.empty.noMatch') : t('artifactLibrary.empty.desc')
-        }
-      >
-        {hasFilters && (
-          <Button type="link" size="small" onClick={clearAllFilters}>
-            {t('artifactLibrary.clearFilters')}
-          </Button>
-        )}
-      </Empty>
-    );
+  const renderEmpty = () => renderArtifactsEmpty(t, {
+    outOfRange,
+    total,
+    hasFilters,
+    onFirst: () => setPage(1),
+    onClear: clearAllFilters,
+  });
 
   // VISUAL（列表页 V5）：三页统一骨架——页头 → 页级计数 → 一张面板（卡头 + 工具条
   // + 贴边表格 + 底栏分页）。五个筛选控件不再铺在页头下面当一排裸控件：它们收进
@@ -832,7 +862,7 @@ export default function ArtifactsPage() {
                 // 底栏 `cx-panel-foot`，与左侧真实总数同一条底带。antd 的内建页码器
                 // 自带一条 border-top，与 panel-foot 叠成「两条底带」。
                 pagination={false}
-                scroll={{ x: 1130 }}
+                scroll={{ x: isCompactTable ? 660 : 1130 }}
               />
             </Spin>
           )}

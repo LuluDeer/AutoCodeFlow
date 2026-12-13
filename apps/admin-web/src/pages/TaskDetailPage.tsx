@@ -15,7 +15,6 @@ import { Card,
   Spin,
   Form,
   Alert,
-  Result,
   Input,
   Drawer,
   Checkbox, Dropdown, theme } from 'antd';
@@ -48,7 +47,7 @@ import {
   queryKeys,
 } from '../api/queries';
 import { taskTemplatesApi } from '../api/task-templates';
-import { getErrMsg, isNotFoundError, showApiError } from '../utils/error';
+import { showApiError } from '../utils/error';
 // UX-06：触发方式展示标签唯一事实源（此前直接渲染裸枚举）。
 import { triggerLabel, TRIGGER_COLOR } from '../utils/trigger-label';
 // D-P2-02a（设计审计）：运行时枚举本地化唯一事实源
@@ -76,7 +75,7 @@ import { useAuthStore, isAdminUser } from '../store/auth';
 // UI-09 第三轮：≤768px 结构级降级（版本历史抽屉满宽；R5-A 先例：AgentSessions/
 // Projects 同款迁移）——A11Y-DRAWER-01：抽屉焦点管理同在此接入
 import { useIsMobile } from '../hooks/useIsMobile';
-import { useDrawerA11y } from '../hooks/useDrawerA11y';
+import { useDrawerA11y, usePopconfirmFocus } from '../hooks/useDrawerA11y';
 // R6（前端巨型组件拆分，切法 (a)）：把本页 24 个 useState 所在的**子域**逐个搬进
 // 同目录自定义 hook——零共享 state 的几个先切，纯搬移。组件侧只做解构，JSX 与
 // 交互时序不变；页面编排函数因此缩短，棘轮见 scripts/source-size-baseline.json。
@@ -85,6 +84,9 @@ import { useDrawerA11y } from '../hooks/useDrawerA11y';
 // ⚠️ 跨子域共享件（`refreshTask` / `refreshExecs` = `invalidateTaskData`）**不进任何
 //    子域 hook**，由本页（Facade）持有并以参数注入 —— 判断与理由写在两个 hook 的头注。
 import { useTaskAiSuggestion } from './task-detail/useTaskAiSuggestion';
+// AR-389-04：4 Tab 与 ?tab= 双向记忆（hook 外提，守住本页体量棘轮）。
+import { useTaskTabUrl } from './task-detail/useTaskTabUrl';
+import { TaskLoadErrorView } from './task-detail/TaskLoadErrorView';
 import { useTaskWebhookSecret } from './task-detail/useTaskWebhookSecret';
 import { useTaskTrigger } from './task-detail/useTaskTrigger';
 import { useTaskVersionRollback } from './task-detail/useTaskVersionRollback';
@@ -248,6 +250,17 @@ function TaskScheduleTags({ task, isActive }: { task: Task; isActive: boolean })
 // 再发一次越界请求；纠正把页码严格改小且以 1 为下界 ⇒ 有限步收敛，不存在「钳位 →
 // 重取 → 再越界」的循环。换任务时提示与页码一起清零（A 的钳位不污染 B）。
 // 纯判断/常量见 pages/task-detail/exec-page-clamp.ts。
+/** AD-06：当前执行页码写回 URL（replace，不污染历史；不引入 useSearchParams 依赖）。 */
+function useExecPageUrlSync(execPage: number) {
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('page') === String(execPage)) return;
+    // 无 page 参数且停在第 1 页是初始态，不必往地址栏塞 ?page=1。
+    if (!url.searchParams.has('page') && execPage === 1) return;
+    url.searchParams.set('page', String(execPage));
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }, [execPage]);
+}
 export default function TaskDetailPage() {
   const { t } = useTranslation();
   // P1-5：任务写操作仅管理员可用。
@@ -260,7 +273,11 @@ export default function TaskDetailPage() {
   const isMobile = useIsMobile();
   // A11Y-DRAWER-01：版本抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
   const drawerA11y = useDrawerA11y();
+  const [activeTab, setActiveTab] = useTaskTabUrl();
   const [execPage, setExecPage] = useState(() => parseExecPage(window.location.search));
+  // AD-04：删除确认的键盘闭环；AD-06：页码与 URL 同步（effect 内 replace）。
+  const deleteConfirm = usePopconfirmFocus('.ad04-delete-cancel', '[data-testid="task-delete-trigger"]');
+  useExecPageUrlSync(execPage);
   // 钳位提示：非 null = 本轮把 `from` 页纠正到了合法页；只在用户切页/换任务时清除。
   const [execClampNotice, setExecClampNotice] = useState<{ from: number; total: number } | null>(null);
   // R5/task-24①：`/tasks/:id` 是**同一条路由**——从一个任务跳到另一个任务（依赖图
@@ -394,10 +411,7 @@ export default function TaskDetailPage() {
 
   const { data: task, isLoading: taskLoading, error: taskError } = useTaskDetail(id);
 
-  const { data: execData, isLoading: execLoading, error: execError, refetch: refetchExecs } = useTaskExecutions(id, {
-    page: execPage,
-    pageSize: EXEC_PAGE_SIZE,
-  });
+  const { data: execData, isLoading: execLoading, error: execError, refetch: refetchExecs } = useTaskExecutions(id, { page: execPage, pageSize: EXEC_PAGE_SIZE });
 
   const { data: taskStats, error: statsError, refetch: refetchStats } = useTaskStats(id);
 
@@ -491,30 +505,10 @@ export default function TaskDetailPage() {
 
   // UI-08：首屏骨架屏替代裸 Spin
   if (taskLoading && !task) return withGuard(<PageSkeleton variant="table" rows={6} style={{ padding: 24 }} />);
-  // U7: 请求失败 ≠ 任务不存在——错误态给重试入口，数据确空才显示 Empty
+  // U7: 请求失败 ≠ 任务不存在——404/403/5xx 分流外提到 TaskLoadErrorView（控函数体量）。
   if (!task && taskError) {
-    // F-41（UIUX 审计 P1-2）：确定性 404（id 不存在/已删除）与 5xx 分流——
-    // 404 走「任务不存在」空态（复用下方 notFound 组件与出口；重试不可能
-    // 成功，不该渲染「加载失败 + 重试」）；5xx/网络错误维持错误态 + 重试。
-    if (isNotFoundError(taskError)) {
-      return withGuard(
-        <Empty description={t('taskDetail.notFound')} style={{ padding: 80 }}>
-          <Button onClick={() => nav('/tasks')}>{t('taskDetail.backToList')}</Button>
-        </Empty>
-      );
-    }
     return withGuard(
-      <Result
-        status="error"
-        title={t('taskDetail.loadErrorTitle')}
-        subTitle={getErrMsg(taskError, t('taskDetail.loadErrorDesc'))}
-        extra={
-          <Space>
-            <Button onClick={() => nav('/tasks')}>{t('taskDetail.backToList')}</Button>
-            <Button type="primary" icon={<ReloadOutlined />} onClick={refreshTask}>{t('taskDetail.retry')}</Button>
-          </Space>
-        }
-      />
+      <TaskLoadErrorView error={taskError} onBack={() => nav('/tasks')} onRetry={refreshTask} />,
     );
   }
   if (!task) {
@@ -579,7 +573,7 @@ export default function TaskDetailPage() {
         tplForm.setFieldsValue({ name: t('taskDetail.templateNameFormat', { name: task.name }) });
         setTplModalOpen(true);
         break;
-      case 'history': setVersionDrawerOpen(true); break;
+      case 'history': drawerA11y.rememberTrigger('[data-testid="task-more-trigger"]'); setVersionDrawerOpen(true); break;
       case 'export': exportDefinition(); break;
       case 'artifacts': nav(`/artifacts?taskId=${task.id}`); break;
       case 'edit': handleEdit(); break;
@@ -613,15 +607,15 @@ export default function TaskDetailPage() {
               <Button icon={<ThunderboltOutlined />} type="primary" disabled={!isAdmin} onClick={handleTrigger}>{t('taskDetail.triggerNow')}</Button>
             </Tooltip>
             <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: moreMenuItems, onClick: onMoreMenuClick }}>
-              <Button icon={<MoreOutlined />} aria-label={t('taskDetail.more')}>{t('taskDetail.more')}</Button>
+              <Button icon={<MoreOutlined />} aria-label={t('taskDetail.more')} data-testid="task-more-trigger">{t('taskDetail.more')}</Button>
             </Dropdown>
-            <Popconfirm title={t('taskDetail.confirmDelete')} description={t('taskDetail.deleteForceTerminateDesc')} onConfirm={handleDelete} okText={t('taskDetail.delete')} okButtonProps={{ danger: true }}>
+            <Popconfirm {...deleteConfirm.popconfirmProps} title={t('taskDetail.confirmDelete')} description={t('taskDetail.deleteForceTerminateDesc')} onConfirm={handleDelete} okText={t('taskDetail.delete')} okButtonProps={{ danger: true, className: 'ad04-delete-ok' }} cancelButtonProps={{ className: 'ad04-delete-cancel' }}>
               <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
                 <Button
                   className="cdp-icon-btn"
                   type="text"
                   icon={<DeleteOutlined />}
-                  aria-label={t('taskDetail.delete')}
+                  aria-label={t('taskDetail.delete')} data-testid="task-delete-trigger"
                   disabled={!isAdmin}
                 />
               </Tooltip>
@@ -694,6 +688,8 @@ export default function TaskDetailPage() {
 
       <Tabs
         className="cdp-tabs"
+        activeKey={activeTab}
+        onChange={setActiveTab}
         items={[
           {
             key: 'info',
@@ -1123,6 +1119,10 @@ export default function TaskDetailPage() {
         open={versionDrawerOpen}
         onClose={() => setVersionDrawerOpen(false)}
         afterOpenChange={drawerA11y.afterOpenChange}
+        // AR-389-05：关闭后的焦点归还有 useDrawerA11y 统一负责（含 fallback）；禁用
+        // rc-drawer 自带的 lastActiveRef 归还，避免它在我们的 restoreFocus 之后再
+        // 把焦点拉回打开时的 BODY（下拉菜单触发时 lastActiveRef 可能正是 BODY）。
+        focusable={{ focusTriggerAfterClose: false }}
         destroyOnHidden
       >
         {/* A11Y-DRAWER-01：内容包一层 ref 定位容器——焦点首站查询收窄到本抽屉 */}

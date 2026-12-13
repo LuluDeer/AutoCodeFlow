@@ -66,7 +66,8 @@ import zh from '../locales/zh';
 import en from '../locales/en';
 
 const REPO_ROOT = resolve(__dirname, '../../../..');
-const PAGE_PATH = resolve(__dirname, '../pages/audit/index.tsx');
+/** AR-389-02：映射表随列定义外提到 auditMeta.ts（页面本身已贴体量基线）。 */
+const PAGE_PATH = resolve(__dirname, '../pages/audit/auditMeta.ts');
 const DOC_PATH = resolve(REPO_ROOT, 'docs/atlas/01-apps/admin-api/modules/audit.md');
 const API_SRC = resolve(REPO_ROOT, 'apps/admin-api/src');
 
@@ -104,7 +105,7 @@ const KNOWN_UNLABELED: ReadonlyMap<string, string> = new Map();
  * AST 取字面量既零侵入，又能保证读到的是**真实运行的那份**（不是测试里另抄一份）。
  */
 export function extractLabelMap(source: string): Map<string, string> {
-  const sf = ts.createSourceFile('audit-index.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const sf = ts.createSourceFile('audit-meta.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let obj: ts.ObjectLiteralExpression | null = null;
   const visit = (node: ts.Node): void => {
     if (
@@ -119,7 +120,7 @@ export function extractLabelMap(source: string): Map<string, string> {
     node.forEachChild(visit);
   };
   visit(sf);
-  if (!obj) throw new Error('audit/index.tsx 里找不到 ACTION_LABEL_KEYS 对象字面量（被重命名/拆分了？）');
+  if (!obj) throw new Error('audit/auditMeta.ts 里找不到 ACTION_LABEL_KEYS 对象字面量（被重命名/拆分了？）');
   const map = new Map<string, string>();
   for (const prop of (obj as ts.ObjectLiteralExpression).properties) {
     if (!ts.isPropertyAssignment(prop) || !ts.isStringLiteral(prop.name) || !ts.isStringLiteral(prop.initializer)) {

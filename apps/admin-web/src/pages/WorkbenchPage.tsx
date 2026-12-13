@@ -10,8 +10,7 @@ import '../styles/workbench-v2.css';
 import '../styles/console-v5.css';
 import '../styles/workbench-v5.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { Alert } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { PageCanvas } from '../components/ui/page-kit';
@@ -30,13 +29,14 @@ import {
   type WorkbenchAnchor,
 } from '../hooks/useWorkbenchSession';
 import WorkbenchCenter from './workbench/WorkbenchCenter';
+import EmployeeDraftGuard from './workbench/EmployeeDraftGuard';
 import WorkbenchShell from './workbench/WorkbenchShell';
 import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
 import { classifyWorkbenchError, MODEL_SETTINGS_PATH } from './workbench/error-guidance';
 import { LAYOUT_TOKENS } from '../theme/tokens';
-import { useEmployeeDesk } from './workbench/useEmployeeDesk';
+import { useWorkbenchEmployee } from './workbench/useWorkbenchEmployee';
 import { useAutoGrant } from './workbench/useAutoGrant';
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
@@ -70,40 +70,17 @@ function cancelConfirmationText(t: import('i18next').TFunction) {
   };
 }
 
-/**
- * 会话列表首屏加载失败时的左栏：读不到 ≠ 0 条。
- * 标题仍叫「会话」，但计数显示「—」，并保留错误说明与重试入口。
- */
-function WorkbenchSessionRailError({ error, onReload }: { error: string | null; onReload: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <div className="cxwb-rail-body wb-ux-rail" data-testid="workbench-rail">
-      <div className="cxwb-rail-head">
-        <div className="cxwb-rail-title-row">
-          <span className="cxwb-rail-title">{t('console.wb.sessions')}</span>
-          <div className="cxwb-rail-tools">
-            <span className="cxwb-rail-count" data-testid="workbench-rail-count">
-              {t('workbench.session.countUnknown')}
-            </span>
-            <Button
-              type="text"
-              icon={<ReloadOutlined aria-hidden />}
-              aria-label={t('workbench.session.reload')}
-              onClick={onReload}
-            />
-          </div>
-        </div>
-      </div>
-      <div className="cxwb-rail-scroll" data-testid="workbench-session-list">
-        <div className="cxwb-rail-error">
-          <span>{error}</span>
-          <Button size="small" data-testid="workbench-rail-retry" onClick={onReload}>
-            {t('workbench.session.reload')}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
+function workbenchSessionCounts(
+  { sessions, sessionsState, sessionsTotal }: ReturnType<typeof useWorkbenchSession>, unknownCount: string,
+) {
+  // R10-10：加载中（含首帧 idle）同样不能宣称「0 个会话」，用未知占位；
+  // 只有列表真正 ready 后才显示真实计数（错误态原本就是「—」）。
+  const sessionsUnknown = sessionsState !== 'ready';
+  const sessionCount = sessionsUnknown ? unknownCount : sessionsTotal || sessions.length;
+  const activeCount = sessionsUnknown ? unknownCount : sessions.filter(
+    ({ status }) => status === 'running' || status === 'waiting_input' || status === 'waiting_approval',
+  ).length;
+  return { sessionsUnknown, sessionCount, activeCount };
 }
 
 export default function WorkbenchPage() {
@@ -137,14 +114,20 @@ export default function WorkbenchPage() {
   const sessionCtl = useWorkbenchSession(useCallback(() => activeAnchor, [activeAnchor]));
   sessionResetRef.current = sessionCtl.reset;
 
-  // 员工工位 v1：我的可用员工列表 + 员工会话草稿态，状态与行为收在独立 hook。
-  const desk = useEmployeeDesk({
-    onStarted: (sessionId) => sessionCtl.restore(sessionId),
-    onRefresh: sessionCtl.reloadSessions,
-    failureMessage: t('workbench.action.failed'),
+  const resetComposer = useCallback(() => {
+    setStarter((prev) => ({ ...EMPTY_STARTER, token: prev.token + 1 }));
+  }, []);
+  const closeRail = () => { if (isMobile) setRailOpen(false); };
+  const desk = useWorkbenchEmployee({
+    restoreSession: sessionCtl.restore,
+    reloadSessions: sessionCtl.reloadSessions,
+    resetComposer,
+    closeRail,
   });
 
-  const { detail, streamStatus, sessionId } = sessionCtl;
+  const { streamStatus } = sessionCtl;
+  const detail = desk.active ? null : sessionCtl.detail;
+  const sessionId = desk.active ? null : sessionCtl.sessionId;
   // 页级终态提示属于触发它的那个会话：切换/恢复到另一个会话时必须清掉，
   // 否则新会话会挂着上一个会话的「会话已结束」错误横幅（restore 不清 page state）。
   useEffect(() => {
@@ -177,28 +160,31 @@ export default function WorkbenchPage() {
     return true;
   };
 
-  const handleNew = () => {
+  const handleNew = () => desk.changeConversation(() => {
     sessionCtl.reset();
     setRestoredAnchor(null);
     setTerminalNotice(null);
-    desk.clearDraft();
-    setStarter((prev) => ({ ...EMPTY_STARTER, token: prev.token + 1 }));
-    if (isMobile) setRailOpen(false);
-  };
+    desk.clearEmployeeLink();
+    resetComposer();
+    closeRail();
+  });
+
+  const handleRestore = (id: string) => desk.changeConversation(() => {
+    sessionCtl.restore(id);
+    desk.clearEmployeeLink();
+    closeRail();
+  });
 
   const handleStarter = (value: Omit<Starter, 'token'>) => {
+    if (desk.active) return;
     setTerminalNotice(null);
     setStarter((prev) => ({ ...value, token: prev.token + 1 }));
     if (isMobile) setRailOpen(false);
   };
 
   const handleSend = (draft: ComposerDraft) => {
-    if (rejectIfTerminal()) return;
-    // 员工草稿态：固定 employee_chat，提交走员工工位端点，不走通用 chat-sessions。
-    if (desk.draft) {
-      void desk.startEmployee(desk.draft, draft);
-      return;
-    }
+    if (desk.active) return desk.draft ? desk.startEmployee(desk.draft, draft) : false;
+    if (rejectIfTerminal()) return false;
     const context: Record<string, unknown> = {};
     if (draft.cadence !== 'once') context.cadence = draft.cadence;
     if (Object.keys(draft.params).length > 0) context.params = draft.params;
@@ -237,8 +223,7 @@ export default function WorkbenchPage() {
   };
 
   const lastUserPrompt = [...(detail?.steps ?? [])].reverse().find((step) => step.role === 'user')?.content;
-  const aggregatedError = desk.error
-    ?? (autoGrant.autoGrantFailedKeys.length > 0
+  const aggregatedError = desk.active ? (desk.linkStatus ? null : desk.error) : (autoGrant.autoGrantFailedKeys.length > 0
       ? t('workbench.approval.autoGrantPartialFailed')
       : terminalNotice ?? sessionCtl.error ?? sessionCtl.actionError ?? detail?.errorMessage ?? null);
   const aggregatedRetry = autoGrant.autoGrantFailedKeys.length > 0
@@ -263,45 +248,36 @@ export default function WorkbenchPage() {
     </div>
   ) : undefined;
 
-  // 顶栏口径：会话总数优先用分页 total，进行中按与左栏一致的活跃状态集统计。
-  // 会话列表首屏失败时 sessions 恒为空、total 恒为 0——那是「读不到」不是「没有」，
-  // 计数必须显示「—」而不是 0（与错误文案「这不代表没有历史会话」自洽）。
-  const sessionsUnknown = sessionCtl.sessionsState === 'error';
-  // 错误态用本地化「—」穿过 i18n 插值，渲染成「— 个会话 · — 个进行中」；
-  // WorkbenchShell 的计数 props 已放宽为 number | string，无需类型逃逸。
-  const unknownCount = t('workbench.session.countUnknown');
-  const sessionCount = sessionCtl.sessionsTotal > 0 ? sessionCtl.sessionsTotal : sessionCtl.sessions.length;
-  const activeCount = sessionCtl.sessions.filter(
-    (item) => item.status === 'running' || item.status === 'waiting_input' || item.status === 'waiting_approval',
-  ).length;
-
-  const rail = sessionsUnknown ? (
-    <WorkbenchSessionRailError error={sessionCtl.sessionsError} onReload={sessionCtl.reloadSessions} />
-  ) : (
+  const { sessionsUnknown, sessionCount, activeCount } = workbenchSessionCounts(sessionCtl, t('workbench.session.countUnknown'));
+  const rail = (
     <WorkbenchSessionRail
       sessions={sessionCtl.sessions}
       state={sessionCtl.sessionsState}
       error={sessionCtl.sessionsError}
+      initialError={sessionsUnknown}
       activeId={sessionId}
       onNew={handleNew}
       onStarter={handleStarter}
-      onRestore={(id) => {
-        sessionCtl.restore(id);
-        desk.clearDraft();
-        if (isMobile) setRailOpen(false);
-      }}
+      onRestore={handleRestore}
       onReload={sessionCtl.reloadSessions}
       total={sessionCtl.sessionsTotal}
       hasMore={sessionCtl.hasMoreSessions}
       loadingMore={sessionCtl.loadingMoreSessions}
       onLoadMore={sessionCtl.loadMoreSessions}
       employees={desk.employees}
+      employeeDeskStatus={desk.showListStatus ? desk.deskStatus : undefined}
+      hasMoreEmployees={desk.showListStatus && desk.hasMoreEmployees}
+      onLoadMoreEmployees={desk.loadMoreEmployees}
+      onRetryEmployees={desk.refreshDesk}
       activeEmployeeId={desk.draft?.employeeId ?? null}
       onSelectEmployee={desk.selectEmployee}
       historySessions={desk.historySessions}
       historyState={desk.historyState}
       onRetryHistory={desk.retryHistory}
-      onRestoreSession={desk.restoreEmployeeSession}
+      onRestoreSession={(id) => desk.changeConversation(() => {
+        desk.restoreEmployeeSession(id);
+        closeRail();
+      })}
       onOpenMemory={setMemoryEmployee}
       onOpenDiscover={() => setDirectoryOpen(true)}
       onToggleFavorite={() => {
@@ -321,10 +297,13 @@ export default function WorkbenchPage() {
   const center = (
     <WorkbenchCenter
       detail={detail}
+      detailError={desk.active ? null : sessionCtl.detailError}
+      detailRetrying={sessionCtl.detailRetrying}
+      onRetryDetail={sessionCtl.retryDetail}
       sessionId={sessionId}
       live={isLive}
       running={running}
-      sending={sessionCtl.startingChat}
+      sending={desk.active ? desk.starting : sessionCtl.startingChat}
       actingKey={autoGrant.actingKey}
       sessionAutoGrant={autoGrant.sessionAutoGrant}
       onDisableAutoGrant={autoGrant.disableAutoGrant}
@@ -333,12 +312,17 @@ export default function WorkbenchPage() {
       starterCadence={starter.cadence}
       seedToken={starter.token}
       onSend={handleSend}
+      onDraftChange={desk.onDraftChange}
       onCancel={() => void sessionCtl.cancel()}
       cancelConfirmation={cancelConfirmationText(t)}
       onDecide={autoGrant.handleDecide}
       onRetry={handleRetry}
       employeeDraft={desk.draft}
-      onExitEmployee={desk.exitEmployee}
+      employeeLinkStatus={desk.linkStatus}
+      employeeAccessBusy={desk.active && desk.busy}
+      employeeLinkMessage={desk.linkStatus ? desk.error : null}
+      onRetryEmployeeLink={desk.refreshDesk}
+      onExitEmployee={() => desk.changeConversation(desk.clearEmployeeLink)}
       onOpenInspector={() => {
         setInspectorOpen(true);
         setInspectorRequest((n) => n + 1);
@@ -354,7 +338,7 @@ export default function WorkbenchPage() {
       style={{ height: `calc(100vh - ${LAYOUT_TOKENS.headerHeight + 40}px)`, minHeight: 520 }}
     >
       <PageCanvas testId="workbench-page">
-        {sessionCtl.historyTruncated ? historyTruncatedNotice(t) : null}
+        {!desk.active && sessionCtl.historyTruncated ? historyTruncatedNotice(t) : null}
         <div className="wb-ux-page-strip"><DesktopAgentStrip /></div>
         <WorkbenchShell
           isMobile={isMobile}
@@ -367,11 +351,11 @@ export default function WorkbenchPage() {
           errorTitle={errorTitle}
           errorDescription={errorDescription}
           onRetry={aggregatedRetry}
-          fallback={!terminal && streamStatus === 'polling'}
+          fallback={!desk.active && !terminal && !(sessionCtl.detailError && !detail) && streamStatus === 'polling'}
           working={running}
-          streamStatus={sessionId && !terminal ? streamStatus : null}
-          sessionCount={sessionsUnknown ? unknownCount : sessionCount}
-          activeCount={sessionsUnknown ? unknownCount : activeCount}
+          streamStatus={sessionId && !terminal && !(sessionCtl.detailError && !detail) ? streamStatus : null}
+          sessionCount={sessionCount}
+          activeCount={activeCount}
           contextTitle={detail?.title?.trim() || null}
           inspectorRequest={inspectorRequest}
           pendingApprovals={detail?.approvalItems.filter((item) => item.status === 'pending').length ?? 0}
@@ -382,6 +366,7 @@ export default function WorkbenchPage() {
           onCloseInspector={() => setInspectorOpen(false)}
         />
       </PageCanvas>
+      <EmployeeDraftGuard {...desk.guardProps} />
       <EmployeeMemoryDrawer
         employee={memoryEmployee}
         open={memoryEmployee !== null}

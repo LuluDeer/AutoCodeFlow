@@ -18,8 +18,9 @@
  * · `data-testid` 全部沿用（`inbox-section-*` / `inbox-count-*` /
  *   `inbox-backlog-bounded` / `NOTICE_TESTID`）。
  */
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Alert, Typography } from 'antd';
+import { Alert, Button, Typography } from 'antd';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import StateError from '../../components/StateError';
@@ -63,15 +64,26 @@ export const SECTION_PILL: Record<InboxSectionKey, 'warning' | 'danger' | 'info'
 /** `queueStall` 小节快照：直接复用 api 层的类型，避免两处形状漂移。 */
 export type QueueStallSnapshot = InboxSections['queueStall']['snapshot'] & {};
 
+/**
+ * R12 · 375 收件箱分页：每小节的「每页」条数。
+ *
+ * 只在小屏生效（由页面 `useIsMobile()` 决定）；桌面端仍一次渲染全部行，
+ * 页高与列表内容与改动前逐字一致。选 10 是因为「每页 10–20 条」的验收下限，
+ * 同时保证首组展开时（部署 + 审批两节最多 20 行）页高不超过 3000px。
+ */
+const MOBILE_SECTION_PAGE_SIZE = 10;
+
 export interface InboxSectionProps {
   sectionKey: InboxSectionKey;
   section: InboxSectionState;
   /** 已按搜索词过滤 + 按等待时长排序、且绑好动作回调的行节点。 */
-  rows: ReactNode;
+  rows: ReactNode[];
   queueStall: QueueStallSnapshot | undefined;
   /** 队列停摆块里的「去会话列表」是否可展示（ADMIN-only 路由）。 */
   canFollowSessions: boolean;
   onRetry: () => void;
+  /** 小屏分页：true 时只渲染前 N 行 + 「加载更多」；桌面端 false/缺省。 */
+  mobile?: boolean;
 }
 
 /**
@@ -119,8 +131,14 @@ export default function InboxSection({
   queueStall,
   canFollowSessions,
   onRetry,
+  mobile = false,
 }: InboxSectionProps) {
   const { t } = useTranslation();
+  // 小屏分页：默认展示第一页；「加载更多」按页追加。切换筛选导致 rows 变短时
+  // slice 自动截断，不会出现空白页；切回更长列表时保留用户已展开的进度。
+  const [visibleCount, setVisibleCount] = useState(MOBILE_SECTION_PAGE_SIZE);
+  const visibleRows = mobile ? rows.slice(0, visibleCount) : rows;
+  const remaining = rows.length - visibleRows.length;
 
   const titleNode = (
     <div className="cx-section-head">
@@ -182,7 +200,7 @@ export default function InboxSection({
             }
             onRetry={onRetry}
           />
-          {rows}
+          {visibleRows}
         </>
       ) : sectionKey === 'queueStall' ? (
         queueStall ? (
@@ -207,7 +225,7 @@ export default function InboxSection({
                 {/* WEBUX：/agent-sessions 是 ADMIN-only 路由；业务用户看到链接只会撞 403。 */}
                 {canFollowSessions && (
                   <div style={{ marginTop: 8 }}>
-                    <Link to="/agent-sessions">{t('inbox.queueStall.viewSessions')}</Link>
+                    <Link to="/agent-sessions" className="qp-tap-link">{t('inbox.queueStall.viewSessions')}</Link>
                   </div>
                 )}
               </div>
@@ -229,7 +247,22 @@ export default function InboxSection({
           {emptySectionText(section, t)}
         </p>
       ) : (
-        rows
+        <>
+          {visibleRows}
+          {mobile && remaining > 0 && (
+            <div className="qp-section-more">
+              <Button
+                size="small"
+                type="link"
+                className="qp-load-more"
+                data-testid={`inbox-load-more-${sectionKey}`}
+                onClick={() => setVisibleCount((count) => count + MOBILE_SECTION_PAGE_SIZE)}
+              >
+                {t('inbox.mobile.loadMore')}
+              </Button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

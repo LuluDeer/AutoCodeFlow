@@ -144,6 +144,21 @@ export class ExecutorProcess {
     this.onStatusChange = cb;
   }
 
+  /**
+   * TR-09：平台连通性事实源（HeartbeatMonitor）向执行器进程状态机同步。
+   *
+   * HeartbeatMonitor 的 admin 直达探针比本地 `/health/admin-status` 轮询更早
+   * 感知「与平台断连」。此前它只更新托盘，`getStatus()`/状态页 hero 仍停在
+   * online——同一时刻三个面两个事实。这里把心跳结论并入**同一条** notifyStatus：
+   * `getStatus()`、`executor:status-change` 广播、托盘与通知回调一次性收敛。
+   *
+   * 不覆盖自身 8s 轮询兜底：本方法只是一次外部状态注入，健康轮询照常运行；
+   * 后续它自己的探针成功/失败仍可纠正状态（这正是兜底的含义）。
+   */
+  applyHeartbeatStatus(status: 'online' | 'offline'): void {
+    if (this.currentStatus !== status) this.notifyStatus(status);
+  }
+
   private notifyStatus(status: ExecutorStatus): void {
     this.currentStatus = status;
     this.onStatusChange?.(status);

@@ -1,8 +1,8 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-10 · 对应代码: apps/admin-api/src/modules/*（**49** 个 controller 文件，**40** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-11 · 对应代码: apps/admin-api/src/modules/*（**51** 个 controller 文件，**41** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
-> 本页是**地图**不是全量清单（全量 346 个操作 / 296 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -114,6 +114,10 @@
 | POST | `/employee-desk/access-requests/:requestId/cancel` | JWT | 本人撤销待审批申请（body `{reason? ≤200}`；仅 `id+user_id+status=pending` 条件写；不存在/他人 404 `EMPLOYEE_GRANT_REQUEST_NOT_FOUND`，本人但非 pending 409 `EMPLOYEE_GRANT_REQUEST_NOT_PENDING`；200 `{id,status:'cancelled',decidedAt}`，写 decidedBy/decisionNote、不建 grant、释放 pending 槽位；审计 `employee.grant.request.cancel`，detail 含 requestId/employeeId/userId/reason） |
 | POST | `/employee-desk/:employeeId/sessions` | JWT | 以员工身份开会话（11 步闸门：发布/版本/授权/能力交集；失败按 `EMPLOYEE_NOT_PUBLISHED` 409、`EMPLOYEE_GRANT_MISSING` 403、`EMPLOYEE_NO_EFFECTIVE_CAPABILITY` 403 等码返回） |
 | GET | `/employee-desk/:employeeId/sessions` | JWT | 我的该员工历史会话（不要求当前仍有 grant；默认 20 上限 100） |
+| POST | `/employee-desk/local-file-access/sessions/:sessionId` | JWT | 从本人有授权的员工会话申请本地文件访问，返回五分钟有效的票据 |
+| POST | `/employee-desk/local-file-access/:requestId/bind` | JWT + 设备令牌 | 同账号下的在线个人节点领取票据，返回员工名和会话 ID |
+| POST | `/employee-desk/local-file-access/:requestId/decision` | JWT + 设备令牌 | 当前绑定工位批准或拒绝，事务写入员工能力审计 |
+| POST | `/employee-desk/local-file-access/:requestId/answer` | JWT + 设备令牌 | 消耗已批准票据，由配置的模型回答所选文件的问题。正文和结果只在本次请求处理中使用 |
 | GET | `/employee-desk/:employeeId/task-board` | JWT | 员工工作事实列表（active grant 或 ADMIN；`{data,total,page,pageSize}`，默认 20 上限 100，`updated_at DESC, id DESC`；无 grant 403 `EMPLOYEE_GRANT_MISSING`） |
 | GET | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 单条工作事实（active grant 或 ADMIN；不存在 404 `TASK_BOARD_NOT_FOUND`） |
 | PUT | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 新建/更新工作事实（body `{state: object ≤64KiB, expectedVersion?: int ≥0}`；不存在且 expectedVersion 省略/0 ⇒ 201 version=1，已存在则 409 `TASK_BOARD_ALREADY_EXISTS`；已存在必须 expectedVersion，条件写 0 行 ⇒ 409 `TASK_BOARD_VERSION_CONFLICT`（params `currentVersion`/`currentState`），成功 version+1/200；state 非 object/超限 400 `TASK_BOARD_INVALID_STATE`；审计 `employee.task_board.create`/`employee.task_board.update`，detail 不含 state 明文） |
@@ -150,6 +154,7 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 |---|---|---|---|
 | POST | `/nodes/register` | JWT | 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌；跨 owner 409） |
 | POST | `/nodes/:id/heartbeat` | JWT | 心跳（仅 owner；online/offline 可续命；非本人/非法态统一 422） |
+| POST | `/nodes/:id/offline` | JWT | 主动下线（仅 owner；online→offline，offline 幂等直返；不改归属/凭据/心跳时间；非本人 422、orphaned/revoked 400；桌面端锁屏/退出调用） |
 | GET | `/nodes/mine` | JWT | 当前用户的节点列表（含历史状态） |
 | GET | `/nodes` | JWT+ADMIN | 全部节点列表 |
 | POST | `/nodes/:id/orphaned` | JWT+ADMIN | 标记 orphaned（停止派发新任务） |

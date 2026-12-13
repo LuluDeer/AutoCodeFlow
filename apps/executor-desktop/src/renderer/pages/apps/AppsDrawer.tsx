@@ -24,6 +24,11 @@ interface AppsDrawerProps {
   busy: string | null;
   hasPendingConfirm: boolean;
   closeRef: React.RefObject<HTMLButtonElement | null>;
+  /** DK-03：<1400 覆盖式详情层为模态；≥1400 并排面板保持非模态。 */
+  modal?: boolean;
+  /** DK-03：焦点圈闭容器 ref 与键盘处理器（由 AppsPage 的 useDialogFocus 注入）。 */
+  drawerRef?: React.Ref<HTMLDivElement>;
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   confirmBar: React.ReactNode;
   releases: React.ReactNode;
   onClose: () => void;
@@ -44,6 +49,9 @@ export default function AppsDrawer({
   busy,
   hasPendingConfirm,
   closeRef,
+  modal,
+  drawerRef,
+  onKeyDown,
   confirmBar,
   releases,
   onClose,
@@ -54,10 +62,12 @@ export default function AppsDrawer({
     <>
       <div className="appx-drawer-backdrop" aria-hidden="true" onClick={onClose} />
       <div
+        ref={drawerRef}
         className="appx-drawer"
         role="dialog"
-        aria-modal="false"
+        aria-modal={modal === true ? 'true' : 'false'}
         aria-labelledby="appx-detail-title"
+        onKeyDown={onKeyDown}
       >
         <header className="appx-drawer-head">
           <h2 id="appx-detail-title" className="appx-drawer-title">{t('appx.detail.title')}</h2>
@@ -71,6 +81,8 @@ export default function AppsDrawer({
           ><Icon name="close" /></button>
         </header>
         <div className="appx-drawer-body">
+          {/* 卸载确认（没有具体触发行）：确认条仍在抽屉 body 顶部。删除版本确认
+              已下沉到被删版本行下方（LG-08，由 ReleaseList 插入），不经过这里。 */}
           {confirmBar}
           <section className="appx-detail-hero">
             <span className={avatarClass} aria-hidden="true">{avatarInitialText}</span>
@@ -83,9 +95,11 @@ export default function AppsDrawer({
               >
                 {group.name ?? t('apps.unknownName')}
               </strong>
-              <span className="appx-detail-sub">
-                {group.runModePrefix}{group.appId.slice(0, 8)}
-              </span>
+              {/* LG-10：8 位 ID 不再在副标题里重复——完整应用 ID 就在正下方的 ID 行；
+                  副标题只留部署模式（无模式时不渲染，避免出现孤零零的分隔符）。 */}
+              {group.runModePrefix && (
+                <span className="appx-detail-sub">{group.runModePrefix.replace(/ · $/, '')}</span>
+              )}
             </span>
           </section>
 
@@ -132,7 +146,10 @@ export default function AppsDrawer({
 
           <section className="appx-detail-section appx-danger-zone">
             <h3 className="appx-detail-heading">{t('appx.detail.danger')}</h3>
+            {/* LG-09：说清影响范围——只动本机（停进程 + 删目录），中台记录不变
+                （依据 main/app-uninstall.ts：只回环调用执行器本地路由或本地删目录）。 */}
             <p className="appx-danger-hint">{t('appx.detail.uninstallHint')}</p>
+            <p className="appx-danger-hint">{t('appx.detail.uninstallPlatformNote')}</p>
             <button
               type="button"
               className="btn btn-sm btn-outline-danger"

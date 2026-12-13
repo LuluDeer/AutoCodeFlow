@@ -65,7 +65,7 @@ if (!css.includes('@media (prefers-reduced-motion: reduce)')) {
   throw new Error('missing reduced-motion guard');
 }
 // JSX inline style 与 tab 键盘语义改为真机 DOM/e2e 断言，不再用源码文本守卫。
-if (!app.includes('onSwitchTab') || !app.includes('minimizeWindow') || !app.includes('closeWindow')) throw new Error('App IPC wiring was changed or removed');
+if (!['onSwitchTab', 'minimizeWindow', 'closeWindow'].every((k) => app.includes(k))) throw new Error('App IPC wiring was changed or removed');
 // R17 变异反证：注释含三词、实现为空的假源码——原文命中，剥注释后必须全 false（守卫会红即证明改造有效）。
 const fakeGuardSrc = '// onSwitchTab minimizeWindow closeWindow\nconst app = {};';
 const guardLeak = ['onSwitchTab', 'minimizeWindow', 'closeWindow'].some((k) => stripComments(fakeGuardSrc).includes(k));
@@ -598,12 +598,11 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   if (!status.includes("statusConfigNumber(config, 'maxConcurrentTasks')")) {
     throw new Error('2.1: max 必须取自 executor:status 已返回的 config.maxConcurrentTasks（缺字段由纯函数降级）');
   }
-  // ⑥ 零组件库 + 零 inline style：进度条必须是原生 <progress>
-  if (!/<progress[\s\S]{0,400}?className="today-summary-gauge-bar"/.test(status)) {
-    throw new Error('2.1: 并发条必须用原生 <progress>（零组件库，自带 role=progressbar）');
-  }
-  if (!/aria-label=\{t\('status\.concurrencyAria'/.test(status)) {
-    throw new Error('2.1: <progress> 必须有 aria-label（屏幕阅读器要知道占用情况）');
+  // ⑥ 零组件库 + 零 inline style：进度条必须是原生 <progress>（R16 外提到 TodaySummaryBar）
+  const summaryBar = readFileSync(resolve(root, 'pages', 'status', 'TodaySummaryBar.tsx'), 'utf8');
+  if (!/<progress[\s\S]{0,400}?className="today-summary-gauge-bar"/.test(summaryBar)
+      || !/aria-label=\{t\('status\.concurrencyAria'/.test(summaryBar)) {
+    throw new Error('2.1: 并发条必须用带 aria-label 的原生 <progress>（零组件库，自带 role=progressbar）');
   }
   for (const cls of ['.today-summary-gauge', '.today-summary-gauge-bar', '.today-summary-gauge-num']) {
     if (!css.includes(cls)) throw new Error(`2.1: 缺少样式 ${cls}`);
@@ -613,10 +612,10 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   }
   // T3：上限未知必须渲染 is-unknown class（中性色规则在 styles 里由 D-B 提供），
   // 且 full/over 标签必须先过 gauge.known 守卫——否则「3/—」还会被染红标「超额」。
-  if (!status.includes('today-summary-gauge is-${gauge.state}')) {
+  if (!summaryBar.includes('today-summary-gauge is-${gauge.state}')) {
     throw new Error('T3: 并发条必须把 gauge.state 映射成 is-* class（含 is-unknown）');
   }
-  if (!/\{gauge\.known && \(gauge\.state === 'full' \|\| gauge\.state === 'over'\)\s*&&/.test(status)) {
+  if (!/\{gauge\.known && \(gauge\.state === 'full' \|\| gauge\.state === 'over'\)\s*&&/.test(summaryBar)) {
     throw new Error("T3: full/over 标签渲染必须先判 gauge.known（上限未知时不得标「已打满/已超额」）");
   }
   if (!css.includes('.today-summary-gauge.is-unknown')) {
@@ -934,11 +933,11 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     throw new Error('P2-1: 主进程 log:read / readLogIncremental 未返回 missing 标记（渲染层无法区分「未落盘」与「文件消失」）');
   }
   // ⑥ 分类纯函数：missing/error/shrink/append 四态
-  const { classifyLogRead, MISSING_AFTER_START_MESSAGE } = await import('./log-read-classify.ts');
+  const { classifyLogRead, MISSING_AFTER_START_REASON } = await import('./log-read-classify.ts');
   eq(classifyLogRead({ missing: true }, 0).kind, 'missing', '首读 missing = 合法空态');
   eq(classifyLogRead({ missing: true }, 500).kind, 'error', '已有缓冲后 missing = 错误态');
-  eq(classifyLogRead({ missing: true }, 500).message.length > 0, true, 'missing 错误态必须带人话文案');
-  eq(MISSING_AFTER_START_MESSAGE.length > 0, true, 'missing 兜底文案必须非空');
+  eq(classifyLogRead({ missing: true }, 500).reason, MISSING_AFTER_START_REASON, 'missing 错误态必须带结构化 reason');
+  eq(MISSING_AFTER_START_REASON, 'log_missing_after_start', 'missing reason code 固定');
   eq(classifyLogRead({ error: '被拒绝' }, 0).kind, 'error', 'error 标记 = 错误态');
   eq(classifyLogRead({ lines: ['x'], totalLines: 3 }, 9).kind, 'shrink', 'totalLines 回退 = 轮转');
   eq(classifyLogRead({ lines: ['a', 'b'], totalLines: 5 }, 3).kind, 'append', '正常增量');
@@ -947,7 +946,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   eq(classifyLogRead({}, 0).kind, 'append', '畸形返回不得抛错');
   eq(classifyLogRead(null, 0).kind, 'append', 'null 返回不得抛错');
   // ⑦ 两页查看器必须走分类点（改回裸 totalLines 比较会重新引入静默清空）
-  if (!pages[2].includes('classifyLogRead(') || !pages[0].includes('classifyLogRead(')) {
+  if (![pages[2], pages[0]].every((page) => page.includes('classifyLogRead(') && (page.includes("'log.missingAfterStart'") || page.includes('logErrorTextOf(')))) {
     throw new Error('P2-1: HistoryPage/AppsPage 查看器未走 classifyLogRead 分类（轮转/失败语义会漂移）');
   }
   // ⑧ 既有「IPC reject 终止轮询」守卫不回退（NETOPT-7⑥ 口径）
@@ -1049,8 +1048,9 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     || !statusPage.includes("t('status.stopConfirmUnknownDesc')")) {
     throw new Error('T2: 任务列表读不到的确认态必须给出专门说明文案');
   }
+  const r16SummaryBar = readFileSync(resolve(root, 'pages', 'status', 'TodaySummaryBar.tsx'), 'utf8');
   if (/function formatRunningMs\(/.test(statusPage)
-    || !statusPage.includes('formatRunningMs,')) {
+    || !r16SummaryBar.includes('formatRunningMs,')) {
     throw new Error('T4: 时长格式化必须只有 status-helpers 一份实现（页面不得再内联）');
   }
   const i18nSrc = readFileSync(resolve(root, 'i18n.ts'), 'utf8');
@@ -1410,8 +1410,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     'i18n.ts 的判定必须复用 main/ui-language.ts（不得再写第二份规则）',
   );
   check(
-    config.includes("set('uiLanguage'") && config.includes('uiLanguageValue(form.uiLanguage)'),
-    'ConfigPage 必须有界面语言下拉（受控值走 uiLanguageValue，非法值显示默认中文）',
+    readFileSync(resolve(root, 'pages', 'config', 'AboutSection.tsx'), 'utf8').includes("set('uiLanguage'") && readFileSync(resolve(root, 'pages', 'config', 'AboutSection.tsx'), 'utf8').includes('uiLanguageValue(form.uiLanguage)'),
+    'AboutSection 必须有界面语言下拉（受控值走 uiLanguageValue，非法值显示默认中文）',
   );
   check(
     config.includes('languageChangeReloadsUi(') && config.includes('window.location.reload()'),
@@ -1770,8 +1770,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
 // （DSK-05 同款守卫哲学：通道完整但零调用 = 用户永远点不到）。
 {
   const preloadSrcExport = readFileSync(resolve(root, '..', 'preload', 'index.ts'), 'utf8');
-  // 三条新 IPC：main handler 与 preload 通道必须成对在位
-  for (const ch of ['config:export', 'config:import', 'history:export-log']) {
+  // 四条 IPC：main handler 与 preload 通道必须成对在位（R381 加 file:export-text）
+  for (const ch of ['config:export', 'config:import', 'history:export-log', 'file:export-text']) {
     if (!ipcHandlers.includes(`ipcMain.handle('${ch}'`)) {
       throw new Error(`拓展包：缺少 ${ch} 主进程 handler`);
     }
@@ -1899,7 +1899,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
 {
   // 页面只留按钮接线与 JSX；通道名 / typeof 守卫 / try-finally 的实现已在
   // R7-B 搬到 IO 层 ⇒ 取数面 = 页面 + IO 层（见文件头「取数面自检」）。
-  const configSrcDiag = config + configIo + configIoResult;
+  const configSrcDiag = config + configIo + configIoResult + readFileSync(resolve(root, 'pages', 'config', 'AboutSection.tsx'), 'utf8');
   const ipcDiag = readFileSync(resolve(root, '..', 'main', 'ipc-handlers.ts'), 'utf8');
   const preloadDiag = readFileSync(resolve(root, '..', 'preload', 'index.ts'), 'utf8');
   const i18nDiag = readFileSync(resolve(root, 'i18n.ts'), 'utf8');
@@ -1914,9 +1914,9 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   // 按钮接线仍必须在页面（IO 层只有写路径，没有 JSX）；通道名/try-finally/
   // typeof 守卫等**实现面**断言随实现搬到 pages/config/io-layer.selftest.mjs。
   if (!config.includes('exportDiagnostics')) {
-    throw new Error('5.2: 「导出诊断报告」按钮的 onClick 接线不在 ConfigPage.tsx');
+    throw new Error('5.2: 「导出诊断报告」接线的 hook 调用必须在 ConfigPage.tsx（按钮 JSX 在 AboutSection，见 io-layer.selftest）');
   }
-  // ② 按钮必须落在「关于」分区（低频运维项收拢处，与配置备份同栏）
+  // ② 按钮必须落在「关于」分区（低频运维项收拢处，与配置备份同栏；CF-10 后进折叠区）
   if (!configSrcDiag.includes("cfg.about.groupDiagnostics")) {
     throw new Error('5.2: 诊断报告入口必须落在「关于」分区的诊断组');
   }
@@ -1969,8 +1969,8 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   if (!preloadHealth.includes('diagnostics:health-panel')) {
     throw new Error('5.1: preload 未暴露 diagnostics:health-panel');
   }
-  if (!config.includes('HealthPanelCard')) {
-    throw new Error('5.1: 设置页未挂载健康检查面板');
+  if (!readFileSync(resolve(root, 'pages', 'config', 'AboutSection.tsx'), 'utf8').includes('HealthPanelCard')) {
+    throw new Error('5.1: 设置页未挂载健康检查面板（CF-10 后随诊断组进折叠区）');
   }
   // ② **单一真值源**（本守卫的核心）：handler 必须复用既有的
   //    collectDiagnosticInputs + buildDiagnosticReport，不得自建采集
@@ -2256,8 +2256,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     for (const hostile of [undefined, null, 42, true, {}, [], { toString: () => 'C:/x.log' }, Symbol('x')]) {
       eq(asString(hostile), '', 'asString 必须拒绝非字符串入参');
     }
-    eq(asString('C:/logs/a.log'), 'C:/logs/a.log', '合法字符串必须原样通过');
-    eq(asString('a'.repeat(MAX_STRING_ARG)), 'a'.repeat(MAX_STRING_ARG), '边界长度必须通过');
+    eq(asString('C:/logs/a.log'), 'C:/logs/a.log', '合法字符串必须原样通过'); eq(asString('a'.repeat(MAX_STRING_ARG)), 'a'.repeat(MAX_STRING_ARG), '边界长度必须通过');
     eq(asString('a'.repeat(MAX_STRING_ARG + 1)), '', '超长入参必须判空（不截断——截断会把非法路径修成另一个合法路径）');
     eq(asString('0123456789', 4), '', '自定义上限必须生效');
     // 行号：只接受非负有限数，其余归 0（主进程 fromLine 默认 0）
@@ -2276,7 +2275,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
       throw new Error('R102-A1/C: 剪贴板上限必须大于路径/ID 上限（否则复制长日志会被判空）');
     }
     // 静态接线：字符串形参必须经 asString，布尔形参必须经 asBool
-    for (const param of ['url', 'filePath', 'logPath', 'executionId', 'appId', 'releaseKey', 'deploymentId', 'text']) {
+    for (const param of ['url', 'filePath', 'logPath', 'executionId', 'appId', 'releaseKey', 'deploymentId', 'text', 'content', 'suggestedFilename']) {
       if (!preloadCode.includes('asString(' + param)) {
         throw new Error('R102-A1/C: preload 形参 ' + param + ' 未过 asString 归一（页面可把任意形状投递给主进程）');
       }
@@ -2287,6 +2286,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
     if (!preloadCode.includes('asLineNumber(fromLine')) {
       throw new Error('R102-A1/C: preload 形参 fromLine 未过 asLineNumber 归一');
     }
+    if (!preloadCode.includes('exportTextFile:')) throw new Error('R102-A1/C: 通用保存文本桥 exportTextFile 缺失');
   }
 
   // ── D 轴：外链与导航 ──────────────────────────────────────────────
@@ -2405,14 +2405,18 @@ await import('./local-agent/wb-ia.selftest.mjs');
 await import('./local-agent/first-run-workbench.selftest.mjs');
 await import('./local-agent/result-util.selftest.mjs');
 await import('./local-agent/offline-diag.selftest.mjs');
-await import('./acf-console/console-gate.selftest.mjs');
+await import('./acf-console/console-gate.selftest.mjs'); await import('./acf-console/personal-node-ui.selftest.mjs');
 await import('./pages/config/local-model-autodetect.selftest.mjs');
 await import('./pages/config/probe-cors-fallback.selftest.mjs');
 await import('./local-agent/relay-dynamic.selftest.mjs');
 await import('./local-agent/workspace-hub.selftest.mjs');
 await import('./pages/apps/apps-control.selftest.mjs');
 await import('./pages/config/local-model-form.selftest.mjs');
-await import('./local-agent/workbench-ux.selftest.mjs');
+await import('./pages/config/connection-test-view.selftest.mjs');
+await import('./pages/history/history-error-link.selftest.mjs');
+await import('./local-agent/workbench-ux.selftest.mjs'); await import('./local-agent/perf-fixes.selftest.mjs'); await import('./local-agent/perf-progressive.selftest.mjs'); await import('./local-agent/pending-approvals.selftest.mjs');
+await import('./local-agent/__tests__/session-filter.selftest.mjs');
+await import('./local-agent/__tests__/action-error.selftest.mjs'); await import('./local-agent/spec-tests.selftest.mjs');
 
 // ── P1 全屏日志查看器 dialog 语义 / 背景 inert + P2 主进程底色单源守卫 ────
 {
@@ -2559,12 +2563,12 @@ await import('./local-agent/workbench-ux.selftest.mjs');
     [wmMain, "win.webContents.send('switch-tab', payload)", 'T1 switch-tab 未透传白名单载荷'],
     [preloadSrc, 'cb(normalizeSwitchTabPayload(raw))', 'T1 preload 未二次白名单归一'],
     [appSrc, 'window.dispatchEvent(new CustomEvent(TAB_SWITCH_EVENT, { detail }))', 'T1 App 未把 IPC 载荷转成 DOM CustomEvent'],
-    [historySrc, 'historyDeepLinkFromDetail(', 'T3 HistoryPage 未消费深链'],
+    [historySrc, 'useHistoryDeepLink({', 'T3 HistoryPage 未接深链编排 hook'],
     [historySrc, 'data-execution-id={run.executionId}', 'T3 台账行缺深链滚动锚点'],
     [historySrc, "target.scrollIntoView({ block: 'center' })", 'T3 命中后未滚到目标行'],
     [historySrc, 'useNowTicker(active, records)', 'T2 HistoryPage 未接共享 ticker'],
     [statusSrc, 'useNowTicker(active, allRecords)', 'T2 StatusWindow 未接共享 ticker'],
-    [statusSrc, "formatRunningDuration(task.since, formatRunningMs", 'T2 活动条时长未吃推进的 now'],
+    [readFileSync(resolve(root, 'pages', 'status', 'TodaySummaryBar.tsx'), 'utf8'), "formatRunningDuration(task.since, formatRunningMs", 'T2 活动条时长未吃推进的 now'],
     [statusSrc, 'historyExecutionId: record.executionId', 'T3 最近失败入口未带执行深链'],
     [statusSrc, 'data-agent-assignment-id={shortAssignmentId(agentStatus.lastAssignmentId)}', 'T4 状态卡缺 Agent 指派 ID 锚点'],
     [statusSrc, 'display={shortAssignmentId(agentStatus.lastAssignmentId)}', 'T4 状态卡短 ID 未接复制通道'],
@@ -2626,4 +2630,36 @@ await import('./local-agent/workbench-ux.selftest.mjs');
   }
 }
 
-console.log('renderer selftest: design tokens, accessibility, contrast, focus, layout, spacing, IPC anchors, F-21/F-22/F-37, DSK-05, PERF-DSK-01, SEC-DSK-01, EXP-04/05/06/09, ErrorBoundary, NETOPT-7⑤⑥, tab roving+persist, app-management, N-04 renderer bilingual parity (all migrated pages/components), audit B-3/B-6/B-8/B-9/B-11, UX-walkthrough ①-⑥, export/import extension pack guards, 4.2 release notes, 5.2 diagnostic report, 2.1 concurrency gauge, 5.1 health panel, R102-A1 renderer/preload five-axis audit (theme sync sendSync whitelist + Web Storage credential-key ban), R7-B config-io layer, R-UX apps/config/history/status pure-logic selftests, T1/T2/T3/T4 read-failure honesty guards passed');
+// ── R3/WB-03：顶栏视觉分组 + 副标弱化（tab id/顺序/持久化键保持原样）──────
+{
+  const appSrc = app; // stripComments 后的 App.tsx
+  const baseCss = stripComments(cssByFile.get('base.css'));
+  // ① 副标必须明确不可交互（aria-hidden），且去掉竖线（不再像 tab / 当前分组）
+  if (!/className="titlebar-edition" aria-hidden="true"/.test(appSrc)) {
+    throw new Error('R3/WB-03: 「执行器」副标缺 aria-hidden——仍可能被当作可点击入口');
+  }
+  if (/\.titlebar-edition\s*\{[^}]*border-left/s.test(baseCss)) {
+    throw new Error('R3/WB-03: .titlebar-edition 仍有 border-left——竖线仍在制造「品牌 | 入口」观感');
+  }
+  // ② 视觉分组：aria-hidden 的分隔节点必须插在「工作台」之后（history 之前）
+  if (!/meta\.key === 'history' && \(\s*<span className="tab-divider" aria-hidden="true"/s.test(appSrc)) {
+    throw new Error('R3/WB-03: 顶栏缺工作台之后的分隔节点，或分隔位置错误');
+  }
+  if (!/\.tab-divider\s*\{[^}]*width:\s*1px/s.test(baseCss)
+      || !/\.tab-divider\s*\{[^}]*pointer-events:\s*none/s.test(baseCss)) {
+    throw new Error('R3/WB-03: .tab-divider 样式缺失（1px 轻分隔 / 不吞点击）');
+  }
+  // ③ 兼容性钉子：六个 tab 的 key/id、顺序与持久化键不得漂移
+  const expectedOrder = "['status', 'workbench', 'history', 'apps', 'console', 'config']";
+  if (!appSrc.includes(`const TAB_ORDER: Tab[] = ${expectedOrder};`)) {
+    throw new Error('R3/WB-03: TAB_ORDER 被改动（会破坏 Ctrl+1..6 与 roving tabindex）');
+  }
+  if (!appSrc.includes("const TAB_STORAGE_KEY = 'autoflow-executor-tab';")) {
+    throw new Error('R3/WB-03: TAB_STORAGE_KEY 被改动（会丢失用户上次停留的页签）');
+  }
+  for (const id of ['status-tab', 'workbench-tab', 'history-tab', 'apps-tab', 'console-tab', 'config-tab']) {
+    if (!appSrc.includes(`id: '${id}'`)) throw new Error(`R3/WB-03: tab id ${id} 丢失`);
+  }
+}
+
+console.log('renderer selftest: design tokens, accessibility, contrast, focus, layout, spacing, IPC anchors, F-21/F-22/F-37, DSK-05, PERF-DSK-01, SEC-DSK-01, EXP-04/05/06/09, ErrorBoundary, NETOPT-7⑤⑥, tab roving+persist, app-management, N-04 renderer bilingual parity (all migrated pages/components), audit B-3/B-6/B-8/B-9/B-11, UX-walkthrough ①-⑥, export/import extension pack guards, 4.2 release notes, 5.2 diagnostic report, 2.1 concurrency gauge, 5.1 health panel, R102-A1 renderer/preload five-axis audit (theme sync sendSync whitelist + Web Storage credential-key ban), R7-B config-io layer, R-UX apps/config/history/status pure-logic selftests, T1/T2/T3/T4 read-failure honesty guards, R3/WB-03 topbar grouping passed');

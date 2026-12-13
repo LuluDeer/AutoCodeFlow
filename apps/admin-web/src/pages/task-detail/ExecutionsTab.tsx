@@ -73,6 +73,7 @@ import ArtifactsList from '../../components/ArtifactsList';
 import StateError from '../../components/StateError';
 import ExecMobileCard, { type ExecCardStatus } from '../executions/mobileCards';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { useListTableCompact } from '../task-list/useListTableCompact';
 import { EXEC_PAGE_SIZE } from './exec-page-clamp';
 
 const { Text } = Typography;
@@ -143,6 +144,8 @@ export default function ExecutionsTab({
   const { t } = useTranslation();
   const statusLabels = STATUS_LABEL(t);
   const isMobile = useIsMobile();
+  // AD-01：<1440 收掉触发/执行器/耗时三个低优先列，操作列首屏可见（1024 无内部横滚）。
+  const compact = useListTableCompact();
   const mobileStatusMap: Record<string, ExecCardStatus> = Object.fromEntries(
     Object.entries(statusLabels).map(([status, label]) => [
       status,
@@ -162,17 +165,17 @@ export default function ExecutionsTab({
   } as const;
   const execColumns = [
     {
-      title: t('taskDetail.col.status'), dataIndex: 'status', width: 116,
+      title: t('taskDetail.col.status'), dataIndex: 'status', key: 'status', width: 116,
       render: (s: string) => <Badge status={EXECUTION_BADGE_STATUS[s] ?? 'default'} text={statusLabels[s] || s} />,
     },
     {
-      title: t('taskDetail.col.trigger'), dataIndex: 'triggerType', width: 108,
+      title: t('taskDetail.col.trigger'), dataIndex: 'triggerType', key: 'trigger', width: 108,
       ...hideOnMobile,
       // UX-06：此前渲染裸枚举（cron / fixed_rate / manual）。
       render: (v: string) => <Text type="secondary" style={{ fontSize: 12 }}>{triggerLabel(v, t) || '—'}</Text>,
     },
     {
-      title: t('taskDetail.col.executor'), dataIndex: 'executorAddress', width: 140, ellipsis: true,
+      title: t('taskDetail.col.executor'), dataIndex: 'executorAddress', key: 'executor', width: 140, ellipsis: true,
       responsive: ['md'] as import('antd/es/_util/responsiveObserver').Breakpoint[],
       // ADR-017 阶段 3（决策 §7）：主显可读名（员工给机器起的名字），地址降为
       // tooltip 副信息——地址仍是**诊断身份**（「到底哪台」），故不删除。
@@ -191,7 +194,7 @@ export default function ExecutionsTab({
       },
     },
     {
-      title: t('taskDetail.col.startTime'), dataIndex: 'startTime', width: 140,
+      title: t('taskDetail.col.startTime'), dataIndex: 'startTime', key: 'startTime', width: 140,
       render: (v: string) => v ? (
         <Tooltip title={formatDateTime(v)}>
           <Text style={{ fontSize: 12 }}>{formatRelativeTime(v, t)}</Text>
@@ -199,12 +202,12 @@ export default function ExecutionsTab({
       ) : '—',
     },
     {
-      title: t('taskDetail.col.duration'), dataIndex: 'duration', width: 80,
+      title: t('taskDetail.col.duration'), dataIndex: 'duration', key: 'duration', width: 80,
       ...hideOnMobile,
       render: (v: number) => v != null ? <Text style={{ fontSize: 12 }}>{formatDuration(v, t)}</Text> : '—',
     },
     {
-      title: t('taskDetail.col.error'), dataIndex: 'errorMessage', ellipsis: true, minWidth: 330,
+      title: t('taskDetail.col.error'), dataIndex: 'errorMessage', key: 'error', ellipsis: true, minWidth: 330,
       render: (v: string) => v ? <Text type="danger" style={{ fontSize: 12 }}>{v}</Text> : '—',
     },
     {
@@ -231,6 +234,9 @@ export default function ExecutionsTab({
       ),
     },
   ];
+  const shownColumns = compact
+    ? execColumns.filter((c) => !['trigger', 'executor', 'duration'].includes(String(c.key)))
+    : execColumns;
 
   return (
     <Card
@@ -301,7 +307,7 @@ export default function ExecutionsTab({
           ) : (
           <Table<TaskExecution>
             rowKey="id"
-            columns={execColumns}
+            columns={shownColumns}
             dataSource={executions}
             rowSelection={{
               type: 'radio',
@@ -313,7 +319,7 @@ export default function ExecutionsTab({
             // UI-09：次要列窄屏收起（CSS 媒体查询 .ui09-hide-mobile）+ 横向滚动兜底（值班手机看失败原因）
             // UI 打磨：scroll.x 与列宽合计校准——定宽列 90+80+140+140+80+100=630，
             // 加错误摘要弹性列最小宽 330 → 960（原 620 小于定宽合计，窄屏挤压折行）
-            scroll={{ x: 960 }}
+            scroll={{ x: compact ? 700 : 1014 }}
             pagination={{
               total: execTotal,
               pageSize: EXEC_PAGE_SIZE,

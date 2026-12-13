@@ -13,7 +13,7 @@
  * 两个同名 `workbench-composer-file` 输入框按「更多选项」展开态二选一挂载，
  * 任意时刻 DOM 中只有一个（单测按此取节点）。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Input, Popconfirm, Popover, Space, Tag, Tooltip, Typography } from 'antd';
 import { DownOutlined, PaperClipOutlined, SendOutlined, SettingOutlined, StopOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -37,6 +37,17 @@ import type { ComposerCadence } from '../../pages/workbench/types-public';
 const { Text } = Typography;
 
 const CADENCES: ComposerCadence[] = ['once', 'hourly', 'daily', 'weekly', 'monthly'];
+
+/**
+ * AR-04（R374）：频次 chip 的点击盒下限 24×24。
+ *
+ * `styles/workbench-v5.css` 把 `.cxwb-chip-btn` 压到 `height: 22px`（hero 底栏
+ * 与 ≤1360px 紧凑档各写了一次），真 Chromium 实测 38×22 / 51×22——低于
+ * 24px 最小点击目标。这里用**内联** minHeight/height 抬到 24（内联优先于类），
+ * 不动那份样式表（它有 hero / ≤1360 / ≤768 多档，改一处会牵动底栏换行）。
+ * 只改高度不改横向 padding：chip 宽度不变，1024/1440 底栏换行行为不受影响。
+ */
+const CADENCE_CHIP_HIT_STYLE = { height: 24, minHeight: 24 } as const;
 
 export const WORKBENCH_ATTACHMENT_MAX_BYTES = 1024 * 1024;
 export const WORKBENCH_ATTACHMENT_TOTAL_BYTES = 4 * 1024 * 1024;
@@ -159,7 +170,9 @@ export interface ComposerDraft {
 }
 
 export interface WorkbenchComposerProps {
-  onSend: (draft: ComposerDraft) => void;
+  onSend: (draft: ComposerDraft) => void | false | Promise<boolean>;
+  onDraftChange?: (dirty: boolean) => void;
+  textOnly?: boolean;
   onCancel: () => void;
   /** 跨切片契约：传入后停止按钮改为 Popconfirm，只有确认才真正取消。 */
   cancelConfirmation?: { description: string; okText: string; cancelText: string };
@@ -175,7 +188,7 @@ export interface WorkbenchComposerProps {
 }
 
 export default function WorkbenchComposer({
-  onSend, onCancel, cancelConfirmation, running, sending, disabled, initialPrompt = '', initialCadence = 'once', seedToken = 0, hero = false,
+  onSend, onDraftChange, textOnly = false, onCancel, cancelConfirmation, running, sending, disabled, initialPrompt = '', initialCadence = 'once', seedToken = 0, hero = false,
 }: WorkbenchComposerProps) {
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -188,6 +201,7 @@ export default function WorkbenchComposer({
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const lastSeedTokenRef = useRef(seedToken);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     const tokenChanged = lastSeedTokenRef.current !== seedToken;
@@ -211,6 +225,11 @@ export default function WorkbenchComposer({
   const trimmed = prompt.trim();
   const canSend = trimmed.length > 0 && !disabled && !sending;
   const attachmentNames = attachments.map((item) => item.name);
+  const dirty = prompt.length > 0 || attachments.length > 0 || params.some(({ key, value }) => key || value) || cadence !== initialCadence;
+  useLayoutEffect(() => {
+    onDraftChange?.(dirty);
+    return () => onDraftChange?.(false);
+  }, [dirty, onDraftChange]);
 
   const acceptAttachments = (incoming: ComposerAttachment[]): boolean => {
     if (incoming.length === 0) return true;
@@ -240,8 +259,8 @@ export default function WorkbenchComposer({
     return true;
   };
 
-  const submit = () => {
-    if (!canSend) return;
+  const submit = async () => {
+    if (!canSend || submittingRef.current) return;
     const record: Record<string, string> = {};
     for (const item of params) {
       const key = item.key.trim();
@@ -253,19 +272,27 @@ export default function WorkbenchComposer({
       params: record,
       attachmentNames,
     };
-    if (attachments.length > 0) {
-      stageAttachments(attachments);
+    if (!textOnly && attachments.length > 0) {
       Object.defineProperty(draft, 'attachments', {
         value: attachments,
         enumerable: false,
         configurable: true,
         writable: true,
       });
-      setAttachmentNotice(t('diagwb.attach.backendUnsupported'));
-    } else {
-      setAttachmentNotice(null);
+      stageAttachments(attachments);
     }
-    onSend(draft);
+    const result = onSend(draft);
+    if (result === false) return;
+    if (result) {
+      const submittedSeed = lastSeedTokenRef.current;
+      submittingRef.current = true;
+      try {
+        if (!(await result) || submittedSeed !== lastSeedTokenRef.current) return;
+      } finally {
+        submittingRef.current = false;
+      }
+    }
+    setAttachmentNotice(!textOnly && attachments.length > 0 ? t('diagwb.attach.backendUnsupported') : null);
     setPrompt('');
     setParams([]);
     setAttachments([]);
@@ -416,6 +443,9 @@ export default function WorkbenchComposer({
           size="small"
           type="text"
           className="cxwb-chip-btn"
+          // AR-04：24px 点击盒（见 CADENCE_CHIP_HIT_STYLE）。可访问名 = 按钮文字
+          // （单次/每小时/…），组名由外层 role="group" aria-label 提供。
+          style={CADENCE_CHIP_HIT_STYLE}
           aria-pressed={cadence === value}
           onClick={() => setCadence(value)}
           disabled={disabled}
@@ -453,7 +483,7 @@ export default function WorkbenchComposer({
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            submit();
+            void submit();
           }
         }}
         placeholder={t('workbench.composer.placeholder')}
@@ -502,7 +532,7 @@ export default function WorkbenchComposer({
         </Text>
       ) : null}
 
-      {moreOpen ? (
+      {moreOpen && !textOnly ? (
         <div className="cxwb-composer-more" data-testid="workbench-composer-more-body">
           <Popover content={kvEditor} title={t('workbench.params.title')} trigger="click" placement="topLeft">
             <Button size="small" type="text" disabled={disabled}>{t('workbench.params.button')}</Button>
@@ -514,7 +544,7 @@ export default function WorkbenchComposer({
 
       <div className="cxwb-composer-foot">
         <div className="cxwb-composer-left">
-          <Button
+          {!textOnly ? <Button
             type="text"
             size="small"
             className="cxwb-more-toggle"
@@ -526,8 +556,8 @@ export default function WorkbenchComposer({
           >
             <span className="cxwb-more-label">{t('workbench.v2.moreOptions')}</span>
             {moreOpen ? <UpOutlined aria-hidden /> : <DownOutlined aria-hidden />}
-          </Button>
-          <Tooltip title={t('workbench.attach.hint')}>
+          </Button> : null}
+          {!textOnly ? <Tooltip title={t('workbench.attach.hint')}>
             <Button
               size="small"
               type="text"
@@ -539,8 +569,8 @@ export default function WorkbenchComposer({
             >
               <span className="cxwb-attach-label">{t('workbench.attach.button')}</span>
             </Button>
-          </Tooltip>
-          {hero && wideFooter ? cadenceGroup : null}
+          </Tooltip> : null}
+          {!textOnly && hero && wideFooter ? cadenceGroup : null}
         </div>
 
         <div className="cxwb-composer-right">
@@ -561,7 +591,7 @@ export default function WorkbenchComposer({
             icon={<SendOutlined aria-hidden />}
             loading={sending}
             disabled={!canSend}
-            onClick={submit}
+            onClick={() => void submit()}
             data-testid="workbench-send"
           >
             {t('workbench.action.send')}
@@ -569,7 +599,7 @@ export default function WorkbenchComposer({
         </div>
       </div>
 
-      {!moreOpen ? fileInput : null}
+      {!textOnly && !moreOpen ? fileInput : null}
     </div>
   );
 }

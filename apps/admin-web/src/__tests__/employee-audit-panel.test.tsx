@@ -6,7 +6,7 @@
  * 分页保留；桌面仍走 Table。
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import EmployeeAuditPanel from '../pages/employee-detail/EmployeeAuditPanel';
 import { listAuditActions, type AuditActionListItem } from '../api/audit-actions';
 import { formatDateTime } from '../utils/timeFormat';
@@ -283,5 +283,30 @@ describe('EmployeeAuditPanel', () => {
       pageSize: 50,
     });
     expect(screen.getAllByTestId('audit-mobile-card')).toHaveLength(1);
+  });
+});
+
+/** R10-08：加载中只显示骨架，不得同时露出「暂无求值审计记录」。 */
+describe('R10-08 审计加载态', () => {
+  it('桌面首屏加载显示骨架且不渲染空态，数据返回后再显示空态', async () => {
+    let resolvePage: (value: ReturnType<typeof pageOf>) => void = () => undefined;
+    mockedList.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePage = resolve;
+      }),
+    );
+
+    render(<EmployeeAuditPanel employeeId="emp-1" />);
+
+    expect(await screen.findByTestId('page-skeleton')).toBeTruthy();
+    expect(screen.queryByText('暂无求值审计记录')).toBeNull();
+    expect(document.querySelector('.ant-empty')).toBeNull();
+
+    await act(async () => {
+      resolvePage(pageOf([]));
+    });
+
+    expect(await screen.findByText('暂无求值审计记录')).toBeTruthy();
+    expect(document.querySelector('.ant-empty')).toBeTruthy();
   });
 });

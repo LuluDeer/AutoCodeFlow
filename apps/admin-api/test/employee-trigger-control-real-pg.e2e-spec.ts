@@ -62,6 +62,7 @@ import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/179
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { CreateSystemEmployeeGrants1790000000216 } from "../src/migrations/1790000000216-CreateSystemEmployeeGrants";
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 import { CreateEmployeeGrantRequest1790000000222 } from "../src/migrations/1790000000222-CreateEmployeeGrantRequest";
 
 import { Employee } from "../src/modules/employee/entities/employee.entity";
@@ -233,6 +234,7 @@ beforeAll(async () => {
     new AddEmployeeGrantSystemPrincipal1790000000215(),
     new CreateSystemEmployeeGrants1790000000216(),
     new AddThreadSystemPrincipal1790000000217(),
+    new AddEmployeeClone1790000000231(),
     new CreateEmployeeGrantRequest1790000000222(),
   ]) {
     await migration.up(h.qr);

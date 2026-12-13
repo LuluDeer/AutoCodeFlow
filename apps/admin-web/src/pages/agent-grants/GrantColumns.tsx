@@ -15,9 +15,17 @@ import { displayCreator, policyLabelMap, within24h } from './shared';
 
 const { Text } = Typography;
 
-export function buildGrantColumns(t: TFunction): ColumnsType<AgentGrantInventoryItem> {
+export interface GrantColumnsOptions {
+  /** AR-389-02：<1440 收掉发起人/批准人两列并收紧其余列宽。 */
+  compact?: boolean;
+}
+
+export function buildGrantColumns(
+  t: TFunction,
+  { compact = false }: GrantColumnsOptions = {},
+): ColumnsType<AgentGrantInventoryItem> {
   const policyLabel = policyLabelMap(t);
-  return [
+  const columns: ColumnsType<AgentGrantInventoryItem> = [
     {
       title: t('agents.grantInventory.col.session'),
       key: 'session',
@@ -40,6 +48,7 @@ export function buildGrantColumns(t: TFunction): ColumnsType<AgentGrantInventory
     {
       title: t('agents.grantInventory.col.createdBy'),
       dataIndex: 'sessionCreatedBy',
+      key: 'createdBy',
       width: 160,
       render: (value: string | null) => {
         const { display, raw } = displayCreator(value);
@@ -50,6 +59,7 @@ export function buildGrantColumns(t: TFunction): ColumnsType<AgentGrantInventory
     {
       title: t('agents.grantInventory.col.tool'),
       dataIndex: 'toolName',
+      key: 'tool',
       width: 200,
       // 工具名是短码标识符，不得在词中断成两行；列宽不足时原生 title 兜底，不引新依赖。
       render: (toolName: string) => (
@@ -74,6 +84,7 @@ export function buildGrantColumns(t: TFunction): ColumnsType<AgentGrantInventory
     {
       title: t('agents.grantInventory.col.expiresAt'),
       dataIndex: 'expiresAt',
+      key: 'expiresAt',
       width: 180,
       render: (value: string | null) => {
         if (!value) return <Text type="secondary">—</Text>;
@@ -83,6 +94,7 @@ export function buildGrantColumns(t: TFunction): ColumnsType<AgentGrantInventory
     {
       title: t('agents.grantInventory.col.decidedBy'),
       dataIndex: 'decidedBy',
+      key: 'decidedBy',
       width: 140,
       render: (value: string | null) => value ?? '—',
     },
@@ -105,4 +117,18 @@ export function buildGrantColumns(t: TFunction): ColumnsType<AgentGrantInventory
       },
     },
   ];
+  if (!compact) return columns;
+  const widths: Record<string, number> = {
+    session: 180,
+    tool: 140,
+    policyState: 120,
+    expiresAt: 140,
+    action: 90,
+  };
+  return columns
+    .filter((column) => column.key !== 'createdBy' && column.key !== 'decidedBy')
+    .map((column) => {
+      const width = widths[String(column.key)];
+      return width === undefined ? column : { ...column, width };
+    });
 }

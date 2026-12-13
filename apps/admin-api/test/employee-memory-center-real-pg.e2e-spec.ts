@@ -50,6 +50,7 @@ import request from "supertest";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 import { AuditModule } from "../src/modules/audit/audit.module";
 import { AuditLog } from "../src/modules/audit/entities/audit-log.entity";
 import { AuditAction } from "../src/modules/employee/entities/audit-action.entity";
@@ -268,6 +269,7 @@ beforeAll(async () => {
   await new AddEmployeeTables1790000000209().up(qr);
   await new AddDigitalEmployeePhase1Tables1790000000211().up(qr);
   await new CreateAuditAction1790000000212().up(qr);
+  await new AddEmployeeClone1790000000231().up(qr);
 
   // 真 audit_logs 表（列形状逐字来自 1717473142678-InitialSchema，同 quota/batch spec）。
   await qr.query(`

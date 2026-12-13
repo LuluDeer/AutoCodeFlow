@@ -1,5 +1,5 @@
 /**
- * T3（P2）图表质感：Dashboard 主趋势图（执行量面积 + 日成功率折线）。
+ * T3（P2）图表质感：Dashboard 主趋势图（执行量面积 + 成功率摘要）。
  *
  * 从 DashboardPage 外提（棘轮：页面只留一行组件调用）。修复点：Recharts
  * 默认 Tooltip 白底黑字，在暗色 OLED 面上像一块贴纸；本组件统一传
@@ -11,11 +11,15 @@
  * 同时保留 `contentStyle`/`formatter` 供 UX 钉子的源码级断言）；图例用
  * `.cx-legend`；无数据居中 `.cx-empty`。
  *
+ * R7 / 审计 S2（2026-12）：去掉右轴成功率双 Y 轴。单 Y 轴只画次数，
+ * 成功/失败同轴堆叠（失败不再贴 0 基线）；成功率只在卡片脚注与 hover
+ * tooltip 里以文字呈现，不再作为第二条线。
+ *
  * 双重诚实：`readFailed` 仍渲染 `dashboard-trend-unavailable` 占位，绝不把
  * undefined 零填充成「每天 0 次」平线。
  */
 import {
-  AreaChart, Area, Line, XAxis, YAxis, CartesianGrid,
+  AreaChart, Area, XAxis, YAxis, CartesianGrid,
   Tooltip as RechartTooltip, Legend, ResponsiveContainer,
 } from 'recharts';
 import type { TrendSeriesPoint } from '../../utils/trendSeries';
@@ -51,6 +55,8 @@ interface TrendTipEntry {
   name?: string | number;
   value?: number | string | null;
   color?: string;
+  /** Recharts 原始数据点：success/failed 两条 series 都能带出同一天的 rate。 */
+  payload?: Partial<TrendSeriesPoint>;
 }
 
 /** 自定义 Tooltip：`.cx-chart-tip` 结构（暗色面读得清，行内等宽数字右对齐）。 */
@@ -63,6 +69,9 @@ function TrendTip({
   t: TrendChartProps['t'];
 }) {
   if (!active || !payload || payload.length === 0) return null;
+  // 单 Y 轴后 rate 不再是图表 series，但仍是同一数据点的口径摘要：
+  // 在 tooltip 末尾补一行文字，避免右轴或第二条线重新压平计数曲线。
+  const rate = payload[0]?.payload?.rate;
   return (
     <div className="cx-chart-tip dash5-chart-tip">
       <div className="cx-chart-tip-title">{label}</div>
@@ -75,6 +84,15 @@ function TrendTip({
           <span className="dash5-tip-value">{formatTrendValue(entry.value, entry.dataKey, t)}</span>
         </div>
       ))}
+      {rate != null ? (
+        <div className="cx-chart-tip-row" data-testid="trend-tip-rate">
+          <span className="dash5-tip-name">
+            <span className="dash5-tip-dot" style={{ background: CHART_COLORS.cpu }} aria-hidden />
+            {t('dashboard.trend.rate')}
+          </span>
+          <span className="dash5-tip-value">{formatTrendValue(rate, 'rate', t)}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -138,21 +156,12 @@ export default function TrendChart({ trendData, isDark, t, readFailed = false }:
             minTickGap={18}
             tick={{ fontSize: 11, fill: CHART_COLORS.axisText(isDark) }}
           />
-          {/* 双 Y 轴语义不变：左轴计数、右轴成功率 %。 */}
+          {/* 审计 S2：单 Y 轴（次数）。成功/失败同轴堆叠，失败不再贴 0 基线；
+              成功率只走卡片脚注与 tooltip 文字，不画右轴/第二条线。 */}
           <YAxis
             yAxisId="count"
             width={36}
             allowDecimals={false}
-            tickLine={false}
-            axisLine={false}
-            tick={{ fontSize: 11, fill: CHART_COLORS.axisText(isDark) }}
-          />
-          <YAxis
-            yAxisId="rate"
-            orientation="right"
-            domain={[0, 100]}
-            unit="%"
-            width={44}
             tickLine={false}
             axisLine={false}
             tick={{ fontSize: 11, fill: CHART_COLORS.axisText(isDark) }}
@@ -168,13 +177,14 @@ export default function TrendChart({ trendData, isDark, t, readFailed = false }:
             cursor={{ stroke: CHART_COLORS.grid(isDark), strokeDasharray: '3 3' }}
           />
           <Legend content={<ChartLegend />} />
-          {/* 折线/面积关闭生长动画：本页指标每 10s 由 SSE/轮询失效重取，
+          {/* 面积关闭生长动画：本页指标每 10s 由 SSE/轮询失效重取，
               默认 1.5s 动画会让每次刷新都重播一遍（视觉噪音），也让取证截图
               在动画中段抓到空图。静默重绘更符合「控制台仪表」的读数预期。 */}
           <Area
             yAxisId="count"
             type="monotone"
             dataKey="success"
+            stackId="runs"
             name={t('dashboard.trend.success')}
             stroke={CHART_COLORS.success}
             fill="url(#gradSuccess)"
@@ -185,21 +195,11 @@ export default function TrendChart({ trendData, isDark, t, readFailed = false }:
             yAxisId="count"
             type="monotone"
             dataKey="failed"
+            stackId="runs"
             name={t('dashboard.trend.failed')}
             stroke={CHART_COLORS.failed}
             fill="url(#gradFailed)"
             strokeWidth={2}
-            isAnimationActive={false}
-          />
-          <Line
-            yAxisId="rate"
-            type="monotone"
-            dataKey="rate"
-            name={t('dashboard.trend.rate')}
-            stroke={CHART_COLORS.cpu}
-            strokeWidth={2}
-            dot={false}
-            connectNulls={false}
             isAnimationActive={false}
           />
         </AreaChart>

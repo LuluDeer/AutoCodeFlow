@@ -79,6 +79,7 @@ import {
 } from "../task/block-strategy-gate";
 // MUTEX-01：互斥组快照解析（执行入队时从 task→application 带下）。
 import { resolveTaskMutexGroupId } from "../task/execution-mutex";
+import { buildScheduleExecutionTriggerColumns } from "../task/execution-trigger.util";
 import { Executor, ExecutorStatus } from "../executor/entities/executor.entity";
 import { ExecutorService } from "../executor/executor.service";
 import {
@@ -3878,6 +3879,11 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
           status: ExecutionStatus.PENDING,
           params: taskRecord.params,
           triggerType,
+          // ADR-048：调度触发的来源谱系（source=schedule、client=internal、
+          // 服务端生成 correlationId；无父执行）。
+          ...buildScheduleExecutionTriggerColumns((message) =>
+            this.logger.warn(message),
+          ),
           taskVersion: taskRecord.currentVersion,
           // MUTEX-01：互斥组快照（task→application 一次主键查询；任务未挂
           // 应用/应用未挂组时为 null，零额外查询）。

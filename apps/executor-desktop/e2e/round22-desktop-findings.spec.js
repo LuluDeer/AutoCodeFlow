@@ -84,6 +84,7 @@ test.describe('Round 22 桌面端真机缺陷', () => {
     // 只用主进程入口重开窗口（openStatusTab 与托盘「查看状态」同一实现），
     // 任何环境都执行。
     const userData = tmpDir('acf-r22-sendsync-');
+    fs.writeFileSync(path.join(userData, 'close-tip-shown.json'), JSON.stringify({ shown: true }));
     const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
     try {
       const status = await completeWizard(app);
@@ -113,6 +114,7 @@ test.describe('Round 22 桌面端真机缺陷', () => {
 
   test('①b 托盘重开：有托盘宿主时查看状态 / 关窗后重开都落到状态页', async () => {
     const userData = tmpDir('acf-r22-tray-');
+    fs.writeFileSync(path.join(userData, 'close-tip-shown.json'), JSON.stringify({ shown: true }));
     const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
     try {
       const status = await completeWizard(app);

@@ -5,6 +5,12 @@
  * 下直接 import 断言。Run via: npm run test:main
  */
 import * as assert from 'node:assert';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import ts from 'typescript';
+import * as notifierRulesModule from './notifier-rules';
+import * as uiLanguageModule from './ui-language';
+import * as uiTextsModule from './ui-texts';
 import {
   TASK_NAME_MAX_LEN,
   META_KNOWN_LIMIT,
@@ -25,7 +31,432 @@ import {
   NOTIFY_COALESCE_WINDOW_MS,
 } from './notifier-rules';
 
+/**
+ * R5：Notifier 真实行为面替身。notifier.ts 顶层 import electron，裸 Node 不能
+ * 直接 import；这里用 typescript.transpileModule + require shim（同
+ * token-crypto.selftest 的 config-store 做法）加载**真实** notifier.ts，
+ * 只把 electron.Notification/logger 换成记录替身，从而真执行 notify() 的
+ * 开关 / 静默 / 合并 / 点击路由分支，而不是复刻一份逻辑。
+ */
+class FakeNotification {
+  static isSupportedFlag = true;
+  /** TR-08：模拟通知服务异常/权限拒绝时 show() 抛错。 */
+  static throwOnShow = false;
+  static instances: FakeNotification[] = [];
+  title: string;
+  body: string;
+  silent: boolean;
+  shown = 0;
+  private handlers = new Map<string, () => void>();
+
+  constructor(options: { title: string; body: string; silent?: boolean }) {
+    this.title = options.title;
+    this.body = options.body;
+    this.silent = options.silent === true;
+    FakeNotification.instances.push(this);
+  }
+
+  static isSupported(): boolean {
+    return FakeNotification.isSupportedFlag;
+  }
+
+  static reset(): void {
+    FakeNotification.instances = [];
+    FakeNotification.isSupportedFlag = true;
+    FakeNotification.throwOnShow = false;
+  }
+
+  on(event: string, cb: () => void): this {
+    this.handlers.set(event, cb);
+    return this;
+  }
+
+  show(): void {
+    if (FakeNotification.throwOnShow) throw new Error('audit: notification service unavailable');
+    this.shown += 1;
+  }
+
+  click(): void {
+    this.handlers.get('click')?.();
+  }
+}
+
+function loadNotifierModule(): {
+  Notifier: new () => {
+    getUiLanguage: ((() => string | undefined) | null);
+    onOpenStatusCallback: (() => void) | null;
+    onOpenWorkbenchCallback: (() => void) | null;
+    notifyLocalSessionAttention: (payload: unknown) => void;
+    getLastFailure: () => { reason: string; time: number } | null;
+    setEnabled: (enabled: boolean) => void;
+    setQuietHours: (cfg: { enabled: boolean; start: string; end: string }) => void;
+    coalesced: Map<string, unknown>;
+  };
+  shouldEmitLocalSessionAttention: (previous: string | undefined, next: string) => boolean;
+  localSessionAttentionTitle: (raw: unknown) => string | null;
+  localSessionFailureReason: (raw: unknown) => string | null;
+} {
+  const sourcePath = path.join(__dirname, '..', 'src', 'main', 'notifier.ts');
+  const js = ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+    fileName: 'notifier.ts',
+  }).outputText;
+  const mod: { exports: Record<string, unknown> } = { exports: {} };
+  const fakeLogger = {
+    info: () => undefined,
+    debug: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+  };
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, (spec: string) => {
+    if (spec === 'electron') return { Notification: FakeNotification, app: { getLocale: () => 'en' } };
+    if (spec === 'fs') return fs;
+    if (spec === 'path') return path;
+    if (spec === './logger') return fakeLogger;
+    if (spec === './notifier-rules') return notifierRulesModule;
+    if (spec === './ui-language') return uiLanguageModule;
+    if (spec === './ui-texts') return uiTextsModule;
+    throw new Error(`notifier selftest: unmocked dependency ${spec}`);
+  });
+  return mod.exports as ReturnType<typeof loadNotifierModule>;
+}
+
+function localSessionAttentionSelftest(): void {
+  const notifierModule = loadNotifierModule();
+
+  // ── 去重判据：只在进入 waiting_approval / failed 的那一次事件为真 ──
+  const emit = notifierModule.shouldEmitLocalSessionAttention;
+  assert.equal(emit(undefined, 'waiting_approval'), true, '首次进入待审批要提醒');
+  assert.equal(emit('running', 'waiting_approval'), true, 'running → waiting_approval 要提醒');
+  assert.equal(emit('queued', 'waiting_approval'), true, 'queued → waiting_approval 要提醒');
+  assert.equal(emit('waiting_approval', 'waiting_approval'), false, '同状态重复事件不得重复提醒');
+  assert.equal(emit('waiting_approval', 'running'), false, '离开待审批不提醒');
+  assert.equal(emit('failed', 'waiting_approval'), true, '失败后重新进入审批要提醒（fail-safe）');
+  assert.equal(emit('waiting_approval', 'failed'), true, 'waiting_approval → failed 要提醒（状态变了）');
+  assert.equal(emit('failed', 'failed'), false, 'failed 同状态重复事件不得重复提醒');
+  assert.equal(emit('failed', 'running'), false, 'failed → running（重试）不提醒');
+  assert.equal(emit('running', 'failed'), true, 'running → failed 要提醒');
+
+  // ── 标题安全：绝对路径一律丢弃，回退通用文案 ──
+  const safeTitle = notifierModule.localSessionAttentionTitle;
+  assert.equal(safeTitle('修复登录'), '修复登录', '普通标题原样保留');
+  assert.equal(safeTitle('  修复   登录  '), '修复 登录', '空白折叠');
+  assert.equal(safeTitle('看看 /Users/me/secret 的日志'), null, 'POSIX 绝对路径必须丢弃');
+  assert.equal(safeTitle('C:\\Users\\me\\secret\\a.txt'), null, 'Windows 绝对路径必须丢弃');
+  assert.equal(safeTitle('\\\\server\\share\\x'), null, 'UNC 路径必须丢弃');
+  assert.equal(safeTitle(''), null, '空标题回退通用文案');
+
+  // ── 真实 Notifier.notifyLocalSessionAttention：文案 / target / coalesceKey / 点击 ──
+  FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  let statusClicks = 0;
+  let workbenchClicks = 0;
+  notifier.onOpenStatusCallback = () => { statusClicks += 1; };
+  notifier.onOpenWorkbenchCallback = () => { workbenchClicks += 1; };
+
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-1',
+    status: 'waiting_approval',
+    title: '修复登录页',
+    goal: '帮我修复登录页在 /Users/me/app 下的问题',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '待审批事件必须弹一条通知');
+  const first = FakeNotification.instances[0];
+  assert.equal(first.title, '本地会话待审批', '标题走 uiText zh 文案');
+  assert.ok(first.body.includes('修复登录页'), '正文带会话标题');
+  assert.ok(!first.body.includes('/Users/'), '正文不得出现绝对路径');
+  assert.ok(first.shown === 1, '通知必须 show()');
+  assert.ok(notifier.coalesced.has('local-approval:s-approval-1'), 'coalesceKey 必须是 local-approval:<sessionId>');
+  first.click();
+  assert.equal(workbenchClicks, 1, '点击必须路由到工作台回调');
+  assert.equal(statusClicks, 0, '点击不得回落状态窗');
+
+  // 同会话重复事件（合并窗口内）：复用同一条 notification，不新增实例。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-1',
+    status: 'waiting_approval',
+    title: '修复登录页',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '同会话重复通知必须复用（coalesce）');
+  assert.equal(first.shown, 2, '复用路径必须再次 show');
+
+  // 静默时段：不弹新通知（已有条目保持不动）。
+  notifier.setQuietHours({ enabled: true, start: '00:00', end: '23:59' });
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-2',
+    status: 'waiting_approval',
+    title: '静默会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '静默时段内不得弹通知');
+  notifier.setQuietHours({ enabled: false, start: '00:00', end: '23:59' });
+
+  // 总开关关闭：不弹。
+  notifier.setEnabled(false);
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-3',
+    status: 'waiting_approval',
+    title: '关闭会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, 'notifyEnabled=false 时不得弹通知');
+  notifier.setEnabled(true);
+
+  // 系统通知不支持：静默跳过（不抛错）。
+  FakeNotification.isSupportedFlag = false;
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-4',
+    status: 'waiting_approval',
+    title: '不支持会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 1, 'Notification.isSupported()=false 时不得弹通知');
+
+  // 恢复系统通知支持，供后续英文界面用例使用（failed 通知用例见独立函数）。
+  FakeNotification.isSupportedFlag = true;
+
+  // 英文界面文案。
+  notifier.getUiLanguage = () => 'en';
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-approval-6',
+    status: 'waiting_approval',
+    title: 'Fix login',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 2, '英文界面也要弹通知');
+  assert.equal(FakeNotification.instances[1].title, 'Local session awaiting approval', '英文标题走 uiText en 文案');
+
+  // ── 接线锚点：ipc 事件桥 / index 注入 / window-manager / preload 白名单 ──
+  const root = path.join(__dirname, '..', 'src');
+  const ipc = fs.readFileSync(path.join(root, 'main', 'local-agent', 'ipc.ts'), 'utf8');
+  const index = fs.readFileSync(path.join(root, 'main', 'index.ts'), 'utf8');
+  const wm = fs.readFileSync(path.join(root, 'main', 'window-manager.ts'), 'utf8');
+  const preload = fs.readFileSync(path.join(root, 'preload', 'index.ts'), 'utf8');
+  assert.ok(ipc.includes('setLocalSessionAttentionHandler'), 'ipc 必须暴露可注入回调');
+  assert.ok(ipc.includes('shouldEmitLocalSessionAttention(previousStatus, nextStatus)'),
+    'ipc 事件桥必须用纯函数做状态转移去重');
+  assert.ok(index.includes('notifier.onOpenWorkbenchCallback = () => windowManager.openWorkbenchTab()'),
+    'index 必须把工作台点击路由接到 windowManager');
+  assert.ok(index.includes('setLocalSessionAttentionHandler((e) => notifier.notifyLocalSessionAttention(e))'),
+    'index 必须注入 notifier 通知器');
+  assert.ok(wm.includes('openWorkbenchTab(): void'), 'window-manager 必须提供 openWorkbenchTab');
+  assert.ok(preload.includes("'status', 'workbench', 'history', 'apps', 'console', 'config'"),
+    'preload switch-tab 白名单必须与渲染层 TAB_WHITELIST 对齐（workbench/console）');
+}
+
+/**
+ * R6：失败通知真实行为面替身（加载方式同 localSessionAttentionSelftest）。
+ * 覆盖：进入 failed 的去重真值、文案 / coalesceKey / 点击路由、静默时段、
+ * 标题含路径回退、失败原因含路径/凭据时整段丢弃。
+ */
+function localSessionFailedSelftest(): void {
+  const notifierModule = loadNotifierModule();
+
+  // ── 去重判据真值表：进入 failed 才为真，同状态/离开不报 ──
+  const emit = notifierModule.shouldEmitLocalSessionAttention;
+  assert.equal(emit(undefined, 'failed'), true, '首次进入 failed 要提醒');
+  assert.equal(emit('running', 'failed'), true, 'running → failed 要提醒');
+  assert.equal(emit('waiting_approval', 'failed'), true, 'waiting_approval → failed 要提醒（状态变了）');
+  assert.equal(emit('failed', 'failed'), false, 'failed 同状态重复事件不得重复提醒');
+  assert.equal(emit('failed', 'running'), false, 'failed → running（重试）不提醒');
+  assert.equal(emit('succeeded', 'failed'), true, 'succeeded → failed 要提醒');
+
+  // ── 失败原因清洗：路径/凭据整段丢弃，超长截断 ≤80 ──
+  const reasonOf = notifierModule.localSessionFailureReason;
+  assert.equal(reasonOf('模型连接超时（第 3 次重试）'), '模型连接超时（第 3 次重试）', '普通原因保留');
+  assert.equal(reasonOf('读取 /Users/me/secret/config.json 失败'), null, '原因含 POSIX 路径整段丢弃');
+  assert.equal(reasonOf('读取"/Users/me/secret/config.json"失败'), null, '原因含引号粘连路径整段丢弃');
+  assert.equal(reasonOf('C:\\Users\\me\\secret\\a.txt 不存在'), null, '原因含 Windows 路径整段丢弃');
+  assert.equal(reasonOf('apiKey=sk-abcdefgh12345678'), null, '原因含凭据整段丢弃');
+  const longReason = reasonOf('x'.repeat(200));
+  assert.ok(longReason !== null && longReason.length <= 80 && longReason.endsWith('…'), '原因截断 ≤80 字');
+
+  // ── 真实 Notifier：failed 弹一次、文案 / coalesceKey / 点击路由 ──
+  FakeNotification.reset();
+  const notifier = new notifierModule.Notifier();
+  notifier.getUiLanguage = () => 'zh';
+  let statusClicks = 0;
+  let workbenchClicks = 0;
+  notifier.onOpenStatusCallback = () => { statusClicks += 1; };
+  notifier.onOpenWorkbenchCallback = () => { workbenchClicks += 1; };
+
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-1',
+    status: 'failed',
+    title: '修复登录页',
+    goal: '...',
+    error: '模型连接超时（第 3 次重试）',
+  });
+  assert.equal(FakeNotification.instances.length, 1, 'failed 事件必须弹一条通知');
+  const failed = FakeNotification.instances[0];
+  assert.equal(failed.title, '任务失败', '失败通知标题走 uiText zh 文案');
+  assert.ok(failed.body.includes('修复登录页'), '失败正文带清洗后的会话标题');
+  assert.ok(failed.body.includes('模型连接超时'), '失败正文带失败原因摘要');
+  assert.ok(failed.shown === 1, '失败通知必须 show()');
+  assert.ok(notifier.coalesced.has('local-failed:s-failed-1'), 'coalesceKey 必须是 local-failed:<sessionId>');
+  failed.click();
+  assert.equal(workbenchClicks, 1, '点击失败通知必须路由到工作台回调');
+  assert.equal(statusClicks, 0, '点击失败通知不得回落状态窗');
+
+  // 同会话重复 failed：合并窗口内复用同一条通知，不新增实例（不重复刷屏）。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-1',
+    status: 'failed',
+    title: '修复登录页',
+    goal: '...',
+    error: '模型连接超时（第 3 次重试）',
+  });
+  assert.equal(FakeNotification.instances.length, 1, '同会话重复失败通知必须复用（coalesce）');
+  assert.equal(failed.shown, 2, '复用路径必须再次 show');
+
+  // 原因含绝对路径 → 整段丢弃，只保留标题文案。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-2',
+    status: 'failed',
+    title: '修复登录页',
+    goal: '...',
+    error: '读取 /Users/me/secret/config.json 失败',
+  });
+  assert.equal(FakeNotification.instances.length, 2, '新会话失败必须弹通知');
+  const pathReason = FakeNotification.instances[1];
+  assert.ok(!pathReason.body.includes('/Users/'), '失败正文不得出现绝对路径');
+  assert.ok(pathReason.body.includes('修复登录页'), '原因被丢弃后仍保留标题');
+
+  // 标题含绝对路径 → 回退通用文案（复用 localSessionAttentionTitle）。
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-3',
+    status: 'failed',
+    title: '看看 /Users/me/secret 的日志',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 3, '标题不安全也不得丢通知');
+  assert.equal(
+    FakeNotification.instances[2].body,
+    '有本地会话执行失败，点击回到工作台查看',
+    '标题含绝对路径时回退通用文案',
+  );
+
+  // 静默时段：failed 也不弹。
+  notifier.setQuietHours({ enabled: true, start: '00:00', end: '23:59' });
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-4',
+    status: 'failed',
+    title: '静默失败会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 3, '静默时段内 failed 不得弹通知');
+  notifier.setQuietHours({ enabled: false, start: '00:00', end: '23:59' });
+
+  // 英文界面失败文案。
+  notifier.getUiLanguage = () => 'en';
+  notifier.notifyLocalSessionAttention({
+    sessionId: 's-failed-5',
+    status: 'failed',
+    title: 'Fix login',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, 4, '英文界面失败也要弹通知');
+  assert.equal(FakeNotification.instances[3].title, 'Task failed', '英文失败标题走 uiText en 文案');
+  assert.ok(FakeNotification.instances[3].body.includes('Fix login'), '英文失败正文带会话标题');
+}
+
+/**
+ * TR-08：系统通知不可用的降级状态。
+ *  · `Notification.isSupported()===false` → getLastFailure() 返回 not-supported；
+ *  · show() 抛错 → 返回 show-failed 且不崩；
+ *  · 后续成功发送 → 清除（设置页不显示陈旧提示）；
+ *  · 重复失败不新增通知实例（不重复弹）。
+ */
+function notifierFailureSelftest(): void {
+  const notifierModule = loadNotifierModule();
+
+  // 支持通知且尚未失败：无降级状态。
+  FakeNotification.reset();
+  const supported = new notifierModule.Notifier();
+  assert.equal(supported.getLastFailure(), null, 'Notification 可用时不得报降级');
+
+  // isSupported=false：即使还没调用 notify，getLastFailure 也主动探测并记录。
+  FakeNotification.isSupportedFlag = false;
+  const unsupported = supported.getLastFailure();
+  assert.ok(unsupported !== null, 'isSupported=false 必须记录降级状态');
+  assert.equal(unsupported!.reason, 'not-supported', '原因码必须是 not-supported');
+  assert.ok(
+    typeof unsupported!.time === 'number' && Number.isFinite(unsupported!.time) && unsupported!.time > 0,
+    '失败记录必须带可用的 time',
+  );
+
+  // 不重复弹：不支持时 notify 只记录，不构造/展示任何通知实例。
+  const before = FakeNotification.instances.length;
+  supported.notifyLocalSessionAttention({
+    sessionId: 's-tr08-unsupported',
+    status: 'waiting_approval',
+    title: '通知不可用会话',
+    goal: '...',
+  });
+  assert.equal(FakeNotification.instances.length, before, 'isSupported=false 时不得构造通知（不重复弹）');
+  assert.equal(supported.getLastFailure()!.reason, 'not-supported', 'notify 路径同样记录原因');
+
+  // show() 抛错：捕获后记录 show-failed，进程不崩。
+  FakeNotification.reset();
+  const failing = new notifierModule.Notifier();
+  FakeNotification.throwOnShow = true;
+  assert.doesNotThrow(() => {
+    failing.notifyLocalSessionAttention({
+      sessionId: 's-tr08-throw',
+      status: 'waiting_approval',
+      title: '通知服务异常会话',
+      goal: '...',
+    });
+  }, 'show() 抛错必须被 notifier 捕获（不得让主进程崩溃）');
+  const failed = failing.getLastFailure();
+  assert.ok(failed !== null, 'show() 抛错必须记录降级状态');
+  assert.equal(failed!.reason, 'show-failed', '原因码必须是 show-failed');
+
+  // 下一次成功发送必须清除降级状态（权限恢复后设置页不再误报）。
+  FakeNotification.throwOnShow = false;
+  failing.notifyLocalSessionAttention({
+    sessionId: 's-tr08-recovered',
+    status: 'waiting_approval',
+    title: '通知恢复会话',
+    goal: '...',
+  });
+  assert.equal(failing.getLastFailure(), null, '成功发送后必须清除降级状态');
+
+  // 接线锚点：主进程只读取数 + preload 桥 + 设置页提示（缺一段则用户看不到）。
+  const root = path.join(__dirname, '..', 'src');
+  const ipc = fs.readFileSync(path.join(root, 'main', 'ipc-handlers.ts'), 'utf8');
+  assert.ok(
+    ipc.includes("ipcMain.handle('notifier:get-last-failure'") &&
+      ipc.includes('notifier.getLastFailure()'),
+    'TR-08: ipc-handlers 必须注册 notifier:get-last-failure 并回 getLastFailure()',
+  );
+  const preload = fs.readFileSync(path.join(root, 'preload', 'index.ts'), 'utf8');
+  assert.ok(
+    preload.includes('getNotifierFailure') && preload.includes("'notifier:get-last-failure'"),
+    'TR-08: preload 必须暴露 getNotifierFailure() 桥',
+  );
+  const about = fs.readFileSync(
+    path.join(root, 'renderer', 'pages', 'config', 'AboutSection.tsx'),
+    'utf8',
+  );
+  assert.ok(
+    about.includes('getNotifierFailure') &&
+      about.includes("'cfgx.notifyUnavailable'") &&
+      about.includes('cfg-notify-unavailable'),
+    'TR-08: 设置页「系统通知」下方必须渲染降级提示（走 texts.ts 键）',
+  );
+}
+
 function main(): void {
+  localSessionAttentionSelftest();
+  localSessionFailedSelftest();
+  notifierFailureSelftest();
   // ── sanitizeNotifyText ────────────────────────────────────
   assert.equal(sanitizeNotifyText('my-task', 40), 'my-task', 'plain name passthrough');
   assert.equal(sanitizeNotifyText('  spaced   out  ', 40), 'spaced out', 'whitespace collapse');

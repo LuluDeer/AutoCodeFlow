@@ -1350,6 +1350,67 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
     effectBound: "call",
     resourceKind: "none",
   },
+  /**
+   * P1 S2 · control-plane, intentionally read-tier / not capability-gated。
+   *
+   * 它只新建内部 `employee_decision` 记录与 ask 展示消息：不触达业务对象、
+   * 不外发、不改变任何既有对象，也不执行裁决（收敛在中台由主脑/ADMIN 完成）。
+   * 请示权是员工的**控制面升级通道**——任何数字员工都必须能向主脑请示，
+   * 不应要求岗位 capability 授权；employee_chat 门禁对 read tier 不要求
+   * capability 映射，故保持 read tier 且不挂逐工具审批，不挂起当前回合。
+   * 暴露面由 SESSION_TOOL_ALLOWLIST 收窄为仅 employee_chat；下面的
+   * `isGenericReadTool` 显式把它排除在「所有只读工具」集合之外，避免借
+   * ops_watch / incident / employee_run 等白名单泄漏。
+   */
+  {
+    name: "raise_decision",
+    description:
+      "Raise a fact/strategy conflict for the employee brain to decide. " +
+      "Creates a proposed decision with a 30-minute SLA and an ask message in the " +
+      "session; it never suspends the current turn and never applies the choice.",
+    parameters: {
+      type: "object",
+      properties: {
+        kind: {
+          type: "string",
+          enum: ["fact", "strategy"],
+          description:
+            "fact = conflicting facts; strategy = conflicting advice",
+        },
+        subjectType: str(
+          "Business object type (customer | order | ticket | custom)",
+        ),
+        subjectId: str("Business object id"),
+        question: str("The conflict question to decide"),
+        options: {
+          type: "array",
+          minItems: 2,
+          items: {
+            type: "object",
+            properties: {
+              key: str("Stable option key (unique within this decision)"),
+              label: str("Human-readable option label"),
+              impact: str("Impact of choosing this option"),
+            },
+            required: ["key", "label", "impact"],
+            additionalProperties: false,
+          },
+          description: "At least two options with unique keys",
+        },
+        evidence: {
+          type: "array",
+          items: str("Evidence text"),
+          description: "Optional evidence snippets",
+        },
+      },
+      required: ["kind", "subjectType", "subjectId", "question", "options"],
+      additionalProperties: false,
+    },
+    freeTextFields: ["question", "options", "evidence"],
+    tier: "read",
+    effectBound: "call",
+    resourceKind: "none",
+  },
 ];
 
 /** 闸门与 LLM 可见的全集：收编工具 + 内部工具（设计文档 10 §调整2）。 */
@@ -1373,12 +1434,24 @@ export const AGENT_TOOL_BY_NAME: ReadonlyMap<string, AgentToolSpec> = new Map(
  * 阶段只做**收窄**，永远不可能把这里没有的工具放出去。
  */
 /**
+ * P1 S2：`raise_decision` 保持 read tier 是刻意的治理决定——它是员工的
+ * 控制面升级通道，**不应要求岗位 capability 授权**。但不能因此借任何
+ * 「所有只读工具」过滤表达式泄漏到 ops_watch / incident / employee_run；
+ * 只在 employee_chat allowlist 里显式放行。
+ */
+const EMPLOYEE_CHAT_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "raise_decision",
+]);
+const isGenericReadTool = (t: AgentToolSpec): boolean =>
+  t.tier === "read" && !EMPLOYEE_CHAT_ONLY_TOOLS.has(t.name);
+
+/**
  * 只读工具名集合（`tier === "read"`）。供纯只读会话类型（`ops_watch` / `plan` /
  * `employee_chat`）共用，避免同一过滤表达式散落多处；冻结数组，下游只能读、
  * 不能就地改写。
  */
 const READ_ONLY_TOOL_NAMES: readonly string[] = Object.freeze(
-  ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map((t) => t.name),
+  ALL_AGENT_TOOL_SPECS.filter(isGenericReadTool).map((t) => t.name),
 );
 
 export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
@@ -1396,7 +1469,7 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
      */
     incident: ALL_AGENT_TOOL_SPECS.filter(
       (t) =>
-        t.tier === "read" ||
+        isGenericReadTool(t) ||
         [
           "trigger_task",
           "retry_execution",
@@ -1414,7 +1487,7 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
      */
     sop_authoring: ALL_AGENT_TOOL_SPECS.filter(
       (t) =>
-        t.tier === "read" ||
+        isGenericReadTool(t) ||
         [
           "create_application",
           "create_mutex_group",
@@ -1438,7 +1511,7 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
      */
     sop_review: ALL_AGENT_TOOL_SPECS.filter(
       (t) =>
-        t.tier === "read" ||
+        isGenericReadTool(t) ||
         t.name === "sop_reply_clarification" ||
         t.name === "trigger_task",
     ).map((t) => t.name),
@@ -1449,7 +1522,7 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
      */
     app_scaffold: ALL_AGENT_TOOL_SPECS.filter(
       (t) =>
-        t.tier === "read" ||
+        isGenericReadTool(t) ||
         [
           "create_application",
           "create_mutex_group",
@@ -1472,9 +1545,7 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
      * 留待 Phase 1 接入 human-in-the-loop 后再评估。
      */
     employee_run: [
-      ...ALL_AGENT_TOOL_SPECS.filter((t) => t.tier === "read").map(
-        (t) => t.name,
-      ),
+      ...ALL_AGENT_TOOL_SPECS.filter(isGenericReadTool).map((t) => t.name),
       // P1.2 受控例外：唯一放行给无人值守员工的外发工具（见 notify.send 规格）。
       "notify.send",
     ],
@@ -1486,7 +1557,7 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
      * 删除/部署/触发类工具一律不放。该例外调用先过 user 主体的 E∩G∩S +
      * 能力策略求值（executor 侧 employee_chat 门禁），allow 才发送。
      */
-    employee_chat: [...READ_ONLY_TOOL_NAMES, "notify.send"],
+    employee_chat: [...READ_ONLY_TOOL_NAMES, "notify.send", "raise_decision"],
   };
 
 /**

@@ -10,6 +10,8 @@ import { EmployeeFavorite } from "./entities/employee-favorite.entity";
 import { EmployeeTaskBoard } from "./entities/employee-task-board.entity";
 import { AuditAction } from "./entities/audit-action.entity";
 import { AgentThread } from "./entities/agent-thread.entity";
+import { EmployeeClone } from "./entities/employee-clone.entity";
+import { EmployeeDecision } from "./entities/employee-decision.entity";
 import { Capability } from "../capability/entities/capability.entity";
 import { EmployeeService } from "./employee.service";
 import { EmployeeVersionService } from "./employee-version.service";
@@ -29,7 +31,17 @@ import { EmployeeTriggerVisibilityService } from "./employee-trigger-visibility.
 import { EmployeeTriggerControlService } from "./employee-trigger-control.service";
 import { EmployeeDeskController } from "./employee-desk.controller";
 import { EmployeeDeskService } from "./employee-desk.service";
+import { EmployeeCloneController } from "./employee-clone.controller";
+import { EmployeeCloneService } from "./employee-clone.service";
+import { EmployeeDecisionController } from "./decision/employee-decision.controller";
+import { EmployeeDecisionService } from "./decision/employee-decision.service";
+import { BrainDecisionService } from "./decision/brain-decision.service";
 import { EmployeeTaskBoardService } from "./employee-task-board.service";
+import { EmployeeLocalFileAccessController } from "./local-file-access/employee-local-file-access.controller";
+import { EmployeeLocalFileAccess } from "./local-file-access/employee-local-file-access.entity";
+import { EmployeeLocalFileAccessService } from "./local-file-access/employee-local-file-access.service";
+import { EmployeeLocalFileAnalysis } from "./local-file-access/employee-local-file-analysis";
+import { AiModule } from "../ai/ai.module";
 import { AuditModule } from "../audit/audit.module";
 import { UserNotificationModule } from "../user-notification/user-notification.module";
 import { AgentModule } from "../agent/agent.module";
@@ -56,8 +68,12 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
       EmployeeTaskBoard,
       AuditAction,
       AgentThread,
+      EmployeeClone,
+      EmployeeDecision,
       Capability,
+      EmployeeLocalFileAccess,
     ]),
+    AiModule,
     AuditModule,
     UserNotificationModule,
     AgentModule,
@@ -69,6 +85,9 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeGrantController,
     EmployeeGrantRequestController,
     EmployeeDeskController,
+    EmployeeCloneController,
+    EmployeeDecisionController,
+    EmployeeLocalFileAccessController,
   ],
   providers: [
     EmployeeService,
@@ -85,7 +104,12 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeTriggerService,
     EmployeeRunService,
     EmployeeDeskService,
+    EmployeeCloneService,
+    EmployeeDecisionService,
+    BrainDecisionService,
     EmployeeTaskBoardService,
+    EmployeeLocalFileAccessService,
+    EmployeeLocalFileAnalysis,
   ],
   exports: [
     EmployeeService,
@@ -99,6 +123,9 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeTriggerService,
     EmployeeRunService,
     EmployeeDeskService,
+    EmployeeCloneService,
+    EmployeeDecisionService,
+    BrainDecisionService,
     EmployeeTaskBoardService,
   ],
 })

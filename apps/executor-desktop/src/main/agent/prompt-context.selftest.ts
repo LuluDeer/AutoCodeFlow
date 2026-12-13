@@ -182,6 +182,37 @@ function main(): void {
     assert.deepStrictEqual(doc.sop.frontMatter, {});
   }
 
+  // ── 9. DL-19：码点安全截断——emoji 代理对不被切断，标记数字按码点 ──
+  {
+    const emoji = '🙂'.repeat(40); // 40 码点 / 80 UTF-16 码元
+    const doc = parse(buildAgentContext(
+      baseInput({ sop: { ...baseInput().sop, bodyMarkdown: emoji } }),
+      { ...DEFAULT_CONTEXT_BUDGET, sopBodyChars: 10 },
+    ));
+    const body = String(doc.sop.body);
+    assert.strictEqual(
+      Array.from(body.split('…（已截断')[0]).length,
+      10,
+      '截断前缀应正好 10 个码点（不是 10 个 UTF-16 码元）',
+    );
+    assert.ok(!body.includes('\uFFFD'), '不得出现替换字符——代理对被切断的直接证据');
+    const marker = /已截断 (\d+) 字符/.exec(body);
+    assert.ok(marker, '必须有可见的截断标记');
+    assert.strictEqual(
+      Number(marker[1]),
+      30,
+      '标记数字必须是被截断的码点数（40-10），不是 UTF-16 码元数',
+    );
+
+    // deepCap 的递归字符串走同一条码点判据。
+    const capped = deepCap(
+      { note: '🚀'.repeat(20) },
+      { maxString: 5, maxItems: 5 },
+    ) as { note: string };
+    assert.ok(!capped.note.includes('\uFFFD'), 'deepCap 也不得切断代理对');
+    assert.match(capped.note, /已截断 15 字符/, 'deepCap 标记同样按码点计');
+  }
+
   console.log(
     'agent/prompt-context selftest: all assertions passed (valid JSON, priority, visibility, determinism)',
   );

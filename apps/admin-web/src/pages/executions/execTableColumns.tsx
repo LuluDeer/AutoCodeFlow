@@ -76,9 +76,34 @@ export function buildExecColumns({
       ...hideOnMobile,
       // P1-17：走唯一事实源 triggerLabel（已知值本地化、未知值回退原 token），
       // 不再直接渲染 {v || '-'} 裸枚举。
-      render: (v: string) => {
+      // ADR-048（S0-c）：主文本仍是 triggerType（列宽 90 不变、不新增列）；
+      // 有 triggerContext.actorLabel 时在同一单元格追加 11px 次要文本，
+      // 截断 + title 保留全文，避免 1024 列宽/横滚回归。
+      render: (v: string, r: TaskExecution) => {
         const label = triggerLabel(v, t);
-        return <Text type="secondary" style={{ fontSize: 12 }}>{label || '—'}</Text>;
+        const actorLabel = r.triggerContext?.actorLabel?.trim();
+        return (
+          <div style={{ minWidth: 0 }}>
+            <Text type="secondary" style={{ fontSize: 12 }}>{label || '—'}</Text>
+            {actorLabel && (
+              <Text
+                type="secondary"
+                title={actorLabel}
+                data-testid="exec-trigger-actor"
+                style={{
+                  display: 'block',
+                  fontSize: 11,
+                  lineHeight: 1.3,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {actorLabel}
+              </Text>
+            )}
+          </div>
+        );
       },
     },
     {

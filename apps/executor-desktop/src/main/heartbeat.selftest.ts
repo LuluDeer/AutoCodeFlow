@@ -337,10 +337,55 @@ async function stopRaceScenario(): Promise<void> {
   console.log('heartbeat selftest: stop-race case passed (in-flight failure after stop() is dropped, no offline emit)');
 }
 
+/**
+ * TR-09：心跳恢复边沿必须发射 online——否则状态页/托盘只能单向停在离线
+ * （recordSuccess 旧实现只清计数、从不 emit online，与执行器进程自身状态
+ * 双源长期不一致）。用本地靶机先 500 三次判离线，再切 200 证明恢复唯一一次。
+ */
+async function recoveryScenario(): Promise<void> {
+  stubElectronLog();
+  let healthy = false;
+  const server = http.createServer((_req, res) => {
+    res.statusCode = healthy ? 200 : 500;
+    res.end(healthy ? 'ok' : 'unhealthy');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  const driveCheck = (m: HeartbeatMonitor): void => {
+    (m as unknown as { check(): void }).check();
+  };
+
+  const events: string[] = [];
+  const monitor = new HeartbeatMonitor();
+  monitor.setCallback((status) => events.push(status));
+  monitor.start(port);
+  try {
+    await sleep(2000); // immediate check → 失败 #1
+    driveCheck(monitor); // 失败 #2
+    await sleep(150);
+    driveCheck(monitor); // 失败 #3 → offline
+    await sleep(150);
+    healthy = true;
+    driveCheck(monitor); // 200 → 恢复边沿 → online
+    await sleep(150);
+  } finally {
+    monitor.stop();
+    server.close();
+  }
+  assert.deepEqual(
+    events,
+    ['offline', 'online'],
+    `TR-09: 心跳必须恰发一次 offline → online（实际 ${JSON.stringify(events)}）`,
+  );
+  console.log('heartbeat selftest: offline→online recovery case passed');
+}
+
 // 同步断言组（第 1-6 节）先行；第 7 节是真实探针的异步行为面用例（需要
 // 事件循环与本地 http 靶机），失败经 catch 罪证落 stderr 并以非零码退出。
 main();
-stopRaceScenario().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+stopRaceScenario()
+  .then(recoveryScenario)
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

@@ -3,12 +3,13 @@ import Icon from '../components/Icon';
 import PageHeader from '../components/PageHeader';
 import ConfirmBar from '../components/ConfirmBar';
 import EmptyState from '../components/EmptyState';
-import LogViewer, { ViewerLine, ViewerLogLevel } from '../components/LogViewer';
+import LogViewer, { ViewerLine, ViewerLogLevel, viewerLogExportFilename } from '../components/LogViewer';
 import { requestTabSwitch } from '../tab-switch';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // P2-1：增量日志读取响应分类（missing/error 标记 → 错误态而非清空缓冲）。
-import { classifyLogRead, MISSING_AFTER_START_MESSAGE } from '../log-read-classify';
+import { classifyLogRead } from '../log-read-classify'; import { lt } from '../local-agent/texts';
+import { approximateNoteOf, logErrorTextOf } from './apps/log-viewer-note';
 // V4 后续优化（6）i18n 二期：应用页文案入双语表（zh 值与原硬编码逐字一致）。
 import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../i18n';
 import {
@@ -19,6 +20,7 @@ import {
   type AppSort,
 } from '../apps-view';
 import AppsDrawer from './apps/AppsDrawer';
+import { useAppsDrawerFocus } from './apps/use-apps-drawer-focus';
 import {
   buildAppGroups,
   countAppFilters,
@@ -42,8 +44,12 @@ import {
   hasRealAppControl,
   resolveAppControlInvoke,
 } from './apps/apps-control';
+// AP-01：原生 <details> 不认 Esc，helper 外提以守住本文件的体量棘轮。
+import { closeAppxMenuOnEscape } from './apps/apps-menu';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
+// AP-02：产品口径=本机部署台账一次只处理一个应用；无批量入口，明确说明避免误以为漏了入口。
+const oneAppAtATime = t('apps.singleAppAtATime');
 
 type AppEntry = {
   appId: string;
@@ -112,13 +118,10 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
   const [loading, setLoading] = useState(false);
   // D 修正：原实现 `catch { /* ignore */ }` 把 IPC 失败静默吞掉——用户看到
   // 「暂无日志文件」而真实原因是读取失败（权限/文件被删/通道异常），无法区分。
-  const [error, setError] = useState<string | null>(null);
-  // F-22：首读截断口径（主进程尾窗分支返回 true）——汇总行据此如实降级。
-  const [truncated, setTruncated] = useState(false);
-  const [autoRefresh, setAutoRefresh] = useState(true);
-  const totalLinesRef = useRef(0);
-  const inFlight = useRef(false);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [error, setError] = useState<string | null>(null); // F-22：首读截断口径，汇总行据此如实降级
+  const [truncated, setTruncated] = useState(false); const [linesEstimated, setLinesEstimated] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true); const totalLinesRef = useRef(0);
+  const inFlight = useRef(false); const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // V4 后续优化（3）：行内「打开部署目录」入口的失败反馈——复用查看器工具行
   // 下方 notice 位（不与日志读取失败的 error 行混用，6s 自动消失）。
   const [folderNote, setFolderNote] = useState<string | null>(null);
@@ -149,7 +152,8 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
       // → 合法空态；totalLines 回退且未报 missing → 真轮转，整体换新尾部。
       const verdict = classifyLogRead(result, totalLinesRef.current);
       if (verdict.kind === 'error') {
-        setError(verdict.message || MISSING_AFTER_START_MESSAGE);
+        // P2-1：t('log.missingAfterStart') / t('log.read.permission') 由 logErrorTextOf 统一渲染。
+        setError(logErrorTextOf(verdict, t, lt));
         // 停止轮询（对齐 HistoryPage 查看器）：持续失败时不再每 2s 重抛刷屏；
         // 按钮随之显示「已暂停」，用户排除问题后可手动点「实时」重试。
         setAutoRefresh(false);
@@ -177,7 +181,7 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
           return next.length > APP_LOG_BUFFER ? next.slice(-APP_LOG_BUFFER) : next;
         });
       }
-      totalLinesRef.current = verdict.totalLines;
+      totalLinesRef.current = verdict.totalLines; setLinesEstimated('totalLinesEstimated' in verdict && verdict.totalLinesEstimated === true);
       // F-22：截断口径只在首读/「全部重载」（fromLine=0 → 主进程尾窗分支）
       // 的响应上出现；增量响应不带该字段（undefined）→ 保持现状。
       if (verdict.truncated) setTruncated(true);
@@ -246,6 +250,7 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
       bufferNote={truncated
         ? t('apps.viewer.truncatedNote', lines.length, totalLinesRef.current)
         : undefined}
+      approximateNote={approximateNoteOf(linesEstimated, truncated, lines.length, totalLinesRef.current, lt)}
       // 实时轮询有到达感：新行 2s 绿底淡出（行 id 为文件全局行号，首屏不闪）
       arriveAnimation
       // V4 后续优化（3）：warn/error 行 hover 直接打开部署目录（与其他查看器
@@ -253,6 +258,8 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
       onOpenFile={openFolder}
       onOpenFileTitle={t('apps.openDeployDir')}
       notice={folderNote ?? undefined}
+      // LV-02：应用日志无 executionId，复用查看器内置「导出当前显示行」本地文本保存。
+      exportFilename={viewerLogExportFilename(`app-${entry.appId.replace(/[^\w-]/g, '_')}`)}
       extraTools={(
         <>
           <button
@@ -288,8 +295,10 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
             className="btn btn-sm"
             onClick={() => {
               // 关掉查看器再切页：否则用户切回来后仍停在"无日志"的空视图上。
+              // LG-11：带上应用名作为历史页任务检索词，用户落到的是该应用的记录
+              // 而不是全部记录（历史页 historyTaskQuery 协议；名称未知退回 appId）。
               onClose();
-              requestTabSwitch('history');
+              requestTabSwitch('history', { historyTaskQuery: entry.appName ?? entry.appId });
             }}
           ><Icon name="doc" /> {t('apps.viewer.goHistory')}</button>
         </div>
@@ -316,6 +325,8 @@ interface ReleaseListProps {
   /** T2：把应用 ID + 部署 ID + 版本复制到剪贴板，到中台应用页定位部署/回滚。 */
   onCopyLocator: (entry: AppEntry) => void;
   onSetLimit: (appId: string, limit: number) => void;
+  /** LG-08：删除版本的确认条——就地渲染在被删版本行的正下方（null = 无待确认删除）。 */
+  releaseConfirmBar: React.ReactNode;
 }
 
 function ReleaseList({
@@ -333,12 +344,22 @@ function ReleaseList({
   onRequestDelete,
   onCopyLocator,
   onSetLimit,
+  releaseConfirmBar,
 }: ReleaseListProps) {
   const groupBusy = Boolean(busy);
   const hiddenCount = Math.max(0, entries.length - limit);
+  // LG-08：确认条插在「被删的那一行」之后；该行若因分页不在已渲染切片内，
+  // 确认条退到列表末尾（仍与版本列表同处一个视觉区，不回抽屉顶部）。
+  const deleteTargetKey = pendingConfirm?.kind === 'delete-release'
+    ? pendingConfirm.entry.releaseKey || pendingConfirm.entry.deploymentId
+    : null;
+  const shownEntries = entries.slice(0, limit);
+  const confirmIndex = deleteTargetKey === null
+    ? -1
+    : shownEntries.findIndex(entry => (entry.releaseKey || entry.deploymentId) === deleteTargetKey);
   return (
     <>
-      {entries.slice(0, limit).map(entry => {
+      {shownEntries.map((entry, index) => {
         const isRunning = gate.isRunning(entry.deploymentId);
         const pid = running[entry.deploymentId]?.pid;
         const blocked = entry.isCurrent || gate.blockedByRunning(entry.deploymentId);
@@ -346,58 +367,65 @@ function ReleaseList({
         // blocked 与 delInfo.disabled 同真值（四态判定一致），保留前者供历史守卫核对。
         const delInfo: DeleteActionInfo = deleteActionInfo(entry, gate, group);
         const label = versionLabel(entry);
+        const isDeleteTarget = deleteTargetKey !== null && index === confirmIndex;
         return (
-          <div key={entry.releaseKey || entry.deploymentId} className="app-deployment-row appx-release-row">
-            <div className="app-deployment-info" title={entry.releaseKey
-              ? t('apps.deploymentTitle', entry.releaseKey, entry.deploymentId, entry.deployedAt ? formatLocaleDateTime(entry.deployedAt) : t('apps.deployTimeUnknown'))
-              : t('apps.deploymentPendingTitle')}>
-              <div className="app-deployment-top">
-                <span className="app-deployment-version">{label}</span>
-                {entry.isCurrent && <span className="app-badge app-badge-current" title={t('apps.currentBadgeTitle')}>{t('apps.currentBadge')}</span>}
-                {isRunning && <span className="app-badge app-badge-running" title={pid ? t('apps.runningBadgeTitle', pid) : t('apps.runningBadgeTitlePlain')}>{t('history.status.running')}</span>}
+          <React.Fragment key={entry.releaseKey || entry.deploymentId}>
+            <div className={isDeleteTarget
+              ? 'app-deployment-row appx-release-row is-delete-target'
+              : 'app-deployment-row appx-release-row'}>
+              <div className="app-deployment-info" title={entry.releaseKey
+                ? t('apps.deploymentTitle', entry.releaseKey, entry.deploymentId, entry.deployedAt ? formatLocaleDateTime(entry.deployedAt) : t('apps.deployTimeUnknown'))
+                : t('apps.deploymentPendingTitle')}>
+                <div className="app-deployment-top">
+                  <span className="app-deployment-version">{label}</span>
+                  {entry.isCurrent && <span className="app-badge app-badge-current" title={t('apps.currentBadgeTitle')}>{t('apps.currentBadge')}</span>}
+                  {isRunning && <span className="app-badge app-badge-running" title={pid ? t('apps.runningBadgeTitle', pid) : t('apps.runningBadgeTitlePlain')}>{t('history.status.running')}</span>}
+                </div>
+                <div className="app-deployment-sub">
+                  {entry.releaseKey ? t('apps.deployedAs', entry.deploymentId.slice(0, 8)) : t('apps.awaitingRelease')}
+                  {entry.deployedAt && ` · ${formatDeployTime(entry.deployedAt)}`}
+                </div>
               </div>
-              <div className="app-deployment-sub">
-                {entry.releaseKey ? t('apps.deployedAs', entry.deploymentId.slice(0, 8)) : t('apps.awaitingRelease')}
-                {entry.deployedAt && ` · ${formatDeployTime(entry.deployedAt)}`}
-              </div>
-            </div>
-            <div className="app-deployment-actions">
-              {entry.hasLog ? (
-                <button type="button" className="btn btn-sm" onClick={() => onViewLog(entry)}>{t('apps.appLog')}</button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-sm app-no-log-link"
-                  onClick={() => requestTabSwitch('history')}
-                  title={entry.runMode === 'scheduled'
+              <div className="app-deployment-actions">
+                {entry.hasLog ? (
+                  <button type="button" className="btn btn-sm" onClick={() => onViewLog(entry)}>{t('apps.appLog')}</button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-sm app-no-log-link"
+                    onClick={() => requestTabSwitch('history', { historyTaskQuery: group.name ?? group.appId })}
+                    title={entry.runMode === 'scheduled'
                     ? t('apps.noLogScheduledTitle')
                     : t('apps.noLogTitle')}
-                >{t('apps.execLog')}</button>
-              )}
-              {entry.releaseKey && (
-                <>
-                  <button type="button" className="btn btn-sm app-icon-button" onClick={() => onOpenFolder(entry, true)} title={t('apps.openReleaseTitle')} aria-label={t('apps.openReleaseAria', label)}><Icon name="folder" /></button>
-                  <button
-                    type="button"
-                    className="btn btn-sm app-icon-button"
-                    onClick={() => onCopyLocator(entry)}
-                    title={t('apps.copyDeployLocatorTitle')}
-                    aria-label={t('apps.copyDeployLocator')}
-                  ><Icon name="copy" /></button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger-ghost app-icon-button"
-                    disabled={blocked || groupBusy || Boolean(pendingConfirm)}
-                    onClick={() => onRequestDelete(appId, entry, label)}
-                    title={t(delInfo.titleKey)}
-                    aria-label={t('apps.deleteAria', label)}
-                  >{busy === entry.appId + entry.releaseKey ? '...' : <Icon name="trash" />}</button>
-                </>
-              )}
+                  >{t('apps.execLog')}</button>
+                )}
+                {entry.releaseKey && (
+                  <>
+                    <button type="button" className="btn btn-sm app-icon-button" onClick={() => onOpenFolder(entry, true)} title={t('apps.openReleaseTitle')} aria-label={t('apps.openReleaseAria', label)}><Icon name="folder" /></button>
+                    <button
+                      type="button"
+                      className="btn btn-sm app-icon-button"
+                      onClick={() => onCopyLocator(entry)}
+                      title={t('apps.copyDeployLocatorTitle')}
+                      aria-label={t('apps.copyDeployLocator')}
+                    ><Icon name="copy" /></button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-ghost app-icon-button"
+                      disabled={blocked || groupBusy || Boolean(pendingConfirm)}
+                      onClick={() => onRequestDelete(appId, entry, label)}
+                      title={t(delInfo.titleKey)}
+                      aria-label={t('apps.deleteAria', label)}
+                    >{busy === entry.appId + entry.releaseKey ? '...' : <Icon name="trash" />}</button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
+            {isDeleteTarget && releaseConfirmBar}
+          </React.Fragment>
         );
       })}
+      {deleteTargetKey !== null && confirmIndex === -1 && releaseConfirmBar}
       {(hiddenCount > 0 || limit > initialLimit) && (
         <div className="app-release-more">
           {hiddenCount > 0 && <button type="button" onClick={() => onSetLimit(appId, limit + MORE_RELEASE_COUNT)}>{t('apps.moreReleases', Math.min(hiddenCount, MORE_RELEASE_COUNT), hiddenCount)}</button>}
@@ -411,7 +439,7 @@ function ReleaseList({
 // ── Main apps page ────────────────────────────────────────────────────────────
 export default function AppsPage() {
   const [apps, setApps] = useState<AppEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<AppFilter>('all');
   const [sortOrder, setSortOrder] = useState<AppSort>('recent');
@@ -449,6 +477,7 @@ export default function AppsPage() {
   // 抽屉焦点管理：打开时聚焦关闭钮，关闭时把焦点还给触发行（Esc/关闭钮/卸载后一致）。
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
   const detailTriggerRef = useRef<HTMLElement | null>(null);
+  const drawerFocus = useAppsDrawerFocus(detailAppId !== null, closeDetail, detailTriggerRef);
 
   // 正在运行的常驻应用（deploymentId → pid）。删除版本时主进程会自行再查一次
   // （权威判据），这里拉取纯粹为了**显示**：让用户一眼看到哪个版本真的在跑，
@@ -724,8 +753,7 @@ export default function AppsPage() {
   }
 
   // V4 后续优化（4）：搜索过滤走 useDeferredValue（同 HistoryPage 口径）
-  const deferredSearch = useDeferredValue(search);
-  const query = deferredSearch.trim().toLocaleLowerCase();
+  const deferredSearch = useDeferredValue(search); const query = deferredSearch.trim().toLocaleLowerCase();
   const tokens = useMemo(() => query.split(/\s+/).filter(Boolean), [query]);
   const grouped = useMemo(() => buildAppGroups(apps, running, tokens), [apps, running, tokens]);
 
@@ -748,15 +776,16 @@ export default function AppsPage() {
     }
   }, [detailAppId, grouped]);
 
-  const releaseCount = apps.filter(entry => Boolean(entry.releaseKey)).length;
-  const runningCount = apps.filter(entry => Boolean(running[entry.deploymentId]?.running)).length;
+  const releaseCount = apps.filter(entry => Boolean(entry.releaseKey)).length; const runningCount = apps.filter(entry => Boolean(running[entry.deploymentId]?.running)).length;
   const detailGroup = detailAppId
     ? grouped.find(group => group.appId === detailAppId) ?? null
     : null;
   // 抽屉是 fixed 覆盖层：从抽屉里发起删除/卸载时，页面级确认条会被抽屉
-  // 盖住（Playwright 实测点击被 header 拦截）。有抽屉时确认条直接渲染在
-  // 抽屉 body 顶部，保证「看到哪个对象、就在哪个上下文确认」。
+  // 盖住（Playwright 实测点击被 header 拦截）。有抽屉时确认条渲染在抽屉内：
+  // 卸载确认（没有具体触发行）仍放抽屉 body 顶部；删除版本确认（LG-08）
+  // 就地渲染在被删版本行的正下方，由 ReleaseList 经 releaseConfirmBar 插入。
   const confirmInDrawer = Boolean(detailGroup && pendingConfirm);
+  const deleteConfirmInline = confirmInDrawer && pendingConfirm?.kind === 'delete-release';
 
   function requestDeleteRelease(appId: string, entry: AppEntry, label: string) {
     setPendingConfirm({ kind: 'delete-release', appId, entry, label });
@@ -780,10 +809,6 @@ export default function AppsPage() {
   function sortAria(col: 'app' | 'current' | 'versions' | 'status' | 'deployed'):
   'ascending' | 'descending' | 'none' {
     return sortAriaOf(sortOrder, col);
-  }
-
-  if (viewing) {
-    return <AppLogScreen entry={viewing} onClose={() => setViewing(null)} />;
   }
 
   const filters: { value: AppFilter; label: string }[] = [
@@ -819,21 +844,28 @@ export default function AppsPage() {
           onRequestDelete={requestDeleteRelease}
           onCopyLocator={copyDeployLocator}
           onSetLimit={(_appId, next) => setDetailLimit(next)}
+          releaseConfirmBar={deleteConfirmInline ? renderConfirmBar('appx-release-confirm-host') : null}
         />
       </>
     );
   }
 
-  function renderConfirmBar() {
+  /** hostClass：页面级/抽屉顶部用 appx-confirm-host；就地删除确认用
+   *  appx-release-confirm-host（LG-08）。同一时刻只渲染一个确认条，titleId 唯一。 */
+  function renderConfirmBar(hostClass: 'appx-confirm-host' | 'appx-release-confirm-host' = 'appx-confirm-host') {
     if (!pendingConfirm) return null;
     return (
-      <div ref={confirmBarRef} className="appx-confirm-host">
+      <div ref={confirmBarRef} className={hostClass}>
         <ConfirmBar
           titleId="apps-confirm-title"
           title={
             pendingConfirm.kind === 'uninstall'
               ? t('apps.uninstallConfirmTitle', pendingConfirm.name)
-              : t('apps.deleteConfirmTitle', pendingConfirm.label, pendingConfirm.entry.deploymentId.slice(0, 8))}
+              : t('apps.deleteConfirmTitleAt', pendingConfirm.label, pendingConfirm.entry.deploymentId.slice(0, 8),
+                // 与该版本行副标题同一时间格式（formatDeployTime），确认条与被删行并排时口径一致
+                pendingConfirm.entry.deployedAt
+                  ? formatDeployTime(pendingConfirm.entry.deployedAt) || t('apps.deployTimeUnknown')
+                  : t('apps.deployTimeUnknown'))}
           description={
             (pendingConfirm.kind === 'uninstall'
               ? t('apps.uninstallConfirmDesc', pendingConfirm.count)
@@ -861,7 +893,7 @@ export default function AppsPage() {
     const drawerStatusClass: 'running' | 'scheduled' | 'stopped' =
       status === 'unknown' ? 'stopped' : status;
     return (
-      <AppsDrawer
+      <AppsDrawer {...drawerFocus}
         group={{
           appId: group.appId,
           name: group.name,
@@ -879,7 +911,7 @@ export default function AppsPage() {
         busy={busy}
         hasPendingConfirm={Boolean(pendingConfirm) || runningGate.unknown}
         closeRef={drawerCloseRef}
-        confirmBar={confirmInDrawer ? renderConfirmBar() : null}
+        confirmBar={confirmInDrawer && !deleteConfirmInline ? renderConfirmBar() : null}
         releases={renderReleases(group)}
         onClose={closeDetail}
         onRequestUninstall={() => setPendingConfirm({
@@ -901,7 +933,7 @@ export default function AppsPage() {
       <PageHeader
         icon={<Icon name="box" />}
         title={t('apps.title')}
-        meta={<>{t('apps.meta', grouped.length, releaseCount)}{runningCount > 0 && t('apps.metaRunning', runningCount)}</>}
+        meta={loading && apps.length === 0 ? '—' : <>{t('apps.meta', grouped.length, releaseCount)}{runningCount > 0 && t('apps.metaRunning', runningCount)}</>}
         actions={
           <button className="btn btn-sm" onClick={() => void refresh(false)} disabled={loading}>
             {loading ? t('shell.loading') : <><Icon name="refresh" /> {t('ui.refresh')}</>}
@@ -951,6 +983,7 @@ export default function AppsPage() {
         </select>
       </div>
       )}
+      {apps.length > 0 && <p className="apps-notice apps-single-app-note" data-testid="apps-one-app-at-a-time" role="note">{oneAppAtATime}</p>}
 
       {error && (
         <div className="apps-error" role="alert">
@@ -1048,17 +1081,21 @@ export default function AppsPage() {
         </div>
       )}
 
-      <div className="apps-list">
+      {filteredGroups.length > 0 ? (
+        <div className="apps-list">
         <div className="appx-table-wrap">
             <table className="appx-table" aria-label={t('apps.title')}>
               <thead>
                 <tr>
                   <th scope="col" className="appx-cell-app" aria-sort={sortAria('app')}>{t('appx.col.app')}</th>
-                  <th scope="col" className="appx-cell-current" aria-sort={sortAria('current')}>{t('appx.col.current')}</th>
-                  <th scope="col" className="appx-cell-versions" aria-sort={sortAria('versions')}>{t('appx.col.versions')}</th>
+                  {/* LG-07：「版本数」并入本列——徽章后跟「共 N 个版本」。合并列承载两个
+                      排序维度：按版本数排序时 aria-sort 反映版本数，否则反映当前版本
+                      （两者不会同时生效：sortAriaOf 只对当前 sortOrder 的那一列返回非 none）。 */}
+                  <th scope="col" className="appx-cell-current" aria-sort={sortAria('versions') !== 'none' ? sortAria('versions') : sortAria('current')}>
+                    {t('appx.col.current')}
+                  </th>
                   <th scope="col" className="appx-cell-status" aria-sort={sortAria('status')}>{t('appx.col.status')}</th>
                   <th scope="col" className="appx-cell-deployed" aria-sort={sortAria('deployed')}>{t('appx.col.deployedAt')}</th>
-                  <th scope="col" className="appx-cell-log">{t('appx.col.log')}</th>
                   <th scope="col" className="appx-cell-actions">{t('appx.col.actions')}</th>
                 </tr>
               </thead>
@@ -1097,21 +1134,30 @@ export default function AppsPage() {
                             <span className="appx-app-name-text">{name ?? t('apps.unknownName')}</span>
                             {!name && <span className="appx-id-chip">{appId.slice(0, 8)}</span>}
                           </span>
+                          {/* LG-10：名称未知时 8 位 ID 已在名称旁的芯片里，副标题不再重复
+                              同一串 ID，改为「部署模式 · 最近部署时间」。 */}
                           <span className="appx-app-sub">
-                            {runModePrefix(group)}{appId.slice(0, 8)}
+                            {runModePrefix(group)}{name
+                              ? appId.slice(0, 8)
+                              : (group.newestAt > 0 ? formatDeployTime(group.newestAt) : '—')}
                           </span>
                         </span>
                       </td>
                       <td className="appx-cell-current">
-                        {group.current ? (
-                          <span className="app-badge app-badge-current">
-                            {group.current.version ? `v${group.current.version}` : t('apps.noCurrent')}
+                        <span className="appx-current-cell">
+                          {group.current ? (
+                            <span className="app-badge app-badge-current">
+                              {group.current.version ? `v${group.current.version}` : t('apps.noCurrent')}
+                            </span>
+                          ) : (
+                            <span className="appx-muted" title={t('apps.noCurrent')} aria-label={t('apps.noCurrent')}>—</span>
+                          )}
+                          {/* LG-07：原「版本数」列并入此处（title 保留完整文案）。 */}
+                          <span className="appx-version-count" title={t('apps.versionCount', group.versionCount)}>
+                            {t('appx.col.versionsCountShort', group.versionCount)}
                           </span>
-                        ) : (
-                          <span className="appx-muted" title={t('apps.noCurrent')} aria-label={t('apps.noCurrent')}>—</span>
-                        )}
+                        </span>
                       </td>
-                      <td className="appx-cell-versions appx-num">{group.versionCount}</td>
                       <td className="appx-cell-status">
                         <span className={`appx-status appx-status-${status}`}>
                           <span className={`appx-dot appx-dot-${status}`} aria-hidden="true" />
@@ -1120,14 +1166,6 @@ export default function AppsPage() {
                       </td>
                       <td className="appx-cell-deployed appx-num">
                         {group.newestAt > 0 ? formatDeployTime(group.newestAt) : <span className="appx-muted">—</span>}
-                      </td>
-                      <td className="appx-cell-log">
-                        <span
-                          className={group.hasLog ? 'appx-log-state appx-log-state-present' : 'appx-log-state'}
-                          title={group.hasLog ? t('appx.log.present') : t('appx.log.missing')}
-                        >
-                          {group.hasLog ? t('appx.log.present') : '—'}
-                        </span>
                       </td>
                       <td className="appx-cell-actions" onClick={event => event.stopPropagation()}>
                         <div className="appx-row-actions">
@@ -1142,7 +1180,7 @@ export default function AppsPage() {
                             <button
                               type="button"
                               className="btn btn-sm appx-action-btn app-no-log-link"
-                              onClick={() => requestTabSwitch('history')}
+                              onClick={() => requestTabSwitch('history', { historyTaskQuery: name ?? appId })}
                               title={group.entries[0]?.runMode === 'scheduled'
                                 ? t('apps.noLogScheduledTitle')
                                 : t('apps.noLogTitle')}
@@ -1163,12 +1201,8 @@ export default function AppsPage() {
                                 ? (status === 'running' ? t('apps.controlStop') : t('apps.controlStart'))
                                 : t('apps.controlViaStatusShort')}
                           </button>
-                          <details className="appx-menu">
-                            <summary
-                              className="btn btn-sm appx-menu-trigger"
-                              aria-label={t('appx.col.actions')}
-                              title={t('appx.col.actions')}
-                            >⋯</summary>
+                          <details className="appx-menu" onKeyDown={closeAppxMenuOnEscape}>
+                            <summary className="btn btn-sm appx-menu-trigger" aria-label={t('appx.col.actions')} title={t('appx.col.actions')}>⋯</summary>
                             <div className="appx-menu-pop">
                               <button
                                 type="button"
@@ -1275,9 +1309,11 @@ export default function AppsPage() {
             );
           })}
         </div>
-      </div>
+        </div>
+      ) : null}
 
       {detailGroup && renderDrawer(detailGroup)}
+      {viewing ? <AppLogScreen entry={viewing} onClose={() => setViewing(null)} /> : null}
     </div>
   );
 }

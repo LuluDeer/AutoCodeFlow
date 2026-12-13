@@ -67,6 +67,19 @@ type _SwitchTabAcceptsDetail = Assert<
 type _BootThemeSnapshot = Assert<
   ElectronApiBridge['bootTheme'] extends ThemeMode | null ? true : false
 >;
+/** R381：通用保存文本的返回形状——成功带真实路径，取消/超限/失败各自结构化。 */
+export type ExportTextResult = {
+  ok: boolean;
+  path?: string;
+  canceled?: boolean;
+  tooLarge?: boolean;
+  error?: string;
+};
+type _ExportTextBridge = Assert<
+  NonNullable<ElectronApiBridge['exportTextFile']> extends (input: infer I) => Promise<ExportTextResult>
+    ? ('content' extends keyof I ? ('suggestedFilename' extends keyof I ? true : false) : false)
+    : false
+>;
 type _Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 
 // ── L-BRIDGE：本地 Agent 工作台跨 IPC 契约 ──────────────────────────────────
@@ -238,6 +251,22 @@ export interface AcfSessionView {
 export type AcfApprovalDecision = 'grant' | 'deny';
 export type AcfSopBump = boolean | 'patch' | 'minor' | 'major';
 
+// ── C1（R361）：本机 personal 节点（嵌套命名空间 personalNode）────────────────
+/** 与主进程 PersonalNodeStatus 同形；nodeId 已截断前 8 位、令牌永不过桥。 */
+export interface PersonalNodeStatusView {
+  state: 'unauthenticated' | 'idle' | 'registering' | 'online' | 'offline' | 'conflict' | 'error';
+  nodeId: string | null;
+  fingerprintTail: string;
+  lastHeartbeatAt: string | null;
+  lastError: string | null;
+  clientVersion: string;
+}
+export interface PersonalNodeBridge {
+  getStatus: () => Promise<AcfConsoleResult<PersonalNodeStatusView | null>>;
+  reconnect: () => Promise<AcfConsoleResult<PersonalNodeStatusView | null>>;
+  onChanged: (cb: (status: PersonalNodeStatusView) => void) => () => void;
+}
+
 /** 挂在 window.electronAPI.acfConsole.* —— 避免与 localAgent 的扁平同名方法冲突。 */
 export interface AcfConsoleBridge {
   login: (input: {
@@ -309,6 +338,8 @@ export interface ElectronApiBridge {
   // ── 诊断 ──
   exportDiagnosticReport: () => Promise<any>;
   getHealthPanel: () => Promise<any>;
+  /** TR-08：最近一次系统通知不可用的失败（null=无失败）；旧版 preload 可能缺失。 */
+  getNotifierFailure?: () => Promise<{ reason: string; time: number } | null>;
 
   // ── 执行器 / agent ──
   getAgentStatus: () => Promise<any>;
@@ -340,6 +371,8 @@ export interface ElectronApiBridge {
 
   // ── 历史 ──
   getHistory: () => Promise<any>;
+  /** R396 DL-08：游标取更早执行；before 来自上一页 nextBefore（或最旧记录时间）。 */
+  getHistoryBefore: (before: number | string) => Promise<any>;
   onHistoryChanged: (cb: () => void) => () => void;
   onConfigChanged: (cb: () => void) => () => void;
   clearHistory: () => Promise<any>;
@@ -347,6 +380,8 @@ export interface ElectronApiBridge {
   revealExecLog: (executionId: string) => Promise<any>;
   openTaskLogFolder: () => Promise<any>;
   exportExecLog: (executionId: string) => Promise<any>;
+  /** R381：通用「保存文本」；旧版 preload 无此方法，调用点必须做存在性检查并回退 Blob。 */
+  exportTextFile?: (input: { content: string; suggestedFilename: string }) => Promise<ExportTextResult>;
 
   // ── 日志 ──
   getTodayLogs: () => Promise<{ lines: string[]; date: string }>;
@@ -392,6 +427,8 @@ export interface ElectronApiBridge {
   }) => void) => () => void;
   onUpdateDownloaded: (cb: (payload: { version: string }) => void) => () => void;
   onUpdateError: (cb: (payload: { message: string }) => void) => () => void;
+  /** TR-05：无更新终态（主进程 update-not-available 事件；背景检查同样广播）。 */
+  onUpdateNotAvailable: (cb: (payload: { version: string }) => void) => () => void;
   /** 工作台安全启动入口（独立 partition，不带任何执行器凭据）。 */
   openWorkbench: () => Promise<{ ok: boolean; error?: string }>;
   /** Agent 实时事件订阅（返回取消订阅函数）。 */
@@ -485,10 +522,11 @@ export interface ElectronApiBridge {
   onLocalAgentEvent: (cb: (event: LocalAgentEvent) => void) => () => void;
 
   // ── C-CORE 文件上下文（本地 Agent 工作台）────────────────────────────────
-  /** 只回 ≤200 条相对路径；绝对路径/隐藏目录在主进程已排除。字符串=workspaceRoot，对象走 C-CORE 多形状兼容。 */
+  /** 只回 ≤200 条相对路径；绝对路径/隐藏目录在主进程已排除。字符串=workspaceRoot，对象走 C-CORE 多形状兼容。
+   *  DL-18：数组上带可枚举 truncated/total；旧数组形态仍兼容。 */
   listWorkspaceFiles: (
     input: string | { sessionId?: string; root?: string; workspaceRoot?: string },
-  ) => Promise<LocalAgentResult<string[]>>;
+  ) => Promise<LocalAgentResult<string[] & { truncated?: boolean; total?: number }>>;
   /** 内容有界（≤2MiB）；path 为相对路径，size 为主进程原始字节数。relPath/path 别名兼容。 */
   readWorkspaceFile: (input: {
     workspaceRoot?: string;
@@ -505,6 +543,8 @@ export interface ElectronApiBridge {
 
   // ── A-BRIDGE：连接中台高级操作（嵌套命名空间）────────────────────────────
   acfConsole: AcfConsoleBridge;
+  /** C1（R361）：本机节点状态与重连（见上 PersonalNodeBridge）。 */
+  personalNode: PersonalNodeBridge;
 }
 
 // ── 本轮新增方法的编译期存在性 / 形状断言（仿 _SwitchTabAcceptsString）──────

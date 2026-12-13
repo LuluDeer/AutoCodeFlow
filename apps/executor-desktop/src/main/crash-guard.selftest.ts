@@ -14,6 +14,7 @@
  */
 import * as assert from 'node:assert';
 import { createCrashGuard, formatCrashMessage, CRASH_FORCE_EXIT_TIMEOUT_MS, CRASH_DIALOG_TEXTS } from './crash-guard';
+import { sanitizeIpcError, sanitizeLogPath } from './ipc-error-sanitize';
 
 interface DepsStub {
   logError: (m: string) => void;
@@ -178,7 +179,65 @@ function main(): void {
     assert.doesNotThrow(() => formatCrashMessage('o', circular));
   }
 
-  console.log('crash-guard selftest: all assertions passed (log+dialog-once+graceful-quit, re-entry guard, force-exit, no-throw guarantee)');
+  // ── 9. R399 SEC-03/04：错误文案 / 日志路径脱敏 ─────────────────────
+  {
+    const cases: Array<{ err: unknown; category: string; secrets: string[] }> = [
+      {
+        err: new Error('无法读取日志文件 C:\\Users\\alice\\logs\\app.log（无权限）'),
+        category: '无法读取日志文件',
+        secrets: ['C:\\Users\\alice', 'alice\\logs'],
+      },
+      {
+        err: new Error('配置保存失败: /Users/alice/.config/acf/config.json'),
+        category: '配置保存失败',
+        secrets: ['/Users/alice'],
+      },
+      {
+        err: new Error('连接失败 https://alice:s3cr3t@example.com/api'),
+        category: '连接失败',
+        secrets: ['alice:s3cr3t'],
+      },
+      {
+        err: new Error('file:///Users/alice/app.log 无法打开'),
+        category: '无法打开',
+        secrets: ['/Users/alice'],
+      },
+    ];
+    for (const { err, category, secrets } of cases) {
+      const safe = sanitizeIpcError(err);
+      assert.ok(safe.includes(category), `中文业务类别必须保留: ${safe}`);
+      assert.ok(safe.includes('[path]') || safe.includes('[redacted]'), `必须出现脱敏标记: ${safe}`);
+      for (const secret of secrets) {
+        assert.ok(!safe.includes(secret), `原始路径/userinfo 不得外泄: ${secret} in ${safe}`);
+      }
+    }
+    // 相对路径与正常中文文案不误伤
+    assert.strictEqual(
+      sanitizeIpcError(new Error('配置保存失败：工作目录 logs/2026-12-13/app.log 不可写')),
+      '配置保存失败：工作目录 logs/2026-12-13/app.log 不可写',
+      '相对路径不得被误伤',
+    );
+    assert.strictEqual(
+      sanitizeIpcError('无法读取日志文件（无权限）'),
+      '无法读取日志文件（无权限）',
+      '纯中文业务文案原样保留',
+    );
+    // fallback 与既有 300 字截断语义
+    assert.strictEqual(sanitizeIpcError(null, '重连失败'), '重连失败', '空异常回落稳定类别');
+    assert.strictEqual(sanitizeIpcError(new Error('x'.repeat(500))).length, 300, 'IPC 文案仍截断 300');
+    // SEC-04 日志侧：只留 basename，用户名/绝对路径不落盘
+    assert.strictEqual(sanitizeLogPath('/Users/alice/logs/app.log'), 'app.log');
+    assert.strictEqual(sanitizeLogPath('C:\\Users\\alice\\logs\\app.log'), 'app.log');
+    assert.strictEqual(sanitizeLogPath('/Users/alice'), '[path]', 'basename 本身是用户名时退化为占位符');
+    assert.strictEqual(sanitizeLogPath('https://alice:pw@example.com/secret.log'), 'secret.log');
+    assert.strictEqual(sanitizeLogPath('logs/2026-12-13/app.log'), 'app.log', '相对路径 basename 保留');
+    // 崩溃日志（可能经 log:read 回渲染层）同样走脱敏
+    const crashed = formatCrashMessage('uncaughtException', new Error('无法读取日志文件 /Users/alice/app.log'));
+    assert.ok(crashed.includes('[fatal:uncaughtException]') && crashed.includes('[path]'), `崩溃日志须脱敏: ${crashed}`);
+    assert.ok(!crashed.includes('/Users/alice'), '崩溃日志不得保留绝对路径');
+  }
+
+  console.log('crash-guard selftest: all assertions passed (log+dialog-once+graceful-quit, re-entry guard, force-exit, no-throw guarantee, SEC-03/04 sanitize)');
 }
 
 main();

@@ -45,6 +45,8 @@ import PageHeader from '../components/PageHeader';
 import PageSkeleton from '../components/PageSkeleton';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../hooks/useIsMobile';
+// S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
+import { LIST_TABLE_NARROW_HIDDEN_KEYS, useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
 import { useProjectFilter } from '../hooks/useProjectFilter';
 import StateError from '../components/StateError';
 // 新建/编辑弹窗外提（本页 ceiling 双顶格；弹窗是纯 Form 声明，数据流仍在本页）
@@ -295,6 +297,12 @@ export default function ApplicationListPage() {
 
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表（客户端分页与桌面 Table 同容量）
   const isMobile = useIsMobile();
+  // S3（R8）：1024 内容宽 762，七列 1100 会内部横滚 338px。
+  // <1440 只保留名称/状态/最后部署/操作四列；版本/运行时/实例统计收进紧凑模式，
+  // 名称列 260→250 给 1024 留 2px 余量（760<762），≥1440 列宽逐字恢复。
+  const isCompactTable = useListTableCompact();
+  // AR-381-06：<1024 第二档——820 内容宽 698，再收「最后部署」并压名称 250→240（760→640）。
+  const isNarrowTable = useListTableNarrow();
   const filtered = useMemo(() => {
     return apps.filter((a) => {
       const matchSearch = !searchText ||
@@ -600,7 +608,7 @@ export default function ApplicationListPage() {
       //
       // 给 260 之后它按比例参与分配，不再吞掉全部余量（口径对齐
       // UserManagementPage：每列都有 width，scroll.x = 各列之和）。
-      width: 260,
+      width: isNarrowTable ? 240 : isCompactTable ? 250 : 260,
       sorter: (a: AppWithStats, b: AppWithStats) => a.name.localeCompare(b.name),
       render: (name: string, record: AppWithStats) => (
         // UI 打磨：名称单行 ellipsis——弹性列内 minWidth:0 + display:block 让省略号生效
@@ -755,6 +763,16 @@ export default function ApplicationListPage() {
       ),
     },
   ];
+
+  // S3（R8）：紧凑模式过滤版本/运行时/实例三个低优先列。
+  // 列定义本身与 scroll.x 在 ≥1440 保持修复前口径（1100）。
+  const compactHiddenKeys = new Set([
+    'version', 'runtime', 'deployStats',
+    ...(isNarrowTable ? LIST_TABLE_NARROW_HIDDEN_KEYS.applications : []),
+  ]);
+  const tableColumns = isCompactTable
+    ? columns.filter((c) => !compactHiddenKeys.has(String(c.key)))
+    : columns;
 
   return (
     <div className="cx-page cx-list-page cx-res-page">
@@ -930,7 +948,7 @@ export default function ApplicationListPage() {
         /* MOBILE-CARD-01：≤768px 卡片列表——此前 7 列表格在 375px 需横向滚动且
            操作列被截断。卡片按首查信息组织：名称+状态 / 版本·运行时 / 运行实例
            （P1-13 语义） / 最后部署 / 操作（详情·部署·编辑·删除）。 */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div data-testid="application-mobile-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {filtered.length === 0 ? (
             /* 空态区分（与桌面同口径）：筛选无匹配 vs 真空态给创建引导。
                P2-2：主列表失败时统一错误块已在页面上方呈现，这里必须门控掉空态——
@@ -1011,7 +1029,8 @@ export default function ApplicationListPage() {
         </div>
       ) : (
       <Table
-        columns={columns}
+        rootClassName="cx-table-scroll"
+        columns={tableColumns}
         dataSource={filtered}
         rowKey="id"
         loading={loading}
@@ -1028,7 +1047,9 @@ export default function ApplicationListPage() {
         // 恰好等于之和时：宽屏按比例放大铺满（无横向滚动），窄屏才出现最小必要的
         // 横向滚动量。改任一列 width 必须同步本值（守卫见
         // __tests__/application-list-column-layout.test.tsx）。
-        scroll={{ x: 1100 }}
+        // S3（R8）：紧凑四列（名称 250 + 状态 100 + 最后部署 110 + 操作 300 = 760）
+        // 在 1024 的 762 内容宽内，无内部横滚；≥1440 仍为 1100。
+        scroll={{ x: isNarrowTable ? 640 : isCompactTable ? 760 : 1100 }}
         // D-P2-10（设计审计）：主表此前无 pagination prop，antd 默认分页不带
         // 总数——用户看不到一共多少应用。补 showTotal（客户端筛选后的总数）。
         pagination={{

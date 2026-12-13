@@ -71,6 +71,12 @@ export const TASK_CODES = {
     zh: "依赖链层级过深",
     en: "Dependency chain is too deep",
   },
+  /** ADR-048 TP-05：执行触发链深 > 5 层（防自触发死循环）。 */
+  EXECUTION_TRIGGER_CHAIN_TOO_DEEP: {
+    status: 400,
+    zh: "执行触发链深度超过上限 {{maxDepth}} 层",
+    en: "Execution trigger chain exceeds the maximum depth of {{maxDepth}}",
+  },
   TASK_VERSION_NOT_FOUND: {
     status: 404,
     zh: "任务 {{taskId}} 的版本 v{{version}} 不存在",
