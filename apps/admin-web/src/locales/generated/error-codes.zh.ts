@@ -123,6 +123,8 @@ export default {
   'err.EMPLOYEE_GRANT_REQUEST_NOT_FOUND': '员工授权申请 {{requestId}} 不存在',
   'err.EMPLOYEE_GRANT_REQUEST_NOT_PENDING': '员工授权申请 {{requestId}} 不是待审批状态（当前：{{status}}）',
   'err.EMPLOYEE_GRANT_REQUEST_PENDING': '员工 {{employeeId}} 已有待审批的授权申请',
+  'err.EMPLOYEE_LOCAL_FILE_DENIED': '员工本地文件许可被拒绝',
+  'err.EMPLOYEE_LOCAL_FILE_STATE_CONFLICT': '员工本地文件许可状态已变化，请重新发起',
   'err.EMPLOYEE_NO_EFFECTIVE_CAPABILITY': '员工 {{employeeId}} 的授权未包含任何有效能力',
   'err.EMPLOYEE_NOT_FOUND': '员工 {{employeeId}} 不存在',
   'err.EMPLOYEE_NOT_PUBLISHED': '员工 {{employeeId}} 未发布，不能发起会话',

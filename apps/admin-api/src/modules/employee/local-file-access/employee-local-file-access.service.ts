@@ -1,11 +1,10 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
-  ConflictException,
-  ForbiddenException,
   Injectable,
   Logger,
   Optional,
 } from "@nestjs/common";
+import { AppError } from "../../../common/errors/app-error";
 import { Cron } from "@nestjs/schedule";
 import { DataSource, QueryFailedError, Raw, type EntityManager } from "typeorm";
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
@@ -80,7 +79,7 @@ export class EmployeeLocalFileAccessService {
         loginExpiry,
         session.grantExpiry?.getTime() ?? Infinity,
       );
-      if (expiry <= now.getTime()) throw new ForbiddenException();
+      if (expiry <= now.getTime()) throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
       const expiresAt = new Date(
         Math.min(now.getTime() + REQUEST_LIFETIME_MS, expiry),
       );
@@ -146,7 +145,7 @@ export class EmployeeLocalFileAccessService {
     decision: "approve" | "deny",
   ): Promise<EmployeeLocalFileDecisionResponseDto> {
     if (decision !== "approve" && decision !== "deny")
-      throw new ForbiddenException();
+      throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
     const approved = decision === "approve";
     const state = approved ? "approved" : "denied";
     return this.runTransaction(async (manager) => {
@@ -218,7 +217,7 @@ export class EmployeeLocalFileAccessService {
       typeof user.sid !== "string" ||
       !isUuidShape(user.sid)
     ) {
-      throw new ForbiddenException();
+      throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
     }
     return user.sid;
   }
@@ -237,7 +236,7 @@ export class EmployeeLocalFileAccessService {
       user as AuthUser & Pick<User, "sessionVersion">
     ).sessionVersion;
     if (!account || account.sessionVersion !== authenticatedVersion)
-      throw new ForbiddenException();
+      throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
     return account.sessionVersion;
   }
 
@@ -260,7 +259,7 @@ export class EmployeeLocalFileAccessService {
         select: { id: true, expiresAt: true },
         lock: LOCAL_FILE_READ_LOCK,
       });
-      if (!login?.expiresAt) throw new ForbiddenException();
+      if (!login?.expiresAt) throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
       expiry = Math.min(expiry, login.expiresAt.getTime());
     }
     return expiry;
@@ -280,7 +279,7 @@ export class EmployeeLocalFileAccessService {
       nodeToken.length === 0 ||
       nodeToken.length > NODE_TOKEN_MAX_LENGTH
     ) {
-      throw new ForbiddenException();
+      throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
     }
     const repo = manager.getRepository(EmployeeLocalFileAccess);
     const ticket = await repo.findOne({
@@ -307,10 +306,10 @@ export class EmployeeLocalFileAccessService {
       (ticket.consoleSid && ticket.consoleSid !== consoleSid) ||
       (ticket.nodeId && ticket.nodeId !== nodeId.toLowerCase())
     ) {
-      throw new ForbiddenException();
+      throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
     }
     if (ticket.sessionVersion !== (await this.lockActiveAccount(manager, user)))
-      throw new ForbiddenException();
+      throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
     const loginExpiry = await this.lockLiveLogins(manager, user.id, [
       ticket.webSid,
       consoleSid,
@@ -344,14 +343,14 @@ export class EmployeeLocalFileAccessService {
       (ticket.nodeId !== null &&
         !this.matchesHash(ticket.nodeTokenHash, nodeTokenHash))
     ) {
-      throw new ForbiddenException();
+      throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
     }
 
     if (
       ticket.state !== expected ||
       ticket.expiresAt <= (await this.databaseTime(manager))
     ) {
-      throw new ConflictException();
+      throw new AppError("EMPLOYEE_LOCAL_FILE_STATE_CONFLICT");
     }
     const session = await authorizeLocalFileSession(manager, {
       sessionId: ticket.sessionId,
@@ -405,7 +404,7 @@ export class EmployeeLocalFileAccessService {
       },
       { state, ...binding },
     );
-    if (result.affected !== 1) throw new ConflictException();
+    if (result.affected !== 1) throw new AppError("EMPLOYEE_LOCAL_FILE_STATE_CONFLICT");
     recordOwnershipAssertion("employee-local-file-access", "write");
   }
 
@@ -428,7 +427,7 @@ export class EmployeeLocalFileAccessService {
         error instanceof QueryFailedError &&
         error.driverError?.code === LOCK_NOT_AVAILABLE
       ) {
-        throw new ConflictException();
+        throw new AppError("EMPLOYEE_LOCAL_FILE_STATE_CONFLICT");
       }
       throw error;
     }
