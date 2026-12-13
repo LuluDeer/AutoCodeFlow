@@ -105,6 +105,9 @@
 
 .wb-new-btn { display: inline-flex; align-items: center; gap: 6px; }
 .wb-icon-btn { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.wb-pending-btn { position: relative; color: var(--yellow-text); }
+.wb-pending-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.wb-pending-badge { position: absolute; top: 2px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--yellow-border); border-radius: 999px; background: var(--yellow-bg); color: var(--yellow-text); font-size: 9px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
 .icon-sm { width: 16px; height: 16px; }
 .wb-rail-toggle { display: none; position: relative; }
 .wb-rail-toggle-dot {

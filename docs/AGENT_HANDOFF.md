@@ -38,6 +38,16 @@
 
 ---
 
+## 本次交接（2026-12-13 第 391 轮 · 工作台待审批会话入口）
+
+- **范围**。桌面客户端 1 个实现切片：WorkbenchHeader 新增真实「待审批会话」入口。最高达到**真机级**。
+- **实现**：`pendingApprovalSummary(sessions)` 纯函数 + `usePendingApprovalEntry`：count = `status==='waiting_approval'` 且未删除的会话数；`>0` 才渲染 `wb-pending-approvals`（bell + 数字徽标，100→`99+`；aria-label「待审批 N 个会话」/`N sessions awaiting approval`；title 前 3 标题）。点击选中首个待审批会话、关 rail（`is-drawer-none`）、焦点落 `[data-testid="timeline-approvals"]`（无审批卡回退 Inspector）。审批 3→2→1→0 入口消失；软删 3→2、恢复 2→3、全删归 0。
+- **产品决策**：① WB-18 明确不引入 OS 通用附件（工作台以「工作区文件上下文」为唯一文件入口，避免外部文件复制/路径越界），如需附件另立 IPC 专项；② PERF-05 历史窗口维持 300 行（1,000 条总 DOM 8,935 ≤9,000，列表 8,254 为软目标 8,000 的 3% 微超；窗口固定成本不随数据增长，不再压到 280）。
+- **验收**。全量 build 5s exit 0（09:58 产物）；pending-approvals 探针 **79/79**；全量 e2e **52/52**；独立复核 **89/89**（0/1/3/4 待审批、99+、删除/恢复、6 组合响应式、回归全过）；`make check` 3/3、i18n **545 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：持续回归（客户端全量 Tab 暗色/宽窄抽查）；中台 0 高 0 中后按新需求演进；若有真实用户反馈优先接入。
+
+---
+
 ## 本次交接（2026-12-13 第 390 轮 · 中台 R389 五条低项收口）
 
 - **范围**。中台 admin-web 2 个实现切片：任务详情 Tab 深链/版本抽屉焦点（AR-389-04/05）、Settings 七表 + Audit/Artifacts/AgentSessions/AgentGrants 紧凑列与 AgentGrants 375 移动卡片（AR-389-01/02/03）。浏览器级验收。

@@ -3,13 +3,33 @@
  * 左侧产品标识 + 工作台；右侧模型/provider 选择、会话 token 总量、连接状态 pill
  * （点击展开高级连接面板）、新会话主按钮、设置入口、窄屏会话菜单。
  * WB-17：模型选择与落地页共用 controller.model；token 只报真实用量总和，不造窗口占比。
- * 通知：当前渲染层没有真实通知数据源，按审计允许的产品决策不新增假通知入口。
+ * R391：待审批入口只消费 controller.sessions 的真实状态（status === 'waiting_approval'），
+ * 数量为 0 时不渲染；不新增假通知数据源。
  */
 import React from 'react';
 import Icon from '../../components/Icon';
 import { lt } from '../texts';
 import type { LocalProviderView } from '../types';
 import type { Drawer } from './shared';
+
+/** R391：顶栏待审批入口图标（bell）。Icon.tsx 不在本切片边界内，这里用同风格线性 SVG。 */
+function PendingApprovalsIcon({ className }: { className?: string }): React.JSX.Element {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </svg>
+  );
+}
 
 export interface WorkbenchHeaderProps {
   connectionText: string;
@@ -26,6 +46,11 @@ export interface WorkbenchHeaderProps {
   onModelChange: (value: string) => void;
   /** activeSession 的 step.usage.totalTokens 总和；无任何用量记录时为 null。 */
   usageTotal: number | null;
+  /** 待审批会话数；仅 > 0 时渲染入口。 */
+  pendingApprovals: number;
+  /** 待审批会话前 3 个标题；多会话时用于 title。 */
+  pendingApprovalTitles?: readonly string[];
+  onOpenPendingApprovals: () => void;
   onToggleConnection: () => void;
   onNewSession: () => void;
   onOpenConfig: () => void;
@@ -46,6 +71,9 @@ export default function WorkbenchHeader({
   relayReady,
   onModelChange,
   usageTotal,
+  pendingApprovals = 0,
+  pendingApprovalTitles = [],
+  onOpenPendingApprovals,
   onToggleConnection,
   onNewSession,
   onOpenConfig,
@@ -62,6 +90,11 @@ export default function WorkbenchHeader({
   const usageTitle = !hasUsage
     ? lt('localWb4.header.usage.emptyTitle')
     : lt('localWb4.header.usage.title', usageTotal.toLocaleString('en-US'));
+  const pendingAria = lt('localWb4.header.pendingApprovals.aria', pendingApprovals);
+  const pendingTitles = pendingApprovals > 0 ? pendingApprovalTitles.slice(0, 3) : [];
+  const pendingTitle = pendingTitles.length > 0
+    ? lt('localWb4.header.pendingApprovals.title', pendingApprovals, pendingTitles.join(lt('localWb4.header.pendingApprovals.separator')))
+    : pendingAria;
 
   return (
     <header className="wb-head">
@@ -125,6 +158,22 @@ export default function WorkbenchHeader({
           <span className="wb-conn-text">{connectionText}</span>
           <Icon name="expand" className="wb-conn-caret" />
         </button>
+
+        {pendingApprovals > 0 ? (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost wb-icon-btn wb-pending-btn"
+            data-testid="wb-pending-approvals"
+            aria-label={pendingAria}
+            title={pendingTitle}
+            onClick={onOpenPendingApprovals}
+          >
+            <PendingApprovalsIcon className="icon-sm" />
+            <span className="wb-pending-badge" aria-hidden="true">
+              {pendingApprovals > 99 ? '99+' : pendingApprovals}
+            </span>
+          </button>
+        ) : null}
 
         <button
           type="button"

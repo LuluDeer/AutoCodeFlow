@@ -4,11 +4,12 @@
  * 连接中台等高级能力收进顶栏状态 pill 的展开面板，主路径不再出现开发者工具带。
  * 状态与 IPC 全部留在 useLocalWorkbenchController。
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as api from '../local-agent/api';
 import { relaunchRequest, usageTotalTokensOf } from '../local-agent/view-model';
 import { railLoadErrorKeyOf, type RailLoadErrorKey } from '../local-agent/error-copy';
+import type { LocalSessionSummary } from '../local-agent/types';
 import type { Decision, DecisionExtras, Drawer } from '../local-agent/components/shared';
 import { setWorkbenchPortal, t, useDialogFocus } from '../local-agent/components/shared';
 import SessionRail from '../local-agent/components/SessionRail';
@@ -222,6 +223,50 @@ function useInspectorTabState(setDrawer: (value: 'none' | 'rail' | 'inspector') 
   return { inspectorTab, openInspector, toggleInspector };
 }
 
+/**
+ * R391：待审批入口的派生数据。只统计未删除且 status === 'waiting_approval' 的会话；
+ * 审批处理 / 删除 / 归档后 controller.sessions 更新，count 自动递减或消失。
+ */
+export function pendingApprovalSummary(sessions: readonly LocalSessionSummary[]): {
+  count: number;
+  titles: string[];
+  firstId: string | null;
+} {
+  const pending = sessions.filter((item) => item.status === 'waiting_approval' && !item.deletedAt);
+  return {
+    count: pending.length,
+    titles: pending.slice(0, 3).map((item) => item.title),
+    firstId: pending[0]?.id ?? null,
+  };
+}
+
+/** R391：count / title / 打开动作一次算好，主组件只多一次 hook 调用与一次 props 展开。 */
+function usePendingApprovalEntry(
+  sessions: readonly LocalSessionSummary[],
+  selectSession: (id: string) => void,
+): { pendingApprovals: number; pendingApprovalTitles: string[]; onOpenPendingApprovals: () => void } {
+  const summary = useMemo(() => pendingApprovalSummary(sessions), [sessions]);
+  const onOpenPendingApprovals = useCallback((): void => {
+    if (!summary.firstId) return;
+    selectSession(summary.firstId);
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => focusApprovalsAfterSelect()));
+  }, [summary.firstId, selectSession]);
+  return {
+    pendingApprovals: summary.count,
+    pendingApprovalTitles: summary.titles,
+    onOpenPendingApprovals,
+  };
+}
+
+/** R391：选中会话后 detail 异步到达；审批区未挂载时按 100ms 重试，最多 12 次。 */
+function focusApprovalsAfterSelect(attempt = 0): void {
+  if (document.querySelector<HTMLElement>('[data-testid="timeline-approvals"]')) {
+    focusApprovalsInTimeline();
+    return;
+  }
+  if (attempt < 12) window.setTimeout(() => focusApprovalsAfterSelect(attempt + 1), 100);
+}
+
 /** WB-11：抽屉关闭后把焦点交给审批区；无审批卡时退回「会话详情」入口。 */
 function focusApprovalsInTimeline(): void {
   const anchor = document.querySelector<HTMLElement>('[data-testid="timeline-approvals"]');
@@ -250,8 +295,8 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   const centerRef = useRef<HTMLDivElement>(null);
   const connectionPopoverRef = useRef<HTMLDivElement>(null);
   useFocusSessionRequest(c.selectedId, c.selectSession, onFocusSessionSeen);
-
   const selectSessionAndMark = useSelectSessionAndMark(c.selectSession, onFocusSessionSeen);
+  const pendingApprovalEntry = usePendingApprovalEntry(c.sessions, c.selectSession);
   /** CR-03：状态筛选由本层持有，主区与左栏共用同一份「可见会话」判定（query 在 controller）。 */
   const [statusFilter, setStatusFilter] = useState<api.SessionStatusFilter>('all');
   const railVisibleSessions = api.filterSessionsByStatus(c.visibleSessions, statusFilter);
@@ -362,6 +407,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
         onNewSession={startNewSession}
         onOpenConfig={c.openConfig}
         onToggleRail={() => c.setDrawer(c.drawer === 'rail' ? 'none' : 'rail')}
+        {...pendingApprovalEntry}
       />
 
       {connectionOpen ? (

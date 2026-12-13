@@ -117,7 +117,7 @@ function loadTsModule(file, deps = {}) {
       if (!(i in slots)) slots[i] = { current: value };
       return slots[i];
     },
-    useEffect() {},
+    useEffect() {}, useMemo(fn) { return fn(); },
     useCallback(fn) { return fn; },
   };
   react.default = react;
