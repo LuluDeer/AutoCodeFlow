@@ -256,11 +256,15 @@ describe.skipIf(!hasBuild)('首屏 preload 白名单（PERF-01 monaco / WEB-1 re
     expect(basenames.length, `首屏资源 ${basenames.length} 条（>26）`).toBeLessThanOrEqual(26);
     // 24 条以上多出的名额只留给两类已知件：preload-helper 与 context。
     // 若资源数 ≤24，说明本轮产物没用到额外名额（如 bundler 不再产出 helper），
-    // 不要求它们存在；一旦超过 24 条，preload-helper 必须仍在——否则红，判据的牙不变。
+    // 不要求它们存在；一旦超过 24 条，至少其中一个必须在——否则红，判据的牙不变。
+    // F4 复跑（Linux rolldown）会把 preload-helper 内联掉，只剩 context；两者
+    // 都是 0.5KB 级的请求拆分件，不是 vendor 回退，故按「任一存在」判定。
     if (basenames.length > 24) {
       expect(
-        basenames.filter((f) => f.startsWith('preload-helper')),
-        '首屏资源数超限又找不到 preload-helper——说明多出来的不是它，请找真正的新 chunk',
+        basenames.filter(
+          (f) => f.startsWith('preload-helper') || f.startsWith('context'),
+        ),
+        '首屏资源数超限又找不到 preload-helper/context——说明多出来的不是已知拆分件，请找真正的新 chunk',
       ).not.toEqual([]);
     }
   });

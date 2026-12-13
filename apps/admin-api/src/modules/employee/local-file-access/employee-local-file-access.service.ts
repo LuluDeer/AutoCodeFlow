@@ -1,9 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import {
-  Injectable,
-  Logger,
-  Optional,
-} from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { AppError } from "../../../common/errors/app-error";
 import { Cron } from "@nestjs/schedule";
 import { DataSource, QueryFailedError, Raw, type EntityManager } from "typeorm";
@@ -79,7 +75,8 @@ export class EmployeeLocalFileAccessService {
         loginExpiry,
         session.grantExpiry?.getTime() ?? Infinity,
       );
-      if (expiry <= now.getTime()) throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
+      if (expiry <= now.getTime())
+        throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
       const expiresAt = new Date(
         Math.min(now.getTime() + REQUEST_LIFETIME_MS, expiry),
       );
@@ -404,7 +401,8 @@ export class EmployeeLocalFileAccessService {
       },
       { state, ...binding },
     );
-    if (result.affected !== 1) throw new AppError("EMPLOYEE_LOCAL_FILE_STATE_CONFLICT");
+    if (result.affected !== 1)
+      throw new AppError("EMPLOYEE_LOCAL_FILE_STATE_CONFLICT");
     recordOwnershipAssertion("employee-local-file-access", "write");
   }
 

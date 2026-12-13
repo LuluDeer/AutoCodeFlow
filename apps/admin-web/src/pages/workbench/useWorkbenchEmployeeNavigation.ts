@@ -10,6 +10,7 @@ export function useWorkbenchEmployeeNavigation() {
   const [pending, setPending] = useState<(() => void) | null>(null);
   const navigateHash = useCallback(
     (nextHash: string, replace: boolean) => {
+      // constant-time-exempt: 路由锚点 hash（可公开的 URL 片段），不是凭据，无需恒定时间
       if (nextHash === hash) return;
       // Session restore writes ?session= through the History API. Keep the live search
       // rather than the router's snapshot from before that restore.
