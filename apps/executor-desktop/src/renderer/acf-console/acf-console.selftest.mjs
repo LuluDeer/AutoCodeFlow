@@ -540,4 +540,52 @@ test('D3 envelope：readEnvelopeData 归一三分支', () => {
     check(/if \(!rememberUsername\) \{[\s\S]*?setUsername\(''\)/.test(logout), '未勾选退出必须清空用户名');
   });
 
+// ── R388 DK-04：SectionCard error 阻断 children（不叠空态）+ API 内部码收敛 ──
+{
+  const createElement = (type, props, ...children) => ({
+    type: typeof type === 'function' ? (type.name || 'component') : String(type),
+    props: props || {},
+    children: children.flat(Infinity).filter((v) => v !== null && v !== undefined && v !== false && v !== true),
+  });
+  const react = { __esModule: true, createElement, Fragment: Symbol.for('dk.N4.Fragment') };
+  react.default = react;
+  const sharedUi = loadTsxModule(resolve(here, 'components', 'shared.tsx'), {
+    react,
+    '../../i18n': { createCfgTexts: () => (key) => key, resolveRendererLocale: () => 'zh' },
+  });
+  const emptyChild = createElement('p', { className: 'acfc-empty', role: 'status' }, '当前没有待处理审批');
+  const errorCard = sharedUi.SectionCard({
+    title: '待审批', loading: false, error: '无法加载审批记录，请重试。', onRefresh: () => {}, children: emptyChild,
+  });
+  const errorTree = JSON.stringify(errorCard);
+  check(errorTree.includes('"type":"ErrorBar"') && errorTree.includes('无法加载审批记录，请重试。'),
+    'DK-04：SectionCard 错误态必须渲染错误条');
+  check(!errorTree.includes('acfc-empty'), 'DK-04：SectionCard error != null 时不得渲染空态 children');
+  const okCard = sharedUi.SectionCard({
+    title: '待审批', loading: false, error: null, onRefresh: () => {}, children: emptyChild,
+  });
+  check(JSON.stringify(okCard).includes('acfc-empty'), 'DK-04：无错误时 children（正常/空态）必须照常渲染');
+
+  test('DK-04：acfErrorMessage 把内部码映射为业务兜底文案', () => {
+    for (const code of ['acf_console_failed', 'local_agent_failed']) {
+      check(api.acfErrorMessage(new Error(code), 'acfConsole.device.listFailed') === 'acfConsole.device.listFailed',
+        `DK-04：${code} 必须收敛为业务键`);
+    }
+    check(api.acfErrorMessage(new Error('用户名或密码错误'), 'acfConsole.login.error') === '用户名或密码错误',
+      'DK-04：真实业务错误必须原样保留');
+  });
+}
+
+await asyncTest('DK-04：listMyExecutors 信封内部码不穿透到「我的设备」', async () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { electronAPI: { acfConsole: {
+    listMyExecutors: async () => ({ ok: false, error: 'acf_console_failed' }),
+  } } };
+  try {
+    await rejects(api.listMyExecutors(), /^acfConsole\.device\.listFailed$/);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+});
+
 console.log(`acf-console selftest: ${passed} cases passed`);

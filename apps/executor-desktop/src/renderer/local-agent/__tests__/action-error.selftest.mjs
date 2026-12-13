@@ -50,6 +50,7 @@ const requireShim = (spec) => {
     case '../texts': return { lt: (key) => key };
     case '../texts-session': return { tSession: (key) => key };
     case './useWorkspaceFileContext': return { useWorkspaceFileContext: () => ({}) };
+    case './workbench-focus': return { focusWorkbenchConversation: () => undefined };
     default: throw new Error(`action-error selftest 出现未注入依赖 ${spec}`);
   }
 };

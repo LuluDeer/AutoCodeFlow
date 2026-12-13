@@ -272,4 +272,11 @@ eq(historyCssSrc.includes('.historyx-status-text.is-canceled'), true, 'HD-02 取
 const historyTextsSrc = readFileSync(new URL('../../local-agent/texts.ts', import.meta.url), 'utf8');
 eq((historyTextsSrc.match(/'history\.status\.canceled'/g) ?? []).length, 2, 'HD-02 取消徽章 zh/en 文案成对');
 
+// R388 DK-02：「清空全部」确认条的触发钮 ref 必须从 HistoryHeaderActions 接到 ConfirmBar，
+// Esc/取消/确认三条卸载路径才会把焦点还给「⋯」而不是 BODY。
+const historyHeaderSrc = readFileSync(new URL('./HistoryHeaderActions.tsx', import.meta.url), 'utf8');
+eq(historyHeaderSrc.includes('export const historyClearTriggerRef'), true, 'DK-02：HistoryHeaderActions 必须暴露「⋯」触发钮 ref');
+eq(historyHeaderSrc.includes('ref={historyClearTriggerRef}'), true, 'DK-02：ref 必须挂到「⋯」summary 上');
+eq(historyPageSrc.includes('returnFocusRef={historyClearTriggerRef}'), true, 'DK-02：ConfirmBar 必须接收该 ref 并在卸载时归还焦点');
+
 console.log('history-nav selftest passed');

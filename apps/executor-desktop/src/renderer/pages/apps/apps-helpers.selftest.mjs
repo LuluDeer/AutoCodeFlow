@@ -206,4 +206,59 @@ eq(sortAriaOf('recent', 'app'), 'none', '非当前排序列为 none');
   eq(noteIdx > src.indexOf('className="apps-controls"'), true, 'AP-02 说明紧随工具区（首屏可见）');
 }
 
+// R388 DK-03：应用详情抽屉 <1400 模态化（aria-modal + useDialogFocus 圈闭），
+// viewing 不再整页 early-return（日志查看器改为 overlay，触发节点保持挂载）。
+{
+  const appsPageSrc = readFileSync(resolve(here, '..', 'AppsPage.tsx'), 'utf8');
+  eq(appsPageSrc.includes('if (viewing) {'), false, 'DK-03：AppsPage 不得在 viewing 时整页 early-return');
+  eq(appsPageSrc.includes('{viewing ? <AppLogScreen'), true, 'DK-03：应用日志必须以 overlay 形式渲染在列表之上');
+  eq(appsPageSrc.includes('useAppsDrawerFocus'), true, 'DK-03：详情抽屉必须接入 useDialogFocus 焦点圈闭');
+  const drawerSrc = readFileSync(resolve(here, 'AppsDrawer.tsx'), 'utf8');
+  eq(drawerSrc.includes("aria-modal={modal === true ? 'true' : 'false'}"), true, 'DK-03：抽屉 aria-modal 必须随窄窗模态态切换');
+  eq(drawerSrc.includes('onKeyDown={onKeyDown}'), true, 'DK-03：抽屉根节点必须承载 Tab 圈闭处理器');
+
+  const reactStub = {
+    __esModule: true,
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useEffect: (cb) => { cb(); },
+    useRef: (value) => ({ current: value }),
+  };
+  reactStub.default = reactStub;
+  const prevWindow = globalThis.window;
+  try {
+    for (const narrow of [true, false]) {
+      let captured = null;
+      globalThis.window = {
+        matchMedia: () => ({
+          matches: narrow,
+          addEventListener() {}, removeEventListener() {},
+        }),
+      };
+      const focusMod = loadTs(resolve(here, './use-apps-drawer-focus.ts'), {
+        react: reactStub,
+        '../../local-agent/components/shared': {
+          useDialogFocus: (opts) => {
+            captured = opts;
+            return { onKeyDown: () => opts.onClose() };
+          },
+        },
+      });
+      let closed = 0;
+      const props = focusMod.useAppsDrawerFocus(true, () => { closed += 1; }, { current: null });
+      eq(props.modal, narrow, narrow ? 'DK-03：760 窄窗抽屉必须为模态' : 'DK-03：1440 宽窗抽屉必须保持非模态');
+      eq(captured.open, narrow, narrow ? 'DK-03：窄窗必须开启 useDialogFocus 圈闭' : 'DK-03：宽窗不得启用焦点圈闭');
+      eq(captured.initialFocusSelector, '.appx-drawer-close', 'DK-03：打开时焦点落在关闭钮');
+      if (narrow) {
+        eq(typeof props.onKeyDown, 'function', 'DK-03：窄窗必须挂 onKeyDown');
+        props.onKeyDown({ key: 'Escape' });
+        eq(closed, 1, 'DK-03：抽屉 Esc 必须走统一的关闭/归还路径');
+      } else {
+        eq(props.onKeyDown, undefined, 'DK-03：宽窗不挂键盘圈闭处理器');
+      }
+    }
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+}
+
 console.log('apps-helpers selftest passed');

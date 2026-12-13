@@ -1,7 +1,7 @@
 /**
  * 会话详情 · 执行 Tab（R385 WB-01）。
  *
- * 只读展示 activeSession.steps 的全部步骤，直接复用 shared.tsx 的 StepRow：
+ * 只读渐进展示 activeSession.steps（首屏 60 步，按需 +60），直接复用 shared.tsx 的 StepRow：
  * 不传 actions，因此没有 StepActionMenu / 撤销 / 重试等行内操作；工具输出
  * （2000 字符截断提示）、diff、状态徽标、时间与序号都由 StepRow 统一渲染。
  *
@@ -12,6 +12,9 @@ import React from 'react';
 import { StepRow, t } from './shared';
 import { lt } from '../texts';
 import type { LocalSession, LocalStep } from '../types';
+
+/** PERF-03：执行 Tab 与对话区同口径渐进渲染——首屏 60 步，「显示更多」每次 +60。 */
+const EXECUTION_STEP_PAGE = 60;
 
 export interface ExecutionSummary {
   total: number;
@@ -35,6 +38,14 @@ export interface SessionInspectorExecutionProps {
 
 export default function SessionInspectorExecution({ activeSession }: SessionInspectorExecutionProps): React.JSX.Element {
   const steps = Array.isArray(activeSession.steps) ? activeSession.steps : [];
+  // 会话切换时直接回到首屏 60 步，避免沿用上一个会话的展开游标。
+  const [page, setPage] = React.useState<{ sessionId: string; count: number }>({
+    sessionId: activeSession.id,
+    count: EXECUTION_STEP_PAGE,
+  });
+  const visibleCount = page.sessionId === activeSession.id ? page.count : EXECUTION_STEP_PAGE;
+  const visibleSteps = steps.slice(0, visibleCount);
+  const remaining = Math.max(0, steps.length - visibleSteps.length);
   const summary = executionSummaryOf(steps);
   return (
     <section className="wb-inspector-block" data-testid="inspector-execution">
@@ -55,13 +66,26 @@ export default function SessionInspectorExecution({ activeSession }: SessionInsp
         </p>
       ) : (
         <ol className="wb-exec-list" data-testid="inspector-execution-list">
-          {steps.map((step) => (
+          {visibleSteps.map((step) => (
             <li key={step.stepId ?? `${step.seq}-${step.timestamp}`} className="wb-exec-item">
               <StepRow step={step} texts={t} sessionId={activeSession.id} />
             </li>
           ))}
         </ol>
       )}
+      {remaining > 0 ? (
+        <button
+          type="button"
+          className="btn btn-xs btn-outline wb-execution-more"
+          data-testid="inspector-execution-show-more"
+          onClick={() => setPage((current) => ({
+            sessionId: activeSession.id,
+            count: Math.min((current.sessionId === activeSession.id ? current.count : EXECUTION_STEP_PAGE) + EXECUTION_STEP_PAGE, steps.length),
+          }))}
+        >
+          {lt('localWb4.execution.showMore', remaining)}
+        </button>
+      ) : null}
     </section>
   );
 }

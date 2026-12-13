@@ -3303,3 +3303,11 @@
 - 审计：中台 1200/1280/1366/1440 × 五列表 40/40 内滚 0、设置表 7 档、对比度 3642 节点 0 失败，无候选。
 - 验收：build 4s；探针 83/87（4 口径）；e2e 52/52（修 FV-02 旧断言）；独立 125/125；make check 4/4、i18n 540、size-caps 全绿。最高级别：客户端真机 / 中台浏览器。
 - 下一优先级：760/800 暗色抽查、WB-18 决策、中台全站抽查。
+
+
+### Round 388 — 2026-12-13（PERF-01 日志搜索高优与 760 暗色键盘）
+
+- 输入：R388 性能审计（PERF-01 高 + 3 中 4 低）、760/800 暗色+键盘审计（DK-01~04 中 + 3 低）。
+- 交付：日志搜索 deferred+lowerText 预计算+120 行窗口+8 mark/行+content-visibility（4× longtask 178–181ms→0，首键 2.1–2.7ms）；对话/Inspector 渐进 60；eventSessionsRef LRU 50；DK-01~06 焦点/抽屉/错误态/24px/对比。
+- 验收：build 4s；perf-progressive 20/20；e2e 52/52；独立 83/83（PERF-01 strict PASS）；make check 3/3、i18n 541、size-caps 全绿。perf-fixes/dk-fixes 探针夹具缺陷另记。
+- 下一优先级：探针夹具修复、PERF-05 历史窗口化、WB-18 决策、中台全站抽查。

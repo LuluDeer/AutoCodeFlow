@@ -666,6 +666,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: 24px;
   padding: 2px 0;
   border: 0;
   background: none;

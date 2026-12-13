@@ -24,6 +24,11 @@ interface AppsDrawerProps {
   busy: string | null;
   hasPendingConfirm: boolean;
   closeRef: React.RefObject<HTMLButtonElement | null>;
+  /** DK-03：<1400 覆盖式详情层为模态；≥1400 并排面板保持非模态。 */
+  modal?: boolean;
+  /** DK-03：焦点圈闭容器 ref 与键盘处理器（由 AppsPage 的 useDialogFocus 注入）。 */
+  drawerRef?: React.Ref<HTMLDivElement>;
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   confirmBar: React.ReactNode;
   releases: React.ReactNode;
   onClose: () => void;
@@ -44,6 +49,9 @@ export default function AppsDrawer({
   busy,
   hasPendingConfirm,
   closeRef,
+  modal,
+  drawerRef,
+  onKeyDown,
   confirmBar,
   releases,
   onClose,
@@ -54,10 +62,12 @@ export default function AppsDrawer({
     <>
       <div className="appx-drawer-backdrop" aria-hidden="true" onClick={onClose} />
       <div
+        ref={drawerRef}
         className="appx-drawer"
         role="dialog"
-        aria-modal="false"
+        aria-modal={modal === true ? 'true' : 'false'}
         aria-labelledby="appx-detail-title"
+        onKeyDown={onKeyDown}
       >
         <header className="appx-drawer-head">
           <h2 id="appx-detail-title" className="appx-drawer-title">{t('appx.detail.title')}</h2>

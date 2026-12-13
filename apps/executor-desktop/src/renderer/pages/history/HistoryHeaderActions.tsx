@@ -3,6 +3,12 @@ import Icon from '../../components/Icon';
 
 type Translate = (key: string, ...args: (string | number | boolean)[]) => string;
 
+/**
+ * DK-02：「⋯」触发钮 ref。历史页是单实例页面，暴露模块级 ref 让 HistoryPage 的
+ * ConfirmBar 在 Esc/取消/确认卸载时能把焦点还给真正仍挂载的触发钮。
+ */
+export const historyClearTriggerRef = React.createRef<HTMLElement>();
+
 interface HistoryHeaderActionsProps {
   loading: boolean;
   hasRecords: boolean;
@@ -33,6 +39,7 @@ export default function HistoryHeaderActions({
       ><Icon name="folder" /> {t('history.logFolder')}</button>
       <details className="historyx-menu">
         <summary
+          ref={historyClearTriggerRef}
           className="btn btn-sm historyx-menu-trigger"
           aria-label={t('historyx.more')}
           title={t('historyx.more')}

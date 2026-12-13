@@ -44,6 +44,7 @@ import { lt, type LtKey } from '../texts';
 import { tSession } from '../texts-session';
 import type { FirstRunGuide } from './SessionTimeline';
 import { useWorkspaceFileContext } from './useWorkspaceFileContext';
+import { focusWorkbenchConversation } from './workbench-focus';
 
 export interface DecisionExtras {
   scope?: ApprovalScope;
@@ -280,6 +281,29 @@ function withKnownSessionIds(
   return next;
 }
 
+/** PERF-04：事件回填缓存上限。Map 迭代序=插入序，超出即淘汰最旧条目。 */
+export const EVENT_SESSION_CACHE_LIMIT = 50;
+
+/**
+ * 写入事件回填缓存（LRU）。这里只保留列表摘要所需字段：steps/approvals 清空，
+ * 避免每访问一个长会话就把完整 detail（约 109KB/200 步）永久钉在内存里。
+ * 命中时 delete+set 提升为最近使用；超过 limit 时从 Map 头部淘汰最旧条目。
+ */
+export function rememberEventSession(
+  cache: Map<string, LocalSession>,
+  id: string,
+  session: LocalSession,
+  limit = EVENT_SESSION_CACHE_LIMIT,
+): void {
+  cache.delete(id);
+  cache.set(id, { ...session, steps: [], approvals: [] });
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
 /** 删除会话时同步清掉「已见」「自动选中」与事件缓存，避免后续事件误判。 */
 function forgetSessionId(
   knownRef: { current: Set<string> },
@@ -340,8 +364,10 @@ function applyLocalAgentEvent(
     if (event.sessionId === selectedRef.current) writeDetail(null);
     return;
   }
-  eventSessionsRef.current.set(event.sessionId, event.session);
-  eventSessionsRef.current.set(event.session.id, event.session);
+  rememberEventSession(eventSessionsRef.current, event.sessionId, event.session);
+  if (event.session.id !== event.sessionId) {
+    rememberEventSession(eventSessionsRef.current, event.session.id, event.session);
+  }
   setSessions((prev) => mergeSessionIntoList(prev, event.session));
   if (!shouldAutoSelect) {
     if (event.sessionId === selectedRef.current) writeDetail(event.session);
@@ -517,7 +543,7 @@ export function useLocalWorkbenchController(active: boolean) {
         setSessions((prev) => mergeSessionIntoList(prev, session));
         setEverHadSessions(true);
         knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
-        eventSessionsRef.current.set(session.id, session);
+        rememberEventSession(eventSessionsRef.current, session.id, session);
       }
     } catch (err) {
       if (version !== detailVersionRef.current || selectedRef.current !== id) return;
@@ -678,7 +704,7 @@ export function useLocalWorkbenchController(active: boolean) {
       setSessions((prev) => mergeSessionIntoList(prev, session));
       setEverHadSessions(true);
       knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
-      eventSessionsRef.current.set(session.id, session);
+      rememberEventSession(eventSessionsRef.current, session.id, session);
       onSuccess(session);
     } catch (err) {
       fail(ipcErrorMessage(err) || fallback, action, retry);
@@ -818,7 +844,7 @@ export function useLocalWorkbenchController(active: boolean) {
       t('localWb.error.cancelFailed'),
       'cancel',
       () => api.cancel(id),
-      (session) => writeDetail(session),
+      (session) => { writeDetail(session); focusWorkbenchConversation(); },
       () => { void cancel(); },
     );
   }
@@ -834,8 +860,10 @@ export function useLocalWorkbenchController(active: boolean) {
       setSessions((prev) => mergeSessionIntoList(prev, session));
       setEverHadSessions(true);
       knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
-      eventSessionsRef.current.set(session.id, session);
+      rememberEventSession(eventSessionsRef.current, session.id, session);
       writeDetail(session);
+      // DK-01：审批按钮随状态刷新卸载，成功后把焦点还给 composer/会话区。
+      focusWorkbenchConversation();
     } catch (err) {
       fail(
         ipcErrorMessage(err) || t('localWb.error.approvalFailed'),

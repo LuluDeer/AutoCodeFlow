@@ -12,7 +12,7 @@ import { classifyLogRead } from '../log-read-classify';
 import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../i18n';
 import HistoryDetailPanel from './history/HistoryDetailPanel';
 import HistoryEmptyState from './history/HistoryEmptyState';
-import HistoryHeaderActions from './history/HistoryHeaderActions';
+import HistoryHeaderActions, { historyClearTriggerRef } from './history/HistoryHeaderActions';
 import {
   dateBucketOf,
   elapsedSinceText,
@@ -1032,7 +1032,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
           title={t('history.clearConfirmTitle', records.length)}
           description={t('history.clearConfirmDesc')}
           confirmLabel={t('history.clearConfirmOk')}
-          variant="danger"
+          variant="danger" returnFocusRef={historyClearTriggerRef}
           onConfirm={() => void handleClear()}
           onCancel={() => setConfirmingClear(false)}
         />

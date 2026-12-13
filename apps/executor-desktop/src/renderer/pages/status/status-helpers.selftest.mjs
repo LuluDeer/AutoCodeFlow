@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   agentPollingLabelKey,
   appControlVisibility,
@@ -265,5 +266,11 @@ assert.equal(crashedCopy.label, '异常');
 assert.equal(crashedCopy.cls, 'crashed', 'hero-crashed 由 CSS 上色，不再裸色值');
 assert.equal(crashedCopy.desc, '执行器状态未知');
 assert.equal(statusHeroCopy(heroText, 'normal', 'weird-state').label, 'weird-state', '其他表外状态仍原样透出');
+
+// R388 DK-05：状态页两个次级文字按钮命中高度必须 ≥24px（视觉字号/颜色不变）。
+const pagesCssSrc = readFileSync(new URL('../../styles/pages.css', import.meta.url), 'utf8');
+const secondaryLinkBlock = pagesCssSrc.match(/\.workbench-secondary-link\s*\{[^}]*\}/s)?.[0] ?? '';
+assert.match(secondaryLinkBlock, /min-height:\s*24px/, 'DK-05：workbench-secondary-link 必须 min-height 24px');
+assert.match(secondaryLinkBlock, /padding:\s*2px 0/, 'DK-05：只加最小命中高度，不改变原 padding 视觉');
 
 console.log('status-helpers selftest: all assertions passed');

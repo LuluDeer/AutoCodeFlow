@@ -530,6 +530,8 @@ select.input {
    用 flex 而非 grid——行内正文是 FormattedLogText 的多个内联 span，
    grid 会把它们当独立格子逐个换行 */
 .log-fs-content .log-line {
+  content-visibility: auto;
+  contain-intrinsic-size: 20px;
   display: flex;
   align-items: baseline;
   gap: 12px;

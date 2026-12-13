@@ -70,9 +70,16 @@ async function invokeOk(name: BridgeMethod, args: unknown[], fallback: string): 
   try {
     raw = await fn(...args);
   } catch (err) {
-    throw new Error(ipcErrorMessage(err) || fallback);
+    // DK-04：preload 直接 reject 的内部码同样走 EN-04 收敛。
+    throw new Error(acfErrorMessage(err, fallback));
   }
-  expectOk(raw, fallback);
+  try {
+    expectOk(raw, fallback);
+  } catch (err) {
+    // DK-04：信封里的内部兜底码（acf_console_failed 等）在 API 层统一收敛，
+    // 页面只看到本地化业务文案；EN-04 的 acfErrorMessage 是唯一映射口径。
+    throw new Error(acfErrorMessage(err, fallback));
+  }
 }
 
 async function invokeData<T>(name: BridgeMethod, args: unknown[], fallback: string): Promise<T> {
@@ -81,9 +88,15 @@ async function invokeData<T>(name: BridgeMethod, args: unknown[], fallback: stri
   try {
     raw = await fn(...args);
   } catch (err) {
-    throw new Error(ipcErrorMessage(err) || fallback);
+    // DK-04：preload 直接 reject 的内部码同样走 EN-04 收敛。
+    throw new Error(acfErrorMessage(err, fallback));
   }
-  return readEnvelopeData<T>(raw, fallback);
+  try {
+    return readEnvelopeData<T>(raw, fallback);
+  } catch (err) {
+    // DK-04：同 invokeOk——内部码绝不允许穿透到「我的设备」等分区错误条。
+    throw new Error(acfErrorMessage(err, fallback));
+  }
 }
 
 function nonempty(value: unknown, label: string): string {

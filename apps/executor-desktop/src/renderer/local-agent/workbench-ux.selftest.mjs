@@ -776,7 +776,7 @@ function loadTsModule(file, deps = {}) {
     steps, approvals: [],
   };
 
-  // ③-1 执行 Tab：全量 StepRow、汇总、空态、200 步一次渲染。
+  // ③-1 执行 Tab：渐进 StepRow（首屏 60）、汇总、空态、200 步首屏 60。
   {
     const execution = loadTsModule(resolve(here, 'components/SessionInspectorExecution.tsx'), {
       react,
@@ -811,7 +811,7 @@ function loadTsModule(file, deps = {}) {
       toolPart: { tool: 'local.read', status: 'ok', output: `out ${i + 1}` },
     }));
     const stressTree = render(Execution, { activeSession: { ...session, steps: stressSteps } });
-    assert.equal(byType(stressTree, 'StepRow').length, 200, '200 步会话一次渲染恰好 200 个 StepRow（无重复挂载）');
+    assert.equal(byType(stressTree, 'StepRow').length, 60, '200 步会话首屏只渲染 60 个 StepRow（PERF-03 渐进渲染）');
   }
 
   // ③-2 产物 Tab：聚合去重、最多 50、定位按钮与禁用原因、空态。

@@ -419,7 +419,7 @@
 .wb-quick-card:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .wb-quick-icon { width: 18px; height: 18px; flex: none; color: var(--accent); }
 .wb-quick-card strong { flex: 1; font-size: var(--fs-xs); font-weight: 550; line-height: 1.4; }
-.wb-quick-arrow { color: var(--text4); }
+.wb-quick-arrow { color: var(--text3); }
 
 /* 会话对话流 */
 .wb-conversation-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -663,6 +663,8 @@
 }
 .wb-exec-item { min-width: 0; }
 .wb-exec-item .localwb-step { min-width: 0; }
+/* PERF-02/03：渐进渲染的「显示更多」按钮，对话折叠区与 Inspector 执行 Tab 共用。 */
+.wb-execution-more { display: block; margin: var(--space-2) auto 0; }
 /* 产物 Tab：只读路径清单 + 定位按钮。 */
 .wb-artifact-list {
   list-style: none; margin: 0; padding: 0;

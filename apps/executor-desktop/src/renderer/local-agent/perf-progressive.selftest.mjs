@@ -1,0 +1,299 @@
+/**
+ * R388 PERF-02/03/07 自检：执行过程渐进渲染 + ConversationPane memo 接线。
+ *
+ * 用最小 React stub 真执行两个 TSX 组件，断言：
+ *  - 对话执行过程折叠时 0 个 StepRow（CV-14 不回归）；
+ *  - 500 步展开首屏恰好 60，点击「显示更多」→120，继续点击到 500 全部可达；
+ *  - Inspector 执行 Tab 500/200 步同口径（首屏 60、点击 +60、全部可达）；
+ *  - ConversationPane 的 turns/pendingItems/decidedItems 确实经 React.useMemo 接线。
+ * 真实 Electron 下的 DOM 节点数与滚动由 artifacts/verification/client-ui-r24/perf-progressive-probe.cjs 断言。
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const here = resolve(import.meta.dirname);
+const ts = (await import('typescript')).default;
+
+/** 把 TS/TSX 转成 CJS 后在内存里求值；依赖必须显式注入，缺一个就红（不静默）。 */
+function loadTsModule(file, deps = {}) {
+  const js = ts.transpileModule(readFileSync(file, 'utf8'), {
+    fileName: file,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const mod = { exports: {} };
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, (spec) => {
+    if (Object.prototype.hasOwnProperty.call(deps, spec)) return deps[spec];
+    throw new Error(`perf-progressive selftest: 未注入依赖 ${spec}`);
+  });
+  return mod.exports;
+}
+
+function createElement(type, props, ...children) {
+  return {
+    type: typeof type === 'function' ? (type.name || 'component') : String(type),
+    props: props || {},
+    children: children.flat(Infinity).filter((v) => v !== null && v !== undefined && v !== false && v !== true),
+  };
+}
+
+function walk(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  out.push(node);
+  (node.children || []).forEach((child) => walk(child, out));
+  return out;
+}
+const byType = (tree, name) => walk(tree).filter((node) => node.type === name);
+const byTestId = (tree, id) => walk(tree).filter((node) => node.props?.['data-testid'] === id);
+const byClass = (tree, cls) => walk(tree).filter((node) => String(node.props?.className || '').split(/\s+/).includes(cls));
+const textOf = (node) => {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (typeof node === 'object') return textOf(node.children);
+  return '';
+};
+
+/** 真 texts.ts（zh 分支），保证按钮文案来自正式文案键而不是测试硬编码。 */
+const texts = loadTsModule(resolve(here, 'texts.ts'), {
+  '../i18n': { resolveRendererLocale: () => 'zh', createCfgTexts: () => (key) => key },
+});
+
+function makeReactStub() {
+  let slots = [];
+  let cursor = 0;
+  const react = {
+    __esModule: true,
+    createElement,
+    Fragment: Symbol.for('perf-progressive.Fragment'),
+    useState(init) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;
+      return [slots[i], (value) => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
+    },
+    useRef(value) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = { current: value };
+      return slots[i];
+    },
+    useEffect() {},
+    useMemo(factory) { return factory(); },
+    useCallback(fn) { return fn; },
+  };
+  react.default = react;
+  return {
+    react,
+    reset() { slots = []; cursor = 0; },
+    render(Comp, props) { cursor = 0; return Comp(props); },
+  };
+}
+
+const T = (key, ...args) => key + (args.length ? `(${args.join('|')})` : '');
+const sharedStub = {
+  t: T,
+  StatusChip: () => createElement('span', null),
+  StepRow: function StepRow() { return null; },
+  StepActionMenu: () => createElement('div', null),
+  RewindScopePicker: () => createElement('div', null),
+  RewindFeedback: () => createElement('div', null),
+  rewindCheckpoints: () => [],
+  rewindRequestOf: () => null,
+  useDialogFocus: () => ({ onKeyDown() {} }),
+};
+const iconStub = { __esModule: true, default: () => createElement('span', null) };
+const vm = loadTsModule(resolve(here, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' } });
+const scrollAnchors = loadTsModule(resolve(here, 'conversation/scroll-anchors.ts'));
+
+function makeSteps(n) {
+  return Array.from({ length: n }, (_, i) => ({
+    seq: i + 1,
+    kind: i % 3 === 0 ? 'tool' : i % 3 === 1 ? 'assistant' : 'file',
+    summary: `步骤 ${i + 1}`,
+    timestamp: '2026-12-13T00:00:00.000Z',
+    ...(i % 3 === 0 ? { toolName: 'local.read', toolPart: { tool: 'local.read', status: 'ok', output: `out ${i + 1}` } } : {}),
+  }));
+}
+
+function baseProps(session) {
+  return {
+    activeSession: session,
+    steps: session.steps,
+    approvals: [],
+    detailError: null,
+    error: null,
+    onDismissError() {},
+    message: '',
+    busy: false,
+    actingKey: null,
+    canSend: true,
+    canCancel: true,
+    selectedPaths: [],
+    onDecide() {},
+    onMessageChange() {},
+    onRemoveFile() {},
+    onSend() {},
+    onCancel() {},
+    onOpenConfig() {},
+    onRelaunch() {},
+    onRetryDetail() {},
+    onToggleInspector() {},
+  };
+}
+
+// ── ① PERF-07：memo 接线静态断言（真 hook 是 React.useMemo，stub 缺失时才退化直算）──
+{
+  const paneSrc = readFileSync(resolve(here, 'components', 'ConversationPane.tsx'), 'utf8');
+  assert.match(paneSrc, /useMemo\?: typeof React\.useMemo/, 'PERF-07：ConversationPane 必须探测并使用 React.useMemo');
+  assert.match(
+    paneSrc,
+    /const turns = usePaneMemo\(\(\) => conversationTurns\(activeSession\), \[activeSession\]\)/,
+    'PERF-07：turns 必须按 [activeSession] memo',
+  );
+  assert.match(
+    paneSrc,
+    /const pendingItems = usePaneMemo\(\(\) => approvals\.filter\(\(item\) => item\.status === 'pending'\), \[approvals\]\)/,
+    'PERF-07：pendingItems 必须按 [approvals] memo',
+  );
+  assert.match(
+    paneSrc,
+    /const decidedItems = usePaneMemo\(\(\) => decidedApprovalsOf\(approvals\), \[approvals\]\)/,
+    'PERF-07：decidedItems 必须按 [approvals] memo',
+  );
+  console.log('PERF-07 memo 接线自检: turns/pendingItems/decidedItems 3 处断言通过');
+}
+
+// ── ② PERF-02：ConversationPane 执行过程渐进渲染（500 步首屏 60 → 点击 +60 → 500）──
+{
+  const env = makeReactStub();
+  const ConversationStep = loadTsModule(resolve(here, 'components/ConversationStep.tsx'), {
+    react: env.react,
+    '../../components/Icon': iconStub,
+    './shared': sharedStub,
+    '../view-model': vm,
+    '../texts': texts,
+  });
+  const Pane = loadTsModule(resolve(here, 'components/ConversationPane.tsx'), {
+    react: env.react,
+    '../../components/Icon': iconStub,
+    '../api': { hasForkBridge: () => false, forkSession: async () => ({ ok: true }), hasClipboardBridge: () => false },
+    '../../ipc-error': { ipcErrorMessage: () => '' },
+    '../view-model': vm,
+    './shared': sharedStub,
+    '../rewind-bridge': { callRewindToCheckpoint: async () => ({ ok: false }), hasRewindBridge: () => false },
+    '../../time-tick': { useNowTicker: () => Date.now() },
+    '../texts': texts,
+    '../texts-session': { tSession: (key) => key },
+    '../texts-diag': { tDiag: (key) => key },
+    '../texts-context': { tCtx: (key) => key },
+    '../texts-revert': { tRevert: (key) => key, hasRevertBridge: () => false },
+    './useWorkspaceFileContext': { useInjectedContextSnapshot: () => ({ files: [], totalChars: 0, lastSent: null }) },
+    './useLocalWorkbenchController': {
+      getConversationFileBridge: () => null,
+      getActionErrorSnapshot: () => null,
+    },
+    './ConversationStep': ConversationStep,
+    '../conversation/scroll-anchors': scrollAnchors,
+  }).default;
+
+  const session = {
+    id: 's500', title: '500 步会话', goal: '500 步会话', status: 'running',
+    createdAt: '2026-12-13T00:00:00.000Z', updatedAt: '2026-12-13T00:01:00.000Z',
+    steps: makeSteps(500), approvals: [],
+  };
+  env.reset();
+  const props = baseProps(session);
+  const collapsed = env.render(Pane, props);
+  assert.equal(byType(collapsed, 'StepRow').length, 0, 'PERF-02/CV-14：执行过程折叠时不挂载 StepRow');
+  const summary = byType(collapsed, 'summary')[0];
+  assert.ok(summary, 'PERF-02：执行过程 summary 必须存在');
+
+  summary.props.onClick({ preventDefault() {} });
+  let tree = env.render(Pane, props);
+  assert.equal(byType(tree, 'StepRow').length, 60, 'PERF-02：500 步展开首屏恰好 60 个 StepRow');
+  assert.equal(byClass(tree, 'wb-execution-step').length, 60, 'PERF-02：首屏执行行容器 60 个');
+  const more = byTestId(tree, 'wb-execution-show-more');
+  assert.equal(more.length, 1, 'PERF-02：首屏必须有「显示更多」按钮');
+  assert.match(textOf(more[0]), /剩余 440 步/, 'PERF-02：按钮文案显示剩余 440 步');
+
+  const pageCounts = [];
+  for (let guard = 0; guard < 20; guard += 1) {
+    const button = byTestId(tree, 'wb-execution-show-more')[0];
+    if (!button) break;
+    button.props.onClick();
+    tree = env.render(Pane, props);
+    pageCounts.push(byType(tree, 'StepRow').length);
+  }
+  assert.deepEqual(pageCounts, [120, 180, 240, 300, 360, 420, 480, 500], 'PERF-02：每次点击 +60，直至 500 全部可达');
+  assert.equal(byTestId(tree, 'wb-execution-show-more').length, 0, 'PERF-02：全部加载后按钮消失');
+  assert.equal(byType(tree, 'StepRow').length, 500, 'PERF-02：全部 500 步可达');
+
+  // 收起 → 再展开：折叠不挂载、再次展开仍从首屏 60 开始。
+  byType(tree, 'summary')[0].props.onClick({ preventDefault() {} });
+  tree = env.render(Pane, props);
+  assert.equal(byType(tree, 'StepRow').length, 0, 'PERF-02/CV-14：再次折叠后 StepRow 全部卸载');
+  byType(tree, 'summary')[0].props.onClick({ preventDefault() {} });
+  tree = env.render(Pane, props);
+  assert.equal(byType(tree, 'StepRow').length, 60, 'PERF-02：再次展开重新从首屏 60 开始（不瞬时全量）');
+  console.log('PERF-02 ConversationPane 渐进渲染自检: 折叠 0 / 首屏 60 / 120→…→500 / 再折叠 0 通过');
+}
+
+// ── ③ PERF-03：Inspector 执行 Tab 渐进渲染（500 步首屏 60；200 步 60→120→200）──
+{
+  const env = makeReactStub();
+  const Execution = loadTsModule(resolve(here, 'components/SessionInspectorExecution.tsx'), {
+    react: env.react,
+    './shared': { t: T, StepRow: sharedStub.StepRow },
+    '../texts': texts,
+    '../types': {},
+  }).default;
+
+  const sessionOf = (n) => ({
+    id: `s${n}`, title: `${n} 步`, goal: `${n} 步`, workspaceRoot: '/tmp/w', status: 'succeeded',
+    createdAt: '2026-12-13T00:00:00.000Z', updatedAt: '2026-12-13T00:01:00.000Z', model: 'm',
+    steps: makeSteps(n), approvals: [],
+  });
+
+  env.reset();
+  const session500 = sessionOf(500);
+  let tree = env.render(Execution, { activeSession: session500 });
+  assert.equal(byType(tree, 'StepRow').length, 60, 'PERF-03：500 步执行 Tab 首屏恰好 60 个 StepRow');
+  assert.equal(textOf(byTestId(tree, 'inspector-execution-total')[0]), texts.lt('localWb4.inspector.execution.total', 500), 'PERF-03：汇总仍显示 500 步（只渐进渲染，不截断数据）');
+  assert.match(textOf(byTestId(tree, 'inspector-execution-show-more')[0]), /剩余 440 步/, 'PERF-03：按钮文案显示剩余 440 步');
+  const inspectorCounts = [];
+  for (let guard = 0; guard < 20; guard += 1) {
+    const button = byTestId(tree, 'inspector-execution-show-more')[0];
+    if (!button) break;
+    button.props.onClick();
+    tree = env.render(Execution, { activeSession: session500 });
+    inspectorCounts.push(byType(tree, 'StepRow').length);
+  }
+  assert.deepEqual(inspectorCounts, [120, 180, 240, 300, 360, 420, 480, 500], 'PERF-03：Inspector 每次点击 +60，直至 500');
+  assert.equal(byTestId(tree, 'inspector-execution-show-more').length, 0, 'PERF-03：Inspector 全部加载后按钮消失');
+
+  env.reset();
+  const session200 = sessionOf(200);
+  tree = env.render(Execution, { activeSession: session200 });
+  assert.equal(byType(tree, 'StepRow').length, 60, 'PERF-03：200 步首屏 60');
+  byTestId(tree, 'inspector-execution-show-more')[0].props.onClick();
+  tree = env.render(Execution, { activeSession: session200 });
+  assert.equal(byType(tree, 'StepRow').length, 120, 'PERF-03：200 步第一次点击后 120');
+  byTestId(tree, 'inspector-execution-show-more')[0].props.onClick();
+  tree = env.render(Execution, { activeSession: session200 });
+  assert.equal(byType(tree, 'StepRow').length, 180, 'PERF-03：200 步第二次点击后 180');
+  byTestId(tree, 'inspector-execution-show-more')[0].props.onClick();
+  tree = env.render(Execution, { activeSession: session200 });
+  assert.equal(byType(tree, 'StepRow').length, 200, 'PERF-03：200 步第三次点击后全部 200 可达');
+  assert.equal(byTestId(tree, 'inspector-execution-show-more').length, 0, 'PERF-03：200 步全部加载后按钮消失');
+
+  const empty = env.render(Execution, { activeSession: { ...session200, steps: [] } });
+  assert.equal(byTestId(empty, 'inspector-execution-empty').length, 1, 'PERF-03：空 steps 仍显示执行空态');
+  assert.equal(byType(empty, 'StepRow').length, 0, 'PERF-03：空 steps 不渲染 StepRow');
+  console.log('PERF-03 Inspector 渐进渲染自检: 500 步 60→…→500、200 步 60→120→200、空态通过');
+}
+
+console.log('R388 PERF-02/03/07 自检通过：渐进渲染首屏 60 / 点击 +60 / 全部可达；memo 接线 3 处');

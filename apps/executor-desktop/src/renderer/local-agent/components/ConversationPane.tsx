@@ -87,9 +87,11 @@ import {
 const reactHooks = React as unknown as {
   useRef?: typeof React.useRef;
   useEffect?: typeof React.useEffect;
+  useMemo?: typeof React.useMemo;
 };
 const usePaneRef: typeof React.useRef = reactHooks.useRef ?? ((value: unknown) => ({ current: value })) as typeof React.useRef;
 const usePaneEffect: typeof React.useEffect = reactHooks.useEffect ?? (() => undefined);
+const usePaneMemo: typeof React.useMemo = reactHooks.useMemo ?? ((factory: () => unknown) => factory()) as typeof React.useMemo;
 
 /** useNowTicker 只要求「存在 running 行」才走每秒时钟；这里仅借它驱动重渲染。 */
 const STAGE_TICKER_RECORDS = [{ status: 'running', startTime: 0 }];
@@ -100,6 +102,9 @@ const STAGE_TICKER_RECORDS = [{ status: 'running', startTime: 0 }];
  * 这里统一留 24px，保证「需要你确认」标题整行可见。
  */
 const APPROVAL_TOP_SAFE_GAP = 24;
+
+/** PERF-02：执行过程渐进渲染——首屏最多 60 行，底部「显示更多」每次再挂 60 行。 */
+const EXECUTION_STEP_PAGE = 60;
 
 /** GAP-04：错误恢复计划里的 hint 档位 → 文案键（pane 只做映射，不做分类判断）。 */
 const ACTION_ERROR_HINT_KEY: Record<ActionErrorHint, LtKey> = {
@@ -194,6 +199,12 @@ export default function ConversationPane({
   onRewindComplete,
 }: ConversationPaneProps): React.JSX.Element {
   const [executionOpen, setExecutionOpen] = useState(false);
+  // 展开页游标按会话派生：切会话首帧立刻回落 60，不沿用上一个会话的全量展开状态。
+  const [executionPage, setExecutionPage] = useState<{ sessionId: string; count: number }>({
+    sessionId: activeSession.id,
+    count: EXECUTION_STEP_PAGE,
+  });
+  const executionVisible = executionPage.sessionId === activeSession.id ? executionPage.count : EXECUTION_STEP_PAGE;
   const [forkBusy, setForkBusy] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
   /** GAP-04：记住本次分叉的 stepId，错误卡才能原位重开同一个 fork。 */
@@ -228,13 +239,14 @@ export default function ConversationPane({
 
   const forkBridgeOk = api.hasForkBridge();
   const rewindBridgeOk = hasRewindBridge();
-  const turns = conversationTurns(activeSession);
+  // PERF-07：排序/分组只随会话与审批数组变化重算，普通输入重渲染不再重复扫描。
+  const turns = usePaneMemo(() => conversationTurns(activeSession), [activeSession]);
   // CV-12：只有 idle + 0 步才走空态卡；任何历史/进行中会话都保留原对话流。
   const idleEmpty = activeSession.status === 'idle' && steps.length === 0 && turns.length === 0;
-  const pendingItems = approvals.filter((item) => item.status === 'pending');
+  const pendingItems = usePaneMemo(() => approvals.filter((item) => item.status === 'pending'), [approvals]);
   // CV-05：C3 契约下 approvals 是全部审批（pending 在前、decided 在后），
   // 这里只过滤，不重排、不另造数据源。
-  const decidedItems = decidedApprovalsOf(approvals);
+  const decidedItems = usePaneMemo(() => decidedApprovalsOf(approvals), [approvals]);
   const firstApprovalKey = pendingItems[0]?.key ?? '';
   const pendingApproval = pendingItems.length > 0;
   /** CV-06：等待审批且确有 pending 时，composer 提示与发送按钮必须同语义。 */
@@ -263,6 +275,9 @@ export default function ConversationPane({
   const resultActionsVisible = activeSession.status === 'succeeded' && !pendingApproval;
   const copyBridgeReady = typeof api.hasClipboardBridge === 'function' && api.hasClipboardBridge();
   const rewindPoint = rewindCheckpoints(steps).find((point) => !point.disabled) ?? null;
+  // PERF-02：首屏只切出前 60 步；剩余步骤由「显示更多」逐页追加。
+  const executionSteps = steps.slice(0, executionVisible);
+  const executionRemaining = Math.max(0, steps.length - executionSteps.length);
   const canUndoHere = rewindBridgeOk && hasRevertBridge() && Boolean(activeSession.id) && Boolean(rewindPoint);
   const undoDisabledReason = rewindBridgeOk && hasRevertBridge() && activeSession.id
     ? tRevert('change.entry.noCheckpoint')
@@ -276,6 +291,7 @@ export default function ConversationPane({
 
   usePaneEffect(() => {
     setExecutionOpen(false);
+    setExecutionPage({ sessionId: activeSession.id, count: EXECUTION_STEP_PAGE });
     setForkError(null);
     setForkStepId(null);
     setRewindResult(null);
@@ -484,6 +500,7 @@ export default function ConversationPane({
       ? details.getBoundingClientRect().top - node.getBoundingClientRect().top
       : 0;
     const next = !executionOpen;
+    if (next) setExecutionPage({ sessionId: activeSession.id, count: EXECUTION_STEP_PAGE });
     setExecutionOpen(next);
     if (!node || !details || typeof requestAnimationFrame !== 'function') return;
     requestAnimationFrame(() => {
@@ -620,7 +637,7 @@ export default function ConversationPane({
         role="region"
         aria-label={t('localWb.title')}
       >
-        <div className="wb-conversation" data-testid="wb-conversation">
+        <div className="wb-conversation" data-testid="wb-conversation" tabIndex={-1}>
           {queueHint ? (
             <div className="wb-hint wb-hint-pending wb-queue-hint" data-testid="wb-queue-hint" role="status" aria-live="polite">
               <Icon name="clock" className="icon-xs" />
@@ -801,7 +818,15 @@ export default function ConversationPane({
           {changedPaths.length > 0 ? (
             <div className="wb-hint wb-changes-entry" data-testid="wb-changes-entry" role="group" aria-label={tRevert('revert.summary.title')}>
               <span>{lt('localWb4.result.changeCounts', completionCounts.changedFiles, completionCounts.artifacts)}</span>
-              <button type="button" className="btn btn-xs btn-ghost" data-testid="wb-changes-view" onClick={() => setExecutionOpen(true)}>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                data-testid="wb-changes-view"
+                onClick={() => {
+                  setExecutionPage({ sessionId: activeSession.id, count: EXECUTION_STEP_PAGE });
+                  setExecutionOpen(true);
+                }}
+              >
                 {tRevert('change.entry.view')}
               </button>
               {canUndoHere && rewindPoint ? (
@@ -908,7 +933,7 @@ export default function ConversationPane({
                 {steps.length === 0 ? (
                   <p className="wb-hint">{t('localWb.timeline.empty')}</p>
                 ) : (
-                  steps.map((step) => (
+                  executionSteps.map((step) => (
                     <div className="wb-execution-step" key={step.stepId ?? `${step.seq}-${step.timestamp}`} data-step-id={step.stepId ?? ''}>
                       <StepRow
                         step={step}
@@ -930,6 +955,19 @@ export default function ConversationPane({
                     </div>
                   ))
                 )}
+                {executionRemaining > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline wb-execution-more"
+                    data-testid="wb-execution-show-more"
+                    onClick={() => setExecutionPage((current) => ({
+                      sessionId: activeSession.id,
+                      count: Math.min((current.sessionId === activeSession.id ? current.count : EXECUTION_STEP_PAGE) + EXECUTION_STEP_PAGE, steps.length),
+                    }))}
+                  >
+                    {lt('localWb4.execution.showMore', executionRemaining)}
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </details>

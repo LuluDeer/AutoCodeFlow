@@ -877,6 +877,62 @@ assert.deepEqual(vm.completionCountsOf([newFileStep, runningChangeStep]), { chan
 
 console.log(`L-UI local-agent 纯函数自检: 39 组断言通过（含 CR10-04 产品 locale / CR10-06 角标基线 / WB-06 导出契约）`);
 
+// ── R388 DK-01/DK-06：审批/取消焦点归还 + 空态快捷箭头 ──────────────────
+{
+  const focusMod = loadTsModule(resolve(root, 'components', 'workbench-focus.ts'));
+  const prevDocument = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  try {
+    let frame = null;
+    let focused = [];
+    globalThis.requestAnimationFrame = (cb) => { frame = cb; };
+    const inputNode = {
+      isConnected: true, disabled: false,
+      getClientRects: () => [{}], focus: () => focused.push('wb-composer-input'),
+    };
+    const conversationNode = {
+      isConnected: true, getClientRects: () => [{}],
+      focus: () => focused.push('wb-conversation'),
+    };
+    globalThis.document = {
+      querySelector: (selector) => selector === '.wb-composer-input'
+        ? inputNode
+        : selector === '[data-testid="wb-conversation"]' ? conversationNode : null,
+    };
+    focusMod.focusWorkbenchConversation();
+    frame();
+    assert.deepEqual(focused, ['wb-composer-input'], 'DK-01：审批/取消成功后焦点必须回 composer 输入框');
+    focused = [];
+    inputNode.disabled = true;
+    focusMod.focusWorkbenchConversation();
+    frame();
+    assert.deepEqual(focused, ['wb-conversation'], 'DK-01：输入框禁用时回退到 wb-conversation 可聚焦容器');
+    focused = [];
+    globalThis.document.querySelector = (selector) => selector === '.wb-composer-input' ? null : conversationNode;
+    focusMod.focusWorkbenchConversation();
+    frame();
+    assert.deepEqual(focused, ['wb-conversation'], 'DK-01：输入框卸载时同样回退会话区');
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document; else globalThis.document = prevDocument;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+  }
+  const controllerSrc = readFileSync(resolve(root, 'components', 'useLocalWorkbenchController.ts'), 'utf8');
+  const decideBlock = controllerSrc.slice(controllerSrc.indexOf('async function decide('), controllerSrc.indexOf('/** 列表里点删除'));
+  const cancelBlock = controllerSrc.slice(controllerSrc.indexOf('async function cancel()'), controllerSrc.indexOf('async function decide('));
+  assert.ok(decideBlock.includes('focusWorkbenchConversation()'), 'DK-01：decide 成功回调必须归还焦点');
+  assert.ok(cancelBlock.includes('focusWorkbenchConversation()'), 'DK-01：cancel 成功回调必须归还焦点');
+  const paneSrc = readFileSync(resolve(root, 'components', 'ConversationPane.tsx'), 'utf8');
+  assert.ok(paneSrc.includes('data-testid="wb-conversation" tabIndex={-1}'), 'DK-01：会话区必须可程序化聚焦');
+
+  const workbenchCss = readFileSync(resolve(root, '..', 'styles', 'local-workbench.css'), 'utf8');
+  assert.match(workbenchCss, /\.wb-quick-arrow\s*\{\s*color:\s*var\(--text3\);\s*\}/, 'DK-06：快捷箭头颜色必须提到 --text3（暗色对比 ≥3）');
+  const landingSrc = readFileSync(resolve(root, 'components', 'WorkbenchLanding.tsx'), 'utf8');
+  assert.match(landingSrc, /className="wb-quick-arrow" aria-hidden="true"/, 'DK-06：装饰箭头必须 aria-hidden');
+  console.log('R388 DK-01/DK-06 自检: 审批/取消焦点归还 composer/会话区 + 空态箭头对比/aria 断言通过');
+}
+
 // 工作台 UX 行为自检（首屏 loading / 抽屉语义 / 审批跳转 / 回退 scope 弹层）：
 // 独立文件，真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。
 await import('./workbench-ux.selftest.mjs');
+// R388 PERF-02/03/07：执行过程渐进渲染（60/+60）与 ConversationPane memo 接线。
+await import('./perf-progressive.selftest.mjs');

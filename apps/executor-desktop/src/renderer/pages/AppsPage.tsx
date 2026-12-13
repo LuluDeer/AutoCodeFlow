@@ -19,6 +19,7 @@ import {
   type AppSort,
 } from '../apps-view';
 import AppsDrawer from './apps/AppsDrawer';
+import { useAppsDrawerFocus } from './apps/use-apps-drawer-focus';
 import {
   buildAppGroups,
   countAppFilters,
@@ -476,6 +477,7 @@ export default function AppsPage() {
   // 抽屉焦点管理：打开时聚焦关闭钮，关闭时把焦点还给触发行（Esc/关闭钮/卸载后一致）。
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
   const detailTriggerRef = useRef<HTMLElement | null>(null);
+  const drawerFocus = useAppsDrawerFocus(detailAppId !== null, closeDetail, detailTriggerRef);
 
   // 正在运行的常驻应用（deploymentId → pid）。删除版本时主进程会自行再查一次
   // （权威判据），这里拉取纯粹为了**显示**：让用户一眼看到哪个版本真的在跑，
@@ -809,10 +811,6 @@ export default function AppsPage() {
     return sortAriaOf(sortOrder, col);
   }
 
-  if (viewing) {
-    return <AppLogScreen entry={viewing} onClose={() => setViewing(null)} />;
-  }
-
   const filters: { value: AppFilter; label: string }[] = [
     { value: 'all', label: t('appx.filter.all') },
     { value: 'running', label: t('appx.status.running') },
@@ -895,7 +893,7 @@ export default function AppsPage() {
     const drawerStatusClass: 'running' | 'scheduled' | 'stopped' =
       status === 'unknown' ? 'stopped' : status;
     return (
-      <AppsDrawer
+      <AppsDrawer {...drawerFocus}
         group={{
           appId: group.appId,
           name: group.name,
@@ -1315,6 +1313,7 @@ export default function AppsPage() {
       ) : null}
 
       {detailGroup && renderDrawer(detailGroup)}
+      {viewing ? <AppLogScreen entry={viewing} onClose={() => setViewing(null)} /> : null}
     </div>
   );
 }

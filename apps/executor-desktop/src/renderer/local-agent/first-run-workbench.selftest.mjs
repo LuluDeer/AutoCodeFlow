@@ -74,6 +74,7 @@ function extractJsFn(js, name) {
     '../texts': { lt: textStub },
     '../texts-session': { tSession: textStub },
     './useWorkspaceFileContext': { useWorkspaceFileContext: () => ({}) },
+    './workbench-focus': { focusWorkbenchConversation: () => undefined },
   });
   const input = (over = {}) => ({
     goal: '写个报告', workspace: '/tmp/demo', model: 'local/llama',

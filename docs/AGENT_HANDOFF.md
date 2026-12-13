@@ -38,6 +38,18 @@
 
 ---
 
+## 本次交接（2026-12-13 第 388 轮 · 性能（PERF-01 高）与 760/800 暗色键盘收口）
+
+- **范围**。桌面客户端 3 个实现切片（PERF-01/04、PERF-02/03/07、DK-01~06）+ 2 份审计（长会话/大数据性能、760/800 暗色+键盘全旅程）。最高达到**真机级**。
+- **PERF-01（高）日志搜索**：`useDeferredValue(q)` 延迟过滤 + `buildLowerLogTexts` 一次预计算（每键 0 次 `toLowerCase`）+ 搜索结果窗口 350→**120 行** + HighlightText 每行最多 **8 个 mark** + `.log-line content-visibility:auto`。真机 4× CPU 宽匹配 `e` 首键 dispatch **2.1–2.7ms**、settle **25–30ms**、**longtask []（原 178–181ms 已消除）**；匹配 1/1500、窗口 120 行、960 marks（每行 8）；连续 10 键中位 1.2ms。历史/状态/应用三查看器共用受益。
+- **PERF-02/03/07**：对话执行过程与 Inspector 执行 Tab 渐进渲染（首屏 60、每次 +60、全可达；500 步展开 DOM 1,541，Inspector 首屏 DOM 780，切走 0/回 60）；`conversationTurns`/`pendingItems`/`decidedApprovalsOf` useMemo。PERF-04：`eventSessionsRef` LRU 50 + summary 壳（100 会话保留 50、steps/approvals 清空、JSON 占比 ≤0.26%，auto-select 正常）。
+- **DK-01~06（760/800 暗色键盘）**：审批允许/拒绝成功、取消成功 → 焦点回 composer（取消回 `wb-conversation` 允许回退）；历史清空确认条 Esc/取消/确认 → 焦点回「⋯」；应用详情抽屉 <1400 改 `aria-modal=true` + Tab 圈闭（25 次 Tab 0 逃逸）+ 关闭日志/抽屉焦点回对应行；中台五分区错误态不再叠空态、不泄漏 `acf_console_failed`；状态页两个次级链接 24px；工作台快捷箭头 `aria-hidden` + 暗色对比 4.89。
+- **审计基线**：500 步会话首开 11.4ms/切换 16.4ms/输入 1.9ms/键；历史 1000 条首开 11.3ms、全量后 DOM 28,184；日志 1500 行搜索首键原 40ms；Inspector 20 次开关 heap 5.34→6.05MB 平台；30 长会话 +3.28MB（LRU 后 summary 壳 0.26%）。
+- **验收**。全量 build 4s exit 0（07:50 产物）；perf-progressive 探针 20/20；perf-fixes 探针因探针依赖未注入 `./workbench-focus` 无法执行（非产品，PERF-01 由独立复核覆盖）；dk-fixes 交付版 22/28（夹具缺 `history:clear`，独立复核修正后全过）；全量 e2e **52/52**；独立复核 **83/83**（PERF-01 longtask、PERF-02/03/04/07、DK-01~06、回归全过）；`make check` 3/3、i18n **541 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：修 perf-fixes/dk-fixes 探针夹具（依赖注入 + history:clear stub）供 CI 复用；PERF-05 历史 1000 行全量 DOM 28,184/搜索 37ms 的窗口化；WB-18 附件拖拽产品决策；中台新一轮全站抽查。
+
+---
+
 ## 本次交接（2026-12-13 第 387 轮 · 工作台顶栏模型/用量与改动计数）
 
 - **范围**。桌面客户端 1 个实现切片（WB-17 顶栏模型/上下文用量 + WB-08 改动/产物计数）+ 中台 1200/1366 列表回归只读审计（PASS，无候选）。最高达到**真机级（客户端）/浏览器级（中台）**。
