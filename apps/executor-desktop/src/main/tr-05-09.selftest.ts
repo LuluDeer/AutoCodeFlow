@@ -139,6 +139,19 @@ function loadUpdaterWithFakes(): FakeUpdaterHarness {
 }
 
 function tr05UpdaterSelftest(): Promise<void> {
+  // CI runner 是 deb/tar 形态的 Linux（没有 APPIMAGE）：updater 的安装形态闸门
+  // （A-3：Linux 非 AppImage 不自更新）会让 packaged 态检查直接返回
+  // UPDATER_UNSUPPORTED_INSTALL，而本用例钉的是「打包 + 可自更新」的终态契约。
+  // 只在测试窗口内伪装成 AppImage，结束后原样还原，不改变生产判据。
+  const previousAppImage = process.env.APPIMAGE;
+  process.env.APPIMAGE = path.join(os.tmpdir(), 'acf-tr05.AppImage');
+  return runTr05Checks().finally(() => {
+    if (previousAppImage === undefined) delete process.env.APPIMAGE;
+    else process.env.APPIMAGE = previousAppImage;
+  });
+}
+
+function runTr05Checks(): Promise<void> {
   const harness = loadUpdaterWithFakes();
   harness.updater.initUpdater();
   assert.ok(harness.registered().includes('update-not-available'), 'TR-05: 必须注册 update-not-available 处理器');

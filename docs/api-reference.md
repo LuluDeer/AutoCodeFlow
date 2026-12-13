@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 397 个操作，覆盖 344 个路径。
+共 406 个操作，覆盖 352 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1607,6 +1607,13 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/config/history/{id}/rollback` | 将配置回滚到历史版本 |
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
+| PATCH | `/employee-clones/{id}/autonomy` | 调整分身自主权（只能更紧） |
+| POST | `/employee-clones/{id}/pause` | 暂停分身（停止接新工作） |
+| POST | `/employee-clones/{id}/resume` | 恢复分身 |
+| GET | `/employee-decisions` | 待裁决列表（可按员工/分身/状态过滤，分页） |
+| GET | `/employee-decisions/{id}` | 裁决详情（含 options / evidence / SLA） |
+| POST | `/employee-decisions/{id}/override` | 人工覆盖：旧裁决 superseded + 新行 decided_by=human |
+| POST | `/employee-decisions/{id}/resolve` | 裁决：主脑建议优先，fail-closed 时按请求体人工收敛 |
 | GET | `/employee-desk` | 我的可用员工列表 |
 | POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
 | DELETE | `/employee-desk/{employeeId}/favorite` | 取消收藏员工（幂等） |
@@ -1631,6 +1638,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |
+| GET | `/employees/{employeeId}/clones` | 某员工的分身列表（owner / 状态 / 最近活跃） |
+| POST | `/employees/{employeeId}/clones` | 为业务人员创建分身（幂等，已存在返回现有行） |
 | GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |
 | PATCH | `/employees/{id}` | 改名 / 改岗位 / 换头像 |
 | POST | `/employees/{id}/archive` | 归档员工 |
