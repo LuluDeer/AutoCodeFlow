@@ -3350,3 +3350,11 @@
 - 交付：TR-05 无更新终态（广播/结构化/设置页/托盘 dialog）；TR-08 通知失败状态与设置页降级；TR-09 heartbeat 统一走 executorProcess 广播；TR-06 未配置托盘入口；TR-07 主窗+状态窗 OS 关闭教育（userData+localStorage 镜像）；e2e 白名单/close-tip 适配。
 - 验收：build 4s；探针 14/14 + 13/13；e2e 52/52；独立 48/48；test:main 0；make check 4/4、i18n 549、size-caps 全绿。托盘审计 TR-01~10 全收口。
 - 下一优先级：客户端全站暗色/宽窄最终抽查、中台回归、用户反馈。
+
+
+### Round 394 — 2026-12-13（最终全矩阵与 FM-01~04）
+
+- 审计：客户端 7 Tab × 4 视口 × 亮暗 56/56 PASS，0 高 0 中 4 低（FM-01~04）。
+- 交付：FM-01 行内删除确认 Esc 焦点（真机发现焦点丢 BODY，修 details 判据+activeElement 回退后 36/36）；FM-02 config:get 友好错误条；FM-03 CSP meta 去 frame-ancestors；FM-04 字号阶梯。
+- 验收：build 5s；最终矩阵 56/56；FM 独立 36/36；e2e 52/52；make check 3/3、i18n 551、size-caps 全绿。
+- 下一优先级：无已知候选；持续回归与用户反馈。

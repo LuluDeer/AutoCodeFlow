@@ -38,6 +38,19 @@
 
 ---
 
+## 本次交接（2026-12-13 第 394 轮 · 客户端最终全矩阵与 FM-01~04 收口）
+
+- **范围**。桌面客户端只读最终矩阵（7 Tab × 1440/1024/760/375 × 亮暗 = **56/56 PASS**，0 高 0 中）+ 1 个实现切片（FM-01~04 低）。最高达到**真机级**。
+- **最终矩阵基线**：doc/body 横向溢出 max=0；页高 700–1203；48 组 pageerror/console error/HTTP 4xx/requestfailed 全 0；每 Tab 首屏 40 Tab 不可见焦点 0；Ctrl+1/3/6、Ctrl+Enter、Ctrl+F、Shift+F10 通过；Inspector 5 Tab、LogViewer×3 源、历史/应用详情、连接面板、待审批入口、ConfirmBar Esc/焦点归还全通过；暗色正文/三级对比最低 3.07。性能冒烟：500 步首开 306ms、切回 1145ms；300 会话搜索 316ms；1,000 历史首开 1,262ms；1,500 行日志搜索 316ms。
+- **FM-01**：工作台行内删除确认 Esc 取消并焦点归还。首次真机验收发现**真实缺陷**：确认条关闭但焦点落 BODY（触发按钮在关闭的 `<details>` 内，`getClientRects` 仍为 1，Chromium 拒绝聚焦，未回退）。lead 修复：`cancelDeleteWithFocus` 增加 `details:not([open])` 判据 + `document.activeElement` 验收 + `.wb-session-main` 回退；修复后独立复核 36/36（原 34/36）。
+- **FM-02**：`config:get` 失败 `cfg-load-error[role=alert]` 双语友好文案 + 重试，不泄露 `config:get`/`ECONNREFUSED` 等原始码；首次安装默认表单不回归，uiLanguage:auto 回落策略不变。
+- **FM-03**：renderer `index.html` CSP meta 删除 `frame-ancestors`（meta 不支持），其余 9 条指令保留；向导 console warning 0。**FM-04**：`pages.css`/`components.css` 的 12.5px 全部收口到 12px，computed 字号落在 11/12/13/14/24 阶梯。
+- **验收**。全量 build 5s exit 0；最终矩阵 56/56；FM 独立复核 **36/36**（修复后）；全量 e2e **52/52**；`make check` 3/3、i18n **551 键**、size-caps 全绿（99 基线未动）。`fm-lows-probe.cjs` 交付版有 require 路径/夹具口径缺陷，未据其判通过，独立复核覆盖。
+- **发布前未验证**：Windows/Linux、真实后端/网络、真实安装包与 OS 通知中心/读屏器、向导「完成并启动」真实副作用；均为环境边界，非已知代码缺口。
+- **下一优先级**：无已知高/中/低候选；保持持续回归（客户端全矩阵 + 中台全站）与真实用户反馈接入；若需进一步提升可评估 R1–R6 参考项目的企业级编排模式。
+
+---
+
 ## 本次交接（2026-12-13 第 393 轮 · 托盘剩余 TR-05~09 全量收口）
 
 - **范围**。桌面客户端 2 个实现切片（TR-05/08/09、TR-06/07），完成 R392 托盘审计全部 10 条（TR-01~10）收口。最高达到**真机级**。

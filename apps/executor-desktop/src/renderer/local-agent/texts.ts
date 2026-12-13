@@ -158,6 +158,9 @@ export const ZH = {
   'localWb4.rail.pending': '待确认',
   'localWb4.rail.deleted': '已删除',
   'localWb4.export.done': (name) => `已导出 ${name}`,
+  // FM-02：config:get 失败错误条的稳定文案（不回显 IPC 原始错误码/通道名）。
+  'cfgx.loadError.title': '配置读取失败，当前显示的是默认设置。',
+  'cfgx.loadError.hint': '请检查配置文件或稍后重试；修复后点「重试」重新读取。',
   'localWb4.rail.more': '会话操作',
   'localWb4.composer.hint': 'Ctrl/⌘ + Enter 发送 · Shift + Enter 换行',
   'localWb4.inspector.close': '关闭详情',
@@ -454,6 +457,9 @@ export const EN = {
   'localWb4.rail.pending': 'Needs review',
   'localWb4.rail.deleted': 'Deleted',
   'localWb4.export.done': (name) => `Exported ${name}`,
+  // FM-02: stable copy for the config:get failure alert (no raw IPC error codes).
+  'cfgx.loadError.title': 'Could not read the configuration. Default settings are shown.',
+  'cfgx.loadError.hint': 'Check the configuration file or try again; click Retry after fixing it.',
   'localWb4.rail.more': 'Session actions',
   'localWb4.composer.hint': 'Ctrl/⌘ + Enter to send · Shift + Enter for newline',
   'localWb4.inspector.close': 'Close details',

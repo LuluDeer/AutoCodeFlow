@@ -445,6 +445,7 @@ export default function ConfigPage() {
   // 不依赖它（也不读 saving / saveError）。
   const { loaded, loadError, localIPs, externalSyncMsg, loadConfig } = useConfigSource({
     t,
+    locale,
     form,
     savedForm,
     setForm,
@@ -852,7 +853,7 @@ export default function ConfigPage() {
               否则用户看到的是一张"空表单"而无从知晓读取失败（复用 cfg-save-error
               同型错误行；不与保存失败的 state 合并，避免文案前缀撒谎）。 */}
           {loadError && (
-            <div className="cfg-save-error" role="alert">
+            <div className="cfg-save-error" role="alert" data-testid="cfg-load-error">
               <Icon name="warning" className="icon-xs" /> {loadError}
               {/* P3-10：读取失败给重试入口（对齐 History/Apps/日志区口径）——
                   此前只能重启应用来重载窗口。 */}

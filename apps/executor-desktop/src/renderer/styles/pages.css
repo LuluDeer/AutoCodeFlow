@@ -854,7 +854,8 @@
   border: none;
   background: transparent;
   color: var(--text);
-  font-size: 12.5px;
+  /* FM-04：12.5px 不在 11/12/13/14/16/20/24 设计阶梯；历史搜索框收紧到 12px。 */
+  font-size: 12px;
   outline: none;
 }
 .history-filter-chips { display: flex; gap: 4px; }

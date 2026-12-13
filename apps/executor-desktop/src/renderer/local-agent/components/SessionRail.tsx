@@ -434,6 +434,8 @@ const SessionRow = React.memo(function SessionRow({
   const title = item.title || item.goal || t('localWb.session.untitled');
   const pending = item.status === 'waiting_approval';
   const [exportedName, setExportedName] = useState<string | null>(null);
+  /** FM-01：记住删除确认的触发按钮，Esc 取消时把焦点还给同一行的原触发点。 */
+  const deleteTriggerRef = useRef<HTMLElement | null>(null);
 
   function handleMainKeyDown(event: React.KeyboardEvent<HTMLButtonElement>): void {
     // WB-19：浏览器实际把 Shift+F10 报成 key='F10' + shiftKey=true；同时兼容
@@ -464,6 +466,26 @@ const SessionRow = React.memo(function SessionRow({
     if (!li) return;
     const focus = (): void => {
       li.querySelector<HTMLButtonElement>('.wb-session-main')?.focus();
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus);
+    else focus();
+  }
+
+  /** FM-01：行内删除确认的 Esc 取消——先关确认，再在下一帧归还焦点。 */
+  function cancelDeleteWithFocus(li: Element | null): void {
+    const trigger = deleteTriggerRef.current;
+    onCancelDelete();
+    const focus = (): void => {
+      const row = li;
+      // 菜单按钮在 runMenuAction 里已随 details 关闭；可见的「删除触发点」是同一会话行主体。
+      // 若触发按钮仍可见（例如从其它入口进入确认）则优先归还给它。
+      const menuVisible = Boolean(trigger?.isConnected && trigger?.getClientRects().length
+        && !trigger?.closest('details:not([open])'));
+      const rowMain = row?.querySelector<HTMLButtonElement>('.wb-session-main') ?? null;
+      const target = menuVisible ? trigger : rowMain;
+      target?.focus();
+      // 无头/菜单刚关闭时 Chromium 可能拒绝给已折叠 details 内的按钮焦点；验收 activeElement 并回退会话行。
+      if (menuVisible && document.activeElement !== trigger) rowMain?.focus();
     };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus);
     else focus();
@@ -556,7 +578,10 @@ const SessionRow = React.memo(function SessionRow({
                     type="button"
                     className="is-danger"
                     disabled={busy}
-                    onClick={(e) => runMenuAction(e, () => onAskDelete(item.id))}
+                    onClick={(e) => {
+                      deleteTriggerRef.current = e.currentTarget;
+                      runMenuAction(e, () => onAskDelete(item.id));
+                    }}
                   >{t('localWb.session.delete')}</button>
                 </>
               )}
@@ -570,7 +595,18 @@ const SessionRow = React.memo(function SessionRow({
           ) : null}
 
           {confirming ? (
-            <div className="wb-row-confirm" role="group" aria-label={t('localWb.session.confirmDelete')}>
+            <div
+              className="wb-row-confirm"
+              role="group"
+              aria-label={t('localWb.session.confirmDelete')}
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape' || e.defaultPrevented) return;
+                // FM-01：Esc 只关行内确认，不冒泡给抽屉的 Esc 关闭逻辑。
+                e.preventDefault();
+                e.stopPropagation();
+                cancelDeleteWithFocus(e.currentTarget.closest('li'));
+              }}
+            >
               <span id={`wb-delete-hint-${item.id}`}>{t('localWb.session.confirmDelete')}</span>
               <button type="button" className="btn btn-xs btn-primary" disabled={busy} aria-describedby={`wb-delete-hint-${item.id}`} onClick={() => onRemove(item.id)}>
                 {t('localWb.action.confirm')}

@@ -20,10 +20,12 @@
           把数据带走，而 CSP 的本职正是堵这个。改为显式 loopback 主机名后，
           dev 仍能连 HMR，打包后的 file:// 页面连不出去。
         - img-src 允许 data:：组件里的图标/占位可能用 data URI。
+        - FM-03：frame-ancestors 只认 HTTP 响应头，写在 meta 里会被浏览器忽略并报警；
+          本地 Electron 页面无需经 meta 声明，故从本策略串删除，其余指令保持不变。
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>AutoCodeFlow Executor</title>
   </head>

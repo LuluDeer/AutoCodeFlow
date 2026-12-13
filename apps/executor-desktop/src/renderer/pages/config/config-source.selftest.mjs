@@ -286,3 +286,22 @@ check((planCode + hookCode + pageCode).split('Array.isArray(value) ? value.join'
 }
 
 console.log(`R7-B 配置源: ${checked} 条断言通过（合并真值表 / 取数面自检 / 实现体唯一性 / effect 结构）`);
+
+// ── FM-02：config:get 失败错误条的中英文案成对且不暴露原始错误码 ──────────
+{
+  const texts = read('../../local-agent/texts.ts');
+  const zhBlock = texts.slice(texts.indexOf('export const ZH'), texts.indexOf('export const EN'));
+  const enBlock = texts.slice(texts.indexOf('export const EN'));
+  for (const key of ['cfgx.loadError.title', 'cfgx.loadError.hint']) {
+    check(zhBlock.includes(`'${key}':`), `FM-02：ZH 缺 ${key}`);
+    check(enBlock.includes(`'${key}':`), `FM-02：EN 缺 ${key}`);
+  }
+  check(hookCode.includes('safeLoadError') && hookCode.includes('loadErrorMessage(err, t, safeLoadError)'),
+    'FM-02：hook 必须经脱敏回调落地加载失败文案');
+  check(!hookCode.includes("t('cfg.error.loadError', ipcErrorMessage"),
+    'FM-02：hook 不得把原始 IPC 错误码拼进错误条');
+  check(pageCode.includes('data-testid="cfg-load-error"'),
+    'FM-02：页面错误条必须有可定位 testid（role=alert 由探针断言）');
+  check(pageCode.includes('role="alert"'),
+    'FM-02：页面配置读取失败必须用 role=alert 可见错误条');
+}
