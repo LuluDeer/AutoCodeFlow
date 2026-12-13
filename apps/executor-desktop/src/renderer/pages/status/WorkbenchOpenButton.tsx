@@ -23,7 +23,14 @@ function bridge(): WorkbenchBridge | null {
   return (window as unknown as { electronAPI?: WorkbenchBridge }).electronAPI ?? null;
 }
 
-export default function WorkbenchOpenButton(): React.JSX.Element {
+/**
+ * R16 ST-11：同一全视口里 hero 与「连接信息」卡各出现一次同名双按钮（×2），
+ * 降为「hero = 主入口按钮 / 连接信息 = 次级文字链接」。两条通路都保留可达，
+ * 只是次级链接换用 title 键做文案且去掉 .btn 外观，不再与 hero 按钮重名。
+ */
+export default function WorkbenchOpenButton({
+  secondary = false,
+}: { secondary?: boolean } = {}): React.JSX.Element {
   const [remoteReady, setRemoteReady] = useState(false);
   const [configError, setConfigError] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,25 +75,30 @@ export default function WorkbenchOpenButton(): React.JSX.Element {
     : remoteReady
       ? t('status.connectRemoteWorkbenchTitle')
       : t('status.remoteWorkbenchUnconfigured');
+  // 次级链接复用既有 title 键作可见文案（比主按钮短名更长、语义更具体），
+  // 不新增 i18n 键，也不动 workbench-texts.ts（C3 边界外）。
+  const localLabel = secondary ? t('status.openLocalWorkbenchTitle') : t('status.openLocalWorkbench');
+  const remoteLabel = secondary ? t('status.connectRemoteWorkbenchTitle') : t('status.connectRemoteWorkbench');
+  const controlClass = secondary ? 'workbench-secondary-link' : 'btn btn-outline';
 
   return (
     <>
       <button
         type="button"
-        className="btn btn-outline"
+        className={controlClass}
         onClick={requestLocalWorkbenchOpen}
         title={t('status.openLocalWorkbenchTitle')}
       >
-        <Icon name="bot" className="icon-xs" /> {t('status.openLocalWorkbench')}
+        <Icon name="bot" className="icon-xs" /> {localLabel}
       </button>
       <button
         type="button"
-        className="btn btn-outline"
+        className={controlClass}
         onClick={() => void openRemote()}
         disabled={!remoteReady}
         title={remoteTitle}
       >
-        <Icon name="external" className="icon-xs" /> {t('status.connectRemoteWorkbench')}
+        <Icon name="external" className="icon-xs" /> {remoteLabel}
       </button>
       {configError ? <span className="hint" title={remoteTitle}>{remoteTitle}</span> : null}
       {error && <div className="hero-error" role="alert">{error}</div>}

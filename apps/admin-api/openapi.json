@@ -6159,6 +6159,20 @@
         },
         "type": "object"
       },
+      "CreateEmployeeCloneDto": {
+        "properties": {
+          "userId": {
+            "description": "业务人员 users.id（正整数）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Business user users.id (positive integer)"
+          }
+        },
+        "required": [
+          "userId"
+        ],
+        "type": "object"
+      },
       "CreateEmployeeDto": {
         "properties": {
           "avatar": {
@@ -7377,6 +7391,279 @@
         ],
         "type": "object"
       },
+      "EmployeeCloneAutonomyRuleDto": {
+        "properties": {
+          "action": {
+            "description": "动作标识（必须存在于员工版本 approval_policy）",
+            "type": "string",
+            "x-i18n-en": "Action identifier (must exist in the employee version's approval_policy)"
+          },
+          "tier": {
+            "description": "三色档位：green 自主 / yellow 报备 / red 人批",
+            "enum": [
+              "green",
+              "yellow",
+              "red"
+            ],
+            "type": "string",
+            "x-i18n-en": "Three-tier level: green autonomous / yellow notify / red human approval"
+          }
+        },
+        "required": [
+          "action",
+          "tier"
+        ],
+        "type": "object"
+      },
+      "EmployeeCloneResponseDto": {
+        "properties": {
+          "autonomyPolicy": {
+            "additionalProperties": true,
+            "description": "三色自主权：{ version, rules: [{ action, tier }] }；空对象 = 继承",
+            "type": "object",
+            "x-i18n-en": "Three-tier autonomy: { version, rules: [{ action, tier }] }; an empty object means inherit"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "employeeId": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "employeeVersionId": {
+            "description": "创建时锁定的员工版本 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee version ID locked at creation (uuid)"
+          },
+          "grantId": {
+            "description": "授权来源 employee_grant.id",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Grant source employee_grant.id"
+          },
+          "id": {
+            "description": "分身 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Clone ID (uuid)"
+          },
+          "lastActiveAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "ownerEmail": {
+            "description": "业务人员 email（一次批量查询 users；查不到为 NULL）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Business user email (single batched users query; NULL when not found)"
+          },
+          "ownerUserId": {
+            "description": "业务人员 users.id（int）",
+            "type": "number",
+            "x-i18n-en": "Business user users.id (int)"
+          },
+          "ownerUsername": {
+            "description": "业务人员 username（一次批量查询 users；查不到为 NULL）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Business user username (single batched users query; NULL when not found)"
+          },
+          "status": {
+            "description": "分身状态",
+            "enum": [
+              "provisioning",
+              "active",
+              "paused",
+              "revoked"
+            ],
+            "type": "string",
+            "x-i18n-en": "Clone status"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "employeeVersionId",
+          "ownerUserId",
+          "autonomyPolicy",
+          "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeDecisionListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDecisionResponseDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeDecisionOptionDto": {
+        "properties": {
+          "impact": {
+            "description": "该选项的影响说明",
+            "type": "string",
+            "x-i18n-en": "Impact description of this option"
+          },
+          "key": {
+            "description": "选项 key（resolve/override 用它在 options 内定位）",
+            "type": "string",
+            "x-i18n-en": "Option key (resolve/override uses it to locate the option in options)"
+          },
+          "label": {
+            "description": "人类可读的选项标题",
+            "type": "string",
+            "x-i18n-en": "Human-readable option title"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "impact"
+        ],
+        "type": "object"
+      },
+      "EmployeeDecisionResponseDto": {
+        "properties": {
+          "chosen": {
+            "nullable": true,
+            "type": "string"
+          },
+          "cloneId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "decidedBy": {
+            "enum": [
+              "brain",
+              "human"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "evidence": {
+            "description": "双方证据（工具可选入参，缺省 []）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Evidence from both sides (optional tool input; defaults to [])"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fact",
+              "strategy"
+            ],
+            "type": "string"
+          },
+          "needsHuman": {
+            "description": "true = AI 失败/置信不足/红档，只能人工收敛",
+            "type": "boolean",
+            "x-i18n-en": "true = AI failed / low confidence / red tier; only a human can settle it"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeDecisionOptionDto"
+            },
+            "type": "array"
+          },
+          "policyVersion": {
+            "nullable": true,
+            "type": "string"
+          },
+          "question": {
+            "description": "需要裁决的问题",
+            "type": "string",
+            "x-i18n-en": "The question that needs a decision"
+          },
+          "rationale": {
+            "nullable": true,
+            "type": "string"
+          },
+          "slaAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "decided",
+              "applied",
+              "superseded"
+            ],
+            "type": "string"
+          },
+          "subjectId": {
+            "description": "业务对象 id（字符串，非 uuid 也可）",
+            "type": "string",
+            "x-i18n-en": "Business object id (string; non-uuid values allowed)"
+          },
+          "subjectType": {
+            "description": "业务对象类型（customer / order / ticket / custom …）",
+            "type": "string",
+            "x-i18n-en": "Business object type (customer / order / ticket / custom …)"
+          },
+          "threadId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "kind",
+          "subjectType",
+          "subjectId",
+          "question",
+          "options",
+          "evidence",
+          "status",
+          "needsHuman",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "EmployeeDeskCapabilityDto": {
         "properties": {
           "key": {
@@ -8545,6 +8832,128 @@
         ],
         "type": "object"
       },
+      "EmployeeLocalFileAnswerDto": {
+        "properties": {
+          "nodeId": {
+            "description": "当前桌面节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Current desktop node ID"
+          },
+          "question": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 16384,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeId",
+          "question",
+          "text"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileAnswerResponseDto": {
+        "properties": {
+          "answer": {
+            "maxLength": 8000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileBindResponseDto": {
+        "properties": {
+          "employeeName": {
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "employeeName",
+          "sessionId"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileDecisionDto": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "nodeId": {
+            "description": "当前桌面节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Current desktop node ID"
+          }
+        },
+        "required": [
+          "nodeId",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileDecisionResponseDto": {
+        "properties": {
+          "state": {
+            "enum": [
+              "approved",
+              "denied"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileNodeDto": {
+        "properties": {
+          "nodeId": {
+            "description": "当前桌面节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Current desktop node ID"
+          }
+        },
+        "required": [
+          "nodeId"
+        ],
+        "type": "object"
+      },
+      "EmployeeLocalFileRequestResponseDto": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
       "EmployeePageDto": {
         "properties": {
           "data": {
@@ -9517,6 +9926,13 @@
             "type": "array",
             "x-i18n-en": "Broadcast fan-out targets: the executor row ids that actually accepted this broadcast (empty/null = unknown or not a broadcast). Consumers: stale-sweep liveness probe, per-target kill/slot release, artifact-upload authorization."
           },
+          "correlationId": {
+            "description": "跨多次触发串联同一业务请求的关联 id。请求未提供时由服务端生成；依赖扇出时继承父执行的关联 id。",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Correlation id spanning one business request across multiple triggers. Generated by the server when absent; inherited from the parent execution for dependency fan-out."
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -9633,6 +10049,13 @@
             "type": "object",
             "x-i18n-en": "The merged runtime parameters actually dispatched"
           },
+          "parentExecutionId": {
+            "description": "直接因果父执行 id（依赖扇出时即上游执行）；无父执行时为 NULL。",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Direct causal parent execution id (for dependency fan-out: the upstream execution). NULL when there is no parent."
+          },
           "resolvedPackageUrl": {
             "description": "打包类运行解析出的包 URL",
             "nullable": true,
@@ -9725,6 +10148,27 @@
             "nullable": true,
             "type": "string",
             "x-i18n-en": "W3C trace-id propagated along the dispatch chain"
+          },
+          "triggerContext": {
+            "additionalProperties": true,
+            "description": "结构化触发上下文（actorType / actorId / actorLabel / principalId / apiKeyId / agentSessionId / client）；历史行为 NULL。",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Structured trigger context (actorType / actorId / actorLabel / principalId / apiKeyId / agentSessionId / client); NULL for legacy rows."
+          },
+          "triggerSource": {
+            "description": "谁触发了这次执行：human / agent / schedule / webhook / dependency / system。provenance 迁移前的历史行为 NULL，客户端应回退读 triggerType。",
+            "enum": [
+              "human",
+              "agent",
+              "schedule",
+              "webhook",
+              "dependency",
+              "system"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Who triggered this execution: human / agent / schedule / webhook / dependency / system. NULL for rows created before the provenance migration; clients should fall back to triggerType."
           },
           "triggerType": {
             "description": "manual/cron/webhook/api/dependency——本次运行的触发方式",
@@ -15594,6 +16038,25 @@
         ],
         "type": "object"
       },
+      "ResolveEmployeeDecisionDto": {
+        "properties": {
+          "chosen": {
+            "description": "必须等于 options[].key 之一",
+            "type": "string",
+            "x-i18n-en": "Must equal one of options[].key"
+          },
+          "rationale": {
+            "description": "裁决理由（必填，空白串按非法处理）",
+            "type": "string",
+            "x-i18n-en": "Decision reason (required; blank strings are rejected as invalid)"
+          }
+        },
+        "required": [
+          "chosen",
+          "rationale"
+        ],
+        "type": "object"
+      },
       "ResolveLayerDto": {
         "properties": {
           "config": {
@@ -17430,6 +17893,13 @@
             "type": "array",
             "x-i18n-en": "Broadcast fan-out targets: the executor row ids that actually accepted this broadcast (empty/null = unknown or not a broadcast). Consumers: stale-sweep liveness probe, per-target kill/slot release, artifact-upload authorization."
           },
+          "correlationId": {
+            "description": "跨多次触发串联同一业务请求的关联 id。请求未提供时由服务端生成；依赖扇出时继承父执行的关联 id。",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Correlation id spanning one business request across multiple triggers. Generated by the server when absent; inherited from the parent execution for dependency fan-out."
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -17546,6 +18016,13 @@
             "type": "object",
             "x-i18n-en": "The merged runtime parameters actually dispatched"
           },
+          "parentExecutionId": {
+            "description": "直接因果父执行 id（依赖扇出时即上游执行）；无父执行时为 NULL。",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Direct causal parent execution id (for dependency fan-out: the upstream execution). NULL when there is no parent."
+          },
           "resolvedPackageUrl": {
             "description": "打包类运行解析出的包 URL",
             "nullable": true,
@@ -17638,6 +18115,27 @@
             "nullable": true,
             "type": "string",
             "x-i18n-en": "W3C trace-id propagated along the dispatch chain"
+          },
+          "triggerContext": {
+            "additionalProperties": true,
+            "description": "结构化触发上下文（actorType / actorId / actorLabel / principalId / apiKeyId / agentSessionId / client）；历史行为 NULL。",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Structured trigger context (actorType / actorId / actorLabel / principalId / apiKeyId / agentSessionId / client); NULL for legacy rows."
+          },
+          "triggerSource": {
+            "description": "谁触发了这次执行：human / agent / schedule / webhook / dependency / system。provenance 迁移前的历史行为 NULL，客户端应回退读 triggerType。",
+            "enum": [
+              "human",
+              "agent",
+              "schedule",
+              "webhook",
+              "dependency",
+              "system"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Who triggered this execution: human / agent / schedule / webhook / dependency / system. NULL for rows created before the provenance migration; clients should fall back to triggerType."
           },
           "triggerType": {
             "description": "manual/cron/webhook/api/dependency——本次运行的触发方式",
@@ -19134,6 +19632,22 @@
             "x-i18n-en": "Enable/disable this channel"
           }
         },
+        "type": "object"
+      },
+      "UpdateEmployeeCloneAutonomyDto": {
+        "properties": {
+          "rules": {
+            "description": "分身自主权规则；空数组 = 完全继承员工默认",
+            "items": {
+              "$ref": "#/components/schemas/EmployeeCloneAutonomyRuleDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Clone autonomy rules; an empty array means fully inherit the employee defaults"
+          }
+        },
+        "required": [
+          "rules"
+        ],
         "type": "object"
       },
       "UpdateEmployeeDto": {
@@ -27760,6 +28274,352 @@
         }
       }
     },
+    "/employee-clones/{id}/autonomy": {
+      "patch": {
+        "operationId": "EmployeeCloneController_updateAutonomy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEmployeeCloneAutonomyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeCloneResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "调整分身自主权（只能更紧）",
+        "tags": [
+          "EmployeeClone"
+        ],
+        "x-i18n-en": {
+          "summary": "Adjust clone autonomy (can only be tightened)"
+        }
+      }
+    },
+    "/employee-clones/{id}/pause": {
+      "post": {
+        "operationId": "EmployeeCloneController_pause",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeCloneResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "暂停分身（停止接新工作）",
+        "tags": [
+          "EmployeeClone"
+        ],
+        "x-i18n-en": {
+          "summary": "Pause a clone (stops taking new work)"
+        }
+      }
+    },
+    "/employee-clones/{id}/resume": {
+      "post": {
+        "operationId": "EmployeeCloneController_resume",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeCloneResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "恢复分身",
+        "tags": [
+          "EmployeeClone"
+        ],
+        "x-i18n-en": {
+          "summary": "Resume a clone"
+        }
+      }
+    },
+    "/employee-decisions": {
+      "get": {
+        "operationId": "EmployeeDecisionController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "employeeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cloneId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "proposed",
+                "decided",
+                "applied",
+                "superseded"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDecisionListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "待裁决列表（可按员工/分身/状态过滤，分页）",
+        "tags": [
+          "EmployeeDecision"
+        ],
+        "x-i18n-en": {
+          "summary": "Pending decisions (filterable by employee/clone/status, paginated)"
+        }
+      }
+    },
+    "/employee-decisions/{id}": {
+      "get": {
+        "operationId": "EmployeeDecisionController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDecisionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "裁决详情（含 options / evidence / SLA）",
+        "tags": [
+          "EmployeeDecision"
+        ],
+        "x-i18n-en": {
+          "summary": "Decision detail (includes options / evidence / SLA)"
+        }
+      }
+    },
+    "/employee-decisions/{id}/override": {
+      "post": {
+        "operationId": "EmployeeDecisionController_override",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveEmployeeDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDecisionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "人工覆盖：旧裁决 superseded + 新行 decided_by=human",
+        "tags": [
+          "EmployeeDecision"
+        ],
+        "x-i18n-en": {
+          "summary": "Manual override: the old decision becomes superseded and the new row has decided_by=human"
+        }
+      }
+    },
+    "/employee-decisions/{id}/resolve": {
+      "post": {
+        "operationId": "EmployeeDecisionController_resolve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveEmployeeDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeDecisionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "裁决：主脑建议优先，fail-closed 时按请求体人工收敛",
+        "tags": [
+          "EmployeeDecision"
+        ],
+        "x-i18n-en": {
+          "summary": "Decide: prefer the brain's recommendation; when fail-closed, settle manually via the request body"
+        }
+      }
+    },
     "/employee-desk": {
       "get": {
         "operationId": "EmployeeDeskController_listDesk",
@@ -27970,6 +28830,222 @@
         ],
         "x-i18n-en": {
           "summary": "Published employee directory (with my request/grant state)"
+        }
+      }
+    },
+    "/employee-desk/local-file-access/sessions/{sessionId}": {
+      "post": {
+        "operationId": "EmployeeLocalFileAccessController_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeLocalFileRequestResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "为本人的员工会话申请单次本地文件访问",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Request one-time local file access for your employee session"
+        }
+      }
+    },
+    "/employee-desk/local-file-access/{requestId}/answer": {
+      "post": {
+        "operationId": "EmployeeLocalFileAccessController_answer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "桌面节点凭据",
+            "in": "header",
+            "name": "x-acf-node-token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Desktop node credential"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeLocalFileAnswerDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeLocalFileAnswerResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "根据一次性许可使用已确认的本地文本回答问题",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Answer a question from approved local text using a one-time authorization"
+        }
+      }
+    },
+    "/employee-desk/local-file-access/{requestId}/bind": {
+      "post": {
+        "operationId": "EmployeeLocalFileAccessController_bind",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "桌面节点凭据",
+            "in": "header",
+            "name": "x-acf-node-token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Desktop node credential"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeLocalFileNodeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeLocalFileBindResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "将本地文件访问申请绑定到个人桌面节点",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Bind the local file access request to a personal desktop node"
+        }
+      }
+    },
+    "/employee-desk/local-file-access/{requestId}/decision": {
+      "post": {
+        "operationId": "EmployeeLocalFileAccessController_decide",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "桌面节点凭据",
+            "in": "header",
+            "name": "x-acf-node-token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Desktop node credential"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeLocalFileDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeLocalFileDecisionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "记录个人桌面节点上的本地文件访问决定",
+        "tags": [
+          "EmployeeDesk"
+        ],
+        "x-i18n-en": {
+          "summary": "Record the local file access decision from the personal desktop node"
         }
       }
     },
@@ -28779,6 +29855,95 @@
         ],
         "x-i18n-en": {
           "summary": "Create employee"
+        }
+      }
+    },
+    "/employees/{employeeId}/clones": {
+      "get": {
+        "operationId": "EmployeeCloneController_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EmployeeCloneResponseDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "某员工的分身列表（owner / 状态 / 最近活跃）",
+        "tags": [
+          "EmployeeClone"
+        ],
+        "x-i18n-en": {
+          "summary": "List an employee's clones (owner / status / last active)"
+        }
+      },
+      "post": {
+        "operationId": "EmployeeCloneController_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employeeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeCloneDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeCloneResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "为业务人员创建分身（幂等，已存在返回现有行）",
+        "tags": [
+          "EmployeeClone"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a clone for a business user (idempotent; returns the existing row if present)"
         }
       }
     },
@@ -33955,6 +35120,45 @@
         ],
         "x-i18n-en": {
           "summary": "Node heartbeat (owner only; extends liveness for online/offline nodes)"
+        }
+      }
+    },
+    "/nodes/{id}/offline": {
+      "post": {
+        "operationId": "NodeController_markOffline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "节点主动下线（仅 owner；online→offline 幂等，不改归属与心跳时间）",
+        "tags": [
+          "Node"
+        ],
+        "x-i18n-en": {
+          "summary": "Take a node offline (owner only; online→offline is idempotent; ownership and last heartbeat time are unchanged)"
         }
       }
     },

@@ -19,6 +19,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { pickRecentMetaFiles } from './meta-files';
+import { clearHistoryArtifacts, historyCursor, readHistoryPage, HISTORY_READ_ERROR_TEXT } from './history-paging';
 
 async function main(): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-metafiles-'));
@@ -78,6 +79,83 @@ async function main(): Promise<void> {
       );
     } finally {
       (fs.promises.stat as unknown) = origStat;
+    }
+
+    // ── R396 DL-08/09/22：真盘分页、损坏行与清空副作用 ──
+    const pagingRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-history-paging-'));
+    try {
+      for (const count of [500, 1000, 1500]) {
+        const metaDir = path.join(pagingRoot, `meta-${count}`);
+        fs.mkdirSync(metaDir);
+        const base = Date.now() - count * 1000;
+        for (let i = 0; i < count; i++) {
+          fs.writeFileSync(path.join(metaDir, `run-${String(i).padStart(4, '0')}.json`), JSON.stringify({
+            executionId: `run-${i}`, taskId: 'task', taskName: 'Task', status: 'success', startTime: base + i * 1000,
+          }));
+        }
+        const seen = new Set<string>();
+        let before: string | undefined;
+        let pages = 0;
+        for (;;) {
+          const page = await readHistoryPage(metaDir, { limit: 500, ...(before ? { before } : {}) });
+          pages += 1;
+          assert.ok(page.records.length > 0, `page ${pages} of ${count} must not be empty`);
+          for (const record of page.records) seen.add(String(record.executionId));
+          if (page.hasMore) {
+            const last = page.records[page.records.length - 1] as { executionId: string; startTime?: number };
+            assert.strictEqual(page.nextBefore, historyCursor(last), 'nextBefore must match the oldest row on the page');
+          }
+          if (!page.hasMore) {
+            assert.strictEqual(page.nextBefore, null);
+            break;
+          }
+          assert.ok(page.nextBefore, 'hasMore must carry nextBefore cursor');
+          before = page.nextBefore;
+          assert.ok(pages <= 10, 'pagination must terminate');
+        }
+        assert.strictEqual(seen.size, count, `all ${count} records must be reachable`);
+      }
+
+      const badMeta = path.join(pagingRoot, 'bad-meta');
+      fs.mkdirSync(badMeta);
+      fs.writeFileSync(path.join(badMeta, 'good.json'), JSON.stringify({
+        executionId: 'good', taskId: 'task', taskName: 'Task', status: 'success', startTime: 3,
+      }));
+      fs.writeFileSync(path.join(badMeta, 'broken.json'), '{');
+      fs.writeFileSync(path.join(badMeta, 'partial.json'), JSON.stringify({ executionId: 'partial' }));
+      const legacy = await readHistoryPage(badMeta);
+      const broken = legacy.find((record) => record.executionId === 'broken');
+      assert.ok(broken, 'corrupt meta must become an error row, not vanish');
+      assert.strictEqual(broken.status, 'error');
+      assert.strictEqual(broken.errorMessage, HISTORY_READ_ERROR_TEXT);
+      assert.strictEqual(broken.readError, true);
+      assert.ok(Number.isFinite(broken.startTime));
+      const badPage = await readHistoryPage(badMeta, { limit: 10 });
+      assert.strictEqual(badPage.readErrors.length, 2, 'corrupt + incomplete must be reported');
+      assert.strictEqual(badPage.nextBefore, null, 'single short page has no next cursor');
+
+      const workDir = path.join(pagingRoot, 'work');
+      const metaDir = path.join(workDir, 'meta');
+      const logsDir = path.join(workDir, 'logs', '2026-12-13');
+      const artifactsDir = path.join(workDir, 'artifacts');
+      const workspaceDir = path.join(workDir, 'workspace');
+      for (const dir of [metaDir, logsDir, artifactsDir, workspaceDir]) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(metaDir, 'run-1.json'), JSON.stringify({
+        executionId: 'run-1', taskId: 'task', taskName: 'Task', status: 'success', startTime: 1,
+        artifactPaths: [path.join(artifactsDir, 'run-1.zip'), path.join(workspaceDir, 'keep.txt')],
+      }));
+      fs.writeFileSync(path.join(logsDir, 'run-1.log'), 'log');
+      fs.writeFileSync(path.join(artifactsDir, 'run-1.zip'), 'artifact');
+      fs.writeFileSync(path.join(workspaceDir, 'keep.txt'), 'workspace');
+      const cleared = await clearHistoryArtifacts(metaDir, workDir);
+      assert.ok(cleared.ok, JSON.stringify(cleared.errors));
+      assert.deepStrictEqual(cleared.deleted, { meta: 1, logs: 1, artifacts: 1 });
+      assert.strictEqual(cleared.skipped.length, 1, 'out-of-domain artifact must be skipped, not deleted');
+      assert.ok(!fs.existsSync(path.join(logsDir, 'run-1.log')));
+      assert.ok(!fs.existsSync(path.join(artifactsDir, 'run-1.zip')));
+      assert.ok(fs.existsSync(path.join(workspaceDir, 'keep.txt')), 'workspace file must survive clear');
+    } finally {
+      fs.rmSync(pagingRoot, { recursive: true, force: true });
     }
 
     // ── SYNC GUARD：源码不得存在"排序前截断候选集"的旧形态 ──

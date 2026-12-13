@@ -36,6 +36,7 @@ const EXPECTED_INVOKE = [
   'workbench:getDesktopContext',
   'workbench:cancelAgentAssignment',
   'workbench:pickLocalFiles',
+  'workbench:requestEmployeeFileAccess',
   'workbench:getRecentAgentEvents',
 ].sort();
 
@@ -43,12 +44,14 @@ const EXPECTED_INVOKE_KEYS = [
   'getDesktopContext',
   'cancelAgentAssignment',
   'pickLocalFiles',
+  'requestEmployeeFileAccess',
   'getRecentAgentEvents',
 ].sort();
 
 const EXPECTED_EXPOSED = [
   ...EXPECTED_INVOKE,
   'workbench:agentEvent',
+  'workbench:configChanged',
 ].sort();
 
 const RETIRED = [
@@ -71,7 +74,7 @@ function readChannels(src: string): string[] {
 
 function assertWhiteList(src: string, label: string): void {
   assert.deepStrictEqual(readChannels(src), EXPECTED_EXPOSED,
-    `${label}: channel 集合必须严格等于四 invoke + 一 event`);
+    `${label}: channel 集合必须严格等于五 invoke + 二 event（含 DL-21 只读配置变更）`);
   for (const channel of FORBIDDEN) {
     assert.ok(!src.includes(channel), `${label}: 禁用 channel 出现 —— ${channel}`);
   }
@@ -88,15 +91,15 @@ function ok(label: string): void {
   const src = fs.readFileSync(PRELOAD, 'utf8');
   assertWhiteList(src, 'workbench preload');
   assert.deepStrictEqual([...WORKBENCH_CHANNEL_VALUES].sort(), EXPECTED_INVOKE,
-    'WORKBENCH_CHANNEL_VALUES 必须严格等于四 invoke，事件订阅不在其中');
+    'WORKBENCH_CHANNEL_VALUES 必须严格等于五 invoke，事件订阅不在其中');
   assert.deepStrictEqual(Object.keys(WORKBENCH_CHANNELS).sort(), EXPECTED_INVOKE_KEYS,
-    'WORKBENCH_CHANNELS 的 key 也必须严格等于四 invoke');
+    'WORKBENCH_CHANNELS 的 key 也必须严格等于五 invoke');
   assert.ok(src.includes("exposeInMainWorld('workbenchApi'"), '必须挂独立 workbenchApi 命名空间');
   assert.ok(!src.includes('electronAPI'), '不得挂四页 electronAPI 命名空间');
   for (const forbiddenToken of ['filePath', 'executorToken', 'getConfig:', 'config:save:', 'shell:']) {
     assert.ok(!src.includes(forbiddenToken), `工作台桥不得出现 ${forbiddenToken}`);
   }
-  ok('workbench preload 实际 channel 严格等于四 invoke + 一 event，禁用 channel 零出现');
+  ok('workbench preload 实际 channel 严格等于五 invoke + 二 event，禁用 channel 零出现');
 }
 
 // ── 2. 退役通道零出现：preload / channel 源 / ipc handler 源 ──────────────
@@ -170,7 +173,7 @@ function ok(label: string): void {
     ['preload 指向 workbench.js', "path.join(__dirname, '../preload/workbench.js')"],
     ['window 使用独立 webPreferences', 'webPreferences: buildWorkbenchWebPreferences()'],
     ['独立 session', 'session.fromPartition(WORKBENCH_SESSION_PARTITION)'],
-    ['loadURL 而非 loadFile', 'win.loadURL(workbenchUrl)'],
+    ['loadURL 而非 loadFile', 'win.loadURL(activeWorkbenchUrl)'],
     ['will-navigate 守卫', "win.webContents.on('will-navigate'"],
     ['will-redirect 守卫', "win.webContents.on('will-redirect'"],
     ['webview attach 拒绝', 'will-attach-webview'],

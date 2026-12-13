@@ -37,7 +37,9 @@ ipcRenderer.on('switch-tab', (_: Electron.IpcRendererEvent, raw: unknown) => {
 /** T1/T3：switch-tab 载荷二次白名单。主进程已归一一次，桥上再收一次形状：
  *  只放 tab + 三枚 history* 字段；未知键、超长串、非法值一律掉，字符串 tab
  *  保持旧形态（托盘菜单仍走纯字符串）。不新增 IPC channel。 */
-const SWITCH_TAB_VALUES = ['status', 'config', 'history', 'apps'];
+// R5：与渲染层 tab-switch.ts 的 TAB_WHITELIST 完全一致。此前只有 4 个 tab，
+// 主进程发起的 workbench / console 跳转会被 preload 静默归一成空串。
+const SWITCH_TAB_VALUES = ['status', 'workbench', 'history', 'apps', 'console', 'config'];
 const SWITCH_TAB_FILTERS = ['success', 'failed', 'running'];
 const SWITCH_TAB_FIELD_MAX = 256;
 
@@ -82,7 +84,7 @@ function normalizeSwitchTabPayload(raw: unknown): string | {
 type LocalAgentResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: string; retryable?: true };
-type LocalSessionStatus = 'idle' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'cancelled';
+type LocalSessionStatus = 'idle' | 'running' | 'waiting_approval' | 'queued' | 'succeeded' | 'failed' | 'cancelled';
 type LocalStepKind = 'user' | 'assistant' | 'plan' | 'tool' | 'trial' | 'file' | 'verify' | 'system';
 type LocalAgentEventType = 'step' | 'status' | 'approval' | 'error' | 'done';
 
@@ -131,10 +133,18 @@ interface LocalStepView {
     status: 'running' | 'ok' | 'error';
     input?: string;
     output?: string;
+    /** input 超过 2,000 码点被截断，input 仅为前 2,000 个字符。 */
+    inputTruncated?: true;
+    /** output 超过 2,000 码点被截断，output 仅为前 2,000 个字符。 */
+    outputTruncated?: true;
+    /** 截断前 output 的码点数；未截断时不带。 */
+    outputChars?: number;
     change?: { path: string; before: string; after: string };
   };
   /** 只投影实际存在的有限非负数；缺字段的 step 不带 usage，UI 显示「—」。 */
   usage?: LocalStepUsageView;
+  /** 结论步的结构化产物清单：相对路径白名单、去重、最多 50 条。 */
+  writtenFiles?: string[];
 }
 interface LocalApprovalView {
   key: string;
@@ -142,10 +152,31 @@ interface LocalApprovalView {
   detail: string;
   createdAt: string;
   status: 'pending' | 'granted' | 'denied';
+  scope?: 'once' | 'session' | 'workspace';
+  reason?: string;
+  tool?: string;
 }
 interface LocalSessionView extends LocalSessionSummaryView {
   steps: LocalStepView[];
   approvals: LocalApprovalView[];
+}
+/** WB-06：单会话导出与「导出全部」共用同一份显式白名单契约。 */
+interface LocalSessionExportView {
+  format: 'auto-code-flow-local-session';
+  version: 1;
+  exportedAt: string;
+  id: string;
+  title: string;
+  goal: string;
+  workspaceRoot: string;
+  model: string;
+  status: LocalSessionStatus;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+  steps: LocalStepView[];
+  approvals: LocalApprovalView[];
+  conclusion?: { summary: string; detail?: string; timestamp: string };
 }
 interface LocalProviderView {
   id: string;
@@ -171,7 +202,7 @@ interface LocalAgentEventView {
 }
 
 const LOCAL_AGENT_STATUSES: readonly LocalSessionStatus[] = [
-  'idle', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled',
+  'idle', 'running', 'waiting_approval', 'queued', 'succeeded', 'failed', 'cancelled',
 ];
 const LOCAL_AGENT_STEP_KINDS: readonly LocalStepKind[] = [
   'user', 'assistant', 'plan', 'tool', 'trial', 'file', 'verify', 'system',
@@ -202,8 +233,7 @@ function boundedText(value: unknown, max = 256): string {
 }
 
 /** 令牌/路径消毒：只留下安全文本，绝不把 apiKey 或绝对路径交给 renderer。 */
-function safeLocalText(value: unknown, max = MAX_STRING_ARG): string {
-  if (typeof value !== 'string' || value.length > max) return '';
+function sanitizeLocalText(value: string): string {
   const withoutSecrets = value
     .replace(LOCAL_SECRET_TOKEN_RE, '[redacted]')
     .replace(LOCAL_SECRET_FIELD_RE, '$1=[redacted]');
@@ -215,6 +245,57 @@ function safeLocalText(value: unknown, max = MAX_STRING_ARG): string {
       return part;
     })
     .join('');
+}
+
+/** 标识型短文本：超长仍按缺失丢弃（path/ID 等调用点保持旧语义）。 */
+function safeLocalText(value: unknown, max = MAX_STRING_ARG): string {
+  if (typeof value !== 'string' || value.length > max) return '';
+  return sanitizeLocalText(value);
+}
+
+/** 按 Unicode 码点计数：代理对算 1 个字符。 */
+function localTextChars(value: string): number {
+  let count = 0;
+  for (const _ of value) count += 1;
+  return count;
+}
+
+/**
+ * 按码点安全截断到 max：最多保留 max 个 Unicode 码点，绝不切开代理对。
+ * 返回的 chars 是原文本码点数；截断点为第 max 个码点的末位 UTF-16 下标。
+ */
+function localTextClip(value: string, max: number): { text: string; truncated: boolean; chars: number } {
+  let chars = 0;
+  let end = 0;
+  for (const ch of value) {
+    chars += 1;
+    if (chars <= max) end += ch.length;
+  }
+  if (chars <= max) return { text: value, truncated: false, chars };
+  return { text: value.slice(0, end), truncated: true, chars };
+}
+
+/**
+ * 工具 input/output 专用：先整体脱敏再码点安全截断，超长时不再整段丢弃。
+ * 截断前脱敏保证跨截断边界的 token 片段不会以「不完整 token」形式漏出。
+ * 短文本路径与 safeLocalText 完全同口径；其它调用点仍用 safeLocalText。
+ */
+function safeLocalTextClamped(value: unknown, max: number): { text: string; truncated: boolean; chars: number } {
+  if (typeof value !== 'string' || value.length === 0) return { text: '', truncated: false, chars: 0 };
+  const chars = localTextChars(value);
+  const clipped = localTextClip(sanitizeLocalText(value), max);
+  return { text: clipped.text, truncated: chars > max || clipped.truncated, chars };
+}
+
+/**
+ * change 片段投影：**空串是合法值**（新建文件 before=''、删除文件 after=''），
+ * 判据只能是「是不是字符串」——safeLocalText 对非字符串同样返回 ''，直接用它
+ * 兜底会把缺字段冒充成空文件。非字符串/超长仍按缺失丢弃：超长内容若折成空串，
+ * UI 会把整段旧文误报成新建。
+ */
+function projectChangeFragment(value: unknown, max = 2_048): string | null {
+  if (typeof value !== 'string' || value.length > max) return null;
+  return safeLocalText(value, max);
 }
 
 function projectWorkspaceRoot(raw: unknown): string {
@@ -254,6 +335,27 @@ function projectLocalStepUsage(raw: unknown): LocalStepUsageView | undefined {
   return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
+/** writtenFiles 白名单投影：只收相对路径，脱敏、去重、最多 50 条。 */
+function projectWrittenFiles(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const files: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (files.length >= 50) break;
+    if (typeof item !== 'string') continue;
+    const value = item.trim();
+    if (!value || value.length > MAX_STRING_ARG) continue;
+    if (value.startsWith('/') || value.startsWith('\\')) continue;
+    if (/^[A-Za-z]:/.test(value) || value.includes('://')) continue;
+    if (value.split(/[\\/]+/).some((segment) => segment === '..')) continue;
+    const safe = safeLocalText(value, 200);
+    if (!safe || seen.has(safe)) continue;
+    seen.add(safe);
+    files.push(safe);
+  }
+  return files.length > 0 ? files : undefined;
+}
+
 function projectLocalStep(raw: unknown): LocalStepView | null {
   if (!isLocalRecord(raw)) return null;
   if (typeof raw.seq !== 'number' || !Number.isFinite(raw.seq)) return null;
@@ -285,21 +387,33 @@ function projectLocalStep(raw: unknown): LocalStepView | null {
         tool,
         status: p.status === 'ok' || p.status === 'error' || p.status === 'running' ? p.status : 'running',
       };
-      const input = safeLocalText(p.input, 2_000);
-      if (input) view.input = input;
-      const output = safeLocalText(p.output, 2_000);
-      if (output) view.output = output;
+      const input = safeLocalTextClamped(p.input, 2_000);
+      if (input.text) {
+        view.input = input.text;
+        if (input.truncated) view.inputTruncated = true;
+      }
+      const output = safeLocalTextClamped(p.output, 2_000);
+      if (output.text) {
+        view.output = output.text;
+        if (output.truncated) {
+          view.outputTruncated = true;
+          view.outputChars = output.chars;
+        }
+      }
       const ch = p.change;
       if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
         const c = ch as Record<string, unknown>;
         const path = safeLocalText(c.path, 200);
-        const before = safeLocalText(c.before, 2_048);
-        const after = safeLocalText(c.after, 2_048);
-        if (path && before && after) view.change = { path, before, after };
+        const before = projectChangeFragment(c.before);
+        const after = projectChangeFragment(c.after);
+        // path 非空仍是前提；before/after 允许空串（新建/删除），空串不能被当缺字段丢掉。
+        if (path && before !== null && after !== null) view.change = { path, before, after };
       }
       step.toolPart = view;
     }
   }
+  const writtenFiles = projectWrittenFiles(raw.writtenFiles);
+  if (writtenFiles) step.writtenFiles = writtenFiles;
   return step;
 }
 
@@ -308,13 +422,20 @@ function projectLocalApproval(raw: unknown): LocalApprovalView | null {
   const key = boundedText(raw.key);
   const createdAt = boundedText(raw.createdAt, 64);
   if (!key || !createdAt) return null;
-  return {
+  const view: LocalApprovalView = {
     key,
     title: safeLocalText(raw.title, 512),
     detail: safeLocalText(raw.detail, MAX_CLIPBOARD_ARG),
     createdAt,
     status: oneOf(raw.status, ['pending', 'granted', 'denied'] as const, 'pending'),
   };
+  const scope = raw.scope;
+  if (scope === 'once' || scope === 'session' || scope === 'workspace') view.scope = scope;
+  const reason = safeLocalText(raw.reason, 2_000);
+  if (reason) view.reason = reason;
+  const tool = boundedText(raw.tool, 120);
+  if (tool) view.tool = tool;
+  return view;
 }
 
 /** 失败投影：稳定码/阶段白名单 + 有界脱敏 hint；绝不把原始 error 正文过桥。 */
@@ -376,6 +497,45 @@ function projectLocalSession(raw: unknown): LocalSessionView | null {
       ? source.approvals.map(projectLocalApproval).filter((approval): approval is LocalApprovalView => approval !== null)
       : [],
   };
+}
+
+/**
+ * WB-06：导出信封投影。不能复用 projectLocalSession——它只返回会话视图，
+ * 会把 format/version/exportedAt/conclusion 全部丢掉，导致单会话导出与
+ * 「导出全部」契约不一致。这里保留白名单字段并复用会话/步骤/审批投影。
+ */
+function projectLocalSessionExport(raw: unknown): LocalSessionExportView | null {
+  if (!isLocalRecord(raw) || raw.format !== 'auto-code-flow-local-session' || raw.version !== 1) return null;
+  const exportedAt = boundedText(raw.exportedAt, 64);
+  const session = projectLocalSession(raw);
+  if (!exportedAt || !session) return null;
+  const result: LocalSessionExportView = {
+    format: 'auto-code-flow-local-session',
+    version: 1,
+    exportedAt,
+    id: session.id,
+    title: session.title,
+    goal: session.goal,
+    workspaceRoot: session.workspaceRoot,
+    model: session.model,
+    status: session.status,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    steps: session.steps,
+    approvals: session.approvals,
+  };
+  if (session.deletedAt) result.deletedAt = session.deletedAt;
+  const conclusion = isLocalRecord(raw.conclusion) ? raw.conclusion : null;
+  if (conclusion) {
+    const summary = safeLocalText(conclusion.summary, MAX_STRING_ARG);
+    const timestamp = boundedText(conclusion.timestamp, 64);
+    if (summary && timestamp) {
+      result.conclusion = { summary, timestamp };
+      const detail = safeLocalText(conclusion.detail, MAX_STRING_ARG);
+      if (detail) result.conclusion.detail = detail;
+    }
+  }
+  return result;
 }
 
 function maskLocalBaseUrl(raw: unknown): string {
@@ -472,6 +632,44 @@ function acfInput(value: unknown): Record<string, unknown> {
   return isLocalRecord(value) ? value : {};
 }
 
+// ── C1（R361）：本机节点状态投影 ─────────────────────────────────────────────
+const PERSONAL_NODE_STATES = [
+  'unauthenticated', 'idle', 'registering', 'online', 'offline', 'conflict', 'error',
+] as const;
+export type PersonalNodeStateView = (typeof PERSONAL_NODE_STATES)[number];
+
+export interface PersonalNodeStatusView {
+  state: PersonalNodeStateView;
+  nodeId: string | null;
+  fingerprintTail: string;
+  lastHeartbeatAt: string | null;
+  lastError: string | null;
+  clientVersion: string;
+}
+
+function isPersonalNodeState(value: unknown): value is PersonalNodeStateView {
+  return typeof value === 'string' && (PERSONAL_NODE_STATES as readonly string[]).includes(value);
+}
+
+/**
+ * 字段白名单投影：state 非法时回落 `error`（宁可显示异常，也不把坏状态当在线）。
+ * nodeId 只保留前 8 位（排障锚点，不是身份凭据）。
+ */
+function projectPersonalNodeStatus(raw: unknown): PersonalNodeStatusView | null {
+  if (!isLocalRecord(raw)) return null;
+  const text = (value: unknown, max: number): string =>
+    typeof value === 'string' ? value.slice(0, max) : '';
+  const nodeIdRaw = text(raw.nodeId, 64);
+  return {
+    state: isPersonalNodeState(raw.state) ? raw.state : 'error',
+    nodeId: nodeIdRaw ? nodeIdRaw.slice(0, 8) : null,
+    fingerprintTail: text(raw.fingerprintTail, 8),
+    lastHeartbeatAt: text(raw.lastHeartbeatAt, 40) || null,
+    lastError: text(raw.lastError, 300) || null,
+    clientVersion: text(raw.clientVersion, 32),
+  };
+}
+
 /** 会话字段白名单：token/refreshToken/user.id 等多余字段一律丢弃。 */
 function projectAcfSession(raw: unknown): AcfSessionViewLike | null {
   if (!isLocalRecord(raw)) return null;
@@ -508,9 +706,20 @@ const WORKSPACE_FILE_MAX = 200;
 const WORKSPACE_PATH_MAX = 4096;
 const WORKSPACE_CONTENT_MAX = 2 * 1024 * 1024;
 
-function projectWorkspaceFileList(raw: unknown): string[] {
+/** DL-18：列表仍是字符串数组，附 truncated/total 可枚举元信息（可跨 structuredClone）。 */
+interface WorkspaceFileListView extends Array<string> {
+  truncated?: boolean;
+  total?: number;
+}
+
+function projectWorkspaceFileList(raw: unknown): WorkspaceFileListView {
   if (!Array.isArray(raw)) return [];
-  return raw
+  const meta = raw as { truncated?: unknown; total?: unknown };
+  const totalRaw = meta.total;
+  const total = typeof totalRaw === 'number' && Number.isFinite(totalRaw) && totalRaw >= 0
+    ? Math.trunc(totalRaw)
+    : raw.length;
+  const files = raw
     .filter(
       (entry): entry is string =>
         typeof entry === 'string' &&
@@ -519,7 +728,16 @@ function projectWorkspaceFileList(raw: unknown): string[] {
         !entry.startsWith('/') &&
         !/^[A-Za-z]:[\\/]/.test(entry),
     )
-    .slice(0, WORKSPACE_FILE_MAX);
+    .slice(0, WORKSPACE_FILE_MAX) as WorkspaceFileListView;
+  Object.defineProperties(files, {
+    truncated: {
+      value: meta.truncated === true || total > files.length,
+      enumerable: true,
+      configurable: true,
+    },
+    total: { value: total, enumerable: true, configurable: true },
+  });
+  return files;
 }
 
 function projectWorkspaceFile(raw: unknown): { path: string; content: string; size: number } {
@@ -759,6 +977,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // runtime / health / workDir 三段（不带 config 与 recentLogs）；渲染层
   // 因此不必自己探 /health 或 statfs（那会形成第二套真值源）。
   getHealthPanel: () => ipcRenderer.invoke('diagnostics:health-panel'),
+  // TR-08：最近一次系统通知不可用的原因（isSupported=false / show() 抛错）。
+  // 只读布尔级状态；设置页据此在「系统通知」下方显示应用内降级提示。
+  getNotifierFailure: () => ipcRenderer.invoke('notifier:get-last-failure'),
 
   // Agent 托管状态（P7b，只读）——设置页 Agent 组的状态行；旧版 preload
   // 未暴露时渲染层容错降级为不显示（同 getAutoLaunch 先例）。
@@ -796,7 +1017,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveTheme: (mode: string) => ipcRenderer.invoke('theme:save', asString(mode)),
 
   // 历史记录 & 日志文件读取
-  getHistory: () => ipcRenderer.invoke('history:get'),
+  getHistory: () => ipcRenderer.invoke('history:get'), getHistoryBefore: (before: number | string) => ipcRenderer.invoke('history:get', { before }),
   // getHistory 推送化：meta 目录变更哨（主进程 fs.watch+debounce）→ 单向
   // 推送「有变化」，页面据此刷新一次；10s 轮询退役（60s 兜底保留）。
   onHistoryChanged: (cb: () => void) => {
@@ -824,6 +1045,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 大文件返回 tooLarge，由 UI 引导走「打开日志文件夹」手动复制）。
   exportExecLog: (executionId: string) =>
     ipcRenderer.invoke('history:export-log', asString(executionId)),
+  // R381 LV-02：通用「保存文本」——状态/应用日志无 executionId，走原生保存对话框。
+  // content 是内容不是标识：5MB 上限 + 超限诚实失败（不静默变空串）；
+  // suggestedFilename 只作命名建议，basename 消毒在主进程再做一遍。
+  exportTextFile: (input: { content: string; suggestedFilename: string }) => {
+    const value = localAgentInput(input);
+    const content = typeof value.content === 'string' ? value.content : '';
+    const suggestedFilename = typeof value.suggestedFilename === 'string' ? value.suggestedFilename : '';
+    if (content.length > 5 * 1024 * 1024) return Promise.resolve({ ok: false, tooLarge: true, error: 'tooLarge' });
+    return ipcRenderer.invoke('file:export-text', {
+      content: asString(content, 5 * 1024 * 1024),
+      suggestedFilename: asString(suggestedFilename, 200),
+    });
+  },
 
   // 当天日志（主进程日志，用于主窗口启动时加载历史）——此前 StatusWindow
   // 误用 window.electronAPI.invoke('logs:getToday')，而 preload 从未暴露 invoke，
@@ -932,6 +1166,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = (_: Electron.IpcRendererEvent, payload: { message: string }) => cb(payload);
     ipcRenderer.on('updater:error', handler);
     return () => ipcRenderer.removeListener('updater:error', handler);
+  },
+  // TR-05：无更新终态（背景检查也会发；渲染层可按需订阅，不默认弹界面）。
+  onUpdateNotAvailable: (cb: (payload: { version: string }) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, payload: { version?: unknown }) =>
+      cb({ version: typeof payload?.version === 'string' ? payload.version : '' });
+    ipcRenderer.on('updater:not-available', handler);
+    return () => ipcRenderer.removeListener('updater:not-available', handler);
   },
 
   // ── 本地 Agent 工作台 ──────────────────────────────────
@@ -1045,7 +1286,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportSession: (id: string) =>
     invokeLocalAgent(
       () => ipcRenderer.invoke('localAgent:exportSession', asString(id)),
-      (data) => (data === null ? null : projectLocalSession(data)),
+      (data) => (data === null ? null : projectLocalSessionExport(data)),
     ),
   forkSession: (input: { id: string; targetStepId: string }) => {
     const value = localAgentInput(input);
@@ -1286,6 +1527,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return { candidates, failures };
     },
   ),
+
+  // C1（R361）：本机 personal 节点状态（只读 + 重连）。载荷是白名单投影：
+  // 全量指纹 / 设备令牌 / 原始错误串永不跨桥。
+  personalNode: {
+    getStatus: () => invokeAcfConsole(
+      () => ipcRenderer.invoke('personalNode:getStatus'),
+      (data) => projectPersonalNodeStatus(data),
+    ),
+    reconnect: () => invokeAcfConsole(
+      () => ipcRenderer.invoke('personalNode:reconnect'),
+      (data) => projectPersonalNodeStatus(data),
+    ),
+    onChanged: (cb: (status: PersonalNodeStatusView) => void) => {
+      const handler = (_: Electron.IpcRendererEvent, raw: unknown) => {
+        const view = projectPersonalNodeStatus(raw);
+        if (view) cb(view);
+      };
+      ipcRenderer.on('personalNode:changed', handler);
+      return () => ipcRenderer.removeListener('personalNode:changed', handler);
+    },
+  },
 
   // A-BRIDGE：连接中台高级操作。嵌套命名空间，避开 localAgent 的
   // getSession/decideApproval 与 config 的 testConnection 同名冲突。

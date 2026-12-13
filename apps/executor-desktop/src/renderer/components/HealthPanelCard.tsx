@@ -63,14 +63,18 @@ function HealthRowView({ row }: { row: HealthRow }) {
   const detail = row.detailKey
     ? t(`health.detail.${row.detailKey}`, ...row.detailArgs)
     : '';
+  // CF-01：值缺失时显示「—」而不是留白；detail（如端口）仍可单独显示，
+  // 空数据态每一行都要能看出「这项没取到」，而不是像被渲染坏了。
+  const missing = !value;
   return (
-    <li className={`health-row is-${row.state}`}>
+    <li className={`health-row is-${row.state}`} data-health-row={row.id}>
       <span className="health-row-icon" aria-hidden="true">
         <Icon name={STATE_ICON[row.state]} className="icon-xs" />
       </span>
       <span className="health-row-label">{t(`health.row.${row.id}`)}</span>
       {value && <span className="health-row-value" title={value}>{value}</span>}
       {detail && <span className="health-row-detail" title={detail}>{detail}</span>}
+      {missing && <span className="health-row-value is-empty" title="—">—</span>}
       {/* 状态既由色/图标表达，也必须有文字——色觉障碍用户不能靠颜色读状态 */}
       <span className="health-row-state">{t(`health.state.${row.state}`)}</span>
     </li>
@@ -125,13 +129,13 @@ export default function HealthPanelCard({ apiUrl }: { apiUrl: string }) {
       }
       // 主进程返回的是三段投影（不是整份报告）——这里喂给同一个纯函数，
       // 由它决定行顺序与状态优先级（与 selftest 断言的是同一段代码）。
-      // 缺段时用空对象占位：buildHealthPanel 对缺字段一律降级为 unknown，
-      // 这里不做第二套判空分支（否则判定逻辑就分裂成两份了）。
+      // 缺段时传 null（CF-01：旧实现用空对象占位，会让 `health &&` 这类检查
+      // 误以为"该段已取到"，从而把 undefined 渲染成「端口 undefined」）。
       const built = buildHealthPanel(
         { sections: {
-          runtime: (panelRes.report.runtime ?? {}) as HealthPanelReport['sections']['runtime'],
-          health: (panelRes.report.health ?? {}) as HealthPanelReport['sections']['health'],
-          workDir: (panelRes.report.workDir ?? {}) as HealthPanelReport['sections']['workDir'],
+          runtime: panelRes.report.runtime ?? null,
+          health: panelRes.report.health ?? null,
+          workDir: panelRes.report.workDir ?? null,
         } },
         pyEnv,
         conn,

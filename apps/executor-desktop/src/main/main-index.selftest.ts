@@ -18,6 +18,8 @@ import {
   OFFLINE_CONSECUTIVE_FAILURES,
 } from './notifier-rules';
 import { trayStopGate } from './tray-stop-gate';
+// FR-09：主进程判据纯函数，selftest 真执行行为面（不是只读源码文本）。
+import { hasCompletedSetup, setupEntryMode } from './setup-judgment';
 
 function read(rel: string): string {
   return fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf-8');
@@ -274,29 +276,79 @@ function main(): void {
     );
   }
 
-  // ── B-14：未配置时托盘配置入口开向导 ───────────────────────────────
+  // ── B-14 / FR-09：托盘「打开配置」共用判据，未配置仍开向导 ──────────
   {
-    const cfgIdx = indexSrc.indexOf('trayManager.onOpenConfig');
+    // 行为面：真执行判据（不是源码文本猜）。
+    assert.strictEqual(hasCompletedSetup({ configured: false, adminApiUrl: '' }), false,
+      'B-14: 全新 userData（configured=false 且地址空）不算已走完连接流程');
+    assert.strictEqual(hasCompletedSetup({ configured: false, adminApiUrl: 'https://admin.example.com' }), true,
+      'B-14: 配置页已保存地址（configured 仍 false）算已走完——FR-09 修复核心');
+    assert.strictEqual(hasCompletedSetup({ configured: true, adminApiUrl: '' }), true,
+      'B-14: 向导完成置位 configured=true 仍算已走完');
+    assert.strictEqual(hasCompletedSetup(null), false, 'B-14: 空配置 fail-closed');
+    assert.strictEqual(
+      setupEntryMode({ configured: false, adminApiUrl: '' }, false), 'wizard',
+      'B-14: 未配置时托盘配置入口仍开向导',
+    );
+    assert.strictEqual(
+      setupEntryMode({ configured: false, adminApiUrl: 'https://admin.example.com' }, false), 'configured',
+      'B-14: 已配置（configured 仍 false）时开配置页，不再重复弹向导',
+    );
+    assert.strictEqual(
+      setupEntryMode({ configured: false, adminApiUrl: 'https://admin.example.com' }, true), 'wizard',
+      'B-14: ACF_FORCE_WIZARD=1 优先走向导（E2E 既有路径）',
+    );
+
+    // 接线面：托盘块必须调用共享判据，且不再读 raw configured 单判据。
+    const cfgIdx = indexCode.indexOf('trayManager.onOpenConfig');
     assert.ok(cfgIdx >= 0, 'B-14: index.ts 必须注入托盘配置入口');
-    const cfgBlock = indexSrc.slice(cfgIdx, indexSrc.indexOf('trayManager.onOpenHistory'));
+    const cfgBlock = indexCode.slice(cfgIdx, indexCode.indexOf('trayManager.onOpenHistory'));
     assert.ok(
-      cfgBlock.includes("configStore.get('configured')") && cfgBlock.includes('openWizard()'),
-      'B-14: 未 configured 时配置入口必须改开向导（旧实现拉起对用户无意义的主窗口状态页）',
+      cfgBlock.includes('setupEntryMode(configStore.getAll()') &&
+        cfgBlock.includes('windowManager.openWizard()') &&
+        cfgBlock.includes('windowManager.openConfig()'),
+      'B-14: 托盘配置入口必须共用 setupEntryMode（wizard→向导 / configured→配置页）',
+    );
+    assert.ok(
+      !cfgBlock.includes("configStore.get('configured')"),
+      'B-14: 托盘配置入口不得再用 raw configured 单判据（FR-09 根因）',
     );
   }
 
-  // ── P3-3：second-instance 未配置态开向导（与 B-14 同语义） ─────────
+  // ── P3-3：second-instance 与托盘共用同一判据 ────────────────────────
   {
-    const idx = indexSrc.indexOf("app.on('second-instance'");
+    const idx = indexCode.indexOf("app.on('second-instance'");
     assert.ok(idx >= 0, 'P3-3: index.ts 必须处理 second-instance');
-    const block = indexSrc.slice(idx, indexSrc.indexOf('// 托盘应用不随最后一个窗口关闭而退出'));
+    // 注释被 indexCode 剥掉，边界取下一条真实语句 window-all-closed。
+    const block = indexCode.slice(idx, indexCode.indexOf("app.on('window-all-closed'"));
     assert.ok(
-      block.includes("configStore.get('configured')") && block.includes('windowManager.openWizard()'),
-      'P3-3: 未 configured 时第二实例唤起必须开向导（与托盘 onOpenConfig 的 B-14 语义一致）',
+      block.includes('setupEntryMode(configStore.getAll()'),
+      'P3-3: second-instance 必须共用 setupEntryMode（与托盘 onOpenConfig 同一判据）',
+    );
+    assert.ok(
+      block.includes('windowManager.openWizard()'),
+      'P3-3: 未配置时第二实例唤起仍开向导',
     );
     assert.ok(
       block.includes('windowManager.focusOrOpenStatus()'),
       'P3-3: 已配置时保持既有语义（聚焦/打开状态窗）',
+    );
+    assert.ok(
+      !block.includes("configStore.get('configured')"),
+      'P3-3: second-instance 不得再直接读 raw configured',
+    );
+    // 行为面：与 B-14 同一判据，未配置→向导、已连接（configured 仍 false）→状态窗。
+    assert.strictEqual(
+      setupEntryMode({ configured: false, adminApiUrl: '' }, false), 'wizard',
+      'P3-3: 判据共用——未配置仍是向导',
+    );
+    assert.strictEqual(
+      setupEntryMode({ configured: false, adminApiUrl: 'https://admin.example.com' }, false), 'configured',
+      'P3-3: 判据共用——配置页已保存地址（configured 仍 false）走已配置分支',
+    );
+    assert.strictEqual(
+      setupEntryMode({ configured: false, adminApiUrl: 'https://admin.example.com' }, true), 'wizard',
+      'P3-3: forceWizard 优先于已连接判据',
     );
   }
 
@@ -389,7 +441,7 @@ function main(): void {
     assert.ok(
       indexCode.includes('trayManager.onCheckForUpdate') &&
         indexCode.includes('trayManager.onOpenLogFolder') &&
-        indexCode.includes('checkForUpdatesUserInitiated') &&
+        (indexCode.includes('checkForUpdatesUserInitiated') || indexCode.includes('checkForUpdatesFromTray')) &&
         indexCode.includes('openTaskLogFolder'),
       'V4-P2: index.ts 必须接线托盘 检查更新（用户主动检查）/ 打开日志文件夹（openTaskLogFolder）',
     );

@@ -102,6 +102,8 @@ export interface LocalStep {
   toolName?: string;
   toolArgs?: Record<string, unknown>;
   toolPart?: LocalToolPart;
+  /** 结论步的结构化产物清单：run 结束由 runner 从 runtime file 事件回写，去重有界。 */
+  writtenFiles?: string[];
   usage?: LocalStepUsage;
 }
 

@@ -42,7 +42,10 @@ export const DEVICE_TEXTS: Record<'zh' | 'en', Record<string, string>> = {
     'device.action.requestBinding': '申请关联',
     'device.action.register': '一键注册本机为我的设备',
     'device.action.retry': '重试',
-    'device.register.hint': '注册成功后自动刷新我的设备列表',
+    // FR-07：讲清用途，并与「本机节点」划清界限。只陈述实现成立的事实：
+    // register-for-user 注册的是执行器并绑定到当前账号（用于接收中台任务）；
+    // 工位身份走另一条接口（/api/nodes/register），登录即自动完成，见本机节点卡片。
+    'device.register.hint': '把这台电脑的执行器注册到你的账号下，用来接收中台下发的任务；与「本机节点」的工位注册无关。',
     'device.register.noAddress': '本机地址未配置，请先在「配置」页完成执行器地址配置',
     'device.register.success': '注册成功，已关联到当前账号',
     'device.request.success': '关联申请已提交，等待管理员审批',
@@ -70,7 +73,7 @@ export const DEVICE_TEXTS: Record<'zh' | 'en', Record<string, string>> = {
     'device.action.requestBinding': 'Request Binding',
     'device.action.register': 'Register this machine as my device',
     'device.action.retry': 'Retry',
-    'device.register.hint': 'The device list refreshes after a successful registration',
+    'device.register.hint': 'Registers this computer\'s executor under your account so it can receive tasks from the platform; unrelated to the workstation registration under "This device".',
     'device.register.noAddress': 'Local address is not configured — set the executor address on the Configuration tab first',
     'device.register.success': 'Registered and bound to the current account',
     'device.request.success': 'Binding request submitted, awaiting admin approval',
@@ -87,12 +90,77 @@ export function createDeviceTexts(locale: 'zh' | 'en'): (key: string) => string 
   return (key: string): string => table[key] ?? DEVICE_TEXTS.en[key] ?? key;
 }
 
+/**
+ * FR-10：网络类失败的面向用户文案（zh/en 成对）。
+ *
+ * 与 texts-connect.ts 的 `connection.error.network` 逐字一致：本文件被多个
+ * selftest 以**零依赖** shim 加载，不能 import 取值函数，所以内联同一份文案。
+ * acf-console.selftest.mjs 钉住两处一致，改一处必须同步另一处。
+ */
+export const CONSOLE_NETWORK_ERROR_TEXTS: Record<'zh' | 'en', string> = {
+  zh: '无法连接到中台，请检查平台地址是否正确、中台服务是否已启动，以及本机网络。',
+  en: 'Cannot reach the platform. Check that the platform URL is correct, the platform service is running, and this computer has network access.',
+};
+
+/**
+ * 网络类失败的稳定判据（纯函数）。
+ *
+ * 主进程 client.ts 只在 **fetch 本身抛错 / 超时** 时产出这两种形态（前缀由主进程
+ * 自己拼，服务端 message 不会带）：
+ *   · `网络请求失败：<底层原因>`（fetch failed / ECONNREFUSED / ECONNRESET / …）
+ *   · `请求超时 (<n>ms)`
+ * 业务错误（用户名或密码错误、权限不足、HTTP 4xx/5xx）来自服务端 message 或
+ * `HTTP <status>`，**不匹配**任一判据，原样透出——绝不能把「密码错误」说成网络问题。
+ * 裸底层码只作防御：万一主进程不再加前缀，也不至于把技术原文直接给用户。
+ */
+const NETWORK_ERROR_PREFIXES = ['网络请求失败：', '网络请求失败:', '请求超时'];
+const NETWORK_ERROR_CODES = /(?:^|[\s:([])(?:ECONNREFUSED|ECONNRESET|ECONNABORTED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|EPIPE)(?:$|[\s)\]])/i;
+const NETWORK_ERROR_PHRASES = /fetch failed|failed to fetch|load failed|networkerror|network error|socket hang up|other side closed|undici/i;
+
+/** 判定一条主进程错误文案是否属于「连不上中台」的网络类失败。 */
+export function isConsoleNetworkError(message: unknown): boolean {
+  if (typeof message !== 'string' || message === '') return false;
+  const text = message.trim();
+  if (NETWORK_ERROR_PREFIXES.some((prefix) => text.startsWith(prefix))) return true;
+  if (/^请求超时\s*\(/.test(text)) return true;
+  if (NETWORK_ERROR_CODES.test(text)) return true;
+  return NETWORK_ERROR_PHRASES.test(text);
+}
+
+/**
+ * 当前界面语言（'zh' | 'en'）。main.tsx 在求值各模块前把**已解析**的界面语言写进
+ * `<html lang>`（'en' 或 'zh-CN'），与 resolveRendererLocale 同源——这里读它而不
+ * import i18n.ts（保持本文件零运行时依赖）。读不到（非浏览器/selftest）按中文。
+ */
+export function consoleErrorLocale(): 'zh' | 'en' {
+  try {
+    const lang = typeof document !== 'undefined' ? document.documentElement.lang : '';
+    return /^en\b/i.test(String(lang ?? '')) ? 'en' : 'zh';
+  } catch {
+    return 'zh';
+  }
+}
+
+/**
+ * 把网络类失败改写成面向用户的文案；其它错误原样返回（纯函数，不改语义）。
+ * 空串回退 fallback，保持 normalizeEnvelope 既有行为。
+ */
+export function consoleErrorText(message: string, fallback: string, locale: 'zh' | 'en' = consoleErrorLocale()): string {
+  if (message.trim() === '') return fallback;
+  if (isConsoleNetworkError(message)) return CONSOLE_NETWORK_ERROR_TEXTS[locale] ?? CONSOLE_NETWORK_ERROR_TEXTS.zh;
+  return message;
+}
+
 export interface NormalizedEnvelope<T> {
   ok: true;
   data: T | undefined;
 }
 
-/** 归一化 `{ok,data,error}`；ok!==true 抛带主进程错误文案的 Error。 */
+/**
+ * 归一化 `{ok,data,error}`；ok!==true 抛带主进程错误文案的 Error。
+ * FR-10：网络类失败（连不上 / 超时）在这里改写成面向用户、指向「平台地址」的一句话；
+ * 业务错误原样透出。「重试」按钮由调用方的 onRetry 提供，不在这里处理。
+ */
 export function normalizeEnvelope<T>(raw: unknown, fallback: string): NormalizedEnvelope<T> {
   if (!raw || typeof raw !== 'object') throw new Error(fallback);
   const obj = raw as Record<string, unknown>;
@@ -100,7 +168,7 @@ export function normalizeEnvelope<T>(raw: unknown, fallback: string): Normalized
     const message = typeof obj.error === 'string' && obj.error.trim() !== ''
       ? obj.error.trim()
       : fallback;
-    throw new Error(message);
+    throw new Error(consoleErrorText(message, fallback));
   }
   return { ok: true, data: obj.data as T | undefined };
 }

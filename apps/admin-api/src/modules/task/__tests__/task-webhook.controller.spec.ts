@@ -196,6 +196,14 @@ describe("TaskWebhookController / TaskWebhookService（FEAT-21）", () => {
       { params: { rowId: "rec123" } },
       null,
       "webhook",
+      // ADR-048: webhook 来源上下文
+      expect.objectContaining({
+        source: "webhook",
+        actorType: "system",
+        actorId: `webhook:${TASK_ID}`,
+        client: "webhook",
+        correlationId: expect.any(String),
+      }),
     );
     expect(result).toEqual({ id: "exec-1", status: "pending" });
     expect(audit.log).toHaveBeenCalledWith(
@@ -214,6 +222,12 @@ describe("TaskWebhookController / TaskWebhookService（FEAT-21）", () => {
       {},
       null,
       "webhook",
+      expect.objectContaining({
+        source: "webhook",
+        actorType: "system",
+        actorId: `webhook:${TASK_ID}`,
+        client: "webhook",
+      }),
     );
   });
 

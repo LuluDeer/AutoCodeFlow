@@ -24,6 +24,10 @@ import { formatRelativeTime } from '../../utils/timeFormat';
  */
 export interface WorkbenchEmployeeSectionProps {
   employees: EmployeeDeskItem[];
+  employeeDeskStatus?: 'loading' | 'ready' | 'error';
+  hasMoreEmployees?: boolean;
+  onLoadMoreEmployees?: () => void;
+  onRetryEmployees?: () => void;
   activeEmployeeId: string | null;
   onSelect: (employee: EmployeeDeskItem) => void;
   /** 历史会话行（当前草稿员工）；非 ready 态为空数组。 */
@@ -44,8 +48,30 @@ export interface WorkbenchEmployeeSectionProps {
   onToggleFavorite?: (employeeId: string, favorite: boolean) => void;
 }
 
+function EmployeeListFooter({
+  employeeDeskStatus, hasMoreEmployees, onLoadMoreEmployees, onRetryEmployees,
+}: Pick<WorkbenchEmployeeSectionProps, 'employeeDeskStatus' | 'hasMoreEmployees' | 'onLoadMoreEmployees' | 'onRetryEmployees'>) {
+  const { t } = useTranslation();
+  if (employeeDeskStatus === 'loading') return <div role="status">{t('workbench.employees.listLoading')}</div>;
+  if (employeeDeskStatus === 'error') {
+    return (
+      <div role="alert">
+        {t('workbench.employees.link.loadFailed')}
+        <Button size="small" type="link" onClick={onRetryEmployees}>{t('workbench.action.retry')}</Button>
+      </div>
+    );
+  }
+  return hasMoreEmployees ? (
+    <Button size="small" type="link" onClick={onLoadMoreEmployees}>{t('workbench.employees.loadMore')}</Button>
+  ) : null;
+}
+
 export default function WorkbenchEmployeeSection({
   employees,
+  employeeDeskStatus,
+  hasMoreEmployees,
+  onLoadMoreEmployees,
+  onRetryEmployees,
   activeEmployeeId,
   onSelect,
   historySessions,
@@ -267,6 +293,12 @@ export default function WorkbenchEmployeeSection({
           </div>
         );
       })}
+      <EmployeeListFooter
+        employeeDeskStatus={employeeDeskStatus}
+        hasMoreEmployees={hasMoreEmployees}
+        onLoadMoreEmployees={onLoadMoreEmployees}
+        onRetryEmployees={onRetryEmployees}
+      />
       {activeEmployee ? (
         <div className="cxwb-employee-memory" style={{ padding: '2px 0 4px' }}>
           <Button

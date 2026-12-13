@@ -10,7 +10,6 @@
  * 页面常驻挂载，非 active 不发任何中台请求。
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ipcErrorMessage } from '../ipc-error';
 import * as api from '../acf-console/api';
 import {
   AUTH_INVALIDATION_MESSAGE,
@@ -36,8 +35,9 @@ import type {
 import ApprovalsPanel from '../acf-console/components/ApprovalsPanel';
 import ConsoleHeader from '../acf-console/components/ConsoleHeader';
 import DevicePanel from '../acf-console/components/DevicePanel';
+import PersonalNodeCard from '../acf-console/components/PersonalNodeCard';
 import type { DeviceRegistrationConfig } from '../acf-console/components/ConsoleHeader';
-import LoginPanel from '../acf-console/components/LoginPanel';
+import LoginPanel, { readRememberedUsername, writeRememberedUsername } from '../acf-console/components/LoginPanel';
 import PlatformIntro from '../acf-console/components/PlatformIntro';
 import ReadOnlyPanel from '../acf-console/components/ReadOnlyPanel';
 import SopPanel from '../acf-console/components/SopPanel';
@@ -63,7 +63,11 @@ function emptySectionLoading(): Record<AcfSectionKey, boolean> {
 }
 
 function errText(err: unknown, fallbackKey: string): string {
-  return ipcErrorMessage(err) || t(fallbackKey);
+  // EN-04：内部错误码/裸键名统一收敛到当前语言的兜底文案，绝不直出。
+  if (err instanceof Error && err.message === AUTH_INVALIDATION_MESSAGE) {
+    return t('acfConsole.error.authInvalid');
+  }
+  return api.acfErrorMessage(err, fallbackKey);
 }
 
 /**
@@ -76,7 +80,7 @@ async function refreshInvalidatedSession(
   try {
     if (!sanitizeSessionView(await api.getSession())) {
       setSession(null);
-      return AUTH_INVALIDATION_MESSAGE;
+      return t('acfConsole.error.authInvalid');
     }
   } catch {
     // 回读失败属"可能是别的错误"：不伪造登出，沿用原操作错误。
@@ -100,7 +104,9 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
   const [session, setSession] = useState<AcfSessionView | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [sessionLoading, setSessionLoading] = useState(false);
-  const [username, setUsername] = useState('');
+  // CN-01：默认「不记住」；只有合法（字符串/长度/控制字符）白名单值才带入用户名并勾上。
+  const [rememberUsername, setRememberUsername] = useState(() => Boolean(readRememberedUsername()));
+  const [username, setUsername] = useState(() => readRememberedUsername());
   const [password, setPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -173,9 +179,9 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
     setSectionErrors((prev) => ({ ...prev, [section]: null }));
     try {
       if (section === 'approvals') {
-        setApprovals(toApprovalViews(await api.listPendingApprovals(), t('acfConsole.approval.error')));
+        setApprovals(toApprovalViews(await api.listPendingApprovals(), t('acfConsole.load.approvals.error')));
       } else if (section === 'sops') {
-        const views = toSopDraftViews(await api.listSopDrafts(), t('acfConsole.sop.error'));
+        const views = toSopDraftViews(await api.listSopDrafts(), t('acfConsole.load.sops.error'));
         setSops(views);
         setAssignInputs((prev) => {
           const next = { ...prev };
@@ -195,15 +201,15 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
           return next;
         });
       } else if (section === 'executors') {
-        setExecutors(toExecutorViews(await api.listExecutors(), t('acfConsole.executor.error')));
+        setExecutors(toExecutorViews(await api.listExecutors(), t('acfConsole.load.executors.error')));
       } else {
-        setProjects(toProjectViews(await api.listProjects(), t('acfConsole.project.error')));
+        setProjects(toProjectViews(await api.listProjects(), t('acfConsole.load.projects.error')));
       }
     } catch (err) {
-      const fallback = section === 'approvals' ? 'acfConsole.approval.error'
-        : section === 'sops' ? 'acfConsole.sop.error'
-          : section === 'executors' ? 'acfConsole.executor.error'
-            : 'acfConsole.project.error';
+      const fallback = section === 'approvals' ? 'acfConsole.load.approvals.error'
+        : section === 'sops' ? 'acfConsole.load.sops.error'
+          : section === 'executors' ? 'acfConsole.load.executors.error'
+            : 'acfConsole.load.projects.error';
       const message = errText(err, fallback);
       const authMessage = isAuthInvalidationError(err) ? await refreshInvalidatedSession(setSession) : null;
       setSectionErrors((prev) => ({ ...prev, [section]: authMessage ?? message }));
@@ -236,6 +242,8 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
     setLoginError(null);
     try {
       await api.login({ username: name, password });
+      // 只在登录成功后写白名单键；密码永不进入 localStorage。
+      writeRememberedUsername(name, rememberUsername);
       setPassword('');
       const next = sanitizeSessionView(await api.getSession());
       if (!next) throw new Error(t('acfConsole.login.error'));
@@ -252,7 +260,12 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
     try {
       await api.logout();
       setSession(null);
+      // 密码始终清空；用户名只在「记住用户名」勾选时保留，否则恢复旧行为并清白名单键。
       setPassword('');
+      if (!rememberUsername) {
+        setUsername('');
+        writeRememberedUsername('', false);
+      }
       setApprovals([]);
       setSops([]);
       setExecutors([]);
@@ -381,6 +394,12 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
       {stage === 'login' ? (
         <div className="acfc-login-layout">
           <LoginPanel username={username} password={password}
+            rememberUsername={rememberUsername}
+            onRememberChange={(checked) => {
+              setRememberUsername(checked);
+              // 取消勾选即刻撤掉白名单键，避免退出前残留旧值。
+              if (!checked) writeRememberedUsername('', false);
+            }}
             submitting={loginBusy} sessionLoading={sessionLoading} error={loginError}
             onUsernameChange={setUsername} onPasswordChange={setPassword}
             onSubmit={() => { void submitLogin(); }} onRetry={() => { void submitLogin(); }}
@@ -389,9 +408,13 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
         </div>
       ) : null}
       {notice ? <p className="acfc-notice" role="status" data-testid="acfc-notice">{notice}</p> : null}
+      {/* C1：设备身份与登录态无关——未登录时卡片自身只显示提示，不发 IPC 请求，
+          所以仍在网格外常驻。CN-02：ready 态把本机节点作为网格一等公民，宽窗
+          仍整行置顶（1280/1440 布局不变），≤1150 改落右栏，让审批/SOP 上移。 */}
+      {stage !== 'ready' ? <PersonalNodeCard active={active} authenticated={false} /> : null}
       {stage === 'ready' ? (
         <div className="acfc-grid">
-          <div className="acfc-column">
+          <div className="acfc-column acfc-primary-column">
             <ApprovalsPanel admin={isAdmin} items={approvals} loading={sectionLoading.approvals}
               error={sectionErrors.approvals} rowBusy={rowBusy} rowErrors={rowErrors} denyReasons={denyReasons}
               onRefresh={() => { void loadSection('approvals'); }}
@@ -408,26 +431,31 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
             />
             <DevicePanel active={active} refreshToken={deviceRefresh} />
           </div>
-          <ReadOnlyPanel admin={isAdmin} executors={executors} projects={projects}
-            sectionLoading={sectionLoading} sectionErrors={sectionErrors}
-            configKey={configKey} configValue={configValue} configBusy={configBusy} configError={configError}
-            onRefreshExecutors={() => { void loadSection('executors'); }}
-            onAssignExecutor={(item) => {
-              setPrefillExecutor({ id: item.id, address: item.address });
-              setAssignInputs((prev) => {
-                const next = prefillAssignInputs(prev, item.id, item.address);
-                // 行未加载也补齐：版本取草稿当前版本，地址/id 只来自选中的执行器。
-                for (const sop of sops) {
-                  if (!next[sop.id]) next[sop.id] = { version: sop.currentVersion, executorId: item.id, executorAddress: item.address };
-                }
-                return next;
-              });
-              setNotice(tConn('connection.assignPrefilled', item.name || item.id));
-            }}
-            onRefreshProjects={() => { void loadSection('projects'); }}
-            onConfigKeyChange={setConfigKey} onSubmitConfig={() => { void queryConfig(); }}
-            onRetryConfig={configRetryRef.current ? () => configRetryRef.current?.() : undefined}
-          />
+          <div className="acfc-node-slot">
+            <PersonalNodeCard active={active} authenticated />
+          </div>
+          <div className="acfc-column acfc-secondary-column">
+            <ReadOnlyPanel admin={isAdmin} executors={executors} projects={projects}
+              sectionLoading={sectionLoading} sectionErrors={sectionErrors}
+              configKey={configKey} configValue={configValue} configBusy={configBusy} configError={configError}
+              onRefreshExecutors={() => { void loadSection('executors'); }}
+              onAssignExecutor={(item) => {
+                setPrefillExecutor({ id: item.id, address: item.address });
+                setAssignInputs((prev) => {
+                  const next = prefillAssignInputs(prev, item.id, item.address);
+                  // 行未加载也补齐：版本取草稿当前版本，地址/id 只来自选中的执行器。
+                  for (const sop of sops) {
+                    if (!next[sop.id]) next[sop.id] = { version: sop.currentVersion, executorId: item.id, executorAddress: item.address };
+                  }
+                  return next;
+                });
+                setNotice(tConn('connection.assignPrefilled', item.name || item.id));
+              }}
+              onRefreshProjects={() => { void loadSection('projects'); }}
+              onConfigKeyChange={setConfigKey} onSubmitConfig={() => { void queryConfig(); }}
+              onRetryConfig={configRetryRef.current ? () => configRetryRef.current?.() : undefined}
+            />
+          </div>
         </div>
       ) : null}
     </section>

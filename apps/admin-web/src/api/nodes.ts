@@ -1,4 +1,5 @@
 import { client } from './client';
+import type { AxiosRequestConfig } from 'axios';
 import type { components } from '../types/generated/api-types';
 
 /**
@@ -20,8 +21,13 @@ export type NodeCapabilityProfile =
 
 export const nodesApi = {
   /** 全部节点（ADMIN）。 */
-  list(signal?: AbortSignal): Promise<NodeItem[]> {
-    return client.get<NodeItem[]>('/nodes', { signal });
+  list(signal?: AbortSignal, feedback?: Pick<AxiosRequestConfig, 'skipGlobalToast'>): Promise<NodeItem[]> {
+    return client.get<NodeItem[]>('/nodes', { signal, ...feedback });
+  },
+
+  /** 当前账号的节点，含历史状态。 */
+  listMine(signal?: AbortSignal, feedback?: Pick<AxiosRequestConfig, 'skipGlobalToast'>): Promise<NodeItem[]> {
+    return client.get<NodeItem[]>('/nodes/mine', { signal, ...feedback });
   },
 
   /** 标记 orphaned（ADMIN；停止派发新任务，记录保留可再吊销）。 */

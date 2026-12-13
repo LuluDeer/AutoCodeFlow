@@ -108,6 +108,21 @@
   color: var(--text2);
 }
 
+/* CN-01：记住用户名勾选与上方字段左对齐，复选钮不随标签换行。 */
+.acfc-login .acfc-remember {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.acfc-remember-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+}
+
 .acfc-hint {
   margin: 0;
   color: var(--text3);
@@ -127,6 +142,29 @@
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+}
+
+/* CN-02：本机节点是 ready 栅格的一等公民。宽窗整行置顶（保持既有 1280/1440
+ * 观感），≤1150 与左栏并排、退到右栏；数据与动作完全不变，只换栅格位置。 */
+.acfc-node-slot { min-width: 0; }
+.acfc-node-slot .acfc-node-block { margin: 0; }
+
+.acfc-grid > .acfc-node-slot { grid-column: 1 / -1; grid-row: 1; }
+.acfc-grid > .acfc-primary-column { grid-column: 1; grid-row: 2; }
+.acfc-grid > .acfc-secondary-column { grid-column: 2; grid-row: 2; }
+
+@media (max-width: 1150px) {
+  .acfc-grid > .acfc-node-slot { grid-column: 2; grid-row: 1; }
+  .acfc-grid > .acfc-primary-column { grid-column: 1; grid-row: 1; }
+  .acfc-grid > .acfc-secondary-column { grid-column: 2; grid-row: 2; }
+}
+
+/* CN-02 收口（R379）：1024×700 下审批卡高 338px + 16px 栏间距把 SOP 推到
+   y=709，刚好在首屏外 9px。双列窄带把栏间距与卡头纵向留白各收一点，
+   不删数据/不改动作，使「待审批 + SOP」同屏可见。 */
+@media (min-width: 901px) and (max-width: 1150px) {
+  .acfc-column { gap: 6px; }
+  .acfc-card-head { padding-top: 12px; padding-bottom: 12px; }
 }
 
 .acfc-card {
@@ -385,8 +423,14 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 1100px) {
+/* CN-02：此前 ≤1100 就折成单列，1100×800 首屏只能看到「本机节点」和
+ * 「待审批」上沿，SOP 草稿被推到 y≈1007。双列在 1024 仍可容纳（卡片内部
+ * min-width:0 + 自动折行，已由 ap-cn-probe 量测），故单列断点收到 ≤900。 */
+@media (max-width: 900px) {
   .acfc-grid { grid-template-columns: minmax(0, 1fr); }
+  .acfc-grid > .acfc-node-slot,
+  .acfc-grid > .acfc-primary-column,
+  .acfc-grid > .acfc-secondary-column { grid-column: auto; grid-row: auto; }
 }
 
 /* D3 设备面板：会话区一键注册按钮 + source 标签 + 行内注册/申请操作。 */
@@ -491,4 +535,86 @@
 
 @media (max-width: 900px) {
   .acfc-login-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── C1（R361）：本机节点状态卡片 ─────────────────────────────────────────
+ * 与「我的设备」区分：本卡只讲本机工位身份（state/指纹尾段/心跳/版本），
+ * 不含执行器列表与关联申请。 */
+.acfc-node-block {
+  margin: 0 0 16px;
+}
+
+/* FR-07：卡片正文容器。.acfc-card 只是带边框的外壳（自身无 padding），内边距由
+ * 各内容子元素自带——同页 .acfc-empty / .acfc-row 的横向内边距都是 16px。本卡此前
+ * 只有 .acfc-node-hint（无 padding），文字会贴着卡片左边框（审计基线截图可见）。
+ * 这里把内边距收口到容器，内部各子元素只管自己的间距。字号/间距/颜色全走令牌。 */
+.acfc-node-body {
+  padding: var(--space-3) var(--space-4);
+}
+
+.acfc-node-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+
+/* FR-07：概念说明（自动完成 / 与「我的设备」的区别 / 发送什么与谁可见）。
+ * 弱化为次级说明文字，不与状态徽标抢注意力；用列表项承载，读屏可逐条朗读。 */
+.acfc-node-explain {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+  color: var(--text3);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.acfc-node-explain li + li {
+  margin-top: var(--space-1);
+}
+
+.acfc-node-hint {
+  margin: 0;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.acfc-node-error {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--red-border);
+  border-radius: var(--radius-sm);
+  background: var(--red-bg);
+  color: var(--red-text);
+  font-size: var(--fs-xs);
+  word-break: break-word;
+}
+
+.acfc-node-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.acfc-node-grid dt {
+  margin: 0 0 2px;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+}
+
+.acfc-node-grid dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  word-break: break-all;
+}
+
+.acfc-node-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }

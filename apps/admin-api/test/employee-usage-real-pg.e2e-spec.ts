@@ -59,6 +59,7 @@ import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 
 import { Employee } from "../src/modules/employee/entities/employee.entity";
 import { EmployeeVersion } from "../src/modules/employee/entities/employee-version.entity";
@@ -162,6 +163,7 @@ const migrations = [
   new AddThreadSessionCapabilities1790000000213(),
   new AddEmployeeGrantSystemPrincipal1790000000215(),
   new AddThreadSystemPrincipal1790000000217(),
+  new AddEmployeeClone1790000000231(),
 ];
 
 const ids = {

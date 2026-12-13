@@ -30,6 +30,11 @@ import PageSkeleton, { shouldShowPageSkeleton } from '../components/PageSkeleton
 import StateError from '../components/StateError';
 import CreateEmployeeModal, { type CreateEmployeeValues } from './employee-list/CreateEmployeeModal';
 import EmployeeGrantRequestsEntry from '../components/employee-list/EmployeeGrantRequestsEntry';
+// S3（R8）：<1440 收掉低优先列；≥1440 全列恢复。
+import { LIST_TABLE_NARROW_HIDDEN_KEYS, useListTableCompact, useListTableNarrow } from './task-list/useListTableCompact';
+// MOBILE-CARD-01 / AR-381-04：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
+import { useIsMobile } from '../hooks/useIsMobile';
+import EmployeeMobileList from './employee-list/EmployeeMobileList';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 
@@ -45,6 +50,12 @@ export default function EmployeeListPage() {
   const { t } = useTranslation();
   const { backendProjectId } = useProjectFilter();
   const raceGuard = useRaceGuard();
+  // S3（R8）：1024 内容宽 762，六列 980 会内部横滚 218px。
+  // <1440 只保留名称/状态/更新时间/操作；岗位/当前版本收进紧凑模式，≥1440 全部恢复。
+  const isCompactTable = useListTableCompact();
+  // AR-381-06：<1024 第二档——820 内容宽 698，再收「更新时间」（700→570）。
+  const isNarrowTable = useListTableNarrow();
+  const isMobile = useIsMobile();
 
   const [rows, setRows] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(false);
@@ -209,6 +220,15 @@ export default function EmployeeListPage() {
     },
   ];
 
+  // S3（R8）：紧凑模式过滤岗位/当前版本两个低优先列（700px < 762 内容宽）。
+  const compactHiddenKeys = new Set([
+    'title', 'currentVersion',
+    ...(isNarrowTable ? LIST_TABLE_NARROW_HIDDEN_KEYS.employees : []),
+  ]);
+  const tableColumns = isCompactTable
+    ? columns.filter((c) => !compactHiddenKeys.has(String(c.key)))
+    : columns;
+
   const showSkeleton = shouldShowPageSkeleton(loading, loadError, rows.length);
 
   return (
@@ -234,7 +254,9 @@ export default function EmployeeListPage() {
       )}
 
       <section className="cx-card cx-res-panel">
-        <div className="cx-card-head">
+        {/* 本页卡头没有标题块，只承载搜索 + 状态筛选；--toolbar 变体避免
+            `.cx-card-head > div:first-child` 把工具条误当标题块竖排（AW-05）。 */}
+        <div className="cx-card-head cx-card-head--toolbar">
           <div className="cx-card-tools">
             <Input
               placeholder={t('empList.searchPlaceholder')}
@@ -260,12 +282,27 @@ export default function EmployeeListPage() {
         </div>
 
         <div className="cx-card-body cx-card-body--table">
+          {isMobile ? (
+            <EmployeeMobileList
+              rows={filtered}
+              loading={loading}
+              error={loadError}
+              filtered={Boolean(searchText || statusFilter)}
+              statusLabel={statusLabel}
+              onCreate={() => setModalOpen(true)}
+              onOpen={(id) => nav(`/employees/${id}`)}
+              onArchive={handleArchive}
+            />
+          ) : (
           <Table
-            columns={columns}
+            rootClassName="cx-table-scroll"
+            columns={tableColumns}
             dataSource={filtered}
             rowKey="id"
             loading={loading}
-            scroll={{ x: 980 }}
+            // S3（R8）：紧凑四列（260+110+130+200=700）在 1024 内容宽内，无内部横滚；
+            // ≥1440 仍为修复前的 980（六列全宽）。
+            scroll={{ x: isNarrowTable ? 570 : isCompactTable ? 700 : 980 }}
             pagination={{ showSizeChanger: true, showTotal: (n) => t('empList.total', { count: n }) }}
             locale={{
               emptyText: showSkeleton
@@ -283,6 +320,7 @@ export default function EmployeeListPage() {
                     ))),
             }}
           />
+          )}
         </div>
       </section>
 

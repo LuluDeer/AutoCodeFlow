@@ -260,12 +260,13 @@ try {
     assert.strictEqual(scanBlanks.totalLines, 2, '空行不计入游标 totalLines');
     assert.strictEqual(scanBlanks.consumedBytes, fs.statSync(blanks).size, '空行的字节必须计入游标偏移');
 
-    // 文件尾未终结行：withheld（不计不交），游标停最后一个 \n 之后。
+    // 文件尾未终结行：首读扫描 withheld（不计不交），游标停最后一个 \n 之后。
+    // DL-11 的稳定后交付由增量读 peekedBytes 分支负责（见 log-incremental.selftest）。
     const partial = path.join(dir, 'scan-partial.log');
     fs.writeFileSync(partial, 'done\nhalf');
     const scanPartial = scanLogTail(partial);
     assert.ok(scanPartial);
-    assert.deepStrictEqual(scanPartial.lines, ['done'], '未终结的尾行不得提前交付');
+    assert.deepStrictEqual(scanPartial.lines, ['done'], '首读扫描不得提前交付未终结尾行');
     assert.strictEqual(scanPartial.totalLines, 1);
     assert.strictEqual(scanPartial.consumedBytes, 5, '游标必须停在最后一个 \\n 之后');
 
@@ -309,7 +310,7 @@ assert.ok(handlerBody.includes('readLastLines'), 'SYNC: logs:getToday 未调用 
 // readLogIncremental，且其首读分支必须仍走 scanLogTail 尾窗。任何一处被
 // 改回整读/全量过桥（性能回归），这里立即变红。
 for (const needle of [
-  "import { scanLogTail } from './log-tail-scan';",
+  "import { scanLogTail, splitConsumableBytes, readTailBytes, recordStableTailCandidate, commitStableTail } from './log-tail-scan';",
   'const scan = scanLogTail(filePath);',
   'truncated: scan.truncated',
 ]) {

@@ -193,6 +193,8 @@ const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_R25_STATUS_WORDING,
   ...REMOVED_BY_R26_STREAM_CHIP,
   ...REMOVED_BY_R352_TRIGGER_ACTIONS,
+  // R374：R7 移除重复「项目范围」chip 后零引用的死键（同既有死键口径）。
+  ...['console.scope.label'],
 ]);
 
 /** 读 `git show <ref>:apps/admin-web/src/locales/<rel>`，递归取键。 */

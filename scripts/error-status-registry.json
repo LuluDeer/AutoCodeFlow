@@ -1156,6 +1156,22 @@
           "status": 400
         },
         {
+          "code": "EMPLOYEE_CLONE_AUTONOMY_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_CLONE_INACTIVE",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_CLONE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_DECISION_NOT_FOUND",
+          "status": 404
+        },
+        {
           "code": "EMPLOYEE_GRANT_ALREADY_ACTIVE",
           "status": 409
         },
@@ -1189,6 +1205,14 @@
         },
         {
           "code": "EMPLOYEE_GRANT_REQUEST_PENDING",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_LOCAL_FILE_DENIED",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_LOCAL_FILE_STATE_CONFLICT",
           "status": 409
         },
         {
@@ -1634,6 +1658,10 @@
         {
           "code": "EXECUTION_CALLBACK_TOKEN_WRONG_EXECUTION",
           "status": 401
+        },
+        {
+          "code": "EXECUTION_TRIGGER_CHAIN_TOO_DEEP",
+          "status": 400
         },
         {
           "code": "TASK_ALREADY_PAUSED",

@@ -28,6 +28,8 @@ import StateError from '../../components/StateError';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 import SessionsMobileList from './SessionsMobileList';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { useListTableCompact } from '../task-list/useListTableCompact';
+import { omitColumns, resizeColumns } from './tableColumns';
 import {
   PASSWORD_MIN_LENGTH,
   PASSWORD_RULE_DIGIT,
@@ -370,6 +372,8 @@ export function PasswordCard() {
 export function SessionsCard() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  // AR-389-01：<1440 收掉「当前」列（操作列已用文案表达本机），移动端卡片用全列。
+  const isCompactTable = useListTableCompact() && !isMobile;
   // F-15（DEEP_REVIEW 0ef3bbe）：设备图标次要色走 antd token，暗色主题自适应。
   const { token } = theme.useToken();
   const qc = useQueryClient();
@@ -434,7 +438,7 @@ export function SessionsCard() {
       render: (v: boolean) => (v ? <Tag color="green">{t('security.session.currentTag')}</Tag> : <Tag>{t('security.session.otherTag')}</Tag>),
     },
     {
-      title: t('security.col.action'), width: 90,
+      title: t('security.col.action'), key: 'action', width: 90,
       render: (_: unknown, row: AuthSession) =>
         row.current ? (
           <Text type="secondary" style={{ fontSize: 12 }}>{t('security.session.local')}</Text>
@@ -457,6 +461,9 @@ export function SessionsCard() {
         ),
     },
   ];
+  const visibleCols = isCompactTable
+    ? resizeColumns(omitColumns(cols, ['current']), { userAgent: 220, ip: 120, createdAt: 150, action: 90 })
+    : cols;
 
   // D 组 P2-4（真栈 500）：查询失败时 `sessions` 为 undefined，`others` 会被算成 0。
   // 「读取失败」不等于「0 个其他会话」——文案必须显示明确未知（—）且保持禁用；
@@ -517,10 +524,11 @@ export function SessionsCard() {
             loading={isLoading}
             dataSource={sessions ?? []}
             rowKey="id"
-            columns={cols}
+            columns={visibleCols}
             size="small"
             // UI 打磨：设备列改为弹性（最小 240），其余定宽合计 508 → 748，窄屏防溢出
-            scroll={{ x: 748 }}
+            className={isCompactTable ? 'sys-table-compact' : undefined}
+            scroll={{ x: isCompactTable ? 580 : 748 }}
             pagination={false}
             locale={{ emptyText: t('security.session.empty') }}
           />

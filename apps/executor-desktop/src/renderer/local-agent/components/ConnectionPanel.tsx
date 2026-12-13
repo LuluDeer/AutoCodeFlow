@@ -6,13 +6,17 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   canControlDeployedApp,
   connectionApi,
+  connectionUnknownLabel,
   copyText,
   deployedAppKey,
   getExecutorStatus,
+  getConnectionStatus,
   getRunningApps,
   hasLocalAppsBridge,
+  isConnectionState,
   listDeployedApps,
   listLocalPrograms,
+  normalizeConnectionStatus,
   probeConnection,
   programKey,
   readLocalAppLog,
@@ -27,6 +31,7 @@ import {
   type LocalRunningMap,
 } from '../connection-api';
 import { tConn, type ConnTextKey } from '../texts-connect';
+import { createCfgTexts, resolveRendererLocale } from '../../i18n';
 import { requestTabSwitch } from '../../tab-switch';
 import { getSession, isAcfConsoleBridgeAvailable, listPendingApprovals } from '../../acf-console/api';
 import {
@@ -36,6 +41,21 @@ import {
   type ConsoleLinkStage,
 } from '../../acf-console/view-model';
 import type { AcfSessionView } from '../../acf-console/types';
+import {
+  connectionConfigEvent,
+  markConnectionConfigRequested,
+} from '../../pages/config/local-model-form';
+
+// 与 acf-console/components/shared.tsx 的 `t` 同源：仅用于复用「去配置平台地址」这一条
+// 已有文案（acfConsole.guide.action），保证浮层与「中台操作」页的按钮文案是单一来源。
+const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
+
+/** 「去配置平台地址」：与 ConsoleHeader 未配置引导按钮逐字同序（切 tab → 打标 → 派发深链事件）。 */
+export function openConnectionConfig(): void {
+  requestTabSwitch('config');
+  markConnectionConfigRequested(window as unknown as Record<string, unknown>);
+  window.dispatchEvent(connectionConfigEvent());
+}
 
 /** 跳操作台入口：与行内「定位到此设备」分开，后者在本面板内真实展开详情卡。 */
 export function openConsoleTab(): void {
@@ -91,7 +111,11 @@ export default function ConnectionPanel({
   autoLoadLocalApps = true,
   compact = false,
 }: ConnectionPanelProps): React.JSX.Element {
-  const [status, setStatus] = useState<ConnectionStatus>(() => initialStatus ?? EMPTY_STATUS);
+  // 入参同样过形状守卫：调用方若把信封或残缺对象当状态传入，也不会渲染出孤立的「·」。
+  // 只有「未传」(undefined) 才用 EMPTY_STATUS；null 等非法值必须落未知态，而不是被 ?? 洗成「连接中」。
+  const [status, setStatus] = useState<ConnectionStatus>(
+    () => normalizeConnectionStatus(initialStatus === undefined ? EMPTY_STATUS : initialStatus),
+  );
   // compact 条可展开看本机程序/设备；默认收起让首屏主行动突出。
   const [expanded, setExpanded] = useState(!compact);
   const [programs, setPrograms] = useState<LocalProgram[]>(() => initialPrograms ?? []);
@@ -215,7 +239,9 @@ export default function ConnectionPanel({
     const bridge = resolveApi();
     if (!bridge) return;
     setBusy(true);
-    void bridge.getConnectionStatus()
+    // 必须经 getConnectionStatus 拆信封：桥返回的是 { ok, data }，直接 setStatus 会把整个
+    // 信封当状态（state/reason 全空 ⇒ 状态行只剩一个「·」）。归一化在封装层完成。
+    void getConnectionStatus(bridge)
       .then(setStatus)
       .catch((err: unknown) => {
         setInlineError(errText(err, tConn('connection.bridgeMissing')));
@@ -250,6 +276,7 @@ export default function ConnectionPanel({
   }, [autoLoadLocalApps, initialDeployedApps, refreshLocalApps]);
 
   const connected = status.state === 'connected';
+  const unconfigured = status.state === 'unconfigured';
   const linkStage: ConsoleLinkStage = consoleLinkStageOf({ connected, session });
 
   // 审批待办徽标：未登录/桥不可用时静默归零，不打断连接分区主流程。
@@ -262,10 +289,16 @@ export default function ConnectionPanel({
     return () => { alive = false; };
   }, [autoLoad, linkStage]);
 
-  const stateLabel = tConn(`connection.state.${status.state}` as ConnTextKey);
-  const reasonLabel = status.reason === 'ok' && status.state === 'connected'
-    ? tConn('connection.reason.ok')
-    : tConn(`connection.reason.${status.reason}` as ConnTextKey);
+  const stateKnown = isConnectionState(status.state);
+  const stateLabel = stateKnown ? tConn(`connection.state.${status.state}` as ConnTextKey) : '';
+  const reasonLabel = stateKnown
+    ? (status.reason === 'ok' && status.state === 'connected'
+      ? tConn('connection.reason.ok')
+      : tConn(`connection.reason.${status.reason}` as ConnTextKey))
+    : '';
+  // 片段过滤后再拼接：任一片段为空都不留下孤立的「·」；state 非法时显示安全的「未知」态。
+  const stateLine = [stateLabel, reasonLabel].filter((part) => part.trim() !== '');
+  const stateText = stateLine.length > 0 ? stateLine.join(' · ') : connectionUnknownLabel();
 
   const focusedProgram = programs.find((item) => programKey(item) === focusedProgramId) ?? null;
   const hasLocalControl = hasLocalAppsBridge(api);
@@ -353,7 +386,7 @@ export default function ConnectionPanel({
     >
       <h2>{tConn('connection.title')}</h2>
       <p className="localwb-connection-state" data-testid="connection-state">
-        {stateLabel} · {reasonLabel}
+        {stateText}
       </p>
       {status.message ? (
         <p className="localwb-connection-detail" data-testid="connection-reason">{status.message}</p>
@@ -363,6 +396,16 @@ export default function ConnectionPanel({
       ) : null}
       {inlineError ? (
         <p className="localwb-alert is-error" role="alert" data-testid="connection-inline-error">{inlineError}</p>
+      ) : null}
+      {unconfigured ? (
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          data-testid="connection-open-config"
+          onClick={openConnectionConfig}
+        >
+          {t('acfConsole.guide.action')}
+        </button>
       ) : null}
       <button
         type="button"

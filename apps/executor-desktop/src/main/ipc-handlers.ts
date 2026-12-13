@@ -9,7 +9,9 @@ import * as https from 'https';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { pickRecentMetaFiles } from './meta-files';
+// R396 DL-08/09/22：历史游标分页、损坏 meta 错误行与清空副作用统一在纯 Node
+// helper 中实现（本文件非注释已满，handler 只做 workDir 取值与二次确认）。
+import { clearHistoryArtifacts, emptyHistoryPage, readHistoryPage, type HistoryPageOptions } from './history-paging';
 // 用户报障（执行器应用显示不对）：应用清单必须按执行器**真实**的
 // apps/<appId>/releases/<version>-<deploymentId>/ 布局解析，而不是把
 // appRoot 的直接子目录（releases/tmp/current）当成部署。见该模块头注。
@@ -32,11 +34,12 @@ import {
 // 轮 #7（桌面轴）：uv PATH 探测与「工作目录可写性」判定的真实现抽到
 // diag-probes.ts——零 electron 依赖，selftest 才能直接驱动真行为；本文件只做接线。
 import { createUvPathProbe, probeWorkDirWritable } from './diag-probes';
-import { configStore, executorProcess, getAgentHostStatus, heartbeat, syncAgentHostWithConfig, syncNotifierWithConfig, trayManager, windowManager } from './index';
+import { configStore, executorProcess, getAgentHostStatus, heartbeat, notifier, syncAgentHostWithConfig, syncNotifierWithConfig, trayManager, windowManager } from './index';
 import type { AppConfig } from './config-store';
 import { registerLocalAgentIpcHandlers } from './local-agent/ipc';
 // A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
 import { registerAcfConsoleIpcHandlers } from './acf-console/ipc';
+import { registerPersonalNodeIpcHandlers } from './personal-node/ipc';
 import { EXECUTOR_RESTART_REQUIRED_FIELDS } from './config-restart';
 import { decryptToken } from './token-crypto';
 import { setAutoLaunchEnabled, getAutoLaunchEnabled } from './autolaunch';
@@ -55,12 +58,14 @@ import {
 } from './path-domain';
 // P3：主进程侧 IPC 入参的最后一道类型/长度闸（preload 归一不保护非正常桥路径）。
 import { validateBooleanArg, validateClipboardText } from './ipc-input-guards';
+import { sanitizeLogPath } from './ipc-error-sanitize';
 // P3：日志日期分片的 realpath containment（todayDir 可能是符号链接）。
 import { resolveTaskLogDir } from './path-safety';
 // F-22（UIUX 审计 2026-10-25）：log:read / apps:log:read 首读的尾窗扫描——
 // 纯 Node 模块（log-tail.selftest 直接驱动真实现），与游标口径的对齐论证
 // 见该模块头注。
-import { scanLogTail } from './log-tail-scan';
+import { scanLogTail, splitConsumableBytes, readTailBytes, recordStableTailCandidate, commitStableTail } from './log-tail-scan';
+import { logReadFailureResult } from './log-read-classify';
 // executor-runtime 审计 2026-12-01 发现 8：增量单次读上限与首读窗口同源，常量
 // 由 log-tail-scan.ts 导出（不在这里复制数字）。刻意另起一行 import 而不是
 // 合并进上一行：log-tail.selftest.ts 的 SYNC GUARD 逐字钉住上一行的形态，
@@ -84,6 +89,7 @@ import { validateWorkDirForSave } from './config-recovery';
 // 加载即崩，行为回归闸由 export-flows.selftest.ts 直接驱动该模块。
 import {
   CONFIG_IMPORT_MAX_BYTES,
+  EXPORT_TEXT_MAX_BYTES,
   LOG_EXPORT_MAX_BYTES,
   buildConfigExportPayload,
   buildDiagnosticReport,
@@ -91,8 +97,10 @@ import {
   configExportFileName,
   diagnosticReportFileName,
   execLogExportFileName,
+  exportTextTooLarge,
   logExportTooLarge,
   parseImportedConfig,
+  sanitizeExportFilename,
 } from './export-flows';
 import type { DiagnosticInputs, DiagnosticWorkDirInfo } from './export-flows';
 // PLAN-EXECUTOR-DESKTOP-UX 5.1：健康面板只投影诊断报告的三段（纯函数，
@@ -129,6 +137,8 @@ import { controlDeployedApp as controlApp } from './local-app-control';
 import type { AppControlResult } from './local-app-control';
 // sender 白名单的 file: 锚点必须与 loadFile 的入口页同源（window-manager 唯一真值源）。
 import { resolveRendererIndex } from './window-manager';
+// DL-21：配置落盘后刷新独立工作台的导航白名单（不重建窗口），广播走既有通道。
+import { refreshWorkbenchConfig } from './workbench-window';
 /**
  * SEC-IPC-SENDER（R86-A1 轴 1）：**本文件唯一的 ipcMain 注册入口**。
  *
@@ -353,6 +363,10 @@ interface LogCursor {
    * 再读一遍。offset 仍是唯一的消费水位，peekedBytes 不参与行号换算。
    */
   peekedBytes?: number;
+  /** DL-11：已探测但未交付的稳定候选尾行（无换行），以及探测时的 size/mtime。 */
+  peekedText?: string;
+  peekedSize?: number;
+  peekedMtimeMs?: number;
 }
 const logCursors = new Map<string, LogCursor>();
 const LOG_CURSOR_LIMIT = 64;
@@ -366,14 +380,18 @@ function readLogIncremental(
 ): {
   lines: string[];
   totalLines: number;
+  /** DL-13：totalLines 是否按平均行长推算（尾窗首读/重建时为 true）。 */
+  totalLinesEstimated?: boolean;
   truncated?: boolean;
   /** 本次读取只覆盖了文件尾部：值为实际扫描起点（绝对字节偏移），UI 据此提示。 */
   truncatedFrom?: number;
   error?: string;
+  /** DL-12：结构化失败原因（ENOENT→missing，EACCES/EPERM→permission）。 */
+  reason?: 'missing' | 'permission';
   missing?: boolean;
 } {
   try {
-    const { size } = fs.statSync(filePath);
+    const { size, mtimeMs } = fs.statSync(filePath);
     let cursor = logCursors.get(filePath);
     // F-22：本次调用是否新建/重建了游标（首读判据之一，见下方尾窗分支）。
     let freshCursor = false;
@@ -409,10 +427,12 @@ function readLogIncremental(
       if (scan) {
         cursor.offset = scan.consumedBytes;
         cursor.totalLines = scan.totalLines;
-        cursor.peekedBytes = scan.consumedBytes;
+        // DL-11：尾窗扣下的未终结末行记为候选，下一轮稳定后交付（纯函数）。
+        recordStableTailCandidate(cursor, readTailBytes(filePath, scan.consumedBytes, size), size, mtimeMs);
         return {
           lines: scan.lines,
           totalLines: scan.totalLines,
+          totalLinesEstimated: scan.totalLinesEstimated ?? false,
           truncated: scan.truncated,
           ...(scan.truncated ? { truncatedFrom: scan.scannedFromBytes } : {}),
         };
@@ -430,9 +450,11 @@ function readLogIncremental(
     if (fromLine > cursor.totalLines) {
       const scan = scanLogTail(filePath);
       if (!scan) {
-        // 文件此刻打不开等 I/O 异常：P2-1 —— 明确 missing 标记，不再以
-        // 成功形态空结果冒充「暂无日志」（渲染层有缓冲时按错误态呈现）。
-        return { lines: [], totalLines: 0, missing: true };
+        // 文件此刻打不开等 I/O 异常（DL-12：scanLogTail 内部吞掉了错误码，
+        // 此处按 stat 复判：ENOENT 才是 missing，权限/其他一律 permission）。
+        let reasonErr: unknown = new Error('scan failed');
+        try { fs.statSync(filePath); } catch (err) { reasonErr = err; }
+        return logReadFailureResult(reasonErr);
       }
       cursor.offset = scan.consumedBytes;
       // 有界尾读的 totalLines 是按平均行长推算的估算值，重建后可能与旧水位
@@ -445,6 +467,7 @@ function readLogIncremental(
       return {
         lines: scan.lines.slice(skip),
         totalLines: total,
+        totalLinesEstimated: scan.totalLinesEstimated ?? false,
         truncated: scan.truncated,
         ...(scan.truncated ? { truncatedFrom: scan.scannedFromBytes } : {}),
       };
@@ -464,51 +487,60 @@ function readLogIncremental(
     // 150–200MB 瞬时堆增长，且每 1.5–2s 一次）。
     const peeked = cursor.peekedBytes ?? 0;
     if (peeked >= size && peeked > cursor.offset) {
+      // DL-11：文件稳定后交付扣下的末行（纯函数，游标同步在其中完成）。
+      const stableTail = commitStableTail(cursor, size, mtimeMs);
+      if (stableTail) {
+        cursor.totalLines += stableTail.deltaLines;
+        return { lines: stableTail.lines, totalLines: cursor.totalLines };
+      }
       return { lines: [], totalLines: cursor.totalLines };
     }
     const length = Math.min(pending, LOG_INCREMENTAL_MAX_BYTES);
     const fd = fs.openSync(filePath, 'r');
-    let chunk: string;
+    let chunkBytes: Buffer;
+    let readBytes: number;
     try {
       const buf = Buffer.allocUnsafe(length);
       const read = fs.readSync(fd, buf, 0, length, cursor.offset);
-      chunk = buf.subarray(0, read).toString('utf-8');
+      chunkBytes = buf;
+      readBytes = read;
     } finally {
       fs.closeSync(fd);
     }
+    // DL-14：只消费到最后一个 '\n' 的**字节**下标（含换行符），游标推进不
+    // 经过「解码 → 重编码」，多字节边界/坏字节不会造成重复或漏读。
+    const consumable = splitConsumableBytes(chunkBytes, readBytes);
+    const chunk = consumable.text;
 
     // 只消费到最后一个换行符：尾部半行留待下次（避免发半行 + 重复计数）
-    const lastNl = chunk.lastIndexOf('\n');
-    if (lastNl === -1) {
+    if (consumable.byteCount === 0) {
       if (length < pending) {
         // 窗口已满（= 4MB）仍无换行 ⇒ 单行超过单次上限。既不能把几十 MB 的行
         // 攒在内存里等它写完，也不能无限期把同一窗口重读下去：把已读的这段当
         // 作该超长行的中段丢弃并推进 offset（进度单调，下一轮只读新字节），
         // 用 truncated 让查看器如实提示。该行最终落盘时只交付尾部（超长行
         // 本就不可能完整过桥），其后的行不受影响。
-        cursor.offset += Buffer.byteLength(chunk, 'utf-8');
+        cursor.offset += readBytes;
         cursor.peekedBytes = cursor.offset;
         return { lines: [], totalLines: cursor.totalLines, truncated: true }; // mutation-residue-ok: 超长单行满窗口的确定性返回，非变异体
       }
-      // 窗口未满：尾部半行留待下次（offset 不前进）；记下已探测位置，文件不再
-      // 长大时由上面的短路分支直接返回，不再重读。
-      cursor.peekedBytes = size;
+      // 窗口未满：尾部半行记为候选，下一轮稳定后交付（纯函数）。
+      recordStableTailCandidate(cursor, chunkBytes.subarray(0, readBytes), size, mtimeMs);
       return { lines: [], totalLines: cursor.totalLines };
     }
-    const consumable = chunk.slice(0, lastNl);
-    const newLines = consumable.split('\n').filter((l) => l.length > 0);
+    const newLines = chunk.split('\n').filter((l) => l.length > 0);
 
-    cursor.offset += Buffer.byteLength(chunk.slice(0, lastNl + 1), 'utf-8');
+    cursor.offset += consumable.byteCount;
     cursor.totalLines += newLines.length;
     cursor.peekedBytes = cursor.offset;
 
     // 返回给调用方的行 = 本次新增中，调用方尚未见过的那部分
     const skip = Math.max(0, fromLine - (cursor.totalLines - newLines.length));
     return { lines: newLines.slice(skip), totalLines: cursor.totalLines };
-  } catch {
-    // P2-1：statSync/openSync 等读失败（文件被删/盘故障/权限）→ 明确 missing
-    // 标记（此前的成功形态空结果会让渲染层把「日志消失」呈现成「暂无日志」）。
-    return { lines: [], totalLines: 0, missing: true };
+  } catch (err) {
+    // P2-1：statSync/openSync 等读失败（文件被删/盘故障/权限）→ 明确 reason
+    // （DL-12：ENOENT=missing；EACCES/EPERM/其他=permission，不再一律 missing）。
+    return logReadFailureResult(err);
   } finally {
     // 8-2（audit-r4）：LRU 裁剪由 O(n) 的 Array.from+slice 改为 Map 插入序
     // O(1) 淘汰。Map 按插入顺序迭代：超限时从最旧（队首）删到只剩最近
@@ -656,6 +688,10 @@ async function finalizeConfigSave(
   // P3-1：logLevel 不再是死字段——保存后立即作用于桌面端自身的文件日志。
   applyLogLevel(configStore.get('logLevel'));
   log.info('Config saved via IPC');
+  // DL-21：config:save / config:import 落盘后同步工作台只读配置；
+  // 订阅方只重读、不回写，故不会触发递归保存。
+  refreshWorkbenchConfig();
+  for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('config:changed');
   trayManager.rebuildMenu();
   // DSK-04：通知开关 / workDir 可能被改——热同步通知器（开关 + meta 轮询目录）
   syncNotifierWithConfig();
@@ -669,8 +705,7 @@ async function finalizeConfigSave(
   // 结果一并回传，让 UI 如实呈现。
   const { reloadError, restartDeferred } = await reloadExecutorAfterConfigSave(configBefore, options);
   if (reloadError) return { reloadError };
-  if (restartDeferred) return { restartDeferred: true };
-  return {};
+  return restartDeferred ? { restartDeferred: true } : {};
 }
 
 /**
@@ -725,8 +760,7 @@ async function handleConfigSave(cfg: unknown): Promise<Record<string, unknown>> 
   // 不再二次弹原生对话框（见 finalizeConfigSave 的 options 注释）。
   const outcome = await finalizeConfigSave(configBefore, { restartConfirmed: true });
   if (outcome.reloadError) return { ok: true, reloadError: outcome.reloadError };
-  if (outcome.restartDeferred) return { ok: true, restartDeferred: true };
-  return { ok: true };
+  return outcome.restartDeferred ? { ok: true, restartDeferred: true } : { ok: true };
 }
 
 /**
@@ -741,6 +775,33 @@ function applyConfigWritePolicy(
   const policy = evaluateConfigWritePolicy({ patch, before });
   for (const warning of policy.warnings) log.warn(warning);
   return policy.ok ? { ok: true, patch: policy.patch } : { ok: false, error: policy.error };
+}
+
+/**
+ * R381 LV-02：通用「保存文本」通道实现（外提以控制 registerIpcHandlers 函数体量）。
+ * 只收 content + 建议文件名；落盘路径一律来自用户原生 saveDialog，5MB 超限结构化失败。
+ */
+async function handleFileExportText(input: unknown) {
+  const rec = (input !== null && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+  const content = typeof rec.content === 'string' ? rec.content : '';
+  if (exportTextTooLarge(content)) {
+    return { ok: false, tooLarge: true, error: `导出内容超过 ${Math.round(EXPORT_TEXT_MAX_BYTES / 1024 / 1024)} MB` };
+  }
+  const filename = sanitizeExportFilename(rec.suggestedFilename);
+  const result = await dialog.showSaveDialog({
+    title: uiText(currentUiLocale(), 'dialog.exportExecLog.title'),
+    defaultPath: path.join(app.getPath('downloads'), filename),
+    filters: [{ name: '日志文件', extensions: ['log', 'txt'] }, { name: '所有文件', extensions: ['*'] }],
+  });
+  if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+  try {
+    await fs.promises.writeFile(result.filePath, content, 'utf8');
+    log.info(`text exported -> ${result.filePath}`);
+    return { ok: true, path: result.filePath };
+  } catch (err: unknown) {
+    log.warn(`text export failed: ${(err instanceof Error ? err.message : undefined) ?? err}`);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 export function registerIpcHandlers(): void {
@@ -777,6 +838,8 @@ export function registerIpcHandlers(): void {
 
   // P7b：Agent 托管状态（设置页 Agent 组的状态行；只读、无敏感字段）
   ipcMain.handle('agent:get-status', () => getAgentHostStatus());
+  // TR-08：系统通知不可用降级提示的只读取数（reason/time，无原始错误串）。
+  ipcMain.handle('notifier:get-last-failure', () => notifier.getLastFailure());
 
   // BUG-12: the save face only accepts plain-object string|number|boolean
   // values. An array (or nested object carrying getters) would otherwise
@@ -808,11 +871,8 @@ export function registerIpcHandlers(): void {
     // 主窗 form/savedForm 仍是旧值，用户再点「保存配置」会把整份旧表单写回，
     // 向导刚保存的端口/对外地址/名称/并发数被静默回退（渲染层审计 P1-1）。
     // 对齐 history:changed 的广播先例（index.ts broadcastHistoryChanged）。
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send('config:changed');
-      }
-    }
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('config:changed');
+    refreshWorkbenchConfig();
     // UX-DSK-AUTOLAUNCH：向导的「开机自动启动」此前只**落盘**了
     // `autoStart`，却从未真正写系统自启动项。而托盘菜单的勾选态读的正是
     // config.autoStart（tray.getAutoLaunch）——于是用户看到"已勾选"、
@@ -919,11 +979,12 @@ export function registerIpcHandlers(): void {
   });
 
   // ── 配置导出 / 导入（审计确认的低成本高价值项）────────────────────────
-  // 导出**只**取 getAllMasked()：token 以掩码哨兵 `******` 落盘、绝不落明文
-  // （SEC-NEW-1 同一姿态），buildConfigExportPayload 在运行时把"喂进明文"
-  // 的调用侧 bug 当场炸出来。导入是任意外部内容，与渲染层表单不同：
-  // parseImportedConfig 先做形状校验 + 白名单过滤 + 掩码/空 token 剥离，
-  // 再走与「保存配置」完全同一条 sanitizeConfigInput → save 链路。
+  // R396 / DL-01~04：导出取 getAllMasked()（统一读面投影——类型钳制、密钥
+  // 掩码、未知字段/用户视图/本机绝对路径不跨桥），buildConfigExportPayload
+  // 钉住"喂进明文就炸"并封装 format/version/exportedAt 信封；导入经
+  // parseImportedConfig 先校验信封与版本（未知/不支持版本拒绝并回显错误），
+  // 再做白名单过滤 + 掩码/空 token 剥离，最后走同一条 sanitizeConfigInput →
+  // save 保存链路。旧无信封文件仅显式兼容并迁移。
   ipcMain.handle('config:export', async () => {
     const result = await dialog.showSaveDialog({
       // F-27：标题随界面语言走（下同——导入/诊断/执行日志导出对话框）。
@@ -1226,8 +1287,9 @@ export function registerIpcHandlers(): void {
     );
     if (!support.ok) return support;
     // NETOPT-C P3: 用户主动检查——错误显性化（后台定时检查保持静默）
-    await checkForUpdatesUserInitiated();
-    return { ok: true };
+    // TR-05：把结构化终态原样回传（无更新/有更新/失败），渲染层不再停在
+    // 「已发起检查」；不支持形态已在上面的统一闸门提前返回。
+    return checkForUpdatesUserInitiated();
   });
 
   // 用户确认升级第一步：下载新版本。autoDownload=false 时 electron-updater
@@ -1258,33 +1320,12 @@ export function registerIpcHandlers(): void {
   });
 
   // ── 历史记录 & 日志 ────────────────────────────────────
-  ipcMain.handle('history:get', async () => {
+  ipcMain.handle('history:get', async (_event, options?: HistoryPageOptions) => {
     const workDir = configStore.get('workDir') as string | undefined;
-    if (!workDir) return [];
-    const metaDir = path.join(workDir, 'meta');
-    if (!fs.existsSync(metaDir)) return [];
-    try {
-      // NETOPT-D P2-D7: 与 notifier 共享 pickRecentMetaFiles（mtime 倒序 +
-      // 并行 stat + 逐条容错）——此前两处各写一份、选取语义漂移（notifier
-      // 字典序取前 N、这里自己排序）。
-      // NETOPT-E P3-3: 候选**无截断**（D2 后 readdir 读全量、BATCH=200 仅并发
-      // 分批，不再有"stat 上限 2000 粗挡"——注释曾写旧语义）；读取成本依赖
-      // 下游 retention（meta TTL 清扫）。文件解析也异步化（fs.promises + 
-      // Promise.all）：≤500 个 meta 的同步 readFileSync 会让 Electron 主线程
-      // 在打开历史页时阻塞数百 ms，与"零同步 stat"目标同向。
-      const files = await pickRecentMetaFiles(metaDir, 500);
-      const parsed = await Promise.all(
-        files.map(async (f: string) => {
-          try {
-            return JSON.parse(await fs.promises.readFile(path.join(metaDir, f), 'utf-8'));
-          } catch { return null; }
-        }),
-      );
-      const records = parsed.filter(Boolean) as Array<{ startTime?: number }>; // R196：收窄 JSON.parse 的 any
-      // sort by startTime desc
-      records.sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
-      return records;
-    } catch { return []; }
+    if (!workDir) return options ? emptyHistoryPage() : [];
+    return options
+      ? readHistoryPage(path.join(workDir, 'meta'), options)
+      : readHistoryPage(path.join(workDir, 'meta'));
   });
 
   // 读取主进程当天的历史日志（用于主窗口启动时加载历史）
@@ -1319,13 +1360,7 @@ export function registerIpcHandlers(): void {
     }
     const workDir = configStore.get('workDir') as string | undefined;
     if (!workDir) return { ok: false };
-    const metaDir = path.join(workDir, 'meta');
-    if (!fs.existsSync(metaDir)) return { ok: true };
-    try {
-      const files = fs.readdirSync(metaDir).filter((f: string) => f.endsWith('.json'));
-      files.forEach((f: string) => fs.unlinkSync(path.join(metaDir, f)));
-      return { ok: true };
-    } catch (e: unknown) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    return clearHistoryArtifacts(path.join(workDir, 'meta'), workDir);
   });
 
   ipcMain.handle('log:read', (_event, executionId: string, fromLine: number = 0) => {
@@ -1413,6 +1448,8 @@ export function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle('file:export-text', (_event, input: unknown) => handleFileExportText(input));
+
   // ── 日志文件管理 ───────────────────────────────────────
   // 列出过往日志文件（桌面端自身日志 + 任务日志）
   ipcMain.handle('log:list-files', () => {
@@ -1493,7 +1530,7 @@ export function registerIpcHandlers(): void {
     // must be inside an allowed log domain AND be a plain-text log file.
     const check = checkPathWithinDomains(filePath, getAllowedLogDomains());
     if (!check.ok) {
-      log.warn(`log:open-file rejected: ${filePath} (${check.error})`);
+      log.warn(`log:open-file rejected: ${sanitizeLogPath(filePath)} (${check.error})`);
       return { ok: false, error: check.error };
     }
     const target = check.resolvedPath!;
@@ -1665,7 +1702,7 @@ export function registerIpcHandlers(): void {
     // domains (legitimate values come from apps:list: workDir/apps/...).
     const check = checkPathWithinDomains(logPath, getAllowedLogDomains());
     if (!check.ok) {
-      log.warn(`apps:log:read rejected: ${logPath} (${check.error})`);
+      log.warn(`apps:log:read rejected: ${sanitizeLogPath(logPath)} (${check.error})`);
       return { lines: [], totalLines: 0, error: check.error };
     }
     const target = check.resolvedPath!;
@@ -1675,7 +1712,7 @@ export function registerIpcHandlers(): void {
     // 同源（app.log 及轮转副本，见 app-inventory.isAllowedAppLogBasename），
     // 对照 log:open-file 的 .log/.txt 白名单姿态。
     if (!isAllowedAppLogBasename(path.basename(target))) {
-      log.warn(`apps:log:read rejected non-log file: ${logPath}`);
+      log.warn(`apps:log:read rejected non-log file: ${sanitizeLogPath(logPath)}`);
       return { lines: [], totalLines: 0, error: '仅允许读取应用日志（app.log 及轮转副本）' };
     }
     if (!fs.existsSync(target)) return { lines: [], totalLines: 0, missing: true };
@@ -1716,6 +1753,8 @@ export function registerIpcHandlers(): void {
 
   // A-BRIDGE：连接中台高级操作 12 通道注册在独立文件（size-caps 只减不增）。
   registerAcfConsoleIpcHandlers();
+  // C1（R361）：本机 personal 节点状态 / 重连（独立模块，避免棘轮文件加行）。
+  registerPersonalNodeIpcHandlers();
 
 }
 

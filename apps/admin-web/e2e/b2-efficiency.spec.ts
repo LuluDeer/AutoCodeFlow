@@ -178,6 +178,9 @@ async function recordShot(page: import('@playwright/test').Page, caseKey: string
 
 test.describe('B2 效率升级取证', () => {
   test('① 列自定义：恢复「调度」列，刷新后仍保留（信封持久化）', async ({ page, b2 }) => {
+    // S3（R8）之后 <1440 是紧凑模式：调度列按产品规则强制收起，列设置无法恢复。
+    // 本条钉的是「列设置偏好本身」，必须在 ≥1440 的桌面宽度下取证。
+    await page.setViewportSize({ width: 1600, height: 900 });
     await page.context().addInitScript(seedInitScript());
     await page.goto('/tasks');
     await settle(page);

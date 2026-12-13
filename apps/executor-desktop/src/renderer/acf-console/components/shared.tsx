@@ -66,7 +66,7 @@ export function SectionCard({
         )}
       </div>
       <ErrorBar message={error} onRetry={onRefresh} />
-      {loading ? <p className="acfc-loading" role="status">{t('acfConsole.loading')}</p> : children}
+      {error != null ? null : loading ? <p className="acfc-loading" role="status">{t('acfConsole.loading')}</p> : children}
     </section>
   );
 }

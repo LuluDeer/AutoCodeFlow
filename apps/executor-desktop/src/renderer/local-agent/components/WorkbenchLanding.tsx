@@ -8,7 +8,17 @@ import React, { useRef, useState } from 'react';
 import Icon from '../../components/Icon';
 import type { LocalProviderView } from '../types';
 import { lt, type LtKey } from '../texts';
+import { tWs } from '../texts-workspace';
 import { t } from './shared';
+import type { CreateMissingItem } from './useLocalWorkbenchController';
+
+/** 缺项 → 错误条动作按钮文案与 testid（动作出口由父级提供：选目录 / 去配置）。 */
+const MISSING_ACTION_TEXT: Record<CreateMissingItem['action'], LtKey> = {
+  'pick-workspace': 'localWb4.setup.pickWorkspace',
+  'open-config': 'localWb4.setup.connectModel',
+};
+
+const EMPTY_MISSING: CreateMissingItem[] = [];
 
 const QUICK_STARTS = [
   { key: 'localWb4.quick.plan', prompt: 'localWb4.quick.planPrompt', icon: 'spark' },
@@ -22,6 +32,11 @@ export interface WorkbenchLandingProps {
   busy: boolean;
   error: string | null;
   onDismissError: () => void;
+  /**
+   * 与 error 配对的结构化缺项（缺工作区 / 缺模型）。非空时错误条为每一项渲染可点击的下一步，
+   * 而不是只有一句话 + 关闭；为空时保持纯文案错误条。可省略，旧调用方无需改动。
+   */
+  missingItems?: readonly CreateMissingItem[];
   onStart: (prompt: string) => void;
   models: LocalProviderView[];
   model: string;
@@ -46,6 +61,7 @@ export default function WorkbenchLanding({
   busy,
   error,
   onDismissError,
+  missingItems = EMPTY_MISSING,
   onStart,
   models,
   model,
@@ -82,6 +98,15 @@ export default function WorkbenchLanding({
     inputRef.current?.focus();
   }
 
+  // FV-03：清单直接消费 controller 派生的 actionMissing（与错误条同源），不另做判定。
+  const missingFields = new Set(missingItems.map((item) => item.field));
+  const workspaceDone = !missingFields.has('workspace');
+  const modelDone = !missingFields.has('model');
+  const permissionDone = !execOff;
+  const setupDone = workspaceDone && modelDone && permissionDone;
+  const modelLabel = models.find((item) => item.id === model)?.label
+    ?? (model === '__relay__' ? lt('localWb2.model.relay') : lt('localWb4.setup.model'));
+
   return (
     <div className="wb-landing" data-testid="first-run-guide">
       <section className="wb-hero" aria-labelledby="wb-hero-title">
@@ -90,9 +115,84 @@ export default function WorkbenchLanding({
         <p className="wb-hero-sub">{lt('localWb4.landing.subtitle')}</p>
       </section>
 
+      {/* FV-03：常驻就绪清单——完成一项后其余项与下一步仍在，不再随错误条一次性消失。 */}
+      <section
+        className="wb-setup"
+        data-testid="wb-readiness"
+        data-ready={setupDone ? 'true' : 'false'}
+        aria-label={lt('localWb4.setup.checklistAria')}
+      >
+        <span className="wb-setup-lead">{lt('localWb4.setup.checklistLead')}</span>
+        <span className="wb-setup-items">
+          <button
+            type="button"
+            className={`wb-setup-item ${workspaceDone ? 'is-done' : 'is-missing'}`}
+            data-testid="wb-check-workspace"
+            data-done={workspaceDone ? 'true' : 'false'}
+            disabled={busy || workspaceDone}
+            title={workspace || undefined}
+            onClick={onPick}
+          >
+            <span className="wb-setup-mark" aria-hidden="true">{workspaceDone ? '✓' : '○'}</span>
+            <span>{lt('localWb4.setup.workspace')}</span>
+            <span className="wb-setup-value">
+              {workspaceDone ? (workspace.split(/[\\/]/).pop() || workspace) : lt('localWb4.setup.pickWorkspace')}
+            </span>
+            <span className="sr-only">{workspaceDone ? lt('localWb4.setup.itemDone') : lt('localWb4.setup.itemTodo')}</span>
+          </button>
+          <button
+            type="button"
+            className={`wb-setup-item ${modelDone ? 'is-done' : 'is-missing'}`}
+            data-testid="wb-check-model"
+            data-done={modelDone ? 'true' : 'false'}
+            disabled={busy || modelDone}
+            onClick={onOpenConfig}
+          >
+            <span className="wb-setup-mark" aria-hidden="true">{modelDone ? '✓' : '○'}</span>
+            <span>{lt('localWb4.setup.model')}</span>
+            <span className="wb-setup-value">{modelDone ? modelLabel : lt('localWb4.setup.connectModel')}</span>
+            <span className="sr-only">{modelDone ? lt('localWb4.setup.itemDone') : lt('localWb4.setup.itemTodo')}</span>
+          </button>
+          <button
+            type="button"
+            className={`wb-setup-item ${permissionDone ? 'is-done' : 'is-missing'}`}
+            data-testid="wb-check-permission"
+            data-done={permissionDone ? 'true' : 'false'}
+            disabled={busy || permissionDone}
+            onClick={onOpenConfig}
+          >
+            <span className="wb-setup-mark" aria-hidden="true">{permissionDone ? '✓' : '○'}</span>
+            <span>{lt('localWb4.setup.permission')}</span>
+            <span className="wb-setup-value">
+              {permissionDone ? lt('localWb4.setup.permissionSandbox') : lt('localWb4.setup.permissionReadonly')}
+            </span>
+            <span className="sr-only">{permissionDone ? lt('localWb4.setup.itemDone') : lt('localWb4.setup.itemTodo')}</span>
+          </button>
+        </span>
+        <span className={`wb-setup-status ${setupDone ? 'is-ready' : ''}`} data-testid="wb-readiness-status" role="status">
+          {setupDone ? lt('localWb4.setup.checklistDone') : lt('localWb4.setup.checklistTodo')}
+        </span>
+      </section>
+
       {error ? (
         <div className="wb-alert is-error wb-landing-error" role="alert">
-          <span>{error}</span>
+          <span className="wb-landing-error-text">{error}</span>
+          {missingItems.length > 0 ? (
+            <span className="wb-landing-error-actions">
+              {missingItems.map((item) => (
+                <button
+                  key={item.action}
+                  type="button"
+                  className={`btn btn-xs ${item.action === 'open-config' ? 'btn-primary' : 'btn-outline'}`}
+                  data-testid={`wb-missing-${item.action}`}
+                  disabled={busy}
+                  onClick={() => (item.action === 'pick-workspace' ? onPick() : onOpenConfig())}
+                >
+                  {lt(MISSING_ACTION_TEXT[item.action])}
+                </button>
+              ))}
+            </span>
+          ) : null}
           <button type="button" className="btn btn-xs btn-outline" onClick={onDismissError}>{t('localWb.action.dismiss')}</button>
         </div>
       ) : null}
@@ -135,8 +235,11 @@ export default function WorkbenchLanding({
           <p className="wb-hint">{lt('localWb4.landing.moreHint')}</p>
           {execOff ? (
             <div className="wb-alert is-warn" role="status">
-              <span>{lt('localWb2.exec.offHint')}</span>
-              <button type="button" className="btn btn-xs btn-outline" onClick={onEnableExec}>{lt('localWb2.exec.enableStandard')}</button>
+              <span className="wb-landing-error-text">{lt('localWb2.exec.offHint')}</span>
+              <span className="wb-landing-error-actions">
+                <button type="button" className="btn btn-xs btn-outline" onClick={onOpenConfig}>{lt('localWb4.action.settings')}</button>
+                <button type="button" className="btn btn-xs btn-primary" onClick={onEnableExec}>{lt('localWb2.exec.enableStandard')}</button>
+              </span>
             </div>
           ) : null}
           <div className="wb-option-fields">
@@ -149,25 +252,33 @@ export default function WorkbenchLanding({
             </label>
             {recentWorkspaces.length > 0 ? (
               <label className="wb-field">
-                <span>{t('ws.recent.label')}</span>
-                <select value="" disabled={busy} aria-label={t('ws.recent.label')} onChange={(e) => { if (e.target.value) onUseRecent(e.target.value); }}>
-                  <option value="">{t('ws.recent.placeholder')}</option>
+                <span>{tWs('ws.recent.label')}</span>
+                <select value="" disabled={busy} aria-label={tWs('ws.recent.label')} onChange={(e) => { if (e.target.value) onUseRecent(e.target.value); }}>
+                  <option value="">{tWs('ws.recent.placeholder')}</option>
                   {recentWorkspaces.map((item) => <option key={item} value={item} title={item}>{item.split(/[\\/]/).pop() || item}</option>)}
                 </select>
               </label>
             ) : null}
             <label className="wb-field">
               <span>{t('localWb.new.model')}</span>
-              <select
-                value={model}
-                aria-label={t('localWb.new.model')}
-                disabled={busy || (models.length === 0 && !relayReady)}
-                onChange={(e) => onModelChange(e.target.value)}
-              >
-                {models.length === 0 && !relayReady ? <option value="">{t('localWb.new.noModel')}</option> : null}
-                {relayReady ? <option value="__relay__">{lt('localWb2.model.relay')}</option> : null}
-                {models.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.model}</option>)}
-              </select>
+              {models.length === 0 && !relayReady ? (
+                /* 没有任何可用模型：不再渲染一个灰掉的「暂无可用本地模型」下拉，
+                   改成一句说明 + 可点的「接入模型」，让新用户知道下一步去哪。 */
+                <span className="wb-pick-row">
+                  <input readOnly disabled aria-label={lt('localWb4.setup.noModelHint')} value={lt('localWb4.setup.noModelHint')} />
+                  <button type="button" className="btn btn-xs btn-primary" data-testid="wb-model-connect" disabled={busy} onClick={onOpenConfig}>{lt('localWb4.setup.connectModel')}</button>
+                </span>
+              ) : (
+                <select
+                  value={model}
+                  aria-label={t('localWb.new.model')}
+                  disabled={busy}
+                  onChange={(e) => onModelChange(e.target.value)}
+                >
+                  {relayReady ? <option value="__relay__">{lt('localWb2.model.relay')}</option> : null}
+                  {models.map((item) => <option key={item.id} value={item.id}>{item.label} · {item.model}</option>)}
+                </select>
+              )}
             </label>
             {relayHint ? <p className="wb-hint is-warn">{relayHint}</p> : null}
           </div>

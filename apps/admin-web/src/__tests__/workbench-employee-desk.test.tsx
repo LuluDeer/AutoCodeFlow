@@ -7,8 +7,9 @@
  *  · 员工态提交走 POST /employee-desk/:id/sessions，不调通用 chat-sessions；
  *  · 成功后切到回执 sessionId；× 退出回通用态；非员工态行为不变。
  */
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { setLanguage } from '../i18n';
 import WorkbenchPage from '../pages/WorkbenchPage';
 import { renderWorkbench } from './workbench-legacy-helper';
@@ -28,6 +29,7 @@ import {
 import { useAuthStore } from '../store/auth';
 import { message } from '../utils/toast';
 import type { WorkbenchSessionDetail } from '../pages/workbench/types-public';
+import { employeeWorkbenchHash, parseEmployeeIdFromHash } from '../routes/workbench-employee-link';
 
 const { createSseClientMock } = vi.hoisted(() => ({
   createSseClientMock: vi.fn(),
@@ -59,11 +61,13 @@ vi.mock('../api/employee-desk', () => ({
   unfavoriteEmployee: vi.fn(),
 }));
 
+const EMPLOYEE_ID = '4b1b6250-e1ab-40b7-9cd5-cc00b26bf743';
+const SECOND_EMPLOYEE_ID = 'bdacb8ae-c4b7-47fa-930d-3ac16a03eab8';
 const SESSION_ID = '33333333-3333-4333-8333-333333333333';
 const EMPLOYEE_SESSION_ID = 'emp-sess-1';
 
 const EMPLOYEE = {
-  employeeId: 'emp-1',
+  employeeId: EMPLOYEE_ID,
   name: '财务小美',
   title: '财务',
   avatar: null,
@@ -75,6 +79,8 @@ const EMPLOYEE = {
   favorite: false,
   lastActiveAt: '2026-12-10T08:00:00.000Z',
 } as const;
+
+const SECOND_EMPLOYEE = { ...EMPLOYEE, employeeId: SECOND_EMPLOYEE_ID, name: '报表助手' };
 
 const g = globalThis as Record<string, unknown>;
 if (!g.ResizeObserver) {
@@ -131,6 +137,15 @@ async function submitPrompt(prompt: string) {
   });
 }
 
+let browserRouter: ReturnType<typeof createBrowserRouter> | undefined;
+async function renderBrowserWorkbench(hash = '', search = '') {
+  window.history.replaceState({}, '', `/workbench${search}${hash}`);
+  const router = createBrowserRouter([{ path: '/workbench', element: <WorkbenchPage /> }]);
+  browserRouter = router;
+  await act(async () => { render(<RouterProvider router={router} />); });
+  return router;
+}
+
 beforeEach(async () => {
   await setLanguage('zh');
   window.localStorage.clear();
@@ -161,7 +176,7 @@ beforeEach(async () => {
     threadId: 'thread-1',
     status: 'pending',
     kind: 'employee_chat',
-    employee: { id: 'emp-1', name: '财务小美', version: 3 },
+    employee: { id: EMPLOYEE_ID, name: '财务小美', version: 3 },
   } as never);
   vi.mocked(fetchEmployeeSessions).mockReset().mockResolvedValue({
     data: [],
@@ -175,9 +190,183 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  browserRouter?.dispose();
+  browserRouter = undefined;
   vi.unstubAllGlobals();
   window.localStorage.clear();
   window.history.replaceState({}, '', '/');
+});
+
+describe('员工会话深链', () => {
+  it('只接受工作台片段中的单个 UUID 参数', () => {
+    const hash = employeeWorkbenchHash(EMPLOYEE_ID);
+    expect(hash).toBe(`#workbench?employeeId=${EMPLOYEE_ID}`);
+    expect(parseEmployeeIdFromHash(employeeWorkbenchHash(EMPLOYEE_ID.toUpperCase()))).toBe(EMPLOYEE_ID);
+    expect(parseEmployeeIdFromHash(`${hash}&employeeId=${SECOND_EMPLOYEE_ID}`)).toBeNull();
+    expect(parseEmployeeIdFromHash('#workbench?employeeId=x')).toBeNull();
+    expect(parseEmployeeIdFromHash('#other?employeeId=x')).toBeUndefined();
+  });
+
+  it('点击员工写入 URL，重挂载按照同一 URL 选中并加载历史', async () => {
+    await renderBrowserWorkbench();
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+    const hash = employeeWorkbenchHash(EMPLOYEE_ID);
+    expect(window.location.hash).toBe(hash);
+    expect((await screen.findByTestId('workbench-employee-chip')).textContent).toContain('财务小美');
+
+    cleanup();
+    browserRouter?.dispose();
+    vi.mocked(fetchEmployeeSessions).mockClear();
+    await renderBrowserWorkbench(hash);
+    expect((await screen.findByTestId('workbench-employee-chip')).textContent).toContain('财务小美');
+    expect(fetchEmployeeSessions).toHaveBeenCalledWith(EMPLOYEE_ID, { pageSize: 20 });
+    expect(startEmployeeSession).not.toHaveBeenCalled();
+  });
+
+  it('查完授权分页才确认员工，已有终态通用会话不阻塞员工首轮提交', async () => {
+    vi.mocked(fetchEmployeeDesk)
+      .mockResolvedValueOnce({ data: [EMPLOYEE], total: 101, page: 1, pageSize: 100 } as never)
+      .mockResolvedValueOnce({ data: [SECOND_EMPLOYEE], total: 101, page: 2, pageSize: 100 } as never);
+    vi.mocked(getWorkbenchSession).mockResolvedValue({ ...detail(), status: 'succeeded' } as never);
+    await renderBrowserWorkbench(employeeWorkbenchHash(SECOND_EMPLOYEE_ID), `?session=${SESSION_ID}`);
+
+    expect((await screen.findByTestId('workbench-employee-chip')).textContent).toContain('报表助手');
+    expect(fetchEmployeeDesk).toHaveBeenNthCalledWith(2, { page: 2, pageSize: 100 });
+    expect(screen.queryByTestId('workbench-center-timeline')).toBeNull();
+    await submitPrompt('生成季度报表');
+    await waitFor(() => expect(startEmployeeSession).toHaveBeenCalledWith(SECOND_EMPLOYEE_ID, { prompt: '生成季度报表' }));
+    await waitFor(() => expect(window.location.hash).toBe(''));
+    expect(new URLSearchParams(window.location.search).get('session')).toBe(EMPLOYEE_SESSION_ID);
+    expect(postWorkbenchMessage).not.toHaveBeenCalled();
+    expect(createWorkbenchChatSession).not.toHaveBeenCalled();
+  });
+
+  it.each([employeeWorkbenchHash(SECOND_EMPLOYEE_ID), '#workbench?employeeId=bad'])('无效目标 %s 统一提示并等待显式切换', async (hash) => {
+    await renderBrowserWorkbench(hash);
+
+    expect((await screen.findByTestId('workbench-employee-link-error')).textContent).toContain('员工不存在或无权限');
+    expect((screen.getByTestId('workbench-composer-input') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId('workbench-send') as HTMLInputElement).disabled).toBe(true);
+    expect(fetchEmployeeSessions).not.toHaveBeenCalled();
+    expect(createWorkbenchChatSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '使用通用助手' }));
+    expect(window.location.hash).toBe('');
+    expect((screen.getByTestId('workbench-composer-input') as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('授权列表暂时读取失败时保留深链，重试可恢复', async () => {
+    vi.mocked(fetchEmployeeDesk).mockRejectedValueOnce(new Error('offline'));
+    const hash = employeeWorkbenchHash(EMPLOYEE_ID);
+    await renderBrowserWorkbench(hash);
+
+    expect((await screen.findByTestId('workbench-employee-link-error')).textContent).toContain('加载已授权员工失败');
+    expect((screen.getByTestId('workbench-send') as HTMLInputElement).disabled).toBe(true);
+    expect(window.location.hash).toBe(hash);
+    fireEvent.click(screen.getByRole('button', { name: /^重试$/ }));
+    expect((await screen.findByTestId('workbench-employee-chip')).textContent).toContain('财务小美');
+  });
+
+  it('有未发送附件或正文时，取消切换保留原目标及草稿，确认后清空', async () => {
+    await renderBrowserWorkbench();
+    const row = await screen.findByTestId('workbench-rail-employee');
+    const file = new File(['internal note'], 'source.txt', { type: 'text/plain' });
+    fireEvent.change(screen.getByTestId('workbench-composer-file'), { target: { files: [file] } });
+    expect(await screen.findByText('source.txt')).toBeTruthy();
+    const input = screen.getByTestId('workbench-composer-input');
+    fireEvent.change(input, { target: { value: '仅供通用助手的草稿' } });
+    fireEvent.click(row);
+    fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }));
+    expect(window.location.hash).toBe('');
+    expect((input as HTMLTextAreaElement).value).toBe('仅供通用助手的草稿');
+    expect(screen.getByText('source.txt')).toBeTruthy();
+
+    fireEvent.click(row);
+    fireEvent.click(await screen.findByRole('button', { name: '丢弃并切换' }));
+    expect(await screen.findByTestId('workbench-employee-chip')).toBeTruthy();
+    expect((screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement).value).toBe('');
+    expect(screen.queryByText('source.txt')).toBeNull();
+    expect(screen.queryByTestId('workbench-composer-file')).toBeNull();
+  });
+
+  it('浏览器后退时可保留草稿，确认后再切换；前进可恢复员工选择', async () => {
+    const router = await renderBrowserWorkbench();
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+    const hash = employeeWorkbenchHash(EMPLOYEE_ID);
+    await screen.findByTestId('workbench-employee-chip');
+    const input = screen.getByTestId('workbench-composer-input');
+    fireEvent.change(input, { target: { value: '尚未发出的提问' } });
+
+    await act(async () => { await router.navigate(-1); });
+    fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }));
+    await waitFor(() => expect(window.location.hash).toBe(hash));
+    expect((input as HTMLTextAreaElement).value).toBe('尚未发出的提问');
+
+    await act(async () => { await router.navigate(-1); });
+    fireEvent.click(await screen.findByRole('button', { name: '丢弃并切换' }));
+    await waitFor(() => expect(window.location.hash).toBe(''));
+    expect(screen.queryByTestId('workbench-employee-chip')).toBeNull();
+    expect((screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement).value).toBe('');
+
+    await act(async () => { await router.navigate(1); });
+    expect((await screen.findByTestId('workbench-employee-chip')).textContent).toContain('财务小美');
+    expect(window.location.hash).toBe(hash);
+  });
+
+  it.each([false, true])('应用导航（replace=%s）返回工作台前应确认丢弃员工草稿', async (replace) => {
+    const hash = employeeWorkbenchHash(EMPLOYEE_ID);
+    const router = await renderBrowserWorkbench(hash);
+    await screen.findByTestId('workbench-employee-chip');
+    const input = screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '仅供当前员工的草稿' } });
+
+    await act(async () => { await router.navigate('/workbench', { replace }); });
+    fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }));
+    expect(window.location.hash).toBe(hash);
+    expect(input.value).toBe('仅供当前员工的草稿');
+
+    await act(async () => { await router.navigate('/workbench', { replace }); });
+    fireEvent.click(await screen.findByRole('button', { name: '丢弃并切换' }));
+    await waitFor(() => expect(window.location.hash).toBe(''));
+    expect(screen.queryByTestId('workbench-employee-chip')).toBeNull();
+    expect((screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('发送未完成时，Enter 与按钮只提交一次，失败保留原输入', async () => {
+    const rejectStart = vi.fn<() => void>();
+    vi.mocked(startEmployeeSession).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectStart.mockImplementation(() => reject(new Error('offline')));
+    }));
+    await renderBrowserWorkbench(employeeWorkbenchHash(EMPLOYEE_ID));
+    await screen.findByTestId('workbench-employee-chip');
+    const input = screen.getByTestId('workbench-composer-input');
+    fireEvent.change(input, { target: { value: '尚未交付的正文' } });
+    act(() => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.click(screen.getByTestId('workbench-send'));
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(startEmployeeSession).toHaveBeenCalledTimes(1);
+    expect((input as HTMLInputElement).disabled).toBe(true);
+
+    await act(async () => { rejectStart(); });
+    expect((input as HTMLInputElement).disabled).toBe(false);
+    expect((input as HTMLTextAreaElement).value).toBe('尚未交付的正文');
+    expect(createWorkbenchChatSession).not.toHaveBeenCalled();
+  });
+
+  it('提交期间授权失效时停留在深链原位，不发送给通用助手', async () => {
+    vi.mocked(startEmployeeSession).mockRejectedValueOnce({ errorCode: 'EMPLOYEE_GRANT_MISSING' });
+    const hash = employeeWorkbenchHash(EMPLOYEE_ID);
+    await renderBrowserWorkbench(hash);
+    await screen.findByTestId('workbench-employee-chip');
+
+    await submitPrompt('仅供该员工处理');
+    expect((await screen.findByTestId('workbench-employee-link-error')).textContent).toContain('员工不存在或无权限');
+    expect((screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement).value).toBe('仅供该员工处理');
+    expect((screen.getByTestId('workbench-send') as HTMLInputElement).disabled).toBe(true);
+    expect(window.location.hash).toBe(hash);
+    expect(createWorkbenchChatSession).not.toHaveBeenCalled();
+  });
 });
 
 describe('工作台「我的员工」入口', () => {
@@ -241,7 +430,7 @@ describe('工作台「我的员工」入口', () => {
     await submitPrompt('帮我看一下本周失败的执行');
 
     await waitFor(() => {
-      expect(startEmployeeSession).toHaveBeenCalledWith('emp-1', {
+      expect(startEmployeeSession).toHaveBeenCalledWith(EMPLOYEE_ID, {
         prompt: '帮我看一下本周失败的执行',
       });
     });
@@ -357,7 +546,7 @@ describe('员工错误码 → 业务文案', () => {
   it.each(CASES)('$code 显示本地化业务文案，不渲染原始码', async ({ code, snippet }) => {
     vi.mocked(startEmployeeSession).mockReset().mockRejectedValue({
       errorCode: code,
-      params: { employeeId: 'emp-1' },
+      params: { employeeId: EMPLOYEE_ID },
       message: 'raw server message',
     } as never);
 
@@ -373,7 +562,7 @@ describe('员工错误码 → 业务文案', () => {
       // 原始错误码不得透出给用户。
       expect(alert.textContent ?? '').not.toContain(code);
     });
-    expect(startEmployeeSession).toHaveBeenCalledWith('emp-1', { prompt: '触发闸门失败' });
+    expect(startEmployeeSession).toHaveBeenCalledWith(EMPLOYEE_ID, { prompt: '触发闸门失败' });
   });
 
   it('EMPLOYEE_QUOTA_EXCEEDED 只显示业务文案：不含员工 UUID / 英文规则码 / 后端原文', async () => {

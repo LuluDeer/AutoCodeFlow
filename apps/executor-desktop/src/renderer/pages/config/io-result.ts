@@ -113,6 +113,8 @@ export function planDiagnosticsResult(r: DiagnosticResult | undefined, t: CfgTex
 export type UpdateCheckTexts = {
   /** 普通结果："已发起检查"（仅用于生产态成功发起）。 */
   initiated: string;
+  /** TR-05：检查完成且无更新（"已是最新版本 vX"）。 */
+  upToDate: (version: string) => string;
   /** 不支持自更新的安装形态："请用包管理器升级"。 */
   unsupportedInstall: string;
   /** 主进程回 ok:false 时携带的稳定哨兵字面量。 */
@@ -121,7 +123,15 @@ export type UpdateCheckTexts = {
   devUnsupported?: string;
 };
 
-export type UpdateCheckResult = { ok: boolean; error?: string; development?: boolean };
+export type UpdateCheckResult = {
+  ok: boolean;
+  error?: string;
+  development?: boolean;
+  /** TR-05：打包态检查完成且无更新。 */
+  upToDate?: boolean;
+  /** TR-05：无更新时是当前版本；有更新时是远端版本。 */
+  version?: string;
+};
 
 /** 开发模式中文提示的单一事实源（跨端没有 i18n 键时也能如实提示）。 */
 export const UPDATER_DEV_UNSUPPORTED_TEXT = '开发模式不支持自更新检查';
@@ -144,6 +154,11 @@ export function planUpdateCheckText(
     if (r.development === true) return texts.devUnsupported ?? UPDATER_DEV_UNSUPPORTED_TEXT;
     if (r.error === texts.unsupportedSentinel) return texts.unsupportedInstall;
     return r.error || texts.initiated;
+  }
+  // TR-05：无更新是**终态**，必须比"已发起检查"更具体；版本号缺失时退回
+  // 通用文案（旧主进程不会回 upToDate，保持兼容）。
+  if (r?.upToDate === true) {
+    return r.version ? texts.upToDate(r.version) : texts.initiated;
   }
   return texts.initiated;
 }

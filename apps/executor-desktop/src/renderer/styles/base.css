@@ -164,12 +164,15 @@ textarea:focus-visible,
   letter-spacing: -0.01em;
 }
 
+/* R3/WB-03：版本标识（非入口）。此前用竖线 + 灰字排在品牌右侧，观感像
+   「品牌 | 可点击入口 / 当前分组」；去掉竖线、降为品牌后缀式的弱标识，
+   配合 JSX 的 aria-hidden，读屏与鼠标都不再把它当作导航项。 */
 .titlebar-edition {
-  padding-left: 10px;
-  border-left: 1px solid var(--border-strong);
   color: var(--text3);
   font-size: 11px;
+  font-weight: 400;
   white-space: nowrap;
+  user-select: none;
 }
 
 .topbar-tabs {
@@ -276,6 +279,46 @@ textarea:focus-visible,
    此前药丸之外还叠了一条 2px 绿色下划线，同一处出现两个"选中"信号，
    且下划线用 -7px/-5px 两个魔数适配折行，视觉上像是没对齐的装饰线。 */
 .tab-icon { width: 16px; height: 16px; flex: none; }
+
+/* GAP-01（R4-S1）：工作台未处理会话角标。绝对定位贴在 tab 右上角，不挤压
+   文字/图标，也不改 tab 宽度（避免 roving tabindex / 布局抖动）。11px 琥珀底
+   = 等待审批；有失败会话时改红底。pointer-events:none 保证点击落在 tab 按钮
+   （已带 no-drag）上。aria-hidden：可访问名由 App.tsx 的 aria-label 承载，
+   读屏不会重复念一遍数字。 */
+.tab-badge {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--yellow);
+  color: var(--color-on-primary);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px var(--surface-0);
+}
+.tab-badge.is-error { background: var(--red); }
+
+/* R3/WB-03：顶栏视觉分组的轻分隔线（工作台之后 / 历史之前）。
+   aria-hidden 的装饰节点，不占 tab 序号、不参与 roving tabindex；
+   pointer-events:none 让点击落到拖拽区，不吞掉双击最大化。 */
+.tab-divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  border-radius: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
 
 @media (max-width: 820px) {
   .tabs {

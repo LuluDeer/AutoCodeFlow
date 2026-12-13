@@ -1461,7 +1461,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 392 个操作，覆盖 339 个路径。
+共 406 个操作，覆盖 352 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1607,6 +1607,13 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/config/history/{id}/rollback` | 将配置回滚到历史版本 |
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
+| PATCH | `/employee-clones/{id}/autonomy` | 调整分身自主权（只能更紧） |
+| POST | `/employee-clones/{id}/pause` | 暂停分身（停止接新工作） |
+| POST | `/employee-clones/{id}/resume` | 恢复分身 |
+| GET | `/employee-decisions` | 待裁决列表（可按员工/分身/状态过滤，分页） |
+| GET | `/employee-decisions/{id}` | 裁决详情（含 options / evidence / SLA） |
+| POST | `/employee-decisions/{id}/override` | 人工覆盖：旧裁决 superseded + 新行 decided_by=human |
+| POST | `/employee-decisions/{id}/resolve` | 裁决：主脑建议优先，fail-closed 时按请求体人工收敛 |
 | GET | `/employee-desk` | 我的可用员工列表 |
 | POST | `/employee-desk/{employeeId}/access-requests` | 申请开通员工授权 |
 | DELETE | `/employee-desk/{employeeId}/favorite` | 取消收藏员工（幂等） |
@@ -1619,6 +1626,10 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/employee-desk/access-requests` | 我的员工授权申请列表 |
 | POST | `/employee-desk/access-requests/{requestId}/cancel` | 撤销本人待审批的授权申请（仅 pending） |
 | GET | `/employee-desk/directory` | 已发布员工目录（含我的申请/授权状态） |
+| POST | `/employee-desk/local-file-access/{requestId}/answer` | 根据一次性许可使用已确认的本地文本回答问题 |
+| POST | `/employee-desk/local-file-access/{requestId}/bind` | 将本地文件访问申请绑定到个人桌面节点 |
+| POST | `/employee-desk/local-file-access/{requestId}/decision` | 记录个人桌面节点上的本地文件访问决定 |
+| POST | `/employee-desk/local-file-access/sessions/{sessionId}` | 为本人的员工会话申请单次本地文件访问 |
 | GET | `/employee-grant-requests` | 员工授权申请队列（status 过滤，requestedAt 倒序） |
 | POST | `/employee-grant-requests/{id}/approve` | 批准授权申请（幂等复用既有 active grant） |
 | POST | `/employee-grant-requests/{id}/reject` | 拒绝授权申请（仅 pending 可拒） |
@@ -1627,6 +1638,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |
+| GET | `/employees/{employeeId}/clones` | 某员工的分身列表（owner / 状态 / 最近活跃） |
+| POST | `/employees/{employeeId}/clones` | 为业务人员创建分身（幂等，已存在返回现有行） |
 | GET | `/employees/{id}` | 获取员工详情（含当前版本快照） |
 | PATCH | `/employees/{id}` | 改名 / 改岗位 / 换头像 |
 | POST | `/employees/{id}/archive` | 归档员工 |
@@ -1730,6 +1743,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | PUT | `/mutex-groups/{id}` | 更新互斥组（名称 / maxConcurrentPerDevice） |
 | GET | `/nodes` | 全部节点列表（ADMIN） |
 | POST | `/nodes/{id}/heartbeat` | 节点心跳（仅 owner；online/offline 可续命） |
+| POST | `/nodes/{id}/offline` | 节点主动下线（仅 owner；online→offline 幂等，不改归属与心跳时间） |
 | POST | `/nodes/{id}/orphaned` | 标记节点 orphaned（ADMIN；停止派发新任务） |
 | POST | `/nodes/{id}/revoke` | 吊销节点（ADMIN；revoked 不可恢复） |
 | GET | `/nodes/mine` | 当前用户的节点列表（含历史状态） |

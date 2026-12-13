@@ -21,18 +21,21 @@ import {
   WORKBENCH_SENDER_FLAG,
   WORKBENCH_SESSION_PARTITION,
   buildWorkbenchWebPreferences,
+  createWorkbenchBoundsPersistence,
   isAllowedWorkbenchExternalUrl,
   isAllowedWorkbenchUrl,
   isWorkbenchSender,
   normalizePartition,
   resolveWorkbenchUrl,
 } from './workbench-window';
+import type { Rect } from './window-bounds';
 import {
   createGuardedIpcMain,
   isTrustedSenderUrl,
   type RawIpcMainLike,
 } from './ipc-sender-guard';
 import { normalizeAssignmentId } from './ipc-input-guards';
+import { runWorkbenchLocalFileAccessSelftest } from './workbench-local-file-access.selftest';
 
 const ROOT = path.join(__dirname, '..');
 const PRELOAD_SRC = path.join(ROOT, 'src', 'preload', 'workbench.ts');
@@ -45,6 +48,7 @@ const EXPECTED_INVOKE = [
   'workbench:getDesktopContext',
   'workbench:cancelAgentAssignment',
   'workbench:pickLocalFiles',
+  'workbench:requestEmployeeFileAccess',
   'workbench:getRecentAgentEvents',
 ].sort();
 
@@ -52,12 +56,14 @@ const EXPECTED_INVOKE_KEYS = [
   'getDesktopContext',
   'cancelAgentAssignment',
   'pickLocalFiles',
+  'requestEmployeeFileAccess',
   'getRecentAgentEvents',
 ].sort();
 
 const EXPECTED_EXPOSED = [
   ...EXPECTED_INVOKE,
   'workbench:agentEvent', // ipcRenderer.on 订阅（单向推送）
+  'workbench:configChanged', // DL-21：只读配置变更单向推送
 ].sort();
 
 const RETIRED = [
@@ -78,13 +84,14 @@ function check(label: string, fn: () => void): void {
   const re = /\bipcRenderer\.(?:invoke|invokeSync|send|sendSync|on|once|postMessage)\(\s*['"]([^'"]+)['"]/g;
   for (const match of source.matchAll(re)) exposed.add(match[1]);
 
-  check('workbench preload expose 的 channel 集合严格等于四 invoke + 一 event', () => {
+  check('workbench preload expose 的 channel 集合严格等于五 invoke + 二 event', () => {
     assert.deepStrictEqual([...exposed].sort(), EXPECTED_EXPOSED);
     assert.deepStrictEqual([...WORKBENCH_CHANNEL_VALUES].sort(), EXPECTED_INVOKE);
     assert.deepStrictEqual(Object.keys(WORKBENCH_CHANNELS).sort(), EXPECTED_INVOKE_KEYS);
     assert.strictEqual(WORKBENCH_CHANNELS.getDesktopContext, 'workbench:getDesktopContext');
     assert.strictEqual(WORKBENCH_CHANNELS.cancelAgentAssignment, 'workbench:cancelAgentAssignment');
     assert.strictEqual(WORKBENCH_CHANNELS.pickLocalFiles, 'workbench:pickLocalFiles');
+    assert.strictEqual(WORKBENCH_CHANNELS.requestEmployeeFileAccess, 'workbench:requestEmployeeFileAccess');
     assert.strictEqual(WORKBENCH_CHANNELS.getRecentAgentEvents, 'workbench:getRecentAgentEvents');
     // 新增能力只暴露安全面：路径/凭据/执行器子进程 channel 仍一个都没有。
     assert.ok(!source.includes('filePath'), '预加载不得过桥文件路径');
@@ -193,8 +200,8 @@ function check(label: string, fn: () => void): void {
     assert.ok(start >= 0, '找不到 setWindowOpenHandler');
     const block = source.slice(start, source.indexOf('will-attach-webview', start));
     assert.ok(
-      block.includes('isAllowedWorkbenchExternalUrl(url, workbenchUrl)'),
-      'openExternal 必须经 isAllowedWorkbenchExternalUrl（配置中台 origin + https）',
+      block.includes('isAllowedWorkbenchExternalUrl(url, activeWorkbenchUrl)'),
+      'DL-21：openExternal 仍须经 isAllowedWorkbenchExternalUrl，第二参数改为配置刷新后的白名单地址',
     );
     assert.ok(block.includes('details.disposition'), '保留 disposition 的 UX 分支');
     assert.ok(
@@ -237,7 +244,7 @@ function check(label: string, fn: () => void): void {
   check('createWorkbenchWindow 真用该配置 + loadURL，不挂 webview 标签', () => {
     const source = fs.readFileSync(WINDOW_SRC, 'utf8');
     assert.ok(source.includes('webPreferences: buildWorkbenchWebPreferences()'));
-    assert.ok(source.includes('win.loadURL(workbenchUrl)'), '必须 loadURL 而非 webview/loadFile 任意页');
+    assert.ok(source.includes('win.loadURL(activeWorkbenchUrl)'), '必须 loadURL 而非 webview/loadFile 任意页（DL-21：地址来自可刷新的白名单）');
     assert.ok(source.includes("session.fromPartition(WORKBENCH_SESSION_PARTITION)"));
     assert.ok(source.includes('[WORKBENCH_SENDER_FLAG] = WORKBENCH_SESSION_PARTITION'),
       '工作台 webContents 必须打显式 partition 标记（真机 session.partition 读不到值）');
@@ -341,4 +348,80 @@ function check(label: string, fn: () => void): void {
   });
 }
 
-console.log('\nworkbench-window selftest passed');
+// ── 5. TR-01：关闭工作台窗口不得因 closed 回调触碰已销毁窗口而崩溃 ──────
+{
+  check('TR-01 close 缓存 bounds，closed 只写缓存；窗口销毁后不再 getBounds（重复 3 次稳定）', () => {
+    let alive = true;
+    const writes: Rect[] = [];
+    const persistence = createWorkbenchBoundsPersistence({
+      getBounds: () => {
+        if (!alive) throw new TypeError('Object has been destroyed');
+        return { x: 11, y: 22, width: 1111, height: 777 };
+      },
+      write: (bounds) => writes.push(bounds),
+    });
+    // 第一次：close 前缓存，销毁后 flush 只写缓存。
+    persistence.remember();
+    alive = false;
+    assert.doesNotThrow(() => persistence.flush(), 'closed 阶段不得调用 getBounds（旧缺陷：Object has been destroyed）');
+    assert.deepStrictEqual(writes, [{ x: 11, y: 22, width: 1111, height: 777 }]);
+    // 重复 3 次「关闭 → 重开」生命周期：每次都必须无异常且有新写入。
+    for (let i = 0; i < 3; i++) {
+      alive = true;
+      persistence.remember();
+      alive = false;
+      assert.doesNotThrow(() => persistence.flush(), `第 ${i + 2} 次关闭不得崩溃`);
+    }
+    assert.strictEqual(writes.length, 4, '每次关闭都要落一次 bounds');
+    // 窗口在销毁后才第一次 remember：安全 no-op，不写入半截值。
+    alive = false;
+    const empty = createWorkbenchBoundsPersistence({
+      getBounds: () => { throw new TypeError('Object has been destroyed'); },
+      write: (bounds) => writes.push(bounds),
+    });
+    assert.doesNotThrow(() => empty.remember());
+    assert.doesNotThrow(() => empty.flush());
+    assert.strictEqual(writes.length, 4, '没有成功缓存时不得写盘');
+  });
+
+  check('TR-01 源码接线：win.on(close) 捕获 + closed 不再直接 win.getBounds()', () => {
+    const source = fs.readFileSync(WINDOW_SRC, 'utf8');
+    // 去注释后再断言：解释缺陷的注释里会引用 win.getBounds()，不能自我触发。
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    const closedStart = code.indexOf("win.once('closed'");
+    assert.ok(closedStart >= 0, 'closed 回调必须存在');
+    const closedBlock = code.slice(closedStart, code.indexOf('});', closedStart));
+    assert.ok(!closedBlock.includes('win.getBounds('), 'closed 回调不得直接调用已销毁窗口的 getBounds');
+    assert.ok(code.includes("win.on('close'"), '必须在 close（销毁前）缓存 bounds');
+    assert.ok(closedBlock.includes('boundsPersistence.flush()'), 'closed 只写 close 前缓存');
+  });
+}
+
+// ── 7. DL-21：配置热更新（源码接线；浏览器路径由 client-ui-r34 探针覆盖） ──
+{
+  const codeOf = (file: string): string => fs.readFileSync(file, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const windowCode = codeOf(WINDOW_SRC);
+  const ipcCode = codeOf(path.join(ROOT, 'src', 'main', 'ipc-handlers.ts'));
+  const pageCode = codeOf(path.join(ROOT, 'src', 'renderer', 'pages', 'LocalWorkbench.tsx'));
+
+  check('DL-21 主进程：config:save 收口广播 + 工作台白名单就地刷新', () => {
+    assert.ok(ipcCode.includes("webContents.send('config:changed')"), '必须广播 config:changed');
+    assert.ok(ipcCode.includes('refreshWorkbenchConfig()'), '必须刷新工作台导航白名单');
+    assert.ok(windowCode.includes('activeWorkbenchUrl = next ?? '), '非法地址必须 fail-closed 清空白名单');
+    assert.ok(windowCode.includes('WORKBENCH_CONFIG_CHANGED_EVENT'), '必须推送只读配置变更给工作台');
+  });
+
+  check('DL-21 渲染层：只订阅重读、不回写，地址失效有可见提示', () => {
+    assert.ok(pageCode.includes('onConfigChanged'), '必须订阅配置变更');
+    assert.ok(pageCode.includes('wb-config-changed'), '失效提示必须可达 DOM');
+    assert.ok(!pageCode.includes('saveConfig'), '订阅方回写配置会造成递归保存');
+  });
+}
+
+void runWorkbenchLocalFileAccessSelftest().then(() => {
+  console.log('\nworkbench-window selftest passed');
+}).catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

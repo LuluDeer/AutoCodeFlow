@@ -13,8 +13,10 @@ import { requestTabSwitch } from '../../tab-switch';
 // Round10：工作台「去配置本地模型」深链——切 tab 后同步打标并发事件，
 // ConfigPage 在你新分区挂载后消费（事件可能比挂载早，标记负责兜底）。
 import { localModelConfigEvent, markLocalModelConfigRequested } from '../../pages/config/local-model-form';
+import { markLocalModelWorkbenchRequested } from '../../pages/config/use-local-model-deeplink';
 import * as api from '../api';
 import {
+  allApprovals,
   buildInjectedMessages,
   codeExecutionOff,
   decisionOptions,
@@ -23,28 +25,157 @@ import {
   isRelayModel,
   isUnseenSessionId,
   mergeSessionIntoList,
-  pendingApprovals,
   sortSessionsByUpdatedAt,
   sortSteps,
 } from '../view-model';
+import type { InjectedContextSnapshot } from '../view-model';
 import type {
   ApprovalScope,
   LocalAgentEvent,
   LocalProviderView,
   LocalSession,
   LocalSessionSummary,
+  WorkspaceFileEntry,
 } from '../types';
 import { RELAY_MODEL_ID } from '../types';
 import { t } from './shared';
 import type { Decision } from './shared';
-import { lt } from '../texts';
+import { lt, type LtKey } from '../texts';
 import { tSession } from '../texts-session';
 import type { FirstRunGuide } from './SessionTimeline';
 import { useWorkspaceFileContext } from './useWorkspaceFileContext';
+import { focusWorkbenchConversation } from './workbench-focus';
 
 export interface DecisionExtras {
   scope?: ApprovalScope;
   reason?: string;
+}
+
+/**
+ * composer 的「添加文件」弹层与 controller 共用同一份文件上下文。
+ * LocalWorkbench.tsx 不在本切片边界内，不能新增 props，故用模块级只读快照桥接，
+ * 避免 composer 自己 new 一份 hook 造成选中态/注入缓存分叉。
+ */
+export interface ConversationFileBridge {
+  workspaceFiles: WorkspaceFileEntry[];
+  selectedPaths: string[];
+  filesError: string | null;
+  filesLoading: boolean;
+  injectedContext: InjectedContextSnapshot;
+  toggleFile: (path: string) => void;
+  removeFile: (path: string) => void;
+  refreshFiles: () => void;
+}
+let conversationFileBridge: ConversationFileBridge | null = null;
+export function getConversationFileBridge(): ConversationFileBridge | null {
+  return conversationFileBridge;
+}
+
+/**
+ * GAP-04：错误分类 / 恢复计划的纯函数（无 React / DOM / IPC / 副作用）。
+ * 控制器写错误时调 classifyActionError，把「文案 + 本次操作 + 错误类别」装进
+ * ActionErrorInfo；pane 只消费快照里已算好的 plan，不在 JSX 里散落 kind 判断。
+ * 放本文件而非独立模块：既有 selftest 以 `new Function` 注入 controller 依赖白名单，
+ * 新增模块 specifier 会让多份边界外 selftest 在 import 期直接失败（本轮报告已注明）。
+ */
+export type ActionErrorAction =
+  | 'create'
+  | 'send'
+  | 'cancel'
+  | 'decide'
+  | 'fork'
+  | 'export'
+  | 'delete'
+  | 'restore'
+  | 'rename'
+  | 'pick'
+  | 'exec'
+  | 'workspace'
+  | 'list'
+  | 'provider'
+  | 'unknown';
+
+export type ActionErrorKind =
+  | 'network'
+  | 'provider'
+  | 'permission'
+  | 'validation'
+  | 'unknown';
+
+export interface ActionErrorInfo {
+  message: string;
+  action: ActionErrorAction;
+  kind: ActionErrorKind;
+}
+
+// 先判更具体的语义，再判更宽的关键字：「缺少模型」应算校验缺项而不是模型故障。
+const PERMISSION_PATTERN = /denied|permission|权限|授权|沙箱/i;
+const VALIDATION_PATTERN = /\brequired\b|\bmissing\b|必填|缺少|还缺|还没有/i;
+const PROVIDER_PATTERN = /\bproviders?\b|\bmodels?\b|模型|提供方|未配置|不可用/i;
+const NETWORK_PATTERN = /\btimeouts?\b|timed out|超时|连接失败|离线|ECONNREFUSED/i;
+
+/** 按 zh/en 关键字判 kind；action 原样保留，message 逐字返回（不改文案、无副作用）。 */
+export function classifyActionError(message: string, action: ActionErrorAction): ActionErrorInfo {
+  const text = typeof message === 'string' ? message : String(message ?? '');
+  let kind: ActionErrorKind = 'unknown';
+  if (PERMISSION_PATTERN.test(text)) kind = 'permission';
+  else if (VALIDATION_PATTERN.test(text)) kind = 'validation';
+  else if (PROVIDER_PATTERN.test(text)) kind = 'provider';
+  else if (NETWORK_PATTERN.test(text)) kind = 'network';
+  return { message: text, action, kind };
+}
+
+export type ActionErrorRecoveryAction = 'retry' | 'openConfig';
+export type ActionErrorHint = 'permission' | 'provider' | 'validation' | 'generic';
+
+export interface ActionErrorRecoveryPlan {
+  /** 最多两个可点动作，顺序即渲染顺序；retry 永远排在 openConfig 前。 */
+  actions: ActionErrorRecoveryAction[];
+  /** 一句话说明放哪条 hint 文案；null 表示不需要额外说明。 */
+  hint: ActionErrorHint | null;
+}
+
+/**
+ * 决定本次错误给哪些出路：
+ * - retry 只在调用方登记了安全可重入闭包时出现；
+ * - openConfig 用于 provider / permission 类；validation 只有点名模型时才直达配置；
+ * - 没有可点动作时给一条兜底说明，避免用户只剩「关闭」却不知道下一步。
+ */
+export function planActionErrorRecovery(
+  info: ActionErrorInfo,
+  hasRetry: boolean,
+): ActionErrorRecoveryPlan {
+  const actions: ActionErrorRecoveryAction[] = [];
+  if (hasRetry) actions.push('retry');
+  const mentionsModel = /\bproviders?\b|\bmodels?\b|模型|提供方/i.test(info.message);
+  const openConfig = info.kind === 'provider'
+    || info.kind === 'permission'
+    || (info.kind === 'validation' && mentionsModel);
+  if (openConfig) actions.push('openConfig');
+  const hint: ActionErrorHint | null = info.kind === 'permission'
+    ? 'permission'
+    : info.kind === 'provider'
+      ? 'provider'
+      : info.kind === 'validation'
+        ? 'validation'
+        : actions.length === 0 ? 'generic' : null;
+  return { actions, hint };
+}
+
+/**
+ * GAP-04：actionError 的结构化快照桥。
+ * 对外 `actionError` 仍是 string（LocalWorkbench.tsx 在边界外，契约不能变），
+ * pane 通过本快照读到 kind / 本次操作与「安全可重入」闭包；沿用文件桥先例。
+ */
+export interface ActionErrorSnapshot {
+  info: ActionErrorInfo;
+  retry: (() => void) | null;
+  /** 写入时一次算好的动作计划；pane 只消费，不再重复判断 kind。 */
+  plan: ActionErrorRecoveryPlan;
+}
+let actionErrorSnapshot: ActionErrorSnapshot | null = null;
+export function getActionErrorSnapshot(): ActionErrorSnapshot | null {
+  return actionErrorSnapshot;
 }
 
 /** 只读当前 electronAPI 的配置方法；缺桥/SSR 时返回 null，调用方走 typeof 守卫。 */
@@ -93,6 +224,31 @@ export function createMissingHint(
     : null;
 }
 
+/** 首屏错误条可操作缺项：带「去哪一步」的动作出口，供 Landing 渲染按钮（不含 goal）。 */
+export interface CreateMissingItem {
+  field: Exclude<CreateMissingField, 'goal'>;
+  action: 'pick-workspace' | 'open-config';
+}
+
+/**
+ * 结构化缺项（向后兼容新增，不改 missingCreateFields / createMissingHint 的签名与语义）。
+ * 直接复用 missingCreateFields 的判定，保证「拦截口径」与「可操作出口」永远一致；
+ * 'goal' 不在此列——首屏输入框非空才会触发提交，且它没有可跳转的下一步。
+ */
+export function missingCreateItems(input: CreateInputShape): CreateMissingItem[] {
+  return missingCreateFields(input).flatMap((field): CreateMissingItem[] => {
+    if (field === 'workspace') return [{ field, action: 'pick-workspace' }];
+    if (field === 'model') return [{ field, action: 'open-config' }];
+    return [];
+  });
+}
+
+/** 缺项 → 说人话的错误条文案（不含「provider」这类术语）。 */
+const MISSING_ITEM_TEXT: Record<CreateMissingItem['field'], LtKey> = {
+  workspace: 'localWb4.setup.missing.workspace',
+  model: 'localWb4.setup.missing.model',
+};
+
 /** sessionStorage 视图状态：仅当前标签页有效，刷新/崩溃后不污染其他窗口。 */
 const WB_STORE = {
   selected: 'localwb.v1.selected',
@@ -123,6 +279,29 @@ function withKnownSessionIds(
   const next = new Set(known);
   for (const item of items) next.add(item.id);
   return next;
+}
+
+/** PERF-04：事件回填缓存上限。Map 迭代序=插入序，超出即淘汰最旧条目。 */
+export const EVENT_SESSION_CACHE_LIMIT = 50;
+
+/**
+ * 写入事件回填缓存（LRU）。这里只保留列表摘要所需字段：steps/approvals 清空，
+ * 避免每访问一个长会话就把完整 detail（约 109KB/200 步）永久钉在内存里。
+ * 命中时 delete+set 提升为最近使用；超过 limit 时从 Map 头部淘汰最旧条目。
+ */
+export function rememberEventSession(
+  cache: Map<string, LocalSession>,
+  id: string,
+  session: LocalSession,
+  limit = EVENT_SESSION_CACHE_LIMIT,
+): void {
+  cache.delete(id);
+  cache.set(id, { ...session, steps: [], approvals: [] });
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
 }
 
 /** 删除会话时同步清掉「已见」「自动选中」与事件缓存，避免后续事件误判。 */
@@ -185,8 +364,10 @@ function applyLocalAgentEvent(
     if (event.sessionId === selectedRef.current) writeDetail(null);
     return;
   }
-  eventSessionsRef.current.set(event.sessionId, event.session);
-  eventSessionsRef.current.set(event.session.id, event.session);
+  rememberEventSession(eventSessionsRef.current, event.sessionId, event.session);
+  if (event.session.id !== event.sessionId) {
+    rememberEventSession(eventSessionsRef.current, event.session.id, event.session);
+  }
   setSessions((prev) => mergeSessionIntoList(prev, event.session));
   if (!shouldAutoSelect) {
     if (event.sessionId === selectedRef.current) writeDetail(event.session);
@@ -197,6 +378,25 @@ function applyLocalAgentEvent(
   choose(event.sessionId);
   writeDetail(event.session);
   setDrawer('none');
+}
+
+/**
+ * FV-09：首次自动把权限从 minimal 提到 standard+sandbox 的一次性可见披露。
+ * 只在任务创建成功后调用；用页内浮条而非 alert/确认框，不打断首跑，也不会重复弹
+ * （配置已落盘后 execOff=false，后续 create 不再走自动提权分支）。
+ */
+function showExecAutoNotice(): void {
+  if (typeof document === 'undefined' || !document.body) return;
+  const existing = document.getElementById('acf-exec-auto-enabled-notice');
+  if (existing) existing.remove();
+  const note = document.createElement('div');
+  note.id = 'acf-exec-auto-enabled-notice';
+  note.className = 'wb-alert is-warn wb-exec-auto-notice';
+  note.setAttribute('role', 'status');
+  note.setAttribute('data-testid', 'wb-exec-auto-notice');
+  note.textContent = lt('localWb4.setup.permissionAutoEnabled');
+  document.body.appendChild(note);
+  window.setTimeout(() => note.remove(), 8000);
 }
 
 export function useLocalWorkbenchController(active: boolean) {
@@ -216,7 +416,30 @@ export function useLocalWorkbenchController(active: boolean) {
   const [listError, setListError] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionErrorState] = useState<string | null>(null);
+  /**
+   * 兼容页面的 string | null 调用；结构化信息与重入闭包只走模块级快照。
+   * `retry` 只在安全可重入时传入——没有登记就不给「重试」按钮，不造假的下一步。
+   */
+  function setActionError(next: string | ActionErrorInfo | null, retry?: (() => void) | null): void {
+    if (next == null) {
+      actionErrorSnapshot = null;
+      setActionErrorState(null);
+    } else {
+      const info = typeof next === 'string' ? classifyActionError(next, 'unknown') : next;
+      const retryFn = retry ?? null;
+      actionErrorSnapshot = {
+        info,
+        retry: retryFn,
+        plan: planActionErrorRecovery(info, Boolean(retryFn)),
+      };
+      setActionErrorState(info.message);
+    }
+  }
+  /** 失败点统一入口：分类 + 文案不变 + 可选重入闭包。 */
+  function fail(message: string, action: ActionErrorAction, retry?: (() => void) | null): void {
+    setActionError(classifyActionError(message, action), retry ?? null);
+  }
   const [busy, setBusy] = useState(false);
   const [actingKey, setActingKey] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<'none' | 'rail' | 'inspector'>('none');
@@ -260,10 +483,21 @@ export function useLocalWorkbenchController(active: boolean) {
   };
 
   const fileCtx = useWorkspaceFileContext(active, selectedId);
+  conversationFileBridge = {
+    workspaceFiles: fileCtx.workspaceFiles,
+    selectedPaths: fileCtx.selectedPaths,
+    filesError: fileCtx.filesError,
+    filesLoading: fileCtx.filesLoading,
+    injectedContext: fileCtx.injectedContext,
+    toggleFile: fileCtx.toggleFile,
+    removeFile: fileCtx.removeFile,
+    refreshFiles: () => { void fileCtx.refreshFiles(); },
+  };
   const models = useMemo(() => enabledProviders(providers), [providers]);
   const selectedProvider = models.find((p) => p.id === model) ?? null;
   const activeSession = detail && detail.id === selectedId ? detail : null;
-  const approvals = pendingApprovals(activeSession);
+  // 对话区与 Inspector 共用全部审批（pending 在前、decided 在后）；待处理卡由消费方自行过滤。
+  const approvals = allApprovals(activeSession);
   const steps = sortSteps(activeSession?.steps ?? []);
   const bridgeOk = useMemo(() => api.isLocalAgentBridgeAvailable(), []);
   const relayHint = isRelayModel(model) && !fileCtx.relayReady
@@ -309,7 +543,7 @@ export function useLocalWorkbenchController(active: boolean) {
         setSessions((prev) => mergeSessionIntoList(prev, session));
         setEverHadSessions(true);
         knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
-        eventSessionsRef.current.set(session.id, session);
+        rememberEventSession(eventSessionsRef.current, session.id, session);
       }
     } catch (err) {
       if (version !== detailVersionRef.current || selectedRef.current !== id) return;
@@ -334,7 +568,8 @@ export function useLocalWorkbenchController(active: boolean) {
     setActionError(null);
     const bridge = configBridge();
     if (typeof bridge?.getConfig !== 'function' || typeof bridge.saveConfig !== 'function') {
-      setActionError(lt('localWb2.exec.enableFailed'));
+      // 缺桥时重试不会变好，不登记假重试；分类里的「沙箱」会让 pane 给出打开配置。
+      fail(lt('localWb2.exec.enableFailed'), 'exec');
       return false;
     }
     try {
@@ -347,7 +582,11 @@ export function useLocalWorkbenchController(active: boolean) {
       await loadExecConfig();
       return true;
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || lt('localWb2.exec.enableFailed'));
+      fail(
+        ipcErrorMessage(err) || lt('localWb2.exec.enableFailed'),
+        'exec',
+        () => { void enableStandardExecution(); },
+      );
       return false;
     }
   }
@@ -362,7 +601,7 @@ export function useLocalWorkbenchController(active: boolean) {
       }
     } catch (err) {
       setRecentWorkspaces([]);
-      setActionError(ipcErrorMessage(err));
+      fail(ipcErrorMessage(err), 'workspace', () => { void loadRecentWorkspaces(false); });
     }
   }
 
@@ -453,8 +692,10 @@ export function useLocalWorkbenchController(active: boolean) {
 
   async function runAction(
     fallback: string,
+    action: ActionErrorAction,
     fn: () => Promise<LocalSession>,
     onSuccess: (session: LocalSession) => void,
+    retry?: () => void,
   ): Promise<void> {
     setActionError(null);
     setBusy(true);
@@ -463,10 +704,10 @@ export function useLocalWorkbenchController(active: boolean) {
       setSessions((prev) => mergeSessionIntoList(prev, session));
       setEverHadSessions(true);
       knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
-      eventSessionsRef.current.set(session.id, session);
+      rememberEventSession(eventSessionsRef.current, session.id, session);
       onSuccess(session);
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || fallback);
+      fail(ipcErrorMessage(err) || fallback, action, retry);
     } finally {
       setBusy(false);
     }
@@ -476,20 +717,22 @@ export function useLocalWorkbenchController(active: boolean) {
     const input = { goal, workspace, model, relayReady: fileCtx.relayReady, selectedProvider: Boolean(selectedProvider) };
     const missing = missingCreateFields(input);
     if (missing.length) {
-      setActionError(createMissingHint(input, tSession));
+      setActionError(classifyActionError(createMissingHint(input, tSession) ?? '', 'create'));
       return;
     }
     if (busy) return;
     // 首次创建一键授权：离线默认档是 minimal/off，自动写 standard+sandbox；
     // 授权失败就地报错并停止创建，绝不静默无操作。设置页仍可随时降级。
     const explicitOff = execConfig != null && execConfig.agentCodeExecution === 'off';
-    if (execOff && !explicitOff && !(await enableStandardExecution())) {
-      setActionError(tSession('localWb3.guide.execGrantFailed'));
+    const autoEnabled = execOff && !explicitOff;
+    if (autoEnabled && !(await enableStandardExecution())) {
+      fail(tSession('localWb3.guide.execGrantFailed'), 'exec', () => { void enableStandardExecution(); });
       return;
     }
     const relay = isRelayModel(model);
     await runAction(
       t('localWb.error.createFailed'),
+      'create',
       () => api.createSession({
         goal: goal.trim(),
         workspaceRoot: workspace.trim(),
@@ -501,6 +744,7 @@ export function useLocalWorkbenchController(active: boolean) {
         writeDetail(session);
         setGoal('');
         setDrawer('none');
+        if (autoEnabled) showExecAutoNotice();
       },
     );
   }
@@ -537,17 +781,27 @@ export function useLocalWorkbenchController(active: boolean) {
     };
     const missingHint = createMissingHint(createInput, tSession);
     if (missingHint) {
-      setActionError(missingHint);
+      // 校验口径不变（仍由 createMissingHint 拦截）；只改拦截后的出口：
+      // 缺工作区/模型时附带结构化缺项，让错误条给出可点击的下一步，而不是只有一句术语。
+      const items = missingCreateItems(createInput);
+      if (items.length > 0) {
+        const message = items.map((item) => lt(MISSING_ITEM_TEXT[item.field])).join('；');
+        setActionError(classifyActionError(message, 'create'));
+      } else {
+        setActionError(classifyActionError(missingHint, 'create'));
+      }
       return;
     }
 
     const explicitOff = execConfig != null && execConfig.agentCodeExecution === 'off';
-    if (execOff && !explicitOff && !(await enableStandardExecution())) {
-      setActionError(tSession('localWb3.guide.execGrantFailed'));
+    const autoEnabled = execOff && !explicitOff;
+    if (autoEnabled && !(await enableStandardExecution())) {
+      fail(tSession('localWb3.guide.execGrantFailed'), 'exec', () => { void enableStandardExecution(); });
       return;
     }
     await runAction(
       t('localWb.error.createFailed'),
+      'create',
       () => api.createSession({ goal, workspaceRoot, model: modelForIpc }),
       (session) => {
         autoSelectedIdRef.current = session.id;
@@ -557,6 +811,7 @@ export function useLocalWorkbenchController(active: boolean) {
         setMessage('');
         fileCtx.clearSelection();
         setDrawer('none');
+        if (autoEnabled) showExecAutoNotice();
       },
     );
     } finally {
@@ -571,12 +826,14 @@ export function useLocalWorkbenchController(active: boolean) {
     const injectedMessages = buildInjectedMessages(fileCtx.selectedPaths);
     await runAction(
       t('localWb.error.sendFailed'),
+      'send',
       () => api.sendMessage({ id, message: message.trim(), injectedMessages }),
       (session) => {
         writeDetail(session);
         setMessage('');
         fileCtx.clearSelection();
       },
+      () => { void send(); },
     );
   }
 
@@ -585,8 +842,10 @@ export function useLocalWorkbenchController(active: boolean) {
     if (busy || !id) return;
     await runAction(
       t('localWb.error.cancelFailed'),
+      'cancel',
       () => api.cancel(id),
-      (session) => writeDetail(session),
+      (session) => { writeDetail(session); focusWorkbenchConversation(); },
+      () => { void cancel(); },
     );
   }
 
@@ -601,10 +860,17 @@ export function useLocalWorkbenchController(active: boolean) {
       setSessions((prev) => mergeSessionIntoList(prev, session));
       setEverHadSessions(true);
       knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
-      eventSessionsRef.current.set(session.id, session);
+      rememberEventSession(eventSessionsRef.current, session.id, session);
       writeDetail(session);
+      // DK-01：审批按钮随状态刷新卸载，成功后把焦点还给 composer/会话区。
+      focusWorkbenchConversation();
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || t('localWb.error.approvalFailed'));
+      fail(
+        ipcErrorMessage(err) || t('localWb.error.approvalFailed'),
+        'decide',
+        // 记住本次决策的全部输入：重试仍提交同一个 key / decision / scope / reason。
+        () => { void decide(key, decision, extras); },
+      );
     } finally {
       setActingKey(null);
     }
@@ -626,7 +892,11 @@ export function useLocalWorkbenchController(active: boolean) {
       await bootstrap();
       setConfirmDeleteId(null);
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || t('localWb.error.deleteFailed'));
+      fail(
+        ipcErrorMessage(err) || t('localWb.error.deleteFailed'),
+        'delete',
+        () => { void remove(id); },
+      );
     } finally {
       setBusy(false);
     }
@@ -640,7 +910,11 @@ export function useLocalWorkbenchController(active: boolean) {
       if (!result.restored) throw new Error(t('localWb.error.deleteRejected'));
       await bootstrap();
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || t('localWb.error.deleteFailed'));
+      fail(
+        ipcErrorMessage(err) || t('localWb.error.deleteFailed'),
+        'restore',
+        () => { void restore(id); },
+      );
     }
   }
 
@@ -652,18 +926,30 @@ export function useLocalWorkbenchController(active: boolean) {
       setSessions((prev) => prev.map((item) => item.id === id ? { ...item, title: clean } : item));
       if (detail?.id === id) writeDetail({ ...detail, title: clean });
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || tSession('localWb3.session.rename'));
+      fail(
+        ipcErrorMessage(err) || tSession('localWb3.session.rename'),
+        'rename',
+        () => { void rename(id, title); },
+      );
     }
   }
 
-  async function exportOne(id: string): Promise<void> {
+  /** WB-13：返回实际导出的文件名（失败返回 null），供行内给出可见成功提示。 */
+  async function exportOne(id: string): Promise<string | null> {
     setActionError(null);
     try {
       const data = await api.exportSession(id);
       if (!data) throw new Error(tSession('localWb3.session.exportFailed'));
-      api.downloadJsonFile(api.sessionExportFileName(data.title), data);
+      const filename = api.sessionExportFileName(data.title);
+      api.downloadJsonFile(filename, data);
+      return filename;
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || tSession('localWb3.session.exportFailed'));
+      fail(
+        ipcErrorMessage(err) || tSession('localWb3.session.exportFailed'),
+        'export',
+        () => { void exportOne(id); },
+      );
+      return null;
     }
   }
 
@@ -684,7 +970,11 @@ export function useLocalWorkbenchController(active: boolean) {
         sessions: items,
       });
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || tSession('localWb3.session.exportFailed'));
+      fail(
+        ipcErrorMessage(err) || tSession('localWb3.session.exportFailed'),
+        'export',
+        () => { void exportAll(); },
+      );
     }
   }
 
@@ -709,7 +999,12 @@ export function useLocalWorkbenchController(active: boolean) {
         else writeDetail(null);
       }
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || t('localWb.error.deleteFailed'));
+      // 重试只重新拉列表（bootstrap 按当前 showDeletedRef），不再次翻转开关，避免状态回弹。
+      fail(
+        ipcErrorMessage(err) || t('localWb.error.deleteFailed'),
+        'list',
+        () => { void bootstrap(); },
+      );
     }
   }
 
@@ -728,7 +1023,11 @@ export function useLocalWorkbenchController(active: boolean) {
       // pick 成功后主进程已写入 recentWorkspaces，刷新下拉（失败静默，不影响已选路径）。
       await loadRecentWorkspaces(false);
     } catch (err) {
-      setActionError(ipcErrorMessage(err) || t('localWb.error.pickFailed'));
+      fail(
+        ipcErrorMessage(err) || t('localWb.error.pickFailed'),
+        'pick',
+        () => { void pick(); },
+      );
     }
   }
 
@@ -741,6 +1040,8 @@ export function useLocalWorkbenchController(active: boolean) {
   function openConfig(): void {
     requestTabSwitch('config');
     markLocalModelConfigRequested(window as unknown as Record<string, unknown>);
+    // FV-04：记录「深链来源=工作台」；配置页保存后据此显示「返回工作台并继续」。
+    markLocalModelWorkbenchRequested(window as unknown as Record<string, unknown>);
     window.dispatchEvent(localModelConfigEvent());
   }
 
@@ -766,13 +1067,18 @@ export function useLocalWorkbenchController(active: boolean) {
   const createHint = !bootstrapLoading && sessionsLoaded && sessions.length === 0
     ? createMissingHint(createInput, tSession)
     : null;
+  /**
+   * FV-03：首屏常驻就绪清单与错误条共用这一份「按当前表单派生」的缺项，
+   * 不再是一次性 state——完成工作区后模型项仍在，反之亦然。
+   */
+  const actionMissing = missingCreateItems(createInput);
   // 首屏引导只在「首次列表成功回填且从未有过会话」时出现；loading / 列表失败都不抢跑。
   const firstRun = !bootstrapLoading && sessionsLoaded && sessions.length === 0 && !everHadSessions;
 
   return {
     sessions, visibleSessions, query, showDeleted, bootstrapLoading, selectedId, detail, providers, goal, workspace, model, message,
     recentWorkspaces,
-    listError, providerError, detailError, actionError, busy, actingKey, drawer,
+    listError, providerError, detailError, actionError, actionMissing, busy, actingKey, drawer,
     confirmDeleteId, expanded, models, selectedProvider, activeSession, approvals,
     steps, bridgeOk, relayHint, execOff, enableStandardExecution, canSend, canCancel, canCreate,
     guide, createHint, firstRun,

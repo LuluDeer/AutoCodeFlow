@@ -466,6 +466,12 @@ describe("ToolBinderService · 写工具绑定（P6）", () => {
       { params: { a: 1 } },
       undefined,
       "agent",
+      // ADR-048: trigger_task 的来源上下文（无会话时如实留空）
+      expect.objectContaining({
+        source: "agent",
+        actorType: "agent_session",
+        client: "internal",
+      }),
     );
     await api.call("trigger_task", { taskId: "t-1" });
     expect(tasks.trigger).toHaveBeenLastCalledWith(
@@ -473,6 +479,11 @@ describe("ToolBinderService · 写工具绑定（P6）", () => {
       {},
       undefined,
       "agent",
+      expect.objectContaining({
+        source: "agent",
+        actorType: "agent_session",
+        client: "internal",
+      }),
     );
   });
 

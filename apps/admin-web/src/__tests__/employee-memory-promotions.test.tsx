@@ -372,3 +372,38 @@ describe('员工详情 · 记忆升格面板', () => {
     expect(listMemoryPromotions).not.toHaveBeenCalled();
   });
 });
+
+/** R10-06：375 视口记忆升格表卡片化。 */
+describe('R10-06 记忆升格移动卡片', () => {
+  it('≤768px 渲染卡片、无表格，申请人/预览/理由/时间/状态/操作可达', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(max-width: 768px)',
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      vi.mocked(listMemoryPromotions).mockResolvedValue(promotionPage([PROMOTION_PENDING]));
+
+      renderPanel();
+
+      const cards = await screen.findAllByTestId('memory-promotion-mobile-card');
+      expect(cards).toHaveLength(1);
+      expect(document.querySelector('.ant-table')).toBeNull();
+
+      expect(within(cards[0]).getByText('alice')).toBeTruthy();
+      expect(within(cards[0]).getByText(PRIVATE_INTERNAL.content)).toBeTruthy();
+      expect(within(cards[0]).getByText('团队都需要这条信息')).toBeTruthy();
+      expect(within(cards[0]).getByText('待审批')).toBeTruthy();
+      expect(within(cards[0]).getByTestId('employee-memory-promotion-approve')).toBeTruthy();
+      expect(within(cards[0]).getByTestId('employee-memory-promotion-reject')).toBeTruthy();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});

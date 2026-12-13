@@ -28,18 +28,11 @@
 
 /* ── 页头 chips ─────────────────────────────────────────────────────── */
 
-.dash5-scope-chip,
+/* 项目范围只在顶栏项目选择器出现一次；页头只保留调度/流状态 chip。 */
 .dash5-sched-chip,
 .dash5-stream-chip {
   gap: var(--space-xs);
   white-space: nowrap;
-}
-
-.dash5-chip-label { color: var(--cx-ink-3); }
-.dash5-chip-sep { color: var(--cx-ink-3); }
-.dash5-chip-value {
-  color: var(--cx-ink);
-  font-weight: 600;
 }
 
 /* ── 容器：五个纵向区块 ─────────────────────────────────────────────── */
@@ -129,8 +122,23 @@
   justify-content: flex-end;
 }
 
+/* 图例下方脚注：成功率摘要（文字，不占第二条线）+ 口径说明同一行。 */
+.dash5-trend-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.dash5-trend-foot .dash5-foot {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .dash5-rate-summary {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: baseline;
   gap: var(--space-xs);
   color: var(--cx-ink-3);

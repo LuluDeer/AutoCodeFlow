@@ -4,9 +4,6 @@ import PageHeader from '../components/PageHeader';
 import ConfirmBar from '../components/ConfirmBar';
 // UI V5：设置工作台的行结构（左标签 / 右控件 / 下方 hint）。
 import SettingRow from '../components/SettingRow';
-// PLAN-EXECUTOR-DESKTOP-UX 5.1：健康检查面板（纯展示层，判定逻辑在
-// main/health-panel.ts 的纯函数里，行为由 health-panel.selftest.ts 钉住）。
-import HealthPanelCard from '../components/HealthPanelCard';
 import {
   DOWNLOAD_TIMEOUT_MS,
   EXECUTOR_PORT,
@@ -20,7 +17,8 @@ import { createCfgTexts, resolveRendererLocale, type RendererLocale } from '../i
 // ⑤ 暗色分面：主题模式纯决策层（localStorage 持久化 + 已解析主题镜像主进程）。
 import {
   applyThemeAttribute,
-  readStoredMode,
+  parseThemeMode,
+  readStoredModeOrFallback,
   resolveTheme,
   writeStoredMode,
   type ThemeMode,
@@ -28,7 +26,9 @@ import {
 // i18n-DESK-01：「界面语言」下拉的合法取值与默认值——与主进程
 // config-sanitize.ts 的 ENUM_FIELDS / config-store defaults 同源同一份常量，
 // 避免三处各写一遍 zh/en/auto 清单而漂移。
-import { UI_LANGUAGE_DEFAULT, UI_LANGUAGE_VALUES } from '../../main/ui-language';
+// CF-10：界面语言下拉的受控值判定外提到 pages/config/about-view.ts，
+// 与外提后的 AboutSection 共用同一份合法值口径（主进程消毒层同源）。
+import { uiLanguageValue } from './config/about-view';
 // Agent 最近结果（lastOutcome）是英文枚举（delivered / deliver_failed / …），
 // 与状态页共用 main/agent-status-view 的查表映射——已知值出双语标签、表外
 // 未知值原样透出。不在设置页再写一份裸枚举直出。
@@ -49,15 +49,26 @@ import { pickRecommendedIp } from '../network-address';
 // （pages/config/pure-logic.selftest.mjs 由 test:renderer 驱动）。
 import { restartRequiredFieldsDiffer } from '../../main/config-restart';
 import { changedEntriesOf, dirtySectionsOf } from './config/dirty';
+import { classifyConnectionTest, shouldPromptRetestAfterSave } from './config/connection-test-view';
 import { type NumRule, commitFromDraft, draftOrDisplay, settleDraft, withoutKey } from './config/num-draft';
 import { normalizeSearchTerm, searchResultsOf } from './config/search-index';
+// CF-07：端口失焦「已钳制」与「范围错误」互斥的判定（纯函数；0/负数/非数字仍报错）。
+import { portRangeErrorOf } from './config/port-range';
+// CF-09：右栏「当前生效」按当前分区生成（卡片外提，连接页四项不回归）。
+import EffectiveCard from './config/EffectiveCard';
+// CF-08：搜索范围配置（仅搜索字段 + 字段同义词）外提，主函数不再维护两张表。
+import { FIELD_SEARCH_KEYWORDS, searchFieldKeysOf } from './config/search-config';
 import { fieldErrorProps } from './config/agent-matrix';
 import AgentPermissionMatrix from './config/AgentPermissionMatrix';
 import ConfigSearchBox from './config/ConfigSearchBox';
 // Round10：本地模型配置分区（离线闭环的最后一环）——UI 与深链接收各自独立成文件，
 // 本页只留 import + 挂载，守住 size-caps 棘轮预算。
 import LocalModelSection from './config/LocalModelSection';
-import { useLocalModelDeepLink, useConnectionDeepLink } from './config/use-local-model-deeplink';
+// CF-10：关于页 IA 切片（两个带标题分组 + 默认折叠的诊断与维护）外提，
+// 字段/保存/搜索/深链口径不变，主函数只留一次挂载。
+import AboutSection from './config/AboutSection';
+import ConfigFooter from './config/ConfigFooter';
+import { useLocalModelDeepLink, useConnectionDeepLink, useConfigSectionDeepLink } from './config/use-local-model-deeplink';
 import { useConfigIo } from './config/use-config-io';
 // R7-B 第三刀（写路径出仓）：save / requestSave / 4 个写路径原子 / Ctrl+S 键盘
 // 绑定搬到 pages/config/use-config-writer.ts；其中的**判定**分支（保存前置三态、
@@ -72,6 +83,9 @@ import { useConfigWriter } from './config/use-config-writer';
 // 本页只留 hook 调用点（见下方「配置源层」）与两处 JSX 接线（错误行 / 同步提示）。
 import { listText } from './config/config-source';
 import { useConfigSource } from './config/use-config-source';
+import { rememberLanguageReloadView, takeLanguageReloadView } from './config/language-reload-view';
+// TR-05：检查更新终态文案走 local-agent/texts.ts（i18n.ts 零增量，zh/en 成对）。
+import { ltForLocale } from '../local-agent/texts';
 // T4：JS 显式 behavior 绕过 CSS 的 reduced-motion 兜底，调用点先问系统偏好。
 import { prefersReducedMotion } from '../utils/scroll-reduced';
 
@@ -99,6 +113,16 @@ function safeThemeStorage(): Storage | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * CF-14：外观 select 的初值必须与**实际已应用主题**同源。
+ * theme-init / main.tsx 的优先级是「localStorage → preload 注入的 config.theme
+ * 快照（bootTheme）→ system」；旧实现只看 localStorage，config.theme=dark 且
+ * 未写过 localStorage 时 data-theme=dark 而 select 显示「跟随系统」。
+ */
+function initialThemeMode(): ThemeMode {
+  return readStoredModeOrFallback(safeThemeStorage(), parseThemeMode(window.electronAPI?.bootTheme));
 }
 
 function Toggle({ id, label, checked, onChange }: {
@@ -168,6 +192,10 @@ const SECTION_KEYS: Record<SectionId, string[]> = {
   about: ['logLevel', 'autoStartExecutor', 'notifyEnabled', 'notifyQuietHoursEnabled', 'notifyQuietStart', 'notifyQuietEnd', 'uiLanguage'],
 };
 
+// CF-08：搜索键表 = 脏点键表 + 仅搜索字段（themeMode / autoLaunch）。
+// 两张表都在 pages/config/search-config.ts，避免主函数继续变大。
+const SEARCH_FIELD_KEYS = searchFieldKeysOf(SECTION_KEYS);
+
 // UI V5：左侧导航按「基础 / 运行时 / 系统」分组，组内保持原有 5 个分区顺序。
 // 分组标题走 cfgx.nav.*（11px / --text3），不再是每项下方的副标题。
 const NAV_GROUPS: { labelKey: string; sections: SectionId[] }[] = [
@@ -175,6 +203,16 @@ const NAV_GROUPS: { labelKey: string; sections: SectionId[] }[] = [
   { labelKey: 'cfgx.nav.runtime', sections: ['python', 'agent', 'localModel'] },
   { labelKey: 'cfgx.nav.system', sections: ['about'] },
 ];
+
+/** EN-01：语言切换重载时的视图快照（模块求值即消费，仅本次重载有效）。 */
+const languageReloadView = takeLanguageReloadView();
+/** 供模块级 languageChangeReloadsUi 读取当前分区（每次渲染同步）。 */
+let activeSectionForLanguageReload: SectionId = 'connection';
+
+function initialConfigSection(): SectionId {
+  const saved = languageReloadView?.section;
+  return SECTIONS.some((section) => section.id === saved) ? (saved as SectionId) : 'connection';
+}
 
 // UI V5：域名校验只做 UI 提示（不去重、不阻断保存）。字形规则与主进程
 // agent/domain-allowlist.ts 同源：至少一个点、标签首尾非连字符、无通配符。
@@ -197,17 +235,6 @@ const AGENT_VALUE_LABEL_KEYS: Record<string, string> = {
   'deploy-only': 'cfg.agent.taskDeployOnly',
   'isolated-runner': 'cfg.agent.taskIsolated',
 };
-
-/**
- * i18n-DESK-01：界面语言下拉的受控值——非法/缺失（手改配置文件、旧版残值）
- * 一律显示默认值「中文」，与主进程消毒层（ENUM_FIELDS fallback: 'zh'）同口径：
- * select 的 value 必须是它自己某个 option 的 value，否则浏览器会静默显示第一项，
- * 于是"盘上的值和界面显示的值不是一回事"。
- */
-function uiLanguageValue(raw: unknown): string {
-  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  return (UI_LANGUAGE_VALUES as readonly string[]).includes(v) ? v : UI_LANGUAGE_DEFAULT;
-}
 
 // ── V4-4（X-02）：配置改动清单 ──────────────────────────────────────
 // 字段 → i18n label 键（改动清单里显示人话字段名，不露内部键名）。
@@ -241,6 +268,10 @@ const FIELD_LABEL_KEYS: Array<[string, string]> = [
   ['notifyQuietHoursEnabled', 'cfg.gen.quietHoursTitle'],
   ['notifyQuietStart', 'cfg.gen.quietStart'],
   ['notifyQuietEnd', 'cfg.gen.quietEnd'],
+  // CF-08：即时生效字段（不存 form，走 localStorage / autolaunch IPC）也要能被
+  // 搜索命中并显示人话标签；它们不进 SECTION_KEYS，故不参与脏点与改动清单。
+  ['themeMode', 'cfg.gen.themeLabel'],
+  ['autoLaunch', 'cfg.gen.autoLaunchTitle'],
 ];
 
 /** 改动清单取值格式化：密钥一律掩码（改动清单不能变成密钥泄露面），数组
@@ -261,10 +292,11 @@ function formatDiffValue(t: (key: string, ...args: (string | number | boolean)[]
  */
 function languageChangeReloadsUi(before: unknown, after: unknown): boolean {
   const getLanguage = () => navigator.language;
-  return (
+  const changed =
     resolveRendererLocale(getLanguage, uiLanguageValue(before)) !==
-    resolveRendererLocale(getLanguage, uiLanguageValue(after))
-  );
+    resolveRendererLocale(getLanguage, uiLanguageValue(after));
+  if (changed) rememberLanguageReloadView(activeSectionForLanguageReload);
+  return changed;
 }
 
 function parseListText(value: string): string[] {
@@ -296,6 +328,11 @@ export default function ConfigPage() {
   const [saved, setSaved] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  // FR-04：未保存的私网地址被「测试连接」拦下时记下该地址——保存成功且地址
+  // 未再变动时提示「现在可以测试连接了」。随任何一次编辑/放弃/回滚清除。
+  // 同时记下**当时**的已保存地址：保存后的提示只在「地址确实被这次保存改掉、
+  // 且改成的正是被拦下的那个」时出现（判定见 connection-test-view.ts）。
+  const [retestPending, setRetestPending] = useState<{ testedUrl: string; savedBefore: string } | null>(null);
   // UI V5：「当前生效」卡片里的连接耗时（只测量本页测试动作，不新增 IPC）。
   const [testLatency, setTestLatency] = useState<number | null>(null);
   // UI V5：左栏设置搜索（仅本页本地态，不持久化）。
@@ -304,12 +341,14 @@ export default function ConfigPage() {
   const [pendingField, setPendingField] = useState<string | null>(null);
   // UI V5：失焦校验提示（仅 UI 提示，不改变既有 clamp/save 语义）。
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [active, setActive] = useState<SectionId>('connection');
+  const [active, setActive] = useState<SectionId>(initialConfigSection);
+  activeSectionForLanguageReload = active;
   // DSK-04：开机自启走独立 IPC（autolaunch:get/set，即时生效，不经保存按钮），
   // 与托盘菜单的「开机自启」复选框同源（setAutoLaunch 后主进程会 rebuildMenu）。
   const [autoLaunch, setAutoLaunch] = useState(false);
-  // ⑤ 主题模式：渲染层 localStorage 偏好（不经后端 config 保存链路），切换即生效。
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => readStoredMode(safeThemeStorage()));
+  // ⑤ 主题模式：localStorage 偏好，缺失时回落 preload 的 config.theme 快照
+  //（与 theme-init/main.tsx 的 data-theme 解析同一优先级，CF-14）；切换即生效。
+  const [themeMode, setThemeMode] = useState<ThemeMode>(initialThemeMode);
   // DSK-05 / 拓展包 / 5.2：检查更新、配置导出导入、诊断报告导出的 state 与
   // 写路径已归 pages/config/use-config-io.ts（R7-B 第一刀，见下方 hook 调用点）。
   // autoLaunch 的真值留在页面：它由 loadConfig() 首屏播种（读路径）。
@@ -322,6 +361,8 @@ export default function ConfigPage() {
   // 合法值）；blur 才走完整 parseBoundedInt（空串=回落默认、越界钳制）并清
   // 草稿——「所见即所存」的保存语义不变，输入过程中不再被回填打断。
   const [numDrafts, setNumDrafts] = useState<Record<string, string>>({});
+  // EN-01：语言重载后恢复 .cfg-scroll 的滚动位置（只消费一次视图快照）。
+  const scrollRestoredRef = useRef(false);
   // P3-7：失焦钳制的一次性可读提示（key=字段名，渲染于对应字段 hint 位）。
   // 向导对同场景有显式 portRange/portRequired 错误条，设置页此前静默改写，
   // 用户不知道自己填的值被改了。6s 自动消退（同 checkMsg 的 timer 纪律）。
@@ -362,12 +403,15 @@ export default function ConfigPage() {
    * 数值输入 onBlur：完整 parseBoundedInt 收口（空串=默认/越界钳制）+ 清草稿。
    * P3-7：越界钳制不再静默——原始输入是合法整数但被改写时给一次性提示
    * （空串/非数字回落默认是「未指定」既定语义，不算钳制，不打扰）。
+   * CF-07：返回收口结果，调用方（端口）据 settled.parsed 做范围校验，
+   * 不再拿钳制前的原始值再报一次范围错误。
    */
-  function numBlur(key: string, rule: NumRule, raw: string): void {
+  function numBlur(key: string, rule: NumRule, raw: string): { parsed: number; clamped: boolean } {
     setNumDrafts((d) => withoutKey(d, key));
     const settled = settleDraft(rule, raw);
     if (settled.clamped) reportClamp(key, settled.parsed);
     set(key, settled.parsed);
+    return settled;
   }
   const changedEntries = useMemo(
     () => changedEntriesOf(form, savedForm, FIELD_LABEL_KEYS),
@@ -401,6 +445,7 @@ export default function ConfigPage() {
   // 不依赖它（也不读 saving / saveError）。
   const { loaded, loadError, localIPs, externalSyncMsg, loadConfig } = useConfigSource({
     t,
+    locale,
     form,
     savedForm,
     setForm,
@@ -456,7 +501,7 @@ export default function ConfigPage() {
   function set(key: string, value: unknown) {
     setForm((f) => ({ ...f, [key]: value }));
     setSaved(false);
-    if (key === 'adminApiUrl') setTestResult(null);
+    if (key === 'adminApiUrl') { setTestResult(null); setRetestPending(null); }
     // 用户重新编辑即清掉该字段上一次的失焦校验提示（不再持续报旧错）。
     setFieldErrors((prev) => withoutKey(prev, key));
   }
@@ -493,15 +538,14 @@ export default function ConfigPage() {
     else clearFieldError(key);
   }
 
-  /** UI V5：端口区间校验——与保存路径的 1–65535 钳制同口径，但不阻断。 */
-  function validatePortRange(raw: string): void {
-    const trimmed = raw.trim();
-    if (trimmed === '') {
-      clearFieldError('executorPort');
-      return;
-    }
-    const n = Number.parseInt(trimmed, 10);
-    if (!Number.isFinite(n) || n < 1 || n > 65535) {
+  /**
+   * UI V5：端口区间校验——与保存路径的 1–65535 钳制同口径，但不阻断。
+   * CF-07：`raw` 是用户原始输入，`settled` 是失焦收口后真正写进表单的值。
+   * 99999 已被钳成 65535 并由 clampNotice 显示「已调整为 65535」，此时不再
+   * 叠一条红色「端口范围」把钳制结果说成非法；0/负数/非数字仍按原规则报错。
+   */
+  function validatePortRange(raw: string, settled: number): void {
+    if (portRangeErrorOf({ raw, settled, min: EXECUTOR_PORT.min, max: EXECUTOR_PORT.max })) {
       setFieldError('executorPort', t('cfgx.validation.port'));
     } else {
       clearFieldError('executorPort');
@@ -550,17 +594,24 @@ export default function ConfigPage() {
   // 体内读 `.current`，自己从不赋值。故「每次 render 刷新成最新 requestSave」
   // 仍由下面那一行赋值承担，与拆分前逐字一致。
   //
-  // Alt+1..5 的分区表与 setActive 是页面的（hook 只管"按键 → 序号"）；
+  // Alt+1..6 的分区表与 setActive 是页面的（hook 只管"按键 → 序号"）；
   // onSwitchSection 用 useCallback([]) 锁住身份，否则键盘 effect 每渲染重挂。
+  // CF-13：序号可能来自 Alt+7..9（hook 按 1–9 收键），越界时保持当前分区。
   const onSwitchSection = useCallback((index: number) => {
-    setActive(SECTIONS[index].id);
+    setActive((prev) => SECTIONS[index]?.id ?? prev);
   }, []);
   // 工作台「去配置本地模型」：切 tab 后落到本分区（早到事件由 pending 标记补跳）。
-  useLocalModelDeepLink(useCallback(() => setActive('localModel'), []));
+  const localModelFromWorkbench = useLocalModelDeepLink(useCallback(() => setActive('localModel'), []));
   useConnectionDeepLink(useCallback(() => setActive('connection'), []));
+  // LG-25「相关设置」：历史页直达 Python / 网络分区（白名单由 hook 保证）。
+  useConfigSectionDeepLink(useCallback((section) => setActive(section), []));
   // 初值只服务于"首次渲染、监听器尚未可能被触发"的那一瞬（渲染期紧接着就被
   // 赋值成真正的 requestSave）——留空实现在于让类型不必带 null 分支。
   const requestSaveRef = useRef<() => Promise<void>>(async () => {});
+  // CF-11：确认条关闭后的焦点归还目标（保存按钮在确认条打开期间 disabled，
+  // 「查看更改」是同一 footer 里的可聚焦兜底）。
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+  const viewChangesRef = useRef<HTMLButtonElement>(null);
   // T1：确认条开合由页面写入 ref，hook 在事件体内读最新值（避免解构语句内 TDZ）。
   const confirmOpenRef = useRef(false);
   const {
@@ -574,11 +625,18 @@ export default function ConfigPage() {
   requestSaveRef.current = requestSave;
 
   async function test() {
-    setTesting(true); setTestResult(null); setTestLatency(null);
+    setTesting(true); setTestResult(null); setTestLatency(null); setRetestPending(null);
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // 地址在请求期间被改动时，结果与输入框不再对应——丢弃，不给出错误的保存引导。
+    const testedUrl = String(form.adminApiUrl || '').trim();
     try {
       const r = await window.electronAPI.testConnection(String(form.adminApiUrl || ''));
       setTestResult(r);
+      // FR-04：未保存的私网地址被安全策略拦下不是「连接失败」——记下地址，由
+      // 行内改用中性提示 + 保存入口（文案归类见 connection-test-view.ts）。
+      if (classifyConnectionTest(r).needsSave) {
+        setRetestPending({ testedUrl, savedBefore: String(savedForm.adminApiUrl ?? '') });
+      }
       if (r.ok) {
         const finishedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
         setTestLatency(Math.max(0, Math.round(finishedAt - startedAt)));
@@ -603,6 +661,7 @@ export default function ConfigPage() {
     for (const timer of Object.values(clampTimersRef.current)) clearTimeout(timer);
     clampTimersRef.current = {};
     setTestResult(null);
+    setRetestPending(null);
     setShowDiff(false);
     setSaveError(null);
   }
@@ -629,6 +688,7 @@ export default function ConfigPage() {
   // 分支判定本身在 pages/config/io-result.ts（纯函数，可真执行断言）。
   const updateCheckTexts = {
     initiated: t('cfg.gen.checkInitiated'),
+    upToDate: (version: string) => ltForLocale(locale, 'cfgx.checkUpToDate', version),
     unsupportedInstall: t('cfg.gen.updateUnsupportedInstall'),
     unsupportedSentinel: 'UPDATER_UNSUPPORTED_INSTALL',
   };
@@ -664,7 +724,12 @@ export default function ConfigPage() {
   // 搜索范围 = 分区名 + 该分区字段名（标签走既有双语表）。空词不显示结果。
   const searchTerm = normalizeSearchTerm(searchQuery);
   const searchResults = searchResultsOf({
-    query: searchTerm, sections: SECTIONS, sectionKeys: SECTION_KEYS, fieldLabelKeys: FIELD_LABEL_KEYS, t,
+    query: searchTerm,
+    sections: SECTIONS,
+    sectionKeys: SEARCH_FIELD_KEYS,
+    fieldLabelKeys: FIELD_LABEL_KEYS,
+    fieldKeywords: FIELD_SEARCH_KEYWORDS,
+    t,
   });
 
   function pickSearchResult(result: { kind: 'section' | 'field'; id: string; section: SectionId }): void {
@@ -683,51 +748,36 @@ export default function ConfigPage() {
   // （含连接/网络/并发与 5 个 Python 字段，不与实际重启行为漂移）。
   const effectiveRestartDirty = restartRequiredFieldsDiffer(savedForm, form);
 
-  const renderEffective = () => (
-    <div className="cfgx-effective">
-      <div className="cfgx-effective-title">
-        <Icon name="activity" className="icon-xs" /> {t('cfgx.effective.title')}
-      </div>
-      <div className={`cfgx-effective-status ${testResult ? (testResult.ok ? 'is-ok' : 'is-fail') : 'is-idle'}`} role="status">
-        <Icon name={testResult ? (testResult.ok ? 'check' : 'close') : 'clock'} className="icon-xs" />
-        <span>
-          {testResult
-            ? (testResult.ok ? t('cfgx.status.connected') : t('cfgx.status.failed'))
-            : t('cfgx.status.untested')}
-        </span>
-        {testResult?.ok && testLatency !== null && (
-          <span className="cfgx-effective-latency">{t('cfgx.status.latency', testLatency)}</span>
-        )}
-      </div>
-      {testResult && !testResult.ok && testResult.message && (
-        <div className="cfgx-effective-msg">{testResult.message}</div>
-      )}
-      <dl className="cfgx-effective-list">
-        <div className="cfgx-effective-item">
-          <dt>{t('cfgx.effective.platform')}</dt>
-          <dd>{String(savedForm.adminApiUrl || '—')}</dd>
-        </div>
-        <div className="cfgx-effective-item">
-          <dt>{t('cfgx.effective.public')}</dt>
-          <dd>{String(savedForm.executorAddressPublic || '—')}</dd>
-        </div>
-        <div className="cfgx-effective-item">
-          <dt>{t('cfgx.effective.concurrency')}</dt>
-          <dd>{displayNumber(savedForm.maxConcurrentTasks, MAX_CONCURRENT_TASKS.fallback)}</dd>
-        </div>
-        <div className="cfgx-effective-item">
-          <dt>{t('cfgx.effective.agent')}</dt>
-          <dd data-raw-enum={String(savedForm.agentPermissionProfile || 'minimal')}>
-            {agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}
-          </dd>
-        </div>
-      </dl>
-      {isDirty && effectiveRestartDirty && (
-        <div className="cfgx-effective-restart">
-          <Icon name="warning" className="icon-xs" /> {t('cfgx.effective.restart')}
-        </div>
-      )}
-    </div>
+  // FR-04：当前这条测试结果是否为「未保存的私网地址被拦下」。此时不按失败呈现
+  //（行内给中性提示 + 保存入口；右栏「当前生效」回到「未测试」且不回显拒绝原文）。
+  // 被拦下的那条结果在地址保存后即**过期**：此后不再显示「保存后即可测试」，
+  // 改为下面的「现在可以测试连接了」——保存流程本身（use-config-writer）
+  // 不认识连接测试状态，这一步换页在渲染期由 savedForm 派生，不新增 effect
+  //（本页 useEffect 的声明序号是被 selftest 钉住的语义，见 use-config-source 头注）。
+  const blockedResult = testResult !== null && classifyConnectionTest(testResult).needsSave;
+  const blockedAddressSaved = retestPending !== null
+    && String(savedForm.adminApiUrl ?? '').trim() === retestPending.testedUrl;
+  const needsSaveNotice = blockedResult && !blockedAddressSaved;
+  // 右栏「当前生效」状态卡所依据的结果：被拦下的那一条不参与（它不是连接结果）。
+  const effectiveResult = blockedResult ? null : testResult;
+  // FR-04：保存成功后的「现在可以测试连接了」——地址刚被保存且此前未能测试。
+  // 三个条件（此前被拦下 / 已保存地址变成了被拦下的那个 / 表单已无未保存改动）
+  // 缺一不提示，其它任何保存都不会冒出这句话。
+  const promptRetest = retestPending !== null
+    && shouldPromptRetestAfterSave({
+      pendingRetest: true,
+      testedUrl: retestPending.testedUrl,
+      savedBefore: retestPending.savedBefore,
+      savedAfter: savedForm.adminApiUrl,
+    })
+    && !isDirty;
+
+  // CF-09：连接页「当前生效」的 Agent 档位——可见文本走双语，原枚举退到
+  // data-*（agent-matrix.selftest 钉住这个契约，节点由 EffectiveCard 挂载）。
+  const agentRawNode = (
+    <dd data-raw-enum={String(savedForm.agentPermissionProfile || 'minimal')}>
+      {agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}
+    </dd>
   );
 
   if (!loaded) return (
@@ -788,14 +838,22 @@ export default function ConfigPage() {
 
       {/* 内容区 */}
       <div className="cfg-body">
-        <div className="cfg-scroll">
+        <div
+          className="cfg-scroll"
+          ref={(node) => {
+            if (!node || scrollRestoredRef.current) return;
+            scrollRestoredRef.current = true;
+            const top = languageReloadView?.scrollTop ?? 0;
+            if (top > 0) requestAnimationFrame(() => { node.scrollTop = top; });
+          }}
+        >
           <div className="cfg-scroll-inner">
 
           {/* NETOPT-7⑤：首屏配置读取失败——脱离「加载中」后必须把原因呈现出来，
               否则用户看到的是一张"空表单"而无从知晓读取失败（复用 cfg-save-error
               同型错误行；不与保存失败的 state 合并，避免文案前缀撒谎）。 */}
           {loadError && (
-            <div className="cfg-save-error" role="alert">
+            <div className="cfg-save-error" role="alert" data-testid="cfg-load-error">
               <Icon name="warning" className="icon-xs" /> {loadError}
               {/* P3-10：读取失败给重试入口（对齐 History/Apps/日志区口径）——
                   此前只能重启应用来重载窗口。 */}
@@ -836,9 +894,43 @@ export default function ConfigPage() {
                         {testing ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.conn.testing')}</> : <><Icon name="zap" /> {t('cfg.conn.test')}</>}
                       </button>
                     </div>
-                    {testResult && (
+                    {testResult && needsSaveNotice && (
+                      <div className="cfgx-needs-save" role="status" data-testid="cfg-private-addr-notice">
+                        <Icon name="clock" className="icon-xs" />
+                        <span className="cfgx-needs-save-text">{t('cfg.conn.privateNeedsSave')}</span>
+                        {/* 复用页脚同一条保存流程（requestSave：含运行中执行器的重启
+                            确认条与全部保存前校验），禁用条件与页脚「保存配置」逐字一致。 */}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid="cfg-private-addr-save"
+                          onClick={() => void requestSave()}
+                          disabled={saving || checkingSaveImpact || !isDirty || saveImpact !== null}
+                        >
+                          {saving ? t('cfg.footer.saving') : t('cfg.conn.privateSaveAction')}
+                        </button>
+                      </div>
+                    )}
+                    {testResult && !needsSaveNotice && (
                       <div className={`test-result ${testResult.ok ? 'ok' : 'fail'}`}>
                         <Icon name={testResult.ok ? 'check' : 'close'} className="icon-xs" /> {testResult.message}
+                      </div>
+                    )}
+                    {/* FR-04(c)：地址刚被保存、此前被拦下的那次测试现在可以做了。
+                        只在 promptRetest 为真时出现（其它保存不会有这句提示）。 */}
+                    {promptRetest && (
+                      <div className="cfgx-needs-save is-ready" role="status" data-testid="cfg-retest-ready">
+                        <Icon name="check" className="icon-xs" />
+                        <span className="cfgx-needs-save-text">{t('cfg.conn.retestReady')}</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid="cfg-retest-action"
+                          onClick={() => void test()}
+                          disabled={testing}
+                        >
+                          {testing ? t('cfg.conn.testing') : t('cfg.conn.retestAction')}
+                        </button>
                       </div>
                     )}
                   </SettingRow>
@@ -869,7 +961,7 @@ export default function ConfigPage() {
                       hint={t('cfg.gen.nameHint')}
                       compact
                     >
-                      <input aria-label={t('cfg.gen.nameLabel')} {...fieldErrorProps(fieldErrors, 'executorName')} placeholder="my-executor-1"
+                      <input aria-label={t('cfg.gen.nameLabel')} {...fieldErrorProps(fieldErrors, 'executorName')} placeholder={t('cfg.gen.namePlaceholder')}
                         value={String(form.executorName || '')}
                         onChange={(e) => set('executorName', e.target.value)}
                         onBlur={(e) => validateRequired('executorName', e.target.value)} />
@@ -901,7 +993,19 @@ export default function ConfigPage() {
               </div>
 
               <aside className="cfg-aside">
-                {renderEffective()}
+                <EffectiveCard
+                  section="connection"
+                  saved={savedForm}
+                  agentLabel={agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}
+                  agentRawNode={agentRawNode}
+                  portFallback={EXECUTOR_PORT.fallback}
+                  concurrencyFallback={MAX_CONCURRENT_TASKS.fallback}
+                  effectiveResult={effectiveResult}
+                  testLatency={testLatency}
+                  isDirty={isDirty}
+                  restartDirty={effectiveRestartDirty}
+                  t={t}
+                />
                 {/* G-01 同源引导：首次配置的三步路标（宽屏右栏/窄屏文末）。
                     UI V5 审计：默认收起为一行 summary，避免与「当前生效」抢首屏；
                     内容（三步 + 重跑向导）完整保留，展开即可见。 */}
@@ -978,7 +1082,10 @@ export default function ConfigPage() {
                           回填默认；显示层仍走 numValue（脏值回落默认）。 */}
                       <input aria-label={t('cfg.net.portLabel')} {...fieldErrorProps(fieldErrors, 'executorPort')} type="number" min={1} max={65535} value={numValue('executorPort', form.executorPort, EXECUTOR_PORT.fallback)}
                         onChange={(e) => numChange('executorPort', EXECUTOR_PORT, e.target.value)}
-                        onBlur={(e) => { numBlur('executorPort', EXECUTOR_PORT, e.target.value); validatePortRange(e.target.value); }} />
+                        onBlur={(e) => {
+                          const settled = numBlur('executorPort', EXECUTOR_PORT, e.target.value);
+                          validatePortRange(e.target.value, settled.parsed);
+                        }} />
                     </SettingRow>
                   </div>
                 </div>
@@ -1061,7 +1168,19 @@ export default function ConfigPage() {
               </div>
 
               <aside className="cfg-aside">
-                {renderEffective()}
+                <EffectiveCard
+                  section="network"
+                  saved={savedForm}
+                  agentLabel={agentValueLabel(savedForm.agentPermissionProfile, 'minimal')}
+                  agentRawNode={agentRawNode}
+                  portFallback={EXECUTOR_PORT.fallback}
+                  concurrencyFallback={MAX_CONCURRENT_TASKS.fallback}
+                  effectiveResult={effectiveResult}
+                  testLatency={testLatency}
+                  isDirty={isDirty}
+                  restartDirty={effectiveRestartDirty}
+                  t={t}
+                />
               </aside>
             </div>
           )}
@@ -1405,243 +1524,34 @@ export default function ConfigPage() {
             </div>
           )}
 
-          {active === 'localModel' && <LocalModelSection t={t} onProvidersChanged={loadConfig} />}
+          {active === 'localModel' && <LocalModelSection t={t} onProvidersChanged={loadConfig} fromWorkbench={localModelFromWorkbench} />}
 
-          {/* B-03：原「基本设置」更名「关于与更新」——executorName/maxConcurrentTasks
-              已迁入「连接与身份」，此处收拢低频运维项：日志、自启/通知三开关、
-              版本更新（DSK-05 手动检查）；autoLaunch 走独立 IPC 即时生效不经保存。 */}
+          {/* CF-10：关于页 IA 切片——8 个字段与三张运维卡的行为不变，
+              分组重排 + 诊断与维护默认折叠把页高压回 ≤1200（见 AboutSection.tsx）。 */}
           {active === 'about' && (
-            <div className="cfg-section">
-              <PageHeader
-                icon={<Icon name="gear" />}
-                title={t('cfg.about.title')}
-                meta={t('cfg.about.subtitle')}
-              />
-
-              <div className="cfg-main">
-              <div className="cfgx-panel">
-                {/* i18n-DESK-01：界面语言（可切换，默认跟随系统）。放在「关于与更新」
-                    分区的首组：它是全应用级偏好，与下方日志级别同属低频设置项。
-                    三个选项 = config 键 uiLanguage 的三个合法取值。 */}
-                <div className="cfgx-group">
-                  <div className="cfgx-group-title">{t('cfg.gen.groupInterface')}</div>
-                  <SettingRow
-                    label={t('cfg.gen.uiLanguageLabel')}
-                    field="uiLanguage"
-                    hint={t('cfg.gen.uiLanguageHint')}
-                  >
-                    <select aria-label={t('cfg.gen.uiLanguageLabel')} className="input"
-                      value={uiLanguageValue(form.uiLanguage)}
-                      onChange={(e) => set('uiLanguage', e.target.value)}>
-                      <option value="zh">{t('cfg.gen.uiLanguageZh')}</option>
-                      <option value="en">{t('cfg.gen.uiLanguageEn')}</option>
-                      <option value="auto">{t('cfg.gen.uiLanguageAuto')}</option>
-                    </select>
-                  </SettingRow>
-                  {/* ⑤ 外观主题：三态，默认跟随系统；localStorage 持久化，切换即生效（不经保存链路）。 */}
-                  <SettingRow label={t('cfg.gen.themeLabel')} field="themeMode">
-                    <select aria-label={t('cfg.gen.themeLabel')} className="input"
-                      value={themeMode}
-                      onChange={(e) => applyThemeMode(e.target.value as ThemeMode)}>
-                      <option value="light">{t('cfg.gen.themeLight')}</option>
-                      <option value="dark">{t('cfg.gen.themeDark')}</option>
-                      <option value="system">{t('cfg.gen.themeSystem')}</option>
-                    </select>
-                  </SettingRow>
-                </div>
-
-                <div className="cfgx-group">
-                  <div className="cfgx-group-title">{t('cfg.gen.groupLog')}</div>
-                  <SettingRow
-                    label={t('cfg.gen.logLevelLabel')}
-                    field="logLevel"
-                    hint={t('cfg.gen.logHint')}
-                  >
-                    {/* P3-1：logLevel 此前是没有任何消费者的死字段（向导硬编码 info、
-                        设置页无入口、executor-node logger 也不读 LOG_LEVEL）。现已
-                        两端打通：桌面文件日志 + 子进程 winston 均按此级别输出。 */}
-                    <select aria-label={t('cfg.gen.logLevelLabel')} className="input"
-                      value={['debug', 'info', 'error'].includes(String(form.logLevel))
-                        ? String(form.logLevel) : 'info'}
-                      onChange={(e) => set('logLevel', e.target.value)}>
-                      <option value="debug">{t('cfg.gen.logDebug')}</option>
-                      <option value="info">{t('cfg.gen.logInfo')}</option>
-                      <option value="error">{t('cfg.gen.logError')}</option>
-                    </select>
-                  </SettingRow>
-                </div>
-
-                <div className="cfgx-group">
-                  <div className="cfgx-group-title">{t('cfgx.nav.system')}</div>
-                  <SettingRow
-                    label={t('cfg.gen.autoRunTitle')}
-                    field="autoStartExecutor"
-                    hint={t('cfg.gen.autoRunDesc')}
-                  >
-                    <Toggle id="autoStart" label={t('cfg.gen.autoRunTitle')} checked={Boolean(form.autoStartExecutor)}
-                      onChange={(v) => set('autoStartExecutor', v)} />
-                  </SettingRow>
-
-                  {/* I-04：即时生效/需保存两种契约——autolaunch 独立 IPC 即时生效，
-                      界面必须标注，否则与旁边需保存的开关无从区分 */}
-                  <SettingRow
-                    label={<>{t('cfg.gen.autoLaunchTitle')}<span className="cfg-inline-tag">{t('cfg.gen.instantTag')}</span></>}
-                    field="autoLaunch"
-                    hint={t('cfg.gen.autoLaunchDesc')}
-                  >
-                    {typeof window.electronAPI.getAutoLaunch === 'function' ? (
-                      <Toggle id="autoLaunch" label={t('cfg.gen.autoLaunchTitle')} checked={autoLaunch}
-                        onChange={(v) => void toggleAutoLaunch(v)} />
-                    ) : (
-                      <span className="unsupported-label">{t('cfg.gen.unsupported')}</span>
-                    )}
-                  </SettingRow>
-
-                  <SettingRow
-                    label={t('cfg.gen.notifyTitle')}
-                    field="notifyEnabled"
-                    hint={t('cfg.gen.notifyDesc')}
-                  >
-                    <Toggle id="notifyEnabled" label={t('cfg.gen.notifyTitle')} checked={form.notifyEnabled !== false}
-                      onChange={(v) => set('notifyEnabled', v)} />
-                  </SettingRow>
-
-                  {/* ③ 静默时段：开关默认关；起止双时间选择器，跨夜区间由规则层判定。 */}
-                  <SettingRow
-                    label={t('cfg.gen.quietHoursTitle')}
-                    field="notifyQuietHoursEnabled"
-                    hint={t('cfg.gen.quietHoursDesc')}
-                  >
-                    <Toggle id="notifyQuietHoursEnabled" label={t('cfg.gen.quietHoursTitle')}
-                      checked={form.notifyQuietHoursEnabled === true}
-                      onChange={(v) => set('notifyQuietHoursEnabled', v)} />
-                  </SettingRow>
-                  <SettingRow label={t('cfg.gen.quietHoursTitle')} field="notifyQuietStart">
-                    <div className="cfg-time-row">
-                      <input
-                        type="time"
-                        aria-label={t('cfg.gen.quietStart')}
-                        className="input"
-                        disabled={form.notifyQuietHoursEnabled !== true}
-                        value={String(form.notifyQuietStart ?? '22:00')}
-                        onChange={(e) => set('notifyQuietStart', e.target.value)}
-                      />
-                      <input
-                        type="time"
-                        aria-label={t('cfg.gen.quietEnd')}
-                        className="input"
-                        disabled={form.notifyQuietHoursEnabled !== true}
-                        value={String(form.notifyQuietEnd ?? '08:00')}
-                        onChange={(e) => set('notifyQuietEnd', e.target.value)}
-                      />
-                    </div>
-                  </SettingRow>
-                </div>
-              </div>
-              </div>
-
-              <aside className="cfg-aside">
-                {/* DSK-05：手动检查更新（自动检查为启动后延迟 30s，仅生产包启用）。
-                    V4-3：低频运维项收进右上下文栏（宽屏）/文末（窄屏）。 */}
-                <div className="cfg-group">
-                  <div className="cfg-group-title">{t('cfg.about.groupUpdate')}</div>
-                  <div className="cfg-field">
-                    <div className="cfg-row">
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={checkUpdate}
-                        disabled={checking || typeof window.electronAPI.checkForUpdate !== 'function'}
-                      >
-                        {checking ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.gen.checking')}</> : <><Icon name="refresh" /> {t('cfg.gen.checkUpdate')}</>}
-                      </button>
-                    </div>
-                    {checkMsg && <span className="cfg-hint" role="status">{checkMsg}</span>}
-                  </div>
-                </div>
-
-                {/* 拓展包：配置备份（导出/导入）。与「检查更新」同栏收拢的低频
-                    运维项；导出走主进程 saveDialog（掩码配置，token 不落明文），
-                    导入成功后由 importConfig() 重读配置刷新整页表单。 */}
-                <div className="cfg-group">
-                  <div className="cfg-group-title">{t('cfg.about.groupBackup')}</div>
-                  <div className="cfg-field">
-                    <div className="cfg-row">
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => void exportConfig()}
-                        disabled={ioBusy !== null || !ioSupported}
-                        title={!ioSupported ? t('cfg.gen.unsupported') : undefined}
-                      >
-                        {ioBusy === 'export'
-                          ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.io.exporting')}</>
-                          : <><Icon name="download" /> {t('cfg.io.export')}</>}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => void importConfig()}
-                        disabled={ioBusy !== null || !ioSupported}
-                        title={!ioSupported ? t('cfg.gen.unsupported') : undefined}
-                      >
-                        {ioBusy === 'import'
-                          ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.io.importing')}</>
-                          : <><Icon name="upload" /> {t('cfg.io.import')}</>}
-                      </button>
-                    </div>
-                    <span className="cfg-hint">{t('cfg.about.backupHint')}</span>
-                    {ioMsg && (
-                      <div
-                        className={ioMsg.kind === 'ok' ? 'test-result ok' : 'test-result fail'}
-                        role={ioMsg.kind === 'ok' ? 'status' : 'alert'}
-                      >
-                        <Icon name={ioMsg.kind === 'ok' ? 'check' : 'warning'} className="icon-xs" /> {ioMsg.text}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* PLAN-EXECUTOR-DESKTOP-UX 5.2：诊断报告。
-                    报障的第一句话永远是「把日志发我」，但日志里没有版本、没有
-                    配置、没有工作目录状态——运维得追问四五轮才能开工。这里一次
-                    打包现场（脱敏配置 + 健康 + 目录可写性 + 剩余空间 + 最近日志），
-                    用户点一下就能给出全部信息。 */}
-                <div className="cfg-group">
-                  <div className="cfg-group-title">{t('cfg.about.groupDiagnostics')}</div>
-                  <div className="cfg-field">
-                    {/* PLAN-EXECUTOR-DESKTOP-UX 5.1：健康检查面板。纯展示层——
-                        数据来自主进程对**同一份** buildDiagnosticReport 输出的
-                        投影（runtime/health/workDir）+ 既有 python-env-status +
-                        既有 test-connection；渲染层不自行采集任何指标。
-                        放在诊断组内导出按钮之上：先看"当前怎么样"，再看"要不要打包"。 */}
-                    <HealthPanelCard apiUrl={String(savedForm.adminApiUrl || '')} />
-                    <div className="cfg-row">
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => void exportDiagnostics()}
-                        disabled={diagBusy || !diagSupported}
-                        title={!diagSupported ? t('cfg.gen.unsupported') : undefined}
-                      >
-                        {diagBusy
-                          ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.io.diagnosticExporting')}</>
-                          : <><Icon name="download" /> {t('cfg.io.diagnosticExport')}</>}
-                      </button>
-                    </div>
-                    <span className="cfg-hint">{t('cfg.about.diagnosticsHint')}</span>
-                    {diagMsg && (
-                      <div
-                        className={diagMsg.kind === 'ok' ? 'test-result ok' : 'test-result fail'}
-                        role={diagMsg.kind === 'ok' ? 'status' : 'alert'}
-                      >
-                        <Icon name={diagMsg.kind === 'ok' ? 'check' : 'warning'} className="icon-xs" /> {diagMsg.text}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </aside>
-            </div>
+            <AboutSection
+              t={t}
+              locale={locale}
+              form={form}
+              savedForm={savedForm}
+              themeMode={themeMode}
+              autoLaunch={autoLaunch}
+              set={set}
+              applyThemeMode={applyThemeMode}
+              toggleAutoLaunch={toggleAutoLaunch}
+              checking={checking}
+              checkMsg={checkMsg}
+              checkUpdate={checkUpdate}
+              ioBusy={ioBusy}
+              ioMsg={ioMsg}
+              ioSupported={ioSupported}
+              exportConfig={exportConfig}
+              importConfig={importConfig}
+              diagBusy={diagBusy}
+              diagMsg={diagMsg}
+              diagSupported={diagSupported}
+              exportDiagnostics={exportDiagnostics}
+            />
           )}
 
           </div>
@@ -1657,6 +1567,8 @@ export default function ConfigPage() {
             confirmLabel={saveImpact === 'running' ? t('cfg.impact.confirmRunning') : t('cfg.impact.confirmAnyway')}
             cancelLabel={t('cfg.impact.cancel')}
             confirmDisabled={saving}
+            returnFocusRef={saveButtonRef}
+            fallbackFocusSelector=".cfg-footer button:not(:disabled)"
             onConfirm={() => void save()}
             onCancel={() => setSaveImpact(null)}
           />
@@ -1678,42 +1590,23 @@ export default function ConfigPage() {
           </div>
         )}
 
-        {/* 底部保存栏 */}
-        <div className="cfg-footer">
-          <div className="cfg-footer-inner">
-          {saveError && (
-            <div className="cfg-save-error" role="alert"><Icon name="warning" className="icon-xs" /> {saveError}</div>
-          )}
-          {saved && !isDirty && <div className="saved-toast"><Icon name="check" className="icon-xs" /> {t('cfg.footer.savedToast')}</div>}
-          {isDirty && (
-            <>
-              <div className="cfgx-footer-dirty">
-                <span className="cfg-unsaved" role="status"><span aria-hidden="true" />{t('cfgx.dirty.count', changedEntries.length)}</span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setShowDiff((v) => !v)}
-                aria-expanded={showDiff}
-              >
-                <Icon name={showDiff ? 'chevron-down' : 'chevron-right'} className="icon-xs" />
-                {t('cfg.footer.viewChanges', changedEntries.length)}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={discardChanges}
-                disabled={saving || checkingSaveImpact}
-              >
-                {t('cfg.footer.discard')}
-              </button>
-            </>
-          )}
-          <button className="btn btn-primary btn-lg" onClick={requestSave} disabled={saving || checkingSaveImpact || !isDirty || saveImpact !== null}>
-            {saving ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.footer.saving')}</> : checkingSaveImpact ? t('cfg.footer.checkingStatus') : t('cfg.footer.save')}
-          </button>
-          </div>
-        </div>
+        {/* 底部保存栏（纯展示组件外提，守 ConfigPage 函数体 size-cap；CF-11 的焦点 ref 在此接线） */}
+        <ConfigFooter
+          t={t}
+          isDirty={isDirty}
+          changedCount={changedEntries.length}
+          showDiff={showDiff}
+          saving={saving}
+          checkingSaveImpact={checkingSaveImpact}
+          saveImpact={saveImpact}
+          saveError={saveError}
+          saved={saved}
+          onToggleDiff={() => setShowDiff((v) => !v)}
+          onDiscard={discardChanges}
+          onRequestSave={() => void requestSave()}
+          saveButtonRef={saveButtonRef}
+          viewChangesRef={viewChangesRef}
+        />
       </div>
     </div>
   );

@@ -78,7 +78,7 @@ apps/admin-web/
 
 ## 路由总表（核实于 src/router.tsx）
 
-32 条路由，全部 lazy。除 `/login` 与 `/auth/sso/complete` 外都挂在 `PrivateRoute + MainLayout` 下；标 **Admin** 的额外包一层 `RequireAdmin`。
+页面路由按需加载。除 `/login` 与 `/auth/sso/complete` 外都挂在 `PrivateRoute + MainLayout` 下；标 **Admin** 的额外包一层 `RequireAdmin`。
 
 | 路径 | 页面组件 | 守卫 |
 |---|---|---|
@@ -98,6 +98,8 @@ apps/admin-web/
 | `/executors` | ExecutorListPage | PrivateRoute |
 | `/executors/install` | ExecutorInstallWizardPage | PrivateRoute + **Admin** |
 | `/executors/:id` | ExecutorDetailPage | PrivateRoute |
+| `/nodes` | NodeManagementPage | PrivateRoute + **Admin** |
+| `/client-employees` | ClientEmployeesPage | PrivateRoute，数据按节点归属分流 |
 | `/executor-packages` | ExecutorPackagesPage | PrivateRoute + **Admin** |
 | `/registry` | RegistryPage | PrivateRoute |
 | `/applications`、`/applications/:id` | ApplicationListPage / ApplicationDetailPage | PrivateRoute |
@@ -122,7 +124,7 @@ apps/admin-web/
 | 工作台（叶子） | `/workbench` | 业务人员自然语言入口，也是登录后首屏（两角色同落此处） |
 | 执行中心 | `/dashboard`、`/inbox`、`/executions`、`/tasks`、`/artifacts`、`/agent-sessions` | 总览 → 待办 → 执行记录 → 任务 → 产物 → 会话 |
 | SOP 与模板 | `/sops`、`/task-templates` | SOP 定义与任务模板同域 |
-| 资源 | `/executors`、`/registry`、`/applications`、`/executor-packages` | 能跑 SOP 的机器、注册能力、已部署应用 |
+| 资源 | `/executors`、`/nodes`、`/client-employees`、`/registry`、`/applications`、`/employees`、`/executor-packages` | 机器、节点、工位、已部署应用、员工和安装包 |
 | 系统 | `/settings`、`/users`、`/notifications`、`/audit`、`/projects`、`/capabilities`、`/activation-stats` | 管理与治理面（原「治理」已并入，不再单列一级） |
 
 深链向导页（如 `/executors/install`、`/sops/from-video`）`shellVisible=[]`，不进侧栏，仍可由 ⌘K 命令面板直达。详见 [routing-and-auth.md](routing-and-auth.md)。

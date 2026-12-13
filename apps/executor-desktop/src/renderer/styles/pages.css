@@ -48,6 +48,8 @@
 .hero-card.hero-offline { border-left-color: var(--red); }
 .hero-card.hero-pending { border-left-color: var(--yellow); }
 .hero-card.hero-stopped { border-left-color: var(--text4); }
+/* ST-09：crashed 用既有错误 token 着色，不再裸色值 / 退灰。 */
+.hero-card.hero-crashed { border-left-color: var(--red); }
 
 /* 状态图块：状态色浅底面片 + 内嵌状态点（48→40px，R3 矮化随 hero 收紧） */
 .hero-glyph {
@@ -68,6 +70,7 @@
 .hero-offline .hero-glyph { border-color: var(--red-border); background: var(--red-bg); color: var(--red-text); }
 .hero-pending .hero-glyph { border-color: var(--yellow-border); background: var(--yellow-bg); color: var(--yellow-text); }
 .hero-stopped .hero-glyph { border-color: var(--border-strong); background: var(--surface-2); color: var(--text3); }
+.hero-crashed .hero-glyph { border-color: var(--red-border); background: var(--red-bg); color: var(--red-text); }
 
 .hero-indicator-dot {
   position: absolute;
@@ -82,6 +85,7 @@
 .hero-offline .hero-indicator-dot { background: var(--red); }
 .hero-pending .hero-indicator-dot { background: var(--yellow); }
 .hero-stopped .hero-indicator-dot { background: var(--text4); }
+.hero-crashed .hero-indicator-dot { background: var(--red); }
 .hero-indicator-dot.is-pending { animation: pulse 1.2s infinite; }
 
 .hero-info { flex: 1; min-width: 0; }
@@ -171,6 +175,8 @@
 .today-summary-num.is-ok { color: var(--accent-hover); }
 .today-summary-num.is-fail { color: var(--red-text); }
 .today-summary-num.is-run { color: var(--blue-text); }
+/* ST-08：运行中计数用同一蓝 token，和并发条同色系但范围不同（今日 vs 全量）。 */
+.today-summary-running-count { color: var(--blue-text); font-weight: 600; }
 .today-summary-sep { color: var(--text4); }
 .today-summary-arrow { flex: none; color: var(--text4); }
 /* V4-3（I-01）运行中任务明细段：与计数行同条可点，任务名一行截断 */
@@ -272,7 +278,8 @@
   min-height: 0;
 }
 
-/* 右栏：整高面板（连接信息 / Agent 托管 / 日志文件，发丝线分区） */
+/* 右栏：整高面板（连接信息 / Agent 托管 / 日志文件，发丝线分区）
+   R2：命名 scroll timeline 供底缘「下面还有内容」提示使用（纯 CSS，无 state）。 */
 .status-side {
   display: flex;
   flex-direction: column;
@@ -282,6 +289,41 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-xs);
+  scroll-timeline-name: --acf-status-rail;
+  scroll-timeline-axis: block;
+}
+/* R2 滚动提示：sticky 钉在滚动视口底缘，渐隐遮罩 + 向下箭头；scroll timeline
+   在接近底部时把整条淡出，滚到底自动消失。pointer-events:none 保证不拦点击，
+   aria-hidden 不进无障碍树。令牌取 --surface-0 / --text3（本仓库无 --cx-*）。 */
+.status-side-more {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  flex: none;
+  height: 28px;
+  margin-top: -28px;
+  padding-bottom: 3px;
+  pointer-events: none;
+  color: var(--text3);
+  background: linear-gradient(to top, var(--surface-0) 42%, transparent 100%);
+  font-size: var(--fs-xs);
+  /* 无溢出时 scroll timeline 不激活、动画不生效，基值保持隐藏 */
+  opacity: 0;
+  animation: status-side-more-out linear both;
+  animation-timeline: --acf-status-rail;
+  animation-range: 0% 100%;
+}
+.status-side-more .icon { width: 13px; height: 13px; }
+@keyframes status-side-more-out {
+  0%, 82% { opacity: 1; visibility: visible; }
+  100% { opacity: 0; visibility: hidden; }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 不做逐帧渐隐：到达阈值直接切换显隐，避免任何滚动驱动的运动感。 */
+  .status-side-more { animation-timing-function: steps(1, end); transition: none; }
 }
 .status-side .overview-card {
   min-width: 0;
@@ -358,7 +400,8 @@
 .overview-heading {
   margin-bottom: var(--space-2);
   color: var(--text3);
-  font-size: var(--fs-micro);
+  /* R2（SH-06）：分区眉题承载可读信息，不属于装饰性 micro 标签；用 11px 阶梯。 */
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.06em;
 }
@@ -606,6 +649,36 @@
   color: var(--accent-hover);
 }
 
+/* LV-02：查看器工具行的导出反馈（成功带文件名 / 失败带原因），沿用历史页 notice 的绿/红语义。 */
+.log-export-note {
+  align-self: center;
+  max-width: 480px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--red-text);
+  font-size: 11px;
+}
+.log-export-note.is-ok { color: var(--accent-hover); }
+
+/* ST-11：连接信息卡里的工作台入口降级为次级文字链接（与 hero 主按钮不同名/不同形态）。 */
+.workbench-secondary-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent-hover);
+  font-size: var(--fs-xs);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.workbench-secondary-link:disabled { color: var(--text4); cursor: not-allowed; text-decoration: none; }
+.workbench-secondary-link .icon { width: 12px; height: 12px; }
+
 .log-fs-body { flex: 1; display: flex; min-height: 0; overflow: hidden; }
 .log-fs-content { flex: 1; border-radius: 0; padding: 12px 16px; border: none; }
 
@@ -623,7 +696,7 @@
 }
 .log-fs-files-title {
   margin-bottom: 8px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -658,8 +731,16 @@
 }
 .log-file-item:hover { background: var(--surface-2); border-color: var(--border-light); color: var(--text); }
 .log-file-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
-.log-file-open { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; font-size: 10px; color: var(--accent); }
+.log-file-open { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; font-size: var(--fs-xs); color: var(--accent); }
 .log-file-open .icon { width: 11px; height: 11px; }
+/* R2（SH-06）：日志级别是用户扫读的关键信息，不属于装饰性 micro 标签。
+   components.css 的 10px 裸值在此按 11px 阶梯覆盖；min-width 同步放到 40px
+   以容纳 11px 的 ERROR（本轮不越界修改 components.css）。 */
+.log-viewer .ll-level,
+.status-page .ll-level {
+  font-size: var(--fs-xs);
+  min-width: 40px;
+}
 
 @media (max-width: 860px) {
   .log-fs-bar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
@@ -773,7 +854,8 @@
   border: none;
   background: transparent;
   color: var(--text);
-  font-size: 12.5px;
+  /* FM-04：12.5px 不在 11/12/13/14/16/20/24 设计阶梯；历史搜索框收紧到 12px。 */
+  font-size: 12px;
   outline: none;
 }
 .history-filter-chips { display: flex; gap: 4px; }
@@ -1262,7 +1344,7 @@
 .app-deployment-info { flex: 1; min-width: 0; }
 .app-deployment-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .app-deployment-version {
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -1272,7 +1354,7 @@
 .app-deployment-sub {
   margin-top: 3px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--text3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1285,7 +1367,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   padding: 2px 8px;
   border-radius: 999px;
   font-weight: 600;
@@ -1467,7 +1549,9 @@ html[lang='en'] .cfg-nav { width: 228px; }
      V4-3（V-02）：限宽 1200，多出的宽度留给右上下文栏（cfg-aside）。 */
   max-width: var(--content-max);
   margin-inline: auto;
-  padding: 26px 32px 26px;
+  /* REG-06：底部预留与固定保存栏同高（实测 800×600 下 .cfg-footer 约 51px，
+     取 64px 含间距）的滚动余量，保证最后一行字段聚焦/滚到底时完整露出。 */
+  padding: 26px 32px 64px;
 }
 .cfg-scroll::-webkit-scrollbar { width: 9px; }
 
@@ -1539,7 +1623,7 @@ html[lang='en'] .cfg-nav { width: 228px; }
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text3);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   vertical-align: 1px;
 }
@@ -1827,6 +1911,8 @@ html[lang='en'] .health-panel-title { font-size: var(--fs-sm); }
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
+/* CF-01：缺失值占位「—」用次要色，不抢正常值的视觉权重。 */
+.health-row-value.is-empty { color: var(--text3); }
 .health-row-detail {
   flex: 1 1 0;
   min-width: 0;
@@ -1844,6 +1930,37 @@ html[lang='en'] .health-panel-title { font-size: var(--fs-sm); }
 }
 .health-row.is-bad .health-row-state { color: var(--red-text); font-weight: 600; }
 .health-row.is-warn .health-row-state { color: var(--yellow-text); }
+
+/* CF-02：≥1280 时右侧上下文栏固定 320px，健康面板内容宽仅约 278px。
+   旧的单行 flex（label 固定 118px）把 value/detail 压到 0–70px，端口/目录等
+   关键值被省略。这里让行允许换行：图标+标签+值+状态占第一行，detail
+   （端口/池不可读等）独占第二行；宽列（1024/800 单列）完全不受影响。 */
+@media (min-width: 1280px) {
+  .health-row {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  .health-row-label { flex: 0 0 auto; }
+  .health-row-value {
+    flex: 0 1 auto;
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  .health-row-detail {
+    flex: 1 1 100%;
+    order: 3;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  /* 状态必须在 detail 之前排（DOM 里 state 在最后）：否则 detail 的 100%
+     基线会先把 state 挤到第三行，执行器行会变成「状态 / 端口 / 正常」三行。 */
+  .health-row-state { order: 2; }
+}
 
 /* Python 环境诊断块 */
 .py-env-status {
@@ -2139,18 +2256,20 @@ html[lang='en'] .confirm-key { width: 148px; }
 }
 
 @media (max-width: 959px) {
-  /* V4-3/V4 终验修正（I-03）：窄窗下右栏卡片移到日志区**下方**，且整页改为
+  /* V4-3/V4 终验修正（I-03）：窄窗下右栏卡片置于日志区之前，且整页改为
      自然滚动——定高双行 grid 下「日志 1fr + 右栏 auto」会互相挤压（右栏四卡
-     的 auto 行把 1fr 日志行压成 0 后溢出叠压），窄窗标准形态是纵向滚动：
-     日志区限高内部滚动，右栏卡片顺流排在下方。 */
+     的 auto 行把 1fr 日志行压成 0 后溢出叠压）。先排右栏让「最近失败」在
+     800×600 首屏可见（REG-03），日志区限高内部滚动，仍可滚动访问。 */
   .status-page { height: auto; min-height: 100%; overflow-y: visible; }
   .status-body { display: flex; flex-direction: column; }
   .log-section { min-height: 280px; max-height: 52vh; }
-  /* 窄窗口：整高面板拆回独立浮卡（双卡一行） */
+  /* 窄窗口：整高面板拆回独立浮卡（双卡一行），整栏排在日志前；
+     卡片顺序沿用 DOM：最近失败 → 日志文件 → Agent 托管 → 中台连接 → 连接信息 */
   .status-side {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: var(--space-3);
+    order: -1;
     overflow: visible;
     background: transparent;
     border: none;
@@ -2164,6 +2283,43 @@ html[lang='en'] .confirm-key { width: 148px; }
     background: var(--surface-0);
   }
   .status-side .overview-card + .overview-card { border-top: none; }
+  /* 窄窗右栏是自然流双卡网格（无内部滚动），底缘滚动提示无意义 */
+  .status-side-more { display: none; }
+
+  /* CR10-02（第 375 轮）：窄窗不再把右栏 5 张卡堆在日志前（760/800 实测
+     日志区被推到 y≈1319/1340，首屏看不到日志入口；900–959 的 2 列前置同样
+     把日志推离首屏）。改为 2 列网格：「最近失败」摘要条跨两列排在日志之前
+     （首屏可见），日志区紧随其后，其余 4 卡继续两列排在日志之后。窄窗侧栏
+     本身不再出盒子背景，display:contents 让卡片直接参与 .status-body 的
+     网格排布（order 控制前后），960+ 的双栏结构不进入本媒体查询。 */
+  .status-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .status-side { display: contents; }
+  .status-side .status-card-failures {
+    grid-column: 1 / -1;
+    order: -2;
+    /* 压缩为一条横向摘要：三点失败一行放得下，比整卡纵向 148px 省出 ~70px，
+       让日志区在 800×600 首屏露出工作区而不只是标题。 */
+    padding: var(--space-2) var(--space-3);
+  }
+  .status-side .status-card-failures .overview-heading { margin-bottom: var(--space-1); }
+  .status-side .status-card-failures .rail-failures {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+  }
+  .status-side .status-card-failures .rail-failure-item {
+    flex: 1 1 180px;
+    min-width: 0;
+    padding: var(--space-1) var(--space-2);
+  }
+  .log-section { grid-column: 1 / -1; order: -1; }
+  /* display:contents 后卡片是网格项，必须各自保留完整描边（本块前面的相邻
+     分隔线规则会吃掉第 2–5 张卡的上边框）。 */
+  .status-side .overview-card + .overview-card { border-top: 1px solid var(--border); }
 }
 
 @media (max-width: 820px) {
@@ -2172,7 +2328,7 @@ html[lang='en'] .confirm-key { width: 148px; }
   .cfg-nav-heading { margin-bottom: 9px; }
   .cfg-nav-item { gap: 8px; padding: 9px 9px; }
   .cfg-nav-sub { display: none; }
-  .cfg-scroll-inner { padding: 22px 20px; }
+  .cfg-scroll-inner { padding: 22px 20px 64px; }
   .cfg-footer { padding: 11px 20px 13px; }
   .cfg-footer-inner { max-width: none; gap: 9px; }
   .cfg-footer-inner .cfg-save-error { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
@@ -2183,7 +2339,6 @@ html[lang='en'] .confirm-key { width: 148px; }
   .hero-glyph { width: 44px; height: 44px; }
   .hero-controls { width: 100%; }
   .hero-controls .btn { flex: 1; min-width: 0; }
-  .status-side { grid-template-columns: 1fr; }
 
   .history-page { --page-pad-x: 16px; padding: 14px var(--page-pad-x); gap: 10px; }
   .history-group-header { gap: 8px; flex-wrap: wrap; }
@@ -2283,7 +2438,12 @@ html[lang='en'] .confirm-key { width: 148px; }
      log-header 的发丝线分隔。 */
   border: none;
   border-radius: 0;
+  /* ST-10：预览区必须能收缩到容器宽，否则 2800 字符单行会把整屏撑出横向滚动。 */
+  min-width: 0;
 }
+/* ST-10：预览默认折行（与全屏查看器 LV-03 的 .log-viewer.wrap 同口径）；
+   2800 字符行不再令 scrollWidth 远大于 clientWidth。 */
+.log-preview-wrap .log-viewer.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .log-preview-fade {
   position: absolute;
   top: 0;
@@ -2416,6 +2576,34 @@ html[lang='en'] .confirm-key { width: 148px; }
 .source-probe .icon { width: 12px; height: 12px; }
 .source-probe.ok { color: var(--accent-hover); }
 .source-probe.fail { color: var(--red-text); }
+
+/* R381 向导修复：
+   · WZ-11：≤640 高时压缩纵向节奏，让 800×600 首屏尽量完整；内容区本身仍
+     可滚动（footer 在 .wizard-body 之外，常驻可见），并留出底部滚动余量，
+     最后一张卡片不会被 actions 上边框「切半」。
+   · WZ-12：大窗给内容一个合理最大宽度，660 设计不再被拉到 1440；
+     800 窄窗仍用满宽，避免限宽后换行反而变高。 */
+@media (min-width: 900px) {
+  .wizard { max-width: 760px; margin: 0 auto; }
+}
+.wizard-body { scroll-padding-bottom: 12px; overscroll-behavior: contain; }
+.wizard-error .btn { margin-left: 8px; }
+
+@media (max-height: 640px) {
+  .wizard-header { padding: 10px 16px 9px 26px; }
+  .wizard-header-drag { margin-bottom: 8px; }
+  .wizard-brand-icon { width: 28px; height: 28px; }
+  .wizard-title { margin-top: 10px; }
+  .wizard-subtitle { margin-bottom: 8px; line-height: 1.4; }
+  .wizard-hero { padding: 10px 12px; margin-bottom: 8px; gap: 10px; }
+  .wizard-hero-glyph { width: 38px; height: 38px; }
+  .wizard-features { gap: 6px; }
+  .wizard-feature { padding: 9px 12px; gap: 10px; }
+  .wizard-feature-icon { width: 30px; height: 30px; }
+  .wizard-body { padding-bottom: 16px; }
+  .wizard-actions { padding: 10px 28px 12px; }
+}
+
 /* 配置页引导卡内的「重新运行初始化向导」入口：与三步路标同卡，留出与
    步骤列表的间距即可（按钮形态复用 .btn .btn-sm）。 */
 .cfg-guide-rerun { margin-top: 10px; }

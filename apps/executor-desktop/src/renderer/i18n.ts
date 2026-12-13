@@ -72,24 +72,22 @@ export function getRendererLanguageSetting(): string | undefined {
  *                    自动判定——12 个既有调用点因此**不需要改动**。
  */
 /**
- * 产品运行态（Electron renderer 有桥）默认简体中文；只有显式选 en 且
- * 桥/系统语言非 zh 时才英文。Node 自检无桥，保持既有判定口径。
+ * CR10-04：产品运行态（Electron renderer 有桥）直接复用 main/ui-language.ts 的唯一判定：
+ * 显式 uiLanguage（zh / en）一律压过系统语言；auto/未设置才按 getLocale() 系统语言
+ * （zh*→中文，其它→英文）；非法值默认英文。Node 自检无桥，保持既有判定口径。
  */
 const PRODUCT_RENDERER = typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
-function resolveProductLocale(): RendererLocale {
+function resolveProductLocale(setting?: unknown): RendererLocale {
   const api = (window as { electronAPI?: { getLocale?: () => string } }).electronAPI;
   const sys = typeof api?.getLocale === 'function' ? String(api.getLocale() || '') : (typeof navigator !== 'undefined' ? navigator.language : '');
-  const setting = getRendererLanguageSetting()?.trim().toLowerCase();
-  if (setting === 'zh') return 'zh';
-  if (setting === 'en' && !/^zh\b/i.test(sys)) return 'en';
-  return 'zh';
+  return resolveUiLanguage(() => sys, setting !== undefined ? setting : getRendererLanguageSetting());
 }
 
 export function resolveRendererLocale(
   getLanguage: () => string,
   setting?: unknown,
 ): RendererLocale {
-  if (PRODUCT_RENDERER) return resolveProductLocale();
+  if (PRODUCT_RENDERER) return resolveProductLocale(setting);
   return resolveUiLanguage(
     getLanguage,
     setting !== undefined ? setting : persistedLanguageSetting,
@@ -179,6 +177,9 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.section.localModel': '本地模型', 'cfg.section.localModelDesc': 'OpenAI 兼容 provider 与离线密钥', 'cfg.localModel.title': '本地模型', 'cfg.localModel.subtitle': '离线直连 OpenAI 兼容端点，不经过中台 relay', 'cfg.localModel.groupList': '已配置的 provider', 'cfg.localModel.empty': '尚未配置本地模型，可新增一个 OpenAI 兼容 provider', 'cfg.localModel.add': '新增模型', 'cfg.localModel.edit': '编辑', 'cfg.localModel.remove': '停用', 'cfg.localModel.keySet': '密钥已配置', 'cfg.localModel.keyNone': '未配置密钥', 'cfg.localModel.enabled': '已启用', 'cfg.localModel.disabled': '已停用',
     'cfg.localModel.editTitle': '编辑本地模型', 'cfg.localModel.addTitle': '新增本地模型', 'cfg.localModel.fieldId': 'ID', 'cfg.localModel.idHint': '自动生成，保存后不可改', 'cfg.localModel.fieldLabel': '显示名称', 'cfg.localModel.fieldBaseUrl': 'Base URL', 'cfg.localModel.baseUrlHint': '地址不回显明文；编辑时请重新输入', 'cfg.localModel.fieldModel': '模型名', 'cfg.localModel.fieldApiKey': 'API Key', 'cfg.localModel.apiKeyKeep': '已配置，留空保留', 'cfg.localModel.apiKeyNew': '可选，留空则不设置', 'cfg.localModel.apiKeyKeepHint': '留空不会覆盖已存密钥', 'cfg.localModel.fieldTemperature': 'Temperature', 'cfg.localModel.temperatureHint': '0–2，留空表示不指定', 'cfg.localModel.fieldMaxTokens': 'Max tokens', 'cfg.localModel.fieldEnabled': '启用', 'cfg.localModel.enabledHint': '停用通过「停用」按钮完成（保存不改变启用态）',
     'cfg.localModel.saving': '保存中…', 'cfg.localModel.save': '保存模型', 'cfg.localModel.cancel': '取消', 'cfg.localModel.saved': (id) => `已保存本地模型 ${id}`, 'cfg.localModel.disabledDone': (name) => `已停用「${name}」（无删除通道，仅翻转 enabled）`, 'cfg.localModel.saveRejected': '保存失败：模型未被写入', 'cfg.localModel.saveError': '本地模型操作失败', 'cfg.localModel.loadError': '本地模型列表读取失败', 'cfg.localModel.bridgeMissing': '本地模型接口不可用：electronAPI.getProviders / saveProvider 缺失', 'cfg.localModel.guideTitle': '离线使用', 'cfg.localModel.guideBody': '没有中台 relay 时，先新增一个 OpenAI 兼容 provider（如本机 Ollama），再回工作台选择该模型。', 'cfg.localModel.validation.required': '此项必填', 'cfg.localModel.validation.range': '数值超出允许范围',
+    'cfg.localModel.example': '示例：',
+    // LG-19：本地模型分区走独立保存通道（「保存模型」即生效），不参与页脚的未保存判定
+    'cfg.localModel.saveNote': '此处设置保存后立即生效，无需点页脚保存',
     // ── 错误行 ──
     'cfg.error.loadError': (msg) => `配置读取失败：${msg}。表单已重置为默认值，修复配置文件后重开本页可重新读取。`,
     'cfg.error.saveRejected': '保存失败：配置未被写入（载荷被主进程拒绝）。',
@@ -230,12 +231,22 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.conn.groupIdentity': '身份与并发',
     'cfg.conn.subtitle': '配置平台连接、执行器身份与并发上限',
     'cfg.conn.adminApiLabel': 'Admin API 地址',
-    'cfg.conn.adminApiHint': 'AutoCodeFlow 管理平台的 API 地址，格式 http://IP:端口',
+    // FR-04：地址提示如实说明——内网地址可以先保存再测试（未保存的私网目标
+    // 会被安全策略拦下，原提示只讲格式，用户照填却得到「已拒绝」）。
+    'cfg.conn.adminApiHint': '填入管理员提供的平台地址（格式 http://IP:端口 或 https://域名）。内网地址可以直接保存，保存后再测试连接。',
     'cfg.conn.test': '测试连接',
     'cfg.conn.testing': '测试中...',
     'cfg.conn.tokenLabel': '执行器密钥',
-    'cfg.conn.tokenPlaceholder': 'EXECUTOR_SECRET 的值',
+    // LG-16：必填项清空后的占位不再写成「EXECUTOR_SECRET 的值」——那看起来像
+    // 输入框里还有内容。占位只说明「必填」，取值方式在下方说明里。
+    'cfg.conn.tokenPlaceholder': '必填',
     'cfg.conn.tokenHint': '与 Admin 服务端 EXECUTOR_SECRET 环境变量保持一致',
+    // FR-04：未保存的内网地址点「测试连接」被安全策略拦下——按中性提示呈现
+    //（不是连接失败），并就地给出保存入口；保存成功后再引导测试。
+    'cfg.conn.privateNeedsSave': '这是内网地址，保存后即可测试连接',
+    'cfg.conn.privateSaveAction': '保存',
+    'cfg.conn.retestReady': '地址已保存，现在可以测试连接了',
+    'cfg.conn.retestAction': '测试连接',
     // V4-3：连接分区右栏三步引导（G-01 同源）
     'cfg.conn.guideTitle': '首次配置指引',
     'cfg.conn.guideStep1': '粘贴 Admin API 地址（管理后台「执行器管理」页可查）',
@@ -445,8 +456,11 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.gen.quietHoursDesc': '该时段内不弹出任务完成 / 失败与执行器离线通知',
     'cfg.gen.quietStart': '开始',
     'cfg.gen.quietEnd': '结束',
+    // LG-15：时间范围行的标签——与上方同名开关「静默时段」区分开
+    'cfg.gen.quietHoursRange': '静默时段范围',
     'cfg.gen.groupLog': '日志',
     'cfg.gen.nameLabel': '执行器名称',
+    'cfg.gen.namePlaceholder': '必填',
     'cfg.gen.nameHint': '在管理平台中显示的唯一名称，建议使用机器名或角色命名',
     'cfg.gen.maxTasksLabel': '最大并发任务数',
     'cfg.gen.maxTasksHint': '同时运行的最大任务数量（1 – 100）',
@@ -461,6 +475,10 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.gen.autoLaunchDesc': '登录系统后自动在后台启动（即时生效，无需保存）',
     // V4-3（I-04）：即时生效契约标注
     'cfg.gen.instantTag': '即时生效',
+    // LG-14：「关于与更新」按生效方式拆成两组，组标题即说明
+    'cfg.gen.groupNeedsSave': '需要保存的设置',
+    'cfg.gen.groupInstant': '即时生效的设置',
+    'cfg.gen.groupInstantDesc': '以下设置改动后立即生效，无需点页脚「保存配置」。',
     'cfg.gen.unsupported': '当前版本不支持',
     'cfg.gen.notifyTitle': '系统通知',
     'cfg.gen.notifyDesc': '任务完成 / 失败 / 执行器离线时弹出系统通知',
@@ -482,9 +500,13 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     // P3-12①：Tab 快捷键提示词条化——zh 全角括号、en 半角括号（en 下全角
     // 括号是观感缺陷；label/数字由 App.tsx 传入）。
     'shell.tabTooltip': (label, n) => `${label}（Ctrl+${n}）`,
-    'shell.loading': '加载中...',
-    'shell.closeTipLine1': '窗口会关闭，但应用驻留系统托盘，执行器继续运行。',
-    'shell.closeTipLine2': '右键托盘图标可查看状态或退出应用。',
+    // GAP-01（R4-S1）：工作台角标进 tab 可访问名（仅视觉数字不够）。
+    'shell.tabPendingAria': (label, n) => `${label}，${n} 项待处理`,
+    'shell.loading': '加载中...', 'localWb.msg.receiptTitle': '工作回执', 'localWb.msg.receiptArtifacts': '产物', 'localWb.msg.receiptNoArtifacts': '无产物文件', 'localWb.msg.receiptDetails': '详情', 'localWb.msg.askTitle': '请示', 'localWb.msg.askQuestion': '需要你决定', 'localWb.msg.askOptions': '选项', 'localWb.msg.askStatus': '当前状态', 'localWb.msg.askStatus.proposed': '待裁决', 'localWb.msg.askStatus.decided': '已裁决', 'localWb.msg.askStatus.applied': '已执行', 'localWb.msg.askStatus.superseded': '已覆盖', 'localWb.msg.askOpenDecision': '去工作台裁决', 'localWb.msg.employee.onDuty': '在岗', 'localWb.msg.employee.working': '工作中', 'localWb.msg.employee.awaiting': '等你决定', 'localWb.msg.employee.offDuty': '离岗',
+    // FR-08：X 的语义只是「窗口关闭 + 应用驻留托盘」。默认首启路径不会启动执行器，
+    // 不能在这里断言「执行器继续运行」（审计实测：新用户会误以为后台已在跑任务）。
+    'shell.closeTipLine1': '窗口会关闭，应用会留在系统托盘。',
+    'shell.closeTipLine2': '右键点击托盘图标可以随时打开窗口或退出应用。',
     'shell.closeTipGotIt': '知道了',
     'shell.winMinTitle': '最小化',
     'shell.winMinAria': '最小化窗口',
@@ -775,6 +797,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'apps.busy': '处理中...',
     'apps.uninstallConfirmTitle': (name) => `确定从本机卸载「${name}」吗？`,
     'apps.deleteConfirmTitle': (label, id8) => `确定删除本地版本 ${label}（${id8}）吗？`,
+    'apps.deleteConfirmTitleAt': (label, id8, time) => `确定删除本地版本 ${label}（${id8} · 部署于 ${time}）吗？`,
     'apps.uninstallConfirmDesc': (n) => `将停止该应用在本机运行的进程，并删除全部 ${n} 份部署文件；中台的部署记录不会被删除。`,
     'apps.deleteConfirmDesc': '只删除本机上这一份部署文件，不影响中台的部署记录。',
     'apps.irreversible': ' 该操作不可撤销。',
@@ -880,7 +903,10 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'wizard.connect.urlLabel': 'Admin API 地址',
     'wizard.connect.testing': '测试中...',
     'wizard.connect.test': '测试连接',
-    'wizard.connect.hint': '格式：http://服务器IP:端口，例如 http://192.168.1.10:3001',
+    // FR-04：向导第 2 步的地址提示如实说明——内网地址可以在最后一步保存后再测试
+    'wizard.connect.hint': '填入管理员提供的平台地址，格式 http://服务器IP:端口 或 https://域名。内网地址可以继续下一步，完成设置保存后再测试连接。',
+    'wizard.connect.privateNeedsSave': '这是内网地址，测试连接要在保存之后进行。请继续完成设置。',
+    'wizard.connect.privateContinue': '继续下一步',
     'wizard.connect.skipWarning': '尚未通过连接测试，继续可能无法注册。',
     'wizard.connect.retryTest': '再测一次',
     'wizard.connect.continueAnyway': '仍要继续',
@@ -1025,6 +1051,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'appx.col.app': '应用',
     'appx.col.current': '当前版本',
     'appx.col.versions': '版本数',
+    'appx.col.versionsCountShort': (n) => `共 ${n} 个版本`,
     'appx.col.status': '运行状态',
     'appx.col.deployedAt': '最近部署',
     'appx.col.actions': '操作',
@@ -1049,12 +1076,13 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'appx.detail.releases': '版本',
     'appx.detail.danger': '危险操作',
     'appx.detail.uninstallHint': '停止常驻进程并删除本机目录',
+    'appx.detail.uninstallPlatformNote': '中台的部署记录不受影响。',
     'appx.action.log': '日志',
     'appx.action.folder': '打开目录',
     'appx.action.copyId': '复制 ID',
     'appx.action.details': '详情',
     'appx.noMatch': '没有匹配的应用',
-    'appx.unknownHint': '该应用没有 app.json 名称记录，可展开查看路径与部署 ID。',
+    'appx.unknownHint': '该应用没有 app.json 名称记录，可在详情中查看应用 ID 与部署 ID。',
     'appx.log.present': '有',
     'appx.log.missing': '无',
     // ── UI V5（2026-10-27）：历史页执行台账 + 详情面板 ──
@@ -1084,6 +1112,20 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'historyx.detail.reveal': '定位日志文件',
     'historyx.detail.copyId': '复制执行 ID',
     'historyx.detail.recent': '同任务最近 5 次',
+    // ── 历史页 · 同任务最近（LG-02）/ 相关设置（LG-25）/ 空态行动（LG-03）──
+    'historyx.detail.recentTitle': '同任务最近执行',
+    'historyx.detail.recentStreak': (n) => `已连续失败 ${n} 次`,
+    'historyx.detail.recentAllFailed': (n) => `最近 ${n} 次全部失败`,
+    'historyx.detail.lastSuccess': '上次成功',
+    'historyx.detail.lastSuccessAgo': (gap) => `上次成功 · ${gap}`,
+    'historyx.detail.agoDay': ' 天前',
+    'historyx.detail.agoHour': ' 小时前',
+    'historyx.detail.agoMinute': ' 分钟前',
+    'historyx.detail.related': '相关设置',
+    'historyx.detail.relatedHint': '这次失败可能与下面的设置有关：',
+    'history.empty.goWorkbench': '打开本地工作台创建任务',
+    'history.empty.checkStatus': '检查执行器状态',
+    'history.empty.workDir': '当前工作目录：',
   },
   en: { ...WORKBENCH_TEXTS.en,
     // ── Common ──
@@ -1108,6 +1150,9 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.section.localModel': 'Local models', 'cfg.section.localModelDesc': 'OpenAI-compatible providers and offline keys', 'cfg.localModel.title': 'Local models', 'cfg.localModel.subtitle': 'Direct OpenAI-compatible endpoint for offline use, no center relay', 'cfg.localModel.groupList': 'Configured providers', 'cfg.localModel.empty': 'No local model yet. Add an OpenAI-compatible provider.', 'cfg.localModel.add': 'Add model', 'cfg.localModel.edit': 'Edit', 'cfg.localModel.remove': 'Disable', 'cfg.localModel.keySet': 'API key configured', 'cfg.localModel.keyNone': 'No API key', 'cfg.localModel.enabled': 'Enabled', 'cfg.localModel.disabled': 'Disabled',
     'cfg.localModel.editTitle': 'Edit local model', 'cfg.localModel.addTitle': 'Add local model', 'cfg.localModel.fieldId': 'ID', 'cfg.localModel.idHint': 'Generated automatically; fixed after save', 'cfg.localModel.fieldLabel': 'Display name', 'cfg.localModel.fieldBaseUrl': 'Base URL', 'cfg.localModel.baseUrlHint': 'URL is not echoed in plaintext; re-enter it when editing', 'cfg.localModel.fieldModel': 'Model', 'cfg.localModel.fieldApiKey': 'API key', 'cfg.localModel.apiKeyKeep': 'Configured; leave blank to keep', 'cfg.localModel.apiKeyNew': 'Optional; leave blank to omit', 'cfg.localModel.apiKeyKeepHint': 'A blank field never overwrites the stored key', 'cfg.localModel.fieldTemperature': 'Temperature', 'cfg.localModel.temperatureHint': '0–2; blank means unspecified', 'cfg.localModel.fieldMaxTokens': 'Max tokens', 'cfg.localModel.fieldEnabled': 'Enabled', 'cfg.localModel.enabledHint': 'Use Disable to turn a provider off (saving leaves this unchanged)',
     'cfg.localModel.saving': 'Saving…', 'cfg.localModel.save': 'Save model', 'cfg.localModel.cancel': 'Cancel', 'cfg.localModel.saved': (id) => `Saved local model ${id}`, 'cfg.localModel.disabledDone': (name) => `Disabled "${name}" (no delete IPC; enabled flipped only)`, 'cfg.localModel.saveRejected': 'Save failed: the model was not written', 'cfg.localModel.saveError': 'Local model operation failed', 'cfg.localModel.loadError': 'Failed to load local models', 'cfg.localModel.bridgeMissing': 'Local model bridge unavailable: electronAPI.getProviders / saveProvider missing', 'cfg.localModel.guideTitle': 'Offline use', 'cfg.localModel.guideBody': 'Without a center relay, add an OpenAI-compatible provider (e.g. local Ollama) first, then pick that model in the workbench.', 'cfg.localModel.validation.required': 'This field is required', 'cfg.localModel.validation.range': 'Value is out of range',
+    'cfg.localModel.example': 'Example: ',
+    // LG-19: the local-model section has its own save channel ("Save model" applies immediately) and is not part of the footer dirty state
+    'cfg.localModel.saveNote': 'Settings here take effect as soon as they are saved. No need to use the footer save button',
     // ── Error rows ──
     'cfg.error.loadError': (msg) => `Failed to read configuration: ${msg}. The form has been reset to defaults. Fix the config file and reopen this page to reload.`,
     'cfg.error.saveRejected': 'Save failed: configuration was not written (payload rejected by the main process).',
@@ -1159,12 +1204,23 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.conn.groupIdentity': 'Identity & concurrency',
     'cfg.conn.subtitle': 'Configure the platform connection, executor identity and concurrency',
     'cfg.conn.adminApiLabel': 'Admin API URL',
-    'cfg.conn.adminApiHint': 'API URL of the AutoCodeFlow admin platform, in the form http://IP:port',
+    // FR-04: honest address hint — intranet addresses can be saved first and
+    // tested afterwards (an unsaved private target is blocked by policy; the old
+    // hint only described the format, so users following it saw "blocked").
+    'cfg.conn.adminApiHint': 'Enter the platform address provided by your administrator (http://IP:port or https://domain). Intranet addresses can be saved directly; test the connection after saving.',
     'cfg.conn.test': 'Test connection',
     'cfg.conn.testing': 'Testing...',
     'cfg.conn.tokenLabel': 'Executor secret',
-    'cfg.conn.tokenPlaceholder': 'Value of EXECUTOR_SECRET',
+    // LG-16: the placeholder of a cleared required field no longer reads like content.
+    'cfg.conn.tokenPlaceholder': 'Required',
     'cfg.conn.tokenHint': 'Must match the EXECUTOR_SECRET environment variable of the Admin server',
+    // FR-04: an unsaved intranet address is blocked by the security policy when
+    // "Test connection" is clicked — shown as a neutral notice (not a failure)
+    // with an inline save action; retest is offered after a successful save.
+    'cfg.conn.privateNeedsSave': 'This is an intranet address. Save it first, then test the connection',
+    'cfg.conn.privateSaveAction': 'Save',
+    'cfg.conn.retestReady': 'Address saved. You can test the connection now',
+    'cfg.conn.retestAction': 'Test connection',
     // V4-3: three-step guide in the connection aside (G-01)
     'cfg.conn.guideTitle': 'Quick setup guide',
     'cfg.conn.guideStep1': 'Paste the Admin API URL (see the "Executors" page of the admin console)',
@@ -1373,8 +1429,11 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.gen.quietHoursDesc': 'Suppress task success / failure and executor offline notifications during this period',
     'cfg.gen.quietStart': 'Start',
     'cfg.gen.quietEnd': 'End',
+    // LG-15: label of the time-range row, distinct from the toggle of the same name
+    'cfg.gen.quietHoursRange': 'Quiet hours range',
     'cfg.gen.groupLog': 'Logging',
     'cfg.gen.nameLabel': 'Executor name',
+    'cfg.gen.namePlaceholder': 'Required',
     'cfg.gen.nameHint': 'Unique name shown in the admin platform; use the machine name or a role-based name',
     'cfg.gen.maxTasksLabel': 'Max concurrent tasks',
     'cfg.gen.maxTasksHint': 'Maximum number of tasks running simultaneously (1 – 100)',
@@ -1389,6 +1448,10 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'cfg.gen.autoLaunchDesc': 'Start automatically in the background after system login (takes effect immediately, no save needed)',
     // V4-3 (I-04): immediate-effect contract tag
     'cfg.gen.instantTag': 'Instant',
+    // LG-14: "About & updates" is split by how settings take effect; the group title is the explanation
+    'cfg.gen.groupNeedsSave': 'Settings that need saving',
+    'cfg.gen.groupInstant': 'Settings that apply immediately',
+    'cfg.gen.groupInstantDesc': 'The settings below take effect as soon as you change them. No need to click "Save configuration" in the footer.',
     'cfg.gen.unsupported': 'Not supported in this version',
     'cfg.gen.notifyTitle': 'System notifications',
     'cfg.gen.notifyDesc': 'Show a system notification when a task completes / fails / the executor goes offline',
@@ -1410,9 +1473,13 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     // P3-12①：Tab 快捷键提示词条化——zh 全角括号、en 半角括号（en 下全角
     // 括号是观感缺陷；label/数字由 App.tsx 传入）。
     'shell.tabTooltip': (label, n) => `${label} (Ctrl+${n})`,
-    'shell.loading': 'Loading...',
-    'shell.closeTipLine1': 'The window will close, but the app stays in the system tray and the executor keeps running.',
-    'shell.closeTipLine2': 'Right-click the tray icon to view status or quit the app.',
+    // GAP-01 (R4-S1): workbench badge also joins the tab accessible name.
+    'shell.tabPendingAria': (label, n) => `${label}, ${n} pending`,
+    'shell.loading': 'Loading...', 'localWb.msg.receiptTitle': 'Work receipt', 'localWb.msg.receiptArtifacts': 'Artifacts', 'localWb.msg.receiptNoArtifacts': 'No artifact files', 'localWb.msg.receiptDetails': 'Details', 'localWb.msg.askTitle': 'Decision request', 'localWb.msg.askQuestion': 'Your decision is needed', 'localWb.msg.askOptions': 'Options', 'localWb.msg.askStatus': 'Current status', 'localWb.msg.askStatus.proposed': 'Awaiting decision', 'localWb.msg.askStatus.decided': 'Decided', 'localWb.msg.askStatus.applied': 'Applied', 'localWb.msg.askStatus.superseded': 'Superseded', 'localWb.msg.askOpenDecision': 'Decide in workbench', 'localWb.msg.employee.onDuty': 'On duty', 'localWb.msg.employee.working': 'Working', 'localWb.msg.employee.awaiting': 'Awaiting your decision', 'localWb.msg.employee.offDuty': 'Off duty',
+    // FR-08: closing the window only hides it to the tray; it says nothing about
+    // the executor, which is not started on the default first-run path.
+    'shell.closeTipLine1': 'The window will close and the app will stay in the system tray.',
+    'shell.closeTipLine2': 'Right-click the tray icon to reopen the window or quit the app.',
     'shell.closeTipGotIt': 'Got it',
     'shell.winMinTitle': 'Minimize',
     'shell.winMinAria': 'Minimize window',
@@ -1692,6 +1759,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'apps.busy': 'Working...',
     'apps.uninstallConfirmTitle': (name) => `Uninstall "${name}" from this machine?`,
     'apps.deleteConfirmTitle': (label, id8) => `Delete local version ${label} (${id8})?`,
+    'apps.deleteConfirmTitleAt': (label, id8, time) => `Delete local version ${label} (${id8}, deployed ${time})?`,
     'apps.uninstallConfirmDesc': (n) => `Stops the app's local processes and deletes all ${n} deployment files; the platform's deployment records are not affected.`,
     'apps.deleteConfirmDesc': "Deletes only this local deployment copy; the platform's deployment records are not affected.",
     'apps.irreversible': ' This action cannot be undone.',
@@ -1795,7 +1863,11 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'wizard.connect.urlLabel': 'Admin API URL',
     'wizard.connect.testing': 'Testing...',
     'wizard.connect.test': 'Test connection',
-    'wizard.connect.hint': 'Format: http://serverIP:port, e.g. http://192.168.1.10:3001',
+    // FR-04: honest address hint in wizard step 2 — intranet addresses are tested
+    // after the address is saved on the final step
+    'wizard.connect.hint': 'Enter the platform address provided by your administrator, as http://serverIP:port or https://domain. For intranet addresses, continue to the next step and test the connection after the setup is saved.',
+    'wizard.connect.privateNeedsSave': 'This is an intranet address. The connection can be tested after saving. Continue with the setup.',
+    'wizard.connect.privateContinue': 'Continue to next step',
     'wizard.connect.skipWarning': 'The connection test has not passed; continuing may fail registration.',
     'wizard.connect.retryTest': 'Test again',
     'wizard.connect.continueAnyway': 'Continue anyway',
@@ -1938,6 +2010,7 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'appx.col.app': 'App',
     'appx.col.current': 'Current',
     'appx.col.versions': 'Versions',
+    'appx.col.versionsCountShort': (n) => `${n} total`,
     'appx.col.status': 'Status',
     'appx.col.deployedAt': 'Last deployed',
     'appx.col.actions': 'Actions',
@@ -1962,12 +2035,13 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'appx.detail.releases': 'Releases',
     'appx.detail.danger': 'Danger zone',
     'appx.detail.uninstallHint': 'Stop the daemon and delete local files',
+    'appx.detail.uninstallPlatformNote': "The platform's deployment records are not affected.",
     'appx.action.log': 'Log',
     'appx.action.folder': 'Open folder',
     'appx.action.copyId': 'Copy ID',
     'appx.action.details': 'Details',
     'appx.noMatch': 'No matching apps',
-    'appx.unknownHint': 'This app has no recorded app.json name; expand to see its path and deployment ID.',
+    'appx.unknownHint': 'This app has no recorded app.json name; see the details for its app ID and deployment ID.',
     'appx.log.present': 'Yes',
     'appx.log.missing': 'No',
     // ── UI V5 (2026-10-27): history execution ledger + detail panel ──
@@ -1997,5 +2071,18 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     'historyx.detail.reveal': 'Locate log file',
     'historyx.detail.copyId': 'Copy execution ID',
     'historyx.detail.recent': 'Latest 5 runs for this task',
+    'historyx.detail.recentTitle': 'Recent runs of this task',
+    'historyx.detail.recentStreak': (n) => `Failed ${n} times in a row`,
+    'historyx.detail.recentAllFailed': (n) => `All of the last ${n} runs failed`,
+    'historyx.detail.lastSuccess': 'Last success',
+    'historyx.detail.lastSuccessAgo': (gap) => `Last success · ${gap}`,
+    'historyx.detail.agoDay': 'd ago',
+    'historyx.detail.agoHour': 'h ago',
+    'historyx.detail.agoMinute': 'm ago',
+    'historyx.detail.related': 'Related settings',
+    'historyx.detail.relatedHint': 'This failure may be related to this setting:',
+    'history.empty.goWorkbench': 'Open the local workbench to create a task',
+    'history.empty.checkStatus': 'Check executor status',
+    'history.empty.workDir': 'Current working directory: ',
   },
 };

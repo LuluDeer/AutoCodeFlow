@@ -11,15 +11,63 @@ import * as path from 'node:path';
 import { isSystemRootPath } from './workspace-root-policy';
 
 export const WORKSPACE_LIST_MAX = 200;
+/** 调用方可注入更小的上限，但硬顶 500：超量路径列表不进 IPC / LLM 上下文。 */
+export const WORKSPACE_LIST_HARD_CAP = 500;
+/** 遍历时保留的候选样本上限；不影响 total（按全量命中计数）。 */
+const WORKSPACE_SCAN_MAX = 5000;
 export const WORKSPACE_FILE_MAX_BYTES = 2 * 1024 * 1024;
 export const WORKSPACE_READ_MAX_BYTES = 64 * 1024;
 
 const SKIP_DIRS = new Set(['node_modules', '.git']);
 
+/**
+ * DL-18：数组形态 + 元信息。truncated/total 刻意设为**可枚举**自有属性：
+ * structuredClone 丢弃不可枚举属性但保留数组上的可枚举自有属性，故 preload
+ * 能读到并继续向 renderer 转发；旧调用方仍把它当 string[] 用。
+ */
+export interface WorkspaceFileListMeta {
+  truncated: boolean;
+  total: number;
+}
+export type WorkspaceFileList = string[] & Partial<WorkspaceFileListMeta>;
+
+function clampListMax(max: unknown): number {
+  if (typeof max !== 'number' || !Number.isFinite(max)) return WORKSPACE_LIST_MAX;
+  return Math.min(WORKSPACE_LIST_HARD_CAP, Math.max(1, Math.trunc(max)));
+}
+
 export interface WorkspaceFileRead {
   path: string;   // 归一化后的相对路径（/ 分隔）
   content: string;
   size: number;   // 字节数
+  /** 二进制文件：正文保留供预览，但不应注入 prompt。仅命中时出现。 */
+  binary?: true;
+  /** 省略原因机读标签，与 UI chip / 注入文案共用。仅二进制时出现。 */
+  omittedReason?: 'binary';
+}
+
+/**
+ * 二进制判定（DL-20）：NUL 直接判二进制；U+FFFD / 除 \t\n\r 外的控制字符
+ * 占比达到 10% 也判二进制。与 renderer 预览侧 looksBinaryText 同口径，
+ * 保证「预览说二进制」与「不注入 prompt」不会各说各话。
+ */
+export function looksBinaryFileContent(value: string): boolean {
+  if (!value) return false;
+  if (value.includes('\u0000')) return true;
+  let total = 0;
+  let suspicious = 0;
+  for (const ch of value) {
+    total += 1;
+    const code = ch.codePointAt(0) ?? 0;
+    if (
+      code === 0xfffd ||
+      code === 0x7f ||
+      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d)
+    ) {
+      suspicious += 1;
+    }
+  }
+  return total > 0 && suspicious / total >= 0.1;
 }
 
 function resolveRoot(root: unknown): string {
@@ -51,10 +99,16 @@ function toRelative(root: string, full: string): string {
   return path.relative(root, full).split(path.sep).join('/');
 }
 
-/** 只列普通文件；目录不单列。结果按相对路径排序，最多 200 项。 */
-export function listWorkspaceFiles(root: string): string[] {
+/**
+ * 只列普通文件；目录不单列。先对全量候选排序、再按 max 截断（不再因 DFS 顺序
+ * 错过排序靠前的路径）。返回数组附 truncated/total：total 为全量命中数，
+ * truncated=true 表示还有文件未列出（UI 应提示收窄范围）。
+ */
+export function listWorkspaceFiles(root: string, max: number = WORKSPACE_LIST_MAX): WorkspaceFileList {
   const base = resolveRoot(root);
+  const cap = clampListMax(max);
   const found: string[] = [];
+  let total = 0;
   const walk = (dir: string): void => {
     let entries: fs.Dirent[];
     try {
@@ -64,7 +118,6 @@ export function listWorkspaceFiles(root: string): string[] {
       return;
     }
     for (const entry of entries) {
-      if (found.length >= WORKSPACE_LIST_MAX) return;
       if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
       // 符号链接一律跳过：列表阶段就不给逃逸或环留出入口。
       if (entry.isSymbolicLink()) continue;
@@ -76,14 +129,22 @@ export function listWorkspaceFiles(root: string): string[] {
       if (!entry.isFile()) continue;
       try {
         const stat = fs.statSync(full);
-        if (stat.size <= WORKSPACE_FILE_MAX_BYTES) found.push(toRelative(base, full));
+        if (stat.size > WORKSPACE_FILE_MAX_BYTES) continue;
+        total += 1;
+        if (found.length < WORKSPACE_SCAN_MAX) found.push(toRelative(base, full));
       } catch {
         // 读取失败的文件直接跳过，不让单个坏文件拖垮整棵树。
       }
     }
   };
   walk(base);
-  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, WORKSPACE_LIST_MAX);
+  found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const files = found.slice(0, cap) as WorkspaceFileList;
+  Object.defineProperties(files, {
+    truncated: { value: total > files.length, enumerable: true, configurable: true },
+    total: { value: total, enumerable: true, configurable: true },
+  });
+  return files;
 }
 
 function normalizeRelative(relPath: unknown): string {
@@ -152,9 +213,13 @@ export function readWorkspaceFile(
   const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : WORKSPACE_READ_MAX_BYTES;
   if (stat.size > limit) throw new Error('file too large');
 
-  return {
-    path: normalized,
-    content: fs.readFileSync(target, 'utf8'),
-    size: stat.size,
-  };
+  const content = fs.readFileSync(target, 'utf8');
+  const result: WorkspaceFileRead = { path: normalized, content, size: stat.size };
+  // 普通文本返回形状逐字节不变（既有 selftest 用 deepEqual 钉住三字段）；
+  // 只在判为二进制时补机读标签，桥原样透传，renderer 据标 chip 并拒绝注入正文。
+  if (looksBinaryFileContent(content)) {
+    result.binary = true;
+    result.omittedReason = 'binary';
+  }
+  return result;
 }

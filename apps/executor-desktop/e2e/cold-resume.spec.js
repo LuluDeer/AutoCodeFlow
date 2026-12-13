@@ -244,4 +244,113 @@ test.describe('冷恢复一致性', () => {
       fs.rmSync(workspace, { recursive: true, force: true });
     }
   });
+
+  // WB-01 反假绿：修复前 preload 的 LOCAL_AGENT_STATUSES 缺 queued，
+  // oneOf('queued', 白名单, 'idle') ⇒ idle；本用例同时覆盖详情 getSession
+  // 与摘要列表 listSessions 两条经 preload 的读路径，以及排队元数据透传。
+  test('磁盘 queued 会话经 preload 投影仍为 queued（详情 + 列表 + 排队元数据）', async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-bridge-queued-userdata-'));
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-bridge-queued-ws-'));
+    let app;
+    try {
+      app = await electron.launch({
+        executablePath: ELECTRON_BIN,
+        args: ['--lang=zh-CN', APP_ENTRY],
+        env: {
+          ...process.env,
+          LANG: 'zh_CN.UTF-8',
+          LC_ALL: 'zh_CN.UTF-8',
+          ELECTRON_USER_DATA_DIR: userData,
+          ACF_FORCE_WIZARD: '1',
+        },
+      });
+      const wizard = await app.firstWindow();
+      await wizard.waitForLoadState('domcontentloaded');
+      await expect(wizard.getByText('欢迎使用').first()).toBeVisible({ timeout: 30_000 });
+      const cfg = await wizard.evaluate(() => window.electronAPI.getConfig());
+      const statusReady = app.waitForEvent('window', { timeout: 30_000 });
+      await wizard.evaluate((c) => {
+        void window.electronAPI.saveAndCloseWizard({ ...c, autoStart: false, autoStartExecutor: false });
+      }, cfg);
+      let win = await statusReady;
+      await win.waitForLoadState('domcontentloaded');
+      await expect(win.locator('.app')).toHaveCount(1, { timeout: 15_000 });
+      await win.locator('#workbench-tab').click();
+      await expect(win.locator('#workbench-panel')).toBeVisible();
+      const created = await win.evaluate((workspaceRoot) => window.electronAPI.createSession({
+        goal: '桥接 queued 投影回归', workspaceRoot, model: 'bridge-queued',
+      }), workspace);
+      expect(created.ok, '建会话应成功').toBe(true);
+      const sessionId = created.data.id;
+
+      // 退出后直接改盘为 queued + 排队元数据。启动收敛只处理 running /
+      // waiting_approval，且无 provider 时不会把已 queued 的会话入队，状态稳定。
+      await quitAppFully(app, userData);
+      app = null;
+      const sessionPath = path.join(userData, 'local-agent', 'sessions', `${sessionId}.json`);
+      const fixture = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+      fixture.status = 'queued';
+      fixture.resumeState = 'queued';
+      fixture.resumeQueuePosition = 2;
+      fixture.resumeQueueTotal = 3;
+      fs.writeFileSync(sessionPath, `${JSON.stringify(fixture, null, 2)}\n`, 'utf8');
+      const diskBefore = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+      expect(diskBefore.status, '夹具必须先真实落盘为 queued').toBe('queued');
+
+      app = await electron.launch({
+        executablePath: ELECTRON_BIN,
+        args: ['--lang=zh-CN', APP_ENTRY],
+        env: {
+          ...process.env,
+          LANG: 'zh_CN.UTF-8',
+          LC_ALL: 'zh_CN.UTF-8',
+          ELECTRON_USER_DATA_DIR: userData,
+          ACF_FORCE_WIZARD: '1',
+        },
+      });
+      const wizardAgain = await app.firstWindow();
+      await wizardAgain.waitForLoadState('domcontentloaded');
+      await expect(wizardAgain.getByText('欢迎使用').first()).toBeVisible({ timeout: 30_000 });
+      const cfgAgain = await wizardAgain.evaluate(() => window.electronAPI.getConfig());
+      const statusReadyAgain = app.waitForEvent('window', { timeout: 30_000 });
+      await wizardAgain.evaluate((c) => {
+        void window.electronAPI.saveAndCloseWizard({ ...c, autoStart: false, autoStartExecutor: false });
+      }, cfgAgain);
+      win = await statusReadyAgain;
+      await win.waitForLoadState('domcontentloaded');
+      await expect(win.locator('.app')).toHaveCount(1, { timeout: 30_000 });
+      await win.locator('#workbench-tab').click();
+      await expect(win.locator('#workbench-panel')).toBeVisible();
+
+      // 详情路径：getSession → projectLocalSession → projectLocalSessionSummary。
+      const detailEnvelope = await win.evaluate((id) => window.electronAPI.getSession(id), sessionId);
+      expect(detailEnvelope.ok, 'getSession 应成功').toBe(true);
+      const detail = detailEnvelope.data;
+      expect(detail, 'getSession 应返回会话').toBeTruthy();
+      expect(detail.status, '反假绿：修复前白名单缺 queued ⇒ oneOf 回退成 idle').toBe('queued');
+      expect(detail.status).not.toBe('idle');
+      expect(detail.resumeState).toBe('queued');
+      expect(detail.resumeQueuePosition).toBe(2);
+      expect(detail.resumeQueueTotal).toBe(3);
+
+      // 列表路径：listSessions → projectLocalSessionSummary（摘要投影）。
+      const listEnvelope = await win.evaluate(() => window.electronAPI.listSessions());
+      expect(listEnvelope.ok, 'listSessions 应成功').toBe(true);
+      const row = (listEnvelope.data ?? []).find((s) => s.id === sessionId);
+      expect(row, 'listSessions 应包含该会话').toBeTruthy();
+      expect(row.status, '反假绿：摘要列表在修复前同样被投影成 idle').toBe('queued');
+      expect(row.status).not.toBe('idle');
+      expect(row.resumeState).toBe('queued');
+      expect(row.resumeQueuePosition).toBe(2);
+      expect(row.resumeQueueTotal).toBe(3);
+
+      const diskAfter = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+      expect(diskAfter.status, '磁盘状态不应被启动收敛改写').toBe('queued');
+      await win.screenshot({ path: path.join(__dirname, '..', 'test-results', 'r2-bridge-queued.png') });
+    } finally {
+      if (app) await app.close();
+      fs.rmSync(userData, { recursive: true, force: true });
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
 });

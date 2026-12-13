@@ -72,6 +72,15 @@ export class AgentThread {
   @Column({ name: "employee_version_id", type: "uuid" })
   employeeVersionId: string;
 
+  /**
+   * 会话归属的分身（`employee_clone.id`，迁移 1790000000231）。
+   *
+   * 存量行 NULL（不 backfill）；新会话由 `EmployeeThreadService.createForSession`
+   * 写入，且 `user_id` 必须等于 `employee_clone.owner_user_id`（服务层校验）。
+   */
+  @Column({ name: "clone_id", type: "uuid", nullable: true })
+  cloneId: string | null;
+
   @Column({ name: "node_id", type: "uuid", nullable: true })
   nodeId: string | null;
 

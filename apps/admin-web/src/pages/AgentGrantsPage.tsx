@@ -31,10 +31,13 @@ import { message } from '../utils/toast';
 import { DEFAULT_PAGE_SIZE, parsePage, parsePageSize } from '../utils/pageSize';
 import { useRaceGuard } from '../utils/raceGuard';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { useListTableCompact } from './task-list/useListTableCompact';
 import PageSkeleton from '../components/PageSkeleton';
 import GrantKpiCards from './agent-grants/GrantKpiCards';
 import GrantFilters from './agent-grants/GrantFilters';
 import { buildGrantColumns } from './agent-grants/GrantColumns';
+import AgentGrantsMobileList from './agent-grants/AgentGrantsMobileList';
 import { normalizePolicyState, type PolicyState } from './agent-grants/shared';
 import '../i18n';
 
@@ -43,6 +46,9 @@ const { Text } = Typography;
 export default function AgentGrantsPage() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
+  const isMobile = useIsMobile();
+  // AR-389-02/03：<1440 收掉发起人/批准人列；≤768 改为移动卡片（全列）。
+  const isCompactTable = useListTableCompact() && !isMobile;
 
   // ── URL 受控状态：page / pageSize / username / toolName / policyState，缺省回落默认 ──
   const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
@@ -154,7 +160,8 @@ export default function AgentGrantsPage() {
 
   const summary = data?.summary;
   const hasFilter = Boolean(username || toolName || policyState);
-  const columns = buildGrantColumns(t);
+  const fullColumns = buildGrantColumns(t);
+  const columns = isCompactTable ? buildGrantColumns(t, { compact: true }) : fullColumns;
 
   // 首拍失败且无旧数据：整页错误态 + 重试；刷新在途 / 刷新失败保留旧表格。
   if (error && !data) {
@@ -227,6 +234,15 @@ export default function AgentGrantsPage() {
         <div className="cx-card-body cx-card-body--table">
           {loading && !data ? (
             <PageSkeleton variant="table" rows={6} />
+          ) : isMobile ? (
+            <AgentGrantsMobileList
+              rows={data?.items ?? []}
+              columns={fullColumns}
+              loading={loading}
+              emptyText={hasFilter
+                ? t('agents.grantInventory.emptyFiltered')
+                : t('agents.grantInventory.empty')}
+            />
           ) : (
           <Table
             rowKey="approvalKey"
@@ -234,7 +250,7 @@ export default function AgentGrantsPage() {
             loading={loading}
             dataSource={data?.items ?? []}
             columns={columns}
-            scroll={{ x: 1100 }}
+            scroll={{ x: isCompactTable ? 670 : 1100 }}
             pagination={{
               current: page,
               pageSize,

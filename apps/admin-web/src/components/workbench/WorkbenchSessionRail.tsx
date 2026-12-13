@@ -65,6 +65,7 @@ export interface WorkbenchSessionRailProps {
   sessions: WorkbenchSessionListItem[];
   state: string;
   error: string | null;
+  initialError?: boolean;
   activeId: string | null;
   onNew: () => void;
   onStarter: (starter: { prompt: string; kind: Starter['kind']; cadence: ComposerCadence }) => void;
@@ -76,6 +77,10 @@ export interface WorkbenchSessionRailProps {
   onLoadMore?: () => void;
   /** 我的可用员工分区（员工工位 v1）；空列表时整块不渲染。 */
   employees?: WorkbenchEmployeeSectionProps['employees'];
+  employeeDeskStatus?: WorkbenchEmployeeSectionProps['employeeDeskStatus'];
+  hasMoreEmployees?: WorkbenchEmployeeSectionProps['hasMoreEmployees'];
+  onLoadMoreEmployees?: WorkbenchEmployeeSectionProps['onLoadMoreEmployees'];
+  onRetryEmployees?: WorkbenchEmployeeSectionProps['onRetryEmployees'];
   activeEmployeeId?: string | null;
   onSelectEmployee?: WorkbenchEmployeeSectionProps['onSelect'];
   /** 当前草稿员工的历史会话（三态）；纯转发到员工分区，不在此持状态。 */
@@ -92,9 +97,10 @@ export interface WorkbenchSessionRailProps {
 }
 
 export default function WorkbenchSessionRail({
-  sessions, state, error, activeId, onNew, onStarter, onRestore, onReload,
+  sessions, state, error, initialError = false, activeId, onNew, onStarter, onRestore, onReload,
   total = 0, hasMore = false, loadingMore = false, onLoadMore,
-  employees = [], activeEmployeeId = null, onSelectEmployee,
+  employees = [], employeeDeskStatus, hasMoreEmployees, onLoadMoreEmployees, onRetryEmployees,
+  activeEmployeeId = null, onSelectEmployee,
   historySessions = [], historyState = 'loading', onRetryHistory, onRestoreSession,
   onOpenMemory, onOpenDiscover, onToggleFavorite,
 }: WorkbenchSessionRailProps) {
@@ -129,7 +135,7 @@ export default function WorkbenchSessionRail({
   const activeItems = filtered.filter((item) => isActiveStatus(item.status));
   const recentItems = filtered.filter((item) => !isActiveStatus(item.status));
   const isEmpty = !error && filtered.length === 0;
-  const count = total > 0 ? total : sessions.length;
+  const count = initialError ? t('workbench.session.countUnknown') : total > 0 ? total : sessions.length;
 
   const clearFilters = () => { setQuery(''); setStatus('all'); setKind('all'); };
 
@@ -184,7 +190,7 @@ export default function WorkbenchSessionRail({
         <div className="cxwb-rail-title-row">
           <span className="cxwb-rail-title">{t('console.wb.sessions')}</span>
           <div className="cxwb-rail-tools">
-            <span className="cxwb-rail-count">{count}</span>
+            <span className="cxwb-rail-count" data-testid="workbench-rail-count">{count}</span>
             <Button
               type="text"
               icon={<ReloadOutlined aria-hidden />}
@@ -215,7 +221,7 @@ export default function WorkbenchSessionRail({
       <div className="cxwb-rail-scroll" data-testid="workbench-session-list">
         {/* 搜索与筛选是工具带而不是栏头：三栏的滚动区必须在同一 y 起点开始，
             所以它们留在滚动容器里 sticky 吸顶，栏头只承担标题 + 工具。 */}
-        <div className="cxwb-rail-toolband">
+        {!initialError ? <div className="cxwb-rail-toolband">
           <Input
             className="cxwb-search"
             value={query}
@@ -249,9 +255,13 @@ export default function WorkbenchSessionRail({
               </div>
             </div>
           ) : null}
-        </div>
+        </div> : null}
         <WorkbenchEmployeeSection
           employees={employees}
+          employeeDeskStatus={employeeDeskStatus}
+          hasMoreEmployees={hasMoreEmployees}
+          onLoadMoreEmployees={onLoadMoreEmployees}
+          onRetryEmployees={onRetryEmployees}
           activeEmployeeId={activeEmployeeId}
           onSelect={onSelectEmployee ?? (() => {})}
           historySessions={historySessions}

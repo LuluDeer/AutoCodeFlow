@@ -165,3 +165,34 @@ export type AcfStatusToken =
   | 'online'
   | 'offline'
   | 'unknown';
+
+/* ── C1（R361）：本机 personal 节点 ─────────────────────────────────────────
+ *
+ * 与 A-CORE 同一条纪律：渲染层只拿脱敏状态（nodeId 前 8 位 / 指纹末 8 位 /
+ * 脱敏错误串），设备令牌与全量指纹永不跨桥。
+ */
+
+export type PersonalNodeStateToken =
+  | 'unauthenticated'
+  | 'idle'
+  | 'registering'
+  | 'online'
+  | 'offline'
+  | 'conflict'
+  | 'error';
+
+export interface PersonalNodeStatusView {
+  state: PersonalNodeStateToken;
+  nodeId: string | null;
+  fingerprintTail: string;
+  lastHeartbeatAt: string | null;
+  lastError: string | null;
+  clientVersion: string;
+}
+
+/** `window.electronAPI.personalNode` 的最小桥接口（渲染层局部声明）。 */
+export interface PersonalNodeBridge {
+  getStatus(): Promise<AcfEnvelope<PersonalNodeStatusView | null>>;
+  reconnect(): Promise<AcfEnvelope<PersonalNodeStatusView | null>>;
+  onChanged(cb: (status: PersonalNodeStatusView) => void): () => void;
+}

@@ -17,56 +17,48 @@ import * as assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
-  CONFIG_IMPORT_MAX_BYTES,
-  DIAGNOSTIC_FIELD_MAX_CHARS,
-  DIAGNOSTIC_LOG_LINE_MAX_CHARS,
-  DIAGNOSTIC_LOG_MAX_LINES,
-  DIAGNOSTIC_REDACTED,
-  EXPORT_TOKEN_MASK,
-  IMPORTABLE_CONFIG_KEYS,
-  LOG_EXPORT_MAX_BYTES,
-  buildConfigExportPayload,
-  buildDiagnosticReport,
-  configExportFileName,
-  diagnosticReportFileName,
-  execLogExportFileName,
-  formatBytesHuman,
-  logExportTooLarge,
-  parseImportedConfig,
+  CONFIG_IMPORT_MAX_BYTES, EXPORT_TEXT_MAX_BYTES, LOG_EXPORT_MAX_BYTES,
+  DIAGNOSTIC_FIELD_MAX_CHARS, DIAGNOSTIC_LOG_LINE_MAX_CHARS, DIAGNOSTIC_LOG_MAX_LINES,
+  DIAGNOSTIC_REDACTED, EXPORT_TOKEN_MASK, IMPORTABLE_CONFIG_KEYS,
+  buildConfigExportPayload, buildDiagnosticReport, configExportFileName,
+  diagnosticReportFileName, execLogExportFileName, exportTextTooLarge, formatBytesHuman,
+  logExportTooLarge, parseImportedConfig, sanitizeExportFilename,
 } from './export-flows';
+// R396 / DL-01~04：信封/导出/读面断言本体在纯模块内（本文件受 size-caps 基线约束）。
+import { runConfigExportChecks } from './config-read-projection';
 
-function read(rel: string): string {
-  return fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf-8');
+function read(rel: string): string { return fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf-8'); }
+
+/** R381：导出文件名与通用文本导出上限（独立函数，控制 main 函数体体量）。 */
+function checkExportNamesAndText(): void {
+  // ── 1. 导出默认文件名 ──────────────────────────────────────────────
+  assert.strictEqual(configExportFileName(new Date(2026, 9, 5, 8, 3, 9)),
+    'acf-executor-config-20261005.json', '导出文件名必须是 acf-executor-config-YYYYMMDD.json（本地时区、月/日补零）');
+  assert.strictEqual(execLogExportFileName('exec-abc_123', new Date(2026, 0, 2)),
+    'acf-exec-log-exec-abc_123-20260102.log', '日志导出文件名必须含执行 id 与日期');
+  // ── 1b. R381 通用文本导出：建议文件名消毒 + 5MB 正文上限 ────────────
+  const eq = (g: unknown, w: unknown, m: string) => assert.strictEqual(g, w, m);
+  eq(sanitizeExportFilename('../../etc/passwd'), 'passwd', '剥 POSIX 路径');
+  eq(sanitizeExportFilename('C:\\logs\\a.txt'), 'a.txt', '剥 Windows 路径与盘符');
+  eq(sanitizeExportFilename('a\u0000b.txt'), 'ab.txt', '剥控制字符');
+  eq(sanitizeExportFilename('  '), 'export.txt', '空名回落 export.txt');
+  eq(sanitizeExportFilename('x'.repeat(500)).length, 120, '长度封顶 120');
+  eq(exportTextTooLarge('a'.repeat(EXPORT_TEXT_MAX_BYTES)), false, '正好 5MB 放行');
+  eq(exportTextTooLarge('é'.repeat(3 * 1024 * 1024)), true, '按 UTF-8 字节判超限');
+  eq(exportTextTooLarge(null), true, '非字符串 fail-closed');
 }
 
 function main(): void {
-  // ── 1. 导出默认文件名 ──────────────────────────────────────────────
-  {
-    assert.strictEqual(
-      configExportFileName(new Date(2026, 9, 5, 8, 3, 9)),
-      'acf-executor-config-20261005.json',
-      '导出文件名必须是 acf-executor-config-YYYYMMDD.json（本地时区、月/日补零）',
-    );
-    assert.strictEqual(
-      execLogExportFileName('exec-abc_123', new Date(2026, 0, 2)),
-      'acf-exec-log-exec-abc_123-20260102.log',
-      '日志导出文件名必须含执行 id 与日期',
-    );
-  }
+  checkExportNamesAndText();
+  runConfigExportChecks(); // R396 / DL-01~04：信封、版本拒绝、掩码导出、DL-04 剔除
 
   // ── 2. 导出载荷守卫：掩码之外的真实 token / 加密信封一律拒绝导出 ────
   {
     const maskedCfg = { executorToken: EXPORT_TOKEN_MASK, adminApiUrl: 'http://x' };
-    assert.strictEqual(
-      buildConfigExportPayload(maskedCfg),
-      maskedCfg,
-      '导出载荷必须透传入参（不复制不改写，与 getAllMasked 读面同一对象语义）',
-    );
-    assert.strictEqual(
-      buildConfigExportPayload({ executorToken: '' }).executorToken,
-      '',
-      '空 token（未配置过密钥的机器）允许导出',
-    );
+    assert.strictEqual((buildConfigExportPayload(maskedCfg).config as Record<string, unknown>).executorToken, EXPORT_TOKEN_MASK,
+      'DL-01: 导出信封正文保留掩码 token（入参不被改写）');
+    assert.strictEqual((buildConfigExportPayload({ executorToken: '' }).config as Record<string, unknown>).executorToken, '',
+      '空 token（未配置过密钥的机器）允许导出');
     assert.throws(
       () => buildConfigExportPayload({ executorToken: 'real-plaintext-secret' }),
       /unmasked/,
@@ -583,6 +575,14 @@ function main(): void {
     assert.ok(logBlock.includes('resolveExecutionLogFile('), 'SYNC: history:export-log 必须复用日志文件解析');
     assert.ok(logBlock.includes('copyFile('), 'SYNC: history:export-log 必须是 copyFile（原文件不动）');
     assert.ok(logBlock.includes('logExportTooLarge('), 'SYNC: history:export-log 必须做大文件拦截');
+    // R381 通用文本导出：消毒 + 5MB + 原生保存 + 取消语义（路径不来自 renderer）
+    // R382：handler 已外提为 handleFileExportText（控 registerIpcHandlers 体量），
+    // 契约锚点拼接 handler 一行接线 + 外提实现体。
+    const textBlock = handlerBlock('file:export-text')
+      + (ipc.match(/async function handleFileExportText[\s\S]*?\n}\n/) ?? [''])[0];
+    assert.ok(textBlock.includes('sanitizeExportFilename(') && textBlock.includes('exportTextTooLarge('), 'SYNC: file:export-text 必须消毒文件名并拦 5MB');
+    assert.ok(textBlock.includes('showSaveDialog(') && textBlock.includes('writeFile('), 'SYNC: file:export-text 必须走 saveDialog + writeFile');
+    assert.ok(textBlock.includes('canceled: true'), 'SYNC: file:export-text 取消必须结构化返回');
     // 保存收尾链必须被 config:save 与 config:import 共用（两处各写一遍必然漂移）
     const saveBlock = handlerBlock('config:save');
     assert.ok(saveBlock.includes('handleConfigSave(') && /async function handleConfigSave[\s\S]*?finalizeConfigSave\(/.test(ipc), 'SYNC: config:save 必须经 handleConfigSave 并走共享的 finalizeConfigSave');

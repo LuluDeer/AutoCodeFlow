@@ -211,4 +211,46 @@ export const EMPLOYEE_CODES = {
     zh: "工作事实状态非法：{{detail}}",
     en: "Invalid task board state: {{detail}}",
   },
+  /**
+   * P1 S1 分身与隔离：employee-desk.startSession 遇到非 active 分身
+   * （paused / revoked / provisioning）时返回 403，fail-closed 不开新会话。
+   */
+  EMPLOYEE_CLONE_INACTIVE: {
+    status: 403,
+    zh: "员工分身当前不可用（status={{status}}）",
+    en: "Employee clone is not available (status={{status}})",
+  },
+  /**
+   * P1 S1：分身自主权只能比员工版本 approval_policy 更紧。出现员工版本
+   * 不存在的 action，或 tier 比员工默认更松（green < yellow < red）时 400。
+   */
+  EMPLOYEE_CLONE_AUTONOMY_INVALID: {
+    status: 400,
+    zh: "员工分身自主权非法：{{detail}}",
+    en: "Invalid employee clone autonomy: {{detail}}",
+  },
+  /** P1 S1：ADMIN 分身管理接口按 id 未找到分身。 */
+  EMPLOYEE_CLONE_NOT_FOUND: {
+    status: 404,
+    zh: "员工分身 {{cloneId}} 不存在",
+    en: "Employee clone {{cloneId}} not found",
+  },
+  /** P1：员工本地文件一次性许可被拒绝（未授权 / 过期 / 主体不匹配）。 */
+  EMPLOYEE_LOCAL_FILE_DENIED: {
+    status: 403,
+    zh: "员工本地文件许可被拒绝",
+    en: "Employee local file access was denied",
+  },
+  /** P1：员工本地文件许可状态冲突（并发消费 / 状态已变 / 票据不可用）。 */
+  EMPLOYEE_LOCAL_FILE_STATE_CONFLICT: {
+    status: 409,
+    zh: "员工本地文件许可状态已变化，请重新发起",
+    en: "Employee local file access state changed; please retry",
+  },
+  /** P1 S2：ADMIN 按 id 定位一条裁决，未找到时 404。 */
+  EMPLOYEE_DECISION_NOT_FOUND: {
+    status: 404,
+    zh: "员工裁决 {{decisionId}} 不存在",
+    en: "Employee decision {{decisionId}} not found",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

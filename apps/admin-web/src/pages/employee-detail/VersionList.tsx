@@ -1,12 +1,15 @@
 import { useMemo } from 'react';
-import { Button, Space, Table, Tag, Empty, Tooltip } from 'antd';
+import { Button, Card, Empty, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd';
 import { PlusOutlined, SelectOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { EmployeeVersion, EmployeeVersionStatus } from '../../api/employees';
 import PageSkeleton, { shouldShowPageSkeleton } from '../../components/PageSkeleton';
 import StateError from '../../components/StateError';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { formatDateTime } from '../../utils/timeFormat';
 import '../../i18n';
+
+const { Text } = Typography;
 
 const STATUS_COLORS: Record<EmployeeVersionStatus, string> = {
   draft: 'default',
@@ -39,6 +42,7 @@ export default function VersionList({
   onRetry,
 }: VersionListProps) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
 
   // 防御性倒序：后端契约已是倒序（§2.4），这里再按 version 降序兜底，避免旧后端/
   // 测试夹具乱序时页面呈现错序。
@@ -105,6 +109,67 @@ export default function VersionList({
     },
   ];
 
+  /** R10-06：≤768px 结构级卡片降级，关键列（版本/状态/发布时间/操作）首屏可达。 */
+  const renderMobileCards = () => {
+    if (loading) {
+      return (
+        <div style={{ textAlign: 'center', padding: 24 }}>
+          <Spin />
+        </div>
+      );
+    }
+    if (sorted.length === 0) {
+      return (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={t('empDetail.version.empty')}
+        />
+      );
+    }
+    return (
+      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+        {sorted.map((record) => (
+          <Card
+            key={record.id}
+            size="small"
+            data-testid="version-mobile-card"
+            title={
+              <Space wrap>
+                <Tag>{`v${record.version}`}</Tag>
+                {record.id === currentVersionId && (
+                  <Tag color="green">{t('empDetail.version.current')}</Tag>
+                )}
+                <Tag color={STATUS_COLORS[record.status] || 'default'}>
+                  {statusLabel(record.status)}
+                </Tag>
+              </Space>
+            }
+          >
+            <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+              <div>
+                <Text type="secondary">{`${t('empDetail.version.col.publishedAt')}: `}</Text>
+                {record.publishedAt ? formatDateTime(record.publishedAt) : <span>—</span>}
+              </div>
+              <div>
+                <Text type="secondary">{`${t('empDetail.version.col.changelog')}: `}</Text>
+                {record.changelog || <span>—</span>}
+              </div>
+              <Button
+                type="link"
+                size="small"
+                block
+                icon={<SelectOutlined />}
+                onClick={() => onSelect(record.id)}
+              >
+                {t('empDetail.version.select')}
+              </Button>
+            </Space>
+          </Card>
+        ))}
+      </Space>
+    );
+  };
+
   return (
     <div>
       <Space style={{ marginBottom: 12 }}>
@@ -130,24 +195,27 @@ export default function VersionList({
         />
       )}
 
-      <Table
-        columns={columns}
-        dataSource={sorted}
-        rowKey="id"
-        loading={loading}
-        rowSelection={{
-          type: 'radio',
-          selectedRowKeys: selectedId ? [selectedId] : [],
-          onSelect: (record) => onSelect(record.id),
-        }}
-        locale={{
-          emptyText: shouldShowPageSkeleton(loading, loadError, versions.length)
-            ? <PageSkeleton variant="table" rows={3} />
-            : (loadError
-              ? null
-              : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('empDetail.version.empty')} />),
-        }}
-      />
+      {loadError === null &&
+        (isMobile ? (
+          renderMobileCards()
+        ) : (
+          <Table
+            columns={columns}
+            dataSource={sorted}
+            rowKey="id"
+            loading={loading}
+            rowSelection={{
+              type: 'radio',
+              selectedRowKeys: selectedId ? [selectedId] : [],
+              onSelect: (record) => onSelect(record.id),
+            }}
+            locale={{
+              emptyText: shouldShowPageSkeleton(loading, loadError, versions.length)
+                ? <PageSkeleton variant="table" rows={3} />
+                : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('empDetail.version.empty')} />,
+            }}
+          />
+        ))}
     </div>
   );
 }

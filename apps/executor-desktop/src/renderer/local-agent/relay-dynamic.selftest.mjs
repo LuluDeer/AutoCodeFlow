@@ -14,11 +14,20 @@ const js = ts.transpileModule(source, {
   fileName: 'view-model.ts',
 }).outputText;
 const mod = { exports: {} };
+const budgetJs = ts.transpileModule(
+  readFileSync(resolve(root, 'context-budget.ts'), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }, fileName: 'context-budget.ts' },
+).outputText;
+const budgetMod = { exports: {} };
+new Function('exports', 'module', 'require', budgetJs)(
+  budgetMod.exports, budgetMod, () => { throw new Error('unexpected dep'); },
+);
 new Function('exports', 'module', 'require', js)(
   mod.exports,
   mod,
   (spec) => {
     if (spec === './types') return { RELAY_MODEL_ID: '__relay__' };
+    if (spec === './context-budget') return budgetMod.exports;
     throw new Error(`relay-dynamic selftest 出现未注入依赖 ${spec}`);
   },
 );

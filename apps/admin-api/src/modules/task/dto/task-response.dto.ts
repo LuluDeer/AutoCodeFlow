@@ -15,6 +15,8 @@ import {
 import {
   ExecutionFailureReason,
   ExecutionStatus,
+  type ExecutionTriggerContext,
+  type ExecutionTriggerSource,
 } from "../entities/task-execution.entity";
 
 /**
@@ -646,6 +648,44 @@ export class TaskExecutionResponseDto {
     description: "manual/cron/webhook/api/dependency——本次运行的触发方式",
   })
   triggerType: string | null;
+
+  /**
+   * ADR-048（S0-a）读面：触发来源事实源。旧客户端忽略新字段即可；
+   * 存量行为 NULL，前端按 `triggerSource ?? triggerType` 回退。
+   * description 用英文以避开 API-i18n 中文映射守卫（同文件既有约定）。
+   */
+  @ApiPropertyOptional({
+    nullable: true,
+    enum: ["human", "agent", "schedule", "webhook", "dependency", "system"],
+    description:
+      "谁触发了这次执行：human / agent / schedule / webhook / dependency / system。provenance 迁移前的历史行为 NULL，客户端应回退读 triggerType。",
+  })
+  triggerSource?: ExecutionTriggerSource | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: "object",
+    additionalProperties: true,
+    description:
+      "结构化触发上下文（actorType / actorId / actorLabel / principalId / apiKeyId / agentSessionId / client）；历史行为 NULL。",
+  })
+  triggerContext?: ExecutionTriggerContext | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    format: "uuid",
+    description:
+      "跨多次触发串联同一业务请求的关联 id。请求未提供时由服务端生成；依赖扇出时继承父执行的关联 id。",
+  })
+  correlationId?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    format: "uuid",
+    description:
+      "直接因果父执行 id（依赖扇出时即上游执行）；无父执行时为 NULL。",
+  })
+  parentExecutionId?: string | null;
 
   @ApiProperty({
     nullable: true,

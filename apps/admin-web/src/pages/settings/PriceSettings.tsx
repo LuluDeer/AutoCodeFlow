@@ -38,6 +38,8 @@ import { message } from '../../utils/toast';
 import StateError from '../../components/StateError';
 import PriceMobileList from './PriceMobileList';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { useListTableCompact } from '../task-list/useListTableCompact';
+import { resizeColumns } from './tableColumns';
 // MODAL-01 同源：本页只用 <Modal> JSX，命令式确认框不在此出现。
 // i18n 实例在树内由 useTranslation 读取；显式导入确保单测直渲时词表已装载。
 import '../../i18n';
@@ -48,6 +50,8 @@ const PRICE_QUERY_KEY = ['capability-prices'] as const;
 export default function PriceSettings() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  // AR-389-01：<1440 收紧列宽（770→630），五列信息全保留；移动端卡片用全列。
+  const isCompactTable = useListTableCompact() && !isMobile;
   const qc = useQueryClient();
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
@@ -121,6 +125,9 @@ export default function PriceSettings() {
       width: 110,
     },
   ];
+  const visibleColumns = isCompactTable
+    ? resizeColumns(columns, { provider: 150, model: 150, direction: 90, pricePerMillionTokens: 150, currency: 90 })
+    : columns;
 
   return (
     <div data-testid="price-settings">
@@ -169,12 +176,13 @@ export default function PriceSettings() {
             <Table<PricingConfig>
               rowKey={(row) => `${row.provider}/${row.model}/${row.direction}`}
               size="small"
-              columns={columns}
+              columns={visibleColumns}
               dataSource={prices}
               loading={isLoading}
               pagination={false}
               tableLayout="fixed"
-              scroll={{ x: 770 }}
+              className={isCompactTable ? 'sys-table-compact' : undefined}
+              scroll={{ x: isCompactTable ? 630 : 770 }}
               locale={{ emptyText: <Empty description={t('priceSettings.empty')} /> }}
               // antd v6 的 onRow 类型只列 HTMLAttributes，data-* 是运行时合法属性——
               // 断言到 HTMLAttributes 以便把验收依赖的 testid 透传到 <tr>。

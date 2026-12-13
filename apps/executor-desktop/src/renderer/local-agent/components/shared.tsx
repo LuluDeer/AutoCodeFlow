@@ -55,6 +55,110 @@ export function setWorkbenchPortal(factory: PortalFactory): void {
 let focusBeforeRewindPicker: HTMLElement | null = null;
 let stepMenuCleanup: (() => void) | null = null;
 
+/**
+ * R4 GAP-03：弹层键盘闭环共用 hook（进入聚焦 / Tab 圈闭 / Esc 关闭 / 焦点归还）。
+ *
+ * 来源：ConfirmBar 的「进入聚焦主钮 + 卸载归还触发钮 + Esc 取消」与
+ * RewindScopePicker 的「首元素聚焦 + Tab 圈闭」都是组件内联实现，仓内没有
+ * 可导出的等价 hook，故在此提炼一份供文件选择弹层与连接浮层共用，
+ * 不再为第三个弹层复制粘贴同一套逻辑。ConfirmBar 自身带 F-35 捕获阶段
+ * 守卫（renderer.selftest 钉住源码），本轮不改它的文件。
+ *
+ * 只负责键盘语义：不引入任何动画，focus 可见性沿用全局 :focus-visible 绿环，
+ * prefers-reduced-motion 由全局 CSS 统一收口。
+ */
+const a11yReactHooks = React as unknown as {
+  useEffect?: typeof React.useEffect;
+  useRef?: typeof React.useRef;
+};
+/** 自检替身只注入 useState 时退化为 no-op / 普通对象，不把组件渲染带崩。 */
+const useA11yEffect: typeof React.useEffect = a11yReactHooks.useEffect ?? (() => undefined);
+const useA11yRef: typeof React.useRef = a11yReactHooks.useRef ?? ((value: unknown) => ({ current: value })) as typeof React.useRef;
+
+/** 弹层内可聚焦元素候选（与 RewindScopePicker 同口径，补 hidden 过滤）。 */
+export const DIALOG_FOCUSABLE_SELECTOR = 'button:not([disabled]),[href],input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+export function dialogFocusables(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR))
+    .filter((node) => node.isConnected && !node.hasAttribute('hidden'));
+}
+
+export interface FocusTargetRef<T extends HTMLElement = HTMLElement> {
+  current: T | null;
+}
+
+export interface UseDialogFocusOptions<T extends HTMLElement> {
+  /** 弹层是否打开；false 时不做聚焦，卸载/false 时归还焦点 */
+  open: boolean;
+  /** Esc / 关闭按钮共用的关闭回调 */
+  onClose: () => void;
+  /** 弹层容器 ref；首个焦点与圈闭都限定在容器内 */
+  containerRef: FocusTargetRef<T>;
+  /** 触发元素 ref；关闭后焦点归还这里 */
+  returnFocusRef?: FocusTargetRef;
+  /** 打开时优先聚焦的选择器；未命中回落容器第一个可聚焦元素 */
+  initialFocusSelector?: string;
+}
+
+export interface DialogFocusHandlers {
+  onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
+}
+
+export function useDialogFocus<T extends HTMLElement>({
+  open,
+  onClose,
+  containerRef,
+  returnFocusRef,
+  initialFocusSelector,
+}: UseDialogFocusOptions<T>): DialogFocusHandlers {
+  // onClose 每次渲染可能是新箭头函数；只存 ref 不进依赖，避免勾选/异步刷新重渲染时
+  // effect 反复「归还 → 重聚焦」把用户正在操作的元素抢走。
+  const closeRef = useA11yRef(onClose);
+  closeRef.current = onClose;
+
+  useA11yEffect(() => {
+    if (!open) return undefined;
+    const node = containerRef.current;
+    if (!node) return undefined;
+    const preferred = initialFocusSelector ? node.querySelector<HTMLElement>(initialFocusSelector) : null;
+    const target = preferred ?? dialogFocusables(node)[0] ?? node;
+    target.focus();
+    return () => {
+      const back = returnFocusRef?.current;
+      if (back?.isConnected) back.focus();
+    };
+  }, [open]);
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeRef.current();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const node = containerRef.current ?? event.currentTarget;
+    const items = dialogFocusables(node);
+    if (items.length === 0) {
+      event.preventDefault();
+      node.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || active === node)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  return { onKeyDown };
+}
+
 export function StatusChip({ status, text }: { status: LocalSessionStatus | undefined; text: string }): React.JSX.Element {
   return <span className={`localwb-status is-${statusTone(status)}`}>{text}</span>;
 }
@@ -268,6 +372,108 @@ export function ConclusionCopyButton({ step }: { step: LocalStep }): React.JSX.E
   );
 }
 
+/**
+ * WB-16：工具输出截断提示只陈述真实可见范围——前 2,000 字符、当前可见行数、
+ * 已截断；outputChars 是 preload 记录的截断前码点数，旧会话缺失时不编造总数。
+ */
+function toolOutputTruncatedText(max: number, shownText: string, totalChars?: number): string {
+  const lines = shownText ? shownText.split('\n').length : 0;
+  return lt('localWb2.tool.outputTruncated', max, lines, totalChars ?? 0);
+}
+
+/** 渲染层兜底：按码点截断到 max，绝不把代理对切成半个字符。 */
+function clipCodePoints(value: string, max: number): string {
+  if (value.length <= max) return value;
+  let chars = 0;
+  let end = 0;
+  for (const ch of value) {
+    if (chars === max) return value.slice(0, end);
+    chars += 1;
+    end += ch.length;
+  }
+  return value;
+}
+
+/** WB-16：复制工具输出当前可见的 2,000 字符；成功/失败都在原位反馈。 */
+export function ToolOutputCopyButton({ text }: { text: string }): React.JSX.Element {
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const bridgeReady = hasClipboardBridge();
+
+  async function run(): Promise<void> {
+    if (busy || !bridgeReady) return;
+    setBusy(true);
+    setFeedback(null);
+    const result = await copyConclusionText(text);
+    setBusy(false);
+    setFeedback(result.ok
+      ? { tone: 'ok', text: lt('localWb2.tool.copyOk') }
+      : { tone: 'error', text: `${lt('localWb2.tool.copyFail')}${result.error ? `: ${result.error}` : ''}` });
+  }
+
+  return (
+    <span className="localwb-result-copy">
+      <button
+        type="button"
+        className="btn btn-xs btn-outline"
+        data-testid="tool-output-copy"
+        disabled={!bridgeReady || busy}
+        title={bridgeReady ? undefined : tResult('result.copy.noBridge')}
+        onClick={() => void run()}
+      >
+        {busy ? tResult('result.copy.busy') : lt('localWb2.tool.copyOutput')}
+      </button>
+      {feedback ? (
+        <span
+          className={`localwb-result-copy-feedback is-${feedback.tone}`}
+          role={feedback.tone === 'error' ? 'alert' : 'status'}
+          data-testid="tool-output-copy-feedback"
+        >{feedback.text}</span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * 二进制判定（WB-07）：NUL 直接判二进制；U+FFFD / 除 \t\n\r 外的控制字符
+ * 占比达到 10% 也判二进制。预览与 diff 共用同一判据，避免一处渲染乱码。
+ */
+export function looksBinaryText(value: string): boolean {
+  if (!value) return false;
+  if (value.includes('\u0000')) return true;
+  let total = 0;
+  let suspicious = 0;
+  for (const ch of value) {
+    total += 1;
+    const code = ch.codePointAt(0) ?? 0;
+    if (code === 0xfffd || code === 0x7f || (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d)) {
+      suspicious += 1;
+    }
+  }
+  return total > 0 && suspicious / total >= 0.1;
+}
+
+/** 预览截断（WB-09）：按 Unicode 码点截断，totalChars 是截断前码点数。 */
+export function clipPreviewText(
+  value: string,
+  maxChars = 4000,
+): { content: string; truncated: boolean; totalChars: number } {
+  const chars = Array.from(value);
+  return {
+    content: chars.slice(0, maxChars).join(''),
+    truncated: chars.length > maxChars,
+    totalChars: chars.length,
+  };
+}
+
+/** 二进制预览必须给出文件大小；字节单位足够，KB/MB 保留一位小数。 */
+export function formatFileSize(size: number): string {
+  if (!Number.isFinite(size) || size < 0) return '—';
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function StepRow({
   step,
   texts,
@@ -287,6 +493,12 @@ export function StepRow({
   const hasDetail = typeof step.detail === 'string' && step.detail.trim() !== '';
   const part = isToolPart(step.toolPart) ? step.toolPart : null;
   const diff = hasChange(step) ? formatDiff(step.toolPart?.change) : null;
+  const diffBinary = diff ? looksBinaryText(diff.before) || looksBinaryText(diff.after) : false;
+  // preload 已按 2,000 码点截断；这里只做渲染前兜底脱敏 + 码点安全二次截断，
+  // 避免旧会话/异常载荷超过 2,000 时再次把代理对切坏。
+  const outputText = part
+    ? clipCodePoints(sanitizeToolText(part.output, Number.MAX_SAFE_INTEGER), 2000)
+    : '';
   return (
     <article
       className={`localwb-step kind-${step.kind}${isConclusion ? ' is-conclusion' : ''}`}
@@ -336,7 +548,13 @@ export function StepRow({
           </div>
           <div className="localwb-step-detail-row">
             <span>{lt('localWb2.tool.output')}</span>
-            <pre>{sanitizeToolText(part.output, 2000) || lt('localWb2.tool.noOutput')}</pre>
+            <pre data-testid="tool-output-text">{outputText || (part.outputTruncated ? '' : lt('localWb2.tool.noOutput'))}</pre>
+            {part.outputTruncated ? (
+              <p className="localwb-diff-hint" role="note" data-testid="tool-output-truncated">
+                {toolOutputTruncatedText(2000, outputText, part.outputChars)}
+              </p>
+            ) : null}
+            {outputText ? <ToolOutputCopyButton text={outputText} /> : null}
           </div>
         </details>
       ) : ((isTool || hasDetail || args !== '') ? (
@@ -365,14 +583,20 @@ export function StepRow({
           <summary>{lt('localWb2.diff.view')}</summary>
           <p className="localwb-diff-caption">{lt('localWb2.diff.content')}</p>
           <div className="localwb-diff-path"><code>{diff.path}</code></div>
-          <div className="localwb-step-detail-row">
-            <span>{lt('localWb2.diff.before')}</span>
-            <pre className="localwb-diff-before">{diff.before}</pre>
-          </div>
-          <div className="localwb-step-detail-row">
-            <span>{lt('localWb2.diff.after')}</span>
-            <pre className="localwb-diff-after">{diff.after}</pre>
-          </div>
+          {diffBinary ? (
+            <p className="localwb-diff-hint" role="note" data-testid="diff-binary">{lt('localWb2.diff.binary')}</p>
+          ) : (
+            <>
+              <div className="localwb-step-detail-row">
+                <span>{lt('localWb2.diff.before')}</span>
+                <pre className="localwb-diff-before">{diff.before}</pre>
+              </div>
+              <div className="localwb-step-detail-row">
+                <span>{lt('localWb2.diff.after')}</span>
+                <pre className="localwb-diff-after">{diff.after}</pre>
+              </div>
+            </>
+          )}
           {diff.redacted ? <p className="localwb-diff-hint" role="note">{lt('localWb2.diff.redacted')}</p> : null}
           {diff.truncated ? <p className="localwb-diff-hint">{lt('localWb2.diff.truncated')}</p> : null}
           {/* 撤销入口已收敛到 step 行的「⋯ 操作」，此处只作只读 diff 展示。 */}

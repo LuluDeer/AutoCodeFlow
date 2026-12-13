@@ -72,8 +72,9 @@ vi.mock('../api/employee-desk', () => ({
   fetchEmployeeSessions: vi.fn(),
 }));
 
+const EMPLOYEE_ID = '4b1b6250-e1ab-40b7-9cd5-cc00b26bf743';
 const EMPLOYEE = {
-  employeeId: 'emp-1',
+  employeeId: EMPLOYEE_ID,
   name: '财务小美',
   title: '财务',
   avatar: null,
@@ -88,7 +89,7 @@ const SESSION_ID = '33333333-3333-4333-8333-333333333333';
 
 const MEMORY_INTERNAL: MemoryResponseDto = {
   id: '11111111-1111-4111-8111-111111111111',
-  employeeId: 'emp-1',
+  employeeId: EMPLOYEE_ID,
   scope: 'private',
   content: '每周五下午汇总周报',
   sensitivity: 'internal',
@@ -97,7 +98,7 @@ const MEMORY_INTERNAL: MemoryResponseDto = {
 
 const MEMORY_SENSITIVE: MemoryResponseDto = {
   id: '22222222-2222-4222-8222-222222222222',
-  employeeId: 'emp-1',
+  employeeId: EMPLOYEE_ID,
   scope: 'private',
   content: '客户报价底线：只对内部可见',
   sensitivity: 'sensitive',
@@ -106,7 +107,7 @@ const MEMORY_SENSITIVE: MemoryResponseDto = {
 
 const MEMORY_OTHER: MemoryResponseDto = {
   id: '33333333-3333-4333-8333-333333333333',
-  employeeId: 'emp-1',
+  employeeId: EMPLOYEE_ID,
   scope: 'private',
   content: '团队周会固定在周一上午',
   sensitivity: 'public',
@@ -191,7 +192,7 @@ describe('EmployeeMemoryDrawer', () => {
     renderDrawer();
 
     expect(await screen.findAllByTestId('employee-memory-item')).toHaveLength(2);
-    expect(listMemories).toHaveBeenCalledWith('emp-1', { page: 1, pageSize: 20 });
+    expect(listMemories).toHaveBeenCalledWith(EMPLOYEE_ID, { page: 1, pageSize: 20 });
     expect(screen.getByTestId('employee-memory-total').textContent).toBe('共 2 条');
     expect(screen.getByText('每周五下午汇总周报')).toBeTruthy();
     expect(screen.getByText('客户报价底线：只对内部可见')).toBeTruthy();
@@ -200,7 +201,7 @@ describe('EmployeeMemoryDrawer', () => {
     expect(within(list).getByText('敏感')).toBeTruthy();
     // 不把记忆 ID / 员工 ID 暴露到用户面。
     expect(screen.queryByText(MEMORY_INTERNAL.id)).toBeNull();
-    expect(screen.queryByText('emp-1')).toBeNull();
+    expect(screen.queryByText(EMPLOYEE_ID)).toBeNull();
   });
 
   it('搜索框 Enter 触发 trim 后 q，清除后恢复全量', async () => {
@@ -217,7 +218,7 @@ describe('EmployeeMemoryDrawer', () => {
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 13, which: 13 });
 
     await waitFor(() => expect(listMemories).toHaveBeenCalledTimes(2));
-    expect(listMemories).toHaveBeenNthCalledWith(2, 'emp-1', {
+    expect(listMemories).toHaveBeenNthCalledWith(2, EMPLOYEE_ID, {
       q: '周报',
       page: 1,
       pageSize: 20,
@@ -228,7 +229,7 @@ describe('EmployeeMemoryDrawer', () => {
 
     fireEvent.click(screen.getByTestId('employee-memory-clear'));
     await waitFor(() => expect(listMemories).toHaveBeenCalledTimes(3));
-    expect(listMemories).toHaveBeenNthCalledWith(3, 'emp-1', { page: 1, pageSize: 20 });
+    expect(listMemories).toHaveBeenNthCalledWith(3, EMPLOYEE_ID, { page: 1, pageSize: 20 });
     expect(input.value).toBe('');
     await waitFor(() => expect(screen.getAllByTestId('employee-memory-item')).toHaveLength(2));
   });
@@ -243,7 +244,7 @@ describe('EmployeeMemoryDrawer', () => {
 
     fireEvent.click(screen.getByTestId('employee-memory-load-more'));
     await waitFor(() =>
-      expect(listMemories).toHaveBeenCalledWith('emp-1', { page: 2, pageSize: 20 }),
+      expect(listMemories).toHaveBeenCalledWith(EMPLOYEE_ID, { page: 2, pageSize: 20 }),
     );
     await waitFor(() => expect(screen.getAllByTestId('employee-memory-item')).toHaveLength(2));
     expect(screen.queryByTestId('employee-memory-load-more')).toBeNull();
@@ -273,7 +274,7 @@ describe('EmployeeMemoryDrawer', () => {
     fireEvent.click(screen.getByTestId('employee-memory-submit'));
 
     await waitFor(() =>
-      expect(createMemory).toHaveBeenCalledWith('emp-1', {
+      expect(createMemory).toHaveBeenCalledWith(EMPLOYEE_ID, {
         content: '记住这条',
         sensitivity: 'internal',
       }),
@@ -334,7 +335,7 @@ describe('EmployeeMemoryDrawer', () => {
     });
     await waitFor(() => expect(deleteMemory).toHaveBeenCalledWith(MEMORY_INTERNAL.id));
     await waitFor(() => expect(listMemories).toHaveBeenCalledTimes(3));
-    expect(listMemories).toHaveBeenNthCalledWith(3, 'emp-1', {
+    expect(listMemories).toHaveBeenNthCalledWith(3, EMPLOYEE_ID, {
       q: '周报',
       page: 1,
       pageSize: 20,
@@ -397,7 +398,7 @@ describe('WorkbenchEmployeeSection 私人记忆入口', () => {
     render(
       <WorkbenchEmployeeSection
         {...baseProps}
-        activeEmployeeId="emp-1"
+        activeEmployeeId={EMPLOYEE_ID}
         onOpenMemory={onOpenMemory}
       />,
     );
@@ -410,7 +411,7 @@ describe('WorkbenchEmployeeSection 私人记忆入口', () => {
 
   it('activeEmployeeId 未命中时不渲染入口', () => {
     const { rerender } = render(
-      <WorkbenchEmployeeSection {...baseProps} activeEmployeeId="emp-1" onOpenMemory={vi.fn()} />,
+      <WorkbenchEmployeeSection {...baseProps} activeEmployeeId={EMPLOYEE_ID} onOpenMemory={vi.fn()} />,
     );
     expect(screen.getByTestId('workbench-employee-memory')).toBeTruthy();
 
@@ -436,7 +437,7 @@ describe('WorkbenchPage 接线', () => {
 
     expect(await screen.findByTestId('employee-memory-drawer')).toBeTruthy();
     await waitFor(() =>
-      expect(listMemories).toHaveBeenCalledWith('emp-1', { page: 1, pageSize: 20 }),
+      expect(listMemories).toHaveBeenCalledWith(EMPLOYEE_ID, { page: 1, pageSize: 20 }),
     );
   });
 });

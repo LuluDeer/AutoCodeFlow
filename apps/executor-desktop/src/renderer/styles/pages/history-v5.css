@@ -82,6 +82,9 @@
   font: inherit;
   text-align: left;
   transition: background var(--transition-fast), box-shadow var(--transition-fast);
+  /* PERF-05：300 行窗口内的行仍可能跨屏，content-visibility 让离屏行跳过布局/绘制。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
 }
 .history-run-row:last-child {
   border-bottom: 0;
@@ -90,37 +93,49 @@
 }
 .history-run-row:hover { background: var(--surface-2); }
 
-/* 选中态与状态色解耦：失败/运行行保留红/蓝左条与强化状态浅底，不覆写为绿条。
-   常态沿用主题化的 *-bg 令牌；hover/selected 用令牌色与 surface-0 现场合成，
-   固定比例在亮/暗两档都保证 selected > hover > 常态，修掉暗色下「选中反而更暗」
-   的反向层次。目标 Electron 45 / Chromium 134 支持 color-mix。 */
-.history-run-row.is-failed {
-  background: var(--red-bg);
-  box-shadow: inset 3px 0 0 var(--red);
-}
-.history-run-row.is-failed:hover {
-  background: color-mix(in srgb, var(--red) 18%, var(--surface-0));
-}
-.history-run-row.is-running {
-  background: var(--blue-bg);
-  box-shadow: inset 3px 0 0 var(--blue);
-}
-.history-run-row.is-running:hover {
-  background: color-mix(in srgb, var(--blue) 18%, var(--surface-0));
-}
+/* 常态下所有行同底（--surface-0），状态只靠左侧 3px 色条 + 状态点/字区分。
+   LG-01（2026-12 台账审计）：此前失败/运行中行常态就是整行 *-bg 浅色底，
+   同一任务连续失败时整列铺满粉底，失败不再突出，也看不出哪条是最新失败；
+   规范 §2「语义状态 = 深字 + 低饱和浅底」的本意是**强调态**而非常态。
+   失败与运行中的视觉强度对等（同一套比例，只换色相）。
+   hover / selected 用令牌色与 surface-0 现场合成，固定比例在亮/暗两档都保证
+   selected > hover > 常态（修掉暗色下「选中反而更暗」的反向层次）。
+   目标 Electron 45 / Chromium 134 支持 color-mix。 */
+.history-run-row.is-failed { box-shadow: inset 3px 0 0 var(--red); }
+.history-run-row.is-running { box-shadow: inset 3px 0 0 var(--blue); }
+.history-run-row.is-success { box-shadow: inset 3px 0 0 var(--green); }
+.history-run-row.is-unknown { box-shadow: inset 3px 0 0 var(--border-strong); }
+.history-run-row.is-canceled { box-shadow: inset 3px 0 0 var(--text4); }
+
+.history-run-row.is-failed:hover { background: color-mix(in srgb, var(--red) 12%, var(--surface-0)); }
+.history-run-row.is-running:hover { background: color-mix(in srgb, var(--blue) 12%, var(--surface-0)); }
+.history-run-row.is-success:hover { background: var(--surface-2); }
+.history-run-row.is-unknown:hover { background: var(--surface-2); }
+.history-run-row.is-canceled:hover { background: var(--surface-2); }
+
+/* 选中态必须明显强于 hover：色条保留状态色，底色提到 24% 并加 1px 状态描边。 */
 .history-run-row.is-selected,
-.history-run-row.is-selected:hover {
-  background: var(--surface-2);
-  box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--border-strong);
-}
+.history-run-row.is-selected:hover { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--border-strong); }
+.history-run-row.is-selected.is-success,
+.history-run-row.is-selected.is-success:hover { box-shadow: inset 3px 0 0 var(--green), inset 0 0 0 1px var(--green-border); }
+.history-run-row.is-selected.is-unknown,
+.history-run-row.is-selected.is-unknown:hover { box-shadow: inset 3px 0 0 var(--border-strong), inset 0 0 0 1px var(--border-strong); }
+.history-run-row.is-selected.is-canceled,
+.history-run-row.is-selected.is-canceled:hover { box-shadow: inset 3px 0 0 var(--text4), inset 0 0 0 1px var(--border-strong); }
+.history-run-row.is-selected.is-success,
+.history-run-row.is-selected.is-success:hover,
+.history-run-row.is-selected.is-unknown,
+.history-run-row.is-selected.is-unknown:hover,
+.history-run-row.is-selected.is-canceled,
+.history-run-row.is-selected.is-canceled:hover { background: var(--surface-3); }
 .history-run-row.is-failed.is-selected,
 .history-run-row.is-failed.is-selected:hover {
-  background: color-mix(in srgb, var(--red) 26%, var(--surface-0));
+  background: color-mix(in srgb, var(--red) 24%, var(--surface-0));
   box-shadow: inset 3px 0 0 var(--red), inset 0 0 0 1px var(--red-border);
 }
 .history-run-row.is-running.is-selected,
 .history-run-row.is-running.is-selected:hover {
-  background: color-mix(in srgb, var(--blue) 26%, var(--surface-0));
+  background: color-mix(in srgb, var(--blue) 24%, var(--surface-0));
   box-shadow: inset 3px 0 0 var(--blue), inset 0 0 0 1px var(--blue-border);
 }
 
@@ -168,6 +183,7 @@
 .historyx-status-dot.is-failed { background: var(--red); box-shadow: 0 0 0 3px var(--red-bg); }
 .historyx-status-dot.is-running { background: var(--blue); box-shadow: 0 0 0 3px var(--blue-bg); }
 .historyx-status-dot.is-unknown { background: var(--text4); box-shadow: 0 0 0 3px var(--surface-2); }
+.historyx-status-dot.is-canceled { background: var(--text3); box-shadow: 0 0 0 3px var(--surface-2); }
 
 .historyx-status-text {
   min-width: 0;
@@ -180,6 +196,7 @@
 .historyx-status-text.is-success { color: var(--accent-hover); }
 .historyx-status-text.is-failed { color: var(--red-text); }
 .historyx-status-text.is-running { color: var(--blue-text); }
+.historyx-status-text.is-canceled { color: var(--text3); }
 
 .historyx-run-main {
   grid-area: task;
@@ -278,6 +295,23 @@
   text-align: center;
 }
 
+/* PERF-05：窗口化说明——顶部/底部各一条，明确当前窗口与总量。 */
+.historyx-window-note {
+  padding: 8px 14px;
+  background: var(--surface-2);
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  text-align: center;
+}
+.historyx-window-note.is-top {
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+.historyx-window-note.is-bottom {
+  border-top: 1px solid var(--border);
+}
+
 /* 首载骨架：与台账同宽同表面 */
 .historyx-skeleton {
   display: flex;
@@ -354,6 +388,31 @@
   white-space: nowrap;
 }
 
+/* CR10-07：台账行的「查看日志/定位」并入每行 ⋯ 菜单。summary 不占 Tab 站
+   （tabIndex=-1），键盘经行按钮 Shift+F10/ContextMenu 打开并把焦点送到首项；
+   菜单项只在 details 展开时进入 Tab 序。 */
+.historyx-row-menu .historyx-menu-pop { min-width: 168px; }
+.historyx-row-menu .historyx-menu-item {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+.historyx-row-menu .historyx-action-text { display: inline; }
+
+/* CR10-07：加载失败的错误块 + 原位重试（窄窗允许换行，不横向溢出）。 */
+.history-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.historyx-error-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.historyx-error-retry { flex: none; }
+
 /* ==========================================================================
  * 详情面板（>=1400px 常驻右侧） / 抽屉（<1400px，带点击关闭遮罩）
  * ========================================================================== */
@@ -376,24 +435,24 @@
 .historyx-detail-head {
   display: flex;
   flex: none;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
   padding: 12px var(--space-4);
   border-bottom: 1px solid var(--border);
 }
+/* LG-04（2026-12 台账审计）：标题单行省略 + title 悬浮全文。两行截断时长任务名
+   把关闭按钮挤到同一行右端，第二行与徽章行之间只剩 8px，挤压下方错误信息块。 */
 .historyx-detail-title {
   flex: 1;
   min-width: 0;
   margin: 0;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   overflow: hidden;
   color: var(--text);
   font-size: var(--fs-lg);
   font-weight: 700;
   line-height: 1.3;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .historyx-detail-close {
   flex: none;
@@ -505,16 +564,182 @@
   white-space: pre-wrap;
   user-select: text;
 }
+.historyx-error-clip { position: relative; }
+.historyx-error-clip.is-collapsed .historyx-detail-error {
+  /* 6.5 行 × 1.6 行高；约 6 行正文 + 上下 padding 的折叠窗口。 */
+  max-height: 10.4em;
+  overflow: hidden;
+}
+/* 折叠时底部渐变提示还有内容；颜色与错误块自身底色一致，亮/暗都不突兀。 */
+.historyx-error-clip.is-collapsed::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2.4em;
+  background: linear-gradient(to bottom, transparent, var(--red-bg));
+  pointer-events: none;
+}
+.historyx-error-toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-hover);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.historyx-error-toggle:hover { text-decoration: underline; }
+.historyx-reason-chip {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.historyx-reason-chip.is-timeout,
+.historyx-reason-chip.is-killed {
+  border-color: var(--yellow-border);
+  background: var(--yellow-bg);
+  color: var(--yellow-text);
+}
+.historyx-detail-reason { display: flex; margin: 0; }
 .historyx-detail-noerror {
   margin: 0;
   color: var(--text3);
   font-size: var(--fs-sm);
 }
 
+.historyx-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+.historyx-field {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+.historyx-field dt {
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.historyx-field dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.historyx-field code {
+  color: var(--text2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+.historyx-field-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .historyx-detail-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* LG-25（2026-12 台账审计）：详情底部的「相关设置」。按错误信息给出至多一个
+   去配置页的入口；对不上已知模式时整块不渲染（不给无关链接）。 */
+.historyx-related {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+.historyx-related-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+.historyx-related-link {
+  flex: none;
+  align-items: center;
+  white-space: nowrap;
+}
+
+/* LG-02（2026-12 台账审计）：「同任务最近」要让人看出连续失败从哪里开始。
+   标题旁的结论提示按严重度着色（连败 = 红、全部失败但无连败 = 中性）；
+   追加的那条更早成功记录用绿字标出「上次成功 · N 天前」的间隔。 */
+.historyx-recent-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.historyx-recent-summary {
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.historyx-recent-summary.is-streak { color: var(--red-text); }
+.historyx-recent-anchor { box-shadow: inset 3px 0 0 var(--green); }
+.historyx-recent-gap {
+  color: var(--accent-hover);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* LG-03（2026-12 台账审计）：空态给两个行动。主次由「执行器是否在运行」决定：
+   未运行 → 「检查执行器状态」带 btn-primary；运行中 → 「打开工作台」带。
+   DOM 顺序固定（状态 → 工作台），不靠 order 重排，保证 Tab 顺序与视觉一致。
+   工作目录一行供用户确认是否配错；读不到时整行不渲染。 */
+.historyx-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+.historyx-empty-actions .btn { margin-top: var(--space-4); }
+.historyx-empty-workdir {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  margin-top: var(--space-2);
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.historyx-empty-workdir code {
+  overflow: hidden;
+  color: var(--text2);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
 }
 
 .historyx-recent {
@@ -553,6 +778,7 @@
 .historyx-recent-status.is-success { color: var(--accent-hover); }
 .historyx-recent-status.is-failed { color: var(--red-text); }
 .historyx-recent-status.is-running { color: var(--blue-text); }
+.historyx-recent-status.is-canceled { color: var(--text3); }
 
 /* ==========================================================================
  * 响应式：<1400 抽屉 + 遮罩；窄窗行内按钮只留图标

@@ -63,6 +63,7 @@ export const WORKBENCH_CHANNELS = {
   getDesktopContext: 'workbench:getDesktopContext',
   cancelAgentAssignment: 'workbench:cancelAgentAssignment',
   pickLocalFiles: 'workbench:pickLocalFiles',
+  requestEmployeeFileAccess: 'workbench:requestEmployeeFileAccess',
   getRecentAgentEvents: 'workbench:getRecentAgentEvents',
 } as const;
 
@@ -175,8 +176,72 @@ export function buildWorkbenchWebPreferences(
 /** 当前工作台窗口（供 IPC handler 收窄复用）。 */
 let workbenchWindow: import('electron').BrowserWindow | null = null;
 
+/**
+ * DL-21：当前生效的导航白名单地址 + 运行期配置读取器。配置保存后由
+ * refreshWorkbenchConfig 就地重解析，不重建窗口、不触碰页面输入/滚动/焦点。
+ */
+let activeWorkbenchUrl = '';
+let workbenchUrlGetter: (() => unknown) | null = null;
+
+/** 工作台窗订阅的只读配置变更事件（单向推送，无载荷回填 IPC）。 */
+export const WORKBENCH_CONFIG_CHANGED_EVENT = 'workbench:configChanged';
+
+/**
+ * 配置落盘后重读 adminApiUrl：合法且变化时更新导航白名单并推送新值；
+ * 未配置/非法时白名单清空（fail-closed，不再静默沿用旧地址），仍推送显式无效标记。
+ */
+export function refreshWorkbenchConfig(): void {
+  const win = workbenchWindow;
+  if (!win || win.isDestroyed() || !workbenchUrlGetter) return;
+  let next: string | null = null;
+  try { next = resolveWorkbenchUrl(workbenchUrlGetter()); } catch { /* 未配置/非法 → fail-closed */ }
+  activeWorkbenchUrl = next ?? '';
+  win.webContents.send(WORKBENCH_CONFIG_CHANGED_EVENT, { valid: next !== null, url: next ?? '' });
+}
+
 export function getWorkbenchWindow(): import('electron').BrowserWindow | null {
   return workbenchWindow;
+}
+
+/**
+ * TR-01：工作台窗口 bounds 的销毁前缓存。
+ *
+ * Electron 的 `closed` 事件触发时 BrowserWindow 已销毁，此时再调
+ * `win.getBounds()` 会抛 `TypeError: Object has been destroyed`，而该回调不在
+ * 任何业务 try/catch 内——异常进全局 crashGuard 后会 `app.quit()`，一次关闭
+ * 工作台窗口就把托盘 / 主窗 / 执行器一起带走（R392 真机实测）。
+ *
+ * 约定：`close`（销毁前）与 resize/move 防抖回调只调用 `remember()` 缓存；
+ * `closed` 只调用 `flush()` 写缓存，**永远不触碰窗口对象**。本函数不依赖
+ * electron，selftest 可直接驱动销毁后的行为。
+ */
+export interface WorkbenchBoundsPersistence {
+  /** 读取并缓存当前 bounds；窗口已销毁/读取失败时保持上一份缓存（安全 no-op）。 */
+  remember(): void;
+  /** 把最近缓存的 bounds 落盘（闭包外负责实际写入）。 */
+  flush(): void;
+}
+
+export function createWorkbenchBoundsPersistence(input: {
+  getBounds: () => Rect | null;
+  write: (bounds: Rect) => void;
+  log?: WorkbenchLog;
+}): WorkbenchBoundsPersistence {
+  const logger = input.log ?? NO_LOG;
+  let cached: Rect | null = null;
+  return {
+    remember(): void {
+      try {
+        const bounds = input.getBounds();
+        if (bounds !== null) cached = bounds;
+      } catch (err: unknown) {
+        logger.warn(`[workbench] bounds capture failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    flush(): void {
+      if (cached !== null) input.write(cached);
+    },
+  };
 }
 
 export function setWorkbenchResolvedTheme(theme: ResolvedTheme): void {
@@ -240,6 +305,8 @@ function resolveInitialTheme(getTheme?: () => ResolvedTheme): ResolvedTheme {
 export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): import('electron').BrowserWindow {
   const logger = options.log ?? NO_LOG;
   const workbenchUrl = resolveWorkbenchUrl(options.getWorkbenchUrl());
+  workbenchUrlGetter = options.getWorkbenchUrl;
+  activeWorkbenchUrl = workbenchUrl;
 
   if (workbenchWindow && !workbenchWindow.isDestroyed()) {
     workbenchWindow.show();
@@ -275,13 +342,13 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
   // 与四页 hardenWindow 同形态的三道守卫，但判据换成「中台同源」，
   // 否则工作台到 /login 的正常跳转会被四页那套 file:/dev-server 判据拦死。
   win.webContents.on('will-navigate', (event, url) => {
-    if (!isAllowedWorkbenchUrl(url, workbenchUrl)) {
+    if (!isAllowedWorkbenchUrl(url, activeWorkbenchUrl)) {
       event.preventDefault();
       logger.warn(`[workbench] blocked navigation to ${url}`);
     }
   });
   win.webContents.on('will-redirect', (event, url) => {
-    if (!isAllowedWorkbenchUrl(url, workbenchUrl)) {
+    if (!isAllowedWorkbenchUrl(url, activeWorkbenchUrl)) {
       event.preventDefault();
       logger.warn(`[workbench] blocked redirect to ${url}`);
     }
@@ -296,7 +363,7 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
     // 中台同源，见 will-navigate）。
     if (
       (details.disposition === 'foreground-tab' || details.disposition === 'new-window') &&
-      isAllowedWorkbenchExternalUrl(url, workbenchUrl)
+      isAllowedWorkbenchExternalUrl(url, activeWorkbenchUrl)
     ) {
       void import('electron').then(({ shell }) => shell.openExternal(url)).catch((err: unknown) => {
         logger.warn(`[workbench] openExternal failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -320,22 +387,32 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
   win.once('ready-to-show', doShow);
   const showTimer = setTimeout(doShow, 3000);
   showTimer.unref?.();
+  const boundsPersistence = createWorkbenchBoundsPersistence({
+    // 独立函数：窗口销毁后返回 null，绝不把 getBounds 的 TypeError 漏给全局兜底。
+    getBounds: () => (win.isDestroyed() ? null : win.getBounds()),
+    write: (bounds) => writeWorkbenchBounds(bounds, logger),
+    log: logger,
+  });
   let boundsTimer: NodeJS.Timeout | null = null;
   const onBoundsChange = () => {
     if (boundsTimer !== null) clearTimeout(boundsTimer);
     boundsTimer = setTimeout(() => {
       boundsTimer = null;
-      if (!win.isDestroyed()) writeWorkbenchBounds(win.getBounds(), logger);
+      boundsPersistence.remember();
+      boundsPersistence.flush();
     }, 400);
     boundsTimer.unref?.();
   };
   win.on('resize', onBoundsChange);
   win.on('move', onBoundsChange);
+  // TR-01：close 在窗口销毁前触发——这是唯一可靠的最终 bounds 捕获点。
+  win.on('close', () => boundsPersistence.remember());
   win.once('closed', () => {
     clearTimeout(showTimer);
     if (boundsTimer !== null) clearTimeout(boundsTimer);
     if (workbenchWindow === win) workbenchWindow = null;
-    writeWorkbenchBounds(win.getBounds(), logger);
+    // 只写 close 前缓存；此处再读 win.getBounds() = Object has been destroyed。
+    boundsPersistence.flush();
   });
 
   // UIAUD-B1-P0-1：fallback 页内嵌「重试」动作——重试=重新导航到**真实工作台
@@ -343,12 +420,12 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
   // 绝不是 reload 当前 URL（fallback 页是 data: URL，reload 永远停在 data: 页）。
   const fallback = (detail: string): void => {
     if (win.isDestroyed()) return;
-    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(workbenchFallbackHtml(workbenchUrl, detail, workbenchUrl))}`).catch((err: unknown) => {
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(workbenchFallbackHtml(activeWorkbenchUrl, detail, activeWorkbenchUrl))}`).catch((err: unknown) => {
       logger.warn(`[workbench] fallback page failed: ${err instanceof Error ? err.message : String(err)}`);
     });
   };
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-    if (!isMainFrame || validatedURL !== workbenchUrl) return;
+    if (!isMainFrame || validatedURL !== activeWorkbenchUrl) return;
     logger.warn(`[workbench] did-fail-load ${errorCode}: ${errorDescription}`);
     fallback(`${errorDescription} (${errorCode})`);
   });
@@ -362,7 +439,7 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
 
   // SEC-DSK-01：只 loadURL 配置白名单地址（中台 Workbench / 登录页），
   // 不使用 webview tag，也不 loadFile 任何本地页面。
-  void win.loadURL(workbenchUrl).catch((err: unknown) => {
+  void win.loadURL(activeWorkbenchUrl).catch((err: unknown) => {
     logger.warn(`[workbench] initial load failed: ${err instanceof Error ? err.message : String(err)}`);
     fallback(err instanceof Error ? err.message : String(err));
   });

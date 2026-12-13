@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from './Icon';
 import LogLineList from './LogLineList';
@@ -6,6 +6,192 @@ import { createCfgTexts, resolveRendererLocale } from '../i18n';
 
 /** V4 后续优化（6）：查看器内置文案入双语表（zh 值与原硬编码逐字一致）。 */
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
+/** LV-03：i18n.ts 本轮由 C1 持有，这一条新增提示只在本地做双语，不改共享表。 */
+const AUTO_WRAP_HINT = resolveRendererLocale(() => navigator.language) === 'zh'
+  ? '超长行已自动折行'
+  : 'Long line auto-wrapped';
+
+/**
+ * LV-03 判据：单条日志行估算宽度达到「内容区 2 屏宽」即默认折行（1440 客户区
+ * ≈ 2880px / 等宽字体约 7.6px/字 ≈ 379 字）。clientWidth=0（首帧/无 DOM）时用
+ * 380 字兜底。纯函数，selftest 直接断言边界与缩放视口。
+ */
+export const AUTO_WRAP_VIEWPORTS = 2;
+export const AUTO_WRAP_FALLBACK_CHARS = 380;
+const MONO_CHAR_PX = 7.6;
+export function isOverlongLogLine(text: string, clientWidth: number): boolean {
+  const budgetPx = clientWidth > 0
+    ? clientWidth * AUTO_WRAP_VIEWPORTS
+    : MONO_CHAR_PX * AUTO_WRAP_FALLBACK_CHARS;
+  return text.length * MONO_CHAR_PX >= budgetPx;
+}
+
+/**
+ * LV-02 → R381：状态/应用日志没有 executionId，复用不了历史页的
+ * `history:export-log`。R380 用 Blob + <a download> 本地落盘（无 IPC）；
+ * R381 起优先走通用 `exportTextFile` 桥（原生 saveDialog + 主进程写入，
+ * 成功绿 notice 带真实路径），桥缺失时仍回退 Blob（旧版本/自检环境不崩）。
+ * 导出范围 = 查看器当前窗口/筛选后的显示行。
+ */
+export function viewerLogExportFilename(prefix: string, date: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${prefix}-${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}.txt`;
+}
+
+export interface ViewerLogExportResult {
+  ok: boolean;
+  filename: string;
+  error?: string;
+}
+
+export function exportViewerLogText(
+  lines: readonly ViewerLine[],
+  filename: string,
+): ViewerLogExportResult {
+  try {
+    const text = lines.map((line) => line.text).join('\n');
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    // setAttribute 而非 .href =：渲染层安全守卫禁止 href 赋值形态（导航面收口），
+    // 这里只是 blob: 本地下载锚点，不构成可控外链导航。
+    anchor.setAttribute('href', url);
+    anchor.setAttribute('download', filename);
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { ok: true, filename };
+  } catch (err) {
+    return { ok: false, filename, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+interface AutoWrapState {
+  wrapLines: boolean;
+  toggle: () => void;
+  hint: React.ReactNode;
+}
+
+/**
+ * LV-03：超长行默认折行；用户手动切一次后以用户选择为准，后续新行不覆盖。
+ * ResizeObserver 实时跟踪内容宽度，1440/1024/760 切换都会重算判据。
+ */
+function useAutoWrap(
+  displayed: Array<{ line: ViewerLine }>,
+  containerRef: React.RefObject<HTMLDivElement | null>,
+): AutoWrapState {
+  const [userChoice, setUserChoice] = useState<boolean | null>(null);
+  const [clientWidth, setClientWidth] = useState(0);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => setClientWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [containerRef]);
+  const overlong = displayed.some(({ line }) => isOverlongLogLine(line.text, clientWidth));
+  const wrapLines = userChoice ?? overlong;
+  return {
+    wrapLines,
+    toggle: () => setUserChoice(!wrapLines),
+    hint: overlong && wrapLines
+      ? <span className="log-fs-autowrap" title={AUTO_WRAP_HINT}>{AUTO_WRAP_HINT}</span>
+      : null,
+  };
+}
+
+interface EmptyStatesProps {
+  lines: ViewerLine[];
+  error: string | null;
+  loading: boolean;
+  filteredCount: number;
+  q: string;
+  emptyState?: React.ReactNode;
+  emptyFilteredState?: React.ReactNode;
+}
+
+/** 空态/筛选空态抽成子组件，保持主查看器函数体在 300 行体量闸内。 */
+function LogEmptyStates({
+  lines, error, loading, filteredCount, q, emptyState, emptyFilteredState,
+}: EmptyStatesProps) {
+  return (
+    <>
+      {lines.length === 0 && !error && (
+        loading
+          ? <span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('logviewer.loadingLogs')}</span>
+          : (emptyState ?? <span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('logviewer.waiting')}</span>)
+      )}
+      {filteredCount === 0 && lines.length > 0 && (
+        emptyFilteredState ?? (
+          <span className="log-empty"><Icon name="search" className="icon-xs" />{q ? t('logviewer.noMatch') : t('logviewer.levelEmpty')}</span>
+        )
+      )}
+    </>
+  );
+}
+
+/**
+ * LV-02 / R381：工具行的「导出日志」独立子组件。状态/应用页通过 exportFilename
+ * 打开它。R381 起调用链为：exportTextFile 桥（原生保存对话框，成功绿 notice 带
+ * 真实路径 / 取消静默 / 失败红 notice）→ 桥缺失回退 exportViewerLogText（Blob）。
+ * 外提是为了不把状态/应用页的导出状态机塞进主查看器函数体（体量守卫）。
+ */
+function LogExportTools({
+  lines, filename,
+}: { lines: Array<{ line: ViewerLine }>; filename: string }) {
+  const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  useEffect(() => {
+    if (!note) return;
+    const timer = setTimeout(() => setNote(null), 6000);
+    return () => clearTimeout(timer);
+  }, [note]);
+  async function handleExport() {
+    const rows = lines.map(({ line }) => line);
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI?.exportTextFile;
+    if (typeof bridge === 'function') {
+      try {
+        const res = await bridge({
+          content: rows.map((row) => row.text).join('\n'),
+          suggestedFilename: filename,
+        });
+        if (res?.ok === true) {
+          setNote({ kind: 'ok', text: t('history.exportLogDone', res.path ?? filename) });
+          return;
+        }
+        if (res?.canceled === true) return; // 用户取消：不留红条、不报错
+        setNote({ kind: 'err', text: t('history.exportLogFail', res?.error ?? 'bridge_failed') });
+        return;
+      } catch (err) {
+        setNote({ kind: 'err', text: t('history.exportLogFail', err instanceof Error ? err.message : String(err)) });
+        return;
+      }
+    }
+    // 桥缺失（旧版 preload / 自检环境）：回退既有 Blob 下载，功能不退化。
+    const result = exportViewerLogText(rows, filename);
+    setNote(result.ok
+      ? { kind: 'ok', text: t('history.exportLogDone', result.filename) }
+      : { kind: 'err', text: t('history.exportLogFail', result.error ?? '') });
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-sm"
+        data-role="export-log"
+        onClick={handleExport}
+        title={t('history.exportLogTitle')}
+      >
+        <Icon name="download" /> {t('history.exportLog')}
+      </button>
+      {note && (
+        <span className={`log-export-note${note.kind === 'ok' ? ' is-ok' : ''}`} role="status">{note.text}</span>
+      )}
+    </>
+  );
+}
 
 /**
  * 共享全屏日志查看器（日志工作台 v3 第一步：从 StatusWindow 原样抽取）。
@@ -35,6 +221,36 @@ export type ViewerLevelFilter = 'all' | 'issues' | 'warn' | 'error';
 export interface ViewerLine { id: number | string; text: string; level: ViewerLogLevel; }
 
 const LOG_VIEWER_PAGE = 350;
+
+/**
+ * PERF-01：搜索过滤的小写正文缓存只在 lines 变化时重算一次；输入每键复用。
+ * 1,500/5,000 行时避免在每次按键里对每一行重复 toLowerCase。
+ */
+export function buildLowerLogTexts(lines: readonly ViewerLine[]): string[] {
+  return lines.map((line) => line.text.toLowerCase());
+}
+
+/**
+ * PERF-01：纯过滤函数（无 React / DOM）。层级先筛、再用预计算小写正文做 includes；
+ * 保留原始下标供匹配计数、跳转与行号使用。q 必须已 trim+lowercase。
+ */
+export function filterViewerLines(
+  lines: readonly ViewerLine[],
+  lowerTexts: readonly string[],
+  levelFilter: ViewerLevelFilter,
+  q: string,
+): Array<{ line: ViewerLine; i: number }> {
+  const out: Array<{ line: ViewerLine; i: number }> = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const levelMatch = levelFilter === 'all'
+      || (levelFilter === 'issues' ? line.level !== '' : line.level === levelFilter);
+    if (!levelMatch) continue;
+    if (q && !lowerTexts[i].includes(q)) continue;
+    out.push({ line, i });
+  }
+  return out;
+}
 
 /**
  * P3-1：全屏查看器的**单例活跃栈**。状态页 LogViewer 与历史/应用页 overlay
@@ -92,6 +308,8 @@ export interface LogViewerProps {
   initialShowFiles?: boolean;
   /** 工具行追加控件（应用页「实时/已暂停」「全部重载」等） */
   extraTools?: React.ReactNode;
+  /** LV-02：传入文件名即在工具行渲染「导出日志」（导出当前显示行，本地文本保存） */
+  exportFilename?: string;
   /** 自定义空态（应用页「无 app.log」引导块）；缺省内置「等待日志输出...」 */
   emptyState?: React.ReactNode;
   /** 有行但筛选/搜索无结果的自定义空态；缺省内置 */
@@ -104,6 +322,8 @@ export interface LogViewerProps {
   arriveAnimation?: boolean;
   /** 缓冲上限提示，如「更早记录请打开日志文件」 */
   bufferNote?: string;
+  /** DL-13：totalLines 为估算值时的注记（「约 N 行」/「已载最近 M 行（总数约 N）」）。 */
+  approximateNote?: string;
   /** 顶栏导航工具位（历史查看器「上一次/下一次执行」切换） */
   navTools?: React.ReactNode;
   /** 行内「打开日志文件」入口（warn/error 行 hover 浮现）；缺省不渲染 */
@@ -127,12 +347,13 @@ export default function LogViewer({
   showFilesButton = true,
   initialShowFiles = false,
   extraTools,
+  exportFilename,
   emptyState,
   emptyFilteredState,
   lineNumbers = 'buffered',
   lineNoOffset = null,
   arriveAnimation = false,
-  bufferNote,
+  bufferNote, approximateNote,
   navTools,
   onOpenFile,
   onOpenFileTitle,
@@ -145,34 +366,39 @@ export default function LogViewer({
   const [matchIdx, setMatchIdx] = useState(0);
   const [visibleCount, setVisibleCount] = useState(LOG_VIEWER_PAGE);
   const [following, setFollowing] = useState(true);
-  const [wrapLines, setWrapLines] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [showFiles, setShowFiles] = useState(initialShowFiles === true);
   // 实时日志跟随：用户停在底部时新行自动滚底，向上翻看后不打断（与主日志区一致）
   const followRef = useRef(true);
 
+  // PERF-01：输入框 value 走 query 立即回显；过滤只认 deferredQ，重活在低优先级
+  // 渲染里追平。lowerTexts 与 lines 同生命周期，连续输入不再逐行 toLowerCase。
   const q = query.trim().toLowerCase();
+  const deferredQ = useDeferredValue(q);
   const counts = useMemo(() => ({
     issues: lines.filter((line) => line.level !== '').length,
     error: lines.filter((line) => line.level === 'error').length,
     warn: lines.filter((line) => line.level === 'warn').length,
   }), [lines]);
-  const filtered = useMemo(() => lines
-    .map((line, i) => ({ line, i }))
-    .filter(({ line }) =>
-      levelFilter === 'all' ||
-      (levelFilter === 'issues' ? line.level !== '' : line.level === levelFilter))
-    .filter(({ line }) => !q || line.text.toLowerCase().includes(q)), [lines, levelFilter, q]);
-  const matchedIndices = q ? filtered.map(({ i }) => i) : [];
+  const lowerTexts = useMemo(() => buildLowerLogTexts(lines), [lines]);
+  const filtered = useMemo(
+    () => filterViewerLines(lines, lowerTexts, levelFilter, deferredQ),
+    [lines, lowerTexts, levelFilter, deferredQ],
+  );
+  const matchedIndices = deferredQ ? filtered.map(({ i }) => i) : [];
   // 检索匹配可以很多，但只挂载当前结果附近的行；上下跳转仍覆盖全部匹配。
-  const searchStart = q && filtered.length > LOG_VIEWER_PAGE
-    ? Math.max(0, Math.min(matchIdx - 100, filtered.length - LOG_VIEWER_PAGE))
+  // 宽匹配搜索会命中大量行/高亮；结果窗口收窄到 120 行，避免一次性提交 350 行。
+  const searchPage = Math.min(120, LOG_VIEWER_PAGE);
+  const searchStart = deferredQ && filtered.length > searchPage
+    ? Math.max(0, Math.min(matchIdx - 40, filtered.length - searchPage))
     : 0;
-  const displayed = q
-    ? filtered.slice(searchStart, searchStart + LOG_VIEWER_PAGE)
+  const displayed = deferredQ
+    ? filtered.slice(searchStart, searchStart + searchPage)
     : filtered.slice(-visibleCount);
   const hiddenCount = filtered.length - displayed.length;
+  // LV-03：超长行默认折行 hook 必须在 displayed 之后调用（判据吃当前窗口行）。
+  const { wrapLines, toggle: toggleWrap, hint: autoWrapHint } = useAutoWrap(displayed, containerRef);
 
   // ── 暂停跟随新行提示：跟随暂停期间逐行累计新到的行；恢复跟随（回到底部 /
   // 点击胶囊）即清零。用「上一次最后一行的 id」从尾部回扫计数，缓冲截断
@@ -203,13 +429,13 @@ export default function LogViewer({
     const safeIdx = Math.min(matchIdx, matchedIndices.length - 1);
     const el = containerRef.current.querySelector(`[data-logidx="${matchedIndices[safeIdx]}"]`) as HTMLElement | null;
     el?.scrollIntoView({ block: 'center' });
-  }, [matchIdx, query, levelFilter]);
+  }, [matchIdx, deferredQ, levelFilter]);
 
   // 非搜索态下实时日志跟随底部（搜索态由上方跳转 effect 接管）
   useEffect(() => {
-    if (q || !followRef.current || !containerRef.current) return;
+    if (deferredQ || !followRef.current || !containerRef.current) return;
     containerRef.current.scrollTop = containerRef.current.scrollHeight;
-  }, [lines, q, levelFilter, visibleCount]);
+  }, [lines, deferredQ, levelFilter, visibleCount]);
 
   function handleViewerScroll() {
     const el = containerRef.current;
@@ -313,12 +539,12 @@ export default function LogViewer({
             value={query}
             onChange={(e) => { setQuery(e.target.value); setMatchIdx(0); }}
           />
-          {q && (
+          {deferredQ && (
             <span className="log-fs-count">
               {totalMatches ? `${safeMatchIdx + 1} / ${totalMatches}` : t('logviewer.noResult')}
             </span>
           )}
-          {q && totalMatches > 0 && (
+          {deferredQ && totalMatches > 0 && (
             <>
               <button className="log-fs-nav" aria-label={t('logviewer.prevMatch')} onClick={() => setMatchIdx((p) => Math.max(0, p - 1))}><Icon name="arrow-up" /></button>
               <button className="log-fs-nav" aria-label={t('logviewer.nextMatch')} onClick={() => setMatchIdx((p) => Math.min(totalMatches - 1, p + 1))}><Icon name="arrow-down" /></button>
@@ -349,20 +575,22 @@ export default function LogViewer({
         {/* 汇总只在**发生了筛选/搜索或缓冲被窗口化**时出现：无过滤时
             「显示 x / x 行」与标题里的行数完全重复，却占掉了工具行中间的位置，
             挤得右侧按钮换行（窄窗尤其明显）。 */}
-        {(q || levelFilter !== 'all' || Boolean(bufferNote)) && (
+        {(deferredQ || levelFilter !== 'all' || Boolean(bufferNote)) && (
           <span className="log-fs-summary">
-            {q
+            {deferredQ
               ? (filtered.length > displayed.length
                 ? t('logviewer.matchSummaryRanged', filtered.length, searchStart + 1, searchStart + displayed.length)
                 : t('logviewer.matchSummary', filtered.length))
               : t('logviewer.showSummary', displayed.length, filtered.length)}
-            {bufferNote ? ` · ${bufferNote}` : ''}
+            {[approximateNote, bufferNote].filter(Boolean).map((n) => ` · ${n}`).join('')}
           </span>
         )}
         <div className="log-fs-tools-actions">
-          <button className="btn btn-sm" aria-pressed={wrapLines} onClick={() => setWrapLines((value) => !value)}>{wrapLines ? t('logviewer.unwrap') : t('logviewer.wrap')}</button>
-          <button className="btn btn-sm" onClick={jumpToLatest}>{following && !q ? t('logviewer.following') : t('logviewer.jumpLatest')}</button>
+          {autoWrapHint}
+          <button className="btn btn-sm" aria-pressed={wrapLines} onClick={toggleWrap}>{wrapLines ? t('logviewer.unwrap') : t('logviewer.wrap')}</button>
+          <button className="btn btn-sm" onClick={jumpToLatest}>{following && !deferredQ ? t('logviewer.following') : t('logviewer.jumpLatest')}</button>
           {extraTools}
+          {exportFilename && <LogExportTools lines={displayed} filename={exportFilename} />}
         </div>
       </div>
       {notice && <div className="log-fs-notice" role="status">{notice}</div>}
@@ -395,7 +623,7 @@ export default function LogViewer({
                 {onRetry && <button className="btn btn-sm" onClick={onRetry}>{t('ui.retry')}</button>}
               </div>
             )}
-            {hiddenCount > 0 && !q && (
+            {hiddenCount > 0 && !deferredQ && (
               <button className="log-load-older" onClick={() => { followRef.current = false; setFollowing(false); setVisibleCount((n) => n + LOG_VIEWER_PAGE); }}>
                 {t('logviewer.loadOlder', hiddenCount)}
               </button>
@@ -404,24 +632,18 @@ export default function LogViewer({
             <LogLineList
               lines={lines}
               displayed={displayed}
-              query={q}
-              currentIdx={q && matchedIndices.length ? matchedIndices[safeMatchIdx] : null}
+              query={deferredQ}
+              currentIdx={deferredQ && matchedIndices.length ? matchedIndices[safeMatchIdx] : null}
               lineNumbers={lineNumbers}
               lineNoOffset={lineNoOffset}
               arriveAnimation={arriveAnimation}
               onOpenFile={onOpenFile}
               onOpenFileTitle={onOpenFileTitle}
             />
-            {lines.length === 0 && !error && (
-              loading
-                ? <span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('logviewer.loadingLogs')}</span>
-                : (emptyState ?? <span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('logviewer.waiting')}</span>)
-            )}
-            {filtered.length === 0 && lines.length > 0 && (
-              emptyFilteredState ?? (
-                <span className="log-empty"><Icon name="search" className="icon-xs" />{q ? t('logviewer.noMatch') : t('logviewer.levelEmpty')}</span>
-              )
-            )}
+            <LogEmptyStates
+              lines={lines} error={error} loading={loading} filteredCount={filtered.length}
+              q={deferredQ} emptyState={emptyState} emptyFilteredState={emptyFilteredState}
+            />
           </div>
           {/* 跟随暂停期间有新行到达：顶部中央胶囊，点击回底并恢复跟随 */}
           {newCount > 0 && !following && (

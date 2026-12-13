@@ -4,7 +4,6 @@ import { useRaceGuard } from '../utils/raceGuard';
 import { useTranslation } from 'react-i18next';
 import {
   Button,
-  Card,
   Drawer,
   Empty,
   Pagination,
@@ -38,11 +37,10 @@ import '../styles/queue-pages-v5.css';
 import { useDrawerA11y } from '../hooks/useDrawerA11y';
 import AgentSessionCreateModal from '../components/AgentSessionCreateModal';
 import AgentSessionOutcome from '../components/AgentSessionOutcome';
-import AgentIncidentCause from '../components/AgentIncidentCause';
 import AgentStepProgress from '../components/AgentStepProgress';
 import { useAgentSessionDetail } from '../hooks/useAgentSessionDetail';
 import { isSessionPathSegment } from '../utils/agentSessionUrl';
-import { incidentCause, incidentTitleWithTaskName, isIncident } from '../utils/incident';
+import { incidentTitleWithTaskName, isIncident } from '../utils/incident';
 import { isModelRouteBlockedError } from '../utils/model-route-error';
 import { agentApi } from '../api/agent';
 // SOPS-TIME-01：startedAt 列与 SopsPage 同走 formatDateTime（locale 感知 + 空值 '—'）
@@ -52,7 +50,6 @@ import {
   agentApprovalStatusLabel,
   agentKindLabel,
   agentStatusLabel,
-  agentStepRoleLabel,
 } from '../utils/agent-label';
 // P3 审计：Agent 会话/工具状态 → Tag color 映射收敛到单一事实源
 import { AGENT_APPROVAL_STATUS_COLOR, AGENT_SESSION_STATUS_COLOR } from '../utils/status-color';
@@ -66,6 +63,12 @@ import ToolArgsView from '../components/ToolArgsView';
 import { argsSummary } from '../utils/toolArgs';
 // 工具调用表列定义已外提（本文件 size-caps 顶格）；结果列见该文件的诚实口径说明。
 import { buildToolColumns } from './agent-sessions/ToolColumns';
+import { buildSessionColumns, statusTag, usageOf } from './agent-sessions/SessionColumns';
+import AgentSessionsMobileList from './agent-sessions/AgentSessionsMobileList';
+import { buildChildColumns, buildStepColumns } from './agent-sessions/DetailColumns';
+import { parseApprovalPreview, type AgentApprovalWithExcerpt } from './agent-sessions/approvalExcerpt';
+import { useDecideApproval } from './agent-sessions/useDecideApproval';
+import { useListTableCompact } from './task-list/useListTableCompact';
 // R295-B3：审批操作列按钮组外提（纯展示，决策语义仍留在本页 confirmGrant/decideApproval）
 import ApprovalActions from '../components/agent/ApprovalActions';
 // R295-B3：批准二次确认框正文外提（纯展示；Modal 装配与 onOk 仍留在 confirmGrant）
@@ -124,20 +127,6 @@ function actorLabel(
   return raw;
 }
 
-function statusTag(status: string, t: import('i18next').TFunction) {
-  return (
-    <Tag color={AGENT_SESSION_STATUS_COLOR[status] ?? 'default'}>{agentStatusLabel(status, t)}</Tag>
-  );
-}
-
-function usageOf(s: AgentSession, t: import('i18next').TFunction): string {
-  return t('agents.usageSummary', {
-    steps: s.totalSteps,
-    tokens: s.totalTokensIn + s.totalTokensOut,
-    tools: s.totalToolCalls,
-  });
-}
-
 /** 列表空态：页码越界（有数据但当前页无行）先于筛选无匹配/真·空库；错误态由调用方返回 null。 */
 function AgentListEmpty({ outOfRange, hasFilters, total, onClear, onFirst }: {
   outOfRange: boolean; hasFilters: boolean; total: number; onClear: () => void; onFirst: () => void;
@@ -169,47 +158,6 @@ function AgentListEmpty({ outOfRange, hasFilters, total, onClear, onFirst }: {
  * 类型是本地扩展而不是改 `api/agent.ts`：新列是可选字段，旧后端/旧响应缺它们
  * 时页面必须照旧工作（灰度期前后端不同步）。
  */
-type AgentApprovalWithExcerpt = AgentApproval & {
-  argsDigest?: string | null;
-  preview?: string | null;
-};
-
-interface ApprovalExcerpt {
-  /** 信封里 args 解析出的结构化参数；被截断切断 JSON 时为 null。 */
-  args: Record<string, unknown> | null;
-  /** 信封里 args 的**未转义**原文：解析不出对象时直接展示（让人看到截到哪）。 */
-  argsText: string | null;
-  /** 服务端因超 2KB 截断过——必须显式告诉审批人「你看的不是全部」。 */
-  truncated: boolean;
-}
-
-/** 解析审批单自带的 preview 信封；无预览返回 null（不臆造）。 */
-function parseApprovalPreview(
-  preview: string | null | undefined,
-): ApprovalExcerpt | null {
-  if (typeof preview !== 'string' || preview.length === 0) return null;
-  try {
-    const env = JSON.parse(preview) as { truncated?: unknown; args?: unknown };
-    const argsText = typeof env.args === 'string' ? env.args : null;
-    let args: Record<string, unknown> | null = null;
-    if (argsText !== null) {
-      try {
-        const parsed = JSON.parse(argsText) as unknown;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          args = parsed as Record<string, unknown>;
-        }
-      } catch {
-        // 截断会把 args 切成半个 JSON：这不是错误，是「部分可见」
-        args = null;
-      }
-    }
-    return { args, argsText, truncated: env.truncated === true };
-  } catch {
-    // 信封本身不可解析（未来格式变更）：原样展示，绝不吞掉
-    return { args: null, argsText: preview, truncated: false };
-  }
-}
-
 /**
  * 审批单「入参」列的单元格：优先展示审批单**自带的**预览（服务端落库的那一份，
  * 与批准键同源），旧单（本列上线前创建 / 后端尚未升级）回退到 approvalKey ↔
@@ -285,91 +233,6 @@ function ApprovalArgsCell({
   );
 }
 
-/**
- * A1 审批闭环：waiting_input 行的「等待审批」徽标。
- *
- * waiting_input 不是「有人等审批」的充分条件：LLM 瞬时错误后自动续跑也会短暂
- * 落在该状态。只有全库待审批端点明确给出该 sessionId 才挂徽标；读不到时返回
- * false（未知不冒充有人等审批）。
- */
-function needsApprovalBadge(s: AgentSession, pendingIds: ReadonlySet<string> | null): boolean {
-  return s.status === 'waiting_input' && pendingIds !== null && pendingIds.has(s.id);
-}
-
-/**
- * size-caps：stepColumns / childColumns 都是纯列声明（只依赖 t、徽标集合与
- * 选会话回调），外提后主函数只留一行调用；每次调用返回新数组，与搬迁前
- * 「渲染时内联构造」行为一致。
- */
-function buildStepColumns(t: import('i18next').TFunction): ColumnsType<AgentStep> {
-  return [
-    { title: '#', dataIndex: 'seq', width: 56 },
-    {
-      title: t('agents.col.role'),
-      dataIndex: 'role',
-      width: 90,
-      render: (v: string) => agentStepRoleLabel(v, t),
-    },
-    {
-      title: t('agents.col.content'),
-      // rc-table 的 ellipsis 自动 title 取自渲染后的截断串（这里只有 200 字），
-      // hover 读不到完整摘要；关掉原生 title，全文交给下方 Text 的 ellipsis.tooltip。
-      // 反证用例：__tests__/agent-sessions-step-content-tooltip.test.tsx。
-      ellipsis: { showTitle: false },
-      render: (_, s) => {
-        const full = s.summary ?? s.content ?? '';
-        return (
-          <Text style={{ fontSize: 12 }} ellipsis={{ tooltip: full }}>
-            {full.slice(0, 200)}
-          </Text>
-        );
-      },
-    },
-    {
-      title: t('agents.col.model'),
-      width: 150,
-      render: (_, s) => (s.model ? `${s.provider ?? ''}/${s.model}` : '—'),
-    },
-    { title: t('agents.col.tok'), width: 90, render: (_, s) => `${s.tokensIn}/${s.tokensOut}` },
-    { title: t('agents.col.latency'), dataIndex: 'latencyMs', width: 80 },
-  ];
-}
-
-function buildChildColumns(
-  t: import('i18next').TFunction,
-  pendingApprovalIds: ReadonlySet<string> | null,
-  selectSession: (id?: string) => void,
-): ColumnsType<AgentSession> {
-  return [
-    {
-      title: t('agents.col.title'),
-      render: (_, s) => (
-        <Space size={4} wrap>
-          {statusTag(s.status, t)}
-          {needsApprovalBadge(s, pendingApprovalIds) && <Tag color="orange">{t('agents.approvalBadge')}</Tag>}
-          <Text strong>{s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}</Text>
-        </Space>
-      ),
-    },
-    {
-      title: t('agents.col.kind'),
-      dataIndex: 'kind',
-      width: 120,
-      render: (v: string) => agentKindLabel(v, t),
-    },
-    { title: t('agents.col.usage'), width: 200, render: (_, s) => <span style={{ whiteSpace: 'nowrap' }}>{usageOf(s, t)}</span> },
-    {
-      title: t('sops.col.actions'),
-      width: 90,
-      render: (_, s) => (
-        <Button size="small" onClick={() => selectSession(s.id)}>
-          {t('sops.view')}
-        </Button>
-      ),
-    },
-  ];
-}
-
 /*
  * R9（运行时审计，task-39）· 审批单处置的**在途重入闸**为什么必须存在。
  *
@@ -424,7 +287,6 @@ export default function AgentSessionsPage() {
   const children = payload?.children ?? [];
   const [exporting, setExporting] = useState(false);
   const [resuming, setResuming] = useState(false);
-  const [decidingKey, setDecidingKey] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
 
   // 徽标深链：status=pending 由既有 URL 状态真筛选；attention=backlog 走独立的 id 集合 + 客户端分页。
@@ -604,55 +466,7 @@ export default function AgentSessionsPage() {
   //   · 其余失败 → 兜底提示；页面状态保持可重试（单据仍在列表里）。
   //
   // R9：在途重入闸 —— 论证见文件顶部「R9 · 审批单处置的在途重入闸」块注释。
-  const decidingRef = useRef(false);
-  const decideApproval = useCallback(async (approvalKey: string, decision: 'grant' | 'deny', scope?: 'once' | 'session') => {
-    if (!detail) return;
-    if (decidingRef.current) return; // R9：在途重入闸（见文件顶部块注释）
-    decidingRef.current = true;
-    setDecidingKey(approvalKey);
-    try {
-      // R295：仅 once 显式透传 scope；session / 缺省都走旧的两参 post
-      // （后端缺省即 session 派生，与改造前逐字等价）。注意不能传显式 undefined
-      // 当第三参——mock 调用记录仍会记成长度 3，两参断言会打红。
-      const r = decision === 'grant'
-        ? scope === 'once'
-          ? await agentApi.grantApproval(detail.id, approvalKey, 'once')
-          : await agentApi.grantApproval(detail.id, approvalKey)
-        : await agentApi.denyApproval(detail.id, approvalKey);
-      // 文案按 decision × resumed × scope 逐一写字面量键（模板串
-      // t(`agents.approval.${decision}Ok`) 对缺键守卫是动态键：静态不可判，
-      // 只能整文件进基线豁免）。四态本来就只有四种，写全字面量能让「键是否
-      // 存在」继续被 i18n-key-check 静态验证，不为一行省事放宽基线。
-      const once = scope === 'once';
-      const okMessage = decision === 'grant'
-        ? once
-          ? r.resumed
-            ? t('agents.approval.grantOnceOk.resumed', { key: approvalKey })
-            : t('agents.approval.grantOnceOk', { key: approvalKey })
-          : r.resumed
-            ? t('agents.approval.grantOk.resumed', { key: approvalKey })
-            : t('agents.approval.grantOk', { key: approvalKey })
-        : r.resumed
-          ? t('agents.approval.denyOk.resumed', { key: approvalKey })
-          : t('agents.approval.denyOk', { key: approvalKey });
-      message.success(okMessage);
-      await refreshDetail(detail.id);
-      await load({ silent: true });
-    } catch (err: unknown) {
-      showApiError(err, t('agents.approval.decideFailed', { key: approvalKey }));
-      // 409 后到者也要刷新——审批单状态已被对方翻转，本侧列表如实跟进
-      const status = (err as { __status?: unknown } | null)?.__status;
-      if (status === 409) {
-        await refreshDetail(detail.id);
-        await load({ silent: true });
-      }
-    } finally {
-      // R9：必须与置位成对复位——否则一次失败后「拒绝」永久不可用
-      // （控制组 ③ 钉住「失败必须能重试」）。
-      decidingRef.current = false;
-      setDecidingKey(null);
-    }
-  }, [detail, refreshDetail, load, t]);
+  const { decidingKey, decideApproval } = useDecideApproval({ detail, refreshDetail, load, t });
 
   /**
    * WEB-4：审批单 → 触发它的那次工具调用（决策依据的**唯一**来源）。
@@ -747,70 +561,16 @@ export default function AgentSessionsPage() {
   // antd Table 要做整列归一化与 column 引用比较。依赖只放真正影响渲染的
   // t / pendingApprovalIds；selectSession 走 selectSessionRef 转发（URL state
   // 每次渲染新建函数，直接进依赖会让 memo 失效）。
-  const sessionColumns = useMemo<ColumnsType<AgentSession>>(() => [
-    /*
-     * QUEUE-PAGES-V5：状态从标题格里拆出来独立成列。
-     *
-     * 此前 `状态 Tag + 「等待审批」Tag + 标题` 三者挤在同一个 <Space wrap> 里，
-     * 窄一档就把标题挤到第二行——扫读会话名时要绕过两枚徽标。现在状态列恒占
-     * 首列（宽度固定 ⇒ 所有行对齐），标题列只有名字，`ellipsis` 直接生效。
-     */
-    {
-      title: t('sops.col.status'),
-      dataIndex: 'status',
-      width: 132,
-      render: (v: string, s) => (
-        <Space size={4} wrap>
-          {statusTag(v, t)}
-          {/* A1 审批闭环：waiting_input（当前唯一挂起场景 = 审批）叠加提醒徽标 */}
-          {needsApprovalBadge(s, pendingApprovalIds) && (
-            <span className="cx-pill cx-pill--warning" data-testid="agent-approval-pill">
-              {t('agents.approvalBadge')}
-            </span>
-          )}
-        </Space>
-      ),
-    },
-    {
-      title: t('agents.col.title'),
-      ellipsis: true,
-      render: (_, s) => {
-        const title = s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t);
-        return (
-          <div style={{ minWidth: 0 }}>
-            <Text strong ellipsis={{ tooltip: title }} style={{ display: 'block' }}>{title}</Text>
-            {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
-              <AgentIncidentCause session={s} prefix />
-            </Text>}
-          </div>
-        );
-      },
-    },
-    {
-      title: t('agents.col.kind'),
-      dataIndex: 'kind',
-      width: 130,
-      render: (v: string) => agentKindLabel(v, t),
-    },
-    {
-      title: t('agents.col.trigger'),
-      dataIndex: 'triggerSource',
-      width: 180,
-      ellipsis: true,
-    },
-    { title: t('agents.col.usage'), width: 200, render: (_, s) => <span style={{ whiteSpace: 'nowrap' }}>{usageOf(s, t)}</span> },
-    { title: t('agents.col.startedAt'), dataIndex: 'startedAt', width: 170, render: (v: string | null) => formatDateTime(v) },
-    {
-      title: t('sops.col.actions'),
-      width: 90,
-      fixed: 'right' as const,
-      render: (_, s) => (
-        <Button size="small" onClick={() => selectSessionRef.current(s.id)}>
-          {t('sops.view')}
-        </Button>
-      ),
-    },
-  ], [t, pendingApprovalIds]);
+  // AR-389-02：<1440 收掉「触发来源 / 用量」两列；卡片分支不消费列集合。
+  const isCompactTable = useListTableCompact();
+  const sessionColumns = useMemo<ColumnsType<AgentSession>>(
+    () => buildSessionColumns(t, {
+      compact: isCompactTable,
+      pendingApprovalIds,
+      onSelect: (id) => selectSessionRef.current(id),
+    }),
+    [t, pendingApprovalIds, isCompactTable],
+  );
 
   const stepColumns = buildStepColumns(t);
 
@@ -1114,44 +874,13 @@ export default function AgentSessionsPage() {
         // 会话卡按首查信息组织：状态+标题 → 类型+触发来源 → 用量 → 开始时间 →
         // 操作；桌面保留 6 列表格。
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {items.length === 0 ? (
-            emptyNode
-          ) : (
-            items.map((s) => (
-              <Card key={s.id} size="small">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <Text strong ellipsis style={{ display: 'block' }}>
-                      {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}
-                    </Text>
-                    {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
-                      <AgentIncidentCause session={s} prefix />
-                    </Text>}
-                  </div>
-                </div>
-                {/* QUEUE-PAGES-V5：状态与审批提醒在同一行、标题之下——此前它们
-                    夹在标题右侧，窄屏下把标题挤成两行。状态走 `cx-pill`，与桌面
-                    表格的状态列同一套视觉。 */}
-                <div className="cx-status-strip" style={{ marginTop: 6 }}>
-                  {statusTag(s.status, t)}
-                  {needsApprovalBadge(s, pendingApprovalIds) && (
-                    <span className="cx-pill cx-pill--warning">{t('agents.approvalBadge')}</span>
-                  )}
-                  <Tag style={{ marginInlineEnd: 0 }}>{agentKindLabel(s.kind, t)}</Tag>
-                  {s.triggerSource && <Tag style={{ marginInlineEnd: 0 }}>{s.triggerSource}</Tag>}
-                </div>
-                <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>{usageOf(s, t)}</div>
-                <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                  {t('agents.col.startedAt_colon')}{formatDateTime(s.startedAt)}
-                </div>
-                <div style={{ marginTop: 8 }}>
-                  <Button size="small" onClick={() => selectSession(s.id)}>
-                    {t('sops.view')}
-                  </Button>
-                </div>
-              </Card>
-            ))
-          )}
+          <AgentSessionsMobileList
+            rows={items}
+            pendingApprovalIds={pendingApprovalIds}
+            onSelect={selectSession}
+            emptyNode={emptyNode}
+            t={t}
+          />
           {items.length > 0 && (
             <div className="cx-panel-foot">
               <span className="cx-panel-foot-info">{t('taskList.count', { count: total })}</span>
@@ -1184,7 +913,8 @@ export default function AgentSessionsPage() {
               // 窄屏下 antd 会把固定列压到比内容窄（「运行中 · 1 步 · 0 令牌 · 0 工具调用」
               // 首当其冲），补 scroll.x 让横向滚动接管。
               // QUEUE-PAGES-V5：状态列独立后固定列合计 +132 ⇒ scroll.x 同步上调。
-              scroll={{ x: 1092 }}
+              // 640（compact）/ 1092（宽档）用算术表达，避免比值度量多一个三元判定点。
+              scroll={{ x: 1092 - Number(isCompactTable) * 452 }}
               locale={{
                 // 空态区分：筛选无匹配给「清除筛选」出口（避免用户以为会话真没了）；
                 // 真空态使用无数据提示，页头提供新建会话入口。

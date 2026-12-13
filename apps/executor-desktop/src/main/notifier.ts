@@ -24,6 +24,7 @@ import {
   notifyCoalesceKey,
   normalizeHistoryNotificationLink,
   pruneSeenByLiveFiles,
+  sanitizeNotifyText,
   shouldNotifyExecutorStatus,
   shouldReuseCoalesce,
 } from './notifier-rules';
@@ -39,11 +40,86 @@ import { uiText } from './ui-texts';
 export const META_POLL_INTERVAL_MS = 4_000;
 
 /** 通知点击路由目标（C-03）：'history' = 任务终态通知开历史窗口；
- *  'status' = 状态类通知（离线等）聚焦状态窗口。 */
-type NotifyTarget = 'status' | 'history';
+ *  'status' = 状态类通知（离线等）聚焦状态窗口；
+ *  'workbench' = 本地会话待审批通知回到主窗工作台 Tab。 */
+type NotifyTarget = 'status' | 'history' | 'workbench';
 
 /** T1：点击任务通知时带给窗口管理器的深链载荷（已经主进程白名单归一）。 */
 type HistoryOpenPayload = ReturnType<typeof normalizeHistoryNotificationLink>;
+
+/** R5/R6：本地会话待审批 / 失败事件（local-agent/ipc.ts 的事件桥注入 notifier）。 */
+export interface LocalSessionAttentionPayload {
+  sessionId: string;
+  status: 'waiting_approval' | 'failed';
+  title: string;
+  goal: string;
+  /** failed 事件的可选失败原因（原始 error / lastFailure.hint）；通知层清洗截断 ≤80 字。 */
+  error?: string;
+}
+
+/** 通知正文里的会话标题上限（比 UI 的 80 字更短，避免系统通知被截断后只剩省略号）。 */
+export const LOCAL_ATTENTION_TITLE_MAX = 40;
+
+/** 失败通知正文里的失败原因上限。 */
+export const LOCAL_ATTENTION_ERROR_MAX = 80;
+
+/**
+ * TR-08：系统通知不可用的稳定原因码。UI 侧据此渲染双语原因；绝不把系统
+ * 原始错误串（可能含路径/驱动细节）直接带进设置页。
+ *  - `not-supported`：`Notification.isSupported()===false`（无通知服务/权限被策略禁用）；
+ *  - `show-failed`：构造或 `show()` 抛错（通知服务异常/权限拒绝的等价路径）。
+ */
+export type NotifyFailureReason = 'not-supported' | 'show-failed';
+
+export interface NotifyFailure {
+  reason: NotifyFailureReason;
+  /** 失败发生时刻（epoch ms）。 */
+  time: number;
+}
+
+/**
+ * R5/R6 去重判据（纯函数，ipc.ts 事件桥每个事件调用一次并自行保存上一状态）：
+ * 只在**进入** waiting_approval / failed 的那次事件提醒；同状态重复事件不重复
+ * 提醒；离开后再次进入（同一会话的下一轮审批 / 失败后重试再失败）重新提醒。
+ * waiting_approval → failed 是状态变化，按失败通知提醒。
+ */
+export function shouldEmitLocalSessionAttention(
+  previousStatus: string | undefined,
+  nextStatus: string,
+): boolean {
+  return (
+    (nextStatus === 'waiting_approval' || nextStatus === 'failed') &&
+    previousStatus !== nextStatus
+  );
+}
+
+/**
+ * R5：待审批通知正文只允许出现清洗后的会话标题——命中绝对路径特征
+ * （POSIX / Windows / UNC / ~ 开头）时整段丢弃，回退通用文案。通知是锁屏
+ * 可见面，绝不能把 workspaceRoot 或用户 prompt 里的路径带出去。
+ */
+export function localSessionAttentionTitle(raw: unknown): string | null {
+  const cleaned = sanitizeNotifyText(raw, LOCAL_ATTENTION_TITLE_MAX);
+  if (!cleaned) return null;
+  if (/(^|\s)(\/|~[\\/]|[A-Za-z]:[\\/]|\\\\\S)/.test(cleaned)) return null;
+  return cleaned;
+}
+
+/**
+ * R6：失败通知的失败原因清洗。通知是锁屏可见面：先 sanitizeNotifyText
+ * （去控制字符 / 压单行 / 截断 ≤80 字），命中绝对路径或凭据特征时整段丢弃，
+ * 由调用方回落 title-only / 通用文案——绝不赌脱敏残留。
+ */
+export function localSessionFailureReason(raw: unknown): string | null {
+  const cleaned = sanitizeNotifyText(raw, LOCAL_ATTENTION_ERROR_MAX);
+  if (!cleaned) return null;
+  // 失败原因不是标题（没有「用户可读」义务），隐私口径取最保守：只要出现
+  // 斜杠/反斜杠就按路径处理整段丢弃（含引号/冒号粘连、URL、相对路径）。
+  if (/[\\/]/.test(cleaned)) return null;
+  if (/(sk-|ghp_|github_pat_|eyJ)[A-Za-z0-9._~+/=-]{8,}/i.test(cleaned)) return null;
+  if (/(api[_-]?key|token|secret|password|authorization|credential)\s*[:=]/i.test(cleaned)) return null;
+  return cleaned;
+}
 
 /**
  * C-03：从定稿 meta（executor-node writeExecMeta 的 merge 产物）提取任务
@@ -98,6 +174,8 @@ function formatDuration(ms: number): string {
  */
 export class Notifier {
   private enabled = true;
+  /** TR-08：最近一次「系统通知不可用」的失败；成功后清除，避免陈旧降级提示。 */
+  private lastFailure: NotifyFailure | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private metaDir: string | null = null;
   /** NETOPT-F P3-1: 扫描重入守卫——慢盘时上一轮 Promise.all 未归零、下一轮
@@ -129,6 +207,8 @@ export class Notifier {
   /** C-03 / T1：任务终态通知的点击路由目标（缺省回落状态窗口）。载荷为
    *  executionId/taskId/taskName/status 归一后的深链对象，null 表示只切 Tab。 */
   private onOpenHistory: ((payload?: HistoryOpenPayload) => void) | null = null;
+  /** R5：点击本地会话待审批通知 → 主窗工作台 Tab（index.ts 注入；缺省回落状态窗）。 */
+  onOpenWorkbenchCallback: (() => void) | null = null;
   /**
    * F-27：已落盘的界面语言设置（uiLanguage）读取回调，由 index.ts 注入（同
    * tray.ts getUiLanguage 的注入方式——notifier 不能 import index.ts 的
@@ -159,6 +239,31 @@ export class Notifier {
 
   isEnabled(): boolean {
     return this.enabled;
+  }
+
+  /**
+   * TR-08：读取最近一次系统通知失败。设置页打开时即便尚未触发过任何通知，
+   * 也主动探测一次 `Notification.isSupported()`——「系统不支持」应在用户打开
+   * 设置页时立即可见，而不是等下一次任务失败/离线通知才暴露。
+   */
+  getLastFailure(): NotifyFailure | null {
+    if (this.lastFailure === null) {
+      try {
+        if (!Notification.isSupported()) this.recordFailure('not-supported');
+      } catch {
+        this.recordFailure('show-failed');
+      }
+    }
+    return this.lastFailure;
+  }
+
+  /** 记录失败（同原因连续失败只落一条 warn，避免日志刷屏；time 始终刷新）。 */
+  private recordFailure(reason: NotifyFailureReason): void {
+    const previous = this.lastFailure;
+    this.lastFailure = { reason, time: Date.now() };
+    if (previous === null || previous.reason !== reason) {
+      log.warn(`notify unavailable (${reason})`);
+    }
   }
 
   /** 同步静默时段配置（config-store 启动注入 + 保存后刷新；坏时刻由消毒层兜底）。 */
@@ -230,6 +335,47 @@ export class Notifier {
       ? uiText(locale, 'notify.updateAvailable.bodyCached', { version })
       : uiText(locale, 'notify.updateAvailable.body', { version });
     this.notify(uiText(locale, 'notify.updateAvailable.title'), body, 'status');
+  }
+
+  /**
+   * R5/R6：本地会话进入等待审批 / 首次进入失败终态 → 系统通知。复用 notify()
+   * 的开关/静默/合并语义，不再自建 Notification 或第二套配置。去重由事件桥
+   * （ipc.ts 的纯函数 shouldEmitLocalSessionAttention + Map 上一状态）负责，
+   * 本方法只做文案与路由。
+   * 正文只带清洗后的会话标题（≤40 字；命中绝对路径时回退通用文案）和可选的
+   * 失败原因摘要（≤80 字；命中路径/凭据时整段丢弃），不带 goal 原文 /
+   * workspaceRoot / 工具参数等敏感内容。
+   */
+  notifyLocalSessionAttention(payload: LocalSessionAttentionPayload): void {
+    const locale = this.locale();
+    const sessionTitle = localSessionAttentionTitle(payload.title);
+    if (payload.status === 'waiting_approval') {
+      const body = sessionTitle
+        ? uiText(locale, 'notify.localApproval.body', { title: sessionTitle })
+        : uiText(locale, 'notify.localApproval.bodyGeneric');
+      this.notify(
+        uiText(locale, 'notify.localApproval.title'),
+        body,
+        'workbench',
+        `local-approval:${payload.sessionId}`,
+      );
+      return;
+    }
+    if (payload.status !== 'failed') return;
+    const reason = localSessionFailureReason(payload.error);
+    const body = sessionTitle
+      ? reason
+        ? uiText(locale, 'notify.localFailed.body', { title: sessionTitle, reason })
+        : uiText(locale, 'notify.localFailed.bodyWithTitle', { title: sessionTitle })
+      : reason
+        ? uiText(locale, 'notify.localFailed.bodyWithReason', { reason })
+        : uiText(locale, 'notify.localFailed.bodyGeneric');
+    this.notify(
+      uiText(locale, 'notify.localFailed.title'),
+      body,
+      'workbench',
+      `local-failed:${payload.sessionId}`,
+    );
   }
 
   /** 单轮扫描 meta 目录：读终态 → 规则判断 → 通知。所有异常静默（通知
@@ -349,6 +495,7 @@ export class Notifier {
     this.pruneCoalesced(nowMs);
     try {
       if (!Notification.isSupported()) {
+        this.recordFailure('not-supported');
         log.debug(`notify skipped (not supported): ${title}`);
         return;
       }
@@ -362,12 +509,18 @@ export class Notifier {
           // 合并桶保留最新事件的深链：点击必须落到用户刚看到的那次执行。
           existing.deepLink = deepLink;
           existing.notification.show();
+          // 合并路径也是一次成功展示：清除降级提示（同首弹路径）。
+          this.lastFailure = null;
           log.info(`notify coalesced: ${title} — ${body}`);
           return;
         }
       }
       const n = new Notification({ title, body, silent: false });
       n.on('click', () => {
+        if (target === 'workbench' && this.onOpenWorkbenchCallback) {
+          this.onOpenWorkbenchCallback();
+          return;
+        }
         if (target === 'history' && this.onOpenHistory) {
           // 点击事件可能发生在合并窗口内多次更新之后——从桶里现取最新载荷。
           const payload = (coalesceKey ? this.coalesced.get(coalesceKey)?.deepLink : null) ?? deepLink;
@@ -380,9 +533,13 @@ export class Notifier {
       if (coalesceKey) {
         this.coalesced.set(coalesceKey, { notification: n, lastAt: nowMs, deepLink });
       }
+      // 真的弹出来了：清除降级提示（权限/服务恢复后设置页不应继续报不可用）。
+      this.lastFailure = null;
       log.info(`notify: ${title} — ${body}`);
     } catch (err: unknown) {
-      // Linux 无 libnotify / Windows 通知服务异常等——只落日志
+      // Linux 无 libnotify / Windows 通知服务异常等——记录降级状态供设置页展示
+      // （TR-08：旧实现只落日志，用户以为通知开启却收不到）。
+      this.recordFailure('show-failed');
       log.warn(`notify failed: ${(err instanceof Error ? err.message : undefined) ?? err}`);
     }
   }

@@ -50,7 +50,9 @@ import { StringDecoder } from 'node:string_decoder';
  *  - totalLines = 全文件**非空完整行**数（未截断时精确；尾读时为推算值，见上）；
  *  - 文件尾没有换行符的最后一行视为「未完整落盘」——不计行数、不返回，
  *    consumedBytes 停在最后一个 '\n' 之后（与增量路径「半行留到下次」同口径；
- *    已占用的字节下次增量读会从 consumedBytes 起重新读到，不丢不重）；
+ *    已占用的字节下次增量读会从 consumedBytes 起重新读到，不丢不重）。
+ *    DL-11 的「稳定后交付」由增量读的 peekedBytes 短路分支负责，不在首读扫描
+ *    阶段提前发半行（避免打断正在写入的行）。
  *  - lines 只保留尾部 maxLines 行（默认 LOG_TAIL_MAX_LINES，覆盖渲染层
  *    1500（历史）/2400（应用）两个缓冲消费口径并留余量）。
  *
@@ -75,6 +77,94 @@ export const LOG_TAIL_SCAN_MAX_BYTES = 8 * 1024 * 1024;
  * 「一次分配/解码几十 MB」的瞬时堆尖峰，而不是行内容本身。
  */
 export const LOG_INCREMENTAL_MAX_BYTES = 4 * 1024 * 1024;
+
+/**
+ * DL-14：增量读的字节游标推进——纯函数，只用**原始 Buffer** 的字节下标，
+ * 不把解码后的字符串重新编码成字节数（多字节边界 / 坏字节会让两种口径漂移，
+ * 造成行重复或漏读）。语义：
+ *
+ * - 在 `buf.subarray(0, readBytes)` 内找最后一个 `'\n'` 的**字节**下标；
+ * - 找不到 ⇒ `{ byteCount: 0, text: '' }`（半行 withhold，游标不前进）；
+ * - 找到 ⇒ `byteCount = nl + 1`（含换行符，绝对字节偏移精确推进），
+ *   `text` 为这段原始字节按 UTF-8 解码的结果（残缺多字节按 U+FFFD，
+ *   与 readFileSync(errors='replace') 同口径）。
+ *
+ * 调用方用 `byteCount` 推进 offset，用 `text` split('\n') 交付完整行。
+ */
+export function splitConsumableBytes(
+  buf: Buffer,
+  readBytes: number,
+): { byteCount: number; text: string } {
+  const view = buf.subarray(0, Math.max(0, Math.min(readBytes, buf.length)));
+  const nl = view.lastIndexOf(0x0a);
+  if (nl === -1) return { byteCount: 0, text: '' };
+  return { byteCount: nl + 1, text: view.subarray(0, nl).toString('utf-8') };
+}
+
+/**
+ * DL-11：稳定末行的候选记录 / 提交，纯函数（不碰 fs、不碰游标对象以外的状态）。
+ *
+ * - `recordStableTailCandidate(cursor, buf, size, mtimeMs)`：首读尾窗/增量探测
+ *   到无换行末行时调用，把候选文本与采样时的 size/mtime 存进游标。
+ * - `commitStableTail(cursor, size, mtimeMs)`：下一轮文件 size/mtime 未变时
+ *   交付候选并返回 `{ lines, totalLines }`（游标由调用方同步），否则返回 null。
+ *
+ * 游标字段用接口外的可选属性承载（避免把纯函数绑到 ipc-handlers 的 LogCursor）。
+ */
+export interface StableTailCursor {
+  offset: number;
+  totalLines: number;
+  peekedBytes?: number;
+  peekedText?: string;
+  peekedSize?: number;
+  peekedMtimeMs?: number;
+}
+
+export function recordStableTailCandidate(
+  cursor: StableTailCursor,
+  tailBytes: Buffer,
+  size: number,
+  mtimeMs: number,
+): void {
+  cursor.peekedBytes = size;
+  cursor.peekedText = tailBytes.toString('utf-8');
+  cursor.peekedSize = size;
+  cursor.peekedMtimeMs = mtimeMs;
+}
+
+/** 读 `[from, size)` 的尾段（有界，纯 fs；首读尾窗扣下半行时用）。 */
+export function readTailBytes(filePath: string, from: number, size: number): Buffer {
+  if (from >= size) return Buffer.alloc(0);
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const length = Math.min(size - from, LOG_INCREMENTAL_MAX_BYTES);
+    const buf = Buffer.allocUnsafe(length);
+    const n = fs.readSync(fd, buf, 0, length, from);
+    return buf.subarray(0, n);
+  } catch {
+    return Buffer.alloc(0);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+export function commitStableTail(
+  cursor: StableTailCursor,
+  size: number,
+  mtimeMs: number,
+): { lines: string[]; deltaLines: number } | null {
+  if (cursor.peekedSize !== size || cursor.peekedMtimeMs !== mtimeMs) return null;
+  if (typeof cursor.peekedText !== 'string') return null;
+  let tail = cursor.peekedText;
+  cursor.peekedText = undefined;
+  cursor.peekedSize = undefined;
+  cursor.peekedMtimeMs = undefined;
+  cursor.offset = size;
+  cursor.peekedBytes = size;
+  if (tail.endsWith('\r')) tail = tail.slice(0, -1);
+  return tail.length === 0 ? { lines: [], deltaLines: 0 } : { lines: [tail], deltaLines: 1 };
+}
 
 /** 顺序扫描的读块大小（扫描期内存上界的决定项之一，与文件大小无关）。 */
 const SCAN_CHUNK_BYTES = 1024 * 1024;
@@ -196,9 +286,6 @@ export function scanLogTail(
     // 冲出解码器内的残留字节（残缺的多字节序列 → U+FFFD，与 readFileSync 同
     // 行为；返回的残串连同 carry 一并丢弃——见下）。
     decoder.end();
-    // 文件尾无换行：carry 里的最后一行尚未写完——与游标路径同口径（withheld），
-    // 不计行数、不进尾窗；consumedBytes 已停在最后一个 \n 之后，该半行留给
-    // 后续增量读补齐后交付（其字节会从 consumedBytes 起重新读到，不丢不重）。
     let totalLinesOut = totalLines;
     let estimated = false;
     if (windowStart > 0) {

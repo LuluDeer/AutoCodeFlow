@@ -76,7 +76,8 @@ describe('时间格式化源码守卫：pages/components 禁止裸调 toLocaleSt
       'pages/ExecutorListPage.tsx',
       'pages/ExecutorDetailPage.tsx',
       'pages/UserManagementPage.tsx',
-      'pages/audit/index.tsx',
+      // AR-389-02：审计格式化调用随列/卡片外提到 audit 子模块。
+      'pages/audit/auditColumns.tsx',
       'pages/settings/SecuritySettings.tsx',
       'components/executor/ExecutorCardGrid.tsx',
     ]) {

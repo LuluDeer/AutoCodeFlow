@@ -66,6 +66,16 @@ describe("TaskController trigger — NF-01 API-Key 主体分流与审计", () =>
       { params: { k: "v" } },
       // AUTH-02: 控制器把主体透传（执行类写面按项目角色判定）
       expect.objectContaining({ id: 7 }),
+      // ADR-048: JWT 面 triggerType 不做覆盖
+      undefined,
+      expect.objectContaining({
+        source: "human",
+        actorType: "user",
+        actorId: "7",
+        principalId: 7,
+        client: "web",
+        correlationId: expect.any(String),
+      }),
     );
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -91,6 +101,17 @@ describe("TaskController trigger — NF-01 API-Key 主体分流与审计", () =>
       "task-1",
       {},
       apiKeyUser, // API-Key 主体同样原样透传（service 侧按非用户主体旁路）
+      // ADR-048: API Key → source=agent 且兼容 triggerType='agent'
+      "agent",
+      expect.objectContaining({
+        source: "agent",
+        actorType: "api_key",
+        actorId: "7",
+        apiKeyId: 7,
+        principalId: 42,
+        client: "api",
+        correlationId: expect.any(String),
+      }),
     );
     expect(result).toEqual({
       taskId: "task-1",

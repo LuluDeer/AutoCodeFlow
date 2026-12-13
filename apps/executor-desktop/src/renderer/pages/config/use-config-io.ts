@@ -83,7 +83,9 @@ export interface ConfigIo {
 export function useConfigIo(deps: ConfigIoDeps): ConfigIo {
   const { t, updateCheckTexts, setAutoLaunch, refreshPyEnv, applyImportedConfig } = deps;
   // DSK-05：手动检查更新。/update 检查结果通过「状态监控」页的 UpdateBanner
-  // 呈现（updater 事件是主进程广播，与触发点解耦）；这里只反馈"已发起"。
+  // 呈现（updater 事件是主进程广播，与触发点解耦）；TR-05 起主进程回传
+  // 结构化终态（无更新/有更新/失败），这里把终态写进 checkMsg——用户不必
+  // 切到状态页也知道检查结论。
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
   // 拓展包：配置导出/导入（配置备份）。in-flight 用 kind 区分两个按钮的
@@ -109,7 +111,8 @@ export function useConfigIo(deps: ConfigIoDeps): ConfigIo {
   }, []);
 
   // DSK-05：手动检查更新。开发模式（未打包）主进程 updater 未初始化，
-  // checkForUpdates 静默返回——因此提示文案刻意不承诺"有新版本"。
+  // checkForUpdates 静默返回——因此提示文案刻意不承诺"有新版本"；TR-05 的
+  // upToDate 终态只在主进程明确回传时展示（旧主进程保持"已发起检查"）。
   async function checkUpdate(): Promise<void> {
     setChecking(true);
     setCheckMsg(null);

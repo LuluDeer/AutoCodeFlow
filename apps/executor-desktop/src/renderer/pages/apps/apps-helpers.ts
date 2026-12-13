@@ -1,4 +1,5 @@
 import { passesFilter, type AppFilter, type AppSort, type FilterableGroup } from '../../apps-view';
+import { formatLocaleDateTime } from '../../i18n';
 
 export type AppEntry = {
   appId: string;
@@ -64,13 +65,21 @@ export function countAppFilters(groups: ReadonlyArray<FilterableGroup>): Record<
   return counts;
 }
 
-/** 部署时间行内显示；跨年时保留年份，避免旧版本看起来像今年部署。 */
+/**
+ * 部署时间行内显示；跨年时保留年份，避免旧版本看起来像今年部署。
+ * EN-06：与历史页 `formatHistoryTime` 同口径走 `Intl.DateTimeFormat`
+ * （en-US → `12/13, 04:19`；zh-CN → `12/13 04:19`），不再自拼 `YYYY-MM-DD HH:mm`。
+ */
 export function formatDeployTime(ms: number | null): string {
   if (!ms) return '';
   const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, '0');
-  const year = d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}-`;
-  return `${year}${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return formatLocaleDateTime(d, {
+    ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export function runModeOf(group: AppGroup): string {

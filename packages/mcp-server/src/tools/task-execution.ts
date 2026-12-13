@@ -19,6 +19,229 @@ import {
 } from "./shared";
 import type { ApiCall } from "./shared";
 
+/**
+ * S0-b（ADR-048 §6）：`get_execution` 的等待/进度读面。
+ *
+ * 只扩展既有工具，**不新增工具**。三个新参数都可选、都有默认值，因此不传时
+ * 仍走原来的一次 `GET /tasks/executions/:id` + 日志列剥离逻辑（响应逐字节不变）。
+ */
+const TERMINAL_EXECUTION_STATUSES: ReadonlySet<string> = new Set([
+  "success",
+  "failed",
+  "timeout",
+  "killed",
+  "cancelled",
+]);
+
+/** waitSeconds>0 时服务端轮询执行详情的间隔（ADR-048 §6：每 1s 一次）。 */
+const EXECUTION_WAIT_POLL_INTERVAL_MS = 1_000;
+
+/** 内联日志页大小：与 get_execution_logs 的默认 limit 对齐。 */
+const EXECUTION_PROGRESS_LOG_LIMIT = 500;
+
+/** 执行详情的 logs 列被剥离时的说明文案（保持扩展前逐字节一致）。 */
+const STRIPPED_LOGS_NOTE =
+  "The full log payload was stripped from this response (it can reach 512 KB). Page through it with get_execution_logs (fromLine/limit).";
+
+function isTerminalExecutionStatus(status: unknown): boolean {
+  return typeof status === "string" && TERMINAL_EXECUTION_STATUSES.has(status);
+}
+
+/**
+ * 由 status 推导 phase——**只表达阶段，不伪造百分比**（ADR-048 §6）。
+ * 未知状态返回 unknown，宁可让调用方看到"不知道"也不猜。
+ */
+function executionPhase(
+  status: unknown,
+): "queued" | "running" | "terminal" | "unknown" {
+  switch (status) {
+    case "pending":
+    case "waiting":
+      return "queued";
+    case "running":
+      return "running";
+    case "success":
+    case "failed":
+    case "timeout":
+    case "killed":
+    case "cancelled":
+      return "terminal";
+    default:
+      return "unknown";
+  }
+}
+
+function toEpochMs(value: unknown): number | null {
+  if (value instanceof Date) {
+    const time = value.getTime();
+    return Number.isFinite(time) ? time : null;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "string") {
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? time : null;
+  }
+  return null;
+}
+
+/**
+ * elapsedMs 口径：终态优先用后端落库的 `duration`（毫秒；回调未上报时后端
+ * 也会用 start/end 算出），否则用 startTime→endTime/now 推导。未开跑
+ * （pending/waiting 且无 startTime）返回 0——不把排队时间算成执行耗时。
+ */
+function executionElapsedMs(
+  execution: Record<string, unknown>,
+  status: unknown,
+  now: number,
+): number {
+  const duration =
+    typeof execution.duration === "number" && Number.isFinite(execution.duration)
+      ? execution.duration
+      : null;
+  if (isTerminalExecutionStatus(status) && duration !== null) {
+    return Math.max(0, duration);
+  }
+  const start = toEpochMs(execution.startTime);
+  if (start === null) return 0;
+  const end = toEpochMs(execution.endTime) ?? now;
+  return Math.max(0, end - start);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 拉取执行详情，`waitSeconds>0` 时每 1s 轮询直到终态或超时。
+ * 返回 `timedOut:true` 时 execution 是最后一次观测到的状态（可能仍非终态）。
+ */
+async function fetchExecutionWithWait(
+  call: ApiCall,
+  executionId: string,
+  waitSeconds: number,
+): Promise<{ execution: Record<string, unknown> | null; timedOut: boolean }> {
+  let execution = await call<Record<string, unknown> | null>(
+    "GET",
+    `/tasks/executions/${executionId}`,
+  );
+  if (waitSeconds <= 0 || isTerminalExecutionStatus(execution?.status)) {
+    return { execution, timedOut: false };
+  }
+  const deadline = Date.now() + waitSeconds * 1000;
+  while (true) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return { execution, timedOut: true };
+    }
+    await sleep(Math.min(EXECUTION_WAIT_POLL_INTERVAL_MS, remaining));
+    execution = await call<Record<string, unknown> | null>(
+      "GET",
+      `/tasks/executions/${executionId}`,
+    );
+    if (execution === null || execution === undefined) {
+      return { execution: null, timedOut: false };
+    }
+    if (isTerminalExecutionStatus(execution.status)) {
+      return { execution, timedOut: false };
+    }
+  }
+}
+
+/**
+ * 兼容路径：执行行带 logs 列时按扩展前口径剥离并说明去向；否则原样返回。
+ * `payload` 的键顺序也与旧实现一致，保证不传新参数时响应逐字节不变。
+ */
+function stripExecutionLogs(
+  execution: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!("logs" in execution)) return execution;
+  const { logs: _logs, ...rest } = execution;
+  return {
+    ...rest,
+    logsStripped: true,
+    note: STRIPPED_LOGS_NOTE,
+  };
+}
+
+/** 取一页真实日志（字段名与后端 ExecutionLogsPageResponseDto 一致）。 */
+async function fetchExecutionLogPage(
+  call: ApiCall,
+  executionId: string,
+  fromLine: number,
+): Promise<Record<string, unknown>> {
+  const params = new URLSearchParams({
+    fromLine: String(fromLine),
+    limit: String(EXECUTION_PROGRESS_LOG_LIMIT),
+  });
+  return call<Record<string, unknown>>(
+    "GET",
+    `/tasks/executions/${executionId}/logs?${params}`,
+  );
+}
+
+/** 把日志页并入响应顶层（只挑后端真实存在的四个分页字段）。 */
+function attachExecutionLogPage(
+  payload: Record<string, unknown>,
+  logPage: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    ...payload,
+    lines: logPage.lines,
+    lineNumbers: logPage.lineNumbers,
+    nextCursor: logPage.nextCursor,
+    totalLines: logPage.totalLines,
+  };
+}
+
+/**
+ * 附加 status 派生的 progress（ADR-048 §6）：
+ * `phase` 只表达阶段，`nextFromLine` 只取后端 nextCursor，不伪造百分比/游标。
+ */
+function attachExecutionProgress(
+  payload: Record<string, unknown>,
+  execution: Record<string, unknown>,
+  logPage: Record<string, unknown> | null,
+  fromLine: number,
+): Record<string, unknown> {
+  return {
+    ...payload,
+    progress: {
+      status: execution.status,
+      phase: executionPhase(execution.status),
+      elapsedMs: executionElapsedMs(execution, execution.status, Date.now()),
+      logLineCount:
+        typeof logPage?.totalLines === "number" ? logPage.totalLines : 0,
+      // ADR-048 §6：nextCursor 是唯一游标，不按 lines.length 推算。
+      nextFromLine:
+        typeof logPage?.nextCursor === "number" ? logPage.nextCursor : fromLine,
+    },
+  };
+}
+
+/**
+ * 组装 get_execution 的响应载荷：日志剥离 →（按需）日志页 →（按需）progress。
+ * 等待/超时字段由 handler 在最后追加，保持本次扩展前的响应键顺序。
+ */
+async function buildExecutionPayload(
+  call: ApiCall,
+  executionId: string,
+  execution: Record<string, unknown>,
+  options: { fromLine: number; includeProgress: boolean },
+): Promise<Record<string, unknown>> {
+  let payload = stripExecutionLogs(execution);
+  let logPage: Record<string, unknown> | null = null;
+  if (options.fromLine > 0 || options.includeProgress) {
+    logPage = await fetchExecutionLogPage(call, executionId, options.fromLine);
+    payload = attachExecutionLogPage(payload, logPage);
+  }
+  if (options.includeProgress) {
+    payload = attachExecutionProgress(payload, execution, logPage, options.fromLine);
+  }
+  return payload;
+}
+
 export function registerTaskExecutionTools(server: McpServer, call: ApiCall): void {
   // ---- list_executions ------------------------------------------------------
   // 分页参数与其余 list_* 工具统一口径（default 20 / max 100，对齐后端
@@ -69,19 +292,43 @@ export function registerTaskExecutionTools(server: McpServer, call: ApiCall): vo
   // 说明去向（而不是静默丢弃或把 512KB 塞进 agent 上下文）。
   server.tool(
     "get_execution",
-    "Get the details of a specific execution by ID: status, duration, result, runtime params, error info, and AI analysis if available. The full log payload is stripped from this response (single rows can reach 512 KB) — page through logs with get_execution_logs.",
+    "Get the details of a specific execution by ID: status, duration, result, runtime params, error info, and AI analysis if available. Use waitSeconds to wait on the server (0-60s) until the execution reaches a terminal state (success/failed/timeout/killed/cancelled) or the wait times out (timedOut=true + retryAfterMs, with the current status). Use includeProgress to get a status-derived progress object (status/phase/elapsedMs/logLineCount/nextFromLine, no invented percentage) plus an inline log page; pass fromLine to read logs after that line. The full log payload is stripped from this response (single rows can reach 512 KB) — use get_execution_logs to page through logs.",
     {
       executionId: UUID_PATH_ID.describe("Execution ID"),
+      waitSeconds: z
+        .number()
+        .int()
+        .min(0)
+        .max(60)
+        .default(0)
+        .describe(
+          "Seconds to wait for a terminal state (success/failed/timeout/killed/cancelled), 0-60; 0 returns immediately (default 0)",
+        ),
+      fromLine: z
+        .number()
+        .int()
+        .min(0)
+        .default(0)
+        .describe(
+          "Return inline logs after this 0-based line number (default 0). Triggers a paged logs fetch",
+        ),
+      includeProgress: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Include progress { status, phase, elapsedMs, logLineCount, nextFromLine } and an inline log page (default false)",
+        ),
     }, { readOnlyHint: true },
-    async ({ executionId }) => {
-      const data = await call<Record<string, unknown>>(
-        "GET",
-        `/tasks/executions/${executionId}`,
+    async ({ executionId, waitSeconds = 0, fromLine = 0, includeProgress = false }) => {
+      const { execution, timedOut } = await fetchExecutionWithWait(
+        call,
+        executionId,
+        waitSeconds,
       );
       // R112：**空载荷不是成功**。此前 `JSON_CONTENT(null)` 会让 agent 拿到一个「成功但内容为 null」
       // 的响应，它没有任何办法区分「执行不存在」与「执行存在但字段全空」——于是继续在假数据上动作。
       // （正常路径下后端 404 会抛错；这里兜的是 200 + 空体/空载荷的形态。）
-      if (data === null || data === undefined) {
+      if (execution === null || execution === undefined) {
         return JSON_ERROR({
           error:
             "Execution not found: executionId did not resolve to an execution (the API returned an empty payload). " +
@@ -91,15 +338,18 @@ export function registerTaskExecutionTools(server: McpServer, call: ApiCall): vo
           executionId,
         });
       }
-      if (data && typeof data === "object" && "logs" in data) {
-        const { logs: _logs, ...rest } = data;
-        return JSON_CONTENT({
-          ...rest,
-          logsStripped: true,
-          note: "The full log payload was stripped from this response (it can reach 512 KB). Page through it with get_execution_logs (fromLine/limit).",
-        });
+      let payload = await buildExecutionPayload(call, executionId, execution, {
+        fromLine,
+        includeProgress,
+      });
+      if (timedOut) {
+        payload = {
+          ...payload,
+          timedOut: true,
+          retryAfterMs: EXECUTION_WAIT_POLL_INTERVAL_MS,
+        };
       }
-      return JSON_CONTENT(data);
+      return JSON_CONTENT(payload);
     },
   );
 

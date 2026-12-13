@@ -2,45 +2,57 @@ import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useSt
 import Icon from '../components/Icon';
 import PageHeader from '../components/PageHeader';
 import ConfirmBar from '../components/ConfirmBar';
-import EmptyState from '../components/EmptyState';
 import LogViewer, { ViewerLogLevel } from '../components/LogViewer';
-import { TAB_SWITCH_EVENT, requestTabSwitch } from '../tab-switch';
+import { requestTabSwitch } from '../tab-switch';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // P2-1：增量日志读取响应分类（missing/error 标记 → 错误态而非清空缓冲）。
-import { classifyLogRead, MISSING_AFTER_START_MESSAGE } from '../log-read-classify';
+import { classifyLogRead, LOG_PERMISSION_REASON } from '../log-read-classify';
+import { lt } from '../local-agent/texts';
 // V4 后续优化（6）i18n 二期：历史页文案入双语表（zh 值与原硬编码逐字一致）。
 import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../i18n';
 import HistoryDetailPanel from './history/HistoryDetailPanel';
+import HistoryEmptyState from './history/HistoryEmptyState';
+import HistoryHeaderActions, { historyClearTriggerRef } from './history/HistoryHeaderActions';
 import {
   dateBucketOf,
-  formatDuration,
-  historyDeepLinkFromDetail,
+  elapsedSinceText,
+  buildTaskOptions,
+  isHistoryMenuKey,
   isStaleRunning,
   nextDrawerFocusIndex,
   nextHistoryIndex,
-  resolveHistoryDeepLink,
+  recentSameTaskView,
+  rovingHistoryIndex,
   rowErrorSummary,
   startOf,
+  statusChipTotals,
   statusTone,
   taskKeyOf,
+  type HistoryRecordLike,
+  type HistoryStatus,
 } from './history/history-nav';
-import { formatRunningDuration, formatRunningMs } from './status/status-helpers';
+import {
+  formatHistoryTime as formatTime,
+  historyRunDurationText as runDurationText,
+  historyStatusBadge as statusBadge,
+  historyStatusText as statusText,
+  historyTaskLabelOf as taskLabelOf,
+} from './history/history-row-bits';
+import { relatedSettingOf } from './history/history-error-link';
+import { configSectionEvent, markConfigSectionRequested } from './config/local-model-form';
 import { useNowTicker } from '../time-tick';
+import { createHistoryTexts } from './history/history-copy';
+import { useHistoryDeepLink, useHistoryDeepLinkScroll } from './history/use-history-deep-link-scroll';
+import { historyWindowView } from './history/history-window';
+import HistoryWindowNotice from './history/HistoryWindowNotice';
+import HistoryPagingFooter from './history/HistoryPagingFooter';
+import { useHistoryPaging } from './history/use-history-paging';
 
-const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
+const t = createHistoryTexts(createCfgTexts(resolveRendererLocale(() => navigator.language)));
 
 
-interface ExecRecord {
-  executionId: string;
-  taskId: string;
-  taskName: string;
-  startTime: number;
-  endTime?: number;
-  status?: 'running' | 'success' | 'failed';
-  exitCode?: number;
-  errorMessage?: string;
-}
+type ExecRecord = HistoryRecordLike;
 
 // UI V5（2026-10-27）：历史页改为「执行台账」——单列按时间倒序，任务只是
 // 筛选维度；分页以执行条数为单位（初始 40 条，之后每次 40 条）。
@@ -60,16 +72,6 @@ const DATE_BUCKET_LABELS = [
   t('history.bucket.earlier'),
 ] as const;
 
-function formatTime(ts?: number): string {
-  if (!ts || !Number.isFinite(ts)) return '—';
-  const d = new Date(ts);
-  return formatLocaleDateTime(d, {
-    ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
-    month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit',
-  });
-}
-
 /**
  * 窄窗详情抽屉的可聚焦元素（与 SessionRail/SessionInspector 的 selector 同源）。
  * 只收真实可见元素：隐藏行（display:none / 折叠内容）不得进入 Tab 环。
@@ -80,48 +82,9 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
     .filter((el) => el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true');
 }
 
-function statusBadge(status?: string) {
-  // A-04（2026-10 审计）：「运行中」一词三色——历史徽章此前用 pending 黄，
-  // 与「等待/启动中」语义冲突；统一状态色映射后运行中=蓝（badge-blue，
-  // 由状态色收口项在 components.css 新增）。
-  const map: Record<string, string> = {
-    success: 'badge-success', failed: 'badge-error', running: 'badge-blue',
-  };
-  const labels: Record<string, string> = {
-    success: t('history.status.success'),
-    failed: t('history.status.failed'),
-    running: t('history.status.running'),
-  };
-  const cls = map[status || ''] || 'badge-offline';
-  return <span className={`badge ${cls}`}>{labels[status || ''] || t('history.status.unknown')}</span>;
-}
-
-function statusText(status?: string): string {
-  const labels: Record<string, string> = {
-    success: t('history.status.success'),
-    failed: t('history.status.failed'),
-    running: t('history.status.running'),
-  };
-  return labels[status || ''] || t('history.status.unknown');
-}
-
-function taskLabelOf(r: ExecRecord): string {
-  return r.taskName || t('historyx.taskFilter.unnamed');
-}
-
-/** 行的时长文案：终态算差值；running 用推进的 now（T2 共享 ticker），
- *  格式化复用 status-helpers 的 formatRunningDuration/formatRunningMs。 */
-function runDurationText(run: ExecRecord, nowMs: number): string {
-  if (run.endTime !== undefined) return formatDuration(run.endTime - run.startTime);
-  if (run.status === 'running' && startOf(run) > 0) {
-    return formatRunningDuration(
-      startOf(run),
-      formatRunningMs,
-      (d) => t('history.run.runningFor', d),
-      nowMs,
-    ) ?? '—';
-  }
-  return '—';
+/** T3/HD-07：深链目标行的滚动口径（保持 target.scrollIntoView 锚点可静态断言）。 */
+function scrollHistoryTarget(target: HTMLElement): void {
+  target.scrollIntoView({ block: 'center' });
 }
 
 // 执行 ID（executionId）在台账行内不再展示（行宽最贵的位置留给任务名与
@@ -227,6 +190,7 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
   // F-22：首读截断口径（主进程尾窗分支返回 true）——汇总行据此切换为
   // 「已截断：仅显示最后 N 行 · 文件共 M 行」的如实降级显示。
   const [truncated, setTruncated] = useState(false);
+  const [linesEstimated, setLinesEstimated] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const linesRef = useRef(0);
   const inFlight = useRef(false);
@@ -250,7 +214,10 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
       const previousTotal = linesRef.current;
       const verdict = classifyLogRead(res, previousTotal);
       if (verdict.kind === 'error') {
-        setError(verdict.message || MISSING_AFTER_START_MESSAGE);
+        // P2-1：t('log.missingAfterStart') / t('log.read.permission') 由本分支按 reason 选用。
+        setError('reason' in verdict
+          ? verdict.reason === LOG_PERMISSION_REASON ? lt('log.read.permission') : t('log.missingAfterStart')
+          : verdict.message);
         pollStoppedRef.current = true;
         if (timerRef.current) {
           clearInterval(timerRef.current);
@@ -265,6 +232,7 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
       }
       setError(null);
       linesRef.current = verdict.totalLines;
+      setLinesEstimated('totalLinesEstimated' in verdict && verdict.totalLinesEstimated === true);
       if (verdict.kind === 'shrink') {
         // 日志轮转或截断后，旧行不能继续混在新文件的内容里。
         setLines(verdict.lines.slice(-1500));
@@ -447,6 +415,11 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
           ? t('history.overlay.truncatedNote', lines.length, linesRef.current)
           : t('history.overlay.bufferNote', lines.length, linesRef.current)
         : undefined}
+      approximateNote={linesEstimated
+        ? truncated
+          ? lt('log.read.recentEstimated', lines.length, linesRef.current)
+          : lt('log.read.estimatedTotal', linesRef.current)
+        : undefined}
       emptyState={<span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('history.overlay.empty')}</span>}
       emptyFilteredState={<span className="log-empty"><Icon name="search" className="icon-xs" />{t('history.overlay.emptyFiltered')}</span>}
     />
@@ -458,6 +431,7 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
 // ────────────────────────────────────────────────────────────
 export default function HistoryPage({ active }: { active: boolean }) {
   const [records, setRecords] = useState<ExecRecord[]>([]);
+  const [historyEpoch, setHistoryEpoch] = useState(0);
   // T2：面板可见且有 running 行时每秒推进，时长不再冻结到 60s 兜底刷新。
   // 必须在任何条件分支之前调用（React hooks 规则）。
   const nowMs = useNowTicker(active, records);
@@ -471,18 +445,28 @@ export default function HistoryPage({ active }: { active: boolean }) {
   const [confirmingClear, setConfirmingClear] = useState(false);
   // 行内操作反馈（定位日志失败等）——静默失败会让用户以为按钮坏了。
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const olderPaging = useHistoryPaging<ExecRecord>({ records, setRecords, resetToken: historyEpoch, onNotice: setNotice });
 
   // ── 过滤 / 搜索（沿用既有能力，任务筛选改为台账的一个维度）──
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'success' | 'failed' | 'running'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | HistoryStatus>('all');
   const [taskFilter, setTaskFilter] = useState('');
   // 台账分页：初始 40 条；筛选变化时归零（见下方 effect）。
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_RUNS);
+  // PERF-05：深链/详情联动目标不在当前 300 行窗口内时的临时扩窗锚点（行下标）。
+  const [windowAnchor, setWindowAnchor] = useState<number | null>(null);
   // 选中执行 → 详情面板/抽屉。null = 未选中。
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // CR10-07：roving tabindex 的最近焦点行（详情关闭后焦点仍回到这一行）。
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
   const [filterBarHeight, setFilterBarHeight] = useState(58);
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia(DETAIL_NARROW_QUERY).matches);
   const [exportingId, setExportingId] = useState<string | null>(null);
+  // LG-03（2026-12 台账审计）：空态要知道「执行器是否在运行」来决定主次行动，
+  // 并显示当前工作目录。两者都来自既有的 executor:status 通道（config 为
+  // 脱敏配置，含 workDir）；读不到就保持 null → 不编造。
+  const [executorRunning, setExecutorRunning] = useState<boolean | null>(null);
+  const [workDir, setWorkDir] = useState<string | null>(null);
 
   // V4-4（X-05）：列表页搜索快捷键——查看器有 Ctrl+F，列表页同键不同域；
   // 查看器打开时让位（viewingLog 守卫），键盘动线两态不打架。
@@ -496,6 +480,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
   const layoutRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const lastRowRef = useRef<HTMLElement | null>(null);
+  const focusDetailOnOpen = useRef(false);
   const prevSelectedRef = useRef<string | null>(null);
   // T1/T3：深链命中后待滚动到的执行 ID（数据可能晚于通知点击到达，保留到
   // 目标行真正渲染出来为止）。
@@ -556,6 +541,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
     // 完成者会让列表短暂回退旧数据（乱序竞态）。对齐 StatusWindow agent
     // 轮询的 inFlight 守卫先例：在飞时丢弃本次触发（下一次兜底轮询会补上）。
     if (loadInFlight.current) return;
+    setHistoryEpoch((epoch) => epoch + 1);
     // 后台轮询不切 loading：空列表下每 5s 闪烁「加载中...」会掩盖空态。
     if (!background) setLoading(true);
     loadInFlight.current = true;
@@ -601,6 +587,39 @@ export default function HistoryPage({ active }: { active: boolean }) {
     return () => { clearInterval(timer); offChanged?.(); };
   }, [active, load]);
 
+  // LG-03：执行器运行状态 + 工作目录（空态的行动主次与「目录是否配错」线索）。
+  // getStatus 自带脱敏 config；typeof 守卫沿用状态页的 EXP-09 口径（旧 preload
+  // 缺通道不得炸整页）。任何失败都只让空态退回「不显示目录、两个按钮同为次级」。
+  useEffect(() => {
+    if (!active) return;
+    const api = window.electronAPI;
+    const getStatus = api?.getStatus;
+    if (typeof getStatus !== 'function') {
+      setExecutorRunning(null);
+      setWorkDir(null);
+      return;
+    }
+    let cancelled = false;
+    const read = () => {
+      getStatus()
+        .then((snapshot) => {
+          if (cancelled) return;
+          setExecutorRunning(snapshot?.running === true);
+          const dir = snapshot?.config?.workDir;
+          setWorkDir(typeof dir === 'string' && dir.trim() !== '' ? dir : null);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setExecutorRunning(null);
+          setWorkDir(null);
+        });
+    };
+    read();
+    // 执行器启停后主进程广播状态；历史页常驻挂载，靠订阅保持新鲜。
+    const offStatus = typeof api.onStatusChange === 'function' ? api.onStatusChange(read) : null;
+    return () => { cancelled = true; offStatus?.(); };
+  }, [active]);
+
   // V4-4（X-05）：Ctrl+F 聚焦搜索框（查看器打开时归查看器的同键处理）
   useEffect(() => {
     if (!active) return;
@@ -615,30 +634,12 @@ export default function HistoryPage({ active }: { active: boolean }) {
     return () => document.removeEventListener('keydown', handler);
   }, [active, viewingLog]);
 
-  // V4 后续优化（2）+ T1/T3：状态页「最近失败」/任务通知点击切历史页时附带
-  // 状态过滤与深链字段；与 App 的切页监听共用同一事件流，白名单归一后在此消费。
-  useEffect(() => {
-    const onSwitch = (e: Event) => {
-      const link = historyDeepLinkFromDetail((e as CustomEvent).detail);
-      if (link.statusFilter) setStatusFilter(link.statusFilter);
-      if (!link.executionId && !link.query) return;
-      const hit = resolveHistoryDeepLink(records, link);
-      if (hit.executionId) {
-        // 命中具体执行：清掉可能把目标行藏起来的筛选，选中并排队滚动。
-        setStatusFilter('all');
-        setTaskFilter('');
-        setQuery(hit.query ?? '');
-        setSelectedId(hit.executionId);
-        pendingDeepLinkRef.current = hit.executionId;
-      } else if (hit.query !== undefined) {
-        setStatusFilter('all');
-        setTaskFilter('');
-        setQuery(hit.query);
-      }
-    };
-    window.addEventListener(TAB_SWITCH_EVENT, onSwitch);
-    return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
-  }, [records]);
+  // R399 DL-10：深链消费、窗口外自动翻页与过期提示统一由 hook 编排（本页棘轮已满）。
+  const deepLinkSignal = useHistoryDeepLink({
+    records, pendingRef: pendingDeepLinkRef, dataError: error,
+    pageUntilFound: olderPaging.pageUntilFound,
+    setStatusFilter, setTaskFilter, setQuery, setSelectedId,
+  });
 
   async function handleClear() {
     try {
@@ -648,11 +649,12 @@ export default function HistoryPage({ active }: { active: boolean }) {
       // 不进顶部 error 条（原先的 throw 会把「取消」呈现成「清除失败」红条）。
       if (!result.ok && result.canceled) return;
       if (!result.ok) throw new Error(t('history.notice.clearFail'));
+      setHistoryEpoch((epoch) => epoch + 1);
       setRecords([]);
       setSelectedId(null);
       setError(null);
       autoExpanded.current = false;
-      setNotice({ kind: 'ok', text: t('history.notice.cleared') });
+      setNotice({ kind: 'ok', text: t('history.notice.cleared', result.deleted?.meta ?? records.length, result.deleted?.logs ?? 0, result.deleted?.artifacts ?? 0) });
     } catch (err) {
       setError(ipcErrorMessage(err));
     } finally {
@@ -665,28 +667,27 @@ export default function HistoryPage({ active }: { active: boolean }) {
   const deferredQuery = useDeferredValue(query);
   const q = deferredQuery.trim().toLowerCase();
 
-  const filtered = useMemo(() => records.filter((r) => {
-    if (statusFilter !== 'all' && (r.status || '') !== statusFilter) return false;
+  // 搜索谓词（任务 / 执行 ID / 任务 ID / 失败描述都可作为排障线索）。
+  // filtered 与 taskScoped 共用同一份，避免两处各写一遍后漂移。
+  const matchesQuery = useCallback((r: ExecRecord): boolean => {
     if (!q) return true;
-    // 任务、执行 ID、失败描述都可作为排障线索。
     return (
       (r.taskName || '').toLowerCase().includes(q) ||
       (r.executionId || '').toLowerCase().includes(q) ||
       (r.taskId || '').toLowerCase().includes(q) ||
       (r.errorMessage || '').toLowerCase().includes(q)
     );
-  }), [records, statusFilter, q]);
+  }, [q]);
+
+  const filtered = useMemo(() => records.filter((r) => {
+    if (statusFilter !== 'all' && (r.status || '') !== statusFilter) return false;
+    return matchesQuery(r);
+  }), [records, statusFilter, matchesQuery]);
 
   // 任务维度的下拉选项（全量记录，不随当前任务筛选收缩——否则选中后
   // 选项里只剩自己，无法切回其它任务）。
   const taskOptions = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const rec of records) {
-      const key = taskKeyOf(rec);
-      if (!seen.has(key)) seen.set(key, taskLabelOf(rec));
-    }
-    return Array.from(seen.entries(), ([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label));
+    return buildTaskOptions(records, t('historyx.taskFilter.unnamed'));
   }, [records]);
 
   // 任务从记录中消失（清理/轮转）时不要让 select 停在无对应 option 的空值上。
@@ -704,6 +705,11 @@ export default function HistoryPage({ active }: { active: boolean }) {
     }
     return count;
   }, [filtered]);
+
+  // 任务 + 搜索口径（不含状态筛选）：供筛选片计数（见 LG-06 的 chipTotals）。
+  // 不排序、不改 records；只是 filtered 的「去掉状态维度」视图。
+  const taskScoped = useMemo(() => records.filter((r) =>
+    (!taskFilter || taskKeyOf(r) === taskFilter) && matchesQuery(r)), [records, taskFilter, matchesQuery]);
 
   // 台账：状态/搜索过滤 → 任务过滤 → 按开始时间倒序（单列，时间即骨架）。
   const ledger = useMemo(() => {
@@ -724,12 +730,17 @@ export default function HistoryPage({ active }: { active: boolean }) {
     return rows;
   }, [records]);
 
-  const visibleRows = ledger.slice(0, visibleCount);
+  // PERF-05：visibleCount > 300 时只渲染最近 300 行的滑动窗口；搜索/筛选仍
+  // 基于全量 ledger（上面的 filtered/ledger 已算完，这里只做渲染切片）。
+  const windowView = historyWindowView(ledger, visibleCount, windowAnchor);
+  const visibleRows = windowView.rows;
+  const activeRowIndex = rovingHistoryIndex(selectedId, focusedRowId, visibleRows.map((run) => run.executionId));
 
   // P3-12②：分页重置挂到**提交态**（deferredQuery）而非每次键入——连续输入
   // 时列表不会反复跳回顶部；筛选/任务变化同样归零。
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_RUNS);
+    setWindowAnchor(null);
   }, [deferredQuery, statusFilter, taskFilter]);
 
   // 首次数据到达后自动选中最近一条执行（用户手动选择过则不再干预）。
@@ -752,32 +763,26 @@ export default function HistoryPage({ active }: { active: boolean }) {
     }
   }, [records, selectedId]);
 
-  // 选中后详情的焦点/滚动：新选中 → 面板滚回顶部；窄窗首次打开聚焦关闭钮。
+  // 选中后详情的焦点/滚动：新选中 → 面板滚回顶部；用户点击/Enter 打开时
+  // 聚焦关闭钮（窄窗抽屉始终保持这一首焦点，Esc 关闭后归还行按钮）。
   useEffect(() => {
-    if (!selectedId) {
-      prevSelectedRef.current = null;
-      return;
-    }
+    if (!selectedId) { prevSelectedRef.current = null; focusDetailOnOpen.current = false; return; }
     const newlyOpened = prevSelectedRef.current === null;
     prevSelectedRef.current = selectedId;
     // 面板本体是 overflow:hidden，真正滚动的是内部 body。
     detailRef.current
       ?.querySelector<HTMLElement>('.historyx-detail-body')
       ?.scrollTo({ top: 0 });
-    if (newlyOpened && isNarrow) closeBtnRef.current?.focus();
+    if (focusDetailOnOpen.current || (newlyOpened && isNarrow)) closeBtnRef.current?.focus();
+    focusDetailOnOpen.current = false;
   }, [selectedId, isNarrow]);
 
-  // T1/T3：深链命中后滚到目标行（数据晚到也能补滚）。用 dataset 精确定位，
-  // 不拼 CSS selector，避免执行 ID 中的特殊字符被当成选择器语法。
-  useEffect(() => {
-    const id = pendingDeepLinkRef.current;
-    if (!id) return;
-    const rows = layoutRef.current?.querySelectorAll<HTMLElement>('[data-execution-id]');
-    const target = rows ? Array.from(rows).find((el) => el.dataset.executionId === id) : null;
-    if (!target) return;
-    target.scrollIntoView({ block: 'center' });
-    pendingDeepLinkRef.current = null;
-  }, [ledger, selectedId]);
+  // T1/T3 + HD-07：深链命中后按目标下标扩可见窗口，再滚到视口中心。
+  useHistoryDeepLinkScroll({
+    pendingRef: pendingDeepLinkRef, ledger, selectedId, visibleCount, windowStart: windowView.start,
+    signal: deepLinkSignal, layoutRef, setVisibleCount, setWindowAnchor,
+    scrollIntoView: scrollHistoryTarget,
+  });
 
   useEffect(() => {
     const mq = window.matchMedia(DETAIL_NARROW_QUERY);
@@ -809,8 +814,9 @@ export default function HistoryPage({ active }: { active: boolean }) {
 
   const closeDetail = useCallback(() => {
     setSelectedId(null);
-    if (isNarrow) lastRowRef.current?.focus();
-  }, [isNarrow]);
+    const target = lastRowRef.current ?? layoutRef.current?.querySelector<HTMLButtonElement>('.historyx-row-select');
+    target?.focus();
+  }, []);
 
   // Esc 关闭详情/抽屉（查看器打开时归查看器；确认条在捕获阶段自行拦截）。
   useEffect(() => {
@@ -854,12 +860,41 @@ export default function HistoryPage({ active }: { active: boolean }) {
     return () => document.removeEventListener('keydown', handler, true);
   }, [active, selectedId, isNarrow, viewingLog, confirmingClear]);
 
-  const selectRun = (run: ExecRecord, trigger?: HTMLElement | null) => {
+  const selectRun = (run: ExecRecord, trigger?: HTMLElement | null, focusDetail = false) => {
     if (trigger) lastRowRef.current = trigger;
+    focusDetailOnOpen.current = focusDetail;
+    setFocusedRowId(run.executionId);
     setSelectedId(run.executionId);
+    const index = ledger.findIndex((item) => item.executionId === run.executionId);
+    if (index >= 0) setWindowAnchor(index);
   };
 
+  /** PERF-05：详情面板「同任务最近」等跨窗口选中时，把目标行带进渲染窗口。 */
+  const selectRunId = (id: string) => {
+    setSelectedId(id);
+    const index = ledger.findIndex((item) => item.executionId === id);
+    if (index >= 0) setWindowAnchor(index);
+  };
+
+  /** CR10-07：行菜单的 Esc——关闭并把焦点还给同一行的行按钮。 */
+  function handleRowMenuKeyDown(e: React.KeyboardEvent<HTMLDetailsElement>) {
+    if (e.key !== 'Escape' || !e.currentTarget.open) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.removeAttribute('open');
+    e.currentTarget.closest('.history-run-row')
+      ?.querySelector<HTMLButtonElement>('.historyx-row-select')?.focus();
+  }
+
   function handleRowKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, idx: number) {
+    if (isHistoryMenuKey(e.key, e.shiftKey)) {
+      e.preventDefault();
+      const row = e.currentTarget.closest('.history-run-row');
+      const menu = row?.querySelector<HTMLDetailsElement>('.historyx-row-menu');
+      menu?.setAttribute('open', '');
+      menu?.querySelector<HTMLElement>('.historyx-menu-pop button')?.focus();
+      return;
+    }
     const nextIdx = nextHistoryIndex(e.key, idx, visibleRows.length);
     if (nextIdx === null) return;
     e.preventDefault();
@@ -873,27 +908,49 @@ export default function HistoryPage({ active }: { active: boolean }) {
   // 汇总统计（基于全量，不随过滤变化——作为"总览"语义）
   const totalRuns = records.length;
   const taskCount = useMemo(() => new Set(records.map(taskKeyOf)).size, [records]);
-  const statusTotals = useMemo(() => records.reduce((counts, record) => {
-    if (record.status === 'success' || record.status === 'failed' || record.status === 'running') {
-      counts[record.status] += 1;
-    }
-    return counts;
-  }, { success: 0, failed: 0, running: 0 }), [records]);
+  const statusTotals = useMemo(() => statusChipTotals(records), [records]);
+
+  // LG-06（2026-12 台账审计）：筛选片数字改为「当前任务筛选下的计数」。
+  // 此前用全量 statusTotals：选了某个任务后片上的「失败 13」与列表条数对不上。
+  // 口径 = 任务筛选 + 搜索（与列表一致），但**不含状态筛选**——否则点「失败」后
+  // 「成功 0」会把其它状态入口显示成 0。不改变记录的读取/筛选/排序本身。
+  const chipTotals = useMemo(() => statusChipTotals(taskScoped), [taskScoped]);
 
   const selected = useMemo(
-    () => (selectedId ? records.find((r) => r.executionId === selectedId) ?? null : null),
-    [records, selectedId],
+    () => (selectedId ? ledger.find((r) => r.executionId === selectedId) ?? null : null),
+    [ledger, selectedId],
   );
 
-  // 详情面板的「同任务最近 5 次」小列表。
-  const recentSameTask = useMemo(() => {
-    if (!selected) return [] as ExecRecord[];
-    const key = taskKeyOf(selected);
-    return records
-      .filter((r) => taskKeyOf(r) === key)
-      .sort((a, b) => startOf(b) - startOf(a))
-      .slice(0, 5);
-  }, [records, selected]);
+  // 详情面板的「同任务最近」小列表（LG-02：4 条近邻 + 必要时追加一条更早的成功）。
+  const recentView = useMemo(
+    () => (selected ? recentSameTaskView(records, selected) : null),
+    [records, selected],
+  );
+  const recentSameTask = recentView?.rows ?? [];
+  const consecutiveFailures = recentView?.consecutiveFailures ?? 0;
+  const lastSuccess = recentView?.lastSuccess ?? null;
+  // 间隔以当前选中项为基准（「上次成功是这一次的多久之前」）。
+  const lastSuccessGap = lastSuccess && selected
+    ? elapsedSinceText(startOf(lastSuccess), startOf(selected), {
+      d: t('historyx.detail.agoDay'), h: t('historyx.detail.agoHour'), m: t('historyx.detail.agoMinute'),
+    })
+    : '';
+
+  // LG-25：失败记录 → 至多一个最相关的配置分区入口。
+  const relatedSetting = useMemo(() => {
+    if (!selected) return null;
+    const link = relatedSettingOf(selected.status === 'failed' ? selected.errorMessage : null);
+    if (!link) return null;
+    return {
+      label: link.section === 'python' ? t('cfg.section.python') : t('cfg.section.network'),
+      onClick: () => {
+        const win = window as unknown as Record<string, unknown>;
+        markConfigSectionRequested(win, link.section);
+        window.dispatchEvent(configSectionEvent(link.section));
+        requestTabSwitch('config');
+      },
+    };
+  }, [selected, t]);
 
   // V4-2（X-03）：同任务的邻次执行（查看器顶栏「上一次/下一次」切换）。
   // 基于全量 records（不受筛选影响），按开始时间倒序与台账口径一致。
@@ -931,10 +988,11 @@ export default function HistoryPage({ active }: { active: boolean }) {
       </div>
       <div className="history-filter-chips" role="group" aria-label={t('history.filterAria')}>
         {([
-          ['all', t('history.chip.all', totalRuns)],
-          ['success', t('history.chip.success', statusTotals.success)],
-          ['failed', t('history.chip.failed', statusTotals.failed)],
-          ['running', t('history.chip.running', statusTotals.running)],
+          ['all', t('history.chip.all', chipTotals.all)],
+          ['success', t('history.chip.success', chipTotals.success)],
+          ['failed', t('history.chip.failed', chipTotals.failed)],
+          ['canceled', t('history.chip.canceled', chipTotals.canceled)],
+          ['running', t('history.chip.running', chipTotals.running)],
         ] as const).map(([value, label]) => (
           <button
             key={value}
@@ -967,39 +1025,19 @@ export default function HistoryPage({ active }: { active: boolean }) {
       <PageHeader
         icon={<Icon name="clock" />}
         title={t('history.title')}
-        meta={hasFilters
+        meta={loading && records.length === 0 ? '—' : hasFilters
           ? t('historyx.metaFiltered', ledger.length, totalRuns, failedVisible)
           : t('historyx.meta', totalRuns, taskCount, statusTotals.failed)}
         actions={
-          <>
-            <button className="btn btn-sm" onClick={() => void load(false)} disabled={loading}><Icon name="refresh" /> {t('ui.refresh')}</button>
-            {/* 用户报障：历史记录只能看，日志拿不到手。直接给一个「打开日志目录」
-                入口（当天分片），配合每行的「定位日志文件」。 */}
-            <button
-              className="btn btn-sm"
-              onClick={() => void handleOpenLogFolder()}
-              title={t('history.logFolderTitle')}
-            ><Icon name="folder" /> {t('history.logFolder')}</button>
-            {/* 低频破坏性动作收进 ⋯，页头不再与刷新/日志目录挤在同一行。 */}
-            <details className="historyx-menu">
-              <summary
-                className="btn btn-sm historyx-menu-trigger"
-                aria-label={t('historyx.more')}
-                title={t('historyx.more')}
-              >⋯</summary>
-              <div className="historyx-menu-pop">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger-ghost historyx-menu-danger"
-                  onClick={(e) => {
-                    e.currentTarget.closest('details')?.removeAttribute('open');
-                    setConfirmingClear(true);
-                  }}
-                  disabled={records.length === 0 || confirmingClear}
-                ><Icon name="trash" /> {t('history.clearAll')}</button>
-              </div>
-            </details>
-          </>
+          <HistoryHeaderActions
+            loading={loading}
+            hasRecords={records.length > 0}
+            confirmingClear={confirmingClear}
+            onRefresh={() => void load(false)}
+            onOpenLogFolder={() => void handleOpenLogFolder()}
+            onClearAll={() => setConfirmingClear(true)}
+            t={t}
+          />
         }
       />
 
@@ -1009,14 +1047,23 @@ export default function HistoryPage({ active }: { active: boolean }) {
           title={t('history.clearConfirmTitle', records.length)}
           description={t('history.clearConfirmDesc')}
           confirmLabel={t('history.clearConfirmOk')}
-          variant="danger"
+          variant="danger" returnFocusRef={historyClearTriggerRef}
           onConfirm={() => void handleClear()}
           onCancel={() => setConfirmingClear(false)}
         />
       )}
 
       {error && (
-        <div className="history-error" role="alert"><Icon name="warning" className="icon-xs" /> {error}</div>
+        <div className="history-error" role="alert">
+          <Icon name="warning" className="icon-xs" />
+          <span className="historyx-error-text">{error}</span>
+          <button
+            type="button"
+            className="btn btn-sm historyx-error-retry"
+            onClick={() => void load(false)}
+            disabled={loading}
+          ><Icon name="refresh" /> {t('ui.retry')}</button>
+        </div>
       )}
 
       {notice && (
@@ -1044,34 +1091,21 @@ export default function HistoryPage({ active }: { active: boolean }) {
           ))}
         </div>
       ) : ledger.length === 0 ? (
-        /* V4-5（V-09）：空态家族 EmptyState（page 档）；「过滤后为空」与
-            「完全没记录」文案区分的既有守卫口径保持不变 */
-        <EmptyState icon="clock" title={error ? t('history.empty.errorTitle') : records.length > 0 ? t('history.empty.noMatchTitle') : t('history.empty.noneTitle')}>
-          <span className="empty-state-text">{error
-            ? t('history.empty.errorBody')
-            : records.length > 0
-              // 有记录但过滤后为空——必须与"完全没记录"区分开
-              ? t('history.empty.filteredBody')
-              : t('history.empty.noneBody')}</span>
-          {!error && records.length === 0 && (
-            <>
-              <span className="empty-hint">{t('history.empty.hint')}</span>
-              {/* 空态给行动出口：历史为空最常见的根因是执行器没在跑（2026-10 指引升级） */}
-              <button className="btn btn-sm" onClick={() => requestTabSwitch('status')}>
-                <Icon name="activity" className="icon-xs" /> {t('history.empty.goStatus')}
-              </button>
-            </>
-          )}
-          {records.length > 0 && (
-            <button
-              className="btn btn-sm"
-              onClick={() => { setQuery(''); setStatusFilter('all'); setTaskFilter(''); setVisibleCount(INITIAL_VISIBLE_RUNS); }}
-            >{t('history.empty.clearFilters')}</button>
-          )}
-        </EmptyState>
+        <HistoryEmptyState
+          error={error}
+          hasRecords={records.length > 0}
+          executorRunning={executorRunning}
+          workDir={workDir}
+          filteredBody={t('history.empty.filteredBody')}
+          onClearFilters={() => { setQuery(''); setStatusFilter('all'); setTaskFilter(''); setVisibleCount(INITIAL_VISIBLE_RUNS); }}
+          onCheckStatus={() => requestTabSwitch('status')}
+          onGoWorkbench={() => requestTabSwitch('workbench')}
+          t={t}
+        />
       ) : (
         <div className="historyx-layout" ref={layoutRef}>
           <div className="historyx-list">
+            <HistoryWindowNotice position="top" view={windowView} t={t} />
             {visibleRows.map((run, idx) => {
               // B-04：桶切换处插日期分组头（首行必插；桶序随行序单调不减）。
               const bucket = dateBucketOf(startOf(run), nowMs);
@@ -1097,9 +1131,11 @@ export default function HistoryPage({ active }: { active: boolean }) {
                     <button
                       type="button"
                       className="historyx-row-select"
+                      tabIndex={idx === activeRowIndex ? 0 : -1}
                       aria-expanded={isOpen}
                       aria-controls={`history-runs-${key}`}
-                      onClick={(e) => selectRun(run, e.currentTarget)}
+                      onClick={(e) => selectRun(run, e.currentTarget, true)}
+                      onFocus={() => setFocusedRowId(run.executionId)}
                       onKeyDown={(e) => handleRowKeyDown(e, idx)}
                     >
                       <span className="historyx-run-status">
@@ -1128,36 +1164,56 @@ export default function HistoryPage({ active }: { active: boolean }) {
                     </button>
 
                     <span className="historyx-run-actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm historyx-action"
-                        onClick={() => setViewingLog(run)}
-                        title={t('status.viewLogs')}
-                        aria-label={t('status.viewLogs')}
-                      ><Icon name="terminal" /><span className="historyx-action-text">{t('status.viewLogs')}</span></button>
-                      <button
-                        type="button"
-                        className="btn btn-sm historyx-action"
-                        onClick={() => void handleRevealLog(run.executionId)}
-                        title={t('history.run.revealTitle')}
-                        aria-label={t('history.run.reveal')}
-                      ><Icon name="external" /><span className="historyx-action-text">{t('history.run.reveal')}</span></button>
+                      <details
+                        className="historyx-menu historyx-row-menu"
+                        onKeyDown={handleRowMenuKeyDown}
+                      >
+                        <summary
+                          className="btn btn-sm historyx-menu-trigger historyx-action"
+                          tabIndex={-1}
+                          aria-label={t('historyx.more')}
+                          title={t('historyx.more')}
+                        >⋯</summary>
+                        <div className="historyx-menu-pop">
+                          <button
+                            type="button"
+                            className="btn btn-sm historyx-menu-item"
+                            onClick={() => setViewingLog(run)}
+                            title={t('status.viewLogs')}
+                            aria-label={t('status.viewLogs')}
+                          ><Icon name="terminal" /><span className="historyx-action-text">{t('status.viewLogs')}</span></button>
+                          <button
+                            type="button"
+                            className="btn btn-sm historyx-menu-item"
+                            onClick={(e) => {
+                              const row = e.currentTarget.closest('.history-run-row');
+                              e.currentTarget.closest('details')?.removeAttribute('open');
+                              row?.querySelector<HTMLButtonElement>('.historyx-row-select')?.focus();
+                              void handleRevealLog(run.executionId);
+                            }}
+                            title={t('history.run.revealTitle')}
+                            aria-label={t('history.run.reveal')}
+                          ><Icon name="external" /><span className="historyx-action-text">{t('history.run.reveal')}</span></button>
+                        </div>
+                      </details>
                     </span>
                   </div>
                 </React.Fragment>
               );
             })}
 
+            <HistoryWindowNotice position="bottom" view={windowView} t={t} />
             {ledger.length > visibleCount && (
               <button
                 type="button"
                 className="historyx-more"
-                onClick={() => setVisibleCount((count) => count + RUN_PAGE_SIZE)}
+                onClick={() => { setVisibleCount((count) => count + RUN_PAGE_SIZE); setWindowAnchor(null); }}
               >{t('historyx.loadOlder')}</button>
             )}
             {ledger.length <= visibleCount && ledger.length > INITIAL_VISIBLE_RUNS && (
               <div className="historyx-end">{t('historyx.allShown')}</div>
             )}
+            <HistoryPagingFooter paging={olderPaging} />
           </div>
 
           <HistoryDetailPanel
@@ -1167,6 +1223,10 @@ export default function HistoryPage({ active }: { active: boolean }) {
             closeBtnRef={closeBtnRef}
             exportingId={exportingId}
             recentSameTask={recentSameTask}
+            consecutiveFailures={consecutiveFailures}
+            lastSuccess={lastSuccess}
+            lastSuccessGap={lastSuccessGap}
+            relatedSetting={relatedSetting}
             copyIdButton={selected ? <CopyExecIdButton key={selected.executionId} id={selected.executionId} /> : null}
             statusBadge={statusBadge}
             statusTone={statusTone}
@@ -1178,7 +1238,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
             onViewLog={setViewingLog}
             onRevealLog={(id) => { void handleRevealLog(id); }}
             onExportLog={(id) => { void handleExportSelectedLog(id); }}
-            onSelectRunId={setSelectedId}
+            onSelectRunId={selectRunId}
             t={t}
           />
         </div>

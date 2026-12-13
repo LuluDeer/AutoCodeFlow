@@ -30,6 +30,7 @@
  * 的最小语义。
  */
 import { type TrayLocale } from './tray-texts';
+import { sanitizeLogText } from './ipc-error-sanitize';
 
 /** 崩溃对话框文案（按 tray-texts 同款 locale 判定取表）。 */
 export const CRASH_DIALOG_TEXTS: Record<TrayLocale, { title: string; body: string }> = {
@@ -66,7 +67,9 @@ export function formatCrashMessage(origin: string, err: unknown): string {
       detail = String(err);
     }
   }
-  return `[fatal:${origin}] ${detail}`;
+  // R399 SEC-03：stack/message 常含用户目录与绝对路径——日志也可能经 log:read
+  // 回渲染层，统一走脱敏（保留完整长度供排障，规则与 IPC 面同源）。
+  return `[fatal:${origin}] ${sanitizeLogText(detail)}`;
 }
 
 export interface CrashGuardDeps {

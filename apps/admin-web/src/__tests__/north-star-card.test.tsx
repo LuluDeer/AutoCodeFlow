@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { readFileSync } from 'node:fs';
 import NorthStarCard from '../components/dashboard/NorthStarCard';
 import { metricsApi, type NorthStarReport } from '../api/metrics';
 
@@ -85,6 +86,13 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('R328 北极星双口径看板卡片', () => {
+  it('AR-381-02：两个 <summary> 折叠行命中高度 ≥24px（CSS 源断言）', () => {
+    const css = readFileSync('src/styles/dashboard-panels-v5.css', 'utf-8');
+    const block = css.match(/\.dash5-ns-guard > summary \{([\s\S]*?)\}/)?.[1] ?? '';
+    expect(block).toMatch(/min-height:\s*24px/);
+    expect(block).toMatch(/display:\s*flex/);
+  });
+
   it('① 严格值主 / 近似值参考并列：两套数值与 Tag 各自独立', async () => {
     mockedMetrics.getNorthStar.mockResolvedValue(fullReport);
 

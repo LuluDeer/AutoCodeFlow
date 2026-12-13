@@ -5,32 +5,24 @@ import foxImg from '../assets/acf-fox.png';
 // V4-5（I-07 门面四件）+ V4 后续优化（6）i18n 二期：向导全部文案入双语表
 // （zh 值与原硬编码逐字一致，e2e 依赖的渲染锚点不变）。
 import { createCfgTexts, resolveRendererLocale } from '../i18n';
+// FR-04：向导第 2 步与配置页共用「测试连接」结果的展示归类（未保存的内网地址
+// 被安全策略拦下 ≠ 连接失败，按中性提示呈现；归类与字面量钉在同目录 selftest）。
+import { classifyConnectionTest } from './config/connection-test-view';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // P3-5：推荐网卡判定抽取到共享模块（与 ConfigPage 同源，原 D-04 实现迁移）。
 import { pickRecommendedIp } from '../network-address';
 // R5-T1：bind host 单一真源——探针 / 保存 / 完成页摘要三点同源。
 import { wizardBindHost } from './wizard/wizard-bind-host';
+import { lt } from '../local-agent/texts';
 import { tSession } from '../local-agent/texts-session';
+import { buildSkipPayload, type WizardForm } from './wizard/wizard-form';
+import { checkAdminApiUrl, type AdminUrlProblem } from './wizard/wizard-url';
+import { classifySaveError, redactInternalKeys } from './wizard/wizard-errors';
+import { StepSourceView } from './wizard/step-source';
+import { ExecutorTokenField } from './wizard/executor-token-field';
 
 const t = createCfgTexts(resolveRendererLocale(() => navigator.language));
-
-
-interface WizardForm {
-  adminApiUrl: string;
-  executorName: string;
-  executorPort: number;
-  executorAddressPublic: string;
-  executorToken: string;
-  // 解释器下载源：'' = 官方源（uv 默认）；非空 = 镜像 base URL，直接落到
-  // config.uvPythonInstallMirror（与设置页同一字段、同一消毒与校验链）。
-  uvPythonInstallMirror: string;
-  // 回连模式（pull mode）：执行器主动连接平台领取任务，平台无需反向连入。
-  // 默认开——跨网络/NAT/云主机/内网办公机的主流部署形态。
-  pullMode: boolean;
-  autoStartExecutor: boolean;
-  autoStart: boolean;
-}
 
 const DEFAULT_FORM: WizardForm = {
   adminApiUrl: '',
@@ -57,6 +49,35 @@ const STEP_LABELS = [
   t('shell.step4'),
   t('shell.step5'),
 ];
+
+/** WZ-04：字段级校验结果 → 当前语言文案。 */
+function urlProblemText(problem: AdminUrlProblem): string {
+  if (problem === 'empty') return lt('localWb3.wizardFix.urlRequired');
+  if (problem === 'userinfo') return lt('localWb3.wizardFix.urlUserInfo');
+  if (problem === 'queryHash') return lt('localWb3.wizardFix.urlQueryHash');
+  return lt('localWb3.wizardFix.urlInvalid');
+}
+
+/**
+ * WZ-04：主进程保存错误 → 用户文案。字段级错误换成 UI 标签句子；其余错误
+ * 只做内部键名替换，绝不把 adminApiUrl / uvPath 之类的键名漏到界面。
+ */
+function friendlySaveError(raw: string): string {
+  const kind = classifySaveError(raw);
+  if (kind === 'adminApiUrl') return lt('localWb3.wizardFix.saveUrlInvalid');
+  if (kind === 'uvPath') return lt('localWb3.wizardFix.saveUvInvalid');
+  return redactInternalKeys(raw || t('wizard.saveFail'), {
+    adminApiUrl: t('wizard.connect.urlLabel'),
+    uvPath: lt('localWb3.wizardFix.uvPathLabel'),
+    executorName: t('wizard.machine.nameLabel'),
+    executorPort: t('wizard.machine.portLabel'),
+    executorToken: t('wizard.machine.tokenLabel'),
+    executorHost: t('wizard.finish.keyBindHost'),
+    executorAddressPublic: t('wizard.finish.keyPublic'),
+    uvPythonInstallMirror: t('wizard.finish.keySource'),
+    maxConcurrentTasks: lt('localWb3.wizardFix.maxTasksLabel'),
+  });
+}
 
 function Toggle({
   id, label, checked, onChange,
@@ -85,6 +106,9 @@ export default function Wizard() {
   const bindHost = wizardBindHost(wizardCfg?.executorHost);
   const wizardRef = useRef<HTMLElement>(null);
   const prevStepRef = useRef(step);
+  // 跳过可能早于预填完成（用户一进来就点）：把同一个读取 Promise 留给
+  // skipLocalOnly 等待，避免在配置未到达时误用 DEFAULT_FORM 覆盖已存值。
+  const configLoadRef = useRef<Promise<Record<string, unknown>> | null>(null);
 
   useEffect(() => {
     if (prevStepRef.current === step) return;
@@ -121,7 +145,9 @@ export default function Wizard() {
   // 在表单，未改动时回传由 config-store.save 映射为「保留已存 token」，
   // 不会损坏密钥。
   useEffect(() => {
-    window.electronAPI.getConfig()
+    const load = window.electronAPI.getConfig();
+    configLoadRef.current = load;
+    load
       .then((cfg) => {
         setWizardCfg(cfg);
         setForm((f) => ({
@@ -188,45 +214,58 @@ export default function Wizard() {
       // 时向导保持打开，错误在这里落到页内错误条，用户可返回上一步修改后
       // 重试，或直接关窗稍后处理（配置已保存）。
       if (r && r.ok === false) {
-        setFinishError(r.error || t('wizard.saveFail'));
+        setFinishError(friendlySaveError(r.error || t('wizard.saveFail')));
       } else if (r && r.error) {
+        // 保存已成功、仅启动判定失败：错误来自执行器注册/健康链路，不是
+        // 配置字段，原样展示（B-9 锚点也要求保留这一条）。
         setFinishError(r.error);
       }
     } catch (err) {
       // 原实现未包 try——reject 会让 saving 永久为 true，向导卡在"保存中"
       // 且无任何错误提示，用户只能强杀进程。
-      setFinishError(ipcErrorMessage(err));
+      setFinishError(friendlySaveError(ipcErrorMessage(err)));
     } finally {
       setSaving(false);
     }
   }
 
   /**
-   * ONE-LINE-START：跳过平台连接，仅本地使用。不校验任何平台字段：走既有
-   * save-and-close-wizard 全链路落 configured:true，并关窗进工作台。关闭
-   * autoStartExecutor 是为了跳过执行器健康判定（离线用户不需要平台注册）。
+   * ONE-LINE-START：跳过平台连接，仅本地使用。走既有 save-and-close-wizard
+   * 全链路落 configured:true，并关窗进工作台。关闭 autoStartExecutor 是为了
+   * 跳过执行器健康判定（离线用户不需要平台注册）。
+   *
+   * WZ-01：已配置机器必须保留已落盘配置（adminApiUrl/名称/token/对外地址/
+   * 下载源/端口），不能拿 DEFAULT_FORM 整包覆盖。载荷构造见 wizard-form.ts；
+   * 若预填还没回来，先等同一个 config:get Promise，避免竞态下清空配置。
    */
   async function skipLocalOnly(): Promise<void> {
     setSaving(true);
     setFinishError(null);
     try {
-      const r = await window.electronAPI.saveAndCloseWizard({
-        ...DEFAULT_FORM,
-        autoStartExecutor: false,
-        autoStart: false,
-        executorHost: bindHost,
-        maxConcurrentTasks: typeof wizardCfg?.maxConcurrentTasks === 'number' ? wizardCfg.maxConcurrentTasks : 10,
-        workDir: '',
-        logLevel: typeof wizardCfg?.logLevel === 'string' ? wizardCfg.logLevel : 'info',
-      });
+      let saved = wizardCfg;
+      if (saved === null && configLoadRef.current) {
+        try {
+          saved = await configLoadRef.current;
+        } catch {
+          saved = null; // 读取失败按首次安装语义处理，不炸向导
+        }
+      }
+      const r = await window.electronAPI.saveAndCloseWizard(
+        buildSkipPayload({
+          saved,
+          fresh: DEFAULT_FORM,
+          // 与 finish() 同源：保存目标由已存 executorHost 归一，读不到回落 0.0.0.0。
+          bindHost: wizardBindHost(saved?.executorHost),
+        }),
+      );
       if (r && r.ok === false) {
-        setFinishError(r.error || t('wizard.saveFail'));
+        setFinishError(friendlySaveError(r.error || t('wizard.saveFail')));
         return;
       }
       // 主进程配置已落盘；即使执行器启动判定带回 error，也放行离线工作台。
       window.location.hash = '';
     } catch (err) {
-      setFinishError(ipcErrorMessage(err));
+      setFinishError(friendlySaveError(ipcErrorMessage(err)));
     } finally {
       setSaving(false);
     }
@@ -252,11 +291,20 @@ export default function Wizard() {
             <Icon name="close" />
           </button>
           <div className="wizard-progress-row">
-            <div className="wizard-progress">
+            <div
+              className="wizard-progress"
+              role="progressbar"
+              aria-label={lt('localWb3.wizardFix.progressAria')}
+              aria-valuemin={1}
+              aria-valuemax={TOTAL_STEPS}
+              aria-valuenow={step}
+              aria-valuetext={`${STEP_LABELS[step - 1]} · ${t('shell.stepOf', step, TOTAL_STEPS)}`}
+            >
               {STEP_LABELS.map((label, i) => (
                 <div
                   key={label}
                   className={`wizard-progress-col${i + 1 < step ? ' done' : i + 1 === step ? ' active' : ''}`}
+                  aria-current={i + 1 === step ? 'step' : undefined}
                 >
                   <div className="wizard-progress-step" />
                   {/* 步骤名直接标注在进度段下（v2 指引升级）：不用猜第几段是什么 */}
@@ -270,7 +318,15 @@ export default function Wizard() {
           </div>
         </div>
 
-        {step === 1 && <StepWelcome onNext={() => setStep(2)} onSkip={() => void skipLocalOnly()} skipping={saving} />}
+        {step === 1 && (
+          <StepWelcome
+            onNext={() => { setFinishError(null); setStep(2); }}
+            onSkip={() => void skipLocalOnly()}
+            skipping={saving}
+            error={finishError}
+            configured={wizardCfg?.configured === true}
+          />
+        )}
         {step === 2 && (
           <StepConnect
             url={form.adminApiUrl}
@@ -315,10 +371,15 @@ export default function Wizard() {
   );
 }
 
-function StepWelcome({ onNext, onSkip, skipping }: {
+/** 第 1 步：欢迎页 + 「跳过，仅本地使用」。WZ-01/06 的说明与错误条都在本步。 */
+function StepWelcome({ onNext, onSkip, skipping, error, configured }: {
   onNext: () => void;
   onSkip: () => void;
   skipping: boolean;
+  /** WZ-06：跳过保存失败必须在本步可见（role=alert + 重试入口）。 */
+  error: string | null;
+  /** WZ-01：已配置机器重跑时说明跳过会保留现有平台配置。 */
+  configured: boolean;
 }) {
   return (
     <>
@@ -356,6 +417,24 @@ function StepWelcome({ onNext, onSkip, skipping }: {
           </div>
         </div>
       </div>
+      {configured && (
+        <p className="wizard-subtitle" data-testid="wizard-skip-keep-hint">
+          {lt('localWb3.wizardFix.skipKeepHint')}
+        </p>
+      )}
+      {error && (
+        <div className="wizard-error" role="alert" data-testid="wizard-skip-error">
+          <Icon name="warning" className="icon-xs" /> {error}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onSkip}
+            disabled={skipping}
+          >
+            {lt('localWb3.wizardFix.skipRetry')}
+          </button>
+        </div>
+      )}
       <div className="wizard-actions">
         <button className="btn btn-primary btn-lg" onClick={onNext}>{t('wizard.welcome.start')} <Icon name="chevron-right" className="icon-xs" /></button>
         <button
@@ -389,10 +468,47 @@ function StepConnect({
   // 渲染进程且样式不可控，与 AppsPage 的页内确认条同一取舍）。修改地址或
   // 重新发起测试都会撤销该确认。
   const [confirmSkip, setConfirmSkip] = useState(false);
+  // WZ-04：地址格式在字段层即时校验，错误贴在输入框下并聚焦；不再等到完成页
+  // 由主进程报内部键名。
+  const [urlProblem, setUrlProblem] = useState<AdminUrlProblem | null>(null);
+  const urlRef = useRef<HTMLInputElement>(null);
   const testedOk = testResult?.ok === true;
+  // FR-04：未保存的内网地址被安全策略拦下。向导里没有单独的「保存」动作（地址
+  // 在最后一步「完成」时才随整份配置落盘），所以这里不提供保存按钮，只把结果
+  // 显示成中性提示并引导继续——不标红输入框、也不当成「连接失败」。
+  const needsSaveNotice = testResult !== null && classifyConnectionTest(testResult).needsSave;
+  const urlErrorId = 'wizard-admin-url-error';
+  const urlResultId = 'wizard-admin-url-result';
+  const urlHintId = 'wizard-admin-url-hint';
+  const describedBy = [
+    urlProblem ? urlErrorId : null,
+    testResult ? urlResultId : null,
+    urlHintId,
+  ].filter(Boolean).join(' ');
+
+  /** 返回 true = 地址合法；非法时设置字段错误（focus=true 时把焦点送回输入框）。 */
+  function validateUrl(focus = true): boolean {
+    const verdict = checkAdminApiUrl(url);
+    if (!verdict.ok) {
+      setUrlProblem(verdict.problem);
+      if (focus) urlRef.current?.focus();
+      return false;
+    }
+    setUrlProblem(null);
+    return true;
+  }
+
+  function handleTest() {
+    if (!validateUrl()) return;
+    onTest();
+    setConfirmSkip(false);
+  }
 
   function handleNext() {
-    if (testedOk) {
+    if (!validateUrl()) return;
+    // WZ-03：内网地址中性提示态下，主按钮第一次点击就必须前进——原实现被
+    // `!needsSaveNotice` 抑制，第一次点击无任何反馈，第二次才动。
+    if (testedOk || needsSaveNotice) {
       onNext();
       return;
     }
@@ -411,35 +527,69 @@ function StepConnect({
         <div className="field">
           <label className="label">{t('wizard.connect.urlLabel')}</label>
           <div className="input-group">
-            <input aria-label={t('wizard.connect.urlLabel')}
-              className={`input${testResult && !testResult.ok ? ' error' : ''}`}
+            <input
+              ref={urlRef}
+              id="wizard-admin-url"
+              aria-label={t('wizard.connect.urlLabel')}
+              aria-invalid={urlProblem ? 'true' : undefined}
+              aria-describedby={describedBy || undefined}
+              className={`input${urlProblem || (testResult && !testResult.ok && !needsSaveNotice) ? ' error' : ''}`}
               placeholder="http://192.168.1.10:3001"
               value={url}
-              onChange={(e) => { onUrlChange(e.target.value); setConfirmSkip(false); }}
-              onKeyDown={(e) => e.key === 'Enter' && url && onTest()}
+              onChange={(e) => {
+                onUrlChange(e.target.value);
+                setUrlProblem(null);
+                setConfirmSkip(false);
+              }}
+              // 失焦只提示、不抢焦点（否则键盘用户无法 Tab 离开）；点「测试/下一步」
+              // 时才把焦点送回字段。
+              onBlur={() => { if (url.trim() !== '') validateUrl(false); }}
+              onKeyDown={(e) => e.key === 'Enter' && url && handleTest()}
             />
-            <button className="btn wizard-inline-button" onClick={() => { onTest(); setConfirmSkip(false); }} disabled={!url || testing}>
+            <button className="btn wizard-inline-button" onClick={handleTest} disabled={!url || testing}>
               {testing ? t('wizard.connect.testing') : t('wizard.connect.test')}
             </button>
           </div>
-          <span className="hint">{t('wizard.connect.hint')}</span>
-          {testResult && (
-            <div className={`test-result ${testResult.ok ? 'ok' : 'fail'}`} role="status" aria-live="polite">
+          {urlProblem && (
+            <div className="test-result fail" id={urlErrorId} role="alert">
+              <Icon name="close" className="icon-xs" /> {urlProblemText(urlProblem)}
+            </div>
+          )}
+          <span className="hint" id={urlHintId}>{t('wizard.connect.hint')}</span>
+          {testResult && needsSaveNotice && (
+            <div
+              className="test-result neutral"
+              id={urlResultId}
+              role="status"
+              aria-live="polite"
+              data-testid="wizard-private-addr-notice"
+            >
+              <Icon name="clock" className="icon-xs" /> {t('wizard.connect.privateNeedsSave')}
+              <span className="hint"> {lt('localWb3.wizardFix.privateNextHint')}</span>
+            </div>
+          )}
+          {testResult && !needsSaveNotice && (
+            <div
+              className={`test-result ${testResult.ok ? 'ok' : 'fail'}`}
+              id={urlResultId}
+              role="status"
+              aria-live="polite"
+            >
               <Icon name={testResult.ok ? 'check' : 'close'} className="icon-xs" /> {testResult.message}
             </div>
           )}
-          {confirmSkip && !testedOk && (
+          {confirmSkip && !testedOk && !needsSaveNotice && (
             <div className="test-result fail" role="alert">
               <Icon name="warning" className="icon-xs" /> {t('wizard.connect.skipWarning')}
+              {' '}{lt('localWb3.wizardFix.skipWarningHint')}
               <button type="button" className="btn btn-sm" onClick={onTest} disabled={!url || testing}>{t('wizard.connect.retryTest')}</button>
-              <button type="button" className="btn btn-sm" onClick={onNext}>{t('wizard.connect.continueAnyway')}</button>
             </div>
           )}
         </div>
       </div>
       <div className="wizard-actions">
         <button className="btn" onClick={onBack}><Icon name="chevron-right" className="icon-xs icon-flip-h" /> {t('wizard.back')}</button>
-        <button className="btn btn-primary" onClick={handleNext} disabled={!url || testing}>
+        <button className="btn btn-primary" onClick={handleNext} disabled={testing}>
           {t('wizard.next')} <Icon name="chevron-right" className="icon-xs" />
         </button>
       </div>
@@ -462,10 +612,11 @@ function StepExecutor({
 }) {
   const [localIPs, setLocalIPs] = useState<string[]>([]);
   const [recommendedIp, setRecommendedIp] = useState<string | null>(null);
-  const [showToken, setShowToken] = useState(false);
   const [checkingPort, setCheckingPort] = useState(false);
   const [portResult, setPortResult] = useState<{ available: boolean; message: string } | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const portRef = useRef<HTMLInputElement>(null);
   // F-33（UIUX 审计）：端口输入改为「草稿字符串」受控。原实现把
   // parseInt('') = NaN 直接塞进表单并渲染 value={NaN}（React 控制台告警
   // "Received NaN for the `value` attribute"），且清空后「下一步」静默禁用、
@@ -496,8 +647,10 @@ function StepExecutor({
         // 无推荐时兜底仍取第一块网卡。
         const rec = pickRecommendedIp(ips);
         setRecommendedIp(rec);
-        // 如果还没填对外地址，自动选第一个
-        if (!form.executorAddressPublic && ips.length > 0) {
+        // WZ-10：回连模式开启时平台无需反向连入，不再自动填对外地址（hint
+        // 说「可不填」却自动填一个值是自相矛盾）。关闭回连模式时由
+        // handlePullMode 再补填。
+        if (!form.executorAddressPublic && ips.length > 0 && !form.pullMode) {
           onChange('executorAddressPublic', `${rec ?? ips[0]}:${form.executorPort}`);
         }
       })
@@ -509,12 +662,38 @@ function StepExecutor({
   // 端口必须落在合法区间：原实现只判 > 0，用户可填 99999 并一路走到完成，
   // 最终由子进程 bind 失败才暴露，错误信息也难懂。
   const portValid = Number.isInteger(form.executorPort) && form.executorPort >= 1 && form.executorPort <= 65535;
-  const nameMissing = nameTouched && form.executorName.trim() === '';
+  const nameMissing = form.executorName.trim() === '';
+  const showNameError = nameTouched && nameMissing;
   const portInvalid = !portValid || Boolean(portResult && !portResult.available);
   // R5-T1：探测结果为「不可用」时拦住「下一步」。失败原因复用端口行已有的
-  // test-result.fail（portResult.message），不新增文案键；用户改端口会清空
-  // portResult 自动解锁，按钮 title 也带上原因便于悬停查看。
+  // test-result.fail（portResult.message）；用户改端口会清空 portResult 自动解锁。
   const canNext = form.executorName.trim().length > 0 && portValid && portResult?.available !== false;
+
+  /**
+   * WZ-05：名称空时不再静默禁用「下一步」——点击后置错误、聚焦输入框；
+   * 端口问题则聚焦端口。两个字段的错误本身已在行内可见。
+   */
+  function handleNext() {
+    if (nameMissing) {
+      setNameTouched(true);
+      nameRef.current?.focus();
+      return;
+    }
+    if (!canNext) {
+      portRef.current?.focus();
+      return;
+    }
+    onNext();
+  }
+
+  /** WZ-10：回连模式关闭时，对外地址为空则补填推荐网卡。 */
+  function handlePullMode(enabled: boolean) {
+    onChange('pullMode', enabled);
+    if (!enabled && !form.executorAddressPublic) {
+      const ip = recommendedIp ?? localIPs[0];
+      if (ip) onChange('executorAddressPublic', `${ip}:${portValid ? form.executorPort : 8002}`);
+    }
+  }
 
   async function checkPort() {
     if (!portValid) return;
@@ -574,28 +753,43 @@ function StepExecutor({
       <div className="wizard-body">
         <div className="field">
           <label className="label">{t('wizard.machine.nameLabel')}</label>
-          <input aria-label={t('wizard.machine.nameLabel')}
-            className={`input${nameMissing ? ' error' : ''}`}
-            aria-invalid={nameMissing ? 'true' : undefined}
+          <input
+            ref={nameRef}
+            id="wizard-executor-name"
+            aria-label={t('wizard.machine.nameLabel')}
+            aria-required="true"
+            className={`input${showNameError ? ' error' : ''}`}
+            aria-invalid={showNameError ? 'true' : undefined}
+            aria-describedby={showNameError ? 'wizard-executor-name-error wizard-executor-name-hint' : 'wizard-executor-name-hint'}
             placeholder="my-workstation"
             value={form.executorName}
             onChange={(e) => onChange('executorName', e.target.value)}
             onBlur={() => setNameTouched(true)}
           />
-          {nameMissing && (
-            <div className="test-result fail" role="alert">
-              <Icon name="close" className="icon-xs" /> {t('cfgx.validation.required')}
+          {showNameError && (
+            <div className="test-result fail" id="wizard-executor-name-error" role="alert">
+              <Icon name="close" className="icon-xs" /> {lt('localWb3.wizardFix.nameRequired')}
             </div>
           )}
-          <span className="hint">{t('wizard.machine.nameHint')}</span>
+          <span className="hint" id="wizard-executor-name-hint">{t('wizard.machine.nameHint')}</span>
         </div>
 
         <div className="field">
           <label className="label">{t('wizard.machine.portLabel')}</label>
           <div className="input-group">
-            <input aria-label={t('wizard.machine.portLabel')}
+            <input
+              ref={portRef}
+              id="wizard-executor-port"
+              aria-label={t('wizard.machine.portLabel')}
               className={`input${portInvalid ? ' error' : ''}`}
               aria-invalid={portInvalid ? 'true' : undefined}
+              aria-describedby={[
+                portResult ? 'wizard-executor-port-result' : null,
+                portText.trim() === '' ? 'wizard-executor-port-required' : null,
+                Number.isInteger(form.executorPort) && (form.executorPort < 1 || form.executorPort > 65535)
+                  ? 'wizard-executor-port-range'
+                  : null,
+              ].filter(Boolean).join(' ') || undefined}
               // min 与本页校验口径（1–65535，见下方越界提示）及设置页
               // EXECUTOR_PORT 区间对齐——原 min={1024} 与校验文案自相矛盾。
               // F-33：value 走 portText 草稿（清空 = 空串），NaN 不再进 DOM。
@@ -609,7 +803,12 @@ function StepExecutor({
             </button>
           </div>
           {portResult && (
-            <div className={`test-result ${portResult.available ? 'ok' : 'fail'}`} role="status" aria-live="polite">
+            <div
+              className={`test-result ${portResult.available ? 'ok' : 'fail'}`}
+              id="wizard-executor-port-result"
+              role={portResult.available ? 'status' : 'alert'}
+              aria-live={portResult.available ? 'polite' : 'assertive'}
+            >
               <Icon name={portResult.available ? 'check' : 'close'} className="icon-xs" /> {portResult.message}
             </div>
           )}
@@ -619,20 +818,22 @@ function StepExecutor({
               缺失而非越界——给可见原因（portRequired），不再只让「下一步」
               静默禁用。 */}
           {portText.trim() === '' && (
-            <div className="test-result fail" role="alert">
+            <div className="test-result fail" id="wizard-executor-port-required" role="alert">
               <Icon name="close" className="icon-xs" /> {t('wizard.machine.portRequired')}
             </div>
           )}
           {Number.isInteger(form.executorPort) &&
             (form.executorPort < 1 || form.executorPort > 65535) && (
-            <div className="test-result fail" role="alert">
+            <div className="test-result fail" id="wizard-executor-port-range" role="alert">
               <Icon name="close" className="icon-xs" /> {t('wizard.machine.portRange')}
             </div>
           )}
         </div>
 
         <div className="field">
-          <label className="label">{t('wizard.machine.publicLabel')}</label>
+          <label className="label">
+            {form.pullMode ? lt('localWb3.wizardFix.publicLabelPull') : t('wizard.machine.publicLabel')}
+          </label>
           {localIPs.length > 0 && (
             <div className="ip-picker-wrap">
               <div className="ip-picker-label">{t('wizard.machine.ipPickerLabel')}</div>
@@ -664,13 +865,20 @@ function StepExecutor({
               </div>
             </div>
           )}
-          <input aria-label={t('wizard.machine.publicLabel')}
+          <input
+            id="wizard-executor-public"
+            aria-label={form.pullMode ? lt('localWb3.wizardFix.publicLabelPull') : t('wizard.machine.publicLabel')}
+            aria-describedby="wizard-executor-public-hint"
             className="input wizard-address-input"
-            placeholder={`192.168.x.x:${portValid ? form.executorPort : 8002}`}
+            placeholder={form.pullMode
+              ? lt('localWb3.wizardFix.publicPlaceholderPull')
+              : `192.168.x.x:${portValid ? form.executorPort : 8002}`}
             value={form.executorAddressPublic}
             onChange={(e) => onChange('executorAddressPublic', e.target.value)}
           />
-          <span className="hint">{form.pullMode ? t('wizard.machine.publicHintPull') : t('wizard.machine.publicHint')}</span>
+          <span className="hint" id="wizard-executor-public-hint">
+            {form.pullMode ? t('wizard.machine.publicHintPull') : t('wizard.machine.publicHint')}
+          </span>
         </div>
 
         {/* 回连模式（pull mode）：执行器主动连出领取任务，平台无需反向连入。
@@ -680,37 +888,17 @@ function StepExecutor({
             <strong>{t('wizard.machine.pullTitle')}</strong>
             <span>{t('wizard.machine.pullDesc')}</span>
           </div>
-          <Toggle id="pullMode" label={t('wizard.machine.pullToggleLabel')} checked={form.pullMode} onChange={(v) => onChange('pullMode', v)} />
+          <Toggle id="pullMode" label={t('wizard.machine.pullToggleLabel')} checked={form.pullMode} onChange={handlePullMode} />
         </div>
 
-        <div className="field">
-          <label className="label">{t('wizard.machine.tokenLabel')}</label>
-          {/* A-10 附属：密钥支持显示/隐藏切换——结构与监听端口行同源（input-group），
-              图标钮只切 type，不改动保存逻辑。 */}
-          <div className="input-group">
-            <input aria-label={t('wizard.machine.tokenLabel')}
-              className="input"
-              type={showToken ? 'text' : 'password'}
-              placeholder={t('wizard.machine.tokenPlaceholder')}
-              value={form.executorToken}
-              onChange={(e) => onChange('executorToken', e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn wizard-eye-btn"
-              onClick={() => setShowToken((v) => !v)}
-              aria-label={showToken ? t('wizard.machine.hideToken') : t('wizard.machine.showToken')}
-              title={showToken ? t('wizard.machine.hideToken') : t('wizard.machine.showToken')}
-            >
-              <Icon name={showToken ? 'eye-off' : 'eye'} className="icon-xs" />
-            </button>
-          </div>
-        </div>
+        <ExecutorTokenField
+          value={form.executorToken}
+          onChange={(v) => onChange('executorToken', v)}
+        />
       </div>
       <div className="wizard-actions">
         <button className="btn" onClick={onBack}><Icon name="chevron-right" className="icon-xs icon-flip-h" /> {t('wizard.back')}</button>
-        <button className="btn btn-primary" onClick={onNext} disabled={!canNext}
-          title={portResult?.available === false ? portResult.message : undefined}>
+        <button className="btn btn-primary" onClick={handleNext}>
           {t('wizard.next')} <Icon name="chevron-right" className="icon-xs" />
         </button>
       </div>
@@ -718,123 +906,23 @@ function StepExecutor({
   );
 }
 
-interface SourceProbeResult {
-  ok: boolean;
-  ms: number;
-  detail: string;
-}
-
 /**
- * 解释器下载源（第 4 步）：把「官方源 vs 国内镜像」的选择交给用户。
- *
- * 背景（desktop v1.8.1 真机实证）：国内网络 GitHub 直连经常超时/重置，官方源
- * 首次下载 CPython 直接 download_failed；默认值仍保持官方源（通用产品的中性
- * 解），但进本步自动探测一轮——官方不可达而镜像可达时**自动改选镜像**（只改
- * 未保存的表单状态，用户可见可改，完成页也会如实展示所选）。探测失败不阻塞
- * 下一步：选择可以盲选，运行期真失败仍有 executor-node 的结构化报错兜底。
+ * 第 4 步的接线壳：镜像 URL 字面量与 `testInterpreterSource()` 调用留在本文件，
+ * 保证「写库值 / 探测目标」两侧字面量与 IPC 接线可被既有守卫直接钉住；视图
+ * 本身在 pages/wizard/step-source.tsx。
  */
-function StepSource({
-  value, onChange, onBack, onNext,
-}: {
+function StepSource(props: {
   value: string;
   onChange: (v: string) => void;
   onBack: () => void;
   onNext: () => void;
 }) {
-  const [probing, setProbing] = useState(false);
-  const [results, setResults] = useState<{ official: SourceProbeResult; mirror: SourceProbeResult } | null>(null);
-  const [autoSelected, setAutoSelected] = useState(false);
-
-  async function runProbe() {
-    setProbing(true);
-    try {
-      const r = await window.electronAPI.testInterpreterSource();
-      setResults(r);
-      // 推荐逻辑（进页自动跑一轮，测试按钮可重跑）：官方源不可达且镜像可达、
-      // 且用户尚未手动改过选择（仍是默认官方）时，自动改选镜像。
-      if (r.official && !r.official.ok && r.mirror && r.mirror.ok && value === '') {
-        onChange(MIRROR_PYTHON_SOURCE);
-        setAutoSelected(true);
-      }
-    } catch {
-      // IPC 失败静默回落：徽标不显示，按钮可重试，选择仍可手改。
-      setResults(null);
-    } finally {
-      setProbing(false);
-    }
-  }
-
-  // 仅挂载时自动探测一次（value/onChange 有意不入依赖，重跑走测试按钮）
-  useEffect(() => {
-    runProbe();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  function probeBadge(key: 'official' | 'mirror') {
-    if (!results) {
-      return probing
-        ? <span className="hint">{t('wizard.source.testing')}</span>
-        : null;
-    }
-    const r = results[key];
-    return (
-      <span className={`source-probe ${r.ok ? 'ok' : 'fail'}`}>
-        <Icon name={r.ok ? 'check' : 'close'} className="icon-xs" />
-        {r.ok ? `${t('wizard.source.reachable')} · ${r.ms}ms` : `${t('wizard.source.unreachable')} · ${r.detail}`}
-      </span>
-    );
-  }
-
   return (
-    <>
-      <h1 className="wizard-title" tabIndex={-1}>{t('wizard.source.title')}</h1>
-      <div className="wizard-subtitle">{t('wizard.source.subtitle')}</div>
-      <div className="wizard-body">
-        <div className="field">
-          <div className="wizard-source-options">
-            <label className={`wizard-source-option${value === '' ? ' selected' : ''}`}>
-              <input
-                type="radio"
-                name="interpreter-source"
-                checked={value === ''}
-                onChange={() => { onChange(''); setAutoSelected(false); }}
-              />
-              <span className="wizard-source-option-main">
-                <strong>{t('wizard.source.optionOfficial')}</strong>
-                <span>{t('wizard.source.optionOfficialDesc')}</span>
-              </span>
-              {probeBadge('official')}
-            </label>
-            <label className={`wizard-source-option${value !== '' ? ' selected' : ''}`}>
-              <input
-                type="radio"
-                name="interpreter-source"
-                checked={value !== ''}
-                onChange={() => { onChange(MIRROR_PYTHON_SOURCE); setAutoSelected(false); }}
-              />
-              <span className="wizard-source-option-main">
-                <strong>{t('wizard.source.optionMirror')}</strong>
-                <span>{t('wizard.source.optionMirrorDesc')}</span>
-              </span>
-              {probeBadge('mirror')}
-            </label>
-          </div>
-          <button className="btn wizard-inline-button" onClick={runProbe} disabled={probing}>
-            {probing ? t('wizard.source.testing') : t('wizard.source.test')}
-          </button>
-          {autoSelected && (
-            <div className="test-result ok" role="status">
-              <Icon name="check" className="icon-xs" /> {t('wizard.source.autoSelected')}
-            </div>
-          )}
-          <span className="hint">{t('wizard.source.hint')}</span>
-        </div>
-      </div>
-      <div className="wizard-actions">
-        <button className="btn" onClick={onBack}><Icon name="chevron-right" className="icon-xs icon-flip-h" /> {t('wizard.back')}</button>
-        <button className="btn btn-primary" onClick={onNext}>{t('wizard.next')} <Icon name="chevron-right" className="icon-xs" /></button>
-      </div>
-    </>
+    <StepSourceView
+      {...props}
+      mirrorSource={MIRROR_PYTHON_SOURCE}
+      probe={() => window.electronAPI.testInterpreterSource()}
+    />
   );
 }
 

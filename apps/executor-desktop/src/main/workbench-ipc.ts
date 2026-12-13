@@ -20,11 +20,15 @@ import { ipcMain as electronIpcMain } from 'electron';
 import { createGuardedIpcMain } from './ipc-sender-guard';
 import {
   isWorkbenchSender,
+  getWorkbenchWindow,
   resolveWorkbenchUrl,
   WORKBENCH_CHANNELS,
   type WorkbenchLog,
 } from './workbench-window';
 import { normalizeAssignmentId } from './ipc-input-guards';
+import { openEmployeeFileAccess } from './workbench-local-file-access-runtime';
+import { createEmployeeFileAccessHandler } from './workbench-local-file-access';
+import type { PersonalNodeBinding } from './personal-node/node-store';
 import type { WorkbenchPickedFile } from './workbench-window-helpers';
 import type { AgentLiveEvent } from './agent/agent-events';
 
@@ -42,7 +46,12 @@ export interface WorkbenchIpcDeps {
   getRecentAgentEvents?: () => AgentLiveEvent[];
   /** 工作台初始主题（系统 / 显式设置）。 */
   getTheme?: () => import('./theme-bridge').ResolvedTheme;
+  getPersonalNode?: () => PersonalNodeBinding | undefined;
+  getUiLanguage?: () => string | undefined;
 }
+
+const employeeFileAccess = createEmployeeFileAccessHandler();
+export const duringWorkbenchConsoleAuthTransition = employeeFileAccess.duringConsoleAuthTransition;
 
 export function registerWorkbenchIpcHandlers(deps: WorkbenchIpcDeps): void {
   const workbenchIpc = createGuardedIpcMain(electronIpcMain, {
@@ -84,6 +93,16 @@ export function registerWorkbenchIpcHandlers(deps: WorkbenchIpcDeps): void {
     }
     const pick = requireDeps(deps.pickLocalFiles, 'workbench:pickLocalFiles');
     return pick();
+  });
+
+  workbenchIpc.handle(WORKBENCH_CHANNELS.requestEmployeeFileAccess, (event, requestId: unknown, question: unknown) => {
+    const window = getWorkbenchWindow();
+    if (!window || window.isDestroyed() || !isWorkbenchSender(event.sender) || !isWorkbenchMainFrame(event)) {
+      return { status: 'unavailable' };
+    }
+    const { senderFrame } = event;
+    if (!senderFrame || senderFrame !== window.webContents.mainFrame) return { status: 'unavailable' };
+    return employeeFileAccess.run(requestId, question, () => openEmployeeFileAccess(window, senderFrame, deps));
   });
 
   workbenchIpc.handle(WORKBENCH_CHANNELS.getRecentAgentEvents, (event) => {

@@ -25,7 +25,9 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page, type Route } from '@playwright/test';
 
-const EMPLOYEE_ID = 'emp-desk-1';
+// 员工深链只接受 UUID（parseEmployeeIdFromHash 的形状校验），stub 主键必须同形；
+// 旧值 'emp-desk-1' 会在点行后落到 invalid 提示而不是草稿 chip。
+const EMPLOYEE_ID = '11111111-1111-4111-8111-111111111111';
 const EMPLOYEE_SESSION_ID = 'emp-sess-1';
 const EMPLOYEE_THREAD_ID = 'emp-thread-1';
 const EMPLOYEE_NAME = '财务小美';

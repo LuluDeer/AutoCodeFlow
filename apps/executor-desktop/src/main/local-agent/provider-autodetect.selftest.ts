@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import {
   getProviderViews,
   normalizeProbeBaseUrl,
+  probeModelCapability,
   probeLocalProviders,
   registerProbeCandidate,
   type LocalAgentProviderRecord,
@@ -81,7 +82,8 @@ async function main(): Promise<void> {
   assert.equal(found.length, 2, 'stub 返回两个模型 ⇒ 两条候选');
   assert.equal(found[0].model, 'qwen2.5:7b');
   assert.equal(found[1].id, 'configured-1-2');
-  assert.deepEqual(Object.keys(found[0]).sort(), ['baseUrl', 'id', 'model', 'source']);
+  assert.deepEqual(Object.keys(found[0]).sort(), ['baseUrl', 'capability', 'id', 'model', 'source']);
+  assert.equal(found[0].capability, 'chat', 'qwen2.5 是可对话模型');
   assert.equal(found[0].baseUrl, live.url);
   assert.equal(JSON.stringify(ok).includes(SECRET), false, '候选/失败里不得出现响应体 secret');
   assert.equal(live.headers.every((h) => !h.authorization && !h['api-key'] && !h['x-api-key']), true,
@@ -100,6 +102,39 @@ async function main(): Promise<void> {
   assert.equal(getProviderViews(store)[0].apiKeyMasked, false);
   console.log('ok - 候选一键注册成功：落盘无 key，脱敏视图可显示');
   await live.close();
+
+  // 2b) FV-07：embedding/rerank 模型识别 + chat 优先排序（即使向量模型先返回）。
+  for (const name of ['text-embedding-3-small', 'nomic-embed-text-v1.5', 'bge-m3', 'bge-reranker-v2-m3', 'mxbai-embed-large', 'all-minilm']) {
+    assert.equal(probeModelCapability(name), 'embedding', `${name} 应识别为向量/重排模型`);
+  }
+  for (const name of ['stub-model', 'qwen2.5:7b', 'llama3', 'gpt-4o-mini']) {
+    assert.equal(probeModelCapability(name), 'chat', `${name} 应识别为聊天模型`);
+  }
+  const mixed = await listen((_req, res) => json(res, 200, {
+    data: [
+      { id: 'text-embedding-3-small' },
+      { id: 'text-embedding-3-large' },
+      { id: 'nomic-embed-text-v1.5' },
+      { id: 'stub-chat-model' },
+    ],
+  }));
+  const mixedResult = await probeLocalProviders({ baseUrls: [mixed.url], timeoutMs: 300, maxModels: 3 });
+  const mixedFound = mixedResult.candidates.filter((c) => c.source === 'configured');
+  assert.equal(mixedFound.length, 4, '4 个候选都要保留供 UI 标注');
+  assert.equal(mixedFound.filter((c) => c.capability === 'chat').length, 1);
+  assert.equal(mixedFound[0].model, 'stub-chat-model', 'chat 候选必须排第一，不能被前 N 个 embedding 挤掉');
+  assert.equal(mixedFound.filter((c) => c.capability === 'embedding').length, 3);
+  const onlyEmbedding = await listen((_req, res) => json(res, 200, {
+    data: [{ id: 'text-embedding-3-small' }, { id: 'bge-m3' }],
+  }));
+  const onlyResult = await probeLocalProviders({ baseUrls: [onlyEmbedding.url], timeoutMs: 300, maxModels: 3 });
+  const onlyFound = onlyResult.candidates.filter((c) => c.source === 'configured');
+  assert.equal(onlyFound.length, 2);
+  assert.equal(onlyFound.every((c) => c.capability === 'embedding'), true);
+  assert.equal(onlyFound.some((c) => c.capability === 'chat'), false, '只有 embedding 时没有可用聊天模型');
+  await mixed.close();
+  await onlyEmbedding.close();
+  console.log('ok - FV-07：embedding/rerank 识别、chat 优先、仅 embedding 时无聊天候选');
 
   // 3) 可达但无模型 ⇒ no-models（不是静默空候选）。
   const empty = await listen((_req, res) => json(res, 200, { data: [] }));

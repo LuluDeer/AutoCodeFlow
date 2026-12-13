@@ -55,6 +55,9 @@ export function hashMachineToken(machineToken: string): string {
  * 每个会写 `status` 的 SQL 都把**当前状态**放进 WHERE：
  *   · heartbeat: `id AND owner_user_id = userId AND status IN ('online','offline')`
  *   · markOffline: `id AND status = 'online'`
+ *   · markOfflineForOwner（R361 HTTP 主动下线）:
+ *     `id AND owner_user_id = userId AND status = 'online'`；0 行时读回**本人**行
+ *     区分「offline（幂等直返、零写入）」/「不存在或他人（422）」/「orphaned|revoked（400）」
  *   · markOrphaned: `id AND status IN ('online','offline')`
  *   · revoke: `id AND status IN ('online','offline','orphaned')`
  * 0 行 ≠ 静默成功：读回当前行给出可解释错误（不存在 → `RELATED_RESOURCE_NOT_FOUND`，
@@ -181,8 +184,12 @@ export class NodeService {
 
   /**
    * 心跳超时 / 主动下线：`online → offline` 条件写，**不改归属**（D-13/ADR-047
-   * §3.3：offline 只是心跳超时标记）。由定时扫描或心跳超时判定内部调用；本轮
-   * 只提供 service 方法，不开放 HTTP 面。
+   * §3.3：offline 只是心跳超时标记）。
+   *
+   * **服务端内部口径（无 owner 谓词）**：由定时扫描或心跳超时判定调用，不是 HTTP
+   * 面。客户端主动下线（锁屏 / 退出登录 / 退出应用）走 `markOfflineForOwner`——
+   * 那条带 owner 条件与 offline 幂等语义。两条刻意分开：本方法的重复调用是
+   * 「状态机非法转换」（400），客户端重复下线必须幂等 200。
    */
   async markOffline(nodeId: string): Promise<Node> {
     const result = await this.repo.update(
@@ -193,6 +200,46 @@ export class NodeService {
       await this.throwTransitionFailure(nodeId, "mark offline", ["online"]);
     }
     return this.requireNode(nodeId);
+  }
+
+  /**
+   * R361 契约 §2.1：客户端主动下线（`POST /api/nodes/:id/offline`，仅 owner）。
+   *
+   * 语义：
+   *  - `online → offline`：条件写 `id AND owner_user_id = userId AND status = 'online'`，
+   *    返回更新后行；**不改** `owner_user_id` / `machine_token_hash` /
+   *    `capability_profile` / `last_heartbeat_at`（下线是心跳语义，不是治理动作，
+   *    也不伪造心跳时间）；
+   *  - `offline`：直接返回当前行（**零写入**、不写审计、不动 `last_heartbeat_at`），
+   *    锁屏/退出与后台定时并发触发时重复调用是正常现象；
+   *  - 节点不存在 / 不属于当前用户：统一 422 `RELATED_RESOURCE_NOT_FOUND`
+   *    （与 heartbeat 同口径，不泄露归属）；
+   *  - `orphaned` / `revoked`：400 `VALIDATION_FAILED`，detail 含当前状态
+   *    （复用 `throwTransitionFailure` 文案口径；归属已由本人行确认，不泄露他人状态）。
+   */
+  async markOfflineForOwner(nodeId: string, userId: number): Promise<Node> {
+    const result = await this.repo.update(
+      { id: nodeId, ownerUserId: userId, status: "online" },
+      { status: "offline" },
+    );
+    if (result.affected) {
+      return this.requireNode(nodeId);
+    }
+    // 0 行：先读回**本人**行。owner 谓词同时承担「不泄露归属」与「幂等直返」。
+    const current = await this.repo.findOne({
+      where: { id: nodeId, ownerUserId: userId },
+    });
+    if (!current) {
+      throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, { nodeId });
+    }
+    if (current.status === "offline") {
+      return current;
+    }
+    // orphaned / revoked：本人节点但状态不允许下线。
+    await this.throwTransitionFailure(nodeId, "mark offline", [
+      "online",
+      "offline",
+    ]);
   }
 
   /** ADMIN：`online/offline → orphaned`（停派新任务；在途按 ADR-043 策略）。 */

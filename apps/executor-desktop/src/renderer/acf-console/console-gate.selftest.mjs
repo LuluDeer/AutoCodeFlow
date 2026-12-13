@@ -65,7 +65,7 @@ const readOnly = loadTsModule(resolve(acfRoot, 'components/ReadOnlyPanel.tsx'), 
   '../../local-agent/texts-connect': connTextStub, '../texts-gate': gateTexts, './shared': shared,
 });
 const api = loadTsModule(resolve(acfRoot, 'api.ts'), {
-  '../ipc-error': ipcStub, './view-model': vm,
+  '../ipc-error': ipcStub, '../i18n': { createCfgTexts: () => (key) => key, resolveRendererLocale: () => 'zh' }, './view-model': vm,
 });
 
 const render = (component, props) => renderToStaticMarkup(React.createElement(component, props));

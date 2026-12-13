@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import type { RendererLocale } from '../../i18n';
 import type { CfgText } from './io-result';
 import { listText, loadErrorMessage, planExternalSync } from './config-source';
+import { ltForLocale } from '../../local-agent/texts';
 
 /**
  * 设置页的**配置源层**（R7-B 第二刀：读路径出仓）—— 首屏 `loadConfig` +
@@ -76,6 +78,8 @@ export interface ConfigSourceDeps {
   setAllowedDomainsText: (text: string) => void;
   /** `autoLaunch` 的真值归页面（`useConfigIo` 的写路径也用它），首屏只负责播种。 */
   setAutoLaunch: (enable: boolean) => void;
+  /** FM-02：当前页面 locale，用于取双语失败文案（不改变既有语言回落策略）。 */
+  locale: RendererLocale;
 }
 
 export interface ConfigSource {
@@ -95,7 +99,18 @@ export function useConfigSource(deps: ConfigSourceDeps): ConfigSource {
   const {
     t, form, savedForm,
     setForm, setSavedForm, setAllowedAppsText, setAllowedDomainsText, setAutoLaunch,
+    locale,
   } = deps;
+
+  /**
+   * FM-02：配置读取失败的**稳定、脱敏**文案。只告诉用户发生了什么与下一步，
+   * 不回显 IPC 信封里的错误码/通道名/堆栈（对齐 R384 EN-07 的按默认语言回落策略，
+   * 本处只取文案，不改 i18n 的语言判定）。
+   */
+  const loadErrorText = `${ltForLocale(locale, 'cfgx.loadError.title')} ${ltForLocale(locale, 'cfgx.loadError.hint')}`;
+  // 保留既有失败文案入口（config-source.selftest 钉住）：FM-02 的稳定文案经该入口
+  // 落地，不再把原始 IPC 错误信封拼给用户；err 只用于标记失败，不入界面。
+  const safeLoadError = (_err: unknown): string => loadErrorText;
 
   const [loaded, setLoaded] = useState(false);
   // NETOPT-7⑤（2026-09-20）：首屏配置读取失败的页内呈现（桌面端无 toast 体系）。
@@ -135,7 +150,7 @@ export function useConfigSource(deps: ConfigSourceDeps): ConfigSource {
         // .catch：loaded 恒 false → 整页永久「加载中...」+ unhandled rejection，
         // 用户既进不了设置页也不知道原因。对齐 EXP-04 修法（StatusWindow.tsx
         // getStatus() 同源缺陷的先例）：脱离加载态，把原因呈现在页内错误行。
-        setLoadError(loadErrorMessage(err, t));
+        setLoadError(loadErrorMessage(err, t, safeLoadError));
         setLoaded(true);
       });
     // 旧版 preload 可能未暴露 autolaunch 通道——容错降级为隐藏开关

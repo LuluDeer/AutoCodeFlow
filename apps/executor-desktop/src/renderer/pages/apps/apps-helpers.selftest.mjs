@@ -20,23 +20,45 @@ function loadTs(filePath, deps = {}) {
 }
 
 const appsView = loadTs(resolve(here, '../../apps-view.ts'));
+const uiLanguage = loadTs(resolve(here, '../../../main/ui-language.ts'));
+const i18n = loadTs(resolve(here, '../../i18n.ts'), {
+  '../main/ui-language': uiLanguage,
+  './workbench-texts': loadTs(resolve(here, '../../workbench-texts.ts')),
+});
 const {
   buildAppGroups,
   countAppFilters,
   deleteActionInfo,
   firstDeletable,
+  formatDeployTime,
   formatDeployLocator,
   groupStatus,
   runningActionGate,
   runModePrefix,
   sortAriaOf,
-} = loadTs(resolve(here, './apps-helpers.ts'), { '../../apps-view': appsView });
+} = loadTs(resolve(here, './apps-helpers.ts'), { '../../apps-view': appsView, '../../i18n': i18n });
 
 const eq = (got, want, msg) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) {
     throw new Error(`apps-helpers.selftest: ${msg} (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`);
   }
 };
+
+// EN-06：部署时间与历史页同口径（Intl.DateTimeFormat），en/zh 各自可读；跨年保留年份。
+{
+  const year = new Date().getFullYear();
+  const sameYear = new Date(year, 11, 13, 4, 19).getTime();
+  const previousYear = new Date(year - 1, 11, 13, 4, 19).getTime();
+  i18n.setRendererLanguageSetting('en');
+  eq(formatDeployTime(sameYear), '12/13, 04:19', 'EN-06：en-US 同年格式');
+  eq(formatDeployTime(previousYear), `12/13/${year - 1}, 04:19`, 'EN-06：en-US 跨年保留年份');
+  i18n.setRendererLanguageSetting('zh');
+  eq(formatDeployTime(sameYear), '12/13 04:19', 'EN-06：zh-CN 同年格式');
+  eq(formatDeployTime(previousYear), `${year - 1}/12/13 04:19`, 'EN-06：zh-CN 跨年保留年份');
+  eq(formatDeployTime(null), '', 'EN-06：空时间不渲染');
+  eq(formatDeployTime(0), '', 'EN-06：0 视为无时间');
+  i18n.setRendererLanguageSetting(undefined);
+}
 
 eq(countAppFilters([]), { all: 0, running: 0, hasCurrent: 0, noCurrent: 0, unnamed: 0, hasLog: 0 }, '空分组计数归零');
 
@@ -171,5 +193,72 @@ eq(
 eq(sortAriaOf('name', 'app'), 'ascending', 'name 排序映射 aria-sort');
 eq(sortAriaOf('recent', 'deployed'), 'descending', 'recent 排序映射 aria-sort');
 eq(sortAriaOf('recent', 'app'), 'none', '非当前排序列为 none');
+
+// AP-02：本机台账口径说明（一次只处理一个应用）必须中英成对、落在工具区之后的首屏。
+{
+  const src = readFileSync(resolve(here, '..', 'AppsPage.tsx'), 'utf8');
+  const noteIdx = src.indexOf('data-testid="apps-one-app-at-a-time"');
+  eq(noteIdx > -1, true, 'AP-02 说明需有稳定探针锚点');
+  eq(src.includes("t('apps.singleAppAtATime')"), true, 'AP-02 说明必须走双语表，不再内联');
+  const texts = readFileSync(resolve(here, '..', '..', 'workbench-texts.ts'), 'utf8');
+  eq(texts.includes("'apps.singleAppAtATime': '一次只处理一个应用"), true, 'AP-02 中文说明在双语表');
+  eq(texts.includes("'apps.singleAppAtATime': 'One app at a time"), true, 'AP-02 英文说明成对');
+  eq(noteIdx > src.indexOf('className="apps-controls"'), true, 'AP-02 说明紧随工具区（首屏可见）');
+}
+
+// R388 DK-03：应用详情抽屉 <1400 模态化（aria-modal + useDialogFocus 圈闭），
+// viewing 不再整页 early-return（日志查看器改为 overlay，触发节点保持挂载）。
+{
+  const appsPageSrc = readFileSync(resolve(here, '..', 'AppsPage.tsx'), 'utf8');
+  eq(appsPageSrc.includes('if (viewing) {'), false, 'DK-03：AppsPage 不得在 viewing 时整页 early-return');
+  eq(appsPageSrc.includes('{viewing ? <AppLogScreen'), true, 'DK-03：应用日志必须以 overlay 形式渲染在列表之上');
+  eq(appsPageSrc.includes('useAppsDrawerFocus'), true, 'DK-03：详情抽屉必须接入 useDialogFocus 焦点圈闭');
+  const drawerSrc = readFileSync(resolve(here, 'AppsDrawer.tsx'), 'utf8');
+  eq(drawerSrc.includes("aria-modal={modal === true ? 'true' : 'false'}"), true, 'DK-03：抽屉 aria-modal 必须随窄窗模态态切换');
+  eq(drawerSrc.includes('onKeyDown={onKeyDown}'), true, 'DK-03：抽屉根节点必须承载 Tab 圈闭处理器');
+
+  const reactStub = {
+    __esModule: true,
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useEffect: (cb) => { cb(); },
+    useRef: (value) => ({ current: value }),
+  };
+  reactStub.default = reactStub;
+  const prevWindow = globalThis.window;
+  try {
+    for (const narrow of [true, false]) {
+      let captured = null;
+      globalThis.window = {
+        matchMedia: () => ({
+          matches: narrow,
+          addEventListener() {}, removeEventListener() {},
+        }),
+      };
+      const focusMod = loadTs(resolve(here, './use-apps-drawer-focus.ts'), {
+        react: reactStub,
+        '../../local-agent/components/shared': {
+          useDialogFocus: (opts) => {
+            captured = opts;
+            return { onKeyDown: () => opts.onClose() };
+          },
+        },
+      });
+      let closed = 0;
+      const props = focusMod.useAppsDrawerFocus(true, () => { closed += 1; }, { current: null });
+      eq(props.modal, narrow, narrow ? 'DK-03：760 窄窗抽屉必须为模态' : 'DK-03：1440 宽窗抽屉必须保持非模态');
+      eq(captured.open, narrow, narrow ? 'DK-03：窄窗必须开启 useDialogFocus 圈闭' : 'DK-03：宽窗不得启用焦点圈闭');
+      eq(captured.initialFocusSelector, '.appx-drawer-close', 'DK-03：打开时焦点落在关闭钮');
+      if (narrow) {
+        eq(typeof props.onKeyDown, 'function', 'DK-03：窄窗必须挂 onKeyDown');
+        props.onKeyDown({ key: 'Escape' });
+        eq(closed, 1, 'DK-03：抽屉 Esc 必须走统一的关闭/归还路径');
+      } else {
+        eq(props.onKeyDown, undefined, 'DK-03：宽窗不挂键盘圈闭处理器');
+      }
+    }
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+}
 
 console.log('apps-helpers selftest passed');

@@ -1,10 +1,13 @@
-import { Tray, Menu, nativeImage, app } from 'electron';
+import { Tray, Menu, nativeImage, app, BrowserWindow, dialog } from 'electron';
 import * as path from 'path';
 import { existsSync } from 'fs';
 import { ExecutorStatus } from './executor-process';
 import { agentActivityLabel, agentOutcomeLabel, agentStatusSignature, type AgentStatusSnapshot } from './agent-status-view';
 import { TRAY_TEXTS, resolveTrayLocale, traySupportsClick, type TrayLocale, type TrayTexts } from './tray-texts';
 import { isTrayStopActive, trayStopGate } from './tray-stop-gate';
+import { TrayAutoLaunchState } from './tray-autolaunch';
+import { getWorkbenchWindow } from './workbench-window';
+import { WORKBENCH_SETUP_TEXTS } from './close-tip-texts';
 import log from './logger';
 
 export class TrayManager {
@@ -29,7 +32,7 @@ export class TrayManager {
   confirmStop: (() => Promise<boolean>) | null = null;
   onOpenStatus: (() => void) | null = null;
   /** 阶段 A（ADR-044）：打开独立工作台窗口（由 index.ts 注入）。 */
-  onOpenWorkbench: (() => void) | null = null;
+  onOpenWorkbench: (() => void | Promise<void>) | null = null;
   onOpenConfig: (() => void) | null = null;
   onOpenHistory: (() => void) | null = null;
   onOpenApps: (() => void) | null = null;
@@ -39,10 +42,15 @@ export class TrayManager {
   onCheckForUpdate: (() => Promise<void> | void) | null = null;
   onOpenLogFolder: (() => Promise<void> | void) | null = null;
   onToggleAutoLaunch: ((enable: boolean) => Promise<void>) | null = null;
-  getAutoLaunch: (() => boolean) | null = null;
+  /**
+   * TR-03：OS 登录项真值查询（由 index.ts 注入 `getAutoLaunchEnabled`，
+   * 与设置页 `autolaunch:get` 同源）。`config.autoStart` 只是期望值，不参与
+   * 勾选态渲染。查询是异步的：每次菜单重建触发一次，结果回填后按需重建。
+   */
+  queryAutoLaunch: (() => Promise<boolean>) | null = null;
   /**
    * i18n-DESK-01：已落盘的界面语言设置（uiLanguage）读取回调，由 index.ts 注入
-   * （同 getAutoLaunch 的注入方式——tray.ts 不能 import index.ts 的 configStore
+   * （同 queryAutoLaunch 的注入方式——tray.ts 不能 import index.ts 的 configStore
    * 单例，那是循环引用；也不该自己 new 一个 ConfigStore，那会读第二份存储句柄）。
    * 返回 undefined 时回落系统语言自动判定（同改动前行为）。
    */
@@ -54,6 +62,12 @@ export class TrayManager {
   // rebuildMenu 按 currentStatus 刷新，是另一道兜底。只在点击回调入口做
   // 互斥，不动 menu 重建路径（保守口径，见清单约束）。
   private startStopInFlight = false;
+
+  /** TR-03：托盘勾选态缓存（OS 真值），见 tray-autolaunch.ts。 */
+  private autoLaunchState: TrayAutoLaunchState | null = null;
+
+  /** TR-06：工作台回落提示在飞互斥（托盘菜单可连点，不叠加原生对话框）。 */
+  private workbenchFallbackInFlight = false;
 
   /** B7 / P1-TRAY-STOP：启停点击在飞互斥 + 托盘 stop 的 active 二次确认。 */
   private runStartStop(kind: 'start' | 'stop'): void {
@@ -101,7 +115,65 @@ export class TrayManager {
     return TRAY_TEXTS[locale];
   }
 
+  /**
+   * TR-06：托盘「打开工作台...」入口。
+   *
+   * `createWorkbenchWindow` 在 `adminApiUrl` 缺失/非法时会同步抛明确错误，
+   * 而 index.ts 注入的回调把异常收敛为日志（历史行为）。因此这里用
+   * `getWorkbenchWindow()` 做**真实结果探测**：点击后仍没有工作台窗口 =
+   * 本次点击没有任何用户可见结果，必须回落到配置入口。
+   *
+   * 回落不直接 new 向导：index.ts 注入的 `onOpenConfig` 已按
+   * `setupEntryMode` 选择「首次配置向导 / 已连接配置页」，且 `openWizard()`
+   * 自身幂等（已开则只聚焦），多次点击不会弹重复向导。
+   */
+  private async openWorkbench(): Promise<void> {
+    try {
+      await this.onOpenWorkbench?.();
+    } catch (err) {
+      log.warn(`open workbench from tray failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const win = getWorkbenchWindow();
+    if (win && !win.isDestroyed()) return;
+    void this.promptWorkbenchSetup();
+  }
+
+  /** TR-06 回落：原生双语提示「请先配置中台地址」，确认后跳配置入口。 */
+  private async promptWorkbenchSetup(): Promise<void> {
+    if (this.workbenchFallbackInFlight) return;
+    this.workbenchFallbackInFlight = true;
+    try {
+      const t = WORKBENCH_SETUP_TEXTS[this.locale()];
+      const focused = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
+      const options = {
+        type: 'warning' as const,
+        buttons: [t.cancel, t.configure],
+        defaultId: 1,
+        cancelId: 0,
+        noLink: true,
+        title: t.title,
+        message: t.message,
+        detail: t.detail,
+      };
+      const result = focused
+        ? await dialog.showMessageBox(focused, options)
+        : await dialog.showMessageBox(options);
+      if (result.response === 1) this.onOpenConfig?.();
+    } catch (err) {
+      log.warn(`tray workbench setup prompt failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.workbenchFallbackInFlight = false;
+    }
+  }
+
   init(): void {
+    if (this.queryAutoLaunch) {
+      this.autoLaunchState = new TrayAutoLaunchState(
+        () => this.queryAutoLaunch?.() ?? Promise.resolve(false),
+        () => this.rebuildMenu(),
+        log,
+      );
+    }
     const icon = this.getIcon('stopped');
     this.tray = new Tray(icon);
     this.updateTooltip();
@@ -114,6 +186,14 @@ export class TrayManager {
       this.tray.on('click', () => this.onOpenStatus?.());
     }
     log.info('Tray initialized');
+  }
+
+  /**
+   * TR-03：立即回读 OS 真值刷新勾选态（启动 / 设置页写入 / 托盘切换后调用）。
+   * 未注入查询通道时保持当前值（false），不抛错。
+   */
+  refreshAutoLaunch(): Promise<boolean> {
+    return this.autoLaunchState?.refresh() ?? Promise.resolve(this.autoLaunchState?.checked ?? false);
   }
 
   setStatus(status: ExecutorStatus): void {
@@ -163,7 +243,8 @@ export class TrayManager {
     const t = this.texts(locale);
     const status = this.currentStatus;
     const isActive = isTrayStopActive(status);
-    const autoLaunchEnabled = this.getAutoLaunch?.() ?? false;
+    // TR-03：只认 OS 真值缓存；config.autoStart（期望值）不参与勾选渲染。
+    const autoLaunchEnabled = this.autoLaunchState?.checked ?? false;
     const separator: Electron.MenuItemConstructorOptions = { type: 'separator' };
 
     const template: Electron.MenuItemConstructorOptions[] = [
@@ -205,13 +286,7 @@ export class TrayManager {
       },
       {
         label: t.openWorkbench,
-        click: () => {
-          try {
-            this.onOpenWorkbench?.();
-          } catch (err) {
-            log.warn(`open workbench from tray failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        },
+        click: () => { void this.openWorkbench(); },
       },
       {
         label: t.openConfig,
@@ -256,6 +331,9 @@ export class TrayManager {
     // 必须跟着一起换语言，否则会出现「菜单已是英文、悬停提示仍是中文」的混语
     // 界面（locale 是按当前设置实时判定的，两者必须同进同出）。
     this.updateTooltip();
+    // TR-03：任何一次菜单重建都顺手回读 OS 真值——设置页 autolaunch:set 后
+    // 主进程只调 rebuildMenu，这里必须把勾选态同步到系统真实状态。
+    if (this.autoLaunchState) void this.autoLaunchState.refresh();
   }
 
   private getIcon(status: ExecutorStatus): Electron.NativeImage {

@@ -49,6 +49,31 @@ export class AuditAction {
   @Column({ name: "thread_id", type: "uuid", nullable: true })
   threadId: string | null;
 
+  /**
+   * P1 S1（迁移 1790000000231）：分身归属。只加列，不改 `principal_id` 语义
+   * ——`principal_id` 继续表示人类使用者（`user:<id>` / `system:schedule`），
+   * 分身单独放本列。
+   */
+  @Column({ name: "clone_id", type: "uuid", nullable: true })
+  cloneId: string | null;
+
+  /** P1 S1：主脑裁决时锁定的员工版本（P2 写；P1 保持 NULL）。 */
+  @Column({
+    name: "brain_version",
+    type: "varchar",
+    length: 64,
+    nullable: true,
+  })
+  brainVersion: string | null;
+
+  /** P1 S1：主管员工（P3 用；P1 写 NULL）。 */
+  @Column({ name: "manager_employee_id", type: "uuid", nullable: true })
+  managerEmployeeId: string | null;
+
+  /** P1 S1：业务人员 `users.id`（int）；employee_chat 审计行写入。 */
+  @Column({ name: "human_owner", type: "int", nullable: true })
+  humanOwner: number | null;
+
   /** `sha256(stableKey(args ?? {}))` 十六进制摘要；参数原值永不落库。 */
   @Column({ name: "args_hash", type: "varchar", length: 64 })
   argsHash: string;

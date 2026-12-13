@@ -5,12 +5,17 @@
  * P0 失败语义：程序列表只有「真数组」才算读成功；非数组/错误信封必须抛错，
  * 由 UI 显示原因 + 重试。空数组是诚实空态，绝不补占位设备。
  */
+/**
+ * `unknown` 只由渲染层归一化产生（桥返回了形状不合法的状态）；主进程从不返回它。
+ * texts-connect 不为它提供文案，面板对它显示 connectionUnknownLabel()。
+ */
 export type ConnectionState =
   | 'unconfigured'
   | 'connecting'
   | 'connected'
   | 'unreachable'
-  | 'auth_invalid';
+  | 'auth_invalid'
+  | 'unknown';
 
 export type ConnectionReason =
   | 'unconfigured'
@@ -158,14 +163,85 @@ function rowsOf(raw: unknown, keys: readonly string[]): unknown[] {
   return [];
 }
 
+const CONNECTION_STATES: readonly string[] = [
+  'unconfigured', 'connecting', 'connected', 'unreachable', 'auth_invalid',
+];
+const CONNECTION_REASONS: readonly string[] = [
+  'unconfigured', 'not_probed', 'ok', 'network', 'unauthorized', 'version', 'timeout',
+];
+
+/** state 是否是桥可能返回的真实状态（不含仅由渲染层产生的 `unknown`）。 */
+export function isConnectionState(value: unknown): value is Exclude<ConnectionState, 'unknown'> {
+  return typeof value === 'string' && CONNECTION_STATES.includes(value);
+}
+
+/**
+ * 状态显示文案的兜底语言：未知态只有「未知 / Unknown」一条，且 texts-connect.ts
+ * 不提供该键（连接分区文案表的 zh/en 键位由 selftest 钉死逐字成对，本文件不改它）。
+ * 判定与 texts-connect 的 isEnglish 同口径（显式设置优先，其次 navigator.language）。
+ */
+export type ConnStatusLocale = 'zh' | 'en';
+let statusLocale: ConnStatusLocale | null = null;
+
+/** 测试/宿主可固定未知态文案语言；不传时跟随 navigator.language（默认中文）。 */
+export function setConnStatusLocale(locale: ConnStatusLocale | null): void {
+  statusLocale = locale;
+}
+
+/** 未知态文案（state 不合法时显示，绝不渲染孤立的分隔符）。 */
+export function connectionUnknownLabel(): string {
+  const english = statusLocale
+    ? statusLocale === 'en'
+    : typeof navigator !== 'undefined' && typeof navigator.language === 'string' && /^en\b/i.test(navigator.language);
+  return english ? 'Unknown' : '未知';
+}
+
+/**
+ * 状态形状守卫：信封拆开后 `state` / `reason` 仍可能缺失或不在联合类型内
+ *（旧 preload、桥返回裸对象、或把整个信封误当状态传入）。这里归一成一份
+ * 可渲染的 ConnectionStatus：state 非法 ⇒ `state: 'unknown'`（调用方据此显示
+ * 「未知」），不抛错、不猜成「已连接」或「未配置」。
+ */
+export function normalizeConnectionStatus(raw: unknown): ConnectionStatus {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return unknownStatus();
+  const rec = raw as Record<string, unknown>;
+  if (!isConnectionState(rec.state)) return unknownStatus(boundedText(rec.message, 240));
+  return {
+    state: rec.state,
+    // reason 非法时回落 not_probed；但「未配置」不能配「配置已保存，等待首次探活」这种自相矛盾的原因。
+    reason: typeof rec.reason === 'string' && CONNECTION_REASONS.includes(rec.reason)
+      ? rec.reason as ConnectionReason
+      : rec.state === 'unconfigured' ? 'unconfigured' : 'not_probed',
+    message: boundedText(rec.message, 240),
+    checkedAt: boundedText(rec.checkedAt, 64),
+    baseUrlMasked: boundedText(rec.baseUrlMasked, 240),
+    version: boundedText(rec.version, 64),
+  };
+}
+
+function unknownStatus(message = ''): ConnectionStatus {
+  return {
+    state: 'unknown',
+    reason: 'not_probed',
+    message,
+    checkedAt: '',
+    baseUrlMasked: '',
+    version: '',
+  };
+}
+
 export async function getConnectionStatus(api?: ConnectionApi): Promise<ConnectionStatus> {
   const target = api ?? connectionApi();
-  return call<ConnectionStatus>(() => target.getConnectionStatus(), '连接状态读取失败');
+  return normalizeConnectionStatus(
+    await call<unknown>(() => target.getConnectionStatus(), '连接状态读取失败'),
+  );
 }
 
 export async function probeConnection(api?: ConnectionApi): Promise<ConnectionStatus> {
   const target = api ?? connectionApi();
-  return call<ConnectionStatus>(() => target.probeConnection(), '中台探活失败');
+  return normalizeConnectionStatus(
+    await call<unknown>(() => target.probeConnection(), '中台探活失败'),
+  );
 }
 
 export async function listLocalPrograms(api?: ConnectionApi): Promise<LocalProgram[]> {

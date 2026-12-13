@@ -252,6 +252,12 @@
   .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-nav-operations {
     display: none;
   }
+
+  /* 二级 3 Tab 在 375 下必须一行（含 English 长标签）：收窄 antd 默认 32px
+     的 Tab 间距到 14px，避免「Event Subscriptions」把第三项挤到第二行。 */
+  .sysset-tabs.ant-tabs > .ant-tabs-nav .ant-tabs-tab + .ant-tabs-tab {
+    margin-left: 14px;
+  }
 }
 
 /* Tab 内容顶部不再各写一份 margin：面板自身用 cx-card / ant-card 承载。 */
@@ -346,4 +352,47 @@
   .sysset-tabs.ant-tabs > .ant-tabs-nav {
     margin-bottom: 12px;
   }
+}
+
+/* ── 8. 设置页一级分组导航（R12 / IA-SETTINGS）─────────────────────────
+   9 个平铺 Tab 收为 3 个一级分组 + 组内 3 个二级 Tab 后，一级/二级在
+   375–1440 全区间都不需要横向滚动。这里只定义一级 Segmented 的节奏：
+   桌面保持内容宽度；≤819px 拉满整行，三组等宽，仍是一行（不折行、不横滚）。 */
+
+.sys-settings-groups {
+  margin: 0 0 8px;
+}
+
+@media (max-width: 819px) {
+  .sys-settings-groups {
+    margin-bottom: 6px;
+  }
+
+  .sys-settings-groups .ant-segmented {
+    display: flex;
+    width: 100%;
+  }
+
+  .sys-settings-groups .ant-segmented-group {
+    flex: 1;
+  }
+
+  .sys-settings-groups .ant-segmented-item {
+    flex: 1;
+    text-align: center;
+  }
+
+  /* English 标签更长（Integrations & Billing），默认 11px 左右内边距会让
+     三组总宽超出 375；收到 4px 后三组仍等宽一行。 */
+.sys-settings-groups .ant-segmented-item-label {
+    padding: 0 4px;
+  }
+}
+
+/* ── 9. 设置页表格 compact 档（AR-389-01）────────────────────────────────
+   `useListTableCompact`（<1440）已把低优先列从 columns 数组整列移除——rc-table
+   的 colgroup 不再保留被收列的宽度。本类只负责同一档位下的密度：把单元格横向
+   内距从 16 收到 10，给保留列多让出 12px/列，避免 820 内容区最后几像素的内滚。 */
+.sys-table-compact .ant-table-cell {
+  padding-inline: 10px;
 }

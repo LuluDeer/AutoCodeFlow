@@ -34,10 +34,10 @@ import { NodeService } from "./node.service";
  * 任意已登录用户，管理面写端点 `@Roles(UserRole.ADMIN)`。不自造 guard。
  *
  * 写面声明说明：
- *  - register / heartbeat 的授权形态是「已登录 + service 内归属校验」：
+ *  - register / heartbeat / offline 的授权形态是「已登录 + service 内归属校验」：
  *    `@WriteGuard('node', { scope: 'authenticated' })` 表示守卫层只要求 JWT，
- *    真正的 owner 校验在 `NodeService.heartbeat` 的条件写
- *    `WHERE owner_user_id = :userId` 里（0 行统一 422，不泄露归属）。本仓
+ *    真正的 owner 校验在条件写 `WHERE owner_user_id = :userId` 里（heartbeat / offline
+ *    的 0 行统一 422，不泄露归属）。本仓
  *    A2-B 的 `ownership` scope 是「service 落 `recordOwnershipAssertion` 证据」
  *    的运行时强制面，其端点清单在 `write-guard-coverage.spec.ts` 钉死；本切片
  *    不扩那个面，故按 `authenticated` 显式登记。
@@ -76,6 +76,21 @@ export class NodeController {
     return toNodeDto(
       await this.nodeService.heartbeat(id, user.id, dto?.clientVersion),
     );
+  }
+
+  @Post(":id/offline")
+  @HttpCode(HttpStatus.OK)
+  @WriteGuard("node", { scope: "authenticated" })
+  @ApiOperation({
+    summary:
+      "节点主动下线（仅 owner；online→offline 幂等，不改归属与心跳时间）",
+  })
+  @ApiOkResponse({ type: NodeResponseDto })
+  async markOffline(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<NodeResponseDto> {
+    return toNodeDto(await this.nodeService.markOfflineForOwner(id, user.id));
   }
 
   @Get("mine")

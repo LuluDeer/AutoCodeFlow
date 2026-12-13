@@ -143,7 +143,14 @@ export default function ExecutionRetryChain({ taskId, data, taskMaxRetry, retryC
               {link.errorMessage && (
                 // flex 子项内 ellipsis 生效需 minWidth:0 + flex 收缩，
                 // 否则长错误按内容撑破重试链卡片
-                <Text type="danger" style={{ fontSize: 12, flex: '1 1 auto', minWidth: 0 }} ellipsis>
+                <Text
+                  type="danger"
+                  style={{ fontSize: 12, flex: '1 1 auto', minWidth: 0 }}
+                  ellipsis
+                  // AD-09：ellipsis 只给视觉截断，全文靠 native title 暴露
+                  //（与任务详情执行记录错误列同口径；scrollW 2259 / clientW 1134 时可读）。
+                  title={link.errorMessage}
+                >
                   {link.errorMessage}
                 </Text>
               )}

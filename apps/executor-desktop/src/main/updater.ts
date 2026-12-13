@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 // F-37（UIUX 审计）：下载取消——electron-updater 6.x 原生支持在途下载中断：
 // `downloadUpdate(cancellationToken)` + `CancellationToken.cancel()`（安装包
 // 下载被 abort，downloadUpdate 的 Promise 以取消错误 reject）。调研结论：
@@ -6,6 +6,8 @@ import { app, BrowserWindow } from 'electron';
 import { autoUpdater, CancellationToken } from 'electron-updater';
 import log from './logger';
 import { createRunCheck, createPeriodicCheck } from './updater-runcheck';
+import { resolveUiLanguage } from './ui-language';
+import { uiText } from './ui-texts';
 // B-3②：已下载版本的持久化标记（纯 Node 模块，见该文件头注）。
 import {
   isSameDownloadedVersion,
@@ -47,6 +49,10 @@ export const UPDATE_EVENTS = {
   progress: 'updater:progress',
   downloaded: 'updater:downloaded',
   error: 'updater:error',
+  /** TR-05：本轮检查确认「已是最新版本」。载荷 { version } = 当前 app 版本。
+   *  背景检查也会广播（不弹界面）；设置页以 updater:check 的结构化返回值兜底，
+   *  该通道留给需要感知「检查终态」的渲染层/诊断探针。 */
+  notAvailable: 'updater:not-available',
 } as const;
 
 /**
@@ -60,6 +66,17 @@ export const UPDATER_UNSUPPORTED_INSTALL = 'UPDATER_UNSUPPORTED_INSTALL' as cons
 export type UpdaterCheckSupportResult =
   | { ok: true }
   | { ok: false; error: typeof UPDATER_UNSUPPORTED_INSTALL; development?: true };
+
+/**
+ * TR-05：updater:check 的结构化结果（渲染层据此把「已发起检查」升级为终态）。
+ *  - `{ ok:true, upToDate:true, version }`：打包态检查完成且没有更新；
+ *  - `{ ok:true, upToDate:false, version }`：发现新版本（version=远端版本）；
+ *  - `{ ok:true }`：检查完成但事件序列未给出可判定结果（保守回退）；
+ *  - `{ ok:false, error }`：开发态/安装形态不支持或检查失败。
+ */
+export type UpdaterCheckResult =
+  | { ok: true; upToDate?: boolean; version?: string }
+  | { ok: false; error: string; development?: true };
 
 /**
  * updater:check 前置闸门（纯函数，定向单测直接驱动）。
@@ -282,11 +299,25 @@ function sanitizeReleaseNoteText(text: string): string {
 // 状态机（后台在飞→用户串行等待、用户在飞→后台跳过、error 只认最近发起方）
 // 已抽到 updater-runcheck.ts（无 electron 依赖，selftest 直接驱动真实实现）。
 // 这里只保留 downloading（下载显性流程标记，不属于检查状态机）。
+// TR-05：本轮检查的确定性终态（供 updater:check 结构化返回）。electron-updater
+// 的 checkForUpdates() 本身不告诉我们「有没有更新」，终态只在事件里出现：
+//   update-available（且通过 isNewerVersion）→ available；
+//   update-available 但远端不新 → not-available（generic 源手写坏版本时）；
+//   update-not-available → not-available；error → error。
+// 每次 doCheck 发起前清空，读点只在 user() await 返回后——与 runCheckState 的
+// 串行化同源，不会被并发的后台检查污染。
+type LastCheckOutcome =
+  | { kind: 'available'; version: string }
+  | { kind: 'not-available'; version: string }
+  | { kind: 'error'; message: string };
+let lastCheckOutcome: LastCheckOutcome | null = null;
+
 // NETOPT-E P2-4: electron-updater 的 checkForUpdates 返回 Promise<UpdateCheckResult | null>，
 // 状态机只认 Promise<void>——包一层丢弃返回值（检查周期语义只关心完成/失败）。
-const runCheckState = createRunCheck(() =>
-  autoUpdater.checkForUpdates().then(() => undefined),
-);
+const runCheckState = createRunCheck(() => {
+  lastCheckOutcome = null;
+  return autoUpdater.checkForUpdates().then(() => undefined);
+});
 let downloading = false;
 /**
  * A-1：本轮进程内 update-downloaded 已到达的版本号；null = 没有可安装的更新。
@@ -449,6 +480,8 @@ export function initUpdater(): void {
       // NETOPT-D P3-3: 检查周期结束（无论结果）复位 surface 标志——
       // 防残留：用户主动检查成功后，后续任意 error（如下载阶段的意外事件）
       // 仍被按用户检查归因而广播。
+      // TR-05：远端不新同样属于「无更新终态」，用户检查据此显示「已是最新」。
+      lastCheckOutcome = { kind: 'not-available', version: local };
       runCheckState.resetSurface();
       return;
     }
@@ -465,6 +498,7 @@ export function initUpdater(): void {
       `updater: update available ${local} -> ${remote}` +
         (previouslyDownloaded ? ' (previously downloaded, pending cache should be reused)' : ''),
     );
+    lastCheckOutcome = { kind: 'available', version: remote };
     runCheckState.resetSurface();
     // PLAN-EXECUTOR-DESKTOP-UX 4.2：把 releaseNotes 一并带出去（归一化 +
     // 封顶见 normalizeReleaseNotes 头注）。**已经过文本规整的纯字符串**——
@@ -490,8 +524,14 @@ export function initUpdater(): void {
   });
 
   autoUpdater.on('update-not-available', (info) => {
-    log.info(`updater: up to date (${String(info.version ?? 'unknown')})`);
+    // TR-05：无更新终态必须可见——旧实现只落一条 info，设置页永远停在
+    // 「已发起检查」、托盘检查完全无反馈。广播当前 app 版本（不是 info.version：
+    // 事件字段来自远端 manifest，可能是脏值；用户看到的必须是本机版本）。
+    const version = app.getVersion();
+    log.info(`updater: up to date (${version}, remote=${String(info.version ?? 'unknown')})`);
+    lastCheckOutcome = { kind: 'not-available', version };
     runCheckState.resetSurface();
+    broadcast(UPDATE_EVENTS.notAvailable, { version });
   });
 
   autoUpdater.on('download-progress', (p) => {
@@ -563,7 +603,11 @@ export function initUpdater(): void {
     // NETOPT-D P3-3: 归因完成后立即复位——error 是检查周期的终结事件之一，
     // 复位不会吞掉本次 surface 判断（surface 已取局部值），只防残留污染
     // 后续后台检查的错误归类。
-    log.warn(`updater: check/download error: ${err instanceof Error ? err.message : String(err)}`);
+    const message = err instanceof Error ? err.message : String(err);
+    log.warn(`updater: check/download error: ${message}`);
+    // TR-05：用户检查的失败终态也要能通过 updater:check 的返回值呈现（状态窗
+    // 关闭时只有广播，设置页的按钮调用点拿不到 updater:error）。
+    lastCheckOutcome = { kind: 'error', message };
     // A-2：install 期的 error 也要能 surface。旧判据只看
     // surfaceError || downloading，而 install 发生在 update-downloaded 之后
     // （downloading 已复位为 false），安装器失败因此被归成后台噪音直接丢弃。
@@ -589,9 +633,88 @@ export async function checkForUpdates(): Promise<void> {
   await runCheck(false);
 }
 
-/** 用户主动检查（ipc updater:check）：错误经 updater:error 广播显性化。 */
-export async function checkForUpdatesUserInitiated(): Promise<void> {
+/**
+ * 用户主动检查（ipc updater:check）：返回结构化终态，错误同时经 updater:error
+ * 广播给已打开的窗口。TR-05：ipc 调用点靠返回值就能把「已发起检查」升级为
+ * 「已是最新版本 vX / 发现新版本 / 检查失败」——状态窗未打开时也有可见反馈。
+ */
+export async function checkForUpdatesUserInitiated(): Promise<UpdaterCheckResult> {
+  // 托盘入口不经过 ipc-handlers 的安装形态闸门，这里再判一次：dev / deb/rpm
+  // 直接返回稳定哨兵（不再假装检查过）。
+  const support = resolveUpdaterCheckSupport(
+    app.isPackaged,
+    isSelfUpdateSupported(process.platform, process.env.APPIMAGE),
+  );
+  if (!support.ok) return support;
   await runCheck(true);
+  const outcome = lastCheckOutcome;
+  if (outcome?.kind === 'not-available') {
+    return { ok: true, upToDate: true, version: outcome.version };
+  }
+  if (outcome?.kind === 'available') {
+    return { ok: true, upToDate: false, version: outcome.version };
+  }
+  if (outcome?.kind === 'error') {
+    return { ok: false, error: outcome.message };
+  }
+  // 事件序列没有给出终态（理论上仅旧 provider/异常路径）——保持旧语义。
+  return { ok: true };
+}
+
+/** 托盘检查进行中标志（对话框反馈只保留一轮）。 */
+let trayCheckInFlight = false;
+
+/**
+ * TR-05：托盘「检查更新」入口——托盘菜单没有可承载文案的界面，检查结果必须
+ * 走原生对话框（选择：dialog；理由：不依赖系统通知可用性，TR-08 的降级场景
+ * 下仍能给出反馈）。四态都有可见反馈：无更新 / 有新版本 / dev·安装形态不支持 /
+ * 检查失败。
+ */
+export async function checkForUpdatesFromTray(): Promise<void> {
+  // 菜单项可连点：同一次托盘检查未结束时忽略后续点击，避免对话框叠加。
+  if (trayCheckInFlight) return;
+  trayCheckInFlight = true;
+  try {
+    await showTrayCheckResult(await checkForUpdatesUserInitiated());
+  } catch (err) {
+    // 托盘点击不能把任何异常漏给全局 unhandledRejection（crash-guard 会弹崩溃框）。
+    log.warn(`tray update check failed: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    trayCheckInFlight = false;
+  }
+}
+
+/** 把结构化检查结果映射为托盘原生对话框并展示。 */
+async function showTrayCheckResult(result: UpdaterCheckResult): Promise<void> {
+  const locale = resolveUiLanguage(() => app.getLocale());
+  let message: string;
+  let type: 'info' | 'warning' = 'info';
+  if (result.ok && result.upToDate === true) {
+    message = uiText(locale, 'dialog.update.upToDate', { version: result.version ?? app.getVersion() });
+  } else if (result.ok) {
+    message = result.version
+      ? uiText(locale, 'dialog.update.available', { version: result.version })
+      : uiText(locale, 'dialog.update.checkDone');
+  } else if (result.development === true) {
+    message = uiText(locale, 'dialog.update.devUnsupported');
+  } else if (result.error === UPDATER_UNSUPPORTED_INSTALL) {
+    message = uiText(locale, 'dialog.update.unsupportedInstall');
+  } else {
+    type = 'warning';
+    message = uiText(locale, 'dialog.update.failed', { error: result.error });
+  }
+  try {
+    await dialog.showMessageBox({
+      type,
+      title: uiText(locale, 'dialog.update.title'),
+      message,
+      buttons: [uiText(locale, 'dialog.update.ok')],
+      noLink: true,
+    });
+  } catch (err) {
+    // 对话框本身失败（无 GUI 会话等）只落日志：托盘路径不能把异常漏给全局兜底。
+    log.warn(`tray update check dialog failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 /**

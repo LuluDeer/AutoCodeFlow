@@ -10,6 +10,16 @@ export default {
   'nodes.empty': '暂无节点',
   'nodes.loadFail': '节点列表加载失败',
 
+  'nodes.client.description': '查看已登记的桌面设备、在线状态和最近心跳。',
+  'nodes.client.openWorkbench': '打开工作台',
+  'nodes.client.emptyAdmin': '暂无客户端员工',
+  'nodes.client.emptyMine': '使用此账号登录桌面端后，设备会自动登记。',
+  'nodes.client.loadFail': '客户端设备加载失败',
+  'nodes.client.fingerprint': '指纹末 8 位',
+  'nodes.client.ownerId': '用户 #{{id}}',
+  'nodes.client.ownerUnknown': '无归属',
+  'nodes.client.notDispatchable': '{{status}} · 不可派发',
+
   'nodes.status.online': '在线',
   'nodes.status.offline': '离线',
   'nodes.status.orphaned': '待回收',

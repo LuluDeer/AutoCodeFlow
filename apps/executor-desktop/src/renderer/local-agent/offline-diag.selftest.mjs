@@ -36,7 +36,10 @@ function loadTs(rel, deps) {
 let locale = 'zh';
 const i18nStub = { resolveRendererLocale: () => locale };
 const tDiagMod = loadTs('texts-diag.ts', { '../i18n': i18nStub });
-const vm = loadTs('view-model.ts', { './types': { RELAY_MODEL_ID: '__relay__' } });
+const vm = loadTs('view-model.ts', {
+  './types': { RELAY_MODEL_ID: '__relay__' },
+  './context-budget': loadTs('context-budget.ts', {}),
+});
 
 const session = (overrides = {}) => ({
   id: 's1',
@@ -75,7 +78,7 @@ try {
     locale = 'zh';
   }
 
-  // ② 失败卡纯函数：401 定向配置，其它定向重新发起
+  // ② 失败卡纯函数：按 lastFailure.code 给类型化 CTA，未知码/旧会话才回落重新发起
   {
     const failed = session({
       steps: [step(1, 'plan'), step(2, 'tool', { toolName: 'local.trialRun' }), step(3, 'assistant')],
@@ -92,9 +95,25 @@ try {
     eq(card.stepSeq, 1, '失败步骤定位');
     eq(card.stepCount, 2, '结论步不计入已做步数');
     eq(card.retryable, false, '401 标记需先处理根因');
+    eq(card.hint, '密钥无效，去配置模型', '主文案用 lastFailure.hint');
+    eq(card.rootCause, 'llm relay failed (status=401)', '原始 error 只进技术细节');
     eq(vm.failureCardOf({ ...failed, status: 'running' }), null, '非 failed 不出卡');
     eq(vm.failureCardOf({ ...failed, lastFailure: { ...failed.lastFailure, code: 'approval_denied' } }).cta,
-      'relaunch', '拒绝定向重新发起');
+      null, '审批拒绝不造空按钮');
+    eq(vm.failureCardOf({ ...failed, lastFailure: { ...failed.lastFailure, code: 'llm_unreachable' } }).cta,
+      'config', '不可达定向检查模型连接');
+    eq(vm.failureCardOf({ ...failed, lastFailure: { ...failed.lastFailure, code: 'tool_failed' } }).cta,
+      'relaunch', '工具失败定向重新发起');
+    eq(vm.failureCardOf({ ...failed, lastFailure: { ...failed.lastFailure, code: 'aborted' } }).cta,
+      'relaunch', '取消定向重新发起');
+    eq(vm.failureCardOf({ ...failed, lastFailure: {
+      ...failed.lastFailure, code: 'tool_failed', stage: 'preflight',
+      hint: '当前权限不允许执行，请在配置中启用沙箱执行后重新发起',
+    } }).cta, 'config', '预检权限失败定向去配置');
+    eq(vm.failureCardOf({ ...failed, lastFailure: {
+      ...failed.lastFailure, code: 'tool_failed', stage: 'preflight',
+      hint: '工作区不可写，请调整目录权限或重新选择工作区后重新发起',
+    } }).cta, 'relaunch', '工作区不可写只能重新发起并在 hint 说明');
     const noFailure = vm.failureCardOf(session({ lastFailure: undefined }));
     eq(noFailure.cta, 'relaunch', '旧会话缺字段时回落重新发起');
     ok(noFailure.rootCause.length > 0, '旧会话仍保留 error 文案');
@@ -154,7 +173,10 @@ try {
       StepActionMenu: () => createElement('div', null),
       RewindScopePicker: () => createElement('div', null),
       RewindFeedback: () => createElement('div', null),
+      rewindCheckpoints: () => [],
       rewindRequestOf: () => null,
+      // GAP-03：焦点 hook 在真机验证；自检替身只提供稳定 API 形状。
+      useDialogFocus: () => ({ onKeyDown: () => {} }),
     };
     const conversationStep = loadTs('components/ConversationStep.tsx', {
       react,
@@ -163,6 +185,7 @@ try {
       './shared': shared,
       '../texts': texts,
     });
+    const scrollAnchors = loadTs('conversation/scroll-anchors.ts', {});
     const Pane = loadTs('components/ConversationPane.tsx', {
       react,
       '../../components/Icon': { __esModule: true, default: () => createElement('span', null) },
@@ -171,10 +194,18 @@ try {
       '../view-model': vm,
       './shared': shared,
       '../rewind-bridge': { callRewindToCheckpoint: async () => ({ ok: false }), hasRewindBridge: () => false },
+      '../../time-tick': { useNowTicker: () => Date.now() },
       '../texts': texts,
       '../texts-session': { tSession: (key) => key },
       '../texts-diag': tDiagMod,
+      '../texts-context': { tCtx: (key) => key },
+      '../texts-revert': { tRevert: (key) => key, hasRevertBridge: () => false },
+      './useWorkspaceFileContext': {
+        useInjectedContextSnapshot: () => ({ sessionId: null, files: [], totalChars: 0, lastSent: null }),
+      },
+      './useLocalWorkbenchController': { getConversationFileBridge: () => null },
       './ConversationStep': conversationStep,
+      '../conversation/scroll-anchors': scrollAnchors,
     }).default;
 
     const byTestId = (node, id, out = []) => {

@@ -15,6 +15,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router-dom';
 // 仅用于 afterEach 的 destroyAll（清掉命令式 Modal.confirm 的 body 级 holder，
@@ -640,6 +641,30 @@ describe('UserManagementPage 页码越界 / pageSize 钳制（R5 真栈缺陷）
       expect(mockedUsers.list).toHaveBeenLastCalledWith(1, 20, expect.anything(), undefined),
     );
     expect(screen.queryByText(/999/)).toBeNull();
+  });
+});
+
+// ─── AR-381-01/03：移动卡片 Switch 命中区 / 分页项宽度（CSS 源断言） ─────
+describe('UserManagementPage 移动端点击目标（AR-381-01/03）', () => {
+  it('375 卡片容器挂 cx-mobile-cards，CSS 为其中 Switch 提供 36×24 命中区', async () => {
+    stubMatchMedia(true);
+    const { container } = renderPage();
+    await screen.findByText('alice');
+
+    expect(container.querySelector('.cx-mobile-cards')).toBeTruthy();
+    const css = readFileSync('src/styles/console-lists-v5.css', 'utf-8');
+    // 卡片内 Switch：::after inset -4px → 28×16 视觉尺寸的有效命中区 36×24。
+    expect(css).toMatch(/\.cx-mobile-cards \.ant-switch::after\s*\{[^}]*inset:\s*-4px/);
+    // 分页项 <a> 22px → 至少 24px。
+    expect(css).toMatch(/\.cx-mobile-cards \.ant-pagination-item a\s*\{[^}]*min-width:\s*24px/);
+  });
+
+  it('1440 桌面表仍渲染表格（卡片规则不外溢）', async () => {
+    stubMatchMedia(false);
+    renderPage();
+    expect(await screen.findByText('alice')).toBeTruthy();
+    expect(document.querySelector('.ant-table')).toBeTruthy();
+    expect(document.querySelector('.cx-mobile-cards')).toBeNull();
   });
 });
 

@@ -6,7 +6,7 @@
  * 死信 replay（成功删行 + 失败保留文案）/ 纯函数 failureStats。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
@@ -50,6 +50,17 @@ if (!g.ResizeObserver) {
 if (!window.matchMedia) {
   window.matchMedia = ((q: string) => ({
     matches: false, media: q, onchange: null,
+    addListener: () => {}, removeListener: () => {},
+    addEventListener: () => {}, removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+/** useIsMobile 桩：仅 `(max-width: 768px)` 命中移动端分支。 */
+function stubMatchMedia(isMobile: boolean) {
+  window.matchMedia = ((q: string) => ({
+    matches: isMobile && q.includes('max-width: 768px'),
+    media: q, onchange: null,
     addListener: () => {}, removeListener: () => {},
     addEventListener: () => {}, removeEventListener: () => {},
     dispatchEvent: () => false,
@@ -121,6 +132,7 @@ async function selectEventOption(label: string) {
 }
 
 beforeEach(() => {
+  stubMatchMedia(false);
   vi.clearAllMocks();
   mocked.list.mockResolvedValue([subRow()]);
   mocked.listDeadLetters.mockResolvedValue({ data: [deadLetterRow()], total: 1 });
@@ -134,6 +146,26 @@ afterEach(() => {
 });
 
 describe('FEAT-15 EventSubscriptionsSettings', () => {
+  it('375：订阅/死信两张表转移动卡片，URL/状态/操作可见（AR-381-05）', async () => {
+    stubMatchMedia(true);
+    renderPage();
+
+    expect(await screen.findByTestId('sub-mobile-list')).toBeTruthy();
+    const subCard = await screen.findByTestId('sub-mobile-card-e1111111-1111-4111-8111-111111111111');
+    expect(subCard.textContent).toContain('https://ci.example.com/hooks');
+    expect(subCard.textContent).toContain('启用');
+    expect(within(subCard).getByTestId('sub-enabled-e1111111-1111-4111-8111-111111111111')).toBeTruthy();
+    expect(within(subCard).getByTestId('sub-edit-e1111111-1111-4111-8111-111111111111')).toBeTruthy();
+    // 桌面订阅表与死信表都不渲染（无 .ant-table 内滚）。
+    expect(screen.queryByTestId('sub-table')).toBeNull();
+    expect(screen.queryByTestId('dead-letter-table')).toBeNull();
+
+    expect(await screen.findByTestId('dead-letter-mobile-list')).toBeTruthy();
+    const dlCard = await screen.findByTestId('dead-letter-mobile-card-d1111111-1111-4111-8111-111111111111');
+    expect(dlCard.textContent).toContain('connect ECONNREFUSED');
+    expect(within(dlCard).getByTestId('dead-letter-replay-d1111111-1111-4111-8111-111111111111')).toBeTruthy();
+  });
+
   it('渲染订阅列表：事件类型 Tag / URL / secret 恒脱敏提示 / 投递状态', async () => {
     renderPage();
     await waitFor(() => expect(screen.getByText('https://ci.example.com/hooks')).toBeTruthy());

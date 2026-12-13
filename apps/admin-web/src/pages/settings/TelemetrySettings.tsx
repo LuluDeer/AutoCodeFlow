@@ -29,6 +29,8 @@ import { Modal as confirmModal } from '../../utils/modal';
 import { formatDateTime } from '../../utils/timeFormat';
 import StateError from '../../components/StateError';
 import TelemetryMobileList from './TelemetryMobileList';
+import { useListTableCompact } from '../task-list/useListTableCompact';
+import { resizeColumns } from './tableColumns';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import '../../i18n';
 
@@ -78,6 +80,8 @@ const COVERAGE_TAG_COLOR: Record<TelemetryStatus['coverage'], string> = {
 export default function TelemetrySettings() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  // AR-389-01：<1440 收紧四列宽度（700→600），信息不删；移动端卡片用全列。
+  const isCompactTable = useListTableCompact() && !isMobile;
   const isAdmin = useAuthStore((s) => isAdminUser(s.user));
   const qc = useQueryClient();
   /** null = 无待确认操作；true/false = 待写入的 optIn 值（Popconfirm 的载荷）。 */
@@ -186,6 +190,9 @@ export default function TelemetrySettings() {
       },
     },
   ];
+  const visibleColumns = isCompactTable
+    ? resizeColumns(columns, { installId: 240, optIn: 100, optedAt: 150, source: 110 })
+    : columns;
 
   return (
     <Card
@@ -288,10 +295,11 @@ export default function TelemetrySettings() {
               loading={isLoading}
               dataSource={status?.installs ?? []}
               rowKey="installId"
-              columns={columns}
+              columns={visibleColumns}
               size="small"
               pagination={false}
-              scroll={{ x: 700 }}
+              className={isCompactTable ? 'sys-table-compact' : undefined}
+              scroll={{ x: isCompactTable ? 600 : 700 }}
               locale={{ emptyText: t('sysSettings.telemetry.empty') }}
             />
           )}

@@ -54,13 +54,14 @@ vi.mock('../api/employee-desk', () => ({
   fetchEmployeeSessions: vi.fn(),
 }));
 
+const EMPLOYEE_ID = '4b1b6250-e1ab-40b7-9cd5-cc00b26bf743';
 const SESSION_ID = '33333333-3333-4333-8333-333333333333';
 const EMPLOYEE_SESSION_ID = 'emp-sess-1';
 const HISTORY_SESSION_1 = 'hist-sess-1';
 const HISTORY_SESSION_2 = 'hist-sess-2';
 
 const EMPLOYEE = {
-  employeeId: 'emp-1',
+  employeeId: EMPLOYEE_ID,
   name: '财务小美',
   title: '财务',
   avatar: null,
@@ -170,7 +171,7 @@ beforeEach(async () => {
     threadId: 'thread-1',
     status: 'pending',
     kind: 'employee_chat',
-    employee: { id: 'emp-1', name: '财务小美', version: 3 },
+    employee: { id: EMPLOYEE_ID, name: '财务小美', version: 3 },
   } as never);
   vi.mocked(fetchEmployeeSessions).mockReset().mockResolvedValue({
     data: [...HISTORY],
@@ -215,6 +216,29 @@ describe('草稿态员工历史会话', () => {
     // 草稿态与历史面板一并退出。
     expect(screen.queryByTestId('workbench-employee-chip')).toBeNull();
     expect(screen.queryByTestId('workbench-employee-history')).toBeNull();
+  });
+
+  it('共享存储已恢复同一会话时，点击员工历史仍展示正文', async () => {
+    window.localStorage.setItem('workbench.sessionId', HISTORY_SESSION_1);
+    vi.mocked(getWorkbenchSession).mockResolvedValue({
+      ...detail(),
+      sessionId: HISTORY_SESSION_1,
+      kind: 'employee_chat',
+      status: 'running',
+      stepCount: 1,
+      steps: [{ seq: 1, role: 'user', content: '汇总本周真实工作', contentPreview: null, createdAt: null }],
+    } as never);
+    await renderPage();
+    await screen.findByText('汇总本周真实工作');
+    fireEvent.click(await screen.findByTestId('workbench-rail-employee'));
+    const [row] = await screen.findAllByTestId('workbench-employee-history-row');
+    expect(screen.queryByText('汇总本周真实工作')).toBeNull();
+
+    fireEvent.click(row);
+    await screen.findByText('汇总本周真实工作');
+    expect(getWorkbenchSession).toHaveBeenCalledTimes(1);
+    expect(createSseClientMock).toHaveBeenCalledTimes(1);
+    expect(new URLSearchParams(window.location.search).get('session')).toBe(HISTORY_SESSION_1);
   });
 
   it('无历史会话时空态可见', async () => {
@@ -263,7 +287,7 @@ describe('草稿态员工历史会话', () => {
     await submitPrompt('帮我看一下本周失败的执行');
 
     await waitFor(() => {
-      expect(startEmployeeSession).toHaveBeenCalledWith('emp-1', {
+      expect(startEmployeeSession).toHaveBeenCalledWith(EMPLOYEE_ID, {
         prompt: '帮我看一下本周失败的执行',
       });
     });

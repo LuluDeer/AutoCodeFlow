@@ -264,6 +264,34 @@ export type TaskExecutionStatus =
   | 'cancelled';
 
 /**
+ * ADR-048（S0-c）：执行触发来源事实源。与后端
+ * `ExecutionTriggerSource` 枚举逐字一致；存量行该字段为 null，读面回退
+ * `triggerType`（见 ExecutionInfoCard / execTableColumns）。
+ */
+export type ExecutionTriggerSource = NonNullable<
+  components['schemas']['TaskExecutionResponseDto']['triggerSource']
+>;
+
+/**
+ * ADR-048：`task_executions.trigger_context` 的读面形状。
+ *
+ * 这是后端落库的 actor 侧上下文（`source` / `correlationId` /
+ * `parentExecutionId` 在独立列，不在本对象内）。全部字段可空：内部 tool
+ * binder 在缺少会话上下文时如实留空，前端不得据此伪造主体。
+ */
+export type ExecutionTriggerContext = NonNullable<
+  components['schemas']['TaskExecutionResponseDto']['triggerContext']
+> & {
+  actorType?: string;
+  actorId?: string | number | null;
+  actorLabel?: string | null;
+  principalId?: number | null;
+  apiKeyId?: number | null;
+  agentSessionId?: string | null;
+  client?: string | null;
+};
+
+/**
  * P1-1：任务列表行内联的最近一次真实执行摘要。类型直接派生自生成 schema
  * `TaskLastExecutionSummaryDto`（不另建手写 interface，避免 web-type-drift 棘轮）。
  * duration 单位毫秒，与执行行 duration 同口径；startTime 可能为空（排队中），
@@ -277,6 +305,17 @@ export interface TaskExecution {
   taskName: string;
   status: TaskExecutionStatus;
   triggerType: string;
+  /**
+   * ADR-048（S0-c）：触发来源事实源。null = ADR-048 迁移前的存量行，读面按
+   * `triggerSource ?? triggerType` 回退；不要把它当必填字段。
+   */
+  triggerSource?: ExecutionTriggerSource | null;
+  /** ADR-048：结构化触发者上下文；null = 存量行或未采集。 */
+  triggerContext?: ExecutionTriggerContext | null;
+  /** ADR-048：贯穿一次业务请求的关联 id（服务端生成/继承）；null = 存量行。 */
+  correlationId?: string | null;
+  /** ADR-048：直接因果父执行 id（依赖扇出等）；无父为 null。 */
+  parentExecutionId?: string | null;
   executorAddress?: string | null;
   /**
    * ADR-017 阶段 3（决策 §7 读面富化）：派发到的执行器**行身份**

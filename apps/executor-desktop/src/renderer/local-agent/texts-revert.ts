@@ -30,6 +30,10 @@ export type RevertKey =
   | 'revert.fail.invalid_input'
   | 'revert.fail.bridge_unavailable'
   | 'revert.disabled.title'
+  | 'change.entry.count'
+  | 'change.entry.view'
+  | 'change.entry.noCheckpoint'
+  | 'change.entry.unsupported'
   | 'revert.summary.title'
   | 'revert.summary.empty'
   | 'revert.summary.seq'
@@ -91,6 +95,10 @@ const ZH: Record<RevertKey, string> = {
   'revert.fail.invalid_input': '撤销参数不合法',
   'revert.fail.bridge_unavailable': '桥不可用（或当前会话上下文缺失），请更新执行器',
   'revert.disabled.title': '当前变更不可安全撤销（已脱敏 / 已截断 / 桥不可用）',
+  'change.entry.count': '本次改动了 {0} 个文件',
+  'change.entry.view': '查看',
+  'change.entry.noCheckpoint': '该步骤不可回退（旧会话缺少步骤 ID）',
+  'change.entry.unsupported': '当前构建不支持撤销',
   'revert.summary.title': '本会话改动',
   'revert.summary.empty': '本会话暂无可撤销改动',
   'revert.summary.seq': '第 {0} 步 · {1}',
@@ -151,6 +159,10 @@ const EN: Record<RevertKey, string> = {
   'revert.fail.invalid_input': 'Invalid revert request',
   'revert.fail.bridge_unavailable': 'Bridge unavailable (or no session context) — update the executor',
   'revert.disabled.title': 'This change cannot be reverted safely (redacted / truncated / bridge unavailable)',
+  'change.entry.count': 'Changed {0} file(s)',
+  'change.entry.view': 'View',
+  'change.entry.noCheckpoint': 'This step cannot be rewound (legacy step has no ID)',
+  'change.entry.unsupported': 'Undo is not supported in this build',
   'revert.summary.title': 'Changes in this session',
   'revert.summary.empty': 'No revert-able changes in this session',
   'revert.summary.seq': 'Step {0} · {1}',

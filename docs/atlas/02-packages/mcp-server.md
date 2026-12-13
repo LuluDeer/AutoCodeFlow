@@ -73,7 +73,7 @@ packages/mcp-server/
 | `update_task` | taskId + PATCH 字段（含 executorId 可置 null、executeMode、executorGroup/Tags 等） | 部分更新；executorId 与 broadcast 互斥（400） |
 | `list_task_versions` / `rollback_task_version` / `compare_task_versions` | taskId（三者必填）；rollback 另需 versionId；compare 另需 versionId1, versionId2（均必填） | 版本史 / 回滚 / 字段级 diff |
 | `list_executions` | taskId?/status?/page?/pageSize? | 列执行（status: pending/running/success/failed/timeout/killed/cancelled） |
-| `get_execution` | executionId | 执行详情 + AI 分析（若有）；日志已剥离，用 `get_execution_logs` 分页 |
+| `get_execution` | executionId, waitSeconds?(0–60), fromLine?, includeProgress? | 执行详情 + AI 分析（若有）；`waitSeconds` 等服务端轮询到终态，`includeProgress` 返回状态派生进度 + 内联日志页，日志已剥离，用 `get_execution_logs` 继续分页 |
 | `analyze_execution` | taskId, executionId | 触发 AI 失败分析 |
 | `get_execution_stats` | taskId | 成功率/平均时长/近 20 次 |
 | `suggest_schedule` | taskId | AI 建议 cron |

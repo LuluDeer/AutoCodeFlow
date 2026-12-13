@@ -20,6 +20,17 @@ import { checkPathWithinDomains } from '../path-domain';
 
 export const AGENT_WORKSPACE_DIRNAME = 'agent-workspace';
 
+/** DL-18：列表上限可注入，但硬顶 500；候选样本另设上限只为排序留出全量视野。 */
+export const AGENT_LIST_MAX = 200;
+export const AGENT_LIST_HARD_CAP = 500;
+const AGENT_SCAN_MAX = 5000;
+
+/** 把外部注入的 max 收敛到 [1, 500]；非法值回落默认 200。 */
+function clampAgentListMax(max: unknown): number {
+  if (typeof max !== 'number' || !Number.isFinite(max)) return AGENT_LIST_MAX;
+  return Math.min(AGENT_LIST_HARD_CAP, Math.max(1, Math.trunc(max)));
+}
+
 /** assignmentId 与执行 id 同款字符集（防路径穿越载荷）。 */
 const ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
@@ -122,12 +133,18 @@ export function toWorkspaceRelative(workspaceRoot: string, absPath: string): str
  * 悄悄扩大，而 `resolveWithinWorkspace` 那道闸完全管不到（它只校验**输入**
  * 路径，不校验 walk 到达的路径）。readdirSync 的 `withFileTypes` 给出
  * `isSymbolicLink()`，据此跳过而不是跟随。
+ *
+ * DL-18：先收集全量候选、排序，再按 max 截断——旧实现在每个目录
+ * `entries.slice(0, 200)` 后才排序，260 个文件的真机场景会把排序靠后的
+ * 产物直接漏掉，而不是「列出最重要的 200 个」。
  */
-export function listWorkspaceFiles(workspaceRoot: string, sub: string = '.'): string[] {
+export function listWorkspaceFiles(workspaceRoot: string, sub: string = '.', max: number = AGENT_LIST_MAX): string[] {
   const abs = resolveWithinWorkspace(workspaceRoot, sub);
   if (!abs.ok) return [];
   if (!fs.existsSync(abs.path)) return [];
   const out: string[] = [];
+  let total = 0;
+  const cap = clampAgentListMax(max);
   const walk = (dir: string, prefix: string, depth: number): void => {
     if (depth > 4) return; // 深度上限：防环形/超深目录拖垮探测
     let entries: fs.Dirent[];
@@ -136,16 +153,28 @@ export function listWorkspaceFiles(workspaceRoot: string, sub: string = '.'): st
     } catch {
       return;
     }
-    for (const e of entries.slice(0, 200)) {
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
       const rel = prefix === '' ? e.name : `${prefix}/${e.name}`;
       // 链接（含 junction）一律不跟随、也不列为目录——它可能指向域外。
       if (e.isSymbolicLink()) continue;
-      if (e.isDirectory()) walk(path.join(dir, e.name), rel, depth + 1);
-      else out.push(rel);
+      if (e.isDirectory()) {
+        walk(path.join(dir, e.name), rel, depth + 1);
+        continue;
+      }
+      total += 1;
+      if (out.length < AGENT_SCAN_MAX) out.push(rel);
     }
   };
   walk(abs.path, sub === '.' ? '' : sub, 0);
-  return out.sort();
+  out.sort();
+  const files = out.slice(0, cap);
+  // agent 侧不跨 IPC：元信息用不可枚举属性，保持 deepStrictEqual 等既有断言语义不变。
+  Object.defineProperties(files, {
+    truncated: { value: total > files.length, enumerable: false, configurable: true },
+    total: { value: total, enumerable: false, configurable: true },
+  });
+  return files;
 }
 
 /** 读取工作区内文本文件（大小上限 256KB——防超大文件塞爆 LLM 上下文）。 */

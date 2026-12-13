@@ -48,6 +48,7 @@ import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/179
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
 import { CreateSystemEmployeeGrants1790000000216 } from "../src/migrations/1790000000216-CreateSystemEmployeeGrants";
 import { AddThreadSystemPrincipal1790000000217 } from "../src/migrations/1790000000217-AddThreadSystemPrincipal";
+import { AddEmployeeClone1790000000231 } from "../src/migrations/1790000000231-AddEmployeeClone";
 import { AddAgentApprovalRevocation1790000000218 } from "../src/migrations/1790000000218-AddAgentApprovalRevocation";
 import { AddAgentActiveSessionGrantIndex1790000000220 } from "../src/migrations/1790000000220-AddAgentActiveSessionGrantIndex";
 import { CreateCapabilities1790000000103 } from "../src/migrations/1790000000103-CreateCapabilities";
@@ -132,6 +133,7 @@ const migrations = [
   new AddEmployeeGrantSystemPrincipal1790000000215(),
   new CreateSystemEmployeeGrants1790000000216(),
   new AddThreadSystemPrincipal1790000000217(),
+  new AddEmployeeClone1790000000231(),
   new AddAgentApprovalRevocation1790000000218(),
   new AddAgentActiveSessionGrantIndex1790000000220(),
   new CreateCapabilities1790000000103(),

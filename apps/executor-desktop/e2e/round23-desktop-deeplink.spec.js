@@ -84,6 +84,7 @@ async function clickHistoryNotification(app, payload) {
 test.describe('Round 23 桌面端真机缺陷', () => {
   test('A 无主窗时点任务通知：新窗必须选中深链执行，而不是最近一条', async () => {
     const userData = tmpDir('acf-r23-deeplink-');
+    fs.writeFileSync(path.join(userData, 'close-tip-shown.json'), JSON.stringify({ shown: true }));
     const workDir = tmpDir('acf-r23-work-');
     seedHistory(workDir);
     const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
