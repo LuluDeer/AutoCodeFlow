@@ -3358,3 +3358,11 @@
 - 交付：FM-01 行内删除确认 Esc 焦点（真机发现焦点丢 BODY，修 details 判据+activeElement 回退后 36/36）；FM-02 config:get 友好错误条；FM-03 CSP meta 去 frame-ancestors；FM-04 字号阶梯。
 - 验收：build 5s；最终矩阵 56/56；FM 独立 36/36；e2e 52/52；make check 3/3、i18n 551、size-caps 全绿。
 - 下一优先级：无已知候选；持续回归与用户反馈。
+
+
+### Round 396 — 2026-12-13（安全边界与数据生命周期高项）
+
+- 审计：安全 0 高（SEC-01 条件性中 + 3 低），数据生命周期 2 高/12 中/8 低。
+- 交付：DL-02 apiKey 掩码/保留/加密迁移（含 S9 真机 round-trip 缺陷修复）、DL-01 导出信封、DL-03/04/05 读面投影与注释；DL-08 历史游标分页（1000/1500 全可达）、DL-09 损坏 meta 错误行、DL-22 clearHistory 副作用。
+- 验收：build 4s；探针 20/20 + 6/6；e2e 52/52；独立 49/49；make check 4/4、i18n 556、size-caps 全绿。
+- 下一优先级：DL-06/07、DL-11~14、DL-17/18/21、SEC-01。

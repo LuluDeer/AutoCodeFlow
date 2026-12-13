@@ -9,7 +9,9 @@ import * as https from 'https';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { pickRecentMetaFiles } from './meta-files';
+// R396 DL-08/09/22：历史游标分页、损坏 meta 错误行与清空副作用统一在纯 Node
+// helper 中实现（本文件非注释已满，handler 只做 workDir 取值与二次确认）。
+import { clearHistoryArtifacts, emptyHistoryPage, readHistoryPage, type HistoryPageOptions } from './history-paging';
 // 用户报障（执行器应用显示不对）：应用清单必须按执行器**真实**的
 // apps/<appId>/releases/<version>-<deploymentId>/ 布局解析，而不是把
 // appRoot 的直接子目录（releases/tmp/current）当成部署。见该模块头注。
@@ -952,11 +954,12 @@ export function registerIpcHandlers(): void {
   });
 
   // ── 配置导出 / 导入（审计确认的低成本高价值项）────────────────────────
-  // 导出**只**取 getAllMasked()：token 以掩码哨兵 `******` 落盘、绝不落明文
-  // （SEC-NEW-1 同一姿态），buildConfigExportPayload 在运行时把"喂进明文"
-  // 的调用侧 bug 当场炸出来。导入是任意外部内容，与渲染层表单不同：
-  // parseImportedConfig 先做形状校验 + 白名单过滤 + 掩码/空 token 剥离，
-  // 再走与「保存配置」完全同一条 sanitizeConfigInput → save 链路。
+  // R396 / DL-01~04：导出取 getAllMasked()（统一读面投影——类型钳制、密钥
+  // 掩码、未知字段/用户视图/本机绝对路径不跨桥），buildConfigExportPayload
+  // 钉住"喂进明文就炸"并封装 format/version/exportedAt 信封；导入经
+  // parseImportedConfig 先校验信封与版本（未知/不支持版本拒绝并回显错误），
+  // 再做白名单过滤 + 掩码/空 token 剥离，最后走同一条 sanitizeConfigInput →
+  // save 保存链路。旧无信封文件仅显式兼容并迁移。
   ipcMain.handle('config:export', async () => {
     const result = await dialog.showSaveDialog({
       // F-27：标题随界面语言走（下同——导入/诊断/执行日志导出对话框）。
@@ -1292,33 +1295,12 @@ export function registerIpcHandlers(): void {
   });
 
   // ── 历史记录 & 日志 ────────────────────────────────────
-  ipcMain.handle('history:get', async () => {
+  ipcMain.handle('history:get', async (_event, options?: HistoryPageOptions) => {
     const workDir = configStore.get('workDir') as string | undefined;
-    if (!workDir) return [];
-    const metaDir = path.join(workDir, 'meta');
-    if (!fs.existsSync(metaDir)) return [];
-    try {
-      // NETOPT-D P2-D7: 与 notifier 共享 pickRecentMetaFiles（mtime 倒序 +
-      // 并行 stat + 逐条容错）——此前两处各写一份、选取语义漂移（notifier
-      // 字典序取前 N、这里自己排序）。
-      // NETOPT-E P3-3: 候选**无截断**（D2 后 readdir 读全量、BATCH=200 仅并发
-      // 分批，不再有"stat 上限 2000 粗挡"——注释曾写旧语义）；读取成本依赖
-      // 下游 retention（meta TTL 清扫）。文件解析也异步化（fs.promises + 
-      // Promise.all）：≤500 个 meta 的同步 readFileSync 会让 Electron 主线程
-      // 在打开历史页时阻塞数百 ms，与"零同步 stat"目标同向。
-      const files = await pickRecentMetaFiles(metaDir, 500);
-      const parsed = await Promise.all(
-        files.map(async (f: string) => {
-          try {
-            return JSON.parse(await fs.promises.readFile(path.join(metaDir, f), 'utf-8'));
-          } catch { return null; }
-        }),
-      );
-      const records = parsed.filter(Boolean) as Array<{ startTime?: number }>; // R196：收窄 JSON.parse 的 any
-      // sort by startTime desc
-      records.sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
-      return records;
-    } catch { return []; }
+    if (!workDir) return options ? emptyHistoryPage() : [];
+    return options
+      ? readHistoryPage(path.join(workDir, 'meta'), options)
+      : readHistoryPage(path.join(workDir, 'meta'));
   });
 
   // 读取主进程当天的历史日志（用于主窗口启动时加载历史）
@@ -1353,13 +1335,7 @@ export function registerIpcHandlers(): void {
     }
     const workDir = configStore.get('workDir') as string | undefined;
     if (!workDir) return { ok: false };
-    const metaDir = path.join(workDir, 'meta');
-    if (!fs.existsSync(metaDir)) return { ok: true };
-    try {
-      const files = fs.readdirSync(metaDir).filter((f: string) => f.endsWith('.json'));
-      files.forEach((f: string) => fs.unlinkSync(path.join(metaDir, f)));
-      return { ok: true };
-    } catch (e: unknown) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    return clearHistoryArtifacts(path.join(workDir, 'meta'), workDir);
   });
 
   ipcMain.handle('log:read', (_event, executionId: string, fromLine: number = 0) => {

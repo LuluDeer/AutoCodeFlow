@@ -24,10 +24,10 @@ import {
   diagnosticReportFileName, execLogExportFileName, exportTextTooLarge, formatBytesHuman,
   logExportTooLarge, parseImportedConfig, sanitizeExportFilename,
 } from './export-flows';
+// R396 / DL-01~04：信封/导出/读面断言本体在纯模块内（本文件受 size-caps 基线约束）。
+import { runConfigExportChecks } from './config-read-projection';
 
-function read(rel: string): string {
-  return fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf-8');
-}
+function read(rel: string): string { return fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf-8'); }
 
 /** R381：导出文件名与通用文本导出上限（独立函数，控制 main 函数体体量）。 */
 function checkExportNamesAndText(): void {
@@ -50,20 +50,15 @@ function checkExportNamesAndText(): void {
 
 function main(): void {
   checkExportNamesAndText();
+  runConfigExportChecks(); // R396 / DL-01~04：信封、版本拒绝、掩码导出、DL-04 剔除
 
   // ── 2. 导出载荷守卫：掩码之外的真实 token / 加密信封一律拒绝导出 ────
   {
     const maskedCfg = { executorToken: EXPORT_TOKEN_MASK, adminApiUrl: 'http://x' };
-    assert.strictEqual(
-      buildConfigExportPayload(maskedCfg),
-      maskedCfg,
-      '导出载荷必须透传入参（不复制不改写，与 getAllMasked 读面同一对象语义）',
-    );
-    assert.strictEqual(
-      buildConfigExportPayload({ executorToken: '' }).executorToken,
-      '',
-      '空 token（未配置过密钥的机器）允许导出',
-    );
+    assert.strictEqual((buildConfigExportPayload(maskedCfg).config as Record<string, unknown>).executorToken, EXPORT_TOKEN_MASK,
+      'DL-01: 导出信封正文保留掩码 token（入参不被改写）');
+    assert.strictEqual((buildConfigExportPayload({ executorToken: '' }).config as Record<string, unknown>).executorToken, '',
+      '空 token（未配置过密钥的机器）允许导出');
     assert.throws(
       () => buildConfigExportPayload({ executorToken: 'real-plaintext-secret' }),
       /unmasked/,

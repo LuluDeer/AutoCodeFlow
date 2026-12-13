@@ -47,6 +47,8 @@ import { createHistoryTexts } from './history/history-copy';
 import { useHistoryDeepLinkScroll } from './history/use-history-deep-link-scroll';
 import { historyWindowView } from './history/history-window';
 import HistoryWindowNotice from './history/HistoryWindowNotice';
+import HistoryPagingFooter from './history/HistoryPagingFooter';
+import { useHistoryPaging } from './history/use-history-paging';
 
 const t = createHistoryTexts(createCfgTexts(resolveRendererLocale(() => navigator.language)));
 
@@ -420,6 +422,7 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
 // ────────────────────────────────────────────────────────────
 export default function HistoryPage({ active }: { active: boolean }) {
   const [records, setRecords] = useState<ExecRecord[]>([]);
+  const [historyEpoch, setHistoryEpoch] = useState(0);
   // T2：面板可见且有 running 行时每秒推进，时长不再冻结到 60s 兜底刷新。
   // 必须在任何条件分支之前调用（React hooks 规则）。
   const nowMs = useNowTicker(active, records);
@@ -433,6 +436,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
   const [confirmingClear, setConfirmingClear] = useState(false);
   // 行内操作反馈（定位日志失败等）——静默失败会让用户以为按钮坏了。
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const olderPaging = useHistoryPaging<ExecRecord>({ records, setRecords, resetToken: historyEpoch, onNotice: setNotice });
 
   // ── 过滤 / 搜索（沿用既有能力，任务筛选改为台账的一个维度）──
   const [query, setQuery] = useState('');
@@ -530,6 +534,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
     // 完成者会让列表短暂回退旧数据（乱序竞态）。对齐 StatusWindow agent
     // 轮询的 inFlight 守卫先例：在飞时丢弃本次触发（下一次兜底轮询会补上）。
     if (loadInFlight.current) return;
+    setHistoryEpoch((epoch) => epoch + 1);
     // 后台轮询不切 loading：空列表下每 5s 闪烁「加载中...」会掩盖空态。
     if (!background) setLoading(true);
     loadInFlight.current = true;
@@ -656,11 +661,12 @@ export default function HistoryPage({ active }: { active: boolean }) {
       // 不进顶部 error 条（原先的 throw 会把「取消」呈现成「清除失败」红条）。
       if (!result.ok && result.canceled) return;
       if (!result.ok) throw new Error(t('history.notice.clearFail'));
+      setHistoryEpoch((epoch) => epoch + 1);
       setRecords([]);
       setSelectedId(null);
       setError(null);
       autoExpanded.current = false;
-      setNotice({ kind: 'ok', text: t('history.notice.cleared') });
+      setNotice({ kind: 'ok', text: t('history.notice.cleared', result.deleted?.meta ?? records.length, result.deleted?.logs ?? 0, result.deleted?.artifacts ?? 0) });
     } catch (err) {
       setError(ipcErrorMessage(err));
     } finally {
@@ -1219,6 +1225,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
             {ledger.length <= visibleCount && ledger.length > INITIAL_VISIBLE_RUNS && (
               <div className="historyx-end">{t('historyx.allShown')}</div>
             )}
+            <HistoryPagingFooter paging={olderPaging} />
           </div>
 
           <HistoryDetailPanel

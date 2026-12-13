@@ -38,6 +38,22 @@
 
 ---
 
+## 本次交接（2026-12-13 第 396 轮 · 安全边界审计 + 数据生命周期两条高修复）
+
+- **范围**。客户端 2 份只读审计（安全/隐私、数据生命周期）+ 2 个实现切片（配置密钥泄露、历史 500 上限）。最高达到**真机级**。
+- **安全审计**：静态守卫 40/40、真机有界探针 20/20、8 次恶意 IPC 捕获；**0 高危**。SEC-01（中，条件性残余）：sender 闸只校验 frame+URL、不做 channel 能力分级，若渲染层同源代码执行则 99 个高能力方法仍可调（当前零 `href`/`<a>`/XSS sink 与 CSP 收敛，属纵深防御债）；SEC-02 safeStorage 同步 API 弃用告警、SEC-03 少量 IPC 错误原文、SEC-04 被拒路径入日志（低）。
+- **数据审计（真机夹具）**：22 条候选，2 高 / 12 中 / 8 低。本轮修复：
+  - **DL-02（高）明文 provider apiKey**：`config:get` 统一掩码投影，导出/桥无明文；执行器专用仅主进程读面取真值；掩码/空 apiKey 保存保留旧密钥，明文落盘前加密迁移；剔除 acfConsoleSession/recentWorkspaces/personalNode。真机验收中**发现并修复** S9 存量明文 key 在 ConfigPage 掩码 round-trip 后丢失的问题（`config-store.ts` 两个掩码分支补 `prev.apiKey` 兜底 + 加密迁移 + origin 闸），修复后磁盘 `apiKeyEnc=enc:ss:...`、明文消失。
+  - **DL-01/03/04/05**：导出信封 `format:'acf-config'/version:1/exportedAt`，导入校验版本（旧无信封显式兼容）；读面白名单投影 + 类型钳制，未知字段不进 renderer/不残留磁盘；修正 uiLanguage 注释漂移。
+  - **DL-08（高）历史 500 上限**：`history:get` 游标分页 `{before,limit}` → `{records,readErrors,nextBefore,hasMore,total}`；preload `getHistoryBefore`，renderer 真分页追加；1000/1500 条旧记录全部可达、无重复、DOM 仍 ≤300 行，无参调用兼容 StatusWindow。
+  - **DL-09**：损坏 meta 生成 `status='error'` 行 + 「N 条执行记录读取失败」提示，partial 行补齐必填字段不再空白。
+  - **DL-22**：clearHistory 同步删除 meta + 白名单内日志/产物，工作区文件保留，UI ledger/选中/详情/日志缓冲清空；原生二次确认保留。
+- **验收**。全量 build 4s exit 0（13:45 产物）；config 探针 20/20、history 探针 6/6；全量 e2e **52/52**（白名单补 `getHistoryBefore`）；独立复核 **49/49**（DL-02 S9 round-trip、DL-08 1000/1500 全可达、DL-09/22、回归全过）；`make check` 4/4、i18n **556 键**、size-caps 全绿（99 基线未动）。
+- **剩余候选**：DL-06/07（损坏会话静默消失、index 写失败顺序）、DL-11/12/13/14（日志末行/EACCES/totalLines 估算/多字节游标）、DL-17/18/21（上下文预算恢复、200 文件上限提示、工作台配置热更新）为中；DL-04~20 若干低；SEC-01~04 为纵深防御债。
+- **下一优先级**：DL-06/07 会话持久化可靠性 → DL-11~14 日志读取诚实性 → DL-17/18/21 上下文与跨窗一致性 → SEC-01 channel capability tier 设计评估。
+
+---
+
 ## 本次交接（2026-12-13 第 394 轮 · 客户端最终全矩阵与 FM-01~04 收口）
 
 - **范围**。桌面客户端只读最终矩阵（7 Tab × 1440/1024/760/375 × 亮暗 = **56/56 PASS**，0 高 0 中）+ 1 个实现切片（FM-01~04 低）。最高达到**真机级**。

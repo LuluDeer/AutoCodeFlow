@@ -371,6 +371,8 @@ export interface ElectronApiBridge {
 
   // ── 历史 ──
   getHistory: () => Promise<any>;
+  /** R396 DL-08：游标取更早执行；before 来自上一页 nextBefore（或最旧记录时间）。 */
+  getHistoryBefore: (before: number | string) => Promise<any>;
   onHistoryChanged: (cb: () => void) => () => void;
   onConfigChanged: (cb: () => void) => () => void;
   clearHistory: () => Promise<any>;

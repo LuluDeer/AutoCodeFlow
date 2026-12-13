@@ -997,7 +997,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveTheme: (mode: string) => ipcRenderer.invoke('theme:save', asString(mode)),
 
   // 历史记录 & 日志文件读取
-  getHistory: () => ipcRenderer.invoke('history:get'),
+  getHistory: () => ipcRenderer.invoke('history:get'), getHistoryBefore: (before: number | string) => ipcRenderer.invoke('history:get', { before }),
   // getHistory 推送化：meta 目录变更哨（主进程 fs.watch+debounce）→ 单向
   // 推送「有变化」，页面据此刷新一次；10s 轮询退役（60s 兜底保留）。
   onHistoryChanged: (cb: () => void) => {

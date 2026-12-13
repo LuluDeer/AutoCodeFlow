@@ -20,9 +20,11 @@ export interface HistoryRecordLike {
   workDir?: string;
   artifactPaths?: string[];
   envKeys?: string[];
+  /** R396 DL-09：损坏/字段不全的 meta 被补成错误行，供 UI 汇总读取失败数。 */
+  readError?: boolean;
 }
 
-export type HistoryStatus = 'running' | 'success' | 'failed' | 'canceled';
+export type HistoryStatus = 'running' | 'success' | 'failed' | 'canceled' | 'error';
 export type TerminalReason = 'canceled' | 'timeout' | 'killed' | 'failed';
 
 /** 键盘上下导航：ArrowDown/ArrowUp/Home/End 返回目标下标，其余返回 null。 */
@@ -107,6 +109,7 @@ export function statusTone(status?: string): string {
   if (status === 'failed') return 'is-failed';
   if (status === 'running') return 'is-running';
   if (status === 'canceled') return 'is-canceled';
+  if (status === 'error') return 'is-failed';
   return 'is-unknown';
 }
 

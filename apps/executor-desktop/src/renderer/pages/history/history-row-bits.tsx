@@ -16,7 +16,7 @@ export interface HistoryRowRecord {
   taskName: string;
   startTime: number;
   endTime?: number;
-  status?: 'running' | 'success' | 'failed' | 'canceled';
+  status?: 'running' | 'success' | 'failed' | 'canceled' | 'error';
   exitCode?: number;
   errorMessage?: string;
 }
@@ -36,12 +36,14 @@ export function historyStatusBadge(status?: string) {
   // 与「等待/启动中」语义冲突；统一状态色映射后运行中=蓝（badge-blue）。
   const map: Record<string, string> = {
     success: 'badge-success', failed: 'badge-error', running: 'badge-blue', canceled: 'badge-offline',
+    error: 'badge-error',
   };
   const labels: Record<string, string> = {
     success: t('history.status.success'),
     failed: t('history.status.failed'),
     running: t('history.status.running'),
     canceled: t('history.status.canceled'),
+    error: t('history.status.error'),
   };
   const cls = map[status || ''] || 'badge-offline';
   return <span className={`badge ${cls}`}>{labels[status || ''] || t('history.status.unknown')}</span>;
@@ -53,6 +55,7 @@ export function historyStatusText(status?: string): string {
     failed: t('history.status.failed'),
     running: t('history.status.running'),
     canceled: t('history.status.canceled'),
+    error: t('history.status.error'),
   };
   return labels[status || ''] || t('history.status.unknown');
 }

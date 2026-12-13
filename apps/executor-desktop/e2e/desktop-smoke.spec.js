@@ -174,7 +174,7 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'acfConsole.requestBinding', 'acfConsole.testConnection',
           'checkForUpdate', 'checkPort', 'clearHistory', 'closeWindow', 'createSession', 'decideApproval', 'deleteAppRelease',
           'deleteSession',
-          'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'exportTextFile', 'exportSession', 'getNotifierFailure', 'onUpdateNotAvailable', 'forkSession', 'getAgentStatus', 'getAutoLaunch',
+          'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'exportTextFile', 'exportSession', 'getNotifierFailure', 'onUpdateNotAvailable', 'getHistoryBefore', 'forkSession', 'getAgentStatus', 'getAutoLaunch',
           'getConfig', 'getHealthPanel', 'getHistory',
           'getLocalIPs', 'getProviders', 'getPythonEnvStatus', 'getRunningApps', 'getSession', 'getStatus', 'getTodayLogs',
           'getWindowState', 'getConnectionStatus', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'localAgentGetExecutorStatus', 'localAgentGetRunningApps', 'localAgentListDeployedApps', 'localAgentReadAppLog', 'localAgentStartApp', 'localAgentStopApp', 'listLocalPrograms', 'listSessions', 'listWorkspaceFiles', 'minimizeWindow',

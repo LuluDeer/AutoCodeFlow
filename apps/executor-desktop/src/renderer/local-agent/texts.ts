@@ -310,6 +310,13 @@ export const ZH = {
   // PERF-05：历史台账 300 行窗口的顶部/底部可见说明（zh/en 成对）。
   'historyx.window.notice': (size, from, to, total) =>
     `当前显示最近 ${size} 条（第 ${from}–${to} / 共 ${total} 条），使用筛选查看更早记录`,
+  // R396：游标分页 / 损坏 meta 错误行 / 清空范围（覆盖 i18n.ts 的旧「日志保留」文案）。
+  'history.status.error': '读取失败',
+  'history.notice.readErrors': (n) => `${n} 条执行记录读取失败，已标记为错误行`,
+  'historyx.loadOlderLoading': '加载更早…',
+  'history.clearConfirmDesc': '将删除历史记录、对应日志与白名单内的执行产物；工作区文件不会被删除。',
+  'history.notice.cleared': (meta, logs, artifacts) =>
+    `已清除 ${meta} 条记录、${logs} 个日志、${artifacts} 个产物（工作区文件未删除）`,
 } as const satisfies Record<string, TextEntry>;
 
 export const EN = {
@@ -606,6 +613,13 @@ export const EN = {
   // PERF-05: 300-row history window notice (same keys/order as ZH).
   'historyx.window.notice': (size, from, to, total) =>
     `Showing the latest ${size} rows (rows ${from}–${to} of ${total}); use filters to view earlier records.`,
+  // R396: cursor paging / corrupt-meta rows / clear scope (overrides the old "logs kept" copy).
+  'history.status.error': 'Read failed',
+  'history.notice.readErrors': (n) => `${n} execution record(s) failed to load and are marked as error rows`,
+  'historyx.loadOlderLoading': 'Loading earlier…',
+  'history.clearConfirmDesc': 'History records, their logs and allow-listed artifacts will be deleted. Workspace files are not touched.',
+  'history.notice.cleared': (meta, logs, artifacts) =>
+    `Cleared ${meta} records, ${logs} logs and ${artifacts} artifacts (workspace files untouched)`,
 } as const satisfies Record<keyof typeof ZH, TextEntry>;
 
 export type LtKey = keyof typeof ZH;

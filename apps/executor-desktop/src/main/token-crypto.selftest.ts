@@ -499,7 +499,31 @@ function configStoreWriteGateCases(): void {
     assert.throws(() => cfg.setRaw('localAgentProviders', []), /专用写入方法/, '7f setRaw 不得绕过 provider 写入闸');
   }
 
-  // 7g. ADR-012 降级路径不被新闸误伤：无 keyring 且非严格模式时允许明文 provider key
+  // 7g. R396 / DL-02：ConfigPage 保存 round-trip —— 掩码 apiKey 不覆盖存量密钥
+  //     真机 S9 的明文 apiKey 字段按 executorToken 同语义处理（掩码/空保留，真实值加密迁移）。
+  {
+    setSafeStorageLoader(okAdapter);
+    const { cfg, store } = fresh();
+    const envelope = encryptToken('sk-roundtrip-secret')!;
+    cfg.setLocalAgentProviders([providerRecord({ apiKeyEnc: envelope })]);
+    const before = cfg.getLocalAgentProviders()[0];
+    assert.equal(before.apiKeyEnc, envelope, '7g 前置：真实信封已落盘');
+    // 模拟 ConfigPage 回写：磁盘读面掩码 + 历史明文 apiKey 字段 = 保留旧密钥。
+    cfg.setLocalAgentProviders([providerRecord({ apiKey: MASK })]);
+    const afterMask = cfg.getLocalAgentProviders()[0];
+    assert.equal(afterMask.apiKeyEnc, envelope, '7g 掩码 apiKey 回写不覆盖存量密钥');
+    assert.equal('apiKey' in afterMask, false, '7g 明文 apiKey 字段不残留磁盘');
+    assert.equal(JSON.stringify(store.data).includes('sk-roundtrip-secret'), false,
+      '7g 磁盘中真实密钥只以加密信封存在');
+    // 明文 apiKey（真机 S9 注入形态）保存时加密迁移，不原样落盘。
+    cfg.setLocalAgentProviders([providerRecord({ apiKey: 'sk-migrate-plain' })]);
+    const afterMigrate = cfg.getLocalAgentProviders()[0];
+    assert.equal(afterMigrate.apiKeyEnc, encryptToken('sk-migrate-plain'), '7g 明文 apiKey 保存时加密迁移');
+    assert.equal('apiKey' in afterMigrate, false, '7g 迁移后无明文 apiKey 字段');
+    assert.equal(JSON.stringify(store.data).includes('sk-migrate-plain'), false, '7g store 不含明文密钥');
+  }
+
+  // 7h. ADR-012 降级路径不被新闸误伤：无 keyring 且非严格模式时允许明文 provider key
   //     （与 executorToken 的降级姿态一致；有 keyring 时 7a 已证明明文必被拒）。
   {
     setSafeStorageLoader(unavailableAdapter);
