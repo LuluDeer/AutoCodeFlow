@@ -196,7 +196,7 @@ describe("EmployeeCloneService（假仓储）", () => {
     expect(clone.id).toBe("clone-existing");
     expect(repo.save).not.toHaveBeenCalled();
     expect(repo.update).toHaveBeenCalledWith(
-      { id: "clone-existing" },
+      { id: "clone-existing", status: "active" },
       { lastActiveAt: expect.any(Date) },
     );
   });
