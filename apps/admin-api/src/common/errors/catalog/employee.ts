@@ -235,6 +235,18 @@ export const EMPLOYEE_CODES = {
     zh: "员工分身 {{cloneId}} 不存在",
     en: "Employee clone {{cloneId}} not found",
   },
+  /** P1：员工本地文件一次性许可被拒绝（未授权 / 过期 / 主体不匹配）。 */
+  EMPLOYEE_LOCAL_FILE_DENIED: {
+    status: 403,
+    zh: "员工本地文件许可被拒绝",
+    en: "Employee local file access was denied",
+  },
+  /** P1：员工本地文件许可状态冲突（并发消费 / 状态已变 / 票据不可用）。 */
+  EMPLOYEE_LOCAL_FILE_STATE_CONFLICT: {
+    status: 409,
+    zh: "员工本地文件许可状态已变化，请重新发起",
+    en: "Employee local file access state changed; please retry",
+  },
   /** P1 S2：ADMIN 按 id 定位一条裁决，未找到时 404。 */
   EMPLOYEE_DECISION_NOT_FOUND: {
     status: 404,

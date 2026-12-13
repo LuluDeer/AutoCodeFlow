@@ -700,10 +700,10 @@
     "apps/admin-web/e2e/legacy/e2e-full.spec.js": {
       "owner": "guard-smith",
       "review_by": "2026-12-15",
-      "maxLines": 1770,
-      "why": "2026-11-04 实测 nonCommentLines=1675 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-28 第三轮重签】R5 legacy 路径与 settings 20/21、默认 PAUSED 夹具显式 ACTIVE 共补 21 非注释行，1675→1696；回滚值 1675。 | 【2026-11-29 CI 红灯修复重签 1696→1725（+29 行）】归属 guard 改为非属主统一 404 后，原 RBAC 用例 35/37 硬断言 403 导致 CI e2e-full 红；新增 expectBlocked(resp,label,[403,404]) 判定「403/404 都算被拦且包络 code===HTTP status、非 JSON/5xx 仍红」，并给两个用例补被拦后 approvalStatus 仍 pending_approval 的无副作用断言；no-token 仍严格 401、其余写面仍严格 403、375px 无溢出断言未动。全部新增行都是安全红线测试，未放宽任何断言，回滚值 1696。 | 【2026-12-04 Windows e2e 登录脆弱等待修复重签 1725→1770（+45 行）/ functionLines 23→30】login/loginAs 从裸 waitForFunction(等 /login 离开) 改为 waitForResponse 断言登录 2xx+accessToken/refreshToken 非空 + Node 侧 expect.poll 轮询 pathname/localStorage token（绕开 Windows headless rAF 节流）+ 失败现场快照（URL/alert/body/persisted）。新断言严格强于旧版（空 token 负向实测 exit 1），未跳过登录、未放宽任何用例断言；回滚值 1725/23。",
+      "maxLines": 1773,
+      "why": "2026-11-04 实测 nonCommentLines=1675 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-28 第三轮重签】R5 legacy 路径与 settings 20/21、默认 PAUSED 夹具显式 ACTIVE 共补 21 非注释行，1675→1696；回滚值 1675。 | 【2026-11-29 CI 红灯修复重签 1696→1725（+29 行）】归属 guard 改为非属主统一 404 后，原 RBAC 用例 35/37 硬断言 403 导致 CI e2e-full 红；新增 expectBlocked(resp,label,[403,404]) 判定「403/404 都算被拦且包络 code===HTTP status、非 JSON/5xx 仍红」，并给两个用例补被拦后 approvalStatus 仍 pending_approval 的无副作用断言；no-token 仍严格 401、其余写面仍严格 403、375px 无溢出断言未动。全部新增行都是安全红线测试，未放宽任何断言，回滚值 1696。 | 【2026-12-04 Windows e2e 登录脆弱等待修复重签 1725→1770（+45 行）/ functionLines 23→30】login/loginAs 从裸 waitForFunction(等 /login 离开) 改为 waitForResponse 断言登录 2xx+accessToken/refreshToken 非空 + Node 侧 expect.poll 轮询 pathname/localStorage token（绕开 Windows headless rAF 节流）+ 失败现场快照（URL/alert/body/persisted）。新断言严格强于旧版（空 token 负向实测 exit 1），未跳过登录、未放宽任何用例断言；回滚值 1725/23。 | 【2026-12-13 CI 红灯修复重签 1770→1773（+3 行）】R12 设置页二级导航后 AI Tab 属「平台配置」组，用例 21 需先点一级分组（+1）；用例 26/29 在 <1440 会触发紧凑列、executor 列被收起，需显式放宽到 1600 才能断言执行行展示执行器可读名（+2）。未跳过、未放宽任何断言，回滚值 1770。",
       "ceiling": {
-        "nonCommentLines": 1770,
+        "nonCommentLines": 1773,
         "functionLines": 30,
         "ctorParams": 0,
         "exports": 0,
