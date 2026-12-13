@@ -4,7 +4,7 @@
  * 相对时间与状态点；删除/导出/改名收进 hover 出现的 ⋯ 菜单。
  * 常驻新建表单、导出 JSON、显示已删除等开发者控件已移除（收进 ⋯ 菜单）。
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../../components/Icon';
 import {
   filterSessionsByStatus,
@@ -367,12 +367,50 @@ interface SessionRowProps {
   onNavigate: (event: React.KeyboardEvent<HTMLButtonElement>, id: string) => void;
 }
 
+type RowHandlers = Pick<
+  SessionRowProps,
+  | 'onSelect'
+  | 'onBeginRename'
+  | 'onRenameDraftChange'
+  | 'onCommitRename'
+  | 'onCancelRename'
+  | 'onExport'
+  | 'onAskDelete'
+  | 'onRemove'
+  | 'onRestore'
+  | 'onCancelDelete'
+  | 'onNavigate'
+>;
+
+/**
+ * PERF-06：父级每次渲染都会新建回调（LocalWorkbench 的内联箭头），直接传给
+ * React.memo(SessionRow) 会让 300 行全部失效。这里用 ref 保存最新实现、用
+ * useMemo 返回稳定代理，行组件浅比较即可命中；代理执行时读到的仍是最新闭包。
+ */
+function useStableRowHandlers(handlers: RowHandlers): RowHandlers {
+  const latest = useRef(handlers);
+  latest.current = handlers;
+  return useMemo<RowHandlers>(() => ({
+    onSelect: (id) => latest.current.onSelect(id),
+    onBeginRename: (item) => latest.current.onBeginRename(item),
+    onRenameDraftChange: (value) => latest.current.onRenameDraftChange(value),
+    onCommitRename: () => latest.current.onCommitRename(),
+    onCancelRename: () => latest.current.onCancelRename(),
+    onExport: (id) => latest.current.onExport(id),
+    onAskDelete: (id) => latest.current.onAskDelete(id),
+    onRemove: (id) => latest.current.onRemove(id),
+    onRestore: (id) => latest.current.onRestore(id),
+    onCancelDelete: () => latest.current.onCancelDelete(),
+    onNavigate: (event, id) => latest.current.onNavigate(event, id),
+  }), []);
+}
+
 /**
  * CR10-03：单行会话。会话行主体是列表唯一的 roving Tab 站（由父级传 tabIndex），
  * ⋯ 菜单 summary 退出 Tab 序（鼠标点击不变）；键盘可用 Shift+F10/ContextMenu 打开
  * 菜单并聚焦第一项，Esc 关菜单并把焦点还给行主体。双击重命名/删除确认原样保留。
  */
-function SessionRow({
+const SessionRow = React.memo(function SessionRow({
   item,
   selected,
   tabIndex,
@@ -546,7 +584,7 @@ function SessionRow({
       )}
     </li>
   );
-}
+});
 
 export default function SessionRail({
   sessions,
@@ -590,15 +628,15 @@ export default function SessionRail({
   });
 
   /** 状态筛选由页面组合层持有（CR-03：主区占位要读同一份可见结果）；query 仍在 controller。 */
-  const statusCounts = sessionStatusCounts(sessions);
-  const visibleSessions = filterSessionsByStatus(sessions, statusFilter);
-  const active = visibleSessions.filter((s) => isActiveStatus(s.status));
-  const recent = visibleSessions.filter((s) => !isActiveStatus(s.status));
+  const statusCounts = useMemo(() => sessionStatusCounts(sessions), [sessions]);
+  const visibleSessions = useMemo(() => filterSessionsByStatus(sessions, statusFilter), [sessions, statusFilter]);
+  const active = useMemo(() => visibleSessions.filter((s) => isActiveStatus(s.status)), [visibleSessions]);
+  const recent = useMemo(() => visibleSessions.filter((s) => !isActiveStatus(s.status)), [visibleSessions]);
 
   // WB-07：排队序号按当前可见列表顺序生成（纯函数原样提取，读屏/视觉同一口径）。
-  const queuedPositions = computeQueuedPositions(visibleSessions);
+  const queuedPositions = useMemo(() => computeQueuedPositions(visibleSessions), [visibleSessions]);
   // CR10-03：roving 顺序 = 实际渲染顺序（进行中分组在前、最近分组在后）。
-  const rovingSessions = [...active, ...recent];
+  const rovingSessions = useMemo(() => [...active, ...recent], [active, recent]);
   const rovingId = resolveRovingSessionId(rovingSessions, selectedId);
 
   /**
@@ -662,6 +700,25 @@ export default function SessionRail({
       .querySelector<HTMLButtonElement>(`[data-testid="wb-rail"] [data-session-id="${CSS.escape(target.id)}"] .wb-session-main`)
       ?.focus();
   }
+
+  function cancelRename(): void {
+    setRenamingId(null);
+  }
+
+  /** PERF-06：稳定行回调代理（见 useStableRowHandlers），浅比较才能真正跳过 300 行。 */
+  const rowHandlers = useStableRowHandlers({
+    onSelect,
+    onBeginRename: beginRename,
+    onRenameDraftChange: setRenameDraft,
+    onCommitRename: commitRename,
+    onCancelRename: cancelRename,
+    onExport,
+    onAskDelete,
+    onRemove,
+    onRestore,
+    onCancelDelete,
+    onNavigate: moveSessionFocus,
+  });
 
   function handleDrawerKey(event: React.KeyboardEvent<HTMLElement>): void {
     if (!drawerOpen) return;
@@ -730,17 +787,7 @@ export default function SessionRail({
         renameDraft={renameDraft}
         confirming={confirmDeleteId === item.id}
         busy={busy}
-        onSelect={onSelect}
-        onBeginRename={beginRename}
-        onRenameDraftChange={setRenameDraft}
-        onCommitRename={commitRename}
-        onCancelRename={() => setRenamingId(null)}
-        onExport={onExport}
-        onAskDelete={onAskDelete}
-        onRemove={onRemove}
-        onRestore={onRestore}
-        onCancelDelete={onCancelDelete}
-        onNavigate={moveSessionFocus}
+        {...rowHandlers}
       />
     );
   }

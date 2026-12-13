@@ -20,6 +20,7 @@ const {
   isLongErrorMessage,
   statusChipTotals,
 } = await import('./history-nav.ts');
+const { historyWindowView, HISTORY_WINDOW_SIZE } = await import('./history-window.ts');
 const { normalizeTabSwitchDetail } = await import('../../tab-switch.ts');
 
 const eq = (got, want, msg) => {
@@ -50,6 +51,50 @@ eq(isHistoryMenuKey('ContextMenu', false), true, 'ContextMenu 键打开行菜单
 eq(isHistoryMenuKey('F10', false), false, '裸 F10 不拦截');
 eq(isHistoryMenuKey('Enter', true), false, 'Enter 不误判为菜单键');
 
+// ── PERF-05：300 行窗口边界（299/300/301/1000）与深链锚点 ─────────────
+const windowLedger = Array.from({ length: 1000 }, (_, i) => ({
+  executionId: `w${i}`,
+  taskId: 't-window',
+  taskName: i === 777 ? '唯一失败任务 777' : `任务 ${i}`,
+  startTime: 1_000_000 - i,
+}));
+eq(HISTORY_WINDOW_SIZE, 300, 'PERF-05：窗口常量 300');
+const w299 = historyWindowView(windowLedger, 299);
+eq(w299.rows.length, 299, 'PERF-05：299 条全量渲染');
+eq(w299.start, 0, 'PERF-05：299 条从第 1 条开始');
+eq(w299.from, 1, 'PERF-05：299 条 from=1');
+eq(w299.to, 299, 'PERF-05：299 条 to=299');
+eq(w299.windowed, false, 'PERF-05：299 条未触发窗口');
+const w300 = historyWindowView(windowLedger, 300);
+eq(w300.rows.length, 300, 'PERF-05：300 条全量渲染');
+eq(w300.start, 0, 'PERF-05：300 条从第 1 条开始');
+eq(w300.windowed, false, 'PERF-05：300 条未触发窗口');
+const w301 = historyWindowView(windowLedger, 301);
+eq(w301.rows.length, 300, 'PERF-05：301 条只渲染 300 行');
+eq(w301.start, 1, 'PERF-05：301 条窗口 = slice(1,301)');
+eq(w301.from, 2, 'PERF-05：301 条说明从第 2 条起');
+eq(w301.to, 301, 'PERF-05：301 条说明到第 301 条');
+eq(w301.windowed, true, 'PERF-05：301 条触发窗口');
+const w1000 = historyWindowView(windowLedger, 1000);
+eq(w1000.rows.length, 300, 'PERF-05：1000 条只渲染 300 行');
+eq(w1000.start, 700, 'PERF-05：1000 条窗口 = slice(700,1000)');
+eq(w1000.rows[0].executionId, 'w700', 'PERF-05：窗口首行是第 701 条');
+eq(w1000.rows[299].executionId, 'w999', 'PERF-05：窗口末行是第 1000 条');
+eq(w1000.from, 701, 'PERF-05：1000 条说明从第 701 条起');
+eq(w1000.to, 1000, 'PERF-05：1000 条说明到第 1000 条');
+// 深链：默认窗口裁掉了目标行（w5），anchor 必须把它带回来（HD-07 不回归）。
+const anchored = historyWindowView(windowLedger, 1000, 5);
+eq(anchored.start, 0, 'PERF-05：深链锚点把窗口移到目标附近');
+eq(anchored.rows[0].executionId, 'w0', 'PERF-05：深链锚点窗口从第 1 条开始');
+eq(anchored.rows.some((row) => row.executionId === 'w5'), true, 'PERF-05：深链目标必须在渲染窗口内');
+eq(anchored.windowed, true, 'PERF-05：深链锚点后仍只渲染 300 行');
+// 搜索/筛选基于全量 ledger：唯一命中在第 778 条也必须能进入窗口。
+const searchHits = windowLedger.filter((row) => row.taskName.includes('777'));
+const searchView = historyWindowView(searchHits, 40);
+eq(searchHits.length, 1, 'PERF-05：搜索命中全量记录（含首屏 40 条之外）');
+eq(searchView.rows.length, 1, 'PERF-05：搜索后窗口按命中结果渲染');
+eq(searchView.rows[0].executionId, 'w777', 'PERF-05：搜索命中第 778 条记录');
+
 // CR10-07：页面接线（roving / 行菜单 / 错误重试 / 空态三态）静态锚点。
 const historyPageSrc = readFileSync(new URL('../HistoryPage.tsx', import.meta.url), 'utf8');
 const emptyStateSrc = readFileSync(new URL('./HistoryEmptyState.tsx', import.meta.url), 'utf8');
@@ -60,6 +105,22 @@ eq(historyPageSrc.includes("tabIndex={-1}"), true, '行菜单 summary 不占 Tab
 eq(historyPageSrc.includes('historyx-error-retry') && historyPageSrc.includes("t('ui.retry')"), true, '加载失败有原位重试');
 eq(emptyStateSrc.includes("t('history.empty.errorTitle')") && emptyStateSrc.includes("t('history.empty.noneTitle')"), true, '空态区分加载失败与无记录');
 eq(emptyStateSrc.includes("t('history.empty.clearFilters')"), true, '筛选零命中提供清除筛选');
+// PERF-05：窗口化接线与顶部/底部说明。
+eq(historyPageSrc.includes('historyWindowView(ledger, visibleCount, windowAnchor)'), true, 'PERF-05：页面接入 300 行窗口纯函数');
+eq((historyPageSrc.match(/<HistoryWindowNotice/g) ?? []).length, 2, 'PERF-05：顶部与底部各一条窗口说明');
+eq(historyPageSrc.includes('setWindowAnchor(null)'), true, 'PERF-05：筛选/加载更早时释放窗口锚点');
+const historyWindowSrc = readFileSync(new URL('./history-window.ts', import.meta.url), 'utf8');
+eq(historyWindowSrc.includes('HISTORY_WINDOW_SIZE = 300'), true, 'PERF-05：窗口大小常量必须为 300');
+const windowNoticeSrc = readFileSync(new URL('./HistoryWindowNotice.tsx', import.meta.url), 'utf8');
+eq(windowNoticeSrc.includes("t('historyx.window.notice'"), true, 'PERF-05：说明文案走双语键');
+eq(windowNoticeSrc.includes('historyx-window-note'), true, 'PERF-05：说明有独立样式钩子');
+// PERF-06：SessionRail 300 行规模护栏——行组件必须 memo，筛选/派生必须 useMemo。
+const sessionRailSrc = readFileSync(new URL('../../local-agent/components/SessionRail.tsx', import.meta.url), 'utf8');
+eq(/const SessionRow = React\.memo\(function SessionRow/.test(sessionRailSrc), true, 'PERF-06：SessionRow 必须用 React.memo 包裹');
+eq(/const statusCounts = useMemo\(\(\) => sessionStatusCounts\(sessions\), \[sessions\]\)/.test(sessionRailSrc), true, 'PERF-06：statusCounts 必须 useMemo');
+eq(/const visibleSessions = useMemo\(\(\) => filterSessionsByStatus\(sessions, statusFilter\), \[sessions, statusFilter\]\)/.test(sessionRailSrc), true, 'PERF-06：visibleSessions 过滤必须 useMemo');
+eq(/const queuedPositions = useMemo\(/.test(sessionRailSrc), true, 'PERF-06：queuedPositions 必须 useMemo');
+eq(sessionRailSrc.includes('useStableRowHandlers({'), true, 'PERF-06：行回调必须经 stable 代理，memo 才能命中');
 
 // 窄窗详情抽屉焦点环：末项 Tab→首项、首项 Shift+Tab→末项、焦点丢失到 body 回收。
 eq(nextDrawerFocusIndex(4, 5, false), 0, '抽屉末项 Tab 回到首项');
@@ -271,6 +332,11 @@ eq(historyCssSrc.includes('.historyx-field'), true, 'HD-06 字段区块样式接
 eq(historyCssSrc.includes('.historyx-status-text.is-canceled'), true, 'HD-02 取消状态样式接线');
 const historyTextsSrc = readFileSync(new URL('../../local-agent/texts.ts', import.meta.url), 'utf8');
 eq((historyTextsSrc.match(/'history\.status\.canceled'/g) ?? []).length, 2, 'HD-02 取消徽章 zh/en 文案成对');
+eq((historyTextsSrc.match(/'historyx\.window\.notice'/g) ?? []).length, 2, 'PERF-05 窗口说明 zh/en 文案成对');
+eq(historyTextsSrc.includes('当前显示最近 ${size} 条（第 ${from}–${to} / 共 ${total} 条），使用筛选查看更早记录'), true,
+  'PERF-05 中文说明包含窗口起止/总数占位符');
+eq(historyTextsSrc.includes('Showing the latest ${size} rows (rows ${from}–${to} of ${total})'), true,
+  'PERF-05 英文说明包含窗口起止/总数占位符');
 
 // R388 DK-02：「清空全部」确认条的触发钮 ref 必须从 HistoryHeaderActions 接到 ConfirmBar，
 // Esc/取消/确认三条卸载路径才会把焦点还给「⋯」而不是 BODY。

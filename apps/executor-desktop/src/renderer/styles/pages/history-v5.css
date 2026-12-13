@@ -82,6 +82,9 @@
   font: inherit;
   text-align: left;
   transition: background var(--transition-fast), box-shadow var(--transition-fast);
+  /* PERF-05：300 行窗口内的行仍可能跨屏，content-visibility 让离屏行跳过布局/绘制。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
 }
 .history-run-row:last-child {
   border-bottom: 0;
@@ -290,6 +293,23 @@
   color: var(--text3);
   font-size: var(--fs-xs);
   text-align: center;
+}
+
+/* PERF-05：窗口化说明——顶部/底部各一条，明确当前窗口与总量。 */
+.historyx-window-note {
+  padding: 8px 14px;
+  background: var(--surface-2);
+  color: var(--text3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  text-align: center;
+}
+.historyx-window-note.is-top {
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+.historyx-window-note.is-bottom {
+  border-top: 1px solid var(--border);
 }
 
 /* 首载骨架：与台账同宽同表面 */

@@ -301,6 +301,7 @@ function loadTsModule(file, deps = {}) {
     __esModule: true,
     createElement,
     Fragment: Symbol.for('wb-ux.Fragment'),
+    memo: (fn) => fn, useMemo: (fn) => fn(), useRef: (value) => ({ current: value }),
     useState(init) {
       const i = cursor++;
       if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;

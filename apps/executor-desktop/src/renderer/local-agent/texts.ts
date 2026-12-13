@@ -295,6 +295,9 @@ export const ZH = {
   'historyx.detail.workDir': '工作目录',
   'historyx.detail.artifacts': '产物',
   'historyx.detail.envKeys': '环境变量',
+  // PERF-05：历史台账 300 行窗口的顶部/底部可见说明（zh/en 成对）。
+  'historyx.window.notice': (size, from, to, total) =>
+    `当前显示最近 ${size} 条（第 ${from}–${to} / 共 ${total} 条），使用筛选查看更早记录`,
 } as const satisfies Record<string, TextEntry>;
 
 export const EN = {
@@ -576,6 +579,9 @@ export const EN = {
   'historyx.detail.workDir': 'Working directory',
   'historyx.detail.artifacts': 'Artifacts',
   'historyx.detail.envKeys': 'Environment variables',
+  // PERF-05: 300-row history window notice (same keys/order as ZH).
+  'historyx.window.notice': (size, from, to, total) =>
+    `Showing the latest ${size} rows (rows ${from}–${to} of ${total}); use filters to view earlier records.`,
 } as const satisfies Record<keyof typeof ZH, TextEntry>;
 
 export type LtKey = keyof typeof ZH;

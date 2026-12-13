@@ -45,6 +45,8 @@ import { configSectionEvent, markConfigSectionRequested } from './config/local-m
 import { useNowTicker } from '../time-tick';
 import { createHistoryTexts } from './history/history-copy';
 import { useHistoryDeepLinkScroll } from './history/use-history-deep-link-scroll';
+import { historyWindowView } from './history/history-window';
+import HistoryWindowNotice from './history/HistoryWindowNotice';
 
 const t = createHistoryTexts(createCfgTexts(resolveRendererLocale(() => navigator.language)));
 
@@ -438,6 +440,10 @@ export default function HistoryPage({ active }: { active: boolean }) {
   const [taskFilter, setTaskFilter] = useState('');
   // 台账分页：初始 40 条；筛选变化时归零（见下方 effect）。
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_RUNS);
+  // PERF-05：深链/详情联动目标不在当前 300 行窗口内时的临时扩窗锚点（行下标）。
+  const [windowAnchor, setWindowAnchor] = useState<number | null>(null);
+  // PERF-05：同一选中行再次收到深链时也要触发滚动 effect（selectedId 不变）。
+  const [deepLinkTick, setDeepLinkTick] = useState(0);
   // 选中执行 → 详情面板/抽屉。null = 未选中。
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // CR10-07：roving tabindex 的最近焦点行（详情关闭后焦点仍回到这一行）。
@@ -631,6 +637,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
         setQuery(hit.query ?? '');
         setSelectedId(hit.executionId);
         pendingDeepLinkRef.current = hit.executionId;
+        setDeepLinkTick((value) => value + 1);
       } else if (hit.query !== undefined) {
         setStatusFilter('all');
         setTaskFilter('');
@@ -729,13 +736,17 @@ export default function HistoryPage({ active }: { active: boolean }) {
     return rows;
   }, [records]);
 
-  const visibleRows = ledger.slice(0, visibleCount);
+  // PERF-05：visibleCount > 300 时只渲染最近 300 行的滑动窗口；搜索/筛选仍
+  // 基于全量 ledger（上面的 filtered/ledger 已算完，这里只做渲染切片）。
+  const windowView = historyWindowView(ledger, visibleCount, windowAnchor);
+  const visibleRows = windowView.rows;
   const activeRowIndex = rovingHistoryIndex(selectedId, focusedRowId, visibleRows.map((run) => run.executionId));
 
   // P3-12②：分页重置挂到**提交态**（deferredQuery）而非每次键入——连续输入
   // 时列表不会反复跳回顶部；筛选/任务变化同样归零。
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_RUNS);
+    setWindowAnchor(null);
   }, [deferredQuery, statusFilter, taskFilter]);
 
   // 首次数据到达后自动选中最近一条执行（用户手动选择过则不再干预）。
@@ -774,7 +785,8 @@ export default function HistoryPage({ active }: { active: boolean }) {
 
   // T1/T3 + HD-07：深链命中后按目标下标扩可见窗口，再滚到视口中心。
   useHistoryDeepLinkScroll({
-    pendingRef: pendingDeepLinkRef, ledger, selectedId, visibleCount, layoutRef, setVisibleCount,
+    pendingRef: pendingDeepLinkRef, ledger, selectedId, visibleCount, windowStart: windowView.start,
+    signal: deepLinkTick, layoutRef, setVisibleCount, setWindowAnchor,
     scrollIntoView: scrollHistoryTarget,
   });
 
@@ -859,6 +871,15 @@ export default function HistoryPage({ active }: { active: boolean }) {
     focusDetailOnOpen.current = focusDetail;
     setFocusedRowId(run.executionId);
     setSelectedId(run.executionId);
+    const index = ledger.findIndex((item) => item.executionId === run.executionId);
+    if (index >= 0) setWindowAnchor(index);
+  };
+
+  /** PERF-05：详情面板「同任务最近」等跨窗口选中时，把目标行带进渲染窗口。 */
+  const selectRunId = (id: string) => {
+    setSelectedId(id);
+    const index = ledger.findIndex((item) => item.executionId === id);
+    if (index >= 0) setWindowAnchor(index);
   };
 
   /** CR10-07：行菜单的 Esc——关闭并把焦点还给同一行的行按钮。 */
@@ -1090,6 +1111,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
       ) : (
         <div className="historyx-layout" ref={layoutRef}>
           <div className="historyx-list">
+            <HistoryWindowNotice position="top" view={windowView} t={t} />
             {visibleRows.map((run, idx) => {
               // B-04：桶切换处插日期分组头（首行必插；桶序随行序单调不减）。
               const bucket = dateBucketOf(startOf(run), nowMs);
@@ -1186,11 +1208,12 @@ export default function HistoryPage({ active }: { active: boolean }) {
               );
             })}
 
+            <HistoryWindowNotice position="bottom" view={windowView} t={t} />
             {ledger.length > visibleCount && (
               <button
                 type="button"
                 className="historyx-more"
-                onClick={() => setVisibleCount((count) => count + RUN_PAGE_SIZE)}
+                onClick={() => { setVisibleCount((count) => count + RUN_PAGE_SIZE); setWindowAnchor(null); }}
               >{t('historyx.loadOlder')}</button>
             )}
             {ledger.length <= visibleCount && ledger.length > INITIAL_VISIBLE_RUNS && (
@@ -1220,7 +1243,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
             onViewLog={setViewingLog}
             onRevealLog={(id) => { void handleRevealLog(id); }}
             onExportLog={(id) => { void handleExportSelectedLog(id); }}
-            onSelectRunId={setSelectedId}
+            onSelectRunId={selectRunId}
             t={t}
           />
         </div>

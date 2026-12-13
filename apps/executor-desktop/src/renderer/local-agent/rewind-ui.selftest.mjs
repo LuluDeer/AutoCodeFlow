@@ -52,6 +52,7 @@ const react = {
   __esModule: true,
   createElement,
   Fragment: Symbol.for('rewind.Fragment'),
+  memo: (fn) => fn,
   useState(init) {
     const i = cursor++;
     if (!(i in slots)) slots[i] = init;

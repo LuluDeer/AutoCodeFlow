@@ -3311,3 +3311,12 @@
 - 交付：日志搜索 deferred+lowerText 预计算+120 行窗口+8 mark/行+content-visibility（4× longtask 178–181ms→0，首键 2.1–2.7ms）；对话/Inspector 渐进 60；eventSessionsRef LRU 50；DK-01~06 焦点/抽屉/错误态/24px/对比。
 - 验收：build 4s；perf-progressive 20/20；e2e 52/52；独立 83/83（PERF-01 strict PASS）；make check 3/3、i18n 541、size-caps 全绿。perf-fixes/dk-fixes 探针夹具缺陷另记。
 - 下一优先级：探针夹具修复、PERF-05 历史窗口化、WB-18 决策、中台全站抽查。
+
+
+### Round 389 — 2026-12-13（历史窗口化与中台全站抽查）
+
+- 输入：R388 PERF-05/06；中台 R383/R384/R387 后全站回归需求。
+- 交付：历史列表 300 行窗口 + 说明/深链扩窗（总 DOM 28,184→8,935、列表 8,254；搜索首键 34.2/7.2/8.6ms）；SessionRail memo/useMemo；探针夹具补 `workbench-focus`/`history:clear`。
+- 审计：中台 17 页 × 4 视口 × 亮暗 136 组，0 高 0 中；5 低（AR-389-01~05，含 TaskDetail Tab URL 记忆与版本抽屉 Esc 焦点）。
+- 验收：build 4s；perf-history 20/21（DOM 软目标微超）；e2e 52/52；独立 68/68；make check 3/3、i18n 542、size-caps 全绿。
+- 下一优先级：AR-389-01~05、PERF-05 窗口决策、WB-18、暗色抽查。
