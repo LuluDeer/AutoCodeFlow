@@ -123,6 +123,8 @@ export default {
   'err.EMPLOYEE_GRANT_REQUEST_NOT_FOUND': 'Employee grant request {{requestId}} not found',
   'err.EMPLOYEE_GRANT_REQUEST_NOT_PENDING': 'Employee grant request {{requestId}} is not pending (current: {{status}})',
   'err.EMPLOYEE_GRANT_REQUEST_PENDING': 'A pending employee grant request already exists for employee {{employeeId}}',
+  'err.EMPLOYEE_LOCAL_FILE_DENIED': 'Employee local file access was denied',
+  'err.EMPLOYEE_LOCAL_FILE_STATE_CONFLICT': 'Employee local file access state changed; please retry',
   'err.EMPLOYEE_NO_EFFECTIVE_CAPABILITY': 'The grant for employee {{employeeId}} contains no effective capabilities',
   'err.EMPLOYEE_NOT_FOUND': 'Employee {{employeeId}} not found',
   'err.EMPLOYEE_NOT_PUBLISHED': 'Employee {{employeeId}} is not published and cannot start a session',

@@ -454,6 +454,12 @@ const ALLOWLIST = [
   },
   // ── const-object 形态：不是"列的取值域"，而是常量表（仍需登记，防静默新增）──
   {
+    name: "LOCAL_FILE_READ_LOCK",
+    reason:
+      "员工本地文件许可的读锁策略常量表（pessimistic_read / nowait），值是锁模式字符串，" +
+      "不是 DB 列值域、无 PG enum 可比；锁语义由 employee-local-file-access-policy 与真 PG 并发用例钉死",
+  },
+  {
     name: "WORKBENCH_CODES",
     reason:
       "workbench 错误码目录分片（含切片 D1/E1 的 WORKBENCH_CONVERT_* 三闸 409 码与两个 403 码）：值是 {status,zh,en} 对象（i18n 词典），不是 DB 列值域；与 COMMON_CODES 同型",

@@ -926,7 +926,9 @@ test('21. settings AI — admin 读取 AiProvidersSettings 并渲染可编辑表
 
   // R12/IA-SETTINGS：9 个平铺 Tab 收为 3 组二级导航，AI Tab 属「平台配置」组，
   // 默认落点是「集成与计费」组 ⇒ 必须先切一级分组，二级 Tab 才会渲染。
-  await page.getByRole('radio', { name: '平台配置', exact: true }).click();
+  // antd Segmented 的 <input type=radio> 视觉隐藏（opacity:0），Playwright 不能直接点；
+  // 点可见的分段标签文本，事件会冒泡到 label 触发 onChange。
+  await page.getByText('平台配置', { exact: true }).click();
 
   // 当前 AI Tab 的主面是 AiProvidersSettings（旧 /ai/config 表单折叠在 details 内），
   // 故以 GET /api/ai/providers 200 为权威证据；waitForResponse 必须在点击前注册。
