@@ -127,6 +127,7 @@ export function openEmployeeFileAccess(window: BrowserWindow, frame: WebFrameMai
     const status = manager.getStatus();
     const currentNode = deps.getPersonalNode?.();
     return status.state === 'online' && status.nodeId === nodeId && currentNode?.nodeId === nodeId
+      // constant-time-exempt: 比较的是落库密文句柄（非明文秘密），用于定位节点；明文比较已走 timingSafeEqual
       && currentNode.userId === userId && currentNode.machineTokenEnc === machineTokenEnc;
   };
 
