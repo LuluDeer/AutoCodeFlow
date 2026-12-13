@@ -1007,6 +1007,13 @@
       "reason": "GET /audit-actions 查询参数视图模型（page/pageSize/employeeId/principalId/capabilityId/decision/reasonCode/startTime/endTime）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
       "owner": "arch-core",
       "review_by": "2027-03-31"
+    },
+    {
+      "file": "apps/admin-web/src/api/employee-decisions.ts",
+      "name": "EmployeeDecisionListParams",
+      "reason": "GET /employee-decisions 的 query 视图模型；生成物把 query 参数挂在 paths[...].parameters.query，不生成 components['schemas']，故无法用 schema 别名派生。字段与 controller 的 @Query 白名单逐字一致。",
+      "owner": "arch-core",
+      "review_by": "2027-06-30"
     }
   ]
 }

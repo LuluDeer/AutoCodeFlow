@@ -59,6 +59,14 @@ function dbPassword(): string {
   if (fromProcess && fromProcess !== "test-db-password") return fromProcess;
   return FILE_ENV.DB_PASSWORD ?? fromProcess ?? "";
 }
+function e2eDatabaseName(): string {
+  return (
+    process.env.E2E_DB_DATABASE ??
+    process.env.DB_DATABASE ??
+    FILE_ENV.DB_DATABASE ??
+    "autoflow_test"
+  );
+}
 function dbHost(): string {
   const candidate = process.env.DB_HOST ?? FILE_ENV.DB_HOST;
   if (!candidate || candidate === "postgres" || candidate === "localhost") {
@@ -71,11 +79,7 @@ const DB = {
   port: Number(process.env.DB_PORT ?? FILE_ENV.DB_PORT ?? 5432),
   username: process.env.DB_USERNAME ?? FILE_ENV.DB_USERNAME ?? "autoflow",
   password: dbPassword(),
-  database:
-    process.env.E2E_DB_DATABASE ??
-    process.env.DB_DATABASE ??
-    FILE_ENV.DB_DATABASE ??
-    "autoflow_test",
+  database: e2eDatabaseName(),
 };
 const HAS_DB = Boolean(process.env.DB_HOST);
 const describeWithPg = HAS_DB ? describe : describe.skip;

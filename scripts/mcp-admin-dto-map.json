@@ -360,7 +360,13 @@
       "method": "executionByExecId",
       "pathParams": [
         "executionId"
-      ]
+      ],
+      "localParams": [
+        "waitSeconds",
+        "fromLine",
+        "includeProgress"
+      ],
+      "why": "三个参数只在 MCP 进程内消费：waitSeconds 用于本地轮询到终态，fromLine/includeProgress 用于触发并裁剪内联日志页；均不发给 GET /tasks/executions/:id"
     },
     {
       "tool": "analyze_execution",
