@@ -268,13 +268,9 @@ export type TaskExecutionStatus =
  * `ExecutionTriggerSource` 枚举逐字一致；存量行该字段为 null，读面回退
  * `triggerType`（见 ExecutionInfoCard / execTableColumns）。
  */
-export type ExecutionTriggerSource =
-  | 'human'
-  | 'agent'
-  | 'schedule'
-  | 'webhook'
-  | 'dependency'
-  | 'system';
+export type ExecutionTriggerSource = NonNullable<
+  components['schemas']['TaskExecutionResponseDto']['triggerSource']
+>;
 
 /**
  * ADR-048：`task_executions.trigger_context` 的读面形状。
@@ -283,7 +279,9 @@ export type ExecutionTriggerSource =
  * `parentExecutionId` 在独立列，不在本对象内）。全部字段可空：内部 tool
  * binder 在缺少会话上下文时如实留空，前端不得据此伪造主体。
  */
-export interface ExecutionTriggerContext {
+export type ExecutionTriggerContext = NonNullable<
+  components['schemas']['TaskExecutionResponseDto']['triggerContext']
+> & {
   actorType?: string;
   actorId?: string | number | null;
   actorLabel?: string | null;
@@ -291,7 +289,7 @@ export interface ExecutionTriggerContext {
   apiKeyId?: number | null;
   agentSessionId?: string | null;
   client?: string | null;
-}
+};
 
 /**
  * P1-1：任务列表行内联的最近一次真实执行摘要。类型直接派生自生成 schema
