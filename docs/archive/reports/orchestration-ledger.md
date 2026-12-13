@@ -3320,3 +3320,11 @@
 - 审计：中台 17 页 × 4 视口 × 亮暗 136 组，0 高 0 中；5 低（AR-389-01~05，含 TaskDetail Tab URL 记忆与版本抽屉 Esc 焦点）。
 - 验收：build 4s；perf-history 20/21（DOM 软目标微超）；e2e 52/52；独立 68/68；make check 3/3、i18n 542、size-caps 全绿。
 - 下一优先级：AR-389-01~05、PERF-05 窗口决策、WB-18、暗色抽查。
+
+
+### Round 390 — 2026-12-13（中台 R389 五条低项）
+
+- 输入：R389 中台全站抽查 AR-389-01~05。
+- 交付：TaskDetail 4 Tab `?tab=` 双向 + 版本抽屉 Esc 焦点；Settings 7 表 + Audit/Artifacts/AgentSessions/AgentGrants 1024/820 紧凑列内滚 0；AgentGrants 375 移动卡片；audit/index 598→345。
+- 验收：独立浏览器 82/82；实现方 21/21 + 484/484；tsc/eslint 全绿；全量 vitest 570 文件 4682 通过 +1 skip（修 raw-enum 扫描范围）；make check 3/3、size-caps 全绿。
+- 下一优先级：WB-18 决策、PERF-05 窗口决策、暗色/375 抽查。

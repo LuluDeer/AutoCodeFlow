@@ -384,7 +384,15 @@
 
   /* English 标签更长（Integrations & Billing），默认 11px 左右内边距会让
      三组总宽超出 375；收到 4px 后三组仍等宽一行。 */
-  .sys-settings-groups .ant-segmented-item-label {
+.sys-settings-groups .ant-segmented-item-label {
     padding: 0 4px;
   }
+}
+
+/* ── 9. 设置页表格 compact 档（AR-389-01）────────────────────────────────
+   `useListTableCompact`（<1440）已把低优先列从 columns 数组整列移除——rc-table
+   的 colgroup 不再保留被收列的宽度。本类只负责同一档位下的密度：把单元格横向
+   内距从 16 收到 10，给保留列多让出 12px/列，避免 820 内容区最后几像素的内滚。 */
+.sys-table-compact .ant-table-cell {
+  padding-inline: 10px;
 }

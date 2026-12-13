@@ -28,6 +28,7 @@ import { showApiError, isFormValidationError } from '../../utils/error';
 import StateError from '../../components/StateError';
 import AiProvidersMobileList from './AiProvidersMobileList';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { useListTableCompact } from '../task-list/useListTableCompact';
 import {
   aiApi,
   type AiProviderAdminView,
@@ -49,6 +50,8 @@ import {
 export default function AiProvidersSettings() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  // AR-389-01：<1440 收掉模型/视频两列；移动端卡片继续用全列。
+  const isCompactTable = useListTableCompact() && !isMobile;
   const [data, setData] = useState<AiProviderAdminView | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -152,7 +155,7 @@ export default function AiProvidersSettings() {
   const providers = data?.providers ?? [];
   const routes = data?.routes;
 
-  const columns = buildAiProviderColumns(t, openEditor, remove);
+  const columns = buildAiProviderColumns(t, openEditor, remove, isCompactTable);
 
   const routeSelect = (purpose: AiPurpose, options: AiProviderView[]) => (
     <Col xs={24} md={8} key={purpose}>
@@ -223,7 +226,8 @@ export default function AiProvidersSettings() {
               pagination={false}
               dataSource={providers}
               columns={columns}
-              scroll={{ x: 900 }}
+              className={isCompactTable ? 'sys-table-compact' : undefined}
+              scroll={{ x: isCompactTable ? 630 : 900 }}
             />
           )}
 

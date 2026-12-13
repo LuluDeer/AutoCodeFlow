@@ -42,6 +42,20 @@ interface FocusReturn {
   fallbackSelector?: string;
 }
 
+/**
+ * AR-389-05：焦点候选是否真正接收焦点。
+ *
+ * 旧实现只判 `isConnected`：版本历史从「更多」下拉进入时，document.activeElement
+ * 可能是即将随下拉卸载的菜单项（或 body）——它们 `isConnected` 为 true、也带
+ * `focus()`，但隐藏项/body 的 focus() 不生效，焦点最终留在 BODY。这里改为
+ * 「试聚焦后验收 activeElement」：不可见候选自然淘汰，再回退常驻入口。
+ */
+function focusIfAcceptable(el: HTMLElement | null): boolean {
+  if (!el || el === document.body || !el.isConnected || typeof el.focus !== 'function') return false;
+  el.focus();
+  return document.activeElement === el;
+}
+
 export function useDrawerA11y() {
   /** 挂在 Drawer children 根节点（内容包一层 div），把查询收窄到本抽屉 */
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -54,8 +68,9 @@ export function useDrawerA11y() {
    * 触发时显式登记一次，并带一个常驻回退入口（「更多」按钮）。
    */
   const rememberTrigger = useCallback((fallbackSelector?: string) => {
+    const active = document.activeElement;
     returnFocusRef.current = {
-      primary: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      primary: active instanceof HTMLElement && active !== document.body ? active : null,
       fallbackSelector,
     };
   }, []);
@@ -68,10 +83,7 @@ export function useDrawerA11y() {
     const fallback = ref.fallbackSelector
       ? document.querySelector<HTMLElement>(ref.fallbackSelector)
       : null;
-    const target = [ref.primary, fallback].find(
-      (el) => el?.isConnected && typeof el.focus === 'function',
-    );
-    target?.focus();
+    if (focusIfAcceptable(ref.primary) || focusIfAcceptable(fallback)) return;
   }, []);
 
   const afterOpenChange = useCallback(
@@ -79,8 +91,9 @@ export function useDrawerA11y() {
       if (open) {
         // rememberTrigger 已在点击菜单项时登记；这里只兜底未登记的常规触发入口。
         if (!returnFocusRef.current) {
+          const active = document.activeElement;
           returnFocusRef.current = {
-            primary: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+            primary: active instanceof HTMLElement && active !== document.body ? active : null,
           };
         }
         const panel = contentRef.current;

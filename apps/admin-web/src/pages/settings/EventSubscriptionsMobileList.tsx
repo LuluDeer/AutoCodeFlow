@@ -195,9 +195,11 @@ export interface DeadLetterTableProps {
   columns: ColumnsType<EventSubscriptionDeadLetter>;
   loading: boolean;
   emptyText: ReactNode;
+  /** AR-389-01：桌面档 scroll.x（宽档 860 / compact 610）。 */
+  scrollX?: number;
 }
 
-export function DeadLetterTable({ rows, columns, loading, emptyText }: DeadLetterTableProps) {
+export function DeadLetterTable({ rows, columns, loading, emptyText, scrollX = 860 }: DeadLetterTableProps) {
   const isMobile = useIsMobile();
   if (isMobile) {
     return (
@@ -216,7 +218,7 @@ export function DeadLetterTable({ rows, columns, loading, emptyText }: DeadLette
       columns={columns}
       dataSource={rows}
       loading={loading}
-      scroll={{ x: 860 }}
+      scroll={{ x: scrollX }}
       pagination={false}
       data-testid="dead-letter-table"
       locale={{ emptyText }}

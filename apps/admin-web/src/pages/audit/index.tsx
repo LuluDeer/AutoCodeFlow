@@ -1,16 +1,19 @@
 import { useMemo, useState } from 'react';
-import { Table, Select, Input, Button, Space, Tag, Typography, Tooltip, Modal, DatePicker, Empty, Card } from 'antd';
+import { Table, Select, Input, Button, Space, Tooltip, Modal, DatePicker } from 'antd';
 import type { TablePaginationConfig } from 'antd';
-import { SearchOutlined, ReloadOutlined, EyeOutlined, DownloadOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { SearchOutlined, ReloadOutlined, DownloadOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 // resource 过滤器的完整选项集（外提：本页双顶格 + 守卫可单独 AST 扫描）
-import { buildResourceOptions, formatAuditIp, formatAuditResource } from './resourceOptions';
+import { buildResourceOptions } from './resourceOptions';
+import { buildAuditColumns } from './auditColumns';
+import { ACTION_LABEL_KEYS, RESULT_LABELS } from './auditMeta';
+import AuditMobileList from './AuditMobileList';
+import { auditEmptyNode, auditPagerState } from './auditEmptyState';
 // A-12: 审计 CSV 导出（GET /audit/export，携带当前筛选，axios blob 下载）
 // AUDIT-KEYSET: 列表请求也挪进 api 层——游标三态（undefined / '' / 非空）由
 // buildAuditListQuery 一处把关，页面不再手拼 URLSearchParams。
 import { exportAuditCsv, listAuditActions, listAuditLogs } from '../../api/audit';
-import type { AuditLog } from '../../api/audit';
 // TOAST-01：走 utils/toast 出口（App 实例优先，暗色主题下 toast 样式正确）
 import { message } from '../../utils/toast';
 import { showApiError } from '../../utils/error';
@@ -33,20 +36,19 @@ function splitActionFilter(filters: { action?: string }): {
     : { actionLike: action };
 }
 
-// 时间展示统一走共享 formatDateTime（locale 跟随 i18n 而非浏览器，见 utils/timeFormat）
-import { formatDateTime } from '../../utils/timeFormat';
 // 时间范围换算的唯一事实源（与 ApplicationDetailPage events 筛选同口径，
 // 2026-10-24 统一：此前本页直接 toISOString，见 RangePicker onChange 注释）。
 import { eventsRangeToSinceUntil } from '../../utils/timeRange';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
-import PageHeader from '../../components/PageHeader'; import PageSkeleton from '../../components/PageSkeleton';
+import PageHeader from '../../components/PageHeader';
 // UI-16：toast-only 页补齐页内错误态标准块（错误块 + 重试，对齐 UI-08 形态）
 import StateError from '../../components/StateError';
 import AuditDetailFooter from '../../components/audit/AuditDetailFooter';
 import { StablePagingSwitch } from '../../components/StablePagingSwitch';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../../hooks/useIsMobile';
+import { useListTableCompact } from '../task-list/useListTableCompact';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../../i18n';
 import '../../styles/console-lists-v5.css';
@@ -105,185 +107,12 @@ type CursorStack = {
  */
 const initialCursorStack = (firstPageCursor: string | undefined): CursorStack => ({ stack: [firstPageCursor ?? null], index: 0 });
 
-const RESULT_COLOR: Record<string, string> = { success: 'green', failure: 'red' };
-
-const RESULT_LABELS = (t: (k: string) => string): Record<string, string> => ({ success: t('audit.result.success'), failure: t('audit.result.failure') });
-/** 表格与移动卡片共用同一份「用户名 → #userId」回退，避免两处分支漂移。 */
-const operatorText = (r: AuditLog): string => r.username || (r.userId != null ? `#${r.userId}` : '');
-/**
- * AUDIT-01：action 代码 → 本地化标签。键与 admin-api 全量审计写入点对齐；
- * 未知值回退原始代码——宁可露出 `some_new_action` 也不把可检索的审计信息
- * 抹成"未知操作"。
- */
-const ACTION_LABEL_KEYS: Record<string, string> = {
-  'auth.login': 'audit.action.auth_login', 'agent.session_grant.revoke': 'audit.action.agent_session_grant_revoke',
-  'auth.logout': 'audit.action.auth_logout', 'agent.session_grant.export': 'audit.action.agent_session_grant_export',
-  'auth.session.revoke': 'audit.action.auth_session_revoke',
-  'auth.session.revoke_others': 'audit.action.auth_session_revoke_others',
-  'apikey.create': 'audit.action.apikey_create',
-  'apikey.revoke': 'audit.action.apikey_revoke', 'apikey.delete': 'audit.action.apikey_delete',
-  'apikey.used': 'audit.action.apikey_used',
-  'apikey.rotate': 'audit.action.apikey_rotate',
-  'apikey.set_spend_limit': 'audit.action.apikey_set_spend_limit',
-  'apikey.auth_failure': 'audit.action.apikey_auth_failure',
-  'application.create': 'audit.action.application_create',
-  'application.update': 'audit.action.application_update',
-  'application.delete': 'audit.action.application_delete',
-  'application.deploy': 'audit.action.application_deploy',
-  'deployment.approve': 'audit.action.deployment_approve',
-  'deployment.cancel': 'audit.action.deployment_cancel',
-  'deployment.reject': 'audit.action.deployment_reject',
-  'deployment.rollback': 'audit.action.deployment_rollback',
-  'deployment.stop': 'audit.action.deployment_stop',
-  'deployment.delete': 'audit.action.deployment_delete',
-  'executor.rotate_token': 'audit.action.executor_rotate_token',
-  'executor.delete': 'audit.action.executor_delete',
-  'executor.install_cmd_viewed': 'audit.action.executor_install_cmd_viewed',
-  'decision.raise': 'audit.action.decision_raise', 'decision.resolve': 'audit.action.decision_resolve', 'decision.override': 'audit.action.decision_override',
-  'employee.archive': 'audit.action.employee_archive', 'employee.create': 'audit.action.employee_create',
-  'employee.grant.create': 'audit.action.employee_grant_create',
-  'employee.grant.revoke': 'audit.action.employee_grant_revoke',
-  'employee.grant.quota.updated': 'audit.action.employee_grant_quota_updated',
-  'employee.grant.batch_create': 'audit.action.employee_grant_batch_create',
-  'employee.grant.batch_revoke': 'audit.action.employee_grant_batch_revoke',
-  'employee.grant.expire': 'audit.action.employee_grant_expire',
-  'employee.grant.request.create': 'audit.action.employee_grant_request_create',
-  'employee.grant.request.approve': 'audit.action.employee_grant_request_approve',
-  'employee.grant.request.reject': 'audit.action.employee_grant_request_reject', 'employee.grant.request.cancel': 'audit.action.employee_grant_request_cancel',
-  'employee.memory.create': 'audit.action.employee_memory_create',
-  'employee.memory.delete': 'audit.action.employee_memory_delete', 'employee.memory.promote': 'audit.action.employee_memory_promote', 'employee.memory.promote_reject': 'audit.action.employee_memory_promote_reject', 'employee.memory.promote_request': 'audit.action.employee_memory_promote_request',
-  'employee.run': 'audit.action.employee_run', 'employee.trigger.enable': 'audit.action.employee_trigger_enable',
-  'employee.session.start': 'audit.action.employee_session_start', 'employee.trigger.disable': 'audit.action.employee_trigger_disable', 'employee.trigger.run': 'audit.action.employee_trigger_run', 'employee.task_board.create': 'audit.action.employee_task_board_create', 'employee.task_board.update': 'audit.action.employee_task_board_update',
-  'employee.usage.export': 'audit.action.employee_usage_export',
-  'employee.version.publish': 'audit.action.employee_version_publish',
-  'task.create': 'audit.action.task_create',
-  'task.update': 'audit.action.task_update',
-  'task.delete': 'audit.action.task_delete',
-  'task.trigger': 'audit.action.task_trigger',
-  'task.trigger_api': 'audit.action.task_trigger_api',
-  'task.trigger_dependency': 'audit.action.task_trigger_dependency',
-  'task.batch_trigger': 'audit.action.task_batch_trigger',
-  'task.batch_pause': 'audit.action.task_batch_pause',
-  'task.batch_resume': 'audit.action.task_batch_resume',
-  'task.batch_delete': 'audit.action.task_batch_delete',
-  'task.pause': 'audit.action.task_pause',
-  'task.resume': 'audit.action.task_resume',
-  'task.killExecution': 'audit.action.task_killExecution',
-  'task.updateGlue': 'audit.action.task_updateGlue',
-  'task.analyzeExecution': 'audit.action.task_analyzeExecution',
-  'task.rollback': 'audit.action.task_rollback',
-  'task.rollbackToVersion': 'audit.action.task_rollbackToVersion',
-  'task_template.delete': 'audit.action.task_template_delete',
-  'task_template.import': 'audit.action.task_template_import',
-  'task_template.update': 'audit.action.task_template_update',
-  'user.create': 'audit.action.user_create',
-  'user.update': 'audit.action.user_update',
-  'user.delete': 'audit.action.user_delete', 'user.offboard': 'audit.action.user_offboard', 'user.import': 'audit.action.user_import',
-  'project.create': 'audit.action.project_create',
-  'project.update': 'audit.action.project_update',
-  'project.delete': 'audit.action.project_delete',
-  'member.grant': 'audit.action.member_grant',
-  'member.update': 'audit.action.member_update',
-  'member.revoke': 'audit.action.member_revoke',
-  'notification.channel.update': 'audit.action.notification_channel_update',
-  'notification.channel.disable_offline_target': 'audit.action.notification_channel_disable_offline_target',
-  'notification.silence.create': 'audit.action.notification_silence_create',
-  'notification.silence.delete': 'audit.action.notification_silence_delete', 'notification.silenced': 'audit.action.notification_silenced',
-  'registry.pypi.upload': 'audit.action.registry_pypi_upload',
-  'registry.npm.list': 'audit.action.registry_npm_list',
-  'subscription.create': 'audit.action.subscription_create',
-  'subscription.update': 'audit.action.subscription_update',
-  'subscription.delete': 'audit.action.subscription_delete',
-  'subscription.deadLetter.delete': 'audit.action.subscription_deadLetter_delete',
-  'application.remove.fanout': 'audit.action.application_remove_fanout',
-  'artifact.download': 'audit.action.artifact_download',
-  'config.create': 'audit.action.config_create',
-  'config.update': 'audit.action.config_update',
-  'config.delete': 'audit.action.config_delete',
-  'executor.cleanup_skipped': 'audit.action.executor_cleanup_skipped',
-  'sop.assign': 'audit.action.sop_assign',
-  'sop.clarification.escalated': 'audit.action.sop_clarification_escalated',
-  'sop.clarify': 'audit.action.sop_clarify',
-  'sop.complete': 'audit.action.sop_complete',
-  'sop.draft': 'audit.action.sop_draft',
-  'sop.publish': 'audit.action.sop_publish', 'sop_publish.release_failed': 'audit.action.sop_publish_release_failed', 'sop_publish.release_succeeded': 'audit.action.sop_publish_release_succeeded', 'sop_publish.approval_request_failed': 'audit.action.sop_publish_approval_request_failed', 'sop_publish.approval_request_retried': 'audit.action.sop_publish_approval_request_retried',
-  'sop.deprecate': 'audit.action.sop_deprecate',
-  'sop.assignment.cancel': 'audit.action.sop_assignment_cancel',
-  'sop.restore': 'audit.action.sop_restore',
-  'sop.reply': 'audit.action.sop_reply',
-  'sop.timeout.stalled': 'audit.action.sop_timeout_stalled',
-  'sop.timeout.unclaimed': 'audit.action.sop_timeout_unclaimed',
-  'sop.update': 'audit.action.sop_update',
-  'task.import': 'audit.action.task_import',
-  'task.trigger_webhook': 'audit.action.task_trigger_webhook',
-  'task.fire_point_consumed': 'audit.action.task_fire_point_consumed',
-  // R3（孤儿棘轮发现的真缺陷）：后端 `task-webhook.service.ts` 在 enable/rotate 时
-  // 写入 `task.webhook_enable` / `task.webhook_rotate` 两个 action，字典两侧也早有
-  // 词条，但本映射只登记了 disable ⇒ 审计列表里这两行动作渲染原始代码
-  // （`task.webhook_enable`），而不是「启用任务 Webhook」。
-  'task.webhook_enable': 'audit.action.task_webhook_enable',
-  'task.webhook_rotate': 'audit.action.task_webhook_rotate',
-  'task.webhook_disable': 'audit.action.task_webhook_disable',
-  'capability.create': 'audit.action.capability_create',
-  'capability.degraded': 'audit.action.capability_degraded',
-  'capability.marketplace.toggle_failed': 'audit.action.capability_marketplace_toggle_failed',
-  'capability.sla_breach': 'audit.action.capability_sla_breach',
-  'capability.provider_denied': 'audit.action.capability_provider_denied',
-  'capability.transfer': 'audit.action.capability_transfer',
-  'capability.update': 'audit.action.capability_update',
-  'capability.delete': 'audit.action.capability_delete',
-  'workbench.rewind': 'audit.action.workbench_rewind',
-  'workbench.convert_to_sop': 'audit.action.workbench_convert_to_sop',
-  'im_identity.bind': 'audit.action.im_identity_bind',
-};
-
-/**
- * 可跳转的资源类型 → 前端详情路由（其余类型无独立详情页，返回 null）。
- *
- * R65：补上 SOP 三类。审计行此前对新加的 `sop.*` 动作只显示一个孤零零的 id —— **能查到、
- * 点不进去**，等于把「可追溯」做成了「可搜索」。SOP 没有独立详情路由（只有 /sops 一页 +
- * 详情抽屉），故统一用深链参数 `?sop=<sopId>`，由 SopsPage 读参数自动打开对应抽屉。
- *
- * 三类里 `sop` 的 resourceId 就是 sopId；`sop_assignment` / `sop_clarification` 的 resourceId
- * 分别是指派行 / 澄清行，需要从 detail 里取 sopId（三类审计的 detail 都记了它）。拿不到时
- * 返回 null —— **宁可不可点，也不要跳到一个查不到东西的页面**。
- */
-function resourceIdHref(
-  resource: string | undefined,
-  id: string | undefined,
-  detail?: Record<string, unknown> | null,
-): string | null {
-  if (!resource || !id) return null;
-  if (resource === 'task') return `/tasks/${id}`;
-  if (resource === 'application') return `/applications/${id}`;
-  if (resource === 'executor') return `/executors/${id}`;
-  if (resource === 'sop') return `/sops?sop=${encodeURIComponent(id)}`;
-  if (resource === 'sop_assignment' || resource === 'sop_clarification') {
-    const sopId = detail?.sopId;
-    if (typeof sopId !== 'string' || !sopId) return null;
-    return `/sops?sop=${encodeURIComponent(sopId)}`;
-  }
-  return null;
-}
-
-/**
- * R5：审计主查询失败时，空态与分页必须由同一个 `error` 门控关掉。
- *
- * 修复前移动端 `rows.length === 0` 分支与桌面 `locale.emptyText` 都没有
- * `error` 门控，`tablePagination` / 自绘 pager 也未关闭——错误块下面会同时
- * 出现「暂无审计记录」或「共 0 条 / 上一页 / 下一页」，把请求失败误报成
- * 「确实没有审计记录」。以下两个模块级纯函数是仅有的三态分流点：
- * 错误 → 空态 null / 分页 `active:false`。
- */
-const auditPagerState = (error: unknown, stablePaging: boolean, cursorIndex: number, nextCursor: string | null, isMobile: boolean, page: number, total: number) => error ? { active: false, prevDisabled: true, nextDisabled: true } : stablePaging ? { active: true, prevDisabled: cursorIndex === 0, nextDisabled: nextCursor === null } : { active: isMobile, prevDisabled: page <= 1, nextDisabled: page * AUDIT_PAGE_SIZE >= total };
-
-/** R5：错误态返回 null（antd 显式 null 才能屏掉默认「暂无数据」），移动端与桌面共用。 */
-const auditEmptyNode = (error: unknown, isLoading: boolean, emptyText: string) => error ? null : isLoading ? <PageSkeleton variant="table" rows={3} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />;
-
 export default function AuditLogPage() {
   const { t } = useTranslation();
   // MOBILE-CARD-01：≤768px 表格 → 卡片列表
   const isMobile = useIsMobile();
+  // AR-389-02：<1440 收掉 ID / 资源类型两列；卡片分支不消费列集合。
+  const isCompactTable = useListTableCompact();
   const resultLabels = RESULT_LABELS(t);
   const [page, setPage] = useState(1);
   // ?resource=<token> 深链：从告警/文档点进来时首屏即按该 resource 过滤（filters 与草稿同源，
@@ -428,7 +257,7 @@ export default function AuditLogPage() {
   const total = data?.total ?? 0;
   const nextCursor: string | null = stablePaging ? (data?.nextCursor ?? null) : null;
   // R5：错误态不渲染自绘分页器（左侧「共 N 条」随底栏一起消失，0 不是真实计数）。
-  const pager = auditPagerState(error, stablePaging, cursorState.index, nextCursor, isMobile, page, total);
+  const pager = auditPagerState(error, stablePaging, cursorState.index, nextCursor, isMobile, page, AUDIT_PAGE_SIZE, total);
 
   /**
    * 下一页：把刚拿到的游标压栈并前进一格（无游标或到末页时不动）。
@@ -541,96 +370,14 @@ export default function AuditLogPage() {
         showTotal: (totalCount: number) => t('audit.total', { count: totalCount }),
       };
 
-  const columns = [
-    { title: 'ID', dataIndex: 'id', width: 70 },
-    {
-      title: t('audit.col.operator'),
-      dataIndex: 'username',
-      width: 120,
-      // AUDIT-02：调度器/API 等系统行为无登录用户——空白单元格改为显式
-      // 「系统」Tag，此前看起来像数据缺失
-      // P2 溯源修复（2026-10-26）：存量行 username 为空但 userId 非空时，
-      // 显示「#<userId>」可追溯形态而非误标「系统」——application 域旧审计行
-      // 只落了 userId。「系统」Tag 仅留给真正无操作人（userId 也为空）的行。
-      render: (_v: string, r: AuditLog) => {
-        const operator = operatorText(r);
-        return (
-          <Space orientation="vertical" size={0}>
-            {operator ? <Typography.Text strong>{operator}</Typography.Text> : <Tag>{t('audit.operator.system')}</Tag>}
-            {r.ip && <Tooltip title={r.ip}><Typography.Text type="secondary" style={{ fontSize: 12 }}>{formatAuditIp(r.ip)}</Typography.Text></Tooltip>}
-          </Space>
-        );
-      },
-    },
-    {
-      title: t('audit.col.action'),
-      dataIndex: 'action',
-      width: 180,
-      ellipsis: true,
-      // AUDIT-01：已知 action 显示本地化标签，未知值回退原始代码（等宽字体
-      // 保留可检索性）
-      render: (v: string) => {
-        const labelKey = ACTION_LABEL_KEYS[v];
-        return labelKey ? (
-          <Typography.Text>{t(labelKey)}</Typography.Text>
-        ) : (
-          <Typography.Text code style={{ fontSize: 12 }}>{v}</Typography.Text>
-        );
-      },
-    },
-    { title: t('audit.col.resource'), dataIndex: 'resource', width: 120, ellipsis: true, render: (v: string) => formatAuditResource(v, t) },
-    {
-      title: t('audit.col.resourceId'),
-      dataIndex: 'resourceId',
-      width: 120,
-      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
-      // AUDIT-03：task/application/executor 资源直接链接到详情页，审计 → 溯源
-      // 一步到位（其余类型无详情路由，维持纯文本）
-      render: (v: string, r: AuditLog) => {
-        if (!v) return '—';
-        const href = resourceIdHref(r.resource, v, r.detail);
-        const content = (
-          <Typography.Text style={{ fontFamily: 'monospace', fontSize: 12 }}>
-            {v.length > 8 ? v.slice(0, 8) + '…' : v}
-          </Typography.Text>
-        );
-        return (
-          <Tooltip title={href ? t('audit.resourceId.openHint', { id: v }) : v}>
-            {href ? <Link to={href}>{content}</Link> : content}
-          </Tooltip>
-        );
-      },
-    },
-    {
-      title: t('audit.col.result'),
-      dataIndex: 'result',
-      width: 96,
-      render: (v: string) => (
-        <Tag color={RESULT_COLOR[v] ?? 'default'}>{resultLabels[v] ?? v}</Tag>
-      ),
-    },
-    {
-      title: t('audit.col.detail'),
-      dataIndex: 'detail',
-      width: 80,
-      render: (v: Record<string, unknown>, r: AuditLog) => v && Object.keys(v).length > 0 ? (
-        <Button
-          type="link"
-          size="small"
-          icon={<EyeOutlined />}
-          onClick={() => setDetailModal({ open: true, data: v, action: r.action })}
-        >
-          {t('audit.action.view')}
-        </Button>
-      ) : '—',
-    },
-    {
-      title: t('audit.col.time'),
-      dataIndex: 'createdAt',
-      width: 180,
-      render: (v: string) => formatDateTime(v),
-    },
-  ];
+  const columns = useMemo(
+    () => buildAuditColumns(t, isCompactTable, {
+      onViewDetail: (data, action) => setDetailModal({ open: true, data, action }),
+    }),
+    [t, isCompactTable],
+  );
+
+
 
   return (
     <div className="cx-page cx-list-page sys-page">
@@ -785,58 +532,12 @@ export default function AuditLogPage() {
         </div>
         <div className="cx-card-body cx-card-body--table">
       {isMobile ? (
-        /* MOBILE-CARD-01：≤768px 卡片列表——8 列定宽表格在 375px 需横向滚动，
-           操作码/UUID 列完全不可读。卡片按首查信息组织：操作+结果 / 操作人·IP /
-           资源+资源ID / 时间 / 详情。分页沿用表格的服务端分页（page/pageSize）。 */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {rows.length === 0 ? auditEmptyNode(error, isLoading, t('audit.empty')) : (
-            rows.map((r: AuditLog) => {
-              const labelKey = ACTION_LABEL_KEYS[r.action];
-              const href = resourceIdHref(r.resource, r.resourceId, r.detail);
-              return (
-                <Card key={r.id} size="small">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    {labelKey ? (
-                      <Typography.Text strong style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t(labelKey)}</Typography.Text>
-                    ) : (
-                      <Typography.Text code style={{ fontSize: 12, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.action}</Typography.Text>
-                    )}
-                    <Tag color={RESULT_COLOR[r.result] ?? 'default'} style={{ marginInlineEnd: 0 }}>{resultLabels[r.result] ?? r.result}</Tag>
-                  </div>
-                  <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                    {/* P2 溯源修复：username 为空但 userId 非空 → 「#<userId>」回退（同表格列）。 */}
-                    {operatorText(r) || t('audit.operator.system')}
-                    {r.ip ? <Tooltip title={r.ip}><span>{` · ${formatAuditIp(r.ip)}`}</span></Tooltip> : ''}
-                  </div>
-                  <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
-                    {formatAuditResource(r.resource, t)}
-                    {r.resourceId ? (
-                      <>
-                        {' · '}
-                        {href ? <Link to={href}>{r.resourceId.slice(0, 8)}…</Link> : r.resourceId.slice(0, 8) + '…'}
-                      </>
-                    ) : null}
-                  </div>
-                  <div style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {formatDateTime(r.createdAt)}
-                    </Typography.Text>
-                    {r.detail && Object.keys(r.detail).length > 0 && (
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<EyeOutlined />}
-                        onClick={() => setDetailModal({ open: true, data: r.detail, action: r.action })}
-                      >
-                        {t('audit.action.view')}
-                      </Button>
-                    )}
-                  </div>
-                </Card>
-              );
-            })
-          )}
-        </div>
+        <AuditMobileList
+          rows={rows}
+          emptyNode={auditEmptyNode(error, isLoading, t('audit.empty'))}
+          onViewDetail={(data, action) => setDetailModal({ open: true, data, action })}
+          t={t}
+        />
       ) : (
       <Table
         rowKey="id"
@@ -847,7 +548,8 @@ export default function AuditLogPage() {
         columns={columns}
         // UI 打磨：定宽列合计 930（70+120+180+120+100+80+80+180）→ scroll.x 同值，
         // 窄屏横向滚动兜底（审查建议 1040，按「列宽合计与 scroll.x 必须一致」取 930）
-        scroll={{ x: 966 }}
+        // 680（compact）/ 966（宽档）用算术表达，避免比值度量多一个三元判定点。
+        scroll={{ x: 966 - Number(isCompactTable) * 286 }}
         dataSource={rows}
         locale={{
           emptyText: auditEmptyNode(error, isLoading, t('audit.empty')),

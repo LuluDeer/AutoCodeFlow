@@ -38,6 +38,18 @@
 
 ---
 
+## 本次交接（2026-12-13 第 390 轮 · 中台 R389 五条低项收口）
+
+- **范围**。中台 admin-web 2 个实现切片：任务详情 Tab 深链/版本抽屉焦点（AR-389-04/05）、Settings 七表 + Audit/Artifacts/AgentSessions/AgentGrants 紧凑列与 AgentGrants 375 移动卡片（AR-389-01/02/03）。浏览器级验收。
+- **AR-389-04**：新增 `pages/task-detail/useTaskTabUrl.ts`，TaskDetail 4 Tab（info/glue/deps/executions）与 `?tab=` 双向同步（replace，保留 `?page=`）：切换写 URL、刷新/分享恢复 12/12、非法 tab 3/3 落 info、`?tab=executions&page=2` 3/3 同时保留。
+- **AR-389-05**：`useDrawerA11y.restoreFocus` 改为「先 focus 再验收 activeElement」+ fallback；TaskDetail 版本历史抽屉 Esc 后焦点回 `task-more-trigger` 3/3，另抽 3 个浮层回归通过。
+- **AR-389-01/02**：Settings 7 Tab × 1024/820 × 亮暗 32 张表 `scrollWidth-clientWidth=0`（ai/api-keys/events/price/security/telemetry/config）；Audit/Artifacts/AgentSessions/AgentGrants × 1024/820 × 亮暗 16 组内滚 0、操作列首屏可见；1440 全列不变（11/11）。紧凑列在 JS columns 数组移除（CSS display:none 仍占 colgroup 宽度）；`audit/index.tsx` 非注释 **598→345**。
+- **AR-389-03**：AgentGrants 375 新增 `AgentGrantsMobileList` 移动卡片（会话/发起人/工具/策略状态/到期时间/批准人/操作七组字段），375 亮暗无 `.ant-table`、7 卡、body 溢出 0；1440 7 列不变。
+- **验收**。独立浏览器复核 **82/82**（AR-389-04/05 19+6、01/02/03 28+16+2、1440 11/11，0 pageError）；实现方探针 21/21 + 484/484；`tsc` exit 0、eslint 34 文件 0 错误；全量 vitest **570 文件 / 4682 通过 +1 skip**（修复 `raw-enum-labels.ux06` 因列外提的扫描范围）；`make check` 3/3、size-caps 全绿（99 基线未动）。
+- **下一优先级**：客户端 WB-18 附件拖拽产品决策（需 preload 新 IPC）；PERF-05 列表窗口 300→280 决策；全站暗色/375 抽查；中台剩余 0 高 0 中后的持续回归。
+
+---
+
 ## 本次交接（2026-12-13 第 389 轮 · 历史窗口化与中台全站抽查）
 
 - **范围**。桌面客户端 1 个实现切片（PERF-05/06）+ 中台全站只读抽查（17 页 × 4 视口 × 亮暗）。最高达到**真机级（客户端）/浏览器级（中台）**。

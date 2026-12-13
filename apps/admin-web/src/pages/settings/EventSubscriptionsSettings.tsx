@@ -43,6 +43,9 @@ import StateError from '../../components/StateError';
 // 避免非管理员点了才吃 403（与 ApiKeysSettings / 设置页其他 Tab 同款「不可见或禁用」先例）。
 import { useAuthStore, isAdminUser } from '../../store/auth';
 import { SubscriptionsTable, DeadLetterTable } from './EventSubscriptionsMobileList';
+import { useIsMobile } from '../../hooks/useIsMobile';
+import { useListTableCompact } from '../task-list/useListTableCompact';
+import { omitColumns } from './tableColumns';
 
 const { Text, Paragraph } = Typography;
 
@@ -201,6 +204,9 @@ function DeadLetterSection({
 }) {
   const qc = useQueryClient();
   const { t } = useTranslation();
+  // AR-389-01：<1440 死信表收掉尝试次数/时间两列（860→610），移动端卡片用全列。
+  const isMobile = useIsMobile();
+  const isCompactTable = useListTableCompact() && !isMobile;
   // 默认展开第一个订阅；订阅列表异步到达前用兜底 effect 补设（useState 初值
   // 只在首渲染求值一次，列表后到时恒 null → 查询 enabled=false 永不拉取）。
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -305,6 +311,7 @@ function DeadLetterSection({
       ),
     },
   ];
+  const visibleCols = isCompactTable ? omitColumns(cols, ['attempts', 'createdAt']) : cols;
 
   if (subscriptions.length === 0) return null;
 
@@ -344,9 +351,10 @@ function DeadLetterSection({
       ) : (
         <DeadLetterTable
           rows={deadLetters?.data ?? []}
-          columns={cols}
+          columns={visibleCols}
           loading={isLoading}
           emptyText={t('eventSub.deadLetter.empty')}
+          scrollX={isCompactTable ? 610 : 860}
         />
       )}
     </>

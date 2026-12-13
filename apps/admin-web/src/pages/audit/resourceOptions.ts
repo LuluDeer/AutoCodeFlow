@@ -20,6 +20,8 @@
  * 用 `t(label)` 翻译。组内 `resources` 仍是后端机器码 token（保持原样，翻译反而让
  * 「知道 CSV 里那个 code」的人找不到）。
  */
+import { ACTION_LABEL_KEYS } from './auditMeta';
+
 export type ResourceOptionGroup = {
   label: string;
   options: { value: string; label: string }[];
@@ -72,6 +74,16 @@ export function formatAuditResource(v: string | null | undefined, t: Translate):
   const key = `audit.resource.${v}`;
   const label = t(key);
   return label && label !== key ? label : v;
+}
+
+/** action 代码 → 本地化标签（动态键由本文件承载，i18n 基线已登记本文件）。 */
+export function auditActionLabel(
+  action: string,
+  t: Translate,
+): { label: string; known: boolean } {
+  const key = ACTION_LABEL_KEYS[action];
+  if (!key) return { label: action, known: false };
+  return { label: t(key), known: true };
 }
 
 /**

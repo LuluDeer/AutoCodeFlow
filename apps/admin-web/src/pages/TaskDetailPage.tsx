@@ -84,6 +84,8 @@ import { useDrawerA11y, usePopconfirmFocus } from '../hooks/useDrawerA11y';
 // ⚠️ 跨子域共享件（`refreshTask` / `refreshExecs` = `invalidateTaskData`）**不进任何
 //    子域 hook**，由本页（Facade）持有并以参数注入 —— 判断与理由写在两个 hook 的头注。
 import { useTaskAiSuggestion } from './task-detail/useTaskAiSuggestion';
+// AR-389-04：4 Tab 与 ?tab= 双向记忆（hook 外提，守住本页体量棘轮）。
+import { useTaskTabUrl } from './task-detail/useTaskTabUrl';
 import { TaskLoadErrorView } from './task-detail/TaskLoadErrorView';
 import { useTaskWebhookSecret } from './task-detail/useTaskWebhookSecret';
 import { useTaskTrigger } from './task-detail/useTaskTrigger';
@@ -271,6 +273,7 @@ export default function TaskDetailPage() {
   const isMobile = useIsMobile();
   // A11Y-DRAWER-01：版本抽屉焦点管理（开→聚焦首个可交互元素；关→归还触发按钮）
   const drawerA11y = useDrawerA11y();
+  const [activeTab, setActiveTab] = useTaskTabUrl();
   const [execPage, setExecPage] = useState(() => parseExecPage(window.location.search));
   // AD-04：删除确认的键盘闭环；AD-06：页码与 URL 同步（effect 内 replace）。
   const deleteConfirm = usePopconfirmFocus('.ad04-delete-cancel', '[data-testid="task-delete-trigger"]');
@@ -685,6 +688,8 @@ export default function TaskDetailPage() {
 
       <Tabs
         className="cdp-tabs"
+        activeKey={activeTab}
+        onChange={setActiveTab}
         items={[
           {
             key: 'info',
@@ -1114,6 +1119,10 @@ export default function TaskDetailPage() {
         open={versionDrawerOpen}
         onClose={() => setVersionDrawerOpen(false)}
         afterOpenChange={drawerA11y.afterOpenChange}
+        // AR-389-05：关闭后的焦点归还有 useDrawerA11y 统一负责（含 fallback）；禁用
+        // rc-drawer 自带的 lastActiveRef 归还，避免它在我们的 restoreFocus 之后再
+        // 把焦点拉回打开时的 BODY（下拉菜单触发时 lastActiveRef 可能正是 BODY）。
+        focusable={{ focusTriggerAfterClose: false }}
         destroyOnHidden
       >
         {/* A11Y-DRAWER-01：内容包一层 ref 定位容器——焦点首站查询收窄到本抽屉 */}

@@ -1,0 +1,71 @@
+/**
+ * Agent 会话 · 移动端卡片列表（≤768px，AR-389-02 结构级降级）。
+ *
+ * 从 AgentSessionsPage 外提：主组件函数体已贴 size-caps 上限，且本块是
+ * 纯展示。卡片复用列表列的同源徽标/文案（statusTag / usageOf /
+ * needsApprovalBadge），不复制任何取数或决策逻辑。
+ */
+import type { ReactNode } from 'react';
+import { Button, Card, Tag, Typography } from 'antd';
+import type { TFunction } from 'i18next';
+import type { AgentSession } from '../../api/agent';
+import AgentIncidentCause from '../../components/AgentIncidentCause';
+import { incidentCause, incidentTitleWithTaskName } from '../../utils/incident';
+import { agentKindLabel } from '../../utils/agent-label';
+import { formatDateTime } from '../../utils/timeFormat';
+import { needsApprovalBadge, statusTag, usageOf } from './SessionColumns';
+
+const { Text } = Typography;
+
+export interface AgentSessionsMobileListProps {
+  rows: AgentSession[];
+  pendingApprovalIds: ReadonlySet<string> | null;
+  onSelect: (id: string) => void;
+  emptyNode: ReactNode;
+  t: TFunction;
+}
+
+export default function AgentSessionsMobileList({
+  rows,
+  pendingApprovalIds,
+  onSelect,
+  emptyNode,
+  t,
+}: AgentSessionsMobileListProps) {
+  if (rows.length === 0) return <>{emptyNode}</>;
+  return (
+    <>
+      {rows.map((s) => (
+        <Card key={s.id} size="small">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Text strong ellipsis style={{ display: 'block' }}>
+                {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}
+              </Text>
+              {incidentCause(s) && <Text type="secondary" style={{ display: 'block', fontSize: 12 }} ellipsis>
+                <AgentIncidentCause session={s} prefix />
+              </Text>}
+            </div>
+          </div>
+          <div className="cx-status-strip" style={{ marginTop: 6 }}>
+            {statusTag(s.status, t)}
+            {needsApprovalBadge(s, pendingApprovalIds) && (
+              <span className="cx-pill cx-pill--warning">{t('agents.approvalBadge')}</span>
+            )}
+            <Tag style={{ marginInlineEnd: 0 }}>{agentKindLabel(s.kind, t)}</Tag>
+            {s.triggerSource && <Tag style={{ marginInlineEnd: 0 }}>{s.triggerSource}</Tag>}
+          </div>
+          <div style={{ marginTop: 6, fontSize: 12, color: 'var(--chart-axis-text)' }}>{usageOf(s, t)}</div>
+          <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
+            {t('agents.col.startedAt_colon')}{formatDateTime(s.startedAt)}
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <Button size="small" onClick={() => onSelect(s.id)}>
+              {t('sops.view')}
+            </Button>
+          </div>
+        </Card>
+      ))}
+    </>
+  );
+}
