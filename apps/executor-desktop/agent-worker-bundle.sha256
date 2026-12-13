@@ -93,4 +93,4 @@ source-digest: f1da3f73923326f2d8a1e51a2e25a088fec8d1621fbc1a6fd215b9c90bee9d82
 #   src/main/agent/kill-tree.ts 与 kill-tree.selftest.ts 改了 worker bundle 输入
 #   （41 个输入文件），语义摘要 2baf5cccc… → 80edbcd8…，按维护规则同 commit 重打。
 #   字节哈希以 CI 构建为准回填：ebe1651f… → 0de3893d…
-77a69e297e676e7765b9207b27059a64f15f9bd530f5d1b3b76fa56317552245  dist/index.js
+665efa21f995f790ead6c50e0a665aef04ca0cd38428efbfa5e4fb25b4032067  dist/index.js
