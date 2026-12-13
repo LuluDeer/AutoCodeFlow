@@ -38,6 +38,17 @@
 
 ---
 
+## 本次交接（2026-12-13 第 398 轮 · 上下文预算/工作区上限/工作台配置热更新）
+
+- **范围**。桌面客户端 + admin-web 桥 3 个实现切片（DL-17/19/20、DL-18、DL-21）。最高达到**真机级**。
+- **DL-17/19/20 上下文**：`view-model` 持有原始候选集，`set/removeInjectedFile` 都从原始集重跑 `applyBudget`，移除文件后预算释放让此前 omitted 文件按原优先级恢复（32KB 预算实测 a=20,000 注入/b 截断/c omitted→移除 a 后 c 完整恢复 5,000）；prompt-context 截断改 Unicode 码点（10 个 emoji 无 U+FFFD、marker 按码点）；二进制文件（NUL/≥10% 控制字符）正文清空并标 `binary`/`omittedReason`，chip 显示「二进制文件，无法预览」。`view-model` 非注释 896→866。
+- **DL-18 工作区上限**：`listWorkspaceFiles` 保持 `string[]` 旧形态并附加**可枚举** `truncated/total`（实测跨 `structuredClone`/Electron IPC 保留）；agent/local-agent 两侧改为全量收集→排序→按上限（≤500）截断，不再排序前早停；UI 在截断时显示「仅显示前 N 个文件（共 M 个），请用搜索/路径缩小范围」zh/en。199/200/201/260/500 边界与排序后重要文件可达实测通过；符号链接/路径逃逸/3MB 守卫不回归。
+- **DL-21 工作台配置热更新**：`finalizeConfigSave`（config:save/import 共用）向所有窗广播 `config:changed`，工作台窗额外收 `workbench:configChanged {valid,url}`（单向、无 ack/invoke）；`workbench-window` 用可变 `activeWorkbenchUrl` 刷新导航白名单，不重建/不 loadURL（输入/滚动/焦点保留），非法地址 fail-closed；桌面 LocalWorkbench 与 admin-web WorkbenchShell 显示「平台地址已变更，请重新配置」zh/en。`preload/workbench.ts` + admin-web `desktop-bridge.ts` 最小扩界接线。
+- **验收**。全量 build 4s exit 0（15:06 产物）；context 探针 12/12、workspace 探针 15/15、hotconfig 交付探针 harness 缺陷（ROOT/模块 patch 生命周期/check 判空/FakeBrowserWindow.on）→ 仅修环境锚点的副本 14/14；全量 e2e **52/52**；admin-web 定向 **5 文件/39 测试** + tsc 0；独立复核 **17/17**（含三切片与 12 项 R395–R397 回归）；`make check` 7/7、i18n **565 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：修 workbench-hotconfig 探针 4 处 harness 供 CI 复用；admin-web 热更新提示真栈视觉截图；DL 低项批次（DL-10/15/19/20 残留、日志/EACCES/上下文探针补真 DOM 断言）；SEC-01 channel capability tier 评估。
+
+---
+
 ## 本次交接（2026-12-13 第 397 轮 · 日志读取诚实性与会话持久化可靠性）
 
 - **范围**。桌面客户端 2 个实现切片（DL-11~16 日志、DL-06/07 会话）。最高达到**真机级**。

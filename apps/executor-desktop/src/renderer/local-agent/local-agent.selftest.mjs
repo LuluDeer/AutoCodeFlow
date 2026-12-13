@@ -18,6 +18,8 @@ const js = ts.transpileModule(source, {
 const mod = { exports: {} };
 const requireShim = (spec) => {
   if (spec === './types') return { RELAY_MODEL_ID: '__relay__' };
+  // view-model 的纯预算模块（零依赖）；loadTsModule 是函数声明，此处可直接调用。
+  if (spec === './context-budget') return loadTsModule(resolve(root, 'context-budget.ts'));
   throw new Error(`local-agent selftest 出现未注入依赖 ${spec}`);
 };
 new Function('exports', 'module', 'require', js)(mod.exports, mod, requireShim);

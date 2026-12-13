@@ -77,7 +77,10 @@ const T = (key, ...args) => key + (args.length ? `(${args.join('|')})` : '');
 const i18nStub = { resolveRendererLocale: () => 'zh', createCfgTexts: () => T };
 const texts = { lt: T };
 const IconStub = { __esModule: true, default: () => createElement('span', null) };
-const vm = loadTsModule(resolve(here, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' } });
+const budget = loadTsModule(resolve(here, 'context-budget.ts'));
+const vm = loadTsModule(resolve(here, 'view-model.ts'), {
+  './types': { RELAY_MODEL_ID: '__relay__' }, './context-budget': budget,
+});
 const shared = {
   t: T,
   StatusChip: () => createElement('span', null),
@@ -348,7 +351,11 @@ test('⑧ WB-14/15：chip 可访问名含「移除」+ 载入状态；终态隐�
   assert.ok(realTexts.lt('localWb2.files.remove').includes('移除'), '移除文案本身应含「移除」');
   injectedSnapshot = {
     sessionId: 's-1',
-    files: [{ path: 'a.txt', content: 'ok', size: 2, chars: 2, truncated: false, failed: false }],
+    files: [
+      { path: 'a.txt', content: 'ok', size: 2, chars: 2, truncated: false, failed: false },
+      { path: 'b.bin', content: '\u0000PNG', size: 4, chars: 0, truncated: false,
+        binary: true, omitted: true, omittedReason: 'binary' },
+    ],
     totalChars: 2, lastSent: null,
   };
   const session = {
@@ -356,8 +363,9 @@ test('⑧ WB-14/15：chip 可访问名含「移除」+ 载入状态；终态隐�
     status: 'succeeded', createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:01:00.000Z',
     model: 'm', steps: [], approvals: [],
   };
-  const tree = render(pane, paneProps(session, { selectedPaths: ['a.txt'], canCancel: false }));
-  const chip = byClass(tree, 'wb-file-chip')[0];
+  const tree = render(pane, paneProps(session, { selectedPaths: ['a.txt', 'b.bin'], canCancel: false }));
+  const chips = byClass(tree, 'wb-file-chip');
+  const chip = chips[0];
   assert.ok(chip, '缺文件 chip');
   assert.ok(String(chip.props['aria-label']).includes(T('localWb2.files.remove')), 'chip aria-label 应带移除动作');
   assert.ok(String(chip.props['aria-label']).includes('a.txt'), 'chip aria-label 应带路径');
@@ -365,6 +373,12 @@ test('⑧ WB-14/15：chip 可访问名含「移除」+ 载入状态；终态隐�
   assert.ok(String(chip.props['aria-label']).includes(`${T('localWb2.files.remove')}: `), 'EN-05：文件 chip aria-label 应为半角冒号');
   assert.ok(!String(chip.props['aria-label']).includes('：'), 'EN-05：文件 chip aria-label 不得出现全角冒号');
   assert.ok(textOf(chip).includes(T('ctx.files.ready')), 'chip 应显示已就绪状态');
+  // DL-20：二进制 chip 必须标记 binary，且不能误报成「超出总量」。
+  const binaryChip = chips.find((node) => String(node.props.title ?? '').includes('b.bin'));
+  assert.ok(binaryChip, '二进制文件也应有 chip');
+  assert.equal(binaryChip.props['data-binary'], 'true', '二进制 chip 必须带 data-binary');
+  assert.ok(textOf(binaryChip).includes(T('localWb2.files.binaryOmitted')), 'chip 必须显示未注入正文');
+  assert.ok(!textOf(binaryChip).includes(T('ctx.files.omitted')), '二进制不得误报成超总量');
   assert.equal(findButtonByText(tree, T('localWb.action.cancel')), undefined, '终态不应渲染禁用的取消按钮');
   injectedSnapshot = { sessionId: null, files: [], totalChars: 0, lastSent: null };
 });

@@ -54,7 +54,7 @@ import { tSession } from '../texts-session';
 import { tDiag } from '../texts-diag';
 import { tCtx } from '../texts-context';
 import { hasRevertBridge, tRevert } from '../texts-revert';
-import { useInjectedContextSnapshot } from './useWorkspaceFileContext';
+import * as workspaceFileContext from './useWorkspaceFileContext';
 import {
   getActionErrorSnapshot,
   getConversationFileBridge,
@@ -283,7 +283,11 @@ export default function ConversationPane({
     ? tRevert('change.entry.noCheckpoint')
     : tRevert('change.entry.unsupported');
   const fileBridge = getConversationFileBridge();
-  const injected = useInjectedContextSnapshot();
+  const injected = workspaceFileContext.useInjectedContextSnapshot();
+  // DL-18：旧 selftest 只桩 useInjectedContextSnapshot，缺新 getter 时按未截断降级。
+  const fileListMeta = workspaceFileContext.getWorkspaceFileListMeta
+    ? workspaceFileContext.getWorkspaceFileListMeta()
+    : { truncated: false, total: 0, shown: 0 };
   // 快照与 error 文案不一致时（例如组件单测只注入了旧桥方法）退化为旧版单 CTA 错误卡：
   // 绝不借用上一次操作的 retry 闭包。
   const actionErrorSnapshot = error && typeof getActionErrorSnapshot === 'function' ? getActionErrorSnapshot() : null;
@@ -532,16 +536,25 @@ export default function ConversationPane({
     anchor.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
   }
 
-  function injectedStatusOf(path: string): { label: string; detail: string; truncated: boolean } {
+  function injectedStatusOf(path: string): { label: string; detail: string; truncated: boolean; binary: boolean } {
     const file = injected.files.find((entry) => entry.path === path);
-    if (!file) return { label: tCtx('ctx.files.reading'), detail: '', truncated: false };
-    if (file.failed) return { label: tCtx('ctx.files.failed'), detail: file.error ?? '', truncated: false };
-    if (file.omitted) return { label: tCtx('ctx.files.omitted'), detail: '', truncated: false };
+    if (!file) return { label: tCtx('ctx.files.reading'), detail: '', truncated: false, binary: false };
+    if (file.failed) return { label: tCtx('ctx.files.failed'), detail: file.error ?? '', truncated: false, binary: false };
+    // DL-20：二进制必须先于 omitted 判，否则 chip 会误报成「超出总量」。
+    if (file.binary || file.omittedReason === 'binary') {
+      return {
+        label: lt('localWb2.files.binaryOmitted'),
+        detail: lt('localWb2.files.binary'),
+        truncated: false, binary: true,
+      };
+    }
+    if (file.omitted) return { label: tCtx('ctx.files.omitted'), detail: '', truncated: false, binary: false };
     const truncated = Boolean(file.truncated);
     return {
       label: truncated ? `${tCtx('ctx.files.ready')} · ${tCtx('ctx.files.truncated')}` : tCtx('ctx.files.ready'),
       detail: truncated ? tCtx('ctx.files.truncated') : '',
       truncated,
+      binary: false,
     };
   }
 
@@ -996,6 +1009,7 @@ export default function ConversationPane({
                   className="wb-file-chip"
                   title={path}
                   data-truncated={status.truncated ? 'true' : undefined}
+                  data-binary={status.binary ? 'true' : undefined}
                   aria-label={`${lt('localWb2.files.remove')}: ${path}`}
                   onClick={() => onRemoveFile(path)}
                 >
@@ -1076,6 +1090,11 @@ export default function ConversationPane({
                 {fileBridge?.filesLoading ? <p className="wb-hint">{lt('localWb2.files.loading')}</p> : null}
                 {fileBridge && !fileBridge.filesError && !fileBridge.filesLoading && fileBridge.workspaceFiles.length === 0 ? (
                   <p className="wb-state-card is-inline">{lt('localWb2.files.empty')}</p>
+                ) : null}
+                {fileListMeta.truncated ? (
+                  <p className="wb-hint" role="status" data-testid="wb-file-list-truncated">
+                    {lt('localWb2.files.listTruncated', fileListMeta.shown, fileListMeta.total)}
+                  </p>
                 ) : null}
                 <div className="wb-file-tree">
                   {(fileBridge?.workspaceFiles ?? []).map((entry) => (

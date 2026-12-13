@@ -36,7 +36,10 @@ function loadTs(rel, deps) {
 let locale = 'zh';
 const i18nStub = { resolveRendererLocale: () => locale };
 const tDiagMod = loadTs('texts-diag.ts', { '../i18n': i18nStub });
-const vm = loadTs('view-model.ts', { './types': { RELAY_MODEL_ID: '__relay__' } });
+const vm = loadTs('view-model.ts', {
+  './types': { RELAY_MODEL_ID: '__relay__' },
+  './context-budget': loadTs('context-budget.ts', {}),
+});
 
 const session = (overrides = {}) => ({
   id: 's1',

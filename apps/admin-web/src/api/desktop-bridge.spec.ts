@@ -29,6 +29,7 @@ function makeCompleteBridge(): WorkbenchApi {
     requestEmployeeFileAccess: async () => ({ status: 'denied' }),
     getRecentAgentEvents: async () => [],
     onAgentEvent: () => () => {},
+    onConfigChanged: () => () => {},
   };
 }
 
@@ -66,6 +67,7 @@ describe('getDesktopBridge: capability-level degradation', () => {
       getDesktopContext: true,
       getRecentAgentEvents: true,
       onAgentEvent: true,
+      onConfigChanged: true,
       cancelAgentAssignment: true,
       requestEmployeeFileAccess: true,
     });

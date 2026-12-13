@@ -14,6 +14,7 @@ import {
   CTX_FILE_MAX_CHARS,
   clearInjectedFiles,
   getInjectedContextSnapshot,
+  normalizeWorkspaceFiles,
   removeInjectedFile,
   resetInjectedContext,
   setInjectedFile,
@@ -27,6 +28,58 @@ export function useInjectedContextSnapshot(): InjectedContextSnapshot {
   return useSyncExternalStore(
     subscribeInjectedContext, getInjectedContextSnapshot, getInjectedContextSnapshot,
   );
+}
+
+/** DL-18：列表截断元信息。与 setWorkspaceFiles 同帧发布，ConversationPane 直接读快照。 */
+export interface WorkspaceFileListMeta {
+  truncated: boolean;
+  total: number;
+  shown: number;
+}
+const EMPTY_FILE_LIST_META: WorkspaceFileListMeta = { truncated: false, total: 0, shown: 0 };
+let fileListMeta = EMPTY_FILE_LIST_META;
+export function getWorkspaceFileListMeta(): WorkspaceFileListMeta {
+  return fileListMeta;
+}
+function publishFileListMeta(next: WorkspaceFileListMeta): void {
+  fileListMeta = next;
+}
+
+type WorkspaceFileListData = string[] & { truncated?: boolean; total?: number };
+type WorkspaceFileListResult =
+  | { ok: true; data: WorkspaceFileListData }
+  | { ok: false; error: string };
+
+/**
+ * DL-18：直接读桥信封拿 truncated/total。api.listWorkspaceFiles() 在 view-model
+ * 归一时只回条目数组（该模块属其他切片，不改），元信息只能读原始信封；路径过滤
+ * 与数量闸仍复用同一个 normalizeWorkspaceFiles，不另造口径。
+ */
+async function loadWorkspaceFileList(sessionId: string): Promise<{
+  files: WorkspaceFileEntry[];
+  total: number;
+  truncated: boolean;
+}> {
+  const bridge = (globalThis as unknown as {
+    electronAPI?: {
+      listWorkspaceFiles?: (input: { sessionId: string }) => Promise<WorkspaceFileListResult>;
+    };
+  }).electronAPI;
+  if (typeof bridge?.listWorkspaceFiles !== 'function') {
+    throw new Error(lt('localWb2.files.unavailable'));
+  }
+  const res = await bridge.listWorkspaceFiles({ sessionId });
+  if (!res || res.ok !== true) {
+    throw new Error((res && res.error) || lt('localWb2.files.unavailable'));
+  }
+  const data = res.data;
+  const rawFiles = Array.isArray(data) ? data : [];
+  const totalRaw = data?.total;
+  const total = typeof totalRaw === 'number' && Number.isFinite(totalRaw) && totalRaw >= 0
+    ? Math.trunc(totalRaw)
+    : rawFiles.length;
+  const files = normalizeWorkspaceFiles({ files: rawFiles });
+  return { files, total, truncated: data?.truncated === true || total > files.length };
 }
 
 export interface FilePreview {
@@ -69,22 +122,30 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     setPreviewError(null);
     if (!active || !selectedId) {
       setWorkspaceFiles([]);
+      publishFileListMeta(EMPTY_FILE_LIST_META);
       setFilesError(null);
       return;
     }
     if (!api.hasWorkspaceFileBridge()) {
       setWorkspaceFiles([]);
+      publishFileListMeta(EMPTY_FILE_LIST_META);
       setFilesError(lt('localWb2.files.unavailable'));
       return;
     }
     let cancelled = false;
     setFilesLoading(true);
     setFilesError(null);
-    void api.listWorkspaceFiles({ sessionId: selectedId })
-      .then((files) => { if (!cancelled) setWorkspaceFiles(files); })
+    void loadWorkspaceFileList(selectedId)
+      .then(({ files, total, truncated }) => {
+        if (!cancelled) {
+          setWorkspaceFiles(files);
+          publishFileListMeta({ truncated, total, shown: files.length });
+        }
+      })
       .catch((err) => {
         if (cancelled) return;
         setWorkspaceFiles([]);
+        publishFileListMeta(EMPTY_FILE_LIST_META);
         setFilesError(ipcErrorMessage(err));
       })
       .finally(() => { if (!cancelled) setFilesLoading(false); });
@@ -166,7 +227,9 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     setFilesLoading(true);
     setFilesError(null);
     try {
-      setWorkspaceFiles(await api.listWorkspaceFiles({ sessionId: selectedId }));
+      const { files, total, truncated } = await loadWorkspaceFileList(selectedId);
+      setWorkspaceFiles(files);
+      publishFileListMeta({ truncated, total, shown: files.length });
     } catch (err) {
       setFilesError(ipcErrorMessage(err));
     } finally {

@@ -16,6 +16,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Drawer } from 'antd';
 import { EyeOutlined, MenuOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { getDesktopBridge } from '../../api/desktop-bridge';
 import type { WorkbenchStreamStatus } from './stream';
 
 export interface WorkbenchShellProps {
@@ -78,6 +79,19 @@ function useMediaFlag(query: string): boolean {
   return matches;
 }
 
+/** DL-21：桌面桥推送配置失效时给出明确提示；只读订阅，不回写配置。 */
+function useDesktopConfigInvalid(): boolean {
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (typeof bridge?.onConfigChanged !== 'function') return;
+    return bridge.onConfigChanged((payload) => {
+      setInvalid((payload as { valid?: unknown } | null)?.valid === false);
+    });
+  }, []);
+  return invalid;
+}
+
 export default function WorkbenchShell({
   isMobile, railOpen, inspectorOpen, rail, center, inspector,
   error, errorTitle, errorDescription, fallback, onRetry,
@@ -90,6 +104,7 @@ export default function WorkbenchShell({
   const inspectorToggleRef = useRef<HTMLButtonElement | null>(null);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
   const wide = useMediaFlag('(min-width: 1280px)');
+  const configInvalid = useDesktopConfigInvalid();
   const narrow = useMediaFlag('(max-width: 819px)');
   const singleColumn = isMobile || narrow;
   const inlineInspector = wide && !singleColumn;
@@ -223,6 +238,16 @@ export default function WorkbenchShell({
             ) : (
               <Alert type="warning" showIcon title={t('workbench.stream.fallback')} closable />
             )}
+          </div>
+        ) : null}
+        {configInvalid ? (
+          <div className="cxwb-banner">
+            <Alert
+              type="error"
+              showIcon
+              title="平台地址已变更，请重新配置 / Platform address changed, please reconfigure"
+              data-testid="workbench-config-changed"
+            />
           </div>
         ) : null}
 

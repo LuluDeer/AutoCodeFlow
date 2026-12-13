@@ -761,7 +761,7 @@ function loadTsModule(file, deps = {}) {
     ? value.toLocaleString('en-US')
     : '—');
   const IconStub = { __esModule: true, default: () => createElement('span', null) };
-  const vm = loadTsModule(resolve(here, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' } });
+  const vm = loadTsModule(resolve(here, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' }, './context-budget': loadTsModule(resolve(here, 'context-budget.ts')) });
 
   const steps = [
     { seq: 1, kind: 'user', summary: '请执行任务', timestamp: '2026-12-13T00:00:00.000Z' },

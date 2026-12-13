@@ -41,7 +41,10 @@ function loadTs(rel, deps = {}) {
 let locale = 'zh';
 const i18nStub = { resolveRendererLocale: () => locale };
 const textsResult = loadTs('texts-result.ts', { '../i18n': i18nStub });
-const vm = loadTs('view-model.ts', { './types': { RELAY_MODEL_ID: '__relay__' } });
+const vm = loadTs('view-model.ts', {
+  './types': { RELAY_MODEL_ID: '__relay__' },
+  './context-budget': loadTs('context-budget.ts', {}),
+});
 const api = loadTs('api.ts', {
   '../ipc-error': { ipcErrorMessage: (e) => (e instanceof Error ? e.message : String(e ?? '')) },
   './types': { RELAY_MODEL_ID: '__relay__' },

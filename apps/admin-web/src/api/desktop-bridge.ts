@@ -59,6 +59,8 @@ export interface DesktopBridge {
   getDesktopContext?: () => Promise<DesktopContext>;
   getRecentAgentEvents?: () => Promise<readonly DesktopAgentEvent[]>;
   onAgentEvent?: (listener: (event: unknown) => void) => () => void;
+  /** DL-21：配置落盘后的只读变更推送（无 ack、无 invoke，渲染层不回写配置）。 */
+  onConfigChanged?: (listener: (payload: unknown) => void) => () => void;
   cancelAgentAssignment?: (assignmentId?: string) => Promise<DesktopCancelResult>;
   requestEmployeeFileAccess?: (requestId: string, question: string) => Promise<EmployeeFileAccessResult>;
 }
@@ -68,6 +70,7 @@ export interface DesktopBridgeCapabilities {
   getDesktopContext: boolean;
   getRecentAgentEvents: boolean;
   onAgentEvent: boolean;
+  onConfigChanged: boolean;
   cancelAgentAssignment: boolean;
   requestEmployeeFileAccess: boolean;
 }
@@ -77,6 +80,7 @@ export const DESKTOP_BRIDGE_METHODS = [
   'getDesktopContext',
   'getRecentAgentEvents',
   'onAgentEvent',
+  'onConfigChanged',
   'cancelAgentAssignment',
   'requestEmployeeFileAccess',
 ] as const satisfies readonly (keyof DesktopBridge)[];
@@ -97,6 +101,7 @@ export function getDesktopBridgeCapabilities(bridge: DesktopBridge | null): Desk
     getDesktopContext: typeof bridge?.getDesktopContext === 'function',
     getRecentAgentEvents: typeof bridge?.getRecentAgentEvents === 'function',
     onAgentEvent: typeof bridge?.onAgentEvent === 'function',
+    onConfigChanged: typeof bridge?.onConfigChanged === 'function',
     cancelAgentAssignment: typeof bridge?.cancelAgentAssignment === 'function',
     requestEmployeeFileAccess: typeof bridge?.requestEmployeeFileAccess === 'function',
   };

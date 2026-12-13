@@ -33,7 +33,10 @@ function loadTsModule(file, deps = {}) {
   return mod.exports;
 }
 
-const vm = loadTsModule(resolve(root, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' } });
+const vm = loadTsModule(resolve(root, 'view-model.ts'), {
+  './types': { RELAY_MODEL_ID: '__relay__' },
+  './context-budget': loadTsModule(resolve(root, 'context-budget.ts')),
+});
 
 // ── PERF-01 ────────────────────────────────────────────────────────────────
 {

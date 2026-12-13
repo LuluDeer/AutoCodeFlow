@@ -23,6 +23,12 @@ import type {
   WorkspaceFileEntry,
 } from './types';
 import { RELAY_MODEL_ID } from './types';
+import {
+  type InjectedFile,
+  removeCandidate,
+  rebalanceCandidates,
+  upsertCandidate,
+} from './context-budget';
 
 export interface NormalizedEnvelope<T> {
   ok: true;
@@ -588,20 +594,11 @@ export function normalizeWorkspaceFiles(raw: unknown, max = 200): WorkspaceFileE
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 文件正文注入：正文只能由主进程 IPC 读取后进入 renderer 缓存，这里负责有界打包。
+// 纯判据（码点截断 / 二进制识别 / 预算分配 / 候选集增删）外提 context-budget.ts；
+// 本文件只持有「当前会话的原始候选集 + 已发布快照」，移除文件后从原始集重跑预算。
 
-export const CTX_FILE_MAX_CHARS = 8 * 1024;
-export const CTX_TOTAL_MAX_CHARS = 32 * 1024;
-
-export interface InjectedFile {
-  path: string;
-  content: string;
-  size: number;
-  chars: number;
-  truncated: boolean;
-  omitted?: boolean;
-  failed?: boolean;
-  error?: string;
-}
+export { CTX_FILE_MAX_CHARS, CTX_TOTAL_MAX_CHARS, truncateInjectedContent } from './context-budget';
+export type { InjectedFile } from './context-budget';
 
 export interface InjectedContextSnapshot {
   sessionId: string | null;
@@ -614,6 +611,11 @@ const EMPTY_INJECTED_CONTEXT: InjectedContextSnapshot = {
   sessionId: null, files: [], totalChars: 0, lastSent: null,
 };
 let injectedContext: InjectedContextSnapshot = EMPTY_INJECTED_CONTEXT;
+/**
+ * 原始候选集（未过预算）。预算裁剪只改 applyBudget 的返回值，绝不写回这里；
+ * 移除文件后从这份集合重跑，释放的预算让此前 omitted 的文件按原优先级恢复。
+ */
+let ctxCandidates: InjectedFile[] = [];
 const ctxListeners = new Set<() => void>();
 
 function publishInjectedContext(next: InjectedContextSnapshot): void {
@@ -631,61 +633,28 @@ export function getInjectedContextSnapshot(): InjectedContextSnapshot {
 }
 
 export function resetInjectedContext(sessionId: string | null): void {
+  ctxCandidates = [];
   publishInjectedContext({ ...EMPTY_INJECTED_CONTEXT, sessionId, files: [] });
 }
 
 export function clearInjectedFiles(sessionId: string | null): void {
   if (injectedContext.sessionId !== sessionId) return;
+  ctxCandidates = [];
   publishInjectedContext({ ...injectedContext, files: [], totalChars: 0 });
-}
-
-/** 单文件 8KB 上限；超限保留前缀并显式标 truncated，不静默丢尾。 */
-export function truncateInjectedContent(
-  content: unknown,
-  maxChars = CTX_FILE_MAX_CHARS,
-): { content: string; truncated: boolean; chars: number } {
-  const text = typeof content === 'string' ? content : '';
-  if (text.length <= maxChars) return { content: text, truncated: false, chars: text.length };
-  return { content: text.slice(0, maxChars), truncated: true, chars: maxChars };
-}
-
-/** 总量 32KB 上限：按加入顺序分配预算，超出的文件标 omitted（UI/注入文案都说明未注入）。 */
-function applyBudget(files: readonly InjectedFile[]): InjectedFile[] {
-  let used = 0;
-  return files.map((file) => {
-    if (file.failed) return { ...file, content: '', chars: 0, omitted: true };
-    const room = Math.max(0, CTX_TOTAL_MAX_CHARS - used);
-    const take = Math.min(file.content.length, room);
-    used += take;
-    return {
-      ...file,
-      content: file.content.slice(0, take),
-      chars: take,
-      truncated: file.truncated || take < file.content.length,
-      omitted: take === 0,
-    };
-  });
 }
 
 export function setInjectedFile(sessionId: string | null, file: InjectedFile): void {
   if (sessionId === null || injectedContext.sessionId !== sessionId) return;
-  const files = injectedContext.files.some((f) => f.path === file.path)
-    ? injectedContext.files.map((f) => (f.path === file.path ? file : f))
-    : [...injectedContext.files, file];
-  const budgeted = applyBudget(files);
-  publishInjectedContext({
-    ...injectedContext,
-    files: budgeted,
-    totalChars: budgeted.reduce((n, f) => n + f.chars, 0),
-  });
+  ctxCandidates = upsertCandidate(ctxCandidates, file);
+  const { files, totalChars } = rebalanceCandidates(ctxCandidates);
+  publishInjectedContext({ ...injectedContext, files, totalChars });
 }
 
 export function removeInjectedFile(sessionId: string | null, path: string): void {
   if (injectedContext.sessionId !== sessionId) return;
-  const files = injectedContext.files.filter((f) => f.path !== path);
-  publishInjectedContext({
-    ...injectedContext, files, totalChars: files.reduce((n, f) => n + f.chars, 0),
-  });
+  ctxCandidates = removeCandidate(ctxCandidates, path);
+  const { files, totalChars } = rebalanceCandidates(ctxCandidates);
+  publishInjectedContext({ ...injectedContext, files, totalChars });
 }
 
 /** 发送瞬间记住实际交付量：controller 随后 clearSelection 也不会抹掉这段事实。 */
@@ -719,6 +688,9 @@ export function buildInjectedMessages(paths: readonly string[]): string[] {
       out.push(`参考工作区文件：${path}（正文尚未载入，本次未注入）`);
     } else if (file.failed) {
       out.push(`参考工作区文件：${path}（读取失败，本次未注入）`);
+    } else if (file.binary || file.omittedReason === 'binary') {
+      // 二进制正文绝不进 prompt；必须先于 omitted/预算分支判，否则文案会说成「超总量」。
+      out.push(`参考工作区文件：${path}（二进制文件，未注入正文）`);
     } else if (file.omitted) {
       out.push(`参考工作区文件：${path}（超出注入总量上限，本次未注入）`);
     } else {

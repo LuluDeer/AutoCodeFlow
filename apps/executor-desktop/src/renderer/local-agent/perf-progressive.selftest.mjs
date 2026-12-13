@@ -106,7 +106,10 @@ const sharedStub = {
   useDialogFocus: () => ({ onKeyDown() {} }),
 };
 const iconStub = { __esModule: true, default: () => createElement('span', null) };
-const vm = loadTsModule(resolve(here, 'view-model.ts'), { './types': { RELAY_MODEL_ID: '__relay__' } });
+const vm = loadTsModule(resolve(here, 'view-model.ts'), {
+  './types': { RELAY_MODEL_ID: '__relay__' },
+  './context-budget': loadTsModule(resolve(here, 'context-budget.ts')),
+});
 const scrollAnchors = loadTsModule(resolve(here, 'conversation/scroll-anchors.ts'));
 
 function makeSteps(n) {

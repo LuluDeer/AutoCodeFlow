@@ -706,9 +706,20 @@ const WORKSPACE_FILE_MAX = 200;
 const WORKSPACE_PATH_MAX = 4096;
 const WORKSPACE_CONTENT_MAX = 2 * 1024 * 1024;
 
-function projectWorkspaceFileList(raw: unknown): string[] {
+/** DL-18：列表仍是字符串数组，附 truncated/total 可枚举元信息（可跨 structuredClone）。 */
+interface WorkspaceFileListView extends Array<string> {
+  truncated?: boolean;
+  total?: number;
+}
+
+function projectWorkspaceFileList(raw: unknown): WorkspaceFileListView {
   if (!Array.isArray(raw)) return [];
-  return raw
+  const meta = raw as { truncated?: unknown; total?: unknown };
+  const totalRaw = meta.total;
+  const total = typeof totalRaw === 'number' && Number.isFinite(totalRaw) && totalRaw >= 0
+    ? Math.trunc(totalRaw)
+    : raw.length;
+  const files = raw
     .filter(
       (entry): entry is string =>
         typeof entry === 'string' &&
@@ -717,7 +728,16 @@ function projectWorkspaceFileList(raw: unknown): string[] {
         !entry.startsWith('/') &&
         !/^[A-Za-z]:[\\/]/.test(entry),
     )
-    .slice(0, WORKSPACE_FILE_MAX);
+    .slice(0, WORKSPACE_FILE_MAX) as WorkspaceFileListView;
+  Object.defineProperties(files, {
+    truncated: {
+      value: meta.truncated === true || total > files.length,
+      enumerable: true,
+      configurable: true,
+    },
+    total: { value: total, enumerable: true, configurable: true },
+  });
+  return files;
 }
 
 function projectWorkspaceFile(raw: unknown): { path: string; content: string; size: number } {

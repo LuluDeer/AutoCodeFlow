@@ -176,6 +176,29 @@ export function buildWorkbenchWebPreferences(
 /** 当前工作台窗口（供 IPC handler 收窄复用）。 */
 let workbenchWindow: import('electron').BrowserWindow | null = null;
 
+/**
+ * DL-21：当前生效的导航白名单地址 + 运行期配置读取器。配置保存后由
+ * refreshWorkbenchConfig 就地重解析，不重建窗口、不触碰页面输入/滚动/焦点。
+ */
+let activeWorkbenchUrl = '';
+let workbenchUrlGetter: (() => unknown) | null = null;
+
+/** 工作台窗订阅的只读配置变更事件（单向推送，无载荷回填 IPC）。 */
+export const WORKBENCH_CONFIG_CHANGED_EVENT = 'workbench:configChanged';
+
+/**
+ * 配置落盘后重读 adminApiUrl：合法且变化时更新导航白名单并推送新值；
+ * 未配置/非法时白名单清空（fail-closed，不再静默沿用旧地址），仍推送显式无效标记。
+ */
+export function refreshWorkbenchConfig(): void {
+  const win = workbenchWindow;
+  if (!win || win.isDestroyed() || !workbenchUrlGetter) return;
+  let next: string | null = null;
+  try { next = resolveWorkbenchUrl(workbenchUrlGetter()); } catch { /* 未配置/非法 → fail-closed */ }
+  activeWorkbenchUrl = next ?? '';
+  win.webContents.send(WORKBENCH_CONFIG_CHANGED_EVENT, { valid: next !== null, url: next ?? '' });
+}
+
 export function getWorkbenchWindow(): import('electron').BrowserWindow | null {
   return workbenchWindow;
 }
@@ -282,6 +305,8 @@ function resolveInitialTheme(getTheme?: () => ResolvedTheme): ResolvedTheme {
 export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): import('electron').BrowserWindow {
   const logger = options.log ?? NO_LOG;
   const workbenchUrl = resolveWorkbenchUrl(options.getWorkbenchUrl());
+  workbenchUrlGetter = options.getWorkbenchUrl;
+  activeWorkbenchUrl = workbenchUrl;
 
   if (workbenchWindow && !workbenchWindow.isDestroyed()) {
     workbenchWindow.show();
@@ -317,13 +342,13 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
   // 与四页 hardenWindow 同形态的三道守卫，但判据换成「中台同源」，
   // 否则工作台到 /login 的正常跳转会被四页那套 file:/dev-server 判据拦死。
   win.webContents.on('will-navigate', (event, url) => {
-    if (!isAllowedWorkbenchUrl(url, workbenchUrl)) {
+    if (!isAllowedWorkbenchUrl(url, activeWorkbenchUrl)) {
       event.preventDefault();
       logger.warn(`[workbench] blocked navigation to ${url}`);
     }
   });
   win.webContents.on('will-redirect', (event, url) => {
-    if (!isAllowedWorkbenchUrl(url, workbenchUrl)) {
+    if (!isAllowedWorkbenchUrl(url, activeWorkbenchUrl)) {
       event.preventDefault();
       logger.warn(`[workbench] blocked redirect to ${url}`);
     }
@@ -338,7 +363,7 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
     // 中台同源，见 will-navigate）。
     if (
       (details.disposition === 'foreground-tab' || details.disposition === 'new-window') &&
-      isAllowedWorkbenchExternalUrl(url, workbenchUrl)
+      isAllowedWorkbenchExternalUrl(url, activeWorkbenchUrl)
     ) {
       void import('electron').then(({ shell }) => shell.openExternal(url)).catch((err: unknown) => {
         logger.warn(`[workbench] openExternal failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -395,12 +420,12 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
   // 绝不是 reload 当前 URL（fallback 页是 data: URL，reload 永远停在 data: 页）。
   const fallback = (detail: string): void => {
     if (win.isDestroyed()) return;
-    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(workbenchFallbackHtml(workbenchUrl, detail, workbenchUrl))}`).catch((err: unknown) => {
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(workbenchFallbackHtml(activeWorkbenchUrl, detail, activeWorkbenchUrl))}`).catch((err: unknown) => {
       logger.warn(`[workbench] fallback page failed: ${err instanceof Error ? err.message : String(err)}`);
     });
   };
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-    if (!isMainFrame || validatedURL !== workbenchUrl) return;
+    if (!isMainFrame || validatedURL !== activeWorkbenchUrl) return;
     logger.warn(`[workbench] did-fail-load ${errorCode}: ${errorDescription}`);
     fallback(`${errorDescription} (${errorCode})`);
   });
@@ -414,7 +439,7 @@ export function createWorkbenchWindow(options: CreateWorkbenchWindowOptions): im
 
   // SEC-DSK-01：只 loadURL 配置白名单地址（中台 Workbench / 登录页），
   // 不使用 webview tag，也不 loadFile 任何本地页面。
-  void win.loadURL(workbenchUrl).catch((err: unknown) => {
+  void win.loadURL(activeWorkbenchUrl).catch((err: unknown) => {
     logger.warn(`[workbench] initial load failed: ${err instanceof Error ? err.message : String(err)}`);
     fallback(err instanceof Error ? err.message : String(err));
   });

@@ -140,9 +140,23 @@ export interface AgentContextInput {
   };
 }
 
-/** 截断标记（模型必须知道"材料被截过"，否则会把"没看到"当成"不存在"）。 */
+/**
+ * 截断标记（模型必须知道"材料被截过"，否则会把"没看到"当成"不存在"）。
+ * omitted 一律是**码点数**，与截断点数口径一致：emoji 不再被算成 2 字符。
+ */
 function marker(omitted: number): string {
   return `…（已截断 ${omitted} 字符）`;
+}
+
+/**
+ * 码点安全前缀切片：UTF-16 码元版 `slice` 会把 emoji 代理对切一半，
+ * 产出孤立高/低代理，JSON.stringify 后变成 U+FFFD，模型拿到的是乱码。
+ */
+function clipPoints(value: string, max: number): { text: string; omitted: number } {
+  const points = Array.from(value);
+  if (points.length <= max) return { text: value, omitted: 0 };
+  const limit = Math.max(0, Math.floor(max));
+  return { text: points.slice(0, limit).join(''), omitted: points.length - limit };
 }
 
 function cut(
@@ -152,9 +166,10 @@ function cut(
   truncated: string[],
 ): string {
   const s = typeof value === "string" ? value : "";
-  if (s.length <= max) return s;
+  const { text, omitted } = clipPoints(s, max);
+  if (omitted === 0) return text;
   truncated.push(field);
-  return s.slice(0, Math.max(0, max)) + marker(s.length - max);
+  return text + marker(omitted);
 }
 
 /**
@@ -173,9 +188,10 @@ export function deepCap(
 ): unknown {
   if (depth > 8) return null;
   if (typeof value === "string") {
-    if (value.length <= opts.maxString) return value;
+    const { text, omitted } = clipPoints(value, opts.maxString);
+    if (omitted === 0) return text;
     truncated?.push(path || "value");
-    return value.slice(0, opts.maxString) + marker(value.length - opts.maxString);
+    return text + marker(omitted);
   }
   if (typeof value === "number" || typeof value === "boolean" || value === null) {
     return value;
@@ -338,7 +354,8 @@ export function buildAgentContext(
   for (const step of shrinkSchedule(budget)) {
     const { json } = buildWithBudget(input, step);
     last = json;
-    if (json.length <= step.totalChars) return json;
+    // 与 marker / clipPoints 同口径：总量预算也按码点计，emoji 算 1 字符。
+    if (Array.from(json).length <= step.totalChars) return json;
   }
   // 最紧一档仍超限：返回它（合法 JSON，只是材料更少）。
   // **绝不**对序列化结果做 slice —— 那会产出断掉的 JSON，比"材料少"糟得多。

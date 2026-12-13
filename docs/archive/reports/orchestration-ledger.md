@@ -3373,3 +3373,10 @@
 - 交付：DL-11 稳定末行、DL-12 permission/missing 分类、DL-13 estimated 文案、DL-14 Buffer 字节游标、DL-15/16 字节上限与轮转清理；DL-06 损坏会话 error row、DL-07 index 先写失败回滚；lead 修真机 i18n 查表缺口（`lt` 接线 + helper 外提）。
 - 验收：build 4s；探针 6/6 + 5/5；e2e 52/52；独立 74/74；make check 4/4、i18n 562、size-caps 全绿。
 - 下一优先级：DL-17/18/21、低项批次、SEC-01。
+
+
+### Round 398 — 2026-12-13（上下文预算、工作区上限、工作台热配置）
+
+- 交付：DL-17 原始候选集 rebalance（移除后恢复 omitted）、DL-19 码点截断、DL-20 二进制标记；DL-18 数组可枚举 truncated/total + 排序后截断（≤500）+ UI 提示；DL-21 config:changed/workbench:configChanged 单向广播与白名单刷新/fail-closed，admin-web 最小桥与提示。
+- 验收：build 4s；探针 12/12 + 15/15 + 14/14（harness 修复副本）；e2e 52/52；admin 39 测试；独立 17/17；make check 7/7、i18n 565、size-caps 全绿。
+- 下一优先级：探针 harness 修复、admin 视觉截图、DL 低项、SEC-01。

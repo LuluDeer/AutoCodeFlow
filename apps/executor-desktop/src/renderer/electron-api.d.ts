@@ -522,10 +522,11 @@ export interface ElectronApiBridge {
   onLocalAgentEvent: (cb: (event: LocalAgentEvent) => void) => () => void;
 
   // ── C-CORE 文件上下文（本地 Agent 工作台）────────────────────────────────
-  /** 只回 ≤200 条相对路径；绝对路径/隐藏目录在主进程已排除。字符串=workspaceRoot，对象走 C-CORE 多形状兼容。 */
+  /** 只回 ≤200 条相对路径；绝对路径/隐藏目录在主进程已排除。字符串=workspaceRoot，对象走 C-CORE 多形状兼容。
+   *  DL-18：数组上带可枚举 truncated/total；旧数组形态仍兼容。 */
   listWorkspaceFiles: (
     input: string | { sessionId?: string; root?: string; workspaceRoot?: string },
-  ) => Promise<LocalAgentResult<string[]>>;
+  ) => Promise<LocalAgentResult<string[] & { truncated?: boolean; total?: number }>>;
   /** 内容有界（≤2MiB）；path 为相对路径，size 为主进程原始字节数。relPath/path 别名兼容。 */
   readWorkspaceFile: (input: {
     workspaceRoot?: string;

@@ -136,6 +136,8 @@ import { controlDeployedApp as controlApp } from './local-app-control';
 import type { AppControlResult } from './local-app-control';
 // sender 白名单的 file: 锚点必须与 loadFile 的入口页同源（window-manager 唯一真值源）。
 import { resolveRendererIndex } from './window-manager';
+// DL-21：配置落盘后刷新独立工作台的导航白名单（不重建窗口），广播走既有通道。
+import { refreshWorkbenchConfig } from './workbench-window';
 /**
  * SEC-IPC-SENDER（R86-A1 轴 1）：**本文件唯一的 ipcMain 注册入口**。
  *
@@ -685,6 +687,10 @@ async function finalizeConfigSave(
   // P3-1：logLevel 不再是死字段——保存后立即作用于桌面端自身的文件日志。
   applyLogLevel(configStore.get('logLevel'));
   log.info('Config saved via IPC');
+  // DL-21：config:save / config:import 落盘后同步工作台只读配置；
+  // 订阅方只重读、不回写，故不会触发递归保存。
+  refreshWorkbenchConfig();
+  for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('config:changed');
   trayManager.rebuildMenu();
   // DSK-04：通知开关 / workDir 可能被改——热同步通知器（开关 + meta 轮询目录）
   syncNotifierWithConfig();
@@ -698,8 +704,7 @@ async function finalizeConfigSave(
   // 结果一并回传，让 UI 如实呈现。
   const { reloadError, restartDeferred } = await reloadExecutorAfterConfigSave(configBefore, options);
   if (reloadError) return { reloadError };
-  if (restartDeferred) return { restartDeferred: true };
-  return {};
+  return restartDeferred ? { restartDeferred: true } : {};
 }
 
 /**
@@ -754,8 +759,7 @@ async function handleConfigSave(cfg: unknown): Promise<Record<string, unknown>> 
   // 不再二次弹原生对话框（见 finalizeConfigSave 的 options 注释）。
   const outcome = await finalizeConfigSave(configBefore, { restartConfirmed: true });
   if (outcome.reloadError) return { ok: true, reloadError: outcome.reloadError };
-  if (outcome.restartDeferred) return { ok: true, restartDeferred: true };
-  return { ok: true };
+  return outcome.restartDeferred ? { ok: true, restartDeferred: true } : { ok: true };
 }
 
 /**
@@ -866,11 +870,8 @@ export function registerIpcHandlers(): void {
     // 主窗 form/savedForm 仍是旧值，用户再点「保存配置」会把整份旧表单写回，
     // 向导刚保存的端口/对外地址/名称/并发数被静默回退（渲染层审计 P1-1）。
     // 对齐 history:changed 的广播先例（index.ts broadcastHistoryChanged）。
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send('config:changed');
-      }
-    }
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('config:changed');
+    refreshWorkbenchConfig();
     // UX-DSK-AUTOLAUNCH：向导的「开机自动启动」此前只**落盘**了
     // `autoStart`，却从未真正写系统自启动项。而托盘菜单的勾选态读的正是
     // config.autoStart（tray.getAutoLaunch）——于是用户看到"已勾选"、

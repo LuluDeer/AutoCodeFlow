@@ -95,7 +95,10 @@ const i18nStub = {
 };
 let locale = 'zh';
 const textsRevert = loadTs('texts-revert.ts', { '../i18n': i18nStub });
-const vm = loadTs('view-model.ts', { './types': { RELAY_MODEL_ID: '__relay__' } });
+const vm = loadTs('view-model.ts', {
+  './types': { RELAY_MODEL_ID: '__relay__' },
+  './context-budget': loadTs('context-budget.ts', {}),
+});
 const bridge = loadTs('rewind-bridge.ts', {});
 let clipboardReady = true;
 let clipboardResult = { ok: true };

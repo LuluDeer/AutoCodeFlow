@@ -224,6 +224,49 @@ function useInspectorTabState(setDrawer: (value: 'none' | 'rail' | 'inspector') 
 }
 
 /**
+ * DL-21：订阅 config:changed 后只重取只读配置决定提示；不回写配置、不碰草稿/
+ * 选中/滚动/焦点。放在组件外，避免主组件函数体超过 300 行（size-caps）。
+ */
+function useWorkbenchConfigInvalid(): boolean {
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => {
+    const api = (window as unknown as {
+      electronAPI?: {
+        onConfigChanged?: (cb: () => void) => () => void;
+        getConfig?: () => Promise<Record<string, unknown>>;
+      };
+    }).electronAPI;
+    if (typeof api?.onConfigChanged !== 'function' || typeof api.getConfig !== 'function') return;
+    return api.onConfigChanged(() => {
+      void api.getConfig!().then((cfg) => {
+        const url = typeof cfg.adminApiUrl === 'string' ? cfg.adminApiUrl.trim() : '';
+        setInvalid(url === '' || !/^https?:\/\//i.test(url));
+      }).catch(() => setInvalid(true));
+    });
+  }, []);
+  return invalid;
+}
+
+/** 动作回调外提，避免主组件函数体超过 300 行（size-caps）。 */
+function useWorkbenchActions(c: ReturnType<typeof useLocalWorkbenchController>): {
+  onDecide: (key: string, decision: Decision, extras?: DecisionExtras) => void;
+  onRelaunch: () => void;
+} {
+  const onDecide = useCallback((key: string, decision: Decision, extras?: DecisionExtras): void => {
+    void c.decide(key, decision, extras);
+  }, [c.decide]);
+  const onRelaunch = useCallback((): void => {
+    const request = relaunchRequest(c.activeSession, c.bridgeOk);
+    if (!request || c.busy) return;
+    void (async () => {
+      await api.sendMessage(request);
+      await c.bootstrap();
+    })().catch(() => c.setActionError(t('localWb.error.sendFailed')));
+  }, [c.activeSession, c.bridgeOk, c.busy, c.bootstrap, c.setActionError]);
+  return { onDecide, onRelaunch };
+}
+
+/**
  * R391：待审批入口的派生数据。只统计未删除且 status === 'waiting_approval' 的会话；
  * 审批处理 / 删除 / 归档后 controller.sessions 更新，count 自动递减或消失。
  */
@@ -286,12 +329,16 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
 }): React.JSX.Element {
   const c = useLocalWorkbenchController(active);
   const { inspectorTab, openInspector, toggleInspector } = useInspectorTabState(c.setDrawer);
+  const { onDecide, onRelaunch } = useWorkbenchActions(c);
   const loading = Boolean(c.bootstrapLoading);
   // WB-02：首启判据由控制器给出（列表失败空数组不算首启），页面只消费不在本地另造。
   const railCollapsed = Boolean(c.firstRun);
   const mainLoadErrorKey = railLoadErrorKeyOf(c.listError, c.providerError);
   const narrow900 = useMediaQuery('(max-width: 899px)');
   const [connectionOpen, setConnectionOpen] = useState(false);
+  // DL-21：配置保存后主进程广播 config:changed；只重取只读配置更新提示，
+  // 不重建窗口、不改草稿/选中/滚动，订阅方从不回写配置（无递归保存）。
+  const configInvalid = useWorkbenchConfigInvalid();
   const centerRef = useRef<HTMLDivElement>(null);
   const connectionPopoverRef = useRef<HTMLDivElement>(null);
   useFocusSessionRequest(c.selectedId, c.selectSession, onFocusSessionSeen);
@@ -365,22 +412,6 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
     };
   }, [drawerOpen]);
 
-  const onDecide = (key: string, decision: Decision, extras?: DecisionExtras): void => {
-    void c.decide(key, decision, extras);
-  };
-
-  const onRelaunch = (): void => {
-    const request = relaunchRequest(c.activeSession, c.bridgeOk);
-    if (!request || c.busy) return;
-    void (async () => {
-      await api.sendMessage(request);
-      await c.bootstrap();
-    })().catch((err: unknown) => {
-      c.setActionError(t('localWb.error.sendFailed'));
-      void err;
-    });
-  };
-
   const connectionText = c.relayReady
     ? lt('localWb4.connection.online')
     : c.bridgeOk ? lt('localWb4.connection.offline') : lt('localWb4.connection.degraded');
@@ -389,6 +420,11 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
 
   return (
     <section className={`localwb${railCollapsed ? ' is-rail-collapsed' : ''}`} aria-label={lt('localWb.title')}>
+      {configInvalid ? (
+        <div className="wb-main-empty" data-testid="wb-config-changed" role="alert">
+          <strong>{lt('localWb4.config.changedTitle')}</strong>
+        </div>
+      ) : null}
       <WorkbenchHeader
         connectionText={connectionText}
         connectionTone={connectionTone}

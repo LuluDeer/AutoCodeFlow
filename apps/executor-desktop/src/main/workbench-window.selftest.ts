@@ -63,6 +63,7 @@ const EXPECTED_INVOKE_KEYS = [
 const EXPECTED_EXPOSED = [
   ...EXPECTED_INVOKE,
   'workbench:agentEvent', // ipcRenderer.on 订阅（单向推送）
+  'workbench:configChanged', // DL-21：只读配置变更单向推送
 ].sort();
 
 const RETIRED = [
@@ -83,7 +84,7 @@ function check(label: string, fn: () => void): void {
   const re = /\bipcRenderer\.(?:invoke|invokeSync|send|sendSync|on|once|postMessage)\(\s*['"]([^'"]+)['"]/g;
   for (const match of source.matchAll(re)) exposed.add(match[1]);
 
-  check('workbench preload expose 的 channel 集合严格等于五 invoke + 一 event', () => {
+  check('workbench preload expose 的 channel 集合严格等于五 invoke + 二 event', () => {
     assert.deepStrictEqual([...exposed].sort(), EXPECTED_EXPOSED);
     assert.deepStrictEqual([...WORKBENCH_CHANNEL_VALUES].sort(), EXPECTED_INVOKE);
     assert.deepStrictEqual(Object.keys(WORKBENCH_CHANNELS).sort(), EXPECTED_INVOKE_KEYS);
@@ -199,8 +200,8 @@ function check(label: string, fn: () => void): void {
     assert.ok(start >= 0, '找不到 setWindowOpenHandler');
     const block = source.slice(start, source.indexOf('will-attach-webview', start));
     assert.ok(
-      block.includes('isAllowedWorkbenchExternalUrl(url, workbenchUrl)'),
-      'openExternal 必须经 isAllowedWorkbenchExternalUrl（配置中台 origin + https）',
+      block.includes('isAllowedWorkbenchExternalUrl(url, activeWorkbenchUrl)'),
+      'DL-21：openExternal 仍须经 isAllowedWorkbenchExternalUrl，第二参数改为配置刷新后的白名单地址',
     );
     assert.ok(block.includes('details.disposition'), '保留 disposition 的 UX 分支');
     assert.ok(
@@ -243,7 +244,7 @@ function check(label: string, fn: () => void): void {
   check('createWorkbenchWindow 真用该配置 + loadURL，不挂 webview 标签', () => {
     const source = fs.readFileSync(WINDOW_SRC, 'utf8');
     assert.ok(source.includes('webPreferences: buildWorkbenchWebPreferences()'));
-    assert.ok(source.includes('win.loadURL(workbenchUrl)'), '必须 loadURL 而非 webview/loadFile 任意页');
+    assert.ok(source.includes('win.loadURL(activeWorkbenchUrl)'), '必须 loadURL 而非 webview/loadFile 任意页（DL-21：地址来自可刷新的白名单）');
     assert.ok(source.includes("session.fromPartition(WORKBENCH_SESSION_PARTITION)"));
     assert.ok(source.includes('[WORKBENCH_SENDER_FLAG] = WORKBENCH_SESSION_PARTITION'),
       '工作台 webContents 必须打显式 partition 标记（真机 session.partition 读不到值）');
@@ -393,6 +394,28 @@ function check(label: string, fn: () => void): void {
     assert.ok(!closedBlock.includes('win.getBounds('), 'closed 回调不得直接调用已销毁窗口的 getBounds');
     assert.ok(code.includes("win.on('close'"), '必须在 close（销毁前）缓存 bounds');
     assert.ok(closedBlock.includes('boundsPersistence.flush()'), 'closed 只写 close 前缓存');
+  });
+}
+
+// ── 7. DL-21：配置热更新（源码接线；浏览器路径由 client-ui-r34 探针覆盖） ──
+{
+  const codeOf = (file: string): string => fs.readFileSync(file, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const windowCode = codeOf(WINDOW_SRC);
+  const ipcCode = codeOf(path.join(ROOT, 'src', 'main', 'ipc-handlers.ts'));
+  const pageCode = codeOf(path.join(ROOT, 'src', 'renderer', 'pages', 'LocalWorkbench.tsx'));
+
+  check('DL-21 主进程：config:save 收口广播 + 工作台白名单就地刷新', () => {
+    assert.ok(ipcCode.includes("webContents.send('config:changed')"), '必须广播 config:changed');
+    assert.ok(ipcCode.includes('refreshWorkbenchConfig()'), '必须刷新工作台导航白名单');
+    assert.ok(windowCode.includes('activeWorkbenchUrl = next ?? '), '非法地址必须 fail-closed 清空白名单');
+    assert.ok(windowCode.includes('WORKBENCH_CONFIG_CHANGED_EVENT'), '必须推送只读配置变更给工作台');
+  });
+
+  check('DL-21 渲染层：只订阅重读、不回写，地址失效有可见提示', () => {
+    assert.ok(pageCode.includes('onConfigChanged'), '必须订阅配置变更');
+    assert.ok(pageCode.includes('wb-config-changed'), '失效提示必须可达 DOM');
+    assert.ok(!pageCode.includes('saveConfig'), '订阅方回写配置会造成递归保存');
   });
 }
 

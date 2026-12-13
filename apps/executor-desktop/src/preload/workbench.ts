@@ -40,4 +40,10 @@ contextBridge.exposeInMainWorld('workbenchApi', {
     ipcRenderer.on('workbench:agentEvent', handler);
     return () => ipcRenderer.removeListener('workbench:agentEvent', handler);
   },
+  /** DL-21：配置落盘后只读配置变更推送；无 ack、无 invoke，渲染层不会回写配置。 */
+  onConfigChanged: (cb: (payload: unknown) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => cb(payload);
+    ipcRenderer.on('workbench:configChanged', handler);
+    return () => ipcRenderer.removeListener('workbench:configChanged', handler);
+  },
 });
