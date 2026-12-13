@@ -38,6 +38,17 @@
 
 ---
 
+## 本次交接（2026-12-13 第 399 轮 · 历史深链分页与安全低项）
+
+- **范围**。桌面客户端 2 个实现切片（DL-10 深链、SEC-03/04 脱敏）。最高达到**真机级**。
+- **DL-10 深链自动分页**：新增 `pageHistoryUntilFound`（沿 `nextBefore` 自动翻页、去重、游标停滞停、maxPages=50）+ `useHistoryDeepLink` 编排；目标不在已加载窗口（第 700/1400 条）时自动翻页找到、选中、滚动可见、窗口说明如实更新；过期 ID 显示「未找到该执行记录（可能已被清理）」并清 pending；翻页期间不改筛选/搜索/选中。
+- **SEC-03/04**：新增 `main/ipc-error-sanitize.ts`（sanitizeIpcError/sanitizeLogText/sanitizeLogPath）：personal-node 重连、autolaunch 失败、crash-guard 栈、三处被拒路径日志统一脱敏；Windows 盘符 / `/Users/xxx` / URL userinfo / `file:` 路径均替换为 `[path]`/`[redacted]`，中文错误类别与相对路径不误伤，重试语义不变。
+- **真机发现并修复的三处回归**（均由 lead 修）：① records 首屏为空时排队的 pending 在记录到达后不补 applyHit → 筛选/选中丢失；② 补 applyHit 误传 link.query → 通知 taskName 污染搜索框；③ 翻页 effect 缺 `signal` 依赖 → records 已加载时深链排队永不翻页。三处修复后 e2e/独立复核全部转绿。
+- **验收**。全量 build 4s exit 0（15:57 产物）；deeplink 探针 25/26（1 条探针变量遮蔽 bug）、sec 探针 20/20；全量 e2e **52/52**（round23 深链例最终 PASS）；独立复核 **68/68**（1000/1500 深链翻页、过期提示、停滞/maxPages、SEC-03 真机 IPC 与 SEC-04 接线、R396–R398 回归全过）；`make check` 4/4、i18n **567 键**、size-caps 全绿（99 基线未动）。
+- **下一优先级**：SEC-01 channel capability tier 设计评估；修两个探针口径（deeplink cumulative-sink、hotconfig harness）；真机翻页偶发重复游标请求（8/7、15/14）收紧到每页恰好一次；持续回归与用户反馈。
+
+---
+
 ## 本次交接（2026-12-13 第 398 轮 · 上下文预算/工作区上限/工作台配置热更新）
 
 - **范围**。桌面客户端 + admin-web 桥 3 个实现切片（DL-17/19/20、DL-18、DL-21）。最高达到**真机级**。

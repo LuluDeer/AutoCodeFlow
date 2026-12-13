@@ -10,6 +10,8 @@ const {
   isStaleRunning,
   historyDeepLinkFromDetail,
   resolveHistoryDeepLink,
+  pageHistoryUntilFound,
+  DEEPLINK_PAGING_MAX_PAGES,
   nextDrawerFocusIndex,
   recentSameTaskView,
   elapsedSinceText,
@@ -193,6 +195,120 @@ eq(historyDeepLinkFromDetail({ tab: 'status', historyExecutionId: 'e' }).executi
   undefined, '非 history 深链不命中');
 eq(resolveHistoryDeepLink([], { executionId: 'pending' }).executionId,
   'pending', '数据未到达时保留待定位 ID');
+
+// ── R399 DL-10：窗口外深链自动翻页（纯状态机 + 假分页器）──────────────────
+const dlRec = (i, taskName = '任务') => ({
+  executionId: `p${i}`, taskId: 't-dl', taskName, startTime: 1_000_000 - i,
+});
+const dlCursorOf = (rows) => {
+  if (!rows.length) return null;
+  const oldest = rows.reduce((a, r) => (r.startTime < a.startTime ? r : a));
+  return JSON.stringify([oldest.startTime, oldest.executionId]);
+};
+const dlPageOf = (from, count, taskName) =>
+  Array.from({ length: count }, (_, i) => dlRec(from + i, taskName));
+const dlLoaded = dlPageOf(0, 40);
+const dlFake = (pages) => {
+  const calls = [];
+  let consumed = [];
+  return {
+    calls,
+    fetch: async (before) => {
+      calls.push(before);
+      const index = calls.length - 1;
+      const records = pages[index] ?? [];
+      consumed = [...consumed, ...records];
+      return { records, hasMore: index < pages.length - 1, nextBefore: dlCursorOf([...dlLoaded, ...consumed]) };
+    },
+  };
+};
+
+// ① 目标在第 3 页（窗口外）：自动翻页找到，累计并入且无重复。
+{
+  const fake = dlFake([dlPageOf(40, 40), dlPageOf(80, 40), dlPageOf(120, 40)]);
+  const merged = [];
+  const result = await pageHistoryUntilFound({
+    executionId: 'p138', records: dlLoaded, cursorOf: dlCursorOf,
+    fetchPage: fake.fetch, onPage: (fresh) => merged.push(...fresh),
+  });
+  eq(result.status, 'found', '窗口外深链：自动翻页后找到');
+  eq(result.pages, 3, '窗口外深链：翻到第 3 页才命中');
+  eq(merged.length, 120, '窗口外深链：三页新记录全部入账');
+  eq(new Set([...dlLoaded, ...merged].map((r) => r.executionId)).size, 160, '窗口外深链：并入 ledger 不重复');
+  eq(fake.calls.length, 3, '窗口外深链：每页只请求一次');
+  eq(fake.calls[0] !== fake.calls[1] && fake.calls[1] !== fake.calls[2], true, '窗口外深链：游标逐页前进');
+  eq(result.total, 160, '窗口外深链：窗口说明的共 N 条随入账增长');
+}
+
+// ② 过期 ID：hasMore=false 仍未命中 → missing，调用方据此清 pending 并出提示。
+{
+  const fake = dlFake([dlPageOf(40, 40), dlPageOf(80, 40)]);
+  const result = await pageHistoryUntilFound({
+    executionId: 'already-cleaned', records: dlLoaded, cursorOf: dlCursorOf, fetchPage: fake.fetch,
+  });
+  eq(result.status, 'missing', '过期 ID：穷尽分页后未找到');
+  eq(result.pages, 2, '过期 ID：hasMore=false 立即停');
+  eq(result.hasMore, false, '过期 ID：回传无更多页');
+  eq(fake.calls.length, 2, '过期 ID：不额外重复请求');
+}
+
+// ③ 硬上限 + 游标停滞去重：不因服务端一直 hasMore 而无限翻。
+{
+  const stalled = { calls: 0, fetch: async () => { stalled.calls += 1; return { records: dlPageOf(40 + stalled.calls, 2), hasMore: true, nextBefore: dlCursorOf(dlLoaded) }; } };
+  const r1 = await pageHistoryUntilFound({
+    executionId: 'never', records: dlLoaded, cursorOf: dlCursorOf, fetchPage: stalled.fetch,
+  });
+  eq(stalled.calls, 1, '游标不前进时立即停（去重防死循环）');
+  eq(r1.status, 'missing', '游标停滞：返回 missing 供上层提示');
+  const endless = { calls: 0, fetch: async () => { endless.calls += 1; return { records: dlPageOf(200 + endless.calls, 2), hasMore: true, nextBefore: `cursor-${endless.calls}` }; } };
+  const r2 = await pageHistoryUntilFound({
+    executionId: 'never', records: dlLoaded, cursorOf: dlCursorOf, fetchPage: endless.fetch, maxPages: 3,
+  });
+  eq(endless.calls, 3, 'maxPages 硬上限生效');
+  eq(r2.status, 'missing', '达到上限仍未命中返回 missing');
+}
+
+// ④ 深链 + 筛选：翻页状态机不碰筛选/搜索/选中，目标入账后可按当前任务检索到。
+{
+  const fake = dlFake([dlPageOf(40, 40, '其它任务'), dlPageOf(80, 40, '唯一深链任务')]);
+  const filters = { task: '唯一深链任务', query: '关键线索', selected: 'p0' };
+  const snapshot = JSON.stringify(filters);
+  const merged = [];
+  const result = await pageHistoryUntilFound({
+    executionId: 'p100', records: dlLoaded, cursorOf: dlCursorOf,
+    fetchPage: fake.fetch, onPage: (fresh) => merged.push(...fresh),
+  });
+  eq(JSON.stringify(filters), snapshot, '深链+筛选：翻页期间筛选/搜索/选中不被改写');
+  eq(result.status, 'found', '深链+筛选：被任务筛选藏起来的目标仍可从服务端翻到');
+  const scoped = [...dlLoaded, ...merged].filter((r) => r.taskName === filters.task);
+  eq(scoped.length, 40, '深链+筛选：入账后目标任务可在当前筛选下出现');
+  eq(scoped.some((r) => r.executionId === 'p100'), true, '深链+筛选：目标记录并入台账');
+}
+
+// ⑤ 接线守卫（源码级）：自动翻页走服务端游标；未命中清 pending 且出双语提示。
+{
+  eq(DEEPLINK_PAGING_MAX_PAGES >= 50, true, 'DL-10：翻页硬上限覆盖 1500 条量级');
+  const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  const paging = read('./use-history-paging.ts');
+  const hook = read('./use-history-deep-link-scroll.ts');
+  const texts = read('../../local-agent/texts.ts');
+  const anchors = [
+    [paging, 'pageUntilFound', '分页器缺自动翻页入口'],
+    [paging, 'getHistoryBefore(before)', '自动翻页未走服务端游标'],
+    [hook, 'historyDeepLinkFromDetail(', '深链未在 hook 消费'],
+    [hook, 'pendingRef.current = null', '未命中未清 pending'],
+    [texts, 'history.notice.deepLinkMissing', '缺未命中双语提示'],
+    [texts, 'history.notice.deepLinkLoaded', '缺入账双语提示'],
+  ];
+  for (const [src, anchor, msg] of anchors) {
+    if (!src.includes(anchor)) throw new Error(`DL-10 接线守卫: ${msg}（缺 ${anchor}）`);
+  }
+  const branch = hook.slice(hook.indexOf('void pageUntilFound(id).then'), hook.indexOf('return signal'));
+  const hitCalls = branch.match(/applyHit\(/g) ?? [];
+  if (hitCalls.length !== 1 || !branch.includes('pendingRef.current = null')) {
+    throw new Error('DL-10: 命中只选一次、未命中才清 pending');
+  }
+}
 
 // ── LG-02：「同任务最近」必须让人看出连续失败从哪里开始 ──────────────────
 const MIN = 60_000;

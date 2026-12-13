@@ -2563,7 +2563,7 @@ await import('./local-agent/__tests__/action-error.selftest.mjs'); await import(
     [wmMain, "win.webContents.send('switch-tab', payload)", 'T1 switch-tab 未透传白名单载荷'],
     [preloadSrc, 'cb(normalizeSwitchTabPayload(raw))', 'T1 preload 未二次白名单归一'],
     [appSrc, 'window.dispatchEvent(new CustomEvent(TAB_SWITCH_EVENT, { detail }))', 'T1 App 未把 IPC 载荷转成 DOM CustomEvent'],
-    [historySrc, 'historyDeepLinkFromDetail(', 'T3 HistoryPage 未消费深链'],
+    [historySrc, 'useHistoryDeepLink({', 'T3 HistoryPage 未接深链编排 hook'],
     [historySrc, 'data-execution-id={run.executionId}', 'T3 台账行缺深链滚动锚点'],
     [historySrc, "target.scrollIntoView({ block: 'center' })", 'T3 命中后未滚到目标行'],
     [historySrc, 'useNowTicker(active, records)', 'T2 HistoryPage 未接共享 ticker'],

@@ -12,6 +12,7 @@
  */
 import { ipcMain } from 'electron';
 import { createGuardedIpcMain } from '../ipc-sender-guard';
+import { sanitizeIpcError } from '../ipc-error-sanitize';
 import { resolveRendererIndex } from '../window-manager';
 import log from '../logger';
 import { getPersonalNodeManager } from './manager';
@@ -47,7 +48,8 @@ export function registerPersonalNodeIpcHandlers(): void {
       const status = await manager.reconnect();
       return { ok: true, data: status };
     } catch (err: unknown) {
-      return { ok: false, error: err instanceof Error ? err.message.slice(0, 300) : '重连失败' };
+      // R399 SEC-03：原始 Error.message 可能带绝对路径/用户目录，先脱敏再回渲染层。
+      return { ok: false, error: sanitizeIpcError(err, '重连失败') };
     }
   });
 }

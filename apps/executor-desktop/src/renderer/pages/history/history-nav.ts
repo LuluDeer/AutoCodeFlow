@@ -298,6 +298,89 @@ export function resolveHistoryDeepLink(
 }
 
 /**
+ * R399 DL-10：深链目标不在已加载窗口时，沿游标自动向前翻页的纯状态机。
+ *
+ * 刻意不依赖 React/IPC：fetchPage 是注入的，selftest 用假分页器即可覆盖
+ * 「窗口外找到」「过期 ID」「筛选态不受影响」三条路径。职责边界：
+ *  · 只通过 onPage 回吐**新增**记录（调用方负责并入 ledger），不碰筛选/选中；
+ *  · 每页按 executionId 去重，下一页优先用服务端 nextBefore，缺则用 cursorOf
+ *    从累计记录回退计算；游标不前进（或服务端声明无更多）立即停；
+ *  · maxPages 硬上限 + 错误返回，杜绝死循环与无限拉取。
+ */
+export interface HistoryDeepLinkPage<T> {
+  records?: T[];
+  nextBefore?: string | null;
+  hasMore?: boolean;
+}
+
+export interface HistoryDeepLinkPagingOptions<T extends HistoryRecordLike> {
+  executionId: string;
+  records: ReadonlyArray<T>;
+  /** 与 use-history-paging 的 oldestHistoryCursor 同口径的回退游标。 */
+  cursorOf: (records: ReadonlyArray<T>) => string | null;
+  fetchPage: (before: string) => Promise<HistoryDeepLinkPage<T>>;
+  /** 每页新记录入账回调；all 为截至当前的累计视图（含已加载记录）。 */
+  onPage?: (fresh: ReadonlyArray<T>, all: ReadonlyArray<T>) => void;
+  maxPages?: number;
+}
+
+export interface HistoryDeepLinkPagingResult {
+  status: 'found' | 'missing' | 'error';
+  pages: number;
+  fetched: number;
+  total: number;
+  hasMore: boolean;
+  error?: string;
+}
+
+/** 深链自动翻页的硬上限（每页约 40 条，覆盖 R396 IV 验证过的 1500 条量级）。 */
+export const DEEPLINK_PAGING_MAX_PAGES = 50;
+
+export async function pageHistoryUntilFound<T extends HistoryRecordLike>({
+  executionId,
+  records,
+  cursorOf,
+  fetchPage,
+  onPage,
+  maxPages = DEEPLINK_PAGING_MAX_PAGES,
+}: HistoryDeepLinkPagingOptions<T>): Promise<HistoryDeepLinkPagingResult> {
+  const all: T[] = records.slice();
+  const seen = new Set(records.map((record) => record.executionId));
+  let cursor = cursorOf(records);
+  let pages = 0;
+  let fetched = 0;
+  let hasMore = cursor !== null;
+  while (hasMore && cursor && pages < maxPages) {
+    let page: HistoryDeepLinkPage<T>;
+    try {
+      page = await fetchPage(cursor);
+    } catch (err) {
+      return { status: 'error', pages, fetched, total: all.length, hasMore, error: err instanceof Error ? err.message : String(err) };
+    }
+    pages += 1;
+    const incoming = Array.isArray(page?.records) ? page.records : [];
+    fetched += incoming.length;
+    const fresh: T[] = [];
+    for (const record of incoming) {
+      if (record?.executionId && !seen.has(record.executionId)) {
+        seen.add(record.executionId);
+        fresh.push(record);
+        all.push(record);
+      }
+    }
+    if (fresh.length) onPage?.(fresh, all.slice());
+    if (all.some((record) => record.executionId === executionId)) {
+      return { status: 'found', pages, fetched, total: all.length, hasMore: page?.hasMore === true };
+    }
+    hasMore = page?.hasMore === true && incoming.length > 0;
+    const next = typeof page?.nextBefore === 'string' && page.nextBefore ? page.nextBefore : cursorOf(all);
+    if (!next || next === cursor) break;
+    cursor = next;
+  }
+  return { status: 'missing', pages, fetched, total: all.length, hasMore };
+}
+
+/**
  * LG-02（2026-12 台账审计）：详情面板「同任务最近」小列表的派生结果。
  *  - rows：按开始时间倒序的展示行（**不含当前选中项**，最多 4 条同类近邻 +
  *    至多 1 条更早的成功记录）；

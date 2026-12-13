@@ -3380,3 +3380,11 @@
 - 交付：DL-17 原始候选集 rebalance（移除后恢复 omitted）、DL-19 码点截断、DL-20 二进制标记；DL-18 数组可枚举 truncated/total + 排序后截断（≤500）+ UI 提示；DL-21 config:changed/workbench:configChanged 单向广播与白名单刷新/fail-closed，admin-web 最小桥与提示。
 - 验收：build 4s；探针 12/12 + 15/15 + 14/14（harness 修复副本）；e2e 52/52；admin 39 测试；独立 17/17；make check 7/7、i18n 565、size-caps 全绿。
 - 下一优先级：探针 harness 修复、admin 视觉截图、DL 低项、SEC-01。
+
+
+### Round 399 — 2026-12-13（深链分页与 IPC 脱敏）
+
+- 交付：DL-10 服务端游标自动翻页命中深链目标、过期提示与 pending 清理；SEC-03/04 ipc-error-sanitize 与三处日志路径脱敏。
+- 真机修复三处回归：空 records pending 补 applyHit、query 不污染搜索、signal 依赖补入翻页 effect。
+- 验收：build 4s；探针 25/26 + 20/20；e2e 52/52；独立 68/68；make check 4/4、i18n 567、size-caps 全绿。
+- 下一优先级：SEC-01、探针口径、重复游标请求、持续回归。

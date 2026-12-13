@@ -2,6 +2,7 @@ import AutoLaunch from 'auto-launch';
 import { app, dialog } from 'electron';
 import log from './logger';
 import { autoLaunchFailureText, type AutoLaunchAction } from './autolaunch-texts';
+import { sanitizeIpcError } from './ipc-error-sanitize';
 import { resolveTrayLocale } from './tray-texts';
 
 /**
@@ -66,7 +67,8 @@ export function getLastAutoLaunchFailure(): AutoLaunchFailure | null {
  * `getLastAutoLaunchFailure()` 供后续 UI 做行内错误条。
  */
 function reportAutoLaunchFailure(action: AutoLaunchAction, err: unknown): false {
-  const message = err instanceof Error ? err.message : String(err);
+  // R399 SEC-03：同一份脱敏文案进 lastFailure / 日志 / 原生对话框。
+  const message = sanitizeIpcError(err, '开机自启设置失败');
   lastFailure = { action, message, at: Date.now() };
   log.warn(`autolaunch.set(${action === 'enable'}) failed: ${message}`);
   try {
@@ -76,7 +78,7 @@ function reportAutoLaunchFailure(action: AutoLaunchAction, err: unknown): false 
     dialog.showErrorBox(text.title, text.body);
   } catch (dialogErr: unknown) {
     // 对话框本身不可用时也不能把异常漏给全局兜底（同 B-1 纪律）。
-    log.warn(`autolaunch error dialog failed: ${dialogErr instanceof Error ? dialogErr.message : String(dialogErr)}`);
+    log.warn(`autolaunch error dialog failed: ${sanitizeIpcError(dialogErr, '错误对话框失败')}`);
   }
   return false;
 }
@@ -88,7 +90,7 @@ export async function getAutoLaunchEnabled(): Promise<boolean> {
   try {
     return await autoLauncher.isEnabled();
   } catch (err: unknown) {
-    log.warn(`autolaunch.isEnabled failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`autolaunch.isEnabled failed: ${sanitizeIpcError(err, '读取开机自启状态失败')}`);
     return false;
   }
 }
@@ -102,7 +104,7 @@ export async function setAutoLaunchEnabled(enable: boolean): Promise<boolean> {
       await autoLauncher.disable();
       log.info('Auto-launch residue cleaned (dev mode)');
     } catch (err: unknown) {
-      log.warn(`autolaunch.cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`autolaunch.cleanup failed: ${sanitizeIpcError(err, '清理开机自启残留失败')}`);
     }
     if (enable) {
       log.warn('Auto-launch refused in dev mode: bare electron.exe cannot self-start an app');

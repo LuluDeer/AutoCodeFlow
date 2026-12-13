@@ -58,6 +58,7 @@ import {
 } from './path-domain';
 // P3：主进程侧 IPC 入参的最后一道类型/长度闸（preload 归一不保护非正常桥路径）。
 import { validateBooleanArg, validateClipboardText } from './ipc-input-guards';
+import { sanitizeLogPath } from './ipc-error-sanitize';
 // P3：日志日期分片的 realpath containment（todayDir 可能是符号链接）。
 import { resolveTaskLogDir } from './path-safety';
 // F-22（UIUX 审计 2026-10-25）：log:read / apps:log:read 首读的尾窗扫描——
@@ -1529,7 +1530,7 @@ export function registerIpcHandlers(): void {
     // must be inside an allowed log domain AND be a plain-text log file.
     const check = checkPathWithinDomains(filePath, getAllowedLogDomains());
     if (!check.ok) {
-      log.warn(`log:open-file rejected: ${filePath} (${check.error})`);
+      log.warn(`log:open-file rejected: ${sanitizeLogPath(filePath)} (${check.error})`);
       return { ok: false, error: check.error };
     }
     const target = check.resolvedPath!;
@@ -1701,7 +1702,7 @@ export function registerIpcHandlers(): void {
     // domains (legitimate values come from apps:list: workDir/apps/...).
     const check = checkPathWithinDomains(logPath, getAllowedLogDomains());
     if (!check.ok) {
-      log.warn(`apps:log:read rejected: ${logPath} (${check.error})`);
+      log.warn(`apps:log:read rejected: ${sanitizeLogPath(logPath)} (${check.error})`);
       return { lines: [], totalLines: 0, error: check.error };
     }
     const target = check.resolvedPath!;
@@ -1711,7 +1712,7 @@ export function registerIpcHandlers(): void {
     // 同源（app.log 及轮转副本，见 app-inventory.isAllowedAppLogBasename），
     // 对照 log:open-file 的 .log/.txt 白名单姿态。
     if (!isAllowedAppLogBasename(path.basename(target))) {
-      log.warn(`apps:log:read rejected non-log file: ${logPath}`);
+      log.warn(`apps:log:read rejected non-log file: ${sanitizeLogPath(logPath)}`);
       return { lines: [], totalLines: 0, error: '仅允许读取应用日志（app.log 及轮转副本）' };
     }
     if (!fs.existsSync(target)) return { lines: [], totalLines: 0, missing: true };

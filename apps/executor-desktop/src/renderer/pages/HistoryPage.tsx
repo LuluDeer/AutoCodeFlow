@@ -3,7 +3,7 @@ import Icon from '../components/Icon';
 import PageHeader from '../components/PageHeader';
 import ConfirmBar from '../components/ConfirmBar';
 import LogViewer, { ViewerLogLevel } from '../components/LogViewer';
-import { TAB_SWITCH_EVENT, requestTabSwitch } from '../tab-switch';
+import { requestTabSwitch } from '../tab-switch';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // P2-1：增量日志读取响应分类（missing/error 标记 → 错误态而非清空缓冲）。
@@ -18,13 +18,11 @@ import {
   dateBucketOf,
   elapsedSinceText,
   buildTaskOptions,
-  historyDeepLinkFromDetail,
   isHistoryMenuKey,
   isStaleRunning,
   nextDrawerFocusIndex,
   nextHistoryIndex,
   recentSameTaskView,
-  resolveHistoryDeepLink,
   rovingHistoryIndex,
   rowErrorSummary,
   startOf,
@@ -45,7 +43,7 @@ import { relatedSettingOf } from './history/history-error-link';
 import { configSectionEvent, markConfigSectionRequested } from './config/local-model-form';
 import { useNowTicker } from '../time-tick';
 import { createHistoryTexts } from './history/history-copy';
-import { useHistoryDeepLinkScroll } from './history/use-history-deep-link-scroll';
+import { useHistoryDeepLink, useHistoryDeepLinkScroll } from './history/use-history-deep-link-scroll';
 import { historyWindowView } from './history/history-window';
 import HistoryWindowNotice from './history/HistoryWindowNotice';
 import HistoryPagingFooter from './history/HistoryPagingFooter';
@@ -457,8 +455,6 @@ export default function HistoryPage({ active }: { active: boolean }) {
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_RUNS);
   // PERF-05：深链/详情联动目标不在当前 300 行窗口内时的临时扩窗锚点（行下标）。
   const [windowAnchor, setWindowAnchor] = useState<number | null>(null);
-  // PERF-05：同一选中行再次收到深链时也要触发滚动 effect（selectedId 不变）。
-  const [deepLinkTick, setDeepLinkTick] = useState(0);
   // 选中执行 → 详情面板/抽屉。null = 未选中。
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // CR10-07：roving tabindex 的最近焦点行（详情关闭后焦点仍回到这一行）。
@@ -638,31 +634,12 @@ export default function HistoryPage({ active }: { active: boolean }) {
     return () => document.removeEventListener('keydown', handler);
   }, [active, viewingLog]);
 
-  // V4 后续优化（2）+ T1/T3：状态页「最近失败」/任务通知点击切历史页时附带
-  // 状态过滤与深链字段；与 App 的切页监听共用同一事件流，白名单归一后在此消费。
-  useEffect(() => {
-    const onSwitch = (e: Event) => {
-      const link = historyDeepLinkFromDetail((e as CustomEvent).detail);
-      if (link.statusFilter) setStatusFilter(link.statusFilter);
-      if (!link.executionId && !link.query) return;
-      const hit = resolveHistoryDeepLink(records, link);
-      if (hit.executionId) {
-        // 命中具体执行：清掉可能把目标行藏起来的筛选，选中并排队滚动。
-        setStatusFilter('all');
-        setTaskFilter('');
-        setQuery(hit.query ?? '');
-        setSelectedId(hit.executionId);
-        pendingDeepLinkRef.current = hit.executionId;
-        setDeepLinkTick((value) => value + 1);
-      } else if (hit.query !== undefined) {
-        setStatusFilter('all');
-        setTaskFilter('');
-        setQuery(hit.query);
-      }
-    };
-    window.addEventListener(TAB_SWITCH_EVENT, onSwitch);
-    return () => window.removeEventListener(TAB_SWITCH_EVENT, onSwitch);
-  }, [records]);
+  // R399 DL-10：深链消费、窗口外自动翻页与过期提示统一由 hook 编排（本页棘轮已满）。
+  const deepLinkSignal = useHistoryDeepLink({
+    records, pendingRef: pendingDeepLinkRef, dataError: error,
+    pageUntilFound: olderPaging.pageUntilFound,
+    setStatusFilter, setTaskFilter, setQuery, setSelectedId,
+  });
 
   async function handleClear() {
     try {
@@ -803,7 +780,7 @@ export default function HistoryPage({ active }: { active: boolean }) {
   // T1/T3 + HD-07：深链命中后按目标下标扩可见窗口，再滚到视口中心。
   useHistoryDeepLinkScroll({
     pendingRef: pendingDeepLinkRef, ledger, selectedId, visibleCount, windowStart: windowView.start,
-    signal: deepLinkTick, layoutRef, setVisibleCount, setWindowAnchor,
+    signal: deepLinkSignal, layoutRef, setVisibleCount, setWindowAnchor,
     scrollIntoView: scrollHistoryTarget,
   });
 

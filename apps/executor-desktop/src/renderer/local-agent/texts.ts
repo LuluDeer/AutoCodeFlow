@@ -320,6 +320,9 @@ export const ZH = {
   'history.status.error': '读取失败',
   'history.notice.readErrors': (n) => `${n} 条执行记录读取失败，已标记为错误行`,
   'historyx.loadOlderLoading': '加载更早…',
+  // R399 DL-10：深链目标不在已加载窗口时的自动翻页反馈（zh/en 成对）。
+  'history.notice.deepLinkMissing': '未找到该执行记录（可能已被清理）',
+  'history.notice.deepLinkLoaded': (n) => `已载入更早的执行记录（共 ${n} 条）`,
   'history.clearConfirmDesc': '将删除历史记录、对应日志与白名单内的执行产物；工作区文件不会被删除。',
   'history.notice.cleared': (meta, logs, artifacts) =>
     `已清除 ${meta} 条记录、${logs} 个日志、${artifacts} 个产物（工作区文件未删除）`,
@@ -633,6 +636,9 @@ export const EN = {
   'history.status.error': 'Read failed',
   'history.notice.readErrors': (n) => `${n} execution record(s) failed to load and are marked as error rows`,
   'historyx.loadOlderLoading': 'Loading earlier…',
+  // R399 DL-10: auto-paging feedback for deep links outside the loaded window.
+  'history.notice.deepLinkMissing': 'Execution record not found (it may have been cleaned up)',
+  'history.notice.deepLinkLoaded': (n) => `Loaded earlier executions (${n} records in total)`,
   'history.clearConfirmDesc': 'History records, their logs and allow-listed artifacts will be deleted. Workspace files are not touched.',
   'history.notice.cleared': (meta, logs, artifacts) =>
     `Cleared ${meta} records, ${logs} logs and ${artifacts} artifacts (workspace files untouched)`,
