@@ -322,6 +322,8 @@ export interface LogViewerProps {
   arriveAnimation?: boolean;
   /** 缓冲上限提示，如「更早记录请打开日志文件」 */
   bufferNote?: string;
+  /** DL-13：totalLines 为估算值时的注记（「约 N 行」/「已载最近 M 行（总数约 N）」）。 */
+  approximateNote?: string;
   /** 顶栏导航工具位（历史查看器「上一次/下一次执行」切换） */
   navTools?: React.ReactNode;
   /** 行内「打开日志文件」入口（warn/error 行 hover 浮现）；缺省不渲染 */
@@ -351,7 +353,7 @@ export default function LogViewer({
   lineNumbers = 'buffered',
   lineNoOffset = null,
   arriveAnimation = false,
-  bufferNote,
+  bufferNote, approximateNote,
   navTools,
   onOpenFile,
   onOpenFileTitle,
@@ -580,7 +582,7 @@ export default function LogViewer({
                 ? t('logviewer.matchSummaryRanged', filtered.length, searchStart + 1, searchStart + displayed.length)
                 : t('logviewer.matchSummary', filtered.length))
               : t('logviewer.showSummary', displayed.length, filtered.length)}
-            {bufferNote ? ` · ${bufferNote}` : ''}
+            {[approximateNote, bufferNote].filter(Boolean).map((n) => ` · ${n}`).join('')}
           </span>
         )}
         <div className="log-fs-tools-actions">

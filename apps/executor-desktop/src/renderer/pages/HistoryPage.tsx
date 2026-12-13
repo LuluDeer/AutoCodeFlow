@@ -7,7 +7,8 @@ import { TAB_SWITCH_EVENT, requestTabSwitch } from '../tab-switch';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // P2-1：增量日志读取响应分类（missing/error 标记 → 错误态而非清空缓冲）。
-import { classifyLogRead } from '../log-read-classify';
+import { classifyLogRead, LOG_PERMISSION_REASON } from '../log-read-classify';
+import { lt } from '../local-agent/texts';
 // V4 后续优化（6）i18n 二期：历史页文案入双语表（zh 值与原硬编码逐字一致）。
 import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../i18n';
 import HistoryDetailPanel from './history/HistoryDetailPanel';
@@ -191,6 +192,7 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
   // F-22：首读截断口径（主进程尾窗分支返回 true）——汇总行据此切换为
   // 「已截断：仅显示最后 N 行 · 文件共 M 行」的如实降级显示。
   const [truncated, setTruncated] = useState(false);
+  const [linesEstimated, setLinesEstimated] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const linesRef = useRef(0);
   const inFlight = useRef(false);
@@ -214,7 +216,10 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
       const previousTotal = linesRef.current;
       const verdict = classifyLogRead(res, previousTotal);
       if (verdict.kind === 'error') {
-        setError('reason' in verdict ? t('log.missingAfterStart') : verdict.message);
+        // P2-1：t('log.missingAfterStart') / t('log.read.permission') 由本分支按 reason 选用。
+        setError('reason' in verdict
+          ? verdict.reason === LOG_PERMISSION_REASON ? lt('log.read.permission') : t('log.missingAfterStart')
+          : verdict.message);
         pollStoppedRef.current = true;
         if (timerRef.current) {
           clearInterval(timerRef.current);
@@ -229,6 +234,7 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
       }
       setError(null);
       linesRef.current = verdict.totalLines;
+      setLinesEstimated('totalLinesEstimated' in verdict && verdict.totalLinesEstimated === true);
       if (verdict.kind === 'shrink') {
         // 日志轮转或截断后，旧行不能继续混在新文件的内容里。
         setLines(verdict.lines.slice(-1500));
@@ -410,6 +416,11 @@ function ExecutionLogOverlay({ record, onClose, nav, onRevealLog }: {
         ? truncated
           ? t('history.overlay.truncatedNote', lines.length, linesRef.current)
           : t('history.overlay.bufferNote', lines.length, linesRef.current)
+        : undefined}
+      approximateNote={linesEstimated
+        ? truncated
+          ? lt('log.read.recentEstimated', lines.length, linesRef.current)
+          : lt('log.read.estimatedTotal', linesRef.current)
         : undefined}
       emptyState={<span className="log-empty"><Icon name="terminal" className="icon-xs" />{t('history.overlay.empty')}</span>}
       emptyFilteredState={<span className="log-empty"><Icon name="search" className="icon-xs" />{t('history.overlay.emptyFiltered')}</span>}

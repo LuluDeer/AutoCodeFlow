@@ -103,6 +103,22 @@ function collect(): { lines: string[]; splitter: LineSplitter; feed: (s: string)
   assert.deepStrictEqual(lines, [''], '换行块语义错误');
 }
 
+// 场景 8（DL-15）：上限按 UTF-8 字节判，不按 UTF-16 码元。
+// 中文 2 字 length=2 但字节=6：构造 length 未超限、字节数超限的缓冲，
+// 旧实现（buffer.length > MAX）不会冲出 ⇒ 本断言能压中该回归。
+{
+  const { lines, feed } = collect();
+  const units = Math.ceil(MAX_PENDING_LINE_BYTES / 3) + 1; // 每字 3 字节
+  const multibyte = '任'.repeat(units);
+  assert.ok(
+    Buffer.byteLength(multibyte, 'utf8') > MAX_PENDING_LINE_BYTES &&
+    multibyte.length < MAX_PENDING_LINE_BYTES,
+    '夹具必须满足「码元未超限、字节超限」',
+  );
+  feed(multibyte);
+  assert.deepStrictEqual(lines, [multibyte], 'DL-15：按 UTF-8 字节判定超限时必须整体冲出');
+}
+
 // ── SYNC GUARD：确认 executor-process.ts 的接线没有退回「chunk 直送」。 ──
 // 路径解析：本文件编译到 dist-selftest/，源码在同级 src/main。
 const procSourcePath = path.join(__dirname, '..', 'src', 'main', 'executor-process.ts');

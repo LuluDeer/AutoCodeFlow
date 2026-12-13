@@ -345,6 +345,9 @@ export interface SessionRailProps {
   onStatusFilterChange: (value: SessionStatusFilter) => void;
 }
 
+/** R397 DL-06：main 侧合成错误行的稳定标记（经 preload error 白名单透传）。 */
+const SESSION_READ_ERROR_MARKER = 'local_agent_session_read_error';
+
 interface SessionRowProps {
   item: LocalSessionView;
   selected: boolean;
@@ -433,6 +436,7 @@ const SessionRow = React.memo(function SessionRow({
 }: SessionRowProps): React.JSX.Element {
   const title = item.title || item.goal || t('localWb.session.untitled');
   const pending = item.status === 'waiting_approval';
+  const readError = item.error === SESSION_READ_ERROR_MARKER;
   const [exportedName, setExportedName] = useState<string | null>(null);
   /** FM-01：记住删除确认的触发按钮，Esc 取消时把焦点还给同一行的原触发点。 */
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
@@ -549,6 +553,11 @@ const SessionRow = React.memo(function SessionRow({
             <StatusSymbol item={item} position={queuedPosition} />
             <span className="wb-session-title" title={title}>{title}</span>
             {item.deletedAt ? <span className="wb-deleted-badge">{lt('localWb4.rail.deleted')}</span> : null}
+            {readError ? (
+              <span className="wb-read-error-badge" data-testid="wb-session-read-error-badge" title={lt('localWb4.rail.readErrorBody')}>
+                {lt('localWb4.rail.readError')}
+              </span>
+            ) : null}
             {pending ? <span className="wb-pending-badge">{lt('localWb4.rail.pending')}</span> : null}
             <span className="wb-session-time">{relativeTime(item.updatedAt)}</span>
           </button>
@@ -570,6 +579,16 @@ const SessionRow = React.memo(function SessionRow({
             <div className="wb-row-menu-list">
               {item.deletedAt ? (
                 <button type="button" onClick={(e) => runMenuAction(e, () => onRestore(item.id))}>{tSession('localWb3.session.restore')}</button>
+              ) : readError ? (
+                <button
+                  type="button"
+                  className="is-danger"
+                  disabled={busy}
+                  onClick={(e) => {
+                    deleteTriggerRef.current = e.currentTarget;
+                    runMenuAction(e, () => onAskDelete(item.id));
+                  }}
+                >{t('localWb.session.delete')}</button>
               ) : (
                 <>
                   <button type="button" onClick={(e) => runMenuAction(e, () => onBeginRename(item))}>{tSession('localWb3.session.rename')}</button>

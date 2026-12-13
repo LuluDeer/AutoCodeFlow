@@ -34,6 +34,9 @@ const INSPECTOR_TABS = [
   { id: 'approvals', label: 'localWb4.inspector.tab.approvals' },
 ] as const;
 
+/** R397 DL-06：与 SessionRail 同源的损坏行标记，不展示原始 JSON / 路径。 */
+const SESSION_READ_ERROR_MARKER = 'local_agent_session_read_error';
+
 export type InspectorTab = (typeof INSPECTOR_TABS)[number]['id'];
 type InspectorFeedback = { tone: 'ok' | 'error'; text: string } | null;
 
@@ -61,6 +64,11 @@ interface OverviewContentProps {
 export function OverviewContent({ activeSession, selectedProvider, relayReady, onOpenConfig }: OverviewContentProps): React.JSX.Element {
   return (
     <>
+      {activeSession.error === SESSION_READ_ERROR_MARKER ? (
+        <p className="wb-alert is-error" role="alert" data-testid="wb-session-read-error">
+          {lt('localWb4.rail.readErrorBody')}
+        </p>
+      ) : null}
       <section className="wb-inspector-block">
         <h3>{t('localWb.inspector.state')}</h3>
         <dl className="wb-kv">

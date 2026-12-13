@@ -40,12 +40,40 @@ async function main(): Promise<void> {
     assert.equal(JSON.parse(fs.readFileSync(indexPath, 'utf8')).entries[0].id, saved.id);
     assert.equal(fs.readdirSync(store.getSessionsDir()).some((f) => f.endsWith('.tmp')), false);
 
-    // 2. 损坏文件跳过（非 JSON + 形状不对），list 不炸
+    // 2. R397 DL-06：损坏/缺字段会话生成合成错误行，不再静默消失；磁盘文件保留
     fs.writeFileSync(path.join(store.getSessionsDir(), 'broken.json'), '{ this is not json');
     fs.writeFileSync(path.join(store.getSessionsDir(), 'shape.json'), JSON.stringify({ id: 'x' }));
-    const afterCorrupt = await store.list();
-    assert.equal(afterCorrupt.length, 1, '坏文件不得进入列表');
-    assert.equal(await store.get('broken'), null);
+    const afterCorrupt = await store.listIncludingDeleted();
+    const brokenRow = afterCorrupt.find((s) => s.id === 'broken');
+    const shapeRow = afterCorrupt.find((s) => s.id === 'shape');
+    assert.ok(brokenRow, '损坏 JSON 必须生成错误行');
+    assert.equal(brokenRow!.readError, true);
+    assert.equal(brokenRow!.status, 'failed');
+    assert.equal(brokenRow!.title, '读取失败');
+    assert.match(brokenRow!.errorMessage ?? '', /该会话数据损坏/);
+    assert.match(brokenRow!.errorMessage ?? '', /文件/);
+    assert.equal(brokenRow!.errorMessage?.includes('{ this is not json'), false, '错误行不得回显原始 JSON');
+    assert.ok(shapeRow?.readError, '缺字段会话生成错误行');
+    assert.ok(fs.existsSync(path.join(store.getSessionsDir(), 'broken.json')), '坏文件保留供修复');
+    assert.equal((await store.get('broken'))?.readError, true, 'get 也返回错误行');
+
+    // 2b. 部分字段会话补齐必填字段，不产生空白/错误行
+    fs.writeFileSync(path.join(store.getSessionsDir(), 'partial.json'), JSON.stringify({
+      id: 'partial', title: '部分字段', goal: 'goal', status: 'running', steps: [], approvals: [],
+    }));
+    const partial = await store.get('partial');
+    assert.ok(partial, '部分字段会话可读');
+    assert.notEqual(partial!.readError, true);
+    assert.ok(partial!.createdAt.length > 0, 'createdAt 补齐');
+    assert.equal(partial!.model, 'default', 'model 补齐');
+    assert.equal(partial!.steps.length, 0);
+
+    // 2c. 错误行软删/恢复可用，且不覆盖坏文件
+    const brokenBytes = fs.readFileSync(path.join(store.getSessionsDir(), 'broken.json'), 'utf8');
+    assert.equal(await store.softDelete('broken'), true);
+    assert.ok((await store.listIncludingDeleted()).find((s) => s.id === 'broken')?.deletedAt, '错误行可软删');
+    assert.ok((await store.restore('broken')), '错误行可恢复');
+    assert.equal(fs.readFileSync(path.join(store.getSessionsDir(), 'broken.json'), 'utf8'), brokenBytes, '坏文件字节不变');
 
     // 3. steps 上限 500（保留最新 500 且 seq 连续）
     const big = makeSession(randomUUID(), {
@@ -104,6 +132,23 @@ async function main(): Promise<void> {
     assert.equal(await store.delete(saved.id), true);
     assert.equal(await store.get(saved.id), null);
     assert.equal(JSON.parse(fs.readFileSync(indexPath, 'utf8')).entries.some((e: { id: string }) => e.id === saved.id), false);
+
+    // 9. R397 DL-07：index 写失败时会话文件不落盘，抛结构化错误
+    const blockedId = randomUUID();
+    fs.rmSync(indexPath, { recursive: true, force: true });
+    fs.mkdirSync(indexPath);
+    let writeFailure: Error | null = null;
+    try {
+      await store.save(makeSession(blockedId));
+    } catch (error) {
+      writeFailure = error as Error;
+    }
+    assert.ok(writeFailure, 'index 写失败必须抛错，不静默吞掉');
+    assert.equal(writeFailure!.name, 'SessionWriteError');
+    assert.match(writeFailure!.message, /请重试/);
+    assert.equal(fs.existsSync(path.join(store.getSessionsDir(), `${blockedId}.json`)), false, 'index 失败不得落盘会话文件');
+    fs.rmSync(indexPath, { recursive: true, force: true });
+    assert.equal(fs.readdirSync(store.getSessionsDir()).some((f) => f.endsWith('.tmp')), false, '不留半写临时文件');
 
     console.log('local-agent/session-store selftest ok');
   } finally {

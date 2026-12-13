@@ -3366,3 +3366,10 @@
 - 交付：DL-02 apiKey 掩码/保留/加密迁移（含 S9 真机 round-trip 缺陷修复）、DL-01 导出信封、DL-03/04/05 读面投影与注释；DL-08 历史游标分页（1000/1500 全可达）、DL-09 损坏 meta 错误行、DL-22 clearHistory 副作用。
 - 验收：build 4s；探针 20/20 + 6/6；e2e 52/52；独立 49/49；make check 4/4、i18n 556、size-caps 全绿。
 - 下一优先级：DL-06/07、DL-11~14、DL-17/18/21、SEC-01。
+
+
+### Round 397 — 2026-12-13（日志诚实性与会话可靠性）
+
+- 交付：DL-11 稳定末行、DL-12 permission/missing 分类、DL-13 estimated 文案、DL-14 Buffer 字节游标、DL-15/16 字节上限与轮转清理；DL-06 损坏会话 error row、DL-07 index 先写失败回滚；lead 修真机 i18n 查表缺口（`lt` 接线 + helper 外提）。
+- 验收：build 4s；探针 6/6 + 5/5；e2e 52/52；独立 74/74；make check 4/4、i18n 562、size-caps 全绿。
+- 下一优先级：DL-17/18/21、低项批次、SEC-01。

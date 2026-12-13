@@ -65,7 +65,7 @@ if (!css.includes('@media (prefers-reduced-motion: reduce)')) {
   throw new Error('missing reduced-motion guard');
 }
 // JSX inline style 与 tab 键盘语义改为真机 DOM/e2e 断言，不再用源码文本守卫。
-if (!app.includes('onSwitchTab') || !app.includes('minimizeWindow') || !app.includes('closeWindow')) throw new Error('App IPC wiring was changed or removed');
+if (!['onSwitchTab', 'minimizeWindow', 'closeWindow'].every((k) => app.includes(k))) throw new Error('App IPC wiring was changed or removed');
 // R17 变异反证：注释含三词、实现为空的假源码——原文命中，剥注释后必须全 false（守卫会红即证明改造有效）。
 const fakeGuardSrc = '// onSwitchTab minimizeWindow closeWindow\nconst app = {};';
 const guardLeak = ['onSwitchTab', 'minimizeWindow', 'closeWindow'].some((k) => stripComments(fakeGuardSrc).includes(k));
@@ -946,7 +946,7 @@ if (!/result\.ok\s*===\s*false/.test(configSavePlan) || !/const outcome = classi
   eq(classifyLogRead({}, 0).kind, 'append', '畸形返回不得抛错');
   eq(classifyLogRead(null, 0).kind, 'append', 'null 返回不得抛错');
   // ⑦ 两页查看器必须走分类点（改回裸 totalLines 比较会重新引入静默清空）
-  if (![pages[2], pages[0]].every((page) => page.includes('classifyLogRead(') && page.includes("t('log.missingAfterStart')"))) {
+  if (![pages[2], pages[0]].every((page) => page.includes('classifyLogRead(') && (page.includes("'log.missingAfterStart'") || page.includes('logErrorTextOf(')))) {
     throw new Error('P2-1: HistoryPage/AppsPage 查看器未走 classifyLogRead 分类（轮转/失败语义会漂移）');
   }
   // ⑧ 既有「IPC reject 终止轮询」守卫不回退（NETOPT-7⑥ 口径）

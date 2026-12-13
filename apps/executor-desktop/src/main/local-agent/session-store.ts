@@ -12,6 +12,13 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import {
+  hasRequiredSessionFields,
+  parseSessionText,
+  sessionIdFromFileName,
+  syntheticErrorRow,
+  type LocalSessionReadRow,
+} from './session-recovery';
 import type {
   LocalApproval,
   LocalApprovalRule,
@@ -351,42 +358,104 @@ export class LocalSessionStore {
     }
   }
 
-  private readSessionFile(id: string): LocalSession | null {
+  private readSessionFile(id: string): LocalSessionReadRow | null {
+    const file = this.sessionFile(id);
+    if (!fs.existsSync(file)) return null;
+    let raw: unknown;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.sessionFile(id), 'utf8')) as unknown;
-      return looksLikeSession(raw) ? normalizeLocalSession(raw) : null;
+      raw = parseSessionText(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return syntheticErrorRow(id, { kind: 'invalid_json', detail: '文件无法读取' });
+    }
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)
+      && 'kind' in raw && 'detail' in raw) {
+      const failure = raw as { kind: 'invalid_json' | 'missing_fields'; detail: string };
+      return syntheticErrorRow(id, failure);
+    }
+    if (!hasRequiredSessionFields(raw) || !looksLikeSession(raw)) {
+      return syntheticErrorRow(id, { kind: 'missing_fields', detail: '文件缺少会话必填字段' });
+    }
+    return normalizeLocalSession(raw as LocalSession);
+  }
+
+  /** R397 DL-07：index 先落盘；若会话文件写失败，回滚 index 到旧快照再抛结构化错误。 */
+  private writeSessionPairUnlocked(
+    file: string,
+    value: unknown,
+    entries: IndexEntry[],
+  ): void {
+    const previous = this.readIndexBytes();
+    try {
+      this.atomicWrite(this.indexPath, { version: 1, entries });
+      this.atomicWrite(file, value);
+    } catch (error) {
+      try {
+        if (previous === null) fs.unlinkSync(this.indexPath);
+        else this.atomicWrite(this.indexPath, { version: 1, entries: previous });
+      } catch { /* 回滚尽力而为；原错误才是根因 */ }
+      const code = error instanceof Error && error.message
+        ? error.message.slice(0, 160)
+        : '未知写入错误';
+      const wrapped = new Error(`会话写入失败，请重试：${code}`);
+      wrapped.name = 'SessionWriteError';
+      throw wrapped;
+    }
+  }
+
+  /** 旧 index 字节快照（回滚用）；不存在或损坏返回 null。 */
+  private readIndexBytes(): IndexEntry[] | null {
+    try {
+      const entries = this.readIndex();
+      return entries.length > 0 ? entries : null;
     } catch {
       return null;
     }
   }
 
-  private writeIndexUnlocked(): void {
+  /** 把一条记录投影成 index 条目；错误行保持失败态便于列表可见。 */
+  private indexEntryOf(session: LocalSessionReadRow): IndexEntry {
+    return {
+      id: session.id,
+      updatedAt: session.updatedAt,
+      status: session.status,
+      title: session.title,
+      ...(session.deletedAt ? { deletedAt: session.deletedAt } : {}),
+    };
+  }
+
+  /** 用给定会话替换/加入 index 条目，其余条目原样保留。 */
+  private entriesWithUnlocked(session: LocalSessionReadRow): IndexEntry[] {
+    let entries = this.readIndex();
+    if (entries.length === 0) {
+      // index 缺失/损坏时不能把其它会话从 index 抹掉：按磁盘重建条目。
+      entries = this.buildIndexEntriesUnlocked();
+    }
+    entries = entries.filter((entry) => entry.id !== session.id);
+    entries.push(this.indexEntryOf(session));
+    return entries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  /** 扫描 sessions 目录构造 index 条目（不写盘），供 writeIndexUnlocked 复用。 */
+  private buildIndexEntriesUnlocked(): IndexEntry[] {
     let entries: IndexEntry[] = [];
     try {
-      let names: string[] = [];
-      try {
-        names = fs.readdirSync(this.sessionsDir);
-      } catch {
-        names = [];
-      }
+      const names = fs.readdirSync(this.sessionsDir);
       entries = names
-        .filter((name) => name.endsWith('.json') && name !== 'index.json')
-        .map((name) => name.slice(0, -'.json'.length))
-        .filter((id) => ID_PATTERN.test(id))
-        .map((id) => this.readSessionFile(id))
-        .filter((s): s is LocalSessionRecord => s !== null)
-        .map((s) => ({
-          id: s.id,
-          updatedAt: s.updatedAt,
-          status: s.status,
-          title: s.title,
-          ...(s.deletedAt ? { deletedAt: s.deletedAt } : {}),
-        }))
+        .filter((name) => name !== 'index.json')
+        .map((name) => ({ name, id: sessionIdFromFileName(name) }))
+        .filter((entry): entry is { name: string; id: string } => entry.id !== null)
+        .map((entry) => this.readSessionFile(entry.id))
+        .filter((s): s is LocalSessionReadRow => s !== null)
+        .map((s) => this.indexEntryOf(s))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     } catch {
       entries = [];
     }
-    this.atomicWrite(this.indexPath, { version: 1, entries });
+    return entries;
+  }
+
+  private writeIndexUnlocked(): void {
+    this.atomicWrite(this.indexPath, { version: 1, entries: this.buildIndexEntriesUnlocked() });
   }
 
   private readIndex(): IndexEntry[] {
@@ -414,24 +483,47 @@ export class LocalSessionStore {
   }
 
   /** 含软删除会话（供「显示已删除」入口与自检使用）。 */
-  async listIncludingDeleted(): Promise<LocalSessionRecord[]> {
+  async listIncludingDeleted(): Promise<LocalSessionReadRow[]> {
     return this.enqueue(() => {
       let entries = this.readIndex();
       if (entries.length === 0) {
-        // index 损坏/缺失：扫目录重建事实源（坏文件由 readSessionFile 跳过）。
+        // index 损坏/缺失：扫目录重建事实源（坏文件生成合成错误行，不再静默消失）。
         this.writeIndexUnlocked();
         entries = this.readIndex();
       }
-      const sessions = entries
-        .map((e) => this.readSessionFile(e.id))
-        .filter((s): s is LocalSessionRecord => s !== null)
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      return sessions;
+      const byIndex = entries
+        .map((e) => {
+          const row = this.readSessionFile(e.id);
+          // 错误行元信息（软删标记）只存在 index 里：坏文件不能改写，读面必须回贴。
+          if (row?.readError && e.deletedAt) row.deletedAt = e.deletedAt;
+          return row;
+        })
+        .filter((s): s is LocalSessionReadRow => s !== null);
+      // 兜底：index 存在但写失败前遗留的坏文件不在 index 中时，也扫目录补错误行。
+      const known = new Set(byIndex.map((s) => s.id));
+      try {
+        for (const name of fs.readdirSync(this.sessionsDir)) {
+          if (name === 'index.json') continue;
+          const id = sessionIdFromFileName(name);
+          if (id && !known.has(id)) {
+            const row = this.readSessionFile(id);
+            if (row) byIndex.push(row);
+          }
+        }
+      } catch { /* 目录不可读：沿用 index 结果 */ }
+      return byIndex.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     });
   }
 
-  async get(id: string): Promise<LocalSession | null> {
-    return this.enqueue(() => this.readSessionFile(id));
+  async get(id: string): Promise<LocalSessionReadRow | null> {
+    return this.enqueue(() => {
+      const row = this.readSessionFile(id);
+      if (row?.readError) {
+        const entry = this.readIndex().find((e) => e.id === id);
+        if (entry?.deletedAt) row.deletedAt = entry.deletedAt;
+      }
+      return row;
+    });
   }
 
   /** 新建/覆盖（upsert），返回最终落盘形状。 */
@@ -439,8 +531,11 @@ export class LocalSessionStore {
     return this.enqueue(() => {
       const normalized = normalizeLocalSession(session);
       if (!ID_PATTERN.test(normalized.id)) normalized.id = randomUUID();
-      this.atomicWrite(this.sessionFile(normalized.id), normalized);
-      this.writeIndexUnlocked();
+      this.writeSessionPairUnlocked(
+        this.sessionFile(normalized.id),
+        normalized,
+        this.entriesWithUnlocked(normalized),
+      );
       return normalized;
     });
   }
@@ -455,16 +550,22 @@ export class LocalSessionStore {
       const current = this.readSessionFile(session.id);
       if (!current) {
         const normalized = normalizeLocalSession(session);
-        this.atomicWrite(this.sessionFile(normalized.id), normalized);
-        this.writeIndexUnlocked();
+        this.writeSessionPairUnlocked(
+          this.sessionFile(normalized.id),
+          normalized,
+          this.entriesWithUnlocked(normalized),
+        );
         return { saved: normalized, stale: false };
       }
       if ((current.runEpoch ?? 0) !== requestedEpoch) {
         return { saved: current, stale: true };
       }
       const normalized = normalizeLocalSession(session);
-      this.atomicWrite(this.sessionFile(normalized.id), normalized);
-      this.writeIndexUnlocked();
+      this.writeSessionPairUnlocked(
+        this.sessionFile(normalized.id),
+        normalized,
+        this.entriesWithUnlocked(normalized),
+      );
       return { saved: normalized, stale: false };
     });
   }
@@ -472,41 +573,69 @@ export class LocalSessionStore {
   async update(id: string, mutate: (session: LocalSession) => void): Promise<LocalSession | null> {
     return this.enqueue(() => {
       const current = this.readSessionFile(id);
-      if (!current) return null;
+      if (!current || current.readError) return null;
       mutate(current);
       current.updatedAt = new Date().toISOString();
       const normalized = normalizeLocalSession(current);
-      this.atomicWrite(this.sessionFile(id), normalized);
-      this.writeIndexUnlocked();
+      this.writeSessionPairUnlocked(
+        this.sessionFile(id),
+        normalized,
+        this.entriesWithUnlocked(normalized),
+      );
       return normalized;
     });
   }
 
-  /** 软删除：只打 deletedAt 标记，文件保留，可恢复。 */
+  /** 软删除：只打 deletedAt 标记，文件保留，可恢复。错误行只改 index，不覆盖坏文件。 */
   async softDelete(id: string, at?: string): Promise<boolean> {
     return this.enqueue(() => {
-      const current: LocalSessionRecord | null = this.readSessionFile(id);
+      const current: LocalSessionReadRow | null = this.readSessionFile(id);
       if (!current) return false;
+      if (current.readError) {
+        const entry = this.readIndex().find((e) => e.id === id);
+        current.deletedAt = entry?.deletedAt;
+      }
       if (current.deletedAt) return true;
-      current.deletedAt = (at || new Date().toISOString()).slice(0, 64);
-      current.updatedAt = current.deletedAt;
+      const deletedAt = (at || new Date().toISOString()).slice(0, 64);
+      current.deletedAt = deletedAt;
+      current.updatedAt = deletedAt;
+      if (current.readError) {
+        // 坏文件保留原样供修复；仅用 index 条目承载软删状态。
+        this.atomicWrite(this.indexPath, { version: 1, entries: this.entriesWithUnlocked(current) });
+        return true;
+      }
       const normalized = normalizeLocalSession(current);
-      this.atomicWrite(this.sessionFile(id), normalized);
-      this.writeIndexUnlocked();
+      this.writeSessionPairUnlocked(
+        this.sessionFile(id),
+        normalized,
+        this.entriesWithUnlocked(normalized),
+      );
       return true;
     });
   }
 
-  /** 恢复：去掉 deletedAt，重新进入默认列表。 */
+  /** 恢复：去掉 deletedAt，重新进入默认列表。错误行同样只改 index。 */
   async restore(id: string, at?: string): Promise<LocalSessionRecord | null> {
     return this.enqueue(() => {
-      const current: LocalSessionRecord | null = this.readSessionFile(id);
-      if (!current || !current.deletedAt) return null;
+      const current: LocalSessionReadRow | null = this.readSessionFile(id);
+      if (!current) return null;
+      if (current.readError) {
+        const entry = this.readIndex().find((e) => e.id === id);
+        current.deletedAt = entry?.deletedAt;
+      }
+      if (!current.deletedAt) return null;
       delete current.deletedAt;
       current.updatedAt = (at || new Date().toISOString()).slice(0, 64);
+      if (current.readError) {
+        this.atomicWrite(this.indexPath, { version: 1, entries: this.entriesWithUnlocked(current) });
+        return current;
+      }
       const normalized = normalizeLocalSession(current);
-      this.atomicWrite(this.sessionFile(id), normalized);
-      this.writeIndexUnlocked();
+      this.writeSessionPairUnlocked(
+        this.sessionFile(id),
+        normalized,
+        this.entriesWithUnlocked(normalized),
+      );
       return normalized;
     });
   }

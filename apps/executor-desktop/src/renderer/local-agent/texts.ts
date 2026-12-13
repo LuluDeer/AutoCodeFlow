@@ -157,6 +157,9 @@ export const ZH = {
   'localWb4.rail.empty': '还没有会话。写一句话开始吧。',
   'localWb4.rail.pending': '待确认',
   'localWb4.rail.deleted': '已删除',
+  // R397 DL-06：损坏会话行的徽标与详情提示（不回显原始 JSON / 路径）。
+  'localWb4.rail.readError': '读取失败',
+  'localWb4.rail.readErrorBody': '该会话数据损坏，可删除后重试；恢复入口在「显示已删除」中。',
   'localWb4.export.done': (name) => `已导出 ${name}`,
   // FM-02：config:get 失败错误条的稳定文案（不回显 IPC 原始错误码/通道名）。
   'cfgx.loadError.title': '配置读取失败，当前显示的是默认设置。',
@@ -317,6 +320,11 @@ export const ZH = {
   'history.clearConfirmDesc': '将删除历史记录、对应日志与白名单内的执行产物；工作区文件不会被删除。',
   'history.notice.cleared': (meta, logs, artifacts) =>
     `已清除 ${meta} 条记录、${logs} 个日志、${artifacts} 个产物（工作区文件未删除）`,
+  // DL-12/13：日志读取失败原因与尾窗估算行数的双语提示（renderer/i18n.ts 零增量）。
+  'log.read.permission': '无权限读取日志文件',
+  'log.read.missingAfterStart': '日志文件不存在',
+  'log.read.estimatedTotal': (n) => `约 ${n} 行`,
+  'log.read.recentEstimated': (loaded, total) => `已载最近 ${loaded} 行（总数约 ${total}）`,
 } as const satisfies Record<string, TextEntry>;
 
 export const EN = {
@@ -463,6 +471,8 @@ export const EN = {
   'localWb4.rail.empty': 'No sessions yet. Start with one sentence.',
   'localWb4.rail.pending': 'Needs review',
   'localWb4.rail.deleted': 'Deleted',
+  'localWb4.rail.readError': 'Read failed',
+  'localWb4.rail.readErrorBody': 'This session is corrupted. Delete it and try again; restore is available under Show deleted.',
   'localWb4.export.done': (name) => `Exported ${name}`,
   // FM-02: stable copy for the config:get failure alert (no raw IPC error codes).
   'cfgx.loadError.title': 'Could not read the configuration. Default settings are shown.',
@@ -620,6 +630,11 @@ export const EN = {
   'history.clearConfirmDesc': 'History records, their logs and allow-listed artifacts will be deleted. Workspace files are not touched.',
   'history.notice.cleared': (meta, logs, artifacts) =>
     `Cleared ${meta} records, ${logs} logs and ${artifacts} artifacts (workspace files untouched)`,
+  // DL-12/13: log-read failure reasons and tail-window estimate copy.
+  'log.read.permission': 'No permission to read the log file',
+  'log.read.missingAfterStart': 'Log file no longer exists',
+  'log.read.estimatedTotal': (n) => `~${n} lines`,
+  'log.read.recentEstimated': (loaded, total) => `Loaded latest ${loaded} lines (about ${total} total)`,
 } as const satisfies Record<keyof typeof ZH, TextEntry>;
 
 export type LtKey = keyof typeof ZH;

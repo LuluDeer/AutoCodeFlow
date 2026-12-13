@@ -33,23 +33,29 @@ export interface LogReadResultLike {
   missing?: boolean;
   /** P2-1：主进程「读取失败/被拒」说明（域校验拒绝、I/O 异常）。 */
   error?: string;
+  /** DL-12：主进程结构化失败原因（ENOENT→missing，EACCES/EPERM→permission）。 */
+  reason?: 'missing' | 'permission';
+  /** DL-13：totalLines 是否按平均行长推算（尾窗首读/重建时为 true）。 */
+  totalLinesEstimated?: boolean;
 }
 
 /** EN-02：结构化错误原因码——文案由消费页面按当前界面语言渲染。 */
-export type LogReadErrorReason = 'log_missing_after_start';
+export type LogReadErrorReason = 'log_missing_after_start' | 'log_permission';
 
 export type LogReadVerdict =
   | { kind: 'error'; message: string }
   | { kind: 'error'; reason: LogReadErrorReason }
   | { kind: 'missing' }
-  | { kind: 'shrink'; lines: string[]; totalLines: number; truncated: boolean }
-  | { kind: 'append'; lines: string[]; totalLines: number; truncated: boolean };
+  | { kind: 'shrink'; lines: string[]; totalLines: number; truncated: boolean; totalLinesEstimated?: boolean }
+  | { kind: 'append'; lines: string[]; totalLines: number; truncated: boolean; totalLinesEstimated?: boolean };
 
 /**
  * 「读着读着文件没了」的渲染层原因码：主进程的 missing 标记不带措辞
  * （missing 就是语义），消费页面据此查 zh/en 文案表（log.missingAfterStart）。
  */
 export const MISSING_AFTER_START_REASON: LogReadErrorReason = 'log_missing_after_start';
+/** DL-12：权限故障原因码（文案：无权限读取日志文件）。 */
+export const LOG_PERMISSION_REASON: LogReadErrorReason = 'log_permission';
 
 /**
  * 把一次增量读响应分类。`previousTotal` 是渲染层已有的全局行号水位
@@ -63,6 +69,10 @@ export function classifyLogRead(
   if (res && typeof res.error === 'string' && res.error.length > 0) {
     return { kind: 'error', message: res.error };
   }
+  // DL-12：权限故障不能以「文件不存在」呈现（重试仍可用）。
+  if (res?.reason === 'permission') {
+    return { kind: 'error', reason: LOG_PERMISSION_REASON };
+  }
   // 明确 missing 标记：首读=合法空态，非首读=文件消失错误态。
   if (res?.missing === true) {
     return previousTotal > 0
@@ -75,9 +85,10 @@ export function classifyLogRead(
       : 0;
   const lines = Array.isArray(res?.lines) ? res!.lines! : [];
   const truncated = res?.truncated === true;
+  const totalLinesEstimated = res?.totalLinesEstimated === true;
   if (totalLines < previousTotal) {
     // totalLines 回退且主进程未报 missing：真轮转（新文件行数小于旧水位）。
-    return { kind: 'shrink', lines, totalLines, truncated };
+    return { kind: 'shrink', lines, totalLines, truncated, totalLinesEstimated };
   }
-  return { kind: 'append', lines, totalLines, truncated };
+  return { kind: 'append', lines, totalLines, truncated, totalLinesEstimated };
 }

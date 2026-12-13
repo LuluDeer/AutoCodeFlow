@@ -63,7 +63,8 @@ import { resolveTaskLogDir } from './path-safety';
 // F-22（UIUX 审计 2026-10-25）：log:read / apps:log:read 首读的尾窗扫描——
 // 纯 Node 模块（log-tail.selftest 直接驱动真实现），与游标口径的对齐论证
 // 见该模块头注。
-import { scanLogTail } from './log-tail-scan';
+import { scanLogTail, splitConsumableBytes, readTailBytes, recordStableTailCandidate, commitStableTail } from './log-tail-scan';
+import { logReadFailureResult } from './log-read-classify';
 // executor-runtime 审计 2026-12-01 发现 8：增量单次读上限与首读窗口同源，常量
 // 由 log-tail-scan.ts 导出（不在这里复制数字）。刻意另起一行 import 而不是
 // 合并进上一行：log-tail.selftest.ts 的 SYNC GUARD 逐字钉住上一行的形态，
@@ -359,6 +360,10 @@ interface LogCursor {
    * 再读一遍。offset 仍是唯一的消费水位，peekedBytes 不参与行号换算。
    */
   peekedBytes?: number;
+  /** DL-11：已探测但未交付的稳定候选尾行（无换行），以及探测时的 size/mtime。 */
+  peekedText?: string;
+  peekedSize?: number;
+  peekedMtimeMs?: number;
 }
 const logCursors = new Map<string, LogCursor>();
 const LOG_CURSOR_LIMIT = 64;
@@ -372,14 +377,18 @@ function readLogIncremental(
 ): {
   lines: string[];
   totalLines: number;
+  /** DL-13：totalLines 是否按平均行长推算（尾窗首读/重建时为 true）。 */
+  totalLinesEstimated?: boolean;
   truncated?: boolean;
   /** 本次读取只覆盖了文件尾部：值为实际扫描起点（绝对字节偏移），UI 据此提示。 */
   truncatedFrom?: number;
   error?: string;
+  /** DL-12：结构化失败原因（ENOENT→missing，EACCES/EPERM→permission）。 */
+  reason?: 'missing' | 'permission';
   missing?: boolean;
 } {
   try {
-    const { size } = fs.statSync(filePath);
+    const { size, mtimeMs } = fs.statSync(filePath);
     let cursor = logCursors.get(filePath);
     // F-22：本次调用是否新建/重建了游标（首读判据之一，见下方尾窗分支）。
     let freshCursor = false;
@@ -415,10 +424,12 @@ function readLogIncremental(
       if (scan) {
         cursor.offset = scan.consumedBytes;
         cursor.totalLines = scan.totalLines;
-        cursor.peekedBytes = scan.consumedBytes;
+        // DL-11：尾窗扣下的未终结末行记为候选，下一轮稳定后交付（纯函数）。
+        recordStableTailCandidate(cursor, readTailBytes(filePath, scan.consumedBytes, size), size, mtimeMs);
         return {
           lines: scan.lines,
           totalLines: scan.totalLines,
+          totalLinesEstimated: scan.totalLinesEstimated ?? false,
           truncated: scan.truncated,
           ...(scan.truncated ? { truncatedFrom: scan.scannedFromBytes } : {}),
         };
@@ -436,9 +447,11 @@ function readLogIncremental(
     if (fromLine > cursor.totalLines) {
       const scan = scanLogTail(filePath);
       if (!scan) {
-        // 文件此刻打不开等 I/O 异常：P2-1 —— 明确 missing 标记，不再以
-        // 成功形态空结果冒充「暂无日志」（渲染层有缓冲时按错误态呈现）。
-        return { lines: [], totalLines: 0, missing: true };
+        // 文件此刻打不开等 I/O 异常（DL-12：scanLogTail 内部吞掉了错误码，
+        // 此处按 stat 复判：ENOENT 才是 missing，权限/其他一律 permission）。
+        let reasonErr: unknown = new Error('scan failed');
+        try { fs.statSync(filePath); } catch (err) { reasonErr = err; }
+        return logReadFailureResult(reasonErr);
       }
       cursor.offset = scan.consumedBytes;
       // 有界尾读的 totalLines 是按平均行长推算的估算值，重建后可能与旧水位
@@ -451,6 +464,7 @@ function readLogIncremental(
       return {
         lines: scan.lines.slice(skip),
         totalLines: total,
+        totalLinesEstimated: scan.totalLinesEstimated ?? false,
         truncated: scan.truncated,
         ...(scan.truncated ? { truncatedFrom: scan.scannedFromBytes } : {}),
       };
@@ -470,51 +484,60 @@ function readLogIncremental(
     // 150–200MB 瞬时堆增长，且每 1.5–2s 一次）。
     const peeked = cursor.peekedBytes ?? 0;
     if (peeked >= size && peeked > cursor.offset) {
+      // DL-11：文件稳定后交付扣下的末行（纯函数，游标同步在其中完成）。
+      const stableTail = commitStableTail(cursor, size, mtimeMs);
+      if (stableTail) {
+        cursor.totalLines += stableTail.deltaLines;
+        return { lines: stableTail.lines, totalLines: cursor.totalLines };
+      }
       return { lines: [], totalLines: cursor.totalLines };
     }
     const length = Math.min(pending, LOG_INCREMENTAL_MAX_BYTES);
     const fd = fs.openSync(filePath, 'r');
-    let chunk: string;
+    let chunkBytes: Buffer;
+    let readBytes: number;
     try {
       const buf = Buffer.allocUnsafe(length);
       const read = fs.readSync(fd, buf, 0, length, cursor.offset);
-      chunk = buf.subarray(0, read).toString('utf-8');
+      chunkBytes = buf;
+      readBytes = read;
     } finally {
       fs.closeSync(fd);
     }
+    // DL-14：只消费到最后一个 '\n' 的**字节**下标（含换行符），游标推进不
+    // 经过「解码 → 重编码」，多字节边界/坏字节不会造成重复或漏读。
+    const consumable = splitConsumableBytes(chunkBytes, readBytes);
+    const chunk = consumable.text;
 
     // 只消费到最后一个换行符：尾部半行留待下次（避免发半行 + 重复计数）
-    const lastNl = chunk.lastIndexOf('\n');
-    if (lastNl === -1) {
+    if (consumable.byteCount === 0) {
       if (length < pending) {
         // 窗口已满（= 4MB）仍无换行 ⇒ 单行超过单次上限。既不能把几十 MB 的行
         // 攒在内存里等它写完，也不能无限期把同一窗口重读下去：把已读的这段当
         // 作该超长行的中段丢弃并推进 offset（进度单调，下一轮只读新字节），
         // 用 truncated 让查看器如实提示。该行最终落盘时只交付尾部（超长行
         // 本就不可能完整过桥），其后的行不受影响。
-        cursor.offset += Buffer.byteLength(chunk, 'utf-8');
+        cursor.offset += readBytes;
         cursor.peekedBytes = cursor.offset;
         return { lines: [], totalLines: cursor.totalLines, truncated: true }; // mutation-residue-ok: 超长单行满窗口的确定性返回，非变异体
       }
-      // 窗口未满：尾部半行留待下次（offset 不前进）；记下已探测位置，文件不再
-      // 长大时由上面的短路分支直接返回，不再重读。
-      cursor.peekedBytes = size;
+      // 窗口未满：尾部半行记为候选，下一轮稳定后交付（纯函数）。
+      recordStableTailCandidate(cursor, chunkBytes.subarray(0, readBytes), size, mtimeMs);
       return { lines: [], totalLines: cursor.totalLines };
     }
-    const consumable = chunk.slice(0, lastNl);
-    const newLines = consumable.split('\n').filter((l) => l.length > 0);
+    const newLines = chunk.split('\n').filter((l) => l.length > 0);
 
-    cursor.offset += Buffer.byteLength(chunk.slice(0, lastNl + 1), 'utf-8');
+    cursor.offset += consumable.byteCount;
     cursor.totalLines += newLines.length;
     cursor.peekedBytes = cursor.offset;
 
     // 返回给调用方的行 = 本次新增中，调用方尚未见过的那部分
     const skip = Math.max(0, fromLine - (cursor.totalLines - newLines.length));
     return { lines: newLines.slice(skip), totalLines: cursor.totalLines };
-  } catch {
-    // P2-1：statSync/openSync 等读失败（文件被删/盘故障/权限）→ 明确 missing
-    // 标记（此前的成功形态空结果会让渲染层把「日志消失」呈现成「暂无日志」）。
-    return { lines: [], totalLines: 0, missing: true };
+  } catch (err) {
+    // P2-1：statSync/openSync 等读失败（文件被删/盘故障/权限）→ 明确 reason
+    // （DL-12：ENOENT=missing；EACCES/EPERM/其他=permission，不再一律 missing）。
+    return logReadFailureResult(err);
   } finally {
     // 8-2（audit-r4）：LRU 裁剪由 O(n) 的 Array.from+slice 改为 Map 插入序
     // O(1) 淘汰。Map 按插入顺序迭代：超限时从最旧（队首）删到只剩最近

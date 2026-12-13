@@ -8,7 +8,8 @@ import { requestTabSwitch } from '../tab-switch';
 // P3-2：IPC reject 错误消息剥 Electron 包装前缀（用户可读化）。
 import { ipcErrorMessage } from '../ipc-error';
 // P2-1：增量日志读取响应分类（missing/error 标记 → 错误态而非清空缓冲）。
-import { classifyLogRead } from '../log-read-classify';
+import { classifyLogRead } from '../log-read-classify'; import { lt } from '../local-agent/texts';
+import { approximateNoteOf, logErrorTextOf } from './apps/log-viewer-note';
 // V4 后续优化（6）i18n 二期：应用页文案入双语表（zh 值与原硬编码逐字一致）。
 import { createCfgTexts, formatLocaleDateTime, resolveRendererLocale } from '../i18n';
 import {
@@ -117,13 +118,10 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
   const [loading, setLoading] = useState(false);
   // D 修正：原实现 `catch { /* ignore */ }` 把 IPC 失败静默吞掉——用户看到
   // 「暂无日志文件」而真实原因是读取失败（权限/文件被删/通道异常），无法区分。
-  const [error, setError] = useState<string | null>(null);
-  // F-22：首读截断口径（主进程尾窗分支返回 true）——汇总行据此如实降级。
-  const [truncated, setTruncated] = useState(false);
-  const [autoRefresh, setAutoRefresh] = useState(true);
-  const totalLinesRef = useRef(0);
-  const inFlight = useRef(false);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [error, setError] = useState<string | null>(null); // F-22：首读截断口径，汇总行据此如实降级
+  const [truncated, setTruncated] = useState(false); const [linesEstimated, setLinesEstimated] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true); const totalLinesRef = useRef(0);
+  const inFlight = useRef(false); const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // V4 后续优化（3）：行内「打开部署目录」入口的失败反馈——复用查看器工具行
   // 下方 notice 位（不与日志读取失败的 error 行混用，6s 自动消失）。
   const [folderNote, setFolderNote] = useState<string | null>(null);
@@ -154,7 +152,8 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
       // → 合法空态；totalLines 回退且未报 missing → 真轮转，整体换新尾部。
       const verdict = classifyLogRead(result, totalLinesRef.current);
       if (verdict.kind === 'error') {
-        setError('reason' in verdict ? t('log.missingAfterStart') : verdict.message);
+        // P2-1：t('log.missingAfterStart') / t('log.read.permission') 由 logErrorTextOf 统一渲染。
+        setError(logErrorTextOf(verdict, t, lt));
         // 停止轮询（对齐 HistoryPage 查看器）：持续失败时不再每 2s 重抛刷屏；
         // 按钮随之显示「已暂停」，用户排除问题后可手动点「实时」重试。
         setAutoRefresh(false);
@@ -182,7 +181,7 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
           return next.length > APP_LOG_BUFFER ? next.slice(-APP_LOG_BUFFER) : next;
         });
       }
-      totalLinesRef.current = verdict.totalLines;
+      totalLinesRef.current = verdict.totalLines; setLinesEstimated('totalLinesEstimated' in verdict && verdict.totalLinesEstimated === true);
       // F-22：截断口径只在首读/「全部重载」（fromLine=0 → 主进程尾窗分支）
       // 的响应上出现；增量响应不带该字段（undefined）→ 保持现状。
       if (verdict.truncated) setTruncated(true);
@@ -251,6 +250,7 @@ function AppLogScreen({ entry, onClose }: { entry: AppEntry; onClose: () => void
       bufferNote={truncated
         ? t('apps.viewer.truncatedNote', lines.length, totalLinesRef.current)
         : undefined}
+      approximateNote={approximateNoteOf(linesEstimated, truncated, lines.length, totalLinesRef.current, lt)}
       // 实时轮询有到达感：新行 2s 绿底淡出（行 id 为文件全局行号，首屏不闪）
       arriveAnimation
       // V4 后续优化（3）：warn/error 行 hover 直接打开部署目录（与其他查看器

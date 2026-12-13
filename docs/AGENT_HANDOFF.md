@@ -38,6 +38,20 @@
 
 ---
 
+## 本次交接（2026-12-13 第 397 轮 · 日志读取诚实性与会话持久化可靠性）
+
+- **范围**。桌面客户端 2 个实现切片（DL-11~16 日志、DL-06/07 会话）。最高达到**真机级**。
+- **日志诚实性**：① 无换行末行在尾窗二次轮询稳定后交付（`a
+b
+c` 首读 2 行→二轮 c→三轮不重复）；② EACCES/EPERM→`reason:'permission'`，UI 显示「无权限读取日志文件」，ENOENT 仍 missing（首读空态/已有水位 missing-after-start）；③ `totalLinesEstimated` 过桥，汇总显示「已载最近 2,400 行（总数约 110,000）」，精确时无「约」；④ 增量游标改 `Buffer` 字节下标，多字节/坏字节不重不漏；⑤ pending 上限按 UTF-8 字节；⑥ 轮转产物纳入 7 天清理白名单。
+- **会话可靠性**：DL-06 损坏 JSON/缺字段会话生成 synthetic error row（字节原样保留、软删/恢复可用），UI 行徽标 + Inspector「该会话数据损坏」；DL-07 `writeSessionPairUnlocked` 先原子写 index 再写会话，失败回滚 index 并抛 `SessionWriteError`（含「请重试」），无半落盘。
+- **真机发现并修复**：DL-12/13 三个文案键只定义在 `local-agent/texts.ts`，AppsPage/HistoryPage 的 i18n `t` 表缺失——真机曾显示原始 `log.read.recentEstimated`、EACCES 无中文提示。lead 改由 `lt` 渲染这些键（`log.missingAfterStart` 仍走 i18n），并外提 `apps/executor-desktop/src/renderer/pages/apps/log-viewer-note.ts` 控制 AppsPage 体量/分支密度；修复后独立复核转绿。
+- **验收**。全量 build 4s exit 0（14:35 产物）；log 探针 6/6、session 探针 5/5；全量 e2e **52/52**（须 `env -u ELECTRON_RUN_AS_NODE`，harness 默认环境会假红）；独立复核 **74/74**（含 1000/1500 历史分页、配置掩码 key、R396 回归）；`make check` 4/4、i18n **562 键**、size-caps 全绿（99 基线未动）。
+- **剩余候选**：DL-17/18/21（上下文预算恢复后 omitted 文件重注入、工作区 200 文件上限提示、工作台已开时配置热更新）中；DL-10/15/19/20 低；SEC-01 channel capability tier 评估。
+- **下一优先级**：DL-17/18/21 → 低项批次（日志/EACCES/上下文文案探针补真 DOM 断言）→ SEC-01 设计评估。
+
+---
+
 ## 本次交接（2026-12-13 第 396 轮 · 安全边界审计 + 数据生命周期两条高修复）
 
 - **范围**。客户端 2 份只读审计（安全/隐私、数据生命周期）+ 2 个实现切片（配置密钥泄露、历史 500 上限）。最高达到**真机级**。
