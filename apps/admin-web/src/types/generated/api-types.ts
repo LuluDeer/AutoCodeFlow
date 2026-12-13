@@ -2252,6 +2252,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-clones/{id}/autonomy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 调整分身自主权（只能更紧） */
+        patch: operations["EmployeeCloneController_updateAutonomy"];
+        trace?: never;
+    };
+    "/employee-clones/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停分身（停止接新工作） */
+        post: operations["EmployeeCloneController_pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-clones/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复分身 */
+        post: operations["EmployeeCloneController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 待裁决列表（可按员工/分身/状态过滤，分页） */
+        get: operations["EmployeeDecisionController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-decisions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 裁决详情（含 options / evidence / SLA） */
+        get: operations["EmployeeDecisionController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-decisions/{id}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工覆盖：旧裁决 superseded + 新行 decided_by=human */
+        post: operations["EmployeeDecisionController_override"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-decisions/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 裁决：主脑建议优先，fail-closed 时按请求体人工收敛 */
+        post: operations["EmployeeDecisionController_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-desk": {
         parameters: {
             query?: never;
@@ -2590,6 +2709,24 @@ export interface paths {
         put?: never;
         /** 创建员工 */
         post: operations["EmployeeController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{employeeId}/clones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 某员工的分身列表（owner / 状态 / 最近活跃） */
+        get: operations["EmployeeCloneController_list"];
+        put?: never;
+        /** 为业务人员创建分身（幂等，已存在返回现有行） */
+        post: operations["EmployeeCloneController_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8544,6 +8681,10 @@ export interface components {
             /** @description 启动命令覆盖（留空则使用 manifest 的 entrypoint） */
             startCommand?: string;
         };
+        CreateEmployeeCloneDto: {
+            /** @description 业务人员 users.id（正整数） */
+            userId: number;
+        };
         CreateEmployeeDto: {
             /** @description 岗位头像 URL */
             avatar?: string;
@@ -9035,6 +9176,94 @@ export interface components {
             /** @example daily-report */
             slug: string;
             title: string;
+        };
+        EmployeeCloneAutonomyRuleDto: {
+            /** @description 动作标识（必须存在于员工版本 approval_policy） */
+            action: string;
+            /**
+             * @description 三色档位：green 自主 / yellow 报备 / red 人批
+             * @enum {string}
+             */
+            tier: "green" | "yellow" | "red";
+        };
+        EmployeeCloneResponseDto: {
+            /** @description 三色自主权：{ version, rules: [{ action, tier }] }；空对象 = 继承 */
+            autonomyPolicy: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 员工 ID（uuid） */
+            employeeId: string;
+            /** @description 创建时锁定的员工版本 ID（uuid） */
+            employeeVersionId: string;
+            /** @description 授权来源 employee_grant.id */
+            grantId?: string | null;
+            /** @description 分身 ID（uuid） */
+            id: string;
+            /** Format: date-time */
+            lastActiveAt?: string | null;
+            /** @description 业务人员 email（一次批量查询 users；查不到为 NULL） */
+            ownerEmail?: string | null;
+            /** @description 业务人员 users.id（int） */
+            ownerUserId: number;
+            /** @description 业务人员 username（一次批量查询 users；查不到为 NULL） */
+            ownerUsername?: string | null;
+            /**
+             * @description 分身状态
+             * @enum {string}
+             */
+            status: "provisioning" | "active" | "paused" | "revoked";
+        };
+        EmployeeDecisionListDto: {
+            data: components["schemas"]["EmployeeDecisionResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeDecisionOptionDto: {
+            /** @description 该选项的影响说明 */
+            impact: string;
+            /** @description 选项 key（resolve/override 用它在 options 内定位） */
+            key: string;
+            /** @description 人类可读的选项标题 */
+            label: string;
+        };
+        EmployeeDecisionResponseDto: {
+            chosen?: string | null;
+            /** Format: uuid */
+            cloneId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            /** @enum {string|null} */
+            decidedBy?: "brain" | "human" | null;
+            /** Format: uuid */
+            employeeId: string;
+            /** @description 双方证据（工具可选入参，缺省 []） */
+            evidence: string[];
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "fact" | "strategy";
+            /** @description true = AI 失败/置信不足/红档，只能人工收敛 */
+            needsHuman: boolean;
+            options: components["schemas"]["EmployeeDecisionOptionDto"][];
+            policyVersion?: string | null;
+            /** @description 需要裁决的问题 */
+            question: string;
+            rationale?: string | null;
+            /** Format: date-time */
+            slaAt?: string | null;
+            /** @enum {string} */
+            status: "proposed" | "decided" | "applied" | "superseded";
+            /** @description 业务对象 id（字符串，非 uuid 也可） */
+            subjectId: string;
+            /** @description 业务对象类型（customer / order / ticket / custom …） */
+            subjectType: string;
+            /** Format: uuid */
+            threadId?: string | null;
         };
         EmployeeDeskCapabilityDto: {
             /** @description 能力 key（Capability.key） */
@@ -9811,6 +10040,11 @@ export interface components {
             attemptSeq: number;
             /** @description 本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。 */
             broadcastTargetIds?: string[] | null;
+            /**
+             * Format: uuid
+             * @description Correlation id spanning one business request across multiple triggers. Generated by the server when absent; inherited from the parent execution for dependency fan-out.
+             */
+            correlationId?: string | null;
             /** Format: date-time */
             createdAt: string;
             /**
@@ -9871,6 +10105,11 @@ export interface components {
             params: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Format: uuid
+             * @description Direct causal parent execution id (for dependency fan-out: the upstream execution). NULL when there is no parent.
+             */
+            parentExecutionId?: string | null;
             /** @description 打包类运行解析出的包 URL */
             resolvedPackageUrl: string | null;
             /** @description 打包类运行解析出的包版本 */
@@ -9909,6 +10148,15 @@ export interface components {
             taskVersion: string | null;
             /** @description 随派发链路传递的 W3C trace-id */
             traceId: string | null;
+            /** @description Structured trigger context (actorType, actorId, actorLabel, principalId, apiKeyId, agentSessionId, client). NULL for legacy rows. */
+            triggerContext?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * @description Who triggered this execution: human / agent / schedule / webhook / dependency / system. NULL for rows created before the provenance migration; clients should fall back to triggerType.
+             * @enum {string|null}
+             */
+            triggerSource?: "human" | "agent" | "schedule" | "webhook" | "dependency" | "system" | null;
             /** @description manual/cron/webhook/api/dependency——本次运行的触发方式 */
             triggerType: string | null;
             /** @description 乐观锁版本列 */
@@ -11989,6 +12237,12 @@ export interface components {
             /** @description 可选四语义策略层，1-8 层；传入时 decision 由 scope-engine 的 evaluateAll 判定，effective 仍按 fieldRules 合并；省略则沿用旧 evaluatePolicy 判定 */
             semanticLayers?: components["schemas"]["SemanticPolicyLayerDto"][];
         };
+        ResolveEmployeeDecisionDto: {
+            /** @description 必须等于 options[].key 之一 */
+            chosen: string;
+            /** @description 裁决理由（必填，空白串按非法处理） */
+            rationale: string;
+        };
         ResolveLayerDto: {
             /** @description 该层的原始配置（纯对象） */
             config: {
@@ -12675,6 +12929,11 @@ export interface components {
             attemptSeq: number;
             /** @description 本次广播的扇出目标集合：实际接单的执行器行 id（`executors.id`）。null/空 = 未知或不广播（存量行、单播行，或扇出面超过落库上限的广播行）。消费方：stale sweep 活性探测、恢复期逐目标 kill 与占坑释放、产物上传鉴权。 */
             broadcastTargetIds?: string[] | null;
+            /**
+             * Format: uuid
+             * @description Correlation id spanning one business request across multiple triggers. Generated by the server when absent; inherited from the parent execution for dependency fan-out.
+             */
+            correlationId?: string | null;
             /** Format: date-time */
             createdAt: string;
             /**
@@ -12735,6 +12994,11 @@ export interface components {
             params: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Format: uuid
+             * @description Direct causal parent execution id (for dependency fan-out: the upstream execution). NULL when there is no parent.
+             */
+            parentExecutionId?: string | null;
             /** @description 打包类运行解析出的包 URL */
             resolvedPackageUrl: string | null;
             /** @description 打包类运行解析出的包版本 */
@@ -12773,6 +13037,15 @@ export interface components {
             taskVersion: string | null;
             /** @description 随派发链路传递的 W3C trace-id */
             traceId: string | null;
+            /** @description Structured trigger context (actorType, actorId, actorLabel, principalId, apiKeyId, agentSessionId, client). NULL for legacy rows. */
+            triggerContext?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * @description Who triggered this execution: human / agent / schedule / webhook / dependency / system. NULL for rows created before the provenance migration; clients should fall back to triggerType.
+             * @enum {string|null}
+             */
+            triggerSource?: "human" | "agent" | "schedule" | "webhook" | "dependency" | "system" | null;
             /** @description manual/cron/webhook/api/dependency——本次运行的触发方式 */
             triggerType: string | null;
             /** @description 乐观锁版本列 */
@@ -13370,6 +13643,10 @@ export interface components {
             config?: Record<string, never>;
             /** @description 启用/停用该渠道 */
             enabled?: boolean;
+        };
+        UpdateEmployeeCloneAutonomyDto: {
+            /** @description 分身自主权规则；空数组 = 完全继承员工默认 */
+            rules: components["schemas"]["EmployeeCloneAutonomyRuleDto"][];
         };
         UpdateEmployeeDto: {
             /** @description 岗位头像 URL */
@@ -17500,6 +17777,169 @@ export interface operations {
             };
         };
     };
+    EmployeeCloneController_updateAutonomy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEmployeeCloneAutonomyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCloneResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeCloneController_pause: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCloneResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeCloneController_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCloneResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeDecisionController_list: {
+        parameters: {
+            query?: {
+                employeeId?: string;
+                cloneId?: string;
+                status?: "proposed" | "decided" | "applied" | "superseded";
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDecisionListDto"];
+                };
+            };
+        };
+    };
+    EmployeeDecisionController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDecisionResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeDecisionController_override: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveEmployeeDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDecisionResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeDecisionController_resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveEmployeeDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeDecisionResponseDto"];
+                };
+            };
+        };
+    };
     EmployeeDeskController_listDesk: {
         parameters: {
             query?: {
@@ -18082,6 +18522,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeCloneController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCloneResponseDto"][];
+                };
+            };
+        };
+    };
+    EmployeeCloneController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                employeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeCloneDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCloneResponseDto"];
                 };
             };
         };

@@ -421,7 +421,9 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   return (
     <section className={`localwb${railCollapsed ? ' is-rail-collapsed' : ''}`} aria-label={lt('localWb.title')}>
       {configInvalid ? (
-        <div className="wb-main-empty" data-testid="wb-config-changed" role="alert">
+        // 不要复用 .wb-main-empty：它是 height:100% 的整页空态，放在顶栏之前会
+        // 当 flex 子项吃掉整窗高度，把网格挤出可视区（e2e 实测：grid 拦截点击）。
+        <div className="wb-config-banner" data-testid="wb-config-changed" role="alert">
           <strong>{lt('localWb4.config.changedTitle')}</strong>
         </div>
       ) : null}

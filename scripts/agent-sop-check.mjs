@@ -1250,11 +1250,14 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
       agentOnly.every((n) => AGENT_ONLY_EXPECTED.includes(n)),
     `实际 ${agentOnly.join(",")}，期望 ${AGENT_ONLY_EXPECTED.join(",")}`,
   );
-  check("内部 SOP 工具 7 个", reg.AGENT_INTERNAL_TOOL_SPECS.length === 7);
+  // 8 = 6 个 sop_*（list/get/draft/publish/assign/reply_clarification）
+  //   + notify.send（既有站内通知）
+  //   + raise_decision（P1 S2 员工分身待裁决，2026-12 新增；read tier 是治理决定）。
+  check("内部工具 8 个（6 SOP + notify.send + raise_decision）", reg.AGENT_INTERNAL_TOOL_SPECS.length === 8);
   const allNames = reg.ALL_AGENT_TOOL_SPECS.map((t) => t.name);
-  const expectedAll = reg.AGENT_TOOL_SPECS.length + 7;
+  const expectedAll = reg.AGENT_TOOL_SPECS.length + 8;
   check(
-    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + 7 = ${expectedAll}）且无重复`,
+    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + 8 = ${expectedAll}）且无重复`,
     allNames.length === expectedAll && new Set(allNames).size === expectedAll,
     `实际 ${allNames.length}`,
   );

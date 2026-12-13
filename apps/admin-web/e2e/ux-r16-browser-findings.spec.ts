@@ -119,9 +119,15 @@ test.describe('R16 真浏览器缺陷验收', () => {
     });
     test.info().annotations.push({ type: 'R16-B-measured', description: JSON.stringify(m) });
 
-    expect(m.content.sw, '表格内容应比容器宽').toBeGreaterThan(m.content.cw + 1);
-    expect(m.overflowX, `ant-table-content overflow-x=${m.overflowX} 必须是可滚动容器`).toMatch(/auto|scroll/);
-    expect(m.maxScrollLeft, `scrollLeft 最大只能到 ${m.maxScrollLeft}，说明表格没有内部横滚`).toBeGreaterThan(0);
+    // S3（R8）之后 1024 走紧凑五列，表格可能已经放得下（无内部横滚）。
+    // 判据改为「二选一」而不是强制有横滚：能放下 ⇒ 不得有页面级横滚；
+    // 放不下 ⇒ 必须是内部横滚。两条形态都保留操作列贴右缘、不遮挡「启用」的牙。
+    if (m.content.sw > m.content.cw + 1) {
+      expect(m.overflowX, `ant-table-content overflow-x=${m.overflowX} 必须是可滚动容器`).toMatch(/auto|scroll/);
+      expect(m.maxScrollLeft, `scrollLeft 最大只能到 ${m.maxScrollLeft}，说明表格没有内部横滚`).toBeGreaterThan(0);
+    } else {
+      expect(m.maxScrollLeft, `表格已放得下（sw=${m.content.sw} / cw=${m.content.cw}），不应再有内部横滚`).toBe(0);
+    }
     expect(m.main.sw, `主内容区不应被迫横向滚动（${m.main.sw} > ${m.main.cw}）`).toBeLessThanOrEqual(m.main.cw + 1);
     expect(Math.abs(m.action.right - m.container.right), `操作列右缘 ${m.action.right} 应贴容器右缘 ${m.container.right}`).toBeLessThanOrEqual(1);
     // 滚到最右后，「启用」列必须完全在固定操作列左侧，不能被遮住。
@@ -173,7 +179,13 @@ test.describe('R16 真浏览器缺陷验收', () => {
       };
     });
     test.info().annotations.push({ type: 'R17-A3-measured', description: JSON.stringify(m) });
-    expect(m.maxScrollLeft, 'users 表应可内部横滚').toBeGreaterThan(0);
+    // 与 R16-B 同口径：紧凑列在 1024 下可能已放得下。放不下时必须能内部横滚；
+    // 放得下时不要求横滚（但 fixed-end 贴容器右缘 ≤1px 的判据在两种形态都成立）。
+    if (m.scrollWidth > m.clientWidth + 1) {
+      expect(m.maxScrollLeft, 'users 表应可内部横滚').toBeGreaterThan(0);
+    } else {
+      expect(m.maxScrollLeft, `users 表已放得下（sw=${m.scrollWidth} / cw=${m.clientWidth}），不应再有内部横滚`).toBe(0);
+    }
     expect(m.fixedRight).not.toBeNull();
     // R17 实测：修复前操作列 Space 245px > 列宽 240px，内容溢出使 scrollWidth
     // 1065 > table width 1060，最右时 fixed-end 右缘比容器右缘少 5px。
