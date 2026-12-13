@@ -7,62 +7,42 @@
  */
 import { client } from './client';
 import { parsePageResponse, type PageEnvelope } from './pagination';
+import type { components, paths } from '../types/generated/api-types';
 
-export type DecisionKind = 'fact' | 'strategy';
-export type DecisionStatus = 'proposed' | 'decided' | 'applied' | 'superseded';
-export type DecisionDecidedBy = 'brain' | 'human' | null;
+// 合同派生：枚举/选项/请求体直接用生成 schema，避免手写类型与后端漂移。
+export type DecisionKind = components['schemas']['EmployeeDecisionResponseDto']['kind'];
+export type DecisionStatus =
+  components['schemas']['EmployeeDecisionResponseDto']['status'];
+export type DecisionDecidedBy =
+  components['schemas']['EmployeeDecisionResponseDto']['decidedBy'];
+export type DecisionOption = components['schemas']['EmployeeDecisionOptionDto'];
+export type EmployeeDecisionResolution =
+  components['schemas']['ResolveEmployeeDecisionDto'];
+export type EmployeeDecisionListParams =
+  paths['/employee-decisions']['get']['parameters']['query'];
 
-export interface DecisionOption {
-  key: string;
-  label: string;
-  impact: string;
-}
-
-export interface EmployeeDecision {
-  id: string;
-  employeeId: string;
-  cloneId: string | null;
-  threadId: string | null;
-  kind: DecisionKind;
-  subjectType: string;
-  subjectId: string;
-  question: string;
-  options: DecisionOption[];
-  evidence: string[];
-  chosen: string | null;
-  rationale: string | null;
-  policyVersion: string | null;
-  status: DecisionStatus;
-  decidedBy: DecisionDecidedBy;
-  needsHuman: boolean;
-  slaAt: string | null;
-  createdAt: string;
-  decidedAt: string | null;
-}
-
-export interface EmployeeDecisionListParams {
-  employeeId?: string;
-  cloneId?: string;
-  status?: DecisionStatus;
-  page?: number;
-  pageSize?: number;
-}
-
-export interface EmployeeDecisionResolution {
-  chosen: string;
-  rationale: string;
-}
-
-export interface SlaRemaining {
-  overdue: boolean;
-  duration: string;
-}
+// 读面归一化：生成 schema 把可空列标成可选，这里补回必填 `| null`，与 UI
+// 「字段存在但值为空」的消费方式一致；不新增 schema 之外的字段。
+export type EmployeeDecision =
+  components['schemas']['EmployeeDecisionResponseDto'] & {
+    cloneId: string | null;
+    threadId: string | null;
+    chosen: string | null;
+    rationale: string | null;
+    policyVersion: string | null;
+    slaAt: string | null;
+    decidedBy: 'brain' | 'human' | null;
+    decidedAt: string | null;
+  };
 
 /**
  * 纯函数：按注入时钟把 slaAt 的毫秒差压成「n小时 n分 / n分 n秒 / n秒」。
  * 只算数值，不拼语言相关文案；无效 SLA 返回 null，不编造倒计时。
  */
-export function slaRemainingInfo(slaAt: string | null, nowMs: number): SlaRemaining | null {
+export function slaRemainingInfo(
+  slaAt: string | null,
+  nowMs: number,
+): { overdue: boolean; duration: string } | null {
   if (!slaAt) return null;
   const delta = Date.parse(slaAt) - nowMs;
   if (Number.isNaN(delta)) return null;
