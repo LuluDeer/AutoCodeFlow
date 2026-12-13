@@ -358,4 +358,5 @@ export default {
   'workbench.v2.starterReview': 'Review recent failure',
   'workbench.v2.starterReviewPrompt': 'Review the latest failed execution and suggest causes and next steps',
   'workbench.v2.topValue': 'Describe your goal in one line; the agent executes step by step and delivers.',
+  'workbench.config.changed': 'Platform address changed, please reconfigure',
 } as const;

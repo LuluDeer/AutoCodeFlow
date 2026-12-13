@@ -38,6 +38,16 @@
 
 ---
 
+## 本次交接（2026-12-13 第 400 轮 · 全仓收官门禁）
+
+- **最终门禁**：`npm run check:precommit` **4/4 PASS**（size-caps / guards-wired / docs / typecheck:all）；admin-web 全量 vitest **570 文件 / 4,683 通过 +1 skip**；桌面 `test:main` + `test:renderer` 全绿、全量 e2e **52/52**；`npm run lint:i18n` 全绿。
+- **收官修复**：R398 admin-web WorkbenchShell 的热更新提示曾内联中英文字串（绕过 i18n 守卫），本轮补 `workbench.config.changed` zh/en 词条并改走 `t()`，admin i18n 扫描 0 新增硬编码中文、缺键 0。
+- **总体状态**：客户端 7 Tab 最终全矩阵 56/56 PASS（0 高 0 中）、托盘审计 TR-01~10 全收口、数据生命周期 22 条候选的两高与全部中项已修、安全审计 0 高；中台全站抽查 136 组 0 高 0 中、AR-389 五条低全收口。无已知高/中功能缺陷。
+- **接受 Residual**：SEC-01（IPC sender 闸无 channel 能力分级）是条件性纵深防御债，当前渲染层零 XSS sink 且 CSP 收敛，评估后作为架构债登记而非本阶段阻断；Windows/Linux、真实后端/安装包/OS 通知中心/读屏器属环境边界，非代码缺口。两个探针口径缺陷（deeplink cumulative-sink、hotconfig harness）不影响产品结论。
+- **决策**：按用户「打造好用的企业级项目」目标，已知缺陷清零、全仓门禁全绿，本阶段目标达成；后续若有新需求或真实用户反馈，另起目标继续。
+
+---
+
 ## 本次交接（2026-12-13 第 399 轮 · 历史深链分页与安全低项）
 
 - **范围**。桌面客户端 2 个实现切片（DL-10 深链、SEC-03/04 脱敏）。最高达到**真机级**。

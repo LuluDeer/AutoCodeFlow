@@ -358,4 +358,5 @@ export default {
   'workbench.v2.starterReview': '复盘最近失败',
   'workbench.v2.starterReviewPrompt': '帮我复盘最近一次失败的执行，给出原因和下一步建议',
   'workbench.v2.topValue': '一句话描述目标，助手分步执行并交付结果。',
+  'workbench.config.changed': '平台地址已变更，请重新配置',
 } as const;

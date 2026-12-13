@@ -245,7 +245,7 @@ export default function WorkbenchShell({
             <Alert
               type="error"
               showIcon
-              title="平台地址已变更，请重新配置 / Platform address changed, please reconfigure"
+              title={t('workbench.config.changed')}
               data-testid="workbench-config-changed"
             />
           </div>
