@@ -1,4 +1,4 @@
-import { ForbiddenException } from "@nestjs/common";
+import { AppError } from "../../../common/errors/app-error";
 import type { EntityManager } from "typeorm";
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { AgentSession } from "../../agent/entities/agent-session.entity";
@@ -67,10 +67,10 @@ function capabilityPolicy(capability: Capability | null): "allow" | "ask" {
     (typeof sensitivity === "string" &&
       SENSITIVE_LEVELS.has(sensitivity.trim().toLowerCase()))
   ) {
-    throw new ForbiddenException();
+    throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
   }
   const policy = classifyCapabilityPermission(capability, "read");
-  if (policy === "deny") throw new ForbiddenException();
+  if (policy === "deny") throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
   return policy;
 }
 
@@ -104,13 +104,13 @@ export async function authorizeLocalFileSession(
     typeof versionId !== "string" ||
     !isUuidShape(versionId)
   ) {
-    throw new ForbiddenException();
+    throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
   }
   if (
     ticket &&
     (ticket.employeeId !== employeeId || ticket.grantId !== grantId)
   ) {
-    throw new ForbiddenException();
+    throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
   }
   const thread = await manager.getRepository(AgentThread).findOne({
     where: {
@@ -129,7 +129,7 @@ export async function authorizeLocalFileSession(
     !canUseThread(session, thread) ||
     (node && thread.nodeId && thread.nodeId !== node.id)
   ) {
-    throw new ForbiddenException();
+    throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
   }
   const employee = await manager.getRepository(Employee).findOne({
     where: { id: employeeId, status: "published" },
@@ -142,7 +142,7 @@ export async function authorizeLocalFileSession(
     },
     lock: LOCAL_FILE_READ_LOCK,
   });
-  if (!employee?.currentVersionId) throw new ForbiddenException();
+  if (!employee?.currentVersionId) throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
 
   const versions = manager.getRepository(EmployeeVersion);
   const lockedVersion = await versions.findOne({
@@ -169,7 +169,7 @@ export async function authorizeLocalFileSession(
     !lockedVersion.capabilitySet?.includes(LOCAL_FILE_CAPABILITY) ||
     currentVersion?.status !== "published"
   ) {
-    throw new ForbiddenException();
+    throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
   }
 
   const grant = await manager.getRepository(EmployeeGrant).findOne({
@@ -190,7 +190,7 @@ export async function authorizeLocalFileSession(
     },
     lock: LOCAL_FILE_READ_LOCK,
   });
-  if (!grant || !deviceAllowed(grant, node)) throw new ForbiddenException();
+  if (!grant || !deviceAllowed(grant, node)) throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
 
   const capability = await manager.getRepository(Capability).findOne({
     where: { key: LOCAL_FILE_CAPABILITY },
@@ -227,7 +227,7 @@ export async function authorizeLocalFileSession(
     node,
   });
   // Both allow and ask require a new native confirmation. Sensitive policy values are barred above.
-  if (evaluation.decision === "deny") throw new ForbiddenException();
+  if (evaluation.decision === "deny") throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
   return {
     employeeId: employee.id,
     employeeName: employee.name,

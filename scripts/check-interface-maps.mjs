@@ -16,7 +16,7 @@
  *    sop / task-templates / webhooks-tasks）。本页是「地图」不是全量清单，但**整个域缺失**属于漂移。
  * ③ `docs/atlas/05-interfaces/sdks.md` —— lockstep 单版本线，「当前 X.Y.Z」必须等于
  *    `packages/mcp-server/package.json` 的 version。
- * ④ 审计动作 → 前端标签映射（`apps/admin-web/src/pages/audit/index.tsx` 的 `ACTION_LABEL_KEYS`）
+ * ④ 审计动作 → 前端标签映射（`apps/admin-web/src/pages/audit/auditMeta.ts` 的 `ACTION_LABEL_KEYS`）
  *    与 zh/en 词条：动作在代码里写了、前端没映射 → 界面直接显示原始码（`task.killExecution`）。
  *
  * 反向均不校验：文档可以记叙已废弃/未注册项，那是沿革不是漂移。
@@ -66,7 +66,7 @@ export const MCP_DOC_REL = "docs/atlas/05-interfaces/mcp-tools.md";
 export const REST_SRC_REL = "apps/admin-api/src";
 export const REST_DOC_REL = "docs/atlas/05-interfaces/rest-api.md";
 export const SDK_DOC_REL = "docs/atlas/05-interfaces/sdks.md";
-export const AUDIT_UI_REL = "apps/admin-web/src/pages/audit/index.tsx";
+export const AUDIT_UI_REL = "apps/admin-web/src/pages/audit/auditMeta.ts";
 export const ZH_REL = "apps/admin-web/src/locales/zh.ts";
 export const EN_REL = "apps/admin-web/src/locales/en.ts";
 
