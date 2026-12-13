@@ -46,6 +46,7 @@
 - **FM-02**：`config:get` 失败 `cfg-load-error[role=alert]` 双语友好文案 + 重试，不泄露 `config:get`/`ECONNREFUSED` 等原始码；首次安装默认表单不回归，uiLanguage:auto 回落策略不变。
 - **FM-03**：renderer `index.html` CSP meta 删除 `frame-ancestors`（meta 不支持），其余 9 条指令保留；向导 console warning 0。**FM-04**：`pages.css`/`components.css` 的 12.5px 全部收口到 12px，computed 字号落在 11/12/13/14/24 阶梯。
 - **验收**。全量 build 5s exit 0；最终矩阵 56/56；FM 独立复核 **36/36**（修复后）；全量 e2e **52/52**；`make check` 3/3、i18n **551 键**、size-caps 全绿（99 基线未动）。`fm-lows-probe.cjs` 交付版有 require 路径/夹具口径缺陷，未据其判通过，独立复核覆盖。
+- **发布就绪门禁（R395 复核）**：`npm run check:precommit` **4/4 PASS**（size-caps / guards-wired / docs / typecheck:all 全绿）；桌面 e2e 52/52、admin vitest 570/570、托盘独立 48/48、FM 独立 36/36 均为最近一轮实测。当前无已知高/中/低候选。
 - **发布前未验证**：Windows/Linux、真实后端/网络、真实安装包与 OS 通知中心/读屏器、向导「完成并启动」真实副作用；均为环境边界，非已知代码缺口。
 - **下一优先级**：无已知高/中/低候选；保持持续回归（客户端全矩阵 + 中台全站）与真实用户反馈接入；若需进一步提升可评估 R1–R6 参考项目的企业级编排模式。
 
