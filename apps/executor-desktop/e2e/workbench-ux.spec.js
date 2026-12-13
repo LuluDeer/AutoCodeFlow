@@ -603,6 +603,9 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
     try {
       const { panel, win } = ctx;
       await expect(panel.locator('.wb-session-row')).toHaveCount(2, { timeout: 15_000 });
+      // 默认选中项由「最近会话」决定，fixture 里失败会话更新时间更晚，不能假设
+      // 启动即落在 running 会话上；先显式选中，再断言失败筛选会接管主区。
+      await panel.locator('.wb-session-row[data-session-id="qa-ia-session"]').click();
       await expect(panel.locator('[data-testid="wb-session-head"]')).toContainText('执行中的会话');
       await expect(panel.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', 'qa-ia-session');
 
