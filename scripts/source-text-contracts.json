@@ -1584,14 +1584,16 @@
       "specLine": 53,
       "needle": "const read = (rel: string) => readFileSync(join(SRC, rel), 'utf-8');",
       "reads": [
-        "apps/admin-web/src/pages/ApplicationDetailPage.tsx",
-        "apps/admin-web/src/pages/TaskDetailPage.tsx",
-        "apps/admin-web/src/pages/task-detail/ExecutionsTab.tsx",
-        "apps/admin-web/src/pages/ExecutionsPage.tsx",
         "apps/admin-web/src/pages/AgentSessionsPage.tsx",
-        "apps/admin-web/src/pages/agent-sessions/ToolColumns.tsx",
+        "apps/admin-web/src/pages/ApplicationDetailPage.tsx",
+        "apps/admin-web/src/pages/ExecutionsPage.tsx",
         "apps/admin-web/src/pages/SopsPage.tsx",
-        "apps/admin-web/src/pages/sops/AssignmentClarificationsList.tsx"
+        "apps/admin-web/src/pages/TaskDetailPage.tsx",
+        "apps/admin-web/src/pages/agent-sessions/DetailColumns.tsx",
+        "apps/admin-web/src/pages/agent-sessions/SessionColumns.tsx",
+        "apps/admin-web/src/pages/agent-sessions/ToolColumns.tsx",
+        "apps/admin-web/src/pages/sops/AssignmentClarificationsList.tsx",
+        "apps/admin-web/src/pages/task-detail/ExecutionsTab.tsx"
       ],
       "asserts": "读 admin-web 源码文本断言 UI/设计令牌/i18n 形态（判据对象即代码形态，无法运行时替代）",
       "disposition": "keep-and-accept",
@@ -2529,6 +2531,22 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "R285-C 私人记忆隔离红队：DTO 不接受调用方 ownerUserId、控制器只从 @CurrentUser 取主体。这两条是安全不变量，运行时 e2e 已同时覆盖；源码文本断言用于在编译期把「API 形态漂移」显式化，故登记保留。"
+    },
+    {
+      "id": "STC-147",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/__tests__/settings-ia-layout.test.ts",
+      "specLine": 24,
+      "needle": "return readFileSync(CSS_PATH, 'utf8');",
+      "reads": [
+        "apps/admin-web/src/styles/system-pages-v5.css"
+      ],
+      "asserts": "用 postcss 读 system-pages-v5.css：断言旧 .sys-settings-tabs / is-scrollable 横滚补丁已删除；@media (max-width:819px) 下 .sys-settings-groups .ant-segmented/group/item 拉满一行、label padding 0 4px、二级 Tab 间距 14px",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R12 设置页两级导航新增。jsdom 不跑媒体查询与布局，R8/R10 的横向滚动补丁只能靠 CSS 源码结构断言证明已彻底删除；像素级 375–1440 取证由 Chromium 真机（artifacts/verification/client-ui-r12/settings-ia）承担。结构红覆盖文件缺失与 @media 内 0 声明。"
     }
   ],
   "discipline": [

@@ -1208,6 +1208,14 @@
           "status": 409
         },
         {
+          "code": "EMPLOYEE_LOCAL_FILE_DENIED",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_LOCAL_FILE_STATE_CONFLICT",
+          "status": 409
+        },
+        {
           "code": "EMPLOYEE_NO_EFFECTIVE_CAPABILITY",
           "status": 403
         },
