@@ -658,6 +658,13 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
 
     expect(ids).toEqual(
       [
+        // P1 员工本地文件一次性访问：四条写面都先按 `申请行.userId === 当前用户`
+        // 锁行（lockRequest 要求 created/bound 态 + 活跃会话 + 节点凭据），
+        // create/advance 落 `employee-local-file-access:write` 证据。
+        "EmployeeLocalFileAccessController.answer",
+        "EmployeeLocalFileAccessController.bind",
+        "EmployeeLocalFileAccessController.create",
+        "EmployeeLocalFileAccessController.decide",
         "EventSubscriptionController.remove",
         "EventSubscriptionController.replay",
         "EventSubscriptionController.update",

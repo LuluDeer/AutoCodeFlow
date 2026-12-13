@@ -101,6 +101,12 @@ export class AddEmployeeClone1790000000231 implements MigrationInterface {
       `DROP INDEX IF EXISTS "idx_employee_clone_employee"`,
     );
     await queryRunner.query(`DROP INDEX IF EXISTS "idx_employee_clone_owner"`);
-    await queryRunner.query(`DROP TABLE IF EXISTS "employee_clone"`);
+    // CASCADE 而非裸 DROP：后续迁移（232 employee_decision.clone_id 等）会在
+    // 本表上再挂外键。全量 revert 是逆序的（232 先拆），但「单独回滚 231」
+    // （审计/夹具/排障的常见动作）会遇到 `cannot drop table employee_clone
+    // because other objects depend on it`。CASCADE 只连带删除指向本表的外键
+    // 约束（列本身保留，仍由各自迁移的 down 负责），因此各迁移的 up/down 对称性
+    // 不变，且 down 保持可重复执行。
+    await queryRunner.query(`DROP TABLE IF EXISTS "employee_clone" CASCADE`);
   }
 }

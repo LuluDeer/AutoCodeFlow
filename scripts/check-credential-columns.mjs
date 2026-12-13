@@ -368,6 +368,15 @@ export const CREDENTIAL_COLUMN_EXEMPTIONS = [
       "「本地密码登录用户恒为 NULL」——本列是身份绑定标识，不是口令；响应面另有 @Exclude" +
       "（user-response.dto.ts 头注：password/totpSecret/oidcSub 三列 @Exclude）。",
   },
+  {
+    file: "apps/admin-api/src/modules/task/entities/task-execution.entity.ts",
+    property: "triggerContext",
+    kind: "not-a-credential",
+    note:
+      "执行触发的**身份快照** jsonb（**靠注释命中**：注释列出 actorType/actorId/apiKeyId/agentSessionId）。" +
+      "存的是 `apiKeyId` 这个**数字主键**，用于回答「谁触发了本次执行」；不含 key 明文/哈希。" +
+      "加 select:false 会打断执行详情与审计读面（该快照是触发归因的唯一来源）。",
+  },
 ];
 
 // ── 文本工具 ────────────────────────────────────────────────────────────────

@@ -33,6 +33,22 @@
   --wb-diff-after-bg: rgb(74 222 128 / 0.14);
 }
 
+/* DL-21：配置变更提示。compact banner，**不得**用 height:100%（见 LocalWorkbench
+   注释）——它是顶栏之上的窄条，不能吃掉网格高度。 */
+.wb-config-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--yellow-border);
+  background: var(--yellow-bg);
+  color: var(--yellow-text);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+.wb-config-banner strong { font-weight: 600; }
+
 /* ── 顶栏 ─────────────────────────────────────────────────────────────── */
 .wb-head {
   flex: none;

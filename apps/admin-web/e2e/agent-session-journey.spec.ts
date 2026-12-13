@@ -911,7 +911,7 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
   test.describe('免审授权 · 窄屏', { tag: '@narrow' }, () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-    test('KPI 单列铺满、页面无横向滚动、表格在自身容器内横滚', async ({ page }) => {
+    test('KPI 单列铺满、页面无横向滚动、窄屏走卡片列表（无表格）', async ({ page }) => {
       await page.goto('/agent-grants');
       const cards = page.locator('.cx-kpi');
       await expect(cards).toHaveCount(4);
@@ -935,12 +935,21 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
       }));
       expect(doc.scrollWidth).toBeLessThanOrEqual(doc.clientWidth + 2);
 
-      // 表格在自己的滚动容器里横滚，而不是把页面撑宽。
-      const tableBox = await page.locator('.ant-table-content').evaluate((el) => ({
-        scrollWidth: el.scrollWidth,
-        clientWidth: el.clientWidth,
+      // AR-389-03：≤768 结构级降级为卡片列表（全列），不再渲染 antd Table。
+      // 旧断言「表格在自身容器内横滚」的产品前提已不存在；改为卡片不出视口 +
+      // 表格确实不存在，避免用「表格没渲染」冒充「表格滚得好」。
+      await expect(page.getByTestId('grant-mobile-list')).toBeVisible();
+      await expect(page.locator('.ant-table-content')).toHaveCount(0);
+      const mobileCards = page.locator('[data-testid^="grant-mobile-card-"]');
+      await expect(mobileCards).toHaveCount(3);
+      const cardBoxes = await mobileCards.evaluateAll((els) => els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right };
       }));
-      expect(tableBox.scrollWidth).toBeGreaterThan(tableBox.clientWidth);
+      for (const b of cardBoxes) {
+        expect(b.left).toBeGreaterThanOrEqual(-1);
+        expect(b.right).toBeLessThanOrEqual(doc.clientWidth + 1);
+      }
 
       // 筛选输入/按钮可见可点（aria-label 定位）。
       await expect(page.getByLabel('发起人')).toBeVisible();
@@ -978,6 +987,10 @@ test.describe('Agent 会话交付', { tag: '@agent-journey' }, () => {
 
     test('卡住的运行中会话仅可查看，收件箱及详情均无恢复动作', async ({ page, api }) => {
       await page.goto('/inbox');
+      // 390 下收件箱按三大组折叠，默认只展开「第一个有行的组」（本夹具是审批组）。
+      // stalled 落在「最近失败」信号组，默认收起；先展开组再断言，避免把
+      // 「已加载但折叠」误判成「行缺失」。
+      await page.getByText('最近失败', { exact: true }).click();
       const row = page.getByTestId('inbox-row-stalled').filter({ hasText: stalled.title! });
       await expect(row).toBeVisible();
       const writeAction = /接管|恢\s*复|批\s*准|授\s*予|拒\s*绝/;
