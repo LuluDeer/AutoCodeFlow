@@ -111,7 +111,12 @@ const CATEGORY_RULES: ReadonlyArray<readonly [ApiErrorCategory, RegExp]> = [
     // 待审批升格）。动作都是「先读回已有那张申请单，再决定等批还是换对象」，与
     // `_NOT_PENDING`（申请已被决定）是同一状态机的两面，故同归 conflict。
     // `_NOT_PENDING` 已被 `_PENDING` 覆盖，两者并列只为让状态机两面可读。
-    /(EXISTS|_TAKEN|ALREADY_|CONFLICT|STILL_|IN_FLIGHT|(?<!MAX_)CONCURRENT|STALE|IMMUTABLE|_TERMINAL|_PAUSED|LAST_ADMIN|SELF_DELETE|AWAITING_|_PENDING|_HAS_ACTIVE_|_NOT_DEPRECATED|_TURN_IN_PROGRESS|_QUESTIONS_EXHAUSTED|_SOP_VIDEO_LIMIT|IDEMPOTENCY_(?:REPLAY|KEY_REUSED))/,
+    // 2026-12-13（员工分身上线）：补 `CLONE_INACTIVE`——`EMPLOYEE_CLONE_INACTIVE`
+    // （403：分身被暂停/回收后不可开会话）。这不是"没权限"，而是**对象状态**不允许；
+    // 正确动作是让 owner 恢复分身或换一个分身（先 `acf ... get` 读回状态），
+    // 与 `_PAUSED` 同类，故归 conflict。不用裸 `_INACTIVE`：`ACCOUNT_INACTIVE`
+    // 必须先落到 auth（重新登录/找管理员），不能被状态冲突抢走。
+    /(EXISTS|_TAKEN|ALREADY_|CONFLICT|STILL_|IN_FLIGHT|(?<!MAX_)CONCURRENT|STALE|IMMUTABLE|_TERMINAL|_PAUSED|CLONE_INACTIVE|LAST_ADMIN|SELF_DELETE|AWAITING_|_PENDING|_HAS_ACTIVE_|_NOT_DEPRECATED|_TURN_IN_PROGRESS|_QUESTIONS_EXHAUSTED|_SOP_VIDEO_LIMIT|IDEMPOTENCY_(?:REPLAY|KEY_REUSED))/,
   ],
   [
     'validation',

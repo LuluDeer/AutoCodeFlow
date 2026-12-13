@@ -100,6 +100,11 @@ test.describe('R16 真浏览器缺陷验收', () => {
       };
       const overflowX = getComputedStyle(content).overflowX;
       const contentBox = { sw: content.scrollWidth, cw: content.clientWidth };
+      // Linux CI 是经典滚动条（约 10px），macOS 本地是 overlay（0px）。固定列贴的是
+      // **可滚动内容区的右缘**，不是含竖滚动条槽的容器边框；两者要分开量，否则
+      // 同一份构建在 CI 上恒差一个滚动条宽度（R17 的 5px 旧账也是这么混出来的）。
+      const scrollbarX = content.offsetWidth - content.clientWidth;
+      const clientRight = Math.round((content.getBoundingClientRect().right - scrollbarX) * 10) / 10;
       // 尝试滚到最右：overflow=visible 时 scrollLeft 不会变化。
       content.scrollLeft = content.scrollWidth;
       const maxScrollLeft = content.scrollLeft;
@@ -109,6 +114,8 @@ test.describe('R16 真浏览器缺陷验收', () => {
         overflowX,
         content: contentBox,
         maxScrollLeft,
+        scrollbarX,
+        clientRight,
         main: { sw: main.scrollWidth, cw: main.clientWidth, overflowX: getComputedStyle(main).overflowX },
         container: rectOf(container),
         toggle: rectOf(toggleTh),
@@ -119,11 +126,17 @@ test.describe('R16 真浏览器缺陷验收', () => {
     });
     test.info().annotations.push({ type: 'R16-B-measured', description: JSON.stringify(m) });
 
-    expect(m.content.sw, '表格内容应比容器宽').toBeGreaterThan(m.content.cw + 1);
-    expect(m.overflowX, `ant-table-content overflow-x=${m.overflowX} 必须是可滚动容器`).toMatch(/auto|scroll/);
-    expect(m.maxScrollLeft, `scrollLeft 最大只能到 ${m.maxScrollLeft}，说明表格没有内部横滚`).toBeGreaterThan(0);
+    // S3（R8）之后 1024 走紧凑五列，表格可能已经放得下（无内部横滚）。
+    // 判据改为「二选一」而不是强制有横滚：能放下 ⇒ 不得有页面级横滚；
+    // 放不下 ⇒ 必须是内部横滚。两条形态都保留操作列贴右缘、不遮挡「启用」的牙。
+    if (m.content.sw > m.content.cw + 1) {
+      expect(m.overflowX, `ant-table-content overflow-x=${m.overflowX} 必须是可滚动容器`).toMatch(/auto|scroll/);
+      expect(m.maxScrollLeft, `scrollLeft 最大只能到 ${m.maxScrollLeft}，说明表格没有内部横滚`).toBeGreaterThan(0);
+    } else {
+      expect(m.maxScrollLeft, `表格已放得下（sw=${m.content.sw} / cw=${m.content.cw}），不应再有内部横滚`).toBe(0);
+    }
     expect(m.main.sw, `主内容区不应被迫横向滚动（${m.main.sw} > ${m.main.cw}）`).toBeLessThanOrEqual(m.main.cw + 1);
-    expect(Math.abs(m.action.right - m.container.right), `操作列右缘 ${m.action.right} 应贴容器右缘 ${m.container.right}`).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.action.right - m.clientRight), `操作列右缘 ${m.action.right} 应贴可滚动区右缘 ${m.clientRight}（容器右缘 ${m.container.right}，竖滚动条 ${m.scrollbarX}px）`).toBeLessThanOrEqual(1);
     // 滚到最右后，「启用」列必须完全在固定操作列左侧，不能被遮住。
     expect(m.toggle.right, `「启用」右缘 ${m.toggle.right} 不得越过操作列左缘 ${m.action.x}`).toBeLessThanOrEqual(m.action.x + 1);
   });
@@ -163,21 +176,32 @@ test.describe('R16 真浏览器缺陷验收', () => {
       const fixed = fixedCells[fixedCells.length - 1];
       const cr = container.getBoundingClientRect();
       const fr = fixed?.getBoundingClientRect();
+      // 与 R16-B 同口径：Linux 经典滚动条占 ~10px，固定列对齐的是内容 client 区右缘。
+      const scrollbarX = content.offsetWidth - content.clientWidth;
+      const clientRight = Math.round((cr.right - scrollbarX) * 10) / 10;
       return {
         scrollWidth: content.scrollWidth,
         clientWidth: content.clientWidth,
         maxScrollLeft,
         containerRight: Math.round(cr.right * 10) / 10,
+        scrollbarX,
+        clientRight,
         fixedRight: fr ? Math.round(fr.right * 10) / 10 : null,
-        gap: fr ? Math.round((cr.right - fr.right) * 10) / 10 : null,
+        gap: fr ? Math.round((clientRight - fr.right) * 10) / 10 : null,
       };
     });
     test.info().annotations.push({ type: 'R17-A3-measured', description: JSON.stringify(m) });
-    expect(m.maxScrollLeft, 'users 表应可内部横滚').toBeGreaterThan(0);
+    // 与 R16-B 同口径：紧凑列在 1024 下可能已放得下。放不下时必须能内部横滚；
+    // 放得下时不要求横滚（但 fixed-end 贴容器右缘 ≤1px 的判据在两种形态都成立）。
+    if (m.scrollWidth > m.clientWidth + 1) {
+      expect(m.maxScrollLeft, 'users 表应可内部横滚').toBeGreaterThan(0);
+    } else {
+      expect(m.maxScrollLeft, `users 表已放得下（sw=${m.scrollWidth} / cw=${m.clientWidth}），不应再有内部横滚`).toBe(0);
+    }
     expect(m.fixedRight).not.toBeNull();
     // R17 实测：修复前操作列 Space 245px > 列宽 240px，内容溢出使 scrollWidth
-    // 1065 > table width 1060，最右时 fixed-end 右缘比容器右缘少 5px。
-    expect(Math.abs(m.gap!), `fixed-end 与容器右缘差 ${m.gap}px（容器 ${m.containerRight} / 固定列 ${m.fixedRight}）`).toBeLessThanOrEqual(1);
+    // 1065 > table width 1060，最右时 fixed-end 右缘比**可滚动区**右缘少 5px。
+    expect(Math.abs(m.gap!), `fixed-end 与可滚动区右缘差 ${m.gap}px（容器 ${m.containerRight} / 可滚动区 ${m.clientRight} / 固定列 ${m.fixedRight}，竖滚动条 ${m.scrollbarX}px）`).toBeLessThanOrEqual(1);
   });
 });
 

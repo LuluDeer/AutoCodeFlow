@@ -23,9 +23,13 @@ import { AppError } from "../../../common/errors/app-error";
 const SESSION_A = "11111111-1111-1111-1111-111111111111";
 const SESSION_B = "22222222-2222-2222-2222-222222222222";
 
-const EARLY = new Date("2026-12-11T00:00:00.000Z");
-const LATE = new Date("2026-12-17T00:00:00.000Z");
-const EXPIRED = new Date("2026-12-01T00:00:00.000Z");
+// 用相对当前时刻的窗口，避免硬编码日期随时间过期（2026-12-11 曾是"未来"，
+// 两天后整组用例变成全过期，CI 无端转红）。EARLY/LATE 都是 active 行。
+const NOW = Date.now();
+const EARLY = new Date(NOW + 60 * 60 * 1000);
+const LATE = new Date(NOW + 6 * 24 * 60 * 60 * 1000);
+const EXPIRED = new Date(NOW - 2 * 24 * 60 * 60 * 1000);
+const DECIDED_AT = new Date(NOW - 5 * 60 * 1000);
 
 /** 白名单投影字段（与 controller `listSessionGrants` 逐字对齐；R299-A 追加两派生字段）。 */
 const PROJECTED_KEYS = [
@@ -55,11 +59,11 @@ function makeRow(over: Partial<AgentApproval>): AgentApproval {
     policyFingerprint: "fp",
     expiresAt: LATE,
     decidedBy: "alice",
-    decidedAt: EARLY,
+    decidedAt: DECIDED_AT,
     consumedAt: null,
     revokedAt: null,
     revokedBy: null,
-    createdAt: EARLY,
+    createdAt: DECIDED_AT,
     ...over,
   };
 }

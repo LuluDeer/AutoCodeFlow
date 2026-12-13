@@ -101,7 +101,9 @@ export class EmployeeLocalFileAccessService {
           nodeTokenHash: null,
         }),
       );
-      recordOwnershipAssertion("employee-local-file-access");
+      // 显式写 kind：write-guard-coverage 的静态对账只认两参形态，漏写
+      // kind 会让「声明 ownership 却无落证方」在 CI 里假红。
+      recordOwnershipAssertion("employee-local-file-access", "write");
       return {
         requestId: ticket.id,
         expiresAt: ticket.expiresAt.toISOString(),
@@ -404,7 +406,7 @@ export class EmployeeLocalFileAccessService {
       { state, ...binding },
     );
     if (result.affected !== 1) throw new ConflictException();
-    recordOwnershipAssertion("employee-local-file-access");
+    recordOwnershipAssertion("employee-local-file-access", "write");
   }
 
   private async databaseTime(manager: EntityManager): Promise<Date> {
