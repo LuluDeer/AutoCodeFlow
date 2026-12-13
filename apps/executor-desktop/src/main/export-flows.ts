@@ -260,6 +260,7 @@ export function parseImportedConfig(raw: unknown): ImportParseResult {
         if (key in p) clean[key] = p[key];
       }
       const secret = p.apiKeyEnc ?? p.apiKey;
+      // constant-time-exempt: 只与展示用占位符 EXPORT_TOKEN_MASK 或空串比较，判断“未修改”
       if (typeof secret === 'string' && (secret === EXPORT_TOKEN_MASK || secret === '')) {
         clean.apiKeyEnc = secret;
       }
@@ -308,6 +309,7 @@ export function buildConfigExportPayload(cfg: object, now: Date = new Date()): C
         if (k in src) clean[k] = src[k];
       }
       const key = src.apiKeyEnc ?? src.apiKey;
+      // constant-time-exempt: 同上，展示占位符/空串判断，不比较真实密钥
       if (typeof key === 'string' && (key === EXPORT_TOKEN_MASK || key === '')) {
         clean.apiKeyEnc = key;
       } else if (key !== undefined) {

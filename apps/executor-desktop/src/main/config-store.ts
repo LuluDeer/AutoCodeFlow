@@ -629,6 +629,7 @@ export class ConfigStore {
       if (p.apiKey !== undefined && typeof p.apiKey !== 'string') {
         throw new Error(`provider「${id}」的 apiKey 类型非法：只接受字符串`);
       }
+      // constant-time-exempt: 只与展示用占位符 TOKEN_MASK 或空串比较，判断“未修改”，不比较真实密钥
       if (p.apiKey === TOKEN_MASK || p.apiKey === '') {
         // 掩码/空串 = 保留存量（executorToken 同语义）：从头注的 existing 里
         // 取回旧信封；空串不清空——这是「读面掩码回写」，不是用户主动清 key
