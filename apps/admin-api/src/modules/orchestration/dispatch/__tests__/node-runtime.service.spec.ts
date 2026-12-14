@@ -1,0 +1,429 @@
+import { randomUUID } from "node:crypto";
+
+import { AppError } from "../../../../common/errors/app-error";
+import { NodeRuntimeService } from "../node-runtime.service";
+
+/**
+ * P4-B 派发状态机单测（AGENTS §4.4 第 2 级：内存替身）。
+ *
+ * 假 Repository/DataSource 覆盖 claim 竞争、租约/预算门禁与零副作用、
+ * start 事实行+span、recover 成功/失败、complete 幂等。真实 PG 约束与
+ * 条件写由 dispatch.real-pg.spec.ts 覆盖。
+ */
+type Row = Record<string, unknown> & { id: string };
+
+function matches(row: Row, where?: Record<string, unknown>): boolean {
+  if (!where) return true;
+  return Object.entries(where).every(([key, value]) => row[key] === value);
+}
+
+function makeRepo(name: string, seed: Row[] = []) {
+  const rows: Row[] = seed.map((row) => ({ ...row }));
+  const inserts: Row[] = [];
+  const updates: Array<{ where: Record<string, unknown>; patch: Row }> = [];
+  return {
+    name,
+    rows,
+    inserts,
+    updates,
+    async findOne({ where }: { where: Record<string, unknown> }) {
+      return rows.find((row) => matches(row, where)) ?? null;
+    },
+    async update(
+      where: Record<string, unknown>,
+      patch: Record<string, unknown>,
+    ) {
+      let affected = 0;
+      for (const row of rows) {
+        if (matches(row, where)) {
+          Object.assign(row, patch);
+          affected += 1;
+        }
+      }
+      updates.push({ where, patch: patch as Row });
+      return { affected, raw: [] };
+    },
+    async insert(payload: Record<string, unknown>) {
+      const row = { id: String(payload.id ?? randomUUID()), ...payload };
+      rows.push(row);
+      inserts.push(row);
+      return { identifiers: [{ id: row.id }], generatedMaps: [], raw: [] };
+    },
+  };
+}
+
+type AnyRepo = ReturnType<typeof makeRepo>;
+
+const NODE_RUN = "55555555-5555-5555-5555-555555555555";
+const RUN = "66666666-6666-6666-6666-666666666666";
+const NODE = "77777777-7777-7777-7777-777777777777";
+const EMPLOYEE = "88888888-8888-8888-8888-888888888888";
+const WORK_ITEM = "99999999-9999-9999-9999-999999999999";
+const ALLOCATION = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+
+function nodeRunRow(overrides: Record<string, unknown> = {}): Row {
+  return {
+    id: NODE_RUN,
+    runId: RUN,
+    nodeId: NODE,
+    state: "created",
+    attempt: 1,
+    joinPolicy: null,
+    assignedEmployeeId: null,
+    assignedCloneId: null,
+    ownerUserId: 991,
+    inputSnapshot: {},
+    result: null,
+    checkpointSeq: 0,
+    budgetAllocationId: ALLOCATION,
+    dedupeKey: `${RUN}:${NODE}`,
+    slaAt: null,
+    startedAt: null,
+    finishedAt: null,
+    ...overrides,
+  };
+}
+
+interface HarnessOptions {
+  state?: string;
+  withLease?: boolean;
+  withBudget?: boolean;
+  checkpointSeq?: number;
+  fencingToken?: number;
+  leaseToken?: number;
+  completeAffected?: number;
+  resumeAffected?: number;
+  checkpointResult?: Record<string, unknown>;
+}
+
+function makeHarness(options: HarnessOptions = {}) {
+  const leases = {
+    acquire: jest.fn(async () => ({
+      id: "lease-1",
+      resourceKey: `node:${NODE_RUN}`,
+      holderRunId: NODE_RUN,
+      mode: "exclusive",
+      fencingToken: options.fencingToken ?? 7,
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    })),
+  };
+  const checkpoints = {
+    recover: jest.fn(
+      async () =>
+        options.checkpointResult ?? {
+          ok: true,
+          checkpoint: { seq: 3, cursor: { eventSeq: 12 } },
+        },
+    ),
+  };
+
+  const repos: Record<string, AnyRepo> = {
+    OrchestrationNodeRun: makeRepo("OrchestrationNodeRun", [
+      nodeRunRow({
+        state: options.state ?? "created",
+        checkpointSeq: options.checkpointSeq ?? 0,
+      }),
+    ]),
+    OrchestrationNode: makeRepo("OrchestrationNode", [
+      {
+        id: NODE,
+        graphId: "graph-1",
+        nodeKey: "e1",
+        nodeType: "employee_node",
+        joinPolicy: null,
+        config: { employeeId: EMPLOYEE, policyVersion: "p4b-test" },
+        slaMs: null,
+        maxAttempts: 1,
+        createdAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    ]),
+    OrchestrationRun: makeRepo("OrchestrationRun", [
+      { id: RUN, traceId: "trace-1", state: "running" },
+    ]),
+    EmployeeNode: makeRepo("EmployeeNode"),
+    AgentRun: makeRepo("AgentRun"),
+    OrchestrationTraceSpan: makeRepo("OrchestrationTraceSpan"),
+  };
+  const repoOf = (entity: { name: string }): AnyRepo => {
+    const repo = repos[entity.name];
+    if (!repo) throw new Error(`unexpected repository ${entity.name}`);
+    return repo;
+  };
+
+  const query = jest.fn(async (sql: string, _params?: unknown[]) => {
+    if (sql.includes('"resource_lease"')) {
+      return options.withLease === false
+        ? []
+        : [
+            {
+              id: "lease-active",
+              fencingToken: String(options.leaseToken ?? 7),
+            },
+          ];
+    }
+    if (sql.includes('"budget_allocation"')) {
+      return options.withBudget === false
+        ? []
+        : [{ id: ALLOCATION, reserved: "5.0000" }];
+    }
+    if (
+      sql.includes('UPDATE "orchestration_node_run"') &&
+      sql.includes("'queued'")
+    ) {
+      if (options.resumeAffected === 0) return [];
+      const row = repos.OrchestrationNodeRun.rows[0];
+      row.state = "queued";
+      row.checkpointSeq = Math.max(Number(row.checkpointSeq ?? 0), 3);
+      return [{ id: row.id }];
+    }
+    if (
+      sql.includes('UPDATE "orchestration_node_run"') &&
+      sql.includes("RETURNING")
+    ) {
+      if (options.completeAffected === 0) return [];
+      const row = repos.OrchestrationNodeRun.rows[0];
+      row.state = "succeeded";
+      row.result = {};
+      return [{ id: row.id, state: "succeeded", result: {}, attempt: 1 }];
+    }
+    return [];
+  });
+
+  const manager = {
+    query,
+    getRepository: jest.fn(repoOf),
+    insert: jest.fn(
+      async (entity: { name: string }, payload: Record<string, unknown>) =>
+        repoOf(entity).insert(payload),
+    ),
+  };
+  const dataSource = {
+    manager,
+    getRepository: jest.fn(repoOf),
+    query,
+    transaction: jest.fn(async (fn: (m: typeof manager) => Promise<unknown>) =>
+      fn(manager),
+    ),
+  };
+  const service = new NodeRuntimeService(
+    dataSource as never,
+    leases as never,
+    checkpoints as never,
+  );
+  return { service, repos, query, manager, dataSource, leases, checkpoints };
+}
+
+async function captureError(run: () => Promise<unknown>): Promise<AppError> {
+  try {
+    await run();
+  } catch (err) {
+    expect(err).toBeInstanceOf(Error);
+    const appErr = err as AppError;
+    expect(typeof appErr.errorCode).toBe("string");
+    return appErr;
+  }
+  throw new Error("expected AppError, but call resolved");
+}
+
+const ACTOR = { userId: 991, username: "admin" };
+
+describe("NodeRuntimeService.claim（条件写 + fencing 句柄）", () => {
+  it("created→queued 且返回租约 fencing 句柄", async () => {
+    const h = makeHarness();
+    const handle = await h.service.claim(NODE_RUN, ACTOR);
+    expect(handle).toMatchObject({
+      nodeRunId: NODE_RUN,
+      runId: RUN,
+      state: "queued",
+      attempt: 1,
+      resourceKey: `node:${NODE_RUN}`,
+      leaseId: "lease-1",
+      fencingToken: 7,
+      traceId: "trace-1",
+      actor: ACTOR,
+    });
+    expect(h.repos.OrchestrationNodeRun.rows[0].state).toBe("queued");
+    expect(h.leases.acquire).toHaveBeenCalledWith(
+      `node:${NODE_RUN}`,
+      NODE_RUN,
+      300,
+      "exclusive",
+    );
+  });
+
+  it("并发抢占：第二次 claim 409 ORCH_NODE_NOT_RUNNABLE，租约只换发一次", async () => {
+    const h = makeHarness();
+    await h.service.claim(NODE_RUN, ACTOR);
+    const err = await captureError(() => h.service.claim(NODE_RUN, ACTOR));
+    expect(err.errorCode).toBe("ORCH_NODE_NOT_RUNNABLE");
+    expect(h.leases.acquire).toHaveBeenCalledTimes(1);
+    expect(h.repos.OrchestrationNodeRun.rows[0].state).toBe("queued");
+  });
+
+  it("非 created 状态直接 409", async () => {
+    const h = makeHarness({ state: "running" });
+    const err = await captureError(() => h.service.claim(NODE_RUN, ACTOR));
+    expect(err.errorCode).toBe("ORCH_NODE_NOT_RUNNABLE");
+    expect(h.leases.acquire).not.toHaveBeenCalled();
+  });
+});
+
+describe("NodeRuntimeService.start（门禁 + 事实行 + span）", () => {
+  const input = { workItemId: WORK_ITEM };
+
+  it("无有效租约：409 ORCH_LEASE_REQUIRED，零 agent_run / 零 span / 状态仍 queued", async () => {
+    const h = makeHarness({ state: "queued", withLease: false });
+    const err = await captureError(() => h.service.start(NODE_RUN, input));
+    expect(err.errorCode).toBe("ORCH_LEASE_REQUIRED");
+    expect(h.repos.AgentRun.inserts).toHaveLength(0);
+    expect(h.repos.EmployeeNode.inserts).toHaveLength(0);
+    expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(0);
+    expect(h.repos.OrchestrationNodeRun.rows[0].state).toBe("queued");
+  });
+
+  it("无预算预留：409 ORCH_BUDGET_REQUIRED，零 agent_run", async () => {
+    const h = makeHarness({ state: "queued", withBudget: false });
+    const err = await captureError(() => h.service.start(NODE_RUN, input));
+    expect(err.errorCode).toBe("ORCH_BUDGET_REQUIRED");
+    expect(h.repos.AgentRun.inserts).toHaveLength(0);
+    expect(h.repos.OrchestrationNodeRun.rows[0].state).toBe("queued");
+  });
+
+  it("fencing token 过期：拒绝旧句柄，零 agent_run", async () => {
+    const h = makeHarness({ state: "queued", leaseToken: 9 });
+    const err = await captureError(() =>
+      h.service.start(NODE_RUN, { ...input, fencingToken: 7 }),
+    );
+    expect(err.errorCode).toBe("ORCH_LEASE_REQUIRED");
+    expect(h.repos.AgentRun.inserts).toHaveLength(0);
+  });
+
+  it("校验通过：employee_node + agent_run + node.start span 同事务落库", async () => {
+    const h = makeHarness({ state: "queued" });
+    const handle = await h.service.start(NODE_RUN, {
+      ...input,
+      grantSnapshot: { tools: ["read"] },
+      inputSnapshot: { messageIds: ["m1"], secret: "do-not-log" },
+      correlationId: "corr-1",
+    });
+    expect(handle.state).toBe("running");
+    expect(handle.agentRunId).toBeTruthy();
+    expect(handle.fencingToken).toBe(7);
+    expect(handle.spanId).toBe(`node.start:${NODE_RUN}:1`);
+    expect(h.repos.OrchestrationNodeRun.rows[0]).toMatchObject({
+      state: "running",
+      assignedEmployeeId: EMPLOYEE,
+    });
+    expect(h.repos.EmployeeNode.inserts[0]).toMatchObject({
+      nodeId: NODE,
+      employeeId: EMPLOYEE,
+      policyVersion: "p4b-test",
+      grantSnapshot: { tools: ["read"] },
+    });
+    expect(h.repos.AgentRun.inserts[0]).toMatchObject({
+      nodeRunId: NODE_RUN,
+      workItemId: WORK_ITEM,
+      employeeId: EMPLOYEE,
+      attempt: 1,
+      state: "running",
+      idempotencyKey: `${NODE_RUN}:1`,
+    });
+    const span = h.repos.OrchestrationTraceSpan.inserts[0];
+    expect(span).toMatchObject({
+      traceId: "trace-1",
+      spanId: `node.start:${NODE_RUN}:1`,
+      kind: "node.start",
+      runId: RUN,
+      nodeRunId: NODE_RUN,
+      correlationId: "corr-1",
+    });
+    // ADR-052：span payload 只写脱敏键名，禁止快照正文入表。
+    expect(JSON.stringify(span.payload)).not.toContain("do-not-log");
+  });
+
+  it("重复 start 幂等：agent_run / span 数量不增加", async () => {
+    const h = makeHarness({ state: "queued" });
+    const first = await h.service.start(NODE_RUN, input);
+    const second = await h.service.start(NODE_RUN, input);
+    expect(second.agentRunId).toBe(first.agentRunId);
+    expect(h.repos.AgentRun.inserts).toHaveLength(1);
+    expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(1);
+  });
+});
+
+describe("NodeRuntimeService.recover（检查点恢复 / fail-closed）", () => {
+  it("成功：读 ok 分支并置回 queued，不自动重试、不新建 agent_run", async () => {
+    const h = makeHarness({ state: "running", checkpointSeq: 2 });
+    const handle = await h.service.recover(NODE_RUN, ACTOR);
+    expect(handle).toMatchObject({
+      nodeRunId: NODE_RUN,
+      attempt: 1,
+      state: "queued",
+      checkpointSeq: 3,
+      cursor: { eventSeq: 12 },
+      actor: ACTOR,
+    });
+    expect(h.checkpoints.recover).toHaveBeenCalledWith({
+      nodeRunId: NODE_RUN,
+      attempt: 1,
+      expectedFencingToken: 7,
+    });
+    expect(h.repos.AgentRun.inserts).toHaveLength(0);
+    expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(0);
+  });
+
+  it("失败：409 ORCH_RECOVERY_FAILED，保留检查点侧 fail-closed 状态，不自动重试", async () => {
+    const h = makeHarness({
+      state: "running",
+      checkpointResult: {
+        ok: false,
+        reason: "lease fenced",
+        state: "blocked",
+        slaAt: "2026-12-14T01:00:00.000Z",
+      },
+    });
+    const err = await captureError(() => h.service.recover(NODE_RUN, ACTOR));
+    expect(err.errorCode).toBe("ORCH_RECOVERY_FAILED");
+    expect(err.params).toMatchObject({
+      reason: "lease fenced",
+      state: "blocked",
+    });
+    expect(h.repos.AgentRun.inserts).toHaveLength(0);
+    expect(h.repos.OrchestrationNodeRun.rows[0].state).toBe("running");
+  });
+});
+
+describe("NodeRuntimeService.complete（条件终态 + 幂等）", () => {
+  it("首次完成写 succeeded + node.end span", async () => {
+    const h = makeHarness({ state: "running" });
+    const handle = await h.service.complete(NODE_RUN, {
+      result: { answer: "ok", secret: "hidden" },
+    });
+    expect(handle).toMatchObject({
+      nodeRunId: NODE_RUN,
+      state: "succeeded",
+      idempotent: false,
+      spanId: `node.end:${NODE_RUN}:1`,
+    });
+    expect(h.repos.OrchestrationNodeRun.rows[0].state).toBe("succeeded");
+    const span = h.repos.OrchestrationTraceSpan.inserts[0];
+    expect(span).toMatchObject({ kind: "node.end", spanId: handle.spanId });
+    expect(JSON.stringify(span.payload)).not.toContain("hidden");
+    expect(span.payload).toMatchObject({ resultKeys: ["answer", "secret"] });
+  });
+
+  it("重复完成幂等：不再写终态与 span", async () => {
+    const h = makeHarness({ state: "succeeded" });
+    const handle = await h.service.complete(NODE_RUN, { result: {} });
+    expect(handle.idempotent).toBe(true);
+    expect(handle.spanId).toBeNull();
+    expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(0);
+  });
+
+  it("并发完成（条件写 0 行）：读回现有终态，零新增 span", async () => {
+    const h = makeHarness({ state: "running", completeAffected: 0 });
+    const handle = await h.service.complete(NODE_RUN, { state: "failed" });
+    expect(handle.idempotent).toBe(true);
+    expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(0);
+  });
+});

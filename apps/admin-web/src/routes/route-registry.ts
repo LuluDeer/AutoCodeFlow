@@ -64,6 +64,10 @@ export const ROUTES: readonly RouteDescriptor[] = [
   { path: '/applications', labelKey: 'nav.applications', descriptionKey: 'palette.pageNav.applicationsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/employees', labelKey: 'nav.employees', descriptionKey: 'palette.pageNav.employeesDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/employees/:id', labelKey: 'nav.employeesDetail', descriptionKey: 'palette.pageNav.employeesDesc', sidebar: false, palette: false, adminOnly: true },
+  // P4-C 编排图可视化：列表为 ADMIN 侧栏入口；详情与 run 页为深链（命令面板不给出非法 :id）。
+  { path: '/orchestration-graphs', labelKey: 'nav.orchestrationGraphs', descriptionKey: 'palette.pageNav.orchestrationGraphsDesc', sidebar: true, palette: true, adminOnly: true },
+  { path: '/orchestration-graphs/:id', labelKey: 'nav.orchestrationGraphs', descriptionKey: 'palette.pageNav.orchestrationGraphsDesc', sidebar: false, palette: false, adminOnly: true },
+  { path: '/orchestration-runs/:id', labelKey: 'nav.orchestrationGraphs', descriptionKey: 'palette.pageNav.orchestrationGraphsDesc', sidebar: false, palette: false, adminOnly: true },
   // P1 S4 待裁决视图：ADMIN-only，与员工详情同域；通过员工详情角标/深链进入。
   { path: '/employee-decisions', labelKey: 'nav.employeeDecisions', descriptionKey: 'palette.pageNav.employeeDecisionsDesc', sidebar: true, palette: true, adminOnly: true },
   // Phase 2 配额层管理：ADMIN-only，与员工管理同域（侧栏资源组 + 命令面板可达）。
@@ -149,7 +153,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
   paths: readonly string[];
 }> = [
   // 执行中心：总览（待审批/失败/运行中/最近执行）→ 待办 → 执行记录 → 任务 → 产物 → 会话。
-  { key: 'g-adm-exec', labelKey: 'nav.group.execution', paths: ['/dashboard', '/inbox', '/executions', '/tasks', '/artifacts', '/agent-sessions', '/agent-grants'] },
+  { key: 'g-adm-exec', labelKey: 'nav.group.execution', paths: ['/dashboard', '/inbox', '/executions', '/tasks', '/artifacts', '/orchestration-graphs', '/agent-sessions', '/agent-grants'] },
   // SOP 主线：SOP 定义与任务模板同域，模板不再是「自动化」下的孤立项。
   { key: 'g-adm-sop', labelKey: 'nav.group.sop', paths: ['/sops', '/task-templates'] },
   // 资源：能跑 SOP 的机器/注册能力与已部署应用。

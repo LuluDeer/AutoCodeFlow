@@ -5026,7 +5026,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** 图定义列表（稳定分页 created_at DESC,id DESC） */
+        get: operations["OrchestrationGraphController_listGraphs"];
         put?: never;
         /** 创建编排图（dedupeKey 命中则原样返回既有图） */
         post: operations["OrchestrationGraphController_create"];
@@ -5104,7 +5105,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/orchestration-runs": {
+    "/orchestration-node-runs/{id}/checkpoints": {
         parameters: {
             query?: never;
             header?: never;
@@ -5112,6 +5113,109 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
+        /** 提交 agent 节点检查点（ADR-049 唯一写入口） */
+        post: operations["CheckpointController_commit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/checkpoints/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读节点已提交的最大 seq 检查点 */
+        get: operations["CheckpointController_findLatest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 抢占节点（仅 created→queued，冲突 409 ORCH_NODE_NOT_RUNNABLE） */
+        post: operations["OrchestrationNodeRunController_claim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 节点终态写入 + node.end span（重复完成幂等） */
+        post: operations["OrchestrationNodeRunController_complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从检查点恢复（失败 fail-closed 409 ORCH_RECOVERY_FAILED） */
+        post: operations["OrchestrationNodeRunController_recover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启动节点（校验租约/预算，落 employee_node+agent_run+node.start span） */
+        post: operations["OrchestrationNodeRunController_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** run 列表（可选 graphId 过滤，稳定分页 created_at DESC,id DESC） */
+        get: operations["OrchestrationRunController_listRuns"];
         put?: never;
         /** 启动 run（兼容别名；graphId 在 body 中） */
         post: operations["OrchestrationRunController_startRunAlias"];
@@ -9018,6 +9122,37 @@ export interface components {
                 permissionPolicy: string;
             };
         };
+        CommitCheckpointDto: {
+            /** @description 尝试序号（>=1） */
+            attempt: number;
+            /** @description 本检查点冻结的预算预留（RU，最多 4 位小数） */
+            budgetReservedRu?: number;
+            /** @description 恢复游标（JSON 对象，不接收数组/标量） */
+            cursor: Record<string, never>;
+            /** @description agent_events 事件游标 */
+            eventSeq?: number;
+            /** @description 租约 fencing token（正整数十进制字符串） */
+            fencingToken?: string;
+            /**
+             * @description 检查点时机（ADR-049 五类闭集）
+             * @enum {string}
+             */
+            kind: "before_tool" | "after_tool" | "await_approval" | "node_done" | "node_failed";
+            /**
+             * Format: uuid
+             * @description 节点实例 ID；HTTP 面由路径 :id 注入，可省略
+             */
+            nodeRunId?: string;
+            /**
+             * Format: uuid
+             * @description agent_run ID（DDL 列 run_id）
+             */
+            runId: string;
+            /** @description 检查点序号（>=1，必须严格大于已提交最大 seq） */
+            seq: number;
+            /** @description 跨 run trace ID；缺省从 orchestration_run 读取 */
+            traceId?: string;
+        };
         CommitPlanCardRequestDto: {
             /**
              * @example daily
@@ -9056,6 +9191,17 @@ export interface components {
             sopId: string;
             /** @enum {string} */
             status: "draft";
+        };
+        CompleteNodeRunDto: {
+            /** @description 失败错误码（state=failed 时写入 node.end span） */
+            errorCode?: string;
+            /** @description 节点结果（span 只记键名，不记值，避免敏感 payload 入表） */
+            result?: Record<string, never>;
+            /**
+             * @description 终态；缺省 succeeded
+             * @enum {string}
+             */
+            state?: "succeeded" | "failed";
         };
         ConfigDeleteResultDto: {
             /** @description 成功时恒为 true —— 键不存在是 404，绝不会是 {deleted:false} */
@@ -12735,9 +12881,36 @@ export interface components {
             /** @description 调用方用户 ID；请求未携带用户时为 null */
             userId?: number | null;
         };
+        NodeClaimHandleDto: {
+            attempt: number;
+            fencingToken: number;
+            leaseId: string;
+            nodeRunId: string;
+            resourceKey: string;
+            runId: string;
+            state: string;
+            traceId: string | null;
+        };
+        NodeCompleteHandleDto: {
+            agentRunId: string | null;
+            idempotent: boolean;
+            nodeRunId: string;
+            result: Record<string, never> | null;
+            spanId: string | null;
+            state: string;
+        };
         NodeHeartbeatDto: {
             /** @description 客户端版本号（可选上报） */
             clientVersion?: string;
+        };
+        NodeRecoverHandleDto: {
+            attempt: number;
+            checkpointSeq: number;
+            cursor: Record<string, never>;
+            nodeRunId: string;
+            reason: string | null;
+            runId: string;
+            state: string;
         };
         NodeResponseDto: {
             /** @enum {string} */
@@ -12774,6 +12947,21 @@ export interface components {
              * @description 更新时间
              */
             updatedAt: string;
+        };
+        NodeStartHandleDto: {
+            agentRunId: string;
+            attempt: number;
+            cloneId: string | null;
+            employeeId: string;
+            fencingToken: number;
+            leaseId: string;
+            nodeRunId: string;
+            resourceKey: string;
+            runId: string;
+            spanId: string;
+            state: string;
+            traceId: string | null;
+            workItemId: string;
         };
         NotificationChannelDto: {
             /** @description 通道专属配置；读取时凭据值会被掩码 */
@@ -12894,6 +13082,28 @@ export interface components {
             updatedAt: string;
             /** @description 图版本 */
             version: number;
+        };
+        OrchestrationGraphListItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            dedupeKey: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * @description 图状态
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /** Format: date-time */
+            updatedAt: string;
+            version: number;
+        };
+        OrchestrationGraphPageDto: {
+            data: components["schemas"]["OrchestrationGraphListItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
         };
         OrchestrationNodeDto: {
             /** @description 节点配置 */
@@ -13039,6 +13249,23 @@ export interface components {
             state: string;
             /** @description 跨 run trace ID */
             traceId: string;
+        };
+        OrchestrationRunListItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            graphId: string;
+            /** Format: uuid */
+            id: string;
+            /** @description run 状态（投影自 state 列） */
+            status: string;
+            traceId: string;
+        };
+        OrchestrationRunPageDto: {
+            data: components["schemas"]["OrchestrationRunListItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
         };
         OrchestrationTraceSpanDto: {
             /**
@@ -14096,6 +14323,26 @@ export interface components {
             expiresAt: string;
             /** @description SSE 专用短效票据；作为 ?ticket= 查询串使用，30 秒后失效，且只在三条 /stream 路由上被读取 */
             ticket: string;
+        };
+        StartNodeRunDto: {
+            /** @description 执行分身 ID */
+            cloneId?: string;
+            /** @description ADR-048 执行谱系 correlation_id；透传到 node.start span */
+            correlationId?: string;
+            /** @description 执行员工；缺省依次取 node_run.assignedEmployeeId / orchestration_node.config.employeeId */
+            employeeId?: string;
+            /** @description claim 句柄返回的 fencing token；传入时与当前有效租约核对 */
+            fencingToken?: number;
+            /** @description 授权快照（必须是父 grant 的子集） */
+            grantSnapshot?: Record<string, never>;
+            /** @description agent_run 幂等键；缺省 `${nodeRunId}:${attempt}` */
+            idempotencyKey?: string;
+            /** @description 覆盖节点输入快照 */
+            inputSnapshot?: Record<string, never>;
+            /** @description 策略版本；缺省取 orchestration_node.config.policyVersion */
+            policyVersion?: string;
+            /** @description 本节点绑定的工作项 ID（agent_run.work_item_id） */
+            workItemId: string;
         };
         StartOrchestrationRunDto: {
             /** @description 上下文快照（JSON 对象） */
@@ -24185,6 +24432,28 @@ export interface operations {
             };
         };
     };
+    OrchestrationGraphController_listGraphs: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationGraphPageDto"];
+                };
+            };
+        };
+    };
     OrchestrationGraphController_create: {
         parameters: {
             query?: never;
@@ -24357,6 +24626,239 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    CheckpointController_commit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitCheckpointDto"];
+            };
+        };
+        responses: {
+            /** @description 已提交检查点 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_CHECKPOINT_SEQ_CONFLICT / ORCH_CHECKPOINT_FENCED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CheckpointController_findLatest: {
+        parameters: {
+            query: {
+                /** @description 尝试序号（>=1） */
+                attempt: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 最近检查点；无提交时返回 null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 节点实例不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeRunController_claim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeClaimHandleDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeRunController_complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteNodeRunDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeCompleteHandleDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeRunController_recover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRecoverHandleDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_RECOVERY_FAILED / ORCH_NODE_NOT_RUNNABLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeRunController_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartNodeRunDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeStartHandleDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / ORCH_LEASE_REQUIRED / ORCH_BUDGET_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationRunController_listRuns: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 仅返回该图启动的 run */
+                graphId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationRunPageDto"];
+                };
             };
         };
     };

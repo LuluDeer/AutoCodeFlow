@@ -170,4 +170,5 @@ export default {
   'workbench.status.draft': '草稿',
   'workbench.status.label': '状态：',
   'workbench.submittedForReview': '方案已提交审阅，草稿尚未运行；主管批准后您会收到通知，无需前往其他页面。',
+  'audit.resource.node': '节点',
 } as const;

@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 448 个操作，覆盖 385 个路径。
+共 456 个操作，覆盖 391 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1989,11 +1989,19 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/notification/silences` | 创建通知静默 |
 | DELETE | `/notification/silences/{id}` | 移除通知静默 |
 | POST | `/notification/test` | 向渠道发送测试通知 |
+| GET | `/orchestration-graphs` | 图定义列表（稳定分页 created_at DESC,id DESC） |
 | POST | `/orchestration-graphs` | 创建编排图（dedupeKey 命中则原样返回既有图） |
 | GET | `/orchestration-graphs/{id}` | 图定义 + 节点/边（可视化读模型） |
 | POST | `/orchestration-graphs/{id}/edges` | 向编排图追加一条边（同事务 advisory lock + 环检测） |
 | POST | `/orchestration-graphs/{id}/nodes` | 向编排图追加一个节点 |
 | POST | `/orchestration-graphs/{id}/runs` | 按图启动一次 run（幂等键命中原样返回） |
+| POST | `/orchestration-node-runs/{id}/checkpoints` | 提交 agent 节点检查点（ADR-049 唯一写入口） |
+| GET | `/orchestration-node-runs/{id}/checkpoints/latest` | 读节点已提交的最大 seq 检查点 |
+| POST | `/orchestration-node-runs/{id}/claim` | 抢占节点（仅 created→queued，冲突 409 ORCH_NODE_NOT_RUNNABLE） |
+| POST | `/orchestration-node-runs/{id}/complete` | 节点终态写入 + node.end span（重复完成幂等） |
+| POST | `/orchestration-node-runs/{id}/recover` | 从检查点恢复（失败 fail-closed 409 ORCH_RECOVERY_FAILED） |
+| POST | `/orchestration-node-runs/{id}/start` | 启动节点（校验租约/预算，落 employee_node+agent_run+node.start span） |
+| GET | `/orchestration-runs` | run 列表（可选 graphId 过滤，稳定分页 created_at DESC,id DESC） |
 | POST | `/orchestration-runs` | 启动 run（兼容别名；graphId 在 body 中） |
 | GET | `/orchestration-runs/{id}` | run 状态 + 全部 node_run |
 | GET | `/orchestration-runs/{id}/trace` | 按 traceId 查跨 run 的 span（P4-A 只读不写） |

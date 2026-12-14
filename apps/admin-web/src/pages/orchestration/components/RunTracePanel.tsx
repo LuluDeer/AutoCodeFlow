@@ -1,0 +1,139 @@
+/**
+ * P4-C 运行实例 + trace 时间线（只读）。错误态与空态严格区分；
+ * 所有 span 均来自 GET /orchestration-runs/:id/trace，不写 trace、不重放事件。
+ */
+import type { NodeRun, RunDto, RunRow, TraceSpan } from '../api';
+import { useT } from '../view';
+import { displayDuration, displayTime, isHandleableState } from '../view';
+import { RunStateLabel, SpanKindLabel } from './Labels';
+import TakeoverSkeleton from './TakeoverSkeleton';
+import { EmptyHint, ErrorBlock, Skeleton } from './Ui';
+
+interface RunTracePanelProps {
+  runs: readonly RunRow[];
+  selectedRunId?: string;
+  onSelectRun: (id: string) => void;
+  runDetail?: RunDto | null;
+  spans: readonly TraceSpan[];
+  runsLoading?: boolean;
+  runsError?: unknown;
+  onRetryRuns?: () => void;
+  traceLoading?: boolean;
+  traceError?: unknown;
+  onRetryTrace?: () => void;
+  highlightedNodeRunId?: string;
+}
+
+export default function RunTracePanel({
+  runs,
+  selectedRunId,
+  onSelectRun,
+  runDetail,
+  spans,
+  runsLoading = false,
+  runsError,
+  onRetryRuns,
+  traceLoading = false,
+  traceError,
+  onRetryTrace,
+  highlightedNodeRunId,
+}: RunTracePanelProps) {
+  const t = useT();
+
+  const nodeRuns: readonly NodeRun[] = runDetail?.nodeRuns ?? [];
+  const handleable = nodeRuns.filter((run) => isHandleableState(run.state));
+
+  return (
+    <aside className="acf-orch-side" aria-label={t('orch.detail.section.runs')}>
+      <section className="acf-orch-panel" data-testid="orch-run-list">
+        <h3>{t('orch.detail.section.runs')}</h3>
+        {runsError ? (
+          <ErrorBlock
+            title={t('orch.detail.runs.loadFail')}
+            onRetry={onRetryRuns}
+            retryLabel={t('orch.refresh')}
+          />
+        ) : runsLoading && runs.length === 0 ? (
+          <Skeleton rows={3} />
+        ) : runs.length === 0 ? (
+          <EmptyHint text={t('orch.detail.empty.runs')} />
+        ) : (
+          <ul className="acf-orch-run-list">
+            {runs.map((run) => (
+              <li key={run.id}>
+                <button
+                  type="button"
+                  className="acf-orch-run-select"
+                  data-testid="orch-run-item"
+                  data-run-id={run.id}
+                  aria-current={run.id === selectedRunId ? 'true' : undefined}
+                  onClick={() => onSelectRun(run.id)}
+                >
+                  <span className="acf-orch-run-select__state"><RunStateLabel state={run.status} /></span>
+                  <span className="acf-orch-run-select__trace">{run.traceId}</span>
+                  <span className="acf-orch-run-select__time">{displayTime(run.createdAt)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {runDetail ? (
+        <section className="acf-orch-panel" data-testid="orch-run-nodes">
+          <h3>{t('orch.run.nodeRuns')}</h3>
+          <ul className="acf-orch-run-list">
+            {nodeRuns.map((run) => (
+              <li
+                key={run.id}
+                className="acf-orch-run-node"
+                data-testid="orch-run-node"
+                data-node-run-id={run.id}
+                data-highlighted={run.id === highlightedNodeRunId ? 'true' : undefined}
+              >
+                <div className="acf-orch-run-node__head">
+                  <span>{run.nodeId}</span>
+                  <RunStateLabel state={run.state} />
+                </div>
+                {isHandleableState(run.state) ? <TakeoverSkeleton run={run} /> : null}
+              </li>
+            ))}
+          </ul>
+          {handleable.length === 0 ? null : (
+            <p className="acf-orch-panel__hint">{t('orch.takeover.hint')}</p>
+          )}
+        </section>
+      ) : null}
+
+      <section className="acf-orch-panel" data-testid="orch-trace-panel">
+        <h3>{t('orch.detail.section.trace')}</h3>
+        {traceError ? (
+          <ErrorBlock
+            title={t('orch.detail.trace.loadFail')}
+            onRetry={onRetryTrace}
+            retryLabel={t('orch.refresh')}
+          />
+        ) : traceLoading ? (
+          <Skeleton rows={3} />
+        ) : spans.length === 0 ? (
+          <EmptyHint text={t('orch.detail.empty.trace')} />
+        ) : (
+          <ol className="acf-orch-timeline" data-testid="orch-trace-timeline">
+            {spans.map((span) => (
+              <li key={span.id} className="acf-orch-timeline__item" data-testid="orch-trace-span" data-kind={span.kind}>
+                <div className="acf-orch-timeline__head">
+                  <span className="acf-orch-timeline__kind"><SpanKindLabel kind={span.kind} /></span>
+                  <time dateTime={span.startedAt}>{displayTime(span.startedAt)}</time>
+                </div>
+                <div className="acf-orch-timeline__meta">
+                  <span>{span.spanId}</span>
+                  {span.endedAt ? <span>{displayDuration(new Date(span.endedAt).getTime() - new Date(span.startedAt).getTime())}</span> : null}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    </aside>
+  );
+}

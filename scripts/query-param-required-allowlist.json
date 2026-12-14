@@ -19,6 +19,10 @@
     "GET /auth/oidc/callback :: state": {
       "class": "semantic-required",
       "reason": "OIDC CSRF 防护用的 state（与 state cookie 配对）：缺它 fail(missing_code_or_state)，永不 200。放松成可选等于把「不校验 state」写进契约"
+    },
+    "GET /orchestration-node-runs/{id}/checkpoints/latest :: attempt": {
+      "class": "semantic-required",
+      "reason": "检查点 attempt 是恢复序号，DTO 上 @IsInt 必填；缺值会落到 NaN 并 fail-closed，契约 required 与运行期一致，不对调用方放松"
     }
   }
 }

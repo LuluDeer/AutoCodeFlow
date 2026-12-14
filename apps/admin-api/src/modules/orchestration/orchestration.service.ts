@@ -5,15 +5,19 @@ import { DataSource, EntityManager, type Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
+import { PageQueryDto } from "../../common/dto/pagination.dto";
 import {
   type CreateOrchestrationEdgeDto,
   type CreateOrchestrationGraphDto,
   type CreateOrchestrationNodeDto,
+  type ListOrchestrationRunsQueryDto,
   type OrchestrationEdgeDto,
   type OrchestrationGraphDto,
+  type OrchestrationGraphPageDto,
   type OrchestrationNodeDto,
   type OrchestrationNodeRunDto,
   type OrchestrationRunDto,
+  type OrchestrationRunPageDto,
   type OrchestrationTraceSpanDto,
   type StartOrchestrationRunDto,
 } from "./dto/orchestration.dto";
@@ -135,6 +139,34 @@ export class OrchestrationService {
       nodes: nodes.map((node) => this.toNodeDto(node)),
       edges: edges.map((edge) => this.toEdgeDto(edge)),
     } as OrchestrationGraphDto;
+  }
+
+  /**
+   * `GET /orchestration-graphs`：稳定分页（created_at DESC, id DESC），
+   * 只投影列表列，不带 nodes/edges/spec（P4-C 只读列表面）。
+   */
+  async listGraphs(query: PageQueryDto): Promise<OrchestrationGraphPageDto> {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 20;
+    const [rows, total] = await this.graphs().findAndCount({
+      order: { createdAt: "DESC", id: "DESC" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    });
+    return {
+      data: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        version: row.version,
+        status: row.status,
+        dedupeKey: row.dedupeKey,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      })),
+      total,
+      page,
+      pageSize,
+    };
   }
 
   private assertNodeType(value: unknown): OrchestrationNodeType {
@@ -406,6 +438,35 @@ export class OrchestrationService {
       ...run,
       nodeRuns: nodeRuns.map((row) => this.toNodeRunDto(row)),
     } as OrchestrationRunDto;
+  }
+
+  /**
+   * `GET /orchestration-runs`：稳定分页（created_at DESC, id DESC），
+   * 可选 graphId 过滤；列表 `status` 来自 DDL 的 `state` 列。
+   */
+  async listRuns(
+    query: ListOrchestrationRunsQueryDto,
+  ): Promise<OrchestrationRunPageDto> {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 20;
+    const [rows, total] = await this.runs().findAndCount({
+      ...(query.graphId ? { where: { graphId: query.graphId } } : {}),
+      order: { createdAt: "DESC", id: "DESC" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    });
+    return {
+      data: rows.map((row) => ({
+        id: row.id,
+        graphId: row.graphId,
+        status: row.state,
+        traceId: row.traceId,
+        createdAt: row.createdAt,
+      })),
+      total,
+      page,
+      pageSize,
+    };
   }
 
   /** 先确认 run 存在，再按其 traceId 查 span；P4-A 不写 span，空数组如实返回。 */

@@ -263,16 +263,14 @@ export default function ClonesPanel({
       render: (_: unknown, row) => {
         const count = proposedByClone.get(row.id) ?? 0;
         return count > 0 ? (
-          <a
-            href={`/employee-decisions?cloneId=${encodeURIComponent(row.id)}`}
-            onClick={(event: React.MouseEvent<HTMLAnchorElement>) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-              event.preventDefault();
-              nav(`/employee-decisions?cloneId=${encodeURIComponent(row.id)}`);
-            }}
+          <Button
+            type="link"
+            onClick={() =>
+              nav(`/employee-decisions?cloneId=${encodeURIComponent(row.id)}`)
+            }
           >
             {count}
-          </a>
+          </Button>
         ) : <Text type="secondary">—</Text>;
       },
     },

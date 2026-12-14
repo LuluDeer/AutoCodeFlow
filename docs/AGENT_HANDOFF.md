@@ -13,6 +13,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · 第十批并发：P4-B 检查点/派发 + P4-C 可视化 + L4 真浏览器）
+
+- **范围**。4 个边界互斥 agent 并发：P4-B 检查点服务/API、P4-B 节点派发/恢复、P4-C 编排图可视化、真浏览器验收；lead 完成生成链、模块接线、门禁与文档。
+- **P4-B 检查点**：`AgentCheckpointService.commit/findLatest/recover/recoverOrThrow`；五类 kind，检查点 INSERT 与 `node_run.checkpoint_seq` 条件推进同事务；seq 冲突/旧 fencing token 均 409 且零写入；事务中断后恢复点仍是旧 max；恢复失败 fail-closed 转 `escalated` 且 `sla_at` 非空；写 `checkpoint.write` span。真 PG **6/6**（全套 20）。
+- **P4-B 派发**：`NodeRuntimeService.claim/start/recover/complete`；claim `created→queued` 条件写（并发仅 1 赢）；start 先验 `node:<nodeRunId>` 租约与预算预留，落 `employee_node`/`agent_run` + `node.start` span，零 LLM 调用；recover 读 checkpoint union，失败 fail-closed 409；complete 幂等。真 PG **8/8**（全套 206）。
+- **P4-C 可视化**：`/orchestration-graphs` 列表/新建 + 按 ID 深链；详情只读 SVG DAG（节点/边/分支键/条件）、节点抽屉、run 列表与 trace 时间线；blocked/escalated 显示「处理」深链与明确禁用态（零写调用）；路由/registry/i18n 全量成对。组件 **20/20**；modulepreload 回到 24（拒绝把 45KB gz 的 `useZIndex` 当小件放行的性能回退）。
+- **L4 真浏览器验收**：`apps/admin-web/e2e/r10-admin-paths-real-stack.spec.ts` 用真 Playwright Chromium 1255 + 真 `dist/main` + 独立真 PG/Redis + vite preview：**2 passed / 2**；驾驶舱 `?view=cockpit&section=decisions` 真 API 空态与 org 真造行可见；配额层页真 PUT/DELETE 与 DOM/API 双向回读、无残留；反假绿开关使关键断言转红（1 failed）。证据与截图在 `/tmp/acf-browser-r10/`（未入库）。
+- **生成/集成**：新增 6 个 `ORCH_*` 错误码 → 码表 **529**；OpenAPI **391 路径**；figure atlas 50 前缀/65 controller；迁移仍 **202/202**；modules 31 个；`GET /orchestration-graphs` 与 `GET /orchestration-runs?graphId=` 补齐四键分页信封。
+- **验证**：orchestration/checkpoint/dispatch 相关 **25 suites / 266 tests**；employee e2e **28/159**；`make check` **7/7**、`check:precommit` **4/4**、全仓 guard **149/149**、error-i18n/registry 529、api-reference/atlas/interface-maps/route-authz/size-caps 全绿；L4 真浏览器 2/2 + 反假绿转红。
+- **明确残余**。① P4-D 真实 LLM/执行器传输与 kill-restart 未做；② fork/join 三策略与人工接管写端点未实现（P4-C 只骨架）；③ 检查点保留期/GC 按 ADR-049 未拍板保持关闭；④ 编排 UI 仅组件层（真浏览器只验了驾驶舱/配额层）；⑤ `vite.config.ts` 自定义 outDir 的 precompress-assets ENOENT 已在 e2e helper 规避，业务配置未修。
+- **下一优先级**。P4-D 真栈 kill-restart 与全链路 trace → fork/join/brain 与干预端点 → P4-C 真浏览器编排路径 → 桌面入口按钮与真机联调 → P1.5 四档视口截图验收。
+
+---
+
 ## 本次交接（2026-12-14 · 第九批并发：P4 ADR/图模型 + 驾驶舱 + 记忆归档 UI + 桌面入口）
 
 - **范围**。4+1 个并发切片：P4 前置 ADR（049~053）、P1.5 驾驶舱四面板、员工详情 role 记忆/会话归档只读 Tab、桌面 renderer 入口收敛，以及前置 ADR 解锁后的 P4-A 图模型/DDL。lead 统一集成生成物与门禁。

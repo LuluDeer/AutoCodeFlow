@@ -735,4 +735,105 @@ describeWithPg("P4-A 编排图（真实 PG · 真 Nest HTTP）", () => {
 
     expect(await taskSnapshot()).toEqual(initialTaskSnapshot);
   });
+
+  it("列表：图/run 裸四键分页信封、稳定排序 created_at DESC,id DESC、run 按 graphId 过滤", async () => {
+    // 图列表：造两张新图，期望最新的那张排第一；total 与 DB 行数一致。
+    const older = await createGraph("list-older");
+    const newer = await createGraph("list-newer");
+    const graphList = await auth(
+      request(app.getHttpServer()).get(
+        "/api/orchestration-graphs?page=1&pageSize=1",
+      ),
+    ).expect(200);
+    expect(Object.keys(graphList.body).sort()).toEqual([
+      "data",
+      "page",
+      "pageSize",
+      "total",
+    ]);
+    expect(graphList.body).toMatchObject({
+      page: 1,
+      pageSize: 1,
+      total: await countRows("orchestration_graph"),
+    });
+    expect(graphList.body.data).toHaveLength(1);
+    const newestGraph = (await exec(
+      `SELECT "id" FROM "orchestration_graph"
+        ORDER BY "created_at" DESC, "id" DESC LIMIT 1`,
+    )) as { id: string }[];
+    expect(graphList.body.data[0].id).toBe(newestGraph[0].id);
+    expect(
+      [newer.id, older.id].includes(String(graphList.body.data[0].id)),
+    ).toBe(true);
+    expect(Object.keys(graphList.body.data[0]).sort()).toEqual([
+      "createdAt",
+      "dedupeKey",
+      "id",
+      "name",
+      "status",
+      "updatedAt",
+      "version",
+    ]);
+
+    // run 列表：同一图两条 run，另一图一条；graphId 过滤后只返回该图两条。
+    const fxA = await createGraphWithNodes("list-run-a");
+    const fxB = await createGraphWithNodes("list-run-b");
+    for (const suffix of ["first", "second"]) {
+      seq += 1;
+      await postRun(fxA.graphId, {
+        graphVersion: 1,
+        rootWorkItemId: randomUUID(),
+        idempotencyKey: `orch-list-a:${RUN}:${seq}`,
+        traceId: `orch-list-trace-a-${RUN}-${suffix}-${seq}`,
+      }).expect(201);
+    }
+    seq += 1;
+    await postRun(fxB.graphId, {
+      graphVersion: 1,
+      rootWorkItemId: randomUUID(),
+      idempotencyKey: `orch-list-b:${RUN}:${seq}`,
+    }).expect(201);
+
+    const runList = await auth(
+      request(app.getHttpServer()).get(
+        `/api/orchestration-runs?graphId=${fxA.graphId}&page=1&pageSize=1`,
+      ),
+      "user",
+    ).expect(200);
+    expect(Object.keys(runList.body).sort()).toEqual([
+      "data",
+      "page",
+      "pageSize",
+      "total",
+    ]);
+    const filteredTotal = (await exec(
+      `SELECT count(*)::int AS n FROM "orchestration_run" WHERE "graph_id" = $1::uuid`,
+      [fxA.graphId],
+    )) as { n: number }[];
+    expect(runList.body).toMatchObject({
+      page: 1,
+      pageSize: 1,
+      total: filteredTotal[0].n,
+    });
+    expect(runList.body.total).toBe(2);
+    const newestRun = (await exec(
+      `SELECT "id", "state" FROM "orchestration_run"
+        WHERE "graph_id" = $1::uuid
+        ORDER BY "created_at" DESC, "id" DESC LIMIT 1`,
+      [fxA.graphId],
+    )) as { id: string; state: string }[];
+    expect(runList.body.data).toHaveLength(1);
+    expect(runList.body.data[0]).toMatchObject({
+      id: newestRun[0].id,
+      graphId: fxA.graphId,
+      status: newestRun[0].state,
+    });
+    expect(Object.keys(runList.body.data[0]).sort()).toEqual([
+      "createdAt",
+      "graphId",
+      "id",
+      "status",
+      "traceId",
+    ]);
+  });
 });

@@ -23,6 +23,8 @@ const NODE = { id: "node-1", nodeKey: "e1" };
 const EDGE = { id: "edge-1", fromNodeId: "node-1" };
 const RUN = { id: "run-1", nodeRuns: [] };
 const SPANS: unknown[] = [];
+const GRAPH_PAGE = { data: [GRAPH], total: 1, page: 1, pageSize: 20 };
+const RUN_PAGE = { data: [RUN], total: 1, page: 1, pageSize: 20 };
 
 function makeService() {
   return {
@@ -30,7 +32,9 @@ function makeService() {
     addNode: jest.fn(async () => NODE),
     addEdge: jest.fn(async () => EDGE),
     getGraph: jest.fn(async () => GRAPH),
+    listGraphs: jest.fn(async () => GRAPH_PAGE),
     startRun: jest.fn(async () => RUN),
+    listRuns: jest.fn(async () => RUN_PAGE),
     getRun: jest.fn(async () => RUN),
     getTrace: jest.fn(async () => SPANS),
   };
@@ -79,6 +83,7 @@ describe("OrchestrationGraphController（P4-A §8 HTTP 面）", () => {
         ["addNode", RequestMethod.POST, ":id/nodes", true],
         ["addEdge", RequestMethod.POST, ":id/edges", true],
         ["startRun", RequestMethod.POST, ":id/runs", true],
+        ["listGraphs", RequestMethod.GET, "", false],
         ["getGraph", RequestMethod.GET, ":id", false],
       ],
     );
@@ -111,6 +116,14 @@ describe("OrchestrationGraphController（P4-A §8 HTTP 面）", () => {
     await expect(controller.getGraph(G)).resolves.toBe(GRAPH);
     expect(service.getGraph).toHaveBeenCalledWith(G);
   });
+
+  it("listGraphs 透传分页查询并返回裸四键信封", async () => {
+    const service = makeService();
+    const controller = new OrchestrationGraphController(service as never);
+    const query = { page: 2, pageSize: 5 };
+    await expect(controller.listGraphs(query)).resolves.toBe(GRAPH_PAGE);
+    expect(service.listGraphs).toHaveBeenCalledWith(query);
+  });
 });
 
 describe("OrchestrationRunController（P4-A §8 读面 + 兼容别名）", () => {
@@ -120,6 +133,7 @@ describe("OrchestrationRunController（P4-A §8 读面 + 兼容别名）", () =>
       "orchestration-runs",
       [
         ["startRunAlias", RequestMethod.POST, "", true],
+        ["listRuns", RequestMethod.GET, "", false],
         ["getRun", RequestMethod.GET, ":id", false],
         ["getTrace", RequestMethod.GET, ":id/trace", false],
       ],
@@ -133,6 +147,14 @@ describe("OrchestrationRunController（P4-A §8 读面 + 兼容别名）", () =>
     expect(service.getRun).toHaveBeenCalledWith("run-1");
     await expect(controller.getTrace("run-1")).resolves.toBe(SPANS);
     expect(service.getTrace).toHaveBeenCalledWith("run-1");
+  });
+
+  it("listRuns 透传 graphId + 分页查询", async () => {
+    const service = makeService();
+    const controller = new OrchestrationRunController(service as never);
+    const query = { graphId: G, page: 1, pageSize: 10 };
+    await expect(controller.listRuns(query)).resolves.toBe(RUN_PAGE);
+    expect(service.listRuns).toHaveBeenCalledWith(query);
   });
 
   it("POST 别名：body.graphId 有效则透传给同一个 service.startRun", async () => {

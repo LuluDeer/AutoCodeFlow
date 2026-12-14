@@ -251,4 +251,34 @@ export const COMMON_CODES = {
     zh: "编排图没有根节点，无法启动运行",
     en: "The orchestration graph has no root node; a run cannot be started",
   },
+  ORCH_CHECKPOINT_SEQ_CONFLICT: {
+    status: 409,
+    zh: "检查点序号冲突：存在更高序号的已提交检查点",
+    en: "Checkpoint sequence conflict: a higher committed sequence already exists",
+  },
+  ORCH_CHECKPOINT_FENCED: {
+    status: 409,
+    zh: "检查点被租约 fencing 拒绝：持有者或版本已变化",
+    en: "Checkpoint rejected by lease fencing: holder or version changed",
+  },
+  ORCH_NODE_NOT_RUNNABLE: {
+    status: 409,
+    zh: "编排节点当前状态不可运行",
+    en: "The orchestration node is not runnable in its current state",
+  },
+  ORCH_LEASE_REQUIRED: {
+    status: 409,
+    zh: "节点缺少有效资源租约，无法运行",
+    en: "The node has no valid resource lease and cannot run",
+  },
+  ORCH_BUDGET_REQUIRED: {
+    status: 409,
+    zh: "节点缺少预算预留，无法运行",
+    en: "The node has no budget reservation and cannot run",
+  },
+  ORCH_RECOVERY_FAILED: {
+    status: 409,
+    zh: "节点恢复校验失败，已 fail-closed 升级人工处理",
+    en: "Node recovery validation failed; fail-closed escalation applied",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

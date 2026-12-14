@@ -1,6 +1,9 @@
 import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
+import { AgentCheckpointService } from "./checkpoint/agent-checkpoint.service";
+import { CheckpointController } from "./checkpoint/checkpoint.controller";
+import { NodeRuntimeService } from "./dispatch/node-runtime.service";
 import { AgentCheckpoint } from "./entities/agent-checkpoint.entity";
 import { AgentRun } from "./entities/agent-run.entity";
 import { EmployeeNode } from "./entities/employee-node.entity";
@@ -13,6 +16,7 @@ import { OrchestrationNodeRun } from "./entities/orchestration-node-run.entity";
 import { OrchestrationRun } from "./entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "./entities/orchestration-trace-span.entity";
 import { OrchestrationGraphController } from "./orchestration-graph.controller";
+import { OrchestrationNodeRunController } from "./orchestration-node-run.controller";
 import { OrchestrationRunController } from "./orchestration-run.controller";
 import { OrchestrationService } from "./orchestration.service";
 
@@ -41,8 +45,13 @@ import { OrchestrationService } from "./orchestration.service";
       OrchestrationTraceSpan,
     ]),
   ],
-  controllers: [OrchestrationGraphController, OrchestrationRunController],
-  providers: [OrchestrationService],
-  exports: [OrchestrationService],
+  controllers: [
+    OrchestrationGraphController,
+    OrchestrationRunController,
+    CheckpointController,
+    OrchestrationNodeRunController,
+  ],
+  providers: [OrchestrationService, AgentCheckpointService, NodeRuntimeService],
+  exports: [OrchestrationService, AgentCheckpointService, NodeRuntimeService],
 })
 export class OrchestrationModule {}

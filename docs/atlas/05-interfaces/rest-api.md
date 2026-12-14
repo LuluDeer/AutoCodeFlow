@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**63** 个 controller 文件，**49** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**65** 个 controller 文件，**50** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -184,6 +184,19 @@ P4-A 只落图定义与 run 实例，不执行节点（节点运行时属 P4-B�
 | POST | `/orchestration-runs` | JWT+ADMIN | 兼容别名（graphId 在 body） |
 | GET | `/orchestration-runs/:id` | JWT | run 状态 + 全部 node_run |
 | GET | `/orchestration-runs/:id/trace` | JWT | 按 traceId 查跨 run span（P4-A 只读不写） |
+
+## P4-B 节点运行与检查点（orchestration-node-runs）
+
+P4-B 只做节点状态机与检查点原子性，不接真实 LLM/执行器传输层（P4-D）。写面 ADMIN，读面 JWT。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration-node-runs/:id/claim` | JWT+ADMIN | `created→queued` 条件抢占，返回 fencing 句柄 |
+| POST | `/orchestration-node-runs/:id/start` | JWT+ADMIN | 校验租约/预算后落 `employee_node`/`agent_run` + span |
+| POST | `/orchestration-node-runs/:id/recover` | JWT+ADMIN | 从已提交检查点恢复；失败 fail-closed 409 |
+| POST | `/orchestration-node-runs/:id/complete` | JWT+ADMIN | 终态写入 + `node.end` span（幂等） |
+| POST | `/orchestration-node-runs/:id/checkpoints` | JWT+ADMIN | 提交检查点（与 node_run.checkpoint_seq 同事务） |
+| GET | `/orchestration-node-runs/:id/checkpoints/latest` | JWT | 已提交最大 seq 检查点 |
 
 ## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
 

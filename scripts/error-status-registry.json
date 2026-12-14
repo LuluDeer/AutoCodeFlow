@@ -1120,6 +1120,18 @@
           "status": 404
         },
         {
+          "code": "ORCH_BUDGET_REQUIRED",
+          "status": 409
+        },
+        {
+          "code": "ORCH_CHECKPOINT_FENCED",
+          "status": 409
+        },
+        {
+          "code": "ORCH_CHECKPOINT_SEQ_CONFLICT",
+          "status": 409
+        },
+        {
           "code": "ORCH_GRAPH_CYCLE",
           "status": 409
         },
@@ -1144,8 +1156,20 @@
           "status": 409
         },
         {
+          "code": "ORCH_LEASE_REQUIRED",
+          "status": 409
+        },
+        {
           "code": "ORCH_NODE_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "ORCH_NODE_NOT_RUNNABLE",
+          "status": 409
+        },
+        {
+          "code": "ORCH_RECOVERY_FAILED",
+          "status": 409
         },
         {
           "code": "ORCH_RUN_IDEMPOTENCY_CONFLICT",

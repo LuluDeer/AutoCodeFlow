@@ -1,4 +1,8 @@
 import { lazy, Suspense } from 'react';
+// P4-C：编排图页面按需取词条实例。router 本身在 entry 静态图里，从这里挂一次
+// 桥不会新增首屏 chunk；页面静态图里不 import i18n，避免多出 45KB 的共享件。
+import i18n from './i18n';
+(globalThis as unknown as Record<string, unknown>).__ACF_I18N__ = i18n;
 import type { ComponentType } from 'react';
 import { createBrowserRouter } from 'react-router-dom';
 import { RoleHomeRedirect } from './layouts/RoleHomeRedirect';
@@ -90,6 +94,19 @@ export const router = createBrowserRouter(
         { path: '*', element: gatedPage(['notFound'], () => import('./pages/NotFoundPage')) },
         { path: 'dashboard', element: gatedPage(['dashboard'], () => import('./pages/DashboardPage')) },
         { path: 'tasks', element: gatedPage(['taskList'], () => import('./pages/TaskListPage')) },
+        // P4-C 编排图可视化（ADMIN）：列表 + 图详情 + run 深链（人工接管入口骨架）。
+        {
+          path: 'orchestration-graphs',
+          element: <RequireAdmin>{gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationGraphsPage'))}</RequireAdmin>,
+        },
+        {
+          path: 'orchestration-graphs/:id',
+          element: <RequireAdmin>{gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationGraphDetailPage'))}</RequireAdmin>,
+        },
+        {
+          path: 'orchestration-runs/:id',
+          element: <RequireAdmin>{gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationRunPage'))}</RequireAdmin>,
+        },
         // CORE-03: 任务模板（从模板一键克隆 config 生成任务草稿）
         { path: 'task-templates', element: gatedPage(['taskTemplates'], () => import('./pages/TaskTemplatesPage')) },
         { path: 'tasks/new', element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')) },

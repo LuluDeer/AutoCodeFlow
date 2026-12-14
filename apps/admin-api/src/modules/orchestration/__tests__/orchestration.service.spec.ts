@@ -15,7 +15,7 @@ interface FakeRow {
 }
 
 interface RepoCall {
-  op: "findOne" | "find" | "insert";
+  op: "findOne" | "find" | "findAndCount" | "insert";
   where?: Record<string, unknown>;
   payload?: Record<string, unknown>;
 }
@@ -66,6 +66,30 @@ function makeRepo(
         });
       }
       return result;
+    },
+    async findAndCount(options?: {
+      where?: Record<string, unknown>;
+      order?: Record<string, "ASC" | "DESC">;
+      skip?: number;
+      take?: number;
+    }) {
+      onCall?.(`findAndCount:${name}`);
+      calls.push({ op: "findAndCount", where: options?.where });
+      let result = rows.filter((row) => matches(row, options?.where ?? {}));
+      if (options?.order) {
+        const order = Object.entries(options.order);
+        result = [...result].sort((a, b) => {
+          for (const [key, direction] of order) {
+            const cmp = compareValues(a[key], b[key]);
+            if (cmp !== 0) return direction === "DESC" ? -cmp : cmp;
+          }
+          return 0;
+        });
+      }
+      const total = result.length;
+      const skip = options?.skip ?? 0;
+      const take = options?.take ?? total;
+      return [result.slice(skip, skip + take), total] as const;
     },
     async insert(payload: Record<string, unknown>) {
       onCall?.(`insert:${name}`);
@@ -640,5 +664,94 @@ describe("OrchestrationService.getRun / getTrace（P4-A §7）", () => {
     const { service } = makeHarness();
     const err = await captureAppError(() => service.getTrace(RUN));
     expect(err.errorCode).toBe("ORCH_RUN_NOT_FOUND");
+  });
+});
+
+describe("OrchestrationService 列表端点（P4-A 缺口修复）", () => {
+  const D1 = new Date("2026-12-14T00:00:01.000Z");
+  const D2 = new Date("2026-12-14T00:00:02.000Z");
+  const D3 = new Date("2026-12-14T00:00:03.000Z");
+  const G2 = "61111111-1111-1111-1111-111111111112";
+  const G3 = "61111111-1111-1111-1111-111111111113";
+  const R2 = "71111111-1111-1111-1111-111111111112";
+  const R3 = "71111111-1111-1111-1111-111111111113";
+
+  function runRow(
+    id: string,
+    graphId: string,
+    state: string,
+    createdAt: Date,
+  ): FakeRow {
+    return {
+      id,
+      graphId,
+      graphVersion: 1,
+      rootWorkItemId: ROOT_WORK_ITEM,
+      traceId: `trace-${id}`,
+      state,
+      idempotencyKey: `idem-${id}`,
+      contextSnapshot: {},
+      startedAt: null,
+      finishedAt: null,
+      createdAt,
+    };
+  }
+
+  it("listGraphs：created_at DESC,id DESC 稳定分页，只投影列表六列", async () => {
+    const { service, repos } = makeHarness({
+      graph: [
+        graphRow({ id: G, dedupeKey: "g1", createdAt: D1, updatedAt: D1 }),
+        graphRow({ id: G2, dedupeKey: "g2", createdAt: D2, updatedAt: D2 }),
+        graphRow({ id: G3, dedupeKey: "g3", createdAt: D3, updatedAt: D3 }),
+      ],
+    });
+    const page = await service.listGraphs({ page: 2, pageSize: 1 });
+    expect(page).toMatchObject({ total: 3, page: 2, pageSize: 1 });
+    expect(page.data).toHaveLength(1);
+    expect(page.data[0]).toMatchObject({
+      id: G2,
+      dedupeKey: "g2",
+      createdAt: D2,
+      updatedAt: D2,
+    });
+    expect(page.data[0]).not.toHaveProperty("nodes");
+    expect(page.data[0]).not.toHaveProperty("spec");
+    expect(page.data[0]).not.toHaveProperty("ownerEmployeeId");
+    expect(repos.OrchestrationGraph.calls).toEqual([
+      expect.objectContaining({ op: "findAndCount" }),
+    ]);
+  });
+
+  it("listRuns：graphId 过滤 + created_at DESC,id DESC，state 投影为 status", async () => {
+    const { service } = makeHarness({
+      run: [
+        runRow(RUN, G, "created", D1),
+        runRow(R2, G, "running", D3),
+        runRow(R3, G2, "succeeded", D2),
+      ],
+    });
+    const page = await service.listRuns({
+      graphId: G,
+      page: 1,
+      pageSize: 2,
+    });
+    expect(page).toMatchObject({ total: 2, page: 1, pageSize: 2 });
+    expect(page.data.map((row) => row.id)).toEqual([R2, RUN]);
+    expect(page.data.map((row) => row.status)).toEqual(["running", "created"]);
+    expect(page.data[0]).not.toHaveProperty("state");
+    expect(page.data[0]).not.toHaveProperty("nodeRuns");
+  });
+
+  it("listRuns：无 graphId 时不过滤，total 覆盖全部 run", async () => {
+    const { service } = makeHarness({
+      run: [
+        runRow(RUN, G, "created", D1),
+        runRow(R2, G, "running", D3),
+        runRow(R3, G2, "succeeded", D2),
+      ],
+    });
+    const page = await service.listRuns({ page: 1, pageSize: 10 });
+    expect(page.total).toBe(3);
+    expect(page.data.map((row) => row.id)).toEqual([R2, R3, RUN]);
   });
 });

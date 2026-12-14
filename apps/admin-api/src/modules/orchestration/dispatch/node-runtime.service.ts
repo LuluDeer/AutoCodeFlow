@@ -1,0 +1,635 @@
+import { randomUUID } from "node:crypto";
+
+import { Injectable } from "@nestjs/common";
+import { DataSource, EntityManager, type Repository } from "typeorm";
+
+import { AppError } from "../../../common/errors/app-error";
+import { ErrorCode } from "../../../common/errors/error-codes";
+import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import { AgentCheckpointService } from "../checkpoint/agent-checkpoint.service";
+import { AgentRun } from "../entities/agent-run.entity";
+import { EmployeeNode } from "../entities/employee-node.entity";
+import { OrchestrationNode } from "../entities/orchestration-node.entity";
+import {
+  OrchestrationNodeRun,
+  type OrchestrationNodeRunState,
+} from "../entities/orchestration-node-run.entity";
+import { OrchestrationRun } from "../entities/orchestration-run.entity";
+import { OrchestrationTraceSpan } from "../entities/orchestration-trace-span.entity";
+import {
+  type CompleteNodeRunDto,
+  type NodeClaimHandle,
+  type NodeCompleteHandle,
+  type NodeRecoverHandle,
+  type NodeRuntimeActor,
+  type NodeStartHandle,
+  type StartNodeRunDto,
+} from "./dto/dispatch.dto";
+
+/** claim 时给 node_run 持有的资源租约 TTL（秒）。holderRunId 恒为 node_run.id。 */
+const NODE_LEASE_TTL_SECONDS = 300;
+
+/**
+ * 节点资源键前缀。与检查点服务的 `leaseResourceKeys()` 口径一致
+ * （`node:<node_run.id>`），否则 checkpoint.recover 按 key 查不到租约。
+ */
+const NODE_RESOURCE_KEY_PREFIX = "node:";
+
+/** 节点定义未声明 policy_version 时的保守默认值（假传输层可复现）。 */
+const DEFAULT_POLICY_VERSION = "p4b-1";
+
+/** 不能再被 start / complete 改写的终态。 */
+const TERMINAL_STATES: readonly OrchestrationNodeRunState[] = [
+  "succeeded",
+  "failed",
+  "cancelled",
+  "taken_over",
+];
+
+/** 当前仍有效的租约（holder 必须是本 node_run，且未过期）。 */
+const ACTIVE_LEASE_SQL = `
+  SELECT "id", "fencing_token" AS "fencingToken"
+    FROM "resource_lease"
+   WHERE "holder_run_id" = $1 AND "expires_at" > now()
+   ORDER BY "created_at" DESC
+   LIMIT 1
+`;
+
+/** 预算预留事实：allocation 存在且本层 reserved > 0。 */
+const BUDGET_RESERVATION_SQL = `
+  SELECT "id", "reserved"::text AS "reserved"
+    FROM "budget_allocation"
+   WHERE "id" = $1::uuid AND "reserved" > 0
+`;
+
+/** recover 成功后把节点重新置为可派发；终态节点不被覆盖（fail-closed）。 */
+const RESUME_SQL = `
+  UPDATE "orchestration_node_run"
+     SET "state" = 'queued',
+         "checkpoint_seq" = GREATEST("checkpoint_seq", $2::int)
+   WHERE "id" = $1::uuid
+     AND "state" NOT IN ('succeeded','failed','cancelled','taken_over')
+`;
+
+/** complete 条件写：只有非终态行能被改写，并发第二次写命中 0 行。 */
+const COMPLETE_SQL = `
+  UPDATE "orchestration_node_run"
+     SET "state" = $2,
+         "result" = $3::jsonb,
+         "finished_at" = now()
+   WHERE "id" = $1::uuid
+     AND "state" NOT IN ('succeeded','failed','cancelled','taken_over')
+  RETURNING "id", "state", "result", "attempt"
+`;
+
+interface RawRow {
+  id: string;
+  fencingToken?: string | number | bigint;
+  reserved?: string;
+  state?: OrchestrationNodeRunState;
+  result?: Record<string, unknown> | null;
+  attempt?: number;
+}
+
+/**
+ * 对检查点侧返回值的**结构性最小依赖**：只读取 ok/reason/游标/序号，
+ * 不拷贝检查点 DTO（并行切片契约变更时只需在这里对齐，不改状态机）。
+ */
+interface CheckpointRecoveryView {
+  ok: boolean;
+  reason?: string;
+  state?: string;
+  slaAt?: Date | string | null;
+  checkpoint?: { seq?: number; cursor?: Record<string, unknown> } | null;
+  checkpointSeq?: number;
+  cursor?: Record<string, unknown>;
+}
+
+function asText(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim() === "") return null;
+  return value.trim();
+}
+
+function isTerminal(state: OrchestrationNodeRunState): boolean {
+  return TERMINAL_STATES.includes(state);
+}
+
+function tokenNumber(
+  value: string | number | bigint | undefined,
+): number | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === "bigint") {
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+  return null;
+}
+
+function rowsOf(value: unknown): RawRow[] {
+  return Array.isArray(value) ? (value as RawRow[]) : [];
+}
+
+/**
+ * P4-B · 节点运行时（节点派发/启动/恢复/完成）。
+ *
+ * 边界：只做「状态机 + 事实行 + span」，**不直接调 LLM**（模型/执行器由
+ * 假传输层在 P4-D 接线）。所有写面带 conditional write：claim 只认
+ * `created`，start 只认 `queued`，complete 只认非终态，recover 失败一律
+ * fail-closed 且不自动重试。
+ *
+ * 依赖注入（由 orchestration.module 统一注册）：
+ * - `DataSource`：条件写、事实行与 span 同事务；
+ * - `EmployeeLeaseService`：claim 换发 fencing token（holder = node_run.id）；
+ * - `AgentCheckpointService`：recover 的唯一入口，构造器注入以便单测用 mock。
+ */
+@Injectable()
+export class NodeRuntimeService {
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly leases: EmployeeLeaseService,
+    private readonly checkpoints: AgentCheckpointService,
+  ) {}
+
+  private repo<T extends object>(
+    manager: EntityManager | undefined,
+    entity: new () => T,
+  ): Repository<T> {
+    const runner = manager ?? this.dataSource.manager;
+    return runner.getRepository(entity);
+  }
+
+  private nodeRuns(manager?: EntityManager): Repository<OrchestrationNodeRun> {
+    return this.repo(manager, OrchestrationNodeRun);
+  }
+
+  private runs(manager?: EntityManager): Repository<OrchestrationRun> {
+    return this.repo(manager, OrchestrationRun);
+  }
+
+  private resourceKey(nodeRunId: string): string {
+    return `${NODE_RESOURCE_KEY_PREFIX}${nodeRunId}`;
+  }
+
+  private async requireNodeRun(
+    nodeRunId: string,
+    manager?: EntityManager,
+  ): Promise<OrchestrationNodeRun> {
+    const row = await this.nodeRuns(manager).findOne({
+      where: { id: nodeRunId },
+    });
+    if (!row) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_FOUND, { nodeRunId });
+    }
+    return row;
+  }
+
+  /**
+   * claim：仅 `state='created'` 可抢；条件写 `created → queued`。
+   * 并发下只有一个写者 affected=1（其余 409 ORCH_NODE_NOT_RUNNABLE）。
+   * 成功者以 node_run.id 为 holder 取租约，返回 fencing 句柄。
+   */
+  async claim(
+    nodeRunId: string,
+    actor: NodeRuntimeActor = {},
+  ): Promise<NodeClaimHandle> {
+    const nodeRun = await this.requireNodeRun(nodeRunId);
+    const claimed = await this.nodeRuns().update(
+      { id: nodeRunId, state: "created" },
+      { state: "queued" },
+    );
+    if ((claimed.affected ?? 0) === 0) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        nodeRunId,
+        state: nodeRun.state,
+      });
+    }
+
+    const key = this.resourceKey(nodeRunId);
+    let leaseId: string;
+    let fencingToken: number;
+    try {
+      const lease = await this.leases.acquire(
+        key,
+        nodeRunId,
+        NODE_LEASE_TTL_SECONDS,
+        "exclusive",
+      );
+      leaseId = lease.id;
+      fencingToken = lease.fencingToken;
+    } catch (err) {
+      // 补偿：租约没拿到就把状态退回 created，避免留下「queued 但无租约」的半状态。
+      await this.nodeRuns().update(
+        { id: nodeRunId, state: "queued" },
+        { state: "created" },
+      );
+      throw err;
+    }
+
+    const run = await this.runs().findOne({ where: { id: nodeRun.runId } });
+    return {
+      nodeRunId,
+      runId: nodeRun.runId,
+      attempt: nodeRun.attempt,
+      state: "queued",
+      resourceKey: key,
+      leaseId,
+      fencingToken,
+      traceId: run?.traceId ?? null,
+      actor,
+    };
+  }
+
+  /**
+   * start：校验租约与预算预留（缺任一即 409，且零 agent_run / 零 span），
+   * 通过后在同一事务落 employee_node / agent_run 事实行、node_run 转
+   * `running`，并写 `node.start` span。重复 start 幂等（不再插入 agent_run）。
+   */
+  async start(
+    nodeRunId: string,
+    input: StartNodeRunDto,
+  ): Promise<NodeStartHandle> {
+    if (!asText(input?.workItemId)) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "workItemId 必须是非空字符串",
+      });
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const nodeRun = await this.requireNodeRun(nodeRunId, manager);
+      if (isTerminal(nodeRun.state)) {
+        throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+          nodeRunId,
+          state: nodeRun.state,
+        });
+      }
+
+      if (nodeRun.state === "running") {
+        // 幂等重入：进程重启/重复 POST 不得再插第二条 agent_run 或第二个 span。
+        const existing = await this.repo(manager, AgentRun).findOne({
+          where: { nodeRunId, attempt: nodeRun.attempt },
+        });
+        const run = await this.runs(manager).findOne({
+          where: { id: nodeRun.runId },
+        });
+        const key = this.resourceKey(nodeRunId);
+        const active = tokenNumber(
+          rowsOf(await manager.query(ACTIVE_LEASE_SQL, [nodeRunId]))[0]
+            ?.fencingToken,
+        );
+        if (!existing || active === null) {
+          // 已 running 但事实行/租约缺失：fail-closed，不伪造句柄。
+          throw new AppError(
+            existing
+              ? ErrorCode.ORCH_LEASE_REQUIRED
+              : ErrorCode.ORCH_NODE_NOT_RUNNABLE,
+            { nodeRunId, attempt: nodeRun.attempt },
+          );
+        }
+        return {
+          nodeRunId,
+          runId: nodeRun.runId,
+          attempt: nodeRun.attempt,
+          state: "running",
+          resourceKey: key,
+          leaseId: rowsOf(await manager.query(ACTIVE_LEASE_SQL, [nodeRunId]))[0]
+            .id,
+          fencingToken: active,
+          traceId: run?.traceId ?? null,
+          actor: {},
+          agentRunId: existing.id,
+          spanId: `node.start:${nodeRunId}:${nodeRun.attempt}`,
+          workItemId: existing.workItemId,
+          employeeId: existing.employeeId,
+          cloneId: existing.cloneId ?? null,
+          inputSnapshot: existing.inputSnapshot ?? {},
+          correlationId: null,
+        };
+      }
+
+      if (nodeRun.state !== "queued") {
+        throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+          nodeRunId,
+          state: nodeRun.state,
+        });
+      }
+
+      // ① 租约事实（holder = node_run.id 且未过期）。
+      const leaseRow = rowsOf(
+        await manager.query(ACTIVE_LEASE_SQL, [nodeRunId]),
+      )[0];
+      const fencingToken = tokenNumber(leaseRow?.fencingToken);
+      if (!leaseRow || fencingToken === null) {
+        throw new AppError(ErrorCode.ORCH_LEASE_REQUIRED, { nodeRunId });
+      }
+      if (
+        input.fencingToken !== undefined &&
+        input.fencingToken !== fencingToken
+      ) {
+        // 句柄过期（已被接管换发新 token）：拒绝旧写入。
+        throw new AppError(ErrorCode.ORCH_LEASE_REQUIRED, {
+          nodeRunId,
+          expectedFencingToken: fencingToken,
+          actualFencingToken: input.fencingToken,
+        });
+      }
+
+      // ② 预算预留事实（node_run 必须绑定一条 reserved>0 的 allocation）。
+      if (!nodeRun.budgetAllocationId) {
+        throw new AppError(ErrorCode.ORCH_BUDGET_REQUIRED, { nodeRunId });
+      }
+      const budgetRows = rowsOf(
+        await manager.query(BUDGET_RESERVATION_SQL, [
+          nodeRun.budgetAllocationId,
+        ]),
+      );
+      if (budgetRows.length === 0) {
+        throw new AppError(ErrorCode.ORCH_BUDGET_REQUIRED, {
+          nodeRunId,
+          budgetAllocationId: nodeRun.budgetAllocationId,
+        });
+      }
+
+      // ③ 员工/策略快照：入参优先，其次 node_run 分配，最后节点定义 config。
+      const node = await this.repo(manager, OrchestrationNode).findOne({
+        where: { id: nodeRun.nodeId },
+      });
+      const config = (node?.config ?? {}) as Record<string, unknown>;
+      const employeeId =
+        asText(input.employeeId) ??
+        asText(nodeRun.assignedEmployeeId) ??
+        asText(config.employeeId);
+      if (!employeeId) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: "缺少 employeeId：请传参或为节点/实例绑定员工",
+        });
+      }
+      const cloneId = asText(input.cloneId);
+      const policyVersion =
+        asText(input.policyVersion) ??
+        asText(config.policyVersion) ??
+        DEFAULT_POLICY_VERSION;
+      const workItemId = String(input.workItemId);
+      const inputSnapshot = input.inputSnapshot ?? nodeRun.inputSnapshot ?? {};
+      const correlationId = asText(input.correlationId);
+
+      // ④ 条件状态写：只有 queued 能被拉起；并发第二个 start 在此 409。
+      const transition = await this.nodeRuns(manager).update(
+        { id: nodeRunId, state: "queued" },
+        {
+          state: "running",
+          startedAt: new Date(),
+          assignedEmployeeId: employeeId,
+          assignedCloneId: cloneId,
+        },
+      );
+      if ((transition.affected ?? 0) === 0) {
+        throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+          nodeRunId,
+          state: nodeRun.state,
+        });
+      }
+
+      // ⑤ 事实行（与状态写同事务）。
+      await manager.insert(EmployeeNode, {
+        nodeId: nodeRun.nodeId,
+        employeeId,
+        cloneId,
+        ownerUserId: nodeRun.ownerUserId ?? null,
+        grantSnapshot: input.grantSnapshot ?? {},
+        policyVersion,
+        managerEmployeeId: asText(config.managerEmployeeId),
+        humanOwnerUserId: nodeRun.ownerUserId ?? null,
+      });
+
+      const agentRunId = randomUUID();
+      const idempotencyKey =
+        asText(input.idempotencyKey) ?? `${nodeRunId}:${nodeRun.attempt}`;
+      await manager.insert(AgentRun, {
+        id: agentRunId,
+        nodeRunId,
+        workItemId,
+        employeeId,
+        cloneId,
+        sessionId: null,
+        threadId: null,
+        attempt: nodeRun.attempt,
+        state: "running",
+        idempotencyKey,
+        inputSnapshot,
+        checkpointSeq: nodeRun.checkpointSeq,
+        errorCode: null,
+        startedAt: new Date(),
+        finishedAt: null,
+      });
+
+      // ⑥ node.start span（payload 只写脱敏结构化事实，不写快照正文）。
+      const run = await this.runs(manager).findOne({
+        where: { id: nodeRun.runId },
+      });
+      const spanId = `node.start:${nodeRunId}:${nodeRun.attempt}`;
+      await manager.insert(OrchestrationTraceSpan, {
+        traceId: run?.traceId ?? randomUUID(),
+        spanId,
+        parentSpanId: null,
+        runId: nodeRun.runId,
+        nodeRunId,
+        agentRunId,
+        sessionId: null,
+        workItemId,
+        employeeId,
+        cloneId,
+        principalId: nodeRun.ownerUserId ?? null,
+        brainVersion: policyVersion,
+        managerEmployeeId: null,
+        humanOwnerUserId: nodeRun.ownerUserId ?? null,
+        kind: "node.start",
+        payload: {
+          attempt: nodeRun.attempt,
+          state: "running",
+          workItemId,
+          inputSnapshotKeys: Object.keys(inputSnapshot),
+          fencingToken,
+        },
+        correlationId,
+        startedAt: new Date(),
+        endedAt: new Date(),
+      });
+
+      return {
+        nodeRunId,
+        runId: nodeRun.runId,
+        attempt: nodeRun.attempt,
+        state: "running",
+        resourceKey: this.resourceKey(nodeRunId),
+        leaseId: leaseRow.id,
+        fencingToken,
+        traceId: run?.traceId ?? null,
+        actor: {},
+        agentRunId,
+        spanId,
+        workItemId,
+        employeeId,
+        cloneId,
+        inputSnapshot,
+        correlationId,
+      };
+    });
+  }
+
+  /**
+   * recover：唯一入口是 AgentCheckpointService.recover（失败返回 ok:false
+   * 且由检查点侧完成 fail-closed 升级）。成功时只读 resume 句柄、把节点
+   * 置回 queued 供后续显式派发；**不自动重试、不新建 agent_run**。
+   */
+  async recover(
+    nodeRunId: string,
+    actor: NodeRuntimeActor = {},
+  ): Promise<NodeRecoverHandle> {
+    const nodeRun = await this.requireNodeRun(nodeRunId);
+    const leaseRow = rowsOf(
+      await this.dataSource.query(ACTIVE_LEASE_SQL, [nodeRunId]),
+    )[0];
+    const expectedFencingToken = tokenNumber(leaseRow?.fencingToken) ?? 0;
+
+    const result = (await this.checkpoints.recover({
+      nodeRunId,
+      attempt: nodeRun.attempt,
+      expectedFencingToken,
+    })) as unknown as CheckpointRecoveryView;
+
+    if (!result.ok) {
+      // 检查点侧已写 blocked/escalated + sla_at；这里只负责把 409 语义
+      // 传到 HTTP，绝不调用 start() / 入队重试。
+      throw new AppError(ErrorCode.ORCH_RECOVERY_FAILED, {
+        nodeRunId,
+        attempt: nodeRun.attempt,
+        reason: result.reason,
+        state: result.state,
+        slaAt: result.slaAt,
+      });
+    }
+
+    const checkpointSeq =
+      result.checkpoint?.seq ?? result.checkpointSeq ?? nodeRun.checkpointSeq;
+    const resumed = rowsOf(
+      await this.dataSource.query(RESUME_SQL, [nodeRunId, checkpointSeq]),
+    );
+    if (resumed.length === 0) {
+      // 终态节点不能被 resume 改写（fail-closed）。
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        nodeRunId,
+        state: nodeRun.state,
+      });
+    }
+
+    return {
+      nodeRunId,
+      runId: nodeRun.runId,
+      attempt: nodeRun.attempt,
+      state: "queued",
+      checkpointSeq,
+      cursor: result.checkpoint?.cursor ?? {},
+      reason: result.reason ?? null,
+      actor,
+    };
+  }
+
+  /**
+   * complete：条件写终态 + `node.end` span；重复完成幂等（第二次命中
+   * 0 行 → 读回原终态，不再写 span）。
+   */
+  async complete(
+    nodeRunId: string,
+    input: CompleteNodeRunDto = {},
+  ): Promise<NodeCompleteHandle> {
+    return this.dataSource.transaction(async (manager) => {
+      const nodeRun = await this.requireNodeRun(nodeRunId, manager);
+      const target = input.state ?? "succeeded";
+      if (isTerminal(nodeRun.state)) {
+        const existing = await this.repo(manager, AgentRun).findOne({
+          where: { nodeRunId, attempt: nodeRun.attempt },
+        });
+        return {
+          nodeRunId,
+          state: nodeRun.state,
+          agentRunId: existing?.id ?? null,
+          result: nodeRun.result ?? null,
+          idempotent: true,
+          spanId: null,
+        };
+      }
+
+      const updated = rowsOf(
+        await manager.query(COMPLETE_SQL, [
+          nodeRunId,
+          target,
+          JSON.stringify(input.result ?? {}),
+        ]),
+      )[0];
+      if (!updated) {
+        // 并发完成：另一个写者已赢，读回其终态，零新增副作用。
+        const current = await this.requireNodeRun(nodeRunId, manager);
+        const existing = await this.repo(manager, AgentRun).findOne({
+          where: { nodeRunId, attempt: nodeRun.attempt },
+        });
+        return {
+          nodeRunId,
+          state: current.state,
+          agentRunId: existing?.id ?? null,
+          result: current.result ?? null,
+          idempotent: true,
+          spanId: null,
+        };
+      }
+
+      const run = await this.runs(manager).findOne({
+        where: { id: nodeRun.runId },
+      });
+      const agentRun = await this.repo(manager, AgentRun).findOne({
+        where: { nodeRunId, attempt: nodeRun.attempt },
+      });
+      const spanId = `node.end:${nodeRunId}:${nodeRun.attempt}`;
+      await manager.insert(OrchestrationTraceSpan, {
+        traceId: run?.traceId ?? randomUUID(),
+        spanId,
+        parentSpanId: `node.start:${nodeRunId}:${nodeRun.attempt}`,
+        runId: nodeRun.runId,
+        nodeRunId,
+        agentRunId: agentRun?.id ?? null,
+        sessionId: null,
+        workItemId: null,
+        employeeId: agentRun?.employeeId ?? null,
+        cloneId: agentRun?.cloneId ?? null,
+        principalId: nodeRun.ownerUserId ?? null,
+        brainVersion: null,
+        managerEmployeeId: null,
+        humanOwnerUserId: nodeRun.ownerUserId ?? null,
+        kind: "node.end",
+        payload: {
+          attempt: nodeRun.attempt,
+          state: target,
+          errorCode: input.errorCode ?? null,
+          resultKeys: Object.keys(input.result ?? {}),
+        },
+        correlationId: null,
+        startedAt: new Date(),
+        endedAt: new Date(),
+      });
+
+      return {
+        nodeRunId,
+        state: target,
+        agentRunId: agentRun?.id ?? null,
+        result: input.result ?? {},
+        idempotent: false,
+        spanId,
+      };
+    });
+  }
+}

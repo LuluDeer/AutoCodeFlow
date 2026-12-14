@@ -5669,6 +5669,81 @@
         ],
         "type": "object"
       },
+      "CommitCheckpointDto": {
+        "properties": {
+          "attempt": {
+            "description": "尝试序号（>=1）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Attempt number (>=1)"
+          },
+          "budgetReservedRu": {
+            "description": "本检查点冻结的预算预留（RU，最多 4 位小数）",
+            "type": "number",
+            "x-i18n-en": "Budget reservation frozen at this checkpoint (RU, up to 4 decimals)"
+          },
+          "cursor": {
+            "description": "恢复游标（JSON 对象，不接收数组/标量）",
+            "type": "object",
+            "x-i18n-en": "Recovery cursor (JSON object; arrays/scalars rejected)"
+          },
+          "eventSeq": {
+            "description": "agent_events 事件游标",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "agent_events event cursor"
+          },
+          "fencingToken": {
+            "description": "租约 fencing token（正整数十进制字符串）",
+            "type": "string",
+            "x-i18n-en": "Lease fencing token (positive decimal integer string)"
+          },
+          "kind": {
+            "description": "检查点时机（ADR-049 五类闭集）",
+            "enum": [
+              "before_tool",
+              "after_tool",
+              "await_approval",
+              "node_done",
+              "node_failed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Checkpoint kind (five-value closed set, ADR-049)"
+          },
+          "nodeRunId": {
+            "description": "节点实例 ID；HTTP 面由路径 :id 注入，可省略",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Node-run ID; injected from the :id path param on HTTP, may be omitted"
+          },
+          "runId": {
+            "description": "agent_run ID（DDL 列 run_id）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "agent_run ID (DDL column run_id)"
+          },
+          "seq": {
+            "description": "检查点序号（>=1，必须严格大于已提交最大 seq）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Checkpoint sequence (>=1, must be strictly greater than the committed max seq)"
+          },
+          "traceId": {
+            "description": "跨 run trace ID；缺省从 orchestration_run 读取",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Cross-run trace ID; defaults to the orchestration_run value"
+          }
+        },
+        "required": [
+          "runId",
+          "attempt",
+          "seq",
+          "kind",
+          "cursor"
+        ],
+        "type": "object"
+      },
       "CommitPlanCardRequestDto": {
         "properties": {
           "cadence": {
@@ -5768,6 +5843,31 @@
           "status",
           "approvalStatus"
         ],
+        "type": "object"
+      },
+      "CompleteNodeRunDto": {
+        "properties": {
+          "errorCode": {
+            "description": "失败错误码（state=failed 时写入 node.end span）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Failure error code (written to the node.end span when state=failed)"
+          },
+          "result": {
+            "description": "节点结果（span 只记键名，不记值，避免敏感 payload 入表）",
+            "type": "object",
+            "x-i18n-en": "Node result (span records key names only, never values, to avoid sensitive payloads)"
+          },
+          "state": {
+            "description": "终态；缺省 succeeded",
+            "enum": [
+              "succeeded",
+              "failed"
+            ],
+            "type": "string",
+            "x-i18n-en": "Terminal state; defaults to succeeded"
+          }
+        },
         "type": "object"
       },
       "ConfigDeleteResultDto": {
@@ -15692,6 +15792,80 @@
         ],
         "type": "object"
       },
+      "NodeClaimHandleDto": {
+        "properties": {
+          "attempt": {
+            "type": "number"
+          },
+          "fencingToken": {
+            "type": "number"
+          },
+          "leaseId": {
+            "type": "string"
+          },
+          "nodeRunId": {
+            "type": "string"
+          },
+          "resourceKey": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "traceId": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeRunId",
+          "runId",
+          "attempt",
+          "state",
+          "resourceKey",
+          "leaseId",
+          "fencingToken",
+          "traceId"
+        ],
+        "type": "object"
+      },
+      "NodeCompleteHandleDto": {
+        "properties": {
+          "agentRunId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "nodeRunId": {
+            "type": "string"
+          },
+          "result": {
+            "nullable": true,
+            "type": "object"
+          },
+          "spanId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeRunId",
+          "state",
+          "agentRunId",
+          "result",
+          "idempotent",
+          "spanId"
+        ],
+        "type": "object"
+      },
       "NodeHeartbeatDto": {
         "properties": {
           "clientVersion": {
@@ -15701,6 +15875,42 @@
             "x-i18n-en": "Client version (optional report)"
           }
         },
+        "type": "object"
+      },
+      "NodeRecoverHandleDto": {
+        "properties": {
+          "attempt": {
+            "type": "number"
+          },
+          "checkpointSeq": {
+            "type": "number"
+          },
+          "cursor": {
+            "type": "object"
+          },
+          "nodeRunId": {
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeRunId",
+          "runId",
+          "attempt",
+          "state",
+          "checkpointSeq",
+          "cursor",
+          "reason"
+        ],
         "type": "object"
       },
       "NodeResponseDto": {
@@ -15786,6 +15996,67 @@
           "resourceLimits",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "NodeStartHandleDto": {
+        "properties": {
+          "agentRunId": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "number"
+          },
+          "cloneId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "employeeId": {
+            "type": "string"
+          },
+          "fencingToken": {
+            "type": "number"
+          },
+          "leaseId": {
+            "type": "string"
+          },
+          "nodeRunId": {
+            "type": "string"
+          },
+          "resourceKey": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "traceId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "workItemId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeRunId",
+          "runId",
+          "attempt",
+          "state",
+          "resourceKey",
+          "leaseId",
+          "fencingToken",
+          "traceId",
+          "agentRunId",
+          "spanId",
+          "workItemId",
+          "employeeId",
+          "cloneId"
         ],
         "type": "object"
       },
@@ -16075,6 +16346,76 @@
         ],
         "type": "object"
       },
+      "OrchestrationGraphListItemDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dedupeKey": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "description": "图状态",
+            "enum": [
+              "active",
+              "archived"
+            ],
+            "type": "string",
+            "x-i18n-en": "Graph status"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "status",
+          "dedupeKey",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "OrchestrationGraphPageDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OrchestrationGraphListItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
       "OrchestrationNodeDto": {
         "properties": {
           "config": {
@@ -16359,6 +16700,64 @@
           "idempotencyKey",
           "contextSnapshot",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "OrchestrationRunListItemDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "graphId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "description": "run 状态（投影自 state 列）",
+            "type": "string",
+            "x-i18n-en": "Run status (projected from the state column)"
+          },
+          "traceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "graphId",
+          "status",
+          "traceId",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "OrchestrationRunPageDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OrchestrationRunListItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
         ],
         "type": "object"
       },
@@ -19272,6 +19671,66 @@
         "required": [
           "ticket",
           "expiresAt"
+        ],
+        "type": "object"
+      },
+      "StartNodeRunDto": {
+        "properties": {
+          "cloneId": {
+            "description": "执行分身 ID",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Executing clone ID"
+          },
+          "correlationId": {
+            "description": "ADR-048 执行谱系 correlation_id；透传到 node.start span",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "ADR-048 lineage correlation_id; propagated to the node.start span"
+          },
+          "employeeId": {
+            "description": "执行员工；缺省依次取 node_run.assignedEmployeeId / orchestration_node.config.employeeId",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Executing employee; defaults to node_run.assignedEmployeeId then orchestration_node.config.employeeId"
+          },
+          "fencingToken": {
+            "description": "claim 句柄返回的 fencing token；传入时与当前有效租约核对",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Fencing token returned by claim; checked against the current lease when supplied"
+          },
+          "grantSnapshot": {
+            "description": "授权快照（必须是父 grant 的子集）",
+            "type": "object",
+            "x-i18n-en": "Grant snapshot (must be a subset of the parent grant)"
+          },
+          "idempotencyKey": {
+            "description": "agent_run 幂等键；缺省 `${nodeRunId}:${attempt}`",
+            "maxLength": 256,
+            "type": "string",
+            "x-i18n-en": "agent_run idempotency key; defaults to `${nodeRunId}:${attempt}`"
+          },
+          "inputSnapshot": {
+            "description": "覆盖节点输入快照",
+            "type": "object",
+            "x-i18n-en": "Override the node input snapshot"
+          },
+          "policyVersion": {
+            "description": "策略版本；缺省取 orchestration_node.config.policyVersion",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Policy version; defaults to orchestration_node.config.policyVersion"
+          },
+          "workItemId": {
+            "description": "本节点绑定的工作项 ID（agent_run.work_item_id）",
+            "maxLength": 256,
+            "type": "string",
+            "x-i18n-en": "Work item bound to this node (agent_run.work_item_id)"
+          }
+        },
+        "required": [
+          "workItemId"
         ],
         "type": "object"
       },
@@ -39551,6 +40010,55 @@
       }
     },
     "/orchestration-graphs": {
+      "get": {
+        "operationId": "OrchestrationGraphController_listGraphs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationGraphPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "图定义列表（稳定分页 created_at DESC,id DESC）",
+        "tags": [
+          "OrchestrationGraphs"
+        ],
+        "x-i18n-en": {
+          "summary": "Graph definitions (stable paging by created_at DESC, id DESC)"
+        }
+      },
       "post": {
         "operationId": "OrchestrationGraphController_create",
         "parameters": [],
@@ -39800,7 +40308,361 @@
         }
       }
     },
+    "/orchestration-node-runs/{id}/checkpoints": {
+      "post": {
+        "operationId": "CheckpointController_commit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitCheckpointDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "已提交检查点",
+            "x-i18n-en": "Committed checkpoint"
+          },
+          "409": {
+            "description": "ORCH_CHECKPOINT_SEQ_CONFLICT / ORCH_CHECKPOINT_FENCED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "提交 agent 节点检查点（ADR-049 唯一写入口）",
+        "tags": [
+          "OrchestrationCheckpoints"
+        ],
+        "x-i18n-en": {
+          "summary": "Commit an agent node checkpoint (the only write entry point, ADR-049)"
+        }
+      }
+    },
+    "/orchestration-node-runs/{id}/checkpoints/latest": {
+      "get": {
+        "operationId": "CheckpointController_findLatest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "尝试序号（>=1）",
+            "in": "query",
+            "name": "attempt",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "number"
+            },
+            "x-i18n-en": "Attempt number (>=1)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "最近检查点；无提交时返回 null",
+            "x-i18n-en": "Latest checkpoint; null when none has been committed"
+          },
+          "404": {
+            "description": "节点实例不存在",
+            "x-i18n-en": "Node-run not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "读节点已提交的最大 seq 检查点",
+        "tags": [
+          "OrchestrationCheckpoints"
+        ],
+        "x-i18n-en": {
+          "summary": "Read the committed max-seq checkpoint of a node"
+        }
+      }
+    },
+    "/orchestration-node-runs/{id}/claim": {
+      "post": {
+        "operationId": "OrchestrationNodeRunController_claim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeClaimHandleDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_NODE_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "抢占节点（仅 created→queued，冲突 409 ORCH_NODE_NOT_RUNNABLE）",
+        "tags": [
+          "OrchestrationNodeRuns"
+        ],
+        "x-i18n-en": {
+          "summary": "Claim a node (created→queued only; conflict returns 409 ORCH_NODE_NOT_RUNNABLE)"
+        }
+      }
+    },
+    "/orchestration-node-runs/{id}/complete": {
+      "post": {
+        "operationId": "OrchestrationNodeRunController_complete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteNodeRunDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeCompleteHandleDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_NODE_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "节点终态写入 + node.end span（重复完成幂等）",
+        "tags": [
+          "OrchestrationNodeRuns"
+        ],
+        "x-i18n-en": {
+          "summary": "Write the node terminal state + node.end span (repeated completion is idempotent)"
+        }
+      }
+    },
+    "/orchestration-node-runs/{id}/recover": {
+      "post": {
+        "operationId": "OrchestrationNodeRunController_recover",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeRecoverHandleDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_NODE_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_RECOVERY_FAILED / ORCH_NODE_NOT_RUNNABLE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "从检查点恢复（失败 fail-closed 409 ORCH_RECOVERY_FAILED）",
+        "tags": [
+          "OrchestrationNodeRuns"
+        ],
+        "x-i18n-en": {
+          "summary": "Recover from a checkpoint (fail-closed 409 ORCH_RECOVERY_FAILED on failure)"
+        }
+      }
+    },
+    "/orchestration-node-runs/{id}/start": {
+      "post": {
+        "operationId": "OrchestrationNodeRunController_start",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartNodeRunDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeStartHandleDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_NODE_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE / ORCH_LEASE_REQUIRED / ORCH_BUDGET_REQUIRED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "启动节点（校验租约/预算，落 employee_node+agent_run+node.start span）",
+        "tags": [
+          "OrchestrationNodeRuns"
+        ],
+        "x-i18n-en": {
+          "summary": "Start a node (validate lease/budget, write employee_node + agent_run + node.start span)"
+        }
+      }
+    },
     "/orchestration-runs": {
+      "get": {
+        "operationId": "OrchestrationRunController_listRuns",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "仅返回该图启动的 run",
+            "in": "query",
+            "name": "graphId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Only return runs started from this graph"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationRunPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "run 列表（可选 graphId 过滤，稳定分页 created_at DESC,id DESC）",
+        "tags": [
+          "OrchestrationRuns"
+        ],
+        "x-i18n-en": {
+          "summary": "Runs (optional graphId filter, stable paging by created_at DESC, id DESC)"
+        }
+      },
       "post": {
         "operationId": "OrchestrationRunController_startRunAlias",
         "parameters": [],

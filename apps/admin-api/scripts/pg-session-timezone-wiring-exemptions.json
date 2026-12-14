@@ -421,6 +421,16 @@
       "file": "apps/admin-api/src/modules/orchestration/__tests__/orchestration.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "P4-A 编排图真 PG 夹具：独立 schema（orch_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 orchestration_* 行，断言图 CRUD/成环/run 落库，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/checkpoint/__tests__/checkpoint.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-B 检查点真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的检查点与 node_run 行，原子/fencing/恢复断言，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/dispatch/__tests__/dispatch.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-B 节点派发真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 node_run/agent_run/租约行，断言 claim/start/recover，不写生产表、不依赖会话时区"
     }
   ]
 }

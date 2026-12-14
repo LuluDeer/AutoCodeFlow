@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from "@nestjs/common";
 import {
   ApiBearerAuth,
   ApiConflictResponse,
@@ -17,7 +25,9 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { UserRole } from "../users/entities/user.entity";
 import {
+  ListOrchestrationRunsQueryDto,
   OrchestrationRunDto,
+  OrchestrationRunPageDto,
   OrchestrationTraceSpanDto,
   StartOrchestrationRunDto,
 } from "./dto/orchestration.dto";
@@ -48,6 +58,17 @@ export class OrchestrationRunController {
       });
     }
     return this.orchestration.startRun(graphId, dto);
+  }
+
+  @Get()
+  @ApiOperation({
+    summary: "run 列表（可选 graphId 过滤，稳定分页 created_at DESC,id DESC）",
+  })
+  @ApiOkResponse({ type: OrchestrationRunPageDto })
+  listRuns(
+    @Query() query: ListOrchestrationRunsQueryDto,
+  ): Promise<OrchestrationRunPageDto> {
+    return this.orchestration.listRuns(query);
   }
 
   @Get(":id")

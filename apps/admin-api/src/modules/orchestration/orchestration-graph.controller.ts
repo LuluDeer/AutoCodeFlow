@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from "@nestjs/common";
 import {
   ApiBearerAuth,
   ApiConflictResponse,
@@ -10,6 +18,7 @@ import {
 } from "@nestjs/swagger";
 
 import { Roles } from "../../common/decorators/roles.decorator";
+import { PageQueryDto } from "../../common/dto/pagination.dto";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { UserRole } from "../users/entities/user.entity";
@@ -19,6 +28,7 @@ import {
   CreateOrchestrationNodeDto,
   OrchestrationEdgeDto,
   OrchestrationGraphDto,
+  OrchestrationGraphPageDto,
   OrchestrationNodeDto,
   OrchestrationRunDto,
   StartOrchestrationRunDto,
@@ -94,6 +104,13 @@ export class OrchestrationGraphController {
     @Body() dto: StartOrchestrationRunDto,
   ): Promise<OrchestrationRunDto> {
     return this.orchestration.startRun(id, dto);
+  }
+
+  @Get()
+  @ApiOperation({ summary: "图定义列表（稳定分页 created_at DESC,id DESC）" })
+  @ApiOkResponse({ type: OrchestrationGraphPageDto })
+  listGraphs(@Query() query: PageQueryDto): Promise<OrchestrationGraphPageDto> {
+    return this.orchestration.listGraphs(query);
   }
 
   @Get(":id")

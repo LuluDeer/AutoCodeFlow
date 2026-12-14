@@ -11,6 +11,7 @@ import {
   Min,
 } from "class-validator";
 
+import { PageQueryDto } from "../../../common/dto/pagination.dto";
 import {
   ORCHESTRATION_GRAPH_STATUSES,
   type OrchestrationGraphStatus,
@@ -185,6 +186,17 @@ export class StartOrchestrationRunDto {
   @IsOptional()
   @IsObject()
   contextSnapshot?: Record<string, unknown>;
+}
+
+/** `GET /orchestration-runs` 的查询参数：分页 + 可选 graphId 过滤。 */
+export class ListOrchestrationRunsQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "仅返回该图启动的 run",
+  })
+  @IsOptional()
+  @IsUUID()
+  graphId?: string;
 }
 
 // ── 响应 DTO ──────────────────────────────────────────────────────────────
@@ -511,4 +523,63 @@ export class OrchestrationTraceSpanDto {
     nullable: true,
   })
   endedAt: Date | null;
+}
+
+/** `GET /orchestration-graphs` 列表行（只暴露列表所需列，不带 nodes/edges）。 */
+export class OrchestrationGraphListItemDto {
+  @ApiProperty({ format: "uuid" }) id: string;
+
+  @ApiProperty() name: string;
+
+  @ApiProperty() version: number;
+
+  @ApiProperty({
+    description: "图状态",
+    enum: [...ORCHESTRATION_GRAPH_STATUSES],
+  })
+  status: OrchestrationGraphStatus;
+
+  @ApiProperty() dedupeKey: string;
+
+  @ApiProperty({ type: Date }) createdAt: Date;
+
+  @ApiProperty({ type: Date }) updatedAt: Date;
+}
+
+/** `GET /orchestration-runs` 列表行；`status` 投影自 DDL 的 `state` 列。 */
+export class OrchestrationRunListItemDto {
+  @ApiProperty({ format: "uuid" }) id: string;
+
+  @ApiProperty({ format: "uuid" }) graphId: string;
+
+  @ApiProperty({ description: "run 状态（投影自 state 列）" })
+  status: OrchestrationRunState;
+
+  @ApiProperty() traceId: string;
+
+  @ApiProperty({ type: Date }) createdAt: Date;
+}
+
+/** 图列表信封：裸四键（data/total/page/pageSize），与现有 paginate 六键区分。 */
+export class OrchestrationGraphPageDto {
+  @ApiProperty({ type: [OrchestrationGraphListItemDto] })
+  data: OrchestrationGraphListItemDto[];
+
+  @ApiProperty() total: number;
+
+  @ApiProperty() page: number;
+
+  @ApiProperty() pageSize: number;
+}
+
+/** run 列表信封：裸四键（data/total/page/pageSize）。 */
+export class OrchestrationRunPageDto {
+  @ApiProperty({ type: [OrchestrationRunListItemDto] })
+  data: OrchestrationRunListItemDto[];
+
+  @ApiProperty() total: number;
+
+  @ApiProperty() page: number;
+
+  @ApiProperty() pageSize: number;
 }
