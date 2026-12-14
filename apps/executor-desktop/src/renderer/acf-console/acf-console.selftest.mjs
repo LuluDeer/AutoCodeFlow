@@ -588,7 +588,8 @@ await asyncTest('DK-04：listMyExecutors 信封内部码不穿透到「我的设
   }
 });
 
-await asyncTest('node 层配额：渲染层 startEmployeeSession 只传 prompt/title，不传 nodeId', async () => {
+// ── 桌面入口接线：员工会话走薄封装 / 旧 preload 回落 / 403-429 终态 ──────────
+await asyncTest('node 层配额：渲染层 startEmployeeSession 只传三字段，不传 nodeId/token/设备信息', async () => {
   const prevWindow = globalThis.window;
   let seen;
   globalThis.window = { electronAPI: { acfConsole: {
@@ -599,9 +600,96 @@ await asyncTest('node 层配额：渲染层 startEmployeeSession 只传 prompt/t
     check(result.sessionId === 's-1', '成功回执必须原样透传');
     check(seen.employeeId === 'emp-1' && seen.prompt === '继续' && seen.title === 'Q4',
       'prompt/title 必须去空格后透传');
-    check(!('nodeId' in seen), '渲染层不得携带 nodeId——全量 id 只由主进程注入');
-    globalThis.window = { electronAPI: { acfConsole: {} } };
-    await rejects(api.startEmployeeSession({ employeeId: 'emp-1', prompt: '继续' }), /acfConsole\.error\.bridgeMissing/);
+    check(JSON.stringify(Object.keys(seen).sort()) === JSON.stringify(['employeeId', 'prompt', 'title']),
+      '请求体有且仅有 employeeId/prompt/title 三字段');
+    for (const banned of ['nodeId', 'token', 'accessToken', 'refreshToken', 'deviceFingerprint', 'fingerprint']) {
+      check(!(banned in seen), `渲染层不得携带 ${banned}——全量 nodeId/令牌只由主进程注入`);
+    }
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+});
+
+await asyncTest('旧 preload 缺薄封装：记 warn + 可读 bridgeMissing，不 fetch / 不造扁平 API', async () => {
+  const prevWindow = globalThis.window;
+  const prevWarn = console.warn;
+  const warnings = [];
+  globalThis.window = { electronAPI: {
+    acfConsole: {},
+    // 即便旧版残留扁平同名方法也不得调用（lead 裁决 C：不开新路径）。
+    startEmployeeSession: async () => { throw new Error('legacy flat bridge must not be used'); },
+  } };
+  console.warn = (...args) => { warnings.push(args.join(' ')); };
+  try {
+    await rejects(
+      api.startEmployeeSession({ employeeId: 'emp-1', prompt: '继续' }),
+      /^acfConsole\.error\.bridgeMissing$/,
+    );
+    check(warnings.length === 1 && /startEmployeeSession.*missing/.test(warnings[0]),
+      '旧 preload 缺方法必须留一条可读 warn');
+  } finally {
+    console.warn = prevWarn;
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+});
+
+await asyncTest('403/429 终态：收敛到既有 acf-console 文案且只调用一次，不去掉 nodeId 重试', async () => {
+  const prevWindow = globalThis.window;
+  try {
+    const UUID = '3f2a1b0c-4d5e-6f70-8a91-0b2c3d4e5f60';
+    for (const raw of [
+      'HTTP 403', 'HTTP 429', '403', '429', 'quota exceeded',
+      `员工 ${UUID} 的配额已用尽（dailyRuns：3/3）`,
+      `当前用户没有员工 ${UUID} 的有效授权`,
+      '请求过于频繁，请稍后再试',
+    ]) {
+      let calls = 0;
+      globalThis.window = { electronAPI: { acfConsole: {
+        startEmployeeSession: async () => { calls += 1; return { ok: false, error: raw }; },
+      } } };
+      await rejects(
+        api.startEmployeeSession({ employeeId: 'emp-1', prompt: '继续' }),
+        /^acfConsole\.error\.employeeSessionFailed$/,
+      );
+      check(calls === 1, `403/429（${raw}）只允许调用一次，不得自动重试`);
+      check(!api.employeeSessionErrorMessage(new Error(raw)).includes(UUID),
+        `403/429（${raw}）不得把员工 UUID 渲染到错误条`);
+    }
+    // 直接 reject 同样收敛（preload 抛错路径）。
+    let rejectCalls = 0;
+    globalThis.window = { electronAPI: { acfConsole: {
+      startEmployeeSession: async () => { rejectCalls += 1; throw new Error('HTTP 429'); },
+    } } };
+    await rejects(
+      api.startEmployeeSession({ employeeId: 'emp-1', prompt: '继续' }),
+      /^acfConsole\.error\.employeeSessionFailed$/,
+    );
+    check(rejectCalls === 1, 'reject 路径同样不得重试');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+});
+
+await asyncTest('员工会话非限流错误：业务文案原样透出，登录失效走既有 auth 路径', async () => {
+  const prevWindow = globalThis.window;
+  try {
+    for (const [raw, expected] of [
+      ['无权限访问该员工', '无权限访问该员工'],
+      ['acf_console_failed', 'acfConsole.error.employeeSessionFailed'],
+      ['登录态已失效，请重新登录', '登录态已失效，请重新登录'],
+    ]) {
+      globalThis.window = { electronAPI: { acfConsole: {
+        startEmployeeSession: async () => ({ ok: false, error: raw }),
+      } } };
+      await rejects(
+        api.startEmployeeSession({ employeeId: 'emp-1', prompt: '继续' }),
+        new RegExp(`^${expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
+      );
+    }
+    check(vm.isAuthInvalidationError(new Error('登录态已失效，请重新登录')),
+      '登录失效文案必须仍被既有 isAuthInvalidationError 识别，走页面原路径');
+    check(!api.isEmployeeSessionLimitError(new Error('该设备已绑定其他账号')),
+      '节点绑定失效是终态业务错误，不得误判为限流');
   } finally {
     if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
   }

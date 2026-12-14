@@ -176,6 +176,16 @@ export const CREDENTIAL_EXEMPTION_KINDS = [
  * 两者都不做 ⇒ 守卫红（这是本守卫唯一的判据，没有别的出口）。
  */
 export const CREDENTIAL_COLUMN_EXEMPTIONS = [
+  // P4-A：`leaseFencingToken` 是 fencing token（单调租约版本号），不是凭据。
+  // 它必须能被常规查询读取以做条件写比对（ADR-053），泄露不提供鉴权能力。
+  {
+    file: "apps/admin-api/src/modules/orchestration/entities/agent-checkpoint.entity.ts",
+    property: "leaseFencingToken",
+    kind: "not-a-credential",
+    note:
+      "fencing token 是资源租约的单调版本号，用于条件写比对；不是鉴权凭据，" +
+      "泄露它不提供任何越权能力，且必须能被常规查询读取（ADR-053）。",
+  },
   // 2026-11-05（R14，ADR-030）：`tokenRotationEpoch` 是**轮换计数器**，不是凭据。
   // 名字里带 "token" 才被本守卫的启发式抓进来；它本身是一个单调 +1 的 integer，
   // 泄露它等于告诉别人「这行轮换过几次」——不构成任何鉴权能力（真正的凭据是同表的

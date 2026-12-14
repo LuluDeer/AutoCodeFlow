@@ -6688,6 +6688,141 @@
         ],
         "type": "object"
       },
+      "CreateOrchestrationEdgeDto": {
+        "properties": {
+          "branchKey": {
+            "description": "分支键（同 graph/from/to 下唯一）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Branch key (unique per graph/from/to)"
+          },
+          "condition": {
+            "description": "条件表达式（JSON 对象）",
+            "type": "object",
+            "x-i18n-en": "Condition expression (JSON object)"
+          },
+          "fromNodeId": {
+            "description": "上游节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Upstream node ID"
+          },
+          "toNodeId": {
+            "description": "下游节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Downstream node ID"
+          }
+        },
+        "required": [
+          "fromNodeId",
+          "toNodeId"
+        ],
+        "type": "object"
+      },
+      "CreateOrchestrationGraphDto": {
+        "properties": {
+          "createdBy": {
+            "description": "创建人 user id（系统写入可省略）",
+            "type": "number",
+            "x-i18n-en": "Creator user id (may be omitted for system writes)"
+          },
+          "dedupeKey": {
+            "description": "去重键（单图唯一，重复 POST 返回既有行）",
+            "maxLength": 256,
+            "type": "string",
+            "x-i18n-en": "Dedupe key (unique per graph; repeated POST returns the existing row)"
+          },
+          "name": {
+            "description": "图名称",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Graph name"
+          },
+          "ownerEmployeeId": {
+            "description": "归属员工 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Owning employee ID"
+          },
+          "spec": {
+            "description": "图规格（JSON 对象）",
+            "type": "object",
+            "x-i18n-en": "Graph spec (JSON object)"
+          },
+          "version": {
+            "description": "图版本（只增不改，>=1）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Graph version (append-only, >=1)"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "ownerEmployeeId",
+          "dedupeKey"
+        ],
+        "type": "object"
+      },
+      "CreateOrchestrationNodeDto": {
+        "properties": {
+          "config": {
+            "description": "节点配置（JSON 对象）",
+            "type": "object",
+            "x-i18n-en": "Node config (JSON object)"
+          },
+          "joinPolicy": {
+            "description": "汇合策略：全部 / 任一 / 主脑裁决（仅员工节点 / 汇合裁决可非空）",
+            "enum": [
+              "all",
+              "any",
+              "brain"
+            ],
+            "type": "string",
+            "x-i18n-en": "Join strategy: all / any / brain (non-null only for employee_node / merge_decision)"
+          },
+          "maxAttempts": {
+            "default": 1,
+            "description": "最大尝试次数（1..5，默认 1）",
+            "maximum": 5,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Max attempts (1..5, default 1)"
+          },
+          "nodeKey": {
+            "description": "图内节点键（单图唯一）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Node key within graph (unique per graph)"
+          },
+          "nodeType": {
+            "description": "节点类型（七类闭集）",
+            "enum": [
+              "script",
+              "sop",
+              "agent_run",
+              "employee_node",
+              "human_approval",
+              "wait_event",
+              "merge_decision"
+            ],
+            "type": "string",
+            "x-i18n-en": "Node type (seven-value closed set)"
+          },
+          "slaMs": {
+            "description": "节点 SLA（毫秒，>0）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Node SLA (ms, >0)"
+          }
+        },
+        "required": [
+          "nodeKey",
+          "nodeType"
+        ],
+        "type": "object"
+      },
       "CreateProjectDto": {
         "properties": {
           "description": {
@@ -15801,6 +15936,582 @@
         ],
         "type": "object"
       },
+      "OrchestrationEdgeDto": {
+        "properties": {
+          "branchKey": {
+            "description": "分支键；NULL = 默认分支",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Branch key; NULL = default branch"
+          },
+          "condition": {
+            "description": "条件表达式",
+            "type": "object",
+            "x-i18n-en": "Condition expression"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "fromNodeId": {
+            "description": "上游节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Upstream node ID"
+          },
+          "graphId": {
+            "description": "所属图 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Owning graph ID"
+          },
+          "id": {
+            "description": "边 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Edge ID"
+          },
+          "toNodeId": {
+            "description": "下游节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Downstream node ID"
+          }
+        },
+        "required": [
+          "id",
+          "graphId",
+          "fromNodeId",
+          "toNodeId",
+          "condition",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "OrchestrationGraphDto": {
+        "properties": {
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "dedupeKey": {
+            "description": "去重键",
+            "type": "string",
+            "x-i18n-en": "Dedupe key"
+          },
+          "edges": {
+            "description": "边定义（GET 详情时带出）",
+            "items": {
+              "$ref": "#/components/schemas/OrchestrationEdgeDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Edge definitions (included in GET detail)"
+          },
+          "id": {
+            "description": "图 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Graph ID"
+          },
+          "name": {
+            "description": "图名称",
+            "type": "string",
+            "x-i18n-en": "Graph name"
+          },
+          "nodes": {
+            "description": "节点定义（GET 详情时带出）",
+            "items": {
+              "$ref": "#/components/schemas/OrchestrationNodeDto"
+            },
+            "type": "array",
+            "x-i18n-en": "Node definitions (included in GET detail)"
+          },
+          "ownerEmployeeId": {
+            "description": "归属员工 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Owning employee ID"
+          },
+          "spec": {
+            "description": "图规格",
+            "type": "object",
+            "x-i18n-en": "Graph spec"
+          },
+          "status": {
+            "description": "图状态",
+            "enum": [
+              "active",
+              "archived"
+            ],
+            "type": "string",
+            "x-i18n-en": "Graph status"
+          },
+          "updatedAt": {
+            "description": "更新时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Update time"
+          },
+          "version": {
+            "description": "图版本",
+            "type": "number",
+            "x-i18n-en": "Graph version"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "ownerEmployeeId",
+          "spec",
+          "status",
+          "dedupeKey",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "OrchestrationNodeDto": {
+        "properties": {
+          "config": {
+            "description": "节点配置",
+            "type": "object",
+            "x-i18n-en": "Node config"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "graphId": {
+            "description": "所属图 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Owning graph ID"
+          },
+          "id": {
+            "description": "节点 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Node ID"
+          },
+          "joinPolicy": {
+            "description": "join 策略；NULL = 非 join 节点",
+            "enum": [
+              "all",
+              "any",
+              "brain"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Join strategy; NULL = not a join node"
+          },
+          "maxAttempts": {
+            "description": "最大尝试次数",
+            "type": "number",
+            "x-i18n-en": "Max attempts"
+          },
+          "nodeKey": {
+            "description": "图内节点键",
+            "type": "string",
+            "x-i18n-en": "Node key within graph"
+          },
+          "nodeType": {
+            "description": "节点类型",
+            "enum": [
+              "script",
+              "sop",
+              "agent_run",
+              "employee_node",
+              "human_approval",
+              "wait_event",
+              "merge_decision"
+            ],
+            "type": "string",
+            "x-i18n-en": "Node type"
+          },
+          "slaMs": {
+            "description": "节点 SLA（毫秒）；NULL = 未设置",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Node SLA (ms); NULL = unset"
+          }
+        },
+        "required": [
+          "id",
+          "graphId",
+          "nodeKey",
+          "nodeType",
+          "config",
+          "maxAttempts",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "OrchestrationNodeRunDto": {
+        "properties": {
+          "assignedCloneId": {
+            "description": "当前执行分身；NULL = 未分配",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Current executing clone; NULL = unassigned"
+          },
+          "assignedEmployeeId": {
+            "description": "当前执行员工；NULL = 未分配",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Current executing employee; NULL = unassigned"
+          },
+          "attempt": {
+            "description": "尝试序号（>=1）",
+            "type": "number",
+            "x-i18n-en": "Attempt number (>=1)"
+          },
+          "budgetAllocationId": {
+            "description": "预算分配 ID；NULL = 未预留",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Budget allocation ID; NULL = not reserved"
+          },
+          "checkpointSeq": {
+            "description": "已提交检查点序号",
+            "type": "number",
+            "x-i18n-en": "Committed checkpoint sequence"
+          },
+          "dedupeKey": {
+            "description": "节点幂等键",
+            "type": "string",
+            "x-i18n-en": "Node idempotency key"
+          },
+          "finishedAt": {
+            "description": "结束时刻；NULL = 未结束",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "End time; NULL = not finished"
+          },
+          "id": {
+            "description": "节点实例 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Node-run ID"
+          },
+          "inputSnapshot": {
+            "description": "输入快照",
+            "type": "object",
+            "x-i18n-en": "Input snapshot"
+          },
+          "joinPolicy": {
+            "description": "join 策略；NULL = 非 join 节点",
+            "enum": [
+              "all",
+              "any",
+              "brain"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Join strategy; NULL = not a join node"
+          },
+          "nodeId": {
+            "description": "节点定义 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Node definition ID"
+          },
+          "ownerUserId": {
+            "description": "当前 owner user id；NULL = 未分配",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Current owner user id; NULL = unassigned"
+          },
+          "result": {
+            "description": "节点结果；NULL = 尚无结果",
+            "nullable": true,
+            "type": "object",
+            "x-i18n-en": "Node result; NULL = no result yet"
+          },
+          "runId": {
+            "description": "所属 run ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Owning run ID"
+          },
+          "slaAt": {
+            "description": "SLA 截止时刻；NULL = 未设置",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "SLA deadline; NULL = unset"
+          },
+          "startedAt": {
+            "description": "开始时刻；NULL = 未开始",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Start time; NULL = not started"
+          },
+          "state": {
+            "description": "节点实例状态（无 pending；created = 待执行）",
+            "type": "string",
+            "x-i18n-en": "Node-run status (no pending; created = awaiting execution)"
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "nodeId",
+          "state",
+          "attempt",
+          "inputSnapshot",
+          "checkpointSeq",
+          "dedupeKey"
+        ],
+        "type": "object"
+      },
+      "OrchestrationRunDto": {
+        "properties": {
+          "contextSnapshot": {
+            "description": "上下文快照",
+            "type": "object",
+            "x-i18n-en": "Context snapshot"
+          },
+          "createdAt": {
+            "description": "创建时间",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Creation time"
+          },
+          "finishedAt": {
+            "description": "结束时刻；NULL = 未结束",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "End time; NULL = not finished"
+          },
+          "graphId": {
+            "description": "图 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Graph ID"
+          },
+          "graphVersion": {
+            "description": "锁定的图版本",
+            "type": "number",
+            "x-i18n-en": "Locked graph version"
+          },
+          "id": {
+            "description": "run ID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "启动幂等键",
+            "type": "string",
+            "x-i18n-en": "Start idempotency key"
+          },
+          "nodeRuns": {
+            "description": "全部节点实例（GET 详情时带出）",
+            "items": {
+              "$ref": "#/components/schemas/OrchestrationNodeRunDto"
+            },
+            "type": "array",
+            "x-i18n-en": "All node runs (included in GET detail)"
+          },
+          "rootWorkItemId": {
+            "description": "根工作项 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Root work item ID"
+          },
+          "startedAt": {
+            "description": "开始时刻；NULL = 未开始",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Start time; NULL = not started"
+          },
+          "state": {
+            "description": "run 状态",
+            "type": "string",
+            "x-i18n-en": "Run status"
+          },
+          "traceId": {
+            "description": "跨 run trace ID",
+            "type": "string",
+            "x-i18n-en": "Cross-run trace ID"
+          }
+        },
+        "required": [
+          "id",
+          "graphId",
+          "graphVersion",
+          "rootWorkItemId",
+          "traceId",
+          "state",
+          "idempotencyKey",
+          "contextSnapshot",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "OrchestrationTraceSpanDto": {
+        "properties": {
+          "agentRunId": {
+            "description": "关联 agent_run ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Related agent_run ID"
+          },
+          "brainVersion": {
+            "description": "主脑版本",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Brain version"
+          },
+          "cloneId": {
+            "description": "关联分身 ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Related clone ID"
+          },
+          "correlationId": {
+            "description": "ADR-048 执行谱系 correlation id",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "ADR-048 execution lineage correlation id"
+          },
+          "employeeId": {
+            "description": "关联员工 ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Related employee ID"
+          },
+          "endedAt": {
+            "description": "结束时刻；NULL = 进行中",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "End time; NULL = in progress"
+          },
+          "humanOwnerUserId": {
+            "description": "人类 owner user id",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Human owner user id"
+          },
+          "id": {
+            "description": "span ID",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "span 类型",
+            "enum": [
+              "graph.start",
+              "fork",
+              "node.start",
+              "tool.call",
+              "checkpoint.write",
+              "decision",
+              "join",
+              "intervention",
+              "node.end",
+              "graph.end"
+            ],
+            "type": "string",
+            "x-i18n-en": "Span type"
+          },
+          "managerEmployeeId": {
+            "description": "经理员工 ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Manager employee ID"
+          },
+          "nodeRunId": {
+            "description": "关联节点实例 ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Related node-run ID"
+          },
+          "parentSpanId": {
+            "description": "父 span ID；NULL = 根 span",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Parent span ID; NULL = root span"
+          },
+          "payload": {
+            "description": "脱敏结构化载荷",
+            "type": "object",
+            "x-i18n-en": "Redacted structured payload"
+          },
+          "principalId": {
+            "description": "责任主体 user id（语义不变）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Responsible principal user id (semantics unchanged)"
+          },
+          "runId": {
+            "description": "关联 run ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Related run ID"
+          },
+          "sessionId": {
+            "description": "关联会话 ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Related session ID"
+          },
+          "spanId": {
+            "description": "span ID（trace 内唯一）",
+            "type": "string",
+            "x-i18n-en": "Span ID (unique within trace)"
+          },
+          "startedAt": {
+            "description": "开始时刻",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Start time"
+          },
+          "traceId": {
+            "description": "跨 run trace ID",
+            "type": "string",
+            "x-i18n-en": "Cross-run trace ID"
+          },
+          "workItemId": {
+            "description": "关联工作项 ID",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Related work item ID"
+          }
+        },
+        "required": [
+          "id",
+          "traceId",
+          "spanId",
+          "kind",
+          "payload",
+          "startedAt"
+        ],
+        "type": "object"
+      },
       "PaginatedAppDeploymentsDto": {
         "properties": {
           "data": {
@@ -18561,6 +19272,51 @@
         "required": [
           "ticket",
           "expiresAt"
+        ],
+        "type": "object"
+      },
+      "StartOrchestrationRunDto": {
+        "properties": {
+          "contextSnapshot": {
+            "description": "上下文快照（JSON 对象）",
+            "type": "object",
+            "x-i18n-en": "Context snapshot (JSON object)"
+          },
+          "graphId": {
+            "description": "图 ID（POST /runs 兼容别名用；主路由走路径参数）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Graph ID (for POST /runs compatibility alias; main route uses path param)"
+          },
+          "graphVersion": {
+            "description": "锁定的图版本（>=1）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Locked graph version (>=1)"
+          },
+          "idempotencyKey": {
+            "description": "启动幂等键（重复 POST 返回既有 run）",
+            "maxLength": 256,
+            "type": "string",
+            "x-i18n-en": "Start idempotency key (repeated POST returns existing run)"
+          },
+          "rootWorkItemId": {
+            "description": "根工作项 ID",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Root work item ID"
+          },
+          "traceId": {
+            "description": "跨 run trace ID（入口未传时由服务生成）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Cross-run trace ID (generated by service when absent)"
+          }
+        },
+        "required": [
+          "graphVersion",
+          "rootWorkItemId",
+          "idempotencyKey"
         ],
         "type": "object"
       },
@@ -38791,6 +39547,386 @@
         ],
         "x-i18n-en": {
           "summary": "Send a test notification to the channel"
+        }
+      }
+    },
+    "/orchestration-graphs": {
+      "post": {
+        "operationId": "OrchestrationGraphController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrchestrationGraphDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationGraphDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "description": "ORCH_GRAPH_NODE_KEY_EXISTS / ORCH_GRAPH_EDGE_EXISTS"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建编排图（dedupeKey 命中则原样返回既有图）",
+        "tags": [
+          "OrchestrationGraphs"
+        ],
+        "x-i18n-en": {
+          "summary": "Create an orchestration graph (dedupeKey hit returns the existing graph verbatim)"
+        }
+      }
+    },
+    "/orchestration-graphs/{id}": {
+      "get": {
+        "operationId": "OrchestrationGraphController_getGraph",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationGraphDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_GRAPH_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "图定义 + 节点/边（可视化读模型）",
+        "tags": [
+          "OrchestrationGraphs"
+        ],
+        "x-i18n-en": {
+          "summary": "Graph definition + nodes/edges (visual read model)"
+        }
+      }
+    },
+    "/orchestration-graphs/{id}/edges": {
+      "post": {
+        "operationId": "OrchestrationGraphController_addEdge",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrchestrationEdgeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationEdgeDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_GRAPH_NOT_FOUND / ORCH_NODE_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_GRAPH_EDGE_EXISTS / ORCH_GRAPH_CYCLE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "向编排图追加一条边（同事务 advisory lock + 环检测）",
+        "tags": [
+          "OrchestrationGraphs"
+        ],
+        "x-i18n-en": {
+          "summary": "Append an edge to an orchestration graph (transactional advisory lock + cycle detection)"
+        }
+      }
+    },
+    "/orchestration-graphs/{id}/nodes": {
+      "post": {
+        "operationId": "OrchestrationGraphController_addNode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrchestrationNodeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationNodeDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_GRAPH_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_GRAPH_NODE_KEY_EXISTS"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "向编排图追加一个节点",
+        "tags": [
+          "OrchestrationGraphs"
+        ],
+        "x-i18n-en": {
+          "summary": "Append a node to an orchestration graph"
+        }
+      }
+    },
+    "/orchestration-graphs/{id}/runs": {
+      "post": {
+        "operationId": "OrchestrationGraphController_startRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartOrchestrationRunDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationRunDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_GRAPH_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_RUN_IDEMPOTENCY_CONFLICT / ORCH_GRAPH_VERSION_MISMATCH"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "按图启动一次 run（幂等键命中原样返回）",
+        "tags": [
+          "OrchestrationGraphs"
+        ],
+        "x-i18n-en": {
+          "summary": "Start a run for a graph (idempotency-key hit returns the existing run verbatim)"
+        }
+      }
+    },
+    "/orchestration-runs": {
+      "post": {
+        "operationId": "OrchestrationRunController_startRunAlias",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartOrchestrationRunDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationRunDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "description": "ORCH_RUN_IDEMPOTENCY_CONFLICT / ORCH_GRAPH_VERSION_MISMATCH"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "启动 run（兼容别名；graphId 在 body 中）",
+        "tags": [
+          "OrchestrationRuns"
+        ],
+        "x-i18n-en": {
+          "summary": "Start a run (compatibility alias; graphId in body)"
+        }
+      }
+    },
+    "/orchestration-runs/{id}": {
+      "get": {
+        "operationId": "OrchestrationRunController_getRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationRunDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_RUN_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "run 状态 + 全部 node_run",
+        "tags": [
+          "OrchestrationRuns"
+        ],
+        "x-i18n-en": {
+          "summary": "Run status + all node runs"
+        }
+      }
+    },
+    "/orchestration-runs/{id}/trace": {
+      "get": {
+        "operationId": "OrchestrationRunController_getTrace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OrchestrationTraceSpanDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_RUN_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "按 traceId 查跨 run 的 span（P4-A 只读不写）",
+        "tags": [
+          "OrchestrationRuns"
+        ],
+        "x-i18n-en": {
+          "summary": "Query cross-run spans by traceId (P4-A is read-only)"
         }
       }
     },

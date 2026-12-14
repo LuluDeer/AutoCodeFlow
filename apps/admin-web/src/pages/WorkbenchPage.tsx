@@ -12,7 +12,7 @@ import '../styles/workbench-v5.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { PageCanvas } from '../components/ui/page-kit';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
@@ -38,6 +38,7 @@ import { classifyWorkbenchError, MODEL_SETTINGS_PATH } from './workbench/error-g
 import { LAYOUT_TOKENS } from '../theme/tokens';
 import { useWorkbenchEmployee } from './workbench/useWorkbenchEmployee';
 import { useAutoGrant } from './workbench/useAutoGrant';
+import CockpitPage from './workbench/cockpit/CockpitPage';
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
 const EMPTY_STARTER: Starter = { prompt: '', kind: 'chat', cadence: 'once', token: 0 };
@@ -83,7 +84,7 @@ function workbenchSessionCounts(
   return { sessionsUnknown, sessionCount, activeCount };
 }
 
-export default function WorkbenchPage() {
+function WorkbenchChatPage() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const [railOpen, setRailOpen] = useState(false);
@@ -382,4 +383,13 @@ export default function WorkbenchPage() {
       />
     </div>
   );
+}
+
+/**
+ * 驾驶舱是 /workbench 的视图状态（P1.5 不新增一级路由）。拆成独立壳层后，
+ * 聊天主组件的所有 Hook 仍无条件执行，避免条件 Hook 与函数体超长。
+ */
+export default function WorkbenchPage() {
+  const [searchParams] = useSearchParams();
+  return searchParams.get('view') === 'cockpit' ? <CockpitPage /> : <WorkbenchChatPage />;
 }

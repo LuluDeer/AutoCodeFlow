@@ -5019,6 +5019,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orchestration-graphs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建编排图（dedupeKey 命中则原样返回既有图） */
+        post: operations["OrchestrationGraphController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-graphs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 图定义 + 节点/边（可视化读模型） */
+        get: operations["OrchestrationGraphController_getGraph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-graphs/{id}/edges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 向编排图追加一条边（同事务 advisory lock + 环检测） */
+        post: operations["OrchestrationGraphController_addEdge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-graphs/{id}/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 向编排图追加一个节点 */
+        post: operations["OrchestrationGraphController_addNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-graphs/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按图启动一次 run（幂等键命中原样返回） */
+        post: operations["OrchestrationGraphController_startRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启动 run（兼容别名；graphId 在 body 中） */
+        post: operations["OrchestrationRunController_startRunAlias"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** run 状态 + 全部 node_run */
+        get: operations["OrchestrationRunController_getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-runs/{id}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 traceId 查跨 run 的 span（P4-A 只读不写） */
+        get: operations["OrchestrationRunController_getTrace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects": {
         parameters: {
             query?: never;
@@ -9326,6 +9462,62 @@ export interface components {
              */
             scope?: "device" | "global";
         };
+        CreateOrchestrationEdgeDto: {
+            /** @description 分支键（同 graph/from/to 下唯一） */
+            branchKey?: string;
+            /** @description 条件表达式（JSON 对象） */
+            condition?: Record<string, never>;
+            /**
+             * Format: uuid
+             * @description 上游节点 ID
+             */
+            fromNodeId: string;
+            /**
+             * Format: uuid
+             * @description 下游节点 ID
+             */
+            toNodeId: string;
+        };
+        CreateOrchestrationGraphDto: {
+            /** @description 创建人 user id（系统写入可省略） */
+            createdBy?: number;
+            /** @description 去重键（单图唯一，重复 POST 返回既有行） */
+            dedupeKey: string;
+            /** @description 图名称 */
+            name: string;
+            /**
+             * Format: uuid
+             * @description 归属员工 ID
+             */
+            ownerEmployeeId: string;
+            /** @description 图规格（JSON 对象） */
+            spec?: Record<string, never>;
+            /** @description 图版本（只增不改，>=1） */
+            version: number;
+        };
+        CreateOrchestrationNodeDto: {
+            /** @description 节点配置（JSON 对象） */
+            config?: Record<string, never>;
+            /**
+             * @description 汇合策略：全部 / 任一 / 主脑裁决（仅员工节点 / 汇合裁决可非空）
+             * @enum {string}
+             */
+            joinPolicy?: "all" | "any" | "brain";
+            /**
+             * @description 最大尝试次数（1..5，默认 1）
+             * @default 1
+             */
+            maxAttempts?: number;
+            /** @description 图内节点键（单图唯一） */
+            nodeKey: string;
+            /**
+             * @description 节点类型（七类闭集）
+             * @enum {string}
+             */
+            nodeType: "script" | "sop" | "agent_run" | "employee_node" | "human_approval" | "wait_event" | "merge_decision";
+            /** @description 节点 SLA（毫秒，>0） */
+            slaMs?: number;
+        };
         CreateProjectDto: {
             /** @description 项目描述 */
             description?: string;
@@ -12633,6 +12825,302 @@ export interface components {
             /** @description false = OIDC 未配置，登录页隐藏 SSO 入口 */
             enabled: boolean;
         };
+        OrchestrationEdgeDto: {
+            /** @description 分支键；NULL = 默认分支 */
+            branchKey?: string | null;
+            /** @description 条件表达式 */
+            condition: Record<string, never>;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /**
+             * Format: uuid
+             * @description 上游节点 ID
+             */
+            fromNodeId: string;
+            /**
+             * Format: uuid
+             * @description 所属图 ID
+             */
+            graphId: string;
+            /**
+             * Format: uuid
+             * @description 边 ID
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description 下游节点 ID
+             */
+            toNodeId: string;
+        };
+        OrchestrationGraphDto: {
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 去重键 */
+            dedupeKey: string;
+            /** @description 边定义（GET 详情时带出） */
+            edges?: components["schemas"]["OrchestrationEdgeDto"][];
+            /**
+             * Format: uuid
+             * @description 图 ID
+             */
+            id: string;
+            /** @description 图名称 */
+            name: string;
+            /** @description 节点定义（GET 详情时带出） */
+            nodes?: components["schemas"]["OrchestrationNodeDto"][];
+            /**
+             * Format: uuid
+             * @description 归属员工 ID
+             */
+            ownerEmployeeId: string;
+            /** @description 图规格 */
+            spec: Record<string, never>;
+            /**
+             * @description 图状态
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /**
+             * Format: date-time
+             * @description 更新时间
+             */
+            updatedAt: string;
+            /** @description 图版本 */
+            version: number;
+        };
+        OrchestrationNodeDto: {
+            /** @description 节点配置 */
+            config: Record<string, never>;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /**
+             * Format: uuid
+             * @description 所属图 ID
+             */
+            graphId: string;
+            /**
+             * Format: uuid
+             * @description 节点 ID
+             */
+            id: string;
+            /**
+             * @description join 策略；NULL = 非 join 节点
+             * @enum {string|null}
+             */
+            joinPolicy?: "all" | "any" | "brain" | null;
+            /** @description 最大尝试次数 */
+            maxAttempts: number;
+            /** @description 图内节点键 */
+            nodeKey: string;
+            /**
+             * @description 节点类型
+             * @enum {string}
+             */
+            nodeType: "script" | "sop" | "agent_run" | "employee_node" | "human_approval" | "wait_event" | "merge_decision";
+            /** @description 节点 SLA（毫秒）；NULL = 未设置 */
+            slaMs?: number | null;
+        };
+        OrchestrationNodeRunDto: {
+            /**
+             * Format: uuid
+             * @description 当前执行分身；NULL = 未分配
+             */
+            assignedCloneId?: string | null;
+            /**
+             * Format: uuid
+             * @description 当前执行员工；NULL = 未分配
+             */
+            assignedEmployeeId?: string | null;
+            /** @description 尝试序号（>=1） */
+            attempt: number;
+            /**
+             * Format: uuid
+             * @description 预算分配 ID；NULL = 未预留
+             */
+            budgetAllocationId?: string | null;
+            /** @description 已提交检查点序号 */
+            checkpointSeq: number;
+            /** @description 节点幂等键 */
+            dedupeKey: string;
+            /**
+             * Format: date-time
+             * @description 结束时刻；NULL = 未结束
+             */
+            finishedAt?: string | null;
+            /**
+             * Format: uuid
+             * @description 节点实例 ID
+             */
+            id: string;
+            /** @description 输入快照 */
+            inputSnapshot: Record<string, never>;
+            /**
+             * @description join 策略；NULL = 非 join 节点
+             * @enum {string|null}
+             */
+            joinPolicy?: "all" | "any" | "brain" | null;
+            /**
+             * Format: uuid
+             * @description 节点定义 ID
+             */
+            nodeId: string;
+            /** @description 当前 owner user id；NULL = 未分配 */
+            ownerUserId?: number | null;
+            /** @description 节点结果；NULL = 尚无结果 */
+            result?: Record<string, never> | null;
+            /**
+             * Format: uuid
+             * @description 所属 run ID
+             */
+            runId: string;
+            /**
+             * Format: date-time
+             * @description SLA 截止时刻；NULL = 未设置
+             */
+            slaAt?: string | null;
+            /**
+             * Format: date-time
+             * @description 开始时刻；NULL = 未开始
+             */
+            startedAt?: string | null;
+            /** @description 节点实例状态（无 pending；created = 待执行） */
+            state: string;
+        };
+        OrchestrationRunDto: {
+            /** @description 上下文快照 */
+            contextSnapshot: Record<string, never>;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description 结束时刻；NULL = 未结束
+             */
+            finishedAt?: string | null;
+            /**
+             * Format: uuid
+             * @description 图 ID
+             */
+            graphId: string;
+            /** @description 锁定的图版本 */
+            graphVersion: number;
+            /**
+             * Format: uuid
+             * @description run ID
+             */
+            id: string;
+            /** @description 启动幂等键 */
+            idempotencyKey: string;
+            /** @description 全部节点实例（GET 详情时带出） */
+            nodeRuns?: components["schemas"]["OrchestrationNodeRunDto"][];
+            /**
+             * Format: uuid
+             * @description 根工作项 ID
+             */
+            rootWorkItemId: string;
+            /**
+             * Format: date-time
+             * @description 开始时刻；NULL = 未开始
+             */
+            startedAt?: string | null;
+            /** @description run 状态 */
+            state: string;
+            /** @description 跨 run trace ID */
+            traceId: string;
+        };
+        OrchestrationTraceSpanDto: {
+            /**
+             * Format: uuid
+             * @description 关联 agent_run ID
+             */
+            agentRunId?: string | null;
+            /** @description 主脑版本 */
+            brainVersion?: string | null;
+            /**
+             * Format: uuid
+             * @description 关联分身 ID
+             */
+            cloneId?: string | null;
+            /**
+             * Format: uuid
+             * @description ADR-048 执行谱系 correlation id
+             */
+            correlationId?: string | null;
+            /**
+             * Format: uuid
+             * @description 关联员工 ID
+             */
+            employeeId?: string | null;
+            /**
+             * Format: date-time
+             * @description 结束时刻；NULL = 进行中
+             */
+            endedAt?: string | null;
+            /** @description 人类 owner user id */
+            humanOwnerUserId?: number | null;
+            /**
+             * Format: uuid
+             * @description span ID
+             */
+            id: string;
+            /**
+             * @description span 类型
+             * @enum {string}
+             */
+            kind: "graph.start" | "fork" | "node.start" | "tool.call" | "checkpoint.write" | "decision" | "join" | "intervention" | "node.end" | "graph.end";
+            /**
+             * Format: uuid
+             * @description 经理员工 ID
+             */
+            managerEmployeeId?: string | null;
+            /**
+             * Format: uuid
+             * @description 关联节点实例 ID
+             */
+            nodeRunId?: string | null;
+            /** @description 父 span ID；NULL = 根 span */
+            parentSpanId?: string | null;
+            /** @description 脱敏结构化载荷 */
+            payload: Record<string, never>;
+            /** @description 责任主体 user id（语义不变） */
+            principalId?: number | null;
+            /**
+             * Format: uuid
+             * @description 关联 run ID
+             */
+            runId?: string | null;
+            /**
+             * Format: uuid
+             * @description 关联会话 ID
+             */
+            sessionId?: string | null;
+            /** @description span ID（trace 内唯一） */
+            spanId: string;
+            /**
+             * Format: date-time
+             * @description 开始时刻
+             */
+            startedAt: string;
+            /** @description 跨 run trace ID */
+            traceId: string;
+            /**
+             * Format: uuid
+             * @description 关联工作项 ID
+             */
+            workItemId?: string | null;
+        };
         PaginatedAppDeploymentsDto: {
             data: components["schemas"]["AppDeploymentResponseDto"][];
             total: number;
@@ -13608,6 +14096,26 @@ export interface components {
             expiresAt: string;
             /** @description SSE 专用短效票据；作为 ?ticket= 查询串使用，30 秒后失效，且只在三条 /stream 路由上被读取 */
             ticket: string;
+        };
+        StartOrchestrationRunDto: {
+            /** @description 上下文快照（JSON 对象） */
+            contextSnapshot?: Record<string, never>;
+            /**
+             * Format: uuid
+             * @description 图 ID（POST /runs 兼容别名用；主路由走路径参数）
+             */
+            graphId?: string;
+            /** @description 锁定的图版本（>=1） */
+            graphVersion: number;
+            /** @description 启动幂等键（重复 POST 返回既有 run） */
+            idempotencyKey: string;
+            /**
+             * Format: uuid
+             * @description 根工作项 ID
+             */
+            rootWorkItemId: string;
+            /** @description 跨 run trace ID（入口未传时由服务生成） */
+            traceId?: string;
         };
         SuggestScheduleResponseDto: {
             currentCron: string | null;
@@ -23674,6 +24182,267 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ChannelTestResponseDto"];
                 };
+            };
+        };
+    };
+    OrchestrationGraphController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestrationGraphDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationGraphDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NODE_KEY_EXISTS / ORCH_GRAPH_EDGE_EXISTS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationGraphController_getGraph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationGraphDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationGraphController_addEdge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestrationEdgeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationEdgeDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NOT_FOUND / ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_GRAPH_EDGE_EXISTS / ORCH_GRAPH_CYCLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationGraphController_addNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestrationNodeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationNodeDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_GRAPH_NODE_KEY_EXISTS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationGraphController_startRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartOrchestrationRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationRunDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_RUN_IDEMPOTENCY_CONFLICT / ORCH_GRAPH_VERSION_MISMATCH */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationRunController_startRunAlias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartOrchestrationRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationRunDto"];
+                };
+            };
+            /** @description ORCH_RUN_IDEMPOTENCY_CONFLICT / ORCH_GRAPH_VERSION_MISMATCH */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationRunController_getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationRunDto"];
+                };
+            };
+            /** @description ORCH_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationRunController_getTrace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationTraceSpanDto"][];
+                };
+            };
+            /** @description ORCH_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

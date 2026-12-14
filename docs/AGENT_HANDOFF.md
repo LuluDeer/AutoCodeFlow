@@ -13,6 +13,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · 第九批并发：P4 ADR/图模型 + 驾驶舱 + 记忆归档 UI + 桌面入口）
+
+- **范围**。4+1 个并发切片：P4 前置 ADR（049~053）、P1.5 驾驶舱四面板、员工详情 role 记忆/会话归档只读 Tab、桌面 renderer 入口收敛，以及前置 ADR 解锁后的 P4-A 图模型/DDL。lead 统一集成生成物与门禁。
+- **P4 ADR**：[ADR-049](adr/adr-049-agent-checkpoint.md) 明确 agent 节点检查点必须单列前置能力（现有 resume/replay 只是事件重放，未交付前 P4-B 不得开工）；ADR-050 显式图/边表与 Task.dependencies 解耦；ADR-051 fork 快照与 join `all|any|brain`；ADR-052 trace 与 ADR-048 correlation 对齐且不写敏感 payload；ADR-053 接管/改派需授权+fencing+审计。全 Accepted，docs 8/8。
+- **P4-A**：迁移 **243~246** 落 11 表/21 索引/3 内联 UNIQUE，零回填/零 ALTER/up-down 幂等；新 `orchestration` 模块提供图 CRUD（成环 409 `ORCH_GRAPH_CYCLE`）、run 启动（root `node_run` state=`created`，**不执行**）、run/trace 只读；真 PG 6/6 + 全套 34/34；既有 task DAG 快照不变。9 个 `ORCH_*` 错误码，码表 514→523。
+- **P1.5 驾驶舱**：现有 `/workbench` 路由内 `?view=cockpit&section=clones|decisions|work-items|org`，四面板独立加载/错误/空态；响应式 200px 导航→1023 tab→768 Select；筛选/页码写 URL；cockpit 7/7 + workbench 既有 13/13。`WorkbenchPage` 拆薄 wrapper 消除条件 Hook 与 size-caps。
+- **员工详情 UI**：新增 role 记忆与会话归档两个只读 Tab（搜索/分页/详情抽屉/403 空态），types 全从生成 schema 派生；employee-detail 相关 39/39。
+- **桌面入口**：renderer 员工会话收敛到 `acfConsole.startEmployeeSession`（仅 employeeId/prompt/title，禁 nodeId/token/设备字段）；旧 preload 缺方法时 warn+bridgeMissing（裁决 C），不开 fetch；403/429 统一错误文案不重试；renderer selftest 35/35。
+- **验证**。新后端 suites **115/115**；employee e2e **28/159**；`make check` **14/14**、`check:precommit` **4/4**、全仓 guard **149/149**、迁移 **202/202**（下一号 247）、错误码 **523**、OpenAPI **385 路径**、interface-maps 49 前缀/63 controller、atlas 202 迁移、api-reference/error-i18n/route-authz/size-caps 全绿。
+- **明确残余**。① P4-B 节点运行时/检查点/租约/预算/队列未开工（ADR-049 门禁）；② P4-C 可视化与浏览器验收未做；③ 驾驶舱/记忆/归档 UI 仅组件单测，未做真浏览器/四档视口截图；④ 桌面无真实 Electron + 真后端联调；⑤ 成本事件仍无只读 API/报表。
+- **下一优先级**。P4-B（检查点原子性 + 节点派发，先过 ADR-049 门禁）→ P4-C 编排图可视化/人工接管 → P1.5 真浏览器四档视口验收 → 桌面入口按钮接线与真机联调。
+
+---
+
 ## 本次交接（2026-12-14 · 五切片并发：P1.5 UI / 归档 / node 客户端 / 预算自动化 / P4 任务书）
 
 - **范围**。按用户「多 agent 多任务快速推进」要求，5 个文件边界互斥的 agent 并发：中台配额层管理 UI、会话归档后端、桌面 personal node 接线、工作项预算自动化、P4 编排任务书。lead 只做契约/集成/门禁。

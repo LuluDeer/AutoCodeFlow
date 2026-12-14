@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**61** 个 controller 文件，**47** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**63** 个 controller 文件，**49** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -169,6 +169,21 @@ P2 的 ADMIN-only 后端面：`business_object` 只承载对象身份、归属�
 | GET | `/employee-session-archives/:id` | JWT | 详情（owner/ADMIN；其他 404 `EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND`） |
 | POST | `/employee-work-items/:id/budget-reserve` | JWT+ADMIN | 绑定预算真扣 reserved 并写成本事件 |
 | POST | `/employee-work-items/:id/budget-settle` | JWT+ADMIN | 结算预算 reserved→settled 并写成本事件 |
+
+## P4 编排图（orchestration，P4-A 图模型）
+
+P4-A 只落图定义与 run 实例，不执行节点（节点运行时属 P4-B）。写面 ADMIN，读面 JWT。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration-graphs` | JWT+ADMIN | 创建图（dedupeKey 命中原样返回既有图） |
+| POST | `/orchestration-graphs/:id/nodes` | JWT+ADMIN | 追加节点（七类闭集） |
+| POST | `/orchestration-graphs/:id/edges` | JWT+ADMIN | 追加显式边（成环 409 `ORCH_GRAPH_CYCLE`） |
+| GET | `/orchestration-graphs/:id` | JWT | 图定义 + 节点/边读模型 |
+| POST | `/orchestration-graphs/:id/runs` | JWT+ADMIN | 启动 run（幂等；仅落 root `node_run`） |
+| POST | `/orchestration-runs` | JWT+ADMIN | 兼容别名（graphId 在 body） |
+| GET | `/orchestration-runs/:id` | JWT | run 状态 + 全部 node_run |
+| GET | `/orchestration-runs/:id/trace` | JWT | 按 traceId 查跨 run span（P4-A 只读不写） |
 
 ## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
 

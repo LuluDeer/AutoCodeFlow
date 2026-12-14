@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 440 个操作，覆盖 377 个路径。
+共 448 个操作，覆盖 385 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1989,6 +1989,14 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/notification/silences` | 创建通知静默 |
 | DELETE | `/notification/silences/{id}` | 移除通知静默 |
 | POST | `/notification/test` | 向渠道发送测试通知 |
+| POST | `/orchestration-graphs` | 创建编排图（dedupeKey 命中则原样返回既有图） |
+| GET | `/orchestration-graphs/{id}` | 图定义 + 节点/边（可视化读模型） |
+| POST | `/orchestration-graphs/{id}/edges` | 向编排图追加一条边（同事务 advisory lock + 环检测） |
+| POST | `/orchestration-graphs/{id}/nodes` | 向编排图追加一个节点 |
+| POST | `/orchestration-graphs/{id}/runs` | 按图启动一次 run（幂等键命中原样返回） |
+| POST | `/orchestration-runs` | 启动 run（兼容别名；graphId 在 body 中） |
+| GET | `/orchestration-runs/{id}` | run 状态 + 全部 node_run |
+| GET | `/orchestration-runs/{id}/trace` | 按 traceId 查跨 run 的 span（P4-A 只读不写） |
 | GET | `/projects` | 列出调用者可访问的项目（q 按名称/描述关键字过滤） |
 | POST | `/projects` | 创建项目（ADMIN） |
 | DELETE | `/projects/{id}` | - |

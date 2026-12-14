@@ -1,0 +1,514 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+  IsIn,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+} from "class-validator";
+
+import {
+  ORCHESTRATION_GRAPH_STATUSES,
+  type OrchestrationGraphStatus,
+} from "../entities/orchestration-graph.entity";
+import {
+  JOIN_POLICIES,
+  ORCHESTRATION_NODE_TYPES,
+  type JoinPolicy,
+  type OrchestrationNodeType,
+} from "../entities/orchestration-node.entity";
+import type { OrchestrationNodeRunState } from "../entities/orchestration-node-run.entity";
+import type { OrchestrationRunState } from "../entities/orchestration-run.entity";
+import {
+  TRACE_SPAN_KINDS,
+  type TraceSpanKind,
+} from "../entities/orchestration-trace-span.entity";
+
+/**
+ * P4-A · 编排模块全部请求 / 响应 DTO（集中一文件，便于 service / controller 共享签名）。
+ *
+ * 值域校验用 `@IsIn([...CONST])` 指向实体的 `as const` 元组：TS 侧仍是字符串
+ * 联合类型（可直接写 `"agent_run"` 字面量），Swagger 侧用 `enum` 暴露闭集。
+ */
+
+// ── 请求 DTO ──────────────────────────────────────────────────────────────
+
+export class CreateOrchestrationGraphDto {
+  @ApiProperty({ description: "图名称", maxLength: 128 })
+  @IsString()
+  @MaxLength(128)
+  name: string;
+
+  @ApiProperty({ description: "图版本（只增不改，>=1）", minimum: 1 })
+  @IsInt()
+  @Min(1)
+  version: number;
+
+  @ApiProperty({ format: "uuid", description: "归属员工 ID" })
+  @IsUUID()
+  ownerEmployeeId: string;
+
+  @ApiProperty({
+    description: "去重键（单图唯一，重复 POST 返回既有行）",
+    maxLength: 256,
+  })
+  @IsString()
+  @MaxLength(256)
+  dedupeKey: string;
+
+  @ApiPropertyOptional({ description: "图规格（JSON 对象）" })
+  @IsOptional()
+  @IsObject()
+  spec?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ description: "创建人 user id（系统写入可省略）" })
+  @IsOptional()
+  @IsInt()
+  createdBy?: number;
+}
+
+export class CreateOrchestrationNodeDto {
+  @ApiProperty({ description: "图内节点键（单图唯一）", maxLength: 64 })
+  @IsString()
+  @MaxLength(64)
+  nodeKey: string;
+
+  @ApiProperty({
+    description: "节点类型（七类闭集）",
+    enum: [...ORCHESTRATION_NODE_TYPES],
+  })
+  @IsIn([...ORCHESTRATION_NODE_TYPES])
+  nodeType: OrchestrationNodeType;
+
+  @ApiPropertyOptional({
+    description:
+      "汇合策略：全部 / 任一 / 主脑裁决（仅员工节点 / 汇合裁决可非空）",
+    enum: [...JOIN_POLICIES],
+  })
+  @IsOptional()
+  @IsIn([...JOIN_POLICIES])
+  joinPolicy?: JoinPolicy;
+
+  @ApiPropertyOptional({ description: "节点配置（JSON 对象）" })
+  @IsOptional()
+  @IsObject()
+  config?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ description: "节点 SLA（毫秒，>0）", minimum: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  slaMs?: number;
+
+  @ApiPropertyOptional({
+    description: "最大尝试次数（1..5，默认 1）",
+    minimum: 1,
+    maximum: 5,
+    default: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  maxAttempts?: number;
+}
+
+export class CreateOrchestrationEdgeDto {
+  @ApiProperty({ format: "uuid", description: "上游节点 ID" })
+  @IsUUID()
+  fromNodeId: string;
+
+  @ApiProperty({ format: "uuid", description: "下游节点 ID" })
+  @IsUUID()
+  toNodeId: string;
+
+  @ApiPropertyOptional({
+    description: "分支键（同 graph/from/to 下唯一）",
+    maxLength: 64,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  branchKey?: string;
+
+  @ApiPropertyOptional({ description: "条件表达式（JSON 对象）" })
+  @IsOptional()
+  @IsObject()
+  condition?: Record<string, unknown>;
+}
+
+export class StartOrchestrationRunDto {
+  /**
+   * 兼容别名：主路由 `POST /orchestration-graphs/:id/runs` 从路径取 graphId；
+   * 任务书 §4.1 的 `POST /runs` 走 body。两者共用同一 service.startRun。
+   */
+  @ApiProperty({
+    format: "uuid",
+    required: false,
+    description: "图 ID（POST /runs 兼容别名用；主路由走路径参数）",
+  })
+  @IsOptional()
+  @IsUUID()
+  graphId?: string;
+
+  @ApiProperty({ description: "锁定的图版本（>=1）", minimum: 1 })
+  @IsInt()
+  @Min(1)
+  graphVersion: number;
+
+  @ApiProperty({ format: "uuid", description: "根工作项 ID" })
+  @IsUUID()
+  rootWorkItemId: string;
+
+  @ApiProperty({
+    description: "启动幂等键（重复 POST 返回既有 run）",
+    maxLength: 256,
+  })
+  @IsString()
+  @MaxLength(256)
+  idempotencyKey: string;
+
+  @ApiPropertyOptional({
+    description: "跨 run trace ID（入口未传时由服务生成）",
+    maxLength: 128,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  traceId?: string;
+
+  @ApiPropertyOptional({ description: "上下文快照（JSON 对象）" })
+  @IsOptional()
+  @IsObject()
+  contextSnapshot?: Record<string, unknown>;
+}
+
+// ── 响应 DTO ──────────────────────────────────────────────────────────────
+
+export class OrchestrationNodeDto {
+  @ApiProperty({ format: "uuid", description: "节点 ID" }) id: string;
+
+  @ApiProperty({ format: "uuid", description: "所属图 ID" }) graphId: string;
+
+  @ApiProperty({ description: "图内节点键" }) nodeKey: string;
+
+  @ApiProperty({ description: "节点类型", enum: [...ORCHESTRATION_NODE_TYPES] })
+  nodeType: OrchestrationNodeType;
+
+  @ApiPropertyOptional({
+    description: "join 策略；NULL = 非 join 节点",
+    enum: [...JOIN_POLICIES],
+    nullable: true,
+  })
+  joinPolicy: JoinPolicy | null;
+
+  @ApiProperty({ description: "节点配置" }) config: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description: "节点 SLA（毫秒）；NULL = 未设置",
+    nullable: true,
+  })
+  slaMs: number | null;
+
+  @ApiProperty({ description: "最大尝试次数" }) maxAttempts: number;
+
+  @ApiProperty({ type: Date, description: "创建时间" }) createdAt: Date;
+}
+
+export class OrchestrationEdgeDto {
+  @ApiProperty({ format: "uuid", description: "边 ID" }) id: string;
+
+  @ApiProperty({ format: "uuid", description: "所属图 ID" }) graphId: string;
+
+  @ApiProperty({ format: "uuid", description: "上游节点 ID" })
+  fromNodeId: string;
+
+  @ApiProperty({ format: "uuid", description: "下游节点 ID" }) toNodeId: string;
+
+  @ApiPropertyOptional({
+    description: "分支键；NULL = 默认分支",
+    nullable: true,
+  })
+  branchKey: string | null;
+
+  @ApiProperty({ description: "条件表达式" }) condition: Record<
+    string,
+    unknown
+  >;
+
+  @ApiProperty({ type: Date, description: "创建时间" }) createdAt: Date;
+}
+
+export class OrchestrationGraphDto {
+  @ApiProperty({ format: "uuid", description: "图 ID" }) id: string;
+
+  @ApiProperty({ description: "图名称" }) name: string;
+
+  @ApiProperty({ description: "图版本" }) version: number;
+
+  @ApiProperty({ format: "uuid", description: "归属员工 ID" })
+  ownerEmployeeId: string;
+
+  @ApiProperty({ description: "图规格" }) spec: Record<string, unknown>;
+
+  @ApiProperty({
+    description: "图状态",
+    enum: [...ORCHESTRATION_GRAPH_STATUSES],
+  })
+  status: OrchestrationGraphStatus;
+
+  @ApiProperty({ description: "去重键" }) dedupeKey: string;
+
+  @ApiProperty({ type: Date, description: "创建时间" }) createdAt: Date;
+
+  @ApiProperty({ type: Date, description: "更新时间" }) updatedAt: Date;
+
+  @ApiPropertyOptional({
+    type: () => [OrchestrationNodeDto],
+    description: "节点定义（GET 详情时带出）",
+  })
+  nodes?: OrchestrationNodeDto[];
+
+  @ApiPropertyOptional({
+    type: () => [OrchestrationEdgeDto],
+    description: "边定义（GET 详情时带出）",
+  })
+  edges?: OrchestrationEdgeDto[];
+}
+
+export class OrchestrationNodeRunDto {
+  @ApiProperty({ format: "uuid", description: "节点实例 ID" }) id: string;
+
+  @ApiProperty({ format: "uuid", description: "所属 run ID" }) runId: string;
+
+  @ApiProperty({ format: "uuid", description: "节点定义 ID" }) nodeId: string;
+
+  @ApiProperty({ description: "节点实例状态（无 pending；created = 待执行）" })
+  state: OrchestrationNodeRunState;
+
+  @ApiProperty({ description: "尝试序号（>=1）" }) attempt: number;
+
+  @ApiPropertyOptional({
+    description: "join 策略；NULL = 非 join 节点",
+    enum: [...JOIN_POLICIES],
+    nullable: true,
+  })
+  joinPolicy: JoinPolicy | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "当前执行员工；NULL = 未分配",
+    nullable: true,
+  })
+  assignedEmployeeId: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "当前执行分身；NULL = 未分配",
+    nullable: true,
+  })
+  assignedCloneId: string | null;
+
+  @ApiPropertyOptional({
+    description: "当前 owner user id；NULL = 未分配",
+    nullable: true,
+  })
+  ownerUserId: number | null;
+
+  @ApiProperty({ description: "输入快照" }) inputSnapshot: Record<
+    string,
+    unknown
+  >;
+
+  @ApiPropertyOptional({
+    description: "节点结果；NULL = 尚无结果",
+    nullable: true,
+  })
+  result: Record<string, unknown> | null;
+
+  @ApiProperty({ description: "已提交检查点序号" }) checkpointSeq: number;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "预算分配 ID；NULL = 未预留",
+    nullable: true,
+  })
+  budgetAllocationId: string | null;
+
+  @ApiProperty({ description: "节点幂等键" }) dedupeKey: string;
+
+  @ApiPropertyOptional({
+    type: Date,
+    description: "SLA 截止时刻；NULL = 未设置",
+    nullable: true,
+  })
+  slaAt: Date | null;
+
+  @ApiPropertyOptional({
+    type: Date,
+    description: "开始时刻；NULL = 未开始",
+    nullable: true,
+  })
+  startedAt: Date | null;
+
+  @ApiPropertyOptional({
+    type: Date,
+    description: "结束时刻；NULL = 未结束",
+    nullable: true,
+  })
+  finishedAt: Date | null;
+}
+
+export class OrchestrationRunDto {
+  @ApiProperty({ format: "uuid", description: "run ID" }) id: string;
+
+  @ApiProperty({ format: "uuid", description: "图 ID" }) graphId: string;
+
+  @ApiProperty({ description: "锁定的图版本" }) graphVersion: number;
+
+  @ApiProperty({ format: "uuid", description: "根工作项 ID" })
+  rootWorkItemId: string;
+
+  @ApiProperty({ description: "跨 run trace ID" }) traceId: string;
+
+  @ApiProperty({ description: "run 状态" }) state: OrchestrationRunState;
+
+  @ApiProperty({ description: "启动幂等键" }) idempotencyKey: string;
+
+  @ApiProperty({ description: "上下文快照" }) contextSnapshot: Record<
+    string,
+    unknown
+  >;
+
+  @ApiPropertyOptional({
+    type: Date,
+    description: "开始时刻；NULL = 未开始",
+    nullable: true,
+  })
+  startedAt: Date | null;
+
+  @ApiPropertyOptional({
+    type: Date,
+    description: "结束时刻；NULL = 未结束",
+    nullable: true,
+  })
+  finishedAt: Date | null;
+
+  @ApiProperty({ type: Date, description: "创建时间" }) createdAt: Date;
+
+  @ApiPropertyOptional({
+    type: () => [OrchestrationNodeRunDto],
+    description: "全部节点实例（GET 详情时带出）",
+  })
+  nodeRuns?: OrchestrationNodeRunDto[];
+}
+
+export class OrchestrationTraceSpanDto {
+  @ApiProperty({ format: "uuid", description: "span ID" }) id: string;
+
+  @ApiProperty({ description: "跨 run trace ID" }) traceId: string;
+
+  @ApiProperty({ description: "span ID（trace 内唯一）" }) spanId: string;
+
+  @ApiPropertyOptional({
+    description: "父 span ID；NULL = 根 span",
+    nullable: true,
+  })
+  parentSpanId: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "关联 run ID",
+    nullable: true,
+  })
+  runId: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "关联节点实例 ID",
+    nullable: true,
+  })
+  nodeRunId: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "关联 agent_run ID",
+    nullable: true,
+  })
+  agentRunId: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "关联会话 ID",
+    nullable: true,
+  })
+  sessionId: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "关联工作项 ID",
+    nullable: true,
+  })
+  workItemId: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "关联员工 ID",
+    nullable: true,
+  })
+  employeeId: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "关联分身 ID",
+    nullable: true,
+  })
+  cloneId: string | null;
+
+  @ApiPropertyOptional({
+    description: "责任主体 user id（语义不变）",
+    nullable: true,
+  })
+  principalId: number | null;
+
+  @ApiPropertyOptional({ description: "主脑版本", nullable: true })
+  brainVersion: string | null;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "经理员工 ID",
+    nullable: true,
+  })
+  managerEmployeeId: string | null;
+
+  @ApiPropertyOptional({ description: "人类 owner user id", nullable: true })
+  humanOwnerUserId: number | null;
+
+  @ApiProperty({ description: "span 类型", enum: [...TRACE_SPAN_KINDS] })
+  kind: TraceSpanKind;
+
+  @ApiProperty({ description: "脱敏结构化载荷" }) payload: Record<
+    string,
+    unknown
+  >;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "ADR-048 执行谱系 correlation id",
+    nullable: true,
+  })
+  correlationId: string | null;
+
+  @ApiProperty({ type: Date, description: "开始时刻" }) startedAt: Date;
+
+  @ApiPropertyOptional({
+    type: Date,
+    description: "结束时刻；NULL = 进行中",
+    nullable: true,
+  })
+  endedAt: Date | null;
+}

@@ -1120,6 +1120,42 @@
           "status": 404
         },
         {
+          "code": "ORCH_GRAPH_CYCLE",
+          "status": 409
+        },
+        {
+          "code": "ORCH_GRAPH_EDGE_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "ORCH_GRAPH_NO_ROOT",
+          "status": 422
+        },
+        {
+          "code": "ORCH_GRAPH_NODE_KEY_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "ORCH_GRAPH_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ORCH_GRAPH_VERSION_MISMATCH",
+          "status": 409
+        },
+        {
+          "code": "ORCH_NODE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ORCH_RUN_IDEMPOTENCY_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "ORCH_RUN_NOT_FOUND",
+          "status": 404
+        },
+        {
           "code": "RATE_LIMITED",
           "status": 429
         },

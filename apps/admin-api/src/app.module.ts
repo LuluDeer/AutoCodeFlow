@@ -133,6 +133,8 @@ import { SessionArchiveModule } from "./modules/employee/session-archive/session
 // Phase 1 切片 4a/5：节点（设备/工位）与私人记忆——与 employee 同属数字员工域。
 import { NodeModule } from "./modules/node/node.module";
 import { MemoryModule } from "./modules/memory/memory.module";
+// P4-A：显式编排图/边/运行/检查点/trace（独立模块，直接装配，不动既有模块）。
+import { OrchestrationModule } from "./modules/orchestration/orchestration.module";
 
 @Module({
   imports: [
@@ -883,6 +885,7 @@ import { MemoryModule } from "./modules/memory/memory.module";
     UserNotificationModule,
     NodeModule,
     MemoryModule,
+    OrchestrationModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

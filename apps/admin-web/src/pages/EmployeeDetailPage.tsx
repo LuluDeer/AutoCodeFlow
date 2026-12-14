@@ -36,6 +36,8 @@ import {
 } from './employee-detail/EmployeeDetailTabPanels';
 import EmployeeWorkItemsTab from './employee-detail/EmployeeWorkItemsTab';
 import EmployeeOrgTab from './employee-detail/EmployeeOrgTab';
+import EmployeeRoleMemoriesPanel from './employee-detail/EmployeeRoleMemoriesPanel';
+import EmployeeSessionArchivesPanel from './employee-detail/EmployeeSessionArchivesPanel';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/detail-pages-v5.css';
@@ -43,7 +45,7 @@ import '../styles/detail-pages-v5.css';
 
 /**
  * S4：员工详情按用户任务收敛为 Tab（概览 / 授权与权限 / 工作项 / 组织 /
- * 运行与使用 / 审计与记忆）。工作项与组织为 P3-UI 只读视图，各自在面板内取数。
+ * 运行与使用 / 审计与记忆 / 岗位共享记忆 / 会话归档）。只读面板各自在面板内取数。
  * Tab 状态写进 URL `?tab=`，与 settings/index.tsx、ExecutionDetailPage 同源；
  * 非法值回退默认概览，刷新/深链/前进后退均保留。
  */
@@ -55,6 +57,8 @@ const EMP_DETAIL_TABS = [
   'org',
   'usage',
   'audit',
+  'roleMemories',
+  'archives',
 ] as const;
 type EmployeeDetailTabKey = (typeof EMP_DETAIL_TABS)[number];
 
@@ -64,7 +68,7 @@ function normalizeEmployeeDetailTab(raw: string | null): EmployeeDetailTabKey {
     : EMP_DETAIL_TAB_DEFAULT;
 }
 
-/** 员工详情：6 个 Tab 组织基本信息/版本、授权与权限、工作项、组织、运行与使用、审计与记忆。 */
+/** 员工详情：8 个 Tab 组织基本信息/版本、授权与权限、工作项、组织、运行与使用、审计与记忆、岗位记忆与会话归档。 */
 export default function EmployeeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const nav = useNavigate();
@@ -318,6 +322,20 @@ export default function EmployeeDetailPage() {
       key: 'audit',
       label: t('empDetail.tab.audit'),
       children: id ? <EmployeeAuditTab employeeId={id} /> : null,
+    },
+    {
+      key: 'roleMemories',
+      label: t('empDetail.tab.roleMemories'),
+      children: id ? (
+        <EmployeeRoleMemoriesPanel key={`role-memories-${id}`} employeeId={id} />
+      ) : null,
+    },
+    {
+      key: 'archives',
+      label: t('empDetail.tab.archives'),
+      children: id ? (
+        <EmployeeSessionArchivesPanel key={`archives-${id}`} employeeId={id} />
+      ) : null,
     },
   ];
 

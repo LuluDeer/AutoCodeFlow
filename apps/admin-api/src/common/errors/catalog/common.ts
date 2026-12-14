@@ -199,4 +199,56 @@ export const COMMON_CODES = {
     zh: "资源租约不存在",
     en: "Resource lease not found",
   },
+  /**
+   * P4-A · 编排图/节点/运行的图定义与运行实例错误码。
+   *
+   * 全部为 append-only：不改既有码的状态码与文案语义。文案自足（不裸码、
+   * 不留未替换占位符），裸 API / CLI / 日志 / 落库字段消费者可直接读 `message`。
+   * `ORCH_GRAPH_CYCLE` 按 lead 最新裁决为 **409**（任务书正文的 400 已作废）。
+   */
+  ORCH_GRAPH_NOT_FOUND: {
+    status: 404,
+    zh: "编排图不存在",
+    en: "Orchestration graph not found",
+  },
+  ORCH_NODE_NOT_FOUND: {
+    status: 404,
+    zh: "编排节点不存在或不属于该图",
+    en: "Orchestration node not found or does not belong to the graph",
+  },
+  ORCH_GRAPH_CYCLE: {
+    status: 409,
+    zh: "编排图存在环，拒绝写入该边",
+    en: "The orchestration graph would contain a cycle; edge write rejected",
+  },
+  ORCH_GRAPH_NODE_KEY_EXISTS: {
+    status: 409,
+    zh: "编排图内节点键已存在",
+    en: "The node key already exists in this orchestration graph",
+  },
+  ORCH_GRAPH_EDGE_EXISTS: {
+    status: 409,
+    zh: "编排图中该边已存在",
+    en: "The edge already exists in this orchestration graph",
+  },
+  ORCH_RUN_NOT_FOUND: {
+    status: 404,
+    zh: "编排运行不存在",
+    en: "Orchestration run not found",
+  },
+  ORCH_RUN_IDEMPOTENCY_CONFLICT: {
+    status: 409,
+    zh: "编排运行的幂等键已被使用",
+    en: "The orchestration run idempotency key has already been used",
+  },
+  ORCH_GRAPH_VERSION_MISMATCH: {
+    status: 409,
+    zh: "编排图版本与请求版本不匹配",
+    en: "The orchestration graph version does not match the requested version",
+  },
+  ORCH_GRAPH_NO_ROOT: {
+    status: 422,
+    zh: "编排图没有根节点，无法启动运行",
+    en: "The orchestration graph has no root node; a run cannot be started",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

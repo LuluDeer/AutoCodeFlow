@@ -1,0 +1,437 @@
+import { randomUUID } from "node:crypto";
+
+import { Injectable } from "@nestjs/common";
+import { DataSource, EntityManager, type Repository } from "typeorm";
+
+import { AppError } from "../../common/errors/app-error";
+import { ErrorCode } from "../../common/errors/error-codes";
+import {
+  type CreateOrchestrationEdgeDto,
+  type CreateOrchestrationGraphDto,
+  type CreateOrchestrationNodeDto,
+  type OrchestrationEdgeDto,
+  type OrchestrationGraphDto,
+  type OrchestrationNodeDto,
+  type OrchestrationNodeRunDto,
+  type OrchestrationRunDto,
+  type OrchestrationTraceSpanDto,
+  type StartOrchestrationRunDto,
+} from "./dto/orchestration.dto";
+import { OrchestrationEdge } from "./entities/orchestration-edge.entity";
+import { OrchestrationGraph } from "./entities/orchestration-graph.entity";
+import {
+  JOIN_POLICIES,
+  ORCHESTRATION_NODE_TYPES,
+  OrchestrationNode,
+  type JoinPolicy,
+  type OrchestrationNodeType,
+} from "./entities/orchestration-node.entity";
+import { OrchestrationNodeRun } from "./entities/orchestration-node-run.entity";
+import { OrchestrationRun } from "./entities/orchestration-run.entity";
+import { OrchestrationTraceSpan } from "./entities/orchestration-trace-span.entity";
+
+/** 图级 advisory lock 的 key 前缀（与 ADR-050 口径一致）。 */
+const GRAPH_LOCK_PREFIX = "orchgraph:";
+const GRAPH_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
+
+/**
+ * P4-A 编排图定义与运行实例的服务面。
+ *
+ * 只注入 DataSource（仓储按调用时 `getRepository` 取），构造参数恒为 1。
+ * 严格边界：本服务**只写** graph / node / edge / run / node_run 五张表；
+ * 绝不写 employee_node / agent_run / checkpoint / trace span，不入队，
+ * 不调用 agent / employee / lease / budget 的任何服务。trace 读面只读既有 span。
+ */
+@Injectable()
+export class OrchestrationService {
+  constructor(private readonly dataSource: DataSource) {}
+
+  private graphs(): Repository<OrchestrationGraph> {
+    return this.dataSource.getRepository(OrchestrationGraph);
+  }
+
+  private nodes(manager?: EntityManager): Repository<OrchestrationNode> {
+    return manager
+      ? manager.getRepository(OrchestrationNode)
+      : this.dataSource.getRepository(OrchestrationNode);
+  }
+
+  private edges(manager?: EntityManager): Repository<OrchestrationEdge> {
+    return manager
+      ? manager.getRepository(OrchestrationEdge)
+      : this.dataSource.getRepository(OrchestrationEdge);
+  }
+
+  private runs(): Repository<OrchestrationRun> {
+    return this.dataSource.getRepository(OrchestrationRun);
+  }
+
+  private nodeRuns(manager?: EntityManager): Repository<OrchestrationNodeRun> {
+    return manager
+      ? manager.getRepository(OrchestrationNodeRun)
+      : this.dataSource.getRepository(OrchestrationNodeRun);
+  }
+
+  private traces(): Repository<OrchestrationTraceSpan> {
+    return this.dataSource.getRepository(OrchestrationTraceSpan);
+  }
+
+  // ── 图定义 ──────────────────────────────────────────────────────────────
+
+  /**
+   * dedupeKey 命中 ⇒ 原样返回既有图详情（含 nodes/edges），零新增行；
+   * 未命中 ⇒ 插一张 status=active、spec 默认 {} 的图。
+   */
+  async createGraph(
+    dto: CreateOrchestrationGraphDto,
+  ): Promise<OrchestrationGraphDto> {
+    const repo = this.graphs();
+    const existing = await repo.findOne({
+      where: { dedupeKey: dto.dedupeKey },
+    });
+    if (existing) return this.getGraph(existing.id);
+
+    // 显式主键 + insert（而非整行 save）：ADR-026 条件写入门禁的 D 判据要求
+    // 新建行走 insert；不依赖 RETURNING identifiers，真 PG 与内存替身一致。
+    const id = randomUUID();
+    await repo.insert({
+      id,
+      name: dto.name,
+      version: dto.version,
+      ownerEmployeeId: dto.ownerEmployeeId,
+      dedupeKey: dto.dedupeKey,
+      spec: dto.spec ?? {},
+      status: "active",
+      ...(dto.createdBy !== undefined ? { createdBy: dto.createdBy } : {}),
+    });
+    return this.getGraph(id);
+  }
+
+  async getGraph(id: string): Promise<OrchestrationGraphDto> {
+    const graph = await this.graphs().findOne({ where: { id } });
+    if (!graph) {
+      throw new AppError(ErrorCode.ORCH_GRAPH_NOT_FOUND, { graphId: id });
+    }
+    const [nodes, edges] = await Promise.all([
+      this.nodes().find({
+        where: { graphId: id },
+        order: { createdAt: "ASC", id: "ASC" },
+      }),
+      this.edges().find({
+        where: { graphId: id },
+        order: { createdAt: "ASC", id: "ASC" },
+      }),
+    ]);
+    return {
+      id: graph.id,
+      name: graph.name,
+      version: graph.version,
+      ownerEmployeeId: graph.ownerEmployeeId,
+      spec: graph.spec,
+      status: graph.status,
+      dedupeKey: graph.dedupeKey,
+      createdAt: graph.createdAt,
+      updatedAt: graph.updatedAt,
+      nodes: nodes.map((node) => this.toNodeDto(node)),
+      edges: edges.map((edge) => this.toEdgeDto(edge)),
+    } as OrchestrationGraphDto;
+  }
+
+  private assertNodeType(value: unknown): OrchestrationNodeType {
+    if (
+      typeof value !== "string" ||
+      !ORCHESTRATION_NODE_TYPES.includes(value as OrchestrationNodeType)
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail:
+          "nodeType 只能是 agent_run / employee_node / human_approval / script / sop / wait_event / merge_decision 之一",
+      });
+    }
+    return value as OrchestrationNodeType;
+  }
+
+  private assertJoinPolicy(
+    value: unknown,
+    nodeType: OrchestrationNodeType,
+  ): JoinPolicy | null {
+    if (value === undefined || value === null) return null;
+    if (
+      typeof value !== "string" ||
+      !JOIN_POLICIES.includes(value as JoinPolicy)
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "joinPolicy 只能是 all / any / brain 之一",
+      });
+    }
+    if (nodeType !== "employee_node" && nodeType !== "merge_decision") {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "joinPolicy 仅 employee_node / merge_decision 节点可用",
+      });
+    }
+    return value as JoinPolicy;
+  }
+
+  /** 图不存在 ⇒ 404；node_key 单图唯一 ⇒ 409；类型/joinPolicy 双重校验。 */
+  async addNode(
+    graphId: string,
+    dto: CreateOrchestrationNodeDto,
+  ): Promise<OrchestrationNodeDto> {
+    const graphs = this.graphs();
+    if (!(await graphs.findOne({ where: { id: graphId } }))) {
+      throw new AppError(ErrorCode.ORCH_GRAPH_NOT_FOUND, { graphId });
+    }
+
+    const nodeType = this.assertNodeType(dto.nodeType);
+    const joinPolicy = this.assertJoinPolicy(dto.joinPolicy, nodeType);
+    const repo = this.nodes();
+    if (await repo.findOne({ where: { graphId, nodeKey: dto.nodeKey } })) {
+      throw new AppError(ErrorCode.ORCH_GRAPH_NODE_KEY_EXISTS, {
+        graphId,
+        nodeKey: dto.nodeKey,
+      });
+    }
+
+    const id = randomUUID();
+    const payload = {
+      graphId,
+      nodeKey: dto.nodeKey,
+      nodeType,
+      joinPolicy,
+      config: dto.config ?? {},
+      ...(dto.slaMs !== undefined ? { slaMs: dto.slaMs } : {}),
+      ...(dto.maxAttempts !== undefined
+        ? { maxAttempts: dto.maxAttempts }
+        : {}),
+    };
+    await repo.insert({ id, ...payload });
+    // insert 不回整行：回读一次带出 created_at / 列默认值。
+    const saved =
+      (await repo.findOne({ where: { id } })) ??
+      ({ id, ...payload } as OrchestrationNode);
+    return this.toNodeDto(saved);
+  }
+
+  /**
+   * 同事务内：advisory lock → 端点归属校验 → 重复边 → 环检测 → INSERT。
+   * 环检测用 BFS 判「to 能否回到 from」；成环按 lead 裁决报 409。
+   */
+  async addEdge(
+    graphId: string,
+    dto: CreateOrchestrationEdgeDto,
+  ): Promise<OrchestrationEdgeDto> {
+    const graphs = this.graphs();
+    if (!(await graphs.findOne({ where: { id: graphId } }))) {
+      throw new AppError(ErrorCode.ORCH_GRAPH_NOT_FOUND, { graphId });
+    }
+    if (dto.fromNodeId === dto.toNodeId) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "编排边不允许自环",
+      });
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const nodes = this.nodes(manager);
+      const edges = this.edges(manager);
+
+      const [from, to] = await Promise.all([
+        nodes.findOne({ where: { id: dto.fromNodeId, graphId } }),
+        nodes.findOne({ where: { id: dto.toNodeId, graphId } }),
+      ]);
+      if (!from || !to) {
+        throw new AppError(ErrorCode.ORCH_NODE_NOT_FOUND, {
+          graphId,
+          fromNodeId: dto.fromNodeId,
+          toNodeId: dto.toNodeId,
+        });
+      }
+
+      await manager.query(GRAPH_LOCK_SQL, [`${GRAPH_LOCK_PREFIX}${graphId}`]);
+
+      const existing = await edges.find({ where: { graphId } });
+      const duplicate = existing.some(
+        (edge) =>
+          edge.fromNodeId === dto.fromNodeId &&
+          edge.toNodeId === dto.toNodeId &&
+          (edge.branchKey ?? "") === (dto.branchKey ?? ""),
+      );
+      if (duplicate) {
+        throw new AppError(ErrorCode.ORCH_GRAPH_EDGE_EXISTS, {
+          graphId,
+          fromNodeId: dto.fromNodeId,
+          toNodeId: dto.toNodeId,
+        });
+      }
+      if (this.hasPath(existing, dto.toNodeId, dto.fromNodeId)) {
+        throw new AppError(ErrorCode.ORCH_GRAPH_CYCLE, { graphId });
+      }
+
+      const id = randomUUID();
+      const payload = {
+        graphId,
+        fromNodeId: dto.fromNodeId,
+        toNodeId: dto.toNodeId,
+        branchKey: dto.branchKey ?? null,
+        condition: dto.condition ?? {},
+      };
+      await manager.insert(OrchestrationEdge, { id, ...payload });
+      const saved =
+        (await edges.findOne({ where: { id } })) ??
+        ({ id, ...payload } as OrchestrationEdge);
+      return this.toEdgeDto(saved);
+    });
+  }
+
+  /** 从 start 沿 from→to 能否走到 target（start===target 视为可达）。 */
+  private hasPath(
+    edges: ReadonlyArray<{ fromNodeId: string; toNodeId: string }>,
+    start: string,
+    target: string,
+  ): boolean {
+    if (start === target) return true;
+    const adjacency = new Map<string, string[]>();
+    for (const edge of edges) {
+      const list = adjacency.get(edge.fromNodeId) ?? [];
+      list.push(edge.toNodeId);
+      adjacency.set(edge.fromNodeId, list);
+    }
+    const seen = new Set<string>([start]);
+    const queue = [start];
+    while (queue.length > 0) {
+      const current = queue.shift() as string;
+      for (const next of adjacency.get(current) ?? []) {
+        if (next === target) return true;
+        if (!seen.has(next)) {
+          seen.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    return false;
+  }
+
+  // ── 运行实例 ────────────────────────────────────────────────────────────
+
+  /**
+   * 幂等键命中 ⇒ 原样返回既有 run（零新增 node_run）；版本不符 ⇒ 409；
+   * 否则建 run + **恰好一个** state=created、attempt=1 的根 node_run。
+   */
+  async startRun(
+    graphId: string,
+    dto: StartOrchestrationRunDto,
+  ): Promise<OrchestrationRunDto> {
+    const runs = this.runs();
+    const existing = await runs.findOne({
+      where: { idempotencyKey: dto.idempotencyKey },
+    });
+    if (existing) return this.getRun(existing.id);
+
+    const graph = await this.graphs().findOne({ where: { id: graphId } });
+    if (!graph) {
+      throw new AppError(ErrorCode.ORCH_GRAPH_NOT_FOUND, { graphId });
+    }
+    if (graph.version !== dto.graphVersion) {
+      throw new AppError(ErrorCode.ORCH_GRAPH_VERSION_MISMATCH, {
+        graphId,
+        expected: graph.version,
+        actual: dto.graphVersion,
+      });
+    }
+
+    const [nodes, edges] = await Promise.all([
+      this.nodes().find({
+        where: { graphId },
+        order: { createdAt: "ASC", nodeKey: "ASC" },
+      }),
+      this.edges().find({ where: { graphId } }),
+    ]);
+    if (nodes.length === 0) {
+      throw new AppError(ErrorCode.ORCH_GRAPH_NO_ROOT, { graphId });
+    }
+
+    // 决定性：created_at ASC, node_key ASC；多根时恒取第一个。
+    const ordered = [...nodes].sort((a, b) => {
+      const ta = new Date(a.createdAt as string | Date).getTime();
+      const tb = new Date(b.createdAt as string | Date).getTime();
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+        return ta - tb;
+      }
+      return String(a.nodeKey).localeCompare(String(b.nodeKey));
+    });
+    const indegree = new Map(ordered.map((node) => [node.id, 0]));
+    for (const edge of edges) {
+      if (indegree.has(edge.toNodeId)) {
+        indegree.set(edge.toNodeId, (indegree.get(edge.toNodeId) ?? 0) + 1);
+      }
+    }
+    const root =
+      ordered.find((node) => indegree.get(node.id) === 0) ?? ordered[0];
+
+    const runId = randomUUID();
+    await this.dataSource.transaction(async (manager) => {
+      await manager.insert(OrchestrationRun, {
+        id: runId,
+        graphId,
+        graphVersion: dto.graphVersion,
+        rootWorkItemId: dto.rootWorkItemId,
+        traceId: dto.traceId || randomUUID(),
+        state: "created",
+        idempotencyKey: dto.idempotencyKey,
+        contextSnapshot: dto.contextSnapshot ?? {},
+      });
+      await manager.insert(OrchestrationNodeRun, {
+        id: randomUUID(),
+        runId,
+        nodeId: root.id,
+        state: "created",
+        attempt: 1,
+        joinPolicy: root.joinPolicy ?? null,
+        dedupeKey: `${runId}:${root.id}`,
+        inputSnapshot: {},
+        checkpointSeq: 0,
+      });
+    });
+    return this.getRun(runId);
+  }
+
+  async getRun(id: string): Promise<OrchestrationRunDto> {
+    const run = await this.runs().findOne({ where: { id } });
+    if (!run) {
+      throw new AppError(ErrorCode.ORCH_RUN_NOT_FOUND, { runId: id });
+    }
+    const nodeRuns = await this.nodeRuns().find({
+      where: { runId: id },
+      order: { id: "ASC" },
+    });
+    return {
+      ...run,
+      nodeRuns: nodeRuns.map((row) => this.toNodeRunDto(row)),
+    } as OrchestrationRunDto;
+  }
+
+  /** 先确认 run 存在，再按其 traceId 查 span；P4-A 不写 span，空数组如实返回。 */
+  async getTrace(id: string): Promise<OrchestrationTraceSpanDto[]> {
+    const run = await this.runs().findOne({ where: { id } });
+    if (!run) {
+      throw new AppError(ErrorCode.ORCH_RUN_NOT_FOUND, { runId: id });
+    }
+    const spans = await this.traces().find({
+      where: { traceId: run.traceId },
+      order: { startedAt: "ASC", id: "ASC" },
+    });
+    return spans.map((span) => ({ ...span }) as OrchestrationTraceSpanDto);
+  }
+
+  // ── 行 → DTO 投影 ───────────────────────────────────────────────────────
+
+  private toNodeDto(node: OrchestrationNode): OrchestrationNodeDto {
+    return { ...node } as OrchestrationNodeDto;
+  }
+
+  private toEdgeDto(edge: OrchestrationEdge): OrchestrationEdgeDto {
+    return { ...edge } as OrchestrationEdgeDto;
+  }
+
+  private toNodeRunDto(row: OrchestrationNodeRun): OrchestrationNodeRunDto {
+    return { ...row } as OrchestrationNodeRunDto;
+  }
+}
