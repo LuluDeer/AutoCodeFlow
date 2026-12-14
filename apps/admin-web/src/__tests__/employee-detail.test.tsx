@@ -31,6 +31,8 @@ vi.mock('../api/employees', () => ({
     createGrant: vi.fn(),
     revokeGrant: vi.fn(),
   },
+  getEmployeeOrgTree: vi.fn(),
+  getEmployeeReports: vi.fn(),
 }));
 vi.mock('../api/capabilities', () => ({
   capabilitiesApi: { list: vi.fn() },
@@ -230,6 +232,13 @@ describe('归档员工的草稿版本', () => {
  * 验收口径：深链直接恢复目标 Tab；点击切换回写 URL；面包屑/标题不暴露裸 ID。
  */
 describe('S4 Tab 深链与面包屑', () => {
+  it('P3-UI：新增「工作项」「组织」两个 Tab 可见', async () => {
+    renderDetail();
+
+    expect(await screen.findByRole('tab', { name: /工作项/ })).toBeTruthy();
+    expect(await screen.findByRole('tab', { name: /组织/ })).toBeTruthy();
+  });
+
   it('?tab=grants 深链直接恢复「授权与权限」Tab', async () => {
     renderDetail('/employees/emp-1?tab=grants');
 

@@ -1,5 +1,6 @@
 import { AppError } from "../../../../common/errors/app-error";
 import { EmployeeLeaseService } from "../../../employee/lease/employee-lease.service";
+import { EmployeeDecisionService } from "../../../employee/decision/employee-decision.service";
 import { AgentApiClient } from "../agent-api.client";
 import { ToolBinderService } from "../tool-binder.service";
 import { ALL_AGENT_TOOL_SPECS } from "../tool-registry";
@@ -123,6 +124,76 @@ describe("ToolResourceLeaseCoordinator（P2-B §5）", () => {
     expect(conflict.message).toContain("session-b");
     expect(execute).not.toHaveBeenCalled();
     expect(lease.release).not.toHaveBeenCalled();
+  });
+
+  it("P2-C：冲突时 onConflict 被调用（sessionId/holder/expiry），原 conflict 仍抛", async () => {
+    const lease = fakeLease();
+    lease.acquire.mockRejectedValue(CONFLICT());
+    const execute = jest.fn(async () => "side-effect");
+    const onConflict = jest.fn(async () => undefined);
+    const coordinator = new ToolResourceLeaseCoordinator(
+      lease as never,
+      undefined,
+      onConflict,
+    );
+
+    await expect(
+      coordinator.run({ spec, args, ctx, execute }),
+    ).rejects.toBeInstanceOf(ToolResourceLeaseConflictError);
+
+    expect(onConflict).toHaveBeenCalledWith({
+      sessionId: "session-a",
+      resourceKey: "task:t1",
+      holderRunId: "session-b",
+      expiresAt: "2026-12-14T00:02:00.000Z",
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("P2-C：onConflict 抛错只 warn，原 conflict 仍抛且工具不执行", async () => {
+    const lease = fakeLease();
+    lease.acquire.mockRejectedValue(CONFLICT());
+    const execute = jest.fn(async () => "side-effect");
+    const warn = jest.fn();
+    const onConflict = jest.fn(async () => {
+      throw new Error("ask boom");
+    });
+    const coordinator = new ToolResourceLeaseCoordinator(
+      lease as never,
+      { warn },
+      onConflict,
+    );
+
+    await expect(
+      coordinator.run({ spec, args, ctx, execute }),
+    ).rejects.toBeInstanceOf(ToolResourceLeaseConflictError);
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("ask boom"));
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("P2-C：无 sessionId 不调用 onConflict（租约 holder 缺失先拒绝）", async () => {
+    const lease = fakeLease();
+    const onConflict = jest.fn(async () => undefined);
+    const execute = jest.fn();
+    const coordinator = new ToolResourceLeaseCoordinator(
+      lease as never,
+      undefined,
+      onConflict,
+    );
+
+    await expect(
+      coordinator.run({
+        spec,
+        args,
+        ctx: { idempotencyKey: "no-session" },
+        execute,
+      }),
+    ).rejects.toThrow("RESOURCE_LEASE_HOLDER_MISSING");
+
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(lease.acquire).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("成功路径：acquire(holder=session.id, TTL=120) → execute → release", async () => {
@@ -284,7 +355,10 @@ describe("ToolResourceLeaseCoordinator（P2-B §5）", () => {
 });
 
 describe("ToolBinderService 接线（P2-B §5）", () => {
-  function makeBinder(lease: ReturnType<typeof fakeLease>) {
+  function makeBinder(
+    lease: ReturnType<typeof fakeLease>,
+    decisions?: { raiseLeaseConflictAsk: jest.Mock },
+  ) {
     const api = new AgentApiClient();
     const tasks = {
       update: jest.fn(async () => ({ id: "t1", updated: true })),
@@ -292,6 +366,7 @@ describe("ToolBinderService 接线（P2-B §5）", () => {
     const moduleRef = {
       get: jest.fn((token: unknown) => {
         if (token === EmployeeLeaseService) return lease;
+        if (token === EmployeeDecisionService && decisions) return decisions;
         throw new Error("provider not found");
       }),
     };
@@ -354,5 +429,28 @@ describe("ToolBinderService 接线（P2-B §5）", () => {
       "1",
     );
     expect(lease.release).toHaveBeenCalledWith("lease-1", 1);
+  });
+
+  it("P2-C：冲突时 binder 把 sessionId 传给 raiseLeaseConflictAsk，工具仍返回 isError", async () => {
+    const lease = fakeLease();
+    lease.acquire.mockRejectedValue(CONFLICT());
+    const decisions = { raiseLeaseConflictAsk: jest.fn(async () => null) };
+    const { api, tasks } = makeBinder(lease, decisions);
+
+    const result = await api.invoke(
+      specOf("update_task"),
+      { taskId: "t1", patch: { name: "x" } },
+      { sessionId: "session-a", idempotencyKey: "session-a:call-p2c" },
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.errorMessage).toContain("RESOURCE_LEASE_CONFLICT");
+    expect(decisions.raiseLeaseConflictAsk).toHaveBeenCalledWith({
+      sessionId: "session-a",
+      resourceKey: "task:t1",
+      holderRunId: "session-b",
+      expiresAt: "2026-12-14T00:02:00.000Z",
+    });
+    expect(tasks.update).not.toHaveBeenCalled();
   });
 });

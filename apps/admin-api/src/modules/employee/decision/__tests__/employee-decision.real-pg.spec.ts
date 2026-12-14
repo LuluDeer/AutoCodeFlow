@@ -32,6 +32,7 @@ import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../../../../migrat
 import { AddThreadSystemPrincipal1790000000217 } from "../../../../migrations/1790000000217-AddThreadSystemPrincipal";
 import { AddEmployeeClone1790000000231 } from "../../../../migrations/1790000000231-AddEmployeeClone";
 import { AddEmployeeDecision1790000000232 } from "../../../../migrations/1790000000232-AddEmployeeDecision";
+import { AddEmployeeManagerGrade1790000000235 } from "../../../../migrations/1790000000235-AddEmployeeManagerGrade";
 
 import { Employee } from "../../entities/employee.entity";
 import { EmployeeVersion } from "../../entities/employee-version.entity";
@@ -113,7 +114,7 @@ const aiStub = {
 const sessionStub = {
   findById: jest.fn(async (sessionId: string) => {
     const rows = await ds.query(
-      `SELECT "id", "createdBy", "contextJson" FROM "agent_sessions" WHERE "id" = $1`,
+      `SELECT "id", "kind", "createdBy", "contextJson" FROM "agent_sessions" WHERE "id" = $1`,
       [sessionId],
     );
     return rows[0] ?? null;
@@ -262,6 +263,9 @@ beforeAll(async () => {
     new AddThreadSystemPrincipal1790000000217(),
     new AddEmployeeClone1790000000231(),
     new AddEmployeeDecision1790000000232(),
+    // P3-A 的 235 增列已成实体字段；本 spec 自建 schema 时必须跟上，
+    // 否则 BrainDecisionService 查询 employee 会报 manager_id 不存在。
+    new AddEmployeeManagerGrade1790000000235(),
   ]) {
     await migration.up(qr);
   }
@@ -484,5 +488,42 @@ describeWithPg("P1 S2 主脑裁决（真实 PG）", () => {
     expect(result.status).toBe("proposed");
     expect(result.needsHuman).toBe(true);
     expect(result.decidedBy).toBeNull();
+  });
+
+  it("P2-C：同资源二次冲突只生成 1 条 proposed ask", async () => {
+    const decisions = makeDecisionService();
+    const input = {
+      sessionId: fixtures.sessionIds[ZHANG],
+      resourceKey: "task:p2c-dedupe",
+      holderRunId: "session-holder-a",
+      expiresAt: "2026-12-14T00:02:00.000Z",
+    };
+
+    const first = await decisions.raiseLeaseConflictAsk(input);
+    const second = await decisions.raiseLeaseConflictAsk({
+      ...input,
+      holderRunId: "session-holder-b",
+    });
+
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(second!.id).toBe(first!.id);
+    const rows = await exec(
+      `SELECT "id", "kind", "status" FROM "employee_decision"
+        WHERE "status" = 'proposed' AND "subject_type" = 'resource_lease'
+          AND "subject_id" = $1`,
+      [input.resourceKey],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: "strategy", status: "proposed" });
+    const steps = await exec(
+      `SELECT "content" FROM "agent_steps" WHERE "sessionId" = $1`,
+      [fixtures.sessionIds[ZHANG]],
+    );
+    expect(
+      steps.filter((s) =>
+        String(s.content).includes(`decisionId=${first!.id}`),
+      ),
+    ).toHaveLength(1);
   });
 });

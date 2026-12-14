@@ -1,7 +1,7 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash } from "node:crypto";
-import { Repository } from "typeorm";
+import { IsNull, Repository } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
@@ -48,6 +48,38 @@ interface ValidatedRaise {
   question: string;
   options: EmployeeDecisionOption[];
   evidence: string[];
+}
+
+/** P2-C：工具资源租约冲突 → 聊天 ask 的输入（由 ToolResourceLeaseCoordinator 旁路回调传入）。 */
+export interface LeaseConflictAskInput {
+  sessionId?: string;
+  resourceKey: string;
+  holderRunId: string;
+  expiresAt: string;
+}
+
+/** P2-C：租约冲突请示的 subjectType（同时是幂等键的一部分）。 */
+const LEASE_CONFLICT_SUBJECT_TYPE = "resource_lease";
+
+/** P2-C：租约冲突 ask 的固定选项；key 是 resolve 契约的一部分，不可改名。 */
+function leaseConflictOptions(): EmployeeDecisionOption[] {
+  return [
+    {
+      key: "wait",
+      label: "等待并重试",
+      impact: "保持现状，待租约到期或持有者释放后重试本次操作",
+    },
+    {
+      key: "take_over",
+      label: "强制接管（需管理员）",
+      impact: "由管理员确认后接管租约，可能中断持有者正在进行的写入",
+    },
+    {
+      key: "cancel",
+      label: "放弃本次操作",
+      impact: "本次工具调用不执行，资源保持现状",
+    },
+  ];
 }
 
 const MAX_SUBJECT_TYPE = 32;
@@ -177,6 +209,80 @@ export class EmployeeDecisionService {
       session,
     );
     return toEmployeeDecisionDto(saved);
+  }
+
+  /**
+   * P2-C：工具资源租约冲突 → 聊天 ask 请示。
+   *
+   * - 只在 `employee_chat` 生成；session 缺失/不存在/`employee_run` 等其它
+   *   kind 一律返回 null，保持原有结构化失败语义；
+   * - 复用 `raiseFromSession` 创建 `kind='strategy'` 行（含 ask 展示 step 与
+   *   `decision.raise` 审计）；
+   * - 幂等：同 employee + clone + subjectType + subjectId 已有 proposed 行时
+   *   直接返回既有行，不重复创建/appendStep。
+   */
+  async raiseLeaseConflictAsk(
+    input: LeaseConflictAskInput,
+  ): Promise<EmployeeDecisionResponseDto | null> {
+    const sessionId =
+      typeof input?.sessionId === "string" ? input.sessionId.trim() : "";
+    if (!sessionId) return null;
+    if (!this.sessionService) return null;
+    const session = await this.sessionService.findById(sessionId);
+    if (!session) return null;
+    if (session.kind !== "employee_chat") return null;
+
+    const context = (session.contextJson ?? {}) as Record<string, unknown>;
+    const employeeId =
+      typeof context.employeeId === "string" ? context.employeeId.trim() : "";
+    if (!employeeId) return null;
+    const thread = await this.threads.findOne({ where: { sessionId } });
+    const cloneId =
+      (typeof context.cloneId === "string" && context.cloneId.trim()) ||
+      thread?.cloneId ||
+      null;
+
+    const resourceKey =
+      typeof input.resourceKey === "string" ? input.resourceKey.trim() : "";
+    const holderRunId =
+      typeof input.holderRunId === "string" ? input.holderRunId.trim() : "";
+    if (!resourceKey || !holderRunId) return null;
+    const expiresAt =
+      typeof input.expiresAt === "string" && input.expiresAt.trim()
+        ? input.expiresAt.trim()
+        : "unknown";
+    const subjectId = resourceKey.slice(0, MAX_SUBJECT_ID);
+
+    // 顺序幂等：同 employee+clone+resourceKey 已有 proposed 行时直接返回。
+    // 并发窗口仍可能双建（P2 残余，留 partial unique index 专项修复）。
+    const existing = await this.decisions.findOne({
+      where: {
+        employeeId,
+        cloneId: cloneId === null ? IsNull() : cloneId,
+        subjectType: LEASE_CONFLICT_SUBJECT_TYPE,
+        subjectId,
+        status: "proposed",
+      },
+    });
+    if (existing) return toEmployeeDecisionDto(existing);
+
+    return this.raiseFromSession(
+      {
+        kind: "strategy",
+        subjectType: LEASE_CONFLICT_SUBJECT_TYPE,
+        subjectId,
+        question:
+          `资源「${resourceKey}」正被运行 ${holderRunId} 占用` +
+          `（租约到期 ${expiresAt}），本次操作请选择处理方式`,
+        options: leaseConflictOptions(),
+        evidence: [
+          `resourceKey=${resourceKey}`,
+          `holderRunId=${holderRunId}`,
+          `expiresAt=${expiresAt}`,
+        ],
+      },
+      sessionId,
+    );
   }
 
   // ── 读面 ────────────────────────────────────────────────────────────────

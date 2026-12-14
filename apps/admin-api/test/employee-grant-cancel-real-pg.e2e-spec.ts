@@ -42,6 +42,7 @@ import request from "supertest";
 import { CreateCapabilities1790000000103 } from "../src/migrations/1790000000103-CreateCapabilities";
 import { AddCapabilityAttestation1790000000107 } from "../src/migrations/1790000000107-AddCapabilityAttestation";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
+import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddEmployeeTriggers1790000000210 } from "../src/migrations/1790000000210-AddEmployeeTriggers";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
@@ -253,6 +254,7 @@ beforeAll(async () => {
     new CreateCapabilities1790000000103(),
     new AddCapabilityAttestation1790000000107(),
     new AddEmployeeTables1790000000209(),
+    new AddEmployeeManagerGrade1790000000235(),
     new AddEmployeeTriggers1790000000210(),
     new AddDigitalEmployeePhase1Tables1790000000211(),
     new CreateAuditAction1790000000212(),

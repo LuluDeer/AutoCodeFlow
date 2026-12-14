@@ -2854,6 +2854,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/org-tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC） */
+        get: operations["EmployeeController_getOrgTree"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{employeeId}/clones": {
         parameters: {
             query?: never;
@@ -3090,6 +3107,23 @@ export interface paths {
         put?: never;
         /** ADMIN 拒绝升格申请（不生成团队记忆） */
         post: operations["MemoryPromotionController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取员工的直接下级列表（grade DESC / name ASC） */
+        get: operations["EmployeeController_listReports"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8894,6 +8928,13 @@ export interface components {
         CreateEmployeeDto: {
             /** @description 岗位头像 URL */
             avatar?: string;
+            /**
+             * @description 员工级别：L1 执行 / L2 主管（缺省 L1）
+             * @enum {string}
+             */
+            grade?: "L1" | "L2";
+            /** @description 直接主管员工 id（uuid；null = 无主管） */
+            managerId?: string | null;
             /** @description 岗位名，如「财务小美」 */
             name: string;
             /** @description 归属项目 id（可空 = 未分配） */
@@ -9664,8 +9705,15 @@ export interface components {
             currentVersion?: components["schemas"]["EmployeeVersionResponseDto"] | null;
             /** @description 当前发布版本 ID */
             currentVersionId?: string | null;
+            /**
+             * @description 级别：L1 执行 / L2 主管
+             * @enum {string}
+             */
+            grade: "L1" | "L2";
             /** @description 员工 ID（uuid） */
             id: string;
+            /** @description 直接主管员工 ID */
+            managerId?: string | null;
             /** @description 岗位名 */
             name: string;
             /** @description 归属项目 ID */
@@ -9913,8 +9961,15 @@ export interface components {
             currentVersion?: components["schemas"]["EmployeeVersionRefDto"] | null;
             /** @description 当前发布版本 ID */
             currentVersionId?: string | null;
+            /**
+             * @description 级别：L1 执行 / L2 主管
+             * @enum {string}
+             */
+            grade: "L1" | "L2";
             /** @description 员工 ID（uuid） */
             id: string;
+            /** @description 直接主管员工 ID */
+            managerId?: string | null;
             /** @description 岗位名 */
             name: string;
             /** @description 归属项目 ID */
@@ -9972,6 +10027,30 @@ export interface components {
             /** Format: uuid */
             requestId: string;
         };
+        EmployeeOrgTreeDto: {
+            nodes: components["schemas"]["EmployeeOrgTreeNodeDto"][];
+            /** @description 根节点员工 ID 列表 */
+            roots: string[];
+        };
+        EmployeeOrgTreeNodeDto: {
+            /** @description 直接下级数量 */
+            directReportCount: number;
+            /**
+             * @description 级别
+             * @enum {string}
+             */
+            grade: "L1" | "L2";
+            /** @description 员工 ID（uuid） */
+            id: string;
+            /** @description 直接主管员工 ID */
+            managerId?: string | null;
+            /** @description 岗位名 */
+            name: string;
+            /** @description draft / published / archived */
+            status: string;
+            /** @description 岗位头衔 */
+            title?: string | null;
+        };
         EmployeePageDto: {
             data: components["schemas"]["EmployeeListItemDto"][];
             page: number;
@@ -10006,8 +10085,15 @@ export interface components {
             createdBy?: string | null;
             /** @description 当前发布版本 ID */
             currentVersionId?: string | null;
+            /**
+             * @description 级别：L1 执行 / L2 主管
+             * @enum {string}
+             */
+            grade: "L1" | "L2";
             /** @description 员工 ID（uuid） */
             id: string;
+            /** @description 直接主管员工 ID */
+            managerId?: string | null;
             /** @description 岗位名 */
             name: string;
             /** @description 归属项目 ID */
@@ -13988,6 +14074,13 @@ export interface components {
         UpdateEmployeeDto: {
             /** @description 岗位头像 URL */
             avatar?: string;
+            /**
+             * @description 员工级别：L1 执行 / L2 主管（缺省 L1）
+             * @enum {string}
+             */
+            grade?: "L1" | "L2";
+            /** @description 直接主管员工 id（uuid；null = 无主管） */
+            managerId?: string | null;
             /** @description 岗位名，如「财务小美」 */
             name?: string;
             /** @description 归属项目 id（可空 = 未分配） */
@@ -19269,6 +19362,25 @@ export interface operations {
             };
         };
     };
+    EmployeeController_getOrgTree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeOrgTreeDto"];
+                };
+            };
+        };
+    };
     EmployeeCloneController_list: {
         parameters: {
             query?: never;
@@ -19701,6 +19813,34 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MemoryPromotionRejectResponseDto"];
                 };
+            };
+        };
+    };
+    EmployeeController_listReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeResponseDto"][];
+                };
+            };
+            /** @description EMPLOYEE_NOT_FOUND：员工不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

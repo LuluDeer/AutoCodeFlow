@@ -1037,6 +1037,21 @@ export class ToolBinderService implements OnModuleInit {
       this.leaseCoordinator = new ToolResourceLeaseCoordinator(
         this.employeeLeases ?? null,
         this.logger,
+        async (conflict) => {
+          try {
+            await this.resolveAdjacent(
+              EmployeeDecisionService,
+              "lease_conflict_ask",
+            ).raiseLeaseConflictAsk(conflict);
+          } catch (err: unknown) {
+            // P2-C：ask 生成是冲突失败的旁路，任何装配/写入失败只 warn，
+            // 原 RESOURCE_LEASE_CONFLICT 仍由协调器抛给工具层。
+            this.logger.warn(
+              `[lease_conflict_ask] 生成聊天请示失败（原冲突不受影响）: ` +
+                (err instanceof Error ? err.message : String(err)),
+            );
+          }
+        },
       );
     }
     return this.leaseCoordinator;

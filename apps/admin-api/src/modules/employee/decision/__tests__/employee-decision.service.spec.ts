@@ -28,7 +28,7 @@ function makeRow(overrides: Partial<EmployeeDecision> = {}): EmployeeDecision {
   };
 }
 
-function harness() {
+function harness(options: { session?: Record<string, unknown> | null } = {}) {
   const rows: EmployeeDecision[] = [];
   const auditRows: Record<string, unknown>[] = [];
   const steps: { sessionId: string; input: { content?: string | null } }[] = [];
@@ -46,8 +46,20 @@ function harness() {
       return value;
     }),
     findOne: jest.fn(
-      async ({ where: { id } }: { where: { id: string } }) =>
-        rows.find((r) => r.id === id) ?? null,
+      async ({ where }: { where: Record<string, unknown> }) =>
+        rows.find((row) =>
+          Object.entries(where).every(([key, expected]) => {
+            const actual = (row as unknown as Record<string, unknown>)[key];
+            if (
+              expected &&
+              typeof expected === "object" &&
+              (expected as { type?: string }).type === "isNull"
+            ) {
+              return actual === null || actual === undefined;
+            }
+            return actual === expected;
+          }),
+        ) ?? null,
     ),
     findAndCount: jest.fn(async () => [rows, rows.length] as const),
   };
@@ -61,11 +73,16 @@ function harness() {
     }),
   };
   const sessions = {
-    findById: jest.fn(async () => ({
-      id: "s-1",
-      createdBy: "user:101",
-      contextJson: { employeeId: "e-1", cloneId: "c-1" },
-    })),
+    findById: jest.fn(async () =>
+      options.session === undefined
+        ? {
+            id: "s-1",
+            kind: "employee_chat",
+            createdBy: "user:101",
+            contextJson: { employeeId: "e-1", cloneId: "c-1" },
+          }
+        : options.session,
+    ),
     appendStep: jest.fn(
       async (sessionId: string, input: { content?: string | null }) => {
         steps.push({ sessionId, input });
@@ -229,5 +246,120 @@ describe("EmployeeDecisionService", () => {
     expect(dto.chosen).toBeNull();
     expect(dto.decidedBy).toBeNull();
     expect(h.auditRows[0]).toMatchObject({ reasonCode: "AI_LOW_CONFIDENCE" });
+  });
+});
+
+describe("EmployeeDecisionService · raiseLeaseConflictAsk（P2-C）", () => {
+  const conflict = {
+    sessionId: "s-1",
+    resourceKey: "task:t1",
+    holderRunId: "session-b",
+    expiresAt: "2026-12-14T00:02:00.000Z",
+  };
+
+  it("employee_chat：创建 strategy decision + ask step，question/options/evidence 形状固定", async () => {
+    const h = harness();
+
+    const dto = await h.service.raiseLeaseConflictAsk(conflict);
+
+    expect(dto).not.toBeNull();
+    expect(dto!.kind).toBe("strategy");
+    expect(dto!.subjectType).toBe("resource_lease");
+    expect(dto!.subjectId).toBe("task:t1");
+    expect(dto!.status).toBe("proposed");
+    expect(dto!.question).toContain("task:t1");
+    expect(dto!.question).toContain("session-b");
+    expect(dto!.question).toContain("2026-12-14T00:02:00.000Z");
+    expect(dto!.options.map((o) => o.key)).toEqual([
+      "wait",
+      "take_over",
+      "cancel",
+    ]);
+    expect(dto!.evidence).toEqual([
+      "resourceKey=task:t1",
+      "holderRunId=session-b",
+      "expiresAt=2026-12-14T00:02:00.000Z",
+    ]);
+    expect(h.rows).toHaveLength(1);
+    expect(h.steps).toHaveLength(1);
+    expect(h.steps[0].input.content).toContain(`decisionId=${dto!.id}`);
+    expect(h.auditRows[0]).toMatchObject({
+      capabilityId: "decision.raise",
+      cloneId: "c-1",
+    });
+  });
+
+  it("同 employee + clone + 资源二次冲突 ⇒ 返回既有 proposed，不重复创建/appendStep", async () => {
+    const h = harness();
+
+    const first = await h.service.raiseLeaseConflictAsk(conflict);
+    const second = await h.service.raiseLeaseConflictAsk({
+      ...conflict,
+      holderRunId: "session-c",
+    });
+
+    expect(second).not.toBeNull();
+    expect(second!.id).toBe(first!.id);
+    expect(h.rows).toHaveLength(1);
+    expect(h.steps).toHaveLength(1);
+    expect(h.auditRows).toHaveLength(1);
+  });
+
+  it("幂等键含 cloneId：同员工不同 clone 的同资源冲突各建一条", async () => {
+    const h = harness();
+    const first = await h.service.raiseLeaseConflictAsk(conflict);
+    h.sessions.findById.mockResolvedValueOnce({
+      id: "s-1",
+      kind: "employee_chat",
+      createdBy: "user:102",
+      contextJson: { employeeId: "e-1", cloneId: "c-2" },
+    });
+
+    const second = await h.service.raiseLeaseConflictAsk(conflict);
+
+    expect(second).not.toBeNull();
+    expect(second!.id).not.toBe(first!.id);
+    expect(h.rows).toHaveLength(2);
+  });
+
+  it("非 employee_chat（employee_run）⇒ 返回 null 且零写入", async () => {
+    const h = harness({
+      session: {
+        id: "s-1",
+        kind: "employee_run",
+        createdBy: "system:cron",
+        contextJson: { employeeId: "e-1", cloneId: "c-1" },
+      },
+    });
+
+    await expect(h.service.raiseLeaseConflictAsk(conflict)).resolves.toBeNull();
+
+    expect(h.rows).toHaveLength(0);
+    expect(h.steps).toHaveLength(0);
+    expect(h.auditRows).toHaveLength(0);
+  });
+
+  it("sessionId 缺失 / session 不存在 / 会话服务未装配 ⇒ 返回 null", async () => {
+    const missingId = harness();
+    await expect(
+      missingId.service.raiseLeaseConflictAsk({
+        ...conflict,
+        sessionId: undefined,
+      }),
+    ).resolves.toBeNull();
+
+    const missingSession = harness({ session: null });
+    await expect(
+      missingSession.service.raiseLeaseConflictAsk(conflict),
+    ).resolves.toBeNull();
+
+    const h = harness();
+    const unwired = new EmployeeDecisionService(
+      h.decisions as never,
+      h.threads as never,
+      h.auditActions as never,
+      null as never,
+    );
+    await expect(unwired.raiseLeaseConflictAsk(conflict)).resolves.toBeNull();
   });
 });

@@ -86,6 +86,14 @@ export type ToolLeasePort = Pick<
   "acquire" | "release" | "assertFencingToken" | "runFencedWrite"
 >;
 
+/** P2-C：租约冲突旁路（生成聊天 ask）的输入。 */
+export interface ToolLeaseConflictInput {
+  sessionId?: string;
+  resourceKey: string;
+  holderRunId: string;
+  expiresAt: string;
+}
+
 /**
  * P2-B · 工具执行前后的租约协调器。
  *
@@ -104,6 +112,9 @@ export class ToolResourceLeaseCoordinator {
   constructor(
     private readonly lease: ToolLeasePort | null,
     private readonly logger?: Pick<Logger, "warn">,
+    private readonly onConflict?: (
+      input: ToolLeaseConflictInput,
+    ) => Promise<unknown>,
   ) {}
 
   async run<T>(input: {
@@ -154,10 +165,19 @@ export class ToolResourceLeaseCoordinator {
           // instanceof AppError 恒为 false。按稳定码字段识别。
           const appErr = err as Partial<AppError> | null;
           if (appErr?.errorCode === "RESOURCE_LEASE_CONFLICT") {
+            const holderRunId = String(appErr.params?.holderRunId ?? "unknown");
+            const expiresAt = String(appErr.params?.expiresAt ?? "");
+            // P2-C：冲突旁路生成聊天 ask；失败只 warn，绝不改变工具失败语义。
+            await this.notifyConflict(
+              input.ctx?.sessionId,
+              key,
+              holderRunId,
+              expiresAt,
+            );
             throw new ToolResourceLeaseConflictError(
               key,
-              String(appErr.params?.holderRunId ?? "unknown"),
-              String(appErr.params?.expiresAt ?? ""),
+              holderRunId,
+              expiresAt,
             );
           }
           throw err;
@@ -210,6 +230,28 @@ export class ToolResourceLeaseCoordinator {
           );
         }
       }
+    }
+  }
+
+  private async notifyConflict(
+    sessionId: string | undefined,
+    resourceKey: string,
+    holderRunId: string,
+    expiresAt: string,
+  ): Promise<void> {
+    if (!this.onConflict || !sessionId) return;
+    try {
+      await this.onConflict({
+        sessionId,
+        resourceKey,
+        holderRunId,
+        expiresAt,
+      });
+    } catch (err: unknown) {
+      this.logger?.warn(
+        `Tool lease conflict ask failed (${resourceKey}): ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
     }
   }
 

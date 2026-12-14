@@ -47,6 +47,7 @@ import * as dotenv from "dotenv";
 import { DataSource, QueryRunner } from "typeorm";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
+import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
 
 jest.setTimeout(180_000);
 
@@ -233,6 +234,8 @@ beforeAll(async () => {
     `CREATE TABLE "agent_sessions" ("id" uuid PRIMARY KEY DEFAULT gen_random_uuid())`,
   );
   await new AddEmployeeTables1790000000209().up(qr);
+
+  await new AddEmployeeManagerGrade1790000000235().up(qr);
 
   // ── seed ────────────────────────────────────────────────────────────────
   await qr.query(

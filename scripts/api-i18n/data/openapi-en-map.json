@@ -2642,5 +2642,15 @@
   "RELATED_RESOURCE_NOT_FOUND：节点不存在": "RELATED_RESOURCE_NOT_FOUND: node not found",
   "VALIDATION_FAILED：绑定参数非法": "VALIDATION_FAILED: invalid binding parameters",
   "RESOURCE_EXISTS：节点或执行器已被占用": "RESOURCE_EXISTS: the node or executor is already occupied",
-  "RELATED_RESOURCE_NOT_FOUND：节点或执行器不存在": "RELATED_RESOURCE_NOT_FOUND: node or executor not found"
+  "RELATED_RESOURCE_NOT_FOUND：节点或执行器不存在": "RELATED_RESOURCE_NOT_FOUND: node or executor not found",
+  "直接主管员工 ID": "Direct manager employee ID",
+  "级别：L1 执行 / L2 主管": "Grade: L1 executor / L2 supervisor",
+  "直接主管员工 id（uuid；null = 无主管）": "Direct manager employee id (uuid; null = no manager)",
+  "员工级别：L1 执行 / L2 主管（缺省 L1）": "Employee grade: L1 executor / L2 supervisor (default L1)",
+  "级别": "Grade",
+  "直接下级数量": "Direct report count",
+  "根节点员工 ID 列表": "Root employee ID list",
+  "获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC）": "Get the full organization tree (read-only; flat nodes + roots, grade DESC / name ASC)",
+  "获取员工的直接下级列表（grade DESC / name ASC）": "Get an employee's direct reports (grade DESC / name ASC)",
+  "EMPLOYEE_NOT_FOUND：员工不存在": "EMPLOYEE_NOT_FOUND: employee not found"
 }

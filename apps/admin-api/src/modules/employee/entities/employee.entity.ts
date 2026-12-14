@@ -17,6 +17,12 @@ import { EmployeeVersion } from "./employee-version.entity";
 export type EmployeeStatus = "draft" | "published" | "archived";
 
 /**
+ * P3-A：员工级别。先两级——L1 执行 / L2 主管（只有 L2 能担任主管）。
+ * 值域与迁移 235 的 `chk_employee_grade` 对齐；写面由 DTO/service 收口。
+ */
+export type EmployeeGrade = "L1" | "L2";
+
+/**
  * `employee` 表：数字员工实体（组织资产）。
  *
  * 物理列名保持任务书 §2.3 的 snake_case；TS 属性用 camelCase（与 funnel-event
@@ -43,6 +49,14 @@ export class Employee {
   /** 岗位头像 URL（不用人脸）。 */
   @Column({ name: "avatar", type: "varchar", length: 256, nullable: true })
   avatar: string | null;
+
+  /** 直接主管员工 id（自关联 employee.id；NULL = 无主管）。 */
+  @Column({ name: "manager_id", type: "uuid", nullable: true })
+  managerId: string | null;
+
+  /** 级别：L1 执行 / L2 主管（缺省 L1）。 */
+  @Column({ name: "grade", type: "varchar", length: 8, default: "L1" })
+  grade: EmployeeGrade;
 
   /** 当前发布版本 id（指向 employee_version.id）。 */
   @Column({ name: "current_version_id", type: "uuid", nullable: true })

@@ -376,6 +376,11 @@
       "file": "apps/admin-api/src/modules/employee/objects/__tests__/business-object-work-item.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "P2 业务对象/工作项真 PG 夹具：独立 schema（bizobj_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 business_object/work_item 行，断言乐观锁与 dedupe 并发，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/__tests__/employee-org-tree.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P3-A 组织树真 PG 夹具：独立 schema（emp_org_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee 行，断言 manager/grade 与组织树，不写生产表、不依赖会话时区"
     }
   ]
 }

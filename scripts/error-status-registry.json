@@ -1196,6 +1196,14 @@
           "status": 404
         },
         {
+          "code": "EMPLOYEE_GRADE_HAS_REPORTS",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRADE_INVALID",
+          "status": 400
+        },
+        {
           "code": "EMPLOYEE_GRANT_ALREADY_ACTIVE",
           "status": 409
         },
@@ -1240,6 +1248,26 @@
           "status": 409
         },
         {
+          "code": "EMPLOYEE_MANAGER_ARCHIVED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_MANAGER_CYCLE",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_MANAGER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_MANAGER_NOT_SUPERVISOR",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_MANAGER_SELF",
+          "status": 409
+        },
+        {
           "code": "EMPLOYEE_NO_EFFECTIVE_CAPABILITY",
           "status": 403
         },
@@ -1249,6 +1277,10 @@
         },
         {
           "code": "EMPLOYEE_NOT_PUBLISHED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_ORG_DEPTH_EXCEEDED",
           "status": 409
         },
         {

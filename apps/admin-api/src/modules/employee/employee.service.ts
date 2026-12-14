@@ -1,7 +1,18 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository, FindOptionsWhere, In, Not } from "typeorm";
-import { Employee, EmployeeStatus } from "./entities/employee.entity";
+import {
+  DataSource,
+  EntityManager,
+  Repository,
+  FindOptionsWhere,
+  In,
+  Not,
+} from "typeorm";
+import {
+  Employee,
+  EmployeeGrade,
+  EmployeeStatus,
+} from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
 import { EmployeeTrigger } from "./entities/employee-trigger.entity";
 import { AuditService } from "../audit/audit.service";
@@ -10,9 +21,32 @@ import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { CreateEmployeeDto, UpdateEmployeeDto } from "./dto/employee.dto";
 import {
+  MAX_ORG_DEPTH,
+  MAX_ORG_WALK_STEPS,
+  OrgTreeRuleError,
+  assertNoCycle,
+  buildOrgTree,
+  depthOf,
+  type OrgTree,
+} from "./org-tree.util";
+import {
   clampPage,
   clampPageSize,
 } from "../../common/utils/pagination-bounds.util";
+
+/**
+ * 组织结构写串行化锁（事务级 advisory lock）。
+ *
+ * manager/grade 变更频率低，但环/深度校验要读「别人家的链」：仅锁被更新员工
+ * 行无法阻止 `A.manager=B` 与 `B.manager=A` 两个事务各自通过校验后同时提交。
+ * 全局同一把锁让所有组织变更串行，跨员工环检测因此无竞态；
+ * `pg_advisory_xact_lock` 随事务提交/回滚自动释放。
+ */
+export const EMPLOYEE_ORG_ADVISORY_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)";
+
+/** 与 {@link EMPLOYEE_ORG_ADVISORY_LOCK_SQL} 配对的锁键。 */
+const EMPLOYEE_ORG_LOCK_KEY = "employee.org.mutation";
 
 /** 列表行内嵌的轻量当前版本引用（与详情全量快照区分）。 */
 interface CurrentVersionRef {
@@ -40,6 +74,8 @@ export class EmployeeService {
     private readonly versionRepo: Repository<EmployeeVersion>,
     @InjectRepository(EmployeeTrigger)
     private readonly triggerRepo: Repository<EmployeeTrigger>,
+    /** P3-A：组织写事务（advisory lock + 行锁）必须与校验同事务。 */
+    private readonly dataSource: DataSource,
     @Optional()
     private readonly audit: AuditService | null = null,
   ) {}
@@ -111,19 +147,51 @@ export class EmployeeService {
     return employee;
   }
 
+  /**
+   * 全量组织树（只读）：扁平节点 + 根节点 id。
+   *
+   * 与员工列表同口径（JWT 可读面），不做权限裁剪；P3-B 再按主管视角收窄。
+   */
+  async getOrgTree(): Promise<OrgTree> {
+    const employees = await this.repo.find({
+      order: { grade: "DESC", name: "ASC", id: "ASC" },
+    });
+    return buildOrgTree(employees);
+  }
+
+  /** 某员工的直接下级（`managerId = :id`）；员工不存在仍 404。 */
+  async listReports(employeeId: string): Promise<Employee[]> {
+    await this.findById(employeeId);
+    return this.repo.find({
+      where: { managerId: employeeId },
+      order: { grade: "DESC", name: "ASC", id: "ASC" },
+    });
+  }
+
   async create(
     dto: CreateEmployeeDto,
     user?: AuthUser | null,
   ): Promise<Employee> {
-    const employee = this.repo.create({
-      name: dto.name,
-      title: dto.title ?? null,
-      avatar: dto.avatar ?? null,
-      projectId: dto.projectId ?? null,
-      status: "draft",
-      createdBy: user?.username ?? null,
+    const grade = this.assertGrade(dto.grade ?? "L1");
+    const managerId = dto.managerId ?? null;
+    const saved = await this.dataSource.transaction(async (manager) => {
+      await this.acquireOrgLock(manager);
+      if (managerId !== null) {
+        await this.validateManagerAssignment(manager, null, managerId);
+      }
+      const employees = manager.getRepository(Employee);
+      const employee = employees.create({
+        name: dto.name,
+        title: dto.title ?? null,
+        avatar: dto.avatar ?? null,
+        projectId: dto.projectId ?? null,
+        managerId,
+        grade,
+        status: "draft",
+        createdBy: user?.username ?? null,
+      });
+      return employees.save(employee);
     });
-    const saved = await this.repo.save(employee);
     await this.writeAudit({
       userId: user?.id,
       username: user?.username,
@@ -135,24 +203,144 @@ export class EmployeeService {
   }
 
   async update(id: string, dto: UpdateEmployeeDto): Promise<Employee> {
-    const employee = await this.findById(id);
-    const patch: Partial<Employee> = {};
-    if (dto.name !== undefined) patch.name = dto.name;
-    if (dto.title !== undefined) patch.title = dto.title ?? null;
-    if (dto.avatar !== undefined) patch.avatar = dto.avatar ?? null;
-    if (dto.projectId !== undefined) patch.projectId = dto.projectId ?? null;
-    // ADR-026：把读取时刻的状态带进 WHERE，避免并发归档/状态切换被旧快照覆盖。
-    const result = await this.repo.update(
-      { id, status: employee.status },
-      patch,
-    );
-    if (!result.affected) {
-      this.logger.warn(
-        `employee ${id} update skipped: status changed concurrently ` +
-          `(expected ${employee.status})`,
+    const requestedGrade =
+      dto.grade === undefined ? undefined : this.assertGrade(dto.grade);
+    const updated = await this.dataSource.transaction(async (manager) => {
+      await this.acquireOrgLock(manager);
+      const employees = manager.getRepository(Employee);
+      // 同员工并发写串行化：锁行后再读，环/深度校验都基于锁内快照。
+      const employee = await employees.findOne({
+        where: { id },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!employee) {
+        throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId: id });
+      }
+
+      // 规则 6：L2 → L1 且仍有直接下级 → 409（必须在本事务内数行）。
+      if (
+        requestedGrade === "L1" &&
+        employee.grade === "L2" &&
+        (await employees.count({ where: { managerId: id } })) > 0
+      ) {
+        throw new AppError(ErrorCode.EMPLOYEE_GRADE_HAS_REPORTS, {
+          employeeId: id,
+        });
+      }
+
+      // 规则 1/2/3/4/5：只在显式改主管时校验（managerId: null = 清空主管）。
+      if (dto.managerId !== undefined) {
+        const nextManagerId = dto.managerId ?? null;
+        if (nextManagerId === id) {
+          throw new AppError(ErrorCode.EMPLOYEE_MANAGER_SELF, {
+            employeeId: id,
+          });
+        }
+        if (nextManagerId !== null) {
+          await this.validateManagerAssignment(manager, id, nextManagerId);
+        }
+      }
+
+      const patch: Partial<Employee> = {};
+      if (dto.name !== undefined) patch.name = dto.name;
+      if (dto.title !== undefined) patch.title = dto.title ?? null;
+      if (dto.avatar !== undefined) patch.avatar = dto.avatar ?? null;
+      if (dto.projectId !== undefined) patch.projectId = dto.projectId ?? null;
+      if (dto.managerId !== undefined) patch.managerId = dto.managerId ?? null;
+      if (requestedGrade !== undefined) patch.grade = requestedGrade;
+      // ADR-026：把读取时刻的状态带进 WHERE，避免并发归档/状态切换被旧快照覆盖。
+      const result = await employees.update(
+        { id, status: employee.status },
+        patch,
       );
+      if (!result.affected) {
+        this.logger.warn(
+          `employee ${id} update skipped: status changed concurrently ` +
+            `(expected ${employee.status})`,
+        );
+      }
+      return employees.findOne({ where: { id } });
+    });
+    if (!updated) {
+      throw new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId: id });
     }
-    return this.findById(id);
+    return updated;
+  }
+
+  /** 级别值域兜底（DTO `@IsIn` 之外的内部调用面 fail-closed）。 */
+  private assertGrade(grade: unknown): EmployeeGrade {
+    if (grade === "L1" || grade === "L2") return grade;
+    throw new AppError(ErrorCode.EMPLOYEE_GRADE_INVALID, {
+      grade: typeof grade === "string" ? grade : String(grade),
+    });
+  }
+
+  /** 组织写事务统一入口：先拿全局 advisory 锁，再执行校验/写入。 */
+  private async acquireOrgLock(manager: EntityManager): Promise<void> {
+    await manager.query(EMPLOYEE_ORG_ADVISORY_LOCK_SQL, [
+      EMPLOYEE_ORG_LOCK_KEY,
+    ]);
+  }
+
+  /**
+   * 校验「把 selfId 的 manager 设为 managerId」：
+   * 主管存在（404 EMPLOYEE_NOT_FOUND，参数 managerId）→ 未归档 →
+   * L2 主管 → 无环 → 深度 ≤3。逐级 `FOR UPDATE` 锁住链上员工行，配合全局
+   * advisory 锁保证校验与写入同一快照。
+   */
+  private async validateManagerAssignment(
+    manager: EntityManager,
+    selfId: string | null,
+    managerId: string,
+  ): Promise<void> {
+    const employees = manager.getRepository(Employee);
+    /** 已锁定节点 → manager_id；null 表示链顶。 */
+    const chain = new Map<string, string | null>();
+    let current: string | null = managerId;
+    let steps = 0;
+    while (current !== null && steps < MAX_ORG_WALK_STEPS) {
+      if (chain.has(current)) break; // 脏数据环：交给 assertNoCycle 判定
+      const row = await employees.findOne({
+        where: { id: current },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!row) {
+        throw new AppError(ErrorCode.EMPLOYEE_MANAGER_NOT_FOUND, {
+          managerId: current,
+        });
+      }
+      if (steps === 0) {
+        if (row.status === "archived") {
+          throw new AppError(ErrorCode.EMPLOYEE_MANAGER_ARCHIVED, {
+            managerId: current,
+          });
+        }
+        if (row.grade !== "L2") {
+          throw new AppError(ErrorCode.EMPLOYEE_MANAGER_NOT_SUPERVISOR, {
+            managerId: current,
+          });
+        }
+      }
+      chain.set(current, row.managerId);
+      current = row.managerId;
+      steps += 1;
+    }
+
+    const lookup = (nodeId: string): string | null => chain.get(nodeId) ?? null;
+    const subjectId = selfId ?? "__new_employee__";
+    try {
+      assertNoCycle(subjectId, managerId, lookup);
+      depthOf(subjectId, managerId, lookup, MAX_ORG_DEPTH, MAX_ORG_WALK_STEPS);
+    } catch (err) {
+      if (!(err instanceof OrgTreeRuleError)) throw err;
+      if (err.code === "EMPLOYEE_MANAGER_CYCLE") {
+        throw new AppError(ErrorCode.EMPLOYEE_MANAGER_CYCLE, { managerId });
+      }
+      throw new AppError(ErrorCode.EMPLOYEE_ORG_DEPTH_EXCEEDED, {
+        managerId,
+        maxDepth: MAX_ORG_DEPTH,
+      });
+    }
   }
 
   async archive(id: string, user?: AuthUser | null): Promise<Employee> {

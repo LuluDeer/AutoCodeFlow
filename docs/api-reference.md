@@ -45,6 +45,7 @@
   - [项目成员与角色（AUTH-02）](#项目成员与角色auth-02)
 - [BusinessObject / WorkItem — 业务对象与工作项（P2-A，ADMIN-only）](#businessobject--workitem--业务对象与工作项p2-aadmin-only)
 - [Employee Resource Leases — 资源租约与 fencing（P2-B）](#employee-resource-leases--资源租约与-fencingp2-b)
+- [Employee Grade & Org — 级别与组织基础（P3-A）](#employee-grade--org--级别与组织基础p3-a)
 - [静态资源 — /uploads（应用包下载）](#静态资源--uploads应用包下载)
 - [环境变量（第三/四轮审查新增/收紧项）](#环境变量第三四轮审查新增收紧项)
 - [统一响应格式](#统一响应格式)
@@ -1473,7 +1474,9 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 `ttlSeconds` 缺省 120，范围 1–86400。`mode` 仅落库（`shared` 在 P2 也按独占行
 处理，P3 再扩展共享计数）。工具层对声明了 `resourceKeys` 的副作用工具自动
 acquire（holder = `session.id`，TTL 120s）/release；冲突时工具不执行、返回结构化
-`RESOURCE_LEASE_CONFLICT`（含当前 holder），会话不崩溃。
+`RESOURCE_LEASE_CONFLICT`（含当前 holder），会话不崩溃；`employee_chat` 会话内
+另生成一条 `subjectType=resource_lease` 的 strategy ask 请示（幂等），
+`employee_run` 等其它会话保持原失败语义。
 
 ## BusinessObject / WorkItem — 业务对象与工作项（P2-A，ADMIN-only）
 
@@ -1502,6 +1505,36 @@ parentWorkItemId?, employeeVersionId?, policyVersion?, source?, acceptanceCriter
 priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
 `objectType/externalRef` 取或建对象；两者都缺 → 400 `VALIDATION_FAILED`。
 
+## Employee Grade & Org — 级别与组织基础（P3-A）
+
+`employee.manager_id`（直接主管，自关联 `employee.id`、`ON DELETE SET NULL`）与
+`employee.grade`（`L1` 执行 / `L2` 主管，缺省 `L1`）是组织事实源；组织树与直接
+下级都是只读视图。两个端点与员工列表同口径：任意已登录 JWT 可读，不做权限裁剪
+（P3-B 再按主管视角收窄）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/employees/org-tree` | 全量组织树：`{ nodes: [{ id, name, title, grade, status, managerId, directReportCount }], roots: string[] }`；`nodes` 按 `grade DESC, name ASC` 稳定排序，`roots` 为无主管员工 id（同序） |
+| GET | `/employees/:id/reports` | 某员工的直接下级列表（`managerId = :id`，`grade DESC, name ASC`）；员工不存在 → 404 `EMPLOYEE_NOT_FOUND`（主管不存在为 `EMPLOYEE_MANAGER_NOT_FOUND`） |
+
+员工创建/更新请求体新增 `managerId?: uuid \| null`（`null` = 清空主管）与
+`grade?: 'L1' \| 'L2'`（缺省 `L1`）；员工响应（创建/更新/详情/列表）同步返回
+`managerId`、`grade`。管理链在服务层 fail-closed：
+
+| 错误码 | HTTP | 触发 |
+| --- | --- | --- |
+| `EMPLOYEE_MANAGER_SELF` | 409 | `managerId === id`（把自己设为主管） |
+| `EMPLOYEE_MANAGER_ARCHIVED` | 409 | 主管已归档 |
+| `EMPLOYEE_MANAGER_NOT_SUPERVISOR` | 409 | 主管不是 `L2` |
+| `EMPLOYEE_MANAGER_CYCLE` | 409 | 设置后会形成管理环 |
+| `EMPLOYEE_ORG_DEPTH_EXCEEDED` | 409 | 管理链深度超过 3 层（含自己） |
+| `EMPLOYEE_GRADE_HAS_REPORTS` | 409 | `L2 → L1` 时仍有直接下级 |
+| `EMPLOYEE_GRADE_INVALID` | 400 | 级别不是 `L1`/`L2` |
+
+`managerId` 指向不存在的员工 → 404 `EMPLOYEE_MANAGER_NOT_FOUND`（`params.managerId`）。
+并发修改主管/级别由事务级 advisory lock + 员工行 `FOR UPDATE` 串行化，避免并发
+校验各自通过后形成环或超深。
+
 <!-- API-APPENDIX:START -->
 
 ## 补充端点（由 `openapi.json` 生成，勿手改）
@@ -1509,7 +1542,7 @@ priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 419 个操作，覆盖 361 个路径。
+共 421 个操作，覆盖 363 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1715,6 +1748,7 @@ priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
 | GET | `/employees/{id}/memory-promotions` | ADMIN 查看某员工的升格申请队列 |
 | POST | `/employees/{id}/memory-promotions/{requestId}/approve` | ADMIN 批准升格并生成团队记忆 |
 | POST | `/employees/{id}/memory-promotions/{requestId}/reject` | ADMIN 拒绝升格申请（不生成团队记忆） |
+| GET | `/employees/{id}/reports` | 获取员工的直接下级列表（grade DESC / name ASC） |
 | GET | `/employees/{id}/runs` | 会话列表 |
 | GET | `/employees/{id}/triggers` | 触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行） |
 | POST | `/employees/{id}/triggers/{triggerId}/disable` | 停用定时计划（幂等；不修改 nextRunAt/lastRunAt） |
@@ -1727,6 +1761,7 @@ priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
 | GET | `/employees/{id}/versions/{vid}` | 版本详情 |
 | PATCH | `/employees/{id}/versions/{vid}` | 更新草稿版本（仅 draft 可改） |
 | POST | `/employees/{id}/versions/{vid}/publish` | 发布版本 |
+| GET | `/employees/org-tree` | 获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC） |
 | GET | `/event-subscriptions` | 列出出站事件订阅 |
 | POST | `/event-subscriptions` | 创建出站事件订阅（仅 ADMIN） |
 | DELETE | `/event-subscriptions/{id}` | 删除订阅（死信级联删除） |

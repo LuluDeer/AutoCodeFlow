@@ -13,6 +13,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · P2-C 冲突 ask + P3-A 组织基础 + P3-UI + P1.5 设计锁）
+
+- **范围**。按 [P2 任务书](plan/employee-business-object-lease-p2-tasks.md) 收口 P2-C（租约冲突写入聊天 ask），按 [P3-A 任务书](plan/employee-grade-org-p3-tasks.md) 落 `manager_id`/`grade` 与组织树，中台员工详情新增「工作项」「组织」两个只读 Tab，并产出 [P1.5 设计锁](plan/employee-p1.5-design-lock.md)。最高达到**真 PG + 真 Nest HTTP**（L3）+ admin-web 组件级；浏览器/E2E 不在本轮。
+- **P2-C**。`EmployeeDecisionService.raiseLeaseConflictAsk`：只在 `employee_chat` 生成 `kind='strategy'` decision（options `wait`/`take_over`/`cancel`，evidence 含 resourceKey/holderRunId/expiresAt），复用 `raiseFromSession` 的 ask step 与 `decision.raise` 审计；`employee_run` 等非聊天会话返回 null，保持原结构化失败。`ToolResourceLeaseCoordinator` 增可选 `onConflict` 旁路，回调失败只 warn、原 `RESOURCE_LEASE_CONFLICT` 照抛。顺序幂等：同 employee+clone+resourceKey 已有 proposed 返回既有行（并发幂等留 DB unique index 残余）。真 PG **16/16**（含同资源二次冲突只 1 条 proposed）。
+- **P3-A**。迁移 **235** 增 `employee.manager_id`（自关联 `ON DELETE SET NULL`）+ `grade`（L1/L2，默认 L1）+ 两索引；`GET /employees/org-tree`（扁平节点 + roots）与 `GET /employees/:id/reports`；创建/更新/详情/列表返回两字段。管理链 8 个错误码：主管不存在/自环/已归档/非 L2/成环/深度>3/L2 有下级降级/级别非法；组织写用全局 `pg_advisory_xact_lock` + 员工行 `FOR UPDATE` 串行化跨员工环竞态。真 PG **27/27**（自环、A→B→A 环、四级链、L1 当主管、L2 降级、并发双改主管、org-tree/reports HTTP、FK SET NULL、迁移 down×2/up×2、脏数据环仍有根；并补齐 44 个既有真 PG/e2e fixture 的迁移 235）。
+- **P3-UI**。员工详情新增「工作项」Tab（P2-A 列表：状态 Tag 8 态、SLA 过期红标、分页/三态、只读）与「组织」Tab（主管卡片、直接下级表、全量 org-tree 树、点击跳员工）；i18n zh/en 成对 43 词条，手写类型全部合同派生/内联，无硬编码中文。组件/页面测试 **25/25**。
+- **P1.5 设计锁**。[employee-p1.5-design-lock.md](plan/employee-p1.5-design-lock.md)（492 行）锁定双模式三界面 IA、text/receipt/ask 三类消息、四态语义、token（间距/字号/亮暗对比度/120ms）、驾驶舱四面板、1440/1024/760/375 四档、验收清单与「不做什么」；列出 5 条产品拍板点（驾驶舱角色、动效 token、cloneStatus、只读聚合读模型、离岗定义）。
+- **集成与门禁**。OpenAPI 重导出 **363 路径**（新增 org-tree/reports）并重生成 api-types / api-reference（361→363）；错误码 **499** 个中英齐备、status 登记表 499/499；`make check` **7/7**、`check:precommit` **4/4**、`check:migrations` 191/191（下一号 236）、`check:interface-maps` 43 前缀/57 controller、`check:web-type-drift` 与 field-drift 全绿、`lint:i18n` 全绿；全量 employee 真 PG/e2e **28 套件 / 159 例**全绿。
+- **明确残余**。① P2-C 顺序幂等有测试，但并发同资源冲突仍可能生成两条 proposed（需 partial unique index 或进程锁）；② `take_over` 只生成选项，实际强制接管/审批链未实现；③ P3-A 不做 P3-B 授权链审批、P3-C 预算链；④ P3-UI 未做浏览器/E2E 与 ≤768px 卡片化；⑤ P1.5 的 5 条产品拍板点未决；⑥ 组织写采用全局 advisory 锁（低频可接受，粗粒度是显式取舍）。
+- **下一优先级**。P3-B 授权链审批（L2 批 L1 红档、L2 不能把自身能力授给 L1）→ P3-C `budget_allocation` 逐层预留/结算 → Phase 2 三层配额与会话压缩/归档 → P2-C 并发幂等补 partial unique index → P1.5 产品拍板后的视觉实现。
+
+---
+
 ## 本次交接（2026-12-14 · 数字员工 P2 业务对象/工作项/资源租约 + C4 隔离红队）
 
 - **提交**。本轮全部改动见 `git log` 最新 commit（工作树干净）。

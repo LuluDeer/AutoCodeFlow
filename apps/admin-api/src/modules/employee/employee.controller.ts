@@ -18,6 +18,7 @@ import {
   ApiOperation,
   ApiOkResponse,
   ApiCreatedResponse,
+  ApiNotFoundResponse,
 } from "@nestjs/swagger";
 import type { Response } from "express";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
@@ -41,6 +42,7 @@ import {
 import {
   EmployeeResponseDto,
   EmployeeDetailResponseDto,
+  EmployeeOrgTreeDto,
   EmployeeVersionResponseDto,
   EmployeePageDto,
   toEmployeeDto,
@@ -124,6 +126,26 @@ export class EmployeeController {
     @CurrentUser() user: AuthUser,
   ): Promise<EmployeeResponseDto> {
     return toEmployeeDto(await this.employeeService.create(dto, user));
+  }
+
+  @Get("org-tree")
+  @ApiOperation({
+    summary: "获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC）",
+  })
+  @ApiOkResponse({ type: EmployeeOrgTreeDto })
+  async getOrgTree(): Promise<EmployeeOrgTreeDto> {
+    return this.employeeService.getOrgTree();
+  }
+
+  @Get(":id/reports")
+  @ApiOperation({ summary: "获取员工的直接下级列表（grade DESC / name ASC）" })
+  @ApiOkResponse({ type: [EmployeeResponseDto] })
+  @ApiNotFoundResponse({ description: "EMPLOYEE_NOT_FOUND：员工不存在" })
+  async listReports(
+    @Param("id", ParseUuidShapePipe) id: string,
+  ): Promise<EmployeeResponseDto[]> {
+    const reports = await this.employeeService.listReports(id);
+    return reports.map(toEmployeeDto);
   }
 
   @Get(":id")

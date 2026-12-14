@@ -43,6 +43,7 @@ import {
 import request from "supertest";
 
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
+import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddEmployeeTriggers1790000000210 } from "../src/migrations/1790000000210-AddEmployeeTriggers";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
@@ -238,6 +239,8 @@ beforeAll(async () => {
     `CREATE TABLE "agent_sessions" ("id" uuid PRIMARY KEY DEFAULT gen_random_uuid())`,
   );
   await new AddEmployeeTables1790000000209().up(qr);
+
+  await new AddEmployeeManagerGrade1790000000235().up(qr);
   await new AddEmployeeTriggers1790000000210().up(qr);
   await migration211.up(qr);
   // R287-B：实体新增主体列，TypeORM 全列查询要求 schema 到 215。

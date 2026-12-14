@@ -41,6 +41,7 @@ import {
 import request from "supertest";
 
 import { AddEmployeeTables1790000000209 } from "../../../migrations/1790000000209-AddEmployeeTables";
+import { AddEmployeeManagerGrade1790000000235 } from "../../../migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../../../migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../../../migrations/1790000000212-CreateAuditAction";
 import { AddThreadSessionCapabilities1790000000213 } from "../../../migrations/1790000000213-AddThreadSessionCapabilities";
@@ -188,6 +189,7 @@ const migrations = [
   new CreateCapabilities1790000000103(),
   new AddCapabilityAttestation1790000000107(),
   new AddEmployeeTables1790000000209(),
+  new AddEmployeeManagerGrade1790000000235(),
   new AddDigitalEmployeePhase1Tables1790000000211(),
   new CreateAuditAction1790000000212(),
   new AddThreadSessionCapabilities1790000000213(),

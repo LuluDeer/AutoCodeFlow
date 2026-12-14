@@ -293,4 +293,52 @@ export const EMPLOYEE_CODES = {
     zh: "工作项进入 {{to}} 状态必须提供 slaAt",
     en: "Work item state {{to}} requires slaAt",
   },
+  /** P3-A 级别与组织基础（`docs/plan/employee-grade-org-p3-tasks.md` §3）。 */
+  /** P3-A §3.2：指定的主管员工不存在。 */
+  EMPLOYEE_MANAGER_NOT_FOUND: {
+    status: 404,
+    zh: "主管员工 {{managerId}} 不存在",
+    en: "Manager employee {{managerId}} not found",
+  },
+  EMPLOYEE_MANAGER_SELF: {
+    status: 409,
+    zh: "员工 {{employeeId}} 不能把自己设为主管",
+    en: "Employee {{employeeId}} cannot be their own manager",
+  },
+  /** P3-A §3.2：指定的主管员工已归档。 */
+  EMPLOYEE_MANAGER_ARCHIVED: {
+    status: 409,
+    zh: "主管员工 {{managerId}} 已归档，不能担任主管",
+    en: "Manager employee {{managerId}} is archived and cannot be a manager",
+  },
+  /** P3-A §3.3：主管必须 grade='L2'。 */
+  EMPLOYEE_MANAGER_NOT_SUPERVISOR: {
+    status: 409,
+    zh: "主管员工 {{managerId}} 不是 L2 主管，不能担任主管",
+    en: "Manager employee {{managerId}} is not an L2 supervisor",
+  },
+  /** P3-A §3.4：设置主管会形成管理环。 */
+  EMPLOYEE_MANAGER_CYCLE: {
+    status: 409,
+    zh: "设置主管 {{managerId}} 会形成管理环",
+    en: "Setting manager {{managerId}} would create a management cycle",
+  },
+  /** P3-A §3.5：管理链深度超过 3 层。 */
+  EMPLOYEE_ORG_DEPTH_EXCEEDED: {
+    status: 409,
+    zh: "设置主管 {{managerId}} 后管理链深度超过 {{maxDepth}} 层",
+    en: "Setting manager {{managerId}} exceeds the maximum management depth of {{maxDepth}}",
+  },
+  /** P3-A §3.6：L2 仍有直接下级时不能降为 L1。 */
+  EMPLOYEE_GRADE_HAS_REPORTS: {
+    status: 409,
+    zh: "员工 {{employeeId}} 仍有直接下级，不能从 L2 降为 L1",
+    en: "Employee {{employeeId}} still has direct reports and cannot be downgraded from L2 to L1",
+  },
+  /** P3-A：级别值域仅 L1/L2（DTO 之外的服务层兜底）。 */
+  EMPLOYEE_GRADE_INVALID: {
+    status: 400,
+    zh: "员工级别非法：{{grade}}（仅支持 L1/L2）",
+    en: "Invalid employee grade: {{grade}} (only L1/L2 are supported)",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

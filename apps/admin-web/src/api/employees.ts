@@ -36,6 +36,15 @@ export type EmployeeVersion =
 /** GET /api/employees 列表行 / GET /api/employees/:id 详情（详情为列表行超集）。 */
 export type Employee = components['schemas']['EmployeeDetailResponseDto'];
 
+/** GET /api/employees/:id/reports 一行（员工基础响应，P3-A 直接下级）。 */
+export type EmployeeSummary = components['schemas']['EmployeeResponseDto'];
+
+/** GET /api/employees/org-tree 响应（扁平节点 + 根节点 id）。 */
+export type EmployeeOrgTree = components['schemas']['EmployeeOrgTreeDto'];
+
+/** GET /api/employees/org-tree 节点（含 directReportCount，P3-A）。 */
+export type EmployeeOrgTreeNode = components['schemas']['EmployeeOrgTreeNodeDto'];
+
 /** POST /api/employees 请求体。 */
 export type CreateEmployeePayload = components['schemas']['CreateEmployeeDto'];
 
@@ -342,6 +351,33 @@ export const employeesApi = {
       data,
     ),
 };
+
+/**
+ * GET /api/employees/org-tree（P3-A 只读组织树）。
+ *
+ * 响应为扁平节点 + roots（服务端按 `grade DESC, name ASC, id ASC` 稳定排序），
+ * 树形结构由消费方按 `managerId` 自行组装，不在 API 层再造一份投影。
+ */
+export function getEmployeeOrgTree(signal?: AbortSignal): Promise<EmployeeOrgTree> {
+  return client.get<EmployeeOrgTree>(
+    '/employees/org-tree',
+    signal ? { signal } : undefined,
+  );
+}
+
+/**
+ * GET /api/employees/:id/reports（P3-A 直接下级列表）。
+ * 按 `grade DESC, name ASC` 排序；员工不存在时后端 404 `EMPLOYEE_NOT_FOUND`。
+ */
+export function getEmployeeReports(
+  employeeId: string,
+  signal?: AbortSignal,
+): Promise<EmployeeSummary[]> {
+  return client.get<EmployeeSummary[]>(
+    `/employees/${encodeURIComponent(employeeId)}/reports`,
+    signal ? { signal } : undefined,
+  );
+}
 
 /**
  * GET /api/employees/:id/usage：员工使用情况（会话数 / 使用人数 / 最近活跃时间 /

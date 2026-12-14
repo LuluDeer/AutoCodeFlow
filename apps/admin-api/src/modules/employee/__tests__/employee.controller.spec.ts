@@ -1,11 +1,21 @@
-import { RequestMethod } from "@nestjs/common";
+import { INestApplication, RequestMethod } from "@nestjs/common";
 import {
   HTTP_CODE_METADATA,
   METHOD_METADATA,
   PATH_METADATA,
 } from "@nestjs/common/constants";
+import { Test } from "@nestjs/testing";
+import request from "supertest";
 import { ROLES_KEY } from "../../../common/decorators/roles.decorator";
+import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
+import { AppError } from "../../../common/errors/app-error";
+import { ErrorCode } from "../../../common/errors/error-codes";
 import { UserRole } from "../../users/entities/user.entity";
+import { EmployeeService } from "../employee.service";
+import { EmployeeVersionService } from "../employee-version.service";
+import { EmployeeUsageService } from "../employee-usage.service";
+import { EmployeeTriggerVisibilityService } from "../employee-trigger-visibility.service";
+import { EmployeeTriggerControlService } from "../employee-trigger-control.service";
 import { EmployeeController } from "../employee.controller";
 
 /**
@@ -163,5 +173,123 @@ describe("EmployeeController（R352 · 停用/启用/立即运行路由元数据
       "trg-1",
       adminUser,
     );
+  });
+});
+
+describe("EmployeeController（P3-A · 组织树 / 直接下级）", () => {
+  const validId = "11111111-1111-4111-8111-111111111111";
+  const employeeService = {
+    getOrgTree: jest.fn(),
+    listReports: jest.fn(),
+  };
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [EmployeeController],
+      providers: [
+        { provide: EmployeeService, useValue: employeeService },
+        { provide: EmployeeVersionService, useValue: {} },
+        { provide: EmployeeUsageService, useValue: {} },
+        { provide: EmployeeTriggerVisibilityService, useValue: {} },
+        { provide: EmployeeTriggerControlService, useValue: {} },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("GET /employees/org-tree 可达并返回 {nodes, roots}", async () => {
+    employeeService.getOrgTree.mockResolvedValueOnce({
+      nodes: [
+        {
+          id: "e1",
+          name: "Boss",
+          title: null,
+          grade: "L2",
+          status: "published",
+          managerId: null,
+          directReportCount: 0,
+        },
+      ],
+      roots: ["e1"],
+    });
+
+    const res = await request(app.getHttpServer())
+      .get("/employees/org-tree")
+      .expect(200);
+
+    expect(res.body).toMatchObject({
+      roots: ["e1"],
+      nodes: [expect.objectContaining({ id: "e1", directReportCount: 0 })],
+    });
+  });
+
+  it("GET /employees/:id/reports 可达并映射员工 DTO", async () => {
+    employeeService.listReports.mockResolvedValueOnce([
+      {
+        id: "e2",
+        projectId: null,
+        name: "执行小美",
+        title: null,
+        avatar: null,
+        managerId: validId,
+        grade: "L1",
+        currentVersionId: null,
+        status: "draft",
+        createdBy: null,
+        publishedBy: null,
+        publishedAt: null,
+        createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+      },
+    ]);
+
+    const res = await request(app.getHttpServer())
+      .get(`/employees/${validId}/reports`)
+      .expect(200);
+
+    expect(res.body).toEqual([
+      expect.objectContaining({ id: "e2", managerId: validId, grade: "L1" }),
+    ]);
+    expect(employeeService.listReports).toHaveBeenCalledWith(validId);
+  });
+
+  it("GET /employees/:id/reports：员工不存在 → 404 EMPLOYEE_NOT_FOUND", async () => {
+    employeeService.listReports.mockRejectedValueOnce(
+      new AppError(ErrorCode.EMPLOYEE_NOT_FOUND, { employeeId: validId }),
+    );
+
+    const res = await request(app.getHttpServer())
+      .get(`/employees/${validId}/reports`)
+      .expect(404);
+
+    expect(res.body).toMatchObject({
+      errorCode: "EMPLOYEE_NOT_FOUND",
+      params: { employeeId: validId },
+    });
+  });
+
+  it("路由元数据：org-tree 与 :id/reports 都是 GET（JWT 类级守卫，无额外角色限制）", () => {
+    expect(pathOf(EmployeeController.prototype.getOrgTree)).toBe("org-tree");
+    expect(methodOf(EmployeeController.prototype.getOrgTree)).toBe(
+      RequestMethod.GET,
+    );
+    expect(roleOf(EmployeeController.prototype.getOrgTree)).toBeUndefined();
+
+    expect(pathOf(EmployeeController.prototype.listReports)).toBe(
+      ":id/reports",
+    );
+    expect(methodOf(EmployeeController.prototype.listReports)).toBe(
+      RequestMethod.GET,
+    );
+    expect(roleOf(EmployeeController.prototype.listReports)).toBeUndefined();
   });
 });

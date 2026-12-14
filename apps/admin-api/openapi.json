@@ -6327,6 +6327,21 @@
             "type": "string",
             "x-i18n-en": "Position avatar URL"
           },
+          "grade": {
+            "description": "员工级别：L1 执行 / L2 主管（缺省 L1）",
+            "enum": [
+              "L1",
+              "L2"
+            ],
+            "type": "string",
+            "x-i18n-en": "Employee grade: L1 executor / L2 supervisor (default L1)"
+          },
+          "managerId": {
+            "description": "直接主管员工 id（uuid；null = 无主管）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Direct manager employee id (uuid; null = no manager)"
+          },
           "name": {
             "description": "岗位名，如「财务小美」",
             "maxLength": 64,
@@ -8388,10 +8403,25 @@
             "type": "string",
             "x-i18n-en": "Current published version ID"
           },
+          "grade": {
+            "description": "级别：L1 执行 / L2 主管",
+            "enum": [
+              "L1",
+              "L2"
+            ],
+            "type": "string",
+            "x-i18n-en": "Grade: L1 executor / L2 supervisor"
+          },
           "id": {
             "description": "员工 ID（uuid）",
             "type": "string",
             "x-i18n-en": "Employee ID (uuid)"
+          },
+          "managerId": {
+            "description": "直接主管员工 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Direct manager employee ID"
           },
           "name": {
             "description": "岗位名",
@@ -8431,6 +8461,7 @@
         "required": [
           "id",
           "name",
+          "grade",
           "status",
           "createdAt",
           "updatedAt"
@@ -9169,10 +9200,25 @@
             "type": "string",
             "x-i18n-en": "Current published version ID"
           },
+          "grade": {
+            "description": "级别：L1 执行 / L2 主管",
+            "enum": [
+              "L1",
+              "L2"
+            ],
+            "type": "string",
+            "x-i18n-en": "Grade: L1 executor / L2 supervisor"
+          },
           "id": {
             "description": "员工 ID（uuid）",
             "type": "string",
             "x-i18n-en": "Employee ID (uuid)"
+          },
+          "managerId": {
+            "description": "直接主管员工 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Direct manager employee ID"
           },
           "name": {
             "description": "岗位名",
@@ -9212,6 +9258,7 @@
         "required": [
           "id",
           "name",
+          "grade",
           "status",
           "createdAt",
           "updatedAt"
@@ -9340,6 +9387,81 @@
         ],
         "type": "object"
       },
+      "EmployeeOrgTreeDto": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeOrgTreeNodeDto"
+            },
+            "type": "array"
+          },
+          "roots": {
+            "description": "根节点员工 ID 列表",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Root employee ID list"
+          }
+        },
+        "required": [
+          "nodes",
+          "roots"
+        ],
+        "type": "object"
+      },
+      "EmployeeOrgTreeNodeDto": {
+        "properties": {
+          "directReportCount": {
+            "description": "直接下级数量",
+            "type": "number",
+            "x-i18n-en": "Direct report count"
+          },
+          "grade": {
+            "description": "级别",
+            "enum": [
+              "L1",
+              "L2"
+            ],
+            "type": "string",
+            "x-i18n-en": "Grade"
+          },
+          "id": {
+            "description": "员工 ID（uuid）",
+            "type": "string",
+            "x-i18n-en": "Employee ID (uuid)"
+          },
+          "managerId": {
+            "description": "直接主管员工 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Direct manager employee ID"
+          },
+          "name": {
+            "description": "岗位名",
+            "type": "string",
+            "x-i18n-en": "Position name"
+          },
+          "status": {
+            "description": "draft / published / archived",
+            "type": "string"
+          },
+          "title": {
+            "description": "岗位头衔",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Position title"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "grade",
+          "status",
+          "directReportCount"
+        ],
+        "type": "object"
+      },
       "EmployeePageDto": {
         "properties": {
           "data": {
@@ -9453,10 +9575,25 @@
             "type": "string",
             "x-i18n-en": "Current published version ID"
           },
+          "grade": {
+            "description": "级别：L1 执行 / L2 主管",
+            "enum": [
+              "L1",
+              "L2"
+            ],
+            "type": "string",
+            "x-i18n-en": "Grade: L1 executor / L2 supervisor"
+          },
           "id": {
             "description": "员工 ID（uuid）",
             "type": "string",
             "x-i18n-en": "Employee ID (uuid)"
+          },
+          "managerId": {
+            "description": "直接主管员工 ID",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Direct manager employee ID"
           },
           "name": {
             "description": "岗位名",
@@ -9496,6 +9633,7 @@
         "required": [
           "id",
           "name",
+          "grade",
           "status",
           "createdAt",
           "updatedAt"
@@ -20164,6 +20302,21 @@
             "maxLength": 256,
             "type": "string",
             "x-i18n-en": "Position avatar URL"
+          },
+          "grade": {
+            "description": "员工级别：L1 执行 / L2 主管（缺省 L1）",
+            "enum": [
+              "L1",
+              "L2"
+            ],
+            "type": "string",
+            "x-i18n-en": "Employee grade: L1 executor / L2 supervisor (default L1)"
+          },
+          "managerId": {
+            "description": "直接主管员工 id（uuid；null = 无主管）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Direct manager employee id (uuid; null = no manager)"
           },
           "name": {
             "description": "岗位名，如「财务小美」",
@@ -31117,6 +31270,36 @@
         }
       }
     },
+    "/employees/org-tree": {
+      "get": {
+        "operationId": "EmployeeController_getOrgTree",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeOrgTreeDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Get the full organization tree (read-only; flat nodes + roots, grade DESC / name ASC)"
+        }
+      }
+    },
     "/employees/{employeeId}/clones": {
       "get": {
         "operationId": "EmployeeCloneController_list",
@@ -32038,6 +32221,52 @@
         ],
         "x-i18n-en": {
           "summary": "ADMIN reject a promotion request (no team memory is created)"
+        }
+      }
+    },
+    "/employees/{id}/reports": {
+      "get": {
+        "operationId": "EmployeeController_listReports",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EmployeeResponseDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "EMPLOYEE_NOT_FOUND：员工不存在",
+            "x-i18n-en": "EMPLOYEE_NOT_FOUND: employee not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "获取员工的直接下级列表（grade DESC / name ASC）",
+        "tags": [
+          "Employee"
+        ],
+        "x-i18n-en": {
+          "summary": "Get an employee's direct reports (grade DESC / name ASC)"
         }
       }
     },

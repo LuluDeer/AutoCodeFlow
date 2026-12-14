@@ -66,7 +66,8 @@
 - ✅ **已完成（第 398 轮）**：DL-17/19/20 上下文预算恢复+码点截断+二进制标记、DL-18 工作区 200 上限提示与排序后截断、DL-21 工作台配置热更新（含 admin-web 桥最小扩界）；独立 17/17、e2e 52/52、admin 39 测试。
 - ✅ **已完成（第 399 轮）**：DL-10 深链窗口外自动分页（1000/1500 可达、过期清 pending）+ SEC-03/04 IPC 错误与路径脱敏；真机发现并修复三处深链回归；独立 68/68、e2e 52/52。
 - ✅ **已完成（2026-12-14 · 数字员工 P2 第一批 + C4）**：迁移 233/234 落地 `business_object` / `work_item` / `resource_lease`（乐观锁、dedupe_key、状态机、单调 fencing），ADMIN API 11 条；C4 红队补 local-file 越权审计缺口与 D-11 派发闸（trigger / rollback / scheduler enqueue / recovery retry 四入口 + dispatch/broadcast 候选过滤，403 `PERSONAL_NODE_TASK_FORBIDDEN` + `node.dispatch.denied`），并把 fencing token 落进 `update_task` 的同一 UPDATE 谓词；真 PG + HTTP 15/15、P2 真 PG 98/98、OpenAPI 361 路径、`make check` 6/6、`check:precommit` 4/4。详见 [P2 任务书](plan/employee-business-object-lease-p2-tasks.md) 与 [AGENT_HANDOFF](AGENT_HANDOFF.md) 顶部。
-- **下一优先级**：P2-C 租约/事实冲突写入聊天 ask → 中台 P2 工作项/对象只读视图 → Phase 2 三层配额与会话压缩/归档 → P1.5 设计锁与视觉精修；SEC-01 能力分级评估与探针口径修复继续并行。
+- ✅ **已完成（2026-12-14 第 2 轮 · P2-C + P3-A + P3-UI + P1.5）**：P2-C 租约冲突只在 `employee_chat` 生成 strategy ask（wait/take_over/cancel），真 PG 16/16；P3-A 迁移 235 落 `employee.manager_id/grade`、org-tree/reports API 与 8 个管理链错误码（自环/环/深度≤3/并发双改），真 PG 26/26；中台员工详情新增「工作项」「组织」只读 Tab（25/25）；P1.5 设计锁文档落盘。OpenAPI 363 路径、错误码 499、`make check` 7/7、`check:precommit` 4/4。
+- **下一优先级**：P3-B 授权链审批（L2 批 L1 红档、L2 不能把自身能力授给 L1）→ P3-C 预算链 → Phase 2 三层配额与会话压缩/归档 → P2-C 并发幂等补 unique index → P1.5 产品拍板后的视觉实现；SEC-01 能力分级评估与探针口径修复继续并行。
 
 > 截至 2026-12-04，2.x 稳定化已推进到 **v2.4.0**：P1 的 TTFV 首次成功漏斗与北极星可运营体系（埋点 / 判据 / 数据 API / 看板 / 生产启用 / 四级验收 / CI 防复发）均已交付，完整证据见 [PROJECT-STATUS.md](archive/reports/project-status-r290-r475.md)。第4轮真机补验（中台 Chrome + 桌面 Electron 双端真机、P1 焦点归还返修、白屏量化归因）与 ADR 状态回写见 [AGENT_HANDOFF.md](AGENT_HANDOFF.md) 头部及 [ADR 索引](adr/README.md)。v2.4.0 新交付聚焦 CI 收敛（真机 e2e 接线守卫、develop 12 个失败 job 收口）、安全告警清零（glob/tar 19→0、Dependabot 可修项）、Windows 真机 e2e 与离线工作台基线，详见根 [CHANGELOG.md](../CHANGELOG.md) 的 [2.4.0] 段。
 
