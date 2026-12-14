@@ -117,6 +117,35 @@ export const EMPLOYEE_CODES = {
     zh: "员工 {{employeeId}} 的配额已用尽（{{rule}}：{{used}}/{{limit}}）",
     en: "Quota exceeded for employee {{employeeId}} ({{rule}}: {{used}}/{{limit}})",
   },
+  /**
+   * Phase 2 三层配额（任务书 §3）：配额层行不存在 / 目标对象不存在 /
+   * 配置非法。前两者都是 404 但语义不同——行不存在 vs scopeId 指向的
+   * user/employee/node 不存在。
+   */
+  EMPLOYEE_QUOTA_LAYER_NOT_FOUND: {
+    status: 404,
+    zh: "员工配额层 {{scope}}/{{scopeId}} 不存在",
+    en: "Employee quota layer {{scope}}/{{scopeId}} not found",
+  },
+  EMPLOYEE_QUOTA_LAYER_TARGET_NOT_FOUND: {
+    status: 404,
+    zh: "员工配额层目标 {{scope}} {{scopeId}} 不存在",
+    en: "Employee quota layer target {{scope}} {{scopeId}} not found",
+  },
+  EMPLOYEE_QUOTA_LAYER_INVALID: {
+    status: 400,
+    zh: "员工配额层配置无效：{{reason}}",
+    en: "Invalid employee quota layer: {{reason}}",
+  },
+  /**
+   * Phase 2 三层配额：startSession 携带的 nodeId 不存在 / 非 personal /
+   * 不属于当前用户。三种原因统一 403，不泄露他人节点是否存在。
+   */
+  EMPLOYEE_QUOTA_NODE_DENIED: {
+    status: 403,
+    zh: "节点 {{nodeId}} 不可用于当前用户",
+    en: "Node {{nodeId}} is not available to the current user",
+  },
   EMPLOYEE_GRANT_PUBLISH_BLOCKED: {
     status: 409,
     zh: "发布被阻塞：{{count}} 个生效授权的能力子集未被新版本覆盖（授权 ID：{{grantIds}}）",

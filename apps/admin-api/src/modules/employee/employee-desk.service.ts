@@ -20,7 +20,21 @@ import { EmployeeGrantRequest } from "./entities/employee-grant-request.entity";
 import { EmployeeFavorite } from "./entities/employee-favorite.entity";
 import { EmployeeThreadService } from "./employee-thread.service";
 import { EmployeeCloneService } from "./employee-clone.service";
-import { evaluateQuota, hasQuotaRule, parseQuota } from "./employee-quota.util";
+import {
+  EmployeeQuotaRules,
+  hasQuotaRule,
+  parseQuota,
+} from "./employee-quota.util";
+import { EmployeeQuotaLayerService } from "./quota-layers/quota-layers.service";
+import {
+  RedisLockService,
+  type Lock as RedisLock,
+} from "../../common/services/redis-lock.service";
+import {
+  evaluateLayeredQuota,
+  LayeredQuotaVerdict,
+  QuotaLayerInput,
+} from "./quota-layers/quota-layers.util";
 import {
   EmployeeDeskStartSessionRequestDto,
   EmployeeDeskCapabilityDto,
@@ -39,6 +53,11 @@ const MAX_PROMPT_LENGTH = 4000;
 const MAX_TITLE_LENGTH = 120;
 /** 缺省标题里 prompt 截取长度（§2.2B-7：前 40 字）。 */
 const TITLE_PROMPT_PREVIEW_LENGTH = 40;
+
+/** 配额闸门持有的数据库锁句柄（无锁环境返回 null）。 */
+interface QuotaLockHandle {
+  release(): Promise<void>;
+}
 
 /** 工位行装配后的服务端形状（出参经 DTO 映射）。 */
 export interface DeskItem {
@@ -124,6 +143,20 @@ export class EmployeeDeskService {
   private readonly logger = new Logger(EmployeeDeskService.name);
 
   /**
+   * Redis 不可用时的进程级单通道队列：不同 key 也串行，避免用 TypeORM
+   * 连接池连接等锁导致 pool 打满。正常生产路径优先 RedisLockService。
+   */
+  private globalQuotaQueue: Promise<void> = Promise.resolve();
+
+  /**
+   * Phase 2 四层配额闸门的跨实例串行化；SchedulerModule 已导出该 provider。
+   * 直接 new 的单测没有 Nest 装配时保持 null，走进程级队列兜底。
+   */
+  @Optional()
+  @Inject(RedisLockService)
+  private readonly redisLock: RedisLockService | null = null;
+
+  /**
    * 收藏仓储（R353）。用属性注入而非第 9 个构造器位置参数（体量守卫上限 8）；
    * @Optional 仅为既有单测装配保持可编译，生产由 EmployeeModule 的
    * TypeOrmModule.forFeature 注入，缺失时读面降级为未收藏。
@@ -140,6 +173,15 @@ export class EmployeeDeskService {
   @Optional()
   @Inject(EmployeeCloneService)
   private clones: EmployeeCloneService | null = null;
+
+  /**
+   * Phase 2 三层配额配置读取与 node 归属校验。属性注入保持 8 个构造器位置
+   * 参数不变；@Optional 让既有直接 `new EmployeeDeskService(...)` 单测装配
+   * 继续可用（缺席 = 仅 grant 层旧行为）。
+   */
+  @Optional()
+  @Inject(EmployeeQuotaLayerService)
+  private quotaLayers: EmployeeQuotaLayerService | null = null;
 
   constructor(
     @InjectRepository(Employee)
@@ -557,127 +599,165 @@ export class EmployeeDeskService {
       throw new AppError(ErrorCode.EMPLOYEE_GRANT_MISSING, { employeeId });
     }
 
-    // 4.5 配额闸门（employee-quota-v1 §3.2 A-3）：此时零写入，越界直接 429，
-    //     无需回滚。空 quota {} 不查库、不参与 verdict，行为逐字等于今天。
-    const rules = parseQuota(grant.quota);
-    if (hasQuotaRule(rules)) {
-      const usage = await this.threads.aggregateQuotaUsage(user.id, [
-        employeeId,
-      ]);
-      const verdict = evaluateQuota(
-        rules,
-        usage.get(employeeId) ?? { today: 0, last30Days: 0, active: 0 },
-      );
-      if (verdict.allowed === false) {
-        const { rule, used, limit, resetsAt } = verdict.binding;
-        // 审计 best-effort：失败只 warn，不阻塞 429（复用既有 action，避免撞文档计数）。
-        await this.writeAudit({
-          resourceId: employeeId,
-          detail: {
-            action: "employee.session.start",
-            result: "quota_exceeded",
+    // 4.1 nodeId（Phase 2）：提供时必须存在、personal、属于当前用户；
+    //     不存在 / 他人 / shared 统一 403，不泄露差异。
+    const nodeId = dto.nodeId ?? null;
+    if (nodeId) {
+      if (!this.quotaLayers) {
+        throw new AppError(ErrorCode.EMPLOYEE_QUOTA_NODE_DENIED, { nodeId });
+      }
+      await this.quotaLayers.assertPersonalNodeOwner(nodeId, user.id);
+    }
+
+    // 4.2 四层 rules：user / employee / node 层缺失 = 空规则；grant 层沿用
+    //     grant.quota。空层集合完全不查用量、不改变旧行为。
+    const layerRules = await this.readQuotaLayerRules(
+      user.id,
+      employeeId,
+      nodeId,
+    );
+    const grantRules = parseQuota(grant.quota);
+    const needsQuota =
+      hasQuotaRule(grantRules) ||
+      hasQuotaRule(layerRules.user) ||
+      hasQuotaRule(layerRules.employee) ||
+      hasQuotaRule(layerRules.node);
+
+    // 4.3 配额检查与「创建会话 + 建线程」在同一组 Redis 锁（Redis 不可用时
+    //     退回进程级单通道）内串行化：user / employee / node / grant 键按固定
+    //     序获取，10 并发 dailyRuns=3 恰好 3 次通过；线程落库后立即释放。
+    let quotaLock: QuotaLockHandle | null = null;
+    let session: { id: string; status: string } | null = null;
+    let threadId: string | null = null;
+    let clone: { id: string } | null = null;
+    try {
+      if (needsQuota) {
+        quotaLock = await this.acquireQuotaLocks(user.id, employeeId, nodeId);
+        const verdict = await this.evaluateSessionQuota(
+          user.id,
+          employeeId,
+          nodeId,
+          layerRules,
+          grantRules,
+        );
+        if (verdict.allowed === false) {
+          const { layer, rule, used, limit, resetsAt } = verdict.binding;
+          // 审计 best-effort：失败只 warn，不阻塞 429（复用既有 action，避免撞文档计数）。
+          await this.writeAudit({
+            resourceId: employeeId,
+            detail: {
+              action: "employee.session.start",
+              result: "quota_exceeded",
+              layer,
+              rule,
+              used,
+              limit,
+              resetsAt,
+              cloneId: null,
+              humanOwner: user.id,
+            },
+          });
+          throw new AppError(ErrorCode.EMPLOYEE_QUOTA_EXCEEDED, {
+            employeeId,
+            layer,
             rule,
             used,
             limit,
-            cloneId: null,
-            humanOwner: user.id,
-          },
-        });
-        throw new AppError(ErrorCode.EMPLOYEE_QUOTA_EXCEEDED, {
-          employeeId,
-          layer: "grant",
-          rule,
-          used,
-          limit,
-          resetsAt,
-        });
+            resetsAt,
+          });
+        }
       }
-    }
 
-    // 4.6 P1 S1：按 (employeeId, 当前用户) 取/建分身；非 active 直接 403，
-    //     零会话落库。锁定版本由 clone 记录（当前 published），会话线程写 clone_id。
-    //     放在配额闸门之后：配额越界仍是「零写入 fail-closed」。
-    const clone = this.clones
-      ? await this.clones.getOrCreate(employee.id, user.id)
-      : null;
+      // 4.6 P1 S1：按 (employeeId, 当前用户) 取/建分身；非 active 直接 403，
+      //     零会话落库。锁定版本由 clone 记录（当前 published），会话线程写 clone_id。
+      //     放在配额闸门之后：配额越界仍是「零写入 fail-closed」。
+      clone = this.clones
+        ? await this.clones.getOrCreate(employee.id, user.id)
+        : null;
 
-    // 5. effective = E ∩ G（G 空 = G 取 E）。
-    const effective = this.intersectEffective(
-      version.capabilitySet ?? [],
-      grant.capabilitySubset ?? [],
-    );
-    if (effective.length === 0) {
-      throw new AppError(ErrorCode.EMPLOYEE_NO_EFFECTIVE_CAPABILITY, {
-        employeeId,
-      });
-    }
-
-    // 6. 能力 key 存在性（缺失 400，零会话落库）。
-    const existing = await this.capabilityRepo.find({
-      where: { key: In(effective) },
-    });
-    const known = new Set(existing.map((c) => c.key));
-    const missing = effective.filter((key) => !known.has(key));
-    if (missing.length > 0) {
-      throw new AppError(ErrorCode.EMPLOYEE_CAPABILITY_NOT_FOUND, {
-        keys: missing.join(", "),
-      });
-    }
-
-    // 7. 建会话（scope 空对象；上下文快照进 context）。
-    const fallbackTitle = `${employee.name} · ${prompt.slice(0, TITLE_PROMPT_PREVIEW_LENGTH)}`;
-    const session = await this.sessions.create({
-      kind: "employee_chat",
-      triggerSource: "workbench",
-      createdBy: `user:${user.id}`,
-      title: title ?? fallbackTitle,
-      context: {
-        employeeId: employee.id,
-        versionId: version.id,
-        persona: version.personaPrompt,
-        instruction: prompt,
-        capabilitySet: effective,
-        grantId: grant.id,
-        projectId: employee.projectId ?? null,
-        cloneId: clone?.id ?? null,
-      },
-      scope: {},
-    });
-
-    // 8. 建线程（必须在入队前；失败 fail-closed 置会话 failed 后抛原错）。
-    let threadId: string | null = null;
-    try {
-      const thread = await this.threads.createForSession({
-        employeeId: employee.id,
-        userId: user.id,
-        employeeVersionId: version.id,
-        cloneId: clone?.id ?? null,
-        sessionId: session.id,
-        principalKind: "user",
-        sessionCapabilities: effective,
-        sessionResourceScope: employee.projectId
-          ? `project:${employee.projectId}`
-          : "global",
-      });
-      threadId = thread.id;
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      try {
-        await this.sessions.finish(session.id, "failed", {
-          errorMessage: `employee_chat 会话锚点创建失败：${message}`,
-        });
-      } catch (cleanupErr: unknown) {
-        this.logger.warn(
-          `employee_chat ${session.id} failed-session cleanup failed: ` +
-            (cleanupErr instanceof Error
-              ? cleanupErr.message
-              : String(cleanupErr)),
-        );
-      }
-      this.logger.warn(
-        `employee desk session aborted: agent_thread anchor creation failed for session ${session.id}: ${message}`,
+      // 5. effective = E ∩ G（G 空 = G 取 E）。
+      const effective = this.intersectEffective(
+        version.capabilitySet ?? [],
+        grant.capabilitySubset ?? [],
       );
-      throw err;
+      if (effective.length === 0) {
+        throw new AppError(ErrorCode.EMPLOYEE_NO_EFFECTIVE_CAPABILITY, {
+          employeeId,
+        });
+      }
+
+      // 6. 能力 key 存在性（缺失 400，零会话落库）。
+      const existing = await this.capabilityRepo.find({
+        where: { key: In(effective) },
+      });
+      const known = new Set(existing.map((c) => c.key));
+      const missing = effective.filter((key) => !known.has(key));
+      if (missing.length > 0) {
+        throw new AppError(ErrorCode.EMPLOYEE_CAPABILITY_NOT_FOUND, {
+          keys: missing.join(", "),
+        });
+      }
+
+      // 7. 建会话（scope 空对象；上下文快照进 context）。
+      const fallbackTitle = `${employee.name} · ${prompt.slice(0, TITLE_PROMPT_PREVIEW_LENGTH)}`;
+      session = await this.sessions.create({
+        kind: "employee_chat",
+        triggerSource: "workbench",
+        createdBy: `user:${user.id}`,
+        title: title ?? fallbackTitle,
+        context: {
+          employeeId: employee.id,
+          versionId: version.id,
+          persona: version.personaPrompt,
+          instruction: prompt,
+          capabilitySet: effective,
+          grantId: grant.id,
+          projectId: employee.projectId ?? null,
+          cloneId: clone?.id ?? null,
+        },
+        scope: {},
+      });
+
+      // 8. 建线程（必须在入队前；失败 fail-closed 置会话 failed 后抛原错）。
+      try {
+        const thread = await this.threads.createForSession({
+          employeeId: employee.id,
+          userId: user.id,
+          employeeVersionId: version.id,
+          cloneId: clone?.id ?? null,
+          nodeId,
+          sessionId: session.id,
+          principalKind: "user",
+          sessionCapabilities: effective,
+          sessionResourceScope: employee.projectId
+            ? `project:${employee.projectId}`
+            : "global",
+        });
+        threadId = thread.id;
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        try {
+          await this.sessions.finish(session.id, "failed", {
+            errorMessage: `employee_chat 会话锚点创建失败：${message}`,
+          });
+        } catch (cleanupErr: unknown) {
+          this.logger.warn(
+            `employee_chat ${session.id} failed-session cleanup failed: ` +
+              (cleanupErr instanceof Error
+                ? cleanupErr.message
+                : String(cleanupErr)),
+          );
+        }
+        this.logger.warn(
+          `employee desk session aborted: agent_thread anchor creation failed for session ${session.id}: ${message}`,
+        );
+        throw err;
+      }
+    } finally {
+      if (quotaLock) await quotaLock.release();
+    }
+    if (!session) {
+      throw new Error("员工会话创建流程异常：session 未创建");
     }
 
     // 9. 首条消息并入队（唯一写入口；不手写 step、不重复入队）。
@@ -790,6 +870,194 @@ export class EmployeeDeskService {
     const subset = grantSubset.length === 0 ? employeeSet : grantSubset;
     const subsetSet = new Set(subset);
     return employeeSet.filter((key) => subsetSet.has(key));
+  }
+
+  /** 读取三层 rules；服务缺席（直接 new 的单测）时全部视为未配置。 */
+  private async readQuotaLayerRules(
+    userId: number,
+    employeeId: string,
+    nodeId: string | null,
+  ): Promise<{
+    user: EmployeeQuotaRules;
+    employee: EmployeeQuotaRules;
+    node: EmployeeQuotaRules;
+  }> {
+    const empty = (): EmployeeQuotaRules => parseQuota(null);
+    if (!this.quotaLayers) {
+      return { user: empty(), employee: empty(), node: empty() };
+    }
+    return this.quotaLayers.getRulesForTargets(userId, employeeId, nodeId);
+  }
+
+  /**
+   * 只对配置了规则的层查用量，再交给纯函数四层取最小。grant 层用量沿用
+   * 既有 `aggregateQuotaUsage`（employee × user），三层新用量走 SQL 聚合。
+   */
+  private async evaluateSessionQuota(
+    userId: number,
+    employeeId: string,
+    nodeId: string | null,
+    layerRules: {
+      user: EmployeeQuotaRules;
+      employee: EmployeeQuotaRules;
+      node: EmployeeQuotaRules;
+    },
+    grantRules: EmployeeQuotaRules,
+  ): Promise<LayeredQuotaVerdict> {
+    const layers: QuotaLayerInput[] = [];
+    if (hasQuotaRule(layerRules.user)) {
+      layers.push({
+        layer: "user",
+        rules: layerRules.user,
+        usage: await this.threads.aggregateUserQuotaUsage(userId),
+      });
+    }
+    if (hasQuotaRule(layerRules.employee)) {
+      layers.push({
+        layer: "employee",
+        rules: layerRules.employee,
+        usage: await this.threads.aggregateEmployeeQuotaUsage(employeeId),
+      });
+    }
+    if (nodeId && hasQuotaRule(layerRules.node)) {
+      layers.push({
+        layer: "node",
+        rules: layerRules.node,
+        usage: await this.threads.aggregateNodeQuotaUsage(nodeId),
+      });
+    }
+    if (hasQuotaRule(grantRules)) {
+      const usage = await this.threads.aggregateQuotaUsage(userId, [
+        employeeId,
+      ]);
+      layers.push({
+        layer: "grant",
+        rules: grantRules,
+        usage: usage.get(employeeId) ?? {
+          today: 0,
+          last30Days: 0,
+          active: 0,
+        },
+      });
+    }
+    return evaluateLayeredQuota(layers);
+  }
+
+  /**
+   * 获取 user / employee / node / grant 四类锁。
+   *
+   * 正常路径用 RedisLockService（不占 TypeORM 连接池），固定 key 序逐个
+   * 获取；Redis 不可用/获取失败时释放已获取的锁，回退到进程级单通道队列。
+   * 两种情况都在 `QuotaLockHandle.release` 中释放；锁覆盖配额检查到线程落库。
+   */
+  private async acquireQuotaLocks(
+    userId: number,
+    employeeId: string,
+    nodeId: string | null,
+  ): Promise<QuotaLockHandle> {
+    const employeeKey = String(employeeId).toLowerCase();
+    const nodeKey = nodeId ? String(nodeId).toLowerCase() : null;
+    const keys = [
+      `employee-quota:user:${userId}`,
+      `employee-quota:employee:${employeeKey}`,
+      `employee-quota:grant:${employeeKey}:${userId}`,
+      ...(nodeKey ? [`employee-quota:node:${nodeKey}`] : []),
+    ].sort();
+    const redisLocks = await this.tryAcquireRedisLocks(keys);
+    if (redisLocks) {
+      return {
+        release: async () => {
+          await this.releaseRedisLocks(redisLocks);
+        },
+      };
+    }
+    const releaseLocal = await this.acquireGlobalQuotaLock();
+    return { release: async () => releaseLocal() };
+  }
+
+  /** 尝试按排序后的 key 逐个取 Redis 锁；失败返回 null，已取的会释放。 */
+  private async tryAcquireRedisLocks(
+    keys: string[],
+  ): Promise<RedisLock[] | null> {
+    const service = this.redisLock;
+    if (!service) return null;
+    const acquired: RedisLock[] = [];
+    try {
+      for (const key of keys) {
+        const lock = await this.acquireRedisLockWithWait(service, key);
+        if (!lock) {
+          this.logger.warn(
+            `employee quota redis lock wait timed out for ${key}; fallback to in-process queue`,
+          );
+          await this.releaseRedisLocks(acquired);
+          return null;
+        }
+        acquired.push(lock);
+      }
+      return acquired;
+    } catch (err: unknown) {
+      this.logger.warn(
+        `employee quota redis lock unavailable; fallback to in-process queue: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      await this.releaseRedisLocks(acquired);
+      return null;
+    }
+  }
+
+  /**
+   * 单把 Redis 锁的短轮询等待：`acquireLock` 的 NX 语义返回 null 表示当前
+   * 被其他实例/请求持有；轮询不占 TypeORM 连接，30s 内拿不到则交给兜底队列。
+   */
+  private async acquireRedisLockWithWait(
+    service: RedisLockService,
+    key: string,
+  ): Promise<RedisLock | null> {
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const lock = await service.acquireLock(key, 30_000);
+      if (lock) return lock;
+      if (Date.now() >= deadline) return null;
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+  }
+
+  /** 释放 Redis 锁；单个释放失败只 warn，不阻塞其他锁/正常响应。 */
+  private async releaseRedisLocks(locks: RedisLock[]): Promise<void> {
+    for (const lock of locks.reverse()) {
+      try {
+        await lock.release();
+      } catch (err: unknown) {
+        this.logger.warn(
+          `employee quota redis lock release failed: ` +
+            (err instanceof Error ? err.message : String(err)),
+        );
+      }
+    }
+  }
+
+  /**
+   * 进程级全局单通道队列：不同 key 也串行。只在 Redis 不可用时启用；
+   * 不占数据库连接，pool 再小也不会因等锁耗尽。
+   */
+  private async acquireGlobalQuotaLock(): Promise<() => void> {
+    const previous = this.globalQuotaQueue;
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const tail = previous.then(() => gate);
+    this.globalQuotaQueue = tail;
+    await previous;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      releaseGate();
+      if (this.globalQuotaQueue === tail) {
+        this.globalQuotaQueue = Promise.resolve();
+      }
+    };
   }
 
   private async writeAudit(payload: {

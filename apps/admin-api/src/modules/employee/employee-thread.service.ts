@@ -17,6 +17,7 @@ import {
 } from "./entities/agent-thread.entity";
 import { Employee } from "./entities/employee.entity";
 import { EmployeeVersion } from "./entities/employee-version.entity";
+import type { EmployeeQuotaUsage } from "./employee-quota.util";
 
 /**
  * 数字员工 Phase 1 · 切片 3b-1：会话锚点 + 会话级 S 持久化。
@@ -583,6 +584,73 @@ export class EmployeeThreadService {
       usage.set(thread.employeeId, row);
     }
     return usage;
+  }
+
+  /**
+   * Phase 2 三层配额：按 user 维度统计用量。
+   *
+   * 口径与 `aggregateQuotaUsage` 完全一致：`created_at` 的 UTC 自然日 /
+   * 滚动 30 天，`active|idle` 为非终态；只统计 `principal_kind='user'` 的
+   * 登录用户线程。走 SQL 聚合，不把线程全量加载进内存。
+   */
+  async aggregateUserQuotaUsage(
+    userId: number,
+    now: Date = new Date(),
+  ): Promise<EmployeeQuotaUsage> {
+    return this.aggregateQuotaByColumn("user_id", userId, now);
+  }
+
+  /** Phase 2 三层配额：按 employee 维度统计用量（全部用户/主体）。 */
+  async aggregateEmployeeQuotaUsage(
+    employeeId: string,
+    now: Date = new Date(),
+  ): Promise<EmployeeQuotaUsage> {
+    return this.aggregateQuotaByColumn("employee_id", employeeId, now);
+  }
+
+  /** Phase 2 三层配额：按 node 维度统计用量（仅带 node_id 的线程）。 */
+  async aggregateNodeQuotaUsage(
+    nodeId: string,
+    now: Date = new Date(),
+  ): Promise<EmployeeQuotaUsage> {
+    return this.aggregateQuotaByColumn("node_id", nodeId, now);
+  }
+
+  /**
+   * 三层配额共用的 SQL 分桶。列名来自本方法内的固定联合类型（非用户输入），
+   * 值全部参数化；空值直接返回零桶，不查询。
+   */
+  private async aggregateQuotaByColumn(
+    column: "user_id" | "employee_id" | "node_id",
+    value: number | string,
+    now: Date,
+  ): Promise<EmployeeQuotaUsage> {
+    if (
+      (column === "user_id" &&
+        (typeof value !== "number" || !Number.isSafeInteger(value))) ||
+      (column !== "user_id" &&
+        (typeof value !== "string" || value.trim().length === 0))
+    ) {
+      return { today: 0, last30Days: 0, active: 0 };
+    }
+    const utcDayStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+    );
+    const rollingWindowStart = new Date(
+      now.getTime() - 30 * 24 * 60 * 60 * 1000,
+    );
+    const principalFilter =
+      column === "user_id" ? ` AND "principal_kind" = 'user'` : "";
+    const rows = (await this.threadRepo.manager.query(
+      `SELECT
+         count(*) FILTER (WHERE "created_at" >= $2)::int AS "today",
+         count(*) FILTER (WHERE "created_at" >= $3)::int AS "last30Days",
+         count(*) FILTER (WHERE "status" IN ('active','idle'))::int AS "active"
+       FROM "agent_thread"
+       WHERE "${column}" = $1${principalFilter}`,
+      [value, utcDayStart, rollingWindowStart],
+    )) as EmployeeQuotaUsage[];
+    return rows[0] ?? { today: 0, last30Days: 0, active: 0 };
   }
 
   /**

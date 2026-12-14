@@ -8516,6 +8516,12 @@
       },
       "EmployeeDeskStartSessionRequestDto": {
         "properties": {
+          "nodeId": {
+            "description": "personal 节点 ID（可选；仅配额 node 层参与时使用）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Personal node ID (optional; used only when the node quota layer participates)"
+          },
           "prompt": {
             "description": "首轮提问（必填，≤4000 字）",
             "maxLength": 4000,
@@ -9676,6 +9682,73 @@
             "x-i18n-en": "Maximum sessions this employee × user may create within a rolling 30-day window; empty = unlimited"
           }
         },
+        "type": "object"
+      },
+      "EmployeeQuotaLayerDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "rules": {
+            "description": "{dailyRuns, monthlyRuns, maxActive}，null = 不限",
+            "type": "object",
+            "x-i18n-en": "{dailyRuns, monthlyRuns, maxActive}; null = unlimited"
+          },
+          "scope": {
+            "enum": [
+              "user",
+              "employee",
+              "node"
+            ],
+            "type": "string"
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "scopeId",
+          "rules",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeQuotaLayerListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeQuotaLayerDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
         "type": "object"
       },
       "EmployeeResourceLeaseResponseDto": {
@@ -21285,6 +21358,35 @@
         ],
         "type": "object"
       },
+      "UpsertEmployeeQuotaLayerDto": {
+        "properties": {
+          "dailyRuns": {
+            "description": "UTC 自然日会话上限；null 清除该规则，省略保持原值",
+            "maximum": 10000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "UTC daily session cap; null clears the rule, omitting keeps the current value"
+          },
+          "maxActive": {
+            "description": "当前非终态会话数上限；null 清除该规则，省略保持原值",
+            "maximum": 1000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Cap on currently non-terminal sessions; null clears the rule, omitting keeps the current value"
+          },
+          "monthlyRuns": {
+            "description": "滚动 30 天会话上限；null 清除该规则，省略保持原值",
+            "maximum": 100000,
+            "minimum": 1,
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Rolling 30-day session cap; null clears the rule, omitting keeps the current value"
+          }
+        },
+        "type": "object"
+      },
       "UpsertProjectMemberDto": {
         "properties": {
           "role": {
@@ -31266,6 +31368,178 @@
         ],
         "x-i18n-en": {
           "summary": "Reject a grant request (only pending requests can be rejected)"
+        }
+      }
+    },
+    "/employee-quota-layers": {
+      "get": {
+        "operationId": "EmployeeQuotaLayerController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按层过滤",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "user",
+                "employee",
+                "node"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by scope"
+          },
+          {
+            "description": "按 scope_id 过滤（user 十进制串 / employee・node uuid）",
+            "in": "query",
+            "name": "scopeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by scope_id (user decimal string / employee or node uuid)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeQuotaLayerListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "配额层列表（scope / scopeId / 分页）",
+        "tags": [
+          "EmployeeQuotaLayers"
+        ],
+        "x-i18n-en": {
+          "summary": "Quota layer list (scope / scopeId / paginated)"
+        }
+      }
+    },
+    "/employee-quota-layers/{scope}/{scopeId}": {
+      "delete": {
+        "operationId": "EmployeeQuotaLayerController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scopeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "删除成功",
+            "x-i18n-en": "Deleted successfully"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "删除配额层（不存在 404）",
+        "tags": [
+          "EmployeeQuotaLayers"
+        ],
+        "x-i18n-en": {
+          "summary": "Delete a quota layer (404 when absent)"
+        }
+      },
+      "put": {
+        "operationId": "EmployeeQuotaLayerController_upsert",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scopeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertEmployeeQuotaLayerDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeQuotaLayerDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖）",
+        "tags": [
+          "EmployeeQuotaLayers"
+        ],
+        "x-i18n-en": {
+          "summary": "Create or update a quota layer (omitted = keep / empty = clear / positive integer = override)"
         }
       }
     },

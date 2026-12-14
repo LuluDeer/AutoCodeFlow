@@ -8,6 +8,8 @@ import {
   MaxLength,
 } from "class-validator";
 
+import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
+
 /**
  * 员工工位 v1（切片 A）读面/写面 DTO。
  *
@@ -122,6 +124,14 @@ export class EmployeeDeskStartSessionRequestDto {
   @IsString()
   @MaxLength(120)
   title?: string;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "personal 节点 ID（可选；仅配额 node 层参与时使用）",
+  })
+  @IsOptional()
+  @IsUuidShape()
+  nodeId?: string;
 }
 
 /** 启动响应内嵌：员工轻量引用。 */

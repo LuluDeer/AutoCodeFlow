@@ -2819,6 +2819,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-quota-layers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 配额层列表（scope / scopeId / 分页） */
+        get: operations["EmployeeQuotaLayerController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-quota-layers/{scope}/{scopeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖） */
+        put: operations["EmployeeQuotaLayerController_upsert"];
+        post?: never;
+        /** 删除配额层（不存在 404） */
+        delete: operations["EmployeeQuotaLayerController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-resource-leases": {
         parameters: {
             query?: never;
@@ -9838,6 +9873,11 @@ export interface components {
             threadId: string;
         };
         EmployeeDeskStartSessionRequestDto: {
+            /**
+             * Format: uuid
+             * @description personal 节点 ID（可选；仅配额 node 层参与时使用）
+             */
+            nodeId?: string;
             /** @description 首轮提问（必填，≤4000 字） */
             prompt: string;
             /** @description 会话标题（可选，≤120 字） */
@@ -10212,6 +10252,25 @@ export interface components {
             maxActive?: number;
             /** @description 滚动 30 天内该员工 × 该用户可创建的会话上限；留空不限 */
             monthlyRuns?: number;
+        };
+        EmployeeQuotaLayerDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @description {dailyRuns, monthlyRuns, maxActive}，null = 不限 */
+            rules: Record<string, never>;
+            /** @enum {string} */
+            scope: "user" | "employee" | "node";
+            scopeId: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EmployeeQuotaLayerListDto: {
+            data: components["schemas"]["EmployeeQuotaLayerDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
         };
         EmployeeResourceLeaseResponseDto: {
             /** Format: date-time */
@@ -14540,6 +14599,14 @@ export interface components {
             value?: string;
             /** @default string */
             valueType?: string;
+        };
+        UpsertEmployeeQuotaLayerDto: {
+            /** @description UTC 自然日会话上限；null 清除该规则，省略保持原值 */
+            dailyRuns?: number | null;
+            /** @description 当前非终态会话数上限；null 清除该规则，省略保持原值 */
+            maxActive?: number | null;
+            /** @description 滚动 30 天会话上限；null 清除该规则，省略保持原值 */
+            monthlyRuns?: number | null;
         };
         UpsertProjectMemberDto: {
             /**
@@ -19436,6 +19503,79 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EmployeeGrantRequestRejectResponseDto"];
                 };
+            };
+        };
+    };
+    EmployeeQuotaLayerController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按层过滤 */
+                scope?: "user" | "employee" | "node";
+                /** @description 按 scope_id 过滤（user 十进制串 / employee・node uuid） */
+                scopeId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeQuotaLayerListDto"];
+                };
+            };
+        };
+    };
+    EmployeeQuotaLayerController_upsert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertEmployeeQuotaLayerDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeQuotaLayerDto"];
+                };
+            };
+        };
+    };
+    EmployeeQuotaLayerController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删除成功 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

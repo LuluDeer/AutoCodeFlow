@@ -1316,6 +1316,22 @@
           "status": 429
         },
         {
+          "code": "EMPLOYEE_QUOTA_LAYER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_QUOTA_LAYER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_QUOTA_LAYER_TARGET_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_QUOTA_NODE_DENIED",
+          "status": 403
+        },
+        {
           "code": "EMPLOYEE_TRIGGER_INVALID_CRON",
           "status": 409
         },

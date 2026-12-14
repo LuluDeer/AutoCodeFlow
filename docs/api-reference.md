@@ -48,6 +48,7 @@
 - [Employee Grade & Org — 级别与组织基础（P3-A）](#employee-grade--org--级别与组织基础p3-a)
   - [主管裁决工具（P3-B，无新增 REST 端点）](#主管裁决工具p3-b无新增-rest-端点)
 - [Employee Budget Allocations — 预算分配与逐层预留（P3-C）](#employee-budget-allocations--预算分配与逐层预留p3-c)
+- [Employee Quota Layers — 三层配额（Phase 2，ADMIN-only）](#employee-quota-layers--三层配额phase-2admin-only)
 - [静态资源 — /uploads（应用包下载）](#静态资源--uploads应用包下载)
 - [环境变量（第三/四轮审查新增/收紧项）](#环境变量第三四轮审查新增收紧项)
 - [统一响应格式](#统一响应格式)
@@ -1581,6 +1582,43 @@ periodEnd, amountRu, reserved, settled, availableRu, createdAt, updatedAt}`。
 | `EMPLOYEE_BUDGET_EXHAUSTED` | 409 | 逐层 reserve 某层余额不足，`params.layer` 指明层 |
 | `EMPLOYEE_BUDGET_INVALID` | 400 | scope/层级/金额/周期非法，或 settle/release 超出 reserved |
 
+## Employee Quota Layers — 三层配额（Phase 2，ADMIN-only）
+
+`employee_quota_layer` 是 user / employee / node 三层配额的配置事实源：
+`scope` 封闭为 `user` / `employee` / `node`，`scope_id` 分别存 `users.id`
+的十进制字符串、`employee.id` uuid、`node.id` uuid。规则复用 v1 三键
+`{dailyRuns?, monthlyRuns?, maxActive?}`（1–10000 / 1–100000 / 1–1000，
+`dailyRuns <= monthlyRuns`）。全部端点 **ADMIN-only**（类级
+`JwtAuthGuard` + `@Roles(UserRole.ADMIN)`，不挂 `@WriteGuard`）。
+
+| 方法 | 路径 | 语义 |
+| --- | --- | --- |
+| GET | `/employee-quota-layers` | 列表：`scope?` / `scopeId?` / `page` / `pageSize`（≤100）→ `{data:[{id,scope,scopeId,rules,createdAt,updatedAt}],total,page,pageSize}`；`rules` 统一返回三键，`null` = 不限 |
+| PUT | `/employee-quota-layers/:scope/:scopeId` | Upsert：body `{dailyRuns?,monthlyRuns?,maxActive?}`；省略 = 保持、`null` = 清除、正整数 = 覆盖，至少一个键；合并后 `dailyRuns<=monthlyRuns`；返回 DTO |
+| DELETE | `/employee-quota-layers/:scope/:scopeId` | 删除该层；不存在 → 404 `EMPLOYEE_QUOTA_LAYER_NOT_FOUND`；成功 204 |
+
+`scopeId` 形状按 scope 校验：user 为十进制正整数，employee/node 为 uuid。
+写入前校验目标对象存在（`users.id` / `employee.id` / `node.id`），不存在
+404 `EMPLOYEE_QUOTA_LAYER_TARGET_NOT_FOUND`；scope、scopeId 或规则值非法
+400 `EMPLOYEE_QUOTA_LAYER_INVALID`。
+
+**startSession 四层叠加**：`POST /employee-desk/:employeeId/sessions` 同时
+读取 user（当前用户）、employee（当前员工）、node（仅携带 `nodeId` 时）与
+grant（`employee_grant.quota`）四层规则；同一条规则取四层中的最小 limit，
+各层独立计量，任一层耗尽即 429 `EMPLOYEE_QUOTA_EXCEEDED`，`params` 含
+`layer`（user/employee/node/grant）、`rule`、`used`、`limit`、`resetsAt`、
+`employeeId`。`dailyRuns` 的 `resetsAt` 为下一个 UTC 00:00，其余为 null。
+可选 `nodeId` 必须是当前用户拥有的 `personal` 节点，否则 403
+`EMPLOYEE_QUOTA_NODE_DENIED`（不存在 / 他人 / shared 同码，不泄露差异）。
+未配置任何配额层时行为与 v1 完全一致（旧 `grant.quota` 仍生效）。
+
+| 错误码 | HTTP | 触发 |
+| --- | --- | --- |
+| `EMPLOYEE_QUOTA_LAYER_NOT_FOUND` | 404 | 配额层行不存在（DELETE） |
+| `EMPLOYEE_QUOTA_LAYER_TARGET_NOT_FOUND` | 404 | scopeId 指向的 user/employee/node 不存在 |
+| `EMPLOYEE_QUOTA_LAYER_INVALID` | 400 | scope/scopeId 形状、规则范围或 `dailyRuns<=monthlyRuns` 非法 |
+| `EMPLOYEE_QUOTA_NODE_DENIED` | 403 | startSession 的 nodeId 不存在 / 非 personal / 不属于当前用户 |
+
 <!-- API-APPENDIX:START -->
 
 ## 补充端点（由 `openapi.json` 生成，勿手改）
@@ -1588,7 +1626,7 @@ periodEnd, amountRu, reserved, settled, availableRu, createdAt, updatedAt}`。
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 427 个操作，覆盖 368 个路径。
+共 430 个操作，覆盖 370 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1773,6 +1811,9 @@ periodEnd, amountRu, reserved, settled, availableRu, createdAt, updatedAt}`。
 | POST | `/employee-grant-requests/batch-approve` | 批量批准授权申请（逐条独立事务，可部分成功） |
 | POST | `/employee-grant-requests/batch-reject` | 批量拒绝授权申请（逐条独立事务，可部分成功） |
 | GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
+| GET | `/employee-quota-layers` | 配额层列表（scope / scopeId / 分页） |
+| DELETE | `/employee-quota-layers/{scope}/{scopeId}` | 删除配额层（不存在 404） |
+| PUT | `/employee-quota-layers/{scope}/{scopeId}` | 新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖） |
 | POST | `/employee-resource-leases` | 获取资源租约（同 holder 续租；他人持有 409 RESOURCE_LEASE_CONFLICT） |
 | DELETE | `/employee-resource-leases/{id}` | 释放租约（header x-fencing-token；重复释放 204 幂等） |
 | POST | `/employee-resource-leases/{id}/renew` | 续租（token 不匹配或已过期 409 RESOURCE_LEASE_FENCED） |

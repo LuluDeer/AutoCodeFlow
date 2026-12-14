@@ -13,6 +13,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · Phase 2 三层配额）
+
+- **范围**。按 [Phase 2 三层配额任务书](plan/employee-quota-layers-p2-tasks.md)（Q-04 已拍板「取最小 + 各自独立计量，报错指明层」）在既有 grant 配额上补 user / employee / node 三层，并与 grant 层合并为四层判定。最高达到**真 PG + 真 Nest HTTP**（L3）；无 UI。
+- **迁移 239**。新增 `employee_quota_layer`：`scope`（user/employee/node）、`scope_id varchar(128)`、`rules jsonb`、唯一 `(scope, scope_id)`、两条 CHECK（scope 值域、rules 必须是 object），零回填；down 拆索引拆表。
+- **纯函数**。`evaluateLayeredQuota`：**每层独立求值**（各自 rules + 各自 usage，复用 `evaluateQuota`），任一层耗尽即拒绝；多层同时耗尽取 `used/limit` 最大者（剩余比例最小），并列按 user→employee→node→grant 固定序；`limit`/`used` 均返回 binding.layer 自己的值，避免拿 A 层用量比 B 层上限的误判；dailyRuns resetsAt 为下一 UTC 00:00。
+- **API / 错误码**。`GET/PUT/DELETE /employee-quota-layers`（ADMIN-only，不挂 @WriteGuard；PUT 省略保持/null 清除/正整数覆盖，至少一键、daily<=monthly、目标 user/employee/node 存在）；4 个新码：`EMPLOYEE_QUOTA_LAYER_NOT_FOUND` 404、`..._TARGET_NOT_FOUND` 404、`..._INVALID` 400、`EMPLOYEE_QUOTA_NODE_DENIED` 403；429 复用 `EMPLOYEE_QUOTA_EXCEEDED`，params 含 `layer`/`rule`/`used`/`limit`/`resetsAt`。
+- **startSession 接入**。`EmployeeDeskStartSessionRequestDto` 增可选 `nodeId`（personal + owner 校验，否则 403）；四层 rules/usage 合并；配额锁用可选 `RedisLockService` 按 user/employee/node/grant 固定序（UUID lower-case），Redis 不可用时回退进程级全局单通道队列，均不占用 TypeORM 连接池；锁覆盖「配额检查→创建 thread」；无规则时仅一条只读层查询、结果与旧行为一致。真 PG **10 并发 dailyRuns=3 恰好 3 成功/7 429**，`agent_sessions`/`agent_thread` 均只 3 行。
+- **验证**。quota-layers **28/28**（5 suites：util 7 + service/controller/real-PG + quota-lock 2）、`employee-desk-real-pg` **11/11**、全量 employee e2e **28 套件/159 例**；`make check` **6/6**、`check:precommit` **4/4**、全仓 guard **149/149**、`check:migrations` **195/195**（下一号 240）、错误码 **510** 中英齐备、OpenAPI **370 路径**、interface-maps 45 前缀/59 controller、atlas 迁移计数 195。
+- **明确残余**。① 无前端配额层配置 UI（ADMIN API 可用）；② node 层仅在 startSession 携带 `nodeId` 时参与；③ 无成本/RU 换算；④ 配额变更无审批/历史表；⑤ 并发锁优先 Redis、回退进程级全局队列（单进程）；跨实例依赖 Redis 可用；`remainingDailyRuns` 仍只反映 grant 层，新层配额尚未反映到工作台剩余次数。
+- **下一优先级**。P1.5 视觉实现（产品拍板后）→ 会话压缩/归档 → 配额层前端与 node 层客户端接入 → `work_item.budget_reservation_id` 与成本计量；SEC-01 能力分级评估与探针口径修复继续并行。
+
+---
+
 ## 本次交接（2026-12-14 · P3-C 预算分配与逐层预留）
 
 - **范围**。按 [P3-C 任务书](plan/employee-budget-allocation-p3c-tasks.md) 落 `budget_allocation` 四层预算树（employee → clone → work_item → run）：分配创建、逐层预留、结算、释放、层级耗尽错误。最高达到**真 PG + 真 Nest HTTP**（L3）；无 UI（任务书标为可选）。

@@ -2676,5 +2676,13 @@
   "释放：本层未用 reserved 回收": "Release: reclaim unused reserved at this level",
   "EMPLOYEE_BUDGET_INVALID：amountRu 非法或 release exceeds reserved": "EMPLOYEE_BUDGET_INVALID: invalid amountRu or release exceeds reserved",
   "可用余额（额度 - 已预留 - 已结算）": "Available balance (amount - reserved - settled)",
-  "可用余额（额度 - 已预留 - 已结算 - 已下放子女额度）": "Available balance (amount - reserved - settled - allocated to children)"
+  "可用余额（额度 - 已预留 - 已结算 - 已下放子女额度）": "Available balance (amount - reserved - settled - allocated to children)",
+  "personal 节点 ID（可选；仅配额 node 层参与时使用）": "Personal node ID (optional; used only when the node quota layer participates)",
+  "{dailyRuns, monthlyRuns, maxActive}，null = 不限": "{dailyRuns, monthlyRuns, maxActive}; null = unlimited",
+  "配额层列表（scope / scopeId / 分页）": "Quota layer list (scope / scopeId / paginated)",
+  "按层过滤": "Filter by scope",
+  "按 scope_id 过滤（user 十进制串 / employee・node uuid）": "Filter by scope_id (user decimal string / employee or node uuid)",
+  "Upsert 配额层（省略保持 / null 清除 / 正整数覆盖）": "Upsert a quota layer (omitted = keep / null = clear / positive integer = override)",
+  "删除配额层（不存在 404）": "Delete a quota layer (404 when absent)",
+  "新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖）": "Create or update a quota layer (omitted = keep / empty = clear / positive integer = override)"
 }

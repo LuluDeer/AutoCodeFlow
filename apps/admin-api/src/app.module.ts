@@ -126,6 +126,8 @@ import { EmployeeModule } from "./modules/employee/employee.module";
 import { EmployeeLeaseModule } from "./modules/employee/lease/employee-lease.module";
 // P3-C：预算分配与逐层预留（独立模块，避免与 employee.module.ts 的并行写冲突）。
 import { EmployeeBudgetModule } from "./modules/employee/budget/employee-budget.module";
+// Phase 2：三层配额（user / employee / node；独立模块，避免并行写冲突）。
+import { EmployeeQuotaLayerModule } from "./modules/employee/quota-layers/employee-quota-layer.module";
 // Phase 1 切片 4a/5：节点（设备/工位）与私人记忆——与 employee 同属数字员工域。
 import { NodeModule } from "./modules/node/node.module";
 import { MemoryModule } from "./modules/memory/memory.module";
@@ -874,6 +876,7 @@ import { MemoryModule } from "./modules/memory/memory.module";
     EmployeeModule,
     EmployeeLeaseModule,
     EmployeeBudgetModule,
+    EmployeeQuotaLayerModule,
     UserNotificationModule,
     NodeModule,
     MemoryModule,
