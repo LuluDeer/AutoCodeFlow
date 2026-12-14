@@ -162,7 +162,8 @@ export const HIGH_RISK_NAME_PATTERN =
  * `kind: "unbound"`）已绑定执行体并在注册表补了 `approvalRequired: true`，
  * 按判据①不再属于本清单 ⇒ 两条**已删除**（理由见文件头注）。同日第二批
  * `create_task_from_template`（`known-gap` / S1-C1）补了逐工具审批 ⇒ 再删
- * 一条（理由见文件头注那段）。今天的清单是 **13 条**，仍然是「今天所有无门
+ * 一条（理由见文件头注那段）。P3-B 新增 `resolve_subordinate_decision`（主管
+ * 裁决，session-allowlist 收窄）后是 **14 条**，仍然是「今天所有无门
  * 写工具」的全集（判据①双向）。
  *
  * 这是**棘轮**不是快照：它不会自动跟随注册表变化，任何一侧变动都要在这里显式表态。
@@ -261,6 +262,14 @@ export const GATE_INVENTORY: readonly GateInventoryEntry[] = [
     note:
       "deploy_application 的别名，共用同一个执行体（tool-binder.service.ts 的 deployApp），同一缺口、" +
       "同一修复（Agent 侧 fail-closed 前置，2026-11-01 实施轮）。",
+  },
+  {
+    name: "resolve_subordinate_decision",
+    kind: "session-allowlist",
+    note:
+      "只对 employee_run / employee_chat 工具面开放（SESSION_TOOL_ALLOWLIST），执行体服务层强校验" +
+      "「操作者必须是 decision.employeeId 的 L2 直接主管」，manager 身份只从会话快照读取、模型不可自证；" +
+      "该工具本身就是审批动作，故不挂逐工具 approvalRequired（避免审批套娃）。",
   },
 ];
 

@@ -319,6 +319,7 @@ export default {
   'empDetail.decisions.status.superseded': '已被替代',
   'empDetail.decisions.decidedBy.brain': '主脑裁决',
   'empDetail.decisions.decidedBy.human': '人工裁决',
+  'empDetail.decisions.decidedBy.manager': '主管裁决',
   'empDetail.decisions.decidedBy.none': '未裁决',
   'empDetail.decisions.clone.none': '无分身',
   'empDetail.decisions.sla.none': '无 SLA',

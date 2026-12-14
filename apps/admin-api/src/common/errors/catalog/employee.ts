@@ -253,6 +253,21 @@ export const EMPLOYEE_CODES = {
     zh: "员工裁决 {{decisionId}} 不存在",
     en: "Employee decision {{decisionId}} not found",
   },
+  /**
+   * P3-B：裁决已不在 proposed（含 manager/人工并发条件写 0 行）。
+   * 409 而不是 400——「状态已变，请刷新」是冲突语义而非参数错误。
+   */
+  EMPLOYEE_DECISION_NOT_PENDING: {
+    status: 409,
+    zh: "员工裁决 {{decisionId}} 已不是待裁决状态，请刷新后重试",
+    en: "Employee decision {{decisionId}} is no longer pending; refresh and retry",
+  },
+  /** P3-B：操作者不是该裁决员工的 L2 直接主管（不存在/级别不符/已归档/非直接下属统一 403）。 */
+  EMPLOYEE_DECISION_MANAGER_FORBIDDEN: {
+    status: 403,
+    zh: "员工 {{managerEmployeeId}} 无权裁决该员工决策 {{decisionId}}（仅 L2 直接主管）",
+    en: "Employee {{managerEmployeeId}} is not allowed to decide {{decisionId}} (L2 direct manager only)",
+  },
   /** P2-A：ADMIN 按 id 定位业务对象，未找到时 404。 */
   BUSINESS_OBJECT_NOT_FOUND: {
     status: 404,

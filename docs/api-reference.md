@@ -46,6 +46,7 @@
 - [BusinessObject / WorkItem — 业务对象与工作项（P2-A，ADMIN-only）](#businessobject--workitem--业务对象与工作项p2-aadmin-only)
 - [Employee Resource Leases — 资源租约与 fencing（P2-B）](#employee-resource-leases--资源租约与-fencingp2-b)
 - [Employee Grade & Org — 级别与组织基础（P3-A）](#employee-grade--org--级别与组织基础p3-a)
+  - [主管裁决工具（P3-B，无新增 REST 端点）](#主管裁决工具p3-b无新增-rest-端点)
 - [静态资源 — /uploads（应用包下载）](#静态资源--uploads应用包下载)
 - [环境变量（第三/四轮审查新增/收紧项）](#环境变量第三四轮审查新增收紧项)
 - [统一响应格式](#统一响应格式)
@@ -1534,6 +1535,15 @@ priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
 `managerId` 指向不存在的员工 → 404 `EMPLOYEE_MANAGER_NOT_FOUND`（`params.managerId`）。
 并发修改主管/级别由事务级 advisory lock + 员工行 `FOR UPDATE` 串行化，避免并发
 校验各自通过后形成环或超深。
+
+### 主管裁决工具（P3-B，无新增 REST 端点）
+
+内部工具 `resolve_subordinate_decision` 仅对 `employee_run` / `employee_chat`
+工具面开放：L2 主管员工可替**直接下属**的 proposed decision 落
+`decided_by='manager'`，审计写 `audit_action.manager_employee_id`；manager
+身份只从服务端会话上下文读取，模型参数不能指定。L2 主管员工的发布版本
+`capability_set` 必须包含 `decision.resolve` 才能调用该工具（生产由管理员注册
+能力）。
 
 <!-- API-APPENDIX:START -->
 

@@ -23,6 +23,9 @@
 const TOOL_CAPABILITY_MAP: Readonly<Record<string, string>> = {
   // P1.2 受控外发例外；能力注册表 key 同名为 `notify.send`（ADR-047 §3 用例同款）。
   "notify.send": "notify.send",
+  // P3-B 主管裁决：L2 主管员工的发布版本 capability_set 必须包含该 key，
+  // 才可能通过 employee_run/employee_chat 的 E 层能力求值。
+  resolve_subordinate_decision: "decision.resolve",
 };
 
 export type ToolCapabilityResolution =

@@ -4,7 +4,7 @@
 
 ## 一句话定位
 
-AutoCodeFlow 的持久层是 **PostgreSQL + TypeORM 0.3**：50 个实体分散在 admin-api 各模块（`apps/admin-api/src/modules/*/entities/*.entity.ts`，两个例外在模块根），schema 全部由 `apps/admin-api/src/migrations/` 演进，迁移数以 `node scripts/check-migrations.mjs` 为准（当前 **191** 个）。`synchronize` 恒关闭；Redis 仅承载 BullMQ 队列与缓存，不在本文档范围。
+AutoCodeFlow 的持久层是 **PostgreSQL + TypeORM 0.3**：50 个实体分散在 admin-api 各模块（`apps/admin-api/src/modules/*/entities/*.entity.ts`，两个例外在模块根），schema 全部由 `apps/admin-api/src/migrations/` 演进，迁移数以 `node scripts/check-migrations.mjs` 为准（当前 **193** 个）。`synchronize` 恒关闭；Redis 仅承载 BullMQ 队列与缓存，不在本文档范围。
 
 ## 近期迁移演进
 

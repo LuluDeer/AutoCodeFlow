@@ -1,10 +1,15 @@
 import { EmployeeDecisionService } from "../employee-decision.service";
 import type { EmployeeDecision } from "../../entities/employee-decision.entity";
 
+const EMPLOYEE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const MANAGER_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const OTHER_MANAGER_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const TARGET_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
 function makeRow(overrides: Partial<EmployeeDecision> = {}): EmployeeDecision {
   return {
     id: "d-1",
-    employeeId: "e-1",
+    employeeId: EMPLOYEE_ID,
     cloneId: "c-1",
     threadId: "t-1",
     kind: "fact",
@@ -28,8 +33,21 @@ function makeRow(overrides: Partial<EmployeeDecision> = {}): EmployeeDecision {
   };
 }
 
+function makeEmployee(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: MANAGER_ID,
+    managerId: null,
+    grade: "L2",
+    status: "published",
+    ...overrides,
+  };
+}
+
 function harness(options: { session?: Record<string, unknown> | null } = {}) {
   const rows: EmployeeDecision[] = [];
+  const employees: Record<string, unknown>[] = [];
   const auditRows: Record<string, unknown>[] = [];
   const steps: { sessionId: string; input: { content?: string | null } }[] = [];
   const log = jest.fn(async () => undefined);
@@ -62,6 +80,22 @@ function harness(options: { session?: Record<string, unknown> | null } = {}) {
         ) ?? null,
     ),
     findAndCount: jest.fn(async () => [rows, rows.length] as const),
+    update: jest.fn(
+      async (
+        where: Record<string, unknown>,
+        patch: Partial<EmployeeDecision>,
+      ) => {
+        const row = rows.find((r) =>
+          Object.entries(where).every(
+            ([key, expected]) =>
+              (r as unknown as Record<string, unknown>)[key] === expected,
+          ),
+        );
+        if (!row) return { affected: 0 };
+        Object.assign(row, patch);
+        return { affected: 1 };
+      },
+    ),
   };
   const threads = {
     findOne: jest.fn(async () => ({ id: "t-1", cloneId: "c-1" })),
@@ -79,7 +113,7 @@ function harness(options: { session?: Record<string, unknown> | null } = {}) {
             id: "s-1",
             kind: "employee_chat",
             createdBy: "user:101",
-            contextJson: { employeeId: "e-1", cloneId: "c-1" },
+            contextJson: { employeeId: EMPLOYEE_ID, cloneId: "c-1" },
           }
         : options.session,
     ),
@@ -90,6 +124,16 @@ function harness(options: { session?: Record<string, unknown> | null } = {}) {
       },
     ),
   };
+  const employeeRepo = {
+    findOne: jest.fn(
+      async ({ where }: { where: Record<string, unknown> }) =>
+        employees.find((row) =>
+          Object.entries(where).every(
+            ([key, expected]) => row[key] === expected,
+          ),
+        ) ?? null,
+    ),
+  };
 
   const service = new EmployeeDecisionService(
     decisions as never,
@@ -97,16 +141,19 @@ function harness(options: { session?: Record<string, unknown> | null } = {}) {
     auditActions as never,
     sessions as never,
     { log } as never,
+    employeeRepo as never,
   );
   return {
     service,
     rows,
+    employees,
     auditRows,
     steps,
     decisions,
     threads,
     auditActions,
     sessions,
+    employeeRepo,
     log,
   };
 }
@@ -312,7 +359,7 @@ describe("EmployeeDecisionService · raiseLeaseConflictAsk（P2-C）", () => {
       id: "s-1",
       kind: "employee_chat",
       createdBy: "user:102",
-      contextJson: { employeeId: "e-1", cloneId: "c-2" },
+      contextJson: { employeeId: EMPLOYEE_ID, cloneId: "c-2" },
     });
 
     const second = await h.service.raiseLeaseConflictAsk(conflict);
@@ -328,7 +375,7 @@ describe("EmployeeDecisionService · raiseLeaseConflictAsk（P2-C）", () => {
         id: "s-1",
         kind: "employee_run",
         createdBy: "system:cron",
-        contextJson: { employeeId: "e-1", cloneId: "c-1" },
+        contextJson: { employeeId: EMPLOYEE_ID, cloneId: "c-1" },
       },
     });
 
@@ -361,5 +408,233 @@ describe("EmployeeDecisionService · raiseLeaseConflictAsk（P2-C）", () => {
       null as never,
     );
     await expect(unwired.raiseLeaseConflictAsk(conflict)).resolves.toBeNull();
+  });
+});
+
+describe("EmployeeDecisionService · resolveByManager（P3-B）", () => {
+  const DECISION_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+  function seed(h: ReturnType<typeof harness>): void {
+    h.rows.push(makeRow({ id: DECISION_ID, employeeId: TARGET_ID }));
+    h.employees.push(
+      makeEmployee({ id: MANAGER_ID, grade: "L2", status: "published" }),
+      makeEmployee({
+        id: TARGET_ID,
+        managerId: MANAGER_ID,
+        grade: "L1",
+      }),
+    );
+  }
+
+  it("L2 直接主管成功：decided_by=manager + audit manager_employee_id/principalId/reasonCode", async () => {
+    const h = harness();
+    seed(h);
+
+    const dto = await h.service.resolveByManager(DECISION_ID, MANAGER_ID, {
+      chosen: "A",
+      rationale: "主管确认按书面 10 万",
+    });
+
+    expect(dto.status).toBe("decided");
+    expect(dto.decidedBy).toBe("manager");
+    expect(dto.chosen).toBe("A");
+    expect(dto.needsHuman).toBe(false);
+    expect(h.auditRows[h.auditRows.length - 1]).toMatchObject({
+      capabilityId: "decision.resolve",
+      managerEmployeeId: MANAGER_ID,
+      principalId: `employee:${MANAGER_ID}`,
+      reasonCode: "MANAGER_APPROVED",
+    });
+    expect(h.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "decision.resolve",
+        detail: expect.objectContaining({
+          decisionBy: "manager",
+          managerEmployeeId: MANAGER_ID,
+        }),
+      }),
+    );
+  });
+
+  it("非 L2（L1 员工）→ 403 EMPLOYEE_DECISION_MANAGER_FORBIDDEN，decision 不变", async () => {
+    const h = harness();
+    seed(h);
+    h.employees[0] = makeEmployee({
+      id: MANAGER_ID,
+      grade: "L1",
+      status: "published",
+    });
+
+    await expect(
+      h.service.resolveByManager(DECISION_ID, MANAGER_ID, {
+        chosen: "A",
+        rationale: "x",
+      }),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_DECISION_MANAGER_FORBIDDEN",
+    });
+    expect(h.rows[0].status).toBe("proposed");
+    expect(h.auditRows).toHaveLength(0);
+  });
+
+  it("已归档 L2 → 403（status='archived' 不允许裁决）", async () => {
+    const h = harness();
+    seed(h);
+    h.employees[0] = makeEmployee({
+      id: MANAGER_ID,
+      grade: "L2",
+      status: "archived",
+    });
+
+    await expect(
+      h.service.resolveByManager(DECISION_ID, MANAGER_ID, {
+        chosen: "A",
+        rationale: "x",
+      }),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_DECISION_MANAGER_FORBIDDEN",
+    });
+    expect(h.rows[0].status).toBe("proposed");
+  });
+
+  it("非直接主管 L2 → 403，decision 不变", async () => {
+    const h = harness();
+    seed(h);
+    h.employees.push(
+      makeEmployee({ id: OTHER_MANAGER_ID, grade: "L2", status: "published" }),
+    );
+
+    await expect(
+      h.service.resolveByManager(DECISION_ID, OTHER_MANAGER_ID, {
+        chosen: "A",
+        rationale: "x",
+      }),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_DECISION_MANAGER_FORBIDDEN",
+    });
+    expect(h.rows[0].status).toBe("proposed");
+  });
+
+  it("已终态 → 409 EMPLOYEE_DECISION_NOT_PENDING", async () => {
+    const h = harness();
+    seed(h);
+    h.rows[0] = makeRow({
+      id: DECISION_ID,
+      employeeId: TARGET_ID,
+      status: "decided",
+      decidedBy: "human",
+      chosen: "B",
+    });
+
+    await expect(
+      h.service.resolveByManager(DECISION_ID, MANAGER_ID, {
+        chosen: "A",
+        rationale: "x",
+      }),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_DECISION_NOT_PENDING",
+    });
+  });
+
+  it("chosen 非 options[].key → 400，且不落审计", async () => {
+    const h = harness();
+    seed(h);
+
+    await expect(
+      h.service.resolveByManager(DECISION_ID, MANAGER_ID, {
+        chosen: "Z",
+        rationale: "x",
+      }),
+    ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
+    expect(h.rows[0].status).toBe("proposed");
+    expect(h.auditRows).toHaveLength(0);
+  });
+
+  it("resolveByManagerFromSession：manager 只从会话 context 取；缺上下文 → AppError", async () => {
+    const h = harness({
+      session: {
+        id: "s-1",
+        kind: "employee_run",
+        createdBy: "system:schedule",
+        contextJson: { employeeId: MANAGER_ID },
+      },
+    });
+    seed(h);
+
+    const dto = await h.service.resolveByManagerFromSession("s-1", {
+      decisionId: DECISION_ID,
+      chosen: "A",
+      rationale: "主管确认",
+    });
+    expect(dto.decidedBy).toBe("manager");
+
+    const missing = harness({
+      session: {
+        id: "s-1",
+        kind: "employee_run",
+        createdBy: "system:schedule",
+        contextJson: {},
+      },
+    });
+    await expect(
+      missing.service.resolveByManagerFromSession("s-1", {
+        decisionId: DECISION_ID,
+        chosen: "A",
+        rationale: "x",
+      }),
+    ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
+    await expect(
+      h.service.resolveByManagerFromSession(undefined, {
+        decisionId: DECISION_ID,
+        chosen: "A",
+        rationale: "x",
+      }),
+    ).rejects.toMatchObject({ errorCode: "VALIDATION_FAILED" });
+  });
+});
+
+describe("EmployeeDecisionService · raiseLeaseConflictAsk 并发 23505（P3-B）", () => {
+  const conflict = {
+    sessionId: "s-1",
+    resourceKey: "task:t1",
+    holderRunId: "session-b",
+    expiresAt: "2026-12-14T00:02:00.000Z",
+  };
+
+  it("命中 uq_employee_decision_lease_proposed ⇒ 回读既有 proposed，不重复 appendStep/审计", async () => {
+    const h = harness();
+    const existing = makeRow({
+      id: "existing-1",
+      subjectType: "resource_lease",
+      subjectId: "task:t1",
+      status: "proposed",
+    });
+    jest
+      .spyOn(h.service, "raiseFromSession")
+      .mockImplementationOnce(async () => {
+        h.rows.push(existing);
+        throw Object.assign(new Error("duplicate key"), {
+          code: "23505",
+          constraint: "uq_employee_decision_lease_proposed",
+        });
+      });
+
+    const dto = await h.service.raiseLeaseConflictAsk(conflict);
+
+    expect(dto).not.toBeNull();
+    expect(dto!.id).toBe("existing-1");
+    expect(h.steps).toHaveLength(0);
+    expect(h.auditRows).toHaveLength(0);
+  });
+
+  it("其它唯一约束的 23505 照抛，不误吞", async () => {
+    const h = harness();
+    const err = Object.assign(new Error("other unique"), {
+      code: "23505",
+      constraint: "uq_something_else",
+    });
+    jest.spyOn(h.service, "raiseFromSession").mockRejectedValueOnce(err);
+
+    await expect(h.service.raiseLeaseConflictAsk(conflict)).rejects.toBe(err);
   });
 });

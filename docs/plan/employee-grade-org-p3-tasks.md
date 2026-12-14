@@ -100,5 +100,5 @@ CREATE INDEX IF NOT EXISTS "idx_employee_grade" ON "employee" ("grade");
 
 ## 6. 后续（P3-B / P3-C）
 
-- P3-B：授权链审批（L2 批 L1 红档；L2 不能把自身能力授给 L1；审计 `manager_employee_id`）。
+- P3-B：**已交付（2026-12-14）**——L2 主管批直接下属裁决、`decided_by=manager`、审计 `manager_employee_id`、P2-C 并发唯一索引；见 [P3-B 任务书](employee-manager-approval-p3b-tasks.md)。
 - P3-C：`budget_allocation` 逐层预留/结算与层级耗尽错误。

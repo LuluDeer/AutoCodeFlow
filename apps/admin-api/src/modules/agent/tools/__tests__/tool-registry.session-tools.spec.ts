@@ -336,3 +336,35 @@ describe("会话工具面 · fail-closed 默认与 chat 语义", () => {
     expect(toolsForSessionKind("chat", null)).toBeNull();
   });
 });
+
+describe("P3-B 主管裁决工具面", () => {
+  it("resolve_subordinate_decision 只对 employee_run / employee_chat 可见", () => {
+    for (const kind of ["employee_run", "employee_chat"]) {
+      expect(toolsForSessionKind(kind)).toContain(
+        "resolve_subordinate_decision",
+      );
+    }
+    for (const kind of [
+      "ops_watch",
+      "incident",
+      "sop_authoring",
+      "sop_review",
+      "app_scaffold",
+      "plan",
+    ]) {
+      expect(toolsForSessionKind(kind)).not.toContain(
+        "resolve_subordinate_decision",
+      );
+    }
+  });
+
+  it("规格为 write/call/none 且不设 approvalRequired（工具本身即审批动作）", () => {
+    const spec = AGENT_TOOL_BY_NAME.get("resolve_subordinate_decision");
+    expect(spec).toMatchObject({
+      tier: "write",
+      effectBound: "call",
+      resourceKind: "none",
+    });
+    expect(spec?.approvalRequired).toBeUndefined();
+  });
+});

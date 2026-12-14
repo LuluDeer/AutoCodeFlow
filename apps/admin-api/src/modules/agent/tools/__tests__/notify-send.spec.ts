@@ -118,13 +118,15 @@ const FORBIDDEN_NAMES = [
 ];
 
 describe("notify.send · 白名单（registry 面）", () => {
-  it("employee_run 解析结果包含 notify.send，且不含任何写/删除/部署/触发类工具", () => {
+  it("employee_run 解析结果包含 notify.send + P3-B 主管裁决，且不含其它写/删除/部署/触发类工具", () => {
     const allow = toolsForSessionKind("employee_run") as readonly string[];
     expect(allow).toContain("notify.send");
+    expect(allow).toContain("resolve_subordinate_decision");
     for (const name of FORBIDDEN_NAMES) {
       expect(allow).not.toContain(name);
     }
-    // 基线回归：白名单仍是既有只读集 + 这一个受控例外，不多放第二个 write 工具。
+    // 基线回归：白名单仍是既有只读集 + 两个受控 write 例外
+    // （notify.send / P3-B resolve_subordinate_decision），不多放其它写工具。
     const readOnlyBase = SESSION_TOOL_ALLOWLIST.plan as readonly string[];
     for (const name of readOnlyBase) {
       expect(allow).toContain(name);

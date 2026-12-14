@@ -319,6 +319,7 @@ export default {
   'empDetail.decisions.status.superseded': 'Superseded',
   'empDetail.decisions.decidedBy.brain': 'Decided by brain',
   'empDetail.decisions.decidedBy.human': 'Decided by human',
+  'empDetail.decisions.decidedBy.manager': 'Manager decision',
   'empDetail.decisions.decidedBy.none': 'Undecided',
   'empDetail.decisions.clone.none': 'No clone',
   'empDetail.decisions.sla.none': 'No SLA',

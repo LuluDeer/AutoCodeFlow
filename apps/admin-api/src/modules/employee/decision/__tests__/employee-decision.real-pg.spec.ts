@@ -33,6 +33,8 @@ import { AddThreadSystemPrincipal1790000000217 } from "../../../../migrations/17
 import { AddEmployeeClone1790000000231 } from "../../../../migrations/1790000000231-AddEmployeeClone";
 import { AddEmployeeDecision1790000000232 } from "../../../../migrations/1790000000232-AddEmployeeDecision";
 import { AddEmployeeManagerGrade1790000000235 } from "../../../../migrations/1790000000235-AddEmployeeManagerGrade";
+import { AddEmployeeDecisionLeaseUnique1790000000236 } from "../../../../migrations/1790000000236-AddEmployeeDecisionLeaseUnique";
+import { AddEmployeeDecisionManager1790000000237 } from "../../../../migrations/1790000000237-AddEmployeeDecisionManager";
 
 import { Employee } from "../../entities/employee.entity";
 import { EmployeeVersion } from "../../entities/employee-version.entity";
@@ -100,6 +102,13 @@ const fixtures = {
   cloneIds: {} as Record<number, string>,
   sessionIds: {} as Record<number, string>,
   decisionId: "",
+  // P3-B：主管 / 直接下属 / 无关 L2 / L1 / 并发用例目标。
+  managerId: "",
+  managerVersionId: "",
+  reportId: "",
+  otherManagerId: "",
+  l1ActorId: "",
+  concurrentTargetId: "",
 };
 
 const aiStub = {
@@ -146,6 +155,7 @@ function makeDecisionService(): EmployeeDecisionService {
     ds.getRepository(AuditAction),
     sessionStub as never,
     auditStub as never,
+    ds.getRepository(Employee),
   );
 }
 
@@ -266,12 +276,17 @@ beforeAll(async () => {
     // P3-A 的 235 增列已成实体字段；本 spec 自建 schema 时必须跟上，
     // 否则 BrainDecisionService 查询 employee 会报 manager_id 不存在。
     new AddEmployeeManagerGrade1790000000235(),
+    // P3-B：236 租约并发唯一索引 + 237 decided_by 增加 manager。
+    new AddEmployeeDecisionLeaseUnique1790000000236(),
+    new AddEmployeeDecisionManager1790000000237(),
   ]) {
     await migration.up(qr);
   }
   // 幂等复跑。
   await new AddEmployeeDecision1790000000232().up(qr);
   await new AddEmployeeDecision1790000000232().up(qr);
+  await new AddEmployeeDecisionLeaseUnique1790000000236().up(qr);
+  await new AddEmployeeDecisionManager1790000000237().up(qr);
 
   await exec(
     `INSERT INTO "users" ("id","username","email") VALUES
@@ -295,6 +310,41 @@ beforeAll(async () => {
      VALUES ($1,$2,1,'谨慎的财务助手','["report.daily"]'::jsonb,'{}'::jsonb,'[]'::jsonb,
              '{"tiers":[{"action":"notify.send","tier":"green"}]}'::jsonb,NULL,'published',now())`,
     [fixtures.versionId, fixtures.employeeId],
+  );
+
+  // P3-B：L2 主管的发布版本必须包含 `decision.resolve`（工具能力映射的 E 层）。
+  await exec(
+    `INSERT INTO "capabilities" ("key","kind","label","manifest","enabled","createdBy")
+     VALUES ('decision.resolve','action','主管裁决','{}'::jsonb,true,'e2e')`,
+  );
+  for (const [key, name, grade, managerId] of [
+    ["managerId", "主管小美", "L2", null],
+    ["reportId", "下属小张", "L1", "managerId"],
+    ["otherManagerId", "无关主管", "L2", null],
+    ["l1ActorId", "执行小李", "L1", null],
+    ["concurrentTargetId", "并发下属", "L1", "managerId"],
+  ] as const) {
+    const id = randomUUID();
+    fixtures[key] = id;
+    await exec(
+      `INSERT INTO "employee"
+         ("id","project_id","name","title","avatar","manager_id","grade","status","created_by","published_at")
+       VALUES ($1,NULL,$2,'测试',NULL,$3,$4,'published','e2e',now())`,
+      [id, name, managerId ? fixtures[managerId] : null, grade],
+    );
+  }
+  fixtures.managerVersionId = randomUUID();
+  await exec(
+    `INSERT INTO "employee_version"
+       ("id","employee_id","version","persona_prompt","capability_set","memory_policy",
+        "trigger_config","approval_policy","changelog","status","published_at")
+     VALUES ($1,$2,1,'主管助手','["decision.resolve"]'::jsonb,'{}'::jsonb,'[]'::jsonb,
+             '{}'::jsonb,NULL,'published',now())`,
+    [fixtures.managerVersionId, fixtures.managerId],
+  );
+  await exec(
+    `UPDATE "employee" SET "current_version_id" = $2 WHERE "id" = $1`,
+    [fixtures.managerId, fixtures.managerVersionId],
   );
 
   for (const [userId, budget] of [
@@ -523,6 +573,233 @@ describeWithPg("P1 S2 主脑裁决（真实 PG）", () => {
     expect(
       steps.filter((s) =>
         String(s.content).includes(`decisionId=${first!.id}`),
+      ),
+    ).toHaveLength(1);
+  });
+});
+
+describeWithPg("P3-B 主管审批链（真实 PG）", () => {
+  async function insertDecision(
+    employeeId: string,
+    subjectId: string,
+  ): Promise<string> {
+    const id = randomUUID();
+    await exec(
+      `INSERT INTO "employee_decision"
+         ("id","employee_id","kind","subject_type","subject_id","question","options","status")
+       VALUES ($1,$2,'strategy','customer',$3,'P3-B 主管裁决测试',$4::jsonb,'proposed')`,
+      [
+        id,
+        employeeId,
+        subjectId,
+        JSON.stringify([
+          { key: "A", label: "批准", impact: "按申请执行" },
+          { key: "B", label: "驳回", impact: "保持现状" },
+        ]),
+      ],
+    );
+    return id;
+  }
+
+  it("L2 直接主管 resolve 下属 L1 proposed → decidedBy=manager + audit manager_employee_id", async () => {
+    const decisionId = await insertDecision(
+      fixtures.reportId,
+      "p3b-manager-success",
+    );
+
+    const dto = await makeDecisionService().resolveByManager(
+      decisionId,
+      fixtures.managerId,
+      { chosen: "A", rationale: "主管核实后批准" },
+    );
+
+    expect(dto.status).toBe("decided");
+    expect(dto.decidedBy).toBe("manager");
+    expect(dto.chosen).toBe("A");
+    expect(dto.needsHuman).toBe(false);
+
+    const raw = await exec(
+      `SELECT "status", "decided_by", "decided_at" FROM "employee_decision" WHERE "id" = $1`,
+      [decisionId],
+    );
+    expect(raw[0]).toMatchObject({ status: "decided", decided_by: "manager" });
+    expect(raw[0].decided_at).not.toBeNull();
+
+    const audit = await exec(
+      `SELECT "employee_id", "principal_id", "manager_employee_id", "reason_code"
+         FROM "audit_action"
+        WHERE "capability_id" = 'decision.resolve' AND "employee_id" = $1
+        ORDER BY "created_at" DESC, "id" DESC LIMIT 1`,
+      [fixtures.reportId],
+    );
+    expect(audit[0]).toMatchObject({
+      employee_id: fixtures.reportId,
+      principal_id: `employee:${fixtures.managerId}`,
+      manager_employee_id: fixtures.managerId,
+      reason_code: "MANAGER_APPROVED",
+    });
+    expect(
+      auditLogSpy.mock.calls.some((call) => {
+        const payload = call[0] as {
+          resourceId?: string;
+          detail?: Record<string, unknown>;
+        };
+        return (
+          payload.resourceId === decisionId &&
+          payload.detail?.decisionBy === "manager" &&
+          payload.detail?.managerEmployeeId === fixtures.managerId
+        );
+      }),
+    ).toBe(true);
+  });
+
+  it("无关 L2 / L1 员工 resolve → 403 EMPLOYEE_DECISION_MANAGER_FORBIDDEN，decision 不变", async () => {
+    const decisionId = await insertDecision(
+      fixtures.reportId,
+      "p3b-manager-forbidden",
+    );
+    const decisions = makeDecisionService();
+
+    for (const actor of [fixtures.otherManagerId, fixtures.l1ActorId]) {
+      await expect(
+        decisions.resolveByManager(decisionId, actor, {
+          chosen: "A",
+          rationale: "越权尝试",
+        }),
+      ).rejects.toMatchObject({
+        errorCode: "EMPLOYEE_DECISION_MANAGER_FORBIDDEN",
+      });
+    }
+
+    const raw = await exec(
+      `SELECT "status", "decided_by" FROM "employee_decision" WHERE "id" = $1`,
+      [decisionId],
+    );
+    expect(raw[0]).toMatchObject({ status: "proposed", decided_by: null });
+  });
+
+  it("已 decided 再 resolve → 409 EMPLOYEE_DECISION_NOT_PENDING", async () => {
+    const decisionId = await insertDecision(
+      fixtures.reportId,
+      "p3b-not-pending",
+    );
+    await exec(
+      `UPDATE "employee_decision"
+          SET "status" = 'decided', "decided_by" = 'human', "chosen" = 'B',
+              "rationale" = '人工已裁决', "decided_at" = now()
+        WHERE "id" = $1`,
+      [decisionId],
+    );
+
+    await expect(
+      makeDecisionService().resolveByManager(decisionId, fixtures.managerId, {
+        chosen: "A",
+        rationale: "重复裁决",
+      }),
+    ).rejects.toMatchObject({
+      errorCode: "EMPLOYEE_DECISION_NOT_PENDING",
+    });
+
+    const raw = await exec(
+      `SELECT "status", "decided_by", "chosen" FROM "employee_decision" WHERE "id" = $1`,
+      [decisionId],
+    );
+    expect(raw[0]).toMatchObject({
+      status: "decided",
+      decided_by: "human",
+      chosen: "B",
+    });
+  });
+
+  it("人工与 manager 并发裁决同一 decision：恰好一个成功，另一个 409，不覆盖", async () => {
+    const decisionId = await insertDecision(
+      fixtures.concurrentTargetId,
+      "p3b-concurrent-human-manager",
+    );
+    const service = makeDecisionService();
+    const before = await exec(
+      `SELECT count(*)::int AS n FROM "audit_action"
+        WHERE "capability_id" = 'decision.resolve' AND "employee_id" = $1`,
+      [fixtures.concurrentTargetId],
+    );
+
+    const [human, manager] = await Promise.allSettled([
+      service.resolve(decisionId, { chosen: "A", rationale: "人工裁决 A" }),
+      service.resolveByManager(decisionId, fixtures.managerId, {
+        chosen: "B",
+        rationale: "主管裁决 B",
+      }),
+    ]);
+
+    const results = [human, manager];
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.filter(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
+    );
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason).toMatchObject({
+      errorCode: "EMPLOYEE_DECISION_NOT_PENDING",
+    });
+
+    const raw = await exec(
+      `SELECT "status", "decided_by", "chosen" FROM "employee_decision" WHERE "id" = $1`,
+      [decisionId],
+    );
+    type DecisionDto = Awaited<ReturnType<EmployeeDecisionService["resolve"]>>;
+    const winner = results.find(
+      (r): r is PromiseFulfilledResult<DecisionDto> => r.status === "fulfilled",
+    )!.value;
+    expect(raw[0].status).toBe("decided");
+    expect(raw[0].decided_by).toBe(winner.decidedBy);
+    expect(raw[0].chosen).toBe(winner.chosen);
+
+    const after = await exec(
+      `SELECT count(*)::int AS n FROM "audit_action"
+        WHERE "capability_id" = 'decision.resolve' AND "employee_id" = $1`,
+      [fixtures.concurrentTargetId],
+    );
+    expect(after[0].n - before[0].n).toBe(1);
+  });
+
+  it("P2-C 并发 4 次同资源冲突：只 1 条 proposed + 1 条 ask step", async () => {
+    const decisions = makeDecisionService();
+    const input = {
+      sessionId: fixtures.sessionIds[ZHANG],
+      resourceKey: "task:p2c-concurrent-4",
+      holderRunId: "session-holder-a",
+      expiresAt: "2026-12-14T00:02:00.000Z",
+    };
+
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        decisions.raiseLeaseConflictAsk({
+          ...input,
+          holderRunId: `session-holder-${Math.random().toString(16).slice(2)}`,
+        }),
+      ),
+    );
+
+    expect(results.every((r) => r !== null)).toBe(true);
+    const ids = new Set(results.map((r) => r!.id));
+    expect(ids.size).toBe(1);
+    const decisionId = results[0]!.id;
+
+    const rows = await exec(
+      `SELECT "id", "kind", "status" FROM "employee_decision"
+        WHERE "status" = 'proposed' AND "subject_type" = 'resource_lease'
+          AND "subject_id" = $1`,
+      [input.resourceKey],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: "strategy", status: "proposed" });
+
+    const steps = await exec(
+      `SELECT "content" FROM "agent_steps" WHERE "sessionId" = $1`,
+      [fixtures.sessionIds[ZHANG]],
+    );
+    expect(
+      steps.filter((s) =>
+        String(s.content).includes(`decisionId=${decisionId}`),
       ),
     ).toHaveLength(1);
   });

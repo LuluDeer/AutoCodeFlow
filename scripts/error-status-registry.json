@@ -1192,8 +1192,16 @@
           "status": 404
         },
         {
+          "code": "EMPLOYEE_DECISION_MANAGER_FORBIDDEN",
+          "status": 403
+        },
+        {
           "code": "EMPLOYEE_DECISION_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "EMPLOYEE_DECISION_NOT_PENDING",
+          "status": 409
         },
         {
           "code": "EMPLOYEE_GRADE_HAS_REPORTS",

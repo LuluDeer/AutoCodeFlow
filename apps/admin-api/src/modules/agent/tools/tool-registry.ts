@@ -1438,6 +1438,43 @@ export const AGENT_INTERNAL_TOOL_SPECS: readonly AgentToolSpec[] = [
     effectBound: "call",
     resourceKind: "none",
   },
+  /**
+   * P3-B · 主管裁决（授权链审批）。
+   *
+   * L2 主管员工替**直接下属** L1 裁决 proposed decision。manager 的
+   * employeeId 只从服务端写入的 session.contextJson 读（模型不可自证），
+   * 服务层强校验 grade='L2' + `target.managerId === manager.id`；工具本身
+   * 不信任模型参数。不设 `approvalRequired`——该工具**本身就是审批动作**，
+   * 再套一层审批只会形成套娃。
+   *
+   * 暴露面由 SESSION_TOOL_ALLOWLIST 收窄到 `employee_run` / `employee_chat`；
+   * 其他会话类型（ops_watch / incident / sop_* / plan）都看不到它。
+   */
+  {
+    name: "resolve_subordinate_decision",
+    description:
+      "Resolve a proposed decision raised by a direct subordinate. The caller must be that " +
+      "subordinate's L2 manager; manager identity comes from the server-side session context, " +
+      "never from tool arguments.",
+    parameters: {
+      type: "object",
+      properties: {
+        decisionId: uuid("Decision id to resolve"),
+        chosen: str("Option key (must be one of options[].key)"),
+        rationale: {
+          type: "string",
+          maxLength: 4000,
+          description: "Why this option was chosen (required)",
+        },
+      },
+      required: ["decisionId", "chosen", "rationale"],
+      additionalProperties: false,
+    },
+    freeTextFields: ["rationale"],
+    tier: "write",
+    effectBound: "call",
+    resourceKind: "none",
+  },
 ];
 
 /** 闸门与 LLM 可见的全集：收编工具 + 内部工具（设计文档 10 §调整2）。 */
@@ -1566,25 +1603,35 @@ export const SESSION_TOOL_ALLOWLIST: Record<string, readonly string[] | null> =
     plan: READ_ONLY_TOOL_NAMES, // N11/ADR-044：Plan 只读面，写/destructive 由 plan-agent-gate 恒拒
 
     /**
-     * 数字员工无人值守执行（切片 B，Phase 0）：只读面 + 唯一一个受控外发
-     * 例外 `notify.send`（P1.2，产品明确授权；规格与边界见该条目注释）。
-     * 除此之外不放任何写操作、删除、部署、触发类工具；其余有副作用的工具
-     * 留待 Phase 1 接入 human-in-the-loop 后再评估。
+     * 数字员工无人值守执行（切片 B，Phase 0）：只读面 + 两个受控写例外
+     * `notify.send`（P1.2，产品明确授权）与 `resolve_subordinate_decision`
+     * （P3-B，主管审批；服务层强校验 L2/直接下属）。除此之外不放任何删除、
+     * 部署、触发类工具；其余有副作用的工具留待 Phase 1 接入
+     * human-in-the-loop 后再评估。
      */
     employee_run: [
       ...ALL_AGENT_TOOL_SPECS.filter(isGenericReadTool).map((t) => t.name),
       // P1.2 受控例外：唯一放行给无人值守员工的外发工具（见 notify.send 规格）。
       "notify.send",
+      // P3-B：主管裁决（服务层强校验 L2 + 直接下属；manager 身份来自会话快照）。
+      "resolve_subordinate_decision",
     ],
 
     /**
      * 员工工位 v2（契约 §2.1）：业务人员以员工身份发起的有人值守会话。
-     * 只读集之上，唯一受控外发例外 `notify.send`（服务端决定渠道/收件人，
-     * 工具不接受任何渠道/URL/收件人参数，规格见该条目注释）；其余写/外发/
-     * 删除/部署/触发类工具一律不放。该例外调用先过 user 主体的 E∩G∩S +
-     * 能力策略求值（executor 侧 employee_chat 门禁），allow 才发送。
+     * 只读集之上放两个受控写例外：`notify.send`（服务端决定渠道/收件人，
+     * 工具不接受任何渠道/URL/收件人参数）与 P3-B 的
+     * `resolve_subordinate_decision`（manager 身份只取会话快照）；其余写/
+     * 外发/删除/部署/触发类工具一律不放。两者都先过 user 主体的 E∩G∩S +
+     * 能力策略求值（executor 侧 employee_chat 门禁），allow 才执行。
      */
-    employee_chat: [...READ_ONLY_TOOL_NAMES, "notify.send", "raise_decision"],
+    employee_chat: [
+      ...READ_ONLY_TOOL_NAMES,
+      "notify.send",
+      "raise_decision",
+      // P3-B：主管裁决（同上；模型参数不能指定 manager）。
+      "resolve_subordinate_decision",
+    ],
   };
 
 /**

@@ -9575,7 +9575,7 @@ export interface components {
             /** Format: date-time */
             decidedAt?: string | null;
             /** @enum {string|null} */
-            decidedBy?: "brain" | "human" | null;
+            decidedBy?: "brain" | "human" | "manager" | null;
             /** Format: uuid */
             employeeId: string;
             /** @description 双方证据（工具可选入参，缺省 []） */

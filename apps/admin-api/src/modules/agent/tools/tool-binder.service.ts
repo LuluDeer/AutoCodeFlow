@@ -156,6 +156,7 @@ export class ToolBinderService implements OnModuleInit {
     // P1.2：受控外发例外（notify.send，仅 employee_run 白名单放行）
     this.bindNotifyTools();
     // P1 S2：员工会话的 raise_decision（仅 employee_chat 白名单放行）
+    // P3-B：主管裁决 resolve_subordinate_decision（employee_run / employee_chat）
     this.bindDecisionTools();
     // 剩余声明工具的收口绑定（此前「声明了却没人 register」的那一批）
     this.bindRemainingTools();
@@ -1159,6 +1160,15 @@ export class ToolBinderService implements OnModuleInit {
         "raise_decision",
       );
       return decisions.raiseFromSession(args, ctx?.sessionId);
+    });
+    // P3-B：主管裁决。manager 身份只由服务层从 session.contextJson 读取；
+    // 工具参数（decisionId/chosen/rationale）不携带、也不接受 employeeId。
+    this.api.register("resolve_subordinate_decision", async (args, ctx) => {
+      const decisions = this.resolveAdjacent(
+        EmployeeDecisionService,
+        "resolve_subordinate_decision",
+      );
+      return decisions.resolveByManagerFromSession(ctx?.sessionId, args);
     });
   }
 

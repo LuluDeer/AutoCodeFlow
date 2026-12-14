@@ -13,6 +13,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · P3-B 主管审批链与裁决加固）
+
+- **范围**。按 [P3-B 任务书](plan/employee-manager-approval-p3b-tasks.md) 落 L2 主管审批直接下属的 `employee_decision`，并补 P2-C 并发幂等唯一索引；中台裁决抽屉支持 `decidedBy=manager`。最高达到**真 PG 服务层 + admin-web 组件测试**（无新增 REST 端点）。
+- **迁移**。**236**：`employee_decision` partial unique index `uq_employee_decision_lease_proposed`（`employee_id + COALESCE(clone_id, 零 uuid) + subject_id`，仅 `subject_type='resource_lease' AND status='proposed'`）；**237**：`chk_employee_decision_decided_by` 扩展 `brain|human|manager`，down 先把 manager 转 human 再恢复旧 CHECK。
+- **服务**。`EmployeeDecisionService.resolveByManager`：decision 必须 proposed；manager 必须存在、L2、非 archived；目标员工的 `managerId` 必须等于 manager；条件写 `UPDATE ... WHERE id AND status='proposed'`（0 行 → 409 `EMPLOYEE_DECISION_NOT_PENDING`）；审计 `manager_employee_id=manager.id`、`principal_id='employee:<managerId>'`、`reason_code='MANAGER_APPROVED'`、detail 含 `decisionBy='manager'`。`resolveByManagerFromSession` 的 manager 身份只从 session.contextJson.employeeId 读，模型不可注入。
+- **工具**。新增 `resolve_subordinate_decision`（tier write、effectBound call、resourceKind none、无 approvalRequired；仅 `employee_run`/`employee_chat` allowlist；capability 映射 `decision.resolve`）；`gate-inventory` 增 `session-allowlist` 登记。生产需注册 `decision.resolve` 能力并在 L2 员工发布版本 `capability_set` 包含该 key，否则 E∩G∩S fail-closed。
+- **P2-C 并发幂等**。`raiseLeaseConflictAsk` 对 `uq_employee_decision_lease_proposed` 的 23505 回读既有 proposed 行、不重复 appendStep；真 PG 4 路并发只 1 条 proposed + 1 条 ask step。人工 `resolve` 也改为条件写，与 manager resolve 并发恰好一方成功、另一方 409。
+- **中台**。`DecisionDetailDrawer` 增加 `decidedBy='manager'` → 「主管裁决」/ "Manager decision"；`suggestionTitle` manager 分支先于主脑/人工分支；i18n 成对；页面/抽屉测试 10/10。
+- **验证**。`make check` **7/7**、`check:precommit` **4/4**；真 PG `employee-decision` **30/30**（L2 直接主管成功、无关 L2/L1 403、已 decided 409、人工/manager 并发、P2-C 4 路并发）；`check:migrations` **193/193**（下一号 238）、错误码 **501** 中英齐备、`check:api-reference` 363 路径、`check:size-caps`/`check:web-type-drift` 全绿；gate-inventory.spec.ts / tool-capability-map.spec.ts 等 5 套 88 例通过。
+- **明确残余**。① 生产需注册 `decision.resolve` 能力并给 L2 员工版本 capability_set 加入该 key（本切片只 seed 测试夹具）；② manager 裁决只有工具面、无 REST 端点；③ 迁移 236 若生产库已有重复 `resource_lease/proposed` 行会建索引失败，未写去重 SQL；④ P3-C 预算链未启动；⑤ 真实 JWT/Electron/浏览器路径未覆盖。
+- **下一优先级**。P3-C `budget_allocation` 逐层预留/结算 → Phase 2 三层配额与会话压缩/归档 → P1.5 视觉实现（产品拍板后）→ P2-C 迁移 236 生产去重脚本。
+
+---
+
 ## 本次交接（2026-12-14 · P2-C 冲突 ask + P3-A 组织基础 + P3-UI + P1.5 设计锁）
 
 - **范围**。按 [P2 任务书](plan/employee-business-object-lease-p2-tasks.md) 收口 P2-C（租约冲突写入聊天 ask），按 [P3-A 任务书](plan/employee-grade-org-p3-tasks.md) 落 `manager_id`/`grade` 与组织树，中台员工详情新增「工作项」「组织」两个只读 Tab，并产出 [P1.5 设计锁](plan/employee-p1.5-design-lock.md)。最高达到**真 PG + 真 Nest HTTP**（L3）+ admin-web 组件级；浏览器/E2E 不在本轮。
