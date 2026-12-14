@@ -4891,6 +4891,105 @@
         ],
         "type": "object"
       },
+      "BindNodeExecutorDto": {
+        "properties": {
+          "executorId": {
+            "description": "要绑定的执行器 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Executor id to bind"
+          }
+        },
+        "required": [
+          "executorId"
+        ],
+        "type": "object"
+      },
+      "BusinessObjectListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/BusinessObjectResponseDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "BusinessObjectResponseDto": {
+        "properties": {
+          "aclScope": {
+            "additionalProperties": true,
+            "description": "ACL 形状：{users?: number[], roles?: string[]}",
+            "type": "object",
+            "x-i18n-en": "ACL shape: {users?: number[], roles?: string[]}"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "externalRef": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "objectType": {
+            "enum": [
+              "customer",
+              "order",
+              "ticket",
+              "project",
+              "custom",
+              "internal"
+            ],
+            "type": "string"
+          },
+          "ownerUserId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "description": "乐观锁版本号（新建=1，每次更新 +1）",
+            "type": "number",
+            "x-i18n-en": "Optimistic-lock version (1 on creation, +1 on every update)"
+          }
+        },
+        "required": [
+          "id",
+          "objectType",
+          "externalRef",
+          "name",
+          "aclScope",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "CallbackItemDto": {
         "properties": {
           "artifacts": {
@@ -6014,6 +6113,53 @@
         ],
         "type": "object"
       },
+      "CreateBusinessObjectDto": {
+        "properties": {
+          "aclScope": {
+            "additionalProperties": true,
+            "description": "ACL 形状：{users?: number[], roles?: string[]}",
+            "type": "object",
+            "x-i18n-en": "ACL shape: {users?: number[], roles?: string[]}"
+          },
+          "externalRef": {
+            "description": "外部系统 ID（同类型内唯一，≤128 字符）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "External system ID (unique within the same type, up to 128 characters)"
+          },
+          "name": {
+            "description": "展示名（≤256 字符）",
+            "maxLength": 256,
+            "type": "string",
+            "x-i18n-en": "Display name (up to 256 characters)"
+          },
+          "objectType": {
+            "description": "业务对象类型；internal 的 externalRef 约定为 employee:<id>",
+            "enum": [
+              "customer",
+              "order",
+              "ticket",
+              "project",
+              "custom",
+              "internal"
+            ],
+            "type": "string",
+            "x-i18n-en": "Business object type; for internal objects externalRef is conventionally employee:<id>"
+          },
+          "ownerUserId": {
+            "description": "业务负责人 users.id（int）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Business owner users.id (int)"
+          }
+        },
+        "required": [
+          "objectType",
+          "externalRef",
+          "name"
+        ],
+        "type": "object"
+      },
       "CreateCapabilityDto": {
         "properties": {
           "attestation": {
@@ -6268,6 +6414,45 @@
             "x-i18n-en": "Authorized user ID (users.id, integer); required when principalKind=user or omitted"
           }
         },
+        "type": "object"
+      },
+      "CreateEmployeeResourceLeaseDto": {
+        "properties": {
+          "holderRunId": {
+            "description": "持有者运行 id（工具层为 session.id）",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Holder run id (session.id in the tool layer)"
+          },
+          "mode": {
+            "default": "exclusive",
+            "description": "P2 仅落库；shared 也按独占行处理（P3 再扩展共享计数）",
+            "enum": [
+              "shared",
+              "exclusive"
+            ],
+            "type": "string",
+            "x-i18n-en": "P2 stores the mode only; shared is also treated as an exclusive row (shared counting deferred to P3)"
+          },
+          "resourceKey": {
+            "description": "资源键（如 task:<id> / notify:global），全局唯一租约槽位",
+            "maxLength": 255,
+            "type": "string",
+            "x-i18n-en": "Resource key (e.g. task:<id> / notify:global), a globally unique lease slot"
+          },
+          "ttlSeconds": {
+            "default": 120,
+            "description": "租约时长（秒），缺省 120；续租时同值",
+            "maximum": 86400,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Lease TTL in seconds, default 120; the same value applies on renewal"
+          }
+        },
+        "required": [
+          "resourceKey",
+          "holderRunId"
+        ],
         "type": "object"
       },
       "CreateEmployeeVersionDto": {
@@ -6855,6 +7040,207 @@
           "username",
           "email",
           "password"
+        ],
+        "type": "object"
+      },
+      "CreateWorkItemDto": {
+        "properties": {
+          "acceptanceCriteria": {
+            "additionalProperties": true,
+            "description": "验收标准（JSON object）",
+            "type": "object",
+            "x-i18n-en": "Acceptance criteria (JSON object)"
+          },
+          "businessObjectId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "cloneId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "dedupeKey": {
+            "description": "幂等键：同员工同 dedupeKey 已有行时返回已有行（HTTP 200，deduped=true）",
+            "maxLength": 255,
+            "type": "string",
+            "x-i18n-en": "Idempotency key: when a row with the same employee and dedupeKey exists, returns that row (HTTP 200, deduped=true)"
+          },
+          "dueAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "employeeVersionId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "externalRef": {
+            "description": "businessObjectId 缺省时与 objectType 一起定位对象",
+            "maxLength": 128,
+            "type": "string",
+            "x-i18n-en": "Used together with objectType to locate the object when businessObjectId is omitted"
+          },
+          "objectType": {
+            "description": "businessObjectId 缺省时按 objectType/externalRef 取或建对象",
+            "enum": [
+              "customer",
+              "order",
+              "ticket",
+              "project",
+              "custom",
+              "internal"
+            ],
+            "type": "string",
+            "x-i18n-en": "When businessObjectId is omitted, resolve or create the object by objectType/externalRef"
+          },
+          "parentWorkItemId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "policyVersion": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "priority": {
+            "default": 0,
+            "type": "number"
+          },
+          "slaAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "source": {
+            "default": "human",
+            "enum": [
+              "human",
+              "trigger",
+              "parent",
+              "peer"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "employeeId"
+        ],
+        "type": "object"
+      },
+      "CreateWorkItemResponseDto": {
+        "properties": {
+          "acceptanceCriteria": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "businessObjectId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "cloneId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dedupeKey": {
+            "nullable": true,
+            "type": "string"
+          },
+          "deduped": {
+            "description": "true = 未新建，返回的是 dedupeKey 命中的既有行",
+            "type": "boolean",
+            "x-i18n-en": "true = nothing was created; the returned row is the existing row matched by dedupeKey"
+          },
+          "dueAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "employeeVersionId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "parentWorkItemId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "policyVersion": {
+            "nullable": true,
+            "type": "string"
+          },
+          "priority": {
+            "type": "number"
+          },
+          "slaAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "slaExpired": {
+            "description": "SLA 是否已过期（仅 blocked/escalated 有意义）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the SLA is expired (meaningful only for blocked/escalated)"
+          },
+          "source": {
+            "enum": [
+              "human",
+              "trigger",
+              "parent",
+              "peer"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "created",
+              "assigned",
+              "running",
+              "blocked",
+              "escalated",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "businessObjectId",
+          "source",
+          "state",
+          "acceptanceCriteria",
+          "priority",
+          "slaExpired",
+          "createdAt",
+          "updatedAt",
+          "deduped"
         ],
         "type": "object"
       },
@@ -9004,6 +9390,45 @@
             "x-i18n-en": "Maximum sessions this employee × user may create within a rolling 30-day window; empty = unlimited"
           }
         },
+        "type": "object"
+      },
+      "EmployeeResourceLeaseResponseDto": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "fencingToken": {
+            "description": "单调递增的 fencing token；写面必须把它带进条件",
+            "type": "number",
+            "x-i18n-en": "Monotonically increasing fencing token; write paths must include it in the condition"
+          },
+          "holderRunId": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "shared",
+              "exclusive"
+            ],
+            "type": "string"
+          },
+          "resourceKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "resourceKey",
+          "holderRunId",
+          "mode",
+          "fencingToken",
+          "expiresAt"
+        ],
         "type": "object"
       },
       "EmployeeResponseDto": {
@@ -15914,6 +16339,28 @@
         ],
         "type": "object"
       },
+      "RenewEmployeeResourceLeaseDto": {
+        "properties": {
+          "fencingToken": {
+            "description": "当前持有的 fencing token",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Currently held fencing token"
+          },
+          "ttlSeconds": {
+            "default": 120,
+            "description": "续租后的 TTL（秒），缺省 120",
+            "maximum": 86400,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "TTL after renewal in seconds, default 120"
+          }
+        },
+        "required": [
+          "fencingToken"
+        ],
+        "type": "object"
+      },
       "ReplayDeadLetterResponseDto": {
         "properties": {
           "error": {
@@ -19314,6 +19761,38 @@
         ],
         "type": "object"
       },
+      "TransitionWorkItemDto": {
+        "properties": {
+          "reason": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "slaAt": {
+            "description": "blocked/escalated 必填；允许过去时间（响应带 slaExpired）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Required for blocked/escalated; past times are allowed (response carries slaExpired)"
+          },
+          "to": {
+            "enum": [
+              "created",
+              "assigned",
+              "running",
+              "blocked",
+              "escalated",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
       "TriggerConfigDto": {
         "properties": {
           "expression": {
@@ -19511,6 +19990,34 @@
             "x-i18n-en": "HMAC-SHA256 secret used for webhook signature verification. Set to an empty string to disable."
           }
         },
+        "type": "object"
+      },
+      "UpdateBusinessObjectDto": {
+        "properties": {
+          "aclScope": {
+            "additionalProperties": true,
+            "description": "ACL 形状：{users?: number[], roles?: string[]}",
+            "type": "object",
+            "x-i18n-en": "ACL shape: {users?: number[], roles?: string[]}"
+          },
+          "expectedVersion": {
+            "description": "乐观锁版本号：必须等于当前 version，否则 409",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Optimistic-lock version: must equal the current version, otherwise 409"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "ownerUserId": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "expectedVersion"
+        ],
         "type": "object"
       },
       "UpdateCapabilityDto": {
@@ -20858,6 +21365,136 @@
         "required": [
           "enabled",
           "url"
+        ],
+        "type": "object"
+      },
+      "WorkItemListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/WorkItemResponseDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "WorkItemResponseDto": {
+        "properties": {
+          "acceptanceCriteria": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "businessObjectId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "cloneId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dedupeKey": {
+            "nullable": true,
+            "type": "string"
+          },
+          "dueAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "employeeVersionId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "parentWorkItemId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "policyVersion": {
+            "nullable": true,
+            "type": "string"
+          },
+          "priority": {
+            "type": "number"
+          },
+          "slaAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "slaExpired": {
+            "description": "SLA 是否已过期（仅 blocked/escalated 有意义）",
+            "type": "boolean",
+            "x-i18n-en": "Whether the SLA is expired (meaningful only for blocked/escalated)"
+          },
+          "source": {
+            "enum": [
+              "human",
+              "trigger",
+              "parent",
+              "peer"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "created",
+              "assigned",
+              "running",
+              "blocked",
+              "escalated",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "businessObjectId",
+          "source",
+          "state",
+          "acceptanceCriteria",
+          "priority",
+          "slaExpired",
+          "createdAt",
+          "updatedAt"
         ],
         "type": "object"
       },
@@ -27025,6 +27662,228 @@
         }
       }
     },
+    "/business-objects": {
+      "get": {
+        "operationId": "BusinessObjectController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "objectType",
+            "required": false,
+            "schema": {
+              "enum": [
+                "customer",
+                "order",
+                "ticket",
+                "project",
+                "custom",
+                "internal"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "externalRef",
+            "required": false,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ownerUserId",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessObjectListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "业务对象列表（objectType / externalRef / ownerUserId，分页）",
+        "tags": [
+          "BusinessObject"
+        ],
+        "x-i18n-en": {
+          "summary": "Business object list (objectType / externalRef / ownerUserId, paginated)"
+        }
+      },
+      "post": {
+        "operationId": "BusinessObjectController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBusinessObjectDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessObjectResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "description": "BUSINESS_OBJECT_ALREADY_EXISTS：同类型 externalRef 已存在",
+            "x-i18n-en": "BUSINESS_OBJECT_ALREADY_EXISTS: an externalRef of the same type already exists"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建业务对象（objectType + externalRef 唯一）",
+        "tags": [
+          "BusinessObject"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a business object (objectType + externalRef unique)"
+        }
+      }
+    },
+    "/business-objects/{id}": {
+      "get": {
+        "operationId": "BusinessObjectController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessObjectResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "BUSINESS_OBJECT_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "业务对象详情",
+        "tags": [
+          "BusinessObject"
+        ],
+        "x-i18n-en": {
+          "summary": "Business object detail"
+        }
+      },
+      "patch": {
+        "operationId": "BusinessObjectController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBusinessObjectDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessObjectResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "BUSINESS_OBJECT_NOT_FOUND"
+          },
+          "409": {
+            "description": "BUSINESS_OBJECT_VERSION_CONFLICT：条件更新 0 行（params.currentVersion）",
+            "x-i18n-en": "BUSINESS_OBJECT_VERSION_CONFLICT: the conditional update matched 0 rows (params.currentVersion)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "乐观锁更新业务对象（expectedVersion 必填，成功 version+1）",
+        "tags": [
+          "BusinessObject"
+        ],
+        "x-i18n-en": {
+          "summary": "Update a business object with optimistic locking (expectedVersion required; version +1 on success)"
+        }
+      }
+    },
     "/capabilities": {
       "get": {
         "operationId": "CapabilityController_list",
@@ -29741,6 +30600,406 @@
         ],
         "x-i18n-en": {
           "summary": "Reject a grant request (only pending requests can be rejected)"
+        }
+      }
+    },
+    "/employee-resource-leases": {
+      "post": {
+        "operationId": "EmployeeLeaseController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeResourceLeaseDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeResourceLeaseResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "VALIDATION_FAILED：resourceKey/holderRunId/ttlSeconds 非法",
+            "x-i18n-en": "VALIDATION_FAILED: resourceKey/holderRunId/ttlSeconds is invalid"
+          },
+          "409": {
+            "description": "RESOURCE_LEASE_CONFLICT：他人持有且未过期",
+            "x-i18n-en": "RESOURCE_LEASE_CONFLICT: held by another holder and not expired"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "获取资源租约（同 holder 续租；他人持有 409 RESOURCE_LEASE_CONFLICT）",
+        "tags": [
+          "EmployeeResourceLeases"
+        ],
+        "x-i18n-en": {
+          "summary": "Acquire a resource lease (same holder renews; another holder 409 RESOURCE_LEASE_CONFLICT)"
+        }
+      }
+    },
+    "/employee-resource-leases/{id}": {
+      "delete": {
+        "operationId": "EmployeeLeaseController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-fencing-token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "租约已释放（重复释放幂等）",
+            "x-i18n-en": "Lease released (repeated release is idempotent)"
+          },
+          "400": {
+            "description": "VALIDATION_FAILED：x-fencing-token 缺失或非法",
+            "x-i18n-en": "VALIDATION_FAILED: x-fencing-token is missing or invalid"
+          },
+          "409": {
+            "description": "RESOURCE_LEASE_FENCED：token 不匹配",
+            "x-i18n-en": "RESOURCE_LEASE_FENCED: token mismatch"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "释放租约（header x-fencing-token；重复释放 204 幂等）",
+        "tags": [
+          "EmployeeResourceLeases"
+        ],
+        "x-i18n-en": {
+          "summary": "Release a lease (header x-fencing-token; repeated release 204 idempotent)"
+        }
+      }
+    },
+    "/employee-resource-leases/{id}/renew": {
+      "post": {
+        "operationId": "EmployeeLeaseController_renew",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewEmployeeResourceLeaseDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeResourceLeaseResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "VALIDATION_FAILED：fencingToken/ttlSeconds 非法",
+            "x-i18n-en": "VALIDATION_FAILED: fencingToken/ttlSeconds is invalid"
+          },
+          "404": {
+            "description": "RESOURCE_LEASE_NOT_FOUND：租约行不存在",
+            "x-i18n-en": "RESOURCE_LEASE_NOT_FOUND: lease row not found"
+          },
+          "409": {
+            "description": "RESOURCE_LEASE_FENCED：token 不匹配或已过期",
+            "x-i18n-en": "RESOURCE_LEASE_FENCED: token mismatch or expired"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "续租（token 不匹配或已过期 409 RESOURCE_LEASE_FENCED）",
+        "tags": [
+          "EmployeeResourceLeases"
+        ],
+        "x-i18n-en": {
+          "summary": "Renew a lease (token mismatch or expired 409 RESOURCE_LEASE_FENCED)"
+        }
+      }
+    },
+    "/employee-work-items": {
+      "get": {
+        "operationId": "WorkItemController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "employeeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cloneId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "created",
+                "assigned",
+                "running",
+                "blocked",
+                "escalated",
+                "done",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "businessObjectId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "工作项列表（employeeId / cloneId / state / businessObjectId）",
+        "tags": [
+          "EmployeeWorkItem"
+        ],
+        "x-i18n-en": {
+          "summary": "Work item list (employeeId / cloneId / state / businessObjectId)"
+        }
+      },
+      "post": {
+        "operationId": "WorkItemController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkItemDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateWorkItemResponseDto"
+                }
+              }
+            },
+            "description": "dedupeKey 命中既有行（未新建）",
+            "x-i18n-en": "dedupeKey matched an existing row (nothing created)"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateWorkItemResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建工作项（dedupeKey 命中返回既有行：200 + deduped=true；否则 201）",
+        "tags": [
+          "EmployeeWorkItem"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a work item (dedupeKey hit returns the existing row: 200 + deduped=true; otherwise 201)"
+        }
+      }
+    },
+    "/employee-work-items/{id}": {
+      "get": {
+        "operationId": "WorkItemController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "WORK_ITEM_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "工作项详情",
+        "tags": [
+          "EmployeeWorkItem"
+        ],
+        "x-i18n-en": {
+          "summary": "Work item detail"
+        }
+      }
+    },
+    "/employee-work-items/{id}/transition": {
+      "post": {
+        "operationId": "WorkItemController_transition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransitionWorkItemDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "WORK_ITEM_NOT_FOUND"
+          },
+          "409": {
+            "description": "WORK_ITEM_STATE_INVALID"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "状态迁移（非法迁移 409；阻塞/升级状态缺 SLA 时间 400；同状态幂等）",
+        "tags": [
+          "EmployeeWorkItem"
+        ],
+        "x-i18n-en": {
+          "summary": "State transition (invalid transition 409; blocked/escalated missing SLA time 400; same-state is idempotent)"
         }
       }
     },
@@ -35058,6 +36317,10 @@
               }
             },
             "description": ""
+          },
+          "400": {
+            "description": "VALIDATION_FAILED：设备/节点参数非法",
+            "x-i18n-en": "VALIDATION_FAILED: invalid device/node parameters"
           }
         },
         "security": [
@@ -35071,6 +36334,108 @@
         ],
         "x-i18n-en": {
           "summary": "Register a personal node (idempotent by device fingerprint; reuse and rotate the device token for the same owner)"
+        }
+      }
+    },
+    "/nodes/{id}/executor": {
+      "delete": {
+        "operationId": "NodeController_unbindExecutor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "422": {
+            "description": "RELATED_RESOURCE_NOT_FOUND：节点或执行器不存在",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND: node or executor not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "解绑 personal 节点的执行器（ADMIN；幂等）",
+        "tags": [
+          "Node"
+        ],
+        "x-i18n-en": {
+          "summary": "Unbind the executor from a personal node (ADMIN; idempotent)"
+        }
+      },
+      "post": {
+        "operationId": "NodeController_bindExecutor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindNodeExecutorDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "VALIDATION_FAILED：绑定参数非法",
+            "x-i18n-en": "VALIDATION_FAILED: invalid binding parameters"
+          },
+          "409": {
+            "description": "RESOURCE_EXISTS：节点或执行器已被占用",
+            "x-i18n-en": "RESOURCE_EXISTS: the node or executor is already occupied"
+          },
+          "422": {
+            "description": "RELATED_RESOURCE_NOT_FOUND：节点或执行器不存在",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND: node or executor not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "把 personal 节点绑定到执行器（ADMIN；同一执行器只允许一个节点）",
+        "tags": [
+          "Node"
+        ],
+        "x-i18n-en": {
+          "summary": "Bind a personal node to an executor (ADMIN; one executor may bind only one node)"
         }
       }
     },
@@ -35107,6 +36472,10 @@
               }
             },
             "description": ""
+          },
+          "422": {
+            "description": "RELATED_RESOURCE_NOT_FOUND：节点不存在",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND: node not found"
           }
         },
         "security": [
@@ -35146,6 +36515,10 @@
               }
             },
             "description": ""
+          },
+          "422": {
+            "description": "RELATED_RESOURCE_NOT_FOUND：节点不存在",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND: node not found"
           }
         },
         "security": [
@@ -35185,6 +36558,10 @@
               }
             },
             "description": ""
+          },
+          "422": {
+            "description": "RELATED_RESOURCE_NOT_FOUND：节点不存在",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND: node not found"
           }
         },
         "security": [
@@ -35224,6 +36601,10 @@
               }
             },
             "description": ""
+          },
+          "422": {
+            "description": "RELATED_RESOURCE_NOT_FOUND：节点不存在",
+            "x-i18n-en": "RELATED_RESOURCE_NOT_FOUND: node not found"
           }
         },
         "security": [

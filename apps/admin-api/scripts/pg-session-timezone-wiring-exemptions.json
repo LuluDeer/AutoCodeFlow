@@ -356,6 +356,26 @@
       "file": "apps/admin-api/src/modules/employee/decision/__tests__/employee-decision.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "真 PG 裁决 e2e：独立 schema 与独立 DataSource，断言的约束/状态都限定在临时 schema"
+    },
+    {
+      "file": "apps/admin-api/test/personal-node-isolation-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "C4 personal 节点隔离真 PG 夹具：独立 schema（pniso_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 users/node/employee/audit 行，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/personal-node-isolation-real-pg.dispatch.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "C4 D-11 派发闸真 PG 夹具：独立 schema（pndisp_*）自建 TypeOrmModule.forRoot，只造/清自己的 task/node/execution/audit 行，断言 403 与零执行行，不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/lease/__tests__/resource-lease.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P2 资源租约真 PG 夹具：独立 schema（rlease_*）自建 TypeOrmModule.forRoot，只造/清自己的 resource_lease/counter 行，断言 token 单调与过期接管，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/objects/__tests__/business-object-work-item.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P2 业务对象/工作项真 PG 夹具：独立 schema（bizobj_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 business_object/work_item 行，断言乐观锁与 dedupe 并发，不写生产表、不依赖会话时区"
     }
   ]
 }

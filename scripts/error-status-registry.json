@@ -1132,6 +1132,18 @@
           "status": 409
         },
         {
+          "code": "RESOURCE_LEASE_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "RESOURCE_LEASE_FENCED",
+          "status": 409
+        },
+        {
+          "code": "RESOURCE_LEASE_NOT_FOUND",
+          "status": 404
+        },
+        {
           "code": "VALIDATION_FAILED",
           "status": 400
         },
@@ -1143,6 +1155,18 @@
     },
     "employee": {
       "codes": [
+        {
+          "code": "BUSINESS_OBJECT_ALREADY_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "BUSINESS_OBJECT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "BUSINESS_OBJECT_VERSION_CONFLICT",
+          "status": 409
+        },
         {
           "code": "EMPLOYEE_ARCHIVED_CANNOT_CREATE_VERSION",
           "status": 400
@@ -1281,6 +1305,18 @@
         },
         {
           "code": "TASK_BOARD_VERSION_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "WORK_ITEM_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "WORK_ITEM_SLA_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "WORK_ITEM_STATE_INVALID",
           "status": 409
         }
       ]
@@ -1526,6 +1562,10 @@
         {
           "code": "PACKAGE_URL_REPO_UNAVAILABLE",
           "status": 500
+        },
+        {
+          "code": "PERSONAL_NODE_TASK_FORBIDDEN",
+          "status": 403
         },
         {
           "code": "PINNED_EXECUTOR_AT_CAPACITY",

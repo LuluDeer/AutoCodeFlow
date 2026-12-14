@@ -93,6 +93,8 @@ import {
 } from "./scheduler-metrics.service";
 // OBS-01: 调度入队链路追踪（disabled 时全短路零开销）
 import { TracingService } from "../../common/tracing/tracing.service";
+import { AuditService } from "../audit/audit.service";
+import { assertPinnedNodeOwner } from "../node/personal-node-dispatch";
 
 /** TASK-006: Leader Election 锁 key（RedisLockService 会加 lock: 前缀） */
 export const SCHEDULER_LEADER_LOCK_KEY = "scheduler:leader";
@@ -503,7 +505,8 @@ const TASK_MUTEX_WAKE_SELECT: FindOptionsSelect<Task> = {
  * `applicationId`（MUTEX-01 互斥组快照）、`maintenanceWindows`+`timezone`
  * （FEAT-06 窗口闸，在读取**之前**就要用，故必须由调用方传入的行携带）、
  * `triggerType`/`cronExpression`/`fixedRate`（去重窗口 TTL）、`name`/`id`
- * （日志与主键）、`status`（N8 的 ACTIVE 复查）。
+ * （日志与主键）、`status`（N8 的 ACTIVE 复查）、`executorId`/`ownerUserId`
+ * （C4-c 的 pinned personal-node owner 闸）。
  *
  * 仍然排除 `glueSource`/`runbook`/`requirements`/`secrets`/`description`：
  * 派发不需要脚本正文（processor 从 DB 按 executionId 重读）。
@@ -524,6 +527,8 @@ const TASK_DISPATCH_SELECT: FindOptionsSelect<Task> = {
   maxRetry: true,
   retryDelay: true,
   priority: true,
+  executorId: true,
+  ownerUserId: true,
 };
 
 /**
@@ -1046,6 +1051,10 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     // @Optional 仅为既有单测装配兼容（provider 缺失 → null → no-op）。
     @Optional()
     private tracing: TracingService | null,
+    // C4-c：D-11 派发闸的审计旁路。@Optional 保持既有单测装配兼容；
+    // 生产由 @Global AuditModule 注入。
+    @Optional()
+    private readonly audit: AuditService | null = null,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -3826,6 +3835,31 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
         this.logger.debug(`Task "${task.name}" is no longer active, skip`);
         this.schedulerMetrics.recordTriggerSkippedInactive();
         return null;
+      }
+
+      // C4-c（D-11）：cron/fixed_rate/misfire 是独立于 TaskService.trigger 的
+      // 派发入口，必须在这里补同一道 pinned personal-node owner 闸。放在
+      // claimTaskTrigger / blockStrategy 之前：被拒的拍不消耗去重窗口、
+      // 不建执行行、不入队、不 kill 任何在跑执行。
+      try {
+        await assertPinnedNodeOwner(
+          taskRecord,
+          this.dataSource,
+          this.audit,
+          this.logger,
+        );
+      } catch (err: unknown) {
+        if (
+          (err as { errorCode?: unknown } | null)?.errorCode ===
+          "PERSONAL_NODE_TASK_FORBIDDEN"
+        ) {
+          this.logger.warn(
+            `Task "${task.name}" (${task.id}) trigger skipped: pinned executor ` +
+              `${taskRecord.executorId ?? "-"} belongs to another user's personal node`,
+          );
+          return null;
+        }
+        throw err;
       }
 
       // R126-A1: 与 Redis 是否可用无关的**唯一**去重判决。放在 blockStrategy

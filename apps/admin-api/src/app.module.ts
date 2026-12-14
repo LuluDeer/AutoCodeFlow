@@ -122,6 +122,8 @@ import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
 // Phase 0 切片 A：数字员工实体与版本发布。
 import { EmployeeModule } from "./modules/employee/employee.module";
+// P2-B：资源租约与 fencing（独立模块，避免与 employee.module.ts 的并行写冲突）。
+import { EmployeeLeaseModule } from "./modules/employee/lease/employee-lease.module";
 // Phase 1 切片 4a/5：节点（设备/工位）与私人记忆——与 employee 同属数字员工域。
 import { NodeModule } from "./modules/node/node.module";
 import { MemoryModule } from "./modules/memory/memory.module";
@@ -868,6 +870,7 @@ import { MemoryModule } from "./modules/memory/memory.module";
     ImIdentityModule,
     CapabilityActivationModule,
     EmployeeModule,
+    EmployeeLeaseModule,
     UserNotificationModule,
     NodeModule,
     MemoryModule,

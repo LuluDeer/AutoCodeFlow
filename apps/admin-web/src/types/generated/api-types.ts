@@ -1902,6 +1902,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/business-objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 业务对象列表（objectType / externalRef / ownerUserId，分页） */
+        get: operations["BusinessObjectController_list"];
+        put?: never;
+        /** 创建业务对象（objectType + externalRef 唯一） */
+        post: operations["BusinessObjectController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/business-objects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 业务对象详情 */
+        get: operations["BusinessObjectController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 乐观锁更新业务对象（expectedVersion 必填，成功 version+1） */
+        patch: operations["BusinessObjectController_update"];
+        trace?: never;
+    };
     "/capabilities": {
         parameters: {
             query?: never;
@@ -2691,6 +2727,109 @@ export interface paths {
         put?: never;
         /** 拒绝授权申请（仅 pending 可拒） */
         post: operations["EmployeeGrantRequestController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-resource-leases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 获取资源租约（同 holder 续租；他人持有 409 RESOURCE_LEASE_CONFLICT） */
+        post: operations["EmployeeLeaseController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-resource-leases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 释放租约（header x-fencing-token；重复释放 204 幂等） */
+        delete: operations["EmployeeLeaseController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-resource-leases/{id}/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 续租（token 不匹配或已过期 409 RESOURCE_LEASE_FENCED） */
+        post: operations["EmployeeLeaseController_renew"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 工作项列表（employeeId / cloneId / state / businessObjectId） */
+        get: operations["WorkItemController_list"];
+        put?: never;
+        /** 创建工作项（dedupeKey 命中返回既有行：200 + deduped=true；否则 201） */
+        post: operations["WorkItemController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 工作项详情 */
+        get: operations["WorkItemController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items/{id}/transition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 状态迁移（非法迁移 409；阻塞/升级状态缺 SLA 时间 400；同状态幂等） */
+        post: operations["WorkItemController_transition"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4392,6 +4531,24 @@ export interface paths {
         /** 注册 personal 节点（设备指纹幂等；同 owner 复用并轮换设备令牌） */
         post: operations["NodeController_register"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{id}/executor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把 personal 节点绑定到执行器（ADMIN；同一执行器只允许一个节点） */
+        post: operations["NodeController_bindExecutor"];
+        /** 解绑 personal 节点的执行器（ADMIN；幂等） */
+        delete: operations["NodeController_unbindExecutor"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8144,6 +8301,38 @@ export interface components {
              */
             taskIds: string[];
         };
+        BindNodeExecutorDto: {
+            /**
+             * Format: uuid
+             * @description 要绑定的执行器 id
+             */
+            executorId: string;
+        };
+        BusinessObjectListDto: {
+            data: components["schemas"]["BusinessObjectResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        BusinessObjectResponseDto: {
+            /** @description ACL 形状：{users?: number[], roles?: string[]} */
+            aclScope: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            externalRef: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            objectType: "customer" | "order" | "ticket" | "project" | "custom" | "internal";
+            ownerUserId?: number | null;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description 乐观锁版本号（新建=1，每次更新 +1） */
+            version: number;
+        };
         CallbackItemDto: {
             /** @description FEAT-05：执行产物清单（best-effort，最多 20 条）。文件字节通过产物上传端点单独上传；清单在终态回调时持久化到 task_executions.artifacts。 */
             artifacts?: components["schemas"]["ArtifactManifestItemDto"][];
@@ -8592,6 +8781,23 @@ export interface components {
              */
             version: string;
         };
+        CreateBusinessObjectDto: {
+            /** @description ACL 形状：{users?: number[], roles?: string[]} */
+            aclScope?: {
+                [key: string]: unknown;
+            };
+            /** @description 外部系统 ID（同类型内唯一，≤128 字符） */
+            externalRef: string;
+            /** @description 展示名（≤256 字符） */
+            name: string;
+            /**
+             * @description 业务对象类型；internal 的 externalRef 约定为 employee:<id>
+             * @enum {string}
+             */
+            objectType: "customer" | "order" | "ticket" | "project" | "custom" | "internal";
+            /** @description 业务负责人 users.id（int） */
+            ownerUserId?: number | null;
+        };
         CreateCapabilityDto: {
             /**
              * @description N16 发布背书声明：封闭键 {signer, at?, scope?}，signer 非空
@@ -8722,6 +8928,23 @@ export interface components {
             };
             /** @description 被授权使用者 ID（users.id，integer）；principalKind=user 或缺省时必填 */
             userId?: number;
+        };
+        CreateEmployeeResourceLeaseDto: {
+            /** @description 持有者运行 id（工具层为 session.id） */
+            holderRunId: string;
+            /**
+             * @description P2 仅落库；shared 也按独占行处理（P3 再扩展共享计数）
+             * @default exclusive
+             * @enum {string}
+             */
+            mode?: "shared" | "exclusive";
+            /** @description 资源键（如 task:<id> / notify:global），全局唯一租约槽位 */
+            resourceKey: string;
+            /**
+             * @description 租约时长（秒），缺省 120；续租时同值
+             * @default 120
+             */
+            ttlSeconds?: number;
         };
         CreateEmployeeVersionDto: {
             /** @description 审批策略（Phase 0 只存不用） */
@@ -8972,6 +9195,79 @@ export interface components {
             role?: "admin" | "user";
             /** @example admin */
             username: string;
+        };
+        CreateWorkItemDto: {
+            /** @description 验收标准（JSON object） */
+            acceptanceCriteria?: {
+                [key: string]: unknown;
+            };
+            /** Format: uuid */
+            businessObjectId?: string | null;
+            /** Format: uuid */
+            cloneId?: string | null;
+            /** @description 幂等键：同员工同 dedupeKey 已有行时返回已有行（HTTP 200，deduped=true） */
+            dedupeKey?: string;
+            /** Format: date-time */
+            dueAt?: string | null;
+            /** Format: uuid */
+            employeeId: string;
+            /** Format: uuid */
+            employeeVersionId?: string | null;
+            /** @description businessObjectId 缺省时与 objectType 一起定位对象 */
+            externalRef?: string;
+            /**
+             * @description businessObjectId 缺省时按 objectType/externalRef 取或建对象
+             * @enum {string}
+             */
+            objectType?: "customer" | "order" | "ticket" | "project" | "custom" | "internal";
+            /** Format: uuid */
+            parentWorkItemId?: string | null;
+            policyVersion?: string;
+            /** @default 0 */
+            priority?: number;
+            /** Format: date-time */
+            slaAt?: string | null;
+            /**
+             * @default human
+             * @enum {string}
+             */
+            source?: "human" | "trigger" | "parent" | "peer";
+        };
+        CreateWorkItemResponseDto: {
+            acceptanceCriteria: {
+                [key: string]: unknown;
+            };
+            /** Format: uuid */
+            businessObjectId: string;
+            /** Format: uuid */
+            cloneId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            dedupeKey?: string | null;
+            /** @description true = 未新建，返回的是 dedupeKey 命中的既有行 */
+            deduped: boolean;
+            /** Format: date-time */
+            dueAt?: string | null;
+            /** Format: uuid */
+            employeeId: string;
+            /** Format: uuid */
+            employeeVersionId?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            parentWorkItemId?: string | null;
+            policyVersion?: string | null;
+            priority: number;
+            /** Format: date-time */
+            slaAt?: string | null;
+            /** @description SLA 是否已过期（仅 blocked/escalated 有意义） */
+            slaExpired: boolean;
+            /** @enum {string} */
+            source: "human" | "trigger" | "parent" | "peer";
+            /** @enum {string} */
+            state: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+            /** Format: date-time */
+            updatedAt: string;
         };
         CreateWorkbenchChatSessionDto: {
             /** @description 可选业务上下文（服务端脱敏后落 session.contextJson） */
@@ -9689,6 +9985,18 @@ export interface components {
             maxActive?: number;
             /** @description 滚动 30 天内该员工 × 该用户可创建的会话上限；留空不限 */
             monthlyRuns?: number;
+        };
+        EmployeeResourceLeaseResponseDto: {
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description 单调递增的 fencing token；写面必须把它带进条件 */
+            fencingToken: number;
+            holderRunId: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            mode: "shared" | "exclusive";
+            resourceKey: string;
         };
         EmployeeResponseDto: {
             /** @description 岗位头像 URL */
@@ -12195,6 +12503,15 @@ export interface components {
             /** @description 失去代码来源的任务数（全量统计，不按页截断 —— DEEP-AUDIT B·4.1） */
             tasksLosingSource: number;
         };
+        RenewEmployeeResourceLeaseDto: {
+            /** @description 当前持有的 fencing token */
+            fencingToken: number;
+            /**
+             * @description 续租后的 TTL（秒），缺省 120
+             * @default 120
+             */
+            ttlSeconds?: number;
+        };
         ReplayDeadLetterResponseDto: {
             /** @description ok=false 时的失败摘要（该行会保留以便再次尝试） */
             error?: string;
@@ -13488,6 +13805,16 @@ export interface components {
              */
             owner: string;
         };
+        TransitionWorkItemDto: {
+            reason?: string;
+            /**
+             * Format: date-time
+             * @description blocked/escalated 必填；允许过去时间（响应带 slaExpired）
+             */
+            slaAt?: string | null;
+            /** @enum {string} */
+            to: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+        };
         TriggerConfigDto: {
             /** @description cron 表达式 */
             expression: string;
@@ -13563,6 +13890,16 @@ export interface components {
             version?: string;
             /** @description 用于 Webhook 签名校验的 HMAC-SHA256 secret。置为空字符串即关闭。 */
             webhookSecret?: string;
+        };
+        UpdateBusinessObjectDto: {
+            /** @description ACL 形状：{users?: number[], roles?: string[]} */
+            aclScope?: {
+                [key: string]: unknown;
+            };
+            /** @description 乐观锁版本号：必须等于当前 version，否则 409 */
+            expectedVersion: number;
+            name?: string;
+            ownerUserId?: number | null;
         };
         UpdateCapabilityDto: {
             /**
@@ -14110,6 +14447,46 @@ export interface components {
             enabled: boolean;
             /** @description 带签名的入站触发 URL */
             url: string;
+        };
+        WorkItemListDto: {
+            data: components["schemas"]["WorkItemResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        WorkItemResponseDto: {
+            acceptanceCriteria: {
+                [key: string]: unknown;
+            };
+            /** Format: uuid */
+            businessObjectId: string;
+            /** Format: uuid */
+            cloneId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            dedupeKey?: string | null;
+            /** Format: date-time */
+            dueAt?: string | null;
+            /** Format: uuid */
+            employeeId: string;
+            /** Format: uuid */
+            employeeVersionId?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            parentWorkItemId?: string | null;
+            policyVersion?: string | null;
+            priority: number;
+            /** Format: date-time */
+            slaAt?: string | null;
+            /** @description SLA 是否已过期（仅 blocked/escalated 有意义） */
+            slaExpired: boolean;
+            /** @enum {string} */
+            source: "human" | "trigger" | "parent" | "peer";
+            /** @enum {string} */
+            state: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+            /** Format: date-time */
+            updatedAt: string;
         };
         WorkbenchChatSessionResponseDto: {
             /** @description 首条 user 消息是否已落库 */
@@ -17096,6 +17473,128 @@ export interface operations {
             };
         };
     };
+    BusinessObjectController_list: {
+        parameters: {
+            query?: {
+                objectType?: "customer" | "order" | "ticket" | "project" | "custom" | "internal";
+                externalRef?: string;
+                ownerUserId?: number;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessObjectListDto"];
+                };
+            };
+        };
+    };
+    BusinessObjectController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBusinessObjectDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessObjectResponseDto"];
+                };
+            };
+            /** @description BUSINESS_OBJECT_ALREADY_EXISTS：同类型 externalRef 已存在 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BusinessObjectController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessObjectResponseDto"];
+                };
+            };
+            /** @description BUSINESS_OBJECT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BusinessObjectController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBusinessObjectDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessObjectResponseDto"];
+                };
+            };
+            /** @description BUSINESS_OBJECT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description BUSINESS_OBJECT_VERSION_CONFLICT：条件更新 0 行（params.currentVersion） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     CapabilityController_list: {
         parameters: {
             query?: never;
@@ -18474,6 +18973,250 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EmployeeGrantRequestRejectResponseDto"];
                 };
+            };
+        };
+    };
+    EmployeeLeaseController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeResourceLeaseDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeResourceLeaseResponseDto"];
+                };
+            };
+            /** @description VALIDATION_FAILED：resourceKey/holderRunId/ttlSeconds 非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_CONFLICT：他人持有且未过期 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeLeaseController_remove: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-fencing-token": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 租约已释放（重复释放幂等） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_FAILED：x-fencing-token 缺失或非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_FENCED：token 不匹配 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeLeaseController_renew: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenewEmployeeResourceLeaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeResourceLeaseResponseDto"];
+                };
+            };
+            /** @description VALIDATION_FAILED：fencingToken/ttlSeconds 非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_NOT_FOUND：租约行不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_FENCED：token 不匹配或已过期 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkItemController_list: {
+        parameters: {
+            query?: {
+                employeeId?: string;
+                cloneId?: string;
+                state?: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+                businessObjectId?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemListDto"];
+                };
+            };
+        };
+    };
+    WorkItemController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkItemDto"];
+            };
+        };
+        responses: {
+            /** @description dedupeKey 命中既有行（未新建） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateWorkItemResponseDto"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateWorkItemResponseDto"];
+                };
+            };
+        };
+    };
+    WorkItemController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemResponseDto"];
+                };
+            };
+            /** @description WORK_ITEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkItemController_transition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransitionWorkItemDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemResponseDto"];
+                };
+            };
+            /** @description WORK_ITEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_STATE_INVALID */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21375,6 +22118,87 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
             };
+            /** @description VALIDATION_FAILED：设备/节点参数非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NodeController_bindExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindNodeExecutorDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"];
+                };
+            };
+            /** @description VALIDATION_FAILED：绑定参数非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_EXISTS：节点或执行器已被占用 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点或执行器不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NodeController_unbindExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"];
+                };
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点或执行器不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     NodeController_heartbeat: {
@@ -21400,6 +22224,13 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
             };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     NodeController_markOffline: {
@@ -21420,6 +22251,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21442,6 +22280,13 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
             };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     NodeController_revoke: {
@@ -21462,6 +22307,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

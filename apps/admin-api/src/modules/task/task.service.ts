@@ -49,6 +49,7 @@ import {
   normalizeTaskPriority,
 } from "./entities/task.entity";
 import { UserRole } from "../users/entities/user.entity";
+import { assertPinnedNodeOwner } from "../node/personal-node-dispatch";
 // Round16 读面过滤：只读复用绑定服务的 listBoundExecutorIds（不改绑定服务）。
 import type { ExecutorBindingService } from "../executor/executor-binding.service";
 import {
@@ -2612,6 +2613,7 @@ export class TaskService implements OnModuleInit {
     id: string,
     dto: UpdateTaskDto,
     user?: { id: number; role: UserRole } | null,
+    fencingToken?: string,
   ) {
     // R-01: 写路径走 RAW 取数——findOne 的脱敏副本一旦 save 回库，会把
     // "******" 字面量覆盖到真实 secrets（PATCH 不带 secrets 时必现）。
@@ -2768,7 +2770,12 @@ export class TaskService implements OnModuleInit {
 
     let applied: boolean;
     try {
-      applied = await this.patchTaskColumns(id, writePatch, expectedVersionMs);
+      applied = await this.patchTaskColumns(
+        id,
+        writePatch,
+        expectedVersionMs,
+        fencingToken,
+      );
     } catch (err) {
       // 改名撞唯一索引：tasks.name 上有全局唯一索引 idx_tasks_name_unique
       // （迁移 1790000000050，**含软删除行**）。create 早就有这条分流
@@ -2792,6 +2799,14 @@ export class TaskService implements OnModuleInit {
       throw new AppError("TASK_NOT_FOUND", { taskId: id });
     }
     if (!applied) {
+      // P2-B-2：持有租约的写面在列级条件里带了 resource_lease 谓词；0 行
+      // 首先意味着 token 已过期/被接管（fencing 失效），必须 409，不能落到
+      // 下面「值未变，按回读成功」的分支——那会把旧持有者的写伪装成成功。
+      if (fencingToken) {
+        throw new AppError("RESOURCE_LEASE_FENCED", {
+          resourceKey: `task:${id}`,
+        });
+      }
       // 写未命中行谓词，但行仍在（否则上面已 404）。两种来源，**语义不同**：
       //   · 带了 expectedUpdatedAt ⇒ 版本已被别人推进 ⇒ 409（乐观锁成立的唯一含义）；
       //   · 没带（旧调用方）⇒ PG 仅在"值完全相同"时报 0，属无变化的成功，按回读返回。
@@ -3064,6 +3079,7 @@ export class TaskService implements OnModuleInit {
     id: string,
     patch: Record<string, unknown>,
     expectedVersionMs: number | null = null,
+    fencingToken?: string,
   ): Promise<boolean> {
     let qb = this.taskRepo
       .createQueryBuilder()
@@ -3077,6 +3093,21 @@ export class TaskService implements OnModuleInit {
         tsFrom: new Date(expectedVersionMs),
         tsTo: new Date(expectedVersionMs + 1),
       });
+    }
+    if (fencingToken) {
+      // P2-B-2：写入侧 fencing。token 由租约协调器经 ctx 注入；谓词与
+      // `EmployeeLeaseService.assertFencingToken` 同源——key 必须是本任务
+      // 的 `task:<id>`，expires_at > now() 保证过期租约不能继续写。
+      qb = qb.andWhere(
+        `EXISTS (SELECT 1 FROM "resource_lease" lease
+                  WHERE lease."resource_key" = :leaseResourceKey
+                    AND lease."fencing_token" = CAST(:leaseFencingToken AS bigint)
+                    AND lease."expires_at" > now())`,
+        {
+          leaseResourceKey: `task:${id}`,
+          leaseFencingToken: fencingToken,
+        },
+      );
     }
     const result = await qb.execute();
     return (result?.affected ?? 0) > 0;
@@ -3379,6 +3410,9 @@ export class TaskService implements OnModuleInit {
     const task = await this.findOne(id);
     // AUTH-02: 执行类写面归属（viewer 只读；其余维持既有行为）
     await this.assertCanOperate(task, user);
+    // C4-b（D-11）：pinned executor 若经 node.executor_id 关联到 personal 节点，
+    // 只允许节点 owner 触发。放在所有副作用（fire-point / blockStrategy）之前。
+    await assertPinnedNodeOwner(task, this.dataSource, this.audit, this.logger);
     // ADR-048：链深校验与四列构造在闸门副作用之前——超深链直接拒绝，不
     // 消耗 fire-point、不触发 blockStrategy 的 kill/覆盖动作。
     const triggerProvenance = await prepareExecutionTriggerProvenance(
@@ -4039,6 +4073,9 @@ export class TaskService implements OnModuleInit {
     // （仅拒绝项目 viewer，不为执行面新增更严语义）。
     await this.assertCanWriteProjectAware(task, user);
     await this.assertCanOperate(task, user);
+    // C4-d：rollback 直接建执行行/入队，是独立于 trigger 的派发入口；
+    // 复用同一 D-11 闸，403 + 审计后再进入事务。
+    await assertPinnedNodeOwner(task, this.dataSource, this.audit, this.logger);
     const prevCommit = task.gitCommit;
 
     const exec = await this.dataSource.transaction(async (manager) => {

@@ -253,4 +253,44 @@ export const EMPLOYEE_CODES = {
     zh: "员工裁决 {{decisionId}} 不存在",
     en: "Employee decision {{decisionId}} not found",
   },
+  /** P2-A：ADMIN 按 id 定位业务对象，未找到时 404。 */
+  BUSINESS_OBJECT_NOT_FOUND: {
+    status: 404,
+    zh: "业务对象 {{objectId}} 不存在",
+    en: "Business object {{objectId}} not found",
+  },
+  /**
+   * P2-A：`(object_type, external_ref)` 唯一冲突（预检查与并发 23505 同一码）。
+   */
+  BUSINESS_OBJECT_ALREADY_EXISTS: {
+    status: 409,
+    zh: "业务对象 {{objectType}}/{{externalRef}} 已存在",
+    en: "Business object {{objectType}}/{{externalRef}} already exists",
+  },
+  /**
+   * P2-A：乐观锁条件更新 0 行。params 带 currentVersion，供客户端刷新后重试。
+   */
+  BUSINESS_OBJECT_VERSION_CONFLICT: {
+    status: 409,
+    zh: "业务对象 {{objectId}} 版本冲突：当前版本 {{currentVersion}}",
+    en: "Business object {{objectId}} has a version conflict: current version is {{currentVersion}}",
+  },
+  /** P2-A：ADMIN 按 id 定位工作项，未找到时 404。 */
+  WORK_ITEM_NOT_FOUND: {
+    status: 404,
+    zh: "工作项 {{workItemId}} 不存在",
+    en: "Work item {{workItemId}} not found",
+  },
+  /** P2-A：工作项状态机非法迁移（§3.3）。 */
+  WORK_ITEM_STATE_INVALID: {
+    status: 409,
+    zh: "工作项状态迁移非法：{{from}} → {{to}}",
+    en: "Invalid work item state transition: {{from}} → {{to}}",
+  },
+  /** P2-A：blocked/escalated 缺 slaAt（服务层 400 闸，DB CHECK 是第二道）。 */
+  WORK_ITEM_SLA_REQUIRED: {
+    status: 400,
+    zh: "工作项进入 {{to}} 状态必须提供 slaAt",
+    en: "Work item state {{to}} requires slaAt",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

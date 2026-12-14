@@ -1,7 +1,7 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { createHash, randomUUID } from "node:crypto";
-import { In, Repository } from "typeorm";
+import { In, Not, Repository } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
@@ -9,6 +9,7 @@ import {
   isUniqueViolation,
   uniqueConstraintName,
 } from "../../common/utils/pg-unique-violation.util";
+import { AuditService } from "../audit/audit.service";
 import { RegisterPersonalNodeDto } from "./dto/node.dto";
 import { Node, NodeStatus } from "./entities/node.entity";
 
@@ -72,9 +73,15 @@ export function hashMachineToken(machineToken: string): string {
  */
 @Injectable()
 export class NodeService {
+  private readonly logger = new Logger(NodeService.name);
+
   constructor(
     @InjectRepository(Node)
     private readonly repo: Repository<Node>,
+    // C4-b：ADMIN 绑定/解绑 personal 节点的审计旁路。@Optional 让既有
+    // `new NodeService(repo)` 单测装配保持可编译；生产由 @Global AuditModule 注入。
+    @Optional()
+    private readonly audit: AuditService | null = null,
   ) {}
 
   /**
@@ -240,6 +247,146 @@ export class NodeService {
       "online",
       "offline",
     ]);
+  }
+
+  /**
+   * C4-b：ADMIN 把 personal 节点绑定到一台执行器（`POST /nodes/:id/executor`）。
+   *
+   * 约束：
+   *  - 节点必须存在且 `capability_profile='personal'`；
+   *  - 执行器必须存在；
+   *  - 同一 node 已有不同 executor → 409（要求先解绑）；事务内先锁 node 行，
+   *    并发双绑同一 node 只允许一个赢家；
+   *  - 同一 executor 至多绑定一个节点（锁 executor 行，冲突 409
+   *    `RESOURCE_EXISTS`）。
+   *
+   * 审计 `node.executor.bind` best-effort：写失败只 warn，不回滚绑定。
+   */
+  async bindExecutor(
+    nodeId: string,
+    executorId: string,
+    actor?: { id?: number } | null,
+  ): Promise<Node> {
+    const normalizedExecutorId = executorId.trim().toLowerCase();
+    await this.repo.manager.transaction(async (manager) => {
+      // C4-d：先锁 node 行，保证「同一 node 只能绑定一个 executor」在并发
+      // 双绑下也只允许一个赢家（此前只锁 executor，两个不同 executor 可先后
+      // 覆盖同一 node）。
+      const lockedNodes = (await manager.query(
+        `SELECT "id" FROM "node" WHERE "id" = $1 FOR UPDATE`,
+        [nodeId],
+      )) as { id: string }[];
+      if (lockedNodes.length === 0) {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, { nodeId });
+      }
+      const nodes = manager.getRepository(Node);
+      const node = await nodes.findOne({ where: { id: nodeId } });
+      if (!node) {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, { nodeId });
+      }
+      if (node.capabilityProfile !== "personal") {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, {
+          detail: `node ${nodeId} is not personal`,
+        });
+      }
+      if (
+        node.executorId !== null &&
+        node.executorId !== normalizedExecutorId
+      ) {
+        throw new AppError(ErrorCode.RESOURCE_EXISTS, {
+          nodeId,
+          executorId: node.executorId,
+        });
+      }
+      const executors = (await manager.query(
+        `SELECT "id" FROM "executors" WHERE "id" = $1 FOR UPDATE`,
+        [normalizedExecutorId],
+      )) as { id: string }[];
+      if (executors.length === 0) {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, {
+          executorId: normalizedExecutorId,
+        });
+      }
+      const other = await nodes.findOne({
+        where: { executorId: normalizedExecutorId, id: Not(nodeId) },
+      });
+      if (other) {
+        throw new AppError(ErrorCode.RESOURCE_EXISTS, {
+          executorId: normalizedExecutorId,
+          nodeId: other.id,
+        });
+      }
+      await nodes.update(
+        { id: nodeId, capabilityProfile: "personal" },
+        { executorId: normalizedExecutorId },
+      );
+    });
+    await this.writeNodeAudit("node.executor.bind", nodeId, {
+      nodeId,
+      executorId: normalizedExecutorId,
+      adminUserId: actor?.id ?? null,
+    });
+    return this.requireNode(nodeId);
+  }
+
+  /**
+   * C4-b：解绑（`DELETE /nodes/:id/executor`）。幂等：已解绑返回当前行。
+   * 审计 `node.executor.unbind` 记录解绑前的 executorId（无绑定时为 null）。
+   */
+  async unbindExecutor(
+    nodeId: string,
+    actor?: { id?: number } | null,
+  ): Promise<Node> {
+    let previousExecutorId: string | null = null;
+    await this.repo.manager.transaction(async (manager) => {
+      const locked = (await manager.query(
+        `SELECT "id" FROM "node" WHERE "id" = $1 FOR UPDATE`,
+        [nodeId],
+      )) as { id: string }[];
+      if (locked.length === 0) {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, { nodeId });
+      }
+      const nodes = manager.getRepository(Node);
+      const node = await nodes.findOne({ where: { id: nodeId } });
+      if (!node) {
+        throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, { nodeId });
+      }
+      previousExecutorId = node.executorId;
+      if (previousExecutorId !== null) {
+        await nodes.update(
+          { id: nodeId, executorId: previousExecutorId },
+          { executorId: null },
+        );
+      }
+    });
+    await this.writeNodeAudit("node.executor.unbind", nodeId, {
+      nodeId,
+      executorId: previousExecutorId,
+      adminUserId: actor?.id ?? null,
+    });
+    return this.requireNode(nodeId);
+  }
+
+  /** C4-b 审计旁路：失败只 warn，绝不回滚已提交的绑定/解绑。 */
+  private async writeNodeAudit(
+    action: string,
+    nodeId: string,
+    detail: Record<string, unknown>,
+  ): Promise<void> {
+    if (!this.audit) return;
+    try {
+      await this.audit.log({
+        action,
+        resource: "node",
+        resourceId: nodeId,
+        detail,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `node audit write failed (${action}, node=${nodeId}): ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
   }
 
   /** ADMIN：`online/offline → orphaned`（停派新任务；在途按 ADR-043 策略）。 */

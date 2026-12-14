@@ -39,6 +39,10 @@ import {
   ExecutorStatus,
   ExecutorType,
 } from "./entities/executor.entity";
+import {
+  assertPinnedNodeOwner,
+  filterPersonalNodeExecutors,
+} from "../node/personal-node-dispatch";
 import { ExecutorMetricsHistory } from "./entities/executor-metrics-history.entity";
 // R3-A（部署模型评审 2026-10-23 §4.3 / §九 9.3-1）：设备级应用版本事实表 +
 // 心跳上报契约（结构校验 deployed-apps.util.ts）。
@@ -2325,6 +2329,28 @@ export class ExecutorService implements OnModuleInit {
     fallbackTriggerType = "executor_restart",
     retryKind: ExecutionRetryKind = retryKindForTrigger(fallbackTriggerType),
   ): Promise<void> {
+    // C4-d：恢复重试也是独立建执行行/入队的派发入口，必须先过 D-11 闸。
+    // 被拒时按现有重试语义 fail-closed：只 warn，不建行、不入队。
+    try {
+      await assertPinnedNodeOwner(
+        task,
+        this.dataSource,
+        this.audit,
+        this.logger,
+      );
+    } catch (err: unknown) {
+      if (
+        (err as { errorCode?: unknown } | null)?.errorCode ===
+        "PERSONAL_NODE_TASK_FORBIDDEN"
+      ) {
+        this.logger.warn(
+          `Recovery retry skipped for execution ${execution.id}: task ${task.id} ` +
+            `pinned executor ${task.executorId ?? "-"} belongs to another user's personal node`,
+        );
+        return;
+      }
+      throw err;
+    }
     const maxAttempts = Math.max(1, task.maxRetry ?? 1);
     const nextRetryCount = (execution.retryCount ?? 0) + 1;
     if (ExecutorService.retryBudgetExhausted(task, execution, retryKind)) {
@@ -5534,6 +5560,14 @@ export class ExecutorService implements OnModuleInit {
           status: ExecutorStatus.ONLINE,
           ...(task.executorAppName ? { appName: task.executorAppName } : {}),
           ...(task.executorGroup ? { groupName: task.executorGroup } : {}),
+          // C4-d：fleet 面默认排除 personal 节点绑定的 executor（personal 只
+          // 服务其 owner 的 pinned 任务）。
+          id: Raw(
+            (idAlias) =>
+              `NOT EXISTS (SELECT 1 FROM "node" node_personal ` +
+              `WHERE node_personal."executor_id" = ${idAlias} ` +
+              `AND node_personal."capability_profile" = 'personal')`,
+          ),
         },
         order: { runningTaskCount: "ASC" },
         take: this.candidatePoolSize,
@@ -5542,6 +5576,11 @@ export class ExecutorService implements OnModuleInit {
     const qb = this.repo
       .createQueryBuilder("executor")
       .where("executor.status = :status", { status: ExecutorStatus.ONLINE })
+      .andWhere(
+        `NOT EXISTS (SELECT 1 FROM "node" node_personal ` +
+          `WHERE node_personal."executor_id" = executor.id ` +
+          `AND node_personal."capability_profile" = 'personal')`,
+      )
       .orderBy("executor.runningTaskCount", "ASC")
       .take(this.candidatePoolSize);
     if (task.executorAppName) {
@@ -5807,6 +5846,33 @@ export class ExecutorService implements OnModuleInit {
         }
         candidates = filtered;
       }
+    }
+
+    // C4-d：pinned 候选的 personal 节点归属闸。fleet 候选已在 SQL 侧排除
+    // personal，这里只处理显式 pin 的 1 台；owner 不匹配或节点已 orphaned/
+    // revoked → 候选清空，按明确 403 失败（不误报成容量/离线）。
+    if (task.executorId) {
+      candidates = await filterPersonalNodeExecutors(
+        candidates,
+        this.dataSource,
+        task.ownerUserId,
+        "pinned",
+      );
+      if (candidates.length === 0) {
+        throw new AppError("PERSONAL_NODE_TASK_FORBIDDEN", {
+          taskId: task.id,
+        });
+      }
+    } else if (deploymentCtx?.mode === "strict") {
+      // strict 部署集合走 findOnlineExecutorsInDeploymentSet（绕过
+      // findFleetCandidates），这里补同一道 personal 排除；空集仍由下方
+      // DeploymentConstraintWaitError 统一解释。
+      candidates = await filterPersonalNodeExecutors(
+        candidates,
+        this.dataSource,
+        task.ownerUserId,
+        "fleet",
+      );
     }
 
     // T1-B3e：**加权评分 + 部署偏好分区 + 解释器缓存分区**已迁至
@@ -6591,6 +6657,14 @@ export class ExecutorService implements OnModuleInit {
       }
       candidates = filtered;
     }
+
+    // C4-d：广播不派 personal 节点（无论 owner 是否匹配）；shared 原样保留。
+    candidates = await filterPersonalNodeExecutors(
+      candidates,
+      this.dataSource,
+      task.ownerUserId,
+      "broadcast",
+    );
 
     if (candidates.length === 0) {
       throw new AppError("NO_BROADCAST_EXECUTOR");

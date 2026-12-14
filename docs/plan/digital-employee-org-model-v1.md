@@ -1,7 +1,8 @@
 # 数字员工组织模型 v1：双模式界面、分身与层级编排
 
 > **受众**：数字员工方向的产品负责人、agent 运行时开发者、客户端与中台设计者。
-> **状态**：草稿 · **最后核对**：2026-12-12
+> **状态**：草稿 · **最后核对**：2026-12-14
+> **进度（2026-12-14）**：P1（分身/主脑/裁决/聊天三类消息/待裁决视图）与 **P2 第一批**（`business_object`、`work_item`、`resource_lease` + fencing + 工具 `resourceKeys` 试点）已交付；P2 的「冲突提示进聊天 as ask」留给 P2-C，P3/P4 未启动。任务书见 [employee-business-object-lease-p2-tasks.md](employee-business-object-lease-p2-tasks.md)。
 > 定义「一个员工、多个分身、多级组织」的产品形态与运行时模型；不覆盖页面视觉规格与最终 DDL。
 
 ---

@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+import { IsUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 
 /**
  * personal 节点注册（POST /api/nodes/register）。
@@ -52,4 +53,15 @@ export class NodeHeartbeatDto {
   @IsString()
   @MaxLength(32)
   clientVersion?: string;
+}
+
+/**
+ * C4-b：ADMIN 把 personal 节点绑定到一台执行器（`POST /nodes/:id/executor`）。
+ *
+ * 只接受执行器 id；节点侧归属/形态由服务端校验，DTO 不暴露 owner / profile。
+ */
+export class BindNodeExecutorDto {
+  @ApiProperty({ format: "uuid", description: "要绑定的执行器 id" })
+  @IsUuidShape()
+  executorId: string;
 }

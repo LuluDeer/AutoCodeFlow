@@ -534,3 +534,37 @@ describe("NodeService（Phase 1 切片 4a）", () => {
     expect(hashMachineToken("abc")).not.toBe("abc");
   });
 });
+
+describe("NodeService · bindExecutor（C4-d）", () => {
+  it("node 已绑定不同 executor → 409 RESOURCE_EXISTS，不写库也不写成功审计", async () => {
+    const repo = makeRepo();
+    const row = seedRow();
+    Object.assign(row, { executorId: "exec-1" });
+    repo.rows.push(row);
+    const manager = {
+      query: jest.fn(async (sql: string, params: unknown[]) =>
+        sql.includes('"node"')
+          ? [{ id: "node-1" }]
+          : sql.includes('"executors"')
+            ? [{ id: params[0] }]
+            : [],
+      ),
+      getRepository: jest.fn(() => repo),
+    };
+    (repo as unknown as { manager: unknown }).manager = {
+      transaction: jest.fn(async (fn: (m: unknown) => Promise<unknown>) =>
+        fn(manager),
+      ),
+    };
+    const audit = { log: jest.fn().mockResolvedValue(undefined) };
+    const service = new NodeService(repo as never, audit as never);
+
+    await expectAppError(
+      service.bindExecutor("node-1", "exec-2"),
+      ErrorCode.RESOURCE_EXISTS,
+      409,
+    );
+    expect(repo.update).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+});

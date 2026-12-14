@@ -377,6 +377,16 @@ export const CREDENTIAL_COLUMN_EXEMPTIONS = [
       "存的是 `apiKeyId` 这个**数字主键**，用于回答「谁触发了本次执行」；不含 key 明文/哈希。" +
       "加 select:false 会打断执行详情与审计读面（该快照是触发归因的唯一来源）。",
   },
+  {
+    file: "apps/admin-api/src/modules/employee/lease/entities/resource-lease.entity.ts",
+    property: "fencingToken",
+    kind: "not-a-credential",
+    note:
+      "资源租约的 fencing 计数器（bigint，按 resource_key 单调 +1）。**靠注释/列名命中**：" +
+      "它不是鉴权凭据，泄露只告诉对方「该资源被租用过几次」；真正的写安全靠调用方在" +
+      "条件更新里带对 token（WHERE fencing_token = :token），而读回响应本来就要返回它。" +
+      "加 select:false 会让 acquire/renew/release 的每次读取都多一次 addSelect 往返。",
+  },
 ];
 
 // ── 文本工具 ────────────────────────────────────────────────────────────────

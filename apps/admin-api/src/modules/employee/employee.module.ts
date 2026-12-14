@@ -47,6 +47,12 @@ import { UserNotificationModule } from "../user-notification/user-notification.m
 import { AgentModule } from "../agent/agent.module";
 import { SchedulerModule } from "../scheduler/scheduler.module";
 import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
+import { BusinessObject } from "./objects/entities/business-object.entity";
+import { WorkItem } from "./objects/entities/work-item.entity";
+import { BusinessObjectController } from "./objects/business-object.controller";
+import { WorkItemController } from "./objects/work-item.controller";
+import { BusinessObjectService } from "./objects/business-object.service";
+import { WorkItemService } from "./objects/work-item.service";
 
 /**
  * 切片 A/B：数字员工实体、版本发布、触发与执行。
@@ -72,6 +78,8 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
       EmployeeDecision,
       Capability,
       EmployeeLocalFileAccess,
+      BusinessObject,
+      WorkItem,
     ]),
     AiModule,
     AuditModule,
@@ -88,6 +96,8 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeCloneController,
     EmployeeDecisionController,
     EmployeeLocalFileAccessController,
+    BusinessObjectController,
+    WorkItemController,
   ],
   providers: [
     EmployeeService,
@@ -110,6 +120,8 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     EmployeeTaskBoardService,
     EmployeeLocalFileAccessService,
     EmployeeLocalFileAnalysis,
+    BusinessObjectService,
+    WorkItemService,
   ],
   exports: [
     EmployeeService,

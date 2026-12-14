@@ -76,6 +76,12 @@ export interface ToolInvokeContext {
    */
   idempotencyKey?: string;
   /**
+   * P2-B：租约协调器注入的当前 fencing token（模型不可控，handler 不得从
+   * 工具参数读取）。仅**单资源键**工具使用；多键工具暂不消费（见
+   * `tool-resource-lease.ts` 的注入注释）。
+   */
+  fencingToken?: string;
+  /**
    * 已批准请求上下文注入的**真实操作人**（不是 Agent 自述身份）。
    *
    * 仅用于必须落到「人」的写面（delete_application / get_my_project_roles）。

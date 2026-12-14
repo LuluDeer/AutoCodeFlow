@@ -1,0 +1,337 @@
+import { BusinessObjectService } from "../business-object.service";
+import { WorkItemService } from "../work-item.service";
+import { makeFakeRepo } from "./fake-repository";
+
+const EMP = "11111111-1111-4111-8111-111111111111";
+const OTHER_EMP = "99999999-9999-4999-8999-999999999999";
+const OBJ_ID = "22222222-2222-4222-8222-222222222222";
+const PAST = "2020-01-01T00:00:00.000Z";
+const FUTURE = "2099-01-01T00:00:00.000Z";
+
+const OBJECT = {
+  id: OBJ_ID,
+  objectType: "customer",
+  externalRef: "C-001",
+  name: "张三",
+  ownerUserId: null,
+  aclScope: {},
+  version: 1,
+  createdAt: new Date("2026-12-14T00:00:00Z"),
+  updatedAt: new Date("2026-12-14T00:00:00Z"),
+};
+
+const ITEM = {
+  id: "wi-1",
+  employeeId: EMP,
+  cloneId: null,
+  businessObjectId: OBJ_ID,
+  parentWorkItemId: null,
+  employeeVersionId: null,
+  policyVersion: null,
+  source: "human",
+  state: "created",
+  acceptanceCriteria: {},
+  priority: 0,
+  dedupeKey: null,
+  dueAt: null,
+  slaAt: null,
+  createdAt: new Date("2026-12-14T00:00:00Z"),
+  updatedAt: new Date("2026-12-14T00:00:00Z"),
+};
+
+function makeService(items: any[] = [], objects: any[] = [{ ...OBJECT }]) {
+  const itemRepo = makeFakeRepo(items, {
+    unique: (row, all) =>
+      row.dedupeKey &&
+      all.some(
+        (r) =>
+          r.id !== row.id &&
+          r.employeeId === row.employeeId &&
+          r.dedupeKey === row.dedupeKey,
+      )
+        ? "uq_work_item_employee_dedupe"
+        : null,
+  });
+  const objectRepo = makeFakeRepo(objects, {
+    unique: (row, all) =>
+      all.some(
+        (r) =>
+          r.id !== row.id &&
+          r.objectType === row.objectType &&
+          r.externalRef === row.externalRef,
+      )
+        ? "uq_business_object_type_ref"
+        : null,
+  });
+  const employeeRepo = {
+    findOne: jest.fn(async ({ where }: any) =>
+      where.id === EMP ? { id: EMP } : null,
+    ),
+  };
+  const businessObjects = new BusinessObjectService(objectRepo as never);
+  const service = new WorkItemService(
+    itemRepo as never,
+    employeeRepo as never,
+    businessObjects,
+  );
+  return { service, itemRepo, objectRepo, employeeRepo };
+}
+
+async function expectAppError(
+  promise: Promise<unknown>,
+  code: string,
+  params?: Record<string, unknown>,
+) {
+  try {
+    await promise;
+    throw new Error(`expected ${code}, but resolved`);
+  } catch (err: any) {
+    expect(err?.errorCode).toBe(code);
+    if (params) expect(err?.params).toMatchObject(params);
+    return err;
+  }
+}
+
+describe("WorkItemService", () => {
+  describe("创建 / 幂等", () => {
+    it("businessObjectId 直连：默认 created / human / priority=0，deduped=false", async () => {
+      const { service, itemRepo } = makeService();
+      const result = await service.create({
+        employeeId: EMP,
+        businessObjectId: OBJ_ID,
+        acceptanceCriteria: { done: "客户确认" },
+      });
+      expect(result.deduped).toBe(false);
+      expect(result.row).toMatchObject({
+        employeeId: EMP,
+        businessObjectId: OBJ_ID,
+        state: "created",
+        source: "human",
+        priority: 0,
+        dedupeKey: null,
+      });
+      expect(itemRepo.rows).toHaveLength(1);
+    });
+
+    it("dedupeKey 命中：返回既有行（deduped=true），不查员工、不新建对象", async () => {
+      const existing = {
+        ...ITEM,
+        id: "wi-existing",
+        dedupeKey: "order:42",
+        state: "running",
+      };
+      const { service, itemRepo, employeeRepo, objectRepo } = makeService([
+        existing,
+      ]);
+      const result = await service.create({
+        employeeId: EMP,
+        objectType: "customer",
+        externalRef: "NEW-REF",
+        dedupeKey: " order:42 ",
+      });
+      expect(result.deduped).toBe(true);
+      expect(result.row.id).toBe("wi-existing");
+      expect(result.row.state).toBe("running");
+      expect(employeeRepo.findOne).not.toHaveBeenCalled();
+      expect(objectRepo.save).not.toHaveBeenCalled();
+      expect(itemRepo.save).not.toHaveBeenCalled();
+    });
+
+    it("并发窗口：预检查漏过 + 23505 → 回读胜者，deduped=true", async () => {
+      const existing = {
+        ...ITEM,
+        id: "wi-winner",
+        dedupeKey: "order:42",
+      };
+      const { service, itemRepo } = makeService([existing]);
+      itemRepo.findOne.mockResolvedValueOnce(null);
+      const result = await service.create({
+        employeeId: EMP,
+        businessObjectId: OBJ_ID,
+        dedupeKey: "order:42",
+      });
+      expect(result.deduped).toBe(true);
+      expect(result.row.id).toBe("wi-winner");
+    });
+
+    it("businessObjectId 与 objectType/externalRef 都缺 → 400，零写入", async () => {
+      const { service, itemRepo } = makeService();
+      await expectAppError(
+        service.create({ employeeId: EMP }),
+        "VALIDATION_FAILED",
+      );
+      expect(itemRepo.save).not.toHaveBeenCalled();
+    });
+
+    it("员工不存在 → 404 EMPLOYEE_NOT_FOUND", async () => {
+      const { service } = makeService();
+      await expectAppError(
+        service.create({
+          employeeId: OTHER_EMP,
+          businessObjectId: OBJ_ID,
+        }),
+        "EMPLOYEE_NOT_FOUND",
+      );
+    });
+
+    it("businessObjectId 不存在 → 404 BUSINESS_OBJECT_NOT_FOUND", async () => {
+      const { service } = makeService();
+      await expectAppError(
+        service.create({
+          employeeId: EMP,
+          businessObjectId: "33333333-3333-4333-8333-333333333333",
+        }),
+        "BUSINESS_OBJECT_NOT_FOUND",
+      );
+    });
+
+    it("objectType/externalRef 缺省对象时自动建对象（name=externalRef）", async () => {
+      const { service, objectRepo } = makeService([], []);
+      const result = await service.create({
+        employeeId: EMP,
+        objectType: "internal",
+        externalRef: `employee:${EMP}`,
+        source: "trigger",
+        priority: 5,
+        dueAt: FUTURE,
+      });
+      expect(result.row.businessObjectId).toBeTruthy();
+      expect(objectRepo.rows[0]).toMatchObject({
+        objectType: "internal",
+        externalRef: `employee:${EMP}`,
+        name: `employee:${EMP}`,
+      });
+      expect(result.row).toMatchObject({ source: "trigger", priority: 5 });
+    });
+  });
+
+  describe("状态机 / SLA", () => {
+    it("to === from 幂等返回当前行，不发 UPDATE", async () => {
+      const row = { ...ITEM, state: "running" };
+      const { service, itemRepo } = makeService([row]);
+      const dto = await service.transition("wi-1", { to: "running" });
+      expect(dto.state).toBe("running");
+      expect(itemRepo.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it("非法迁移 → 409 WORK_ITEM_STATE_INVALID（不落库）", async () => {
+      const row = { ...ITEM, state: "created" };
+      const { service, itemRepo } = makeService([row]);
+      await expectAppError(
+        service.transition("wi-1", { to: "running" }),
+        "WORK_ITEM_STATE_INVALID",
+        { from: "created", to: "running" },
+      );
+      expect(itemRepo.rows[0].state).toBe("created");
+      expect(itemRepo.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it("blocked 缺 slaAt → 400 WORK_ITEM_SLA_REQUIRED 且不落库", async () => {
+      const row = { ...ITEM, state: "running" };
+      const { service, itemRepo } = makeService([row]);
+      await expectAppError(
+        service.transition("wi-1", { to: "blocked" }),
+        "WORK_ITEM_SLA_REQUIRED",
+        { workItemId: "wi-1", to: "blocked" },
+      );
+      expect(itemRepo.rows[0].state).toBe("running");
+      expect(itemRepo.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it("blocked + 未来 slaAt：迁移成功，slaExpired=false", async () => {
+      const row = { ...ITEM, state: "running" };
+      const { service, itemRepo } = makeService([row]);
+      const dto = await service.transition("wi-1", {
+        to: "blocked",
+        slaAt: FUTURE,
+      });
+      expect(dto.state).toBe("blocked");
+      expect(dto.slaAt?.toISOString()).toBe(FUTURE);
+      expect(dto.slaExpired).toBe(false);
+      expect(itemRepo.rows[0].state).toBe("blocked");
+    });
+
+    it("blocked + 过期 slaAt：允许入库，响应 slaExpired=true", async () => {
+      const row = { ...ITEM, state: "running" };
+      const { service } = makeService([row]);
+      const dto = await service.transition("wi-1", {
+        to: "blocked",
+        slaAt: PAST,
+      });
+      expect(dto.state).toBe("blocked");
+      expect(dto.slaExpired).toBe(true);
+    });
+
+    it("并发迁移：0 行且对手已到同一目标 → 幂等返回；否则 409", async () => {
+      const row = { ...ITEM, state: "created" };
+      const { service, itemRepo } = makeService([row]);
+      const qb: any = {
+        update: () => qb,
+        set: () => qb,
+        where: () => qb,
+        execute: async () => {
+          itemRepo.rows[0].state = "assigned";
+          return { affected: 0 };
+        },
+      };
+      itemRepo.createQueryBuilder.mockReturnValueOnce(qb);
+      await expectAppError(
+        service.transition("wi-1", { to: "cancelled" }),
+        "WORK_ITEM_STATE_INVALID",
+        { from: "assigned", to: "cancelled" },
+      );
+
+      const row2 = { ...ITEM, id: "wi-2", state: "created" };
+      const second = makeService([row2]);
+      const qb2: any = {
+        update: () => qb2,
+        set: () => qb2,
+        where: () => qb2,
+        execute: async () => {
+          second.itemRepo.rows[0].state = "cancelled";
+          return { affected: 0 };
+        },
+      };
+      second.itemRepo.createQueryBuilder.mockReturnValueOnce(qb2);
+      const dto = await second.service.transition("wi-2", { to: "cancelled" });
+      expect(dto.state).toBe("cancelled");
+    });
+
+    it("工作项不存在 → 404", async () => {
+      const { service } = makeService();
+      await expectAppError(
+        service.transition("missing", { to: "assigned" }),
+        "WORK_ITEM_NOT_FOUND",
+      );
+    });
+  });
+
+  describe("读面", () => {
+    it("列表按 updatedAt DESC，支持 employeeId/state 过滤", async () => {
+      const { service } = makeService([
+        { ...ITEM, id: "a", updatedAt: new Date("2026-12-14T00:00:00Z") },
+        {
+          ...ITEM,
+          id: "b",
+          state: "running",
+          updatedAt: new Date("2026-12-14T02:00:00Z"),
+        },
+      ]);
+      const all = await service.list({ page: 1, pageSize: 20 });
+      expect(all.total).toBe(2);
+      expect(all.data.map((r) => r.id)).toEqual(["b", "a"]);
+      const running = await service.list({
+        employeeId: EMP,
+        state: "running",
+        page: 1,
+        pageSize: 20,
+      });
+      expect(running.data.map((r) => r.id)).toEqual(["b"]);
+    });
+
+    it("详情不存在 → 404", async () => {
+      const { service } = makeService();
+      await expectAppError(service.get("missing"), "WORK_ITEM_NOT_FOUND");
+    });
+  });
+});

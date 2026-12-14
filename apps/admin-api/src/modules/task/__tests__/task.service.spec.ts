@@ -1460,6 +1460,44 @@ describe("TaskService (__tests__)", () => {
       expect(schedulerService.scheduleOne).toHaveBeenCalled();
     });
 
+    it("P2-B-2：fencingToken 存在 ⇒ 列级写追加 resource_lease EXISTS 谓词", async () => {
+      const task = { id: "1", name: "old", status: TaskStatus.ACTIVE };
+      taskRepo.findOne.mockResolvedValue(task);
+
+      await service.update("1", { name: "new" } as any, null, "42");
+
+      const results = taskRepo.createQueryBuilder.mock.results;
+      const qb = results
+        .map((r) => r.value as { andWhere: jest.Mock })
+        .find((candidate) =>
+          candidate.andWhere.mock.calls.some(([sql]) =>
+            String(sql).includes('FROM "resource_lease"'),
+          ),
+        );
+      expect(qb).toBeDefined();
+      expect(qb!.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('EXISTS (SELECT 1 FROM "resource_lease"'),
+        { leaseResourceKey: "task:1", leaseFencingToken: "42" },
+      );
+    });
+
+    it("P2-B-2：fencingToken 存在且列级写 0 行 ⇒ 409 RESOURCE_LEASE_FENCED", async () => {
+      const task = { id: "1", name: "old", status: TaskStatus.ACTIVE };
+      taskRepo.findOne.mockResolvedValue(task);
+      const qb: Record<string, jest.Mock> = {
+        update: jest.fn(() => qb),
+        set: jest.fn(() => qb),
+        where: jest.fn(() => qb),
+        andWhere: jest.fn(() => qb),
+        execute: jest.fn(async () => ({ affected: 0 })),
+      };
+      taskRepo.createQueryBuilder.mockReturnValue(qb as never);
+
+      await expect(
+        service.update("1", { name: "new" } as any, null, "42"),
+      ).rejects.toMatchObject({ errorCode: "RESOURCE_LEASE_FENCED" });
+    });
+
     // FEAT-RENAME：任务名创建后可修改（此前前端 `disabled={isEdit}` 把改名
     // 彻底锁死，后端其实一直支持）。放开后必须补齐三件事：撞唯一索引的可读
     // 409、以及改名后刷新引用方的依赖显示名 key。

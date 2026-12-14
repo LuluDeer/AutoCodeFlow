@@ -43,6 +43,8 @@
 - [Registry — 包注册中心（私有 PyPI / npm 制品仓库代理）](#registry--包注册中心私有-pypi--npm-制品仓库代理)
 - [Projects — 多租户项目（AUTH-01 第一批）](#projects--多租户项目auth-01-第一批)
   - [项目成员与角色（AUTH-02）](#项目成员与角色auth-02)
+- [BusinessObject / WorkItem — 业务对象与工作项（P2-A，ADMIN-only）](#businessobject--workitem--业务对象与工作项p2-aadmin-only)
+- [Employee Resource Leases — 资源租约与 fencing（P2-B）](#employee-resource-leases--资源租约与-fencingp2-b)
 - [静态资源 — /uploads（应用包下载）](#静态资源--uploads应用包下载)
 - [环境变量（第三/四轮审查新增/收紧项）](#环境变量第三四轮审查新增收紧项)
 - [统一响应格式](#统一响应格式)
@@ -1454,6 +1456,52 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 是**永久性**的（调用方给错了 `executorId`），重试永远不会成功，故**刻意不**归 503
 （报成 503 会让调用方无限重试）。
 
+## Employee Resource Leases — 资源租约与 fencing（P2-B）
+
+同一 `resourceKey` 同时最多一个持有者。租约用于把「同一业务对象的并发写」串行化；
+`fencingToken` 单调递增（跨 release/过期删除也保持单调），**写入侧必须把 token
+带进条件更新**（`WHERE fencing_token = :token`），旧 token 命中 0 行即拒绝。
+
+全部端点 **ADMIN-only**（类级 `JwtAuthGuard` + `@Roles(UserRole.ADMIN)`）。
+
+| 方法   | 路径                                   | 语义                                                                                                                                                                                                                                                               |
+| ------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| POST   | `/employee-resource-leases`            | `{resourceKey, holderRunId, ttlSeconds?, mode?}` → 201 `{id, resourceKey, holderRunId, mode, fencingToken, expiresAt}`；无行/已过期取新 token，同 holder 未过期则续租同 token，他人持有 409 `RESOURCE_LEASE_CONFLICT`（`params.holderRunId` / `params.expiresAt`） |
+| POST   | `/employee-resource-leases/{id}/renew` | `{fencingToken, ttlSeconds?}` → 200；token 不匹配或已过期 409 `RESOURCE_LEASE_FENCED`，行不存在 404 `RESOURCE_LEASE_NOT_FOUND`                                                                                                                                     |
+| DELETE | `/employee-resource-leases/{id}`       | header `x-fencing-token` → 204；token 不匹配 409 `RESOURCE_LEASE_FENCED`；重复释放 204 幂等                                                                                                                                                                        |
+
+`ttlSeconds` 缺省 120，范围 1–86400。`mode` 仅落库（`shared` 在 P2 也按独占行
+处理，P3 再扩展共享计数）。工具层对声明了 `resourceKeys` 的副作用工具自动
+acquire（holder = `session.id`，TTL 120s）/release；冲突时工具不执行、返回结构化
+`RESOURCE_LEASE_CONFLICT`（含当前 holder），会话不崩溃。
+
+## BusinessObject / WorkItem — 业务对象与工作项（P2-A，ADMIN-only）
+
+数字员工 P2-A 后端基础切片：`business_object` 只承载对象身份、归属与 ACL；
+事实快照仍由工作事实看板（`employee_task_board`）按员工存储，不在本表重复。
+两组端点都只对 `role=ADMIN` 开放（P2 不开放业务用户写面）。
+
+| 方法  | 路径                                  | 说明                                                                                                                                                        |
+| ----- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST  | `/business-objects`                   | 创建业务对象；`objectType + externalRef` 已存在 → 409 `BUSINESS_OBJECT_ALREADY_EXISTS`                                                                      |
+| GET   | `/business-objects`                   | 列表：`objectType` / `externalRef` / `ownerUserId` / `page` / `pageSize`（≤100），按 `updatedAt DESC, id DESC`                                              |
+| GET   | `/business-objects/:id`               | 详情；不存在 → 404 `BUSINESS_OBJECT_NOT_FOUND`                                                                                                              |
+| PATCH | `/business-objects/:id`               | 乐观锁更新：body 必带 `expectedVersion`；0 行 → 409 `BUSINESS_OBJECT_VERSION_CONFLICT`（`params.currentVersion`）；成功 `version + 1`                       |
+| POST  | `/employee-work-items`                | 创建工作项；`dedupeKey` 命中同员工已有行 → 200 + `deduped: true`（不新建），否则 201                                                                        |
+| GET   | `/employee-work-items`                | 列表：`employeeId` / `cloneId` / `state` / `businessObjectId` / `page` / `pageSize`                                                                         |
+| GET   | `/employee-work-items/:id`            | 详情；不存在 → 404 `WORK_ITEM_NOT_FOUND`                                                                                                                    |
+| POST  | `/employee-work-items/:id/transition` | body `{to, slaAt?, reason?}`；非法迁移 → 409 `WORK_ITEM_STATE_INVALID`；`blocked/escalated` 缺 `slaAt` → 400 `WORK_ITEM_SLA_REQUIRED`；`to===from` 幂等返回 |
+
+**工作项状态机**：`created → assigned | cancelled`；`assigned → running | cancelled`；
+`running → blocked | escalated | done | failed`；`blocked/escalated → running | cancelled`；
+`failed → assigned | cancelled`；`done / cancelled` 终态。`blocked` / `escalated` 的
+`slaAt` 允许过去时间（不阻止入库），响应带 `slaExpired: true`。
+
+创建请求体：`{employeeId, cloneId?, businessObjectId?, objectType?, externalRef?,
+parentWorkItemId?, employeeVersionId?, policyVersion?, source?, acceptanceCriteria?,
+priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
+`objectType/externalRef` 取或建对象；两者都缺 → 400 `VALIDATION_FAILED`。
+
 <!-- API-APPENDIX:START -->
 
 ## 补充端点（由 `openapi.json` 生成，勿手改）
@@ -1461,7 +1509,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 406 个操作，覆盖 352 个路径。
+共 419 个操作，覆盖 361 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1580,6 +1628,10 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/auth/totp/enable` | 启用 TOTP（可选启用 2FA，第 2 步） |
 | POST | `/auth/totp/setup` | 预登记 TOTP 密钥（可选启用 2FA，第 1 步） |
 | POST | `/auth/totp/verify` | 完成 TOTP 登录（第二因子） |
+| GET | `/business-objects` | 业务对象列表（objectType / externalRef / ownerUserId，分页） |
+| POST | `/business-objects` | 创建业务对象（objectType + externalRef 唯一） |
+| GET | `/business-objects/{id}` | 业务对象详情 |
+| PATCH | `/business-objects/{id}` | 乐观锁更新业务对象（expectedVersion 必填，成功 version+1） |
 | GET | `/capabilities` | 列出全部 capability |
 | POST | `/capabilities` | 新建 capability（ADMIN） |
 | DELETE | `/capabilities/{id}` | 删除 capability（ADMIN） |
@@ -1636,6 +1688,13 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/employee-grant-requests/batch-approve` | 批量批准授权申请（逐条独立事务，可部分成功） |
 | POST | `/employee-grant-requests/batch-reject` | 批量拒绝授权申请（逐条独立事务，可部分成功） |
 | GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
+| POST | `/employee-resource-leases` | 获取资源租约（同 holder 续租；他人持有 409 RESOURCE_LEASE_CONFLICT） |
+| DELETE | `/employee-resource-leases/{id}` | 释放租约（header x-fencing-token；重复释放 204 幂等） |
+| POST | `/employee-resource-leases/{id}/renew` | 续租（token 不匹配或已过期 409 RESOURCE_LEASE_FENCED） |
+| GET | `/employee-work-items` | 工作项列表（employeeId / cloneId / state / businessObjectId） |
+| POST | `/employee-work-items` | 创建工作项（dedupeKey 命中返回既有行：200 + deduped=true；否则 201） |
+| GET | `/employee-work-items/{id}` | 工作项详情 |
+| POST | `/employee-work-items/{id}/transition` | 状态迁移（非法迁移 409；阻塞/升级状态缺 SLA 时间 400；同状态幂等） |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |
 | GET | `/employees/{employeeId}/clones` | 某员工的分身列表（owner / 状态 / 最近活跃） |
@@ -1742,6 +1801,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | DELETE | `/mutex-groups/{id}` | 删除互斥组（已关联的应用会变为未分组） |
 | PUT | `/mutex-groups/{id}` | 更新互斥组（名称 / maxConcurrentPerDevice） |
 | GET | `/nodes` | 全部节点列表（ADMIN） |
+| DELETE | `/nodes/{id}/executor` | 解绑 personal 节点的执行器（ADMIN；幂等） |
+| POST | `/nodes/{id}/executor` | 把 personal 节点绑定到执行器（ADMIN；同一执行器只允许一个节点） |
 | POST | `/nodes/{id}/heartbeat` | 节点心跳（仅 owner；online/offline 可续命） |
 | POST | `/nodes/{id}/offline` | 节点主动下线（仅 owner；online→offline 幂等，不改归属与心跳时间） |
 | POST | `/nodes/{id}/orphaned` | 标记节点 orphaned（ADMIN；停止派发新任务） |

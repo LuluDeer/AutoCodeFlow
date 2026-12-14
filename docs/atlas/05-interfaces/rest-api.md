@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-11 · 对应代码: apps/admin-api/src/modules/*（**51** 个 controller 文件，**41** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**57** 个 controller 文件，**43** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -122,6 +122,21 @@
 | GET | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 单条工作事实（active grant 或 ADMIN；不存在 404 `TASK_BOARD_NOT_FOUND`） |
 | PUT | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 新建/更新工作事实（body `{state: object ≤64KiB, expectedVersion?: int ≥0}`；不存在且 expectedVersion 省略/0 ⇒ 201 version=1，已存在则 409 `TASK_BOARD_ALREADY_EXISTS`；已存在必须 expectedVersion，条件写 0 行 ⇒ 409 `TASK_BOARD_VERSION_CONFLICT`（params `currentVersion`/`currentState`），成功 version+1/200；state 非 object/超限 400 `TASK_BOARD_INVALID_STATE`；审计 `employee.task_board.create`/`employee.task_board.update`，detail 不含 state 明文） |
 
+## 员工 P2（业务对象 / 工作项 / 资源租约，[P2 任务书](../../plan/employee-business-object-lease-p2-tasks.md)）
+
+P2 的 ADMIN-only 后端面：`business_object` 只承载对象身份、归属与 ACL；事实快照仍归 `employee_task_board`。`work_item` 状态机与 `dedupe_key` 幂等；`resource_lease` 用单调 `fencing_token` 串行化同一资源的副作用写。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST/GET | `/business-objects` | JWT+ADMIN | 创建 / 列表（objectType + externalRef 唯一；乐观锁 `version`） |
+| GET/PATCH | `/business-objects/:id` | JWT+ADMIN | 详情 / 乐观锁更新（`expectedVersion` 必填，0 行 409 `BUSINESS_OBJECT_VERSION_CONFLICT`） |
+| POST/GET | `/employee-work-items` | JWT+ADMIN | 创建工作项（`dedupeKey` 命中返回 200 `deduped=true`）/ 列表 |
+| GET | `/employee-work-items/:id` | JWT+ADMIN | 详情 |
+| POST | `/employee-work-items/:id/transition` | JWT+ADMIN | 状态迁移（非法 409 `WORK_ITEM_STATE_INVALID`；`blocked/escalated` 缺 `slaAt` 400 `WORK_ITEM_SLA_REQUIRED`） |
+| POST | `/employee-resource-leases` | JWT+ADMIN | 申请租约（他人持有 409 `RESOURCE_LEASE_CONFLICT`；同 holder 续租同 token） |
+| POST | `/employee-resource-leases/:id/renew` | JWT+ADMIN | 续租（token 不匹配/过期 409 `RESOURCE_LEASE_FENCED`） |
+| DELETE | `/employee-resource-leases/:id` | JWT+ADMIN | 释放（header `x-fencing-token`；重复释放 204 幂等） |
+
 ## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
 
 ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命周期实体（`employee_grant_request`），批准后桥接并复用/创建 `employee_grant`。
@@ -159,6 +174,8 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | GET | `/nodes` | JWT+ADMIN | 全部节点列表 |
 | POST | `/nodes/:id/orphaned` | JWT+ADMIN | 标记 orphaned（停止派发新任务） |
 | POST | `/nodes/:id/revoke` | JWT+ADMIN | 吊销节点（revoked 不可恢复） |
+| POST | `/nodes/:id/executor` | JWT+ADMIN | 把 personal 节点绑定到一台执行器（P2/C4：同一执行器只能绑一个节点；审计 `node.executor.bind`） |
+| DELETE | `/nodes/:id/executor` | JWT+ADMIN | 解绑执行器（幂等；审计 `node.executor.unbind`） |
 
 ## Memories（私人记忆 / 团队记忆升格，[memory 模块](../01-apps/admin-api/modules/memory.md)）
 

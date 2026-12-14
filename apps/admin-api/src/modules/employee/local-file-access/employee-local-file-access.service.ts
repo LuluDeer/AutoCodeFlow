@@ -113,25 +113,27 @@ export class EmployeeLocalFileAccessService {
     nodeId: string,
     nodeToken: unknown,
   ): Promise<EmployeeLocalFileBindResponseDto> {
-    return this.runTransaction(async (manager) => {
-      const request = await this.lockRequest(
-        manager,
-        requestId,
-        user,
-        nodeId,
-        nodeToken,
-        "created",
-      );
-      await this.advance(manager, request, "bound", {
-        consoleSid: this.requireSid(user),
-        nodeId: request.nodeId,
-        nodeTokenHash: request.nodeTokenHash,
-      });
-      return {
-        employeeName: request.session.employeeName,
-        sessionId: request.ticket.sessionId,
-      };
-    });
+    return this.runWithForeignNodeAudit(requestId, user, nodeId, () =>
+      this.runTransaction(async (manager) => {
+        const request = await this.lockRequest(
+          manager,
+          requestId,
+          user,
+          nodeId,
+          nodeToken,
+          "created",
+        );
+        await this.advance(manager, request, "bound", {
+          consoleSid: this.requireSid(user),
+          nodeId: request.nodeId,
+          nodeTokenHash: request.nodeTokenHash,
+        });
+        return {
+          employeeName: request.session.employeeName,
+          sessionId: request.ticket.sessionId,
+        };
+      }),
+    );
   }
 
   async decide(
@@ -145,30 +147,34 @@ export class EmployeeLocalFileAccessService {
       throw new AppError("EMPLOYEE_LOCAL_FILE_DENIED");
     const approved = decision === "approve";
     const state = approved ? "approved" : "denied";
-    return this.runTransaction(async (manager) => {
-      const request = await this.lockRequest(
-        manager,
-        requestId,
-        user,
-        nodeId,
-        nodeToken,
-        "bound",
-      );
-      await this.advance(manager, request, state);
-      await manager.getRepository(AuditAction).insert({
-        employeeId: request.session.employeeId,
-        principalId: `user:${user.id}`,
-        capabilityId: LOCAL_FILE_CAPABILITY,
-        nodeId: request.ticket.nodeId,
-        threadId: request.session.threadId,
-        argsHash: createHash("sha256").update(request.ticket.id).digest("hex"),
-        decision: approved ? "allow" : "deny",
-        reasonCode: approved ? "LOCAL_FILE_APPROVED" : "LOCAL_FILE_DENIED",
-        resultStatus: null,
-        approvalId: null,
-      });
-      return { state };
-    });
+    return this.runWithForeignNodeAudit(requestId, user, nodeId, () =>
+      this.runTransaction(async (manager) => {
+        const request = await this.lockRequest(
+          manager,
+          requestId,
+          user,
+          nodeId,
+          nodeToken,
+          "bound",
+        );
+        await this.advance(manager, request, state);
+        await manager.getRepository(AuditAction).insert({
+          employeeId: request.session.employeeId,
+          principalId: `user:${user.id}`,
+          capabilityId: LOCAL_FILE_CAPABILITY,
+          nodeId: request.ticket.nodeId,
+          threadId: request.session.threadId,
+          argsHash: createHash("sha256")
+            .update(request.ticket.id)
+            .digest("hex"),
+          decision: approved ? "allow" : "deny",
+          reasonCode: approved ? "LOCAL_FILE_APPROVED" : "LOCAL_FILE_DENIED",
+          resultStatus: null,
+          approvalId: null,
+        });
+        return { state };
+      }),
+    );
   }
 
   async consumeForUse(
@@ -177,24 +183,26 @@ export class EmployeeLocalFileAccessService {
     nodeId: string,
     nodeToken: unknown,
   ): Promise<EmployeeLocalFileUse> {
-    return this.runTransaction(async (manager) => {
-      const request = await this.lockRequest(
-        manager,
-        requestId,
-        user,
-        nodeId,
-        nodeToken,
-        "approved",
-      );
-      await this.advance(manager, request, "consumed");
-      return {
-        sessionId: request.ticket.sessionId,
-        employeeId: request.session.employeeId,
-        threadId: request.session.threadId,
-        employeeName: request.session.employeeName,
-        personaPrompt: request.session.personaPrompt,
-      };
-    });
+    return this.runWithForeignNodeAudit(requestId, user, nodeId, () =>
+      this.runTransaction(async (manager) => {
+        const request = await this.lockRequest(
+          manager,
+          requestId,
+          user,
+          nodeId,
+          nodeToken,
+          "approved",
+        );
+        await this.advance(manager, request, "consumed");
+        return {
+          sessionId: request.ticket.sessionId,
+          employeeId: request.session.employeeId,
+          threadId: request.session.threadId,
+          employeeName: request.session.employeeName,
+          personaPrompt: request.session.personaPrompt,
+        };
+      }),
+    );
   }
 
   @Cron("17 * * * *")
@@ -376,6 +384,82 @@ export class EmployeeLocalFileAccessService {
       Buffer.from(expected, "hex"),
       Buffer.from(supplied, "hex"),
     );
+  }
+
+  /**
+   * C4：拿他人 personal 节点推进本地文件许可时，403 之外还必须留下可归因审计。
+   *
+   * 归属判定只认数据库事实：ticket 必须属于当前调用者，node 必须是
+   * `capability_profile='personal'` 且 `owner_user_id != caller`。两条谓词任一
+   * 不成立就不写审计——避免把「票据不存在 / 节点不存在」误记为越权，也避免
+   * 凭调用方传入的 nodeId 伪造他人归属。审计最坏情况只 warn，不改变 403 结论。
+   */
+  private async recordForeignPersonalNodeDenial(
+    requestId: string,
+    user: AuthUser,
+    nodeId: string,
+  ): Promise<void> {
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT n."id" AS "nodeId",
+                t."employee_id" AS "employeeId",
+                t."thread_id" AS "threadId"
+           FROM "node" n
+           JOIN "employee_local_file_access" t
+             ON t."id" = $1 AND t."user_id" = $2
+          WHERE n."id" = $3
+            AND n."capability_profile" = 'personal'
+            AND n."owner_user_id" IS DISTINCT FROM $2
+          LIMIT 1`,
+        [requestId, user.id, nodeId],
+      )) as Array<{
+        nodeId: string;
+        employeeId: string;
+        threadId: string;
+      }>;
+      const row = rows[0];
+      if (!row) return;
+      await this.dataSource.getRepository(AuditAction).insert({
+        employeeId: row.employeeId,
+        principalId: `user:${user.id}`,
+        capabilityId: LOCAL_FILE_CAPABILITY,
+        nodeId: row.nodeId,
+        threadId: row.threadId,
+        argsHash: createHash("sha256")
+          .update(`local-file-foreign-node:${requestId}`)
+          .digest("hex"),
+        decision: "deny",
+        reasonCode: "NODE_OWNER_MISMATCH",
+        resultStatus: null,
+        approvalId: null,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(
+        `local-file foreign-node audit write failed for request ${requestId}: ` +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  }
+
+  private async runWithForeignNodeAudit<T>(
+    requestId: string,
+    user: AuthUser,
+    nodeId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await fn();
+    } catch (err: unknown) {
+      // AppError 构造函数会按状态码把原型换成 Nest 内置异常类（见 app-error.ts），
+      // 因此这里用稳定业务码而非 `instanceof AppError` 判定。
+      if (
+        (err as { errorCode?: unknown } | null)?.errorCode ===
+        "EMPLOYEE_LOCAL_FILE_DENIED"
+      ) {
+        await this.recordForeignPersonalNodeDenial(requestId, user, nodeId);
+      }
+      throw err;
+    }
   }
 
   private async advance(

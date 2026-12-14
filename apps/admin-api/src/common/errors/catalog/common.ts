@@ -168,4 +168,35 @@ export const COMMON_CODES = {
     zh: "通知不存在",
     en: "Notification not found",
   },
+  /**
+   * P2-B · 资源租约冲突（`resource_lease` 唯一行被他人持有且未过期）。
+   *
+   * 409 而非 429：这不是调用方频率问题，而是「同一资源此刻有另一个合法
+   * 持有者」——调用方应读取 `params.holderRunId` / `params.expiresAt` 决定
+   * 等待还是放弃，重试同一个请求不会自行成功。`holderRunId` 是运行标识，
+   * 不是凭据，可以出现在错误参数里供排障与冲突提示。
+   */
+  RESOURCE_LEASE_CONFLICT: {
+    status: 409,
+    zh: "资源 {{resourceKey}} 已被 {{holderRunId}} 持有至 {{expiresAt}}",
+    en: "Resource {{resourceKey}} is held by {{holderRunId}} until {{expiresAt}}",
+  },
+  /**
+   * P2-B · 写入侧 fencing 拒绝：token 不匹配、租约已过期或已被接管。
+   *
+   * 与 CONFLICT 的区别：CONFLICT 是「acquire 时别人正持有」；FENCED 是
+   * 「我拿着旧 token 来写」——旧持有者的写入必须 0 行/拒绝，不能靠
+   * 「我记得自己持有过」放行。
+   */
+  RESOURCE_LEASE_FENCED: {
+    status: 409,
+    zh: "资源租约已失效（fencing token 不匹配或已过期），本次写入被拒绝",
+    en: "The resource lease is stale (fencing token mismatch or expired); this write was rejected",
+  },
+  /** P2-B · 按 leaseId 续租/释放时行不存在（acquire 不走本码）。 */
+  RESOURCE_LEASE_NOT_FOUND: {
+    status: 404,
+    zh: "资源租约不存在",
+    en: "Resource lease not found",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;
