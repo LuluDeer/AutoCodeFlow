@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { DataSource, In, Repository } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { AppError } from "../../../common/errors/app-error";
@@ -18,6 +18,8 @@ import {
   WorkItemResponseDto,
   toWorkItemDto,
 } from "./dto/work-item.dto";
+import type { WorkItemNameEnrichments } from "./dto/work-item.dto";
+import { BusinessObject } from "./entities/business-object.entity";
 import { Employee } from "../entities/employee.entity";
 import { WorkItem } from "./entities/work-item.entity";
 import type {
@@ -84,6 +86,7 @@ export class WorkItemService {
     @InjectRepository(Employee)
     private readonly employees: Repository<Employee>,
     private readonly businessObjects: BusinessObjectService,
+    private readonly dataSource: DataSource,
   ) {}
 
   async create(dto: CreateWorkItemDto): Promise<CreateWorkItemResult> {
@@ -96,7 +99,7 @@ export class WorkItemService {
         where: { employeeId, dedupeKey },
       });
       if (existing) {
-        return { deduped: true, row: toWorkItemDto(existing) };
+        return { deduped: true, row: await this.toEnrichedDto(existing) };
       }
     }
 
@@ -129,14 +132,14 @@ export class WorkItemService {
 
     try {
       const saved = await this.workItems.save(row);
-      return { deduped: false, row: toWorkItemDto(saved) };
+      return { deduped: false, row: await this.toEnrichedDto(saved) };
     } catch (err: unknown) {
       if (dedupeKey && isDuplicateOn(err, "uq_work_item_employee_dedupe")) {
         const winner = await this.workItems.findOne({
           where: { employeeId, dedupeKey },
         });
         if (winner) {
-          return { deduped: true, row: toWorkItemDto(winner) };
+          return { deduped: true, row: await this.toEnrichedDto(winner) };
         }
       }
       if (isForeignKeyViolation(err)) {
@@ -164,8 +167,9 @@ export class WorkItemService {
       skip: (page - 1) * pageSize,
       take: pageSize,
     });
+    const names = await this.enrichNames(rows);
     return {
-      data: rows.map(toWorkItemDto),
+      data: rows.map((row) => toWorkItemDto(row, names.get(row.id))),
       total,
       page,
       pageSize,
@@ -173,7 +177,7 @@ export class WorkItemService {
   }
 
   async get(id: string): Promise<WorkItemResponseDto> {
-    return toWorkItemDto(await this.getEntity(id));
+    return this.toEnrichedDto(await this.getEntity(id));
   }
 
   async getEntity(id: string): Promise<WorkItem> {
@@ -182,6 +186,72 @@ export class WorkItemService {
       throw new AppError(ErrorCode.WORK_ITEM_NOT_FOUND, { workItemId: id });
     }
     return row;
+  }
+
+  /**
+   * P1.5 名称读模型：object / employee / clone+owner 各一次批量查询，
+   * 查询次数与返回行数无关；关联行缺失时对应字段留 null，不抛错。
+   * clone → owner_user_id → users.username 在一条 JOIN 里取回（IN 语义用 ANY）。
+   */
+  private async enrichNames(
+    rows: WorkItem[],
+  ): Promise<Map<string, WorkItemNameEnrichments>> {
+    const byItem = new Map<string, WorkItemNameEnrichments>();
+    for (const row of rows) byItem.set(row.id, {});
+    if (rows.length === 0) return byItem;
+
+    const objectIds = [...new Set(rows.map((row) => row.businessObjectId))];
+    const employeeIds = [...new Set(rows.map((row) => row.employeeId))];
+    const cloneIds = [
+      ...new Set(
+        rows.map((row) => row.cloneId).filter((id): id is string => !!id),
+      ),
+    ];
+
+    const [objects, employees, cloneOwners] = await Promise.all([
+      this.dataSource.getRepository(BusinessObject).find({
+        where: { id: In(objectIds) },
+        select: { id: true, name: true },
+      }),
+      this.employees.find({
+        where: { id: In(employeeIds) },
+        select: { id: true, name: true },
+      }),
+      cloneIds.length === 0
+        ? Promise.resolve([] as { cloneId: string; username: string }[])
+        : (this.dataSource.query(
+            `SELECT c.id AS "cloneId", u.username
+               FROM employee_clone c
+               JOIN users u ON u.id = c.owner_user_id
+              WHERE c.id = ANY($1::uuid[])`,
+            [cloneIds],
+          ) as Promise<{ cloneId: string; username: string }[]>),
+    ]);
+
+    const objectNames = new Map(
+      objects.map((object) => [object.id, object.name]),
+    );
+    const employeeNames = new Map(
+      employees.map((employee) => [employee.id, employee.name]),
+    );
+    const ownerNames = new Map(
+      cloneOwners.map((clone) => [clone.cloneId, clone.username]),
+    );
+    for (const row of rows) {
+      byItem.set(row.id, {
+        businessObjectName: objectNames.get(row.businessObjectId) ?? null,
+        employeeName: employeeNames.get(row.employeeId) ?? null,
+        cloneOwnerName: row.cloneId
+          ? (ownerNames.get(row.cloneId) ?? null)
+          : null,
+      });
+    }
+    return byItem;
+  }
+
+  private async toEnrichedDto(row: WorkItem): Promise<WorkItemResponseDto> {
+    const names = await this.enrichNames([row]);
+    return toWorkItemDto(row, names.get(row.id));
   }
 
   /**

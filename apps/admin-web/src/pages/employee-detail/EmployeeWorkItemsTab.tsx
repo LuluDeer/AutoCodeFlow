@@ -4,9 +4,10 @@
  * 数据源 `GET /api/employee-work-items?employeeId=...`（ADMIN-only、分页）。
  * 本切片只读：不提供创建 / 状态迁移入口（P1.5 设计锁未要求本轮做操作面）。
  *
- * 列口径（任务书 P3-UI）：
- *   - 工作项 ID：短 id + Tooltip 全 id；
- *   - 业务对象：短 id（后端读模型暂无业务对象名称，不伪造名称）；
+ * 列口径（P1.5 视觉收敛）：
+ *   - 工作项：acceptanceCriteria 首个可显示字符串摘要（≤80 字，Tooltip 全文），
+ *     无摘要回退短 id + Tooltip 全 id；次行显示员工 / 分身名称（缺失为 —，不伪造姓名）；
+ *   - 业务对象：优先 businessObjectName（title 为全名），缺失回退短 id + Tooltip 全 id；
  *   - 状态：八状态 Tag 颜色映射；
  *   - 优先级 / dedupeKey / SLA（slaExpired 红标）/ 创建时间。
  */
@@ -33,6 +34,8 @@ const { Text } = Typography;
 /** 默认分页 20；可选档位封顶 100（后端上限）。 */
 const DEFAULT_PAGE_SIZE = 20;
 const PAGE_SIZE_OPTIONS = [20, 50, 100];
+/** 摘要首行最大显示长度；超出截到 79 字 + 省略号，Tooltip 给全文。 */
+const SUMMARY_MAX_LENGTH = 80;
 
 /**
  * 工作项状态 Tag 颜色映射。
@@ -82,9 +85,42 @@ function shortWorkItemId(id: string): string {
 function ShortId({ id, testId }: { id: string; testId: string }) {
   return (
     <Tooltip title={id}>
-      <span data-testid={testId}>{shortWorkItemId(id)}</span>
+      <span data-testid={testId} title={id}>
+        {shortWorkItemId(id)}
+      </span>
     </Tooltip>
   );
+}
+
+/** 只读展示名：空白视作缺失，绝不拿 id 冒充姓名。 */
+function displayName(name: string | null | undefined): string | null {
+  const trimmed = name?.trim();
+  return trimmed ? trimmed : null;
+}
+
+/**
+ * 从 acceptanceCriteria 取第一个可显示字符串：对象 / 数组按插入序浅递归，
+ * 跳过空串；JSON 对象本身不参与渲染。
+ */
+function firstDisplayableString(value: unknown, depth = 0): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  if (depth >= 4 || value === null || typeof value !== 'object') return null;
+  const entries = Array.isArray(value) ? value : Object.values(value);
+  for (const entry of entries) {
+    const found = firstDisplayableString(entry, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** 摘要首行：≤80 字，超出用省略号，原文交给 Tooltip。 */
+function truncateSummary(text: string): string {
+  return text.length > SUMMARY_MAX_LENGTH
+    ? `${text.slice(0, SUMMARY_MAX_LENGTH - 1)}…`
+    : text;
 }
 
 export interface EmployeeWorkItemsTabProps {
@@ -150,19 +186,47 @@ export default function EmployeeWorkItemsTab({
       title: t('empDetail.workItems.col.id'),
       dataIndex: 'id',
       key: 'id',
-      width: 170,
-      render: (value: string) => (
-        <ShortId id={value} testId="work-item-id" />
-      ),
+      width: 240,
+      render: (value: string, row: WorkItem) => {
+        const summary = firstDisplayableString(row.acceptanceCriteria);
+        return (
+          <Space orientation="vertical" size={0}>
+            {summary ? (
+              <Tooltip title={summary}>
+                <Text data-testid="work-item-summary" title={summary}>
+                  {truncateSummary(summary)}
+                </Text>
+              </Tooltip>
+            ) : (
+              <ShortId id={value} testId="work-item-id" />
+            )}
+            <Text type="secondary" data-testid="work-item-owner">
+              {t('empDetail.workItems.employee')}:{' '}
+              {displayName(row.employeeName) ?? '—'} ·{' '}
+              {t('empDetail.workItems.clone')}:{' '}
+              {displayName(row.cloneOwnerName) ?? '—'}
+            </Text>
+          </Space>
+        );
+      },
     },
     {
       title: t('empDetail.workItems.col.businessObject'),
       dataIndex: 'businessObjectId',
       key: 'businessObjectId',
       width: 170,
-      render: (value: string) => (
-        <ShortId id={value} testId="work-item-business-object" />
-      ),
+      render: (value: string, row: WorkItem) => {
+        const name = displayName(row.businessObjectName);
+        return name ? (
+          <Tooltip title={name}>
+            <span data-testid="work-item-business-object" title={name}>
+              {name}
+            </span>
+          </Tooltip>
+        ) : (
+          <ShortId id={value} testId="work-item-business-object" />
+        );
+      },
     },
     {
       title: t('empDetail.workItems.col.state'),
@@ -288,7 +352,7 @@ export default function EmployeeWorkItemsTab({
           loading={loading}
           dataSource={rows}
           columns={columns}
-          scroll={{ x: 1150 }}
+          scroll={{ x: 1220 }}
           pagination={{
             current: result.page ?? page,
             pageSize,

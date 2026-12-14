@@ -7282,10 +7282,22 @@
             "format": "uuid",
             "type": "string"
           },
+          "businessObjectName": {
+            "description": "业务对象名称（business_object.name；关联缺失 → null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Business object name (business_object.name; null when missing)"
+          },
           "cloneId": {
             "format": "uuid",
             "nullable": true,
             "type": "string"
+          },
+          "cloneOwnerName": {
+            "description": "分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Clone owner username (employee_clone.owner_user_id → users.username; null when missing)"
           },
           "createdAt": {
             "format": "date-time",
@@ -7308,6 +7320,12 @@
           "employeeId": {
             "format": "uuid",
             "type": "string"
+          },
+          "employeeName": {
+            "description": "员工名称（employee.name；关联缺失 → null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Employee name (employee.name; null when missing)"
           },
           "employeeVersionId": {
             "format": "uuid",
@@ -21934,10 +21952,22 @@
             "format": "uuid",
             "type": "string"
           },
+          "businessObjectName": {
+            "description": "业务对象名称（business_object.name；关联缺失 → null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Business object name (business_object.name; null when missing)"
+          },
           "cloneId": {
             "format": "uuid",
             "nullable": true,
             "type": "string"
+          },
+          "cloneOwnerName": {
+            "description": "分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Clone owner username (employee_clone.owner_user_id → users.username; null when missing)"
           },
           "createdAt": {
             "format": "date-time",
@@ -21955,6 +21985,12 @@
           "employeeId": {
             "format": "uuid",
             "type": "string"
+          },
+          "employeeName": {
+            "description": "员工名称（employee.name；关联缺失 → null）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Employee name (employee.name; null when missing)"
           },
           "employeeVersionId": {
             "format": "uuid",

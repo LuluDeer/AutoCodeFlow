@@ -223,6 +223,16 @@ export class WorkItemListQueryDto {
   pageSize?: number = 20;
 }
 
+/**
+ * 名称 enrichment（P1.5 工作项读模型）：三个字段都是只读展示字段，
+ * 由服务层按 work_item 上的 id 批量回填；关联行缺失时保持 null，不伪造名称。
+ */
+export interface WorkItemNameEnrichments {
+  businessObjectName?: string | null;
+  employeeName?: string | null;
+  cloneOwnerName?: string | null;
+}
+
 /** 工作项响应行（列表 / 详情 / 迁移共用）。 */
 export class WorkItemResponseDto {
   @ApiProperty({ format: "uuid" })
@@ -236,6 +246,28 @@ export class WorkItemResponseDto {
 
   @ApiProperty({ format: "uuid" })
   businessObjectId: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description: "业务对象名称（business_object.name；关联缺失 → null）",
+  })
+  businessObjectName: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description: "员工名称（employee.name；关联缺失 → null）",
+  })
+  employeeName: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description:
+      "分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null）",
+  })
+  cloneOwnerName: string | null;
 
   @ApiPropertyOptional({ format: "uuid", nullable: true, type: String })
   parentWorkItemId: string | null;
@@ -305,13 +337,22 @@ export class WorkItemListDto {
   pageSize: number;
 }
 
-/** 实体 → 响应 DTO；SLA 过期由服务端时钟判定，不信任客户端。 */
-export function toWorkItemDto(entity: WorkItem): WorkItemResponseDto {
+/**
+ * 实体 → 响应 DTO；SLA 过期由服务端时钟判定，不信任客户端。
+ * enrichments 放最后且有默认值：旧调用点（含单测）签名不变，未回填时三字段为 null。
+ */
+export function toWorkItemDto(
+  entity: WorkItem,
+  enrichments: WorkItemNameEnrichments = {},
+): WorkItemResponseDto {
   return {
     id: entity.id,
     employeeId: entity.employeeId,
     cloneId: entity.cloneId ?? null,
     businessObjectId: entity.businessObjectId,
+    businessObjectName: enrichments.businessObjectName ?? null,
+    employeeName: enrichments.employeeName ?? null,
+    cloneOwnerName: enrichments.cloneOwnerName ?? null,
     parentWorkItemId: entity.parentWorkItemId ?? null,
     employeeVersionId: entity.employeeVersionId ?? null,
     budgetReservationId: entity.budgetReservationId ?? null,

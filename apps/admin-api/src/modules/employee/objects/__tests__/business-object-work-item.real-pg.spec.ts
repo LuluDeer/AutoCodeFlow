@@ -80,6 +80,7 @@ const describeWithPg = HAS_DB ? describe : describe.skip;
 const RUN = randomUUID().slice(0, 8);
 const SCHEMA = `objects_${RUN}`;
 const OWNER = 201;
+const OWNER2 = 202;
 
 let admin: DataSource;
 let ds: DataSource;
@@ -91,6 +92,8 @@ const fixtures = {
   employeeId: "",
   versionId: "",
   objectId: "",
+  cloneId: "",
+  cloneId2: "",
 };
 
 async function exec(sql: string, params?: unknown[]): Promise<any[]> {
@@ -174,6 +177,9 @@ beforeAll(async () => {
   await exec(`INSERT INTO "users" ("id","username") VALUES ($1,'p2-owner')`, [
     OWNER,
   ]);
+  await exec(`INSERT INTO "users" ("id","username") VALUES ($1,'p2-owner-2')`, [
+    OWNER2,
+  ]);
   fixtures.employeeId = randomUUID();
   fixtures.versionId = randomUUID();
   await exec(
@@ -190,12 +196,28 @@ beforeAll(async () => {
              '{}'::jsonb,NULL,'published',now())`,
     [fixtures.versionId, fixtures.employeeId],
   );
+  fixtures.cloneId = randomUUID();
+  fixtures.cloneId2 = randomUUID();
+  await exec(
+    `INSERT INTO "employee_clone"
+       ("id","employee_id","employee_version_id","owner_user_id","status")
+     VALUES ($1,$2,$3,$4,'active'), ($5,$2,$3,$6,'active')`,
+    [
+      fixtures.cloneId,
+      fixtures.employeeId,
+      fixtures.versionId,
+      OWNER,
+      fixtures.cloneId2,
+      OWNER2,
+    ],
+  );
 
   objects = new BusinessObjectService(ds.getRepository(BusinessObject));
   workItems = new WorkItemService(
     ds.getRepository(WorkItem),
     ds.getRepository(Employee),
     objects,
+    ds,
   );
   const created = await objects.create({
     objectType: "customer",
@@ -382,6 +404,84 @@ describeWithPg("P2-A 业务对象 + 工作项（真实 PG）", () => {
     );
     expect(raw[0].state).toBe("blocked");
     expect(raw[0].sla_at).not.toBeNull();
+  });
+
+  it("P1.5 读模型：list/get/create 三字段与 DB 真值一致，缺 clone → null", async () => {
+    const named = await objects.create({
+      objectType: "customer",
+      externalRef: `C-P15-${RUN}`,
+      name: "P15 读模型对象",
+      ownerUserId: OWNER,
+    });
+    const [withOwnerA, withOwnerB, noClone] = await Promise.all([
+      workItems.create({
+        employeeId: fixtures.employeeId,
+        businessObjectId: named.id,
+        cloneId: fixtures.cloneId,
+        dedupeKey: `p15:read:a:${RUN}`,
+      }),
+      workItems.create({
+        employeeId: fixtures.employeeId,
+        businessObjectId: fixtures.objectId,
+        cloneId: fixtures.cloneId2,
+        dedupeKey: `p15:read:b:${RUN}`,
+      }),
+      workItems.create({
+        employeeId: fixtures.employeeId,
+        businessObjectId: fixtures.objectId,
+        dedupeKey: `p15:read:none:${RUN}`,
+      }),
+    ]);
+    const created = [withOwnerA, withOwnerB, noClone];
+    const ids = created.map((row) => row.row.id);
+
+    const truth = await exec(
+      `SELECT w."id", b."name" AS "businessObjectName",
+              e."name" AS "employeeName", u."username" AS "cloneOwnerName"
+         FROM "work_item" w
+         JOIN "business_object" b ON b."id" = w."business_object_id"
+         JOIN "employee" e ON e."id" = w."employee_id"
+         LEFT JOIN "employee_clone" c ON c."id" = w."clone_id"
+         LEFT JOIN "users" u ON u."id" = c."owner_user_id"
+        WHERE w."id" = ANY($1::uuid[])`,
+      [ids],
+    );
+    expect(truth).toHaveLength(3);
+    const byId = new Map(truth.map((row) => [row.id, row]));
+
+    // create 响应：三字段来自真实 name / username，而非 id。
+    expect(withOwnerA.row).toMatchObject({
+      businessObjectName: "P15 读模型对象",
+      employeeName: "对象小美",
+      cloneOwnerName: "p2-owner",
+    });
+    expect(withOwnerB.row).toMatchObject({
+      employeeName: "对象小美",
+      cloneOwnerName: "p2-owner-2",
+    });
+    expect(noClone.row.cloneOwnerName).toBeNull();
+
+    for (const item of created) {
+      const expected = byId.get(item.row.id);
+      expect(item.row.businessObjectName).toBe(expected.businessObjectName);
+      expect(item.row.employeeName).toBe(expected.employeeName);
+      expect(item.row.cloneOwnerName).toBe(expected.cloneOwnerName);
+
+      const detail = await workItems.get(item.row.id);
+      expect(detail.businessObjectName).toBe(expected.businessObjectName);
+      expect(detail.employeeName).toBe(expected.employeeName);
+      expect(detail.cloneOwnerName).toBe(expected.cloneOwnerName);
+    }
+
+    const list = await workItems.list({ page: 1, pageSize: 100 });
+    for (const item of created) {
+      const row = list.data.find((candidate) => candidate.id === item.row.id);
+      expect(row).toBeDefined();
+      const expected = byId.get(item.row.id);
+      expect(row!.businessObjectName).toBe(expected.businessObjectName);
+      expect(row!.employeeName).toBe(expected.employeeName);
+      expect(row!.cloneOwnerName).toBe(expected.cloneOwnerName);
+    }
   });
 
   it("迁移 233：down×2 / up×2 可重复执行（逆序拆索引/表）", async () => {

@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · P1.5 工作项读模型第一批）
+
+- **范围**。按 [P1.5 读模型任务书](plan/employee-work-item-readmodel-p15-tasks.md) 补 `WorkItemResponseDto.businessObjectName / employeeName / cloneOwnerName`，并让中台工作项 Tab 用真实名称替代 UUID 短码。最高达到**组件单测 + 真 PG 服务层**（无浏览器）。
+- **后端**：list/get/create（含 dedupe 与 23505 回读）按 id 集合批量回填三字段：业务对象一次 `find(IN)`、员工一次 `find(IN)`、clone→owner→username 一条 JOIN 裸 SQL；无 clone/关联缺失 → null；构造器新增可选 DataSource（4 参，≤5）。零新码/审计/迁移。
+- **前端**：业务对象列有名称显示名称（title/Tooltip 全名）、否则短 id；工作项主列从 `acceptanceCriteria` 取第一个字符串作摘要（≤80 字 + 全文 Tooltip），次行「员工 / 分身」用真实名称，缺失只显示 em dash，绝不拿 UUID 冒充姓名；三态/分页/SLA/键盘保持。i18n 新增 2 组 zh/en 成对 key。
+- **验证**：work-item 真 PG **45/45**、组件 **13/13**（工作项 Tab）、employee-detail 相关 **18/18**；`make check` **7/7**、`check:precommit` **4/4**、生成链 OpenAPI **373 路径**、错误码 511、迁移 196。
+- **残余**：完整 P1.5 驾驶舱未实现；读模型未做物化视图；HTTP 传输层未单独立断言（service 进程内已验）；浏览器/真机未覆盖。
+- **下一优先级**：P1.5 驾驶舱四面板与响应式 → 会话压缩/归档 → 配额/预算/记忆四域前端 UI → 自动 reserve 与成本计量。
+
+---
+
 ## 本次交接（2026-12-14 · Phase 2 四域记忆 role / task 完整实现）
 
 - **范围**。按 [四域记忆任务书](plan/employee-memory-four-domains-p2-tasks.md)（D-17 / D-22）补 `role`（岗位共享只读）与 `task`（线程级 TTL）两域；private/team 已交付不重做。最高达到**真 PG + 真 Nest HTTP**（L3）；无 UI。零新表/零新错误码/零新审计动作。

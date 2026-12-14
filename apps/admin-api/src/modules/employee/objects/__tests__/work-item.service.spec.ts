@@ -5,6 +5,7 @@ import { makeFakeRepo } from "./fake-repository";
 const EMP = "11111111-1111-4111-8111-111111111111";
 const OTHER_EMP = "99999999-9999-4999-8999-999999999999";
 const OBJ_ID = "22222222-2222-4222-8222-222222222222";
+const EMP_NAME = "对象小美";
 const PAST = "2020-01-01T00:00:00.000Z";
 const FUTURE = "2099-01-01T00:00:00.000Z";
 
@@ -39,7 +40,14 @@ const ITEM = {
   updatedAt: new Date("2026-12-14T00:00:00Z"),
 };
 
-function makeService(items: any[] = [], objects: any[] = [{ ...OBJECT }]) {
+function makeService(
+  items: any[] = [],
+  objects: any[] = [{ ...OBJECT }],
+  enrich: {
+    employees?: any[];
+    cloneOwners?: { cloneId: string; username: string }[];
+  } = {},
+) {
   const itemRepo = makeFakeRepo(items, {
     unique: (row, all) =>
       row.dedupeKey &&
@@ -67,14 +75,35 @@ function makeService(items: any[] = [], objects: any[] = [{ ...OBJECT }]) {
     findOne: jest.fn(async ({ where }: any) =>
       where.id === EMP ? { id: EMP } : null,
     ),
+    find: jest.fn(async ({ where }: any) => {
+      const ids: string[] = where?.id?.value ?? [];
+      return (enrich.employees ?? [{ id: EMP, name: EMP_NAME }]).filter(
+        (employee) => ids.includes(employee.id),
+      );
+    }),
+  };
+  // BusinessObject 走 dataSource.getRepository；clone→owner 走一条 JOIN 查询。
+  (objectRepo as any).find = jest.fn(async ({ where }: any) => {
+    const ids: string[] = where?.id?.value ?? [];
+    return objects.filter((object) => ids.includes(object.id));
+  });
+  const dataSource = {
+    getRepository: jest.fn(() => objectRepo),
+    query: jest.fn(async (_sql: string, params: any[]) => {
+      const ids: string[] = params?.[0] ?? [];
+      return (enrich.cloneOwners ?? []).filter((owner) =>
+        ids.includes(owner.cloneId),
+      );
+    }),
   };
   const businessObjects = new BusinessObjectService(objectRepo as never);
   const service = new WorkItemService(
     itemRepo as never,
     employeeRepo as never,
     businessObjects,
+    dataSource as never,
   );
-  return { service, itemRepo, objectRepo, employeeRepo };
+  return { service, itemRepo, objectRepo, employeeRepo, dataSource };
 }
 
 async function expectAppError(
@@ -332,6 +361,113 @@ describe("WorkItemService", () => {
     it("详情不存在 → 404", async () => {
       const { service } = makeService();
       await expectAppError(service.get("missing"), "WORK_ITEM_NOT_FOUND");
+    });
+  });
+
+  describe("读模型三字段（P1.5）", () => {
+    const OBJ2 = "22222222-2222-4222-8222-222222222223";
+    const CLONE_A = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const CLONE_B = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const OBJECTS = [
+      { ...OBJECT },
+      { ...OBJECT, id: OBJ2, name: "读模型对象" },
+    ];
+    const ENRICH = {
+      employees: [{ id: EMP, name: EMP_NAME }],
+      cloneOwners: [
+        { cloneId: CLONE_A, username: "alice" },
+        { cloneId: CLONE_B, username: "bob" },
+      ],
+    };
+
+    it("list / get / create 回填三字段，clone 经 owner_user_id 取 username", async () => {
+      const { service } = makeService(
+        [
+          { ...ITEM, id: "wi-a", cloneId: CLONE_A },
+          { ...ITEM, id: "wi-b", cloneId: CLONE_B, businessObjectId: OBJ2 },
+        ],
+        OBJECTS,
+        ENRICH,
+      );
+      const list = await service.list({ page: 1, pageSize: 20 });
+      expect(
+        list.data.map((row) => [
+          row.businessObjectName,
+          row.employeeName,
+          row.cloneOwnerName,
+        ]),
+      ).toEqual([
+        ["读模型对象", EMP_NAME, "bob"],
+        ["张三", EMP_NAME, "alice"],
+      ]);
+      expect(await service.get("wi-b")).toMatchObject({
+        businessObjectName: "读模型对象",
+        employeeName: EMP_NAME,
+        cloneOwnerName: "bob",
+      });
+      const created = await service.create({
+        employeeId: EMP,
+        businessObjectId: OBJ_ID,
+        cloneId: CLONE_A,
+        dedupeKey: "p15:create",
+      });
+      expect(created.row).toMatchObject({
+        businessObjectName: "张三",
+        employeeName: EMP_NAME,
+        cloneOwnerName: "alice",
+      });
+    });
+
+    it("关联行缺失 / cloneId=null → 字段 null，不抛错", async () => {
+      const { service } = makeService(
+        [
+          {
+            ...ITEM,
+            id: "wi-missing",
+            employeeId: OTHER_EMP,
+            businessObjectId: "33333333-3333-4333-8333-333333333333",
+            cloneId: CLONE_A,
+          },
+          { ...ITEM, id: "wi-no-clone", cloneId: null },
+        ],
+        OBJECTS,
+        { employees: [{ id: EMP, name: EMP_NAME }], cloneOwners: [] },
+      );
+      const missing = await service.get("wi-missing");
+      expect(missing).toMatchObject({
+        businessObjectName: null,
+        employeeName: null,
+        cloneOwnerName: null,
+      });
+      const noClone = await service.get("wi-no-clone");
+      expect(noClone.cloneOwnerName).toBeNull();
+      expect(noClone.businessObjectName).toBe("张三");
+      expect(noClone.employeeName).toBe(EMP_NAME);
+    });
+
+    it("批量查询固定 3 次（object / employee / clone+user），不随行数增长", async () => {
+      async function countQueries(rows: number) {
+        const items = Array.from({ length: rows }, (_, index) => ({
+          ...ITEM,
+          id: `wi-${index}`,
+          cloneId: CLONE_A,
+        }));
+        const { service, objectRepo, employeeRepo, dataSource } = makeService(
+          items,
+          OBJECTS,
+          ENRICH,
+        );
+        await service.list({ page: 1, pageSize: 100 });
+        return {
+          objects: (objectRepo as any).find.mock.calls.length,
+          employees: employeeRepo.find.mock.calls.length,
+          cloneOwners: dataSource.query.mock.calls.length,
+        };
+      }
+      const one = await countQueries(1);
+      const many = await countQueries(12);
+      expect(one).toEqual({ objects: 1, employees: 1, cloneOwners: 1 });
+      expect(many).toEqual(one);
     });
   });
 });

@@ -1510,6 +1510,18 @@ parentWorkItemId?, employeeVersionId?, policyVersion?, source?, acceptanceCriter
 priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
 `objectType/externalRef` 取或建对象；两者都缺 → 400 `VALIDATION_FAILED`。
 
+工作项响应（列表 / 详情 / 创建，含 `CreateWorkItemResponseDto`）额外带三个
+只读名称字段，均为 `string | null`，关联行缺失时为 `null`（不返回 UUID 冒充名称）：
+
+| 字段 | 来源 |
+| --- | --- |
+| `businessObjectName` | `business_object.name`，按 `work_item.business_object_id` |
+| `employeeName` | `employee.name`，按 `work_item.employee_id` |
+| `cloneOwnerName` | `employee_clone.owner_user_id → users.username`，按 `work_item.clone_id`；`cloneId` 为空时为 `null` |
+
+三个字段由服务端按返回行的 id 集合批量回填（业务对象、员工、分身属主各一次
+`IN` 查询），查询次数不随返回行数增长；不新增过滤参数，也不改变写面语义。
+
 ## Employee Grade & Org — 级别与组织基础（P3-A）
 
 `employee.manager_id`（直接主管，自关联 `employee.id`、`ON DELETE SET NULL`）与

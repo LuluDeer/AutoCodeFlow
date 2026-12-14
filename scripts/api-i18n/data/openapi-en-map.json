@@ -2695,5 +2695,8 @@
   "ADMIN 写一条岗位共享记忆（仅 public/internal）": "ADMIN writes one role-shared memory (public/internal only)",
   "当前用户本人线程的任务记忆（threadId?/q?，TTL 过期不可见）": "Task memory of the current user's own threads (threadId?/q?, expired TTL invisible)",
   "只看指定线程": "Only the specified thread",
-  "写一条线程级 TTL 任务记忆（仅本人线程）": "Write one thread-scoped TTL task memory (own threads only)"
+  "写一条线程级 TTL 任务记忆（仅本人线程）": "Write one thread-scoped TTL task memory (own threads only)",
+  "业务对象名称（business_object.name；关联缺失 → null）": "Business object name (business_object.name; null when missing)",
+  "员工名称（employee.name；关联缺失 → null）": "Employee name (employee.name; null when missing)",
+  "分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null）": "Clone owner username (employee_clone.owner_user_id → users.username; null when missing)"
 }

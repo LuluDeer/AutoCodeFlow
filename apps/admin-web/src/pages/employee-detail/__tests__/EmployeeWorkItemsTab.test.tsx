@@ -47,6 +47,9 @@ function workItem(overrides: Partial<WorkItem> = {}): WorkItem {
     id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     employeeId: 'emp-1',
     businessObjectId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    businessObjectName: null,
+    employeeName: null,
+    cloneOwnerName: null,
     state: 'created',
     priority: 0,
     dedupeKey: null,
@@ -112,6 +115,86 @@ describe('EmployeeWorkItemsTab（P3-UI · 工作项只读）', () => {
     expect(screen.getByText('运行中')).toBeTruthy();
     expect(screen.getAllByText('7').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/2026/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('读模型：有名称时业务对象 / 员工 / 分身显示真实名称，title 给全名', async () => {
+    mockedList.mockResolvedValue(
+      pageOf([
+        workItem({
+          businessObjectName: '季度招聘方案',
+          employeeName: '小语',
+          cloneOwnerName: 'alice',
+        }),
+      ]),
+    );
+
+    render(<EmployeeWorkItemsTab employeeId="emp-1" />);
+
+    const object = await screen.findByTestId('work-item-business-object');
+    expect(object.textContent).toBe('季度招聘方案');
+    expect(object.getAttribute('title')).toBe('季度招聘方案');
+
+    expect(screen.getByTestId('work-item-owner').textContent).toContain('小语');
+    expect(screen.getByTestId('work-item-owner').textContent).toContain('alice');
+  });
+
+  it('读模型：无名称时业务对象回退短 id + 全 id title，员工 / 分身显示 —', async () => {
+    mockedList.mockResolvedValue(pageOf([workItem()]));
+
+    render(<EmployeeWorkItemsTab employeeId="emp-1" />);
+
+    const object = await screen.findByTestId('work-item-business-object');
+    expect(object.textContent).toBe('bbbbbbbb…bbbb');
+    expect(object.getAttribute('title')).toBe(
+      'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    );
+
+    const owner = screen.getByTestId('work-item-owner').textContent ?? '';
+    expect(owner).toContain('员工: —');
+    expect(owner).toContain('分身: —');
+    expect(owner).not.toMatch(/aaaaaaaa-|bbbbbbbb-/);
+  });
+
+  it('摘要：acceptanceCriteria 首个字符串 ≤80 字，超出省略且 title 保留全文', async () => {
+    const longText = '验收标准'.repeat(40);
+    mockedList.mockResolvedValue(
+      pageOf([
+        workItem({
+          acceptanceCriteria: {
+            ignoredNumber: 1,
+            payload: { note: longText, fallback: '不应显示的第二串' },
+          },
+        }),
+      ]),
+    );
+
+    render(<EmployeeWorkItemsTab employeeId="emp-1" />);
+
+    const summary = await screen.findByTestId('work-item-summary');
+    expect(summary.textContent).toBe(`${longText.slice(0, 79)}…`);
+    expect(summary.textContent?.length).toBe(80);
+    expect(summary.getAttribute('title')).toBe(longText);
+    expect(screen.queryByText('不应显示的第二串')).toBeNull();
+    expect(screen.queryByText(/\[object Object\]/)).toBeNull();
+  });
+
+  it('摘要：无可显示字符串时回退既有短 id，不渲染 JSON 对象', async () => {
+    mockedList.mockResolvedValue(
+      pageOf([
+        workItem({
+          acceptanceCriteria: { count: 3, nested: { done: true }, blank: '   ' },
+        }),
+      ]),
+    );
+
+    render(<EmployeeWorkItemsTab employeeId="emp-1" />);
+
+    expect(await screen.findByTestId('work-item-id')).toBeTruthy();
+    expect(screen.getByTestId('work-item-id').textContent).toBe(
+      'aaaaaaaa…aaaa',
+    );
+    expect(screen.queryByTestId('work-item-summary')).toBeNull();
+    expect(screen.queryByText(/\[object Object\]/)).toBeNull();
   });
 
   it('状态 Tag 映射：八状态颜色与文案逐项对应', async () => {

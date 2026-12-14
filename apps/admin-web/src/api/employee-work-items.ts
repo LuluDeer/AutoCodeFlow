@@ -5,8 +5,9 @@ import { client } from './client';
  * 工作项（P2-A）前端契约。
  *
  * 字段口径全部从生成的 OpenAPI 合同派生（ARCH-23 单事实源）：
- * `WorkItemResponseDto` 当前只有 `businessObjectId`（没有对象名 / 员工名 /
- * 分身名），读面不得把 UUID 伪造成名称。
+ * `WorkItemResponseDto` 含 `businessObjectId` 与只读展示字段
+ * `businessObjectName` / `employeeName` / `cloneOwnerName`（关联缺失为 null）；
+ * 读面不得把 UUID 伪造成名称，缺失时回退短 id + Tooltip。
  */
 
 /** GET /api/employee-work-items 一行。 */

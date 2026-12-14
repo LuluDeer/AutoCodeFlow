@@ -9514,8 +9514,12 @@ export interface components {
             budgetReservationId?: string | null;
             /** Format: uuid */
             businessObjectId: string;
+            /** @description 业务对象名称（business_object.name；关联缺失 → null） */
+            businessObjectName?: string | null;
             /** Format: uuid */
             cloneId?: string | null;
+            /** @description 分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null） */
+            cloneOwnerName?: string | null;
             /** Format: date-time */
             createdAt: string;
             dedupeKey?: string | null;
@@ -9525,6 +9529,8 @@ export interface components {
             dueAt?: string | null;
             /** Format: uuid */
             employeeId: string;
+            /** @description 员工名称（employee.name；关联缺失 → null） */
+            employeeName?: string | null;
             /** Format: uuid */
             employeeVersionId?: string | null;
             /** Format: uuid */
@@ -14870,8 +14876,12 @@ export interface components {
             budgetReservationId?: string | null;
             /** Format: uuid */
             businessObjectId: string;
+            /** @description 业务对象名称（business_object.name；关联缺失 → null） */
+            businessObjectName?: string | null;
             /** Format: uuid */
             cloneId?: string | null;
+            /** @description 分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null） */
+            cloneOwnerName?: string | null;
             /** Format: date-time */
             createdAt: string;
             dedupeKey?: string | null;
@@ -14879,6 +14889,8 @@ export interface components {
             dueAt?: string | null;
             /** Format: uuid */
             employeeId: string;
+            /** @description 员工名称（employee.name；关联缺失 → null） */
+            employeeName?: string | null;
             /** Format: uuid */
             employeeVersionId?: string | null;
             /** Format: uuid */

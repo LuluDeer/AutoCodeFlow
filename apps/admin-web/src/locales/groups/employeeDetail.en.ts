@@ -372,6 +372,8 @@ export default {
   'empDetail.workItems.col.dedupeKey': 'Dedupe key',
   'empDetail.workItems.col.sla': 'SLA',
   'empDetail.workItems.col.createdAt': 'Created at',
+  'empDetail.workItems.employee': 'Employee',
+  'empDetail.workItems.clone': 'Clone',
   'empDetail.workItems.empty': 'This employee has no work items yet; work items are generated automatically during runs.',
   'empDetail.workItems.loadFail': 'Failed to load work items',
   'empDetail.workItems.total': '{{total}} total',

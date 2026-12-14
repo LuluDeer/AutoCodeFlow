@@ -372,6 +372,8 @@ export default {
   'empDetail.workItems.col.dedupeKey': '去重键',
   'empDetail.workItems.col.sla': 'SLA',
   'empDetail.workItems.col.createdAt': '创建时间',
+  'empDetail.workItems.employee': '员工',
+  'empDetail.workItems.clone': '分身',
   'empDetail.workItems.empty': '该员工暂无工作项；工作项由员工运行自动产生。',
   'empDetail.workItems.loadFail': '工作项加载失败',
   'empDetail.workItems.total': '共 {{total}} 条',
