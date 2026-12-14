@@ -14275,6 +14275,93 @@
         ],
         "type": "object"
       },
+      "ForkChildDto": {
+        "properties": {
+          "budgetRu": {
+            "description": "父预算分配切给本分支的 RU（>0）",
+            "type": "object",
+            "x-i18n-en": "RU sliced from the parent budget allocation for this branch (>0)"
+          },
+          "businessObjectId": {
+            "description": "子工作项挂载的业务对象 id",
+            "type": "string",
+            "x-i18n-en": "Business object id the child work item attaches to"
+          },
+          "cloneId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "dedupeKey": {
+            "description": "子工作项/节点幂等键片段",
+            "type": "string",
+            "x-i18n-en": "Idempotency-key fragment for the child work item/node"
+          },
+          "employeeId": {
+            "description": "子分支员工 id",
+            "type": "string",
+            "x-i18n-en": "Employee id of the child branch"
+          },
+          "grantSnapshot": {
+            "description": "授权快照（必须为父 grant 子集）",
+            "type": "object",
+            "x-i18n-en": "Grant snapshot (must be a subset of the parent grant)"
+          },
+          "memoryVersion": {
+            "description": "记忆版本（快照层，非空）",
+            "type": "string",
+            "x-i18n-en": "Memory version (snapshot layer, non-empty)"
+          },
+          "messageIds": {
+            "description": "快照消息 id 列表（非空）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Snapshot message id list (non-empty)"
+          },
+          "nodeId": {
+            "description": "子分支的编排节点 id",
+            "type": "string",
+            "x-i18n-en": "Orchestration node id of the child branch"
+          },
+          "policyVersion": {
+            "description": "策略版本（必须与父快照一致）",
+            "type": "string",
+            "x-i18n-en": "Policy version (must match the parent snapshot)"
+          }
+        },
+        "required": [
+          "nodeId",
+          "employeeId",
+          "businessObjectId",
+          "messageIds",
+          "memoryVersion",
+          "policyVersion",
+          "grantSnapshot",
+          "budgetRu"
+        ],
+        "type": "object"
+      },
+      "ForkDto": {
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/ForkChildDto"
+            },
+            "type": "array"
+          },
+          "runId": {
+            "description": "父运行 id（必须与 nodeRunId 同属一条 run）",
+            "type": "string",
+            "x-i18n-en": "Parent run id (must belong to the same run as nodeRunId)"
+          }
+        },
+        "required": [
+          "runId",
+          "children"
+        ],
+        "type": "object"
+      },
       "GitRollbackResponseDto": {
         "properties": {
           "execution": {
@@ -15042,6 +15129,40 @@
           "triggerType",
           "runtime",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "InterventionBodyDto": {
+        "properties": {
+          "expectedFencingToken": {
+            "description": "旧 holder 的 fencing token（接管/重试/改派必填）",
+            "type": "string",
+            "x-i18n-en": "Old holder's fencing token (required for takeover/retry/reassign)"
+          },
+          "idempotencyKey": {
+            "description": "同一键重复提交返回原干预行，不产生第二行副作用",
+            "type": "string",
+            "x-i18n-en": "Repeating the same key returns the original intervention row with no second side effect"
+          },
+          "nodeRunId": {
+            "description": "节点实例 id；省略时取 run 内首个在途节点",
+            "type": "string",
+            "x-i18n-en": "Node-run id; defaults to the first in-flight node of the run"
+          },
+          "reason": {
+            "description": "干预理由（必填，审计留痕）",
+            "type": "string",
+            "x-i18n-en": "Intervention reason (required, recorded in audit)"
+          },
+          "runId": {
+            "description": "run id；节点路由可省略，由 nodeRunId 反查",
+            "type": "string",
+            "x-i18n-en": "Run id; may be omitted on node routes and resolved from nodeRunId"
+          }
+        },
+        "required": [
+          "reason",
+          "idempotencyKey"
         ],
         "type": "object"
       },
@@ -17881,6 +18002,50 @@
         },
         "type": "object"
       },
+      "ReassignBodyDto": {
+        "properties": {
+          "expectedFencingToken": {
+            "description": "旧 holder 的 fencing token（接管/重试/改派必填）",
+            "type": "string",
+            "x-i18n-en": "Old holder's fencing token (required for takeover/retry/reassign)"
+          },
+          "idempotencyKey": {
+            "description": "同一键重复提交返回原干预行，不产生第二行副作用",
+            "type": "string",
+            "x-i18n-en": "Repeating the same key returns the original intervention row with no second side effect"
+          },
+          "nodeRunId": {
+            "description": "节点实例 id；省略时取 run 内首个在途节点",
+            "type": "string",
+            "x-i18n-en": "Node-run id; defaults to the first in-flight node of the run"
+          },
+          "reason": {
+            "description": "干预理由（必填，审计留痕）",
+            "type": "string",
+            "x-i18n-en": "Intervention reason (required, recorded in audit)"
+          },
+          "runId": {
+            "description": "run id；节点路由可省略，由 nodeRunId 反查",
+            "type": "string",
+            "x-i18n-en": "Run id; may be omitted on node routes and resolved from nodeRunId"
+          },
+          "toCloneId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "toEmployeeId": {
+            "description": "目标员工 id（不得跨级提权）",
+            "type": "string",
+            "x-i18n-en": "Target employee id (no cross-level privilege escalation)"
+          }
+        },
+        "required": [
+          "reason",
+          "idempotencyKey",
+          "toEmployeeId"
+        ],
+        "type": "object"
+      },
       "RefreshTokenDto": {
         "properties": {
           "refreshToken": {
@@ -18108,6 +18273,25 @@
         },
         "required": [
           "ok"
+        ],
+        "type": "object"
+      },
+      "ReportResultDto": {
+        "properties": {
+          "idempotencyKey": {
+            "description": "同一节点结果只判定/触发下游一次",
+            "type": "string",
+            "x-i18n-en": "A node result is judged and triggers downstream only once"
+          },
+          "result": {
+            "description": "分支结果（span 只记键名）",
+            "type": "object",
+            "x-i18n-en": "Branch result (span records key names only)"
+          }
+        },
+        "required": [
+          "result",
+          "idempotencyKey"
         ],
         "type": "object"
       },
@@ -40789,6 +40973,270 @@
         ],
         "x-i18n-en": {
           "summary": "Query cross-run spans by traceId (P4-A is read-only)"
+        }
+      }
+    },
+    "/orchestration/nodes/{nodeRunId}/fork": {
+      "post": {
+        "operationId": "OrchestrationJoinController_fork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "409": {
+            "description": "ORCH_FORK_SNAPSHOT_INVALID (422)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "四层快照校验 + 预算逐层预留 + 子分支整批创建",
+        "tags": [
+          "OrchestrationJoin"
+        ],
+        "x-i18n-en": {
+          "summary": "Four-layer snapshot validation + per-layer budget reservation + all-or-nothing child creation"
+        }
+      }
+    },
+    "/orchestration/nodes/{nodeRunId}/reassign": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_reassign",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "改派：重算授权收窄；同/更低权限，跨级提权 409",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Reassign: recompute narrowed grant; same/lower permission only, escalation returns 409"
+        }
+      }
+    },
+    "/orchestration/nodes/{nodeRunId}/report-result": {
+      "post": {
+        "operationId": "OrchestrationJoinController_reportResult",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportResultDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "409": {
+            "description": "ORCH_BRAIN_DECISION_REQUIRED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "分支结果上报：幂等 join 判定 + merge_decision",
+        "tags": [
+          "OrchestrationJoin"
+        ],
+        "x-i18n-en": {
+          "summary": "Report a branch result: idempotent join judgement + merge_decision"
+        }
+      }
+    },
+    "/orchestration/nodes/{nodeRunId}/retry": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_retry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterventionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "只重跑失败节点：新 attempt + 新 fencing token",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Retry only the failed node: new attempt + new fencing token"
+        }
+      }
+    },
+    "/orchestration/nodes/{nodeRunId}/takeover": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_takeover",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterventionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "人工接管：旧 holder 被 fencing，state=taken_over",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Human takeover: old holder is fenced, state=taken_over"
+        }
+      }
+    },
+    "/orchestration/runs/{runId}/pause": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_pause",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterventionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "ORCH_INTERVENTION_ALREADY_RESOLVED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "暂停运行：停派发，保留已提交结果与检查点",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Pause a run: stop dispatch, keep committed results and checkpoints"
         }
       }
     },

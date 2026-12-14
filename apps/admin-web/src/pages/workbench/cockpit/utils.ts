@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import type { DecisionStatus } from '../../../api/employee-decisions';
 import type { WorkItemState } from '../../../api/employee-work-items';
 import type { Employee } from '../../../api/employees';
-import type { CockpitSection } from './types';
+import type { CloneStatus, CockpitSection } from './types';
 
 export function shortId(value: string | null | undefined): string {
   if (!value) return '';
@@ -55,6 +55,27 @@ export function decisionStatusColor(status: DecisionStatus): string {
     default:
       return 'orange';
   }
+}
+
+/** 分身状态文案/颜色：桌面表格与移动卡片共用，避免两处语义漂移。 */
+export function cloneStatusLabel(t: TFunction, status: CloneStatus): string {
+  switch (status) {
+    case 'provisioning':
+      return t('workbench.cockpit.clone.status.provisioning');
+    case 'active':
+      return t('workbench.cockpit.clone.status.active');
+    case 'paused':
+      return t('workbench.cockpit.clone.status.paused');
+    default:
+      return t('workbench.cockpit.clone.status.revoked');
+  }
+}
+
+export function cloneStatusColor(status: CloneStatus): string {
+  if (status === 'active') return 'green';
+  if (status === 'provisioning') return 'blue';
+  if (status === 'paused') return 'orange';
+  return 'default';
 }
 
 export function decisionKindLabel(t: TFunction, kind: string): string {

@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**65** 个 controller 文件，**50** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**67** 个 controller 文件，**51** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -184,6 +184,19 @@ P4-A 只落图定义与 run 实例，不执行节点（节点运行时属 P4-B�
 | POST | `/orchestration-runs` | JWT+ADMIN | 兼容别名（graphId 在 body） |
 | GET | `/orchestration-runs/:id` | JWT | run 状态 + 全部 node_run |
 | GET | `/orchestration-runs/:id/trace` | JWT | 按 traceId 查跨 run span（P4-A 只读不写） |
+
+## P4-B fork/join 与人工干预（orchestration）
+
+写面 ADMIN/USER，细粒度权限在 service；不做 last-write-wins。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration/nodes/:nodeRunId/fork` | JWT | 四层快照 + 预算逐层预留 + 子分支整批创建 |
+| POST | `/orchestration/nodes/:nodeRunId/report-result` | JWT | 分支结果上报：幂等 join 判定 + `merge_decision` |
+| POST | `/orchestration/runs/:runId/pause` | JWT | 暂停运行：停派发，保留已提交结果与检查点 |
+| POST | `/orchestration/nodes/:nodeRunId/retry` | JWT | 只重跑失败节点：新 attempt + 新 fencing token |
+| POST | `/orchestration/nodes/:nodeRunId/reassign` | JWT | 改派：同/更低权限，跨级提权 409 |
+| POST | `/orchestration/nodes/:nodeRunId/takeover` | JWT | 人工接管：旧 holder 被 fencing，`state=taken_over` |
 
 ## P4-B 节点运行与检查点（orchestration-node-runs）
 

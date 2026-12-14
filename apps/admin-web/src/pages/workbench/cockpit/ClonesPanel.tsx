@@ -9,24 +9,17 @@ import { useTranslation } from 'react-i18next';
 import { client } from '../../../api/client';
 import { employeesApi, type Employee } from '../../../api/employees';
 import { listEmployeeDecisions, type EmployeeDecision } from '../../../api/employee-decisions';
+import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useRaceGuard } from '../../../utils/raceGuard';
 import { formatDateTime } from '../../../utils/timeFormat';
+import CloneCards, { CloneActionButtons } from './CloneCards';
 import PanelFrame from './PanelFrame';
-import { displayName, employeeSelectLabel, employeeTitle, shortId } from './utils';
+import type { CloneStatus, EmployeeCloneRow } from './types';
+import {
+  cloneStatusColor, cloneStatusLabel, displayName, employeeSelectLabel, employeeTitle, shortId,
+} from './utils';
 
 const { Text } = Typography;
-
-type CloneStatus = 'provisioning' | 'active' | 'paused' | 'revoked';
-interface EmployeeCloneRow {
-  id: string;
-  employeeId: string;
-  ownerUserId: number;
-  ownerUsername?: string | null;
-  ownerEmail?: string | null;
-  status: CloneStatus;
-  lastActiveAt?: string | null;
-  createdAt: string;
-}
 
 const CLONE_STATUSES: readonly CloneStatus[] = ['provisioning', 'active', 'paused', 'revoked'];
 const STATUS_ORDER: Record<CloneStatus, number> = {
@@ -36,71 +29,24 @@ const STATUS_ORDER: Record<CloneStatus, number> = {
   revoked: 3,
 };
 
-function cloneStatusLabel(t: import('i18next').TFunction, status: CloneStatus): string {
-  switch (status) {
-    case 'provisioning':
-      return t('workbench.cockpit.clone.status.provisioning');
-    case 'active':
-      return t('workbench.cockpit.clone.status.active');
-    case 'paused':
-      return t('workbench.cockpit.clone.status.paused');
-    default:
-      return t('workbench.cockpit.clone.status.revoked');
-  }
-}
-
-function cloneStatusColor(status: CloneStatus): string {
-  if (status === 'active') return 'green';
-  if (status === 'provisioning') return 'blue';
-  if (status === 'paused') return 'orange';
-  return 'default';
-}
-
-type CloneAction = 'pause' | 'resume';
-
-/** 行操作独立成组件：主面板保持单一职责，也便于把 ADMIN 写操作显式收在一处。 */
-function CloneActionButtons({
-  row, busy, onAction,
-}: {
-  row: EmployeeCloneRow;
-  busy: boolean;
-  onAction: (row: EmployeeCloneRow, action: CloneAction) => void;
-}) {
-  const { t } = useTranslation();
-  const nav = useNavigate();
-  const toggle: CloneAction | null = row.status === 'active' || row.status === 'provisioning'
-    ? 'pause'
-    : 'resume';
-  return (
-    <Space size={4} wrap>
-      <Button
-        size="small"
-        data-testid="cockpit-clone-decisions"
-        onClick={() => nav(`/employee-decisions?employeeId=${encodeURIComponent(row.employeeId)}`)}
-      >
-        {t('workbench.cockpit.action.viewDecisions')}
-      </Button>
-      <Button
-        size="small"
-        data-testid="cockpit-clone-detail"
-        onClick={() => nav(`/employees/${encodeURIComponent(row.employeeId)}`)}
-      >
-        {t('workbench.cockpit.action.openEmployee')}
-      </Button>
-      {toggle ? (
-        <Button
-          size="small"
-          loading={busy}
-          data-testid={`cockpit-clone-${toggle}`}
-          onClick={() => onAction(row, toggle)}
-        >
-          {toggle === 'pause'
-            ? t('workbench.cockpit.action.pause')
-            : t('workbench.cockpit.action.resume')}
-        </Button>
-      ) : null}
-    </Space>
-  );
+/** 过滤/排序下沉到模块级：面板函数体不因卡片分支突破体量上限。 */
+function filterAndSortClones(
+  clones: EmployeeCloneRow[] | null, status: string, ownerQuery: string,
+): EmployeeCloneRow[] {
+  const needle = ownerQuery.trim().toLowerCase();
+  const filtered = (clones ?? []).filter((row) => {
+    if (status !== 'all' && row.status !== status) return false;
+    if (!needle) return true;
+    const owner = `${row.ownerUsername ?? ''} ${row.ownerEmail ?? ''}`.toLowerCase();
+    return owner.includes(needle);
+  });
+  return [...filtered].sort((a, b) => {
+    const byStatus = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
+    if (byStatus !== 0) return byStatus;
+    const byActive = Date.parse(b.lastActiveAt ?? '') - Date.parse(a.lastActiveAt ?? '');
+    if (byActive !== 0) return byActive;
+    return (a.ownerUsername ?? '').localeCompare(b.ownerUsername ?? '');
+  });
 }
 
 export interface ClonesPanelProps {
@@ -122,6 +68,7 @@ export default function ClonesPanel({
   const { t } = useTranslation();
   const nav = useNavigate();
   const { token } = theme.useToken();
+  const isMobile = useIsMobile();
   const guard = useRaceGuard();
 
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -179,7 +126,9 @@ export default function ClonesPanel({
   useEffect(() => { void loadEmployees(); }, [refreshKey, loadEmployees]);
   useEffect(() => { void loadClones(); }, [refreshKey, loadClones]);
 
-  const changeCloneStatus = useCallback(async (row: EmployeeCloneRow, action: CloneAction) => {
+  const changeCloneStatus = useCallback(async (
+    row: EmployeeCloneRow, action: 'pause' | 'resume',
+  ) => {
     setBusyClone(row.id);
     setActionError(null);
     try {
@@ -202,22 +151,10 @@ export default function ClonesPanel({
     return counts;
   }, [decisions]);
 
-  const rows = useMemo(() => {
-    const needle = ownerQuery.trim().toLowerCase();
-    const filtered = (clones ?? []).filter((row) => {
-      if (status !== 'all' && row.status !== status) return false;
-      if (!needle) return true;
-      const owner = `${row.ownerUsername ?? ''} ${row.ownerEmail ?? ''}`.toLowerCase();
-      return owner.includes(needle);
-    });
-    return [...filtered].sort((a, b) => {
-      const byStatus = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
-      if (byStatus !== 0) return byStatus;
-      const byActive = Date.parse(b.lastActiveAt ?? '') - Date.parse(a.lastActiveAt ?? '');
-      if (byActive !== 0) return byActive;
-      return (a.ownerUsername ?? '').localeCompare(b.ownerUsername ?? '');
-    });
-  }, [clones, ownerQuery, status]);
+  const rows = useMemo(
+    () => filterAndSortClones(clones, status, ownerQuery),
+    [clones, ownerQuery, status],
+  );
 
   const columns: TableProps<EmployeeCloneRow>['columns'] = [
     {
@@ -403,6 +340,14 @@ export default function ClonesPanel({
           <div style={{ padding: token.padding }}>
             {empty}
           </div>
+        ) : isMobile ? (
+          <CloneCards
+            rows={rows}
+            employeeName={employee?.name ?? shortId(employeeId)}
+            pendingByClone={proposedByClone}
+            busyClone={busyClone}
+            onAction={(target, action) => void changeCloneStatus(target, action)}
+          />
         ) : (
           <Table<EmployeeCloneRow>
             rowKey="id"

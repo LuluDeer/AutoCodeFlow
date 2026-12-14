@@ -281,4 +281,29 @@ export const COMMON_CODES = {
     zh: "节点恢复校验失败，已 fail-closed 升级人工处理",
     en: "Node recovery validation failed; fail-closed escalation applied",
   },
+  ORCH_JOIN_STRATEGY_INVALID: {
+    status: 400,
+    zh: "编排汇合策略非法或与该节点类型不兼容",
+    en: "The join strategy is invalid or incompatible with this node type",
+  },
+  ORCH_FORK_SNAPSHOT_INVALID: {
+    status: 422,
+    zh: "分叉快照缺少上下文/授权/预算切片",
+    en: "The fork snapshot is missing context, grant, or budget slices",
+  },
+  ORCH_INTERVENTION_ALREADY_RESOLVED: {
+    status: 409,
+    zh: "人工干预已处理，同一幂等键返回原结果",
+    en: "The intervention is already resolved; the same idempotency key returns the original result",
+  },
+  ORCH_INTERVENTION_UNAUTHORIZED: {
+    status: 403,
+    zh: "当前用户无权接管该编排节点",
+    en: "The current user is not authorized to take over this orchestration node",
+  },
+  ORCH_BRAIN_DECISION_REQUIRED: {
+    status: 409,
+    zh: "brain 汇合需要先完成主脑裁决",
+    en: "brain join requires a completed brain decision",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

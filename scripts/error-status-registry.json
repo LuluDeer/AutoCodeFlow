@@ -1120,6 +1120,10 @@
           "status": 404
         },
         {
+          "code": "ORCH_BRAIN_DECISION_REQUIRED",
+          "status": 409
+        },
+        {
           "code": "ORCH_BUDGET_REQUIRED",
           "status": 409
         },
@@ -1130,6 +1134,10 @@
         {
           "code": "ORCH_CHECKPOINT_SEQ_CONFLICT",
           "status": 409
+        },
+        {
+          "code": "ORCH_FORK_SNAPSHOT_INVALID",
+          "status": 422
         },
         {
           "code": "ORCH_GRAPH_CYCLE",
@@ -1154,6 +1162,18 @@
         {
           "code": "ORCH_GRAPH_VERSION_MISMATCH",
           "status": 409
+        },
+        {
+          "code": "ORCH_INTERVENTION_ALREADY_RESOLVED",
+          "status": 409
+        },
+        {
+          "code": "ORCH_INTERVENTION_UNAUTHORIZED",
+          "status": 403
+        },
+        {
+          "code": "ORCH_JOIN_STRATEGY_INVALID",
+          "status": 400
         },
         {
           "code": "ORCH_LEASE_REQUIRED",

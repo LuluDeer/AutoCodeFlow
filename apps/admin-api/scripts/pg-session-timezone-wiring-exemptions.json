@@ -431,6 +431,16 @@
       "file": "apps/admin-api/src/modules/orchestration/dispatch/__tests__/dispatch.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "P4-B 节点派发真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 node_run/agent_run/租约行，断言 claim/start/recover，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/join/__tests__/join-intervention.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-B fork/join 与干预真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排与预算行，断言整批回滚/fencing/幂等，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-resilience.helper.ts",
+      "kind": "test-fixture",
+      "reason": "P4-D 韧性 E2E 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排事实行，模拟 app 重建后检查点续跑，不写生产表、不依赖会话时区"
     }
   ]
 }

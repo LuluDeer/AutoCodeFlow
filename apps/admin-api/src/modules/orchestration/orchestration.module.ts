@@ -4,6 +4,9 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { AgentCheckpointService } from "./checkpoint/agent-checkpoint.service";
 import { CheckpointController } from "./checkpoint/checkpoint.controller";
 import { NodeRuntimeService } from "./dispatch/node-runtime.service";
+import { OrchestrationInterventionService } from "./intervention/orchestration-intervention.service";
+import { OrchestrationJoinController } from "./join/orchestration-join.controller";
+import { OrchestrationJoinService } from "./join/orchestration-join.service";
 import { AgentCheckpoint } from "./entities/agent-checkpoint.entity";
 import { AgentRun } from "./entities/agent-run.entity";
 import { EmployeeNode } from "./entities/employee-node.entity";
@@ -16,6 +19,7 @@ import { OrchestrationNodeRun } from "./entities/orchestration-node-run.entity";
 import { OrchestrationRun } from "./entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "./entities/orchestration-trace-span.entity";
 import { OrchestrationGraphController } from "./orchestration-graph.controller";
+import { OrchestrationInterventionController } from "./orchestration-intervention.controller";
 import { OrchestrationNodeRunController } from "./orchestration-node-run.controller";
 import { OrchestrationRunController } from "./orchestration-run.controller";
 import { OrchestrationService } from "./orchestration.service";
@@ -50,8 +54,22 @@ import { OrchestrationService } from "./orchestration.service";
     OrchestrationRunController,
     CheckpointController,
     OrchestrationNodeRunController,
+    OrchestrationJoinController,
+    OrchestrationInterventionController,
   ],
-  providers: [OrchestrationService, AgentCheckpointService, NodeRuntimeService],
-  exports: [OrchestrationService, AgentCheckpointService, NodeRuntimeService],
+  providers: [
+    OrchestrationService,
+    AgentCheckpointService,
+    NodeRuntimeService,
+    OrchestrationJoinService,
+    OrchestrationInterventionService,
+  ],
+  exports: [
+    OrchestrationService,
+    AgentCheckpointService,
+    NodeRuntimeService,
+    OrchestrationJoinService,
+    OrchestrationInterventionService,
+  ],
 })
 export class OrchestrationModule {}

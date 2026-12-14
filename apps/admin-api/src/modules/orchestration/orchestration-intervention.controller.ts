@@ -1,0 +1,118 @@
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
+import {
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiForbiddenResponse,
+  ApiOperation,
+  ApiTags,
+} from "@nestjs/swagger";
+
+import { Roles } from "../../common/decorators/roles.decorator";
+import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
+import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
+import { UserRole } from "../users/entities/user.entity";
+import {
+  actorOf,
+  AuthenticatedRequest,
+  InterventionBodyDto,
+  ReassignBodyDto,
+} from "./intervention/dto/intervention.dto";
+import { OrchestrationInterventionService } from "./intervention/orchestration-intervention.service";
+
+/**
+ * ADR-053 · 人工干预 HTTP 面：角色只是粗门禁，owner/manager/ADMIN 的细粒度
+ * 授权与 fencing 全在 service；类名/路径由 lead 统一注册，本文件不改 module。
+ */
+@ApiTags("OrchestrationIntervention")
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Roles(UserRole.ADMIN, UserRole.USER)
+@Controller("orchestration")
+export class OrchestrationInterventionController {
+  constructor(
+    private readonly interventions: OrchestrationInterventionService,
+  ) {}
+
+  @Post("runs/:runId/pause")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "暂停运行：停派发，保留已提交结果与检查点" })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({ description: "ORCH_INTERVENTION_ALREADY_RESOLVED" })
+  pause(
+    @Param("runId", ParseUuidShapePipe) runId: string,
+    @Body() dto: InterventionBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.pause({
+      ...dto,
+      runId,
+      actor: actorOf(req),
+    });
+  }
+
+  @Post("nodes/:nodeRunId/retry")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "只重跑失败节点：新 attempt + 新 fencing token" })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({
+    description: "RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED",
+  })
+  retry(
+    @Param("nodeRunId", ParseUuidShapePipe) nodeRunId: string,
+    @Body() dto: InterventionBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.retry(this.withNode(dto, nodeRunId, req));
+  }
+
+  @Post("nodes/:nodeRunId/reassign")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "改派：重算授权收窄；同/更低权限，跨级提权 409" })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({
+    description: "ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED",
+  })
+  reassign(
+    @Param("nodeRunId", ParseUuidShapePipe) nodeRunId: string,
+    @Body() dto: ReassignBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.reassign(this.withNode(dto, nodeRunId, req));
+  }
+
+  @Post("nodes/:nodeRunId/takeover")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "人工接管：旧 holder 被 fencing，state=taken_over" })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({
+    description: "RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED",
+  })
+  takeover(
+    @Param("nodeRunId", ParseUuidShapePipe) nodeRunId: string,
+    @Body() dto: InterventionBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.takeover(this.withNode(dto, nodeRunId, req));
+  }
+
+  private withNode(
+    dto: InterventionBodyDto | ReassignBodyDto,
+    nodeRunId: string,
+    req: AuthenticatedRequest,
+  ) {
+    return {
+      ...dto,
+      nodeRunId,
+      actor: actorOf(req),
+    };
+  }
+}

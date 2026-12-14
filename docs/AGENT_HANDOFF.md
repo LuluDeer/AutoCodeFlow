@@ -13,6 +13,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · 第十一批并发：fork/join 与干预 / P4-D 韧性 / 真浏览器验证）
+
+- **范围**。4 个并发 agent：P4-B fork/join + 人工干预写端点、P4-D 韧性与全链路 trace E2E、编排图真浏览器路径、P1.5 四档视口真浏览器验收；验收发现 3 个响应式缺陷后追加 1 个修复 agent。
+- **fork/join**：`OrchestrationJoinService.fork/reportResult`；fork 校验消息 id/记忆版本/政策版本/grant 子集/预算切片四层快照，预算不足整批回滚；结果按 idempotencyKey 只判定一次；join `all/any/brain`（brain 走端口，未注册 adapter 时 409 `ORCH_BRAIN_DECISION_REQUIRED` fail-closed）写 `merge_decision` + `join` span。真 PG **12/12**。
+- **人工干预**：`pause/retry/reassign/takeover` 写 `orchestration_intervention`，owner/manager/ADMIN 权限 + fencing + idempotency_key 唯一；retry 只重跑失败节点，pause 保留已提交结果。错误码 5 个，码表 **534**。
+- **P4-D 韧性**：真 PG + 真 Nest（假传输层）E2E **4/4**；关闭并重建 Nest app 后用同一 DB 从 checkpoint 续跑，已完成分支 `agent_run` 不增加、attempt 1→2、旧 token 409；trace 顺序 `graph.start→fork→node.start→checkpoint.write→decision→join→node.end→graph.end`，跨 run 零串扰、payload 无敏感值。明确不是真 `kill -9`（用 app 重建模拟），`graph.start/fork/decision/join/graph.end` 由测试 helper 代写，生产写者待补。
+- **L4 真浏览器**：① 编排图路径真 Chromium + 真栈 **1/1**：造图→列表 DOM→SVG DAG 节点/边→run+trace 时间线→清理，反假绿转红；② P1.5 四档视口首轮暴露 3 个真实缺陷（1024 断点错位、760/375 主区塌陷无卡片、375 Select 仅 32px），修复后 **5/5 passed**（含反假绿），27/27 断言 PASS，四档无横滚。证据在 `/tmp/acf-browser-r11-graph/`、`/tmp/acf-browser-r11-viewport/fix-w12-r5/`。
+- **验证**。join 真 PG 12/12、resilience 4/4、employee e2e **28/159**；`make check` **7/7**、`check:precommit` **4/4**、全仓 guard **149/149**、迁移 202/202、OpenAPI **397 路径**、interface-maps 51 前缀/67 controller、atlas 202 迁移。
+- **明确残余**。① brain adapter 未接真 `BrainDecisionService`（当前 fail-closed 409）；② `graph.start/fork/decision/join/graph.end` 生产写者缺失；③ `resume/cancel` 干预未实现（本批只 pause/retry/reassign/takeover）；④ 真 `kill -9` 与真 LLM/执行器传输属 P4-D 后续；⑤ 编排图浏览器未覆盖人工干预写操作，只有只读路径。
+- **下一优先级**。接 brain adapter 与生产 trace 写者 → resume/cancel 干预 + 真 kill-restart → P4-C 干预 UI → 桌面入口按钮与真机联调 → P1.5 其它页面四档视口复用验收。
+
+---
+
 ## 本次交接（2026-12-14 · 第十批并发：P4-B 检查点/派发 + P4-C 可视化 + L4 真浏览器）
 
 - **范围**。4 个边界互斥 agent 并发：P4-B 检查点服务/API、P4-B 节点派发/恢复、P4-C 编排图可视化、真浏览器验收；lead 完成生成链、模块接线、门禁与文档。

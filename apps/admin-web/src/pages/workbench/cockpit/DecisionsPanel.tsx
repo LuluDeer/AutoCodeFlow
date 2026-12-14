@@ -13,7 +13,9 @@ import {
   type EmployeeDecision,
 } from '../../../api/employee-decisions';
 import { employeesApi, type Employee } from '../../../api/employees';
+import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useRaceGuard } from '../../../utils/raceGuard';
+import DecisionCards from './DecisionCards';
 import PanelFrame from './PanelFrame';
 import {
   decisionKindLabel, decisionStatusColor, decisionStatusLabel, employeeSelectLabel, shortId,
@@ -43,6 +45,7 @@ export default function DecisionsPanel({
   const { t } = useTranslation();
   const nav = useNavigate();
   const { token } = theme.useToken();
+  const isMobile = useIsMobile();
   const guard = useRaceGuard();
   const nowMs = Date.now();
 
@@ -295,6 +298,12 @@ export default function DecisionsPanel({
       >
         {rows.length === 0 ? (
           <div style={{ padding: token.padding }}>{empty}</div>
+        ) : isMobile ? (
+          <DecisionCards
+            rows={rows}
+            employeeName={employee?.name ?? shortId(employeeId)}
+            onOpen={openDecision}
+          />
         ) : (
           <Table<EmployeeDecision>
             rowKey="id"

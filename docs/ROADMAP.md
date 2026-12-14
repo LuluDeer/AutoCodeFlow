@@ -76,7 +76,8 @@
 - ✅ **已完成（2026-12-14 第 9 批 · 五切片并发）**：配额层管理 UI（10/10）、会话归档迁移 241 + API（17/17）、桌面 personal nodeId 入口（12 组 selftest）、工作项预算自动 reserve/settle + 成本事件迁移 242（7/7 + 回滚反证）、P4 编排任务书（ADR-049~053 缺口）；`make check` 15/15、precommit 4/4、迁移 198/198、错误码 514、OpenAPI 377。
 - ✅ **已完成（2026-12-14 第 9 批 · 五切片并发）**：ADR-049~053 Accepted；P4-A 迁移 243~246（11 表/21 索引）+ 图 CRUD/run 只读，真 PG 34/34；P1.5 驾驶舱四面板；员工详情 role 记忆/归档 Tab；桌面 renderer 入口收敛；`make check` 14/14、precommit 4/4、迁移 202/202、错误码 523、OpenAPI 385。
 - ✅ **已完成（2026-12-14 第 10 批 · P4-B/C + L4）**：P4-B 检查点原子写/fencing/fail-closed（真 PG 20）+ 节点 claim/start/recover/complete（真 PG 206）；P4-C 图列表/DAG/trace 只读（组件 20/20）；L4 真 Chromium + 真栈 2/2 且反假绿转红；`make check` 7/7、precommit 4/4、迁移 202/202、错误码 529、OpenAPI 391。
-- **下一优先级**：P4-D 真栈 kill-restart 与全链路 trace → fork/join/brain 与人工干预写端点 → P4-C 真浏览器编排路径 → 桌面入口按钮与真机联调 → P1.5 四档视口截图验收；SEC-01 继续并行。
+- ✅ **已完成（2026-12-14 第 11 批 · fork/join/干预 + 韧性 + 浏览器）**：fork 四层快照/预算整批回滚 + all/any/brain join + pause/retry/reassign/takeover（真 PG 12/12）；P4-D 韧性 E2E 4/4（app 重建续跑、trace 全链路、跨 run 隔离）；编排图真浏览器 1/1、P1.5 四档视口修复后 5/5；`make check` 7/7、precommit 4/4、错误码 534、接口 51 前缀/67 controller。
+- **下一优先级**：接 brain adapter 与生产 trace 写者 → resume/cancel 干预 + 真 kill-restart → P4-C 干预 UI → 桌面入口按钮与真机联调 → 其它页面四档视口复用验收；SEC-01 继续并行。
 
 > 截至 2026-12-04，2.x 稳定化已推进到 **v2.4.0**：P1 的 TTFV 首次成功漏斗与北极星可运营体系（埋点 / 判据 / 数据 API / 看板 / 生产启用 / 四级验收 / CI 防复发）均已交付，完整证据见 [PROJECT-STATUS.md](archive/reports/project-status-r290-r475.md)。第4轮真机补验（中台 Chrome + 桌面 Electron 双端真机、P1 焦点归还返修、白屏量化归因）与 ADR 状态回写见 [AGENT_HANDOFF.md](AGENT_HANDOFF.md) 头部及 [ADR 索引](adr/README.md)。v2.4.0 新交付聚焦 CI 收敛（真机 e2e 接线守卫、develop 12 个失败 job 收口）、安全告警清零（glob/tar 19→0、Dependabot 可修项）、Windows 真机 e2e 与离线工作台基线，详见根 [CHANGELOG.md](../CHANGELOG.md) 的 [2.4.0] 段。
 

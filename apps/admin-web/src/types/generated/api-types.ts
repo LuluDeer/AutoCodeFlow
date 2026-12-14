@@ -5259,6 +5259,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orchestration/nodes/{nodeRunId}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 四层快照校验 + 预算逐层预留 + 子分支整批创建 */
+        post: operations["OrchestrationJoinController_fork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 改派：重算授权收窄；同/更低权限，跨级提权 409 */
+        post: operations["OrchestrationInterventionController_reassign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/report-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 分支结果上报：幂等 join 判定 + merge_decision */
+        post: operations["OrchestrationJoinController_reportResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 只重跑失败节点：新 attempt + 新 fencing token */
+        post: operations["OrchestrationInterventionController_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/takeover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工接管：旧 holder 被 fencing，state=taken_over */
+        post: operations["OrchestrationInterventionController_takeover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/runs/{runId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停运行：停派发，保留已提交结果与检查点 */
+        post: operations["OrchestrationInterventionController_pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects": {
         parameters: {
             query?: never;
@@ -12323,6 +12425,32 @@ export interface components {
             source: "login" | "direct";
             userId: number;
         };
+        ForkChildDto: {
+            /** @description 父预算分配切给本分支的 RU（>0） */
+            budgetRu: Record<string, never>;
+            /** @description 子工作项挂载的业务对象 id */
+            businessObjectId: string;
+            cloneId?: string | null;
+            /** @description 子工作项/节点幂等键片段 */
+            dedupeKey?: string;
+            /** @description 子分支员工 id */
+            employeeId: string;
+            /** @description 授权快照（必须为父 grant 子集） */
+            grantSnapshot: Record<string, never>;
+            /** @description 记忆版本（快照层，非空） */
+            memoryVersion: string;
+            /** @description 快照消息 id 列表（非空） */
+            messageIds: string[];
+            /** @description 子分支的编排节点 id */
+            nodeId: string;
+            /** @description 策略版本（必须与父快照一致） */
+            policyVersion: string;
+        };
+        ForkDto: {
+            children: components["schemas"]["ForkChildDto"][];
+            /** @description 父运行 id（必须与 nodeRunId 同属一条 run） */
+            runId: string;
+        };
         GitRollbackResponseDto: {
             execution: components["schemas"]["TaskExecutionResponseDto"];
             /** @description 回滚前仓库所在的提交 */
@@ -12646,6 +12774,18 @@ export interface components {
              * @enum {string}
              */
             triggerType: "cron" | "fixed_rate" | "api" | "manual";
+        };
+        InterventionBodyDto: {
+            /** @description 旧 holder 的 fencing token（接管/重试/改派必填） */
+            expectedFencingToken?: string;
+            /** @description 同一键重复提交返回原干预行，不产生第二行副作用 */
+            idempotencyKey: string;
+            /** @description 节点实例 id；省略时取 run 内首个在途节点 */
+            nodeRunId?: string;
+            /** @description 干预理由（必填，审计留痕） */
+            reason: string;
+            /** @description run id；节点路由可省略，由 nodeRunId 反查 */
+            runId?: string;
         };
         KillExecutionResponseDto: {
             message: string;
@@ -13666,6 +13806,21 @@ export interface components {
             bump?: "patch" | "minor" | "major";
             changelog?: string;
         };
+        ReassignBodyDto: {
+            /** @description 旧 holder 的 fencing token（接管/重试/改派必填） */
+            expectedFencingToken?: string;
+            /** @description 同一键重复提交返回原干预行，不产生第二行副作用 */
+            idempotencyKey: string;
+            /** @description 节点实例 id；省略时取 run 内首个在途节点 */
+            nodeRunId?: string;
+            /** @description 干预理由（必填，审计留痕） */
+            reason: string;
+            /** @description run id；节点路由可省略，由 nodeRunId 反查 */
+            runId?: string;
+            toCloneId?: string | null;
+            /** @description 目标员工 id（不得跨级提权） */
+            toEmployeeId: string;
+        };
         RefreshTokenDto: {
             refreshToken: string;
         };
@@ -13737,6 +13892,12 @@ export interface components {
             error?: string;
             /** @description 本次单次重放投递是否成功 */
             ok: boolean;
+        };
+        ReportResultDto: {
+            /** @description 同一节点结果只判定/触发下游一次 */
+            idempotencyKey: string;
+            /** @description 分支结果（span 只记键名） */
+            result: Record<string, never>;
         };
         RequestReleaseRetryDto: {
             /**
@@ -24941,6 +25102,178 @@ export interface operations {
             };
             /** @description ORCH_RUN_NOT_FOUND */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationJoinController_fork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_FORK_SNAPSHOT_INVALID (422) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_reassign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReassignBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationJoinController_reportResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportResultDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_BRAIN_DECISION_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_takeover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_pause: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

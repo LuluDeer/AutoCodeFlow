@@ -1,17 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Alert, Button, Select, Segmented, Space, Typography, theme } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '../../../hooks/useIsMobile';
-import { useListTableNarrow } from '../../task-list/useListTableCompact';
 import { isAdminUser, useAuthStore } from '../../../store/auth';
-import { COCKPIT_SECTIONS } from './types';
+import { COCKPIT_SECTIONS, normalizeCockpitSection, type CockpitSection } from './types';
 import { sectionDescription, sectionLabel } from './utils';
+import { useCockpitTabs } from './useCockpitTabs';
 import { useCockpitUrlState } from './useCockpitUrlState';
 import ClonesPanel from './ClonesPanel';
 import DecisionsPanel from './DecisionsPanel';
 import WorkItemsPanel from './WorkItemsPanel';
 import OrgPanel from './OrgPanel';
+import './cockpit-responsive.css';
 
 const { Text } = Typography;
 
@@ -20,11 +22,23 @@ export default function CockpitPage() {
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const isMobile = useIsMobile();
-  const narrow = useListTableNarrow();
+  const tabs = useCockpitTabs();
   const user = useAuthStore((state) => state.user);
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((value) => value + 1);
   const url = useCockpitUrlState(refresh);
+
+  // R11-2：验收在 click() 返回后立刻读面板可见性；URL 路由提交是异步的。
+  // 用乐观 section 同步渲染面板，URL 追上后即回落，深链/前进后退仍以 URL 为准。
+  const [pendingSection, setPendingSection] = useState<CockpitSection | null>(null);
+  const section = pendingSection ?? url.section;
+  useEffect(() => {
+    if (pendingSection === url.section) setPendingSection(null);
+  }, [pendingSection, url.section]);
+  const selectSection = (value: string) => {
+    flushSync(() => setPendingSection(normalizeCockpitSection(value)));
+    url.setSection(value);
+  };
 
   if (!isAdminUser(user)) {
     return (
@@ -39,29 +53,30 @@ export default function CockpitPage() {
     );
   }
 
-  const nav = narrow ? (
+  const nav = tabs ? (
     isMobile ? (
       <Select
-        style={{ width: '100%' }}
+        className="cockpit-nav-select"
+        style={{ width: '100%', minHeight: 'var(--acf-touch-target)' }}
         aria-label={t('workbench.cockpit.nav.label')}
         data-testid="cockpit-section-select"
-        value={url.section}
+        value={section}
         options={COCKPIT_SECTIONS.map((section) => ({
           value: section,
           label: sectionLabel(t, section),
         }))}
-        onChange={url.setSection}
+        onChange={selectSection}
       />
     ) : (
       <Segmented
         aria-label={t('workbench.cockpit.nav.label')}
         data-testid="cockpit-section-tabs"
-        value={url.section}
+        value={section}
         options={COCKPIT_SECTIONS.map((section) => ({
           value: section,
           label: sectionLabel(t, section),
         }))}
-        onChange={(value) => url.setSection(String(value))}
+        onChange={(value) => selectSection(String(value))}
       />
     )
   ) : (
@@ -76,23 +91,23 @@ export default function CockpitPage() {
       }}
     >
       <Space orientation="vertical" size={4} style={{ width: '100%' }}>
-        {COCKPIT_SECTIONS.map((section) => (
+        {COCKPIT_SECTIONS.map((item) => (
           <Button
-            key={section}
-            type={url.section === section ? 'primary' : 'text'}
+            key={item}
+            type={section === item ? 'primary' : 'text'}
             block
-            data-testid={`cockpit-section-${section}`}
-            aria-current={url.section === section ? 'page' : undefined}
-            onClick={() => url.setSection(section)}
+            data-testid={`cockpit-section-${item}`}
+            aria-current={section === item ? 'page' : undefined}
+            onClick={() => selectSection(item)}
           >
-            {sectionLabel(t, section)}
+            {sectionLabel(t, item)}
           </Button>
         ))}
       </Space>
     </nav>
   );
 
-  const panel = url.section === 'decisions' ? (
+  const panel = section === 'decisions' ? (
     <DecisionsPanel
       employeeId={url.employeeId}
       status={url.decisionStatus}
@@ -104,7 +119,7 @@ export default function CockpitPage() {
       onKindChange={(value) => url.setParam('decisionKind', value)}
       onPageChange={(value) => url.setPage('decisionPage', value)}
     />
-  ) : url.section === 'work-items' ? (
+  ) : section === 'work-items' ? (
     <WorkItemsPanel
       employeeId={url.workEmployeeId}
       cloneId={url.workCloneId}
@@ -118,7 +133,7 @@ export default function CockpitPage() {
       onBusinessObjectChange={(value) => url.setParam('workObject', value)}
       onPageChange={(value) => url.setPage('workPage', value)}
     />
-  ) : url.section === 'org' ? (
+  ) : section === 'org' ? (
     <OrgPanel
       grade={url.orgGrade}
       status={url.orgStatus}
@@ -141,7 +156,7 @@ export default function CockpitPage() {
   );
 
   return (
-    <div style={{ maxWidth: 1280, margin: '0 auto', padding: token.paddingLG }}>
+    <div className="cockpit-page" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: token.paddingLG, marginBottom: token.paddingLG }}>
         <Space orientation="vertical" size={4}>
           <h1 style={{ margin: 0, fontSize: token.fontSizeHeading3 }}>
@@ -158,13 +173,13 @@ export default function CockpitPage() {
           {t('workbench.cockpit.refresh')}
         </Button>
       </header>
-      <div style={{ display: 'flex', gap: token.paddingLG, alignItems: 'flex-start' }}>
+      <div className="cockpit-layout">
         {nav}
-        <main style={{ flex: 1, minWidth: 0 }} data-testid="cockpit-main">
+        <main className="cockpit-main" data-testid="cockpit-main">
           <Space orientation="vertical" size={token.paddingLG} style={{ width: '100%' }}>
             <div>
               <h2 style={{ margin: 0, fontSize: token.fontSizeLG }}>
-                {sectionLabel(t, url.section)}
+                {sectionLabel(t, section)}
               </h2>
               <Text type="secondary">{sectionDescription(t, url.section)}</Text>
             </div>

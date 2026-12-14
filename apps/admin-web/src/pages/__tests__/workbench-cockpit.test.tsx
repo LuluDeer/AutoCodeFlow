@@ -4,6 +4,8 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { setLanguage } from '../../i18n';
 import WorkbenchPage from '../WorkbenchPage';
@@ -66,6 +68,26 @@ function renderCockpit(path: string, onLocation?: (value: ReturnType<typeof loc>
 
 function employee(id: string, name: string, title = '报表自动化') {
   return { id, name, title, status: 'published' } as Awaited<ReturnType<typeof employeesApi.list>>['items'][number];
+}
+
+/** R11 四档视口：只按 max-width 回答 matchMedia，卸载时恢复真实实现。 */
+function installViewport(width: number): () => void {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => {
+    const max = /max-width:\s*(\d+)px/.exec(query);
+    const matches = max ? width <= Number(max[1]) : false;
+    return {
+      matches,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    } as unknown as MediaQueryList;
+  }) as typeof window.matchMedia;
+  return () => { window.matchMedia = original; };
 }
 
 const cloneRows = [
@@ -247,5 +269,81 @@ describe('P1.5 工作台驾驶舱', () => {
     renderCockpit('/workbench?view=cockpit&section=org');
     expect(await screen.findByTestId('cockpit-forbidden')).toBeTruthy();
     expect(screen.queryByTestId('cockpit-org')).toBeNull();
+  });
+
+  it('R11-D1 断点切换：1440 左导航 / 1024 横向 tab / 760+375 Select', async () => {
+    const cases = [
+      { width: 1440, present: 'cockpit-section-nav', absent: ['cockpit-section-tabs', 'cockpit-section-select'] },
+      { width: 1024, present: 'cockpit-section-tabs', absent: ['cockpit-section-nav', 'cockpit-section-select'] },
+      { width: 760, present: 'cockpit-section-select', absent: ['cockpit-section-nav', 'cockpit-section-tabs'] },
+      { width: 375, present: 'cockpit-section-select', absent: ['cockpit-section-nav', 'cockpit-section-tabs'] },
+    ];
+    for (const item of cases) {
+      cleanup();
+      const restore = installViewport(item.width);
+      try {
+        renderCockpit('/workbench?view=cockpit&employeeId=emp-1');
+        expect(await screen.findByTestId('cockpit-main')).toBeTruthy();
+        expect(screen.getByTestId(item.present)).toBeTruthy();
+        for (const id of item.absent) expect(screen.queryByTestId(id)).toBeNull();
+        if (item.width === 375) {
+          // D3：antd v6 无 .ant-select-selector，触控高度直接钉在触发区根节点。
+          expect(screen.getByTestId('cockpit-section-select').style.minHeight)
+            .toBe('var(--acf-touch-target)');
+        }
+      } finally {
+        restore();
+      }
+    }
+  });
+
+  it('R11-D2 移动端克隆台账转卡片：关键字段与操作可达，且无 antd Table', async () => {
+    const restore = installViewport(375);
+    try {
+      renderCockpit('/workbench?view=cockpit&section=clones&employeeId=emp-1');
+      expect(await screen.findByTestId('cockpit-clone-mobile-cards')).toBeTruthy();
+      expect(screen.getAllByTestId('cockpit-clone-mobile-card')).toHaveLength(2);
+      expect(screen.getAllByTestId('cockpit-clone-mobile-status').length).toBeGreaterThan(0);
+      expect(screen.getAllByTestId('cockpit-clone-decisions').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('cockpit-clone-mobile-cards').textContent).toContain('alice');
+      expect(screen.getAllByTestId('cockpit-clone-detail').length).toBeGreaterThan(0);
+      expect(document.querySelector('[data-testid="cockpit-clones-frame"] .ant-table')).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it('R11-D2 移动端待裁决转卡片：问题/状态/SLA/处理按钮均可达', async () => {
+    const restore = installViewport(375);
+    let captured = '';
+    try {
+      renderCockpit(
+        '/workbench?view=cockpit&section=decisions',
+        (value) => { captured = value.search; },
+      );
+      expect(await screen.findByTestId('cockpit-decision-mobile-cards')).toBeTruthy();
+      expect(screen.getAllByTestId('cockpit-decision-mobile-card')).toHaveLength(2);
+      expect(screen.getAllByTestId('cockpit-decision-mobile-question')[0].textContent)
+        .toContain('是否');
+      expect(screen.getAllByTestId('cockpit-decision-mobile-status').length).toBeGreaterThan(0);
+      expect(screen.getAllByTestId('cockpit-decision-mobile-sla').length).toBeGreaterThan(0);
+      expect(document.querySelector('[data-testid="cockpit-decisions-frame"] .ant-table')).toBeNull();
+      fireEvent.click(screen.getAllByTestId('cockpit-decision-mobile-handle')[0]);
+      await waitFor(() => expect(captured).toContain('decisionId='));
+    } finally {
+      restore();
+    }
+  });
+
+  it('R11-D1/D2/D3 布局 CSS：≤1024 纵向堆叠、≤768 主区满宽与 Select 44px', () => {
+    const css = readFileSync(
+      join(__dirname, '../workbench/cockpit/cockpit-responsive.css'), 'utf8',
+    );
+    const tablet = css.slice(css.indexOf('@media (max-width: 1024px)'));
+    expect(tablet).toContain('flex-direction: column');
+    expect(tablet).toMatch(/\.cockpit-main\s*\{[^}]*width:\s*100%/);
+    const mobile = css.slice(css.indexOf('@media (max-width: 768px)'));
+    expect(mobile).toMatch(/\.cockpit-nav-select\s*\{[^}]*min-height:\s*var\(--acf-touch-target\)/);
+    expect(mobile).toMatch(/\.cockpit-page\s*\{[^}]*padding:\s*var\(--acf-space-3\)/);
   });
 });
