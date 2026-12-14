@@ -6690,6 +6690,30 @@
         ],
         "type": "object"
       },
+      "CreateRoleMemoryDto": {
+        "properties": {
+          "content": {
+            "description": "记忆内容（服务端 trim 后非空）",
+            "maxLength": 4000,
+            "type": "string",
+            "x-i18n-en": "Memory content (non-empty after server-side trim)"
+          },
+          "sensitivity": {
+            "description": "敏感级；sensitive 不允许写入 role 域",
+            "enum": [
+              "public",
+              "internal"
+            ],
+            "type": "string",
+            "x-i18n-en": "Sensitivity; sensitive is not allowed in the role domain"
+          }
+        },
+        "required": [
+          "content",
+          "sensitivity"
+        ],
+        "type": "object"
+      },
       "CreateSilenceDto": {
         "properties": {
           "applicationId": {
@@ -7028,6 +7052,46 @@
         "required": [
           "name",
           "triggerType"
+        ],
+        "type": "object"
+      },
+      "CreateTaskMemoryDto": {
+        "properties": {
+          "content": {
+            "description": "记忆内容（服务端 trim 后非空）",
+            "maxLength": 4000,
+            "type": "string",
+            "x-i18n-en": "Memory content (non-empty after server-side trim)"
+          },
+          "sensitivity": {
+            "default": "internal",
+            "description": "敏感级；非法枚举值 400",
+            "enum": [
+              "public",
+              "internal",
+              "sensitive"
+            ],
+            "type": "string",
+            "x-i18n-en": "Sensitivity level; an invalid enum value returns 400"
+          },
+          "threadId": {
+            "description": "写入线程 ID（必须是本人线程）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Thread id to write to (must belong to the current user)"
+          },
+          "ttlSeconds": {
+            "default": 604800,
+            "description": "TTL 秒数（1..2592000，默认 604800）",
+            "maximum": 2592000,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "TTL in seconds (1..2592000, default 604800)"
+          }
+        },
+        "required": [
+          "threadId",
+          "content"
         ],
         "type": "object"
       },
@@ -14961,6 +15025,13 @@
             ],
             "type": "string",
             "x-i18n-en": "Sensitivity level"
+          },
+          "ttlAt": {
+            "description": "task 域 TTL 到期时间（NULL 表示永不过期）",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Task-domain TTL expiry (NULL means never expires)"
           }
         },
         "required": [
@@ -32801,6 +32872,251 @@
         ],
         "x-i18n-en": {
           "summary": "Write a private memory visible only to the current user"
+        }
+      }
+    },
+    "/employees/{id}/memories/role": {
+      "get": {
+        "operationId": "MemoryController_listRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "内容关键词（trim 后空串视为未传）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "x-i18n-en": "Content keyword (an empty string after trim is treated as absent)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "岗位共享记忆列表（ADMIN 或 active grant；可选 q 搜索、page/pageSize）",
+        "tags": [
+          "Memory"
+        ],
+        "x-i18n-en": {
+          "summary": "Role-shared memory list (ADMIN or active grant; optional q search, page/pageSize)"
+        }
+      },
+      "post": {
+        "operationId": "MemoryController_createRole",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleMemoryDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "ADMIN 写一条岗位共享记忆（仅 public/internal）",
+        "tags": [
+          "Memory"
+        ],
+        "x-i18n-en": {
+          "summary": "ADMIN writes one role-shared memory (public/internal only)"
+        }
+      }
+    },
+    "/employees/{id}/memories/task": {
+      "get": {
+        "operationId": "MemoryController_listTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "只看指定线程",
+            "in": "query",
+            "name": "threadId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Only the specified thread"
+          },
+          {
+            "description": "内容关键词（trim 后空串视为未传）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "x-i18n-en": "Content keyword (an empty string after trim is treated as absent)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "当前用户本人线程的任务记忆（threadId?/q?，TTL 过期不可见）",
+        "tags": [
+          "Memory"
+        ],
+        "x-i18n-en": {
+          "summary": "Task memory of the current user's own threads (threadId?/q?, expired TTL invisible)"
+        }
+      },
+      "post": {
+        "operationId": "MemoryController_createTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTaskMemoryDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "写一条线程级 TTL 任务记忆（仅本人线程）",
+        "tags": [
+          "Memory"
+        ],
+        "x-i18n-en": {
+          "summary": "Write one thread-scoped TTL task memory (own threads only)"
         }
       }
     },

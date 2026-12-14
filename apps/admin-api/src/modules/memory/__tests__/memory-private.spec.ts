@@ -482,10 +482,11 @@ describe("契约：MemoryController 路由与当前用户来源", () => {
     expect(src).toMatch(/@Delete\("memories\/:id"\)/);
   });
 
-  it("三个 handler 全部用 @CurrentUser()，ownerUserId 只取 user.id", () => {
+  it("七个 handler 全部用 @CurrentUser()，ownerUserId 只取 user.id", () => {
     const src = controllerSource();
     const currentUserUses = [...src.matchAll(/@CurrentUser\(\)/g)].length;
-    expect(currentUserUses).toBe(3);
+    // private 三端点 + Phase 2 role/task 四端点；所有归属键只来自 JWT。
+    expect(currentUserUses).toBe(7);
     expect(src).toMatch(/ownerUserId:\s*user\.id/);
     // 不允许从 body/query 读 ownerUserId。
     expect(src).not.toMatch(/dto\.ownerUserId|query\.ownerUserId/);

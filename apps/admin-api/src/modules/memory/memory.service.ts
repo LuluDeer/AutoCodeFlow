@@ -12,19 +12,31 @@ import {
 import { AuditService, type AuditLogPayload } from "../audit/audit.service";
 import {
   MEMORY_CONTENT_MAX_LENGTH,
+  MEMORY_ROLE_TASK_CONTENT_MAX_LENGTH,
   MEMORY_SENSITIVITIES,
+  ROLE_MEMORY_SENSITIVITIES,
+  TASK_MEMORY_TTL_DEFAULT_SECONDS,
+  TASK_MEMORY_TTL_MAX_SECONDS,
 } from "./dto/memory.dto";
 import { Memory, MemorySensitivity } from "./entities/memory.entity";
 
 /** 返回值/查询行：只含私人记忆允许暴露给调用方的列。 */
-export interface PrivateMemoryRow {
+export interface MemoryReadRow {
   id: string;
   employeeId: string;
   scope: string;
   content: string;
   sensitivity: MemorySensitivity;
   createdAt: Date;
+  /** 仅 task 域非 NULL；private / role / team 恒 NULL。 */
+  ttlAt?: Date | null;
 }
+
+export type PrivateMemoryRow = MemoryReadRow;
+
+/** role / task 读面与 private 同形（响应统一复用 MemoryResponseDto）。 */
+export type RoleMemoryRow = MemoryReadRow;
+export type TaskMemoryRow = MemoryReadRow;
 
 export interface PrivateMemoryPage {
   data: PrivateMemoryRow[];
@@ -32,6 +44,9 @@ export interface PrivateMemoryPage {
   page: number;
   pageSize: number;
 }
+
+export type RoleMemoryPage = PrivateMemoryPage;
+export type TaskMemoryPage = PrivateMemoryPage;
 
 /** 团队读面返回行：scope 永为 team，promotedFrom 为升格来源（直写团队记忆为 NULL）。 */
 export interface TeamMemoryRow {
@@ -164,6 +179,164 @@ export const MEMORY_DELETE_SQL = `
    RETURNING "id", "employee_id" AS "employeeId", "sensitivity"
 `;
 
+/* ───────────────────────── role 域（岗位共享只读）───────────────────────── */
+
+/** role 读面谓词：`employee_id` + scope='role' 同时进 SQL WHERE（先过滤后召回）。 */
+export const ROLE_MEMORY_PREDICATE = `"employee_id" = $1 AND "scope" = 'role'`;
+
+export const ROLE_MEMORY_LIST_SQL = `
+  SELECT "id", "employee_id" AS "employeeId", "scope", "content",
+         "sensitivity", "created_at" AS "createdAt", "ttl_at" AS "ttlAt"
+    FROM "memory"
+   WHERE ${ROLE_MEMORY_PREDICATE}
+   ORDER BY "created_at" DESC, "id" DESC
+   LIMIT $2 OFFSET $3
+`;
+
+export const ROLE_MEMORY_LIST_COUNT_SQL = `
+  SELECT count(*)::int AS "total"
+    FROM "memory"
+   WHERE ${ROLE_MEMORY_PREDICATE}
+`;
+
+export const ROLE_MEMORY_SEARCH_SQL = `
+  SELECT "id", "employee_id" AS "employeeId", "scope", "content",
+         "sensitivity", "created_at" AS "createdAt", "ttl_at" AS "ttlAt"
+    FROM "memory"
+   WHERE ${ROLE_MEMORY_PREDICATE}
+     AND "content" ILIKE '%' || $2 || '%' ESCAPE '\\'
+   ORDER BY "created_at" DESC, "id" DESC
+   LIMIT $3 OFFSET $4
+`;
+
+export const ROLE_MEMORY_SEARCH_COUNT_SQL = `
+  SELECT count(*)::int AS "total"
+    FROM "memory"
+   WHERE ${ROLE_MEMORY_PREDICATE}
+     AND "content" ILIKE '%' || $2 || '%' ESCAPE '\\'
+`;
+
+/** role 写 INSERT：scope / owner / team / thread 全是 SQL 字面量，调用方无法改写。 */
+export const ROLE_MEMORY_INSERT_SQL = `
+  INSERT INTO "memory"
+    ("employee_id", "scope", "owner_user_id", "team_id", "thread_id",
+     "content", "sensitivity")
+  VALUES ($1, 'role', NULL, NULL, NULL, $2, $3)
+  RETURNING "id", "employee_id" AS "employeeId", "scope", "content",
+            "sensitivity", "created_at" AS "createdAt", "ttl_at" AS "ttlAt"
+`;
+
+/* ───────────────────────── task 域（线程级 TTL）───────────────────────── */
+
+/**
+ * task 读面隔离谓词（先过滤后召回）：employee + scope + 线程归属 + TTL 同时在
+ * SQL WHERE。禁止先按员工召回 task 行再在内存里按 user_id / ttl 过滤。
+ * `t` 是 `agent_thread` 的别名，所有权通过它只读投影（memory 本身 owner_user_id 为 NULL）。
+ */
+export const TASK_MEMORY_PREDICATE = `
+  m."employee_id" = $1
+  AND m."scope" = 'task'
+  AND t."user_id" = $2
+  AND t."principal_kind" = 'user'
+  AND (m."ttl_at" IS NULL OR m."ttl_at" > now())
+`;
+
+const TASK_MEMORY_FROM = `FROM "memory" m JOIN "agent_thread" t ON t."id" = m."thread_id"`;
+
+const TASK_MEMORY_SELECT = `
+  SELECT m."id", m."employee_id" AS "employeeId", m."scope", m."content",
+         m."sensitivity", m."created_at" AS "createdAt", m."ttl_at" AS "ttlAt"
+`;
+
+/** 无 threadId / 无关键词：params = [employeeId, userId, pageSize, offset]。 */
+export const TASK_MEMORY_LIST_SQL = `
+  ${TASK_MEMORY_SELECT}
+  ${TASK_MEMORY_FROM}
+  WHERE ${TASK_MEMORY_PREDICATE}
+  ORDER BY m."created_at" DESC, m."id" DESC
+  LIMIT $3 OFFSET $4
+`;
+
+export const TASK_MEMORY_LIST_COUNT_SQL = `
+  SELECT count(*)::int AS "total"
+  ${TASK_MEMORY_FROM}
+  WHERE ${TASK_MEMORY_PREDICATE}
+`;
+
+/** params = [employeeId, userId, escaped, pageSize, offset]。 */
+export const TASK_MEMORY_SEARCH_SQL = `
+  ${TASK_MEMORY_SELECT}
+  ${TASK_MEMORY_FROM}
+  WHERE ${TASK_MEMORY_PREDICATE}
+    AND m."content" ILIKE '%' || $3 || '%' ESCAPE '\\'
+  ORDER BY m."created_at" DESC, m."id" DESC
+  LIMIT $4 OFFSET $5
+`;
+
+export const TASK_MEMORY_SEARCH_COUNT_SQL = `
+  SELECT count(*)::int AS "total"
+  ${TASK_MEMORY_FROM}
+  WHERE ${TASK_MEMORY_PREDICATE}
+    AND m."content" ILIKE '%' || $3 || '%' ESCAPE '\\'
+`;
+
+/** params = [employeeId, userId, threadId, pageSize, offset]。 */
+export const TASK_MEMORY_THREAD_LIST_SQL = `
+  ${TASK_MEMORY_SELECT}
+  ${TASK_MEMORY_FROM}
+  WHERE ${TASK_MEMORY_PREDICATE}
+    AND m."thread_id" = $3
+  ORDER BY m."created_at" DESC, m."id" DESC
+  LIMIT $4 OFFSET $5
+`;
+
+export const TASK_MEMORY_THREAD_LIST_COUNT_SQL = `
+  SELECT count(*)::int AS "total"
+  ${TASK_MEMORY_FROM}
+  WHERE ${TASK_MEMORY_PREDICATE}
+    AND m."thread_id" = $3
+`;
+
+/** params = [employeeId, userId, threadId, escaped, pageSize, offset]。 */
+export const TASK_MEMORY_THREAD_SEARCH_SQL = `
+  ${TASK_MEMORY_SELECT}
+  ${TASK_MEMORY_FROM}
+  WHERE ${TASK_MEMORY_PREDICATE}
+    AND m."thread_id" = $3
+    AND m."content" ILIKE '%' || $4 || '%' ESCAPE '\\'
+  ORDER BY m."created_at" DESC, m."id" DESC
+  LIMIT $5 OFFSET $6
+`;
+
+export const TASK_MEMORY_THREAD_SEARCH_COUNT_SQL = `
+  SELECT count(*)::int AS "total"
+  ${TASK_MEMORY_FROM}
+  WHERE ${TASK_MEMORY_PREDICATE}
+    AND m."thread_id" = $3
+    AND m."content" ILIKE '%' || $4 || '%' ESCAPE '\\'
+`;
+
+/** task 写 INSERT：thread_id / source_thread_id 同源；owner / team 为 NULL。 */
+export const TASK_MEMORY_INSERT_SQL = `
+  INSERT INTO "memory"
+    ("employee_id", "scope", "owner_user_id", "team_id", "thread_id",
+     "source_thread_id", "content", "sensitivity", "ttl_at")
+  VALUES ($1, 'task', NULL, NULL, $2, $2, $3, $4, $5)
+  RETURNING "id", "employee_id" AS "employeeId", "scope", "content",
+            "sensitivity", "created_at" AS "createdAt", "ttl_at" AS "ttlAt"
+`;
+
+/** 写前归属校验：0 行统一 404，不区分「线程不存在 / 别人的 / 系统主体」。 */
+export const TASK_THREAD_OWNERSHIP_SQL = `
+  SELECT t."id"
+    FROM "agent_thread" t
+   WHERE t."id" = $1
+     AND t."employee_id" = $2
+     AND t."user_id" = $3
+     AND t."principal_kind" = 'user'
+   LIMIT 1
+`;
+
 /** LIKE 元字符转义（先 `\` 再 `%`/`_`，顺序不能反）。与 audit/project 同口径。 */
 export function escapeLikePattern(input: string): string {
   return input.replace(/\\/g, "\\\\").replace(/[%_]/g, "\\$&");
@@ -174,6 +347,73 @@ function isMemorySensitivity(value: unknown): value is MemorySensitivity {
     typeof value === "string" &&
     (MEMORY_SENSITIVITIES as readonly string[]).includes(value)
   );
+}
+
+/** role / task 共用的正文校验：trim、非空、≤4000（private 的 8000 不受影响）。 */
+function normalizeRoleTaskContent(content: unknown): string {
+  const value = typeof content === "string" ? content.trim() : "";
+  if (!value) {
+    throw new AppError(ErrorCode.VALIDATION_FAILED, {
+      detail: "content 不能为空",
+    });
+  }
+  if (value.length > MEMORY_ROLE_TASK_CONTENT_MAX_LENGTH) {
+    throw new AppError(ErrorCode.VALIDATION_FAILED, {
+      detail: `content 长度不能超过 ${MEMORY_ROLE_TASK_CONTENT_MAX_LENGTH}`,
+    });
+  }
+  return value;
+}
+
+interface TaskQueryPlan {
+  listSql: string;
+  countSql: string;
+  params: unknown[];
+  countParams: unknown[];
+}
+
+/**
+ * 按可选的 threadId / 关键词挑出对应的 task SQL 与绑定参数。
+ * 四种组合共用同一段 TASK_MEMORY_PREDICATE，归属与 TTL 谓词不可能漏挂。
+ */
+function buildTaskQuery(
+  employeeId: string,
+  userId: number,
+  threadId: string | undefined,
+  escaped: string,
+  limit: number,
+  offset: number,
+): TaskQueryPlan {
+  if (threadId && escaped) {
+    return {
+      listSql: TASK_MEMORY_THREAD_SEARCH_SQL,
+      countSql: TASK_MEMORY_THREAD_SEARCH_COUNT_SQL,
+      params: [employeeId, userId, threadId, escaped, limit, offset],
+      countParams: [employeeId, userId, threadId, escaped],
+    };
+  }
+  if (threadId) {
+    return {
+      listSql: TASK_MEMORY_THREAD_LIST_SQL,
+      countSql: TASK_MEMORY_THREAD_LIST_COUNT_SQL,
+      params: [employeeId, userId, threadId, limit, offset],
+      countParams: [employeeId, userId, threadId],
+    };
+  }
+  if (escaped) {
+    return {
+      listSql: TASK_MEMORY_SEARCH_SQL,
+      countSql: TASK_MEMORY_SEARCH_COUNT_SQL,
+      params: [employeeId, userId, escaped, limit, offset],
+      countParams: [employeeId, userId, escaped],
+    };
+  }
+  return {
+    listSql: TASK_MEMORY_LIST_SQL,
+    countSql: TASK_MEMORY_LIST_COUNT_SQL,
+    params: [employeeId, userId, limit, offset],
+    countParams: [employeeId, userId],
+  };
 }
 
 /**
@@ -371,6 +611,271 @@ export class MemoryService {
       page: safePage,
       pageSize: safePageSize,
     };
+  }
+
+  /* ───────────────────── role / task 两域（Phase 2）───────────────────── */
+
+  /** 非 ADMIN 必须持有该员工 active 未过期 grant（与 team 读面同口径）。 */
+  private async requireActiveGrant(
+    employeeId: string,
+    userId: number,
+    isAdmin: boolean,
+  ): Promise<void> {
+    if (isAdmin) return;
+    const grants = (await this.repo.manager.query(ACTIVE_EMPLOYEE_GRANT_SQL, [
+      employeeId,
+      userId,
+    ])) as unknown[];
+    if (grants.length === 0) {
+      throw new AppError(ErrorCode.EMPLOYEE_GRANT_MISSING, { employeeId });
+    }
+  }
+
+  private async requireEmployee(employeeId: string): Promise<void> {
+    const employees = (await this.repo.manager.query(
+      `SELECT "id" FROM "employee" WHERE "id" = $1 LIMIT 1`,
+      [employeeId],
+    )) as { id: string }[];
+    if (employees.length === 0) {
+      throw new AppError(ErrorCode.RELATED_RESOURCE_NOT_FOUND, { employeeId });
+    }
+  }
+
+  /** role 列表（授权在 SQL 之前校验，读 SQL 只认 employee + scope）。 */
+  async listRole(
+    employeeId: string,
+    userId: number,
+    isAdmin: boolean,
+    page = 1,
+    pageSize = 20,
+  ): Promise<RoleMemoryPage> {
+    return this.queryRole(employeeId, userId, isAdmin, "", page, pageSize);
+  }
+
+  /** role 关键词搜索：q 转义后进 SQL WHERE，不先召回再内存过滤。 */
+  async searchRole(
+    employeeId: string,
+    userId: number,
+    isAdmin: boolean,
+    keyword: string,
+    page = 1,
+    pageSize = 20,
+  ): Promise<RoleMemoryPage> {
+    return this.queryRole(employeeId, userId, isAdmin, keyword, page, pageSize);
+  }
+
+  private async queryRole(
+    employeeId: string,
+    userId: number,
+    isAdmin: boolean,
+    keyword: string,
+    page: number,
+    pageSize: number,
+  ): Promise<RoleMemoryPage> {
+    await this.requireActiveGrant(employeeId, userId, isAdmin);
+    const safePage = clampPage(page);
+    const safePageSize = clampPageSize(pageSize);
+    const terms = keyword.trim();
+    const escaped = terms ? escapeLikePattern(terms) : "";
+    const rows = (await this.repo.manager.query(
+      escaped ? ROLE_MEMORY_SEARCH_SQL : ROLE_MEMORY_LIST_SQL,
+      escaped
+        ? [employeeId, escaped, safePageSize, (safePage - 1) * safePageSize]
+        : [employeeId, safePageSize, (safePage - 1) * safePageSize],
+    )) as RoleMemoryRow[];
+    const counts = (await this.repo.manager.query(
+      escaped ? ROLE_MEMORY_SEARCH_COUNT_SQL : ROLE_MEMORY_LIST_COUNT_SQL,
+      escaped ? [employeeId, escaped] : [employeeId],
+    )) as { total: number }[];
+    return {
+      data: rows,
+      total: counts[0]?.total ?? 0,
+      page: safePage,
+      pageSize: safePageSize,
+    };
+  }
+
+  /** ADMIN 写岗位共享记忆；sensitive 在 service 再兜一层（DTO 已拦截）。 */
+  async createRole(
+    input: {
+      employeeId: string;
+      content: string;
+      sensitivity?: MemorySensitivity;
+    },
+    actor?: { id?: number; username?: string } | null,
+  ): Promise<RoleMemoryRow> {
+    const content = normalizeRoleTaskContent(input.content);
+    const sensitivity = input.sensitivity ?? "internal";
+    if (
+      !(ROLE_MEMORY_SENSITIVITIES as readonly string[]).includes(sensitivity)
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "role 域 sensitivity 仅接受 public/internal",
+      });
+    }
+    await this.requireEmployee(input.employeeId);
+    const rows = (await this.repo.manager.query(ROLE_MEMORY_INSERT_SQL, [
+      input.employeeId,
+      content,
+      sensitivity,
+    ])) as RoleMemoryRow[];
+    const row = rows[0];
+    await this.writeMemoryAudit({
+      action: "employee.memory.create",
+      resource: "employee",
+      resourceId: row.employeeId,
+      userId: actor?.id,
+      username: actor?.username,
+      detail: {
+        employeeId: row.employeeId,
+        memoryId: row.id,
+        sensitivity: row.sensitivity,
+        contentLength: content.length,
+        scope: "role",
+      },
+    });
+    return row;
+  }
+
+  /** task 列表：只返回本人线程且未过期的行；threadId 可选收窄。 */
+  async listTasks(
+    employeeId: string,
+    userId: number,
+    page = 1,
+    pageSize = 20,
+    threadId?: string,
+  ): Promise<TaskMemoryPage> {
+    return this.queryTasks(employeeId, userId, "", page, pageSize, threadId);
+  }
+
+  /** task 关键词搜索：q 转义后与归属/TTL 谓词一起进 SQL WHERE。 */
+  async searchTasks(
+    employeeId: string,
+    userId: number,
+    keyword: string,
+    page = 1,
+    pageSize = 20,
+    threadId?: string,
+  ): Promise<TaskMemoryPage> {
+    return this.queryTasks(
+      employeeId,
+      userId,
+      keyword,
+      page,
+      pageSize,
+      threadId,
+    );
+  }
+
+  private async queryTasks(
+    employeeId: string,
+    userId: number,
+    keyword: string,
+    page: number,
+    pageSize: number,
+    threadId?: string,
+  ): Promise<TaskMemoryPage> {
+    const safePage = clampPage(page);
+    const safePageSize = clampPageSize(pageSize);
+    const terms = keyword.trim();
+    const escaped = terms ? escapeLikePattern(terms) : "";
+    const plan = buildTaskQuery(
+      employeeId,
+      userId,
+      threadId,
+      escaped,
+      safePageSize,
+      (safePage - 1) * safePageSize,
+    );
+    const rows = (await this.repo.manager.query(
+      plan.listSql,
+      plan.params,
+    )) as TaskMemoryRow[];
+    const counts = (await this.repo.manager.query(
+      plan.countSql,
+      plan.countParams,
+    )) as { total: number }[];
+    return {
+      data: rows,
+      total: counts[0]?.total ?? 0,
+      page: safePage,
+      pageSize: safePageSize,
+    };
+  }
+
+  /**
+   * task 写：active grant + 线程归属双重校验后才 INSERT。
+   * 线程不存在 / 跨员工 / 跨用户 / 系统主体一律 404，不泄露归属差异。
+   */
+  async createTask(
+    input: {
+      employeeId: string;
+      userId: number;
+      isAdmin: boolean;
+      threadId: string;
+      content: string;
+      sensitivity?: MemorySensitivity;
+      ttlSeconds?: number;
+    },
+    actor?: { id?: number; username?: string } | null,
+  ): Promise<TaskMemoryRow> {
+    const content = normalizeRoleTaskContent(input.content);
+    const sensitivity = input.sensitivity ?? "internal";
+    if (!isMemorySensitivity(sensitivity)) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "sensitivity 仅接受 public/internal/sensitive",
+      });
+    }
+    const ttlSeconds = input.ttlSeconds ?? TASK_MEMORY_TTL_DEFAULT_SECONDS;
+    if (
+      !Number.isInteger(ttlSeconds) ||
+      ttlSeconds < 1 ||
+      ttlSeconds > TASK_MEMORY_TTL_MAX_SECONDS
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: `ttlSeconds 必须是 1..${TASK_MEMORY_TTL_MAX_SECONDS} 的整数`,
+      });
+    }
+
+    await this.requireActiveGrant(
+      input.employeeId,
+      input.userId,
+      input.isAdmin,
+    );
+    const threads = (await this.repo.manager.query(TASK_THREAD_OWNERSHIP_SQL, [
+      input.threadId,
+      input.employeeId,
+      input.userId,
+    ])) as unknown[];
+    if (threads.length === 0) {
+      throw new AppError(ErrorCode.MEMORY_NOT_FOUND, { id: input.threadId });
+    }
+
+    const ttlAt = new Date(Date.now() + ttlSeconds * 1000);
+    const rows = (await this.repo.manager.query(TASK_MEMORY_INSERT_SQL, [
+      input.employeeId,
+      input.threadId,
+      content,
+      sensitivity,
+      ttlAt,
+    ])) as TaskMemoryRow[];
+    const row = rows[0];
+    await this.writeMemoryAudit({
+      action: "employee.memory.create",
+      resource: "employee",
+      resourceId: row.employeeId,
+      userId: actor?.id,
+      username: actor?.username,
+      detail: {
+        employeeId: row.employeeId,
+        memoryId: row.id,
+        sensitivity: row.sensitivity,
+        contentLength: content.length,
+        scope: "task",
+        threadId: input.threadId,
+      },
+    });
+    return row;
   }
 
   /**

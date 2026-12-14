@@ -3166,6 +3166,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/memories/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 岗位共享记忆列表（ADMIN 或 active grant；可选 q 搜索、page/pageSize） */
+        get: operations["MemoryController_listRole"];
+        put?: never;
+        /** ADMIN 写一条岗位共享记忆（仅 public/internal） */
+        post: operations["MemoryController_createRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/memories/task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前用户本人线程的任务记忆（threadId?/q?，TTL 过期不可见） */
+        get: operations["MemoryController_listTask"];
+        put?: never;
+        /** 写一条线程级 TTL 任务记忆（仅本人线程） */
+        post: operations["MemoryController_createTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/memories/team": {
         parameters: {
             query?: never;
@@ -9221,6 +9257,15 @@ export interface components {
             /** @description 项目名称 */
             name: string;
         };
+        CreateRoleMemoryDto: {
+            /** @description 记忆内容（服务端 trim 后非空） */
+            content: string;
+            /**
+             * @description 敏感级；sensitive 不允许写入 role 域
+             * @enum {string}
+             */
+            sensitivity: "public" | "internal";
+        };
         CreateSilenceDto: {
             /** @description scope=application 时必填：应用 UUID */
             applicationId?: string;
@@ -9358,6 +9403,26 @@ export interface components {
             /** @description cron 调度使用的 IANA 时区，例如 Asia/Shanghai */
             timezone?: string;
             triggerType: string;
+        };
+        CreateTaskMemoryDto: {
+            /** @description 记忆内容（服务端 trim 后非空） */
+            content: string;
+            /**
+             * @description 敏感级；非法枚举值 400
+             * @default internal
+             * @enum {string}
+             */
+            sensitivity?: "public" | "internal" | "sensitive";
+            /**
+             * Format: uuid
+             * @description 写入线程 ID（必须是本人线程）
+             */
+            threadId: string;
+            /**
+             * @description TTL 秒数（1..2592000，默认 604800）
+             * @default 604800
+             */
+            ttlSeconds?: number;
         };
         CreateTaskTemplateDto: {
             /** @description 粗分类标签（备份/巡检/同步/清理/通知…），前端渲染为 Tag */
@@ -12237,6 +12302,11 @@ export interface components {
              * @enum {string}
              */
             sensitivity: "public" | "internal" | "sensitive";
+            /**
+             * Format: date-time
+             * @description task 域 TTL 到期时间（NULL 表示永不过期）
+             */
+            ttlAt?: string | null;
         };
         MetricsExecutorStatsRowDto: {
             address: string;
@@ -20257,6 +20327,110 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreateMemoryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryResponseDto"];
+                };
+            };
+        };
+    };
+    MemoryController_listRole: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 内容关键词（trim 后空串视为未传） */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPageDto"];
+                };
+            };
+        };
+    };
+    MemoryController_createRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRoleMemoryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryResponseDto"];
+                };
+            };
+        };
+    };
+    MemoryController_listTask: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 只看指定线程 */
+                threadId?: string;
+                /** @description 内容关键词（trim 后空串视为未传） */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPageDto"];
+                };
+            };
+        };
+    };
+    MemoryController_createTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTaskMemoryDto"];
             };
         };
         responses: {

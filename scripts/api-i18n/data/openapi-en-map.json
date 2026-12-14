@@ -2686,5 +2686,14 @@
   "删除配额层（不存在 404）": "Delete a quota layer (404 when absent)",
   "新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖）": "Create or update a quota layer (omitted = keep / empty = clear / positive integer = override)",
   "null = 清空预算预留；非 null 必须是该工作项的 work_item 层 budget_allocation id": "null clears the budget reservation; non-null must be a work_item-scoped budget_allocation id for this work item",
-  "设置工作项预算预留（allocationId=null 清空）": "Set the work item budget reservation (allocationId=null clears it)"
+  "设置工作项预算预留（allocationId=null 清空）": "Set the work item budget reservation (allocationId=null clears it)",
+  "task 域 TTL 到期时间（NULL 表示永不过期）": "Task-domain TTL expiry (NULL means never expires)",
+  "敏感级；sensitive 不允许写入 role 域": "Sensitivity; sensitive is not allowed in the role domain",
+  "写入线程 ID（必须是本人线程）": "Thread id to write to (must belong to the current user)",
+  "TTL 秒数（1..2592000，默认 604800）": "TTL in seconds (1..2592000, default 604800)",
+  "岗位共享记忆列表（ADMIN 或 active grant；可选 q 搜索、page/pageSize）": "Role-shared memory list (ADMIN or active grant; optional q search, page/pageSize)",
+  "ADMIN 写一条岗位共享记忆（仅 public/internal）": "ADMIN writes one role-shared memory (public/internal only)",
+  "当前用户本人线程的任务记忆（threadId?/q?，TTL 过期不可见）": "Task memory of the current user's own threads (threadId?/q?, expired TTL invisible)",
+  "只看指定线程": "Only the specified thread",
+  "写一条线程级 TTL 任务记忆（仅本人线程）": "Write one thread-scoped TTL task memory (own threads only)"
 }

@@ -2,7 +2,7 @@
 
 > **受众**：数字员工方向的产品负责人、agent 运行时开发者、客户端与中台设计者。
 > **状态**：草稿 · **最后核对**：2026-12-14
-> **进度（2026-12-14）**：P1（分身/主脑/裁决/聊天三类消息/待裁决视图）、**P2 第一批**（`business_object`、`work_item`、`resource_lease` + fencing + 工具 `resourceKeys`）与 **P2-C**（租约冲突写入聊天 ask）已交付；**P3-A**（`employee.manager_id` / `grade`、组织树、管理链校验）、**P3-B**（L2 主管审批直接下属裁决、`decided_by=manager`、`resolve_subordinate_decision`）与 **P3-C**（`budget_allocation` 逐层预算）已交付；**Phase 2 三层配额**（user/employee/node，Q-04）与**配额收尾/工作项预算接线**（`work_item.budget_reservation_id`）已交付；P4 未启动。任务书见 [P2](employee-business-object-lease-p2-tasks.md) / [P3-A](employee-grade-org-p3-tasks.md) / [P3-B](employee-manager-approval-p3b-tasks.md) / [P3-C](employee-budget-allocation-p3c-tasks.md) / [三层配额](employee-quota-layers-p2-tasks.md) / [配额收尾](employee-quota-followup-budget-link-v1.md)。
+> **进度（2026-12-14）**：P1（分身/主脑/裁决/聊天三类消息/待裁决视图）、**P2 第一批**（`business_object`、`work_item`、`resource_lease` + fencing + 工具 `resourceKeys`）与 **P2-C**（租约冲突写入聊天 ask）已交付；**P3-A**（`employee.manager_id` / `grade`、组织树、管理链校验）、**P3-B**（L2 主管审批直接下属裁决、`decided_by=manager`、`resolve_subordinate_decision`）与 **P3-C**（`budget_allocation` 逐层预算）已交付；**Phase 2 三层配额**（user/employee/node，Q-04）、**配额收尾/工作项预算接线**（`work_item.budget_reservation_id`）与**四域记忆 role/task 完整实现**已交付；P4 未启动。任务书见 [P2](employee-business-object-lease-p2-tasks.md) / [P3-A](employee-grade-org-p3-tasks.md) / [P3-B](employee-manager-approval-p3b-tasks.md) / [P3-C](employee-budget-allocation-p3c-tasks.md) / [三层配额](employee-quota-layers-p2-tasks.md) / [配额收尾](employee-quota-followup-budget-link-v1.md) / [四域记忆](employee-memory-four-domains-p2-tasks.md)。
 > 定义「一个员工、多个分身、多级组织」的产品形态与运行时模型；不覆盖页面视觉规格与最终 DDL。
 
 ---

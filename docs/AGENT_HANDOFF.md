@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · Phase 2 四域记忆 role / task 完整实现）
+
+- **范围**。按 [四域记忆任务书](plan/employee-memory-four-domains-p2-tasks.md)（D-17 / D-22）补 `role`（岗位共享只读）与 `task`（线程级 TTL）两域；private/team 已交付不重做。最高达到**真 PG + 真 Nest HTTP**（L3）；无 UI。零新表/零新错误码/零新审计动作。
+- **role 域**。`GET /employees/:id/memories/role`（JWT + active grant 或 ADMIN，q/page）；`POST /employees/:id/memories/role`（ADMIN-only，content≤4000，sensitivity 仅 public/internal，sensitive→400）；SQL WHERE `employee_id + scope='role'` 固定，写面 scope/owner/team/thread 全用 SQL 字面量，审计复用 `employee.memory.create`（detail.scope 区分）。
+- **task 域**。`GET /employees/:id/memories/task` JOIN `agent_thread` 校验 `user_id=当前用户` + `principal_kind='user'` + `(ttl_at IS NULL OR ttl_at>now())`，threadId?/q? 都进 WHERE 且 ILIKE 用 `escapeLikePattern + ESCAPE`；`POST /employees/:id/memories/task` 校验 thread 属于该员工且为本人线程（非法统一 404 `MEMORY_NOT_FOUND`，零落库），TTL 1..2592000 默认 604800，写 `thread_id/source_thread_id=同线程`、`owner_user_id=NULL`。
+- **验证**。memory 真 PG **7 suites / 145 tests** 全绿（新增 28 例 + 既有 private/team/e2e 不回归）；`make check` 6/6、`check:precommit` 4/4、全仓 guard（见下）、`check:migrations` 仍 **196/196**、错误码 **511** 无新增、OpenAPI **373 路径**、api-reference / atlas / interface-maps / route-authz / audit-doc 全绿。
+- **明确残余**。① 无前端 UI（本轮只提供 API）；② 无向量检索（pgvector 前置不满足，ADR-047 已授权推迟）；③ 岗位记忆不从 SOP/版本自动生成；④ task 记忆不跨 thread 共享（D-21 延续）；⑤ POST task 对 ADMIN 也跳过 grant（与 role/team 同口径，任务书未要求严格例外）。
+- **下一优先级**。P1.5 视觉实现（产品拍板后）→ 会话压缩/归档 → 配额/预算/记忆四域前端 UI → `work_item.budget_reservation_id` 自动 reserve 与成本计量；SEC-01 继续并行。
+
+---
+
 ## 本次交接（2026-12-14 · Phase 2 配额收尾与工作项预算接线）
 
 - **范围**。承接第 5 轮独立复核的 P2 遗留：`employee-desk.remainingDailyRuns` 纳入 user/employee 层、配额层 `rules` 生成类型显式化；并按组织模型 §4.2 补 `work_item.budget_reservation_id` 绑定端点（迁移 240）。最高达到**真 PG + 真 Nest HTTP**（L3）；无前端/浏览器。

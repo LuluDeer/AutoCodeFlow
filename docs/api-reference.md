@@ -49,6 +49,7 @@
   - [主管裁决工具（P3-B，无新增 REST 端点）](#主管裁决工具p3-b无新增-rest-端点)
 - [Employee Budget Allocations — 预算分配与逐层预留（P3-C）](#employee-budget-allocations--预算分配与逐层预留p3-c)
 - [Employee Quota Layers — 三层配额（Phase 2，ADMIN-only）](#employee-quota-layers--三层配额phase-2admin-only)
+- [Employee Memory — 四域记忆](#employee-memory--四域记忆)
 - [静态资源 — /uploads（应用包下载）](#静态资源--uploads应用包下载)
 - [环境变量（第三/四轮审查新增/收紧项）](#环境变量第三四轮审查新增收紧项)
 - [统一响应格式](#统一响应格式)
@@ -1620,6 +1621,26 @@ grant（`employee_grant.quota`）四层规则；同一条规则取四层中的�
 | `EMPLOYEE_QUOTA_LAYER_INVALID` | 400 | scope/scopeId 形状、规则范围或 `dailyRuns<=monthlyRuns` 非法 |
 | `EMPLOYEE_QUOTA_NODE_DENIED` | 403 | startSession 的 nodeId 不存在 / 非 personal / 不属于当前用户 |
 
+## Employee Memory — 四域记忆
+
+`private` / `team` 两域见下方生成附录对应端点（私人记忆读写、升格审批、团队只读）。
+Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域，**零新表**：四域共用
+`memory` 表，隔离谓词全部下推到 SQL WHERE（D-22 读过滤在检索层，不靠模型自觉）。
+
+| 方法 | 路径 | 鉴权 | 语义 |
+| --- | --- | --- | --- |
+| GET | `/employees/{id}/memories/role` | JWT + active grant 或 ADMIN | 岗位共享记忆列表；`q?` + `page/pageSize`；createdAt DESC, id DESC |
+| POST | `/employees/{id}/memories/role` | JWT + ADMIN（`@Roles(ADMIN)`，不挂 `@WriteGuard`） | body `{content:string≤4000, sensitivity:'public'\|'internal'}` → 201；sensitive 400 |
+| GET | `/employees/{id}/memories/task` | JWT（只返回本人线程的 task 记忆） | `threadId?` / `q?` / 分页；`ttl_at` 过期行 SQL 层剔除 |
+| POST | `/employees/{id}/memories/task` | JWT + active grant | body `{threadId:uuid, content≤4000, sensitivity?, ttlSeconds?}` → 201；`ttlSeconds` 1..2592000（默认 604800） |
+
+- `role` 写只允许 `public` / `internal`；`sensitive` 400 `VALIDATION_FAILED`。
+- `task` 写校验 thread 属于该员工且 `user_id` = 当前 JWT 用户、`principal_kind='user'`；
+  失败统一 404 `MEMORY_NOT_FOUND`（不泄露线程归属差异），零落库。
+- 两域复用审计动作 `employee.memory.create`，以 `detail.scope='role'|'task'` 区分，不新增审计动作。
+- 复用错误码：`EMPLOYEE_GRANT_MISSING`（403）/ `MEMORY_NOT_FOUND`（404）/ `VALIDATION_FAILED`（400），无新增码。
+- 响应复用 `MemoryResponseDto` / `MemoryPageDto`；`task` 行可带可空 `ttlAt`。
+
 <!-- API-APPENDIX:START -->
 
 ## 补充端点（由 `openapi.json` 生成，勿手改）
@@ -1627,7 +1648,7 @@ grant（`employee_grant.quota`）四层规则；同一条规则取四层中的�
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 431 个操作，覆盖 371 个路径。
+共 435 个操作，覆盖 373 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1839,6 +1860,10 @@ grant（`employee_grant.quota`）四层规则；同一条规则取四层中的�
 | GET | `/employees/{id}/memories` | 当前用户在某员工下的私人记忆（可选 q 搜索、page/pageSize） |
 | POST | `/employees/{id}/memories` | 写一条仅当前用户可见的私人记忆 |
 | POST | `/employees/{id}/memories/{memoryId}/promote` | 申请把自己的私人记忆升格为团队记忆 |
+| GET | `/employees/{id}/memories/role` | 岗位共享记忆列表（ADMIN 或 active grant；可选 q 搜索、page/pageSize） |
+| POST | `/employees/{id}/memories/role` | ADMIN 写一条岗位共享记忆（仅 public/internal） |
+| GET | `/employees/{id}/memories/task` | 当前用户本人线程的任务记忆（threadId?/q?，TTL 过期不可见） |
+| POST | `/employees/{id}/memories/task` | 写一条线程级 TTL 任务记忆（仅本人线程） |
 | GET | `/employees/{id}/memories/team` | 团队记忆列表（ADMIN 或该员工 active grant 持有者） |
 | GET | `/employees/{id}/memory-promotions` | ADMIN 查看某员工的升格申请队列 |
 | POST | `/employees/{id}/memory-promotions/{requestId}/approve` | ADMIN 批准升格并生成团队记忆 |
