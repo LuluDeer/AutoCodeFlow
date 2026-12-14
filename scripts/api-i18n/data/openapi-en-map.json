@@ -2854,5 +2854,8 @@
   "暂停运行：停派发，保留已提交结果与检查点": "Pause a run: stop dispatch, keep committed results and checkpoints",
   "只重跑失败节点：新 attempt + 新 fencing token": "Retry only the failed node: new attempt + new fencing token",
   "改派：重算授权收窄；同/更低权限，跨级提权 409": "Reassign: recompute narrowed grant; same/lower permission only, escalation returns 409",
-  "人工接管：旧 holder 被 fencing，state=taken_over": "Human takeover: old holder is fenced, state=taken_over"
+  "人工接管：旧 holder 被 fencing，state=taken_over": "Human takeover: old holder is fenced, state=taken_over",
+  "恢复运行：仅 paused 可恢复，重取租约与预算后回 queued": "Resume a run: only paused runs can resume; re-acquire lease and budget, then back to queued",
+  "恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复": "Resume a node: the nodeRunId path param overrides the body; same semantics as run-level resume",
+  "取消节点与 fork 子树：旧 holder 被 fencing，释放预留": "Cancel a node and its fork subtree: the old holder is fenced and reservations are released"
 }

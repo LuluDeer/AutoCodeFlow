@@ -695,4 +695,210 @@ await asyncTest('员工会话非限流错误：业务文案原样透出，登录
   }
 });
 
+// ── W13：员工会话入口——按钮/三字段/终态不重试/bridgeMissing/成功可见 ──────────
+{
+  /** 仅够用的 hooks 替身：state 存槽位，重渲染只重置游标（与 rewind-ui 同款）。 */
+  const makeHooksReact = () => {
+    const slots = [];
+    let cursor = 0;
+    const createElement = (type, props, ...children) => ({
+      type: typeof type === 'function' ? (type.name || 'component') : String(type),
+      props: props || {},
+      children: children.flat(Infinity).filter((v) => v !== null && v !== undefined && v !== false && v !== true),
+    });
+    const react = {
+      __esModule: true,
+      createElement,
+      useState(init) {
+        const i = cursor++;
+        if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;
+        return [slots[i], (next) => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
+      },
+      useRef(init) {
+        const i = cursor++;
+        if (!(i in slots)) slots[i] = { current: init };
+        return slots[i];
+      },
+      useEffect() {},
+      useCallback(fn) { return fn; },
+      useMemo(fn) { return fn(); },
+    };
+    react.default = react;
+    return { react, reset: () => { cursor = 0; }, slots };
+  };
+
+  const loadTsx = (file, deps) => {
+    const js = ts.transpileModule(readFileSync(file, 'utf8'), {
+      fileName: file,
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2020,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+    }).outputText;
+    const mod = { exports: {} };
+    new Function('exports', 'module', 'require', js)(mod.exports, mod, (spec) => {
+      if (Object.prototype.hasOwnProperty.call(deps, spec)) return deps[spec];
+      throw new Error(`W13 selftest: ${file} 出现未注入依赖 ${spec}`);
+    });
+    return mod.exports;
+  };
+
+  const byTestId = (node, id, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      for (const child of node) byTestId(child, id, out);
+      return out;
+    }
+    if (node.props && node.props['data-testid'] === id) out.push(node);
+    for (const child of node.children || []) byTestId(child, id, out);
+    return out;
+  };
+  const byType = (node, type, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      for (const child of node) byType(child, type, out);
+      return out;
+    }
+    if (node.type === type) out.push(node);
+    for (const child of node.children || []) byType(child, type, out);
+    return out;
+  };
+
+  // 把桥换成受控实现后，组件仍走真实 api.startEmployeeSession（校验的是跨 IPC 载荷）。
+  const mount = () => {
+    const hooks = makeHooksReact();
+    const sharedStub = {
+      t: (key) => key,
+      shortId: (value) => value,
+      ErrorBar: function ErrorBar() { return null; },
+      SectionCard: function SectionCard() { return null; },
+    };
+    const mod = loadTsx(resolve(here, 'components', 'EmployeeSessionPanel.tsx'), {
+      react: hooks.react,
+      '../api': api,
+      './shared': sharedStub,
+    });
+    const render = () => { hooks.reset(); return mod.default({}); };
+    const fill = (tree, field, value) => {
+      const input = byTestId(tree, `employee-session-${field}`)[0];
+      check(!!input, `缺少字段 ${field}`);
+      input.props.onChange({ target: { value } });
+    };
+    return { render, fill };
+  };
+
+  const tick = () => new Promise((done) => setTimeout(done, 0));
+
+  await asyncTest('W13：入口按钮常驻可点，提交载荷恰好三字段，成功展示会话 ID', async () => {
+    const prevWindow = globalThis.window;
+    const seen = [];
+    globalThis.window = { electronAPI: { acfConsole: {
+      startEmployeeSession: async (payload) => { seen.push(payload); return { ok: true, data: { sessionId: 'sess-42' } }; },
+    } } };
+    try {
+      const { render, fill } = mount();
+      let tree = render();
+      const submit = byTestId(tree, 'employee-session-submit');
+      check(submit.length === 1, '与员工对话入口必须有提交按钮');
+      check(submit[0].props.disabled === false, '未绑定 personal node 时按钮仍可用');
+      check(byType(tree, 'form').length === 1, '入口需是表单（回车可提交）');
+      fill(tree, 'employee-id', ' emp-1 ');
+      tree = render();
+      fill(tree, 'prompt', ' 继续 ');
+      tree = render();
+      fill(tree, 'title', ' Q4 ');
+      tree = render();
+      byTestId(tree, 'employee-session-form')[0].props.onSubmit({ preventDefault() {} });
+      await tick();
+      tree = render();
+      check(seen.length === 1, '提交只调用一次桥');
+      check(JSON.stringify(Object.keys(seen[0]).sort()) === JSON.stringify(['employeeId', 'prompt', 'title']),
+        'bridge 载荷有且仅有 employeeId/prompt/title 三字段');
+      check(seen[0].employeeId === 'emp-1' && seen[0].prompt === '继续' && seen[0].title === 'Q4',
+        '字段 trim 后原样透传');
+      check(!('nodeId' in seen[0]), '渲染层不得向主进程传 nodeId');
+      check(byTestId(tree, 'employee-session-success').length === 1, '成功后必须展示成功状态');
+      check(byTestId(tree, 'employee-session-id')[0].children.join('') === 'sess-42', '成功状态展示会话 ID');
+      check(byType(tree, 'ErrorBar').every((bar) => bar.props.message === null),
+        '成功时不得同时出错误条');
+    } finally {
+      if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+    }
+  });
+
+  await asyncTest('W13：403/429 终态——错误条只出一次且不挂重试入口', async () => {
+    const prevWindow = globalThis.window;
+    try {
+      for (const raw of ['HTTP 403', 'HTTP 429']) {
+        let calls = 0;
+        globalThis.window = { electronAPI: { acfConsole: {
+          startEmployeeSession: async () => { calls += 1; return { ok: false, error: raw }; },
+        } } };
+        const { render, fill } = mount();
+        let tree = render();
+        fill(tree, 'employee-id', 'emp-1');
+        tree = render();
+        fill(tree, 'prompt', '继续');
+        tree = render();
+        byTestId(tree, 'employee-session-form')[0].props.onSubmit({ preventDefault() {} });
+        await tick();
+        tree = render();
+        check(calls === 1, `${raw} 不得自动重试（实际调用 ${calls} 次）`);
+        const bars = byType(tree, 'ErrorBar');
+        check(bars.length === 1, `${raw} 必须在原位呈现错误条`);
+        check(bars[0].props.message === 'acfConsole.error.employeeSessionFailed',
+          `${raw} 必须收敛到既有业务文案`);
+        check(bars[0].props.onRetry === undefined, `${raw} 错误条不得挂重试按钮`);
+        check(byTestId(tree, 'employee-session-success').length === 0, `${raw} 不得伪造成功态`);
+      }
+    } finally {
+      if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+    }
+  });
+
+  await asyncTest('W13：旧 preload 缺薄封装——bridgeMissing 错误条可见，不重试', async () => {
+    const prevWindow = globalThis.window;
+    const prevWarn = console.warn;
+    globalThis.window = { electronAPI: { acfConsole: {} } };
+    console.warn = () => {};
+    try {
+      const { render, fill } = mount();
+      let tree = render();
+      fill(tree, 'employee-id', 'emp-1');
+      tree = render();
+      fill(tree, 'prompt', '继续');
+      tree = render();
+      byTestId(tree, 'employee-session-form')[0].props.onSubmit({ preventDefault() {} });
+      await tick();
+      tree = render();
+      const bars = byType(tree, 'ErrorBar');
+      check(bars.length === 1, 'bridgeMissing 必须原位呈现错误条');
+      check(bars[0].props.message === 'acfConsole.error.bridgeMissing', '缺方法必须收敛为 bridgeMissing 文案');
+      check(bars[0].props.onRetry === undefined, 'bridgeMissing 错误条不得挂重试按钮');
+    } finally {
+      console.warn = prevWarn;
+      if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+    }
+  });
+
+  test('W13：入口必须挂在 AcfConsole 的 ready 分区，且面板不出现 nodeId', () => {
+    const page = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+    check(page.includes("import EmployeeSessionPanel from '../acf-console/components/EmployeeSessionPanel'"),
+      '页面必须导入员工会话入口');
+    const ready = page.slice(page.indexOf("{stage === 'ready' ?"));
+    check(ready.includes('<EmployeeSessionPanel />'), '入口必须渲染在 ready 分区（登录后可见）');
+    const readyIndex = ready.indexOf('<EmployeeSessionPanel />');
+    check(readyIndex !== -1 && readyIndex < ready.indexOf('<ApprovalsPanel'),
+      '入口排在审批之前，作为 ready 区第一入口');
+    const panelSrc = readFileSync(resolve(here, 'components', 'EmployeeSessionPanel.tsx'), 'utf8');
+    // 剥注释后判：注释里解释「nodeId 由主进程注入」是允许的，代码里出现才是缺陷。
+    const panel = panelSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    check(!/nodeId/.test(panel), '面板源码不得出现 nodeId（由主进程注入）');
+    const body = panel.slice(panel.indexOf('await api.startEmployeeSession('), panel.indexOf('} catch (err'));
+    check(['employeeId', 'prompt', 'title'].every((key) => body.includes(key)), '提交只组装三字段');
+  });
+}
+
 console.log(`acf-console selftest: ${passed} cases passed`);

@@ -70,11 +70,17 @@ function harness(over: Record<string, unknown> = {}) {
     acquire: jest.fn(async () => ({ id: "lease-2", fencingToken: 8 })),
     release: jest.fn(async () => undefined),
   };
+  const budget = { release: jest.fn(async () => ({})) };
   return {
-    service: new OrchestrationInterventionService(fakeDs as any, leases as any),
+    service: new OrchestrationInterventionService(
+      fakeDs as any,
+      leases as any,
+      budget as any,
+    ),
     state,
     fakeDs,
     leases,
+    budget,
   };
 }
 

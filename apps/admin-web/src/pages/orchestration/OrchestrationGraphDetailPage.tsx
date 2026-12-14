@@ -1,6 +1,10 @@
 /**
- * P4-C 图详情（只读）：DAG + 节点抽屉 + 右侧 run 实例/trace 时间线。
- * 加载/空/错三态分离；403/404 分别落对应状态面板；不触发任何接管写操作。
+ * P4-C 图详情：DAG + 节点抽屉（含人工干预动作）+ 右侧 run 实例/trace 时间线。
+ * 加载/空/错三态分离；403/404 分别落对应状态面板。
+ *
+ * 写面只有抽屉里的干预动作：成功由 onActionDone 重拉图/run/trace（不做乐观更新），
+ * 失败由 onActionError 落到顶部错误条——已渲染的读模型一律不动，避免「请求失败但
+ * 界面已经变成成功态」这种不可复现的状态。
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -40,6 +44,8 @@ export default function OrchestrationGraphDetailPage() {
   const [spans, setSpans] = useState<TraceSpan[]>([]);
   const [traceLoading, setTraceLoading] = useState(false);
   const [traceError, setTraceError] = useState<unknown>(null);
+  /** 人工干预失败文案：只驱动顶部错误条，不参与任何读模型（旧数据保留）。 */
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadGraph = useCallback(async () => {
     setGraphLoading(true);
@@ -98,6 +104,13 @@ export default function OrchestrationGraphDetailPage() {
     if (selectedRunId) void loadSelectedRun(selectedRunId);
   }, [selectedRunId, loadSelectedRun]);
 
+  /** 干预成功后的读模型重拉：图 + run 列表 + 选中 run 详情 + trace 一起刷新。 */
+  const refetchAfterIntervention = useCallback(() => {
+    void loadGraph();
+    void loadRuns();
+    if (selectedRunId) void loadSelectedRun(selectedRunId);
+  }, [loadGraph, loadRuns, loadSelectedRun, selectedRunId]);
+
   const status = isNotFound(graphError) ? '404' : isForbidden(graphError) ? '403' : 'error';
   const title = isNotFound(graphError)
     ? t('orch.detail.notFound')
@@ -131,6 +144,20 @@ export default function OrchestrationGraphDetailPage() {
           ) : null}
         </div>
       </header>
+
+      {actionError ? (
+        <div className="acf-orch-banner" role="alert" data-testid="orch-action-error">
+          <span className="acf-orch-banner__text">{actionError}</span>
+          <button
+            type="button"
+            className="acf-btn acf-btn--link"
+            data-testid="orch-action-error-dismiss"
+            onClick={() => setActionError(null)}
+          >
+            {t('orch.intervention.error.dismiss')}
+          </button>
+        </div>
+      ) : null}
 
       {graphError ? (
         <ErrorBlock
@@ -182,7 +209,13 @@ export default function OrchestrationGraphDetailPage() {
         </div>
       )}
 
-      <NodeDetailDrawer node={selectedNode} nodeRuns={nodeRuns} onClose={() => setSelectedNode(null)} />
+      <NodeDetailDrawer
+        node={selectedNode}
+        nodeRuns={nodeRuns}
+        onClose={() => setSelectedNode(null)}
+        onActionDone={refetchAfterIntervention}
+        onActionError={setActionError}
+      />
     </div>
   );
 }

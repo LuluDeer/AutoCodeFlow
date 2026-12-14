@@ -33,6 +33,12 @@ import {
 import { OrchestrationNodeRun } from "./entities/orchestration-node-run.entity";
 import { OrchestrationRun } from "./entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "./entities/orchestration-trace-span.entity";
+import {
+  keyNames,
+  traceSpanId,
+  writeGraphEndIfComplete,
+  writeTraceSpan,
+} from "./trace-writer.util";
 
 /** 图级 advisory lock 的 key 前缀（与 ADR-050 口径一致）。 */
 const GRAPH_LOCK_PREFIX = "orchgraph:";
@@ -42,9 +48,10 @@ const GRAPH_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
  * P4-A 编排图定义与运行实例的服务面。
  *
  * 只注入 DataSource（仓储按调用时 `getRepository` 取），构造参数恒为 1。
- * 严格边界：本服务**只写** graph / node / edge / run / node_run 五张表；
- * 绝不写 employee_node / agent_run / checkpoint / trace span，不入队，
- * 不调用 agent / employee / lease / budget 的任何服务。trace 读面只读既有 span。
+ * 严格边界：本服务写 graph / node / edge / run / node_run 五张表，并在同事务
+ * 内补写 graph.start / graph.end 两个编排层 span；绝不写 employee_node /
+ * agent_run / checkpoint，不入队，不调用 agent / employee / lease / budget 的
+ * 任何服务。trace 读面只读既有 span。
  */
 @Injectable()
 export class OrchestrationService {
@@ -399,13 +406,14 @@ export class OrchestrationService {
       ordered.find((node) => indegree.get(node.id) === 0) ?? ordered[0];
 
     const runId = randomUUID();
+    const traceId = dto.traceId || randomUUID();
     await this.dataSource.transaction(async (manager) => {
       await manager.insert(OrchestrationRun, {
         id: runId,
         graphId,
         graphVersion: dto.graphVersion,
         rootWorkItemId: dto.rootWorkItemId,
-        traceId: dto.traceId || randomUUID(),
+        traceId,
         state: "created",
         idempotencyKey: dto.idempotencyKey,
         contextSnapshot: dto.contextSnapshot ?? {},
@@ -420,6 +428,18 @@ export class OrchestrationService {
         dedupeKey: `${runId}:${root.id}`,
         inputSnapshot: {},
         checkpointSeq: 0,
+      });
+      // graph.start 与 run + 根 node_run 同事务；span_id 由 run/root 决定，幂等。
+      await writeTraceSpan(manager, {
+        traceId,
+        spanId: traceSpanId("graph.start", runId, root.id, 1),
+        kind: "graph.start",
+        runId,
+        nodeRunId: root.id,
+        payload: {
+          contextKeys: keyNames(dto.contextSnapshot ?? {}),
+          graphVersion: dto.graphVersion,
+        },
       });
     });
     return this.getRun(runId);
@@ -469,7 +489,10 @@ export class OrchestrationService {
     };
   }
 
-  /** 先确认 run 存在，再按其 traceId 查 span；P4-A 不写 span，空数组如实返回。 */
+  /**
+   * 先确认 run 存在，再按其 traceId 查 span。写者只覆盖 graph.start / fork /
+   * decision / join / node.* / checkpoint.write / graph.end；没写过的 kind 就是空。
+   */
   async getTrace(id: string): Promise<OrchestrationTraceSpanDto[]> {
     const run = await this.runs().findOne({ where: { id } });
     if (!run) {
@@ -480,6 +503,23 @@ export class OrchestrationService {
       order: { startedAt: "ASC", id: "ASC" },
     });
     return spans.map((span) => ({ ...span }) as OrchestrationTraceSpanDto);
+  }
+
+  /**
+   * run 收束时补写 graph.end：由 complete 路径在节点终态事务内调用，也可单独
+   * 幂等补写。判定与写入都在事务内，未全部终态时零副作用。
+   */
+  async finalizeRun(runId: string): Promise<boolean> {
+    const run = await this.runs().findOne({ where: { id: runId } });
+    if (!run) {
+      throw new AppError(ErrorCode.ORCH_RUN_NOT_FOUND, { runId });
+    }
+    return this.dataSource.transaction(async (manager) =>
+      writeGraphEndIfComplete(manager, {
+        traceId: run.traceId,
+        runId,
+      }),
+    );
   }
 
   // ── 行 → DTO 投影 ───────────────────────────────────────────────────────

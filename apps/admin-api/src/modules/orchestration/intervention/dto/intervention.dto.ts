@@ -25,7 +25,7 @@ export interface InterventionHandle {
   id: string;
   runId: string;
   nodeRunId: string;
-  action: "pause" | "retry" | "reassign" | "takeover";
+  action: "pause" | "resume" | "retry" | "reassign" | "takeover" | "cancel";
   beforeState: string;
   afterState: string;
   actorUserId: number;
@@ -38,6 +38,12 @@ export interface InterventionHandle {
   fencingToken: string | null;
   attempt: number;
   idempotent: boolean;
+  /** resume：条件重算后的分支归属（resumed=待继续，skipped=已收敛不重复派发）。 */
+  branches?: { resumed: string[]; skipped: string[] };
+  /** cancel：本次真正被取消的 fork 子树节点（不含已有终态的行）。 */
+  cancelledBranches?: string[];
+  /** cancel：成功释放的预算预留金额（十进制字符串，按行记）。 */
+  releasedRu?: string[];
 }
 
 export class InterventionBodyDto {

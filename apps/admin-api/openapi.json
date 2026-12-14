@@ -40976,6 +40976,51 @@
         }
       }
     },
+    "/orchestration/nodes/{nodeRunId}/cancel": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterventionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "RESOURCE_LEASE_FENCED / ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "取消节点与 fork 子树：旧 holder 被 fencing，释放预留",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Cancel a node and its fork subtree: the old holder is fenced and reservations are released"
+        }
+      }
+    },
     "/orchestration/nodes/{nodeRunId}/fork": {
       "post": {
         "operationId": "OrchestrationJoinController_fork",
@@ -41102,6 +41147,51 @@
         ],
         "x-i18n-en": {
           "summary": "Report a branch result: idempotent join judgement + merge_decision"
+        }
+      }
+    },
+    "/orchestration/nodes/{nodeRunId}/resume": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_resumeNode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterventionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Resume a node: the nodeRunId path param overrides the body; same semantics as run-level resume"
         }
       }
     },
@@ -41237,6 +41327,51 @@
         ],
         "x-i18n-en": {
           "summary": "Pause a run: stop dispatch, keep committed results and checkpoints"
+        }
+      }
+    },
+    "/orchestration/runs/{runId}/resume": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_resumeRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterventionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "恢复运行：仅 paused 可恢复，重取租约与预算后回 queued",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Resume a run: only paused runs can resume; re-acquire lease and budget, then back to queued"
         }
       }
     },

@@ -1,12 +1,16 @@
 /**
- * P4-C 编排图只读 API 面。类型全部从生成契约 `components['schemas']` 派生，
+ * P4-C 编排图 API 面。读模型类型全部从生成契约 `components['schemas']` 派生，
  * 不在本模块重写后端 DTO；列表分页信封与 lead 对齐的 `{data,total,page,pageSize}` 一致。
  *
- * 所有方法只发 GET/POST 定义面；人工接管属于后续切片，本模块**没有**任何写端点。
+ * 写面只有人工干预（ADR-053）：请求体形状见 ./intervention（后端
+ * InterventionBodyDto 的字段名，forbidNonWhitelisted ⇒ 写错即 400），
+ * 响应体不在前端建模——动作的成功判据是「服务端 2xx + 随后重拉的读模型」，
+ * 任何乐观成功都会与 fencing/幂等语义打架。
  */
 import { client } from '../../api/client';
 import i18n from '../../i18n';
 import type { components } from '../../types/generated/api-types';
+import type { InterventionPayload, NodeAction } from './intervention';
 
 type Schemas = components['schemas'];
 
@@ -92,4 +96,19 @@ export const orchestrationApi = {
     client.get(`/orchestration-runs/${encodeURIComponent(id)}/trace`, {
       ...(signal ? { signal } : {}),
     }) as Promise<TraceSpan[]>,
+
+  // ── 人工干预写面（ADR-053）───────────────────────────────────────────────
+  /** run 级暂停：停派发，保留已提交结果与检查点。 */
+  pauseRun: (runId: string, payload: InterventionPayload): Promise<unknown> =>
+    client.post(`/orchestration/runs/${encodeURIComponent(runId)}/pause`, payload),
+  /** run 级继续：服务端按 run 重开派发。 */
+  resumeRun: (runId: string, payload: InterventionPayload): Promise<unknown> =>
+    client.post(`/orchestration/runs/${encodeURIComponent(runId)}/resume`, payload),
+  /** 节点级动作；path 段与动作同名（retry|resume|reassign|takeover|cancel）。 */
+  nodeAction: (
+    nodeRunId: string,
+    action: NodeAction,
+    payload: InterventionPayload,
+  ): Promise<unknown> =>
+    client.post(`/orchestration/nodes/${encodeURIComponent(nodeRunId)}/${action}`, payload),
 };

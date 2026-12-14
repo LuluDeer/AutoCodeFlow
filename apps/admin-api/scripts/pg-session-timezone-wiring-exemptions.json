@@ -441,6 +441,21 @@
       "file": "apps/admin-api/test/orchestration-resilience.helper.ts",
       "kind": "test-fixture",
       "reason": "P4-D 韧性 E2E 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排事实行，模拟 app 重建后检查点续跑，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/__tests__/trace-writer.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 trace 写者真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排 run/node_run/span 行，断言幂等与脱敏，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/adapters/__tests__/brain-adapter.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 brain adapter 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee/decision 行，假 AiService，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/intervention/__tests__/resume-cancel.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 resume/cancel 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排与预算行，断言 fencing/幂等/预算释放，不写生产表、不依赖会话时区"
     }
   ]
 }

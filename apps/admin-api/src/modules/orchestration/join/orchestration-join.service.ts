@@ -18,6 +18,7 @@ import {
   type OrchestrationBrainDecision,
   type OrchestrationBrainDecisionPort,
 } from "./dto/join.dto";
+import { keyNames, traceSpanId, writeTraceSpan } from "../trace-writer.util";
 import {
   afterMinutes,
   idOf,
@@ -29,9 +30,7 @@ import {
   requireUuid,
   rowsOf,
   ruToText,
-  spanIdOf,
   tokenOf,
-  writeSpan,
 } from "./orchestration-shared.util";
 
 /** ADR-051 / 任务书 §3.3–3.4：快照继承、预算先留、join 三策略的唯一判定面。 */
@@ -332,22 +331,16 @@ export class OrchestrationJoinService {
             dedupeKey: child.dedupeKey,
           });
         }
-        const spanId = spanIdOf(
-          "fork",
-          `${parentId}:${forked.map((c) => c.nodeRunId).join(",")}`,
-        );
-        await writeSpan(manager, {
+        const spanId = traceSpanId("fork", run, parentId, 1);
+        await writeTraceSpan(manager, {
           traceId,
           spanId,
           runId: run,
           nodeRunId: parentId,
           kind: "fork",
           payload: {
-            children: forked.map((c) => ({
-              nodeRunId: c.nodeRunId,
-              workItemId: c.workItemId,
-              budgetRu: c.budgetRu,
-            })),
+            childCount: forked.length,
+            childKeys: keyNames(forked),
             layers: ["context", "grant", "policy", "budget"],
           },
           employeeId: binding?.employee_id ?? null,
@@ -394,7 +387,8 @@ export class OrchestrationJoinService {
         detail: "result 必须是对象",
       });
     }
-    const key = requireText(idempotencyKey, "idempotencyKey");
+    // 幂等键仍必须校验，但 span_id 由 node run 决定，不再参与寻址。
+    requireText(idempotencyKey, "idempotencyKey");
     const parent = this.one<NodeRunRow>(
       await this.dataSource.query(SELECT_NODE_RUN_SQL, [id]),
     );
@@ -408,13 +402,13 @@ export class OrchestrationJoinService {
       await this.dataSource.query(SELECT_TRACE_SQL, [parent.run_id]),
     );
     const traceId = trace?.trace_id ?? idOf();
-    const spanId = spanIdOf("join", `${id}:${key}`);
+    const spanId = traceSpanId("join", parent.run_id, id, 1);
 
     const duplicate = this.one<{ payload: Record<string, unknown> }>(
       await this.dataSource.query(SELECT_SPAN_SQL, [traceId, spanId]),
     );
     if (duplicate) {
-      const stored = duplicate.payload?.result as JoinHandle | undefined;
+      const stored = this.storedHandle(duplicate.payload);
       if (stored) return { ...stored, idempotent: true };
     }
 
@@ -517,6 +511,29 @@ export class OrchestrationJoinService {
     let handle: JoinHandle;
     try {
       handle = await this.dataSource.transaction(async (manager) => {
+        // 同一事务内先记 brain/needsHuman 裁决事实，再记 join 判定；1ms 的
+        // 时间戳差保证 getTrace 按 started_at 排序时 decision 恒在 join 前。
+        const spanBase = Date.now();
+        const spanStartedAt = new Date(spanBase);
+        if (decision) {
+          await writeTraceSpan(manager, {
+            traceId,
+            spanId: traceSpanId("decision", parent.run_id, id, 1),
+            kind: "decision",
+            runId: parent.run_id,
+            nodeRunId: id,
+            parentSpanId: traceSpanId("fork", parent.run_id, id, 1),
+            payload: {
+              decisionKeys: keyNames(decision),
+              needsHuman: Boolean(decision.needsHuman),
+              decidedBy: decision.decidedBy ?? null,
+              policy,
+            },
+            brainVersion:
+              decision.brainVersion ?? binding?.policy_version ?? null,
+            startedAt: spanStartedAt,
+          });
+        }
         if (existing) {
           await manager.query(UPDATE_MERGE_SQL, [
             mergeDecisionId,
@@ -577,16 +594,28 @@ export class OrchestrationJoinService {
           idempotent: false,
           spanId,
         };
-        await writeSpan(manager, {
+        await writeTraceSpan(manager, {
           traceId,
           spanId,
           runId: parent.run_id,
           nodeRunId: id,
           kind: "join",
           payload: {
-            result: next,
+            // 幂等读回依赖 result 的句柄形状；自由文本（brain rationale）与分支
+            // 结果正文是唯一可能带业务值的字段，落 span 前统一置 null（脱敏）。
+            // 它们的持久副本分别是 merge_decision.rationale 与该分支 node_run.result。
+            result: {
+              ...next,
+              rationale: null,
+              branchResults: next.branchResults.map((branch) => ({
+                ...branch,
+                result: null,
+              })),
+            },
+            resultKeys: keyNames(result),
             policy,
             branchKeys: branchResults.map((b) => b.nodeRunId),
+            decisionKeys: decision ? keyNames(decision) : [],
           },
           employeeId: binding?.employee_id ?? null,
           cloneId: binding?.clone_id ?? null,
@@ -595,7 +624,8 @@ export class OrchestrationJoinService {
             decision?.brainVersion ?? binding?.policy_version ?? null,
           managerEmployeeId: binding?.manager_employee_id ?? null,
           humanOwnerUserId: binding?.human_owner_user_id ?? null,
-          parentSpanId: `fork:${id}`,
+          parentSpanId: traceSpanId("fork", parent.run_id, id, 1),
+          startedAt: new Date(spanBase + 1),
         });
         return next;
       });
@@ -604,7 +634,7 @@ export class OrchestrationJoinService {
         const raced = this.one<{ payload: Record<string, unknown> }>(
           await this.dataSource.query(SELECT_SPAN_SQL, [traceId, spanId]),
         );
-        const stored = raced?.payload?.result as JoinHandle | undefined;
+        const stored = this.storedHandle(raced?.payload);
         if (stored) return { ...stored, idempotent: true };
       }
       throw err;
@@ -615,6 +645,21 @@ export class OrchestrationJoinService {
       if (branch) await this.cancelBranch(branch);
     }
     return handle;
+  }
+
+  /**
+   * 从 join span 的 payload 读回已提交句柄。payload 有意不含自由文本
+   * （rationale 落 null），这里补回空串保持 JoinHandle 形状；权威文本在
+   * merge_decision.rationale。
+   */
+  private storedHandle(
+    payload: Record<string, unknown> | undefined,
+  ): JoinHandle | null {
+    const stored = payload?.result as
+      | (Omit<JoinHandle, "rationale"> & { rationale?: string | null })
+      | undefined;
+    if (!stored) return null;
+    return { ...stored, rationale: stored.rationale ?? "" };
   }
 
   private snapshotError(
@@ -844,9 +889,9 @@ export class OrchestrationJoinService {
   ): Promise<void> {
     try {
       await this.dataSource.transaction(async (manager) => {
-        await writeSpan(manager, {
+        await writeTraceSpan(manager, {
           traceId,
-          spanId: spanIdOf("fork", `${nodeRunId}:failed`),
+          spanId: traceSpanId("fork", runId, nodeRunId, 0),
           runId,
           nodeRunId,
           kind: "fork",

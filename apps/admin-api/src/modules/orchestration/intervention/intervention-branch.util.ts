@@ -1,0 +1,164 @@
+import { isObject } from "../join/orchestration-shared.util";
+
+/**
+ * ADR-053 · `resume` / `cancel` 的「沿图往下走」窄工具面。
+ *
+ * 这两个动作比 pause/retry/reassign/takeover 多一层语义：
+ *   · resume 要把节点从 `blocked` 放回 `queued`，并**重算恢复节点的出边条件**
+ *     ——哪些后继该继续、哪些已收敛（终态/在途）不该被重复派发；
+ *   · cancel 要沿 fork 子树（`input_snapshot.forkParentNodeRunId` 这条 children 链）
+ *     逐层取消，并释放每层的未用预算预留。
+ *
+ * 抽成纯函数 + 常量 SQL 的理由：service 保持「唯一写入面」不变胖，而
+ * 「条件怎么判」可以不依赖 DataSource 单测（判据错了会静默放行/静默漏派发）。
+ */
+
+/** 节点终态：取消/恢复都不再改动这些行。 */
+export const NODE_TERMINAL_STATES = [
+  "succeeded",
+  "failed",
+  "cancelled",
+  "taken_over",
+] as const;
+
+/**
+ * 已派发或已收敛的状态。resume 重算分支时只报告、不重复派发：
+ * `queued`/`running` 说明已有持有者在跑，`escalated` 在等人工裁决。
+ */
+export const NODE_DISPATCHED_STATES: readonly string[] = [
+  ...NODE_TERMINAL_STATES,
+  "running",
+  "queued",
+  "escalated",
+];
+
+/** resume 的目标：run 里唯一被 pause 置为 `blocked` 的节点。 */
+export const SELECT_PAUSED_NODE_SQL = `
+  SELECT "id","run_id","node_id","state","attempt","assigned_employee_id",
+         "assigned_clone_id","owner_user_id","result","dedupe_key",
+         "budget_allocation_id","input_snapshot"
+    FROM "orchestration_node_run"
+   WHERE "run_id" = $1::uuid AND "state" = 'blocked'
+   ORDER BY "dedupe_key" LIMIT 1
+`;
+
+/** 恢复节点的出边（条件重算的输入；不带 graph_id，避免多一次 run 查询）。 */
+export const SELECT_OUTGOING_EDGE_SQL = `
+  SELECT "to_node_id","branch_key","condition"
+    FROM "orchestration_edge"
+   WHERE "from_node_id" = $1::uuid
+`;
+
+/** run 内全部节点实例的轻量状态（判定后继是否已收敛）。 */
+export const SELECT_RUN_NODES_SQL = `
+  SELECT "id","node_id","state" FROM "orchestration_node_run" WHERE "run_id" = $1::uuid
+`;
+
+/**
+ * fork 子树（含根）：children 链是 `input_snapshot.forkParentNodeRunId`，
+ * 与 join 的 `SELECT_BRANCHES_SQL` 同一判据；用递归 CTE 一次取全，避免 N+1。
+ */
+export const SELECT_CHILD_TREE_SQL = `
+  WITH RECURSIVE "tree" AS (
+    SELECT "id","run_id","node_id","state","budget_allocation_id",
+           "input_snapshot","dedupe_key"
+      FROM "orchestration_node_run" WHERE "id" = $1::uuid
+    UNION ALL
+    SELECT c."id", c."run_id", c."node_id", c."state", c."budget_allocation_id",
+           c."input_snapshot", c."dedupe_key"
+      FROM "orchestration_node_run" c
+      JOIN "tree" t ON c."input_snapshot"->>'forkParentNodeRunId' = t."id"::text
+  )
+  SELECT "id","run_id","node_id","state","budget_allocation_id",
+         "input_snapshot","dedupe_key"
+    FROM "tree" WHERE "id" <> $1::uuid
+   ORDER BY "dedupe_key"
+`;
+
+/** 取消：只认非终态行（条件写；终态行 0 行 ⇒ 由调用方区分幂等与 409）。 */
+export const CANCEL_NODE_SQL = `
+  UPDATE "orchestration_node_run"
+     SET "state" = 'cancelled', "finished_at" = now()
+   WHERE "id" = $1::uuid
+     AND "state" NOT IN ('succeeded','failed','cancelled','taken_over')
+  RETURNING "id"
+`;
+
+/** 恢复：只认 `blocked`（pause 写出的唯一暂停态）；`sla_at` 一并清空。 */
+export const RESUME_NODE_SQL = `
+  UPDATE "orchestration_node_run"
+     SET "state" = 'queued', "sla_at" = NULL, "finished_at" = NULL
+   WHERE "id" = $1::uuid AND "state" = 'blocked'
+  RETURNING "id"
+`;
+
+/** 恢复 run：只认 `paused`（并发 resume 第二个在这里 0 行 ⇒ 409）。 */
+export const RESUME_RUN_SQL = `
+  UPDATE "orchestration_run" SET "state" = 'running'
+   WHERE "id" = $1::uuid AND "state" = 'paused'
+  RETURNING "id"
+`;
+
+/** 预算事实：恢复前必须仍有 reserved>0 的分配（与 dispatch 的 start 同判据）。 */
+export const SELECT_BUDGET_RESERVED_SQL = `
+  SELECT "id" FROM "budget_allocation" WHERE "id" = $1::uuid AND "reserved" > 0
+`;
+
+export interface BranchRow {
+  id: string;
+  run_id: string;
+  node_id: string;
+  state: string;
+  budget_allocation_id: string | null;
+  input_snapshot: Record<string, unknown> | null;
+  dedupe_key: string;
+}
+
+export interface EdgeRow {
+  to_node_id: string;
+  branch_key: string | null;
+  condition: Record<string, unknown> | null;
+}
+
+export interface NodeStateRow {
+  id: string;
+  node_id: string;
+  state: string;
+}
+
+function jsonEqual(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length &&
+      left.every((value, index) => jsonEqual(value, right[index]))
+    );
+  }
+  if (isObject(left) && isObject(right)) {
+    const keys = Object.keys(left);
+    return (
+      keys.length === Object.keys(right).length &&
+      keys.every((key) => key in right && jsonEqual(left[key], right[key]))
+    );
+  }
+  return false;
+}
+
+/**
+ * 出边条件判据：空条件恒成立；否则 **每条键值都要在结果里逐字命中**。
+ *
+ * 为什么不做表达式求值：`orchestration_edge.condition` 是 jsonb 事实，任务书
+ * （§2.2）只要求「条件」而非 DSL；P4 的实现里 `branchKey` 与 `condition` 都是
+ * 声明式匹配（`{verdict:'allow'}` 这类）。引入求值器等于在本切片里造第二个
+ * 裁决引擎（ADR-053 明确否决复制裁决逻辑）。结果里缺键 ⇒ 不成立（fail-closed）。
+ */
+export function edgeConditionMatches(
+  condition: unknown,
+  result: unknown,
+): boolean {
+  if (!isObject(condition) || Object.keys(condition).length === 0) return true;
+  if (!isObject(result)) return false;
+  return Object.entries(condition).every(([key, value]) =>
+    jsonEqual(result[key], value),
+  );
+}

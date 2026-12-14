@@ -13,6 +13,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · 第十二批并发：brain adapter / 生产 trace 写者 / resume-cancel / 干预 UI / 桌面入口）
+
+- **范围**。5 个边界互斥 agent：brain 裁决 adapter、生产 trace 写者、resume/cancel 干预、P4-C 干预 UI、桌面会话入口按钮；lead 完成模块注册、生成链、门禁与文档。
+- **brain adapter**。`OrchestrationBrainDecisionAdapter` 实现 `ORCH_BRAIN_DECISION_PORT`，把 join 的 `OrchestrationBrainDecisionInput` 映射成一条 `employee_decision`（subject_type=decision 保证红档覆盖）再走既有 `BrainDecisionService.decide`，映射回 chosen/rationale/decidedBy/needsHuman/slaAt；缺员工上下文或任何异常返回 null → join 保持 409 fail-closed，不伪造结论。已由 lead 在 `OrchestrationModule` 注册（`useExisting` 绑定 token，import EmployeeModule 单向无环）。真 PG **14/14**（成功映射/needsHuman/缺上下文零写入/红档 AI 零调用）。
+- **生产 trace 写者**。新增 `trace-writer.util.ts`：span_id 稳定幂等、payload 只记键名、trace_id 从 run 读；在真实业务路径补写 `graph.start`（startRun）、`fork`/`decision`/`join`（join 服务）、`graph.end`（run 终态）。同步更新 P4-A 三条「启动 run 后 span 为 0」的过时断言为「恰好 1 行 graph.start 且幂等」。
+- **resume/cancel**。`OrchestrationInterventionService.resume/cancel`：resume 仅 paused 可恢复（重取租约与预算、edge.condition 重算下游、不重复派发），cancel 对节点与 fork 子树 fencing 旧 holder 并沿 children 链 `release` 预算预留；两条 run 级 + 三条节点级路由；沿用 `expectedFencingToken`/`toEmployeeId` 字段（与 UI 契约对齐）。真 PG 覆盖 paused→resume、非 paused 409、cancel 释放且零 agent_run 新增、旧 token 409、幂等原行、403。
+- **P4-C 干预 UI**。节点抽屉按 `node_run.state` 渲染可用动作（paused→resume/cancel；failed→retry/reassign/takeover/resume；running→pause/takeover），每个动作二次确认说明副作用，提交走真实 API（不做乐观成功），403/409 不吞、失败保留旧数据；blocked/escalated 保留原只读骨架。i18n zh/en 成对。
+- **桌面入口**。renderer `AcfConsole` ready 左栏新增「与员工对话」卡（员工 ID + prompt + 可选标题），载荷**恰好三字段**、nodeId 由主进程注入；403/429/bridgeMissing 走既有错误条且无重试按钮；selftest 39 例（新增 4）含载荷三键断言与源码级无 nodeId 断言。
+- **验证**。orchestration 域 **36 suites / 346 tests**（含 join/intervention/checkpoint/dispatch/trace-writer/brain-adapter）；P4-D 韧性 E2E **4/4**（全 AppModule DI 含 EmployeeModule 导入，证明无环）；employee e2e **28/159**；`make check` **14/14**、`check:precommit` 4/4、全仓 guard **149/149**、迁移 202/202、错误码 **534**、OpenAPI **400 路径**、interface-maps 51 前缀/67 controller。
+- **明确残余**。① 仍无真 `kill -9` 与真 LLM/执行器传输（P4-D 用 app 重建模拟）；② `cancel` 只释放本节点与 fork 子树的预留，跨 run 的预算回收未做；③ 干预 UI 仅组件测试，真浏览器只覆盖只读编排路径；④ 桌面入口到单测/selftest 级，未跑真 Electron IPC 往返；⑤ brain adapter 的 AI 调用在测试里是假 `AiService`。
+- **下一优先级**。P4-D 真 kill-restart + 真传输层 → 干预动作真浏览器路径 → 跨 run 预算回收 → 桌面入口真机联调 → P1.5 其它页面四档视口复用验收。
+
+---
+
 ## 本次交接（2026-12-14 · 第十一批并发：fork/join 与干预 / P4-D 韧性 / 真浏览器验证）
 
 - **范围**。4 个并发 agent：P4-B fork/join + 人工干预写端点、P4-D 韧性与全链路 trace E2E、编排图真浏览器路径、P1.5 四档视口真浏览器验收；验收发现 3 个响应式缺陷后追加 1 个修复 agent。

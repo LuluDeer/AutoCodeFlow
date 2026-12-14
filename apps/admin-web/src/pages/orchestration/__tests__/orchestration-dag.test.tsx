@@ -16,6 +16,9 @@ vi.mock('../api', async (importOriginal) => {
       listRuns: vi.fn(),
       getRun: vi.fn(),
       getTrace: vi.fn(),
+      pauseRun: vi.fn(),
+      resumeRun: vi.fn(),
+      nodeAction: vi.fn(),
     },
   };
 });

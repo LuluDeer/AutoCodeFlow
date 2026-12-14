@@ -2,11 +2,14 @@ import { Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { AgentCheckpointService } from "./checkpoint/agent-checkpoint.service";
+import { OrchestrationBrainDecisionAdapter } from "./adapters/orchestration-brain-decision.adapter";
 import { CheckpointController } from "./checkpoint/checkpoint.controller";
 import { NodeRuntimeService } from "./dispatch/node-runtime.service";
 import { OrchestrationInterventionService } from "./intervention/orchestration-intervention.service";
 import { OrchestrationJoinController } from "./join/orchestration-join.controller";
 import { OrchestrationJoinService } from "./join/orchestration-join.service";
+import { ORCH_BRAIN_DECISION_PORT } from "./join/dto/join.dto";
+import { EmployeeModule } from "../employee/employee.module";
 import { AgentCheckpoint } from "./entities/agent-checkpoint.entity";
 import { AgentRun } from "./entities/agent-run.entity";
 import { EmployeeNode } from "./entities/employee-node.entity";
@@ -35,6 +38,7 @@ import { OrchestrationService } from "./orchestration.service";
  */
 @Module({
   imports: [
+    EmployeeModule,
     TypeOrmModule.forFeature([
       OrchestrationGraph,
       OrchestrationNode,
@@ -63,6 +67,11 @@ import { OrchestrationService } from "./orchestration.service";
     NodeRuntimeService,
     OrchestrationJoinService,
     OrchestrationInterventionService,
+    OrchestrationBrainDecisionAdapter,
+    {
+      provide: ORCH_BRAIN_DECISION_PORT,
+      useExisting: OrchestrationBrainDecisionAdapter,
+    },
   ],
   exports: [
     OrchestrationService,

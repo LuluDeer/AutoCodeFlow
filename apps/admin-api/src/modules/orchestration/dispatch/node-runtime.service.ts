@@ -16,6 +16,7 @@ import {
 } from "../entities/orchestration-node-run.entity";
 import { OrchestrationRun } from "../entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "../entities/orchestration-trace-span.entity";
+import { writeGraphEndIfComplete } from "../trace-writer.util";
 import {
   type CompleteNodeRunDto,
   type NodeClaimHandle,
@@ -595,8 +596,12 @@ export class NodeRuntimeService {
         where: { nodeRunId, attempt: nodeRun.attempt },
       });
       const spanId = `node.end:${nodeRunId}:${nodeRun.attempt}`;
+      const traceId = run?.traceId ?? randomUUID();
+      // 同一事务里两行 span 若共用同一毫秒，getTrace 的 (started_at,id) 排序会
+      // 被随机 uuid 决定；显式错开 1ms 让 node.end 恒在 graph.end 之前。
+      const spanAt = new Date();
       await manager.insert(OrchestrationTraceSpan, {
-        traceId: run?.traceId ?? randomUUID(),
+        traceId,
         spanId,
         parentSpanId: `node.start:${nodeRunId}:${nodeRun.attempt}`,
         runId: nodeRun.runId,
@@ -618,8 +623,16 @@ export class NodeRuntimeService {
           resultKeys: Object.keys(input.result ?? {}),
         },
         correlationId: null,
-        startedAt: new Date(),
-        endedAt: new Date(),
+        startedAt: spanAt,
+        endedAt: spanAt,
+      });
+
+      // run 收束补写：本节点是全 run 最后一个终态时同事务写 graph.end。
+      // 判定只读 node_run 状态；重复完成在上面走终态短路，不会二次触发。
+      await writeGraphEndIfComplete(manager, {
+        traceId,
+        runId: nodeRun.runId,
+        startedAt: new Date(spanAt.getTime() + 1),
       });
 
       return {

@@ -74,6 +74,47 @@ export class OrchestrationInterventionController {
     return this.interventions.retry(this.withNode(dto, nodeRunId, req));
   }
 
+  @Post("runs/:runId/resume")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "恢复运行：仅 paused 可恢复，重取租约与预算后回 queued",
+  })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({
+    description:
+      "ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED",
+  })
+  resumeRun(
+    @Param("runId", ParseUuidShapePipe) runId: string,
+    @Body() dto: InterventionBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.resume({
+      ...dto,
+      runId,
+      actor: actorOf(req),
+    });
+  }
+
+  /** 与 runs/:runId/resume 同一个 service.resume：UI 既有路径是节点级。 */
+  @Post("nodes/:nodeRunId/resume")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复",
+  })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({
+    description:
+      "ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED",
+  })
+  resumeNode(
+    @Param("nodeRunId", ParseUuidShapePipe) nodeRunId: string,
+    @Body() dto: InterventionBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.resume(this.withNode(dto, nodeRunId, req));
+  }
+
   @Post("nodes/:nodeRunId/reassign")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "改派：重算授权收窄；同/更低权限，跨级提权 409" })
@@ -102,6 +143,24 @@ export class OrchestrationInterventionController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.interventions.takeover(this.withNode(dto, nodeRunId, req));
+  }
+
+  @Post("nodes/:nodeRunId/cancel")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "取消节点与 fork 子树：旧 holder 被 fencing，释放预留",
+  })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({
+    description:
+      "RESOURCE_LEASE_FENCED / ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED",
+  })
+  cancel(
+    @Param("nodeRunId", ParseUuidShapePipe) nodeRunId: string,
+    @Body() dto: InterventionBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.cancel(this.withNode(dto, nodeRunId, req));
   }
 
   private withNode(

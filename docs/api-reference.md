@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 462 个操作，覆盖 397 个路径。
+共 465 个操作，覆盖 400 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -2005,12 +2005,15 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/orchestration-runs` | 启动 run（兼容别名；graphId 在 body 中） |
 | GET | `/orchestration-runs/{id}` | run 状态 + 全部 node_run |
 | GET | `/orchestration-runs/{id}/trace` | 按 traceId 查跨 run 的 span（P4-A 只读不写） |
+| POST | `/orchestration/nodes/{nodeRunId}/cancel` | 取消节点与 fork 子树：旧 holder 被 fencing，释放预留 |
 | POST | `/orchestration/nodes/{nodeRunId}/fork` | 四层快照校验 + 预算逐层预留 + 子分支整批创建 |
 | POST | `/orchestration/nodes/{nodeRunId}/reassign` | 改派：重算授权收窄；同/更低权限，跨级提权 409 |
 | POST | `/orchestration/nodes/{nodeRunId}/report-result` | 分支结果上报：幂等 join 判定 + merge_decision |
+| POST | `/orchestration/nodes/{nodeRunId}/resume` | 恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复 |
 | POST | `/orchestration/nodes/{nodeRunId}/retry` | 只重跑失败节点：新 attempt + 新 fencing token |
 | POST | `/orchestration/nodes/{nodeRunId}/takeover` | 人工接管：旧 holder 被 fencing，state=taken_over |
 | POST | `/orchestration/runs/{runId}/pause` | 暂停运行：停派发，保留已提交结果与检查点 |
+| POST | `/orchestration/runs/{runId}/resume` | 恢复运行：仅 paused 可恢复，重取租约与预算后回 queued |
 | GET | `/projects` | 列出调用者可访问的项目（q 按名称/描述关键字过滤） |
 | POST | `/projects` | 创建项目（ADMIN） |
 | DELETE | `/projects/{id}` | - |

@@ -3,6 +3,7 @@ import { DataSource, EntityManager } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
+import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
 import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
 import {
   afterMinutes,
@@ -21,16 +22,35 @@ import {
   type InterventionHandle,
   type InterventionInput,
 } from "./dto/intervention.dto";
+import {
+  CANCEL_NODE_SQL,
+  NODE_DISPATCHED_STATES,
+  RESUME_NODE_SQL,
+  RESUME_RUN_SQL,
+  SELECT_BUDGET_RESERVED_SQL,
+  SELECT_CHILD_TREE_SQL,
+  SELECT_OUTGOING_EDGE_SQL,
+  SELECT_PAUSED_NODE_SQL,
+  SELECT_RUN_NODES_SQL,
+  edgeConditionMatches,
+  type BranchRow,
+  type EdgeRow,
+  type NodeStateRow,
+} from "./intervention-branch.util";
 
-/** ADR-053 · pause/retry/reassign/takeover 的授权、fencing、审计四元组唯一写入面。 */
+/**
+ * ADR-053 · pause/resume/retry/reassign/takeover/cancel 的授权、fencing、
+ * 审计四元组的唯一写入面。
+ */
 
 const LEASE_TTL_SECONDS = 300;
 const SLA_MS = 30 * 60 * 1000;
-const OWNER_ACTIONS = ["pause", "retry"];
+const OWNER_ACTIONS = ["pause", "retry", "resume", "cancel"];
 
 const SELECT_NODE_RUN_SQL = `
   SELECT "id","run_id","node_id","state","attempt","assigned_employee_id",
-         "assigned_clone_id","owner_user_id","result","dedupe_key"
+         "assigned_clone_id","owner_user_id","result","dedupe_key",
+         "budget_allocation_id","input_snapshot"
     FROM "orchestration_node_run" WHERE "id" = $1::uuid
 `;
 const SELECT_FIRST_NODE_SQL = `
@@ -122,6 +142,9 @@ interface NodeRunRow {
   assigned_employee_id: string | null;
   assigned_clone_id: string | null;
   owner_user_id: number | null;
+  result: Record<string, unknown> | null;
+  budget_allocation_id: string | null;
+  input_snapshot: Record<string, unknown> | null;
   dedupe_key: string;
 }
 
@@ -156,6 +179,7 @@ export class OrchestrationInterventionService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly leases: EmployeeLeaseService,
+    private readonly budget: EmployeeBudgetService,
   ) {}
 
   pause(input: InterventionInput): Promise<InterventionHandle> {
@@ -172,6 +196,224 @@ export class OrchestrationInterventionService {
 
   takeover(input: InterventionInput): Promise<InterventionHandle> {
     return this.apply(input, "takeover");
+  }
+
+  /**
+   * resume：把 pause 置为 `blocked` 的节点放回 `queued`，run 回 `running`。
+   *
+   * 只认 `run.state='paused' + node_run.state='blocked'`（非此组合 409，不当成
+   * 「重置任意节点」的万能口子）；放回前**重取租约**（旧 token 一律 409 FENCED）
+   * 并核对预算预留仍在位，否则 queued 行会卡成「有状态无租约」的半态
+   * （dispatch 的 claim 只认 created，start 又要求 active lease）。
+   */
+  async resume(input: InterventionInput): Promise<InterventionHandle> {
+    const reason = requireText(input?.reason, "reason");
+    const key = requireText(input?.idempotencyKey, "idempotencyKey");
+    const actor = this.requireActor(input?.actor);
+
+    const nodeRun = await this.loadPausedNodeRun(
+      input?.runId,
+      input?.nodeRunId,
+    );
+    const runId = nodeRun.run_id;
+    const run = this.one<RunRow>(
+      await this.dataSource.query(SELECT_RUN_SQL, [runId]),
+    );
+    if (!run) {
+      throw new AppError(ErrorCode.ORCH_RUN_NOT_FOUND, { runId });
+    }
+    const binding = this.one<BindingRow>(
+      await this.dataSource.query(SELECT_BINDING_SQL, [nodeRun.node_id]),
+    );
+
+    await this.assertNoDuplicate(key);
+    await this.authorize("resume", actor, nodeRun, binding);
+
+    if (run.state !== "paused" || nodeRun.state !== "blocked") {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        nodeRunId: nodeRun.id,
+        state: nodeRun.state,
+        runState: run.state,
+        reason: "resume_not_paused",
+      });
+    }
+
+    if (nodeRun.budget_allocation_id) {
+      const reserved = rowsOf<{ id: string }>(
+        await this.dataSource.query(SELECT_BUDGET_RESERVED_SQL, [
+          nodeRun.budget_allocation_id,
+        ]),
+      );
+      if (reserved.length === 0) {
+        throw new AppError(ErrorCode.ORCH_BUDGET_REQUIRED, {
+          nodeRunId: nodeRun.id,
+          budgetAllocationId: nodeRun.budget_allocation_id,
+        });
+      }
+    }
+
+    const rotated = await this.rotateLease(
+      nodeRun.id,
+      input?.expectedFencingToken,
+    );
+    const afterState = "queued";
+
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        const resumedRows = rowsOf<{ id: string }>(
+          await manager.query(RESUME_NODE_SQL, [nodeRun.id]),
+        );
+        const runRows = rowsOf<{ id: string }>(
+          await manager.query(RESUME_RUN_SQL, [runId]),
+        );
+        if (resumedRows.length === 0 || runRows.length === 0) {
+          throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+            nodeRunId: nodeRun.id,
+            state: nodeRun.state,
+            runState: run.state,
+            reason: "resume_not_paused",
+          });
+        }
+        const branches = await this.planResumeBranches(manager, runId, nodeRun);
+        const record = await this.recordIntervention({
+          manager,
+          action: "resume",
+          run,
+          nodeRun,
+          key,
+          reason,
+          actor,
+          beforeState: nodeRun.state,
+          afterState,
+          toEmployeeId: null,
+          binding,
+          extra: {
+            fencingRotated: rotated !== null,
+            resumedBranches: branches.resumed,
+            skippedBranches: branches.skipped,
+            budgetAllocationId: nodeRun.budget_allocation_id,
+          },
+        });
+        return {
+          ...record.handle,
+          branches,
+          fencingToken: rotated?.token ?? null,
+        };
+      });
+    } catch (err) {
+      await this.compensateLease(rotated, err);
+      await this.raiseRacedDuplicate(key, err);
+      throw err;
+    }
+  }
+
+  /**
+   * cancel：取消节点及其 fork 子树，并释放每层的未用预算预留。
+   *
+   * 授权 owner/manager/ADMIN；目标节点有租约时旧 holder 必须给出匹配 token
+   * （否则 409 FENCED，旧持有者的在途写入不能因为「有人点了取消」被默认放行）。
+   * 已是 `cancelled` 的节点按幂等处理：不重复释放预算/租约，只补一条
+   * before=after 的审计行（不能因为重复点击再退一次钱）。
+   */
+  async cancel(input: InterventionInput): Promise<InterventionHandle> {
+    const reason = requireText(input?.reason, "reason");
+    const key = requireText(input?.idempotencyKey, "idempotencyKey");
+    const actor = this.requireActor(input?.actor);
+
+    const nodeRun = await this.loadNodeRun(input?.runId, input?.nodeRunId);
+    const runId = nodeRun.run_id;
+    const run = this.one<RunRow>(
+      await this.dataSource.query(SELECT_RUN_SQL, [runId]),
+    );
+    if (!run) {
+      throw new AppError(ErrorCode.ORCH_RUN_NOT_FOUND, { runId });
+    }
+    const binding = this.one<BindingRow>(
+      await this.dataSource.query(SELECT_BINDING_SQL, [nodeRun.node_id]),
+    );
+
+    await this.assertNoDuplicate(key);
+    await this.authorize("cancel", actor, nodeRun, binding);
+
+    const resourceKey = `node:${nodeRun.id}`;
+    const lease = this.one<{ id: string; fencing_token: string | number }>(
+      await this.dataSource.query(SELECT_LEASE_SQL, [resourceKey]),
+    );
+    if (lease) {
+      const expected = tokenOf(input?.expectedFencingToken);
+      const current = tokenOf(lease.fencing_token);
+      if (expected === null || current === null || expected !== current) {
+        throw new AppError(ErrorCode.RESOURCE_LEASE_FENCED, {
+          leaseId: lease.id,
+          resourceKey,
+        });
+      }
+    }
+
+    const alreadyCancelled = nodeRun.state === "cancelled";
+    const tree = alreadyCancelled
+      ? []
+      : rowsOf<BranchRow>(
+          await this.dataSource.query(SELECT_CHILD_TREE_SQL, [nodeRun.id]),
+        );
+
+    let record: { handle: InterventionHandle };
+    const cancelledBranches: string[] = [];
+    try {
+      record = await this.dataSource.transaction(async (manager) => {
+        if (!alreadyCancelled) {
+          const cancelled = rowsOf<{ id: string }>(
+            await manager.query(CANCEL_NODE_SQL, [nodeRun.id]),
+          );
+          if (cancelled.length === 0) {
+            throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+              nodeRunId: nodeRun.id,
+              state: nodeRun.state,
+              reason: "cancel_not_runnable",
+            });
+          }
+          for (const branch of tree) {
+            if (NODE_DISPATCHED_STATES.includes(branch.state)) continue;
+            const rows = rowsOf<{ id: string }>(
+              await manager.query(CANCEL_NODE_SQL, [branch.id]),
+            );
+            if (rows.length > 0) cancelledBranches.push(branch.id);
+          }
+        }
+        return this.recordIntervention({
+          manager,
+          action: "cancel",
+          run,
+          nodeRun,
+          key,
+          reason,
+          actor,
+          beforeState: nodeRun.state,
+          afterState: "cancelled",
+          toEmployeeId: null,
+          binding,
+          extra: {
+            idempotentCancel: alreadyCancelled,
+            subtreeSize: tree.length,
+            cancelledBranches,
+          },
+        });
+      });
+    } catch (err) {
+      await this.raiseRacedDuplicate(key, err);
+      throw err;
+    }
+
+    const released = alreadyCancelled
+      ? []
+      : await this.releaseSubtree([
+          { row: nodeRun, cancelled: true },
+          ...tree.map((branch) => ({
+            row: branch,
+            cancelled: cancelledBranches.includes(branch.id),
+          })),
+        ]);
+    return { ...record.handle, cancelledBranches, releasedRu: released };
   }
 
   private async apply(
@@ -194,15 +436,7 @@ export class OrchestrationInterventionService {
       await this.dataSource.query(SELECT_BINDING_SQL, [nodeRun.node_id]),
     );
 
-    const duplicate = this.one<InterventionRow>(
-      await this.dataSource.query(SELECT_INTERVENTION_SQL, [key]),
-    );
-    if (duplicate) {
-      throw new AppError(ErrorCode.ORCH_INTERVENTION_ALREADY_RESOLVED, {
-        interventionId: duplicate.id,
-        intervention: duplicate,
-      });
-    }
+    await this.assertNoDuplicate(key);
 
     await this.authorize(action, actor, nodeRun, binding);
     if (action === "reassign") {
@@ -302,17 +536,7 @@ export class OrchestrationInterventionService {
           // 补偿失败不覆盖原始异常；租约会在 TTL 后自然失效。
         }
       }
-      if (isUniqueViolation(err)) {
-        const raced = this.one<InterventionRow>(
-          await this.dataSource.query(SELECT_INTERVENTION_SQL, [key]),
-        );
-        if (raced) {
-          throw new AppError(ErrorCode.ORCH_INTERVENTION_ALREADY_RESOLVED, {
-            interventionId: raced.id,
-            intervention: raced,
-          });
-        }
-      }
+      await this.raiseRacedDuplicate(key, err);
       throw err;
     }
   }
@@ -353,6 +577,215 @@ export class OrchestrationInterventionService {
       });
     }
     return row;
+  }
+
+  /** resume 的目标节点：显式 nodeRunId 优先，否则取 run 里被 pause 置为 blocked 的那一个。 */
+  private async loadPausedNodeRun(
+    runId: string | undefined,
+    nodeRunId?: string,
+  ): Promise<NodeRunRow> {
+    if (nodeRunId) return this.loadNodeRun(runId, nodeRunId);
+    const row = this.one<NodeRunRow>(
+      await this.dataSource.query(SELECT_PAUSED_NODE_SQL, [
+        requireUuid(runId, "runId"),
+      ]),
+    );
+    if (!row) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        nodeRunId: null,
+        runId: runId ?? null,
+        reason: "resume_not_paused",
+      });
+    }
+    return row;
+  }
+
+  /** 幂等键命中 ⇒ 409 原行回传（不产生第二行副作用）。 */
+  private async assertNoDuplicate(key: string): Promise<void> {
+    const duplicate = this.one<InterventionRow>(
+      await this.dataSource.query(SELECT_INTERVENTION_SQL, [key]),
+    );
+    if (!duplicate) return;
+    throw new AppError(ErrorCode.ORCH_INTERVENTION_ALREADY_RESOLVED, {
+      interventionId: duplicate.id,
+      intervention: duplicate,
+    });
+  }
+
+  /**
+   * 并发同键唯一约束竞态：23505 且能读到原行 ⇒ 409 原行；读不到则交回原异常
+   * （约束之外的失败不能被改写成一条看似正常的业务冲突）。
+   */
+  private async raiseRacedDuplicate(key: string, err: unknown): Promise<void> {
+    if (!isUniqueViolation(err)) return;
+    await this.assertNoDuplicate(key);
+  }
+
+  /** 事务失败后归还刚换发的租约；幂等竞态不归还（另一条同键请求可能正持有它）。 */
+  private async compensateLease(
+    rotated: { leaseId: string; token: string } | null,
+    err: unknown,
+  ): Promise<void> {
+    if (!rotated || isUniqueViolation(err)) return;
+    try {
+      await this.leases.release(rotated.leaseId, rotated.token);
+    } catch {
+      // 补偿失败不覆盖原始异常；租约会在 TTL 后自然失效。
+    }
+  }
+
+  /**
+   * 恢复节点的出边条件重算：只**判定**，不凭空建 node_run / 不抢后继租约。
+   *
+   * 后继的 node_run 由派发方（fork/startRun）物化，本切片造行等于绕过
+   * 快照与预算校验；把后继直接置 queued 又会留下「有状态无租约」的半态。
+   * 故这里只回答「哪些分支该继续 / 哪些已收敛」，写进 span 供核对。
+   */
+  private async planResumeBranches(
+    manager: EntityManager,
+    runId: string,
+    nodeRun: NodeRunRow,
+  ): Promise<{ resumed: string[]; skipped: string[] }> {
+    const edges = rowsOf<EdgeRow>(
+      await manager.query(SELECT_OUTGOING_EDGE_SQL, [nodeRun.node_id]),
+    );
+    if (edges.length === 0) return { resumed: [], skipped: [] };
+    const nodes = rowsOf<NodeStateRow>(
+      await manager.query(SELECT_RUN_NODES_SQL, [runId]),
+    );
+    const byNodeId = new Map(nodes.map((node) => [node.node_id, node]));
+    const resumed: string[] = [];
+    const skipped: string[] = [];
+    for (const edge of edges) {
+      if (!edgeConditionMatches(edge.condition, nodeRun.result)) continue;
+      const successor = byNodeId.get(edge.to_node_id);
+      if (!successor) continue;
+      if (NODE_DISPATCHED_STATES.includes(successor.state)) {
+        skipped.push(successor.id);
+      } else {
+        resumed.push(successor.id);
+      }
+    }
+    return { resumed, skipped };
+  }
+
+  /**
+   * 取消后的旁路补偿：逐层释放租约与未用预算预留。
+   *
+   * 失败只吞掉（与 join 的 cancelBranch 同款）：取消事实已提交，补偿失败靠
+   * 对账收敛；绝不能因为「退钱失败」把已取消的节点改回去。
+   */
+  private async releaseSubtree(
+    entries: Array<{ row: NodeRunRow | BranchRow; cancelled: boolean }>,
+  ): Promise<string[]> {
+    const released: string[] = [];
+    for (const entry of entries) {
+      if (!entry.cancelled) continue;
+      try {
+        const lease = this.one<{ id: string; fencing_token: string | number }>(
+          await this.dataSource.query(SELECT_LEASE_SQL, [
+            `node:${entry.row.id}`,
+          ]),
+        );
+        if (lease && tokenOf(lease.fencing_token) !== null) {
+          await this.leases.release(lease.id, lease.fencing_token);
+        }
+      } catch {
+        // 租约可能自然过期。
+      }
+      const ru = entry.row.input_snapshot?.forkBudgetRu;
+      if (!entry.row.budget_allocation_id || ru === undefined || ru === null) {
+        continue;
+      }
+      try {
+        await this.budget.release(entry.row.budget_allocation_id, ru);
+        released.push(String(ru));
+      } catch {
+        // 释放失败留给对账，不撤销已提交的取消。
+      }
+    }
+    return released;
+  }
+
+  /** 干预行 + intervention span 的唯一写入点（resume/cancel 共用）。 */
+  private async recordIntervention(args: {
+    manager: EntityManager;
+    action: InterventionHandle["action"];
+    run: RunRow;
+    nodeRun: NodeRunRow;
+    key: string;
+    reason: string;
+    actor: InterventionActor;
+    beforeState: string;
+    afterState: string;
+    toEmployeeId: string | null;
+    binding: BindingRow | null;
+    extra: Record<string, unknown>;
+  }): Promise<{ handle: InterventionHandle }> {
+    const { manager, action, run, nodeRun, key, reason, actor, binding } = args;
+    const interventionId = idOf();
+    const fromEmployeeId =
+      nodeRun.assigned_employee_id ?? binding?.employee_id ?? null;
+    await manager.query(INSERT_INTERVENTION_SQL, [
+      interventionId,
+      run.id,
+      nodeRun.id,
+      action,
+      actor.userId,
+      actor.employeeId ?? null,
+      fromEmployeeId,
+      args.toEmployeeId,
+      reason,
+      key,
+      args.beforeState,
+      args.afterState,
+    ]);
+    const spanId = spanIdOf("intervention", key);
+    await writeSpan(manager, {
+      traceId: run.trace_id,
+      spanId,
+      runId: run.id,
+      nodeRunId: nodeRun.id,
+      kind: "intervention",
+      payload: {
+        action,
+        beforeState: args.beforeState,
+        afterState: args.afterState,
+        interventionId,
+        actorUserId: actor.userId,
+        actorEmployeeId: actor.employeeId ?? null,
+        fromEmployeeId,
+        toEmployeeId: args.toEmployeeId,
+        reason,
+        ...args.extra,
+      },
+      employeeId: actor.employeeId ?? fromEmployeeId,
+      cloneId: binding?.clone_id ?? null,
+      principalId: nodeRun.owner_user_id ?? null,
+      brainVersion: binding?.policy_version ?? null,
+      managerEmployeeId: binding?.manager_employee_id ?? null,
+      humanOwnerUserId: binding?.human_owner_user_id ?? null,
+    });
+    return {
+      handle: {
+        id: interventionId,
+        runId: run.id,
+        nodeRunId: nodeRun.id,
+        action,
+        beforeState: args.beforeState,
+        afterState: args.afterState,
+        actorUserId: actor.userId,
+        actorEmployeeId: actor.employeeId ?? null,
+        fromEmployeeId,
+        toEmployeeId: args.toEmployeeId,
+        reason,
+        idempotencyKey: key,
+        spanId,
+        fencingToken: null,
+        attempt: Number(nodeRun.attempt),
+        idempotent: args.extra.idempotentCancel === true,
+      },
+    };
   }
 
   private async authorize(

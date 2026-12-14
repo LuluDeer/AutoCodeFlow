@@ -198,6 +198,17 @@ async function exec(sql: string, params?: unknown[]): Promise<any[]> {
   return ds.query(sql, params);
 }
 
+/** 本 run 的 span 行（span 表跨 run 共存，全局计数会串到别的用例）。 */
+async function spansOf(
+  runId: string,
+): Promise<{ kind: string; spanId: string }[]> {
+  return (await exec(
+    `SELECT "kind", "span_id" AS "spanId" FROM "orchestration_trace_span"
+      WHERE "run_id" = $1::uuid`,
+    [runId],
+  )) as { kind: string; spanId: string }[];
+}
+
 async function countRows(table: string): Promise<number> {
   // table 只来自本 spec 的常量，不接外部输入。
   const rows = (await exec(`SELECT count(*)::int AS n FROM "${table}"`)) as {
@@ -659,7 +670,7 @@ describeWithPg("P4-A 编排图（真实 PG · 真 Nest HTTP）", () => {
     );
   });
 
-  it("启动 run：1 行 run + 恰好 1 行 node_run(created)，零 agent/checkpoint/span 副作用；同幂等键幂等", async () => {
+  it("启动 run：1 行 run + 恰好 1 行 node_run(created) + 1 行 graph.start，零 agent/checkpoint；同幂等键幂等", async () => {
     const { graphId, nodes } = await createGraphWithNodes("run");
     await addFanInEdges(graphId, nodes);
     seq += 1;
@@ -680,7 +691,30 @@ describeWithPg("P4-A 编排图（真实 PG · 真 Nest HTTP）", () => {
     expect(await countRows("orchestration_node_run")).toBe(1);
     expect(await countRows("agent_run")).toBe(0);
     expect(await countRows("agent_checkpoint")).toBe(0);
-    expect(await countRows("orchestration_trace_span")).toBe(0);
+    // 生产写者：graph.start 与 run/node_run 同事务，一次 startRun 恰一行。
+    const startSpans = (await exec(
+      `SELECT "kind", "span_id" AS "spanId", "trace_id" AS "traceId", "run_id" AS "runId", "payload"
+         FROM "orchestration_trace_span" WHERE "run_id" = $1::uuid`,
+      [runId],
+    )) as Array<{
+      kind: string;
+      spanId: string;
+      traceId: string;
+      runId: string;
+      payload: Record<string, unknown>;
+    }>;
+    expect(startSpans).toHaveLength(1);
+    expect(startSpans[0]).toMatchObject({
+      kind: "graph.start",
+      traceId: body.traceId,
+      runId,
+    });
+    expect(startSpans[0].spanId.startsWith("graph.start:")).toBe(true);
+    expect(startSpans[0].spanId.length).toBeLessThanOrEqual(64);
+    expect(Object.keys(startSpans[0].payload).sort()).toEqual([
+      "contextKeys",
+      "graphVersion",
+    ]);
 
     const nodeRuns = (await exec(
       `SELECT "state", "attempt" FROM "orchestration_node_run" WHERE "run_id" = $1::uuid`,
@@ -695,7 +729,7 @@ describeWithPg("P4-A 编排图（真实 PG · 真 Nest HTTP）", () => {
     expect(await countRows("orchestration_node_run")).toBe(1);
     expect(await countRows("agent_run")).toBe(0);
     expect(await countRows("agent_checkpoint")).toBe(0);
-    expect(await countRows("orchestration_trace_span")).toBe(0);
+    expect((await spansOf(runId)).length).toBe(1);
 
     const denied = await postRun(
       graphId,
@@ -710,7 +744,7 @@ describeWithPg("P4-A 编排图（真实 PG · 真 Nest HTTP）", () => {
     expect(await countRows("orchestration_run")).toBe(1);
   });
 
-  it("读 run / trace：admin 200、run+nodeRuns、trace 空；tasks 与 task_executions 全程零副作用", async () => {
+  it("读 run / trace：admin 200、run+nodeRuns、trace 恰为 graph.start；tasks 与 task_executions 全程零副作用", async () => {
     const { graphId, nodes } = await createGraphWithNodes("read");
     await addFanInEdges(graphId, nodes);
     seq += 1;
@@ -730,8 +764,13 @@ describeWithPg("P4-A 编排图（真实 PG · 真 Nest HTTP）", () => {
     );
 
     const trace = await getTrace(runId).expect(200);
-    expect(asArray(trace.body, ["spans", "items", "data"])).toEqual([]);
-    expect(await countRows("orchestration_trace_span")).toBe(0);
+    const spans = asArray(trace.body, ["spans", "items", "data"]) as Array<{
+      kind: string;
+      runId: string;
+    }>;
+    expect(spans.map((span) => span.kind)).toEqual(["graph.start"]);
+    expect(spans[0].runId).toBe(runId);
+    expect(await spansOf(runId)).toHaveLength(1);
 
     expect(await taskSnapshot()).toEqual(initialTaskSnapshot);
   });

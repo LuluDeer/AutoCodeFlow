@@ -197,6 +197,9 @@ P4-A 只落图定义与 run 实例，不执行节点（节点运行时属 P4-B�
 | POST | `/orchestration/nodes/:nodeRunId/retry` | JWT | 只重跑失败节点：新 attempt + 新 fencing token |
 | POST | `/orchestration/nodes/:nodeRunId/reassign` | JWT | 改派：同/更低权限，跨级提权 409 |
 | POST | `/orchestration/nodes/:nodeRunId/takeover` | JWT | 人工接管：旧 holder 被 fencing，`state=taken_over` |
+| POST | `/orchestration/runs/:runId/resume` | JWT | 恢复运行：仅 paused 可恢复，重取租约/预算后回 queued |
+| POST | `/orchestration/nodes/:nodeRunId/resume` | JWT | 恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级 |
+| POST | `/orchestration/nodes/:nodeRunId/cancel` | JWT | 取消节点与 fork 子树：旧 holder fencing + 释放预留 |
 
 ## P4-B 节点运行与检查点（orchestration-node-runs）
 

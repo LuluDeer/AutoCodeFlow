@@ -5259,6 +5259,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orchestration/nodes/{nodeRunId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消节点与 fork 子树：旧 holder 被 fencing，释放预留 */
+        post: operations["OrchestrationInterventionController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orchestration/nodes/{nodeRunId}/fork": {
         parameters: {
             query?: never;
@@ -5310,6 +5327,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orchestration/nodes/{nodeRunId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复 */
+        post: operations["OrchestrationInterventionController_resumeNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orchestration/nodes/{nodeRunId}/retry": {
         parameters: {
             query?: never;
@@ -5355,6 +5389,23 @@ export interface paths {
         put?: never;
         /** 暂停运行：停派发，保留已提交结果与检查点 */
         post: operations["OrchestrationInterventionController_pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/runs/{runId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复运行：仅 paused 可恢复，重取租约与预算后回 queued */
+        post: operations["OrchestrationInterventionController_resumeRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -25109,6 +25160,37 @@ export interface operations {
             };
         };
     };
+    OrchestrationInterventionController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_FENCED / ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     OrchestrationJoinController_fork: {
         parameters: {
             query?: never;
@@ -25180,6 +25262,37 @@ export interface operations {
         };
         responses: {
             /** @description ORCH_BRAIN_DECISION_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_resumeNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25273,6 +25386,37 @@ export interface operations {
                 content?: never;
             };
             /** @description ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_resumeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED */
             409: {
                 headers: {
                     [name: string]: unknown;

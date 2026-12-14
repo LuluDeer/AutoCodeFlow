@@ -9,9 +9,11 @@ describe("P4-B 人工干预 controller（单测）", () => {
   it("四个动作都从 JWT 取 actor，不信任 body", async () => {
     const svc = {
       pause: jest.fn(async () => ({})),
+      resume: jest.fn(async () => ({})),
       retry: jest.fn(async () => ({})),
       reassign: jest.fn(async () => ({})),
       takeover: jest.fn(async () => ({})),
+      cancel: jest.fn(async () => ({})),
     };
     const controller = new OrchestrationInterventionController(svc as any);
     const req = { user: { id: 42, role: "user", employeeId: "emp" } };
@@ -43,6 +45,48 @@ describe("P4-B 人工干预 controller（单测）", () => {
     await controller.takeover(NODE, body, req);
     expect(svc.takeover).toHaveBeenCalledWith(
       expect.objectContaining({ nodeRunId: NODE }),
+    );
+  });
+
+  it("resume 两条路由共用 service.resume，cancel 走节点路由", async () => {
+    const svc = {
+      pause: jest.fn(async () => ({})),
+      resume: jest.fn(async () => ({})),
+      retry: jest.fn(async () => ({})),
+      reassign: jest.fn(async () => ({})),
+      takeover: jest.fn(async () => ({})),
+      cancel: jest.fn(async () => ({})),
+    };
+    const controller = new OrchestrationInterventionController(svc as any);
+    const req = { user: { id: 7, role: "user", employeeId: "emp-2" } };
+    const body = {
+      reason: "恢复派发",
+      idempotencyKey: "k",
+      expectedFencingToken: "3",
+    } as any;
+
+    await controller.resumeRun(RUN, body, req);
+    expect(svc.resume).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: RUN,
+        expectedFencingToken: "3",
+        actor: {
+          userId: 7,
+          role: "user",
+          employeeId: "emp-2",
+          username: undefined,
+        },
+      }),
+    );
+
+    await controller.resumeNode(NODE, { ...body, runId: RUN } as any, req);
+    expect(svc.resume).toHaveBeenLastCalledWith(
+      expect.objectContaining({ nodeRunId: NODE, runId: RUN }),
+    );
+
+    await controller.cancel(NODE, body, req);
+    expect(svc.cancel).toHaveBeenCalledWith(
+      expect.objectContaining({ nodeRunId: NODE, expectedFencingToken: "3" }),
     );
   });
 

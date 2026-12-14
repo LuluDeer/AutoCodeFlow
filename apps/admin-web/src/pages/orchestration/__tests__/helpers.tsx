@@ -168,12 +168,19 @@ export function resetApiMock() {
   vi.mocked(orchestrationApi.listRuns).mockReset();
   vi.mocked(orchestrationApi.getRun).mockReset();
   vi.mocked(orchestrationApi.getTrace).mockReset();
+  vi.mocked(orchestrationApi.pauseRun).mockReset();
+  vi.mocked(orchestrationApi.resumeRun).mockReset();
+  vi.mocked(orchestrationApi.nodeAction).mockReset();
   vi.mocked(orchestrationApi.listGraphs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 50 });
   vi.mocked(orchestrationApi.listRuns).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 50 });
   vi.mocked(orchestrationApi.getGraph).mockResolvedValue(graph);
   vi.mocked(orchestrationApi.getRun).mockResolvedValue(run);
   vi.mocked(orchestrationApi.getTrace).mockResolvedValue([span]);
   vi.mocked(orchestrationApi.createGraph).mockResolvedValue(graph);
+  // 干预写面默认成功且无响应体：用例只断言「发了什么」和「是否重拉」。
+  vi.mocked(orchestrationApi.pauseRun).mockResolvedValue(undefined);
+  vi.mocked(orchestrationApi.resumeRun).mockResolvedValue(undefined);
+  vi.mocked(orchestrationApi.nodeAction).mockResolvedValue(undefined);
 }
 
 export function httpError(status: number, message = 'request failed') {

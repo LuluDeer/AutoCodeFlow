@@ -285,6 +285,74 @@
   font-size: var(--acf-font-xs);
 }
 
+/* 人工干预动作面板：按钮换行排布，只读态给一行小字说明。 */
+.acf-orch-intervention {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-2);
+}
+
+.acf-orch-intervention__readonly {
+  margin-top: var(--acf-space-2);
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+
+/* 顶部错误条：干预失败的唯一出口，读模型保持原样。 */
+.acf-orch-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  border: 1px solid var(--acf-color-danger-border);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-banner__text {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-field {
+  display: grid;
+  gap: var(--acf-space-1);
+  margin-bottom: var(--acf-space-3);
+}
+
+.acf-orch-field label {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-field__hint {
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-textarea {
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border: 1px solid var(--acf-color-border-strong);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface);
+  color: var(--acf-color-text);
+  font: inherit;
+  font-size: var(--acf-font-sm);
+  resize: vertical;
+}
+
+.acf-orch-textarea:focus-visible {
+  outline: 2px solid var(--acf-color-primary);
+  outline-offset: 1px;
+}
+
 @media (max-width: 1100px) {
   .acf-orch-layout {
     grid-template-columns: minmax(0, 1fr);

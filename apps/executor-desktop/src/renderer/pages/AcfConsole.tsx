@@ -35,6 +35,7 @@ import type {
 import ApprovalsPanel from '../acf-console/components/ApprovalsPanel';
 import ConsoleHeader from '../acf-console/components/ConsoleHeader';
 import DevicePanel from '../acf-console/components/DevicePanel';
+import EmployeeSessionPanel from '../acf-console/components/EmployeeSessionPanel';
 import PersonalNodeCard from '../acf-console/components/PersonalNodeCard';
 import type { DeviceRegistrationConfig } from '../acf-console/components/ConsoleHeader';
 import LoginPanel, { readRememberedUsername, writeRememberedUsername } from '../acf-console/components/LoginPanel';
@@ -415,6 +416,8 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
       {stage === 'ready' ? (
         <div className="acfc-grid">
           <div className="acfc-column acfc-primary-column">
+            {/* 员工会话入口：与审批/SOP 同列置顶；nodeId 由主进程注入，本页无该字段。 */}
+            <EmployeeSessionPanel />
             <ApprovalsPanel admin={isAdmin} items={approvals} loading={sectionLoading.approvals}
               error={sectionErrors.approvals} rowBusy={rowBusy} rowErrors={rowErrors} denyReasons={denyReasons}
               onRefresh={() => { void loadSection('approvals'); }}
