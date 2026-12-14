@@ -2547,6 +2547,22 @@
       "reviewBy": "2027-06-30",
       "triageStatus": "triaged",
       "dispositionNote": "R12 设置页两级导航新增。jsdom 不跑媒体查询与布局，R8/R10 的横向滚动补丁只能靠 CSS 源码结构断言证明已彻底删除；像素级 375–1440 取证由 Chromium 真机（artifacts/verification/client-ui-r12/settings-ia）承担。结构红覆盖文件缺失与 @media 内 0 声明。"
+    },
+    {
+      "id": "STC-148",
+      "tier": "P2",
+      "spec": "apps/admin-web/src/pages/orchestration/__tests__/orchestration-overlay-stacking.test.ts",
+      "specLine": 43,
+      "needle": "const root = parse(readFileSync(CSS_PATH, 'utf8'));",
+      "reads": [
+        "apps/admin-web/src/pages/orchestration/orchestration.css"
+      ],
+      "asserts": "用 postcss 读 orchestration.css：断言 .acf-orch-page 上三个局部层叠令牌 --acf-orch-z-scrim/banner/dialog 成对存在且顺序 scrim<banner<dialog，三个使用点（抽屉遮罩 / 错误条 / 二次确认）各自消费对应令牌，且错误条所在元素为定位元素（z-index 才生效）",
+      "disposition": "keep-and-accept",
+      "owner": "web-core",
+      "reviewBy": "2027-06-30",
+      "triageStatus": "triaged",
+      "dispositionNote": "R13 真浏览器验收暴露「干预错误条被抽屉遮罩拦住 pointer」后新增。jsdom 无命中测试，组件单测里「点得到」永远为真（等于没测），故用 CSS 源码结构断言钉住层级顺序；反证覆盖删 z-index / 改顺序 / 去 position / 删令牌 / 文件缺失五种。像素与可点性由 Chromium 真机验收（r12-intervention）承担。"
     }
   ],
   "discipline": [

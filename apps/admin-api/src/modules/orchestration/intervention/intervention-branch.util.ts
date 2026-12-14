@@ -54,25 +54,37 @@ export const SELECT_RUN_NODES_SQL = `
   SELECT "id","node_id","state" FROM "orchestration_node_run" WHERE "run_id" = $1::uuid
 `;
 
+/** 取消递归的深度上限（根为 depth 0；超过即 fail-closed，先探测后写）。 */
+export const CANCEL_SUBTREE_MAX_DEPTH = 32;
+
+/** 取消递归的节点数上限（不含根本身；超过即 fail-closed，先探测后写）。 */
+export const CANCEL_SUBTREE_MAX_NODES = 500;
+
 /**
  * fork 子树（含根）：children 链是 `input_snapshot.forkParentNodeRunId`，
  * 与 join 的 `SELECT_BRANCHES_SQL` 同一判据；用递归 CTE 一次取全，避免 N+1。
+ *
+ * `$2` = 最大递归深度（调用方传 CANCEL_SUBTREE_MAX_DEPTH + 1，多探一层判超限），
+ * `$3` = 行数上限（调用方传 CANCEL_SUBTREE_MAX_NODES + 2，多两行判超限）。
+ * 多带 `depth` 列用于「先探测、后写」的 fail-closed 判定，不靠静默截断。
  */
 export const SELECT_CHILD_TREE_SQL = `
   WITH RECURSIVE "tree" AS (
     SELECT "id","run_id","node_id","state","budget_allocation_id",
-           "input_snapshot","dedupe_key"
+           "input_snapshot","dedupe_key", 0::int AS "depth"
       FROM "orchestration_node_run" WHERE "id" = $1::uuid
     UNION ALL
     SELECT c."id", c."run_id", c."node_id", c."state", c."budget_allocation_id",
-           c."input_snapshot", c."dedupe_key"
+           c."input_snapshot", c."dedupe_key", t."depth" + 1
       FROM "orchestration_node_run" c
       JOIN "tree" t ON c."input_snapshot"->>'forkParentNodeRunId' = t."id"::text
+     WHERE t."depth" < $2::int
   )
   SELECT "id","run_id","node_id","state","budget_allocation_id",
-         "input_snapshot","dedupe_key"
+         "input_snapshot","dedupe_key","depth"
     FROM "tree" WHERE "id" <> $1::uuid
-   ORDER BY "dedupe_key"
+   ORDER BY "depth", "dedupe_key"
+   LIMIT $3::int
 `;
 
 /** 取消：只认非终态行（条件写；终态行 0 行 ⇒ 由调用方区分幂等与 409）。 */
@@ -112,6 +124,7 @@ export interface BranchRow {
   budget_allocation_id: string | null;
   input_snapshot: Record<string, unknown> | null;
   dedupe_key: string;
+  depth?: number | string | null;
 }
 
 export interface EdgeRow {

@@ -456,6 +456,16 @@
       "file": "apps/admin-api/src/modules/orchestration/intervention/__tests__/resume-cancel.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "P4 resume/cancel 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排与预算行，断言 fencing/幂等/预算释放，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/sweep/__tests__/reclaim.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 跨 run 预算回收真 PG 夹具：独立 schema（reclaim_*）自建 DataSource / TypeOrmModule.forRoot，afterAll DROP SCHEMA CASCADE，只造/清自己的预算、租约与编排行，不写生产表、断言不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-kill-restart/kill-restart.helper.ts",
+      "kind": "test-fixture",
+      "reason": "真 kill -9 韧性 e2e 共用夹具：独立 schema + 独立 PG 库名后缀随机，helper 自建 DataSource 与 Nest TypeOrmModule.forRoot 供子进程 worker 连库，仅造/清本方行，不写生产表"
     }
   ]
 }

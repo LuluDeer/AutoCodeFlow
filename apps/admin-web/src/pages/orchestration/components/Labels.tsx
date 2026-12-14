@@ -1,4 +1,11 @@
-/** 只读文案映射：全部使用字面量 t() key，避免 i18n-key-check 的动态键登记面。 */
+/**
+ * 只读文案映射：全部使用字面量 t() key，避免 i18n-key-check 的动态键登记面。
+ *
+ * RunStateLabel 的 case 必须覆盖 DDL `chk_orch_node_run_state` 的全部取值
+ * （created/queued/running/blocked/escalated/succeeded/failed/cancelled/
+ * taken_over）与 run 侧多出来的 paused；少一个就会在真栈里显示「未知状态」
+ * （R13 缺 queued：resume 把节点放回 queued 后抽屉里就是这么显示的）。
+ */
 import type { NodeRun, TraceSpan } from '../api';
 import { useT } from '../view';
 
@@ -6,6 +13,7 @@ export function RunStateLabel({ state }: { state: string }) {
   const t = useT();
   switch (state) {
     case 'created': return <>{t('orch.run.created')}</>;
+    case 'queued': return <>{t('orch.run.queued')}</>;
     case 'running': return <>{t('orch.run.running')}</>;
     case 'paused': return <>{t('orch.run.paused')}</>;
     case 'blocked': return <>{t('orch.run.blocked')}</>;

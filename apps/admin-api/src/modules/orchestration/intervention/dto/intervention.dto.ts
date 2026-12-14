@@ -44,6 +44,10 @@ export interface InterventionHandle {
   cancelledBranches?: string[];
   /** cancel：成功释放的预算预留金额（十进制字符串，按行记）。 */
   releasedRu?: string[];
+  /** cancel：本次被条件写为 cancelled 的 agent_run 行 id。 */
+  cancelledAgentRuns?: string[];
+  /** cancel：本次释放的 resource_lease 行 id（按 holderRunId 查）。 */
+  releasedLeaseIds?: string[];
 }
 
 export class InterventionBodyDto {

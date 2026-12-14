@@ -61,6 +61,7 @@ export default {
   'orch.node.runs.empty': 'This node has no run instances yet',
   'orch.edge.default': 'Default branch',
   'orch.run.created': 'Created',
+  'orch.run.queued': 'Queued',
   'orch.run.running': 'Running',
   'orch.run.paused': 'Paused',
   'orch.run.blocked': 'Blocked',

@@ -78,7 +78,8 @@
 - ✅ **已完成（2026-12-14 第 10 批 · P4-B/C + L4）**：P4-B 检查点原子写/fencing/fail-closed（真 PG 20）+ 节点 claim/start/recover/complete（真 PG 206）；P4-C 图列表/DAG/trace 只读（组件 20/20）；L4 真 Chromium + 真栈 2/2 且反假绿转红；`make check` 7/7、precommit 4/4、迁移 202/202、错误码 529、OpenAPI 391。
 - ✅ **已完成（2026-12-14 第 11 批 · fork/join/干预 + 韧性 + 浏览器）**：fork 四层快照/预算整批回滚 + all/any/brain join + pause/retry/reassign/takeover（真 PG 12/12）；P4-D 韧性 E2E 4/4（app 重建续跑、trace 全链路、跨 run 隔离）；编排图真浏览器 1/1、P1.5 四档视口修复后 5/5；`make check` 7/7、precommit 4/4、错误码 534、接口 51 前缀/67 controller。
 - ✅ **已完成（2026-12-14 第 12 批 · P4 生产缺口补齐）**：brain 裁决 adapter（真 PG 14/14）、生产 trace 写者（graph.start/fork/decision/join/graph.end 幂等 + 脱敏）、resume/cancel 干预（fencing + 预算释放 + 幂等）、P4-C 干预动作 UI、桌面「与员工对话」入口；orchestration 36 suites/346、韧性 E2E 4/4、employee e2e 28/159、`make check` 14/14、错误码 534、OpenAPI 400。
-- **下一优先级**：P4-D 真 kill-restart + 真传输层 → 干预动作真浏览器路径 → 跨 run 预算回收 → 桌面入口真机联调 → 其它页面四档视口复用验收；SEC-01 继续并行。
+- ✅ **已完成（2026-12-14 第 13 批 · 回收/韧性/真机）**：跨 run 预算回收 + 孤儿清扫 cron（真 PG 10 suites/74）、真 SIGKILL 韧性 3/3（事务回滚 vs 已提交可续跑）、干预动作真浏览器 1/1 + 51 断言、其它管理页四档视口 69/69 断言（修复内滚/卡片/触控）、桌面真 Electron 5/5；并修掉 L4 暴露的 3 个干预 UI 闭环缺陷；`make check` 13/13、错误码 534、OpenAPI 400。
+- **下一优先级**：整 run 回收与手动触发端点 → 干预 UI 真浏览器复跑 pause→resume → 真 LLM/执行器传输 → node_run 建行 API → en/暗色/键盘验收；SEC-01 继续并行。
 
 > 截至 2026-12-04，2.x 稳定化已推进到 **v2.4.0**：P1 的 TTFV 首次成功漏斗与北极星可运营体系（埋点 / 判据 / 数据 API / 看板 / 生产启用 / 四级验收 / CI 防复发）均已交付，完整证据见 [PROJECT-STATUS.md](archive/reports/project-status-r290-r475.md)。第4轮真机补验（中台 Chrome + 桌面 Electron 双端真机、P1 焦点归还返修、白屏量化归因）与 ADR 状态回写见 [AGENT_HANDOFF.md](AGENT_HANDOFF.md) 头部及 [ADR 索引](adr/README.md)。v2.4.0 新交付聚焦 CI 收敛（真机 e2e 接线守卫、develop 12 个失败 job 收口）、安全告警清零（glob/tar 19→0、Dependabot 可修项）、Windows 真机 e2e 与离线工作台基线，详见根 [CHANGELOG.md](../CHANGELOG.md) 的 [2.4.0] 段。
 

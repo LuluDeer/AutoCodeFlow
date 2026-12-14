@@ -61,6 +61,7 @@ export default {
   'orch.node.runs.empty': '该节点还没有运行实例',
   'orch.edge.default': '默认分支',
   'orch.run.created': '已创建',
+  'orch.run.queued': '已入队',
   'orch.run.running': '运行中',
   'orch.run.paused': '已暂停',
   'orch.run.blocked': '已阻塞',

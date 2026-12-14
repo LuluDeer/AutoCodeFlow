@@ -24,7 +24,10 @@ import {
 } from "./dto/intervention.dto";
 import {
   CANCEL_NODE_SQL,
+  CANCEL_SUBTREE_MAX_DEPTH,
+  CANCEL_SUBTREE_MAX_NODES,
   NODE_DISPATCHED_STATES,
+  NODE_TERMINAL_STATES,
   RESUME_NODE_SQL,
   RESUME_RUN_SQL,
   SELECT_BUDGET_RESERVED_SQL,
@@ -37,6 +40,14 @@ import {
   type EdgeRow,
   type NodeStateRow,
 } from "./intervention-branch.util";
+import {
+  CANCEL_AGENT_RUN_SQL,
+  COUNT_ACTIVE_ALLOCATION_HOLDERS_SQL,
+  SELECT_BUDGET_ALLOCATION_FOR_RELEASE_SQL,
+  SELECT_LEASES_BY_HOLDER_SQL,
+  assertCancelSubtreeLimits,
+  forkBudgetRuOf,
+} from "./intervention-reclaim.util";
 
 /**
  * ADR-053 · pause/resume/retry/reassign/takeover/cancel 的授权、fencing、
@@ -351,14 +362,12 @@ export class OrchestrationInterventionService {
     }
 
     const alreadyCancelled = nodeRun.state === "cancelled";
-    const tree = alreadyCancelled
-      ? []
-      : rowsOf<BranchRow>(
-          await this.dataSource.query(SELECT_CHILD_TREE_SQL, [nodeRun.id]),
-        );
+    const tree = alreadyCancelled ? [] : await this.loadCancelTree(nodeRun.id);
 
     let record: { handle: InterventionHandle };
     const cancelledBranches: string[] = [];
+    const cancelledAgentRuns: string[] = [];
+    let cancelledRoot = false;
     try {
       record = await this.dataSource.transaction(async (manager) => {
         if (!alreadyCancelled) {
@@ -372,12 +381,25 @@ export class OrchestrationInterventionService {
               reason: "cancel_not_runnable",
             });
           }
+          cancelledRoot = true;
+          cancelledAgentRuns.push(
+            ...(await this.cancelAgentRuns(manager, nodeRun.id)),
+          );
           for (const branch of tree) {
-            if (NODE_DISPATCHED_STATES.includes(branch.state)) continue;
+            if (
+              (NODE_TERMINAL_STATES as readonly string[]).includes(branch.state)
+            ) {
+              continue;
+            }
             const rows = rowsOf<{ id: string }>(
               await manager.query(CANCEL_NODE_SQL, [branch.id]),
             );
-            if (rows.length > 0) cancelledBranches.push(branch.id);
+            if (rows.length > 0) {
+              cancelledBranches.push(branch.id);
+              cancelledAgentRuns.push(
+                ...(await this.cancelAgentRuns(manager, branch.id)),
+              );
+            }
           }
         }
         return this.recordIntervention({
@@ -396,6 +418,7 @@ export class OrchestrationInterventionService {
             idempotentCancel: alreadyCancelled,
             subtreeSize: tree.length,
             cancelledBranches,
+            cancelledAgentRuns,
           },
         });
       });
@@ -405,15 +428,45 @@ export class OrchestrationInterventionService {
     }
 
     const released = alreadyCancelled
-      ? []
+      ? { releasedRu: [], releasedLeaseIds: [] }
       : await this.releaseSubtree([
-          { row: nodeRun, cancelled: true },
+          { row: nodeRun, cancelled: cancelledRoot },
           ...tree.map((branch) => ({
             row: branch,
             cancelled: cancelledBranches.includes(branch.id),
           })),
         ]);
-    return { ...record.handle, cancelledBranches, releasedRu: released };
+    return {
+      ...record.handle,
+      cancelledBranches,
+      releasedRu: released.releasedRu,
+      cancelledAgentRuns,
+      releasedLeaseIds: released.releasedLeaseIds,
+    };
+  }
+
+  /** 取消的子树探测：带 depth 一次取全；超限在写事务前 fail-closed。 */
+  private async loadCancelTree(nodeRunId: string): Promise<BranchRow[]> {
+    const rows = rowsOf<BranchRow>(
+      await this.dataSource.query(SELECT_CHILD_TREE_SQL, [
+        nodeRunId,
+        CANCEL_SUBTREE_MAX_DEPTH + 1,
+        CANCEL_SUBTREE_MAX_NODES + 2,
+      ]),
+    );
+    assertCancelSubtreeLimits(rows);
+    return rows;
+  }
+
+  /** 节点被取消的同事务副作用：其 agent_run 条件写终态 cancelled。 */
+  private async cancelAgentRuns(
+    manager: EntityManager,
+    nodeRunId: string,
+  ): Promise<string[]> {
+    const rows = rowsOf<{ id: string }>(
+      await manager.query(CANCEL_AGENT_RUN_SQL, [nodeRunId]),
+    );
+    return rows.map((row) => String(row.id));
   }
 
   private async apply(
@@ -670,41 +723,85 @@ export class OrchestrationInterventionService {
   }
 
   /**
-   * 取消后的旁路补偿：逐层释放租约与未用预算预留。
+   * 取消后的旁路补偿：按 holderRunId 释放租约、释放每层未用预算预留。
    *
    * 失败只吞掉（与 join 的 cancelBranch 同款）：取消事实已提交，补偿失败靠
    * 对账收敛；绝不能因为「退钱失败」把已取消的节点改回去。
    */
   private async releaseSubtree(
     entries: Array<{ row: NodeRunRow | BranchRow; cancelled: boolean }>,
-  ): Promise<string[]> {
-    const released: string[] = [];
+  ): Promise<{ releasedRu: string[]; releasedLeaseIds: string[] }> {
+    const releasedRu: string[] = [];
+    const releasedLeaseIds: string[] = [];
+    const allocationIds = new Set<string>();
     for (const entry of entries) {
       if (!entry.cancelled) continue;
       try {
-        const lease = this.one<{ id: string; fencing_token: string | number }>(
-          await this.dataSource.query(SELECT_LEASE_SQL, [
-            `node:${entry.row.id}`,
+        const leaseRows = rowsOf<{
+          id: string;
+          fencing_token: string | number;
+        }>(
+          await this.dataSource.query(SELECT_LEASES_BY_HOLDER_SQL, [
+            entry.row.id,
           ]),
         );
-        if (lease && tokenOf(lease.fencing_token) !== null) {
-          await this.leases.release(lease.id, lease.fencing_token);
+        for (const lease of leaseRows) {
+          try {
+            await this.leases.release(lease.id, lease.fencing_token);
+            releasedLeaseIds.push(String(lease.id));
+          } catch {
+            // 租约可能自然过期/已被并发释放。
+          }
         }
       } catch {
         // 租约可能自然过期。
       }
-      const ru = entry.row.input_snapshot?.forkBudgetRu;
-      if (!entry.row.budget_allocation_id || ru === undefined || ru === null) {
-        continue;
+      if (entry.row.budget_allocation_id) {
+        allocationIds.add(entry.row.budget_allocation_id);
       }
+      const ru = forkBudgetRuOf(entry.row.input_snapshot);
+      if (!entry.row.budget_allocation_id || ru === null) continue;
       try {
         await this.budget.release(entry.row.budget_allocation_id, ru);
-        released.push(String(ru));
+        releasedRu.push(ru);
       } catch {
         // 释放失败留给对账，不撤销已提交的取消。
       }
     }
-    return released;
+    // 切片已释放后仍有余额（例如根节点没有 forkBudgetRu）且该 allocation
+    // 已无在途 holder ⇒ 把剩余未用预留一并 release 到 0。
+    for (const allocationId of allocationIds) {
+      try {
+        const allocation = this.one<{
+          id: string;
+          scope: string;
+          reserved: string;
+        }>(
+          await this.dataSource.query(
+            SELECT_BUDGET_ALLOCATION_FOR_RELEASE_SQL,
+            [allocationId],
+          ),
+        );
+        if (
+          !allocation ||
+          allocation.scope !== "run" ||
+          Number(allocation.reserved) <= 0
+        ) {
+          continue;
+        }
+        const active = this.one<{ n: number | string }>(
+          await this.dataSource.query(COUNT_ACTIVE_ALLOCATION_HOLDERS_SQL, [
+            allocationId,
+          ]),
+        );
+        if (Number(active?.n ?? 1) > 0) continue;
+        await this.budget.release(allocationId, allocation.reserved);
+        releasedRu.push(String(allocation.reserved));
+      } catch {
+        // 同上：补偿失败不撤销取消。
+      }
+    }
+    return { releasedRu, releasedLeaseIds };
   }
 
   /** 干预行 + intervention span 的唯一写入点（resume/cancel 共用）。 */

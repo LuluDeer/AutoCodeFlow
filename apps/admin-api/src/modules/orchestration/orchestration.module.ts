@@ -26,6 +26,7 @@ import { OrchestrationInterventionController } from "./orchestration-interventio
 import { OrchestrationNodeRunController } from "./orchestration-node-run.controller";
 import { OrchestrationRunController } from "./orchestration-run.controller";
 import { OrchestrationService } from "./orchestration.service";
+import { OrchestrationBudgetReclaimSweepService } from "./sweep/orchestration-budget-reclaim-sweep.service";
 
 /**
  * P4-A · 显式编排图/边/运行/检查点/trace 独立模块。
@@ -68,6 +69,7 @@ import { OrchestrationService } from "./orchestration.service";
     OrchestrationJoinService,
     OrchestrationInterventionService,
     OrchestrationBrainDecisionAdapter,
+    OrchestrationBudgetReclaimSweepService,
     {
       provide: ORCH_BRAIN_DECISION_PORT,
       useExisting: OrchestrationBrainDecisionAdapter,

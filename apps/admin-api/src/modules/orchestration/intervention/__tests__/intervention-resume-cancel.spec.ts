@@ -46,6 +46,7 @@ function harness(over: Record<string, unknown> = {}) {
     },
     duplicate: [] as unknown[],
     leaseRows: {} as Record<string, Record<string, unknown>>,
+    holderLeases: {} as Record<string, Array<Record<string, unknown>>>,
     reserved: [{ id: ALLOC }] as unknown[],
     edges: [] as Array<Record<string, unknown>>,
     nodes: [] as Array<Record<string, unknown>>,
@@ -79,6 +80,9 @@ function harness(over: Record<string, unknown> = {}) {
       if (/FROM "orchestration_intervention"/.test(sql)) return state.duplicate;
       if (/FROM "budget_allocation"/.test(sql)) return state.reserved;
       if (/FROM "resource_lease"/.test(sql)) {
+        if (/holder_run_id/.test(sql)) {
+          return state.holderLeases[String(params?.[0])] ?? [];
+        }
         const row = state.leaseRows[String(params?.[0])];
         return row ? [row] : [];
       }
@@ -96,6 +100,9 @@ function harness(over: Record<string, unknown> = {}) {
               state.duplicate = [{ id: String(params?.[0]) }];
             }
             return [];
+          }
+          if (/UPDATE "agent_run"/.test(sql)) {
+            return [{ id: `agent-run-${String(params?.[0]).slice(0, 4)}` }];
           }
           if (/SET "state" = 'cancelled'/.test(sql)) {
             const id = String(params?.[0]);
@@ -349,6 +356,10 @@ describe("ADR-053 cancel（单测/内存替身）", () => {
         },
       ],
       leaseRows: { [`node:${NODE}`]: { id: "lease-1", fencing_token: "7" } },
+      holderLeases: {
+        [NODE]: [{ id: "lease-1", fencing_token: "7" }],
+        [CHILD_1]: [{ id: "lease-child-1", fencing_token: "5" }],
+      },
     });
     const handle = await service.cancel({ ...base, expectedFencingToken: "7" });
 
@@ -360,8 +371,10 @@ describe("ADR-053 cancel（单测/内存替身）", () => {
       releasedRu: ["1.0000", "1.0000"],
       idempotent: false,
     });
-    const cancels = state.writes.filter((entry: any) =>
-      /SET "state" = 'cancelled'/.test(entry.sql),
+    const cancels = state.writes.filter(
+      (entry: any) =>
+        /UPDATE "orchestration_node_run"/.test(entry.sql) &&
+        /SET "state" = 'cancelled'/.test(entry.sql),
     );
     expect(cancels.map((entry: any) => entry.params[0])).toEqual([
       NODE,
@@ -370,6 +383,8 @@ describe("ADR-053 cancel（单测/内存替身）", () => {
     expect(budget.release).toHaveBeenCalledTimes(2);
     expect(budget.release).toHaveBeenCalledWith(ALLOC, "1.0000");
     expect(leases.release).toHaveBeenCalledWith("lease-1", "7");
+    expect(handle.releasedLeaseIds).toEqual(["lease-1", "lease-child-1"]);
+    expect(handle.cancelledAgentRuns).toHaveLength(2);
     expect(interventionParams(state)).toEqual([
       expect.any(String),
       RUN,

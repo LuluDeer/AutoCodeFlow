@@ -37,6 +37,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import EmployeeMobileList from './employee-list/EmployeeMobileList';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
+import '../styles/viewport-pages-r13.css';
 
 const STATUS_COLORS: Record<EmployeeStatus, string> = {
   draft: 'default',
@@ -232,7 +233,7 @@ export default function EmployeeListPage() {
   const showSkeleton = shouldShowPageSkeleton(loading, loadError, rows.length);
 
   return (
-    <div className="cx-page cx-list-page cx-res-page">
+    <div className="cx-page cx-list-page cx-res-page employee-list-page">
       <PageHeader
         title={t('empList.title')}
         description={t('empList.description')}

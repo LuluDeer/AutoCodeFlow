@@ -1,12 +1,14 @@
 /**
  * P4-C 节点详情抽屉。每个 node_run 按 state 显示人工干预动作面板（矩阵见
- * ../intervention）；blocked/escalated 仍保留深链「处理」入口与明确的禁用态，
- * 因为那两个状态的出口是人工审批/升级流程，不是一次 API 调用。
+ * ../intervention）。blocked 同时给两样东西：可执行的 resume/cancel（节点级
+ * 端点，pause 把节点落 blocked 之后用户唯一的闭环出口）与原来的「处理」深链；
+ * escalated 仍只有深链——升级件的出口是人工处理流程，不做一键自动放行。
  */
 import { useT } from '../view';
 import type { GraphNode, NodeRun } from '../api';
 import { JoinPolicyLabel, RunStateLabel } from './Labels';
 import { isHandleableState, NODE_KIND_CLASS } from '../view';
+import { actionsForState } from '../intervention';
 import InterventionActions from './InterventionActions';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, SideDrawer } from './Ui';
@@ -64,28 +66,34 @@ export default function NodeDetailDrawer({
             <EmptyHint text={t('orch.node.runs.empty')} />
           ) : (
             <ul className="acf-orch-run-list" data-testid="orch-node-runs">
-              {selectedRuns.map((run) => (
-                <li key={run.id} className="acf-orch-run-item">
-                  <div className="acf-orch-run-item__head">
-                    <span data-testid="orch-node-run-state"><RunStateLabel state={run.state} /></span>
-                    <span className="acf-orch-run-item__attempt">
-                      {t('orch.node.field.attempt')} {run.attempt}
-                    </span>
-                  </div>
-                  <div className="acf-orch-run-item__meta">
-                    {run.assignedCloneId ?? '—'} · checkpoint {run.checkpointSeq} · {run.slaAt ?? '—'}
-                  </div>
-                  {isHandleableState(run.state) ? (
-                    <TakeoverSkeleton run={run} />
-                  ) : (
-                    <InterventionActions
-                      run={run}
-                      onRefetch={onActionDone}
-                      onError={onActionError}
-                    />
-                  )}
-                </li>
-              ))}
+              {selectedRuns.map((run) => {
+                // blocked：深链入口 + 节点级 resume/cancel（骨架隐藏重复的状态文案，
+                // 否则抽屉里会出现两遍「已阻塞」）；escalated：仍只有深链，不混入
+                // 任何可执行动作（升级件的出口是人工处理流程，不做一键放行）。
+                const handleable = isHandleableState(run.state);
+                const hasActions = actionsForState(run.state).length > 0;
+                return (
+                  <li key={run.id} className="acf-orch-run-item">
+                    <div className="acf-orch-run-item__head">
+                      <span data-testid="orch-node-run-state"><RunStateLabel state={run.state} /></span>
+                      <span className="acf-orch-run-item__attempt">
+                        {t('orch.node.field.attempt')} {run.attempt}
+                      </span>
+                    </div>
+                    <div className="acf-orch-run-item__meta">
+                      {run.assignedCloneId ?? '—'} · checkpoint {run.checkpointSeq} · {run.slaAt ?? '—'}
+                    </div>
+                    {handleable ? <TakeoverSkeleton run={run} hideState={hasActions} /> : null}
+                    {handleable && !hasActions ? null : (
+                      <InterventionActions
+                        run={run}
+                        onRefetch={onActionDone}
+                        onError={onActionError}
+                      />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

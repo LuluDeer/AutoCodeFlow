@@ -74,11 +74,43 @@ async function fillReason(text: string) {
 }
 
 describe('P4-C 人工干预：状态→动作矩阵', () => {
-  it('paused → 只给 continue/cancel', async () => {
+  it('paused 不是 node_run 的合法状态（DDL 只有 run 侧有），按只读处理', async () => {
+    // chk_orch_node_run_state 取值不含 paused；误把它当节点状态挂在矩阵里，
+    // 会让真正的「pause → resume」出口（blocked）在 UI 上永远不可达。
     mockNodeState('paused');
     await openDrawer();
-    await waitFor(() => expect(screen.getByTestId('orch-intervention-actions')).toBeTruthy());
-    expect(actionIds()).toEqual(['orch-act-resume', 'orch-act-cancel']);
+    await waitFor(() => expect(screen.getByTestId('orch-intervention-readonly')).toBeTruthy());
+    expect(actionIds()).toEqual([]);
+  });
+
+  it('resume 与 cancel 都走节点级端点，payload 按 InterventionBodyDto', async () => {
+    mockNodeState('blocked');
+    await openDrawer();
+
+    fireEvent.click(await screen.findByTestId('orch-act-resume'));
+    await waitFor(() => expect(screen.getByTestId('orch-intervention-dialog')).toBeTruthy());
+    // resume 不带 token 也是合法请求（无在途租约时省略）；输入框仍可填。
+    await fillReason('暂停已解除，继续执行');
+    fireEvent.click(confirmButton());
+
+    await waitFor(() => expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(1));
+    const [resumeNodeRunId, resumeAction, resumePayload] = vi.mocked(orchestrationApi.nodeAction).mock.calls[0];
+    expect(resumeNodeRunId).toBe(T.nr1);
+    expect(resumeAction).toBe('resume');
+    expect(resumePayload).toMatchObject({ reason: '暂停已解除，继续执行' });
+    expect(resumePayload.expectedFencingToken).toBeUndefined();
+    expect(typeof resumePayload.idempotencyKey).toBe('string');
+    expect(orchestrationApi.resumeRun).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByTestId('orch-act-cancel'));
+    await fillReason('不再需要这个节点');
+    fireEvent.click(confirmButton());
+
+    await waitFor(() => expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(orchestrationApi.nodeAction).mock.calls[1][1]).toBe('cancel');
+    expect(vi.mocked(orchestrationApi.nodeAction).mock.calls[1][2]).toMatchObject({
+      reason: '不再需要这个节点',
+    });
   });
 
   it('failed → retry/reassign/takeover/resume，且按钮键盘可达、aria-label 说明作用', async () => {
@@ -113,12 +145,35 @@ describe('P4-C 人工干预：状态→动作矩阵', () => {
     expect(actionIds()).toEqual([]);
   });
 
-  it('blocked 仍走只读骨架（深链 + 禁用态），不混入干预动作', async () => {
+  it('blocked（pause 落地的状态）给 resume/cancel，同时保留深链骨架', async () => {
     mockNodeState('blocked');
     await openDrawer();
     const drawer = screen.getByTestId('orch-node-drawer');
     await waitFor(() => expect(within(drawer).getByTestId('orch-takeover-skeleton')).toBeTruthy());
+    // 动作矩阵按 DDL 真实取值：paused 不是 node_run 的合法状态，resume/cancel 挂在 blocked 上。
+    expect(actionIds()).toEqual(['orch-act-resume', 'orch-act-cancel']);
+    // 深链「处理」入口没被动作面板挤掉。
+    expect(within(drawer).getByTestId('orch-takeover-handle')).toBeTruthy();
+    // 状态文案只出现一次（骨架隐藏了自己的那份，避免抽屉里两遍「已阻塞」）。
+    expect(within(drawer).getAllByTestId('orch-node-run-state')).toHaveLength(1);
+  });
+
+  it('escalated 仍只有深链骨架：升级件不做一键自动放行', async () => {
+    mockNodeState('escalated');
+    await openDrawer();
+    const drawer = screen.getByTestId('orch-node-drawer');
+    await waitFor(() => expect(within(drawer).getByTestId('orch-takeover-skeleton')).toBeTruthy());
     expect(within(drawer).queryByTestId('orch-intervention-actions')).toBeNull();
+    expect(actionIds()).toEqual([]);
+  });
+
+  it('queued（resume 的落地状态）有文案，不落「未知状态」', async () => {
+    mockNodeState('queued');
+    await openDrawer();
+    const drawer = screen.getByTestId('orch-node-drawer');
+    await waitFor(() => expect(within(drawer).getByTestId('orch-node-run-state')).toBeTruthy());
+    expect(within(drawer).getByTestId('orch-node-run-state').textContent).toBe('已入队');
+    expect(within(drawer).queryByText('未知状态')).toBeNull();
   });
 });
 

@@ -13,6 +13,21 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · 第十三批并发：预算回收 / 真 kill -9 / 干预浏览器 / 视口复用 / 桌面真机）
+
+- **范围**。5 个边界互斥 agent + 1 个缺陷修复 agent：跨 run 预算回收与孤儿清扫、真 OS 进程 SIGKILL 韧性、干预动作真浏览器、其它管理页四档视口、桌面真 Electron 往返；L4 验收暴露 3 个 UI 闭环缺陷后追加修复切片。lead 完成模块注册、时区豁免、门禁与文档。
+- **跨 run 预算回收**。`OrchestrationInterventionService.cancel` 沿 `input_snapshot->>'forkParentNodeRunId'` 递归整棵 fork 子树（上限 32 层 / 500 节点，超限在事务前 409 `ORCH_NODE_NOT_RUNNABLE` 且零改写）：非终态节点条件写 `cancelled`、同事务把 `agent_run` 一并 `cancelled`、按 `holder_run_id` 释放全部租约、按 `forkBudgetRu` 逐层 `release`，最后对无在途 holder 的 run-scope allocation 归零；幂等且重复键仍 409 原行。新增 `OrchestrationBudgetReclaimSweepService`（`@Cron("0 */5 * * * *")` + LeaderGate + `guardedCron`，grace 默认 5 分钟、limit 200 可注入）扫三类孤儿：终态 run 的预留、全节点终态但 run 未收口的历史缺口、节点切片，以及 holder 已终态的 active 租约。真 PG **10 suites / 74 tests**（含 34 层超限、并发双 cancel、grace 未到不动）。
+- **真 kill -9 韧性**。新增 `test/orchestration-kill-restart/`：真 OS 子进程（`worker.cjs` 用 pg 直连真库）在事务中写完检查点后 sleep，测试侧 `child.kill('SIGKILL')` 并断言 `exit.signal==='SIGKILL' && code===null`；场景 A（COMMIT 前被杀）PG 回滚、`checkpoint_seq` 与 `findLatest` 仍是旧值；场景 B（已提交后被杀）新 seq 可见且同 attempt 可 recover，已完成分支 `agent_run` 行数不变。3/3 绿，且「正常退出」「删掉 kill」两种变异必红（连「只看库」的假绿也被 signal 判据拦住）。这一项替换了第十一批「关 app 重建」的模拟。
+- **干预动作真浏览器**。真 Chromium + 真 admin-api dist + 独立真 PG/Redis + vite preview：UI 点 pause → 真 `POST /runs/:id/pause` 200 → 直连 PG 断言 `node_run.state=blocked`、`run.state=paused`、intervention 行；旧 fencing token 点 retry → 真 409 `RESOURCE_LEASE_FENCED` 且 UI 不乐观改状态（未重拉）；正确 token → 200 且 attempt 1→2；非授权 role 直调 → 403 零副作用。1/1 用例、51/51 断言，反假绿恒真开关必红（exit 1），结束清理 9 张表全 0。
+- **其它管理页四档视口**。`/employees` 与 `/employee-quota-layers` 在 1440/1024/760/375 逐档真浏览器验证：修复前真实红（配额层 1024 内滚 184px、760 无卡片内滚 212px、375 内滚 597px + 15 个触控 <44px；员工列表 375 有 8 个触控过小）。修复：新增 `QuotaLayerMobileCards` + `useIsMobile/useListTableCompact` 接线、<1440 收「更新时间」列、`viewport-pages-r13.css` 把 375 下 Select/卡片按钮/分页提到 44px。修复后 **9 passed、69/69 断言**，三档反假绿开关（scroll/cards/touch24）均 exit 1。
+- **桌面真 Electron**。`_electron.launch` 起真主进程 + 真 file:// renderer（Electron 45.3.2）：已绑定 online 时 HTTP body 恰为 `{prompt,title,nodeId}`（nodeId 全量、来自主进程 ConfigStore，renderer→IPC 入参恰 `{employeeId,prompt,title}`）；未绑定则 body 无 `nodeId` 键；403/429 错误条只调用一次、不去 nodeId 重发。5/5 绿；spec 有环境变量守卫，默认离线配置下自动 skip。
+- **UI 闭环修复**（L4 暴露）。① `actionsForState` 原把 resume 挂在 DDL 不存在的 `paused` 上导致 pause→resume 不可达 → 改为 `blocked: [resume, cancel]`，escalated 仍只读；② `RunStateLabel` 补 `queued`；③ 新增本页层叠令牌 `--acf-orch-z-scrim/banner/dialog`，错误条压在抽屉遮罩之上、确认框仍在最上。orchestration 组件测试 **42/42**。
+- **验证**。orchestration 域新增 reclaim/kill-restart 后相关套件全绿；韧性 E2E 4/4（全 AppModule 装配含新 provider，证明 DI 无遗漏）；`make check` **13/13**、`check:precommit` 4/4、全仓守卫链 149/149、迁移 202/202、错误码 534、OpenAPI 400、interface-maps 51 前缀/67 controller。
+- **明确残余**。① 真 kill -9 只覆盖检查点/恢复事实，未接真 LLM 与真执行器传输；② 无「整 run 一键回收」HTTP 端点，sweep 只有 cron 与 service 方法；③ 干预 UI 的 resume 闭环只到组件测试 + 后端真 API，未在真浏览器复跑「pause→resume」全链；④ 四档视口未覆盖 en 语言档与暗色档，键盘/读屏仍未验；⑤ 桌面 e2e 用本地假 admin-api，只在 macOS arm64 跑过；⑥ 非根 node_run 仍无建行 API（造数据需直连 PG）。
+- **下一优先级**。补「整 run 回收 + 手动触发」端点 → 干预 UI 真浏览器复跑 pause→resume → 真 LLM/执行器传输 → node_run 建行 API（去掉直连 PG 造数） → en/暗色/键盘验收。
+
+---
+
 ## 本次交接（2026-12-14 · 第十二批并发：brain adapter / 生产 trace 写者 / resume-cancel / 干预 UI / 桌面入口）
 
 - **范围**。5 个边界互斥 agent：brain 裁决 adapter、生产 trace 写者、resume/cancel 干预、P4-C 干预 UI、桌面会话入口按钮；lead 完成模块注册、生成链、门禁与文档。

@@ -32,9 +32,20 @@ export interface InterventionPayload {
   toEmployeeId?: string;
 }
 
-/** node_run.state → 允许的人工动作；未列出的状态一律只读。 */
+/**
+ * node_run.state → 允许的人工动作；未列出的状态一律只读。
+ *
+ * 键必须是 DDL `chk_orch_node_run_state`（迁移 1790000000244）的**真实取值**：
+ * created / queued / running / blocked / escalated / succeeded / failed /
+ * cancelled / taken_over。这里曾经把 resume 挂在 `paused` 上——`paused` 只是
+ * **run** 的状态（chk_orch_run_state），node_run 永远不会出现，于是
+ * 「pause → resume」这条用户路径在 UI 上不可达（R13 真浏览器验收缺陷 1）。
+ * `escalated` 刻意不给动作：升级件的出口是人工处理流程，不做自动放行。
+ */
 const ACTIONS_BY_STATE: Readonly<Record<string, readonly InterventionAction[]>> = {
-  paused: ['resume', 'cancel'],
+  // pause 把在途节点落成 blocked（run 落 paused）；resume / cancel 都是节点级端点
+  // （POST /orchestration/nodes/:nodeRunId/{resume,cancel}）。
+  blocked: ['resume', 'cancel'],
   failed: ['retry', 'reassign', 'takeover', 'resume'],
   running: ['pause', 'takeover'],
 };

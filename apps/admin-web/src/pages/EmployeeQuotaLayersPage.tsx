@@ -41,7 +41,11 @@ import { isFormValidationError, showApiError } from '../utils/error';
 import { Modal as confirmModal } from '../utils/modal';
 import { message } from '../utils/toast';
 import { formatDateTime } from '../utils/timeFormat';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { useListTableCompact } from './task-list/useListTableCompact';
+import QuotaLayerMobileCards from './employee-list/QuotaLayerMobileCards';
 import type { components } from '../types/generated/api-types';
+import '../styles/viewport-pages-r13.css';
 
 type QuotaLayer = components['schemas']['EmployeeQuotaLayerDto'];
 type QuotaScope = QuotaLayer['scope'];
@@ -240,6 +244,10 @@ interface QuotaCollectionProps {
   loading: boolean;
   columns: ColumnsType<QuotaLayer>;
   emptyNode: ReactNode;
+  /** 移动端卡片节点（≤768 由页面按 useIsMobile 传入，Table 不再渲染）。 */
+  mobileCards?: ReactNode;
+  /** 当前档位的表格最小宽度：全列 900 / 紧凑列 720。 */
+  scrollX: number;
   onPageChange: (page: number, pageSize: number) => void;
 }
 
@@ -251,21 +259,25 @@ function QuotaCollection({
   loading,
   columns,
   emptyNode,
+  mobileCards,
+  scrollX,
   onPageChange,
 }: QuotaCollectionProps) {
   const { t } = useTranslation();
   return (
     <>
-      <Table<QuotaLayer>
-        rowKey={(row) => row.id}
-        columns={columns}
-        dataSource={rows}
-        loading={loading}
-        locale={{ emptyText: emptyNode }}
-        pagination={false}
-        scroll={{ x: 900 }}
-        size="middle"
-      />
+      {mobileCards ?? (
+        <Table<QuotaLayer>
+          rowKey={(row) => row.id}
+          columns={columns}
+          dataSource={rows}
+          loading={loading}
+          locale={{ emptyText: emptyNode }}
+          pagination={false}
+          scroll={{ x: scrollX }}
+          size="middle"
+        />
+      )}
       <div
         style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}
         data-testid="quota-pagination"
@@ -369,6 +381,8 @@ export default function EmployeeQuotaLayersPage() {
   const [form] = Form.useForm<QuotaFormValues>();
   const scopeLabels = useScopeLabels();
   const validators = useQuotaValidators(form);
+  const isMobile = useIsMobile();
+  const isCompactTable = useListTableCompact();
 
   const [scope, setScope] = useState<QuotaScope | undefined>();
   const [scopeId, setScopeId] = useState('');
@@ -451,6 +465,18 @@ export default function EmployeeQuotaLayersPage() {
     setEditor({ kind: 'new' });
   }, [form]);
 
+  const openEdit = useCallback((row: QuotaLayer) => {
+    form.resetFields();
+    form.setFieldsValue({
+      scope: row.scope,
+      scopeId: row.scopeId,
+      dailyRuns: row.rules?.dailyRuns ?? null,
+      monthlyRuns: row.rules?.monthlyRuns ?? null,
+      maxActive: row.rules?.maxActive ?? null,
+    });
+    setEditor({ kind: 'edit', row });
+  }, [form]);
+
   const columns = useMemo<ColumnsType<QuotaLayer>>(() => [
     {
       title: t('quotaLayers.column.scope'),
@@ -485,6 +511,7 @@ export default function EmployeeQuotaLayersPage() {
     {
       title: t('quotaLayers.column.updatedAt'),
       dataIndex: 'updatedAt',
+      key: 'updatedAt',
       width: 180,
       render: (value: string) => formatDateTime(value),
     },
@@ -499,17 +526,7 @@ export default function EmployeeQuotaLayersPage() {
             type="link"
             size="small"
             data-testid={`quota-edit-${row.id}`}
-            onClick={() => {
-              form.resetFields();
-              form.setFieldsValue({
-                scope: row.scope,
-                scopeId: row.scopeId,
-                dailyRuns: row.rules?.dailyRuns ?? null,
-                monthlyRuns: row.rules?.monthlyRuns ?? null,
-                maxActive: row.rules?.maxActive ?? null,
-              });
-              setEditor({ kind: 'edit', row });
-            }}
+            onClick={() => openEdit(row)}
           >
             {t('quotaLayers.action.edit')}
           </Button>
@@ -525,7 +542,14 @@ export default function EmployeeQuotaLayersPage() {
         </Space>
       ),
     },
-  ], [form, handleDeleteClick, scopeLabels, t]);
+  ], [handleDeleteClick, openEdit, scopeLabels, t]);
+
+  // R12（四档视口）：<1440 收掉低优先的「更新时间」列，7 列 900 → 6 列 720，
+  // 1024 内容宽 764 内无内部横滚（与其它列表页 useListTableCompact 同口径）。
+  const tableColumns = useMemo<ColumnsType<QuotaLayer>>(
+    () => (isCompactTable ? columns.filter((column) => column.key !== 'updatedAt') : columns),
+    [columns, isCompactTable],
+  );
 
   const handleSave = useCallback(async () => {
     if (!editor || saving) return;
@@ -570,7 +594,7 @@ export default function EmployeeQuotaLayersPage() {
   }, []);
 
   return (
-    <div style={{ padding: 24 }} data-testid="employee-quota-layers-page">
+    <div className="cx-page cx-list-page quota-layers-page" data-testid="employee-quota-layers-page">
       <Typography.Title level={4} style={{ marginTop: 0 }}>
         {t('quotaLayers.title')}
       </Typography.Title>
@@ -594,8 +618,17 @@ export default function EmployeeQuotaLayersPage() {
           page={page}
           pageSize={pageSize}
           loading={loading}
-          columns={columns}
+          columns={tableColumns}
           emptyNode={<QuotaEmptyState onCreate={openCreate} />}
+          mobileCards={isMobile ? (
+            <QuotaLayerMobileCards
+              rows={rows}
+              scopeLabels={scopeLabels}
+              onEdit={openEdit}
+              onDelete={handleDeleteClick}
+            />
+          ) : undefined}
+          scrollX={isCompactTable ? 720 : 900}
           onPageChange={onPageChange}
         />
       )}

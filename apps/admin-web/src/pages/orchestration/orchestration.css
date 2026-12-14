@@ -5,6 +5,18 @@
   flex-direction: column;
   gap: var(--acf-space-5);
   padding: var(--acf-space-5);
+
+  /* 层叠令牌（本页局部）：仓库没有全局 --acf-z-* 令牌，各文件都是裸数字，
+   * 于是「错误条 vs 抽屉遮罩谁在上面」只能靠人肉记忆比较数字——R13 实测就
+   * 撞出了错误条被遮罩拦住 pointer 的缺陷。这里把三层显式命名：
+   *   ① drawer 遮罩（.acf-orch-overlay--drawer）——被动读面，最下；
+   *   ② 顶部错误条（.acf-orch-banner）——活的提示，必须在抽屉打开时仍可关闭；
+   *   ③ 二次确认对话框（.acf-orch-overlay 默认态）——用户正在操作的模态面，最上。
+   * 不把错误条直接抬到最高：确认框是「正在进行的决策」，被一条旧提示盖住
+   * 反而会让用户点错。三个使用点都带数字兜底，令牌缺失也不会塌成 auto。 */
+  --acf-orch-z-scrim: 1000;
+  --acf-orch-z-banner: 1100;
+  --acf-orch-z-dialog: 1200;
 }
 
 .acf-orch-header {
@@ -300,8 +312,15 @@
   font-size: var(--acf-font-xs);
 }
 
-/* 顶部错误条：干预失败的唯一出口，读模型保持原样。 */
+/* 顶部错误条：干预失败的唯一出口，读模型保持原样。
+ * 层叠：压在**抽屉遮罩**（.acf-orch-overlay--drawer，z=--acf-orch-z-scrim）之上，
+ * 否则抽屉打开时整条提示都被遮罩盖住（R13 真浏览器缺陷 3：dismiss 被拦截）。
+ * 但仍在二次确认对话框（--acf-orch-z-dialog）之下——那是用户正在操作的模态面。
+ * z-index 只在定位元素上生效，故这里补 position: relative —— 不用 sticky：
+ * 错误条保持原布局位置，只解决「谁在上面」，不额外改变页面视觉。 */
 .acf-orch-banner {
+  position: relative;
+  z-index: var(--acf-orch-z-banner, 1100);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -447,7 +466,9 @@
 .acf-orch-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  /* 二次确认对话框：用户正在操作的模态面，压在错误条之上（层叠顺序见
+   * .acf-orch-page 的 --acf-orch-z-* 注释）。 */
+  z-index: var(--acf-orch-z-dialog, 1200);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -466,7 +487,13 @@
   box-shadow: var(--acf-shadow-2);
 }
 .acf-orch-dialog { width: min(520px, 100%); padding: var(--acf-space-5); }
-.acf-orch-overlay--drawer { justify-content: flex-end; }
+/* 节点详情抽屉是**被动读面**（点节点就开），压在错误条之下：抽屉打开时，
+ * 顶部错误条的 dismiss 仍要能点到（R13 真浏览器缺陷 3）。不加这一条时，
+ * 抽屉遮罩与错误条同为 1000/1100 的层级关系取决于 DOM 顺序，靠不住。 */
+.acf-orch-overlay--drawer {
+  justify-content: flex-end;
+  z-index: var(--acf-orch-z-scrim, 1000);
+}
 .acf-orch-drawer { width: min(440px, 100%); }
 .acf-orch-dialog__head,
 .acf-orch-drawer__head {
