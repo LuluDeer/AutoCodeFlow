@@ -151,6 +151,9 @@
     "npm run test:agent",
     "npm run test:sop",
     "npm run test:dev-supervisor",
+    "npm run check:event-catalog-parity",
+    "npm run check:i18n-zh-translation",
+    "npm run check:mcp-path-safety",
     "npm run check:ci-chain-parity"
   ]
 }

@@ -122,7 +122,8 @@ npm run test:unit        # 全量单元测试（较慢）
 npm run test:api         # 只跑后端
 npm run test:web         # 只跑前端
 npm run test:docs        # 文档守卫（链接面 5 条 + 结构面 3 条：单 H1/层级/空表格行、新鲜度标记、围栏语言）
-npm run test:guards      # 守卫 + 自测两面门禁（判据面约 40 秒，真机面分钟级）
+npm run test:guards      # 守卫 + 自测两面门禁（判据面 collect-all：失败不中断，末尾出全量名单；真机面分钟级）
+npm run ci:preflight     # push 前聚合门：全链守卫 collect-all + typecheck:all
 npm run typecheck:all    # 全量类型检查
 ```
 
