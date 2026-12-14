@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 
+import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import {
@@ -238,6 +239,52 @@ export class WorkItemService {
       });
     }
     return this.get(id);
+  }
+
+  /**
+   * Phase 2 收尾：设置 / 清空工作项预算预留。
+   *
+   * `allocationId === null` 清空；非 null 必须存在、scope='work_item' 且
+   * scope_id = work_item.id，否则 400 WORK_ITEM_BUDGET_RESERVATION_INVALID。
+   */
+  async setBudgetReservation(
+    id: string,
+    allocationId: string | null,
+  ): Promise<WorkItemResponseDto> {
+    const row = await this.getEntity(id);
+    if (allocationId !== null) {
+      const allocation = await this.findBudgetAllocation(allocationId);
+      if (
+        !allocation ||
+        allocation.scope !== "work_item" ||
+        allocation.scopeId !== row.id
+      ) {
+        throw new AppError(ErrorCode.WORK_ITEM_BUDGET_RESERVATION_INVALID, {
+          workItemId: id,
+          allocationId,
+        });
+      }
+    }
+    await this.workItems.update(id, {
+      budgetReservationId: allocationId,
+      updatedAt: () => "now()",
+    });
+    return this.get(id);
+  }
+
+  /** 读取 budget_allocation 的 scope 事实（raw SQL：不引入新仓储依赖）。 */
+  private async findBudgetAllocation(
+    allocationId: string,
+  ): Promise<{ scope: string; scopeId: string } | null> {
+    if (!isUuidShape(allocationId)) return null;
+    const rows = (await this.workItems.manager.query(
+      `SELECT "scope", "scope_id" AS "scopeId"
+         FROM "budget_allocation"
+        WHERE "id" = $1::uuid
+        LIMIT 1`,
+      [allocationId],
+    )) as { scope: string; scopeId: string }[];
+    return rows[0] ?? null;
   }
 
   /**

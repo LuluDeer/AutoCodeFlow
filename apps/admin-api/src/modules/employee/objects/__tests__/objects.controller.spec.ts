@@ -45,7 +45,12 @@ describe("P2-A controllers", () => {
 
   it("写面不挂 @WriteGuard（与仓库守卫的禁止共存一致）", () => {
     for (const ctor of [BusinessObjectController, WorkItemController]) {
-      for (const property of ["create", "update", "transition"]) {
+      for (const property of [
+        "create",
+        "update",
+        "transition",
+        "setBudgetReservation",
+      ]) {
         if (typeof (ctor as any).prototype[property] !== "function") continue;
         expect(
           Reflect.getMetadata(
@@ -57,7 +62,7 @@ describe("P2-A controllers", () => {
     }
   });
 
-  it("端点路径与方法：业务对象 4 条 + 工作项 4 条", () => {
+  it("端点路径与方法：业务对象 4 条 + 工作项 5 条", () => {
     const routes = (ctor: object, methods: Array<[string, RequestMethod]>) =>
       methods.map(([property, method]) => {
         const handler = (ctor as any).prototype[property];
@@ -102,6 +107,7 @@ describe("P2-A controllers", () => {
         ["list", RequestMethod.GET],
         ["get", RequestMethod.GET],
         ["transition", RequestMethod.POST],
+        ["setBudgetReservation", RequestMethod.POST],
       ]),
     ).toEqual([
       {
@@ -124,6 +130,11 @@ describe("P2-A controllers", () => {
         path: "employee-work-items/:id/transition",
         method: RequestMethod.POST,
       },
+      {
+        property: "setBudgetReservation",
+        path: "employee-work-items/:id/budget-reservation",
+        method: RequestMethod.POST,
+      },
     ]);
   });
 
@@ -133,6 +144,7 @@ describe("P2-A controllers", () => {
       [BusinessObjectController, "update"],
       [WorkItemController, "get"],
       [WorkItemController, "transition"],
+      [WorkItemController, "setBudgetReservation"],
     ] as const) {
       const args = metadataOf(ctor, property, ROUTE_ARGS_METADATA);
       const pipes = Object.values(args).flatMap((arg: any) => arg.pipes ?? []);
@@ -197,15 +209,18 @@ describe("P2-A controllers", () => {
       })),
       get: jest.fn(async () => ({ id: "wi-1" })),
       transition: jest.fn(async () => ({ id: "wi-1", state: "running" })),
+      setBudgetReservation: jest.fn(async () => ({ id: "wi-1" })),
     };
     const wi = new WorkItemController(workItems as never);
     await wi.list({} as never);
     await wi.get("wi-1");
     await wi.transition("wi-1", { to: "running" } as never);
+    await wi.setBudgetReservation("wi-1", { allocationId: null } as never);
     expect(workItems.list).toHaveBeenCalledTimes(1);
     expect(workItems.get).toHaveBeenCalledWith("wi-1");
     expect(workItems.transition).toHaveBeenCalledWith("wi-1", {
       to: "running",
     });
+    expect(workItems.setBudgetReservation).toHaveBeenCalledWith("wi-1", null);
   });
 });

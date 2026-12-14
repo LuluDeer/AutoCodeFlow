@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, FindOptionsWhere, Repository } from "typeorm";
+import { DataSource, FindOptionsWhere, In, Repository } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { AppError } from "../../../common/errors/app-error";
@@ -44,6 +44,12 @@ function isScope(value: unknown): value is EmployeeQuotaLayerScope {
     typeof value === "string" &&
     (EMPLOYEE_QUOTA_LAYER_SCOPES as readonly string[]).includes(value)
   );
+}
+
+/** GET /employee-desk 批量读的返回项：null = 该层没有配置行。 */
+export interface EmployeeDeskQuotaLayerRules {
+  user: EmployeeQuotaRules | null;
+  employee: EmployeeQuotaRules | null;
 }
 
 /**
@@ -139,6 +145,45 @@ export class EmployeeQuotaLayerService {
       employee: parseQuota(byScope.get("employee")?.rules ?? null),
       node: parseQuota(byScope.get("node")?.rules ?? null),
     };
+  }
+
+  /**
+   * GET /employee-desk 专用：按员工集合一次 `IN` 读 user + employee 两层规则。
+   *
+   * 返回 `Map<employeeId, {user, employee}>`，`null` = 该层无行（与「有行但
+   * dailyRuns 为 null」不同）。不读 node 层（工位列表没有 node 上下文）。
+   */
+  async getRulesForTargetsBatch(
+    userId: number,
+    employeeIds: string[],
+  ): Promise<Map<string, EmployeeDeskQuotaLayerRules>> {
+    const result = new Map<string, EmployeeDeskQuotaLayerRules>();
+    if (employeeIds.length === 0) return result;
+    const targets: FindOptionsWhere<EmployeeQuotaLayer>[] = [
+      { scope: "user", scopeId: String(userId) },
+      {
+        scope: "employee",
+        scopeId: In(
+          employeeIds.map((id) => this.normalizeScopeId("employee", id)),
+        ),
+      },
+    ];
+    const rows = await this.repo.find({ where: targets });
+    const userRow = rows.find((row) => row.scope === "user");
+    const employeeRowById = new Map(
+      rows
+        .filter((row) => row.scope === "employee")
+        .map((row) => [row.scopeId, row]),
+    );
+    for (const employeeId of employeeIds) {
+      const employeeRow = employeeRowById.get(employeeId.toLowerCase());
+      if (!userRow && !employeeRow) continue;
+      result.set(employeeId, {
+        user: userRow ? parseQuota(userRow.rules) : null,
+        employee: employeeRow ? parseQuota(employeeRow.rules) : null,
+      });
+    }
+    return result;
   }
 
   /**

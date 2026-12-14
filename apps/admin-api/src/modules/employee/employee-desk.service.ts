@@ -1,3 +1,4 @@
+/* ALLOW: Phase 2 remainingDailyRuns 四层配额读面在本服务内补批量层规则读取，非注释行 904 属本切片增量；拆分属独立任务。 */
 import { Injectable, Logger, Optional, Inject } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
@@ -25,7 +26,10 @@ import {
   hasQuotaRule,
   parseQuota,
 } from "./employee-quota.util";
-import { EmployeeQuotaLayerService } from "./quota-layers/quota-layers.service";
+import {
+  EmployeeQuotaLayerService,
+  type EmployeeDeskQuotaLayerRules,
+} from "./quota-layers/quota-layers.service";
 import {
   RedisLockService,
   type Lock as RedisLock,
@@ -289,6 +293,30 @@ export class EmployeeDeskService {
       viable.map((v) => v.employee.id),
     );
 
+    // 5) Phase 2 四层配额读面：一次批量读 user / employee 层规则（无 N+1）。
+    const quotaLayerRules =
+      (await this.quotaLayers?.getRulesForTargetsBatch(
+        user.id,
+        viable.map((v) => v.employee.id),
+      )) ?? new Map<string, EmployeeDeskQuotaLayerRules>();
+    const userUsage =
+      quotaLayerRules.size > 0
+        ? await this.threads.aggregateUserQuotaUsage(user.id)
+        : null;
+    const employeeLayerToday = new Map<string, number>();
+    if (quotaLayerRules.size > 0) {
+      await Promise.all(
+        viable.map(async ({ employee }) => {
+          if (quotaLayerRules.get(employee.id)?.employee?.dailyRuns == null)
+            return;
+          const usage = await this.threads.aggregateEmployeeQuotaUsage(
+            employee.id,
+          );
+          employeeLayerToday.set(employee.id, usage.today);
+        }),
+      );
+    }
+
     // 6) 收藏集合：按当前用户一次 IN 批量回填，无 N+1。
     const favoriteIds = await this.findFavoriteEmployeeIds(
       user.id,
@@ -319,13 +347,13 @@ export class EmployeeDeskService {
           })),
           threadCount: agg.count,
           lastActiveAt: agg.lastActiveAt,
-          remainingDailyRuns:
-            rules.dailyRuns === null
-              ? null
-              : Math.max(
-                  0,
-                  rules.dailyRuns - (quotaUsage.get(employee.id)?.today ?? 0),
-                ),
+          remainingDailyRuns: this.remainingDailyRuns(
+            rules,
+            quotaLayerRules.get(employee.id),
+            quotaUsage.get(employee.id)?.today ?? 0,
+            userUsage?.today ?? null,
+            employeeLayerToday.get(employee.id) ?? null,
+          ),
           favorite: favoriteIds.has(employee.id),
         };
       },
@@ -887,6 +915,36 @@ export class EmployeeDeskService {
       return { user: empty(), employee: empty(), node: empty() };
     }
     return this.quotaLayers.getRulesForTargets(userId, employeeId, nodeId);
+  }
+
+  /**
+   * 单员工 remainingDailyRuns：无 quota layer 行 → 旧 grant 公式逐字一致；
+   * 有层 → grant / user / employee 三层 dailyRuns 余量取最小，全 null → null，clamp ≥0。
+   */
+  private remainingDailyRuns(
+    grantRules: EmployeeQuotaRules,
+    layerRules: EmployeeDeskQuotaLayerRules | undefined,
+    grantToday: number,
+    userToday: number | null,
+    employeeToday: number | null,
+  ): number | null {
+    if (layerRules === undefined) {
+      return grantRules.dailyRuns === null
+        ? null
+        : Math.max(0, grantRules.dailyRuns - grantToday);
+    }
+    const candidates = [
+      grantRules.dailyRuns === null ? null : grantRules.dailyRuns - grantToday,
+      layerRules.user?.dailyRuns == null
+        ? null
+        : layerRules.user.dailyRuns - (userToday ?? 0),
+      layerRules.employee?.dailyRuns == null
+        ? null
+        : layerRules.employee.dailyRuns - (employeeToday ?? 0),
+    ].filter((value): value is number => value !== null);
+    return candidates.length === 0
+      ? null
+      : Math.max(0, Math.min(...candidates));
   }
 
   /**

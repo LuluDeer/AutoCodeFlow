@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import {
   ApiBearerAuth,
+  ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiNotFoundResponse,
@@ -28,6 +29,7 @@ import { UserRole } from "../../users/entities/user.entity";
 import {
   CreateWorkItemDto,
   CreateWorkItemResponseDto,
+  SetWorkItemBudgetReservationDto,
   TransitionWorkItemDto,
   WorkItemListDto,
   WorkItemListQueryDto,
@@ -102,5 +104,22 @@ export class WorkItemController {
     @Body() dto: TransitionWorkItemDto,
   ): Promise<WorkItemResponseDto> {
     return this.workItems.transition(id, dto);
+  }
+
+  @Post("employee-work-items/:id/budget-reservation")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "设置工作项预算预留（allocationId=null 清空）",
+  })
+  @ApiOkResponse({ type: WorkItemResponseDto })
+  @ApiNotFoundResponse({ description: "WORK_ITEM_NOT_FOUND" })
+  @ApiBadRequestResponse({
+    description: "WORK_ITEM_BUDGET_RESERVATION_INVALID",
+  })
+  setBudgetReservation(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: SetWorkItemBudgetReservationDto,
+  ): Promise<WorkItemResponseDto> {
+    return this.workItems.setBudgetReservation(id, dto.allocationId);
   }
 }

@@ -506,6 +506,7 @@ export default {
   'err.USERNAME_TAKEN': '用户名已被占用',
   'err.VALIDATION_FAILED': '参数校验失败：{{detail}}',
   'err.VALIDATION_FAILED_NO_DETAIL': '参数校验失败',
+  'err.WORK_ITEM_BUDGET_RESERVATION_INVALID': '工作项 {{workItemId}} 的预算预留 {{allocationId}} 无效',
   'err.WORK_ITEM_NOT_FOUND': '工作项 {{workItemId}} 不存在',
   'err.WORK_ITEM_SLA_REQUIRED': '工作项进入 {{to}} 状态必须提供 slaAt',
   'err.WORK_ITEM_STATE_INVALID': '工作项状态迁移非法：{{from}} → {{to}}',

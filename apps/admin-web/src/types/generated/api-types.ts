@@ -2940,6 +2940,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-work-items/{id}/budget-reservation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设置工作项预算预留（allocationId=null 清空） */
+        post: operations["WorkItemController_setBudgetReservation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-work-items/{id}/transition": {
         parameters: {
             query?: never;
@@ -9429,6 +9446,8 @@ export interface components {
                 [key: string]: unknown;
             };
             /** Format: uuid */
+            budgetReservationId?: string | null;
+            /** Format: uuid */
             businessObjectId: string;
             /** Format: uuid */
             cloneId?: string | null;
@@ -10258,8 +10277,7 @@ export interface components {
             createdAt: string;
             /** Format: uuid */
             id: string;
-            /** @description {dailyRuns, monthlyRuns, maxActive}，null = 不限 */
-            rules: Record<string, never>;
+            rules: components["schemas"]["EmployeeQuotaRuleFieldsDto"];
             /** @enum {string} */
             scope: "user" | "employee" | "node";
             scopeId: string;
@@ -10271,6 +10289,11 @@ export interface components {
             page: number;
             pageSize: number;
             total: number;
+        };
+        EmployeeQuotaRuleFieldsDto: {
+            dailyRuns?: number | null;
+            maxActive?: number | null;
+            monthlyRuns?: number | null;
         };
         EmployeeResourceLeaseResponseDto: {
             /** Format: date-time */
@@ -13093,6 +13116,13 @@ export interface components {
             /** @description 调用次数上限；null = 清除上限（恢复无限） */
             spendLimit?: number | null;
         };
+        SetWorkItemBudgetReservationDto: {
+            /**
+             * Format: uuid
+             * @description null = 清空预算预留；非 null 必须是该工作项的 work_item 层 budget_allocation id
+             */
+            allocationId: string | null;
+        };
         SimpleOkResponseDto: {
             /** @enum {boolean} */
             ok: true;
@@ -14766,6 +14796,8 @@ export interface components {
             acceptanceCriteria: {
                 [key: string]: unknown;
             };
+            /** Format: uuid */
+            budgetReservationId?: string | null;
             /** Format: uuid */
             businessObjectId: string;
             /** Format: uuid */
@@ -19774,6 +19806,45 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WorkItemResponseDto"];
                 };
+            };
+            /** @description WORK_ITEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkItemController_setBudgetReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkItemBudgetReservationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemResponseDto"];
+                };
+            };
+            /** @description WORK_ITEM_BUDGET_RESERVATION_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description WORK_ITEM_NOT_FOUND */
             404: {

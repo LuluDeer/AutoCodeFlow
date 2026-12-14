@@ -54,6 +54,9 @@ export class WorkItem {
   @Column({ name: "employee_version_id", type: "uuid", nullable: true })
   employeeVersionId: string | null;
 
+  @Column({ name: "budget_reservation_id", type: "uuid", nullable: true })
+  budgetReservationId: string | null;
+
   @Column({
     name: "policy_version",
     type: "varchar",

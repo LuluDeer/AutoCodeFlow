@@ -131,6 +131,7 @@
 | [employee-manager-approval-p3b-tasks.md](plan/employee-manager-approval-p3b-tasks.md) | P3-B 任务书：L2 主管审批直接下属裁决、decided_by=manager、P2-C 并发唯一索引 |
 | [employee-budget-allocation-p3c-tasks.md](plan/employee-budget-allocation-p3c-tasks.md) | P3-C 任务书：budget_allocation 逐层预算分配、预留/结算/释放与层级耗尽 |
 | [employee-quota-layers-p2-tasks.md](plan/employee-quota-layers-p2-tasks.md) | Phase 2 任务书：user / employee / node 三层配额（取最小 + 独立计量 + layer 报错） |
+| [employee-quota-followup-budget-link-v1.md](plan/employee-quota-followup-budget-link-v1.md) | 配额收尾（remainingDailyRuns 三层口径）+ 工作项 budget_reservation_id 接线（迁移 240） |
 | [client-employee-device-binding-v1.md](plan/client-employee-device-binding-v1.md) | 客户端员工 C1 契约：设备身份/注册/心跳/主动下线、桌面状态面与真栈验收（R361） |
 | [client-employee-employee-list-v1.md](plan/client-employee-employee-list-v1.md) | 客户端员工 C2：工位读面、工作台员工深链与跨客户端会话历史 |
 | [client-employee-local-file-access-v1.md](plan/client-employee-local-file-access-v1.md) | 客户端员工 C3：选择本地文本文件、原生确认、临时问答和能力审计 |

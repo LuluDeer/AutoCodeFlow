@@ -13,6 +13,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · Phase 2 配额收尾与工作项预算接线）
+
+- **范围**。承接第 5 轮独立复核的 P2 遗留：`employee-desk.remainingDailyRuns` 纳入 user/employee 层、配额层 `rules` 生成类型显式化；并按组织模型 §4.2 补 `work_item.budget_reservation_id` 绑定端点（迁移 240）。最高达到**真 PG + 真 Nest HTTP**（L3）；无前端/浏览器。
+- **配额收尾**。`remainingDailyRuns`：无 quota layer 时与旧 grant 公式逐字一致；有层时对 grant/user/employee 三层 `dailyRuns - used` 取最小、clamp 0、全 null → null；层规则一次批量读取；user 用量一次聚合，employee 层按配置员工并发聚合（每员工一次查询，列后续 P2）。`EmployeeQuotaRuleFieldsDto` 显式三键（dailyRuns/monthlyRuns/maxActive，nullable number），api-types 从 `Record<string, never>` 变为可读字段。
+- **工作项预算接线**。迁移 **240**：`work_item.budget_reservation_id uuid NULL REFERENCES budget_allocation(id) ON DELETE SET NULL` + `idx_work_item_budget_reservation`；`WorkItemResponseDto` 增字段；`POST /employee-work-items/:id/budget-reservation`（ADMIN-only，`{allocationId: uuid|null}`，null 清空；allocation 必须 `scope='work_item'` 且 `scope_id=work_item.id`，否则 400 `WORK_ITEM_BUDGET_RESERVATION_INVALID`；work item 404 既有码）。
+- **验证**。`work-item` + `employee-desk` 真 PG **8 suites / 83 tests** 全绿；`make check` **7/7**、`check:precommit` **4/4**、全仓 guard **149/149**、`check:migrations` **196/196**（下一号 241）、错误码 **511** 中英齐备、OpenAPI **371 路径**、atlas 迁移计数 196、interface-maps 45 前缀/59 controller。
+- **环境修正**。`autoflow_test` 历史台账与物理表不一致（migrations 记录 233/234，但 `work_item/business_object/budget_allocation` 缺失），已重建 test 库并全量迁移到 240，e2e 迁移就绪守卫重新对齐；不改生产库。
+- **明确残余**。① `remainingDailyRuns` 不显示 node 层（desk 无 node 上下文）；② 工作项只存 allocation 指针，不自动 reserve/settle，也未接成本计量；③ 无配额层/预算 UI；④ `employee-desk.service.ts` 与 spec 用文件头 `ALLOW` 记录本切片体量增量，后续应拆分配额读面。
+- **下一优先级**。P1.5 视觉实现（产品拍板后）→ 会话压缩/归档 → 配额层/预算 UI 与 node 层客户端接入 → `work_item.budget_reservation_id` 自动 reserve 与成本计量；SEC-01 继续并行。
+
+---
+
 ## 本次交接（2026-12-14 · Phase 2 三层配额）
 
 - **范围**。按 [Phase 2 三层配额任务书](plan/employee-quota-layers-p2-tasks.md)（Q-04 已拍板「取最小 + 各自独立计量，报错指明层」）在既有 grant 配额上补 user / employee / node 三层，并与 grant 层合并为四层判定。最高达到**真 PG + 真 Nest HTTP**（L3）；无 UI。

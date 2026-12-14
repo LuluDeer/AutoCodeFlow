@@ -391,6 +391,16 @@
       "file": "apps/admin-api/src/modules/employee/quota-layers/__tests__/quota-layers.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "Phase 2 三层配额真 PG 夹具：独立 schema（eq_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee_quota_layer/agent_thread 行，断言取最小与层级报错，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/__tests__/employee-desk-quota-followup.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "配额收尾真 PG 夹具：独立 schema（deskq_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee/grant/thread/quota 行，断言 remainingDailyRuns 三层口径，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/objects/__tests__/work-item-budget-reservation.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "工作项预算接线真 PG 夹具：独立 schema（wibr_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 work_item/budget_allocation 行，断言绑定/清空/错 scope，不写生产表、不依赖会话时区"
     }
   ]
 }

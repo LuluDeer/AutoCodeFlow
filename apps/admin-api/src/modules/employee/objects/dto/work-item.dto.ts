@@ -10,6 +10,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from "class-validator";
 
 import { IsUuidShape } from "../../../../common/decorators/is-uuid-shape.decorator";
@@ -167,6 +168,22 @@ export class TransitionWorkItemDto {
   reason?: string;
 }
 
+/** POST /api/employee-work-items/:id/budget-reservation 请求体。 */
+export class SetWorkItemBudgetReservationDto {
+  @ApiProperty({
+    type: String,
+    format: "uuid",
+    nullable: true,
+    description:
+      "null = 清空预算预留；非 null 必须是该工作项的 work_item 层 budget_allocation id",
+  })
+  @ValidateIf(
+    (_dto: SetWorkItemBudgetReservationDto) => _dto.allocationId !== null,
+  )
+  @IsUuidShape()
+  allocationId: string | null;
+}
+
 /** GET /api/employee-work-items 查询参数。 */
 export class WorkItemListQueryDto {
   @ApiPropertyOptional({ format: "uuid" })
@@ -225,6 +242,9 @@ export class WorkItemResponseDto {
 
   @ApiPropertyOptional({ format: "uuid", nullable: true, type: String })
   employeeVersionId: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String, format: "uuid" })
+  budgetReservationId: string | null;
 
   @ApiPropertyOptional({ nullable: true, type: String })
   policyVersion: string | null;
@@ -294,6 +314,7 @@ export function toWorkItemDto(entity: WorkItem): WorkItemResponseDto {
     businessObjectId: entity.businessObjectId,
     parentWorkItemId: entity.parentWorkItemId ?? null,
     employeeVersionId: entity.employeeVersionId ?? null,
+    budgetReservationId: entity.budgetReservationId ?? null,
     policyVersion: entity.policyVersion ?? null,
     source: entity.source,
     state: entity.state,

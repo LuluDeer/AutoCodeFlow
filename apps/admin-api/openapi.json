@@ -7209,6 +7209,11 @@
             "additionalProperties": true,
             "type": "object"
           },
+          "budgetReservationId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
           "businessObjectId": {
             "format": "uuid",
             "type": "string"
@@ -9695,9 +9700,7 @@
             "type": "string"
           },
           "rules": {
-            "description": "{dailyRuns, monthlyRuns, maxActive}，null = 不限",
-            "type": "object",
-            "x-i18n-en": "{dailyRuns, monthlyRuns, maxActive}; null = unlimited"
+            "$ref": "#/components/schemas/EmployeeQuotaRuleFieldsDto"
           },
           "scope": {
             "enum": [
@@ -9749,6 +9752,23 @@
           "page",
           "pageSize"
         ],
+        "type": "object"
+      },
+      "EmployeeQuotaRuleFieldsDto": {
+        "properties": {
+          "dailyRuns": {
+            "nullable": true,
+            "type": "number"
+          },
+          "maxActive": {
+            "nullable": true,
+            "type": "number"
+          },
+          "monthlyRuns": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
         "type": "object"
       },
       "EmployeeResourceLeaseResponseDto": {
@@ -17505,6 +17525,21 @@
         },
         "type": "object"
       },
+      "SetWorkItemBudgetReservationDto": {
+        "properties": {
+          "allocationId": {
+            "description": "null = 清空预算预留；非 null 必须是该工作项的 work_item 层 budget_allocation id",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "null clears the budget reservation; non-null must be a work_item-scoped budget_allocation id for this work item"
+          }
+        },
+        "required": [
+          "allocationId"
+        ],
+        "type": "object"
+      },
       "SimpleOkResponseDto": {
         "properties": {
           "ok": {
@@ -21818,6 +21853,11 @@
           "acceptanceCriteria": {
             "additionalProperties": true,
             "type": "object"
+          },
+          "budgetReservationId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
           },
           "businessObjectId": {
             "format": "uuid",
@@ -31885,6 +31925,61 @@
         ],
         "x-i18n-en": {
           "summary": "Work item detail"
+        }
+      }
+    },
+    "/employee-work-items/{id}/budget-reservation": {
+      "post": {
+        "operationId": "WorkItemController_setBudgetReservation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetWorkItemBudgetReservationDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "WORK_ITEM_BUDGET_RESERVATION_INVALID"
+          },
+          "404": {
+            "description": "WORK_ITEM_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "设置工作项预算预留（allocationId=null 清空）",
+        "tags": [
+          "EmployeeWorkItem"
+        ],
+        "x-i18n-en": {
+          "summary": "Set the work item budget reservation (allocationId=null clears it)"
         }
       }
     },

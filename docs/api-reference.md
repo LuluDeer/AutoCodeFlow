@@ -1497,6 +1497,7 @@ acquire（holder = `session.id`，TTL 120s）/release；冲突时工具不执行
 | GET   | `/employee-work-items`                | 列表：`employeeId` / `cloneId` / `state` / `businessObjectId` / `page` / `pageSize`                                                                         |
 | GET   | `/employee-work-items/:id`            | 详情；不存在 → 404 `WORK_ITEM_NOT_FOUND`                                                                                                                    |
 | POST  | `/employee-work-items/:id/transition` | body `{to, slaAt?, reason?}`；非法迁移 → 409 `WORK_ITEM_STATE_INVALID`；`blocked/escalated` 缺 `slaAt` → 400 `WORK_ITEM_SLA_REQUIRED`；`to===from` 幂等返回 |
+| POST  | `/employee-work-items/:id/budget-reservation` | body `{allocationId: uuid \| null}`；绑定或清空工作项预算预留（`null` 清空）；allocation 必须存在且 `scope='work_item'`、`scope_id=work_item.id`，否则 400 `WORK_ITEM_BUDGET_RESERVATION_INVALID`；工作项不存在 → 404 `WORK_ITEM_NOT_FOUND`；成功返回 `WorkItemResponseDto` |
 
 **工作项状态机**：`created → assigned | cancelled`；`assigned → running | cancelled`；
 `running → blocked | escalated | done | failed`；`blocked/escalated → running | cancelled`；
@@ -1626,7 +1627,7 @@ grant（`employee_grant.quota`）四层规则；同一条规则取四层中的�
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 430 个操作，覆盖 370 个路径。
+共 431 个操作，覆盖 371 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1820,6 +1821,7 @@ grant（`employee_grant.quota`）四层规则；同一条规则取四层中的�
 | GET | `/employee-work-items` | 工作项列表（employeeId / cloneId / state / businessObjectId） |
 | POST | `/employee-work-items` | 创建工作项（dedupeKey 命中返回既有行：200 + deduped=true；否则 201） |
 | GET | `/employee-work-items/{id}` | 工作项详情 |
+| POST | `/employee-work-items/{id}/budget-reservation` | 设置工作项预算预留（allocationId=null 清空） |
 | POST | `/employee-work-items/{id}/transition` | 状态迁移（非法迁移 409；阻塞/升级状态缺 SLA 时间 400；同状态幂等） |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |

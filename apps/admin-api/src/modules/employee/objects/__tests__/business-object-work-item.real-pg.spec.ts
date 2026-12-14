@@ -32,6 +32,8 @@ import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../../../../migrat
 import { AddThreadSystemPrincipal1790000000217 } from "../../../../migrations/1790000000217-AddThreadSystemPrincipal";
 import { AddEmployeeClone1790000000231 } from "../../../../migrations/1790000000231-AddEmployeeClone";
 import { CreateBusinessObjectWorkItem1790000000233 } from "../../../../migrations/1790000000233-CreateBusinessObjectWorkItem";
+import { CreateBudgetAllocation1790000000238 } from "../../../../migrations/1790000000238-CreateBudgetAllocation";
+import { AddWorkItemBudgetReservation1790000000240 } from "../../../../migrations/1790000000240-AddWorkItemBudgetReservation";
 
 import { Employee } from "../../entities/employee.entity";
 import { EmployeeVersion } from "../../entities/employee-version.entity";
@@ -160,6 +162,8 @@ beforeAll(async () => {
     new AddThreadSystemPrincipal1790000000217(),
     new AddEmployeeClone1790000000231(),
     new CreateBusinessObjectWorkItem1790000000233(),
+    new CreateBudgetAllocation1790000000238(),
+    new AddWorkItemBudgetReservation1790000000240(),
   ]) {
     await migration.up(qr);
   }

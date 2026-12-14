@@ -1384,6 +1384,10 @@
           "status": 409
         },
         {
+          "code": "WORK_ITEM_BUDGET_RESERVATION_INVALID",
+          "status": 400
+        },
+        {
           "code": "WORK_ITEM_NOT_FOUND",
           "status": 404
         },

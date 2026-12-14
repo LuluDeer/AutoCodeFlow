@@ -1,9 +1,17 @@
 import { EmployeeQuotaLayerService } from "../quota-layers.service";
 
 function match(row: any, where: any): boolean {
-  return Object.entries(where ?? {}).every(
-    ([key, value]) => row[key] === value,
-  );
+  return Object.entries(where ?? {}).every(([key, value]) => {
+    const inOperator = value as { _value?: unknown[] };
+    if (
+      value &&
+      typeof value === "object" &&
+      Array.isArray(inOperator._value)
+    ) {
+      return inOperator._value.includes(row[key]);
+    }
+    return row[key] === value;
+  });
 }
 
 function makeService(seed: { rows?: any[]; targets?: any[] } = {}) {
@@ -238,6 +246,44 @@ describe("EmployeeQuotaLayerService（Phase 2 §3 API 服务）", () => {
       user: { dailyRuns: 2, monthlyRuns: null, maxActive: null },
       employee: { dailyRuns: null, monthlyRuns: 30, maxActive: null },
       node: { dailyRuns: null, monthlyRuns: null, maxActive: null },
+    });
+    expect(repo.find).toHaveBeenCalledTimes(1);
+    expect((repo.find.mock.calls[0] as any)[0].where).toHaveLength(2);
+  });
+
+  it("getRulesForTargetsBatch：一次 find 取 user+employee 两层；user 层对全部员工生效", async () => {
+    const employeeId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const { service, repo } = makeService({
+      rows: [
+        {
+          id: "layer-user",
+          scope: "user",
+          scopeId: "42",
+          rules: { dailyRuns: 2 },
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+        {
+          id: "layer-employee",
+          scope: "employee",
+          scopeId: employeeId,
+          rules: { dailyRuns: 5 },
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+    const result = await service.getRulesForTargetsBatch(42, [
+      employeeId,
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    ]);
+    expect(result.get(employeeId)).toEqual({
+      user: { dailyRuns: 2, monthlyRuns: null, maxActive: null },
+      employee: { dailyRuns: 5, monthlyRuns: null, maxActive: null },
+    });
+    expect(result.get("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")).toEqual({
+      user: { dailyRuns: 2, monthlyRuns: null, maxActive: null },
+      employee: null,
     });
     expect(repo.find).toHaveBeenCalledTimes(1);
     expect((repo.find.mock.calls[0] as any)[0].where).toHaveLength(2);

@@ -1,3 +1,4 @@
+/* ALLOW: Phase 2 收尾 remainingDailyRuns 四层配额读面单测按任务书写入本文件（无层/三层 min/employee/user），非注释行 979 > 900；测试拆分属独立任务。 */
 import { EmployeeDeskService } from "../employee-desk.service";
 import { EmployeeThreadService } from "../employee-thread.service";
 import { AuthUser } from "../../../common/interfaces/auth-user.interface";
@@ -892,6 +893,101 @@ describe("EmployeeDeskService.listDesk 配额读面", () => {
     expect(
       second.data.find((i) => i.employeeId === "emp-a")?.remainingDailyRuns,
     ).toBe(0);
+  });
+});
+
+describe("EmployeeDeskService.listDesk 四层配额读面（Phase 2 收尾）", () => {
+  const rule = (dailyRuns: number | null) => ({
+    dailyRuns,
+    monthlyRuns: null,
+    maxActive: null,
+  });
+  const usage = (today: number) => ({
+    today,
+    last30Days: today,
+    active: today,
+  });
+  const layersOf = (item: {
+    user: ReturnType<typeof rule> | null;
+    employee: ReturnType<typeof rule> | null;
+  }) => new Map([["emp-a", item]]);
+
+  function setLayers(service: EmployeeDeskService, layers: any) {
+    (service as any).quotaLayers = {
+      getRulesForTargetsBatch: jest.fn(async () => layers),
+    };
+  }
+
+  it("无层：旧公式逐字一致，不调层用量聚合", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = { dailyRuns: 5 };
+    state.quotaUsage = { "emp-a": { today: 2, last30Days: 9, active: 1 } };
+    const { service, threads } = makeService(state);
+    setLayers(service, new Map());
+    threads.aggregateUserQuotaUsage = jest.fn();
+    threads.aggregateEmployeeQuotaUsage = jest.fn();
+
+    const result = await service.listDesk(USER1, {});
+
+    expect(
+      result.data.find((i) => i.employeeId === "emp-a")?.remainingDailyRuns,
+    ).toBe(3);
+    expect(threads.aggregateUserQuotaUsage).not.toHaveBeenCalled();
+    expect(threads.aggregateEmployeeQuotaUsage).not.toHaveBeenCalled();
+  });
+
+  it("三层 min：grant 5 / user 3 已用 1 → 2 / employee 2 已用 1 → 1 ⇒ 1，clamp ≥0", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = { dailyRuns: 5 };
+    state.quotaUsage = { "emp-a": { today: 1, last30Days: 1, active: 1 } };
+    const { service, threads } = makeService(state);
+    setLayers(service, layersOf({ user: rule(3), employee: rule(2) }));
+    threads.aggregateUserQuotaUsage = jest.fn(async () => usage(1));
+    threads.aggregateEmployeeQuotaUsage = jest.fn(async () => usage(1));
+
+    const result = await service.listDesk(USER1, {});
+    expect(
+      result.data.find((i) => i.employeeId === "emp-a")?.remainingDailyRuns,
+    ).toBe(1);
+    expect(threads.aggregateUserQuotaUsage).toHaveBeenCalledWith(USER1.id);
+    expect(threads.aggregateEmployeeQuotaUsage).toHaveBeenCalledWith("emp-a");
+
+    threads.aggregateUserQuotaUsage.mockResolvedValue(usage(99));
+    const clamped = await service.listDesk(USER1, {});
+    expect(
+      clamped.data.find((i) => i.employeeId === "emp-a")?.remainingDailyRuns,
+    ).toBe(0);
+  });
+
+  it("employee 层：只设 employee dailyRuns 时按 employee 用量取值", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = { dailyRuns: 5 };
+    state.quotaUsage = { "emp-a": { today: 0, last30Days: 0, active: 0 } };
+    const { service, threads } = makeService(state);
+    setLayers(service, layersOf({ user: null, employee: rule(2) }));
+    threads.aggregateUserQuotaUsage = jest.fn(async () => usage(0));
+    threads.aggregateEmployeeQuotaUsage = jest.fn(async () => usage(1));
+
+    const result = await service.listDesk(USER1, {});
+    expect(
+      result.data.find((i) => i.employeeId === "emp-a")?.remainingDailyRuns,
+    ).toBe(1);
+  });
+
+  it("user 层：只设 user dailyRuns 时按 user 用量取值", async () => {
+    const state = baseState();
+    state.grants.find((g) => g.id === "g-a").quota = { dailyRuns: 5 };
+    state.quotaUsage = { "emp-a": { today: 0, last30Days: 0, active: 0 } };
+    const { service, threads } = makeService(state);
+    setLayers(service, layersOf({ user: rule(3), employee: null }));
+    threads.aggregateUserQuotaUsage = jest.fn(async () => usage(1));
+    threads.aggregateEmployeeQuotaUsage = jest.fn(async () => usage(0));
+
+    const result = await service.listDesk(USER1, {});
+    expect(
+      result.data.find((i) => i.employeeId === "emp-a")?.remainingDailyRuns,
+    ).toBe(2);
+    expect(threads.aggregateEmployeeQuotaUsage).not.toHaveBeenCalled();
   });
 });
 

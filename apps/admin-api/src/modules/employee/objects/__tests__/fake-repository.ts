@@ -17,6 +17,8 @@ export interface FakeRepo<T extends Record<string, any>> {
   findAndCount: jest.Mock;
   create: jest.Mock;
   save: jest.Mock;
+  update: jest.Mock;
+  manager: { query: jest.Mock };
   createQueryBuilder: jest.Mock;
 }
 
@@ -80,6 +82,14 @@ export function makeFakeRepo<T extends Record<string, any>>(
       if (existing) Object.assign(existing, row);
       else rows.push(row);
       return row;
+    }),
+    manager: { query: jest.fn(async () => []) },
+    update: jest.fn(async (criteria: any, patch: any) => {
+      const id = typeof criteria === "string" ? criteria : criteria?.id;
+      const row = rows.find((r) => r.id === id);
+      if (!row) return { affected: 0 };
+      applyPatch(row, patch);
+      return { affected: 1 };
     }),
     createQueryBuilder: jest.fn(() => {
       let patch: Record<string, any> = {};

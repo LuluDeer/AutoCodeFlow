@@ -7,6 +7,7 @@ import {
 } from "../dto/business-object.dto";
 import {
   CreateWorkItemDto,
+  SetWorkItemBudgetReservationDto,
   TransitionWorkItemDto,
   WorkItemListQueryDto,
 } from "../dto/work-item.dto";
@@ -128,6 +129,23 @@ describe("P2-A DTO 校验", () => {
         reason: "x".repeat(4001),
       }),
     ).resolves.toContain("reason");
+  });
+
+  it("SetWorkItemBudgetReservationDto：null 清空合法；缺失 / 非 UUID 报错", async () => {
+    await expect(
+      errorsOf(SetWorkItemBudgetReservationDto, { allocationId: null }),
+    ).resolves.toEqual([]);
+    await expect(
+      errorsOf(SetWorkItemBudgetReservationDto, { allocationId: OBJ }),
+    ).resolves.toEqual([]);
+    await expect(
+      errorsOf(SetWorkItemBudgetReservationDto, {}),
+    ).resolves.toContain("allocationId");
+    await expect(
+      errorsOf(SetWorkItemBudgetReservationDto, {
+        allocationId: "not-a-uuid",
+      }),
+    ).resolves.toContain("allocationId");
   });
 
   it("WorkItemListQueryDto：分页字符串转数字，非法 state/uuid 报错", async () => {

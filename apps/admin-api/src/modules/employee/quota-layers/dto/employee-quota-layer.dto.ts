@@ -65,6 +65,18 @@ export class EmployeeQuotaLayerListQueryDto extends PageQueryDto {
   scopeId?: string;
 }
 
+/** 配额层 rules 的显式字段形状（OpenAPI 生成时不再退化成 Record<string, never>）。 */
+export class EmployeeQuotaRuleFieldsDto {
+  @ApiPropertyOptional({ nullable: true, type: Number })
+  dailyRuns: number | null;
+
+  @ApiPropertyOptional({ nullable: true, type: Number })
+  monthlyRuns: number | null;
+
+  @ApiPropertyOptional({ nullable: true, type: Number })
+  maxActive: number | null;
+}
+
 /** 配额层响应 DTO：rules 为解析后的三键规则集。 */
 export class EmployeeQuotaLayerDto {
   @ApiProperty({ format: "uuid" })
@@ -76,11 +88,8 @@ export class EmployeeQuotaLayerDto {
   @ApiProperty({ type: String })
   scopeId: string;
 
-  @ApiProperty({
-    type: Object,
-    description: "{dailyRuns, monthlyRuns, maxActive}，null = 不限",
-  })
-  rules: EmployeeQuotaRules;
+  @ApiProperty({ type: EmployeeQuotaRuleFieldsDto })
+  rules: EmployeeQuotaRuleFieldsDto;
 
   @ApiProperty({ type: String, format: "date-time" })
   createdAt: string;
@@ -113,7 +122,11 @@ export function toEmployeeQuotaLayerDto(
     id: row.id,
     scope: row.scope,
     scopeId: row.scopeId,
-    rules,
+    rules: {
+      dailyRuns: rules.dailyRuns,
+      monthlyRuns: rules.monthlyRuns,
+      maxActive: rules.maxActive,
+    },
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),
   };

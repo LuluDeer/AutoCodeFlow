@@ -506,6 +506,7 @@ export default {
   'err.USERNAME_TAKEN': 'Username is already taken',
   'err.VALIDATION_FAILED': 'Validation failed: {{detail}}',
   'err.VALIDATION_FAILED_NO_DETAIL': 'Validation failed',
+  'err.WORK_ITEM_BUDGET_RESERVATION_INVALID': 'Invalid budget reservation {{allocationId}} for work item {{workItemId}}',
   'err.WORK_ITEM_NOT_FOUND': 'Work item {{workItemId}} not found',
   'err.WORK_ITEM_SLA_REQUIRED': 'Work item state {{to}} requires slaAt',
   'err.WORK_ITEM_STATE_INVALID': 'Invalid work item state transition: {{from}} → {{to}}',

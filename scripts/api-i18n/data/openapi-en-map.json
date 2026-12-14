@@ -2684,5 +2684,7 @@
   "按 scope_id 过滤（user 十进制串 / employee・node uuid）": "Filter by scope_id (user decimal string / employee or node uuid)",
   "Upsert 配额层（省略保持 / null 清除 / 正整数覆盖）": "Upsert a quota layer (omitted = keep / null = clear / positive integer = override)",
   "删除配额层（不存在 404）": "Delete a quota layer (404 when absent)",
-  "新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖）": "Create or update a quota layer (omitted = keep / empty = clear / positive integer = override)"
+  "新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖）": "Create or update a quota layer (omitted = keep / empty = clear / positive integer = override)",
+  "null = 清空预算预留；非 null 必须是该工作项的 work_item 层 budget_allocation id": "null clears the budget reservation; non-null must be a work_item-scoped budget_allocation id for this work item",
+  "设置工作项预算预留（allocationId=null 清空）": "Set the work item budget reservation (allocationId=null clears it)"
 }

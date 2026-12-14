@@ -337,6 +337,12 @@ export const EMPLOYEE_CODES = {
     zh: "工作项进入 {{to}} 状态必须提供 slaAt",
     en: "Work item state {{to}} requires slaAt",
   },
+  /** Phase 2 收尾：工作项预算预留必须指向该工作项自己的 work_item 层 allocation。 */
+  WORK_ITEM_BUDGET_RESERVATION_INVALID: {
+    status: 400,
+    zh: "工作项 {{workItemId}} 的预算预留 {{allocationId}} 无效",
+    en: "Invalid budget reservation {{allocationId}} for work item {{workItemId}}",
+  },
   /** P3-A 级别与组织基础（`docs/plan/employee-grade-org-p3-tasks.md` §3）。 */
   /** P3-A §3.2：指定的主管员工不存在。 */
   EMPLOYEE_MANAGER_NOT_FOUND: {

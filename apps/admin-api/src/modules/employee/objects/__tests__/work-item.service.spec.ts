@@ -335,3 +335,56 @@ describe("WorkItemService", () => {
     });
   });
 });
+
+describe("WorkItemService.setBudgetReservation", () => {
+  const ALLOC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+  function withAllocation(itemRepo: any, rows: any[]) {
+    itemRepo.manager.query.mockResolvedValue(rows);
+  }
+
+  it("合法 allocation：绑定成功并回读 budgetReservationId", async () => {
+    const row = { ...ITEM, budgetReservationId: null };
+    const { service, itemRepo } = makeService([row]);
+    withAllocation(itemRepo, [{ scope: "work_item", scopeId: "wi-1" }]);
+    const dto = await service.setBudgetReservation("wi-1", ALLOC);
+    expect(dto.budgetReservationId).toBe(ALLOC);
+    expect(itemRepo.rows[0].budgetReservationId).toBe(ALLOC);
+    expect(itemRepo.manager.query).toHaveBeenCalledTimes(1);
+  });
+
+  it("allocationId=null：清空列，不查 allocation", async () => {
+    const row = { ...ITEM, budgetReservationId: ALLOC };
+    const { service, itemRepo } = makeService([row]);
+    withAllocation(itemRepo, []);
+    const dto = await service.setBudgetReservation("wi-1", null);
+    expect(dto.budgetReservationId).toBeNull();
+    expect(itemRepo.rows[0].budgetReservationId).toBeNull();
+    expect(itemRepo.manager.query).not.toHaveBeenCalled();
+  });
+
+  it("错 scope / 错 scope_id / allocation 不存在 → 400 WORK_ITEM_BUDGET_RESERVATION_INVALID 且不改列", async () => {
+    for (const rows of [
+      [{ scope: "employee", scopeId: "wi-1" }],
+      [{ scope: "work_item", scopeId: "another" }],
+      [],
+    ]) {
+      const row = { ...ITEM, budgetReservationId: null };
+      const { service, itemRepo } = makeService([row]);
+      withAllocation(itemRepo, rows);
+      await expectAppError(
+        service.setBudgetReservation("wi-1", ALLOC),
+        "WORK_ITEM_BUDGET_RESERVATION_INVALID",
+      );
+      expect(itemRepo.rows[0].budgetReservationId).toBeNull();
+    }
+  });
+
+  it("工作项不存在 → 404 WORK_ITEM_NOT_FOUND", async () => {
+    const { service } = makeService();
+    await expectAppError(
+      service.setBudgetReservation("missing", ALLOC),
+      "WORK_ITEM_NOT_FOUND",
+    );
+  });
+});
