@@ -124,6 +124,8 @@ import { CapabilityActivationModule } from "./modules/capability-activation/capa
 import { EmployeeModule } from "./modules/employee/employee.module";
 // P2-B：资源租约与 fencing（独立模块，避免与 employee.module.ts 的并行写冲突）。
 import { EmployeeLeaseModule } from "./modules/employee/lease/employee-lease.module";
+// P3-C：预算分配与逐层预留（独立模块，避免与 employee.module.ts 的并行写冲突）。
+import { EmployeeBudgetModule } from "./modules/employee/budget/employee-budget.module";
 // Phase 1 切片 4a/5：节点（设备/工位）与私人记忆——与 employee 同属数字员工域。
 import { NodeModule } from "./modules/node/node.module";
 import { MemoryModule } from "./modules/memory/memory.module";
@@ -871,6 +873,7 @@ import { MemoryModule } from "./modules/memory/memory.module";
     CapabilityActivationModule,
     EmployeeModule,
     EmployeeLeaseModule,
+    EmployeeBudgetModule,
     UserNotificationModule,
     NodeModule,
     MemoryModule,

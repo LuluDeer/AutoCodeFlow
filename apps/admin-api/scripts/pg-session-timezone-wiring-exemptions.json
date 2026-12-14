@@ -381,6 +381,11 @@
       "file": "apps/admin-api/src/modules/employee/__tests__/employee-org-tree.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "P3-A 组织树真 PG 夹具：独立 schema（emp_org_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee 行，断言 manager/grade 与组织树，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/budget/__tests__/budget-allocation.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P3-C 预算分配真 PG 夹具：独立 schema（budget_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 budget_allocation 行，断言层级与并发 reserve，不写生产表、不依赖会话时区"
     }
   ]
 }

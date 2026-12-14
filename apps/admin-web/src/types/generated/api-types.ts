@@ -2288,6 +2288,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-budget-allocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 预算分配列表（scope / scopeId / active / 分页） */
+        get: operations["EmployeeBudgetController_list"];
+        put?: never;
+        /** 创建预算分配（父子层级 / 子树不超父 / 同周期唯一） */
+        post: operations["EmployeeBudgetController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-budget-allocations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 预算分配详情 */
+        get: operations["EmployeeBudgetController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-budget-allocations/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 释放：本层未用 reserved 回收 */
+        post: operations["EmployeeBudgetController_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-budget-allocations/{id}/reserve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 逐层预留：沿 parent 链每层 reserved += amountRu */
+        post: operations["EmployeeBudgetController_reserve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-budget-allocations/{id}/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 结算：本层 reserved → settled（不超 reserved） */
+        post: operations["EmployeeBudgetController_settle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-clones/{id}/autonomy": {
         parameters: {
             query?: never;
@@ -8921,6 +9007,35 @@ export interface components {
             /** @description 启动命令覆盖（留空则使用 manifest 的 entrypoint） */
             startCommand?: string;
         };
+        CreateEmployeeBudgetAllocationDto: {
+            /** @description 分配额度（RU，≥0，最多 4 位小数） */
+            amountRu: number;
+            /**
+             * Format: uuid
+             * @description 父分配 id；为空仅允许 scope=employee
+             */
+            parentId?: string | null;
+            /**
+             * Format: date-time
+             * @description 周期结束（不含）
+             */
+            periodEnd: string;
+            /**
+             * Format: date-time
+             * @description 周期开始（含）
+             */
+            periodStart: string;
+            /**
+             * @description 分配层级
+             * @enum {string}
+             */
+            scope: "employee" | "clone" | "work_item" | "run";
+            /**
+             * Format: uuid
+             * @description 该层级对象的 id
+             */
+            scopeId: string;
+        };
         CreateEmployeeCloneDto: {
             /** @description 业务人员 users.id（正整数） */
             userId: number;
@@ -9513,6 +9628,39 @@ export interface components {
             /** @example daily-report */
             slug: string;
             title: string;
+        };
+        EmployeeBudgetAllocationDto: {
+            amountRu: number;
+            /** @description 可用余额（额度 - 已预留 - 已结算 - 已下放子女额度） */
+            availableRu: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            parentId?: string | null;
+            /** Format: date-time */
+            periodEnd: string;
+            /** Format: date-time */
+            periodStart: string;
+            reserved: number;
+            /** @enum {string} */
+            scope: "employee" | "clone" | "work_item" | "run";
+            /** Format: uuid */
+            scopeId: string;
+            settled: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EmployeeBudgetAllocationListDto: {
+            data: components["schemas"]["EmployeeBudgetAllocationDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeBudgetAmountDto: {
+            /** @description 本层变动额度（RU，>0，最多 4 位小数） */
+            amountRu: number;
         };
         EmployeeCloneAutonomyRuleDto: {
             /** @description 动作标识（必须存在于员工版本 approval_policy） */
@@ -18366,6 +18514,228 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConfigDeleteResultDto"];
                 };
+            };
+        };
+    };
+    EmployeeBudgetController_list: {
+        parameters: {
+            query?: {
+                scope?: "employee" | "clone" | "work_item" | "run";
+                scopeId?: string;
+                /** @description true 只返回 period @> now() 的生效分配；false 只返回非生效 */
+                active?: boolean;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationListDto"];
+                };
+            };
+        };
+    };
+    EmployeeBudgetController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeBudgetAllocationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID：scope/金额/周期非法或父子层级不合法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND：parentId 不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED：子树额度超父；EMPLOYEE_BUDGET_ALREADY_ALLOCATED：同 scope+scopeId+period 已分配 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeBudgetController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND：分配不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeBudgetController_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID：amountRu 非法或 release exceeds reserved */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeBudgetController_reserve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID：amountRu 非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_EXHAUSTED：某层余额不足（params.layer / scopeId / availableRu / requestedRu） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeBudgetController_settle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID：amountRu 非法或 settle exceeds reserved */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

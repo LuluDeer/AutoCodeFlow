@@ -6305,6 +6305,60 @@
         },
         "type": "object"
       },
+      "CreateEmployeeBudgetAllocationDto": {
+        "properties": {
+          "amountRu": {
+            "description": "分配额度（RU，≥0，最多 4 位小数）",
+            "maximum": 1000000000000,
+            "type": "number",
+            "x-i18n-en": "Allocated amount (RU, ≥0, up to 4 decimal places)"
+          },
+          "parentId": {
+            "description": "父分配 id；为空仅允许 scope=employee",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Parent allocation id; when omitted only scope=employee is allowed"
+          },
+          "periodEnd": {
+            "description": "周期结束（不含）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Period end (exclusive)"
+          },
+          "periodStart": {
+            "description": "周期开始（含）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Period start (inclusive)"
+          },
+          "scope": {
+            "description": "分配层级",
+            "enum": [
+              "employee",
+              "clone",
+              "work_item",
+              "run"
+            ],
+            "type": "string",
+            "x-i18n-en": "Allocation scope level"
+          },
+          "scopeId": {
+            "description": "该层级对象的 id",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "ID of the scoped object"
+          }
+        },
+        "required": [
+          "scope",
+          "scopeId",
+          "amountRu",
+          "periodStart",
+          "periodEnd"
+        ],
+        "type": "object"
+      },
       "CreateEmployeeCloneDto": {
         "properties": {
           "userId": {
@@ -7789,6 +7843,115 @@
         "required": [
           "slug",
           "title"
+        ],
+        "type": "object"
+      },
+      "EmployeeBudgetAllocationDto": {
+        "properties": {
+          "amountRu": {
+            "type": "number"
+          },
+          "availableRu": {
+            "description": "可用余额（额度 - 已预留 - 已结算 - 已下放子女额度）",
+            "type": "number",
+            "x-i18n-en": "Available balance (amount - reserved - settled - allocated to children)"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "parentId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "periodEnd": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "periodStart": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reserved": {
+            "type": "number"
+          },
+          "scope": {
+            "enum": [
+              "employee",
+              "clone",
+              "work_item",
+              "run"
+            ],
+            "type": "string"
+          },
+          "scopeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "settled": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "scopeId",
+          "periodStart",
+          "periodEnd",
+          "amountRu",
+          "reserved",
+          "settled",
+          "availableRu",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeBudgetAllocationListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeBudgetAllocationDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeBudgetAmountDto": {
+        "properties": {
+          "amountRu": {
+            "description": "本层变动额度（RU，>0，最多 4 位小数）",
+            "type": "number",
+            "x-i18n-en": "Amount for this level (RU, >0, up to 4 decimal places)"
+          }
+        },
+        "required": [
+          "amountRu"
         ],
         "type": "object"
       },
@@ -29284,6 +29447,355 @@
         ],
         "x-i18n-en": {
           "summary": "Get a single config item"
+        }
+      }
+    },
+    "/employee-budget-allocations": {
+      "get": {
+        "operationId": "EmployeeBudgetController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "employee",
+                "clone",
+                "work_item",
+                "run"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scopeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true 只返回 period @> now() 的生效分配；false 只返回非生效",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "x-i18n-en": "true returns only allocations active at now(); false returns only inactive ones"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeBudgetAllocationListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "预算分配列表（scope / scopeId / active / 分页）",
+        "tags": [
+          "EmployeeBudgetAllocations"
+        ],
+        "x-i18n-en": {
+          "summary": "Budget allocation list (scope / scopeId / active / paginated)"
+        }
+      },
+      "post": {
+        "operationId": "EmployeeBudgetController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeBudgetAllocationDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeBudgetAllocationDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "EMPLOYEE_BUDGET_INVALID：scope/金额/周期非法或父子层级不合法",
+            "x-i18n-en": "EMPLOYEE_BUDGET_INVALID: invalid scope/amount/period or invalid parent-child level"
+          },
+          "404": {
+            "description": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND：parentId 不存在",
+            "x-i18n-en": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND: parentId does not exist"
+          },
+          "409": {
+            "description": "EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED：子树额度超父；EMPLOYEE_BUDGET_ALREADY_ALLOCATED：同 scope+scopeId+period 已分配",
+            "x-i18n-en": "EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED: subtree amount exceeds parent; EMPLOYEE_BUDGET_ALREADY_ALLOCATED: same scope+scopeId+period already allocated"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "创建预算分配（父子层级 / 子树不超父 / 同周期唯一）",
+        "tags": [
+          "EmployeeBudgetAllocations"
+        ],
+        "x-i18n-en": {
+          "summary": "Create a budget allocation (parent-child level / subtree within parent / unique per period)"
+        }
+      }
+    },
+    "/employee-budget-allocations/{id}": {
+      "get": {
+        "operationId": "EmployeeBudgetController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeBudgetAllocationDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND：分配不存在",
+            "x-i18n-en": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND: allocation not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "预算分配详情",
+        "tags": [
+          "EmployeeBudgetAllocations"
+        ],
+        "x-i18n-en": {
+          "summary": "Budget allocation detail"
+        }
+      }
+    },
+    "/employee-budget-allocations/{id}/release": {
+      "post": {
+        "operationId": "EmployeeBudgetController_release",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeBudgetAmountDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeBudgetAllocationDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "EMPLOYEE_BUDGET_INVALID：amountRu 非法或 release exceeds reserved",
+            "x-i18n-en": "EMPLOYEE_BUDGET_INVALID: invalid amountRu or release exceeds reserved"
+          },
+          "404": {
+            "description": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "释放：本层未用 reserved 回收",
+        "tags": [
+          "EmployeeBudgetAllocations"
+        ],
+        "x-i18n-en": {
+          "summary": "Release: reclaim unused reserved at this level"
+        }
+      }
+    },
+    "/employee-budget-allocations/{id}/reserve": {
+      "post": {
+        "operationId": "EmployeeBudgetController_reserve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeBudgetAmountDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeBudgetAllocationDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "EMPLOYEE_BUDGET_INVALID：amountRu 非法",
+            "x-i18n-en": "EMPLOYEE_BUDGET_INVALID: invalid amountRu"
+          },
+          "404": {
+            "description": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND"
+          },
+          "409": {
+            "description": "EMPLOYEE_BUDGET_EXHAUSTED：某层余额不足（params.layer / scopeId / availableRu / requestedRu）",
+            "x-i18n-en": "EMPLOYEE_BUDGET_EXHAUSTED: a level has insufficient balance (params.layer / scopeId / availableRu / requestedRu)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "逐层预留：沿 parent 链每层 reserved += amountRu",
+        "tags": [
+          "EmployeeBudgetAllocations"
+        ],
+        "x-i18n-en": {
+          "summary": "Reserve level by level: reserved += amountRu on every ancestor"
+        }
+      }
+    },
+    "/employee-budget-allocations/{id}/settle": {
+      "post": {
+        "operationId": "EmployeeBudgetController_settle",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeBudgetAmountDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeBudgetAllocationDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "EMPLOYEE_BUDGET_INVALID：amountRu 非法或 settle exceeds reserved",
+            "x-i18n-en": "EMPLOYEE_BUDGET_INVALID: invalid amountRu or settle exceeds reserved"
+          },
+          "404": {
+            "description": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "结算：本层 reserved → settled（不超 reserved）",
+        "tags": [
+          "EmployeeBudgetAllocations"
+        ],
+        "x-i18n-en": {
+          "summary": "Settle: move reserved to settled at this level (not exceeding reserved)"
         }
       }
     },

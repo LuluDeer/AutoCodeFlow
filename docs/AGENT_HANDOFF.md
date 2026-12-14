@@ -13,6 +13,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · P3-C 预算分配与逐层预留）
+
+- **范围**。按 [P3-C 任务书](plan/employee-budget-allocation-p3c-tasks.md) 落 `budget_allocation` 四层预算树（employee → clone → work_item → run）：分配创建、逐层预留、结算、释放、层级耗尽错误。最高达到**真 PG + 真 Nest HTTP**（L3）；无 UI（任务书标为可选）。
+- **迁移 238**。`budget_allocation`：`scope` 四值 CHECK、`scope_id`、`parent_id` 自关联、`period tstzrange`、`amount_ru`/`reserved`/`settled` numeric(18,4)、5 条 CHECK（含 `reserved + settled <= amount_ru`）与 3 索引（含 GIST period）。同 `(scope, scopeId, period)` 唯一由事务 advisory lock + SELECT 预检保证（未引 btree_gist）。
+- **服务**。`createAllocation`：四层等级（employee<clone<work_item<run）、错级 400、父子额度约束（同父子女 amount 之和 + 父 reserved+settled ≤ parent.amount）、同周期重复 409、并发 advisory lock；`reserve`：root→leaf `SELECT ... FOR UPDATE` 后逐层条件 UPDATE，可用额 = `amount_ru - reserved - settled - COALESCE(SUM(children.amount_ru),0)`，任一层不足 → 409 `EMPLOYEE_BUDGET_EXHAUSTED`（params.layer/scopeId/availableRu/requestedRu）并整事务回滚；`settle`（reserved→settled）与 `release`（回收 reserved）原子条件写，超额 409 `EMPLOYEE_BUDGET_INVALID`。
+- **API / 错误码**。6 条 ADMIN-only 路由（POST 创建、GET 列表含 active、GET 详情、POST reserve/settle/release）；5 个错误码（`EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND` 404、`..._EXCEEDED` 409、`..._ALREADY_ALLOCATED` 409、`..._EXHAUSTED` 409、`..._INVALID` 400）。
+- **验证**。真 PG **11/11**（树/超父/错级/重复/逐层 reserve/祖父层不足 layer='employee' 全回滚/20 并发同叶恰好 10 成功 10 409 且 `reserved+settled<=amount_ru`/settle/release/列表 active/迁移 up×2 down×2 up×2）；单测 19/19；`make check` 6/6、`check:precommit` 4/4、全仓 guard 链 **149/149**、`check:migrations` **194/194**（下一号 239）、错误码 **506** 中英齐备、OpenAPI **368 路径**、api-reference 附录一致、interface-maps 44 前缀/58 controller。
+- **明确残余**。① `work_item.budget_reservation_id` 与 work_item 生命周期尚未接线（任务书 §6 明确）；② 无成本计量事件/RU 换算；③ 无 UI（可选，未做）；④ 无审计（任务书未要求）；⑤ 同 (scope,scopeId,period) 唯一靠服务层 advisory lock 预检，非 DB 唯一约束。
+- **下一优先级**。Phase 2 三层配额（user/employee/node，Q-04 已拍板）与会话压缩/归档 → P1.5 视觉实现（产品拍板后）→ `work_item.budget_reservation_id` 接线与成本计量 → 持续回归。
+
+---
+
 ## 本次交接（2026-12-14 · P3-B 主管审批链与裁决加固）
 
 - **范围**。按 [P3-B 任务书](plan/employee-manager-approval-p3b-tasks.md) 落 L2 主管审批直接下属的 `employee_decision`，并补 P2-C 并发幂等唯一索引；中台裁决抽屉支持 `decidedBy=manager`。最高达到**真 PG 服务层 + admin-web 组件测试**（无新增 REST 端点）。

@@ -1176,6 +1176,26 @@
           "status": 400
         },
         {
+          "code": "EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_BUDGET_ALREADY_ALLOCATED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_BUDGET_EXHAUSTED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_BUDGET_INVALID",
+          "status": 400
+        },
+        {
           "code": "EMPLOYEE_CAPABILITY_NOT_FOUND",
           "status": 400
         },

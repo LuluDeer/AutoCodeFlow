@@ -47,6 +47,7 @@
 - [Employee Resource Leases — 资源租约与 fencing（P2-B）](#employee-resource-leases--资源租约与-fencingp2-b)
 - [Employee Grade & Org — 级别与组织基础（P3-A）](#employee-grade--org--级别与组织基础p3-a)
   - [主管裁决工具（P3-B，无新增 REST 端点）](#主管裁决工具p3-b无新增-rest-端点)
+- [Employee Budget Allocations — 预算分配与逐层预留（P3-C）](#employee-budget-allocations--预算分配与逐层预留p3-c)
 - [静态资源 — /uploads（应用包下载）](#静态资源--uploads应用包下载)
 - [环境变量（第三/四轮审查新增/收紧项）](#环境变量第三四轮审查新增收紧项)
 - [统一响应格式](#统一响应格式)
@@ -1545,6 +1546,41 @@ priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
 `capability_set` 必须包含 `decision.resolve` 才能调用该工具（生产由管理员注册
 能力）。
 
+## Employee Budget Allocations — 预算分配与逐层预留（P3-C）
+
+`budget_allocation` 是四层预算分配账本：`scope` 封闭为
+`employee` → `clone` → `work_item` → `run`（level 0→3），`parentId` 为空只允许
+`employee`，非空必须恰好高一级。`period` 是 `[periodStart, periodEnd)` 的
+`tstzrange`；`amountRu` 最多 4 位小数（0～1e12），`reserved` / `settled` 是累计数，
+恒有 `reserved + settled <= amount_ru`。全部端点 **ADMIN-only**（类级
+`JwtAuthGuard` + `@Roles(UserRole.ADMIN)`）。
+
+| 方法 | 路径 | 语义 |
+| --- | --- | --- |
+| POST | `/employee-budget-allocations` | body `{scope, scopeId, parentId?, amountRu, periodStart, periodEnd}` → 201 `EmployeeBudgetAllocationDto`；父子层级/金额/周期非法 → 400 `EMPLOYEE_BUDGET_INVALID`；同父所有子女 `amount_ru` 之和（含本次）+ 父自身 `reserved+settled` 超 `parent.amount_ru` → 409 `EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED`（`params.parentId` / `requestedRu` / `availableRu`）；同 `(scope, scopeId, period)` 重复 → 409 `EMPLOYEE_BUDGET_ALREADY_ALLOCATED` |
+| GET | `/employee-budget-allocations` | 列表：`scope?` / `scopeId?` / `active?`（`period @> now()`）/ `page` / `pageSize`（≤100）→ `{data: EmployeeBudgetAllocationDto[], total, page, pageSize}` |
+| GET | `/employee-budget-allocations/:id` | 详情；不存在 → 404 `EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND` |
+| POST | `/employee-budget-allocations/:id/reserve` | body `{amountRu}` → 200 更新后 DTO；沿 `parent_id` 链**每一层** `reserved += amountRu`（先 root→leaf `SELECT ... FOR UPDATE` 锁链）；任一层余额不足 → 409 `EMPLOYEE_BUDGET_EXHAUSTED`（`params.layer` = 该层 scope、`scopeId`、`availableRu`、`requestedRu`），**整个事务回滚** |
+| POST | `/employee-budget-allocations/:id/settle` | body `{amountRu}` → 200；本层 `reserved -= amountRu, settled += amountRu`（`amountRu <= reserved`，否则 409 `EMPLOYEE_BUDGET_INVALID`，`detail: 'settle exceeds reserved'`） |
+| POST | `/employee-budget-allocations/:id/release` | body `{amountRu}` → 200；本层 `reserved -= amountRu`（`amountRu <= reserved`，否则 409 `EMPLOYEE_BUDGET_INVALID`） |
+
+`EmployeeBudgetAllocationDto`：`{id, scope, scopeId, parentId, periodStart,
+periodEnd, amountRu, reserved, settled, availableRu, createdAt, updatedAt}`。
+`reserve` 是逐层扣减：任一层的 `amount_ru - reserved - settled - COALESCE(SUM(children.amount_ru),0) >= amountRu`
+不成立即该层耗尽，错误 `params.layer` 给出最早耗尽层；`settle` / `release`
+只作用本层，**不沿父链返还**（父层在 `reserve` 时已一并扣住，结算的额度仍占
+父层预算）。同 `(scope, scopeId, period)` 唯一与并发创建由事务内
+`pg_advisory_xact_lock(hashtext('budget:' || parentId))`（员工级用
+`budget:employee:` 键）串行化预检。
+
+| 错误码 | HTTP | 触发 |
+| --- | --- | --- |
+| `EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND` | 404 | 分配（或 parentId）不存在 |
+| `EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED` | 409 | 子树不超父校验失败（同父子女之和 + 父自身 reserved/settled 超 `parent.amount_ru`） |
+| `EMPLOYEE_BUDGET_ALREADY_ALLOCATED` | 409 | 同 `(scope, scopeId, period)` 已有分配 |
+| `EMPLOYEE_BUDGET_EXHAUSTED` | 409 | 逐层 reserve 某层余额不足，`params.layer` 指明层 |
+| `EMPLOYEE_BUDGET_INVALID` | 400 | scope/层级/金额/周期非法，或 settle/release 超出 reserved |
+
 <!-- API-APPENDIX:START -->
 
 ## 补充端点（由 `openapi.json` 生成，勿手改）
@@ -1552,7 +1588,7 @@ priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 421 个操作，覆盖 363 个路径。
+共 427 个操作，覆盖 368 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1702,6 +1738,12 @@ priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
 | POST | `/config/history/{id}/rollback` | 将配置回滚到历史版本 |
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
+| GET | `/employee-budget-allocations` | 预算分配列表（scope / scopeId / active / 分页） |
+| POST | `/employee-budget-allocations` | 创建预算分配（父子层级 / 子树不超父 / 同周期唯一） |
+| GET | `/employee-budget-allocations/{id}` | 预算分配详情 |
+| POST | `/employee-budget-allocations/{id}/release` | 释放：本层未用 reserved 回收 |
+| POST | `/employee-budget-allocations/{id}/reserve` | 逐层预留：沿 parent 链每层 reserved += amountRu |
+| POST | `/employee-budget-allocations/{id}/settle` | 结算：本层 reserved → settled（不超 reserved） |
 | PATCH | `/employee-clones/{id}/autonomy` | 调整分身自主权（只能更紧） |
 | POST | `/employee-clones/{id}/pause` | 暂停分身（停止接新工作） |
 | POST | `/employee-clones/{id}/resume` | 恢复分身 |

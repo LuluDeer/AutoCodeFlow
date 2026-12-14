@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**57** 个 controller 文件，**43** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**58** 个 controller 文件，**44** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -136,6 +136,18 @@ P2 的 ADMIN-only 后端面：`business_object` 只承载对象身份、归属�
 | POST | `/employee-resource-leases` | JWT+ADMIN | 申请租约（他人持有 409 `RESOURCE_LEASE_CONFLICT`；同 holder 续租同 token） |
 | POST | `/employee-resource-leases/:id/renew` | JWT+ADMIN | 续租（token 不匹配/过期 409 `RESOURCE_LEASE_FENCED`） |
 | DELETE | `/employee-resource-leases/:id` | JWT+ADMIN | 释放（header `x-fencing-token`；重复释放 204 幂等） |
+
+## 员工 P3-C 预算（budget_allocation，[P3-C 任务书](../../plan/employee-budget-allocation-p3c-tasks.md)）
+
+`budget_allocation` 四层预算树（employee → clone → work_item → run）：逐层预留，任一层余额不足 409 `EMPLOYEE_BUDGET_EXHAUSTED`（params.layer）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST/GET | `/employee-budget-allocations` | JWT+ADMIN | 创建分配 / 列表（scope / scopeId / active / 分页） |
+| GET | `/employee-budget-allocations/:id` | JWT+ADMIN | 预算分配详情 |
+| POST | `/employee-budget-allocations/:id/reserve` | JWT+ADMIN | 逐层预留（沿 parent 链每层 reserved += amountRu） |
+| POST | `/employee-budget-allocations/:id/settle` | JWT+ADMIN | 结算（本层 reserved → settled） |
+| POST | `/employee-budget-allocations/:id/release` | JWT+ADMIN | 释放本层未用 reserved |
 
 ## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
 

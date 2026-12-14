@@ -356,4 +356,34 @@ export const EMPLOYEE_CODES = {
     zh: "员工级别非法：{{grade}}（仅支持 L1/L2）",
     en: "Invalid employee grade: {{grade}} (only L1/L2 are supported)",
   },
+  /** P3-C：按 id 定位预算分配，未找到时 404。 */
+  EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND: {
+    status: 404,
+    zh: "预算分配 {{allocationId}} 不存在",
+    en: "Budget allocation {{allocationId}} not found",
+  },
+  /** P3-C §2.1：同父下所有子女 amount_ru 之和 + 父 reserved/settled 超出父额度。 */
+  EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED: {
+    status: 409,
+    zh: "预算分配超出父级可用额度：父级 {{parentId}}，请求 {{requestedRu}}，可用 {{availableRu}}",
+    en: "Budget allocation exceeds the parent available amount: parent {{parentId}}, requested {{requestedRu}}, available {{availableRu}}",
+  },
+  /** P3-C §2.1：同 (scope, scopeId, period) 已有分配。 */
+  EMPLOYEE_BUDGET_ALREADY_ALLOCATED: {
+    status: 409,
+    zh: "{{scope}} {{scopeId}} 在该周期内已有预算分配",
+    en: "A budget allocation already exists for {{scope}} {{scopeId}} in this period",
+  },
+  /** P3-C §2.2：逐层预留在该层余额不足（params.layer 指明层）。 */
+  EMPLOYEE_BUDGET_EXHAUSTED: {
+    status: 409,
+    zh: "预算层 {{layer}}（{{scopeId}}）可用额度不足：可用 {{availableRu}}，请求 {{requestedRu}}",
+    en: "Budget layer {{layer}} ({{scopeId}}) has insufficient budget: available {{availableRu}}, requested {{requestedRu}}",
+  },
+  /** P3-C：预算分配参数非法（层级 / 金额 / 周期）或 settle/release 超出 reserved。 */
+  EMPLOYEE_BUDGET_INVALID: {
+    status: 400,
+    zh: "预算分配非法：{{detail}}",
+    en: "Invalid budget allocation: {{detail}}",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;
