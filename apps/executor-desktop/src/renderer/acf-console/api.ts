@@ -23,6 +23,7 @@ import type {
   AcfPublishInput,
   AcfRegisterInput,
   AcfBindingRequestInput,
+  AcfEmployeeSessionStartInput,
   AcfSessionView,
   BridgeMethod,
 } from './types';
@@ -241,6 +242,26 @@ export async function listMyExecutors(): Promise<unknown> {
 export async function requestBinding(input: AcfBindingRequestInput): Promise<unknown> {
   const payload = { executorId: nonempty(input?.executorId, 'acfConsole.error.requiredField') };
   return invokeData<unknown>('requestBinding', [payload], t('acfConsole.device.bindingFailed'));
+}
+
+/**
+ * 以员工身份发起会话（node 层配额接线入口）。
+ * 渲染层只提供 employeeId / prompt / 可选 title；全量 nodeId 由主进程从
+ * ConfigStore.personalNode 读取并在请求体里注入，渲染层无法伪造或绕过。
+ */
+export async function startEmployeeSession(input: AcfEmployeeSessionStartInput): Promise<unknown> {
+  const payload: Record<string, unknown> = {
+    employeeId: nonempty(input?.employeeId, 'acfConsole.error.requiredField'),
+    prompt: nonempty(input?.prompt, 'acfConsole.error.requiredField'),
+  };
+  if (typeof input?.title === 'string' && input.title.trim()) {
+    payload.title = input.title.trim().slice(0, 120);
+  }
+  return invokeData<unknown>(
+    'startEmployeeSession',
+    [payload],
+    t('acfConsole.error.employeeSessionFailed'),
+  );
 }
 
 /** 可选探针；后端未提供时返回 ok:false，不打断任何主流程。 */

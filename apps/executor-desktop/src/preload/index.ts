@@ -1705,5 +1705,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
         (data) => data,
       );
     },
+    // 员工会话：刻意不接受 nodeId；全量 nodeId 只在主进程 personal-node 绑定里。
+    startEmployeeSession: (input: { employeeId: string; prompt: string; title?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:startEmployeeSession', {
+            employeeId: asString(value.employeeId, 120),
+            prompt: asString(value.prompt, 4000),
+            ...(typeof value.title === 'string' ? { title: asString(value.title, 120) } : {}),
+          }),
+        (data) => data,
+      );
+    },
   },
 });

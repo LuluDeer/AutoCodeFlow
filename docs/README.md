@@ -134,6 +134,7 @@
 | [employee-quota-followup-budget-link-v1.md](plan/employee-quota-followup-budget-link-v1.md) | 配额收尾（remainingDailyRuns 三层口径）+ 工作项 budget_reservation_id 接线（迁移 240） |
 | [employee-memory-four-domains-p2-tasks.md](plan/employee-memory-four-domains-p2-tasks.md) | Phase 2 四域记忆任务书：role 岗位共享只读 + task 线程级 TTL，先过滤后召回 |
 | [employee-work-item-readmodel-p15-tasks.md](plan/employee-work-item-readmodel-p15-tasks.md) | P1.5 第一批：工作项读模型三字段（对象/员工/分身主人名称）与前端名称展示 |
+| [employee-orchestration-p4-tasks.md](plan/employee-orchestration-p4-tasks.md) | P4 编排上图任务书：节点类型、fork/join、检查点 ADR 缺口、图 API 与真栈验收 |
 | [client-employee-device-binding-v1.md](plan/client-employee-device-binding-v1.md) | 客户端员工 C1 契约：设备身份/注册/心跳/主动下线、桌面状态面与真栈验收（R361） |
 | [client-employee-employee-list-v1.md](plan/client-employee-employee-list-v1.md) | 客户端员工 C2：工位读面、工作台员工深链与跨客户端会话历史 |
 | [client-employee-local-file-access-v1.md](plan/client-employee-local-file-access-v1.md) | 客户端员工 C3：选择本地文本文件、原生确认、临时问答和能力审计 |

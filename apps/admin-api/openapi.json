@@ -6524,6 +6524,25 @@
         ],
         "type": "object"
       },
+      "CreateEmployeeSessionArchiveDto": {
+        "properties": {
+          "summary": {
+            "description": "自定义摘要；省略时生成确定性摘要",
+            "maxLength": 4000,
+            "type": "string",
+            "x-i18n-en": "Custom summary; when omitted, a deterministic summary is generated"
+          },
+          "threadId": {
+            "description": "被归档的 agent_thread.id（uuid）",
+            "type": "string",
+            "x-i18n-en": "agent_thread.id being archived (uuid)"
+          }
+        },
+        "required": [
+          "threadId"
+        ],
+        "type": "object"
+      },
       "CreateEmployeeVersionDto": {
         "properties": {
           "approvalPolicy": {
@@ -8140,6 +8159,48 @@
           "ownerUserId",
           "autonomyPolicy",
           "status",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeCostEventDto": {
+        "properties": {
+          "amountRu": {
+            "description": "本次变动额度（RU）",
+            "type": "number",
+            "x-i18n-en": "Amount changed in this call (RU)"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "work_item",
+              "run"
+            ],
+            "type": "string"
+          },
+          "scopeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "workItemId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "scopeId",
+          "workItemId",
+          "amountRu",
           "createdAt"
         ],
         "type": "object"
@@ -10049,6 +10110,82 @@
             "description": "回显的每页条数。",
             "type": "number",
             "x-i18n-en": "Echoed page size."
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeSessionArchiveDto": {
+        "properties": {
+          "archivedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cloneId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "employeeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "userId": {
+            "nullable": true,
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "employeeId",
+          "sessionId",
+          "threadId",
+          "summary",
+          "archivedAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeSessionArchiveListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeSessionArchiveDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
           },
           "total": {
             "type": "number"
@@ -31848,6 +31985,144 @@
         }
       }
     },
+    "/employee-session-archives": {
+      "get": {
+        "operationId": "SessionArchiveController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按员工过滤（uuid）；仅 ADMIN 可跨员工查看",
+            "in": "query",
+            "name": "employeeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by employee (uuid); only ADMIN can view across employees"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeSessionArchiveListDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "归档列表（仅本人；ADMIN 可全量，按 employeeId 过滤）",
+        "tags": [
+          "EmployeeSessionArchive"
+        ],
+        "x-i18n-en": {
+          "summary": "Archive list (own only; ADMIN can see all, filter by employeeId)"
+        }
+      },
+      "post": {
+        "operationId": "SessionArchiveController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEmployeeSessionArchiveDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeSessionArchiveDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "归档一个数字员工会话线程（一个线程只归档一次）",
+        "tags": [
+          "EmployeeSessionArchive"
+        ],
+        "x-i18n-en": {
+          "summary": "Archive a digital employee session thread (one archive per thread)"
+        }
+      }
+    },
+    "/employee-session-archives/{id}": {
+      "get": {
+        "operationId": "SessionArchiveController_findOne",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeSessionArchiveDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "归档详情（仅 owner / ADMIN，其他 404）",
+        "tags": [
+          "EmployeeSessionArchive"
+        ],
+        "x-i18n-en": {
+          "summary": "Archive detail (owner / ADMIN only, otherwise 404)"
+        }
+      }
+    },
     "/employee-work-items": {
       "get": {
         "operationId": "WorkItemController_list",
@@ -32087,6 +32362,122 @@
         ],
         "x-i18n-en": {
           "summary": "Set the work item budget reservation (allocationId=null clears it)"
+        }
+      }
+    },
+    "/employee-work-items/{id}/budget-reserve": {
+      "post": {
+        "operationId": "WorkItemBudgetAutomationController_reserve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeBudgetAmountDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeCostEventDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "EMPLOYEE_BUDGET_INVALID"
+          },
+          "404": {
+            "description": "WORK_ITEM_NOT_FOUND / EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND"
+          },
+          "409": {
+            "description": "WORK_ITEM_BUDGET_NOT_RESERVED / EMPLOYEE_BUDGET_EXHAUSTED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "按工作项绑定预留预算：真扣 reserved 并追加一条成本事件",
+        "tags": [
+          "EmployeeWorkItemBudgetAutomation"
+        ],
+        "x-i18n-en": {
+          "summary": "Reserve budget bound to a work item: actually deduct reserved and append a cost event"
+        }
+      }
+    },
+    "/employee-work-items/{id}/budget-settle": {
+      "post": {
+        "operationId": "WorkItemBudgetAutomationController_settle",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeBudgetAmountDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeCostEventDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "EMPLOYEE_BUDGET_INVALID"
+          },
+          "404": {
+            "description": "WORK_ITEM_NOT_FOUND / EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND"
+          },
+          "409": {
+            "description": "WORK_ITEM_BUDGET_NOT_RESERVED / EMPLOYEE_BUDGET_EXHAUSTED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "按工作项绑定结算预算：reserved → settled 并追加一条成本事件",
+        "tags": [
+          "EmployeeWorkItemBudgetAutomation"
+        ],
+        "x-i18n-en": {
+          "summary": "Settle budget bound to a work item: reserved → settled and append a cost event"
         }
       }
     },

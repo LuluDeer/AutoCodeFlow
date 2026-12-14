@@ -2698,5 +2698,14 @@
   "写一条线程级 TTL 任务记忆（仅本人线程）": "Write one thread-scoped TTL task memory (own threads only)",
   "业务对象名称（business_object.name；关联缺失 → null）": "Business object name (business_object.name; null when missing)",
   "员工名称（employee.name；关联缺失 → null）": "Employee name (employee.name; null when missing)",
-  "分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null）": "Clone owner username (employee_clone.owner_user_id → users.username; null when missing)"
+  "分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null）": "Clone owner username (employee_clone.owner_user_id → users.username; null when missing)",
+  "本次变动额度（RU）": "Amount changed in this call (RU)",
+  "被归档的 agent_thread.id（uuid）": "agent_thread.id being archived (uuid)",
+  "自定义摘要；省略时生成确定性摘要": "Custom summary; when omitted, a deterministic summary is generated",
+  "按工作项绑定预留预算：真扣 reserved 并追加一条成本事件": "Reserve budget bound to a work item: actually deduct reserved and append a cost event",
+  "按工作项绑定结算预算：reserved → settled 并追加一条成本事件": "Settle budget bound to a work item: reserved → settled and append a cost event",
+  "归档一个数字员工会话线程（一个线程只归档一次）": "Archive a digital employee session thread (one archive per thread)",
+  "归档列表（仅本人；ADMIN 可全量，按 employeeId 过滤）": "Archive list (own only; ADMIN can see all, filter by employeeId)",
+  "按员工过滤（uuid）；仅 ADMIN 可跨员工查看": "Filter by employee (uuid); only ADMIN can view across employees",
+  "归档详情（仅 owner / ADMIN，其他 404）": "Archive detail (owner / ADMIN only, otherwise 404)"
 }

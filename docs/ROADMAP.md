@@ -73,7 +73,8 @@
 - ✅ **已完成（2026-12-14 第 6 轮 · Phase 2 配额收尾 + 工作项预算接线）**：`remainingDailyRuns` 纳入 user/employee 层、`EmployeeQuotaRuleFieldsDto` 显式化；迁移 240 `work_item.budget_reservation_id` + 绑定端点；真 PG 8 suites/83、`make check` 7/7、precommit 4/4、迁移 196/196、错误码 511、OpenAPI 371。
 - ✅ **已完成（2026-12-14 第 7 轮 · 四域记忆 role/task）**：role 岗位共享只读 + ADMIN 写入、task 线程级 TTL + owner 过滤，先过滤后召回；零新表/码/审计动作；memory 真 PG 7 suites/145、`make check` 6/6、precommit 4/4、迁移 196/196、OpenAPI 373。
 - ✅ **已完成（2026-12-14 第 8 轮 · P1.5 工作项读模型第一批）**：WorkItemResponseDto 三名称字段批量回填，前端工作项 Tab 用真实名称 + acceptanceCriteria 摘要；组件 13/13、work-item 真 PG 45/45、make check 7/7。
-- **下一优先级**：P1.5 驾驶舱四面板与响应式 → 会话压缩/归档 → 配额/预算/记忆四域前端 UI → `work_item.budget_reservation_id` 自动 reserve 与成本计量；SEC-01 继续并行。
+- ✅ **已完成（2026-12-14 第 9 批 · 五切片并发）**：配额层管理 UI（10/10）、会话归档迁移 241 + API（17/17）、桌面 personal nodeId 入口（12 组 selftest）、工作项预算自动 reserve/settle + 成本事件迁移 242（7/7 + 回滚反证）、P4 编排任务书（ADR-049~053 缺口）；`make check` 15/15、precommit 4/4、迁移 198/198、错误码 514、OpenAPI 377。
+- **下一优先级**：P4-A（先 ADR-049/050 再 DDL）→ P1.5 驾驶舱四面板与响应式 → 预算/记忆/归档 UI → 桌面入口接真实页面与浏览器验收；SEC-01 继续并行。
 
 > 截至 2026-12-04，2.x 稳定化已推进到 **v2.4.0**：P1 的 TTFV 首次成功漏斗与北极星可运营体系（埋点 / 判据 / 数据 API / 看板 / 生产启用 / 四级验收 / CI 防复发）均已交付，完整证据见 [PROJECT-STATUS.md](archive/reports/project-status-r290-r475.md)。第4轮真机补验（中台 Chrome + 桌面 Electron 双端真机、P1 焦点归还返修、白屏量化归因）与 ADR 状态回写见 [AGENT_HANDOFF.md](AGENT_HANDOFF.md) 头部及 [ADR 索引](adr/README.md)。v2.4.0 新交付聚焦 CI 收敛（真机 e2e 接线守卫、develop 12 个失败 job 收口）、安全告警清零（glob/tar 19→0、Dependabot 可修项）、Windows 真机 e2e 与离线工作台基线，详见根 [CHANGELOG.md](../CHANGELOG.md) 的 [2.4.0] 段。
 

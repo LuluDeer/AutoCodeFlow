@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { DataSource } from "typeorm";
+import { DataSource, EntityManager } from "typeorm";
 
 import { isUuidShape } from "../../../common/decorators/is-uuid-shape.decorator";
 import { AppError } from "../../../common/errors/app-error";
@@ -418,29 +418,32 @@ export class EmployeeBudgetService {
     return toBudgetAllocationDto(rows[0]);
   }
 
-  /** POST /:id/reserve：沿 parent 链逐层扣 reserved（§2.2）。 */
+  /** POST /:id/reserve：沿 parent 链逐层扣 reserved（§2.2）；可复用外部事务。 */
   async reserve(
     allocationId: string,
     amountRu: unknown,
+    manager?: EntityManager,
   ): Promise<EmployeeBudgetAllocationDto> {
     const amountUnits = requirePositiveAmountUnits(amountRu);
     const amountText = formatAmountRu(amountUnits);
 
-    return this.dataSource.transaction(async (manager) => {
+    const run = async (
+      tx: EntityManager,
+    ): Promise<EmployeeBudgetAllocationDto> => {
       const chain = queryRows<{ id: string }>(
-        await manager.query(SELECT_CHAIN_IDS_SQL, [allocationId]),
+        await tx.query(SELECT_CHAIN_IDS_SQL, [allocationId]),
       );
       if (chain.length === 0) throw allocationNotFound(allocationId);
 
       let leaf: BudgetAllocationRow | null = null;
       for (const item of chain) {
         const locked = queryRows<BudgetAllocationRow>(
-          await manager.query(SELECT_BY_ID_FOR_UPDATE_SQL, [item.id]),
+          await tx.query(SELECT_BY_ID_FOR_UPDATE_SQL, [item.id]),
         );
         if (locked.length === 0) throw allocationNotFound(item.id);
         const row = locked[0];
         const updated = queryRows<BudgetAllocationRow>(
-          await manager.query(RESERVE_LAYER_SQL, [row.id, amountText]),
+          await tx.query(RESERVE_LAYER_SQL, [row.id, amountText]),
         );
         if (updated.length === 0) {
           throw new AppError(ErrorCode.EMPLOYEE_BUDGET_EXHAUSTED, {
@@ -454,23 +457,28 @@ export class EmployeeBudgetService {
       }
       if (!leaf) throw allocationNotFound(allocationId);
       return toBudgetAllocationDto(leaf);
-    });
+    };
+    // 可选外部 manager：预算自动化把 reserve + cost event 收进同一事务。
+    return manager ? run(manager) : this.dataSource.transaction(run);
   }
 
-  /** POST /:id/settle：reserved → settled（只动本层；§2.3）。 */
+  /** POST /:id/settle：reserved → settled（只动本层）；可复用外部事务。 */
   async settle(
     allocationId: string,
     amountRu: unknown,
+    manager?: EntityManager,
   ): Promise<EmployeeBudgetAllocationDto> {
     const amountUnits = requirePositiveAmountUnits(amountRu);
     const amountText = formatAmountRu(amountUnits);
-    return this.dataSource.transaction(async (manager) => {
+    const run = async (
+      tx: EntityManager,
+    ): Promise<EmployeeBudgetAllocationDto> => {
       const exists = queryRows<BudgetAllocationRow>(
-        await manager.query(SELECT_BY_ID_FOR_UPDATE_SQL, [allocationId]),
+        await tx.query(SELECT_BY_ID_FOR_UPDATE_SQL, [allocationId]),
       );
       if (exists.length === 0) throw allocationNotFound(allocationId);
       const updated = queryRows<BudgetAllocationRow>(
-        await manager.query(SETTLE_SQL, [allocationId, amountText]),
+        await tx.query(SETTLE_SQL, [allocationId, amountText]),
       );
       if (updated.length === 0) {
         throw new AppError(ErrorCode.EMPLOYEE_BUDGET_INVALID, {
@@ -478,7 +486,8 @@ export class EmployeeBudgetService {
         });
       }
       return toBudgetAllocationDto(updated[0]);
-    });
+    };
+    return manager ? run(manager) : this.dataSource.transaction(run);
   }
 
   /** POST /:id/release：释放本层未用 reserved（§2.3）。 */

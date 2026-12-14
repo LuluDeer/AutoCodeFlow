@@ -298,6 +298,12 @@ export interface AcfConsoleBridge {
   listProjects: () => Promise<AcfConsoleResult<unknown>>;
   getSystemConfig: (key: string) => Promise<AcfConsoleResult<unknown>>;
   testConnection: () => Promise<AcfConsoleResult<unknown>>;
+  /** 员工会话入口：nodeId 由主进程注入，渲染层不可指定。 */
+  startEmployeeSession: (input: {
+    employeeId: string;
+    prompt: string;
+    title?: string;
+  }) => Promise<AcfConsoleResult<unknown>>;
   /** Round3：登录一键注册本机为我的设备。source 由主进程钉死 login，渲染层不可指定。 */
   registerForUser: (input: {
     appName: string;

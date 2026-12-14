@@ -152,6 +152,8 @@
     "src/main/acf-console/auth.ts",
     "src/main/acf-console/operations.ts",
     "src/main/acf-console/acf-console.selftest.ts",
+    "src/main/acf-console/employee-session.ts",
+    "src/main/acf-console/employee-session.selftest.ts",
     "src/main/local-agent/workspace.ts",
     "src/main/local-agent/workspace.selftest.ts",
     "src/main/local-agent/relay-llm.ts",

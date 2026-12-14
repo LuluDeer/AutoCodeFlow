@@ -13,6 +13,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-14 · 五切片并发：P1.5 UI / 归档 / node 客户端 / 预算自动化 / P4 任务书）
+
+- **范围**。按用户「多 agent 多任务快速推进」要求，5 个文件边界互斥的 agent 并发：中台配额层管理 UI、会话归档后端、桌面 personal node 接线、工作项预算自动化、P4 编排任务书。lead 只做契约/集成/门禁。
+- **中台 UI**：新增 `/employee-quota-layers`（ADMIN）配额层管理页：scope/scopeId 筛选、三规则编辑（留空=null 清规则、daily<=monthly）、删除二次确认、三态与 403 深链；route-registry / shell i18n 成对；组件测试 10/10。主函数因 size-caps 拆成子组件（≤300 行），未用 ALLOW。
+- **会话归档**：迁移 **241** `employee_session_archive`（thread 唯一、owner/ADMIN 隔离、确定性摘要不调 LLM）；`POST/GET /employee-session-archives` + `/:id`；重复归档 409 `EMPLOYEE_SESSION_ALREADY_ARCHIVED`；真 PG 17/17（含迁移幂等/归属/分页/摘要四要素）。
+- **桌面 node**：新增 `startEmployeeSession` 薄入口（main IPC + preload + renderer additive），从 ConfigStore 读**全量** nodeId（不走 8 位截断），仅 personal node `online` 时进 body；未绑定/非 active 省略，conflict/error fail-closed 不 POST；renderer 传入 nodeId 一律忽略；main selftest 12 组 + renderer selftest 通过。
+- **预算自动化**：迁移 **242** `employee_cost_event`；`POST /employee-work-items/:id/budget-reserve|settle` 真扣/结算并写成本事件，与预算变更**同事务**（event 失败一并回滚）；无绑定 409 `WORK_ITEM_BUDGET_NOT_RESERVED`；真 PG 7/7（含回滚反证）。
+- **P4 任务书**：[employee-orchestration-p4-tasks.md](plan/employee-orchestration-p4-tasks.md) 落盘：前置 ADR-049~053（agent 节点检查点必须单列 ADR）、迁移 243~246 DDL 草案、节点类型/fork-join 三策略、9 端点+5 工具契约、P4-A~D 切片与验收；docs 8/8+style 全绿。
+- **验证**。新后端 suites **81/81**；employee e2e **28/159**；admin-web 组件 10/10；桌面 `test:main`+`test:renderer` 全绿；`make check` **15/15**、`check:precommit` **4/4**、生成链 OpenAPI **377 路径**、错误码 **514**、迁移 **198/198**（下一号 243）、interface-maps 47 前缀/61 controller、api-reference/route-authz/conditional-writes/size-caps/audit-doc 全绿。
+- **明确残余**。① P4 只有任务书，代码未启动（ADR-049 检查点门禁）；② 配额层/预算/记忆四域 UI 只做了配额层页；③ 会话归档无确定性摘要之外的 LLM 摘要；④ 桌面新入口暂无页面调用、未跑 Electron 真进程/真后端联调；⑤ 成本事件无只读 API 与报表；⑥ 全部切片最高到单测/真 PG 服务层，浏览器/真机未覆盖。
+- **下一优先级**。P4-A（先写 ADR-049/050 再动 DDL）→ P1.5 驾驶舱四面板与响应式 → 预算/记忆/归档 UI → 桌面入口接真实页面 → 全栈浏览器验收。
+
+---
+
 ## 本次交接（2026-12-14 · P1.5 工作项读模型第一批）
 
 - **范围**。按 [P1.5 读模型任务书](plan/employee-work-item-readmodel-p15-tasks.md) 补 `WorkItemResponseDto.businessObjectName / employeeName / cloneOwnerName`，并让中台工作项 Tab 用真实名称替代 UUID 短码。最高达到**组件单测 + 真 PG 服务层**（无浏览器）。

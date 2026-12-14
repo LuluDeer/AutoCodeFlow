@@ -406,6 +406,16 @@
       "file": "apps/admin-api/src/modules/memory/__tests__/role-task-memory.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "Phase 2 role/task 四域记忆真 PG 夹具：独立 schema（r2mem_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 memory/employee/grant/agent_thread 行，断言 TTL 与跨用户隔离，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/budget/__tests__/work-item.budget-automation.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "工作项预算自动化真 PG 夹具：独立 schema（wibudgetauto_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 work_item/budget_allocation/employee_cost_event 行，断言事务回滚，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/session-archive/__tests__/session-archive.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "会话归档真 PG 夹具：独立 schema（sarc_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee_session_archive/agent_thread 行，断言归属与幂等，不写生产表、不依赖会话时区"
     }
   ]
 }

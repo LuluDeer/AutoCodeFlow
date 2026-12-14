@@ -164,6 +164,12 @@ export const router = createBrowserRouter(
           path: 'employee-decisions',
           element: <RequireAdmin>{gatedPage(['employeeDetail'], () => import('./pages/employee-decisions/EmployeeDecisionsPage'))}</RequireAdmin>,
         },
+        // Phase 2 配额层管理：页面文案全部落在静态 shell 单元，沿用员工页的 ADMIN 门控；
+        // 不新建 i18n 路由单元，避免为一组管理页词条多拉一个 chunk。
+        {
+          path: 'employee-quota-layers',
+          element: <RequireAdmin>{gatedPage([], () => import('./pages/EmployeeQuotaLayersPage'))}</RequireAdmin>,
+        },
         { path: 'projects', element: gatedPage(['projects'], () => import('./pages/ProjectsPage')) },
         // P1-2：项目详情统计。置于静态 `projects` 之后；`projects/:id` 单段动态，
         // 与 `projects/me/roles`（两段）不冲突。

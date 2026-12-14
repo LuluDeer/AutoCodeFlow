@@ -73,6 +73,9 @@ async function request<T>(
   }
 }
 
+/** 供 employee-session 复用同一条 Bearer / 401 刷新 / 脱敏请求通道。 */
+export { request as acfRequest };
+
 /** GET /api/agent/approvals/pending?limit=N —— 待人工处置的审批单。 */
 export async function listPendingApprovals(limit?: number): Promise<AcfResult<unknown>> {
   let n = DEFAULT_LIST_LIMIT;

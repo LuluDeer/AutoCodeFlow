@@ -2905,6 +2905,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-session-archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 归档列表（仅本人；ADMIN 可全量，按 employeeId 过滤） */
+        get: operations["SessionArchiveController_list"];
+        put?: never;
+        /** 归档一个数字员工会话线程（一个线程只归档一次） */
+        post: operations["SessionArchiveController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-session-archives/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 归档详情（仅 owner / ADMIN，其他 404） */
+        get: operations["SessionArchiveController_findOne"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-work-items": {
         parameters: {
             query?: never;
@@ -2951,6 +2986,40 @@ export interface paths {
         put?: never;
         /** 设置工作项预算预留（allocationId=null 清空） */
         post: operations["WorkItemController_setBudgetReservation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items/{id}/budget-reserve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按工作项绑定预留预算：真扣 reserved 并追加一条成本事件 */
+        post: operations["WorkItemBudgetAutomationController_reserve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items/{id}/budget-settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按工作项绑定结算预算：reserved → settled 并追加一条成本事件 */
+        post: operations["WorkItemBudgetAutomationController_settle"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9190,6 +9259,12 @@ export interface components {
              */
             ttlSeconds?: number;
         };
+        CreateEmployeeSessionArchiveDto: {
+            /** @description 自定义摘要；省略时生成确定性摘要 */
+            summary?: string;
+            /** @description 被归档的 agent_thread.id（uuid） */
+            threadId: string;
+        };
         CreateEmployeeVersionDto: {
             /** @description 审批策略（Phase 0 只存不用） */
             approvalPolicy?: {
@@ -9825,6 +9900,20 @@ export interface components {
              */
             status: "provisioning" | "active" | "paused" | "revoked";
         };
+        EmployeeCostEventDto: {
+            /** @description 本次变动额度（RU） */
+            amountRu: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            scope: "work_item" | "run";
+            /** Format: uuid */
+            scopeId: string;
+            /** Format: uuid */
+            workItemId: string | null;
+        };
         EmployeeDecisionListDto: {
             data: components["schemas"]["EmployeeDecisionResponseDto"][];
             page: number;
@@ -10437,6 +10526,30 @@ export interface components {
             /** @description 回显的页码。 */
             page: number;
             /** @description 回显的每页条数。 */
+            pageSize: number;
+            total: number;
+        };
+        EmployeeSessionArchiveDto: {
+            /** Format: date-time */
+            archivedAt: string;
+            /** Format: uuid */
+            cloneId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            employeeId: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            summary: string;
+            /** Format: uuid */
+            threadId: string;
+            userId?: number | null;
+        };
+        EmployeeSessionArchiveListDto: {
+            data: components["schemas"]["EmployeeSessionArchiveDto"][];
+            page: number;
             pageSize: number;
             total: number;
         };
@@ -19812,6 +19925,74 @@ export interface operations {
             };
         };
     };
+    SessionArchiveController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按员工过滤（uuid）；仅 ADMIN 可跨员工查看 */
+                employeeId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSessionArchiveListDto"];
+                };
+            };
+        };
+    };
+    SessionArchiveController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeSessionArchiveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSessionArchiveDto"];
+                };
+            };
+        };
+    };
+    SessionArchiveController_findOne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSessionArchiveDto"];
+                };
+            };
+        };
+    };
     WorkItemController_list: {
         parameters: {
             query?: {
@@ -19930,6 +20111,98 @@ export interface operations {
             };
             /** @description WORK_ITEM_NOT_FOUND */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkItemBudgetAutomationController_reserve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCostEventDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_NOT_FOUND / EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_BUDGET_NOT_RESERVED / EMPLOYEE_BUDGET_EXHAUSTED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkItemBudgetAutomationController_settle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCostEventDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_NOT_FOUND / EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_BUDGET_NOT_RESERVED / EMPLOYEE_BUDGET_EXHAUSTED */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

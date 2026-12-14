@@ -421,4 +421,26 @@ export const EMPLOYEE_CODES = {
     zh: "预算分配非法：{{detail}}",
     en: "Invalid budget allocation: {{detail}}",
   },
+  /** P1.5 会话归档：同一线程重复归档（DB 唯一约束 (thread_id) 的语义化）。 */
+  EMPLOYEE_SESSION_ALREADY_ARCHIVED: {
+    status: 409,
+    zh: "线程 {{threadId}} 已归档，不可重复归档",
+    en: "Thread {{threadId}} is already archived",
+  },
+  /**
+   * P1.5 会话归档：按 id 未找到、或归档属于他人——统一 404，
+   * 不泄露「存在但无权」与「不存在」的差异（存在性预言机防护）。
+   * 创建时 thread 不存在 / 非本人线程也复用本码，语义同为「不可归档的线程」。
+   */
+  EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND: {
+    status: 404,
+    zh: "会话归档 {{archiveId}} 不存在或无权访问",
+    en: "Session archive {{archiveId}} does not exist or is not accessible",
+  },
+  /** 预算自动化：工作项未绑定 work_item 层预算预留，不能 reserve/settle。 */
+  WORK_ITEM_BUDGET_NOT_RESERVED: {
+    status: 409,
+    zh: "工作项 {{workItemId}} 未绑定预算预留",
+    en: "Work item {{workItemId}} has no budget reservation",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

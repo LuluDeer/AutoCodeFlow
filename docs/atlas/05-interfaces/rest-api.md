@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**59** 个 controller 文件，**45** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**61** 个 controller 文件，**47** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -157,6 +157,18 @@ P2 的 ADMIN-only 后端面：`business_object` 只承载对象身份、归属�
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
 | GET/PUT/DELETE | `/employee-quota-layers` | JWT+ADMIN | 列表 / upsert（省略保持、null 清除）/ 删除（scope=user/employee/node） |
+
+## 员工会话归档（employee-session-archives）
+
+一个 `agent_thread` 只归档一次；普通用户只能看自己的归档，ADMIN 可跨员工。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/employee-session-archives` | JWT | 归档线程（body `{threadId, summary?}`；缺省摘要确定性生成；重复 409 `EMPLOYEE_SESSION_ALREADY_ARCHIVED`） |
+| GET | `/employee-session-archives` | JWT | 列表（仅本人；ADMIN 可按 `employeeId` 过滤全量，分页） |
+| GET | `/employee-session-archives/:id` | JWT | 详情（owner/ADMIN；其他 404 `EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND`） |
+| POST | `/employee-work-items/:id/budget-reserve` | JWT+ADMIN | 绑定预算真扣 reserved 并写成本事件 |
+| POST | `/employee-work-items/:id/budget-settle` | JWT+ADMIN | 结算预算 reserved→settled 并写成本事件 |
 
 ## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
 

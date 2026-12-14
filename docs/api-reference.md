@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 435 个操作，覆盖 373 个路径。
+共 440 个操作，覆盖 377 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1851,10 +1851,15 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/employee-resource-leases` | 获取资源租约（同 holder 续租；他人持有 409 RESOURCE_LEASE_CONFLICT） |
 | DELETE | `/employee-resource-leases/{id}` | 释放租约（header x-fencing-token；重复释放 204 幂等） |
 | POST | `/employee-resource-leases/{id}/renew` | 续租（token 不匹配或已过期 409 RESOURCE_LEASE_FENCED） |
+| GET | `/employee-session-archives` | 归档列表（仅本人；ADMIN 可全量，按 employeeId 过滤） |
+| POST | `/employee-session-archives` | 归档一个数字员工会话线程（一个线程只归档一次） |
+| GET | `/employee-session-archives/{id}` | 归档详情（仅 owner / ADMIN，其他 404） |
 | GET | `/employee-work-items` | 工作项列表（employeeId / cloneId / state / businessObjectId） |
 | POST | `/employee-work-items` | 创建工作项（dedupeKey 命中返回既有行：200 + deduped=true；否则 201） |
 | GET | `/employee-work-items/{id}` | 工作项详情 |
 | POST | `/employee-work-items/{id}/budget-reservation` | 设置工作项预算预留（allocationId=null 清空） |
+| POST | `/employee-work-items/{id}/budget-reserve` | 按工作项绑定预留预算：真扣 reserved 并追加一条成本事件 |
+| POST | `/employee-work-items/{id}/budget-settle` | 按工作项绑定结算预算：reserved → settled 并追加一条成本事件 |
 | POST | `/employee-work-items/{id}/transition` | 状态迁移（非法迁移 409；阻塞/升级状态缺 SLA 时间 400；同状态幂等） |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |

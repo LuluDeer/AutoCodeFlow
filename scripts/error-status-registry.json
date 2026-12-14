@@ -1332,6 +1332,14 @@
           "status": 403
         },
         {
+          "code": "EMPLOYEE_SESSION_ALREADY_ARCHIVED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND",
+          "status": 404
+        },
+        {
           "code": "EMPLOYEE_TRIGGER_INVALID_CRON",
           "status": 409
         },
@@ -1381,6 +1389,10 @@
         },
         {
           "code": "TASK_BOARD_VERSION_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "WORK_ITEM_BUDGET_NOT_RESERVED",
           "status": 409
         },
         {

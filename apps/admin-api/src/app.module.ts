@@ -128,6 +128,8 @@ import { EmployeeLeaseModule } from "./modules/employee/lease/employee-lease.mod
 import { EmployeeBudgetModule } from "./modules/employee/budget/employee-budget.module";
 // Phase 2：三层配额（user / employee / node；独立模块，避免并行写冲突）。
 import { EmployeeQuotaLayerModule } from "./modules/employee/quota-layers/employee-quota-layer.module";
+// P1.5：数字员工会话归档（独立模块，直接装配，不动 employee.module.ts）。
+import { SessionArchiveModule } from "./modules/employee/session-archive/session-archive.module";
 // Phase 1 切片 4a/5：节点（设备/工位）与私人记忆——与 employee 同属数字员工域。
 import { NodeModule } from "./modules/node/node.module";
 import { MemoryModule } from "./modules/memory/memory.module";
@@ -877,6 +879,7 @@ import { MemoryModule } from "./modules/memory/memory.module";
     EmployeeLeaseModule,
     EmployeeBudgetModule,
     EmployeeQuotaLayerModule,
+    SessionArchiveModule,
     UserNotificationModule,
     NodeModule,
     MemoryModule,

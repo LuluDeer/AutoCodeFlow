@@ -588,4 +588,23 @@ await asyncTest('DK-04：listMyExecutors 信封内部码不穿透到「我的设
   }
 });
 
+await asyncTest('node 层配额：渲染层 startEmployeeSession 只传 prompt/title，不传 nodeId', async () => {
+  const prevWindow = globalThis.window;
+  let seen;
+  globalThis.window = { electronAPI: { acfConsole: {
+    startEmployeeSession: async (payload) => { seen = payload; return { ok: true, data: { sessionId: 's-1' } }; },
+  } } };
+  try {
+    const result = await api.startEmployeeSession({ employeeId: 'emp-1', prompt: '  继续  ', title: '  Q4  ' });
+    check(result.sessionId === 's-1', '成功回执必须原样透传');
+    check(seen.employeeId === 'emp-1' && seen.prompt === '继续' && seen.title === 'Q4',
+      'prompt/title 必须去空格后透传');
+    check(!('nodeId' in seen), '渲染层不得携带 nodeId——全量 id 只由主进程注入');
+    globalThis.window = { electronAPI: { acfConsole: {} } };
+    await rejects(api.startEmployeeSession({ employeeId: 'emp-1', prompt: '继续' }), /acfConsole\.error\.bridgeMissing/);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+});
+
 console.log(`acf-console selftest: ${passed} cases passed`);
