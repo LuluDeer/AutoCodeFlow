@@ -181,6 +181,22 @@ export function resetApiMock() {
   vi.mocked(orchestrationApi.pauseRun).mockResolvedValue(undefined);
   vi.mocked(orchestrationApi.resumeRun).mockResolvedValue(undefined);
   vi.mocked(orchestrationApi.nodeAction).mockResolvedValue(undefined);
+  // P4-E 升级处置：老用例的 vi.mock 工厂里没有这两个函数（滚动升级窗口），
+  // 存在才重置——否则 helpers 会替每个 spec 决定它必须 mock 什么。
+  if (typeof orchestrationApi.disposeEscalation === 'function') {
+    vi.mocked(orchestrationApi.disposeEscalation).mockReset();
+    vi.mocked(orchestrationApi.disposeEscalation).mockResolvedValue(undefined);
+  }
+  if (typeof orchestrationApi.listEscalationPending === 'function') {
+    vi.mocked(orchestrationApi.listEscalationPending).mockReset();
+    // 默认「没有待处置」：面板不渲染，避免干扰其它用例的断言。
+    vi.mocked(orchestrationApi.listEscalationPending).mockResolvedValue({
+      data: [],
+      total: 0,
+      page: 1,
+      pageSize: 5,
+    });
+  }
 }
 
 export function httpError(status: number, message = 'request failed') {

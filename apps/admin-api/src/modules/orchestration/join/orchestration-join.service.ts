@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
@@ -9,6 +9,7 @@ import {
   JOIN_POLICIES,
   type JoinPolicy,
 } from "../entities/orchestration-node.entity";
+import { CANCEL_AGENT_RUN_SQL } from "../intervention/intervention-reclaim.util";
 import {
   ORCH_BRAIN_DECISION_PORT,
   type BranchResultView,
@@ -32,12 +33,22 @@ import {
   ruToText,
   tokenOf,
 } from "./orchestration-shared.util";
+import {
+  SHORT_CIRCUIT_CANCELLABLE_STATES,
+  isShortCircuitCancellableState,
+} from "../transport/transport-support.util";
 
 /** ADR-051 / 任务书 §3.3–3.4：快照继承、预算先留、join 三策略的唯一判定面。 */
 
 const SLA_MS = 30 * 60 * 1000;
 const DEFAULT_FANOUT = 16;
+/** 分支已收敛、不再产出结果的终态（策略判定的「成功」面）。 */
 const SUCCESS_TERMINAL = ["succeeded", "failed", "cancelled", "taken_over"];
+/**
+ * 判定「分支齐备」的终态面：多出 `blocked`/`escalated`（人工介入中，结果不会再变）。
+ * 只用于「能否判定」，**不是**取消判据——取消面见
+ * `SHORT_CIRCUIT_CANCELLABLE_STATES`（transport-support.util），两者刻意不同。
+ */
 const ALL_TERMINAL = [...SUCCESS_TERMINAL, "blocked", "escalated"];
 const JOINABLE_TYPES = ["employee_node", "merge_decision"];
 
@@ -111,7 +122,7 @@ const CANCEL_BRANCH_SQL = `
   UPDATE "orchestration_node_run"
      SET "state" = 'cancelled', "finished_at" = now()
    WHERE "id" = $1::uuid
-     AND "state" NOT IN ('succeeded','failed','cancelled','taken_over')
+     AND "state" = ANY($2::text[])
   RETURNING "id"
 `;
 const SELECT_LEASE_SQL = `
@@ -232,6 +243,8 @@ export function isJoinableNodeType(nodeType: string): boolean {
 
 @Injectable()
 export class OrchestrationJoinService {
+  private readonly logger = new Logger(OrchestrationJoinService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly budget: EmployeeBudgetService,
@@ -497,19 +510,35 @@ export class OrchestrationJoinService {
       policy === "brain" && decision?.needsHuman
         ? (this.dateOf(decision.slaAt) ?? afterMinutes(SLA_MS))
         : null;
+    /**
+     * 在途分支的取消面：与 merge 侧 `CANCEL_SHORT_CIRCUIT_BRANCH_SQL` 同一语义——
+     * **只取消 running/queued**。`escalated`/`blocked` 是人工介入中的状态，留给
+     * takeover/cancel/resume 收敛；已终态一格不动。本服务的 TS 判据与
+     * `CANCEL_BRANCH_SQL` 都引用 `SHORT_CIRCUIT_CANCELLABLE_STATES`；merge 适配器
+     * 目前以同一字面集合内联（并行切片持有该文件，本切片不改），语义以该导出为准。
+     *
+     * 触发时机只有一种：`any` 策略已经有成功分支，其余在途分支再产出也没有意义。
+     * 其余路径不需要也不允许取消：
+     * - `strategy.outcome === "failed"` 只会在全部分支进入 `ALL_TERMINAL` 后成立
+     *   （含 escalated/blocked），此时没有 running/queued 可取消。旧实现在这里用
+     *   `!SUCCESS_TERMINAL` 把 escalated/blocked 一并 cancel——正是与 merge 相反、
+     *   把「等人」变成「已取消」的那处；
+     * - `pending` / `needs_human` 说明裁决尚未成立，取消等于提前处死仍在产出的分支。
+     *
+     * 若将来出现「不立刻收敛 run 就永远不前进」的场景，正确做法是把 join 节点标成
+     * `blocked` 等人工，而不是自动 cancel 人工态：自动取消会让审批面与 `sla_at`
+     * 到期事实同时失真（取舍理由与 merge 适配器类注释一致）。
+     */
     const cancelIds =
       policy === "any" && strategy.outcome === "success"
         ? branchResults
             .filter(
               (b) =>
-                b.nodeRunId !== chosen && !SUCCESS_TERMINAL.includes(b.state),
+                b.nodeRunId !== chosen &&
+                isShortCircuitCancellableState(b.state),
             )
             .map((b) => b.nodeRunId)
-        : strategy.outcome === "failed"
-          ? branchResults
-              .filter((b) => !SUCCESS_TERMINAL.includes(b.state))
-              .map((b) => b.nodeRunId)
-          : [];
+        : [];
 
     let handle: JoinHandle;
     try {
@@ -858,9 +887,27 @@ export class OrchestrationJoinService {
 
   private async cancelBranch(branch: BranchRow): Promise<void> {
     const updated = rowsOf<{ id: string }>(
-      await this.dataSource.query(CANCEL_BRANCH_SQL, [branch.id]),
+      await this.dataSource.query(CANCEL_BRANCH_SQL, [
+        branch.id,
+        [...SHORT_CIRCUIT_CANCELLABLE_STATES],
+      ]),
     );
+    // 0 行 = 已终态 / 正在等人（escalated|blocked）/ 并发已收敛：一律零新增，
+    // 也不释放它们持有的租约与预算切片（人工恢复还要用）。
     if (updated.length === 0) return;
+    try {
+      // 与 merge 侧同一收口：节点被短路取消后分支的 agent_run 不再有产出价值，
+      // 不终止就会在「节点已 cancelled」下继续烧预算。条件写只认非终态，重复执行
+      // 是 0 行。
+      await this.dataSource.query(CANCEL_AGENT_RUN_SQL, [branch.id]);
+    } catch (err) {
+      this.logger.warn(
+        `Orchestration join agent_run cancel failed (bypass — branch cancelled): ` +
+          `nodeRun=${branch.id} — ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+      );
+    }
     try {
       const lease = this.one<{ id: string; fencing_token: string | number }>(
         await this.dataSource.query(SELECT_LEASE_SQL, [`node:${branch.id}`]),

@@ -45,11 +45,31 @@ function makeHarness(over: Record<string, unknown> = {}) {
     branches: [] as unknown[],
     inserts: [] as string[],
     txQueries: [] as Array<{ sql: string; params?: unknown[] }>,
+    queries: [] as Array<{ sql: string; params?: unknown[] }>,
+    agentRunCancels: [] as string[],
     ...over,
   } as any;
 
   const fakeDs = {
-    query: jest.fn(async (sql: string) => {
+    query: jest.fn(async (sql: string, params?: unknown[]) => {
+      state.queries.push({ sql, params });
+      // 在途分支条件写：内存里按真实谓词（state = ANY($2)）结算，0 行即零新增。
+      if (
+        /UPDATE "orchestration_node_run"/.test(sql) &&
+        /"state" = ANY/.test(sql)
+      ) {
+        const branch = state.branches.find(
+          (row: any) => row.id === params?.[0],
+        );
+        const cancellable = (params?.[1] as string[] | undefined) ?? [];
+        if (!branch || !cancellable.includes(branch.state)) return [];
+        branch.state = "cancelled";
+        return [{ id: branch.id }];
+      }
+      if (/UPDATE "agent_run"/.test(sql)) {
+        state.agentRunCancels.push(String(params?.[0]));
+        return [];
+      }
       if (/FROM "orchestration_node_run" WHERE "id"/.test(sql))
         return [state.parent];
       if (/FROM "orchestration_node" WHERE/.test(sql)) return [state.node];
@@ -69,6 +89,19 @@ function makeHarness(over: Record<string, unknown> = {}) {
         query: jest.fn(async (sql: string, params?: unknown[]) => {
           state.inserts.push(sql);
           state.txQueries.push({ sql, params });
+          // 幂等读回依赖 join span；内存替身里把写出的 span 落进可查列表。
+          if (
+            /INSERT INTO "orchestration_trace_span"/.test(sql) &&
+            Array.isArray(params)
+          ) {
+            state.spans.push({
+              span_id: String(params[2]),
+              payload: JSON.parse(String(params[16])) as Record<
+                string,
+                unknown
+              >,
+            });
+          }
           return [];
         }),
       }),
@@ -233,6 +266,132 @@ describe("P4-B fork/join service（单测/内存替身）", () => {
       service.reportResult(PARENT, {}, "idem-3"),
     ).rejects.toMatchObject({
       errorCode: ErrorCode.ORCH_BRAIN_DECISION_REQUIRED,
+    });
+  });
+
+  describe("在途分支取消：只认 running/queued（与 merge 侧同判据）", () => {
+    const branch = (id: string, state: string) => ({
+      id,
+      state,
+      result: {},
+      input_snapshot: {},
+      budget_allocation_id: null,
+    });
+    const stateMap = (state: any) =>
+      Object.fromEntries(
+        state.branches.map((row: { id: string; state: string }) => [
+          row.id,
+          row.state,
+        ]),
+      );
+
+    it("any 已有成功分支：running/queued 取消，escalated/blocked 与已终态一格不动", async () => {
+      const { service, state } = makeHarness();
+      state.parent.join_policy = "any";
+      state.node.join_policy = "any";
+      state.branches = [
+        branch("b-succeeded", "succeeded"),
+        branch("b-running", "running"),
+        branch("b-queued", "queued"),
+        branch("b-escalated", "escalated"),
+        branch("b-blocked", "blocked"),
+        branch("b-failed", "failed"),
+        branch("b-cancelled", "cancelled"),
+        branch("b-taken", "taken_over"),
+      ];
+
+      const handle = await service.reportResult(PARENT, {}, "idem-cancel-set");
+
+      expect(handle).toMatchObject({
+        outcome: "success",
+        chosen: "b-succeeded",
+        idempotent: false,
+      });
+      expect([...handle.cancelledNodeRunIds].sort()).toEqual([
+        "b-queued",
+        "b-running",
+      ]);
+      expect(stateMap(state)).toEqual({
+        "b-succeeded": "succeeded",
+        "b-running": "cancelled",
+        "b-queued": "cancelled",
+        "b-escalated": "escalated",
+        "b-blocked": "blocked",
+        "b-failed": "failed",
+        "b-cancelled": "cancelled",
+        "b-taken": "taken_over",
+      });
+      // DB 谓词本身也只认 running/queued：0 行即零新增，不靠调用方过滤。
+      const cancelQueries = state.queries.filter(
+        (q: { sql: string }) =>
+          /UPDATE "orchestration_node_run"/.test(q.sql) &&
+          /"state" = ANY/.test(q.sql),
+      );
+      expect(cancelQueries).toHaveLength(2);
+      for (const query of cancelQueries) {
+        expect(query.params?.[1]).toEqual(["running", "queued"]);
+      }
+      // 节点被短路取消的分支，其 agent_run 同事务外条件写终止（与 merge 一致）。
+      expect([...state.agentRunCancels].sort()).toEqual([
+        "b-queued",
+        "b-running",
+      ]);
+    });
+
+    it("all 存在 escalated 分支：判定 failed 但不自动取消人工态（旧判据会误取消）", async () => {
+      const { service, state } = makeHarness();
+      state.parent.join_policy = "all";
+      state.node.join_policy = "all";
+      state.branches = [
+        branch("b-ok", "succeeded"),
+        branch("b-escalated", "escalated"),
+      ];
+
+      const handle = await service.reportResult(PARENT, {}, "idem-escalated");
+
+      expect(handle).toMatchObject({ outcome: "failed", chosen: "none" });
+      expect(handle.cancelledNodeRunIds).toEqual([]);
+      expect(stateMap(state)).toEqual({
+        "b-ok": "succeeded",
+        "b-escalated": "escalated",
+      });
+      expect(
+        state.queries.some((q: { sql: string }) => /"state" = ANY/.test(q.sql)),
+      ).toBe(false);
+      expect(state.agentRunCancels).toEqual([]);
+    });
+
+    it("重复执行幂等：第二次零新增取消、状态与 agent_run 不变", async () => {
+      const { service, state } = makeHarness();
+      state.parent.join_policy = "any";
+      state.node.join_policy = "any";
+      state.branches = [
+        branch("b-ok", "succeeded"),
+        branch("b-running", "running"),
+        branch("b-escalated", "escalated"),
+      ];
+
+      const first = await service.reportResult(PARENT, {}, "idem-repeat");
+      expect(first.idempotent).toBe(false);
+      expect(first.cancelledNodeRunIds).toEqual(["b-running"]);
+      const cancelCount = state.queries.filter((q: { sql: string }) =>
+        /"state" = ANY/.test(q.sql),
+      ).length;
+
+      const second = await service.reportResult(PARENT, {}, "idem-repeat");
+      expect(second.idempotent).toBe(true);
+      expect(second.cancelledNodeRunIds).toEqual(["b-running"]);
+      expect(
+        state.queries.filter((q: { sql: string }) =>
+          /"state" = ANY/.test(q.sql),
+        ),
+      ).toHaveLength(cancelCount);
+      expect(state.agentRunCancels).toEqual(["b-running"]);
+      expect(stateMap(state)).toEqual({
+        "b-ok": "succeeded",
+        "b-running": "cancelled",
+        "b-escalated": "escalated",
+      });
     });
   });
 });

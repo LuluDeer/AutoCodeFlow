@@ -11,7 +11,8 @@
 import { client } from '../../api/client';
 import i18n from '../../i18n';
 import type { components } from '../../types/generated/api-types';
-import type { InterventionPayload, NodeAction } from './intervention';
+import type { InterventionAction, InterventionPayload, NodeAction } from './intervention';
+import type { GateApprovalPayload, GateEventPayload } from './gates';
 
 type Schemas = components['schemas'];
 
@@ -44,6 +45,66 @@ export interface ListParams {
   page?: number;
   pageSize?: number;
   graphId?: string;
+}
+
+/**
+ * 升级待处置列表的一行（P4-E）。
+ *
+ * 刻意**不从生成契约派生**：`types/generated/api-types` 由 `npm run swagger:export`
+ * 落盘，本切片不允许重跑那条管道（会顺带改写其它切片的产物）。这里手写字段，
+ * 由后端 e2e 的 DTO 契约与本地组件测试共同钉住；等 lead 统一重生成后可以改回
+ * `Schemas['EscalationPendingItemDto']`。
+ */
+export interface EscalationPendingItem {
+  nodeRunId: string;
+  runId: string;
+  nodeId: string;
+  state: string;
+  attempt: number;
+  dedupeKey: string;
+  nodeKey: string | null;
+  nodeType: string | null;
+  runState: string;
+  traceId: string | null;
+  assignedEmployeeId: string | null;
+  ownerUserId: number | null;
+  slaAt: string | null;
+  breachedAt: string | null;
+  escalatedForMs: number | null;
+  availableActions: InterventionAction[];
+}
+
+export type EscalationPendingPage = PageResult<EscalationPendingItem>;
+
+/**
+ * 闸门处置的两个响应体（P4-D）。
+ *
+ * 与上面的 `EscalationPendingItem` 同一理由：本切片不重跑 `swagger:export`
+ * 生成链（那需要全仓配合），所以先手写最小字段集，由后端控制器返回值
+ * （`GateApprovalDecideResult` / `WaitEventDeliverResult`）与组件测试共同钉住。
+ * 等 lead 统一重生成后，这两处可以改回
+ * `Schemas['GateApprovalDecideResult']` / `Schemas['WaitEventDeliverResult']` 派生。
+ */
+export interface GateApprovalDecideResult {
+  action: 'succeeded' | 'failed' | 'idempotent_terminal';
+  nodeRunId: string;
+  attempt: number;
+  nodeState: string;
+  decisionId: string | null;
+  checkpointSeq: number | null;
+  budgetOp: 'settle' | 'release' | null;
+  leaseReleased: boolean;
+}
+
+export interface WaitEventDeliverResult {
+  action: 'succeeded' | 'idempotent_terminal';
+  nodeRunId: string;
+  attempt: number;
+  nodeState: string;
+  eventKey: string;
+  checkpointSeq: number | null;
+  budgetOp: 'settle' | 'release' | null;
+  leaseReleased: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -118,6 +179,31 @@ export const orchestrationApi = {
    */
   cancelRun: (runId: string, payload: InterventionPayload): Promise<unknown> =>
     client.post(`/orchestration/runs/${encodeURIComponent(runId)}/cancel`, payload),
+  /**
+   * 升级处置（P4-E）：escalated 节点的 takeover / cancel / resume。
+   *
+   * 用独立端点而不是 `nodeAction`：升级场景服务端**不要求**旧 holder 的 token
+   * （值班人拿不到），两者语义不同，混在一个端点上会让「谁该给 token」再次变糊。
+   */
+  disposeEscalation: (
+    nodeRunId: string,
+    action: InterventionAction,
+    payload: InterventionPayload,
+  ): Promise<unknown> =>
+    client.post(
+      `/orchestration/nodes/${encodeURIComponent(nodeRunId)}/escalation-disposition`,
+      { ...payload, action },
+    ),
+  /**
+   * 待处置列表（只读）：escalated 节点 + 计数 + 已升级时长，可按 run 过滤。
+   *
+   * 滚动升级窗口里后端可能还没这条路由（前端先发），调用方必须容忍失败——
+   * 它只是「被看见」的辅助视图，不能把主列表一起拖红。
+   */
+  listEscalationPending: (
+    params: ListParams & { runId?: string } = {},
+    signal?: AbortSignal,
+  ) => fetchPage<EscalationPendingItem>('/orchestration/escalations/pending', params, signal),
   /** 节点级动作；path 段与动作同名（pause|resume|retry|reassign|takeover|cancel）。 */
   nodeAction: (
     nodeRunId: string,
@@ -125,4 +211,34 @@ export const orchestrationApi = {
     payload: InterventionPayload,
   ): Promise<unknown> =>
     client.post(`/orchestration/nodes/${encodeURIComponent(nodeRunId)}/${action}`, payload),
+
+  // ── 闸门写面（P4-D）：human_approval 处置 + wait_event 事件上报 ─────────────
+  /**
+   * 人工审批处置：allow ⇒ 节点 succeeded，deny ⇒ 节点 failed（重复同向处置幂等）。
+   *
+   * 与节点级干预分开：这条端点有自己的 DTO（decision / rationale，不是
+   * reason / idempotencyKey），走 `orchestration-node-gates` 前缀；服务端按审批单
+   * 状态判 409（过期单 / 旧 attempt / 旧 token / 已终态），因此调用方同样**不做
+   * 乐观更新**——成功判据是 2xx + 随后重拉的读模型。
+   */
+  decideApproval: (
+    nodeRunId: string,
+    payload: GateApprovalPayload,
+  ): Promise<GateApprovalDecideResult> =>
+    client.post(
+      `/orchestration-node-gates/${encodeURIComponent(nodeRunId)}/approval`,
+      payload,
+    ) as Promise<GateApprovalDecideResult>,
+  /**
+   * 等待事件上报：事件键命中登记键 ⇒ 节点 succeeded 且载荷落输出（重复同键幂等）。
+   * 事件键不符 / 节点已 escalated ⇒ 409 零写入，前端只负责如实展示并刷新。
+   */
+  deliverEvent: (
+    nodeRunId: string,
+    payload: GateEventPayload,
+  ): Promise<WaitEventDeliverResult> =>
+    client.post(
+      `/orchestration-node-gates/${encodeURIComponent(nodeRunId)}/event`,
+      payload,
+    ) as Promise<WaitEventDeliverResult>,
 };

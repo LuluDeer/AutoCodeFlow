@@ -32,6 +32,36 @@ export const TERMINAL_NODE_STATES: readonly string[] = [
   "taken_over",
 ];
 
+/**
+ * 可被「裁决成立」短路取消的**在途**分支状态：只认 `running`/`queued`。
+ *
+ * 这是 join 与 merge 两处「取消在途兄弟分支」的唯一判据，刻意只收这两个：
+ * - `succeeded`/`failed`/`cancelled`/`taken_over` 已终态，改写等于篡改既有归因，
+ *   且它们已经不再烧预算；
+ * - `escalated`/`blocked` 是人工介入中的状态（等审批 / 等 resume），自动取消会把
+ *   「等人」变成「已取消」，让审批面凭空少一行、`sla_at` 的到期事实失去意义；
+ * - `created` 尚未派发、没有执行载体，不在「在途」定义内（与 merge 侧同一边界）。
+ *
+ * 消费方：
+ * - `OrchestrationJoinService.reportResult` 的 `cancelIds` 与 `CANCEL_BRANCH_SQL`
+ *   直接引用本导出；
+ * - `MergeDecisionTransportAdapter` 的 `CANCEL_SHORT_CIRCUIT_BRANCH_SQL` /
+ *   `shortCircuitBranches()` 目前以同一字面集合内联（该文件由并行切片持有，本切片
+ *   不改），语义以此处为准；其 owner 下次改动该文件时应替换为引用本导出。
+ */
+export const SHORT_CIRCUIT_CANCELLABLE_STATES: readonly string[] = [
+  "running",
+  "queued",
+];
+
+/** SQL 条件写之外的 TS 侧同一判据：分支行是否仍在途、可被自动取消。 */
+export function isShortCircuitCancellableState(state: unknown): boolean {
+  return (
+    typeof state === "string" &&
+    SHORT_CIRCUIT_CANCELLABLE_STATES.includes(state)
+  );
+}
+
 /** 会话终态（与 `AGENT_TERMINAL_STATUSES` 同口径；本文件不 import agent 模块）。 */
 export const TERMINAL_SESSION_STATUSES: readonly string[] = [
   "succeeded",
@@ -189,6 +219,13 @@ export const SELECT_RUNNING_NODES_SQL = `
     -- P4-D T2：script/sop 没有会话载体，由 SELECT_RUNNING_SCRIPT_NODES_SQL 单独
     -- 扫（那条按 taskId 锚点判定）。留在本集合里会被「未绑定会话超宽限即
     -- failTransport」误杀——两类节点的判定事实源不同，候选集合必须不相交。
+    -- P4-D 闸门：human_approval / wait_event 按设计就没有会话载体（节点必须保持
+    -- running 等审批单 / 等事件键），同样不能被会话超宽限判死；闸门超时由
+    -- sweepSlaBreaches（running → escalated）负责，不是 transport 失联。
+    -- P4-D merge：merge_decision 等分支聚合 / 等 brain 裁决期间同样保持 running
+    -- 且 session_id 为 null（它没有也不是「该有」会话载体），必须一并排除，否则
+    -- 会被误判成 TRANSPORT_SETUP_FAILED / agent_session_not_bound。它的收口是
+    -- sla_at 到期（adapter 自己补写 sla_at → sweep 升级为 escalated）。
     LEFT JOIN "orchestration_node" node ON node."id" = n."node_id"
     LEFT JOIN LATERAL (
       SELECT "id", "fencing_token"::text AS "fencingToken", "expires_at" AS "expiresAt"
@@ -198,7 +235,8 @@ export const SELECT_RUNNING_NODES_SQL = `
        LIMIT 1
     ) l ON TRUE
    WHERE n."state" = 'running'
-     AND COALESCE(node."node_type", 'agent_run') NOT IN ('script', 'sop')
+     AND COALESCE(node."node_type", 'agent_run')
+         NOT IN ('script', 'sop', 'human_approval', 'wait_event', 'merge_decision')
    ORDER BY n."started_at" NULLS FIRST, n."id"
    LIMIT $1::int
 `;

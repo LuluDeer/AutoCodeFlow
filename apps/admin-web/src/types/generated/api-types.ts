@@ -5139,6 +5139,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orchestration-node-gates/machine/{nodeRunId}/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 机器面上报 wait_event 事件（API Key）：命中登记键 ⇒ succeeded 并落载荷；重复同键幂等，跨租户 403，已终态 409 */
+        post: operations["OrchestrationNodeGateMachineController_deliver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-gates/{nodeRunId}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工处置 human_approval 节点（allow ⇒ succeeded / deny ⇒ failed；重复同向处置幂等） */
+        post: operations["OrchestrationNodeGateController_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-gates/{nodeRunId}/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 上报 wait_event 事件（命中登记键 ⇒ succeeded 并落载荷；重复同键事件幂等） */
+        post: operations["OrchestrationNodeGateController_deliver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orchestration-node-runs/{id}/checkpoints": {
         parameters: {
             query?: never;
@@ -5344,6 +5395,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orchestration/escalations/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 升级待处置视图：escalated 节点列表与计数（含 sla_at、已升级时长） */
+        get: operations["OrchestrationInterventionController_listPendingEscalations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orchestration/nodes/{nodeRunId}/cancel": {
         parameters: {
             query?: never;
@@ -5355,6 +5423,23 @@ export interface paths {
         put?: never;
         /** 取消节点与 fork 子树：旧 holder 被 fencing，释放预留 */
         post: operations["OrchestrationInterventionController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/escalation-disposition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 升级处置：takeover（人接手）/ cancel（强制收口）/ resume（判定安全后恢复） */
+        post: operations["OrchestrationInterventionController_disposeEscalation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10301,6 +10386,7 @@ export interface components {
             /** @description 被触发的任务 ID */
             taskId: string;
         };
+        DecideGateApprovalDto: Record<string, never>;
         DecideWorkbenchApprovalDto: {
             /**
              * @description 处置动作：grant/deny 仅 ADMIN 且四眼（申请人不可批自己的单）；withdraw 仅创建者本人撤回待批单
@@ -10313,6 +10399,7 @@ export interface components {
         DeleteTaskResponseDto: {
             deleted: boolean;
         };
+        DeliverWaitEventDto: Record<string, never>;
         DeployRequestDto: {
             /** @description 环境变量覆盖（≤50 个键，每个值 ≤4096 字节） */
             env?: {
@@ -11396,6 +11483,52 @@ export interface components {
             triggerConfig: components["schemas"]["TriggerConfigDto"][];
             /** @description 版本号（同员工内单调递增） */
             version: number;
+        };
+        EscalationDispositionBodyDto: {
+            /**
+             * @description 处置动作（既有六动作的子集）：takeover=人接手 / cancel=强制收口 / resume=判定安全后恢复
+             * @enum {string}
+             */
+            action: "takeover" | "cancel" | "resume";
+            /** @description 旧 holder 的 fencing token（接管/重试/改派必填） */
+            expectedFencingToken?: string;
+            /** @description 同一键重复提交返回原干预行，不产生第二行副作用 */
+            idempotencyKey: string;
+            /** @description 节点实例 id；省略时取 run 内首个在途节点 */
+            nodeRunId?: string;
+            /** @description 干预理由（必填，审计留痕） */
+            reason: string;
+            /** @description run id；节点路由可省略，由 nodeRunId 反查 */
+            runId?: string;
+        };
+        EscalationPendingItemDto: {
+            assignedEmployeeId?: string | null;
+            attempt: number;
+            /** @description 允许的处置动作（既有六动作的子集，顺序固定） */
+            availableActions: ("takeover" | "cancel" | "resume")[];
+            /** @description 升级发生时刻（result.slaBreachedAt） */
+            breachedAt?: string | null;
+            dedupeKey: string;
+            /** @description 已升级时长（毫秒） */
+            escalatedForMs?: number | null;
+            nodeId: string;
+            nodeKey?: string | null;
+            nodeRunId: string;
+            nodeType?: string | null;
+            ownerUserId?: number | null;
+            runId: string;
+            runState: string;
+            /** @description SLA 违约时刻（sla_at） */
+            slaAt?: string | null;
+            state: string;
+            traceId?: string | null;
+        };
+        EscalationPendingPageDto: {
+            data: components["schemas"]["EscalationPendingItemDto"][];
+            page: number;
+            pageSize: number;
+            /** @description 待处置总数（与列表同谓词，不是当前页条数） */
+            total: number;
         };
         EventSubscriptionCreateResponseDto: {
             /** @description 服务端生成的 32 字节十六进制 secret —— 仅在本响应中返回一次。调用方自带 secret 时不出现。 */
@@ -12694,6 +12827,28 @@ export interface components {
             children: components["schemas"]["ForkChildDto"][];
             /** @description 父运行 id（必须与 nodeRunId 同属一条 run） */
             runId: string;
+        };
+        GateApprovalDecideResponseDto: {
+            /**
+             * @description 处置动作：succeeded=允许并落 succeeded / failed=拒绝并落 failed / idempotent_terminal=重复同向处置（幂等，未再写库）
+             * @enum {string}
+             */
+            action: "succeeded" | "failed" | "idempotent_terminal";
+            attempt: number;
+            /**
+             * @description 预算动作：settle=满额结算 / release=退回预留 / null=未动预算
+             * @enum {string|null}
+             */
+            budgetOp?: "settle" | "release" | null;
+            /** @description 本次收口写入的 await_approval 检查点 seq */
+            checkpointSeq?: number | null;
+            /** @description 落定的 employee_decision 单据 id（幂等命中时为原单） */
+            decisionId?: string | null;
+            /** @description 是否已释放本节点持的租约 */
+            leaseReleased: boolean;
+            nodeRunId: string;
+            /** @description 处置后的节点状态 */
+            nodeState: string;
         };
         GitRollbackResponseDto: {
             execution: components["schemas"]["TaskExecutionResponseDto"];
@@ -16121,6 +16276,28 @@ export interface components {
             new: Record<string, never>;
             /** @description version1 中的值（任意 JSON） */
             old: Record<string, never>;
+        };
+        WaitEventDeliverResponseDto: {
+            /**
+             * @description 投递动作：succeeded=命中登记键并落 succeeded / idempotent_terminal=重复同键事件（幂等，未再写库）
+             * @enum {string}
+             */
+            action: "succeeded" | "idempotent_terminal";
+            attempt: number;
+            /**
+             * @description 预算动作：settle=满额结算 / release=退回预留 / null=未动预算
+             * @enum {string|null}
+             */
+            budgetOp?: "settle" | "release" | null;
+            /** @description 本次收口写入的 await_approval 检查点 seq */
+            checkpointSeq?: number | null;
+            /** @description 本次命中（或幂等重放）的事件键 */
+            eventKey: string;
+            /** @description 是否已释放本节点持的租约 */
+            leaseReleased: boolean;
+            nodeRunId: string;
+            /** @description 投递后的节点状态 */
+            nodeState: string;
         };
         WebhookDisableResponseDto: {
             enabled: boolean;
@@ -25110,6 +25287,144 @@ export interface operations {
             };
         };
     };
+    OrchestrationNodeGateMachineController_deliver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliverWaitEventDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitEventDeliverResponseDto"];
+                };
+            };
+            /** @description API_KEY_INVALID（缺失 / 非 acf_ 凭据 / 已吊销 / 已过期） */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description API_KEY_SCOPE_DENIED（非 manage 档）/ ORCH_INTERVENTION_UNAUTHORIZED（跨租户：key 属主 ≠ 节点属主，或节点无属主） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE（事件键不符 / 未登记）/ ORCH_INTERVENTION_ALREADY_RESOLVED（已 escalated 或其他终态）/ ORCH_CHECKPOINT_FENCED（旧 attempt / 旧 token） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeGateController_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideGateApprovalDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateApprovalDecideResponseDto"];
+                };
+            };
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED（红档） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_CHECKPOINT_FENCED（旧 attempt/token）/ ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（过期单、未登记闸门） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeGateController_deliver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliverWaitEventDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitEventDeliverResponseDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE（事件键不符 / 未登记）/ ORCH_INTERVENTION_ALREADY_RESOLVED（已 escalated）/ ORCH_CHECKPOINT_FENCED（旧 attempt/token） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     CheckpointController_commit: {
         parameters: {
             query?: never;
@@ -25504,6 +25819,30 @@ export interface operations {
             };
         };
     };
+    OrchestrationInterventionController_listPendingEscalations: {
+        parameters: {
+            query?: {
+                pageSize?: Record<string, never>;
+                page?: Record<string, never>;
+                /** @description 按 run 过滤（UUID 形状；省略 = 全部 run） */
+                runId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EscalationPendingPageDto"];
+                };
+            };
+        };
+    };
     OrchestrationInterventionController_cancel: {
         parameters: {
             query?: never;
@@ -25527,6 +25866,37 @@ export interface operations {
                 content?: never;
             };
             /** @description RESOURCE_LEASE_FENCED / ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_disposeEscalation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EscalationDispositionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE（escalation_not_escalated / escalation_race_lost / escalation_run_not_dispatchable） / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED */
             409: {
                 headers: {
                     [name: string]: unknown;

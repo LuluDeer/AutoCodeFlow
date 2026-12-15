@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 472 个操作，覆盖 407 个路径。
+共 477 个操作，覆盖 412 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1997,6 +1997,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/orchestration-graphs/{id}/edges` | 向编排图追加一条边（同事务 advisory lock + 环检测） |
 | POST | `/orchestration-graphs/{id}/nodes` | 向编排图追加一个节点 |
 | POST | `/orchestration-graphs/{id}/runs` | 按图启动一次 run（幂等键命中原样返回） |
+| POST | `/orchestration-node-gates/{nodeRunId}/approval` | 人工处置 human_approval 节点（allow ⇒ succeeded / deny ⇒ failed；重复同向处置幂等） |
+| POST | `/orchestration-node-gates/{nodeRunId}/event` | 上报 wait_event 事件（命中登记键 ⇒ succeeded 并落载荷；重复同键事件幂等） |
+| POST | `/orchestration-node-gates/machine/{nodeRunId}/event` | 机器面上报 wait_event 事件（API Key）：命中登记键 ⇒ succeeded 并落载荷；重复同键幂等，跨租户 403，已终态 409 |
 | POST | `/orchestration-node-runs/{id}/checkpoints` | 提交 agent 节点检查点（ADR-049 唯一写入口） |
 | GET | `/orchestration-node-runs/{id}/checkpoints/latest` | 读节点已提交的最大 seq 检查点 |
 | POST | `/orchestration-node-runs/{id}/claim` | 抢占节点（仅 created→queued，冲突 409 ORCH_NODE_NOT_RUNNABLE） |
@@ -2010,7 +2013,9 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | GET | `/orchestration-runs/{id}/trace` | 按 traceId 查跨 run 的 span（P4-A 只读不写） |
 | POST | `/orchestration-sweeps/budget-reclaim` | 手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖） |
 | POST | `/orchestration-sweeps/dispatch` | 手动扫一轮 queued 节点派发（与 cron 同一实现，参数不可覆盖） |
+| GET | `/orchestration/escalations/pending` | 升级待处置视图：escalated 节点列表与计数（含 sla_at、已升级时长） |
 | POST | `/orchestration/nodes/{nodeRunId}/cancel` | 取消节点与 fork 子树：旧 holder 被 fencing，释放预留 |
+| POST | `/orchestration/nodes/{nodeRunId}/escalation-disposition` | 升级处置：takeover（人接手）/ cancel（强制收口）/ resume（判定安全后恢复） |
 | POST | `/orchestration/nodes/{nodeRunId}/fork` | 四层快照校验 + 预算逐层预留 + 子分支整批创建 |
 | POST | `/orchestration/nodes/{nodeRunId}/pause` | 暂停单个节点：仅该节点置 blocked（run 置 paused），并释放其租约 |
 | POST | `/orchestration/nodes/{nodeRunId}/reassign` | 改派：重算授权收窄；同/更低权限，跨级提权 409 |

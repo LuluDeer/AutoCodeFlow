@@ -4,9 +4,12 @@ import { DataSource } from "typeorm";
 
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../../common/utils/cron-guard.util";
+import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
 import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
 import { rowsOf } from "../join/orchestration-shared.util";
+import { OrchestrationEscalationNotifierService } from "../intervention/orchestration-escalation-notifier.service";
 import { AgentNodeCompletionService } from "./agent-node-completion.service";
+import { reconcileDecidedGates } from "./gate-reconcile-support.util";
 import type {
   NodeReconcileSweepOptions,
   NodeReconcileSweepResult,
@@ -81,12 +84,30 @@ interface RunningNodeRow {
 export class OrchestrationNodeReconcilerService {
   private readonly logger = new Logger(OrchestrationNodeReconcilerService.name);
 
+  /**
+   * 闸门自愈的预算桩：手工装配（只装部分 provider 的单测/集成）可能没有预算服务。
+   * 生产 DI 恒注入；缺失时收口照样落终态，那笔预留由
+   * `OrchestrationBudgetReclaimSweepService` 回收（已提交的终态事实不回滚）。
+   */
+  private static readonly NO_BUDGET = {
+    settle: () => Promise.resolve(undefined),
+    release: () => Promise.resolve(undefined),
+  } as unknown as Pick<EmployeeBudgetService, "settle" | "release">;
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly completion: AgentNodeCompletionService,
     private readonly leases: EmployeeLeaseService,
     @Optional()
     private readonly leaderGate: LeaderGateService | null = null,
+    @Optional()
+    private readonly budget: EmployeeBudgetService | null = null,
+    /**
+     * 升级待处置通知（P4-E 接线）：缺失时升级照旧落库，只是没人被叫醒
+     * （手工装配的单测/集成是合法形态，与 `leaderGate` / `budget` 同款）。
+     */
+    @Optional()
+    private readonly escalationNotifier: OrchestrationEscalationNotifierService | null = null,
   ) {}
 
   /** 每 2 分钟一拍：对账 + 续租（相对 300s TTL 与 30min 会话窗口足够密）。 */
@@ -101,7 +122,8 @@ export class OrchestrationNodeReconcilerService {
   /**
    * 扫一轮 running 节点。
    *
-   * 三类处置（顺序即语义：先按会话状态收敛，再补「从未绑定」的失败，最后续租）：
+   * 四条处置（顺序即语义：SLA 升级 → script/sop 执行行 → 闸门自愈 → 会话状态
+   * 收敛/续租）：
    *   · 已绑定会话 ⇒ `reconcile`（终态回写 / 审批等待 / 无操作）；
    *   · 未绑定且超过宽限 ⇒ `failTransport(TRANSPORT_SETUP_FAILED)`；
    *   · 节点仍 running 且租约进入续租窗口 ⇒ `renew`。
@@ -132,6 +154,11 @@ export class OrchestrationNodeReconcilerService {
     // P4-D T2：script/sop 的候选集合与 agent 节点不相交（见扫描 SQL 头注），
     // 先跑这一支——它们的判定事实源是 task_executions，不涉及会话状态。
     await this.reconcileScriptSopNodes(now, limit, result);
+
+    // P4-E：闸门节点（human_approval / wait_event）的「决定已落库、节点仍 running」
+    // 自愈。候选集与上面三条**刻意分开**（见 gate-reconcile-support.util.ts 头注）：
+    // 它认的是「决定已终态」，不是「载体在途 / 期限已过」。
+    await this.reconcileGateNodes(now, limit, result);
 
     const rows = rowsOf<RunningNodeRow>(
       await this.dataSource.query(SELECT_RUNNING_NODES_SQL, [limit]),
@@ -241,6 +268,15 @@ export class OrchestrationNodeReconcilerService {
           `Orchestration node ${nodeRunId} escalated: SLA breached at ` +
             `${escalated.slaAt} (breachedAt=${now.toISOString()})`,
         );
+        // 升级落库之后才通知：通知服务自身 fail-open（不抛），坏了也不回滚升级。
+        // 同一 node_run + attempt 的重复升级由服务侧的 result 判据去重。
+        await this.escalationNotifier?.notifyEscalation({
+          nodeRunId,
+          runId: String(row.runId),
+          attempt: Number(row.attempt),
+          slaAt: escalated.slaAt,
+          breachedAt: now,
+        });
       } catch (err: unknown) {
         result.failed.push({
           nodeRunId,
@@ -354,6 +390,54 @@ export class OrchestrationNodeReconcilerService {
             `${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    }
+  }
+
+  /**
+   * P4-E · 闸门节点的自愈收口（decided-but-running / delivered-but-running）。
+   *
+   * 与其它三条扫描的**唯一**交集是「都只碰 running 节点」；判据完全不同：
+   *   · 这里要求「收口的决定已经落库」（审批单 decided/applied、事件投递回执
+   *     delivered），节点却还是 running ⇒ 没有任何人还会来收口；
+   *   · 收口本身走 `finalizeGateNode`——与人工处置逐字同语义，不复制终态 SQL。
+   *
+   * 整条扫描各自 try/catch（连同 `reconcileDecidedGates` 内部的逐节点 try）：
+   * 自愈出问题时其余三条扫描照常完成。
+   */
+  private async reconcileGateNodes(
+    now: Date,
+    limit: number,
+    result: NodeReconcileSweepResult,
+  ): Promise<void> {
+    try {
+      const sweep = await reconcileDecidedGates(
+        {
+          dataSource: this.dataSource,
+          budget: this.budget ?? OrchestrationNodeReconcilerService.NO_BUDGET,
+          leases: this.leases,
+          warn: (message: string) => this.logger.warn(message),
+        },
+        { limit, now },
+      );
+      result.scanned += sweep.scanned;
+      result.skipped += sweep.skipped;
+      for (const healed of sweep.healed) {
+        result.reconciled.push({
+          nodeRunId: healed.nodeRunId,
+          action: healed.nodeState === "succeeded" ? "succeeded" : "failed",
+        });
+      }
+      for (const failed of sweep.failed) {
+        result.failed.push({
+          nodeRunId: failed.nodeRunId,
+          reason: failed.reason,
+        });
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Orchestration gate self-heal pass failed: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 

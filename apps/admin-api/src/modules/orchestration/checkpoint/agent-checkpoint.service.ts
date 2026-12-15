@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
@@ -11,6 +11,7 @@ import {
 } from "../../employee/lease/lease.util";
 import { CHECKPOINT_KINDS } from "../entities/agent-checkpoint.entity";
 import type { CommitCheckpointDto } from "./dto/checkpoint.dto";
+import { OrchestrationEscalationNotifierService } from "../intervention/orchestration-escalation-notifier.service";
 
 /** P4-B 检查点结果读面（只含脱敏事实，cursor 为恢复所需结构化游标）。 */
 export interface AgentCheckpointDto {
@@ -284,7 +285,15 @@ function leaseResourceKeys(
  */
 @Injectable()
 export class AgentCheckpointService {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    /**
+     * P4-E：fail-closed 把节点升级到人处置之后叫醒值班人。
+     * 手工装配（只 new 一个带 DataSource 的实例）仍合法——缺失即不通知。
+     */
+    @Optional()
+    private readonly escalationNotifier: OrchestrationEscalationNotifierService | null = null,
+  ) {}
 
   async commit(dto: CommitCheckpointDto): Promise<AgentCheckpointDto> {
     const runId = requireUuid(dto.runId, "runId");
@@ -453,6 +462,7 @@ export class AgentCheckpointService {
     const fail = async (
       reason: RecoveryFailureReason,
       state: "blocked" | "escalated" = "escalated",
+      runId = "",
     ): Promise<RecoverCheckpointResult> => {
       await this.dataSource.query(FAIL_CLOSED_SQL, [nodeRunId, state]);
       const rows = unwrapQueryRows<{ sla_at: string | Date }>(
@@ -461,16 +471,29 @@ export class AgentCheckpointService {
           [nodeRunId],
         ),
       );
+      const slaAt =
+        rows[0]?.sla_at instanceof Date
+          ? rows[0].sla_at.toISOString()
+          : new Date(String(rows[0]?.sla_at ?? Date.now())).toISOString();
+      // P4-E：升级事实已落库，再叫醒值班人。通知服务自身 fail-open（不抛、
+      // 不占位失败不阻断），所以这条 await 不会把 recover 的「永不抛」改坏；
+      // 同一 node_run + attempt 的重复升级由服务侧的 result 判据去重。
+      if (state === "escalated") {
+        await this.escalationNotifier?.notifyEscalation({
+          nodeRunId,
+          runId,
+          attempt,
+          slaAt,
+          breachedAt: new Date(),
+        });
+      }
       return {
         ok: false,
         reason,
         nodeRunId,
         attempt,
         state,
-        slaAt:
-          rows[0]?.sla_at instanceof Date
-            ? rows[0].sla_at.toISOString()
-            : new Date(String(rows[0]?.sla_at ?? Date.now())).toISOString(),
+        slaAt,
         checkpoint,
       };
     };
@@ -482,6 +505,9 @@ export class AgentCheckpointService {
     )[0];
     if (!nodeRun) return fail("NODE_RUN_NOT_FOUND");
     if (Number(nodeRun.attempt) !== attempt) return fail("ATTEMPT_MISMATCH");
+    // 已知 run 的失败分支把 runId 带进通知载荷（未知时退回待处置视图）。
+    const failEscalated = (reason: RecoveryFailureReason) =>
+      fail(reason, "escalated", nodeRun.run_id);
 
     const agentRuns = unwrapQueryRows<AgentRunRow>(
       await this.dataSource.query(
@@ -505,27 +531,29 @@ export class AgentCheckpointService {
       (lease.holder_run_id !== nodeRunId &&
         lease.holder_run_id !== checkpoint.runId)
     ) {
-      return fail("LEASE_NOT_FOUND");
+      return failEscalated("LEASE_NOT_FOUND");
     }
     if (
       !tokenMatches(lease.fencing_token, expected) ||
       !tokenMatches(checkpoint.leaseFencingToken, expected)
     ) {
-      return fail("LEASE_FENCED");
+      return failEscalated("LEASE_FENCED");
     }
 
     const budgetId = nodeRun.budget_allocation_id;
     const frozenRu = checkpoint.budgetReservedRu;
-    if (!budgetId || frozenRu === null) return fail("BUDGET_NOT_FOUND");
+    if (!budgetId || frozenRu === null)
+      return failEscalated("BUDGET_NOT_FOUND");
     const budgetRows = unwrapQueryRows<BudgetRow>(
       await this.dataSource.query(SELECT_BUDGET_SQL, [budgetId]),
     );
-    if (budgetRows.length === 0) return fail("BUDGET_NOT_FOUND");
+    if (budgetRows.length === 0) return failEscalated("BUDGET_NOT_FOUND");
     if (ruUnits(budgetRows[0].reserved) < ruUnits(frozenRu)) {
-      return fail("BUDGET_INSUFFICIENT");
+      return failEscalated("BUDGET_INSUFFICIENT");
     }
 
-    if (!isCursorObject(checkpoint.cursor)) return fail("CURSOR_INVALID");
+    if (!isCursorObject(checkpoint.cursor))
+      return failEscalated("CURSOR_INVALID");
 
     return {
       ok: true,

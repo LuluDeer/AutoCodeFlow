@@ -22,10 +22,15 @@ export const SLA_MS = 30 * 60 * 1000;
 /** 无 fencing 轮转的 owner 动作（cancel 的 token 校验走单独的 lease 判定）。 */
 export const OWNER_ACTIONS = ["pause", "retry", "resume", "cancel"];
 
+/**
+ * 节点实例事实行。`sla_at` 也在这里取：升级处置要把「违约时刻」写进审计 span
+ * （`escalated` 按 DDL 恒有 `sla_at`），另起一条查询只为读一列不划算，且同一行
+ * 两处取数会在并发处置时读到不同快照。
+ */
 export const SELECT_NODE_RUN_SQL = `
   SELECT "id","run_id","node_id","state","attempt","assigned_employee_id",
          "assigned_clone_id","owner_user_id","result","dedupe_key",
-         "budget_allocation_id","input_snapshot"
+         "budget_allocation_id","input_snapshot","sla_at"
     FROM "orchestration_node_run" WHERE "id" = $1::uuid
 `;
 
@@ -164,6 +169,8 @@ export interface NodeRunRow {
   budget_allocation_id: string | null;
   input_snapshot: Record<string, unknown> | null;
   dedupe_key: string;
+  /** 实例的 SLA 到期时刻（`blocked`/`escalated` 按 DDL 恒非空）。 */
+  sla_at?: string | null;
 }
 
 export interface RunRow {

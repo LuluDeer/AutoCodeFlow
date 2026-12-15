@@ -177,6 +177,17 @@ export interface ResolveErrorTextOptions {
   /** 按 HTTP status 映射的本地化文案；未命中时走 fallback。 */
   statusMessage?: string;
   fallback: string;
+  /**
+   * 让 `statusMessage` 压过 `errorCode` 词条。
+   *
+   * 默认顺序是「errorCode 词条 → status 文案」（码更具体）。但闸门那条路相反：
+   * `ORCH_NODE_NOT_RUNNABLE` 是一个被十几种原因复用的**大类码**，它的词条
+   * （「编排节点当前状态不可运行」）会把 409 真正想说的「事件键不符 / 旧 attempt
+   * / 已终态」全盖住——2026-12-15 L4 真栈实测：错事件键时用户只看到大类码文案，
+   * `params.reason=ORCH_WAIT_EVENT_KEY_MISMATCH` 无从得知。这类「码对但话不对」
+   * 的调用方因此可以显式要求用 status 文案。
+   */
+  preferStatusMessage?: boolean;
 }
 
 /**
@@ -190,7 +201,9 @@ export interface ResolveErrorTextOptions {
  */
 export function resolveErrorText(err: unknown, options: ResolveErrorTextOptions): string {
   const localized = localizedErrorCode(err);
-  if (localized) return localized;
+  if (localized && !(options.preferStatusMessage && options.statusMessage)) {
+    return localized;
+  }
   const base = options.statusMessage || options.fallback;
   const serverMessage = rawErrorMessage(err);
   if (!serverMessage || serverMessage === base) return base;

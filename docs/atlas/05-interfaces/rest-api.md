@@ -1,8 +1,10 @@
 # REST 接口地图
 > 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-15 · 对应代码: apps/admin-api/src/modules/*（**70** 个 controller 文件，**53** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-15 · 对应代码: apps/admin-api/src/modules/*（**72** 个 controller 文件，**54** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 477 个操作 / 412 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -215,6 +217,8 @@ P4-A 只落图定义与 run 实例，不执行节点（节点运行时属 P4-B�
 | POST | `/orchestration/nodes/:nodeRunId/cancel` | JWT | 取消节点与 fork 子树：旧 holder fencing + 释放预留 |
 | POST | `/orchestration/nodes/:nodeRunId/pause` | JWT | 节点级暂停：仅该节点置 blocked（run 置 paused）+ 释放租约 |
 | POST | `/orchestration/runs/:runId/cancel` | JWT | 整 run 回收：全部在途节点 cancelled + 释放租约与预算切片 |
+| GET | `/orchestration/escalations/pending` | JWT | 升级待处置视图：escalated 节点列表 + 总数（含 `sla_at`、已升级时长），可按 `runId` 过滤 |
+| POST | `/orchestration/nodes/:nodeRunId/escalation-disposition` | JWT | 升级处置：`takeover`（人接手）/ `cancel`（强制收口）/ `resume`（判定安全后恢复）；红档只有 ADMIN |
 
 
 ## P4 预算回收维护面（orchestration-sweeps）
@@ -236,6 +240,18 @@ P4-B 只做节点状态机与检查点原子性，不接真实 LLM/执行器传�
 | POST | `/orchestration-node-runs/:id/complete` | JWT+ADMIN | 终态写入 + `node.end` span（幂等） |
 | POST | `/orchestration-node-runs/:id/checkpoints` | JWT+ADMIN | 提交检查点（与 node_run.checkpoint_seq 同事务） |
 | GET | `/orchestration-node-runs/:id/checkpoints/latest` | JWT | 已提交最大 seq 检查点 |
+
+## P4-D/E 闸门节点与人工/机器上报（orchestration-node-gates）
+
+三条「等外部事实」的节点（`human_approval` / `wait_event` / `merge_decision`）不执行代码，
+终态只由**处置动作**产生：审批单落 `employee_decision`，等待事实落 `agent_checkpoint`（`kind='await_approval'`），
+节点在等到事实前保持 `running`（SLA 到期由 sweep 转 `escalated`）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration-node-gates/:nodeRunId/approval` | JWT | 人工处置 `human_approval`：`allow` ⇒ succeeded / `deny` ⇒ failed；重复同向处置幂等；红档（`needs_human=true`）只有 ADMIN 能批，越权 403 零写入 |
+| POST | `/orchestration-node-gates/:nodeRunId/event` | JWT+ADMIN | 上报 `wait_event` 事件：命中登记键 ⇒ succeeded 并落载荷；重复同键幂等，键不符 / 已终态 409 |
+| POST | `/orchestration-node-gates/machine/:nodeRunId/event` | API Key（`acf_…`，manage 档） | 机器面（CI / 外部系统）上报同一事件；租户判定 = key 属主 == 节点属主，跨租户 403，已终态 409 |
 
 ## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
 

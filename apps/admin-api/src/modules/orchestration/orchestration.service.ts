@@ -419,6 +419,11 @@ export class OrchestrationService {
 
     const runId = randomUUID();
     const traceId = dto.traceId || randomUUID();
+    // 根 node_run 的 id 必须与 graph.start span 的 node_run_id 同源：span 表这一列
+    // 记的是**节点实例**（与 node.start / node.end 同口径）。历史上这里直接写了
+    // 节点定义 id（root.id），列是 uuid 且无 FK，于是静默存错——按 node_run_id
+    // 读 trace 时 graph.start 永远查不到（2026-12-15 L4 真栈实测）。
+    const rootNodeRunId = randomUUID();
     await this.dataSource.transaction(async (manager) => {
       await manager.insert(OrchestrationRun, {
         id: runId,
@@ -431,7 +436,7 @@ export class OrchestrationService {
         contextSnapshot: dto.contextSnapshot ?? {},
       });
       await manager.insert(OrchestrationNodeRun, {
-        id: randomUUID(),
+        id: rootNodeRunId,
         runId,
         nodeId: root.id,
         state: "created",
@@ -444,10 +449,10 @@ export class OrchestrationService {
       // graph.start 与 run + 根 node_run 同事务；span_id 由 run/root 决定，幂等。
       await writeTraceSpan(manager, {
         traceId,
-        spanId: traceSpanId("graph.start", runId, root.id, 1),
+        spanId: traceSpanId("graph.start", runId, rootNodeRunId, 1),
         kind: "graph.start",
         runId,
-        nodeRunId: root.id,
+        nodeRunId: rootNodeRunId,
         payload: {
           contextKeys: keyNames(dto.contextSnapshot ?? {}),
           graphVersion: dto.graphVersion,

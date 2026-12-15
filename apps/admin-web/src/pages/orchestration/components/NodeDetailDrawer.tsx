@@ -1,16 +1,24 @@
 /**
- * P4-C 节点详情抽屉。每个 node_run 按 state 显示人工干预动作面板（矩阵见
- * ../intervention）。blocked 同时给两样东西：可执行的 resume/cancel（节点级
- * 端点，pause 把节点落 blocked 之后用户唯一的闭环出口）与原来的「处理」深链；
- * escalated 仍只有深链——升级件的出口是人工处理流程，不做一键自动放行。
+ * P4-C/P4-E/P4-D 节点详情抽屉。每个 node_run 按 state 显示人工干预动作面板（矩阵见
+ * ../intervention）。三种「等人」的情形各有自己的入口：
+ *   · blocked：可执行的 resume/cancel（节点级端点，pause 之后用户唯一的闭环出口）
+ *     与「处理」深链；
+ *   · escalated（P4-E）：升级处置三动作（takeover/cancel/resume，走
+ *     escalation-disposition 端点）与同一深链。升级件在这里**从只读变成可动作**，
+ *     因为「已升级」如果没人能收口，就等于节点永远停在那 —— 但也没有一键放行：
+ *     每个动作都要理由、二次确认，且服务端会写审计行。
+ *   · 闸门（P4-D）：`human_approval` / `wait_event` 且仍在 running 时给
+ *     批准 / 拒绝 / 上报事件（判据与角色门控见 ../gates）。传输层在「在等」期间
+ *     刻意不改节点状态，所以 running 就是待处置；blocked / escalated 仍走上面两条。
  */
 import { useEffect, useState } from 'react';
-import { useT } from '../view';
+import { displayDuration, useT } from '../view';
 import type { GraphNode, NodeRun } from '../api';
 import { JoinPolicyLabel, RunStateLabel } from './Labels';
 import { isHandleableState, NODE_KIND_CLASS } from '../view';
-import { actionsForState } from '../intervention';
+import { actionsForState, ESCALATION_STATE, escalatedForMs } from '../intervention';
 import InterventionActions from './InterventionActions';
+import NodeGateActions from './NodeGateActions';
 import NodeRunCreate from './NodeRunCreate';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, SideDrawer } from './Ui';
@@ -110,6 +118,27 @@ export default function NodeDetailDrawer({
                     <div className="acf-orch-run-item__meta">
                       {run.assignedCloneId ?? '—'} · checkpoint {run.checkpointSeq} · {run.slaAt ?? '—'}
                     </div>
+                    {/* 「被看见」在抽屉里的那一份：违约时刻 + 已经等了多久。
+                        时长在渲染期按 result.slaBreachedAt 算，不缓存。 */}
+                    {run.state === ESCALATION_STATE ? (
+                      <div className="acf-orch-run-item__meta" data-testid="orch-escalation-age">
+                        {t('orch.escalation.label.slaAt')} {run.slaAt ?? '—'} ·{' '}
+                        {t('orch.escalation.label.escalatedFor')}{' '}
+                        {(() => {
+                          const age = escalatedForMs(run.result, run.slaAt, Date.now());
+                          return age === null ? '—' : displayDuration(age);
+                        })()}
+                      </div>
+                    ) : null}
+                    {/* 闸门节点的人工操作面（P4-D）：节点类型 + 仍在 running 才出现，
+                        否则组件自己返回 null。与下面的干预动作并列：pause 是「先拦住」，
+                        批准 / 上报事件才是「推进它」。 */}
+                    <NodeGateActions
+                      node={node}
+                      run={run}
+                      onRefetch={onActionDone}
+                      onError={onActionError}
+                    />
                     {handleable ? <TakeoverSkeleton run={run} hideState={hasActions} /> : null}
                     {handleable && !hasActions ? null : (
                       <InterventionActions

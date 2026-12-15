@@ -16,6 +16,7 @@ import { getOrchestrationApi, httpStatus, resolveErrorText, useT } from '../view
 import {
   actionsForState,
   buildInterventionPayload,
+  isEscalationDisposition,
   isReassign,
   newIdempotencyKey,
 } from '../intervention';
@@ -66,6 +67,25 @@ function effectText(action: InterventionAction, t: TFunction): string {
   }
 }
 
+/**
+ * 升级处置的副作用文案：与普通动作分开写，因为同一句「取消」对 running 与
+ * escalated 节点要说清不同的事（后者要交代「已违约多久、旧 holder 的租约会被
+ * 强制收回」）。刻意用**字面量** `t('...')` 而不是拼 key：仓库的 i18n 缺键守卫
+ * 对 `t(变量)` 会要求在基线里逐文件登记动态键，拼串没有收益、只有维护成本。
+ */
+function escalationEffectText(action: InterventionAction, t: TFunction): string {
+  switch (action) {
+    case 'takeover':
+      return t('orch.escalation.effect.takeover');
+    case 'cancel':
+      return t('orch.escalation.effect.cancel');
+    case 'resume':
+      return t('orch.escalation.effect.resume');
+    default:
+      return t('orch.intervention.readonly');
+  }
+}
+
 export default function InterventionActions({ run, onRefetch, onError }: InterventionActionsProps) {
   const t = useT();
   const actions = actionsForState(run.state);
@@ -113,7 +133,12 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
       const api = await getOrchestrationApi();
       // R14：pause 也走节点级端点，精确只暂停抽屉里这个节点（run 级 pause
       // 会把整 run 在途节点全部置 blocked，从单节点抽屉点它会误伤兄弟节点）。
-      await api.nodeAction(run.id, pending, payload);
+      // P4-E：escalated 节点走**升级处置**端点（租约口径不同，见 ../intervention）。
+      if (isEscalationDisposition(run.state, pending)) {
+        await api.disposeEscalation(run.id, pending, payload);
+      } else {
+        await api.nodeAction(run.id, pending, payload);
+      }
       setBusy(false);
       close();
       onRefetch();
@@ -136,8 +161,11 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
     }
   };
 
+  const escalation = pending !== null && isEscalationDisposition(run.state, pending);
   const needsTarget = pending !== null && isReassign(pending);
-  const needsToken = pending !== null && pending !== 'pause';
+  // 升级处置**不要求**旧 holder 的 token（那是升级场景里没人能知道的东西）；
+  // 服务端只在调用方主动填了 token 时才强校验，所以这里对 escalated 隐藏该输入。
+  const needsToken = pending !== null && pending !== 'pause' && !escalation;
   const canSubmit =
     pending !== null &&
     reason.trim().length > 0 &&
@@ -182,7 +210,7 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
         {pending !== null ? (
           <>
             <p className="acf-orch-field__hint" data-testid="orch-intervention-effect">
-              {effectText(pending, t)}
+              {escalation ? escalationEffectText(pending, t) : effectText(pending, t)}
             </p>
             <div className="acf-orch-field">
               <label htmlFor="orch-intervention-reason">{t('orch.intervention.reason.label')}</label>

@@ -8,6 +8,7 @@ import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { CreateGraphPayload, GraphRow } from './api';
 import { useT, displayTime, errText, getOrchestrationApi, isForbidden } from './view';
+import EscalationPendingPanel from './components/EscalationPendingPanel';
 import { EmptyHint, ErrorBlock, ModalDialog, Skeleton } from './components/Ui';
 import './orchestration.css';
 
@@ -139,6 +140,9 @@ export default function OrchestrationGraphsPage() {
           </button>
         </div>
       </header>
+
+      {/* P4-E：升级待处置（只读辅助视图，失败或后端无此路由时不渲染）。 */}
+      <EscalationPendingPanel />
 
       {error ? (
         <ErrorBlock

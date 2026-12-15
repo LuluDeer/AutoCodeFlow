@@ -1,9 +1,11 @@
 /**
- * 人工接管入口骨架：只做深链与禁用态展示，不发起任何写请求。
+ * 人工处置深链：跳到对应 run 的运行详情（带着 nodeRunId），**本组件不发任何
+ * 写请求** —— 真正的动作在抽屉里的动作面板（blocked 的 resume/cancel、escalated
+ * 的 takeover/cancel/resume），那里有理由必填与二次确认。
  *
- * `hideState` 用于抽屉里 blocked 节点：调用方已在行首渲染过状态文案、并另给了
- * resume/cancel 动作，这里只保留「处理」深链 + 禁用态，避免同一抽屉里出现两遍
- * 状态标签。
+ * P4-E 之前这里还有「接管工具后续接入」的禁用占位与「只读骨架」提示。接管与升级
+ * 处置在 P4-E 已经落地，那句提示会直接说假话（抽屉里刚刚能执行写操作），故删除；
+ * `hideState` 仍保留：抽屉行首已经渲染了状态文案，骨架不该重复第二遍。
  */
 import { useNavigate } from 'react-router-dom';
 import { useT } from '../view';
@@ -19,7 +21,6 @@ export default function TakeoverSkeleton({
 }) {
   const t = useT();
   const navigate = useNavigate();
-  const disabledLabel = t('orch.takeover.disabled');
 
   return (
     <div className="acf-orch-takeover" data-testid="orch-takeover-skeleton">
@@ -38,16 +39,6 @@ export default function TakeoverSkeleton({
       >
         {t('orch.takeover.handle')}
       </button>
-      <button
-        type="button"
-        className="acf-btn"
-        disabled
-        data-testid="orch-takeover-disabled"
-        title={disabledLabel}
-      >
-        {disabledLabel}
-      </button>
-      <span className="acf-orch-takeover__hint">{t('orch.takeover.hint')}</span>
     </div>
   );
 }

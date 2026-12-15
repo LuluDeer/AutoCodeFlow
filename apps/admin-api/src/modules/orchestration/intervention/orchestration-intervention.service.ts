@@ -1,3 +1,4 @@
+// ALLOW: P4-E 升级待处置（disposeEscalation/listPendingEscalations）与计划任务并行改同一服务，新增约 200 非注释行；拆分需先抽干预动作矩阵，属独立重构任务，本轮只登记理由（2026-12-15 实测 1233 非注释行）。
 import { Injectable } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 
@@ -22,6 +23,27 @@ import {
   type RunResumeHandle,
   type RunResumeInput,
 } from "./dto/intervention.dto";
+import type {
+  EscalationDispositionHandle,
+  EscalationDispositionInput,
+  EscalationPendingPageDto,
+  EscalationPendingQueryDto,
+} from "./dto/intervention-escalation.dto";
+import {
+  ESCALATED_STATE,
+  ESCALATION_DISPOSED_EVENT,
+  ESCALATION_DISPOSITION_AFTER_STATE,
+  RESUME_ESCALATED_NODE_SQL,
+  RESUME_REQUIRED_RUN_STATES,
+  SELECT_PENDING_ESCALATIONS_SQL,
+  COUNT_PENDING_ESCALATIONS_SQL,
+  breachedAtOf,
+  escalatedForMsOf,
+  isEscalationDispositionAction,
+  isoTimestampOrNull,
+  toEscalationPendingItem,
+  type EscalationPendingRow,
+} from "./intervention-escalation.util";
 import {
   CANCEL_NODE_SQL,
   CANCEL_RUN_SQL,
@@ -68,6 +90,19 @@ import {
 } from "./intervention-sql.util";
 import { InterventionRunResume } from "./intervention-run-resume";
 import { InterventionSupport } from "./intervention-support";
+import {
+  gateCancelFacts,
+  gateCancelRationale,
+  gatePauseFacts,
+  gateResumeDeadline,
+  gateResumeFacts,
+  gateResumeSql,
+  loadGateNodeRef,
+  loadGateWaitFacts,
+  renewGateTicket,
+  supersedeGateTickets,
+  supersedeRunGateTickets,
+} from "./gate-intervention.util";
 
 /**
  * ADR-053 · pause/resume/retry/reassign/takeover/cancel 的授权、fencing、
@@ -128,6 +163,17 @@ export class OrchestrationInterventionService {
     await this.support.assertNoDuplicate(key);
     await this.support.authorize("pause", actor, nodeRun, binding);
 
+    // 闸门节点（human_approval / wait_event）的等待事实**必须原样留下**：审批单
+    // 仍是 proposed、等待检查点不删不改，resume 才能把它们重新变成可处置的。
+    // 这里只读一次快照写进 span，作为「暂停时确实还有待处置事实」的可核对证据。
+    const gate = await loadGateNodeRef(this.dataSource, nodeRun.id);
+    const gateWait = gate
+      ? await loadGateWaitFacts(this.dataSource, {
+          nodeRunId: nodeRun.id,
+          attempt: Number(nodeRun.attempt),
+        })
+      : null;
+
     const releasedLeaseIds = await this.support.releaseNodeLeases(nodeRun.id);
     const afterState = "blocked";
     try {
@@ -158,7 +204,11 @@ export class OrchestrationInterventionService {
           afterState,
           toEmployeeId: null,
           binding,
-          extra: { releasedLeaseIds, fencingRotated: false },
+          extra: {
+            releasedLeaseIds,
+            fencingRotated: false,
+            ...gatePauseFacts(gate, gateWait),
+          },
         });
       });
       return {
@@ -319,11 +369,21 @@ export class OrchestrationInterventionService {
       input?.expectedFencingToken,
     );
     const afterState = "queued";
+    // 闸门节点恢复时要把「等待事实」一起续期（见 gate-intervention.util.ts 文件头）：
+    // 通用 RESUME_NODE_SQL 会把 sla_at 置 NULL，而闸门重新派发不会重填它
+    // （登记幂等早退），留下「running 但永不超时」的节点；审批单的 sla_at 也会在
+    // 暂停窗口吃掉原期限后让 decide() 永远 409。两者都必须在这里续上。
+    const gate = await loadGateNodeRef(this.dataSource, nodeRun.id);
+    const deadline = gate ? gateResumeDeadline(gate) : null;
+    const resumeSql = gate ? gateResumeSql("blocked") : RESUME_NODE_SQL;
+    const resumeParams: unknown[] = gate
+      ? [nodeRun.id, deadline?.at.toISOString()]
+      : [nodeRun.id];
 
     try {
       return await this.dataSource.transaction(async (manager) => {
         const resumedRows = rowsOf<{ id: string }>(
-          await manager.query(RESUME_NODE_SQL, [nodeRun.id]),
+          await manager.query(resumeSql, resumeParams),
         );
         const runRows = rowsOf<{ id: string }>(
           await manager.query(RESUME_RUN_SQL, [runId]),
@@ -336,6 +396,17 @@ export class OrchestrationInterventionService {
             reason: "resume_not_paused",
           });
         }
+        const renewed =
+          gate && deadline
+            ? {
+                deadline,
+                ticketIds: await renewGateTicket(manager, {
+                  nodeRunId: nodeRun.id,
+                  attempt: Number(nodeRun.attempt),
+                  deadline: deadline.at,
+                }),
+              }
+            : null;
         const branches = await this.planResumeBranches(manager, runId, nodeRun);
         const record = await this.support.recordIntervention({
           manager,
@@ -354,6 +425,7 @@ export class OrchestrationInterventionService {
             resumedBranches: branches.resumed,
             skippedBranches: branches.skipped,
             budgetAllocationId: nodeRun.budget_allocation_id,
+            ...gateResumeFacts(gate, renewed),
           },
         });
         return {
@@ -412,6 +484,7 @@ export class OrchestrationInterventionService {
     let record: { handle: InterventionHandle };
     const cancelledBranches: string[] = [];
     const cancelledAgentRuns: string[] = [];
+    const supersededTickets: string[] = [];
     let cancelledRoot = false;
     try {
       record = await this.dataSource.transaction(async (manager) => {
@@ -447,6 +520,15 @@ export class OrchestrationInterventionService {
             }
           }
         }
+        // 闸门节点的待处置审批单必须随节点一起收口，否则那张 proposed 单会永远挂在
+        // 「待裁决」队列里。这份写**无条件执行**（含幂等重放）：历史遗留的挂单在同
+        // 节点下一次取消时自愈，而已收口的单因谓词 status='proposed' 零命中。
+        supersededTickets.push(
+          ...(await supersedeGateTickets(manager, {
+            nodeRunIds: [nodeRun.id, ...cancelledBranches],
+            rationale: gateCancelRationale(reason, actor.userId),
+          })),
+        );
         return this.support.recordIntervention({
           manager,
           action: "cancel",
@@ -464,6 +546,7 @@ export class OrchestrationInterventionService {
             subtreeSize: tree.length,
             cancelledBranches,
             cancelledAgentRuns,
+            ...gateCancelFacts(supersededTickets),
           },
         });
       });
@@ -528,6 +611,8 @@ export class OrchestrationInterventionService {
         });
       }
       await this.authorizeRun("cancel", actor, targets);
+      // 幂等分支恰恰最需要收口历史挂单：run 早已终态，但闸门节点上可能还留着一张
+      // proposed 审批单（旧路径取消时没有收口）。谓词 status='proposed' 保证零副作用。
       const recorded = await this.dataSource.transaction(async (manager) =>
         this.support.recordRunIntervention({
           manager,
@@ -543,6 +628,12 @@ export class OrchestrationInterventionService {
             cancelledAgentRuns: [],
             nodeCount: targets.length,
             idempotentRunCancel: true,
+            ...gateCancelFacts(
+              await supersedeRunGateTickets(manager, {
+                runId,
+                rationale: gateCancelRationale(reason, actor.userId),
+              }),
+            ),
           },
           idempotent: true,
         }),
@@ -581,6 +672,12 @@ export class OrchestrationInterventionService {
             reason: "run_not_cancellable",
           });
         }
+        // 同事务收口本 run 下所有已取消节点上的待处置闸门审批单（节点级 cancel 的
+        // 同一件事，只是集合按 run 取）。
+        const supersededTickets = await supersedeRunGateTickets(manager, {
+          runId,
+          rationale: gateCancelRationale(reason, actor.userId),
+        });
         const record = await this.support.recordRunIntervention({
           manager,
           action: "cancel",
@@ -594,6 +691,7 @@ export class OrchestrationInterventionService {
             cancelledNodeRunIds,
             cancelledAgentRuns,
             nodeCount: targets.length,
+            ...gateCancelFacts(supersededTickets),
           },
         });
         return {
@@ -619,6 +717,307 @@ export class OrchestrationInterventionService {
       cancelledAgentRuns: recorded.cancelledAgentRuns,
       releasedRu: released.releasedRu,
       releasedLeaseIds: released.releasedLeaseIds,
+    };
+  }
+
+  /**
+   * 升级处置：把停在 `escalated` 的节点收口成人能继续的世界。
+   *
+   * 三个动作都是**既有词表里的词**（词表闭集不可改，本批零迁移），语义映射写在
+   * `intervention-escalation.util.ts` 文件头：takeover→taken_over（人接手）、
+   * cancel→cancelled（强制收口）、resume→queued（判定安全后放回派发队列）。
+   * 既没有「一键 escalated→succeeded」，也没有超时自动重试的旁路。
+   *
+   * 为什么单独一条写路径而不是复用 `cancel()`/`takeover()`：
+   *   · 通用路径对 active 租约**强制**要求调用方给出持有者 token，而升级场景的
+   *     前提就是「持有者沉默、现场没人知道那个 token」——照搬会让节点永远收不了口
+   *     （这正是本切片要修的缺陷）；这里改成「用租约行自己的 token 释放」，
+   *     与 `cancelRun` 已论证过的口径一致；
+   *   · 通用路径的审计 extra 无法承载升级事实（sla_at / breachedAt / 已升级时长），
+   *     而这三项是「留痕」要求的正文。
+   *
+   * 顺序是刻意的：全部校验（幂等键 / 授权 / 状态 / token）都在任何写之前，因此
+   * 403 / 409 都是**零写入**；状态写与审计行同事务；租约释放与预算 release 在
+   * 事务之后（它们各有自己的事务，见 `InterventionSupport` 的注释）。
+   */
+  async disposeEscalation(
+    input: EscalationDispositionInput,
+  ): Promise<EscalationDispositionHandle> {
+    const action = input?.action;
+    if (!isEscalationDispositionAction(action)) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail:
+          "action 必须是 takeover / cancel / resume 之一（既有动作词的子集）",
+      });
+    }
+    const reason = requireText(input?.reason, "reason");
+    const key = requireText(input?.idempotencyKey, "idempotencyKey");
+    const actor = this.requireActor(input?.actor);
+
+    const nodeRun = await this.loadNodeRun(input?.runId, input?.nodeRunId);
+    const run = await this.loadRun(nodeRun.run_id);
+    const binding = await this.loadBinding(nodeRun.node_id);
+
+    await this.support.assertNoDuplicate(key);
+    await this.support.authorize(action, actor, nodeRun, binding);
+
+    if (nodeRun.state !== ESCALATED_STATE) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        nodeRunId: nodeRun.id,
+        state: nodeRun.state,
+        reason: "escalation_not_escalated",
+      });
+    }
+
+    const now = new Date();
+    const breachedAt = breachedAtOf(nodeRun.result);
+    const escalatedForMs = escalatedForMsOf(
+      nodeRun.result,
+      nodeRun.sla_at,
+      now,
+    );
+
+    if (action === "resume") {
+      // 安全判据（util 文件头）：run 还必须可被派发，且预算预留仍在位。
+      // 少了任何一条，放回 queued 只会得到「有状态无租约/无预算」的半态。
+      if (!RESUME_REQUIRED_RUN_STATES.includes(run.state)) {
+        throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+          nodeRunId: nodeRun.id,
+          runState: run.state,
+          reason: "escalation_run_not_dispatchable",
+        });
+      }
+      if (nodeRun.budget_allocation_id) {
+        const reserved = rowsOf<{ id: string }>(
+          await this.dataSource.query(SELECT_BUDGET_RESERVED_SQL, [
+            nodeRun.budget_allocation_id,
+          ]),
+        );
+        if (reserved.length === 0) {
+          throw new AppError(ErrorCode.ORCH_BUDGET_REQUIRED, {
+            nodeRunId: nodeRun.id,
+            budgetAllocationId: nodeRun.budget_allocation_id,
+          });
+        }
+      }
+    }
+
+    await this.assertDispositionToken(nodeRun.id, input?.expectedFencingToken);
+    const releasedLeaseIds = await this.support.releaseNodeLeases(nodeRun.id);
+    await this.assertEscalatedLeaseReleased(nodeRun.id);
+
+    let rotated: { leaseId: string; token: string } | null = null;
+    const afterState = ESCALATION_DISPOSITION_AFTER_STATE[action];
+    const tree =
+      action === "cancel" ? await this.loadCancelTree(nodeRun.id) : [];
+    const cancelledBranches: string[] = [];
+    const cancelledAgentRuns: string[] = [];
+    // 升级处置同样要照顾闸门的等待事实：cancel 收口审批单、resume 续期。理由与
+    // resume() / cancel() 完全相同——RESUME_ESCALATED_NODE_SQL 也会把 sla_at 置
+    // NULL，而对一个 escalated 的闸门来说 NULL 就是「以后再也不升级」。
+    const escalatedGate = await loadGateNodeRef(this.dataSource, nodeRun.id);
+    const escalatedDeadline = escalatedGate
+      ? gateResumeDeadline(escalatedGate)
+      : null;
+    let cancelledRoot = false;
+
+    let recorded: {
+      handle: InterventionHandle;
+      branches?: { resumed: string[]; skipped: string[] };
+    };
+    try {
+      // resume 的租约**在事务外**取（lease 服务自带事务）；失败要能补偿。
+      if (action === "resume") {
+        rotated = await this.acquireDispositionLease(nodeRun.id);
+      }
+      recorded = await this.dataSource.transaction(async (manager) => {
+        const moved = rowsOf<{ id: string }>(
+          await manager.query(
+            action === "takeover"
+              ? UPDATE_TAKEOVER_SQL
+              : action === "resume"
+                ? escalatedGate
+                  ? gateResumeSql("escalated")
+                  : RESUME_ESCALATED_NODE_SQL
+                : CANCEL_NODE_SQL,
+            action === "resume" && escalatedGate
+              ? [nodeRun.id, escalatedDeadline?.at.toISOString()]
+              : [nodeRun.id],
+          ),
+        );
+        if (moved.length === 0) {
+          // 并发第二个处置在这里 0 行 ⇒ 409（只有一个处置能生效）。
+          throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+            nodeRunId: nodeRun.id,
+            state: nodeRun.state,
+            afterState,
+            reason: "escalation_race_lost",
+          });
+        }
+        if (action === "cancel") {
+          cancelledRoot = true;
+          cancelledAgentRuns.push(
+            ...(await this.support.cancelAgentRuns(manager, nodeRun.id)),
+          );
+          for (const branch of tree) {
+            if (
+              (NODE_TERMINAL_STATES as readonly string[]).includes(branch.state)
+            ) {
+              continue;
+            }
+            const rows = rowsOf<{ id: string }>(
+              await manager.query(CANCEL_NODE_SQL, [branch.id]),
+            );
+            if (rows.length === 0) continue;
+            cancelledBranches.push(branch.id);
+            cancelledAgentRuns.push(
+              ...(await this.support.cancelAgentRuns(manager, branch.id)),
+            );
+          }
+        }
+        // cancel ⇒ 同事务收口本节点（及被连带取消的分支）上的待处置闸门审批单。
+        const supersededTickets =
+          action === "cancel"
+            ? await supersedeGateTickets(manager, {
+                nodeRunIds: [nodeRun.id, ...cancelledBranches],
+                rationale: gateCancelRationale(reason, actor.userId),
+              })
+            : [];
+        // resume ⇒ 与节点同事务续期待处置审批单（否则暂停/升级窗口一过就判不掉）。
+        const renewedTickets =
+          action === "resume" && escalatedGate && escalatedDeadline
+            ? await renewGateTicket(manager, {
+                nodeRunId: nodeRun.id,
+                attempt: Number(nodeRun.attempt),
+                deadline: escalatedDeadline.at,
+              })
+            : null;
+        const branches =
+          action === "resume"
+            ? await this.planResumeBranches(manager, run.id, nodeRun)
+            : undefined;
+        const record = await this.support.recordIntervention({
+          manager,
+          action,
+          run,
+          nodeRun,
+          key,
+          reason,
+          actor,
+          beforeState: ESCALATED_STATE,
+          afterState,
+          toEmployeeId:
+            action === "takeover" ? (actor.employeeId ?? null) : null,
+          binding,
+          extra: {
+            event: ESCALATION_DISPOSED_EVENT,
+            disposition: action,
+            slaAt: isoTimestampOrNull(nodeRun.sla_at),
+            breachedAt,
+            escalatedForMs,
+            releasedLeaseIds,
+            fencingRotated: action === "resume",
+            ...(branches
+              ? {
+                  resumedBranches: branches.resumed,
+                  skippedBranches: branches.skipped,
+                }
+              : {}),
+            ...(action === "cancel"
+              ? {
+                  subtreeSize: tree.length,
+                  cancelledBranches,
+                  cancelledAgentRuns,
+                  ...gateCancelFacts(supersededTickets),
+                }
+              : {}),
+            ...(action === "resume"
+              ? gateResumeFacts(
+                  escalatedGate,
+                  renewedTickets && escalatedDeadline
+                    ? { deadline: escalatedDeadline, ticketIds: renewedTickets }
+                    : null,
+                )
+              : {}),
+          },
+        });
+        return { handle: record.handle, branches };
+      });
+    } catch (err) {
+      await this.compensateLease(rotated, err);
+      await this.support.raiseRacedDuplicate(key, err);
+      throw err;
+    }
+
+    const released =
+      action === "cancel"
+        ? await this.support.releaseSubtree([
+            { row: nodeRun, cancelled: cancelledRoot },
+            ...tree.map((branch) => ({
+              row: branch,
+              cancelled: cancelledBranches.includes(branch.id),
+            })),
+          ])
+        : { releasedRu: [], releasedLeaseIds: [] };
+
+    return {
+      ...recorded.handle,
+      action,
+      breachedAt,
+      escalatedForMs,
+      slaAt: isoTimestampOrNull(nodeRun.sla_at),
+      fencingToken: rotated?.token ?? null,
+      // 升级节点自身那条租约一定被强制释放过：三个动作都如实回报（不只是 cancel）。
+      releasedLeaseIds: [...releasedLeaseIds, ...released.releasedLeaseIds],
+      ...(recorded.branches
+        ? {
+            branches: recorded.branches,
+            resumedNodeRunIds: [nodeRun.id],
+          }
+        : {}),
+      ...(action === "cancel"
+        ? {
+            cancelledBranches,
+            cancelledAgentRuns,
+            releasedRu: released.releasedRu,
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * 升级待处置视图：`escalated` 节点列表 + 总数（同谓词），带 `sla_at` 与已升级时长。
+   *
+   * 「被看见」的最小实现：值班人不需要先猜哪个 run 有问题，一次查询就能拿到
+   * 「还有哪些节点在等人、等了多久」。计数与列表共用同一份 WHERE（两个常量同源），
+   * 避免「计数说有 3 条、列表只给 2 条」。
+   *
+   * 只读：不写任何行、不改状态、不发通知 —— 这个端点不是「自动重试」的入口。
+   */
+  async listPendingEscalations(
+    query: EscalationPendingQueryDto,
+    now: Date = new Date(),
+  ): Promise<EscalationPendingPageDto> {
+    const pageSize = clampInt(query?.pageSize, 20, 1, 100);
+    const page = clampInt(query?.page, 1, 1, 100);
+    const runId = query?.runId ? requireUuid(query.runId, "runId") : null;
+
+    const rows = rowsOf<EscalationPendingRow>(
+      await this.dataSource.query(SELECT_PENDING_ESCALATIONS_SQL, [
+        runId,
+        pageSize,
+        (page - 1) * pageSize,
+      ]),
+    );
+    const totalRow = this.support.one<{ total: number | string }>(
+      await this.dataSource.query(COUNT_PENDING_ESCALATIONS_SQL, [runId]),
+    );
+
+    return {
+      data: rows.map((row) => toEscalationPendingItem(row, now)),
+      total: Number(totalRow?.total ?? 0),
+      page,
+      pageSize,
     };
   }
 
@@ -693,6 +1092,91 @@ export class OrchestrationInterventionService {
         resourceKey,
       });
     }
+  }
+
+  /**
+   * 升级处置的 token 口径：**调用方给了就强校验，没给就跳过**。
+   *
+   * 与通用动作相反（那边 active 租约下不给 token 必 409），理由是升级场景的现场
+   * 事实：发出 SLA 违约信号的是「沉默的 holder」，值班人不可能持有它的 token。
+   * 但只要调用方**主动**给了一个 token，就必须与当前租约一致：
+   *   · 给了一个对不上的（别人的旧 token / 手抄错）⇒ 409 零写入；
+   *   · 给了一个连租约行都不存在的旧 token（沙发上的历史值）⇒ 同样 409 ——
+   *     「旧 token 已失效」必须如实告诉调用方，不能因为省略校验而假装它是有效的。
+   */
+  private async assertDispositionToken(
+    nodeRunId: string,
+    expectedToken: unknown,
+  ): Promise<void> {
+    const expected = tokenOf(expectedToken);
+    if (expected === null) return;
+    const resourceKey = `node:${nodeRunId}`;
+    const lease = this.support.one<{
+      id: string;
+      fencing_token: string | number;
+      expires_at?: string | Date | null;
+    }>(await this.dataSource.query(SELECT_LEASE_SQL, [resourceKey]));
+    if (!lease) {
+      throw new AppError(ErrorCode.RESOURCE_LEASE_FENCED, {
+        resourceKey,
+        expected,
+      });
+    }
+    const current = tokenOf(lease.fencing_token);
+    if (current === null || current !== expected) {
+      throw new AppError(ErrorCode.RESOURCE_LEASE_FENCED, {
+        leaseId: lease.id,
+        resourceKey,
+        expected,
+      });
+    }
+  }
+
+  /**
+   * 强制释放后的兜底：仍能读到 active 租约 ⇒ fail-closed 409。
+   *
+   * `releaseNodeLeases` 刻意只吞异常（TTL 兜底，见 `InterventionSupport`），但那
+   * 对**暂停**成立、对**处置**不成立：处置的结论是「人接手了/已取消/已放回队列」，
+   * 若旧 holder 还拿着未过期 token 续租，node.start 的租约闸就会让新任执行者
+   * 或重新派发拿不到租约。宁可在写之前 409（零写入，可重试），也不落一个
+   * 看起来成功、实际被别人占着租约的状态。
+   */
+  private async assertEscalatedLeaseReleased(nodeRunId: string): Promise<void> {
+    const resourceKey = `node:${nodeRunId}`;
+    const lease = this.support.one<{
+      id: string;
+      fencing_token: string | number;
+      expires_at?: string | Date | null;
+    }>(await this.dataSource.query(SELECT_LEASE_SQL, [resourceKey]));
+    if (!lease) return;
+    const expiresAt = new Date(String(lease.expires_at ?? ""));
+    if (
+      !Number.isFinite(expiresAt.getTime()) ||
+      expiresAt.getTime() <= Date.now()
+    ) {
+      return;
+    }
+    throw new AppError(ErrorCode.RESOURCE_LEASE_FENCED, {
+      leaseId: lease.id,
+      resourceKey,
+      reason: "escalation_lease_release_failed",
+    });
+  }
+
+  /**
+   * resume 的重新取租：holder 仍是 `node_run.id`（与 claim/rotateLease 同口径），
+   * 因此换发的是**新 token**（旧 holder 的 token 立刻失效）。
+   */
+  private async acquireDispositionLease(
+    nodeRunId: string,
+  ): Promise<{ leaseId: string; token: string }> {
+    const acquired = await this.leases.acquire(
+      `node:${nodeRunId}`,
+      nodeRunId,
+      LEASE_TTL_SECONDS,
+      "exclusive",
+    );
+    return { leaseId: acquired.id, token: String(acquired.fencingToken) };
   }
 
   private async apply(
@@ -987,4 +1471,19 @@ export class OrchestrationInterventionService {
       });
     }
   }
+}
+
+/** 查询参数收敛：缺省/越界一律夹到合法区间（DTO 已校验，这里只处理内部调用）。 */
+function clampInt(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(parsed)));
 }

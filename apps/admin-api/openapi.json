@@ -7793,6 +7793,10 @@
         ],
         "type": "object"
       },
+      "DecideGateApprovalDto": {
+        "properties": {},
+        "type": "object"
+      },
       "DecideWorkbenchApprovalDto": {
         "properties": {
           "decision": {
@@ -7826,6 +7830,10 @@
         "required": [
           "deleted"
         ],
+        "type": "object"
+      },
+      "DeliverWaitEventDto": {
+        "properties": {},
         "type": "object"
       },
       "DeployRequestDto": {
@@ -11057,6 +11065,166 @@
           "approvalPolicy",
           "status",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "EscalationDispositionBodyDto": {
+        "properties": {
+          "action": {
+            "description": "处置动作（既有六动作的子集）：takeover=人接手 / cancel=强制收口 / resume=判定安全后恢复",
+            "enum": [
+              "takeover",
+              "cancel",
+              "resume"
+            ],
+            "type": "string",
+            "x-i18n-en": "Disposition action (a subset of the existing six actions): takeover = a human takes over / cancel = force-close / resume = resume after judging it safe"
+          },
+          "expectedFencingToken": {
+            "description": "旧 holder 的 fencing token（接管/重试/改派必填）",
+            "type": "string",
+            "x-i18n-en": "Old holder's fencing token (required for takeover/retry/reassign)"
+          },
+          "idempotencyKey": {
+            "description": "同一键重复提交返回原干预行，不产生第二行副作用",
+            "type": "string",
+            "x-i18n-en": "Repeating the same key returns the original intervention row with no second side effect"
+          },
+          "nodeRunId": {
+            "description": "节点实例 id；省略时取 run 内首个在途节点",
+            "type": "string",
+            "x-i18n-en": "Node-run id; defaults to the first in-flight node of the run"
+          },
+          "reason": {
+            "description": "干预理由（必填，审计留痕）",
+            "type": "string",
+            "x-i18n-en": "Intervention reason (required, recorded in audit)"
+          },
+          "runId": {
+            "description": "run id；节点路由可省略，由 nodeRunId 反查",
+            "type": "string",
+            "x-i18n-en": "Run id; may be omitted on node routes and resolved from nodeRunId"
+          }
+        },
+        "required": [
+          "reason",
+          "idempotencyKey",
+          "action"
+        ],
+        "type": "object"
+      },
+      "EscalationPendingItemDto": {
+        "properties": {
+          "assignedEmployeeId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "attempt": {
+            "type": "number"
+          },
+          "availableActions": {
+            "description": "允许的处置动作（既有六动作的子集，顺序固定）",
+            "items": {
+              "enum": [
+                "takeover",
+                "cancel",
+                "resume"
+              ],
+              "type": "string"
+            },
+            "type": "array",
+            "x-i18n-en": "Allowed dispositions (a subset of the existing six actions, fixed order)"
+          },
+          "breachedAt": {
+            "description": "升级发生时刻（result.slaBreachedAt）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Moment the escalation happened (result.slaBreachedAt)"
+          },
+          "dedupeKey": {
+            "type": "string"
+          },
+          "escalatedForMs": {
+            "description": "已升级时长（毫秒）",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "How long it has been escalated (milliseconds)"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "nodeKey": {
+            "nullable": true,
+            "type": "string"
+          },
+          "nodeRunId": {
+            "type": "string"
+          },
+          "nodeType": {
+            "nullable": true,
+            "type": "string"
+          },
+          "ownerUserId": {
+            "nullable": true,
+            "type": "number"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "runState": {
+            "type": "string"
+          },
+          "slaAt": {
+            "description": "SLA 违约时刻（sla_at）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "SLA breach moment (sla_at)"
+          },
+          "state": {
+            "type": "string"
+          },
+          "traceId": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "nodeRunId",
+          "runId",
+          "nodeId",
+          "state",
+          "attempt",
+          "dedupeKey",
+          "runState",
+          "availableActions"
+        ],
+        "type": "object"
+      },
+      "EscalationPendingPageDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EscalationPendingItemDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "description": "待处置总数（与列表同谓词，不是当前页条数）",
+            "type": "number",
+            "x-i18n-en": "Total number awaiting disposition (same predicate as the list, not the current page size)"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
         ],
         "type": "object"
       },
@@ -14539,6 +14707,66 @@
         "required": [
           "runId",
           "children"
+        ],
+        "type": "object"
+      },
+      "GateApprovalDecideResponseDto": {
+        "properties": {
+          "action": {
+            "description": "处置动作：succeeded=允许并落 succeeded / failed=拒绝并落 failed / idempotent_terminal=重复同向处置（幂等，未再写库）",
+            "enum": [
+              "succeeded",
+              "failed",
+              "idempotent_terminal"
+            ],
+            "type": "string",
+            "x-i18n-en": "Disposition action: succeeded = allow and land succeeded / failed = deny and land failed / idempotent_terminal = the same decision repeated (idempotent, nothing written again)"
+          },
+          "attempt": {
+            "type": "number"
+          },
+          "budgetOp": {
+            "description": "预算动作：settle=满额结算 / release=退回预留 / null=未动预算",
+            "enum": [
+              "settle",
+              "release"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Budget operation: settle = settle in full / release = return the reservation / null = budget untouched"
+          },
+          "checkpointSeq": {
+            "description": "本次收口写入的 await_approval 检查点 seq",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Seq of the await_approval checkpoint written by this closure"
+          },
+          "decisionId": {
+            "description": "落定的 employee_decision 单据 id（幂等命中时为原单）",
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Id of the settled employee_decision record (the original record on an idempotent hit)"
+          },
+          "leaseReleased": {
+            "description": "是否已释放本节点持的租约",
+            "type": "boolean",
+            "x-i18n-en": "Whether the lease held by this node was released"
+          },
+          "nodeRunId": {
+            "type": "string"
+          },
+          "nodeState": {
+            "description": "处置后的节点状态",
+            "type": "string",
+            "x-i18n-en": "Node state after the disposition"
+          }
+        },
+        "required": [
+          "action",
+          "nodeRunId",
+          "attempt",
+          "nodeState",
+          "leaseReleased"
         ],
         "type": "object"
       },
@@ -23579,6 +23807,65 @@
         "required": [
           "old",
           "new"
+        ],
+        "type": "object"
+      },
+      "WaitEventDeliverResponseDto": {
+        "properties": {
+          "action": {
+            "description": "投递动作：succeeded=命中登记键并落 succeeded / idempotent_terminal=重复同键事件（幂等，未再写库）",
+            "enum": [
+              "succeeded",
+              "idempotent_terminal"
+            ],
+            "type": "string",
+            "x-i18n-en": "Delivery action: succeeded = a registered key was hit and the node landed succeeded / idempotent_terminal = the same event key repeated (idempotent, nothing written again)"
+          },
+          "attempt": {
+            "type": "number"
+          },
+          "budgetOp": {
+            "description": "预算动作：settle=满额结算 / release=退回预留 / null=未动预算",
+            "enum": [
+              "settle",
+              "release"
+            ],
+            "nullable": true,
+            "type": "string",
+            "x-i18n-en": "Budget operation: settle = settle in full / release = return the reservation / null = budget untouched"
+          },
+          "checkpointSeq": {
+            "description": "本次收口写入的 await_approval 检查点 seq",
+            "nullable": true,
+            "type": "number",
+            "x-i18n-en": "Seq of the await_approval checkpoint written by this closure"
+          },
+          "eventKey": {
+            "description": "本次命中（或幂等重放）的事件键",
+            "type": "string",
+            "x-i18n-en": "The event key hit (or replayed idempotently) by this call"
+          },
+          "leaseReleased": {
+            "description": "是否已释放本节点持的租约",
+            "type": "boolean",
+            "x-i18n-en": "Whether the lease held by this node was released"
+          },
+          "nodeRunId": {
+            "type": "string"
+          },
+          "nodeState": {
+            "description": "投递后的节点状态",
+            "type": "string",
+            "x-i18n-en": "Node state after delivery"
+          }
+        },
+        "required": [
+          "action",
+          "nodeRunId",
+          "attempt",
+          "nodeState",
+          "eventKey",
+          "leaseReleased"
         ],
         "type": "object"
       },
@@ -40876,6 +41163,186 @@
         }
       }
     },
+    "/orchestration-node-gates/machine/{nodeRunId}/event": {
+      "post": {
+        "operationId": "OrchestrationNodeGateMachineController_deliver",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliverWaitEventDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitEventDeliverResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "description": "API_KEY_INVALID（缺失 / 非 acf_ 凭据 / 已吊销 / 已过期）",
+            "x-i18n-en": "API_KEY_INVALID (missing / not an acf_ credential / revoked / expired)"
+          },
+          "403": {
+            "description": "API_KEY_SCOPE_DENIED（非 manage 档）/ ORCH_INTERVENTION_UNAUTHORIZED（跨租户：key 属主 ≠ 节点属主，或节点无属主）",
+            "x-i18n-en": "API_KEY_SCOPE_DENIED (not the manage scope) / ORCH_INTERVENTION_UNAUTHORIZED (cross-tenant: the key owner is not the node owner, or the node has no owner)"
+          },
+          "404": {
+            "description": "ORCH_NODE_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE（事件键不符 / 未登记）/ ORCH_INTERVENTION_ALREADY_RESOLVED（已 escalated 或其他终态）/ ORCH_CHECKPOINT_FENCED（旧 attempt / 旧 token）",
+            "x-i18n-en": "ORCH_NODE_NOT_RUNNABLE (event key mismatch / not registered) / ORCH_INTERVENTION_ALREADY_RESOLVED (already escalated or another terminal state) / ORCH_CHECKPOINT_FENCED (stale attempt / stale token)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "机器面上报 wait_event 事件（API Key）：命中登记键 ⇒ succeeded 并落载荷；重复同键幂等，跨租户 403，已终态 409",
+        "tags": [
+          "OrchestrationNodeGates"
+        ],
+        "x-i18n-en": {
+          "summary": "Machine-facing wait_event report (API key): a registered key => succeeded and the payload is stored; repeating the same key is idempotent, cross-tenant is 403, an already terminal node is 409"
+        }
+      }
+    },
+    "/orchestration-node-gates/{nodeRunId}/approval": {
+      "post": {
+        "operationId": "OrchestrationNodeGateController_decide",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideGateApprovalDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateApprovalDecideResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED（红档）",
+            "x-i18n-en": "ORCH_INTERVENTION_UNAUTHORIZED (red tier)"
+          },
+          "404": {
+            "description": "ORCH_NODE_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_CHECKPOINT_FENCED（旧 attempt/token）/ ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（过期单、未登记闸门）",
+            "x-i18n-en": "ORCH_CHECKPOINT_FENCED (stale attempt/token) / ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE (expired request, unregistered gate)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "人工处置 human_approval 节点（allow ⇒ succeeded / deny ⇒ failed；重复同向处置幂等）",
+        "tags": [
+          "OrchestrationNodeGates"
+        ],
+        "x-i18n-en": {
+          "summary": "Manually decide a human_approval node (allow => succeeded / deny => failed; repeating the same decision is idempotent)"
+        }
+      }
+    },
+    "/orchestration-node-gates/{nodeRunId}/event": {
+      "post": {
+        "operationId": "OrchestrationNodeGateController_deliver",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliverWaitEventDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitEventDeliverResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_NODE_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE（事件键不符 / 未登记）/ ORCH_INTERVENTION_ALREADY_RESOLVED（已 escalated）/ ORCH_CHECKPOINT_FENCED（旧 attempt/token）",
+            "x-i18n-en": "ORCH_NODE_NOT_RUNNABLE (event key mismatch / not registered) / ORCH_INTERVENTION_ALREADY_RESOLVED (already escalated) / ORCH_CHECKPOINT_FENCED (stale attempt/token)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "上报 wait_event 事件（命中登记键 ⇒ succeeded 并落载荷；重复同键事件幂等）",
+        "tags": [
+          "OrchestrationNodeGates"
+        ],
+        "x-i18n-en": {
+          "summary": "Report a wait_event (a registered key => succeeded and the payload is stored; repeating the same key is idempotent)"
+        }
+      }
+    },
     "/orchestration-node-runs/{id}/checkpoints": {
       "post": {
         "operationId": "CheckpointController_commit",
@@ -41464,6 +41931,67 @@
         }
       }
     },
+    "/orchestration/escalations/pending": {
+      "get": {
+        "operationId": "OrchestrationInterventionController_listPendingEscalations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 100,
+              "type": "object"
+            }
+          },
+          {
+            "description": "按 run 过滤（UUID 形状；省略 = 全部 run）",
+            "in": "query",
+            "name": "runId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Filter by run (UUID shape; omitted = all runs)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EscalationPendingPageDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "升级待处置视图：escalated 节点列表与计数（含 sla_at、已升级时长）",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Pending-escalation view: the list of escalated nodes plus counts (including sla_at and how long each has been escalated)"
+        }
+      }
+    },
     "/orchestration/nodes/{nodeRunId}/cancel": {
       "post": {
         "operationId": "OrchestrationInterventionController_cancel",
@@ -41506,6 +42034,51 @@
         ],
         "x-i18n-en": {
           "summary": "Cancel a node and its fork subtree: the old holder is fenced and reservations are released"
+        }
+      }
+    },
+    "/orchestration/nodes/{nodeRunId}/escalation-disposition": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_disposeEscalation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EscalationDispositionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE（escalation_not_escalated / escalation_race_lost / escalation_run_not_dispatchable） / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "升级处置：takeover（人接手）/ cancel（强制收口）/ resume（判定安全后恢复）",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Escalation disposition: takeover (a human takes over) / cancel (force-close) / resume (resume after judging it safe)"
         }
       }
     },

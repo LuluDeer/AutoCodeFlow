@@ -54,6 +54,52 @@ function main(): void {
     null,
   );
 
+  // ── T3：两段候选（随包优先，其次按需下载的 registry 根）────────────────
+  const provisionedRoot = path.join('/u', 'runtime', 'playwright');
+  assert.strictEqual(
+    resolveAgentBrowsersPath(
+      { isPackaged: true, resourcesPath: '/r', appPath: '/a', provisionedBrowsersRoot: provisionedRoot },
+      (p) => p === provisionedRoot,
+    ),
+    provisionedRoot,
+    '随包目录缺失时必须回落到按需下载的 registry 根（否则下载完成仍报无浏览器能力）',
+  );
+  assert.strictEqual(
+    resolveAgentBrowsersPath(
+      { isPackaged: true, resourcesPath: '/r', appPath: '/a', provisionedBrowsersRoot: provisionedRoot },
+      () => true,
+    ),
+    path.join('/r', 'playwright'),
+    '随包目录存在时优先它——ACF_BUNDLE_PLAYWRIGHT=1 重新出包即回到旧形态（回滚不需改代码）',
+  );
+  assert.strictEqual(
+    // 未下载成功时 index.ts 给 null / 空串：不得把空路径当成候选（会指向 cwd）
+    resolveAgentBrowsersPath(
+      { isPackaged: true, resourcesPath: '/r', appPath: '/a', provisionedBrowsersRoot: '' },
+      (p) => p === '',
+    ),
+    null,
+  );
+  assert.strictEqual(
+    // dev 态即便有下载结果也不注入（沿用 playwright 默认缓存）
+    resolveAgentBrowsersPath(
+      { isPackaged: false, resourcesPath: '/r', appPath: '/a', provisionedBrowsersRoot: provisionedRoot },
+      () => true,
+    ),
+    null,
+  );
+  assert.strictEqual(
+    // 坏符号链接/权限不足：existsFn 抛错只跳过该候选，不让整条解析失败
+    resolveAgentBrowsersPath(
+      { isPackaged: true, resourcesPath: '/r', appPath: '/a', provisionedBrowsersRoot: provisionedRoot },
+      (p) => {
+        if (p === path.join('/r', 'playwright')) throw new Error('EACCES');
+        return true;
+      },
+    ),
+    provisionedRoot,
+  );
+
   // ── spawn env：ELECTRON_RUN_AS_NODE 恒设；PLAYWRIGHT_BROWSERS_PATH 条件注入 ──
   const envWithBrowsers = buildAgentWorkerSpawnEnv(
     { isPackaged: true, resourcesPath: '/r', appPath: '/a' },
@@ -84,6 +130,14 @@ function main(): void {
   );
   assert.strictEqual(envDev.ELECTRON_RUN_AS_NODE, '1');
   assert.strictEqual(envDev.PLAYWRIGHT_BROWSERS_PATH, undefined);
+
+  // T3：下载成功后 spawn env 必须真的指到 registry 根（worker 重启即生效）。
+  const envProvisioned = buildAgentWorkerSpawnEnv(
+    { isPackaged: true, resourcesPath: '/r', appPath: '/a', provisionedBrowsersRoot: provisionedRoot },
+    { PATH: '/bin' },
+    (p) => p === provisionedRoot,
+  );
+  assert.strictEqual(envProvisioned.PLAYWRIGHT_BROWSERS_PATH, provisionedRoot);
 
   console.log('agent-worker-paths.selftest: all assertions passed');
 }

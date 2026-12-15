@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { DataSource } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
@@ -24,6 +25,13 @@ import {
   resolveExecutionConclusion,
   resolveTaskAnchor,
 } from "./script-sop-support.util";
+import {
+  UNKNOWN_NODE_USAGE,
+  decideNodeBudgetSettlement,
+  parseNodeUsageFacts,
+  resolveNodeUsagePricing,
+  type NodeUsageFacts,
+} from "./node-usage-budget.util";
 import {
   ADVANCE_NODE_CHECKPOINT_SEQ_SQL,
   AGENT_RUN_ERROR_CODES,
@@ -117,6 +125,24 @@ const SELECT_SESSION_SQL = `
 `;
 
 /**
+ * 真实用量事实的**唯一**读面（settle 金额的来源）。
+ *
+ * 只用会话表上**已存在**的计数列（`totalSteps/totalTokensIn/totalTokensOut/
+ * totalToolCalls` + `startedAt/finishedAt` 推墙钟），不臆造列也不扫描步骤表：
+ * 结算发生在终态之后一次，按 id 主键取单行。
+ */
+const SELECT_SESSION_USAGE_SQL = `
+  SELECT "totalSteps" AS "totalSteps",
+         "totalTokensIn" AS "totalTokensIn",
+         "totalTokensOut" AS "totalTokensOut",
+         "totalToolCalls" AS "totalToolCalls",
+         "startedAt" AS "startedAt",
+         "finishedAt" AS "finishedAt"
+    FROM "agent_sessions" WHERE "id" = $1::uuid
+   LIMIT 1
+`;
+
+/**
  * P4-D · agent 节点的完成/失败/审批等待回写（**唯一**对账入口）。
  *
  * ## 为什么不用 `NodeRuntimeService.complete`
@@ -140,6 +166,9 @@ export class AgentNodeCompletionService {
     private readonly dataSource: DataSource,
     private readonly budget: EmployeeBudgetService,
     private readonly leases: EmployeeLeaseService,
+    // 定价来源：ConfigService（全局 ConfigModule 读 env/配置文件）；未注入
+    // （单测直接构造）时退回缺省系数，绝不直读 process.env（ARCH-27）。
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   /**
@@ -805,6 +834,7 @@ export class AgentNodeCompletionService {
       outcome.budgetAmount ?? null,
       params.nodeState,
       agentRun.nodeRunId,
+      agentRun.sessionId,
     );
     const leaseReleased = await this.releaseLease(
       agentRun.nodeRunId,
@@ -832,29 +862,145 @@ export class AgentNodeCompletionService {
     return resolveNodeBudgetAmount(inputSnapshot, row?.reserved ?? null);
   }
 
-  /** 成功 = 满额结算；失败 = 退回预留。都是「赢家一次」。 */
+  /**
+   * 成功 = **按会话真实用量结算**（上限 = 节点可结算额，余量 release 归还）；
+   * 失败/取消/超时 = 退回预留。都是「赢家一次」。
+   *
+   * 结算与归还各自独立 try/catch：结算成功、归还失败只是预留暂时占住，不能因为
+   * 「余量退不掉」把已经落库的结算再撤掉（终态事实不随预算回滚，见类注释）。
+   */
   private async applyBudget(
     allocationId: string | null,
     amount: string | null,
     nodeState: string,
     nodeRunId: string,
+    sessionId: string | null,
   ): Promise<"settle" | "release" | null> {
     if (!allocationId || !amount) return null;
-    try {
-      if (nodeState === "succeeded") {
-        await this.budget.settle(allocationId, amount);
-        return "settle";
+    if (nodeState !== "succeeded") {
+      try {
+        await this.budget.release(allocationId, amount);
+        return "release";
+      } catch (err: unknown) {
+        // sweep 可能已回收同一笔预留：退钱失败不撤销已提交的终态事实。
+        this.logger.warn(
+          `Orchestration node budget release failed (bypass — terminal facts already ` +
+            `committed): nodeRun=${nodeRunId} allocation=${allocationId} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+        return null;
       }
-      await this.budget.release(allocationId, amount);
-      return "release";
-    } catch (err: unknown) {
-      // sweep 可能已回收同一笔预留：退钱失败不撤销已提交的终态事实。
-      this.logger.warn(
-        `Orchestration node budget ${nodeState === "succeeded" ? "settle" : "release"} ` +
-          `failed (bypass — terminal facts already committed): nodeRun=${nodeRunId} ` +
-          `allocation=${allocationId} — ${err instanceof Error ? err.message : String(err)}`,
+    }
+
+    const decision = await this.resolveSettlement(
+      allocationId,
+      amount,
+      sessionId,
+      nodeRunId,
+    );
+    if (!decision) return null;
+
+    let settled = false;
+    if (decision.settleUnits > 0n) {
+      try {
+        await this.budget.settle(allocationId, decision.settleRu);
+        settled = true;
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Orchestration node budget settle failed (bypass — terminal facts already ` +
+            `committed): nodeRun=${nodeRunId} allocation=${allocationId} ` +
+            `settleRu=${decision.settleRu} capRu=${decision.capRu} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    let released = false;
+    if (decision.releaseUnits > 0n) {
+      try {
+        await this.budget.release(allocationId, decision.releaseRu);
+        released = true;
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Orchestration node budget leftover release failed (reservation stays held): ` +
+            `nodeRun=${nodeRunId} allocation=${allocationId} ` +
+            `releaseRu=${decision.releaseRu} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    if (settled || released) {
+      this.logger.log(
+        `Orchestration node budget settled: nodeRun=${nodeRunId} ` +
+          `allocation=${allocationId} usageRu=${decision.usageRu ?? "unknown"} ` +
+          `settleRu=${decision.settleRu} releaseRu=${decision.releaseRu} ` +
+          `capRu=${decision.capRu}${decision.degraded ? " degraded=usage_unavailable" : ""}`,
       );
-      return null;
+    }
+    if (settled) return "settle";
+    return released ? "release" : null;
+  }
+
+  /**
+   * 结算决策：读本层 `reserved` + 会话用量事实，交给纯函数夹上限。
+   * 读失败/无上限 ⇒ null（不动预算，但要留日志，不能静默）。
+   */
+  private async resolveSettlement(
+    allocationId: string,
+    capRu: string,
+    sessionId: string | null,
+    nodeRunId: string,
+  ): Promise<ReturnType<typeof decideNodeBudgetSettlement>> {
+    let reservedRu: string | null = null;
+    try {
+      const row = rowsOf<{ reserved: string }>(
+        await this.dataSource.query(SELECT_BUDGET_RESERVED_SQL, [allocationId]),
+      )[0];
+      reservedRu = row?.reserved ?? null;
+    } catch (err: unknown) {
+      // 读不到 reserved 时仍可用 cap 作上限（settle 会被预算服务二次校验）。
+      this.logger.warn(
+        `Orchestration node budget reserved read failed (fallback to cap): ` +
+          `nodeRun=${nodeRunId} allocation=${allocationId} — ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const facts = await this.loadUsageFacts(sessionId, nodeRunId);
+    const pricing = resolveNodeUsagePricing((key) => this.config?.get(key));
+    const decision = decideNodeBudgetSettlement({
+      capRu,
+      reservedRu,
+      facts,
+      pricing,
+    });
+    if (decision?.degraded) {
+      // fail-safe 不是静默：满额结算必须能被日志追溯（会话缺失/计数全空）。
+      this.logger.warn(
+        `Orchestration node budget usage unavailable → full-cap settle (fail-safe): ` +
+          `nodeRun=${nodeRunId} session=${sessionId ?? "none"} ` +
+          `reason=${decision.reason} capRu=${decision.capRu}`,
+      );
+    }
+    return decision;
+  }
+
+  /** 会话用量事实；会话缺失/查询失败 ⇒ 全未知（调用方走 fail-safe）。 */
+  private async loadUsageFacts(
+    sessionId: string | null,
+    nodeRunId: string,
+  ): Promise<NodeUsageFacts> {
+    if (!sessionId) return { ...UNKNOWN_NODE_USAGE };
+    try {
+      const row = rowsOf<Record<string, unknown>>(
+        await this.dataSource.query(SELECT_SESSION_USAGE_SQL, [sessionId]),
+      )[0];
+      return parseNodeUsageFacts(row);
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Orchestration node usage read failed (treat as unavailable): ` +
+          `nodeRun=${nodeRunId} session=${sessionId} — ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { ...UNKNOWN_NODE_USAGE };
     }
   }
 

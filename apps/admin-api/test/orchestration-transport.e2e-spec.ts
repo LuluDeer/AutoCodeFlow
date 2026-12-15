@@ -615,7 +615,10 @@ describe("T1 · 成功回写", () => {
          FROM "budget_allocation" WHERE "id" = $1`,
       [f.allocationId],
     );
-    expect(Number(budget.settled)).toBeCloseTo(4, 4);
+    // P4-D 结算口径改造：不再满额结算 4.0000——按会话真实用量换算（2 步 ≈ 0.10 RU，
+    // 另加 token/墙钟项），余量全部归还，故恒 > 0 且严格小于预留。
+    expect(Number(budget.settled)).toBeGreaterThanOrEqual(0.1);
+    expect(Number(budget.settled)).toBeLessThan(0.2);
     expect(Number(budget.reserved)).toBeCloseTo(0, 4);
 
     const [lease] = await q<{ n: number }>(
@@ -919,7 +922,9 @@ describe("T1 · fencing 与并发", () => {
          FROM "budget_allocation" WHERE "id" = $1`,
       [f.allocationId],
     );
-    expect(Number(budget.settled)).toBeCloseTo(4, 4);
+    // 只结算一次：赢家那一次按用量换算（< 预留 4.0000），输家零写入。
+    expect(Number(budget.settled)).toBeGreaterThanOrEqual(0.1);
+    expect(Number(budget.settled)).toBeLessThan(0.2);
     expect(Number(budget.reserved)).toBeCloseTo(0, 4);
   }, 180_000);
 });

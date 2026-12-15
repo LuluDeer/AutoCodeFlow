@@ -2,6 +2,7 @@ import { Tray, Menu, nativeImage, app, BrowserWindow, dialog } from 'electron';
 import * as path from 'path';
 import { existsSync } from 'fs';
 import { ExecutorStatus } from './executor-process';
+import type { RuntimeProvisionSnapshot } from './runtime-provisioner';
 import { agentActivityLabel, agentOutcomeLabel, agentStatusSignature, type AgentStatusSnapshot } from './agent-status-view';
 import { TRAY_TEXTS, resolveTrayLocale, traySupportsClick, type TrayLocale, type TrayTexts } from './tray-texts';
 import { isTrayStopActive, trayStopGate } from './tray-stop-gate';
@@ -9,6 +10,29 @@ import { TrayAutoLaunchState } from './tray-autolaunch';
 import { getWorkbenchWindow } from './workbench-window';
 import { WORKBENCH_SETUP_TEXTS } from './close-tip-texts';
 import log from './logger';
+
+/**
+ * T3：下载进度折成整百分点（null = 展示不了百分比）。
+ *
+ * 只在**整百分点**变化时重建菜单——Menu.buildFromTemplate + setContextMenu
+ * 是原生调用，按块（每 64 KB）重建会让菜单闪烁并白耗主线程。
+ */
+function runtimePercent(snapshot: RuntimeProvisionSnapshot): number | null {
+  if (snapshot.status === 'ready') return 100;
+  if (snapshot.status !== 'downloading') return null;
+  if (typeof snapshot.total !== 'number' || snapshot.total <= 0) return null;
+  const pct = Math.floor((snapshot.received / snapshot.total) * 100);
+  return Math.min(100, Math.max(0, pct));
+}
+
+/** 菜单项单行展示上限：原生菜单不做换行，长原因会撑爆整列。 */
+const TRAY_RUNTIME_MESSAGE_MAX = 64;
+
+function truncateRuntimeMessage(message: string): string {
+  const text = message.trim();
+  if (text.length <= TRAY_RUNTIME_MESSAGE_MAX) return text;
+  return text.slice(0, TRAY_RUNTIME_MESSAGE_MAX - 1) + '…';
+}
 
 export class TrayManager {
   private tray: Tray | null = null;
@@ -25,6 +49,15 @@ export class TrayManager {
     lastEffectiveProfile: null,
   };
 
+  /**
+   * T3：按需下载的运行时的最新状态（null = 本进程还没触发过下载，菜单不出现该段）。
+   *
+   * 只存快照、不做判断：状态机在 runtime-provisioner，托盘只负责把
+   * 「下载中 x%／已就绪／失败原因」如实显示出来，并把取消/重试两个用户动作
+   * 转交给注入的回调（同 onCheckForUpdate 的形态）。
+   */
+  private runtimeStatus: RuntimeProvisionSnapshot | null = null;
+
   // 这些回调由 index.ts 注入，避免循环引用
   onStart: (() => Promise<void>) | null = null;
   onStop: (() => Promise<void>) | null = null;
@@ -40,6 +73,10 @@ export class TrayManager {
   // 「打开日志文件夹」（ipc-handlers openTaskLogFolder，与 history:open-log-folder
   // 同一实现）；逻辑在各自模块，这里只注入回调。
   onCheckForUpdate: (() => Promise<void> | void) | null = null;
+  /** T3：取消在飞的运行时下载（下载中才出现的菜单项）。 */
+  onCancelRuntimeDownload: (() => void) | null = null;
+  /** T3：手动重试运行时下载（失败/已取消且可重试时出现）。 */
+  onRetryRuntimeDownload: (() => void) | null = null;
   onOpenLogFolder: (() => Promise<void> | void) | null = null;
   onToggleAutoLaunch: ((enable: boolean) => Promise<void>) | null = null;
   /**
@@ -227,6 +264,51 @@ export class TrayManager {
     this.rebuildMenu();
   }
 
+  /**
+   * T3：注入按需下载的运行时状态（由 index.ts 挂到 RuntimeProvisioner.onSnapshot）。
+   *
+   * 节流在这里做（整百分点 / 状态变化），**不是**在 provisioner 里——provisioner
+   * 的节流管的是跨回调频率，托盘这一层管的是「原生菜单重建频率」，两者混在
+   * 一起会互相抵消。
+   */
+  setRuntimeStatus(snapshot: RuntimeProvisionSnapshot | null): void {
+    const previous = this.runtimeStatus;
+    this.runtimeStatus = snapshot;
+    if (snapshot === null) {
+      if (previous !== null) this.rebuildMenu();
+      return;
+    }
+    if (previous !== null && previous.status === snapshot.status && previous.reason === snapshot.reason) {
+      if (snapshot.status !== 'downloading') return;
+      // 同状态同原因的进度更新：整百分点没变就不重建菜单。
+      if (runtimePercent(previous) === runtimePercent(snapshot)) return;
+    }
+    this.rebuildMenu();
+  }
+
+  /** T3：运行时状态的菜单段（未触发过下载时为空，不占菜单位置）。 */
+  private runtimeMenuItems(t: TrayTexts): Electron.MenuItemConstructorOptions[] {
+    const snapshot = this.runtimeStatus;
+    if (!snapshot) return [];
+    const statusText = t.runtimeStatus[snapshot.status] ?? snapshot.status;
+    const percent = runtimePercent(snapshot);
+    const detail =
+      snapshot.status === 'failed' || snapshot.status === 'cancelled'
+        ? truncateRuntimeMessage(snapshot.message ?? '')
+        : percent === null ? '' : String(percent) + '%';
+    const items: Electron.MenuItemConstructorOptions[] = [
+      { label: t.runtimeStatusLine(statusText, detail), enabled: false },
+    ];
+    if (snapshot.status === 'downloading') {
+      items.push({ label: t.runtimeCancel, click: () => this.onCancelRuntimeDownload?.() });
+    } else if (snapshot.retryable && (snapshot.status === 'failed' || snapshot.status === 'cancelled')) {
+      // 不可重试（config / integrity）时**不给**重试按钮：同一份清单再下一次
+      // 只会再失败一次，给出按钮等于承诺一件做不到的事。
+      items.push({ label: t.runtimeRetry, click: () => this.onRetryRuntimeDownload?.() });
+    }
+    return items;
+  }
+
   private updateTooltip(): void {
     // NETOPT-DEBT：locale 一次判定全行共用——Agent 活动标签与 tooltip 其余段
     // 必须同语言（双语收尾：agent-status-view 标签已入 tray-texts 双语表）。
@@ -268,6 +350,8 @@ export class TrayManager {
         ),
         enabled: false,
       },
+      // T3：按需下载的运行时状态（未触发过下载时整段不出现）。
+      ...(this.runtimeStatus ? [separator, ...this.runtimeMenuItems(t)] : []),
       { type: 'separator' },
       {
         label: t.startExecutor,

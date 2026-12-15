@@ -41,7 +41,12 @@ export interface InterventionPayload {
  * cancelled / taken_over。这里曾经把 resume 挂在 `paused` 上——`paused` 只是
  * **run** 的状态（chk_orch_run_state），node_run 永远不会出现，于是
  * 「pause → resume」这条用户路径在 UI 上不可达（R13 真浏览器验收缺陷 1）。
- * `escalated` 刻意不给动作：升级件的出口是人工处理流程，不做自动放行。
+ *
+ * `escalated` 在 P4-E 起可动作：SLA 违约后**必须有人收口**，否则节点永远停在
+ * 「已升级」。三个动作都是既有六动作里的词，走的是**升级处置端点**
+ * （`POST /orchestration/nodes/:id/escalation-disposition`，body 带 action）而不是
+ * `nodes/:id/:action`：升级节点的租约口径不同（值班人拿不到旧 holder 的 token），
+ * 后端为此单独一条写路径，前端不能假装两者一样。
  */
 const ACTIONS_BY_STATE: Readonly<Record<string, readonly InterventionAction[]>> = {
   // pause 把在途节点落成 blocked（run 落 paused）；resume / cancel 都是节点级端点
@@ -49,7 +54,54 @@ const ACTIONS_BY_STATE: Readonly<Record<string, readonly InterventionAction[]>> 
   blocked: ['resume', 'cancel'],
   failed: ['retry', 'reassign', 'takeover', 'resume'],
   running: ['pause', 'takeover'],
+  // 升级待处置：顺序即推荐顺序（先人接手 → 再强制收口 → 最后才放回队列）。
+  // 三个动作都通过升级处置端点提交，见 `isEscalationDisposition`。
+  escalated: ['takeover', 'cancel', 'resume'],
 };
+
+/** 升级态的字面值（与后端 `ESCALATED_STATE` 同源语义，别写第三份）。 */
+export const ESCALATION_STATE = 'escalated';
+
+/** 升级节点可用的处置动作（Button 顺序即此顺序）。 */
+export const ESCALATION_ACTIONS: readonly InterventionAction[] = ['takeover', 'cancel', 'resume'];
+
+/**
+ * 这个动作在当前状态下是否走**升级处置**端点。
+ *
+ * 判据只有一条：状态是 `escalated` 且动作在处置子集内。写成一个函数而不是让
+ * 调用点各自 `state === 'escalated'`，是为了「矩阵改了、提交路径跟着改」不脱节。
+ */
+export function isEscalationDisposition(
+  state: string,
+  action: InterventionAction,
+): boolean {
+  return state === ESCALATION_STATE && ESCALATION_ACTIONS.includes(action);
+}
+
+/** `result.slaBreachedAt`（reconciler 写的升级时刻）→ 毫秒时间戳；非法/缺失为 null。 */
+export function breachedAtMs(result: unknown): number | null {
+  if (result === null || typeof result !== 'object' || Array.isArray(result)) return null;
+  const value = (result as Record<string, unknown>)['slaBreachedAt'];
+  if (typeof value !== 'string') return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * 已升级时长（毫秒）：优先用升级时刻，退回 SLA 到期时刻；都解析不出来为 null。
+ *
+ * 与后端 `escalatedForMsOf` 同一口径（前端只做展示，不做判据）。
+ */
+export function escalatedForMs(
+  result: unknown,
+  slaAt: string | null | undefined,
+  now: number,
+): number | null {
+  const breached = breachedAtMs(result);
+  const parsed = breached ?? (slaAt ? Date.parse(slaAt) : Number.NaN);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(0, Math.trunc(now - parsed));
+}
 
 export function actionsForState(state: string): readonly InterventionAction[] {
   return ACTIONS_BY_STATE[state] ?? [];

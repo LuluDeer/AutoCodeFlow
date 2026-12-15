@@ -4,8 +4,11 @@ import { ExecutorProcess } from './executor-process';
 import { AgentWorkerHandle } from './agent-worker-process';
 import {
   buildAgentWorkerSpawnEnv,
+  resolveAgentBrowsersPath,
   resolveAgentWorkerEntry,
+  type AgentWorkerPathInput,
 } from './agent-worker-paths';
+import { RuntimeProvisioner } from './runtime-provisioner';
 import type { AgentHostConfig } from './agent/agent-host';
 import type { AgentLiveEvent } from './agent/agent-events';
 import type { AgentStatusSnapshot } from './agent-status-view';
@@ -376,6 +379,20 @@ app.whenReady().then(async () => {
     // onChange 重建），这里无条件重建一次，用 OS 真值覆盖视觉勾选。
     trayManager.rebuildMenu();
   };
+  // T3：托盘上的运行时下载入口。取消是真中断（AbortSignal 一路到 fetch/reader，
+  // downloader 保证删临时文件、不碰既有可用版本）；重试绕过冷却（用户点了就该真试）。
+  trayManager.onCancelRuntimeDownload = () => {
+    const cancelled = getRuntimeProvisioner().cancel(PROVISIONED_RUNTIME);
+    if (!cancelled) log.info(`[runtime] ${PROVISIONED_RUNTIME} 没有在飞下载，取消请求忽略`);
+  };
+  trayManager.onRetryRuntimeDownload = () => {
+    void getRuntimeProvisioner()
+      .retry(PROVISIONED_RUNTIME)
+      .catch((err) => {
+        log.warn(`[runtime] retry failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+  };
+
   // TR-03：托盘勾选读 OS 真值，与设置页 `autolaunch:get` 同源；
   // config.autoStart 只作为期望值（写入成功后落盘），不参与渲染。
   trayManager.queryAutoLaunch = () => getAutoLaunchEnabled();
@@ -658,6 +675,143 @@ let agentHostDeferStreak = 0;
 let agentTimer: NodeJS.Timeout | null = null;
 let lastAgentStatusRefreshError: string | null = null;
 
+// ─── T3：运行时按需下载（playwright 浏览器）──────────────────────────────
+//
+// 设计要点见 runtime-provisioner.ts 的头注；这里只做「主进程接线」四件事：
+//   ① 提供清单落点与下载落点（<userData>/runtime/playwright）；
+//   ② 把 ensure 挂在 agent 托管活跃时（并发去重、冷却、取消全在 provisioner 里）；
+//   ③ 下载成功后把新的 spawn env 交给 worker（重启一次，见 restartWhenIdle）；
+//   ④ 状态推给托盘（下载中 x% / 就绪 / 失败原因 + 取消/重试入口）。
+const PROVISIONED_RUNTIME = 'playwright';
+let runtimeProvisioner: RuntimeProvisioner | null = null;
+/** worker 是否已按「下载后」的 spawn env 重启过（避免每轮 tick 都重启）。 */
+let agentBrowserEnvApplied = false;
+
+/** Electron 运行时值的单一取用点（同 syncAgentHostWithConfig 的 pathInput）。 */
+function agentPathInput(): AgentWorkerPathInput {
+  return {
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath(),
+  };
+}
+
+/**
+ * 运行时清单落点：打包态在 resources 根（electron-builder 的 extraResources 约定），
+ * dev 态在 app 的 resources/ 下（与 agent-worker / uv 的落点纪律一致）。
+ *
+ * 清单**缺失不是崩溃面**：provisioner 会返回 reason=config 并把原因推给托盘，
+ * 用户看到的是「清单不可读」而不是一个永远停在「未下载」的菜单项。
+ */
+function runtimeManifestPath(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'runtime-manifest.json')
+    : path.join(app.getAppPath(), 'resources', 'runtime-manifest.json');
+}
+
+/**
+ * 下载落点的 **registry 根**：<userData>/runtime/playwright。
+ *
+ * runtime-downloader 的落点是 <userData>/runtime/<runtime>/<revision>/<file>，
+ * playwright 的 PLAYWRIGHT_BROWSERS_PATH 要的正是 revision 的**上级**，故取 dirname。
+ * 未就绪时返回 null（spawn env 不注入该键，能力如实不可用）。
+ */
+function provisionedBrowsersRoot(): string | null {
+  const readyDir = runtimeProvisioner?.readyDir(PROVISIONED_RUNTIME) ?? null;
+  return readyDir === null ? null : path.dirname(readyDir);
+}
+
+/** 懒建单例：app.getPath 只能在 app 就绪后取，且下载器不该在模块加载期构造。 */
+export function getRuntimeProvisioner(): RuntimeProvisioner {
+  if (runtimeProvisioner === null) {
+    runtimeProvisioner = new RuntimeProvisioner({
+      userDataDir: app.getPath('userData'),
+      manifestPath: runtimeManifestPath(),
+      log: (level, message) => {
+        // 直接复用 electron-log 的三档：运行时下载的失败必须能在日志里定位
+        // （托盘只放一行摘要，长原因在日志里）。
+        log[level](message);
+      },
+      onSnapshot: (snapshot) => {
+        try {
+          trayManager.setRuntimeStatus(snapshot);
+        } catch (err) {
+          log.warn(`[runtime] tray update failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        if (snapshot.status === 'ready') queueAgentBrowserEnvApply();
+      },
+    });
+  }
+  return runtimeProvisioner;
+}
+
+/** 当前 spawn env 能否解析出浏览器目录（随包 or 已下载）。 */
+function agentBrowsersAvailable(): boolean {
+  return resolveAgentBrowsersPath({
+    ...agentPathInput(),
+    provisionedBrowsersRoot: provisionedBrowsersRoot(),
+  }) !== null;
+}
+
+/**
+ * 需要时触发按需下载（幂等：并发/冷却/在飞去重都在 provisioner 里）。
+ *
+ * 触发条件是**打包态 + agent 托管活跃 + 当前解析不到浏览器目录**：
+ *   · dev 态永不下载（沿用 playwright 默认缓存，与开发期 install 行为一致）；
+ *   · 已随包分发（ACF_BUNDLE_PLAYWRIGHT=1 的旧形态）时不下载，那是回滚路径；
+ *   · 不 await——96 MB 级下载绝不能阻塞托盘/窗口/执行器主链。
+ */
+function ensureAgentBrowserRuntime(): void {
+  if (!app.isPackaged) return;
+  if (agentBrowsersAvailable()) return;
+  const cfg = configStore.getAll();
+  if (!(cfg.agentEnabled && cfg.adminApiUrl && cfg.workDir)) return;
+  void getRuntimeProvisioner()
+    .ensure(PROVISIONED_RUNTIME, 'auto')
+    .then((outcome) => {
+      if (!outcome.ok) {
+        // 具体原因已由 provisioner 记入日志并推给托盘；这里只补一条「本路径」的上下文。
+        log.warn(`[runtime] ${PROVISIONED_RUNTIME} 暂不可用（${outcome.reason}），能力保持如实降级`);
+      }
+    })
+    .catch((err) => {
+      log.warn(`[runtime] ensure failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+}
+
+/**
+ * 下载成功后让 worker 以新的 spawn env 重启一次。
+ *
+ * 三条护栏：
+ *   · 有在跑指派（stats.working）→ 不动，由下一轮 tick 再试（晚几十秒生效，
+ *     远好于把用户的指派掐掉）；
+ *   · tick 在飞（agentTickPromise）→ 不动，避免与单飞行链抢 stdin；
+ *   · 只做一次（agentBrowserEnvApplied）；失败则复位，等下一轮重试。
+ */
+function queueAgentBrowserEnvApply(): void {
+  if (agentBrowserEnvApplied) return;
+  if (provisionedBrowsersRoot() === null) return;
+  const host = agentHost;
+  if (!host || agentTickPromise) return;
+  if (host.stats.working) return;
+  agentBrowserEnvApplied = true;
+  agentHostReady = agentHostReady
+    .then(async () => {
+      if (host !== agentHost) return;
+      const restarted = await host.restartWhenIdle();
+      if (!restarted) {
+        agentBrowserEnvApplied = false;
+        return;
+      }
+      log.info('[runtime] playwright 就绪，worker 已按新的 PLAYWRIGHT_BROWSERS_PATH 重启');
+      refreshTrayAgentStatus();
+    })
+    .catch((err) => {
+      agentBrowserEnvApplied = false;
+      log.warn(`[runtime] worker restart failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+}
+
 function configuredAgentIdentity(cfg: ReturnType<typeof configStore.getAll>): string {
   return buildAgentHostIdentity({
     baseUrl: cfg.adminApiUrl,
@@ -718,20 +872,25 @@ export function syncAgentHostWithConfig(): void {
         queueAgentWithdrawal(agentHost);
         agentHost = null;
         agentHostIdentity = null;
+        // 新 handle 还没按新 env 起过——把「已应用」标记复位，否则换身份后
+        // 浏览器运行时不会被重新接上。
+        agentBrowserEnvApplied = false;
       }
       if (!agentHost) {
         const boundIdentity = identity;
-        const pathInput = {
-          isPackaged: app.isPackaged,
-          resourcesPath: process.resourcesPath,
-          appPath: app.getAppPath(),
-        };
+        const pathInput = agentPathInput();
         const handle = new AgentWorkerHandle({
           address: cfg.executorAddressPublic || `${cfg.executorHost}:${cfg.executorPort}`,
           workDir: cfg.workDir,
           config: buildAgentHostConfig(cfg, boundIdentity),
           entryPath: resolveAgentWorkerEntry(pathInput),
-          spawnEnv: buildAgentWorkerSpawnEnv(pathInput),
+          // T3：函数形态——每次 spawn 现算，下载完成后重启即自然带上
+          // PLAYWRIGHT_BROWSERS_PATH（对象形态会把它钉死在构造那一刻）。
+          spawnEnv: () =>
+            buildAgentWorkerSpawnEnv({
+              ...pathInput,
+              provisionedBrowsersRoot: provisionedBrowsersRoot(),
+            }),
           log,
           onStats: () => refreshTrayAgentStatus(),
           onEvent: (event) => {
@@ -779,6 +938,11 @@ export function syncAgentHostWithConfig(): void {
       }
       // F-31：托管活跃——托盘快照 2s 轮询随 agentTimer 一起运转。
       setTrayAgentStatusPolling(true);
+      // T3：托管活跃 = 浏览器能力有实际用途 → 缺就按需下载（幂等 + 冷却 +
+      // 在飞去重都在 provisioner 里，因此放在 tick 路径上也是安全的）。
+      ensureAgentBrowserRuntime();
+      // 已下载但 worker 还没按新 env 重启（上一轮在跑指派/被 tick 占用）→ 现在补。
+      queueAgentBrowserEnvApply();
     } else {
       // 关闭开关 / 配置不全：停轮询。host 可在配置补全后按 identity 复用。
       if (agentTimer) {

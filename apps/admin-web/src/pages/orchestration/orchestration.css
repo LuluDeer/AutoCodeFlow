@@ -364,6 +364,15 @@ html[data-theme='dark'] .acf-orch-node--employee,
   font-size: var(--acf-font-xs);
 }
 
+/* 表单内联错误（闸门现场校验）：与 hint 同字号，靠色与左侧记号区分。 */
+.acf-orch-field__error {
+  margin: 0 0 var(--acf-space-3);
+  padding-left: var(--acf-space-2);
+  border-left: 3px solid var(--acf-color-danger);
+  color: var(--acf-color-danger);
+  font-size: var(--acf-font-xs);
+}
+
 .acf-orch-textarea {
   padding: var(--acf-space-2) var(--acf-space-3);
   border: 1px solid var(--acf-color-border-strong);

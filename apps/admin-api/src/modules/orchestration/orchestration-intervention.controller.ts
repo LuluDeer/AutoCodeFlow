@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from "@nestjs/common";
@@ -12,6 +14,7 @@ import {
   ApiBearerAuth,
   ApiConflictResponse,
   ApiForbiddenResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from "@nestjs/swagger";
@@ -26,6 +29,11 @@ import {
   InterventionBodyDto,
   ReassignBodyDto,
 } from "./intervention/dto/intervention.dto";
+import {
+  EscalationDispositionBodyDto,
+  EscalationPendingPageDto,
+  EscalationPendingQueryDto,
+} from "./intervention/dto/intervention-escalation.dto";
 import { OrchestrationInterventionService } from "./intervention/orchestration-intervention.service";
 
 /**
@@ -206,6 +214,59 @@ export class OrchestrationInterventionController {
     return this.interventions.cancelRun({
       ...dto,
       runId,
+      actor: actorOf(req),
+    });
+  }
+
+  /**
+   * 升级待处置视图（只读）：`escalated` 节点列表 + 总数，带 `sla_at` 与已升级时长。
+   *
+   * 为什么是一个新路由而不是「让前端自己扫 run 列表」：升级件散落在多个 run 里，
+   * 「还有谁在等人」必须能一次问出来；`runId` 过滤供抽屉里看「这个 run 的待处置」。
+   * 只读端点（GET），不携带动作——处置永远走下面那条 POST。
+   */
+  @Get("escalations/pending")
+  @ApiOperation({
+    summary:
+      "升级待处置视图：escalated 节点列表与计数（含 sla_at、已升级时长）",
+  })
+  @ApiOkResponse({ type: EscalationPendingPageDto })
+  listPendingEscalations(
+    @Query() query: EscalationPendingQueryDto,
+  ): Promise<EscalationPendingPageDto> {
+    return this.interventions.listPendingEscalations(query);
+  }
+
+  /**
+   * 升级处置：对 `escalated` 节点做 takeover / cancel / resume（既有六动作的子集）。
+   *
+   * 与 `nodes/:nodeRunId/:action` 那六条路由分开的原因写在
+   * `intervention-escalation.util.ts` 文件头：升级场景的租约口径不同（调用方拿不到
+   * 旧 holder 的 token），共用一条路径会让两套语义互相污染。
+   */
+  @Post("nodes/:nodeRunId/escalation-disposition")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "升级处置：takeover（人接手）/ cancel（强制收口）/ resume（判定安全后恢复）",
+  })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({
+    description:
+      "ORCH_NODE_NOT_RUNNABLE（escalation_not_escalated / escalation_race_lost / escalation_run_not_dispatchable） / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED",
+  })
+  disposeEscalation(
+    @Param("nodeRunId", ParseUuidShapePipe) nodeRunId: string,
+    @Body() dto: EscalationDispositionBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.disposeEscalation({
+      runId: dto.runId,
+      nodeRunId,
+      action: dto.action,
+      reason: dto.reason,
+      idempotencyKey: dto.idempotencyKey,
+      expectedFencingToken: dto.expectedFencingToken,
       actor: actorOf(req),
     });
   }

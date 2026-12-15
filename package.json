@@ -83,6 +83,8 @@
     "check:constant-time": "node scripts/check-constant-time-compare.mjs --selftest && node scripts/check-constant-time-compare.mjs",
     "check:guards-wired": "node scripts/check-guards-wired.mjs --selftest && node scripts/check-guards-wired.mjs",
     "check:guards-wired:selftest": "node scripts/check-guards-wired.mjs --selftest",
+    "//check:desktop-installer-size:selftest": "P1 安装包体积守卫的自检接线（第 18 批）：判据本体 = scripts/check-desktop-installer-size.mjs，主跑要在真产物目录上量 dmg/exe 字节数，CI 里没有打包产物（release-desktop.yml 才有），故主跑留在 release 链路；自检是 15 条临时 fixture 用例（不碰真产物、不依赖 electron-builder），必须在本地 test:guards:repo 与 ci.yml 两侧都真跑到，否则 check-guards-wired 的判据③判红。",
+    "check:desktop-installer-size:selftest": "node scripts/check-desktop-installer-size.mjs --selftest",
     "//check:precommit": "R267 devx：可选提交前聚合门（**不是 hook、不进 CI、不改既有守卫登记表**）。一条命令覆盖 R266 那种「本地全绿、CI 才红」的组合：check:size-caps（基线未重签）+ check:guards-wired + check:docs + typecheck:all。用户主动 `npm run check:precommit` 才跑；逐条点名 PASS/FAIL，任一红整体 exit 1 并列出失败项。实现是 scripts/precommit-aggregate.mjs（文件名刻意不带 check-/agent- 前缀，避开 check-guards-wired / check-guard-liveness 的扫描面；本切片不得改 CI 与那两个守卫登记表）。",
     "check:precommit": "node scripts/precommit-aggregate.mjs",
     "ci:preflight": "node scripts/run-guards-chain.mjs && npm run typecheck:all",

@@ -1,4 +1,5 @@
-import { Injectable, Logger } from "@nestjs/common";
+// ALLOW: P4-D 端口按节点类型分流后构造器有 9 个位置参数（agent 会话 / script-sop / human_approval / wait_event / merge 五个载体）；合并成聚合注入属独立重构，且会同时改动 5 个测试的装配方式（2026-12-15 实测 9 参数 > 8）。
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { DataSource } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
@@ -12,8 +13,11 @@ import type {
   OrchestrationNodeTransportPort,
 } from "../dispatch/orchestration-dispatch.port";
 import { AgentNodeCompletionService } from "./agent-node-completion.service";
+import { HumanApprovalTransportAdapter } from "./human-approval-transport.adapter";
+import { MergeDecisionTransportAdapter } from "./merge-decision-transport.adapter";
 import { ScriptSopTransportAdapter } from "./script-sop-transport.adapter";
 import type { OrchestrationNodeRoute } from "./script-sop-transport.adapter";
+import { WaitEventTransportAdapter } from "./wait-event-transport.adapter";
 import {
   SELECT_NODE_ROUTING_SQL,
   isScriptSopNodeType,
@@ -102,16 +106,30 @@ export class OrchestrationNodeTransportAdapter implements OrchestrationNodeTrans
     private readonly events: AgentEventStreamService,
     private readonly completion: AgentNodeCompletionService,
     private readonly scriptSop: ScriptSopTransportAdapter,
+    // P4-D 闸门（human_approval / wait_event）。**可选注入**：模块装配顺序由
+    // 集成方决定，缺其中一个 provider 时整个 App 仍能启动（其余节点类型照旧），
+    // 只有真正派发到该类型节点时才 fail-closed 报
+    // `gate_transport_not_registered`——绝不让一个闸门节点在没有任何载体的情况
+    // 下「看起来在跑」。
+    @Optional()
+    private readonly humanApproval: HumanApprovalTransportAdapter | null = null,
+    @Optional()
+    private readonly waitEvent: WaitEventTransportAdapter | null = null,
+    // P4-D merge：等分支聚合 / 等 brain 裁决的编排节点。同样可选注入（缺 provider
+    // 不阻塞启动），派发到该类型时 fail-closed 报 `gate_transport_not_registered`。
+    @Optional()
+    private readonly merge: MergeDecisionTransportAdapter | null = null,
   ) {}
 
   /**
-   * 端口入口：**按节点类型分流**（P4-D T2）。
+   * 端口入口：**按节点类型分流**（P4-D T2 + 闸门）。
    *
    * `agent_run` / `employee_node` 走本类既有的会话接线（T1）；`script` / `sop`
-   * 交给 `ScriptSopTransportAdapter` 落既有 Task 执行行。其余类型
-   * （`human_approval` / `wait_event` / `merge_decision`）本切片没有载体，
-   * fail-closed 抛错（dispatch 记 failed、**不改节点终态**）——绝不「先跑起来
-   * 再说」，那会让审批/事件节点在没有对应载体的情况下被误判为在跑。
+   * 交给 `ScriptSopTransportAdapter` 落既有 Task 执行行；`human_approval` /
+   * `wait_event` 交给两个闸门适配器（建审批单 / 登记事件键 + 写 `await_approval`
+   * 检查点，节点**保持 running**）；`merge_decision` 交给 merge 适配器（聚合分支
+   * 结果 / 问 brain 端口，节点在等待期同样保持 running）。剩余类型仍 fail-closed
+   * 抛错（dispatch 记 failed、**不改节点终态**）——绝不「先跑起来再说」。
    */
   async dispatchAgentNode(
     input: OrchestrationDispatchAgentNodeInput,
@@ -125,6 +143,40 @@ export class OrchestrationNodeTransportAdapter implements OrchestrationNodeTrans
     }
     if (isScriptSopNodeType(node.nodeType)) {
       await this.scriptSop.dispatchTaskNode(input, node);
+      return;
+    }
+    const nodeType = (asText(node.nodeType) ?? "").toLowerCase();
+    if (nodeType === "human_approval") {
+      if (!this.humanApproval) {
+        throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+          nodeRunId: input.nodeRunId,
+          nodeId: input.nodeId,
+          reason: "gate_transport_not_registered:human_approval",
+        });
+      }
+      await this.humanApproval.dispatchApprovalNode(input, node);
+      return;
+    }
+    if (nodeType === "wait_event") {
+      if (!this.waitEvent) {
+        throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+          nodeRunId: input.nodeRunId,
+          nodeId: input.nodeId,
+          reason: "gate_transport_not_registered:wait_event",
+        });
+      }
+      await this.waitEvent.dispatchWaitEventNode(input, node);
+      return;
+    }
+    if (nodeType === "merge_decision") {
+      if (!this.merge) {
+        throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+          nodeRunId: input.nodeRunId,
+          nodeId: input.nodeId,
+          reason: "gate_transport_not_registered:merge_decision",
+        });
+      }
+      await this.merge.dispatchMergeDecisionNode(input, node);
       return;
     }
     if (node.nodeType !== "agent_run" && node.nodeType !== "employee_node") {

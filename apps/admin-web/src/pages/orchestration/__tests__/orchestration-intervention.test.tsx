@@ -158,13 +158,17 @@ describe('P4-C 人工干预：状态→动作矩阵', () => {
     expect(within(drawer).getAllByTestId('orch-node-run-state')).toHaveLength(1);
   });
 
-  it('escalated 仍只有深链骨架：升级件不做一键自动放行', async () => {
+  it('escalated 可动作：深链 + 升级处置三动作，但没有「一键放行」', async () => {
     mockNodeState('escalated');
     await openDrawer();
     const drawer = screen.getByTestId('orch-node-drawer');
     await waitFor(() => expect(within(drawer).getByTestId('orch-takeover-skeleton')).toBeTruthy());
-    expect(within(drawer).queryByTestId('orch-intervention-actions')).toBeNull();
-    expect(actionIds()).toEqual([]);
+    // P4-E：escalated 从只读变成可动作（接手 / 强制收口 / 判定安全后恢复），
+    // 三者都是既有六动作里的词，且都要求理由与二次确认。
+    await waitFor(() => expect(within(drawer).getByTestId('orch-intervention-actions')).toBeTruthy());
+    expect(actionIds()).toEqual(['orch-act-takeover', 'orch-act-cancel', 'orch-act-resume']);
+    // 没有把 escalated 直接记成成功的旁路：矩阵里不存在「成功」类动作。
+    expect(actionIds()).not.toContain('orch-act-succeed');
   });
 
   it('queued（resume 的落地状态）有文案，不落「未知状态」', async () => {

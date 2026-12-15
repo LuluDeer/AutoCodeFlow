@@ -398,6 +398,49 @@ const ALLOWLIST = [
       "六个值只由 ScriptSopTransportAdapter 与 reconciler 落库/读侧归因，HTTP 面不新增错误码" +
       "（仍复用 ORCH_TASK_* 之外既有码集的 fail-closed 口径），取值与写面由 orchestration-transport-script e2e 逐条断言钉死",
   },
+  // ── P4：orchestration 节点传输的 const-object（2026-12-15 第 18 批新增，逐条实测）──
+  {
+    name: "GATE_ERROR_CODES",
+    reason:
+      "P4-B：human_approval / wait_event 闸门的内部错误码（ORCH_HUMAN_APPROVAL_DENIED/EXPIRED/SLA_MISSING、" +
+      "ORCH_WAIT_EVENT_SLA_MISSING/KEY_MISSING/KEY_MISMATCH、ORCH_GATE_TICKET_MISSING 共 7 个）。" +
+      "写入 orchestration_node_run.error_code，实测 migration 1790000000244-CreateOrchestrationRun.ts:120 为 varchar(64) NULL；" +
+      "另一面是 result jsonb 的 errorCode 字段（jsonb 非列值域）。错误码是开放命名空间、加值不重建 PG enum，" +
+      "PG 侧无 CREATE TYPE 可比（与 AGENT_RUN_ERROR_CODES 同款口径）；" +
+      "取值与写面由 human-approval / wait-event 传输层单测与 orchestration-transport e2e 逐条钉死",
+  },
+  {
+    name: "GATE_REPORT_DENY",
+    reason:
+      "P4-C：机器上报闸门的拒绝原因（node_owner_missing / machine_credential_not_node_owner，共 2 个值），" +
+      "只作为 GateMachineReportGuard 的判定结果、进 AppError 的 details 与审计文案，gate-machine-report.util.ts " +
+      "文件头明写「本文件只做纯判定（无 IO、无时钟）」⇒ 不写任何 DB 列，PG 侧无 enum 可比；" +
+      "两个值由 gate-machine-report.spec.ts:348/352 逐条断言（含跨租户 403 零写入）",
+  },
+  {
+    name: "ESCALATION_DISPOSITION_AFTER_STATE",
+    reason:
+      "P4-C：escalated 节点的处置动作 → 目标状态映射（takeover→taken_over / cancel→cancelled / resume→queued）。" +
+      "三个目标值都不是 PG enum label，而是 orchestration_node_run.state 的 varchar(16) + CHECK 约束 " +
+      "chk_orch_node_run_state 闭集（实测 migration 1790000000244-CreateOrchestrationRun.ts:49/65 共 9 个 label，" +
+      "本批不新增状态），PG 侧没有 CREATE TYPE 可比；" +
+      "三个动作各有既有条件写 SQL 支撑，由 intervention 单测与真 PG e2e 断言（升级→处置→终态逐条）",
+  },
+  {
+    name: "UNKNOWN_NODE_USAGE",
+    reason:
+      "P4-C：会话缺失时用量事实的 fail-safe 哨兵（steps/tokensIn/tokensOut/toolCalls/wallclockMs 五列全 null），" +
+      "是 Object.freeze 的内存对象、被 spread 成 NodeUsageFacts，不落任何 DB 列、也不是列值域，PG 侧无 enum 可比；" +
+      "parseNodeUsageFacts(null) 与「无事实 ⇒ 满额退化」由 node-usage-budget.spec.ts:73/237 断言",
+  },
+  {
+    name: "DEFAULT_NODE_USAGE_PRICING",
+    reason:
+      "P4-C：节点用量的缺省线性定价（ruPerStep=0.05 / ruPer1kTokens=0.02 / ruPerMinute=0.01），" +
+      "事实源是 ConfigService/env 的 ACF_ORCH_RU_PER_STEP / _PER_1K_TOKEN / _PER_MINUTE 三个键；" +
+      "本批零迁移，实测 grep migrations 无 ru_per_step / pricing 列或表 ⇒ PG 侧无 enum 可比，" +
+      "缺省值与 env 覆盖路径由 node-usage-budget.spec.ts 断言",
+  },
   {
     name: "AGENT_POLICY_KEYS",
     reason:

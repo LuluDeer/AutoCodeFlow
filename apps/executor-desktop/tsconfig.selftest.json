@@ -184,7 +184,11 @@
     "src/main/local-app-control.ts",
     "src/main/local-app-control.selftest.ts",
     "src/main/workbench-local-file-access.selftest.ts",
-    "src/main/i18n-keys-wiring.selftest.ts"
+    "src/main/i18n-keys-wiring.selftest.ts",
+    "src/main/runtime-downloader.ts",
+    "src/main/runtime-downloader.selftest.ts",
+    "src/main/runtime-provisioner.ts",
+    "src/main/runtime-provisioner.selftest.ts"
   ],
   "exclude": []
 }

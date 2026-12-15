@@ -63,6 +63,18 @@ const SKIP_DIR = new Set([
   ".workbuddy", ".workbuddy-ai", ".kiro", ".qoder", ".zcode",
   ".codeartsdoer", ".devin", ".vscode", ".venv", "venv", "site-packages",
   "artifacts",
+  // `audit-live`（2026-12-15）：与 `artifacts` 同源的第二例假红。`docs/audit-live/`
+  // 是本轮的**本地全项目审查产出**，由 `.git/info/exclude:10` 排除
+  // （那一行原文：`docs/audit-live/`），实测 `git status` 看不到该目录下任何文件
+  // ⇒ **CI 克隆里根本不存在**（40 篇文档 + 15 份分片报告都是本地磁盘产物）。
+  // 它既不能被 `docs/README.md` 链到（链过去就是给所有人留 40 条死链），
+  // 也不该被孤儿/裸路径判据当作「仓库里的文档」——那两条要治的是
+  // 「文件已在仓库但没人引用」，不是「我这台机器上还有什么草稿」。
+  // 判据面没有放宽：`docs/` 下其它目录（含同名文件放在别处）照旧全查，
+  // 自检里 `裸路径：同一坏指针放在 docs/ 下仍必须报` 就是这条的反证。
+  // **若哪天该目录进版本库（`.git/info/exclude` 那行被删且文件被提交），必须删掉本条**，
+  // 否则会静默跳过一批真实文档。
+  "audit-live",
 ]);
 
 // 仓库根允许存在的 Markdown（其余必须进 docs/archive/）

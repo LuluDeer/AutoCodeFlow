@@ -68,6 +68,20 @@ export interface TrayTexts {
   activitySuffix: (running: number) => string;
   /** Agent 处理统计行。 */
   agentProcessedLine: (processed: number, lastOutcome: string) => string;
+  /**
+   * T3：按需下载的运行时的菜单行（标签 + 进度/原因）。
+   *
+   * 为什么进托盘而不是只写日志：运行时的下载/失败是**用户可感知的用户动作**
+   * （没有浏览器能力就无法执行声明 browser 的 SOP），托盘是常驻进程里唯一
+   * 总能看到的界面；只写日志等于「静默降级」。
+   */
+  runtimeStatusLine: (label: string, detail: string) => string;
+  /** 运行时状态词（键与 ProvisionStatus 对齐）。 */
+  runtimeStatus: Record<'idle' | 'downloading' | 'ready' | 'failed' | 'cancelled', string>;
+  /** 下载中：取消。 */
+  runtimeCancel: string;
+  /** 失败/已取消：重试。 */
+  runtimeRetry: string;
   startExecutor: string;
   stopExecutor: string;
   viewStatus: string;
@@ -124,6 +138,16 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     activitySuffix: (running) => `；运行中 ${running} 个任务`,
     agentProcessedLine: (processed, lastOutcome) =>
       `Agent 已处理 ${processed} 个指派；最近结果：${lastOutcome}`,
+    runtimeStatusLine: (label, detail) => `浏览器运行时：${label}${detail ? ' ' + detail : ''}`,
+    runtimeStatus: {
+      idle: '未下载',
+      downloading: '下载中',
+      ready: '已就绪',
+      failed: '下载失败',
+      cancelled: '已取消',
+    },
+    runtimeCancel: '取消运行时下载',
+    runtimeRetry: '重试运行时下载',
     startExecutor: '启动执行器',
     stopExecutor: '停止执行器',
     viewStatus: '查看状态...',
@@ -174,6 +198,16 @@ export const TRAY_TEXTS: Record<TrayLocale, TrayTexts> = {
     activitySuffix: (running) => `; Running: ${running} task(s)`,
     agentProcessedLine: (processed, lastOutcome) =>
       `Agent processed ${processed} assignments; last outcome: ${lastOutcome}`,
+    runtimeStatusLine: (label, detail) => `Browser runtime: ${label}${detail ? ' ' + detail : ''}`,
+    runtimeStatus: {
+      idle: 'not downloaded',
+      downloading: 'downloading',
+      ready: 'ready',
+      failed: 'download failed',
+      cancelled: 'cancelled',
+    },
+    runtimeCancel: 'Cancel runtime download',
+    runtimeRetry: 'Retry runtime download',
     startExecutor: 'Start Executor',
     stopExecutor: 'Stop Executor',
     viewStatus: 'View Status...',

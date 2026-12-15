@@ -85,8 +85,16 @@ export interface AgentWorkerHandleDeps {
   config: AgentHostConfig;
   /** resolveAgentWorkerEntry 的产物（bundle 入口绝对路径）。 */
   entryPath: string;
-  /** buildAgentWorkerSpawnEnv 的产物（含 ELECTRON_RUN_AS_NODE 等）。 */
-  spawnEnv: NodeJS.ProcessEnv;
+  /**
+   * buildAgentWorkerSpawnEnv 的产物（含 ELECTRON_RUN_AS_NODE 等）。
+   *
+   * T3：也接受**函数**形态——运行时按需下载成功后 spawn env 必须跟着变
+   * （新增 PLAYWRIGHT_BROWSERS_PATH），而 deps 在构造时就被冻结。传函数即
+   * 「每次 spawn 现算」：worker 崩溃自愈重启、下载完成后的主动重启都自然拿到
+   * 最新 env，不需要重建 handle（重建会丢 stats/在飞 tick 的收敛路径）。
+   * 对象形态语义不变（构造时固定），既有调用点与自检不受影响。
+   */
+  spawnEnv: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
   log: AgentWorkerLogger;
   /** stats 差量到达回调（index.ts 据此刷新托盘，不必等 2s 轮询）。 */
   onStats?: (stats: AgentHostStats) => void;
@@ -144,6 +152,20 @@ export class AgentWorkerHandle {
     return this.ownStats;
   }
 
+  /**
+   * T3：解析本次 spawn 要用的环境变量。
+   *
+   * 函数形态在**每次 spawn 时现算**（下载完成后的重启能拿到新的
+   * PLAYWRIGHT_BROWSERS_PATH）；对象形态原样返回（既有调用点的语义不变）。
+   * 现算抛错不能让 spawn 直接失败——退回一个只带 ELECTRON_RUN_AS_NODE 的
+   * 最小 env 是**错的**（会丢 PATH 等），所以这里如实抛出，由 tick 自愈重试：
+   * 抛错点只有调用方注入的函数，属于编程错误，不该被静默吞掉。
+   */
+  private resolveSpawnEnv(): NodeJS.ProcessEnv {
+    const configured = this.deps.spawnEnv;
+    return typeof configured === 'function' ? configured() : configured;
+  }
+
   /** 启动（幂等：已存活即返回既有 ready promise）。 */
   start(): Promise<AgentWorkerReady> {
     if (this.alive && this.readyPromise) return this.readyPromise;
@@ -155,7 +177,7 @@ export class AgentWorkerHandle {
     }
     this.ownStats = { ...IDLE_STATS };
     const child = spawn(process.execPath, [this.deps.entryPath], {
-      env: this.deps.spawnEnv,
+      env: this.resolveSpawnEnv(),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;
@@ -331,6 +353,28 @@ export class AgentWorkerHandle {
     }, SHUTDOWN_IDLE_KILL_AFTER_MS);
     this.shutdownKillTimer.unref?.();
     await new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  }
+
+  /**
+   * T3：按需下载完成后，让 worker 以**新的 spawn env** 重新起来。
+   *
+   * 为什么必须重启（docs/plan/desktop-package-slimming.md §1.1 第 1/2 条）：
+   * `PLAYWRIGHT_BROWSERS_PATH` 只在 spawn 那一刻进 env，worker 内
+   * `probePlaywright` 又有进程级缓存——两者都是「一次定型」。不重启的症状是
+   * 「托盘说下载完成，能力上报仍无 browser」，与下载失败无法区分；重启同时
+   * 清掉那份缓存（新进程重新探测），因此不需要给 worker bundle 加失效出口
+   * （§1.1 明确把「worker 重启兜底」列为等价方案）。
+   *
+   * 有在跑指派时**不动**（返回 false，由调用方下一轮再试）：重启会
+   * shutdown 一个正在处理指派的 worker，代价远大于晚几十秒生效。
+   *
+   * 返回 true = 已按新 env 重启并就绪。
+   */
+  async restartWhenIdle(): Promise<boolean> {
+    if (this.stats.working) return false;
+    if (this.alive) await this.shutdownWhenIdle();
+    await this.start();
+    return true;
   }
 
   /** 硬杀（应用退出路径）。 */

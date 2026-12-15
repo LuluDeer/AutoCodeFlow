@@ -153,6 +153,39 @@ jobs:
           ACF_PLAYWRIGHT_REQUIRED: '1'
         run: npm run ${{ matrix.script }} -- --publish never
 
+      # 首装体积基线（P1「安装包瘦身」T1）：**打印真实产物字节数**。
+      # 为什么必须是产物而不是源目录：resources/ 只是打包输入，用户下载到的是
+      # dmg / exe / AppImage，两者之间的压缩比随平台而变（实测 electron-builder
+      # dmg 与 hdiutil 探针 = 0.92，NSIS 走 LZMA 固实压缩，Windows 侧压缩比与
+      # macOS 完全不同）。同一份测量逻辑在 scripts/check-desktop-installer-size.mjs。
+      #
+      # 本步**只是记录**（--no-enforce），判定由紧接的「Enforce installer artifact
+      # size cap」步承担（T4 接线）。两件事分开的理由：记录步永远绿，所以闸红时
+      # 体积基线照样打印出来；合并成一步会丢掉这个可诊断性。缺目录/空目录在本步
+      # 就会失败——那是构建真的坏了，不是体积问题。
+      - name: Report installer artifact sizes
+        shell: bash
+        working-directory: apps/executor-desktop
+        run: node ../../scripts/check-desktop-installer-size.mjs --dir dist-electron --no-enforce
+
+      # 体积**硬闸**（T4）：上一步刻意保留 --no-enforce，它是基线打印步——闸红时
+      # 基线数字仍会出现在日志里，因此「体积回涨」与「闸自己坏了（无产物/参数错）」
+      # 两件事不会被同一行报错掩盖。本步不带 --no-enforce ⇒ 越界即 exit 1。
+      #
+      # 阈值在 scripts/check-desktop-installer-size.mjs 的 THRESHOLDS_MIB：macOS dmg
+      # 120 MiB（2026-12-15 上一轮出包实测 117.8 MiB + 2.2 MiB 余量）。临时放宽只在
+      # 本步用 DESKTOP_INSTALLER_MAX_MIB=<n> 或 --max-mb <n>，别改常量——改常量等于
+      # 改发布承诺，要同步 apps/executor-desktop/README.md 的「安装包体积闸」节。
+      #
+      # Windows .exe / Linux AppImage / deb 的阈值仍为 null（只记录不判红）：NSIS 走
+      # LZMA 固实压缩、Linux 走 squashfs，压缩比与 macOS 完全不同，本仓还没拿到几轮
+      # 真实 CI 字节数；拍一个假阈值只会让闸「永远红」或「永远绿」。所以这三类在本步
+      # 不判红是**故意**的，不是漏接线；校准后填进 THRESHOLDS_MIB 即自动生效。
+      - name: Enforce installer artifact size cap
+        shell: bash
+        working-directory: apps/executor-desktop
+        run: node ../../scripts/check-desktop-installer-size.mjs --dir dist-electron
+
       - name: Verify embedded executor bundle present
         shell: bash
         run: |

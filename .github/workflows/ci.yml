@@ -1633,6 +1633,15 @@ jobs:
         run: |
           node scripts/check-desktop-selftests-wired.mjs --selftest
           node scripts/check-desktop-selftests-wired.mjs
+      # P1「安装包瘦身」T1/T4：安装包体积闸的**自检**面。主跑要在真产物目录上量
+      # dmg/exe 字节数，CI 的这个 job 没有打包产物（release-desktop.yml 才有），
+      # 故主跑留在发布链路；自检是 15 条临时 fixture 用例（不碰真产物、不跑
+      # electron-builder），必须与本地 test:guards:repo 的同一 npm script 双面真跑，
+      # 否则 check-guards-wired 的判据③判红。
+      - name: Desktop installer size guard selftest (gate criteria)
+        id: static-g-47b
+        continue-on-error: true
+        run: npm run check:desktop-installer-size:selftest
       # R10 · task-43：桌面端此前**没有独立 i18n 守卫**——admin-web 的
       # scripts/i18n-key-check.mjs 把 ROOT 钉死在自己的 src/，复用不可行；口径只靠
       # texts-connect.ts 键位成对 + 手写 selftest 断言，漏 en 不会被发现（9 张表 395 键

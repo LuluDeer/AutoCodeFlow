@@ -232,6 +232,17 @@ export const UNCOVERED_REGISTRY = {
     owner: "guard-smith",
     review_by: "2027-05-31",
   },
+  "check-desktop-installer-size.mjs": {
+    reason:
+      "P1 安装包体积闸（2026-12-15 实测）：主跑要量**真产物** apps/executor-desktop/dist-electron 的 dmg/exe 字节数，" +
+      "而本机与 test:guards 的容器里都没有出包产物，实测裸跑 exit 1（✖ 安装产物目录不存在）——" +
+      "这个红是刻意的（「空产物目录 = 红」写在脚本头注，防止 0 个越界冒充绿），把主跑塞进 liveness 只会稳定红。" +
+      "判据本体 15 条用例全在 --selftest 的真子进程夹具里跑，父进程 V8 统计看不到；" +
+      "自检已双面接线：本地 test:guards:repo 的 check:desktop-installer-size:selftest 段 + ci.yml 的同一 npm script。" +
+      "产物字节数的真闸由 release-desktop.yml 在出包后跑主跑。",
+    owner: "owner-platform-1",
+    review_by: "2027-06-30",
+  },
   "check-npm-audit-exemptions.mjs": {
     reason: "主跑需要 npm registry 网络（离线门禁只跑 --selftest，真实审计在 CI npm-audit job）",
     owner: "guard-smith",

@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe('P4-C 人工接管入口骨架', () => {
-  it('blocked node_run 在节点抽屉中显示处理入口与明确禁用态；点击跳 run 深链', async () => {
+  it('blocked node_run 在节点抽屉中显示处理深链；点击跳 run 深链', async () => {
     renderAt(
       `/orchestration-graphs/${T.g1}`,
       '/orchestration-graphs/:id',
@@ -50,9 +50,9 @@ describe('P4-C 人工接管入口骨架', () => {
     const drawer = screen.getByTestId('orch-node-drawer');
     await waitFor(() => expect(within(drawer).getByTestId('orch-takeover-skeleton')).toBeTruthy());
     expect(within(drawer).getByTestId('orch-takeover-handle').textContent?.replace(/\s/g, '')).toBe('处理');
-    const disabled = within(drawer).getByTestId('orch-takeover-disabled') as HTMLButtonElement;
-    expect(disabled.disabled).toBe(true);
-    expect(disabled.textContent).toContain('接管工具 P4-C 后续接入');
+    // P4-E：那个「接管工具后续接入」的禁用占位已删除——接管与升级处置真的能用了，
+    // 留一个说假话的禁用按钮只会误导。这里钉住它不会再回来。
+    expect(within(drawer).queryByTestId('orch-takeover-disabled')).toBeNull();
 
     fireEvent.click(within(drawer).getByTestId('orch-takeover-handle'));
     await waitFor(() =>
@@ -73,7 +73,7 @@ describe('P4-C 人工接管入口骨架', () => {
     expect(screen.queryByTestId('orch-takeover-skeleton')).toBeNull();
   });
 
-  it('run 页 escalated node_run 显示骨架，但不调用任何写接口', async () => {
+  it('run 页 escalated node_run 只显示处理深链，不调用任何写接口', async () => {
     vi.mocked(orchestrationApi.getRun).mockResolvedValue({
       ...run,
       nodeRuns: [nodeRun('escalated')],
@@ -85,8 +85,10 @@ describe('P4-C 人工接管入口骨架', () => {
     );
     await waitFor(() => expect(screen.getByTestId('orch-takeover-skeleton')).toBeTruthy());
     expect(screen.getByTestId('orch-takeover-handle')).toBeTruthy();
-    expect((screen.getByTestId('orch-takeover-disabled') as HTMLButtonElement).disabled).toBe(true);
+    // run 页只做跳转：处置动作在节点抽屉里（升级处置三动作）。
+    expect(screen.queryByTestId('orch-takeover-disabled')).toBeNull();
     expect(orchestrationApi.createGraph).not.toHaveBeenCalled();
+    expect(orchestrationApi.nodeAction).not.toHaveBeenCalled();
     expect(orchestrationApi.getTrace).toHaveBeenCalledTimes(1);
   });
 });

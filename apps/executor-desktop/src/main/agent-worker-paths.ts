@@ -13,6 +13,13 @@
  *   打包态  <process.resourcesPath>/playwright/
  * dev 态不注入 PLAYWRIGHT_BROWSERS_PATH（沿用 playwright 默认缓存，
  * ~/.cache/ms-playwright 等），与开发期 `npx playwright install` 行为一致。
+ *
+ * T3（运行时按需下载，路径 B）：打包态在「随包目录」之后还有**第二候选**——
+ *   <userData>/runtime/playwright/            ← registry 根（RuntimeProvisioner 落点的上级）
+ *   └ <revision>/<file>                       ← 实际文件（runtime-target-dir 契约）
+ * 顺序刻意是「随包优先」：`ACF_BUNDLE_PLAYWRIGHT=1` 重新出包就回到旧形态，
+ * 不需要回退代码（docs/plan/desktop-package-slimming.md §3.3「回滚」）。两段
+ * 候选共存，下载成功后经 spawn env 重算 + worker 重启生效。
  */
 
 import * as fs from 'fs';
@@ -24,6 +31,15 @@ export interface AgentWorkerPathInput {
   resourcesPath: string;
   /** Electron 运行时注入：app.getAppPath()（dev 态指向 apps/executor-desktop）。 */
   appPath: string;
+  /**
+   * T3：按需下载得到的 **registry 根**（`<userData>/runtime/playwright`，即
+   * RuntimeProvisioner 落点 `<userData>/runtime/playwright/<revision>` 的上级）。
+   *
+   * spawn env 必须**同步**算出，所以这个值是「本进程内已经下载成功」的同步快照，
+   * 由 index.ts 在每次 spawn 前从 provisioner 现取；null / 缺省 = 尚未下载成功
+   * （此时只用随包目录，行为与改动前逐字一致）。
+   */
+  provisionedBrowsersRoot?: string | null;
 }
 
 /** agent-worker bundle 入口绝对路径。 */
@@ -35,17 +51,34 @@ export function resolveAgentWorkerEntry(input: AgentWorkerPathInput): string {
 }
 
 /**
- * 打包态随包分发的 Playwright 浏览器目录；目录不存在（ACF_BUNDLE_PLAYWRIGHT=0
- * 的本地打包 / dev 态）返回 null——调用方不注入 env，playwright 沿用默认缓存。
- * 「存在性判定」可注入以便自检，生产用 fs.existsSync。
+ * 打包态的 Playwright 浏览器目录（**两段候选**）；都不可用时返回 null——调用方
+ * 不注入 env，playwright 沿用默认缓存。
+ *
+ *   1. `<resourcesPath>/playwright`    随包分发（旧形态，回滚路径）；
+ *   2. `input.provisionedBrowsersRoot` 按需下载（T3，registry 根）。
+ *
+ * dev 态恒 null（沿用 playwright 默认缓存，与开发期 `npx playwright install`
+ * 行为一致）——这也是「按需下载只发生在打包态」的闸：开发机不该因为点了一下
+ * 能力就偷偷下 96 MB。
+ * 「存在性判定」可注入以便自检，生产用 fs.existsSync；坏符号链接/权限不足
+ * 可能抛，此时继续找下一个候选而不是让整条路径解析失败。
  */
 export function resolveAgentBrowsersPath(
   input: AgentWorkerPathInput,
   existsFn: (p: string) => boolean = (p) => fs.existsSync(p),
 ): string | null {
   if (!input.isPackaged) return null;
-  const dir = path.join(input.resourcesPath, 'playwright');
-  return existsFn(dir) ? dir : null;
+  const candidates = [path.join(input.resourcesPath, 'playwright')];
+  const provisioned = (input.provisionedBrowsersRoot ?? '').trim();
+  if (provisioned) candidates.push(provisioned);
+  for (const dir of candidates) {
+    try {
+      if (existsFn(dir)) return dir;
+    } catch {
+      /* 继续下一个候选 */
+    }
+  }
+  return null;
 }
 
 /**

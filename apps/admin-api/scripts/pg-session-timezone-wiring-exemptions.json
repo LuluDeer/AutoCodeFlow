@@ -521,6 +521,26 @@
       "file": "apps/admin-api/src/modules/employee/budget/__tests__/employee-cost-event.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "成本事件只读报表真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee_cost_event 行，断言过滤与聚合口径，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-escalation-disposition.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-C 升级处置真 PG e2e 夹具：自建独立 schema（esc_disp_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方编排、租约与审批行，不碰 public、不写生产表，断言只比处置后的节点状态与越权零写入"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-escalation-notify.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-C 升级通知真 PG e2e 夹具：独立 schema（esc_notify_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方编排与通知行，不碰 public、不写生产表，断言只比通知载荷与去重口径"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-join-cancel.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-C join 取消真 PG e2e 夹具：独立 schema（join_cancel_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方编排、分支与租约行，断言取消后的终态收敛，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-node-budget-settle.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-C 节点预算结算真 PG e2e 夹具：独立 schema（node_budget_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方预算预留与用量行，断言 settle/release 金额与 degraded 标记，不写生产表"
     }
   ]
 }

@@ -10,6 +10,8 @@ import { CheckpointController } from "./checkpoint/checkpoint.controller";
 import { NodeRuntimeService } from "./dispatch/node-runtime.service";
 import { OrchestrationDispatchService } from "./dispatch/orchestration-dispatch.service";
 import { OrchestrationInterventionService } from "./intervention/orchestration-intervention.service";
+import { OrchestrationEscalationNotifierService } from "./intervention/orchestration-escalation-notifier.service";
+import { NotificationModule } from "../notification/notification.module";
 import { OrchestrationJoinController } from "./join/orchestration-join.controller";
 import { OrchestrationJoinService } from "./join/orchestration-join.service";
 import { ORCH_BRAIN_DECISION_PORT } from "./join/dto/join.dto";
@@ -27,6 +29,8 @@ import { OrchestrationRun } from "./entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "./entities/orchestration-trace-span.entity";
 import { OrchestrationGraphController } from "./orchestration-graph.controller";
 import { OrchestrationInterventionController } from "./orchestration-intervention.controller";
+import { OrchestrationNodeGateController } from "./orchestration-node-gate.controller";
+import { OrchestrationNodeGateMachineController } from "./orchestration-node-gate-machine.controller";
 import { OrchestrationNodeRunController } from "./orchestration-node-run.controller";
 import { OrchestrationRunController } from "./orchestration-run.controller";
 import { OrchestrationService } from "./orchestration.service";
@@ -35,9 +39,12 @@ import { OrchestrationDispatchController } from "./sweep/orchestration-dispatch.
 import { OrchestrationSweepController } from "./sweep/orchestration-sweep.controller";
 import { ORCH_NODE_TRANSPORT } from "./dispatch/orchestration-dispatch.port";
 import { AgentNodeCompletionService } from "./transport/agent-node-completion.service";
+import { HumanApprovalTransportAdapter } from "./transport/human-approval-transport.adapter";
+import { MergeDecisionTransportAdapter } from "./transport/merge-decision-transport.adapter";
 import { OrchestrationNodeReconcilerService } from "./transport/orchestration-node-reconciler.service";
 import { OrchestrationNodeTransportAdapter } from "./transport/orchestration-node-transport.adapter";
 import { ScriptSopTransportAdapter } from "./transport/script-sop-transport.adapter";
+import { WaitEventTransportAdapter } from "./transport/wait-event-transport.adapter";
 
 /**
  * P4-A · 显式编排图/边/运行/检查点/trace 独立模块。
@@ -59,6 +66,11 @@ import { ScriptSopTransportAdapter } from "./transport/script-sop-transport.adap
     // 方向同样是单向：编排依赖 Task，Task 不依赖编排（TaskModule 及其依赖链
     // 都没有 import OrchestrationModule，故无环、无需 forwardRef）。
     TaskModule,
+    // P4-E：升级待处置通知复用既有 notification 模块的唯一装配点
+    // （渠道配置 / 逐渠道 fail-open / 出站脱敏 / 静默规则都在那里），
+    // 不在编排侧另起一套总线。NotificationModule 只依赖 Task 实体与
+    // AuditModule，不回指编排，故无环、无需 forwardRef。
+    NotificationModule,
     TypeOrmModule.forFeature([
       OrchestrationGraph,
       OrchestrationNode,
@@ -80,6 +92,11 @@ import { ScriptSopTransportAdapter } from "./transport/script-sop-transport.adap
     OrchestrationNodeRunController,
     OrchestrationJoinController,
     OrchestrationInterventionController,
+    // P4-D 闸门：人工处置（allow/deny）/ 事件上报（JWT + ADMIN）。
+    OrchestrationNodeGateController,
+    // P4-E 闸门机器面：CI / 外部系统用既有 API Key 上报 wait_event 事件
+    // （@Public + @WriteGuard(token)，鉴权在 GateMachineReportGuard）。
+    OrchestrationNodeGateMachineController,
     OrchestrationSweepController,
     OrchestrationDispatchController,
   ],
@@ -101,7 +118,13 @@ import { ScriptSopTransportAdapter } from "./transport/script-sop-transport.adap
     OrchestrationNodeTransportAdapter,
     // P4-D T2：script/sop 的 Task 接线（由端口按节点类型分流进来）。
     ScriptSopTransportAdapter,
+    // P4-D 闸门 + merge：三类「等外部事实」的节点适配器（端口按类型分流）。
+    HumanApprovalTransportAdapter,
+    WaitEventTransportAdapter,
+    MergeDecisionTransportAdapter,
     OrchestrationNodeReconcilerService,
+    // P4-E：升级（SLA sweep / checkpoint fail-closed）发生后把既有载荷发出去。
+    OrchestrationEscalationNotifierService,
     {
       provide: ORCH_NODE_TRANSPORT,
       useExisting: OrchestrationNodeTransportAdapter,
@@ -114,6 +137,7 @@ import { ScriptSopTransportAdapter } from "./transport/script-sop-transport.adap
     OrchestrationJoinService,
     OrchestrationInterventionService,
     AgentNodeCompletionService,
+    OrchestrationEscalationNotifierService,
   ],
 })
 export class OrchestrationModule implements OnModuleInit {
