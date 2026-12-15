@@ -1,0 +1,80 @@
+/**
+ * 系统设置页（/settings）页面级版式。
+ *
+ * 边界：只作用于 `.sys-page` / `.sysset-tabs` 容器内的设置专属结构；不覆盖全局
+ * 控件皮肤与 antd 令牌。目标：表单可读宽度收敛、卡片节奏一致、Token / 危险操作 /
+ * 警告 Alert 层级清晰，宽屏不把输入框无限拉满。
+ */
+
+/* ── 卡片节奏：同 Tab 内分区卡片 16px 纵向间距 ─────────────────────────── */
+
+.sysset-tabs .ant-card + .ant-card {
+  margin-top: 16px;
+}
+
+/* 卡片内边距与表格卡片对齐（system-pages-v5 已收口卡头，这里补 body）。 */
+.sysset-tabs .ant-card > .ant-card-body {
+  padding: 16px 18px;
+}
+
+/* ── 表单可读宽度：输入类控件封顶 520px，表格 / 工具栏不受影响 ──────────── */
+
+.sysset-tabs .ant-form .ant-input,
+.sysset-tabs .ant-form .ant-input-password,
+.sysset-tabs .ant-form .ant-input-affix-wrapper,
+.sysset-tabs .ant-form .ant-select,
+.sysset-tabs .ant-form .ant-input-number {
+  max-width: 520px;
+}
+
+/* 纯文本域（JSON 配置 / 描述）可以更宽，但仍留两侧留白。 */
+.sysset-tabs .ant-form textarea.ant-input {
+  max-width: 640px;
+}
+
+/* ── Token 卡片：说明 / 输入行 / 危险操作 / 警告 Alert 的节奏 ────────────── */
+
+/* Token 输入框不在 Form 内，单独封顶可读宽度，宽屏不拉满整卡。 */
+.sysset-token-card .ant-input,
+.sysset-token-card .ant-input-affix-wrapper {
+  max-width: 520px;
+}
+
+.sysset-token-card .ant-card-body > .ant-typography {
+  margin-bottom: 12px;
+}
+
+.sysset-token-card .cost-token-row,
+.sysset-token-card .ant-card-body > .ant-space.ant-space-vertical {
+  width: 100%;
+}
+
+.sysset-token-card .ant-card-body > .ant-space.ant-space-vertical > .ant-space-item {
+  width: 100%;
+}
+
+/* 危险操作按钮与上方输入行、下方 Alert 各留 12px。 */
+.sysset-token-card .ant-card-body .ant-btn-dangerous {
+  margin-top: 12px;
+}
+
+.sysset-token-card .ant-card-body .ant-alert {
+  margin-top: 12px;
+}
+
+/* ── 窄屏：卡头操作钮与标题同排换行，不压标题省略号 ─────────────────────── */
+
+@media (max-width: 639px) {
+  .sysset-tabs .ant-card-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .sysset-tabs .ant-card-head .ant-card-extra {
+    margin-inline-start: 0;
+  }
+
+  .sysset-tabs .ant-card > .ant-card-body {
+    padding: 14px 14px;
+  }
+}

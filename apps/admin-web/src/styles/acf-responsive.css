@@ -60,12 +60,29 @@
 @media (max-width: 768px) {
   .ant-btn,
   .ant-input,
+  .ant-input-affix-wrapper,
+  .ant-input-number,
+  .ant-select,
   .ant-select-selector,
   .ant-picker,
   a[role='button'],
   button {
     min-height: var(--acf-touch-target);
   }
+
+  /* 包装容器吃触控高度后，内部输入框/选择内容不再各自累加高度：包装内边距
+     收成纵向 0，内部输入框 100% 填满，避免输入框 44 + 内边距把整框撑到 54，
+     与相邻 Select/Picker 不齐。 */
+  .ant-input-affix-wrapper {
+    min-height: var(--acf-touch-target);
+    padding-block: 0;
+  }
+  .ant-input-affix-wrapper .ant-input {
+    min-height: 0;
+    height: 100%;
+  }
+  .ant-select { align-items: center; }
+  .ant-select .ant-select-content { min-height: 0; }
 
   .ant-btn-sm { min-height: 40px; }
   /* 反例收口（2026-12-04 真栈 390px 实测）：antd Switch 渲染成

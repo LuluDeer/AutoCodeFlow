@@ -1,0 +1,68 @@
+/**
+ * 通知设置页（/notifications）页面级版式。
+ *
+ * 边界：只作用于 `.notif-page` 容器内的渠道开关、渠道表单、全局测试表单；
+ * 不覆盖全局控件皮肤。目标：开关与标签对齐、表单可读宽度收敛、保存 / 测试
+ * 操作主次清晰、告警条节奏一致。
+ */
+
+/* ── 渠道启停行：标签 + 开关同基线，间距统一 ────────────────────────────── */
+
+.notif-page .notif-enable-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.notif-page .notif-enable-row .ant-switch {
+  flex: 0 0 auto;
+}
+
+/* 渠道禁用占位块：虚线中性底，与卡片圆角 / 内距对齐。 */
+.notif-page .notif-disabled-box {
+  padding: 12px 14px;
+  border-radius: var(--cx-radius-sm, 6px);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/* ── 渠道配置表单：输入类控件可读宽度封顶 ──────────────────────────────── */
+
+.notif-page .ant-form .ant-input,
+.notif-page .ant-form .ant-input-password,
+.notif-page .ant-form .ant-select,
+.notif-page .ant-form .ant-input-number {
+  max-width: 520px;
+}
+
+.notif-page .ant-form textarea.ant-input {
+  max-width: 640px;
+}
+
+/* 保存 / 测试操作行：主次按钮同排，换行均匀。 */
+.notif-page .notif-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── 全局测试：渠道勾选组换行节奏 ─────────────────────────────────────── */
+
+.notif-page .ant-checkbox-group .ant-space {
+  row-gap: 8px;
+}
+
+/* 顶部告警条与下方卡片间距统一。 */
+.notif-page .cx-card > .ant-alert {
+  margin-bottom: 16px;
+}
+
+@media (max-width: 639px) {
+  .notif-page .ant-form .ant-input,
+  .notif-page .ant-form .ant-input-password,
+  .notif-page .ant-form .ant-select {
+    max-width: 100%;
+  }
+}

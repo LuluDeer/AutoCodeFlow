@@ -256,6 +256,9 @@ export default function EmployeeListPage() {
         <StateError error={loadError} onRetry={fetchList} style={{ marginBottom: 16 }} />
       )}
 
+      {/* 读失败时只保留上方 StateError（重试 + 复制）：搜索/状态筛选工具条与空表壳
+          再出现在错误块下方，会形成「错误 + 空数据」双重噪声。重试成功后面板自然恢复。 */}
+      {!(loadError !== null && !loading) && (
       <section className="cx-card cx-res-panel">
         {/* 本页卡头没有标题块，只承载搜索 + 状态筛选；--toolbar 变体避免
             `.cx-card-head > div:first-child` 把工具条误当标题块竖排（AW-05）。 */}
@@ -326,6 +329,7 @@ export default function EmployeeListPage() {
           )}
         </div>
       </section>
+      )}
 
       <CreateEmployeeModal
         open={modalOpen}

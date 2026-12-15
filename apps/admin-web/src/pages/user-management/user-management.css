@@ -1,0 +1,79 @@
+/**
+ * 用户管理页（/users）页面级版式。
+ *
+ * 边界：只作用于 `.user-mgmt-page` 容器内的搜索工具条、移动卡片、弹窗表单；
+ * 不覆盖全局控件皮肤。目标：长用户名在卡片内正确省略、角色标签不被挤压、
+ * 操作按钮组换行均匀。
+ */
+
+/* ── 搜索工具条 ─────────────────────────────────────────────────────────── */
+
+.user-mgmt-page .cx-toolbar-search {
+  width: 260px;
+  max-width: 100%;
+}
+
+/* ── 移动卡片：用户名省略 + 角色标签固定 ────────────────────────────────── */
+
+.user-mgmt-page .user-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 用户名条目收缩到剩余空间并省略号；标签组不参与收缩。
+   antd Text 渲染为 span.ant-typography > strong：省略号链必须同时落到内层
+   strong 上，否则 inline strong 的内容宽度会撑出卡片边界。 */
+.user-mgmt-page .user-card-head .ant-typography {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-mgmt-page .user-card-head strong {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-mgmt-page .user-card-tags {
+  flex: 0 0 auto;
+  max-width: 62%;
+}
+
+.user-mgmt-page .user-card-tags .ant-tag {
+  margin-inline-end: 0;
+  white-space: nowrap;
+}
+
+/* 操作行：开关 + 编辑 / 重置密码 / 删除 / 更多，换行均匀不挤。 */
+.user-mgmt-page .user-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.user-mgmt-page .user-card-actions .ant-btn {
+  flex: 0 0 auto;
+}
+
+/* ── 新建 / 编辑弹窗：表单可读宽度 ──────────────────────────────────────── */
+
+.user-mgmt-page .ant-modal .ant-form .ant-input,
+.user-mgmt-page .ant-modal .ant-form .ant-input-password,
+.user-mgmt-page .ant-modal .ant-form .ant-select {
+  max-width: 420px;
+}
+
+@media (max-width: 639px) {
+  .user-mgmt-page .cx-toolbar-search {
+    width: 100%;
+  }
+}

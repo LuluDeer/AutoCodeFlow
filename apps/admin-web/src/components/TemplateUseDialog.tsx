@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Form, Input, Modal } from 'antd';
+import { Form, Input, Modal, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { taskTemplatesApi, type TaskTemplate } from '../api/task-templates';
@@ -9,6 +9,7 @@ import { message } from '../utils/toast';
 import { CONTROL_CHARS_GLOBAL_RE } from '../utils/control-chars';
 import ManifestParamsFields from './template-use/ManifestParamsFields';
 import RawParamsEditor from './template-use/RawParamsEditor';
+import './template-use/template-use-dialog.css';
 import {
   buildInstantiateOverlay,
   initialParamValue,
@@ -167,9 +168,12 @@ export default function TemplateUseDialog({ template, onClose, onCreated }: Temp
     >
       {template && (
         <>
-          <Form.Item label={t('templates.useDialog.template', { name: template.name })}>
-            <span />
-          </Form.Item>
+          {/* 只读来源：模板名以次级文本成行展示，不再用空 Form.Item 占一行空控件。 */}
+          <div className="tpl-use-dialog-source">
+            <Typography.Text type="secondary">
+              {t('templates.useDialog.template', { name: template.name })}
+            </Typography.Text>
+          </div>
           <Form form={form} layout="vertical" preserve={false} initialValues={initialValues}>
             <Form.Item
               name="name"

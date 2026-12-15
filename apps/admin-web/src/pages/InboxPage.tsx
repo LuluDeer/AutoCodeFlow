@@ -36,6 +36,7 @@ import InboxGroupCard from './inbox/InboxGroupCard';
 import { parseInboxSectionsParam } from './inbox/inboxSectionsParam';
 // QUEUE-PAGES-V5：本页私有版式词汇（分组小节 / 行内主次 / 空小节压行）
 import '../styles/queue-pages-v5.css';
+import './inbox/inbox-row.css';
 import { showApiError } from '../utils/error';
 import { useRaceGuard } from '../utils/raceGuard';
 import { agentKindLabel } from '../utils/agent-label';
@@ -346,6 +347,9 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
   const { t } = useTranslation();
   const subtitle = inboxSubtitleText(item, t);
   const title = inboxTitleText(item, t);
+  // 只读参考小节（失败会话 / SOP 澄清 / 阻塞工单）没有处置动作，行整体降为次级墨色，
+  // 扫读时与「需要动手」的待办行区分开（动作区仍只保留详情深链）。
+  const readonly = READONLY_SECTIONS.has(item.section);
   // ADR-045：发布审批行（`sop_publish`）走专用卡——通用行只有「会话标题 · 工具名 ·
   // 理由」，主管看不到被批的是哪份方案、批下去会发生什么。判定只看工具名（逐工具
   // 审批闸，不随全局策略放宽），其余小节/行的版式与文案一行未动。
@@ -373,7 +377,7 @@ function InboxRow({ item, canWrite, actingId, actingAction, userId, onApprove, o
      * 全在 CSS）。行为契约不变：`data-testid` 仍在行根，标题/时间/副标题/动作的
      * 层级与 DOM 顺序一致。
      */
-    <div data-testid={`inbox-row-${item.section}`} className="qp-row">
+    <div data-testid={`inbox-row-${item.section}`} className={`qp-row${readonly ? ' qp-row--readonly' : ''}`}>
       <div className="qp-row-main">
         <div className="qp-row-title">
           <span>{title}</span>

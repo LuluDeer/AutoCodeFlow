@@ -1,0 +1,16 @@
+/**
+ * 收件箱行版式补充（Round4 slice C，页面私有）。
+ *
+ * 共享词 `.qp-row*` 在 queue-pages-v5.css；本文件只挂 `qp-row--readonly` 修饰类，
+ * 不改共享词与 antd 皮肤。颜色消费 --cx-* 令牌，零 hex。
+ */
+
+/* 只读参考行：标题/副标题降为次级墨色，字重收一档；待办行层级不变。 */
+.qp-row--readonly .qp-row-title {
+  color: var(--cx-ink-3);
+  font-weight: 500;
+}
+
+.qp-row--readonly .qp-row-sub {
+  color: var(--cx-ink-3);
+}

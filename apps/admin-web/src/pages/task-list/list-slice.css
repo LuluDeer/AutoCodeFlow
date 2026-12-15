@@ -1,0 +1,77 @@
+/**
+ * list-slice.css — Round4-B 任务列表 / 执行记录 / 产物库 三页页面级精修。
+ *
+ * 边界：只作用于本片 `.lpx-panel` / `.lpx-card` 容器；不覆盖全局 `.ant-table` 皮肤、
+ * 不改 theme 令牌。字号 / 间距只消费 `--acf-*` / `--cx-*` 令牌与既有排版常量。
+ *
+ * 与 styles/list-pages-v5.css 的分工：那是本片既有私有细节词汇（已加载），
+ * 本文件只叠放第四轮视觉精修收敛项：表格行距、工具条分组节奏、移动卡片层级。
+ */
+
+/* ── 桌面表格密度：表头 12px / 单元格 13px，垂直 padding 12px（8px 节奏） ──
+   现状：增强表 td 四边 16px 偏松，表头 11.5px 偏小。收敛到一档：
+   表头 12px/600、单元格垂直 12px、横向保留 16px。 */
+.lpx-panel .ant-table-thead > tr > th {
+  padding: 12px 16px !important;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lpx-panel .ant-table-tbody > tr > td {
+  padding: 12px 16px !important;
+}
+
+/* ── 工具条：分组间距 8px，右侧工具组（保存视图 / 翻页模式）不被压缩 ── */
+.lpx-panel .cx-toolbar {
+  gap: 10px;
+}
+
+.lpx-panel .cx-toolbar-row {
+  gap: 8px;
+}
+
+.lpx-panel .cx-toolbar-row > .lpx-views,
+.lpx-panel .cx-toolbar-row > .lpx-pager,
+.lpx-panel .cx-toolbar-row > .ant-space-compact {
+  flex: 0 0 auto;
+}
+
+/* ── 批量操作条：与工具条同色系统一节奏 ── */
+.lpx-bulkbar {
+  gap: 8px;
+  padding: 8px 18px;
+}
+
+/* ── 移动卡片：标题 / 次要行 / 操作区层级与 6px 节奏 ── */
+.lpx-card {
+  gap: 6px;
+  padding: 12px 14px;
+}
+
+.lpx-card-title {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.lpx-card-meta {
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.lpx-card-actions {
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 8px;
+}
+
+/* 窄屏批量条 / 卡片内边距与全局响应式对齐（≤819px）。 */
+@media (max-width: 819px) {
+  .lpx-bulkbar {
+    padding: 8px 12px;
+  }
+
+  .lpx-card {
+    padding: 10px 12px;
+  }
+}

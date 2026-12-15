@@ -194,7 +194,7 @@ function TaskScheduleTags({ task, isActive }: { task: Task; isActive: boolean })
             ? t('taskDetail.stat.nextRunSkippedTooltip')
             : t('taskList.nextRun.unknownWindowTooltip')}
         >
-          <Tag color="warning" style={{ fontSize: 11 }}>
+          <Tag color="warning" style={{ fontSize: 12 }}>
             {outcome.kind === 'skipped-by-window'
               ? t('taskDetail.stat.nextRunSkipped', {
                 start: formatWindowEdge(outcome.window.start),
@@ -214,16 +214,16 @@ function TaskScheduleTags({ task, isActive }: { task: Task; isActive: boolean })
               : t('taskDetail.stat.nextRunTooltip')
           }
         >
-          <Tag color="processing" style={{ fontSize: 11 }}>
+          <Tag color="processing" style={{ fontSize: 12 }}>
             {t('taskDetail.stat.nextRun', { time: formatFireTime(outcome.at, task.timezone) })}
           </Tag>
         </Tooltip>
       ) : (
-        <Tag style={{ fontSize: 11 }}>{t('taskDetail.stat.nextRunNone')}</Tag>
+        <Tag style={{ fontSize: 12 }}>{t('taskDetail.stat.nextRunNone')}</Tag>
       )}
       {task.lastTriggerTime && (
         <Tooltip title={formatDateTime(task.lastTriggerTime)}>
-          <Tag style={{ fontSize: 11 }}>
+          <Tag style={{ fontSize: 12 }}>
             {t('taskDetail.stat.lastRun', { time: formatRelativeTime(task.lastTriggerTime, t) })}
           </Tag>
         </Tooltip>

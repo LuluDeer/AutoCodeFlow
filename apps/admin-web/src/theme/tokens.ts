@@ -87,14 +87,11 @@ export const LAYOUT_TOKENS = {
 /**
  * 卡片圆角（px）。
  *
- * ConfigProvider 的全局 `borderRadius` 是 8，而卡片历史上被逐张覆写成 10
- * （约 18 处、多为 DashboardPage）——两者并存造成"同页面两种圆角"。
- * 现已在 buildAntdTheme 的 `components.Card.borderRadius` 统一声明（值取自
- * 本常量），各页覆写已删除；调用点无需再写 style。
- * 注：LoginPage 的提交按钮也用 10，但那是**按钮**而非 Card，语义不同，故不走本
- * 令牌（若将来要统一，应各自走 Button 组件令牌与容器令牌）。
+ * 卡片圆角统一走容器档 `--acf-radius-lg`(14px)：acf-components.css 的
+ * `.ant-card` 以 `!important` 落到 14，本常量镜像同一值，避免组件令牌与
+ * 样式层各写一套。按钮/输入框/选择器等控件走控制档 `--acf-radius-sm`(6px)。
  */
-export const CARD_RADIUS = 10;
+export const CARD_RADIUS = 14;
 
 /** MASTER.md §Shadow Depths */
 export const SHADOW_TOKENS = {  sm: '0 1px 2px rgba(0, 0, 0, 0.05)',

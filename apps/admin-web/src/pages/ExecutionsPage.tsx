@@ -90,6 +90,8 @@ import PagingModePopover from './executions/PagingModePopover';
 import ExecMobileCard from './executions/mobileCards';
 // VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
 import '../styles/list-pages-v5.css';
+// Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
+import './task-list/list-slice.css';
 
 const { RangePicker } = DatePicker;
 
@@ -990,11 +992,21 @@ export default function ExecutionsPage() {
               <Button size="small" onClick={clearFilters}>{t('execs.clearFilters')}</Button>
             )}
             <span className="cx-toolbar-spacer" />
+            {/* 保存视图与翻页模式同组，避免第二行孤立换行。 */}
+            <SavedViewsBar
+              views={execViews.views}
+              activeId={execViews.activeId}
+              onSave={saveExecView}
+              onRename={(id, name) => execViews.rename(id, name)}
+              onRemove={execViews.remove}
+              onApply={applyExecView}
+              onClearActive={() => execViews.activate(null)}
+            />
             {/* 游标分页能力保留，但入口收敛为高级说明，不再占筛选栏主视觉 */}
             <PagingModePopover stablePaging={stablePaging} onChange={toggleStablePaging} />
           </div>
 
-          {/* 第 2 行：时间窗口 + 保存视图（快照当前筛选 / 分页口径） */}
+          {/* 第 2 行：时间窗口 */}
           <div className="cx-toolbar-row">
             {/* 快捷区间定义见上方 timePresets：时刻粒度与手选一致，预设只是少点几下。 */}
             <RangePicker
@@ -1010,16 +1022,6 @@ export default function ExecutionsPage() {
               }}
               onChange={val => { setTimeRange(val as [Dayjs, Dayjs] | null); setPage(1); resetCursorStack(stablePaging); }}
               style={{ width: 300 }}
-            />
-            <span className="cx-toolbar-spacer" />
-            <SavedViewsBar
-              views={execViews.views}
-              activeId={execViews.activeId}
-              onSave={saveExecView}
-              onRename={(id, name) => execViews.rename(id, name)}
-              onRemove={execViews.remove}
-              onApply={applyExecView}
-              onClearActive={() => execViews.activate(null)}
             />
           </div>
         </div>

@@ -74,7 +74,7 @@
   grid-template-areas: 'select actions';
   align-items: center;
   gap: 0;
-  min-height: 54px;
+  min-height: 46px;
   padding: 0;
   border-bottom: 1px solid var(--border);
   background: var(--surface-0);
@@ -84,7 +84,7 @@
   transition: background var(--transition-fast), box-shadow var(--transition-fast);
   /* PERF-05：300 行窗口内的行仍可能跨屏，content-visibility 让离屏行跳过布局/绘制。 */
   content-visibility: auto;
-  contain-intrinsic-size: auto 54px;
+  contain-intrinsic-size: auto 46px;
 }
 .history-run-row:last-child {
   border-bottom: 0;
@@ -148,8 +148,8 @@
   gap: var(--space-3);
   width: 100%;
   min-width: 0;
-  min-height: 54px;
-  padding: 7px var(--space-3) 7px 14px;
+  min-height: 46px;
+  padding: 6px var(--space-3) 6px 14px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -260,7 +260,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  padding: 7px 14px 7px 0;
+  padding: 6px 14px 6px 0;
 }
 .historyx-action {
   min-height: var(--control-h-sm);

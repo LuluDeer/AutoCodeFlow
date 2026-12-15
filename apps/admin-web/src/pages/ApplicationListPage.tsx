@@ -55,6 +55,7 @@ import DeployModeFields from '../components/DeployModeFields';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
 import '../styles/resource-pages-v5.css';
+import './application-list/apps-stat-grid.css';
 
 const { Text } = Typography;
 
@@ -882,7 +883,7 @@ export default function ApplicationListPage() {
 
       {/* 资源域 V5：页级状态网格 + 「筛选与清单同卡」。此前筛选栏是一条裸
           <Space>，与下方表格之间没有归属关系，页头与表体之间空出两段留白。 */}
-      <div className="cx-stat-grid">
+      <div className="cx-stat-grid cx-stat-grid--apps">
         <div className="cx-stat">
           <span className="cx-stat-label">{t('resPg.appList.totalLabel')}</span>
           <span className="cx-stat-value" data-testid="app-stat-total">{statsUnknown ? '—' : apps.length}</span>

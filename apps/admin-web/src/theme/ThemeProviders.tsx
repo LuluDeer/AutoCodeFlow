@@ -103,17 +103,14 @@ export function buildAntdTheme(resolved: 'light' | 'dark'): ThemeConfig {
       // A4（对比度收口）：亮面占位符 #64748b on #f5f5f5 = 4.36:1（差 0.14）。
       // 提到 #5b6879 同底色 5.20:1；暗面 #94a3b8 在 #0f172a 上已 >7:1，不动。
       colorTextPlaceholder: isDark ? '#94a3b8' : '#5b6879',
-      borderRadius: 8,
+      borderRadius: 6,
       fontFamily: FONT_STACKS.body,
       // MASTER §Typography：代码/日志/等宽场景（Typography.Text code 等）跟随
       fontFamilyCode: FONT_STACKS.mono,
     },
     components: {
-      // 卡片圆角统一走组件令牌：历史上约 20 处调用点各写 `style={{ borderRadius: 10 }}`
-      // （DashboardPage 内就有 11 处、其中多份是逐字相同的字符串），改圆角要全仓搜索
-      // 替换且极易漏改。此处一次声明，调用点覆写随之删除（视觉不变：仍是 10）。
-      // 注意与全局 token.borderRadius=8 的差异是**有意的**——卡片视觉上比
-      // 按钮/输入框更圆，故不并入全局值。
+      // 卡片圆角统一走组件令牌（容器档 14px），与全局控制档 6px 区分：卡片视觉上
+      // 比按钮/输入框更圆。样式层 `.ant-card` 同样落到 --acf-radius-lg。
       Card: { borderRadius: CARD_RADIUS },
       // 侧边栏选中项 AA 对比度（替代 #22C55E 在白底 2.28:1 低对比）
       Menu: {

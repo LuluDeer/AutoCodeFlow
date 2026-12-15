@@ -69,6 +69,8 @@ import TaskMobileCard from './task-list/mobileCards';
 import PageHeader from '../components/PageHeader';
 // VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
 import '../styles/list-pages-v5.css';
+// Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
+import './task-list/list-slice.css';
 // UI-08：首屏数据未达时以 Skeleton 替代表格 Spin（ApplicationListPage 同款）
 // P0-2（UI 优化 2026-12）：使用新的加载态组件
 import { LoadingTable, LoadingList } from '../components/LoadingState';
@@ -889,10 +891,11 @@ export default function TaskListPage() {
               onApply={applyTaskView}
               onClearActive={() => taskViews.activate(null)}
             />
+            {/* §2.1：稳定翻页开关与保存视图同组，避免在第二行孤立换行。 */}
+            <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} />
           </div>
 
-          {/* 第 2 行常驻：稳定翻页开关本页任何时刻都可用（它是筛选口径的一部分，
-              不能因为「还没筛过」就消失）；口径说明与计数有内容时才出现。 */}
+          {/* 第 2 行：仅承载口径说明 / 计数等上下文提示（有内容才出现）。 */}
           <div className="cx-toolbar-row">
             {hasFilters && !error && (
               <span className="cx-toolbar-note">{t('taskList.count', { count: total })}</span>
@@ -908,9 +911,6 @@ export default function TaskListPage() {
                 {t('taskList.stablePaging.lastStatusDisabled')}
               </span>
             ))}
-            {/* §2.1：稳定翻页开关（默认关闭）。 */}
-            <span className="cx-toolbar-spacer" />
-            <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} />
           </div>
         </div>
 

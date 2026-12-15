@@ -171,13 +171,13 @@ export default function EmployeeCostReportPage() {
         loading={loading}
       />
 
-      <div style={{ marginTop: 16 }} data-testid="cost-summary">
+      <div className="cost-summary-grid" style={{ marginTop: 16 }} data-testid="cost-summary">
         {summaryError ? (
           <StateError error={summaryError} onRetry={reload} title={t('costReport.error.summary')} />
         ) : summary ? (
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <CostSummaryCards summary={summary} />
-            <Space align="start" wrap size={16} style={{ width: '100%' }}>
+            <Space align="start" wrap size={16} className="cost-split-row">
               <div style={{ minWidth: isMobile ? 0 : 320 }} data-testid="cost-by-scope">
                 <CostScopeTable rows={summary.byScope} />
               </div>
@@ -197,11 +197,8 @@ export default function EmployeeCostReportPage() {
         ) : (
           <>
             <CostEventTable rows={rows} loading={loading} emptyNode={emptyNode} />
-            <div
-              style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 16 }}
-              data-testid="cost-pagination"
-            >
-              <Typography.Text type="secondary" style={{ marginRight: 12 }}>
+            <div className="cost-pagination" data-testid="cost-pagination">
+              <Typography.Text type="secondary">
                 {t('costReport.pagination.total', { total })}
               </Typography.Text>
               <Pagination

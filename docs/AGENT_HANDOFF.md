@@ -13,6 +13,20 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-16 · 第四轮全端设计一致性与视觉质感提升）
+
+- **范围与状态**。基线 `99cc518c3`（develop，未 push）；本轮覆盖 admin-web 1920/1440/1280/768/390 与 Electron 760×560/1280×800/1680×1000，优先收敛 token、全局控件样式和桌面 renderer，再收口工作台/任务、列表/执行/产物、执行器/应用/员工/收件箱、设置/审计/成本/用户/通知等高频页面。**所有代码与文档改动仍未 commit、未 push**；未改后端、API、migration、依赖、测试断言、i18n 键或路由。
+- **中台全局收口**。`theme/tokens.ts`、`ThemeProviders.tsx`、`styles/acf-components.css`、`styles/acf-responsive.css` 修复 antd v6 Select 选择器失效导致的移动端控件高度/搜索包装框膨胀、桌面 Select 30px 偏矮、双层圆角和卡片 radius token 分歧；集成期另补 `.ant-descriptions-item-label/-content` 13px 与 `.acf-form-footer-sticky` 的 iOS safe-area。
+- **业务页面收口**。A：模板使用弹窗空 Form.Item、详情标签 11→12px；B：任务/执行/产物筛选与保存视图/稳定翻页工具组重排、表格与移动卡片节奏；C：员工错误态隐藏空表壳、应用移动 KPI 孤卡、收件箱只读行降级、执行器心跳防折行；D：用户长用户名省略链、成本响应式筛选栅格、设置表单宽度封顶与页面级 CSS。新增页面 CSS 均作用域受限并消费设计令牌。
+- **桌面收口**。Electron renderer 两轮：第一轮移除渐变/非标准字重/脱阶字号与圆角/低对比元数据色；第二轮压缩最小窗工作台首屏、历史/应用行高 54→46px、统一中台操作台控件高度与实底主钮、归阶状态卡/向导/配置/日志/Tab 间距。仅改 CSS，未碰主进程、IPC、依赖、i18n 或测试断言。
+- **最终验证（最高到真实 Chromium / Electron 生产构建）**。中台最终矩阵 15 路由 × 5 宽度共 75 个登录后会话 + 登录页，横向溢出 0、pageerror 0；关键交互冒烟 9 项通过（搜索、Select 开合/Esc、保存视图内联命名但不提交、收件箱分段、设置 Tab、描述字号、无溢出）。`npm run lint` 0 error（30 个既有 warning）、`lint:i18n` 通过、`tsc -b && vite build` 通过（5186 modules）；改动依赖关联 Vitest **106 files / 1086 tests passed**。桌面 `build:renderer`（168 modules）、`lint:renderer` 0 error（7 个既有 warning）、`check:i18n`、`test:renderer` 全部通过；真实 Electron 三档六 Tab 无溢出/pageerror，键盘、菜单 Esc、配置导航/输入等只读交互通过。
+- **已知基线红项**。全局阶段全量 Vitest 仍有 `first-paint-no-unused-vendor` modulepreload 25>24 的 HEAD 基线阈值失败；本轮未改测试断言，最终关联测试未包含该失败，不能表述为本轮新增或已修复。
+- **后端/数据阻塞**。employees、employee-decisions/quota/cost、tasks executions/stats、orchestration pending 等接口 500/502，快速刷新有 429；员工/成本/执行记录丰富数据态、通知启用态、产物数据态、收件箱只读数据目视未覆盖。未执行审批、触发、删除、部署、授权、通知保存、审计导出、桌面写操作等真实副作用；桌面主进程/托盘/原生对话框/自动更新/活跃会话、深色主题、Firefox/WebKit/真机触屏未覆盖。
+- **待设计拍板 P2**。宽屏最大宽度/多列布局、表格最终密度、圆角 6/10/12/14 档位、行图标按钮尺寸、阴影与暗色对比度、工作台移动端 text 图标触控高度、收件箱零计数分组折叠、AuditDetailFooter `<pre>` 公共样式、新建用户 Modal 初始焦点、桌面行高/rail 控件/深色日志终端等；详见独立报告。
+- **证据与索引**。总报告：[frontend-design-consistency-2026-12-16.md](reports/frontend-design-consistency-2026-12-16.md)；最终矩阵 `apps/admin-web/test-results/round4-design/final-matrix/`，交互冒烟 `.../final-interact/`，分域前后截图与 JSON 在 `round4-design/{system,A-workbench-task,B-list-exec-artifacts,C-resources-inbox,D-system-audit-cost}/`，桌面证据在 `apps/executor-desktop/test-results/round4-design/` 与 `polish2/`。已执行 `codegraph sync` 与 `make sem-sync`（语义块 12860）。
+
+---
+
 ## 本次交接（2026-12-15 · 第十九批并发：中台与桌面渲染层前端体验波次）
 
 - **范围**。按用户可验收页面路径切分 20 个互斥切片：中台 14 个（登录/SSO、仪表盘/收件箱、任务列表/表单/详情/模板、执行与产物、项目/应用/部署、执行器/节点/安装包、员工/客户/配额成本、SOP/编排/注册表、设置/通知/审计、Agent 会话/授权/能力等），桌面渲染层 6 个（中台操作台、本地工作台、应用/首启向导、历史/日志、状态页、配置页）。第二轮只回收 5 个高置信遗留：任务详情权限/DAG 状态标签、任务触发 `api` 筛选项与标签、向导缺桥保护、工作台发送失败保留原文、本地工作台 Landing 详情错误透传。改动均在前端页面/组件/局部 CSS 与两个 `shared` i18n 键内；未改路由、API 类型、`package.json`/lockfile、测试、后端或全局样式，未 commit、未 push。
@@ -6724,8 +6738,6 @@ c` 首读 2 行→二轮 c→三轮不重复）；② EACCES/EPERM→`reason:'pe
 - 未跑 `make dev` 全栈，未做浏览器真机验收。
 
 **后续**：① 待用户决定修 3 个失败用例 / 直接开发 / 全栈真机验证；② npm 11.21 的 `allowScripts` 默认跳过部分包的 install scripts，若遇原生模块报错先 `npm install-scripts approve --all` 再 `npm ci`；③ 本地 Node/npm 比 CI 新，勿提交因版本差异产生的 lockfile 变更。
-
----
 
 ---
 

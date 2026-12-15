@@ -1,0 +1,27 @@
+/**
+ * artifacts.css — 产物库页面级样式（筛选条栅格与控件宽度）。
+ *
+ * 边界：只作用于产物库 `.artifacts-filter-row` 筛选行；不覆盖全局表格 / 卡片皮肤。
+ * 桌面端控件宽度对齐其他列表页；≤819px 由全局 `.cx-toolbar-row` 响应式规则拉伸，
+ * 这里只补窄屏兜底。
+ */
+
+/* 桌面端：日期区间 260px，下拉最小 140px，与任务 / 执行页同档。 */
+.artifacts-filter-row .ant-picker {
+  width: 260px;
+}
+
+.artifacts-filter-row .ant-select {
+  min-width: 140px;
+}
+
+@media (max-width: 819px) {
+  .artifacts-filter-row .ant-picker {
+    width: 100%;
+  }
+
+  .artifacts-filter-row .ant-select {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+}

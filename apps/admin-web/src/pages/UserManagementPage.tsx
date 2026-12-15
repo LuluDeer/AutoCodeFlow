@@ -66,6 +66,7 @@ import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import '../i18n';
 import '../styles/console-lists-v5.css';
 import '../styles/system-pages-v5.css';
+import './user-management/user-management.css';
 
 const { Option } = Select;
 
@@ -537,7 +538,7 @@ export default function UserManagementPage() {
   return (
     // UI 打磨：去掉页级 padding 24——MainLayout Content 已有 20/24 内边距，
     // 此前双重缩进使本页比其它列表页多一圈 48px，同类页面观感不一致
-    <div className="cx-page cx-list-page sys-page">
+    <div className="cx-page cx-list-page sys-page user-mgmt-page">
       {/* UI-03/UI-08：页头标准化（主 CTA 置于 PageHeader.extra 右侧） */}
       <PageHeader
         title={t('users.title')}
@@ -590,9 +591,9 @@ export default function UserManagementPage() {
               ) : (
                 users.map((record: User) => (
                   <Card key={record.id} size="small">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div className="user-card-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <Typography.Text strong style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{record.username}</Typography.Text>
-                      <Space size={4}>
+                      <Space size={4} className="user-card-tags">
                         <Tag color={ROLE_COLORS[record.role] ?? 'default'} style={{ marginInlineEnd: 0 }}>{roleLabels[record.role] ?? record.role}</Tag>
                         {record.isActive === false
                           ? <Tag color="orange" style={{ marginInlineEnd: 0 }}>{t('users.status.disabled')}</Tag>
@@ -605,7 +606,7 @@ export default function UserManagementPage() {
                     <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
                       {t('users.col.createdAt_colon')}{formatDateTime(record.createdAt)}
                     </div>
-                    <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                    <div className="user-card-actions" style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                       {/* P1-1：卡片同款启用/禁用开关——MOBILE-CARD-01 功能对等口径，
                           与桌面共用 UserActiveSwitch（确认弹窗/自禁置灰逻辑单源） */}
                       <UserActiveSwitch
