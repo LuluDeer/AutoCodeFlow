@@ -2857,5 +2857,19 @@
   "人工接管：旧 holder 被 fencing，state=taken_over": "Human takeover: old holder is fenced, state=taken_over",
   "恢复运行：仅 paused 可恢复，重取租约与预算后回 queued": "Resume a run: only paused runs can resume; re-acquire lease and budget, then back to queued",
   "恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复": "Resume a node: the nodeRunId path param overrides the body; same semantics as run-level resume",
-  "取消节点与 fork 子树：旧 holder 被 fencing，释放预留": "Cancel a node and its fork subtree: the old holder is fenced and reservations are released"
+  "取消节点与 fork 子树：旧 holder 被 fencing，释放预留": "Cancel a node and its fork subtree: the old holder is fenced and reservations are released",
+  "图内节点键（必须是该 run 锁定图的节点；跨图的键一律 404）": "Node key within the graph (must belong to the run's locked graph; keys from other graphs return 404)",
+  "尝试序号（默认 1；不得超过节点定义的 maxAttempts）": "Attempt number (default 1; must not exceed the node's maxAttempts)",
+  "预分配执行员工；NULL = 由 claim/start 决定": "Pre-assigned executing employee; NULL = decided by claim/start",
+  "预分配执行分身；NULL = 不绑分身": "Pre-assigned executing clone; NULL = no clone bound",
+  "预算分配 ID（仅作引用落列；start 时校验 reserved>0，建行不预留）": "Budget allocation ID (stored as a reference only; start validates reserved>0, creating a row never reserves)",
+  "节点输入快照（JSON 对象，原样落 jsonb，服务不解释）": "Node input snapshot (JSON object, stored verbatim in jsonb, not interpreted)",
+  "节点实例幂等键（单 run 内唯一；缺省 `${runId}:${nodeId}:${attempt}`）": "Node-run idempotency key (unique within a run; defaults to `${runId}:${nodeId}:${attempt}`)",
+  "为 run 内的非根节点建实例（幂等，不派生 agent_run/租约/预算）": "Create an instance for a non-root node of a run (idempotent; never derives agent_run/lease/budget)",
+  "ORCH_NODE_NOT_RUNNABLE（run 终态 / attempt 超 maxAttempts）/ ORCH_RUN_IDEMPOTENCY_CONFLICT": "ORCH_NODE_NOT_RUNNABLE (terminal run / attempt above maxAttempts) / ORCH_RUN_IDEMPOTENCY_CONFLICT",
+  "暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约": "Pause a run: every in-flight node becomes blocked, dispatch stops and leases are released",
+  "暂停单个节点：仅该节点置 blocked（run 置 paused），并释放其租约": "Pause a single node: only that node becomes blocked (the run becomes paused) and its lease is released",
+  "取消整个 run：全部在途节点置 cancelled、释放租约与预算切片": "Cancel a whole run: every in-flight node becomes cancelled, leases and budget slices are released",
+  "手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖）": "Manually run one orphan budget-reservation/lease reclaim pass (same implementation as the cron; overrides not allowed)",
+  "角色不足（仅 ADMIN）": "Insufficient role (ADMIN only)"
 }

@@ -755,3 +755,214 @@ describe("OrchestrationService 列表端点（P4-A 缺口修复）", () => {
     expect(page.data.map((row) => row.id)).toEqual([R2, R3, RUN]);
   });
 });
+
+describe("OrchestrationService.createNodeRun（非根节点建行面）", () => {
+  const EMPLOYEE = "88888888-8888-8888-8888-888888888888";
+  const CLONE = "99999999-9999-9999-9999-999999999999";
+  const ALLOCATION = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const G2 = "61111111-1111-1111-1111-111111111199";
+
+  function runRow(overrides: Record<string, unknown> = {}): FakeRow {
+    return {
+      id: RUN,
+      graphId: G,
+      graphVersion: 1,
+      rootWorkItemId: ROOT_WORK_ITEM,
+      traceId: "trace-1",
+      state: "running",
+      idempotencyKey: "idem-1",
+      contextSnapshot: {},
+      startedAt: null,
+      finishedAt: null,
+      createdAt: CREATED_AT,
+      ...overrides,
+    };
+  }
+
+  function nodeRunRow(overrides: Record<string, unknown> = {}): FakeRow {
+    return {
+      id: "node-run-existing",
+      runId: RUN,
+      nodeId: E1,
+      state: "created",
+      attempt: 1,
+      joinPolicy: "all",
+      assignedEmployeeId: null,
+      assignedCloneId: null,
+      ownerUserId: null,
+      inputSnapshot: {},
+      result: null,
+      checkpointSeq: 0,
+      budgetAllocationId: null,
+      dedupeKey: `${RUN}:${E1}:1`,
+      slaAt: null,
+      startedAt: null,
+      finishedAt: null,
+      ...overrides,
+    };
+  }
+
+  const seed = {
+    graph: [graphRow()],
+    run: [runRow()],
+    node: [nodeRow(E1, "e1", { maxAttempts: 2, joinPolicy: "all" })],
+  };
+
+  function inserts(repo: AnyRepo) {
+    return repo.calls.filter((c) => c.op === "insert");
+  }
+
+  it("run 不存在 → 404 ORCH_RUN_NOT_FOUND，零 insert", async () => {
+    const { service, repos } = makeHarness();
+    const err = await captureAppError(() =>
+      service.createNodeRun(RUN, { nodeKey: "e1" }),
+    );
+    expect(err.errorCode).toBe("ORCH_RUN_NOT_FOUND");
+    expect(err.getStatus()).toBe(404);
+    expect(inserts(repos.OrchestrationNodeRun)).toHaveLength(0);
+  });
+
+  it("终态 run（succeeded / failed / cancelled）→ 409 ORCH_NODE_NOT_RUNNABLE", async () => {
+    for (const state of ["succeeded", "failed", "cancelled"]) {
+      const { service, repos } = makeHarness({
+        ...seed,
+        run: [runRow({ state })],
+      });
+      const err = await captureAppError(() =>
+        service.createNodeRun(RUN, { nodeKey: "e1" }),
+      );
+      expect(err.errorCode).toBe("ORCH_NODE_NOT_RUNNABLE");
+      expect(err.getStatus()).toBe(409);
+      expect(inserts(repos.OrchestrationNodeRun)).toHaveLength(0);
+    }
+  });
+
+  it("nodeKey 不属于该 run 锁定的图 → 404 ORCH_NODE_NOT_FOUND", async () => {
+    const { service, repos } = makeHarness({
+      ...seed,
+      // 同名 nodeKey 挂在另一张图上：按 graphId+nodeKey 查不到。
+      node: [nodeRow(E1, "e1", { graphId: G2 })],
+    });
+    const err = await captureAppError(() =>
+      service.createNodeRun(RUN, { nodeKey: "e1" }),
+    );
+    expect(err.errorCode).toBe("ORCH_NODE_NOT_FOUND");
+    expect(err.getStatus()).toBe(404);
+    expect(inserts(repos.OrchestrationNodeRun)).toHaveLength(0);
+  });
+
+  it("attempt 超过节点 maxAttempts → 409 ORCH_NODE_NOT_RUNNABLE", async () => {
+    const { service, repos } = makeHarness(seed);
+    const err = await captureAppError(() =>
+      service.createNodeRun(RUN, { nodeKey: "e1", attempt: 3 }),
+    );
+    expect(err.errorCode).toBe("ORCH_NODE_NOT_RUNNABLE");
+    expect(err.getStatus()).toBe(409);
+    expect(inserts(repos.OrchestrationNodeRun)).toHaveLength(0);
+  });
+
+  it("成功建行：created + 继承 run/节点字段，只写 node_run 一张表", async () => {
+    const { service, repos, manager } = makeHarness(seed);
+    const dto = await service.createNodeRun(RUN, {
+      nodeKey: "e1",
+      assignedEmployeeId: EMPLOYEE,
+      assignedCloneId: CLONE,
+      budgetAllocationId: ALLOCATION,
+      inputSnapshot: { goal: "ship" },
+    });
+    const inserted = inserts(repos.OrchestrationNodeRun);
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0].payload).toMatchObject({
+      runId: RUN,
+      nodeId: E1,
+      state: "created",
+      attempt: 1,
+      joinPolicy: "all",
+      assignedEmployeeId: EMPLOYEE,
+      assignedCloneId: CLONE,
+      budgetAllocationId: ALLOCATION,
+      inputSnapshot: { goal: "ship" },
+      checkpointSeq: 0,
+      dedupeKey: `${RUN}:${E1}:1`,
+    });
+    expect(dto).toMatchObject({ runId: RUN, nodeId: E1, state: "created" });
+    // 建行不派生 agent_run / span：事务 manager.insert 一次都没被调用。
+    expect((manager.insert as jest.Mock).mock.calls).toHaveLength(0);
+    expect(
+      repos.OrchestrationTraceSpan.calls.filter((c) => c.op === "insert"),
+    ).toHaveLength(0);
+  });
+
+  it("attempt 2 同样可建，且 dedupeKey 带 attempt（不与 attempt 1 撞 dedupe 唯一索引）", async () => {
+    const { service, repos } = makeHarness(seed);
+    await service.createNodeRun(RUN, { nodeKey: "e1", attempt: 2 });
+    const inserted = inserts(repos.OrchestrationNodeRun);
+    expect(inserted[0].payload).toMatchObject({
+      attempt: 2,
+      dedupeKey: `${RUN}:${E1}:2`,
+    });
+  });
+
+  it("同一 run+node+attempt 重放 → 返回既有行，零新增", async () => {
+    const { service, repos } = makeHarness({
+      ...seed,
+      nodeRun: [nodeRunRow()],
+    });
+    const dto = await service.createNodeRun(RUN, {
+      nodeKey: "e1",
+      inputSnapshot: { ignored: true },
+    });
+    expect(dto.id).toBe("node-run-existing");
+    expect(dto.inputSnapshot).toEqual({});
+    expect(inserts(repos.OrchestrationNodeRun)).toHaveLength(0);
+  });
+
+  it("显式 idempotencyKey 命中同一节点 → 原样返回既有行", async () => {
+    const { service, repos } = makeHarness({
+      ...seed,
+      nodeRun: [nodeRunRow({ dedupeKey: "idem-node-1" })],
+    });
+    const dto = await service.createNodeRun(RUN, {
+      nodeKey: "e1",
+      idempotencyKey: "idem-node-1",
+    });
+    expect(dto.id).toBe("node-run-existing");
+    expect(inserts(repos.OrchestrationNodeRun)).toHaveLength(0);
+  });
+
+  it("显式 idempotencyKey 被用在另一个节点 → 409 ORCH_RUN_IDEMPOTENCY_CONFLICT", async () => {
+    const { service, repos } = makeHarness({
+      ...seed,
+      node: [
+        nodeRow(E1, "e1", { maxAttempts: 2 }),
+        nodeRow(E2, "e2", { maxAttempts: 2 }),
+      ],
+      nodeRun: [nodeRunRow({ dedupeKey: "idem-node-1" })],
+    });
+    const err = await captureAppError(() =>
+      service.createNodeRun(RUN, {
+        nodeKey: "e2",
+        idempotencyKey: "idem-node-1",
+      }),
+    );
+    expect(err.errorCode).toBe("ORCH_RUN_IDEMPOTENCY_CONFLICT");
+    expect(err.getStatus()).toBe(409);
+    expect(inserts(repos.OrchestrationNodeRun)).toHaveLength(0);
+  });
+
+  it("并发唯一冲突（23505）→ 转成幂等读，不抛错也不重复插入", async () => {
+    const { service, repos } = makeHarness(seed);
+    const repo = repos.OrchestrationNodeRun;
+    const raced = nodeRunRow({ id: "node-run-raced" });
+    let attempts = 0;
+    // 模拟「另一请求先落库」：本请求插入时行已在库里，唯一索引抛 23505。
+    repo.insert = async () => {
+      attempts += 1;
+      repo.rows.push({ ...raced });
+      throw Object.assign(new Error("duplicate key"), { code: "23505" });
+    };
+    const dto = await service.createNodeRun(RUN, { nodeKey: "e1" });
+    expect(attempts).toBe(1);
+    expect(dto.id).toBe("node-run-raced");
+  });
+});

@@ -73,3 +73,29 @@ export function assertCancelSubtreeLimits(rows: BranchRow[]): void {
     });
   }
 }
+
+/**
+ * 整 run 干预（暂停 / 回收）一次能覆盖的节点实例上限。
+ *
+ * 与 `CANCEL_SUBTREE_MAX_NODES` 同量级但独立常量：fork 扇出上限是 16，500 已经
+ * 远超任何真实图；超限的 run 说明图或数据异常，此时**先探测后写**、直接 409
+ * （零改写）比「改一半」安全——半回收的 run 既不是 running 也不是 cancelled。
+ */
+export const RUN_OPERATION_MAX_NODES = 500;
+
+/**
+ * 整 run 干预的节点数超限 fail-closed：抛 409 ORCH_NODE_NOT_RUNNABLE（带 reason
+ * 与实测规模）。纯函数、在任何写事务与租约释放之前调用。
+ */
+export function assertRunOperationLimits(
+  rows: Array<{ id: string }>,
+  reason: string,
+): void {
+  if (rows.length > RUN_OPERATION_MAX_NODES) {
+    throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+      reason,
+      nodeCount: rows.length,
+      maxNodes: RUN_OPERATION_MAX_NODES,
+    });
+  }
+}

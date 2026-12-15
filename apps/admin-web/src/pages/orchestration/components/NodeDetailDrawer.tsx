@@ -4,6 +4,7 @@
  * 端点，pause 把节点落 blocked 之后用户唯一的闭环出口）与原来的「处理」深链；
  * escalated 仍只有深链——升级件的出口是人工处理流程，不做一键自动放行。
  */
+import { useEffect, useState } from 'react';
 import { useT } from '../view';
 import type { GraphNode, NodeRun } from '../api';
 import { JoinPolicyLabel, RunStateLabel } from './Labels';
@@ -32,12 +33,25 @@ export default function NodeDetailDrawer({
 }: NodeDetailDrawerProps) {
   const t = useT();
   const selectedRuns = nodeRuns.filter((run) => run.nodeId === node?.id);
+  /**
+   * 关闭时 node 已是 null，拿不到 nodeKey；记住最后一个非空节点，让焦点能按
+   * 「同一个节点入口」归位（干预成功后图会重拉，入口是重渲染后的新按钮）。
+   */
+  const [lastNodeKey, setLastNodeKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (node) setLastNodeKey(node.nodeKey);
+  }, [node]);
 
   return (
     <SideDrawer
       open={node !== null}
       onClose={onClose}
       title={t('orch.node.detail.title')}
+      closeLabel={t('orch.dialog.close')}
+      returnFocusSelector={
+        lastNodeKey ? `[data-testid="orch-node"][data-node-key="${lastNodeKey}"]` : undefined
+      }
+      fallbackSelector='[data-testid="orch-detail-page"]'
       testId="orch-node-drawer"
     >
       {node ? (

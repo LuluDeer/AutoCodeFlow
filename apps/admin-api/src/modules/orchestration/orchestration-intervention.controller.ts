@@ -44,19 +44,41 @@ export class OrchestrationInterventionController {
 
   @Post("runs/:runId/pause")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "暂停运行：停派发，保留已提交结果与检查点" })
+  @ApiOperation({
+    summary: "暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约",
+  })
   @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
-  @ApiConflictResponse({ description: "ORCH_INTERVENTION_ALREADY_RESOLVED" })
-  pause(
+  @ApiConflictResponse({
+    description:
+      "ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（run_not_pausable / run_pause_too_large）",
+  })
+  pauseRun(
     @Param("runId", ParseUuidShapePipe) runId: string,
     @Body() dto: InterventionBodyDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.interventions.pause({
+    return this.interventions.pauseRun({
       ...dto,
       runId,
       actor: actorOf(req),
     });
+  }
+
+  @Post("nodes/:nodeRunId/pause")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "暂停单个节点：仅该节点置 blocked（run 置 paused），并释放其租约",
+  })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({
+    description: "ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED",
+  })
+  pauseNode(
+    @Param("nodeRunId", ParseUuidShapePipe) nodeRunId: string,
+    @Body() dto: InterventionBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.pause(this.withNode(dto, nodeRunId, req));
   }
 
   @Post("nodes/:nodeRunId/retry")
@@ -161,6 +183,28 @@ export class OrchestrationInterventionController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.interventions.cancel(this.withNode(dto, nodeRunId, req));
+  }
+
+  @Post("runs/:runId/cancel")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "取消整个 run：全部在途节点置 cancelled、释放租约与预算切片",
+  })
+  @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
+  @ApiConflictResponse({
+    description:
+      "ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（run_not_cancellable / run_cancel_too_large）",
+  })
+  cancelRun(
+    @Param("runId", ParseUuidShapePipe) runId: string,
+    @Body() dto: InterventionBodyDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.interventions.cancelRun({
+      ...dto,
+      runId,
+      actor: actorOf(req),
+    });
   }
 
   private withNode(

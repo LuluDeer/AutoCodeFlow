@@ -6923,6 +6923,57 @@
         ],
         "type": "object"
       },
+      "CreateOrchestrationNodeRunDto": {
+        "properties": {
+          "assignedCloneId": {
+            "description": "预分配执行分身；NULL = 不绑分身",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Pre-assigned executing clone; NULL = no clone bound"
+          },
+          "assignedEmployeeId": {
+            "description": "预分配执行员工；NULL = 由 claim/start 决定",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Pre-assigned executing employee; NULL = decided by claim/start"
+          },
+          "attempt": {
+            "default": 1,
+            "description": "尝试序号（默认 1；不得超过节点定义的 maxAttempts）",
+            "maximum": 5,
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Attempt number (default 1; must not exceed the node's maxAttempts)"
+          },
+          "budgetAllocationId": {
+            "description": "预算分配 ID（仅作引用落列；start 时校验 reserved>0，建行不预留）",
+            "format": "uuid",
+            "type": "string",
+            "x-i18n-en": "Budget allocation ID (stored as a reference only; start validates reserved>0, creating a row never reserves)"
+          },
+          "idempotencyKey": {
+            "description": "节点实例幂等键（单 run 内唯一；缺省 `${runId}:${nodeId}:${attempt}`）",
+            "maxLength": 256,
+            "type": "string",
+            "x-i18n-en": "Node-run idempotency key (unique within a run; defaults to `${runId}:${nodeId}:${attempt}`)"
+          },
+          "inputSnapshot": {
+            "description": "节点输入快照（JSON 对象，原样落 jsonb，服务不解释）",
+            "type": "object",
+            "x-i18n-en": "Node input snapshot (JSON object, stored verbatim in jsonb, not interpreted)"
+          },
+          "nodeKey": {
+            "description": "图内节点键（必须是该 run 锁定图的节点；跨图的键一律 404）",
+            "maxLength": 64,
+            "type": "string",
+            "x-i18n-en": "Node key within the graph (must belong to the run's locked graph; keys from other graphs return 404)"
+          }
+        },
+        "required": [
+          "nodeKey"
+        ],
+        "type": "object"
+      },
       "CreateProjectDto": {
         "properties": {
           "description": {
@@ -40931,6 +40982,62 @@
         }
       }
     },
+    "/orchestration-runs/{id}/node-runs": {
+      "post": {
+        "operationId": "OrchestrationRunController_createNodeRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrchestrationNodeRunDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrchestrationNodeRunDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "ORCH_RUN_NOT_FOUND / ORCH_NODE_NOT_FOUND"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE（run 终态 / attempt 超 maxAttempts）/ ORCH_RUN_IDEMPOTENCY_CONFLICT",
+            "x-i18n-en": "ORCH_NODE_NOT_RUNNABLE (terminal run / attempt above maxAttempts) / ORCH_RUN_IDEMPOTENCY_CONFLICT"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "为 run 内的非根节点建实例（幂等，不派生 agent_run/租约/预算）",
+        "tags": [
+          "OrchestrationRuns"
+        ],
+        "x-i18n-en": {
+          "summary": "Create an instance for a non-root node of a run (idempotent; never derives agent_run/lease/budget)"
+        }
+      }
+    },
     "/orchestration-runs/{id}/trace": {
       "get": {
         "operationId": "OrchestrationRunController_getTrace",
@@ -40973,6 +41080,30 @@
         ],
         "x-i18n-en": {
           "summary": "Query cross-run spans by traceId (P4-A is read-only)"
+        }
+      }
+    },
+    "/orchestration-sweeps/budget-reclaim": {
+      "post": {
+        "operationId": "OrchestrationSweepController_runBudgetReclaim",
+        "parameters": [],
+        "responses": {
+          "403": {
+            "description": "角色不足（仅 ADMIN）",
+            "x-i18n-en": "Insufficient role (ADMIN only)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖）",
+        "tags": [
+          "OrchestrationSweep"
+        ],
+        "x-i18n-en": {
+          "summary": "Manually run one orphan budget-reservation/lease reclaim pass (same implementation as the cron; overrides not allowed)"
         }
       }
     },
@@ -41060,6 +41191,51 @@
         ],
         "x-i18n-en": {
           "summary": "Four-layer snapshot validation + per-layer budget reservation + all-or-nothing child creation"
+        }
+      }
+    },
+    "/orchestration/nodes/{nodeRunId}/pause": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_pauseNode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "nodeRunId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterventionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "暂停单个节点：仅该节点置 blocked（run 置 paused），并释放其租约",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Pause a single node: only that node becomes blocked (the run becomes paused) and its lease is released"
         }
       }
     },
@@ -41285,9 +41461,9 @@
         }
       }
     },
-    "/orchestration/runs/{runId}/pause": {
+    "/orchestration/runs/{runId}/cancel": {
       "post": {
-        "operationId": "OrchestrationInterventionController_pause",
+        "operationId": "OrchestrationInterventionController_cancelRun",
         "parameters": [
           {
             "in": "path",
@@ -41313,7 +41489,7 @@
             "description": "ORCH_INTERVENTION_UNAUTHORIZED"
           },
           "409": {
-            "description": "ORCH_INTERVENTION_ALREADY_RESOLVED"
+            "description": "ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（run_not_cancellable / run_cancel_too_large）"
           }
         },
         "security": [
@@ -41321,12 +41497,57 @@
             "bearer": []
           }
         ],
-        "summary": "暂停运行：停派发，保留已提交结果与检查点",
+        "summary": "取消整个 run：全部在途节点置 cancelled、释放租约与预算切片",
         "tags": [
           "OrchestrationIntervention"
         ],
         "x-i18n-en": {
-          "summary": "Pause a run: stop dispatch, keep committed results and checkpoints"
+          "summary": "Cancel a whole run: every in-flight node becomes cancelled, leases and budget slices are released"
+        }
+      }
+    },
+    "/orchestration/runs/{runId}/pause": {
+      "post": {
+        "operationId": "OrchestrationInterventionController_pauseRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "runId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterventionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "403": {
+            "description": "ORCH_INTERVENTION_UNAUTHORIZED"
+          },
+          "409": {
+            "description": "ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（run_not_pausable / run_pause_too_large）"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约",
+        "tags": [
+          "OrchestrationIntervention"
+        ],
+        "x-i18n-en": {
+          "summary": "Pause a run: every in-flight node becomes blocked, dispatch stops and leases are released"
         }
       }
     },

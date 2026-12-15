@@ -6,10 +6,12 @@ import { DataSource, EntityManager, type Repository } from "typeorm";
 import { AppError } from "../../common/errors/app-error";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { PageQueryDto } from "../../common/dto/pagination.dto";
+import { isUniqueViolation } from "../../common/utils/pg-unique-violation.util";
 import {
   type CreateOrchestrationEdgeDto,
   type CreateOrchestrationGraphDto,
   type CreateOrchestrationNodeDto,
+  type CreateOrchestrationNodeRunDto,
   type ListOrchestrationRunsQueryDto,
   type OrchestrationEdgeDto,
   type OrchestrationGraphDto,
@@ -31,7 +33,10 @@ import {
   type OrchestrationNodeType,
 } from "./entities/orchestration-node.entity";
 import { OrchestrationNodeRun } from "./entities/orchestration-node-run.entity";
-import { OrchestrationRun } from "./entities/orchestration-run.entity";
+import {
+  OrchestrationRun,
+  type OrchestrationRunState,
+} from "./entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "./entities/orchestration-trace-span.entity";
 import {
   keyNames,
@@ -43,6 +48,13 @@ import {
 /** 图级 advisory lock 的 key 前缀（与 ADR-050 口径一致）。 */
 const GRAPH_LOCK_PREFIX = "orchgraph:";
 const GRAPH_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
+
+/** run 已收束：不再接受新的节点实例（node_run 建行面的前置判据）。 */
+const RUN_TERMINAL_STATES: readonly OrchestrationRunState[] = [
+  "succeeded",
+  "failed",
+  "cancelled",
+];
 
 /**
  * P4-A 编排图定义与运行实例的服务面。
@@ -443,6 +455,109 @@ export class OrchestrationService {
       });
     });
     return this.getRun(runId);
+  }
+
+  /**
+   * `POST /orchestration-runs/:id/node-runs`：为**非根**节点建实例（第 3 级契约入口）。
+   *
+   * 幂等：同一 run + node + attempt 的既有行原样返回，零新增（DB 侧
+   * `uq_orch_node_run_attempt` 兜底并发，唯一冲突转成幂等读）；关系统一 201 ——
+   * 与 `startRun` 的幂等重放同口径，调用方不需要区分「新建 / 重放」。
+   *
+   * `node_run` 的 DDL 没有 `trace_id` 列，trace 由 `run_id` 继承（span 写者按 run
+   * 取 traceId），故建行只落 run_id、不复写 trace。
+   *
+   * 边界：只 insert 一行 `state=created`，**不派生** agent_run / 租约 / 预算预留 /
+   * span（那些由 claim/start 负责）；`budgetAllocationId` 仅作引用落列。
+   */
+  async createNodeRun(
+    runId: string,
+    dto: CreateOrchestrationNodeRunDto,
+  ): Promise<OrchestrationNodeRunDto> {
+    const run = await this.runs().findOne({ where: { id: runId } });
+    if (!run) {
+      throw new AppError(ErrorCode.ORCH_RUN_NOT_FOUND, { runId });
+    }
+    if (RUN_TERMINAL_STATES.includes(run.state)) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        runId,
+        state: run.state,
+      });
+    }
+
+    // node_key 只在单图内唯一：按 run 锁定的 graphId 查，跨 run / 跨图一律查不到。
+    const node = await this.nodes().findOne({
+      where: { graphId: run.graphId, nodeKey: dto.nodeKey },
+    });
+    if (!node) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_FOUND, {
+        runId,
+        graphId: run.graphId,
+        nodeKey: dto.nodeKey,
+      });
+    }
+
+    const attempt = dto.attempt ?? 1;
+    if (attempt > node.maxAttempts) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        runId,
+        nodeKey: dto.nodeKey,
+        attempt,
+        maxAttempts: node.maxAttempts,
+      });
+    }
+
+    const nodeRuns = this.nodeRuns();
+    const dedupeKey = dto.idempotencyKey ?? `${runId}:${node.id}:${attempt}`;
+    if (dto.idempotencyKey) {
+      const replayed = await nodeRuns.findOne({ where: { runId, dedupeKey } });
+      if (replayed) {
+        if (replayed.nodeId !== node.id || replayed.attempt !== attempt) {
+          // 同一幂等键被用在另一个节点/尝试上：拒绝，不返回到别人的实例。
+          throw new AppError(ErrorCode.ORCH_RUN_IDEMPOTENCY_CONFLICT, {
+            runId,
+            idempotencyKey: dto.idempotencyKey,
+          });
+        }
+        return this.toNodeRunDto(replayed);
+      }
+    }
+    const existing = await nodeRuns.findOne({
+      where: { runId, nodeId: node.id, attempt },
+    });
+    if (existing) return this.toNodeRunDto(existing);
+
+    const id = randomUUID();
+    const payload = {
+      runId,
+      nodeId: node.id,
+      state: "created" as const,
+      attempt,
+      joinPolicy: node.joinPolicy ?? null,
+      assignedEmployeeId: dto.assignedEmployeeId ?? null,
+      assignedCloneId: dto.assignedCloneId ?? null,
+      budgetAllocationId: dto.budgetAllocationId ?? null,
+      inputSnapshot: dto.inputSnapshot ?? {},
+      checkpointSeq: 0,
+      dedupeKey,
+    };
+    try {
+      await nodeRuns.insert({ id, ...payload });
+    } catch (error) {
+      // 并发下两个请求同时通过前置检查：唯一索引兜底，这里转成幂等读。
+      if (!isUniqueViolation(error)) throw error;
+      const raced =
+        (await nodeRuns.findOne({
+          where: { runId, nodeId: node.id, attempt },
+        })) ?? (await nodeRuns.findOne({ where: { runId, dedupeKey } }));
+      if (!raced) throw error;
+      return this.toNodeRunDto(raced);
+    }
+    // insert 不回整行：回读一次带出列默认值（与 addNode / addEdge 同款）。
+    const saved =
+      (await nodeRuns.findOne({ where: { id } })) ??
+      ({ id, ...payload } as OrchestrationNodeRun);
+    return this.toNodeRunDto(saved);
   }
 
   async getRun(id: string): Promise<OrchestrationRunDto> {

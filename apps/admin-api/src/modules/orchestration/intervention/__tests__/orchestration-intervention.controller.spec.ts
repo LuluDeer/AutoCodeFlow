@@ -9,6 +9,8 @@ describe("P4-B 人工干预 controller（单测）", () => {
   it("四个动作都从 JWT 取 actor，不信任 body", async () => {
     const svc = {
       pause: jest.fn(async () => ({})),
+      pauseRun: jest.fn(async () => ({})),
+      cancelRun: jest.fn(async () => ({})),
       resume: jest.fn(async () => ({})),
       retry: jest.fn(async () => ({})),
       reassign: jest.fn(async () => ({})),
@@ -18,10 +20,10 @@ describe("P4-B 人工干预 controller（单测）", () => {
     const controller = new OrchestrationInterventionController(svc as any);
     const req = { user: { id: 42, role: "user", employeeId: "emp" } };
     const body = { reason: "r", idempotencyKey: "k" } as any;
-    await controller.pause(RUN, body, req);
+    await controller.pauseNode(NODE, body, req);
     expect(svc.pause).toHaveBeenCalledWith(
       expect.objectContaining({
-        runId: RUN,
+        nodeRunId: NODE,
         actor: {
           userId: 42,
           role: "user",
@@ -51,6 +53,8 @@ describe("P4-B 人工干预 controller（单测）", () => {
   it("resume 两条路由共用 service.resume，cancel 走节点路由", async () => {
     const svc = {
       pause: jest.fn(async () => ({})),
+      pauseRun: jest.fn(async () => ({})),
+      cancelRun: jest.fn(async () => ({})),
       resume: jest.fn(async () => ({})),
       retry: jest.fn(async () => ({})),
       reassign: jest.fn(async () => ({})),
@@ -88,6 +92,42 @@ describe("P4-B 人工干预 controller（单测）", () => {
     expect(svc.cancel).toHaveBeenCalledWith(
       expect.objectContaining({ nodeRunId: NODE, expectedFencingToken: "3" }),
     );
+  });
+
+  it("run 级 pause/cancel 走 run 维度方法，且不带 nodeRunId", async () => {
+    const svc = {
+      pause: jest.fn(async () => ({})),
+      pauseRun: jest.fn(async () => ({})),
+      cancelRun: jest.fn(async () => ({})),
+      resume: jest.fn(async () => ({})),
+      retry: jest.fn(async () => ({})),
+      reassign: jest.fn(async () => ({})),
+      takeover: jest.fn(async () => ({})),
+      cancel: jest.fn(async () => ({})),
+    };
+    const controller = new OrchestrationInterventionController(svc as any);
+    const req = { user: { id: 5, role: "admin", employeeId: null } };
+    const body = { reason: "整 run", idempotencyKey: "run-k" } as any;
+
+    await controller.pauseRun(RUN, body, req);
+    expect(svc.pauseRun).toHaveBeenCalledWith({
+      reason: "整 run",
+      idempotencyKey: "run-k",
+      runId: RUN,
+      actor: {
+        userId: 5,
+        role: "admin",
+        employeeId: null,
+        username: undefined,
+      },
+    });
+    expect(svc.pause).not.toHaveBeenCalled();
+
+    await controller.cancelRun(RUN, body, req);
+    expect(svc.cancelRun).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: RUN }),
+    );
+    expect(svc.cancel).not.toHaveBeenCalled();
   });
 
   it("类级角色门禁存在", () => {

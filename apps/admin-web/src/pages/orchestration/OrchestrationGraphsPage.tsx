@@ -203,6 +203,7 @@ export default function OrchestrationGraphsPage() {
         title={t('orch.create')}
         confirmLabel={t('orch.form.submit')}
         cancelLabel={t('orch.form.cancel')}
+        closeLabel={t('orch.dialog.close')}
         busy={submitting}
         onClose={closeForm}
         onConfirm={() => void submitForm()}

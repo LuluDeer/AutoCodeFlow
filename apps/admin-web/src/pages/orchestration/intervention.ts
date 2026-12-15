@@ -6,7 +6,7 @@
  * 动作集合，不是权限判定——真正的拒绝以 403/409 回到页面上，绝不在前端吞掉。
  *
  * 与后端 OrchestrationInterventionService 的对齐点（改动前先读它）：
- *  · pause 不轮转租约，只把 node_run 落 blocked 并暂停 run；
+ *  · pause 把该 node_run 落 blocked（run 落 paused）并释放其租约（不轮转新 token）；
  *  · retry / reassign / takeover / resume / cancel 会轮转 fencing token：
  *    若该节点仍持有在途租约而请求没带 expectedFencingToken，服务端回 409
  *    RESOURCE_LEASE_FENCED；因此 token 在 UI 侧是「可填」而不是必填——
@@ -21,8 +21,8 @@ export type InterventionAction =
   | 'takeover'
   | 'cancel';
 
-/** 节点级路由段：pause 只有 run 级端点，其余与路径段同名。 */
-export type NodeAction = Exclude<InterventionAction, 'pause'>;
+/** 节点级路由段：六个动作都有节点级端点（pause 于 R14 补齐，不再用 run 级猜第一个节点）。 */
+export type NodeAction = InterventionAction;
 
 /** 后端 InterventionBodyDto 的实际字段名（forbidNonWhitelisted ⇒ 写错即 400）。 */
 export interface InterventionPayload {

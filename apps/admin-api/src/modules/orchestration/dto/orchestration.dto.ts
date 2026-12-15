@@ -199,6 +199,76 @@ export class ListOrchestrationRunsQueryDto extends PageQueryDto {
   graphId?: string;
 }
 
+/**
+ * `POST /orchestration-runs/:id/node-runs` 的入参：为**非根**节点建实例。
+ *
+ * 只描述「建行」需要的字段。agent_run / 租约 / 预算预留不在建行时派生（由
+ * claim / start 负责），故此处没有 workItemId / grantSnapshot / fencingToken。
+ */
+export class CreateOrchestrationNodeRunDto {
+  @ApiProperty({
+    description: "图内节点键（必须是该 run 锁定图的节点；跨图的键一律 404）",
+    maxLength: 64,
+  })
+  @IsString()
+  @MaxLength(64)
+  nodeKey: string;
+
+  @ApiPropertyOptional({
+    description: "尝试序号（默认 1；不得超过节点定义的 maxAttempts）",
+    minimum: 1,
+    maximum: 5,
+    default: 1,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  attempt?: number;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "预分配执行员工；NULL = 由 claim/start 决定",
+  })
+  @IsOptional()
+  @IsUUID()
+  assignedEmployeeId?: string;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description: "预分配执行分身；NULL = 不绑分身",
+  })
+  @IsOptional()
+  @IsUUID()
+  assignedCloneId?: string;
+
+  @ApiPropertyOptional({
+    format: "uuid",
+    description:
+      "预算分配 ID（仅作引用落列；start 时校验 reserved>0，建行不预留）",
+  })
+  @IsOptional()
+  @IsUUID()
+  budgetAllocationId?: string;
+
+  @ApiPropertyOptional({
+    description: "节点输入快照（JSON 对象，原样落 jsonb，服务不解释）",
+  })
+  @IsOptional()
+  @IsObject()
+  inputSnapshot?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description:
+      "节点实例幂等键（单 run 内唯一；缺省 `${runId}:${nodeId}:${attempt}`）",
+    maxLength: 256,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  idempotencyKey?: string;
+}
+
 // ── 响应 DTO ──────────────────────────────────────────────────────────────
 
 export class OrchestrationNodeDto {

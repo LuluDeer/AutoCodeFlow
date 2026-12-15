@@ -104,7 +104,7 @@ export const orchestrationApi = {
   /** run 级继续：服务端按 run 重开派发。 */
   resumeRun: (runId: string, payload: InterventionPayload): Promise<unknown> =>
     client.post(`/orchestration/runs/${encodeURIComponent(runId)}/resume`, payload),
-  /** 节点级动作；path 段与动作同名（retry|resume|reassign|takeover|cancel）。 */
+  /** 节点级动作；path 段与动作同名（pause|resume|retry|reassign|takeover|cancel）。 */
   nodeAction: (
     nodeRunId: string,
     action: NodeAction,

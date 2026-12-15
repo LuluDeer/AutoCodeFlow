@@ -175,3 +175,45 @@ export function edgeConditionMatches(
     jsonEqual(result[key], value),
   );
 }
+
+/**
+ * 整 run 暂停 / 整 run 回收的目标集合：该 run 下**全部非终态**节点实例。
+ *
+ * 与 `SELECT_FIRST_NODE_SQL` 的区别就是本切片的核心缺陷修复：run 级干预不许
+ * 猜「第一个在途节点」——多分支 run 只暂停一个节点等于没暂停（其余分支继续
+ * 派发、继续花钱）。`$2` 由调用方传「上限 + 1」，多探一行判超限（先探测后写）。
+ */
+export const SELECT_RUN_LIVE_NODES_SQL = `
+  SELECT "id","run_id","node_id","state","attempt","assigned_employee_id",
+         "assigned_clone_id","owner_user_id","result","dedupe_key",
+         "budget_allocation_id","input_snapshot"
+    FROM "orchestration_node_run"
+   WHERE "run_id" = $1::uuid
+     AND "state" NOT IN ('succeeded','failed','cancelled','taken_over')
+   ORDER BY "dedupe_key"
+   LIMIT $2::int
+`;
+
+/**
+ * 整 run 暂停：一次条件写把全部在途节点置 `blocked`（`sla_at` 必填，见 244 的
+ * `chk_orch_node_run_sla`）。
+ *
+ * 已在 `blocked` 的节点不再重写：重复暂停不该反复延长 SLA，也让「本次到底停了
+ * 几个」在 RETURNING 里是可读的事实（重复调用返回空数组 = 已经是暂停态）。
+ */
+export const PAUSE_RUN_NODES_SQL = `
+  UPDATE "orchestration_node_run"
+     SET "state" = 'blocked', "sla_at" = $2::timestamptz
+   WHERE "run_id" = $1::uuid
+     AND "state" NOT IN ('succeeded','failed','cancelled','taken_over','blocked')
+  RETURNING "id"
+`;
+
+/** 整 run 回收：run 置 `cancelled` + `finished_at`；已是终态 0 行 ⇒ 调用方按幂等处理。 */
+export const CANCEL_RUN_SQL = `
+  UPDATE "orchestration_run"
+     SET "state" = 'cancelled', "finished_at" = now()
+   WHERE "id" = $1::uuid
+     AND "state" NOT IN ('succeeded','failed','cancelled')
+  RETURNING "id"
+`;

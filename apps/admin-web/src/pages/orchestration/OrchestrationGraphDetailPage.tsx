@@ -6,7 +6,7 @@
  * 失败由 onActionError 落到顶部错误条——已渲染的读模型一律不动，避免「请求失败但
  * 界面已经变成成功态」这种不可复现的状态。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type {
   GraphDto,
@@ -46,6 +46,12 @@ export default function OrchestrationGraphDetailPage() {
   const [traceError, setTraceError] = useState<unknown>(null);
   /** 人工干预失败文案：只驱动顶部错误条，不参与任何读模型（旧数据保留）。 */
   const [actionError, setActionError] = useState<string | null>(null);
+  /** 错误条落点：确认框失败后关闭，焦点必须有去处，否则键盘位置掉到 BODY。 */
+  const bannerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (actionError) bannerRef.current?.focus();
+  }, [actionError]);
 
   const loadGraph = useCallback(async () => {
     setGraphLoading(true);
@@ -122,7 +128,7 @@ export default function OrchestrationGraphDetailPage() {
   const nodeRuns = runDetail?.nodeRuns ?? [];
 
   return (
-    <div className="acf-orch-page" data-testid="orch-detail-page">
+    <div className="acf-orch-page" data-testid="orch-detail-page" tabIndex={-1}>
       <header className="acf-orch-header">
         <div>
           <button
@@ -146,7 +152,13 @@ export default function OrchestrationGraphDetailPage() {
       </header>
 
       {actionError ? (
-        <div className="acf-orch-banner" role="alert" data-testid="orch-action-error">
+        <div
+          ref={bannerRef}
+          tabIndex={-1}
+          className="acf-orch-banner"
+          role="alert"
+          data-testid="orch-action-error"
+        >
           <span className="acf-orch-banner__text">{actionError}</span>
           <button
             type="button"

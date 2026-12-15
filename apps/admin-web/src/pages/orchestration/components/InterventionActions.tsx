@@ -111,8 +111,9 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
     setBusy(true);
     try {
       const api = await getOrchestrationApi();
-      if (pending === 'pause') await api.pauseRun(run.runId, payload);
-      else await api.nodeAction(run.id, pending, payload);
+      // R14：pause 也走节点级端点，精确只暂停抽屉里这个节点（run 级 pause
+      // 会把整 run 在途节点全部置 blocked，从单节点抽屉点它会误伤兄弟节点）。
+      await api.nodeAction(run.id, pending, payload);
       setBusy(false);
       close();
       onRefetch();
@@ -169,6 +170,7 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
         onConfirm={() => void submit()}
         confirmLabel={t('orch.intervention.confirm')}
         cancelLabel={t('orch.intervention.cancel')}
+        closeLabel={t('orch.dialog.close')}
         busy={!canSubmit}
         testId="orch-intervention-dialog"
       >

@@ -512,6 +512,23 @@
   margin-top: var(--acf-space-5);
 }
 
+/* P1.5 §6.3：浮层内的按钮在窄屏（触屏）上必须有 ≥44px 热区。.acf-btn 的
+ * 内边距只撑到 ~32px；这里只抬浮层内部，页面级按钮的既有密度不动。 */
+@media (max-width: 768px) {
+  .acf-orch-drawer .acf-btn,
+  .acf-orch-dialog .acf-btn {
+    min-height: var(--acf-touch-target, 44px);
+  }
+}
+
+/* 面板本体只在程序化聚焦（打开 / 归还兜底）时拿到焦点，不画整块外框：
+ * 可见的键盘环留给面板内真正可操作的控件（.acf-btn / .acf-input /
+ * .acf-orch-textarea 各自已有 :focus-visible 规则）。 */
+.acf-orch-drawer:focus,
+.acf-orch-dialog:focus {
+  outline: none;
+}
+
 .acf-orch-skeleton {
   display: grid;
   gap: var(--acf-space-3);

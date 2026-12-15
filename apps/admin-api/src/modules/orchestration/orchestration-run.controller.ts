@@ -25,7 +25,9 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { ParseUuidShapePipe } from "../../common/pipes/parse-uuid-shape.pipe";
 import { UserRole } from "../users/entities/user.entity";
 import {
+  CreateOrchestrationNodeRunDto,
   ListOrchestrationRunsQueryDto,
+  OrchestrationNodeRunDto,
   OrchestrationRunDto,
   OrchestrationRunPageDto,
   OrchestrationTraceSpanDto,
@@ -79,6 +81,32 @@ export class OrchestrationRunController {
     @Param("id", ParseUuidShapePipe) id: string,
   ): Promise<OrchestrationRunDto> {
     return this.orchestration.getRun(id);
+  }
+
+  /**
+   * 非根节点实例的建行入口：`state=created`、图版本与 trace 经 run 继承。
+   * 幂等（run+node+attempt 或调用方 idempotencyKey 命中即返回既有行），故统一
+   * 201 —— 与 `POST /orchestration-graphs/:id/runs` 的幂等重放同口径。
+   * 不在建行时派生 agent_run / 租约 / 预算预留：那是 claim / start 的职责。
+   */
+  @Post(":id/node-runs")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: "为 run 内的非根节点建实例（幂等，不派生 agent_run/租约/预算）",
+  })
+  @ApiCreatedResponse({ type: OrchestrationNodeRunDto })
+  @ApiNotFoundResponse({
+    description: "ORCH_RUN_NOT_FOUND / ORCH_NODE_NOT_FOUND",
+  })
+  @ApiConflictResponse({
+    description:
+      "ORCH_NODE_NOT_RUNNABLE（run 终态 / attempt 超 maxAttempts）/ ORCH_RUN_IDEMPOTENCY_CONFLICT",
+  })
+  createNodeRun(
+    @Param("id", ParseUuidShapePipe) id: string,
+    @Body() dto: CreateOrchestrationNodeRunDto,
+  ): Promise<OrchestrationNodeRunDto> {
+    return this.orchestration.createNodeRun(id, dto);
   }
 
   @Get(":id/trace")

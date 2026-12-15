@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**67** 个 controller 文件，**51** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**68** 个 controller 文件，**52** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -181,6 +181,7 @@ P4-A 只落图定义与 run 实例，不执行节点（节点运行时属 P4-B�
 | POST | `/orchestration-graphs/:id/edges` | JWT+ADMIN | 追加显式边（成环 409 `ORCH_GRAPH_CYCLE`） |
 | GET | `/orchestration-graphs/:id` | JWT | 图定义 + 节点/边读模型 |
 | POST | `/orchestration-graphs/:id/runs` | JWT+ADMIN | 启动 run（幂等；仅落 root `node_run`） |
+| POST | `/orchestration-runs/:id/node-runs` | JWT+ADMIN | 为非根节点建实例（幂等；只落 `state=created`，不派生 agent_run/租约/预算） |
 | POST | `/orchestration-runs` | JWT+ADMIN | 兼容别名（graphId 在 body） |
 | GET | `/orchestration-runs/:id` | JWT | run 状态 + 全部 node_run |
 | GET | `/orchestration-runs/:id/trace` | JWT | 按 traceId 查跨 run span（P4-A 只读不写） |
@@ -200,6 +201,15 @@ P4-A 只落图定义与 run 实例，不执行节点（节点运行时属 P4-B�
 | POST | `/orchestration/runs/:runId/resume` | JWT | 恢复运行：仅 paused 可恢复，重取租约/预算后回 queued |
 | POST | `/orchestration/nodes/:nodeRunId/resume` | JWT | 恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级 |
 | POST | `/orchestration/nodes/:nodeRunId/cancel` | JWT | 取消节点与 fork 子树：旧 holder fencing + 释放预留 |
+| POST | `/orchestration/nodes/:nodeRunId/pause` | JWT | 节点级暂停：仅该节点置 blocked（run 置 paused）+ 释放租约 |
+| POST | `/orchestration/runs/:runId/cancel` | JWT | 整 run 回收：全部在途节点 cancelled + 释放租约与预算切片 |
+
+
+## P4 预算回收维护面（orchestration-sweeps）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration-sweeps/budget-reclaim` | JWT+ADMIN | 手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖） |
 
 ## P4-B 节点运行与检查点（orchestration-node-runs）
 

@@ -22,6 +22,7 @@ const GRAPH = { id: G, nodes: [], edges: [] };
 const NODE = { id: "node-1", nodeKey: "e1" };
 const EDGE = { id: "edge-1", fromNodeId: "node-1" };
 const RUN = { id: "run-1", nodeRuns: [] };
+const NODE_RUN = { id: "node-run-1", runId: "run-1", nodeId: "node-1" };
 const SPANS: unknown[] = [];
 const GRAPH_PAGE = { data: [GRAPH], total: 1, page: 1, pageSize: 20 };
 const RUN_PAGE = { data: [RUN], total: 1, page: 1, pageSize: 20 };
@@ -37,6 +38,7 @@ function makeService() {
     listRuns: jest.fn(async () => RUN_PAGE),
     getRun: jest.fn(async () => RUN),
     getTrace: jest.fn(async () => SPANS),
+    createNodeRun: jest.fn(async () => NODE_RUN),
   };
 }
 
@@ -133,6 +135,7 @@ describe("OrchestrationRunController（P4-A §8 读面 + 兼容别名）", () =>
       "orchestration-runs",
       [
         ["startRunAlias", RequestMethod.POST, "", true],
+        ["createNodeRun", RequestMethod.POST, ":id/node-runs", true],
         ["listRuns", RequestMethod.GET, "", false],
         ["getRun", RequestMethod.GET, ":id", false],
         ["getTrace", RequestMethod.GET, ":id/trace", false],
@@ -147,6 +150,16 @@ describe("OrchestrationRunController（P4-A §8 读面 + 兼容别名）", () =>
     expect(service.getRun).toHaveBeenCalledWith("run-1");
     await expect(controller.getTrace("run-1")).resolves.toBe(SPANS);
     expect(service.getTrace).toHaveBeenCalledWith("run-1");
+  });
+
+  it("createNodeRun 透传 runId + body 到 service（ADMIN 写面）", async () => {
+    const service = makeService();
+    const controller = new OrchestrationRunController(service as never);
+    const dto = { nodeKey: "e2", attempt: 2, idempotencyKey: "idem-node-1" };
+    await expect(controller.createNodeRun("run-1", dto)).resolves.toBe(
+      NODE_RUN,
+    );
+    expect(service.createNodeRun).toHaveBeenCalledWith("run-1", dto);
   });
 
   it("listRuns 透传 graphId + 分页查询", async () => {

@@ -474,8 +474,7 @@ describeWithPg("ADR-053 resume/cancel（真实 PG · 243-246）", () => {
 
   it("pause → resume：blocked/paused 回 queued/running，重取租约，零 agent_run", async () => {
     const s = await seed({ runState: "running", nodeState: "running" });
-    const paused = await post(`/runs/${s.runId}/pause`, {
-      nodeRunId: s.rootId,
+    const paused = await post(`/nodes/${s.rootId}/pause`, {
       reason: "人工暂停",
       idempotencyKey: `pause-${s.rootId}`,
     });
@@ -547,8 +546,7 @@ describeWithPg("ADR-053 resume/cancel（真实 PG · 243-246）", () => {
     });
     expect(
       (
-        await post(`/runs/${s.runId}/pause`, {
-          nodeRunId: s.rootId,
+        await post(`/nodes/${s.rootId}/pause`, {
           reason: "暂停",
           idempotencyKey: `p2-${s.rootId}`,
         })

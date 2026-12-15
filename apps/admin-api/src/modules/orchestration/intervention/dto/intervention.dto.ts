@@ -21,6 +21,51 @@ export interface InterventionInput {
   toCloneId?: string | null;
 }
 
+/**
+ * 整 run 干预（暂停 / 回收）的入参。
+ *
+ * 刻意不带 `nodeRunId`：run 级动作的语义是「这个 run 下所有在途节点」，带上
+ * 单节点 id 只会让人误以为可以只动一个（那是节点级路由的事）。
+ */
+export interface RunInterventionInput {
+  runId: string;
+  reason: string;
+  idempotencyKey: string;
+  actor: InterventionActor;
+}
+
+/**
+ * 整 run 干预的结果：`nodeRunId` 恒为 null（干预行落 run 维度），逐节点副作用
+ * 以数组回传，方便调用方核对「到底停了/取消了哪些」而不是只看一个 200。
+ */
+export interface RunInterventionHandle {
+  id: string;
+  runId: string;
+  nodeRunId: null;
+  action: "pause" | "cancel";
+  beforeState: string;
+  afterState: string;
+  actorUserId: number;
+  actorEmployeeId: string | null;
+  reason: string;
+  idempotencyKey: string;
+  spanId: string;
+  fencingToken: null;
+  idempotent: boolean;
+  /** pause：本次被条件写为 blocked 的节点实例（已在 blocked 的不重复计入）。 */
+  pausedNodeRunIds: string[];
+  /** cancel：本次被条件写为 cancelled 的节点实例。 */
+  cancelledNodeRunIds: string[];
+  /** cancel：同事务被置 cancelled 的 agent_run 行 id。 */
+  cancelledAgentRuns: string[];
+  /** cancel：成功释放的预算预留金额（十进制字符串，按行记）。 */
+  releasedRu: string[];
+  /** pause / cancel：本次释放的 resource_lease 行 id。 */
+  releasedLeaseIds: string[];
+  /** cancel：run 已是终态时只补干预行，不重复释放（幂等信号）。 */
+  idempotentRunCancel?: boolean;
+}
+
 export interface InterventionHandle {
   id: string;
   runId: string;
@@ -48,6 +93,8 @@ export interface InterventionHandle {
   cancelledAgentRuns?: string[];
   /** cancel：本次释放的 resource_lease 行 id（按 holderRunId 查）。 */
   releasedLeaseIds?: string[];
+  /** pause：本次被置 blocked 的节点实例（节点级 pause 恒为一个）。 */
+  pausedNodeRunIds?: string[];
 }
 
 export class InterventionBodyDto {

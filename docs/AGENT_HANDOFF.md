@@ -13,6 +13,21 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-15 · 第十四批并发：整 run 回收 / node_run 建行 / pause 定向 / 键盘焦点）
+
+- **范围**。4 个边界互斥 agent（node_run 建行 API、干预 pause 定向与整 run 回收、真浏览器 pause→resume 全链、干预抽屉键盘与焦点）；首个 runreclaim agent 因模型配额中断且零落盘，由 replacement 接手完成。lead 完成模块注册、生成链、UI 契约同步、测试适配与门禁。
+- **非根 node_run 建行 API**。`POST /orchestration-runs/:id/node-runs`（ADMIN）：body `{nodeKey, attempt?, assignedEmployeeId?, assignedCloneId?, budgetAllocationId?, inputSnapshot?, idempotencyKey?}`；校验 run 非终态 / nodeKey 属于 run 锁定图 / attempt ≤ maxAttempts；三层幂等（显式键、自然唯一键 `run:node:attempt`、23505 兜底）；统一 201（与 startRun 重放同口径）；只落 `state=created` 一行，不派生 agent_run/租约/预算/span。真 PG 8/8；测试从此不再需要直连 PG 造非根节点行。
+- **pause 定向与租约语义**（L4 暴露的 P1 缺陷）。旧 run 级 pause 按 `dedupe_key` 只挑第一个在途节点，多分支 run 会「显示已暂停、其余分支照跑」。现在：新增节点级 `POST /orchestration/nodes/:nodeRunId/pause`（精确只动该节点）；run 级 pause 改为暂停该 run **全部**在途节点并返回 `pausedNodeRunIds`；pause 释放该节点 active 租约（旧 holder 随即被 fencing，`releasedLeaseIds` 入 intervention/span）；resume 仅在仍有未过期租约时要求 `expectedFencingToken`，普通 ADMIN pause→resume 不再被 409 拦。真 PG 10/10 + 单测全绿。
+- **整 run 回收 + sweep 手动触发**。`POST /orchestration/runs/:runId/cancel` 复用节点级 cancel 的同一套 SQL（条件写 cancelled、同事务 agent_run cancelled、释放租约/预算切片），节点数上限 500 超限 409 零改写，幂等（已 cancelled 只补干预行）；`POST /orchestration-sweeps/budget-reclaim`（ADMIN）手动触发既有 sweep（不可覆盖 grace/limit）。真 PG 覆盖 3 节点全量回收、租约 0、reserved 归零、超限零改写、403。
+- **干预 UI 与 pause 契约同步**。`InterventionActions` 从节点抽屉点 pause 改打节点级端点（不再误伤兄弟节点），i18n 文案同步为「暂停该节点并释放其租约」；orchestration 组件测试 60/60。
+- **真浏览器 pause→resume 全链**（L4）。真 Chromium + 真 admin-api dist + 独立真 PG/Redis + vite preview：A(running 持租约)+C(running 无租约) 同时在途，点 A 抽屉 pause → 真 `POST /nodes/:id/pause` 200 → PG 断言 A=blocked、C 仍 running、run=paused、A 租约消失；同一抽屉不填 token 点 resume → 200 → A=queued、run=running、intervention 两条、UI 显示「已入队」；B 旧 token retry 409 → 抽屉开着时错误条可 dismiss；run 级 pause API 返回 `pausedNodeRunIds=[A,C]`（不含终态 B）。**1 passed / 47 断言 PASS**，反假绿恒真开关 exit 1。
+- **键盘与焦点**。新增 `dialogFocus.ts`（层栈 Esc/Tab 只由顶层处理、焦点进场/回绕/归还），抽屉打开焦点进面板、关闭归还触发节点、确认框 Esc 只关本层不提交、错误条出现后焦点可达、cancel 按钮可访问名含可见文案（WCAG 2.5.3）；a11y 测试 18 条，orchestration 组件测试 **60/60**。
+- **验证**。orchestration 域真 PG **28 suites / 225 tests**；`make check` 7/7、`check:precommit` 4/4、全仓守卫链 149/149；错误码 534（未新增）、OpenAPI **404 路径**、interface-maps **52 前缀 / 68 controller**、迁移 202/202、source-size 自检通过（抽出 `r13-evidence.helper.ts` 让 spec 回到 900 行内）。
+- **明确残余**。① 真浏览器 pause→resume 仍未验「queued 后被真实 worker 取回执行」；② resume 仍是逐节点恢复，无 run 级批量 resume；③ run 级 pause/cancel 的 500 节点上限仅真 PG 覆盖，未做多进程并发压测；④ a11y 的焦点环绘制、读屏 aria-modal 行为仍只能真机验证；⑤ 非根 node_run 建行 API 尚无 admin-web UI 入口。
+- **下一优先级**。run 级批量 resume + dispatch worker 消费 queued → 非根 node_run 建行 UI 入口 → 真 LLM/执行器传输 → en/暗色/键盘真机验收 → 多进程并发回收压测。
+
+---
+
 ## 本次交接（2026-12-14 · 第十三批并发：预算回收 / 真 kill -9 / 干预浏览器 / 视口复用 / 桌面真机）
 
 - **范围**。5 个边界互斥 agent + 1 个缺陷修复 agent：跨 run 预算回收与孤儿清扫、真 OS 进程 SIGKILL 韧性、干预动作真浏览器、其它管理页四档视口、桌面真 Electron 往返；L4 验收暴露 3 个 UI 闭环缺陷后追加修复切片。lead 完成模块注册、时区豁免、门禁与文档。

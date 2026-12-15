@@ -219,7 +219,7 @@ describe('P4-C 人工干预：二次确认与请求体', () => {
     );
   });
 
-  it('pause 走 run 级端点，且不出现 fencing token 输入（服务端不轮转租约）', async () => {
+  it('pause 走节点级端点，且不出现 fencing token 输入（服务端释放租约、不轮转）', async () => {
     mockNodeState('running');
     await openDrawer();
     fireEvent.click(await screen.findByTestId('orch-act-pause'));
@@ -229,12 +229,13 @@ describe('P4-C 人工干预：二次确认与请求体', () => {
     await fillReason('值班要求暂停');
     fireEvent.click(confirmButton());
 
-    await waitFor(() => expect(orchestrationApi.pauseRun).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(orchestrationApi.pauseRun).mock.calls[0][0]).toBe(T.r1);
-    expect(vi.mocked(orchestrationApi.pauseRun).mock.calls[0][1]).toMatchObject({
-      reason: '值班要求暂停',
-    });
-    expect(orchestrationApi.nodeAction).not.toHaveBeenCalled();
+    await waitFor(() => expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(1));
+    const [nodeRunId, action, payload] = vi.mocked(orchestrationApi.nodeAction).mock.calls[0];
+    expect(nodeRunId).toBe(T.nr1);
+    expect(action).toBe('pause');
+    expect(payload).toMatchObject({ reason: '值班要求暂停' });
+    // R14：不再打 run 级端点——那会把整 run 的在途节点全部置 blocked，误伤兄弟节点。
+    expect(orchestrationApi.pauseRun).not.toHaveBeenCalled();
   });
 
   it('reassign 未填目标员工时确认不可点；填后 payload 带 toEmployeeId', async () => {

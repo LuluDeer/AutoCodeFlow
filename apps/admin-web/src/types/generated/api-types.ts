@@ -5242,6 +5242,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orchestration-runs/{id}/node-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 为 run 内的非根节点建实例（幂等，不派生 agent_run/租约/预算） */
+        post: operations["OrchestrationRunController_createNodeRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orchestration-runs/{id}/trace": {
         parameters: {
             query?: never;
@@ -5253,6 +5270,23 @@ export interface paths {
         get: operations["OrchestrationRunController_getTrace"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-sweeps/budget-reclaim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖） */
+        post: operations["OrchestrationSweepController_runBudgetReclaim"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5287,6 +5321,23 @@ export interface paths {
         put?: never;
         /** 四层快照校验 + 预算逐层预留 + 子分支整批创建 */
         post: operations["OrchestrationJoinController_fork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停单个节点：仅该节点置 blocked（run 置 paused），并释放其租约 */
+        post: operations["OrchestrationInterventionController_pauseNode"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5378,6 +5429,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orchestration/runs/{runId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消整个 run：全部在途节点置 cancelled、释放租约与预算切片 */
+        post: operations["OrchestrationInterventionController_cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orchestration/runs/{runId}/pause": {
         parameters: {
             query?: never;
@@ -5387,8 +5455,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 暂停运行：停派发，保留已提交结果与检查点 */
-        post: operations["OrchestrationInterventionController_pause"];
+        /** 暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约 */
+        post: operations["OrchestrationInterventionController_pauseRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9816,6 +9884,34 @@ export interface components {
             nodeType: "script" | "sop" | "agent_run" | "employee_node" | "human_approval" | "wait_event" | "merge_decision";
             /** @description 节点 SLA（毫秒，>0） */
             slaMs?: number;
+        };
+        CreateOrchestrationNodeRunDto: {
+            /**
+             * Format: uuid
+             * @description 预分配执行分身；NULL = 不绑分身
+             */
+            assignedCloneId?: string;
+            /**
+             * Format: uuid
+             * @description 预分配执行员工；NULL = 由 claim/start 决定
+             */
+            assignedEmployeeId?: string;
+            /**
+             * @description 尝试序号（默认 1；不得超过节点定义的 maxAttempts）
+             * @default 1
+             */
+            attempt?: number;
+            /**
+             * Format: uuid
+             * @description 预算分配 ID（仅作引用落列；start 时校验 reserved>0，建行不预留）
+             */
+            budgetAllocationId?: string;
+            /** @description 节点实例幂等键（单 run 内唯一；缺省 `${runId}:${nodeId}:${attempt}`） */
+            idempotencyKey?: string;
+            /** @description 节点输入快照（JSON 对象，原样落 jsonb，服务不解释） */
+            inputSnapshot?: Record<string, never>;
+            /** @description 图内节点键（必须是该 run 锁定图的节点；跨图的键一律 404） */
+            nodeKey: string;
         };
         CreateProjectDto: {
             /** @description 项目描述 */
@@ -25132,6 +25228,45 @@ export interface operations {
             };
         };
     };
+    OrchestrationRunController_createNodeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestrationNodeRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationNodeRunDto"];
+                };
+            };
+            /** @description ORCH_RUN_NOT_FOUND / ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE（run 终态 / attempt 超 maxAttempts）/ ORCH_RUN_IDEMPOTENCY_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     OrchestrationRunController_getTrace: {
         parameters: {
             query?: never;
@@ -25153,6 +25288,24 @@ export interface operations {
             };
             /** @description ORCH_RUN_NOT_FOUND */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationSweepController_runBudgetReclaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色不足（仅 ADMIN） */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25207,6 +25360,37 @@ export interface operations {
         };
         responses: {
             /** @description ORCH_FORK_SNAPSHOT_INVALID (422) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_pauseNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25363,7 +25547,7 @@ export interface operations {
             };
         };
     };
-    OrchestrationInterventionController_pause: {
+    OrchestrationInterventionController_cancelRun: {
         parameters: {
             query?: never;
             header?: never;
@@ -25385,7 +25569,38 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description ORCH_INTERVENTION_ALREADY_RESOLVED */
+            /** @description ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（run_not_cancellable / run_cancel_too_large） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_pauseRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（run_not_pausable / run_pause_too_large） */
             409: {
                 headers: {
                     [name: string]: unknown;

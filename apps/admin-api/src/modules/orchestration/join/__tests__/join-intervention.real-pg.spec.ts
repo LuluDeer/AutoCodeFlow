@@ -726,10 +726,19 @@ describeWithPg("P4-B fork/join + 干预（真实 PG · 243-246）", () => {
     };
     const first = await post(`/runs/${s.runId}/pause`, body);
     expect(first.status).toBe(200);
+    // R14：run 级 pause 的 before/after 是**run** 的状态（paused），不再是
+    // 「第一个节点的 blocked」——旧实现按 dedupe_key 猜一个节点，多分支 run
+    // 会「显示已暂停、其余分支照旧派发」。目标节点仍应落 blocked。
     expect(first.body).toMatchObject({
       action: "pause",
-      afterState: "blocked",
+      afterState: "paused",
     });
+    expect(first.body.pausedNodeRunIds).toContain(s.parentId);
+    const pausedNode = await query<{ state: string }>(
+      `SELECT "state" FROM "orchestration_node_run" WHERE "id" = $1::uuid`,
+      [s.parentId],
+    );
+    expect(pausedNode[0].state).toBe("blocked");
     const row = await query<{
       result: Record<string, unknown>;
       sla_at: Date | null;
@@ -745,10 +754,11 @@ describeWithPg("P4-B fork/join + 干预（真实 PG · 243-246）", () => {
     expect(again.status).toBe(409);
     expect(again.body.errorCode).toBe("ORCH_INTERVENTION_ALREADY_RESOLVED");
     expect(again.body.params.intervention.id).toBe(first.body.id);
+    // run 级干预行的 node_run_id 为 NULL（scope=run），按 run_id 计数。
     expect(
       await count(
         "orchestration_intervention",
-        `WHERE "node_run_id" = '${s.parentId}'`,
+        `WHERE "run_id" = '${s.runId}'`,
       ),
     ).toBe(1);
   });

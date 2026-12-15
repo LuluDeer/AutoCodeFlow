@@ -29,9 +29,14 @@ function harness(over: Record<string, unknown> = {}) {
       human_owner_user_id: 991,
     },
     duplicate: [] as unknown[],
-    lease: [{ id: "lease-1", fencing_token: "7" }] as Array<
-      Record<string, unknown>
-    >,
+    // active 租约（未过期）才强制 expectedFencingToken，故显式给未来 expires_at。
+    lease: [
+      {
+        id: "lease-1",
+        fencing_token: "7",
+        expires_at: "2099-01-01T00:00:00.000Z",
+      },
+    ] as Array<Record<string, unknown>>,
     managerChain: [] as unknown[],
     employees: [] as unknown[],
     stateRows: [{ id: NODE }] as unknown[],
@@ -159,7 +164,7 @@ describe("P4-B 人工干预 service（单测/内存替身）", () => {
     ).toBe(true);
   });
 
-  it("pause 不释放租约、不触碰 result；只重跑失败节点", async () => {
+  it("pause 释放该节点租约（不换发）、不触碰 result；retry 才动 attempt", async () => {
     const { service, state, leases } = harness();
     const base = {
       runId: RUN,
@@ -168,8 +173,15 @@ describe("P4-B 人工干预 service（单测/内存替身）", () => {
       idempotencyKey: "pause",
       actor: admin,
     };
-    await service.pause(base);
-    expect(leases.release).not.toHaveBeenCalled();
+    const paused = await service.pause(base);
+    expect(paused).toMatchObject({
+      action: "pause",
+      afterState: "blocked",
+      releasedLeaseIds: ["lease-1"],
+      pausedNodeRunIds: [NODE],
+    });
+    // 暂停 = 释放租约（旧 holder 随即被 fencing），不换发新 token。
+    expect(leases.release).toHaveBeenCalledWith("lease-1", "7");
     expect(leases.acquire).not.toHaveBeenCalled();
     expect(
       state.writes.some((sql: string) =>

@@ -12,6 +12,9 @@ const SUCC_NODE_B = "88888888-8888-4888-8888-888888888888";
 const CHILD_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CHILD_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
+/** active 租约的过期时刻（rotateLease 只对未过期租约强制 token）。 */
+const ACTIVE_LEASE_EXPIRY = "2099-01-01T00:00:00.000Z";
+
 function nodeRow(over: Record<string, unknown> = {}) {
   return {
     id: NODE,
@@ -244,7 +247,13 @@ describe("ADR-053 resume（单测/内存替身）", () => {
 
   it("旧 fencing token：409 RESOURCE_LEASE_FENCED，零事务", async () => {
     const { service, fakeDs } = harness({
-      leaseRows: { [`node:${NODE}`]: { id: "lease-1", fencing_token: "7" } },
+      leaseRows: {
+        [`node:${NODE}`]: {
+          id: "lease-1",
+          fencing_token: "7",
+          expires_at: ACTIVE_LEASE_EXPIRY,
+        },
+      },
     });
     await expect(
       service.resume({
@@ -355,7 +364,13 @@ describe("ADR-053 cancel（单测/内存替身）", () => {
           dedupe_key: "c2",
         },
       ],
-      leaseRows: { [`node:${NODE}`]: { id: "lease-1", fencing_token: "7" } },
+      leaseRows: {
+        [`node:${NODE}`]: {
+          id: "lease-1",
+          fencing_token: "7",
+          expires_at: ACTIVE_LEASE_EXPIRY,
+        },
+      },
       holderLeases: {
         [NODE]: [{ id: "lease-1", fencing_token: "7" }],
         [CHILD_1]: [{ id: "lease-child-1", fencing_token: "5" }],
@@ -445,7 +460,13 @@ describe("ADR-053 cancel（单测/内存替身）", () => {
   it("旧 holder fencing：无 token 或 token 不匹配 ⇒ 409，零事务、零取消", async () => {
     const { service, fakeDs } = harness({
       node: nodeRow({ state: "running" }),
-      leaseRows: { [`node:${NODE}`]: { id: "lease-1", fencing_token: "7" } },
+      leaseRows: {
+        [`node:${NODE}`]: {
+          id: "lease-1",
+          fencing_token: "7",
+          expires_at: ACTIVE_LEASE_EXPIRY,
+        },
+      },
     });
     await expect(
       service.cancel({ ...base, idempotencyKey: "stale" }),

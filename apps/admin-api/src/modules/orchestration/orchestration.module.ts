@@ -27,6 +27,7 @@ import { OrchestrationNodeRunController } from "./orchestration-node-run.control
 import { OrchestrationRunController } from "./orchestration-run.controller";
 import { OrchestrationService } from "./orchestration.service";
 import { OrchestrationBudgetReclaimSweepService } from "./sweep/orchestration-budget-reclaim-sweep.service";
+import { OrchestrationSweepController } from "./sweep/orchestration-sweep.controller";
 
 /**
  * P4-A · 显式编排图/边/运行/检查点/trace 独立模块。
@@ -61,6 +62,7 @@ import { OrchestrationBudgetReclaimSweepService } from "./sweep/orchestration-bu
     OrchestrationNodeRunController,
     OrchestrationJoinController,
     OrchestrationInterventionController,
+    OrchestrationSweepController,
   ],
   providers: [
     OrchestrationService,
