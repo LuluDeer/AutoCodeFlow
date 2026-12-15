@@ -5293,6 +5293,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orchestration-sweeps/dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动扫一轮 queued 节点派发（与 cron 同一实现，参数不可覆盖） */
+        post: operations["OrchestrationDispatchController_runDispatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orchestration/nodes/{nodeRunId}/cancel": {
         parameters: {
             query?: never;
@@ -5387,7 +5404,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复 */
+        /** 恢复节点：路径 nodeRunId 覆盖 body，仅恢复该节点 */
         post: operations["OrchestrationInterventionController_resumeNode"];
         delete?: never;
         options?: never;
@@ -5472,7 +5489,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 恢复运行：仅 paused 可恢复，重取租约与预算后回 queued */
+        /** 恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued */
         post: operations["OrchestrationInterventionController_resumeRun"];
         delete?: never;
         options?: never;
@@ -9909,7 +9926,9 @@ export interface components {
             /** @description 节点实例幂等键（单 run 内唯一；缺省 `${runId}:${nodeId}:${attempt}`） */
             idempotencyKey?: string;
             /** @description 节点输入快照（JSON 对象，原样落 jsonb，服务不解释） */
-            inputSnapshot?: Record<string, never>;
+            inputSnapshot?: {
+                [key: string]: unknown;
+            };
             /** @description 图内节点键（必须是该 run 锁定图的节点；跨图的键一律 404） */
             nodeKey: string;
         };
@@ -25313,6 +25332,24 @@ export interface operations {
             };
         };
     };
+    OrchestrationDispatchController_runDispatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色不足（仅 ADMIN） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     OrchestrationInterventionController_cancel: {
         parameters: {
             query?: never;
@@ -25631,7 +25668,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED */
+            /** @description ORCH_NODE_NOT_RUNNABLE（resume_not_paused / resume_no_blocked_nodes / run_resume_too_large） / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED */
             409: {
                 headers: {
                     [name: string]: unknown;

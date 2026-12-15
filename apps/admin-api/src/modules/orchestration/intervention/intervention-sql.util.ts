@@ -11,6 +11,8 @@
  *   · `SELECT_LEASE_SQL` 带 `expires_at`，resume 用它判定「是否仍有 active 租约」。
  */
 
+import { createHash } from "node:crypto";
+
 /** 干预轮转租约的 TTL（秒）：与工具层 acquire 的契约值对齐。 */
 export const LEASE_TTL_SECONDS = 300;
 
@@ -26,6 +28,32 @@ export const SELECT_NODE_RUN_SQL = `
          "budget_allocation_id","input_snapshot"
     FROM "orchestration_node_run" WHERE "id" = $1::uuid
 `;
+
+/** 租约补偿前的节点状态探针（并发成功者已恢复为 queued 时不得删其租约）。 */
+export const SELECT_NODE_STATE_SQL = `
+  SELECT "state" FROM "orchestration_node_run" WHERE "id" = $1::uuid
+`;
+
+/** `orchestration_intervention.idempotency_key` 的列宽（varchar(256)）。 */
+export const INTERVENTION_KEY_MAX_LENGTH = 256;
+
+/**
+ * run 级批量 resume 的逐节点幂等键：`key:nodeRunId`。
+ *
+ * 一次 run 级调用会恢复多个节点，而 `uq_orch_intervention_idem` 是全局唯一
+ * 约束——多个节点共用同一个 key 会在第二行就 23505。派生键把原 key 保留为前缀
+ * 便于审计反查；超过列宽（原 key 可达 256）时改用定长摘要，避免截断导致两个
+ * 不同 key 碰撞。
+ */
+export function nodeResumeIdempotencyKey(
+  key: string,
+  nodeRunId: string,
+): string {
+  const direct = `${key}:${nodeRunId}`;
+  if (direct.length <= INTERVENTION_KEY_MAX_LENGTH) return direct;
+  const digest = createHash("sha256").update(key).digest("hex");
+  return `resume:${digest}:${nodeRunId}`;
+}
 
 export const SELECT_FIRST_NODE_SQL = `
   SELECT "id","run_id","node_id","state","attempt","assigned_employee_id",

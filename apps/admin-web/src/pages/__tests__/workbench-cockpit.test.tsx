@@ -113,6 +113,10 @@ const cloneRows = [
   },
 ];
 
+/** SLA 相对当前时刻生成：固定日期会随时间变成「已超时」，让断言变成定时炸弹。 */
+const minutesFromNow = (minutes: number): string =>
+  new Date(Date.now() + minutes * 60_000).toISOString();
+
 const decisionRows = [
   {
     id: 'decision-1',
@@ -121,7 +125,7 @@ const decisionRows = [
     kind: 'fact',
     status: 'proposed',
     question: '是否覆盖客户预算？',
-    slaAt: '2026-12-14T21:00:00.000Z',
+    slaAt: minutesFromNow(90),
     createdAt: '2026-12-14T18:00:00.000Z',
   },
   {
@@ -131,7 +135,7 @@ const decisionRows = [
     kind: 'strategy',
     status: 'proposed',
     question: '是否采用新口径？',
-    slaAt: '2026-12-14T19:00:00.000Z',
+    slaAt: minutesFromNow(30),
     createdAt: '2026-12-14T17:00:00.000Z',
   },
 ] as unknown as Awaited<ReturnType<typeof listEmployeeDecisions>>['items'];

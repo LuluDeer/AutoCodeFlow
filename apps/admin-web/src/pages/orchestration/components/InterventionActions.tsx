@@ -12,7 +12,7 @@
 import { useState } from 'react';
 import type { TFunction } from 'i18next';
 import type { NodeRun } from '../api';
-import { errText, getOrchestrationApi, httpStatus, useT } from '../view';
+import { getOrchestrationApi, httpStatus, resolveErrorText, useT } from '../view';
 import {
   actionsForState,
   buildInterventionPayload,
@@ -121,13 +121,18 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
       setBusy(false);
       close();
       const status = httpStatus(err);
-      const fallback =
+      const statusMessage =
         status === 403
           ? t('orch.intervention.error.forbidden')
           : status === 409
             ? t('orch.intervention.error.conflict')
-            : t('orch.intervention.error.fallback');
-      onError(errText(err, fallback));
+            : undefined;
+      onError(
+        resolveErrorText(err, {
+          statusMessage,
+          fallback: t('orch.intervention.error.fallback'),
+        }),
+      );
     }
   };
 

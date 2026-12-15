@@ -167,6 +167,14 @@
 .acf-orch-node--wait { --node-accent: var(--acf-color-text-tertiary); --node-bg: var(--acf-color-surface); --node-border: var(--acf-color-border-strong); }
 .acf-orch-node--merge { --node-accent: var(--acf-color-info-text); --node-bg: var(--acf-color-info-bg); --node-border: var(--acf-color-info-border); }
 
+/* 暗色分面：employee 节点的 --node-accent 同时用于 SVG 状态文字与抽屉 kind chip 文字。
+ * --acf-color-primary(#15803d) 在暗色 accent-soft 底上只有 2.69:1（< WCAG AA 4.5:1），
+ * 暗面改用亮绿 --acf-color-link(#4ade80)（同底 7.7:1）；亮面保持原 primary 不动。 */
+html[data-theme='dark'] .acf-orch-node--employee,
+[data-theme='dark'] .acf-orch-node--employee {
+  --node-accent: var(--acf-color-link);
+}
+
 .acf-orch-run-list,
 .acf-orch-timeline {
   display: flex;

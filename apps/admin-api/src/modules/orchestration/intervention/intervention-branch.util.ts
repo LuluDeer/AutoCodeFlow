@@ -42,6 +42,22 @@ export const SELECT_PAUSED_NODE_SQL = `
    ORDER BY "dedupe_key" LIMIT 1
 `;
 
+/**
+ * run 级批量 resume 的目标集合：该 run 下**全部** `blocked` 节点实例。
+ *
+ * 与 `SELECT_PAUSED_NODE_SQL` 的 LIMIT 1 相对：run 级 resume 必须一次恢复所有
+ * 被 pause 停下的分支。`$2` 由调用方传「上限 + 1」，多探一行判超限（先探测后写）。
+ */
+export const SELECT_RUN_BLOCKED_NODES_SQL = `
+  SELECT "id","run_id","node_id","state","attempt","assigned_employee_id",
+         "assigned_clone_id","owner_user_id","result","dedupe_key",
+         "budget_allocation_id","input_snapshot"
+    FROM "orchestration_node_run"
+   WHERE "run_id" = $1::uuid AND "state" = 'blocked'
+   ORDER BY "dedupe_key"
+   LIMIT $2::int
+`;
+
 /** 恢复节点的出边（条件重算的输入；不带 graph_id，避免多一次 run 查询）。 */
 export const SELECT_OUTGOING_EDGE_SQL = `
   SELECT "to_node_id","branch_key","condition"
@@ -137,6 +153,19 @@ export interface NodeStateRow {
   id: string;
   node_id: string;
   state: string;
+}
+
+/** run 级批量 resume 的分支判定聚合：按首次出现顺序去重。 */
+export function mergeResumeBranches(
+  plans: Array<{ resumed: string[]; skipped: string[] }>,
+): { resumed: string[]; skipped: string[] } {
+  const resumed = new Set<string>();
+  const skipped = new Set<string>();
+  for (const plan of plans) {
+    for (const id of plan.resumed) resumed.add(id);
+    for (const id of plan.skipped) skipped.add(id);
+  }
+  return { resumed: [...resumed], skipped: [...skipped] };
 }
 
 function jsonEqual(left: unknown, right: unknown): boolean {

@@ -6958,6 +6958,7 @@
             "x-i18n-en": "Node-run idempotency key (unique within a run; defaults to `${runId}:${nodeId}:${attempt}`)"
           },
           "inputSnapshot": {
+            "additionalProperties": true,
             "description": "节点输入快照（JSON 对象，原样落 jsonb，服务不解释）",
             "type": "object",
             "x-i18n-en": "Node input snapshot (JSON object, stored verbatim in jsonb, not interpreted)"
@@ -41107,6 +41108,30 @@
         }
       }
     },
+    "/orchestration-sweeps/dispatch": {
+      "post": {
+        "operationId": "OrchestrationDispatchController_runDispatch",
+        "parameters": [],
+        "responses": {
+          "403": {
+            "description": "角色不足（仅 ADMIN）",
+            "x-i18n-en": "Insufficient role (ADMIN only)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "手动扫一轮 queued 节点派发（与 cron 同一实现，参数不可覆盖）",
+        "tags": [
+          "OrchestrationSweep"
+        ],
+        "x-i18n-en": {
+          "summary": "Manually run one queued-node dispatch pass (same implementation as the cron; overrides not allowed)"
+        }
+      }
+    },
     "/orchestration/nodes/{nodeRunId}/cancel": {
       "post": {
         "operationId": "OrchestrationInterventionController_cancel",
@@ -41362,12 +41387,12 @@
             "bearer": []
           }
         ],
-        "summary": "恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复",
+        "summary": "恢复节点：路径 nodeRunId 覆盖 body，仅恢复该节点",
         "tags": [
           "OrchestrationIntervention"
         ],
         "x-i18n-en": {
-          "summary": "Resume a node: the nodeRunId path param overrides the body; same semantics as run-level resume"
+          "summary": "Resume a node: the nodeRunId path parameter overrides the body and only that node is resumed"
         }
       }
     },
@@ -41579,7 +41604,7 @@
             "description": "ORCH_INTERVENTION_UNAUTHORIZED"
           },
           "409": {
-            "description": "ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED"
+            "description": "ORCH_NODE_NOT_RUNNABLE（resume_not_paused / resume_no_blocked_nodes / run_resume_too_large） / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED"
           }
         },
         "security": [
@@ -41587,12 +41612,12 @@
             "bearer": []
           }
         ],
-        "summary": "恢复运行：仅 paused 可恢复，重取租约与预算后回 queued",
+        "summary": "恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued",
         "tags": [
           "OrchestrationIntervention"
         ],
         "x-i18n-en": {
-          "summary": "Resume a run: only paused runs can resume; re-acquire lease and budget, then back to queued"
+          "summary": "Resume a run: only a paused run can resume; every blocked node re-acquires its lease and budget and returns to queued"
         }
       }
     },

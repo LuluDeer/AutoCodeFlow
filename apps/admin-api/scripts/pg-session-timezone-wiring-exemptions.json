@@ -481,6 +481,26 @@
       "file": "apps/admin-api/src/modules/orchestration/sweep/__tests__/runreclaim-sweep.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "P4 sweep 手动触发真 PG 夹具：独立 schema（runreclaim_sweep_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的预算/租约行，断言到期回收，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/dispatch/__tests__/orchestration-dispatch.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 dispatch worker 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排/租约/预算行，断言 queued 消费与 resume/retry 幂等，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/intervention/__tests__/run-resume.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 run 级批量 resume 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排/租约/预算行，断言批量恢复与并发幂等，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-sweep-concurrency/sweep-concurrency.helper.ts",
+      "kind": "test-fixture",
+      "reason": "多进程并发回收压测共用夹具：独立 schema 自建 DataSource 与 Nest TypeOrmModule.forRoot 供子进程连库，只造/清本方预算、租约与编排行，不写生产表、断言不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-sweep-concurrency/worker.cjs",
+      "kind": "test-fixture",
+      "reason": "并发压测的 OS 子进程侧脚本：pg 直连同一独立 schema 参与并发 sweep/cancel，仅读写本方测试行，不触碰生产表、不依赖会话时区"
     }
   ]
 }

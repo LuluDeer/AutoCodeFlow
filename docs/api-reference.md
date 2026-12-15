@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 469 个操作，覆盖 404 个路径。
+共 470 个操作，覆盖 405 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -2007,17 +2007,18 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | POST | `/orchestration-runs/{id}/node-runs` | 为 run 内的非根节点建实例（幂等，不派生 agent_run/租约/预算） |
 | GET | `/orchestration-runs/{id}/trace` | 按 traceId 查跨 run 的 span（P4-A 只读不写） |
 | POST | `/orchestration-sweeps/budget-reclaim` | 手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖） |
+| POST | `/orchestration-sweeps/dispatch` | 手动扫一轮 queued 节点派发（与 cron 同一实现，参数不可覆盖） |
 | POST | `/orchestration/nodes/{nodeRunId}/cancel` | 取消节点与 fork 子树：旧 holder 被 fencing，释放预留 |
 | POST | `/orchestration/nodes/{nodeRunId}/fork` | 四层快照校验 + 预算逐层预留 + 子分支整批创建 |
 | POST | `/orchestration/nodes/{nodeRunId}/pause` | 暂停单个节点：仅该节点置 blocked（run 置 paused），并释放其租约 |
 | POST | `/orchestration/nodes/{nodeRunId}/reassign` | 改派：重算授权收窄；同/更低权限，跨级提权 409 |
 | POST | `/orchestration/nodes/{nodeRunId}/report-result` | 分支结果上报：幂等 join 判定 + merge_decision |
-| POST | `/orchestration/nodes/{nodeRunId}/resume` | 恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复 |
+| POST | `/orchestration/nodes/{nodeRunId}/resume` | 恢复节点：路径 nodeRunId 覆盖 body，仅恢复该节点 |
 | POST | `/orchestration/nodes/{nodeRunId}/retry` | 只重跑失败节点：新 attempt + 新 fencing token |
 | POST | `/orchestration/nodes/{nodeRunId}/takeover` | 人工接管：旧 holder 被 fencing，state=taken_over |
 | POST | `/orchestration/runs/{runId}/cancel` | 取消整个 run：全部在途节点置 cancelled、释放租约与预算切片 |
 | POST | `/orchestration/runs/{runId}/pause` | 暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约 |
-| POST | `/orchestration/runs/{runId}/resume` | 恢复运行：仅 paused 可恢复，重取租约与预算后回 queued |
+| POST | `/orchestration/runs/{runId}/resume` | 恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued |
 | GET | `/projects` | 列出调用者可访问的项目（q 按名称/描述关键字过滤） |
 | POST | `/projects` | 创建项目（ADMIN） |
 | DELETE | `/projects/{id}` | - |

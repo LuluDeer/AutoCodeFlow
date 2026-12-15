@@ -217,6 +217,7 @@ export default function OrchestrationGraphDetailPage() {
             traceError={traceError}
             onRetryTrace={() => selectedRunId && void loadSelectedRun(selectedRunId)}
             highlightedNodeRunId={highlightedNodeRunId}
+            onNodeRunCreated={refetchAfterIntervention}
           />
         </div>
       )}
@@ -224,6 +225,7 @@ export default function OrchestrationGraphDetailPage() {
       <NodeDetailDrawer
         node={selectedNode}
         nodeRuns={nodeRuns}
+        runId={selectedRunId}
         onClose={() => setSelectedNode(null)}
         onActionDone={refetchAfterIntervention}
         onActionError={setActionError}

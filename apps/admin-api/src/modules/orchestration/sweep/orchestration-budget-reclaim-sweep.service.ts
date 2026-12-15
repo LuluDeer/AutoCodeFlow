@@ -14,6 +14,7 @@ import {
   type OrphanAllocationRow,
   type OrphanLeaseRow,
   type OrphanSliceRow,
+  RELEASE_NODE_SLICE_CLAIM_SQL,
   SELECT_ORPHAN_LEASES_SQL,
   SELECT_ORPHAN_NODE_ALLOCATIONS_SQL,
   SELECT_ORPHAN_NODE_SLICES_SQL,
@@ -109,15 +110,20 @@ export class OrchestrationBudgetReclaimSweepService {
     result: BudgetReclaimSweepResult,
   ): Promise<void> {
     const seen = new Set<string>();
+    // limit 是「单次 sweep 成功回收的 allocation 总数」上限：run 分配与
+    // node 分配两段查询共用同一额度，不能各自 LIMIT 造成单次回收 2×limit。
+    let remaining = Math.max(0, limit - result.reclaimedAllocations.length);
     for (const sql of [
       SELECT_ORPHAN_RUN_ALLOCATIONS_SQL,
       SELECT_ORPHAN_NODE_ALLOCATIONS_SQL,
     ]) {
+      if (remaining <= 0) break;
       const rows = await this.queryRows<OrphanAllocationRow>(sql, [
         cutoff,
-        limit,
+        remaining,
       ]);
       for (const row of rows) {
+        if (remaining <= 0) break;
         if (seen.has(row.id)) continue;
         seen.add(row.id);
         result.scannedAllocations += 1;
@@ -125,6 +131,7 @@ export class OrchestrationBudgetReclaimSweepService {
           await this.budget.release(row.id, row.reserved);
           result.reclaimedAllocations.push(row.id);
           result.releasedRu.push(String(row.reserved));
+          remaining -= 1;
         } catch (err) {
           result.failed += 1;
           this.warnItem("allocation", row.id, err);
@@ -138,11 +145,14 @@ export class OrchestrationBudgetReclaimSweepService {
     limit: number,
     result: BudgetReclaimSweepResult,
   ): Promise<void> {
+    const remaining = Math.max(0, limit - result.reclaimedAllocations.length);
+    if (remaining <= 0) return;
     const rows = await this.queryRows<OrphanSliceRow>(
       SELECT_ORPHAN_NODE_SLICES_SQL,
-      [cutoff, limit],
+      [cutoff, remaining],
     );
     for (const row of rows) {
+      if (result.reclaimedAllocations.length >= limit) break;
       const amount = ruToText(row.fork_budget_ru);
       if (!amount || !row.allocation_id) continue;
       result.scannedAllocations += 1;
@@ -153,6 +163,15 @@ export class OrchestrationBudgetReclaimSweepService {
       } catch (err) {
         result.failed += 1;
         this.warnItem("node-slice", row.node_run_id, err);
+        // 认领了但没退成功（如 allocation 已被并发释放归零）：撤回标记，
+        // 让下一拍仍能重试；失败只 warn 不抛。
+        try {
+          await this.dataSource.query(RELEASE_NODE_SLICE_CLAIM_SQL, [
+            row.node_run_id,
+          ]);
+        } catch (clearErr) {
+          this.warnItem("node-slice-claim", row.node_run_id, clearErr);
+        }
       }
     }
   }

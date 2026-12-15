@@ -99,30 +99,33 @@ export class OrchestrationInterventionController {
   @Post("runs/:runId/resume")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: "恢复运行：仅 paused 可恢复，重取租约与预算后回 queued",
+    summary:
+      "恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued",
   })
   @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
   @ApiConflictResponse({
     description:
-      "ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED",
+      "ORCH_NODE_NOT_RUNNABLE（resume_not_paused / resume_no_blocked_nodes / run_resume_too_large） / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED",
   })
   resumeRun(
     @Param("runId", ParseUuidShapePipe) runId: string,
     @Body() dto: InterventionBodyDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.interventions.resume({
-      ...dto,
+    return this.interventions.resumeRun({
       runId,
+      reason: dto.reason,
+      idempotencyKey: dto.idempotencyKey,
+      expectedFencingToken: dto.expectedFencingToken,
       actor: actorOf(req),
     });
   }
 
-  /** 与 runs/:runId/resume 同一个 service.resume：UI 既有路径是节点级。 */
+  /** 节点级恢复：只动该节点（单节点语义），与 run 级批量恢复分开。 */
   @Post("nodes/:nodeRunId/resume")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: "恢复节点：路径 nodeRunId 覆盖 body，语义同 run 级恢复",
+    summary: "恢复节点：路径 nodeRunId 覆盖 body，仅恢复该节点",
   })
   @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
   @ApiConflictResponse({

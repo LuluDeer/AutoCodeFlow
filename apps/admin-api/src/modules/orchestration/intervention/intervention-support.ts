@@ -303,7 +303,7 @@ export class InterventionSupport {
    */
   async recordRunIntervention(args: {
     manager: SqlRunner;
-    action: "pause" | "cancel";
+    action: "pause" | "resume" | "cancel";
     run: RunRow;
     key: string;
     reason: string;

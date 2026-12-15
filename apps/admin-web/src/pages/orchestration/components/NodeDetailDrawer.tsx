@@ -11,12 +11,15 @@ import { JoinPolicyLabel, RunStateLabel } from './Labels';
 import { isHandleableState, NODE_KIND_CLASS } from '../view';
 import { actionsForState } from '../intervention';
 import InterventionActions from './InterventionActions';
+import NodeRunCreate from './NodeRunCreate';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, SideDrawer } from './Ui';
 
 interface NodeDetailDrawerProps {
   node: GraphNode | null;
   nodeRuns: readonly NodeRun[];
+  /** 当前选中的 run：有值时在抽屉内提供「新建节点实例」入口（预填当前 nodeKey）。 */
+  runId?: string;
   onClose: () => void;
   /** 干预成功 → 页面重拉图/节点/run/trace。 */
   onActionDone: () => void;
@@ -27,6 +30,7 @@ interface NodeDetailDrawerProps {
 export default function NodeDetailDrawer({
   node,
   nodeRuns,
+  runId,
   onClose,
   onActionDone,
   onActionError,
@@ -75,7 +79,16 @@ export default function NodeDetailDrawer({
             <dd>{node.slaMs ?? '—'}</dd>
           </dl>
 
-          <h4>{t('orch.run.nodeRuns')}</h4>
+          <div className="acf-orch-node-runs-head">
+            <h4>{t('orch.run.nodeRuns')}</h4>
+            {runId ? (
+              <NodeRunCreate
+                runId={runId}
+                defaultNodeKey={node.nodeKey}
+                onCreated={onActionDone}
+              />
+            ) : null}
+          </div>
           {selectedRuns.length === 0 ? (
             <EmptyHint text={t('orch.node.runs.empty')} />
           ) : (

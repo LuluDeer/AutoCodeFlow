@@ -88,15 +88,115 @@ export function isNotFound(err: unknown): boolean {
   return httpStatus(err) === 404;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * 后端错误体形态：
+ *  · client 拦截器 reject 的是 `err.response?.data || err`（扁平 envelope，
+ *    带 `errorCode` / `params` / `message` 与 `__status`）；
+ *  · 也兼容原始 axios Error 的 `response.data` 形态。
+ */
+function errorEnvelope(err: unknown): Record<string, unknown> | null {
+  if (err === null || typeof err !== 'object') return null;
+  const obj = err as Record<string, unknown>;
+  const response = obj['response'];
+  if (isRecord(response)) {
+    const data = response['data'];
+    if (isRecord(data)) return data;
+  }
+  return obj;
+}
+
+export function errorCodeOf(err: unknown): string | undefined {
+  const code = errorEnvelope(err)?.['errorCode'];
+  if (typeof code !== 'string') return undefined;
+  const trimmed = code.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function errorParamsOf(err: unknown): Record<string, unknown> {
+  const params = errorEnvelope(err)?.['params'];
+  return isRecord(params) ? params : {};
+}
+
+/** 与 utils/error 同口径：中和 params 里的 `$t(`，避免 i18next nesting 注入。 */
+function sanitizeErrorParams(params: Record<string, unknown>): Record<string, unknown> {
+  const walk = (value: unknown): unknown => {
+    if (typeof value === 'string') return value.replace(/\$t\(/g, '$t (');
+    if (Array.isArray(value)) return value.map(walk);
+    if (isRecord(value)) {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value)) out[key] = walk(item);
+      return out;
+    }
+    return value;
+  };
+  return walk(params) as Record<string, unknown>;
+}
+
+/**
+ * 按后端 `errorCode` 查生成词条 `err.<CODE>`（跟随当前界面语言，支持 params 插值）。
+ * 刻意不走 utils/error（它经 utils/toast 静态拉 antd）；缺失词条返回 null，
+ * 由调用方回退 status 文案 / fallback，绝不把裸 key 渲染给用户。
+ */
+function localizedErrorCode(err: unknown): string | null {
+  const code = errorCodeOf(err);
+  if (!code) return null;
+  const i18n = getI18n();
+  if (!i18n || !i18n.language) return null;
+  const translate = i18n.getFixedT(i18n.language);
+  const key = `err.${code}`;
+  const params = sanitizeErrorParams(errorParamsOf(err));
+  const out: unknown = translate(key, params);
+  if (typeof out !== 'string' || !out || out === key) return null;
+  return out;
+}
+
+function rawErrorMessage(err: unknown): string | undefined {
+  const envelopeMessage = errorEnvelope(err)?.['message'];
+  if (typeof envelopeMessage === 'string' && envelopeMessage) return envelopeMessage;
+  if (err instanceof Error && err.message) return err.message;
+  return undefined;
+}
+
+function isZhUi(): boolean {
+  return (getI18n()?.language ?? '').toLowerCase().startsWith('zh');
+}
+
 /**
  * 错误文案兜底：刻意不 import utils/error（它经 utils/toast 静态拉 antd，
  * 会把新 antd 子 chunk 提进首屏 modulepreload）。这里只做最小消息提取。
  */
 export function errText(err: unknown, fallback: string): string {
-  if (err instanceof Error) return err.message || fallback;
-  if (err !== null && typeof err === 'object') {
-    const message = (err as Record<string, unknown>)['message'];
-    if (typeof message === 'string' && message) return message;
-  }
-  return fallback;
+  return localizedErrorCode(err) ?? rawErrorMessage(err) ?? fallback;
+}
+
+export interface ResolveErrorTextOptions {
+  /** 按 HTTP status 映射的本地化文案；未命中时走 fallback。 */
+  statusMessage?: string;
+  fallback: string;
+}
+
+/**
+ * 写操作错误条文案（干预 / 建行同口径）：
+ *   ① `errorCode` 且存在 `err.<CODE>` 词条 → 当前界面语言文案（含 params）；
+ *   ② 缺词条 / 无码 → 按 status 的本地化文案；
+ *   ③ 再不行 → fallback。
+ *
+ * 服务端 `message` 是固定中文兜底：zh 界面沿用「附带服务端文案」便于排障；
+ * en 等界面不再直出服务端中文 message（避免「英文界面 + 中文报错」）。
+ */
+export function resolveErrorText(err: unknown, options: ResolveErrorTextOptions): string {
+  const localized = localizedErrorCode(err);
+  if (localized) return localized;
+  const base = options.statusMessage || options.fallback;
+  const serverMessage = rawErrorMessage(err);
+  if (!serverMessage || serverMessage === base) return base;
+  // 后端带了码但前端词条未跟上（滚动升级窗口）：按 status 文案兜底，不直出
+  // 服务端单语言 message；无码（老后端/本地异常）才在 zh 下保留附带透出。
+  if (errorCodeOf(err)) return base;
+  if (isZhUi()) return `${base} ${serverMessage}`;
+  return base;
 }

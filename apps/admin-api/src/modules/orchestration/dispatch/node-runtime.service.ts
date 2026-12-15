@@ -63,6 +63,16 @@ const BUDGET_RESERVATION_SQL = `
    WHERE "id" = $1::uuid AND "reserved" > 0
 `;
 
+/** 既有员工绑定（与 uq_employee_node_binding 的 (node_id,employee_id,coalesce(clone_id,'')) 同口径）。 */
+const SELECT_EMPLOYEE_NODE_BINDING_SQL = `
+  SELECT "id"
+    FROM "employee_node"
+   WHERE "node_id" = $1::uuid
+     AND "employee_id" = $2::uuid
+     AND COALESCE("clone_id"::text, '') = COALESCE($3::text, '')
+   LIMIT 1
+`;
+
 /** recover 成功后把节点重新置为可派发；终态节点不被覆盖（fail-closed）。 */
 const RESUME_SQL = `
   UPDATE "orchestration_node_run"
@@ -249,7 +259,16 @@ export class NodeRuntimeService {
   /**
    * start：校验租约与预算预留（缺任一即 409，且零 agent_run / 零 span），
    * 通过后在同一事务落 employee_node / agent_run 事实行、node_run 转
-   * `running`，并写 `node.start` span。重复 start 幂等（不再插入 agent_run）。
+   * `running`，并写 `node.start` span。
+   *
+   * 幂等口径：
+   * - `state='running'` 重入：读回既有 agent_run，返回 `idempotent: true`，
+   *   不新增任何事实行/span；
+   * - `state='queued'`（含 resume/recover/retry 后的重新派发）：按唯一键复用
+   *   既有 employee_node（更新快照字段）与同 (nodeRunId, attempt) 的 agent_run
+   *   （非 running 条件写回 running 并清终态标记），同 attempt 既有 node.start
+   *   span 跳过 insert；该路成功仍返回 `idempotent: false`（真实 queued→running
+   *   转换，dispatch worker 需要据此调用传输层）。
    */
   async start(
     nodeRunId: string,
@@ -310,6 +329,7 @@ export class NodeRuntimeService {
           cloneId: existing.cloneId ?? null,
           inputSnapshot: existing.inputSnapshot ?? {},
           correlationId: null,
+          idempotent: true,
         };
       }
 
@@ -396,71 +416,121 @@ export class NodeRuntimeService {
         });
       }
 
-      // ⑤ 事实行（与状态写同事务）。
-      await manager.insert(EmployeeNode, {
-        nodeId: nodeRun.nodeId,
-        employeeId,
-        cloneId,
+      // ⑤ 事实行（与状态写同事务）。resume/recover/retry 可能复用既有
+      // (node_id, employee_id, coalesce(clone_id,'')) 绑定与 (node_run_id, attempt)
+      // 的 agent_run：存在则更新/复用，避免二次 insert 撞唯一索引。
+      const existingBinding = rowsOf(
+        await manager.query(SELECT_EMPLOYEE_NODE_BINDING_SQL, [
+          nodeRun.nodeId,
+          employeeId,
+          cloneId,
+        ]),
+      )[0];
+      const employeeNodePatch = {
         ownerUserId: nodeRun.ownerUserId ?? null,
         grantSnapshot: input.grantSnapshot ?? {},
         policyVersion,
         managerEmployeeId: asText(config.managerEmployeeId),
         humanOwnerUserId: nodeRun.ownerUserId ?? null,
-      });
+      };
+      if (existingBinding?.id) {
+        // 谓词带上读取时刻确认过的身份列（node_id/employee_id），而不是只按 id
+        // 整行覆盖——ADR-026：无条件 id 写会把并发改过的绑定状态盖回去。
+        await this.repo(manager, EmployeeNode).update(
+          {
+            id: String(existingBinding.id),
+            nodeId: nodeRun.nodeId,
+            employeeId,
+          },
+          employeeNodePatch,
+        );
+      } else {
+        await manager.insert(EmployeeNode, {
+          nodeId: nodeRun.nodeId,
+          employeeId,
+          cloneId,
+          ...employeeNodePatch,
+        });
+      }
 
-      const agentRunId = randomUUID();
-      const idempotencyKey =
-        asText(input.idempotencyKey) ?? `${nodeRunId}:${nodeRun.attempt}`;
-      await manager.insert(AgentRun, {
-        id: agentRunId,
-        nodeRunId,
-        workItemId,
-        employeeId,
-        cloneId,
-        sessionId: null,
-        threadId: null,
-        attempt: nodeRun.attempt,
-        state: "running",
-        idempotencyKey,
-        inputSnapshot,
-        checkpointSeq: nodeRun.checkpointSeq,
-        errorCode: null,
-        startedAt: new Date(),
-        finishedAt: null,
+      const existingAgentRun = await this.repo(manager, AgentRun).findOne({
+        where: { nodeRunId, attempt: nodeRun.attempt },
       });
+      let agentRunId: string;
+      if (existingAgentRun) {
+        agentRunId = existingAgentRun.id;
+        if (existingAgentRun.state !== "running") {
+          // 同 attempt 的 resume/recover：复用原行，条件写回 running 并清终态标记。
+          await this.repo(manager, AgentRun).update(
+            { id: existingAgentRun.id, state: existingAgentRun.state },
+            { state: "running", finishedAt: null, errorCode: null },
+          );
+        }
+      } else {
+        agentRunId = randomUUID();
+        const idempotencyKey =
+          asText(input.idempotencyKey) ?? `${nodeRunId}:${nodeRun.attempt}`;
+        await manager.insert(AgentRun, {
+          id: agentRunId,
+          nodeRunId,
+          workItemId,
+          employeeId,
+          cloneId,
+          sessionId: null,
+          threadId: null,
+          attempt: nodeRun.attempt,
+          state: "running",
+          idempotencyKey,
+          inputSnapshot,
+          checkpointSeq: nodeRun.checkpointSeq,
+          errorCode: null,
+          startedAt: new Date(),
+          finishedAt: null,
+        });
+      }
 
       // ⑥ node.start span（payload 只写脱敏结构化事实，不写快照正文）。
+      // 同 attempt 重入（resume/recover）复用既有 span，不重复 insert。
       const run = await this.runs(manager).findOne({
         where: { id: nodeRun.runId },
       });
       const spanId = `node.start:${nodeRunId}:${nodeRun.attempt}`;
-      await manager.insert(OrchestrationTraceSpan, {
-        traceId: run?.traceId ?? randomUUID(),
-        spanId,
-        parentSpanId: null,
-        runId: nodeRun.runId,
-        nodeRunId,
-        agentRunId,
-        sessionId: null,
-        workItemId,
-        employeeId,
-        cloneId,
-        principalId: nodeRun.ownerUserId ?? null,
-        brainVersion: policyVersion,
-        managerEmployeeId: null,
-        humanOwnerUserId: nodeRun.ownerUserId ?? null,
-        kind: "node.start",
-        payload: {
-          attempt: nodeRun.attempt,
-          state: "running",
-          workItemId,
-          inputSnapshotKeys: Object.keys(inputSnapshot),
-          fencingToken,
-        },
-        correlationId,
-        startedAt: new Date(),
-        endedAt: new Date(),
+      const traceId = run?.traceId ?? randomUUID();
+      const existingSpan = await this.repo(
+        manager,
+        OrchestrationTraceSpan,
+      ).findOne({
+        where: { traceId, spanId },
       });
+      if (!existingSpan) {
+        await manager.insert(OrchestrationTraceSpan, {
+          traceId,
+          spanId,
+          parentSpanId: null,
+          runId: nodeRun.runId,
+          nodeRunId,
+          agentRunId,
+          sessionId: null,
+          workItemId,
+          employeeId,
+          cloneId,
+          principalId: nodeRun.ownerUserId ?? null,
+          brainVersion: policyVersion,
+          managerEmployeeId: null,
+          humanOwnerUserId: nodeRun.ownerUserId ?? null,
+          kind: "node.start",
+          payload: {
+            attempt: nodeRun.attempt,
+            state: "running",
+            workItemId,
+            inputSnapshotKeys: Object.keys(inputSnapshot),
+            fencingToken,
+          },
+          correlationId,
+          startedAt: new Date(),
+          endedAt: new Date(),
+        });
+      }
 
       return {
         nodeRunId,
@@ -479,6 +549,7 @@ export class NodeRuntimeService {
         cloneId,
         inputSnapshot,
         correlationId,
+        idempotent: false,
       };
     });
   }

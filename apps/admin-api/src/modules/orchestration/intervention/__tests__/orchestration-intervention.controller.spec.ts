@@ -12,6 +12,7 @@ describe("P4-B 人工干预 controller（单测）", () => {
       pauseRun: jest.fn(async () => ({})),
       cancelRun: jest.fn(async () => ({})),
       resume: jest.fn(async () => ({})),
+      resumeRun: jest.fn(async (_input: unknown) => ({})),
       retry: jest.fn(async () => ({})),
       reassign: jest.fn(async () => ({})),
       takeover: jest.fn(async () => ({})),
@@ -50,12 +51,13 @@ describe("P4-B 人工干预 controller（单测）", () => {
     );
   });
 
-  it("resume 两条路由共用 service.resume，cancel 走节点路由", async () => {
+  it("run 级 resume 走批量方法，节点级 resume 仍走单节点 service.resume", async () => {
     const svc = {
       pause: jest.fn(async () => ({})),
       pauseRun: jest.fn(async () => ({})),
       cancelRun: jest.fn(async () => ({})),
       resume: jest.fn(async () => ({})),
+      resumeRun: jest.fn(async (_input: unknown) => ({})),
       retry: jest.fn(async () => ({})),
       reassign: jest.fn(async () => ({})),
       takeover: jest.fn(async () => ({})),
@@ -70,7 +72,7 @@ describe("P4-B 人工干预 controller（单测）", () => {
     } as any;
 
     await controller.resumeRun(RUN, body, req);
-    expect(svc.resume).toHaveBeenCalledWith(
+    expect(svc.resumeRun).toHaveBeenCalledWith(
       expect.objectContaining({
         runId: RUN,
         expectedFencingToken: "3",
@@ -82,11 +84,14 @@ describe("P4-B 人工干预 controller（单测）", () => {
         },
       }),
     );
+    expect(svc.resumeRun.mock.calls[0][0]).not.toHaveProperty("nodeRunId");
+    expect(svc.resume).not.toHaveBeenCalled();
 
     await controller.resumeNode(NODE, { ...body, runId: RUN } as any, req);
-    expect(svc.resume).toHaveBeenLastCalledWith(
+    expect(svc.resume).toHaveBeenCalledWith(
       expect.objectContaining({ nodeRunId: NODE, runId: RUN }),
     );
+    expect(svc.resumeRun).toHaveBeenCalledTimes(1);
 
     await controller.cancel(NODE, body, req);
     expect(svc.cancel).toHaveBeenCalledWith(
@@ -100,6 +105,7 @@ describe("P4-B 人工干预 controller（单测）", () => {
       pauseRun: jest.fn(async () => ({})),
       cancelRun: jest.fn(async () => ({})),
       resume: jest.fn(async () => ({})),
+      resumeRun: jest.fn(async () => ({})),
       retry: jest.fn(async () => ({})),
       reassign: jest.fn(async () => ({})),
       takeover: jest.fn(async () => ({})),

@@ -34,6 +34,11 @@ export interface RunInterventionInput {
   actor: InterventionActor;
 }
 
+/** 整 run resume 的入参：沿用节点级 resume 的 `expectedFencingToken` 校验口径。 */
+export interface RunResumeInput extends RunInterventionInput {
+  expectedFencingToken?: string | number | null;
+}
+
 /**
  * 整 run 干预的结果：`nodeRunId` 恒为 null（干预行落 run 维度），逐节点副作用
  * 以数组回传，方便调用方核对「到底停了/取消了哪些」而不是只看一个 200。
@@ -42,7 +47,7 @@ export interface RunInterventionHandle {
   id: string;
   runId: string;
   nodeRunId: null;
-  action: "pause" | "cancel";
+  action: "pause" | "resume" | "cancel";
   beforeState: string;
   afterState: string;
   actorUserId: number;
@@ -64,6 +69,56 @@ export interface RunInterventionHandle {
   releasedLeaseIds: string[];
   /** cancel：run 已是终态时只补干预行，不重复释放（幂等信号）。 */
   idempotentRunCancel?: boolean;
+  /** resume：本次被恢复为 queued 的节点实例（每个节点另有一条节点级审计）。 */
+  resumedNodeRunIds?: string[];
+}
+
+/** run 级批量 resume 的逐节点结果（与节点级 resume 响应字段对齐）。 */
+export interface RunResumeNodeHandle {
+  nodeRunId: string;
+  nodeId: string;
+  interventionId: string;
+  spanId: string;
+  idempotencyKey: string;
+  beforeState: string;
+  afterState: string;
+  attempt: number;
+  fencingToken: string | null;
+  fencingRotated: boolean;
+  budgetAllocationId: string | null;
+  branches: { resumed: string[]; skipped: string[] };
+}
+
+/**
+ * run 级批量 resume 的响应：
+ *   · 顶层保留既有节点级 resume 字段（action/beforeState/afterState/attempt/
+ *     fencingToken/branches 等）兼容既有调用方与测试；
+ *   · `id`/`spanId` 指向 run 维度审计行（`node_run_id=NULL`，幂等键为原始 key），
+ *     逐节点干预行 id/span/派生幂等键在 `resumedNodes` 里；
+ *   · `resumedNodeRunIds` 列出本次真正恢复的节点实例。
+ */
+export interface RunResumeHandle {
+  id: string;
+  runId: string;
+  nodeRunId: null;
+  action: "resume";
+  beforeState: string;
+  afterState: string;
+  actorUserId: number;
+  actorEmployeeId: string | null;
+  fromEmployeeId: string | null;
+  toEmployeeId: null;
+  reason: string;
+  idempotencyKey: string;
+  spanId: string;
+  fencingToken: string | null;
+  attempt: number;
+  idempotent: boolean;
+  branches: { resumed: string[]; skipped: string[] };
+  resumedNodeRunIds: string[];
+  resumedNodes: RunResumeNodeHandle[];
+  runBeforeState: string;
+  runAfterState: string;
 }
 
 export interface InterventionHandle {
@@ -95,6 +150,8 @@ export interface InterventionHandle {
   releasedLeaseIds?: string[];
   /** pause：本次被置 blocked 的节点实例（节点级 pause 恒为一个）。 */
   pausedNodeRunIds?: string[];
+  /** resume：本次被恢复为 queued 的节点实例（节点级 resume 恒为一个）。 */
+  resumedNodeRunIds?: string[];
 }
 
 export class InterventionBodyDto {

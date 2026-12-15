@@ -252,6 +252,8 @@ export class CreateOrchestrationNodeRunDto {
   budgetAllocationId?: string;
 
   @ApiPropertyOptional({
+    type: "object",
+    additionalProperties: true,
     description: "节点输入快照（JSON 对象，原样落 jsonb，服务不解释）",
   })
   @IsOptional()

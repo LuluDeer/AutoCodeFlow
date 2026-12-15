@@ -94,6 +94,7 @@ export default function OrchestrationRunPage() {
           runDetail={run}
           spans={spans}
           highlightedNodeRunId={highlightedNodeRunId}
+          onNodeRunCreated={() => void load()}
         />
       )}
     </div>

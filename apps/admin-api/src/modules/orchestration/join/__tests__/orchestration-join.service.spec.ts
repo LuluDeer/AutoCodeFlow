@@ -44,6 +44,7 @@ function makeHarness(over: Record<string, unknown> = {}) {
     merges: [] as unknown[],
     branches: [] as unknown[],
     inserts: [] as string[],
+    txQueries: [] as Array<{ sql: string; params?: unknown[] }>,
     ...over,
   } as any;
 
@@ -65,8 +66,9 @@ function makeHarness(over: Record<string, unknown> = {}) {
     }),
     transaction: jest.fn(async (fn: (manager: unknown) => Promise<unknown>) =>
       fn({
-        query: jest.fn(async (sql: string) => {
+        query: jest.fn(async (sql: string, params?: unknown[]) => {
           state.inserts.push(sql);
+          state.txQueries.push({ sql, params });
           return [];
         }),
       }),
@@ -176,6 +178,19 @@ describe("P4-B fork/join service（单测/内存替身）", () => {
         sql.includes('INSERT INTO "orchestration_node_run"'),
       ),
     ).toBe(true);
+    // dispatch worker 依赖子节点 input_snapshot.workItemId 取执行工作项：
+    // 每个 fork 子节点的快照必须带上它刚生成的 child work item id。
+    const nodeRunInserts = state.txQueries.filter((q: { sql: string }) =>
+      q.sql.includes('INSERT INTO "orchestration_node_run"'),
+    );
+    expect(nodeRunInserts).toHaveLength(2);
+    for (const [index, query] of nodeRunInserts.entries()) {
+      const snapshot = JSON.parse(String(query.params?.[7]));
+      expect(snapshot).toMatchObject({
+        forkParentNodeRunId: PARENT,
+        workItemId: handle.children[index].workItemId,
+      });
+    }
     expect(
       state.inserts.some((sql: string) =>
         sql.includes('"orchestration_trace_span"'),

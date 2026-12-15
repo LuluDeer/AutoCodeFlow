@@ -166,6 +166,20 @@ function makeHarness(options: HarnessOptions = {}) {
         ? []
         : [{ id: ALLOCATION, reserved: "5.0000" }];
     }
+    if (sql.includes('FROM "employee_node"')) {
+      const [nodeId, employeeId, cloneId] = (_params ?? []) as [
+        string,
+        string,
+        string | null,
+      ];
+      const row = repos.EmployeeNode.rows.find(
+        (r) =>
+          r.nodeId === nodeId &&
+          r.employeeId === employeeId &&
+          (r.cloneId ?? null) === (cloneId ?? null),
+      );
+      return row ? [{ id: row.id }] : [];
+    }
     if (
       sql.includes('UPDATE "orchestration_node_run"') &&
       sql.includes("'queued'")
@@ -341,13 +355,122 @@ describe("NodeRuntimeService.start（门禁 + 事实行 + span）", () => {
     expect(JSON.stringify(span.payload)).not.toContain("do-not-log");
   });
 
-  it("重复 start 幂等：agent_run / span 数量不增加", async () => {
+  it("重复 start 幂等：agent_run / span 数量不增加，第二次句柄标记 idempotent", async () => {
     const h = makeHarness({ state: "queued" });
     const first = await h.service.start(NODE_RUN, input);
     const second = await h.service.start(NODE_RUN, input);
+    expect(first.idempotent).toBe(false);
+    expect(second.idempotent).toBe(true);
     expect(second.agentRunId).toBe(first.agentRunId);
     expect(h.repos.AgentRun.inserts).toHaveLength(1);
     expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(1);
+  });
+
+  it("queued 同 attempt 重入（resume/recover）：复用既有 agent_run/span、更新 employee_node，idempotent=false", async () => {
+    const h = makeHarness({ state: "queued" });
+    h.repos.EmployeeNode.rows.push({
+      id: "employee-node-existing",
+      nodeId: NODE,
+      employeeId: EMPLOYEE,
+      cloneId: null,
+      ownerUserId: 991,
+      grantSnapshot: { old: true },
+      policyVersion: "old",
+      managerEmployeeId: null,
+      humanOwnerUserId: 991,
+    });
+    h.repos.AgentRun.rows.push({
+      id: "agent-run-existing",
+      nodeRunId: NODE_RUN,
+      attempt: 1,
+      workItemId: WORK_ITEM,
+      employeeId: EMPLOYEE,
+      cloneId: null,
+      state: "paused",
+      inputSnapshot: {},
+      finishedAt: new Date("2026-12-15T00:00:00.000Z"),
+      errorCode: "PAUSED",
+    });
+    h.repos.OrchestrationTraceSpan.rows.push({
+      id: "span-existing",
+      traceId: "trace-1",
+      spanId: `node.start:${NODE_RUN}:1`,
+      kind: "node.start",
+    });
+
+    const handle = await h.service.start(NODE_RUN, {
+      ...input,
+      grantSnapshot: { tools: ["read"] },
+      policyVersion: "p4b-v2",
+    });
+    expect(handle).toMatchObject({
+      state: "running",
+      agentRunId: "agent-run-existing",
+      spanId: `node.start:${NODE_RUN}:1`,
+      idempotent: false,
+    });
+    expect(h.repos.EmployeeNode.inserts).toHaveLength(0);
+    expect(h.repos.EmployeeNode.updates).toHaveLength(1);
+    expect(h.repos.EmployeeNode.updates[0]).toMatchObject({
+      where: { id: "employee-node-existing" },
+      patch: {
+        grantSnapshot: { tools: ["read"] },
+        policyVersion: "p4b-v2",
+        ownerUserId: 991,
+        managerEmployeeId: null,
+        humanOwnerUserId: 991,
+      },
+    });
+    expect(h.repos.EmployeeNode.rows).toHaveLength(1);
+    expect(h.repos.EmployeeNode.rows[0].id).toBe("employee-node-existing");
+    expect(h.repos.AgentRun.inserts).toHaveLength(0);
+    expect(h.repos.AgentRun.updates).toHaveLength(1);
+    expect(h.repos.AgentRun.updates[0]).toMatchObject({
+      where: { id: "agent-run-existing", state: "paused" },
+      patch: { state: "running", finishedAt: null, errorCode: null },
+    });
+    expect(h.repos.AgentRun.rows[0]).toMatchObject({
+      id: "agent-run-existing",
+      state: "running",
+      finishedAt: null,
+      errorCode: null,
+    });
+    expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(0);
+    expect(h.repos.OrchestrationTraceSpan.rows).toHaveLength(1);
+    expect(h.repos.OrchestrationNodeRun.rows[0].state).toBe("running");
+  });
+
+  it("queued 重入且既有 agent_run 已 running：保持原行不更新，仍不重复 insert", async () => {
+    const h = makeHarness({ state: "queued" });
+    h.repos.EmployeeNode.rows.push({
+      id: "employee-node-existing",
+      nodeId: NODE,
+      employeeId: EMPLOYEE,
+      cloneId: null,
+    });
+    h.repos.AgentRun.rows.push({
+      id: "agent-run-running",
+      nodeRunId: NODE_RUN,
+      attempt: 1,
+      state: "running",
+      inputSnapshot: {},
+    });
+    h.repos.OrchestrationTraceSpan.rows.push({
+      id: "span-existing",
+      traceId: "trace-1",
+      spanId: `node.start:${NODE_RUN}:1`,
+      kind: "node.start",
+    });
+    const handle = await h.service.start(NODE_RUN, input);
+    expect(handle).toMatchObject({
+      agentRunId: "agent-run-running",
+      idempotent: false,
+    });
+    expect(h.repos.AgentRun.inserts).toHaveLength(0);
+    expect(h.repos.AgentRun.updates).toHaveLength(0);
+    expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(0);
+    expect(h.repos.EmployeeNode.inserts).toHaveLength(0);
+    expect(h.repos.EmployeeNode.updates).toHaveLength(1);
   });
 });
 

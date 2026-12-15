@@ -2,10 +2,11 @@
  * P4-C 编排图 API 面。读模型类型全部从生成契约 `components['schemas']` 派生，
  * 不在本模块重写后端 DTO；列表分页信封与 lead 对齐的 `{data,total,page,pageSize}` 一致。
  *
- * 写面只有人工干预（ADR-053）：请求体形状见 ./intervention（后端
- * InterventionBodyDto 的字段名，forbidNonWhitelisted ⇒ 写错即 400），
- * 响应体不在前端建模——动作的成功判据是「服务端 2xx + 随后重拉的读模型」，
- * 任何乐观成功都会与 fencing/幂等语义打架。
+ * 写面：人工干预（ADR-053；请求体形状见 ./intervention，后端
+ * InterventionBodyDto 的字段名，forbidNonWhitelisted ⇒ 写错即 400）与非根
+ * node_run 建行（POST /orchestration-runs/:id/node-runs，请求体直接取生成
+ * schema CreateOrchestrationNodeRunDto）。响应体不在前端建模——写入的成功判据
+ * 是「服务端 2xx + 随后重拉的读模型」，任何乐观成功都会与 fencing/幂等语义打架。
  */
 import { client } from '../../api/client';
 import i18n from '../../i18n';
@@ -21,6 +22,7 @@ export type RunDto = Schemas['OrchestrationRunDto'];
 export type NodeRun = Schemas['OrchestrationNodeRunDto'];
 export type TraceSpan = Schemas['OrchestrationTraceSpanDto'];
 export type CreateGraphPayload = Schemas['CreateOrchestrationGraphDto'];
+export type CreateNodeRunPayload = Schemas['CreateOrchestrationNodeRunDto'];
 
 /** 列表行：后端列表端点承诺的字段子集，仍然从生成 DTO 里 Pick。 */
 export type GraphRow = Pick<
@@ -96,6 +98,12 @@ export const orchestrationApi = {
     client.get(`/orchestration-runs/${encodeURIComponent(id)}/trace`, {
       ...(signal ? { signal } : {}),
     }) as Promise<TraceSpan[]>,
+  /** 非根节点实例建行（幂等；201 返回 OrchestrationNodeRunDto，不做乐观更新）。 */
+  createNodeRun: (runId: string, payload: CreateNodeRunPayload): Promise<NodeRun> =>
+    client.post(
+      `/orchestration-runs/${encodeURIComponent(runId)}/node-runs`,
+      payload,
+    ) as Promise<NodeRun>,
 
   // ── 人工干预写面（ADR-053）───────────────────────────────────────────────
   /** run 级暂停：停派发，保留已提交结果与检查点。 */

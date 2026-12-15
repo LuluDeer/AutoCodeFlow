@@ -141,6 +141,13 @@ export interface NodeStartHandle extends NodeClaimHandle {
   cloneId: string | null;
   inputSnapshot: Record<string, unknown>;
   correlationId: string | null;
+  /**
+   * 内部幂等标记（不进 Swagger DTO）：true 表示本次调用读回的是既有 running
+   * 事实行（重复 start / 并发第二个 worker），没有新建 agent_run/span。
+   * dispatch worker 据此把该节点归入 skipped（`idempotent_running`）且不重复
+   * 调用传输层。
+   */
+  idempotent?: boolean;
 }
 
 /** recover 成功后的 resume 句柄（不自动重试，不新建 agent_run）。 */

@@ -320,7 +320,10 @@ export class OrchestrationJoinService {
             child.input.employeeId,
             child.input.cloneId ?? null,
             binding?.owner_user_id ?? parent.owner_user_id ?? null,
-            JSON.stringify(child.snapshot),
+            // dispatch worker 从 input_snapshot.workItemId 取执行工作项；
+            // fork 子节点有入边，不能靠根节点回退，故把刚生成的 child
+            // work item id 追加进快照（additive JSON 键，不改 DDL）。
+            JSON.stringify({ ...child.snapshot, workItemId }),
             parent.budget_allocation_id,
             `fork:${parentId}:${child.dedupeKey}`,
           ]);

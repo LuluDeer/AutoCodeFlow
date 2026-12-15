@@ -10,6 +10,9 @@ export default {
   "brand.tagline": "企业级任务调度平台",
   "common.listSep.space": "　",
   "common.operateFailed": "操作失败",
+  "doc.title": "AutoCodeFlow 控制台 · 任务编排与执行器管理",
+  "doc.description":
+    "AutoCodeFlow 管理与运维控制台：任务编排、执行器管理、执行记录与审计。",
   "errorFallback.copied": "已复制",
   "errorFallback.copy": "复制错误信息",
   "errorFallback.copyFailed": "复制失败，请手动截图错误信息",

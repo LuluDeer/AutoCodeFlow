@@ -10,6 +10,9 @@ export default {
   "brand.tagline": "Enterprise task orchestration platform",
   "common.listSep.space": " ",
   "common.operateFailed": "Operation failed",
+  "doc.title": "AutoCodeFlow Console · Task Orchestration and Executor Management",
+  "doc.description":
+    "AutoCodeFlow administration and operations console for task orchestration, executor management, execution records, and audit.",
   "errorFallback.copied": "Copied",
   "errorFallback.copy": "Copy error details",
   "errorFallback.copyFailed":

@@ -6,6 +6,7 @@ import type { NodeRun, RunDto, RunRow, TraceSpan } from '../api';
 import { useT } from '../view';
 import { displayDuration, displayTime, isHandleableState } from '../view';
 import { RunStateLabel, SpanKindLabel } from './Labels';
+import NodeRunCreate from './NodeRunCreate';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, ErrorBlock, Skeleton } from './Ui';
 
@@ -22,6 +23,8 @@ interface RunTracePanelProps {
   traceError?: unknown;
   onRetryTrace?: () => void;
   highlightedNodeRunId?: string;
+  /** 非根 node_run 建行成功后的读模型重拉（run 详情 / 节点实例列表）。 */
+  onNodeRunCreated?: () => void;
 }
 
 export default function RunTracePanel({
@@ -37,6 +40,7 @@ export default function RunTracePanel({
   traceError,
   onRetryTrace,
   highlightedNodeRunId,
+  onNodeRunCreated,
 }: RunTracePanelProps) {
   const t = useT();
 
@@ -81,7 +85,16 @@ export default function RunTracePanel({
 
       {runDetail ? (
         <section className="acf-orch-panel" data-testid="orch-run-nodes">
-          <h3>{t('orch.run.nodeRuns')}</h3>
+          <div className="acf-orch-node-runs-head">
+            <h3>{t('orch.run.nodeRuns')}</h3>
+            {onNodeRunCreated ? (
+              <NodeRunCreate
+                runId={runDetail.id}
+                onCreated={onNodeRunCreated}
+                triggerTestId="orch-run-node-create-open"
+              />
+            ) : null}
+          </div>
           <ul className="acf-orch-run-list">
             {nodeRuns.map((run) => (
               <li

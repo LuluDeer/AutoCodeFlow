@@ -2871,5 +2871,9 @@
   "暂停单个节点：仅该节点置 blocked（run 置 paused），并释放其租约": "Pause a single node: only that node becomes blocked (the run becomes paused) and its lease is released",
   "取消整个 run：全部在途节点置 cancelled、释放租约与预算切片": "Cancel a whole run: every in-flight node becomes cancelled, leases and budget slices are released",
   "手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖）": "Manually run one orphan budget-reservation/lease reclaim pass (same implementation as the cron; overrides not allowed)",
+  "恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued": "Resume a run: only a paused run can resume; every blocked node re-acquires its lease and budget and returns to queued",
+  "恢复节点：路径 nodeRunId 覆盖 body，仅恢复该节点": "Resume a node: the nodeRunId path parameter overrides the body and only that node is resumed",
+  "手动扫一轮 queued 节点派发（与 cron 同一实现，参数不可覆盖）": "Manually run one queued-node dispatch pass (same implementation as the cron; overrides not allowed)",
+  "ORCH_NODE_NOT_RUNNABLE（resume_not_paused / resume_no_blocked_nodes / run_resume_too_large） / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED": "ORCH_NODE_NOT_RUNNABLE (resume_not_paused / resume_no_blocked_nodes / run_resume_too_large) / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED",
   "角色不足（仅 ADMIN）": "Insufficient role (ADMIN only)"
 }

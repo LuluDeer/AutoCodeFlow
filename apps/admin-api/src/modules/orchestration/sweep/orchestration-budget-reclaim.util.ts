@@ -87,19 +87,45 @@ export const SELECT_ORPHAN_NODE_ALLOCATIONS_SQL = `
    LIMIT $2::int
 `;
 
-/** 节点级切片（forkBudgetRu）：节点已 cancelled/failed 且过 grace 的残留。 */
+/**
+ * 节点级切片（forkBudgetRu）：节点已 cancelled/failed 且过 grace 的残留。
+ *
+ * 关键：这条语句**原子认领**（UPDATE ... RETURNING）而不只是 SELECT。切片金额
+ * 只存在 `input_snapshot.forkBudgetRu` 里，没有独立行可做条件删除；若只 SELECT
+ * 再由调用方逐条 `budget.release`，并发两个 sweep（或同一 sweep 的下一拍）会在
+ * `allocation.reserved` 仍有在途兄弟节点余额时把同一份切片重复释放，吞掉别人的
+ * 预留。认领时写入 `forkBudgetReleased=true`（条件：尚不存在该标记），后续 sweep
+ * 的候选条件直接排除；`FOR UPDATE SKIP LOCKED` 保证并发认领互斥、不互相阻塞。
+ */
 export const SELECT_ORPHAN_NODE_SLICES_SQL = `
-  SELECT n."id" AS "node_run_id", n."budget_allocation_id" AS "allocation_id",
-         n."input_snapshot"->>'forkBudgetRu' AS "fork_budget_ru"
-    FROM "orchestration_node_run" n
-    JOIN "budget_allocation" a ON a."id" = n."budget_allocation_id"
-   WHERE n."state" IN ('cancelled','failed')
-     AND COALESCE(n."finished_at", n."started_at") <= $1::timestamptz
-     AND a."scope" = 'run'
-     AND a."reserved" > 0
-     AND n."input_snapshot"->>'forkBudgetRu' IS NOT NULL
-   ORDER BY n."id"
-   LIMIT $2::int
+  UPDATE "orchestration_node_run" AS n
+     SET "input_snapshot" =
+           jsonb_set(n."input_snapshot", '{forkBudgetReleased}', 'true'::jsonb, true)
+   WHERE n."id" IN (
+     SELECT n2."id"
+       FROM "orchestration_node_run" n2
+       JOIN "budget_allocation" a ON a."id" = n2."budget_allocation_id"
+      WHERE n2."state" IN ('cancelled','failed')
+        AND COALESCE(n2."finished_at", n2."started_at") <= $1::timestamptz
+        AND a."scope" = 'run'
+        AND a."reserved" > 0
+        AND n2."input_snapshot"->>'forkBudgetRu' IS NOT NULL
+        AND n2."input_snapshot"->>'forkBudgetReleased' IS NULL
+      ORDER BY n2."id"
+      LIMIT $2::int
+      FOR UPDATE OF n2 SKIP LOCKED
+   )
+  RETURNING n."id" AS "node_run_id",
+            n."budget_allocation_id" AS "allocation_id",
+            n."input_snapshot"->>'forkBudgetRu' AS "fork_budget_ru"
+`;
+
+/** 节点切片认领后预算释放失败（如并发下 allocation 已归零）时回滚认领标记。 */
+export const RELEASE_NODE_SLICE_CLAIM_SQL = `
+  UPDATE "orchestration_node_run"
+     SET "input_snapshot" = "input_snapshot" - 'forkBudgetReleased'
+   WHERE "id" = $1::uuid
+     AND "input_snapshot"->>'forkBudgetReleased' = 'true'
 `;
 
 /** 仍 active（未过期）且 holder 是「终态 node_run / 终态 run」的租约。 */

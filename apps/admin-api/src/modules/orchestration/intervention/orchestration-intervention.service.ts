@@ -19,6 +19,8 @@ import {
   type InterventionInput,
   type RunInterventionHandle,
   type RunInterventionInput,
+  type RunResumeHandle,
+  type RunResumeInput,
 } from "./dto/intervention.dto";
 import {
   CANCEL_NODE_SQL,
@@ -64,6 +66,7 @@ import {
   type NodeRunRow,
   type RunRow,
 } from "./intervention-sql.util";
+import { InterventionRunResume } from "./intervention-run-resume";
 import { InterventionSupport } from "./intervention-support";
 
 /**
@@ -78,6 +81,7 @@ import { InterventionSupport } from "./intervention-support";
 @Injectable()
 export class OrchestrationInterventionService {
   private readonly support: InterventionSupport;
+  private readonly runResume: InterventionRunResume;
 
   constructor(
     private readonly dataSource: DataSource,
@@ -85,6 +89,17 @@ export class OrchestrationInterventionService {
     private readonly budget: EmployeeBudgetService,
   ) {
     this.support = new InterventionSupport(dataSource, leases, budget);
+    this.runResume = new InterventionRunResume({
+      dataSource,
+      support: this.support,
+      leases,
+      loadRun: (runId) => this.loadRun(runId),
+      loadBinding: (nodeId) => this.loadBinding(nodeId),
+      rotateLease: (nodeRunId, expectedToken) =>
+        this.rotateLease(nodeRunId, expectedToken),
+      planResumeBranches: (manager, runId, nodeRun) =>
+        this.planResumeBranches(manager, runId, nodeRun),
+    });
   }
 
   /**
@@ -345,6 +360,7 @@ export class OrchestrationInterventionService {
           ...record.handle,
           branches,
           fencingToken: rotated?.token ?? null,
+          resumedNodeRunIds: [nodeRun.id],
         };
       });
     } catch (err) {
@@ -352,6 +368,20 @@ export class OrchestrationInterventionService {
       await this.support.raiseRacedDuplicate(key, err);
       throw err;
     }
+  }
+
+  /**
+   * run 级批量 resume：委托 `InterventionRunResume`（一次恢复该 run 下全部
+   * blocked 节点；run 级 + 逐节点双粒度审计；失败补偿已轮转租约）。
+   */
+  async resumeRun(input: RunResumeInput): Promise<RunResumeHandle> {
+    return this.runResume.resumeRun({
+      runId: requireUuid(input?.runId, "runId"),
+      reason: requireText(input?.reason, "reason"),
+      key: requireText(input?.idempotencyKey, "idempotencyKey"),
+      actor: this.requireActor(input?.actor),
+      expectedFencingToken: input?.expectedFencingToken,
+    });
   }
 
   /**

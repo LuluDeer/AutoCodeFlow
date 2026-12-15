@@ -5,6 +5,7 @@ import { AgentCheckpointService } from "./checkpoint/agent-checkpoint.service";
 import { OrchestrationBrainDecisionAdapter } from "./adapters/orchestration-brain-decision.adapter";
 import { CheckpointController } from "./checkpoint/checkpoint.controller";
 import { NodeRuntimeService } from "./dispatch/node-runtime.service";
+import { OrchestrationDispatchService } from "./dispatch/orchestration-dispatch.service";
 import { OrchestrationInterventionService } from "./intervention/orchestration-intervention.service";
 import { OrchestrationJoinController } from "./join/orchestration-join.controller";
 import { OrchestrationJoinService } from "./join/orchestration-join.service";
@@ -27,6 +28,7 @@ import { OrchestrationNodeRunController } from "./orchestration-node-run.control
 import { OrchestrationRunController } from "./orchestration-run.controller";
 import { OrchestrationService } from "./orchestration.service";
 import { OrchestrationBudgetReclaimSweepService } from "./sweep/orchestration-budget-reclaim-sweep.service";
+import { OrchestrationDispatchController } from "./sweep/orchestration-dispatch.controller";
 import { OrchestrationSweepController } from "./sweep/orchestration-sweep.controller";
 
 /**
@@ -63,11 +65,13 @@ import { OrchestrationSweepController } from "./sweep/orchestration-sweep.contro
     OrchestrationJoinController,
     OrchestrationInterventionController,
     OrchestrationSweepController,
+    OrchestrationDispatchController,
   ],
   providers: [
     OrchestrationService,
     AgentCheckpointService,
     NodeRuntimeService,
+    OrchestrationDispatchService,
     OrchestrationJoinService,
     OrchestrationInterventionService,
     OrchestrationBrainDecisionAdapter,
