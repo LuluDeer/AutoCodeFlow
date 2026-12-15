@@ -28,6 +28,9 @@ interface HarnessOptions {
   /** 条件绑定是否命中（false = 已有 worker 赢）。 */
   bindWins?: boolean;
   threadFails?: boolean;
+  /** 节点定义的 node_type（P4-D T2 起端口按它分流；缺省 agent_run）。 */
+  nodeType?: string;
+  nodeConfig?: Record<string, unknown> | null;
 }
 
 function makeHarness(options: HarnessOptions = {}) {
@@ -35,6 +38,15 @@ function makeHarness(options: HarnessOptions = {}) {
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     const w = sql.replace(/\s+/g, " ").trim();
     writes.push(w.slice(0, 70));
+    if (w.includes('FROM "orchestration_node"')) {
+      return [
+        {
+          nodeType: options.nodeType ?? "agent_run",
+          config: options.nodeConfig ?? {},
+          nodeKey: "n1",
+        },
+      ];
+    }
     if (w.includes('FROM "agent_run"')) {
       return options.agentRun === undefined
         ? [{ ...baseAgentRun() }]
@@ -90,6 +102,8 @@ function makeHarness(options: HarnessOptions = {}) {
     })),
   };
   const completion = { failTransport: jest.fn(async () => ({ won: true })) };
+  // P4-D T2：端口新增 script/sop 分流，T1 用例只断言 agent 分支不被误用。
+  const scriptSop = { dispatchTaskNode: jest.fn(async () => undefined) };
 
   const adapter = new OrchestrationNodeTransportAdapter(
     { query } as never,
@@ -97,8 +111,18 @@ function makeHarness(options: HarnessOptions = {}) {
     threads as never,
     events as never,
     completion as never,
+    scriptSop as never,
   );
-  return { adapter, sessions, threads, events, completion, writes, query };
+  return {
+    adapter,
+    sessions,
+    threads,
+    events,
+    completion,
+    scriptSop,
+    writes,
+    query,
+  };
 }
 
 function baseAgentRun(): Record<string, unknown> {
@@ -355,5 +379,26 @@ describe("OrchestrationNodeTransportAdapter", () => {
     ).rejects.toMatchObject({
       errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE,
     });
+  });
+
+  it("分流：script/sop 节点交给 Task 传输，不建会话、不入队", async () => {
+    const h = makeHarness({ nodeType: "script" });
+    await h.adapter.dispatchAgentNode(portInput());
+    expect(h.scriptSop.dispatchTaskNode).toHaveBeenCalledWith(
+      expect.objectContaining({ nodeRunId: NODE_RUN_ID, attempt: 1 }),
+      expect.objectContaining({ nodeType: "script" }),
+    );
+    expect(h.sessions.create).not.toHaveBeenCalled();
+    expect(h.events.sendMessageAndResume).not.toHaveBeenCalled();
+  });
+
+  it("分流：未知类型 fail-closed（抛错但零写入，节点终态不动）", async () => {
+    const h = makeHarness({ nodeType: "human_approval" });
+    await expect(
+      h.adapter.dispatchAgentNode(portInput()),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE });
+    expect(h.sessions.create).not.toHaveBeenCalled();
+    expect(h.scriptSop.dispatchTaskNode).not.toHaveBeenCalled();
+    expect(h.completion.failTransport).not.toHaveBeenCalled();
   });
 });

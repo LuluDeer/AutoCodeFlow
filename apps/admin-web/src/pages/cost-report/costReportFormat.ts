@@ -28,12 +28,25 @@ export const COST_MAX_SPAN_DAYS = 366;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** 日期选择器 → 后端可解析的 ISO 时刻（本地时区字面日期落当天 00:00）。 */
-export function toQueryBound(value: unknown): string | undefined {
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * 日期选择器 → 后端可解析的 ISO 时刻。
+ *
+ * 字面日期按**闭上界**处理：`from` 落当天 00:00:00.000、`to` 落当天
+ * 23:59:59.999 —— 与后端 `employee-usage-window.util.ts` 对字面日期的口径逐字一致。
+ * 若 `to` 也取当天零点，「结束时间 = 今天」会把今天 00:00 之后的记录全丢掉
+ * （2026-12-15 L4 实测：窗口 12-10~12-13 漏掉 12-13 06:00Z 那条事件）。
+ */
+export function toQueryBound(value: unknown, side: 'from' | 'to' = 'from'): string | undefined {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (!raw) return undefined;
   const parsed = new Date(raw);
-  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : undefined;
+  if (!Number.isFinite(parsed.getTime())) return undefined;
+  if (side === 'to' && DATE_ONLY_RE.test(raw)) {
+    return new Date(parsed.getTime() + DAY_MS - 1).toISOString();
+  }
+  return parsed.toISOString();
 }
 
 /** 筛选草稿（受控输入态；页面在「查询」时才把它并进实际请求参数）。 */
@@ -68,8 +81,8 @@ export function draftToFilter(
 > {
   const scopeId = draft.scopeId.trim();
   const workItemId = draft.workItemId.trim();
-  const from = toQueryBound(draft.from);
-  const to = toQueryBound(draft.to);
+  const from = toQueryBound(draft.from, 'from');
+  const to = toQueryBound(draft.to, 'to');
   return {
     ...(draft.scope ? { scope: draft.scope } : {}),
     ...(scopeId ? { scopeId } : {}),
@@ -93,8 +106,8 @@ export function draftToFilter(
 export function validateDraftWindow(
   draft: CostFilterDraft,
 ): 'fromAfterTo' | 'spanTooLong' | null {
-  const from = toQueryBound(draft.from);
-  const to = toQueryBound(draft.to);
+  const from = toQueryBound(draft.from, 'from');
+  const to = toQueryBound(draft.to, 'to');
   if (!from || !to) return null;
   const fromMs = Date.parse(from);
   const toMs = Date.parse(to);

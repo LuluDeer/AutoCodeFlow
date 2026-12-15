@@ -19,7 +19,7 @@
  */
 import { useId, useState } from 'react';
 import type { TFunction } from 'i18next';
-import { getOrchestrationApi, httpStatus, resolveErrorText, useT } from '../view';
+import { getOrchestrationApi, useT } from '../view';
 import {
   buildInterventionPayload,
   isRunActionAllowed,
@@ -39,7 +39,13 @@ interface RunActionsProps {
   /** 成功后的读模型重拉（run 详情 + 节点实例 + trace）；由页面提供。 */
   onRefetch: () => void;
   /** 失败时把文案交给页面错误条；旧数据保持不变。 */
-  onError: (message: string) => void;
+  /**
+   * 失败时把**原始错误**交给页面错误条（旧数据保持不变）。
+   *
+   * 刻意不在这里解析成字符串：解析发生在渲染期，语言热切换后错误条才会重译
+   * （见 ../view.ts 的 `bannerText`）。
+   */
+  onError: (error: unknown) => void;
 }
 
 /** 可见文案（WCAG 2.5.3：可访问名必须含可见文案，见下面的 aria.* 词条）。 */
@@ -131,18 +137,7 @@ export default function RunActions({ runId, state, onRefetch, onError }: RunActi
     } catch (err: unknown) {
       setBusy(false);
       close();
-      const status = httpStatus(err);
-      const statusMessage =
-        status === 403
-          ? t('orch.runAction.error.forbidden')
-          : status === 409
-            ? t('orch.runAction.error.conflict')
-            : status === 404
-              ? t('orch.runAction.error.notFound')
-              : undefined;
-      onError(
-        resolveErrorText(err, { statusMessage, fallback: t('orch.runAction.error.fallback') }),
-      );
+      onError(err);
     }
   };
 

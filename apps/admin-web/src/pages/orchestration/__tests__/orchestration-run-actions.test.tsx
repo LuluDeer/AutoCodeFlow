@@ -9,7 +9,7 @@
  * 与「读模型确实重拉过」；每条失败用例都断言「没重拉、按钮仍在」。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { setLanguage } from '../../../i18n';
 import { orchestrationApi } from '../api';
 import OrchestrationGraphDetailPage from '../OrchestrationGraphDetailPage';
@@ -282,6 +282,36 @@ describe('run 级动作条：失败语义', () => {
     expect(banner.textContent).toContain('无权对该运行实例执行该操作（403）。');
     fireEvent.click(screen.getByTestId('orch-action-error-dismiss'));
     await waitFor(() => expect(screen.queryByTestId('orch-action-error')).toBeNull());
+  });
+
+  it('已显示的错误条随语言热切换重译（渲染期翻译，不在 catch 里定格文案）', async () => {
+    await renderRunPage('paused');
+    vi.mocked(orchestrationApi.resumeRun).mockRejectedValue({ __status: 409 });
+
+    await openConfirm('resume');
+    await fillReason('并发恢复');
+    fireEvent.click(confirmButton());
+
+    const banner = await screen.findByTestId('orch-action-error');
+    expect(banner.textContent).toContain('该操作与 run 当前状态冲突（409）');
+    const runCalls = vi.mocked(orchestrationApi.getRun).mock.calls.length;
+
+    // 缺陷回归（L4 r16 实测）：catch 里把文案解析成字符串交回页面 ⇒ 切语言后仍是旧语言。
+    await act(async () => setLanguage('en'));
+    await waitFor(() =>
+      expect(screen.getByTestId('orch-action-error').textContent).toContain(
+        'This action conflicts with the current run state (409)',
+      ),
+    );
+    expect(screen.getByTestId('orch-action-error').textContent).not.toMatch(CJK_RE);
+    await act(async () => setLanguage('zh'));
+    await waitFor(() =>
+      expect(screen.getByTestId('orch-action-error').textContent).toContain(
+        '该操作与 run 当前状态冲突（409）',
+      ),
+    );
+    // 重译只是重新渲染，不得因此重拉读模型。
+    expect(vi.mocked(orchestrationApi.getRun).mock.calls.length).toBe(runCalls);
   });
 
   it('en：409 + ORCH_NODE_NOT_RUNNABLE 显示生成英文词条，不直出中文 message', async () => {

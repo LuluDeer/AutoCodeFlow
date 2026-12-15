@@ -28,8 +28,8 @@ interface RunTracePanelProps {
   onNodeRunCreated?: () => void;
   /** run 级动作（pause/resume/cancel）成功后的读模型重拉；两个回调都给才渲染动作条。 */
   onRunRefetch?: () => void;
-  /** run 级动作失败文案 → 页面顶部错误条（旧数据保持不变）。 */
-  onRunError?: (message: string) => void;
+  /** run 级动作失败（原始错误，页面在渲染期按当前语言翻译）→ 顶部错误条（旧数据保持不变）。 */
+  onRunError?: (error: unknown) => void;
 }
 
 export default function RunTracePanel({

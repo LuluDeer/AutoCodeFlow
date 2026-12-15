@@ -12,6 +12,12 @@ import type {
   OrchestrationNodeTransportPort,
 } from "../dispatch/orchestration-dispatch.port";
 import { AgentNodeCompletionService } from "./agent-node-completion.service";
+import { ScriptSopTransportAdapter } from "./script-sop-transport.adapter";
+import type { OrchestrationNodeRoute } from "./script-sop-transport.adapter";
+import {
+  SELECT_NODE_ROUTING_SQL,
+  isScriptSopNodeType,
+} from "./script-sop-support.util";
 import {
   AGENT_RUN_ERROR_CODES,
   BIND_AGENT_RUN_SESSION_SQL,
@@ -95,9 +101,44 @@ export class OrchestrationNodeTransportAdapter implements OrchestrationNodeTrans
     private readonly threads: EmployeeThreadService,
     private readonly events: AgentEventStreamService,
     private readonly completion: AgentNodeCompletionService,
+    private readonly scriptSop: ScriptSopTransportAdapter,
   ) {}
 
+  /**
+   * 端口入口：**按节点类型分流**（P4-D T2）。
+   *
+   * `agent_run` / `employee_node` 走本类既有的会话接线（T1）；`script` / `sop`
+   * 交给 `ScriptSopTransportAdapter` 落既有 Task 执行行。其余类型
+   * （`human_approval` / `wait_event` / `merge_decision`）本切片没有载体，
+   * fail-closed 抛错（dispatch 记 failed、**不改节点终态**）——绝不「先跑起来
+   * 再说」，那会让审批/事件节点在没有对应载体的情况下被误判为在跑。
+   */
   async dispatchAgentNode(
+    input: OrchestrationDispatchAgentNodeInput,
+  ): Promise<void> {
+    const node = await this.loadNodeRoute(input.nodeId);
+    if (!node) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_FOUND, {
+        nodeRunId: input.nodeRunId,
+        nodeId: input.nodeId,
+      });
+    }
+    if (isScriptSopNodeType(node.nodeType)) {
+      await this.scriptSop.dispatchTaskNode(input, node);
+      return;
+    }
+    if (node.nodeType !== "agent_run" && node.nodeType !== "employee_node") {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        nodeRunId: input.nodeRunId,
+        nodeId: input.nodeId,
+        reason: `unsupported_node_type:${node.nodeType}`,
+      });
+    }
+    await this.dispatchAgentRunNode(input);
+  }
+
+  /** T1 的 agent 节点接线（会话 + 线程 + 条件绑定 + 入队）。 */
+  private async dispatchAgentRunNode(
     input: OrchestrationDispatchAgentNodeInput,
   ): Promise<void> {
     const agentRun = await this.loadAgentRun(input.agentRunId);
@@ -287,6 +328,15 @@ export class OrchestrationNodeTransportAdapter implements OrchestrationNodeTrans
       }
     }
     return `${DEFAULT_INSTRUCTION}（node=${nodeId}）`;
+  }
+
+  private async loadNodeRoute(
+    nodeId: string,
+  ): Promise<OrchestrationNodeRoute | null> {
+    const rows = rowsOf<OrchestrationNodeRoute>(
+      await this.dataSource.query(SELECT_NODE_ROUTING_SQL, [nodeId]),
+    );
+    return rows[0] ?? null;
   }
 
   private async loadAgentRun(id: string): Promise<AgentRunRow | null> {

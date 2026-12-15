@@ -141,6 +141,7 @@
 | [client-employee-local-file-access-v1.md](plan/client-employee-local-file-access-v1.md) | 客户端员工 C3：选择本地文本文件、原生确认、临时问答和能力审计 |
 | [digital-employee-phase0-tasks.md](plan/digital-employee-phase0-tasks.md) | 数字员工 Phase 0 任务书：切片 A/B/C/D 划分、文件边界与验收清单 |
 | [contract-closure-v1.md](plan/contract-closure-v1.md) | 契约收口：MCP 审批 scope 透传 + API 文档中文化 |
+| [desktop-package-slimming.md](plan/desktop-package-slimming.md) | 桌面安装包瘦身任务书：首装最小化 + runtime 按需下载，含实测体积、三个实现坑、切片与体积闸 |
 | [plan/rounds/](plan/rounds/README.md) | 历史轮次记录与里程碑复盘 |
 
 ### 2.7 归档区

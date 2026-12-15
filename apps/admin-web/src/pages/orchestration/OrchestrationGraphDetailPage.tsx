@@ -17,7 +17,7 @@ import type {
   RunRow,
   TraceSpan,
 } from './api';
-import { useT, errText, getOrchestrationApi, isForbidden, isNotFound } from './view';
+import { useT, errText, getOrchestrationApi, isForbidden, isNotFound, bannerText } from './view';
 import { EmptyHint, ErrorBlock, Skeleton } from './components/Ui';
 import GraphDagView from './components/GraphDagView';
 import NodeDetailDrawer from './components/NodeDetailDrawer';
@@ -46,8 +46,12 @@ export default function OrchestrationGraphDetailPage() {
   const [spans, setSpans] = useState<TraceSpan[]>([]);
   const [traceLoading, setTraceLoading] = useState(false);
   const [traceError, setTraceError] = useState<unknown>(null);
-  /** 人工干预失败文案：只驱动顶部错误条，不参与任何读模型（旧数据保留）。 */
-  const [actionError, setActionError] = useState<string | null>(null);
+  /**
+   * 人工干预失败**原始错误**：只驱动顶部错误条，不参与任何读模型（旧数据保留）。
+   * 节点级干预仍交回已解析字符串（既有口径），`bannerText` 对两种形态都成立；
+   * 存原始错误的那一路在渲染期解析 ⇒ 语言热切换后错误条会重译。
+   */
+  const [actionError, setActionError] = useState<unknown>(null);
   /** 错误条落点：确认框失败后关闭，焦点必须有去处，否则键盘位置掉到 BODY。 */
   const bannerRef = useRef<HTMLDivElement | null>(null);
 
@@ -168,7 +172,14 @@ export default function OrchestrationGraphDetailPage() {
           role="alert"
           data-testid="orch-action-error"
         >
-          <span className="acf-orch-banner__text">{actionError}</span>
+          <span className="acf-orch-banner__text">
+            {bannerText(actionError, {
+              forbidden: t('orch.runAction.error.forbidden'),
+              conflict: t('orch.runAction.error.conflict'),
+              notFound: t('orch.runAction.error.notFound'),
+              fallback: t('orch.intervention.error.fallback'),
+            })}
+          </span>
           <button
             type="button"
             className="acf-btn acf-btn--link"

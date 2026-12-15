@@ -46,6 +46,14 @@ export interface FakeLease {
   expiresAt: Date;
 }
 
+/** script/sop：节点本次 attempt 的最新执行行（T2 终态映射的事实源）。 */
+export interface FakeExecution {
+  executionId: string;
+  status: string;
+  errorMessage: string | null;
+  result: Record<string, unknown> | null;
+}
+
 export interface FakeDbInit {
   nodeRun?: Partial<FakeNodeRun>;
   agentRun?: Partial<FakeAgentRun> | null;
@@ -55,6 +63,10 @@ export interface FakeDbInit {
   reserved?: string | null;
   lastEventSeq?: number;
   nodeRunStates?: string[];
+  /** `input_snapshot.taskId` 锚点（T2 用；缺省 null = 还没有载体）。 */
+  anchorTaskId?: string | null;
+  /** 该节点本次 attempt 的最新执行行；null = 一条都没有。 */
+  latestExecution?: Partial<FakeExecution> | null;
 }
 
 export interface FakeDb {
@@ -73,6 +85,10 @@ export interface FakeDb {
   spans: Array<{ spanId: string; kind: string }>;
   /** 每次 SQL 调用的第一段关键字（断言「零写入」用）。 */
   writes: string[];
+  /** `input_snapshot.taskId` 锚点（T2）。 */
+  anchorTaskId: string | null;
+  /** 最新执行行（T2）；null = 该节点本次 attempt 还没有执行行。 */
+  latestExecution: FakeExecution | null;
 }
 
 function normalizeNodeRun(init: Partial<FakeNodeRun>): FakeNodeRun {
@@ -99,6 +115,17 @@ export function createFakeDb(init: FakeDbInit = {}): FakeDb {
     checkpoints: [],
     spans: [],
     writes: [],
+    anchorTaskId: init.anchorTaskId ?? null,
+    latestExecution:
+      init.latestExecution === null || init.latestExecution === undefined
+        ? null
+        : {
+            executionId: "abababab-abab-abab-abab-abababababab",
+            status: "running",
+            errorMessage: null,
+            result: null,
+            ...init.latestExecution,
+          },
     dataSource: { query: jest.fn(), transaction: jest.fn() },
   };
   const baseAgentRun: FakeAgentRun = {
@@ -165,6 +192,14 @@ export function createFakeDb(init: FakeDbInit = {}): FakeDb {
         }
         db.nodeRun.checkpointSeq = seq;
         return [{ checkpointSeq: seq }];
+      }
+      // T2：锚点读取（node_run 快照优先，agent_run 快照兜底）
+      if (w.includes("COALESCE(") && w.includes("->>'taskId'")) {
+        return [{ taskId: db.anchorTaskId }];
+      }
+      // T2：该节点本次 attempt 的最新执行行
+      if (w.includes('FROM "task_executions"')) {
+        return db.latestExecution ? [{ ...db.latestExecution }] : [];
       }
       // 终态条件写
       if (

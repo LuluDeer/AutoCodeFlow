@@ -200,3 +200,36 @@ export function resolveErrorText(err: unknown, options: ResolveErrorTextOptions)
   if (isZhUi()) return `${base} ${serverMessage}`;
   return base;
 }
+
+/**
+ * 错误条文案：调用方可能交回**已解析的字符串**（节点级干预的既有口径）或
+ * **原始错误**（run 级动作条）。
+ *
+ * 为什么要在**渲染期**解析而不是在 catch 里解析：字符串化之后语言就锁死在
+ * 失败那一刻——用户在 en 界面中途切语言，错误条仍停在切换前的中文
+ * （2026-12-15 L4 实测抓到）。存原始错误、渲染期解析 ⇒ 热切换随界面重译。
+ */
+export function bannerText(
+  value: unknown,
+  labels: {
+    forbidden: string;
+    conflict: string;
+    notFound: string;
+    fallback: string;
+  },
+): string {
+  if (typeof value === 'string') return value;
+  const status = httpStatus(value);
+  const statusMessage =
+    status === 403
+      ? labels.forbidden
+      : status === 409
+        ? labels.conflict
+        : status === 404
+          ? labels.notFound
+          : undefined;
+  return resolveErrorText(value, {
+    statusMessage,
+    fallback: labels.fallback,
+  });
+}

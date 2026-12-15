@@ -9,6 +9,7 @@
  * 分级：单测 / 内存替身（`client` 全部为 vi.fn），不证明真 API 副作用。
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import dayjs from 'dayjs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,6 +19,7 @@ import { ROUTE_BY_PATH, ADMIN_SHELL_GROUPS, shellMenuRoutes } from '../../routes
 import {
   EMPTY_FILTER_DRAFT,
   formatAmountRu,
+  toQueryBound,
   validateDraftWindow,
 } from '../cost-report/costReportFormat';
 
@@ -321,6 +323,40 @@ describe('EmployeeCostReportPage 筛选与分页', () => {
       expect(getCallParams('/employee-cost-events')).toMatchObject({ pageSize: 50 }),
     );
   });
+
+  it('日期选择写入字符串草稿后不回灌崩溃，且查询带上 YYYY-MM-DD', async () => {
+    mockGet();
+    renderPage();
+    await waitFor(() => expect(client.get).toHaveBeenCalledTimes(2));
+
+    const fromHost = screen.getByTestId('cost-filter-from');
+    const fromInput = (fromHost.querySelector('input') ?? fromHost) as HTMLInputElement;
+    fireEvent.mouseDown(fromInput);
+    fireEvent.click(fromInput);
+    // antd DatePicker 只接受 Dayjs 值；旧实现把字符串草稿直接当 value 回灌，
+    // 点开日历/选日时对它调 .year() ⇒ TypeError，整页被错误边界接住（L4 r16-13 截图）。
+    const today = dayjs().format('YYYY-MM-DD');
+    const todayCell = await waitFor(() => {
+      const el = document.querySelector('td[title="' + today + '"]');
+      if (!el) throw new Error('today cell not found');
+      return el as HTMLElement;
+    });
+    fireEvent.click(todayCell);
+
+    await waitFor(() => expect(fromInput.value).toBe(today));
+    // 关键回归：草稿态是字符串，再开一次面板不得抛错、页面保持可用。
+    fireEvent.mouseDown(fromInput);
+    await waitFor(() => expect(document.querySelector('.ant-picker-dropdown')).toBeTruthy());
+    expect(screen.getByText('成本可见')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('cost-filter-apply'));
+    // 下发给后端的是本地当天 00:00 的 ISO 时刻（toQueryBound 口径），不是裸日期串。
+    await waitFor(() =>
+      expect(getCallParams('/employee-cost-events')).toMatchObject({
+        from: new Date(today).toISOString(),
+      }),
+    );
+  });
 });
 
 describe('路由登记', () => {
@@ -358,6 +394,16 @@ describe('costReportFormat 纯函数', () => {
     // 单侧缺省交给后端补齐默认窗，前端不复制那套默认值。
     expect(validateDraftWindow(draft('2026-12-01', ''))).toBeNull();
     expect(validateDraftWindow(draft('', ''))).toBeNull();
+  });
+
+  it('toQueryBound：from 取当天零点、to 取当天末刻（否则「结束=今天」漏掉今天的记录）', () => {
+    expect(toQueryBound('2026-12-13')).toBe('2026-12-13T00:00:00.000Z');
+    // L4 实测缺陷回归：to 侧取当天 00:00 会把 12-13 06:00Z 那条事件排除在窗口外。
+    expect(toQueryBound('2026-12-13', 'to')).toBe('2026-12-13T23:59:59.999Z');
+    // 带时刻的 to 原样解析，不被扩到当天末尾。
+    expect(toQueryBound('2026-12-13T06:00:00.000Z', 'to')).toBe('2026-12-13T06:00:00.000Z');
+    expect(toQueryBound('', 'to')).toBeUndefined();
+    expect(toQueryBound('not-a-date', 'to')).toBeUndefined();
   });
 
   it('formatAmountRu 固定 4 位小数，缺失/非法回落破折号而不是伪造 0', () => {

@@ -13,7 +13,7 @@ import type {
   RunRow,
   TraceSpan,
 } from './api';
-import { useT, errText, getOrchestrationApi, isForbidden, isNotFound } from './view';
+import { useT, errText, getOrchestrationApi, isForbidden, isNotFound, bannerText } from './view';
 import { ErrorBlock, Skeleton } from './components/Ui';
 import RunTracePanel from './components/RunTracePanel';
 import './orchestration.css';
@@ -28,8 +28,11 @@ export default function OrchestrationRunPage() {
   const [spans, setSpans] = useState<TraceSpan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
-  /** run 级动作失败文案：只驱动顶部错误条，不参与任何读模型（旧数据保留）。 */
-  const [actionError, setActionError] = useState<string | null>(null);
+  /**
+   * run 级动作失败**原始错误**：只驱动顶部错误条，不参与任何读模型（旧数据保留）。
+   * 存原始错误而不是已解析文案——解析放到渲染期，语言热切换后错误条会重译。
+   */
+  const [actionError, setActionError] = useState<unknown>(null);
   /** 错误条落点：确认框失败后关闭，焦点必须有去处，否则键盘位置掉到 BODY。 */
   const bannerRef = useRef<HTMLDivElement | null>(null);
 
@@ -93,7 +96,14 @@ export default function OrchestrationRunPage() {
           role="alert"
           data-testid="orch-action-error"
         >
-          <span className="acf-orch-banner__text">{actionError}</span>
+          <span className="acf-orch-banner__text">
+            {bannerText(actionError, {
+              forbidden: t('orch.runAction.error.forbidden'),
+              conflict: t('orch.runAction.error.conflict'),
+              notFound: t('orch.runAction.error.notFound'),
+              fallback: t('orch.runAction.error.fallback'),
+            })}
+          </span>
           <button
             type="button"
             className="acf-btn acf-btn--link"

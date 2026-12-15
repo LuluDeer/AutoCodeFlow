@@ -2,6 +2,7 @@ import { Module, type OnModuleInit } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { AgentModule } from "../agent/agent.module";
+import { TaskModule } from "../task/task.module";
 import { AgentSessionService } from "../agent/runtime/agent-session.service";
 import { AgentCheckpointService } from "./checkpoint/agent-checkpoint.service";
 import { OrchestrationBrainDecisionAdapter } from "./adapters/orchestration-brain-decision.adapter";
@@ -36,6 +37,7 @@ import { ORCH_NODE_TRANSPORT } from "./dispatch/orchestration-dispatch.port";
 import { AgentNodeCompletionService } from "./transport/agent-node-completion.service";
 import { OrchestrationNodeReconcilerService } from "./transport/orchestration-node-reconciler.service";
 import { OrchestrationNodeTransportAdapter } from "./transport/orchestration-node-transport.adapter";
+import { ScriptSopTransportAdapter } from "./transport/script-sop-transport.adapter";
 
 /**
  * P4-A · 显式编排图/边/运行/检查点/trace 独立模块。
@@ -53,6 +55,10 @@ import { OrchestrationNodeTransportAdapter } from "./transport/orchestration-nod
     // `EmployeeThreadService`。**方向只能是这样**：编排依赖 Agent，
     // 绝不反过来（AgentModule 头注的单向依赖纪律）。
     AgentModule,
+    // P4-D T2：script/sop 节点落既有 Task 执行行，需要 `TaskService`（create/trigger）。
+    // 方向同样是单向：编排依赖 Task，Task 不依赖编排（TaskModule 及其依赖链
+    // 都没有 import OrchestrationModule，故无环、无需 forwardRef）。
+    TaskModule,
     TypeOrmModule.forFeature([
       OrchestrationGraph,
       OrchestrationNode,
@@ -93,6 +99,8 @@ import { OrchestrationNodeTransportAdapter } from "./transport/orchestration-nod
     // P4-D：agent 节点真传输（端口实现 + 完成回写 + 对账 reconciler）。
     AgentNodeCompletionService,
     OrchestrationNodeTransportAdapter,
+    // P4-D T2：script/sop 的 Task 接线（由端口按节点类型分流进来）。
+    ScriptSopTransportAdapter,
     OrchestrationNodeReconcilerService,
     {
       provide: ORCH_NODE_TRANSPORT,

@@ -1,3 +1,4 @@
+import dayjs from 'dayjs';
 import { Button, DatePicker, Input, Select, Space } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +35,12 @@ export default function CostFilterBar({
 }: CostFilterBarProps) {
   const { t } = useTranslation();
   const patch = (next: Partial<CostFilterDraft>) => onChange({ ...draft, ...next });
+  // antd v6 的 DatePicker 只接受 Dayjs 值：把「字符串草稿」直接塞进 value 会让
+  // 面板在点开日历/选日时对它调 `.year()` ⇒ TypeError，整页被错误边界接住
+  // （2026-12-15 L4 实测：r16-13 截图即「页面出错了」）。这里在渲染边界做一次
+  // 转换，草稿态仍是 `YYYY-MM-DD` 字符串（下发给后端的口径不变）。
+  const fromValue = draft.from ? dayjs(draft.from) : null;
+  const toValue = draft.to ? dayjs(draft.to) : null;
   return (
     <Space wrap data-testid="cost-filters">
       <Select<CostEventScope>
@@ -71,15 +78,15 @@ export default function CostFilterBar({
         aria-label={t('costReport.field.from')}
         data-testid="cost-filter-from"
         placeholder={t('costReport.field.from')}
-        value={draft.from || null}
-        onChange={(_, value) => patch({ from: typeof value === 'string' ? value : '' })}
+        value={fromValue}
+        onChange={(date) => patch({ from: date ? date.format('YYYY-MM-DD') : '' })}
       />
       <DatePicker
         aria-label={t('costReport.field.to')}
         data-testid="cost-filter-to"
         placeholder={t('costReport.field.to')}
-        value={draft.to || null}
-        onChange={(_, value) => patch({ to: typeof value === 'string' ? value : '' })}
+        value={toValue}
+        onChange={(date) => patch({ to: date ? date.format('YYYY-MM-DD') : '' })}
       />
       <Button
         type="primary"

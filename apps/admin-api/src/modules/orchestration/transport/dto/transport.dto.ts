@@ -31,7 +31,11 @@ export type AgentNodeReconcileAction =
   | "await_approval"
   | "succeeded"
   | "failed"
-  | "idempotent_terminal";
+  | "idempotent_terminal"
+  /** script/sop：执行行仍在途 ⇒ 节点保持 running。 */
+  | "noop_task_running"
+  /** script/sop：节点还没有 taskId 锚点（裸 running，交给 dispatch/对账下一拍）。 */
+  | "noop_task_anchor_missing";
 
 export interface AgentNodeReconcileResult {
   action: AgentNodeReconcileAction;
@@ -59,6 +63,22 @@ export interface FailTransportInput {
    */
   errorCode: string;
   reason?: string;
+  now?: Date;
+}
+
+/**
+ * script/sop：按 `task_executions` 终态收敛节点（T2）。
+ *
+ * 与 `AgentNodeReconcileInput` 同一赢家判据（active 租约 + 可选 fencing token），
+ * 差别只在事实源：那边读会话状态，这边读该节点本次 attempt 的最新执行行。
+ */
+export interface TaskExecutionReconcileInput {
+  nodeRunId: string;
+  attempt: number;
+  /** 显式 token 必须与 active 租约一致，否则 409 `ORCH_CHECKPOINT_FENCED` 零写入。 */
+  fencingToken?: string | number | bigint | null;
+  /** 归因（日志与 checkpoint payload 用，不参与判定）。 */
+  reason: string;
   now?: Date;
 }
 

@@ -12,6 +12,16 @@ import type {
   NodeReconcileSweepResult,
 } from "./dto/transport.dto";
 import {
+  type SlaBreachSweepResult,
+  type SlaBreachedNodeRow,
+  ESCALATE_SLA_BREACH_SQL,
+  INSERT_SLA_BREACH_SPAN_SQL,
+  SELECT_SLA_BREACHED_NODES_SQL,
+  SLA_BREACH_SPAN_KIND,
+  slaBreachPayload,
+  slaBreachSpanId,
+} from "./sla-scan.util";
+import {
   AGENT_RUN_ERROR_CODES,
   NODE_LEASE_TTL_SECONDS,
   SELECT_RUNNING_NODES_SQL,
@@ -22,6 +32,19 @@ import {
   timeOf,
   tokenOf,
 } from "./transport-support.util";
+import { SELECT_RUNNING_SCRIPT_NODES_SQL } from "./script-sop-support.util";
+
+/** script/sop 的扫描行（与 agent 行同形，另外带 taskId 锚点）。 */
+interface RunningScriptNodeRow {
+  nodeRunId: string;
+  attempt: number | string;
+  startedAt: Date | string | null;
+  taskId: string | null;
+  agentRunId: string;
+  leaseId: string | null;
+  fencingToken: string | null;
+  expiresAt: Date | string | null;
+}
 
 interface RunningNodeRow {
   nodeRunId: string;
@@ -90,6 +113,12 @@ export class OrchestrationNodeReconcilerService {
     now: Date = new Date(),
     overrides: NodeReconcileSweepOptions = {},
   ): Promise<NodeReconcileSweepResult> {
+    // ⚠️ SLA 升级必须**先**跑：升级后的节点不再是 running，
+    // `SELECT_RUNNING_NODES_SQL` 那条路因此看不到它 ⇒ 同一条节点不会在同一拍里
+    // 既被「SLA 升级」又被「对账判死/续租」各写一次。两段复用同一个 `now`，
+    // 一拍内只有一个判定基准。
+    await this.sweepSlaBreaches(now, overrides);
+
     const limit = resolveNodeReconcileLimit(overrides);
     const graceMs = resolveNodeReconcileGraceMs(overrides);
     const result: NodeReconcileSweepResult = {
@@ -100,10 +129,14 @@ export class OrchestrationNodeReconcilerService {
       skipped: 0,
     };
 
+    // P4-D T2：script/sop 的候选集合与 agent 节点不相交（见扫描 SQL 头注），
+    // 先跑这一支——它们的判定事实源是 task_executions，不涉及会话状态。
+    await this.reconcileScriptSopNodes(now, limit, result);
+
     const rows = rowsOf<RunningNodeRow>(
       await this.dataSource.query(SELECT_RUNNING_NODES_SQL, [limit]),
     );
-    result.scanned = rows.length;
+    result.scanned += rows.length;
 
     for (const row of rows) {
       const nodeRunId = String(row.nodeRunId);
@@ -158,6 +191,170 @@ export class OrchestrationNodeReconcilerService {
       }
     }
     return result;
+  }
+
+  /**
+   * SLA 超时收口：`running` 且 `sla_at` 已过 ⇒ 条件写 `escalated` + 一条违约 span。
+   *
+   * 与 `reconcileOnce` 的另外三条处置**互不重叠**：这里只认
+   * `state = 'running' AND sla_at < now`，升级成功后节点就不在 running 了。
+   *
+   * 超时动作**只有升级**：不释放租约、不结算/释放预算、不改 attempt、不入队重试。
+   * 违约是「要人来接手」的信号，收口由人 cancel / takeover 决定
+   * （自动重试只会把同一条卡住的路径再跑一遍）。
+   *
+   * 幂等：同一节点重复扫到只升一次（条件写 `state = 'running'`），escalated 之后
+   * 再扫是 0 行 ⇒ `skipped`；并发两轮只留 1 条 span（span_id 确定性 + 唯一索引）。
+   *
+   * span 的 `kind` 为什么是闭集里的 `intervention`（以及将来独立成
+   * `node.sla_breached` 需要一条迁移同时扩 CHECK 与实体常量），见
+   * `sla-scan.util.ts` 文件头的取舍说明。
+   */
+  async sweepSlaBreaches(
+    now: Date = new Date(),
+    overrides: NodeReconcileSweepOptions = {},
+  ): Promise<SlaBreachSweepResult> {
+    const limit = resolveNodeReconcileLimit(overrides);
+    const result: SlaBreachSweepResult = {
+      scanned: 0,
+      escalated: [],
+      skipped: 0,
+      failed: [],
+    };
+
+    const rows = rowsOf<SlaBreachedNodeRow>(
+      await this.dataSource.query(SELECT_SLA_BREACHED_NODES_SQL, [now, limit]),
+    );
+    result.scanned = rows.length;
+
+    for (const row of rows) {
+      const nodeRunId = String(row.nodeRunId);
+      try {
+        const escalated = await this.escalateBreachedNode(row, now);
+        if (!escalated) {
+          // 并发输家 / 已不在 running：正常让位，不写 span、不动租约与预算。
+          result.skipped += 1;
+          continue;
+        }
+        result.escalated.push({ nodeRunId, spanId: escalated.spanId });
+        this.logger.warn(
+          `Orchestration node ${nodeRunId} escalated: SLA breached at ` +
+            `${escalated.slaAt} (breachedAt=${now.toISOString()})`,
+        );
+      } catch (err: unknown) {
+        result.failed.push({
+          nodeRunId,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+        this.logger.warn(
+          `Orchestration node SLA escalation skipped ${nodeRunId}: ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    return result;
+  }
+
+  /**
+   * 单节点升级（条件写 + span 同事务）。
+   *
+   * 返回 `null` = 本轮没赢（条件写 0 行），调用方计入 `skipped`；
+   * 返回 span 句柄 = 真的把 `running` 改成了 `escalated`。
+   */
+  private async escalateBreachedNode(
+    row: SlaBreachedNodeRow,
+    now: Date,
+  ): Promise<{ spanId: string; slaAt: string | null } | null> {
+    const nodeRunId = String(row.nodeRunId);
+    return this.dataSource.transaction(async (manager) => {
+      const won = rowsOf<{ slaAt?: Date | string | null }>(
+        await manager.query(ESCALATE_SLA_BREACH_SQL, [
+          nodeRunId,
+          now.toISOString(),
+        ]),
+      )[0];
+      if (!won) return null;
+
+      const spanId = slaBreachSpanId(nodeRunId);
+      const slaAt = won.slaAt instanceof Date ? won.slaAt : row.slaAt;
+      const traceId = asText(row.traceId) ?? asText(row.runId) ?? nodeRunId;
+      await manager.query(INSERT_SLA_BREACH_SPAN_SQL, [
+        traceId,
+        spanId,
+        String(row.runId),
+        nodeRunId,
+        SLA_BREACH_SPAN_KIND,
+        JSON.stringify(slaBreachPayload(row, now)),
+        now,
+      ]);
+
+      return {
+        spanId,
+        slaAt: slaAt instanceof Date ? slaAt.toISOString() : (slaAt ?? null),
+      };
+    });
+  }
+
+  /**
+   * P4-D · T2：`script` / `sop` 节点按 `task_executions` 终态收口。
+   *
+   * 与 agent 分支完全独立的候选集合（见 `SELECT_RUNNING_SCRIPT_NODES_SQL` 的
+   * 头注）：脚本节点没有会话，「未绑定会话即失败」的判据对它们不成立。这里的
+   * 每一步都走 `AgentNodeCompletionService.reconcileTaskExecution`——赢家判据、
+   * 检查点、span、预算与租约收口全部复用 agent 路径，不复制第二套回写。
+   */
+  private async reconcileScriptSopNodes(
+    now: Date,
+    limit: number,
+    result: NodeReconcileSweepResult,
+  ): Promise<void> {
+    let rows: RunningScriptNodeRow[];
+    try {
+      rows = rowsOf<RunningScriptNodeRow>(
+        await this.dataSource.query(SELECT_RUNNING_SCRIPT_NODES_SQL, [limit]),
+      );
+    } catch (err: unknown) {
+      // 一条扫描语句失败不该让整轮停摆（agent 分支的候选已经跑完）。
+      this.logger.warn(
+        `Orchestration script node scan failed: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+      return;
+    }
+    result.scanned += rows.length;
+
+    for (const row of rows) {
+      const nodeRunId = String(row.nodeRunId);
+      try {
+        const reconciled = await this.completion.reconcileTaskExecution({
+          nodeRunId,
+          attempt: Number(row.attempt),
+          fencingToken: tokenOf(row.fencingToken),
+          reason: "reconciler:task_execution",
+          now,
+        });
+        result.reconciled.push({ nodeRunId, action: reconciled.action });
+        const stillRunning =
+          reconciled.action === "noop_task_running" ||
+          reconciled.action === "noop_task_anchor_missing";
+        if (
+          stillRunning &&
+          row.leaseId &&
+          needsLeaseRenewal(row.expiresAt, now)
+        ) {
+          await this.renewLease(row.leaseId, tokenOf(row.fencingToken), result);
+        }
+      } catch (err: unknown) {
+        result.failed.push({
+          nodeRunId,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+        this.logger.warn(
+          `Orchestration script node reconcile skipped ${nodeRunId}: ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 
   private pastGrace(

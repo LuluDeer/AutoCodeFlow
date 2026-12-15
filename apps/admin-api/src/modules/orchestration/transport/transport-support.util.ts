@@ -186,6 +186,10 @@ export const SELECT_RUNNING_NODES_SQL = `
     FROM "orchestration_node_run" n
     JOIN "agent_run" a
       ON a."node_run_id" = n."id" AND a."attempt" = n."attempt"
+    -- P4-D T2：script/sop 没有会话载体，由 SELECT_RUNNING_SCRIPT_NODES_SQL 单独
+    -- 扫（那条按 taskId 锚点判定）。留在本集合里会被「未绑定会话超宽限即
+    -- failTransport」误杀——两类节点的判定事实源不同，候选集合必须不相交。
+    LEFT JOIN "orchestration_node" node ON node."id" = n."node_id"
     LEFT JOIN LATERAL (
       SELECT "id", "fencing_token"::text AS "fencingToken", "expires_at" AS "expiresAt"
         FROM "resource_lease"
@@ -194,6 +198,7 @@ export const SELECT_RUNNING_NODES_SQL = `
        LIMIT 1
     ) l ON TRUE
    WHERE n."state" = 'running'
+     AND COALESCE(node."node_type", 'agent_run') NOT IN ('script', 'sop')
    ORDER BY n."started_at" NULLS FIRST, n."id"
    LIMIT $1::int
 `;

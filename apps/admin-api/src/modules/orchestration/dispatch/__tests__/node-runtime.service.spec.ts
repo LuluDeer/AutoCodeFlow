@@ -94,6 +94,8 @@ interface HarnessOptions {
   completeAffected?: number;
   resumeAffected?: number;
   checkpointResult?: Record<string, unknown>;
+  /** 节点定义上的 `sla_ms`（NULL/0 ⇒ start 不写 `sla_at`）。 */
+  slaMs?: number | null;
 }
 
 function makeHarness(options: HarnessOptions = {}) {
@@ -132,7 +134,7 @@ function makeHarness(options: HarnessOptions = {}) {
         nodeType: "employee_node",
         joinPolicy: null,
         config: { employeeId: EMPLOYEE, policyVersion: "p4b-test" },
-        slaMs: null,
+        slaMs: options.slaMs ?? null,
         maxAttempts: 1,
         createdAt: new Date("2026-12-14T00:00:00.000Z"),
       },
@@ -405,6 +407,38 @@ describe("NodeRuntimeService.start（门禁 + 事实行 + span）", () => {
     // ADR-052：span payload 只写脱敏键名，禁止快照正文入表。
     expect(JSON.stringify(span.payload)).not.toContain("do-not-log");
   });
+
+  it("节点声明 sla_ms：queued→running 的同一条件写里落 sla_at = started_at + sla_ms", async () => {
+    const h = makeHarness({ state: "queued", slaMs: 60_000 });
+    await h.service.start(NODE_RUN, input);
+    const row = h.repos.OrchestrationNodeRun.rows[0];
+    expect(row.slaAt).toBeInstanceOf(Date);
+    expect(row.startedAt).toBeInstanceOf(Date);
+    expect(
+      (row.slaAt as Date).getTime() - (row.startedAt as Date).getTime(),
+    ).toBe(60_000);
+    // 与状态写是同一次 update（不是第二次写）：否则 409 分支会留下半写。
+    expect(h.repos.OrchestrationNodeRun.updates).toHaveLength(1);
+    expect(h.repos.OrchestrationNodeRun.updates[0].patch).toMatchObject({
+      state: "running",
+    });
+  });
+
+  it.each<[string, number | null]>([
+    ["NULL", null],
+    ["0", 0],
+  ])(
+    "节点 sla_ms 为 %s：不设 SLA（不写 sla_at），既有到期事实不被静默抹掉",
+    async (_label, slaMs) => {
+      const h = makeHarness({ state: "queued", slaMs });
+      const existing = new Date("2026-12-14T01:00:00.000Z");
+      h.repos.OrchestrationNodeRun.rows[0].slaAt = existing;
+      await h.service.start(NODE_RUN, input);
+      const patch = h.repos.OrchestrationNodeRun.updates[0].patch;
+      expect("slaAt" in patch).toBe(false);
+      expect(h.repos.OrchestrationNodeRun.rows[0].slaAt).toEqual(existing);
+    },
+  );
 
   it("重复 start 幂等：agent_run / span 数量不增加，第二次句柄标记 idempotent", async () => {
     const h = makeHarness({ state: "queued" });

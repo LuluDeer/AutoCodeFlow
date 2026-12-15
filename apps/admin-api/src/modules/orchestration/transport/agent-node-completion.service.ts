@@ -15,7 +15,15 @@ import type {
   AgentNodeReconcileInput,
   AgentNodeReconcileResult,
   FailTransportInput,
+  TaskExecutionReconcileInput,
 } from "./dto/transport.dto";
+import {
+  SELECT_LATEST_ORCH_EXECUTION_SQL,
+  SELECT_NODE_RUN_TASK_ANCHOR_SQL,
+  mapTaskExecutionTerminal,
+  resolveExecutionConclusion,
+  resolveTaskAnchor,
+} from "./script-sop-support.util";
 import {
   ADVANCE_NODE_CHECKPOINT_SEQ_SQL,
   AGENT_RUN_ERROR_CODES,
@@ -60,6 +68,14 @@ interface SessionRow {
   resultJson: Record<string, unknown> | null;
   summary: string | null;
   errorMessage: string | null;
+}
+
+/** script/sop：本节点本次 attempt 的最新执行行（终态映射的唯一读面）。 */
+interface ExecutionRow {
+  executionId: string;
+  status: string;
+  errorMessage: string | null;
+  result: Record<string, unknown> | null;
 }
 
 interface NodeRunRow {
@@ -343,6 +359,134 @@ export class AgentNodeCompletionService {
     });
   }
 
+  /**
+   * P4-D · T2：`script` / `sop` 节点的终态收敛——**事实源是 `task_executions`**。
+   *
+   * 为什么复用本服务而不是新写一套回写：节点终态、检查点、`node.end` span、
+   * 预算 settle/release、租约释放这五件事的谓词（`state='running'` 赢家判据、
+   * `FOR UPDATE` 串行、旧 token 409 零写入）在 agent 路径上已经钉死过一次。
+   * 两个载体（会话 / 执行行）只差「读哪一行判终态」，故这里只做「读执行行 →
+   * 映射 → 交给同一个 `finalize`」，不复制第二套条件写。
+   */
+  async reconcileTaskExecution(
+    input: TaskExecutionReconcileInput,
+  ): Promise<AgentNodeReconcileResult> {
+    const nodeRunId = asText(input?.nodeRunId);
+    if (!nodeRunId) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "nodeRunId 必须是非空字符串",
+      });
+    }
+    const attempt =
+      Number.isInteger(input?.attempt) && input.attempt > 0
+        ? Number(input.attempt)
+        : 1;
+    const agentRun = await this.loadAgentRunByNode(nodeRunId, attempt);
+    const fence = await this.resolveFence(nodeRunId, input?.fencingToken);
+    if (fence.state !== "ok") {
+      throw new AppError(ErrorCode.ORCH_CHECKPOINT_FENCED, {
+        nodeRunId,
+        attempt,
+        reason: fence.reason,
+      });
+    }
+
+    const taskId =
+      resolveTaskAnchor(agentRun?.inputSnapshot ?? null) ??
+      (await this.loadTaskAnchor(nodeRunId));
+    if (!taskId) {
+      return this.empty(
+        "noop_task_anchor_missing",
+        nodeRunId,
+        null,
+        agentRun?.id ?? "",
+      );
+    }
+
+    const execution = await this.loadLatestExecution(
+      taskId,
+      nodeRunId,
+      attempt,
+    );
+    const terminal = mapTaskExecutionTerminal(execution?.status);
+    if (!execution || !terminal) {
+      return {
+        ...this.empty("noop_task_running", nodeRunId, null, agentRun?.id ?? ""),
+        nodeState: "running",
+        won: false,
+      };
+    }
+
+    const synthetic: AgentRunRow = agentRun ?? {
+      id: "",
+      nodeRunId,
+      runId: "",
+      workItemId: "",
+      employeeId: "",
+      cloneId: null,
+      sessionId: null,
+      threadId: null,
+      attempt,
+      state: "running",
+      inputSnapshot: null,
+    };
+    const conclusion = resolveExecutionConclusion(execution.result);
+    const output =
+      terminal.nodeState === "succeeded"
+        ? {
+            conclusion,
+            taskId,
+            executionId: execution.executionId,
+            taskStatus: execution.status,
+          }
+        : null;
+    const nodeResult =
+      terminal.nodeState === "succeeded"
+        ? {
+            conclusion,
+            taskId,
+            executionId: execution.executionId,
+            taskStatus: execution.status,
+          }
+        : {
+            error: execution.errorMessage ?? null,
+            errorCode: terminal.errorCode,
+            taskId,
+            executionId: execution.executionId,
+            taskStatus: execution.status,
+          };
+
+    const result = await this.finalize(synthetic, {
+      nodeState: terminal.nodeState,
+      agentRunState: terminal.agentRunState,
+      errorCode: terminal.errorCode,
+      result: nodeResult,
+      output,
+      cursor: {
+        taskId,
+        executionId: execution.executionId,
+        status: execution.status,
+        reason: input.reason,
+      },
+      payload: {
+        source: "task_execution",
+        reason: input.reason,
+        taskId,
+        executionId: execution.executionId,
+        status: execution.status,
+        errorCode: terminal.errorCode,
+      },
+      fence,
+      reason: input.reason,
+    });
+    const action: AgentNodeReconcileResult["action"] = !result.won
+      ? "idempotent_terminal"
+      : terminal.nodeState === "succeeded"
+        ? "succeeded"
+        : "failed";
+    return { ...result, action, sessionId: synthetic.sessionId };
+  }
+
   // ── 内部 ────────────────────────────────────────────────────────────────
 
   /**
@@ -397,6 +541,29 @@ export class AgentNodeCompletionService {
       ),
     );
     return rows[0] ?? null;
+  }
+
+  /** 锚点（`node_run` 快照优先，agent_run 快照已由调用方先试过）。 */
+  private async loadTaskAnchor(nodeRunId: string): Promise<string | null> {
+    const row = rowsOf<{ taskId: string | null }>(
+      await this.dataSource.query(SELECT_NODE_RUN_TASK_ANCHOR_SQL, [nodeRunId]),
+    )[0];
+    return asText(row?.taskId);
+  }
+
+  private async loadLatestExecution(
+    taskId: string,
+    nodeRunId: string,
+    attempt: number,
+  ): Promise<ExecutionRow | null> {
+    const row = rowsOf<ExecutionRow>(
+      await this.dataSource.query(SELECT_LATEST_ORCH_EXECUTION_SQL, [
+        taskId,
+        nodeRunId,
+        String(attempt),
+      ]),
+    )[0];
+    return row ?? null;
   }
 
   private async loadSession(id: string): Promise<SessionRow | null> {

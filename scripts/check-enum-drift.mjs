@@ -391,6 +391,14 @@ const ALLOWLIST = [
       "取值与写面由 orchestration-transport e2e 逐条断言钉死",
   },
   {
+    name: "ORCH_TASK_ERROR_CODES",
+    reason:
+      "P4-D：script/sop 节点的 agent_run.error_code 内部稳定码（子任务失败/超时/被杀/取消/锚点缺失/装配失败）。" +
+      "该列是 varchar（错误码开放命名空间，加值不重建 PG enum），PG 侧无 enum 可比；" +
+      "六个值只由 ScriptSopTransportAdapter 与 reconciler 落库/读侧归因，HTTP 面不新增错误码" +
+      "（仍复用 ORCH_TASK_* 之外既有码集的 fail-closed 口径），取值与写面由 orchestration-transport-script e2e 逐条断言钉死",
+  },
+  {
     name: "AGENT_POLICY_KEYS",
     reason:
       "R291 同步策略快照的四个 agent.policy.* 配置键，来自 system_configs.key（varchar）与 " +

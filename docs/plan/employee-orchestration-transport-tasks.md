@@ -1,6 +1,6 @@
 # 数字员工 P4-D 真传输层任务书（契约草案）
 
-> 状态：**切片 T1 已交付（2026-12-15，第 16 批）**；T2–T4 待做 · 来源：组织模型 §11 P4、[P4 任务书](employee-orchestration-p4-tasks.md) §3.1 / §4.3
+> 状态：**T1（agent 节点真传输）与 T2（script/sop 走 Task）已交付；T3 的 SLA 部分已交付，工具级 `before_tool`/`after_tool` 检查点与 T4 待做**（2026-12-15，第 16/17 批） · 来源：组织模型 §11 P4、[P4 任务书](employee-orchestration-p4-tasks.md) §3.1 / §4.3
 > 受众：transport 实现 agent / 复核 agent · 前置：[ADR-049](../adr/adr-049-agent-checkpoint.md) / [ADR-050](../adr/adr-050-graph-vs-task-dag.md) / [ADR-051](../adr/adr-051-fork-join-snapshot.md) / [ADR-052](../adr/adr-052-cross-run-trace.md) / [ADR-053](../adr/adr-053-takeover-reassignment.md) 均已 Accepted
 > 验收口径见 §5；不许用单测/静态探查冒充真 PG 或真队列结论。
 

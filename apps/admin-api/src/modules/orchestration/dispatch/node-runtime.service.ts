@@ -158,6 +158,23 @@ function tokenNumber(
   return null;
 }
 
+/**
+ * SLA 到期时刻：`started_at + orchestration_node.sla_ms`。
+ *
+ * `sla_ms` 为 NULL / 0 / 非法 ⇒ `null`（**不设 SLA、永不因超时升级**）：
+ * 「没声明工期」与「工期为零」在业务上都不该被解释成「立刻违约」。
+ */
+function slaDeadlineOf(
+  node: Pick<OrchestrationNode, "slaMs"> | null | undefined,
+  anchor: Date,
+): Date | null {
+  const slaMs = node?.slaMs ?? null;
+  if (typeof slaMs !== "number" || !Number.isFinite(slaMs) || slaMs <= 0) {
+    return null;
+  }
+  return new Date(anchor.getTime() + slaMs);
+}
+
 function rowsOf(value: unknown): RawRow[] {
   return Array.isArray(value) ? (value as RawRow[]) : [];
 }
@@ -414,15 +431,21 @@ export class NodeRuntimeService {
       const workItemId = String(input.workItemId);
       const inputSnapshot = input.inputSnapshot ?? nodeRun.inputSnapshot ?? {};
       const correlationId = asText(input.correlationId);
+      const startedAt = new Date();
 
       // ④ 条件状态写：只有 queued 能被拉起；并发第二个 start 在此 409。
+      // SLA 到期时刻与 started_at 同锚点、同事务写；节点未配 sla_ms（NULL/0）
+      // 时**不写这一列**（而不是写 NULL）——否则 resume/recover 路径上已有的
+      // 到期事实会被一次重新派发静默抹掉。
+      const slaAt = slaDeadlineOf(node, startedAt);
       const transition = await this.nodeRuns(manager).update(
         { id: nodeRunId, state: "queued" },
         {
           state: "running",
-          startedAt: new Date(),
+          startedAt,
           assignedEmployeeId: employeeId,
           assignedCloneId: cloneId,
+          ...(slaAt ? { slaAt } : {}),
         },
       );
       if ((transition.affected ?? 0) === 0) {
