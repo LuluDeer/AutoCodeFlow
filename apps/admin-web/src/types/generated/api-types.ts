@@ -2425,6 +2425,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-cost-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 成本事件列表（scope / scopeId / workItemId / 时间窗 / 分页，只读） */
+        get: operations["EmployeeCostEventController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-cost-events/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 成本事件汇总（总额 / 条数 / 按 scope / 按天，同一过滤条件下 SQL 聚合） */
+        get: operations["EmployeeCostEventController_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-decisions": {
         parameters: {
             query?: never;
@@ -10506,6 +10540,17 @@ export interface components {
              */
             status: "provisioning" | "active" | "paused" | "revoked";
         };
+        EmployeeCostEventDayTotalDto: {
+            /** @description 当天事件条数 */
+            count: number;
+            /**
+             * @description UTC 日键（YYYY-MM-DD）
+             * @example 2026-12-14
+             */
+            date: string;
+            /** @description 当天金额合计（RU） */
+            totalRu: number;
+        };
         EmployeeCostEventDto: {
             /** @description 本次变动额度（RU） */
             amountRu: number;
@@ -10519,6 +10564,39 @@ export interface components {
             scopeId: string;
             /** Format: uuid */
             workItemId: string | null;
+        };
+        EmployeeCostEventListDto: {
+            data: components["schemas"]["EmployeeCostEventDto"][];
+            page: number;
+            pageSize: number;
+            /** @description 过滤条件下的总条数（与分页无关） */
+            total: number;
+        };
+        EmployeeCostEventScopeTotalDto: {
+            /** @description 该 scope 的事件条数 */
+            count: number;
+            /** @enum {string} */
+            scope: "work_item" | "run";
+            /** @description 该 scope 的金额合计（RU） */
+            totalRu: number;
+        };
+        EmployeeCostEventSummaryDto: {
+            byDay: components["schemas"]["EmployeeCostEventDayTotalDto"][];
+            byScope: components["schemas"]["EmployeeCostEventScopeTotalDto"][];
+            /** @description 过滤集合的事件条数 */
+            count: number;
+            /**
+             * Format: date-time
+             * @description 实际生效窗口起点（含）
+             */
+            from: string;
+            /**
+             * Format: date-time
+             * @description 实际生效窗口终点（含）
+             */
+            to: string;
+            /** @description 过滤集合的金额合计（RU） */
+            totalRu: number;
         };
         EmployeeDecisionListDto: {
             data: components["schemas"]["EmployeeDecisionResponseDto"][];
@@ -20179,6 +20257,82 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EmployeeCloneResponseDto"];
                 };
+            };
+        };
+    };
+    EmployeeCostEventController_list: {
+        parameters: {
+            query?: {
+                /** @description 记账层级（work_item / run）；缺省不过滤 */
+                scope?: "work_item" | "run";
+                /** @description 该层级对象的 id（工作项 id 或 run id）；缺省不过滤 */
+                scopeId?: string;
+                /** @description 工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤 */
+                workItemId?: string;
+                /** @description 窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天 */
+                from?: string;
+                /** @description 窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在 */
+                to?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCostEventListDto"];
+                };
+            };
+            /** @description 参数非法（VALIDATION_FAILED）：scope 非法、id 不是 UUID 形状、时间窗不可解析 / 起始晚于结束 / 跨度超过 366 天、分页越界 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeCostEventController_summary: {
+        parameters: {
+            query?: {
+                /** @description 记账层级（work_item / run）；缺省不过滤 */
+                scope?: "work_item" | "run";
+                /** @description 该层级对象的 id（工作项 id 或 run id）；缺省不过滤 */
+                scopeId?: string;
+                /** @description 工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤 */
+                workItemId?: string;
+                /** @description 窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天 */
+                from?: string;
+                /** @description 窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在 */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCostEventSummaryDto"];
+                };
+            };
+            /** @description 参数非法（VALIDATION_FAILED）：过滤参数非法（与列表同一套时间窗口径） */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

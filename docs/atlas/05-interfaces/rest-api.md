@@ -1,5 +1,5 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-14 · 对应代码: apps/admin-api/src/modules/*（**68** 个 controller 文件，**52** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-15 · 对应代码: apps/admin-api/src/modules/*（**70** 个 controller 文件，**53** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
@@ -169,6 +169,18 @@ P2 的 ADMIN-only 后端面：`business_object` 只承载对象身份、归属�
 | GET | `/employee-session-archives/:id` | JWT | 详情（owner/ADMIN；其他 404 `EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND`） |
 | POST | `/employee-work-items/:id/budget-reserve` | JWT+ADMIN | 绑定预算真扣 reserved 并写成本事件 |
 | POST | `/employee-work-items/:id/budget-settle` | JWT+ADMIN | 结算预算 reserved→settled 并写成本事件 |
+
+## 成本可见（employee-cost-events，决策 D-39 读面）
+
+`employee_cost_event` 是 reserve / settle 的只追加事实日志（迁移 242：`scope ∈ work_item|run`，
+`amount_ru numeric(18,4) > 0`）。本组只有读面、无写路由：分页列表与聚合汇总各一条 GET，
+全部 ADMIN-only，时间窗口径与 `/employees/:id/usage` 一致（ISO 8601 或 `YYYY-MM-DD`，
+缺省 `to`=现在、`from`=to−30d，跨度上限 366 天；非法值 400 `VALIDATION_FAILED`）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employee-cost-events` | JWT+ADMIN | 分页列表（`scope` / `scopeId` / `workItemId` / `from` / `to` / `page` / `pageSize`≤100；新的在前） |
+| GET | `/employee-cost-events/summary` | JWT+ADMIN | 同一过滤条件下的聚合（`totalRu` / `count` / `byScope` / `byDay`，SQL 一次扫表；回显实际生效窗口，不接受分页参数） |
 
 ## P4 编排图（orchestration，P4-A 图模型）
 

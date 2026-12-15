@@ -330,10 +330,25 @@ describe("EmployeeRunService", () => {
     const allow = SESSION_TOOL_ALLOWLIST.employee_run;
     expect(Array.isArray(allow)).toBe(true);
     const byName = new Map(ALL_AGENT_TOOL_SPECS.map((t) => [t.name, t]));
+    /**
+     * 受控写例外（**逐个点名**，不是「凡是 write 都放行」）：
+     *   · notify.send —— P1.2 产品授权的唯一外发工具；
+     *   · resolve_subordinate_decision —— P3-B 主管裁决，manager 身份只取会话
+     *     快照、服务层强校验 L2 + 直接下属（模型参数不能指定 manager）。
+     * 两者都先过能力求值，allow 才执行。新增例外必须同时改本表与 registry 注释；
+     * 上一版只登记 notify.send，P3-B 落地后本断言失守（2026-12-15 实测：
+     * tier=write 直接判红，说明它确实在守门）。
+     */
+    const controlledWrites = new Map<string, string>([
+      ["notify.send", "P1.2 产品授权的唯一外发"],
+      [
+        "resolve_subordinate_decision",
+        "P3-B 主管裁决（服务层校验 L2 + 直接下属）",
+      ],
+    ]);
     for (const name of allow!) {
       const spec = byName.get(name);
-      if (name === "notify.send") {
-        // P1.2 受控例外：唯一放行给无人值守员工的外发工具（规格注释见 registry）
+      if (controlledWrites.has(name)) {
         expect(spec?.tier).toBe("write");
         continue;
       }

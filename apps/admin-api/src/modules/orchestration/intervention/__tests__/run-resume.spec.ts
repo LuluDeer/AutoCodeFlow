@@ -543,7 +543,7 @@ describe("P4 run 级批量 resume（单测/内存替身）", () => {
     expect(leases.acquire).not.toHaveBeenCalled();
   });
 
-  it("事务在租约轮转后失败：仍 blocked 的节点租约全部补偿，queued 的并发赢家租约保留", async () => {
+  it("锁序：节点条件写先于 run 写，节点 0 行 ⇒ 轮转与 run 写都还没发生", async () => {
     const nodes = [nodeRow(A, NODE_A), nodeRow(B, NODE_B)];
     const { service, state, leases } = harness({
       blockedNodes: nodes,
@@ -559,11 +559,48 @@ describe("P4 run 级批量 resume（单测/内存替身）", () => {
       service.resumeRun({
         runId: RUN,
         reason: "节点写失败",
+        idempotencyKey: "rk-node-first",
+        actor: admin,
+      }),
+    ).rejects.toMatchObject({
+      errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE,
+      params: expect.objectContaining({ nodeRunId: B }),
+    });
+
+    // 「先节点后 run」是可判定事实：run 写根本没被执行，租约也没轮转
+    // （否则本事务会持 run 行去等节点行，与 pause 构成 AB/BA 死锁）。
+    expect(
+      state.writes.some((write) =>
+        /UPDATE "orchestration_run" SET "state" = 'running'/.test(write.sql),
+      ),
+    ).toBe(false);
+    expect(leases.acquire).not.toHaveBeenCalled();
+    expect(leases.release).not.toHaveBeenCalled();
+    expect(state.acquired).toHaveLength(0);
+  });
+
+  it("run 条件写在轮转后失败：仍 blocked 的节点租约全部补偿，queued 的并发赢家租约保留", async () => {
+    const nodes = [nodeRow(A, NODE_A), nodeRow(B, NODE_B)];
+    const { service, state, leases } = harness({
+      blockedNodes: nodes,
+      nodesById: {
+        [A]: nodeRow(A, NODE_A, { state: "blocked" }),
+        [B]: nodeRow(B, NODE_B, { state: "blocked" }),
+      },
+      bindings: { [NODE_A]: binding(), [NODE_B]: binding() },
+      runUpdateRows: [],
+    });
+
+    await expect(
+      service.resumeRun({
+        runId: RUN,
+        reason: "run 写失败",
         idempotencyKey: "rk-compensate",
         actor: admin,
       }),
     ).rejects.toMatchObject({
       errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE,
+      params: expect.objectContaining({ reason: "resume_not_paused" }),
     });
     expect(leases.acquire).toHaveBeenCalledTimes(2);
     const acquired = state.acquired as Array<{
@@ -584,7 +621,7 @@ describe("P4 run 级批量 resume（单测/内存替身）", () => {
         [B]: nodeRow(B, NODE_B, { state: "blocked" }),
       },
       bindings: { [NODE_A]: binding(), [NODE_B]: binding() },
-      nodeUpdateRows: { [A]: [] },
+      runUpdateRows: [],
     });
     await expect(
       raced.service.resumeRun({

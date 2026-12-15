@@ -138,6 +138,7 @@ export default {
   "nav.employeesDetail": "Employee details",
   "nav.employeeDecisions": "Pending decisions",
   "nav.employeeQuotaLayers": "Quota layers",
+  "nav.employeeCostReport": "Cost visibility",
   "nav.fromVideo": "SOP from video",
   "nav.group.applications": "Apps",
   "nav.group.execution": "Execution Center",
@@ -250,6 +251,8 @@ export default {
   "palette.pageNav.employeeDecisionsDesc": "Fact and strategy conflict decision queue",
   "palette.pageNav.employeeQuotaLayersDesc":
     "Configure session quota overrides by user, employee, or node",
+  "palette.pageNav.employeeCostReportDesc":
+    "Inspect cost events and daily trends by work item or run (read-only)",
   "palette.pageNav.fromVideoDesc": "Upload a screen recording to draft an SOP",
   "palette.pageNav.nodesDesc": "Device nodes and lifecycle status",
   "palette.pageNav.orchestrationGraphsDesc": "Read-only graph definitions and run instances",

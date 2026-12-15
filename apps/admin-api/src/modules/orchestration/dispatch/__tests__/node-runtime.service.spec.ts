@@ -150,6 +150,8 @@ function makeHarness(options: HarnessOptions = {}) {
     return repo;
   };
 
+  /** employee_node upsert 的命中分支（insert / update），供断言"恰好一次 upsert"。 */
+  const upserts: Array<"insert" | "update"> = [];
   const query = jest.fn(async (sql: string, _params?: unknown[]) => {
     if (sql.includes('"resource_lease"')) {
       return options.withLease === false
@@ -166,19 +168,57 @@ function makeHarness(options: HarnessOptions = {}) {
         ? []
         : [{ id: ALLOCATION, reserved: "5.0000" }];
     }
-    if (sql.includes('FROM "employee_node"')) {
-      const [nodeId, employeeId, cloneId] = (_params ?? []) as [
+    if (sql.includes('INSERT INTO "employee_node"')) {
+      // 单条原子 upsert：冲突时只覆盖快照列（id / 身份列不动）。
+      expect(sql).toContain("ON CONFLICT");
+      expect(sql).toContain("COALESCE(\"clone_id\"::text, '')");
+      const [
+        nodeId,
+        employeeId,
+        cloneId,
+        ownerUserId,
+        grantSnapshot,
+        policyVersion,
+        managerEmployeeId,
+        humanOwnerUserId,
+      ] = (_params ?? []) as [
         string,
         string,
         string | null,
+        number | null,
+        string,
+        string,
+        string | null,
+        number | null,
       ];
+      const patch = {
+        ownerUserId,
+        grantSnapshot: JSON.parse(String(grantSnapshot)),
+        policyVersion,
+        managerEmployeeId,
+        humanOwnerUserId,
+      };
       const row = repos.EmployeeNode.rows.find(
         (r) =>
           r.nodeId === nodeId &&
           r.employeeId === employeeId &&
           (r.cloneId ?? null) === (cloneId ?? null),
       );
-      return row ? [{ id: row.id }] : [];
+      if (row) {
+        Object.assign(row, patch);
+        upserts.push("update");
+        return [{ id: row.id }];
+      }
+      const created = {
+        id: `employee-node-${repos.EmployeeNode.rows.length + 1}`,
+        nodeId,
+        employeeId,
+        cloneId,
+        ...patch,
+      };
+      repos.EmployeeNode.rows.push(created);
+      upserts.push("insert");
+      return [{ id: created.id }];
     }
     if (
       sql.includes('UPDATE "orchestration_node_run"') &&
@@ -224,7 +264,16 @@ function makeHarness(options: HarnessOptions = {}) {
     leases as never,
     checkpoints as never,
   );
-  return { service, repos, query, manager, dataSource, leases, checkpoints };
+  return {
+    service,
+    repos,
+    query,
+    manager,
+    dataSource,
+    leases,
+    checkpoints,
+    upserts,
+  };
 }
 
 async function captureError(run: () => Promise<unknown>): Promise<AppError> {
@@ -328,7 +377,9 @@ describe("NodeRuntimeService.start（门禁 + 事实行 + span）", () => {
       state: "running",
       assignedEmployeeId: EMPLOYEE,
     });
-    expect(h.repos.EmployeeNode.inserts[0]).toMatchObject({
+    expect(h.upserts).toEqual(["insert"]);
+    expect(h.repos.EmployeeNode.rows).toHaveLength(1);
+    expect(h.repos.EmployeeNode.rows[0]).toMatchObject({
       nodeId: NODE,
       employeeId: EMPLOYEE,
       policyVersion: "p4b-test",
@@ -409,20 +460,17 @@ describe("NodeRuntimeService.start（门禁 + 事实行 + span）", () => {
       spanId: `node.start:${NODE_RUN}:1`,
       idempotent: false,
     });
-    expect(h.repos.EmployeeNode.inserts).toHaveLength(0);
-    expect(h.repos.EmployeeNode.updates).toHaveLength(1);
-    expect(h.repos.EmployeeNode.updates[0]).toMatchObject({
-      where: { id: "employee-node-existing" },
-      patch: {
-        grantSnapshot: { tools: ["read"] },
-        policyVersion: "p4b-v2",
-        ownerUserId: 991,
-        managerEmployeeId: null,
-        humanOwnerUserId: 991,
-      },
-    });
+    // 走 upsert 的 update 分支：id 不变、只覆盖快照列。
+    expect(h.upserts).toEqual(["update"]);
     expect(h.repos.EmployeeNode.rows).toHaveLength(1);
-    expect(h.repos.EmployeeNode.rows[0].id).toBe("employee-node-existing");
+    expect(h.repos.EmployeeNode.rows[0]).toMatchObject({
+      id: "employee-node-existing",
+      grantSnapshot: { tools: ["read"] },
+      policyVersion: "p4b-v2",
+      ownerUserId: 991,
+      managerEmployeeId: null,
+      humanOwnerUserId: 991,
+    });
     expect(h.repos.AgentRun.inserts).toHaveLength(0);
     expect(h.repos.AgentRun.updates).toHaveLength(1);
     expect(h.repos.AgentRun.updates[0]).toMatchObject({
@@ -469,8 +517,9 @@ describe("NodeRuntimeService.start（门禁 + 事实行 + span）", () => {
     expect(h.repos.AgentRun.inserts).toHaveLength(0);
     expect(h.repos.AgentRun.updates).toHaveLength(0);
     expect(h.repos.OrchestrationTraceSpan.inserts).toHaveLength(0);
-    expect(h.repos.EmployeeNode.inserts).toHaveLength(0);
-    expect(h.repos.EmployeeNode.updates).toHaveLength(1);
+    expect(h.upserts).toEqual(["update"]);
+    expect(h.repos.EmployeeNode.rows).toHaveLength(1);
+    expect(h.repos.EmployeeNode.rows[0].id).toBe("employee-node-existing");
   });
 });
 

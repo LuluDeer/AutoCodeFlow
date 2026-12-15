@@ -382,6 +382,15 @@ const TS_TO_PG = {
 const ALLOWLIST = [
   // ── 列是 varchar（非 PG enum），没有可比对的 PG 类型 ──────────────────────
   {
+    name: "AGENT_RUN_ERROR_CODES",
+    reason:
+      "P4-D：orchestration agent 节点的 agent_run.error_code 内部稳定码（会话失败/预算超限/中止/传输装配失败）。" +
+      "该列是 varchar（错误码是开放命名空间，加值不重建 PG enum），PG 侧无 enum 可比；" +
+      "四个值只由 AgentNodeCompletionService 落库、reconciler 只读比对，HTTP 面不新增错误码" +
+      "（仍复用 ORCH_CHECKPOINT_FENCED / ORCH_LEASE_REQUIRED / ORCH_NODE_NOT_RUNNABLE），" +
+      "取值与写面由 orchestration-transport e2e 逐条断言钉死",
+  },
+  {
     name: "AGENT_POLICY_KEYS",
     reason:
       "R291 同步策略快照的四个 agent.policy.* 配置键，来自 system_configs.key（varchar）与 " +

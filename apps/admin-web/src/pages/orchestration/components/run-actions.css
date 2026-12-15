@@ -1,0 +1,17 @@
+/**
+ * run 级动作条（components/RunActions.tsx）。刻意与节点级 .acf-orch-intervention
+ * 同排版而不是复用它的类：两者门控对象不同（run.state / node_run.state），
+ * 真浏览器里同时出现时也要能一眼分开是哪一层。
+ */
+.acf-orch-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-2);
+}
+
+/* 置灰按钮的 title 只是兜底提示：键盘用户靠 aria-label，鼠标用户看 title。 */
+.acf-orch-run-actions .acf-btn[disabled] {
+  cursor: not-allowed;
+}

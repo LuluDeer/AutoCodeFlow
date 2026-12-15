@@ -598,6 +598,16 @@ export class AgentSessionService {
   approvalWakeupProbe: ((sessionId: string) => Promise<void>) | null = null;
 
   /**
+   * P4-D：编排 agent 节点生命周期旁路。由 `OrchestrationModule.onModuleInit`
+   * 反向注册（编排已 import AgentModule，反向构造器注入会成环）。
+   * 缺席即 no-op：钩子按 session_id 反查不到 running `agent_run` 就零写入，
+   * 存量单测与只装 AgentModule 的进程里 markWaiting / finish 主链逐字节不变。
+   */
+  nodeCompletionHook:
+    ((input: { sessionId: string; status: string }) => Promise<void>) | null =
+    null;
+
+  /**
    * 切片 D1：SOP 交付复核终态回写端口（`verify:<assignmentId>` 会话收敛到
    * 终态时调用）。由 SopService.onModuleInit 反向注册——本服务**不**注入
    * SopService（agent → sop 的窄口只此一个函数签名，无 DI 环）；
@@ -650,6 +660,38 @@ export class AgentSessionService {
   /** r272：AgentModule.onModuleInit 注册 `DeferredSettleOutbox`。 */
   attachDeferredSettleOutbox(outbox: DeferredSettleOutbox): void {
     this.deferredSettleOutbox = outbox;
+  }
+
+  /** P4-D：OrchestrationModule.onModuleInit 注册节点完成旁路。 */
+  attachNodeCompletionHook(
+    hook: (input: { sessionId: string; status: string }) => Promise<void>,
+  ): void {
+    this.nodeCompletionHook = hook;
+  }
+
+  /**
+   * P4-D：把会话生命周期（markWaiting / finish 条件写**命中之后**）转给编排侧。
+   *
+   * 两个调用点的语义差别由 status 承载：`waiting_input` = 写 `await_approval`
+   * 检查点并**保持** node running（审批挂起不是终态，批准后同一个 worker 继续跑）；
+   * 其余终态 = 条件写 node_run/agent_run + node.end span + 预算/租约收口。
+   *
+   * 旁路纪律同 `approvalWakeupProbe`：**只 warn 不 throw**——钩子内部的条件写 +
+   * fencing 失败（旧 token 已失效、租约已释放）是预期让位形态，绝不能回滚或阻断
+   * 会话已提交的状态迁移。
+   */
+  private async notifyNodeCompletion(
+    sessionId: string,
+    status: string,
+  ): Promise<void> {
+    await this.nodeCompletionHook?.({ sessionId, status }).catch(
+      (err: unknown) => {
+        const why = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `node completion hook failed (bypass): session=${sessionId} status=${status} — ${why}`,
+        );
+      },
+    );
   }
 
   constructor(
@@ -1375,6 +1417,7 @@ export class AgentSessionService {
           `markWaiting(${id}) approval wakeup probe failed: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+      await this.notifyNodeCompletion(id, "waiting_input");
     }
   }
 
@@ -1450,6 +1493,7 @@ export class AgentSessionService {
       kind: session.kind,
       status,
     });
+    await this.notifyNodeCompletion(id, status);
     this.logger.log(
       `Agent session finished: id=${id} status=${status} steps=${session.totalSteps} tokens=${session.totalTokensIn + session.totalTokensOut}`,
     );

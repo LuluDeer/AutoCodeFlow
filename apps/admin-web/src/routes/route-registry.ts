@@ -72,6 +72,8 @@ export const ROUTES: readonly RouteDescriptor[] = [
   { path: '/employee-decisions', labelKey: 'nav.employeeDecisions', descriptionKey: 'palette.pageNav.employeeDecisionsDesc', sidebar: true, palette: true, adminOnly: true },
   // Phase 2 配额层管理：ADMIN-only，与员工管理同域（侧栏资源组 + 命令面板可达）。
   { path: '/employee-quota-layers', labelKey: 'nav.employeeQuotaLayers', descriptionKey: 'palette.pageNav.employeeQuotaLayersDesc', sidebar: true, palette: true, adminOnly: true },
+  // P3-C / D-39 成本可见：ADMIN-only 只读报表，与员工域同组（侧栏资源组 + 命令面板可达）。
+  { path: '/employee-cost-report', labelKey: 'nav.employeeCostReport', descriptionKey: 'palette.pageNav.employeeCostReportDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/registry', labelKey: 'nav.registry', descriptionKey: 'palette.pageNav.registryDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
   { path: '/users', labelKey: 'nav.users', descriptionKey: 'palette.pageNav.usersDesc', sidebar: true, palette: true, adminOnly: true },
   { path: '/projects', labelKey: 'nav.projects', descriptionKey: 'palette.pageNav.projectsDesc', sidebar: true, palette: true, adminOnly: false, shellVisible: ['admin'] },
@@ -157,7 +159,7 @@ export const ADMIN_SHELL_GROUPS: ReadonlyArray<{
   // SOP 主线：SOP 定义与任务模板同域，模板不再是「自动化」下的孤立项。
   { key: 'g-adm-sop', labelKey: 'nav.group.sop', paths: ['/sops', '/task-templates'] },
   // 资源：能跑 SOP 的机器/注册能力与已部署应用。
-  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/nodes', '/client-employees', '/registry', '/applications', '/employees', '/employee-decisions', '/employee-quota-layers', '/executor-packages'] },
+  { key: 'g-adm-res', labelKey: 'nav.group.resources', paths: ['/executors', '/nodes', '/client-employees', '/registry', '/applications', '/employees', '/employee-decisions', '/employee-quota-layers', '/employee-cost-report', '/executor-packages'] },
   // 系统：管理与治理面（原「治理」并入此处，不再单独占一级）。
   { key: 'g-adm-sys', labelKey: 'nav.group.system', paths: ['/settings', '/users', '/notifications', '/audit', '/projects', '/capabilities', '/activation-stats'] },
 ];

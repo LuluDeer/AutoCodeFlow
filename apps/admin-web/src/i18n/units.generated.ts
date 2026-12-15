@@ -39,7 +39,8 @@ export type I18nUnit =
   | 'sopFromVideo'
   | 'agentSessions'
   | 'inbox'
-  | 'orchestration';
+  | 'orchestration'
+  | 'costReport';
 
 export type I18nUnitBundle = { zh: Record<string, string>; en: Record<string, string> };
 
@@ -81,6 +82,7 @@ export const UNIT_LOADERS: Record<Exclude<I18nUnit, 'shell'>, () => Promise<I18n
   agentSessions: () => import('../locales/groups/bundle/agentSessions'),
   inbox: () => import('../locales/groups/bundle/inbox'),
   orchestration: () => import('../locales/groups/bundle/orchestration'),
+  costReport: () => import('../locales/groups/bundle/costReport'),
 };
 
 /** 已登录壳层（MainLayout）挂载前必须就绪的单元：跨路由共享 + 静态不可达的存量键。 */

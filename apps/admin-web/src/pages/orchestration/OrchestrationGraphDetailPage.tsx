@@ -2,9 +2,11 @@
  * P4-C 图详情：DAG + 节点抽屉（含人工干预动作）+ 右侧 run 实例/trace 时间线。
  * 加载/空/错三态分离；403/404 分别落对应状态面板。
  *
- * 写面只有抽屉里的干预动作：成功由 onActionDone 重拉图/run/trace（不做乐观更新），
- * 失败由 onActionError 落到顶部错误条——已渲染的读模型一律不动，避免「请求失败但
- * 界面已经变成成功态」这种不可复现的状态。
+ * 写面有两处：抽屉里的节点级干预动作，与运行面板里的 run 级动作条
+ * （pause/resume/cancel，按 run.state 门控）。两者共用一条收口：成功由
+ * onActionDone / onRunRefetch 重拉图/run/trace（不做乐观更新），失败由
+ * onActionError / onRunError 落到顶部错误条——已渲染的读模型一律不动，避免
+ * 「请求失败但界面已经变成成功态」这种不可复现的状态。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -80,11 +82,18 @@ export default function OrchestrationGraphDetailPage() {
     }
   }, [id]);
 
-  const loadSelectedRun = useCallback(async (runId: string) => {
+  /**
+   * `keepContent` 只给「写操作成功后的重拉」用：保留已渲染的 run/节点实例，
+   * 避免运行面板（含 run 级动作条的触发按钮）在重拉期间被卸载——否则确认框关闭
+   * 时焦点归还的目标已经不在文档里，键盘位置会掉到 BODY。切换 run 仍然先清空。
+   */
+  const loadSelectedRun = useCallback(async (runId: string, keepContent = false) => {
     setTraceLoading(true);
     setTraceError(null);
-    setRunDetail(null);
-    setSpans([]);
+    if (!keepContent) {
+      setRunDetail(null);
+      setSpans([]);
+    }
     try {
       const api = await getOrchestrationApi();
       const [run, trace] = await Promise.all([api.getRun(runId), api.getTrace(runId)]);
@@ -114,7 +123,7 @@ export default function OrchestrationGraphDetailPage() {
   const refetchAfterIntervention = useCallback(() => {
     void loadGraph();
     void loadRuns();
-    if (selectedRunId) void loadSelectedRun(selectedRunId);
+    if (selectedRunId) void loadSelectedRun(selectedRunId, true);
   }, [loadGraph, loadRuns, loadSelectedRun, selectedRunId]);
 
   const status = isNotFound(graphError) ? '404' : isForbidden(graphError) ? '403' : 'error';
@@ -218,6 +227,8 @@ export default function OrchestrationGraphDetailPage() {
             onRetryTrace={() => selectedRunId && void loadSelectedRun(selectedRunId)}
             highlightedNodeRunId={highlightedNodeRunId}
             onNodeRunCreated={refetchAfterIntervention}
+            onRunRefetch={refetchAfterIntervention}
+            onRunError={setActionError}
           />
         </div>
       )}

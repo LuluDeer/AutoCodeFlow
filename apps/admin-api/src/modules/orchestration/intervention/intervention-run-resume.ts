@@ -72,10 +72,14 @@ export interface InterventionRunResumeDeps {
  *     `ORCH_BUDGET_REQUIRED`（零状态改写、不把 run 改成 running）；
  *   · 授权对每个目标节点复用节点级 `owner / manager / ADMIN` 判据（带 binding，
  *     与节点级 resume 同一份判据），任一不通过整次 403；
- *   · `RESUME_RUN_SQL` 条件写放在事务最前面，其行锁让并发两个不同幂等键的
- *     run 级 resume 只有一个赢家；赢家才在事务内轮转各节点租约（`LEASE_TTL_SECONDS`），
- *     任何后续失败由 catch 逐节点补偿已轮转租约（已被并发成功者恢复为 queued 的
- *     节点不删其赢家租约）；
+ *   · 事务内锁序与 pause / pauseRun / cancel / cancelRun / 节点级 resume 一致：
+ *     **节点行 → run 行**（`RESUME_NODE_SQL` … → `RESUME_RUN_SQL`）。节点条件写
+ *     是最先的互斥点，并发两个不同幂等键的 run 级 resume 只有一个赢家；
+ *     反序（先 run 后节点）会与持节点行等 run 行的 pause 构成 AB/BA 死锁，
+ *     已由 `test/orchestration-lock-order` 的行锁门控用例钉住；
+ *   · 赢家才在事务内轮转各节点租约（`LEASE_TTL_SECONDS`），任何后续失败由
+ *     catch 逐节点补偿已轮转租约（已被并发成功者恢复为 queued 的节点不删其
+ *     赢家租约）；
  *   · 审计口径：run 维度写一条（原始 `idempotencyKey`，`paused→running`），
  *     每个恢复节点各写一条 `recordIntervention`（`blocked→queued`，幂等键派生为
  *     `key:nodeRunId`，超列宽走定长摘要）——run 级行负责「同 key 重放返回原行」，
@@ -121,25 +125,16 @@ export class InterventionRunResume {
     }> = [];
     try {
       const recorded = await dataSource.transaction(async (manager) => {
-        const runRows = rowsOf<{ id: string }>(
-          await manager.query(RESUME_RUN_SQL, [runId]),
-        );
-        if (runRows.length === 0) {
-          throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
-            runId,
-            runState: run.state,
-            reason: "resume_not_paused",
-          });
-        }
-        // 条件写先拿 run 行锁 ⇒ 并发不同键的输家在这里 0 行退出、不会轮转租约；
-        // 赢家轮转后若后续任一节点/审计写入失败，catch 统一补偿这些租约。
-        for (const node of targets) {
-          const lease = await this.deps.rotateLease(
-            node.id,
-            input.expectedFencingToken,
-          );
-          rotatedLeases.push({ nodeRunId: node.id, lease });
-        }
+        // 锁序：**先节点后 run**，与 pause / pauseRun / cancel / cancelRun /
+        // 节点级 resume 一致（那些路径都是 节点行 → run 行）。
+        //
+        // 反过来的「先 run 后节点」会构成 AB/BA 锁序反转：本事务持 run 行去等
+        // 节点行，而并发的 pause 持节点行去等 run 行 —— PG 只能报 40P01。
+        // 这一点已由 test/orchestration-lock-order 的行锁门控用例钉住。
+        //
+        // 赢家判定不依赖 run 行锁：节点条件写（`AND state='blocked'`）本身就是
+        // 互斥点，并发不同键的输家在这里 0 行退出、且发生在任何租约轮转之前；
+        // 赢家在轮转之后若 run 条件写或审计写入失败，catch 统一补偿已轮转租约。
         const resumedNodeRunIds: string[] = [];
         for (const node of targets) {
           const resumedRows = rowsOf<{ id: string }>(
@@ -155,6 +150,23 @@ export class InterventionRunResume {
             });
           }
           resumedNodeRunIds.push(node.id);
+        }
+        for (const node of targets) {
+          const lease = await this.deps.rotateLease(
+            node.id,
+            input.expectedFencingToken,
+          );
+          rotatedLeases.push({ nodeRunId: node.id, lease });
+        }
+        const runRows = rowsOf<{ id: string }>(
+          await manager.query(RESUME_RUN_SQL, [runId]),
+        );
+        if (runRows.length === 0) {
+          throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+            runId,
+            runState: run.state,
+            reason: "resume_not_paused",
+          });
         }
         const plans = new Map<
           string,

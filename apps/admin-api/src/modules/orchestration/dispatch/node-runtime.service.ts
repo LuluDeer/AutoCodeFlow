@@ -8,7 +8,6 @@ import { ErrorCode } from "../../../common/errors/error-codes";
 import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
 import { AgentCheckpointService } from "../checkpoint/agent-checkpoint.service";
 import { AgentRun } from "../entities/agent-run.entity";
-import { EmployeeNode } from "../entities/employee-node.entity";
 import { OrchestrationNode } from "../entities/orchestration-node.entity";
 import {
   OrchestrationNodeRun,
@@ -63,14 +62,31 @@ const BUDGET_RESERVATION_SQL = `
    WHERE "id" = $1::uuid AND "reserved" > 0
 `;
 
-/** 既有员工绑定（与 uq_employee_node_binding 的 (node_id,employee_id,coalesce(clone_id,'')) 同口径）。 */
-const SELECT_EMPLOYEE_NODE_BINDING_SQL = `
-  SELECT "id"
-    FROM "employee_node"
-   WHERE "node_id" = $1::uuid
-     AND "employee_id" = $2::uuid
-     AND COALESCE("clone_id"::text, '') = COALESCE($3::text, '')
-   LIMIT 1
+/**
+ * 员工绑定的**原子 upsert**（替代早已存在的 SELECT → UPDATE/INSERT 窗口）。
+ *
+ * 冲突目标必须与迁移 1790000000244 的 `uq_employee_node_binding` 逐字对齐：
+ * `(node_id, employee_id, COALESCE(clone_id::text,''))` 是**表达式**唯一索引，
+ * 所以第三个元素要写成带括号的表达式，否则 PG 找不到可用的仲裁索引。
+ *
+ * 冲突不动身份列（id / node_id / employee_id / clone_id）—— 只覆盖快照列，
+ * 与 ADR-026 同口径：id 不变，且并发下不会把别人刚改过的绑定身份盖回去。
+ * 跨 run 并发 start 同一绑定时因此不再有 23505 逃逸（回归见
+ * `test/orchestration-lock-order` 的 B 组）。
+ */
+const UPSERT_EMPLOYEE_NODE_BINDING_SQL = `
+  INSERT INTO "employee_node"
+    ("node_id","employee_id","clone_id","owner_user_id","grant_snapshot",
+     "policy_version","manager_employee_id","human_owner_user_id")
+  VALUES ($1::uuid,$2::uuid,$3::uuid,$4::int,$5::jsonb,$6,$7::uuid,$8::int)
+  ON CONFLICT ("node_id","employee_id", (COALESCE("clone_id"::text, '')))
+  DO UPDATE SET
+    "owner_user_id" = EXCLUDED."owner_user_id",
+    "grant_snapshot" = EXCLUDED."grant_snapshot",
+    "policy_version" = EXCLUDED."policy_version",
+    "manager_employee_id" = EXCLUDED."manager_employee_id",
+    "human_owner_user_id" = EXCLUDED."human_owner_user_id"
+  RETURNING "id"
 `;
 
 /** recover 成功后把节点重新置为可派发；终态节点不被覆盖（fail-closed）。 */
@@ -416,42 +432,20 @@ export class NodeRuntimeService {
         });
       }
 
-      // ⑤ 事实行（与状态写同事务）。resume/recover/retry 可能复用既有
+      // ⑤ 事实行（与状态写同事务）。resume/recover/retry 会复用既有
       // (node_id, employee_id, coalesce(clone_id,'')) 绑定与 (node_run_id, attempt)
-      // 的 agent_run：存在则更新/复用，避免二次 insert 撞唯一索引。
-      const existingBinding = rowsOf(
-        await manager.query(SELECT_EMPLOYEE_NODE_BINDING_SQL, [
-          nodeRun.nodeId,
-          employeeId,
-          cloneId,
-        ]),
-      )[0];
-      const employeeNodePatch = {
-        ownerUserId: nodeRun.ownerUserId ?? null,
-        grantSnapshot: input.grantSnapshot ?? {},
+      // 的 agent_run：绑定走单条原子 upsert（冲突时只更新快照列、id 不变），
+      // agent_run 走条件更新，都不会二次 insert 撞唯一索引。
+      await manager.query(UPSERT_EMPLOYEE_NODE_BINDING_SQL, [
+        nodeRun.nodeId,
+        employeeId,
+        cloneId,
+        nodeRun.ownerUserId ?? null,
+        JSON.stringify(input.grantSnapshot ?? {}),
         policyVersion,
-        managerEmployeeId: asText(config.managerEmployeeId),
-        humanOwnerUserId: nodeRun.ownerUserId ?? null,
-      };
-      if (existingBinding?.id) {
-        // 谓词带上读取时刻确认过的身份列（node_id/employee_id），而不是只按 id
-        // 整行覆盖——ADR-026：无条件 id 写会把并发改过的绑定状态盖回去。
-        await this.repo(manager, EmployeeNode).update(
-          {
-            id: String(existingBinding.id),
-            nodeId: nodeRun.nodeId,
-            employeeId,
-          },
-          employeeNodePatch,
-        );
-      } else {
-        await manager.insert(EmployeeNode, {
-          nodeId: nodeRun.nodeId,
-          employeeId,
-          cloneId,
-          ...employeeNodePatch,
-        });
-      }
+        asText(config.managerEmployeeId),
+        nodeRun.ownerUserId ?? null,
+      ]);
 
       const existingAgentRun = await this.repo(manager, AgentRun).findOne({
         where: { nodeRunId, attempt: nodeRun.attempt },

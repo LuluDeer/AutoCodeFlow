@@ -187,6 +187,12 @@ export const router = createBrowserRouter(
           path: 'employee-quota-layers',
           element: <RequireAdmin>{gatedPage([], () => import('./pages/EmployeeQuotaLayersPage'))}</RequireAdmin>,
         },
+        // P3-C / D-39 成本可见：ADMIN-only 只读报表页。词条在独立单元 `costReport`，
+        // 由 gatedPage 与页面 chunk 合并装载（不占首屏 shell 单元）。
+        {
+          path: 'employee-cost-report',
+          element: <RequireAdmin>{gatedPage(['costReport'], () => import('./pages/EmployeeCostReportPage'))}</RequireAdmin>,
+        },
         { path: 'projects', element: gatedPage(['projects'], () => import('./pages/ProjectsPage')) },
         // P1-2：项目详情统计。置于静态 `projects` 之后；`projects/:id` 单段动态，
         // 与 `projects/me/roles`（两段）不冲突。

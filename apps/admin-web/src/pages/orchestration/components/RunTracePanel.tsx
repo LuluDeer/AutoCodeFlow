@@ -7,6 +7,7 @@ import { useT } from '../view';
 import { displayDuration, displayTime, isHandleableState } from '../view';
 import { RunStateLabel, SpanKindLabel } from './Labels';
 import NodeRunCreate from './NodeRunCreate';
+import RunActions from './RunActions';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, ErrorBlock, Skeleton } from './Ui';
 
@@ -25,6 +26,10 @@ interface RunTracePanelProps {
   highlightedNodeRunId?: string;
   /** 非根 node_run 建行成功后的读模型重拉（run 详情 / 节点实例列表）。 */
   onNodeRunCreated?: () => void;
+  /** run 级动作（pause/resume/cancel）成功后的读模型重拉；两个回调都给才渲染动作条。 */
+  onRunRefetch?: () => void;
+  /** run 级动作失败文案 → 页面顶部错误条（旧数据保持不变）。 */
+  onRunError?: (message: string) => void;
 }
 
 export default function RunTracePanel({
@@ -41,6 +46,8 @@ export default function RunTracePanel({
   onRetryTrace,
   highlightedNodeRunId,
   onNodeRunCreated,
+  onRunRefetch,
+  onRunError,
 }: RunTracePanelProps) {
   const t = useT();
 
@@ -95,6 +102,14 @@ export default function RunTracePanel({
               />
             ) : null}
           </div>
+          {onRunRefetch && onRunError ? (
+            <RunActions
+              runId={runDetail.id}
+              state={runDetail.state}
+              onRefetch={onRunRefetch}
+              onError={onRunError}
+            />
+          ) : null}
           <ul className="acf-orch-run-list">
             {nodeRuns.map((run) => (
               <li

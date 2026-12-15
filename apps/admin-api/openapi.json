@@ -8450,6 +8450,32 @@
         ],
         "type": "object"
       },
+      "EmployeeCostEventDayTotalDto": {
+        "properties": {
+          "count": {
+            "description": "当天事件条数",
+            "type": "number",
+            "x-i18n-en": "Number of events for the day"
+          },
+          "date": {
+            "description": "UTC 日键（YYYY-MM-DD）",
+            "example": "2026-12-14",
+            "type": "string",
+            "x-i18n-en": "UTC day key (YYYY-MM-DD)"
+          },
+          "totalRu": {
+            "description": "当天金额合计（RU）",
+            "type": "number",
+            "x-i18n-en": "Amount total for the day (RU)"
+          }
+        },
+        "required": [
+          "date",
+          "totalRu",
+          "count"
+        ],
+        "type": "object"
+      },
       "EmployeeCostEventDto": {
         "properties": {
           "amountRu": {
@@ -8489,6 +8515,108 @@
           "workItemId",
           "amountRu",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "EmployeeCostEventListDto": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeCostEventDto"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          },
+          "total": {
+            "description": "过滤条件下的总条数（与分页无关）",
+            "type": "number",
+            "x-i18n-en": "Total rows under the filter (independent of pagination)"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object"
+      },
+      "EmployeeCostEventScopeTotalDto": {
+        "properties": {
+          "count": {
+            "description": "该 scope 的事件条数",
+            "type": "number",
+            "x-i18n-en": "Number of events for this scope"
+          },
+          "scope": {
+            "enum": [
+              "work_item",
+              "run"
+            ],
+            "type": "string"
+          },
+          "totalRu": {
+            "description": "该 scope 的金额合计（RU）",
+            "type": "number",
+            "x-i18n-en": "Amount total for this scope (RU)"
+          }
+        },
+        "required": [
+          "scope",
+          "totalRu",
+          "count"
+        ],
+        "type": "object"
+      },
+      "EmployeeCostEventSummaryDto": {
+        "properties": {
+          "byDay": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeCostEventDayTotalDto"
+            },
+            "type": "array"
+          },
+          "byScope": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeCostEventScopeTotalDto"
+            },
+            "type": "array"
+          },
+          "count": {
+            "description": "过滤集合的事件条数",
+            "type": "number",
+            "x-i18n-en": "Number of events in the filtered set"
+          },
+          "from": {
+            "description": "实际生效窗口起点（含）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Effective window start (inclusive)"
+          },
+          "to": {
+            "description": "实际生效窗口终点（含）",
+            "format": "date-time",
+            "type": "string",
+            "x-i18n-en": "Effective window end (inclusive)"
+          },
+          "totalRu": {
+            "description": "过滤集合的金额合计（RU）",
+            "type": "number",
+            "x-i18n-en": "Amount total across the filtered set (RU)"
+          }
+        },
+        "required": [
+          "totalRu",
+          "count",
+          "byScope",
+          "byDay",
+          "from",
+          "to"
         ],
         "type": "object"
       },
@@ -31760,6 +31888,210 @@
         ],
         "x-i18n-en": {
           "summary": "Resume a clone"
+        }
+      }
+    },
+    "/employee-cost-events": {
+      "get": {
+        "operationId": "EmployeeCostEventController_list",
+        "parameters": [
+          {
+            "description": "记账层级（work_item / run）；缺省不过滤",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "work_item",
+                "run"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Ledger level (work_item / run); no filter when omitted"
+          },
+          {
+            "description": "该层级对象的 id（工作项 id 或 run id）；缺省不过滤",
+            "in": "query",
+            "name": "scopeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "ID of the object at that level (work item id or run id); no filter when omitted"
+          },
+          {
+            "description": "工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤",
+            "in": "query",
+            "name": "workItemId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Work item id (redundant column, only set on work_item events); no filter when omitted"
+          },
+          {
+            "description": "窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window start (ISO 8601 instant or YYYY-MM-DD, inclusive); defaults to 30 days before to"
+          },
+          {
+            "description": "窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window end (ISO 8601 instant or YYYY-MM-DD, inclusive; a date-only value falls on 23:59:59.999 of that day); defaults to now"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeCostEventListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "参数非法（VALIDATION_FAILED）：scope 非法、id 不是 UUID 形状、时间窗不可解析 / 起始晚于结束 / 跨度超过 366 天、分页越界",
+            "x-i18n-en": "Invalid parameters (VALIDATION_FAILED): invalid scope, non-UUID id shape, unparseable time window / from later than to / span over 366 days, out-of-range pagination"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "成本事件列表（scope / scopeId / workItemId / 时间窗 / 分页，只读）",
+        "tags": [
+          "EmployeeCostEvents"
+        ],
+        "x-i18n-en": {
+          "summary": "Cost event list (scope / scopeId / workItemId / time window / paginated, read-only)"
+        }
+      }
+    },
+    "/employee-cost-events/summary": {
+      "get": {
+        "operationId": "EmployeeCostEventController_summary",
+        "parameters": [
+          {
+            "description": "记账层级（work_item / run）；缺省不过滤",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "work_item",
+                "run"
+              ],
+              "type": "string"
+            },
+            "x-i18n-en": "Ledger level (work_item / run); no filter when omitted"
+          },
+          {
+            "description": "该层级对象的 id（工作项 id 或 run id）；缺省不过滤",
+            "in": "query",
+            "name": "scopeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "ID of the object at that level (work item id or run id); no filter when omitted"
+          },
+          {
+            "description": "工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤",
+            "in": "query",
+            "name": "workItemId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-i18n-en": "Work item id (redundant column, only set on work_item events); no filter when omitted"
+          },
+          {
+            "description": "窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window start (ISO 8601 instant or YYYY-MM-DD, inclusive); defaults to 30 days before to"
+          },
+          {
+            "description": "窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-i18n-en": "Window end (ISO 8601 instant or YYYY-MM-DD, inclusive; a date-only value falls on 23:59:59.999 of that day); defaults to now"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeCostEventSummaryDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "参数非法（VALIDATION_FAILED）：过滤参数非法（与列表同一套时间窗口径）",
+            "x-i18n-en": "Invalid parameters (VALIDATION_FAILED): invalid filter parameters (same time-window semantics as the list endpoint)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "成本事件汇总（总额 / 条数 / 按 scope / 按天，同一过滤条件下 SQL 聚合）",
+        "tags": [
+          "EmployeeCostEvents"
+        ],
+        "x-i18n-en": {
+          "summary": "Cost event summary (total / count / by scope / by day, aggregated in SQL under the same filter)"
         }
       }
     },

@@ -112,6 +112,12 @@ export const orchestrationApi = {
   /** run 级继续：服务端按 run 重开派发。 */
   resumeRun: (runId: string, payload: InterventionPayload): Promise<unknown> =>
     client.post(`/orchestration/runs/${encodeURIComponent(runId)}/resume`, payload),
+  /**
+   * run 级取消：全部在途节点置 cancelled、释放租约与预算切片（幂等）。
+   * 与节点级 cancel（nodeAction）分开：这里回收整个 run，不分叉、不按子树。
+   */
+  cancelRun: (runId: string, payload: InterventionPayload): Promise<unknown> =>
+    client.post(`/orchestration/runs/${encodeURIComponent(runId)}/cancel`, payload),
   /** 节点级动作；path 段与动作同名（pause|resume|retry|reassign|takeover|cancel）。 */
   nodeAction: (
     nodeRunId: string,

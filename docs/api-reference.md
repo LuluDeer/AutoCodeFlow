@@ -1660,7 +1660,7 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 470 个操作，覆盖 405 个路径。
+共 472 个操作，覆盖 407 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1819,6 +1819,8 @@ Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域
 | PATCH | `/employee-clones/{id}/autonomy` | 调整分身自主权（只能更紧） |
 | POST | `/employee-clones/{id}/pause` | 暂停分身（停止接新工作） |
 | POST | `/employee-clones/{id}/resume` | 恢复分身 |
+| GET | `/employee-cost-events` | 成本事件列表（scope / scopeId / workItemId / 时间窗 / 分页，只读） |
+| GET | `/employee-cost-events/summary` | 成本事件汇总（总额 / 条数 / 按 scope / 按天，同一过滤条件下 SQL 聚合） |
 | GET | `/employee-decisions` | 待裁决列表（可按员工/分身/状态过滤，分页） |
 | GET | `/employee-decisions/{id}` | 裁决详情（含 options / evidence / SLA） |
 | POST | `/employee-decisions/{id}/override` | 人工覆盖：旧裁决 superseded + 新行 decided_by=human |

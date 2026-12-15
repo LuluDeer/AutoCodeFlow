@@ -1,9 +1,10 @@
 /**
  * P4-C 干预动作矩阵与请求体构造（纯函数，无 React、无 client 静态依赖）。
  *
- * 矩阵是**用户可验收口径**：哪个状态允许哪几个动作，只看 node_run.state；
- * 服务端仍按 owner/manager/ADMIN 做细粒度授权，所以这里给出的是「可尝试」的
- * 动作集合，不是权限判定——真正的拒绝以 403/409 回到页面上，绝不在前端吞掉。
+ * 矩阵是**用户可验收口径**：节点级矩阵只看 node_run.state，run 级矩阵只看
+ * run.state（两者取值不同，别混用：paused 只存在于 run 侧）；服务端仍按
+ * owner/manager/ADMIN 做细粒度授权，所以这里给出的是「可尝试」的动作集合，
+ * 不是权限判定——真正的拒绝以 403/409 回到页面上，绝不在前端吞掉。
  *
  * 与后端 OrchestrationInterventionService 的对齐点（改动前先读它）：
  *  · pause 把该 node_run 落 blocked（run 落 paused）并释放其租约（不轮转新 token）；
@@ -56,6 +57,42 @@ export function actionsForState(state: string): readonly InterventionAction[] {
 
 export function isReassign(action: InterventionAction): boolean {
   return action === 'reassign';
+}
+
+/** run 级动作：只作用于整个 run，端点见 api.ts 的 pauseRun/resumeRun/cancelRun。 */
+export type RunAction = 'pause' | 'resume' | 'cancel';
+
+/**
+ * run.state → 允许的 run 级动作。键必须是 DDL `chk_orch_run_state`（迁移
+ * 1790000000244）的真实取值：created / running / paused / blocked / succeeded /
+ * failed / cancelled。
+ *
+ * 与后端 OrchestrationInterventionService 的对齐点（改动前先读它）：
+ *  · pause 对 **created/running** 开放——它把该 run 全部在途节点置 blocked 并释放
+ *    租约；`paused` 再暂停没有在途节点可停，`blocked` 的 run 同样没有，给按钮只会
+ *    让用户点出一个「200 但什么都没发生」；
+ *  · resume 对 **paused** 开放：非 paused 时服务端一律 409 ORCH_NODE_NOT_RUNNABLE
+ *    （reason=resume_not_paused），paused 但无 blocked 节点也是 409
+ *    （reason=resume_no_blocked_nodes）；
+ *  · cancel 对除终态外的状态开放（终态由服务端补一条幂等审计行，前端不给入口）；
+ *  · 未列出的状态（含 succeeded/failed/cancelled 等终态）一律只读。
+ */
+const RUN_ACTIONS_BY_STATE: Readonly<Record<string, readonly RunAction[]>> = {
+  created: ['pause', 'cancel'],
+  running: ['pause', 'cancel'],
+  paused: ['resume', 'cancel'],
+  blocked: ['cancel'],
+};
+
+/** 固定展示顺序：三个按钮始终渲染（不可用的置灰），顺序不随状态抖动。 */
+export const RUN_ACTION_ORDER: readonly RunAction[] = ['pause', 'resume', 'cancel'];
+
+export function runActionsForState(state: string): readonly RunAction[] {
+  return RUN_ACTIONS_BY_STATE[state] ?? [];
+}
+
+export function isRunActionAllowed(state: string, action: RunAction): boolean {
+  return runActionsForState(state).includes(action);
 }
 
 export interface InterventionForm {

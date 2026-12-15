@@ -501,6 +501,21 @@
       "file": "apps/admin-api/test/orchestration-sweep-concurrency/worker.cjs",
       "kind": "test-fixture",
       "reason": "并发压测的 OS 子进程侧脚本：pg 直连同一独立 schema 参与并发 sweep/cancel，仅读写本方测试行，不触碰生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-lock-order/lock-order.helper.ts",
+      "kind": "test-fixture",
+      "reason": "锁序并发压测共用夹具：独立 schema 自建 DataSource 供真 OS 子进程连库，只造/清本方编排、租约与预算行，断言只比状态与死锁码，不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-lock-order/worker.cjs",
+      "kind": "test-fixture",
+      "reason": "锁序压测的 OS 子进程侧脚本：pg 直连同一独立 schema 并发触发 resume/pause/start，仅读写本方测试行，不触碰生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/budget/__tests__/employee-cost-event.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "成本事件只读报表真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee_cost_event 行，断言过滤与聚合口径，不写生产表、不依赖会话时区"
     }
   ]
 }

@@ -1,8 +1,12 @@
 /**
  * P4-C run 深链页：人工接管入口骨架的落地位置（?nodeRunId=<id> 高亮）。
- * 只展示 GET /orchestration-runs/:id 与 /trace 的只读结果；不调用 pause/retry/takeover。
+ * 读面来自 GET /orchestration-runs/:id 与 /trace；写面只有 run 级动作条
+ * （pause/resume/cancel，按 run.state 门控，见 components/RunActions）。
+ *
+ * 失败语义与详情页同口径：动作失败只落到顶部错误条（role=alert），已渲染的
+ * run/trace 一律不动；成功则由服务端 2xx 触发重拉，不做乐观更新。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type {
   RunDto,
@@ -24,6 +28,14 @@ export default function OrchestrationRunPage() {
   const [spans, setSpans] = useState<TraceSpan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
+  /** run 级动作失败文案：只驱动顶部错误条，不参与任何读模型（旧数据保留）。 */
+  const [actionError, setActionError] = useState<string | null>(null);
+  /** 错误条落点：确认框失败后关闭，焦点必须有去处，否则键盘位置掉到 BODY。 */
+  const bannerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (actionError) bannerRef.current?.focus();
+  }, [actionError]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -73,6 +85,26 @@ export default function OrchestrationRunPage() {
         </div>
       </header>
 
+      {actionError ? (
+        <div
+          ref={bannerRef}
+          tabIndex={-1}
+          className="acf-orch-banner"
+          role="alert"
+          data-testid="orch-action-error"
+        >
+          <span className="acf-orch-banner__text">{actionError}</span>
+          <button
+            type="button"
+            className="acf-btn acf-btn--link"
+            data-testid="orch-action-error-dismiss"
+            onClick={() => setActionError(null)}
+          >
+            {t('orch.intervention.error.dismiss')}
+          </button>
+        </div>
+      ) : null}
+
       {error ? (
         <ErrorBlock
           testId="orch-run-error"
@@ -84,19 +116,21 @@ export default function OrchestrationRunPage() {
           onRetry={() => void load()}
           retryLabel={t('orch.refresh')}
         />
-      ) : loading ? (
+      ) : loading && run === null ? (
         <Skeleton rows={4} />
-      ) : (
+      ) : run ? (
         <RunTracePanel
           runs={runRow ? [runRow] : []}
-          selectedRunId={run?.id}
+          selectedRunId={run.id}
           onSelectRun={() => undefined}
           runDetail={run}
           spans={spans}
           highlightedNodeRunId={highlightedNodeRunId}
           onNodeRunCreated={() => void load()}
+          onRunRefetch={() => void load()}
+          onRunError={setActionError}
         />
-      )}
+      ) : null}
     </div>
   );
 }

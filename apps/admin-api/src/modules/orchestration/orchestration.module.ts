@@ -1,6 +1,8 @@
-import { Module } from "@nestjs/common";
+import { Module, type OnModuleInit } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
+import { AgentModule } from "../agent/agent.module";
+import { AgentSessionService } from "../agent/runtime/agent-session.service";
 import { AgentCheckpointService } from "./checkpoint/agent-checkpoint.service";
 import { OrchestrationBrainDecisionAdapter } from "./adapters/orchestration-brain-decision.adapter";
 import { CheckpointController } from "./checkpoint/checkpoint.controller";
@@ -30,6 +32,10 @@ import { OrchestrationService } from "./orchestration.service";
 import { OrchestrationBudgetReclaimSweepService } from "./sweep/orchestration-budget-reclaim-sweep.service";
 import { OrchestrationDispatchController } from "./sweep/orchestration-dispatch.controller";
 import { OrchestrationSweepController } from "./sweep/orchestration-sweep.controller";
+import { ORCH_NODE_TRANSPORT } from "./dispatch/orchestration-dispatch.port";
+import { AgentNodeCompletionService } from "./transport/agent-node-completion.service";
+import { OrchestrationNodeReconcilerService } from "./transport/orchestration-node-reconciler.service";
+import { OrchestrationNodeTransportAdapter } from "./transport/orchestration-node-transport.adapter";
 
 /**
  * P4-A · 显式编排图/边/运行/检查点/trace 独立模块。
@@ -43,6 +49,10 @@ import { OrchestrationSweepController } from "./sweep/orchestration-sweep.contro
 @Module({
   imports: [
     EmployeeModule,
+    // P4-D：端口实现要 `AgentSessionService` / `AgentEventStreamService` /
+    // `EmployeeThreadService`。**方向只能是这样**：编排依赖 Agent，
+    // 绝不反过来（AgentModule 头注的单向依赖纪律）。
+    AgentModule,
     TypeOrmModule.forFeature([
       OrchestrationGraph,
       OrchestrationNode,
@@ -80,6 +90,14 @@ import { OrchestrationSweepController } from "./sweep/orchestration-sweep.contro
       provide: ORCH_BRAIN_DECISION_PORT,
       useExisting: OrchestrationBrainDecisionAdapter,
     },
+    // P4-D：agent 节点真传输（端口实现 + 完成回写 + 对账 reconciler）。
+    AgentNodeCompletionService,
+    OrchestrationNodeTransportAdapter,
+    OrchestrationNodeReconcilerService,
+    {
+      provide: ORCH_NODE_TRANSPORT,
+      useExisting: OrchestrationNodeTransportAdapter,
+    },
   ],
   exports: [
     OrchestrationService,
@@ -87,6 +105,29 @@ import { OrchestrationSweepController } from "./sweep/orchestration-sweep.contro
     NodeRuntimeService,
     OrchestrationJoinService,
     OrchestrationInterventionService,
+    AgentNodeCompletionService,
   ],
 })
-export class OrchestrationModule {}
+export class OrchestrationModule implements OnModuleInit {
+  constructor(
+    private readonly sessions: AgentSessionService,
+    private readonly completion: AgentNodeCompletionService,
+  ) {}
+
+  /**
+   * P4-D：把节点完成旁路**反向注册**给 `AgentSessionService`。
+   *
+   * 为什么是反向注册（与本仓 `attachVerificationSettle` / `attachApprovalWakeupProbe`
+   * 同款）：AgentSessionService 不能注入编排侧类型（会成环）。钩子只在
+   * `markWaiting` / `finish` 的条件写**命中之后**调用，会话侧因此不需要知道
+   * 编排存在；反过来，钩子缺席（只装 AgentModule 的进程）时行为完全不变。
+   */
+  onModuleInit(): void {
+    this.sessions.attachNodeCompletionHook(async ({ sessionId, status }) => {
+      await this.completion.reconcileBySession(
+        sessionId,
+        `session_lifecycle:${status}`,
+      );
+    });
+  }
+}
