@@ -279,7 +279,7 @@ function QuotaCollection({
         />
       )}
       <div
-        style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}
+        style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 16 }}
         data-testid="quota-pagination"
       >
         <Typography.Text type="secondary" style={{ marginRight: 12 }}>
@@ -352,6 +352,7 @@ function QuotaEditor({
         <Form.Item
           name="dailyRuns"
           label={t('quotaLayers.field.dailyRuns')}
+          dependencies={['monthlyRuns']}
           rules={[{ validator: validators.validateDaily }]}
         >
           <InputNumber min={1} precision={0} style={{ width: '100%' }} data-testid="quota-form-dailyRuns" />
@@ -359,6 +360,7 @@ function QuotaEditor({
         <Form.Item
           name="monthlyRuns"
           label={t('quotaLayers.field.monthlyRuns')}
+          dependencies={['dailyRuns']}
           rules={[{ validator: validators.validateMonthly }]}
         >
           <InputNumber min={1} precision={0} style={{ width: '100%' }} data-testid="quota-form-monthlyRuns" />

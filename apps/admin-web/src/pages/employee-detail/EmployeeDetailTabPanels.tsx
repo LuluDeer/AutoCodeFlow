@@ -36,6 +36,7 @@ export interface EmployeeOverviewTabProps {
   capabilities: Capability[];
   capabilitiesLoadError: unknown;
   versionSaving: boolean;
+  versionCreating: boolean;
   publishing: boolean;
   onVersionSave: (payload: UpdateVersionPayload) => Promise<void>;
   onPublish: (version: EmployeeVersion) => void;
@@ -56,6 +57,7 @@ export function EmployeeOverviewTab({
   capabilities,
   capabilitiesLoadError,
   versionSaving,
+  versionCreating,
   publishing,
   onVersionSave,
   onPublish,
@@ -82,6 +84,7 @@ export function EmployeeOverviewTab({
           loading={loading}
           loadError={loadError}
           disabledCreate={archived}
+          creating={versionCreating}
           onSelect={onSelectVersion}
           onCreate={onCreateVersion}
           onRetry={onRetry}

@@ -104,6 +104,10 @@ export default function Wizard() {
   // R5-T1：本向导将保存的监听地址——探针、finish() 与完成页摘要共用同一真源。
   // 首次安装读不到配置时 wizardBindHost 回落 0.0.0.0，行为与原先一致。
   const bindHost = wizardBindHost(wizardCfg?.executorHost);
+  // 旧版 preload / 浏览器降级可能未暴露 testConnection 通道：缺桥时不发起调用，
+  // 按钮同步禁用并给「不支持」提示，避免把 TypeError 包装成一条连接失败。
+  const testConnectionReady =
+    typeof (window as unknown as { electronAPI?: { testConnection?: unknown } }).electronAPI?.testConnection === 'function';
   const wizardRef = useRef<HTMLElement>(null);
   const prevStepRef = useRef(step);
   // 跳过可能早于预填完成（用户一进来就点）：把同一个读取 Promise 留给
@@ -126,7 +130,10 @@ export default function Wizard() {
   }
 
   async function testConnection() {
-    if (!form.adminApiUrl) return;
+    // 按钮虽按 testing 禁用，但输入框 Enter 仍可直达本函数；在飞期间再次进入
+    // 会并发两趟 IPC 并互相覆盖结果，这里同 finally 复位口径拦住重入。
+    // 缺桥（旧 preload / 浏览器降级）同样直接返回：不抛 TypeError，也不误报连接失败。
+    if (testing || !form.adminApiUrl || !testConnectionReady) return;
     setTesting(true);
     setTestResult(null);
     try {
@@ -332,6 +339,7 @@ export default function Wizard() {
             url={form.adminApiUrl}
             onUrlChange={(v) => set('adminApiUrl', v)}
             testing={testing}
+            testReady={testConnectionReady}
             testResult={testResult}
             onTest={testConnection}
             onBack={() => setStep(1)}
@@ -453,11 +461,13 @@ function StepWelcome({ onNext, onSkip, skipping, error, configured }: {
 }
 
 function StepConnect({
-  url, onUrlChange, testing, testResult, onTest, onBack, onNext,
+  url, onUrlChange, testing, testReady, testResult, onTest, onBack, onNext,
 }: {
   url: string;
   onUrlChange: (v: string) => void;
   testing: boolean;
+  /** testConnection 通道是否可用（旧 preload / 浏览器降级为 false）。 */
+  testReady: boolean;
   testResult: { ok: boolean; message: string } | null;
   onTest: () => void;
   onBack: () => void;
@@ -525,7 +535,7 @@ function StepConnect({
       <div className="wizard-subtitle">{t('wizard.connect.subtitle')}</div>
       <div className="wizard-body">
         <div className="field">
-          <label className="label">{t('wizard.connect.urlLabel')}</label>
+          <label className="label" htmlFor="wizard-admin-url">{t('wizard.connect.urlLabel')}</label>
           <div className="input-group">
             <input
               ref={urlRef}
@@ -546,7 +556,12 @@ function StepConnect({
               onBlur={() => { if (url.trim() !== '') validateUrl(false); }}
               onKeyDown={(e) => e.key === 'Enter' && url && handleTest()}
             />
-            <button className="btn wizard-inline-button" onClick={handleTest} disabled={!url || testing}>
+            <button
+              className="btn wizard-inline-button"
+              onClick={handleTest}
+              disabled={!url || testing || !testReady}
+              title={!testReady ? t('cfg.gen.unsupported') : undefined}
+            >
               {testing ? t('wizard.connect.testing') : t('wizard.connect.test')}
             </button>
           </div>
@@ -582,7 +597,7 @@ function StepConnect({
             <div className="test-result fail" role="alert">
               <Icon name="warning" className="icon-xs" /> {t('wizard.connect.skipWarning')}
               {' '}{lt('localWb3.wizardFix.skipWarningHint')}
-              <button type="button" className="btn btn-sm" onClick={onTest} disabled={!url || testing}>{t('wizard.connect.retryTest')}</button>
+              <button type="button" className="btn btn-sm" onClick={onTest} disabled={!url || testing || !testReady}>{t('wizard.connect.retryTest')}</button>
             </div>
           )}
         </div>
@@ -679,6 +694,12 @@ function StepExecutor({
       nameRef.current?.focus();
       return;
     }
+    // 端口探针在飞：结论未落地前不放行——否则探针稍后回报不可用，用户已经
+    // 离开本步，端口闸门被绕过。探针 reject 会在 finally 复位 checkingPort。
+    if (checkingPort) {
+      portRef.current?.focus();
+      return;
+    }
     if (!canNext) {
       portRef.current?.focus();
       return;
@@ -752,7 +773,7 @@ function StepExecutor({
       <div className="wizard-subtitle">{t('wizard.machine.subtitle')}</div>
       <div className="wizard-body">
         <div className="field">
-          <label className="label">{t('wizard.machine.nameLabel')}</label>
+          <label className="label" htmlFor="wizard-executor-name">{t('wizard.machine.nameLabel')}</label>
           <input
             ref={nameRef}
             id="wizard-executor-name"
@@ -775,7 +796,7 @@ function StepExecutor({
         </div>
 
         <div className="field">
-          <label className="label">{t('wizard.machine.portLabel')}</label>
+          <label className="label" htmlFor="wizard-executor-port">{t('wizard.machine.portLabel')}</label>
           <div className="input-group">
             <input
               ref={portRef}
@@ -831,7 +852,7 @@ function StepExecutor({
         </div>
 
         <div className="field">
-          <label className="label">
+          <label className="label" htmlFor="wizard-executor-public">
             {form.pullMode ? lt('localWb3.wizardFix.publicLabelPull') : t('wizard.machine.publicLabel')}
           </label>
           {localIPs.length > 0 && (

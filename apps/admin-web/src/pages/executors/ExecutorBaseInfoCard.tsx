@@ -93,7 +93,7 @@ export default function ExecutorBaseInfoCard({
         </Space>
       </Descriptions.Item>
       <Descriptions.Item label={t('executorDetail.field.group')}>{executor.groupName || '—'}</Descriptions.Item>
-      <Descriptions.Item label={t('executorDetail.field.tags')}>{executor.tags?.join(', ') || '—'}</Descriptions.Item>
+      <Descriptions.Item label={t('executorDetail.field.tags')}><Text style={{ wordBreak: 'break-all' }}>{executor.tags?.join(', ') || '—'}</Text></Descriptions.Item>
       <Descriptions.Item label={t('executorDetail.field.maxConcurrent')}>{executor.maxConcurrentTasks ?? t('executorDetail.unlimited')}</Descriptions.Item>
       {/* S4-C4（沙箱姿态在控制面可见）：那台机器上的 TASK_SANDBOX 到底开没开。
           此前只能 SSH 上机看环境变量——「默认关」是运维的显式取舍还是疏忽，
@@ -152,7 +152,7 @@ export default function ExecutorBaseInfoCard({
           xs 单列超出列数（命中 rc Descriptions「Sum of column span not match
           column」告警）；filled 在 xs/sm/md 均与原渲染产物一致（md 下与
           心跳项同行 1+2 填满、sm/xs 独占整行）。 */}
-      <Descriptions.Item label={t('executorDetail.field.description')} span="filled">{executor.description || '—'}</Descriptions.Item>
+      <Descriptions.Item label={t('executorDetail.field.description')} span="filled"><Text style={{ wordBreak: 'break-all' }}>{executor.description || '—'}</Text></Descriptions.Item>
       <Descriptions.Item label={t('executorDetail.field.runningExecutions')}>
         {reportedIds === undefined || reportedIds === null ? (
           <Tooltip title={t('executorDetail.running.notReportedTip')}>

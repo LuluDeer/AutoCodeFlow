@@ -38,6 +38,7 @@ import {
   type CostFilterDraft,
   validateDraftWindow,
 } from './cost-report/costReportFormat';
+import { useIsMobile } from '../hooks/useIsMobile';
 import type { operations } from '../types/generated/api-types';
 import { message } from '../utils/toast';
 
@@ -45,6 +46,7 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 
 export default function EmployeeCostReportPage() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
 
   const [draft, setDraft] = useState<CostFilterDraft>(EMPTY_FILTER_DRAFT);
   // 已生效的参数与草稿解耦：输入变化不触发请求，只有「查询 / 重置 / 翻页」推进它。
@@ -176,10 +178,10 @@ export default function EmployeeCostReportPage() {
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <CostSummaryCards summary={summary} />
             <Space align="start" wrap size={16} style={{ width: '100%' }}>
-              <div style={{ minWidth: 320 }} data-testid="cost-by-scope">
+              <div style={{ minWidth: isMobile ? 0 : 320 }} data-testid="cost-by-scope">
                 <CostScopeTable rows={summary.byScope} />
               </div>
-              <div style={{ flex: 1, minWidth: 360 }} data-testid="cost-by-day">
+              <div style={{ flex: 1, minWidth: isMobile ? 0 : 360 }} data-testid="cost-by-day">
                 <CostDayTrend rows={summary.byDay} />
               </div>
             </Space>
@@ -196,7 +198,7 @@ export default function EmployeeCostReportPage() {
           <>
             <CostEventTable rows={rows} loading={loading} emptyNode={emptyNode} />
             <div
-              style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}
+              style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 16 }}
               data-testid="cost-pagination"
             >
               <Typography.Text type="secondary" style={{ marginRight: 12 }}>

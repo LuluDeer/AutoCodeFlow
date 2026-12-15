@@ -46,7 +46,7 @@ export function buildDiffColumns(t: TFunction, colorSuccess: string): ColumnsTyp
       title: t('taskDetail.version.diff.key'),
       dataIndex: 'key',
       width: 170,
-      render: (k: string) => <Text code style={{ fontSize: 13 }}>{k}</Text>,
+      render: (k: string) => <Text code style={{ fontSize: 13, wordBreak: 'break-all' }}>{k}</Text>,
     },
     {
       title: t('taskDetail.version.diff.old'),

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -67,6 +67,9 @@ export default function TemplateImportModal({
   const [conflicts, setConflicts] = useState<TemplateImportConflict[]>([]);
   const [acknowledged, setAcknowledged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // FORM-IDEM：同步 ref 锁——提交按钮 loading 不阻断同一帧双击，state 判定在
+  // 请求在途窗口会放行第二次导入（与 TemplateUseDialog 的 submittingRef 同纪律）。
+  const submittingRef = useRef(false);
   const [importedName, setImportedName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -85,6 +88,13 @@ export default function TemplateImportModal({
 
   const readFile = async (file: File): Promise<void> => {
     setFileName(file.name);
+    // 换一份新清单必须回到输入态：否则上一次解析出的 payload / 冲突预览 / 成功
+    // 结果会残留在复核态，用户看到旧模板摘要却以为已加载新文件。
+    setIssues([]);
+    setPayload(null);
+    setConflicts([]);
+    setAcknowledged(false);
+    setImportedName(null);
     try {
       setText(await file.text());
     } catch {
@@ -115,7 +125,8 @@ export default function TemplateImportModal({
   };
 
   const handleSubmit = async (): Promise<void> => {
-    if (!payload || submitting) return;
+    if (!payload || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const created = await taskTemplatesApi.importTemplate(
@@ -126,6 +137,7 @@ export default function TemplateImportModal({
     } catch (err: unknown) {
       showApiError(err, t('templateImport.submitFail'));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

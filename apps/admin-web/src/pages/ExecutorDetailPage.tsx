@@ -316,7 +316,8 @@ export default function ExecutorDetailPage() {
         title: t('executorDetail.rotate.newTokenTitle'),
         content: (
           <Space>
-            <Text code copyable={{ text: res.token }}>{res.token}</Text>
+            {/* 明文 Token 一次性回显：展示截断到前缀防长串撑破弹窗，复制按钮仍带全量值（与列表批量轮换结果弹窗同口径） */}
+            <Text code copyable={{ text: res.token }} style={{ fontSize: 12 }}>{res.token.length > 8 ? `${res.token.slice(0, 8)}…` : res.token}</Text>
           </Space>
         ),
       });

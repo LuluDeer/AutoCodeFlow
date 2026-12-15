@@ -265,8 +265,10 @@ export default function ExecutorListPage() {
   // 给出重试入口。
   const { data: groups, error: groupsError, refetch: refetchGroups, isFetching: groupsFetching } = useExecutorGroups();
   const [installCmd, setInstallCmd] = useState<{ cmd: string } | null>(null);
+  const [cmdLoading, setCmdLoading] = useState(false);
 
   const fetchInstallCmd = async () => {
+    setCmdLoading(true);
     try {
       const res = await client.get<{ cmd: string }>('/executors/install-cmd');
       setInstallCmd(res);
@@ -280,6 +282,8 @@ export default function ExecutorListPage() {
         title: t('execList.installCmdFail.title'),
         content: installCmdFailureContent(err, t),
       });
+    } finally {
+      setCmdLoading(false);
     }
   };
 
@@ -541,7 +545,7 @@ export default function ExecutorListPage() {
             )}
             {isAdmin && (
               <Tooltip title={t('execList.quickAdd.tip')}>
-                <Button icon={<PlusCircleOutlined />} type="primary" onClick={fetchInstallCmd}>
+                <Button icon={<PlusCircleOutlined />} type="primary" loading={cmdLoading} disabled={cmdLoading} onClick={fetchInstallCmd}>
                   {t('execList.quickAdd')}
                 </Button>
               </Tooltip>

@@ -170,7 +170,15 @@ export default function EmployeeSessionArchivesPanel({ employeeId }: { employeeI
       );
     }
     return (
-      <pre data-testid="archive-detail-summary" style={{ whiteSpace: 'pre-wrap', margin: 0 }}>
+      <pre
+        data-testid="archive-detail-summary"
+        style={{
+          whiteSpace: 'pre-wrap',
+          margin: 0,
+          wordBreak: 'break-word',
+          overflowWrap: 'break-word',
+        }}
+      >
         {detail?.summary ?? ''}
       </pre>
     );

@@ -662,7 +662,7 @@ export default function InboxPage() {
         onCancel={() => setRejectTarget(null)}
         onOk={() => void confirmReject()}
       >
-        <Paragraph style={{ marginTop: 8 }}>
+        <Paragraph style={{ marginTop: 8, wordBreak: 'break-word' }}>
           {rejectTarget ? rejectTarget.title : ''}
         </Paragraph>
         <Input.TextArea

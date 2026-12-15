@@ -1,0 +1,9 @@
+/* 配置页本地布局兜底（仅 ConfigPage 挂载的 .cfg-nav 使用，不影响其它页面）。
+ * 窄且矮的窗口里，左栏「搜索 + 分组导航」内容若超出视口高度，允许纵向滚动，
+ * 避免末项被 .cfg-layout 的 overflow:hidden 裁掉、鼠标与键盘都不可达。
+ * 同 specificity 下置于 config-v5.css 之后；选择器加 .cfg-layout 前缀保证覆写稳定。
+ */
+.cfg-layout .cfg-nav {
+  min-height: 0;
+  overflow-y: auto;
+}

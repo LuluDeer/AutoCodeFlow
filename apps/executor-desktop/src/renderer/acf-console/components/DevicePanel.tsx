@@ -45,6 +45,7 @@ function bindingLabel(status: AcfBindingStatusToken): string {
 function bindingControl(
   item: DeviceView,
   busy: boolean,
+  anyBusy: boolean,
   onRequestBinding: (item: DeviceView) => void,
 ): React.JSX.Element | null {
   if (item.source !== 'direct') return null;
@@ -58,7 +59,8 @@ function bindingControl(
     <button
       type="button"
       className="acfc-btn"
-      disabled={busy}
+      // 全局忙锁：任一正在提交时，其余行的入口一并禁用，避免点击被静默丢弃。
+      disabled={anyBusy}
       onClick={() => onRequestBinding(item)}
     >
       {busy ? t('acfConsole.loading') : dt('device.action.requestBinding')}
@@ -93,6 +95,7 @@ export function DevicePanelView({
             const status = executorStatusToken(item.status);
             const key = `device:binding:${item.id}`;
             const busy = rowBusy === key;
+            const anyBusy = Boolean(rowBusy);
             return (
               <li className="acfc-row acfc-row-compact acfc-device-row" key={item.id}>
                 <div className="acfc-row-main">
@@ -112,7 +115,7 @@ export function DevicePanelView({
                   <button type="button" className="acfc-btn" onClick={() => requestTabSwitch('apps')}>
                     {dt('device.action.manageApps')}
                   </button>
-                  {bindingControl(item, busy, onRequestBinding)}
+                  {bindingControl(item, busy, anyBusy, onRequestBinding)}
                 </div>
                 <ErrorBar message={rowErrors[key] ?? null} onRetry={() => onRetryRow(key)} />
               </li>

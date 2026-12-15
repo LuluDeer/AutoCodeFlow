@@ -32,6 +32,9 @@ export interface WorkbenchLandingProps {
   busy: boolean;
   error: string | null;
   onDismissError: () => void;
+  /** 选中会话详情加载失败（getSession 失败）；与 actionError 不同源，独立提示 + 重试。可省略。 */
+  detailError?: string | null;
+  onRetryDetail?: () => void;
   /**
    * 与 error 配对的结构化缺项（缺工作区 / 缺模型）。非空时错误条为每一项渲染可点击的下一步，
    * 而不是只有一句话 + 关闭；为空时保持纯文案错误条。可省略，旧调用方无需改动。
@@ -61,6 +64,8 @@ export default function WorkbenchLanding({
   busy,
   error,
   onDismissError,
+  detailError = null,
+  onRetryDetail,
   missingItems = EMPTY_MISSING,
   onStart,
   models,
@@ -195,6 +200,21 @@ export default function WorkbenchLanding({
           ) : null}
           <button type="button" className="btn btn-xs btn-outline" onClick={onDismissError}>{t('localWb.action.dismiss')}</button>
         </div>
+      ) : null}
+
+      {detailError ? (
+        <article className="wb-notice is-warn" role="alert">
+          <Icon name="clock" className="wb-notice-icon" />
+          <div className="wb-notice-body">
+            <strong>{lt('localWb4.notice.detail')}</strong>
+            <p>{detailError}</p>
+          </div>
+          {onRetryDetail ? (
+            <button type="button" className="btn btn-sm btn-outline" onClick={onRetryDetail}>
+              {t('localWb.action.retry')}
+            </button>
+          ) : null}
+        </article>
       ) : null}
 
       <div className="wb-start-box">

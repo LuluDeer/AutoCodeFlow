@@ -79,6 +79,7 @@ export default function ExecutionLogToolbar({
       <Button
         size="small"
         icon={<CopyOutlined />}
+        disabled={!displayLogs}
         onClick={async () => {
           const ok = await copyText(displayLogs);
           if (ok) message.success(t('execDetail.log.copied'));
@@ -90,6 +91,7 @@ export default function ExecutionLogToolbar({
       <Button
         size="small"
         icon={<DownloadOutlined />}
+        disabled={!displayLogs}
         onClick={() => {
           const blob = new Blob([displayLogs], { type: 'text/plain;charset=utf-8' });
           const url = URL.createObjectURL(blob);

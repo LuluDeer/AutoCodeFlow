@@ -453,6 +453,7 @@ export default function AuditLogPage() {
         />
         <Input
           placeholder={t('audit.filter.operator')}
+          aria-label={t('audit.filter.operator')}
           value={pending.username}
           onChange={(e) => setPending((p) => ({ ...p, username: e.target.value }))}
           onPressEnter={handleSearch}
@@ -470,6 +471,7 @@ export default function AuditLogPage() {
           options={buildResourceOptions(t)}
           virtual={false}
           placeholder={t('audit.filter.resourceType')}
+          aria-label={t('audit.filter.resourceType')}
           style={{ width: 160 }}
           allowClear
           notFoundContent={null}
@@ -477,6 +479,7 @@ export default function AuditLogPage() {
         {/* AUTH-05: resourceId 精确筛选（与资源类型组合） */}
         <Input
           placeholder={t('audit.filter.resourceId')}
+          aria-label={t('audit.filter.resourceId')}
           value={pending.resourceId}
           onChange={(e) => setPending((p) => ({ ...p, resourceId: e.target.value }))}
           onPressEnter={handleSearch}
@@ -486,6 +489,7 @@ export default function AuditLogPage() {
         {/* result 筛选（成功/失败），列表与 CSV 导出同滤 */}
         <Select
           placeholder={t('audit.filter.result')}
+          aria-label={t('audit.filter.result')}
           value={pending.result || undefined}
           onChange={(v) => setPending((p) => ({ ...p, result: v ?? '' }))}
           allowClear

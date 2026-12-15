@@ -41,6 +41,7 @@ import { useAllTasksForNames, useApplicationsList, useArtifactsIndex } from '../
 import { artifactsApi, type ArtifactRow } from '../api/artifacts';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useDebounce } from '../hooks/useDebounce';
 import { useListTableCompact } from './task-list/useListTableCompact';
 import { formatArtifactSize } from '../utils/artifactSize';
 import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
@@ -631,9 +632,12 @@ export default function ArtifactsPage() {
   const [from, setFrom] = useState(initialRange.from);
   const [to, setTo] = useState(initialRange.to);
   const [ext, setExt] = useState(sanitizeArtifactExt(searchParams.get('ext')));
+  // 文件名关键字防抖：输入框即时回显 q，列表查询跟随 debounced 值，
+  // 避免每击键向后端索引表打一发请求（与 TaskListPage/ProjectsPage 同口径）。
+  const debouncedQ = useDebounce(q);
 
   useUrlStateSync(
-    { page, pageSize, applicationId, taskId, q, from, to, ext },
+    { page, pageSize, applicationId, taskId, q: debouncedQ, from, to, ext },
     {
       page: 1,
       pageSize: DEFAULT_PAGE_SIZE,
@@ -663,7 +667,7 @@ export default function ArtifactsPage() {
     pageSize,
     applicationId: applicationId || undefined,
     taskId: taskId || undefined,
-    q: sanitizeArtifactQuery(q),
+    q: sanitizeArtifactQuery(debouncedQ),
     ...sanitizeArtifactDateRange(from, to),
     ext: sanitizeArtifactExt(ext),
   };

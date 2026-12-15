@@ -343,7 +343,8 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   const connectionPopoverRef = useRef<HTMLDivElement>(null);
   useFocusSessionRequest(c.selectedId, c.selectSession, onFocusSessionSeen);
   const selectSessionAndMark = useSelectSessionAndMark(c.selectSession, onFocusSessionSeen);
-  const pendingApprovalEntry = usePendingApprovalEntry(c.sessions, c.selectSession);
+  // 顶栏待审批铃铛是用户主动直达，选中即按 CR10-06 口径标记已读，避免角标停留到下次点行。
+  const pendingApprovalEntry = usePendingApprovalEntry(c.sessions, selectSessionAndMark);
   /** CR-03：状态筛选由本层持有，主区与左栏共用同一份「可见会话」判定（query 在 controller）。 */
   const [statusFilter, setStatusFilter] = useState<api.SessionStatusFilter>('all');
   const railVisibleSessions = api.filterSessionsByStatus(c.visibleSessions, statusFilter);
@@ -570,6 +571,8 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
               busy={c.busy}
               error={c.actionError}
               onDismissError={() => c.setActionError(null)}
+              detailError={c.detailError}
+              onRetryDetail={() => { if (c.selectedId) void c.loadDetail(c.selectedId); }}
               missingItems={c.actionMissing}
               onStart={(prompt) => void c.createFromPrompt(prompt)}
               models={c.models}

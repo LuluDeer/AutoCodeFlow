@@ -503,9 +503,20 @@ export default function ExecutorPackagesPage() {
   };
 
   const handleDelete = (id: string) => {
+    // 确认框里回显目标包名@版本，避免在长列表里误删相邻包（批量删除口径一致）。
+    const target = rows.find((r) => r.id === id);
     confirmModal.confirm({
       title: t('execPkg.deleteConfirm'),
-      content: t('execPkg.deleteConfirmDesc'),
+      content: target ? (
+        <Space orientation="vertical" size={8}>
+          <div>{t('execPkg.deleteConfirmDesc')}</div>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {`${target.name}@${target.version}`}
+          </Text>
+        </Space>
+      ) : (
+        t('execPkg.deleteConfirmDesc')
+      ),
       okText: t('execPkg.delete'), okType: 'danger', cancelText: t('execPkg.cancel'),
       // B-2：此前 onOk 仅 await deletePackage(id); load() 无 catch——失败零
       // 反馈（对照 handleStatusToggle 的 showApiError）。失败时 rethrow 让

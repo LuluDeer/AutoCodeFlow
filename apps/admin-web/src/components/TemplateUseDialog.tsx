@@ -61,14 +61,25 @@ export default function TemplateUseDialog({ template, onClose, onCreated }: Temp
   }, [manifestParams]);
   const useRawEditor = !!manifestParams && entries.length === 0;
 
-  useEffect(() => {
-    if (!template) return;
+  // destroyOnHidden + preserve=false：每次打开都重新挂载 Form，默认任务名/参数在
+  // 挂载期由 initialValues 带入。弹窗未连接时在 useEffect 里 setFieldsValue 会落空：
+  // 输入框内部态不同步，真实浏览器上可见空值（jsdom 按 React prop 直写 DOM，测不出）。
+  // 与 TemplateEditModal 同款初始化口径。
+  const paramDefaults = useMemo(() => {
     const defaults: Record<string, unknown> = {};
     for (const entry of entries) defaults[entry.name] = initialParamValue(entry.param, entry.type);
-    form.setFieldsValue({ name: defaultTaskName(template.name), params: defaults });
+    return defaults;
+  }, [entries]);
+  const initialValues: { name: string; params?: Record<string, unknown> } = template
+    ? { name: defaultTaskName(template.name), params: paramDefaults }
+    : { name: '', params: {} };
+
+  // 原始 JSON 编辑器的文本/错误随模板切换复位；表单默认值走上面的 initialValues。
+  useEffect(() => {
+    if (!template) return;
     setRawParams('{}');
     setRawError(null);
-  }, [template, entries, form]);
+  }, [template]);
 
   const close = () => {
     submittingRef.current = false;
@@ -159,7 +170,7 @@ export default function TemplateUseDialog({ template, onClose, onCreated }: Temp
           <Form.Item label={t('templates.useDialog.template', { name: template.name })}>
             <span />
           </Form.Item>
-          <Form form={form} layout="vertical" preserve={false}>
+          <Form form={form} layout="vertical" preserve={false} initialValues={initialValues}>
             <Form.Item
               name="name"
               label={t('templates.useDialog.name')}

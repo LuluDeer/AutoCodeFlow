@@ -3,6 +3,8 @@ import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 
 import type { CostDayTotal, CostScopeTotal, CostSummary } from '../../api/employee-cost-events';
+import { useIsMobile } from '../../hooks/useIsMobile';
+import { formatDateTime } from '../../utils/timeFormat';
 import { formatAmountRu, scopeTagColor } from './costReportFormat';
 
 /**
@@ -18,9 +20,12 @@ import { formatAmountRu, scopeTagColor } from './costReportFormat';
 /** 单条黄金口径：总额 / 条数 / 实际生效窗口。 */
 export function CostSummaryCards({ summary }: { summary: CostSummary }) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  // 窄屏（≤768）堆叠时收掉固定 minWidth，避免 320px 卡片把内容区顶出横滚；桌面侧排口径不变。
+  const wideCardMinWidth = isMobile ? 0 : 320;
   return (
     <Space wrap size={16} data-testid="cost-summary-cards">
-      <Card size="small" style={{ minWidth: 200 }}>
+      <Card size="small" style={{ minWidth: isMobile ? 150 : 200 }}>
         <Statistic
           title={t('costReport.summary.totalRu')}
           value={formatAmountRu(summary.totalRu)}
@@ -28,14 +33,14 @@ export function CostSummaryCards({ summary }: { summary: CostSummary }) {
           data-testid="cost-summary-total"
         />
       </Card>
-      <Card size="small" style={{ minWidth: 160 }}>
+      <Card size="small" style={{ minWidth: isMobile ? 120 : 160 }}>
         <Statistic
           title={t('costReport.summary.count')}
           value={summary.count}
           data-testid="cost-summary-count"
         />
       </Card>
-      <Card size="small" style={{ minWidth: 320 }}>
+      <Card size="small" style={{ minWidth: wideCardMinWidth }}>
         <Typography.Text type="secondary">
           {t('costReport.summary.byScope')}
         </Typography.Text>
@@ -60,9 +65,12 @@ export function CostSummaryCards({ summary }: { summary: CostSummary }) {
           )}
         </div>
       </Card>
-      <Card size="small" style={{ minWidth: 320 }}>
+      <Card size="small" style={{ minWidth: wideCardMinWidth }}>
         <Typography.Text type="secondary">
-          {t('costReport.summary.window', { from: summary.from, to: summary.to })}
+          {t('costReport.summary.window', {
+            from: formatDateTime(summary.from),
+            to: formatDateTime(summary.to),
+          })}
         </Typography.Text>
       </Card>
     </Space>

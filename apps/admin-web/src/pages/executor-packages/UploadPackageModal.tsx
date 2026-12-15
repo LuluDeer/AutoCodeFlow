@@ -178,7 +178,8 @@ export default function UploadPackageModal({
         <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
           <Space>
             <Button onClick={onClose}>{t('execPkg.cancel')}</Button>
-            <Button type="primary" htmlType="submit" loading={uploading}>{t('execPkg.upload.confirm')}</Button>
+            {/* 上传在途不仅转圈：显式 disabled，杜绝双击/回车二次提交同一文件 */}
+            <Button type="primary" htmlType="submit" loading={uploading} disabled={uploading}>{t('execPkg.upload.confirm')}</Button>
           </Space>
         </Form.Item>
       </Form>

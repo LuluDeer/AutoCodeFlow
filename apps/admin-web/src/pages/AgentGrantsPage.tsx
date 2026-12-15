@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Alert, Button, Empty, Result, Table, Typography } from 'antd';
+import { Alert, Button, Empty, Result, Space, Table } from 'antd';
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   agentApi,
@@ -34,14 +34,13 @@ import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useListTableCompact } from './task-list/useListTableCompact';
 import PageSkeleton from '../components/PageSkeleton';
+import PageHeader from '../components/PageHeader';
 import GrantKpiCards from './agent-grants/GrantKpiCards';
 import GrantFilters from './agent-grants/GrantFilters';
 import { buildGrantColumns } from './agent-grants/GrantColumns';
 import AgentGrantsMobileList from './agent-grants/AgentGrantsMobileList';
 import { normalizePolicyState, type PolicyState } from './agent-grants/shared';
 import '../i18n';
-
-const { Text } = Typography;
 
 export default function AgentGrantsPage() {
   const { t } = useTranslation();
@@ -182,31 +181,29 @@ export default function AgentGrantsPage() {
 
   return (
     <div className="cx-page">
-      <div
-        className="cx-toolbar"
-        style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
-      >
-        <div data-testid="grant-toolbar-desc">
-          <Text type="secondary">{t('agents.grantInventory.description')}</Text>
-        </div>
-        <div data-testid="grant-toolbar-actions" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <Button
-            icon={<DownloadOutlined />}
-            loading={exporting}
-            disabled={exporting}
-            onClick={() => void handleExport()}
-          >
-            {t('agents.grantInventory.exportCsv')}
-          </Button>
-          <Button
-            icon={<ReloadOutlined />}
-            loading={loading}
-            onClick={() => setReloadToken((n) => n + 1)}
-          >
-            {t('agents.grantInventory.refresh')}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title={t('nav.agentGrants')}
+        description={t('agents.grantInventory.description')}
+        extra={(
+          <Space wrap data-testid="grant-toolbar-actions">
+            <Button
+              icon={<DownloadOutlined />}
+              loading={exporting}
+              disabled={exporting}
+              onClick={() => void handleExport()}
+            >
+              {t('agents.grantInventory.exportCsv')}
+            </Button>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={loading}
+              onClick={() => setReloadToken((n) => n + 1)}
+            >
+              {t('agents.grantInventory.refresh')}
+            </Button>
+          </Space>
+        )}
+      />
 
       {(summary?.unknown ?? 0) > 0 && (
         <Alert

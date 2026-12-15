@@ -23,9 +23,10 @@ export function ExecutorTokenField({
 
   return (
     <div className="field">
-      <label className="label">{t('wizard.machine.tokenLabel')}</label>
+      <label className="label" htmlFor="wizard-executor-token">{t('wizard.machine.tokenLabel')}</label>
       <div className="input-group">
         <input
+          id="wizard-executor-token"
           aria-label={t('wizard.machine.tokenLabel')}
           className="input"
           type={showToken ? 'text' : 'password'}

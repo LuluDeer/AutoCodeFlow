@@ -113,14 +113,17 @@ function DeviceList({ devices, user }: { devices: ClientDevice[]; user: AuthUser
         />
       )}
       {devices.length > PAGE_SIZE && (
-        <Pagination
-          style={{ marginTop: 16, justifyContent: 'end' }}
-          current={page}
-          pageSize={PAGE_SIZE}
-          total={devices.length}
-          showSizeChanger={false}
-          onChange={setPage}
-        />
+        <div
+          style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 16 }}
+        >
+          <Pagination
+            current={page}
+            pageSize={PAGE_SIZE}
+            total={devices.length}
+            showSizeChanger={false}
+            onChange={setPage}
+          />
+        </div>
       )}
     </>
   );

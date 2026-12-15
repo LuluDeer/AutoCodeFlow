@@ -32,6 +32,8 @@ import {
   type TodaySummaryRecord,
 } from './status/status-helpers';
 import { useNowTicker } from '../time-tick';
+// 状态页局部可达性补丁（hero 动作区换行），仅作用于本页 .status-page 根。
+import './status/status-page-local.css';
 const locale = resolveRendererLocale(() => navigator.language);
 const t = createCfgTexts(locale);
 // R16 ST-07 / ST-10：i18n.ts 本轮由 C3 独占，这两条新增文案只在本地做双语
@@ -279,9 +281,10 @@ function LogFilesPanel() {
 
   // 打开日志文件失败（关联程序缺失/路径被拒）时给出反馈，而不是点击无反应
   function openFile(p: string) {
+    const openLogFile = window.electronAPI.openLogFile;
+    if (typeof openLogFile !== 'function') { setFileError(t('status.openFail')); return; }
     setFileError(null);
-    window.electronAPI
-      .openLogFile(p)
+    openLogFile(p)
       .then((r) => { if (!r?.ok) setFileError(r?.error || t('status.openFail')); })
       .catch(() => setFileError(t('status.openFail')));
   }
@@ -448,6 +451,13 @@ export default function StatusWindow({ active }: { active: boolean }) {
     window.electronAPI
       .getStatus()
       .then((snapshot) => {
+        // 异常载荷（null / 非对象）不得把 undefined 顺着渲染树炸到 ErrorBoundary：
+        // 按读取失败走错误态，running 置未知，不回落「已停止」。
+        if (!snapshot || typeof snapshot !== 'object') {
+          setRunning(null);
+          setStatusReadError(t('status.statusApiError', t('status.statusUnsupported')));
+          return;
+        }
         setStatus(snapshot.status as Status);
         setRunning(snapshot.running);
         setConfig(snapshot.config ?? {});
@@ -643,7 +653,13 @@ export default function StatusWindow({ active }: { active: boolean }) {
     let cancelled = false;
     const refresh = () => {
       getHistory()
-        .then((records: TodaySummaryRecord[]) => { if (!cancelled) setAllRecords(records); })
+        .then((records: unknown) => {
+          if (cancelled) return;
+          // 与 HistoryPage 同口径：非数组载荷（旧版 preload / 形状漂移）归一为空
+          // 列表，避免把对象喂给 .filter / for-of 炸整树；IPC reject 仍置 null
+          // （停止分流走「未知」确认，不按空任务直接停）。
+          setAllRecords(Array.isArray(records) ? (records as TodaySummaryRecord[]) : []);
+        })
         .catch(() => { if (!cancelled) setAllRecords(null); });
     };
     refresh();
@@ -734,9 +750,10 @@ export default function StatusWindow({ active }: { active: boolean }) {
 
   // 右栏快捷打开日志文件：失败（关联程序缺失/路径被拒）给行内反馈而非无响应
   function handleRailOpenFile(p: string) {
+    const openLogFile = window.electronAPI.openLogFile;
+    if (typeof openLogFile !== 'function') { setRailFileError(t('status.openFail')); return; }
     setRailFileError(null);
-    window.electronAPI
-      .openLogFile(p)
+    openLogFile(p)
       .then((r) => { if (!r?.ok) setRailFileError(r?.error || t('status.openFail')); })
       .catch(() => setRailFileError(t('status.openFail')));
   }

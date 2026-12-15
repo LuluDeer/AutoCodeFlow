@@ -68,6 +68,8 @@ import LocalModelSection from './config/LocalModelSection';
 // 字段/保存/搜索/深链口径不变，主函数只留一次挂载。
 import AboutSection from './config/AboutSection';
 import ConfigFooter from './config/ConfigFooter';
+// 配置页本地布局兜底样式（左栏窄矮窗口纵向滚动），仅作用于本页挂载的导航。
+import './config/cfgx-config-layout.css';
 import { useLocalModelDeepLink, useConnectionDeepLink, useConfigSectionDeepLink } from './config/use-local-model-deeplink';
 import { useConfigIo } from './config/use-config-io';
 // R7-B 第三刀（写路径出仓）：save / requestSave / 4 个写路径原子 / Ctrl+S 键盘
@@ -363,6 +365,9 @@ export default function ConfigPage() {
   const [numDrafts, setNumDrafts] = useState<Record<string, string>>({});
   // EN-01：语言重载后恢复 .cfg-scroll 的滚动位置（只消费一次视图快照）。
   const scrollRestoredRef = useRef(false);
+  // 连接测试竞态镜像：请求在途期间地址被改时，据它丢弃与输入框已不对应的结果。
+  const formRef = useRef(form);
+  formRef.current = form;
   // P3-7：失焦钳制的一次性可读提示（key=字段名，渲染于对应字段 hint 位）。
   // 向导对同场景有显式 portRange/portRequired 错误条，设置页此前静默改写，
   // 用户不知道自己填的值被改了。6s 自动消退（同 checkMsg 的 timer 纪律）。
@@ -501,7 +506,7 @@ export default function ConfigPage() {
   function set(key: string, value: unknown) {
     setForm((f) => ({ ...f, [key]: value }));
     setSaved(false);
-    if (key === 'adminApiUrl') { setTestResult(null); setRetestPending(null); }
+    if (key === 'adminApiUrl') { setTestResult(null); setRetestPending(null); setTestLatency(null); }
     // 用户重新编辑即清掉该字段上一次的失焦校验提示（不再持续报旧错）。
     setFieldErrors((prev) => withoutKey(prev, key));
   }
@@ -624,13 +629,26 @@ export default function ConfigPage() {
   confirmOpenRef.current = saveImpact !== null;
   requestSaveRef.current = requestSave;
 
+  // 旧版 preload / 浏览器降级可能未暴露 testConnection 通道：缺桥时不发起调用，
+  // 按钮同步禁用并给「不支持」提示，避免把 TypeError 包装成一条连接失败。
+  const testConnectionReady =
+    typeof (window as unknown as { electronAPI?: { testConnection?: unknown } }).electronAPI?.testConnection === 'function';
+
   async function test() {
+    if (!testConnectionReady) {
+      setTestResult(null);
+      setTestLatency(null);
+      setRetestPending(null);
+      return;
+    }
     setTesting(true); setTestResult(null); setTestLatency(null); setRetestPending(null);
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     // 地址在请求期间被改动时，结果与输入框不再对应——丢弃，不给出错误的保存引导。
     const testedUrl = String(form.adminApiUrl || '').trim();
     try {
       const r = await window.electronAPI.testConnection(String(form.adminApiUrl || ''));
+      // 在途期间地址已被改动：回执与当前输入框不对应，整条丢弃（不写结果/延迟/重测提示）。
+      if (String(formRef.current.adminApiUrl || '').trim() !== testedUrl) return;
       setTestResult(r);
       // FR-04：未保存的私网地址被安全策略拦下不是「连接失败」——记下地址，由
       // 行内改用中性提示 + 保存入口（文案归类见 connection-test-view.ts）。
@@ -662,8 +680,11 @@ export default function ConfigPage() {
     clampTimersRef.current = {};
     setTestResult(null);
     setRetestPending(null);
+    setTestLatency(null);
     setShowDiff(false);
     setSaveError(null);
+    // 放弃的是未保存改动：若保存影响确认条还开着，其主体已不存在，一并收起。
+    setSaveImpact(null);
   }
 
   // ── 配置 IO 层（R7-B 第一刀：按读写路径分层，只抽最独立的一簇）──────────
@@ -890,7 +911,13 @@ export default function ConfigPage() {
                         value={String(form.adminApiUrl || '')}
                         onChange={(e) => set('adminApiUrl', e.target.value)}
                         onBlur={(e) => validateAdminApiUrl(e.target.value)} />
-                      <button className="btn cfg-test-button" onClick={test} disabled={testing}>
+                      <button
+                        type="button"
+                        className="btn cfg-test-button"
+                        onClick={test}
+                        disabled={testing || !testConnectionReady}
+                        title={!testConnectionReady ? t('cfg.gen.unsupported') : undefined}
+                      >
                         {testing ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.conn.testing')}</> : <><Icon name="zap" /> {t('cfg.conn.test')}</>}
                       </button>
                     </div>

@@ -399,7 +399,7 @@
   font-size: var(--fs-base); line-height: 1.6; outline: none;
 }
 .wb-start-input::placeholder { color: var(--text4); }
-.wb-start-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
+.wb-start-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
 .wb-start-submit { display: inline-flex; align-items: center; gap: 6px; padding-inline: var(--space-4); }
 .wb-hint { font-size: var(--fs-xs); color: var(--text4); }
 .wb-hint.is-warn { color: var(--yellow-text); }
@@ -450,6 +450,7 @@
 .wb-session-head-main { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 /* 会话头标题与 Rail 行共用两行 clamp；这里只覆盖字号/字重/颜色，不再恢复 nowrap。 */
 .wb-session-title {
+  min-width: 0;
   font-size: var(--fs-sm); font-weight: 600; color: var(--text);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   overflow: hidden; overflow-wrap: anywhere; text-overflow: ellipsis; white-space: normal;
@@ -532,7 +533,7 @@
 .wb-approval-action-title { margin: var(--space-2) 0 0; font-size: 14px; font-weight: 600; color: var(--text); line-height: 1.5; }
 .wb-approval-impact { margin: 4px 0 0; font-size: var(--fs-xs); color: var(--text2); line-height: 1.6; }
 .wb-approval-impact span { color: var(--text3); }
-.wb-approval-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
+.wb-approval-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
 .wb-approval-technical { margin-top: var(--space-2); font-size: var(--fs-xs); color: var(--text2); }
 .wb-approval-technical > summary { cursor: pointer; color: var(--text3); }
 .wb-approval-technical .wb-field { margin-top: var(--space-2); }
@@ -595,7 +596,7 @@
 .wb-composer-input::placeholder { color: var(--text4); }
 .wb-composer-actions {
   width: 100%; max-width: var(--wb-content-max); margin: var(--space-2) auto 0;
-  display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2);
 }
 .wb-composer-actions .wb-hint { margin-right: auto; }
 .wb-composer-files {
@@ -810,6 +811,8 @@
 .localwb-connection-detail, .localwb-connection-hint { margin: 0; color: var(--text3); line-height: 1.6; }
 .localwb-program-list, .localwb-app-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .localwb-program-item { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.localwb-program-item > span, .localwb-program-detail dd { min-width: 0; overflow-wrap: anywhere; }
+.localwb-program-detail dl { display: flex; flex-direction: column; gap: 4px; }
 .localwb-program-detail, .localwb-app-log { margin: 0; padding: var(--space-2); border-radius: var(--radius-sm); background: var(--log-bg); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
 .localwb-badge { display: inline-block; padding: 1px 6px; border-radius: 999px; background: var(--accent-muted); color: var(--text2); }
 .localwb-console-link { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }

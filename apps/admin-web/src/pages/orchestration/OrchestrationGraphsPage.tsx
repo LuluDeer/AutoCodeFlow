@@ -75,7 +75,10 @@ export default function OrchestrationGraphsPage() {
     }
     const payload: CreateGraphPayload = {
       name: draft.name.trim(),
-      version: draft.version,
+      // 后端 DTO 为 @IsInt() @Min(1)：number 输入框被清空/填 0/小数时，
+      // 不能把 NaN（JSON 序列化为 null）或 0 直接发出去——那只会换来一条泛化 400。
+      // 非法值回落默认 1，与表单初始值一致。
+      version: Number.isInteger(draft.version) && draft.version >= 1 ? draft.version : 1,
       ownerEmployeeId: draft.ownerEmployeeId.trim(),
       dedupeKey: draft.dedupeKey.trim(),
     };

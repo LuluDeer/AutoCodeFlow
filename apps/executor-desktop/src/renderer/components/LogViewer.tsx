@@ -187,7 +187,10 @@ function LogExportTools({
         <Icon name="download" /> {t('history.exportLog')}
       </button>
       {note && (
-        <span className={`log-export-note${note.kind === 'ok' ? ' is-ok' : ''}`} role="status">{note.text}</span>
+        <span
+          className={`log-export-note${note.kind === 'ok' ? ' is-ok' : ''}`}
+          role={note.kind === 'ok' ? 'status' : 'alert'}
+        >{note.text}</span>
       )}
     </>
   );

@@ -13,6 +13,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-15 · 第十九批并发：中台与桌面渲染层前端体验波次）
+
+- **范围**。按用户可验收页面路径切分 20 个互斥切片：中台 14 个（登录/SSO、仪表盘/收件箱、任务列表/表单/详情/模板、执行与产物、项目/应用/部署、执行器/节点/安装包、员工/客户/配额成本、SOP/编排/注册表、设置/通知/审计、Agent 会话/授权/能力等），桌面渲染层 6 个（中台操作台、本地工作台、应用/首启向导、历史/日志、状态页、配置页）。第二轮只回收 5 个高置信遗留：任务详情权限/DAG 状态标签、任务触发 `api` 筛选项与标签、向导缺桥保护、工作台发送失败保留原文、本地工作台 Landing 详情错误透传。改动均在前端页面/组件/局部 CSS 与两个 `shared` i18n 键内；未改路由、API 类型、`package.json`/lockfile、测试、后端或全局样式，未 commit、未 push。
+- **实际修复类型**。① 大量写操作补同步 `ref` 锁、按钮 `loading/disabled` 与禁用 Tooltip，降低登录/TOTP、任务触发/删除/导入、项目成员/应用/部署、API Key/价目表/安装包、员工版本/授权、能力移交、审批、执行器命令等重复提交；② 修复 AI 建议、延迟刷新、裁决详情切换、能力 dump/resolve、向导端口探针/连接测试等竞态或在飞重入；③ 补错误/空/加载/重试态、长 ID/URL/JSON/哈希/文件名/日志/成本卡/窄屏表格的换行与溢出处理；④ 补 aria-label、label 关联、`role="alert"`、禁用按钮 Tooltip 包裹、文件树可访问名等；⑤ 桌面端修复待审批角标、清空历史后的无效深链分页、搜索高亮截断丢文本、放弃配置后的旧确认条、状态异常载荷归一、配置矮窗口导航滚动等具体缺陷。
+- **集成期额外修复**。桌面状态页新增 CSS 的相对 import 路径已修正；工作台发送 hook 回执改为 `Promise<boolean>`，仅成功清空 composer；任务 `api` 触发标签最初复用 `templates` 词条会被路由 i18n gate 判为跨单元缺键，已在 `shared.zh/en` 新增 `taskList.trigger.api`（`API`）并让任务列表筛选与辅助列统一引用，避免给 `/tasks` 额外装载模板语言包。
+- **验证级别（最高到生产构建 + jsdom/Vitest/Node selftest，未做真实浏览器/Electron 验收）**。中台 `tsc -b && vite build` 通过（5176 modules），桌面 `build:renderer` 通过（168 modules）；中台 ESLint 0 error / 30 warnings，桌面 renderer ESLint 0 error / 7 warnings（均为既有 warning 口径）；中台 i18n 扫描与缺键守卫通过（静态键 5374，zh/en 各 6526），桌面 9 个文案表 567 键成对、468 个静态引用存在；桌面 `test:renderer` 聚合自检与 local-agent selftest 通过；二轮关联测试 60 files / 452 tests 通过，i18n 路由守卫与任务列表定向 4 files / 45 tests 通过。
+- **已知测试红项为 HEAD 基线复现，非本波新增**。中台全量 `vitest run`：588 files 中 587 passed、1 failed；4880 tests 中 4878 passed、1 skipped、1 failed。唯一失败是 `src/__tests__/first-paint-no-unused-vendor.test.ts` 仍断言首屏 modulepreload `<=24`，实测 25；在 detached `HEAD`（`89347827a`）临时 worktree 用同一 Node/依赖重建后该测试同样失败。测试后文 F4 注释与资源总数 `<=26` 已记录多出的 `context`/`preload-helper` 小拆分件，但 modulepreload 上界未同步；按“不改测试”的波次约束未修改该断言，需测试 owner 裁决阈值或继续优化 chunk 拆分。
+- **未落地事项**。RBAC “禁用可见/整组隐藏”口径、通知测试连接与 secret 清空确认、审计筛选 URL 同步、员工版本回滚后端端点、裁决二次确认/cron 必填文案、配额复合键语义、工作台 Markdown 共享渲染、桌面缺桥通用提示/放弃配置确认/URL 与时间校验下沉主进程等，均涉及产品口径、新增 i18n、后端端点或主进程校验，未作为已确认缺陷擅自修改。发布前仍需按真实页面路径补浏览器/Electron 手测，重点是重复提交、审批、任务触发/导入、权限禁用、产物预览、执行器安装/上传、员工授权、成本移动端、桌面向导/配置/状态/历史/本地工作台断网与旧 preload 降级。
+- **索引与交接状态**。已执行 `codegraph sync` 与 `make sem-sync`（语义块 12851）；所有代码改动仍为工作区未提交状态。子 agent 误写入 `docs/reports/` 的报告已移至本机 agent 工作区，未在仓库新增报告目录。
+- **第三轮真实渲染验收（2026-12-15 深夜）**。已启动真实 Vite + 本地 admin-api + Electron：中台 42 路由 × 1440/1280/768/390 共 166 个 Chromium 会话，桌面 6 Tab × 4 档窗口 + 向导共 25 个 Electron 状态，并补弹窗/焦点/Esc/深链/键盘交互。仅修 4 个有前后证据的问题：`NodeManagementPage` 操作列右固定、`AgentGrantsPage` 补 PageHeader/h1、`TemplateUseDialog` 默认任务名在真实浏览器未回填（改 `initialValues`）、桌面历史页头菜单 Esc 不关闭且不还焦点。最终 `build`/`build:renderer`、双端 lint/i18n、`test:renderer`、5 个中台定向测试文件 62 tests 通过；主 agent 另用生产构建做了 Chromium/Electron 回归。报告见 [frontend-real-render-acceptance-2026-12-15.md](reports/frontend-real-render-acceptance-2026-12-15.md)。后端 500/502、429、真实写操作、桌面主进程/托盘/原生对话框/活跃会话仍未覆盖；未 commit/push。
+
+---
+
 ## 本次交接（2026-12-15 · 第十八批并发：三类剩余节点 / 升级处置闭环 / 桌面按需下载）
 
 - **范围**。18 个边界互斥切片：三类剩余节点传输（`human_approval` / `wait_event` / `merge_decision`）、节点预算 settle 口径、SLA 升级后的人工处置闭环与通知、闸门自愈对账与干预语义、join/merge 短路取消语义统一、闸门人工操作面与机器面上报、事件回执、桌面 T1–T4、两轮 L4 真浏览器验收。lead 负责端口分流与 module 接线、两处跨切片缺陷修复、响应 schema 补齐、体量豁免与文档。

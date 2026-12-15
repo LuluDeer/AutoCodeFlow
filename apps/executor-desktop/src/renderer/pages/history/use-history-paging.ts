@@ -50,6 +50,9 @@ export function useHistoryPaging<T extends HistoryRecordLike>({
     setHasMore(true);
     setError(null);
     inFlight.current = false;
+    // 失败计数基线一并复位：否则刷新/清空后旧基线仍挂着，新出现的读取失败
+    // 可能因「数量 ≤ 旧基线」永远不再弹出 notice。
+    noticedErrors.current = 0;
   }, [resetToken]);
   useEffect(() => {
     if (readErrorCount > noticedErrors.current) {

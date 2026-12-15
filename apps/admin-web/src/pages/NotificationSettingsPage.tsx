@@ -394,7 +394,7 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
     mutationFn: async (payload: CreateSilencePayload) => {
       await silencesApi.create(payload);
     },
-    onSuccess: () => { message.success(t('notif.silence.created')); form.resetFields(); refresh(); },
+    onSuccess: () => { message.success(t('notif.silence.created')); form.resetFields(); setMobilePage(1); refresh(); },
     onError: (err: unknown) => { showApiError(err, t('notif.silence.createFail')); },
   });
   const createRule = (payload: CreateSilencePayload) => createRuleMut.mutate(payload);
@@ -404,7 +404,7 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
     mutationFn: async (id: string) => {
       await silencesApi.remove(id);
     },
-    onSuccess: () => { message.success(t('notif.silence.deleted')); refresh(); },
+    onSuccess: () => { message.success(t('notif.silence.deleted')); setMobilePage(1); refresh(); },
     onError: (err: unknown) => { showApiError(err, t('notif.silence.deleteFail')); },
   });
   const removeRule = (id: string) => removeRuleMut.mutate(id);

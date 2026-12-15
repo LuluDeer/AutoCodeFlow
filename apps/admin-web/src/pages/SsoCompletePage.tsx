@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Card, Typography } from 'antd';
+import { Alert, Button, Card, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore, type AuthUser } from '../store/auth';
@@ -110,6 +110,13 @@ export default function SsoCompletePage() {
     nav(redirect ?? homePathForRole(user.role), { replace: true });
   }, [nav, setAuth, t]);
 
+  // ERROR-FOCUS：落地即错误时，把焦点交给唯一可恢复操作（返回登录页），
+  // 键盘/读屏用户不必再 Tab 找出口；错误正文由 Alert 的 role=alert 播报。
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (error) backButtonRef.current?.focus();
+  }, [error]);
+
   const hintInfo = error ? resolveErrorHint(error.code) : null;
   const hint = hintInfo ? t(hintInfo.key, hintInfo.params ?? {}) : '';
   return (
@@ -122,12 +129,25 @@ export default function SsoCompletePage() {
         padding: '24px 16px',
       }}
     >
-      <Card style={{ width: '100%', maxWidth: 420, textAlign: 'center' }} role="status">
+      <Card
+        style={{ width: '100%', maxWidth: 420, textAlign: 'center' }}
+        role={error ? undefined : 'status'}
+      >
         <Title level={4} style={{ margin: '0 0 12px' }}>{t('sso.title')}</Title>
         {error ? (
           <>
-            <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>{hint}</Text>
-            <Button type="primary" onClick={() => nav(loginPath(error.redirect), { replace: true })}>
+            <Alert
+              type="error"
+              showIcon
+              title={hint}
+              style={{ marginBottom: 16, textAlign: 'left' }}
+              styles={{ title: { wordBreak: 'break-word' } }}
+            />
+            <Button
+              ref={backButtonRef}
+              type="primary"
+              onClick={() => nav(loginPath(error.redirect), { replace: true })}
+            >
               {t('sso.backToLogin')}
             </Button>
           </>

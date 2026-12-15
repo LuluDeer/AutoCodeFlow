@@ -126,7 +126,9 @@ export default function ConsoleHeader({
         <ErrorBar message={t('acfConsole.error.bridgeMissing')} onRetry={onBootstrap} />
       ) : null}
       <ErrorBar message={configError} onRetry={onReloadConfig} />
-      {sessionError && stage !== 'login' ? (
+      {/* 登录阶段会话读取失败同样要可见：错误条自带「重读会话」重试，
+          不再因 stage==='login' 被静默吞掉（登录表单自身的错误走面板内 ErrorBar）。 */}
+      {sessionError ? (
         <ErrorBar message={sessionError} onRetry={onReloadSession} />
       ) : null}
 

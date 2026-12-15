@@ -241,6 +241,8 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
     loginBusyRef.current = true;
     setLoginBusy(true);
     setLoginError(null);
+    // 本次登录尝试开始即清掉上一次会话读取失败的残留错误，避免两条错误条叠显。
+    setSessionError(null);
     try {
       await api.login({ username: name, password });
       // 只在登录成功后写白名单键；密码永不进入 localStorage。
@@ -272,6 +274,7 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
       setExecutors([]);
       setProjects([]);
       setConfigValue(null);
+      setNotice('');
     } catch (err) {
       setSessionError(errText(err, 'acfConsole.error.sessionFailed'));
     }

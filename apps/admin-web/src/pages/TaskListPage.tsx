@@ -124,6 +124,8 @@ function normalizeEnumParam(raw: unknown, allowed: readonly string[]): string | 
 
 const TRIGGER_LABEL = (t: (k: string) => string): Record<string, string> => ({
   manual: t('taskList.trigger.manual'), cron: t('taskList.trigger.cron'), fixed_rate: t('taskList.trigger.fixed_rate'), dependency: t('taskList.trigger.dependency'),
+  // api 与触发筛选 Select 同口径；使用登录壳层共享词条，避免任务路由额外 gate 模板单元。
+  api: t('taskList.trigger.api'),
 });
 
 const TRIGGER_COLOR: Record<string, string> = {
@@ -215,6 +217,10 @@ export default function TaskListPage() {
   const [triggerTarget, setTriggerTarget] = useState<{ id: string; name: string; defaultParams?: Record<string, unknown> } | null>(null);
   const [triggerParams, setTriggerParams] = useState<Record<string, unknown>>({});
   const [triggering, setTriggering] = useState(false);
+  // FORM-IDEM：同步 ref 锁前移到入口——React state 批处理挡不住同一帧连点，
+  // 只靠 `triggering` state 判定时，校验在途窗口双击会各发一次触发请求（与
+  // TemplateUseDialog / TemplateEditModal 的 submitLockRef 同纪律）。
+  const triggeringRef = useRef(false);
   const [consumeNextFirePoint, setConsumeNextFirePoint] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   // P1-5：任务定义导入弹窗（上传 JSON / 粘贴定义 → 客户端校验 + 冲突预览 → 结果呈现）。
@@ -539,7 +545,8 @@ export default function TaskListPage() {
   };
 
   const handleTriggerConfirm = async () => {
-    if (!triggerTarget) return;
+    if (!triggerTarget || triggeringRef.current) return;
+    triggeringRef.current = true;
     setTriggering(true);
     try {
       const params = Object.fromEntries(
@@ -553,6 +560,7 @@ export default function TaskListPage() {
     } catch (err: unknown) {
       showApiError(err, t('taskList.triggerFail'));
     } finally {
+      triggeringRef.current = false;
       setTriggering(false);
     }
   };
@@ -838,6 +846,9 @@ export default function TaskListPage() {
                 { value: 'manual', label: t('taskList.trigger.manual') },
                 { value: 'cron', label: t('taskList.trigger.cron') },
                 { value: 'fixed_rate', label: t('taskList.trigger.fixed_rate') },
+                // 后端 TaskTriggerType 含 api（与 URL 白名单 TASK_TRIGGER_PARAM_VALUES 同口径）；
+                // 使用 shared 单元的短标签，避免任务路由跨单元引用模板词条。
+                { value: 'api', label: t('taskList.trigger.api') },
               ]}
             />
             {/* §2.1：**keyset 模式下禁用**。后端 assertCursorCompatibleWithQuery 明确

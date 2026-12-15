@@ -225,6 +225,8 @@ html[data-theme='dark'] .acf-orch-node--employee,
 }
 
 .acf-orch-run-node__head,
+.acf-orch-run-item__head,
+.acf-orch-run-item__meta,
 .acf-orch-timeline__head,
 .acf-orch-timeline__meta {
   display: flex;
@@ -233,6 +235,10 @@ html[data-theme='dark'] .acf-orch-node--employee,
   justify-content: space-between;
   gap: var(--acf-space-2);
   font-size: var(--acf-font-xs);
+  /* 长 UUID / ISO 时间戳 / 事件键不可收缩时按字符断行，避免在 280–360px 侧栏
+     与 440px 抽屉里撑出横向滚动或遮挡操作按钮。 */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .acf-orch-timeline__item {
@@ -471,6 +477,8 @@ html[data-theme='dark'] .acf-orch-node--employee,
   background: var(--acf-color-surface-raised);
   color: var(--acf-color-text-secondary);
   font-size: var(--acf-font-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .acf-orch-form {

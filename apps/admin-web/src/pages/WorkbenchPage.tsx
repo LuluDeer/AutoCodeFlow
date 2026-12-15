@@ -201,13 +201,13 @@ function WorkbenchChatPage() {
       ...(Object.keys(cardParams).length > 0 ? { params: cardParams } : {}),
     });
     if (!sessionId || terminal) {
-      void sessionCtl.startChat({
+      // 透传 hook 的成功/失败布尔：失败时 Composer 保留原文不清空（对齐员工路径）。
+      return sessionCtl.startChat({
         prompt: draft.prompt,
         ...(Object.keys(context).length > 0 ? { context } : {}),
       });
-    } else {
-      void sessionCtl.sendMessage(draft.prompt, 'followup');
     }
+    return sessionCtl.sendMessage(draft.prompt, 'followup');
   };
 
   // 会话级自动允许策略：状态、去重集合、重试出口与处置回调收在独立 hook。

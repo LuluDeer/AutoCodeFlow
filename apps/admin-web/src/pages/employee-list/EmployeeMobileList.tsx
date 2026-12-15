@@ -113,16 +113,18 @@ export default function EmployeeMobileList({
               {t('empList.action.detail')}
             </Button>
             <Tooltip title={record.status === 'archived' ? t('empList.archive.alreadyArchived') : undefined}>
-              <Button
-                type="link"
-                size="small"
-                danger
-                disabled={record.status === 'archived'}
-                icon={<LockOutlined />}
-                onClick={() => onArchive(record)}
-              >
-                {t('empList.action.archive')}
-              </Button>
+              <span>
+                <Button
+                  type="link"
+                  size="small"
+                  danger
+                  disabled={record.status === 'archived'}
+                  icon={<LockOutlined />}
+                  onClick={() => onArchive(record)}
+                >
+                  {t('empList.action.archive')}
+                </Button>
+              </span>
             </Tooltip>
           </div>
         </Card>

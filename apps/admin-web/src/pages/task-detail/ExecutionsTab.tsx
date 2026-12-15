@@ -118,6 +118,11 @@ export interface ExecutionsTabProps {
   onOpenDetail: (execId: string) => void;
   /** 执行器可读名解析。 */
   nameOf: ExecutorNameResolver;
+  /**
+   * 当前用户是否管理员（与页头「立即触发」同口径；非 admin 禁用手动触发）。
+   * 可选：直接渲染的既有调用方缺省时按 admin 处理，不改变旧行为。
+   */
+  isAdmin?: boolean;
 }
 
 /**
@@ -140,6 +145,7 @@ export default function ExecutionsTab({
   killingId,
   onOpenDetail,
   nameOf,
+  isAdmin = true,
 }: ExecutionsTabProps) {
   const { t } = useTranslation();
   const statusLabels = STATUS_LABEL(t);
@@ -243,7 +249,13 @@ export default function ExecutionsTab({
       extra={
         <Space>
           <Button size="small" icon={<ReloadOutlined />} onClick={onRefresh}>{t('taskDetail.refresh')}</Button>
-          <Button size="small" type="primary" icon={<ThunderboltOutlined />} onClick={onManualTrigger}>{t('taskDetail.manualTrigger')}</Button>
+          <span>
+            <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
+              <Button size="small" type="primary" icon={<ThunderboltOutlined />} disabled={!isAdmin} onClick={onManualTrigger}>
+                {t('taskDetail.manualTrigger')}
+              </Button>
+            </Tooltip>
+          </span>
         </Space>
       }
     >

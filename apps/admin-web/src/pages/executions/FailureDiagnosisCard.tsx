@@ -152,11 +152,11 @@ export default function FailureDiagnosisCard({
       </div>
       <Space size={8} wrap style={{ marginBottom: 8 }}>
         <Text type="secondary">{t('diagfail.errorCodeLabel')}:</Text>
-        <Text code data-testid="diagfail-error-code">{errorCode}</Text>
+        <Text code style={{ wordBreak: 'break-all' }} data-testid="diagfail-error-code">{errorCode}</Text>
         <Text type="secondary">{t('diagfail.taskIdLabel')}:</Text>
-        <Text code>{taskId}</Text>
+        <Text code style={{ wordBreak: 'break-all' }}>{taskId}</Text>
         <Text type="secondary">{t('diagfail.executionIdLabel')}:</Text>
-        <Text code>{execId}</Text>
+        <Text code style={{ wordBreak: 'break-all' }}>{execId}</Text>
         <Text type="secondary">{t('diagfail.timeLabel')}:</Text>
         <Text>{timeText}</Text>
       </Space>

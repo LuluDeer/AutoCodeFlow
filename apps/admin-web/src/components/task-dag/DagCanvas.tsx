@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import { Button, Space, Tooltip, Typography, theme } from 'antd';
 import { PlusOutlined, MinusOutlined, AimOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -43,6 +43,11 @@ export default function DagCanvas({
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [selected, setSelected] = useState<string | null>(currentTaskId);
+  // 同一路由实例 A→B 切换时，旧选中节点不在新图里：把高亮锚点复位到当前任务，
+  // 否则 related 集合为空，整图会被压成 0.4 透明度。
+  useEffect(() => {
+    setSelected(currentTaskId);
+  }, [currentTaskId]);
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const movedRef = useRef(false);
 

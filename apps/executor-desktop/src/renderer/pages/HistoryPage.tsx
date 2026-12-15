@@ -653,6 +653,9 @@ export default function HistoryPage({ active }: { active: boolean }) {
       setRecords([]);
       setSelectedId(null);
       setError(null);
+      // 清空后丢弃尚未落地的深链目标：否则下一次首屏到达会为一个已不存在的
+      // 旧 ID 触发整段自动翻页，最终再弹「找不到记录」提示。
+      pendingDeepLinkRef.current = null;
       autoExpanded.current = false;
       setNotice({ kind: 'ok', text: t('history.notice.cleared', result.deleted?.meta ?? records.length, result.deleted?.logs ?? 0, result.deleted?.artifacts ?? 0) });
     } catch (err) {

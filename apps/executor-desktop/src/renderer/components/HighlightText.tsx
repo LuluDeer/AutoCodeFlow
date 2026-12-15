@@ -16,6 +16,10 @@ export default function HighlightText({ text, query }: { text: string; query: st
     if (marks < MAX_MARKS_PER_LINE) {
       parts.push(<mark key={idx} className="log-mark">{text.slice(idx, idx + q.length)}</mark>);
       marks += 1;
+    } else {
+      // 达到单行高亮上限后，后续命中片段按普通文本原样保留；
+      // 否则这些字符既不进 <mark> 也不进普通文本段，会从行内被丢掉。
+      parts.push(text.slice(idx, idx + q.length));
     }
     last = idx + q.length;
     idx = lower.indexOf(q, last);

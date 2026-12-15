@@ -267,7 +267,9 @@ export default function EmployeeGrantsPanel({
       key: 'user',
       width: 140,
       render: (_: unknown, record: EmployeeGrant) => (
-        <Text>{grantIdentity(record)}</Text>
+        <Text ellipsis={{ tooltip: grantIdentity(record) }} style={{ maxWidth: 140, wordBreak: 'break-word' }}>
+          {grantIdentity(record)}
+        </Text>
       ),
     },
     {

@@ -209,19 +209,25 @@ export default function DeployToDevicesModal({
                 return (
                   <div
                     key={d.id}
-                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0, padding: '4px 0' }}
                   >
                     <Checkbox
                       checked={!!d.executorId && checkedExecutors.includes(d.executorId)}
                       disabled={!canDispatch}
+                      style={{ minWidth: 0, flex: 1 }}
                       onChange={(e) => {
                         if (!d.executorId) return;
                         onToggleExecutor(d.executorId, e.target.checked);
                       }}
                     >
-                      {label}
+                      <Text
+                        style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        title={label}
+                      >
+                        {label}
+                      </Text>
                     </Checkbox>
-                    <Tag color={RELEASE_DEPLOY_STATUS_COLOR[d.status] ?? 'default'}>
+                    <Tag color={RELEASE_DEPLOY_STATUS_COLOR[d.status] ?? 'default'} style={{ flexShrink: 0 }}>
                       {releaseStatusLabel(d.status, t) ?? d.status}
                     </Tag>
                   </div>

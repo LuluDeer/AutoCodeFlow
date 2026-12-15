@@ -152,7 +152,13 @@ function GrantRequestsTable({
       title: t('empList.grantRequests.reason'),
       key: 'reason',
       render: (_: unknown, record) => (
-        <span data-testid="grant-request-reason">{record.reason?.trim() || '—'}</span>
+        <Typography.Text
+          data-testid="grant-request-reason"
+          ellipsis={{ tooltip: record.reason?.trim() || undefined }}
+          style={{ maxWidth: 280, wordBreak: 'break-word' }}
+        >
+          {record.reason?.trim() || '—'}
+        </Typography.Text>
       ),
     },
     {

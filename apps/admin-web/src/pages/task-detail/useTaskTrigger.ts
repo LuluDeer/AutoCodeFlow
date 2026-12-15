@@ -71,7 +71,7 @@
  *   · 是否**渲染**该复选框由页面按 `task.triggerType === 'cron'` 决定（与后端
  *     400 条件对齐）；本 hook 不做条件判断 —— 它只持有状态，不知道任务类型。
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tasksApi } from '../../api/tasks';
 import { showApiError } from '../../utils/error';
@@ -119,6 +119,20 @@ export function useTaskTrigger(
   const [triggering, setTriggering] = useState(false);
   // A6b：默认未勾选；每次开弹窗重置（见头注）。
   const [consumeNextFirePoint, setConsumeNextFirePoint] = useState(false);
+  // 触发成功后延迟刷新执行列表的定时器：卸载 / 换任务必须清掉，避免对旧任务
+  // 发起一次迟到的 invalidate（R3：轮询与在途回调随页面生命周期收口）。
+  const refreshTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+  }, [id]);
 
   const handleTrigger = () => {
     // 预填默认参数，让用户可以按需覆盖（原样回填，不 String(v)）。
@@ -142,7 +156,10 @@ export function useTaskTrigger(
       );
       message.success(t('taskDetail.triggerSuccess'));
       setTriggerModalOpen(false);
-      setTimeout(refreshExecs, TRIGGER_REFRESH_DELAY_MS);
+      refreshTimerRef.current = window.setTimeout(() => {
+        refreshTimerRef.current = null;
+        refreshExecs();
+      }, TRIGGER_REFRESH_DELAY_MS);
     } catch (err: unknown) {
       showApiError(err, t('taskDetail.triggerFail'));
     } finally {

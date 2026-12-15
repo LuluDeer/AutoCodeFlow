@@ -220,6 +220,7 @@ export default {
   'taskList.status.failed': '失败',
   'taskList.status.inactive': '未激活',
   'taskList.status.paused': '已暂停',
+  'taskList.trigger.api': 'API',
   'taskList.trigger.cron': 'Cron',
   'taskList.trigger.dependency': '依赖',
   'taskList.trigger.fixed_rate': '定时',

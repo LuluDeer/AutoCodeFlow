@@ -184,7 +184,7 @@ export default function PublishApprovalCard({
       <Space orientation="vertical" size={4} style={{ width: '100%' }}>
         <Space size={8} wrap>
           <Tag color="gold">{t('inbox.publish.tag')}</Tag>
-          <Text strong style={{ fontSize: 13 }}>
+          <Text strong style={{ fontSize: 13, wordBreak: 'break-word' }}>
             {title}
           </Text>
           <Text type="secondary" style={{ fontSize: 12 }}>
@@ -201,8 +201,9 @@ export default function PublishApprovalCard({
           )}
         </Space>
 
-        {/* ① 被批对象：摘要抽不出（旧单 / 无参数 / 信封不可解析）⇒ 降级文案，不臆造 */}
-        <div data-testid="inbox-publish-preview" style={{ fontSize: 12 }}>
+        {/* ① 被批对象：摘要抽不出（旧单 / 无参数 / 信封不可解析）⇒ 降级文案，不臆造。
+            哈希是无空格长串，break-word 兜住窄屏不撑破卡片。 */}
+        <div data-testid="inbox-publish-preview" style={{ fontSize: 12, wordBreak: 'break-word' }}>
           {summary ? t('inbox.publish.previewWithSummary', { summary }) : t('inbox.publish.previewUnavailable')}
         </div>
 

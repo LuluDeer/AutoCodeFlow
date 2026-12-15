@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Card,
   Typography,
   Tag,
@@ -135,6 +135,10 @@ export default function TaskTemplatesPage() {
   const nav = useNavigate();
   const user = useAuthStore((s) => s.user);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // FORM-IDEM：同步 ref 锁——删除按钮的 loading 不阻断同一帧内的二次点击，
+  // 只靠 deletingId state 判定会在双击时发出两次 DELETE（与任务列表单删
+  // deletingIdRef 同纪律）。
+  const deletingRef = useRef(false);
 
   // 「使用模板」= 直接实例化：弹窗只采集任务名，其余 config 由后端展开。
   const [usingTpl, setUsingTpl] = useState<TaskTemplate | null>(null);
@@ -184,6 +188,8 @@ export default function TaskTemplatesPage() {
   };
 
   const handleDelete = async (id: string) => {
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     setDeletingId(id);
     try {
       await taskTemplatesApi.remove(id);
@@ -195,6 +201,7 @@ export default function TaskTemplatesPage() {
       // 吞掉。走 showApiError 去重并透出后端文案。
       showApiError(err, t('templates.deleteFail'));
     } finally {
+      deletingRef.current = false;
       setDeletingId(null);
     }
   };

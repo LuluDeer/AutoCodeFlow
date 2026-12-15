@@ -94,6 +94,7 @@ export default function EmployeeDetailPage() {
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [infoSaving, setInfoSaving] = useState(false);
   const [versionSaving, setVersionSaving] = useState(false);
+  const [versionCreating, setVersionCreating] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
   const fetchEmployee = useCallback(async () => {
@@ -199,7 +200,8 @@ export default function EmployeeDetailPage() {
   };
 
   const handleCreateVersion = async () => {
-    if (!employee) return;
+    if (!employee || versionCreating) return;
+    setVersionCreating(true);
     try {
       const created = await employeesApi.createVersion(employee.id);
       message.success(t('empDetail.version.createDone'));
@@ -207,6 +209,8 @@ export default function EmployeeDetailPage() {
       refreshAfterMutation();
     } catch (err: unknown) {
       showApiError(err, t('empDetail.version.createFail'));
+    } finally {
+      setVersionCreating(false);
     }
   };
 
@@ -279,6 +283,7 @@ export default function EmployeeDetailPage() {
           capabilities={capabilities}
           capabilitiesLoadError={capabilitiesLoadError}
           versionSaving={versionSaving}
+          versionCreating={versionCreating}
           publishing={publishing}
           onVersionSave={handleVersionSave}
           onPublish={handlePublishClick}

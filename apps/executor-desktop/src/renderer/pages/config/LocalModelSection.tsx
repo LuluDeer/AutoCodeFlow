@@ -271,6 +271,9 @@ export default function LocalModelSection({ t, onProvidersChanged, fromWorkbench
       setCandidates([]);
       setProbeFailures([]);
       setAutoHint(null);
+      // 一键注册成功后，「未探测到 / 探测失败」等探测态横幅不再适用；重置回
+      // 未探测态，避免新 provider 已在列表中、下方却仍挂着「没有可用端点」。
+      setHasProbed(false);
       if (fromWorkbench) setSavedForWorkbench(true);
       await load();
       onProvidersChanged?.();
