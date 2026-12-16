@@ -10,6 +10,7 @@
  *      直接拿 allocation 的 `reserved` 全额结算会吞掉兄弟分支的预留。
  */
 import type { NodeReconcileSweepOptions } from "./dto/transport.dto";
+import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 
 /** 与 `NodeRuntimeService` 同值：节点 claim 时持有的资源租约 TTL（秒）。 */
 export const NODE_LEASE_TTL_SECONDS = 300;
@@ -352,6 +353,8 @@ export function mapSessionTerminal(status: unknown): {
     };
   }
   if (status === "budget_exceeded") {
+    // S3-1：节点预算触顶计数（会话成本闸门把节点打回 failed 的归一写点）。
+    recordRuntime("autoflow_orchestration_node_budget_exceeded_total");
     return {
       nodeState: "failed",
       agentRunState: "failed",

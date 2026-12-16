@@ -234,7 +234,22 @@ export type RuntimeCounterName =
   // 为什么 owner 档的 503（项目角色判定不可用）**不计入**：那是依赖故障，
   // 不是授权结论；把它记成 denied 会让「有人在越权」与「权限表抖了」混在
   // 一起，误导迁移评估。503 走 HTTP 指标面观察。
-  | "autoflow_task_log_cross_subject_read_total";
+  | "autoflow_task_log_cross_subject_read_total"
+  // S3-1（编排域可观测）：编排 run 终态计数。埋点在 run 收束判定写点
+  // （trace-writer.util.ts 的 writeGraphEndIfComplete），按终态归一分类。
+  | "autoflow_orchestration_run_terminal_total"
+  // S3-1：节点 SLA 违约计数（条件写 escalated 赢方 +1）。此前 SLA 违约只落
+  // span + warn，告警面无序列；本计数器是「有节点超时被升级」的唯一可查询信号。
+  | "autoflow_orchestration_node_sla_breach_total"
+  // S3-1：节点预算触顶计数（会话 budget_exceeded 映射为节点 failed 的归一写点）。
+  // 与 agent 级 budget_exceeded_total 互补：后者记会话成本闸门，本项记编排节点
+  // 被成本闸门打回的次数。
+  | "autoflow_orchestration_node_budget_exceeded_total"
+  // S3-1：人工干预动作计数（写点在 intervention 服务/控制器，S3-2 接线）。
+  // 本切片只在注册表登记，保证名字/标签闭集与抓取侧一致。
+  | "autoflow_orchestration_intervention_total"
+  // S3-1：升级处置结局计数（写点在 intervention 服务/控制器，S3-2 接线）。
+  | "autoflow_orchestration_escalation_disposition_total";
 
 /**
  * S3-C5：`autoflow_stale_finalization_deferred_total` 的 `reason` 标签全集。
@@ -444,6 +459,56 @@ export type RuntimeAgentEventTriggerStage =
 export const TASK_LOG_READ_OUTCOMES = [
   "compat_allowed",
   "owner_denied",
+] as const;
+
+/**
+ * S3-1（编排域可观测）：run 终态 `status` 闭集。
+ *
+ * 与编排节点终态对齐：succeeded = 全部节点成功；failed = 含失败/阻断/升级/
+ * 被接管等非成功收敛；cancelled = 人工取消。取值来自编排写点归一后的有限
+ * 枚举，不随 runId/节点名等无界维度增长。
+ */
+export const ORCHESTRATION_RUN_TERMINAL_STATUSES = [
+  "succeeded",
+  "failed",
+  "cancelled",
+] as const;
+
+/**
+ * S3-1：干预计数 `action` 闭集（与 orchestration-intervention 实体/服务
+ * 的人工处置动作逐字一致）。
+ *
+ * 两个计数器共享同一组动作值：
+ *   · `autoflow_orchestration_intervention_total{action}` — 一次人工干预动作；
+ *   · `autoflow_orchestration_escalation_disposition_total{action}` — 一次升级
+ *     被处置（接管/恢复/取消/重派等）。
+ * 写点在 intervention 服务/控制器（S3-2 接线）；本切片只在注册表登记名字
+ * 与闭集，保证 series 集合稳定、告警表达式有 0 值基线。
+ */
+export const ORCHESTRATION_INTERVENTION_ACTIONS = [
+  "pause",
+  "resume",
+  "retry",
+  "reassign",
+  "takeover",
+  "cancel",
+] as const;
+
+/**
+ * S3-1（OBS-02）：`autoflow_health_component_status{component}` 的组件闭集。
+ *
+ * 与 HealthService.computeFullHealth 聚合出的 8 个组件一一对应；取值是代码
+ * 字面量，不随执行器/任务等无界维度增长。
+ */
+export const HEALTH_COMPONENT_NAMES = [
+  "database",
+  "redis",
+  "queue",
+  "executors",
+  "tasks",
+  "scheduler",
+  "disk",
+  "memory",
 ] as const;
 
 export interface RuntimeCounterSpec {
@@ -904,6 +969,49 @@ export const RUNTIME_COUNTERS: Record<RuntimeCounterName, RuntimeCounterSpec> =
       labelNames: ["outcome"],
       labelValueSets: TASK_LOG_READ_OUTCOMES.map((outcome) => ({ outcome })),
     },
+    // S3-1（编排域可观测）：run 终态分布。埋点在 run 收束判定（writeGraphEndIfComplete），
+    // 终态由节点终态集合归一：全 succeeded → succeeded；含 cancelled → cancelled；
+    // 其余（failed/blocked/escalated/taken_over 等）→ failed。
+    autoflow_orchestration_run_terminal_total: {
+      help: "Orchestration runs reaching a terminal state, by normalized status (succeeded = every node succeeded; cancelled = manually cancelled; failed = any other non-success terminal, e.g. failed/blocked/escalated/taken_over)",
+      labelNames: ["status"],
+      labelValueSets: ORCHESTRATION_RUN_TERMINAL_STATUSES.map((status) => ({
+        status,
+      })),
+    },
+    // S3-1：节点 SLA 违约计数。无标签——唯一写点是条件写 escalated 赢方，
+    // 可拆维度只有节点类型（脚本/agent/员工线程），首版不铺标签，避免无界基数。
+    autoflow_orchestration_node_sla_breach_total: {
+      help: "Orchestration nodes whose SLA deadline was breached and escalated (conditional UPDATE winner only). Previously the breach only wrote a span and a warn log; this counter is the only queryable signal that a node timed out and was escalated.",
+      labelNames: [],
+      labelValueSets: [{}],
+    },
+    // S3-1：节点预算触顶计数。会话 budget_exceeded 归一映射为节点 failed 的写点
+    // （transport-support.util mapSessionTerminal）。与 agent 级
+    // autoflow_agent_budget_exceeded_total 互补，不重复记账。
+    autoflow_orchestration_node_budget_exceeded_total: {
+      help: "Orchestration nodes hit by a budget gate when the agent session terminated budget_exceeded (mapped to node failed at the session-to-node terminal normalization). Complementary to autoflow_agent_budget_exceeded_total, which counts session-level budget gates.",
+      labelNames: [],
+      labelValueSets: [{}],
+    },
+    // S3-1：人工干预动作计数。写点在 intervention 服务/控制器（S3-2 接线）；
+    // 本切片只登记名字与 action 闭集。action 取值见 ORCHESTRATION_INTERVENTION_ACTIONS。
+    autoflow_orchestration_intervention_total: {
+      help: "Manual orchestration intervention actions recorded on an intervention record, by action (pause / resume / retry / reassign / takeover / cancel). Wired in the intervention service/controller; this registry entry keeps the label closed set stable.",
+      labelNames: ["action"],
+      labelValueSets: ORCHESTRATION_INTERVENTION_ACTIONS.map((action) => ({
+        action,
+      })),
+    },
+    // S3-1：升级处置结局计数。写点在 intervention 服务/控制器（S3-2 接线）；
+    // 与 intervention_total 互补：后者记一次干预动作，本项记一条升级被如何处置。
+    autoflow_orchestration_escalation_disposition_total: {
+      help: "Orchestration escalations disposed of by a human action, by disposition action (pause / resume / retry / reassign / takeover / cancel). Wired in the intervention service/controller; this registry entry keeps the label closed set stable.",
+      labelNames: ["action"],
+      labelValueSets: ORCHESTRATION_INTERVENTION_ACTIONS.map((action) => ({
+        action,
+      })),
+    },
   };
 
 /**
@@ -928,10 +1036,18 @@ export type RuntimeGaugeName =
   // `TASK_LOG_READ_SCOPE_SUNSET` 已过——控制面仍在用旧开放读面，治理上必须
   // 切换 owner（启动日志另有 logger.error，指标让它在看板上可告警/可查询）。
   // 未配置 SUNSET 或已是 owner 档 ⇒ 0（未到期不是异常）。
-  | "autoflow_task_log_read_scope_sunset_expired";
+  | "autoflow_task_log_read_scope_sunset_expired"
+  // S3-1（OBS-02）：健康检查组件状态 gauge（0=healthy / 1=degraded / 2=unhealthy，
+  // 按 component 标签区分）。埋点在 HealthService.computeFullHealth；此前健康组件
+  // 状态只有 JSON 端点暴露，抓取面无序列。
+  | "autoflow_health_component_status";
 
 export interface RuntimeGaugeSpec {
   help: string;
+  /** 标签名闭集；无标签 gauge 为空数组/缺省 */
+  labelNames?: readonly string[];
+  /** 已知标签组合——渲染时全部显式 set 保 0 值基线（series 集合稳定） */
+  labelValueSets?: ReadonlyArray<Readonly<Record<string, string>>>;
 }
 
 export const RUNTIME_GAUGES: Record<RuntimeGaugeName, RuntimeGaugeSpec> = {
@@ -955,5 +1071,13 @@ export const RUNTIME_GAUGES: Record<RuntimeGaugeName, RuntimeGaugeSpec> = {
   //   · 0 = 未配置 SUNSET / 未到期 / 已切 owner（都不是异常）。
   autoflow_task_log_read_scope_sunset_expired: {
     help: "1 = TASK_LOG_READ_SCOPE=compat is still active AFTER its TASK_LOG_READ_SCOPE_SUNSET deadline (the legacy open execution-log read surface is overdue and should be switched to owner); 0 = no sunset configured, not yet due, or already on owner",
+  },
+  // S3-1（OBS-02）：健康组件状态。序数编码 0=healthy、1=degraded、2=unhealthy；
+  // component 闭集见 HEALTH_COMPONENT_NAMES。取数于 HealthService.computeFullHealth，
+  // 与 /health/detailed 的 components 数组同源。
+  autoflow_health_component_status: {
+    help: "Health-check component status encoded as 0=healthy, 1=degraded, 2=unhealthy, by component (database / redis / queue / executors / tasks / scheduler / disk / memory). Sourced from HealthService.computeFullHealth, same array as /health/detailed.",
+    labelNames: ["component"],
+    labelValueSets: HEALTH_COMPONENT_NAMES.map((component) => ({ component })),
   },
 };

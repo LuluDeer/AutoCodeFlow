@@ -2,6 +2,7 @@
  * 员工工位 v2 · 真栈浏览器旅程（切片 F，Level 4：真浏览器 + 真 admin-api + 真 PG/Redis）。
  *
  * CI-SKIP: 需本机真 PG/Redis 容器 + 真 Chromium，CI 无此基建；手工执行见
+ * review_by: 2027-01-31 — 复查口径：迁移到现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
  *          artifacts/verification/employee-desk-v2/README.md。
  *
  * ## 旅程（用户可验收路径，与 docs/plan/employee-desk-v2.md §2.7 对齐）

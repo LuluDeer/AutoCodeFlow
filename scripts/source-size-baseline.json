@@ -500,10 +500,10 @@
     "apps/admin-api/src/modules/metrics/__tests__/prometheus-metrics.service.spec.ts": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1064,
-      "why": "2026-11-04 实测 nonCommentLines=1064 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【2026-11-04 探测器修复重签：functionLines 22 → 148（升）；原值系探测器幻影（正则字面量里的裸引号打断括号配平 ⇒ 跨度被放大或缩小），现为重签的真值。最长函数=expect@L824。重签只按实测值对齐，未放宽阈值。】",
+      "maxLines": 1081,
+      "why": "2026-11-04 实测 nonCommentLines=1064 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【2026-11-04 探测器修复重签：functionLines 22 → 148（升）；原值系探测器幻影（正则字面量里的裸引号打断括号配平 ⇒ 跨度被放大或缩小），现为重签的真值。最长函数=expect@L824。重签只按实测值对齐，未放宽阈值。】 【2026-12-16 S3-1：队列深度指标扩 queue 标签（task-queue / agent-jobs），既有两条队列用例的标签断言随之更新；prettier 续行使实测 nonCommentLines=1081，仅对齐实测值，未放宽其他度量。】",
       "ceiling": {
-        "nonCommentLines": 1064,
+        "nonCommentLines": 1081,
         "functionLines": 148,
         "ctorParams": 0,
         "exports": 0,

@@ -203,7 +203,7 @@ set +e
 (
   cd "$API_DIR"
   npx --node-options="--experimental-vm-modules --max-old-space-size=4096" jest \
-    --config ./test/jest-e2e.json \
+    --config ./test/jest-attemptseq-http.json \
     --globals '{"ts-jest":{"tsconfig":"<rootDir>/../tsconfig.json","diagnostics":false}}' \
     --runInBand \
     --runTestsByPath \

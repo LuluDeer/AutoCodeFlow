@@ -189,6 +189,11 @@ export async function startR16Stack(options: {
   let databaseCreated = false;
   let redisCreated = false;
 
+  // 已显式提供 REDIS_HOST/REDIS_PORT（CI PG/Redis services）时复用既有 Redis，
+  // 不再 docker 起一次性容器；缺省才回落本机 docker 路径。
+  const redisHost = process.env.REDIS_HOST || '127.0.0.1';
+  let redisPort = process.env.REDIS_PORT || '';
+
   const cleanup = async () => {
     await Promise.all(children.map(stopService));
     try {
@@ -211,13 +216,15 @@ export async function startR16Stack(options: {
     }
     await clientDatabaseRows('postgres', 'CREATE DATABASE "' + database + '"');
     databaseCreated = true;
-    await exec('docker', ['run', '--rm', '-d', '--name', redis, '-p', '127.0.0.1::6379', 'redis:7-alpine'], {
-      timeout: 30_000,
-    });
-    redisCreated = true;
-    const { stdout: publishedRedis } = await exec('docker', ['port', redis, '6379/tcp'], { timeout: 5_000 });
-    const redisPort = /127\.0\.0\.1:(\d+)/.exec(publishedRedis)?.[1];
-    if (!redisPort) throw new Error('无法解析 docker Redis 端口');
+    if (!redisPort) {
+      await exec('docker', ['run', '--rm', '-d', '--name', redis, '-p', '127.0.0.1::6379', 'redis:7-alpine'], {
+        timeout: 30_000,
+      });
+      redisCreated = true;
+      const { stdout: publishedRedis } = await exec('docker', ['port', redis, '6379/tcp'], { timeout: 5_000 });
+      redisPort = /127\.0\.0\.1:(\d+)/.exec(publishedRedis)?.[1] || '';
+      if (!redisPort) throw new Error('无法解析 docker Redis 端口');
+    }
 
     const api = startService([apiMain], apiDistDir, {
       PATH: process.env.PATH,
@@ -227,7 +234,7 @@ export async function startR16Stack(options: {
       ...postgresConnectionEnv(),
       DB_DATABASE: database,
       DB_POOL_SIZE: '5',
-      REDIS_HOST: '127.0.0.1',
+      REDIS_HOST: redisHost,
       REDIS_PORT: redisPort,
       CORS_ALLOWED_ORIGINS: webUrl,
       ALLOW_LOOPBACK_CORS: 'true',

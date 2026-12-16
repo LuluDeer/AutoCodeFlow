@@ -80,6 +80,89 @@ export function checkSequenceIntegrity(rows) {
 }
 
 /**
+ * S3-2（OBS-03 / OBS-07）：干预动作与升级处置审计行判据。
+ *
+ * 两类审计 action：
+ *   · `orchestration.intervention`            —— 六类干预动作；
+ *   · `orchestration.escalation_disposition`  —— 升级处置（takeover/cancel/resume）。
+ * 每行必须带 `detail.actor.userId`（与行 `userId` 一致）、`detail.before` /
+ * `detail.after`；子集内复用 `checkSequenceIntegrity` 做顺序防篡改校验。
+ */
+export const INTERVENTION_AUDIT_ACTION = "orchestration.intervention";
+export const ESCALATION_DISPOSITION_AUDIT_ACTION =
+  "orchestration.escalation_disposition";
+
+/** 六类干预动作（节点级 / run 级同一动作码）。 */
+export const EXPECTED_INTERVENTION_ACTIONS = [
+  "pause",
+  "resume",
+  "cancel",
+  "retry",
+  "reassign",
+  "takeover",
+];
+/** 升级处置动作（escalated 节点的独立处置路径）。 */
+export const EXPECTED_DISPOSITION_ACTIONS = ["takeover", "cancel", "resume"];
+
+export function checkInterventionAudit(rows) {
+  const list = rows ?? [];
+  const issues = [];
+  const interventionActions = new Set();
+  const dispositionActions = new Set();
+
+  for (const row of list) {
+    const detail =
+      row.detail && typeof row.detail === "object" ? row.detail : {};
+    const action = typeof detail.action === "string" ? detail.action : null;
+    if (row.action === ESCALATION_DISPOSITION_AUDIT_ACTION) {
+      if (!action) issues.push(`id=${row.id} 处置审计行缺 detail.action`);
+      else dispositionActions.add(action);
+    } else if (row.action === INTERVENTION_AUDIT_ACTION) {
+      if (!action) issues.push(`id=${row.id} 干预审计行缺 detail.action`);
+      else interventionActions.add(action);
+    } else {
+      continue;
+    }
+    const actor =
+      detail.actor && typeof detail.actor === "object" ? detail.actor : null;
+    if (!actor || actor.userId == null) {
+      issues.push(`id=${row.id} 缺 detail.actor.userId`);
+    } else if (row.userId != null && Number(actor.userId) !== Number(row.userId)) {
+      issues.push(`id=${row.id} actor.userId 与行 userId 不一致`);
+    }
+    if (detail.before == null || detail.before === "") {
+      issues.push(`id=${row.id} 缺 detail.before`);
+    }
+    if (detail.after == null || detail.after === "") {
+      issues.push(`id=${row.id} 缺 detail.after`);
+    }
+  }
+
+  const missingIntervention = EXPECTED_INTERVENTION_ACTIONS.filter(
+    (a) => !interventionActions.has(a),
+  );
+  const missingDisposition = EXPECTED_DISPOSITION_ACTIONS.filter(
+    (a) => !dispositionActions.has(a),
+  );
+  const sequence = checkSequenceIntegrity(list);
+
+  return {
+    ok:
+      issues.length === 0 &&
+      missingIntervention.length === 0 &&
+      missingDisposition.length === 0 &&
+      sequence.ok,
+    totalRows: list.length,
+    interventionActions: [...interventionActions],
+    dispositionActions: [...dispositionActions],
+    missingIntervention,
+    missingDisposition,
+    issues,
+    sequence,
+  };
+}
+
+/**
  * 时间窗行数报告（SEC-10 第 3 项的报告半边——产出数据供人工比对，
  * 不做硬阈值断言）：给定窗口 [start, end] 与行数计数，输出密度估算。
  */
@@ -147,7 +230,7 @@ async function runDbChecks({ reportOnly }) {
   });
   await client.connect();
 
-  const report = { guardPresent: null, mutationDenied: null, sequence: null, window: null };
+  const report = { guardPresent: null, mutationDenied: null, sequence: null, window: null, intervention: null };
 
   // 1. guard-present
   const trigRes = await client.query(
@@ -198,6 +281,16 @@ async function runDbChecks({ reportOnly }) {
   // 时间窗报告：7 天
   report.window = buildWindowReport(seqRes.rows, 7 * 86_400_000);
 
+  // 4. intervention-audit（S3-2）：六类干预动作 + 升级处置审计行判据。
+  const intervRes = await client.query(
+    `SELECT id, "userId", username, action, resource, "resourceId", detail, result, "createdAt"
+       FROM "audit_logs"
+      WHERE action IN ($1, $2)
+      ORDER BY id ASC`,
+    [INTERVENTION_AUDIT_ACTION, ESCALATION_DISPOSITION_AUDIT_ACTION],
+  );
+  report.intervention = checkInterventionAudit(intervRes.rows);
+
   await client.end();
 
   // 输出报告
@@ -211,10 +304,32 @@ async function runDbChecks({ reportOnly }) {
   console.log(`  sequence      : ${report.sequence.ok ? "✔" : "✘"} 检查 ${report.sequence.checked} 行，id 序 vs createdAt 序违例 ${report.sequence.violations}`);
   console.log(`  window(7d)    : 总行 ${report.window.totalRows}，窗内 ${report.window.rowsInWindow}，密度约 ${report.window.densityPerDay}/天`);
 
+  if (report.intervention.totalRows === 0) {
+    console.log("  intervention-audit: -（本库尚无干预/处置审计行；跑过干预 e2e 或真实操作后校验）");
+  } else {
+    const iv = report.intervention;
+    console.log(
+      `  intervention-audit: ${iv.ok ? "✔" : "✘"} 干预 [${iv.interventionActions.join(", ")}] 处置 [${iv.dispositionActions.join(", ")}]`,
+    );
+    for (const miss of iv.missingIntervention) {
+      console.error(`    ✘ 缺干预动作审计行：${miss}`);
+    }
+    for (const miss of iv.missingDisposition) {
+      console.error(`    ✘ 缺处置动作审计行：${miss}`);
+    }
+    for (const issue of iv.issues) {
+      console.error(`    ✘ ${issue}`);
+    }
+    if (!iv.sequence.ok) {
+      console.error(`    ✘ 干预/处置审计行序列违例 ${iv.sequence.violations}`);
+    }
+  }
+
   const failed =
     report.guardPresent.ok === false ||
     report.mutationDenied?.ok === false ||
-    report.sequence.ok === false;
+    report.sequence.ok === false ||
+    (report.intervention.totalRows > 0 && report.intervention.ok === false);
   process.exitCode = failed ? 1 : 0;
 }
 

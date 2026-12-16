@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { TraceSpanKind } from "./entities/orchestration-trace-span.entity";
+import { recordRuntime } from "../metrics/runtime-metrics-entry";
 
 /**
  * 编排层 trace 的统一写面（ADR-052 词表）。
@@ -163,6 +164,7 @@ export async function writeGraphEndIfComplete(
     return false;
   }
   // span_id 只由 run 决定（不含「谁最后完成」），两个节点并发收尾时仍只有一行。
+  const terminalStates = [...new Set(rows.map((row) => row.state))].sort();
   await writeTraceSpan(manager, {
     traceId: input.traceId,
     spanId: traceSpanId("graph.end", input.runId, null, 1),
@@ -171,9 +173,21 @@ export async function writeGraphEndIfComplete(
     nodeRunId: null,
     payload: input.payload ?? {
       nodeRunCount: rows.length,
-      terminalStates: [...new Set(rows.map((row) => row.state))].sort(),
+      terminalStates,
     },
     startedAt: input.startedAt,
+  });
+  // S3-1（编排域可观测）：run 收束终态计数。终态归一：全 succeeded → succeeded；
+  // 含 cancelled → cancelled；其余（failed/blocked/escalated/taken_over 等）→ failed。
+  // 幂等口径说明：本判定对已收束 run 重复调用仍返回 true（span 靠 ON CONFLICT 去重），
+  // standalone finalizeRun 重复补写可能让计数略偏高；主收尾路径均为唯一赢方写点。
+  const runStatus = terminalStates.every((state) => state === "succeeded")
+    ? "succeeded"
+    : terminalStates.includes("cancelled")
+      ? "cancelled"
+      : "failed";
+  recordRuntime("autoflow_orchestration_run_terminal_total", {
+    status: runStatus,
   });
   return true;
 }

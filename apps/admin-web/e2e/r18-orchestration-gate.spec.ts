@@ -1,6 +1,6 @@
 /**
- * CI-SKIP: 需本机真 PG/Redis 容器 + 真 Chromium + 工作树 dist（闸门端点未提交），CI 无此基建；
- * 手工执行命令见下方「跑法」。
+ * 真栈浏览器 L4 验收（真 Chromium + 真 admin-api dist + 真 PG/Redis）。
+ * CI：admin-web-e2e-authoritative job，`npx playwright test --config=playwright.r18-gate.config.ts`；本机手工命令见下方「跑法」。
  *
  * R18 · 闸门节点人工操作面（human_approval / wait_event）的 L4（真浏览器）验收。
  *

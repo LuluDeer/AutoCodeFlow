@@ -141,7 +141,7 @@ export async function startR10Stack(options: {
       ...postgresConnectionEnv(),
       DB_DATABASE: database,
       DB_POOL_SIZE: '5',
-      REDIS_HOST: '127.0.0.1',
+      REDIS_HOST: redisHost,
       REDIS_PORT: redisPort,
       CORS_ALLOWED_ORIGINS: webUrl,
       ALLOW_LOOPBACK_CORS: 'true',

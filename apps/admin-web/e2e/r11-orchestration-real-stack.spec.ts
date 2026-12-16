@@ -1,6 +1,7 @@
 /**
- * CI-SKIP: 需本机真 PG/Redis 容器 + 真 Chromium + 生产构建产物，CI 无此基建；
- * 手工执行：cd apps/admin-web && npx playwright test --config=playwright.r11-orchestration.config.ts
+ * 真栈浏览器 L4 验收（真 Chromium + 真 admin-api dist + 真 PG/Redis）。
+ * CI：admin-web-e2e-authoritative job，`npx playwright test --config=playwright.r11-orchestration.config.ts`；
+ * 本机手工执行同命令（独立一次性 PG 库 + 自有 api/vite 进程）。
  */
 /* eslint-disable @typescript-eslint/no-explicit-any -- e2e 证据/响应形状逐点不同，宽松 JSON 面是刻意的 */
 import { randomUUID } from 'node:crypto';

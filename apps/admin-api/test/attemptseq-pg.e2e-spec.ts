@@ -179,12 +179,13 @@ describe("attemptSeq · 真 PG 并发 claim 与世代门禁", () => {
     expect(after?.status).toBe(ExecutionStatus.RUNNING);
   });
 
-  it("③ 旧世代回调不写终态，当前世代回调命中", async () => {
+  it("③ 旧世代回调不写终态、不落陈旧日志；当前世代回调命中并落日志", async () => {
     const stale = await taskService.handleCallback([
       {
         executionId: execAId,
         status: "success",
         attemptSeq: 1,
+        logs: "STALE-ROUND-MARKER-line",
         executorAddress: ADDR,
       } as never,
     ]);
@@ -193,12 +194,22 @@ describe("attemptSeq · 真 PG 并发 claim 与世代门禁", () => {
     const afterStale = await execRepo.findOne({ where: { id: execAId } });
     expect(afterStale?.status).toBe(ExecutionStatus.RUNNING);
     expect(afterStale?.endTime).toBeNull();
+    // 真 PG 判据（覆盖 storeLogLines 桩之外的落库面）：旧世代回调携带的陈旧日志
+    // 不得写进 execution_log_lines，也不得落进执行行的 logs 列。桩式单测只能断言
+    // “覆写的 storeLogLines 没被调”，这里直读真库行级副作用。
+    const staleLogRows = (await dataSource.query(
+      'SELECT count(*)::int AS n FROM execution_log_lines WHERE "executionId" = $1',
+      [execAId],
+    )) as Array<{ n: number }>;
+    expect(Number(staleLogRows[0]?.n ?? 0)).toBe(0);
+    expect(afterStale?.logs ?? "").not.toContain("STALE-ROUND-MARKER");
 
     const current = await taskService.handleCallback([
       {
         executionId: execAId,
         status: "success",
         attemptSeq: 2,
+        logs: "CURRENT-ROUND-MARKER-line",
         executorAddress: ADDR,
       } as never,
     ]);
@@ -207,5 +218,14 @@ describe("attemptSeq · 真 PG 并发 claim 与世代门禁", () => {
     const afterCurrent = await execRepo.findOne({ where: { id: execAId } });
     expect(afterCurrent?.status).toBe(ExecutionStatus.SUCCESS);
     expect(afterCurrent?.endTime).toBeInstanceOf(Date);
+    // 真 PG 判据：当前世代回调的日志必须真实落库（execution_log_lines 有行且内容命中）。
+    const currentLogRows = (await dataSource.query(
+      'SELECT content FROM execution_log_lines WHERE "executionId" = $1 ORDER BY "lineNumber"',
+      [execAId],
+    )) as Array<{ content: string }>;
+    expect(currentLogRows.length).toBeGreaterThan(0);
+    expect(currentLogRows.map((r) => r.content).join("\n")).toContain(
+      "CURRENT-ROUND-MARKER",
+    );
   });
 });

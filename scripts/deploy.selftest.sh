@@ -697,6 +697,87 @@ out="$(bash "$DEPLOY" --help 2>&1 || true)"
 assert_contains "--help 列出 --project" "--project" "$out"
 assert_contains "--help 列出 --overlay" "--overlay" "$out"
 
+# ── 16. INFRA-02 Compose 版本预检硬门 ──────────────────────────────
+# 覆盖层（local/ha/demo）依赖 !override/!reset 标签，需要 Compose v2 ≥ 2.24.3；
+# 旧 v2 / v1 必须在预检即 fail，不能等到启动阶段才报 YAML 标签解析失败。
+printf '\n── 16. Compose 版本预检硬门（INFRA-02）──\n'
+
+_extract_deploy_func() { sed -n "/^$1()/,/^}/p" "$DEPLOY"; }
+# 最低 Compose 版本直接从 deploy.sh 的只读常量取，避免两处漂移。
+REQUIRED_COMPOSE_VERSION="$(grep '^readonly REQUIRED_COMPOSE_VERSION=' "$DEPLOY" | sed 's/.*="\(.*\)"/\1/')"
+[ -n "$REQUIRED_COMPOSE_VERSION" ] || REQUIRED_COMPOSE_VERSION="2.24.3"
+
+# 用桩 docker/docker-compose 跑 check_compose_version，回显预检行。
+# $1=桩 bin 目录，$2=期望状态（ok|fail），$3=期望子串（文案点名版本/标签）。
+_assert_compose_gate() {
+    local bin_dir="$1" expect="$2" needle="$3" out
+    out="$(bash -c '
+        ROOT_DIR="'"$ROOT_DIR"'"
+        PREFLIGHT_ROWS=()
+        REQUIRED_COMPOSE_VERSION="'"$REQUIRED_COMPOSE_VERSION"'"
+        COMPOSE_VERSION=""
+        add_row() { PREFLIGHT_ROWS+=("$1|$2|$3"); }
+        die() { return 1; }
+        '"$(_extract_deploy_func check_version_ge)"'
+        '"$(_extract_deploy_func check_compose_version)"'
+        PATH="'"$bin_dir"':$PATH"
+        check_compose_version || true
+        printf "%s" "${PREFLIGHT_ROWS[0]:-}"
+    ' 2>&1)"
+    if printf '%s' "$out" | grep -qF "|${expect}|" && printf '%s' "$out" | grep -qF -- "$needle"; then
+        pass "Compose 门禁: ${expect}（${needle}）"
+    else
+        fail "Compose 门禁: 期望 |${expect}| 含「${needle}」，实际: $(printf '%s' "$out" | head -c 160)"
+    fi
+}
+
+gate_stub="$(mktemp -d)"
+# 桩 docker：v2 插件路径，版本由 COMPOSE_STUB_VERSION 注入。
+cat > "$gate_stub/docker" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  info) exit 0 ;;
+  compose)
+    case "$2" in
+      version)
+        if [ "$3" = "--short" ]; then echo "${COMPOSE_STUB_VERSION:-2.24.3}"; else echo "Docker Compose version ${COMPOSE_STUB_VERSION:-2.24.3}"; fi
+        exit 0 ;;
+      *) exit 0 ;;
+    esac ;;
+  *) exit 0 ;;
+esac
+STUB
+chmod +x "$gate_stub/docker"
+
+# 旧 v2（2.20.0 < 要求版本）→ fail，文案点名要求版本
+COMPOSE_STUB_VERSION=2.20.0 _assert_compose_gate "$gate_stub" fail "$REQUIRED_COMPOSE_VERSION"
+# 边界版本 2.24.3 → ok
+COMPOSE_STUB_VERSION=2.24.3 _assert_compose_gate "$gate_stub" ok "v2.24.3"
+# 新 v2 → ok
+COMPOSE_STUB_VERSION=2.28.1 _assert_compose_gate "$gate_stub" ok "v2.28.1"
+
+# v1（仅 docker-compose 桩）→ fail，文案要求 v2 ≥ 2.24.3
+v1_stub="$(mktemp -d)"
+cat > "$v1_stub/docker" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = "info" ] && exit 0
+[ "$1" = "compose" ] && exit 1
+exit 0
+STUB
+cat > "$v1_stub/docker-compose" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  version)
+    if [ "$2" = "--short" ]; then echo "1.29.2"; else echo "docker-compose version 1.29.2"; fi
+    exit 0 ;;
+  *) exit 0 ;;
+esac
+STUB
+chmod +x "$v1_stub/docker" "$v1_stub/docker-compose"
+_assert_compose_gate "$v1_stub" fail "v2 ≥ $REQUIRED_COMPOSE_VERSION"
+
+rm -rf "$gate_stub" "$v1_stub"
+
 # ── 汇总 ───────────────────────────────────────────────────────────
 printf '\n=== 结果: %d 通过, %d 失败 ===\n\n' "$PASSES" "$FAILURES"
 [ "$FAILURES" -eq 0 ] || exit 1

@@ -3,6 +3,7 @@
  * Level 4：真 Chromium + 真 admin-api dist + 真 PG/Redis；不启动 LLM/执行器。
  *
  * CI-SKIP：需本机真 PG/Redis + 真 Chromium。手工执行：
+ * review_by: 2027-01-31 — 复查口径：迁移到现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
  *   cd apps/admin-api && npm run build          # dist 需含 PUT/DELETE employee-desk/:id/favorite
  *   export ACF_ADMIN_USERNAME='acf-fav-admin-...'
  *   export ACF_ADMIN_PASSWORD='<一次性临时 ADMIN 口令>'

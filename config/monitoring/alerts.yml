@@ -616,3 +616,119 @@ groups:
           summary: '节点掉线风暴：1 小时内 ≥3 轮 node sweep 扫出 offline'
           description: '1 小时内 outcome=offline（至少一台 online 节点被置 offline）的 tick 数 ≥ 3。node sweep 每 5m 一 tick，1h 约 12 轮 ⇒ 约 1/4 的轮次在掉线。⚠ 运维手册里 `rate(...[15m]) > 0.05` 的建议在「每 tick 恒 +1」口径下不可达（理论上限 1/300 ≈ 0.0033/s），故本规则改用 1h increase ≥ 3——它数的是「有多少轮扫出掉线」，与命中行数无关，才是本计数器的正确风暴口径。排查：① 网络抖动/执行器批量离线（对照 autoflow_executors_online 与 GET /api/metrics/executors 的 lastHeartbeat、offlineReason）；② NODE_HEARTBEAT_TIMEOUT_MS 是否被调得过小（默认 180000ms，下限 30000ms）；③ 若只有单个 instance 报 offline，核对该实例时钟与 DB 时间源。'
           runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_node_sweep_offline_storm"
+
+  # ── 编排域可观测（S3-1 / OBS-04 / OBS-02 / QUEUE-06）──────────────────
+  # 此前编排域业务指标为零：run 终态、节点 SLA 违约、预算触顶只有 span + warn；
+  # 健康组件状态只在 JSON 端点暴露；两条 BullMQ 队列缺深度/worker 序列。
+  # 本组规则把上述信号接到告警面。计数器 increase 口径，gauge 直接取值比较。
+  - name: autoflow-orchestration
+    rules:
+      # 编排 run 失败收敛：15m 内有 run 落到 failed 终态（含失败/阻断/升级/被接管）。
+      - alert: AUTOFLOW_ORCHESTRATION_RUN_FAILURE_HIGH
+        expr: sum(increase(autoflow_orchestration_run_terminal_total{status="failed"}[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '编排 run 失败收敛（status=failed，15m 内 {{ $value }} 次）'
+          description: '15 分钟内有 {{ $value }} 个编排 run 落到 failed 终态（归一口径：failed/blocked/escalated/taken_over 等非成功收敛）。排查：① 按 runId 查编排轨迹（orchestration_trace_span / agent_run）定位失败节点与 error_code；② 区分是会话预算触顶（伴 AUTOFLOW_ORCHESTRATION_BUDGET_EXCEEDED_SPIKE）、SLA 超时被升级（伴 AUTOFLOW_ORCHESTRATION_SLA_BREACH）还是工具/下游故障；③ 若为人工取消应归 cancelled 而非 failed。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_orchestration_run_failure_high"
+
+      # 节点 SLA 违约：条件写 escalated 赢方计数。任一节点超时被升级即报。
+      - alert: AUTOFLOW_ORCHESTRATION_SLA_BREACH
+        expr: increase(autoflow_orchestration_node_sla_breach_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '编排节点 SLA 违约被升级（15m 内 {{ $value }} 次）'
+          description: '15 分钟内有 {{ $value }} 个编排节点超过 SLA 时限被条件写 escalated。违约是「要人来接手」的信号：自动重试只会把同一条卡住的路径再跑一遍。排查：① 按 nodeRunId 查轨迹看卡在哪个节点/工具调用；② 对照 AUTOFLOW_SCHEDULER_DOWN 与下游 LLM/工具可用性；③ 持续违约说明 SLA 阈值或下游响应时长与负载失配，需人工 takeover/cancel 后复盘。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_orchestration_sla_breach"
+
+      # 节点预算触顶突增：会话成本闸门把节点打回 failed 的频次。
+      - alert: AUTOFLOW_ORCHESTRATION_BUDGET_EXCEEDED_SPIKE
+        expr: increase(autoflow_orchestration_node_budget_exceeded_total[30m]) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '编排节点预算触顶突增（30m 内 {{ $value }} 次，阈值 5）'
+          description: '30 分钟内有 {{ $value }} 个编排节点被预算闸门打回 failed（会话 budget_exceeded 归一映射）。单次触顶是设计内行为；频繁触顶说明有会话在循环空转、工具结果异常膨胀，或预算配置与实际负载失配。排查：① 对照 autoflow_agent_budget_exceeded_total 的 reason（max_steps/max_tokens/wall_clock/max_tool_calls）定位闸门类型；② 查对应会话轨迹是否在重复调用同一工具；③ 确属正常大任务应调预算而非放任触顶（每次触顶都会终止会话）。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_orchestration_budget_exceeded_spike"
+
+      # 人工干预动作增长：需要人介入的编排处置频次（pause/resume/retry/reassign/takeover/cancel）。
+      - alert: AUTOFLOW_ORCHESTRATION_INTERVENTION_SPIKE
+        expr: sum by (action) (increase(autoflow_orchestration_intervention_total[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '编排人工干预动作增长（action={{ $labels.action }}，15m 内 {{ $value }} 次）'
+          description: '15 分钟内发生 {{ $value }} 次人工编排干预（action={{ $labels.action }}）。低频干预是正常运维；短时间内集中干预通常对应上游故障、下游限流或模型空转。排查：① 按 action 看是 takeover（人接管卡住节点）、reassign（重派）还是 cancel（取消）；② 对照同期 SLA 违约/预算触顶/执行器离线告警；③ 干预频次持续偏高说明自动链路与实际负载失配，需要复盘编排策略而非持续人工兜底。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_orchestration_intervention_spike"
+
+      # 升级处置结局：一条被升级的节点/会话被人如何处置。
+      - alert: AUTOFLOW_ORCHESTRATION_ESCALATION_DISPOSITION
+        expr: sum by (action) (increase(autoflow_orchestration_escalation_disposition_total[15m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '编排升级被人工处置（action={{ $labels.action }}，15m 内 {{ $value }} 次）'
+          description: '15 分钟内有 {{ $value }} 条升级被人工处置（action={{ $labels.action }}）。与 intervention_total 互补：后者记一次干预动作，本项记一条升级的结局。排查：① takeover/reassign 集中出现说明自动恢复链路不够用；② cancel 集中出现说明任务/会话应被及时终止而非挂起；③ 对照 escalation 记录与审计日志确认处置留痕完整。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_orchestration_escalation_disposition"
+
+      # 健康组件不健康：component 状态序数 2=unhealthy。任一核心依赖不可达即 critical。
+      - alert: AUTOFLOW_HEALTH_COMPONENT_UNHEALTHY
+        expr: autoflow_health_component_status == 2
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: '健康组件 unhealthy（component={{ $labels.component }}）'
+          description: '组件 {{ $labels.component }} 状态为 unhealthy（序数 2）持续 5 分钟。排查：① database/redis 看 PG/Redis 连通性与连接池（伴 AUTOFLOW_DB_POOL_WAITING / Redis 内存告警）；② queue/executors/scheduler 看执行器在线与 worker 在位；③ tasks/disk/memory 看任务积压、磁盘水位与 V8 堆水位。组件详情见 GET /api/health/detailed 的 components 数组。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_health_component_unhealthy"
+
+      # 健康组件降级：component 状态序数 1=degraded（未达不健康，但水位/比例异常）。
+      - alert: AUTOFLOW_HEALTH_COMPONENT_DEGRADED
+        expr: autoflow_health_component_status == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '健康组件 degraded（component={{ $labels.component }}）'
+          description: '组件 {{ $labels.component }} 状态为 degraded（序数 1）持续 10 分钟：尚未不可用，但水位/在线比例/积压已偏离健康区间。排查：对照 /api/health/detailed 该组件 details；degraded 可能是暂时抖动，持续不下滑到 unhealthy 前先观察，结合水位曲线判断是否需要扩容或清理积压。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_health_component_degraded"
+
+      # task-queue 无消费者：worker 注册数为 0，执行派发积压永远不会被拾取。
+      - alert: AUTOFLOW_TASK_QUEUE_WORKERS_MISSING
+        expr: autoflow_queue_workers{queue="task-queue"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'task-queue 无 BullMQ worker（积压不会被拾取）'
+          description: '执行派发队列 task-queue 当前注册的 worker 数为 0 持续 5 分钟：入队的执行将只在 Redis 积压、没有执行器接单。排查：① 执行器进程/桌面端托盘是否存活并回连 admin-api；② 心跳与 token 是否有效（伴 AUTOFLOW_ALL_EXECUTORS_OFFLINE / AUTOFLOW_PUSH_AUTH_STILL_UNAUTHORIZED）；③ Redis 连通性与 workers 集合（对照 AUTOFLOW_QUEUE_UNREADABLE）。注意 queueUp=0 时本序列置 0，不要把 Redis 不可读误判成 worker 掉线。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_task_queue_workers_missing"
+
+      # agent-jobs 无消费者：Agent 会话队列 worker 数为 0。
+      - alert: AUTOFLOW_AGENT_QUEUE_WORKERS_MISSING
+        expr: autoflow_queue_workers{queue="agent-jobs"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'agent-jobs 无 BullMQ worker（Agent 会话不会被拾取）'
+          description: 'Agent 会话队列 agent-jobs 当前注册的 worker 数为 0 持续 10 分钟：触发的 Agent 会话将入队后无人消费。排查：① Agent processor/worker 进程是否随 admin-api 装配启动；② 该队列共享 Redis 连接是否可读（对照 AUTOFLOW_QUEUE_UNREADABLE）；③ 近期是否改过 Agent 并发上限或处理器注册。与 task-queue 分开计数：Agent 长会话拥塞不应拖住执行派发主链。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_agent_queue_workers_missing"
+
+      # agent-jobs 积压：Agent 会话等待数超阈（阈值低于 task-queue：Agent 会话长、并发上限固定 2）。
+      - alert: AUTOFLOW_AGENT_QUEUE_BACKLOG
+        expr: autoflow_queue_depth{queue="agent-jobs",state="waiting"} > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'agent-jobs 等待积压 > 20（Agent 会话排队过长）'
+          description: 'agent-jobs 队列 waiting 状态 job 数超过 20 持续 10 分钟。Agent 并发上限固定为 2（保守设计），积压过高说明触发速率超过会话处理速率。排查：① 对照 worker 数是否为 0（伴 AUTOFLOW_AGENT_QUEUE_WORKERS_MISSING）；② 会话是否卡在等待审批/长 LLM 调用；③ 触发侧是否在批量派发会话。task-queue 积压走 AUTOFLOW_QUEUE_BACKLOG，两条队列分开看。'
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_agent_queue_backlog"

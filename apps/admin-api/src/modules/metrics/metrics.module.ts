@@ -16,6 +16,7 @@ import { MetricsStreamSlotService } from "./metrics-stream-slot.service";
 import { MetricsSnapshotCacheService } from "./metrics-snapshot.service";
 import { SchedulerModule } from "../scheduler/scheduler.module";
 import { TaskModule } from "../task/task.module";
+import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
 
 /**
  * BullModule.registerQueue 与 task/scheduler 模块同名注册（BullMQ 允许
@@ -31,6 +32,8 @@ import { TaskModule } from "../task/task.module";
   imports: [
     TypeOrmModule.forFeature([Task, TaskExecution, Executor, ExecutionReport]),
     BullModule.registerQueue({ name: "task-queue" }),
+    // S3-1（QUEUE-06）：Agent 会话队列——深度/worker 观测取数句柄。
+    BullModule.registerQueue({ name: AGENT_QUEUE_NAME }),
     forwardRef(() => SchedulerModule),
     TaskModule,
   ],

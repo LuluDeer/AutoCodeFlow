@@ -1,7 +1,8 @@
 // ALLOW: P4-E 升级待处置（disposeEscalation/listPendingEscalations）与计划任务并行改同一服务，新增约 200 非注释行；拆分需先抽干预动作矩阵，属独立重构任务，本轮只登记理由（2026-12-15 实测 1233 非注释行）。
-import { Injectable } from "@nestjs/common";
+import { Injectable, Inject, Optional } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 
+import { AuditService } from "../../audit/audit.service";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
@@ -127,8 +128,16 @@ export class OrchestrationInterventionService {
     private readonly dataSource: DataSource,
     private readonly leases: EmployeeLeaseService,
     private readonly budget: EmployeeBudgetService,
+    @Optional()
+    @Inject(AuditService)
+    private readonly auditService?: AuditService,
   ) {
-    this.support = new InterventionSupport(dataSource, leases, budget);
+    this.support = new InterventionSupport(
+      dataSource,
+      leases,
+      budget,
+      auditService,
+    );
     this.runResume = new InterventionRunResume({
       dataSource,
       support: this.support,
@@ -914,6 +923,7 @@ export class OrchestrationInterventionService {
           toEmployeeId:
             action === "takeover" ? (actor.employeeId ?? null) : null,
           binding,
+          disposition: true,
           extra: {
             event: ESCALATION_DISPOSED_EVENT,
             disposition: action,

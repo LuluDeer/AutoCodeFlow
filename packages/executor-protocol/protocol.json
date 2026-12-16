@@ -4,6 +4,7 @@
   "versioning": {
     "$comment": "B-3/U-2（中台↔执行器深度审查）：协议版本协商机制。$schemaVersion 标识**线缆协议**（register/heartbeat/callback/pull 的载荷形状与语义），与执行器实现版本（EXECUTOR_VERSION，如 2.0.0）**解耦**——协议可在不 bump 实现版本的情况下演进（如新增可选字段）。执行器在 register 载荷上报 `protocolVersion`；中台按兼容矩阵分支（旧协议执行器不发送某新字段时中台兜底，**不**硬拒——与 EXECUTOR_MIN_VERSION 实现版本门禁是两套闸）。",
     "currentProtocolVersion": 9,
+    "$commentRegisterKeys": "RegisterPayload 三端键集矩阵（S2-1 / EXEC-02 / EXEC-06，2026-12-16 补注）：规范并发键 = maxConcurrentTasks（1..10000 整数，executor-node 与 executor-python 均发送该键）；legacy 别名 = maxConcurrent（同域，仅兼容存量执行器/旧配置，schema 接受不作破坏性变更）；分组键 = groupName（可选，node 直接发送、python 由 GROUP_NAME/EXECUTOR_GROUP 条件展开、桌面端经父进程环境继承、空串视为缺席）；三者关系与向量见 schemas.RegisterPayload + schemaVectors.RegisterPayload（7 valid / 7 invalid，三端读同一份断言）。注：本协议不因该注记 bump protocolVersion（未新增线缆键，仅为存量字段的契约化登记）。",
     "supportedMinProtocolVersion": 1,
     "compatibilityMatrix": [
       {

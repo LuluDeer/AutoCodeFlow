@@ -1,5 +1,6 @@
 /**
  * CI-SKIP: 需本机真 PG/Redis 容器 + 真 Chromium + 生产构建产物，CI 无此基建；
+ * review_by: 2027-01-31 — 复查口径：迁移到现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
  * 手工执行：cd apps/admin-web && npx playwright test --config=playwright.r15-orchestration-a11y.config.ts
  * 反假绿（必须 RED，exit 1）：
  *   ACF_R15_FALSE_GREEN=tautology npx playwright test --config=playwright.r15-orchestration-a11y.config.ts

@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
 import type { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
@@ -15,6 +16,11 @@ import type {
   RunInterventionHandle,
 } from "./dto/intervention.dto";
 import type { BranchRow } from "./intervention-branch.util";
+import {
+  buildInterventionAuditPayload,
+  recordInterventionMetrics,
+  type InterventionAuditSink,
+} from "./intervention-audit.util";
 import {
   CANCEL_AGENT_RUN_SQL,
   COUNT_ACTIVE_ALLOCATION_HOLDERS_SQL,
@@ -47,10 +53,13 @@ interface SqlRunner {
  * service 里），只提供可复用的写入与补偿步骤。
  */
 export class InterventionSupport {
+  private readonly logger = new Logger("InterventionSupport");
+
   constructor(
     private readonly dataSource: SqlRunner,
     private readonly leases: EmployeeLeaseService,
     private readonly budget: EmployeeBudgetService,
+    private readonly audit?: InterventionAuditSink | null,
   ) {}
 
   one<T>(value: unknown): T | null {
@@ -264,6 +273,26 @@ export class InterventionSupport {
     });
   }
 
+  /**
+   * 审计行 + 干预计数的统一出口。
+   *
+   * 失败语义与 sop / config 域一致：fail-open——审计落库失败只记 service 日志，
+   * 不回滚已提交的干预事实；干预行与 span 已在调用方事务内落库，审计是旁路留痕。
+   */
+  private async emitInterventionAudit(
+    facts: Parameters<typeof buildInterventionAuditPayload>[0],
+  ): Promise<void> {
+    recordInterventionMetrics(facts.action, facts.disposition);
+    if (!this.audit) return;
+    try {
+      await this.audit.log(buildInterventionAuditPayload(facts));
+    } catch (err: unknown) {
+      this.logger.error(
+        `干预审计写入失败（${facts.action} ${facts.nodeRunId ?? facts.runId}）: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   /** 节点级干预行 + intervention span 的唯一写入点（pause/resume/cancel 共用）。 */
   async recordIntervention(args: {
     manager: SqlRunner;
@@ -278,6 +307,8 @@ export class InterventionSupport {
     toEmployeeId: string | null;
     binding: BindingRow | null;
     extra: Record<string, unknown>;
+    /** 升级处置路径（escalated 节点的独立处置）：落处置审计行 + 处置计数。 */
+    disposition?: boolean;
   }): Promise<{ handle: InterventionHandle }> {
     const { manager, action, run, nodeRun, key, reason, actor, binding } = args;
     const interventionId = idOf();
@@ -322,6 +353,22 @@ export class InterventionSupport {
       brainVersion: binding?.policy_version ?? null,
       managerEmployeeId: binding?.manager_employee_id ?? null,
       humanOwnerUserId: binding?.human_owner_user_id ?? null,
+    });
+    await this.emitInterventionAudit({
+      scope: "node",
+      action,
+      runId: run.id,
+      nodeRunId: nodeRun.id,
+      beforeState: args.beforeState,
+      afterState: args.afterState,
+      reason,
+      actor,
+      fromEmployeeId,
+      toEmployeeId: args.toEmployeeId,
+      interventionId,
+      idempotencyKey: key,
+      disposition: args.disposition === true,
+      extra: args.extra,
     });
     return {
       handle: {
@@ -399,6 +446,22 @@ export class InterventionSupport {
         ...args.extra,
       },
       employeeId: actor.employeeId ?? null,
+    });
+    await this.emitInterventionAudit({
+      scope: "run",
+      action,
+      runId: run.id,
+      nodeRunId: null,
+      beforeState: args.beforeState,
+      afterState: args.afterState,
+      reason,
+      actor,
+      fromEmployeeId: null,
+      toEmployeeId: null,
+      interventionId,
+      idempotencyKey: key,
+      disposition: false,
+      extra: args.extra,
     });
     return {
       handle: {

@@ -1,6 +1,7 @@
 /**
- * CI-SKIP: 需本机真 PG/Redis 容器 + 真 Chromium + 生产构建产物，CI 无此基建；
- * 手工执行：cd apps/admin-web && npx playwright test --config=playwright.r13-intervention-resume.config.ts
+ * 真栈浏览器 L4 验收（真 Chromium + 真 admin-api dist + 真 PG/Redis）。
+ * CI：admin-web-e2e-authoritative job，`npx playwright test --config=playwright.r13-intervention-resume.config.ts`；
+ * 本机手工执行同命令（独立一次性 PG 库 + 自有 api/vite 进程）。
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';

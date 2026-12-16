@@ -473,11 +473,24 @@ describe("PrometheusMetricsService (R7 prom-client exposition)", () => {
 
     const text = await svc.render();
 
-    expect(text).toContain('autoflow_queue_depth{state="waiting"} 4');
-    expect(text).toContain('autoflow_queue_depth{state="active"} 2');
-    expect(text).toContain('autoflow_queue_depth{state="delayed"} 1');
-    expect(text).toContain('autoflow_queue_depth{state="failed"} 0');
-    expect(text).toContain('autoflow_queue_depth{state="completed"} 9');
+    expect(text).toContain(
+      'autoflow_queue_depth{queue="task-queue",state="waiting"} 4',
+    );
+    expect(text).toContain(
+      'autoflow_queue_depth{queue="task-queue",state="active"} 2',
+    );
+    expect(text).toContain(
+      'autoflow_queue_depth{queue="task-queue",state="delayed"} 1',
+    );
+    expect(text).toContain(
+      'autoflow_queue_depth{queue="task-queue",state="failed"} 0',
+    );
+    expect(text).toContain(
+      'autoflow_queue_depth{queue="task-queue",state="completed"} 9',
+    );
+    // agent-jobs 句柄在单测缺省 → 深度/worker 序列置 0，不造数。
+    expect(text).toContain('autoflow_queue_workers{queue="task-queue"} 0');
+    expect(text).toContain('autoflow_queue_workers{queue="agent-jobs"} 0');
     expect(text).toContain("autoflow_queue_up 1");
   });
 
@@ -495,7 +508,12 @@ describe("PrometheusMetricsService (R7 prom-client exposition)", () => {
       "failed",
       "completed",
     ]) {
-      expect(text).toContain(`autoflow_queue_depth{state="${state}"} 0`);
+      expect(text).toContain(
+        `autoflow_queue_depth{queue="task-queue",state="${state}"} 0`,
+      );
+      expect(text).toContain(
+        `autoflow_queue_depth{queue="agent-jobs",state="${state}"} 0`,
+      );
     }
   });
 

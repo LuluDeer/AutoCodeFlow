@@ -102,10 +102,18 @@ interface LabelContractSpec {
  * 取值逐字来自源码，不是猜的：
  */
 const NON_RUNTIME_LABEL_CONTRACTS: Record<string, LabelContractSpec> = {
-  // QUEUE_STATES（prometheus-metrics.service.ts:28-34）
+  // QUEUE_STATES（prometheus-metrics.service.ts:28-34）；queue 维度：task-queue / agent-jobs
   autoflow_queue_depth: {
-    labels: { state: ["waiting", "active", "delayed", "failed", "completed"] },
-    source: "prometheus-metrics.service.ts:28 QUEUE_STATES",
+    labels: {
+      queue: ["task-queue", "agent-jobs"],
+      state: ["waiting", "active", "delayed", "failed", "completed"],
+    },
+    source: "prometheus-metrics.service.ts QUEUE_STATES + AGENT_QUEUE_NAME",
+  },
+  autoflow_queue_workers: {
+    labels: { queue: ["task-queue", "agent-jobs"] },
+    source:
+      "prometheus-metrics.service.ts queueWorkers 声明（两条 BullMQ 队列句柄）",
   },
   // doRender 的 triggers.reset()+inc({result:"claimed"|"failed"})（:385-386）
   autoflow_scheduler_triggers_total: {

@@ -4,6 +4,7 @@ import { DataSource } from "typeorm";
 
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../../common/utils/cron-guard.util";
+import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
 import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
 import { rowsOf } from "../join/orchestration-shared.util";
@@ -280,6 +281,8 @@ export class OrchestrationNodeReconcilerService {
           continue;
         }
         result.escalated.push({ nodeRunId, spanId: escalated.spanId });
+        // S3-1：SLA 违约只在条件写 escalated 赢方 +1（并发输家/已不在 running 走 skipped，不计）。
+        recordRuntime("autoflow_orchestration_node_sla_breach_total");
         this.logger.warn(
           `Orchestration node ${nodeRunId} escalated: SLA breached at ` +
             `${escalated.slaAt} (breachedAt=${now.toISOString()})`,

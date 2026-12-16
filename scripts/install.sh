@@ -255,14 +255,18 @@ rm -f "$TMP_PKG" "${TMP_PKG}.sha256"
 echo "[4/6] 安装 npm 依赖..."
 cd "$INSTALL_DIR"
 if [[ -d node_modules ]]; then
-  echo "      artifact 已含生产依赖，跳过 npm install"
+  echo "      artifact 已含生产依赖，跳过依赖安装"
 elif [[ -f package.json ]]; then
+  # DEP-05（ledger，round3 S3-4）：回退分支也必须按锁安装（npm ci），不再用
+  # npm install 解析「当时能拿到的最新 semver」——生产依赖必须可复现、可审计。
   # E-P2-P3: npm 9+ 废弃 --production，改 --omit=dev。本地 checkout 无 dist，需
   # devDependencies(typescript) 才能编译；仅 artifact（已有 dist/main.js）省略 dev。
+  # npm ci 要求同目录存在 package-lock.json：本地 checkout 回退复制 executor-node
+  # 源时一并拷贝（cp -r 不含 dotfile，但 lock 不是 dotfile）。
   if [[ -f dist/main.js ]]; then
-    npm install --omit=dev --silent
+    npm ci --omit=dev --silent
   else
-    npm install --silent
+    npm ci --silent
   fi
 fi
 

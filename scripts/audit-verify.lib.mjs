@@ -6,6 +6,9 @@ import {
   checkMutationDenied,
   checkSequenceIntegrity,
   buildWindowReport,
+  checkInterventionAudit,
+  INTERVENTION_AUDIT_ACTION,
+  ESCALATION_DISPOSITION_AUDIT_ACTION,
 } from "./audit-verify.mjs";
 
 export function auditVerifySelftest() {
@@ -91,6 +94,48 @@ export function auditVerifySelftest() {
   const wr = buildWindowReport(rows, 7 * DAY);
   assert("window：7 天窗内 2 行、总 3 行", wr.rowsInWindow === 2 && wr.totalRows === 3);
   assert("window：密度估算为整数（行/天）", Number.isInteger(wr.densityPerDay));
+
+  // ── checkInterventionAudit ───────────────────────────────────────────
+  const ivRow = (id, action, disposition = false, overrides = {}) => ({
+    id,
+    userId: 7,
+    action: disposition ? ESCALATION_DISPOSITION_AUDIT_ACTION : INTERVENTION_AUDIT_ACTION,
+    detail: { action, actor: { userId: 7 }, before: "running", after: "blocked", ...overrides },
+    createdAt: new Date(2026, 11, 15, 10, id, 0).toISOString(),
+  });
+
+  const full = [
+    ivRow(1, "pause"),
+    ivRow(2, "resume"),
+    ivRow(3, "cancel"),
+    ivRow(4, "retry"),
+    ivRow(5, "reassign"),
+    ivRow(6, "takeover"),
+    ivRow(7, "takeover", true),
+    ivRow(8, "cancel", true),
+    ivRow(9, "resume", true),
+  ];
+  const iv1 = checkInterventionAudit(full);
+  assert("intervention：六动作 + 三处置齐全、actor/before/after 正确 → ok", iv1.ok === true);
+  assert("intervention：六动作集合完整", iv1.interventionActions.length === 6);
+  assert("intervention：三处置集合完整", iv1.dispositionActions.length === 3);
+
+  const partial = [ivRow(1, "pause"), ivRow(2, "takeover", true)];
+  const iv2 = checkInterventionAudit(partial);
+  assert("intervention：缺 retry/reassign/resume/cancel 等 → 拦截", iv2.ok === false);
+  assert("intervention：missingIntervention 含 retry / reassign",
+    iv2.missingIntervention.includes("retry") && iv2.missingIntervention.includes("reassign"));
+
+  const badBefore = [ivRow(1, "pause", false, { before: null })];
+  const iv3 = checkInterventionAudit(badBefore);
+  assert("intervention：缺 detail.before → 拦截（issues 非空）", iv3.ok === false && iv3.issues.length > 0);
+
+  const mismatch = [ivRow(1, "pause", false, { actor: { userId: 99 } })];
+  const iv4 = checkInterventionAudit(mismatch);
+  assert("intervention：actor.userId 与行 userId 不一致 → 拦截", iv4.ok === false && iv4.issues.length > 0);
+
+  const iv5 = checkInterventionAudit([]);
+  assert("intervention：空行集 → totalRows=0（main 侧按 skip 处理）", iv5.totalRows === 0);
 
   return failures;
 }

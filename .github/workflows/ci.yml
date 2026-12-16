@@ -223,6 +223,10 @@ jobs:
       - name: Typecheck specs (only spec type gate since jest moved to transpile-only)
         run: npm run typecheck:specs
         working-directory: apps/admin-api
+      # BUILD-04（S3-6）：e2e spec 纳入独立 tsc program（tsconfig.e2e.json）
+      - name: Typecheck e2e specs
+        run: npm run typecheck:e2e
+        working-directory: apps/admin-api
       - run: npm run lint
         working-directory: apps/admin-api
       # 真 PG 单测（artifacts-upload-quota / config.advisory-lock /
@@ -423,6 +427,18 @@ jobs:
       # 一次性 DB/Redis 逻辑库，单 Jest 进程 --runInBand；断言摘要缺失即红。
       - name: Agent realtime cross-instance L3 (throwaway PG/Redis)
         run: bash scripts/verify-agent-realtime.sh
+        timeout-minutes: 15
+      # AttemptSeq HTTP 真栈（一次性 PG 库 + 执行器子进程；复用本 job PG/Redis services）。
+      # 此前该 spec 两种 jest 配置都不收集、CI 无引用（ledger TEST-01）；入口为专用
+      # verify 脚本（自建库/迁移/清库，--runTestsByPath 执行），由 check:api-e2e-collected
+      # 守卫钉住收集面与 review_by。
+      - name: AttemptSeq HTTP real-stack (throwaway PG/Redis, executor child)
+        run: bash scripts/verify-attemptseq-http.sh
+        timeout-minutes: 15
+      # 广播槽 / attemptSeq-PG / 超时策略 / 暂停恢复 真栈（一次性 PG 库）。
+      # broadcast-slot-e2e.spec.ts 此前文件名不匹配 e2e 配置 testRegex，被两侧漏收（ledger TEST-01）。
+      - name: Broadcast slot + attemptSeq-PG real-stack (throwaway PG/Redis)
+        run: bash scripts/verify-hardening-realstack.sh
         timeout-minutes: 15
 
   # ── 迁移链验证：空库全链 + 幂等二跑守卫 ────────────────────
@@ -1568,6 +1584,39 @@ jobs:
         run: |
           node scripts/check-spec-coupling-surfaces.mjs --selftest
           node scripts/check-spec-coupling-surfaces.mjs
+      # API e2e 收集面守卫：apps/admin-api/test/** 每份 spec 必须被根 jest 或 e2e 配置
+      # --listTests 收集，或登记豁免（入口/CI job/review_by/理由）。孤儿 spec、豁免到期、
+      # 豁免腐烂、扫描面塌成都判红（ledger TEST-01）。
+      - name: API e2e collection surface guard
+        id: static-g-39
+        continue-on-error: true
+        run: |
+          node scripts/check-api-e2e-collected.mjs --selftest
+          node scripts/check-api-e2e-collected.mjs
+      # 浏览器 CI-SKIP 头注时效守卫：带豁免头注的 spec 必须登记 review_by 与理由，
+      # 到期即红（ledger TEST-03）。
+      - name: E2E skip-header review_by guard
+        id: static-g-40
+        continue-on-error: true
+        run: |
+          node scripts/check-e2e-skip-headers.mjs --selftest
+          node scripts/check-e2e-skip-headers.mjs
+      # 供应链姿态守卫（DEP-01..04，ledger S3-4）：8 单元 min-release-age=7、
+      # lock resolved 单一源白名单、双字段覆盖率 100%、install.sh 禁裸 npm install。
+      - name: Supply-chain posture guard
+        id: static-g-115
+        continue-on-error: true
+        run: |
+          node scripts/check-supply-chain.mjs --selftest
+          node scripts/check-supply-chain.mjs
+      # strict 迁移棘轮（BUILD-01/04，ledger S3-6）：admin-api noImplicitAny/strictNullChecks
+      # 不得悄悄关回；tsconfig.e2e.json 存在且结构合规。
+      - name: Strictness ratchet guard
+        id: static-g-116
+        continue-on-error: true
+        run: |
+          node scripts/check-strictness.mjs --selftest
+          node scripts/check-strictness.mjs
       # attemptSeq 世代字段的跨端 fail-fast：协议字段必须 ⊆ admin CallbackItemDto，
       # 四条派发路径必须都写入；任一端漏接会让迟到回调污染新世代，单端测试看不出来。
       - name: Callback contract drift guard
@@ -3113,6 +3162,34 @@ jobs:
       - name: R437 telemetry enablement (real backend + real PG)
         run: npx playwright test --config playwright.telemetry.config.ts
         working-directory: apps/admin-web
+      # ── R10/R11/R12/R13/R16/R18 真栈浏览器验收（ledger TEST-03）──────────────
+      # 每份 spec 经 helper 自建一次性 PG 库 + 自有 api/vite 进程；复用本 job PG/Redis
+      # services（helper 见 REDIS_HOST/REDIS_PORT 即不再 docker 起 Redis）。串行执行避免
+      # 端口/资源争抢；断言落在真 API + 真渲染 + 真 PG 行级副作用。
+      - name: R10 admin paths real-stack (throwaway PG/Redis)
+        run: npx playwright test --config playwright.r10-admin-paths.config.ts
+        working-directory: apps/admin-web
+        timeout-minutes: 15
+      - name: R11 orchestration real-stack (throwaway PG/Redis)
+        run: npx playwright test --config playwright.r11-orchestration.config.ts
+        working-directory: apps/admin-web
+        timeout-minutes: 15
+      - name: R12 orchestration intervention real-stack (throwaway PG/Redis)
+        run: npx playwright test --config playwright.r12-intervention.config.ts
+        working-directory: apps/admin-web
+        timeout-minutes: 15
+      - name: R13 intervention resume real-stack (throwaway PG/Redis)
+        run: npx playwright test --config playwright.r13-intervention-resume.config.ts
+        working-directory: apps/admin-web
+        timeout-minutes: 15
+      - name: R16 orchestration run-actions real-stack (throwaway PG/Redis)
+        run: npx playwright test --config playwright.r16-real-actions.config.ts
+        working-directory: apps/admin-web
+        timeout-minutes: 15
+      - name: R18 orchestration gate real-stack (throwaway PG/Redis)
+        run: npx playwright test --config playwright.r18-gate.config.ts
+        working-directory: apps/admin-web
+        timeout-minutes: 15
 
   # ── admin-web 浏览器验收（无后端，快）：R17 · task-66 / R18 · task-72 ──
   # R15/R16 的 P0/P1（antd 弹层钉在 inset:-8000px、Tooltip 钉到 x=80331、1024
