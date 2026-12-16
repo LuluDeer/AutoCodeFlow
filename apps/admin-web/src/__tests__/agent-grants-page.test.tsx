@@ -181,6 +181,11 @@ describe('R310 · AgentGrantsPage', () => {
       expect(first.pageSize).toBe(50);
     });
 
+    // 首屏请求已发出 ≠ 响应已回并完成渲染：必须先等数据行进 DOM，分页器才会挂载。
+    // 否则在 mockResolvedValue 的微任务落地前 querySelector('.ant-pagination-next')
+    // 会拿到 null（PR #240 CI admin-web-test shard 2/4 偶发：Cannot read properties of null）。
+    expect(await screen.findByText('bash')).toBeTruthy();
+
     // 下一页 ⇒ page 3，pageSize 保持 50。
     fireEvent.click(document.querySelector('.ant-pagination-next')!.querySelector('button')!);
     await waitFor(() => {
