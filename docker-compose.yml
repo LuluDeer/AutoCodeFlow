@@ -157,6 +157,11 @@ services:
       # OBS-02: Alertmanager webhook 入站 HMAC secret（可选；未配置时
       # POST /api/alerts/webhook 503 安全缺省拒绝，见 alerts.controller.ts）
       ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
+      # OBS-01: Prometheus 抓取 /api/metrics 的共享令牌，与 prometheus 服务
+      # credentials_file 同源（均取自根 .env 的 METRICS_SCRAPER_TOKEN）。
+      # env_file 本已注入同名键，此处显式列出以在 compose 面可见依赖；未设置时
+      # MetricsScraperAuthGuard 回落 JWT，无 JWT 的抓取 401。
+      METRICS_SCRAPER_TOKEN: ${METRICS_SCRAPER_TOKEN:-}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env}
       EXECUTOR_SECRET: ${EXECUTOR_SECRET:?set EXECUTOR_SECRET in .env}
@@ -889,13 +894,28 @@ services:
     image: prom/prometheus:v2.53.0@sha256:075b1ba2c4ebb04bc3a6ab86c06ec8d8099f8fda1c96ef6d104d9bb1def1d8bc
     profiles: ['monitoring']
     restart: unless-stopped
+    environment:
+      # OBS-01: 与 admin-api 同源的抓取令牌，取自根 .env 的 METRICS_SCRAPER_TOKEN；
+      # 不写明文、不入库。空值 = 未配置：凭据文件为空，抓取回落 401（与改造前一致），
+      # 启用 monitoring profile 前请在 .env 生成（如 `openssl rand -hex 32`）。
+      METRICS_SCRAPER_TOKEN: ${METRICS_SCRAPER_TOKEN:-}
     volumes:
       - ./config/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./config/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
+    # OBS-01: 容器启动时把环境变量令牌写进 tmpfs 凭据文件（权限 077，仅本用户可读），
+    # 再 exec 进 prometheus 主进程。tmpfs 重启后随 entrypoint 重新生成，可用且不留
+    # 持久明文；文件路径即 prometheus.yml 里 authorization.credentials_file 指向处。
+    # 镜像以 nobody 运行，secrets 目录用 1777 tmpfs 挂载以允许其写文件。
+    entrypoint: ['/bin/sh', '-c']
     command:
-      - '--config.file=/etc/prometheus/prometheus.yml'
-      - '--storage.tsdb.retention.time=15d'
+      - |
+        set -eu
+        umask 077
+        printf '%s' "$$METRICS_SCRAPER_TOKEN" > /etc/prometheus/secrets/metrics-token
+        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.retention.time=15d
+    tmpfs:
+      - /etc/prometheus/secrets:mode=1777,size=16m
     ports:
       - '127.0.0.1:9090:9090'
     networks:

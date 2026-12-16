@@ -20,12 +20,13 @@
     "反向约束：登记的包目录已不存在 ⇒ 红；consumer 文件不存在 ⇒ 红；consumer 里对不上 ⇒ 红。",
     "棘轮：登记的包**已经重新有**①/②/③ 的证据（被 import / 被声明为依赖 / 在发布线上）⇒ 红，",
     "      要求删掉这条（只减不增；否则「豁免名单」会只增不减，最终变成一张没人看的名单）。",
-    "所以本表只增不减是不行的：包没了 / 消费者变了，条目必须跟着改。"
+    "所以本表只增不减是不行的：包没了 / 消费者变了，条目必须跟着改。",
+    "【2026-12-16 复核续期】executor-protocol、contract-fixtures 仍无运行时消费者（生成器 + 契约守卫消费），维持现状；review_by 由 2026-12-15 续期至 2027-03-31（责任面 executor-parity 在 2027-03-31 前复核 consumers 清单是否仍成立）。"
   ],
   "entries": {
     "executor-protocol": {
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "kind": "contract-source",
       "artifacts": ["protocol.json"],
       "consumers": [
@@ -37,7 +38,7 @@
     },
     "contract-fixtures": {
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "kind": "fixtures",
       "artifacts": ["contract.json"],
       "consumers": [

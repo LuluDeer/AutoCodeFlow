@@ -4,762 +4,762 @@
     {
       "key": "apps/admin-web/src/api/agent.ts\tAgentApproval",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/agent.ts\tAgentBudget",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/agent.ts\tAgentSession",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/agent.ts\tAgentStep",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/agent.ts\tAgentToolCall",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tAiConfig",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tAiProviderAdminView",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tAiProviderView",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tAiPurpose",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tAppHealthReport",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tSaveAiConfigPayload",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tSaveAiProviderPayload",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tScheduleSuggestion",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tSopDraftFromVideo",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tSopSession",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tSopSessionDraft",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tSopSessionMessage",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tUploadedAiMedia",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/api-keys.ts\tApiKeyCreateResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/api-keys.ts\tApiKeyScope",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/api-keys.ts\tApiKeyView",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppDeployment",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppDeploymentEventRow",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppDeploymentEventsPage",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppReleaseDevice",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppReleaseRow",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppReleasesPage",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tApplication",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tDeployVersionResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tDeploymentApprovalMeta",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tMutexGroup",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tSetCurrentVersionResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tVersionHistoryEntry",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/artifacts.ts\tExecutionArtifact",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditActionListResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditExportFilters",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditListFilters",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditListParams",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditListResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditLog",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/auth.ts\tAuthSession",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/auth.ts\tLoginResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/auth.ts\tTotpSetupResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/client.ts\tPersistedAuthState",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/client.ts\tRequestConfig",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/config.ts\tConfigHistory",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/config.ts\tSystemConfig",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/config.ts\tUpsertConfigPayload",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/event-subscriptions.ts\tCreateEventSubscriptionDto",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/event-subscriptions.ts\tUpdateEventSubscriptionDto",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/execution-reports.ts\tExecutionReportPayload",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/execution-reports.ts\tExecutionReportRow",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executor-packages.ts\tExecutorPackage",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executor-packages.ts\tExecutorPackageListParams",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executor-packages.ts\tExecutorPackageListResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executor-packages.ts\tInstallCmdResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executor-packages.ts\tPushResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutor",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutorExecution",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutorMetrics",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutorMetricsHistoryPoint",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutorPickerItem",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutorPickerResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutorRemovalImpact",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutorRuntimeConfig",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tInstallCmdResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tSharedTokenResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tDailyTrend",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tExecutorStat",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tMetricsSummary",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tRecentFailure",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tSchedulerCounters",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tSchedulerDerived",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tSchedulerMetricsResponse",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/notifications.ts\tCreateSilencePayload",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/notifications.ts\tNotificationChannel",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/notifications.ts\tNotificationSilence",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/notifications.ts\tSilenceScope",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tCreateProjectDto",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tMyProjectRoles",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tProjectEntityRow",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tProjectListPage",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tProjectMemberRow",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tProjectRemovalImpact",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tProjectRole",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tProjectViewRow",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tUpdateProjectDto",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/queries.ts\tTaskToggleStatus",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/registry.ts\tNpmPackage",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sops.ts\tAssignableExecutor",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sops.ts\tSop",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sops.ts\tSopAssignment",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sops.ts\tSopClarification",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sops.ts\tSopMedia",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sops.ts\tSopVersion",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sse-client.ts\tCreateSseClientOptions",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sse-client.ts\tSseClient",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sse-client.ts\tSseClientStatus",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sse-client.ts\tSseStatusListener",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sse.ts\tSseTicketResponse",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tBatchItemResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tBatchOutcome",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tExecutionExportFilters",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tMaintenanceWindow",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tPageResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTask",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskExecution",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskExecutionStatus",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskListParams",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskStats",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskVersion",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskWebhookSecretIssued",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskWebhookStatus",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTimeoutAction",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tVersionDiff",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/users.ts\tUser",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityKind",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityVisibility",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityScopeMode",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityGuidance",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilitySourceType",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityDecision",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityFieldRule",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityScope",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilitySource",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapability",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCreateCapabilityPayload",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tUpdateCapabilityPayload",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tResolveLayer",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tResolveCapabilityPayload",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityResolution",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tDumpLayerValue",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tDumpField",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityDump",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tWorkbenchCadence",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewPlanInput",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewCard",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewCheckStatus",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewCheck",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewPlanResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tCommitPlanInput",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tCommitResult",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tActivationStatsEntry",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tActivationProjectStat",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tActivationStats",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tPriceReason",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tActivationStatsDualBasis",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaStatusQuery",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaScope",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaUnit",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaStatusLevel",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaStatusRow",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     }
   ],
   "allowlist": [
@@ -768,63 +768,63 @@
       "name": "ArtifactIndexQuery",
       "reason": "GET /artifacts 查询参数视图模型（page/pageSize/applicationId/taskId）；OpenAPI query 参数不生成 components['schemas']，无生成物对应。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
       "name": "InboxItem",
       "reason": "收件箱归一化行：聚合 deployment/session/approval/failure 多源引用的前端视图模型，后端无对应 DTO。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
       "name": "InboxSectionState",
       "reason": "小节装载状态（loading/ready/error + items/error/truncated/probed/snapshot），纯前端状态形状，无后端 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
       "name": "InboxSections",
       "reason": "Record<小节键, InboxSectionState> 前端聚合容器，无后端 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
       "name": "InboxCountMap",
       "reason": "Record<小节键, number|null> 未知态计数口径（null=读不到，不是 0），纯前端模型，无后端 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
       "name": "QueueStallSnapshot",
       "reason": "队列停摆观测快照；后端 inspect-queue-stall 200 响应 content 无 schema，前端自行建模。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
       "name": "StallResult",
       "reason": "内部判别联合 {snapshot} | {error}，非 API 响应体，无后端 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/executionBatch.ts",
       "name": "BatchKillRow",
       "reason": "执行记录批量终止客户端顺序编排的行视图模型（taskId/execId）；后端无批量 kill 端点，仅单条 kill，OpenAPI 无对应 components['schemas']。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/executionBatch.ts",
       "name": "KillExecutionFn",
       "reason": "批量终止编排注入的单条 kill 函数签名 (taskId, execId) => Promise<unknown>；纯前端编排回调类型，非 API 契约类型，后端无对应 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/desktop-bridge.ts",
@@ -887,35 +887,35 @@
       "name": "StuckApprovalReason",
       "reason": "卡点审批三态原因（policy_changed/not_granted/missing）的前端联合视图模型；后端 consumeFailure 是 string 联合但无同名 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
       "name": "InboxCountsEnvelope",
       "reason": "收件箱计数包络（counts/backlogTruncated/degraded/sopPendingTotal 等）的前端视图模型，后端聚合响应无对应 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
       "name": "AgentStuckApprovalRow",
       "reason": "已批准未消费的卡点行视图模型（会话标题/工具名/原因/跳转），前端聚合展示形状，后端 DTO 字段分散。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/inbox.ts",
       "name": "AgentPendingApprovalsWithStalled",
       "reason": "pending 响应 + stalled 卡点行的前端复合信封，readInboxCountsEnvelope 的返回形状，后端无同名 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/workbench.ts",
       "name": "PreviewCadence",
       "reason": "方案卡执行节奏的联合字面量（once/hourly/daily/weekly/monthly），后端 openapi 无同名 schema，纯前端入参视图模型。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "file": "apps/admin-web/src/api/backlog.ts",

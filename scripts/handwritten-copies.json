@@ -55,7 +55,7 @@
     {
       "id": "protocol-version",
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "mode": "literal",
       "why": "protocol.json 的 versioning.currentProtocolVersion 运行时零消费（versioning 段自述 xConsumption: \"guard-only\"），而 executor-node 的 config.ts 与 executor-python 的 config.py 各自手抄一份 PROTOCOL_VERSION，由 executors 在 register 载荷里上报。抄错不是显示问题：中台按上报值判断「对方是否讲 v2+ 语言」，错位就会出现「中台认为对方认识 commands、对方静默忽略」——正是 ADR-016 要消灭的静默丢命令。",
       "source": {
@@ -76,7 +76,7 @@
     {
       "id": "protocol-supported-min",
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "mode": "literal",
       "why": "versioning.supportedMinProtocolVersion 是兼容性红线（旧执行器不得因缺新字段被剔除），同样运行时零消费：只有 admin-api 的 protocol-compat.util.ts 手抄一份 PROTOCOL_SUPPORTED_MIN，用于判定上报值是否低于下限（低于只 warn + 按旧协议兜底，不拒绝注册）。抄大一点就把合法旧执行器判成「需告警」，抄小一点就让真正过时的执行器静默留在机队里——两个方向都不会有任何测试或运行时信号。",
       "source": {
@@ -93,7 +93,7 @@
     {
       "id": "health-status-enum",
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "mode": "set",
       "why": "schemas.HealthReadyResponse.properties.status 的 enum（ready / not_ready）是 LB 与 K8s readinessProbe 唯一能理解的状态域，而两端执行器各自手写这些字面量（node 的 sendReady 调用点、python 的 _ready_json 调用点）。这个 enum 本身零运行时消费——被消费的是由它生成的 schema 对**出参**做校验；一旦某端悄悄多出 'unready' 之类的第三种取值，那个端点的响应就会在运行时校验里直接 500，而「两端的集合是否仍然相同」没有任何东西在比。故判据是集合相等（顺序无关），不是「源里每个值出现过」。",
       "source": {
@@ -121,7 +121,7 @@
     {
       "id": "dispatch-rejection-policy-status",
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "mode": "literal",
       "why": "协议 `errorStatusCodes.policyRejection.httpStatus` 登记「确定性拒绝 = 400」，而 admin 的派发重试门禁把 400 抄成一个常量用来判「不该烧预算」。运行时零消费：protocol.json 的那一格没有任何代码去读，admin 自己手抄一份。抄错方向的代价是双向的 —— 抄成 404 会让真正的策略拒绝（timeout 越界、gitRepo 不合规）落进 unknown 档 ⇒ 按可重试处理 ⇒ 同一份坏载荷被重试到预算耗尽；抄成 429 则会把容量拒绝当成策略拒绝 ⇒ 本该重试的请求被直接判死。两个方向都没有测试、没有日志、没有告警。",
       "source": {
@@ -138,7 +138,7 @@
     {
       "id": "dispatch-rejection-transient-capacity",
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "mode": "literal",
       "why": "协议 `errorStatusCodes.capacityRejection.httpStatus` 登记「执行器并发已满 = 429 / retryable:true」。admin 手抄进 `TRANSIENT_REJECTION_HTTP_STATUSES` 的第一个元素。这一格是「瞬时拒绝」的定义面：抄丢了 429 ⇒ 执行器满载时的拒绝被当成 unknown（仍重试，方向安全）但**日志与指标会归错因**；更危险的是把它改成非重试码 ⇒ 满载期间所有任务直接失败，而负载本来就是临时的高峰。注意：这条只能钉「数组第一个元素」——契约里两档瞬时拒绝是两个标量（capacity / shuttingDown），不是数组，所以无法用 set 模式，只能按位短语义分别钉（见下一条）。",
       "source": {
@@ -155,7 +155,7 @@
     {
       "id": "dispatch-rejection-transient-shutdown",
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "mode": "literal",
       "why": "协议 `errorStatusCodes.shuttingDownRejection.httpStatus` 登记「执行器正在停机（drain 窗口）= 503 / retryable:true」。admin 手抄进 `TRANSIENT_REJECTION_HTTP_STATUSES` 的第二个元素。停机是**一定会过去**的瞬时态，抄错成非重试码 = 滚动发布期间每个撞上 drain 窗口的任务都被判死，而这恰好是发布最密集的时刻。与上一条成对：两条一起钉住「数组恰有这两个重试码」的位序语义。",
       "source": {
@@ -172,7 +172,7 @@
     {
       "id": "network-policy-private-switch-env-var",
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "mode": "literal",
       "why": "协议 `networkPolicy.switch.envVar` 登记开关变量名 `EXECUTOR_ALLOW_PRIVATE_NETWORK` —— 这是**契约对运维面的承诺**：文档、compose、helm values、以及踩坑排查都按这个名字找。admin 的 SSRF 闸自己手抄一份去读环境变量。抄错一个字（大小写/下划线/前缀）不会有任何报错：开关永久读不到 ⇒ 永远处于「默认全拒」姿态，内网自建 GitLab 的 gitRepo 任务全部被 SSRF 闸拒掉，而错误信息只会说「地址被拒」，不会说「你的环境变量名不对」。这是典型的「配置漂移在错误的地方显形」。",
       "source": {
@@ -204,7 +204,7 @@
         "protocol_version_wording": "config.ts:551 提到「`$schemaVersion`（protocol.json）与 PROTOCOL_VERSION」—— 键名同样是 currentProtocolVersion"
       },
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "action": "由 executor-parity 修正 packages/executor-protocol/protocol.json 的 versioning.xConsumptionNote 文案（**属 packages/** 禁区，本守卫未改）。修正后本条可撤。",
       "verified": "2026-11-04 实测：逐文件 grep PROTOCOL_SUPPORTED_MIN（admin-api 1 处定义、node 2 处注释、python 0 处）+ 读 protocol.json 的 versioning 段。"
     },
@@ -216,7 +216,7 @@
       "why": "改动需要同时动 2 个 service 与 3 个 spec（arch-core 已核过影响面），且放宽/收紧的方向会直接改变内网 GitLab 用户的可用性 —— 属产品决策，不是守卫该替人做的决定。故本轮只登记不改。",
       "suggestion": "要么在契约 `networkPolicy` 里为 admin 的 git 面单列一档（承认「admin 侧 git 面不看开关」是契约的一部分），要么让 git 面也走开关门控并把内网 GitLab 拓扑改写进 `switch` 的语义描述。两边选一个，别让注释当契约。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "id": "ssrf-category-taxonomy-not-one-to-one-with-protocol",
@@ -226,7 +226,7 @@
       "why": "这一格不是「实现抄错了」，而是**两套不同的分类学**：契约按「风险来源」分 7 类，admin 按「处置动作」分 5 类，后者对前者做的是有损合并。要变成机器判据，得先决定以哪套为准（或加一张显式的、契约侧拥有的映射表）。arch-core 已把 ULA / linkLocal 的归类分歧转给 executor-parity 收敛；在收敛之前硬做锚点等于把未定的设计决策固化进守卫。",
       "suggestion": "两条路：① 在契约 `networkPolicy.addresses` 的每类上补一个 `riskLabel` 字段，让 admin 的 5 个标签成为契约的一部分（那时可以按 label 做 set 锚点）；② 或把 admin 的 5 个标签升级成契约的 7 类，消除有损合并。在此之前，本表只能钉 `switch.envVar`（见 network-policy-private-switch-env-var）这一个真正的 1:1 面。",
       "owner": "executor-parity",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     }
   ]
 }

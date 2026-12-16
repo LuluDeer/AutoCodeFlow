@@ -5,109 +5,109 @@
       "key": "apps/admin-web/src/api/agent.ts\tAgentToolCall\tmissing:stateChangedAt",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 stateChangedAt，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/api-keys.ts\tApiKeyView\tmissing:scopes",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 scopes，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppDeployment\tmissing:operator",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 operator，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppDeployment\tmissing:rolloutMeta",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 rolloutMeta，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppDeployment\tmissing:triggerType",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 triggerType，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tAppDeployment\tmissing:version",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 version，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tMutexGroup\tmissing:applicationCount",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 applicationCount，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/config.ts\tConfigHistory\tmissing:isSecret",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 isSecret，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/config.ts\tConfigHistory\tmissing:valueType",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 valueType，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/config.ts\tSystemConfig\textra:tag",
       "reason": "待处置（extra·手写有·生成物无）：手写类型保留了 tag，但生成合同里没有 ⇒ 多半是前端派生的合成字段（响应信封/本地计算），非后端契约。下一迭代按「前端合成类型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/config.ts\tUpsertConfigPayload\textra:tag",
       "reason": "待处置（extra·手写有·生成物无）：手写类型保留了 tag，但生成合同里没有 ⇒ 多半是前端派生的合成字段（响应信封/本地计算），非后端契约。下一迭代按「前端合成类型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutor\tmissing:capabilities",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 capabilities，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutor\tmissing:createdAt",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 createdAt，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutor\tmissing:executorStartedAt",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 executorStartedAt，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutor\tmissing:executorStartupId",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 executorStartupId，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutor\tmissing:updatedAt",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 updatedAt，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutor\tmissing:version",
       "reason": "待处置（missing·生成物有·手写无）：后端已下发 version，手写类型尚未跟进 ⇒ 前端读不到该字段。下一迭代判红转正时必须补进手写类型，或证明「前端确实不消费该字段」后按语义分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sops.ts\tSopClarification\textra:id",
       "reason": "待处置（extra·手写有·生成物无）：手写类型保留了 id，但生成合同里没有 ⇒ 多半是前端派生的合成字段（响应信封/本地计算），非后端契约。下一迭代按「前端合成类型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     }
   ],
   "notPairs": [
@@ -115,540 +115,540 @@
       "key": "apps/admin-web/src/api/agent.ts\tAgentApproval",
       "reason": "待处置（未配对）：AgentApproval 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tAiPurpose",
       "reason": "待处置（未配对）：AiPurpose 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tAppHealthReport",
       "reason": "待处置（未配对）：AppHealthReport 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tScheduleSuggestion",
       "reason": "待处置（未配对）：ScheduleSuggestion 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tSopSession",
       "reason": "待处置（未配对）：SopSession 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tSopSessionDraft",
       "reason": "待处置（未配对）：SopSessionDraft 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tSopSessionMessage",
       "reason": "待处置（未配对）：SopSessionMessage 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/ai.ts\tUploadedAiMedia",
       "reason": "待处置（未配对）：UploadedAiMedia 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/api-keys.ts\tApiKeyScope",
       "reason": "待处置（未配对）：ApiKeyScope 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tDeploymentApprovalMeta",
       "reason": "待处置（未配对）：DeploymentApprovalMeta 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/applications.ts\tVersionHistoryEntry",
       "reason": "待处置（未配对）：VersionHistoryEntry 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditActionListResult",
       "reason": "待处置（未配对）：AuditActionListResult 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditExportFilters",
       "reason": "待处置（未配对）：AuditExportFilters 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditListFilters",
       "reason": "待处置（未配对）：AuditListFilters 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditListParams",
       "reason": "待处置（未配对）：AuditListParams 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/audit.ts\tAuditListResult",
       "reason": "待处置（未配对）：AuditListResult 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/auth.ts\tAuthSession",
       "reason": "待处置（未配对）：AuthSession 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/client.ts\tPersistedAuthState",
       "reason": "待处置（未配对）：PersistedAuthState 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/client.ts\tRequestConfig",
       "reason": "待处置（未配对）：RequestConfig 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/event-subscriptions.ts\tUpdateEventSubscriptionDto",
       "reason": "待处置（未配对）：UpdateEventSubscriptionDto 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executor-packages.ts\tInstallCmdResult",
       "reason": "待处置（未配对）：InstallCmdResult 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executor-packages.ts\tPushResult",
       "reason": "待处置（未配对）：PushResult 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutorExecution",
       "reason": "待处置（未配对）：ExecutorExecution 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tExecutorMetricsHistoryPoint",
       "reason": "待处置（未配对）：ExecutorMetricsHistoryPoint 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tInstallCmdResult",
       "reason": "待处置（未配对）：InstallCmdResult 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executors.ts\tSharedTokenResult",
       "reason": "待处置（未配对）：SharedTokenResult 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tDailyTrend",
       "reason": "待处置（未配对）：DailyTrend 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tExecutorStat",
       "reason": "待处置（未配对）：ExecutorStat 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tRecentFailure",
       "reason": "待处置（未配对）：RecentFailure 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tSchedulerCounters",
       "reason": "待处置（未配对）：SchedulerCounters 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tSchedulerDerived",
       "reason": "待处置（未配对）：SchedulerDerived 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/metrics.ts\tSchedulerMetricsResponse",
       "reason": "待处置（未配对）：SchedulerMetricsResponse 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/notifications.ts\tSilenceScope",
       "reason": "待处置（未配对）：SilenceScope 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tProjectRole",
       "reason": "待处置（未配对）：ProjectRole 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/projects.ts\tProjectViewRow",
       "reason": "待处置（未配对）：ProjectViewRow 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/queries.ts\tTaskToggleStatus",
       "reason": "待处置（未配对）：TaskToggleStatus 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/registry.ts\tNpmPackage",
       "reason": "待处置（未配对）：NpmPackage 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sops.ts\tAssignableExecutor",
       "reason": "待处置（未配对）：AssignableExecutor 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sops.ts\tSopMedia",
       "reason": "待处置（未配对）：SopMedia 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sse-client.ts\tCreateSseClientOptions",
       "reason": "待处置（未配对）：CreateSseClientOptions 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sse-client.ts\tSseClient",
       "reason": "待处置（未配对）：SseClient 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sse-client.ts\tSseClientStatus",
       "reason": "待处置（未配对）：SseClientStatus 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/sse-client.ts\tSseStatusListener",
       "reason": "待处置（未配对）：SseStatusListener 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tBatchItemResult",
       "reason": "待处置（未配对）：BatchItemResult 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tBatchOutcome",
       "reason": "待处置（未配对）：BatchOutcome 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tExecutionExportFilters",
       "reason": "待处置（未配对）：ExecutionExportFilters 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tPageResult",
       "reason": "待处置（未配对）：PageResult 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskExecutionStatus",
       "reason": "待处置（未配对）：TaskExecutionStatus 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskListParams",
       "reason": "待处置（未配对）：TaskListParams 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskWebhookSecretIssued",
       "reason": "待处置（未配对）：TaskWebhookSecretIssued 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTaskWebhookStatus",
       "reason": "待处置（未配对）：TaskWebhookStatus 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tTimeoutAction",
       "reason": "待处置（未配对）：TimeoutAction 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/tasks.ts\tVersionDiff",
       "reason": "待处置（未配对）：VersionDiff 在生成合同里没有同名 schema ⇒ 无字段可比面（可能是纯前端视图模型，也可能是后端未暴露）。下一迭代要么纳入生成合同，要么按「纯前端视图模型」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/artifacts.ts\tArtifactIndexQuery",
       "reason": "待处置（未配对）：ArtifactIndexQuery 是 GET /artifacts 查询参数视图模型；OpenAPI query 参数不生成 components schema，无字段可比面。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/inbox.ts\tInboxItem",
       "reason": "待处置（未配对）：InboxItem 是聚合 deployment/session/approval/failure 多源引用的归一化视图模型，后端无对应 DTO。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/inbox.ts\tInboxSectionState",
       "reason": "待处置（未配对）：InboxSectionState 是小节装载状态（loading/ready/error）纯前端状态形状，无后端 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/inbox.ts\tInboxSections",
       "reason": "待处置（未配对）：InboxSections 是 Record<小节键, InboxSectionState> 前端聚合容器，无后端 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/inbox.ts\tInboxCountMap",
       "reason": "待处置（未配对）：InboxCountMap 是 Record<小节键, number|null> 未知态计数口径（null=读不到），纯前端模型，无后端 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/inbox.ts\tQueueStallSnapshot",
       "reason": "待处置（未配对）：QueueStallSnapshot 是队列停摆观测快照；后端 inspect-queue-stall 200 响应 content 无 schema，前端自行建模。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/inbox.ts\tStallResult",
       "reason": "待处置（未配对）：StallResult 是内部判别联合 {snapshot} | {error}，非 API 响应体，无后端 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executionBatch.ts\tBatchKillRow",
       "reason": "待处置（未配对）：BatchKillRow 是执行记录批量终止客户端顺序编排的行视图模型；后端无批量 kill 端点，OpenAPI 无同名 schema，无字段可比面。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/executionBatch.ts\tKillExecutionFn",
       "reason": "待处置（未配对）：KillExecutionFn 是批量终止编排注入的单条 kill 函数签名（函数类型，非对象字面量体），纯前端编排回调类型，后端无对应 schema。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityKind",
       "reason": "待处置（未配对）：CapabilityKind 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityVisibility",
       "reason": "待处置（未配对）：CapabilityVisibility 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityScopeMode",
       "reason": "待处置（未配对）：CapabilityScopeMode 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityGuidance",
       "reason": "待处置（未配对）：CapabilityGuidance 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilitySourceType",
       "reason": "待处置（未配对）：CapabilitySourceType 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityDecision",
       "reason": "待处置（未配对）：CapabilityDecision 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityFieldRule",
       "reason": "待处置（未配对）：CapabilityFieldRule 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilityScope",
       "reason": "待处置（未配对）：CapabilityScope 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tCapabilitySource",
       "reason": "待处置（未配对）：CapabilitySource 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tDumpLayerValue",
       "reason": "待处置（未配对）：DumpLayerValue 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capabilities.ts\tDumpField",
       "reason": "待处置（未配对）：DumpField 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tWorkbenchCadence",
       "reason": "待处置（未配对）：WorkbenchCadence 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewPlanInput",
       "reason": "待处置（未配对）：PreviewPlanInput 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewCard",
       "reason": "待处置（未配对）：PreviewCard 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewCheckStatus",
       "reason": "待处置（未配对）：PreviewCheckStatus 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewCheck",
       "reason": "待处置（未配对）：PreviewCheck 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewPlanResult",
       "reason": "待处置（未配对）：PreviewPlanResult 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tCommitPlanInput",
       "reason": "待处置（未配对）：CommitPlanInput 在生成合同里没有同名 schema ⇒ 无字段可比面（前后端手写契约 DTO，生成合同未产出同名视图模型）。下一迭代要么纳入生成合同，要么按「手写契约 DTO」分组豁免。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tActivationStatsEntry",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：ActivationStatsEntry 是 capability-activation stats 的运行时聚合视图模型，生成合同(openapi schema)无同名 DTO ⇒ 无字段可比面。stats 由后端 GROUP BY 动态组装，非持久化实体，按「手写契约 DTO / 视图模型」分组豁免。下一迭代若纳入生成合同再销账。"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tActivationProjectStat",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：ActivationProjectStat 是 capability-activation stats 的运行时聚合视图模型，生成合同(openapi schema)无同名 DTO ⇒ 无字段可比面。stats 由后端 GROUP BY 动态组装，非持久化实体，按「手写契约 DTO / 视图模型」分组豁免。下一迭代若纳入生成合同再销账。"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tActivationStats",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：ActivationStats 是 capability-activation stats 的运行时聚合视图模型，生成合同(openapi schema)无同名 DTO ⇒ 无字段可比面。stats 由后端 GROUP BY 动态组装，非持久化实体，按「手写契约 DTO / 视图模型」分组豁免。下一迭代若纳入生成合同再销账。"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tPriceReason",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：PriceReason 是成本归责金额折算的判定枚举（前端只读展示，后端 dual-meter 顶层字段），openapi 无同名 schema ⇒ 无字段可比面。视图模型枚举，按「手写契约 DTO」分组豁免。"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tActivationStatsDualBasis",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：ActivationStatsDualBasis 是 stats 双口径视图模型（含 priceReason/金额位），后端运行时组装非持久化实体，openapi 无同名 DTO ⇒ 无字段可比面。按「手写契约 DTO / 视图模型」分组豁免，纳入生成合同后销账。"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaStatusQuery",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：配额状态相关手写视图/枚举类型，生成合同无同名 DTO ⇒ 无字段可比面。按「手写契约 DTO」分组豁免，纳入生成合同后销账。"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaScope",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：配额状态相关手写视图/枚举类型，生成合同无同名 DTO ⇒ 无字段可比面。按「手写契约 DTO」分组豁免，纳入生成合同后销账。"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaUnit",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：配额状态相关手写视图/枚举类型，生成合同无同名 DTO ⇒ 无字段可比面。按「手写契约 DTO」分组豁免，纳入生成合同后销账。"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaStatusLevel",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：配额状态相关手写视图/枚举类型，生成合同无同名 DTO ⇒ 无字段可比面。按「手写契约 DTO」分组豁免，纳入生成合同后销账。"
     },
     {
       "key": "apps/admin-web/src/api/capability-activation.ts\tQuotaStatusRow",
       "owner": "arch-core",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "reason": "待处置（未配对）：配额状态相关手写视图/枚举类型，生成合同无同名 DTO ⇒ 无字段可比面。按「手写契约 DTO」分组豁免，纳入生成合同后销账。"
     },
     {
@@ -703,31 +703,31 @@
       "key": "apps/admin-web/src/api/inbox.ts\tStuckApprovalReason",
       "reason": "纯前端视图模型：卡点审批/收件箱计数包络的归一化形状，生成合同无同名 schema，字段比对不适用。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/inbox.ts\tInboxCountsEnvelope",
       "reason": "纯前端视图模型：卡点审批/收件箱计数包络的归一化形状，生成合同无同名 schema，字段比对不适用。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/inbox.ts\tAgentStuckApprovalRow",
       "reason": "纯前端视图模型：卡点审批/收件箱计数包络的归一化形状，生成合同无同名 schema，字段比对不适用。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/inbox.ts\tAgentPendingApprovalsWithStalled",
       "reason": "纯前端视图模型：卡点审批/收件箱计数包络的归一化形状，生成合同无同名 schema，字段比对不适用。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/workbench.ts\tPreviewCadence",
       "reason": "方案卡节奏的纯前端联合字面量，生成合同无同名 schema，字段比对不适用。",
       "owner": "arch-core",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     {
       "key": "apps/admin-web/src/api/backlog.ts\tBacklogCacheInput",

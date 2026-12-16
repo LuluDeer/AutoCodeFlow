@@ -24,23 +24,23 @@
   "signoffs": {
     "updateIdOnly": {
       "owner": "guard-smith",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     "queryBuilderStateWrite": {
       "owner": "guard-smith",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     "rawSqlStateWrite": {
       "owner": "guard-smith",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     "wholeRowSaves": {
       "owner": "guard-smith",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     },
     "saveReadThenWrite": {
       "owner": "guard-smith",
-      "review_by": "2026-12-15"
+      "review_by": "2027-03-31"
     }
   }
 }

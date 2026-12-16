@@ -4,6 +4,7 @@ import * as jwt from "jsonwebtoken";
 import { ConfigService } from "@nestjs/config";
 import { SystemConfigService } from "../../modules/config/config.service";
 import { verifyExecutorToken } from "../utils/verify-executor-token.util";
+import type { UsersService } from "../../modules/users/users.service";
 
 /**
  * ARCH-002: /uploads 静态文件认证中间件。
@@ -13,9 +14,11 @@ import { verifyExecutorToken } from "../utils/verify-executor-token.util";
  * 对 /uploads 生效，要求以下任一凭证：
  *
  * 1. 管理台用户 JWT（Authorization: Bearer <accessToken>）—— 与 JwtStrategy 同源密钥
- *    （jwt.secret），并同样要求 payload.type === "access"（SEC-001）。注意：静态文件
- *    中间件不做 DB 查询（不校验用户是否仍存在/启用），吊销依赖 access token 的短过期
- *    时间（默认 15m），这是为避免每次文件请求都查库的取舍。
+ *    （jwt.secret），并同样要求 payload.type === "access"（SEC-001）。SEC-02 收口后：
+ *    JWT 分支按 JwtStrategy 同源语义查库复核——用户存在、isActive、sessionVersion 与
+ *    payload.ver 一致（登出/改密 bump、停用即时 401）；无 ver claim 的存量旧令牌按
+ *    「跳过版本比对、到期自然失效」兼容。查库失败按 fail-closed 处理（401），不回落到
+ *    令牌签名校验这一层。
  * 2. executor shared token（Authorization: Bearer <EXECUTOR_SECRET 或系统配置中的
  *    executor.sharedToken>）—— 复用 verifyExecutorToken 单点校验，供 executor-node
  *    按 packageUrl 下载应用包时使用。
@@ -25,6 +28,16 @@ import { verifyExecutorToken } from "../utils/verify-executor-token.util";
  * /uploads 下没有确认的无认证消费方，默认全部要求认证（fail closed）。
  */
 export const PUBLIC_UPLOAD_PREFIXES: readonly string[] = [];
+
+interface AccessJwtPayload {
+  sub?: number;
+  username?: string;
+  type?: string;
+  /** SEC-03: session id — mirrors the refresh token jti this login issued. */
+  sid?: string;
+  /** WIKI-AUTH-REVOC: 会话版本快照，与 JwtStrategy.validate 同源语义。 */
+  ver?: number;
+}
 
 /** 判断请求路径（相对于 /uploads 挂载点）是否命中公开前缀白名单 */
 export function isPublicUploadPath(
@@ -42,8 +55,43 @@ export function createUploadAuthMiddleware(
   configService: ConfigService,
   systemConfigService: SystemConfigService,
   publicPrefixes: readonly string[] = PUBLIC_UPLOAD_PREFIXES,
+  usersService?: UsersService,
 ) {
   const logger = new Logger("UploadAuth");
+
+  /**
+   * 与 JwtStrategy.validate 同源的会话复核：用户存在、未停用、会话版本一致。
+   * 查库异常 / 接线缺失按 fail-closed 返回 false。
+   */
+  const isSessionActive = async (
+    payload: AccessJwtPayload,
+  ): Promise<boolean> => {
+    if (!usersService) {
+      logger.warn(
+        "UploadAuth: UsersService 未接线，拒绝 JWT 访问（fail closed）",
+      );
+      return false;
+    }
+    const sub = payload.sub;
+    if (typeof sub !== "number" || !Number.isInteger(sub)) return false;
+
+    let user: { isActive: boolean; sessionVersion: number } | null;
+    try {
+      user = await usersService.findByIdOrNull(sub);
+    } catch (err) {
+      logger.warn(
+        `UploadAuth: 会话复核查库失败 user #${sub}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
+    }
+    if (!user || !user.isActive) return false;
+    // 存量旧令牌无 ver claim → 跳过比对（与 JwtStrategy 兼容语义一致）；
+    // 有 ver 则必须与库中当前 sessionVersion 一致，不一致 = 已登出/改密被撤销。
+    if (payload.ver !== undefined && payload.ver !== user.sessionVersion) {
+      return false;
+    }
+    return true;
+  };
 
   return async (
     req: Request,
@@ -58,19 +106,23 @@ export function createUploadAuthMiddleware(
 
     const authHeader = req.headers.authorization;
 
-    // 1) 尝试管理台用户 JWT（与 JwtStrategy 同密钥、同 type=access 约束）
+    // 1) 尝试管理台用户 JWT（与 JwtStrategy 同密钥、同 type=access 约束 + 会话复核）
     if (authHeader?.startsWith("Bearer ")) {
       const token = authHeader.slice("Bearer ".length);
       const secret = configService.get<string>("jwt.secret");
       try {
         const payload = jwt.verify(token, secret, {
           ignoreExpiration: false,
-        }) as { type?: string } | string;
-        if (typeof payload === "object" && payload.type === "access") {
+        }) as AccessJwtPayload | string;
+        if (
+          typeof payload === "object" &&
+          payload.type === "access" &&
+          (await isSessionActive(payload))
+        ) {
           next();
           return;
         }
-        // type 缺失/非 access（旧格式或 refresh token）→ 拒绝，与 JwtStrategy 对齐
+        // type 缺失/非 access（旧格式或 refresh token）、会话已撤销/停用/查库失败 → 拒绝
       } catch {
         // 无效/过期 JWT → 继续尝试 executor shared token
       }

@@ -27,15 +27,16 @@ scrape_configs:
 
   - job_name: 'admin-api'
     metrics_path: /api/metrics
-    # 端点鉴权(类级 MetricsScraperAuthGuard):在 admin-api 侧设置
-    # METRICS_SCRAPER_TOKEN 后,取消下面 authorization 注释并用同值文件
-    # (挂载为 secret/卷,避免令牌进镜像层)。未设置令牌时本 job 需要另行
-    # 解决认证(反向代理注入),否则抓取 401 → AUTOFLOW_METRICS_TARGET_DOWN。
+    # 端点鉴权(类级 MetricsScraperAuthGuard):与 admin-api 同源的
+    # METRICS_SCRAPER_TOKEN（根 .env）。compose 的 prometheus 服务在容器
+    # 启动时把该令牌写入 tmpfs 凭据文件（/etc/prometheus/secrets/metrics-token，
+    # 不落镜像层/宿主卷），这里经 credentials_file 读取——令牌值不写进本 yml。
+    # 未设置令牌时守卫回落 JWT，无 JWT 的抓取恒 401 → AUTOFLOW_METRICS_TARGET_DOWN。
     # 注:令牌命中的放行面经 A-5 收口为仅本端点(GET /api/metrics),
     # /api/metrics/failures 等其余端点仍需用户 JWT。
-    # authorization:
-    #   type: Bearer
-    #   credentials_file: /etc/prometheus/metrics-token
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/metrics-token
     # A-7：显式抓取超时 8s（interval 15s 不变）——/api/metrics 的 render 是
     # 同步 IO 链路（prom-client registry 文本渲染 + 队列深度 Redis 读 + 池水位
     # PG 查询串行完成后才出响应），默认 10s 余量偏紧；超 8s 即按抓取失败

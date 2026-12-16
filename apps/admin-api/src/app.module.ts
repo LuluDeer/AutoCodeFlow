@@ -15,7 +15,9 @@ import { WriteGuardEnforcementInterceptor } from "./common/guards/write-guard-en
 import * as Joi from "joi";
 import configuration, {
   buildTypeOrmDataSourceOptions,
+  parseJwtExpiresIn,
 } from "./config/configuration";
+import { getEnvVar } from "./config/env";
 import {
   EXECUTOR_PULL_WAIT_DEFAULT_MS,
   EXECUTOR_PULL_WAIT_HARD_CAP_MS,
@@ -259,7 +261,21 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
         // JWT
         JWT_SECRET: Joi.string().min(32).required(),
         JWT_REFRESH_SECRET: Joi.string().min(32).required(),
-        JWT_EXPIRES_IN: Joi.string().default("15m"),
+        // SEC-01: access token TTL —— 格式（s/m/h/d 后缀）+ ≤24h（1d）上限。
+        // 生产环境非法 / 超限在 configuration.ts 顶层 fail-fast；此处 Joi 同口径拦截。
+        JWT_EXPIRES_IN: Joi.string()
+          .regex(/^\d+(s|m|h|d)$/, "ms 风格时长（如 15m/1h/1d）")
+          .custom((value, helpers) => {
+            try {
+              parseJwtExpiresIn(value);
+              return value;
+            } catch (err) {
+              return helpers.error("any.invalid", {
+                message: (err as Error).message,
+              });
+            }
+          })
+          .default("15m"),
 
         // Executor
         EXECUTOR_SECRET: Joi.string().min(16).required(),
@@ -609,10 +625,21 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
         LOG_STORAGE_BUCKET: Joi.string().default("autoflow-logs"),
         LOG_STORAGE_ENDPOINT: Joi.string().allow("").optional(),
 
-        // SEC-02: 任务级 secrets 落库加密 key（secrets.key 节；空 = 降级
-        // 明文存储并 warn，见 secret-crypto.util.service.ts）。可选——
-        // 未配置保持既有明文行为（零破坏升级路径），配置后写路径全加密。
-        SEC_SECRETS_KEY: Joi.string().allow("").optional(),
+        // SEC-04: 任务级 secrets 落库加密 key（secrets.key 节）。
+        // 生产环境必填（configuration.ts 顶层 fail-fast）；非生产保持可选，
+        // 缺省时走既有降级路径（明文 + 每进程 warn，见 secret-crypto.util.service.ts）。
+        SEC_SECRETS_KEY: Joi.string()
+          .allow("")
+          .custom((value, helpers) => {
+            if (getEnvVar("NODE_ENV") === "production" && !value) {
+              return helpers.error("any.required", {
+                message:
+                  "生产环境必须设置 SEC_SECRETS_KEY（openssl rand -hex 32）",
+              });
+            }
+            return value;
+          })
+          .optional(),
 
         // OBS-02: Alertmanager webhook 入站 HMAC secret（alert.webhookSecret
         // 节）。可选——未配置时 POST /api/alerts/webhook 返回 503（安全缺省，

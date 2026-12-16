@@ -3521,7 +3521,7 @@
       "evidence": "2026-11-04 实测：把每个顶层段整体替换成 [\"SHAPE_CHANGED_TO_ARRAY\"] 后调 diffProtocol —— 只有 schemas 与 failureReason 产出变更条目；versioning / executorNodeOnly / readiness / timeout / secrets / params / envForward / schemaVectors / networkPolicy / errorStatusCodes / taskFieldAliases / timeoutPrecedence / callbackLogRetention 这 13 个**变更 0 条**。",
       "suggestion": "按段逐个补段内判据（先做被运行时真正消费的段，优先级：networkPolicy / errorStatusCodes / timeoutPrecedence / readiness），或对未覆盖段加一条通用的「段内容哈希变化 ⇒ needs-review」兜底。兜底是 info 级还是 needs-review 级需要单独设计：纯哈希变化会把 $comment 之类的文档改动也报出来。",
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "possibleApproach": "线索（Lead 2026-11-04 裁定）：**「段内字段变更」的正确判据不是「diff 出来算不算破坏」，而是「是否有一端的消费者行为因此变了」** —— 前者需要维护一张「哪些字段是破坏性的」分类表（那就是第二份真相，且必然腐烂），后者只需要证明「同一份 fixture 打过去，两端行为仍等价」。这正是 T3-P5（真三向检查）的形状：\n  ① 取一段 fixture 载荷（必须同时合法于改前与改后契约，或成对构造）；\n  ② **真跑**两侧（admin 的处理函数 + executor-node / executor-python 的对应端点，非 mock）；\n  ③ 规范化两侧输出（剥时间戳/随机 id/顺序，只留语义字段）后比对；\n  ④ 差异 ⇒ 有消费者行为变了 ⇒ 这才是 breaking 的**证据**，而不是「某字段消失了」这个**形式**。\n好处：它顺带解决本守卫的另一个结构性弱点 —— 现有 breaking 判据全是**静态形状**比较（字段没了/类型收窄/枚举少值），它们能证明「契约变了」，证明不了「有人因此坏掉」，所以每条 breaking 都要靠人用 --acknowledge 裁决。T3-P5 是第一条能自动区分「变了但没人受影响」与「变了且有人坏掉」的判据。\n代价（如实）：真跑两端需要装依赖 + 起进程（本守卫当前是零依赖纯静态），所以 P5 不该塞进check-protocol-breaking.mjs，应是**独立守卫**（`check-protocol-tri-directional.mjs` 之类），本守卫负责在它缺失时把这个缺口登记住。"
     },
     {
@@ -3541,7 +3541,7 @@
       "evidence": "2026-11-05 真机实测（`scripts/verify-smoke-dispatch-push.sh`）：B1 未开开关 ⇒ 派发到容器名解析出的 **192.168.128.5（private-lan）成功**；B4 未开开关 + `127.0.0.1:8002` ⇒ 拒（`failed/script_error`『已拒绝对外请求』，监听器收到 **0 次**）；B5 开 `EXECUTOR_ALLOW_PRIVATE_NETWORK=true` + 同一 loopback 地址 ⇒ **放通**（收到 1 次）。代码证据：`safe-http.util.ts:93-98` 的 executor 分支；对照：`apps/executor-node/src/git-repo-network-policy.ts` 与 `apps/executor-python/network_policy.py` 均按契约实现。⇒ 本仓的『真三向检查』（`check-protocol-three-way.mjs`）覆盖 contract↔node↔python **三面**，**不含 admin-api 这第四面**，所以这一路不一致从未被任何判据发现。",
       "suggestion": "**不要**顺手改行为：这是**安全收紧 + 有部署影响**的变更（内网执行器在未开开关时会立刻被拒 ⇒ 需要 compose/.env 同时把 `EXECUTOR_ALLOW_PRIVATE_NETWORK=true` 补上，`.env.example:262` 已有该指引）。⇒ 应作为独立一轮：① 先改 admin 侧姿态对齐契约；② 同批更新 `.env.example` / `deploy/` 的内网拓扑默认值；③ 把 admin-api 纳入`check-protocol-three-way` 的第四面（或新立一条把三向扩成四向）；④ 真机复跑`r5-dispatch-push` 的 B1/B4/B5 三条，确认姿态翻转后行为符合契约。",
       "owner": "executor-parity",
-      "review_by": "2026-12-15",
+      "review_by": "2027-03-31",
       "possibleApproach": "把 `assertAndPinHttpUrl` 的 executor 分支改成与契约同构（`risk==='private-lan' ? flag : (flag && ...)`, loopback 恒拒），并让 `docs/api-reference.md` 的 `EXECUTOR_ALLOW_PRIVATE_NETWORK` 行与实现逐字对齐；同时给 `check-protocol-three-way.mjs` 加第四面。"
     }
   ]

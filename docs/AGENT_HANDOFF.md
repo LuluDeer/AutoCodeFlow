@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-16 · 审计 Round1：ORCH-01 闸门装配验证 + ORCH-03 等待期租约心跳）
+
+- **范围与状态**。S1-1/S1-2 两片：`transport/transport-support.util.ts`、`transport/orchestration-node-reconciler.service.ts`（+ 对应 reconciler 单测 mock 分支）、新增 `test/orchestration-module-wiring.e2e-spec.ts`。改动未 commit、未 push；`app.module.ts` / `orchestration.module.ts` 只读确认未改。
+- **验收口径与结果**。真实进程集成（真 PG 自建库 + 真 Nest `AppModule`）：装配断言（容器解析 GateController + 三适配器、两条 POST 路由在栈、HTTP smoke 非 404）、三类节点派发不落 `gate_transport_not_registered` / `unsupported_node_type`、等待 10 分钟后 reconciler 续租并 `allow` 收口（终态 + `budgetOp=settle` + 租约释放）。新套件 **7/7 绿**；既有 gate e2e **20/20**、merge e2e **17/17** 回归绿。反证实测：providers 临时删一适配器 → 套件容器解析阶段 7/7 红，还原后复绿。
+- **残留与后续**。① 已彻底过期的租约不能被 `renew` 复活（沿用 agent 节点 fencing 模型），cron 宕机超 300s 的形态仍 409；若需覆盖要另评估适配器侧放宽方案。② 裁决 2 的 60s 宽限误判 `TRANSPORT_SETUP_FAILED` 专项用例未加，留 S2 段。③ 本机 Node 22 跑不起 import `@nestjs/common` 的根 jest 单测（ESM require 缺口，CI Node 24 正常）；reconciler 单测本机未执行，行为由真 PG e2e 背书。
+- **复验命令**。详见 [round1-S1-1-S1-2.md](audit-live/2026-12-15/round1-S1-1-S1-2.md) §7.3；本地需 `PATH` 前置 node@26 并显式给 `JWT_EXPIRES_IN=15m`。
+
+---
+
 ## 本次交接（2026-12-16 · 第四轮全端设计一致性与视觉质感提升）
 
 - **范围与状态**。基线 `99cc518c3`（develop，未 push）；本轮覆盖 admin-web 1920/1440/1280/768/390 与 Electron 760×560/1280×800/1680×1000，优先收敛 token、全局控件样式和桌面 renderer，再收口工作台/任务、列表/执行/产物、执行器/应用/员工/收件箱、设置/审计/成本/用户/通知等高频页面。**所有代码与文档改动仍未 commit、未 push**；未改后端、API、migration、依赖、测试断言、i18n 键或路由。

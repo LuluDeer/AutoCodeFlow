@@ -28,6 +28,8 @@ import {
   AGENT_RUN_ERROR_CODES,
   NODE_LEASE_TTL_SECONDS,
   SELECT_RUNNING_NODES_SQL,
+  SELECT_RUNNING_WAITING_NODES_SQL,
+  WAITING_NODE_TYPES,
   asText,
   needsLeaseRenewal,
   resolveNodeReconcileGraceMs,
@@ -56,6 +58,15 @@ interface RunningNodeRow {
   startedAt: Date | string | null;
   agentRunId: string;
   sessionId: string | null;
+  leaseId: string | null;
+  fencingToken: string | null;
+  expiresAt: Date | string | null;
+}
+
+/** 等待外部事实的节点行（与 `RunningNodeRow` 同租约投影，用于续租心跳）。 */
+interface RunningWaitingNodeRow {
+  nodeRunId: string;
+  attempt: number | string;
   leaseId: string | null;
   fencingToken: string | null;
   expiresAt: Date | string | null;
@@ -159,6 +170,11 @@ export class OrchestrationNodeReconcilerService {
     // 自愈。候选集与上面三条**刻意分开**（见 gate-reconcile-support.util.ts 头注）：
     // 它认的是「决定已终态」，不是「载体在途 / 期限已过」。
     await this.reconcileGateNodes(now, limit, result);
+
+    // ORCH-03：闸门 / merge 等外部事实的节点不在会话扫描集合内，主扫描不会续
+    // 它们的租约；等待期远长于 300s TTL 时必须由本拍心跳续租，否则人工处置 /
+    // 事件上报 / brain 回写会被 fencing 判 `lease_missing`。
+    await this.renewWaitingNodeLeases(now, limit, result);
 
     const rows = rowsOf<RunningNodeRow>(
       await this.dataSource.query(SELECT_RUNNING_NODES_SQL, [limit]),
@@ -450,6 +466,54 @@ export class OrchestrationNodeReconcilerService {
     // 没有 started_at 的 running 行是畸形事实：按「已超宽限」处理（fail-closed）。
     if (at === null) return true;
     return now.getTime() - at >= graceMs;
+  }
+
+  /**
+   * ORCH-03 · 等待外部事实节点的租约心跳。
+   *
+   * 与 agent / script-sop 主扫描同一口径：剩余 TTL 进入续租窗口（< 150s）才续，
+   * 每条独立 try/catch；续不上（已被接管 / 已过期）只告警交下一拍，不回滚任何
+   * 终态事实。候选集是 `WAITING_NODE_TYPES` 三类 running 节点，与会话扫描互不相交。
+   */
+  private async renewWaitingNodeLeases(
+    now: Date,
+    limit: number,
+    result: NodeReconcileSweepResult,
+  ): Promise<void> {
+    let rows: RunningWaitingNodeRow[];
+    try {
+      rows = rowsOf<RunningWaitingNodeRow>(
+        await this.dataSource.query(SELECT_RUNNING_WAITING_NODES_SQL, [
+          WAITING_NODE_TYPES,
+          limit,
+        ]),
+      );
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Orchestration waiting-node lease scan failed: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+      return;
+    }
+    result.scanned += rows.length;
+
+    for (const row of rows) {
+      const nodeRunId = String(row.nodeRunId);
+      try {
+        if (!row.leaseId || row.fencingToken === null) continue;
+        if (!needsLeaseRenewal(row.expiresAt, now)) continue;
+        await this.renewLease(row.leaseId, tokenOf(row.fencingToken), result);
+      } catch (err: unknown) {
+        result.failed.push({
+          nodeRunId,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+        this.logger.warn(
+          `Orchestration waiting-node lease renew skipped ${nodeRunId}: ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 
   private async renewLease(

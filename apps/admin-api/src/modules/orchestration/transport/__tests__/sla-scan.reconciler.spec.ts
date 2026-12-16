@@ -72,6 +72,9 @@ function makeHarness(options: HarnessOptions = {}) {
 
       // 既有 running 节点对账扫描（JOIN agent_run）：本 spec 不关心它们
       if (w.includes('JOIN "agent_run"')) return [];
+      // 等待外部事实节点的租约心跳扫描（human_approval / wait_event / merge_decision）：
+      // 本 spec 不关心续租，空集返回，避免落到「未覆盖 SQL」兜底抛错。
+      if (w.includes('"holder_run_id" = n."id"')) return [];
       // SLA 候选扫描（LEFT JOIN run 取 trace_id）
       if (w.includes('LEFT JOIN "orchestration_run"')) {
         const now =

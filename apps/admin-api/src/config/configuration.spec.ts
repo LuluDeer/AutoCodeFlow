@@ -1,3 +1,5 @@
+import { parseJwtExpiresIn, JWT_EXPIRES_IN_MAX_MS } from "./configuration";
+
 const ORIGINAL_ENV = process.env;
 
 describe("configuration production secret validation", () => {
@@ -10,6 +12,7 @@ describe("configuration production secret validation", () => {
       JWT_SECRET: "strong-jwt-secret-at-least-32-characters",
       JWT_REFRESH_SECRET: "strong-refresh-secret-at-least-32-characters",
       EXECUTOR_SECRET: "strong-executor-secret",
+      SEC_SECRETS_KEY: "test-secrets-key-at-least-32-chars-long-0123456789",
       CORS_ORIGINS: "https://admin.example.com",
       INITIAL_ADMIN_PASSWORD: "changed-on-first-login",
     };
@@ -97,6 +100,56 @@ describe("configuration production secret validation", () => {
         require("./configuration");
       });
     }).not.toThrow();
+  });
+
+  // SEC-01: access token TTL 时长格式 + ≤24h（1d）上限，生产环境 fail-fast。
+  it("SEC-01: rejects JWT_EXPIRES_IN=7d (over 24h cap) in production", () => {
+    process.env.JWT_EXPIRES_IN = "7d";
+    expect(() => {
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require("./configuration");
+      });
+    }).toThrow(/JWT_EXPIRES_IN/);
+  });
+
+  it("SEC-01: rejects malformed JWT_EXPIRES_IN format in production", () => {
+    process.env.JWT_EXPIRES_IN = "abc";
+    expect(() => {
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require("./configuration");
+      });
+    }).toThrow(/JWT_EXPIRES_IN/);
+  });
+
+  it("SEC-01: allows JWT_EXPIRES_IN=15m (and 1d cap) in production", () => {
+    process.env.JWT_EXPIRES_IN = "15m";
+    expect(() => {
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require("./configuration");
+      });
+    }).not.toThrow();
+
+    process.env.JWT_EXPIRES_IN = "1d";
+    expect(() => {
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require("./configuration");
+      });
+    }).not.toThrow();
+  });
+
+  // SEC-04: 生产环境 SEC_SECRETS_KEY 必填，缺失即启动失败。
+  it("SEC-04: rejects missing SEC_SECRETS_KEY in production", () => {
+    delete process.env.SEC_SECRETS_KEY;
+    expect(() => {
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require("./configuration");
+      });
+    }).toThrow(/SEC_SECRETS_KEY/);
   });
 
   // 2026-10-23（真机缺陷）：B-3 的 registry https 校验只认 loopback，而
@@ -230,6 +283,7 @@ describe("configuration (ARCH-004/005/006) throttle, redis tls, db synchronize",
       JWT_SECRET: "strong-jwt-secret-at-least-32-characters",
       JWT_REFRESH_SECRET: "strong-refresh-secret-at-least-32-characters",
       EXECUTOR_SECRET: "strong-executor-secret",
+      SEC_SECRETS_KEY: "test-secrets-key-at-least-32-chars-long-0123456789",
       CORS_ALLOWED_ORIGINS: "https://admin.example.com",
       DB_SYNCHRONIZE: "true",
     };
@@ -295,6 +349,7 @@ describe("configuration (ARCH-001) CORS_ALLOWED_ORIGINS whitelist", () => {
     JWT_SECRET: "strong-jwt-secret-at-least-32-characters",
     JWT_REFRESH_SECRET: "strong-refresh-secret-at-least-32-characters",
     EXECUTOR_SECRET: "strong-executor-secret",
+    SEC_SECRETS_KEY: "test-secrets-key-at-least-32-chars-long-0123456789",
     INITIAL_ADMIN_PASSWORD: "Str0ng-PRODUCTION-Admin-Passphrase",
   };
 
@@ -706,5 +761,47 @@ describe("configuration (ARCH-27) newly registered config sections", () => {
     // 0 = 关闭（同上：不能被 `|| 1000` 吃掉，否则「关掉缓存」变成「缓 1s」）
     process.env.SYSTEM_CONFIG_CACHE_TTL_MS = "0";
     expect(loadConfig().systemConfig.cacheTtlMs).toBe(0);
+  });
+});
+
+describe("SEC-01/04 non-production lenient posture", () => {
+  const ORIGINAL_ENV = process.env;
+
+  beforeEach(() => {
+    jest.resetModules();
+    process.env = { ...ORIGINAL_ENV, NODE_ENV: "development" };
+    delete process.env.JWT_EXPIRES_IN;
+    delete process.env.SEC_SECRETS_KEY;
+  });
+
+  afterEach(() => {
+    process.env = ORIGINAL_ENV;
+    jest.resetModules();
+  });
+
+  it("does not fail-fast on missing SEC_SECRETS_KEY or long/invalid JWT_EXPIRES_IN", () => {
+    process.env.JWT_EXPIRES_IN = "7d";
+    expect(() => {
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require("./configuration");
+      });
+    }).not.toThrow();
+  });
+});
+
+describe("parseJwtExpiresIn (SEC-01 duration validator)", () => {
+  it("accepts s/m/h/d durations within the 24h cap", () => {
+    expect(parseJwtExpiresIn("30s")).toBe(30_000);
+    expect(parseJwtExpiresIn("15m")).toBe(15 * 60_000);
+    expect(parseJwtExpiresIn("1h")).toBe(3_600_000);
+    expect(parseJwtExpiresIn("1d")).toBe(JWT_EXPIRES_IN_MAX_MS);
+  });
+
+  it("rejects malformed format and durations over 24h", () => {
+    expect(() => parseJwtExpiresIn("abc")).toThrow(/格式非法/);
+    expect(() => parseJwtExpiresIn("")).toThrow(/格式非法/);
+    expect(() => parseJwtExpiresIn("7d")).toThrow(/24h/);
+    expect(() => parseJwtExpiresIn("25h")).toThrow(/24h/);
   });
 });

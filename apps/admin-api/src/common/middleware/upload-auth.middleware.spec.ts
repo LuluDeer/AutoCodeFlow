@@ -16,7 +16,26 @@ const makeDeps = (overrides: Record<string, unknown> = {}) => {
   const systemConfigService = {
     findOne: jest.fn().mockRejectedValue(new Error("not found")),
   };
-  return { configService, systemConfigService } as any;
+  const usersService = {
+    findByIdOrNull: jest.fn().mockResolvedValue({
+      id: 1,
+      username: "admin",
+      isActive: true,
+      sessionVersion: 1,
+    }),
+  };
+  return { configService, systemConfigService, usersService };
+};
+
+const makeMw = (overrides: Record<string, unknown> = {}) => {
+  const deps = makeDeps(overrides);
+  const mw = createUploadAuthMiddleware(
+    deps.configService as any,
+    deps.systemConfigService as any,
+    [],
+    deps.usersService as any,
+  );
+  return { mw, deps };
 };
 
 const makeRes = () => {
@@ -78,9 +97,7 @@ describe("upload-auth.middleware (ARCH-002)", () => {
           expiresIn: "5m",
         },
       );
-      const mw = createUploadAuthMiddleware(
-        ...(Object.values(makeDeps()) as [any, any]),
-      );
+      const { mw } = makeMw();
       const next = jest.fn();
       await mw(makeReq({ authorization: `Bearer ${token}` }), makeRes(), next);
       expect(next).toHaveBeenCalledTimes(1);
@@ -90,9 +107,7 @@ describe("upload-auth.middleware (ARCH-002)", () => {
       const token = jwt.sign({ sub: 1, username: "admin" }, SECRET, {
         expiresIn: "5m",
       });
-      const mw = createUploadAuthMiddleware(
-        ...(Object.values(makeDeps()) as [any, any]),
-      );
+      const { mw } = makeMw();
       const next = jest.fn();
       const res = makeRes();
       await mw(makeReq({ authorization: `Bearer ${token}` }), res, next);
@@ -104,9 +119,7 @@ describe("upload-auth.middleware (ARCH-002)", () => {
       const token = jwt.sign({ sub: 1, type: "access" }, SECRET, {
         expiresIn: "-10s",
       });
-      const mw = createUploadAuthMiddleware(
-        ...(Object.values(makeDeps()) as [any, any]),
-      );
+      const { mw } = makeMw();
       const next = jest.fn();
       const res = makeRes();
       await mw(makeReq({ authorization: `Bearer ${token}` }), res, next);
@@ -115,9 +128,7 @@ describe("upload-auth.middleware (ARCH-002)", () => {
     });
 
     it("allows requests with the executor shared token", async () => {
-      const mw = createUploadAuthMiddleware(
-        ...(Object.values(makeDeps()) as [any, any]),
-      );
+      const { mw } = makeMw();
       const next = jest.fn();
       await mw(
         makeReq({ authorization: "Bearer executor-shared-token" }),
@@ -128,9 +139,7 @@ describe("upload-auth.middleware (ARCH-002)", () => {
     });
 
     it("rejects missing/invalid credentials with 401", async () => {
-      const mw = createUploadAuthMiddleware(
-        ...(Object.values(makeDeps()) as [any, any]),
-      );
+      const { mw } = makeMw();
       const next = jest.fn();
       const res = makeRes();
       await mw(makeReq(), res, next);
@@ -146,12 +155,83 @@ describe("upload-auth.middleware (ARCH-002)", () => {
     });
 
     it("serves whitelisted public sub-paths without any credentials", async () => {
+      const deps = makeDeps();
       const mw = createUploadAuthMiddleware(
-        ...(Object.values(makeDeps()) as [any, any]),
+        deps.configService as any,
+        deps.systemConfigService as any,
         ["public"],
+        deps.usersService as any,
       );
       const next = jest.fn();
       await mw(makeReq({ path: "/public/receipt.txt" }), makeRes(), next);
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+
+    // SEC-02: 会话撤销/停用复核——与 JwtStrategy.validate 同源语义。
+    it("rejects JWT after sessionVersion bump (logout / password change)", async () => {
+      const token = jwt.sign(
+        { sub: 1, username: "admin", type: "access", ver: 1 },
+        SECRET,
+        { expiresIn: "5m" },
+      );
+      const { mw, deps } = makeMw();
+      deps.usersService.findByIdOrNull.mockResolvedValue({
+        id: 1,
+        username: "admin",
+        isActive: true,
+        sessionVersion: 2, // 已 bump：令牌签发后登出/改密
+      });
+      const next = jest.fn();
+      const res = makeRes();
+      await mw(makeReq({ authorization: `Bearer ${token}` }), res, next);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+    });
+
+    it("rejects JWT for a disabled account", async () => {
+      const token = jwt.sign(
+        { sub: 1, username: "admin", type: "access", ver: 1 },
+        SECRET,
+        { expiresIn: "5m" },
+      );
+      const { mw, deps } = makeMw();
+      deps.usersService.findByIdOrNull.mockResolvedValue({
+        id: 1,
+        username: "admin",
+        isActive: false,
+        sessionVersion: 1,
+      });
+      const next = jest.fn();
+      const res = makeRes();
+      await mw(makeReq({ authorization: `Bearer ${token}` }), res, next);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+    });
+
+    it("rejects JWT for a deleted user", async () => {
+      const token = jwt.sign(
+        { sub: 1, username: "admin", type: "access", ver: 1 },
+        SECRET,
+        { expiresIn: "5m" },
+      );
+      const { mw, deps } = makeMw();
+      deps.usersService.findByIdOrNull.mockResolvedValue(null);
+      const next = jest.fn();
+      const res = makeRes();
+      await mw(makeReq({ authorization: `Bearer ${token}` }), res, next);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+    });
+
+    it("allows JWT whose ver matches the current sessionVersion", async () => {
+      const token = jwt.sign(
+        { sub: 1, username: "admin", type: "access", ver: 1 },
+        SECRET,
+        { expiresIn: "5m" },
+      );
+      const { mw } = makeMw();
+      const next = jest.fn();
+      await mw(makeReq({ authorization: `Bearer ${token}` }), makeRes(), next);
       expect(next).toHaveBeenCalledTimes(1);
     });
   });

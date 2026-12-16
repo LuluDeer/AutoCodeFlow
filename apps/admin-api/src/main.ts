@@ -87,6 +87,7 @@ import { createUploadAuthMiddleware } from "./common/middleware/upload-auth.midd
 import { createIpCeilingMiddleware } from "./common/middleware/ip-ceiling.middleware";
 import { PrometheusMetricsService } from "./modules/metrics/prometheus-metrics.service";
 import { SystemConfigService } from "./modules/config/config.service";
+import { UsersService } from "./modules/users/users.service";
 import { DataSource, DataSourceOptions } from "typeorm";
 import { runMigrationsWithAdvisoryLock } from "./common/utils/migration-runner.util";
 
@@ -397,6 +398,8 @@ async function bootstrap() {
     createUploadAuthMiddleware(
       app.get(ConfigService),
       app.get(SystemConfigService),
+      [],
+      app.get(UsersService),
     ),
     express.static(uploadsPath),
   );

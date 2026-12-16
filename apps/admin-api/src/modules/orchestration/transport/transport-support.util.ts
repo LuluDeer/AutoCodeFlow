@@ -241,6 +241,44 @@ export const SELECT_RUNNING_NODES_SQL = `
    LIMIT $1::int
 `;
 
+/**
+ * 等待外部事实的节点类型：`human_approval`（等审批单）、`wait_event`（等事件键）、
+ * `merge_decision`（等分支聚合 / brain 裁决）。三者按设计都没有会话载体，被
+ * 排除在 `SELECT_RUNNING_NODES_SQL` 的会话扫描之外；其租约心跳由 reconciler
+ * 的 `renewWaitingNodeLeases` 专门负责（见 orchestration-node-reconciler.service.ts）。
+ */
+export const WAITING_NODE_TYPES = [
+  "human_approval",
+  "wait_event",
+  "merge_decision",
+] as const;
+
+/**
+ * 等待外部事实的 running 节点 + 其 active 租约（LATERAL 与主扫描同一口径）。
+ * 供 reconciler 续租心跳：等待期可能远长于 300s 租约 TTL，过期后人工处置 /
+ * 事件上报 / brain 回写会被 fencing 判 `lease_missing`（ORCH-03）。
+ */
+export const SELECT_RUNNING_WAITING_NODES_SQL = `
+  SELECT n."id" AS "nodeRunId",
+         n."attempt" AS "attempt",
+         l."id" AS "leaseId",
+         l."fencingToken" AS "fencingToken",
+         l."expiresAt" AS "expiresAt"
+    FROM "orchestration_node_run" n
+    JOIN "orchestration_node" node ON node."id" = n."node_id"
+    LEFT JOIN LATERAL (
+      SELECT "id", "fencing_token"::text AS "fencingToken", "expires_at" AS "expiresAt"
+        FROM "resource_lease"
+       WHERE "holder_run_id" = n."id"::text AND "expires_at" > now()
+       ORDER BY "created_at" DESC
+       LIMIT 1
+    ) l ON TRUE
+   WHERE n."state" = 'running'
+     AND node."node_type" = ANY($1::text[])
+   ORDER BY n."started_at" NULLS FIRST, n."id"
+   LIMIT $2::int
+`;
+
 /** 绑定用的条件写：只有「本 attempt 且仍 running 且未绑定」的行会被写。 */
 export const BIND_AGENT_RUN_SESSION_SQL = `
   UPDATE "agent_run"

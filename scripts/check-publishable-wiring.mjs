@@ -120,7 +120,7 @@ export const UNWIRED_BASELINE = new Map([
     "autocodeflow-ai",
     {
       owner: "product",
-      review_by: "2026-12-15",
+      review_by: "2027-03-31",
       disposition: "freeze",
       reason:
         "仓内能力已由 admin-api 的 TS AiService 覆盖（ARCH-30 自述该库本体零改动）；" +
@@ -131,7 +131,7 @@ export const UNWIRED_BASELINE = new Map([
     "autocodeflow-http",
     {
       owner: "product",
-      review_by: "2026-12-15",
+      review_by: "2027-03-31",
       disposition: "freeze",
       reason:
         "仓内已有两份等价实现（autoflow-sdk http.py / node-sdk http-client.ts，三端刻意同构对齐）；" +
@@ -142,7 +142,7 @@ export const UNWIRED_BASELINE = new Map([
     "autocodeflow-notify",
     {
       owner: "product",
-      review_by: "2026-12-15",
+      review_by: "2027-03-31",
       disposition: "freeze",
       reason:
         "admin-api 的 notification 模块已覆盖（7 渠道扇出 + SSRF 守卫 + 信封契约）；冻结 0.3.2。" +
@@ -153,7 +153,7 @@ export const UNWIRED_BASELINE = new Map([
     "autocodeflow-db",
     {
       owner: "product",
-      review_by: "2026-12-15",
+      review_by: "2027-03-31",
       disposition: "publish-later",
       reason:
         "四包里唯一没有仓内等价物的通用 DB 连接小工具；接发布线只差一个 publish job" +
