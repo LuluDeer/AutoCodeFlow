@@ -75,7 +75,7 @@ export const SELECT_ORPHAN_NODE_ALLOCATIONS_SQL = `
      AND EXISTS (
        SELECT 1 FROM "orchestration_node_run" n1
         WHERE n1."budget_allocation_id" = a."id"
-          AND n1."state" IN ('cancelled','failed')
+          AND n1."state" IN ('cancelled','failed','taken_over')
           AND COALESCE(n1."finished_at", n1."started_at") <= $1::timestamptz
      )
      AND COALESCE((
@@ -105,7 +105,7 @@ export const SELECT_ORPHAN_NODE_SLICES_SQL = `
      SELECT n2."id"
        FROM "orchestration_node_run" n2
        JOIN "budget_allocation" a ON a."id" = n2."budget_allocation_id"
-      WHERE n2."state" IN ('cancelled','failed')
+      WHERE n2."state" IN ('cancelled','failed','taken_over')
         AND COALESCE(n2."finished_at", n2."started_at") <= $1::timestamptz
         AND a."scope" = 'run'
         AND a."reserved" > 0
@@ -118,6 +118,43 @@ export const SELECT_ORPHAN_NODE_SLICES_SQL = `
   RETURNING n."id" AS "node_run_id",
             n."budget_allocation_id" AS "allocation_id",
             n."input_snapshot"->>'forkBudgetRu' AS "fork_budget_ru"
+`;
+
+/**
+ * 补偿候选：节点已终态（含 taken_over）但结算/归还腿失败、预留仍占住的行。
+ * 判据是节点快照里的 `budgetCompensation` 标记（QUEUE-03），比「run 终态才兜底」
+ * 定向得多：run 还在跑、兄弟节点还在途时也能把这笔没平的预留收回来。
+ */
+export const SELECT_COMPENSATION_NODE_ALLOCATIONS_SQL = `
+  SELECT n."id" AS "node_run_id",
+         n."budget_allocation_id" AS "allocation_id",
+         a."reserved"::text AS "reserved",
+         n."input_snapshot"->'budgetCompensation' AS "compensation"
+    FROM "orchestration_node_run" n
+    JOIN "budget_allocation" a ON a."id" = n."budget_allocation_id"
+   WHERE n."state" IN ('succeeded','failed','cancelled','taken_over')
+     AND n."input_snapshot" ? 'budgetCompensation'
+     AND a."scope" = 'run'
+     AND a."reserved" > 0
+     AND COALESCE(n."finished_at", n."started_at") <= $1::timestamptz
+   ORDER BY n."id"
+   LIMIT $2::int
+`;
+
+/** 补偿腿重试后回写节点快照里的标记（更新成功/失败标志与重试次数）。 */
+export const WRITE_COMPENSATION_MARKER_SQL = `
+  UPDATE "orchestration_node_run"
+     SET "input_snapshot" = jsonb_set(
+           COALESCE("input_snapshot", '{}'::jsonb),
+           '{budgetCompensation}', $2::jsonb, true)
+   WHERE "id" = $1::uuid
+`;
+
+/** 补偿腿全部回收成功后清除节点快照里的标记。 */
+export const CLEAR_COMPENSATION_MARKER_SQL = `
+  UPDATE "orchestration_node_run"
+     SET "input_snapshot" = "input_snapshot" - 'budgetCompensation'
+   WHERE "id" = $1::uuid
 `;
 
 /** 节点切片认领后预算释放失败（如并发下 allocation 已归零）时回滚认领标记。 */
@@ -139,7 +176,7 @@ export const SELECT_ORPHAN_LEASES_SQL = `
          LEFT JOIN "orchestration_run" r ON r."id" = n."run_id"
         WHERE n."id"::text = l."holder_run_id"
           AND (
-            (n."state" IN ('cancelled','failed')
+            (n."state" IN ('cancelled','failed','taken_over')
              AND COALESCE(n."finished_at", n."started_at") <= $1::timestamptz)
             OR (r."state" IN ('succeeded','failed','cancelled')
                 AND COALESCE(r."finished_at", r."created_at") <= $1::timestamptz)
@@ -171,5 +208,17 @@ export interface BudgetReclaimSweepResult {
   reclaimedAllocations: string[];
   reclaimedLeases: string[];
   releasedRu: string[];
+  /** 补偿腿重试成功的笔数（settle 补结 + release 归还）。 */
+  compensationRetried: number;
+  /** 补偿记录已清空的节点数（两条腿都平了）。 */
+  compensationCleared: number;
   failed: number;
+}
+
+/** 补偿候选行：节点终态、快照带 `budgetCompensation`、预留仍占住。 */
+export interface CompensationRow {
+  node_run_id: string;
+  allocation_id: string;
+  reserved: string | null;
+  compensation: Record<string, unknown> | null;
 }

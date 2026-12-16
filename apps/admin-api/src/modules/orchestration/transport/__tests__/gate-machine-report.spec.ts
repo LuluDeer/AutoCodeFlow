@@ -505,7 +505,8 @@ describe("WaitEventTransportAdapter · 机器面分支", () => {
     expect(result).toMatchObject({
       action: "succeeded",
       nodeState: "succeeded",
-      budgetOp: "settle",
+      // 等待型节点：无会话用量事实 ⇒ 0 用量结算、整笔预留归还（裁决 3 口径）。
+      budgetOp: "release",
       leaseReleased: true,
     });
     expect(fake.node.state).toBe("succeeded");
@@ -521,7 +522,8 @@ describe("WaitEventTransportAdapter · 机器面分支", () => {
     expect(finalCheckpoint.cursor).toMatchObject({
       reportedBy: "api-key:acf_test#7",
     });
-    expect(budget.settle).toHaveBeenCalledTimes(1);
+    expect(budget.settle).not.toHaveBeenCalled();
+    expect(budget.release).toHaveBeenCalledTimes(1);
     expect(leases.release).toHaveBeenCalledTimes(1);
   });
 
@@ -589,7 +591,7 @@ describe("WaitEventTransportAdapter · 机器面分支", () => {
       budgetOp: null,
       leaseReleased: false,
     });
-    expect(budget.settle).toHaveBeenCalledTimes(1);
+    expect(budget.release).toHaveBeenCalledTimes(1);
     // 零写入：幂等重放不新增检查点/span，也不改已终态。
     expect(fake.checkpoints).toHaveLength(checkpointsAfterFirst);
     expect(fake.spans).toHaveLength(spansAfterFirst);

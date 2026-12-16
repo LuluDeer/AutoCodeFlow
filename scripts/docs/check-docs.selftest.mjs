@@ -17,6 +17,7 @@ import {
   checkOrphans,
   checkRootHygiene,
   checkBarePaths,
+  checkAnchors,
   checkReadmeSync,
   README_SYNC,
   checkAdrStructure,
@@ -317,6 +318,74 @@ test("裸路径：同一坏指针放在 docs/ 下仍必须报（证明豁免没�
   assert.match(errors[0], /order-service\.ts/);
 });
 
+// ── 判据 ⑥：文件:行号 锚点（DOCS-02 / DOCS-07）─────────────────────────────
+// 正例控制组 + 两类反例（文件不存在 / 行号超界）+ 歧义 basename 不猜。
+test("锚点：全路径 + 行号在文件范围内 → 通过", () => {
+  const dir = fixture({
+    "docs/guide.md": "# g\n\n见 " + code("apps/admin-api/src/x.ts:2") + "\n",
+    "apps/admin-api/src/x.ts": "// 1\n// 2\n// 3\n",
+  });
+  assert.deepEqual(checkAnchors(dir), []);
+});
+
+test("锚点：裸文件名 basename 唯一命中 → 通过", () => {
+  const dir = fixture({
+    "docs/guide.md": "# g\n\n见 " + code("y.service.ts:2") + "\n",
+    "apps/admin-api/src/modules/task/y.service.ts": "// 1\n// 2\n",
+  });
+  assert.deepEqual(checkAnchors(dir), []);
+});
+
+test("锚点：剥掉行号后缀后文件不存在 → 报错", () => {
+  const dir = fixture({
+    "docs/guide.md": "# g\n\n见 " + code("apps/admin-api/src/gone.ts:123") + "\n",
+  });
+  const errors = checkAnchors(dir);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /gone\.ts:123/);
+  assert.match(errors[0], /不存在/);
+});
+
+test("锚点：行号超出文件总行数 → 报错", () => {
+  const dir = fixture({
+    "docs/guide.md": "# g\n\n见 " + code("apps/admin-api/src/x.ts:999") + "\n",
+    "apps/admin-api/src/x.ts": "// 1\n// 2\n",
+  });
+  const errors = checkAnchors(dir);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /999 超出文件 2 行/);
+});
+
+test("锚点：区间右端点超出行数 → 报错（en-dash / 半角连字符都认）", () => {
+  const dir = fixture({
+    "docs/guide.md":
+      "# g\n\n" + code("apps/admin-api/src/x.ts:1-50") + " 与 " + code("apps/admin-api/src/y.ts:1–9") + "\n",
+    "apps/admin-api/src/x.ts": "// 1\n// 2\n",
+    "apps/admin-api/src/y.ts": "// 1\n// 2\n",
+  });
+  const errors = checkAnchors(dir);
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /1-50/);
+  assert.match(errors[1], /1–9/);
+});
+
+test("锚点：basename 歧义 → 不猜、不红", () => {
+  const dir = fixture({
+    "docs/guide.md": "# g\n\n见 " + code("shared.ts:1") + "\n",
+    "apps/a/shared.ts": "// 1\n",
+    "apps/b/shared.ts": "// 1\n",
+  });
+  assert.deepEqual(checkAnchors(dir), []);
+});
+
+test("锚点：围栏代码块里的锚点不检查；archive 整篇豁免", () => {
+  const dir = fixture({
+    "docs/guide.md": "# g\n\n" + fence("see " + code("apps/x/gone.ts:1")) + "\n",
+    "docs/archive/old.md": "见 " + code("apps/x/gone.ts:1") + "\n",
+  });
+  assert.deepEqual(checkAnchors(dir), []);
+});
+
 // 死链判据共用同一份 listMarkdown（同一张 SKIP_DIR），故一并钉住：
 // artifacts/ 里的 Markdown 链接同样不该产生死链红。
 test("死链：artifacts/ 下的坏 Markdown 链接不报（与裸路径同源豁免）", () => {
@@ -468,6 +537,16 @@ test("CLI：全绿 → exit 0，且最后一行是 ✔ 终态（正例控制组�
   const lines = out.trimEnd().split("\n").filter((l) => l.trim());
   assert.equal(code, 0);
   assert.match(lines.at(-1), /^✔ 判据全过：3\/3 项/);
+});
+
+test("CLI：坏锚点 → exit 1 且点名 文件:行（DOCS-02 反证）", () => {
+  const dir = fixture({
+    "docs/README.md": "# 入口\n\n见 " + code("apps/admin-api/src/gone.ts:123") + "\n",
+  });
+  const { code: exitCode, out } = runCli([`--root=${dir}`, "--only=anchors"]);
+  assert.equal(exitCode, 1, "坏锚点却 exit 0 —— 假绿没关掉");
+  assert.match(out, /gone\.ts:123/);
+  assert.match(out, /^✘ 判据失败：1\/1 项/m);
 });
 
 // ── R61：ADR 结构判据（R60/A 新加）的两条反例 + 必需项绑定 ────────────────

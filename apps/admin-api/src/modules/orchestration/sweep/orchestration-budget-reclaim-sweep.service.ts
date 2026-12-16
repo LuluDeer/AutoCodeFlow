@@ -7,18 +7,23 @@ import { LeaderGateService } from "../../../common/leader-gate/leader-gate.servi
 import { guardedCron } from "../../../common/utils/cron-guard.util";
 import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
 import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
-import { rowsOf, ruToText } from "../join/orchestration-shared.util";
+import { rowsOf, ruToText, isObject } from "../join/orchestration-shared.util";
+import { asText } from "../transport/transport-support.util";
 import {
   type BudgetReclaimSweepOptions,
   type BudgetReclaimSweepResult,
+  type CompensationRow,
   type OrphanAllocationRow,
   type OrphanLeaseRow,
   type OrphanSliceRow,
+  CLEAR_COMPENSATION_MARKER_SQL,
   RELEASE_NODE_SLICE_CLAIM_SQL,
+  SELECT_COMPENSATION_NODE_ALLOCATIONS_SQL,
   SELECT_ORPHAN_LEASES_SQL,
   SELECT_ORPHAN_NODE_ALLOCATIONS_SQL,
   SELECT_ORPHAN_NODE_SLICES_SQL,
   SELECT_ORPHAN_RUN_ALLOCATIONS_SQL,
+  WRITE_COMPENSATION_MARKER_SQL,
   resolveOrchestrationBudgetReclaimGraceMs,
   resolveOrchestrationBudgetReclaimLimit,
 } from "./orchestration-budget-reclaim.util";
@@ -82,6 +87,8 @@ export class OrchestrationBudgetReclaimSweepService {
       reclaimedAllocations: [],
       reclaimedLeases: [],
       releasedRu: [],
+      compensationRetried: 0,
+      compensationCleared: 0,
       failed: 0,
     };
     try {
@@ -92,6 +99,7 @@ export class OrchestrationBudgetReclaimSweepService {
         overrides.limit ?? resolveOrchestrationBudgetReclaimLimit(this.config);
       const cutoff = new Date(now.getTime() - Math.max(0, graceMs));
       await this.reclaimAllocations(cutoff, limit, result);
+      await this.reclaimCompensationNodes(cutoff, limit, result);
       await this.reclaimNodeSlices(cutoff, limit, result);
       await this.reclaimLeases(now, cutoff, limit, result);
     } catch (err) {
@@ -172,6 +180,90 @@ export class OrchestrationBudgetReclaimSweepService {
         } catch (clearErr) {
           this.warnItem("node-slice-claim", row.node_run_id, clearErr);
         }
+      }
+    }
+  }
+
+  /**
+   * 补偿定向回收（QUEUE-03）：节点已终态、结算/归还腿失败、预留仍占住的行。
+   * 先补结未成功的 settle 腿，再归还余量（记录的 release 金额对不上当前 reserved
+   * 时按当前 reserved 兜底）；两条腿都平了清掉快照标记，否则回写失败标志与
+   * 重试次数，下一拍继续。失败只 warn 不抛（与孤儿回收同口径）。
+   */
+  private async reclaimCompensationNodes(
+    cutoff: Date,
+    limit: number,
+    result: BudgetReclaimSweepResult,
+  ): Promise<void> {
+    const rows = await this.queryRows<CompensationRow>(
+      SELECT_COMPENSATION_NODE_ALLOCATIONS_SQL,
+      [cutoff, limit],
+    );
+    for (const row of rows) {
+      const allocationId = asText(row.allocation_id);
+      const nodeRunId = asText(row.node_run_id);
+      const comp = row.compensation;
+      if (!allocationId || !nodeRunId || !isObject(comp)) continue;
+      result.scannedAllocations += 1;
+
+      let settleOk = comp.settleSucceeded === true;
+      let releaseOk = comp.releaseSucceeded === true;
+      const settleRu = ruToText(comp.settleRu);
+      const recordedReleaseRu = ruToText(comp.releaseRu);
+
+      if (!settleOk && settleRu) {
+        try {
+          await this.budget.settle(allocationId, settleRu);
+          settleOk = true;
+          result.compensationRetried += 1;
+        } catch (err) {
+          this.warnItem("compensation-settle", nodeRunId, err);
+        }
+      }
+
+      if (!releaseOk) {
+        const releaseRu = recordedReleaseRu ?? ruToText(row.reserved);
+        if (releaseRu) {
+          try {
+            await this.budget.release(allocationId, releaseRu);
+            releaseOk = true;
+            result.compensationRetried += 1;
+            result.releasedRu.push(releaseRu);
+          } catch (err) {
+            this.warnItem("compensation-release", nodeRunId, err);
+          }
+        } else {
+          releaseOk = true;
+        }
+      }
+
+      if (settleOk && releaseOk) {
+        try {
+          await this.dataSource.query(CLEAR_COMPENSATION_MARKER_SQL, [
+            nodeRunId,
+          ]);
+          result.compensationCleared += 1;
+        } catch (err) {
+          this.warnItem("compensation-clear", nodeRunId, err);
+        }
+        continue;
+      }
+
+      result.failed += 1;
+      const attempts = Number(comp.attempts) > 0 ? Number(comp.attempts) : 1;
+      const next = {
+        ...comp,
+        settleSucceeded: settleOk,
+        releaseSucceeded: releaseOk,
+        attempts: attempts + 1,
+      };
+      try {
+        await this.dataSource.query(WRITE_COMPENSATION_MARKER_SQL, [
+          nodeRunId,
+          JSON.stringify(next),
+        ]);
+      } catch (err) {
+        this.warnItem("compensation-marker", nodeRunId, err);
       }
     }
   }

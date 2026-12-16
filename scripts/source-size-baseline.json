@@ -865,10 +865,10 @@
       "owner": "guard-smith",
       "review_by": "2027-03-31",
       "maxLines": 919,
-      "why": "2026-11-04 实测 nonCommentLines=919、functionLines=925 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-29 第十一轮跨用户部署授权】新增属主集合判定（executorsApi.mine）、申请部署到他人设备弹窗与待授权态；纯判据内联于主组件，按实测上调 functionLines 棘轮。 | 【2026-12-06 R138 picker 错误隔离 functionLines 933→942；回滚值 933。】",
+      "why": "2026-11-04 实测 nonCommentLines=919、functionLines=925 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-29 第十一轮跨用户部署授权】新增属主集合判定（executorsApi.mine）、申请部署到他人设备弹窗与待授权态；纯判据内联于主组件，按实测上调 functionLines 棘轮。 | 【2026-12-06 R138 picker 错误隔离 functionLines 933→942；回滚值 933。】 【2026-12-16 S1-7 重签 functionLines 942→944；回滚值 942。】99cc518c3 补 picker 读失败/首屏未取回的空态判据（!loading 才呈现空态告警），纯判据内联主组件；可外提纯函数此前已抽出，本函数体为页面编排，再拆会让「加载态/错误态/空态」分支跨文件，属独立重构。",
       "ceiling": {
         "nonCommentLines": 919,
-        "functionLines": 942,
+        "functionLines": 944,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 16.4
@@ -993,11 +993,11 @@
     "apps/admin-web/src/pages/ExecutorListPage.tsx": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 682,
-      "why": "2026-11-04 实测 functionLines=628 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【2026-11-29 DIAGOFFLINE 重签】新增离线原因徽标/心跳诊断/原因筛选与配套纯函数，非注释行 579→680、函数体 628→653、exports 1→8；按实测对齐上限。 【本轮中台全方位改造重签】功能性增长：新增竞态守卫/确认门/错误态/口径对齐逻辑，均为行为正确性修复，已做等价压缩；按实测上调被突破的棘轮指标（只升被突破项），非放宽判据。",
+      "maxLines": 685,
+      "why": "2026-11-04 实测 functionLines=628 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 【2026-11-29 DIAGOFFLINE 重签】新增离线原因徽标/心跳诊断/原因筛选与配套纯函数，非注释行 579→680、函数体 628→653、exports 1→8；按实测对齐上限。 【本轮中台全方位改造重签】功能性增长：新增竞态守卫/确认门/错误态/口径对齐逻辑，均为行为正确性修复，已做等价压缩；按实测上调被突破的棘轮指标（只升被突破项），非放宽判据。 【2026-12-16 S1-7 重签 nonCommentLines 682→685、functionLines 653→656；回滚值 682/653。】99cc518c3 补安装命令/批量操作在途锁（cmdLoading state + 入口判定 + finally 复位），e1e964e75 做响应式布局收口；均为行为正确性修复，竞态守卫与状态配套不能无损外提，拆分属独立重构。",
       "ceiling": {
-        "nonCommentLines": 682,
-        "functionLines": 653,
+        "nonCommentLines": 685,
+        "functionLines": 656,
         "ctorParams": 0,
         "exports": 9,
         "branchDensity": 20.4
@@ -1030,10 +1030,10 @@
       "owner": "guard-smith",
       "review_by": "2027-03-31",
       "maxLines": 285,
-      "why": "2026-11-04 实测 functionLines=320 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-15 本轮重签（+5 非注释行 / 函数体 +4）**：P1-9 登录页页脚版本段对齐构建期注入的真实版本机制（7ac2cb9c，版本号单一事实源 version.txt，副标题/tooltip 同口径，+7/−1）。ceiling.nonCommentLines 280→285、functionLines 320→324、密度 9.3→9.5（<20 阈值，比值记录口径）。 | 【2026-12-04 hydration 门真 bug 修复重签 functionLines 324→325（+1 行）】completeLogin 在 setAuth 后显式 setHasHydrated(true)：persist 回调在边缘态失败时 _hasHydrated 可能仍 false，PrivateRoute 会停在骨架屏而看不到已建立的会话；与 setAuth 同事务开门，不变 happy path 行为。回滚值 324。",
+      "why": "2026-11-04 实测 functionLines=320 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-15 本轮重签（+5 非注释行 / 函数体 +4）**：P1-9 登录页页脚版本段对齐构建期注入的真实版本机制（7ac2cb9c，版本号单一事实源 version.txt，副标题/tooltip 同口径，+7/−1）。ceiling.nonCommentLines 280→285、functionLines 320→324、密度 9.3→9.5（<20 阈值，比值记录口径）。 | 【2026-12-04 hydration 门真 bug 修复重签 functionLines 324→325（+1 行）】completeLogin 在 setAuth 后显式 setHasHydrated(true)：persist 回调在边缘态失败时 _hasHydrated 可能仍 false，PrivateRoute 会停在骨架屏而看不到已建立的会话；与 setAuth 同事务开门，不变 happy path 行为。回滚值 324。 【2026-12-16 S1-7 重签 functionLines 325→337；回滚值 325。】99cc518c3 加 SUBMIT-GUARD 同步 ref 锁（登录/TOTP 双入口在途拦截二次 POST，finally 复位）+ 提交按钮 disabled 与 loading 双保险；防重复提交与 loading 生命周期配对，拆出会留下「提交中」态泄漏，属独立重构。",
       "ceiling": {
         "nonCommentLines": 285,
-        "functionLines": 325,
+        "functionLines": 337,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 9.5
@@ -1047,10 +1047,10 @@
     "apps/admin-web/src/pages/ProjectsPage.tsx": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 863,
-      "why": "2026-11-04 实测 functionLines=487 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-15 本轮重签（+51 非注释行 / 函数体 +57）**：P1-2 项目列表关键字搜索（ebca602f，列表 q 防抖进 URL 可分享；详情六卡/近期表属 ProjectDetailPage，不在本文件；+68/−10）。ceiling.nonCommentLines 812→863、functionLines 487→544、密度 12.3→12.7（<20 阈值，比值记录口径）。",
+      "maxLines": 867,
+      "why": "2026-11-04 实测 functionLines=487 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | **2026-11-15 本轮重签（+51 非注释行 / 函数体 +57）**：P1-2 项目列表关键字搜索（ebca602f，列表 q 防抖进 URL 可分享；详情六卡/近期表属 ProjectDetailPage，不在本文件；+68/−10）。ceiling.nonCommentLines 812→863、functionLines 487→544、密度 12.3→12.7（<20 阈值，比值记录口径）。 【2026-12-16 S1-7 重签 nonCommentLines 863→867；回滚值 863。】99cc518c3 加成员新增在途锁 addLockRef（入口判定、onSettled 释放，防校验在途连点各加一次成员）；锁与 mutate 生命周期配对，拆分属独立重构。",
       "ceiling": {
-        "nonCommentLines": 863,
+        "nonCommentLines": 867,
         "functionLines": 544,
         "ctorParams": 0,
         "exports": 1,
@@ -1122,10 +1122,10 @@
       "owner": "guard-smith",
       "review_by": "2027-03-31",
       "maxLines": 658,
-      "why": "2026-11-04 刀 4 后实测 nonCommentLines=645 / functionLines=985 / 密度 15.2，仍超阈值（functionLines 985 ≫ 300 ⇒ 扩展形状不腐烂、条目合法保留）。R7 刀 4：submitTaskForm 的段 H（调 API + 成功副作用 + 成功后导航）与段 I（错误映射含 409 乐观锁分支 + finally 复位 saving）整块搬进 pages/task-form/useTaskFormSubmit.ts（纯搬移/零行为变更/零 spec 改动；新文件 119 非注释行、最长函数 118 ⇒ 不新增基线条目，条目数仍 98 故 $ratchet.maxEntries 不变）。页面总行 1193→1119、非注释 685→645、编排函数 1055→985、submitTaskForm 本身 133→39、密度 17.1→15.2（绝对判定点 117→98，分子分母同向降，非比值伪影）。H/I 同批理由：两段共享同一个 try/catch/finally，setSaving(true)/(false) 是配对生命周期，拆开则 409 分支的 return 会留下永久「提交中」态。三条缺陷修复史逐条核对（2f821cc1 的 clearFormDirty 先于 nav、7d66a9b0 的 scrollToSectionWhenReady 与 humanizeDependencyTaskIds、DRAFT-01 成功即清草稿三连且失败不清），409 的 __status→response.status 兜底与 6 秒停留逐字保留。R7 刀 3：submitTaskForm 的提交载荷两段（段 E cron/维护窗口原地规范化 + 段 G 8 层 apply*Payload 组装）整块搬进 pages/task-form/useTaskFormPayload.ts（纯搬移、零行为变更、零 spec 改动、新文件 81 非注释行/最长函数 83 故不新增基线条目），非注释行 731→685、编排函数 1093→1055、submitTaskForm 本身 184→133 行；页面总行 1244→1193。两段同批的理由：getFieldsValue(true) 返回 antd 活 store 本体（mergedNameList===true 时 return this.store，不克隆），段 E 的原地改写与段 G 的读必须落在同一引用上 ⇒ 同一 owner；hook 不取 store，values 由页面按引用传入；两个 ref（previousCodeSourceRef / depNameSnapshotRef）按 ref 对象传、调用时读 .current（已用临时探针实测：渲染后改 .current 生效）。⚠️ branchDensity 17→17.1 是本条唯一上升项，属比值伪影（搬走 46 行非注释行里只有 7 个判定点，绝对判定点 124→117；密度阈值 20，仍远低于）。刀 2：submitTaskForm 的提交前四道闸门（段 A 校验+错误映射 / B 必填兜底 / C secrets 键名 F-7 / D params 64KB F-10）整块搬进 pages/task-form/useTaskFormValidation.ts（纯搬移、零行为变更、零 spec 改动），非注释行 796→731、编排函数 1182→1093、密度 19.8→17，三个上限同步下调；submitTaskForm 本身 290→184 行（已脱离 300 阈值）。四段原本各自 return 的拦截语义归一成 PreSubmitGateResult 判别联合（blocked/gate/section/announcement/values），页面只留 4 行胶水。刀 1：模板子域搬进 useTaskFormTemplate（830→796 / 1222→1182 / 20→19.8）。未切：段 E cron 原地改活 store、段 G payload 组装、段 H 提交编排（16 个页面量）、段 I 错误映射（密度 68.2 含 409），故仍超阈值。棘轮：各度量只许降不许升（见文件头三条）。 【本轮中台全方位改造重签】功能性增长：新增竞态守卫/确认门/错误态/口径对齐逻辑，均为行为正确性修复，已做等价压缩；按实测上调被突破的棘轮指标（只升被突破项），非放宽判据。",
+      "why": "2026-11-04 刀 4 后实测 nonCommentLines=645 / functionLines=985 / 密度 15.2，仍超阈值（functionLines 985 ≫ 300 ⇒ 扩展形状不腐烂、条目合法保留）。R7 刀 4：submitTaskForm 的段 H（调 API + 成功副作用 + 成功后导航）与段 I（错误映射含 409 乐观锁分支 + finally 复位 saving）整块搬进 pages/task-form/useTaskFormSubmit.ts（纯搬移/零行为变更/零 spec 改动；新文件 119 非注释行、最长函数 118 ⇒ 不新增基线条目，条目数仍 98 故 $ratchet.maxEntries 不变）。页面总行 1193→1119、非注释 685→645、编排函数 1055→985、submitTaskForm 本身 133→39、密度 17.1→15.2（绝对判定点 117→98，分子分母同向降，非比值伪影）。H/I 同批理由：两段共享同一个 try/catch/finally，setSaving(true)/(false) 是配对生命周期，拆开则 409 分支的 return 会留下永久「提交中」态。三条缺陷修复史逐条核对（2f821cc1 的 clearFormDirty 先于 nav、7d66a9b0 的 scrollToSectionWhenReady 与 humanizeDependencyTaskIds、DRAFT-01 成功即清草稿三连且失败不清），409 的 __status→response.status 兜底与 6 秒停留逐字保留。R7 刀 3：submitTaskForm 的提交载荷两段（段 E cron/维护窗口原地规范化 + 段 G 8 层 apply*Payload 组装）整块搬进 pages/task-form/useTaskFormPayload.ts（纯搬移、零行为变更、零 spec 改动、新文件 81 非注释行/最长函数 83 故不新增基线条目），非注释行 731→685、编排函数 1093→1055、submitTaskForm 本身 184→133 行；页面总行 1244→1193。两段同批的理由：getFieldsValue(true) 返回 antd 活 store 本体（mergedNameList===true 时 return this.store，不克隆），段 E 的原地改写与段 G 的读必须落在同一引用上 ⇒ 同一 owner；hook 不取 store，values 由页面按引用传入；两个 ref（previousCodeSourceRef / depNameSnapshotRef）按 ref 对象传、调用时读 .current（已用临时探针实测：渲染后改 .current 生效）。⚠️ branchDensity 17→17.1 是本条唯一上升项，属比值伪影（搬走 46 行非注释行里只有 7 个判定点，绝对判定点 124→117；密度阈值 20，仍远低于）。刀 2：submitTaskForm 的提交前四道闸门（段 A 校验+错误映射 / B 必填兜底 / C secrets 键名 F-7 / D params 64KB F-10）整块搬进 pages/task-form/useTaskFormValidation.ts（纯搬移、零行为变更、零 spec 改动），非注释行 796→731、编排函数 1182→1093、密度 19.8→17，三个上限同步下调；submitTaskForm 本身 290→184 行（已脱离 300 阈值）。四段原本各自 return 的拦截语义归一成 PreSubmitGateResult 判别联合（blocked/gate/section/announcement/values），页面只留 4 行胶水。刀 1：模板子域搬进 useTaskFormTemplate（830→796 / 1222→1182 / 20→19.8）。未切：段 E cron 原地改活 store、段 G payload 组装、段 H 提交编排（16 个页面量）、段 I 错误映射（密度 68.2 含 409），故仍超阈值。棘轮：各度量只许降不许升（见文件头三条）。 【本轮中台全方位改造重签】功能性增长：新增竞态守卫/确认门/错误态/口径对齐逻辑，均为行为正确性修复，已做等价压缩；按实测上调被突破的棘轮指标（只升被突破项），非放宽判据。 【2026-12-16 S1-7 重签 functionLines 996→1007；回滚值 996。】99cc518c3 补校验失败播报随字段改动清除（setValidationAnnouncement 复位）与禁用按钮 Tooltip 包裹 span；提交编排经前几刀已把校验/载荷/提交编排/错误映射拆入 hook，主函数为页面胶水，再拆需跨 hook 传活 store，属独立重构。",
       "ceiling": {
         "nonCommentLines": 658,
-        "functionLines": 996,
+        "functionLines": 1007,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 15.2
@@ -1485,11 +1485,11 @@
     "apps/executor-desktop/src/renderer/pages/AppsPage.tsx": {
       "owner": "guard-smith",
       "review_by": "2027-03-31",
-      "maxLines": 1092,
-      "why": "2026-11-04 实测 nonCommentLines=1072、functionLines=809 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-29 本地工作台大改造轮】S-STATUS 应用行内启停按钮位 + 状态窗引导接线，最长函数体 809→831；启停判据纯函数已外提 status-helpers.ts，本文件只留按钮与切 tab 接线，按实测上调 functionLines 棘轮。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】B-UI 真启停调用链（handleAppControl 改真 IPC + 状态徽标 + 错误/重试内联）落在主组件；纯判据已外提 apps-control.ts。 | 【2026-11-29 第十三轮真机交互 E2E 修复】refresh 加 Array.isArray 形态守卫（防非数组导致 for..of 抛错整树卸载），真机交互 E2E 暴露。 | 【2026-11-29 前端接管优化轮】行内「打开目录」收进 ⋯ 菜单首项（修操作列换行与 ⋯ 孤行），最长函数体 869→872，按实测上调棘轮。 | 【2026-12-11 客户端 UI 优化轮】LG-07~11：表格断点改 1100 且列 7→5（版本数并入当前版本、日志并入操作）、删除确认就地锚到版本行、危险区补中台记录说明、名称未知行去重复 ID、执行日志跳转带任务查询词；非注释行 1072→1092、函数体 872→885。派生视图已在 apps-view.ts，本轮按实测重签。",
+      "maxLines": 1097,
+      "why": "2026-11-04 实测 nonCommentLines=1072、functionLines=809 超阈值；首跑只落基线、源码未动。棘轮：各度量只许降不许升（见文件头三条）。 | 【2026-11-29 本地工作台大改造轮】S-STATUS 应用行内启停按钮位 + 状态窗引导接线，最长函数体 809→831；启停判据纯函数已外提 status-helpers.ts，本文件只留按钮与切 tab 接线，按实测上调 functionLines 棘轮。 | 【2026-11-29 第八轮：连接解锁/应用启停/工作台增强】B-UI 真启停调用链（handleAppControl 改真 IPC + 状态徽标 + 错误/重试内联）落在主组件；纯判据已外提 apps-control.ts。 | 【2026-11-29 第十三轮真机交互 E2E 修复】refresh 加 Array.isArray 形态守卫（防非数组导致 for..of 抛错整树卸载），真机交互 E2E 暴露。 | 【2026-11-29 前端接管优化轮】行内「打开目录」收进 ⋯ 菜单首项（修操作列换行与 ⋯ 孤行），最长函数体 869→872，按实测上调棘轮。 | 【2026-12-11 客户端 UI 优化轮】LG-07~11：表格断点改 1100 且列 7→5（版本数并入当前版本、日志并入操作）、删除确认就地锚到版本行、危险区补中台记录说明、名称未知行去重复 ID、执行日志跳转带任务查询词；非注释行 1072→1092、函数体 872→885。派生视图已在 apps-view.ts，本轮按实测重签。 【2026-12-16 S1-7 重签 nonCommentLines 1092→1097、functionLines 885→887；回滚值 1092/885。】99cc518c3 补抽屉关闭视同取消待确认卸载/删版本（setPendingConfirm 复位）与失败原位重试按钮；派生视图已在 apps-view.ts，纯视图/判据内联主组件，再拆属独立重构。",
       "ceiling": {
-        "nonCommentLines": 1092,
-        "functionLines": 885,
+        "nonCommentLines": 1097,
+        "functionLines": 887,
         "ctorParams": 0,
         "exports": 1,
         "branchDensity": 27.5

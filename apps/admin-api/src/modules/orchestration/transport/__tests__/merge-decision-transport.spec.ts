@@ -521,8 +521,9 @@ describe("MergeDecisionTransportAdapter · all 策略", () => {
     expect(h.state.merge?.rationale?.length ?? 0).toBeGreaterThan(0);
     expect(h.state.checkpoints).toEqual([{ seq: 1, kind: "node_done" }]);
     expect(h.state.spans.map((s) => s.kind)).toEqual(["join", "node.end"]);
-    expect(h.budget.settle).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
-    expect(h.budget.release).not.toHaveBeenCalled();
+    // 等待型节点：无会话用量事实 ⇒ 0 用量结算、整笔预留归还（裁决 3 口径）。
+    expect(h.budget.settle).not.toHaveBeenCalled();
+    expect(h.budget.release).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
     expect(h.leases.release).toHaveBeenCalledTimes(1);
   });
 
@@ -730,7 +731,7 @@ describe("MergeDecisionTransportAdapter · 幂等与失败面", () => {
     expect(h.state.mergeInserts).toBe(1);
     expect(h.state.merge?.id).toBe(firstMergeId);
     expect(h.state.checkpoints).toHaveLength(checkpointCount);
-    expect(h.budget.settle).toHaveBeenCalledTimes(1);
+    expect(h.budget.release).toHaveBeenCalledTimes(1);
   });
 
   it("已存在 decided 行 ⇒ 复用既有裁决（不调端口、不覆盖 chosen）", async () => {
@@ -988,8 +989,9 @@ describe("MergeDecisionTransportAdapter · 在途兄弟分支短路取消", () =
       chosen: BRANCH_A_ID,
       cancelledBranches: [BRANCH_B_ID, BRANCH_QUEUED_ID],
     });
-    // 预算：merge 节点满额结算 + 分支自己的 fork 切片退回（无分配的 queued 分支不查）
-    expect(h.budget.settle).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
+    // 预算：merge 节点 0 用量整笔归还 + 分支自己的 fork 切片退回（无分配的 queued 分支不查）
+    expect(h.budget.settle).not.toHaveBeenCalled();
+    expect(h.budget.release).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
     expect(h.budget.release).toHaveBeenCalledWith(
       BRANCH_ALLOCATION_ID,
       "1.0000",
@@ -1051,7 +1053,9 @@ describe("MergeDecisionTransportAdapter · 在途兄弟分支短路取消", () =
       "join",
       "node.end",
     ]);
-    expect(h.budget.release).not.toHaveBeenCalled();
+    // merge 节点自己整笔归还；终态分支一格不动。
+    expect(h.budget.release).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
+    expect(h.budget.settle).not.toHaveBeenCalled();
     // 只有 merge 节点自己那条租约被释放
     expect(h.leases.release).toHaveBeenCalledTimes(1);
   });
@@ -1072,7 +1076,8 @@ describe("MergeDecisionTransportAdapter · 在途兄弟分支短路取消", () =
     // 事实也失去意义，所以这两态只能由人工 resume/cancel 收敛。
     expect(h.state.cancelledBranches).toEqual([]);
     expect(h.state.cancelledAgentRuns).toEqual([]);
-    expect(h.budget.release).not.toHaveBeenCalled();
+    // merge 节点自己整笔归还；escalated/blocked 分支不动。
+    expect(h.budget.release).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
     expect(
       h.state.spans.filter((span) => span.spanId.startsWith("node.end:")),
     ).toHaveLength(1);

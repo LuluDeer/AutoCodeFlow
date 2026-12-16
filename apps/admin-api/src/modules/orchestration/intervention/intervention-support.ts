@@ -174,6 +174,57 @@ export class InterventionSupport {
     return { releasedRu, releasedLeaseIds };
   }
 
+  /**
+   * 人接手（takeover）后的旁路补偿：引擎不再派发该节点，先退本节点的 fork 切片，
+   * allocation 上无其他在途 holder 时退剩余预留（ORCH-08）。失败只吞：状态已提交，
+   * 补偿失败由 sweep 按 taken_over 定向回收兜底。
+   */
+  async releaseTakenOverReservation(
+    row: NodeRunRow,
+  ): Promise<{ releasedRu: string[]; budgetOp: "release" | null }> {
+    const releasedRu: string[] = [];
+    const allocationId = row.budget_allocation_id;
+    if (!allocationId) return { releasedRu, budgetOp: null };
+
+    const sliceRu = forkBudgetRuOf(row.input_snapshot);
+    if (sliceRu) {
+      try {
+        await this.budget.release(allocationId, sliceRu);
+        releasedRu.push(sliceRu);
+      } catch {
+        // 释放失败留给对账，不撤销已提交的 takeover。
+      }
+    }
+    try {
+      const allocation = this.one<{
+        id: string;
+        scope: string;
+        reserved: string;
+      }>(
+        await this.dataSource.query(SELECT_BUDGET_ALLOCATION_FOR_RELEASE_SQL, [
+          allocationId,
+        ]),
+      );
+      const active = this.one<{ n: number | string }>(
+        await this.dataSource.query(COUNT_ACTIVE_ALLOCATION_HOLDERS_SQL, [
+          allocationId,
+        ]),
+      );
+      if (
+        allocation &&
+        allocation.scope === "run" &&
+        Number(allocation.reserved) > 0 &&
+        Number(active?.n ?? 1) === 0
+      ) {
+        await this.budget.release(allocationId, allocation.reserved);
+        releasedRu.push(String(allocation.reserved));
+      }
+    } catch {
+      // 同上：补偿失败不撤销 takeover。
+    }
+    return { releasedRu, budgetOp: releasedRu.length > 0 ? "release" : null };
+  }
+
   /** owner / manager / ADMIN 三档判据（ADR-053 §1）。 */
   async authorize(
     action: InterventionHandle["action"],

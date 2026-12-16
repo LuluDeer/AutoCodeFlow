@@ -677,7 +677,8 @@ describe("B · human_approval 处置", () => {
     expect(result).toMatchObject({
       action: "succeeded",
       nodeState: "succeeded",
-      budgetOp: "settle",
+      // 等待型节点：无会话用量事实 ⇒ 0 用量结算、整笔预留归还（裁决 3 口径）。
+      budgetOp: "release",
       leaseReleased: true,
     });
     const node = await nodeState(f.nodeRunId);
@@ -708,7 +709,7 @@ describe("B · human_approval 处置", () => {
     expect(String(ticket.rationale)).toContain("风险可控");
 
     const budget = await budgetOf(f.allocationId);
-    expect(budget.settled).toBeCloseTo(4, 4);
+    expect(budget.settled).toBeCloseTo(0, 4);
     expect(budget.reserved).toBeCloseTo(0, 4);
     expect(await leaseCount(f.leaseId)).toBe(0);
 
@@ -772,8 +773,8 @@ describe("B · human_approval 处置", () => {
     expect(second.budgetOp).toBeNull();
     expect(await checkpointsOf(f.nodeRunId)).toHaveLength(2);
     expect(await spansOf(f.nodeRunId)).toHaveLength(2);
-    // 结算只发生一次
-    expect((await budgetOf(f.allocationId)).settled).toBeCloseTo(4, 4);
+    // 归还只发生一次；等待型节点结算为 0。
+    expect((await budgetOf(f.allocationId)).settled).toBeCloseTo(0, 4);
   }, 180_000);
 
   it("反向处置（先 allow 后 deny）⇒ 409 ORCH_INTERVENTION_ALREADY_RESOLVED，节点终态不变", async () => {
@@ -944,7 +945,8 @@ describe("C · wait_event dispatch 与事件到达", () => {
     expect(result).toMatchObject({
       action: "succeeded",
       nodeState: "succeeded",
-      budgetOp: "settle",
+      // 等待型节点：无会话用量事实 ⇒ 0 用量结算、整笔预留归还（裁决 3 口径）。
+      budgetOp: "release",
       leaseReleased: true,
     });
 
@@ -967,7 +969,7 @@ describe("C · wait_event dispatch 与事件到达", () => {
     ]);
     expect(await graphEndCount(f.runId)).toBe(1);
     const budget = await budgetOf(f.allocationId);
-    expect(budget.settled).toBeCloseTo(4, 4);
+    expect(budget.settled).toBeCloseTo(0, 4);
     expect(budget.reserved).toBeCloseTo(0, 4);
     expect(await leaseCount(f.leaseId)).toBe(0);
   }, 180_000);
@@ -994,7 +996,7 @@ describe("C · wait_event dispatch 与事件到达", () => {
     expect(second.budgetOp).toBeNull();
     expect(await checkpointsOf(f.nodeRunId)).toHaveLength(2);
     expect(await spansOf(f.nodeRunId)).toHaveLength(2);
-    expect((await budgetOf(f.allocationId)).settled).toBeCloseTo(4, 4);
+    expect((await budgetOf(f.allocationId)).settled).toBeCloseTo(0, 4);
   }, 180_000);
 
   it("事件键与登记不一致 ⇒ 409 ORCH_NODE_NOT_RUNNABLE 零写入", async () => {

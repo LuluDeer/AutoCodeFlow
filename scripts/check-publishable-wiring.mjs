@@ -95,9 +95,19 @@ export const ALLOWED_DISPOSITIONS = new Set([
   "delete",
 ]);
 
-/** 判「今天」用的日期（`YYYY-MM-DD`，与 `review_by` 同形，可直接字符串比较）。 */
+/**
+ * 判「今天」用的日期（`YYYY-MM-DD`，与 `review_by` 同形，可直接字符串比较）。
+ *
+ * 口径统一（2026-12-16）：与 `scripts/lib/ratchet-baseline.mjs` 的 `utcDay()` 一致，
+ * 取**本地日历日**（`getFullYear/getMonth/getDate`），不再用 `toISOString()` 的 UTC 日。
+ * 旧实现取 UTC 日 ⇒ 在东八区 00:00–08:00 之间与其余 9 个基线守卫差一天（同一份
+ * `review_by` 在一处已过期、在另一处还没过期），到期悬崖会分两批红。
+ */
 export function todayISO(now = new Date()) {
-  return now.toISOString().slice(0, 10);
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 /**
@@ -615,6 +625,23 @@ export function selftest() {
       expectProblem({ ...good, disposition: "publish" }, ".disposition", "枚举外取值");
       expectProblem({ ...good, reason: "太短" }, ".reason", "理由过短");
       expectProblem({ ...good, review_by: "2026-12-15", disposition: undefined }, ".disposition", "缺 disposition");
+    },
+  });
+
+  // ⑰ 纯函数级：日期口径与其余 9 个 ratchet 守卫一致（本地日历日，不用 UTC 日）。
+  // 用「本地 00:30」这个跨日边界做反证：旧 UTC 实现在东八区会返回前一天，导致到期悬崖分批红。
+  cases.push({
+    name: "⑰ 【日期口径】todayISO 取本地日历日（本地 00:30 不退回前一天）",
+    fn: () => {
+      const localEarly = new Date(2026, 11, 16, 0, 30, 0); // 2026-12-16 00:30 本地时间
+      const got = todayISO(localEarly);
+      if (got !== "2026-12-16") {
+        throw new Error(`todayISO 应返回本地日期 2026-12-16，实际 ${JSON.stringify(got)}`);
+      }
+      const late = new Date(2026, 11, 16, 23, 59, 59);
+      if (todayISO(late) !== "2026-12-16") {
+        throw new Error(`todayISO 在本地 23:59 应为 2026-12-16，实际 ${JSON.stringify(todayISO(late))}`);
+      }
     },
   });
 

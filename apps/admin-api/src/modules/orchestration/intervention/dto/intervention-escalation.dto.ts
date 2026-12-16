@@ -88,6 +88,20 @@ export class EscalationPendingQueryDto {
   @IsOptional()
   @IsString()
   runId?: string;
+
+  /**
+   * 不透明的 keyset 游标（上一页响应的 `data.nextCursor`）。省略时走原有 OFFSET
+   * 分页，响应与之前完全一致；传入时走 keyset 分支并追加 nextCursor。首次进入
+   * keyset 模式传空值（?cursor=）。可与全部过滤器组合，非法游标返回 400
+   * （VALIDATION_FAILED），不会静默退回第一页。
+   */
+  @ApiPropertyOptional({
+    description:
+      "不透明的 keyset 游标（上一页响应的 data.nextCursor）。省略时走原有 OFFSET 分页，响应与之前完全一致；传入时走 keyset 分支并追加 nextCursor。首次进入 keyset 模式传空值（?cursor=）。可与全部过滤器组合，非法游标返回 400（VALIDATION_FAILED），不会静默退回第一页。",
+  })
+  @IsOptional()
+  @IsString()
+  cursor?: string;
 }
 
 /** 待处置列表项（字段与 `toEscalationPendingItem` 一一对应）。 */
@@ -137,6 +151,17 @@ export class EscalationPendingPageDto {
 
   @ApiProperty() page: number;
   @ApiProperty() pageSize: number;
+
+  /**
+   * 仅当请求带 `cursor`（keyset 分支）时出现：字符串 = 下一页游标，`null` = 已到
+   * 末页。不带 `cursor` 的 OFFSET 分支响应中**不出现**该键（契约逐字节不变）。
+   */
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      "keyset 分页的下一页游标；null = 已到末页。仅当请求带 cursor 参数时出现（此时走 keyset 分支）；不带 cursor 的请求走 OFFSET 分支，响应中不含该键。",
+  })
+  nextCursor?: string | null;
 }
 
 /**

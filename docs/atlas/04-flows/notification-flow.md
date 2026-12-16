@@ -16,18 +16,18 @@
    execution.completed ───────┘──▶ 通知侧刻意不订阅（成功本就不告警）；供出站 webhook/未来消费者
    │
    ▼
- ExecutionEventsListener.onExecutionFailed (execution-events.listener.ts:78)
+ ExecutionEventsListener.onExecutionFailed (execution-events.listener.ts)
    ├─ 按 event.taskId 回查 Task 告警配置：alarmEmail / alarmChannels / runbook
    ├─ 摘要 = failureReason + errorMessage（缺省回退回调日志头行），截 500 字符
    ▼
  NotificationService.notifyFailureWithConfig (notification.service.ts)
-   ├─ isSilenced(taskId, level) (:506)：进程内 Map 同步热路径；命中即整体跳过
+   ├─ isSilenced(taskId, level)：进程内 Map 同步热路径；命中即整体跳过
    ▼
- sendAll (:319) / sendToChannels (:336)
+ sendAll / sendToChannels
    ├─ 六渠道并发 send：email / dingtalk / wecom / slack / webhook / feishu（channels/ 目录各一 provider）
    ├─ BaseChannel.withRetry：3 次、1s 起指数退避；3xx/4xx 确定性拒绝不重试，仅 5xx/传输错误重试
    ├─ 出站前 assertSafeHttpUrl SSRF 守卫（fail-open 计 blocked，不抛错）
-   ├─ 日志脱敏：buildContentDigest (:145) 只留长度+前 80 字符并剥离 token/密钥样式串（NOTIF-002）
+   ├─ 日志脱敏：buildContentDigest 只留长度+前 80 字符并剥离 token/密钥样式串（NOTIF-002）
    ▼
  恒 HTTP 2xx + 逐渠道回执 ChannelDeliveryStatus: sent | blocked | failed | skipped
    │  发送失败兜底：审计 NOTIFICATION_FAILED（listener catch，fail-open）
@@ -46,7 +46,7 @@
    │   {title, content, level, channels?, taskId?, webhookUrl?}
    │   Authorization: Bearer <调用方凭据>（可选）
    │─────────────────────────────────────────────▶ NotificationConfigController @Post("send")
-   │                                              (notification-config.controller.ts:115)
+   │                                              (notification-config.controller.ts send 端点)
    │                                              ├─ JwtAuthGuard 登录态（无 @Public；机器调用
    │                                              │  需有效凭据，N22 注释明确 guard 姿态）
    │                                              ├─ webhookUrl 自动补 webhook 渠道
@@ -65,7 +65,7 @@
 
 ## 静默期判定（NOTIF-003 → ARCH-31）
 
-- **热路径**：进程内 `Map` 同步判定（`notification.service.ts:506` `isSilenced`），上限 `MAX_ALERT_SILENCES=1000`，每 60s 清理过期规则；scope=global/task/application，可按 channelType/level 收窄。
+- **热路径**：进程内 `Map` 同步判定（`notification.service.ts` `isSilenced`），上限 `MAX_ALERT_SILENCES=1000`，每 60s 清理过期规则；scope=global/task/application，可按 channelType/level 收窄。
 - **持久化**：`NotificationSilence` 实体写穿（写 DB + 回填 dbId）；跨实例一致性靠 15s TTL 读穿刷新（`SILENCE_REFRESH_MS`），无 Redis pub/sub。
 - **降级**：DB 不可用时静默退化为内存态（重启即失效），可接受取舍。
 

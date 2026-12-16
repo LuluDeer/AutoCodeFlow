@@ -400,7 +400,8 @@ describe("HumanApprovalTransportAdapter", () => {
       expect(result).toMatchObject({
         action: "succeeded",
         nodeState: "succeeded",
-        budgetOp: "settle",
+        // 闸门等待型节点：无会话用量事实 ⇒ 0 用量结算、整笔预留归还（裁决 3 口径）。
+        budgetOp: "release",
         leaseReleased: true,
       });
       expect(fake.node.state).toBe("succeeded");
@@ -412,8 +413,8 @@ describe("HumanApprovalTransportAdapter", () => {
         "node.end",
         "graph.end",
       ]);
-      expect(budget.settle).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
-      expect(budget.release).not.toHaveBeenCalled();
+      expect(budget.settle).not.toHaveBeenCalled();
+      expect(budget.release).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
       expect(leases.release).toHaveBeenCalledWith(LEASE_ID, "7");
     });
 

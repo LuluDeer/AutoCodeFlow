@@ -19,20 +19,28 @@
 
 ```text
 modules/orchestration/
-├── orchestration.module.ts              装配 service / 8 controller / 3 传输 provider
+├── orchestration.module.ts              装配 service / 10 controller / 5 节点传输适配器
 ├── orchestration-graph.controller.ts    图 / 节点 / 边（ADMIN 写）
 ├── orchestration-run.controller.ts      run 列表 / 详情 / 非根 node_run 建行 / trace
 ├── orchestration-intervention.controller.ts  run 级与节点级干预（pause/resume/cancel/retry/reassign/takeover）
 ├── orchestration-node-run.controller.ts 节点状态机端点（claim/start/recover/complete）
+├── orchestration-node-gate.controller.ts 人工处置闸门（approve/reject/cancel，JWT+ADMIN）
+├── orchestration-node-gate-machine.controller.ts 闸门机器面（API Key 上报 wait_event，@Public + WriteGuard）
+├── checkpoint/checkpoint.controller.ts   agent 检查点端点
+├── join/orchestration-join.controller.ts join 决策端点
+├── sweep/orchestration-sweep.controller.ts 孤儿预算/租约回收手动触发面
+├── sweep/orchestration-dispatch.controller.ts queued 派发手动触发面
 ├── orchestration.service.ts             图 CRUD、环检测、run 与 node_run 落库、trace 查询
 ├── dispatch/                            节点状态机（node-runtime）、queued 派发（orchestration-dispatch）、端口定义
-├── transport/                           真传输（adapter）、完成回写（completion）、对账（reconciler）
+├── transport/                           真传输（5 个 adapter）、完成回写（completion）、对账（reconciler）
 ├── intervention/                        干预实现（含 run 级批量 resume、整 run 回收）
 ├── join/                                fork 四层快照与 all/any/brain join
 ├── checkpoint/                          agent 检查点（fencing + seq 单调）
 ├── sweep/                               孤儿预算/租约回收与派发的手动触发面
 └── entities/                            11 张表的 entity（索引与约束只在迁移 DDL 声明）
 ```
+
+> 注册面以 `orchestration.module.ts` 的 `controllers` / providers 为准：10 个 controller；节点传输端口 `ORCH_NODE_TRANSPORT` 下 5 个适配器——`OrchestrationNodeTransportAdapter`（agent 节点）、`ScriptSopTransportAdapter`（script/sop 落既有 Task 行）、`HumanApprovalTransportAdapter`、`WaitEventTransportAdapter`、`MergeDecisionTransportAdapter`。另有 `OrchestrationBrainDecisionAdapter` 接的是 brain-decision 端口，不计入节点传输适配器。
 
 ## 路由
 
@@ -48,6 +56,11 @@ modules/orchestration/
 | POST | `/orchestration/runs/:runId/pause` `·resume` `·cancel` | JWT | run 级：暂停全部在途节点 / **批量恢复全部 blocked** / 整 run 回收 |
 | POST | `/orchestration/nodes/:nodeRunId/pause` `·resume` `·retry` `·reassign` `·takeover` `·cancel` | JWT | 节点级干预（含 fork 子树回收） |
 | POST | `/orchestration-sweeps/budget-reclaim` `·dispatch` | JWT+ADMIN | 手动触发孤儿回收 / 派发（与 cron 同一实现，参数不可覆盖） |
+| POST | `/orchestration-node-gates/:nodeRunId/approval` | JWT+ADMIN/USER | 人工处置闸门（approve/reject/cancel） |
+| POST | `/orchestration-node-gates/:nodeRunId/event` | JWT+ADMIN | 人工事件上报 |
+| POST | `/orchestration-node-gates/machine/:nodeRunId/event` | `@Public` + WriteGuard(token) | 机器面上报 wait_event（API Key manage 档，不接受 JWT） |
+| POST | `/orchestration/nodes/:nodeRunId/fork` `·report-result` | JWT | join 节点分叉快照 / 结果上报 |
+| POST / GET | `/orchestration-node-runs/:id/checkpoints` `·/latest` | JWT | agent 检查点写入 / 读最新 |
 
 ## 关键机制
 

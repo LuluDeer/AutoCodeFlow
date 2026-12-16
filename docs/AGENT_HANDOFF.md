@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-16 · 审计 Round2 S2-3：统一节点预算结算口径 + 补偿定向回收 + wait_event 过期闸 + takeover 释放预留）
+
+- **范围与状态**。QUEUE-02/03、ORCH-04/08：`transport/node-usage-budget.util.ts`、新建 `transport/node-budget-settlement.util.ts`、`agent-node-completion.service.ts`、`node-gate-support.util.ts`、`merge-decision-transport.adapter.ts`、`wait-event-transport.adapter.ts`、`sweep/orchestration-budget-reclaim.util.ts`、`sweep/orchestration-budget-reclaim-sweep.service.ts`、`intervention/intervention-support.ts`、`intervention/orchestration-intervention.service.ts`、`intervention/dto/intervention.dto.ts` + 对应单测；新增真 PG e2e `test/orchestration-budget-settlement-reclaim.e2e-spec.ts`。改动未 commit、未 push；`app.module.ts` / `orchestration.module.ts`、S2-4 迁移/索引、`sla-scan.util.ts`、`source-size-baseline.json` 均未改。
+- **验收口径与结果**。真实进程集成（真 PG 自建库 + 真 Nest `AppModule`）：闸门 allow 断言 settled=0、reserved=0、全额 release、无补偿标记；补偿标记 sweep 定向回收（补结 + 归还 + 清标记）；`taken_over` 节点预留被孤儿回收命中；wait_event SLA 已过 ⇒ 409 `event_expired` 零预算/租约写入。新套件 **4/4**；既有 gates **20/20**、budget-settle **8/8**、sweep 真 PG **19/19** 回归绿；根 jest 相邻单测 **311 passed / 35 skipped**；`make check` **18/18 退出 0**。
+- **残留与后续**。① 报表端点端到端 SUM 对账未做（留 S3-1）；② 补偿回收并发竞态未真库压测；③ takeover 多 holder 场景未专项构造；④ 本机需 `PATH` 前置 node@26 并显式 `JWT_EXPIRES_IN=15m`（root .env 该键注释、admin-api .env 7d 超 24h 上限）。
+- **复验命令**。详见 [round2-S2-3.md](audit-live/2026-12-15/round2-S2-3.md) §4.3。
+
+---
+
 ## 本次交接（2026-12-16 · 审计 Round1：ORCH-01 闸门装配验证 + ORCH-03 等待期租约心跳）
 
 - **范围与状态**。S1-1/S1-2 两片：`transport/transport-support.util.ts`、`transport/orchestration-node-reconciler.service.ts`（+ 对应 reconciler 单测 mock 分支）、新增 `test/orchestration-module-wiring.e2e-spec.ts`。改动未 commit、未 push；`app.module.ts` / `orchestration.module.ts` 只读确认未改。

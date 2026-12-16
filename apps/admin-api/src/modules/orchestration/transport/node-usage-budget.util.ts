@@ -257,18 +257,28 @@ export function nodeUsageRuUnits(
   return units > RU_UNITS_MAX ? RU_UNITS_MAX : units;
 }
 
+/** 节点类别：决定「无用量事实」时的退化口径（见 `decideNodeBudgetSettlement`）。 */
+export type NodeBudgetKind = "agent" | "gate" | "merge";
+
 /**
  * 结算决策：把「用量换算值」夹到「节点可结算上限」并算出应归还的预留余量。
  *
  * 返回 null = 没有可结算的上限（`allocation` 不存在 / 预留为 0）：与改造前一致，
  * 不动预算。`cap` 是 `resolveNodeBudgetAmount` 的结果；本层实际 `reserved` 更小时
  * 以它为准（settle 超过 reserved 会被预算服务拒绝，故先夹）。
+ *
+ * `nodeKind` 只影响无用量事实时的退化口径：
+ *   · `agent`（缺省）：会话缺失是「计费事实未知」，fail-safe 退回满额 cap，避免
+ *     静默漏账；
+ *   · `gate` / `merge`：等待型节点按设计不开会话、不跑 agent 步骤，无事实即按
+ *     0 用量结算、整笔 release，`degraded=true` + warn 留痕（裁决 3 口径）。
  */
 export function decideNodeBudgetSettlement(input: {
   capRu: string | null;
   reservedRu: string | null;
   facts: NodeUsageFacts;
   pricing: NodeUsagePricing;
+  nodeKind?: NodeBudgetKind;
 }): NodeBudgetSettlement | null {
   const capUnits = amountRuToUnits(input.capRu);
   if (capUnits === null || capUnits <= 0n) return null;
@@ -278,16 +288,30 @@ export function decideNodeBudgetSettlement(input: {
       ? reservedUnits
       : capUnits;
 
+  const kind: NodeBudgetKind = input.nodeKind ?? "agent";
   if (!hasNodeUsageFacts(input.facts)) {
+    if (kind === "agent") {
+      return {
+        settleRu: formatAmountRu(ceiling),
+        releaseRu: formatAmountRu(0n),
+        settleUnits: ceiling,
+        releaseUnits: 0n,
+        capRu: formatAmountRu(ceiling),
+        usageRu: null,
+        degraded: true, // mutation-residue-ok: 与 false 分支互斥的字面量（无用量事实时另一分支不可达），node-usage-budget.spec.ts:244 断言 degraded===true，不是钉常量
+        reason: "usage_unavailable",
+      };
+    }
+    // 等待型节点：无会话载体 ⇒ 0 用量结算、整笔预留归还（退化留痕，不静默）。
     return {
-      settleRu: formatAmountRu(ceiling),
-      releaseRu: formatAmountRu(0n),
-      settleUnits: ceiling,
-      releaseUnits: 0n,
+      settleRu: formatAmountRu(0n),
+      releaseRu: formatAmountRu(ceiling),
+      settleUnits: 0n,
+      releaseUnits: ceiling,
       capRu: formatAmountRu(ceiling),
       usageRu: null,
-      degraded: true, // mutation-residue-ok: 与 false 分支互斥的字面量（无用量事实时另一分支不可达），node-usage-budget.spec.ts:244 断言 degraded===true，不是钉常量
-      reason: "usage_unavailable",
+      degraded: true,
+      reason: "usage_unavailable_waiting",
     };
   }
 

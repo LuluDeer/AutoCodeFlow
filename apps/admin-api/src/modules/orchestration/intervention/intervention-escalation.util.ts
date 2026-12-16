@@ -133,6 +133,50 @@ export const SELECT_PENDING_ESCALATIONS_SQL = `
    LIMIT $2::int OFFSET $3::int
 `;
 
+/**
+ * 待处置视图的 **keyset** 分支（DATA-02 / S2-4）。
+ *
+ * 与 `SELECT_PENDING_ESCALATIONS_SQL` 同谓词、同排序（`sla_at ASC NULLS LAST, id ASC`），
+ * 差别只在分页谓词：OFFSET 换成元组游标 `(sla_at, id) > (游标行)`，深翻页不再随
+ * OFFSET 线性退化。
+ *
+ * 参数：`$1` = runId 过滤（null = 不过滤）、`$2` = 游标行主键（null = keyset 起点）、
+ * `$3` = LIMIT。游标行的精确 `sla_at` 由子查询按主键从库里取回（DB 值比 DB 值，
+ * 微秒精度不经过 JS）；游标行被并发删除时子查询无行 ⇒ 比较得 NULL ⇒ WHERE 为假 ⇒
+ * 本页为空（安全地提前结束，不错行不重复，口径同 audit / task 域 keyset 实现）。
+ *
+ * `sla_at` 在 `escalated` 态按 DDL 恒非空（`chk_orch_node_run_sla`），故元组首列
+ * 不会落入 NULL 侧；`NULLS LAST` 排序仍与 OFFSET 分支逐字一致。
+ */
+export const SELECT_PENDING_ESCALATIONS_KEYSET_SQL = `
+  SELECT n."id" AS "nodeRunId",
+         n."run_id" AS "runId",
+         n."node_id" AS "nodeId",
+         n."state" AS "state",
+         n."attempt" AS "attempt",
+         n."sla_at" AS "slaAt",
+         n."result" AS "result",
+         n."assigned_employee_id" AS "assignedEmployeeId",
+         n."owner_user_id" AS "ownerUserId",
+         n."dedupe_key" AS "dedupeKey",
+         r."state" AS "runState",
+         r."trace_id" AS "traceId",
+         nd."node_key" AS "nodeKey",
+         nd."node_type" AS "nodeType"
+    FROM "orchestration_node_run" n
+    JOIN "orchestration_run" r ON r."id" = n."run_id"
+    LEFT JOIN "orchestration_node" nd ON nd."id" = n."node_id"
+   WHERE n."state" = 'escalated'
+     AND ($1::uuid IS NULL OR n."run_id" = $1::uuid)
+     AND ($2::uuid IS NULL OR (n."sla_at", n."id") > (
+            SELECT c."sla_at", c."id"
+              FROM "orchestration_node_run" c
+             WHERE c."id" = $2::uuid
+          ))
+   ORDER BY n."sla_at" ASC NULLS LAST, n."id" ASC
+   LIMIT $3::int
+`;
+
 /** 计数与列表同谓词（同一份 WHERE，避免「计数说有 3 条、列表只给 2 条」）。 */
 export const COUNT_PENDING_ESCALATIONS_SQL = `
   SELECT count(*)::int AS "total"

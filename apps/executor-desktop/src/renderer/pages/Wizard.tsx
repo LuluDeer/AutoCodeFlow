@@ -1,3 +1,8 @@
+/**
+ * ALLOW: StepExecutor 本机信息步的状态/两个 effect/端口校验与 handlers 集中在同一组件，
+ * StepExecutor 函数体 302 行（阈值 300）；拆分属独立重构任务。2026-12-16 S1-7 登记：
+ * 基线条目已达 99 绝对上界，未新增基线条目；增长来自 99cc518c3 的端口探针在途竞态守卫。
+ */
 import React, { useEffect, useRef, useState } from 'react';
 import Icon from '../components/Icon';
 // BRAND（2026-11-02）：向导品牌位用狐狸（与顶栏、中台同源），不再用闪电。

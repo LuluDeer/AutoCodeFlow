@@ -48,6 +48,11 @@ import type { EmployeeLeaseService } from "../../employee/lease/employee-lease.s
 import { isObject, rowsOf } from "../join/orchestration-shared.util";
 import { writeGraphEndIfComplete } from "../trace-writer.util";
 import {
+  planNodeBudgetSettlement,
+  executeNodeBudgetSettlement,
+  writeBudgetCompensation,
+} from "./node-budget-settlement.util";
+import {
   ADVANCE_NODE_CHECKPOINT_SEQ_SQL,
   FINALIZE_AGENT_RUN_SQL,
   FINALIZE_NODE_RUN_SQL,
@@ -99,6 +104,7 @@ export const GATE_ERROR_CODES = {
   approvalExpired: "ORCH_HUMAN_APPROVAL_EXPIRED",
   approvalSlaMissing: "ORCH_HUMAN_APPROVAL_SLA_MISSING",
   eventSlaMissing: "ORCH_WAIT_EVENT_SLA_MISSING",
+  eventExpired: "ORCH_WAIT_EVENT_EXPIRED",
   eventKeyMissing: "ORCH_WAIT_EVENT_KEY_MISSING",
   eventKeyMismatch: "ORCH_WAIT_EVENT_KEY_MISMATCH",
   ticketMissing: "ORCH_GATE_TICKET_MISSING",
@@ -759,6 +765,7 @@ export async function finalizeGateNode(
       seq,
       budgetAllocationId: node.budgetAllocationId,
       budgetAmount,
+      sessionId: agentRun?.sessionId ?? null,
     };
   });
 
@@ -778,6 +785,7 @@ export async function finalizeGateNode(
     outcome.budgetAmount ?? null,
     input.nodeState,
     input.nodeRunId,
+    outcome.sessionId ?? null,
   );
   const leaseReleased = await releaseGateLease(
     deps,
@@ -805,35 +813,71 @@ async function readGateBudgetAmount(
   return resolveNodeBudgetAmount(inputSnapshot, row?.reserved ?? null);
 }
 
-/** 成功 = 满额结算；失败 = 退回预留。都是「赢家一次」。 */
+/**
+ * 成功 = **按用量 / 零消耗结算**并全额 release 余量；失败 = 退回预留。
+ * 口径与 agent / merge 节点共用 `node-budget-settlement.util.ts`（QUEUE-02）；
+ * 失败腿落可检索补偿记录（QUEUE-03）。都是「赢家一次」。
+ */
 async function applyGateBudget(
   deps: GateFinalizeDeps,
   allocationId: string | null,
   amount: string | null,
   nodeState: string,
   nodeRunId: string,
+  sessionId: string | null,
 ): Promise<"settle" | "release" | null> {
   if (!allocationId || !amount) return null;
-  try {
-    if (nodeState === "succeeded") {
-      await deps.budget.settle(allocationId, amount);
-      return "settle";
+  const budgetDeps = {
+    dataSource: deps.dataSource,
+    budget: deps.budget,
+    warn: deps.warn,
+  };
+
+  if (nodeState !== "succeeded") {
+    try {
+      await deps.budget.release(allocationId, amount);
+      return "release";
+    } catch (err: unknown) {
+      // sweep 可能已回收同一笔预留：退钱失败不撤销已提交的终态事实。
+      deps.warn(
+        "Orchestration gate budget release failed (bypass — terminal " +
+          "facts already committed): nodeRun=" +
+          nodeRunId +
+          " allocation=" +
+          allocationId +
+          " — " +
+          (err instanceof Error ? err.message : String(err)),
+      );
+      await writeBudgetCompensation(budgetDeps, {
+        nodeRunId,
+        nodeKind: "gate",
+        settleRu: "0.0000",
+        releaseRu: amount,
+        capRu: amount,
+        usageRu: null,
+        reason: null,
+        settleSucceeded: true,
+        releaseSucceeded: false,
+      });
+      return null;
     }
-    await deps.budget.release(allocationId, amount);
-    return "release";
-  } catch (err: unknown) {
-    // sweep 可能已回收同一笔预留：退钱失败不撤销已提交的终态事实。
-    deps.warn(
-      "Orchestration gate budget settle/release failed (bypass — terminal " +
-        "facts already committed): nodeRun=" +
-        nodeRunId +
-        " allocation=" +
-        allocationId +
-        " — " +
-        (err instanceof Error ? err.message : String(err)),
-    );
-    return null;
   }
+
+  const decision = await planNodeBudgetSettlement(budgetDeps, {
+    allocationId,
+    capRu: amount,
+    sessionId,
+    nodeRunId,
+    nodeKind: "gate",
+  });
+  if (!decision) return null;
+  const execution = await executeNodeBudgetSettlement(budgetDeps, {
+    allocationId,
+    nodeRunId,
+    nodeKind: "gate",
+    decision,
+  });
+  return execution.op;
 }
 
 /** 终态即释放租约；释放失败只告警（TTL 兜底，不回滚终态）。 */

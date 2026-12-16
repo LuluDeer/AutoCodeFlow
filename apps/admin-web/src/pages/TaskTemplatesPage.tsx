@@ -1,3 +1,8 @@
+/**
+ * ALLOW: 模板列表页的删除防重入 ref 锁/关键字搜索/导入·编辑·预览弹窗与卡片栅格集中在同一组件，
+ * TaskTemplatesPage 函数体 302 行（阈值 300）；拆分属独立重构任务。2026-12-16 S1-7 登记：
+ * 基线条目已达 99 绝对上界，未新增基线条目；增长来自 99cc518c3 的删除防重复提交守卫。
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Card,
   Typography,

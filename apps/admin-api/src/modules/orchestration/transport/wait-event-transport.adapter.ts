@@ -278,6 +278,18 @@ export class WaitEventTransportAdapter {
 
     // 仍然 running：等待事实必须存在且事件键一致，否则说明这根本不是
     // 一个已登记的 wait_event 闸门（未注册 / 键不符），零写入拒绝。
+    // 与审批路径同一口径：SLA 已过但扫描还没跑到（最长约 2 分钟窗）时，迟到
+    // 事件同样 fail-closed 409，不把已过期的等待偷偷放行（ORCH-04）。
+    const slaAtMs = this.timeOf(node.slaAt);
+    if (slaAtMs !== null && slaAtMs <= Date.now()) {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+        nodeRunId,
+        attempt,
+        reason: "event_expired",
+        errorCode: GATE_ERROR_CODES.eventExpired,
+        slaAt: node.slaAt,
+      });
+    }
     const gate = await this.loadAwaitCheckpoint(nodeRunId, attempt);
     if (!gate) {
       throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
@@ -424,6 +436,18 @@ export class WaitEventTransportAdapter {
     const raw = input?.lease?.fencingToken;
     if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) {
       return String(raw);
+    }
+    return null;
+  }
+
+  /** 时间值 → 毫秒；非法返回 null（与审批路径同一解析口径）。 */
+  private timeOf(value: Date | string | null | undefined): number | null {
+    if (value instanceof Date) {
+      return Number.isFinite(value.getTime()) ? value.getTime() : null;
+    }
+    if (typeof value === "string") {
+      const at = new Date(value).getTime();
+      return Number.isFinite(at) ? at : null;
     }
     return null;
   }

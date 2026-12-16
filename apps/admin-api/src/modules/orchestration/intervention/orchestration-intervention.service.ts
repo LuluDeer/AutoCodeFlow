@@ -36,6 +36,7 @@ import {
   RESUME_ESCALATED_NODE_SQL,
   RESUME_REQUIRED_RUN_STATES,
   SELECT_PENDING_ESCALATIONS_SQL,
+  SELECT_PENDING_ESCALATIONS_KEYSET_SQL,
   COUNT_PENDING_ESCALATIONS_SQL,
   breachedAtOf,
   escalatedForMsOf,
@@ -44,6 +45,10 @@ import {
   toEscalationPendingItem,
   type EscalationPendingRow,
 } from "./intervention-escalation.util";
+import {
+  decodeCompositeCursor,
+  encodeCompositeCursor,
+} from "../../../common/utils/keyset-cursor.util";
 import {
   CANCEL_NODE_SQL,
   CANCEL_RUN_SQL,
@@ -960,6 +965,13 @@ export class OrchestrationInterventionService {
           ])
         : { releasedRu: [], releasedLeaseIds: [] };
 
+    // takeover：人接手后引擎不再派发，旁路释放本节点预留（ORCH-08）；失败由
+    // sweep 按 taken_over 定向回收兜底，不撤销已提交的 takeover 事实。
+    const takenOver =
+      action === "takeover"
+        ? await this.support.releaseTakenOverReservation(nodeRun)
+        : { releasedRu: [] as string[], budgetOp: null as "release" | null };
+
     return {
       ...recorded.handle,
       action,
@@ -969,6 +981,8 @@ export class OrchestrationInterventionService {
       fencingToken: rotated?.token ?? null,
       // 升级节点自身那条租约一定被强制释放过：三个动作都如实回报（不只是 cancel）。
       releasedLeaseIds: [...releasedLeaseIds, ...released.releasedLeaseIds],
+      releasedRu: [...released.releasedRu, ...takenOver.releasedRu],
+      budgetOp: takenOver.budgetOp,
       ...(recorded.branches
         ? {
             branches: recorded.branches,
@@ -979,7 +993,6 @@ export class OrchestrationInterventionService {
         ? {
             cancelledBranches,
             cancelledAgentRuns,
-            releasedRu: released.releasedRu,
           }
         : {}),
     };
@@ -992,6 +1005,13 @@ export class OrchestrationInterventionService {
    * 「还有哪些节点在等人、等了多久」。计数与列表共用同一份 WHERE（两个常量同源），
    * 避免「计数说有 3 条、列表只给 2 条」。
    *
+   * 分页（DATA-02 / S2-4，口径同 audit / task 域 keyset 端点）：
+   *   · 不带 `cursor` → 既有 OFFSET 分支，响应键集合与之前逐字节一致（不出现
+   *     `nextCursor`）；
+   *   · 带 `cursor`（含空串 = keyset 起点）→ 元组游标分支 `(sla_at, id) > (游标行)`，
+   *     深翻页不再随 OFFSET 线性退化；多取一行判 hasMore，响应追加 `nextCursor`
+   *     （null = 末页）。非法游标 400（VALIDATION_FAILED），不静默退回第一页。
+   *
    * 只读：不写任何行、不改状态、不发通知 —— 这个端点不是「自动重试」的入口。
    */
   async listPendingEscalations(
@@ -999,25 +1019,66 @@ export class OrchestrationInterventionService {
     now: Date = new Date(),
   ): Promise<EscalationPendingPageDto> {
     const pageSize = clampInt(query?.pageSize, 20, 1, 100);
-    const page = clampInt(query?.page, 1, 1, 100);
     const runId = query?.runId ? requireUuid(query.runId, "runId") : null;
 
-    const rows = rowsOf<EscalationPendingRow>(
-      await this.dataSource.query(SELECT_PENDING_ESCALATIONS_SQL, [
-        runId,
-        pageSize,
-        (page - 1) * pageSize,
-      ]),
-    );
+    // 游标先解码：非法游标 400 在任何 SQL 之前抛出（与 audit / task 端点同口径），
+    // 不会先跑一遍 count 再失败。`undefined` = OFFSET 分支；`null` = keyset 起点；
+    // 复合游标 = 续页。
+    const cursor =
+      query?.cursor === undefined
+        ? undefined
+        : query.cursor === ""
+          ? null
+          : decodeCompositeCursor(query.cursor);
+
+    // total 必须在加游标谓词之前取（COUNT SQL 本身不带游标条件）：它量纲是真实总数，
+    // 不是「剩余条数」。口径同 audit.service.findAllByKeyset 的注释。
     const totalRow = this.support.one<{ total: number | string }>(
       await this.dataSource.query(COUNT_PENDING_ESCALATIONS_SQL, [runId]),
     );
+    const total = Number(totalRow?.total ?? 0);
+
+    // OFFSET 分支：契约逐字节不变（响应里没有 nextCursor 键）。
+    if (cursor === undefined) {
+      const page = clampInt(query?.page, 1, 1, 100);
+      const rows = rowsOf<EscalationPendingRow>(
+        await this.dataSource.query(SELECT_PENDING_ESCALATIONS_SQL, [
+          runId,
+          pageSize,
+          (page - 1) * pageSize,
+        ]),
+      );
+      return {
+        data: rows.map((row) => toEscalationPendingItem(row, now)),
+        total,
+        page,
+        pageSize,
+      };
+    }
+
+    // keyset 分支：空串 = 起点；非空必须是合法游标（解码器内部抛 400，不静默回退）。
+    const rows = rowsOf<EscalationPendingRow>(
+      await this.dataSource.query(SELECT_PENDING_ESCALATIONS_KEYSET_SQL, [
+        runId,
+        cursor?.id ?? null,
+        pageSize + 1,
+      ]),
+    );
+    const hasMore = rows.length > pageSize;
+    const data = hasMore ? rows.slice(0, pageSize) : rows;
+    const last = data[data.length - 1] as EscalationPendingRow | undefined;
+    const lastSlaAt = last ? isoTimestampOrNull(last.slaAt) : null;
+    const nextCursor =
+      hasMore && last && lastSlaAt
+        ? encodeCompositeCursor(lastSlaAt, String(last.nodeRunId))
+        : null;
 
     return {
-      data: rows.map((row) => toEscalationPendingItem(row, now)),
-      total: Number(totalRow?.total ?? 0),
-      page,
+      data: data.map((row) => toEscalationPendingItem(row, now)),
+      total,
+      page: 1,
       pageSize,
+      nextCursor,
     };
   }
 
@@ -1206,7 +1267,7 @@ export class OrchestrationInterventionService {
       action === "retry" || action === "reassign" ? "created" : "taken_over";
 
     try {
-      return await this.dataSource.transaction(async (manager) => {
+      const handle = await this.dataSource.transaction(async (manager) => {
         await this.writeState(manager, action, nodeRun, input, afterState);
         const record = await this.support.recordIntervention({
           manager,
@@ -1233,6 +1294,17 @@ export class OrchestrationInterventionService {
           attempt: Number(nodeRun.attempt) + 1,
         };
       });
+      if (action === "takeover") {
+        // ORCH-08：人接手后旁路释放预留；失败由 sweep 兜底。
+        const takenOver =
+          await this.support.releaseTakenOverReservation(nodeRun);
+        return {
+          ...handle,
+          budgetOp: takenOver.budgetOp,
+          releasedRu: takenOver.releasedRu,
+        };
+      }
+      return handle;
     } catch (err) {
       await this.compensateLease(rotated, err);
       await this.support.raiseRacedDuplicate(key, err);

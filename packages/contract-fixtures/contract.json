@@ -1,6 +1,13 @@
 {
   "$schemaVersion": 2,
-  "$comment": "QA-07 shared contract vectors — single source of truth for the four client packages (acf-cli, mcp-server, autocodeflow-node-sdk, autoflow-sdk). Envelope source: apps/admin-api/src/common/interceptors/response.interceptor.ts. Vectors are append-only (published clients assert on old vectors); changing behavior is a breaking contract change -> bump $schemaVersion and ship all four ends together. See README.md for the full contract description and consumption instructions. $schemaVersion 1 -> 2 (2026-10-14, A-11R): the params->env serialization semantics changed (strings are injected bare again instead of JSON-quoted; a typed AUTOFLOW_PARAMS_JSON channel was added) — see executorEnvSerializationV2, which supersedes the now-frozen executorEnvSerialization archive. The envelope contract itself is unchanged.",
+  "$comment": "QA-07 shared contract vectors — single source of truth for the four client packages (acf-cli, mcp-server, autocodeflow-node-sdk, autoflow-sdk) plus the desktop executor console (apps/executor-desktop). Envelope source: apps/admin-api/src/common/interceptors/response.interceptor.ts. Vectors are append-only (published clients assert on old vectors); changing behavior is a breaking contract change -> bump $schemaVersion and ship all ends together. See README.md for the full contract description and consumption instructions. $schemaVersion 1 -> 2 (2026-10-14, A-11R): the params->env serialization semantics changed (strings are injected bare again instead of JSON-quoted; a typed AUTOFLOW_PARAMS_JSON channel was added) — see executorEnvSerializationV2, which supersedes the now-frozen executorEnvSerialization archive. The envelope contract itself is unchanged.",
+  "$consumers": [
+    "packages/acf-cli/src/__tests__/client.test.ts（envelope / passthrough / errorBody / knownHeuristicEdge 向量）",
+    "packages/mcp-server/src/__tests__/api.test.ts（同上）",
+    "packages/autocodeflow-node-sdk/src/__tests__/contract.test.ts（同上）",
+    "packages/autoflow-sdk/tests/test_contract.py（同上）",
+    "apps/executor-desktop/src/main/acf-console/acf-console.selftest.ts（QA-07 信封拆包判据与 errorBody detail 三段提取；EXEC-01 / EXEC-05）"
+  ],
   "envelope": {
     "full": {
       "raw": {

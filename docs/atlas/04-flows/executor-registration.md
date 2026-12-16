@@ -46,12 +46,12 @@
 | 路由 | `apps/admin-api/src/modules/executor/executor.controller.ts`（register/heartbeat/token/offline 均 `@Public()`，处理器内自行验签） | 机器面独立于人面 JWT |
 | 注册幂等键 | `executor.service.ts` `register()`：**ADR-017 阶段 3 起先按 `deviceFingerprint` 定位行**（稳定安装身份），`address` 兜底（legacy 执行器/采集失败）；命中即复用原行并更新 `address`（换 IP = 同机换地址，不产生新行）。进程生命身份 `(startupId)` 用于 token 幂等（N4） | 同 `(指纹,startupId)` 重注册不轮换 token；同地址不同指纹按派发模式分叉（push 409 / pull 各自成行；**push 409 的接管例外**：占位行已被 sweep 判 OFFLINE 且静默超 `EXECUTOR_ADDRESS_TAKEOVER_SILENCE_MS`（缺省 5min，`executor.addressTakeoverSilenceMs` 可覆盖）时，视为前一轮安装已遗弃该地址，允许新指纹接管复用该行——`canTakeOverAbandonedAddressRow`，P1-A 2026-10-25 容器重建指纹漂移死锁修复；判活行（ONLINE，或 OFFLINE 但静默未超窗）维持 409） |
 | 重启检测 | `hasExecutorRestarted`（比较 `restartedAt`/`executorStartupId` 基线） | 命中即 `failRunningExecutionsAfterRestart`（终态化 RUNNING 执行 + 释放槽位 + 按预算重试）。**ADR-017 阶段 3 起匹配维度优先按行身份 `executorId`**（存量执行行 `executorId IS NULL` 时回落 `executorAddress`，行为与引入前一致）——地址在同址多行并存时不再唯一，纯按地址会把**另一台机器正在跑的健康执行**误判成 `EXECUTOR_RESTART` |
-| 字段白名单 | `executor.service.ts:488` 附近 F-7 注释块 | `repo.create` 显式字段——caller 永远写不了 `id/tokenHash/status/runningTaskCount/version` |
-| 令牌轮换 | `executor.service.ts:1556` `rotateToken()` | `randomBytes(32).toString("hex")`，bcrypt cost 12 存 `tokenHash`（select:false 列），明文只在响应出现一次 |
-| token 端点幂等 | `executor.service.ts:1614` `issueToken()` | 进程内 `issuedTokenCache`（TTL `TOKEN_ISSUE_CACHE_TTL_MS`）同 startupId 复用前仍 bcrypt 复核存量哈希——管理台手动轮换不会被旧缓存复活 |
+| 字段白名单 | `executor.service.ts` F-7 注释块 | `repo.create` 显式字段——caller 永远写不了 `id/tokenHash/status/runningTaskCount/version` |
+| 令牌轮换 | `executor.service.ts` `rotateToken()` | `randomBytes(32).toString("hex")`，bcrypt cost 12 存 `tokenHash`（select:false 列），明文只在响应出现一次 |
+| token 端点幂等 | `executor.service.ts` `issueToken()` | 进程内 `issuedTokenCache`（TTL `TOKEN_ISSUE_CACHE_TTL_MS`）同 startupId 复用前仍 bcrypt 复核存量哈希——管理台手动轮换不会被旧缓存复活 |
 | 校验 | `executor.service.ts` `validateTokenByAddress(address, token, deviceFingerprint?)` | per-executor bcrypt → 失败回退共享 token（DB `executor.sharedToken` → env `EXECUTOR_SECRET`，timingSafeEqual）；正缓存 60s。**ADR-017 阶段 3 起指纹优先定位**：机器面统一走 `resolveExecutorRow()`（指纹优先；地址命中多行且本次无指纹 → **fail-closed** 拒绝，绝不任取一行）；只做凭据校验、不定位行的面（回调/产物上传）用 `validateTokenByAddressAnyRow` 逐候选试 |
 | 槽位冲销 | `block-strategy-gate.ts` `releaseExecutorSlotByAddress`（executor/scheduler/task 三处共用） | **单条原子语句**：`UPDATE executors SET runningTaskCount = GREATEST(…-1,0) WHERE id = (SELECT id FROM executors WHERE address = :addr)`——地址唯一性判定与冲销同一语句求值（无 TOCTOU、不给回调主链新增可抛错往返）；子查询多行时 PG 报错（**刻意不盲减别人的计数**）。调用方持有 `executorId` 时走无歧义的 `releaseExecutorSlotById` |
-| 心跳采纳白名单 | `heartbeat()` :676 + `isAdoptableMaxConcurrentTasks`（E9，1..10000）/ `isAdoptableDeadLetterCount`（U16，0..100000）/ `runningExecutionIds` 逐项 `^[A-Za-z0-9_-]+$` 裁剪 10000（CONSISTENCY-02 / NETOPT-C P2-1） | 执行器上报面不可信，先过范围校验再落列 |
+| 心跳采纳白名单 | `heartbeat()` + `isAdoptableMaxConcurrentTasks`（E9，1..10000）/ `isAdoptableDeadLetterCount`（U16，0..100000）/ `runningExecutionIds` 逐项 `^[A-Za-z0-9_-]+$` 裁剪 10000（CONSISTENCY-02 / NETOPT-C P2-1） | 执行器上报面不可信，先过范围校验再落列 |
 | 指纹冲突/漂移观测 | `executor-fingerprint.util.ts` `DeviceFingerprintTracker` + `executor.service.ts` `observeDeviceFingerprint()`（register/heartbeat 两处接线，共用**同一个** tracking 实例） | ARCH-36（ADR-017 阶段 2）+ 阶段 3 提升：**纯内存、零 IO**（热路径，心跳 30s/台）。判据两方向——同 `address` 出现第二个不同指纹 = **硬冲突**（直证，非时序推断）→ ERROR + 通知 + 10min 按 `(address,fingerprint)` 节流；同一指纹换新 `address` = **地址漂移**（换网，正常）→ 仅 info。**阶段 3 起指纹还是 register/heartbeat 的定位键**，冲突从「观测告警」升级为「push 模式注册 409 拒绝 / pull 模式各自成行」（ADR-017 §4/§5）。与 ARCH-34 的 `observeAddressConflict` **并存不互替**：后者不依赖新字段、对存量执行器仍有效，且覆盖「同机同 kind 同 workDir 两实例共享指纹」这种指纹判不出的形态 |
 | 地址冲突观测 | `executor-address-conflict.util.ts` `ExecutorAddressConflictTracker` + `observeAddressConflict()` | ARCH-34 P0：判据是「**被顶替的**进程生命重新上报」（不是「同 address 不同 startupId」——后者是正常重启的形状） |
 | 30 分钟轮换节奏 | `apps/executor-node/src/middleware/auth.ts`（python 对等 `auth.py`） | 到期前 5 分钟刷新；401 后 30s 退避重签 |
@@ -89,7 +89,7 @@
 ## 失败分支与自愈
 
 - **401 自愈**：per-executor token 校验失败（如 admin 侧手动 `POST /api/executors/:id/rotate-token`）→ 心跳/token 端点返回 401 → 执行器 30s 退避后调 `/api/executors/token` 重签；`/token` 端点本身持共享 token 可通行（共享 token 是机器面最后兜底）。node 侧 `middleware/auth.ts` 自动完成，无需重启。
-- **心跳丢失判死**：`executor.service.ts:1492` `markStaleOffline()` `@Cron("*/30 * * * * *")`——`lastHeartbeat` 早于 `EXECUTOR_HEARTBEAT_INTERVAL × EXECUTOR_HEARTBEAT_TIMEOUT_MULTIPLIER`（默认 30s×3）的 ONLINE 行置 OFFLINE，逐台 emit `executor.offline` + `notifyExecutorOffline`。
+- **心跳丢失判死**：`executor.service.ts` `markStaleOffline()` `@Cron("*/30 * * * * *")`——`lastHeartbeat` 早于 `EXECUTOR_HEARTBEAT_INTERVAL × EXECUTOR_HEARTBEAT_TIMEOUT_MULTIPLIER`（默认 30s×3）的 ONLINE 行置 OFFLINE，逐台 emit `executor.offline` + `notifyExecutorOffline`。
 - **执行器重启残留**：register/heartbeat 均做重启检测（双保险），失败 RUNNING 执行由 admin 侧终态化并按重试预算 re-enqueue，不依赖执行器自首。
 - **优雅停机**：`POST /api/executors/offline`（`notifyOffline`）→ markOffline → emit `executor.offline`（三路翻转点之一，另两路是心跳 sweep 与管理台 `set-offline`）。
 - **僵尸行清理**：`cleanupOfflineExecutors()` 每小时删 OFFLINE 超 7 天行；`detectLostExecutions()` 每 5 分钟核对执行器本地在跑与 DB RUNNING 差集。
@@ -98,7 +98,7 @@
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
-| `EXECUTOR_SECRET`（或 `EXECUTOR_SHARED_TOKEN`） | 空=开发态放行 | 机器面共享引导/兜底 token（`configuration.ts:176`） |
+| `EXECUTOR_SECRET`（或 `EXECUTOR_SHARED_TOKEN`） | 空=开发态放行 | 机器面共享引导/兜底 token（`configuration.ts` executor secret 段） |
 | `EXECUTOR_HEARTBEAT_INTERVAL` | 30000 | 心跳间隔 |
 | `EXECUTOR_HEARTBEAT_TIMEOUT_MULTIPLIER` | 3 | 判死倍数 |
 | `EXECUTOR_ADDRESS_PUBLIC` / `EXECUTOR_ADDRESS` | — | 注册回填的可达地址（`EXECUTOR_ADDRESS_PUBLIC \|\| EXECUTOR_ADDRESS`） |

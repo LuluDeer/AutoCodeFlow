@@ -25,7 +25,7 @@ traceparent）、回调载荷（failureReason 枚举 / 日志截断 / artifacts�
 | `secrets` | 任务级 secrets 的**键名规则**：白名单正则 + 保留名/前缀拒绝的**运行时语义向量**（非法键的线上语义是「静默跳过并 warn」，不是 400——故刻意不进 schema 闸） | executor-node `secret-env.ts` `isInjectableSecretName`；executor-python `secret_env.py` `is_injectable_secret_name`；admin-api 侧另有 DTO 层校验 |
 | `params` | 任务 params 的**键名规则**（`^[A-Za-z0-9_]{1,64}$`，非法键 skip-and-warn）+ **键名折叠冲突**（`keyUniqueness`：`{"limit":1,"LIMIT":2}` 折叠成同一个 `AUTOFLOW_LIMIT` → **400 fail-closed**，含逐字节文案向量） | executor-node `param-env.ts`（`isInjectableParamEnvKey` / `findParamEnvKeyCollisions`）+ `routes/execute.ts` accept 闸；executor-python `routers/execute.py`（`_is_injectable_param_key` / `_param_env_key_collisions`） |
 | `envForward` | 任务子进程**环境变量转发清单**：`common`（两端必须完全一致）+ `runtimeOnly`（按运行时区分的**允许差异**，每条带 reason）+ `neverForward`（执行器凭据） | executor-node `env-whitelist.ts` `ENV_WHITELIST`（守卫 `env-whitelist.spec.ts`）；executor-python `routers/execute.py` `_ENV_WHITELIST`（守卫 `tests/test_env_forward_parity.py`） |
-| `schemas` | **A3 完整形态**：`ExecuteRequest` / `TaskConfig` / `ConfigReloadRequest` / `ConfigReloadResponse` / `HealthReadyResponse` / `KillResponse` / `LogsResponse` / `ControlCommand` / `CommandResult` / `CallbackArtifact` / `CallbackPayload` 的 JSON Schema（2020-12 受控子集） | 由生成器产出两侧 schema，见下 |
+| `schemas` | **A3 完整形态**：`ExecuteRequest` / `TaskConfig` / `ConfigReloadRequest` / `ConfigReloadResponse` / `HealthReadyResponse` / `KillResponse` / `LogsResponse` / `ControlCommand` / `CommandResult` / `CallbackArtifact` / `CallbackPayload` / `RegisterPayload` 的 JSON Schema（2020-12 受控子集） | 由生成器产出两侧 schema，见下 |
 | `schemaVectors` | 上表每个 schema 的 valid / invalid 样本（invalid 附 `expectErrorPath`） | 三端加载同一份断言 |
 
 > **`params.keyUniqueness` / `envForward` 不 bump 协议版本**（EXEC-05/07，2026-10-29）：
@@ -195,6 +195,13 @@ schema 再 `$ref`。
   对账失败绝不丢载荷；strict/forbid 让「新增回调字段必须先落本文件再落实现」
   成为该端自己的对账测试红线。`secrets` 键名规则同批补盲区（顶层 `secrets`
   段运行时语义向量，双端契约测试对真实实现逐条断言）。
+- **注册载荷 schema 化（2026-12-15，round2 S2-1）**：`RegisterPayload`
+  （POST /executors/register）进 `schemas`，钉死三键——并发规范键
+  `maxConcurrentTasks`（1..10000 整数）、legacy 别名 `maxConcurrent`（同域，
+  中台按 `maxConcurrentTasks ?? maxConcurrent` 采纳）、可选分组名 `groupName`；
+  其余注册字段仍由 admin register DTO 白名单与执行器发送面描述，
+  `additionalProperties: true` 透传。同批 `schemaVectors.RegisterPayload`
+  7 valid / 7 invalid，node zod 与 python pydantic 两侧通用 spec 读同一批向量断言。
 
 ## 修改纪律
 

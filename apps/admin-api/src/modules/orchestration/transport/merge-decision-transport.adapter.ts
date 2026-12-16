@@ -35,6 +35,11 @@ import {
   writeGraphEndIfComplete,
   writeTraceSpan,
 } from "../trace-writer.util";
+import {
+  planNodeBudgetSettlement,
+  executeNodeBudgetSettlement,
+  writeBudgetCompensation,
+} from "./node-budget-settlement.util";
 import type { OrchestrationNodeRoute } from "./script-sop-transport.adapter";
 import {
   FINALIZE_NODE_RUN_SQL,
@@ -244,7 +249,8 @@ const SET_NODE_WAIT_SLA_SQL = `
 `;
 const SELECT_AGENT_RUN_SQL = `
   SELECT "id","attempt","employee_id" AS "employeeId",
-         "work_item_id" AS "workItemId","clone_id" AS "cloneId"
+         "work_item_id" AS "workItemId","clone_id" AS "cloneId",
+         "session_id" AS "sessionId"
     FROM "agent_run"
    WHERE "node_run_id" = $1::uuid AND "attempt" = $2::int
    LIMIT 1
@@ -314,6 +320,7 @@ interface AgentRunRow {
   employeeId: string | null;
   workItemId: string | null;
   cloneId: string | null;
+  sessionId: string | null;
 }
 
 interface MergeDecisionRow {
@@ -1142,7 +1149,11 @@ export class MergeDecisionTransportAdapter {
     );
   }
 
-  /** 成功 = 满额结算；失败 = 退回预留；待判定/人工态不动预算。 */
+  /**
+   * 成功 = 按用量 / 零消耗结算并全额 release；失败 = 退回预留；待判定/人工态不动预算。
+   * 口径与 agent / 闸门节点共用 `node-budget-settlement.util.ts`（QUEUE-02）；
+   * 失败腿落可检索补偿记录（QUEUE-03）。
+   */
   private async settleBudget(
     nodeRun: NodeRunRow,
     plan: MergePlan,
@@ -1157,21 +1168,55 @@ export class MergeDecisionTransportAdapter {
       reserved?.reserved ?? null,
     );
     if (!amount) return;
-    try {
-      if (plan.outcome === "success") {
-        await this.budget.settle(allocationId, amount);
-      } else {
+    const budgetDeps = {
+      dataSource: this.dataSource,
+      budget: this.budget,
+      warn: (message: string) => this.logger.warn(message),
+    };
+
+    if (plan.outcome !== "success") {
+      try {
         await this.budget.release(allocationId, amount);
+      } catch (err: unknown) {
+        // sweep 可能已回收同一笔预留：退钱失败不撤销已提交的终态事实。
+        this.logger.warn(
+          `Orchestration merge node budget release failed (bypass — terminal ` +
+            `facts committed): nodeRun=${nodeRun.id} allocation=${allocationId} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+        await writeBudgetCompensation(budgetDeps, {
+          nodeRunId: nodeRun.id,
+          nodeKind: "merge",
+          settleRu: "0.0000",
+          releaseRu: amount,
+          capRu: amount,
+          usageRu: null,
+          reason: null,
+          settleSucceeded: true,
+          releaseSucceeded: false,
+        });
       }
-    } catch (err: unknown) {
-      // sweep 可能已回收同一笔预留：退钱失败不撤销已提交的终态事实。
-      this.logger.warn(
-        `Orchestration merge node budget op failed (bypass — terminal facts committed): ` +
-          `nodeRun=${nodeRun.id} allocation=${allocationId} — ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-      );
+      return;
     }
+
+    const agentRun = await this.loadAgentRun(
+      nodeRun.id,
+      Number(nodeRun.attempt),
+    );
+    const decision = await planNodeBudgetSettlement(budgetDeps, {
+      allocationId,
+      capRu: amount,
+      sessionId: agentRun?.sessionId ?? null,
+      nodeRunId: nodeRun.id,
+      nodeKind: "merge",
+    });
+    if (!decision) return;
+    await executeNodeBudgetSettlement(budgetDeps, {
+      allocationId,
+      nodeRunId: nodeRun.id,
+      nodeKind: "merge",
+      decision,
+    });
   }
 
   /**

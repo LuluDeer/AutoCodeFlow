@@ -36,6 +36,7 @@ vectors = json.loads((pathlib.Path(__file__).parents[2] / "contract-fixtures" / 
 | mcp-server | `packages/mcp-server/src/__tests__/api.test.ts`（同上） |
 | autocodeflow-node-sdk | `packages/autocodeflow-node-sdk/src/__tests__/contract.test.ts` |
 | autoflow-sdk | `packages/autoflow-sdk/tests/test_contract.py` |
+| executor-desktop | `apps/executor-desktop/src/main/acf-console/acf-console.selftest.ts`（QA-07 信封判据 + errorBody detail 提取，编译产物跑向量） |
 | executor-node / executor-python（A-11 env 序列化 + A-LOG 日志行切分） | `apps/executor-node/src/__tests__/executor-protocol-contract.spec.ts`；`apps/executor-python/tests/test_audit_fixes.py`（A-11R）、`apps/executor-python/tests/test_logs.py`（A-LOG） |
 
 ## params → env 的序列化契约（executorEnvSerialization / V2）

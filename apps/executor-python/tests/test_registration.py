@@ -119,6 +119,47 @@ async def test_register_executor_omits_device_fingerprint_when_collection_fails(
 
 
 @pytest.mark.asyncio
+async def test_register_executor_reports_group_name_when_configured(monkeypatch):
+    """分组名经 GROUP_NAME/EXECUTOR_GROUP 配置时随注册上报（契约 RegisterPayload.groupName）。
+
+    与 executor-node config.ts 的 groupName 同源：空串 = 未分组，键缺席；
+    配置了就带 `groupName` 键，中台按精确名匹配分组派发。
+    """
+    _patch_settings(monkeypatch)
+    monkeypatch.setattr(settings, 'max_concurrent_tasks', 5)
+    monkeypatch.setattr(settings, 'group_name', 'production')
+    monkeypatch.setattr(main_module, '_discovered_interpreters', [])
+    monkeypatch.setattr(main_module, 'get_device_fingerprint', lambda: None)
+
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(return_value=_register_response())
+
+    with patch('main.get_http_client', return_value=mock_client):
+        await register_executor()
+
+    _, kwargs = mock_client.post.call_args
+    assert kwargs['json']['groupName'] == 'production'
+    assert kwargs['json']['maxConcurrentTasks'] == 5
+
+
+@pytest.mark.asyncio
+async def test_register_executor_omits_group_name_when_unset(monkeypatch):
+    """未配置分组时 groupName 键整体缺席（缺席 = 未上报，不是空串）。"""
+    _patch_settings(monkeypatch)
+    monkeypatch.setattr(main_module, '_discovered_interpreters', [])
+    monkeypatch.setattr(main_module, 'get_device_fingerprint', lambda: None)
+
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(return_value=_register_response())
+
+    with patch('main.get_http_client', return_value=mock_client):
+        await register_executor()
+
+    _, kwargs = mock_client.post.call_args
+    assert 'groupName' not in kwargs['json']
+
+
+@pytest.mark.asyncio
 async def test_register_executor_uses_static_bootstrap_token(monkeypatch):
     """P1 fix (VERIFY-round9-e2e §1.4): /executors/register is bootstrap-token
     only — register must carry the shared static token even when a dynamic

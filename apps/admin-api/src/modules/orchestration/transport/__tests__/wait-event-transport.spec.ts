@@ -375,7 +375,8 @@ describe("WaitEventTransportAdapter", () => {
       expect(result).toMatchObject({
         action: "succeeded",
         nodeState: "succeeded",
-        budgetOp: "settle",
+        // 等待型节点：无会话用量事实 ⇒ 0 用量结算、整笔预留归还（裁决 3 口径）。
+        budgetOp: "release",
         leaseReleased: true,
       });
       expect(fake.node.state).toBe("succeeded");
@@ -406,7 +407,8 @@ describe("WaitEventTransportAdapter", () => {
       // 回执因此消失（收口后的节点不会再进自愈候选集）。
       expect(fake.receipts[0].nodeState).toBe("running");
       expect(fake.node.result).not.toHaveProperty("gateDeliveryReceipt");
-      expect(budget.settle).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
+      expect(budget.settle).not.toHaveBeenCalled();
+      expect(budget.release).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
       expect(leases.release).toHaveBeenCalledWith(LEASE_ID, "7");
     });
 
@@ -447,6 +449,25 @@ describe("WaitEventTransportAdapter", () => {
       ).rejects.toMatchObject({ errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE });
       expect(fake.node.state).toBe("running");
       expect(fake.checkpoints).toHaveLength(1);
+    });
+
+    it("SLA 已过但节点仍 running（扫描宽限窗内）⇒ 迟到事件 409 event_expired，零写入", async () => {
+      const past = new Date(Date.now() - 60_000);
+      const { fake, adapter, budget } = makeHarness({ node: { slaAt: past } });
+      await adapter.dispatchWaitEventNode(
+        portInput(),
+        route({ eventKey: "e.done" }),
+      );
+
+      await expect(
+        adapter.deliverEvent({ nodeRunId: NODE_RUN_ID, eventKey: "e.done" }),
+      ).rejects.toMatchObject({
+        errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE,
+        params: expect.objectContaining({ reason: "event_expired" }),
+      });
+      expect(fake.node.state).toBe("running");
+      expect(budget.settle).not.toHaveBeenCalled();
+      expect(budget.release).not.toHaveBeenCalled();
     });
 
     it("超时后节点已 escalated ⇒ 迟到事件 409，不偷偷放行", async () => {

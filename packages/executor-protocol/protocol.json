@@ -1916,6 +1916,29 @@
       },
       "$comment": "本轮协议 SSOT 补全：执行器→admin 回调载荷（POST /api/executions/callback 的**数组单条**，admin 侧 CallbackItemDto 的发送端子集）首次进协议——此前这是执行器→admin 最高频的消息，却只有 node 手写 interface（callback.ts CallbackRequest）与 python 手拼 dict（routers/execute.py 五处字面量），字段形状/nullable 全靠注释互指。**纯描述性收编**：逐字段取双端实际发送的交集+明确 optional，不改任何线上载荷语义。additionalProperties:false（zod .strictObject / pydantic extra=forbid）：双端发送键恰好是上述 11 键的子集，strict 让「任一端新增回调字段」必须先落本文件再落实现（否则该端运行时对账即红）——这正是回调面此前缺失的闸。与 KillResponse 同理，「多余键拒绝」的**共享**向量不放进 schemaVectors（zod 把未知键报在根路径、pydantic 报在该键 loc，expectErrorPath 无法两侧同形），改由两侧运行时对账测试断言（node pushCallback / python enqueue_callback 的 warn 闸）。batch 形态：数组 ≤100 条（admin 硬拒超出；node CALLBACK_BATCH_SIZE / python CALLBACK_LIVE_BATCH_SIZE 同值 100），数组本身不建模（两端共享的就是单条形状）。"
     },
+    "RegisterPayload": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "maxConcurrentTasks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "并发上限的**规范键名**（1..10000 的整数；与 admin `isAdoptableMaxConcurrentTasks` 采纳域同源：非整数/越界值在中台侧视同未上报，不写 DB）。方向为**执行器→中台**，中台从不下发。三端现状：executor-python 发本键；executor-node 历史上发 legacy 别名 `maxConcurrent`（见下）；桌面端包一层 node 子进程，并发值经 `MAX_CONCURRENT_TASKS` 环境变量注入子进程。非法值（字符串/小数/0/超 10000）由本 schema 闸两侧同拒（生成物 strict，pydantic lax 不得把 '10' 洗成 10）。"
+        },
+        "maxConcurrent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "legacy 别名 = `maxConcurrentTasks`，取值域与规范键完全相同（1..10000 整数）。中台采纳口径：`maxConcurrentTasks ?? maxConcurrent`（`executor-register-report.collaborator.ts`），两键同时出现以规范键为准。保留本键只为兼容存量旧执行器在线缆上的旧形态；新执行器一律发 `maxConcurrentTasks`。"
+        },
+        "groupName": {
+          "type": ["string", "null"],
+          "description": "执行器分组名（可选字符串；空串/缺省 = 未分组，中台按既有口径不做分组过滤）。调度按精确名匹配（admin `executor-filters.util.ts` 的 `e.groupName === criteria.group`）。三端现状：executor-node 从 `GROUP_NAME`/`EXECUTOR_GROUP` 环境变量读取并上报；executor-python 同读这两个环境变量（`GROUP_NAME` 优先、`EXECUTOR_GROUP` 兜底），未配置时整键缺席；桌面端包一层 node 子进程，分组环境变量经子进程继承（`...process.env`）到达 node 配置。键缺席 = 未上报，中台保留既有行值。中台服务层另有字符/长度闸（`validateRegisterIdentityFields`：非空白、≤255 字节、禁控制字符/引号/反斜杠），不在本 schema 重复建模。"
+        }
+      },
+      "$comment": "注册载荷（POST /api/executors/register，执行器→中台）首次进协议 schema。此前这条决定派发/容量/分组的最高权重消息只有 DTO 兼容与三端手抄：并发键名 `maxConcurrent`（node）与 `maxConcurrentTasks`（python）并存，分组键只有 node 发。**建模范围克制**：本 schema 只约束协议要钉死的三键（并发规范键 + legacy 别名 + 分组）；其余注册字段（appName/address/type/version/protocolVersion/dispatchMode/capabilities/runtime/executorId/restartedAt/startupId/deviceFingerprint/interpreters）的权威描述仍是 admin register DTO 白名单与执行器发送面，`additionalProperties:true` 与 HeartbeatPayload 同款——未建模字段全部透传，中台注册面不做 schema 拒绝（白名单裁剪在 controller/service 显式进行）。别名纪律与 `TaskConfig` 的 timeout/timeoutSeconds/timeout_seconds 同族：规范键为准，legacy 键仅为存量兼容保留。向量见 schemaVectors.RegisterPayload。"
+    },
     "xConsumption": "runtime",
     "xConsumptionNote": "线缆载荷的 JSON Schema 受控子集。**本仓唯一被运行时真正消费的契约段**：经 scripts/generate-executor-protocol.mjs 双生成到 apps/executor-node/src/generated/protocol.schemas.ts（zod，8 处 safeParse）与 apps/executor-python/generated/protocol_schemas.py（pydantic，6 处 model_validate）。漂移由 check:protocol-sync（= 重跑生成器 + git diff --exit-code）与 CI 的 executor-protocol-drift job 兜底。"
   },
@@ -3066,6 +3089,107 @@
         }
       ],
       "_extraKeyNote": "additionalProperties:false（zod .strictObject / pydantic extra=forbid）对『多余键』的拒绝不放进共享向量：zod 把未知键报在根路径（键名在 issue.keys），pydantic 报在该键 loc，两侧错误定位不同形，无法用同一个 expectErrorPath 表达。多余键拒绝改由两侧运行时对账断言——node pushCallback / python enqueue_callback 的 warn 闸（见 callback.spec.ts / test_executor_protocol_contract.py），任一端往载荷里加字段而不先落本文件，该端自己的对账测试即红。"
+    },
+    "RegisterPayload": {
+      "$comment": "注册载荷向量（与 schemas.RegisterPayload 同批）。valid 钉住：规范键 `maxConcurrentTasks`、legacy 别名 `maxConcurrent` 两键形态都被接受；`groupName` 可选、可空；其余注册字段透传不干扰。invalid 钉住：并发键必须是 1..10000 整数（字符串/小数/0/越界两侧同拒），分组键必须是字符串。别名关系的运行时采纳口径（`maxConcurrentTasks ?? maxConcurrent`）在中台 collaborator，不在向量表达。",
+      "valid": [
+        {},
+        {
+          "maxConcurrentTasks": 10,
+          "$comment": "规范键形态：executor-python 实际发送的键名。"
+        },
+        {
+          "maxConcurrent": 10,
+          "$comment": "legacy 别名形态：存量旧执行器在线缆上的旧键名，中台按别名采纳口径收编。"
+        },
+        {
+          "maxConcurrentTasks": 10,
+          "groupName": "production",
+          "$comment": "规范键 + 分组名（node 配置了 GROUP_NAME/EXECUTOR_GROUP 的形态）。"
+        },
+        {
+          "maxConcurrent": 10,
+          "groupName": "production",
+          "$comment": "legacy 别名 + 分组名：兼容旧形态与分组并存的存量报文。"
+        },
+        {
+          "groupName": null,
+          "$comment": "显式 null 被容忍：与键缺席同义（未上报），中台保留既有行值。"
+        },
+        {
+          "appName": "executor-node-1",
+          "address": "executor-node:8002",
+          "type": "universal",
+          "version": "1.0.0",
+          "protocolVersion": 9,
+          "dispatchMode": "push",
+          "capabilities": ["python", "shell", "execute", "pull"],
+          "runtime": ["python", "shell"],
+          "maxConcurrentTasks": 10,
+          "groupName": "production",
+          "restartedAt": "2026-12-15T00:00:00.000Z",
+          "startupId": "7f3c2a1e-9b4d-4e2f-8a6c-1d0e2f3a4b5c",
+          "$comment": "真实注册载荷形态：未建模的其余字段透传（additionalProperties:true），协议只钉并发与分组三键。"
+        }
+      ],
+      "invalid": [
+        {
+          "name": "maxConcurrentTasks-not-integer-string",
+          "payload": {
+            "maxConcurrentTasks": "10"
+          },
+          "expectErrorPath": ["maxConcurrentTasks"],
+          "$comment": "字符串 '10' 不得被洗成整数（pydantic lax 会强转，生成物恒 strict，两侧同拒）。"
+        },
+        {
+          "name": "maxConcurrent-not-integer-string",
+          "payload": {
+            "maxConcurrent": "10"
+          },
+          "expectErrorPath": ["maxConcurrent"],
+          "$comment": "legacy 别名同样拒字符串形态：别名不放宽类型面。"
+        },
+        {
+          "name": "maxConcurrentTasks-below-one",
+          "payload": {
+            "maxConcurrentTasks": 0
+          },
+          "expectErrorPath": ["maxConcurrentTasks"],
+          "$comment": "下界 1：0 并发会让容量闸门 `runningTaskCount < max` 恒 false，执行器被永久排除派发。"
+        },
+        {
+          "name": "maxConcurrentTasks-above-max",
+          "payload": {
+            "maxConcurrentTasks": 10001
+          },
+          "expectErrorPath": ["maxConcurrentTasks"],
+          "$comment": "上界 10000：与 admin isAdoptableMaxConcurrentTasks 采纳域、MAX_RUNNING_EXECUTION_IDS 同源。"
+        },
+        {
+          "name": "maxConcurrent-below-one",
+          "payload": {
+            "maxConcurrent": 0
+          },
+          "expectErrorPath": ["maxConcurrent"],
+          "$comment": "别名同下界 1：0 并发两侧同拒。"
+        },
+        {
+          "name": "maxConcurrentTasks-float",
+          "payload": {
+            "maxConcurrentTasks": 10.5
+          },
+          "expectErrorPath": ["maxConcurrentTasks"],
+          "$comment": "小数不是整数：zod .int() 与 pydantic strict 同拒（lax 会把 10.5 截断/强转，闸门失效）。"
+        },
+        {
+          "name": "groupName-not-string",
+          "payload": {
+            "groupName": 123
+          },
+          "expectErrorPath": ["groupName"],
+          "$comment": "分组名必须是字符串（或 null）：数字形态两侧同拒。"
+        }
+      ]
     },
     "xConsumption": "guard-only",
     "xConsumptionNote": "schemas 段的**运行时语义向量**（合法/非法载荷样例）。**运行时零消费**：只有三端的 executor-protocol-contract 测试读它。它们断言的是「生成物接受/拒绝什么」，而不是「运行时读 protocol.json」。"

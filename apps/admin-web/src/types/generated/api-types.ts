@@ -11527,6 +11527,8 @@ export interface components {
             data: components["schemas"]["EscalationPendingItemDto"][];
             page: number;
             pageSize: number;
+            /** @description keyset 分页的下一页游标；null = 已到末页。仅当请求带 cursor 参数时出现（此时走 keyset 分支）；不带 cursor 的请求走 OFFSET 分支，响应中不含该键。 */
+            nextCursor?: string | null;
             /** @description 待处置总数（与列表同谓词，不是当前页条数） */
             total: number;
         };
@@ -25826,6 +25828,8 @@ export interface operations {
                 page?: Record<string, never>;
                 /** @description 按 run 过滤（UUID 形状；省略 = 全部 run） */
                 runId?: string;
+                /** @description 不透明的 keyset 游标（上一页响应的 data.nextCursor）。省略时走原有 OFFSET 分页，响应与之前完全一致；传入时走 keyset 分支并追加 nextCursor。首次进入 keyset 模式传空值（?cursor=）。可与全部过滤器组合，非法游标返回 400（VALIDATION_FAILED），不会静默退回第一页。 */
+                cursor?: string;
             };
             header?: never;
             path?: never;

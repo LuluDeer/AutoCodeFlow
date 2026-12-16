@@ -282,7 +282,7 @@ describe("P4-E 升级处置：状态与授权闸（零写入）", () => {
 
 describe("P4-E 升级处置：三个动作的真实副作用", () => {
   it("takeover：用租约行自己的 token 释放，落 taken_over，不再换发引擎内租约", async () => {
-    const { service, state, leases, fakeDs } = harness();
+    const { service, state, leases, fakeDs, budget } = harness();
     const handle = await service.disposeEscalation(baseInput("takeover"));
 
     expect(handle).toMatchObject({
@@ -294,11 +294,19 @@ describe("P4-E 升级处置：三个动作的真实副作用", () => {
       slaAt: SLA_AT,
       releasedLeaseIds: ["lease-old"],
       toEmployeeId: EMP,
+      // ORCH-08：人接手后旁路释放本节点预留，结果如实记 budgetOp / releasedRu。
+      budgetOp: "release",
+      releasedRu: ["5.0000"],
     });
     // 强制释放用的是「行自己的 token」——不是调用方猜的值。
     expect(leases.release).toHaveBeenCalledWith("lease-old", "7");
     // taken_over 是终态：引擎不再派发它，因此不换发新租约（否则会误导派发方）。
     expect(leases.acquire).not.toHaveBeenCalled();
+    // 预算：先退 fork 切片（无其他在途 holder 时才退剩余预留）。
+    expect(budget.release).toHaveBeenCalledWith(
+      "88888888-8888-4888-8888-888888888888",
+      "5.0000",
+    );
 
     const params = interventionParams(state.writes);
     expect(params?.[3]).toBe("takeover");
@@ -469,7 +477,7 @@ describe("P4-E 待处置视图与通知载荷", () => {
     // 列表与计数各一次查询，参数同谓词（null = 不过滤 run）。
     const calls = fakeDs.query.mock.calls as unknown[][];
     const listCall = calls.find((call) =>
-      /FROM "orchestration_node_run" n/.test(String(call[0])),
+      /AS "nodeRunId"/.test(String(call[0])),
     );
     expect(listCall?.[1]).toEqual([null, 20, 0]);
     const countCall = calls.find((call) =>
@@ -489,9 +497,113 @@ describe("P4-E 待处置视图与通知载荷", () => {
     expect(page.pageSize).toBe(100);
     const calls = fakeDs.query.mock.calls as unknown[][];
     const listCall = calls.find((call) =>
-      /FROM "orchestration_node_run" n/.test(String(call[0])),
+      /AS "nodeRunId"/.test(String(call[0])),
     );
     expect(listCall?.[1]).toEqual([RUN, 100, 99 * 100]);
+  });
+
+  it("keyset 起点（空 cursor）：多取一行判 hasMore，末页 nextCursor=null 且不带 OFFSET 参数", async () => {
+    const secondNode = "55555555-5555-4555-8555-555555555555";
+    const { service, fakeDs, state } = harness({
+      total: 2,
+      pendingRows: [
+        {
+          nodeRunId: NODE,
+          runId: RUN,
+          nodeId: NODE_ID,
+          state: ESCALATED_STATE,
+          attempt: 1,
+          slaAt: SLA_AT,
+          result: { slaBreachedAt: BREACHED_AT },
+          assignedEmployeeId: EMP,
+          ownerUserId: 991,
+          dedupeKey: "d1",
+          runState: "running",
+          traceId: "t1",
+          nodeKey: "employee-a",
+          nodeType: "employee_node",
+        },
+        {
+          nodeRunId: secondNode,
+          runId: RUN,
+          nodeId: NODE_ID,
+          state: ESCALATED_STATE,
+          attempt: 1,
+          slaAt: "2026-12-15T09:31:00.000Z",
+          result: { slaBreachedAt: "2026-12-15T10:01:00.000Z" },
+          assignedEmployeeId: EMP,
+          ownerUserId: 991,
+          dedupeKey: "d2",
+          runState: "running",
+          traceId: "t1",
+          nodeKey: "employee-b",
+          nodeType: "employee_node",
+        },
+      ],
+    });
+
+    const page = await service.listPendingEscalations({
+      page: 1,
+      cursor: "",
+      pageSize: 1,
+    });
+    expect(page.data).toHaveLength(1);
+    expect(page.nextCursor).toBeTruthy();
+    expect("nextCursor" in page).toBe(true);
+
+    const calls = fakeDs.query.mock.calls as unknown[][];
+    const listCall = calls.find((call) =>
+      /\(n\."sla_at", n\."id"\) >/.test(String(call[0])),
+    );
+    // 起点游标 id 为 null；LIMIT = pageSize + 1（多取一行判 hasMore），无 OFFSET。
+    expect(listCall?.[1]).toEqual([null, null, 2]);
+
+    // 续页：把上一页 nextCursor 带回去，参数只绑游标行主键（sla_at 由子查询回表取）。
+    state.pendingRows = state.pendingRows.slice(1);
+    const second = await service.listPendingEscalations({
+      page: 1,
+      cursor: page.nextCursor ?? "",
+      pageSize: 1,
+    });
+    expect(second.data).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+    const secondCalls = fakeDs.query.mock.calls as unknown[][];
+    const keysetCalls = secondCalls.filter((call) =>
+      /\(n\."sla_at", n\."id"\) >/.test(String(call[0])),
+    );
+    const secondListCall = keysetCalls[keysetCalls.length - 1];
+    expect(secondListCall?.[1][0]).toBeNull();
+    expect(secondListCall?.[1][1]).toBe(NODE);
+    expect(secondListCall?.[1][2]).toBe(2);
+  });
+
+  it("keyset 分支可叠加 runId 过滤；非法游标 400 且零列表查询", async () => {
+    const { service, fakeDs } = harness({ pendingRows: [] });
+    await expect(
+      service.listPendingEscalations({
+        page: 1,
+        pageSize: 20,
+        cursor: "!not-a-cursor!",
+      }),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.VALIDATION_FAILED });
+    const calls = fakeDs.query.mock.calls as unknown[][];
+    expect(
+      calls.some((call) => /\(n\."sla_at", n\."id"\) >/.test(String(call[0]))),
+    ).toBe(false);
+
+    const ok = await service.listPendingEscalations({
+      page: 1,
+      runId: RUN,
+      cursor: "",
+      pageSize: 20,
+    });
+    expect(ok.total).toBe(0);
+    expect(ok.nextCursor).toBeNull();
+    const filtered = fakeDs.query.mock.calls as unknown[][];
+    const listCall = filtered.find((call) =>
+      /\(n\."sla_at", n\."id"\) >/.test(String(call[0])),
+    );
+    expect(listCall?.[1]).toEqual([RUN, null, 21]);
   });
 
   it("时刻解析失败不抛：breachedAt/escalatedForMs 为 null，列表仍然可读", () => {
