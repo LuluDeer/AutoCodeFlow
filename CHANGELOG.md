@@ -1,5 +1,40 @@
 # Changelog
 
+## [2.6.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.5.0...v2.6.0) (2026-12-16)
+
+
+### Features
+
+* **admin-api:** 执行日志读面 TASK_LOG_READ_SCOPE 开关 + 跨主体埋点 + SUNSET ([a104d70](https://github.com/LuluDeer/AutoCodeFlow/commit/a104d70c2cd1175d1a501faf1d92ce9fe0b2032f))
+* **audit:** 圆次 3 — 阶段三可运营性（S3-1..S3-6） ([7c51a4e](https://github.com/LuluDeer/AutoCodeFlow/commit/7c51a4eb0b4dc79f635d8587ffaa2a392ff1c902))
+* **audit:** 圆次 4 — 阶段四治理收口 + 编排运行终态与失败重试 ([37ff6d4](https://github.com/LuluDeer/AutoCodeFlow/commit/37ff6d482e15490396e054141aa91c03b89ae446))
+* **employee+ops:** 数字员工组织模型首批切片与执行触发谱系 ([ac9a455](https://github.com/LuluDeer/AutoCodeFlow/commit/ac9a4551b921b152590dce77bc7c8bc9077213dd))
+* **orchestration:** 三类剩余节点、升级处置闭环与桌面按需下载 ([8934782](https://github.com/LuluDeer/AutoCodeFlow/commit/89347827ac3d397f107ad50933e4e0335c16bf33))
+* R288 Phase 1 ask 真审批 / 审计终态回填 / sweep 指标 / private 记忆上下文 ([e175700](https://github.com/LuluDeer/AutoCodeFlow/commit/e1757007dcb6063fc64dde7ad6faa800067eb3fc))
+
+
+### Bug Fixes
+
+* **admin-api,admin-web,registry-pypi,autocodeflow-node-sdk,autocodeflow-notify,devx:** artifacts 跨实例配额 + registry-pypi 三缺陷 + Agent 积压深链 + node-sdk P3 收口 ([660a9fd](https://github.com/LuluDeer/AutoCodeFlow/commit/660a9fd05a56bef73fd7ce2a3bfacdd9a33b0774))
+* **admin-api,admin-web,registry-pypi,autocodeflow-node-sdk,devx:** artifacts 上传锁窗口 + registry 下载快照 + RegistryPage 双缺陷 + node-sdk EPIPE/BigInt ([541d7fe](https://github.com/LuluDeer/AutoCodeFlow/commit/541d7feb307a5ad678837c8e8398d03a326c874a))
+* **admin-api,admin-web,registry-pypi,mcp-server,devx:** registry sidecar 自愈 + 金额闸诚实标缺 + workbench tool-loop 草稿 + mcp 2 缺陷 ([434a500](https://github.com/LuluDeer/AutoCodeFlow/commit/434a50036c34ec049d66a7719f90c313291fc91c))
+* **admin-api,autocodeflow-node-sdk,autocodeflow-notify,autocodeflow-ai:** node-sdk P3 收口 + artifacts P2 + notify/ai P2 + 架构约束文档 ([bab80b6](https://github.com/LuluDeer/AutoCodeFlow/commit/bab80b6b11951d19d6fe03d56b61e9a72f388882))
+* **admin-api:** 优雅停机自然退出（根 Redis 句柄 quit + 锁有界释放）并固化私网出站前提 ([408bdb9](https://github.com/LuluDeer/AutoCodeFlow/commit/408bdb94187285d3bb5099ff7fd2bbde708d0926))
+* **admin-web,registry-pypi,mcp-server:** 修复工作台重放补齐与错误提示注入边界 ([4224483](https://github.com/LuluDeer/AutoCodeFlow/commit/42244830e6a5db430f9f08cac998fd4f3c489ed0))
+* **audit:** 阶段一止血 — 闸门租约心跳与装配断言、凭证撤销收紧、监控抓取令牌、守卫续期 ([6ce9e70](https://github.com/LuluDeer/AutoCodeFlow/commit/6ce9e701e633b478e761b9f572da34baca22465e))
+* **ci:** 修复 develop 全仓门禁红灯（守卫/迁移/生成物/前端与桌面 e2e） ([391fa60](https://github.com/LuluDeer/AutoCodeFlow/commit/391fa60b8c0bf353acb01b3a1ea97a2a574010d9))
+* **ci:** 修复 workflow 重复 step id 并清偿 glob/semver 漏洞 ([6174398](https://github.com/LuluDeer/AutoCodeFlow/commit/617439862d78b519e053ecfe4885ffa66d343492))
+* **ci:** 收口 develop 推送后的 9 类红灯 ([66f0e20](https://github.com/LuluDeer/AutoCodeFlow/commit/66f0e20dcf4e33b80a088f43aa0f71619fbb7881))
+* **contract:** R349 MCP 审批 scope 透传与 API 文档中文化 ([b489a6f](https://github.com/LuluDeer/AutoCodeFlow/commit/b489a6fdbd211b8009e8215e1904a2b696c6286e))
+* **guards:** R344 收口守卫链既有红与迁移就绪 ([6bc50b4](https://github.com/LuluDeer/AutoCodeFlow/commit/6bc50b42d4b9c24b81656a1fb73d4e0beacdabea))
+* **mcp-server:** 清洗 API 错误文本并收口真栈验收 ([77b0bcc](https://github.com/LuluDeer/AutoCodeFlow/commit/77b0bcc8c39164b63daabdbb8858602c35ba2771))
+* **mcp-server:** 阻断 API 响应 id 的 path 注入 ([ade7446](https://github.com/LuluDeer/AutoCodeFlow/commit/ade74462e097a66a2efb5e3cd9b8d82fa641ec0c))
+
+
+### Performance Improvements
+
+* **ci:** 静态守卫 collect-all + dependabot 重型矩阵裁剪 ([4058c88](https://github.com/LuluDeer/AutoCodeFlow/commit/4058c88299a40646a74a5e5688cf7bcde794dca7))
+
 ## [2.5.0](https://github.com/LuluDeer/AutoCodeFlow/compare/v2.4.0...v2.5.0) (2026-12-07)
 
 

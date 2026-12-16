@@ -10,7 +10,7 @@ from .client import (
     SAFE_METHODS,
 )
 
-__version__ = "0.3.4"  # x-release-please-version
+__version__ = "0.3.5"  # x-release-please-version
 __all__ = [
     "ApiHttpStatusError",
     "AutoFlowHttpClient",
