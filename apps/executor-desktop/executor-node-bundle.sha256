@@ -824,5 +824,8 @@ dc6480ddbf857556cdd6bec6099be4b7298c9f0aea2383510b081a2a1328b341  index.js
 #   按当前源码重打并回填，避免把半途状态固化进清单。
 #   ① = `--print`（66 个输入文件）；② = 本机 macOS arm64 / node 26.14.0 / ncc 0.45.0
 #   真实重打（bundle 4622kB）后 `shasum -a 256`。
-source-digest: 7504a5a8d04ea11b8a863194c11b087c48e08b98f0cef95cc066f51ecfaa5aef
-65bf359cb7b8b79c30cc2de57a8525d66a0f197955bfc0db07640961a8c780e2  index.js
+# 2026-12-16（审计圆次 1–4 的 executor-node 源改动 + 本轮 glob/semver 依赖升级）：
+#   79 个 bundle 输入文件，按 ADR-005 同 commit 重打并回填 ①②（本机 macOS arm64 /
+#   node 26.14.0 / ncc 0.45.0，bundle 4795kB，sha256 c25417d5…）。
+source-digest: a558be4175985647603b36e5f8373306f0330a63133a8ca2760278cee407d0d8
+c25417d50b15b3a72b313c92a61af5190f912fe8771d58b2792880a4b208dbde  index.js

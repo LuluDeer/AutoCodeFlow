@@ -28,7 +28,7 @@
 | B-3 | config 写面 / notification+ai config / audit / executor-packages 收紧 ADMIN（N11/R 系） | 各 controller spec；config.controller.rbac.spec；e2e: ✔ security-redline-rbac（例 38 审计/配置/AI/用户面全 403） |
 | B-4 | 应用/部署全链 @Roles(ADMIN) + env 读面全链脱敏（deployment.env/relations/snapshot.env 三处绕过闭合） | application 相关 spec；e2e: ✔ security-redline-rbac（例 37 应用与部署写面 7 端点全 403） |
 | B-5 | /uploads 静态面强制鉴权（JWT 或共享 token），公开前缀白名单为空 | ARCH-002 spec |
-| B-6 | SSE 建连走 30s 短效票据：常规 Authorization 头调 `POST /auth/sse-ticket` 换 `type=sse_ticket` 票据，`?ticket=` 仅在 SSE 路径后缀（`/logs/stream`、`/metrics/stream`、`/executions/stream`）与会话流模式 `/(agent|workbench)/sessions/:id/stream` 上被读取；`?access_token=` 查询串通道整体撤销；票据仍过「用户存在 + 未禁用 + 会话未撤销」三重校验，数组形态 `?ticket=a&ticket=b` 拒绝 | `jwt.strategy.spec.ts`（30 例） |
+| B-6 | SSE 建连走 30s 短效票据：常规 Authorization 头调 `POST /auth/sse-ticket` 换 `type=sse_ticket` 票据，`?ticket=` 仅在 SSE 路径后缀（`/logs/stream`、`/metrics/stream`、`/executions/stream`）与会话流模式 `/(agent\|workbench)/sessions/:id/stream` 上被读取；`?access_token=` 查询串通道整体撤销；票据仍过「用户存在 + 未禁用 + 会话未撤销」三重校验，数组形态 `?ticket=a&ticket=b` 拒绝 | `jwt.strategy.spec.ts`（30 例） |
 | B-7 | 前端门控与后端收紧同批（ADR-006）：admin 视角与非 admin 视角 Playwright 均有断言 | e2e 角色例（RBAC/降级，`apps/admin-web/e2e/legacy/e2e-full.spec.js` 既有覆盖）+ e2e: ✔ security-redline-rbac（API 层 403 矩阵） |
 
 ## 三、注入与输入面

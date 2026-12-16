@@ -88,6 +88,7 @@
 | [compliance-baseline.md](compliance-baseline.md) | 合规基线：等保映射、日志留存、分类分级、模型出域 |
 | [SECURITY-REDLINE-CHECKLIST.md](SECURITY-REDLINE-CHECKLIST.md) | 安全红线回归清单 |
 | [DEPENDENCY-REVIEW-LOG.md](DEPENDENCY-REVIEW-LOG.md) | 依赖审计豁免的到期复查记录（常设追加） |
+| [LICENSE-EXCEPTIONS.md](LICENSE-EXCEPTIONS.md) | MIT 子包独立性论证与许可例外裁定（DEP-06，含复核日） |
 
 ### 2.5 教程
 

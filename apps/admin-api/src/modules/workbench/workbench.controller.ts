@@ -175,7 +175,8 @@ function isWorkbenchSelfDecision(input: {
 }
 
 /** 极简框架替身可能没有 @Optional / @Inject；缺席时降级 no-op，手动 new 不受影响。 */
-const noopDecorator: (...args: any[]) => any = () => undefined;
+const noopDecorator: (...args: any[]) => () => undefined = () => () =>
+  undefined;
 const Optional: (...args: any[]) => any =
   typeof NestOptional === "function" ? NestOptional : noopDecorator;
 const Inject: (...args: any[]) => any =

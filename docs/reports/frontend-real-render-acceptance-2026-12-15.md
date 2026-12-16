@@ -92,7 +92,9 @@ cd apps/admin-web && npx vitest run \
 
 ## 证据目录
 
-- 中台矩阵：`apps/admin-web/test-results/real-render-round3/results.json` 与同目录 PNG。
+以下 `test-results/` 路径为本机验证证据（已被 `.gitignore` 排除、不入库）；干净检出中不存在属预期。
+
+- 中台矩阵：`apps/admin-web/test-results/real-render-round3/`（results.json 与同目录 PNG）。
 - 中台最终回归：`apps/admin-web/test-results/real-render-round3/final-integration/`。
 - 桌面矩阵：`apps/executor-desktop/test-results/real-electron-round3/`。
 - 桌面深度交互与最终 Esc：`apps/executor-desktop/test-results/real-electron-round4/`。

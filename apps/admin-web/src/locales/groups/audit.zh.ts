@@ -83,6 +83,8 @@ export default {
   'audit.action.notification_silence_create': '创建静默规则',
   'audit.action.notification_silence_delete': '删除静默规则',
   'audit.action.notification_silenced': '静默吞掉告警',
+  'audit.action.orchestration_escalation_disposition': '处置编排升级节点',
+  'audit.action.orchestration_intervention': '编排人工干预',
   'audit.action.project_create': '创建项目',
   'audit.action.project_delete': '删除项目',
   'audit.action.project_update': '更新项目',

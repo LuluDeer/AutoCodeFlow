@@ -1597,7 +1597,7 @@ jobs:
       # --listTests 收集，或登记豁免（入口/CI job/review_by/理由）。孤儿 spec、豁免到期、
       # 豁免腐烂、扫描面塌成都判红（ledger TEST-01）。
       - name: API e2e collection surface guard
-        id: static-g-39
+        id: static-g-120
         continue-on-error: true
         run: |
           node scripts/check-api-e2e-collected.mjs --selftest
@@ -1605,7 +1605,7 @@ jobs:
       # 浏览器 CI-SKIP 头注时效守卫：带豁免头注的 spec 必须登记 review_by 与理由，
       # 到期即红（ledger TEST-03）。
       - name: E2E skip-header review_by guard
-        id: static-g-40
+        id: static-g-121
         continue-on-error: true
         run: |
           node scripts/check-e2e-skip-headers.mjs --selftest

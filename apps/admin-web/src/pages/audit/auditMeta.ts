@@ -137,6 +137,8 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'capability.delete': 'audit.action.capability_delete',
   'workbench.rewind': 'audit.action.workbench_rewind',
   'workbench.convert_to_sop': 'audit.action.workbench_convert_to_sop',
+  'orchestration.intervention': 'audit.action.orchestration_intervention',
+  'orchestration.escalation_disposition': 'audit.action.orchestration_escalation_disposition',
   'im_identity.bind': 'audit.action.im_identity_bind',
 };
 

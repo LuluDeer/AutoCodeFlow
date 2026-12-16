@@ -83,6 +83,8 @@ export default {
   'audit.action.notification_silence_create': 'Create silence rule',
   'audit.action.notification_silence_delete': 'Delete silence rule',
   'audit.action.notification_silenced': 'Alert suppressed by silence rule',
+  'audit.action.orchestration_escalation_disposition': 'Dispose orchestration escalation',
+  'audit.action.orchestration_intervention': 'Orchestration manual intervention',
   'audit.action.project_create': 'Create project',
   'audit.action.project_delete': 'Delete project',
   'audit.action.project_update': 'Update project',

@@ -230,13 +230,15 @@
 
 ## 10. 主要证据索引
 
+以下 `test-results/` 路径为本机验证证据（已被 `.gitignore` 排除、不入库）；干净检出中不存在属预期。
+
 - 中台基线：`apps/admin-web/test-results/round4-visual/baseline/`
 - 最终五档矩阵：`apps/admin-web/test-results/round4-design/final-matrix/`
 - 最终交互冒烟：`apps/admin-web/test-results/round4-design/final-interact/`
-- 全局报告：`apps/admin-web/test-results/round4-design/system/ROUND4-DESIGN-SYSTEM-REPORT.md`
-- A 报告：`apps/admin-web/test-results/round4-design/A-workbench-task/ROUND4-SLICE-A-REPORT.md`
-- B 报告：`apps/admin-web/test-results/round4-design/B-list-exec-artifacts/ROUND4-B-REPORT.md`
-- C 报告：`apps/admin-web/test-results/round4-design/C-resources-inbox/ROUND4-C-REPORT.md`
-- D 报告：`apps/admin-web/test-results/round4-design/D-system-audit-cost/ROUND4-SLICE-D-REPORT.md`
-- 桌面第一轮：`apps/executor-desktop/test-results/round4-design/round4-design-report.md`
-- 桌面第二轮：`apps/executor-desktop/test-results/round4-design/polish2/polish2-report.md`
+- 全局报告：`apps/admin-web/test-results/round4-design/system/`（ROUND4-DESIGN-SYSTEM-REPORT.md）
+- A 报告：`apps/admin-web/test-results/round4-design/A-workbench-task/`（ROUND4-SLICE-A-REPORT.md）
+- B 报告：`apps/admin-web/test-results/round4-design/B-list-exec-artifacts/`（ROUND4-B-REPORT.md）
+- C 报告：`apps/admin-web/test-results/round4-design/C-resources-inbox/`（ROUND4-C-REPORT.md）
+- D 报告：`apps/admin-web/test-results/round4-design/D-system-audit-cost/`（ROUND4-SLICE-D-REPORT.md）
+- 桌面第一轮：`apps/executor-desktop/test-results/round4-design/`（round4-design-report.md）
+- 桌面第二轮：`apps/executor-desktop/test-results/round4-design/polish2/`（polish2-report.md）
