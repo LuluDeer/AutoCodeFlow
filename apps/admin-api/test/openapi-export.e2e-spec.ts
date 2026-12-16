@@ -36,6 +36,8 @@ import * as fs from "fs";
 import * as path from "path";
 import { AppModule } from "../src/app.module";
 
+jest.setTimeout(120_000);
+
 describe("OpenAPI export (e2e)", () => {
   let app: INestApplication;
 

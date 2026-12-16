@@ -803,6 +803,9 @@ describe("T1 · fencing 与并发", () => {
       [f.agentRunId],
     );
     const oldToken = f.fencingToken;
+    // 完成路径释放租约是异步收口；先显式回收（已释放时 release 幂等成功），
+    // 否则 acquire 会按「同 holder 未过期」续租回原 token，旧 token 就不是旧 token。
+    await leases.release(f.leaseId, oldToken);
     const fresh = await leases.acquire(
       `node:${f.nodeRunId}`,
       f.nodeRunId,

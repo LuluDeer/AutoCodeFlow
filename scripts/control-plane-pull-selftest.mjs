@@ -369,7 +369,9 @@ async function main() {
     let reported = false;
     const reportDeadline = Date.now() + 30_000;
     while (Date.now() < reportDeadline) {
-      if (logHas('admin-api', 'command-result')) {
+      // admin-api 的 command-result 端点成功回执日志为
+      // `Pull command <type> (<id>) succeeded on <address>`（不是 URL 本身）。
+      if (logHas('admin-api', 'Pull command config-reload')) {
         reported = true;
         break;
       }

@@ -11,7 +11,7 @@
 
 ## 1. 背景与问题
 
-台账 DEP-06（`docs/audit-live/2026-12-15/12-dependencies-supply-chain.md`）记录：
+台账 DEP-06（本机审计记录 `audit-live/2026-12-15/12-dependencies-supply-chain.md`，未入库）记录：
 本仓库根与应用面声明 **AGPL-3.0-only**，而 3 个已发布 npm 包与 5 个 Python 包声明
 **MIT**；仓内此前没有「为何这些子包可以 MIT」的书面裁定。本文档逐包给出独立性论证、
 仓内依赖图、复核日与复核口径，作为该结论的可审计痕迹。

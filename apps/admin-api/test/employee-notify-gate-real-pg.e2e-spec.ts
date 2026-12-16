@@ -70,6 +70,7 @@ import { ExecutorService } from "../src/modules/executor/executor.service";
 import { ApplicationService } from "../src/modules/application/application.service";
 import { AppDeploymentService } from "../src/modules/application/app-deployment.service";
 import { MutexGroupService } from "../src/modules/application/mutex-group.service";
+import { SOP_CLARIFY_PORT } from "../src/modules/agent/tools/sop-clarify.port";
 import { SopService } from "../src/modules/sop/sop.service";
 import { ConfigService } from "@nestjs/config";
 import {
@@ -220,6 +221,7 @@ class EvaluationFeatureTestModule {}
     { provide: TaskTemplateService, useValue: {} },
     { provide: MutexGroupService, useValue: {} },
     { provide: SopService, useValue: {} },
+    { provide: SOP_CLARIFY_PORT, useExisting: SopService },
     { provide: getRepositoryToken(AgentToolCall), useValue: {} },
     { provide: getRepositoryToken(AgentStep), useValue: {} },
     { provide: ConfigService, useValue: { get: () => undefined } },

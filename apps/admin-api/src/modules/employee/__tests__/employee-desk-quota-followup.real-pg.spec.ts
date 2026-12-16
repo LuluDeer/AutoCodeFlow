@@ -61,11 +61,16 @@ jest.setTimeout(180_000);
 
 function pickDbEnv(key: string): string | undefined {
   const fromProcess = process.env[key];
-  if (fromProcess && process.env.SELFTEST_SKIP_ENV_FILE !== "1") {
+  // 根 jest 的 setupFiles 会塞入夹具 DB_PASSWORD（"test-db-password"），不能拿它连真实库；
+  // CI 显式给的 DB_* 与本地 shell 覆盖值优先，缺失时再从仓库根 .env 取。
+  if (
+    fromProcess &&
+    !(key === "DB_PASSWORD" && fromProcess === "test-db-password")
+  ) {
     return fromProcess;
   }
   const file = path.resolve(__dirname, "../../../../../../.env");
-  if (!fs.existsSync(file)) return undefined;
+  if (!fs.existsSync(file)) return fromProcess;
   return dotenv.parse(fs.readFileSync(file))[key] ?? fromProcess;
 }
 

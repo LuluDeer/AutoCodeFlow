@@ -45,9 +45,19 @@ export class CreateBudgetAllocation1790000000238 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP INDEX IF EXISTS "idx_budget_period"`);
-    await queryRunner.query(`DROP INDEX IF EXISTS "idx_budget_parent"`);
-    await queryRunner.query(`DROP INDEX IF EXISTS "idx_budget_scope"`);
-    await queryRunner.query(`DROP TABLE IF EXISTS "budget_allocation"`);
+    // 只在 current_schema 内拆除：测试会用 `search_path=<临时 schema>,public` 隔离，
+    // 表已删掉后无条件的 `DROP TABLE "budget_allocation"` 会沿 search_path 解析到
+    // public 的同名表（连带其它 schema 的 FK 依赖一起报错），不是幂等 down。
+    await queryRunner.query(`
+      DO $$
+      BEGIN
+        IF to_regclass(format('%I.%I', current_schema(), 'budget_allocation')) IS NOT NULL THEN
+          DROP INDEX IF EXISTS "idx_budget_period";
+          DROP INDEX IF EXISTS "idx_budget_parent";
+          DROP INDEX IF EXISTS "idx_budget_scope";
+          DROP TABLE IF EXISTS "budget_allocation";
+        END IF;
+      END $$
+    `);
   }
 }

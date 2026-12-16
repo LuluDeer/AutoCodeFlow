@@ -183,7 +183,9 @@ export default function AgentGrantsPage() {
     <div className="cx-page">
       <PageHeader
         title={t('nav.agentGrants')}
-        description={t('agents.grantInventory.description')}
+        description={(
+          <span data-testid="grant-toolbar-desc">{t('agents.grantInventory.description')}</span>
+        )}
         extra={(
           <Space wrap data-testid="grant-toolbar-actions">
             <Button

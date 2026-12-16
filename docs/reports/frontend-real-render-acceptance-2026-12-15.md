@@ -13,7 +13,7 @@
 
 - 中台 dev server：`http://127.0.0.1:5176`，Vite 8。
 - admin-api：`http://127.0.0.1:3105`，连接本机开发 PostgreSQL/Redis；使用本地签名的 admin access token 注入浏览器，未使用外部服务。
-- 桌面：`apps/executor-desktop/dist/main/index.js` + 最新 `dist/renderer`，隔离临时 `userData/workDir`，真实 Electron 主进程、preload 和 Chromium。
+- 桌面：`apps/executor-desktop/dist/`（main/index.js + 最新 renderer，构建产物未入库），隔离临时 `userData/workDir`，真实 Electron 主进程、preload 和 Chromium。
 - 本轮只做导航、读取、打开弹窗/抽屉、聚焦、Esc/取消和只读探活；没有提交创建、删除、审批、部署、上传、保存配置、启动执行器等写操作。
 - 本地后端部分接口返回 500/502，快速连刷时部分接口返回 429。这些属于本地后端结构/限流/外部源问题，未修改后端或执行 migration；前端原位错误态、重试和复制错误信息在对应页面可见。
 

@@ -141,13 +141,16 @@ export async function startR10Stack(options: {
       ...postgresConnectionEnv(),
       DB_DATABASE: database,
       DB_POOL_SIZE: '5',
-      REDIS_HOST: redisHost,
+      REDIS_HOST: '127.0.0.1',
       REDIS_PORT: redisPort,
       CORS_ALLOWED_ORIGINS: webUrl,
       ALLOW_LOOPBACK_CORS: 'true',
       JWT_SECRET: randomBytes(32).toString('hex'),
       JWT_REFRESH_SECRET: randomBytes(32).toString('hex'),
       EXECUTOR_SECRET: randomBytes(32).toString('hex'),
+      // 生产形态（NODE_ENV=production）下 configuration.ts 强制要求该键，
+      // 否则任务 secrets / webhookSecret / AI apiKey 会被明文落库并直接拒绝启动。
+      SEC_SECRETS_KEY: randomBytes(32).toString('hex'),
       INITIAL_ADMIN_PASSWORD: adminPassword,
       INITIAL_ADMIN_EMAIL: `r10-admin@autoflow.local`,
       AI_PROVIDER: 'disabled',

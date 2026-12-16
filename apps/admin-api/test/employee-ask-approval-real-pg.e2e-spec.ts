@@ -69,6 +69,7 @@ import { AgentSessionService } from "../src/modules/agent/runtime/agent-session.
 import { AgentNotifyService } from "../src/modules/agent/runtime/agent-notify.service";
 import { AgentApprovalsService } from "../src/modules/agent/runtime/agent-approvals.service";
 import { AgentBudgetService } from "../src/modules/agent/runtime/agent-budget.service";
+import { SOP_CLARIFY_PORT } from "../src/modules/agent/tools/sop-clarify.port";
 import { SopService } from "../src/modules/sop/sop.service";
 
 jest.setTimeout(180_000);
@@ -195,6 +196,7 @@ class EvaluationFeatureTestModule {}
         getClarificationScopeInfo: jest.fn(async () => null),
       },
     },
+    { provide: SOP_CLARIFY_PORT, useExisting: SopService },
   ],
 })
 class ExecutorFeatureTestModule {}

@@ -676,14 +676,20 @@ describeWithPg("P4 dispatch worker（真实 PG · queued 消费 + 手动触发�
       service.dispatchQueued(),
       service.dispatchQueued(),
     ]);
-    expect(a.scanned).toBe(1);
-    expect(b.scanned).toBe(1);
+    // 两侧的 SELECT 与另一侧的 start 更新存在自然竞态：后到者可能扫描到
+    // 已变成 running 的节点（scanned=0），这是合法结果，不是重复派发。
+    // 判据锚定「总扫描至少一次、赢家恰好一个」。
+    expect(a.scanned).toBeLessThanOrEqual(1);
+    expect(b.scanned).toBeLessThanOrEqual(1);
+    expect(a.scanned + b.scanned).toBeGreaterThanOrEqual(1);
     expect(a.started.length + b.started.length).toBe(1);
     const skipped = [...a.skipped, ...b.skipped];
-    expect(skipped).toHaveLength(1);
-    expect(["node_not_runnable", "idempotent_running"]).toContain(
-      skipped[0].reason,
-    );
+    expect(skipped.length).toBeLessThanOrEqual(1);
+    if (skipped.length === 1) {
+      expect(["node_not_runnable", "idempotent_running"]).toContain(
+        skipped[0].reason,
+      );
+    }
     expect([...a.failed, ...b.failed]).toEqual([]);
 
     const nodeRuns = (await exec(
