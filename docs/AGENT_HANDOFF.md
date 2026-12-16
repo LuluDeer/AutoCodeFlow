@@ -15,14 +15,14 @@
 
 ## 本次交接（2026-12-17 · v2.6.0 平台发布 + desktop-v1.12.4 安装包发布收口）
 
-- **v2.6.0 平台发布**。合并 PR #231（Release Please 2.6.0 + py-libs 0.3.5）→ release.yml run `49882991754` success；已核 npm `@autocodeflow/sdk` / `@autocodeflow/cli` / `autocodeflow-mcp-server` 2.6.0 与 PyPI `autoflow-sdk` 2.6.0 均 HTTP 200；GitHub Release `v2.6.0` 为 prerelease，待后续转正（`/releases/latest` 仍走桌面线）。
+- **v2.6.0 平台发布**。合并 PR #231（Release Please 2.6.0 + py-libs 0.3.5）→ release.yml run `49882991754` success；已核 npm `@autocodeflow/sdk` / `@autocodeflow/cli` / `autocodeflow-mcp-server` 2.6.0 与 PyPI `autoflow-sdk` 2.6.0 均 HTTP 200；GitHub Release `v2.6.0` 为 prerelease=true（与 v2.4.0 / v2.5.0 既有惯例一致）。
 - **desktop-v1.12.4 三平台出包（run `49900175487` success）**。Release `desktop-v1.12.4`（draft=false / prerelease=false）资产齐全：arm64 dmg 227.2 MiB、x64 dmg 231.3 MiB、Setup exe 429.4 MiB、AppImage 256.3 MiB、deb 204.5 MiB、三个 `latest*.yml` 与 `SHA256SUMS-*.txt`；`/releases/latest` 已指向 `desktop-v1.12.4`。
 - **Windows uv 漏带（`50ed9c289`）**。根因：Git Bash 无 `unzip`；release-desktop 的 Build installer 默认 shell 是 pwsh7，子进程继承的 `PSModulePath` 把 PS7 模块排前，`powershell.exe` 5.1 的 `Expand-Archive` 加载 PS7 版 `Microsoft.PowerShell.Archive` → 调 3 参 `ExtractToDirectory` 抛 `MethodCountCouldNotFindBest`，但退出码仍为 0 → 脚本误判 `EXTRACTED=1` 且 0 文件落地。`bundle-executor.sh` 改为依次尝试 bsdtar → pwsh7 → 7z → powershell .NET ZipFile → unzip，全失败时打印目录清单。
 - **macOS 体积硬闸恒红（`780f9766f`）**。`THRESHOLDS_MIB['.dmg']=120` 的 117.8 MiB 基线来自未带随包 playwright/uv 的本地 dmg，不是发布产物；发布态 `ACF_BUNDLE_PLAYWRIGHT=1` 必含约 171.5 MiB 的 chromium_headless_shell，任何发布包都越界。按真实发布产物校准为 240 MiB（desktop-v1.12.3 x64 236.2 / arm64 232.2 MiB；v1.12.4 实测 231.3 / 227.2 MiB），同步 README「安装包体积闸」与 release-desktop.yml 注释，脚本 `--selftest` 15/15 通过。**playwright 按需下载（desktop-package-slimming.md §3 路径 B / T3b）落地后必须把阈值收紧到 ~131 MiB 口径**。
 - **macOS runner 容量排队（非代码）**。run `49900175487` 首次 macOS job 排队 ~15 分钟未分配到 hosted runner 被 cancelled（annotation：`The job was not acquired by Runner of type hosted even after multiple attempts` + `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`）；对单 job 重跑后拿到 runner 并成功。
 - **Vite 安全升级（PR #240，merge `932734497`）**。dependabot `packages/docs-site/package-lock.json` vite 8.3.4 → 8.4.4（一并升 rolldown 1.2.14 → 1.5.1）；`docs-site-build`、`lockfile-integrity (packages/docs-site)`、admin-web 4 shard 全绿。5 个红 job（admin-api-test 1–4、api-types-drift）全在 `Initialize containers` 拉 `postgres:16-alpine@sha256:0cefaabd…` 时被 Docker Hub 限流（`toomanyrequests: too many failed login attempts for username or IP address`），重跑 3 次仍红，属外部基础设施；以 admin 合并。Dependabot alert #171（GHSA-p4f5-76q4-ffq7，critical）已 `state=fixed`。
 - **CI 偶发测试修复（已并入 main）**。`agent-grants-page.test.tsx` 翻页前等 `findByText('bash')` 渲染；`workbench-employee-desk.test.tsx` 丢弃草稿两处改为 `waitFor` 等 chip 消失且输入框为空（此前 4 shard 全绿的验证见 PR #240 重跑）。
-- **遗留**。① Docker Hub 匿名拉取限流仍在：develop/main 的 container 依赖 job（admin-api-test / api-types-drift / docker-multiarch-build 等）在恢复前会红，属基础设施，恢复后重跑即可；② PR #230（acf-cli minimatch 11.0.8 → 11.0.13）未合并；③ v2.6.0 release 需人工取消 prerelease 标记。
+- **遗留**。① Docker Hub 匿名拉取限流仍在：develop/main 的 container 依赖 job（admin-api-test / api-types-drift / docker-multiarch-build 等）在恢复前会红，属基础设施，恢复后重跑即可；② PR #230（acf-cli minimatch 11.0.8 → 11.0.13）未合并。
 
 ## 本次交接（2026-12-16 · nightly schedule 红灯收口：迁移演练 revert-all 超时）
 
