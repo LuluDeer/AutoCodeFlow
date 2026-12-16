@@ -6,8 +6,9 @@
  * 断言「发了什么请求」和「读模型确实重拉过」。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { orchestrationApi } from '../api';
+import InterventionActions from '../components/InterventionActions';
 import OrchestrationGraphDetailPage from '../OrchestrationGraphDetailPage';
 import { httpError, nodeRun, renderAt, resetApiMock, run, runRow, T } from './helpers';
 
@@ -97,7 +98,7 @@ describe('P4-C 人工干预：状态→动作矩阵', () => {
     const [resumeNodeRunId, resumeAction, resumePayload] = vi.mocked(orchestrationApi.nodeAction).mock.calls[0];
     expect(resumeNodeRunId).toBe(T.nr1);
     expect(resumeAction).toBe('resume');
-    expect(resumePayload).toMatchObject({ reason: '暂停已解除，继续执行' });
+    expect(resumePayload).toMatchObject({ runId: T.r1, reason: '暂停已解除，继续执行' });
     expect(resumePayload.expectedFencingToken).toBeUndefined();
     expect(typeof resumePayload.idempotencyKey).toBe('string');
     expect(orchestrationApi.resumeRun).not.toHaveBeenCalled();
@@ -109,6 +110,7 @@ describe('P4-C 人工干预：状态→动作矩阵', () => {
     await waitFor(() => expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(2));
     expect(vi.mocked(orchestrationApi.nodeAction).mock.calls[1][1]).toBe('cancel');
     expect(vi.mocked(orchestrationApi.nodeAction).mock.calls[1][2]).toMatchObject({
+      runId: T.r1,
       reason: '不再需要这个节点',
     });
   });
@@ -205,6 +207,7 @@ describe('P4-C 人工干预：二次确认与请求体', () => {
     expect(nodeRunId).toBe(T.nr1);
     expect(action).toBe('retry');
     expect(payload).toMatchObject({
+      runId: T.r1,
       reason: '节点超时，人工重试',
       expectedFencingToken: '42',
     });
@@ -237,7 +240,7 @@ describe('P4-C 人工干预：二次确认与请求体', () => {
     const [nodeRunId, action, payload] = vi.mocked(orchestrationApi.nodeAction).mock.calls[0];
     expect(nodeRunId).toBe(T.nr1);
     expect(action).toBe('pause');
-    expect(payload).toMatchObject({ reason: '值班要求暂停' });
+    expect(payload).toMatchObject({ runId: T.r1, reason: '值班要求暂停' });
     // R14：不再打 run 级端点——那会把整 run 的在途节点全部置 blocked，误伤兄弟节点。
     expect(orchestrationApi.pauseRun).not.toHaveBeenCalled();
   });
@@ -260,6 +263,7 @@ describe('P4-C 人工干预：二次确认与请求体', () => {
     await waitFor(() => expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(1));
     expect(vi.mocked(orchestrationApi.nodeAction).mock.calls[0][1]).toBe('reassign');
     expect(vi.mocked(orchestrationApi.nodeAction).mock.calls[0][2]).toMatchObject({
+      runId: T.r1,
       reason: '原员工休假',
       toEmployeeId: T.e1,
     });
@@ -322,12 +326,13 @@ describe('P4-C 人工干预：失败语义', () => {
     const banner = await screen.findByTestId('orch-action-error');
     expect(banner.getAttribute('role')).toBe('alert');
     expect(banner.textContent).toContain('无权执行该干预（403）');
+    expect(screen.queryByTestId('orch-intervention-dialog')).toBeNull();
     expect(vi.mocked(orchestrationApi.getRun).mock.calls.length).toBe(runCalls);
     expect(actionIds()).toContain('orch-act-retry');
     expect(screen.getByTestId('orch-node-drawer')).toBeTruthy();
   });
 
-  it('409 → 顶部错误条说明状态冲突，不重拉、不假装成功', async () => {
+  it('409 → 在确认框内说明冲突并聚焦，不重拉、不假装成功', async () => {
     mockNodeState('failed');
     await openDrawer();
     vi.mocked(orchestrationApi.nodeAction).mockRejectedValue({ __status: 409 });
@@ -337,8 +342,15 @@ describe('P4-C 人工干预：失败语义', () => {
     await fillReason('并发接管');
     fireEvent.click(confirmButton());
 
-    const banner = await screen.findByTestId('orch-action-error');
+    const dialog = screen.getByTestId('orch-intervention-dialog');
+    const banner = await within(dialog).findByRole('alert');
+    expect(banner).toBe(screen.getByTestId('orch-intervention-error'));
+    expect(banner.tabIndex).toBe(-1);
     expect(banner.textContent).toContain('该干预与当前状态冲突（409）');
+    expect(document.activeElement).toBe(banner);
+    expect(screen.queryByTestId('orch-action-error')).toBeNull();
+    expect((screen.getByTestId('orch-intervention-reason') as HTMLTextAreaElement).value).toBe('并发接管');
+    expect(confirmButton().disabled).toBe(false);
     expect(vi.mocked(orchestrationApi.getRun).mock.calls.length).toBe(runCalls);
     expect(actionIds()).toContain('orch-act-takeover');
   });
@@ -351,8 +363,90 @@ describe('P4-C 人工干预：失败语义', () => {
     await fillReason('冲突演示');
     fireEvent.click(confirmButton());
 
-    const banner = await screen.findByTestId('orch-action-error');
+    const banner = await within(screen.getByTestId('orch-intervention-dialog')).findByRole('alert');
     expect(banner.textContent).toContain('节点租约已被他人占用');
+  });
+
+  it('改派遇到租约冲突保留原输入；改正 token 后同键重提，成功才清理并重拉', async () => {
+    mockNodeState('failed');
+    await openDrawer();
+    const post = vi.mocked(orchestrationApi.nodeAction);
+    post.mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'RESOURCE_LEASE_FENCED' } } });
+    fireEvent.click(await screen.findByTestId('orch-act-reassign'));
+    await fillReason('  原员工休假  ');
+    const target = screen.getByTestId('orch-intervention-target') as HTMLInputElement;
+    const token = screen.getByTestId('orch-intervention-token') as HTMLInputElement;
+    fireEvent.change(target, { target: { value: ` ${T.e1} ` } });
+    fireEvent.change(token, { target: { value: ' 41 ' } });
+    const reads = [orchestrationApi.getGraph, orchestrationApi.getRun, orchestrationApi.getTrace];
+    const before = reads.map((read) => vi.mocked(read).mock.calls.length);
+    fireEvent.click(confirmButton());
+
+    const alert = await screen.findByTestId('orch-intervention-error');
+    expect(alert.textContent).toContain('资源租约已失效');
+    expect(document.activeElement).toBe(alert);
+    expect((screen.getByTestId('orch-intervention-reason') as HTMLTextAreaElement).value).toBe('  原员工休假  ');
+    expect(target.value).toBe(` ${T.e1} `);
+    expect(token.value).toBe(' 41 ');
+    expect(post).toHaveBeenCalledTimes(1);
+    reads.forEach((read, i) => expect(read).toHaveBeenCalledTimes(before[i]));
+    const first = post.mock.calls[0][2];
+    expect(first).toEqual({
+      runId: T.r1, reason: '原员工休假', toEmployeeId: T.e1,
+      expectedFencingToken: '41', idempotencyKey: expect.any(String),
+    });
+    fireEvent.change(token, { target: { value: '42' } });
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(screen.queryByTestId('orch-intervention-dialog')).toBeNull());
+    expect(post).toHaveBeenNthCalledWith(2, T.nr1, 'reassign', { ...first, expectedFencingToken: '42' });
+    await waitFor(() => reads.forEach((read, i) => expect(read).toHaveBeenCalledTimes(before[i] + 1)));
+    fireEvent.click(await screen.findByTestId('orch-act-reassign'));
+    expect(screen.queryByTestId('orch-intervention-error')).toBeNull();
+    for (const field of ['reason', 'token', 'target']) {
+      expect((screen.getByTestId(`orch-intervention-${field}`) as HTMLInputElement).value).toBe('');
+    }
+  });
+
+  it.each([
+    ['网络中断', new Error('Network Error')],
+    ['请求超时', { __status: 408 }],
+    ['限流', { __status: 429 }],
+    ['服务不可用', { response: { status: 503 } }],
+  ] as const)('%s：不自动重放；手动重试用原键，明确重复冲突也不算成功，关闭重开才换键', async (_, err) => {
+    const onRefetch = vi.fn();
+    const onError = vi.fn();
+    render(<InterventionActions run={nodeRun('failed')} onRefetch={onRefetch} onError={onError} />);
+    const post = vi.mocked(orchestrationApi.nodeAction);
+    post.mockRejectedValueOnce(err).mockRejectedValueOnce({
+      __status: 409, errorCode: 'ORCH_INTERVENTION_ALREADY_RESOLVED',
+    });
+    const trigger = screen.getByTestId('orch-act-retry');
+    trigger.focus();
+    fireEvent.click(trigger);
+    await fillReason('仅重试当前节点');
+    fireEvent.click(confirmButton());
+    const alert = await screen.findByTestId('orch-intervention-error');
+    expect(alert.textContent).toContain(err instanceof Error ? '网络连接失败' : '人工干预失败');
+    expect(document.activeElement).toBe(alert);
+    expect(post).toHaveBeenCalledTimes(1);
+    fireEvent.click(confirmButton());
+    const conflict = await screen.findByTestId('orch-intervention-error');
+    expect(conflict.textContent).toContain('人工干预已处理');
+    expect(document.activeElement).toBe(conflict);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+    expect(onRefetch).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('orch-intervention-dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    expect(screen.queryByTestId('orch-intervention-error')).toBeNull();
+    expect(confirmButton().disabled).toBe(true);
+    await fillReason('仅重试当前节点');
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(onRefetch).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[2][2].idempotencyKey).not.toBe(post.mock.calls[0][2].idempotencyKey);
   });
 
   it('错误条可关闭，关闭后页面回到干净只读视图', async () => {
@@ -368,19 +462,52 @@ describe('P4-C 人工干预：失败语义', () => {
     expect(screen.getByTestId('orch-node-drawer')).toBeTruthy();
   });
 
-  it('在途时确认按钮与动作按钮都禁用，重复点击只发一次请求', async () => {
+  it('同一拍重复确认只发一次，在途时不能关闭，确认和动作按钮都禁用', async () => {
     mockNodeState('failed');
     await openDrawer();
     vi.mocked(orchestrationApi.nodeAction).mockReturnValue(new Promise(() => undefined));
 
     fireEvent.click(await screen.findByTestId('orch-act-retry'));
     await fillReason('慢请求');
-    fireEvent.click(confirmButton());
+    const confirm = confirmButton();
+    confirm.focus();
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
 
-    await waitFor(() => expect(confirmButton().disabled).toBe(true));
+    await waitFor(() => expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(1));
+    expect(confirmButton().disabled).toBe(true);
+    expect((screen.getByTestId('orch-act-retry') as HTMLButtonElement).disabled).toBe(true);
+    const dialog = screen.getByTestId('orch-intervention-dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
     fireEvent.click(confirmButton());
     expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(1);
+    for (const button of within(dialog).getAllByRole('button')) fireEvent.click(button);
     fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByTestId('orch-intervention-dialog')).toBe(dialog);
     expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['成功', '拒绝'])('实例 attempt 已切换时，旧提交的迟到%s不影响新确认', async (result) => {
+    const props = { onRefetch: vi.fn(), onError: vi.fn() };
+    const first = nodeRun('failed');
+    const { rerender } = render(<InterventionActions run={first} {...props} />);
+    let finish!: () => void;
+    vi.mocked(orchestrationApi.nodeAction).mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = () => result === '成功' ? resolve(undefined) : reject({ __status: 403 });
+    }));
+    fireEvent.click(screen.getByTestId('orch-act-retry'));
+    await fillReason('旧实例');
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(1));
+    rerender(<InterventionActions run={{ ...first, attempt: 2 }} {...props} />);
+    expect(screen.queryByTestId('orch-intervention-dialog')).toBeNull();
+    fireEvent.click(screen.getByTestId('orch-act-retry'));
+    await fillReason('新实例');
+    await act(async () => finish());
+    expect(props.onRefetch).not.toHaveBeenCalled();
+    expect(props.onError).not.toHaveBeenCalled();
+    expect((screen.getByTestId('orch-intervention-reason') as HTMLTextAreaElement).value).toBe('新实例');
   });
 });

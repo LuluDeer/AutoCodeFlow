@@ -7,7 +7,7 @@
 #   1. 根 .env 填好 FRP_SERVER_ADDR / FRP_SERVER_PORT / FRP_TOKEN / FRP_DOMAIN
 #      （FRP_REMOTE_PORT 仅 tcp 形态需要；vhost 形态用 FRP_DOMAIN 路由）
 #   2. VPS frps 的 allow_ports 包含 FRP_REMOTE_PORT
-#   3. VPS nginx 已按 deploy/frp/vps-nginx.conf 配好域名反代与证书
+#   3. VPS nginx 已按 deploy/frp/vps-site.conf 配好域名反代与证书
 #
 # 启用：
 #   docker compose -p acf --env-file .env \

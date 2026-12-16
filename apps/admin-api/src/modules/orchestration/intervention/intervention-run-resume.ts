@@ -2,7 +2,7 @@ import type { DataSource, EntityManager } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import type { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import type { OrchLeasePort } from "../dispatch/employee-lease-budget.port";
 import { rowsOf } from "../join/orchestration-shared.util";
 import type {
   InterventionActor,
@@ -47,7 +47,7 @@ export interface RunResumeRequest {
 export interface InterventionRunResumeDeps {
   dataSource: DataSource;
   support: InterventionSupport;
-  leases: EmployeeLeaseService;
+  leases: OrchLeasePort;
   loadRun(runId: string): Promise<RunRow>;
   loadBinding(nodeId: string): Promise<BindingRow | null>;
   rotateLease(

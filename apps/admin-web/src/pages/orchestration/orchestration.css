@@ -85,6 +85,18 @@
   font-size: var(--acf-font-xs);
 }
 
+.acf-orch-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-3);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .acf-orch-panel__hint {
   margin-top: var(--acf-space-3);
   color: var(--acf-color-text-tertiary);
@@ -379,6 +391,22 @@ html[data-theme='dark'] .acf-orch-node--employee,
   font-size: var(--acf-font-xs);
 }
 
+.acf-orch-dialog .acf-orch-field__error[role='alert'] {
+  padding: var(--acf-space-3);
+  border: 1px solid var(--acf-color-danger-border);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+  font-size: var(--acf-font-sm);
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-dialog .acf-orch-field__error:focus-visible {
+  outline: 2px solid var(--acf-color-danger);
+  /* 告警紧贴可滚动的对话框正文，外扩的焦点环会被 overflow 裁掉三边。 */
+  outline-offset: -2px;
+}
+
 .acf-orch-textarea {
   padding: var(--acf-space-2) var(--acf-space-3);
   border: 1px solid var(--acf-color-border-strong);
@@ -453,8 +481,16 @@ html[data-theme='dark'] .acf-orch-node--employee,
 }
 .acf-input:focus-visible { outline: 2px solid var(--acf-color-primary); outline-offset: 1px; }
 
+.acf-orch-table-scroll {
+  overflow-x: auto;
+}
+.acf-orch-table-scroll:focus-visible {
+  outline: 2px solid var(--acf-color-primary);
+  outline-offset: 2px;
+}
 .acf-orch-table {
   width: 100%;
+  min-width: 560px;
   border-collapse: collapse;
   font-size: var(--acf-font-sm);
 }
@@ -467,7 +503,9 @@ html[data-theme='dark'] .acf-orch-node--employee,
   overflow-wrap: anywhere;
 }
 .acf-orch-table th { color: var(--acf-color-text-secondary); font-weight: var(--acf-fw-semibold); }
-.acf-orch-table tbody tr:hover { background: var(--acf-color-surface-raised); }
+.acf-orch-table tbody tr { cursor: pointer; }
+.acf-orch-table tbody tr:hover,
+.acf-orch-table tbody tr:focus-within { background: var(--acf-color-surface-raised); }
 
 .acf-orch-tag {
   display: inline-flex;
@@ -540,6 +578,8 @@ html[data-theme='dark'] .acf-orch-node--employee,
 /* P1.5 §6.3：浮层内的按钮在窄屏（触屏）上必须有 ≥44px 热区。.acf-btn 的
  * 内边距只撑到 ~32px；这里只抬浮层内部，页面级按钮的既有密度不动。 */
 @media (max-width: 768px) {
+  .acf-orch-pagination .acf-btn,
+  .acf-orch-run-node .acf-btn,
   .acf-orch-drawer .acf-btn,
   .acf-orch-dialog .acf-btn {
     min-height: var(--acf-touch-target, 44px);

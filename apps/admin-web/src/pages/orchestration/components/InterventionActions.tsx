@@ -4,20 +4,20 @@
  *
  * 三条硬约束（对应任务书的验收口径）：
  *  · 不做乐观成功：成功 = 服务端 2xx，之后由页面重拉图/节点/run/trace；
- *  · 失败保留旧数据：组件不写任何本地读模型副本，只把错误交回页面顶部错误条，
- *    403/409 原样上抛（不吞、不降级成成功提示）；
- *  · 重复提交防护：在途时 busy=true，确认与动作按钮同时禁用，幂等键复用，
- *    服务端据此返回原干预行而不是第二行副作用。
+ *  · 失败保留旧数据：冲突和临时失败在确认框内提示，明确拒绝交回页面错误条；
+ *  · 重复提交防护：同步锁拦住同一拍的重复确认，重试沿用本次确认的幂等键。
  */
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import type { NodeRun } from '../api';
 import { getOrchestrationApi, httpStatus, resolveErrorText, useT } from '../view';
 import {
   actionsForState,
-  buildInterventionPayload,
-  isEscalationDisposition,
+  buildNodeInterventionPayload,
+  ESCALATION_ACTIONS,
+  ESCALATION_STATE,
   isReassign,
+  keepInterventionOpen,
   newIdempotencyKey,
 } from '../intervention';
 import type { InterventionAction } from '../intervention';
@@ -25,9 +25,11 @@ import { ModalDialog } from './Ui';
 
 interface InterventionActionsProps {
   run: NodeRun;
+  /** 抽屉按所属运行收窄动作，独立入口默认按节点状态计算。 */
+  actions?: readonly InterventionAction[];
   /** 成功后的读模型重拉（图 + run + trace）；由页面提供。 */
   onRefetch: () => void;
-  /** 失败时把文案交给页面顶部错误条；旧数据保持不变。 */
+  /** 明确拒绝时把文案交给页面顶部错误条；旧数据保持不变。 */
   onError: (message: string) => void;
 }
 
@@ -86,17 +88,48 @@ function escalationEffectText(action: InterventionAction, t: TFunction): string 
   }
 }
 
-export default function InterventionActions({ run, onRefetch, onError }: InterventionActionsProps) {
+function interventionErrorText(err: unknown, t: TFunction): string {
+  const status = httpStatus(err);
+  const statusMessage =
+    status === 403
+      ? t('orch.intervention.error.forbidden')
+      : status === 409
+        ? t('orch.intervention.error.conflict')
+        : status === undefined || status === 0
+          ? t('http.error.network')
+          : undefined;
+  return resolveErrorText(err, { statusMessage, fallback: t('orch.intervention.error.fallback') });
+}
+
+export default function InterventionActions(props: InterventionActionsProps) {
+  // 重拉后尝试序号、节点状态或所属运行允许的动作改变，旧确认框随之失效。
+  const { runId, id, attempt, state } = props.run;
+  const key = `${runId}:${id}:${attempt}:${state}:${props.actions?.join(',')}`;
+  return <InterventionPanel key={key} {...props} />;
+}
+
+function InterventionPanel({ run, actions = actionsForState(run.state), onRefetch, onError }: InterventionActionsProps) {
   const t = useT();
-  const actions = actionsForState(run.state);
   const [pending, setPending] = useState<InterventionAction | null>(null);
   const [reason, setReason] = useState('');
   const [token, setToken] = useState('');
   const [target, setTarget] = useState('');
   const [idemKey, setIdemKey] = useState('');
   const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<{ error: unknown } | null>(null);
+  const inFlight = useRef(false);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
 
-  if (actions.length === 0) {
+  // 离开当前实例后，旧请求不能再提交、刷新新页面或把错误报给新实例。
+  useLayoutEffect(() => () => { inFlight.current = false; }, []);
+  useLayoutEffect(() => {
+    // 禁用已聚焦的确认按钮可能让焦点落到 BODY，先移到只读的理由栏。
+    if (busy) reasonRef.current?.focus();
+    else if (failure) errorRef.current?.focus();
+  }, [busy, failure]);
+
+  if (actions.length === 0 || !run.runId?.trim()) {
     return (
       <p className="acf-orch-intervention__readonly" data-testid="orch-intervention-readonly">
         {t('orch.intervention.readonly')}
@@ -105,72 +138,71 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
   }
 
   const open = (action: InterventionAction) => {
+    if (pending !== null || inFlight.current) return;
     setPending(action);
-    setReason('');
-    setToken('');
-    setTarget('');
     setIdemKey(newIdempotencyKey());
   };
 
   const close = () => {
+    if (inFlight.current) return;
     setPending(null);
     setReason('');
     setToken('');
     setTarget('');
     setIdemKey('');
+    setFailure(null);
   };
 
-  const submit = async () => {
-    if (pending === null || busy) return;
-    const payload = buildInterventionPayload({
-      reason,
-      idempotencyKey: idemKey,
-      expectedFencingToken: token,
-      toEmployeeId: target,
-    });
-    setBusy(true);
-    try {
-      const api = await getOrchestrationApi();
-      // R14：pause 也走节点级端点，精确只暂停抽屉里这个节点（run 级 pause
-      // 会把整 run 在途节点全部置 blocked，从单节点抽屉点它会误伤兄弟节点）。
-      // P4-E：escalated 节点走**升级处置**端点（租约口径不同，见 ../intervention）。
-      if (isEscalationDisposition(run.state, pending)) {
-        await api.disposeEscalation(run.id, pending, payload);
-      } else {
-        await api.nodeAction(run.id, pending, payload);
-      }
-      setBusy(false);
-      close();
-      onRefetch();
-    } catch (err: unknown) {
-      setBusy(false);
-      close();
-      const status = httpStatus(err);
-      const statusMessage =
-        status === 403
-          ? t('orch.intervention.error.forbidden')
-          : status === 409
-            ? t('orch.intervention.error.conflict')
-            : undefined;
-      onError(
-        resolveErrorText(err, {
-          statusMessage,
-          fallback: t('orch.intervention.error.fallback'),
-        }),
-      );
-    }
-  };
-
-  const escalation = pending !== null && isEscalationDisposition(run.state, pending);
+  const escalation = run.state === ESCALATION_STATE
+    ? ESCALATION_ACTIONS.find((action) => action === pending)
+    : undefined;
   const needsTarget = pending !== null && isReassign(pending);
-  // 升级处置**不要求**旧 holder 的 token（那是升级场景里没人能知道的东西）；
-  // 服务端只在调用方主动填了 token 时才强校验，所以这里对 escalated 隐藏该输入。
+  // 升级时值班人拿不到旧 holder 的 token，不要求填写，也不发送该字段。
   const needsToken = pending !== null && pending !== 'pause' && !escalation;
   const canSubmit =
     pending !== null &&
     reason.trim().length > 0 &&
     (!needsTarget || target.trim().length > 0) &&
     !busy;
+
+  const submit = async () => {
+    if (pending === null || !canSubmit || inFlight.current) return;
+    const payload = buildNodeInterventionPayload(run.runId, {
+      reason,
+      idempotencyKey: idemKey,
+      expectedFencingToken: needsToken ? token : undefined,
+      toEmployeeId: needsTarget ? target : undefined,
+    });
+    inFlight.current = true;
+    setBusy(true);
+    setFailure(null);
+    let rejected: { error: unknown } | null = null;
+    try {
+      const api = await getOrchestrationApi();
+      if (!inFlight.current) return;
+      // R14：pause 也走节点级端点，精确只暂停抽屉里这个节点（run 级 pause
+      // 会把整 run 在途节点全部置 blocked，从单节点抽屉点它会误伤兄弟节点）。
+      // P4-E：escalated 节点走**升级处置**端点（租约口径不同，见 ../intervention）。
+      if (escalation) {
+        await api.disposeEscalation(run.id, escalation, payload);
+      } else {
+        await api.nodeAction(run.id, pending, payload);
+      }
+    } catch (error: unknown) {
+      rejected = { error };
+    }
+    if (!inFlight.current) return;
+    inFlight.current = false;
+    setBusy(false);
+    if (rejected && keepInterventionOpen(httpStatus(rejected.error))) {
+      // 不触发页面 onError：顶部错误条会抢走模态框焦点。保留原错以便切语言时重译。
+      setFailure(rejected);
+      return;
+    }
+    close();
+    if (rejected) onError(interventionErrorText(rejected.error, t));
+    else onRefetch();
+  };
 
   return (
     <div
@@ -209,16 +241,29 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
       >
         {pending !== null ? (
           <>
+            {failure ? (
+              <div
+                ref={errorRef}
+                role="alert"
+                tabIndex={-1}
+                className="acf-orch-field__error"
+                data-testid="orch-intervention-error"
+              >
+                {interventionErrorText(failure.error, t)}
+              </div>
+            ) : null}
             <p className="acf-orch-field__hint" data-testid="orch-intervention-effect">
               {escalation ? escalationEffectText(pending, t) : effectText(pending, t)}
             </p>
             <div className="acf-orch-field">
               <label htmlFor="orch-intervention-reason">{t('orch.intervention.reason.label')}</label>
               <textarea
+                ref={reasonRef}
                 id="orch-intervention-reason"
                 className="acf-orch-textarea"
                 data-testid="orch-intervention-reason"
                 rows={3}
+                readOnly={busy}
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
                 placeholder={t('orch.intervention.reason.placeholder')}
@@ -236,6 +281,7 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
                   id="orch-intervention-token"
                   className="acf-input"
                   data-testid="orch-intervention-token"
+                  readOnly={busy}
                   value={token}
                   onChange={(event) => setToken(event.target.value)}
                 />
@@ -249,6 +295,7 @@ export default function InterventionActions({ run, onRefetch, onError }: Interve
                   id="orch-intervention-target"
                   className="acf-input"
                   data-testid="orch-intervention-target"
+                  readOnly={busy}
                   value={target}
                   onChange={(event) => setTarget(event.target.value)}
                 />

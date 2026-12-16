@@ -151,7 +151,7 @@ export class AppDeploymentReleaseView {
       status: v.status,
       deployedAt: v.createdAt,
       createdAt: v.createdAt,
-      executorAddress: null,
+      executorAddress: null as string | null,
       deployCount: deployCount.get(v.version) ?? 1,
       // QA1: buildSnapshot stores the raw application env — mask the env
       // key (shallow clone) so the version read surface cannot serve the

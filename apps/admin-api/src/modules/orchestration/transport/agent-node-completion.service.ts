@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable, Logger, Optional } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { DataSource } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import {
+  ORCH_BUDGET_PORT,
+  ORCH_LEASE_PORT,
+  type OrchBudgetPort,
+  type OrchLeasePort,
+} from "../dispatch/employee-lease-budget.port";
 import { WAITING_FOR_APPROVAL_PREFIX } from "../../agent/runtime/agent-approval-waiting";
 import { rowsOf } from "../join/orchestration-shared.util";
 import { writeGraphEndIfComplete } from "../trace-writer.util";
@@ -134,7 +138,7 @@ const SELECT_SESSION_SQL = `
  * ## 赢家判据（并发只允许一次赢）
  * 一个事务内：`SELECT … FOR UPDATE` 锁 node_run → 条件写 `state NOT IN (终态)`。
  * 命中 0 行 ⇒ 让位：**不写 span、不动预算、不放租约**。预算与租约都在事务
- * **之后**由赢家执行一次——`EmployeeBudgetService.release` 不接受外部事务，
+ * **之后**由赢家执行一次——预算端口 `release` 不接受外部事务，
  * 而把它塞进事务会让「预算已被 sweep 释放」把整笔终态写回滚（节点永久 running，
  * 比少记一次结算更糟）。
  */
@@ -144,8 +148,10 @@ export class AgentNodeCompletionService {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly budget: EmployeeBudgetService,
-    private readonly leases: EmployeeLeaseService,
+    @Inject(ORCH_BUDGET_PORT)
+    private readonly budget: OrchBudgetPort,
+    @Inject(ORCH_LEASE_PORT)
+    private readonly leases: OrchLeasePort,
     // 定价来源：ConfigService（全局 ConfigModule 读 env/配置文件）；未注入
     // （单测直接构造）时退回缺省系数，绝不直读 process.env（ARCH-27）。
     @Optional() private readonly config?: ConfigService,
@@ -272,7 +278,7 @@ export class AgentNodeCompletionService {
             conclusion: conclusion ?? session.summary ?? null,
             sessionId,
             threadId: agentRun.threadId,
-            totalSteps: null,
+            totalSteps: null as number | null,
           }
         : null;
     const nodeResult =
@@ -698,7 +704,11 @@ export class AgentNodeCompletionService {
       }
       if (nodeRun.state !== "running") {
         // 已终态 / blocked（人工暂停）/ escalated：一格不动，也不抢检查点序号。
-        return { won: false as const, nodeState: nodeRun.state, seq: null };
+        return {
+          won: false as const,
+          nodeState: nodeRun.state,
+          seq: null as number | null,
+        };
       }
       const seq = Number(nodeRun.checkpointSeq ?? 0) + 1;
       const advanced = rowsOf<{ checkpointSeq: number | string }>(

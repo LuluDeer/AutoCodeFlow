@@ -54,8 +54,14 @@ import {
   type OrchestrationBrainDecisionPort,
 } from "../src/modules/orchestration/join/dto/join.dto";
 import { MergeDecisionTransportAdapter } from "../src/modules/orchestration/transport/merge-decision-transport.adapter";
-import type { OrchestrationNodeRoute } from "../src/modules/orchestration/transport/script-sop-transport.adapter";
-import type { OrchestrationDispatchAgentNodeInput } from "../src/modules/orchestration/dispatch/orchestration-dispatch.port";
+import {
+  type Fixture,
+  type SeedOptions,
+  portInput,
+  routeOf,
+  seedMergeNode,
+  twoSuccess,
+} from "./orchestration-merge-node.helper";
 
 /** 本机 PG 的口令/主机：优先 process.env，其次仓库根 `.env`。 */
 function envFileValue(key: string): string | undefined {
@@ -195,227 +201,8 @@ async function q<T = Record<string, unknown>>(
   return (rows as T[]) ?? [];
 }
 
-interface Fixture {
-  graphId: string;
-  nodeId: string;
-  runId: string;
-  nodeRunId: string;
-  agentRunId: string;
-  workItemId: string;
-  traceId: string;
-  allocationId: string;
-  leaseId: string;
-  fencingToken: number;
-}
-
-interface BranchSeed {
-  nodeRunId: string;
-  state: string;
-  result?: Record<string, unknown> | null;
-  /** 分支自己的 `budget_allocation_id`（短路取消按 forkBudgetRu 退回该分配）。 */
-  allocationId?: string | null;
-  /** 分支是否持有 `node:<nodeRunId>` 租约（短路取消按 holderRunId 释放）。 */
-  holdLease?: boolean;
-  /** 分支 `sla_at`：`escalated`/`blocked` 按 DDL 必填（`chk_orch_node_run_sla`）。 */
-  slaAt?: Date | null;
-}
-
-interface SeedOptions {
-  /** `orchestration_node.join_policy`；null = 未声明（brain）。 */
-  joinPolicy?: string | null;
-  /** fork 子分支（`input_snapshot.forkParentNodeRunId` 指向本节点）。 */
-  branches?: BranchSeed[];
-  /** `node_run.assigned_employee_id`（真实 brain adapter 的员工上下文来源）。 */
-  assignedEmployeeId?: string | null;
-  nodeRunState?: string;
-  /** `node_run.started_at`（默认 now()）。 */
-  startedAt?: Date;
-  /** `node_run.sla_at`（start 按 node.sla_ms 写下；null = 未配 SLA）。 */
-  slaAt?: Date | null;
-}
-
-/**
- * 一个 running 的 merge 节点实例：图 + merge 节点(+ 分支节点) + run +
- * node_run + agent_run + 预算分配 + 节点租约，外加可选的 fork 子分支行。
- *
- * 刻意**不走** `NodeRuntimeService.start`：本套件验的是「节点已经 running 之后」
- * 的裁决与终态回放（start 的门禁另有 real-pg 套件）。
- */
-async function seed(options: SeedOptions = {}): Promise<Fixture> {
-  const graphId = randomUUID();
-  const nodeId = randomUUID();
-  const runId = randomUUID();
-  const nodeRunId = randomUUID();
-  const agentRunId = randomUUID();
-  const workItemId = randomUUID();
-  const traceId = randomUUID();
-  const allocationId = randomUUID();
-
-  await q(
-    `INSERT INTO "orchestration_graph"
-       ("id","name","version","owner_employee_id","spec","status","dedupe_key")
-     VALUES ($1,$2,1,$3,'{"nodes":1}'::jsonb,'active',$4)`,
-    [graphId, `t3-graph-${RUN}`, randomUUID(), `t3-graph:${graphId}`],
-  );
-  await q(
-    `INSERT INTO "orchestration_node"
-       ("id","graph_id","node_key","node_type","config","max_attempts","join_policy")
-     VALUES ($1,$2,$3,'merge_decision',$4::jsonb,1,$5)`,
-    [
-      nodeId,
-      graphId,
-      `merge-${RUN}-${nodeId.slice(0, 4)}`,
-      JSON.stringify({}),
-      options.joinPolicy ?? null,
-    ],
-  );
-  await q(
-    `INSERT INTO "orchestration_run"
-       ("id","graph_id","graph_version","root_work_item_id","trace_id","state","idempotency_key")
-     VALUES ($1,$2,1,$3,$4,'running',$5)`,
-    [runId, graphId, workItemId, traceId, `t3-run:${runId}`],
-  );
-  await q(
-    `INSERT INTO "budget_allocation"
-       ("id","scope","scope_id","period","amount_ru","reserved","settled")
-     VALUES ($1,'employee',$2, tstzrange(now() - interval '1 hour', now() + interval '1 day'),
-             10.0000, 4.0000, 0.0000)`,
-    [allocationId, randomUUID()],
-  );
-  await q(
-    `INSERT INTO "orchestration_node_run"
-       ("id","run_id","node_id","state","attempt","join_policy","input_snapshot",
-        "checkpoint_seq","budget_allocation_id","owner_user_id","dedupe_key",
-        "started_at","assigned_employee_id","sla_at")
-     VALUES ($1,$2,$3,$4,1,$5,$6::jsonb,0,$7,$8,$9,$10::timestamptz,$11,$12::timestamptz)`,
-    [
-      nodeRunId,
-      runId,
-      nodeId,
-      options.nodeRunState ?? "running",
-      options.joinPolicy ?? null,
-      JSON.stringify({ policyVersion: "pv-e2e" }),
-      allocationId,
-      null,
-      `${runId}:${nodeId}`,
-      (options.startedAt ?? new Date()).toISOString(),
-      options.assignedEmployeeId ?? null,
-      options.slaAt ? options.slaAt.toISOString() : null,
-    ],
-  );
-  await q(
-    `INSERT INTO "agent_run"
-       ("id","node_run_id","work_item_id","employee_id","attempt","state",
-        "idempotency_key","input_snapshot")
-     VALUES ($1,$2,$3,$4,1,'running',$5,$6::jsonb)`,
-    [
-      agentRunId,
-      nodeRunId,
-      workItemId,
-      randomUUID(),
-      `t3-agent-run:${agentRunId}`,
-      JSON.stringify({}),
-    ],
-  );
-
-  // 分支：每个分支一个独立节点 + 一条 fork 子 node_run。
-  for (const [index, branch] of (options.branches ?? []).entries()) {
-    const branchNodeId = randomUUID();
-    await q(
-      `INSERT INTO "orchestration_node"
-         ("id","graph_id","node_key","node_type","config","max_attempts")
-       VALUES ($1,$2,$3,'agent_run','{}'::jsonb,1)`,
-      [
-        branchNodeId,
-        graphId,
-        `branch-${index}-${RUN}-${branchNodeId.slice(0, 4)}`,
-      ],
-    );
-    await q(
-      `INSERT INTO "orchestration_node_run"
-         ("id","run_id","node_id","state","attempt","input_snapshot","result",
-          "checkpoint_seq","budget_allocation_id","dedupe_key","started_at",
-          "finished_at","sla_at")
-       VALUES ($1,$2,$3,$4,1,$5::jsonb,$6::jsonb,0,$7,$8, now(), now(),
-               $9::timestamptz)`,
-      [
-        branch.nodeRunId,
-        runId,
-        branchNodeId,
-        branch.state,
-        JSON.stringify({
-          forkParentNodeRunId: nodeRunId,
-          forkBudgetRu: "1.0000",
-        }),
-        branch.result === undefined || branch.result === null
-          ? null
-          : JSON.stringify(branch.result),
-        branch.allocationId ?? null,
-        `${runId}:branch:${branchNodeId}`,
-        branch.slaAt ? branch.slaAt.toISOString() : null,
-      ],
-    );
-    if (branch.holdLease) {
-      // holderRunId = 分支自己的 node_run：短路取消按 holderRunId 查租约并释放。
-      await leases.acquire(
-        `node:${branch.nodeRunId}`,
-        branch.nodeRunId,
-        300,
-        "exclusive",
-      );
-    }
-  }
-
-  const lease = await leases.acquire(
-    `node:${nodeRunId}`,
-    nodeRunId,
-    300,
-    "exclusive",
-  );
-  return {
-    graphId,
-    nodeId,
-    runId,
-    nodeRunId,
-    agentRunId,
-    workItemId,
-    traceId,
-    allocationId,
-    leaseId: lease.id,
-    fencingToken: Number(lease.fencingToken),
-  };
-}
-
-function routeOf(joinPolicy: string | null): OrchestrationNodeRoute {
-  return {
-    nodeType: "merge_decision",
-    config: {},
-    nodeKey: `merge-${joinPolicy ?? "brain"}`,
-  };
-}
-
-/** dispatch worker 交给端口的入参（与 `buildDispatchAgentNodeInput` 同形）。 */
-function portInput(
-  f: Fixture,
-  overrides: Partial<OrchestrationDispatchAgentNodeInput> = {},
-): OrchestrationDispatchAgentNodeInput {
-  return {
-    nodeRunId: f.nodeRunId,
-    runId: f.runId,
-    nodeId: f.nodeId,
-    attempt: 1,
-    agentRunId: f.agentRunId,
-    workItemId: f.workItemId,
-    employeeId: randomUUID(),
-    cloneId: null,
-    ownerUserId: null,
-    budgetAllocationId: f.allocationId,
-    traceId: f.traceId,
-    inputSnapshot: { policyVersion: "pv-e2e" },
-    lease: { leaseId: f.leaseId, fencingToken: f.fencingToken },
-    correlationId: null,
-    ...overrides,
-  };
+function seed(options: SeedOptions) {
+  return seedMergeNode(db, leases, RUN, options);
 }
 
 /** 生产构造参数表的同一份装配（module 接线属 lead 集成边界）。 */
@@ -547,15 +334,16 @@ async function spanKinds(f: Fixture): Promise<string[]> {
   return rows.map((row) => row.kind);
 }
 
-/**
- * 两条都成功、都带产出的 fork 分支。**每次调用新建 id**：node_run 主键全局唯一，
- * 跨用例共享同一组 id 会撞 pkey。
- */
-function twoSuccess(): BranchSeed[] {
-  return [
-    { nodeRunId: randomUUID(), state: "succeeded", result: { answer: "A" } },
-    { nodeRunId: randomUUID(), state: "succeeded", result: { answer: "B" } },
-  ];
+async function runOutcome(f: Fixture) {
+  const [row] = await q(
+    `SELECT r."state", r."finished_at", (
+        SELECT count(*)::int FROM "orchestration_trace_span" s
+         WHERE s."run_id" = r."id" AND s."kind" = 'graph.end'
+      ) AS "ends"
+      FROM "orchestration_run" r WHERE r."id" = $1`,
+    [f.runId],
+  );
+  return row;
 }
 
 // ── 1. all 策略：真 PG 约束下的成功/失败/未齐备 ───────────────────────────
@@ -564,6 +352,7 @@ describe("T3 · all 策略", () => {
   it("全部分支成功 ⇒ 节点 succeeded、merge decided 过 CHECK、node_done + span、预算结算、租约释放", async () => {
     const branches = twoSuccess();
     const f = await seed({ joinPolicy: "all", branches });
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 4, settled: 0 });
     await adapterWith(null).dispatchMergeDecisionNode(
       portInput(f),
       routeOf("all"),
@@ -602,8 +391,8 @@ describe("T3 · all 策略", () => {
     expect(await spanKinds(f)).toEqual(
       expect.arrayContaining(["join", "node.end"]),
     );
-    // 预算：reserved 全额结算（无 forkBudgetRu ⇒ 取 allocation 的 reserved）
-    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 0, settled: 4 });
+    // 此 merge 节点没有会话用量，归还整笔预留。
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 0, settled: 0 });
     // 终态后租约被释放（真 resource_lease 行消失）
     expect(await leaseCount(f.nodeRunId)).toBe(0);
   }, 180_000);
@@ -744,7 +533,67 @@ describe("T3 · any 策略", () => {
     expect((await nodeRunRow(f.nodeRunId)).state).toBe("succeeded");
     const merges = await mergeRows(f.nodeRunId);
     expect(merges[0]).toMatchObject({ status: "decided", chosen: winner });
+    expect(await runOutcome(f)).toEqual({
+      state: "succeeded",
+      finished_at: expect.any(Date),
+      ends: 1,
+    });
   }, 180_000);
+
+  it.each([
+    ["仅供该裁决的入边", "succeeded"],
+    ["还有其他消费者", "failed"],
+    ["属于独立分支", "failed"],
+  ])(
+    "any 成功，失败节点%s ⇒ run 为 %s",
+    async (scenario, expected) => {
+      const winner = randomUUID();
+      const loser = randomUUID();
+      const f = await seed({
+        joinPolicy: "any",
+        branches: [
+          { nodeRunId: winner, state: "succeeded" },
+          { nodeRunId: loser, state: "failed" },
+        ],
+      });
+      if (scenario === "仅供该裁决的入边") {
+        // 用真实入边替代 fork 快照，触发 merge 的入边汇总路径。
+        await q(
+          `WITH predecessors AS (
+           UPDATE "orchestration_node_run" SET "input_snapshot" = '{}'::jsonb
+            WHERE "id" IN ($1, $2) RETURNING "node_id"
+         ) INSERT INTO "orchestration_edge" ("graph_id", "from_node_id", "to_node_id")
+           SELECT $3, "node_id", $4 FROM predecessors`,
+          [winner, loser, f.graphId, f.nodeId],
+        );
+      } else if (scenario === "还有其他消费者") {
+        await q(
+          `INSERT INTO "orchestration_edge" ("graph_id", "from_node_id", "to_node_id")
+           SELECT $1, n."node_id", other."node_id"
+             FROM "orchestration_node_run" n, "orchestration_node_run" other
+            WHERE n."id" = $2 AND other."id" = $3`,
+          [f.graphId, loser, winner],
+        );
+      } else {
+        await q(
+          `UPDATE "orchestration_node_run" SET "input_snapshot" = '{}'::jsonb WHERE "id" = $1`,
+          [loser],
+        );
+      }
+      await adapterWith(null).dispatchMergeDecisionNode(
+        portInput(f),
+        routeOf("any"),
+      );
+      expect((await nodeRunRow(f.nodeRunId)).state).toBe("succeeded");
+      expect((await mergeRows(f.nodeRunId))[0]?.chosen).toBe(winner);
+      expect(await runOutcome(f)).toEqual({
+        state: expected,
+        finished_at: expect.any(Date),
+        ends: 1,
+      });
+    },
+    180_000,
+  );
 });
 
 // ── 3. brain 策略：fail-closed 与端口结论 ──────────────────────────────────
@@ -854,18 +703,27 @@ describe("T3 · brain 策略", () => {
 // ── 4. 幂等与 fencing ─────────────────────────────────────────────────────
 
 describe("T3 · 幂等与失败面", () => {
-  it("重复 dispatch ⇒ merge_decision 仍 1 行、只有 1 个 node_done、只结算一次", async () => {
+  it("重复 dispatch ⇒ merge_decision 仍 1 行、只有 1 个 node_done，预算与 run 终态稳定", async () => {
     const branches = twoSuccess();
     const f = await seed({ joinPolicy: "all", branches });
     const adapter = adapterWith(null);
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 4, settled: 0 });
     await adapter.dispatchMergeDecisionNode(portInput(f), routeOf("all"));
+    const closed = await runOutcome(f);
+    expect(closed).toEqual({
+      state: "succeeded",
+      finished_at: expect.any(Date),
+      ends: 1,
+    });
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 0, settled: 0 });
     await adapter.dispatchMergeDecisionNode(portInput(f), routeOf("all"));
     await adapter.dispatchMergeDecisionNode(portInput(f), routeOf("all"));
 
     expect(await mergeRows(f.nodeRunId)).toHaveLength(1);
     const cps = await checkpoints(f.nodeRunId);
     expect(cps.map((cp) => cp.kind)).toEqual(["node_done"]);
-    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 0, settled: 4 });
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 0, settled: 0 });
+    expect(await runOutcome(f)).toEqual(closed);
     // 唯一索引 uq_merge_node_run 由 PG 兜底：count 语句本身就是断言
     const [count] = await q<{ n: number }>(
       `SELECT count(*)::int AS "n" FROM "merge_decision" WHERE "node_run_id" = $1`,
@@ -951,6 +809,7 @@ describe("T3 · 在途分支短路取消", () => {
       ],
     });
     // 取消前：分支确实占着租约与预留（否则后面的断言是空转）
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 4, settled: 0 });
     expect(await leaseCount(loser)).toBe(1);
     expect(await budgetOf(loserAllocation)).toEqual({
       reserved: 1,
@@ -964,6 +823,11 @@ describe("T3 · 在途分支短路取消", () => {
 
     // 裁决面照旧成立
     expect((await nodeRunRow(f.nodeRunId)).state).toBe("succeeded");
+    expect(await runOutcome(f)).toEqual({
+      state: "succeeded",
+      finished_at: expect.any(Date),
+      ends: 1,
+    });
     const merges = await mergeRows(f.nodeRunId);
     expect(merges[0]).toMatchObject({ status: "decided", chosen: winner });
 
@@ -980,8 +844,8 @@ describe("T3 · 在途分支短路取消", () => {
     // 租约：分支与 merge 节点的租约行都消失
     expect(await leaseCount(loser)).toBe(0);
     expect(await leaseCount(f.nodeRunId)).toBe(0);
-    // merge 节点自己的预留照旧满额结算
-    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 0, settled: 4 });
+    // merge 自身无会话用量，预留也全额归还。
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 0, settled: 0 });
   }, 180_000);
 
   it("all 某分支已失败 ⇒ 立即 failed 短路，其余 running 分支 cancelled 且预算/租约归还", async () => {
@@ -1011,6 +875,11 @@ describe("T3 · 在途分支短路取消", () => {
 
     // 短路：不等其余分支跑完就判死（chosen=none 过 CHECK）
     expect((await nodeRunRow(f.nodeRunId)).state).toBe("failed");
+    expect(await runOutcome(f)).toEqual({
+      state: "failed",
+      finished_at: expect.any(Date),
+      ends: 1,
+    });
     const merges = await mergeRows(f.nodeRunId);
     expect(merges).toHaveLength(1);
     expect(merges[0]).toMatchObject({ status: "decided", chosen: "none" });
@@ -1052,6 +921,11 @@ describe("T3 · 在途分支短路取消", () => {
     expect((await nodeRunRow(f.nodeRunId)).state).toBe("succeeded");
     // 人工态一格不动：state 仍是 escalated（sla_at 仍在），预算与租约都没被释放
     expect(await branchState(escalatedBranch)).toBe("escalated");
+    expect(await runOutcome(f)).toEqual({
+      state: "running",
+      finished_at: null,
+      ends: 0,
+    });
     expect(await branchEndReason(escalatedBranch)).toBeNull();
     expect(await budgetOf(escalatedAllocation)).toEqual({
       reserved: 1,

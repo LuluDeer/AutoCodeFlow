@@ -1,6 +1,6 @@
-# 数字员工 P4 任务书：编排上图（契约草案）
+# 数字员工 P4 任务书：编排上图（已交付切片存档）
 
-> 状态：契约草案（2026-12-14）· 来源：组织模型 §11 P4
+> 状态：P4-A/B/C 已交付；P4-D 真传输 T1/T2 已交付、T3 的 SLA 部分交付；工具级 `before_tool`/`after_tool` 检查点与 T4 真栈验收待做（2026-12-16 核实）· 来源：组织模型 §11 P4
 > 受众：实现 agent / 复核 agent · 上游：[组织模型 v1](digital-employee-org-model-v1.md) §7 / §8 / §9 / §10 / §11 P4 · 验收口径见 §5（不许越级上报）
 
 ## 0. 命题与边界
@@ -447,4 +447,4 @@ CREATE INDEX IF NOT EXISTS "idx_trace_correlation" ON "orchestration_trace_span"
 | 现有 resume 是会话级，事件重放按 `agent_events.seq`，不等于图检查点 | `agent.controller.ts:753-757`、`agent-session.service.ts:996-1001`、`agent-event-stream.service.ts:779-818` |
 | 当前最大迁移号 240，P4 从 243 起 | `...240-AddWorkItemBudgetReservation.ts`（`apps/admin-api/src/migrations/...` 省略写法） |
 
-> 交接：本任务书为契约草案；ADR-049~053 Accepted 后再派 P4-A/B/C/D。文档校验结果见我发给 lead 的交接消息；README 索引由 lead 挂载。
+> 交接：本任务书原以「契约草案」冻结；ADR-049~053 已 Accepted 并落地实现（见各 ADR 文末「实施核实注记」，2026-12-16）。交付切片以 [transport-tasks](employee-orchestration-transport-tasks.md) 与 atlas `modules/orchestration.md` 为准；待做项见 §6 残余与待拍板问题。

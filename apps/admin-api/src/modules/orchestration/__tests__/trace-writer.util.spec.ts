@@ -4,6 +4,10 @@ import {
   writeGraphEndIfComplete,
   writeTraceSpan,
 } from "../trace-writer.util";
+import {
+  getRuntimeCountersSnapshot,
+  resetRuntimeMetrics,
+} from "../../metrics/runtime-metrics-entry";
 
 /**
  * trace 写面单测（验收第 2 级：内存替身）。
@@ -16,19 +20,31 @@ const RUN = "11111111-1111-4111-8111-111111111111";
 const RUN_B = "99999999-9999-4999-8999-999999999999";
 const NODE_RUN = "22222222-2222-4222-8222-222222222222";
 
-function makeManager(rows: unknown[] = []) {
+function makeManager(rows: unknown[] = [], state = "running") {
   const calls: Array<{ sql: string; params?: unknown[] }> = [];
   return {
     calls,
     manager: {
       async query(sql: string, params?: unknown[]) {
         calls.push({ sql, params });
+        if (sql.includes("FOR NO KEY UPDATE")) return [{ state }];
+        if (sql.includes('SELECT e."condition"')) return [];
+        if (sql.includes('UPDATE "orchestration_run"')) {
+          if (params?.[2] !== state) return [];
+          state = String(params[1]);
+          return [[{ id: RUN }], 1];
+        }
         return rows;
       },
     },
     inserts() {
       return calls.filter((call) =>
         call.sql.includes('INSERT INTO "orchestration_trace_span"'),
+      );
+    },
+    updates() {
+      return calls.filter((call) =>
+        call.sql.includes('UPDATE "orchestration_run"'),
       );
     },
   };
@@ -138,6 +154,8 @@ describe("writeTraceSpan", () => {
 });
 
 describe("writeGraphEndIfComplete", () => {
+  beforeEach(resetRuntimeMetrics);
+
   it("run 没有任何 node_run：零写入", async () => {
     const h = makeManager([]);
     const written = await writeGraphEndIfComplete(h.manager, {
@@ -146,17 +164,22 @@ describe("writeGraphEndIfComplete", () => {
     });
     expect(written).toBe(false);
     expect(h.inserts()).toHaveLength(0);
+    expect(h.updates()).toHaveLength(0);
   });
 
-  it("仍有非终态 node_run：零写入", async () => {
-    const h = makeManager([{ state: "succeeded" }, { state: "running" }]);
-    const written = await writeGraphEndIfComplete(h.manager, {
-      traceId: "trace-1",
-      runId: RUN,
-    });
-    expect(written).toBe(false);
-    expect(h.inserts()).toHaveLength(0);
-  });
+  it.each(["created", "queued", "running", "blocked", "escalated"])(
+    "仍有 %s 节点：零写入",
+    async (state) => {
+      const h = makeManager([{ state: "succeeded" }, { state }]);
+      const written = await writeGraphEndIfComplete(h.manager, {
+        traceId: "trace-1",
+        runId: RUN,
+      });
+      expect(written).toBe(false);
+      expect(h.inserts()).toHaveLength(0);
+      expect(h.updates()).toHaveLength(0);
+    },
+  );
 
   it("全部终态：写一行 graph.end，payload 只记计数与状态集合", async () => {
     const h = makeManager([
@@ -169,6 +192,7 @@ describe("writeGraphEndIfComplete", () => {
       runId: RUN,
     });
     expect(written).toBe(true);
+    expect(h.updates()[0].params).toEqual([RUN, "cancelled", "running", null]);
     const inserts = h.inserts();
     expect(inserts).toHaveLength(1);
     expect(inserts[0].params?.[15]).toBe("graph.end");
@@ -178,13 +202,52 @@ describe("writeGraphEndIfComplete", () => {
     });
   });
 
-  it("blocked / escalated 也算终态（fail-closed 升级后 run 应能收束）", async () => {
-    const h = makeManager([{ state: "blocked" }, { state: "escalated" }]);
+  it.each([
+    ["created", "succeeded", "succeeded"],
+    ["running", "failed", "failed"],
+    ["blocked", "taken_over", "failed"],
+    ["paused", "cancelled", "cancelled"],
+  ])(
+    "%s 收束于 %s：重复调用只写一次 %s 并计一次",
+    async (initial, state, status) => {
+      const h = makeManager([{ state }], initial);
+      const input = { traceId: "trace-1", runId: RUN };
+      expect(await writeGraphEndIfComplete(h.manager, input)).toBe(true);
+      expect(await writeGraphEndIfComplete(h.manager, input)).toBe(true);
+      expect(h.updates()).toHaveLength(1);
+      expect(h.updates()[0].params).toEqual([RUN, status, initial, null]);
+      const counts = getRuntimeCountersSnapshot().get(
+        "autoflow_orchestration_run_terminal_total",
+      );
+      expect(counts).toEqual(new Map([[JSON.stringify({ status }), 1]]));
+    },
+  );
+
+  it("整 run 已显式取消：只补 span，原状态及计数由取消事务负责", async () => {
+    const h = makeManager([{ state: "succeeded" }], "cancelled");
     expect(
       await writeGraphEndIfComplete(h.manager, {
         traceId: "trace-1",
         runId: RUN,
       }),
     ).toBe(true);
+    expect(h.updates()).toHaveLength(0);
+    expect(h.inserts()).toHaveLength(1);
+    expect(getRuntimeCountersSnapshot().size).toBe(0);
+  });
+
+  it("已有历史 graph.end 的活跃 run：沿用结束时间，不重复埋点或生成 span", async () => {
+    const h = makeManager([{ state: "succeeded" }]);
+    const historicalFinishedAt = "2026-10-01 10:15:00.000123+00";
+    const input = { traceId: "trace-1", runId: RUN, historicalFinishedAt };
+    expect(await writeGraphEndIfComplete(h.manager, input)).toBe(true);
+    expect(h.updates()[0].params).toEqual([
+      RUN,
+      "succeeded",
+      "running",
+      historicalFinishedAt,
+    ]);
+    expect(h.inserts()).toHaveLength(0);
+    expect(getRuntimeCountersSnapshot().size).toBe(0);
   });
 });

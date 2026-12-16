@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'dotenv';
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test';
-import { startR10Stack } from './r10-stack.helper';
+import { startR16Stack } from './r16-stack.helper';
 import {
   type Evidence,
   type Json,
@@ -45,8 +45,8 @@ import {
  *     必须是「已入队」而不是「未知状态」（R12 gap：RunStateLabel 缺 queued）。
  *     pause 已释放租约，所以 resume 不需要用户知道 fencing token（不填 token 直接 200）。
  *  4. C（无租约 running）走同一条纯点击 pause→resume 闭环（不填 token）。
- *  5. B 点「重试」用旧令牌造 409 → 顶部错误条在抽屉打开时即可 dismiss（R12 层叠缺陷 3 的回归；
- *     CSS 已给 .acf-orch-banner z=1100 > 抽屉遮罩 1000，这里用 elementFromPoint 实测命中测试）。
+ *  5. B 点「重试」用旧令牌造 409 → 原确认框保留输入并聚焦错误；实测确认框遮罩高于抽屉、
+ *     「返回」按钮中心可命中，点后只关确认框，B 状态、租约与干预记录不变。
  *  6. 收尾用真 API 验证 run 级 pause：暂停全部在途节点并返回 pausedNodeRunIds。
  *
  * 反假绿：ACF_R13_FALSE_GREEN=tautology 把「resume 后 node_run=queued 且 run=running」改成恒真
@@ -54,7 +54,7 @@ import {
  *
  * 无 page.route / 无 mock；证据与截图写 ACF_R13_RESUME_RUN_DIR（默认 /tmp/acf-browser-r14-resume）。
  */
-type Stack = Awaited<ReturnType<typeof startR10Stack>>;
+type Stack = Awaited<ReturnType<typeof startR16Stack>>;
 
 const RUN_DIR = process.env.ACF_R13_RESUME_RUN_DIR ?? '/tmp/acf-browser-r14-resume';
 /** 反假绿：tautology 模式把「resume 后 state=queued」断言写成恒真，并由 fail-closed 守卫强制转红。 */
@@ -117,7 +117,7 @@ async function apiCall<T = Json>(
   };
 }
 
-/** 直连真 PG（PG 连接参数取 apps/admin-api/.env，库名由 startR10Stack 的随机库给出）。 */
+/** 直连真 PG（环境变量优先，库名由 startR16Stack 的随机库给出）。 */
 async function dbQuery<T extends Json = Json>(sql: string, params: unknown[] = []): Promise<T[]> {
   const source = existsSync(databaseEnvPath) ? parse(readFileSync(databaseEnvPath)) : {};
   const client = new Client({
@@ -224,7 +224,7 @@ test.beforeAll(async () => {
       chosenApiPort = process.env.ACF_R13_API_PORT ?? String(await freePort());
       chosenWebPort = process.env.ACF_R13_WEB_PORT ?? String(await freePort());
       try {
-        stack = await startR10Stack({ apiPort: chosenApiPort, webPort: chosenWebPort });
+        stack = await startR16Stack({ apiPort: chosenApiPort, webPort: chosenWebPort, runDir: RUN_DIR });
         lastError = undefined;
         break;
       } catch (error) {
@@ -238,16 +238,6 @@ test.beforeAll(async () => {
     writeJsonHelper(RUN_DIR, 'stack-error.json', { at: new Date().toISOString(), error: bootError });
     throw error;
   }
-  writeJsonHelper(RUN_DIR, 'stack.json', {
-    at: new Date().toISOString(),
-    apiUrl: stack.apiUrl,
-    webUrl: stack.webUrl,
-    database: stack.database,
-    apiPort: chosenApiPort,
-    webPort: chosenWebPort,
-    admin: 'admin',
-    note: '独立随机库(真 PostgreSQL) + docker Redis + 真 admin-api dist + vite preview 生产包 + Playwright Chromium；端口动态取 OS 临时端口',
-  });
 });
 
 test.afterAll(async () => {
@@ -270,7 +260,7 @@ test.afterAll(async () => {
   });
 });
 
-test('R13-1 真浏览器 pause→resume 闭环：跑通 blocked→queued、intervention 两条、错误条可 dismiss', async ({
+test('R13-1 真浏览器 pause→resume 闭环：跑通 blocked→queued、intervention 两条、409 原框报错且可返回抽屉', async ({
   page,
   request,
 }, testInfo) => {
@@ -826,8 +816,8 @@ test('R13-1 真浏览器 pause→resume 闭环：跑通 blocked→queued、inter
       });
     await shotHelper(RUN_DIR, page, ev, 'r14-06-c-tokenless-resume-queued');
 
-    // ── 9. B（failed）点重试用旧 token 造 409 → 抽屉打开时错误条可 dismiss ──
-    mark('phase 9: retry 409 + banner dismiss with drawer open');
+    // ── 9. B（failed）用旧 token 重试 → 409 留在原确认框，「返回」只关确认框 ──
+    mark('phase 9: retry 409 + inline alert + back to the open drawer');
     noteClick(ev, 'press Escape 关抽屉（切到 B 节点）');
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0, { timeout: 5_000 });
@@ -840,19 +830,38 @@ test('R13-1 真浏览器 pause→resume 闭环：跑通 blocked→queued、inter
       JSON.stringify(failedActionIds) === JSON.stringify(['orch-act-retry', 'orch-act-reassign', 'orch-act-takeover', 'orch-act-resume']),
       { failedActionIds });
 
-    const beforeRetryRows = await dbQuery<Json>('SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [bNodeRunId]);
-    const beforeRetryInt = await dbCount('SELECT COUNT(*)::int AS "n" FROM "orchestration_intervention" WHERE "node_run_id" = $1::uuid', [bNodeRunId]);
+    const readRetryFacts = () => dbQuery<Json>(
+      `SELECT n."state", n."attempt", r."state" AS "runState", l."id" AS "leaseId", l."fencing_token" AS "fencingToken",
+              (SELECT COUNT(*)::int FROM "orchestration_intervention" WHERE "node_run_id" = n."id") AS "interventions"
+         FROM "orchestration_node_run" n JOIN "orchestration_run" r ON r."id" = n."run_id"
+         LEFT JOIN "resource_lease" l ON l."resource_key" = $2 WHERE n."id" = $1::uuid`,
+      [bNodeRunId, `node:${bNodeRunId}`],
+    );
+    const beforeRetry = await readRetryFacts();
+    expect(beforeRetry).toMatchObject([{ state: 'failed', attempt: 1, runState: 'running', interventions: 0 }]);
+    expect(Number(beforeRetry[0].fencingToken)).toBe(bToken);
 
     noteClick(ev, 'click orch-act-retry（旧 token）');
     await drawer.getByTestId('orch-act-retry').click();
     await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await expect(dialog).toHaveRole('dialog');
+    await expect(dialog).toHaveAttribute('aria-modal', 'true');
+    const originalDialog = await dialog.elementHandle();
+    const retryReason = 'R13 验收：旧 fencing token 重试（应 409）';
+    const staleToken = String(bToken + 777);
+    const reasonField = dialog.getByTestId('orch-intervention-reason');
+    const tokenField = dialog.getByTestId('orch-intervention-token');
     noteClick(ev, 'fill orch-intervention-reason + orch-intervention-token（stale）');
-    await page.getByTestId('orch-intervention-reason').fill('R13 验收：旧 fencing token 重试（应 409）');
-    await page.getByTestId('orch-intervention-token').fill(String(bToken + 777));
-    const retryPromise = waitPost(page, `/api/orchestration/nodes/${bNodeRunId}/retry`);
+    await reasonField.fill(retryReason);
+    await tokenField.fill(staleToken);
     noteClick(ev, 'click 确认执行（retry 旧 token）');
-    await dialog.getByRole('button', { name: '确认执行' }).click();
-    const retry409 = await retryPromise;
+    const [retry409] = await Promise.all([
+      waitPost(page, `/api/orchestration/nodes/${bNodeRunId}/retry`),
+      dialog.getByRole('button', { name: '确认执行' }).click(),
+    ]);
+    expect(retry409.request().postDataJSON()).toEqual({
+      runId, reason: retryReason, expectedFencingToken: staleToken, idempotencyKey: expect.stringMatching(/\S/),
+    });
     const retry409Json = await retry409.json().catch(() => ({} as Json));
     const retry409Code = retry409Json?.errorCode ?? retry409Json?.data?.errorCode;
     noteApi(ev, 'POST /api/orchestration/nodes/:nodeRunId/retry（stale token）', retry409);
@@ -861,64 +870,63 @@ test('R13-1 真浏览器 pause→resume 闭环：跑通 blocked→queued、inter
         status: retry409.status(), errorCode: retry409Code, retryPosts,
       });
 
-    await expect(errBanner).toBeVisible({ timeout: 10_000 });
-    const bannerText = await errBanner.textContent();
-    record(ev, '409 后顶部错误条可见（role=alert），且抽屉保持打开',
-      (await errBanner.getAttribute('role')) === 'alert' && (await drawer.isVisible()), {
-        bannerText, role: await errBanner.getAttribute('role'), drawerVisible: await drawer.isVisible(),
+    const inlineError = dialog.getByTestId('orch-intervention-error');
+    await expect(inlineError).toBeVisible({ timeout: 10_000 });
+    await expect(inlineError).toHaveRole('alert');
+    await expect(inlineError).toHaveAttribute('tabindex', '-1');
+    await expect(inlineError).toContainText('资源租约已失效');
+    await expect(inlineError).toBeFocused();
+    await expect(errBanner).toHaveCount(0);
+    await expect(drawer).toBeVisible();
+    await expect(reasonField).toHaveValue(retryReason);
+    await expect(tokenField).toHaveValue(staleToken);
+    await expect(reasonField).toBeEditable();
+    await expect(tokenField).toBeEditable();
+    record(ev, '409 后原确认框保留理由和 token，自动聚焦框内 alert，不显示顶部错误条',
+      await dialog.evaluate((current, original) => current === original, originalDialog), {
+        role: await inlineError.getAttribute('role'), tabIndex: await inlineError.getAttribute('tabindex'),
+        error: await inlineError.textContent(), focused: await inlineError.evaluate((el) => document.activeElement === el),
+        reason: await reasonField.inputValue(), token: await tokenField.inputValue(), bannerCount: await errBanner.count(),
       });
 
-    // 层叠实测：错误条 computed z-index > 抽屉遮罩，且 dismiss 中心点的命中测试落在按钮自身上。
-    const layering = await page.evaluate(() => {
-      const banner = document.querySelector('[data-testid="orch-action-error"]');
-      const dismiss = document.querySelector('[data-testid="orch-action-error-dismiss"]');
-      const scrim = document.querySelector('.acf-orch-overlay--drawer');
-      const bannerZ = banner ? window.getComputedStyle(banner).zIndex : '';
-      const scrimZ = scrim ? window.getComputedStyle(scrim).zIndex : '';
-      let hit = null as null | { self: boolean; target: string };
-      if (dismiss) {
-        const rect = dismiss.getBoundingClientRect();
-        const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        hit = {
-          self: top === dismiss || (!!top && dismiss.contains(top)),
-          target: top ? (top.getAttribute('data-testid') ?? top.tagName) : 'none',
-        };
-      }
-      return { bannerZ, scrimZ, hit };
+    const backButton = dialog.getByRole('button', { name: '返回', exact: true });
+    await expect(backButton).toBeVisible();
+    const layering = await backButton.evaluate((button) => {
+      const overlay = button.closest('.acf-orch-overlay');
+      const drawerPanel = document.querySelector('[data-testid="orch-node-drawer"]');
+      const scrim = drawerPanel?.closest('.acf-orch-overlay--drawer');
+      if (!overlay || !drawerPanel || !scrim) throw new Error('缺少确认框或抽屉遮罩');
+      const hitCenter = (el: Element) => {
+        const rect = el.getBoundingClientRect();
+        return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      };
+      const hit = hitCenter(button);
+      return {
+        dialogZ: getComputedStyle(overlay).zIndex, drawerZ: getComputedStyle(scrim).zIndex,
+        coversDrawer: overlay.contains(hitCenter(drawerPanel)),
+        hit: { self: button.contains(hit), target: hit?.tagName ?? 'none' },
+      };
     });
-    record(ev, '回归层叠：错误条 z-index 高于抽屉遮罩，dismiss 命中测试落在按钮自身',
-      Number(layering.bannerZ) > Number(layering.scrimZ) && layering.hit?.self === true, layering);
+    record(ev, '回归层叠：确认框遮罩高于并覆盖抽屉，「返回」按钮中心命中自身',
+      Number(layering.dialogZ) > Number(layering.drawerZ) && layering.coversDrawer && layering.hit.self, layering);
+    const afterRetry = await readRetryFacts();
+    expect(afterRetry).toEqual(beforeRetry);
+    await shotHelper(RUN_DIR, page, ev, 'r14-07-retry-409-dialog-drawer-open');
 
-    const afterRetryRows = await dbQuery<Json>('SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [bNodeRunId]);
-    const afterRetryInt = await dbCount('SELECT COUNT(*)::int AS "n" FROM "orchestration_intervention" WHERE "node_run_id" = $1::uuid', [bNodeRunId]);
-    record(ev, '409 不乐观改状态：B 仍 failed/attempt 1，干预行不增',
-      afterRetryRows[0]?.state === 'failed' && Number(afterRetryRows[0]?.attempt) === 1
-        && afterRetryInt === beforeRetryInt && afterRetryInt === 0,
-      { before: beforeRetryRows[0], after: afterRetryRows[0], interventionBefore: beforeRetryInt, interventionAfter: afterRetryInt });
-    await shotHelper(RUN_DIR, page, ev, 'r14-07-retry-409-banner-drawer-open');
-
-    // 核心回归：抽屉**不关**，直接点错误条的关闭。
-    noteClick(ev, 'click orch-action-error-dismiss（抽屉打开中）');
-    let dismissed = false;
-    try {
-      await page.getByTestId('orch-action-error-dismiss').click({ timeout: 10_000 });
-      dismissed = true;
-    } catch {
-      dismissed = false;
-    }
-    record(ev, '回归：抽屉打开时错误条 dismiss 可点（不再被 drawer overlay 拦截）', dismissed, {
-      drawerVisible: await drawer.isVisible(),
-      bannerCount: await errBanner.count(),
-    });
+    noteClick(ev, 'click 返回（抽屉打开中）');
+    await backButton.click({ timeout: 10_000 });
+    await expect(dialog).toHaveCount(0, { timeout: 10_000 });
     await expect(errBanner).toHaveCount(0, { timeout: 10_000 });
-    record(ev, '错误条关闭后抽屉仍打开、B 仍显示失败/attempt 1',
-      (await drawer.isVisible())
-        && (await drawer.getByTestId('orch-node-run-state').first().textContent()) === '失败'
-        && ((await drawer.locator('.acf-orch-run-item__attempt').first().textContent()) ?? '').includes('1'), {
-        drawerVisible: await drawer.isVisible(),
-        stateText: await drawer.getByTestId('orch-node-run-state').first().textContent(),
-      });
-    await shotHelper(RUN_DIR, page, ev, 'r14-08-banner-dismissed-drawer-open');
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByTestId('orch-node-id')).toHaveText(nodeIds[1]);
+    await expect(drawer.getByTestId('orch-node-run-state')).toHaveText('失败');
+    await expect(drawer.locator('.acf-orch-run-item__attempt')).toHaveText('尝试序号 1');
+    const afterBack = await readRetryFacts();
+    ev.dbAssertions.push({ at: new Date().toISOString(), name: 'B 重试前、409 后和返回后', beforeRetry, afterRetry, afterBack });
+    expect(afterBack).toEqual(beforeRetry);
+    record(ev, '「返回」只关确认框，未重复提交；B 抽屉仍为失败/尝试序号 1，PG 状态、租约和干预记录未变',
+      retryPosts === 1, { retryPosts, drawerVisible: await drawer.isVisible(), beforeRetry, afterRetry, afterBack });
+    await shotHelper(RUN_DIR, page, ev, 'r14-08-dialog-closed-drawer-open');
 
     // ── 10. 真 API 验证 run 级 pause：暂停全部在途节点并返回 pausedNodeRunIds ─
     mark('phase 10: run-level pause (API) pauses all live nodes');
@@ -953,8 +961,9 @@ test('R13-1 真浏览器 pause→resume 闭环：跑通 blocked→queued、inter
     // ── 11. 收尾：证据 + gaps ─────────────────────────────────────────────
     ev.gaps.push('真栈为独立随机库 + docker Redis + dist/main + vite preview + Playwright Chromium；无 page.route / 无 mock；端口为 OS 临时端口。');
     ev.gaps.push('非根 node_run 无创建 API：B（failed 靶子）与 C（无租约 running 靶子）的 node_run 行直连真 PG 插入；B 的 claim/start/complete、A/C 的 pause/resume、B 的 retry、run 级 pause 全部走真 API + 真浏览器点击。C 的 running 态由插入给定（无真实执行进程、无租约）。');
-    ev.gaps.push('R14 已修并在此回归：节点级 pause（POST /orchestration/nodes/:nodeRunId/pause）只把抽屉里这个节点置 blocked，A(running)+C(running) 并存时 A=blocked 且 C 仍 running；pause 释放节点租约，resume 不再要求用户填 fencing token（不填 token 直接 200）；effect 文案=「暂停该节点并释放其租约…」。UI 的 pause 已不再调用 run 级端点（实测 runPausePosts=0）。run 级 pause 的「全部在途节点 + pausedNodeRunIds」语义由 phase 10 的真 API 断言覆盖（UI 已无入口调用它）。');
-    ev.gaps.push('Only Chromium (Desktop Chrome 1440x900)，无 Firefox/WebKit；本切片只验证 orchestration 干预 pause→resume 与错误条层叠，不回归其它页面。');
+    ev.gaps.push('R14 已修并在此回归：节点级 pause（POST /orchestration/nodes/:nodeRunId/pause）只把抽屉里这个节点置 blocked，A(running)+C(running) 并存时 A=blocked 且 C 仍 running；pause 释放节点租约，resume 不再要求用户填 fencing token（不填 token 直接 200）；effect 文案=「暂停该节点并释放其租约…」。节点抽屉的 pause 不调用 run 级端点（实测 runPausePosts=0）。run 级 pause 的「全部在途节点 + pausedNodeRunIds」语义由 phase 10 的真 API 断言覆盖。');
+    const viewport = page.viewportSize();
+    ev.gaps.push(`仅 Chromium（${viewport ? `${viewport.width}x${viewport.height}` : '默认视口'}），无 Firefox/WebKit；本切片只验证 orchestration 干预 pause→resume 与 409 确认框层叠，不回归其它页面。`);
     ev.gaps.push('resume 会把节点放回 queued，但本栈没有 dispatch worker 消费队列：queued 是真实 DB 事实，未验证后续真的被 worker 取回执行。');
     push(ev, '总结', 'PASS', { note: 'green baseline' });
   } catch (error) {

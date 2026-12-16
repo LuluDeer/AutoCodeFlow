@@ -46,8 +46,8 @@ import { CreateOrchestrationRun1790000000244 } from "../src/migrations/179000000
 import { CreateAgentCheckpoint1790000000245 } from "../src/migrations/1790000000245-CreateAgentCheckpoint";
 import { CreateOrchestrationTraceSpan1790000000246 } from "../src/migrations/1790000000246-CreateOrchestrationTraceSpan";
 
-import { EmployeeBudgetService } from "../src/modules/employee/budget/employee-budget.service";
 import { EmployeeLeaseService } from "../src/modules/employee/lease/employee-lease.service";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../src/modules/orchestration/__tests__/employee-port.providers";
 import { AgentCheckpoint } from "../src/modules/orchestration/entities/agent-checkpoint.entity";
 import { AgentRun } from "../src/modules/orchestration/entities/agent-run.entity";
 import { EmployeeNode } from "../src/modules/orchestration/entities/employee-node.entity";
@@ -373,6 +373,17 @@ async function readReserved(allocationId: string): Promise<string> {
   return rows[0]?.reserved ?? "";
 }
 
+async function readRun(runId: string) {
+  const run = await ds.getRepository(OrchestrationRun).findOneByOrFail({
+    id: runId,
+  });
+  const graphEnds = await ds.getRepository(OrchestrationTraceSpan).countBy({
+    runId,
+    kind: "graph.end",
+  });
+  return { state: run.state, finishedAt: run.finishedAt, graphEnds };
+}
+
 async function countNodeRuns(runId: string): Promise<number> {
   const rows: Array<{ n: number }> = await ds.query(
     `SELECT count(*)::int AS "n" FROM "orchestration_node_run" WHERE "run_id" = $1::uuid`,
@@ -495,11 +506,7 @@ beforeAll(async () => {
         extra: extraOptions(),
       }),
     ],
-    providers: [
-      OrchestrationInterventionService,
-      EmployeeLeaseService,
-      EmployeeBudgetService,
-    ],
+    providers: [OrchestrationInterventionService, ...ORCH_EMPLOYEE_PROVIDERS],
   }).compile();
 
   app = moduleRef.createNestApplication();
@@ -531,9 +538,9 @@ afterAll(async () => {
 });
 
 describeWithPg("升级处置闭环（真 PG + 真 Nest DI）", () => {
-  it("takeover：taken_over + 审计行 + span；租约被删、旧 token 立即失效、预算一格未动", async () => {
+  it("takeover：最后节点转人工，run 收束，租约与剩余预留释放", async () => {
     const fx = await seedEscalated();
-    const reservedBefore = await readReserved(fx.allocationId);
+    expect(await readReserved(fx.allocationId)).toBe("5.0000");
 
     const handle = await interventions.disposeEscalation({
       nodeRunId: fx.nodeRunId,
@@ -596,9 +603,13 @@ describeWithPg("升级处置闭环（真 PG + 真 Nest DI）", () => {
     );
     expect(String(reacquired.fencingToken)).not.toBe(fx.leaseToken);
 
-    // 升值的语义是「人接手」，不是「重算预算」：预留原样不动。
-    expect(await readReserved(fx.allocationId)).toBe(reservedBefore);
+    expect(await readReserved(fx.allocationId)).toBe("0.0000");
     expect(await countNodeRuns(fx.runId)).toBe(1);
+    expect(await readRun(fx.runId)).toEqual({
+      state: "failed",
+      finishedAt: expect.any(Date),
+      graphEnds: 1,
+    });
   });
 
   it("cancel：节点与 fork 子树一起收口、租约与预算真释放、下游零派发", async () => {
@@ -657,6 +668,11 @@ describeWithPg("升级处置闭环（真 PG + 真 Nest DI）", () => {
     );
     expect(agents).toHaveLength(1);
     expect(agents[0].state).toBe("cancelled");
+    expect(await readRun(fx.runId)).toEqual({
+      state: "cancelled",
+      finishedAt: expect.any(Date),
+      graphEnds: 1,
+    });
   });
 
   it("resume：判定安全后回 queued、sla_at 清空、换发新 token；run 与预算不动", async () => {
@@ -692,11 +708,11 @@ describeWithPg("升级处置闭环（真 PG + 真 Nest DI）", () => {
     expect(leases[0].fencingToken).not.toBe(fx.leaseToken);
 
     expect(await readReserved(fx.allocationId)).toBe(reservedBefore);
-    const runRows: Array<{ state: string }> = await ds.query(
-      `SELECT "state" AS "state" FROM "orchestration_run" WHERE "id" = $1::uuid`,
-      [fx.runId],
-    );
-    expect(runRows[0].state).toBe("running");
+    expect(await readRun(fx.runId)).toEqual({
+      state: "running",
+      finishedAt: null,
+      graphEnds: 0,
+    });
   });
 
   it("非 escalated 节点做处置：409 escalation_not_escalated 且零写入", async () => {

@@ -1,12 +1,15 @@
 /**
- * P4-C 运行实例 + trace 时间线（只读）。错误态与空态严格区分；
+ * 运行实例（含 run 级动作及深链节点处置）+ 只读 trace 时间线。错误态与空态严格区分；
  * 所有 span 均来自 GET /orchestration-runs/:id/trace，不写 trace、不重放事件。
  */
+import { useEffect, useRef } from 'react';
 import type { NodeRun, RunDto, RunRow, TraceSpan } from '../api';
 import { useT } from '../view';
 import { displayDuration, displayTime, isHandleableState } from '../view';
 import { RunStateLabel, SpanKindLabel } from './Labels';
+import InterventionActions from './InterventionActions';
 import NodeRunCreate from './NodeRunCreate';
+import { canCreateNodeRun } from './nodeRunCreateForm';
 import RunActions from './RunActions';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, ErrorBlock, Skeleton } from './Ui';
@@ -24,6 +27,8 @@ interface RunTracePanelProps {
   traceError?: unknown;
   onRetryTrace?: () => void;
   highlightedNodeRunId?: string;
+  /** 仅运行深链页提供：图详情页在节点抽屉中处置，不重复挂载确认框。 */
+  nodeIntervention?: { onRefetch: () => void; onError: (message: string) => void };
   /** 非根 node_run 建行成功后的读模型重拉（run 详情 / 节点实例列表）。 */
   onNodeRunCreated?: () => void;
   /** run 级动作（pause/resume/cancel）成功后的读模型重拉；两个回调都给才渲染动作条。 */
@@ -45,6 +50,7 @@ export default function RunTracePanel({
   traceError,
   onRetryTrace,
   highlightedNodeRunId,
+  nodeIntervention,
   onNodeRunCreated,
   onRunRefetch,
   onRunError,
@@ -53,6 +59,18 @@ export default function RunTracePanel({
 
   const nodeRuns: readonly NodeRun[] = runDetail?.nodeRuns ?? [];
   const handleable = nodeRuns.filter((run) => isHandleableState(run.state));
+  const targetId = nodeIntervention ? highlightedNodeRunId : undefined;
+  const target = handleable.find((run) => run.id === targetId && run.runId === selectedRunId);
+  const targetRef = useRef<HTMLLIElement>(null);
+  const unavailableRef = useRef<HTMLParagraphElement>(null);
+
+  // 仅导航时定位；同一 run 的写后重拉不能打断对话框的焦点归还。
+  useEffect(() => {
+    if (targetId === undefined) return;
+    const destination = targetRef.current ?? unavailableRef.current;
+    destination?.focus({ preventScroll: true });
+    destination?.scrollIntoView?.({ block: 'center' });
+  }, [targetId, selectedRunId]);
 
   return (
     <aside className="acf-orch-side" aria-label={t('orch.detail.section.runs')}>
@@ -94,7 +112,7 @@ export default function RunTracePanel({
         <section className="acf-orch-panel" data-testid="orch-run-nodes">
           <div className="acf-orch-node-runs-head">
             <h3>{t('orch.run.nodeRuns')}</h3>
-            {onNodeRunCreated ? (
+            {onNodeRunCreated && canCreateNodeRun(runDetail.state) ? (
               <NodeRunCreate
                 runId={runDetail.id}
                 onCreated={onNodeRunCreated}
@@ -110,10 +128,23 @@ export default function RunTracePanel({
               onError={onRunError}
             />
           ) : null}
+          {targetId !== undefined && !target ? (
+            <p
+              ref={unavailableRef}
+              className="acf-orch-panel__hint"
+              role="status"
+              tabIndex={-1}
+              data-testid="orch-takeover-unavailable"
+            >
+              {t('orch.takeover.unavailable')}
+            </p>
+          ) : null}
           <ul className="acf-orch-run-list">
             {nodeRuns.map((run) => (
               <li
                 key={run.id}
+                ref={run.id === targetId ? targetRef : undefined}
+                tabIndex={run.id === targetId ? -1 : undefined}
                 className="acf-orch-run-node"
                 data-testid="orch-run-node"
                 data-node-run-id={run.id}
@@ -123,7 +154,15 @@ export default function RunTracePanel({
                   <span>{run.nodeId}</span>
                   <RunStateLabel state={run.state} />
                 </div>
-                {isHandleableState(run.state) ? <TakeoverSkeleton run={run} /> : null}
+                {nodeIntervention && run === target ? (
+                  <InterventionActions
+                    run={run}
+                    onRefetch={nodeIntervention.onRefetch}
+                    onError={nodeIntervention.onError}
+                  />
+                ) : isHandleableState(run.state) ? (
+                  <TakeoverSkeleton run={run} hideState />
+                ) : null}
               </li>
             ))}
           </ul>

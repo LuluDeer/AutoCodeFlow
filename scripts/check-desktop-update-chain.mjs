@@ -324,6 +324,26 @@ export function check({ builderText, updaterText }) {
     notes.push('updater.ts 的更新源接线在位（setFeedURL / AUTOUPDATE_URL / app-update.yml）');
   }
 
+  // ⑥ EXEC-03：darwin 未签名必须降级。updater.ts 必须把签名判定接进自更新支持
+  // 判据，且不得回退到「darwin 恒 true」旧判据。
+  if (!/isDarwinAppSigned\s*\(/.test(updaterText)) {
+    failures.push(
+      'updater.ts 未见 darwin 签名判定（isDarwinAppSigned）：darwin 未签名包仍被恒判为支持自更新' +
+        '（EXEC-03：未签名包上 Squirrel.Mac 更新链不可靠，更新失败 / 被 Gatekeeper 拦）',
+    );
+  }
+  if (!/UPDATER_UNSIGNED_DARWIN/.test(updaterText)) {
+    failures.push(
+      'updater.ts 未见未签名哨兵 UPDATER_UNSIGNED_DARWIN：darwin 未签名降级没有独立错误码，' +
+        '渲染层无法分流到「手动下载新版本」文案',
+    );
+  }
+  if (/===\s*['"]darwin['"]\s*\)\s*return\s*true/.test(updaterText)) {
+    failures.push(
+      'updater.ts 仍把 darwin 恒判为支持自更新（旧判据回退）：未签名 mac 包会被带进不可靠的 Squirrel.Mac 链',
+    );
+  }
+
   return { failures, notes, parsed, structure };
 }
 
@@ -343,8 +363,13 @@ function builderYml({
   return ['appId: com.x', linux, publish].filter(Boolean).join('\n');
 }
 
-/** updater.ts（两份事实源之一）：默认含 feed 接线。 */
-const GOOD_UPDATER = "autoUpdater.setFeedURL({ provider: 'generic', url });\napp-update.yml\n";
+/** updater.ts（两份事实源之一）：默认含 feed 接线 + darwin 签名降级判据。 */
+const GOOD_UPDATER = [
+  "autoUpdater.setFeedURL({ provider: 'generic', url });",
+  'app-update.yml',
+  'export function isDarwinAppSigned() { return true; }',
+  "const UPDATER_UNSIGNED_DARWIN = 'UPDATER_UNSIGNED_DARWIN';",
+].join('\n');
 
 /** fixture 树：写两份事实源（传 null 表示该事实源不存在）。 */
 function deskTree({ builder = builderYml(), updater = GOOD_UPDATER, extra = {} } = {}) {
@@ -355,7 +380,7 @@ function deskTree({ builder = builderYml(), updater = GOOD_UPDATER, extra = {} }
 }
 
 /**
- * 自检：15 条用例，全部 `runGuard` 真子进程（`--root` 指向 fixture 树）。
+ * 自检：17 条用例，全部 `runGuard` 真子进程（`--root` 指向 fixture 树）。
  *
  * ①–⑩ 对应原伴生 `check-desktop-update-chain.selftest.mjs` 的用例（判据逐条保留）：
  *   ① 正例　② artifactName 嵌套（desktop-v1.5.1 实爆）　③ 拼错占位符
@@ -363,6 +388,8 @@ function deskTree({ builder = builderYml(), updater = GOOD_UPDATER, extra = {} }
  *   ⑧ updater 接线缺失　⑨ 列表形态 publish（原"两种形态"的列表侧）
  *   ⑩ 多合法占位符（原"占位符提取"的正向）
  * ⑪–⑮ 是 T4 补的 inline 形态、结构红、扫描面下界与真实配置反证（原 ⑧）。
+ * ⑯–⑰ 是 EXEC-03 补的 darwin 签名降级反证：删掉签名判定 / 回退 darwin 恒 true
+ * 两种回归都必须被守卫红出。
  */
 export function selftest() {
   const cases = [];
@@ -539,6 +566,40 @@ export function selftest() {
         absent: ['✘'],
         label: '⑮ 真实配置',
       });
+    },
+  });
+
+  // ── ⑯ EXEC-03 反证：updater.ts 删掉签名判定 → 守卫红（哨兵缺失一并报出） ──
+  subprocess('⑯ darwin 签名判定被移除 → 红（未签名包恒判支持自更新，EXEC-03 回归）', {
+    files: deskTree({
+      updater: [
+        "autoUpdater.setFeedURL({ provider: 'generic', url });",
+        'app-update.yml',
+        'export function isSelfUpdateSupported(p) { return p !== "linux"; }',
+      ].join('\n'),
+    }),
+    expect: {
+      code: 1,
+      contains: ['未见 darwin 签名判定', 'UPDATER_UNSIGNED_DARWIN'],
+      absent: ['桌面更新链元数据一致'],
+    },
+  });
+
+  // ── ⑰ EXEC-03 反证：回退到「darwin 恒 true」旧判据 → 守卫红 ──────────
+  subprocess('⑰ darwin 恒 true 旧判据回退 → 红（未签名 mac 包会被带进不可靠更新链）', {
+    files: deskTree({
+      updater: [
+        "autoUpdater.setFeedURL({ provider: 'generic', url });",
+        'app-update.yml',
+        'export function isDarwinAppSigned() { return false; }',
+        'export function isSelfUpdateSupported(p) { if (p === "win32" || p === "darwin") return true; return Boolean(process.env.APPIMAGE); }',
+        "const UPDATER_UNSIGNED_DARWIN = 'UPDATER_UNSIGNED_DARWIN';",
+      ].join('\n'),
+    }),
+    expect: {
+      code: 1,
+      contains: ['darwin 恒判为支持自更新'],
+      absent: ['桌面更新链元数据一致'],
     },
   });
 

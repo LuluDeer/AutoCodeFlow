@@ -5,7 +5,7 @@
  *  ③ en 下错误条不出现 CJK；失败保留旧数据/表单输入（不乐观更新、不重拉）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { setLanguage } from '../../../i18n';
 import { orchestrationApi } from '../api';
 import OrchestrationGraphDetailPage from '../OrchestrationGraphDetailPage';
@@ -106,6 +106,15 @@ function confirmIntervention(language: 'zh' | 'en') {
   );
 }
 
+async function interventionAlert() {
+  const dialog = screen.getByTestId('orch-intervention-dialog');
+  const alert = await within(dialog).findByRole('alert');
+  expect(document.activeElement).toBe(alert);
+  expect(screen.queryByTestId('orch-action-error')).toBeNull();
+  expect((within(dialog).getByTestId('orch-intervention-reason') as HTMLTextAreaElement).value).toBe('retry');
+  return alert;
+}
+
 describe('错误条本地化：优先 errorCode 生成词条，再回退 status 文案', () => {
   it('en：干预 409 + RESOURCE_LEASE_FENCED 显示生成英文词条，不直出中文 message，旧数据不重拉', async () => {
     await setLanguage('en');
@@ -119,13 +128,26 @@ describe('错误条本地化：优先 errorCode 生成词条，再回退 status 
 
     confirmIntervention('en');
 
-    const banner = await screen.findByTestId('orch-action-error');
+    const banner = await interventionAlert();
     expect(banner.textContent).toContain('The resource lease is stale');
     expect(banner.textContent).not.toMatch(CJK_RE);
     expect(banner.textContent).not.toContain('资源租约已失效');
     expect(vi.mocked(orchestrationApi.getRun).mock.calls.length).toBe(runCalls);
     expect(screen.getByTestId('orch-node-drawer')).toBeTruthy();
     expect(within(drawer).getByTestId('orch-act-retry')).toBeTruthy();
+    await act(async () => setLanguage('zh'));
+    expect(banner.textContent).toContain('资源租约已失效');
+    expect(document.activeElement).toBe(banner);
+  });
+
+  it('en：网络中断时弹框内保留可读提示，不泄露底层中文异常', async () => {
+    await setLanguage('en');
+    await openIntervention('failed');
+    vi.mocked(orchestrationApi.nodeAction).mockRejectedValue(new Error('连接中断'));
+    confirmIntervention('en');
+    const alert = await interventionAlert();
+    expect(alert.textContent).toContain('Network error');
+    expect(alert.textContent).not.toMatch(CJK_RE);
   });
 
   it.each([
@@ -151,7 +173,9 @@ describe('错误条本地化：优先 errorCode 生成词条，再回退 status 
 
     confirmIntervention('en');
 
-    const banner = await screen.findByTestId('orch-action-error');
+    const banner = rejected.__status === 403
+      ? await screen.findByTestId('orch-action-error')
+      : await interventionAlert();
     expect(banner.textContent).toContain(expected);
     expect(banner.textContent).not.toMatch(CJK_RE);
     expect(banner.textContent).not.toContain('节点租约已被他人占用');
@@ -167,7 +191,7 @@ describe('错误条本地化：优先 errorCode 生成词条，再回退 status 
 
     confirmIntervention('zh');
 
-    const banner = await screen.findByTestId('orch-action-error');
+    const banner = await interventionAlert();
     expect(banner.textContent).toContain('资源租约已失效');
     expect(banner.textContent).not.toContain('服务端中文兜底文案');
   });
@@ -182,7 +206,7 @@ describe('错误条本地化：优先 errorCode 生成词条，再回退 status 
 
     confirmIntervention('zh');
 
-    const banner = await screen.findByTestId('orch-action-error');
+    const banner = await interventionAlert();
     expect(banner.textContent).toContain('该干预与当前状态冲突（409）');
     expect(banner.textContent).not.toContain('服务端中文兜底文案');
   });

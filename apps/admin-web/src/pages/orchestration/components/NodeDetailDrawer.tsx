@@ -12,22 +12,22 @@
  *     刻意不改节点状态，所以 running 就是待处置；blocked / escalated 仍走上面两条。
  */
 import { useEffect, useState } from 'react';
-import { displayDuration, useT } from '../view';
-import type { GraphNode, NodeRun } from '../api';
+import { displayDuration, displayTime, isHandleableState, NODE_KIND_CLASS, useT } from '../view';
+import type { GraphNode, NodeRun, RunDto } from '../api';
 import { JoinPolicyLabel, RunStateLabel } from './Labels';
-import { isHandleableState, NODE_KIND_CLASS } from '../view';
 import { actionsForState, ESCALATION_STATE, escalatedForMs } from '../intervention';
 import InterventionActions from './InterventionActions';
 import NodeGateActions from './NodeGateActions';
 import NodeRunCreate from './NodeRunCreate';
+import { canCreateNodeRun } from './nodeRunCreateForm';
 import TakeoverSkeleton from './TakeoverSkeleton';
 import { EmptyHint, SideDrawer } from './Ui';
 
 interface NodeDetailDrawerProps {
   node: GraphNode | null;
   nodeRuns: readonly NodeRun[];
-  /** 当前选中的 run：有值时在抽屉内提供「新建节点实例」入口（预填当前 nodeKey）。 */
-  runId?: string;
+  /** 所属运行决定能否建行，以及失败节点是否可以重试。 */
+  runDetail?: Pick<RunDto, 'id' | 'state'> | null;
   onClose: () => void;
   /** 干预成功 → 页面重拉图/节点/run/trace。 */
   onActionDone: () => void;
@@ -38,12 +38,13 @@ interface NodeDetailDrawerProps {
 export default function NodeDetailDrawer({
   node,
   nodeRuns,
-  runId,
+  runDetail,
   onClose,
   onActionDone,
   onActionError,
 }: NodeDetailDrawerProps) {
   const t = useT();
+  const closed = runDetail != null && !canCreateNodeRun(runDetail.state);
   const selectedRuns = nodeRuns.filter((run) => run.nodeId === node?.id);
   /**
    * 关闭时 node 已是 null，拿不到 nodeKey；记住最后一个非空节点，让焦点能按
@@ -84,14 +85,14 @@ export default function NodeDetailDrawer({
             <dt>{t('orch.node.field.maxAttempts')}</dt>
             <dd>{node.maxAttempts}</dd>
             <dt>{t('orch.node.field.slaMs')}</dt>
-            <dd>{node.slaMs ?? '—'}</dd>
+            <dd>{displayDuration(node.slaMs)}</dd>
           </dl>
 
           <div className="acf-orch-node-runs-head">
             <h4>{t('orch.run.nodeRuns')}</h4>
-            {runId ? (
+            {runDetail && !closed ? (
               <NodeRunCreate
-                runId={runId}
+                runId={runDetail.id}
                 defaultNodeKey={node.nodeKey}
                 onCreated={onActionDone}
               />
@@ -102,11 +103,14 @@ export default function NodeDetailDrawer({
           ) : (
             <ul className="acf-orch-run-list" data-testid="orch-node-runs">
               {selectedRuns.map((run) => {
-                // blocked：深链入口 + 节点级 resume/cancel（骨架隐藏重复的状态文案，
-                // 否则抽屉里会出现两遍「已阻塞」）；escalated：仍只有深链，不混入
-                // 任何可执行动作（升级件的出口是人工处理流程，不做一键放行）。
-                const handleable = isHandleableState(run.state);
-                const hasActions = actionsForState(run.state).length > 0;
+                // 已结束的运行中，只有失败运行的失败节点能通过重试重新打开。
+                const nodeActions = actionsForState(run.state);
+                const actions = closed
+                  ? nodeActions.filter((action) => runDetail.state === 'failed' && run.state === 'failed' && action === 'retry')
+                  : nodeActions;
+                const handleable = !closed && isHandleableState(run.state);
+                const hasActions = actions.length > 0;
+                const escalated = run.state === ESCALATION_STATE;
                 return (
                   <li key={run.id} className="acf-orch-run-item">
                     <div className="acf-orch-run-item__head">
@@ -116,33 +120,36 @@ export default function NodeDetailDrawer({
                       </span>
                     </div>
                     <div className="acf-orch-run-item__meta">
-                      {run.assignedCloneId ?? '—'} · checkpoint {run.checkpointSeq} · {run.slaAt ?? '—'}
+                      {run.assignedCloneId ?? '—'} · {t('orch.node.checkpoint')} {run.checkpointSeq}
                     </div>
-                    {/* 「被看见」在抽屉里的那一份：违约时刻 + 已经等了多久。
-                        时长在渲染期按 result.slaBreachedAt 算，不缓存。 */}
-                    {run.state === ESCALATION_STATE ? (
-                      <div className="acf-orch-run-item__meta" data-testid="orch-escalation-age">
-                        {t('orch.escalation.label.slaAt')} {run.slaAt ?? '—'} ·{' '}
-                        {t('orch.escalation.label.escalatedFor')}{' '}
-                        {(() => {
-                          const age = escalatedForMs(run.result, run.slaAt, Date.now());
-                          return age === null ? '—' : displayDuration(age);
-                        })()}
-                      </div>
-                    ) : null}
+                    <div
+                      className="acf-orch-run-item__meta"
+                      data-testid={escalated ? 'orch-escalation-age' : undefined}
+                    >
+                      {t('orch.escalation.label.slaAt')} {displayTime(run.slaAt)}
+                      {escalated ? (
+                        <>
+                          {' · '}{t('orch.escalation.label.escalatedFor')}{' '}
+                          {displayDuration(escalatedForMs(run.result, run.slaAt, Date.now()))}
+                        </>
+                      ) : null}
+                    </div>
                     {/* 闸门节点的人工操作面（P4-D）：节点类型 + 仍在 running 才出现，
                         否则组件自己返回 null。与下面的干预动作并列：pause 是「先拦住」，
                         批准 / 上报事件才是「推进它」。 */}
-                    <NodeGateActions
-                      node={node}
-                      run={run}
-                      onRefetch={onActionDone}
-                      onError={onActionError}
-                    />
+                    {!closed && (
+                      <NodeGateActions
+                        node={node}
+                        run={run}
+                        onRefetch={onActionDone}
+                        onError={onActionError}
+                      />
+                    )}
                     {handleable ? <TakeoverSkeleton run={run} hideState={hasActions} /> : null}
                     {handleable && !hasActions ? null : (
                       <InterventionActions
                         run={run}
+                        actions={actions}
                         onRefetch={onActionDone}
                         onError={onActionError}
                       />

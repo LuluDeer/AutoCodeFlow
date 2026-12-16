@@ -9,8 +9,8 @@
   // helpers、fixtures、setup-env-file 等）。由 `npm run typecheck:e2e` 与 CI
   // admin-api-test job 调用。
   //
-  // 注意：本 program 继承 tsconfig.json 的 strict 开关；strict 迁移尚未覆盖
-  // e2e 夹具时，以本文件 / 基线实测的剩余错误数为准（见 docs/audit-live 本轮报告）。
+  // strict 基线：e2e 夹具 NA/SNC backlog 尚未清零（圆次 4 只清了生产 main），故显式
+  // 保持 `noImplicitAny: false` / `strictNullChecks: false`，覆盖主 program 继承来的 NA:true。
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
@@ -18,6 +18,8 @@
     // 主 program 因 main.ts import compression 而带上这份增强；e2e program 只含
     // test/**，不 import main.ts ⇒ 需在此显式补进 types，否则 metrics 流控制器
     // 的 `res.flush` 被判 TS2339（类型门差异，不是运行时缺陷）。
+    "noImplicitAny": false,
+    "strictNullChecks": false,
     "types": ["node", "jest", "compression"]
   },
   "include": ["test/**/*.ts", "src/@types/**/*.d.ts"],

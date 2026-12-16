@@ -11,28 +11,35 @@
  *
  * ## 判据
  *
- * ① `apps/admin-api/tsconfig.json` 必须显式声明 `noImplicitAny` 与
- *    `strictNullChecks`，且取值与本轮登记的 `EXPECTED` 一致（布尔）。
- *    键被删 / 写成非布尔 / 取值与登记不符 ⇒ 红。迁移下一轮要开某个开关时，
- *    先把对应错误修净、再把 `EXPECTED` 抬上去，禁止先降开关。
- * ② `apps/admin-api/tsconfig.e2e.json` 必须存在：`extends` 指向 `./tsconfig.json`、
+ * ① 主 program `apps/admin-api/tsconfig.json` 必须显式声明 `noImplicitAny` 与
+ *    `strictNullChecks`，取值与 `MAIN_EXPECTED`（NA=true、SNC=false）一致（布尔）。
+ *    键被删 / 写成非布尔 / 取值与登记不符 ⇒ 红。
+ * ② `tsconfig.base.json` / `tsconfig.spec.json` / `tsconfig.e2e.json` 三个 relaxed
+ *    基线必须显式把 `noImplicitAny`、`strictNullChecks` 置为 `false`（spec/e2e 的
+ *    NA/SNC backlog 尚未清零，不得靠继承主 program 的 NA:true 漏写 false）。
+ * ③ `apps/admin-api/tsconfig.e2e.json` 必须存在：`extends` 指向 `./tsconfig.json`、
  *    `compilerOptions.noEmit === true`、`include` 覆盖 test 目录下递归匹配的 e2e-spec。
- * ③ e2e program 必须被类型检查面引用（admin-api `package.json` 脚本 / 根
+ * ④ e2e program 必须被类型检查面引用（admin-api `package.json` 脚本 / 根
  *    `typecheck:all` / `.github/workflows/` 任一出现 `tsconfig.e2e.json`）。
- *    本轮接线按任务边界留给 CI / S3-3：未引用时记 **advisory**（不红），
+ *    接线按任务边界留给 CI / 后续切片：未引用时记 **advisory**（不红），
  *    但必须在报告里挂账；`--require-wiring` 下未引用直接红。
  *
  * ## 反例（`--selftest` 真子进程黑盒逐条验证，见文件末尾用例）
  *
- * 删 `noImplicitAny` 键、开关取值漂移、e2e 配置缺失、`include` 漏掉 test/**、
- * `extends` 指错、e2e 未被引用 —— 各自都必须按对应判据变红 / 出 advisory。
+ * 主 NA 键被删 / 关回 false、主 SNC 漂移、spec 或 e2e 的 NA 被抬到 true、
+ * e2e 配置缺失、`include` 漏掉 test/**、`extends` 指错、e2e 未被引用 ——
+ * 各自都必须按对应判据变红 / 出 advisory。
  *
  * 用法：`node scripts/check-strictness.mjs [--selftest] [--require-wiring] [--root <dir>]`
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { printCoverageBanner } from "./lib/agent-coverage.mjs";
 import { isMainEntry } from "./lib/script-entry.mjs";
+
+// 覆盖计数：用例注册助手 `checkCase` 的调用点数（case ⑥ 走直接 push，不计入）。
+printCoverageBanner(import.meta.url, "checkCase");
 
 const SELF = fileURLToPath(import.meta.url);
 const HERE = dirname(SELF);
@@ -40,21 +47,36 @@ export const DEFAULT_ROOT = resolve(HERE, "..");
 
 const ADMIN_API_DIR = join("apps", "admin-api");
 const BASE_CONFIG = join(ADMIN_API_DIR, "tsconfig.json");
+const BASE_CONFIG_FILE = join(ADMIN_API_DIR, "tsconfig.base.json");
 const E2E_CONFIG = join(ADMIN_API_DIR, "tsconfig.e2e.json");
+const SPEC_CONFIG = join(ADMIN_API_DIR, "tsconfig.spec.json");
 
 /**
- * 本轮登记的 strict 开关期望（棘轮基线）。
+ * 主 program 棘轮基线（圆次 4，BUILD-01 第一轮）。
  *
- * 实测迁移backlog（2026-12-16，HEAD 828195487）：
+ * 实测迁移 backlog（2026-12-16，HEAD 828195487）：
  *  - `noImplicitAny: true`：main 71 / spec 1406 / e2e 185 条；
  *  - `strictNullChecks: true`：main 3542 / spec 4451 / e2e 3589 条
  *    （其中 TS2564 类 DTO 字段未初始化占 3300+）。
- * 两个开关本轮都尚未清零，故基线保持 `false`；下一轮把某一面修净后再抬对应值。
+ * 圆次 4 已把**生产 main** 的 NA 清零，故主 program 显式 `noImplicitAny: true`；
+ * SNC 尚未开，保持 false。spec / e2e 的 NA/SNC backlog 仍在，保持 relaxed。
  */
-const EXPECTED = {
+const MAIN_EXPECTED = {
+  noImplicitAny: true,
+  strictNullChecks: false,
+};
+
+/** spec / e2e 两个 relaxed program 的基线：两键都必须显式为 false。 */
+const RELAXED_EXPECTED = {
   noImplicitAny: false,
   strictNullChecks: false,
 };
+
+/** relaxed 子 program（与主 program 对照校验）。 */
+const RELAXED_CONFIGS = [
+  { path: SPEC_CONFIG, label: "spec" },
+  { path: E2E_CONFIG, label: "e2e" },
+];
 
 /** 剥 tsconfig 里的 `//` 行注释（不触碰字符串字面量内的斜杠），再 JSON.parse。 */
 function readTsconfig(path) {
@@ -122,6 +144,44 @@ function findE2eReferences(root) {
 }
 
 /**
+ * 校验单个 tsconfig 的 strict 开关：键必须显式存在、布尔、与基线一致。
+ * 返回失败条目数组（纯函数，不 process.exit）。
+ */
+function checkConfigSwitches(configPath, label, expected, root) {
+  const out = [];
+  const full = join(root, configPath);
+  if (!existsSync(full)) {
+    out.push(`缺配置 \`${configPath}\``);
+    return out;
+  }
+  let cfg;
+  try {
+    cfg = readTsconfig(full);
+  } catch (err) {
+    out.push(`${configPath} 不是合法 JSON：${err.message}`);
+    return out;
+  }
+  for (const key of Object.keys(expected)) {
+    const value = cfg.compilerOptions?.[key];
+    if (value === undefined) {
+      out.push(`\`${configPath}\` 缺 \`compilerOptions.${key}\` —— 开关被删即失去棘轮，必须显式声明`);
+      continue;
+    }
+    if (typeof value !== "boolean") {
+      out.push(`\`${configPath}\` 的 \`${key}\` 必须是布尔值，当前：${JSON.stringify(value)}`);
+      continue;
+    }
+    if (value !== expected[key]) {
+      out.push(
+        `\`${configPath}\` 的 \`${key}\` 取值漂移：当前 \`${value}\`，${label}基线 \`${expected[key]}\`。` +
+          `迁移下一轮要开开关时，先把对应错误修净再抬基线；禁止先降开关把类型门关掉。`,
+      );
+    }
+  }
+  return out;
+}
+
+/**
  * 跑判据（纯函数式：不 process.exit，便于 selftest）。
  *
  * @returns `{ ok: boolean, failures: string[], advisories: string[], switches: object }`
@@ -130,38 +190,21 @@ export function checkStrictness(root = DEFAULT_ROOT) {
   const failures = [];
   const advisories = [];
 
-  // ── ① 基配置 strict 开关棘轮 ─────────────────────────────────────────────
-  const basePath = join(root, BASE_CONFIG);
-  if (!existsSync(basePath)) {
-    failures.push(`缺基配置 \`${BASE_CONFIG}\``);
-    return { ok: false, failures, advisories, switches: EXPECTED };
+  // ── ① 主 program / base / relaxed 子 program 开关棘轮 ────────────────────
+  failures.push(...checkConfigSwitches(BASE_CONFIG, "主 program", MAIN_EXPECTED, root));
+  failures.push(...checkConfigSwitches(BASE_CONFIG_FILE, "base 基线", RELAXED_EXPECTED, root));
+  for (const child of RELAXED_CONFIGS) {
+    failures.push(...checkConfigSwitches(child.path, child.label, RELAXED_EXPECTED, root));
   }
 
-  let base;
-  try {
-    base = readTsconfig(basePath);
-  } catch (err) {
-    failures.push(`${BASE_CONFIG} 不是合法 JSON：${err.message}`);
-    return { ok: false, failures, advisories, switches: EXPECTED };
-  }
-
-  const switches = {};
-  for (const key of Object.keys(EXPECTED)) {
-    const value = base.compilerOptions?.[key];
-    if (value === undefined) {
-      failures.push(`\`${BASE_CONFIG}\` 缺 \`compilerOptions.${key}\` —— 开关被删即失去棘轮，必须显式声明`);
-      continue;
-    }
-    if (typeof value !== "boolean") {
-      failures.push(`\`${BASE_CONFIG}\` 的 \`${key}\` 必须是布尔值，当前：${JSON.stringify(value)}`);
-      continue;
-    }
-    switches[key] = value;
-    if (value !== EXPECTED[key]) {
-      failures.push(
-        `\`${key}\` 取值漂移：当前 \`${value}\`，本轮基线 \`${EXPECTED[key]}\`。` +
-          `迁移下一轮要开开关时，先把对应错误修净再抬基线；禁止先降开关把类型门关掉。`,
-      );
+  const mainSwitches = {};
+  const mainPath = join(root, BASE_CONFIG);
+  if (existsSync(mainPath)) {
+    try {
+      const main = readTsconfig(mainPath);
+      for (const key of Object.keys(MAIN_EXPECTED)) mainSwitches[key] = main.compilerOptions?.[key];
+    } catch {
+      /* 条目已由 checkConfigSwitches 记录 */
     }
   }
 
@@ -201,7 +244,7 @@ export function checkStrictness(root = DEFAULT_ROOT) {
     );
   }
 
-  return { ok: failures.length === 0, failures, advisories, switches, refs };
+  return { ok: failures.length === 0, failures, advisories, switches: mainSwitches, refs };
 }
 
 async function main() {
@@ -216,19 +259,36 @@ async function main() {
     );
     const cases = [];
 
-    const baseConfig = {
+    const mainConfig = {
+      extends: "./tsconfig.base.json",
+      compilerOptions: { noImplicitAny: true, strictNullChecks: false },
+    };
+    const baseFileConfig = {
       compilerOptions: { noImplicitAny: false, strictNullChecks: false },
+    };
+    const specConfig = {
+      extends: "./tsconfig.json",
+      compilerOptions: { noEmit: true, noImplicitAny: false, strictNullChecks: false },
+      include: ["src/**/*.ts"],
+      exclude: ["node_modules", "dist", "test"],
     };
     const e2eConfig = {
       extends: "./tsconfig.json",
-      compilerOptions: { noEmit: true, types: ["node", "jest", "compression"] },
+      compilerOptions: {
+        noEmit: true,
+        noImplicitAny: false,
+        strictNullChecks: false,
+        types: ["node", "jest", "compression"],
+      },
       include: ["test/**/*.ts"],
       exclude: ["node_modules", "dist"],
     };
 
     const buildFiles = (over = {}) => {
       const files = {
-        "apps/admin-api/tsconfig.json": over.base ?? baseConfig,
+        "apps/admin-api/tsconfig.json": over.main ?? mainConfig,
+        "apps/admin-api/tsconfig.base.json": over.baseFile ?? baseFileConfig,
+        "apps/admin-api/tsconfig.spec.json": over.spec ?? specConfig,
         "apps/admin-api/package.json": {
           name: "admin-api",
           scripts: over.adminScripts ?? {
@@ -265,7 +325,7 @@ async function main() {
     };
 
     checkCase(
-      "正例：开关在基线、e2e 结构齐备 ⇒ CLI exit 0（绿）",
+      "正例：主 NA=true / SNC=false，spec/e2e relaxed，e2e 结构齐备 ⇒ CLI exit 0（绿）",
       {},
       true,
       ["✔ strict 开关与 e2e program 结构"],
@@ -273,43 +333,70 @@ async function main() {
     );
 
     checkCase(
-      "反例①：基配置删掉 noImplicitAny 键 ⇒ CLI exit 1（红）",
-      { base: { compilerOptions: { strictNullChecks: false } } },
+      "反例①：主配置删掉 noImplicitAny 键 ⇒ CLI exit 1（红）",
+      { main: { compilerOptions: { strictNullChecks: false } } },
       false,
       ["缺 `compilerOptions.noImplicitAny`"],
     );
 
     checkCase(
-      "反例②：strictNullChecks 取值漂移（基线 false → true） ⇒ CLI exit 1（红）",
-      { base: { compilerOptions: { noImplicitAny: false, strictNullChecks: true } } },
+      "反例②：主 strictNullChecks 取值漂移（基线 false → true） ⇒ CLI exit 1（红）",
+      { main: { compilerOptions: { noImplicitAny: true, strictNullChecks: true } } },
       false,
       ["strictNullChecks` 取值漂移"],
     );
 
     checkCase(
-      "反例③：e2e 配置缺失 ⇒ CLI exit 1（红）",
+      "反例③：主 noImplicitAny 关回 false（棘轮回退） ⇒ CLI exit 1（红）",
+      { main: { compilerOptions: { noImplicitAny: false, strictNullChecks: false } } },
+      false,
+      ["noImplicitAny` 取值漂移"],
+    );
+
+    checkCase(
+      "反例④：e2e 配置缺失 ⇒ CLI exit 1（红）",
       { e2e: null },
       false,
       ["缺 `apps/admin-api/tsconfig.e2e.json`"],
     );
 
     checkCase(
-      "反例④：e2e include 漏掉 test/** ⇒ CLI exit 1（红）",
+      "反例⑤：e2e include 漏掉 test/** ⇒ CLI exit 1（红）",
       { e2e: { ...e2eConfig, include: ["src/**/*.ts"] } },
       false,
       ["include` 必须覆盖"],
     );
 
     checkCase(
-      "反例⑤：e2e extends 指错 ⇒ CLI exit 1（红）",
+      "反例⑥：e2e extends 指错 ⇒ CLI exit 1（红）",
       { e2e: { ...e2eConfig, extends: "./tsconfig.spec.json" } },
       false,
       ["extends` 必须是 `./tsconfig.json"],
     );
 
+    checkCase(
+      "反例⑦：spec 把 noImplicitAny 抬到 true（relaxed 基线被破坏） ⇒ CLI exit 1（红）",
+      {
+        spec: {
+          extends: "./tsconfig.json",
+          compilerOptions: { noEmit: true, noImplicitAny: true, strictNullChecks: false },
+          include: ["src/**/*.ts"],
+        },
+      },
+      false,
+      ["tsconfig.spec.json` 的 `noImplicitAny` 取值漂移"],
+    );
+
+    checkCase(
+      "反例⑧：e2e 把 noImplicitAny 抬到 true（relaxed 基线被破坏） ⇒ CLI exit 1（红）",
+      { e2e: { ...e2eConfig, compilerOptions: { ...e2eConfig.compilerOptions, noImplicitAny: true } } },
+      false,
+      ["tsconfig.e2e.json` 的 `noImplicitAny` 取值漂移"],
+    );
+
     // 接线反例：未引用 e2e 配置 → advisory；默认 exit 0，--require-wiring 下 exit 1。
     cases.push({
-      name: "反例⑥：e2e 未被引用 ⇒ 出 advisory（默认 exit 0，--require-wiring exit 1）",
+      name: "反例⑨：e2e 未被引用 ⇒ 出 advisory（默认 exit 0，--require-wiring exit 1）",
       fn: () => {
         const repo = makeFixtureRepo(buildFiles(), { prefix: "strict-" });
         try {

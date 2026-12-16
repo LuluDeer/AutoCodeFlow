@@ -13,6 +13,18 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-16 · 编排运行终态、失败重试与历史恢复）
+
+- **可用路径**。接续第十八批的运行终态问题。修前在图详情批准、拒绝或上报事件后，节点已结束且已有一条 `graph.end`，页头与列表仍显示运行中。现由最后一个节点的事务同步更新运行状态、`finished_at` 和结束记录。图详情、节点抽屉与运行深链按状态隐藏建行入口。拒绝后抽屉只提供重试，成功或取消的运行内即使有失败分支也只读。
+- **判定与并发**。所有实例结束且成功节点命中的后继已建行才自动结束。等待人工、阻塞和升级中的节点继续保留。按节点最新尝试判断，显式取消优先，接管沿用失败口径。短路取消以实际裁决记录为准，成功 `any` 只豁免有裁决证据且没有其他消费者的失败分支。建行和 fork 在写入或预留前锁定同一运行并复核，避免结束后新增实例。
+- **失败重试**。重开失败运行须有已绑定且预留为正的预算。缺预留时返回 `409 ORCH_BUDGET_REQUIRED`，保留原结束事实和表单理由。管理员显式预留后可在原框重提。成功时清除旧 `graph.end` 和完成时间，保留各次 `node.end` 及干预审计。两次不同键并发重试只有一次成功。租约另开事务，轮转期间预留归零时回滚节点与运行，补偿释放新租约，旧令牌失效。这个时间窗口由内存替身覆盖。
+- **发布前置与存量**。API 与 Web 配套部署，沿用现有迁移。Leader 每两分钟执行节点对账，按游标扫描 `created/running`，跳过锁竞争。只对同一运行、同一 trace 已有 `graph.end` 且满足终态判据的历史记录恢复状态，结束时间取结束记录与最后节点完成时刻的较晚值，保留微秒精度。保留原 span，跳过实时计数。已在真库直接调用 `reconcileOnce`，定时触发及存量规模下的耗时待线上核对。
+- **最高验收为真实浏览器**。独立构建 Nest 与 Vite，真 PostgreSQL、Redis、Chromium 1440×900。R18 闸门 5/5、编排 3/3，共 73 条证据，清理回查 12 表与 8 表均零残留。两组恒真探针均按预期退出 1。等待闸门、升级和成本等前置事实由 PG 夹具写入。浏览器验证零用量退回 100 RU、缺预留拒绝、经 API 补回 100 RU 后重开至 `created` 第 2 次尝试、1 份租约和 1 条干预记录。后续 claim、start、完成与重放由真 PG + Nest HTTP 配合测试身份验证。复验入口见 [闸门](../apps/admin-web/e2e/r18-orchestration-gate.spec.ts) 与 [运行和报表](../apps/admin-web/e2e/r18-orchestration-l4.spec.ts)。
+- **集成检查**。Node 26、`JWT_EXPIRES_IN=15m`、独立测试库 203 条迁移和隔离 Redis。API 用 `jest --runInBand src/modules/orchestration/` 跑单测及真库用例 50 套 560 例，用 `jest --runInBand --config ./test/jest-e2e.json orchestration-` 跑 20 套 144 例。Web 用 `vitest run src/pages/orchestration` 跑 16 套 188 例，均通过。工作树 `make check` 21/21，仅按单测级计。手装 Nest 夹具改用现有预算与租约端口，审计测试的独立 schema 已登记。体量守卫排除 Git 已忽略的 Playwright 产物，沿用原阈值。
+- **后续**。用真实执行器、模型和其他浏览器复验，盘点缺少结束记录的历史运行。常规终态计数在事务提交前写入内存，回滚可能多计，核账以数据库为准。全仓守卫需跟进既有文档表格列数、桌面内置执行器摘要漂移和三份守卫脚本登记。原工作树的本地验收源码副本还会被部分守卫重复扫描，默认测试库台账为 202/203。
+
+---
+
 ## 本次交接（2026-12-16 · 审计 Round2 S2-3：统一节点预算结算口径 + 补偿定向回收 + wait_event 过期闸 + takeover 释放预留）
 
 - **范围与状态**。QUEUE-02/03、ORCH-04/08：`transport/node-usage-budget.util.ts`、新建 `transport/node-budget-settlement.util.ts`、`agent-node-completion.service.ts`、`node-gate-support.util.ts`、`merge-decision-transport.adapter.ts`、`wait-event-transport.adapter.ts`、`sweep/orchestration-budget-reclaim.util.ts`、`sweep/orchestration-budget-reclaim-sweep.service.ts`、`intervention/intervention-support.ts`、`intervention/orchestration-intervention.service.ts`、`intervention/dto/intervention.dto.ts` + 对应单测；新增真 PG e2e `test/orchestration-budget-settlement-reclaim.e2e-spec.ts`。改动未 commit、未 push；`app.module.ts` / `orchestration.module.ts`、S2-4 迁移/索引、`sla-scan.util.ts`、`source-size-baseline.json` 均未改。

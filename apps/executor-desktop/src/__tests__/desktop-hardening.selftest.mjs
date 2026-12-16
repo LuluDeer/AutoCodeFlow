@@ -34,35 +34,56 @@ const dtsSource = readSrc('renderer/electron-api.d.ts');
 const themeInitSource = readSrc('renderer/theme/theme-init.ts');
 
 /** 与 updater.ts 纯闸门同构的行为副本；下方源码守卫钉住两者同步。 */
-function resolveUpdaterCheckSupportModel(isPackaged, selfUpdateSupported) {
+function resolveUpdaterCheckSupportModel(isPackaged, platform, appImageEnv, signature) {
   if (!isPackaged) {
     return { ok: false, error: 'UPDATER_UNSUPPORTED_INSTALL', development: true };
   }
-  if (!selfUpdateSupported) {
-    return { ok: false, error: 'UPDATER_UNSUPPORTED_INSTALL' };
+  const signed = Boolean(
+    signature?.mas === true ||
+      signature?.codesign === 'signed' ||
+      signature?.signedBuildFlag === 'signed',
+  );
+  const supported =
+    platform === 'win32'
+      ? true
+      : platform === 'darwin'
+        ? signed
+        : typeof appImageEnv === 'string' && appImageEnv !== '';
+  if (!supported) {
+    return {
+      ok: false,
+      error: platform === 'darwin' ? 'UPDATER_UNSIGNED_DARWIN' : 'UPDATER_UNSUPPORTED_INSTALL',
+    };
   }
   return { ok: true };
 }
 
 await check('dev 模式 updater:check 回 ok:false + 稳定哨兵 + development 标记', () => {
-  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(false, true), {
+  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(false, 'linux', undefined, undefined), {
     ok: false,
     error: 'UPDATER_UNSUPPORTED_INSTALL',
     development: true,
   });
-  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(false, false), {
+  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(false, 'darwin', undefined, undefined), {
     ok: false,
     error: 'UPDATER_UNSUPPORTED_INSTALL',
     development: true,
   });
 });
 
-await check('打包态保留 Linux 非 AppImage 哨兵，正常安装放行', () => {
-  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(true, false), {
+await check('打包态保留 Linux 非 AppImage 哨兵；未签名 mac 回 UNSIGNED_DARWIN；正常安装放行', () => {
+  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(true, 'linux', undefined, undefined), {
     ok: false,
     error: 'UPDATER_UNSUPPORTED_INSTALL',
   });
-  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(true, true), { ok: true });
+  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(true, 'darwin', undefined, undefined), {
+    ok: false,
+    error: 'UPDATER_UNSIGNED_DARWIN',
+  });
+  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(true, 'darwin', undefined, { mas: true }), {
+    ok: true,
+  });
+  assert.deepStrictEqual(resolveUpdaterCheckSupportModel(true, 'win32', undefined, undefined), { ok: true });
 });
 
 await check('updater.ts 真实现与行为副本同构（稳定码与分支锁定）', () => {
@@ -79,8 +100,8 @@ await check('updater.ts 真实现与行为副本同构（稳定码与分支锁�
     fn,
     /return \{ ok: false, error: UPDATER_UNSUPPORTED_INSTALL, development: true \};/,
   );
-  assert.match(fn, /if \(!selfUpdateSupported\) \{/);
-  assert.match(fn, /return \{ ok: false, error: UPDATER_UNSUPPORTED_INSTALL \};/);
+  assert.match(fn, /if \(!isSelfUpdateSupported\(/);
+  assert.match(fn, /UPDATER_UNSIGNED_DARWIN/);
   assert.match(fn, /return \{ ok: true \};/);
 });
 
@@ -91,9 +112,12 @@ await check('ipc updater:check 先把闸门结果回给渲染层，再跑真实�
   const handler = ipcSource.slice(start, end);
   assert.match(handler, /resolveUpdaterCheckSupport\(/);
   assert.match(handler, /app\.isPackaged/);
-  assert.match(handler, /isSelfUpdateSupported\(process\.platform, process\.env\.APPIMAGE\)/);
+  assert.match(
+    handler,
+    /resolveUpdaterCheckSupport\(\s*app\.isPackaged,\s*process\.platform,\s*process\.env\.APPIMAGE,\s*signature\s*,?\s*\)/,
+  );
   assert.match(handler, /if \(!support\.ok\) return support;/);
-  assert.match(handler, /await checkForUpdatesUserInitiated\(\);/);
+  assert.match(handler, /return checkForUpdatesUserInitiated\(\);/);
   assert.doesNotMatch(
     handler,
     /return \{ ok: false, error: 'UPDATER_UNSUPPORTED_INSTALL' \};/,
@@ -108,6 +132,8 @@ const texts = {
   initiated: '已发起检查',
   unsupportedInstall: '请用包管理器升级',
   unsupportedSentinel: 'UPDATER_UNSUPPORTED_INSTALL',
+  unsignedDarwin: '未签名，请手动下载新版本',
+  unsignedSentinel: 'UPDATER_UNSIGNED_DARWIN',
 };
 
 await check('渲染层 development 分支给出中文提示', () => {
@@ -140,6 +166,13 @@ await check('旧 Linux 非 AppImage 哨兵与未知错误文案保持原语义',
   );
   assert.equal(planUpdateCheckText({ ok: false, error: 'NETWORK_DOWN' }, texts), 'NETWORK_DOWN');
   assert.equal(planUpdateCheckText({ ok: true }, texts), '已发起检查');
+});
+
+await check('EXEC-03 未签名 mac 哨兵分流到手动下载文案', () => {
+  assert.equal(
+    planUpdateCheckText({ ok: false, error: 'UPDATER_UNSIGNED_DARWIN' }, texts),
+    '未签名，请手动下载新版本',
+  );
 });
 
 await check('switch-tab payload 复用 TabSwitchDetail，不复制定义', () => {

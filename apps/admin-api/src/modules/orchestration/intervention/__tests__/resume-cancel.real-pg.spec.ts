@@ -28,9 +28,17 @@ import { CreateOrchestrationTraceSpan1790000000246 } from "../../../../migration
 import { HttpExceptionFilter } from "../../../../common/filters/http-exception.filter";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../../common/guards/roles.guard";
-import { EmployeeBudgetService } from "../../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../../employee/lease/employee-lease.service";
+import { getRuntimeCountersSnapshot } from "../../../metrics/runtime-metrics-entry";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../../__tests__/employee-port.providers";
+import { AgentCheckpointService } from "../../checkpoint/agent-checkpoint.service";
+import { NodeRuntimeService } from "../../dispatch/node-runtime.service";
+import { AgentRun } from "../../entities/agent-run.entity";
+import { OrchestrationNode } from "../../entities/orchestration-node.entity";
+import { OrchestrationNodeRun } from "../../entities/orchestration-node-run.entity";
+import { OrchestrationRun } from "../../entities/orchestration-run.entity";
+import { OrchestrationTraceSpan } from "../../entities/orchestration-trace-span.entity";
 import { OrchestrationInterventionController } from "../../orchestration-intervention.controller";
+import { OrchestrationNodeRunController } from "../../orchestration-node-run.controller";
 import { OrchestrationInterventionService } from "../orchestration-intervention.service";
 
 jest.setTimeout(180_000);
@@ -123,6 +131,20 @@ async function countInterventions(runId: string): Promise<number> {
   );
   return Number(rows[0].n);
 }
+async function readRun(runId: string) {
+  const [row] = await query<{
+    state: string;
+    finishedAt: Date | null;
+    graphEnds: number;
+  }>(
+    `SELECT "state", "finished_at" AS "finishedAt",
+            (SELECT count(*)::int FROM "orchestration_trace_span"
+              WHERE "run_id" = $1::uuid AND "kind" = 'graph.end') AS "graphEnds"
+       FROM "orchestration_run" WHERE "id" = $1::uuid`,
+    [runId],
+  );
+  return row;
+}
 async function countLeasesFor(ids: string[]): Promise<number> {
   const rows = await query<{ n: number }>(
     `SELECT count(*)::int AS n FROM "resource_lease"
@@ -137,6 +159,13 @@ function post(route: string, body: unknown, user = USER, role = "admin") {
     .set("x-test-user", String(user))
     .set("x-test-role", role)
     .send(body as object);
+}
+
+function complete(nodeRunId: string, state: "failed" | "succeeded") {
+  return request(app.getHttpServer())
+    .post(`/api/orchestration-node-runs/${nodeRunId}/complete`)
+    .set("x-test-user", String(USER))
+    .send({ state });
 }
 
 async function putLease(nodeRunId: string, token: number): Promise<void> {
@@ -356,6 +385,7 @@ async function seed(
   return {
     graphId,
     rootNodeId,
+    rootWorkItemId,
     runId,
     rootId,
     allocationId,
@@ -419,14 +449,25 @@ beforeAll(async () => {
     imports: [
       TypeOrmModule.forRoot({
         ...base,
+        entities: [
+          OrchestrationNode,
+          OrchestrationRun,
+          OrchestrationNodeRun,
+          OrchestrationTraceSpan,
+          AgentRun,
+        ],
         extra: { max: 6, options: `-c search_path=${SCHEMA},public` },
       }),
     ],
-    controllers: [OrchestrationInterventionController],
+    controllers: [
+      OrchestrationInterventionController,
+      OrchestrationNodeRunController,
+    ],
     providers: [
+      AgentCheckpointService,
+      NodeRuntimeService,
       OrchestrationInterventionService,
-      EmployeeBudgetService,
-      EmployeeLeaseService,
+      ...ORCH_EMPLOYEE_PROVIDERS,
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
     ],
@@ -635,6 +676,11 @@ describeWithPg("ADR-053 resume/cancel（真实 PG · 243-246）", () => {
       afterState: "cancelled",
     });
     expect(res.body.cancelledBranches.sort()).toEqual([...s.childIds].sort());
+    expect(await readRun(s.runId)).toEqual({
+      state: "cancelled",
+      finishedAt: expect.any(Date),
+      graphEnds: 1,
+    });
 
     const states = await query<{ id: string; state: string }>(
       `SELECT "id","state" FROM "orchestration_node_run" WHERE "id" = ANY($1::uuid[])`,
@@ -664,6 +710,207 @@ describeWithPg("ADR-053 resume/cancel（真实 PG · 243-246）", () => {
       cancelledBranches: expect.arrayContaining(s.childIds),
     });
   });
+
+  it("暂停后取消最后节点，run 收束且不再悬停", async () => {
+    const s = await seed({ runState: "paused", nodeState: "blocked" });
+    const res = await post(`/nodes/${s.rootId}/cancel`, {
+      reason: "已确认停工",
+      idempotencyKey: `stop-${s.rootId}`,
+    });
+    expect(res.status).toBe(200);
+    expect(await readRun(s.runId)).toEqual({
+      state: "cancelled",
+      finishedAt: expect.any(Date),
+      graphEnds: 1,
+    });
+  });
+
+  it("末节点失败 → 缺预留拒绝重开 → 回补后原请求成功，保留两次尝试与唯一新汇总", async () => {
+    const s = await seed({ rootLeaseToken: 7, reserved: "0.0000" });
+    const terminals = (status: string) =>
+      getRuntimeCountersSnapshot()
+        .get("autoflow_orchestration_run_terminal_total")
+        ?.get(JSON.stringify({ status })) ?? 0;
+    const failures = terminals("failed");
+    const successes = terminals("succeeded");
+    await complete(s.rootId, "failed").expect(200);
+    const failed = await readRun(s.runId);
+    expect(failed).toEqual({
+      state: "failed",
+      finishedAt: expect.any(Date),
+      graphEnds: 1,
+    });
+    expect(terminals("failed")).toBe(failures + 1);
+    const retryUrl = `/nodes/${s.rootId}/retry`;
+    const body = {
+      reason: "重试已修复的节点",
+      idempotencyKey: `retry-${s.rootId}`,
+      expectedFencingToken: "7",
+    };
+    const denied = await post(retryUrl, body).expect(409);
+    expect(denied.body).toMatchObject({
+      errorCode: "ORCH_BUDGET_REQUIRED",
+      params: { nodeRunId: s.rootId, budgetAllocationId: s.allocationId },
+    });
+    expect(await readRun(s.runId)).toEqual(failed);
+    expect(await countInterventions(s.runId)).toBe(0);
+    expect(
+      await query(
+        `SELECT n."state", n."attempt", l."fencing_token", b."reserved"
+           FROM "orchestration_node_run" n
+           JOIN "resource_lease" l ON l."holder_run_id" = n."id"::text
+           JOIN "budget_allocation" b ON b."id" = n."budget_allocation_id"
+          WHERE n."id" = $1`,
+        [s.rootId],
+      ),
+    ).toEqual([
+      { state: "failed", attempt: 1, fencing_token: "7", reserved: "0.0000" },
+    ]);
+    await query(
+      'UPDATE "budget_allocation" SET "reserved" = 1 WHERE "id" = $1',
+      [s.allocationId],
+    );
+    const retry = await post(retryUrl, body);
+    expect(retry.status).toBe(200);
+    expect(Number(retry.body.fencingToken)).toBeGreaterThan(7);
+    expect(await readRun(s.runId)).toEqual({
+      state: "running",
+      finishedAt: null,
+      graphEnds: 0,
+    });
+    expect(
+      await query(
+        `SELECT "state", "attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid`,
+        [s.rootId],
+      ),
+    ).toEqual([{ state: "created", attempt: 2 }]);
+    const nodeUrl = `/api/orchestration-node-runs/${s.rootId}`;
+    const claim = await request(app.getHttpServer())
+      .post(`${nodeUrl}/claim`)
+      .set("x-test-user", String(USER))
+      .expect(200);
+    expect(claim.body.fencingToken).toBe(Number(retry.body.fencingToken));
+    await request(app.getHttpServer())
+      .post(`${nodeUrl}/start`)
+      .set("x-test-user", String(USER))
+      .send({
+        workItemId: s.rootWorkItemId,
+        cloneId: s.cloneId,
+        fencingToken: claim.body.fencingToken,
+      })
+      .expect(200);
+    expect(
+      await query(
+        `SELECT "attempt","state" FROM "agent_run" WHERE "node_run_id" = $1::uuid`,
+        [s.rootId],
+      ),
+    ).toEqual([{ attempt: 2, state: "running" }]);
+    await complete(s.rootId, "succeeded").expect(200);
+    const succeeded = await readRun(s.runId);
+    expect(succeeded).toEqual({
+      state: "succeeded",
+      finishedAt: expect.any(Date),
+      graphEnds: 1,
+    });
+    expect(succeeded.finishedAt?.getTime()).toBeGreaterThan(
+      failed.finishedAt!.getTime(),
+    );
+    await complete(s.rootId, "succeeded").expect(200);
+    expect(await readRun(s.runId)).toEqual(succeeded);
+    expect(terminals("failed")).toBe(failures + 1);
+    expect(terminals("succeeded")).toBe(successes + 1);
+    const events = await query(
+      `SELECT "kind", "payload" FROM "orchestration_trace_span" WHERE "run_id" = $1::uuid ORDER BY "started_at"`,
+      [s.runId],
+    );
+    expect(events).toMatchObject([
+      { kind: "node.end", payload: { state: "failed", attempt: 1 } },
+      { kind: "intervention", payload: { action: "retry" } },
+      { kind: "node.start", payload: { state: "running", attempt: 2 } },
+      { kind: "node.end", payload: { state: "succeeded", attempt: 2 } },
+      { kind: "graph.end", payload: { terminalStates: ["succeeded"] } },
+    ]);
+  });
+
+  it("旧版运行重试：过期租约换新，移除遗留的 graph.end", async () => {
+    const s = await seed({
+      nodeState: "failed",
+      rootLeaseToken: 7,
+      reserved: "0.0000",
+    });
+    await query(
+      `UPDATE "resource_lease" SET "expires_at" = now() - interval '1 minute'
+        WHERE "holder_run_id" = $1`,
+      [s.rootId],
+    );
+    await query(
+      `INSERT INTO "orchestration_trace_span" ("run_id","trace_id","span_id","kind")
+       VALUES ($1::uuid,$2,'old-summary','graph.end')`,
+      [s.runId, s.traceId],
+    );
+    const retry = await post(`/nodes/${s.rootId}/retry`, {
+      reason: "重试旧版运行",
+      idempotencyKey: `legacy-${s.rootId}`,
+    });
+    expect(retry.status).toBe(200);
+    expect(await readRun(s.runId)).toEqual({
+      state: "running",
+      finishedAt: null,
+      graphEnds: 0,
+    });
+    expect(Number(retry.body.fencingToken)).toBeGreaterThan(7);
+    expect(
+      await query(
+        `SELECT "fencing_token"::text AS "token" FROM "resource_lease"
+          WHERE "holder_run_id" = $1 AND "expires_at" > now()`,
+        [s.rootId],
+      ),
+    ).toEqual([{ token: retry.body.fencingToken }]);
+  });
+
+  it("两个重试同时到达，失败者不清理成功者的租约", async () => {
+    const s = await seed({ runState: "failed", nodeState: "failed" });
+    const replies = await Promise.all(
+      [1, 2].map((i) =>
+        post(`/nodes/${s.rootId}/retry`, {
+          reason: "并发重试",
+          idempotencyKey: `concurrent-${s.rootId}-${i}`,
+        }),
+      ),
+    );
+    expect(replies.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await countInterventions(s.runId)).toBe(1);
+    const winner = replies.find((reply) => reply.status === 200)!;
+    expect(
+      await query(
+        `SELECT "fencing_token"::text AS "token" FROM "resource_lease" WHERE "holder_run_id" = $1`,
+        [s.rootId],
+      ),
+    ).toEqual([{ token: winner.body.fencingToken }]);
+    expect((await readRun(s.runId)).state).toBe("running");
+  });
+
+  it.each(["cancelled", "succeeded"])(
+    "run 已 %s 时拒绝重试，失败节点与租约不变",
+    async (runState) => {
+      const s = await seed({ runState, nodeState: "failed" });
+      const res = await post(`/nodes/${s.rootId}/retry`, {
+        reason: "尝试重试终态 run",
+        idempotencyKey: `invalid-retry-${s.rootId}`,
+      });
+      expect(res.status).toBe(409);
+      expect(res.body.errorCode).toBe("ORCH_NODE_NOT_RUNNABLE");
+      expect((await readRun(s.runId)).state).toBe(runState);
+      expect(await countInterventions(s.runId)).toBe(0);
+      expect(await countLeasesFor([s.rootId])).toBe(0);
+      expect(
+        await query(
+          `SELECT "state", "attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid`,
+          [s.rootId],
+        ),
+      ).toEqual([{ state: "failed", attempt: 1 }]);
+    },
+  );
 
   it("重复幂等键：409 原行回传，干预行不增加", async () => {
     const s = await seed({ runState: "running", nodeState: "running" });

@@ -1,11 +1,11 @@
 /**
  * 人工处置深链：跳到对应 run 的运行详情（带着 nodeRunId），**本组件不发任何
- * 写请求** —— 真正的动作在抽屉里的动作面板（blocked 的 resume/cancel、escalated
+ * 写请求** —— 真正的动作在运行页目标行或抽屉里的动作面板（blocked 的 resume/cancel、escalated
  * 的 takeover/cancel/resume），那里有理由必填与二次确认。
  *
  * P4-E 之前这里还有「接管工具后续接入」的禁用占位与「只读骨架」提示。接管与升级
  * 处置在 P4-E 已经落地，那句提示会直接说假话（抽屉里刚刚能执行写操作），故删除；
- * `hideState` 仍保留：抽屉行首已经渲染了状态文案，骨架不该重复第二遍。
+ * `hideState` 仍保留：行首已经渲染了状态文案时，骨架不该重复第二遍。
  */
 import { useNavigate } from 'react-router-dom';
 import { useT } from '../view';

@@ -52,10 +52,11 @@ import type {
 } from "./workbench-convert.port";
 
 /** 极简框架替身可能缺 Optional/Inject 装饰器；缺席降级 no-op。 */
+const noopDecorator: (...args: any[]) => any = () => undefined;
 const Optional: (...args: any[]) => any =
-  typeof NestOptional === "function" ? NestOptional : () => () => undefined;
+  typeof NestOptional === "function" ? NestOptional : noopDecorator;
 const InjectDecorator: (...args: any[]) => any =
-  typeof Inject === "function" ? Inject : () => () => undefined;
+  typeof Inject === "function" ? Inject : noopDecorator;
 
 /** slug 冲突消解的最大尝试次数（base-2 … base-50；再多即视为参数异常）。 */
 const SLUG_MAX_SUFFIX = 50;

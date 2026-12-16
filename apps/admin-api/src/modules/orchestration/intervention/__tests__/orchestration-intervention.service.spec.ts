@@ -48,6 +48,7 @@ function harness(over: Record<string, unknown> = {}) {
     query: jest.fn(async (sql: string, params?: unknown[]) => {
       if (/FROM "orchestration_node_run" WHERE/.test(sql)) return [state.node];
       if (/FROM "orchestration_run"/.test(sql)) return [state.run];
+      if (/FROM "budget_allocation"/.test(sql)) return state.reserved;
       if (/FROM "employee_node"/.test(sql)) return [state.binding];
       if (/FROM "orchestration_intervention"/.test(sql)) return state.duplicate;
       if (/WITH RECURSIVE "chain"/.test(sql)) return state.managerChain;
@@ -66,6 +67,9 @@ function harness(over: Record<string, unknown> = {}) {
           state.writes.push(sql);
           if (/UPDATE "orchestration_node_run"/.test(sql))
             return state.stateRows;
+          if (/FROM "orchestration_run"/.test(sql)) return [state.run];
+          if (/FROM "orchestration_node_run"/.test(sql)) return [state.node];
+          if (/FROM "budget_allocation"/.test(sql)) return state.lockedReserved;
           return [];
         }),
       }),
@@ -203,7 +207,53 @@ describe("P4-B 人工干预 service（单测/内存替身）", () => {
     ).rejects.toMatchObject({
       errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE,
     });
+    expect(leases.acquire).not.toHaveBeenCalled();
+    expect(leases.release).toHaveBeenCalledTimes(1);
+
+    // 同一尝试写入失败才需补偿已换发的租约。
+    state.node.state = "failed";
+    await expect(
+      service.retry({
+        ...base,
+        idempotencyKey: "failed-retry",
+        expectedFencingToken: "7",
+      }),
+    ).rejects.toMatchObject({
+      errorCode: ErrorCode.ORCH_NODE_NOT_RUNNABLE,
+    });
     expect(leases.release).toHaveBeenCalledWith("lease-2", "8");
+  });
+
+  it("重开失败图须绑定预算；租约换发途中预留清零，复核失败要补偿租约", async () => {
+    const { state, service, leases, fakeDs } = harness({
+      reserved: [{ id: "allocation" }],
+      lockedReserved: [],
+    });
+    state.run.state = "failed";
+    state.node.state = "failed";
+    const input = {
+      runId: RUN,
+      nodeRunId: NODE,
+      reason: "重试失败图",
+      idempotencyKey: "retry",
+      expectedFencingToken: "7",
+      actor: admin,
+    };
+    await expect(service.retry(input)).rejects.toMatchObject({
+      errorCode: ErrorCode.ORCH_BUDGET_REQUIRED,
+      params: { nodeRunId: NODE },
+    });
+    expect(fakeDs.transaction).not.toHaveBeenCalled();
+    expect(leases.acquire).not.toHaveBeenCalled();
+    expect(leases.release).not.toHaveBeenCalled();
+
+    state.node.budget_allocation_id = "allocation";
+    await expect(service.retry(input)).rejects.toMatchObject({
+      errorCode: ErrorCode.ORCH_BUDGET_REQUIRED,
+      params: { nodeRunId: NODE, budgetAllocationId: "allocation" },
+    });
+    expect(leases.release).toHaveBeenCalledWith("lease-2", "8");
+    expect(state.writes.at(-1)).toContain("FOR SHARE");
   });
 
   it("owner 可 pause；manager 可 takeover（三档授权矩阵）", async () => {

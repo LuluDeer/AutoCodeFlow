@@ -8,8 +8,8 @@
  * 覆盖（每条都落在真 API + 真渲染 + 真 PG 事实上，无 page.route、无 mock）：
  *   ① run 级动作：整体 pause → resume → cancel（含二次确认、状态徽标、按钮门控）；
  *   ② 成本只读报表：run 层级 RU 事件在 /employee-cost-report 的汇总与列表展示（zh/en）；
- *   ③ 升级待处置：escalated 待处置面板 → 深链 → 抽屉处置（takeover / cancel / resume）
- *      → 抽屉状态、待处置计数、只读端点三处同步到消失（zh/en 成对）。
+ *   ③ 升级待处置：待处置面板 → 深链高亮行接管 → 图详情抽屉取消 / 恢复
+ *      → 节点状态、待处置计数、只读端点同步（zh/en 成对）。
  *
  * 与前一批（r16）的分工：r16 已把 run 级动作与成本报表的细分支跑过一遍；本 spec 是
  * **按用户路径收口**的那一份，并补上 e2e 目录此前完全没有覆盖的升级处置闭环
@@ -35,7 +35,7 @@
  * 造数口径见 e2e/r18-l4.helper.ts 文件头（escalated 行与成本事件行直连真 PG，因为仓内
  * 没有「把节点升级」与「写成本事件」的公开 API；其余全部走真 API）。
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import {
   apiCall,
@@ -98,7 +98,7 @@ const ZH = {
 const EN = {
   panelTotal: 'node(s) awaiting disposition',
   takeover: 'Take over',
-  cancelNode: 'Cancel run',
+  cancelNode: 'Cancel node',
   resumeNode: 'Resume',
   totalRu: 'Total RU',
 };
@@ -279,17 +279,28 @@ async function dispose(
   nodeRunId: string,
   action: 'takeover' | 'cancel' | 'resume',
   effect: string,
-): Promise<number> {
-  const responsePromise = waitPost(page, '/api/orchestration/nodes/' + nodeRunId + '/escalation-disposition');
-  await page.getByTestId('orch-act-' + action).click();
+  scope: Locator = page.getByTestId('orch-node-drawer'),
+): Promise<void> {
+  await scope.getByTestId('orch-act-' + action).click();
   const dialog = page.getByTestId('orch-intervention-dialog');
   await expect(dialog).toBeVisible();
-  await expect(page.getByTestId('orch-intervention-effect')).toContainText(effect);
-  await page.getByTestId('orch-intervention-reason').fill('R18 L4 升级处置：' + action);
-  await dialog.getByRole('button', { name: ZH.confirm }).click();
-  const response = await responsePromise;
+  await expect(dialog.getByTestId('orch-intervention-effect')).toContainText(effect);
+  const confirm = dialog.getByRole('button', { name: ZH.confirm });
+  await expect(confirm).toBeDisabled();
+  const reason = 'R18 L4 升级处置：' + action;
+  await dialog.getByTestId('orch-intervention-reason').fill(reason);
+  const [response] = await Promise.all([
+    waitPost(page, '/api/orchestration/nodes/' + nodeRunId + '/escalation-disposition'),
+    confirm.click(),
+  ]);
+  const body = response.request().postDataJSON();
+  record(
+    ev,
+    `API：POST escalation-disposition(action=${action}) → 200，runId、动作与确认理由一致`,
+    response.status() === 200 && body.runId === fx.runE && body.action === action && body.reason === reason,
+    { url: response.url(), status: response.status(), runId: body.runId, action: body.action, reason: body.reason },
+  );
   await expect(dialog).toHaveCount(0);
-  return response.status();
 }
 
 const nodeLevel = async (action: string) =>
@@ -312,6 +323,7 @@ test('R18-1 run 级动作：pause → resume → cancel 的确认、徽标与 PG
   const pauseStatus = await runAction(page, 'pause', ZH.effectPause);
   record(ev, 'API：POST /orchestration/runs/:id/pause → 200', pauseStatus === 200, { status: pauseStatus });
   await expect(page.getByTestId('orch-run-actions')).toHaveAttribute('data-run-state', 'paused', { timeout: 25_000 });
+  await expect(page.getByTestId('orch-run-node-create-open')).toBeVisible();
   await expect(page.locator('[data-testid="orch-run-item"]').first()).toContainText(ZH.paused);
   const pausedTexts = await nodeRunTexts(page);
   expect(pausedTexts).toHaveLength(2);
@@ -323,6 +335,8 @@ test('R18-1 run 级动作：pause → resume → cancel 的确认、徽标与 PG
     ev,
     'PG：pause 后 run=paused、两个在途节点都落 blocked、根节点租约被释放、只写 1 条 run 级干预行',
     pausedRun?.state === 'paused' &&
+      pausedRun.finished === null &&
+      pausedRun.graphEnd === 0 &&
       pausedNodes.length === 2 &&
       pausedNodes.every((row) => row.state === 'blocked') &&
       pausedLeases === 0 &&
@@ -345,6 +359,8 @@ test('R18-1 run 级动作：pause → resume → cancel 的确认、徽标与 PG
     ev,
     'PG：resume 后 run=running、两个节点回 queued 且各自重新持有租约、干预行 = run 级 1 + 节点级 2',
     resumedRun?.state === 'running' &&
+      resumedRun.finished === null &&
+      resumedRun.graphEnd === 0 &&
       resumedNodes.length === 2 &&
       resumedNodes.every((row) => row.state === 'queued' && Number(row.leases) === 1) &&
       (await runLevel('resume')).length === 1 &&
@@ -370,6 +386,7 @@ test('R18-1 run 级动作：pause → resume → cancel 的确认、徽标与 PG
   const cancelStatus = await runAction(page, 'cancel', ZH.effectCancel);
   record(ev, 'API：POST /orchestration/runs/:id/cancel → 200', cancelStatus === 200, { status: cancelStatus });
   await expect(page.getByTestId('orch-run-actions')).toHaveAttribute('data-run-state', 'cancelled', { timeout: 25_000 });
+  await expect(page.getByTestId('orch-run-node-create-open')).toHaveCount(0);
   await expect(page.locator('[data-testid="orch-run-item"]').first()).toContainText(ZH.cancelled);
   const cancelledTexts = await nodeRunTexts(page);
   expect(cancelledTexts).toHaveLength(2);
@@ -382,9 +399,10 @@ test('R18-1 run 级动作：pause → resume → cancel 的确认、徽标与 PG
   const reservedAfter = await readReserved(stack!, fx.allocRunP);
   record(
     ev,
-    'PG：cancel 后 run=cancelled 且有完成时刻、两个节点 cancelled、租约全释放、run 预算 reserved 归零、只多 1 条 run 级干预行',
+    'PG：cancel 后 run=cancelled、有完成时刻且仅一条 graph.end、两个节点 cancelled、租约全释放、run 预算 reserved 归零、只多 1 条 run 级干预行',
     cancelledRun?.state === 'cancelled' &&
       !!cancelledRun?.finished &&
+      cancelledRun.graphEnd === 1 &&
       cancelledNodes.length === 2 &&
       cancelledNodes.every((row) => row.state === 'cancelled' && Number(row.leases) === 0) &&
       (reservedAfter?.reserved ?? -1) === 0 &&
@@ -407,6 +425,16 @@ test('R18-1 run 级动作：pause → resume → cancel 的确认、徽标与 PG
 });
 
 /* ───────────────────────── ② 成本只读报表 ───────────────────────── */
+
+async function openCostReport(page: Page): Promise<void> {
+  await page.goto(stack!.webUrl + '/employee-cost-report');
+  await expect(page.getByTestId('employee-cost-report-page')).toBeVisible({ timeout: 25_000 });
+  // 汇总和列表由两个并发请求填充，分别等到金额渲染再读取正文。
+  await expect(page.getByTestId('cost-summary-total')).toContainText('20.0000');
+  const table = page.getByTestId('cost-event-table');
+  await expect(table).toContainText('12.5000');
+  await expect(table).toContainText('7.5000');
+}
 
 test('R18-2 成本报表：run 层级 RU 事件在汇总卡与列表上如实展示（API / PG / UI 三方对账）', async ({ page, request, browser }) => {
   mark('R18-2 开始：成本报表');
@@ -432,8 +460,7 @@ test('R18-2 成本报表：run 层级 RU 事件在汇总卡与列表上如实展
   );
 
   await openZh(page);
-  await page.goto(stack!.webUrl + '/employee-cost-report');
-  await expect(page.getByTestId('employee-cost-report-page')).toBeVisible({ timeout: 25_000 });
+  await openCostReport(page);
   const totalText = (await page.getByTestId('cost-summary-total').innerText()).replace(/\s+/g, ' ');
   const countText = (await page.getByTestId('cost-summary-count').innerText()).replace(/\s+/g, ' ');
   const scopeText = (await page.getByTestId('cost-summary-by-scope').innerText()).replace(/\s+/g, ' ');
@@ -467,8 +494,7 @@ test('R18-2 成本报表：run 层级 RU 事件在汇总卡与列表上如实展
     const enPage = await enContext.newPage();
     enPage.setDefaultTimeout(25_000);
     await browserLoginAs(enPage, stack!, ev, 'admin', stack!.adminPassword, /^(admin|ADMIN)$/, 'en');
-    await enPage.goto(stack!.webUrl + '/employee-cost-report');
-    await expect(enPage.getByTestId('employee-cost-report-page')).toBeVisible({ timeout: 25_000 });
+    await openCostReport(enPage);
     const enBody = (await enPage.locator('body').innerText()).replace(/\s+/g, ' ');
     record(
       ev,
@@ -484,7 +510,7 @@ test('R18-2 成本报表：run 层级 RU 事件在汇总卡与列表上如实展
 
 /* ───────────────────────── ③ 升级待处置闭环 ───────────────────────── */
 
-test('R18-3 升级待处置：面板 → 深链 → 抽屉三动作 → 状态/计数/只读端点同步（zh/en 成对）', async ({ page, browser }) => {
+test('R18-3 升级待处置：面板 → 深链行内接管 → 抽屉取消/恢复 → 状态/计数/只读端点同步（zh/en 成对）', async ({ page, browser }) => {
   mark('R18-3 开始：升级待处置');
   const expectedKeys = [fx.nodeKeys.e1, fx.nodeKeys.e2, fx.nodeKeys.e3].sort();
 
@@ -498,24 +524,22 @@ test('R18-3 升级待处置：面板 → 深链 → 抽屉三动作 → 状态/�
     expectedKeys,
   });
 
-  // 面板深链：点节点名落到 run 详情。记录「处置动作不在 run 页」这一现状。
-  await page.locator('[data-testid="orch-escalation-open"]').first().click();
-  await expect.poll(() => page.url(), { timeout: 20_000 }).toContain('/orchestration-runs/' + fx.runE);
-  expect(page.url()).toContain('nodeRunId=');
+  // 按造数的节点名点击，不依赖同批升级节点的排列顺序。
+  const deepLink = runUrl(fx.runE) + '?nodeRunId=' + fx.nodeRunE.takeover;
+  await page.getByTestId('orch-escalation-open').filter({ hasText: fx.nodeKeys.e1 }).click();
+  await expect(page).toHaveURL(deepLink, { timeout: 20_000 });
   const highlighted = page.locator('[data-testid="orch-run-node"][data-highlighted="true"]');
   await expect(highlighted).toBeVisible({ timeout: 20_000 });
+  await expect(highlighted).toHaveAttribute('data-node-run-id', fx.nodeRunE.takeover);
   await expect(highlighted).toContainText(ZH.escalated);
-  const actionCountOnRunPage = await page.locator('[data-testid="orch-intervention-actions"]').count();
-  const urlBeforeHandle = page.url();
-  await page.getByTestId('orch-takeover-handle').first().click();
+  await expect(page.getByTestId('orch-intervention-actions')).toHaveCount(1);
+  await expect(highlighted.getByTestId('orch-act-takeover')).toBeEnabled();
+  const order = await highlighted.locator('[data-testid^="orch-act-"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
   record(
     ev,
-    'UI：面板深链落到 run 详情并高亮该「已升级」节点，但 run 页没有处置动作（处置只在图详情抽屉里）',
-    actionCountOnRunPage === 0 && page.url() === urlBeforeHandle,
-    { actionCountOnRunPage, urlBeforeHandle, urlAfter: page.url() },
-  );
-  ev.gaps.push(
-    '用户可见路径缺口（真浏览器实测）：待处置面板点节点名 → /orchestration-runs/:id?nodeRunId=…，而处置三动作只存在于 /orchestration-graphs/:id 的节点抽屉；run 页高亮行的「处理」按钮又指回同一个 run URL（原地不动）。因此从面板到处置必须绕回「图列表 → 图详情 → 点节点」，面板的深链没有直达处置。',
+    'UI：面板深链高亮目标实例，仅目标行依次提供 takeover/cancel/resume',
+    JSON.stringify(order) === JSON.stringify(['orch-act-takeover', 'orch-act-cancel', 'orch-act-resume']),
+    { url: page.url(), nodeRunId: fx.nodeRunE.takeover, order },
   );
   await shot(RUN_DIR, page, ev, 'r18-05-pending-deeplink-runpage');
 
@@ -549,39 +573,41 @@ test('R18-3 升级待处置：面板 → 深链 → 抽屉三动作 → 状态/�
     await enContext.close();
   }
 
-  // 处置一：takeover
-  await openDrawer(page, fx.nodeKeys.e1);
-  const order = await page.locator('[data-testid^="orch-act-"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
-  record(ev, 'UI：escalated 节点抽屉只给 takeover/cancel/resume，顺序即推荐顺序', JSON.stringify(order) === JSON.stringify(['orch-act-takeover', 'orch-act-cancel', 'orch-act-resume']), {
-    order,
-  });
-  const takeoverStatus = await dispose(page, fx.nodeRunE.takeover, 'takeover', ZH.escalationTakeoverEffect);
-  record(ev, 'API：POST escalation-disposition(action=takeover) → 200', takeoverStatus === 200, { status: takeoverStatus });
-  await expect(page.getByTestId('orch-node-runs')).toContainText(ZH.takenOver, { timeout: 25_000 });
+  // 处置一：留在原深链，从高亮行直接接管，不借道图详情。
+  await dispose(page, fx.nodeRunE.takeover, 'takeover', ZH.escalationTakeoverEffect, highlighted);
+  await expect(highlighted).toContainText(ZH.takenOver, { timeout: 25_000 });
+  await expect(highlighted).toHaveAttribute('data-node-run-id', fx.nodeRunE.takeover);
+  await expect(highlighted.getByTestId('orch-intervention-actions')).toHaveCount(0);
+  await expect(page.getByTestId('orch-takeover-unavailable')).toBeVisible();
+  await expect(page).toHaveURL(deepLink);
   const takeoverFacts = await readNodeRuns(stack!, fx.runE);
+  const audits = await readInterventions(stack!, [fx.runE]);
+  const spans = await readDispositionSpans(stack!, [fx.traceE]);
   record(
     ev,
-    'UI/PG：takeover → 抽屉显示「已接管」且动作按钮消失、只读提示出现；state=taken_over、租约被删、干预行 escalated→taken_over、span 记录 escalation_disposed',
-    (await page.locator('[data-testid="orch-act-takeover"]').count()) === 0 &&
-      (await page.getByTestId('orch-intervention-readonly').innerText()).includes(ZH.readonly) &&
-      takeoverFacts.some((row) => row.id === fx.nodeRunE.takeover && row.state === 'taken_over') &&
-      (await countLease(stack!, fx.nodeRunE.takeover)) === 0 &&
-      (await readInterventions(stack!, [fx.runE])).some((row) => row.action === 'takeover' && row.before === 'escalated' && row.after === 'taken_over') &&
-      (await readDispositionSpans(stack!, [fx.traceE])).some((span) => span.kind === 'intervention' && span.action === 'takeover'),
-    { nodes: takeoverFacts, spans: await readDispositionSpans(stack!, [fx.traceE]) },
+    'UI/PG：深链目标行显示「已接管」且动作消失；租约释放、唯一干预行 escalated→taken_over、span 记录 escalation_disposed',
+    takeoverFacts.some((row) => row.id === fx.nodeRunE.takeover && row.state === 'taken_over' && row.leases === 0) &&
+      audits.length === 1 && audits[0].node_run_id === fx.nodeRunE.takeover && audits[0].action === 'takeover' &&
+      audits[0].before === 'escalated' && audits[0].after === 'taken_over' &&
+      spans.length === 1 && spans[0].kind === 'intervention' && spans[0].action === 'takeover',
+    { url: page.url(), nodes: takeoverFacts, audits, spans },
   );
   await shot(RUN_DIR, page, ev, 'r18-07-takeover');
 
-  await page.goto(listUrl());
+  await page.getByTestId('orch-run-back').click();
+  await expect(page).toHaveURL(listUrl());
   await expect(page.getByTestId('orch-escalation-pending-total')).toContainText('共 2 个节点待处置', { timeout: 20_000 });
-  record(ev, 'UI：回到图列表，待处置计数 3 → 2', true, { total: await panelTotal(page) });
+  const remainingKeys = await panelNodeKeys(page);
+  record(ev, 'UI：回到图列表，待处置计数 3 → 2，仅余取消和恢复目标',
+    JSON.stringify(remainingKeys) === JSON.stringify([fx.nodeKeys.e2, fx.nodeKeys.e3].sort()),
+    { total: await panelTotal(page), remainingKeys });
 
   // 处置二：cancel（预算切片应真被退回）
   await openDrawer(page, fx.nodeKeys.e2);
   const reservedBefore = await readReserved(stack!, fx.allocRunE);
-  const cancelStatus = await dispose(page, fx.nodeRunE.cancel, 'cancel', ZH.escalationCancelEffect);
-  record(ev, 'API：POST escalation-disposition(action=cancel) → 200', cancelStatus === 200, { status: cancelStatus });
+  await dispose(page, fx.nodeRunE.cancel, 'cancel', ZH.escalationCancelEffect);
   await expect(page.getByTestId('orch-node-runs')).toContainText(ZH.cancelled, { timeout: 25_000 });
+  await expect(page.getByTestId('orch-node-drawer').getByTestId('orch-intervention-readonly')).toContainText(ZH.readonly);
   const reservedAfter = await readReserved(stack!, fx.allocRunE);
   record(
     ev,
@@ -599,8 +625,7 @@ test('R18-3 升级待处置：面板 → 深链 → 抽屉三动作 → 状态/�
 
   // 处置三：resume（判定安全后回队列，SLA 重计时 + 换发新 token）
   await openDrawer(page, fx.nodeKeys.e3);
-  const resumeStatus = await dispose(page, fx.nodeRunE.resume, 'resume', ZH.escalationResumeEffect);
-  record(ev, 'API：POST escalation-disposition(action=resume) → 200', resumeStatus === 200, { status: resumeStatus });
+  await dispose(page, fx.nodeRunE.resume, 'resume', ZH.escalationResumeEffect);
   await expect(page.getByTestId('orch-node-runs')).toContainText(ZH.queued, { timeout: 25_000 });
   const resumeRow = (await readNodeRuns(stack!, fx.runE)).find((row) => row.id === fx.nodeRunE.resume);
   const newLease = await dbCount(
@@ -618,14 +643,20 @@ test('R18-3 升级待处置：面板 → 深链 → 抽屉三动作 → 状态/�
     { resumeRow, newLease },
   );
 
-  // 列表同步：面板消失 + 只读端点归零
-  await page.goto(listUrl());
+  // 必须等列表的真实只读响应，避免把加载期间尚未挂载的面板判为「归零」。
+  const [pending] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/orchestration/escalations/pending' && r.status() === 200),
+    page.goto(listUrl()),
+  ]);
+  const result = await pending.json();
+  const total = result.data?.total ?? result.total;
   await expect(page.getByTestId('orch-escalation-pending')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByTestId('orch-escalation-pending-error')).toHaveCount(0);
   const remaining = await dbCount(
     stack!,
     'SELECT count(*)::int AS "n" FROM "orchestration_node_run" WHERE "run_id" = $1::uuid AND "state" = \'escalated\'',
     [fx.runE],
   );
-  record(ev, 'UI/PG：三个节点处置完毕后待处置面板消失，escalated 行归零', remaining === 0, { remaining });
+  record(ev, 'UI/API/PG：三个节点处置完毕后面板消失，只读端点与 escalated 行归零', total === 0 && remaining === 0, { total, remaining });
   await shot(RUN_DIR, page, ev, 'r18-08-all-disposed');
 });

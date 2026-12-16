@@ -43,8 +43,9 @@ bash scripts/probe-acf-tunnel.sh --verbose
 ## 安装（本机 cron）
 
 ```bash
-# 每 2 分钟一次
-echo '*/2 * * * * /home/yongsheng/project/AutoCodeFlow/scripts/probe-acf-tunnel.sh >> /var/log/acf-tunnel-probe.log 2>&1' \
+# 每 2 分钟一次；<ACF_ROOT> 替换为本仓根目录绝对路径
+# （cron 环境最小化、不展开交互 shell 变量，故此处写绝对路径占位符）
+echo '*/2 * * * * <ACF_ROOT>/scripts/probe-acf-tunnel.sh >> /var/log/acf-tunnel-probe.log 2>&1' \
   > /etc/cron.d/acf-tunnel-probe
 ```
 

@@ -89,6 +89,15 @@ function makeHarness(over: Record<string, unknown> = {}) {
         query: jest.fn(async (sql: string, params?: unknown[]) => {
           state.inserts.push(sql);
           state.txQueries.push({ sql, params });
+          if (sql.includes('FROM "orchestration_run"')) {
+            return [{ state: "running" }];
+          }
+          if (
+            sql.includes('"state" = ANY') ||
+            sql.includes('UPDATE "agent_run"')
+          ) {
+            return fakeDs.query(sql, params);
+          }
           // 幂等读回依赖 join span；内存替身里把写出的 span 落进可查列表。
           if (
             /INSERT INTO "orchestration_trace_span"/.test(sql) &&
@@ -331,7 +340,7 @@ describe("P4-B fork/join service（单测/内存替身）", () => {
       for (const query of cancelQueries) {
         expect(query.params?.[1]).toEqual(["running", "queued"]);
       }
-      // 节点被短路取消的分支，其 agent_run 同事务外条件写终止（与 merge 一致）。
+      // 短路取消的分支在 join 事务内同时终止 agent_run。
       expect([...state.agentRunCancels].sort()).toEqual([
         "b-queued",
         "b-running",

@@ -159,6 +159,9 @@
     "npm run check:event-catalog-parity",
     "npm run check:i18n-zh-translation",
     "npm run check:mcp-path-safety",
-    "npm run check:ci-chain-parity"
+    "npm run check:ci-chain-parity",
+    "npm run check:module-cycles",
+    "npm run check:overrides",
+    "npm run check:fact-source-freshness"
   ]
 }

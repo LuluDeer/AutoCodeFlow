@@ -28,6 +28,7 @@ import { EmployeeBudgetService } from "../src/modules/employee/budget/employee-b
 import { EmployeeDecisionService } from "../src/modules/employee/decision/employee-decision.service";
 import { EmployeeThreadService } from "../src/modules/employee/employee-thread.service";
 import { EmployeeLeaseService } from "../src/modules/employee/lease/employee-lease.service";
+import { getRuntimeCountersSnapshot } from "../src/modules/metrics/runtime-metrics-entry";
 import {
   ORCH_NODE_TRANSPORT,
   type OrchestrationDispatchAgentNodeInput,
@@ -546,7 +547,8 @@ describe("A · human_approval 自愈（通用裁决面判掉单据后节点仍 r
     expect(after).toMatchObject({ status: "applied", chosen: "allow" });
 
     const budget = await budgetOf(f.allocationId);
-    expect(budget.settled).toBeCloseTo(4, 4);
+    // 闸门无模型用量，预留全额归还。
+    expect(budget.settled).toBeCloseTo(0, 4);
     expect(budget.reserved).toBeCloseTo(0, 4);
     expect(await leaseCount(f.leaseId)).toBe(0);
     // 唯一节点已终态 ⇒ graph.end 收束（与人工路径同一收束口径）。
@@ -632,7 +634,7 @@ describe("B · wait_event 自愈（回执已 delivered、终态没写上）", ()
     expect((await agentRunOf(f.agentRunId)).state).toBe("succeeded");
 
     const budget = await budgetOf(f.allocationId);
-    expect(budget.settled).toBeCloseTo(4, 4);
+    expect(budget.settled).toBeCloseTo(0, 4);
     expect(budget.reserved).toBeCloseTo(0, 4);
     expect(await leaseCount(f.leaseId)).toBe(0);
     expect(await graphEndCount(f.runId)).toBe(1);
@@ -692,5 +694,162 @@ describe("C · 不误动与幂等", () => {
     expect(await checkpointsOf(f.nodeRunId)).toHaveLength(2);
     expect(await spansOf(f.nodeRunId)).toHaveLength(2);
     expect(await budgetOf(f.allocationId)).toEqual(settleAfter);
+  }, 180_000);
+});
+
+describe("历史 graph.end 恢复", () => {
+  const oldEnd = "2026-09-07 10:01:00.123456+00";
+  const lastNodeEnd = "2026-09-07 10:02:00.123456+00";
+
+  async function historical(
+    runState: string,
+    nodeState: string,
+    nodeEnd = oldEnd,
+  ) {
+    const f = await seed();
+    await q(
+      `UPDATE "orchestration_run" SET "state" = $2,
+          "created_at" = '2026-09-07 10:00:00.654321+00' WHERE "id" = $1`,
+      [f.runId, runState],
+    );
+    await q(
+      `UPDATE "orchestration_node_run" SET "state" = $2, "finished_at" = $3
+        WHERE "id" = $1`,
+      [f.nodeRunId, nodeState, nodeEnd],
+    );
+    await q(
+      `INSERT INTO "orchestration_trace_span"
+          ("run_id","trace_id","span_id","kind","started_at","ended_at")
+       VALUES ($1,$2,'old-end','graph.end',$3,$3)`,
+      [f.runId, f.traceId, oldEnd],
+    );
+    return f;
+  }
+
+  async function runState(f: Fixture, finishedAt: string | null = null) {
+    const [row] = await q(
+      `SELECT "state", "finished_at" IS NOT DISTINCT FROM $2::timestamptz AS "sameTime"
+         FROM "orchestration_run" WHERE "id" = $1`,
+      [f.runId, finishedAt],
+    );
+    return row;
+  }
+
+  it("沿用实际结束时刻，重复扫描保留原 span 且不增加当期计数", async () => {
+    const a = await historical(
+      "created",
+      "succeeded",
+      "2026-09-07 10:00:10.123456+00",
+    );
+    const b = await historical("running", "failed", lastNodeEnd);
+    const terminals = () =>
+      Array.from(
+        getRuntimeCountersSnapshot().get(
+          "autoflow_orchestration_run_terminal_total",
+        ) ?? [],
+      );
+    const before = terminals();
+    await reconciler.reconcileOnce();
+    await reconciler.reconcileOnce();
+    expect(await runState(a, oldEnd)).toEqual({
+      state: "succeeded",
+      sameTime: true,
+    });
+    expect(await runState(b, lastNodeEnd)).toEqual({
+      state: "failed",
+      sameTime: true,
+    });
+    for (const f of [a, b]) {
+      expect(
+        await q(
+          `SELECT "span_id" FROM "orchestration_trace_span" WHERE "run_id" = $1`,
+          [f.runId],
+        ),
+      ).toEqual([{ span_id: "old-end" }]);
+      expect(await budgetOf(f.allocationId)).toEqual({
+        reserved: 4,
+        settled: 0,
+      });
+    }
+    expect(terminals()).toEqual(before);
+  }, 180_000);
+
+  it("限一条翻页：有未建行后继的图不能抢占后续整批修复", async () => {
+    const waiting = await historical("created", "succeeded");
+    const later = await historical("running", "succeeded");
+    await q(
+      `WITH next_node AS (
+         INSERT INTO "orchestration_node" ("graph_id","node_key","node_type")
+         VALUES ($1,'pending-child','wait_event') RETURNING "id"
+       ) INSERT INTO "orchestration_edge" ("graph_id","from_node_id","to_node_id")
+         SELECT $1,$2,"id" FROM next_node`,
+      [waiting.graphId, waiting.nodeId],
+    );
+    await reconciler.reconcileOnce(new Date(), { limit: 1 });
+    expect(await runState(later)).toEqual({ state: "running", sameTime: true });
+    await reconciler.reconcileOnce(new Date(), { limit: 1 });
+    expect(await runState(later, oldEnd)).toEqual({
+      state: "succeeded",
+      sameTime: true,
+    });
+    expect(await runState(waiting)).toEqual({
+      state: "created",
+      sameTime: true,
+    });
+    await reconciler.reconcileOnce();
+  }, 180_000);
+
+  it("跳过正被干预的运行，释放行锁后再恢复", async () => {
+    const busy = await historical("running", "succeeded");
+    const free = await historical("running", "succeeded");
+    await db.transaction(async (manager) => {
+      await manager.query(
+        `SELECT "id" FROM "orchestration_run" WHERE "id" = $1 FOR NO KEY UPDATE`,
+        [busy.runId],
+      );
+      await reconciler.reconcileOnce();
+      expect(await runState(busy)).toEqual({
+        state: "running",
+        sameTime: true,
+      });
+      expect(await runState(free, oldEnd)).toEqual({
+        state: "succeeded",
+        sameTime: true,
+      });
+    });
+    await reconciler.reconcileOnce();
+    expect(await runState(busy, oldEnd)).toEqual({
+      state: "succeeded",
+      sameTime: true,
+    });
+  }, 180_000);
+
+  it("跳过人工态、在途、暂停、无节点或缺少同一 trace 的 graph.end 的运行", async () => {
+    const pending = [
+      await historical("running", "blocked"),
+      await historical("running", "escalated"),
+      await historical("running", "queued"),
+    ];
+    const paused = await historical("paused", "cancelled");
+    const empty = await historical("running", "succeeded");
+    await q(`DELETE FROM "agent_run" WHERE "id" = $1`, [empty.agentRunId]);
+    await q(`DELETE FROM "orchestration_node_run" WHERE "id" = $1`, [
+      empty.nodeRunId,
+    ]);
+    const unrelated = await historical("running", "succeeded");
+    await q(
+      `UPDATE "orchestration_trace_span" SET "trace_id" = $2 WHERE "run_id" = $1`,
+      [unrelated.runId, randomUUID()],
+    );
+    const missing = await historical("running", "succeeded");
+    await q(`DELETE FROM "orchestration_trace_span" WHERE "run_id" = $1`, [
+      missing.runId,
+    ]);
+    await reconciler.reconcileOnce();
+    for (const f of [...pending, empty, unrelated, missing]) {
+      expect(await runState(f)).toEqual({ state: "running", sameTime: true });
+    }
+    expect(await graphEndCount(missing.runId)).toBe(0);
+    expect(await runState(paused)).toEqual({ state: "paused", sameTime: true });
   }, 180_000);
 });

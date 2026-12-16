@@ -2,6 +2,8 @@ import { Module, forwardRef } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { BullModule } from "@nestjs/bullmq";
 
+import { SOP_CLARIFY_PORT } from "../agent/tools/sop-clarify.port";
+
 import { Sop } from "./entities/sop.entity";
 import { SopVersion } from "./entities/sop-version.entity";
 import { SopAssignment } from "./entities/sop-assignment.entity";
@@ -71,6 +73,8 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
   controllers: [SopController, SopCollabController],
   providers: [
     SopService,
+    // ARCH-03：把 SopService 绑到 agent 工具层的 SOP_CLARIFY_PORT 端口。
+    { provide: SOP_CLARIFY_PORT, useExisting: SopService },
     SopMediaService,
     AgentMediaRetentionService,
     // R280：SopController 的 `clarificationsInbox` 注入源。
@@ -80,6 +84,6 @@ import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
     // R289：SopController 的 `assignmentActions` 注入源（单条取消条件写）。
     SopAssignmentActionsService,
   ],
-  exports: [SopService],
+  exports: [SopService, SOP_CLARIFY_PORT],
 })
 export class SopModule {}

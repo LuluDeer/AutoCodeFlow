@@ -28,8 +28,7 @@ import { CreateOrchestrationTraceSpan1790000000246 } from "../../../../migration
 import { HttpExceptionFilter } from "../../../../common/filters/http-exception.filter";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../../common/guards/roles.guard";
-import { EmployeeBudgetService } from "../../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../../employee/lease/employee-lease.service";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../../__tests__/employee-port.providers";
 import { OrchestrationInterventionController } from "../../orchestration-intervention.controller";
 import { OrchestrationInterventionService } from "../orchestration-intervention.service";
 
@@ -387,8 +386,7 @@ beforeAll(async () => {
     controllers: [OrchestrationInterventionController],
     providers: [
       OrchestrationInterventionService,
-      EmployeeBudgetService,
-      EmployeeLeaseService,
+      ...ORCH_EMPLOYEE_PROVIDERS,
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
     ],

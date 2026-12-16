@@ -145,8 +145,9 @@ function makeHarness(
   };
   const query = jest.fn(async (sql: string, params?: unknown[]) => {
     order.push("lock");
-    void sql;
-    void params;
+    if (sql.includes('FROM "orchestration_run"')) {
+      return repos.OrchestrationRun.find({ where: { id: params?.[0] } });
+    }
     return [];
   });
   const repoOf = (entity: { name: string }): AnyRepo => {

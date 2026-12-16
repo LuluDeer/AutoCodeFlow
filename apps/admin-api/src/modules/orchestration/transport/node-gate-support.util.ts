@@ -43,8 +43,10 @@ import type { DataSource, EntityManager } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import type { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import type { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import type {
+  OrchBudgetPort,
+  OrchLeasePort,
+} from "../dispatch/employee-lease-budget.port";
 import { isObject, rowsOf } from "../join/orchestration-shared.util";
 import { writeGraphEndIfComplete } from "../trace-writer.util";
 import {
@@ -599,8 +601,8 @@ export async function registerGateCheckpoint(
 
 export interface GateFinalizeDeps {
   readonly dataSource: DataSource;
-  readonly budget: Pick<EmployeeBudgetService, "settle" | "release">;
-  readonly leases: Pick<EmployeeLeaseService, "release">;
+  readonly budget: Pick<OrchBudgetPort, "settle" | "release">;
+  readonly leases: Pick<OrchLeasePort, "release">;
   readonly warn: (message: string) => void;
 }
 
@@ -656,12 +658,20 @@ export async function finalizeGateNode(
     }
     if (node.state !== "running") {
       // 已终态 / blocked / escalated：一格不动，也不抢检查点序号。
-      return { won: false as const, nodeState: node.state, seq: null };
+      return {
+        won: false as const,
+        nodeState: node.state,
+        seq: null as number | null,
+      };
     }
     if (input.mutate) {
       const proceed = await input.mutate(manager, node);
       if (!proceed) {
-        return { won: false as const, nodeState: node.state, seq: null };
+        return {
+          won: false as const,
+          nodeState: node.state,
+          seq: null as number | null,
+        };
       }
     }
     const attempt = Number(node.attempt);
@@ -676,7 +686,11 @@ export async function finalizeGateNode(
     )[0];
     if (!advanced) {
       // 并发第二个写者已赢：读回其终态，零新增副作用。
-      return { won: false as const, nodeState: input.nodeState, seq: null };
+      return {
+        won: false as const,
+        nodeState: input.nodeState,
+        seq: null as number | null,
+      };
     }
 
     const agentRun = rowsOf<GateAgentRunRow>(

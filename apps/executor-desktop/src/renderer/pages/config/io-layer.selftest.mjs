@@ -48,6 +48,9 @@ for (const [file, src, anchors] of [
     // ConfigPage.tsx 为取数面钉住"哨兵 ⇒ 双语文案、不得内联中文"）。
     'UPDATER_UNSUPPORTED_INSTALL',
     "t('cfg.gen.updateUnsupportedInstall')",
+    // EXEC-03：macOS 未签名包哨兵 + 手动下载文案映射，同一契约第二分支。
+    'UPDATER_UNSIGNED_DARWIN',
+    "t('cfg.gen.updateUnsignedDarwin')",
     // 按钮接线仍必须在页面（IO 层没有 JSX）。
     'exportDiagnostics',
     'exportConfig',
@@ -132,6 +135,10 @@ check(/checkMsgTimerRef[\s\S]{0,200}?clearTimeout/.test(ioLayer),
     'A-3 哨兵字面量必须作为代码里的活字面量存在（注释里出现不算）');
   check(codeOnly.includes("t('cfg.gen.updateUnsupportedInstall')"),
     'A-3 哨兵必须映射成 i18n 双语文案（不得内联中文）');
+  check(codeOnly.includes("'UPDATER_UNSIGNED_DARWIN'"),
+    'EXEC-03 未签名哨兵必须作为代码里的活字面量存在（注释里出现不算）');
+  check(codeOnly.includes("t('cfg.gen.updateUnsignedDarwin')"),
+    'EXEC-03 未签名哨兵必须映射成 i18n 双语文案（不得内联中文）');
 }
 
 console.log(`R7-B 配置 IO 取数面: ${checked} 条断言通过（取数面自检 / 实现体唯一性 / 页面接线）`);

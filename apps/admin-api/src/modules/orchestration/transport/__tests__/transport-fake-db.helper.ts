@@ -218,6 +218,8 @@ export function createFakeDb(init: FakeDbInit = {}): FakeDb {
         return [{ checkpointSeq: db.nodeRun.checkpointSeq }];
       }
       // graph 收束判定
+      if (w.includes('FROM "orchestration_edge"')) return [];
+      if (w.includes('UPDATE "orchestration_run"')) return [{ id: params[0] }];
       if (w.includes('SELECT "state" FROM "orchestration_node_run"')) {
         return nodeRunStates.map((state) => ({ state }));
       }

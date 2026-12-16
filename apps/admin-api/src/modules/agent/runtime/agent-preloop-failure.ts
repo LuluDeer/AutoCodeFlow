@@ -109,7 +109,7 @@ export async function convergePreLoopFailure(
       summary:
         "运行时在进入推理循环前初始化失败，已收敛为 failed（未进入 LLM 循环）",
     })
-    .catch(() => undefined);
+    .catch((): undefined => undefined);
 
   return { status: "failed", steps, reason };
 }

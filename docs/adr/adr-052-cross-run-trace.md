@@ -1,6 +1,6 @@
 # ADR-052: 跨 run trace 与触发谱系对齐
 
-状态：Accepted（设计已定；实施另立）
+状态：Accepted（已实施：迁移 246 + trace-writer + trace 只读面；2026-12-16 核实）
 - 日期：2026-12-14
 
 ## 动机（问题与反证）
@@ -60,3 +60,18 @@
 
 - 计划项：P4-D 真栈验收；组织模型 §8.1 / §9；P4-Q4
 - 相关 ADR：[ADR-048 执行触发来源与执行谱系](adr-048-trigger-provenance.md)、[ADR-049 agent 节点检查点](adr-049-agent-checkpoint.md)、[ADR-053 暂停接管与改派](adr-053-takeover-reassignment.md)
+
+## 实施核实注记（2026-12-16）
+
+**已落地**（静态探查 + 真 PG spec，未在本轮回放真实进程）：
+
+- 迁移 `1790000000246-CreateOrchestrationTraceSpan`：`orchestration_trace_span` 表，`span_id` 在 `trace_id` 内唯一，跨 run 以 `parent_span_id` 串联。
+- `trace-writer.util.ts`：入口 `trace_id` 继承到 run / `agent_run` / `employee_decision`；span 词表固定（`graph.start` / `fork` / `node.start` / `tool.call` / `checkpoint.write` / `decision` / `join` / `intervention` / `node.end` / `graph.end`）。
+- 脱敏投影：span 只记状态/耗时/ID/版本号/错误码；工具参数只记键名与 `argsHash`，不记值；`private` 记忆正文与凭据不入表。join/checkpoint 写 span 前对 rationale、分支结果正文置空。
+- 只读面 `GET /api/orchestration-runs/:id/trace` 按 `trace_id` 查 span（脱敏读面）。
+- 审计四元组落 span 列：`employee_id` / `clone_id` / `principal_id` / `brain_version`，附 `manager_employee_id` / `human_owner_user_id`；`principal_id` 语义未翻转。
+
+**未落地 / 保留口径**：
+
+- 采样口径（P4-Q4：关键 span 全量、`tool.call` 只记键名）未独立拍板，现状按词表全量写入。
+- 与 `AuditAction` 四元组对账以 `trace-writer.real-pg.spec.ts` 为准；本轮未跑真实进程跨表核对。

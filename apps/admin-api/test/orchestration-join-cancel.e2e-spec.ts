@@ -58,8 +58,7 @@ import { CreateOrchestrationRun1790000000244 } from "../src/migrations/179000000
 import { CreateAgentCheckpoint1790000000245 } from "../src/migrations/1790000000245-CreateAgentCheckpoint";
 import { CreateOrchestrationTraceSpan1790000000246 } from "../src/migrations/1790000000246-CreateOrchestrationTraceSpan";
 import { JwtAuthGuard } from "../src/common/guards/jwt-auth.guard";
-import { EmployeeBudgetService } from "../src/modules/employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../src/modules/employee/lease/employee-lease.service";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../src/modules/orchestration/__tests__/employee-port.providers";
 import { ORCH_BRAIN_DECISION_PORT } from "../src/modules/orchestration/join/dto/join.dto";
 import { OrchestrationJoinController } from "../src/modules/orchestration/join/orchestration-join.controller";
 import { OrchestrationJoinService } from "../src/modules/orchestration/join/orchestration-join.service";
@@ -422,8 +421,7 @@ beforeAll(async () => {
     controllers: [OrchestrationJoinController],
     providers: [
       OrchestrationJoinService,
-      EmployeeBudgetService,
-      EmployeeLeaseService,
+      ...ORCH_EMPLOYEE_PROVIDERS,
       { provide: ORCH_BRAIN_DECISION_PORT, useValue: { decide: jest.fn() } },
       { provide: APP_GUARD, useValue: jwtGuard },
     ],

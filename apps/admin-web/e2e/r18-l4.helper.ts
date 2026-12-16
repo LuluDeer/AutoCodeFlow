@@ -306,11 +306,14 @@ export async function seedFixtures(
   return fx;
 }
 
-/** run 事实：状态 + 完成时刻。 */
-export async function readRun(stack: R16Stack, runId: string): Promise<{ state: string; finished: string | null } | null> {
-  const rows = await dbQuery<{ state: string; finished: string | null }>(
+/** 在同一快照中核对 run 状态、完成时间和 graph.end 条数。 */
+export async function readRun(stack: R16Stack, runId: string) {
+  const rows = await dbQuery<{ state: string; finished: string | null; graphEnd: number }>(
     stack,
-    'SELECT "state","finished_at"::text AS "finished" FROM "orchestration_run" WHERE "id" = $1::uuid',
+    `SELECT r."state", r."finished_at"::text AS "finished",
+            (SELECT count(*)::int FROM "orchestration_trace_span"
+              WHERE "run_id" = r."id" AND "kind" = 'graph.end') AS "graphEnd"
+       FROM "orchestration_run" r WHERE r."id" = $1::uuid`,
     [runId],
   );
   return rows[0] ?? null;

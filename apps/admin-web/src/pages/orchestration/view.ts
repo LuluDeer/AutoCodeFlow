@@ -56,14 +56,42 @@ export async function getOrchestrationApi() {
   return (await import('./api')).orchestrationApi;
 }
 
-/** 时间列只展示服务端 ISO 串（不 import utils/timeFormat，避免静态拉 i18n 单例）。 */
+// 与 utils/timeFormat 保持同一口径，但不静态引入它依赖的 i18n 单例。
+// 按界面语言复用格式器，列表和 trace 不必为每行创建一个 Intl 实例。
+const dateFormats: Partial<Record<'en-US' | 'zh-CN', Intl.DateTimeFormat>> = {};
+
 export function displayTime(value: string | null | undefined): string {
-  return value ?? '—';
+  if (!value) return '—';
+  const instant = Date.parse(value);
+  if (!Number.isFinite(instant)) return '—';
+  const locale = getI18n()?.language?.startsWith('en') ? 'en-US' : 'zh-CN';
+  dateFormats[locale] ??= new Intl.DateTimeFormat(locale, {
+    year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', second: 'numeric',
+  });
+  return dateFormats[locale].format(instant);
 }
 
-/** 时长列只展示原始毫秒数，读面保持事实口径。 */
-export function displayDuration(ms: number): string {
-  return `${Math.max(0, Math.round(ms))}ms`;
+/** 短 span 保留毫秒；较长的等待复用 shell 已加载的 time.duration 词条。 */
+export function displayDuration(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms)) return '—';
+  if (ms <= 0) return '0ms';
+  if (ms < 1000) return `${ms}ms`;
+
+  const i18n = getI18n();
+  const t = i18n?.getFixedT(i18n.language);
+  if (ms < 60_000) {
+    const seconds = (ms / 1000).toFixed(1);
+    return t ? t('time.duration.sec', { n: seconds }) : `${seconds}s`;
+  }
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) {
+    const seconds = Math.floor((ms % 60_000) / 1000);
+    return t ? t('time.duration.minSec', { n: minutes, s: seconds }) : `${minutes}m ${seconds}s`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return t ? t('time.duration.hourMin', { h: hours, m: rest }) : `${hours}h ${rest}m`;
 }
 
 /** 全局拦截器把状态码挂在 `rejectValue.__status`，原始 axios error 走 response.status。 */

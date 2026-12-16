@@ -235,6 +235,8 @@ function createMachineFake(init: FakeInit = {}): MachineFake {
         );
         return [{ checkpointSeq: fake.node.checkpointSeq }];
       }
+      if (w.includes('FROM "orchestration_edge"')) return [];
+      if (w.includes('UPDATE "orchestration_run"')) return [{ id: params[0] }];
       if (w.includes('SELECT "state" FROM "orchestration_node_run"')) {
         return [{ state: fake.node.state }];
       }
@@ -510,6 +512,10 @@ describe("WaitEventTransportAdapter · 机器面分支", () => {
       leaseReleased: true,
     });
     expect(fake.node.state).toBe("succeeded");
+    expect(fake.query).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE "orchestration_run"'),
+      [RUN_ID, "succeeded", "running", null],
+    );
     expect(fake.node.result).toMatchObject({
       gate: "wait_event",
       eventKey: "e.done",

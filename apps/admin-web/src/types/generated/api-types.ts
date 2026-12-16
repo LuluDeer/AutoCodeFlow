@@ -11525,10 +11525,10 @@ export interface components {
         };
         EscalationPendingPageDto: {
             data: components["schemas"]["EscalationPendingItemDto"][];
-            page: number;
-            pageSize: number;
             /** @description keyset 分页的下一页游标；null = 已到末页。仅当请求带 cursor 参数时出现（此时走 keyset 分支）；不带 cursor 的请求走 OFFSET 分支，响应中不含该键。 */
             nextCursor?: string | null;
+            page: number;
+            pageSize: number;
             /** @description 待处置总数（与列表同谓词，不是当前页条数） */
             total: number;
         };
@@ -26072,7 +26072,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            /** @description ORCH_NODE_NOT_RUNNABLE / ORCH_BUDGET_REQUIRED / RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -1,6 +1,6 @@
 # ADR-049: agent 节点检查点必须单列前置能力
 
-状态：Accepted（设计已定；实施另立）
+状态：Accepted（已实施：迁移 245 + `checkpoint/` 服务；2026-12-16 核实）
 - 日期：2026-12-14
 
 ## 动机（问题与反证）
@@ -63,3 +63,16 @@
 
 - 计划项：P4-B 节点运行时；组织模型 §7.1 / §11 P4
 - 相关 ADR：[ADR-048 执行触发来源与执行谱系](adr-048-trigger-provenance.md)、[ADR-050 显式图与任务 DAG 的边界](adr-050-graph-vs-task-dag.md)、[ADR-052 跨 run trace 与归因](adr-052-cross-run-trace.md)
+
+## 实施核实注记（2026-12-16）
+
+**已落地**（静态探查 + 真 PG spec，未在本轮回放真实进程重启）：
+
+- 迁移 `1790000000245-CreateAgentCheckpoint`：`agent_checkpoint` 表与 `(run_id, attempt, seq)` 唯一约束落地。
+- `modules/orchestration/checkpoint/`：`commit`（写入口，同事务更新 `checkpoint_seq`、fencingToken 校验不匹配即 409 `FENCED`）、`findLatest`（只读已提交 `max(seq)`）、恢复校验（租约 token → 预算预留 → cursor 顺序校验，任一失败 fail-closed）；五类 `kind` 词表已冻结。
+- 检查点写入同时落 `checkpoint.write` trace span（见 [ADR-052](adr-052-cross-run-trace.md)）。
+
+**未落地 / 保留口径**：
+
+- 保留期与自动 GC（P4-Q1）未拍板：现状不回收历史检查点行，保留期策略另立决定后再开 GC。
+- 「杀执行器重启后从最近检查点续跑」的端到端验收在本轮未跑真实进程；已有真 PG 用例覆盖写入原子性、fencing 409 与恢复校验分支。

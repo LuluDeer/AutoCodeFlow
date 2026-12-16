@@ -1,10 +1,14 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { DataSource } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import {
+  ORCH_BUDGET_PORT,
+  ORCH_LEASE_PORT,
+  type OrchBudgetPort,
+  type OrchLeasePort,
+} from "../dispatch/employee-lease-budget.port";
 import type { OrchestrationDispatchAgentNodeInput } from "../dispatch/orchestration-dispatch.port";
 import { isObject, rowsOf } from "../join/orchestration-shared.util";
 import { AgentNodeCompletionService } from "./agent-node-completion.service";
@@ -102,8 +106,10 @@ export class HumanApprovalTransportAdapter {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly budget: EmployeeBudgetService,
-    private readonly leases: EmployeeLeaseService,
+    @Inject(ORCH_BUDGET_PORT)
+    private readonly budget: OrchBudgetPort,
+    @Inject(ORCH_LEASE_PORT)
+    private readonly leases: OrchLeasePort,
     private readonly completion: AgentNodeCompletionService,
   ) {}
 

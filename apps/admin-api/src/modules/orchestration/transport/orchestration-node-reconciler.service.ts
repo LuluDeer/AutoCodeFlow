@@ -1,16 +1,24 @@
-import { Injectable, Logger, Optional } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 import { DataSource } from "typeorm";
 
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../../common/utils/cron-guard.util";
 import { recordRuntime } from "../../metrics/runtime-metrics-entry";
-import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import {
+  ORCH_BUDGET_PORT,
+  ORCH_LEASE_PORT,
+  type OrchBudgetPort,
+  type OrchLeasePort,
+} from "../dispatch/employee-lease-budget.port";
 import { rowsOf } from "../join/orchestration-shared.util";
 import { OrchestrationEscalationNotifierService } from "../intervention/orchestration-escalation-notifier.service";
 import { AgentNodeCompletionService } from "./agent-node-completion.service";
 import { reconcileDecidedGates } from "./gate-reconcile-support.util";
+import {
+  reconcileCompletedRuns,
+  type RunCompletionCursor,
+} from "./run-completion-reconcile.util";
 import type {
   NodeReconcileSweepOptions,
   NodeReconcileSweepResult,
@@ -76,12 +84,13 @@ interface RunningWaitingNodeRow {
 /**
  * P4-D · 节点对账 reconciler（`@Cron` + LeaderGate + guardedCron）。
  *
- * ## 它兜的是哪两件事
+ * ## 对账范围
  *   ① **钩子丢失**：会话已在别的进程/别的时刻收敛到终态，而 `finish` 的旁路
  *      钩子因崩溃、进程重启、模块重装而没跑（钩子缺席是**合法**装配形态，
  *      存量单测就是这么装的）⇒ 节点会永远停在 running；
  *   ② **租约过期**：节点租约 TTL 300s 而 `employee_run` 的 wallClock 默认 30min，
  *      长跑必须心跳续租，否则会被自己的 fencing 拒绝写。
+ *   ③ **历史运行**：旧版已经写入 graph.end 的图，需按终态事实恢复结束时间及状态。
  *
  * ## 为什么不是「再扫一遍 queued」
  * 那是 dispatch worker 的职责（`OrchestrationDispatchService`）。本服务只消费
@@ -95,6 +104,7 @@ interface RunningWaitingNodeRow {
 @Injectable()
 export class OrchestrationNodeReconcilerService {
   private readonly logger = new Logger(OrchestrationNodeReconcilerService.name);
+  private runCursor?: RunCompletionCursor;
 
   /**
    * 闸门自愈的预算桩：手工装配（只装部分 provider 的单测/集成）可能没有预算服务。
@@ -104,16 +114,18 @@ export class OrchestrationNodeReconcilerService {
   private static readonly NO_BUDGET = {
     settle: () => Promise.resolve(undefined),
     release: () => Promise.resolve(undefined),
-  } as unknown as Pick<EmployeeBudgetService, "settle" | "release">;
+  } as unknown as Pick<OrchBudgetPort, "settle" | "release">;
 
   constructor(
     private readonly dataSource: DataSource,
     private readonly completion: AgentNodeCompletionService,
-    private readonly leases: EmployeeLeaseService,
+    @Inject(ORCH_LEASE_PORT)
+    private readonly leases: OrchLeasePort,
     @Optional()
     private readonly leaderGate: LeaderGateService | null = null,
     @Optional()
-    private readonly budget: EmployeeBudgetService | null = null,
+    @Inject(ORCH_BUDGET_PORT)
+    private readonly budget: OrchBudgetPort | null = null,
     /**
      * 升级待处置通知（P4-E 接线）：缺失时升级照旧落库，只是没人被叫醒
      * （手工装配的单测/集成是合法形态，与 `leaderGate` / `budget` 同款）。
@@ -233,6 +245,19 @@ export class OrchestrationNodeReconcilerService {
             `${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    }
+    // 存量图在节点心跳之后独立修复。游标只影响扫描顺序，进程重启可安全重扫。
+    try {
+      this.runCursor = await reconcileCompletedRuns(
+        this.dataSource,
+        limit,
+        this.runCursor,
+        (message) => this.logger.warn(message),
+      );
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Orchestration run recovery scan failed: ${String(err)}`,
+      );
     }
     return result;
   }

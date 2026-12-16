@@ -2,8 +2,7 @@
  * P4-C 只读 DAG 视图：节点按 kind 着色，边显示分支键与脱敏条件摘要。
  * 无拖拽、无写操作；节点是可聚焦的按钮，Enter/Space 打开详情抽屉。
  */
-import type { KeyboardEvent } from 'react';
-import { useT } from '../view';
+import { useId, type KeyboardEvent } from 'react';
 import type { GraphEdge, GraphNode, NodeRun } from '../api';
 import {
   edgeConditionText,
@@ -12,7 +11,8 @@ import {
   NODE_WIDTH,
   type PositionedEdge,
 } from '../dag';
-import { NODE_KIND_CLASS } from '../view';
+import { NODE_KIND_CLASS, useT } from '../view';
+import { RunStateLabel } from './Labels';
 
 type NodeKind = GraphNode['nodeType'];
 
@@ -55,6 +55,7 @@ export default function GraphDagView({
 }: GraphDagViewProps) {
   const t = useT();
   const kindLabels = useKindLabels();
+  const dagId = useId();
   const layout = layoutDag(nodes, edges);
   const stateByNodeId = new Map<string, string>();
   for (const run of nodeRuns) stateByNodeId.set(run.nodeId, run.state);
@@ -124,6 +125,7 @@ export default function GraphDagView({
           {layout.nodes.map((item) => {
             const kindLabel = kindLabels[item.node.nodeType];
             const state = stateByNodeId.get(item.node.id);
+            const stateId = state ? `${dagId}-state-${item.node.id}` : undefined;
             const isSelected = item.node.id === selectedNodeId;
             return (
               <g
@@ -135,6 +137,7 @@ export default function GraphDagView({
                 role="button"
                 tabIndex={0}
                 aria-label={`${t('orch.node.detail.title')}: ${item.node.nodeKey} (${kindLabel})`}
+                aria-describedby={stateId}
                 aria-pressed={isSelected}
                 onClick={() => onSelectNode(item.node)}
                 onKeyDown={(event) => handleKey(event, item.node)}
@@ -155,8 +158,14 @@ export default function GraphDagView({
                   {kindLabel}
                 </text>
                 {state ? (
-                  <text x={item.x + NODE_WIDTH - 10} y={item.y + 45} className="acf-orch-node__state" textAnchor="end">
-                    {state}
+                  <text
+                    id={stateId}
+                    x={item.x + NODE_WIDTH - 10}
+                    y={item.y + 45}
+                    className="acf-orch-node__state"
+                    textAnchor="end"
+                  >
+                    <RunStateLabel state={state} />
                   </text>
                 ) : null}
               </g>

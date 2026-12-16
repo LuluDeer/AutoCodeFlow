@@ -120,11 +120,15 @@ const texts = {
   initiated: 'INITIATED',
   unsupportedInstall: 'UNSUPPORTED',
   unsupportedSentinel: 'UPDATER_UNSUPPORTED_INSTALL',
+  unsignedDarwin: 'UNSIGNED',
+  unsignedSentinel: 'UPDATER_UNSIGNED_DARWIN',
 };
 eq(planUpdateCheckText(undefined, texts), 'INITIATED', '主进程静默返回 ⇒ 仍要说"已发起检查"');
 eq(planUpdateCheckText({ ok: true }, texts), 'INITIATED', 'ok:true ⇒ 已发起检查（不承诺有新版本）');
 eq(planUpdateCheckText({ ok: false, error: 'UPDATER_UNSUPPORTED_INSTALL' }, texts), 'UNSUPPORTED',
   'deb/rpm 等不支持自更新的安装形态 ⇒ 改说"用包管理器升级"');
+eq(planUpdateCheckText({ ok: false, error: 'UPDATER_UNSIGNED_DARWIN' }, texts), 'UNSIGNED',
+  'macOS 未签名包 ⇒ 改说"未签名，请手动下载新版本"');
 eq(planUpdateCheckText({ ok: false, error: 'NETWORK_DOWN' }, texts), 'NETWORK_DOWN',
   '其它 error 原样透出（不吞成"已发起"）');
 eq(planUpdateCheckText({ ok: false }, texts), 'INITIATED', 'ok:false 但没有 error ⇒ 仍可回落到"已发起"');

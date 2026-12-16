@@ -162,7 +162,7 @@ VPS nginx 不用改（`proxy_pass` 仍是 `127.0.0.1:18809`）。
 ## 四、本机启用 frpc（一条命令）
 
 ```bash
-cd /home/yongsheng/project/AutoCodeFlow
+cd "$ACF_ROOT"   # ACF_ROOT=本仓根目录绝对路径
 # 切对外地址 + 起隧道 + 跑完六项验证
 deploy/frp/enable.sh --domain <域名>
 

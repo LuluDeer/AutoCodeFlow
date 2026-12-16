@@ -15,7 +15,15 @@
 //   node scripts/audit-verify.mjs                 # 连 DB（env: DB_HOST/DB_PORT/
 //                                                 # DB_USERNAME/DB_PASSWORD/DB_DATABASE）
 //   node scripts/audit-verify.mjs --selftest      # 纯函数自检（零依赖、零 DB）
-//   node scripts/audit-verify.mjs --report-only   # 只跑第 1/3 项（不写试）
+//   node scripts/audit-verify.mjs --report-only    # 只跑第 1/3 项（不写试）
+//   node scripts/audit-verify.mjs --schema <name>  # 表解析切到指定 schema
+//                                                 # （search_path=<name>, public）
+//   node scripts/audit-verify.mjs --require-audit  # 干预/处置子集为空也判红
+//
+// 口径（S3-2）：干预 e2e 把审计行写进每用例独立 schema（iv_audit_<run>，afterAll
+// drop），公共 `audit_logs` 子集为空 ⇒ 默认按 skip 处理，不红；行级干预断言由 e2e
+// spec 自身覆盖。`--schema` 供事后核对仍存在的独立 schema；`--require-audit` 用于
+// 「本库必须跑过干预链路」的核对场景。
 //
 // 退出码：0=全部通过；1=发现可篡改面/结构缺失/校验失败。
 import process from "node:process";
@@ -162,6 +170,47 @@ export function checkInterventionAudit(rows) {
   };
 }
 
+/** schema 名白名单标识符（防注入：`SET search_path` 不做参数绑定，只能白名单）。 */
+const SCHEMA_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * 解析 `--schema=<name>` / `--schema <name>` 形态。返回裸字符串（未校验）；
+ * 非法值由 `validateSchemaName` 拦。无该选项时返回 null（走公共 schema）。
+ */
+export function parseSchemaOption(argv) {
+  for (let i = 0; i < (argv ?? []).length; i += 1) {
+    const a = argv[i];
+    if (a === "--schema") return argv[i + 1] ?? null;
+    if (a.startsWith("--schema=")) return a.slice("--schema=".length);
+  }
+  return null;
+}
+
+/** 校验 schema 名：null/空 = 不切；其余必须是合法 SQL 标识符。 */
+export function validateSchemaName(name) {
+  if (name == null || name === "") return { ok: true, schema: null };
+  if (!SCHEMA_IDENT_RE.test(String(name))) {
+    return { ok: false, reason: `非法 schema 名（只允许字母/下划线/数字）：${String(name)}` };
+  }
+  return { ok: true, schema: String(name) };
+}
+
+/**
+ * 干预/处置子集的判据收口（S3-2 口径）。
+ *
+ * 默认（`requireAudit=false`）：子集为空 = 公共表本就没有这两类行，按 skip 处理，
+ * 不判红。`requireAudit=true`：子集为空也判红（用于「必须跑过干预链路」的库）。
+ * 非空时沿用 `checkInterventionAudit` 的 ok 结论。
+ */
+export function interventionVerdict(report, { requireAudit = false } = {}) {
+  if ((report?.totalRows ?? 0) === 0) {
+    return requireAudit
+      ? { fail: true, skip: false, reason: "干预/处置审计行为空，但 --require-audit 要求非空" }
+      : { fail: false, skip: true };
+  }
+  return { fail: report.ok !== true, skip: false };
+}
+
 /**
  * 时间窗行数报告（SEC-10 第 3 项的报告半边——产出数据供人工比对，
  * 不做硬阈值断言）：给定窗口 [start, end] 与行数计数，输出密度估算。
@@ -183,7 +232,7 @@ export function buildWindowReport(rows, windowMs) {
 
 // ── DB 检查执行（直接执行时才连库）────────────────────────────────────
 
-async function runDbChecks({ reportOnly }) {
+async function runDbChecks({ reportOnly, schema, requireAudit }) {
   // 延迟加载：selftest 路径不加载 pg。ESM 裸说明符按「脚本文件位置」而非
   // cwd 解析——scripts/ 下无 node_modules，须显式指向 admin-api 本地 pg。
   const { createRequire } = await import("node:module");
@@ -229,6 +278,12 @@ async function runDbChecks({ reportOnly }) {
     database: env("DB_DATABASE", "autocodeflow"),
   });
   await client.connect();
+
+  // `--schema`：把表解析切到指定 schema（search_path 优先该 schema、回退 public）。
+  // 用于核对写在独立 schema 里的审计行；schema 名已由 validateSchemaName 白名单校验。
+  if (schema) {
+    await client.query(`SET search_path TO ${schema}, public`);
+  }
 
   const report = { guardPresent: null, mutationDenied: null, sequence: null, window: null, intervention: null };
 
@@ -304,8 +359,13 @@ async function runDbChecks({ reportOnly }) {
   console.log(`  sequence      : ${report.sequence.ok ? "✔" : "✘"} 检查 ${report.sequence.checked} 行，id 序 vs createdAt 序违例 ${report.sequence.violations}`);
   console.log(`  window(7d)    : 总行 ${report.window.totalRows}，窗内 ${report.window.rowsInWindow}，密度约 ${report.window.densityPerDay}/天`);
 
+  const verdict = interventionVerdict(report.intervention, { requireAudit });
   if (report.intervention.totalRows === 0) {
-    console.log("  intervention-audit: -（本库尚无干预/处置审计行；跑过干预 e2e 或真实操作后校验）");
+    console.log(
+      verdict.fail
+        ? "  intervention-audit: ✘ 本库尚无干预/处置审计行，但 --require-audit 要求非空"
+        : "  intervention-audit: -（本库尚无干预/处置审计行；跑过干预 e2e 或真实操作后校验）",
+    );
   } else {
     const iv = report.intervention;
     console.log(
@@ -329,7 +389,7 @@ async function runDbChecks({ reportOnly }) {
     report.guardPresent.ok === false ||
     report.mutationDenied?.ok === false ||
     report.sequence.ok === false ||
-    (report.intervention.totalRows > 0 && report.intervention.ok === false);
+    verdict.fail;
   process.exitCode = failed ? 1 : 0;
 }
 
@@ -340,7 +400,16 @@ function main() {
     console.log("selftest 请运行：node scripts/audit-verify.selftest.mjs");
     return;
   }
-  runDbChecks({ reportOnly: argv.includes("--report-only") }).catch((e) => {
+  const schemaParsed = validateSchemaName(parseSchemaOption(argv));
+  if (!schemaParsed.ok) {
+    console.error(`✘ ${schemaParsed.reason}`);
+    process.exit(1);
+  }
+  runDbChecks({
+    reportOnly: argv.includes("--report-only"),
+    schema: schemaParsed.schema,
+    requireAudit: argv.includes("--require-audit"),
+  }).catch((e) => {
     console.error(`✘ 验证执行失败：${e.message}`);
     process.exit(1);
   });

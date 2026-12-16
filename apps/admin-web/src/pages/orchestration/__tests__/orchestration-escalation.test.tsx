@@ -3,7 +3,7 @@
  *
  * 判据（每条用例至少钉一条）：
  *   · 矩阵：escalated 只有 takeover/cancel/resume，顺序固定；
- *   · 提交路径：disposeEscalation(runId, action, payload)，不是 nodeAction
+ *   · 提交路径：disposeEscalation(nodeRunId, action, payload)，不是 nodeAction
  *     ——两者租约口径不同（升级场景不需要旧 token），混用会把语义糊掉；
  *   · 二次确认写清代价（升级专用文案），理由必填，成功后才重拉读模型；
  *   · 403/409 不吞：错误条如实显示，旧数据不重拉、抽屉不关；
@@ -16,6 +16,7 @@ import type { NodeRun } from '../api';
 import OrchestrationGraphDetailPage from '../OrchestrationGraphDetailPage';
 import OrchestrationGraphsPage from '../OrchestrationGraphsPage';
 import { actionsForState, escalatedForMs, isEscalationDisposition } from '../intervention';
+import { displayTime } from '../view';
 import { graphRow, nodeRun, renderAt, resetApiMock, run, runRow, T } from './helpers';
 
 vi.mock('../api', async (importOriginal) => {
@@ -135,7 +136,7 @@ describe('P4-E 升级处置：矩阵与提交路径', () => {
     ).mock.calls[0];
     expect(nodeRunId).toBe(T.nr1);
     expect(action).toBe('takeover');
-    expect(payload).toMatchObject({ reason: 'SLA 违约无人推进，值班人接手' });
+    expect(payload).toMatchObject({ runId: T.r1, reason: 'SLA 违约无人推进，值班人接手' });
     expect(payload.expectedFencingToken).toBeUndefined();
     expect(typeof payload.idempotencyKey).toBe('string');
     // 不串到普通动作端点上。
@@ -170,7 +171,9 @@ describe('P4-E 升级处置：矩阵与提交路径', () => {
   it('抽屉里显示违约时刻与已升级时长（「被看见」在节点级的那一份）', async () => {
     await openDrawer();
     const age = await screen.findByTestId('orch-escalation-age');
-    expect(age.textContent).toContain('2026-12-14T01:40:00.000Z');
+    const slaAt = '2026-12-14T01:40:00.000Z';
+    expect(age.textContent).toContain(displayTime(slaAt));
+    expect(age.textContent).not.toContain(slaAt);
     expect(age.textContent).toContain('已升级');
     // 纯函数同口径：升级时刻优先于 sla_at。
     expect(escalatedForMs({ slaBreachedAt: BREACHED_AT }, null, Date.parse(BREACHED_AT) + 60_000)).toBe(
@@ -181,21 +184,36 @@ describe('P4-E 升级处置：矩阵与提交路径', () => {
 });
 
 describe('P4-E 升级处置：失败语义（不吞、不乐观）', () => {
-  it('409 → 错误条明说状态冲突，不重拉、抽屉不关、动作仍在', async () => {
+  it('409 → 弹框保留理由与焦点，不重拉；手动重试沿用原键，成功后才重拉', async () => {
     await openDrawer();
-    vi.mocked(orchestrationApi.disposeEscalation).mockRejectedValue({ __status: 409 });
+    const dispose = vi.mocked(orchestrationApi.disposeEscalation)
+      .mockRejectedValueOnce({ __status: 409 })
+      .mockResolvedValueOnce({});
     const runCalls = vi.mocked(orchestrationApi.getRun).mock.calls.length;
 
     fireEvent.click(await screen.findByTestId('orch-act-takeover'));
     await fillReason('并发处置');
     fireEvent.click(confirmButton());
 
-    const banner = await screen.findByTestId('orch-action-error');
+    const dialog = screen.getByTestId('orch-intervention-dialog');
+    const banner = await within(dialog).findByTestId('orch-intervention-error');
     expect(banner.getAttribute('role')).toBe('alert');
     expect(banner.textContent).toContain('该干预与当前状态冲突（409）');
+    await waitFor(() => expect(document.activeElement).toBe(banner));
+    expect(within(dialog).getByDisplayValue('并发处置')).toBeTruthy();
     expect(vi.mocked(orchestrationApi.getRun).mock.calls.length).toBe(runCalls);
     expect(screen.getByTestId('orch-node-drawer')).toBeTruthy();
     expect(actionIds()).toContain('orch-act-takeover');
+    expect(dispose).toHaveBeenCalledTimes(1);
+    const originalKey = dispose.mock.calls[0][2].idempotencyKey;
+    expect(originalKey).toBeTruthy();
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(screen.queryByTestId('orch-intervention-dialog')).toBeNull());
+    expect(dispose).toHaveBeenCalledTimes(2);
+    expect(dispose.mock.calls[1]).toEqual([
+      T.nr1, 'takeover', { runId: T.r1, idempotencyKey: originalKey, reason: '并发处置' },
+    ]);
+    await waitFor(() => expect(orchestrationApi.getRun).toHaveBeenCalledTimes(runCalls + 1));
   });
 
   it('403 → 错误条明说无权，且没有发生任何重拉', async () => {
@@ -268,7 +286,11 @@ describe('P4-E 升级待处置面板（列表页）', () => {
     expect(within(panel).getByTestId('orch-escalation-pending-total').textContent).toContain(
       '共 2 个节点待处置',
     );
-    expect(within(panel).getByTestId('orch-escalation-pending-age').textContent).toContain('已升级');
+    const age = within(panel).getByTestId('orch-escalation-pending-age').textContent;
+    expect(age).toContain('已升级');
+    expect(age).toContain('25分0秒');
+    expect(panel.textContent).toContain('运行中');
+    expect(panel.textContent).not.toContain(pending.slaAt);
     const open = within(panel).getByTestId('orch-escalation-open');
     expect(open.textContent).toBe('employee-a');
     fireEvent.click(open);
@@ -289,11 +311,14 @@ describe('P4-E 升级待处置面板（列表页）', () => {
     expect(screen.queryByTestId('orch-escalation-pending')).toBeNull();
   });
 
-  it('待处置查询失败只是不渲染面板，主列表照常可用', async () => {
+  it('待处置查询失败显示独立重试入口，主列表照常可用', async () => {
     vi.mocked(orchestrationApi.listEscalationPending).mockRejectedValue(new Error('boom'));
     renderAt('/orchestration-graphs', '/orchestration-graphs', <OrchestrationGraphsPage />);
+    const error = await screen.findByTestId('orch-escalation-pending-error');
+    expect(error.textContent).toContain('待处置节点加载失败');
+    expect(within(error).getByRole('button', { name: '刷新' })).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId('orch-list-content')).toBeTruthy());
-    expect(screen.queryByTestId('orch-escalation-pending')).toBeNull();
+    expect(screen.getByTestId('orch-graph-open').textContent).toBe(graphRow.name);
     expect(screen.queryByTestId('orch-list-error')).toBeNull();
   });
 });

@@ -127,7 +127,14 @@
     "check-typecheck-covers-specs",
     "check-migration-symmetry",
     "check-live-probes-intact",
-    "check-selftests-wired"
+    "check-selftests-wired",
+    "check-api-e2e-collected",
+    "check-e2e-skip-headers",
+    "check-strictness",
+    "check-supply-chain",
+    "check-module-cycles",
+    "check-overrides-single-source",
+    "check-fact-source-freshness"
   ],
   "covered": {
     "scripts/agent-boundary-check.mjs": {
@@ -184,6 +191,17 @@
       "why": "Agent 写入脱敏：10 个受守卫写入点必须经过脱敏（13 个脱敏函数定义）。删用例 ⇒ 未脱敏写入（PII/密钥进日志或 artifact）无人发现。",
       "measuredAt": "2026-11-04",
       "verifiedByDelete": "已实测：删 1 条 ⇒ 14 < 15 ⇒ 红"
+    },
+    "scripts/check-api-e2e-collected.mjs": {
+      "derivation": {
+        "kind": "table-length",
+        "tables": {
+          "cases": 7
+        }
+      },
+      "floor": 3,
+      "args": [],
+      "why": "TEST-01 收集面守卫：7 条内存夹具用例（全收集绿 / 孤儿红 / 豁免到期红 / 缺字段坏日期红 / 豁免腐烂红 / 扫描面塌 0 红 / 腐烂指针红）。数据驱动表形态，哨兵数 `cases` 顶层条目交叉核对。"
     },
     "scripts/check-atlas-counts.mjs": {
       "helper": "subprocess",
@@ -291,6 +309,17 @@
       "floor": 1,
       "args": []
     },
+    "scripts/check-e2e-skip-headers.mjs": {
+      "derivation": {
+        "kind": "table-length",
+        "tables": {
+          "cases": 7
+        }
+      },
+      "floor": 3,
+      "args": [],
+      "why": "TEST-03 CI-SKIP 头注时效守卫：7 条内存夹具用例（未来 review_by 绿 / 缺 review_by 红 / 到期红 / 坏日期红 / 理由过短红 / 非 SKIP 不误判绿 / 扫描面塌 0 红）。数据驱动表形态，哨兵数 `cases` 顶层条目交叉核对。"
+    },
     "scripts/check-enum-consumers.mjs": {
       "helper": "subprocess",
       "floor": 5,
@@ -352,7 +381,9 @@
     "scripts/check-guard-liveness.mjs": {
       "helper": "push",
       "floor": 1,
-      "args": ["--selftest"]
+      "args": [
+        "--selftest"
+      ]
     },
     "scripts/check-handwritten-copies.mjs": {
       "helper": "subprocess",
@@ -552,6 +583,22 @@
       "floor": 1,
       "args": []
     },
+    "scripts/check-strictness.mjs": {
+      "helper": "checkCase",
+      "floor": 3,
+      "args": [
+        "--selftest"
+      ],
+      "why": "BUILD-01/04 strict 迁移棘轮 + e2e program 结构守卫：6 条 checkCase 子进程黑盒用例（正例绿 / 删键红 / 取值漂移红 / e2e 配置缺失红 / include 漏 test 红 / extends 指错红）；case ⑥（未引用 advisory）走直接 push，不计入调用点。"
+    },
+    "scripts/check-supply-chain.mjs": {
+      "helper": "subprocess",
+      "floor": 4,
+      "args": [
+        "--selftest"
+      ],
+      "why": "DEP-01/02/03/04 供应链姿态守卫：9 条 subprocess 子进程夹具用例（干净控制组绿 / 缺冷却闸红 / 取值不符红 / 镜像 host 红 / 混源红 / 缺 integrity 红 / 缺 resolved 红 / 裸 npm install 红 / 注释 echo 不误报绿）；case ⑩（真实仓库绿）走直接 push，不计入调用点。"
+    },
     "scripts/check-template-manifest.mjs": {
       "helper": "add",
       "floor": 11,
@@ -606,6 +653,30 @@
       "helper": "expectExit",
       "floor": 5,
       "args": []
+    },
+    "scripts/check-module-cycles.mjs": {
+      "helper": "check",
+      "floor": 2,
+      "args": [
+        "--selftest"
+      ],
+      "why": "ARCH-01/02/03 模块环守卫：3 条真子进程夹具（干净基线绿 / 含环红 / 注入反边红）；主跑走直接 push 不计入调用点。"
+    },
+    "scripts/check-overrides-single-source.mjs": {
+      "helper": "subprocess",
+      "floor": 2,
+      "args": [
+        "--selftest"
+      ],
+      "why": "DEP-09 overrides 单一事实源守卫：4 条夹具（一致绿 / 改坏版本红 / 隐蔽键红 / 缺源红）。"
+    },
+    "scripts/check-fact-source-freshness.mjs": {
+      "helper": "expectExit",
+      "floor": 1,
+      "args": [
+        "--selftest"
+      ],
+      "why": "ROAD-06 事实源新鲜度守卫：表驱动 4 例 + 改回闭环 1 例；expectExit 调用点 2（表内循环 + 闭环）。"
     }
   }
 }

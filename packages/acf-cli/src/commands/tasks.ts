@@ -544,7 +544,19 @@ export function tasksCommand(): Command {
   cmd.command('rollback <id>')
     .description('Roll a task back to a specific historical version snapshot')
     .requiredOption('--version <versionId>', 'Version ID to roll back to (see: acf task versions <id>)')
-    .action(async (id, opts) => {
+    .option('-y, --yes', 'Skip confirmation prompt', false)
+    .action(async (id, opts: { version: string; yes?: boolean }) => {
+      // PKG-04：版本回滚用历史快照替换当前任务定义，属破坏性动作；与 delete /
+      // batch delete 等同走 confirmDestructive 硬闸——非 TTY 缺 --yes 直接 exit 2，
+      // 既不静默执行也不静默取消。
+      if (
+        !(await confirmDestructive(
+          `Roll back task ${id} to version ${opts.version}? The current task definition will be replaced by that snapshot.`,
+          { yes: opts.yes },
+        ))
+      ) {
+        return;
+      }
       const spinner = ora('Rolling back task…').start();
       try {
         const t = await post<Task>(`/tasks/${id}/versions/${opts.version}/rollback`);

@@ -34,8 +34,7 @@ import { CreateOrchestrationTraceSpan1790000000246 } from "../../src/migrations/
 import { HttpExceptionFilter } from "../../src/common/filters/http-exception.filter";
 import { JwtAuthGuard } from "../../src/common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../src/common/guards/roles.guard";
-import { EmployeeBudgetService } from "../../src/modules/employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../src/modules/employee/lease/employee-lease.service";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../../src/modules/orchestration/__tests__/employee-port.providers";
 import { OrchestrationInterventionController } from "../../src/modules/orchestration/orchestration-intervention.controller";
 import { OrchestrationInterventionService } from "../../src/modules/orchestration/intervention/orchestration-intervention.service";
 import { OrchestrationBudgetReclaimSweepService } from "../../src/modules/orchestration/sweep/orchestration-budget-reclaim-sweep.service";
@@ -235,8 +234,7 @@ export async function createApp(): Promise<TestApp> {
     providers: [
       OrchestrationBudgetReclaimSweepService,
       OrchestrationInterventionService,
-      EmployeeBudgetService,
-      EmployeeLeaseService,
+      ...ORCH_EMPLOYEE_PROVIDERS,
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
     ],

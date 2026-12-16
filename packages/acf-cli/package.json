@@ -51,6 +51,6 @@
   "type": "module",
   "overrides": {
     "follow-redirects": "^1.16.2",
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.10"
   }
 }

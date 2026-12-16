@@ -5,8 +5,7 @@
  * 真栈 = 独立随机库(真 PostgreSQL) + docker Redis + 真 admin-api dist +
  * 当前 src 的 vite 生产构建(vite preview) + Playwright Chromium。
  */
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -14,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'dotenv';
 import { expect } from '@playwright/test';
 import type { APIRequestContext, Page, Response } from '@playwright/test';
-import { startR10Stack } from './r10-stack.helper';
+import { startR16Stack, type R16Stack } from './r16-stack.helper';
 import {
   type Evidence,
   type Json,
@@ -23,7 +22,7 @@ import {
   writeJson as writeJsonHelper,
 } from './r13-evidence.helper';
 
-export type Stack = Awaited<ReturnType<typeof startR10Stack>>;
+export type Stack = R16Stack;
 
 export const RUN_DIR = process.env.ACF_R15_A11Y_RUN_DIR ?? '/tmp/acf-browser-r15-orch-a11y';
 export const FALSE_GREEN_MODE = process.env.ACF_R15_FALSE_GREEN ?? '';
@@ -31,7 +30,6 @@ export const TAUTOLOGY_PROBE = FALSE_GREEN_MODE === 'tautology';
 export const RUN_TAG = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 export const apiDir = fileURLToPath(new URL('../../admin-api', import.meta.url));
-export const webDir = fileURLToPath(new URL('../', import.meta.url));
 export const apiRequire = createRequire(join(apiDir, 'package.json'));
 export const { Client } = apiRequire('pg');
 export const databaseEnvPath = join(apiDir, '.env');
@@ -94,7 +92,7 @@ export async function apiCall<T = Json>(
   };
 }
 
-/** 直连真 PG（PG 连接参数取 apps/admin-api/.env，库名由 startR10Stack 的随机库给出）。 */
+/** 直连真 PG（PG 连接参数优先取环境变量，库名由 startR16Stack 的随机库给出）。 */
 export async function dbQuery<T extends Json = Json>(sql: string, params: unknown[] = []): Promise<T[]> {
   const source = existsSync(databaseEnvPath) ? parse(readFileSync(databaseEnvPath)) : {};
   const client = new Client({
@@ -504,7 +502,12 @@ export async function bootR15Stack(): Promise<void> {
       chosenApiPort = process.env.ACF_R15_API_PORT ?? String(await freePort());
       chosenWebPort = process.env.ACF_R15_WEB_PORT ?? String(await freePort());
       try {
-        stack = await startR10Stack({ apiPort: chosenApiPort, webPort: chosenWebPort });
+        stack = await startR16Stack({
+          apiPort: chosenApiPort,
+          webPort: chosenWebPort,
+          runDir: RUN_DIR,
+          stackJsonName: `stack-r15-${chosenApiPort}.json`,
+        });
         lastError = undefined;
         break;
       } catch (error) {
@@ -518,33 +521,6 @@ export async function bootR15Stack(): Promise<void> {
     writeJsonHelper(RUN_DIR, 'stack-error.json', { at: new Date().toISOString(), error: bootError });
     throw error;
   }
-  let gitHead = '';
-  let gitStatus = '';
-  try {
-    gitHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: webDir, encoding: 'utf8' }).trim();
-    gitStatus = execFileSync('git', ['status', '--porcelain'], { cwd: webDir, encoding: 'utf8' }).trim();
-  } catch {
-    /* 证据字段可选：git 不可用时留空 */
-  }
-  let apiDistMtime = '';
-  try {
-    apiDistMtime = statSync(join(apiDir, 'dist/main.js')).mtime.toISOString();
-  } catch {
-    /* 可选证据字段 */
-  }
-  writeJsonHelper(RUN_DIR, 'stack.json', {
-    at: new Date().toISOString(),
-    apiUrl: stack.apiUrl,
-    webUrl: stack.webUrl,
-    database: stack.database,
-    apiPort: chosenApiPort,
-    webPort: chosenWebPort,
-    admin: 'admin',
-    gitHead,
-    gitStatus: gitStatus ? gitStatus.split('\n') : [],
-    apiDistMtime,
-    note: '独立随机库(真 PostgreSQL) + docker Redis + 真 admin-api dist + 当前 src 的 vite 生产构建(vite preview) + Playwright Chromium；端口动态取 OS 临时端口；无 page.route/mock',
-  });
 }
 
 

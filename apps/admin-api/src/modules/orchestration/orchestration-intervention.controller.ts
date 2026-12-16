@@ -94,7 +94,8 @@ export class OrchestrationInterventionController {
   @ApiOperation({ summary: "只重跑失败节点：新 attempt + 新 fencing token" })
   @ApiForbiddenResponse({ description: "ORCH_INTERVENTION_UNAUTHORIZED" })
   @ApiConflictResponse({
-    description: "RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED",
+    description:
+      "ORCH_NODE_NOT_RUNNABLE / ORCH_BUDGET_REQUIRED / RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED",
   })
   retry(
     @Param("nodeRunId", ParseUuidShapePipe) nodeRunId: string,

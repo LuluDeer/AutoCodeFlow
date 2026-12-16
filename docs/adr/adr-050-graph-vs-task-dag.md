@@ -1,6 +1,6 @@
 # ADR-050: 显式编排图/边表与任务 DAG 的边界
 
-状态：Accepted（设计已定；实施另立）
+状态：Accepted（已实施：迁移 243/244 + 图校验纯函数；2026-12-16 核实）
 - 日期：2026-12-14
 
 ## 动机（问题与反证）
@@ -59,3 +59,16 @@
 
 - 计划项：P4-A 图模型与 DDL；组织模型 §7.1 / §7.2
 - 相关 ADR：[ADR-048 执行触发来源与执行谱系](adr-048-trigger-provenance.md)、[ADR-049 agent 节点检查点](adr-049-agent-checkpoint.md)
+
+## 实施核实注记（2026-12-16）
+
+**已落地**（静态探查 + 真 PG spec，未在本轮回放真实进程迁移）：
+
+- 迁移 `1790000000243-CreateOrchestrationGraph`（图/节点/边）与 `1790000000244-CreateOrchestrationRun`（run/node_run）；图定义 `version` 只增不改，已启动 run 锁 `graph_version`。
+- 图校验：写入同事务取 `pg_advisory_xact_lock`，BFS 判环，成环 409/400 `ORCH_GRAPH_CYCLE`；重复 `dedupe_key` 命中既有行、不新增副作用。
+- `Task.dependencies` 与 `params._dagRunId` 读写路径逐字保留，未承载分支条件或 join 策略。
+
+**未落地 / 保留口径**：
+
+- 迁移 `up/down` 可重放未在本轮真进程回放；既有真 PG 用例覆盖约束、唯一索引与环检测分支。
+- 边表与任务 DAG 双事实源并存的读面渲染成本按原方案承担，未收敛为单一事实源。

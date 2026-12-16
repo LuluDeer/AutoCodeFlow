@@ -33,6 +33,14 @@ export interface InterventionPayload {
   toEmployeeId?: string;
 }
 
+/** 节点干预和升级处置都显式声明实例归属；整 run 的端点只在路径上传 runId。 */
+export interface NodeInterventionPayload extends InterventionPayload {
+  runId: string;
+}
+
+/** 升级节点可用的处置动作（按钮顺序即推荐顺序）。 */
+export const ESCALATION_ACTIONS = ['takeover', 'cancel', 'resume'] as const;
+
 /**
  * node_run.state → 允许的人工动作；未列出的状态一律只读。
  *
@@ -56,14 +64,11 @@ const ACTIONS_BY_STATE: Readonly<Record<string, readonly InterventionAction[]>> 
   running: ['pause', 'takeover'],
   // 升级待处置：顺序即推荐顺序（先人接手 → 再强制收口 → 最后才放回队列）。
   // 三个动作都通过升级处置端点提交，见 `isEscalationDisposition`。
-  escalated: ['takeover', 'cancel', 'resume'],
+  escalated: ESCALATION_ACTIONS,
 };
 
 /** 升级态的字面值（与后端 `ESCALATED_STATE` 同源语义，别写第三份）。 */
 export const ESCALATION_STATE = 'escalated';
-
-/** 升级节点可用的处置动作（Button 顺序即此顺序）。 */
-export const ESCALATION_ACTIONS: readonly InterventionAction[] = ['takeover', 'cancel', 'resume'];
 
 /**
  * 这个动作在当前状态下是否走**升级处置**端点。
@@ -75,7 +80,7 @@ export function isEscalationDisposition(
   state: string,
   action: InterventionAction,
 ): boolean {
-  return state === ESCALATION_STATE && ESCALATION_ACTIONS.includes(action);
+  return state === ESCALATION_STATE && ESCALATION_ACTIONS.some((item) => item === action);
 }
 
 /** `result.slaBreachedAt`（reconciler 写的升级时刻）→ 毫秒时间戳；非法/缺失为 null。 */
@@ -170,8 +175,21 @@ export function buildInterventionPayload(form: InterventionForm): InterventionPa
   return payload;
 }
 
+export function buildNodeInterventionPayload(
+  runId: string,
+  form: InterventionForm,
+): NodeInterventionPayload {
+  return { ...buildInterventionPayload(form), runId };
+}
+
+/** 冲突允许就地核对/修正；无响应或临时失败时结果可能未明，手动重试不能换键。 */
+export function keepInterventionOpen(status: number | undefined): boolean {
+  return status === undefined || status === 0 || status === 408 || status === 409 ||
+    status === 425 || status === 429 || (status >= 500 && status < 600);
+}
+
 /**
- * 幂等键按「一次确认」生成：同一次确认重复点击复用同一键（服务端回原干预行），
+ * 幂等键按「一次确认」生成：同一次确认重试复用同一键（重复键可能返回 409），
  * 关掉对话框再确认则是一份新意图 ⇒ 新键。
  */
 export function newIdempotencyKey(): string {

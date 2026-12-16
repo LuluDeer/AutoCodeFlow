@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { TraceSpanKind } from "./entities/orchestration-trace-span.entity";
+import { NODE_TERMINAL_STATES } from "./intervention/intervention-branch.util";
+import {
+  lockOrchestrationRun,
+  RUN_TERMINAL_STATES,
+  terminalRunStatus,
+} from "./run-state.util";
+import { rowsOf } from "./join/orchestration-shared.util";
 import { recordRuntime } from "../metrics/runtime-metrics-entry";
 
 /**
@@ -63,15 +70,7 @@ const NODE_RUN_STATES_SQL = `
   SELECT "state" FROM "orchestration_node_run" WHERE "run_id" = $1::uuid
 `;
 
-/** 与编排层终态同口径（含 fail-closed 升级态），用于判定 run 是否已收束。 */
-const NODE_TERMINAL_STATES = [
-  "succeeded",
-  "failed",
-  "cancelled",
-  "taken_over",
-  "blocked",
-  "escalated",
-];
+const terminalNodeStates = new Set<string>(NODE_TERMINAL_STATES);
 
 /** span_id 限长 64：前缀 + runId 短码 + 摘要，稳定且跨 run 不串。 */
 export function traceSpanId(
@@ -144,7 +143,8 @@ export async function writeTraceSpan(
  * run 收束判定 + graph.end 幂等补写。必须放在调用方事务内：
  * - 没有任何 node_run ⇒ 不是已收束的 run，零写入；
  * - 仍有非终态 node_run ⇒ 零写入；
- * - 全部终态 ⇒ 写 graph.end；span_id 稳定，重复调用被 ON CONFLICT 吞掉。
+ * - 全部终态且无待建行的命中后继 ⇒ 设置 run 终态、结束时间并写 graph.end；
+ * - 已终态的 run 允许幂等补写 span，保留既有状态与时间，指标只计状态跃迁。
  */
 export async function writeGraphEndIfComplete(
   manager: SqlExecutor,
@@ -153,18 +153,37 @@ export async function writeGraphEndIfComplete(
     runId: string;
     payload?: Record<string, unknown>;
     startedAt?: Date;
+    /** 持有 run 锁的补偿任务提供已有 graph.end 的结束时间，传 PG 原文保留微秒精度。 */
+    historicalFinishedAt?: string;
   },
 ): Promise<boolean> {
-  const queried = await manager.query(NODE_RUN_STATES_SQL, [input.runId]);
-  const rows = Array.isArray(queried)
-    ? (queried as Array<{ state: string }>)
-    : [];
-  if (rows.length === 0) return false;
-  if (!rows.every((row) => NODE_TERMINAL_STATES.includes(row.state))) {
+  const state = await lockOrchestrationRun(manager, input.runId);
+  if (!state) return false;
+  const rows = rowsOf<{ state: string }>(
+    await manager.query(NODE_RUN_STATES_SQL, [input.runId]),
+  );
+  if (!rows.length || rows.some((row) => !terminalNodeStates.has(row.state))) {
     return false;
   }
-  // span_id 只由 run 决定（不含「谁最后完成」），两个节点并发收尾时仍只有一行。
   const terminalStates = [...new Set(rows.map((row) => row.state))].sort();
+  const alreadyClosed = RUN_TERMINAL_STATES.includes(state);
+  const status = alreadyClosed
+    ? state
+    : await terminalRunStatus(manager, input.runId, terminalStates);
+  if (!status) return false;
+  if (!alreadyClosed) {
+    const updated = rowsOf(
+      await manager.query(
+        `UPDATE "orchestration_run"
+            SET "state" = $2, "finished_at" = COALESCE($4::timestamptz, clock_timestamp())
+          WHERE "id" = $1::uuid AND "state" = $3 RETURNING "id"`,
+        [input.runId, status, state, input.historicalFinishedAt ?? null],
+      ),
+    );
+    if (!updated.length) return false;
+  }
+  // 历史图已在首次写 graph.end 时计过终态指标，补偿仅还原 run 事实。
+  if (input.historicalFinishedAt) return true;
   await writeTraceSpan(manager, {
     traceId: input.traceId,
     spanId: traceSpanId("graph.end", input.runId, null, 1),
@@ -177,17 +196,8 @@ export async function writeGraphEndIfComplete(
     },
     startedAt: input.startedAt,
   });
-  // S3-1（编排域可观测）：run 收束终态计数。终态归一：全 succeeded → succeeded；
-  // 含 cancelled → cancelled；其余（failed/blocked/escalated/taken_over 等）→ failed。
-  // 幂等口径说明：本判定对已收束 run 重复调用仍返回 true（span 靠 ON CONFLICT 去重），
-  // standalone finalizeRun 重复补写可能让计数略偏高；主收尾路径均为唯一赢方写点。
-  const runStatus = terminalStates.every((state) => state === "succeeded")
-    ? "succeeded"
-    : terminalStates.includes("cancelled")
-      ? "cancelled"
-      : "failed";
-  recordRuntime("autoflow_orchestration_run_terminal_total", {
-    status: runStatus,
-  });
+  if (!alreadyClosed) {
+    recordRuntime("autoflow_orchestration_run_terminal_total", { status });
+  }
   return true;
 }

@@ -434,7 +434,7 @@ describe('acf task versions', () => {
 describe('acf task rollback', () => {
   it('POSTs to /tasks/:id/versions/:versionId/rollback', async () => {
     mockedPost.mockResolvedValueOnce({ id: 't1', name: 'demo', status: 'active' });
-    await run(tasksCommand(), 'task rollback t1 --version v9');
+    await run(tasksCommand(), 'task rollback t1 --version v9 -y');
     expect(mockedPost).toHaveBeenCalledWith('/tasks/t1/versions/v9/rollback');
   });
 });

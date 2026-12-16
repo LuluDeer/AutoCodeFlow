@@ -27,8 +27,7 @@ import { CreateOrchestrationTraceSpan1790000000246 } from "../../../../migration
 import { HttpExceptionFilter } from "../../../../common/filters/http-exception.filter";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../../common/guards/roles.guard";
-import { EmployeeBudgetService } from "../../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../../employee/lease/employee-lease.service";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../../__tests__/employee-port.providers";
 import { OrchestrationBudgetReclaimSweepService } from "../orchestration-budget-reclaim-sweep.service";
 import { OrchestrationSweepController } from "../orchestration-sweep.controller";
 
@@ -199,6 +198,7 @@ beforeAll(async () => {
   await qr.query(`SET search_path TO "${SCHEMA}", public`);
 
   for (const sql of [
+    `CREATE TABLE "employee_decision" ("id" uuid PRIMARY KEY)`,
     `CREATE TABLE "budget_allocation" ("id" uuid PRIMARY KEY,"scope" varchar(16),"scope_id" uuid,"parent_id" uuid,"period" tstzrange,"amount_ru" numeric(18,4),"reserved" numeric(18,4) DEFAULT 0,"settled" numeric(18,4) DEFAULT 0,"created_at" timestamptz DEFAULT now(),"updated_at" timestamptz DEFAULT now())`,
     `CREATE TABLE "resource_lease" ("id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),"resource_key" varchar(255) UNIQUE,"holder_run_id" varchar(128),"mode" varchar(16) DEFAULT 'exclusive',"fencing_token" bigint,"expires_at" timestamptz,"created_at" timestamptz DEFAULT now(),"updated_at" timestamptz DEFAULT now())`,
     `CREATE TABLE "resource_lease_counter" ("resource_key" varchar(255) PRIMARY KEY,"last_token" bigint)`,
@@ -224,8 +224,7 @@ beforeAll(async () => {
     controllers: [OrchestrationSweepController],
     providers: [
       OrchestrationBudgetReclaimSweepService,
-      EmployeeBudgetService,
-      EmployeeLeaseService,
+      ...ORCH_EMPLOYEE_PROVIDERS,
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
     ],

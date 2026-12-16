@@ -1,6 +1,6 @@
 # ADR-051: fork 快照继承与 join 三策略
 
-状态：Accepted（设计已定；实施另立）
+状态：Accepted（已实施：fork 快照预留 + all/any/brain join；2026-12-16 核实）
 - 日期：2026-12-14
 
 ## 动机（问题与反证）
@@ -67,3 +67,17 @@
 
 - 计划项：P4-B fork/join；组织模型 §7.3 / §7.4；P4-Q2 / P4-Q4
 - 相关 ADR：[ADR-046 数字员工身份](adr-046-digital-employee-identity.md)、[ADR-049 agent 节点检查点](adr-049-agent-checkpoint.md)、[ADR-052 跨 run trace 与归因](adr-052-cross-run-trace.md)
+
+## 实施核实注记（2026-12-16）
+
+**已落地**（静态探查 + 真 PG spec，未在本轮回放真实进程）：
+
+- fork 四层快照校验（消息 ID 列表 / 记忆版本 / `policy_version` / grant 子集）+ 预算逐层预留；任一校验失败整批回滚：不建子 `node_run`、不建子 `work_item`，返回 409 并带失败层；`fork` trace span 已落。
+- join 三策略 `all` / `any` / `brain` 判定落 `orchestration_node.join_policy` 与 `merge_decision`（`chosen` + `rationale` + `decided_by` + `policy_version` 必填）；`any` 晚到成功显式丢弃，其余在途分支置 `cancelled` 并释放租约/未用预留。
+- fan-out 上限：节点 `config.maxFanout` 未配时取 `DEFAULT_FANOUT`，超限拒绝启动。
+- 红档 `brain` join 走 `employee_decision`，红档 `needs_human=true` 必须 human/manager，不被自动置 `applied`。
+
+**未落地 / 保留口径**：
+
+- 跨员工编排成本先记发起员工（P4-Q2 口径），不做受益方分摊。
+- 端到端「杀分支 / 红档升级」场景未在本轮跑真实进程；既有真 PG 用例覆盖快照 409、零新增行与三策略取消释放分支。

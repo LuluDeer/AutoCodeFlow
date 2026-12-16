@@ -7,6 +7,9 @@ import {
   checkSequenceIntegrity,
   buildWindowReport,
   checkInterventionAudit,
+  parseSchemaOption,
+  validateSchemaName,
+  interventionVerdict,
   INTERVENTION_AUDIT_ACTION,
   ESCALATION_DISPOSITION_AUDIT_ACTION,
 } from "./audit-verify.mjs";
@@ -136,6 +139,24 @@ export function auditVerifySelftest() {
 
   const iv5 = checkInterventionAudit([]);
   assert("intervention：空行集 → totalRows=0（main 侧按 skip 处理）", iv5.totalRows === 0);
+
+  // ── schema 选项解析与白名单校验 ─────────────────────────────────────
+  assert("schema：`--schema <name>` 形态取到值", parseSchemaOption(["--schema", "iv_audit_x"]) === "iv_audit_x");
+  assert("schema：`--schema=<name>` 形态取到值", parseSchemaOption(["--schema=iv_audit_y"]) === "iv_audit_y");
+  assert("schema：缺省 → null（公共表）", parseSchemaOption([]) === null);
+  assert("schema：合法标识符放行", validateSchemaName("iv_audit_x").ok === true);
+  assert("schema：null → 不切 schema", validateSchemaName(null).schema === null);
+  assert("schema：注入式名字被拦", validateSchemaName("iv_audit; DROP SCHEMA x").ok === false);
+
+  // ── interventionVerdict：空集口径（skip vs require-audit）─────────────
+  const vSkip = interventionVerdict({ totalRows: 0 }, { requireAudit: false });
+  assert("verdict：空集默认 skip（不红）", vSkip.fail === false && vSkip.skip === true);
+  const vRequire = interventionVerdict({ totalRows: 0 }, { requireAudit: true });
+  assert("verdict：空集 + --require-audit → 判红", vRequire.fail === true && vRequire.skip === false);
+  const vOk = interventionVerdict({ totalRows: 9, ok: true }, {});
+  assert("verdict：非空且 ok → 不红", vOk.fail === false);
+  const vBad = interventionVerdict({ totalRows: 3, ok: false }, {});
+  assert("verdict：非空但不 ok → 判红", vBad.fail === true);
 
   return failures;
 }

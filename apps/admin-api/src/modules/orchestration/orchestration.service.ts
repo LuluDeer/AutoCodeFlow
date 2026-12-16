@@ -33,11 +33,12 @@ import {
   type OrchestrationNodeType,
 } from "./entities/orchestration-node.entity";
 import { OrchestrationNodeRun } from "./entities/orchestration-node-run.entity";
-import {
-  OrchestrationRun,
-  type OrchestrationRunState,
-} from "./entities/orchestration-run.entity";
+import { OrchestrationRun } from "./entities/orchestration-run.entity";
 import { OrchestrationTraceSpan } from "./entities/orchestration-trace-span.entity";
+import {
+  assertRunAcceptsNodes,
+  lockRunForNodeCreation,
+} from "./run-state.util";
 import {
   keyNames,
   traceSpanId,
@@ -48,13 +49,6 @@ import {
 /** 图级 advisory lock 的 key 前缀（与 ADR-050 口径一致）。 */
 const GRAPH_LOCK_PREFIX = "orchgraph:";
 const GRAPH_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext($1))";
-
-/** run 已收束：不再接受新的节点实例（node_run 建行面的前置判据）。 */
-const RUN_TERMINAL_STATES: readonly OrchestrationRunState[] = [
-  "succeeded",
-  "failed",
-  "cancelled",
-];
 
 /**
  * P4-A 编排图定义与运行实例的服务面。
@@ -483,12 +477,7 @@ export class OrchestrationService {
     if (!run) {
       throw new AppError(ErrorCode.ORCH_RUN_NOT_FOUND, { runId });
     }
-    if (RUN_TERMINAL_STATES.includes(run.state)) {
-      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
-        runId,
-        state: run.state,
-      });
-    }
+    assertRunAcceptsNodes(runId, run.state);
 
     // node_key 只在单图内唯一：按 run 锁定的 graphId 查，跨 run / 跨图一律查不到。
     const node = await this.nodes().findOne({
@@ -547,7 +536,10 @@ export class OrchestrationService {
       dedupeKey,
     };
     try {
-      await nodeRuns.insert({ id, ...payload });
+      await this.dataSource.transaction(async (manager) => {
+        await lockRunForNodeCreation(manager, runId);
+        await this.nodeRuns(manager).insert({ id, ...payload });
+      });
     } catch (error) {
       // 并发下两个请求同时通过前置检查：唯一索引兜底，这里转成幂等读。
       if (!isUniqueViolation(error)) throw error;
@@ -556,6 +548,12 @@ export class OrchestrationService {
           where: { runId, nodeId: node.id, attempt },
         })) ?? (await nodeRuns.findOne({ where: { runId, dedupeKey } }));
       if (!raced) throw error;
+      if (raced.nodeId !== node.id || raced.attempt !== attempt) {
+        throw new AppError(ErrorCode.ORCH_RUN_IDEMPOTENCY_CONFLICT, {
+          runId,
+          idempotencyKey: dedupeKey,
+        });
+      }
       return this.toNodeRunDto(raced);
     }
     // insert 不回整行：回读一次带出列默认值（与 addNode / addEdge 同款）。
@@ -626,8 +624,7 @@ export class OrchestrationService {
   }
 
   /**
-   * run 收束时补写 graph.end：由 complete 路径在节点终态事务内调用，也可单独
-   * 幂等补写。判定与写入都在事务内，未全部终态时零副作用。
+   * 单独重验历史运行。与正常完成路径共用收束事务，补写 run 终态和 graph.end。
    */
   async finalizeRun(runId: string): Promise<boolean> {
     const run = await this.runs().findOne({ where: { id: runId } });

@@ -1,10 +1,4 @@
-import {
-  Injectable,
-  OnModuleInit,
-  Logger,
-  Inject,
-  forwardRef,
-} from "@nestjs/common";
+import { Injectable, OnModuleInit, Logger } from "@nestjs/common";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
 // 断言的 spec 不受影响。
@@ -190,7 +184,7 @@ import {
 } from "./executor-fingerprint.util";
 // E-4（2026-10-26 执行器域审计）：register 身份键入站校验（宽严依据见 util 头注）。
 // SEC-02: 任务级 secrets 派发解密（落库加密在 TaskService 写路径）
-import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.service";
+import { SecretsCryptoService } from "../../common/secrets/secrets-crypto.service";
 // FEAT-07: executor.offline 出站事件（总线 @Global；Optional 注入先例 task.service）
 import {
   DOMAIN_EVENTS,
@@ -854,9 +848,7 @@ export class ExecutorService implements OnModuleInit {
     private readonly notificationService: NotificationService,
     private readonly systemConfigService: SystemConfigService,
     // SEC-02: dispatch 时解密 task.secrets（与 params 合并注入执行器 env）。
-    // 跨 task↔executor 模块环的 provider 注入：模块级 forwardRef 配套
-    // （executor.module 同位置注释）。
-    @Inject(forwardRef(() => SecretsCryptoService))
+    // ARCH-02：secrets 服务由 SecretsCryptoModule 提供，单向依赖无需 forwardRef。
     private readonly secretsCrypto: SecretsCryptoService,
     // FEAT-07: executor.offline 出站事件发布（@Global 总线；@Optional 仅为
     // 既有单测装配兼容——provider 缺失 → null → 事件静默不发，主链行为不变，
@@ -7725,7 +7717,9 @@ export class ExecutorService implements OnModuleInit {
       );
       // 与手动删除同款卫生：清 pull 队列与派生缓存（best-effort）。
       for (const exec of deletable) {
-        await this.pullService?.clear(exec.id).catch(() => undefined);
+        await this.pullService
+          ?.clear(exec.id)
+          .catch((): undefined => undefined);
         // ADR-017 阶段 3：不再裸 delete(address) —— issuedTokenCache 的键是
         // 定位身份（指纹优先），按 address 删不到指纹键条目。evictLocalTokenCaches
         // 已按值里的 address 回扫两张派生缓存，此处单行删除反而是漏删的来源。
@@ -8125,7 +8119,9 @@ export class ExecutorService implements OnModuleInit {
     // 队列键是 executorId，行删除后同 id 重注册会拿到新 id——残留队列既
     // 无人取件、也无人可见，只能等 TTL 静默过期；显式清掉让语义即时收敛。
     // best-effort：Redis 抖动不阻断删除主链（TTL 丢弃语义兜底）。
-    await this.pullService?.clear(executor.id).catch(() => undefined);
+    await this.pullService
+      ?.clear(executor.id)
+      .catch((): undefined => undefined);
     // 阶段 3 复查补口：删除即视该安装离场 —— 冲突跟踪器同步忘记它，让
     // 「运维删掉多余行」这个动作**当场**止住告警（旧实现要再等一个 liveness
     // 窗口，现场观感就是"删了也没用"）。

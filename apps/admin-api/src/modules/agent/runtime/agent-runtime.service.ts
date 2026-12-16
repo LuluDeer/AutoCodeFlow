@@ -595,7 +595,7 @@ export class AgentRuntimeService {
       .finish(sessionId, "aborted", {
         errorMessage: "已被人工中止（abort 信号在本轮被消费）",
       })
-      .catch(() => undefined);
+      .catch((): undefined => undefined);
     return { status: "aborted", steps };
   }
 
@@ -996,7 +996,7 @@ export class AgentRuntimeService {
           })
           // 第二道保险丝（同 emitTerminalEvent 的两道）：`tryAppendEvent` 的契约是
           // 「永不抛出」，但注入的实现/替身若违背契约，也不能让记账把会话弄死。
-          .catch(() => null);
+          .catch((): null => null);
 
         // cancel 可能在记账/折叠期间到达：付钱调 LLM 之前最后一道信号检查。
         const abortedBeforeLlm = await this.stopOnAbort(
@@ -1362,7 +1362,7 @@ export class AgentRuntimeService {
         .finish(sessionId, "failed", {
           errorMessage: `runtime error: ${describePreLoopFailure(err)}`,
         })
-        .catch(() => undefined);
+        .catch((): undefined => undefined);
       return { status: "failed", steps, reason: msg };
     } finally {
       abortBinding.dispose();
@@ -1424,8 +1424,11 @@ export class AgentRuntimeService {
       approvals: this.approvals,
       toolExecutor: this.toolExecutor,
       logger: this.logger,
-      settleAfterConsumeWriteFailure: (sid, toolCall, signal) =>
-        this.settleAfterConsumeWriteFailure(sid, toolCall, signal),
+      settleAfterConsumeWriteFailure: (
+        sid: string,
+        toolCall: ToolCall,
+        signal: ToolCallSettleSignal,
+      ) => this.settleAfterConsumeWriteFailure(sid, toolCall, signal),
       enqueueDeferredSettle: (
         sid: string,
         tid: string,
@@ -1517,7 +1520,7 @@ export class AgentRuntimeService {
           status: "error",
           errorMessage: `unexpected: ${msg}`.slice(0, 500),
         })
-        .catch(() => undefined);
+        .catch((): undefined => undefined);
       return {
         content: `【调用失败】工具执行发生未预期异常：${msg}。请改用其他手段或说明需要人工介入。`,
         truncated: false,

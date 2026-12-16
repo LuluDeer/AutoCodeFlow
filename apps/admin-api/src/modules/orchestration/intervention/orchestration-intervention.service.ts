@@ -3,10 +3,15 @@ import { Injectable, Inject, Optional } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 
 import { AuditService } from "../../audit/audit.service";
+import { recordRuntime } from "../../metrics/runtime-metrics-entry";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import {
+  ORCH_BUDGET_PORT,
+  ORCH_LEASE_PORT,
+  type OrchBudgetPort,
+  type OrchLeasePort,
+} from "../dispatch/employee-lease-budget.port";
 import {
   afterMinutes,
   isUuid,
@@ -15,6 +20,7 @@ import {
   rowsOf,
   tokenOf,
 } from "../join/orchestration-shared.util";
+import { lockOrchestrationRun } from "../run-state.util";
 import {
   type InterventionActor,
   type InterventionHandle,
@@ -77,7 +83,9 @@ import {
   assertRunOperationLimits,
 } from "./intervention-reclaim.util";
 import {
+  CLEAR_GRAPH_END_SQL,
   LEASE_TTL_SECONDS,
+  REOPEN_FAILED_RUN_SQL,
   SELECT_BINDING_SQL,
   SELECT_EMPLOYEE_SQL,
   SELECT_FIRST_NODE_SQL,
@@ -126,8 +134,10 @@ export class OrchestrationInterventionService {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly leases: EmployeeLeaseService,
-    private readonly budget: EmployeeBudgetService,
+    @Inject(ORCH_LEASE_PORT)
+    private readonly leases: OrchLeasePort,
+    @Inject(ORCH_BUDGET_PORT)
+    private readonly budget: OrchBudgetPort,
     @Optional()
     @Inject(AuditService)
     private readonly auditService?: AuditService,
@@ -156,7 +166,7 @@ export class OrchestrationInterventionService {
    * 持有的 active 租约（ADR-053：暂停即 fencing 旧 holder）。
    *
    * 顺序是刻意的：租约先放、`blocked` 后写。span 里要记录**真的被删掉**的 lease
-   * 行 id，而 `EmployeeLeaseService.release` 自带事务、不能并入本事务；先放只会
+   * 行 id，而租约端口 `release` 自带事务、不能并入本事务；先放只会
    * 让旧 holder 更早被拒写（下一拍写入即 409 FENCED）。
    *
    * 幂等：节点已是 `blocked` 时条件写仍命中（`blocked` 非终态），before=after 的
@@ -679,7 +689,13 @@ export class OrchestrationInterventionService {
         const runRows = rowsOf<{ id: string }>(
           await manager.query(CANCEL_RUN_SQL, [runId]),
         );
-        if (runRows.length === 0) {
+        // 节点锁在前，run 锁在后。等到 run 锁后另起一条查询，才能看到目标快照
+        // 之后已提交的建行或重试。发现遗漏就整单回滚，交由调用方重新授权和取消。
+        if (
+          runRows.length === 0 ||
+          rowsOf(await manager.query(SELECT_RUN_LIVE_NODES_SQL, [runId, 1]))
+            .length > 0
+        ) {
           throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
             runId,
             runState: run.state,
@@ -719,6 +735,10 @@ export class OrchestrationInterventionService {
       throw err;
     }
 
+    // 显式取消已由 CANCEL_RUN_SQL 赢得终态，补写 graph.end 不会重复计量。
+    recordRuntime("autoflow_orchestration_run_terminal_total", {
+      status: "cancelled",
+    });
     const released = await this.support.releaseSubtree(
       targets.map((node) => ({
         row: node,
@@ -1268,6 +1288,18 @@ export class OrchestrationInterventionService {
     if (action === "reassign") {
       await this.assertNoEscalation(actor, input?.toEmployeeId);
     }
+    if (action === "retry") {
+      this.assertRetryableRun(run.id, run.state);
+      // 请求可能读到并发重试后的新尝试。此时不应轮转它仍在使用的租约。
+      if (nodeRun.state !== "failed") {
+        throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, {
+          nodeRunId: nodeRun.id,
+          state: nodeRun.state,
+        });
+      }
+      // 已收束的失败图可能已退还预留。先核验，避免重试被拒时换掉原租约。
+      if (run.state === "failed") await this.assertRetryBudget(nodeRun);
+    }
 
     const rotated = await this.rotateLease(
       nodeRun.id,
@@ -1279,6 +1311,18 @@ export class OrchestrationInterventionService {
     try {
       const handle = await this.dataSource.transaction(async (manager) => {
         await this.writeState(manager, action, nodeRun, input, afterState);
+        if (action === "retry") {
+          // 与完成写者统一按节点 → run 上锁，避免并发取消后重试把节点留在 created。
+          const current = await lockOrchestrationRun(manager, run.id);
+          this.assertRetryableRun(run.id, current);
+          if (current === "failed") {
+            // 租约端口自带事务。等到节点、run 都已上锁，再复核绑定并锁住预留至提交。
+            await this.assertRetryBudget(nodeRun, manager);
+            await manager.query(REOPEN_FAILED_RUN_SQL, [run.id]);
+          }
+          // 旧版本可能只写了 graph.end，run 本身仍为 running。
+          await manager.query(CLEAR_GRAPH_END_SQL, [run.id]);
+        }
         const record = await this.support.recordIntervention({
           manager,
           action,
@@ -1316,9 +1360,45 @@ export class OrchestrationInterventionService {
       }
       return handle;
     } catch (err) {
-      await this.compensateLease(rotated, err);
+      await this.compensateLease(
+        rotated,
+        err,
+        action === "retry" ? nodeRun : undefined,
+      );
       await this.support.raiseRacedDuplicate(key, err);
       throw err;
+    }
+  }
+
+  private assertRetryableRun(runId: string, runState: string | null): void {
+    if (!runState || runState === "succeeded" || runState === "cancelled") {
+      throw new AppError(ErrorCode.ORCH_NODE_NOT_RUNNABLE, { runId, runState });
+    }
+  }
+
+  private async assertRetryBudget(
+    nodeRun: NodeRunRow,
+    manager?: EntityManager,
+  ): Promise<void> {
+    const current = manager
+      ? this.support.one<NodeRunRow>(
+          await manager.query(SELECT_NODE_RUN_SQL, [nodeRun.id]),
+        )
+      : nodeRun;
+    const budgetAllocationId = current?.budget_allocation_id;
+    const nodeRunId = nodeRun.id;
+    if (!budgetAllocationId) {
+      throw new AppError(ErrorCode.ORCH_BUDGET_REQUIRED, { nodeRunId });
+    }
+    const reserved = await (manager ?? this.dataSource).query(
+      `${SELECT_BUDGET_RESERVED_SQL} FOR SHARE`,
+      [budgetAllocationId],
+    );
+    if (!this.support.one(reserved)) {
+      throw new AppError(ErrorCode.ORCH_BUDGET_REQUIRED, {
+        nodeRunId,
+        budgetAllocationId,
+      });
     }
   }
 
@@ -1401,10 +1481,17 @@ export class OrchestrationInterventionService {
   private async compensateLease(
     rotated: { leaseId: string; token: string } | null,
     err: unknown,
+    retry?: NodeRunRow,
   ): Promise<void> {
     if (!rotated) return;
     if ((err as { code?: unknown } | null)?.code === "23505") return;
     try {
+      if (retry) {
+        // 同一 holder 并发 acquire 可能拿到同一 token。另一请求已提交了新尝试时，
+        // 它仍需该租约来 claim/start，失败者不能释放。
+        const current = await this.loadNodeRun(retry.run_id, retry.id);
+        if (Number(current.attempt) !== Number(retry.attempt)) return;
+      }
       await this.leases.release(rotated.leaseId, rotated.token);
     } catch {
       // 补偿失败不覆盖原始异常；租约会在 TTL 后自然失效。
@@ -1535,7 +1622,10 @@ export class OrchestrationInterventionService {
   ): Promise<void> {
     let rows: unknown;
     if (action === "retry") {
-      rows = await manager.query(UPDATE_RETRY_SQL, [nodeRun.id]);
+      rows = await manager.query(UPDATE_RETRY_SQL, [
+        nodeRun.id,
+        nodeRun.attempt,
+      ]);
     } else if (action === "reassign") {
       rows = await manager.query(UPDATE_REASSIGN_SQL, [
         nodeRun.id,

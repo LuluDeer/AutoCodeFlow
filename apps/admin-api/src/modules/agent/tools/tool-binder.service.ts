@@ -1,11 +1,10 @@
 /* ALLOW: R279 日志工具参数/分页修正 + R286-3b-2 employee_run 求值门禁接线，非注释行 1086；拆分 binder 属独立重构任务。 */
 import {
+  Inject,
   Injectable,
   Logger,
   OnModuleInit,
-  Inject,
   Optional,
-  forwardRef,
 } from "@nestjs/common";
 import type { Type } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -41,7 +40,7 @@ import { ProjectAccessService } from "../../project/project-access.service";
 import { AuditService } from "../../audit/audit.service";
 import { SchedulerService } from "../../scheduler/scheduler.service";
 import { MutexGroupService } from "../../application/mutex-group.service";
-import { SopService } from "../../sop/sop.service";
+import { SOP_CLARIFY_PORT, type SopClarifyPort } from "./sop-clarify.port";
 import {
   NotificationService,
   AlertLevel,
@@ -105,9 +104,9 @@ export class ToolBinderService implements OnModuleInit {
     private readonly templates: TaskTemplateService,
     // MUTEX-01：互斥组四工具的执行体（list/create/update/delete_mutex_group）。
     private readonly mutexGroups: MutexGroupService,
-    // forwardRef：sop.module ↔ agent.module 装配期环（见 sop.module.ts 头注）
-    @Inject(forwardRef(() => SopService))
-    private readonly sops: SopService,
+    // ARCH-03：工具层只依赖 SOP_CLARIFY_PORT 端口，不再直注 SopService。
+    @Inject(SOP_CLARIFY_PORT)
+    private readonly sops: SopClarifyPort,
     // P4 get_tool_call_result：回读本会话已存的工具结果（按 sessionId 隔离）
     @InjectRepository(AgentToolCall)
     private readonly toolCalls: Repository<AgentToolCall>,

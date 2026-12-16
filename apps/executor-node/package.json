@@ -39,7 +39,7 @@
       "brace-expansion": "^2.1.7"
     },
     "follow-redirects": "^1.16.2",
-    "minimatch": "^11.0.4"
+    "minimatch": "^11.0.10"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

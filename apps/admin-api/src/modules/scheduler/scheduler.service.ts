@@ -1247,7 +1247,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     const lock = this.leaderLock;
     this.leaderLock = null;
     if (lock) {
-      lock.release().catch(() => undefined);
+      lock.release().catch((): undefined => undefined);
     }
     // INCIDENT-2026-10-28（P0-1）：**不再清空定时器**。
     //
@@ -1315,7 +1315,7 @@ export class SchedulerService implements OnModuleInit, OnModuleDestroy {
     this.leaderLock = null;
     this.isLeader = false;
     if (lock) {
-      lock.release().catch(() => undefined);
+      lock.release().catch((): undefined => undefined);
     }
   }
 

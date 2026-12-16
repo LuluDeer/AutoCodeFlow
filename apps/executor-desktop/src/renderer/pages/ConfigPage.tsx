@@ -712,6 +712,8 @@ export default function ConfigPage() {
     upToDate: (version: string) => ltForLocale(locale, 'cfgx.checkUpToDate', version),
     unsupportedInstall: t('cfg.gen.updateUnsupportedInstall'),
     unsupportedSentinel: 'UPDATER_UNSUPPORTED_INSTALL',
+    unsignedDarwin: t('cfg.gen.updateUnsignedDarwin'),
+    unsignedSentinel: 'UPDATER_UNSIGNED_DARWIN',
   };
   const {
     checking, checkMsg, checkUpdate,

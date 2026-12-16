@@ -43,7 +43,7 @@ test.afterAll(teardownR15Stack);
  *
  * 覆盖：真点击顶栏主题按钮切 dark（data-theme / color-scheme / localStorage
  * autoflow-theme / CSS token / computed color+background）、刷新后仍 dark；对 run 页、
- * 列表、详情（含 SVG 节点标题/副标题/状态/边标签）、抽屉、确认框、错误条做 WCAG AA
+ * 列表、详情（含 SVG 节点标题/副标题/状态/边标签）、抽屉、确认框、框内告警做 WCAG AA
  * 对比度实测与暗色 token 断言。反假绿开关把「详情暗色 token」断言改成恒真，
  * 随后 fail-closed 守卫强制转红并写 anti-false-green.json。
  */
@@ -80,7 +80,7 @@ test('R15-B 编排页暗色主题 + 对比度（真浏览器）', async ({ page,
 
     const drawer = page.getByTestId('orch-node-drawer');
     const dialog = page.getByTestId('orch-intervention-dialog');
-    const errBanner = page.getByTestId('orch-action-error');
+    const conflict = dialog.getByTestId('orch-intervention-error');
 
     mark('phase 12: switch to dark via real theme-toggle');
     noteClick(ev, 'click theme-toggle 直到 data-theme=dark');
@@ -212,8 +212,8 @@ test('R15-B 编排页暗色主题 + 对比度（真浏览器）', async ({ page,
       });
     await shotHelper(RUN_DIR, page, ev, 'r15-09-list-en-dark');
 
-    // ── 14. 暗色详情页 + 反假绿目标断言 + 抽屉/确认框/错误条对比度 ────────
-    mark('phase 14: dark detail + drawer + dialog + banner');
+    // ── 14. 暗色详情页 + 反假绿目标断言 + 抽屉/确认框/框内告警对比度 ────────
+    mark('phase 14: dark detail + drawer + dialog + inline conflict');
     ev.url = detailUrlFor(graphId, runId);
     noteClick(ev, 'goto 图详情（dark）', { url: ev.url });
     await page.goto(ev.url);
@@ -333,47 +333,60 @@ test('R15-B 编排页暗色主题 + 对比度（真浏览器）', async ({ page,
       });
     await shotHelper(RUN_DIR, page, ev, 'r15-12-dialog-en-dark');
 
-    // 暗色错误条：再触发一次 409（仍用旧 token）
+    // 暗色确认框内告警：用旧 token 触发真实 409，检查告警和可用操作的对比度。
     await page.getByTestId('orch-intervention-reason').fill(reasonText);
     await page.getByTestId('orch-intervention-token').fill(String(bToken + 777));
     const darkRetryPromise = waitPost(page, `/api/orchestration/nodes/${bNodeRunId}/retry`);
     await dialog.getByRole('button', { name: 'Confirm' }).click();
     const darkRetryResp = await darkRetryPromise;
     noteApi(ev, 'POST /api/orchestration/nodes/:nodeRunId/retry（dark stale token）', darkRetryResp);
-    await expect(errBanner).toBeVisible({ timeout: 10_000 });
-    const bannerDarkStyle = await errBanner.evaluate((el) => ({
+    const retryJson = await darkRetryResp.json();
+    const errorCode = retryJson?.errorCode ?? retryJson?.data?.errorCode;
+    record(ev, '[dark] 旧 token retry → 真 POST 409 RESOURCE_LEASE_FENCED',
+      darkRetryResp.status() === 409 && errorCode === 'RESOURCE_LEASE_FENCED', { status: darkRetryResp.status(), errorCode });
+    await expect(conflict).toBeVisible({ timeout: 10_000 });
+    await expect(conflict).toBeFocused();
+    await expect(page.getByTestId('orch-action-error')).toHaveCount(0);
+    await expect(dialog.getByTestId('orch-intervention-reason')).toHaveValue(reasonText);
+    await expect(dialog.getByTestId('orch-intervention-token')).toHaveValue(String(bToken + 777));
+    const conflictDarkStyle = await conflict.evaluate((el) => ({
       color: getComputedStyle(el).color,
       background: getComputedStyle(el).backgroundColor,
       border: getComputedStyle(el).borderColor,
+      borderWidth: getComputedStyle(el).borderWidth,
       text: (el.textContent ?? '').replace(/\s+/g, ' ').trim(),
     }));
-    const bannerDarkTargets = [
-      { name: 'banner text', selector: '[data-testid="orch-action-error"] .acf-orch-banner__text' },
-      { name: 'banner dismiss', selector: '[data-testid="orch-action-error"] .acf-btn:not(:disabled)' },
+    const conflictDarkTargets = [
+      { name: 'inline alert', selector: '[data-testid="orch-intervention-dialog"] [data-testid="orch-intervention-error"]' },
+      { name: 'conflict actions', selector: '[data-testid="orch-intervention-dialog"] .acf-orch-dialog__foot button:not(:disabled)' },
     ];
-    const bannerDarkAudit = await contrastAudit(page, bannerDarkTargets);
-    const bannerDarkFails = bannerDarkAudit.filter((r) => r.pass !== true);
-    record(ev, '[dark] 错误条使用暗色语义 token（danger-text/background/border）且对比度达 WCAG AA',
-      bannerDarkStyle.color === 'rgb(252, 165, 165)'
-        && bannerDarkStyle.background === 'rgba(248, 113, 113, 0.15)'
-        && bannerDarkStyle.border === 'rgba(248, 113, 113, 0.32)'
-        && bannerDarkAudit.length >= 2 && bannerDarkFails.length === 0, {
-        status: darkRetryResp.status(), bannerDarkStyle, count: bannerDarkAudit.length,
-        failures: bannerDarkFails, results: bannerDarkAudit,
+    const conflictDarkAudit = await contrastAudit(page, conflictDarkTargets);
+    const conflictDarkFails = conflictDarkAudit.filter((r) => r.pass !== true);
+    record(ev, '[dark] 框内告警使用暗色语义 token（danger-text/background/border），告警与 Back/Confirm 对比度达 WCAG AA',
+      conflictDarkStyle.color === 'rgb(252, 165, 165)'
+        && conflictDarkStyle.background === 'rgba(248, 113, 113, 0.15)'
+        && conflictDarkStyle.border === 'rgba(248, 113, 113, 0.32)' && conflictDarkStyle.borderWidth === '1px'
+        && conflictDarkStyle.text.includes('The resource lease is stale')
+        && conflictDarkAudit.some((r) => r.name === 'inline alert' && Number(r.ratio) >= 4.5)
+        && ['Back', 'Confirm'].every((text) => conflictDarkAudit.some((r) => r.name === 'conflict actions' && r.text === text))
+        && conflictDarkFails.length === 0, {
+        conflictDarkStyle, count: conflictDarkAudit.length, failures: conflictDarkFails, results: conflictDarkAudit,
       });
-    await shotHelper(RUN_DIR, page, ev, 'r15-13-banner-en-dark');
+    await shotHelper(RUN_DIR, page, ev, 'r15-13-conflict-en-dark');
 
-    // 暗色下关闭错误条与抽屉（键盘路径收尾）
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Enter');
-    await expect(errBanner).toHaveCount(0, { timeout: 10_000 });
+    // 从告警焦点直接 Esc，仅关确认框并还焦 Retry；第二次 Esc 才能关闭抽屉。
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+    await expect(drawer.getByTestId('orch-act-retry')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0, { timeout: 10_000 });
+    await expect(nodeLocator(page, nodeKeys[1])).toBeFocused();
 
     // ── 15. 收尾：gaps + 总结 ─────────────────────────────────────────────
     ev.gaps.push('真栈：独立随机库(真 PostgreSQL) + docker Redis + 真 admin-api dist + 当前 src 的 vite 生产构建(vite preview) + Playwright Chromium；无 page.route / 无 mock；端口为 OS 临时端口。');
     ev.gaps.push('非根 node_run 无建行 API：B 的 node_run 行直连真 PG 插入，其 claim/start/complete(failed) 走真 API；trace span 经直连真 PG 写入（后端无 span 写端点）。');
-    ev.gaps.push('仅 Chromium 1440x900 headless；本切片只覆盖编排列表/详情/run 页及其抽屉/确认框/错误条，不回归其它页面。');
+    const viewport = page.viewportSize();
+    ev.gaps.push(`仅 Chromium ${viewport ? `${viewport.width}x${viewport.height}` : ''} headless；本切片只覆盖编排列表/详情/run 页及其抽屉/确认框/框内告警，不回归其它页面。`);
     ev.gaps.push('aria-modal 的读屏软件真实拦截/浏览模式行为无法用 Playwright 自动验证（已用 role/name 计算 + aria-modal/aria-labelledby 属性 + 焦点圈闭实测替代）；读屏软件与 44px 触屏热区仍需人工真机复核。');
     ev.gaps.push('并行 agent 的未提交改动会进入本次 vite 构建产物；HEAD 与 git status 快照见 stack.json。');
   } catch (error) {

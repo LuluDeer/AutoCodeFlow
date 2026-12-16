@@ -533,6 +533,11 @@
       "reason": "P4-C 升级通知真 PG e2e 夹具：独立 schema（esc_notify_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方编排与通知行，不碰 public、不写生产表，断言只比通知载荷与去重口径"
     },
     {
+      "file": "apps/admin-api/test/orchestration-intervention-audit.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "编排干预审计 E2E 仅连接 *_test 库，显式设置独立 iv_audit_* schema 的 search_path，验证干预审计与只追加约束，结束时删除该 schema。"
+    },
+    {
       "file": "apps/admin-api/test/orchestration-join-cancel.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "P4-C join 取消真 PG e2e 夹具：独立 schema（join_cancel_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方编排、分支与租约行，断言取消后的终态收敛，不写生产表"

@@ -2540,9 +2540,12 @@ describe("R33-B1: index.ts 的每个工具族都注册在结构化错误包装�
   const { join } = await import("node:path");
   const src = readFileSync(join(__dirname, "..", "index.ts"), "utf8");
 
-  it("包装器由 withStructuredToolErrors(server) 得到，且注册用的是它", () => {
+  it("结构化错误包装器由 withStructuredToolErrors(server) 得到，访问闸再包一层后注册", () => {
+    // PKG-03（S4-4）：装配链 = 裸 server → 结构化错误包装 → 破坏性访问闸 → registering。
+    // 两层 Proxy 都必须在链上；register*Tools 一律拿 registering（下方第二条断言守）。
+    expect(src).toMatch(/withStructuredToolErrors\(server\)/);
     expect(src).toMatch(
-      /const\s+registering\s*=\s*withStructuredToolErrors\(server\)/,
+      /const\s+registering\s*=\s*withAccessGuard\(\s*wrappedErrors\s*,/,
     );
   });
 

@@ -27,7 +27,7 @@ import { CreateOrchestrationTraceSpan1790000000246 } from "../../../../migration
 import { HttpExceptionFilter } from "../../../../common/filters/http-exception.filter";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../../common/guards/roles.guard";
-import { EmployeeBudgetService } from "../../../employee/budget/employee-budget.service";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../../__tests__/employee-port.providers";
 import { EmployeeLeaseService } from "../../../employee/lease/employee-lease.service";
 import { OrchestrationInterventionController } from "../../orchestration-intervention.controller";
 import { ORCH_BRAIN_DECISION_PORT } from "../dto/join.dto";
@@ -382,8 +382,7 @@ beforeAll(async () => {
     providers: [
       OrchestrationJoinService,
       OrchestrationInterventionService,
-      EmployeeBudgetService,
-      EmployeeLeaseService,
+      ...ORCH_EMPLOYEE_PROVIDERS,
       { provide: ORCH_BRAIN_DECISION_PORT, useValue: { decide: brainDecide } },
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
@@ -468,6 +467,28 @@ describeWithPg("P4-B fork/join + 干预（真实 PG · 243-246）", () => {
       "grant",
       "policy",
     ]);
+  });
+
+  it("已收束的 run 拒绝 fork，零子行、零工作项增量、零预留", async () => {
+    const s = await seed({ state: "succeeded" });
+    await query(
+      `UPDATE "orchestration_run" SET "state" = 'succeeded', "finished_at" = now() WHERE "id" = $1`,
+      [s.runId],
+    );
+    const res = await post(`/nodes/${s.parentId}/fork`, forkBody(s));
+    expect(res.status).toBe(409);
+    expect(res.body.errorCode).toBe("ORCH_NODE_NOT_RUNNABLE");
+    expect(
+      await count("orchestration_node_run", `WHERE "run_id" = '${s.runId}'`),
+    ).toBe(1);
+    expect(
+      await count("work_item", `WHERE "business_object_id" = '${s.boId}'`),
+    ).toBe(1);
+    const [budget] = await query<{ reserved: string }>(
+      `SELECT "reserved"::text FROM "budget_allocation" WHERE "id" = $1`,
+      [s.allocationId],
+    );
+    expect(budget.reserved).toBe("0.0000");
   });
 
   it("fork 预算不足：整批回滚零子行、预留归零，失败 fork span 留痕", async () => {
@@ -585,6 +606,30 @@ describeWithPg("P4-B fork/join + 干预（真实 PG · 243-246）", () => {
       [s.allocationId],
     );
     expect(budgets[0].reserved).toBe("0.0000");
+  });
+
+  it("any：父节点已完成时短路取消最后的分支，run 成功且只收束一次", async () => {
+    const s = await seed({
+      policy: "any",
+      state: "succeeded",
+      childStates: ["succeeded", "running"],
+    });
+    const body = { result: {}, idempotencyKey: `any-last-${s.parentId}` };
+    const route = `/nodes/${s.parentId}/report-result`;
+    const res = await post(route, body).expect(200);
+    expect(res.body.cancelledNodeRunIds).toEqual([s.childIds[1]]);
+    expect((await post(route, body).expect(200)).body.idempotent).toBe(true);
+    const [run] = await query(
+      `SELECT "state", "finished_at" FROM "orchestration_run" WHERE "id" = $1`,
+      [s.runId],
+    );
+    expect(run).toEqual({ state: "succeeded", finished_at: expect.any(Date) });
+    expect(
+      await count(
+        "orchestration_trace_span",
+        `WHERE "run_id" = '${s.runId}' AND "kind" = 'graph.end'`,
+      ),
+    ).toBe(1);
   });
 
   it("brain：缺裁决 409；needs_human 不自动 applied，只写 decision 引用", async () => {

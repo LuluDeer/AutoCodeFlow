@@ -71,17 +71,17 @@ export class MetricsSnapshotCacheService {
   private async compute(): Promise<DashboardSnapshot> {
     const errors: string[] = [];
     const [summary, executors, scheduler] = await Promise.all([
-      this.metrics.getSummary().catch((err: unknown) => {
+      this.metrics.getSummary().catch((err: unknown): null => {
         errors.push("summary");
         this.logFailure("summary", err);
         return null;
       }),
-      this.metrics.getExecutorStats().catch((err: unknown) => {
+      this.metrics.getExecutorStats().catch((err: unknown): null => {
         errors.push("executors");
         this.logFailure("executors", err);
         return null;
       }),
-      this.metrics.getSchedulerMetrics().catch((err: unknown) => {
+      this.metrics.getSchedulerMetrics().catch((err: unknown): null => {
         errors.push("scheduler");
         this.logFailure("scheduler", err);
         return null;

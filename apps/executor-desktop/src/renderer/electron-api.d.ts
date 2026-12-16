@@ -416,6 +416,8 @@ export interface ElectronApiBridge {
 
   // ── 更新 ──
   checkForUpdate: () => Promise<any>;
+  /** EXEC-03：只读快照——当前安装形态是否支持应用内自更新；旧版主进程无此通道时缺失。 */
+  getUpdateSupport?: () => Promise<{ ok: boolean; error?: string; development?: boolean } | null>;
   downloadUpdate: () => Promise<any>;
   cancelUpdateDownload: () => Promise<any>;
   installUpdate: () => Promise<any>;

@@ -51,9 +51,10 @@
       "glob": "14.0.6"
     },
     "test-exclude": {
-      "glob": "^10.5.0"
+      "glob": "^10.5.0",
+      "brace-expansion": "^2.1.7"
     },
     "esbuild": "^0.28.2",
-    "minimatch": "^11.0.4"
+    "minimatch": "^11.0.10"
   }
 }

@@ -198,7 +198,7 @@ async function runBootstrapMigrations(): Promise<void> {
   try {
     await runMigrationsWithAdvisoryLock(bootstrapDs);
   } finally {
-    await bootstrapDs.destroy().catch(() => undefined);
+    await bootstrapDs.destroy().catch((): undefined => undefined);
   }
 }
 

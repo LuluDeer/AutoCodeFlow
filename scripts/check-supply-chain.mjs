@@ -47,7 +47,11 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expectExit, makeFixtureRepo, reportCases, runGuard } from './lib/guard-selftest.mjs';
+import { printCoverageBanner } from './lib/agent-coverage.mjs';
 import { isMainEntry } from './lib/script-entry.mjs';
+
+// 覆盖计数：用例注册助手 `subprocess` 的调用点数（case ⑩ 走直接 push，不计入）。
+printCoverageBanner(import.meta.url, 'subprocess');
 
 const SELF = fileURLToPath(import.meta.url);
 const HERE = path.dirname(SELF);

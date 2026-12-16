@@ -1,9 +1,11 @@
 /** P4-C DAG：节点按 kind 着色/标签、边显示分支键与条件、键盘可达、无写操作。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import i18n from '../../../i18n';
+import { formatDateTime } from '../../../utils/timeFormat';
 import { orchestrationApi } from '../api';
 import OrchestrationGraphDetailPage from '../OrchestrationGraphDetailPage';
-import { graph, renderAt, resetApiMock, T } from './helpers';
+import { graph, nodeRun, renderAt, resetApiMock, run, runRow, T } from './helpers';
 
 vi.mock('../api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api')>();
@@ -24,8 +26,9 @@ vi.mock('../api', async (importOriginal) => {
 });
 
 beforeEach(resetApiMock);
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await i18n.changeLanguage('zh');
   vi.clearAllMocks();
 });
 
@@ -54,6 +57,36 @@ describe('P4-C 图详情 DAG 视图', () => {
     expect(screen.getByTestId('orch-edge-label').textContent).toContain('approved');
     expect(screen.getByTestId('orch-edge-label').textContent).toContain('verdict=allow');
     expect(orchestrationApi.createGraph).not.toHaveBeenCalled();
+  });
+
+  it('DAG 的可见状态和读屏描述、抽屉的检查点与 SLA 随界面语言切换', async () => {
+    const queued = nodeRun('queued');
+    vi.mocked(orchestrationApi.getGraph).mockResolvedValue({
+      ...graph,
+      nodes: graph.nodes?.map((node) => ({ ...node, slaMs: 62_000 })),
+    });
+    vi.mocked(orchestrationApi.listRuns).mockResolvedValue({ data: [runRow], total: 1, page: 1, pageSize: 50 });
+    vi.mocked(orchestrationApi.getRun).mockResolvedValue({ ...run, nodeRuns: [queued] });
+    renderDetail();
+
+    const dag = await screen.findByTestId('orch-dag');
+    const employee = await within(dag).findByRole('button', { name: /employee-a/, description: '已入队' });
+    expect(employee.textContent).toContain('已入队');
+    expect(employee.textContent).not.toContain('queued');
+    expect(within(dag).getByRole('button', { name: /approval-1/ }).hasAttribute('aria-describedby')).toBe(false);
+    fireEvent.click(employee);
+    const drawer = await screen.findByTestId('orch-node-drawer');
+    expect(drawer.textContent).toContain('检查点 2');
+    expect(within(drawer).getByText('SLA 时限').nextElementSibling?.textContent).toBe('1分2秒');
+    expect(drawer.textContent).toContain(`SLA 到期 ${formatDateTime(queued.slaAt)}`);
+    expect(drawer.textContent).not.toContain(queued.slaAt);
+    expect(screen.queryByTestId('orch-escalation-age')).toBeNull();
+
+    await act(async () => { await i18n.changeLanguage('en'); });
+    expect(employee.textContent).toContain('Queued');
+    expect(drawer.textContent).toContain('Checkpoint 2');
+    expect(within(drawer).getByText('SLA duration').nextElementSibling?.textContent).toBe('1m 2s');
+    expect(drawer.textContent).toContain(`SLA due ${formatDateTime(queued.slaAt)}`);
   });
 
   it('键盘 Enter 聚焦节点 → 打开只读详情抽屉；Escape 关闭', async () => {

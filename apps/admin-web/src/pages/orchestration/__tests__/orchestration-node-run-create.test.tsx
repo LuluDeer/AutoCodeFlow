@@ -88,6 +88,44 @@ async function openCreateFromDrawer(): Promise<{ drawer: HTMLElement; trigger: H
 }
 
 describe('node_run 建行入口：可见性与预填', () => {
+  it.each(['succeeded', 'failed', 'cancelled'])('run 已 %s 时图详情的面板和抽屉都隐藏建行入口', async (state) => {
+    vi.mocked(orchestrationApi.getRun).mockResolvedValue({ ...run, state, nodeRuns: [nodeRun(state)] });
+    const drawer = await openDrawer();
+    await within(drawer).findByTestId('orch-node-run-state');
+    expect(screen.getByTestId('orch-run-actions').getAttribute('data-run-state')).toBe(state);
+    expect(screen.queryByTestId('orch-run-node-create-open')).toBeNull();
+    expect(within(drawer).queryByTestId('orch-node-run-create-open')).toBeNull();
+    const actions = within(drawer).queryAllByTestId(/^orch-act-/);
+    expect(actions.map((button) => button.dataset.testid)).toEqual(state === 'failed' ? ['orch-act-retry'] : []);
+  });
+
+  it.each(['succeeded', 'cancelled'])('run 已 %s 时其中的失败分支只读', async (state) => {
+    const sibling: NodeRun = { ...nodeRun(state, T.nr2), nodeId: T.nr2, joinPolicy: 'any' };
+    vi.mocked(orchestrationApi.getRun).mockResolvedValue({
+      ...run,
+      state,
+      nodeRuns: [nodeRun('failed'), sibling],
+    });
+    const drawer = await openDrawer();
+    expect((await within(drawer).findByTestId('orch-node-run-state')).textContent).toBe('失败');
+    expect(within(drawer).queryAllByTestId(/^orch-act-/)).toHaveLength(0);
+    expect(within(drawer).getByTestId('orch-intervention-readonly')).toBeTruthy();
+  });
+
+  it.each(['created', 'running', 'paused', 'blocked'])('run 为 %s 时保留建行入口', async (state) => {
+    vi.mocked(orchestrationApi.getRun).mockResolvedValue({ ...run, state });
+    const drawer = await openDrawer();
+    expect(await within(drawer).findByTestId('orch-node-run-create-open')).toBeTruthy();
+    expect(screen.getByTestId('orch-run-node-create-open')).toBeTruthy();
+  });
+
+  it('深链打开已完成的 run 时隐藏建行入口', async () => {
+    vi.mocked(orchestrationApi.getRun).mockResolvedValue({ ...run, state: 'succeeded', nodeRuns: [nodeRun('succeeded')] });
+    renderAt(`/orchestration-runs/${T.r1}`, '/orchestration-runs/:id', <OrchestrationRunPage />);
+    await screen.findByTestId('orch-run-nodes');
+    expect(screen.queryByTestId('orch-run-node-create-open')).toBeNull();
+  });
+
   it('图详情页的运行面板与节点抽屉都显示入口；抽屉打开时预填当前 nodeKey 与默认值', async () => {
     renderAt(
       `/orchestration-graphs/${T.g1}`,

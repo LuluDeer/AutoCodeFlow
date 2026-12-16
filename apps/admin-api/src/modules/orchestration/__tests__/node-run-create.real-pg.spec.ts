@@ -38,12 +38,13 @@ import { CreateOrchestrationTraceSpan1790000000246 } from "../../../migrations/1
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../common/guards/roles.guard";
 import { HttpExceptionFilter } from "../../../common/filters/http-exception.filter";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import { ORCH_LEASE_PROVIDERS } from "./employee-port.providers";
 import { AgentCheckpointService } from "../checkpoint/agent-checkpoint.service";
 import { OrchestrationGraphController } from "../orchestration-graph.controller";
 import { OrchestrationRunController } from "../orchestration-run.controller";
 import { OrchestrationNodeRunController } from "../orchestration-node-run.controller";
 import { OrchestrationService } from "../orchestration.service";
+import { writeGraphEndIfComplete } from "../trace-writer.util";
 import { NodeRuntimeService } from "../dispatch/node-runtime.service";
 import { OrchestrationGraph } from "../entities/orchestration-graph.entity";
 import { OrchestrationNode } from "../entities/orchestration-node.entity";
@@ -393,7 +394,7 @@ beforeAll(async () => {
     providers: [
       OrchestrationService,
       NodeRuntimeService,
-      EmployeeLeaseService,
+      ...ORCH_LEASE_PROVIDERS,
       { provide: AgentCheckpointService, useValue: fakeCheckpoint },
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
@@ -601,6 +602,46 @@ describeWithPg(
         expect(res.status).toBe(409);
         expect(res.body.errorCode).toBe("ORCH_NODE_NOT_RUNNABLE");
         expect(await countRows("orchestration_node_run")).toBe(before);
+      }
+    });
+
+    it("收束事务先锁住 run：并发建行等提交后重验，不能留下孤儿节点", async () => {
+      const fx = await createRunFixture("closing");
+      await qr.startTransaction();
+      try {
+        await qr.query(
+          `UPDATE "orchestration_node_run" SET "state" = 'succeeded', "finished_at" = now()
+            WHERE "run_id" = $1::uuid`,
+          [fx.runId],
+        );
+        expect(await writeGraphEndIfComplete(qr.manager, fx)).toBe(true);
+        const [{ pid }] = await qr.query("SELECT pg_backend_pid() AS pid");
+        let done = false;
+        const pending = postNodeRun(fx.runId, { nodeKey: "branch" }).then(
+          (res) => {
+            done = true;
+            return res;
+          },
+        );
+        // 等待真实锁冲突或旧实现的请求先完成，避免靠固定延时判断先后。
+        const deadline = Date.now() + 3000;
+        let waiting = false;
+        while (!done && !waiting && Date.now() < deadline) {
+          const rows = await exec(
+            `SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`,
+            [pid],
+          );
+          waiting = rows.length > 0;
+          if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        await qr.commitTransaction();
+        const res = await pending;
+        expect(res.status).toBe(409);
+        expect(res.body.errorCode).toBe("ORCH_NODE_NOT_RUNNABLE");
+        expect(waiting).toBe(true);
+        expect(await nodeRunRows(fx.runId)).toHaveLength(1);
+      } finally {
+        if (qr.isTransactionActive) await qr.rollbackTransaction();
       }
     });
 

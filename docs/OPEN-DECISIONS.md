@@ -1,6 +1,6 @@
 # 待决策清单（OPEN DECISIONS）
 
-> **受众**：需要拍板的产品/技术负责人 · **状态**：内部 · **最后核对**：2026-11-21
+> **受众**：需要拍板的产品/技术负责人 · **状态**：内部 · **最后核对**：2026-12-16（校验：本行日期不得早于文内任一 YYYY-MM-DD 日期）
 > 本文件只放**需要人拍板**的事，不放已完成的工作（那些在 `PLAN-CLAIMS.md` 的按轮记录里）。
 > 每条都带**证据出处**与**两个选项的代价** —— 目的是让决策可以在 5 分钟内做完，而不需要重读整本板子。
 >
@@ -130,7 +130,7 @@
 - **D3** · **本轮不做（无夹具不改）** —— `process.exit(0)` → `process.exitCode`：理由：R202 已实测**不截断**（8 MB 单次 `console.log` 后立即 `exit(0)`，重定向与真实管道字节数完全一致），错误出口本来就走 `writeStderrSyncLine` 的同步写；唯一未测形态是「多写交错 + 中途 exit」，**在没有复现夹具之前改动属无据改动**，且统一成 `exitCode` 有「该立刻退出却挂住」的风险。要动先造夹具。
 - **D8**：Agent 的**审批闭环**要不要做？—— **已闭环，整条移入「已结案」**（2026-10-31 事实核查：原「现状」与代码相反）。见本文末「已结案」第一条。
 - **D4** · **已定（2026-11-19，R278）：不加第 7 类（棘轮只减不增）** —— `UNCLASSIFIED_BASELINE` 的设计意图是「这些码不归类比归错类更诚实」（该文件注释逐字），加第 7 类等于把「诚实的不归」降级成一个笼统的域，而真正需要的是**逐码**改提示；域级提示会让全部未分类码退化成同一句，比现在更差。**同时修正文档数字：73 → 实测 76。**〔2026-10-31 事实核查：原写「66 个」，后实测 `packages/acf-cli/src/__tests__/error-code-coverage.test.ts` 的 `UNCLASSIFIED_BASELINE` 为 73 条；**2026-11-19 R278 复测为 76 条**——该集合是只减不增棘轮，数字会随清偿变化，引用时跑 `node -e` 数它而不是抄本行。核对命令：`node -e 'const s=require("fs").readFileSync("packages/acf-cli/src/__tests__/error-code-coverage.test.ts","utf8");const a=s.indexOf("const UNCLASSIFIED_BASELINE = new Set<string>([");const b=s.indexOf("]);",a);console.log([...s.slice(a,b).matchAll(/^\s*.([A-Z][A-Z0-9_]*).,?\s*$/gm)].length)'` → 2026-11-19 实测 **76**〕
-- **D7** · **本轮不做（不改双层分桶）** —— 执行结果回调面的限流桶要不要改**双层**（per-executor 60/min + per-IP 硬顶）？理由：per-IP **名额表**已经把「换头即换桶」这个真放大器封住了（`executor-aware-throttler.guard.ts` 的 `claimMachineAddressSlot`，提交 `b683ae3a`），剩下的只是「12000/min 这个数字是否合适」——那是**测量问题**（真机压测，需真实 execution token/UUID），用改分桶语义 + 全机器面回归去回答一个测量问题，成本方向错了。压测未跑，如实标注。（2026-10-27 审计轮 #7 安全轴新增）
+- **D7** · **本轮不做（不改双层分桶）** · **【推算值 · 待压测定值】** —— 执行结果回调面的限流桶要不要改**双层**（per-executor 60/min + per-IP 硬顶）？理由：per-IP **名额表**已经把「换头即换桶」这个真放大器封住了（`executor-aware-throttler.guard.ts` 的 `claimMachineAddressSlot`，提交 `b683ae3a`），剩下的只是「12000/min 这个数字是否合适」——那是**测量问题**（真机压测，需真实 execution token/UUID），用改分桶语义 + 全机器面回归去回答一个测量问题，成本方向错了。压测未跑，如实标注。（2026-10-27 审计轮 #7 安全轴新增；2026-12-16 复核：12000/min 仍是推算值，未做真机压测定值）
   - **现状**：`ExecutorAwareThrottlerGuard.getTracker` 对执行器机器面路由返回 `executor:{x-executor-address}`（`apps/admin-api/src/common/guards/executor-aware-throttler.guard.ts:136-139`）。该头**客户端可设**，而回调路径是**全仓唯一的 55MB 预认证 body 解析**（`main.ts:208-216`，token 在 handler 才校验）⇒ 每次换一个头值就得到一个全新的 60/min 桶，聚合速率无上限（未认证 DoS 放大面）。`@nestjs/throttler` 6 的 `getTracker` 单返回值语义下无法同时计两个桶。
   - **〔2026-10-31 事实核查：上面这段「现状」已过期，留档是因为它记录了问题是什么〕** 桶键已不再由客户端头无限扩展：`executor-aware-throttler.guard.ts:240-252` 引入 per-IP **名额表**——`claimMachineAddressSlot(ipKey, address)` 命中才用 `executor:{address}` 桶，头缺失/形态非法/**该 IP 名额已满**一律回落到 IP 键（有界）。提交 `b683ae3a`（2026-10-30，`fix(guards): 机器面限流桶键不再由客户端头无限扩展 + 唤醒表回收补回归`）。因此本条的**残留**只有「12000/min 是推算值，需一次真机压测确认」。
   - **为什么没直接改**：需要先定 per-IP 硬顶的数值口径——定低了会误杀「大量执行器共享一个 NAT 出口」的既有场景（B-2 当年要修的正是它），定高了缓解有限。属**产品/容量拍板**，不是纯技术选择。
@@ -144,8 +144,13 @@
     也不需要全机器面回归；代价是**每副本独立计数**（总量 = 副本数 × 限额）。
     **③ 被否决**：body-parser 已按声明 `Content-Length` 判上限；执行器回调走 axios /
     `json=` 均带该头，所以 411/413 预检只能挡住扫描器，压不住并发 —— 真正的放大器
-    是并发数。**剩余待定**：12000/min 是推算值（100 台 × 60/min 留 2 倍余量），
+    是并发数。**剩余待定（推算值 · 待压测定值）**：12000/min 是推算值（100 台 × 60/min
+    留 2 倍余量；默认值见 `configuration.ts:284` 的 `CALLBACK_IP_CEILING_PER_MINUTE`），
     需一次真机压测确认；若目标拓扑含 >200 台共享出口，应先调该 env 再部署。
+    **复跑命令**：回调混合负载档 `npm run test:qa05-callback-tier`（真实 RUNNING 执行池 +
+    100 条/请求批量回调，断言 ≥10k 条/分钟）；通用 RPM 压测 `node scripts/load-test.mjs
+    --max-rpm <N> --write-rpm <N> --callback-rate <N>`（口径见 `scripts/load-test.README.md`）。
+    压测定值前，12000/min 不得作为已验证容量数字对外引用。
 - **D7-2**：`acf executor online` 要不要补？—— （2026-10-27 审计轮 #7 **更正 A3 的定性与结论**）
   - **A3 的原判断**：「CLI 没有 `executor online` 逆操作，运维只能等心跳」被列为真实缺口。
   - **实测更正**：心跳与注册都会**无条件**把该行置回 `ONLINE` 并清 `offlineReason`（`apps/admin-api/src/modules/executor/executor.service.ts:2694-2701`，注释「遗留 P1-24：恢复在线即清除离线原因」）⇒ `POST /executors/:id/set-offline` 是**自愈的**，最迟一个心跳周期（默认 30s）后恢复。

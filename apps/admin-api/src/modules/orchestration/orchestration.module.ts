@@ -38,6 +38,12 @@ import { OrchestrationBudgetReclaimSweepService } from "./sweep/orchestration-bu
 import { OrchestrationDispatchController } from "./sweep/orchestration-dispatch.controller";
 import { OrchestrationSweepController } from "./sweep/orchestration-sweep.controller";
 import { ORCH_NODE_TRANSPORT } from "./dispatch/orchestration-dispatch.port";
+import {
+  ORCH_BUDGET_PORT,
+  ORCH_LEASE_PORT,
+} from "./dispatch/employee-lease-budget.port";
+import { EmployeeLeaseService } from "../employee/lease/employee-lease.service";
+import { EmployeeBudgetService } from "../employee/budget/employee-budget.service";
 import { AgentNodeCompletionService } from "./transport/agent-node-completion.service";
 import { HumanApprovalTransportAdapter } from "./transport/human-approval-transport.adapter";
 import { MergeDecisionTransportAdapter } from "./transport/merge-decision-transport.adapter";
@@ -112,6 +118,17 @@ import { WaitEventTransportAdapter } from "./transport/wait-event-transport.adap
     {
       provide: ORCH_BRAIN_DECISION_PORT,
       useExisting: OrchestrationBrainDecisionAdapter,
+    },
+    // ARCH-01：租约 / 预算端口。实现由 employee 域既有 service 提供（两个子模块
+    // 均为 @Global 并导出 service），编排侧只依赖 `ORCH_LEASE_PORT` /
+    // `ORCH_BUDGET_PORT` 端口，被调方零改动。
+    {
+      provide: ORCH_LEASE_PORT,
+      useExisting: EmployeeLeaseService,
+    },
+    {
+      provide: ORCH_BUDGET_PORT,
+      useExisting: EmployeeBudgetService,
     },
     // P4-D：agent 节点真传输（端口实现 + 完成回写 + 对账 reconciler）。
     AgentNodeCompletionService,

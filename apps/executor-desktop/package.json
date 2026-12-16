@@ -68,7 +68,7 @@
   "overrides": {
     "http-cache-semantics": "4.3.0",
     "argparse": "2.0.1",
-    "fast-uri": "^3.1.8",
+    "fast-uri": "^3.1.9",
     "undici": "^7.29.1",
     "app-builder-lib": {
       "js-yaml": "^4.3.2"
@@ -82,7 +82,7 @@
     "electron-updater": {
       "js-yaml": "^4.3.2"
     },
-    "minimatch": "^11.0.4",
+    "minimatch": "^11.0.10",
     "tar": "8.1.2"
   },
   "homepage": "https://github.com/LuluDeer/AutoCodeFlow",

@@ -681,7 +681,9 @@ export class AgentEventStreamService implements OnModuleDestroy {
       }
       // status 必须取重放之后的最新快照：重放前的 session 可能仍是 running，
       // 而 REST/终态写入已在重放期间完成，旧快照会盖掉真实终态。
-      const fresh = await this.sessions.findById(sessionId).catch(() => null);
+      const fresh = await this.sessions
+        .findById(sessionId)
+        .catch((): null => null);
       latestStatus = fresh?.status ?? session.status;
       sendEvent("synced", {
         sessionId,

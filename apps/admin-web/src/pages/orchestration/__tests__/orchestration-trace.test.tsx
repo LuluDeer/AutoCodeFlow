@@ -1,10 +1,10 @@
 /** P4-C trace/run 面板：只读时间线、运行实例、三态与 403（局部错误不影响 DAG）。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { orchestrationApi } from '../api';
 import OrchestrationGraphDetailPage from '../OrchestrationGraphDetailPage';
 import OrchestrationRunPage from '../OrchestrationRunPage';
-import { httpError, renderAt, resetApiMock, runRow, T } from './helpers';
+import { httpError, nodeRun, renderAt, resetApiMock, run, runRow, span, T } from './helpers';
 
 vi.mock('../api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api')>();
@@ -95,6 +95,53 @@ describe('P4-C 运行实例与 trace（只读）', () => {
     expect(screen.queryByTestId('orch-detail-error')).toBeNull();
   });
 
+  it('切换 run 后旧请求即使迟到也不覆盖当前详情、时间线和节点抽屉', async () => {
+    const secondId = '88888888-8888-4888-8888-888888888888';
+    const rows = [runRow, { ...runRow, id: secondId, traceId: 'trace-2' }];
+    vi.mocked(orchestrationApi.listRuns).mockResolvedValue({ data: rows, total: 2, page: 1, pageSize: 50 });
+    let finishFirst!: (value: typeof run) => void;
+    vi.mocked(orchestrationApi.getRun)
+      .mockReturnValueOnce(new Promise((resolve) => { finishFirst = resolve; }))
+      .mockResolvedValue({ ...run, id: secondId, nodeRuns: [{ ...nodeRun('escalated', T.nr2), runId: secondId }] });
+    vi.mocked(orchestrationApi.getTrace)
+      .mockResolvedValueOnce([span])
+      .mockResolvedValue([{ ...span, runId: secondId, spanId: 'span-2' }]);
+    renderDetail();
+    const items = await screen.findAllByTestId('orch-run-item');
+    await waitFor(() => expect(orchestrationApi.getRun).toHaveBeenCalledTimes(1));
+    fireEvent.click(items[1]);
+    const row = await screen.findByTestId('orch-run-node');
+    expect(row.dataset.nodeRunId).toBe(T.nr2);
+    expect(vi.mocked(orchestrationApi.getRun).mock.calls[0][1]?.aborted).toBe(true);
+    fireEvent.click(screen.getAllByTestId('orch-node')[0]);
+    const drawer = await screen.findByTestId('orch-node-drawer');
+    await act(async () => finishFirst(run));
+    expect(screen.getByTestId('orch-run-node').dataset.nodeRunId).toBe(T.nr2);
+    expect(screen.getByTestId('orch-trace-span').textContent).toContain('span-2');
+    expect(within(drawer).getByTestId('orch-act-takeover')).toBeTruthy();
+    expect(orchestrationApi.getRun).toHaveBeenCalledTimes(2);
+    expect(orchestrationApi.getTrace).toHaveBeenCalledTimes(2);
+    expect(orchestrationApi.getGraph).toHaveBeenCalledTimes(1);
+    expect(orchestrationApi.listRuns).toHaveBeenCalledTimes(1);
+  });
+
+  it('图详情深链拿到别的图的 run：不展示 trace 或写入口，也不拿未验证的 runId 建行', async () => {
+    vi.mocked(orchestrationApi.getRun).mockResolvedValue({ ...run, graphId: T.g2 });
+    renderAt(
+      `/orchestration-graphs/${T.g1}?runId=${T.r1}&nodeRunId=${T.nr1}`,
+      '/orchestration-graphs/:id',
+      <OrchestrationGraphDetailPage />,
+    );
+    await screen.findByText('Trace 时间线加载失败');
+    expect(screen.queryByTestId('orch-run-actions')).toBeNull();
+    expect(screen.queryByTestId('orch-trace-span')).toBeNull();
+    fireEvent.click(screen.getAllByTestId('orch-node')[0]);
+    const drawer = await screen.findByTestId('orch-node-drawer');
+    expect(within(drawer).queryByTestId('orch-intervention-actions')).toBeNull();
+    expect(within(drawer).queryByTestId('orch-node-run-create-open')).toBeNull();
+    expect(orchestrationApi.getRun).toHaveBeenCalledTimes(1);
+  });
+
   it('run 深链 ?nodeRunId 高亮对应 node_run，且无接管写调用', async () => {
     renderAt(
       `/orchestration-runs/${T.r1}?nodeRunId=${T.nr1}`,
@@ -104,7 +151,7 @@ describe('P4-C 运行实例与 trace（只读）', () => {
     await waitFor(() => expect(screen.getByTestId('orch-run-node')).toBeTruthy());
     expect(screen.getByTestId('orch-run-node').getAttribute('data-highlighted')).toBe('true');
     expect(screen.getByTestId('orch-trace-span')).toBeTruthy();
-    expect(orchestrationApi.getRun).toHaveBeenCalledWith(T.r1);
+    expect(orchestrationApi.getRun).toHaveBeenCalledWith(T.r1, expect.any(AbortSignal));
     expect(orchestrationApi.createGraph).not.toHaveBeenCalled();
   });
 

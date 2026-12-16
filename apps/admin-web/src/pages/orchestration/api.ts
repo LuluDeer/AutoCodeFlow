@@ -11,8 +11,9 @@
 import { client } from '../../api/client';
 import i18n from '../../i18n';
 import type { components } from '../../types/generated/api-types';
-import type { InterventionAction, InterventionPayload, NodeAction } from './intervention';
+import type { InterventionPayload, NodeAction, NodeInterventionPayload } from './intervention';
 import type { GateApprovalPayload, GateEventPayload } from './gates';
+import { httpStatus } from './view';
 
 type Schemas = components['schemas'];
 
@@ -47,43 +48,14 @@ export interface ListParams {
   graphId?: string;
 }
 
-/**
- * 升级待处置列表的一行（P4-E）。
- *
- * 刻意**不从生成契约派生**：`types/generated/api-types` 由 `npm run swagger:export`
- * 落盘，本切片不允许重跑那条管道（会顺带改写其它切片的产物）。这里手写字段，
- * 由后端 e2e 的 DTO 契约与本地组件测试共同钉住；等 lead 统一重生成后可以改回
- * `Schemas['EscalationPendingItemDto']`。
- */
-export interface EscalationPendingItem {
-  nodeRunId: string;
-  runId: string;
-  nodeId: string;
-  state: string;
-  attempt: number;
-  dedupeKey: string;
-  nodeKey: string | null;
-  nodeType: string | null;
-  runState: string;
-  traceId: string | null;
-  assignedEmployeeId: string | null;
-  ownerUserId: number | null;
-  slaAt: string | null;
-  breachedAt: string | null;
-  escalatedForMs: number | null;
-  availableActions: InterventionAction[];
-}
-
-export type EscalationPendingPage = PageResult<EscalationPendingItem>;
+/** nextCursor 缺省为页码模式，null 为游标模式的末页。 */
+export type EscalationPendingPage = Schemas['EscalationPendingPageDto'];
+export type EscalationPendingItem = EscalationPendingPage['data'][number];
 
 /**
  * 闸门处置的两个响应体（P4-D）。
  *
- * 与上面的 `EscalationPendingItem` 同一理由：本切片不重跑 `swagger:export`
- * 生成链（那需要全仓配合），所以先手写最小字段集，由后端控制器返回值
- * （`GateApprovalDecideResult` / `WaitEventDeliverResult`）与组件测试共同钉住。
- * 等 lead 统一重生成后，这两处可以改回
- * `Schemas['GateApprovalDecideResult']` / `Schemas['WaitEventDeliverResult']` 派生。
+ * 最小字段集由后端控制器返回值和组件测试共同验证。
  */
 export interface GateApprovalDecideResult {
   action: 'succeeded' | 'failed' | 'idempotent_terminal';
@@ -118,7 +90,8 @@ function asPage<T>(raw: unknown): PageResult<T> {
     !Array.isArray(raw['data']) ||
     typeof raw['total'] !== 'number' ||
     typeof raw['page'] !== 'number' ||
-    typeof raw['pageSize'] !== 'number'
+    typeof raw['pageSize'] !== 'number' ||
+    (raw['nextCursor'] != null && typeof raw['nextCursor'] !== 'string')
   ) {
     throw new Error(i18n.t('orch.error.badShape'));
   }
@@ -126,7 +99,8 @@ function asPage<T>(raw: unknown): PageResult<T> {
 }
 
 /** 状态判据与错误文案同属纯视图判据，统一收在 view.ts（无 client 静态依赖）。 */
-export { httpStatus, isForbidden, isNotFound } from './view';
+export { httpStatus };
+export { isForbidden, isNotFound } from './view';
 
 async function fetchPage<T>(
   url: string,
@@ -187,12 +161,13 @@ export const orchestrationApi = {
    */
   disposeEscalation: (
     nodeRunId: string,
-    action: InterventionAction,
-    payload: InterventionPayload,
+    action: Schemas['EscalationDispositionBodyDto']['action'],
+    payload: NodeInterventionPayload,
   ): Promise<unknown> =>
     client.post(
       `/orchestration/nodes/${encodeURIComponent(nodeRunId)}/escalation-disposition`,
       { ...payload, action },
+      { skipGlobalToast: true },
     ),
   /**
    * 待处置列表（只读）：escalated 节点 + 计数 + 已升级时长，可按 run 过滤。
@@ -200,17 +175,33 @@ export const orchestrationApi = {
    * 滚动升级窗口里后端可能还没这条路由（前端先发），调用方必须容忍失败——
    * 它只是「被看见」的辅助视图，不能把主列表一起拖红。
    */
-  listEscalationPending: (
-    params: ListParams & { runId?: string } = {},
+  listEscalationPending: async (
+    params: ListParams & { runId?: string; cursor?: string } = {},
     signal?: AbortSignal,
-  ) => fetchPage<EscalationPendingItem>('/orchestration/escalations/pending', params, signal),
+  ): Promise<EscalationPendingPage> => {
+    const url = '/orchestration/escalations/pending';
+    const read = async (query: typeof params) => asPage<EscalationPendingItem>(
+      await client.get(url, { params: query, signal, skipGlobalToast: true }),
+    );
+    try {
+      return await read(params);
+    } catch (error) {
+      // 升级期间旧服务会拒绝未声明的 cursor 字段。仅起点可兼容回退；
+      // 非空游标失败不能偷偷跳回首页，更不能吞掉被取消的请求。
+      const { cursor, ...legacy } = params;
+      if (cursor !== '' || signal?.aborted || httpStatus(error) !== 400) throw error;
+      return read(legacy);
+    }
+  },
   /** 节点级动作；path 段与动作同名（pause|resume|retry|reassign|takeover|cancel）。 */
   nodeAction: (
     nodeRunId: string,
     action: NodeAction,
-    payload: InterventionPayload,
+    payload: NodeInterventionPayload,
   ): Promise<unknown> =>
-    client.post(`/orchestration/nodes/${encodeURIComponent(nodeRunId)}/${action}`, payload),
+    client.post(`/orchestration/nodes/${encodeURIComponent(nodeRunId)}/${action}`, payload, {
+      skipGlobalToast: true,
+    }),
 
   // ── 闸门写面（P4-D）：human_approval 处置 + wait_event 事件上报 ─────────────
   /**

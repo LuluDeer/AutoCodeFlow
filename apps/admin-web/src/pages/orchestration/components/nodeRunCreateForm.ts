@@ -1,6 +1,11 @@
 /** 非根 node_run 建行表单：值形状、校验与请求体构造（纯函数，无 React 依赖）。 */
 import type { TFunction } from 'i18next';
-import type { CreateNodeRunPayload } from '../api';
+import type { CreateNodeRunPayload, RunDto } from '../api';
+
+/** 与服务端 createNodeRun 一致，暂停和阻塞时仍可建行。 */
+export function canCreateNodeRun(state: RunDto['state']): boolean {
+  return state === 'created' || state === 'running' || state === 'paused' || state === 'blocked';
+}
 
 export type FieldName =
   | 'nodeKey'

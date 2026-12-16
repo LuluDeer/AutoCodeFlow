@@ -1,8 +1,10 @@
 import { Logger } from "@nestjs/common";
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import type { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import type { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import type {
+  OrchBudgetPort,
+  OrchLeasePort,
+} from "../dispatch/employee-lease-budget.port";
 import {
   idOf,
   isUniqueViolation,
@@ -10,6 +12,7 @@ import {
   spanIdOf,
   writeSpan,
 } from "../join/orchestration-shared.util";
+import { writeGraphEndIfComplete } from "../trace-writer.util";
 import type {
   InterventionActor,
   InterventionHandle,
@@ -57,8 +60,8 @@ export class InterventionSupport {
 
   constructor(
     private readonly dataSource: SqlRunner,
-    private readonly leases: EmployeeLeaseService,
-    private readonly budget: EmployeeBudgetService,
+    private readonly leases: OrchLeasePort,
+    private readonly budget: OrchBudgetPort,
     private readonly audit?: InterventionAuditSink | null,
   ) {}
 
@@ -354,6 +357,14 @@ export class InterventionSupport {
       managerEmployeeId: binding?.manager_employee_id ?? null,
       humanOwnerUserId: binding?.human_owner_user_id ?? null,
     });
+    // 普通干预和升级处置共用此处。先记本次干预，再判断它是否结束整张图。
+    if (action === "cancel" || action === "takeover") {
+      await writeGraphEndIfComplete(manager, {
+        runId: run.id,
+        traceId: run.trace_id,
+        startedAt: new Date(Date.now() + 1),
+      });
+    }
     await this.emitInterventionAudit({
       scope: "node",
       action,
@@ -447,6 +458,13 @@ export class InterventionSupport {
       },
       employeeId: actor.employeeId ?? null,
     });
+    if (action === "cancel" && !args.idempotent) {
+      await writeGraphEndIfComplete(manager, {
+        runId: run.id,
+        traceId: run.trace_id,
+        startedAt: new Date(Date.now() + 1),
+      });
+    }
     await this.emitInterventionAudit({
       scope: "run",
       action,

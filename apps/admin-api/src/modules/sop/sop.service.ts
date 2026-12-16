@@ -1719,7 +1719,9 @@ export class SopService {
           actor: "system:sweep",
         },
       });
-      this.notifyTimeout(a, "无人领取（领取超时）").catch(() => undefined);
+      this.notifyTimeout(a, "无人领取（领取超时）").catch(
+        (): void => undefined,
+      );
     }
     for (const a of stalled) {
       // R33-A2 同上：只有仍处于 in_progress 的行才置 stalled。已完成/已失败的
@@ -1751,7 +1753,9 @@ export class SopService {
           actor: "system:sweep",
         },
       });
-      this.notifyTimeout(a, "进度心跳停滞（卡死嫌疑）").catch(() => undefined);
+      this.notifyTimeout(a, "进度心跳停滞（卡死嫌疑）").catch(
+        (): void => undefined,
+      );
     }
 
     // 两类超时合并成一次批量写入（各自失败互不牵连：logBatch 逐条回退）。
@@ -1892,7 +1896,7 @@ export class SopService {
         a,
         { ...row, resolution: "escalated_to_human" },
         "复核会话未产出答复（失败或超时）",
-      ).catch(() => undefined);
+      ).catch((): void => undefined);
     }
     await this.safeAudit(stuckAudits);
   }

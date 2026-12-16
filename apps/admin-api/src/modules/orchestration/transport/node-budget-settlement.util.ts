@@ -18,7 +18,7 @@
  */
 import type { DataSource } from "typeorm";
 
-import type { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
+import type { OrchBudgetPort } from "../dispatch/employee-lease-budget.port";
 import {
   UNKNOWN_NODE_USAGE,
   decideNodeBudgetSettlement,
@@ -87,7 +87,7 @@ const CLEAR_BUDGET_COMPENSATION_SQL = `
 /** 结算执行所需的最小依赖面。 */
 export interface NodeBudgetSettlementDeps {
   dataSource: DataSource;
-  budget: Pick<EmployeeBudgetService, "settle" | "release">;
+  budget: Pick<OrchBudgetPort, "settle" | "release">;
   warn: (message: string) => void;
 }
 

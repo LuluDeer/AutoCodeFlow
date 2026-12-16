@@ -134,8 +134,19 @@ export const UPDATE_RUN_PAUSE_SQL = `
 export const UPDATE_RETRY_SQL = `
   UPDATE "orchestration_node_run"
      SET "state" = 'created', "attempt" = "attempt" + 1, "finished_at" = NULL
-   WHERE "id" = $1::uuid AND "state" = 'failed'
+   WHERE "id" = $1::uuid AND "state" = 'failed' AND "attempt" = $2::int
   RETURNING "id"
+`;
+
+/** 重试仅重新打开失败的 run。其它在途状态（包括暂停）由原动作控制。 */
+export const REOPEN_FAILED_RUN_SQL = `
+  UPDATE "orchestration_run" SET "state" = 'running', "finished_at" = NULL
+   WHERE "id" = $1::uuid AND "state" = 'failed'
+`;
+
+/** graph.end 是整次运行的唯一汇总。节点各次尝试的 node.end 和干预行保留。 */
+export const CLEAR_GRAPH_END_SQL = `
+  DELETE FROM "orchestration_trace_span" WHERE "run_id" = $1::uuid AND "kind" = 'graph.end'
 `;
 
 export const UPDATE_REASSIGN_SQL = `

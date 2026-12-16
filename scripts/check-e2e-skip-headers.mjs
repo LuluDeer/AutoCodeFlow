@@ -22,9 +22,15 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { countTableEntries, printTableCoverageBanner } from "./lib/agent-coverage.mjs";
 import { isMainEntry } from "./lib/script-entry.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+// 覆盖计数（R168 数据驱动表形态）：用例表 `cases` 的顶层条目数，由源码现算。
+printTableCoverageBanner({
+  cases: countTableEntries(readFileSync(fileURLToPath(import.meta.url), "utf8"), "cases"),
+});
 const E2E_DIR = join(ROOT, "apps/admin-web/e2e");
 const HEADER_LINES = 40;
 

@@ -186,7 +186,7 @@
       "brace-expansion": "^2.1.7"
     },
     "follow-redirects": "^1.16.2",
-    "minimatch": "^11.0.4"
+    "minimatch": "^11.0.10"
   },
   "//typescript": "CI run 46136854131 ERESOLVE 修复（commit 8372175d 曾把本值改成 ^5.9.3，而 package-lock.json 的 packages[\"\"].devDependencies.typescript 仍是 ^6.0.3）：统一回 ^6.0.3，与 lock 根声明逐字一致且 >=6。@nestjs/schematics@^12.0.12 的最新版 12.0.17 的 peer 是 typescript@^6.0.0；npm ci 在 manifest↔lock 根声明漂移时按 manifest 重解析 peer，^5.9.3 即 ERESOLVE（11 个 job 红灯）。不选 overrides 钉 schematics：lock 已钉 12.0.13，真正的病是两侧声明漂移，钉版本只掩盖漂移还引入额外解析差异；零依赖守卫 scripts/check-admin-api-lock-consistency.mjs 钉住这条不变量。",
   "_comment-deps": "F-15（本轮审计）: class-validator ^0.14.4 = npm 当前 0.14.x 最新（0.14.1+ 的既定安全修复线；升级前实测 node_modules 已解析到 0.14.4，manifest 与解析结果对齐）。class-transformer 保持 ^0.5.1：0.5.1 即 npm 最新版（不存在 0.5.2）。0.15.x 属 0.x 语义内的大步进（潜在 breaking），未纳入本轮，待全量回归后另行评估。",

@@ -222,7 +222,7 @@ describe('--version 根级 vs 子命令级（VERSION-HIJACK 回归锁）', () =>
 
   it('acf task rollback --version <vid> 不被根层劫持', async () => {
     vi.mocked(post).mockResolvedValueOnce({ id: 't1', name: 'n', status: 'active' });
-    await program.parseAsync(['node', 'acf', 'task', 'rollback', 't1', '--version', 'v9'], { from: 'node' });
+    await program.parseAsync(['node', 'acf', 'task', 'rollback', 't1', '--version', 'v9', '-y'], { from: 'node' });
     expect(post).toHaveBeenCalledWith('/tasks/t1/versions/v9/rollback');
   });
 });

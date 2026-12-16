@@ -28,8 +28,6 @@ import { CreateOrchestrationTraceSpan1790000000246 } from "../../../migrations/1
 import { HttpExceptionFilter } from "../../../common/filters/http-exception.filter";
 import { JwtAuthGuard } from "../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../common/guards/roles.guard";
-import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
 import { AgentCheckpointService } from "../checkpoint/agent-checkpoint.service";
 import { AgentCheckpoint } from "../entities/agent-checkpoint.entity";
 import { AgentRun } from "../entities/agent-run.entity";
@@ -49,6 +47,8 @@ import { OrchestrationGraphController } from "../orchestration-graph.controller"
 import { OrchestrationNodeRunController } from "../orchestration-node-run.controller";
 import { OrchestrationRunController } from "../orchestration-run.controller";
 import { OrchestrationService } from "../orchestration.service";
+import { writeGraphEndIfComplete } from "../trace-writer.util";
+import { ORCH_EMPLOYEE_PROVIDERS } from "./employee-port.providers";
 
 jest.setTimeout(180_000);
 
@@ -126,7 +126,11 @@ function api(method: "get" | "post", url: string, body?: unknown) {
 }
 
 /** 建图（HTTP）+ 起 run（HTTP，写 graph.start）。 */
-async function startRunFixture(tag: string, rootJoinPolicy: string) {
+async function startRunFixture(
+  tag: string,
+  rootJoinPolicy: string,
+  conditional = false,
+) {
   const graph = await api("post", "/orchestration-graphs", {
     name: `tw-${tag}-${RUN_TAG}`,
     version: 1,
@@ -157,7 +161,7 @@ async function startRunFixture(tag: string, rootJoinPolicy: string) {
       fromNodeId: from,
       toNodeId: to,
       branchKey,
-      condition: {},
+      condition: conditional ? { branch: branchKey } : {},
     }).expect(201);
   }
 
@@ -378,8 +382,7 @@ beforeAll(async () => {
       NodeRuntimeService,
       AgentCheckpointService,
       OrchestrationJoinService,
-      EmployeeBudgetService,
-      EmployeeLeaseService,
+      ...ORCH_EMPLOYEE_PROVIDERS,
       { provide: ORCH_BRAIN_DECISION_PORT, useValue: { decide: brainDecide } },
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
@@ -488,6 +491,22 @@ describeWithPg("生产 trace 写者（真实 PG · 243-246）", () => {
       },
     ).expect(200);
     expect(await countSpans("graph.end", fixture.runId)).toBe(1);
+
+    const detail = await api(
+      "get",
+      `/orchestration-runs/${fixture.runId}`,
+    ).expect(200);
+    expect(detail.body).toMatchObject({
+      state: "succeeded",
+      finishedAt: expect.any(String),
+    });
+    const list = await api(
+      "get",
+      `/orchestration-runs?graphId=${fixture.graphId}`,
+    ).expect(200);
+    expect(list.body.data).toMatchObject([
+      { id: fixture.runId, status: "succeeded" },
+    ]);
     await api(
       "post",
       `/orchestration-node-runs/${fixture.rootNodeRunId}/complete`,
@@ -496,6 +515,12 @@ describeWithPg("生产 trace 写者（真实 PG · 243-246）", () => {
       },
     ).expect(200);
     expect(await countSpans("graph.end", fixture.runId)).toBe(1);
+
+    const replay = await api(
+      "get",
+      `/orchestration-runs/${fixture.runId}`,
+    ).expect(200);
+    expect(replay.body.finishedAt).toBe(detail.body.finishedAt);
 
     const spans = await traceOf(fixture.runId);
     const kinds = spans.map((span) => span.kind);
@@ -636,6 +661,195 @@ describeWithPg("生产 trace 写者（真实 PG · 243-246）", () => {
     expect(spans.some((span) => span.kind === "decision")).toBe(true);
   });
 
+  it("成功节点保留命中分支的建行入口，未命中分支不阻塞收束", async () => {
+    const fixture = await startRunFixture("edges", "all", true);
+    const service = app.get(OrchestrationService);
+    await api(
+      "post",
+      `/orchestration-node-runs/${fixture.rootNodeRunId}/complete`,
+      {
+        state: "succeeded",
+        result: { branch: "A" },
+      },
+    ).expect(200);
+    expect(await countSpans("graph.end", fixture.runId)).toBe(0);
+    const child = await service.createNodeRun(fixture.runId, {
+      nodeKey: "branchA",
+    });
+    await api("post", `/orchestration-node-runs/${child.id}/complete`, {
+      state: "succeeded",
+    }).expect(200);
+    expect(await countSpans("graph.end", fixture.runId)).toBe(1);
+    expect((await service.getRun(fixture.runId)).state).toBe("succeeded");
+  });
+
+  it.each(["failed", "succeeded"] as const)(
+    "同节点第 1 次 %s、第 2 次成功：等全部尝试结束，按最新结果判定出边与终态",
+    async (firstState) => {
+      const fixture = await startRunFixture(
+        `attempt-${firstState}`,
+        "all",
+        true,
+      );
+      const service = app.get(OrchestrationService);
+      const latest = await service.createNodeRun(fixture.runId, {
+        nodeKey: "root",
+        attempt: 2,
+      });
+      // 新尝试先结束。旧尝试仍在途，不能因它不是最新尝试而提前收束。
+      await api("post", `/orchestration-node-runs/${latest.id}/complete`, {
+        state: "succeeded",
+        result: { branch: "none" },
+      }).expect(200);
+      expect(await countSpans("graph.end", fixture.runId)).toBe(0);
+      await api(
+        "post",
+        `/orchestration-node-runs/${fixture.rootNodeRunId}/complete`,
+        {
+          state: firstState,
+          result: { branch: "A" },
+        },
+      ).expect(200);
+      expect((await service.getRun(fixture.runId)).state).toBe("succeeded");
+      const ends = (await traceOf(fixture.runId)).filter(
+        (span) => span.kind === "graph.end",
+      );
+      expect(ends.map((span) => span.payload)).toEqual([
+        {
+          nodeRunCount: 2,
+          terminalStates:
+            firstState === "failed" ? ["failed", "succeeded"] : ["succeeded"],
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    ["running", "succeeded"],
+    ["cancelled", "cancelled"],
+    ["failed", "succeeded"],
+  ])(
+    "any 成功，另一个分支初态为 %s：整 run 为 %s",
+    async (otherState, expected) => {
+      const fixture = await startRunFixture(`any-${otherState}`, "any");
+      const facts = await seedForkFacts(fixture);
+      const fork = await api(
+        "post",
+        `/orchestration/nodes/${fixture.rootNodeRunId}/fork`,
+        forkBody(fixture, facts),
+      ).expect(200);
+      const [winner, other] = fork.body.children;
+      await query(
+        `UPDATE "orchestration_node_run" SET "state" = $2 WHERE "id" = $1::uuid`,
+        [other.nodeRunId, otherState],
+      );
+      await api(
+        "post",
+        `/orchestration-node-runs/${winner.nodeRunId}/complete`,
+        {
+          state: "succeeded",
+        },
+      ).expect(200);
+      const joined = await api(
+        "post",
+        `/orchestration/nodes/${fixture.rootNodeRunId}/report-result`,
+        { result: {}, idempotencyKey: `join-${fixture.runId}` },
+      ).expect(200);
+      expect(joined.body).toMatchObject({
+        outcome: "success",
+        cancelledNodeRunIds: otherState === "running" ? [other.nodeRunId] : [],
+      });
+      expect(await countSpans("graph.end", fixture.runId)).toBe(0);
+      await api(
+        "post",
+        `/orchestration-node-runs/${fixture.rootNodeRunId}/complete`,
+        {
+          state: "succeeded",
+        },
+      ).expect(200);
+      const detail = await app.get(OrchestrationService).getRun(fixture.runId);
+      expect(detail.nodeRuns).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: other.nodeRunId,
+            state: otherState === "failed" ? "failed" : "cancelled",
+          }),
+        ]),
+      );
+      expect(detail.state).toBe(expected);
+      expect(await countSpans("graph.end", fixture.runId)).toBe(1);
+    },
+  );
+
+  it.each(["blocked", "escalated"])(
+    "仍需人工处置的 %s 节点保留原 run 状态，不能写 graph.end",
+    async (state) => {
+      const fixture = await startRunFixture(state, "all");
+      await query(
+        `UPDATE "orchestration_node_run" SET "state" = $2, "sla_at" = now()
+          WHERE "id" = $1::uuid`,
+        [fixture.rootNodeRunId, state],
+      );
+      const service = app.get(OrchestrationService);
+      expect(await service.finalizeRun(fixture.runId)).toBe(false);
+      expect(await countSpans("graph.end", fixture.runId)).toBe(0);
+      expect(await service.getRun(fixture.runId)).toMatchObject({
+        state: "created",
+        finishedAt: null,
+      });
+    },
+  );
+
+  it("两个分支同时结束：后拿到 run 锁的事务能看到另一个分支已提交，只有一次收束", async () => {
+    const fixture = await startRunFixture("race", "all");
+    const service = app.get(OrchestrationService);
+    const children = await Promise.all(
+      ["branchA", "branchB"].map((nodeKey) =>
+        service.createNodeRun(fixture.runId, { nodeKey }),
+      ),
+    );
+    await api(
+      "post",
+      `/orchestration-node-runs/${fixture.rootNodeRunId}/complete`,
+      {
+        state: "succeeded",
+      },
+    ).expect(200);
+    const writers = [ds.createQueryRunner(), ds.createQueryRunner()];
+    try {
+      // 两个独立事务各自完成一个节点，先让两边的终态都不可见。
+      for (const [index, writer] of writers.entries()) {
+        await writer.startTransaction();
+        await writer.query(
+          `UPDATE "orchestration_node_run" SET "state" = 'succeeded', "finished_at" = now()
+            WHERE "id" = $1::uuid`,
+          [children[index].id],
+        );
+      }
+      const results = await Promise.all(
+        writers.map(async (writer) => {
+          const closed = await writeGraphEndIfComplete(writer.manager, {
+            runId: fixture.runId,
+            traceId: fixture.traceId,
+          });
+          await writer.commitTransaction();
+          return closed;
+        }),
+      );
+      expect(results.sort()).toEqual([false, true]);
+    } finally {
+      for (const writer of writers) {
+        if (writer.isTransactionActive) await writer.rollbackTransaction();
+        await writer.release();
+      }
+    }
+    expect(await countSpans("graph.end", fixture.runId)).toBe(1);
+    expect(await service.getRun(fixture.runId)).toMatchObject({
+      state: "succeeded",
+      finishedAt: expect.any(Date),
+    });
+  });
+
   it("finalizeRun：最后节点被取消（无 complete）时幂等补写 graph.end", async () => {
     const fixture = await startRunFixture("finalize", "all");
     // 模拟干预取消：节点直接进终态，complete 路径不会被调用。
@@ -650,8 +864,14 @@ describeWithPg("生产 trace 写者（真实 PG · 243-246）", () => {
     const service = app.get(OrchestrationService);
     expect(await service.finalizeRun(fixture.runId)).toBe(true);
     expect(await countSpans("graph.end", fixture.runId)).toBe(1);
+    const closed = await service.getRun(fixture.runId);
+    expect(closed.state).toBe("cancelled");
+    expect(closed.finishedAt).toBeInstanceOf(Date);
     expect(await service.finalizeRun(fixture.runId)).toBe(true);
     expect(await countSpans("graph.end", fixture.runId)).toBe(1);
+    expect((await service.getRun(fixture.runId)).finishedAt).toEqual(
+      closed.finishedAt,
+    );
 
     const kinds = (await traceOf(fixture.runId)).map((span) => span.kind);
     expect(kinds).toEqual(["graph.start", "graph.end"]);

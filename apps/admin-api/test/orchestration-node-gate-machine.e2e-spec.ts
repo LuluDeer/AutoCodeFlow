@@ -413,6 +413,21 @@ async function spansOf(
   );
 }
 
+async function runFacts(runId: string) {
+  const [row] = await q<{
+    state: string;
+    finishedAt: string | null;
+    graphEnd: number;
+  }>(
+    `SELECT r."state", r."finished_at"::text AS "finishedAt",
+            (SELECT count(*)::int FROM "orchestration_trace_span"
+              WHERE "run_id" = r."id" AND "kind" = 'graph.end') AS "graphEnd"
+       FROM "orchestration_run" r WHERE r."id" = $1`,
+    [runId],
+  );
+  return row;
+}
+
 async function budgetOf(
   allocationId: string,
 ): Promise<{ reserved: number; settled: number }> {
@@ -455,6 +470,7 @@ describe("P4-E · wait_event 机器面上报（真 PG + 真 Nest + 真 HTTP）",
   it("① 机器凭据（manage）上报 ⇒ 200 succeeded，result 记 reportedBy 与载荷", async () => {
     const f = await seed();
     await transport.dispatchAgentNode(portInput(f));
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 4, settled: 0 });
     const key = await seedApiKey(OWNER_USER_ID, "manage");
 
     const res = await request(app.getHttpServer())
@@ -469,7 +485,7 @@ describe("P4-E · wait_event 机器面上报（真 PG + 真 Nest + 真 HTTP）",
     expect(bodyOf(res)).toMatchObject({
       action: "succeeded",
       nodeState: "succeeded",
-      budgetOp: "settle",
+      budgetOp: "release",
       leaseReleased: true,
     });
 
@@ -493,9 +509,12 @@ describe("P4-E · wait_event 机器面上报（真 PG + 真 Nest + 真 HTTP）",
       "checkpoint.write",
       "node.end",
     ]);
-    const budget = await budgetOf(f.allocationId);
-    expect(budget.settled).toBeCloseTo(4, 4);
-    expect(budget.reserved).toBeCloseTo(0, 4);
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 0, settled: 0 });
+    expect(await runFacts(f.runId)).toEqual({
+      state: "succeeded",
+      finishedAt: expect.any(String),
+      graphEnd: 1,
+    });
     expect(await leaseCount(f.leaseId)).toBe(0);
 
     console.log(
@@ -544,6 +563,12 @@ describe("P4-E · wait_event 机器面上报（真 PG + 真 Nest + 真 HTTP）",
       .send({ eventKey: "pr.merged", payload: { pullRequest: 42 } });
     expect(first.status).toBe(200);
     expect(bodyOf(first).action).toBe("succeeded");
+    const closed = await runFacts(f.runId);
+    expect(closed).toEqual({
+      state: "succeeded",
+      finishedAt: expect.any(String),
+      graphEnd: 1,
+    });
 
     const replay = await request(app.getHttpServer())
       .post(machineUrl(f.nodeRunId))
@@ -571,7 +596,8 @@ describe("P4-E · wait_event 机器面上报（真 PG + 真 Nest + 真 HTTP）",
     expect(node.result?.eventKey).toBe("pr.merged");
     // 幂等/拒绝都不二次结算、不新增检查点。
     expect(await checkpointsOf(f.nodeRunId)).toHaveLength(2);
-    expect((await budgetOf(f.allocationId)).settled).toBeCloseTo(4, 4);
+    expect(await budgetOf(f.allocationId)).toEqual({ reserved: 0, settled: 0 });
+    expect(await runFacts(f.runId)).toEqual(closed);
 
     console.log(
       `[gate-machine] ③ replay=${String(bodyOf(replay).action)} late=${late.status} settle=${(await budgetOf(f.allocationId)).settled}`,

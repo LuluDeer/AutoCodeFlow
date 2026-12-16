@@ -165,8 +165,10 @@ export function projectInProcessCapability(
     readonly dangerous?: boolean;
   },
 ): InProcessCapability {
-  const effective = isRecord(resolution?.effective) ? resolution.effective : {};
-  const top = isRecord(resolution) ? resolution : {};
+  const effective: Record<string, unknown> = isRecord(resolution?.effective)
+    ? resolution.effective
+    : {};
+  const top: Record<string, unknown> = isRecord(resolution) ? resolution : {};
   const pick = (field: string): unknown =>
     Object.prototype.hasOwnProperty.call(effective, field)
       ? effective[field]

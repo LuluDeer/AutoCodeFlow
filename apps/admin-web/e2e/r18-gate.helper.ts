@@ -23,6 +23,7 @@ import { randomUUID } from 'node:crypto';
 import type { APIRequestContext } from '@playwright/test';
 
 import { apiCall, dbCount, dbQuery, type R16Stack } from './r16-stack.helper';
+import { readRun } from './r18-l4.helper';
 import type { Json } from './r13-evidence.helper';
 
 export type GateScenarioKey = 'allow' | 'deny' | 'event' | 'red';
@@ -62,6 +63,7 @@ export interface GateFacts {
   node: {
     id: string;
     state: string;
+    attempt: number;
     result: Json | null;
     checkpointSeq: number;
     slaAt: string | null;
@@ -80,7 +82,7 @@ export interface GateFacts {
   leaseCount: number;
   checkpointKinds: string[];
   spanKinds: string[];
-  allocation: { reserved: number; settled: number } | null;
+  allocation: { reserved: number; settled: number; available: number } | null;
 }
 
 /** 四层预算链：employee → clone → work_item → run（服务端要求父层级恰好高一级）。 */
@@ -329,7 +331,7 @@ export async function seedGateFixtures(
     );
     scenario.nodeId = String(node.body?.id ?? '');
     if (node.status !== 201 || !scenario.nodeId) {
-      throw new Error('造节点失败 ' + spec.nodeKey + ' → HTTP ' + node.status + ' ' + JSON.stringify(node.raw).slice(0, 300));
+      throw new Error('造节点失败 ' + scenario.nodeKey + ' → HTTP ' + node.status + ' ' + JSON.stringify(node.raw).slice(0, 300));
     }
 
     scenario.traceId = 'r18-gate-trace-' + spec.key + '-' + tag;
@@ -415,7 +417,7 @@ export async function seedGateFixtures(
 export async function readGateFacts(stack: R16Stack, scenario: GateScenario): Promise<GateFacts> {
   const nodeRows = await dbQuery<Json>(
     stack,
-    `SELECT "id","state","result","checkpoint_seq" AS "checkpointSeq","sla_at"::text AS "slaAt",
+    `SELECT "id","state","attempt","result","checkpoint_seq" AS "checkpointSeq","sla_at"::text AS "slaAt",
             "finished_at"::text AS "finished","budget_allocation_id"::text AS "budget"
        FROM "orchestration_node_run" WHERE "id" = $1::uuid`,
     [scenario.nodeRunId],
@@ -443,9 +445,11 @@ export async function readGateFacts(stack: R16Stack, scenario: GateScenario): Pr
     `SELECT "kind" FROM "orchestration_trace_span" WHERE "node_run_id" = $1::uuid ORDER BY "started_at","id"`,
     [scenario.nodeRunId],
   );
-  const allocRows = await dbQuery<{ reserved: string; settled: string }>(
+  // 夹具中 run 是预算链的叶子，无下级分配。
+  const allocRows = await dbQuery<{ reserved: string; settled: string; available: string }>(
     stack,
-    `SELECT "reserved"::text AS "reserved","settled"::text AS "settled" FROM "budget_allocation" WHERE "id" = $1::uuid`,
+    `SELECT "reserved", "settled", ("amount_ru" - "reserved" - "settled") AS "available"
+       FROM "budget_allocation" WHERE "id" = $1::uuid`,
     [scenario.allocRunId],
   );
   const node = nodeRows[0] ?? null;
@@ -454,6 +458,7 @@ export async function readGateFacts(stack: R16Stack, scenario: GateScenario): Pr
       ? {
           id: String(node.id),
           state: String(node.state),
+          attempt: Number(node.attempt),
           result: (node.result ?? null) as Json | null,
           checkpointSeq: Number(node.checkpointSeq ?? 0),
           slaAt: node.slaAt === null || node.slaAt === undefined ? null : String(node.slaAt),
@@ -479,21 +484,19 @@ export async function readGateFacts(stack: R16Stack, scenario: GateScenario): Pr
     ]),
     checkpointKinds: checkpointKinds.map((row) => String(row.kind)),
     spanKinds: spanKinds.map((row) => String(row.kind)),
-    allocation: allocRows[0] ? { reserved: Number(allocRows[0].reserved), settled: Number(allocRows[0].settled) } : null,
+    allocation: allocRows[0] ? {
+      reserved: Number(allocRows[0].reserved),
+      settled: Number(allocRows[0].settled),
+      available: Number(allocRows[0].available),
+    } : null,
   };
 }
 
-/** run 事实：状态 + graph.end 是否已收束。 */
-export async function readRunFacts(stack: R16Stack, runId: string): Promise<{ state: string; graphEnd: number }> {
-  const rows = await dbQuery<{ state: string }>(stack, `SELECT "state" FROM "orchestration_run" WHERE "id" = $1::uuid`, [runId]);
-  return {
-    state: String(rows[0]?.state ?? ''),
-    graphEnd: await dbCount(
-      stack,
-      `SELECT count(*)::int AS "n" FROM "orchestration_trace_span" WHERE "run_id" = $1::uuid AND "kind" = 'graph.end'`,
-      [runId],
-    ),
-  };
+/** 闸门夹具已建好 run；缺行时直接报出实例 ID。 */
+export async function readRunFacts(stack: R16Stack, runId: string) {
+  const row = await readRun(stack, runId);
+  if (!row) throw new Error('缺少运行实例 ' + runId);
+  return { state: row.state, finishedAt: row.finished, graphEnd: row.graphEnd };
 }
 
 /** 清理 + 零残留复查（删除顺序按 FK 依赖：span / 检查点 / 审批单 / agent_run → 实例 → run → 图）。 */
@@ -517,6 +520,7 @@ export async function cleanupGateSeed(
   const ticketIds = scenarios.map((scenario) => scenario.ticketId).filter(Boolean);
 
   if (traceIds.length) await exec('orchestration_trace_span', `DELETE FROM "orchestration_trace_span" WHERE "trace_id" = ANY($1::text[])`, [traceIds]);
+  if (runIds.length) await exec('orchestration_intervention', `DELETE FROM "orchestration_intervention" WHERE "run_id" = ANY($1::uuid[])`, [runIds]);
   if (nodeRunIds.length) {
     await exec('agent_checkpoint', `DELETE FROM "agent_checkpoint" WHERE "node_run_id" = ANY($1::uuid[])`, [nodeRunIds]);
     await exec('agent_run', `DELETE FROM "agent_run" WHERE "node_run_id" = ANY($1::uuid[])`, [nodeRunIds]);
@@ -550,6 +554,8 @@ export async function cleanupGateSeed(
     }
   };
   await count('orchestration_graph', `SELECT count(*)::int AS "n" FROM "orchestration_graph" WHERE "id" = ANY($1::uuid[])`, [scenarios.map((s) => s.graphId || null)]);
+  await count('orchestration_intervention', `SELECT count(*)::int AS "n" FROM "orchestration_intervention" WHERE "run_id" = ANY($1::uuid[])`, [runIds]);
+  await count('orchestration_run', `SELECT count(*)::int AS "n" FROM "orchestration_run" WHERE "id" = ANY($1::uuid[])`, [runIds]);
   await count('orchestration_node_run', `SELECT count(*)::int AS "n" FROM "orchestration_node_run" WHERE "id" = ANY($1::uuid[])`, [nodeRunIds.length ? nodeRunIds : [null]]);
   await count('agent_run', `SELECT count(*)::int AS "n" FROM "agent_run" WHERE "node_run_id" = ANY($1::uuid[])`, [nodeRunIds.length ? nodeRunIds : [null]]);
   await count('agent_checkpoint', `SELECT count(*)::int AS "n" FROM "agent_checkpoint" WHERE "node_run_id" = ANY($1::uuid[])`, [nodeRunIds.length ? nodeRunIds : [null]]);

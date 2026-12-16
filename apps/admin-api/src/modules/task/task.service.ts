@@ -180,7 +180,7 @@ import {
 // ARCH-21: AuditService import 随注入移除（唯一消费方 notifyCallbackFailure 已迁监听器）。
 import { S3LogStorage } from "./log-storage/s3-log-storage";
 // SEC-02: 任务级 secrets 落库加密 / 读脱敏 / 派发解密的统一入口
-import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.service";
+import { SecretsCryptoService } from "../../common/secrets/secrets-crypto.service";
 // AUTH-01: 默认项目 uuid（"default" 过滤映射目标，与迁移 1790000000008
 // 回填值共享同一常量出处 project.entity.ts）。
 import { DEFAULT_PROJECT_ID, Project } from "../project/project.entity";
@@ -888,7 +888,7 @@ export class TaskService implements OnModuleInit {
         where: { id: applicationId },
         select: { id: true, name: true, mutexGroupId: true },
       })
-      .catch(() => null);
+      .catch((): null => null);
     if (!app?.mutexGroupId) return;
     throw new AppError("TASK_BROADCAST_MUTEX_INCOMPATIBLE", {
       appName: app.name,
@@ -1182,9 +1182,7 @@ export class TaskService implements OnModuleInit {
     // ARCH-30: AI 分析服务化封装（手动 analyzeExecution 路径消费）
     private aiAnalysisService: AiAnalysisService,
     private configService: ConfigService,
-    // 跨 task↔executor 模块环的 provider 注入：模块级 forwardRef 配套
-    // （executor.module 注释）。
-    @Inject(forwardRef(() => ExecutorService))
+    // ARCH-02：模块环解开后 task→executor 单向依赖，provider 注入无需 forwardRef。
     private executorService: ExecutorService,
     // ARCH-21: 事件总线（@Global 模块恒提供）。@Optional 仅为既有单测装配
     // 兼容（provider 缺失 → null → 终态事件静默不发，主链行为不变），

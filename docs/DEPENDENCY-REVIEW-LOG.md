@@ -268,3 +268,21 @@ RustFS 的「MinIO 磁盘格式兼容」是 preview/非默认构建，官方明�
 （本仓自己发布的包必须能立即跟版，否则「发版 → 内部采用」被自己的闸卡 7 天）。
 
 **回退**：删掉根 `.npmrc` 的 `min-release-age` 行即回到原姿态（零迁移）。
+
+---
+
+## DEP-13 登记 —— 2026-12-16（三包取证，待法务 / 供应链复核）
+
+**触发**：台账 DEP-13 要求登记三个包的许可证处置。本轮只做 lock 内取证；
+**处置结论待法务 / 供应链复核**，未做 override、未升级、未移除。
+
+| 包 | 所在单元 lock | `license` 字段 | dev 标记 | 父链 | 面 | 处置口径 |
+|---|---|---|---|---|---|---|
+| `sentry@0.49.0` | `apps/admin-web/package-lock.json` | `FSL-1.1-Apache-2.0`（FSL，非 OSI） | `dev: true` | `@sentry/bundler-plugins` → `sentry` | 仅 CI / 构建工具链，不进产物 | 维持 dev 链、不分发产物；复核 FSL 条款对构建产物的传染性后再定 |
+| `pause@0.0.1` | `apps/admin-api/package-lock.json` | 无 `license` 字段 | 未标 dev | `passport` → `pause` | 间接依赖；上游长期停更 | 锁定 lock digest；复查替代方案（去掉 `passport` 旧依赖或换维护中分支）；无许可证包不得进新分发面 |
+| `applescript@1.0.0` | `apps/executor-desktop/package-lock.json` | 无 `license` 字段 | 未标 dev | `auto-launch` → `applescript` | 间接依赖（macOS 桌面启动项）；上游长期停更 | 同上：锁定 digest + 复查替代方案；桌面打包分发前需法务确认许可证状态 |
+
+**复核待办**：
+- 两个无 `license` 字段包的上游授权状态需法务复核；在复核结论落档前，不把它们引入新的分发渠道。
+- `sentry` 的 FSL 条款需确认与本仓既有许可例外（`docs/LICENSE-EXCEPTIONS.md`）不冲突；冲突时回退 dev 链使用方式。
+- 取证来源：各单元 `package-lock.json` 的 `packages` 段；复核命令见 `npm run check:dependency-review:report`。

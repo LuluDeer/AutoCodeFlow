@@ -31,7 +31,7 @@ import { CreateOrchestrationTraceSpan1790000000246 } from "../../../../migration
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../../common/guards/roles.guard";
 import { HttpExceptionFilter } from "../../../../common/filters/http-exception.filter";
-import { EmployeeLeaseService } from "../../../employee/lease/employee-lease.service";
+import { ORCH_LEASE_PROVIDERS } from "../../__tests__/employee-port.providers";
 import { AgentCheckpointService } from "../../checkpoint/agent-checkpoint.service";
 import { UPDATE_RETRY_SQL } from "../../intervention/intervention-sql.util";
 import { OrchestrationDispatchController } from "../../sweep/orchestration-dispatch.controller";
@@ -380,7 +380,7 @@ beforeAll(async () => {
     providers: [
       OrchestrationDispatchService,
       NodeRuntimeService,
-      EmployeeLeaseService,
+      ...ORCH_LEASE_PROVIDERS,
       { provide: AgentCheckpointService, useValue: { recover: jest.fn() } },
       { provide: ORCH_NODE_TRANSPORT, useValue: transport },
       { provide: APP_GUARD, useValue: jwtGuard },
@@ -833,7 +833,7 @@ describeWithPg("P4 dispatch worker（真实 PG · queued 消费 + 手动触发�
         WHERE "id" = $1::uuid`,
       [firstAgentRunId],
     );
-    await exec(UPDATE_RETRY_SQL, [s.nodeRunId]);
+    await exec(UPDATE_RETRY_SQL, [s.nodeRunId, 1]);
     const retried = (await exec(
       `SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid`,
       [s.nodeRunId],

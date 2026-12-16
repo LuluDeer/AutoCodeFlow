@@ -228,7 +228,7 @@ export class NorthStarMetricsService {
       await qr.commitTransaction();
     } catch (err) {
       // 只读查询失败也要 rollback（事务已开），绝不把半截连接留在事务里。
-      await qr.rollbackTransaction().catch(() => undefined);
+      await qr.rollbackTransaction().catch((): undefined => undefined);
       throw err;
     } finally {
       await qr.release();

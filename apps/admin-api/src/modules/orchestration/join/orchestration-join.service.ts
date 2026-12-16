@@ -1,10 +1,14 @@
-import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import {
+  ORCH_BUDGET_PORT,
+  ORCH_LEASE_PORT,
+  type OrchBudgetPort,
+  type OrchLeasePort,
+} from "../dispatch/employee-lease-budget.port";
 import {
   JOIN_POLICIES,
   type JoinPolicy,
@@ -19,7 +23,13 @@ import {
   type OrchestrationBrainDecision,
   type OrchestrationBrainDecisionPort,
 } from "./dto/join.dto";
-import { keyNames, traceSpanId, writeTraceSpan } from "../trace-writer.util";
+import { lockRunForNodeCreation } from "../run-state.util";
+import {
+  keyNames,
+  traceSpanId,
+  writeGraphEndIfComplete,
+  writeTraceSpan,
+} from "../trace-writer.util";
 import {
   afterMinutes,
   idOf,
@@ -73,7 +83,7 @@ const SELECT_TRACE_SQL = `
 const SELECT_BRANCHES_SQL = `
   SELECT "id","state","result","input_snapshot","budget_allocation_id"
     FROM "orchestration_node_run"
-   WHERE "input_snapshot"->>'forkParentNodeRunId' = $1
+   WHERE "input_snapshot"->>'forkParentNodeRunId' = $1 AND "run_id" = $2::uuid
    ORDER BY "dedupe_key"
 `;
 const SELECT_SPAN_SQL = `
@@ -243,12 +253,12 @@ export function isJoinableNodeType(nodeType: string): boolean {
 
 @Injectable()
 export class OrchestrationJoinService {
-  private readonly logger = new Logger(OrchestrationJoinService.name);
-
   constructor(
     private readonly dataSource: DataSource,
-    private readonly budget: EmployeeBudgetService,
-    private readonly leases: EmployeeLeaseService,
+    @Inject(ORCH_BUDGET_PORT)
+    private readonly budget: OrchBudgetPort,
+    @Inject(ORCH_LEASE_PORT)
+    private readonly leases: OrchLeasePort,
     @Optional()
     @Inject(ORCH_BRAIN_DECISION_PORT)
     private readonly brain: OrchestrationBrainDecisionPort | null = null,
@@ -291,6 +301,7 @@ export class OrchestrationJoinService {
 
     try {
       return await this.dataSource.transaction(async (manager) => {
+        await lockRunForNodeCreation(manager, run);
         const forked: ForkHandle["children"] = [];
         for (const child of checked) {
           try {
@@ -430,7 +441,7 @@ export class OrchestrationJoinService {
 
     const policy = this.resolvePolicy(node, parent);
     const branchRows = rowsOf<BranchRow>(
-      await this.dataSource.query(SELECT_BRANCHES_SQL, [id]),
+      await this.dataSource.query(SELECT_BRANCHES_SQL, [id, parent.run_id]),
     );
     const branchResults = branchRows.map((row) => this.toBranchView(row));
     const strategy = evaluateJoinStrategy(policy, branchResults);
@@ -529,7 +540,7 @@ export class OrchestrationJoinService {
      * `blocked` 等人工，而不是自动 cancel 人工态：自动取消会让审批面与 `sla_at`
      * 到期事实同时失真（取舍理由与 merge 适配器类注释一致）。
      */
-    const cancelIds =
+    const candidates =
       policy === "any" && strategy.outcome === "success"
         ? branchResults
             .filter(
@@ -612,6 +623,11 @@ export class OrchestrationJoinService {
             }),
           ]);
         }
+        // 以条件写实际命中的分支为准，避免把并发人工取消误记为 any 短路。
+        const cancelledNodeRunIds = await this.cancelBranches(
+          manager,
+          candidates,
+        );
         const next: JoinHandle = {
           nodeRunId: id,
           runId: parent.run_id,
@@ -622,7 +638,7 @@ export class OrchestrationJoinService {
           mergeDecisionId,
           decisionId: decision?.decisionId ?? null,
           branchResults,
-          cancelledNodeRunIds: cancelIds,
+          cancelledNodeRunIds,
           idempotent: false,
           spanId,
         };
@@ -636,14 +652,7 @@ export class OrchestrationJoinService {
             // 幂等读回依赖 result 的句柄形状；自由文本（brain rationale）与分支
             // 结果正文是唯一可能带业务值的字段，落 span 前统一置 null（脱敏）。
             // 它们的持久副本分别是 merge_decision.rationale 与该分支 node_run.result。
-            result: {
-              ...next,
-              rationale: null,
-              branchResults: next.branchResults.map((branch) => ({
-                ...branch,
-                result: null,
-              })),
-            },
+            result: this.joinTraceResult(next),
             resultKeys: keyNames(result),
             policy,
             branchKeys: branchResults.map((b) => b.nodeRunId),
@@ -659,6 +668,13 @@ export class OrchestrationJoinService {
           parentSpanId: traceSpanId("fork", parent.run_id, id, 1),
           startedAt: new Date(spanBase + 1),
         });
+        if (cancelledNodeRunIds.length) {
+          await writeGraphEndIfComplete(manager, {
+            traceId,
+            runId: parent.run_id,
+            startedAt: new Date(spanBase + 2),
+          });
+        }
         return next;
       });
     } catch (err) {
@@ -672,9 +688,9 @@ export class OrchestrationJoinService {
       throw err;
     }
 
-    for (const branchId of cancelIds) {
+    for (const branchId of handle.cancelledNodeRunIds) {
       const branch = branchRows.find((row) => row.id === branchId);
-      if (branch) await this.cancelBranch(branch);
+      if (branch) await this.releaseCancelledBranch(branch);
     }
     return handle;
   }
@@ -692,6 +708,18 @@ export class OrchestrationJoinService {
       | undefined;
     if (!stored) return null;
     return { ...stored, rationale: stored.rationale ?? "" };
+  }
+
+  /** 落 span 前脱敏投影：rationale / 分支结果正文置 null，只留结构键。 */
+  private joinTraceResult(next: JoinHandle): Record<string, unknown> {
+    return {
+      ...next,
+      rationale: null,
+      branchResults: next.branchResults.map((branch): BranchResultView => ({
+        ...branch,
+        result: null,
+      })),
+    };
   }
 
   private snapshotError(
@@ -885,29 +913,27 @@ export class OrchestrationJoinService {
     };
   }
 
-  private async cancelBranch(branch: BranchRow): Promise<void> {
-    const updated = rowsOf<{ id: string }>(
-      await this.dataSource.query(CANCEL_BRANCH_SQL, [
-        branch.id,
-        [...SHORT_CIRCUIT_CANCELLABLE_STATES],
-      ]),
-    );
-    // 0 行 = 已终态 / 正在等人（escalated|blocked）/ 并发已收敛：一律零新增，
-    // 也不释放它们持有的租约与预算切片（人工恢复还要用）。
-    if (updated.length === 0) return;
-    try {
-      // 与 merge 侧同一收口：节点被短路取消后分支的 agent_run 不再有产出价值，
-      // 不终止就会在「节点已 cancelled」下继续烧预算。条件写只认非终态，重复执行
-      // 是 0 行。
-      await this.dataSource.query(CANCEL_AGENT_RUN_SQL, [branch.id]);
-    } catch (err) {
-      this.logger.warn(
-        `Orchestration join agent_run cancel failed (bypass — branch cancelled): ` +
-          `nodeRun=${branch.id} — ${
-            err instanceof Error ? err.message : String(err)
-          }`,
+  private async cancelBranches(
+    manager: EntityManager,
+    candidates: string[],
+  ): Promise<string[]> {
+    const cancelled: string[] = [];
+    for (const id of candidates) {
+      const updated = rowsOf(
+        await manager.query(CANCEL_BRANCH_SQL, [
+          id,
+          [...SHORT_CIRCUIT_CANCELLABLE_STATES],
+        ]),
       );
+      if (!updated.length) continue;
+      await manager.query(CANCEL_AGENT_RUN_SQL, [id]);
+      cancelled.push(id);
     }
+    return cancelled;
+  }
+
+  /** 仅在 join、分支终态和追踪事务提交后释放外部资源。 */
+  private async releaseCancelledBranch(branch: BranchRow): Promise<void> {
     try {
       const lease = this.one<{ id: string; fencing_token: string | number }>(
         await this.dataSource.query(SELECT_LEASE_SQL, [`node:${branch.id}`]),

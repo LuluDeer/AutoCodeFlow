@@ -1,4 +1,4 @@
-/** P4-C 人工接管入口骨架：blocked/escalated 才出现，深链可达，禁用态明确，零写操作。 */
+/** 人工接管入口：导航只定位，只有运行页的待处置目标行或图抽屉能发起二次确认。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { orchestrationApi } from '../api';
@@ -19,7 +19,9 @@ vi.mock('../api', async (importOriginal) => {
       getTrace: vi.fn(),
       pauseRun: vi.fn(),
       resumeRun: vi.fn(),
+      cancelRun: vi.fn(),
       nodeAction: vi.fn(),
+      disposeEscalation: vi.fn(),
     },
   };
 });
@@ -37,7 +39,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('P4-C 人工接管入口骨架', () => {
+describe('人工接管入口', () => {
   it('blocked node_run 在节点抽屉中显示处理深链；点击跳 run 深链', async () => {
     renderAt(
       `/orchestration-graphs/${T.g1}`,
@@ -73,7 +75,43 @@ describe('P4-C 人工接管入口骨架', () => {
     expect(screen.queryByTestId('orch-takeover-skeleton')).toBeNull();
   });
 
-  it('run 页 escalated node_run 只显示处理深链，不调用任何写接口', async () => {
+  it('run 页「处理」只定位 blocked 节点，确认后仅调用一次节点级 resume，重拉不抢焦点', async () => {
+    renderAt(`/orchestration-runs/${T.r1}`, '/orchestration-runs/:id', <OrchestrationRunPage />);
+    const link = await screen.findByTestId('orch-takeover-handle');
+    const row = screen.getAllByTestId('orch-run-node')[0];
+    row.scrollIntoView = vi.fn();
+    expect(screen.queryByTestId('orch-intervention-actions')).toBeNull();
+    fireEvent.click(link);
+
+    const resume = await within(row).findByTestId('orch-act-resume');
+    expect(row.getAttribute('data-highlighted')).toBe('true');
+    expect(document.activeElement).toBe(row);
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+    expect(within(row).queryByTestId('orch-takeover-handle')).toBeNull();
+    expect(within(row).queryByTestId('orch-act-takeover')).toBeNull();
+    expect(orchestrationApi.getRun).toHaveBeenCalledTimes(1);
+    expect(orchestrationApi.nodeAction).not.toHaveBeenCalled();
+
+    resume.focus();
+    fireEvent.click(resume);
+    const confirm = within(screen.getByTestId('orch-intervention-dialog')).getByRole('button', {
+      name: '确认执行',
+    }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('orch-intervention-reason'), { target: { value: '解除阻塞' } });
+    expect(orchestrationApi.nodeAction).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(orchestrationApi.getTrace).toHaveBeenCalledTimes(2));
+    expect(orchestrationApi.getRun).toHaveBeenCalledTimes(2);
+    expect(orchestrationApi.nodeAction).toHaveBeenCalledTimes(1);
+    expect(orchestrationApi.nodeAction).toHaveBeenCalledWith(T.nr1, 'resume', expect.objectContaining({ reason: '解除阻塞' }));
+    expect(orchestrationApi.disposeEscalation).not.toHaveBeenCalled();
+    expect(orchestrationApi.resumeRun).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(resume);
+    expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('escalated 目标行直接提供三动作；显式确认接手并重拉后不再可处置', async () => {
     vi.mocked(orchestrationApi.getRun).mockResolvedValue({
       ...run,
       nodeRuns: [nodeRun('escalated')],
@@ -83,12 +121,29 @@ describe('P4-C 人工接管入口骨架', () => {
       '/orchestration-runs/:id',
       <OrchestrationRunPage />,
     );
-    await waitFor(() => expect(screen.getByTestId('orch-takeover-skeleton')).toBeTruthy());
-    expect(screen.getByTestId('orch-takeover-handle')).toBeTruthy();
-    // run 页只做跳转：处置动作在节点抽屉里（升级处置三动作）。
-    expect(screen.queryByTestId('orch-takeover-disabled')).toBeNull();
-    expect(orchestrationApi.createGraph).not.toHaveBeenCalled();
-    expect(orchestrationApi.nodeAction).not.toHaveBeenCalled();
+    const row = await screen.findByTestId('orch-run-node');
+    expect(within(row).queryByTestId('orch-takeover-handle')).toBeNull();
+    expect(within(row).getAllByTestId(/^orch-act-/).map((button) => button.dataset.testid)).toEqual([
+      'orch-act-takeover', 'orch-act-cancel', 'orch-act-resume',
+    ]);
+    expect(screen.queryByTestId('orch-intervention-dialog')).toBeNull();
+    expect(orchestrationApi.disposeEscalation).not.toHaveBeenCalled();
     expect(orchestrationApi.getTrace).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(row).getByTestId('orch-act-takeover'));
+    fireEvent.change(screen.getByTestId('orch-intervention-reason'), { target: { value: '值班接手' } });
+    expect(orchestrationApi.disposeEscalation).not.toHaveBeenCalled();
+    vi.mocked(orchestrationApi.getRun).mockResolvedValue({ ...run, nodeRuns: [nodeRun('taken_over')] });
+    fireEvent.click(within(screen.getByTestId('orch-intervention-dialog')).getByRole('button', { name: '确认执行' }));
+    await screen.findByTestId('orch-takeover-unavailable');
+    expect(orchestrationApi.disposeEscalation).toHaveBeenCalledTimes(1);
+    expect(orchestrationApi.disposeEscalation).toHaveBeenCalledWith(T.nr1, 'takeover', expect.objectContaining({ reason: '值班接手' }));
+    expect(orchestrationApi.getRun).toHaveBeenCalledTimes(2);
+    expect(orchestrationApi.getTrace).toHaveBeenCalledTimes(2);
+    expect(orchestrationApi.nodeAction).not.toHaveBeenCalled();
+    expect(orchestrationApi.cancelRun).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('orch-intervention-actions')).toBeNull();
+    expect(screen.queryByTestId('orch-takeover-handle')).toBeNull();
+    expect(screen.getByTestId('orch-run-node').getAttribute('data-highlighted')).toBe('true');
   });
 });

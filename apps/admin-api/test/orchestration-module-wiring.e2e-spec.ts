@@ -601,7 +601,7 @@ describe("B · 三类节点真实派发（不落 gate_transport_not_registered /
 // ── C. ORCH-03 等待期租约心跳 ─────────────────────────────────────────────
 
 describe("C · ORCH-03：等待 10 分钟后 reconciler 续租，allow 处置成功", () => {
-  it("租约进入续租窗口被心跳续上；随后 allow ⇒ succeeded + budgetOp settle + 租约释放", async () => {
+  it("租约进入续租窗口被心跳续上；随后 allow ⇒ succeeded + budgetOp release（QUEUE-02 无用量事实 0 结算 + 整笔归还）+ 租约释放", async () => {
     // 等待 10 分钟：started_at 回拨，租约压到续租窗口内（剩余 < 150s，仍 active）。
     const f = await seed({
       config: { question: "长等待审批" },
@@ -643,7 +643,9 @@ describe("C · ORCH-03：等待 10 分钟后 reconciler 续租，allow 处置成
     expect(result).toMatchObject({
       action: "succeeded",
       nodeState: "succeeded",
-      budgetOp: "settle",
+      // 圆次 2 S2-3（QUEUE-02）口径：闸门无用量事实 ⇒ settle 0 + 整笔 release，
+      // 三条路径统一走 decideNodeBudgetSettlement；此处不再断言满额 settle。
+      budgetOp: "release",
       leaseReleased: true,
     });
 

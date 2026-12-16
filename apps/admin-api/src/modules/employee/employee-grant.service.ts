@@ -206,7 +206,11 @@ export class EmployeeGrantService {
       ),
     ];
     if (userIds.length === 0) {
-      return grants.map((g) => ({ ...g, username: null, email: null }));
+      return grants.map((g): EmployeeGrantWithIdentity => ({
+        ...g,
+        username: null,
+        email: null,
+      }));
     }
     const users = await this.dataSource.getRepository(User).find({
       where: { id: In(userIds) },

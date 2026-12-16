@@ -11208,17 +11208,17 @@
             },
             "type": "array"
           },
-          "page": {
-            "type": "number"
-          },
-          "pageSize": {
-            "type": "number"
-          },
           "nextCursor": {
             "description": "keyset 分页的下一页游标；null = 已到末页。仅当请求带 cursor 参数时出现（此时走 keyset 分支）；不带 cursor 的请求走 OFFSET 分支，响应中不含该键。",
             "nullable": true,
             "type": "string",
             "x-i18n-en": "Next-page cursor for keyset pagination; null = no more pages. Present only when the request carries the cursor parameter (keyset branch); requests without cursor use the OFFSET branch and the key is absent from the response."
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
           },
           "total": {
             "description": "待处置总数（与列表同谓词，不是当前页条数）",
@@ -42345,7 +42345,7 @@
             "description": "ORCH_INTERVENTION_UNAUTHORIZED"
           },
           "409": {
-            "description": "RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED"
+            "description": "ORCH_NODE_NOT_RUNNABLE / ORCH_BUDGET_REQUIRED / RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED"
           }
         },
         "security": [

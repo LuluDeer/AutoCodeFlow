@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, forwardRef } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import type { AgentSession } from "../entities/agent-session.entity";
 import {
@@ -15,7 +15,7 @@ import {
 import { waitingForApproval } from "../runtime/agent-approval-waiting";
 import { AgentBoundaryService } from "../boundary/agent-boundary.service";
 import { EXECUTABLE_SOURCE_KEYS } from "../boundary/agent-boundary.service";
-import { SopService } from "../../sop/sop.service";
+import { SOP_CLARIFY_PORT, type SopClarifyPort } from "./sop-clarify.port";
 import {
   ALL_AGENT_TOOL_SPECS,
   toolsForSessionKind,
@@ -258,11 +258,9 @@ export class ToolExecutorService implements AgentToolExecutor {
     private readonly notify: AgentNotifyService,
     // A1 审批闭环（实施轮 #12）：审批单落库与状态翻转。
     private readonly approvals: AgentApprovalsService,
-    // forwardRef：agent.module ↔ sop.module 装配期环（与 ToolBinderService
-    // 同款）。B-2/B-3 的两道执行体入口校验需要读 SOP 侧数据（slug→id、
-    // 澄清归属投影）。
-    @Inject(forwardRef(() => SopService))
-    private readonly sops: SopService,
+    // ARCH-03：工具层只依赖 SOP_CLARIFY_PORT 端口（slug→id、澄清归属投影）。
+    @Inject(SOP_CLARIFY_PORT)
+    private readonly sops: SopClarifyPort,
   ) {}
 
   /**

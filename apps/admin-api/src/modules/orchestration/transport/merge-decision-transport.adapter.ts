@@ -4,8 +4,12 @@ import { DataSource, type EntityManager } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import {
+  ORCH_BUDGET_PORT,
+  ORCH_LEASE_PORT,
+  type OrchBudgetPort,
+  type OrchLeasePort,
+} from "../dispatch/employee-lease-budget.port";
 import type { OrchestrationDispatchAgentNodeInput } from "../dispatch/orchestration-dispatch.port";
 import {
   JOIN_POLICIES,
@@ -387,8 +391,10 @@ export class MergeDecisionTransportAdapter {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly budget: EmployeeBudgetService,
-    private readonly leases: EmployeeLeaseService,
+    @Inject(ORCH_BUDGET_PORT)
+    private readonly budget: OrchBudgetPort,
+    @Inject(ORCH_LEASE_PORT)
+    private readonly leases: OrchLeasePort,
     @Optional()
     @Inject(ORCH_BRAIN_DECISION_PORT)
     private readonly brain: OrchestrationBrainDecisionPort | null = null,
@@ -1390,7 +1396,7 @@ export class MergeDecisionTransportAdapter {
       await this.dataSource.query(SELECT_FORK_BRANCHES_SQL, [nodeRun.id]),
     );
     if (forked.length > 0) {
-      return forked.map((row) => ({
+      return forked.map((row): MergeBranchResult => ({
         nodeRunId: row.id,
         nodeId: row.nodeId,
         nodeKey: null,
@@ -1412,7 +1418,7 @@ export class MergeDecisionTransportAdapter {
         nodeRun.runId,
       ]),
     );
-    return edges.map((row) => ({
+    return edges.map((row): MergeBranchResult => ({
       // 未起跑的前驱没有 node_run：用 node_id 占位，保证 chosen 的取值域稳定
       // （占位键永远不是 succeeded，不会被选中）。
       nodeRunId: row.nodeRunId ?? row.nodeId,

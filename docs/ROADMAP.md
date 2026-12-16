@@ -1,6 +1,6 @@
 # AutoCodeFlow Roadmap
 
-> 面向开发者的开源路线图。最后更新：2026-12-10（当前发布 **v2.5.0**，与 `version.txt` 一致）。
+> 面向开发者的开源路线图。最后核对：2026-12-16（校验：本行日期不得早于文内任一 YYYY-MM-DD 日期；当前发布 **v2.5.0**，与 `version.txt` 一致）。
 > 目标不是「功能更多」，而是「**开发者 10 分钟内跑出第一个结果，并且愿意把第二件事交给它**」。
 
 ## 定位
@@ -157,12 +157,14 @@
 | **部署验证失败自动回滚** | 健康门失败只 `die`；而脚本自己记录过「回滚走错 mode 报假成功」的事故 | ✅ `deploy.sh` 的 `auto_rollback_on_verify_failure` + `scripts/deploy-rollback.selftest.sh`（37 条断言） |
 | **依赖发布冷却 `min-release-age`** | 供应链：防止「刚发布的（可能被投毒的）版本」被立即采纳进锁文件 | ✅ `.npmrc` 设 `min-release-age=7`（只影响锁文件写入；`npm ci` 不受影响） |
 
-**明确推迟（附前置条件）**：跨会话记忆域（需先解决多租户分桶 + 跨会话注入不可撤销 +
-与 append-only 审计对撞）、子 agent 委派（`toolsForSessionKind` 派生会话即权限提升，
-且预算按会话维度会被摊薄）、命令前缀规则 DSL（**我方 56 个工具全是 JSON 工具、无 argv
-载体**，无落地表面）、上下文窗口由模型推导（需先有真实 provider 的 token 实测样本——
-N5 实测本机 139 行 `tokensIn` 全为 0，零样本上建「模型→窗口」表等于把猜测写进配置）、
-400 溢出后一次性重建（需先采样各 provider 的 400 响应体，误判会把确定性失败当可重建）。
+**明确推迟（附前置条件）**：跨员工 / 跨租户的记忆分桶——private / role / team / task 四域
+已交付（见上文「2026-12-14 第 7 轮 · 四域记忆 role/task」），未做的只剩跨员工、跨租户
+分桶（需先解决多租户边界 + 跨会话注入不可撤销 + 与 append-only 审计对撞）；子 agent 委派
+（`toolsForSessionKind` 派生会话即权限提升，且预算按会话维度会被摊薄）、命令前缀规则 DSL
+（**我方 63 个工具全是 JSON 工具、无 argv 载体**，无落地表面）、上下文窗口由模型推导
+（需先有真实 provider 的 token 实测样本——N5 实测本机 139 行 `tokensIn` 全为 0，零样本上建
+「模型→窗口」表等于把猜测写进配置）、400 溢出后一次性重建（需先采样各 provider 的 400
+响应体，误判会把确定性失败当可重建）。
 
 **这一批的方法论**（值得后续沿用）：每个结论都配了红队——R2 复核首轮调研、R3.5 复核候选
 建议、主会话复核实施结果。于是本批**最值钱的产出是「推翻了什么」**：R2 与 R3.5 一共排掉
@@ -175,20 +177,26 @@ N5 实测本机 139 行 `tokensIn` 全为 0，零样本上建「模型→窗口�
 
 - [x] ✅ **首次成功漏斗（已交付）**：记录 opt-in 的 TTFV（安装 → 首个成功执行），目标中位数 ≤10 分钟；demo 完成率。已落地迁移 0101/0102、opt-in 双闸 + HMAC 匿名 ID、三类 listener、真实口径脚本、北极星判据、数据 API、双口径看板、生产启用 runbook、四级验收（真浏览器 + 真后端）与 CI 防复发；证据见 [TTFV 埋点方案](plan/ttfv-funnel-instrumentation.md)、[北极星判据](plan/north-star-business-confirmed.md)、[生产启用 runbook](plan/north-star-enablement.md)、[PROJECT-STATUS.md](archive/reports/project-status-r290-r475.md)。
 - [x] ✅ **3 个真实场景示例（已交付）**：每日报表导出、内网巡检、桌面数据填报；每个含代码、依赖、凭据占位、告警。已落地 [daily-report](../examples/daily-report/README.md)、[intranet-inspection](../examples/intranet-inspection/README.md)、[desktop-data-entry](../examples/desktop-data-entry/README.md)（各含代码 / `task.example.json` / README），有 `check:task-examples` 守卫 + 真跑验收。
-- [x] ✅ **CLI / MCP 一行接入（已交付）**：`acf` 与 MCP 配置的复制即用片段；MCP 工具面保持 56 工具全量覆盖并在上手入口聚焦高频集合，减少 LLM 选择成本。已落地 [quickstart「一行接入」](quickstart.md)（展示 8 个高频工具）+ [sdk-guide](sdk-guide.md) 对齐 + `mcpServers.autocodeflow` JSON 片段 + `test:mcp-tool-surface` 守卫（56 工具面全量校验）。
-- [x] ✅ **异常接管台（已落地）**：stalled / escalated 统一队列，运营视角一键接管，而不是只看 Agent 会话日志。已落地 [AgentSessionsPage](../apps/admin-web/src/pages/AgentSessionsPage.tsx) / [InboxPage](../apps/admin-web/src/pages/InboxPage.tsx) 的 stalled / escalated 徽标 + 判据。
-- [ ] **安装包瘦身（未做）**：桌面安装包按需下载 runtime；首装体积目标 ≤100MB。仓库内暂无相关实现，保持未完成。
+- [x] ✅ **CLI / MCP 一行接入（已交付）**：`acf` 与 MCP 配置的复制即用片段；MCP 工具面实测 **63** 个（`test:mcp-tool-surface` 守卫对账，annotations 63/63），上手入口聚焦高频集合以减少 LLM 选择成本。已落地 [quickstart「一行接入」](quickstart.md)（展示 8 个高频工具）+ [sdk-guide](sdk-guide.md) 对齐 + `mcpServers.autocodeflow` JSON 片段。
+- [x] ✅ **异常队列（已落地：统一队列 + 深链；收件箱处置按钮待产品裁决）**：stalled / escalated 已汇总进统一收件队列并给徽标与判据；escalated 小节在收件箱为**只读**（`READONLY_SECTIONS`，只给详情深链，无接管动作按钮）。节点级接管/暂停/改派只存在于编排干预面（intervention），与收件箱不是同一条路径；是否在收件箱补处置动作属产品口径，**待产品裁决**（OPEN-DECISIONS 暂无对应条目，需后续立项登记）。已落地 [AgentSessionsPage](../apps/admin-web/src/pages/AgentSessionsPage.tsx) / [InboxPage](../apps/admin-web/src/pages/InboxPage.tsx)。
+- [ ] **安装包瘦身（部分兑现，详见 S4-2 与 `docs/plan/desktop-package-slimming.md`）**：桌面 locale 裁剪与 `.map` 不出包已落地（待提交），运行时按需下载编排的内核已写、接线未做；首装体积目标以实测基线为准（体积硬闸见 `check-desktop-installer-size.mjs`），旧「≤100MB」口径已被自家实测证伪。
 
-## P2（按需求触发）
+## P2（三态：已交付 / 部分交付 / 未开始）
 
-- 环境隔离（dev/staging/prod）与一键 promote。
-- 漏跑监控、调度日历、SLA。
-- K8s / 容器执行器（仅在有明确 design partner 需求时）。
-- macOS GUI（Windows 主线验证后再评估）。
+> 状态口径：**已交付** = 代码与守卫可对账；**部分交付** = 有组件、缺端点/接线；**未开始** = 仓内无实现。证据级别除注明外均为静态探查（读源码/守卫脚本，未跑真进程集成）。
+
+| 条目 | 状态 | 事实与证据 | 备注 / 缺口 |
+|---|---|---|---|
+| 漏跑监控（misfire 落点对账） | **已交付** | `auditMissedFirePoints` 每 5 分钟扫描落点存在性对账（`scheduler.service.ts:1540`）；错失落点经 `recordCronSlotMissed` 落库计数（`:1608`、`:4311`） | — |
+| 节点 SLA（写 / 扫 / 升级三段链） | **已交付** | 派发同事务写 `sla_at` → `orchestration/transport/sla-scan.util.ts` 扫描 → 超时只置 `escalated` 并确定性升级；证据见 2026-12-15 第 17/18 批记录 | 未跑真 PG e2e 复核三段时序 |
+| 环境隔离（dev/staging/prod）与一键 promote | **部分交付** | 已有 staging compose override（`docker-compose.staging.yml`，资源减半 + debug 日志）；全仓 `promote` 命中仅记忆升格（`memory-promotion`）与部署 rollout，**无环境 promote 端点** | 多实例环境隔离、一键 promote 路由与接线未做 |
+| 调度日历（calendar 排期 / 视图） | **未开始** | 全仓无调度日历功能命中；仅 `is-calendar-date` 日期校验装饰器（入参校验，非排期能力） | 待需求触发 |
+| K8s / 容器执行器 | **未开始**（按需） | 仓内无 K8s 执行器实现 | 仅在有明确 design partner 需求时评估 |
+| macOS GUI（桌面端 GUI 形态） | **未开始 / 待评估** | 桌面执行器当前即 macOS 形态；Windows 主线真机验证后再评估 GUI 扩展 | 跨平台 GUI 清单待 Windows 真机收口 |
 
 ## 明确不做（当前阶段）
 
-- 继续堆 MCP 工具数量 / 端点数量。
+- MCP 工具按准入判据新增，不按数量堆叠：每个新工具须回答「谁不用它会怎样 / 高频集合收益是什么」，当前实测 63 个（`test:mcp-tool-surface` 守卫对账）；端点数量同理，不为堆面而加端点。
 - 把企业 SSO/HA 当开源卖点（保留能力，不做叙事主线）。
 - 桌面 V2 渲染层重写（已回退过一次）。
 - 覆盖率棘轮、i18n 全量迁移、微基准作为路线图主项——归入维护预算。
@@ -197,15 +205,17 @@ N5 实测本机 139 行 `tokensIn` 全为 0，零样本上建「模型→窗口�
 
 **北极星**：每周产生「业务结果」的自动化运行数（有产物 / 有证据 / 被业务确认），按活跃实例统计。（判据与 TTFV 漏斗已落地，口径定义不变，见 [北极星判据](plan/north-star-business-confirmed.md) 与 [TTFV 埋点方案](plan/ttfv-funnel-instrumentation.md)。）
 
-**先行指标**：
+**先行指标**（接入状态如实标注；「未接入」= 仓内无采集脚本或未进 `metrics-health-collect`，不代表达标）：
 
-- TTFV 中位数 ≤10 分钟；
-- **每周被指派到真实执行器并通过验收的 SOP 版本数（SOP 主线路径的先行动作指标；复用现有 SOP 成功率/接管率指标的数据源，零新增埋点）**；
-- 24h 激活率 ≥60%；
-- 模板 → 成功转化率 ≥80%；
-- W4 实例留存 ≥40%；
-- 桌面 SOP 成功率 ≥90%，人工接管率 ≤10%；
-- 社区：star / fork / 外部 contributor / issue 响应时间。
+| 先行指标 | 目标 | 采集接入现状 | 证据级别 / 缺口 |
+|---|---|---|---|
+| TTFV 中位数 | ≤10 分钟 | 脚本 `ttfv-real-metrics.mjs`（输出 `ttfv_minutes`）已存在；**未接入** `metrics-health-collect`，健康度判定也未纳入该口径 | 静态探查：脚本存在；未连库取数，真实中位数未复核 |
+| 每周被指派到真实执行器并通过验收的 SOP 版本数 | SOP 主线先行动作指标 | **未接入**：无周版本计数脚本；`sop-success-rate.mjs` 只算成功率/接管率，复用同一 `sop_assignments` 数据源的版本口径尚未落地 | 静态探查；零新增埋点的口径待补 |
+| 24h 激活率 | ≥60% | 本轮接入 `metrics-health-collect`：取 `ttfv-real-metrics.mjs` 输出的 `activation_24h`；无库 / 缺表记 `no_data`（met=false，不伪造达标） | 静态 + 脚本自检；真库样本未跑 |
+| 模板 → 成功转化率 | ≥80% | **未接入**：`funnel_events`（迁移 0101）无模板归属字段（无 `template_id` / 来源模板列），任务实体也不回链模板；模板实例化未埋点漏斗，当前无法归因到模板 | 静态探查（表结构 + 任务实体）；需先补埋点再谈转化口径 |
+| W4 实例留存 | ≥40% | 已接入 `w4-retention.mjs` → `metrics-health-collect` | 静态探查；真库样本未跑 |
+| 桌面 SOP 成功率 / 人工接管率 | 成功率 ≥90% / 接管率 ≤10% | 已接入 `sop-success-rate.mjs` → `metrics-health-collect`；**CI 产数待接**（采集脚本在，CI 调度 / 看板未挂） | 静态探查 |
+| 社区：star / fork / 外部 contributor / issue 响应时间 | — | **未接入**：外部数据，非本仓采集面；需外部来源（平台 API）另行汇总 | 静态探查 |
 
 ## 参考实现（只借鉴语义，不引入依赖）
 

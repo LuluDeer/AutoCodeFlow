@@ -504,7 +504,7 @@ export class AppDeploymentController {
     // 的不可区分拒绝姿态），部署存在性从此不可探测。
     const deployment = await this.svc
       .findById(dto.deploymentId)
-      .catch(() => null);
+      .catch((): null => null);
     const executorId = deployment?.executorId ?? null;
     const valid = executorId
       ? await this.executorService.validateExecutorToken(executorId, token)

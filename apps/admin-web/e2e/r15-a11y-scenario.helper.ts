@@ -8,6 +8,7 @@ import { expect } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 import {
   type Evidence,
+  type Json,
   mark,
   noteClick,
   push,
@@ -331,7 +332,7 @@ export async function loginZhAndSwitchToEn(
     record(ev, '[en] 真点击语言按钮切到 English（localStorage autoflow-lang=en + html lang=en + 关键标签/按钮英文）',
       enListHeading === 'Orchestration graphs'
         && enListMeta.lang === 'en' && enListMeta.stored === 'en'
-        && (listKeyLabels.description ?? '').includes('Read-only view')
+        && listKeyLabels.description === 'View graphs, track runs and handle nodes that need attention.'
         && listKeyLabels.openById === 'Open by ID'
         && listKeyLabels.openPlaceholder === 'Enter a graph ID'
         && (listKeyLabels.openBtn ?? '').trim() === 'Open'

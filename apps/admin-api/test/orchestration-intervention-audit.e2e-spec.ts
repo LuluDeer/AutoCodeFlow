@@ -40,8 +40,7 @@ import { CreateAgentCheckpoint1790000000245 } from "../src/migrations/1790000000
 import { CreateOrchestrationTraceSpan1790000000246 } from "../src/migrations/1790000000246-CreateOrchestrationTraceSpan";
 import { AuditLogsAppendOnlyGuard1790000000006 } from "../src/migrations/1790000000006-AuditLogsAppendOnlyGuard";
 
-import { EmployeeBudgetService } from "../src/modules/employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../src/modules/employee/lease/employee-lease.service";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../src/modules/orchestration/__tests__/employee-port.providers";
 import { AuditLog } from "../src/modules/audit/entities/audit-log.entity";
 import { AuditService } from "../src/modules/audit/audit.service";
 import { AgentCheckpoint } from "../src/modules/orchestration/entities/agent-checkpoint.entity";
@@ -362,8 +361,7 @@ beforeAll(async () => {
     ],
     providers: [
       OrchestrationInterventionService,
-      EmployeeLeaseService,
-      EmployeeBudgetService,
+      ...ORCH_EMPLOYEE_PROVIDERS,
       AuditService,
     ],
   }).compile();

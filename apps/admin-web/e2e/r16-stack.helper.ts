@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -241,6 +241,7 @@ export async function startR16Stack(options: {
       JWT_SECRET: randomBytes(32).toString('hex'),
       JWT_REFRESH_SECRET: randomBytes(32).toString('hex'),
       EXECUTOR_SECRET: randomBytes(32).toString('hex'),
+      SEC_SECRETS_KEY: randomBytes(32).toString('hex'),
       INITIAL_ADMIN_PASSWORD: adminPassword,
       INITIAL_ADMIN_EMAIL: 'r16-admin@autoflow.local',
       AI_PROVIDER: 'disabled',
@@ -277,7 +278,6 @@ export async function startR16Stack(options: {
       waitHttp(webUrl, web),
     ]);
     expect(existsSync(join(outDir, 'index.html')), 'vite 生产包必须产出 index.html').toBe(true);
-    const statOut = (await exec('stat', ['-f', '%m', apiMain], { timeout: 5_000 })).stdout.trim();
     const stack: R16Stack = {
       temp,
       apiUrl,
@@ -286,7 +286,7 @@ export async function startR16Stack(options: {
       adminPassword,
       apiDistDir,
       apiDistSource,
-      apiDistBuiltAt: new Date(Number(statOut) * 1_000).toISOString(),
+      apiDistBuiltAt: statSync(apiMain).mtime.toISOString(),
       webBuildMs,
       git,
       startupAt: new Date().toISOString(),

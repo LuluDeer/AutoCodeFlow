@@ -29,8 +29,9 @@ import {
 } from "./rewind-fence";
 
 /** 极简框架替身可能没有 @Inject；缺席降级 no-op（同 workbench.controller.ts:71）。 */
+const noopDecorator: (...args: any[]) => any = () => undefined;
 const Inject: (...args: any[]) => any =
-  typeof NestInject === "function" ? NestInject : () => () => undefined;
+  typeof NestInject === "function" ? NestInject : noopDecorator;
 
 /** DI token：生产由 WorkbenchModule useExisting 别名到真实服务。 */
 export const REWIND_GENERATION_SOURCE = "REWIND_GENERATION_SOURCE";

@@ -137,7 +137,7 @@ export class SteerInboxService {
 
   onModuleDestroy(): void {
     if (this.client && this.client.status !== "end") {
-      void this.client.quit().catch(() => undefined);
+      void this.client.quit().catch((): undefined => undefined);
     }
     this.client = null;
   }

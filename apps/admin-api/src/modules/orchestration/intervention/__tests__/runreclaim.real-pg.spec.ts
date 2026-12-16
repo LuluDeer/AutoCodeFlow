@@ -29,8 +29,9 @@ import { CreateOrchestrationTraceSpan1790000000246 } from "../../../../migration
 import { HttpExceptionFilter } from "../../../../common/filters/http-exception.filter";
 import { JwtAuthGuard } from "../../../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../../../common/guards/roles.guard";
-import { EmployeeBudgetService } from "../../../employee/budget/employee-budget.service";
 import { EmployeeLeaseService } from "../../../employee/lease/employee-lease.service";
+import { getRuntimeCountersSnapshot } from "../../../metrics/runtime-metrics-entry";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../../__tests__/employee-port.providers";
 import { OrchestrationInterventionController } from "../../orchestration-intervention.controller";
 import { OrchestrationInterventionService } from "../orchestration-intervention.service";
 
@@ -374,8 +375,7 @@ beforeAll(async () => {
     controllers: [OrchestrationInterventionController],
     providers: [
       OrchestrationInterventionService,
-      EmployeeBudgetService,
-      EmployeeLeaseService,
+      ...ORCH_EMPLOYEE_PROVIDERS,
       { provide: APP_GUARD, useValue: jwtGuard },
       { provide: APP_GUARD, useClass: RolesGuard },
     ],
@@ -727,6 +727,11 @@ describeWithPg("P4 整 run 暂停/回收（真实 PG · 243-246）", () => {
   });
 
   it("cancelRun 重复：run 已 cancelled 只补干预行，不重复释放（reserved 不再变）", async () => {
+    const cancellations = () =>
+      getRuntimeCountersSnapshot()
+        .get("autoflow_orchestration_run_terminal_total")
+        ?.get(JSON.stringify({ status: "cancelled" })) ?? 0;
+    const before = cancellations();
     const s = await seed({
       reserved: "0.5000",
       nodes: [{ state: "running", slice: "0.5000" }],
@@ -770,6 +775,13 @@ describeWithPg("P4 整 run 暂停/回收（真实 PG · 243-246）", () => {
       ),
     ).toBe(2);
     expect(await nodeStates(s.nodeRunIds)).toEqual(["cancelled"]);
+    expect(
+      await count(
+        "orchestration_trace_span",
+        `WHERE "run_id" = '${s.runId}' AND "kind" = 'graph.end'`,
+      ),
+    ).toBe(1);
+    expect(cancellations()).toBe(before + 1);
   });
 
   it("cancelRun 节点数超上限：409 run_cancel_too_large 且零改写", async () => {

@@ -227,6 +227,8 @@ function createGateFake(init: FakeInit = {}): GateFake {
         );
         return [{ checkpointSeq: fake.node.checkpointSeq }];
       }
+      if (w.includes('FROM "orchestration_edge"')) return [];
+      if (w.includes('UPDATE "orchestration_run"')) return [{ id: params[0] }];
       if (w.includes('SELECT "state" FROM "orchestration_node_run"')) {
         // graph 收束判定：单节点 run 在终态写之后必然全部终态（写 graph.end）。
         return [{ state: fake.node.state }];
@@ -405,6 +407,10 @@ describe("HumanApprovalTransportAdapter", () => {
         leaseReleased: true,
       });
       expect(fake.node.state).toBe("succeeded");
+      expect(fake.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE "orchestration_run"'),
+        [RUN_ID, "succeeded", "running", null],
+      );
       expect(fake.ticket?.status).toBe("applied");
       expect(fake.ticket?.chosen).toBe("allow");
       expect(fake.checkpoints.map((cp) => cp.kind)).toEqual(["node_done"]);
@@ -429,6 +435,10 @@ describe("HumanApprovalTransportAdapter", () => {
 
       expect(result).toMatchObject({ action: "failed", nodeState: "failed" });
       expect(fake.node.state).toBe("failed");
+      expect(fake.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE "orchestration_run"'),
+        [RUN_ID, "failed", "running", null],
+      );
       expect(fake.checkpoints.map((cp) => cp.kind)).toEqual(["node_failed"]);
       expect(fake.spans.map((span) => span.kind)).toEqual([
         "node.end",

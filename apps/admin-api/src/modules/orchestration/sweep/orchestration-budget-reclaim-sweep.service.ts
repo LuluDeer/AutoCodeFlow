@@ -1,12 +1,16 @@
-import { Injectable, Logger, Optional } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Cron } from "@nestjs/schedule";
 import { DataSource } from "typeorm";
 
 import { LeaderGateService } from "../../../common/leader-gate/leader-gate.service";
 import { guardedCron } from "../../../common/utils/cron-guard.util";
-import { EmployeeBudgetService } from "../../employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import {
+  ORCH_BUDGET_PORT,
+  ORCH_LEASE_PORT,
+  type OrchBudgetPort,
+  type OrchLeasePort,
+} from "../dispatch/employee-lease-budget.port";
 import { rowsOf, ruToText, isObject } from "../join/orchestration-shared.util";
 import { asText } from "../transport/transport-support.util";
 import {
@@ -33,7 +37,7 @@ import {
  *
  * 清扫两类「已是终态但账还没平」的孤儿：
  *   · 终态 run / 已 terminated 的 node_run 留下的 run-scope budget_allocation
- *     `reserved > 0` → 逐条 `EmployeeBudgetService.release`；
+ *     `reserved > 0` → 逐条预算端口 `release`；
  *   · holder 已 failed/cancelled 的 `resource_lease` 仍 active → 逐条 release。
  *
  * 安全性：候选 SQL 以 `COALESCE(finished_at, ...) <= now - grace` 为硬条件，
@@ -49,8 +53,10 @@ export class OrchestrationBudgetReclaimSweepService {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly budget: EmployeeBudgetService,
-    private readonly leases: EmployeeLeaseService,
+    @Inject(ORCH_BUDGET_PORT)
+    private readonly budget: OrchBudgetPort,
+    @Inject(ORCH_LEASE_PORT)
+    private readonly leases: OrchLeasePort,
     @Optional()
     private readonly leaderGate: LeaderGateService | null = null,
     @Optional()

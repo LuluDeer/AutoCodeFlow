@@ -34,11 +34,11 @@
 ```ts
 if (data?.status !== 'running' && data?.status !== 'pending') return;
 const url = `${base}/tasks/${taskId}/executions/${execId}/logs/stream`
-          + (token ? `?access_token=${encodeURIComponent(token)}` : '');
-const es = new EventSource(url);
+          + (ticket ? `?ticket=${encodeURIComponent(ticket)}` : '');
+const es = new EventSource(url); // ticket = POST /auth/sse-ticket 换取的 30s 短效 sse_ticket
 ```
 
-- EventSource 无法带请求头 → 后端仅对日志流路由支持 access_token 查询参数鉴权
+- EventSource 无法带请求头 → 常规 Authorization 头调 `POST /auth/sse-ticket` 换 30s 短效 `sse_ticket`，`?ticket=` 仅对 `/logs/stream` 等 SSE 后缀被读取（`?access_token=` 已撤销）
 - `onmessage` 逐行 append（畸形 JSON 忽略）；`done` 事件关流并 `refresh()` 拉终态
 - error 关流并置 `streamDisconnected`；reconnectKey 支持手动重连
 

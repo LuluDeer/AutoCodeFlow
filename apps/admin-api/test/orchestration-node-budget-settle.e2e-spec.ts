@@ -37,8 +37,7 @@ import { CreateOrchestrationRun1790000000244 } from "../src/migrations/179000000
 import { CreateAgentCheckpoint1790000000245 } from "../src/migrations/1790000000245-CreateAgentCheckpoint";
 import { CreateOrchestrationTraceSpan1790000000246 } from "../src/migrations/1790000000246-CreateOrchestrationTraceSpan";
 
-import { EmployeeBudgetService } from "../src/modules/employee/budget/employee-budget.service";
-import { EmployeeLeaseService } from "../src/modules/employee/lease/employee-lease.service";
+import { ORCH_EMPLOYEE_PROVIDERS } from "../src/modules/orchestration/__tests__/employee-port.providers";
 import { AgentNodeCompletionService } from "../src/modules/orchestration/transport/agent-node-completion.service";
 
 function readRootEnv(): Record<string, string> {
@@ -395,11 +394,7 @@ beforeAll(async () => {
         extra: extraOptions(),
       }),
     ],
-    providers: [
-      EmployeeBudgetService,
-      EmployeeLeaseService,
-      AgentNodeCompletionService,
-    ],
+    providers: [...ORCH_EMPLOYEE_PROVIDERS, AgentNodeCompletionService],
   }).compile();
 
   app = moduleRef.createNestApplication();

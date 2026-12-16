@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'dotenv';
 import { expect, test, type APIRequestContext, type Page, type Response } from '@playwright/test';
-import { startR10Stack } from './r10-stack.helper';
+import { startR16Stack, waitPost } from './r16-stack.helper';
 
 /**
  * R12 · 第十三批「编排查干预动作真浏览器验收」（L4：真 Chromium + 真 admin-api + 独立真 PG/Redis
@@ -23,14 +23,12 @@ import { startR10Stack } from './r10-stack.helper';
  *     → 直连真 PG 补第二个 node_run 事实行（非根 node_run 没有建行 API）→
  *     claim → start → complete 真 API 把根 node_run 置 running、第二个置 failed。
  *  2. 真浏览器登录 ADMIN → /orchestration-graphs/:id → 点 running 节点开抽屉 →
- *     点「暂停」→ 二次确认 → 真 POST /api/orchestration/runs/:runId/pause 200 →
+ *     点「暂停」→ 二次确认 → 真 POST /api/orchestration/nodes/:nodeRunId/pause 200 →
  *     直连 PG 断言 orchestration_node_run.state=blocked、orchestration_run.state=paused、
  *     orchestration_intervention 行（action/before/after/reason/idempotency/actor）。
- *  3. 暂停后 UI 只有 TakeoverSkeleton 无 resume 入口（gap 记录，见 gaps）→ 用真 API
- *     POST /api/orchestration/nodes/:nodeRunId/resume 200 验证后端 blocked→queued 可恢复
- *     （run.state 回 running）。
- *  4. failed 节点点「重试」：先用旧 fencing token 触发 409 RESOURCE_LEASE_FENCED →
- *     错误条 + 不乐观改状态；再用正确 token 重试试 200 → attempt 1→2（DB 断言）。
+ *  3. 同一抽屉里点「继续」，不填 token → 节点 blocked→queued，run 回 running。
+ *  4. failed 节点点「重试」：错误 fencing token 触发 409 RESOURCE_LEASE_FENCED →
+ *     确认框内报错并保留输入，原框只改 token，以同一幂等键重提 → attempt 1→2。
  *  5. 非授权 USER 的 API 直调 403 + 浏览器被 RequireAdmin 门拦（记录为 gap）。
  *
  * 反假绿：ACF_R12_FALSE_GREEN=tautology 把「pause 后 state=paused」的断言改成恒真
@@ -41,7 +39,7 @@ import { startR10Stack } from './r10-stack.helper';
  * ACF_R12_INTERVENTION_RUN_DIR（默认 /tmp/acf-browser-r13-intervention）。
  */
 type Json = Record<string, any>;
-type Stack = Awaited<ReturnType<typeof startR10Stack>>;
+type Stack = Awaited<ReturnType<typeof startR16Stack>>;
 
 const RUN_DIR = process.env.ACF_R12_INTERVENTION_RUN_DIR ?? '/tmp/acf-browser-r13-intervention';
 /** 反假绿：tautology 模式把「pause 后 state=paused」断言写成恒真，并由 fail-closed 守卫强制转红。 */
@@ -185,7 +183,7 @@ async function apiCall<T = Json>(
   };
 }
 
-/** 直连真 PG（PG 连接参数取 apps/admin-api/.env，库名由 startR10Stack 的随机库给出）。 */
+/** 直连真 PG（环境变量优先，库名由 startR16Stack 的随机库给出）。 */
 async function dbQuery<T extends Json = Json>(sql: string, params: unknown[] = []): Promise<T[]> {
   const source = existsSync(databaseEnvPath) ? parse(readFileSync(databaseEnvPath)) : {};
   const client = new Client({
@@ -277,7 +275,7 @@ test.beforeAll(async () => {
       chosenApiPort = process.env.ACF_R12_API_PORT ?? String(await freePort());
       chosenWebPort = process.env.ACF_R12_WEB_PORT ?? String(await freePort());
       try {
-        stack = await startR10Stack({ apiPort: chosenApiPort, webPort: chosenWebPort });
+        stack = await startR16Stack({ apiPort: chosenApiPort, webPort: chosenWebPort, runDir: RUN_DIR });
         lastError = undefined;
         break;
       } catch (error) {
@@ -291,16 +289,6 @@ test.beforeAll(async () => {
     writeJson('stack-error.json', { at: new Date().toISOString(), error: bootError });
     throw error;
   }
-  writeJson('stack.json', {
-    at: new Date().toISOString(),
-    apiUrl: stack.apiUrl,
-    webUrl: stack.webUrl,
-    database: stack.database,
-    apiPort: chosenApiPort,
-    webPort: chosenWebPort,
-    admin: 'admin',
-    note: '独立随机库(真 PostgreSQL) + docker Redis + 真 admin-api dist + vite preview 生产包 + Playwright Chromium；端口动态取 OS 临时端口',
-  });
 });
 
 test.afterAll(async () => {
@@ -323,7 +311,7 @@ test.afterAll(async () => {
   });
 });
 
-test('R12-1 真栈干预动作：running→pause→PG 事实 → resume → failed→retry 新 attempt → 旧 token 409 不乐观改状态', async ({
+test('R12-1 真栈节点干预：暂停→原节点恢复；失败节点重试 409 保留输入→原框修正 token 同键重提，attempt 1→2', async ({
   page,
   request,
   browser,
@@ -593,7 +581,7 @@ test('R12-1 真栈干预动作：running→pause→PG 事实 → resume → fail
     record(ev, 'API：非授权 USER 登录拿 token', (userLogin.status === 200 || userLogin.status === 201) && !!userToken, { status: userLogin.status, hasToken: !!userToken });
     const forbid = await apiCall<Json>(
       request, 'POST', `/orchestration/nodes/${failedNodeRunId}/retry`, userToken,
-      { reason: 'r12 非授权用户 403 验证', idempotencyKey: `r12int-403-${RUN_TAG}` },
+      { runId, reason: 'r12 非授权用户 403 验证', idempotencyKey: `r12int-403-${RUN_TAG}` },
     );
     const forbidCode = forbid.raw?.errorCode ?? forbid.body?.errorCode;
     record(ev, 'API 级 403：非授权 USER retry → 403 ORCH_INTERVENTION_UNAUTHORIZED 且零副作用', forbid.status === 403 && forbidCode === 'ORCH_INTERVENTION_UNAUTHORIZED', {
@@ -610,16 +598,12 @@ test('R12-1 真栈干预动作：running→pause→PG 事实 → resume → fail
     await browserLoginAs(page, ev, 'admin', stack!.adminPassword, /^(admin|ADMIN)$/);
 
     let runDetailRequests = 0;
+    const interventionPosts: string[] = [];
+    const confirmedPaths: string[] = [];
     page.on('request', (req) => {
-      try {
-        if (req.method() === 'GET' && new URL(req.url()).pathname === `/api/orchestration-runs/${runId}`) runDetailRequests += 1;
-      } catch { /* ignore */ }
-    });
-    let pausePostRequests = 0;
-    page.on('request', (req) => {
-      try {
-        if (req.method() === 'POST' && new URL(req.url()).pathname === `/api/orchestration/runs/${runId}/pause`) pausePostRequests += 1;
-      } catch { /* ignore */ }
+      const { pathname } = new URL(req.url());
+      if (req.method() === 'GET' && pathname === `/api/orchestration-runs/${runId}`) runDetailRequests += 1;
+      if (req.method() === 'POST' && /^\/api\/orchestration\/(nodes|runs)\//.test(pathname)) interventionPosts.push(pathname);
     });
 
     ev.url = detailUrlFor(graphId, runId);
@@ -627,7 +611,7 @@ test('R12-1 真栈干预动作：running→pause→PG 事实 → resume → fail
     await page.goto(ev.url);
     await expect(page.getByTestId('orch-detail-page')).toBeVisible({ timeout: 25_000 });
     await expect(page.getByTestId('orch-node')).toHaveCount(3, { timeout: 25_000 });
-    await expect(nodeLocator(page, nodeKeys[0])).toContainText('running', { timeout: 25_000 });
+    await expect(nodeLocator(page, nodeKeys[0])).toContainText('运行中', { timeout: 25_000 });
     const nodeCountDom = await page.getByTestId('orch-node').count();
     const edgeCountDom = await page.getByTestId('orch-edge').count();
     record(ev, '浏览器：/orchestration-graphs/:id 详情加载（3 节点 2 边 + run 状态）', nodeCountDom === 3 && edgeCountDom === 2, {
@@ -638,64 +622,86 @@ test('R12-1 真栈干预动作：running→pause→PG 事实 → resume → fail
     noteClick(ev, 'click running node', { nodeKey: nodeKeys[0] });
     await nodeLocator(page, nodeKeys[0]).click();
     const drawer = page.getByTestId('orch-node-drawer');
-    await expect(drawer).toBeVisible({ timeout: 20_000 });
-    await expect(drawer.getByTestId('orch-node-run-state').first()).toHaveText('运行中', { timeout: 20_000 });
+    const dialog = page.getByTestId('orch-intervention-dialog');
+    const reasonField = dialog.getByTestId('orch-intervention-reason');
+    const tokenField = dialog.getByTestId('orch-intervention-token');
+    const confirmButton = dialog.getByRole('button', { name: '确认执行' });
+    const expectNode = async (index: number, state: string, attempt: number) => {
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByTestId('orch-node-id')).toHaveText(nodeIds[index]);
+      await expect(drawer.getByTestId('orch-node-run-state')).toHaveText(state);
+      await expect(drawer.locator('.acf-orch-run-item__attempt')).toHaveText(`尝试序号 ${attempt}`);
+      await expect(nodeLocator(page, nodeKeys[index])).toContainText(state);
+    };
+    const confirmNode = async (action: 'pause' | 'resume' | 'retry', nodeRunId: string, reason: string, expectedFencingToken?: string) => {
+      // 连续比对完整写序列：确认前不得抢发，确认后不得双发或绕到 run 级路由。
+      expect(interventionPosts).toEqual(confirmedPaths);
+      const path = `/api/orchestration/nodes/${nodeRunId}/${action}`;
+      confirmedPaths.push(path);
+      noteClick(ev, `click 确认执行（${action}）`, { nodeRunId });
+      const [response] = await Promise.all([waitPost(page, path), confirmButton.click()]);
+      noteApi(ev, `POST ${path}`, response);
+      expect(interventionPosts).toEqual(confirmedPaths);
+      const payload: Json = response.request().postDataJSON();
+      expect(payload).toEqual({
+        runId, reason, idempotencyKey: expect.stringMatching(/\S/),
+        ...(expectedFencingToken === undefined ? {} : { expectedFencingToken }),
+      });
+      const json: Json = await response.json();
+      return { status: response.status(), data: json.data ?? json, payload };
+    };
+    const readInterventions = () => dbQuery<Json>(
+      `SELECT "id","run_id","node_run_id","action","actor_user_id","before_state","after_state","reason","idempotency_key"
+         FROM "orchestration_intervention" WHERE "run_id" = $1::uuid ORDER BY "created_at" ASC`, [runId],
+    );
+    const activeLeases = (nodeRunId: string) => dbQuery<Json>(
+      `SELECT "id","fencing_token" FROM "resource_lease" WHERE "resource_key" = $1 AND "expires_at" > now()`, [`node:${nodeRunId}`],
+    );
+
+    await expectNode(0, '运行中', 1);
     const runningActionIds = await drawer.locator('[data-testid^="orch-act-"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
-    const runningAttemptText = await drawer.locator('.acf-orch-run-item__attempt').first().textContent();
-    record(ev, 'running 节点抽屉：动作矩阵 = pause/takeover，state=运行中 attempt=1', JSON.stringify(runningActionIds) === JSON.stringify(['orch-act-pause', 'orch-act-takeover']) && (runningAttemptText ?? '').includes('1'), {
-      runningActionIds, runningAttemptText,
+    record(ev, 'running 节点抽屉：动作矩阵 = pause/takeover，state=运行中 attempt=1', JSON.stringify(runningActionIds) === JSON.stringify(['orch-act-pause', 'orch-act-takeover']), {
+      runningActionIds,
     });
     await shot(page, ev, 'r12-02-running-drawer');
 
     // 点 pause → 二次确认
     noteClick(ev, 'click orch-act-pause');
     await drawer.getByTestId('orch-act-pause').click();
-    const dialog = page.getByTestId('orch-intervention-dialog');
     await expect(dialog).toBeVisible({ timeout: 10_000 });
-    const effectText = await page.getByTestId('orch-intervention-effect').textContent();
-    record(ev, 'pause 二次确认对话框：副作用文案 + 无 fencing token 输入（pause 不轮转）', (effectText ?? '').includes('停止派发') && (await page.getByTestId('orch-intervention-token').count()) === 0, {
-      effectText, tokenFields: await page.getByTestId('orch-intervention-token').count(), pausePostRequestsBeforeConfirm: pausePostRequests,
+    const effectText = await dialog.getByTestId('orch-intervention-effect').textContent();
+    record(ev, 'pause 二次确认：仅暂停该节点并释放租约，无 fencing token 输入，确认前未发请求', (effectText ?? '').includes('暂停该节点并释放其租约') && await tokenField.count() === 0 && interventionPosts.length === 0, {
+      effectText, interventionPosts: [...interventionPosts],
     });
-    record(ev, '二次确认前未发 pause 请求（先确认后提交）', pausePostRequests === 0, { pausePostRequests });
     await shot(page, ev, 'r12-03-pause-dialog');
     noteClick(ev, 'fill orch-intervention-reason');
-    await page.getByTestId('orch-intervention-reason').fill('R12 验收：暂停运行中的节点（二次确认）');
+    const pauseReason = 'R12 验收：暂停运行中的节点（二次确认）';
+    await reasonField.fill(pauseReason);
     mark('phase 5b: confirm pause');
 
-    const pauseResponsePromise = page.waitForResponse(
-      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/orchestration/runs/${runId}/pause`,
-      { timeout: 20_000 },
-    );
-    noteClick(ev, 'click 确认执行（pause）');
-    await dialog.getByRole('button', { name: '确认执行' }).click();
-    const pauseResponse = await pauseResponsePromise;
-    const pauseBody = await pauseResponse.json().catch(() => ({} as Json));
-    noteApi(ev, 'POST /api/orchestration/runs/:runId/pause', pauseResponse);
-    const pauseBodyData: Json = pauseBody?.data ?? pauseBody;
-    record(ev, '真 POST /api/orchestration/runs/:runId/pause → 200', pauseResponse.status() === 200 && pauseBodyData?.action === 'pause' && pauseBodyData?.beforeState === 'running' && pauseBodyData?.afterState === 'blocked', {
-      status: pauseResponse.status(), body: pauseBodyData, pausePostRequests,
-    });
+    const pause = await confirmNode('pause', rootNodeRunId, pauseReason);
+    record(ev, '真 POST /api/orchestration/nodes/:nodeRunId/pause → 200，仅暂停当前节点', pause.status === 200
+      && pause.data.action === 'pause' && pause.data.runId === runId && pause.data.nodeRunId === rootNodeRunId
+      && pause.data.beforeState === 'running' && pause.data.afterState === 'blocked' && pause.data.attempt === 1
+      && pause.data.pausedNodeRunIds?.length === 1 && pause.data.pausedNodeRunIds[0] === rootNodeRunId, pause);
 
-    await expect(drawer.getByTestId('orch-node-run-state').first()).toHaveText('已阻塞', { timeout: 20_000 });
-    await expect(drawer.getByTestId('orch-takeover-skeleton')).toBeVisible({ timeout: 20_000 });
-    record(ev, 'UI 回读 pause 成功：抽屉 node_run 状态文案=已阻塞 + TakeoverSkeleton', true, {
-      stateText: await drawer.getByTestId('orch-node-run-state').first().textContent(),
-    });
+    await expect(dialog).toHaveCount(0);
+    await expectNode(0, '已阻塞', 1);
+    await expect(drawer.getByTestId('orch-takeover-skeleton')).toBeVisible();
+    await expect(drawer.getByTestId('orch-act-resume')).toBeEnabled();
+    await expect(drawer.getByTestId('orch-act-cancel')).toBeEnabled();
 
     // —— 直连真 PG 断言 pause 后的 state 与 intervention 行 ——
     const pauseNodeRows = await dbQuery<Json>('SELECT "id","state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [rootNodeRunId]);
     const pauseRunRows = await dbQuery<Json>('SELECT "id","state" FROM "orchestration_run" WHERE "id" = $1::uuid', [runId]);
-    const pauseIntRows = await dbQuery<Json>(
-      `SELECT "id","run_id","node_run_id","action","actor_user_id","before_state","after_state","reason","idempotency_key"
-         FROM "orchestration_intervention" WHERE "run_id" = $1::uuid AND "node_run_id" = $2::uuid ORDER BY "created_at" ASC`,
-      [runId, rootNodeRunId],
-    );
+    const pauseIntRows = await readInterventions();
+    const pauseLeases = await activeLeases(rootNodeRunId);
     ev.dbAssertions.push({ at: new Date().toISOString(), name: 'pause 后 orchestration_node_run', sql: 'SELECT id,state,attempt FROM orchestration_node_run WHERE id=$1', rows: pauseNodeRows });
     ev.dbAssertions.push({ at: new Date().toISOString(), name: 'pause 后 orchestration_run', sql: 'SELECT id,state FROM orchestration_run WHERE id=$1', rows: pauseRunRows });
-    ev.dbAssertions.push({ at: new Date().toISOString(), name: 'pause 后 orchestration_intervention', sql: 'SELECT ... FROM orchestration_intervention WHERE run_id=$1 AND node_run_id=$2', rows: pauseIntRows });
+    ev.dbAssertions.push({ at: new Date().toISOString(), name: 'pause 后 orchestration_intervention', sql: 'SELECT ... FROM orchestration_intervention WHERE run_id=$1', rows: pauseIntRows, pauseLeases });
 
-    record(ev, 'DB：pause 后 orchestration_node_run.state=blocked（attempt 不变）', pauseNodeRows[0]?.state === 'blocked' && Number(pauseNodeRows[0]?.attempt) === 1, {
-      rows: pauseNodeRows,
+    record(ev, 'DB：pause 后节点 blocked、attempt 不变，租约已释放', pauseNodeRows[0]?.state === 'blocked' && Number(pauseNodeRows[0]?.attempt) === 1 && pauseLeases.length === 0, {
+      rows: pauseNodeRows, pauseLeases,
     });
     // ⭐ 反假绿目标断言：「pause 后 state=paused」——tautology 开关下此处被改为恒真。
     const pauseStateOk = TAUTOLOGY_PROBE || (pauseNodeRows[0]?.state === 'blocked' && pauseRunRows[0]?.state === 'paused');
@@ -719,50 +725,44 @@ test('R12-1 真栈干预动作：running→pause→PG 事实 → resume → fail
     const pauseInt = pauseIntRows[0];
     record(ev, 'DB：orchestration_intervention 行（action=pause, before=running, after=blocked, reason/idempotency/actor）', pauseIntRows.length === 1
       && pauseInt?.action === 'pause' && pauseInt?.before_state === 'running' && pauseInt?.after_state === 'blocked'
-      && String(pauseInt?.reason ?? '').includes('R12 验收')
-      && String(pauseInt?.idempotency_key ?? '').length > 0
+      && pauseInt.id === pause.data.id && pauseInt.node_run_id === rootNodeRunId
+      && pauseInt.reason === pauseReason && pauseInt.idempotency_key === pause.payload.idempotencyKey
       && Number(pauseInt?.actor_user_id) === adminUserId, {
       row: pauseInt, adminUserId, count: pauseIntRows.length,
     });
     await shot(page, ev, 'r12-04-after-pause-blocked');
 
-    // ── 6. 「再点 resume」：blocked 状态 UI 走 TakeoverSkeleton，无 resume 入口（gap） ─
-    mark('phase 6: blocked gap + resume via API');
-    const afterPauseResumeButtons = await drawer.locator('[data-testid="orch-act-resume"]').count();
-    const afterPauseSkeleton = await drawer.getByTestId('orch-takeover-skeleton').count();
-    record(ev, 'gap 观察：pause 后 blocked 状态走 TakeoverSkeleton（无 orch-act-resume 入口）', afterPauseResumeButtons === 0 && afterPauseSkeleton === 1, {
-      resumeButtons: afterPauseResumeButtons, takeoverSkeleton: afterPauseSkeleton,
-    });
-    ev.gaps.push('pause 后 orchestration_node_run.state=blocked → NodeDetailDrawer isHandleableState(blocked) 渲染 TakeoverSkeleton，界面没有 resume 动作入口（不能「再点 resume」）；actionsForState 的 paused 键不是 node_run 的合法状态（DDL chk_orch_node_run_state 无 paused）→ paused→resume/cancel 动作矩阵在 UI 不可达。');
-
-    // 后端 resume 仍可用：真 API 直调（带原 lease 的 fencingToken）→ blocked→queued、run→running
-    const resumeResp = await apiCall<Json>(
-      request, 'POST', `/orchestration/nodes/${rootNodeRunId}/resume`, token,
-      { reason: 'R12 验收：恢复被暂停节点（UI 无入口，改走真 API 验证后端）', idempotencyKey: `r12int-resume-${RUN_TAG}`, expectedFencingToken: String(aToken) },
-    );
-    const resumeBody = resumeResp.body;
-    record(ev, 'API 直调 POST /orchestration/nodes/:nodeRunId/resume → 200（blocked→queued，run→running）', resumeResp.status === 200 && resumeBody?.afterState === 'queued' && resumeBody?.beforeState === 'blocked', {
-      status: resumeResp.status, beforeState: resumeBody?.beforeState, afterState: resumeBody?.afterState, fencingToken: resumeBody?.fencingToken,
-    });
+    // ── 6. 原节点抽屉中继续，pause 已释放租约，不填旧 token ──
+    mark('phase 6: resume in the same drawer');
+    noteClick(ev, 'click orch-act-resume（同一抽屉）');
+    await drawer.getByTestId('orch-act-resume').click();
+    await expect(dialog.getByTestId('orch-intervention-effect')).toContainText('重新排队该节点');
+    await expect(tokenField).toHaveValue('');
+    const resumeReason = 'R12 验收：恢复被暂停节点';
+    noteClick(ev, 'fill orch-intervention-reason（resume，token 留空）');
+    await reasonField.fill(resumeReason);
+    const resume = await confirmNode('resume', rootNodeRunId, resumeReason);
+    record(ev, '真 POST /api/orchestration/nodes/:nodeRunId/resume → 200（同一节点 blocked→queued）', resume.status === 200
+      && resume.data.action === 'resume' && resume.data.runId === runId && resume.data.nodeRunId === rootNodeRunId
+      && resume.data.beforeState === 'blocked' && resume.data.afterState === 'queued' && resume.data.attempt === 1
+      && resume.data.resumedNodeRunIds?.length === 1 && resume.data.resumedNodeRunIds[0] === rootNodeRunId, resume);
+    await expect(dialog).toHaveCount(0);
+    await expectNode(0, '已入队', 1);
     const afterResumeNode = await dbQuery<Json>('SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [rootNodeRunId]);
     const afterResumeRun = await dbQuery<Json>('SELECT "state" FROM "orchestration_run" WHERE "id" = $1::uuid', [runId]);
-    record(ev, 'DB：resume 后 node_run.state=queued 且 run.state=running', afterResumeNode[0]?.state === 'queued' && afterResumeRun[0]?.state === 'running', {
-      node: afterResumeNode[0], run: afterResumeRun[0],
-    });
-    ev.dbAssertions.push({ at: new Date().toISOString(), name: 'resume 后 node_run/run 状态', sql: 'SELECT state FROM orchestration_node_run / orchestration_run', rows: [afterResumeNode[0], afterResumeRun[0]] });
-
-    // 刷新页面核验 UI 读模型（含 RunStateLabel 缺 queued 分支的 gap）
-    await page.reload();
-    await expect(page.getByTestId('orch-detail-page')).toBeVisible({ timeout: 25_000 });
-    await expect(page.getByTestId('orch-node')).toHaveCount(3, { timeout: 25_000 });
-    await nodeLocator(page, nodeKeys[0]).click();
-    await expect(drawer).toBeVisible({ timeout: 20_000 });
-    const queuedStateText = await drawer.getByTestId('orch-node-run-state').first().textContent();
-    const queuedLabelIsUnknown = (queuedStateText ?? '').includes('未知状态');
-    record(ev, 'gap 观察：resume 后 node_run.state=queued 的 RunStateLabel 无 queued 分支→显示未知状态', queuedLabelIsUnknown, {
-      queuedStateText,
-    });
-    if (queuedLabelIsUnknown) ev.gaps.push('RunStateLabel（Labels.tsx）缺 queued 分支：resume 后 node_run.state=queued 在抽屉显示「未知状态」。');
+    const resumeIntRows = await readInterventions();
+    const resumeInt = resumeIntRows[1];
+    const resumeLeases = await activeLeases(rootNodeRunId);
+    const resumeFacts = { node: afterResumeNode[0], run: afterResumeRun[0], resumeIntRows, resumeLeases };
+    ev.dbAssertions.push({ at: new Date().toISOString(), name: 'resume 后 node_run/run、干预及租约', ...resumeFacts });
+    record(ev, 'DB：恢复后 queued / attempt 1、run running，原节点新增一条 resume 和新租约', afterResumeNode[0]?.state === 'queued'
+      && Number(afterResumeNode[0].attempt) === 1 && afterResumeRun[0]?.state === 'running'
+      && resumeIntRows.length === 2 && resumeIntRows[0].id === pauseInt.id && resumeInt.id === resume.data.id
+      && resumeInt.node_run_id === rootNodeRunId && resumeInt.action === 'resume'
+      && resumeInt.before_state === 'blocked' && resumeInt.after_state === 'queued' && Number(resumeInt.actor_user_id) === adminUserId
+      && resumeInt.reason === resumeReason && resumeInt.idempotency_key === resume.payload.idempotencyKey
+      && resumeLeases.length === 1 && Number(resumeLeases[0].fencing_token) > aToken
+      && String(resumeLeases[0].fencing_token) === resume.data.fencingToken, resumeFacts);
     await shot(page, ev, 'r12-05-after-resume-queued');
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0, { timeout: 5_000 });
@@ -770,125 +770,95 @@ test('R12-1 真栈干预动作：running→pause→PG 事实 → resume → fail
     // ── 7. 打开 failed 节点抽屉：动作矩阵 + attempt 1 ─────────────────────
     mark('phase 7: failed drawer');
     await nodeLocator(page, nodeKeys[1]).click();
-    await expect(drawer).toBeVisible({ timeout: 20_000 });
-    await expect(drawer.getByTestId('orch-node-run-state').first()).toHaveText('失败', { timeout: 20_000 });
+    await expectNode(1, '失败', 1);
     const failedActionIds = await drawer.locator('[data-testid^="orch-act-"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
-    const failedAttemptText = await drawer.locator('.acf-orch-run-item__attempt').first().textContent();
-    record(ev, 'failed 节点抽屉：动作矩阵 = retry/reassign/takeover/resume，attempt=1', JSON.stringify(failedActionIds) === JSON.stringify(['orch-act-retry', 'orch-act-reassign', 'orch-act-takeover', 'orch-act-resume']) && (failedAttemptText ?? '').includes('1'), {
-      failedActionIds, failedAttemptText,
+    record(ev, 'failed 节点抽屉：动作矩阵 = retry/reassign/takeover/resume，attempt=1', JSON.stringify(failedActionIds) === JSON.stringify(['orch-act-retry', 'orch-act-reassign', 'orch-act-takeover', 'orch-act-resume']), {
+      failedActionIds,
     });
     await shot(page, ev, 'r12-06-failed-drawer');
 
-    // ── 8. 409 路径：旧 fencing token 点 retry → 错误条 + 不乐观改状态 ─────
+    // ── 8. 409 路径：不匹配的 fencing token → 原框报错 + 输入和旧读模型不变 ──
     mark('phase 8: retry stale token');
     const before409Node = (await dbQuery<Json>('SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [failedNodeRunId]))[0];
-    const before409Int = await dbCount('SELECT COUNT(*)::int AS "n" FROM "orchestration_intervention" WHERE "node_run_id" = $1::uuid', [failedNodeRunId]);
+    const before409Leases = await activeLeases(failedNodeRunId);
+    record(ev, 'DB：重试前 failed / attempt 1，仍持有最初 claim 的有效租约', before409Node?.state === 'failed'
+      && Number(before409Node.attempt) === 1 && before409Leases.length === 1 && Number(before409Leases[0].fencing_token) === bToken,
+    { before409Node, before409Leases });
     const before409RunDetailRequests = runDetailRequests;
     const staleToken = String(bToken + 777);
+    const retryReason = 'R12 验收：重试失败节点';
 
-    noteClick(ev, 'click orch-act-retry（第一次，旧 token 409）');
+    noteClick(ev, 'click orch-act-retry（错误 token 409）');
     await drawer.getByTestId('orch-act-retry').click();
     await expect(dialog).toBeVisible({ timeout: 10_000 });
-    const retryEffectText = await page.getByTestId('orch-intervention-effect').textContent();
-    record(ev, 'retry 二次确认对话框：副作用文案含轮转 fencing token + token 输入可见', (retryEffectText ?? '').includes('轮转 fencing token') && (await page.getByTestId('orch-intervention-token').count()) === 1, {
-      retryEffectText,
-    });
+    await expect(dialog).toHaveRole('dialog');
+    await expect(dialog.getByTestId('orch-intervention-effect')).toContainText('轮转 fencing token');
+    await expect(tokenField).toBeVisible();
     noteClick(ev, 'fill orch-intervention-reason + orch-intervention-token（stale）');
-    await page.getByTestId('orch-intervention-reason').fill('R12 验收：旧 fencing token 重试（应 409）');
-    await page.getByTestId('orch-intervention-token').fill(staleToken);
-    const retry409Promise = page.waitForResponse(
-      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/orchestration/nodes/${failedNodeRunId}/retry`,
-      { timeout: 20_000 },
-    );
-    noteClick(ev, 'click 确认执行（retry 409）');
-    await dialog.getByRole('button', { name: '确认执行' }).click();
-    const retry409Resp = await retry409Promise;
-    const retry409Json = await retry409Resp.json().catch(() => ({} as Json));
-    const retry409Code = retry409Json?.errorCode ?? retry409Json?.data?.errorCode;
-    noteApi(ev, 'POST /api/orchestration/nodes/:nodeRunId/retry (stale token)', retry409Resp);
-    record(ev, '真 POST retry（旧 fencing token）→ 409 RESOURCE_LEASE_FENCED', retry409Resp.status() === 409 && retry409Code === 'RESOURCE_LEASE_FENCED', {
-      status: retry409Resp.status(), errorCode: retry409Code,
-    });
+    await reasonField.fill(retryReason);
+    await tokenField.fill(staleToken);
+    const originalDialog = await dialog.elementHandle();
+    const retry409 = await confirmNode('retry', failedNodeRunId, retryReason, staleToken);
+    record(ev, '真 POST retry（错误 fencing token）→ 409 RESOURCE_LEASE_FENCED', retry409.status === 409
+      && retry409.data.errorCode === 'RESOURCE_LEASE_FENCED', retry409);
 
-    const errBanner = page.getByTestId('orch-action-error');
-    await expect(errBanner).toBeVisible({ timeout: 10_000 });
-    const errBannerText = await errBanner.textContent();
-    record(ev, '409 后 UI 顶部错误条可见（role=alert）且含 409/租约冲突文案', (await errBanner.getAttribute('role')) === 'alert' && !!errBannerText, {
-      errBannerText, role: await errBanner.getAttribute('role'),
+    const inlineError = dialog.getByTestId('orch-intervention-error');
+    await expect(inlineError).toHaveRole('alert');
+    await expect(inlineError).toBeVisible();
+    await expect(inlineError).toContainText('资源租约已失效');
+    await expect(inlineError).toBeFocused();
+    await expect(page.getByTestId('orch-action-error')).toHaveCount(0);
+    await expect(reasonField).toHaveValue(retryReason);
+    await expect(tokenField).toHaveValue(staleToken);
+    await expect(tokenField).toBeEditable();
+    await expect(confirmButton).toBeEnabled();
+    record(ev, '409 在原确认框内提示租约冲突并保留理由和 token', await dialog.evaluate((current, original) => current === original, originalDialog), {
+      error: await inlineError.textContent(), reason: await reasonField.inputValue(), token: await tokenField.inputValue(),
     });
     const after409Node = (await dbQuery<Json>('SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [failedNodeRunId]))[0];
-    const after409Int = await dbCount('SELECT COUNT(*)::int AS "n" FROM "orchestration_intervention" WHERE "node_run_id" = $1::uuid', [failedNodeRunId]);
-    record(ev, '409 不乐观改状态：DB state=failed/attempt=1/0 新 intervention 行', after409Node?.state === 'failed' && Number(after409Node?.attempt) === 1 && after409Int === before409Int && after409Int === 0, {
-      before: before409Node, after: after409Node, interventionBefore: before409Int, interventionAfter: after409Int,
-    });
-    record(ev, '409 不乐观改状态：UI 仍显示失败 + attempt 1 + 动作按钮仍在 + 未重拉 getRun', (await drawer.getByTestId('orch-node-run-state').first().textContent()) === '失败'
-      && ((await drawer.locator('.acf-orch-run-item__attempt').first().textContent()) ?? '').includes('1')
-      && (await drawer.getByTestId('orch-act-retry').count()) === 1
-      && runDetailRequests === before409RunDetailRequests, {
-      stateText: await drawer.getByTestId('orch-node-run-state').first().textContent(),
-      attemptText: await drawer.locator('.acf-orch-run-item__attempt').first().textContent(),
+    const after409Int = await readInterventions();
+    const after409Leases = await activeLeases(failedNodeRunId);
+    const conflictFacts = { before409Node, after409Node, after409Int, after409Leases };
+    ev.dbAssertions.push({ at: new Date().toISOString(), name: '409 后 node_run、干预及租约', ...conflictFacts });
+    expect(after409Int).toEqual(resumeIntRows);
+    expect(after409Leases).toEqual(before409Leases);
+    record(ev, '409 无副作用：DB failed / attempt 1，未写入干预、未轮转租约', after409Node?.state === 'failed'
+      && Number(after409Node.attempt) === 1, conflictFacts);
+    await expectNode(1, '失败', 1);
+    record(ev, '409 不乐观改状态：UI 仍显示失败 + attempt 1 + 动作按钮仍在 + 未重拉 getRun', (await drawer.getByTestId('orch-act-retry').count()) === 1
+      && before409RunDetailRequests > 0 && runDetailRequests === before409RunDetailRequests, {
       runDetailRequestsBefore: before409RunDetailRequests, runDetailRequestsAfter: runDetailRequests,
     });
     await shot(page, ev, 'r12-07-retry-stale-409');
-    // 错误条渲染在页面顶层，抽屉 overlay 盖在它上面：抽屉打开时 dismiss 可见但
-    // pointer 被 overlay 拦截。这是真实层叠事实（记 gap），先关抽屉再关提示。
-    const dismissCovered = await page
-      .getByTestId('orch-action-error-dismiss')
-      .click({ timeout: 1_500 })
-      .then(() => false)
-      .catch(() => true);
-    record(ev, 'gap 观察：抽屉打开时错误条 dismiss 被 drawer overlay 拦截（不可点）', dismissCovered, {
-      errBannerVisible: await errBanner.isVisible(),
-    });
-    if (dismissCovered) {
-      ev.gaps.push('干预失败的错误条（orch-action-error）在抽屉打开时被 acf-orch-overlay--drawer 覆盖：dismiss 按钮可见但 pointer 被 overlay 拦截，必须先关抽屉才能关闭提示（真实层叠缺陷，本切片只记录不改业务页面）。');
-    }
-    noteClick(ev, 'press Escape 关抽屉 → dismiss 错误条 → 重开 failed 抽屉');
-    await page.keyboard.press('Escape');
-    await expect(drawer).toHaveCount(0, { timeout: 5_000 });
-    await page.getByTestId('orch-action-error-dismiss').click();
-    await expect(errBanner).toHaveCount(0, { timeout: 5_000 });
-    record(ev, '关抽屉后错误条 dismiss 可点并消失', true, {});
-    await nodeLocator(page, nodeKeys[1]).click();
-    await expect(drawer).toBeVisible({ timeout: 20_000 });
-    await expect(drawer.getByTestId('orch-node-run-state').first()).toHaveText('失败', { timeout: 20_000 });
 
-    // ── 9. 正确 token 重试 → 200 → attempt 1→2 ─────────────────────────────
+    // ── 9. 只就地改 token，不重开、不重填理由；同键重提 → 200 → attempt 1→2 ──
     mark('phase 9: retry valid token');
-    noteClick(ev, 'click orch-act-retry（第二次，正确 token）');
-    await drawer.getByTestId('orch-act-retry').click();
-    await expect(dialog).toBeVisible({ timeout: 10_000 });
-    noteClick(ev, 'fill orch-intervention-reason + orch-intervention-token（正确）');
-    await page.getByTestId('orch-intervention-reason').fill('R12 验收：重试失败节点（正确 token）');
-    await page.getByTestId('orch-intervention-token').fill(String(bToken));
-    const retryOkPromise = page.waitForResponse(
-      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/orchestration/nodes/${failedNodeRunId}/retry`,
-      { timeout: 20_000 },
-    );
-    noteClick(ev, 'click 确认执行（retry 200）');
-    await dialog.getByRole('button', { name: '确认执行' }).click();
-    const retryOkResp = await retryOkPromise;
-    const retryOkJson = await retryOkResp.json().catch(() => ({} as Json));
-    const retryOkData: Json = retryOkJson?.data ?? retryOkJson;
-    noteApi(ev, 'POST /api/orchestration/nodes/:nodeRunId/retry', retryOkResp);
-    record(ev, '真 POST retry（正确 token）→ 200，beforeState=failed afterState=created attempt=2', retryOkResp.status() === 200 && retryOkData?.beforeState === 'failed' && retryOkData?.afterState === 'created' && Number(retryOkData?.attempt) === 2, {
-      status: retryOkResp.status(), body: retryOkData,
-    });
+    noteClick(ev, 'fill orch-intervention-token（原框改正）');
+    await tokenField.fill(String(bToken));
+    const retryOk = await confirmNode('retry', failedNodeRunId, retryReason, String(bToken));
+    record(ev, '真 POST retry（正确 token、同一幂等键）→ 200，failed→created，attempt=2', retryOk.status === 200
+      && retryOk.payload.idempotencyKey === retry409.payload.idempotencyKey
+      && retryOk.data.runId === runId && retryOk.data.nodeRunId === failedNodeRunId && retryOk.data.action === 'retry'
+      && retryOk.data.beforeState === 'failed' && retryOk.data.afterState === 'created' && retryOk.data.attempt === 2, retryOk);
 
-    await expect(drawer.getByTestId('orch-node-run-state').first()).toHaveText('已创建', { timeout: 20_000 });
-    const afterRetryAttemptText = await drawer.locator('.acf-orch-run-item__attempt').first().textContent();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('orch-action-error')).toHaveCount(0);
+    await expectNode(1, '已创建', 2);
+    expect(runDetailRequests).toBeGreaterThan(before409RunDetailRequests);
+    expect(interventionPosts).toEqual(confirmedPaths);
     const afterRetryNode = (await dbQuery<Json>('SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [failedNodeRunId]))[0];
-    const retryIntRows = await dbQuery<Json>(
-      `SELECT "id","action","before_state","after_state","reason","idempotency_key"
-         FROM "orchestration_intervention" WHERE "node_run_id" = $1::uuid AND "action" = 'retry' ORDER BY "created_at" ASC`,
-      [failedNodeRunId],
-    );
-    record(ev, 'DB：retry 后 attempt 1→2（新 attempt）+ intervention 行 action=retry before=failed after=created', Number(afterRetryNode?.attempt) === 2 && afterRetryNode?.state === 'created'
-      && retryIntRows.length === 1 && retryIntRows[0]?.before_state === 'failed' && retryIntRows[0]?.after_state === 'created', {
-      afterRetryNode, retryIntRows, afterRetryAttemptText,
-    });
-    ev.dbAssertions.push({ at: new Date().toISOString(), name: 'retry 后 orchestration_node_run', sql: 'SELECT state,attempt FROM orchestration_node_run WHERE id=$1', rows: [afterRetryNode] });
-    ev.dbAssertions.push({ at: new Date().toISOString(), name: 'retry 后 orchestration_intervention 行', sql: "SELECT ... FROM orchestration_intervention WHERE node_run_id=$1 AND action='retry'", rows: retryIntRows });
+    const retryIntRows = await readInterventions();
+    const retryInt = retryIntRows[2];
+    const retryLeases = await activeLeases(failedNodeRunId);
+    const retryFacts = { afterRetryNode, retryIntRows, retryLeases };
+    ev.dbAssertions.push({ at: new Date().toISOString(), name: 'retry 后 node_run、干预及租约', ...retryFacts });
+    expect(retryIntRows.slice(0, 2)).toEqual(resumeIntRows);
+    record(ev, 'DB：retry 后 attempt 1→2，仅新增一条同键 retry 干预并轮转租约', Number(afterRetryNode?.attempt) === 2 && afterRetryNode?.state === 'created'
+      && retryIntRows.length === 3 && retryInt.id === retryOk.data.id && retryInt.node_run_id === failedNodeRunId && retryInt.action === 'retry'
+      && retryInt.before_state === 'failed' && retryInt.after_state === 'created' && Number(retryInt.actor_user_id) === adminUserId
+      && retryInt.reason === retryReason && retryInt.idempotency_key === retry409.payload.idempotencyKey
+      && retryLeases.length === 1 && Number(retryLeases[0].fencing_token) > bToken
+      && String(retryLeases[0].fencing_token) === retryOk.data.fencingToken, retryFacts);
     await shot(page, ev, 'r12-08-after-retry');
 
     // ── 10. 非授权 USER 的浏览器路径：RequireAdmin 门 403（无法触达服务层错误条） ─

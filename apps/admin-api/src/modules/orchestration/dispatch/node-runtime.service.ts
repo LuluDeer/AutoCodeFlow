@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { DataSource, EntityManager, type Repository } from "typeorm";
 
 import { AppError } from "../../../common/errors/app-error";
 import { ErrorCode } from "../../../common/errors/error-codes";
-import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
+import {
+  ORCH_LEASE_PORT,
+  type OrchLeasePort,
+} from "./employee-lease-budget.port";
 import { AgentCheckpointService } from "../checkpoint/agent-checkpoint.service";
 import { AgentRun } from "../entities/agent-run.entity";
 import { OrchestrationNode } from "../entities/orchestration-node.entity";
@@ -189,14 +192,15 @@ function rowsOf(value: unknown): RawRow[] {
  *
  * 依赖注入（由 orchestration.module 统一注册）：
  * - `DataSource`：条件写、事实行与 span 同事务；
- * - `EmployeeLeaseService`：claim 换发 fencing token（holder = node_run.id）；
+ * - 租约端口（ORCH_LEASE_PORT）：claim 换发 fencing token（holder = node_run.id）；
  * - `AgentCheckpointService`：recover 的唯一入口，构造器注入以便单测用 mock。
  */
 @Injectable()
 export class NodeRuntimeService {
   constructor(
     private readonly dataSource: DataSource,
-    private readonly leases: EmployeeLeaseService,
+    @Inject(ORCH_LEASE_PORT)
+    private readonly leases: OrchLeasePort,
     private readonly checkpoints: AgentCheckpointService,
   ) {}
 
@@ -361,7 +365,7 @@ export class NodeRuntimeService {
           employeeId: existing.employeeId,
           cloneId: existing.cloneId ?? null,
           inputSnapshot: existing.inputSnapshot ?? {},
-          correlationId: null,
+          correlationId: null as string | null,
           idempotent: true,
         };
       }
@@ -650,7 +654,7 @@ export class NodeRuntimeService {
           agentRunId: existing?.id ?? null,
           result: nodeRun.result ?? null,
           idempotent: true,
-          spanId: null,
+          spanId: null as string | null,
         };
       }
 

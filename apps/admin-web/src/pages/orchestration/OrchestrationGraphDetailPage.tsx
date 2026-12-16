@@ -8,44 +8,43 @@
  * onActionError / onRunError 落到顶部错误条——已渲染的读模型一律不动，避免
  * 「请求失败但界面已经变成成功态」这种不可复现的状态。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import type {
-  GraphDto,
-  GraphNode,
-  RunDto,
-  RunRow,
-  TraceSpan,
-} from './api';
+import type { GraphDto, RunRow } from './api';
+import { useRunTrace } from './useRunTrace';
 import { useT, errText, getOrchestrationApi, isForbidden, isNotFound, bannerText } from './view';
 import { EmptyHint, ErrorBlock, Skeleton } from './components/Ui';
 import GraphDagView from './components/GraphDagView';
 import NodeDetailDrawer from './components/NodeDetailDrawer';
 import RunTracePanel from './components/RunTracePanel';
-import { RunStateLabel } from './components/Labels';
+import { GraphStatusLabel, RunStateLabel } from './components/Labels';
 import './orchestration.css';
 
 export default function OrchestrationGraphDetailPage() {
+  const { id = '' } = useParams();
+  return <GraphDetail key={id} id={id} />;
+}
+
+function GraphDetail({ id }: { id: string }) {
   const t = useT();
   const navigate = useNavigate();
-  const { id = '' } = useParams();
-  const [searchParams] = useSearchParams();
-  const deepLinkedRunId = searchParams.get('runId') ?? undefined;
+  const [searchParams, setSearchParams] = useSearchParams();
   const highlightedNodeRunId = searchParams.get('nodeRunId') ?? undefined;
 
+  const [graphRevision, loadGraph] = useReducer((n: number) => n + 1, 0);
   const [graph, setGraph] = useState<GraphDto | null>(null);
   const [graphLoading, setGraphLoading] = useState(true);
   const [graphError, setGraphError] = useState<unknown>(null);
-  const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string>();
 
+  const [runsRevision, loadRuns] = useReducer((n: number) => n + 1, 0);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [runsLoading, setRunsLoading] = useState(true);
   const [runsError, setRunsError] = useState<unknown>(null);
-  const [selectedRunId, setSelectedRunId] = useState<string | undefined>(deepLinkedRunId);
-  const [runDetail, setRunDetail] = useState<RunDto | null>(null);
-  const [spans, setSpans] = useState<TraceSpan[]>([]);
-  const [traceLoading, setTraceLoading] = useState(false);
-  const [traceError, setTraceError] = useState<unknown>(null);
+  const [defaultRunId, setDefaultRunId] = useState<string>();
+  const selectedRunId = searchParams.get('runId') || defaultRunId;
+  const { run: runDetail, spans, loading: traceLoading, error: traceError, refetch } =
+    useRunTrace(selectedRunId, id);
   /**
    * 人工干预失败**原始错误**：只驱动顶部错误条，不参与任何读模型（旧数据保留）。
    * 节点级干预仍交回已解析字符串（既有口径），`bannerText` 对两种形态都成立；
@@ -59,76 +58,73 @@ export default function OrchestrationGraphDetailPage() {
     if (actionError) bannerRef.current?.focus();
   }, [actionError]);
 
-  const loadGraph = useCallback(async () => {
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     setGraphLoading(true);
     setGraphError(null);
-    try {
-      setGraph(await (await getOrchestrationApi()).getGraph(id));
-    } catch (err: unknown) {
-      setGraph(null);
-      setGraphError(err);
-    } finally {
-      setGraphLoading(false);
-    }
-  }, [id]);
+    void (async () => {
+      try {
+        const api = await getOrchestrationApi();
+        if (signal.aborted) return;
+        const detail = await api.getGraph(id, signal);
+        if (detail.id !== id) throw new Error();
+        if (!signal.aborted) setGraph(detail);
+      } catch (err: unknown) {
+        if (signal.aborted) return;
+        setGraph(null);
+        setGraphError(err);
+      } finally {
+        if (!signal.aborted) setGraphLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [id, graphRevision]);
 
-  const loadRuns = useCallback(async () => {
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     setRunsLoading(true);
     setRunsError(null);
-    try {
-      const page = await (await getOrchestrationApi()).listRuns({ graphId: id, page: 1, pageSize: 50 });
-      setRuns(page.data);
-    } catch (err: unknown) {
-      setRuns([]);
-      setRunsError(err);
-    } finally {
-      setRunsLoading(false);
-    }
-  }, [id]);
-
-  /**
-   * `keepContent` 只给「写操作成功后的重拉」用：保留已渲染的 run/节点实例，
-   * 避免运行面板（含 run 级动作条的触发按钮）在重拉期间被卸载——否则确认框关闭
-   * 时焦点归还的目标已经不在文档里，键盘位置会掉到 BODY。切换 run 仍然先清空。
-   */
-  const loadSelectedRun = useCallback(async (runId: string, keepContent = false) => {
-    setTraceLoading(true);
-    setTraceError(null);
-    if (!keepContent) {
-      setRunDetail(null);
-      setSpans([]);
-    }
-    try {
-      const api = await getOrchestrationApi();
-      const [run, trace] = await Promise.all([api.getRun(runId), api.getTrace(runId)]);
-      setRunDetail(run);
-      setSpans(trace);
-    } catch (err: unknown) {
-      setTraceError(err);
-    } finally {
-      setTraceLoading(false);
-    }
-  }, []);
+    void (async () => {
+      try {
+        const api = await getOrchestrationApi();
+        if (signal.aborted) return;
+        const page = await api.listRuns({ graphId: id, page: 1, pageSize: 50 }, signal);
+        if (signal.aborted) return;
+        const rows = page.data.filter((row) => row.graphId === id);
+        setRuns(rows);
+        // 默认项只初始化一次，写后列表重排不能带走当前选择和焦点。
+        setDefaultRunId((prev) => prev ?? rows[0]?.id);
+      } catch (err: unknown) {
+        if (signal.aborted) return;
+        setRuns([]);
+        setRunsError(err);
+      } finally {
+        if (!signal.aborted) setRunsLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [id, runsRevision]);
 
   useEffect(() => {
-    void loadGraph();
-    void loadRuns();
-  }, [loadGraph, loadRuns]);
+    setActionError(null);
+  }, [selectedRunId]);
 
-  useEffect(() => {
-    if (!selectedRunId && runs.length > 0) setSelectedRunId(runs[0].id);
-  }, [runs, selectedRunId]);
+  const selectRun = (runId: string) => {
+    if (runId === selectedRunId) return;
+    const next = new URLSearchParams(searchParams);
+    next.set('runId', runId);
+    next.delete('nodeRunId');
+    setSearchParams(next);
+  };
 
-  useEffect(() => {
-    if (selectedRunId) void loadSelectedRun(selectedRunId);
-  }, [selectedRunId, loadSelectedRun]);
-
-  /** 干预成功后的读模型重拉：图 + run 列表 + 选中 run 详情 + trace 一起刷新。 */
-  const refetchAfterIntervention = useCallback(() => {
-    void loadGraph();
-    void loadRuns();
-    if (selectedRunId) void loadSelectedRun(selectedRunId, true);
-  }, [loadGraph, loadRuns, loadSelectedRun, selectedRunId]);
+  /** 闸门 409 也会在显示错误条后重拉，不能在此清除刚收到的错误。 */
+  const refetchAfterIntervention = () => {
+    loadGraph();
+    loadRuns();
+    refetch();
+  };
 
   const status = isNotFound(graphError) ? '404' : isForbidden(graphError) ? '403' : 'error';
   const title = isNotFound(graphError)
@@ -139,6 +135,7 @@ export default function OrchestrationGraphDetailPage() {
   const nodes = graph?.nodes ?? [];
   const edges = graph?.edges ?? [];
   const nodeRuns = runDetail?.nodeRuns ?? [];
+  const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null;
 
   return (
     <div className="acf-orch-page" data-testid="orch-detail-page" tabIndex={-1}>
@@ -156,7 +153,7 @@ export default function OrchestrationGraphDetailPage() {
           {graph ? (
             <p className="acf-orch-header__meta">
               <span className="acf-orch-tag">{`${t('orch.col.version')} ${graph.version}`}</span>
-              <span className="acf-orch-tag">{graph.status}</span>
+              <span className="acf-orch-tag"><GraphStatusLabel status={graph.status} /></span>
               <span className="acf-orch-tag">{graph.dedupeKey}</span>
               {runDetail ? <RunStateLabel state={runDetail.state} /> : null}
             </p>
@@ -197,7 +194,7 @@ export default function OrchestrationGraphDetailPage() {
           status={status}
           title={title}
           description={errText(graphError, t('orch.detail.loadFail'))}
-          onRetry={() => void loadGraph()}
+          onRetry={loadGraph}
           retryLabel={t('orch.refresh')}
         />
       ) : graphLoading && graph === null ? (
@@ -216,7 +213,7 @@ export default function OrchestrationGraphDetailPage() {
                 edges={edges}
                 nodeRuns={nodeRuns}
                 selectedNodeId={selectedNode?.id}
-                onSelectNode={setSelectedNode}
+                onSelectNode={(node) => setSelectedNodeId(node.id)}
               />
             )}
             {edges.length === 0 ? (
@@ -227,15 +224,15 @@ export default function OrchestrationGraphDetailPage() {
           <RunTracePanel
             runs={runs}
             selectedRunId={selectedRunId}
-            onSelectRun={setSelectedRunId}
+            onSelectRun={selectRun}
             runDetail={runDetail}
             spans={spans}
             runsLoading={runsLoading}
             runsError={runsError}
-            onRetryRuns={() => void loadRuns()}
+            onRetryRuns={loadRuns}
             traceLoading={traceLoading}
             traceError={traceError}
-            onRetryTrace={() => selectedRunId && void loadSelectedRun(selectedRunId)}
+            onRetryTrace={refetch}
             highlightedNodeRunId={highlightedNodeRunId}
             onNodeRunCreated={refetchAfterIntervention}
             onRunRefetch={refetchAfterIntervention}
@@ -247,8 +244,8 @@ export default function OrchestrationGraphDetailPage() {
       <NodeDetailDrawer
         node={selectedNode}
         nodeRuns={nodeRuns}
-        runId={selectedRunId}
-        onClose={() => setSelectedNode(null)}
+        runDetail={runDetail}
+        onClose={() => setSelectedNodeId(undefined)}
         onActionDone={refetchAfterIntervention}
         onActionError={setActionError}
       />

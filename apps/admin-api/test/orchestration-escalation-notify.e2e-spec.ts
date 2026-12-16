@@ -41,7 +41,7 @@ import { CreateOrchestrationRun1790000000244 } from "../src/migrations/179000000
 import { CreateAgentCheckpoint1790000000245 } from "../src/migrations/1790000000245-CreateAgentCheckpoint";
 import { CreateOrchestrationTraceSpan1790000000246 } from "../src/migrations/1790000000246-CreateOrchestrationTraceSpan";
 
-import { EmployeeLeaseService } from "../src/modules/employee/lease/employee-lease.service";
+import { ORCH_LEASE_PROVIDERS } from "../src/modules/orchestration/__tests__/employee-port.providers";
 import { NotificationService } from "../src/modules/notification/notification.service";
 import { AgentCheckpoint } from "../src/modules/orchestration/entities/agent-checkpoint.entity";
 import { AgentRun } from "../src/modules/orchestration/entities/agent-run.entity";
@@ -320,7 +320,7 @@ beforeAll(async () => {
     providers: [
       OrchestrationNodeReconcilerService,
       OrchestrationEscalationNotifierService,
-      EmployeeLeaseService,
+      ...ORCH_LEASE_PROVIDERS,
       { provide: NotificationService, useValue: notifications },
       { provide: AgentNodeCompletionService, useValue: completion },
     ],

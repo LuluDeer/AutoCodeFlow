@@ -270,7 +270,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ['CMD', 'wget', '-qO-', 'http://localhost:3105/api/health/live']
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3105/api/health/live']
       interval: 30s
       timeout: 10s
       retries: 3
@@ -562,7 +562,7 @@ services:
       admin-api:
         condition: service_healthy
     healthcheck:
-      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://localhost:8001/health")']
+      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8001/health")']
       interval: 30s
       timeout: 10s
       retries: 3
@@ -765,7 +765,7 @@ services:
       # （对客户端 500），不影响 /data 卷与日志面。
       - /tmp:size=1g
     healthcheck:
-      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://localhost:8003/health")']
+      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8003/health")']
       interval: 30s
       timeout: 10s
       retries: 3

@@ -1,0 +1,27 @@
+{
+  // BUILD-01 拆分：main / spec / e2e / build 四个 program 的公共编译选项基线。
+  //
+  // strict 迁移分轮推进：本文件保留 `noImplicitAny: false` / `strictNullChecks: false`
+  // 作为 spec / e2e 的 relaxed 基线；主 program（`tsconfig.json`）在此之上显式把
+  // `noImplicitAny` 抬到 `true`（生产代码 NA 已清零）。SNC 尚未开，保持 false。
+  "compilerOptions": {
+    "module": "commonjs",
+    "declaration": true,
+    "removeComments": true,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "allowSyntheticDefaultImports": true,
+    "target": "ES2021",
+    "sourceMap": true,
+    "outDir": "./dist",
+    "incremental": true,
+    "skipLibCheck": true,
+    "strictNullChecks": false,
+    "noImplicitAny": false,
+    "types": [
+      "node",
+      "jest"
+    ],
+    "esModuleInterop": true
+  }
+}

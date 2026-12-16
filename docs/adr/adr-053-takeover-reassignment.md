@@ -1,6 +1,6 @@
 # ADR-053: 暂停、接管与改派的授权与 fencing 契约
 
-状态：Accepted（设计已定；实施另立）
+状态：Accepted（已实施：intervention 记录 + 接管/改派 + fencing；2026-12-16 核实）
 - 日期：2026-12-14
 
 ## 动机（问题与反证）
@@ -63,3 +63,18 @@
 
 - 计划项：P4-C 可视化与接管；组织模型 §8.1 / §9；P4-Q3 / P4-Q5
 - 相关 ADR：[ADR-046 数字员工身份](adr-046-digital-employee-identity.md)、[ADR-049 agent 节点检查点](adr-049-agent-checkpoint.md)、[ADR-052 跨 run trace 与归因](adr-052-cross-run-trace.md)
+
+## 实施核实注记（2026-12-16）
+
+**已落地**（静态探查 + 单测/真 PG spec，未跑浏览器真机）：
+
+- `orchestration_intervention` 干预记录：`pause` / `resume` / `retry` / `reassign` / `takeover` / `cancel` 每次写一条，含 `action` / `actor_user_id` / `actor_employee_id` / `from_employee_id` / `to_employee_id` / `reason` / `before_state` / `after_state` / `idempotency_key`；`reason` 必填，重复幂等键返回原行、不产生第二行副作用。
+- 授权三档 `owner` / `manager` / `ADMIN`；接管与改派至少 manager 或 ADMIN；改派跨级只允许同或更低权限，提权在五层求值后 409。
+- fencing：接管经 `resource_lease.acquire` 以新 `holderRunId` 换发新 token；旧 token 的 `renew` / `release` / 检查点写入一律 409 `RESOURCE_LEASE_FENCED`；不直接 UPDATE holder 字段。
+- 审计四元组落 intervention 与 trace span；`blocked` / `escalated` 必须带 `sla_at`，超时 fail-closed，不自动放行、不自动切 holder。
+- 接管复用原 `work_item`，`node_run.state = taken_over`，`attempt` 按重试规则递增，从已提交 `max(checkpoint_seq)` 恢复。
+
+**未落地 / 保留口径**：
+
+- 浏览器/真机负向用例（三档授权 403、旧 token 写 checkpoint 409、越权改派 409、DOM 与 intervention/span 行一致）本轮未跑；既有服务级 spec 覆盖授权与 fencing 分支。
+- 干预动作是否同步写 `audit_logs` 属另一台账项（OBS-03，P1 未闭环）；本 ADR 的四元组落点是 intervention 行与 span 列，不代替 append-only 审计表。

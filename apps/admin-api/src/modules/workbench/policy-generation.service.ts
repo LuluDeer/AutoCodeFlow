@@ -52,10 +52,11 @@ import {
 } from "./preview-validator";
 
 /** 极简框架替身可能不提供这些装饰器/Logger；缺席时降级 no-op（同 workbench.controller.ts）。 */
+const noopDecorator: (...args: any[]) => any = () => undefined;
 const Injectable: (...args: any[]) => any =
-  typeof NestInjectable === "function" ? NestInjectable : () => () => undefined;
+  typeof NestInjectable === "function" ? NestInjectable : noopDecorator;
 const Optional: (...args: any[]) => any =
-  typeof NestOptional === "function" ? NestOptional : () => () => undefined;
+  typeof NestOptional === "function" ? NestOptional : noopDecorator;
 const Logger: new (...args: any[]) => { warn?: (message: string) => void } =
   typeof NestLogger === "function"
     ? NestLogger

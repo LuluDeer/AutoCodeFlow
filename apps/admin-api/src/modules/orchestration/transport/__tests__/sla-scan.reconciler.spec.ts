@@ -75,6 +75,8 @@ function makeHarness(options: HarnessOptions = {}) {
       // 等待外部事实节点的租约心跳扫描（human_approval / wait_event / merge_decision）：
       // 本 spec 不关心续租，空集返回，避免落到「未覆盖 SQL」兜底抛错。
       if (w.includes('"holder_run_id" = n."id"')) return [];
+      if (w.includes('JOIN "orchestration_node" node')) return [];
+      if (w.includes("WITH active_run_page AS")) return [];
       // SLA 候选扫描（LEFT JOIN run 取 trace_id）
       if (w.includes('LEFT JOIN "orchestration_run"')) {
         const now =
@@ -291,6 +293,9 @@ describe("OrchestrationNodeReconcilerService.sweepSlaBreaches（超时收口）"
   it("接到 reconcileOnce 的同一拍里（先 SLA、后 running 对账）", async () => {
     const h = makeHarness();
     await h.service.reconcileOnce(NOW);
+    expect(
+      h.writes.some((sql) => sql.startsWith("WITH active_run_page AS")),
+    ).toBe(true);
     expect(h.nodes[0].state).toBe("escalated");
     expect(h.spans).toHaveLength(1);
     // 升级后节点不再是 running ⇒ 既有的 running 扫描看不到它，

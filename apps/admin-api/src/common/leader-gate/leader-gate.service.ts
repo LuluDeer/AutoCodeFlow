@@ -292,7 +292,7 @@ export class LeaderGateService implements OnModuleInit, OnModuleDestroy {
     const lock = this.leaderLock;
     this.leaderLock = null;
     if (lock) {
-      lock.release().catch(() => undefined);
+      lock.release().catch((): undefined => undefined);
     }
     this.logger.warn(
       `Cron leadership lost (${reason}) — maintenance crons on this node are gated off, will re-contend later`,

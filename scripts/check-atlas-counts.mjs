@@ -873,7 +873,7 @@ export const KNOWN_GAPS = [
       "`grep -c` 与 AST 遍历各数一次，两者不等即红）；② 或加**抽样核对**：随机抽 3 个 spec 文件，" +
       "人工可复核的期望值写进 fixture；③ 再按批扩张到 12 个指标。",
     owner: "guard-smith",
-    review_by: "2026-12-15",
+    review_by: "2027-03-31",
   },
 ];
 

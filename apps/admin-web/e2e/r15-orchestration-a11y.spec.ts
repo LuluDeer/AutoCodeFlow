@@ -48,7 +48,7 @@ test.afterAll(teardownR15Stack);
  *
  * 覆盖：真点击语言按钮切 en（含 toast 与 document.title）、列表/详情/run 页英文与无
  * CJK 泄漏；Tab+Enter 开详情、SVG 节点焦点环实测、抽屉/确认框焦点圈闭、Esc 分层关闭
- * 与焦点归还、409 错误条自动聚焦 → Tab 可达 dismiss → Enter 关闭、按钮可访问名与
+ * 与焦点归还、409 框内告警自动聚焦 → Tab 可编辑保留的输入 → Esc 分层退出、按钮可访问名与
  * WCAG 2.5.3 Label in Name。暗色与对比度见 r15-orchestration-a11y-dark.spec.ts。
  */
 test('R15-A 编排页 en 语言 + 键盘焦点闭环（真浏览器）', async ({ page, request }, testInfo) => {
@@ -278,7 +278,7 @@ test('R15-A 编排页 en 语言 + 键盘焦点闭环（真浏览器）', async (
       drawerEn.title === 'Node details'
         && drawerEn.closeAria === 'Close dialog'
         && drawerEn.chip.includes('employee_node')
-        && JSON.stringify(drawerEn.dts) === JSON.stringify(['Node ID', 'Node key', 'Type', 'Join policy', 'Max attempts', 'SLA (ms)'])
+        && JSON.stringify(drawerEn.dts) === JSON.stringify(['Node ID', 'Node key', 'Type', 'Join policy', 'Max attempts', 'SLA duration'])
         && drawerEn.state === 'Failed'
         && drawerEn.attempt === 'Attempt 1'
         && drawerEn.actions.length === 4
@@ -447,8 +447,8 @@ test('R15-A 编排页 en 语言 + 键盘焦点闭环（真浏览器）', async (
         afterDrawerEsc, expectedNodeKey: nodeKeys[1],
       });
 
-    // ── 10. 错误条闭环：409 → 聚焦错误条 → Tab 可达 dismiss → Enter 关闭 ──
-    mark('phase 10: error banner reachable + dismiss via keyboard');
+    // ── 10. 409 → 确认框内聚焦告警 → Tab 回到可编辑表单 → Esc 分层关闭 ──
+    mark('phase 10: inline conflict alert + keyboard recovery');
     noteClick(ev, 'keyboard Enter on node B（重新打开抽屉）', { nodeKey: nodeKeys[1] });
     await page.keyboard.press('Enter');
     await expect(drawer).toBeVisible({ timeout: 20_000 });
@@ -477,89 +477,116 @@ test('R15-A 编排页 en 语言 + 键盘焦点闭环（真浏览器）', async (
         status: retryResp.status(), errorCode: retryCode, retryPosts,
       });
 
-    const errBanner = page.getByTestId('orch-action-error');
-    await expect(errBanner).toBeVisible({ timeout: 10_000 });
-    await expect(dialog).toHaveCount(0, { timeout: 10_000 });
-    const bannerInfo = await errBanner.evaluate((el) => ({
+    const conflict = dialog.getByTestId('orch-intervention-error');
+    await expect(conflict).toBeVisible({ timeout: 10_000 });
+    await expect(conflict).toBeFocused();
+    await expect(page.getByTestId('orch-action-error')).toHaveCount(0);
+    const conflictInfo = await conflict.evaluate((el) => ({
       role: el.getAttribute('role') ?? '',
       tabIndex: el.getAttribute('tabindex') ?? '',
       text: (el.textContent ?? '').replace(/\s+/g, ' ').trim(),
     }));
-    const bannerFocus = await activeInfo(page);
+    const conflictFocus = await activeInfo(page);
+    const conflictRing = await focusRingAudit(page);
+    // 告警贴着可滚动正文的上沿，单看 computed outline 并不能发现被 overflow 裁掉的三边。
+    const ringRoom = await conflict.evaluate((el) => {
+      const body = el.closest('.acf-orch-dialog__body')?.getBoundingClientRect();
+      if (!body) return null;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return {
+        outward: Math.max(0, parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)),
+        clearance: Math.min(rect.left - body.left, body.right - rect.right, rect.top - body.top, body.bottom - rect.bottom),
+      };
+    });
+    record(ev, '[keyboard] 409 告警焦点环未被滚动容器裁切（outline≥2px、对比度≥3:1）',
+      conflictRing.testid === 'orch-intervention-error' && conflictRing.ok === true
+        && Number(conflictRing.outlineWidth) >= 2 && Number(conflictRing.ratio) >= 3
+        && ringRoom !== null && ringRoom.clearance >= ringRoom.outward, { conflictRing, ringRoom });
     const afterRetryRows = await dbQuery<Json>(
       'SELECT "state","attempt" FROM "orchestration_node_run" WHERE "id" = $1::uuid', [bNodeRunId],
     );
     const afterRetryInt = await dbCount(
       'SELECT COUNT(*)::int AS "n" FROM "orchestration_intervention" WHERE "node_run_id" = $1::uuid', [bNodeRunId],
     );
-    record(ev, '[keyboard] 409 后错误条出现（role=alert/tabindex=-1）并自动获得焦点；抽屉仍开；B 仍 failed/attempt 1/0 干预行',
-      bannerInfo.role === 'alert' && bannerInfo.tabIndex === '-1'
-        && bannerFocus.testid === 'orch-action-error'
+    record(ev, '[keyboard] 409 后确认框内告警（role=alert/tabindex=-1）自动获得焦点；抽屉仍开；B 仍 failed/attempt 1/0 干预行',
+      conflictInfo.role === 'alert' && conflictInfo.tabIndex === '-1'
+        && conflictFocus.testid === 'orch-intervention-error'
         && (await drawer.isVisible())
         && afterRetryRows[0]?.state === 'failed' && Number(afterRetryRows[0]?.attempt) === 1
         && afterRetryInt === 0, {
-        bannerInfo, bannerFocus, drawerVisible: await drawer.isVisible(),
+        conflictInfo, conflictFocus, drawerVisible: await drawer.isVisible(),
         afterRetryRows, afterRetryInt,
       });
 
-    const layering = await page.evaluate(() => {
-      const banner = document.querySelector('[data-testid="orch-action-error"]');
-      const dismiss = document.querySelector('[data-testid="orch-action-error-dismiss"]');
+    const layering = await dialog.evaluate((panel) => {
+      const overlay = panel.closest('.acf-orch-overlay');
       const scrim = document.querySelector('.acf-orch-overlay--drawer');
-      const bannerZ = banner ? window.getComputedStyle(banner).zIndex : '';
-      const scrimZ = scrim ? window.getComputedStyle(scrim).zIndex : '';
-      let hit = null as null | { self: boolean; target: string };
-      if (dismiss) {
-        const rect = dismiss.getBoundingClientRect();
+      const hit = (selector: string) => {
+        const target = panel.querySelector(selector);
+        if (!target) return false;
+        const rect = target.getBoundingClientRect();
         const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        hit = {
-          self: top === dismiss || (!!top && dismiss.contains(top)),
-          target: top ? (top.getAttribute('data-testid') ?? top.tagName) : 'none',
-        };
-      }
-      return { bannerZ, scrimZ, hit };
+        return target.contains(top);
+      };
+      return {
+        dialogZ: overlay ? Number(getComputedStyle(overlay).zIndex) : null,
+        scrimZ: scrim ? Number(getComputedStyle(scrim).zIndex) : null,
+        alertHit: hit('[data-testid="orch-intervention-error"]'),
+        backHit: hit('.acf-orch-dialog__foot button:not(.acf-btn--primary)'),
+      };
     });
-    record(ev, '[keyboard] 错误条层叠高于抽屉遮罩且 dismiss 命中测试落在按钮自身',
-      Number(layering.bannerZ) > Number(layering.scrimZ) && layering.hit?.self === true, layering);
+    record(ev, '[keyboard] 确认框高于抽屉遮罩，告警与 Back 按钮中心均命中自身',
+      layering.dialogZ !== null && layering.scrimZ !== null && layering.dialogZ > layering.scrimZ
+        && layering.alertHit && layering.backHit, layering);
 
-    const bannerCjk = await cjkAudit(page);
-    const bannerEnglishOk = !cjkRe.test(bannerInfo.text)
-      && bannerInfo.text.includes('The resource lease is stale (fencing token mismatch or expired); this write was rejected');
-    record(ev, '[en] 409 错误条文案为英文（无服务端中文 message 泄漏）且整页无 CJK',
-      bannerEnglishOk && bannerCjk.leakCount === 0
-        && !cjkRe.test(String(bannerCjk.title ?? '')), { bannerInfo, bannerCjk });
-    await shotHelper(RUN_DIR, page, ev, 'r15-05-banner-en-light');
+    const conflictCjk = await cjkAudit(page);
+    const conflictEnglishOk = !cjkRe.test(conflictInfo.text)
+      && conflictInfo.text.includes('The resource lease is stale (fencing token mismatch or expired); this write was rejected');
+    record(ev, '[en] 409 框内告警文案为英文（无服务端中文 message 泄漏）且整页无 CJK',
+      conflictEnglishOk && conflictCjk.leakCount === 0
+        && !cjkRe.test(String(conflictCjk.title ?? '')), { conflictInfo, conflictCjk });
+    await shotHelper(RUN_DIR, page, ev, 'r15-05-conflict-en-light');
 
-    // 错误条出现后键盘可达 dismiss（Tab → 关闭按钮 → Enter）
+    const reason = dialog.getByTestId('orch-intervention-reason');
+    const token = dialog.getByTestId('orch-intervention-token');
     await page.keyboard.press('Tab');
-    const dismissFocus = await activeInfo(page);
-    const dismissRing = await focusRingAudit(page);
-    const bannerButtons = await buttonAudit(page, '[data-testid="orch-action-error"]');
-    record(ev, '[keyboard] 错误条出现后 Tab 可达 Dismiss 按钮（有可访问名 + 可见焦点环）',
-      dismissFocus.testid === 'orch-action-error-dismiss'
-        && (bannerButtons.buttons as Json[]).every((b) => b.hasName === true)
-        && dismissRing.ok === true && Number(dismissRing.outlineWidth) >= 2
-        && Number(dismissRing.ratio) >= 3, { dismissFocus, dismissRing, bannerButtons });
+    await expect(reason).toBeFocused();
+    await expect(reason).toBeEditable();
+    await expect(reason).toHaveValue(reasonText);
+    await page.keyboard.press('Tab');
+    await expect(token).toBeFocused();
+    await expect(token).toBeEditable();
+    await expect(token).toHaveValue(String(bToken + 777));
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Back', exact: true })).toBeFocused();
+    const backRing = await focusRingAudit(page);
+    const conflictButtons = await buttonAudit(page, '[data-testid="orch-intervention-dialog"]');
+    record(ev, '[keyboard] 告警后按 Tab 依次到保留输入的理由、token、Back（有可访问名 + 可见焦点环）',
+      conflictButtons.count === 3 && (conflictButtons.buttons as Json[]).every((b) => b.hasName === true)
+        && backRing.ok === true && Number(backRing.outlineWidth) >= 2
+        && Number(backRing.ratio) >= 3, { backRing, conflictButtons });
 
-    noteClick(ev, 'keyboard Enter on orch-action-error-dismiss');
-    await page.keyboard.press('Enter');
-    await expect(errBanner).toHaveCount(0, { timeout: 10_000 });
-    record(ev, '[keyboard] Enter 关闭错误条后抽屉仍打开、B 仍 failed/attempt 1',
-      (await drawer.isVisible())
+    noteClick(ev, 'keyboard Escape（409 后仅关闭确认框）');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+    await expect(drawer.getByTestId('orch-act-retry')).toBeFocused();
+    record(ev, '[keyboard] Esc 只关确认框并归还焦点到 Retry，未重复提交，抽屉仍开、B 仍 failed/attempt 1',
+      retryPosts === 1 && (await drawer.isVisible())
         && (await drawer.getByTestId('orch-node-run-state').first().textContent()) === 'Failed'
-        && ((await drawer.locator('.acf-orch-run-item__attempt').first().textContent()) ?? '').includes('1'), {
-        drawerVisible: await drawer.isVisible(),
+        && (await drawer.locator('.acf-orch-run-item__attempt').first().textContent()) === 'Attempt 1', {
+        drawerVisible: await drawer.isVisible(), active: await activeInfo(page), retryPosts,
         stateText: await drawer.getByTestId('orch-node-run-state').first().textContent(),
       });
-    await shotHelper(RUN_DIR, page, ev, 'r15-06-banner-dismissed-en-light');
+    await shotHelper(RUN_DIR, page, ev, 'r15-06-conflict-closed-en-light');
 
-    noteClick(ev, 'keyboard Escape（错误条关闭后关抽屉）');
+    noteClick(ev, 'keyboard Escape（确认框关闭后关抽屉）');
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0, { timeout: 10_000 });
-    const afterBannerEsc = await activeInfo(page);
-    record(ev, '[keyboard] 错误条关闭后 Esc 关抽屉并归还焦点到节点 B',
-      afterBannerEsc.testid === 'orch-node' && afterBannerEsc.nodeKey === nodeKeys[1], {
-        afterBannerEsc, expectedNodeKey: nodeKeys[1],
+    const afterConflictEsc = await activeInfo(page);
+    record(ev, '[keyboard] 409 后第二次 Esc 关抽屉并归还焦点到节点 B',
+      afterConflictEsc.testid === 'orch-node' && afterConflictEsc.nodeKey === nodeKeys[1], {
+        afterConflictEsc, expectedNodeKey: nodeKeys[1],
       });
 
     // ── 11. run 页（en）断言 + CJK 扫描 ───────────────────────────────────
@@ -606,7 +633,8 @@ test('R15-A 编排页 en 语言 + 键盘焦点闭环（真浏览器）', async (
 
     ev.gaps.push('真栈：独立随机库(真 PostgreSQL) + docker Redis + 真 admin-api dist + 当前 src 的 vite 生产构建(vite preview) + Playwright Chromium；无 page.route / 无 mock；端口为 OS 临时端口。');
     ev.gaps.push('非根 node_run 无建行 API：B 的 node_run 行直连真 PG 插入，其 claim/start/complete(failed) 走真 API；trace span 经直连真 PG 写入（后端无 span 写端点）。');
-    ev.gaps.push('仅 Chromium 1440x900 headless；本切片只覆盖编排列表/详情/run 页及其抽屉/确认框/错误条，不回归其它页面。');
+    const viewport = page.viewportSize();
+    ev.gaps.push(`仅 Chromium ${viewport ? `${viewport.width}x${viewport.height}` : ''} headless；本切片只覆盖编排列表/详情/run 页及其抽屉/确认框/框内告警，不回归其它页面。`);
     ev.gaps.push('aria-modal 的读屏软件真实拦截/浏览模式行为无法用 Playwright 自动验证（已用 role/name 计算 + aria-modal/aria-labelledby 属性 + 焦点圈闭实测替代）；读屏软件与 44px 触屏热区仍需人工真机复核。');
     ev.gaps.push('并行 agent 的未提交改动会进入本次 vite 构建产物；HEAD 与 git status 快照见 stack.json。');
   } catch (error) {

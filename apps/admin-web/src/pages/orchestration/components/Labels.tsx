@@ -9,6 +9,16 @@
 import type { NodeRun, TraceSpan } from '../api';
 import { useT } from '../view';
 
+/** 图定义的状态与运行状态是两组枚举（chk_orch_graph_status）。 */
+export function GraphStatusLabel({ status }: { status: string }) {
+  const t = useT();
+  switch (status) {
+    case 'active': return <>{t('orch.graph.status.active')}</>;
+    case 'archived': return <>{t('orch.graph.status.archived')}</>;
+    default: return <>{t('orch.run.unknown')}</>;
+  }
+}
+
 export function RunStateLabel({ state }: { state: string }) {
   const t = useT();
   switch (state) {

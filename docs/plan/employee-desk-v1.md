@@ -1,6 +1,6 @@
 # 员工工位 v1 · 数字员工「可用闭环」切片任务书
 
-> 状态：执行中（2026-12-10）· 目标分支 `develop` · 上游：ADR-044 / ADR-047、
+> 状态：已交付（Round 338）· 契约存档（2026-12-16 核实）· 目标分支 `develop` · 上游：ADR-044 / ADR-047、
 > [digital-employee-program.md](digital-employee-program.md) Phase 1
 > **本文件由主会话冻结契约。子 agent 不得自行改契约；发现契约与代码冲突，先回报再由 lead 裁决。**
 
