@@ -391,9 +391,16 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
-          cache-dependency-path: apps/admin-api/package-lock.json
+          cache-dependency-path: |
+            apps/admin-api/package-lock.json
+            apps/executor-node/package-lock.json
       - run: npm ci
         working-directory: apps/admin-api
+      # AttemptSeq 的子进程夹具直接跑 apps/executor-node/src 源码，express 等运行时
+      # 依赖从 executor-node 自己的 node_modules 解析（本 job 只装 admin-api 依赖时
+      # CI 报 Cannot find module 'express'）；与 selftests job 同款两处都装。
+      - run: npm ci --no-audit --no-fund
+        working-directory: apps/executor-node
       # e2e 前置：全新库跑完整迁移链建表（NODE_ENV 非显式 production 时
       # migrationsRun=false，app 不自动跑迁移）
       - name: Apply migrations for e2e
