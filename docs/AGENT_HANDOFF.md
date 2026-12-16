@@ -17,6 +17,7 @@
 
 - **schedule run `49821786646`（main `7e887ee36`，03:20 UTC nightly）两个红 job**。① `check-migrations` 的 DOC-GUARD：`scripts/metric-docs-allowlist.json` 5 条 `review_by=2026-12-15` 到期判红——已在 develop 的 `6ce9e701e` 续期到 `2027-03-31` 并随本轮合并进入 main，新 main 不再红。② `admin-api-migrations`：nightly 专属的 QA-08 `revert ALL migrations` 逐条 `npm run migration:revert`（每条独立 ts-node ~4s），旧 main 188 条跑了 12m40s 后在 job `timeout-minutes: 15` 处被截（conclusion=cancelled）；当前 main 203 条，预计全程 ~18 分钟。上限 15 → 30，并注明依据。
 - **其余 schedule/nightly job**（admin-api-coverage / benchmark / web-flake-watch / e2e-full-windows / branch-topology-guard 等）全部通过；推送 CI（develop `87cc18ab8` run `49819480830`）71 job 全绿后已合并 main `141bfd193`。
+- **续：macOS runner 容量排队被取消（非代码问题）**。develop `2d5b8d0ae` 的 CI run `49825945975` 其余 70 job 全绿，唯独 `executor-python-test-macos` 三次 attempt（含两次单 job 重跑）都在排队 ~15 分钟后 `cancelled`、无 runner 无 step；check-run annotation 为 `The job was not acquired by Runner of type hosted even after multiple attempts` + `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`（同时段 release-please PR run `49824519260` 的 3 个 macOS job 同样被取消）。该 job 只验证 macOS 平台 token（`macos-<arch>-none`）与符号链接语义、不依赖 arm64，`runs-on` 由 `macos-latest` 固定为 `macos-15-intel` 规避 arm64 队列；容量恢复后可评估切回。
 
 ## 本次交接（2026-12-16 · 第三轮 CI 收口：api-types-drift / admin-api-e2e / north-star-real-e2e）
 

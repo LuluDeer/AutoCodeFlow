@@ -2745,7 +2745,13 @@ jobs:
   # 全量 585 例在 ubuntu 已覆盖，这里跑平台敏感面（解释器探测 + zip 安全
   # + zip 通道 + 版本化 venv），避免重复花费昂贵的 macOS runner 分钟。
   executor-python-test-macos:
-    runs-on: macos-latest
+    # macOS arm64（macos-latest）hosted runner 容量受限时，排队 15 分钟拿不到
+    # runner 直接 cancelled（"The job was not acquired by Runner of type
+    # hosted even after multiple attempts"；2026-12-16 run 49825945975 attempt
+    # 1-3 全因此红，release-please PR run 49824519260 同因）。本 job 只验证
+    # macOS 平台 token 与符号链接语义、不依赖 arm64 ⇒ 固定 macos-15-intel
+    # 规避 arm64 队列；macos-latest 容量恢复后可再评估切回。
+    runs-on: macos-15-intel
     timeout-minutes: 20
     if: github.event_name != 'schedule'
     steps:
