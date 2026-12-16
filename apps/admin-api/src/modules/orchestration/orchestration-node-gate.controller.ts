@@ -15,6 +15,8 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiProperty,
+  ApiPropertyOptional,
   ApiTags,
 } from "@nestjs/swagger";
 import {
@@ -73,18 +75,36 @@ function principalOf(req: AuthenticatedRequest): {
 
 /** 人工处置入参：allow / deny 二选一 + 必填理由（审计要求）。 */
 export class DecideGateApprovalDto {
+  @ApiProperty({
+    enum: ["allow", "deny"],
+    description: "处置结论：allow=允许 / deny=拒绝",
+  })
   @IsIn(["allow", "deny"])
   decision!: "allow" | "deny";
 
+  @ApiProperty({
+    description: "处置理由（审计必填，1~2000 字）",
+    minLength: 1,
+    maxLength: 2000,
+  })
   @IsString()
   @Length(1, 2000)
   rationale!: string;
 
+  @ApiPropertyOptional({
+    description:
+      "检查点 attempt 乐观锁（旧值将被 409 ORCH_CHECKPOINT_FENCED 拒绝）",
+    minimum: 1,
+  })
   @IsOptional()
   @IsInt()
   @Min(1)
   attempt?: number;
 
+  @ApiPropertyOptional({
+    description: "检查点 fencing token（与 attempt 同用），缺省不校验",
+    maxLength: 32,
+  })
   @IsOptional()
   @IsString()
   @Length(1, 32)
@@ -93,19 +113,38 @@ export class DecideGateApprovalDto {
 
 /** 事件上报入参：事件键必须与登记一致，载荷进节点输出。 */
 export class DeliverWaitEventDto {
+  @ApiProperty({
+    description: "事件键（必须与节点登记的 wait_event 键一致）",
+    minLength: 1,
+    maxLength: 200,
+  })
   @IsString()
   @Length(1, 200)
   eventKey!: string;
 
+  @ApiPropertyOptional({
+    description: "事件载荷（进节点输出；任意 JSON 对象）",
+    type: "object",
+    additionalProperties: true,
+  })
   @IsOptional()
   @IsObject()
   payload?: Record<string, unknown>;
 
+  @ApiPropertyOptional({
+    description:
+      "检查点 attempt 乐观锁（旧值将被 409 ORCH_CHECKPOINT_FENCED 拒绝）",
+    minimum: 1,
+  })
   @IsOptional()
   @IsInt()
   @Min(1)
   attempt?: number;
 
+  @ApiPropertyOptional({
+    description: "检查点 fencing token（与 attempt 同用），缺省不校验",
+    maxLength: 32,
+  })
   @IsOptional()
   @IsString()
   @Length(1, 32)

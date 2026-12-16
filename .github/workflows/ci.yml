@@ -3121,7 +3121,11 @@ jobs:
         image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: autoflow
-          POSTGRES_PASSWORD: test
+          # R10..R18 的 helper 以 NODE_ENV=production 拉起 admin-api dist，
+          # configuration.ts 的 production fail-fast 要求 DB_PASSWORD >=16 字符
+          # 且不是弱默认值（test/空串/postgres 等）。一次性 CI 服务用强 fixture 口令
+          # 同时喂给 postgres service 与 job env，避免真栈 boot 直接拒绝启动。
+          POSTGRES_PASSWORD: ci-fixture-ttfv-strong-db-pass-2026
           POSTGRES_DB: autoflow_ttfv_e2e
         ports: ['5432:5432']
         options: >-
@@ -3141,7 +3145,9 @@ jobs:
       DB_HOST: localhost
       DB_PORT: 5432
       DB_USERNAME: autoflow
-      DB_PASSWORD: test
+      # 与 postgres service 的 POSTGRES_PASSWORD 逐字一致（production 形态启动的
+      # R10..R18 helper 会透传本值并过 configuration.ts 的强口令闸）。
+      DB_PASSWORD: ci-fixture-ttfv-strong-db-pass-2026
       # 与两个 config 的 webServer.env DB_DATABASE 逐字一致（见上方注释）
       DB_DATABASE: autoflow_ttfv_e2e
       REDIS_HOST: localhost

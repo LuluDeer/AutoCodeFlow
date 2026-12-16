@@ -7794,7 +7794,40 @@
         "type": "object"
       },
       "DecideGateApprovalDto": {
-        "properties": {},
+        "properties": {
+          "attempt": {
+            "description": "检查点 attempt 乐观锁（旧值将被 409 ORCH_CHECKPOINT_FENCED 拒绝）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Checkpoint attempt optimistic lock (a stale value is rejected with 409 ORCH_CHECKPOINT_FENCED)"
+          },
+          "decision": {
+            "description": "处置结论：allow=允许 / deny=拒绝",
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "type": "string",
+            "x-i18n-en": "Decision: allow = approve / deny = reject"
+          },
+          "fencingToken": {
+            "description": "检查点 fencing token（与 attempt 同用），缺省不校验",
+            "maxLength": 32,
+            "type": "string",
+            "x-i18n-en": "Checkpoint fencing token (used with attempt); not validated when omitted"
+          },
+          "rationale": {
+            "description": "处置理由（审计必填，1~2000 字）",
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string",
+            "x-i18n-en": "Rationale (required for audit, 1-2000 characters)"
+          }
+        },
+        "required": [
+          "decision",
+          "rationale"
+        ],
         "type": "object"
       },
       "DecideWorkbenchApprovalDto": {
@@ -7833,7 +7866,36 @@
         "type": "object"
       },
       "DeliverWaitEventDto": {
-        "properties": {},
+        "properties": {
+          "attempt": {
+            "description": "检查点 attempt 乐观锁（旧值将被 409 ORCH_CHECKPOINT_FENCED 拒绝）",
+            "minimum": 1,
+            "type": "number",
+            "x-i18n-en": "Checkpoint attempt optimistic lock (a stale value is rejected with 409 ORCH_CHECKPOINT_FENCED)"
+          },
+          "eventKey": {
+            "description": "事件键（必须与节点登记的 wait_event 键一致）",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string",
+            "x-i18n-en": "Event key (must match the wait_event key registered on the node)"
+          },
+          "fencingToken": {
+            "description": "检查点 fencing token（与 attempt 同用），缺省不校验",
+            "maxLength": 32,
+            "type": "string",
+            "x-i18n-en": "Checkpoint fencing token (used with attempt); not validated when omitted"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "description": "事件载荷（进节点输出；任意 JSON 对象）",
+            "type": "object",
+            "x-i18n-en": "Event payload (stored in node output; any JSON object)"
+          }
+        },
+        "required": [
+          "eventKey"
+        ],
         "type": "object"
       },
       "DeployRequestDto": {

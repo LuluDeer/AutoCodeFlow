@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-16 · 第三轮 CI 收口：api-types-drift / admin-api-e2e / north-star-real-e2e）
+
+- **api-types-drift（空 schema 守卫）**。`orchestration-node-gate.controller.ts` 的两个入参 DTO（`DecideGateApprovalDto` / `DeliverWaitEventDto`）不在 `*.dto.ts` 文件里（swagger 插件只扫 dto/entity 后缀），schema 退化成空 `properties:{}` 触发 PK-15 白名单红。已补 `@ApiProperty` / `@ApiPropertyOptional`（enum、min/maxLength、additionalProperties），`scripts/api-i18n/data/openapi-en-map.json` 补 6 条英文，重跑 `swagger:export` + `gen:api-types`；`openapi.json` 只增两个 schema 的 properties（+64/-2），`api-types.ts` 同步（+25/-2）。
+- **admin-api-e2e（orchestration-transport 竞态）**。`markWaiting` 先提交会话 `waiting_input`，再由旁路钩子（`notifyNodeCompletion` → `reconcileBySession`）异步写 `await_approval` 检查点；测试轮询到 waiting_input 后立即单查会读到 undefined。新增 `waitForAwaitCheckpoint`（30s 轮询，超时报最新检查点）替代单查。
+- **north-star-real-e2e（R10 真栈 boot 拒绝启动）**。R10..R18 helper 以 `NODE_ENV=production` 拉起 admin-api dist 并透传 job 的 `DB_PASSWORD=test`，被 configuration.ts 的强口令闸（>=16 字符、非弱默认值）拒绝。该 job 的 postgres service `POSTGRES_PASSWORD` 与 job env `DB_PASSWORD` 同步改为一次性强 fixture `ci-fixture-ttfv-strong-db-pass-2026`。
+- **验证（本地，最高到真实浏览器 L4）**。`make check`（typecheck + eslint）通过；`orchestration-transport.e2e-spec.ts` 8/8（真 PG + 真 Nest + 真 Redis）；`swagger:export` 复跑产物 md5 一致（字节级可复现），空 schema 守卫 ok（3/546 全在白名单）、response-schema 96.1% 基线无倒退、i18n `--check` 通过；R10 2/2、R11 1/1、R12 1/1、R13 1/1、R16 11/11、R18 5/5（本地需 `ACF_R16_API_DIST_DIR=repo` 规避 `r16-stack.helper` 偏好的旧 `/tmp/acf-r16-api` 快照）；workflow YAML 解析与 action SHA 钉死守卫通过。
+- **状态**。本轮 7 个文件已提交并 push develop；待该轮 CI 全绿后合并 main。
+
 ## 本次交接（2026-12-16 · CI workflow 解析失败修复 + glob/semver 漏洞清零）
 
 - **CI 解析失败（根因）**。develop 最新 run `49777712840` 创建即失败、0 job：GitHub 报 `check-migrations` 内 `static-g-39` / `static-g-40` 重复（同 job 的 step id 不可重复）。冲突方是 S3-3 新增的 `check-api-e2e-collected` / `check-e2e-skip-headers` 与既有 `callback-contract-drift` / `mcp-path-safety`。已把两个新守卫改 `static-g-120` / `static-g-121`；`actionlint -shellcheck=` 全仓 0 错，静态守卫聚合计数 `registeredGuardCount()` 与 workflow 数字 id 数一致（121）。

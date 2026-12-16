@@ -436,6 +436,38 @@ async function waitForNodeState(
   throw new Error(`等待节点状态 ${state} 超时，最后状态 ${String(row?.state)}`);
 }
 
+/**
+ * 等 `await_approval` 检查点落库。
+ *
+ * `markWaiting` 先提交 `agent_sessions.status='waiting_input'`，再由旁路钩子
+ * （`notifyNodeCompletion` → `reconcileBySession`）异步写检查点；测试轮询到
+ * waiting_input 的那一刻钩子可能尚未跑完，直接单查会读到 undefined（CI 实测
+ * 竞态）。与 waitForNodeState 同款：轮询到出现为止，超时把最新检查点带进报错。
+ */
+async function waitForAwaitCheckpoint(
+  nodeRunId: string,
+  timeoutMs = 30_000,
+): Promise<{ kind: string; cursor: Record<string, unknown> }> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const [row] = await q<{ kind: string; cursor: Record<string, unknown> }>(
+      `SELECT "kind","cursor" FROM "agent_checkpoint"
+        WHERE "node_run_id" = $1 AND "kind" = 'await_approval' ORDER BY "seq" DESC`,
+      [nodeRunId],
+    );
+    if (row) return row;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const [latest] = await q<{ kind: string; seq: number }>(
+    `SELECT "kind","seq" FROM "agent_checkpoint"
+      WHERE "node_run_id" = $1 ORDER BY "seq" DESC LIMIT 1`,
+    [nodeRunId],
+  );
+  throw new Error(
+    `等待 await_approval 检查点超时，node_run=${nodeRunId}，最新检查点=${JSON.stringify(latest ?? null)}`,
+  );
+}
+
 /** 脚本化模型：第 n 次调用返回第 n 个答复（超出则不调用模型）。 */
 function scriptAi(
   respond: (call: number) => {
@@ -687,15 +719,8 @@ describe("T1 · 审批等待与唤醒", () => {
     );
     expect(pendingNode.state).toBe("running");
 
-    const [awaitCheckpoint] = await q<{
-      kind: string;
-      cursor: Record<string, unknown>;
-    }>(
-      `SELECT "kind","cursor" FROM "agent_checkpoint"
-        WHERE "node_run_id" = $1 AND "kind" = 'await_approval' ORDER BY "seq" DESC`,
-      [f.nodeRunId],
-    );
-    expect(awaitCheckpoint?.kind).toBe("await_approval");
+    const awaitCheckpoint = await waitForAwaitCheckpoint(f.nodeRunId);
+    expect(awaitCheckpoint.kind).toBe("await_approval");
     expect(awaitCheckpoint.cursor.approvalKey).toBe(approval.approvalKey);
 
     // 真 HTTP：走既有审批端点（不是直接调 service）

@@ -10386,7 +10386,19 @@ export interface components {
             /** @description 被触发的任务 ID */
             taskId: string;
         };
-        DecideGateApprovalDto: Record<string, never>;
+        DecideGateApprovalDto: {
+            /** @description 检查点 attempt 乐观锁（旧值将被 409 ORCH_CHECKPOINT_FENCED 拒绝） */
+            attempt?: number;
+            /**
+             * @description 处置结论：allow=允许 / deny=拒绝
+             * @enum {string}
+             */
+            decision: "allow" | "deny";
+            /** @description 检查点 fencing token（与 attempt 同用），缺省不校验 */
+            fencingToken?: string;
+            /** @description 处置理由（审计必填，1~2000 字） */
+            rationale: string;
+        };
         DecideWorkbenchApprovalDto: {
             /**
              * @description 处置动作：grant/deny 仅 ADMIN 且四眼（申请人不可批自己的单）；withdraw 仅创建者本人撤回待批单
@@ -10399,7 +10411,18 @@ export interface components {
         DeleteTaskResponseDto: {
             deleted: boolean;
         };
-        DeliverWaitEventDto: Record<string, never>;
+        DeliverWaitEventDto: {
+            /** @description 检查点 attempt 乐观锁（旧值将被 409 ORCH_CHECKPOINT_FENCED 拒绝） */
+            attempt?: number;
+            /** @description 事件键（必须与节点登记的 wait_event 键一致） */
+            eventKey: string;
+            /** @description 检查点 fencing token（与 attempt 同用），缺省不校验 */
+            fencingToken?: string;
+            /** @description 事件载荷（进节点输出；任意 JSON 对象） */
+            payload?: {
+                [key: string]: unknown;
+            };
+        };
         DeployRequestDto: {
             /** @description 环境变量覆盖（≤50 个键，每个值 ≤4096 字节） */
             env?: {
