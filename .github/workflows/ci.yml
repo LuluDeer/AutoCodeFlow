@@ -1143,7 +1143,10 @@ jobs:
     # 5 → 10：本 job 里 `check:ssrf-parity` 的三端探针要真跑 admin-api / executor-node
     # 的 TS 实现（经各自 node_modules 的 ts-node/register），故必须装这两个包的
     # node_modules（见下方注释）。两个 `npm ci` 在 runner 上约 1~2 分钟。
-    timeout-minutes: 10
+    # 10 → 15：check:cross-end-consistency 三端 ts-node 探针在 4 核 runner 上
+    # 实测 3~5.5 分钟（run 49810401229 全 121/121 守卫通过后仍被 10 分钟上限
+    # 截在 post-job 清理处 → conclusion=cancelled）。放宽上限，避免贴边抖动。
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
