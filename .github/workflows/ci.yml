@@ -1008,7 +1008,10 @@ jobs:
     # 本 job 只承担其中 vitest 段（lint/i18n/build 已移到 admin-web-build，那边仍是
     # 20 min）。没有单独收紧是因为覆盖率插桩会让同一套件比无插桩慢一截，而本任务
     # 不触发远端 CI、拿不到 CI 侧该段的实测值——宁可用既有预算也不写一个凭猜的数。
-    timeout-minutes: 20
+    # 20 → 30：CI 实测该套件（forks 池 + coverage 插桩，4 核 runner）波动大——
+    # run 49799868444 为 14m07s，run 49813840172 跑到 20m00s 仅完成 505/590 文件被
+    # 截断（conclusion=cancelled）。放宽上限，避免整轮被单 job 噪声拖红。
+    timeout-minutes: 30
     needs: admin-web-build
     if: github.event_name != 'pull_request' && github.event_name != 'schedule'
     steps:
