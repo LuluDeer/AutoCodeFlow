@@ -13,6 +13,11 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-16 · nightly schedule 红灯收口：迁移演练 revert-all 超时）
+
+- **schedule run `49821786646`（main `7e887ee36`，03:20 UTC nightly）两个红 job**。① `check-migrations` 的 DOC-GUARD：`scripts/metric-docs-allowlist.json` 5 条 `review_by=2026-12-15` 到期判红——已在 develop 的 `6ce9e701e` 续期到 `2027-03-31` 并随本轮合并进入 main，新 main 不再红。② `admin-api-migrations`：nightly 专属的 QA-08 `revert ALL migrations` 逐条 `npm run migration:revert`（每条独立 ts-node ~4s），旧 main 188 条跑了 12m40s 后在 job `timeout-minutes: 15` 处被截（conclusion=cancelled）；当前 main 203 条，预计全程 ~18 分钟。上限 15 → 30，并注明依据。
+- **其余 schedule/nightly job**（admin-api-coverage / benchmark / web-flake-watch / e2e-full-windows / branch-topology-guard 等）全部通过；推送 CI（develop `87cc18ab8` run `49819480830`）71 job 全绿后已合并 main `141bfd193`。
+
 ## 本次交接（2026-12-16 · 第三轮 CI 收口：api-types-drift / admin-api-e2e / north-star-real-e2e）
 
 - **api-types-drift（空 schema 守卫）**。`orchestration-node-gate.controller.ts` 的两个入参 DTO（`DecideGateApprovalDto` / `DeliverWaitEventDto`）不在 `*.dto.ts` 文件里（swagger 插件只扫 dto/entity 后缀），schema 退化成空 `properties:{}` 触发 PK-15 白名单红。已补 `@ApiProperty` / `@ApiPropertyOptional`（enum、min/maxLength、additionalProperties），`scripts/api-i18n/data/openapi-en-map.json` 补 6 条英文，重跑 `swagger:export` + `gen:api-types`；`openapi.json` 只增两个 schema 的 properties（+64/-2），`api-types.ts` 同步（+25/-2）。

@@ -462,7 +462,11 @@ jobs:
   admin-api-migrations:
     runs-on: ubuntu-24.04
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]') }}
-    timeout-minutes: 15
+    # 15 → 30：nightly schedule 的 QA-08 「revert ALL migrations」逐条 npm run
+    # migration:revert（每条独立 ts-node 进程 ~4s），当前 203 条 ≈ 13.5 分钟，
+    # 叠加上游迁移/幂等/drift/单步 revert 与末尾全量 re-run 总时长 ~18 分钟——
+    # 2026-12-16 的 schedule run 49821786646 在 15 分钟上限处被截断。
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
