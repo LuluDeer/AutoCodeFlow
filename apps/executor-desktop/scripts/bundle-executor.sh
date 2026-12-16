@@ -101,25 +101,43 @@ if [ "${ACF_BUNDLE_UV:-0}" = "1" ]; then
         -o "${TMP_UV}/uv.${UV_EXT}" 2>/dev/null; then
       EXTRACTED=0
       if [ "${UV_EXT}" = "zip" ]; then
-        # Git Bash / MSYS 自带 unzip；缺失时退回 powershell Expand-Archive。
-        if command -v unzip &>/dev/null; then
-          unzip -oq "${TMP_UV}/uv.zip" -d "${TMP_UV}" 2>/dev/null && EXTRACTED=1
-        elif command -v powershell.exe &>/dev/null; then
-          powershell.exe -NoProfile -Command \
-            "Expand-Archive -LiteralPath '$(cygpath -w "${TMP_UV}/uv.zip" 2>/dev/null || echo "${TMP_UV}/uv.zip")' -DestinationPath '$(cygpath -w "${TMP_UV}" 2>/dev/null || echo "${TMP_UV}")' -Force" \
+        # Windows runner 的 Git Bash 没有 unzip；且 release-desktop 的
+        # Build installer 步默认 shell 是 pwsh 7，子进程继承的 PSModulePath
+        # 把 PS7 模块排在前面。此时 powershell.exe(5.1) 调 Expand-Archive 会
+        # 加载 PS7 版 Microsoft.PowerShell.Archive，对 .NET 4.x 不存在的三参
+        # ExtractToDirectory 重载抛 MethodCountCouldNotFindBest，而
+        # powershell.exe -Command 出错仍返回 0 → 误判"解压成功"、实际 0 文件
+        # → uv 漏带（desktop-v1.12.4 Windows 实爆，2026-12-16 diag 实测复现）。
+        # 依次尝试：Windows 自带 bsdtar(System32\tar.exe，支持 zip) → pwsh 7 →
+        # 7z → powershell.exe 直调 .NET ZipFile（不经 PS 模块）→ unzip（若有）。
+        WZIP="$(cygpath -w "${TMP_UV}/uv.zip" 2>/dev/null || echo "${TMP_UV}/uv.zip")"
+        WDIR="$(cygpath -w "${TMP_UV}" 2>/dev/null || echo "${TMP_UV}")"
+        if [ -x /c/Windows/System32/tar.exe ]; then
+          /c/Windows/System32/tar.exe -xf "${WZIP}" -C "${WDIR}" >/dev/null 2>&1 && EXTRACTED=1
+        fi
+        if [ "${EXTRACTED}" != "1" ] && command -v pwsh.exe &>/dev/null; then
+          pwsh.exe -NoProfile -Command \
+            "Expand-Archive -LiteralPath '${WZIP}' -DestinationPath '${WDIR}' -Force" \
             >/dev/null 2>&1 && EXTRACTED=1
+        fi
+        if [ "${EXTRACTED}" != "1" ] && command -v 7z &>/dev/null; then
+          7z x -y "-o${WDIR}" "${WZIP}" >/dev/null 2>&1 && EXTRACTED=1
+        fi
+        if [ "${EXTRACTED}" != "1" ] && command -v powershell.exe &>/dev/null; then
+          powershell.exe -NoProfile -Command \
+            "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${WZIP}','${WDIR}')" \
+            >/dev/null 2>&1 && EXTRACTED=1
+        fi
+        if [ "${EXTRACTED}" != "1" ] && command -v unzip &>/dev/null; then
+          unzip -oq "${TMP_UV}/uv.zip" -d "${TMP_UV}" >/dev/null 2>&1 && EXTRACTED=1
         fi
       else
         tar -xzf "${TMP_UV}/uv.tar.gz" -C "${TMP_UV}" 2>/dev/null && EXTRACTED=1
       fi
       if [ "${EXTRACTED}" = "1" ]; then
         # 官方包内层目录名随版本变化，直接找可执行文件，不写死路径。
-        # 但不依赖外部 `find`：GitHub windows-latest 上 bash 的 PATH 若先命中
-        # C:\Windows\System32\find.exe（不是 GNU find），`-type f` 等参数非法且
-        # stderr 被 2>/dev/null 吞掉 → UV_FOUND 恒空 → 误报 "archive contained
-        # no uv binary" → ACF_UV_REQUIRED 发布闸红（desktop-v1.12.4 Windows 实爆）。
-        # 改为「根目录显式路径 + bash 通配一层/两层」，纯 shell 语法在三平台与
-        # bash 3.2/5.x 下行为一致。
+        # 用「根目录显式路径 + bash 通配一层/两层」纯 shell 语法定位，不依赖
+        # 外部 find，三平台与 bash 3.2/5.x 下行为一致（zip 平铺、tar.gz 嵌套都能命中）。
         UV_FOUND=""
         for cand in "${TMP_UV}/${UV_BIN_NAME}" \
                     "${TMP_UV}"/*/"${UV_BIN_NAME}" \
@@ -133,6 +151,7 @@ if [ "${ACF_BUNDLE_UV:-0}" = "1" ]; then
           UV_OK=1
         else
           echo "[bundle-executor] WARN: uv archive contained no uv binary — skipping (build continues)"
+          ls -la "${TMP_UV}" 2>/dev/null | head -n 10 || true
         fi
       else
         echo "[bundle-executor] WARN: failed to extract uv archive — skipping (build continues)"

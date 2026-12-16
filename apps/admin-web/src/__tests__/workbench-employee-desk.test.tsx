@@ -304,8 +304,12 @@ describe('员工会话深链', () => {
     await act(async () => { await router.navigate(-1); });
     fireEvent.click(await screen.findByRole('button', { name: '丢弃并切换' }));
     await waitFor(() => expect(window.location.hash).toBe(''));
-    expect(screen.queryByTestId('workbench-employee-chip')).toBeNull();
-    expect((screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement).value).toBe('');
+    // 丢弃后 URL 先变、React 再重渲染移除 chip：等 DOM 收敛再断言，避免 CI 偶发
+    // （PR #240 admin-web-test shard 4/4：expected <div …> to be null）。
+    await waitFor(() => expect(screen.queryByTestId('workbench-employee-chip')).toBeNull());
+    await waitFor(() => (
+      expect((screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement).value).toBe('')
+    ));
 
     await act(async () => { await router.navigate(1); });
     expect((await screen.findByTestId('workbench-employee-chip')).textContent).toContain('财务小美');
@@ -327,8 +331,11 @@ describe('员工会话深链', () => {
     await act(async () => { await router.navigate('/workbench', { replace }); });
     fireEvent.click(await screen.findByRole('button', { name: '丢弃并切换' }));
     await waitFor(() => expect(window.location.hash).toBe(''));
-    expect(screen.queryByTestId('workbench-employee-chip')).toBeNull();
-    expect((screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement).value).toBe('');
+    // 同 291 用例：等 chip 与输入框随重渲染真正清空，不抢在 hash 变更的同一拍断言。
+    await waitFor(() => expect(screen.queryByTestId('workbench-employee-chip')).toBeNull());
+    await waitFor(() => (
+      expect((screen.getByTestId('workbench-composer-input') as HTMLTextAreaElement).value).toBe('')
+    ));
   });
 
   it('发送未完成时，Enter 与按钮只提交一次，失败保留原输入', async () => {
