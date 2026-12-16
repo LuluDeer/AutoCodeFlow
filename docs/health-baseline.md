@@ -1,8 +1,14 @@
-# 全仓健康基线（health baseline）
+# 测试与覆盖率基线（文件名 `health-baseline.md`，与 `/api/health` 服务健康阈值无关）
 
 > 最后更新：2026-12-05（由 `npm run health:snapshot` 生成，**不要手改数字**）
+>
+> **命名说明（OBS-06，2026-12-16）**：本文件历史文件名沿用 `health-baseline.md`，
+> 但内容实际是**测试 / 覆盖率 / 静态度量基线**（四端全量 + 全链 + 度量，每一步记录真实
+> exit code），**不是**服务健康阈值基线。服务端 `/api/health/*` 的阈值口径与告警规则见文末
+> 「服务健康阈值对照」段，事实源在 `apps/admin-api/src/modules/health/health.service.ts`
+> 与 `config/monitoring/alerts.yml`，勿在本文件手填健康阈值数字。
 
-本文件是**可重复**的全仓健康基线：四端全量 + 全链 + 度量，**每一步都记录真实 exit code**。
+本文件是**可重复**的全仓测试基线：四端全量 + 全链 + 度量，**每一步都记录真实 exit code**。
 判据是「与上一次基线相比没有退步」，而不是「某个数字好看」。
 
 ## 用法
@@ -71,3 +77,37 @@ npm run health:snapshot -- --only=admin-api   # 只重跑命中 step（其余沿
 - **admin-api 全量必须 `--maxWorkers=2`**：默认按 CPU 核数起 worker（本机 12），swap 已满时会被 SIGTERM（R28 实测）；
 - 本脚本**不在** `test:guards:chain` 里：全量 30–40 分钟，接进链会让「提交前跑一遍」不可用（链 13 分钟用途不同）；
 - 跑不动的一端写「未测」+ 原因，**不许**用历史数字冒充满血当前（R27 教训㊽）。
+
+## 服务健康阈值对照（2026-12-16 核实；事实源 `health.service.ts` / `alerts.yml`）
+
+> 本段是补登的服务健康口径，与上面的测试基线分开维护。阈值均可用配置键覆盖（未设置取默认值）；
+> 告警规则事实源为 `config/monitoring/alerts.yml`。
+
+### 健康端点（`apps/admin-api/src/modules/health/health.controller.ts`）
+
+| 端点 | 语义 |
+|---|---|
+| `GET /api/health` | 公开拨测（简化摘要，带拨测缓存窗口） |
+| `GET /api/health/live` | 存活探针（容器健康check 使用） |
+| `GET /api/health/ready` | 就绪探针 |
+| `GET /api/health/detailed` / `/services` / `/metrics` | 详细健康、分服务状态、度量视图 |
+
+### 阈值 ↔ 判定（`health.service.ts` 构造函数默认值）
+
+| 检查项 | 配置键 | 默认值 | 判定 |
+|---|---|---|---|
+| 执行器在线率 | `health.executorOnlineRatioMin` | `0.5` | 在线 / 注册总数 < 0.5 判不健康 |
+| 磁盘占用 | `health.diskUsageDegradedPercent` / `health.diskUsageUnhealthyPercent` | `85` / `95` | ≥85 degraded，≥95 unhealthy |
+| 堆占用 | `health.heapUsedDegradedPercent` / `health.heapUsedUnhealthyPercent` | `85` / `95` | ≥85 degraded，≥95 unhealthy |
+| 队列延迟 / 等待 | `health.queueDelayedMax` / `health.queueWaitingMax` | `500` / `1000` | 超过即告警级 |
+
+### 告警规则（`config/monitoring/alerts.yml`，Prometheus 规则）
+
+| 规则 | 触发条件 | 级别 | 持续 |
+|---|---|---|---|
+| `InstanceDown` | `up{job="autocodeflow-admin-api"} == 0` | warning | 5m |
+| `AUTOFLOW_METRICS_TARGET_DOWN` | `up{job=...}` 缺失（absent） | critical | 5m |
+| `AUTOFLOW_SCHEDULER_DOWN` | 调度器处理速率 `sum(rate(...)) == 0` | warning | 5m |
+
+> 残余缺口（OBS-02）：磁盘 / 堆 / 执行器满载三态目前没有机器可读的导出面；上表规则与阈值
+> 的完整对齐需在补齐导出面后复核。

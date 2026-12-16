@@ -60,6 +60,9 @@ export default function LoginPage() {
   // Form 实例，聚焦走 InputRef（antd Input.Password ref 即 InputRef 形态）。
   const [form] = Form.useForm<{ username: string; password: string }>();
   const passwordRef = useRef<InputRef>(null);
+  // SUBMIT-GUARD：在途期间拦截二次提交（重复点击 / 输入框内回车），避免
+  // 同一账号密码或同一动态码被重复 POST；请求结束在 finally 复位。
+  const submittingRef = useRef(false);
   useEffect(() => {
     if (!formError) return;
     // P3-3：登录段失败改由 handleLogin catch 聚焦**已清空的密码框**（用户
@@ -88,6 +91,8 @@ export default function LoginPage() {
   };
 
   const handleLogin = async (values: { username: string; password: string }) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setLoading(true);
     try {
       const res = await authApi.login(values);
@@ -110,10 +115,13 @@ export default function LoginPage() {
       passwordRef.current?.focus();
     } finally {
       setLoading(false);
+      submittingRef.current = false;
     }
   };
 
   const handleTotpVerify = async (values: { code: string }): Promise<boolean> => {
+    if (submittingRef.current) return false;
+    submittingRef.current = true;
     setLoading(true);
     try {
       const res = await authApi.verifyLogin({ ...credentials, code: values.code });
@@ -126,6 +134,7 @@ export default function LoginPage() {
       return false;
     } finally {
       setLoading(false);
+      submittingRef.current = false;
     }
   };
 
@@ -303,7 +312,12 @@ export default function LoginPage() {
                 type="primary"
                 htmlType="submit"
                 block
-                loading={loading} aria-busy={loading} // A11Y: antd loading 无 aria-busy，读屏无「忙」提示
+                loading={loading}
+                // 在途期间原生禁用：antd loading 只抑制点击、不下发 disabled，
+                // 输入框内回车仍可触发表单提交；disabled 与 loading 双保险，
+                // 配合 submittingRef 拦截重复 POST。
+                disabled={loading}
+                aria-busy={loading} // A11Y: antd loading 无 aria-busy，读屏无「忙」提示
                 style={{
                   height: 44,
                   borderRadius: 10,

@@ -117,6 +117,35 @@ export const EMPLOYEE_CODES = {
     zh: "员工 {{employeeId}} 的配额已用尽（{{rule}}：{{used}}/{{limit}}）",
     en: "Quota exceeded for employee {{employeeId}} ({{rule}}: {{used}}/{{limit}})",
   },
+  /**
+   * Phase 2 三层配额（任务书 §3）：配额层行不存在 / 目标对象不存在 /
+   * 配置非法。前两者都是 404 但语义不同——行不存在 vs scopeId 指向的
+   * user/employee/node 不存在。
+   */
+  EMPLOYEE_QUOTA_LAYER_NOT_FOUND: {
+    status: 404,
+    zh: "员工配额层 {{scope}}/{{scopeId}} 不存在",
+    en: "Employee quota layer {{scope}}/{{scopeId}} not found",
+  },
+  EMPLOYEE_QUOTA_LAYER_TARGET_NOT_FOUND: {
+    status: 404,
+    zh: "员工配额层目标 {{scope}} {{scopeId}} 不存在",
+    en: "Employee quota layer target {{scope}} {{scopeId}} not found",
+  },
+  EMPLOYEE_QUOTA_LAYER_INVALID: {
+    status: 400,
+    zh: "员工配额层配置无效：{{reason}}",
+    en: "Invalid employee quota layer: {{reason}}",
+  },
+  /**
+   * Phase 2 三层配额：startSession 携带的 nodeId 不存在 / 非 personal /
+   * 不属于当前用户。三种原因统一 403，不泄露他人节点是否存在。
+   */
+  EMPLOYEE_QUOTA_NODE_DENIED: {
+    status: 403,
+    zh: "节点 {{nodeId}} 不可用于当前用户",
+    en: "Node {{nodeId}} is not available to the current user",
+  },
   EMPLOYEE_GRANT_PUBLISH_BLOCKED: {
     status: 409,
     zh: "发布被阻塞：{{count}} 个生效授权的能力子集未被新版本覆盖（授权 ID：{{grantIds}}）",
@@ -252,5 +281,166 @@ export const EMPLOYEE_CODES = {
     status: 404,
     zh: "员工裁决 {{decisionId}} 不存在",
     en: "Employee decision {{decisionId}} not found",
+  },
+  /**
+   * P3-B：裁决已不在 proposed（含 manager/人工并发条件写 0 行）。
+   * 409 而不是 400——「状态已变，请刷新」是冲突语义而非参数错误。
+   */
+  EMPLOYEE_DECISION_NOT_PENDING: {
+    status: 409,
+    zh: "员工裁决 {{decisionId}} 已不是待裁决状态，请刷新后重试",
+    en: "Employee decision {{decisionId}} is no longer pending; refresh and retry",
+  },
+  /** P3-B：操作者不是该裁决员工的 L2 直接主管（不存在/级别不符/已归档/非直接下属统一 403）。 */
+  EMPLOYEE_DECISION_MANAGER_FORBIDDEN: {
+    status: 403,
+    zh: "员工 {{managerEmployeeId}} 无权裁决该员工决策 {{decisionId}}（仅 L2 直接主管）",
+    en: "Employee {{managerEmployeeId}} is not allowed to decide {{decisionId}} (L2 direct manager only)",
+  },
+  /** P2-A：ADMIN 按 id 定位业务对象，未找到时 404。 */
+  BUSINESS_OBJECT_NOT_FOUND: {
+    status: 404,
+    zh: "业务对象 {{objectId}} 不存在",
+    en: "Business object {{objectId}} not found",
+  },
+  /**
+   * P2-A：`(object_type, external_ref)` 唯一冲突（预检查与并发 23505 同一码）。
+   */
+  BUSINESS_OBJECT_ALREADY_EXISTS: {
+    status: 409,
+    zh: "业务对象 {{objectType}}/{{externalRef}} 已存在",
+    en: "Business object {{objectType}}/{{externalRef}} already exists",
+  },
+  /**
+   * P2-A：乐观锁条件更新 0 行。params 带 currentVersion，供客户端刷新后重试。
+   */
+  BUSINESS_OBJECT_VERSION_CONFLICT: {
+    status: 409,
+    zh: "业务对象 {{objectId}} 版本冲突：当前版本 {{currentVersion}}",
+    en: "Business object {{objectId}} has a version conflict: current version is {{currentVersion}}",
+  },
+  /** P2-A：ADMIN 按 id 定位工作项，未找到时 404。 */
+  WORK_ITEM_NOT_FOUND: {
+    status: 404,
+    zh: "工作项 {{workItemId}} 不存在",
+    en: "Work item {{workItemId}} not found",
+  },
+  /** P2-A：工作项状态机非法迁移（§3.3）。 */
+  WORK_ITEM_STATE_INVALID: {
+    status: 409,
+    zh: "工作项状态迁移非法：{{from}} → {{to}}",
+    en: "Invalid work item state transition: {{from}} → {{to}}",
+  },
+  /** P2-A：blocked/escalated 缺 slaAt（服务层 400 闸，DB CHECK 是第二道）。 */
+  WORK_ITEM_SLA_REQUIRED: {
+    status: 400,
+    zh: "工作项进入 {{to}} 状态必须提供 slaAt",
+    en: "Work item state {{to}} requires slaAt",
+  },
+  /** Phase 2 收尾：工作项预算预留必须指向该工作项自己的 work_item 层 allocation。 */
+  WORK_ITEM_BUDGET_RESERVATION_INVALID: {
+    status: 400,
+    zh: "工作项 {{workItemId}} 的预算预留 {{allocationId}} 无效",
+    en: "Invalid budget reservation {{allocationId}} for work item {{workItemId}}",
+  },
+  /** P3-A 级别与组织基础（`docs/plan/employee-grade-org-p3-tasks.md` §3）。 */
+  /** P3-A §3.2：指定的主管员工不存在。 */
+  EMPLOYEE_MANAGER_NOT_FOUND: {
+    status: 404,
+    zh: "主管员工 {{managerId}} 不存在",
+    en: "Manager employee {{managerId}} not found",
+  },
+  EMPLOYEE_MANAGER_SELF: {
+    status: 409,
+    zh: "员工 {{employeeId}} 不能把自己设为主管",
+    en: "Employee {{employeeId}} cannot be their own manager",
+  },
+  /** P3-A §3.2：指定的主管员工已归档。 */
+  EMPLOYEE_MANAGER_ARCHIVED: {
+    status: 409,
+    zh: "主管员工 {{managerId}} 已归档，不能担任主管",
+    en: "Manager employee {{managerId}} is archived and cannot be a manager",
+  },
+  /** P3-A §3.3：主管必须 grade='L2'。 */
+  EMPLOYEE_MANAGER_NOT_SUPERVISOR: {
+    status: 409,
+    zh: "主管员工 {{managerId}} 不是 L2 主管，不能担任主管",
+    en: "Manager employee {{managerId}} is not an L2 supervisor",
+  },
+  /** P3-A §3.4：设置主管会形成管理环。 */
+  EMPLOYEE_MANAGER_CYCLE: {
+    status: 409,
+    zh: "设置主管 {{managerId}} 会形成管理环",
+    en: "Setting manager {{managerId}} would create a management cycle",
+  },
+  /** P3-A §3.5：管理链深度超过 3 层。 */
+  EMPLOYEE_ORG_DEPTH_EXCEEDED: {
+    status: 409,
+    zh: "设置主管 {{managerId}} 后管理链深度超过 {{maxDepth}} 层",
+    en: "Setting manager {{managerId}} exceeds the maximum management depth of {{maxDepth}}",
+  },
+  /** P3-A §3.6：L2 仍有直接下级时不能降为 L1。 */
+  EMPLOYEE_GRADE_HAS_REPORTS: {
+    status: 409,
+    zh: "员工 {{employeeId}} 仍有直接下级，不能从 L2 降为 L1",
+    en: "Employee {{employeeId}} still has direct reports and cannot be downgraded from L2 to L1",
+  },
+  /** P3-A：级别值域仅 L1/L2（DTO 之外的服务层兜底）。 */
+  EMPLOYEE_GRADE_INVALID: {
+    status: 400,
+    zh: "员工级别非法：{{grade}}（仅支持 L1/L2）",
+    en: "Invalid employee grade: {{grade}} (only L1/L2 are supported)",
+  },
+  /** P3-C：按 id 定位预算分配，未找到时 404。 */
+  EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND: {
+    status: 404,
+    zh: "预算分配 {{allocationId}} 不存在",
+    en: "Budget allocation {{allocationId}} not found",
+  },
+  /** P3-C §2.1：同父下所有子女 amount_ru 之和 + 父 reserved/settled 超出父额度。 */
+  EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED: {
+    status: 409,
+    zh: "预算分配超出父级可用额度：父级 {{parentId}}，请求 {{requestedRu}}，可用 {{availableRu}}",
+    en: "Budget allocation exceeds the parent available amount: parent {{parentId}}, requested {{requestedRu}}, available {{availableRu}}",
+  },
+  /** P3-C §2.1：同 (scope, scopeId, period) 已有分配。 */
+  EMPLOYEE_BUDGET_ALREADY_ALLOCATED: {
+    status: 409,
+    zh: "{{scope}} {{scopeId}} 在该周期内已有预算分配",
+    en: "A budget allocation already exists for {{scope}} {{scopeId}} in this period",
+  },
+  /** P3-C §2.2：逐层预留在该层余额不足（params.layer 指明层）。 */
+  EMPLOYEE_BUDGET_EXHAUSTED: {
+    status: 409,
+    zh: "预算层 {{layer}}（{{scopeId}}）可用额度不足：可用 {{availableRu}}，请求 {{requestedRu}}",
+    en: "Budget layer {{layer}} ({{scopeId}}) has insufficient budget: available {{availableRu}}, requested {{requestedRu}}",
+  },
+  /** P3-C：预算分配参数非法（层级 / 金额 / 周期）或 settle/release 超出 reserved。 */
+  EMPLOYEE_BUDGET_INVALID: {
+    status: 400,
+    zh: "预算分配非法：{{detail}}",
+    en: "Invalid budget allocation: {{detail}}",
+  },
+  /** P1.5 会话归档：同一线程重复归档（DB 唯一约束 (thread_id) 的语义化）。 */
+  EMPLOYEE_SESSION_ALREADY_ARCHIVED: {
+    status: 409,
+    zh: "线程 {{threadId}} 已归档，不可重复归档",
+    en: "Thread {{threadId}} is already archived",
+  },
+  /**
+   * P1.5 会话归档：按 id 未找到、或归档属于他人——统一 404，
+   * 不泄露「存在但无权」与「不存在」的差异（存在性预言机防护）。
+   * 创建时 thread 不存在 / 非本人线程也复用本码，语义同为「不可归档的线程」。
+   */
+  EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND: {
+    status: 404,
+    zh: "会话归档 {{archiveId}} 不存在或无权访问",
+    en: "Session archive {{archiveId}} does not exist or is not accessible",
+  },
+  /** 预算自动化：工作项未绑定 work_item 层预算预留，不能 reserve/settle。 */
+  WORK_ITEM_BUDGET_NOT_RESERVED: {
+    status: 409,
+    zh: "工作项 {{workItemId}} 未绑定预算预留",
+    en: "Work item {{workItemId}} has no budget reservation",
   },
 } as const satisfies Record<string, ErrorCodeDef>;

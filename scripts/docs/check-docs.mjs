@@ -36,26 +36,20 @@
 // 自检：node scripts/docs/check-docs.selftest.mjs
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isMainEntry } from "../lib/script-entry.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
 
-// 不参与扫描的目录：依赖 / 产物 / 本地索引 / 第三方包 / 工作草稿
+// 不参与扫描的目录：依赖 / 产物 / 本地索引 / 第三方包 / 工作草稿。
 //
-// `artifacts`（2026-11-03，R2-3a-2）：**扫描面过宽的假红**修法。
-// 该目录被 `.gitignore:234` 忽略 ⇒ **CI 里根本不存在这个目录**，它只是本地的
-// agent 工作草稿（轮次报告、原始抓取）。但本守卫会扫全仓 `*.md`，于是那些报告里
-// 「证据出处」形态的行内裸路径（大量指向**别的仓库**的源码，如 medusa/strapi 的
-// `packages/modules/order/...`）在本地被当成本仓死指针 ⇒ 每轮 agent 产出都会把
-// `npm run test:docs` 打红，而 CI 反而是绿的。
-//
-// 这与本文件判据 ②（孤儿文档）/④（裸路径）设计的初衷**方向相反**：
-// 那两条是为了治「文件存在但没在被引用的地方」，而扫描 gitignored 草稿制造的是
-// 「**本地假红**」。判据要拦的是「仓库里真实存在的文档」，不是「我此刻的磁盘上有什么」。
-// 是否纳入由 `.gitignore` 决定，不由守卫自己猜 —— 所以这里只加一个目录名，
-// 不引入 gitignore 解析（零依赖原则，且解析规则本身会成为新的判据面）。
+// 扫描面口径（2026-12-16，DOCS-05）：**默认只看 git 受控文件**（`git ls-files`），
+// 磁盘遍历仅作为「不是 git 仓库 / git 不可用」时的兜底（自检夹具就是临时目录）。
+// 因此被 `.gitignore` / `.git/info/exclude` 排除的本地草稿（`artifacts/`、
+// `docs/audit-live/` 等）天然不在受控面内——不需要在这里给它们开目录后门。
+// 下面这些目录名只在兜底磁盘遍历时起防御作用（受控面里本来也不会出现）。
 const SKIP_DIR = new Set([
   "node_modules", ".git", ".codegraph", ".turbo", "dist", "coverage",
   ".vitepress", "dist-electron", "dist-selftest", "build", ".next",
@@ -88,8 +82,36 @@ export const ORPHAN_EXEMPT = ["docs/archive/"];
 
 const norm = (p) => p.replace(/\\/g, "/");
 
-/** 递归列出仓库内的 Markdown 文件（仓库相对路径）。 */
+/**
+ * 列出 git 受控的 Markdown 文件（仓库相对路径）；不是 git 仓库 / git 不可用时返回 null，
+ * 由调用方退回磁盘遍历兜底（自检夹具目录没有 `.git`，走兜底）。
+ *
+ * 为什么受控面而不是磁盘面（DOCS-05）：被 `.gitignore` / `.git/info/exclude` 排除的
+ * 本地草稿（`artifacts/`、`docs/audit-live/`）在 CI 克隆里根本不存在，磁盘遍历会把
+ * 它们当仓库文档判孤儿/死链，制造「本地红、CI 绿」的假红。受控文件集才是判据要管的面。
+ */
+function gitTrackedMarkdown(root) {
+  try {
+    const out = execFileSync(
+      "git",
+      ["ls-files", "-z", "--", "*.md"],
+      { cwd: root, encoding: "buffer", stdio: ["ignore", "pipe", "ignore"] },
+    );
+    return out
+      .toString("utf8")
+      .split("\0")
+      .filter(Boolean)
+      .map(norm)
+      .sort();
+  } catch {
+    return null;
+  }
+}
+
+/** 递归列出仓库内的 Markdown 文件（仓库相对路径；兜底磁盘遍历）。 */
 export function listMarkdown(root = REPO_ROOT) {
+  const tracked = gitTrackedMarkdown(root);
+  if (tracked) return tracked;
   const out = [];
   (function walk(dir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -288,6 +310,131 @@ export function checkBarePaths(root = REPO_ROOT) {
       if (fs.existsSync(path.join(root, span))) continue;
       if (fs.existsSync(path.resolve(root, path.dirname(rel), span))) continue;
       errors.push(rel + " → " + span + "（正文裸路径指针指向不存在的文件）");
+    }
+  }
+  return errors;
+}
+
+/**
+ * 判据 ⑥：`文件:行号` 锚点可机检（DOCS-02 / DOCS-07）。
+ *
+ * 背景：本仓把「引用行号」当证据纪律，但旧守卫的裸路径判据要求**以扩展名结尾**
+ * 才算路径 ⇒ `file.ts:123` 形态整条逃逸；行号漂移（指向无关行、甚至超文件长度）
+ * 长期存在而 CI 绿。本判据：
+ *   · 只盯**带行号后缀**的锚点（`file.ts:123` / `file.ts:123-126`，en-dash 同样认）；
+ *     不带行号的文件引用归判据 ④（裸路径）管，这里不重复报；
+ *   · 剥掉行号后缀再判文件存在：仓库根相对 → 文档目录相对 → 唯一 basename 回退
+ *     （basename 只在 `apps/` `packages/` `scripts/` 源码面查；命中多个不猜，跳过）；
+ *   · 带行号时校验行号 ≤ 文件总行数（区间右端点同样校验）。
+ *
+ * 口径边界（避免把第三方案例 / 历史证据文档塞回假红）：
+ *   · 不存在性只对**带仓库前缀**（apps/ packages/ scripts/ docs/）的路径报错；
+ *     裸 basename 解析不到多半是第三方 / 示例 / 他仓引用，不猜也不红；
+ *   · 路径段含 node_modules / dist / examples / open_sourse 等外置面时跳过；
+ *   · 时点记录类文档豁免行号核验：ADR（决策时点快照）、plan（任务书）、design
+ *     （设计/审计记录）、archive（归档），以及交接/认领/依赖评审/升级核查这类
+ *     「某轮某次核实」的证据本——它们的行号属于当时快照，源码重构后漂移是预期内的，
+ *     各自已有结构/新鲜度判据约束；行号核验只盯 `docs/atlas/**` 这类现状架构图。
+ *   · 豁免与裸路径判据一致：围栏代码块、省略号、花括号简写。
+ */
+const ANCHOR_EXTS = [
+  ".md", ".mjs", ".cjs", ".js", ".ts", ".tsx", ".jsx",
+  ".sh", ".json", ".py", ".yml", ".yaml", ".sql", ".proto",
+];
+const ANCHOR_RE =
+  /^([A-Za-z0-9][A-Za-z0-9._/-]*\.(?:ts|tsx|mjs|cjs|js|jsx|sh|json|py|yml|yaml|md|sql|proto))(?::(\d+)(?:[-–—](\d+))?)?$/;
+const ANCHOR_PREFIXES = ["apps/", "packages/", "scripts/", "docs/"];
+const ANCHOR_SKIP_SEGMENTS = ["node_modules", "dist", "examples", "open_sourse", "test-results"];
+const ANCHOR_EXEMPT_PREFIX = ["docs/archive/", "docs/plan/", "docs/design/", "docs/adr/"];
+const ANCHOR_EXEMPT_FILES = new Set([
+  "docs/PLAN-CLAIMS.md",
+  "docs/AGENT_HANDOFF.md",
+  "docs/OPEN-DECISIONS.md",
+  "docs/DEPENDENCY-REVIEW-LOG.md",
+  "docs/AGENT-SWARM-PLAYBOOK.md",
+  "docs/UPGRADING.md",
+]);
+
+/** 源文件 basename 索引（按 root 缓存）：basename → 仓库相对路径列表。 */
+function basenameIndex(root) {
+  const cache = basenameIndex.cache ?? (basenameIndex.cache = new Map());
+  if (cache.has(root)) return cache.get(root);
+  const index = new Map();
+  const sourceRoots = ["apps", "packages", "scripts"];
+  const indexDir = (dir) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      // 注意：不能整段套用 SKIP_DIR——顶层 `artifacts/` 草稿目录与嵌套的
+      // `modules/artifacts/` 源码目录同名，后者必须进索引。
+      if (["node_modules", ".git", ".codegraph", ".turbo", "dist", "coverage", ".venv", "venv"].includes(e.name)) continue;
+      const abs = path.join(dir, e.name);
+      if (e.isDirectory()) indexDir(abs);
+      else if (ANCHOR_EXTS.some((x) => e.name.endsWith(x))) {
+        const rel = norm(path.relative(root, abs));
+        const list = index.get(e.name) ?? [];
+        list.push(rel);
+        index.set(e.name, list);
+      }
+    }
+  };
+  for (const sr of sourceRoots) indexDir(path.join(root, sr));
+  cache.set(root, index);
+  return index;
+}
+
+/** 解析锚点路径（已剥行号）；命中返回仓库相对路径，解析不到返回 null，歧义返回 "ambiguous"。 */
+function resolveAnchorPath(root, fromRel, pathPart) {
+  const rootAbs = path.join(root, pathPart);
+  if (fs.existsSync(rootAbs) && fs.statSync(rootAbs).isFile()) return norm(path.relative(root, rootAbs));
+  const docAbs = path.resolve(root, path.dirname(fromRel), pathPart);
+  if (fs.existsSync(docAbs) && fs.statSync(docAbs).isFile()) return norm(path.relative(root, docAbs));
+  const base = path.basename(pathPart);
+  const hits = basenameIndex(root).get(base) ?? [];
+  if (hits.length === 1) return hits[0];
+  if (hits.length > 1) return "ambiguous";
+  return null;
+}
+
+/** 文件总行数（与 readme-sync 同口径：末尾换行切出的空串不计行）。 */
+function fileLineCount(abs) {
+  const lines = fs.readFileSync(abs, "utf8").split("\n");
+  if (lines.length && lines[lines.length - 1] === "") lines.pop();
+  return lines.length;
+}
+
+export function checkAnchors(root = REPO_ROOT) {
+  const errors = [];
+  for (const rel of listMarkdown(root)) {
+    if (ANCHOR_EXEMPT_PREFIX.some((p) => rel.startsWith(p))) continue;
+    if (ANCHOR_EXEMPT_FILES.has(rel)) continue;
+    const text = fs.readFileSync(path.join(root, rel), "utf8");
+    for (const span of extractInlineCode(text)) {
+      const v = span.trim();
+      if (v.includes(" ") || v.includes("*") || v.includes("<") || v.includes(">")) continue;
+      if (v.includes("...") || v.includes("…") || v.includes("{") || v.includes("}")) continue;
+      const m = ANCHOR_RE.exec(v);
+      if (!m) continue;
+      const [, pathPart, lineStr, endStr] = m;
+      if (!lineStr) continue; // 不带行号的文件引用归判据 ④ 管
+      if (ANCHOR_SKIP_SEGMENTS.some((s) => pathPart.includes(s))) continue;
+      const target = resolveAnchorPath(root, rel, pathPart);
+      if (target === null) {
+        // 不存在性只对带仓库前缀的路径报错；裸 basename 多半是第三方/示例/他仓引用。
+        if (ANCHOR_PREFIXES.some((p) => pathPart.startsWith(p))) {
+          errors.push(`${rel} → ${span}（锚点文件不存在：剥掉行号后缀后解析不到仓库内文件）`);
+        }
+        continue;
+      }
+      if (target === "ambiguous") continue; // basename 歧义：不猜，跳过
+      const line = Number(lineStr);
+      const end = endStr ? Number(endStr) : line;
+      const count = fileLineCount(path.join(root, target));
+      if (line > count || end > count) {
+        errors.push(
+          `${rel} → ${span}（行号 ${endStr ? `${line}-${end}` : line} 超出文件 ${count} 行：${target}）`,
+        );
+      }
     }
   }
   return errors;
@@ -604,6 +751,7 @@ const CHECKS = {
   orphans: { run: checkOrphans, label: "孤儿文档" },
   "root-hygiene": { run: checkRootHygiene, label: "根目录洁癖" },
   "bare-paths": { run: checkBarePaths, label: "正文裸路径指针" },
+  anchors: { run: checkAnchors, label: "文件:行号锚点" },
   "readme-sync": { run: checkReadmeSync, label: "README 三语切片" },
   "adr-structure": { run: checkAdrStructure, label: "ADR 结构断言" },
   "release-notes": { run: checkReleaseNotesSections, label: "发版公告五节" },

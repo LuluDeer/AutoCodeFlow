@@ -13,6 +13,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { apiRequest, API_KEY_REFRESH_HINT, API_URL, hasApiCredential } from "./api";
+import { readAccessPolicy, withAccessGuard } from "./access-policy";
 import pkg from "../package.json";
 import {
   withStructuredToolErrors,
@@ -39,7 +40,9 @@ const server = new McpServer({
 // R31-E2: 注册走 Proxy——handler 抛出的 admin-api 错误带 errorCode/params 时，
 // 结果里补 structuredContent（text 逐字节不变）。Proxy 只用于注册，connect 等
 // 其余方法照旧用真实 server。
-const registering = withStructuredToolErrors(server);
+const wrappedErrors = withStructuredToolErrors(server);
+// PKG-03: 破坏性收敛闸包在最外层——拒绝时本地直接返回结构化错误，不发 HTTP。
+const registering = withAccessGuard(wrappedErrors, readAccessPolicy());
 
 registerTaskTools(registering, apiRequest);
 registerApplicationTools(registering, apiRequest);
@@ -103,6 +106,8 @@ function helpText(): string {
     "  AUTOCODEFLOW_API_KEY     API key (acf_..., recommended for long-lived MCP servers; sent as Authorization: Bearer)",
     "  AUTOCODEFLOW_API_TOKEN   JWT bearer token or API key (required if AUTOCODEFLOW_API_KEY is not set)",
     "  AUTOCODEFLOW_API_REFRESH_TOKEN  Optional (JWT only). Enables 401 self-heal: on access-token expiry the server refreshes once and replays the request (in-memory rotation for the process lifetime)",
+    "  AUTOCODEFLOW_MCP_READONLY=1  Read-only mode: every write/destructive tool is refused; read-only tools stay available",
+    "  AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE  Comma-separated allowlist of destructive tool names (\"*\" allows all). Destructive tools are disabled by default when this is unset",
     "  On 401: " + API_KEY_REFRESH_HINT + ".",
     "",
   ].join("\n");

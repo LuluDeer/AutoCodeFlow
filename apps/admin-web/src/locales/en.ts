@@ -48,6 +48,8 @@ import workbench from './groups/workbench.en';
 import sopFromVideo from './groups/sopFromVideo.en';
 import agentSessions from './groups/agentSessions.en';
 import inbox from './groups/inbox.en';
+import orchestration from './groups/orchestration.en';
+import costReport from './groups/costReport.en';
 
 export default {
   ...shell,
@@ -86,4 +88,6 @@ export default {
   ...sopFromVideo,
   ...agentSessions,
   ...inbox,
+  ...orchestration,
+  ...costReport,
 } as const;

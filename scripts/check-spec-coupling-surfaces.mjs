@@ -465,7 +465,9 @@ const R1_BASELINE = new Map([
   [
     "apps/admin-api/src/modules/task/__tests__/execution-attempt-seq.spec.ts:storeLogLines:0",
     "C5：覆写在 makeService 工厂 :576、负向断言在 it :602。真实意图是「迟到回合的日志不许写进新回合」，" +
-      "改法是断落库值/出参，而不是断「替身没被调用」。owner 待派（task 模块）。",
+      "改法是断落库值/出参，而不是断「替身没被调用」。真栈判据已落到 test/attemptseq-pg.e2e-spec.ts ③：" +
+      "旧世代回调的陈旧日志不落 execution_log_lines、不进执行行 logs 列，当前世代日志真实落库；本桩式单测" +
+      "仍待 task 模块 owner 改写。",
   ],
   [
     "apps/admin-api/src/modules/agent/runtime/agent-runtime.service.spec.ts:enqueueLlmResume:0",

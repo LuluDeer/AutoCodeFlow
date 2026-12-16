@@ -131,6 +131,20 @@ export const availableLanguages = [
 function applyDocumentLang(lng: string | null | undefined): void {
   try {
     document.documentElement.lang = lng === 'en' ? 'en' : 'zh-CN';
+    const t = i18n.getFixedT(lng === 'en' ? 'en' : 'zh');
+    const title = t('doc.title');
+    if (typeof title === 'string' && title !== 'doc.title') {
+      document.title = title;
+    }
+    const meta = document.querySelector('meta[name="description"]');
+    const description = t('doc.description');
+    if (
+      meta &&
+      typeof description === 'string' &&
+      description !== 'doc.description'
+    ) {
+      meta.setAttribute('content', description);
+    }
   } catch {
     /* 非 DOM 环境（测试/SSR 边界）忽略 */
   }

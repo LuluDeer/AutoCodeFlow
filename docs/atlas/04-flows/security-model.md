@@ -10,10 +10,10 @@
  ├──────────────┼──────────────────────────────┼──────────────────────────────────────┤
  │ 用户/浏览器   │ JWT access token（15m）        │ jwt.strategy.ts（type==="access" 强制）│
  │              │ + refresh token（30d，jti 落库）│ auth.service.generateTokens          │
- │ CI/脚本      │ API Key "acf_..."（三档 scope） │ jwt-auth.guard.ts:25 前缀分派 +       │
+ │ CI/脚本      │ API Key "acf_..."（三档 scope） │ jwt-auth.guard.ts 前缀分派 +       │
  │              │                               │ api-key-auth.helper.ts sha256 查表    │
  │ 执行器(机器)  │ 共享 token EXECUTOR_SECRET     │ verify-executor-token.util.ts        │
- │              │ per-executor token（bcrypt 持久）│ executor.service.ts:1715             │
+ │              │ per-executor token（bcrypt 持久）│ executor.service.ts `validateTokenByAddress`             │
  │              │   validateTokenByAddress      │                                      │
  │ 任务子进程    │ AUTOFLOW_CALLBACK_TOKEN        │ execution-callback-token.util.ts      │
  │              │ （v1.<id>.<exp>.<hmac>，一次性）│ （无 DB 往返的无状态验签）             │
@@ -30,7 +30,7 @@
 
 ## API Key 三档 scope（AUTH-03 / NF-01）
 
-- 三档：`readonly`（全 GET）/ `trigger`（readonly + 任务触发 POST）/ `manage`（非排除写全量）——`api-key.entity.ts:17` `ApiKeyScope`。
+- 三档：`readonly`（全 GET）/ `trigger`（readonly + 任务触发 POST）/ `manage`（非排除写全量）——`api-key.entity.ts` `ApiKeyScope`。
 - 判定纯函数：`api-key-scope.util.ts` `scopeAllows` + `isTaskTriggerPath`（`tasks/<id>/trigger` 正则；batch trigger 显式白名单）；`task:trigger` 扩展域（`API_KEY_EXTRA_SCOPES`）叠加在 legacy 三档之上，只开单任务触发，永不放宽读写。
 - JWT-only 硬排除：`jwt-auth.guard.ts` `JWT_ONLY_API_KEY_PATHS = ["api-keys","auth","users","config"]`——泄露的 Key 永远碰不到凭据管理面与系统配置面（`config` 为本轮审计补入，SEC-KEY-CFG：`manage` 是全量写放行，而 `ApiKeyUser` 无 `role` 字段使 RolesGuard 无法兜底）。
 - Key 形态：`acf_` 前缀；`keyHash = sha256(明文)` 唯一索引；`keyPrefix` 前 8 字符仅展示；明文只在创建响应出现一次；吊销是软删（`revokedAt`），审计留痕。
@@ -48,7 +48,7 @@
 
 - 共享 token 来源顺序：DB 轮转值（`system_configs` key `executor.sharedToken`）→ env `EXECUTOR_SECRET`（`verify-executor-token.util.ts` `getExecutorSharedToken`）——DB 轮换无需重启。
 - 隔离原则：任务子进程只见一次性 `v1.` token，永不接触共享/per-executor token（SEC-01 env 白名单 `SECRET_ENV_DENYLIST` 恒剥离 `EXECUTOR_SHARED_TOKEN`/`EXECUTOR_SECRET`/`EXECUTION_CALLBACK_SECRET`）。
-- 回调面纵深：per-address 校验 + 地址与执行行比对（`task.service.ts:1825` handleCallback）+ 批内多执行器禁用共享 token 兜底（TASK-001）+ v1 token 绑定单一 executionId。
+- 回调面纵深：per-address 校验 + 地址与执行行比对（`task.service.ts` `handleCallback`）+ 批内多执行器禁用共享 token 兜底（TASK-001）+ v1 token 绑定单一 executionId。
 - 双向出站防伪：admin → 执行器走共享 token Bearer + `assertSafeExecutorUrl` SSRF 守卫（F-3）；admin → 订阅方走 HMAC 三元组（`X-AutoCodeFlow-Event/Timestamp` + `X-Hub-Signature-256`，±5min 时间窗）。
 
 ## 敏感数据处理
@@ -56,10 +56,10 @@
 | 主题 | 机制 | 锚点 |
 |---|---|---|
 | 任务 secrets 静态加密 | `SEC_SECRETS_KEY`（32 字节 hex/base64）→ AES-256-GCM，密文 `enc:v1:` 前缀；未配置 = 降级明文（每进程 warn 一次）；API 脱敏回传，派发时解密注入 `AUTOFLOW_<KEY>` | `common/utils/secret-crypto.util.service.ts`（SEC-02） |
-| 日志脱敏 | `buildContentDigest` 只留长度+前 80 字符并剥离 token/密钥样式串 | `notification.service.ts:145`（NOTIF-002） |
+| 日志脱敏 | `buildContentDigest` 只留长度+前 80 字符并剥离 token/密钥样式串 | `notification.service.ts`（NOTIF-002） |
 | 审计 append-only | DB 触发器（迁移 1790000000006）拒绝 UPDATE/DELETE；唯一放行点 = 180 天保留清理的事务内 GUC `app.bypass_audit_guard='on'` | `audit.service.ts`（SEC-10） |
 | 凭据哈希存储 | 执行器 tokenHash bcrypt cost 12；API Key sha256；refresh token 存 jti 不存原文 | 各 entity/service |
-| 注入防御 | register/heartbeat 均字段白名单（F-7/F-2），caller 永远写不了 `tokenHash/status/runningTaskCount` 等服务方列 | `executor.service.ts:488`/:746 |
+| 注入防御 | register/heartbeat 均字段白名单（F-7/F-2），caller 永远写不了 `tokenHash/status/runningTaskCount` 等服务方列 | `executor.service.ts` 字段白名单段 |
 | 限流分域 | 登录 20/min（`LOGIN_THROTTLE_LIMIT`）、auth 严格档 10/min（AUTH_THROTTLE）、回调 60/min（`THROTTLE_CALLBACK_LIMIT`）——分域矩阵 `src/config/throttle-profiles.ts` | throttle-profiles |
 
 ## 失败分支与自愈

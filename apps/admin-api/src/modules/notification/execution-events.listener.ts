@@ -169,7 +169,7 @@ export class ExecutionEventsListener implements OnModuleInit, OnModuleDestroy {
         runbook: task?.runbook,
         applicationId: task?.applicationId ?? undefined,
       })
-      .catch((err: unknown) => {
+      .catch((err: unknown): undefined => {
         this.logger.warn(
           `digest record rejected for execution ${event.executionId}（回退逐条发送）: ${
             err instanceof Error ? err.message : String(err)

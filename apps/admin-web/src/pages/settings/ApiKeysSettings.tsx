@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { Card,
   Table,
   Button,
@@ -209,6 +209,9 @@ export default function ApiKeysSettings() {
   const [form] = Form.useForm();
   const [createOpen, setCreateOpen] = useState(false);
   const [created, setCreated] = useState<ApiKeyCreateResult | null>(null);
+  // FORM-IDEM：confirmLoading 要到 mutate 调用后才置位，校验在途/连点 OK 的窗口内
+  // 可能重复提交；同步 ref 锁入口判定、onSettled 释放（与 EventSubscriptionsSettings 同款）。
+  const submitLockRef = useRef(false);
 
   // UI-16：读请求失败要页内可见（此前失败只留空表，与「尚未创建 Key」不可区分）
   const { data: keys = [], isLoading, error: keysError, refetch: refetchKeys } = useQuery({
@@ -444,7 +447,11 @@ export default function ApiKeysSettings() {
         <Form
           form={form}
           layout="vertical"
-          onFinish={(v) => createMut.mutate(v)}
+          onFinish={(v) => {
+            if (submitLockRef.current) return;
+            submitLockRef.current = true;
+            createMut.mutate(v, { onSettled: () => { submitLockRef.current = false; } });
+          }}
           initialValues={{ scope: 'readonly', expiresInDays: null }}
         >
           <Form.Item

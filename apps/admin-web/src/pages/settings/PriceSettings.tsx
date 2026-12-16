@@ -8,7 +8,7 @@
  * 这是数据状态而非价目缺失；表格上方始终呈现这条说明，避免管理员配完价目
  * 误以为看板该立刻出金额。
  */
-import { useState, type HTMLAttributes } from 'react';
+import { useState, useRef, type HTMLAttributes } from 'react';
 import {
   Alert,
   Button,
@@ -55,6 +55,8 @@ export default function PriceSettings() {
   const qc = useQueryClient();
   const [form] = Form.useForm();
   const [open, setOpen] = useState(false);
+  // FORM-IDEM：连点 OK 在 confirmLoading 置位前可能重复 upsert；同步 ref 锁、onSettled 释放。
+  const submitLockRef = useRef(false);
 
   // 读失败必须停在错误态：默认 data=[] 只用于「确实查到 0 条」，不能把失败伪装成空价目表。
   const { data: prices = [], isLoading, error, refetch } = useQuery({
@@ -80,8 +82,11 @@ export default function PriceSettings() {
   };
 
   const handleFinish = (values: SetPriceDto) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     saveMut.mutate(values, {
       onSuccess: () => close(),
+      onSettled: () => { submitLockRef.current = false; },
     });
   };
 

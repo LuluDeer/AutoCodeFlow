@@ -179,6 +179,7 @@ describe("ExecutorService (__tests__)", () => {
           provide: DataSource,
           useValue: {
             transaction: async (fn: any) => fn({ getRepository: () => null }),
+            query: jest.fn().mockResolvedValue([]),
           },
         },
         { provide: getRepositoryToken(Executor), useValue: repo },
@@ -232,6 +233,7 @@ describe("ExecutorService (__tests__)", () => {
           provide: DataSource,
           useValue: {
             transaction: async (fn: any) => fn({ getRepository: () => null }),
+            query: jest.fn().mockResolvedValue([]),
           },
         },
         { provide: getRepositoryToken(Executor), useValue: executorRepo },
@@ -4288,6 +4290,7 @@ describe("ExecutorService (__tests__)", () => {
             provide: DataSource,
             useValue: {
               transaction: async (fn: any) => fn({ getRepository: () => null }),
+              query: jest.fn().mockResolvedValue([]),
             },
           },
           { provide: getRepositoryToken(Executor), useValue: executorRepo },
@@ -8200,6 +8203,7 @@ describe("ExecutorService — ARCH-34 address 冲突接线", () => {
           provide: DataSource,
           useValue: {
             transaction: async (fn: any) => fn({ getRepository: () => null }),
+            query: jest.fn().mockResolvedValue([]),
           },
         },
         { provide: getRepositoryToken(Executor), useValue: executorRepo },
@@ -8433,6 +8437,7 @@ describe("ARCH-35 P1: dispatch 部署归属偏好接线（ExecutorService）", (
         provide: DataSource,
         useValue: {
           transaction: async (fn: any) => fn({ getRepository: () => null }),
+          query: jest.fn().mockResolvedValue([]),
         },
       },
       { provide: getRepositoryToken(Executor), useValue: executorRepo },
@@ -8962,6 +8967,7 @@ describe("FEAT-22 方案 A: dispatch 部署约束 strict 接线（ExecutorServic
           provide: DataSource,
           useValue: {
             transaction: async (fn: any) => fn({ getRepository: () => null }),
+            query: jest.fn().mockResolvedValue([]),
           },
         },
         { provide: getRepositoryToken(Executor), useValue: executorRepo },
@@ -9339,6 +9345,7 @@ describe("FEAT-22 方案 B: dispatch 版本跟随部署接线（ExecutorService�
         provide: DataSource,
         useValue: {
           transaction: async (fn: any) => fn({ getRepository: () => null }),
+          query: jest.fn().mockResolvedValue([]),
         },
       },
       { provide: getRepositoryToken(Executor), useValue: executorRepo },
@@ -9667,6 +9674,7 @@ describe("ExecutorService — ARCH-36 deviceFingerprint 冲突/漂移接线", ()
           provide: DataSource,
           useValue: {
             transaction: async (fn: any) => fn({ getRepository: () => null }),
+            query: jest.fn().mockResolvedValue([]),
           },
         },
         { provide: getRepositoryToken(Executor), useValue: executorRepo },
@@ -10303,7 +10311,10 @@ describe("ExecutorService audit fixes (A-4 / A-9 / A-11)", () => {
       ).rejects.toThrow("没有在线执行器匹配所请求的 group/tags/runtime");
       expect(executorRepo.find).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { status: ExecutorStatus.ONLINE },
+          where: {
+            status: ExecutorStatus.ONLINE,
+            id: expect.anything(),
+          },
           order: { runningTaskCount: "ASC" },
           take: expect.any(Number),
         }),
@@ -10326,6 +10337,7 @@ describe("ExecutorService audit fixes (A-4 / A-9 / A-11)", () => {
           where: {
             status: ExecutorStatus.ONLINE,
             appName: "app-a",
+            id: expect.anything(),
           },
         }),
       );

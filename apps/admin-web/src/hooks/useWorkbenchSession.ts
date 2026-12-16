@@ -81,8 +81,10 @@ export interface UseWorkbenchSessionResult {
   loadingMoreSessions: boolean;
   loadMoreSessions: () => void;
   start: () => Promise<void>;
-  startChat: (input: WorkbenchCreateChatInput) => Promise<void>;
-  sendMessage: (content: string, mode?: WorkbenchMessageMode) => Promise<void>;
+  /** 聊天建会话：成功返回 true，被并发挡下 / 接口失败 / 回执非法返回 false。 */
+  startChat: (input: WorkbenchCreateChatInput) => Promise<boolean>;
+  /** 会话内追加消息：成功返回 true，无会话上下文 / 终态拒绝 / 接口失败返回 false。 */
+  sendMessage: (content: string, mode?: WorkbenchMessageMode) => Promise<boolean>;
   cancel: () => Promise<void>;
   decideApproval: (
     approvalKey: string,
@@ -553,8 +555,8 @@ export function useWorkbenchSession(
     }
   }, [getAnchor, errorText, reloadSessions]);
 
-  const startChat = useCallback(async (input: WorkbenchCreateChatInput) => {
-    if (startingRef.current || typeof createWorkbenchChatSession !== 'function') return;
+  const startChat = useCallback(async (input: WorkbenchCreateChatInput): Promise<boolean> => {
+    if (startingRef.current || typeof createWorkbenchChatSession !== 'function') return false;
     startingRef.current = true;
     setStartingChat(true);
     setActionError(null);
@@ -564,8 +566,10 @@ export function useWorkbenchSession(
       persistSessionId(created.sessionId);
       setSessionId(created.sessionId);
       reloadSessions();
+      return true;
     } catch (err: unknown) {
       setActionError(actionErrorText(err));
+      return false;
     } finally {
       startingRef.current = false;
       setStartingChat(false);
@@ -586,18 +590,20 @@ export function useWorkbenchSession(
     }
   }, [setDetail]);
 
-  const sendMessage = useCallback(async (content: string, mode: WorkbenchMessageMode = 'followup') => {
-    if (!detailRef.current || typeof postWorkbenchMessage !== 'function') return;
+  const sendMessage = useCallback(async (content: string, mode: WorkbenchMessageMode = 'followup'): Promise<boolean> => {
+    if (!detailRef.current || typeof postWorkbenchMessage !== 'function') return false;
     setActionError(null);
     try {
       const result = await postWorkbenchMessage(detailRef.current.sessionId, { content, mode });
       if (isTerminalRejection(result)) {
         setActionError(t('workbench.session.terminalReject'));
-        return;
+        return false;
       }
       await refreshActive();
+      return true;
     } catch (err: unknown) {
       setActionError(actionErrorText(err));
+      return false;
     }
   }, [actionErrorText, refreshActive, t]);
 

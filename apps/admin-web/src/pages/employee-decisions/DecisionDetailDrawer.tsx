@@ -34,13 +34,15 @@ function statusLabel(t: TFunction, status: DecisionStatus): string {
   }
 }
 
-/** decidedBy 不能混译：brain=主脑裁决，human=人工裁决，null=未裁决。 */
+/** decidedBy 不能混译：brain=主脑裁决，human=人工裁决，manager=主管裁决，null=未裁决。 */
 function decidedByLabel(t: TFunction, decidedBy: DecisionDecidedBy): string {
   switch (decidedBy) {
     case 'brain':
       return t('empDetail.decisions.decidedBy.brain');
     case 'human':
       return t('empDetail.decisions.decidedBy.human');
+    case 'manager':
+      return t('empDetail.decisions.decidedBy.manager');
     default:
       return t('empDetail.decisions.decidedBy.none');
   }
@@ -115,11 +117,14 @@ export default function DecisionDetailDrawer({
   const needsHuman = decision?.needsHuman === true;
   const options = decision?.options ?? [];
   const evidence = Array.isArray(decision?.evidence) ? decision.evidence : [];
-  const suggestionTitle = decision?.decidedBy === 'human'
+  const decidedBy = decision?.decidedBy ?? null;
+  const suggestionTitle = decidedBy === 'human'
     ? t('empDetail.decisions.suggestion.human')
-    : canAct
-      ? t('empDetail.decisions.suggestion.brain')
-      : decidedByLabel(t, decision?.decidedBy ?? null);
+    : decidedBy === 'manager'
+      ? t('empDetail.decisions.decidedBy.manager')
+      : canAct
+        ? t('empDetail.decisions.suggestion.brain')
+        : decidedByLabel(t, decidedBy);
 
   return (
     <Drawer

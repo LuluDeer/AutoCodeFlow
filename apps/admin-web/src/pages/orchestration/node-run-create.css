@@ -1,0 +1,76 @@
+/* 非根 node_run 建行表单：只使用 --acf-* 设计令牌；挂载点与表单布局独立成文件，
+ * 避免与 orchestration.css 的并行改动冲突。 */
+.acf-orch-node-run-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+}
+
+.acf-orch-node-run-create__trigger {
+  white-space: nowrap;
+}
+
+.acf-orch-node-runs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  margin-bottom: var(--acf-space-3);
+}
+
+.acf-orch-node-runs-head h3,
+.acf-orch-node-runs-head h4 {
+  margin-bottom: 0;
+}
+
+.acf-orch-node-run-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+}
+
+.acf-orch-node-run-form__field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--acf-space-1);
+}
+
+.acf-orch-node-run-form__field label {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-node-run-form__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--acf-space-3);
+}
+
+.acf-orch-node-run-form__field-error {
+  color: var(--acf-color-danger-text);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-node-run-form__error {
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border: 1px solid var(--acf-color-danger-border);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+  font-size: var(--acf-font-sm);
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-node-run-form__error:focus {
+  outline: 2px solid var(--acf-color-danger);
+  outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  .acf-orch-node-run-form__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

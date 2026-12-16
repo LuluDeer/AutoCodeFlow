@@ -104,6 +104,22 @@ export function listTeamMemories(
   );
 }
 
+/**
+ * GET /api/employees/:id/memories/role：岗位共享记忆只读列表。
+ *
+ * 可见面完全由后端决定（ADMIN 或拥有该员工 active 未过期 grant 的用户）；
+ * 无权限时 403，前端据此渲染「无权查看」态，不按本地角色伪造数据。
+ */
+export function listRoleMemories(
+  employeeId: string,
+  params?: { q?: string; page?: number; pageSize?: number },
+): Promise<MemoryPageDto> {
+  return client.get<MemoryPageDto>(
+    `/employees/${encodeURIComponent(employeeId)}/memories/role`,
+    params ? { params } : undefined,
+  );
+}
+
 /** POST /api/employees/:id/memories/:memoryId/promote：提交私人记忆升格申请。 */
 export function requestMemoryPromotion(
   employeeId: string,

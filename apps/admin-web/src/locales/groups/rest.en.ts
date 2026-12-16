@@ -170,4 +170,5 @@ export default {
   'workbench.status.draft': 'Draft',
   'workbench.status.label': 'Status: ',
   'workbench.submittedForReview': 'Submitted for review. The draft is not running yet; you will be notified once a supervisor approves it. No further action is needed here.',
+  'audit.resource.node': 'Node',
 } as const;

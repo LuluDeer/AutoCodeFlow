@@ -68,7 +68,7 @@ server { listen 80;
 
 ## 鉴权与坑
 
-- SSE 流鉴权与 REST 同源（JWT Bearer；`/metrics/stream`、`/executions/stream` 另支持 `?access_token=` 兜底）——EventSource 无法自定义 header 时用该兜底。
+- SSE 流鉴权与 REST 同源（JWT Bearer）；EventSource 无法自定义 header 时走 30s 短效票据：`POST /auth/sse-ticket` 换 `sse_ticket`，`?ticket=` 仅限三条 SSE 路径后缀（`/logs/stream`、`/metrics/stream`、`/executions/stream`）与会话流模式；`?access_token=` 查询串通道已整体撤销（见 `docs/SECURITY-REDLINE-CHECKLIST.md` B-6）。
 - 改 `client_max_body_size` 只在 `/api/` 与 SSE location 各写一份才有效（继承规则陷阱）。
 - 排障口诀：实时日志"固定时间断开"→ 查两份 nginx 配置的 SSE location 是否存在、`proxy_read_timeout` 是否被调小（docs/operations.md 同款结论）。
 - 不要在 admin-web 前再叠加会缓冲响应的代理层（CDN 二次缓冲同理）。

@@ -85,7 +85,9 @@ function grantColumns(t: TFunction): TableProps<EmployeeGrant>['columns'] {
               : t('empDetail.grants.col.userId')
           }
         >
-          <Text>{grantIdentity(grant)}</Text>
+          <Text ellipsis={{ tooltip: grantIdentity(grant) }} style={{ maxWidth: 160, wordBreak: 'break-word' }}>
+            {grantIdentity(grant)}
+          </Text>
         </Tooltip>
       ),
     },
@@ -94,7 +96,13 @@ function grantColumns(t: TFunction): TableProps<EmployeeGrant>['columns'] {
       key: 'email',
       width: 200,
       render: (_: unknown, grant: EmployeeGrant) =>
-        grant.email ? <Text>{grant.email}</Text> : <Text type="secondary">—</Text>,
+        grant.email ? (
+          <Text ellipsis={{ tooltip: grant.email }} style={{ wordBreak: 'break-word' }}>
+            {grant.email}
+          </Text>
+        ) : (
+          <Text type="secondary">—</Text>
+        ),
     },
     {
       title: t('empDetail.grants.batchRevoke.col.expiryAt'),

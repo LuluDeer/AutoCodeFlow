@@ -91,7 +91,7 @@ function createOfflineRedisStub() {
   // loadCommands 注册的 lua 命令；若 defineCommand 是纯 no-op，则
   // `client[name] is not a function` 每轮 tick 抛错 → 无限错误风暴 → OOM。
   stub.defineCommand = (name: string) => {
-    stub[name] = async () => null;
+    stub[name] = async (): Promise<null> => null;
   };
   stub.info = () =>
     Promise.resolve("redis_version:7.0.0\nmaxmemory_policy:noeviction");

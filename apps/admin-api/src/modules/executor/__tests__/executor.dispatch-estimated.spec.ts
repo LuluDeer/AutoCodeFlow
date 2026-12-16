@@ -84,6 +84,7 @@ describe("ExecutorService CORE-05（estimatedDurationSec 参与调度评分）",
           provide: DataSource,
           useValue: {
             transaction: async (fn: any) => fn({ getRepository: () => null }),
+            query: jest.fn().mockResolvedValue([]),
           },
         },
         { provide: getRepositoryToken(Executor), useValue: executorRepo },

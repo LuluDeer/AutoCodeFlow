@@ -31,7 +31,7 @@ export type EmployeeDecision =
     rationale: string | null;
     policyVersion: string | null;
     slaAt: string | null;
-    decidedBy: 'brain' | 'human' | null;
+    decidedBy: Exclude<DecisionDecidedBy, undefined>;
     decidedAt: string | null;
   };
 

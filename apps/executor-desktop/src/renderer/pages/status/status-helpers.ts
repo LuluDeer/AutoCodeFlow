@@ -459,6 +459,9 @@ export function summarizeToday(
   };
   let lastFailedAt = 0;
   for (const record of records) {
+    // 脏条目（null / 非对象）直接跳过：停止分流计数侧已用 r?. 守卫，汇总侧不能
+    // 再裸访问 record.status / record.startTime 抛错炸整树。
+    if (!record || typeof record !== 'object') continue;
     // 单一归一化表达式再判（TS 收窄与 R7 类型门禁的既有做法）。
     const startTime = typeof record.startTime === 'number' && Number.isFinite(record.startTime)
       ? record.startTime : null;

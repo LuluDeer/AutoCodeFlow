@@ -112,6 +112,9 @@ function buildColumns(
       title: t('nodes.col.actions'),
       key: 'actions',
       width: 140,
+      // 与员工/执行器/应用列表同口径：操作列钉在可视右缘，窄于 scroll.x 时不被
+      // 横向滚动藏进隐藏区（1280 宽下「吊销」整列落在表格滚动条之外）。
+      fixed: 'right' as const,
       render: (_: unknown, node: NodeItem) => actionButtons(node),
     },
   ];
@@ -210,7 +213,14 @@ export default function NodeManagementPage({ api = nodesApi }: NodeManagementPag
   const confirmOrphan = (node: NodeItem) => {
     confirmModal.confirm({
       title: t('nodes.orphanConfirmTitle'),
-      content: t('nodes.orphanConfirmDesc'),
+      content: (
+        <Space orientation="vertical" size={8}>
+          <div>{t('nodes.orphanConfirmDesc')}</div>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {t('nodes.col.deviceFingerprint')}: {node.deviceFingerprint ?? '—'}
+          </Text>
+        </Space>
+      ),
       okText: t('nodes.orphanOk'),
       okButtonProps: { danger: true },
       cancelText: t('nodes.orphanCancel'),
@@ -221,7 +231,19 @@ export default function NodeManagementPage({ api = nodesApi }: NodeManagementPag
   const confirmRevoke = (node: NodeItem) => {
     confirmModal.confirm({
       title: t('nodes.revokeConfirmTitle'),
-      content: t('nodes.revokeConfirmDesc'),
+      content: (
+        <Space orientation="vertical" size={8}>
+          <div>{t('nodes.revokeConfirmDesc')}</div>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {t('nodes.col.deviceFingerprint')}: {node.deviceFingerprint ?? '—'}
+          </Text>
+          {node.executorId && (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {t('nodes.col.executorId')}: {node.executorId}
+            </Text>
+          )}
+        </Space>
+      ),
       okText: t('nodes.revokeOk'),
       okButtonProps: { danger: true },
       cancelText: t('nodes.revokeCancel'),

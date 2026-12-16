@@ -1,11 +1,10 @@
 /* ALLOW: R279 日志工具参数/分页修正 + R286-3b-2 employee_run 求值门禁接线，非注释行 1086；拆分 binder 属独立重构任务。 */
 import {
+  Inject,
   Injectable,
   Logger,
   OnModuleInit,
-  Inject,
   Optional,
-  forwardRef,
 } from "@nestjs/common";
 import type { Type } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -23,6 +22,8 @@ import {
 } from "../../../common/utils/pagination-bounds.util";
 import { AgentApiClient } from "./agent-api.client";
 import type { ToolInvokeContext } from "./agent-api.client";
+import { ALL_AGENT_TOOL_SPECS } from "./tool-registry";
+import { ToolResourceLeaseCoordinator } from "./tool-resource-lease";
 import { TaskService } from "../../task/task.service";
 import { buildAgentSessionTriggerContext } from "../../task/execution-trigger.util";
 import { TaskTemplateService } from "../../task-template/task-template.service";
@@ -39,7 +40,7 @@ import { ProjectAccessService } from "../../project/project-access.service";
 import { AuditService } from "../../audit/audit.service";
 import { SchedulerService } from "../../scheduler/scheduler.service";
 import { MutexGroupService } from "../../application/mutex-group.service";
-import { SopService } from "../../sop/sop.service";
+import { SOP_CLARIFY_PORT, type SopClarifyPort } from "./sop-clarify.port";
 import {
   NotificationService,
   AlertLevel,
@@ -56,6 +57,8 @@ import { EmployeeEvaluationService } from "../../employee/evaluation/employee-ev
 // P1 S2 同理：raise_decision 执行体只经 ModuleRef 惰性解析，AgentModule 不 import
 // EmployeeModule（模块依赖方向保持单向）。
 import { EmployeeDecisionService } from "../../employee/decision/employee-decision.service";
+// P2-B：资源租约（EmployeeLeaseModule 为 @Global，构造器 @Optional 注入）。
+import { EmployeeLeaseService } from "../../employee/lease/employee-lease.service";
 
 /**
  * 逃生门：Agent 侧部署是否强制要求人工审批。
@@ -87,6 +90,10 @@ export const AGENT_DEPLOY_APPROVAL_REQUIRED_KEY =
 @Injectable()
 export class ToolBinderService implements OnModuleInit {
   private readonly logger = new Logger(ToolBinderService.name);
+  /** P2-B 工具资源租约协调器（首次使用时惰性装配）。 */
+  private leaseCoordinator?: ToolResourceLeaseCoordinator;
+  /** P2-B：`api.register` 包装只装一次（onModuleInit 幂等）。 */
+  private apiRegisterWrapped = false;
 
   constructor(
     private readonly api: AgentApiClient,
@@ -97,9 +104,9 @@ export class ToolBinderService implements OnModuleInit {
     private readonly templates: TaskTemplateService,
     // MUTEX-01：互斥组四工具的执行体（list/create/update/delete_mutex_group）。
     private readonly mutexGroups: MutexGroupService,
-    // forwardRef：sop.module ↔ agent.module 装配期环（见 sop.module.ts 头注）
-    @Inject(forwardRef(() => SopService))
-    private readonly sops: SopService,
+    // ARCH-03：工具层只依赖 SOP_CLARIFY_PORT 端口，不再直注 SopService。
+    @Inject(SOP_CLARIFY_PORT)
+    private readonly sops: SopClarifyPort,
     // P4 get_tool_call_result：回读本会话已存的工具结果（按 sessionId 隔离）
     @InjectRepository(AgentToolCall)
     private readonly toolCalls: Repository<AgentToolCall>,
@@ -127,9 +134,16 @@ export class ToolBinderService implements OnModuleInit {
     @Optional()
     @InjectRepository(AgentSession)
     private readonly sessionRepo?: Repository<AgentSession>,
+    // P2-B：资源租约（EmployeeLeaseModule 为 @Global，AppModule 恒挂载）。
+    // @Optional 保持既有按位置装配的单测（不传 → 工具租约降级并 warn）。
+    @Optional()
+    private readonly employeeLeases?: EmployeeLeaseService,
   ) {}
 
   onModuleInit(): void {
+    // P2-B：在注册执行体之前装一层租约包装——所有声明了 `resourceKeys` 的
+    // 工具自动 acquire/release，未声明的工具原样透传（零行为变化）。
+    this.wrapApiRegisterWithResourceLease();
     this.bindTaskTools();
     this.bindApplicationTools();
     this.bindExecutorTools();
@@ -141,6 +155,7 @@ export class ToolBinderService implements OnModuleInit {
     // P1.2：受控外发例外（notify.send，仅 employee_run 白名单放行）
     this.bindNotifyTools();
     // P1 S2：员工会话的 raise_decision（仅 employee_chat 白名单放行）
+    // P3-B：主管裁决 resolve_subordinate_decision（employee_run / employee_chat）
     this.bindDecisionTools();
     // 剩余声明工具的收口绑定（此前「声明了却没人 register」的那一批）
     this.bindRemainingTools();
@@ -753,7 +768,7 @@ export class ToolBinderService implements OnModuleInit {
 
   private bindRemainingTools(): void {
     // 任务配置写面：注册表已声明 approvalRequired:true（逐工具闸）。
-    this.api.register("update_task", async (args) => {
+    this.api.register("update_task", async (args, ctx) => {
       const patch = args.patch;
       if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
         throw new AppError("VALIDATION_FAILED", {
@@ -765,11 +780,14 @@ export class ToolBinderService implements OnModuleInit {
           detail: "update_task.patch 为空——没有任何字段会被改动",
         });
       }
-      return this.tasks.update(
-        this.str(args.taskId),
-        patch as never,
-        undefined,
-      );
+      return ctx?.fencingToken
+        ? this.tasks.update(
+            this.str(args.taskId),
+            patch as never,
+            undefined,
+            ctx.fencingToken,
+          )
+        : this.tasks.update(this.str(args.taskId), patch as never, undefined);
     });
 
     // 版本快照回滚：service 的 rollbackToVersion 以 versionId 定位快照，
@@ -1006,6 +1024,82 @@ export class ToolBinderService implements OnModuleInit {
     }
   }
 
+  /**
+   * P2-B：解析工具资源租约协调器。
+   *
+   * `EmployeeLeaseModule` 是 @Global 且由 AppModule 挂载，因此不需要改
+   * AgentModule 的 imports（避免与 EmployeeModule 形成环）；构造器参数用
+   * `@Optional()`，独立装配（既有单测 / 局部 bootstrap）注入为 undefined 时
+   * 降级为「不声明租约」并由协调器打 warn；生产装配恒有该 provider。
+   */
+  private toolResourceLease(): ToolResourceLeaseCoordinator {
+    if (!this.leaseCoordinator) {
+      this.leaseCoordinator = new ToolResourceLeaseCoordinator(
+        this.employeeLeases ?? null,
+        this.logger,
+        async (conflict) => {
+          try {
+            await this.resolveAdjacent(
+              EmployeeDecisionService,
+              "lease_conflict_ask",
+            ).raiseLeaseConflictAsk(conflict);
+          } catch (err: unknown) {
+            // P2-C：ask 生成是冲突失败的旁路，任何装配/写入失败只 warn，
+            // 原 RESOURCE_LEASE_CONFLICT 仍由协调器抛给工具层。
+            this.logger.warn(
+              `[lease_conflict_ask] 生成聊天请示失败（原冲突不受影响）: ` +
+                (err instanceof Error ? err.message : String(err)),
+            );
+          }
+        },
+      );
+    }
+    return this.leaseCoordinator;
+  }
+
+  /**
+   * P2-B：给 `AgentApiClient.register` 装一层**按注册表声明**的租约包装。
+   *
+   * 为什么包装 register 而不是逐个改注册点：
+   *   · 执行体本身逐字不变（notify.send / update_task 的长 handler 零缩进
+   *     改动，diff 只落在接线本身）；
+   *   · 判据只有一处——`AgentToolSpec.resourceKeys`。以后新增试点工具只改
+   *     注册表，不会出现「声明了却忘了接租约」的漂移；
+   *   · 未声明 `resourceKeys` 的工具走原 `register`，零额外查询。
+   */
+  private wrapApiRegisterWithResourceLease(): void {
+    if (this.apiRegisterWrapped) return;
+    this.apiRegisterWrapped = true;
+    const originalRegister = this.api.register.bind(this.api);
+    this.api.register = (toolName, handler) => {
+      const spec = ALL_AGENT_TOOL_SPECS.find((s) => s.name === toolName);
+      if (!spec?.resourceKeys) {
+        originalRegister(toolName, handler);
+        return;
+      }
+      originalRegister(toolName, (args, ctx) =>
+        this.withToolResourceLease(toolName, args, ctx, () =>
+          handler(args, ctx),
+        ),
+      );
+    };
+  }
+
+  /**
+   * P2-B：仅对注册表里声明了 `resourceKeys` 的工具包一层租约；未声明的
+   * 工具走原路径（零额外查询、零行为变化）。
+   */
+  private withToolResourceLease<T>(
+    toolName: string,
+    args: Record<string, unknown>,
+    ctx: ToolInvokeContext | undefined,
+    execute: () => Promise<T>,
+  ): Promise<T> {
+    const spec = ALL_AGENT_TOOL_SPECS.find((s) => s.name === toolName);
+    if (!spec?.resourceKeys) return execute();
+    return this.toolResourceLease().run({ spec, args, ctx, execute });
+  }
+
   // ── 参数取值辅助（闸门已保证类型，这里只做缺省）─────────────────
 
   /**
@@ -1065,6 +1159,15 @@ export class ToolBinderService implements OnModuleInit {
         "raise_decision",
       );
       return decisions.raiseFromSession(args, ctx?.sessionId);
+    });
+    // P3-B：主管裁决。manager 身份只由服务层从 session.contextJson 读取；
+    // 工具参数（decisionId/chosen/rationale）不携带、也不接受 employeeId。
+    this.api.register("resolve_subordinate_decision", async (args, ctx) => {
+      const decisions = this.resolveAdjacent(
+        EmployeeDecisionService,
+        "resolve_subordinate_decision",
+      );
+      return decisions.resolveByManagerFromSession(ctx?.sessionId, args);
     });
   }
 

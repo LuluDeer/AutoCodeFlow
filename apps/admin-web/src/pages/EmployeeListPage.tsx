@@ -37,6 +37,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import EmployeeMobileList from './employee-list/EmployeeMobileList';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
+import '../styles/viewport-pages-r13.css';
 
 const STATUS_COLORS: Record<EmployeeStatus, string> = {
   draft: 'default',
@@ -204,16 +205,18 @@ export default function EmployeeListPage() {
             {t('empList.action.detail')}
           </Button>
           <Tooltip title={record.status === 'archived' ? t('empList.archive.alreadyArchived') : undefined}>
-            <Button
-              type="link"
-              size="small"
-              danger
-              disabled={record.status === 'archived'}
-              icon={<LockOutlined />}
-              onClick={() => handleArchive(record)}
-            >
-              {t('empList.action.archive')}
-            </Button>
+            <span>
+              <Button
+                type="link"
+                size="small"
+                danger
+                disabled={record.status === 'archived'}
+                icon={<LockOutlined />}
+                onClick={() => handleArchive(record)}
+              >
+                {t('empList.action.archive')}
+              </Button>
+            </span>
           </Tooltip>
         </Space>
       ),
@@ -232,7 +235,7 @@ export default function EmployeeListPage() {
   const showSkeleton = shouldShowPageSkeleton(loading, loadError, rows.length);
 
   return (
-    <div className="cx-page cx-list-page cx-res-page">
+    <div className="cx-page cx-list-page cx-res-page employee-list-page">
       <PageHeader
         title={t('empList.title')}
         description={t('empList.description')}
@@ -253,6 +256,9 @@ export default function EmployeeListPage() {
         <StateError error={loadError} onRetry={fetchList} style={{ marginBottom: 16 }} />
       )}
 
+      {/* 读失败时只保留上方 StateError（重试 + 复制）：搜索/状态筛选工具条与空表壳
+          再出现在错误块下方，会形成「错误 + 空数据」双重噪声。重试成功后面板自然恢复。 */}
+      {!(loadError !== null && !loading) && (
       <section className="cx-card cx-res-panel">
         {/* 本页卡头没有标题块，只承载搜索 + 状态筛选；--toolbar 变体避免
             `.cx-card-head > div:first-child` 把工具条误当标题块竖排（AW-05）。 */}
@@ -323,6 +329,7 @@ export default function EmployeeListPage() {
           )}
         </div>
       </section>
+      )}
 
       <CreateEmployeeModal
         open={modalOpen}

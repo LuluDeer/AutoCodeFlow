@@ -962,6 +962,14 @@ function MembersDrawer({ project, isAdmin, onClose }: MembersDrawerProps) {
     },
     onError: (e) => messageApi.error(getErrMsg(e)),
   });
+  // FORM-IDEM：提交按钮 loading 要到 mutate 之后才置位 ⇒ 校验在途连点会各加一次成员。
+  // 同步 ref 在入口判定，onSettled 释放（与本页新建/编辑项目的 submitLockRef 同口径）。
+  const addLockRef = useRef(false);
+  const handleAddMember = (v: { userId: number; role: ProjectRole }) => {
+    if (addLockRef.current) return;
+    addLockRef.current = true;
+    addMutation.mutate(v, { onSettled: () => { addLockRef.current = false; } });
+  };
   const removeMutation = useMutation({
     mutationFn: (userId: number) => projectsApi.removeMember(project!.id, userId),
     onSuccess: () => {
@@ -1076,7 +1084,7 @@ function MembersDrawer({ project, isAdmin, onClose }: MembersDrawerProps) {
           form={addForm}
           layout="vertical"
           style={{ marginTop: 16 }}
-          onFinish={(v) => addMutation.mutate(v)}
+          onFinish={(v) => handleAddMember(v)}
         >
           {/* 候选用户清单拉取失败不再静默成空下拉——原位给出错误块 + 重试入口
               （对齐上方 membersQuery 错误态口径）。否则管理员看到的是"没有可选

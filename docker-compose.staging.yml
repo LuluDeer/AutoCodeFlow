@@ -15,8 +15,8 @@ services:
     mem_limit: 512m
     cpus: '0.5'
     environment:
-      # staging 默认 debug 日志（可被 .env 的 LOG_LEVEL 覆盖前，此处强制 debug）
-      LOG_LEVEL: debug
+      # staging 默认 debug 日志；可用宿主环境 / `.env` 的 `LOG_LEVEL` 覆盖（未设置时取 debug）
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
       # STAGING-HEAP（审计 P2，2026-10-17）：容器 mem_limit 减半到 512m，
       # 但基线 compose 的 `--max-old-space-size=512` 会被本 override **继承**
       # ——堆上限与容器上限完全重合。debug 日志下 RSS 还含非堆部分
@@ -31,7 +31,7 @@ services:
     mem_limit: 768m
     cpus: '0.5'
     environment:
-      LOG_LEVEL: debug
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
       # 次序不变量：本 override 把容器上限减半到 768m，基线的任务上限（768MB）
       # 就会**反转**成「任务上限 = 容器上限」——任务级 RLIMIT_AS 永远不会先
       # 触发，达到 cap 时由内核 cgroup OOM killer 挑受害者（同容器邻任务陪葬 +
@@ -44,7 +44,7 @@ services:
     mem_limit: 768m
     cpus: '0.5'
     environment:
-      LOG_LEVEL: debug
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
       # STAGING-HEAP：同上——基线是 1024 堆 / 1G 容器，本 override 把容器
       # 减到 768m，堆必须同步下调（否则堆上限 > 容器上限，必然 OOMKilled）。
       NODE_OPTIONS: '--max-old-space-size=512'

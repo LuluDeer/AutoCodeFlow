@@ -97,6 +97,30 @@ export default function AboutSection({
       )
     : null;
 
+  // EXEC-03：只读快照——当前安装形态是否支持应用内自更新（同 notifyFailure 的
+  // 首屏拉取先例）。未签名 mac / 非 AppImage 打包态回 ok:false，据此禁用按钮并
+  // 给持久降级提示；开发态（development:true）不禁用，保留「点了提示开发模式」原路径。
+  const [updateSupport, setUpdateSupport] = useState<{
+    ok: boolean;
+    error?: string;
+    development?: boolean;
+  } | null>(null);
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (typeof api.getUpdateSupport !== 'function') return;
+    let cancelled = false;
+    void api.getUpdateSupport()
+      .then((s) => { if (!cancelled) setUpdateSupport(s ?? null); })
+      .catch(() => undefined); // 旧版主进程/通道缺失不影响设置页主链
+    return () => { cancelled = true; };
+  }, []);
+  const updateUnsupported =
+    updateSupport !== null && updateSupport.ok !== true && updateSupport.development !== true;
+  const updateUnsupportedText =
+    updateSupport?.error === 'UPDATER_UNSIGNED_DARWIN'
+      ? t('cfg.gen.updateUnsignedDarwin')
+      : t('cfg.gen.updateUnsupportedInstall');
+
   return (
     <div className="cfg-section" data-cfgx-ia="cf10">
       <PageHeader
@@ -240,12 +264,17 @@ export default function AboutSection({
               <div className="cfg-field">
                 <div className="cfg-row">
                   <button type="button" className="btn" onClick={checkUpdate}
-                    disabled={checking || typeof window.electronAPI.checkForUpdate !== 'function'}>
+                    disabled={checking || updateUnsupported || typeof window.electronAPI.checkForUpdate !== 'function'}>
                     {checking
                       ? <><Icon name="refresh" className="icon-spin" /> {t('cfg.gen.checking')}</>
                       : <><Icon name="refresh" /> {t('cfg.gen.checkUpdate')}</>}
                   </button>
                 </div>
+                {updateUnsupported && (
+                  <div className="test-result fail" role="alert" data-testid="cfg-update-unsupported">
+                    <Icon name="warning" className="icon-xs" /> {updateUnsupportedText}
+                  </div>
+                )}
                 {checkMsg && <span className="cfg-hint" role="status">{checkMsg}</span>}
               </div>
             </div>

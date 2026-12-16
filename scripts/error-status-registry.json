@@ -1120,6 +1120,86 @@
           "status": 404
         },
         {
+          "code": "ORCH_BRAIN_DECISION_REQUIRED",
+          "status": 409
+        },
+        {
+          "code": "ORCH_BUDGET_REQUIRED",
+          "status": 409
+        },
+        {
+          "code": "ORCH_CHECKPOINT_FENCED",
+          "status": 409
+        },
+        {
+          "code": "ORCH_CHECKPOINT_SEQ_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "ORCH_FORK_SNAPSHOT_INVALID",
+          "status": 422
+        },
+        {
+          "code": "ORCH_GRAPH_CYCLE",
+          "status": 409
+        },
+        {
+          "code": "ORCH_GRAPH_EDGE_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "ORCH_GRAPH_NO_ROOT",
+          "status": 422
+        },
+        {
+          "code": "ORCH_GRAPH_NODE_KEY_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "ORCH_GRAPH_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ORCH_GRAPH_VERSION_MISMATCH",
+          "status": 409
+        },
+        {
+          "code": "ORCH_INTERVENTION_ALREADY_RESOLVED",
+          "status": 409
+        },
+        {
+          "code": "ORCH_INTERVENTION_UNAUTHORIZED",
+          "status": 403
+        },
+        {
+          "code": "ORCH_JOIN_STRATEGY_INVALID",
+          "status": 400
+        },
+        {
+          "code": "ORCH_LEASE_REQUIRED",
+          "status": 409
+        },
+        {
+          "code": "ORCH_NODE_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "ORCH_NODE_NOT_RUNNABLE",
+          "status": 409
+        },
+        {
+          "code": "ORCH_RECOVERY_FAILED",
+          "status": 409
+        },
+        {
+          "code": "ORCH_RUN_IDEMPOTENCY_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "ORCH_RUN_NOT_FOUND",
+          "status": 404
+        },
+        {
           "code": "RATE_LIMITED",
           "status": 429
         },
@@ -1130,6 +1210,18 @@
         {
           "code": "RESOURCE_EXISTS",
           "status": 409
+        },
+        {
+          "code": "RESOURCE_LEASE_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "RESOURCE_LEASE_FENCED",
+          "status": 409
+        },
+        {
+          "code": "RESOURCE_LEASE_NOT_FOUND",
+          "status": 404
         },
         {
           "code": "VALIDATION_FAILED",
@@ -1144,11 +1236,43 @@
     "employee": {
       "codes": [
         {
+          "code": "BUSINESS_OBJECT_ALREADY_EXISTS",
+          "status": 409
+        },
+        {
+          "code": "BUSINESS_OBJECT_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "BUSINESS_OBJECT_VERSION_CONFLICT",
+          "status": 409
+        },
+        {
           "code": "EMPLOYEE_ARCHIVED_CANNOT_CREATE_VERSION",
           "status": 400
         },
         {
           "code": "EMPLOYEE_ARCHIVED_CANNOT_PUBLISH",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_BUDGET_ALREADY_ALLOCATED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_BUDGET_EXHAUSTED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_BUDGET_INVALID",
           "status": 400
         },
         {
@@ -1168,8 +1292,24 @@
           "status": 404
         },
         {
+          "code": "EMPLOYEE_DECISION_MANAGER_FORBIDDEN",
+          "status": 403
+        },
+        {
           "code": "EMPLOYEE_DECISION_NOT_FOUND",
           "status": 404
+        },
+        {
+          "code": "EMPLOYEE_DECISION_NOT_PENDING",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRADE_HAS_REPORTS",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_GRADE_INVALID",
+          "status": 400
         },
         {
           "code": "EMPLOYEE_GRANT_ALREADY_ACTIVE",
@@ -1216,6 +1356,26 @@
           "status": 409
         },
         {
+          "code": "EMPLOYEE_MANAGER_ARCHIVED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_MANAGER_CYCLE",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_MANAGER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_MANAGER_NOT_SUPERVISOR",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_MANAGER_SELF",
+          "status": 409
+        },
+        {
           "code": "EMPLOYEE_NO_EFFECTIVE_CAPABILITY",
           "status": 403
         },
@@ -1228,8 +1388,36 @@
           "status": 409
         },
         {
+          "code": "EMPLOYEE_ORG_DEPTH_EXCEEDED",
+          "status": 409
+        },
+        {
           "code": "EMPLOYEE_QUOTA_EXCEEDED",
           "status": 429
+        },
+        {
+          "code": "EMPLOYEE_QUOTA_LAYER_INVALID",
+          "status": 400
+        },
+        {
+          "code": "EMPLOYEE_QUOTA_LAYER_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_QUOTA_LAYER_TARGET_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "EMPLOYEE_QUOTA_NODE_DENIED",
+          "status": 403
+        },
+        {
+          "code": "EMPLOYEE_SESSION_ALREADY_ARCHIVED",
+          "status": 409
+        },
+        {
+          "code": "EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND",
+          "status": 404
         },
         {
           "code": "EMPLOYEE_TRIGGER_INVALID_CRON",
@@ -1281,6 +1469,26 @@
         },
         {
           "code": "TASK_BOARD_VERSION_CONFLICT",
+          "status": 409
+        },
+        {
+          "code": "WORK_ITEM_BUDGET_NOT_RESERVED",
+          "status": 409
+        },
+        {
+          "code": "WORK_ITEM_BUDGET_RESERVATION_INVALID",
+          "status": 400
+        },
+        {
+          "code": "WORK_ITEM_NOT_FOUND",
+          "status": 404
+        },
+        {
+          "code": "WORK_ITEM_SLA_REQUIRED",
+          "status": 400
+        },
+        {
+          "code": "WORK_ITEM_STATE_INVALID",
           "status": 409
         }
       ]
@@ -1526,6 +1734,10 @@
         {
           "code": "PACKAGE_URL_REPO_UNAVAILABLE",
           "status": 500
+        },
+        {
+          "code": "PERSONAL_NODE_TASK_FORBIDDEN",
+          "status": 403
         },
         {
           "code": "PINNED_EXECUTOR_AT_CAPACITY",

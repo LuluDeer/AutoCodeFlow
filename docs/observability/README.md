@@ -880,6 +880,80 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
 
 首响：① 对照 `autoflow_executors_online` 与 `GET /api/metrics/executors` 的 `lastHeartbeat` / `offlineReason`，判断是真批量离线还是网络抖动；② `NODE_HEARTBEAT_TIMEOUT_MS` 是否被调得过小（默认 180000ms，显式配置下限 30000ms）；③ 若只有单个 `instance` 报 offline，核对实例时钟与 DB 时间源。
 
+### autoflow_orchestration_run_failure_high
+
+**触发**：`sum(increase(autoflow_orchestration_run_terminal_total{status="failed"}[15m])) > 0` 持续 10m。
+
+`autoflow_orchestration_run_terminal_total` 在编排 run 收束判定（`writeGraphEndIfComplete`）处计数，`status` 归一为 `succeeded` / `failed` / `cancelled`：全节点 succeeded → succeeded；含 cancelled → cancelled；其余（failed/blocked/escalated/taken_over 等）→ failed。
+
+首响：① 按 runId 查编排轨迹（`orchestration_trace_span` / `agent_run`）定位失败节点与 error_code；② 区分预算触顶（伴 `autoflow_orchestration_node_budget_exceeded_total`）、SLA 超时被升级（伴 `autoflow_orchestration_node_sla_breach_total`）还是工具/下游故障；③ 人工取消应归 cancelled 而非 failed。
+
+### autoflow_orchestration_sla_breach
+
+**触发**：`increase(autoflow_orchestration_node_sla_breach_total[15m]) > 0` 持续 5m。
+
+`autoflow_orchestration_node_sla_breach_total` 只在条件写 escalated 赢方 +1（并发输家、已不在 running 走 skipped，不计）；此前 SLA 违约只落 span + warn，告警面无序列。
+
+首响：① 按 nodeRunId 查轨迹看卡在哪个节点/工具调用；② 对照调度与下游 LLM/工具可用性；③ 持续违约说明 SLA 阈值或下游响应时长与负载失配，需人工 takeover/cancel 后复盘。
+
+### autoflow_orchestration_budget_exceeded_spike
+
+**触发**：`increase(autoflow_orchestration_node_budget_exceeded_total[30m]) > 5` 持续 10m。
+
+`autoflow_orchestration_node_budget_exceeded_total` 在会话 `budget_exceeded` 归一映射为节点 failed 的写点（`mapSessionTerminal`）计数；与 agent 级 `autoflow_agent_budget_exceeded_total` 互补，不重复记账。
+
+首响：① 对照 agent 级计数器的 reason（max_steps/max_tokens/wall_clock/max_tool_calls）定位闸门类型；② 查对应会话轨迹是否在重复调用同一工具；③ 确属正常大任务应调预算而非放任触顶（每次触顶都会终止会话）。
+
+### autoflow_orchestration_intervention_spike
+
+**触发**：`sum by (action) (increase(autoflow_orchestration_intervention_total[15m])) > 0` 持续 10m。
+
+`autoflow_orchestration_intervention_total` 记一次人工干预动作，`action` ∈ `pause` / `resume` / `retry` / `reassign` / `takeover` / `cancel`（闭集）。写点在 intervention 服务/控制器（与 S3-2 切片对齐）；本切片只在注册表登记名字与闭集。
+
+首响：① 按 action 看是 takeover（人接管卡住节点）、reassign（重派）还是 cancel（取消）；② 对照同期 SLA 违约/预算触顶/执行器离线告警；③ 干预频次持续偏高说明自动链路与实际负载失配，需要复盘编排策略而非持续人工兜底。
+
+### autoflow_orchestration_escalation_disposition
+
+**触发**：`sum by (action) (increase(autoflow_orchestration_escalation_disposition_total[15m])) > 0` 持续 10m。
+
+`autoflow_orchestration_escalation_disposition_total` 记一条升级被如何处置，`action` 闭集同上；与 intervention_total 互补：后者记一次干预动作，本项记一条升级的结局。写点同样在 intervention 服务/控制器。
+
+首响：① takeover/reassign 集中出现说明自动恢复链路不够用；② cancel 集中出现说明任务/会话应被及时终止而非挂起；③ 对照 escalation 记录与审计日志确认处置留痕完整。
+
+### autoflow_health_component_unhealthy
+
+**触发**：`autoflow_health_component_status == 2` 持续 5m。
+
+`autoflow_health_component_status{component}` 把 8 个健康组件状态序数编码：0=healthy、1=degraded、2=unhealthy；`component` ∈ `database` / `redis` / `queue` / `executors` / `tasks` / `scheduler` / `disk` / `memory`，与 `GET /api/health/detailed` 的 components 数组同源。
+
+首响：① database/redis 看 PG/Redis 连通性与连接池；② queue/executors/scheduler 看执行器在线与 worker 在位；③ tasks/disk/memory 看任务积压、磁盘水位与 V8 堆水位；组件详情见 `/api/health/detailed`。
+
+### autoflow_health_component_degraded
+
+**触发**：`autoflow_health_component_status == 1` 持续 10m。
+
+组件 degraded（序数 1）：尚未不可用，但水位/在线比例/积压已偏离健康区间。首响：对照 `/api/health/detailed` 该组件 details；degraded 可能是暂时抖动，持续不下滑到 unhealthy 前先观察，结合水位曲线判断是否需要扩容或清理积压。
+
+### autoflow_task_queue_workers_missing
+
+**触发**：`autoflow_queue_workers{queue="task-queue"} == 0` 持续 5m。
+
+`autoflow_queue_workers{queue}` 为每条 BullMQ 队列当前注册的 worker 数；`task-queue` 是执行派发主链。worker 为 0 时入队的执行只在 Redis 积压、没有执行器接单。注意 `autoflow_queue_up == 0` 时本序列置 0，不要把 Redis 不可读误判成 worker 掉线。
+
+首响：① 执行器进程/桌面端托盘是否存活并回连 admin-api；② 心跳与 token 是否有效；③ Redis 连通性与 workers 集合（对照 AUTOFLOW_QUEUE_UNREADABLE）。
+
+### autoflow_agent_queue_workers_missing
+
+**触发**：`autoflow_queue_workers{queue="agent-jobs"} == 0` 持续 10m。
+
+`agent-jobs` 是 Agent 会话工作负载队列（独立队列避免长会话拖住主链）。worker 为 0 时触发的 Agent 会话入队后无人消费。首响：① Agent processor/worker 进程是否随 admin-api 装配启动；② 该队列共享 Redis 连接是否可读；③ 近期是否改过 Agent 并发上限或处理器注册。
+
+### autoflow_agent_queue_backlog
+
+**触发**：`autoflow_queue_depth{queue="agent-jobs",state="waiting"} > 20` 持续 10m。
+
+`autoflow_queue_depth{queue,state}` 覆盖两条队列；Agent 并发上限固定为 2，积压阈值低于 task-queue。首响：① 对照 worker 数是否为 0（伴 AUTOFLOW_AGENT_QUEUE_WORKERS_MISSING）；② 会话是否卡在等待审批/长 LLM 调用；③ 触发侧是否在批量派发会话。task-queue 积压走 AUTOFLOW_QUEUE_BACKLOG，两条队列分开看。
+
 ## 4. 指标字典
 
 业务 series（注册于 `prometheus-metrics.service.ts`；均为 per-process 计数，
@@ -898,7 +972,8 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
 | `autoflow_scheduler_cron_slots_missed_total` | counter | — | node-cron 报 `execution:missed` 的次数；**任何增长都代表一个计划落点被丢弃**（第 6 轮审计补导出） |
 | `autoflow_scheduler_misfires_skipped_dependencies_total` | counter | — | misfire 补偿因依赖未满足而跳过的次数 |
 | `autoflow_sweep_timeout_action_total` | counter | `action=notify_only\|kill\|kill_retry\|default\|unknown` | stale sweep **超时桶**按 `tasks.timeoutAction` 分流的行数（correctness #4，2026-12-02）。`notify_only` = 刻意不 kill 不重排；`unknown` = 任务上写了脏值，**kill 但不重排**（需修配置）；`kill`/`kill_retry`/`default` 为常态档（kill + 预算重排）。告警建议：`increase(autoflow_sweep_timeout_action_total{action="unknown"}[1h]) > 0` ⇒ 有任务配置了非法 timeoutAction；`notify_only` 持续增长属预期（策略选择），配 `sum by (action)` 看分布即可。⚠ 与 `autoflow_execution_callback_auth_total` 无关：本项是**超时回收策略**分布，不是鉴权结果。|
-| `autoflow_queue_depth` | gauge | `state=waiting\|active\|delayed\|failed\|completed` | BullMQ 队列各状态 job 数；Redis 不可读时全部置 0 |
+| `autoflow_queue_depth` | gauge | `queue=task-queue\|agent-jobs` × `state=waiting\|active\|delayed\|failed\|completed` | BullMQ 各队列各状态 job 数；Redis 不可读时对应序列置 0 |
+| `autoflow_queue_workers` | gauge | `queue=task-queue\|agent-jobs` | 每条队列当前注册的 BullMQ worker 数；0 = 该队列没有消费者，积压不会被拾取 |
 | `autoflow_queue_up` | gauge | — | 1=BullMQ 计数可从 Redis 读取；0=Redis 不可读 |
 | `autoflow_execution_callback_auth_total` | counter | `result=ok\|v1_expired\|v1_binding_mismatch\|v1_bad_signature\|legacy_shared_invalid\|missing_token\|bad_address` | `POST /executions/callback` 认证结果七分类（第九轮 N32）；七个 series 恒在、未计数时为 0 |
 
@@ -966,6 +1041,19 @@ executor 磁盘 series 的呈现约定（如实，不强造数据）：
   好过整组消失），不会让 `/api/metrics` 因该可选项失败而 500；
 - 该 series 为 per-executor label（label 值 = 唯一 `address`），执行器
   数量级为个位~十位，cardinality 可控。
+
+### 4.3 编排域可观测（S3-1 / OBS-04 / OBS-02）
+
+> 本节补齐编排域此前为零的业务指标：run 终态、节点 SLA 违约、预算触顶、人工干预/升级处置计数，以及健康组件状态 gauge。声明处 `runtime-metrics.ts`（RUNTIME_COUNTERS / RUNTIME_GAUGES），渲染处 `prometheus-metrics.service.ts`。
+
+| series | 类型 | labels | 语义 |
+| --- | --- | --- | --- |
+| `autoflow_orchestration_run_terminal_total` | counter | `status=succeeded\|failed\|cancelled` | 编排 run 收束终态计数（归一：全 succeeded → succeeded；含 cancelled → cancelled；其余非成功 → failed）。埋点在 `writeGraphEndIfComplete` 收束判定 |
+| `autoflow_orchestration_node_sla_breach_total` | counter | — | 节点 SLA 超时被条件写 escalated 赢方 +1；无标签（唯一写点一个赢方分支，可拆维度只有节点类型，首版不铺标签防无界基数） |
+| `autoflow_orchestration_node_budget_exceeded_total` | counter | — | 会话 `budget_exceeded` 归一映射为节点 failed 的次数；与 agent 级 `autoflow_agent_budget_exceeded_total` 互补，不重复记账 |
+| `autoflow_orchestration_intervention_total` | counter | `action=pause\|resume\|retry\|reassign\|takeover\|cancel` | 一次人工干预动作计数；写点在 intervention 服务/控制器（与 S3-2 切片对齐），注册表先登记名字与闭集 |
+| `autoflow_orchestration_escalation_disposition_total` | counter | `action=pause\|resume\|retry\|reassign\|takeover\|cancel` | 一条升级被人工处置的结局计数；与 intervention_total 互补。写点同上 |
+| `autoflow_health_component_status` | gauge | `component=database\|redis\|queue\|executors\|tasks\|scheduler\|disk\|memory` | 健康组件状态序数：0=healthy、1=degraded、2=unhealthy；取数于 `HealthService.computeFullHealth`，与 `/api/health/detailed` components 数组同源 |
 
 进程默认指标（`collectDefaultMetrics`，prom-client ^15.1.3；面板用到以下
 名称，已在 `node_modules/prom-client/lib/metrics/` 核对）：

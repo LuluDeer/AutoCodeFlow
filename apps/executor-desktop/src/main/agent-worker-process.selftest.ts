@@ -29,6 +29,8 @@ const quietLog = { info: () => undefined, warn: () => undefined, error: () => un
 
 /** 协议脚本模板：STAGE 控制行为分叉（init 后是否崩溃、tick 返回什么）。 */
 function fakeWorkerSource(stage: string): string {
+  // 事先算成纯字面量，避免在模板里嵌判断表达式（转义一层就容易写错）。
+  const statsWorking = stage === 'report-working' ? 'true' : 'false';
   return `
 'use strict';
 const readline = require('readline');
@@ -36,7 +38,9 @@ const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
 send({ t: 'ready', playwrightContract: { browsersJson: false } });
 let statsWorking = false;
 setInterval(() => {
-  if (statsWorking) send({ t: 'stats', stats: { working: false, lastAssignmentId: 'fake', lastOutcome: null, processed: 1, lastEffectiveProfile: null } });
+  // T3：'report-working' 形态每一轮都报 working:true（否则 50ms 后的下一轮会把
+  // init 里那次 working:true 覆盖回 false，restartWhenIdle 的让路分支测不到）。
+  if (statsWorking) send({ t: 'stats', stats: { working: ${statsWorking}, lastAssignmentId: 'fake', lastOutcome: null, processed: 1, lastEffectiveProfile: null } });
 }, 50).unref();
 const rl = readline.createInterface({ input: process.stdin, terminal: false });
 rl.on('line', (line) => {
@@ -44,7 +48,16 @@ rl.on('line', (line) => {
   switch (req.t) {
     case 'init':
       if (${JSON.stringify(stage)} === 'crash-on-init') process.exit(9);
+      // T3：把本次 spawn 的 env 探针落盘（仅当调用方设置 ACF_FAKE_ENV_PROBE 时生效）。
+      // 用来断言「spawn env 的函数形态每次 spawn 现算」——重启后必须拿到新值。
+      if (process.env.ACF_FAKE_ENV_PROBE) {
+        try {
+          require('fs').writeFileSync(process.env.ACF_FAKE_ENV_PROBE, String(process.env.ACF_TEST_ENV_MARK || ''));
+        } catch (e) { /* 探针失败不影响协议 */ }
+      }
       statsWorking = true;
+      // B：'report-working' = 「正在处理指派」的形态（restartWhenIdle 必须让路）；
+      // 该形态的 working:true 由上面的 50ms 心跳持续上报。
       send({ t: 'stats', stats: { working: false, lastAssignmentId: null, lastOutcome: null, processed: 0, lastEffectiveProfile: null } });
       return;
     case 'tick':
@@ -387,6 +400,83 @@ async function testStdinErrorIsContained(): Promise<void> {
   h.kill();
 }
 
+/**
+ * T3：spawn env 的**函数形态**与「按需下载后重启」。
+ *
+ * 现实形态：`PLAYWRIGHT_BROWSERS_PATH` 只在 spawn 那一刻进 env，worker 内的探活
+ * 又是进程级缓存——两者都「一次定型」。若 spawn env 仍按构造时的对象固定，
+ * 下载完成后重启也拿不到新路径，症状是「托盘说下载完成、能力仍无 browser」。
+ *
+ * 断言三件事：
+ *   ① 首次 spawn 拿到**当时**的 env（对象形态语义不变）；
+ *   ② env 现算值变化后 restartWhenIdle() 真的让新值生效（不是只换了个进程）；
+ *   ③ 有在跑指派（stats.working）时 restartWhenIdle() 让路：返回 false 且不杀进程。
+ * 反证：把 spawnEnv 改回对象形态 → ② 读到旧值转红。
+ */
+async function testSpawnEnvFunctionAndRestart(): Promise<void> {
+  const entry = path.join(WORKDIR, 'env-probe-worker.cjs');
+  fs.writeFileSync(entry, fakeWorkerSource('ok'));
+  const probe = path.join(WORKDIR, 'env-probe.txt');
+  let mark = 'before-download';
+  const h = new AgentWorkerHandle({
+    address: 'selftest:1',
+    workDir: WORKDIR,
+    config: { ...CONFIG },
+    entryPath: entry,
+    // 函数形态：每次 spawn 现算（生产里现算的值取自 RuntimeProvisioner.readyDir）。
+    spawnEnv: () => ({ ...process.env, ACF_FAKE_ENV_PROBE: probe, ACF_TEST_ENV_MARK: mark }),
+    log: quietLog,
+  });
+  await h.start();
+  // ready 在 init **之前**发出，探针写在 init 处理里——等它落盘（最多 3s）。
+  const probeDeadline = Date.now() + 3_000;
+  while (!fs.existsSync(probe) && Date.now() < probeDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.strictEqual(fs.existsSync(probe), true, '假 worker 必须落下 env 探针');
+  assert.strictEqual(fs.readFileSync(probe, 'utf8'), 'before-download', '首次 spawn 必须拿到当时的 env');
+
+  // 模拟「下载完成 → provisioner.readyDir 有值」：现算值变化。
+  mark = '/tmp/userData/runtime/playwright';
+  const restarted = await h.restartWhenIdle();
+  assert.strictEqual(restarted, true, '空闲时 restartWhenIdle 必须真的重启');
+  // 同一条 ready/init 次序：等新进程把探针写成新值（最多 3s）。
+  const markDeadline = Date.now() + 3_000;
+  while (fs.readFileSync(probe, 'utf8') !== mark && Date.now() < markDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.strictEqual(
+    fs.readFileSync(probe, 'utf8'),
+    mark,
+    '重启必须以新的 spawn env 起（否则下载完成仍报无浏览器能力）',
+  );
+  assert.strictEqual(h.alive, true, '重启后 worker 必须活着');
+  const tick = await h.tick();
+  assert.strictEqual(tick.worked, true, '重启后协议往返必须恢复');
+  h.kill();
+
+  // ③ 有在跑指派：不得重启（宁可晚生效，也不能掐掉用户的单）
+  const busyEntry = path.join(WORKDIR, 'busy-worker.cjs');
+  fs.writeFileSync(busyEntry, fakeWorkerSource('report-working'));
+  const busy = new AgentWorkerHandle({
+    address: 'selftest:1',
+    workDir: WORKDIR,
+    config: { ...CONFIG },
+    entryPath: busyEntry,
+    spawnEnv: () => ({ ...process.env, ACF_FAKE_ENV_PROBE: probe, ACF_TEST_ENV_MARK: mark }),
+    log: quietLog,
+  });
+  await busy.start();
+  const deadline = Date.now() + 3_000;
+  while (!busy.stats.working && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.strictEqual(busy.stats.working, true, '假 worker 必须先上报 working');
+  assert.strictEqual(await busy.restartWhenIdle(), false, '在跑指派时 restartWhenIdle 必须返回 false');
+  assert.strictEqual(busy.alive, true, '不得强杀正在处理指派的 worker');
+  busy.kill();
+}
+
 (async () => {
   await testFakeWorkerRoundTrip();
   await testCrashAndSelfHeal();
@@ -394,6 +484,7 @@ async function testStdinErrorIsContained(): Promise<void> {
   await testStdinErrorIsContained();
   await testTickWatchdog();
   await testWithdrawTimeout();
+  await testSpawnEnvFunctionAndRestart();
   await testRealBundleSmoke();
   fs.rmSync(WORKDIR, { recursive: true, force: true });
   console.log('agent-worker-process.selftest: all assertions passed');

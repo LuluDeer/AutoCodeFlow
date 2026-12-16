@@ -51,7 +51,7 @@
 
 派发子任务时必须显式写清（不要假设子代理会读 AGENTS.md）：
 1. `AGENTS.md §1 CodeGraph 优先`：MCP `codegraph_explore` → 退化 `codegraph explore` CLI；
-2. `projectPath`（本仓根 `/home/yongsheng/project/AutoCodeFlow`）；
+2. `projectPath`（本仓根 `<ACF_ROOT>`（本机示例 `~/project/AutoCodeFlow`））；
 3. 只读域 / 写域（互斥声明）；
 4. 验证命令 + 期望 exit code；
 5. 输出 schema（回执 ≤15 行，长产物落盘路径）。

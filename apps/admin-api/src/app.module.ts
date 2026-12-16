@@ -15,7 +15,9 @@ import { WriteGuardEnforcementInterceptor } from "./common/guards/write-guard-en
 import * as Joi from "joi";
 import configuration, {
   buildTypeOrmDataSourceOptions,
+  parseJwtExpiresIn,
 } from "./config/configuration";
+import { getEnvVar } from "./config/env";
 import {
   EXECUTOR_PULL_WAIT_DEFAULT_MS,
   EXECUTOR_PULL_WAIT_HARD_CAP_MS,
@@ -122,9 +124,19 @@ import { ImIdentityModule } from "./modules/im-identity/im-identity.module";
 import { CapabilityActivationModule } from "./modules/capability-activation/capability-activation.module";
 // Phase 0 切片 A：数字员工实体与版本发布。
 import { EmployeeModule } from "./modules/employee/employee.module";
+// P2-B：资源租约与 fencing（独立模块，避免与 employee.module.ts 的并行写冲突）。
+import { EmployeeLeaseModule } from "./modules/employee/lease/employee-lease.module";
+// P3-C：预算分配与逐层预留（独立模块，避免与 employee.module.ts 的并行写冲突）。
+import { EmployeeBudgetModule } from "./modules/employee/budget/employee-budget.module";
+// Phase 2：三层配额（user / employee / node；独立模块，避免并行写冲突）。
+import { EmployeeQuotaLayerModule } from "./modules/employee/quota-layers/employee-quota-layer.module";
+// P1.5：数字员工会话归档（独立模块，直接装配，不动 employee.module.ts）。
+import { SessionArchiveModule } from "./modules/employee/session-archive/session-archive.module";
 // Phase 1 切片 4a/5：节点（设备/工位）与私人记忆——与 employee 同属数字员工域。
 import { NodeModule } from "./modules/node/node.module";
 import { MemoryModule } from "./modules/memory/memory.module";
+// P4-A：显式编排图/边/运行/检查点/trace（独立模块，直接装配，不动既有模块）。
+import { OrchestrationModule } from "./modules/orchestration/orchestration.module";
 
 @Module({
   imports: [
@@ -249,7 +261,21 @@ import { MemoryModule } from "./modules/memory/memory.module";
         // JWT
         JWT_SECRET: Joi.string().min(32).required(),
         JWT_REFRESH_SECRET: Joi.string().min(32).required(),
-        JWT_EXPIRES_IN: Joi.string().default("15m"),
+        // SEC-01: access token TTL —— 格式（s/m/h/d 后缀）+ ≤24h（1d）上限。
+        // 生产环境非法 / 超限在 configuration.ts 顶层 fail-fast；此处 Joi 同口径拦截。
+        JWT_EXPIRES_IN: Joi.string()
+          .regex(/^\d+(s|m|h|d)$/, "ms 风格时长（如 15m/1h/1d）")
+          .custom((value, helpers) => {
+            try {
+              parseJwtExpiresIn(value);
+              return value;
+            } catch (err) {
+              return helpers.error("any.invalid", {
+                message: (err as Error).message,
+              });
+            }
+          })
+          .default("15m"),
 
         // Executor
         EXECUTOR_SECRET: Joi.string().min(16).required(),
@@ -599,10 +625,21 @@ import { MemoryModule } from "./modules/memory/memory.module";
         LOG_STORAGE_BUCKET: Joi.string().default("autoflow-logs"),
         LOG_STORAGE_ENDPOINT: Joi.string().allow("").optional(),
 
-        // SEC-02: 任务级 secrets 落库加密 key（secrets.key 节；空 = 降级
-        // 明文存储并 warn，见 secret-crypto.util.service.ts）。可选——
-        // 未配置保持既有明文行为（零破坏升级路径），配置后写路径全加密。
-        SEC_SECRETS_KEY: Joi.string().allow("").optional(),
+        // SEC-04: 任务级 secrets 落库加密 key（secrets.key 节）。
+        // 生产环境必填（configuration.ts 顶层 fail-fast）；非生产保持可选，
+        // 缺省时走既有降级路径（明文 + 每进程 warn，见 secret-crypto.util.service.ts）。
+        SEC_SECRETS_KEY: Joi.string()
+          .allow("")
+          .custom((value, helpers) => {
+            if (getEnvVar("NODE_ENV") === "production" && !value) {
+              return helpers.error("any.required", {
+                message:
+                  "生产环境必须设置 SEC_SECRETS_KEY（openssl rand -hex 32）",
+              });
+            }
+            return value;
+          })
+          .optional(),
 
         // OBS-02: Alertmanager webhook 入站 HMAC secret（alert.webhookSecret
         // 节）。可选——未配置时 POST /api/alerts/webhook 返回 503（安全缺省，
@@ -868,9 +905,14 @@ import { MemoryModule } from "./modules/memory/memory.module";
     ImIdentityModule,
     CapabilityActivationModule,
     EmployeeModule,
+    EmployeeLeaseModule,
+    EmployeeBudgetModule,
+    EmployeeQuotaLayerModule,
+    SessionArchiveModule,
     UserNotificationModule,
     NodeModule,
     MemoryModule,
+    OrchestrationModule,
   ],
   providers: [
     // A-02: apply ThrottlerGuard globally

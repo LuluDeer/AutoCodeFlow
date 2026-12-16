@@ -1,9 +1,12 @@
 import { forwardRef, Inject, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { InjectQueue } from "@nestjs/bullmq";
+import { Queue } from "bullmq";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Counter, Gauge, Registry, collectDefaultMetrics } from "prom-client";
 import { Repository } from "typeorm";
 import { Executor, ExecutorStatus } from "../executor/entities/executor.entity";
+import { AGENT_QUEUE_NAME } from "../agent/runtime/agent.processor";
 import {
   SchedulerMetricsService,
   TRIGGER_LATENCY_BUCKETS_MS,
@@ -23,6 +26,7 @@ import {
 import {
   getRuntimeCountersSnapshot,
   getRuntimeGaugesSnapshot,
+  getRuntimeLabeledGaugesSnapshot,
   recordRuntime,
 } from "./runtime-metrics-entry";
 
@@ -131,6 +135,8 @@ export class PrometheusMetricsService {
   private readonly misfiresSkippedDependencies: Counter;
   private readonly queueUp: Gauge;
   private readonly queueDepth: Gauge;
+  /** S3-1（QUEUE-06）：每条 BullMQ 队列当前注册的 worker 数（queue 标签） */
+  private readonly queueWorkers: Gauge;
   /** OBS-05：PG 连接池水位四 series（max/active/idle/waiting） */
   private readonly dbPoolMaxConnections: Gauge;
   private readonly dbPoolActiveConnections: Gauge;
@@ -195,6 +201,12 @@ export class PrometheusMetricsService {
     // 单测可缺省（undefined → 池水位全 0、磁盘 series 缺席）。
     @InjectRepository(Executor)
     private readonly executorRepository?: Repository<Executor>,
+    // S3-1（QUEUE-06）：两条队列的 worker 注册数取数句柄。MetricsModule 已
+    // registerQueue 同名两条；单测/裁剪部署可缺省（undefined → worker 序列 0）。
+    @InjectQueue("task-queue")
+    private readonly taskQueue?: Queue,
+    @InjectQueue(AGENT_QUEUE_NAME)
+    private readonly agentQueue?: Queue,
   ) {
     this._enabled =
       configService.get<boolean>("metrics.prometheus.enabled") !== false;
@@ -261,8 +273,17 @@ export class PrometheusMetricsService {
     });
     this.queueDepth = new Gauge({
       name: "autoflow_queue_depth",
-      help: "BullMQ task queue job counts by state (0 when Redis is unavailable) — queue water level; alert when waiting > 100 sustained 10m (AUTOFLOW_QUEUE_BACKLOG)",
-      labelNames: ["state"] as const,
+      help: "BullMQ queue job counts by queue and state (0 when Redis is unavailable) — queue water level; alert when waiting > 100 sustained 10m (AUTOFLOW_QUEUE_BACKLOG)",
+      labelNames: ["queue", "state"] as const,
+      registers: [this.registry],
+    });
+    // S3-1（QUEUE-06）：每条队列当前连接的 BullMQ worker 数。worker 注册在
+    // Redis 的 workers 集合，计数为 0 即该队列没有消费者（积压永远不会被拾取）。
+    // 与 HealthService.checkScheduler 的 worker 在位判定同源（getWorkersCount）。
+    this.queueWorkers = new Gauge({
+      name: "autoflow_queue_workers",
+      help: "BullMQ workers currently registered to each queue (queue label); 0 means that queue has no consumer, so backlog will never be picked up",
+      labelNames: ["queue"] as const,
       registers: [this.registry],
     });
     // OBS-05（容量水位四件套）：PG 连接池水位——pg.Pool 实时计数
@@ -333,6 +354,7 @@ export class PrometheusMetricsService {
         new Gauge({
           name,
           help: RUNTIME_GAUGES[name].help,
+          labelNames: RUNTIME_GAUGES[name].labelNames ?? [],
           registers: [this.registry],
         }),
       ]),
@@ -526,9 +548,35 @@ export class PrometheusMetricsService {
     }
 
     // BUG-05：运行时 gauge——绝对值 set()，无 reset 需要（gauge 非单调）。
+    // S3-1：带标签 gauge（autoflow_health_component_status{component}）按
+    // 已知标签组合铺 0 值基线，再叠加快照观测到的组合；无标签 gauge 维持原口径。
     const gaugesSnapshot = getRuntimeGaugesSnapshot();
+    const labeledGaugesSnapshot = getRuntimeLabeledGaugesSnapshot();
     for (const name of Object.keys(this.runtimeGauges) as RuntimeGaugeName[]) {
-      this.runtimeGauges[name].set(gaugesSnapshot.get(name) ?? 0);
+      const spec = RUNTIME_GAUGES[name];
+      if (spec.labelNames && spec.labelNames.length > 0) {
+        const byLabel = labeledGaugesSnapshot.get(name);
+        const rendered = new Set<string>();
+        for (const labels of spec.labelValueSets ?? []) {
+          this.runtimeGauges[name].set(
+            labels,
+            byLabel?.get(JSON.stringify(labels)) ?? 0,
+          );
+          rendered.add(JSON.stringify(labels));
+        }
+        if (byLabel) {
+          for (const [key, value] of byLabel) {
+            if (!rendered.has(key)) {
+              this.runtimeGauges[name].set(
+                JSON.parse(key) as Record<string, string>,
+                value,
+              );
+            }
+          }
+        }
+      } else {
+        this.runtimeGauges[name].set(gaugesSnapshot.get(name) ?? 0);
+      }
     }
 
     // CORE-06：触发延迟直方图——le 累计桶 + sum/count（reset+inc 快照模式，
@@ -559,15 +607,29 @@ export class PrometheusMetricsService {
     // 而未观测过的组合本来就不该出现在抓取面上。
     this.renderHttpRed();
 
-    const depth = await this.schedulerService.getQueueDepth();
+    const taskDepth = await this.schedulerService.getQueueDepth();
     // getQueueDepth 在 Redis 不可用时返回全 null：以 autoflow_queue_up=0
-    // 表达"队列不可读"，深度 series 置 0 保持集合稳定（抓取方无需处理
+    // 表达"队列不可读"，深度/worker series 置 0 保持集合稳定（抓取方无需处理
     // series 消失）。
-    const up = QUEUE_STATES.every((state) => depth[state] !== null);
+    const up = QUEUE_STATES.every((state) => taskDepth[state] !== null);
     this.queueUp.set(up ? 1 : 0);
+    const agentDepth = await this.readBullQueueDepth(this.agentQueue);
+    const [taskWorkers, agentWorkers] = await Promise.all([
+      this.readBullQueueWorkers(this.taskQueue),
+      this.readBullQueueWorkers(this.agentQueue),
+    ]);
     for (const state of QUEUE_STATES) {
-      this.queueDepth.set({ state }, up ? (depth[state] ?? 0) : 0);
+      this.queueDepth.set(
+        { queue: "task-queue", state },
+        up ? (taskDepth[state] ?? 0) : 0,
+      );
+      this.queueDepth.set(
+        { queue: AGENT_QUEUE_NAME, state },
+        agentDepth ? (agentDepth[state] ?? 0) : 0,
+      );
     }
+    this.queueWorkers.set({ queue: "task-queue" }, up ? taskWorkers : 0);
+    this.queueWorkers.set({ queue: AGENT_QUEUE_NAME }, agentWorkers);
 
     // OBS-05（容量水位四件套）之 PG 连接池水位 + executor 磁盘水位。
     // 均为 gauge 绝对值 set()（同 BUG-05 runtime gauges 语义，无 reset 需要）。
@@ -702,6 +764,45 @@ export class PrometheusMetricsService {
    * 不参与利用率告警）；可达但驱动未声明 max 时 max 退 0 并在注释
    * 说明（真实部署 PG 驱动必有 options.max）。
    */
+
+  /**
+   * S3-1（QUEUE-06）：读取一条 BullMQ 队列按状态分组的 job 计数。
+   * 句柄缺省（单测/裁剪部署）或 Redis 读取失败返回 null——渲染侧以 0 表达
+   * 不可读，不造数；状态键与 SchedulerService.getQueueDepth 同形。
+   */
+  private async readBullQueueDepth(
+    queue: Queue | undefined,
+  ): Promise<Record<(typeof QUEUE_STATES)[number], number> | null> {
+    if (!queue) return null;
+    try {
+      const counts = await queue.getJobCounts(...QUEUE_STATES);
+      return {
+        waiting: counts.waiting ?? 0,
+        active: counts.active ?? 0,
+        delayed: counts.delayed ?? 0,
+        failed: counts.failed ?? 0,
+        completed: counts.completed ?? 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * S3-1（QUEUE-06）：读取一条队列当前注册的 worker 数（BullMQ workers 集合）。
+   * 句柄缺省或读取失败返回 0；0 = 该队列没有消费者，积压不会被拾取。
+   */
+  private async readBullQueueWorkers(
+    queue: Queue | undefined,
+  ): Promise<number> {
+    if (!queue) return 0;
+    try {
+      return await queue.getWorkersCount();
+    } catch {
+      return 0;
+    }
+  }
+
   private renderPgPoolWaterLevel(): void {
     const snap = this.readPgPoolSnapshot();
     this.dbPoolActiveConnections.set(snap?.active ?? 0);

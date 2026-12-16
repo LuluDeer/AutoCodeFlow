@@ -356,6 +356,196 @@
       "file": "apps/admin-api/src/modules/employee/decision/__tests__/employee-decision.real-pg.spec.ts",
       "kind": "test-fixture",
       "reason": "真 PG 裁决 e2e：独立 schema 与独立 DataSource，断言的约束/状态都限定在临时 schema"
+    },
+    {
+      "file": "apps/admin-api/test/personal-node-isolation-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "C4 personal 节点隔离真 PG 夹具：独立 schema（pniso_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 users/node/employee/audit 行，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/personal-node-isolation-real-pg.dispatch.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "C4 D-11 派发闸真 PG 夹具：独立 schema（pndisp_*）自建 TypeOrmModule.forRoot，只造/清自己的 task/node/execution/audit 行，断言 403 与零执行行，不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/lease/__tests__/resource-lease.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P2 资源租约真 PG 夹具：独立 schema（rlease_*）自建 TypeOrmModule.forRoot，只造/清自己的 resource_lease/counter 行，断言 token 单调与过期接管，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/objects/__tests__/business-object-work-item.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P2 业务对象/工作项真 PG 夹具：独立 schema（bizobj_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 business_object/work_item 行，断言乐观锁与 dedupe 并发，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/__tests__/employee-org-tree.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P3-A 组织树真 PG 夹具：独立 schema（emp_org_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee 行，断言 manager/grade 与组织树，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/budget/__tests__/budget-allocation.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P3-C 预算分配真 PG 夹具：独立 schema（budget_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 budget_allocation 行，断言层级与并发 reserve，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/quota-layers/__tests__/quota-layers.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "Phase 2 三层配额真 PG 夹具：独立 schema（eq_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee_quota_layer/agent_thread 行，断言取最小与层级报错，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/__tests__/employee-desk-quota-followup.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "配额收尾真 PG 夹具：独立 schema（deskq_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee/grant/thread/quota 行，断言 remainingDailyRuns 三层口径，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/objects/__tests__/work-item-budget-reservation.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "工作项预算接线真 PG 夹具：独立 schema（wibr_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 work_item/budget_allocation 行，断言绑定/清空/错 scope，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/memory/__tests__/role-task-memory.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "Phase 2 role/task 四域记忆真 PG 夹具：独立 schema（r2mem_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 memory/employee/grant/agent_thread 行，断言 TTL 与跨用户隔离，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/budget/__tests__/work-item.budget-automation.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "工作项预算自动化真 PG 夹具：独立 schema（wibudgetauto_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 work_item/budget_allocation/employee_cost_event 行，断言事务回滚，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/session-archive/__tests__/session-archive.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "会话归档真 PG 夹具：独立 schema（sarc_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee_session_archive/agent_thread 行，断言归属与幂等，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/__tests__/orchestration.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-A 编排图真 PG 夹具：独立 schema（orch_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 orchestration_* 行，断言图 CRUD/成环/run 落库，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/checkpoint/__tests__/checkpoint.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-B 检查点真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的检查点与 node_run 行，原子/fencing/恢复断言，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/dispatch/__tests__/dispatch.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-B 节点派发真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 node_run/agent_run/租约行，断言 claim/start/recover，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/join/__tests__/join-intervention.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-B fork/join 与干预真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排与预算行，断言整批回滚/fencing/幂等，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-resilience.helper.ts",
+      "kind": "test-fixture",
+      "reason": "P4-D 韧性 E2E 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排事实行，模拟 app 重建后检查点续跑，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-sla-timeout.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-D 节点 SLA 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 orchestration_node_run/span/租约行，断言 sla_at 写入与超时升级，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/__tests__/trace-writer.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 trace 写者真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排 run/node_run/span 行，断言幂等与脱敏，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/adapters/__tests__/brain-adapter.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 brain adapter 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee/decision 行，假 AiService，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/intervention/__tests__/resume-cancel.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 resume/cancel 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排与预算行，断言 fencing/幂等/预算释放，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/sweep/__tests__/reclaim.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 跨 run 预算回收真 PG 夹具：独立 schema（reclaim_*）自建 DataSource / TypeOrmModule.forRoot，afterAll DROP SCHEMA CASCADE，只造/清自己的预算、租约与编排行，不写生产表、断言不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-kill-restart/kill-restart.helper.ts",
+      "kind": "test-fixture",
+      "reason": "真 kill -9 韧性 e2e 共用夹具：独立 schema + 独立 PG 库名后缀随机，helper 自建 DataSource 与 Nest TypeOrmModule.forRoot 供子进程 worker 连库，仅造/清本方行，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/__tests__/node-run-create.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 node_run 建行真 PG 夹具：独立 schema（noderun_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排行，断言幂等/404/409，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/intervention/__tests__/runreclaim.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 整 run 回收/pause 定向真 PG 夹具：独立 schema（runreclaim_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排与预算行，断言 pause 释放租约与回收，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/sweep/__tests__/runreclaim-sweep.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 sweep 手动触发真 PG 夹具：独立 schema（runreclaim_sweep_*）自建 DataSource / TypeOrmModule.forRoot，只造/清自己的预算/租约行，断言到期回收，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/dispatch/__tests__/orchestration-dispatch.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 dispatch worker 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排/租约/预算行，断言 queued 消费与 resume/retry 幂等，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/orchestration/intervention/__tests__/run-resume.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4 run 级批量 resume 真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的编排/租约/预算行，断言批量恢复与并发幂等，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-sweep-concurrency/sweep-concurrency.helper.ts",
+      "kind": "test-fixture",
+      "reason": "多进程并发回收压测共用夹具：独立 schema 自建 DataSource 与 Nest TypeOrmModule.forRoot 供子进程连库，只造/清本方预算、租约与编排行，不写生产表、断言不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-sweep-concurrency/worker.cjs",
+      "kind": "test-fixture",
+      "reason": "并发压测的 OS 子进程侧脚本：pg 直连同一独立 schema 参与并发 sweep/cancel，仅读写本方测试行，不触碰生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-lock-order/lock-order.helper.ts",
+      "kind": "test-fixture",
+      "reason": "锁序并发压测共用夹具：独立 schema 自建 DataSource 供真 OS 子进程连库，只造/清本方编排、租约与预算行，断言只比状态与死锁码，不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-lock-order/worker.cjs",
+      "kind": "test-fixture",
+      "reason": "锁序压测的 OS 子进程侧脚本：pg 直连同一独立 schema 并发触发 resume/pause/start，仅读写本方测试行，不触碰生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/src/modules/employee/budget/__tests__/employee-cost-event.real-pg.spec.ts",
+      "kind": "test-fixture",
+      "reason": "成本事件只读报表真 PG 夹具：独立 schema 自建 DataSource / TypeOrmModule.forRoot，只造/清自己的 employee_cost_event 行，断言过滤与聚合口径，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-escalation-disposition.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-C 升级处置真 PG e2e 夹具：自建独立 schema（esc_disp_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方编排、租约与审批行，不碰 public、不写生产表，断言只比处置后的节点状态与越权零写入"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-escalation-notify.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-C 升级通知真 PG e2e 夹具：独立 schema（esc_notify_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方编排与通知行，不碰 public、不写生产表，断言只比通知载荷与去重口径"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-intervention-audit.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "编排干预审计 E2E 仅连接 *_test 库，显式设置独立 iv_audit_* schema 的 search_path，验证干预审计与只追加约束，结束时删除该 schema。"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-join-cancel.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-C join 取消真 PG e2e 夹具：独立 schema（join_cancel_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方编排、分支与租约行，断言取消后的终态收敛，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/test/orchestration-node-budget-settle.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "P4-C 节点预算结算真 PG e2e 夹具：独立 schema（node_budget_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方预算预留与用量行，断言 settle/release 金额与 degraded 标记，不写生产表"
     }
   ]
 }

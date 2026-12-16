@@ -2,6 +2,7 @@
  * 员工工位 v3 · 切片 A 真栈浏览器验收（Level 4：真 Chromium + 真 admin-api + 真 PG/Redis）。
  *
  * CI-SKIP: 需本机真 PG/Redis 容器 + 真 Chromium + 私网 mock LLM 端点，CI 无此基建；
+ * review_by: 2027-01-31 — 复查口径：迁移到现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
  *          手工执行见 artifacts/verification/employee-desk-v3-approval/README.md（2 passed）。
  *
  * ## 闭环（契约 docs/plan/employee-desk-v3.md §2.1 / §3 A / §6）

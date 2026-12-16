@@ -10,8 +10,8 @@
  *   3. 改动文件 lint          —— eslint 只跑这些文件，秒级
  *   4. 相邻测试               —— 同目录 foo.spec.ts / __tests__/*foo* ，规模可控
  *   4b. 桌面 renderer selftest —— 该包没有 vitest；改 src/renderer/** 时补跑
- *       `npm run test:renderer`（实测 1.8s）。main/preload 的 test:main 要 tsc
- *       编译 selftest（实测 64s），不进本门，改由显式 `npm run test:main` 跑。
+ *       `npm run test:renderer`（实测 1.8s）。main/preload selftest 的只读类型
+ *       检查已进 typecheck 面；完整 test:main（编译 + 逐份执行 selftest）仍显式调用。
  *
  * 注意：不要用 `codegraph affected` 决定测试范围。它按传递依赖扩散，单文件改动
  * 也会返回 200+ 个测试（实测 admin-api 527 个），等于全量，跑不动。
@@ -51,7 +51,12 @@ const PKGS = [
   { dir: 'apps/admin-api', tc: [['npx', 'tsc', '--noEmit', '-p', 'tsconfig.json'], ['npx', 'tsc', '-p', 'tsconfig.spec.json', '--noEmit']], test: ['npm', 'test', '--'] },
   { dir: 'apps/admin-web', tc: [['npx', 'tsc', '-b', '--pretty', 'false']], test: ['npx', 'vitest', 'run'] },
   { dir: 'apps/executor-node', tc: [['npx', 'tsc', '--noEmit']], test: ['npx', 'jest'] },
-  { dir: 'apps/executor-desktop', tc: [['npx', 'tsc', '-p', 'tsconfig.json', '--noEmit']], test: null,
+  { dir: 'apps/executor-desktop', tc: [
+    ['npx', 'tsc', '-p', 'tsconfig.json', '--noEmit'],
+    // TEST-04 盲区④：该包 test:null，此前 main/preload selftest 不进本门。
+    // 补 selftest program 的只读类型检查（--noEmit，不产出 dist-selftest）。
+    ['npx', 'tsc', '-p', 'tsconfig.selftest.json', '--noEmit'],
+  ], test: null,
     // 该包按进程分三套 eslint 配置，不能用默认配置跑
     lint: (rels) => {
       const g = { main: [], renderer: [], worker: [] }
@@ -85,11 +90,19 @@ function sh(cmd, cwd, label) {
   return { ok: r.status === 0, ms: Date.now() - t, label }
 }
 
+function gitLines(args) {
+  const out = spawnSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' })
+  return out.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
+}
+
 function changedFiles() {
   const spec = val('--files')
   if (spec) return spec.split(',').map((s) => s.trim()).filter(Boolean)
-  const out = spawnSync('git', ['-C', ROOT, 'diff', '--name-only', 'HEAD'], { encoding: 'utf8' })
-  return out.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
+  // HEAD 已跟踪改动 + 未跟踪文件。`git diff --name-only HEAD` 不含未跟踪文件，
+  // 新增 .ts/.spec 若不并入，既不参与 lint 也不作为相邻测试（TEST-04 盲区①）。
+  const tracked = gitLines(['diff', '--name-only', 'HEAD'])
+  const untracked = gitLines(['ls-files', '--others', '--exclude-standard'])
+  return [...new Set([...tracked, ...untracked])]
 }
 
 function pkgOf(file) {
@@ -126,7 +139,9 @@ if (!files.length) {
 }
 
 const codeFiles = files.filter((f) => CODE_EXT.test(f))
-const pkgs = [...new Set(codeFiles.map(pkgOf).filter(Boolean))]
+// 包集合按全部改动文件的路径前缀归并：改 tsconfig / package.json / yml / sh 等
+// 非代码件时，该包也应进 typecheck 面（TEST-04 盲区②）。lint / 相邻测试仍只看代码件。
+const pkgs = [...new Set(files.map(pkgOf).filter(Boolean))]
 console.log(C.bold(`\n改动 ${files.length} 个文件，其中代码 ${codeFiles.length} 个，涉及 ${pkgs.length} 个包`))
 for (const p of pkgs) console.log(C.dim(`  ${p.dir}`))
 
@@ -180,12 +195,15 @@ if (!has('--no-test')) {
     const p = PKGS.find((x) => x.dir === dir)
     results.push(sh([...p.test, ...new Set(tests)], path.join(ROOT, dir), `test ${dir}`))
   }
-  if (!byPkg.size) console.log(C.dim('\n没有找到与改动相邻的测试文件，已跳过。'))
+  // TEST-04 盲区③：相邻测试为空时显式登记「0 个包」，不再静默 exit 0 造成
+  // 「全绿但行为未被验证」的观感。
+  console.log(C.bold(`\n测试 ${byPkg.size} 个包（${byPkg.size ? '相邻命中' : '相邻未命中'}）`))
+  if (!byPkg.size) console.log(C.dim('没有找到与改动相邻的测试文件，已跳过；本门未对改动做行为级验证。'))
 
   // 4b. 桌面 renderer：没有 vitest，相邻测试恒为空 ⇒ 此前改 renderer 只过
   // typecheck+lint，测试其实一次没跑。这里按进程补跑 renderer selftest。
-  // main/preload 的 test:main 需先 tsc 编译 selftest（实测 64s），会破坏
-  // 「15~30s」的门禁预算，保持显式调用。
+  // main/preload selftest 的 tsc 类型检查已在 typecheck 阶段跑；完整 test:main
+  // （编译 dist-selftest + 逐份执行 .selftest.js）仍保持显式 `npm run test:main`。
   if (codeFiles.some((f) => f.startsWith('apps/executor-desktop/src/renderer/'))) {
     results.push(sh(['npm', 'run', 'test:renderer'], path.join(ROOT, 'apps/executor-desktop'), 'test renderer selftests'))
   }

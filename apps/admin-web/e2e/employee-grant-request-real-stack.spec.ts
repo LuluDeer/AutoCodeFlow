@@ -3,6 +3,7 @@
  * Level 4：真 Chromium + 真 admin-api dist + 真 PG/Redis；不启动 LLM/执行器。
  *
  * CI-SKIP：需本机真 PG/Redis + 真 Chromium。手工执行：
+ * review_by: 2027-01-31 — 复查口径：迁移到现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
  *   cd apps/admin-api && npm run build          # dist 需含授权申请读/写面与管理面
  *   cd apps/admin-api && npm run migration:run  # 迁移 222 employee_grant_request
  *   export ACF_ADMIN_USERNAME='acf-grantreq-admin-...'

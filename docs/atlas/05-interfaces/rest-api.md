@@ -1,8 +1,10 @@
 # REST 接口地图
-> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-11 · 对应代码: apps/admin-api/src/modules/*（**51** 个 controller 文件，**41** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-15 · 对应代码: apps/admin-api/src/modules/*（**70** 个 controller 文件，**53** 个路由前缀）
+> 所属: docs/atlas/05-interfaces · 最后核对: 2026-12-15 · 对应代码: apps/admin-api/src/modules/*（**72** 个 controller 文件，**54** 个路由前缀）
 >
 > 路由前缀由 `scripts/check-interface-maps.mjs` 守护：源码里每个 `@Controller("<前缀>")` 都必须在本页出现，缺一即红。
 > 本页是**地图**不是全量清单（全量 393 个操作 / 340 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
+> 本页是**地图**不是全量清单（全量 477 个操作 / 412 个路径见 [docs/api-reference.md](../../api-reference.md) 附录），但「整个域缺失」属于漂移。
 
 ## 怎么调
 
@@ -122,6 +124,135 @@
 | GET | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 单条工作事实（active grant 或 ADMIN；不存在 404 `TASK_BOARD_NOT_FOUND`） |
 | PUT | `/employee-desk/:employeeId/task-board/:entityType/:entityId` | JWT | 新建/更新工作事实（body `{state: object ≤64KiB, expectedVersion?: int ≥0}`；不存在且 expectedVersion 省略/0 ⇒ 201 version=1，已存在则 409 `TASK_BOARD_ALREADY_EXISTS`；已存在必须 expectedVersion，条件写 0 行 ⇒ 409 `TASK_BOARD_VERSION_CONFLICT`（params `currentVersion`/`currentState`），成功 version+1/200；state 非 object/超限 400 `TASK_BOARD_INVALID_STATE`；审计 `employee.task_board.create`/`employee.task_board.update`，detail 不含 state 明文） |
 
+## 员工 P2（业务对象 / 工作项 / 资源租约，[P2 任务书](../../plan/employee-business-object-lease-p2-tasks.md)）
+
+P2 的 ADMIN-only 后端面：`business_object` 只承载对象身份、归属与 ACL；事实快照仍归 `employee_task_board`。`work_item` 状态机与 `dedupe_key` 幂等；`resource_lease` 用单调 `fencing_token` 串行化同一资源的副作用写。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST/GET | `/business-objects` | JWT+ADMIN | 创建 / 列表（objectType + externalRef 唯一；乐观锁 `version`） |
+| GET/PATCH | `/business-objects/:id` | JWT+ADMIN | 详情 / 乐观锁更新（`expectedVersion` 必填，0 行 409 `BUSINESS_OBJECT_VERSION_CONFLICT`） |
+| POST/GET | `/employee-work-items` | JWT+ADMIN | 创建工作项（`dedupeKey` 命中返回 200 `deduped=true`）/ 列表 |
+| GET | `/employee-work-items/:id` | JWT+ADMIN | 详情 |
+| POST | `/employee-work-items/:id/transition` | JWT+ADMIN | 状态迁移（非法 409 `WORK_ITEM_STATE_INVALID`；`blocked/escalated` 缺 `slaAt` 400 `WORK_ITEM_SLA_REQUIRED`） |
+| POST | `/employee-resource-leases` | JWT+ADMIN | 申请租约（他人持有 409 `RESOURCE_LEASE_CONFLICT`；同 holder 续租同 token） |
+| POST | `/employee-resource-leases/:id/renew` | JWT+ADMIN | 续租（token 不匹配/过期 409 `RESOURCE_LEASE_FENCED`） |
+| DELETE | `/employee-resource-leases/:id` | JWT+ADMIN | 释放（header `x-fencing-token`；重复释放 204 幂等） |
+
+## 员工 P3-C 预算（budget_allocation，[P3-C 任务书](../../plan/employee-budget-allocation-p3c-tasks.md)）
+
+`budget_allocation` 四层预算树（employee → clone → work_item → run）：逐层预留，任一层余额不足 409 `EMPLOYEE_BUDGET_EXHAUSTED`（params.layer）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST/GET | `/employee-budget-allocations` | JWT+ADMIN | 创建分配 / 列表（scope / scopeId / active / 分页） |
+| GET | `/employee-budget-allocations/:id` | JWT+ADMIN | 预算分配详情 |
+| POST | `/employee-budget-allocations/:id/reserve` | JWT+ADMIN | 逐层预留（沿 parent 链每层 reserved += amountRu） |
+| POST | `/employee-budget-allocations/:id/settle` | JWT+ADMIN | 结算（本层 reserved → settled） |
+| POST | `/employee-budget-allocations/:id/release` | JWT+ADMIN | 释放本层未用 reserved |
+
+## 员工三层配额（employee-quota-layers，[Phase 2 任务书](../../plan/employee-quota-layers-p2-tasks.md)）
+
+`employee_quota_layer` 提供 user / employee / node 三层配额配置；`startSession`
+四层取最小、独立计量。本组端点 ADMIN-only。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET/PUT/DELETE | `/employee-quota-layers` | JWT+ADMIN | 列表 / upsert（省略保持、null 清除）/ 删除（scope=user/employee/node） |
+
+## 员工会话归档（employee-session-archives）
+
+一个 `agent_thread` 只归档一次；普通用户只能看自己的归档，ADMIN 可跨员工。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/employee-session-archives` | JWT | 归档线程（body `{threadId, summary?}`；缺省摘要确定性生成；重复 409 `EMPLOYEE_SESSION_ALREADY_ARCHIVED`） |
+| GET | `/employee-session-archives` | JWT | 列表（仅本人；ADMIN 可按 `employeeId` 过滤全量，分页） |
+| GET | `/employee-session-archives/:id` | JWT | 详情（owner/ADMIN；其他 404 `EMPLOYEE_SESSION_ARCHIVE_NOT_FOUND`） |
+| POST | `/employee-work-items/:id/budget-reserve` | JWT+ADMIN | 绑定预算真扣 reserved 并写成本事件 |
+| POST | `/employee-work-items/:id/budget-settle` | JWT+ADMIN | 结算预算 reserved→settled 并写成本事件 |
+
+## 成本可见（employee-cost-events，决策 D-39 读面）
+
+`employee_cost_event` 是 reserve / settle 的只追加事实日志（迁移 242：`scope ∈ work_item|run`，
+`amount_ru numeric(18,4) > 0`）。本组只有读面、无写路由：分页列表与聚合汇总各一条 GET，
+全部 ADMIN-only，时间窗口径与 `/employees/:id/usage` 一致（ISO 8601 或 `YYYY-MM-DD`，
+缺省 `to`=现在、`from`=to−30d，跨度上限 366 天；非法值 400 `VALIDATION_FAILED`）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/employee-cost-events` | JWT+ADMIN | 分页列表（`scope` / `scopeId` / `workItemId` / `from` / `to` / `page` / `pageSize`≤100；新的在前） |
+| GET | `/employee-cost-events/summary` | JWT+ADMIN | 同一过滤条件下的聚合（`totalRu` / `count` / `byScope` / `byDay`，SQL 一次扫表；回显实际生效窗口，不接受分页参数） |
+
+## P4 编排图（orchestration，P4-A 图模型）
+
+P4-A 只落图定义与 run 实例，不执行节点（节点运行时属 P4-B）。写面 ADMIN，读面 JWT。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration-graphs` | JWT+ADMIN | 创建图（dedupeKey 命中原样返回既有图） |
+| POST | `/orchestration-graphs/:id/nodes` | JWT+ADMIN | 追加节点（七类闭集） |
+| POST | `/orchestration-graphs/:id/edges` | JWT+ADMIN | 追加显式边（成环 409 `ORCH_GRAPH_CYCLE`） |
+| GET | `/orchestration-graphs/:id` | JWT | 图定义 + 节点/边读模型 |
+| POST | `/orchestration-graphs/:id/runs` | JWT+ADMIN | 启动 run（幂等；仅落 root `node_run`） |
+| POST | `/orchestration-runs/:id/node-runs` | JWT+ADMIN | 为非根节点建实例（幂等；只落 `state=created`，不派生 agent_run/租约/预算） |
+| POST | `/orchestration-runs` | JWT+ADMIN | 兼容别名（graphId 在 body） |
+| GET | `/orchestration-runs/:id` | JWT | run 状态 + 全部 node_run |
+| GET | `/orchestration-runs/:id/trace` | JWT | 按 traceId 查跨 run span（P4-A 只读不写） |
+
+## P4-B fork/join 与人工干预（orchestration）
+
+写面 ADMIN/USER，细粒度权限在 service；不做 last-write-wins。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration/nodes/:nodeRunId/fork` | JWT | 四层快照 + 预算逐层预留 + 子分支整批创建 |
+| POST | `/orchestration/nodes/:nodeRunId/report-result` | JWT | 分支结果上报：幂等 join 判定 + `merge_decision` |
+| POST | `/orchestration/runs/:runId/pause` | JWT | 暂停运行：停派发，保留已提交结果与检查点 |
+| POST | `/orchestration/nodes/:nodeRunId/retry` | JWT | 只重跑失败节点：新 attempt + 新 fencing token |
+| POST | `/orchestration/nodes/:nodeRunId/reassign` | JWT | 改派：同/更低权限，跨级提权 409 |
+| POST | `/orchestration/nodes/:nodeRunId/takeover` | JWT | 人工接管：旧 holder 被 fencing，`state=taken_over` |
+| POST | `/orchestration/runs/:runId/resume` | JWT | 批量恢复：仅 paused 可恢复，全部 blocked 节点重取租约/预算后回 queued（返回 `resumedNodeRunIds`） |
+| POST | `/orchestration/nodes/:nodeRunId/resume` | JWT | 恢复单个节点：路径 nodeRunId 覆盖 body，只动该节点 |
+| POST | `/orchestration/nodes/:nodeRunId/cancel` | JWT | 取消节点与 fork 子树：旧 holder fencing + 释放预留 |
+| POST | `/orchestration/nodes/:nodeRunId/pause` | JWT | 节点级暂停：仅该节点置 blocked（run 置 paused）+ 释放租约 |
+| POST | `/orchestration/runs/:runId/cancel` | JWT | 整 run 回收：全部在途节点 cancelled + 释放租约与预算切片 |
+| GET | `/orchestration/escalations/pending` | JWT | 升级待处置视图：escalated 节点列表 + 总数（含 `sla_at`、已升级时长），可按 `runId` 过滤 |
+| POST | `/orchestration/nodes/:nodeRunId/escalation-disposition` | JWT | 升级处置：`takeover`（人接手）/ `cancel`（强制收口）/ `resume`（判定安全后恢复）；红档只有 ADMIN |
+
+
+## P4 预算回收维护面（orchestration-sweeps）
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration-sweeps/budget-reclaim` | JWT+ADMIN | 手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖） |
+| POST | `/orchestration-sweeps/dispatch` | JWT+ADMIN | 手动扫一轮 queued 节点派发（与 cron 同一实现，参数不可覆盖） |
+
+## P4-B 节点运行与检查点（orchestration-node-runs）
+
+P4-B 只做节点状态机与检查点原子性，不接真实 LLM/执行器传输层（P4-D）。写面 ADMIN，读面 JWT。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration-node-runs/:id/claim` | JWT+ADMIN | `created→queued` 条件抢占，返回 fencing 句柄 |
+| POST | `/orchestration-node-runs/:id/start` | JWT+ADMIN | 校验租约/预算后落 `employee_node`/`agent_run` + span |
+| POST | `/orchestration-node-runs/:id/recover` | JWT+ADMIN | 从已提交检查点恢复；失败 fail-closed 409 |
+| POST | `/orchestration-node-runs/:id/complete` | JWT+ADMIN | 终态写入 + `node.end` span（幂等） |
+| POST | `/orchestration-node-runs/:id/checkpoints` | JWT+ADMIN | 提交检查点（与 node_run.checkpoint_seq 同事务） |
+| GET | `/orchestration-node-runs/:id/checkpoints/latest` | JWT | 已提交最大 seq 检查点 |
+
+## P4-D/E 闸门节点与人工/机器上报（orchestration-node-gates）
+
+三条「等外部事实」的节点（`human_approval` / `wait_event` / `merge_decision`）不执行代码，
+终态只由**处置动作**产生：审批单落 `employee_decision`，等待事实落 `agent_checkpoint`（`kind='await_approval'`），
+节点在等到事实前保持 `running`（SLA 到期由 sweep 转 `escalated`）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/orchestration-node-gates/:nodeRunId/approval` | JWT | 人工处置 `human_approval`：`allow` ⇒ succeeded / `deny` ⇒ failed；重复同向处置幂等；红档（`needs_human=true`）只有 ADMIN 能批，越权 403 零写入 |
+| POST | `/orchestration-node-gates/:nodeRunId/event` | JWT+ADMIN | 上报 `wait_event` 事件：命中登记键 ⇒ succeeded 并落载荷；重复同键幂等，键不符 / 已终态 409 |
+| POST | `/orchestration-node-gates/machine/:nodeRunId/event` | API Key（`acf_…`，manage 档） | 机器面（CI / 外部系统）上报同一事件；租户判定 = key 属主 == 节点属主，跨租户 403，已终态 409 |
+
 ## 员工授权申请（employee-grant-requests，[employee-grant-request 契约](../../plan/employee-grant-request-v1.md)）
 
 ADMIN 审批面；业务用户只走 `/employee-desk/*`。申请是独立生命周期实体（`employee_grant_request`），批准后桥接并复用/创建 `employee_grant`。
@@ -159,6 +290,8 @@ JWT 当前用户专属收件箱；归属过滤由服务端每条 WHERE 的 `user
 | GET | `/nodes` | JWT+ADMIN | 全部节点列表 |
 | POST | `/nodes/:id/orphaned` | JWT+ADMIN | 标记 orphaned（停止派发新任务） |
 | POST | `/nodes/:id/revoke` | JWT+ADMIN | 吊销节点（revoked 不可恢复） |
+| POST | `/nodes/:id/executor` | JWT+ADMIN | 把 personal 节点绑定到一台执行器（P2/C4：同一执行器只能绑一个节点；审计 `node.executor.bind`） |
+| DELETE | `/nodes/:id/executor` | JWT+ADMIN | 解绑执行器（幂等；审计 `node.executor.unbind`） |
 
 ## Memories（私人记忆 / 团队记忆升格，[memory 模块](../01-apps/admin-api/modules/memory.md)）
 

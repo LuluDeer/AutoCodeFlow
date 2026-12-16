@@ -18,7 +18,7 @@
  * 失效动作由页面注入（`onWritten`），本组件不自己决定缓存语义——页面同时还要
  * `fetchAll()`，两个动作必须在一个地方成对出现，否则「刷了一半」没人能看出来。
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Form, Input, Modal, Typography } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -41,9 +41,13 @@ export default function RejectDeploymentModal({ target, onClose, onWritten }: Re
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [rejecting, setRejecting] = useState(false);
+  // FORM-IDEM：rejecting 要到 validateFields 之后才置位 ⇒ 校验在途连点会各发一次
+  // reject（同页 deploy/approve 同款缺口）。同步 ref 在入口判定，finally 释放。
+  const rejectLockRef = useRef(false);
 
   const handleReject = async () => {
-    if (!target) return;
+    if (!target || rejectLockRef.current) return;
+    rejectLockRef.current = true;
     setRejecting(true);
     try {
       const values = await form.validateFields();
@@ -57,6 +61,7 @@ export default function RejectDeploymentModal({ target, onClose, onWritten }: Re
       if (isFormValidationError(err)) return;
       showApiError(err, t('appDeploy.msg.rejectFail'));
     } finally {
+      rejectLockRef.current = false;
       setRejecting(false);
     }
   };

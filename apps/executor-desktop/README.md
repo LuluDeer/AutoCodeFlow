@@ -33,6 +33,29 @@ npm run dist:linux  # Linux .AppImage
 
 产物在 `dist-electron/` 目录。
 
+#### 安装包体积闸（硬上限）
+
+用户下载到的是**产物文件本身**，它的字节数是发布承诺，由
+[`scripts/check-desktop-installer-size.mjs`](../../scripts/check-desktop-installer-size.mjs) 判：
+
+```bash
+node ../../scripts/check-desktop-installer-size.mjs --dir dist-electron   # 出包后判；越界 exit 1
+node ../../scripts/check-desktop-installer-size.mjs --selftest            # 15 条自测
+DESKTOP_INSTALLER_MAX_MIB=200 node ../../scripts/check-desktop-installer-size.mjs --dir dist-electron
+```
+
+| 产物 | 上限 | 依据 |
+|---|---|---|
+| macOS `.dmg` | **120 MiB** | 2026-12-15 上一轮出包实测 117.8 MiB（旧基线 123.1 MiB，locale 裁剪 + `.map` 不出包后）+ 2.2 MiB 余量 |
+| `.exe` / `.AppImage` / `.deb` / `.zip` | 未设（只记录） | NSIS(LZMA) / squashfs 的压缩比与 macOS 不同，还没拿到几轮真实 CI 字节数；拍一个假阈值只会让闸「永远红」或「永远绿」 |
+
+- 单位是 **MiB（1024²）**，判定用整数字节，输出同时给 B 与 MiB。
+- 越界时非零退出，stderr 逐产物打印**当前值 / 阈值 / 超出多少**，随后列「最大的前 10 个条目或文件」：目录里有已解包子目录（`mac*/`、`win-unpacked/`、`linux-unpacked/` 等）就展开其中最大的文件，没有则列产物本身——dmg 必须先 `hdiutil attach`、exe 必须先解 NSIS 外壳才能看到内部条目。
+- 阈值优先级：`--max-mb <n>` > `$DESKTOP_INSTALLER_MAX_MIB` > 脚本常量 `THRESHOLDS_MIB`。坏值（非数字/负数）一律 exit 1，**不静默退回默认值**。
+- 空产物目录、目录不存在同样是红：「0 个越界」不等于「体积合格」。只记录不判红要显式加 `--no-enforce`。
+- 发布流水线：`.github/workflows/release-desktop.yml` 里「Report installer artifact sizes」（记录，`--no-enforce`）+「Enforce installer artifact size cap」（闸）两步，前者保证闸红时基线数字仍打印。
+- 缩体积的既有手段见 [desktop-package-slimming.md](../../docs/plan/desktop-package-slimming.md) §3；**不要靠调高阈值过闸**。
+
 ### Python 多版本支持（uv）
 
 客户端执行器与 python 执行器**功能对等**：任务可以声明 `runtimeVersion`（如 `3.11`），

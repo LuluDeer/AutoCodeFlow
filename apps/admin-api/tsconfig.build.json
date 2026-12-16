@@ -1,4 +1,7 @@
 {
+  // 主 program 派生（生产构建）：与 tsconfig.json 同一套生产源码面，仅收紧 rootDir 到
+  // ./src、排除 scripts/测试。继承主 program 的 `noImplicitAny: true`（生产 NA 已清零，
+  // 本 program 随主 program 自然通过）；`strictNullChecks` 保持 false。
   "extends": "./tsconfig.json",
   "exclude": [
     "node_modules",

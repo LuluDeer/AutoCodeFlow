@@ -68,6 +68,9 @@ export default function LoginTotpStep({
           htmlType="submit"
           block
           loading={loading}
+          // 在途期间原生禁用，与登录段一致，防止回车/重复点击二次 verify。
+          disabled={loading}
+          aria-busy={loading}
           style={{
             height: 44,
             borderRadius: 10,

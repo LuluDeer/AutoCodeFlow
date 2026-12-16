@@ -24,6 +24,8 @@ interface VersionListProps {
   loading: boolean;
   loadError: unknown;
   disabledCreate: boolean;
+  /** 新建版本请求在途：按钮进入 loading 并防重复点击。 */
+  creating?: boolean;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onRetry: () => void;
@@ -37,6 +39,7 @@ export default function VersionList({
   loading,
   loadError,
   disabledCreate,
+  creating = false,
   onSelect,
   onCreate,
   onRetry,
@@ -174,15 +177,18 @@ export default function VersionList({
     <div>
       <Space style={{ marginBottom: 12 }}>
         <Tooltip title={disabledCreate ? t('empDetail.version.createDisabledArchived') : undefined}>
-          <Button
-            type="primary"
-            ghost
-            icon={<PlusOutlined />}
-            disabled={disabledCreate}
-            onClick={onCreate}
-          >
-            {t('empDetail.version.new')}
-          </Button>
+          <span>
+            <Button
+              type="primary"
+              ghost
+              icon={<PlusOutlined />}
+              disabled={disabledCreate || creating}
+              loading={creating}
+              onClick={onCreate}
+            >
+              {t('empDetail.version.new')}
+            </Button>
+          </span>
         </Tooltip>
       </Space>
 

@@ -1,6 +1,6 @@
 # 员工工位 v3 · 审批闭环上 L4 + 可用性收尾（M3 切片任务书）
 
-> 状态：执行中（2026-12-10）· 目标分支 `develop` · 上游：[employee-desk-v2.md](employee-desk-v2.md)（已交付，Round 339）、
+> 状态：已交付（Round 340）· 契约存档（2026-12-16 核实）· 目标分支 `develop` · 上游：[employee-desk-v2.md](employee-desk-v2.md)（已交付，Round 339）、
 > [employee-desk-v1.md](employee-desk-v1.md)（Round 338）、[digital-employee-program.md](digital-employee-program.md) Phase 1
 > **本文件由主会话冻结契约。子 agent 不得自行改契约；发现契约与代码冲突，先回报再由 lead 裁决。**
 

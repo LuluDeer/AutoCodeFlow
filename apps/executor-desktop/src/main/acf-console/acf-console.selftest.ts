@@ -4,11 +4,15 @@
  * 所有 HTTP 走注入的假 fetchImpl；所有加密走注入的 mock safeStorage。
  */
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import * as path from 'node:path';
 import { setSafeStorageLoader } from '../token-crypto';
-import { setAcfConsoleStore, setAcfFetchImpl } from './deps';
+import { getAcfFetchImpl, setAcfConsoleStore, setAcfFetchImpl } from './deps';
 import type { AcfConsoleStore } from './deps';
 import type { AcfSession } from './types';
-import { buildAcfUrl, normalizeBaseUrl, sanitizeText, unwrapAcfEnvelope } from './client';
+import {
+  acfFetch, buildAcfUrl, detailFromErrorBody, normalizeBaseUrl, sanitizeText, unwrapAcfEnvelope,
+} from './client';
 import {
   getSession, getSessionView, invalidateSession, login, logout, refreshAccessToken,
 } from './auth';
@@ -81,6 +85,19 @@ function recorder(handler: (call: Call) => Response): typeof fetch {
     calls.push(call);
     return handler(call);
   }) as typeof fetch;
+}
+
+/** 向上定位仓库根，加载 QA-07 共享契约向量（单一事实源，不在桌面端复制一份）。 */
+function findContract(): Record<string, any> {
+  let dir = __dirname;
+  for (let i = 0; i < 12; i++) {
+    const candidate = path.join(dir, 'packages', 'contract-fixtures', 'contract.json');
+    if (existsSync(candidate)) {
+      return JSON.parse(readFileSync(candidate, 'utf-8')) as Record<string, any>;
+    }
+    dir = path.dirname(dir);
+  }
+  throw new Error(`contract-fixtures/contract.json not found above ${__dirname}`);
 }
 
 async function loginFixture(): Promise<void> {
@@ -218,6 +235,67 @@ function registerRefreshInvalidationCases(
     // 幂等：重复调用不应抛错。
     invalidateSession();
     assert.equal(await getSessionView(), null);
+  });
+}
+
+/**
+ * QA-07（EXEC-01/EXEC-05）契约向量用例：信封判据、passthrough 透传、errorBody
+ * 三段提取。向量来自 contract.json SSOT，不在桌面端复制一份；外提到本注册函数，
+ * 保持 `run()` 函数体 ≤ size-caps 300 行。
+ */
+function registerContractVectorCases(
+  test: (name: string, fn: () => Promise<void> | void) => void,
+): void {
+  test('25 QA-07 envelope/passthrough 向量：data 键 + number code 拆包，字符串 code 透传', () => {
+    const contract = findContract();
+    for (const [name, v] of Object.entries(contract.envelope) as [string, any][]) {
+      const r = unwrapAcfEnvelope(JSON.stringify(v.raw));
+      assert.equal(r.ok, true, `envelope.${name} 应拆包成功`);
+      assert.deepEqual(r.data, v.unwrapped, `envelope.${name} 拆包数据`);
+    }
+    for (const [name, v] of Object.entries(contract.passthrough) as [string, any][]) {
+      const r = unwrapAcfEnvelope(JSON.stringify(v.raw));
+      assert.equal(r.ok, true, `passthrough.${name} 不应判失败`);
+      assert.deepEqual(r.data, v.unwrapped, `passthrough.${name} 必须原样透传`);
+    }
+    // knownHeuristicEdge：完整信封形态（code+message+data）与其它端一致拆包。
+    const edge = contract.knownHeuristicEdge;
+    const er = unwrapAcfEnvelope(JSON.stringify(edge.raw));
+    assert.equal(er.ok, true);
+    assert.deepEqual(er.data, edge.unwrapped);
+  });
+
+  test('26 QA-07 errorBody 向量：message → message[] → error 三段提取，无细节留空', () => {
+    const contract = findContract();
+    for (const v of contract.errorBody as any[]) {
+      const detail = detailFromErrorBody(v.raw);
+      assert.equal(detail, v.detail, `errorBody「${v.name}」detail 提取`);
+    }
+  });
+
+  test('27 QA-07 非 2xx 路径：errorBody detail 进入响应 error，无细节保留 HTTP 状态', async () => {
+    setAcfFetchImpl(recorder(() => jsonRes(404, {
+      statusCode: 404,
+      message: 'Execution not found',
+      error: 'Not Found',
+    })));
+    const r404 = await acfFetch(BASE, '/api/x', { fetchImpl: getAcfFetchImpl() });
+    assert.equal(r404.ok, false);
+    assert.equal(r404.error, 'Execution not found');
+
+    setAcfFetchImpl(recorder(() => jsonRes(400, {
+      statusCode: 400,
+      message: ['executionId must be a UUID', 'status must be one of the following values'],
+      error: 'Bad Request',
+    })));
+    const r400 = await acfFetch(BASE, '/api/x', { fetchImpl: getAcfFetchImpl() });
+    assert.equal(r400.ok, false);
+    assert.equal(r400.error, 'executionId must be a UUID; status must be one of the following values');
+
+    setAcfFetchImpl(recorder(() => jsonRes(502, { statusCode: 502 })));
+    const r502 = await acfFetch(BASE, '/api/x', { fetchImpl: getAcfFetchImpl() });
+    assert.equal(r502.ok, false);
+    assert.equal(r502.error, 'HTTP 502');
   });
 }
 
@@ -495,6 +573,7 @@ async function run(): Promise<void> {
   });
 
   registerRefreshInvalidationCases(test);
+  registerContractVectorCases(test);
 
   let failed = 0;
   for (const [name, fn] of cases) {

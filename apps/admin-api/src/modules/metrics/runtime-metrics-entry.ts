@@ -84,4 +84,31 @@ export function getRuntimeGaugesSnapshot(): Map<RuntimeGaugeName, number> {
 /** 清空 gauge——与 resetRuntimeMetrics 同测试专用语义。 */
 export function resetRuntimeGauges(): void {
   gauges.clear();
+  labeledGauges.clear();
+}
+
+// ── 带标签的运行时 Gauge（S3-1 / OBS-02）─────────────────────────────────
+// 与无标签 gauge 同通道、同瞬时值语义；差别在快照键为 JSON 序列化的标签组合，
+// 支撑 `autoflow_health_component_status{component}` 这类按组件区分的状态序列。
+
+const labeledGauges = new Map<RuntimeGaugeName, Map<string, number>>();
+
+/** 记录带标签运行时 gauge 当前值（纯内存写入，不抛错；未知名称静默忽略）。 */
+export function setRuntimeLabeledGauge(
+  name: RuntimeGaugeName,
+  labels: Record<string, string>,
+  value: number,
+): void {
+  if (!(name in RUNTIME_GAUGES)) return;
+  const byLabel = labeledGauges.get(name) ?? new Map<string, number>();
+  byLabel.set(JSON.stringify(labels), value);
+  labeledGauges.set(name, byLabel);
+}
+
+/** 当前快照：gauge 名 → (JSON 标签组合 → 瞬时值)。渲染侧唯一事实来源。 */
+export function getRuntimeLabeledGaugesSnapshot(): Map<
+  RuntimeGaugeName,
+  Map<string, number>
+> {
+  return labeledGauges;
 }

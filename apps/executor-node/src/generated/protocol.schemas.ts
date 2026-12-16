@@ -135,6 +135,13 @@ export const CallbackPayloadSchema = z.strictObject({
 });
 export type CallbackPayload = z.infer<typeof CallbackPayloadSchema>;
 
+export const RegisterPayloadSchema = z.looseObject({
+  "maxConcurrentTasks": z.number().int().min(1).max(10000).optional(),
+  "maxConcurrent": z.number().int().min(1).max(10000).optional(),
+  "groupName": z.string().nullable().optional(),
+});
+export type RegisterPayload = z.infer<typeof RegisterPayloadSchema>;
+
 /** 只读消费段 `networkPolicy`（R2-1/P1a）—— 由 protocol.json 生成，勿手改。 */
 export const PROTOCOL_NETWORK_POLICY = {
   "addresses": {

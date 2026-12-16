@@ -607,6 +607,9 @@ export default function AppsPage() {
 
   function closeDetail() {
     setDetailAppId(null);
+    // 经遮罩 / X / Esc 关闭抽屉视同取消本次待确认的卸载/删版本——否则页面级
+    // 确认条会残留到已关闭的抽屉背后，触发点与上下文都已丢失。
+    setPendingConfirm(null);
     const trigger = detailTriggerRef.current;
     detailTriggerRef.current = null;
     if (trigger) requestAnimationFrame(() => trigger.focus());
@@ -988,6 +991,10 @@ export default function AppsPage() {
       {error && (
         <div className="apps-error" role="alert">
           <Icon name="warning" className="icon-xs" /> {t('apps.loadError', error)}
+          {/* 与运行态未知告警同口径：失败原位可重试，不必回头找页头刷新钮。 */}
+          <button type="button" className="btn btn-sm" onClick={() => void refresh(false)}>
+            {t('ui.retry')}
+          </button>
         </div>
       )}
 

@@ -303,6 +303,19 @@ export const EXECUTOR_CODES = {
     en: 'The pinned executor "{{appName}}" ({{executorId}}) is at capacity {{running}}/{{max}}; pinning does not fall back to another executor, please wait for a free slot',
   },
   /**
+   * C4-b（D-11）：任务钉定的执行器通过 `node.executor_id` 关联到一台
+   * `personal` 节点，但任务归属人不是该节点的 owner（含任一侧为 NULL）。
+   *
+   * 这是**跨用户派发拒绝**，不是执行器暂时不可用：403 且不重试；调用方
+   * 应换用自己的 personal 节点或取消 pinning。审计由触发侧写
+   * `node.dispatch.denied`（resource=node，resourceId=node.id）。
+   */
+  PERSONAL_NODE_TASK_FORBIDDEN: {
+    status: 403,
+    zh: "任务不能派发到他人在个人节点上执行",
+    en: "Task cannot be dispatched to another user's personal node",
+  },
+  /**
    * R178：状态 **503**（此前 500）——「按 appName 点名的执行器此刻不可用」
    * 与 `NO_DISPATCHABLE_EXECUTOR` 是同一语义（候选机暂时全离线/满载），
    * 处置同样是「等一会儿重试」，不是服务端故障。

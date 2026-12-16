@@ -11,9 +11,14 @@
   //   —— 一个套件「没运行」和「通过了」，在 CI 日志里长得几乎一样。
   //
   // 本文件只做类型检查（noEmit），不改任何构建产物；由 `npm run typecheck:specs` 与 CI 调用。
+  //
+  // strict 基线：spec 层 NA/SNC backlog 尚未清零（圆次 4 只清了生产 main），故显式
+  // 保持 `noImplicitAny: false` / `strictNullChecks: false`，覆盖主 program 继承来的 NA:true。
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    "noImplicitAny": false,
+    "strictNullChecks": false
   },
   "include": ["src/**/*.ts"],
   "exclude": ["node_modules", "dist", "test"]

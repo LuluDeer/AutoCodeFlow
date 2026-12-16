@@ -197,12 +197,14 @@ export default defineConfig({
     // nginx gzip_static 直接发送预压缩文件，相对 O-21 的"仅运行时 gzip"
     // 省去实时压缩 CPU。
     sourcemap: 'hidden',
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id: string) {
-          // Split large vendor libraries into separate chunks
-          const chunks: Array<[string, string[]]> = [
-            ['vendor-react', ['react', 'react-dom', 'react-router-dom']],
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /[\\/]node_modules[\\/](?:react|react-dom|react-router-dom)[\\/]/,
+            },
             // WEB-1（第 3 轮 web-ux 审计）：**刻意不给 recharts 建强制 chunk**。
             //
             // 这里原有一行 `['vendor-charts', ['recharts']]`，注释写着「把
@@ -248,15 +250,19 @@ export default defineConfig({
             //
             // 回归守卫见 src/__tests__/first-paint-no-unused-vendor.test.ts
             // （读构建产物的 index.html，同时钉住 monaco 与 recharts 不进首屏）。
-            ['vendor-query', ['@tanstack/react-query', 'ahooks']],
-            ['vendor-utils', ['axios', 'dayjs']],
-          ];
-
-          for (const [name, packages] of chunks) {
-            if (packages.some((pkg) => id.includes(`/node_modules/${pkg}/`))) {
-              return name;
-            }
-          }
+            {
+              name: 'vendor-query',
+              test: /[\\/]node_modules[\\/](?:@tanstack[\\/]react-query|ahooks)[\\/]/,
+            },
+            { name: 'vendor-utils', test: /[\\/]node_modules[\\/](?:axios|dayjs)[\\/]/ },
+            // Close / Plus / Right 等图标因跨路由复用被拆成各自的小请求。
+            // 只合并入口静态依赖图中的图标，内页独占图标仍跟随懒加载路由。
+            {
+              name: 'vendor-initial-icons',
+              test: /[\\/]node_modules[\\/]@ant-design[\\/]icons[\\/]/,
+              tags: ['$initial'],
+            },
+          ],
         },
       },
     },

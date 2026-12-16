@@ -228,9 +228,13 @@ export default function EmployeeUsagePanel({ employeeId }: EmployeeUsagePanelPro
       key: 'user',
       width: 140,
       render: (_: string | null | undefined, row) => {
-        if (row.username) return row.username;
-        if (row.userId != null) return String(row.userId);
-        return <Text type="secondary">{t('empDetail.usage.systemPrincipal')}</Text>;
+        const identity = row.username ?? (row.userId != null ? String(row.userId) : null);
+        if (!identity) return <Text type="secondary">{t('empDetail.usage.systemPrincipal')}</Text>;
+        return (
+          <Text ellipsis={{ tooltip: identity }} style={{ maxWidth: 140, wordBreak: 'break-word' }}>
+            {identity}
+          </Text>
+        );
       },
     },
     {

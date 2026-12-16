@@ -197,18 +197,38 @@ export function canInstall(downloadedVersion: string | null): boolean {
   return typeof downloadedVersion === 'string' && downloadedVersion.trim() !== '';
 }
 
+export interface DarwinSignatureInfo {
+  mas?: boolean;
+  codesign?: 'signed' | 'unsigned' | 'unknown';
+  signedBuildFlag?: string;
+}
+
+export function isDarwinAppSigned(sig: DarwinSignatureInfo | undefined): boolean {
+  if (sig?.mas === true) return true;
+  if (sig?.codesign === 'signed') return true;
+  if (sig?.signedBuildFlag === 'signed') return true;
+  return false;
+}
+
 /**
  * A-3：当前安装形态是否支持**应用内**自更新。
  *
  * 判据刻意与 electron-updater 自己的分派同源，不另立一套：
- *  - Windows（NSIS）/ macOS：恒支持（AppUpdater.isUpdaterActive 只判 isPackaged）；
+ *  - Windows（NSIS）：恒支持（AppUpdater.isUpdaterActive 只判 isPackaged）；
+ *  - macOS：**仅当安装包已签名**才支持。未签名（无 Developer ID / 未公证）包上
+ *    Squirrel.Mac 更新链不可靠（更新失败 / 被 Gatekeeper 拦），降级为手动下载；
  *  - Linux：只有 AppImage 支持——AppImageUpdater.isUpdaterActive 仅看
  *    process.env.APPIMAGE，缺失（deb/rpm/pacman/tar 安装）时直接
  *    `Promise.resolve(null)`，一个事件都不发。这时对用户谎称"已发起检查"
  *    等于永久静默：渲染层等不到 available/error，界面永远停在上一个状态。
  */
-export function isSelfUpdateSupported(platform: string, appImageEnv: string | undefined): boolean {
-  if (platform === 'win32' || platform === 'darwin') return true;
+export function isSelfUpdateSupported(
+  platform: string,
+  appImageEnv: string | undefined,
+  signature?: DarwinSignatureInfo,
+): boolean {
+  if (platform === 'win32') return true;
+  if (platform === 'darwin') return isDarwinAppSigned(signature);
   return typeof appImageEnv === 'string' && appImageEnv !== '';
 }
 
@@ -751,6 +771,8 @@ async function main(): Promise<void> {
     assert.equal(canInstall('1.9.5'), true, 'A-1: 已下载版本可安装');
 
     // ② 安装形态：与 electron-updater 的分派同源（AppImageUpdater 只看 APPIMAGE）
+    // EXEC-03：darwin 仅在已签名时支持；未签名（mas/codesign/构建标记三通道全缺）
+    // 必须降级为 false。
     assert.equal(
       isSelfUpdateSupported('linux', '/tmp/AutoCodeFlow-1.9.5.AppImage'), true,
       'A-3: AppImage 支持应用内自更新',
@@ -758,7 +780,27 @@ async function main(): Promise<void> {
     assert.equal(isSelfUpdateSupported('linux', undefined), false, 'A-3: deb/rpm（无 APPIMAGE）不支持自更新');
     assert.equal(isSelfUpdateSupported('linux', ''), false, 'A-3: APPIMAGE 为空串同样不支持');
     assert.equal(isSelfUpdateSupported('win32', undefined), true, 'A-3: Windows（NSIS）恒支持');
-    assert.equal(isSelfUpdateSupported('darwin', undefined), true, 'A-3: macOS 恒支持');
+    assert.equal(isSelfUpdateSupported('darwin', undefined, undefined), false, 'A-3: macOS 未签名（三通道全缺）不支持自更新');
+    assert.equal(
+      isSelfUpdateSupported('darwin', undefined, { mas: true }), true,
+      'A-3: MAS 构建（Apple 签名）支持自更新',
+    );
+    assert.equal(
+      isSelfUpdateSupported('darwin', undefined, { codesign: 'signed' }), true,
+      'A-3: codesign 校验通过（Developer ID 签名）支持自更新',
+    );
+    assert.equal(
+      isSelfUpdateSupported('darwin', undefined, { signedBuildFlag: 'signed' }), true,
+      'A-3: 构建期签名标记命中支持自更新',
+    );
+    assert.equal(
+      isSelfUpdateSupported('darwin', undefined, { codesign: 'unsigned' }), false,
+      'A-3: codesign 探测为未签名时降级',
+    );
+    assert.equal(
+      isSelfUpdateSupported('darwin', undefined, { codesign: 'unknown' }), false,
+      'A-3: 签名状态未探测（unknown）保守降级，不放行',
+    );
 
     // ③ install 期 error 必须可见，后台噪音仍静默
     assert.equal(
@@ -824,24 +866,28 @@ async function main(): Promise<void> {
     );
     // A-3 前提已随 af4260ad 重构：IPC 统一过 resolveUpdaterCheckSupport；接线与真实判定一起钉。
     assert.ok(
-      /ipcMain\.handle\('updater:check'[\s\S]{0,700}?resolveUpdaterCheckSupport\(\s*app\.isPackaged,\s*isSelfUpdateSupported\(process\.platform,\s*process\.env\.APPIMAGE\)\s*,\s*\)[\s\S]{0,120}?if \(!support\.ok\) return support;/.test(ipcSrc),
-      'A-3: updater:check 必须经 resolveUpdaterCheckSupport(app.isPackaged, isSelfUpdateSupported(process.platform, process.env.APPIMAGE)) 判形态并原样回传不支持结果',
+      /ipcMain\.handle\('updater:check'[\s\S]{0,700}?resolveUpdaterCheckSupport\(\s*app\.isPackaged,\s*process\.platform,\s*process\.env\.APPIMAGE,\s*signature\s*,?\s*\)[\s\S]{0,120}?if \(!support\.ok\) return support;/.test(ipcSrc),
+      'A-3: updater:check 必须经 resolveUpdaterCheckSupport(app.isPackaged, process.platform, process.env.APPIMAGE, signature) 判形态并原样回传不支持结果',
     );
     // 直接驱动真实模块（复用 D-01 stub）：不支持形态回稳定哨兵，支持形态放行（非恒真）。
     {
       const u = loadUpdaterWithFakes().updater;
       assert.deepStrictEqual(
         [
-          u.resolveUpdaterCheckSupport(true, u.isSelfUpdateSupported('linux', undefined)),
-          u.resolveUpdaterCheckSupport(false, u.isSelfUpdateSupported('linux', '/tmp/x.AppImage')),
-          u.resolveUpdaterCheckSupport(true, true),
+          u.resolveUpdaterCheckSupport(true, 'linux', undefined, undefined),
+          u.resolveUpdaterCheckSupport(false, 'linux', '/tmp/x.AppImage', undefined),
+          u.resolveUpdaterCheckSupport(true, 'win32', undefined, undefined),
+          u.resolveUpdaterCheckSupport(true, 'darwin', undefined, undefined),
+          u.resolveUpdaterCheckSupport(true, 'darwin', undefined, { mas: true }),
         ],
         [
           { ok: false, error: 'UPDATER_UNSUPPORTED_INSTALL' },
           { ok: false, error: 'UPDATER_UNSUPPORTED_INSTALL', development: true },
           { ok: true },
+          { ok: false, error: 'UPDATER_UNSIGNED_DARWIN' },
+          { ok: true },
         ],
-        'A-3: deb/rpm 与开发态必须回哨兵；支持形态必须放行',
+        'A-3: deb/rpm 与开发态必须回哨兵；未签名 mac 回 UNSIGNED_DARWIN；签名/Win32/AppImage 放行',
       );
     }
     const configPageSrc = fs.readFileSync(
@@ -850,8 +896,10 @@ async function main(): Promise<void> {
     );
     assert.ok(
       configPageSrc.includes('UPDATER_UNSUPPORTED_INSTALL') &&
-        configPageSrc.includes("t('cfg.gen.updateUnsupportedInstall')"),
-      'A-3: ConfigPage 必须把 UPDATER_UNSUPPORTED_INSTALL 映射成 i18n 文案（不得内联中文）',
+        configPageSrc.includes("t('cfg.gen.updateUnsupportedInstall')") &&
+        configPageSrc.includes('UPDATER_UNSIGNED_DARWIN') &&
+        configPageSrc.includes("t('cfg.gen.updateUnsignedDarwin')"),
+      'A-3: ConfigPage 必须把两个哨兵分别映射成 i18n 文案（不得内联中文）',
     );
     const i18nSrc = fs.readFileSync(
       path.join(__dirname, '..', 'src', 'renderer', 'i18n.ts'),
@@ -861,6 +909,11 @@ async function main(): Promise<void> {
       i18nSrc.split("'cfg.gen.updateUnsupportedInstall':").length - 1,
       2,
       'A-3: i18n.ts 的 zh/en 两表都必须有 cfg.gen.updateUnsupportedInstall（双语齐平）',
+    );
+    assert.equal(
+      i18nSrc.split("'cfg.gen.updateUnsignedDarwin':").length - 1,
+      2,
+      'EXEC-03: i18n.ts 的 zh/en 两表都必须有 cfg.gen.updateUnsignedDarwin（双语齐平）',
     );
   }
 

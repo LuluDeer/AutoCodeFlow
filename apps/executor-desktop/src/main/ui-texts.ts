@@ -75,6 +75,8 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'dialog.update.devUnsupported': '开发模式不支持自更新检查',
     'dialog.update.unsupportedInstall':
       '当前安装形态不支持应用内自动更新（deb/rpm 安装请用包管理器升级，例如 sudo apt upgrade）。',
+    'dialog.update.unsignedDarwin':
+      '当前安装包未签名，不支持应用内自动更新，请手动下载新版本。',
     'dialog.update.failed': '检查更新失败：{error}',
   },
   en: {
@@ -127,6 +129,8 @@ export const UI_TEXTS: Record<UiLocale, Record<string, string>> = {
     'dialog.update.devUnsupported': 'Update checks are not available in development mode',
     'dialog.update.unsupportedInstall':
       'This installation does not support in-app updates (deb/rpm installs must be upgraded with the package manager, e.g. sudo apt upgrade).',
+    'dialog.update.unsignedDarwin':
+      'This build is not signed, so in-app updates are unavailable. Please download the new version manually.',
     'dialog.update.failed': 'Update check failed: {error}',
   },
 };

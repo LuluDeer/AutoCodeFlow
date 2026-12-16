@@ -56,16 +56,24 @@ export const UPDATE_EVENTS = {
 } as const;
 
 /**
- * updater:check 的两种「不支持」共用同一个稳定哨兵：
- *  - app.isPackaged=false（开发模式，updater 未初始化）；
- *  - Linux 非 AppImage（deb/rpm/pacman，electron-updater 不发任何事件）。
- * 渲染层用 development 标记区分中文提示，不改变 error 契约。
+ * updater:check 的「不支持」稳定哨兵：
+ *  - `UPDATER_UNSUPPORTED_INSTALL`：app.isPackaged=false（开发模式，updater 未
+ *    初始化）；或 Linux 非 AppImage（deb/rpm/pacman，electron-updater 不发事件）。
+ *    渲染层用 development 标记区分开发模式提示。
+ *  - `UPDATER_UNSIGNED_DARWIN`：macOS 打包态但**安装包未签名**（无 Developer ID
+ *    / 未公证）。未签名包上 Squirrel.Mac 更新链不可靠（更新失败 / 被 Gatekeeper 拦），
+ *    必须降级为「手动下载新版本」，不得把用户带进一条会静默失败的自更新链。
  */
 export const UPDATER_UNSUPPORTED_INSTALL = 'UPDATER_UNSUPPORTED_INSTALL' as const;
+export const UPDATER_UNSIGNED_DARWIN = 'UPDATER_UNSIGNED_DARWIN' as const;
 
 export type UpdaterCheckSupportResult =
   | { ok: true }
-  | { ok: false; error: typeof UPDATER_UNSUPPORTED_INSTALL; development?: true };
+  | {
+      ok: false;
+      error: typeof UPDATER_UNSUPPORTED_INSTALL | typeof UPDATER_UNSIGNED_DARWIN;
+      development?: true;
+    };
 
 /**
  * TR-05：updater:check 的结构化结果（渲染层据此把「已发起检查」升级为终态）。
@@ -80,17 +88,23 @@ export type UpdaterCheckResult =
 
 /**
  * updater:check 前置闸门（纯函数，定向单测直接驱动）。
- * 未打包时绝不再走进 runCheck 拿「静默 no-op」冒充成功；非 AppImage 哨兵保留。
+ * 未打包时绝不再走进 runCheck 拿「静默 no-op」冒充成功；非 AppImage / 未签名
+ * 哨兵按安装形态分流。
  */
 export function resolveUpdaterCheckSupport(
   isPackaged: boolean,
-  selfUpdateSupported: boolean,
+  platform: string,
+  appImageEnv: string | undefined,
+  signature: DarwinSignatureInfo | undefined,
 ): UpdaterCheckSupportResult {
   if (!isPackaged) {
     return { ok: false, error: UPDATER_UNSUPPORTED_INSTALL, development: true };
   }
-  if (!selfUpdateSupported) {
-    return { ok: false, error: UPDATER_UNSUPPORTED_INSTALL };
+  if (!isSelfUpdateSupported(platform, appImageEnv, signature)) {
+    return {
+      ok: false,
+      error: platform === 'darwin' ? UPDATER_UNSIGNED_DARWIN : UPDATER_UNSUPPORTED_INSTALL,
+    };
   }
   return { ok: true };
 }
@@ -640,10 +654,13 @@ export async function checkForUpdates(): Promise<void> {
  */
 export async function checkForUpdatesUserInitiated(): Promise<UpdaterCheckResult> {
   // 托盘入口不经过 ipc-handlers 的安装形态闸门，这里再判一次：dev / deb/rpm
-  // 直接返回稳定哨兵（不再假装检查过）。
+  // / 未签名 mac 包直接返回稳定哨兵（不再假装检查过）。
+  const signature = readDarwinSignature();
   const support = resolveUpdaterCheckSupport(
     app.isPackaged,
-    isSelfUpdateSupported(process.platform, process.env.APPIMAGE),
+    process.platform,
+    process.env.APPIMAGE,
+    signature,
   );
   if (!support.ok) return support;
   await runCheck(true);
@@ -697,6 +714,8 @@ async function showTrayCheckResult(result: UpdaterCheckResult): Promise<void> {
       : uiText(locale, 'dialog.update.checkDone');
   } else if (result.development === true) {
     message = uiText(locale, 'dialog.update.devUnsupported');
+  } else if (result.error === UPDATER_UNSIGNED_DARWIN) {
+    message = uiText(locale, 'dialog.update.unsignedDarwin');
   } else if (result.error === UPDATER_UNSUPPORTED_INSTALL) {
     message = uiText(locale, 'dialog.update.unsupportedInstall');
   } else {
@@ -841,17 +860,52 @@ export function canInstall(downloadedVersion: string | null): boolean {
 }
 
 /**
+ * macOS 安装包签名判定输入（运行时探测结果 + 构建期标记）。
+ *
+ * 三个通道任一为真即视为「已签名」；任一通道缺失（unknown / 未探测）**不判真**——
+ * 未探测到签名就按未签名保守降级，避免把未签名包带进会静默失败的 Squirrel.Mac 链：
+ *  - `mas`：App Store 构建（`process.mas === true`，由 Apple 签名）；
+ *  - `codesign`：本机 `codesign` 校验结果：`signed` / `unsigned` / `unknown`。
+ *    **预留通道**：本轮未接线（真机复核前提见 S4-2 报告未达成项），保持 unknown；
+ *  - `signedBuildFlag`：打包期注入的签名标记（env `ACF_APP_SIGNED=signed`，
+ *    CI 配置 Developer ID 签名时由构建流程写入）。
+ */
+export interface DarwinSignatureInfo {
+  mas?: boolean;
+  codesign?: 'signed' | 'unsigned' | 'unknown';
+  signedBuildFlag?: string;
+}
+
+/**
+ * 纯函数：darwin 安装包是否已签名。三个签名通道任一命中即真；
+ * 全部缺失 / unknown 时返回 false（保守降级，不放行未签名包）。
+ */
+export function isDarwinAppSigned(sig: DarwinSignatureInfo | undefined): boolean {
+  if (sig?.mas === true) return true;
+  if (sig?.codesign === 'signed') return true;
+  if (sig?.signedBuildFlag === 'signed') return true;
+  return false;
+}
+
+/**
  * A-3：当前安装形态是否支持**应用内**自更新。
  *
  * 判据刻意与 electron-updater 自己的分派同源，不另立一套：
- *  - Windows（NSIS）/ macOS：恒支持（AppUpdater.isUpdaterActive 只判 isPackaged）；
+ *  - Windows（NSIS）：恒支持（AppUpdater.isUpdaterActive 只判 isPackaged）；
+ *  - macOS：**仅当安装包已签名**才支持。未签名（无 Developer ID / 未公证）包上
+ *    Squirrel.Mac 更新链不可靠（更新失败 / 被 Gatekeeper 拦），降级为手动下载；
  *  - Linux：只有 AppImage 支持——AppImageUpdater.isUpdaterActive 仅看
  *    process.env.APPIMAGE，缺失（deb/rpm/pacman/tar 安装）时直接
  *    `Promise.resolve(null)`，一个事件都不发。这时对用户谎称"已发起检查"
  *    等于永久静默：渲染层等不到 available/error，界面永远停在上一个状态。
  */
-export function isSelfUpdateSupported(platform: string, appImageEnv: string | undefined): boolean {
-  if (platform === 'win32' || platform === 'darwin') return true;
+export function isSelfUpdateSupported(
+  platform: string,
+  appImageEnv: string | undefined,
+  signature?: DarwinSignatureInfo,
+): boolean {
+  if (platform === 'win32') return true;
+  if (platform === 'darwin') return isDarwinAppSigned(signature);
   return typeof appImageEnv === 'string' && appImageEnv !== '';
 }
 
@@ -885,4 +939,25 @@ function broadcast(channel: string, payload: unknown): void {
 /** B-3②：已下载标记的落盘目录（userData 根，与 config.json 同级）。 */
 function updateMarkerDir(): string {
   return app.getPath('userData');
+}
+
+/**
+ * 读取当前 darwin 签名信息（纯读、无异步副作用）。
+ *
+ * 已接入两个可静态判定的通道：
+ *  - `mas`：`process.mas === true`（App Store 构建，Apple 签名）；
+ *  - `signedBuildFlag`：构建期注入标记 env `ACF_APP_SIGNED=signed`（CI 配置
+ *    Developer ID 签名时由构建流程写入；未签名产物不写）。
+ *
+ * `codesign` 通道（运行时 `codesign --verify` 探测）在接口里预留，但本轮未接线：
+ * 其 ground truth 必须在已签名包 + 真机上复核，本切片无法达成（见 S4-2 报告
+ * 「未达成项」）；未接入前该通道保持 `unknown`，不参与判真。
+ */
+export function readDarwinSignature(): DarwinSignatureInfo {
+  const info: DarwinSignatureInfo = {};
+  const proc = process as unknown as { mas?: boolean; env: Record<string, string | undefined> };
+  if (proc.mas === true) info.mas = true;
+  const flag = proc.env?.ACF_APP_SIGNED;
+  if (typeof flag === 'string' && flag !== '') info.signedBuildFlag = flag;
+  return info;
 }

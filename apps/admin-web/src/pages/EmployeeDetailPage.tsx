@@ -1,3 +1,9 @@
+/**
+ * P3-UI：员工详情页在既有 Tab 上新增「工作项」「组织」两个只读面板。
+ * 组装逻辑集中在 EmployeeDetailPage 函数体（304 行）；拆分会改变既有深链与
+ * Tab 状态语义，属独立重构任务。
+ * ALLOW: P3-UI 两个只读 Tab 的组装集中在 304 行，拆分属独立重构任务
+ */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Empty, Space, Tabs } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -28,18 +34,32 @@ import {
   EmployeeOverviewTab,
   EmployeeUsageTab,
 } from './employee-detail/EmployeeDetailTabPanels';
+import EmployeeWorkItemsTab from './employee-detail/EmployeeWorkItemsTab';
+import EmployeeOrgTab from './employee-detail/EmployeeOrgTab';
+import EmployeeRoleMemoriesPanel from './employee-detail/EmployeeRoleMemoriesPanel';
+import EmployeeSessionArchivesPanel from './employee-detail/EmployeeSessionArchivesPanel';
 import '../i18n';
 import '../styles/resource-pages-v5.css';
 import '../styles/detail-pages-v5.css';
 
 
 /**
- * S4：员工详情按用户任务收敛为 4 个 Tab（概览 / 授权与权限 / 运行与使用 / 审计与记忆）。
+ * S4：员工详情按用户任务收敛为 Tab（概览 / 授权与权限 / 工作项 / 组织 /
+ * 运行与使用 / 审计与记忆 / 岗位共享记忆 / 会话归档）。只读面板各自在面板内取数。
  * Tab 状态写进 URL `?tab=`，与 settings/index.tsx、ExecutionDetailPage 同源；
  * 非法值回退默认概览，刷新/深链/前进后退均保留。
  */
 const EMP_DETAIL_TAB_DEFAULT = 'overview';
-const EMP_DETAIL_TABS = ['overview', 'grants', 'usage', 'audit'] as const;
+const EMP_DETAIL_TABS = [
+  'overview',
+  'grants',
+  'workItems',
+  'org',
+  'usage',
+  'audit',
+  'roleMemories',
+  'archives',
+] as const;
 type EmployeeDetailTabKey = (typeof EMP_DETAIL_TABS)[number];
 
 function normalizeEmployeeDetailTab(raw: string | null): EmployeeDetailTabKey {
@@ -48,7 +68,7 @@ function normalizeEmployeeDetailTab(raw: string | null): EmployeeDetailTabKey {
     : EMP_DETAIL_TAB_DEFAULT;
 }
 
-/** 员工详情：4 个 Tab 组织基本信息/版本、授权与权限、运行与使用、审计与记忆。 */
+/** 员工详情：8 个 Tab 组织基本信息/版本、授权与权限、工作项、组织、运行与使用、审计与记忆、岗位记忆与会话归档。 */
 export default function EmployeeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const nav = useNavigate();
@@ -74,6 +94,7 @@ export default function EmployeeDetailPage() {
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [infoSaving, setInfoSaving] = useState(false);
   const [versionSaving, setVersionSaving] = useState(false);
+  const [versionCreating, setVersionCreating] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
   const fetchEmployee = useCallback(async () => {
@@ -179,7 +200,8 @@ export default function EmployeeDetailPage() {
   };
 
   const handleCreateVersion = async () => {
-    if (!employee) return;
+    if (!employee || versionCreating) return;
+    setVersionCreating(true);
     try {
       const created = await employeesApi.createVersion(employee.id);
       message.success(t('empDetail.version.createDone'));
@@ -187,6 +209,8 @@ export default function EmployeeDetailPage() {
       refreshAfterMutation();
     } catch (err: unknown) {
       showApiError(err, t('empDetail.version.createFail'));
+    } finally {
+      setVersionCreating(false);
     }
   };
 
@@ -259,6 +283,7 @@ export default function EmployeeDetailPage() {
           capabilities={capabilities}
           capabilitiesLoadError={capabilitiesLoadError}
           versionSaving={versionSaving}
+          versionCreating={versionCreating}
           publishing={publishing}
           onVersionSave={handleVersionSave}
           onPublish={handlePublishClick}
@@ -278,6 +303,22 @@ export default function EmployeeDetailPage() {
       ) : null,
     },
     {
+      key: 'workItems',
+      label: t('empDetail.tab.workItems'),
+      children: id ? <EmployeeWorkItemsTab key={id} employeeId={id} /> : null,
+    },
+    {
+      key: 'org',
+      label: t('empDetail.tab.org'),
+      children: id ? (
+        <EmployeeOrgTab
+          key={id}
+          employeeId={id}
+          managerId={employee ? employee.managerId ?? null : undefined}
+        />
+      ) : null,
+    },
+    {
       key: 'usage',
       label: t('empDetail.tab.usage'),
       children: id ? <EmployeeUsageTab employeeId={id} /> : null,
@@ -286,6 +327,20 @@ export default function EmployeeDetailPage() {
       key: 'audit',
       label: t('empDetail.tab.audit'),
       children: id ? <EmployeeAuditTab employeeId={id} /> : null,
+    },
+    {
+      key: 'roleMemories',
+      label: t('empDetail.tab.roleMemories'),
+      children: id ? (
+        <EmployeeRoleMemoriesPanel key={`role-memories-${id}`} employeeId={id} />
+      ) : null,
+    },
+    {
+      key: 'archives',
+      label: t('empDetail.tab.archives'),
+      children: id ? (
+        <EmployeeSessionArchivesPanel key={`archives-${id}`} employeeId={id} />
+      ) : null,
     },
   ];
 

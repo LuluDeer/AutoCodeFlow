@@ -14,7 +14,7 @@ import {
 import { UserRole } from "../users/entities/user.entity";
 import { TASK_PARAMS_MAX_BYTES, TaskService } from "./task.service";
 import { buildWebhookTriggerContext } from "./execution-trigger.util";
-import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.service";
+import { SecretsCryptoService } from "../../common/secrets/secrets-crypto.service";
 import { isEncryptedSecret } from "../../common/utils/secret-crypto.util";
 import {
   verifyWebhookSignature,

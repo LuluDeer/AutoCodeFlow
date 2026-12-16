@@ -12,8 +12,13 @@ export type EmployeeDecisionKind = "fact" | "strategy";
 export type EmployeeDecisionStatus =
   "proposed" | "decided" | "applied" | "superseded";
 
-/** `employee_decision.decided_by`（`chk_employee_decision_decided_by`）。 */
-export type EmployeeDecisionDecidedBy = "brain" | "human";
+/**
+ * `employee_decision.decided_by`（`chk_employee_decision_decided_by`）。
+ *
+ * P3-B：`manager` = L2 主管替直接下属 L1 裁决（与 brain 主脑 / human 人工
+ * 三态互不混译）。
+ */
+export type EmployeeDecisionDecidedBy = "brain" | "human" | "manager";
 
 /** 裁决候选项（任务书 §2.2：`[{key,label,impact}]`，至少 2 项、key 唯一）。 */
 export interface EmployeeDecisionOption {

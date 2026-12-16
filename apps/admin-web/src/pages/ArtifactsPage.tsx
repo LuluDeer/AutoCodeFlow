@@ -41,6 +41,7 @@ import { useAllTasksForNames, useApplicationsList, useArtifactsIndex } from '../
 import { artifactsApi, type ArtifactRow } from '../api/artifacts';
 import { useUrlStateSync } from '../hooks/useUrlStateSync';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useDebounce } from '../hooks/useDebounce';
 import { useListTableCompact } from './task-list/useListTableCompact';
 import { formatArtifactSize } from '../utils/artifactSize';
 import { formatDateTime, formatRelativeTime } from '../utils/timeFormat';
@@ -58,6 +59,9 @@ import StateError from '../components/StateError';
 import ArtifactPreviewModal from '../components/ArtifactPreviewModal';
 // VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
 import '../styles/list-pages-v5.css';
+// Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
+import './task-list/list-slice.css';
+import './artifacts/artifacts.css';
 
 const { Text } = Typography;
 
@@ -324,65 +328,69 @@ function ArtifactFilterBar({
   const rangeValue: [Dayjs, Dayjs] | null =
     from && to ? [dayjs(from), dayjs(to)] : null;
   return (
-    <Space wrap style={{ marginBottom: 16 }}>
-      <Input.Search
-        allowClear
-        maxLength={ARTIFACT_KEYWORD_MAX_LENGTH}
-        style={{ minWidth: 200 }}
-        placeholder={t('artifactLibrary.filter.keywordPlaceholder')}
-        value={q}
-        onChange={(e) => onQChange(e.target.value || undefined)}
-      />
-      <Select
-        allowClear
-        showSearch
-        optionFilterProp="label"
-        style={{ minWidth: 200 }}
-        placeholder={t('artifactLibrary.filter.allApplication')}
-        value={applicationId}
-        options={appOptions}
-        onChange={(v) => onApplicationChange(v || undefined)}
-      />
-      <Select
-        allowClear
-        showSearch
-        optionFilterProp="label"
-        style={{ minWidth: 200 }}
-        placeholder={t('artifactLibrary.filter.allTask')}
-        value={taskId}
-        options={taskOptions}
-        onChange={(v) => onTaskChange(v || undefined)}
-      />
-      <DatePicker.RangePicker
-        allowClear
-        value={rangeValue}
-        onChange={(dates) => {
-          if (!dates || !dates[0] || !dates[1]) {
-            onRangeChange(undefined);
-            return;
-          }
-          onRangeChange([
-            dates[0].startOf('day').toISOString(),
-            dates[1].endOf('day').toISOString(),
-          ]);
-        }}
-      />
-      <Select
-        allowClear
-        showSearch
-        optionFilterProp="label"
-        style={{ minWidth: 140 }}
-        placeholder={t('artifactLibrary.filter.allType')}
-        value={ext}
-        options={extOptions}
-        onChange={(v) => onExtChange(v || undefined)}
-      />
-      {hasFilters && onClearFilters && (
-        <Button size="small" onClick={onClearFilters}>
-          {t('common.clearFilters')}
-        </Button>
-      )}
-    </Space>
+    <>
+      <div className="cx-toolbar-row artifacts-filter-row">
+        <Input.Search
+          className="cx-toolbar-search"
+          allowClear
+          maxLength={ARTIFACT_KEYWORD_MAX_LENGTH}
+          placeholder={t('artifactLibrary.filter.keywordPlaceholder')}
+          value={q}
+          onChange={(e) => onQChange(e.target.value || undefined)}
+        />
+        <Select
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          style={{ minWidth: 160 }}
+          placeholder={t('artifactLibrary.filter.allApplication')}
+          value={applicationId}
+          options={appOptions}
+          onChange={(v) => onApplicationChange(v || undefined)}
+        />
+        <Select
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          style={{ minWidth: 160 }}
+          placeholder={t('artifactLibrary.filter.allTask')}
+          value={taskId}
+          options={taskOptions}
+          onChange={(v) => onTaskChange(v || undefined)}
+        />
+      </div>
+      <div className="cx-toolbar-row artifacts-filter-row">
+        <DatePicker.RangePicker
+          allowClear
+          value={rangeValue}
+          onChange={(dates) => {
+            if (!dates || !dates[0] || !dates[1]) {
+              onRangeChange(undefined);
+              return;
+            }
+            onRangeChange([
+              dates[0].startOf('day').toISOString(),
+              dates[1].endOf('day').toISOString(),
+            ]);
+          }}
+        />
+        <Select
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          style={{ minWidth: 140 }}
+          placeholder={t('artifactLibrary.filter.allType')}
+          value={ext}
+          options={extOptions}
+          onChange={(v) => onExtChange(v || undefined)}
+        />
+        {hasFilters && onClearFilters && (
+          <Button size="small" onClick={onClearFilters}>
+            {t('common.clearFilters')}
+          </Button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -631,9 +639,12 @@ export default function ArtifactsPage() {
   const [from, setFrom] = useState(initialRange.from);
   const [to, setTo] = useState(initialRange.to);
   const [ext, setExt] = useState(sanitizeArtifactExt(searchParams.get('ext')));
+  // 文件名关键字防抖：输入框即时回显 q，列表查询跟随 debounced 值，
+  // 避免每击键向后端索引表打一发请求（与 TaskListPage/ProjectsPage 同口径）。
+  const debouncedQ = useDebounce(q);
 
   useUrlStateSync(
-    { page, pageSize, applicationId, taskId, q, from, to, ext },
+    { page, pageSize, applicationId, taskId, q: debouncedQ, from, to, ext },
     {
       page: 1,
       pageSize: DEFAULT_PAGE_SIZE,
@@ -663,7 +674,7 @@ export default function ArtifactsPage() {
     pageSize,
     applicationId: applicationId || undefined,
     taskId: taskId || undefined,
-    q: sanitizeArtifactQuery(q),
+    q: sanitizeArtifactQuery(debouncedQ),
     ...sanitizeArtifactDateRange(from, to),
     ext: sanitizeArtifactExt(ext),
   };

@@ -265,8 +265,10 @@ export default function ExecutorListPage() {
   // 给出重试入口。
   const { data: groups, error: groupsError, refetch: refetchGroups, isFetching: groupsFetching } = useExecutorGroups();
   const [installCmd, setInstallCmd] = useState<{ cmd: string } | null>(null);
+  const [cmdLoading, setCmdLoading] = useState(false);
 
   const fetchInstallCmd = async () => {
+    setCmdLoading(true);
     try {
       const res = await client.get<{ cmd: string }>('/executors/install-cmd');
       setInstallCmd(res);
@@ -280,6 +282,8 @@ export default function ExecutorListPage() {
         title: t('execList.installCmdFail.title'),
         content: installCmdFailureContent(err, t),
       });
+    } finally {
+      setCmdLoading(false);
     }
   };
 
@@ -492,7 +496,8 @@ export default function ExecutorListPage() {
       title: t('execList.col.heartbeat'),
       dataIndex: 'lastHeartbeat',
       key: 'lastHeartbeat',
-      width: 120,
+      // 136：离线回退的完整日期时间串（约 114px）+ 图标/间距后不折成两行。
+      width: 136,
       // B-14：心跳列本地排序（无心跳按 0 = 最旧；新/旧快照 null 安全）
       sorter: (a: Executor, b: Executor) =>
         new Date(a.lastHeartbeat || 0).getTime() - new Date(b.lastHeartbeat || 0).getTime(),
@@ -503,7 +508,7 @@ export default function ExecutorListPage() {
           <Tooltip title={formatDateTime(v)}>
             <Space size={4}>
               <ClockCircleOutlined style={{ color: hb.color }} />
-              <Typography.Text style={{ color: hb.color, fontSize: 12 }}>{hb.text}</Typography.Text>
+              <Typography.Text style={{ color: hb.color, fontSize: 12, whiteSpace: 'nowrap' }}>{hb.text}</Typography.Text>
             </Space>
           </Tooltip>
         );
@@ -541,7 +546,7 @@ export default function ExecutorListPage() {
             )}
             {isAdmin && (
               <Tooltip title={t('execList.quickAdd.tip')}>
-                <Button icon={<PlusCircleOutlined />} type="primary" onClick={fetchInstallCmd}>
+                <Button icon={<PlusCircleOutlined />} type="primary" loading={cmdLoading} disabled={cmdLoading} onClick={fetchInstallCmd}>
                   {t('execList.quickAdd')}
                 </Button>
               </Tooltip>
@@ -754,9 +759,8 @@ export default function ExecutorListPage() {
           columns={columns}
           dataSource={filtered}
           loading={loading}
-          // UI 打磨：补齐 scroll.x（固定列合计 940 含弹性列最小宽；此前窄容器下
-          // 名称列被挤碎、分组标签列抢宽）
-          scroll={{ x: 940 }}
+          // UI 打磨：补齐 scroll.x（固定列合计 956 含弹性列最小宽；心跳列 120→136）
+          scroll={{ x: 956 }}
           // UI-07 ③：表格多选（ADMIN 门控在操作条——非 admin 无操作条，
           // 选中集合为空集，多选列对普通用户仅是筛选辅助，不暴露写入口）
           rowSelection={{ selectedRowKeys, onChange: (keys) => setSelectedRowKeys(keys as string[]) }}

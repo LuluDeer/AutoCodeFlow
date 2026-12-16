@@ -432,6 +432,9 @@ def _register_payload() -> dict:
         # [] 而非缺字段——见 `_discover_interpreters` 的字段缺省语义说明。
         'interpreters': get_interpreters_snapshot(),
         'maxConcurrentTasks': settings.max_concurrent_tasks,
+        # 分组名（可选）：空串 = 未分组，整个键缺席——与 node 的
+        # `config.groupName || undefined` 同形；契约见 protocol.json RegisterPayload。
+        **({'groupName': settings.group_name} if settings.group_name else {}),
         'restartedAt': executor_started_at,
         'startupId': executor_startup_id,
         # R3-B/P10（协议 v7）：`deployedApps` / `installedPackages` 在注册载荷

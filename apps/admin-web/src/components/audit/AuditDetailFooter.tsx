@@ -38,8 +38,8 @@ export default function AuditDetailFooter({
 
   return (
     <>
-      {/* UI 打磨：长 detail JSON 限高内滚，避免弹窗被撑出视口 */}
-      <pre style={{ background: token.colorFillQuaternary, padding: 16, borderRadius: 4, fontSize: 13, overflowX: 'auto', maxHeight: 480, overflowY: 'auto' }}>
+      {/* UI 打磨：长 detail JSON 限高内滚；长行优先换行而非撑出横向滚动条 */}
+      <pre style={{ background: token.colorFillQuaternary, padding: 16, borderRadius: 4, fontSize: 13, overflowX: 'auto', maxHeight: 480, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
         {detail ? JSON.stringify(detail, null, 2) : ''}
       </pre>
       {canRetry && (

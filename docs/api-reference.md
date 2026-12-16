@@ -43,6 +43,13 @@
 - [Registry — 包注册中心（私有 PyPI / npm 制品仓库代理）](#registry--包注册中心私有-pypi--npm-制品仓库代理)
 - [Projects — 多租户项目（AUTH-01 第一批）](#projects--多租户项目auth-01-第一批)
   - [项目成员与角色（AUTH-02）](#项目成员与角色auth-02)
+- [BusinessObject / WorkItem — 业务对象与工作项（P2-A，ADMIN-only）](#businessobject--workitem--业务对象与工作项p2-aadmin-only)
+- [Employee Resource Leases — 资源租约与 fencing（P2-B）](#employee-resource-leases--资源租约与-fencingp2-b)
+- [Employee Grade & Org — 级别与组织基础（P3-A）](#employee-grade--org--级别与组织基础p3-a)
+  - [主管裁决工具（P3-B，无新增 REST 端点）](#主管裁决工具p3-b无新增-rest-端点)
+- [Employee Budget Allocations — 预算分配与逐层预留（P3-C）](#employee-budget-allocations--预算分配与逐层预留p3-c)
+- [Employee Quota Layers — 三层配额（Phase 2，ADMIN-only）](#employee-quota-layers--三层配额phase-2admin-only)
+- [Employee Memory — 四域记忆](#employee-memory--四域记忆)
 - [静态资源 — /uploads（应用包下载）](#静态资源--uploads应用包下载)
 - [环境变量（第三/四轮审查新增/收紧项）](#环境变量第三四轮审查新增收紧项)
 - [统一响应格式](#统一响应格式)
@@ -1454,6 +1461,198 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 是**永久性**的（调用方给错了 `executorId`），重试永远不会成功，故**刻意不**归 503
 （报成 503 会让调用方无限重试）。
 
+## Employee Resource Leases — 资源租约与 fencing（P2-B）
+
+同一 `resourceKey` 同时最多一个持有者。租约用于把「同一业务对象的并发写」串行化；
+`fencingToken` 单调递增（跨 release/过期删除也保持单调），**写入侧必须把 token
+带进条件更新**（`WHERE fencing_token = :token`），旧 token 命中 0 行即拒绝。
+
+全部端点 **ADMIN-only**（类级 `JwtAuthGuard` + `@Roles(UserRole.ADMIN)`）。
+
+| 方法   | 路径                                   | 语义                                                                                                                                                                                                                                                               |
+| ------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| POST   | `/employee-resource-leases`            | `{resourceKey, holderRunId, ttlSeconds?, mode?}` → 201 `{id, resourceKey, holderRunId, mode, fencingToken, expiresAt}`；无行/已过期取新 token，同 holder 未过期则续租同 token，他人持有 409 `RESOURCE_LEASE_CONFLICT`（`params.holderRunId` / `params.expiresAt`） |
+| POST   | `/employee-resource-leases/{id}/renew` | `{fencingToken, ttlSeconds?}` → 200；token 不匹配或已过期 409 `RESOURCE_LEASE_FENCED`，行不存在 404 `RESOURCE_LEASE_NOT_FOUND`                                                                                                                                     |
+| DELETE | `/employee-resource-leases/{id}`       | header `x-fencing-token` → 204；token 不匹配 409 `RESOURCE_LEASE_FENCED`；重复释放 204 幂等                                                                                                                                                                        |
+
+`ttlSeconds` 缺省 120，范围 1–86400。`mode` 仅落库（`shared` 在 P2 也按独占行
+处理，P3 再扩展共享计数）。工具层对声明了 `resourceKeys` 的副作用工具自动
+acquire（holder = `session.id`，TTL 120s）/release；冲突时工具不执行、返回结构化
+`RESOURCE_LEASE_CONFLICT`（含当前 holder），会话不崩溃；`employee_chat` 会话内
+另生成一条 `subjectType=resource_lease` 的 strategy ask 请示（幂等），
+`employee_run` 等其它会话保持原失败语义。
+
+## BusinessObject / WorkItem — 业务对象与工作项（P2-A，ADMIN-only）
+
+数字员工 P2-A 后端基础切片：`business_object` 只承载对象身份、归属与 ACL；
+事实快照仍由工作事实看板（`employee_task_board`）按员工存储，不在本表重复。
+两组端点都只对 `role=ADMIN` 开放（P2 不开放业务用户写面）。
+
+| 方法  | 路径                                  | 说明                                                                                                                                                        |
+| ----- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST  | `/business-objects`                   | 创建业务对象；`objectType + externalRef` 已存在 → 409 `BUSINESS_OBJECT_ALREADY_EXISTS`                                                                      |
+| GET   | `/business-objects`                   | 列表：`objectType` / `externalRef` / `ownerUserId` / `page` / `pageSize`（≤100），按 `updatedAt DESC, id DESC`                                              |
+| GET   | `/business-objects/:id`               | 详情；不存在 → 404 `BUSINESS_OBJECT_NOT_FOUND`                                                                                                              |
+| PATCH | `/business-objects/:id`               | 乐观锁更新：body 必带 `expectedVersion`；0 行 → 409 `BUSINESS_OBJECT_VERSION_CONFLICT`（`params.currentVersion`）；成功 `version + 1`                       |
+| POST  | `/employee-work-items`                | 创建工作项；`dedupeKey` 命中同员工已有行 → 200 + `deduped: true`（不新建），否则 201                                                                        |
+| GET   | `/employee-work-items`                | 列表：`employeeId` / `cloneId` / `state` / `businessObjectId` / `page` / `pageSize`                                                                         |
+| GET   | `/employee-work-items/:id`            | 详情；不存在 → 404 `WORK_ITEM_NOT_FOUND`                                                                                                                    |
+| POST  | `/employee-work-items/:id/transition` | body `{to, slaAt?, reason?}`；非法迁移 → 409 `WORK_ITEM_STATE_INVALID`；`blocked/escalated` 缺 `slaAt` → 400 `WORK_ITEM_SLA_REQUIRED`；`to===from` 幂等返回 |
+| POST  | `/employee-work-items/:id/budget-reservation` | body `{allocationId: uuid \| null}`；绑定或清空工作项预算预留（`null` 清空）；allocation 必须存在且 `scope='work_item'`、`scope_id=work_item.id`，否则 400 `WORK_ITEM_BUDGET_RESERVATION_INVALID`；工作项不存在 → 404 `WORK_ITEM_NOT_FOUND`；成功返回 `WorkItemResponseDto` |
+
+**工作项状态机**：`created → assigned | cancelled`；`assigned → running | cancelled`；
+`running → blocked | escalated | done | failed`；`blocked/escalated → running | cancelled`；
+`failed → assigned | cancelled`；`done / cancelled` 终态。`blocked` / `escalated` 的
+`slaAt` 允许过去时间（不阻止入库），响应带 `slaExpired: true`。
+
+创建请求体：`{employeeId, cloneId?, businessObjectId?, objectType?, externalRef?,
+parentWorkItemId?, employeeVersionId?, policyVersion?, source?, acceptanceCriteria?,
+priority?, dedupeKey?, dueAt?, slaAt?}`。`businessObjectId` 缺省时按
+`objectType/externalRef` 取或建对象；两者都缺 → 400 `VALIDATION_FAILED`。
+
+工作项响应（列表 / 详情 / 创建，含 `CreateWorkItemResponseDto`）额外带三个
+只读名称字段，均为 `string | null`，关联行缺失时为 `null`（不返回 UUID 冒充名称）：
+
+| 字段 | 来源 |
+| --- | --- |
+| `businessObjectName` | `business_object.name`，按 `work_item.business_object_id` |
+| `employeeName` | `employee.name`，按 `work_item.employee_id` |
+| `cloneOwnerName` | `employee_clone.owner_user_id → users.username`，按 `work_item.clone_id`；`cloneId` 为空时为 `null` |
+
+三个字段由服务端按返回行的 id 集合批量回填（业务对象、员工、分身属主各一次
+`IN` 查询），查询次数不随返回行数增长；不新增过滤参数，也不改变写面语义。
+
+## Employee Grade & Org — 级别与组织基础（P3-A）
+
+`employee.manager_id`（直接主管，自关联 `employee.id`、`ON DELETE SET NULL`）与
+`employee.grade`（`L1` 执行 / `L2` 主管，缺省 `L1`）是组织事实源；组织树与直接
+下级都是只读视图。两个端点与员工列表同口径：任意已登录 JWT 可读，不做权限裁剪
+（P3-B 再按主管视角收窄）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/employees/org-tree` | 全量组织树：`{ nodes: [{ id, name, title, grade, status, managerId, directReportCount }], roots: string[] }`；`nodes` 按 `grade DESC, name ASC` 稳定排序，`roots` 为无主管员工 id（同序） |
+| GET | `/employees/:id/reports` | 某员工的直接下级列表（`managerId = :id`，`grade DESC, name ASC`）；员工不存在 → 404 `EMPLOYEE_NOT_FOUND`（主管不存在为 `EMPLOYEE_MANAGER_NOT_FOUND`） |
+
+员工创建/更新请求体新增 `managerId?: uuid \| null`（`null` = 清空主管）与
+`grade?: 'L1' \| 'L2'`（缺省 `L1`）；员工响应（创建/更新/详情/列表）同步返回
+`managerId`、`grade`。管理链在服务层 fail-closed：
+
+| 错误码 | HTTP | 触发 |
+| --- | --- | --- |
+| `EMPLOYEE_MANAGER_SELF` | 409 | `managerId === id`（把自己设为主管） |
+| `EMPLOYEE_MANAGER_ARCHIVED` | 409 | 主管已归档 |
+| `EMPLOYEE_MANAGER_NOT_SUPERVISOR` | 409 | 主管不是 `L2` |
+| `EMPLOYEE_MANAGER_CYCLE` | 409 | 设置后会形成管理环 |
+| `EMPLOYEE_ORG_DEPTH_EXCEEDED` | 409 | 管理链深度超过 3 层（含自己） |
+| `EMPLOYEE_GRADE_HAS_REPORTS` | 409 | `L2 → L1` 时仍有直接下级 |
+| `EMPLOYEE_GRADE_INVALID` | 400 | 级别不是 `L1`/`L2` |
+
+`managerId` 指向不存在的员工 → 404 `EMPLOYEE_MANAGER_NOT_FOUND`（`params.managerId`）。
+并发修改主管/级别由事务级 advisory lock + 员工行 `FOR UPDATE` 串行化，避免并发
+校验各自通过后形成环或超深。
+
+### 主管裁决工具（P3-B，无新增 REST 端点）
+
+内部工具 `resolve_subordinate_decision` 仅对 `employee_run` / `employee_chat`
+工具面开放：L2 主管员工可替**直接下属**的 proposed decision 落
+`decided_by='manager'`，审计写 `audit_action.manager_employee_id`；manager
+身份只从服务端会话上下文读取，模型参数不能指定。L2 主管员工的发布版本
+`capability_set` 必须包含 `decision.resolve` 才能调用该工具（生产由管理员注册
+能力）。
+
+## Employee Budget Allocations — 预算分配与逐层预留（P3-C）
+
+`budget_allocation` 是四层预算分配账本：`scope` 封闭为
+`employee` → `clone` → `work_item` → `run`（level 0→3），`parentId` 为空只允许
+`employee`，非空必须恰好高一级。`period` 是 `[periodStart, periodEnd)` 的
+`tstzrange`；`amountRu` 最多 4 位小数（0～1e12），`reserved` / `settled` 是累计数，
+恒有 `reserved + settled <= amount_ru`。全部端点 **ADMIN-only**（类级
+`JwtAuthGuard` + `@Roles(UserRole.ADMIN)`）。
+
+| 方法 | 路径 | 语义 |
+| --- | --- | --- |
+| POST | `/employee-budget-allocations` | body `{scope, scopeId, parentId?, amountRu, periodStart, periodEnd}` → 201 `EmployeeBudgetAllocationDto`；父子层级/金额/周期非法 → 400 `EMPLOYEE_BUDGET_INVALID`；同父所有子女 `amount_ru` 之和（含本次）+ 父自身 `reserved+settled` 超 `parent.amount_ru` → 409 `EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED`（`params.parentId` / `requestedRu` / `availableRu`）；同 `(scope, scopeId, period)` 重复 → 409 `EMPLOYEE_BUDGET_ALREADY_ALLOCATED` |
+| GET | `/employee-budget-allocations` | 列表：`scope?` / `scopeId?` / `active?`（`period @> now()`）/ `page` / `pageSize`（≤100）→ `{data: EmployeeBudgetAllocationDto[], total, page, pageSize}` |
+| GET | `/employee-budget-allocations/:id` | 详情；不存在 → 404 `EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND` |
+| POST | `/employee-budget-allocations/:id/reserve` | body `{amountRu}` → 200 更新后 DTO；沿 `parent_id` 链**每一层** `reserved += amountRu`（先 root→leaf `SELECT ... FOR UPDATE` 锁链）；任一层余额不足 → 409 `EMPLOYEE_BUDGET_EXHAUSTED`（`params.layer` = 该层 scope、`scopeId`、`availableRu`、`requestedRu`），**整个事务回滚** |
+| POST | `/employee-budget-allocations/:id/settle` | body `{amountRu}` → 200；本层 `reserved -= amountRu, settled += amountRu`（`amountRu <= reserved`，否则 409 `EMPLOYEE_BUDGET_INVALID`，`detail: 'settle exceeds reserved'`） |
+| POST | `/employee-budget-allocations/:id/release` | body `{amountRu}` → 200；本层 `reserved -= amountRu`（`amountRu <= reserved`，否则 409 `EMPLOYEE_BUDGET_INVALID`） |
+
+`EmployeeBudgetAllocationDto`：`{id, scope, scopeId, parentId, periodStart,
+periodEnd, amountRu, reserved, settled, availableRu, createdAt, updatedAt}`。
+`reserve` 是逐层扣减：任一层的 `amount_ru - reserved - settled - COALESCE(SUM(children.amount_ru),0) >= amountRu`
+不成立即该层耗尽，错误 `params.layer` 给出最早耗尽层；`settle` / `release`
+只作用本层，**不沿父链返还**（父层在 `reserve` 时已一并扣住，结算的额度仍占
+父层预算）。同 `(scope, scopeId, period)` 唯一与并发创建由事务内
+`pg_advisory_xact_lock(hashtext('budget:' || parentId))`（员工级用
+`budget:employee:` 键）串行化预检。
+
+| 错误码 | HTTP | 触发 |
+| --- | --- | --- |
+| `EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND` | 404 | 分配（或 parentId）不存在 |
+| `EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED` | 409 | 子树不超父校验失败（同父子女之和 + 父自身 reserved/settled 超 `parent.amount_ru`） |
+| `EMPLOYEE_BUDGET_ALREADY_ALLOCATED` | 409 | 同 `(scope, scopeId, period)` 已有分配 |
+| `EMPLOYEE_BUDGET_EXHAUSTED` | 409 | 逐层 reserve 某层余额不足，`params.layer` 指明层 |
+| `EMPLOYEE_BUDGET_INVALID` | 400 | scope/层级/金额/周期非法，或 settle/release 超出 reserved |
+
+## Employee Quota Layers — 三层配额（Phase 2，ADMIN-only）
+
+`employee_quota_layer` 是 user / employee / node 三层配额的配置事实源：
+`scope` 封闭为 `user` / `employee` / `node`，`scope_id` 分别存 `users.id`
+的十进制字符串、`employee.id` uuid、`node.id` uuid。规则复用 v1 三键
+`{dailyRuns?, monthlyRuns?, maxActive?}`（1–10000 / 1–100000 / 1–1000，
+`dailyRuns <= monthlyRuns`）。全部端点 **ADMIN-only**（类级
+`JwtAuthGuard` + `@Roles(UserRole.ADMIN)`，不挂 `@WriteGuard`）。
+
+| 方法 | 路径 | 语义 |
+| --- | --- | --- |
+| GET | `/employee-quota-layers` | 列表：`scope?` / `scopeId?` / `page` / `pageSize`（≤100）→ `{data:[{id,scope,scopeId,rules,createdAt,updatedAt}],total,page,pageSize}`；`rules` 统一返回三键，`null` = 不限 |
+| PUT | `/employee-quota-layers/:scope/:scopeId` | Upsert：body `{dailyRuns?,monthlyRuns?,maxActive?}`；省略 = 保持、`null` = 清除、正整数 = 覆盖，至少一个键；合并后 `dailyRuns<=monthlyRuns`；返回 DTO |
+| DELETE | `/employee-quota-layers/:scope/:scopeId` | 删除该层；不存在 → 404 `EMPLOYEE_QUOTA_LAYER_NOT_FOUND`；成功 204 |
+
+`scopeId` 形状按 scope 校验：user 为十进制正整数，employee/node 为 uuid。
+写入前校验目标对象存在（`users.id` / `employee.id` / `node.id`），不存在
+404 `EMPLOYEE_QUOTA_LAYER_TARGET_NOT_FOUND`；scope、scopeId 或规则值非法
+400 `EMPLOYEE_QUOTA_LAYER_INVALID`。
+
+**startSession 四层叠加**：`POST /employee-desk/:employeeId/sessions` 同时
+读取 user（当前用户）、employee（当前员工）、node（仅携带 `nodeId` 时）与
+grant（`employee_grant.quota`）四层规则；同一条规则取四层中的最小 limit，
+各层独立计量，任一层耗尽即 429 `EMPLOYEE_QUOTA_EXCEEDED`，`params` 含
+`layer`（user/employee/node/grant）、`rule`、`used`、`limit`、`resetsAt`、
+`employeeId`。`dailyRuns` 的 `resetsAt` 为下一个 UTC 00:00，其余为 null。
+可选 `nodeId` 必须是当前用户拥有的 `personal` 节点，否则 403
+`EMPLOYEE_QUOTA_NODE_DENIED`（不存在 / 他人 / shared 同码，不泄露差异）。
+未配置任何配额层时行为与 v1 完全一致（旧 `grant.quota` 仍生效）。
+
+| 错误码 | HTTP | 触发 |
+| --- | --- | --- |
+| `EMPLOYEE_QUOTA_LAYER_NOT_FOUND` | 404 | 配额层行不存在（DELETE） |
+| `EMPLOYEE_QUOTA_LAYER_TARGET_NOT_FOUND` | 404 | scopeId 指向的 user/employee/node 不存在 |
+| `EMPLOYEE_QUOTA_LAYER_INVALID` | 400 | scope/scopeId 形状、规则范围或 `dailyRuns<=monthlyRuns` 非法 |
+| `EMPLOYEE_QUOTA_NODE_DENIED` | 403 | startSession 的 nodeId 不存在 / 非 personal / 不属于当前用户 |
+
+## Employee Memory — 四域记忆
+
+`private` / `team` 两域见下方生成附录对应端点（私人记忆读写、升格审批、团队只读）。
+Phase 2 补齐 `role`（岗位共享只读）与 `task`（线程级 TTL）两域，**零新表**：四域共用
+`memory` 表，隔离谓词全部下推到 SQL WHERE（D-22 读过滤在检索层，不靠模型自觉）。
+
+| 方法 | 路径 | 鉴权 | 语义 |
+| --- | --- | --- | --- |
+| GET | `/employees/{id}/memories/role` | JWT + active grant 或 ADMIN | 岗位共享记忆列表；`q?` + `page/pageSize`；createdAt DESC, id DESC |
+| POST | `/employees/{id}/memories/role` | JWT + ADMIN（`@Roles(ADMIN)`，不挂 `@WriteGuard`） | body `{content:string≤4000, sensitivity:'public'\|'internal'}` → 201；sensitive 400 |
+| GET | `/employees/{id}/memories/task` | JWT（只返回本人线程的 task 记忆） | `threadId?` / `q?` / 分页；`ttl_at` 过期行 SQL 层剔除 |
+| POST | `/employees/{id}/memories/task` | JWT + active grant | body `{threadId:uuid, content≤4000, sensitivity?, ttlSeconds?}` → 201；`ttlSeconds` 1..2592000（默认 604800） |
+
+- `role` 写只允许 `public` / `internal`；`sensitive` 400 `VALIDATION_FAILED`。
+- `task` 写校验 thread 属于该员工且 `user_id` = 当前 JWT 用户、`principal_kind='user'`；
+  失败统一 404 `MEMORY_NOT_FOUND`（不泄露线程归属差异），零落库。
+- 两域复用审计动作 `employee.memory.create`，以 `detail.scope='role'|'task'` 区分，不新增审计动作。
+- 复用错误码：`EMPLOYEE_GRANT_MISSING`（403）/ `MEMORY_NOT_FOUND`（404）/ `VALIDATION_FAILED`（400），无新增码。
+- 响应复用 `MemoryResponseDto` / `MemoryPageDto`；`task` 行可带可空 `ttlAt`。
+
 <!-- API-APPENDIX:START -->
 
 ## 补充端点（由 `openapi.json` 生成，勿手改）
@@ -1461,7 +1660,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 > 本节由 `scripts/gen-api-reference-appendix.mjs` 从 `apps/admin-api/openapi.json` 生成，`scripts/gen-api-reference-appendix.mjs --check` 守卫：**少一个端点或多一个端点都会红**。
 > 上面各节按模块手写（职责 / 约定 / 鉴权），本节只保证**端点集合完整**。
 
-共 406 个操作，覆盖 352 个路径。
+共 477 个操作，覆盖 412 个路径。
 
 | 方法 | 路径 | 摘要 |
 |---|---|---|
@@ -1580,6 +1779,10 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/auth/totp/enable` | 启用 TOTP（可选启用 2FA，第 2 步） |
 | POST | `/auth/totp/setup` | 预登记 TOTP 密钥（可选启用 2FA，第 1 步） |
 | POST | `/auth/totp/verify` | 完成 TOTP 登录（第二因子） |
+| GET | `/business-objects` | 业务对象列表（objectType / externalRef / ownerUserId，分页） |
+| POST | `/business-objects` | 创建业务对象（objectType + externalRef 唯一） |
+| GET | `/business-objects/{id}` | 业务对象详情 |
+| PATCH | `/business-objects/{id}` | 乐观锁更新业务对象（expectedVersion 必填，成功 version+1） |
 | GET | `/capabilities` | 列出全部 capability |
 | POST | `/capabilities` | 新建 capability（ADMIN） |
 | DELETE | `/capabilities/{id}` | 删除 capability（ADMIN） |
@@ -1607,9 +1810,17 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/config/history/{id}/rollback` | 将配置回滚到历史版本 |
 | GET | `/config/history/{key}` | 获取指定配置 key 的历史 |
 | GET | `/config/runtime-version` | 获取权威的 Python 运行时版本契约 |
+| GET | `/employee-budget-allocations` | 预算分配列表（scope / scopeId / active / 分页） |
+| POST | `/employee-budget-allocations` | 创建预算分配（父子层级 / 子树不超父 / 同周期唯一） |
+| GET | `/employee-budget-allocations/{id}` | 预算分配详情 |
+| POST | `/employee-budget-allocations/{id}/release` | 释放：本层未用 reserved 回收 |
+| POST | `/employee-budget-allocations/{id}/reserve` | 逐层预留：沿 parent 链每层 reserved += amountRu |
+| POST | `/employee-budget-allocations/{id}/settle` | 结算：本层 reserved → settled（不超 reserved） |
 | PATCH | `/employee-clones/{id}/autonomy` | 调整分身自主权（只能更紧） |
 | POST | `/employee-clones/{id}/pause` | 暂停分身（停止接新工作） |
 | POST | `/employee-clones/{id}/resume` | 恢复分身 |
+| GET | `/employee-cost-events` | 成本事件列表（scope / scopeId / workItemId / 时间窗 / 分页，只读） |
+| GET | `/employee-cost-events/summary` | 成本事件汇总（总额 / 条数 / 按 scope / 按天，同一过滤条件下 SQL 聚合） |
 | GET | `/employee-decisions` | 待裁决列表（可按员工/分身/状态过滤，分页） |
 | GET | `/employee-decisions/{id}` | 裁决详情（含 options / evidence / SLA） |
 | POST | `/employee-decisions/{id}/override` | 人工覆盖：旧裁决 superseded + 新行 decided_by=human |
@@ -1636,6 +1847,22 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/employee-grant-requests/batch-approve` | 批量批准授权申请（逐条独立事务，可部分成功） |
 | POST | `/employee-grant-requests/batch-reject` | 批量拒绝授权申请（逐条独立事务，可部分成功） |
 | GET | `/employee-grant-requests/summary` | 待审批申请数（员工列表页角标） |
+| GET | `/employee-quota-layers` | 配额层列表（scope / scopeId / 分页） |
+| DELETE | `/employee-quota-layers/{scope}/{scopeId}` | 删除配额层（不存在 404） |
+| PUT | `/employee-quota-layers/{scope}/{scopeId}` | 新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖） |
+| POST | `/employee-resource-leases` | 获取资源租约（同 holder 续租；他人持有 409 RESOURCE_LEASE_CONFLICT） |
+| DELETE | `/employee-resource-leases/{id}` | 释放租约（header x-fencing-token；重复释放 204 幂等） |
+| POST | `/employee-resource-leases/{id}/renew` | 续租（token 不匹配或已过期 409 RESOURCE_LEASE_FENCED） |
+| GET | `/employee-session-archives` | 归档列表（仅本人；ADMIN 可全量，按 employeeId 过滤） |
+| POST | `/employee-session-archives` | 归档一个数字员工会话线程（一个线程只归档一次） |
+| GET | `/employee-session-archives/{id}` | 归档详情（仅 owner / ADMIN，其他 404） |
+| GET | `/employee-work-items` | 工作项列表（employeeId / cloneId / state / businessObjectId） |
+| POST | `/employee-work-items` | 创建工作项（dedupeKey 命中返回既有行：200 + deduped=true；否则 201） |
+| GET | `/employee-work-items/{id}` | 工作项详情 |
+| POST | `/employee-work-items/{id}/budget-reservation` | 设置工作项预算预留（allocationId=null 清空） |
+| POST | `/employee-work-items/{id}/budget-reserve` | 按工作项绑定预留预算：真扣 reserved 并追加一条成本事件 |
+| POST | `/employee-work-items/{id}/budget-settle` | 按工作项绑定结算预算：reserved → settled 并追加一条成本事件 |
+| POST | `/employee-work-items/{id}/transition` | 状态迁移（非法迁移 409；阻塞/升级状态缺 SLA 时间 400；同状态幂等） |
 | GET | `/employees` | 获取员工列表（projectId / status / page / pageSize） |
 | POST | `/employees` | 创建员工 |
 | GET | `/employees/{employeeId}/clones` | 某员工的分身列表（owner / 状态 / 最近活跃） |
@@ -1652,10 +1879,15 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/employees/{id}/memories` | 当前用户在某员工下的私人记忆（可选 q 搜索、page/pageSize） |
 | POST | `/employees/{id}/memories` | 写一条仅当前用户可见的私人记忆 |
 | POST | `/employees/{id}/memories/{memoryId}/promote` | 申请把自己的私人记忆升格为团队记忆 |
+| GET | `/employees/{id}/memories/role` | 岗位共享记忆列表（ADMIN 或 active grant；可选 q 搜索、page/pageSize） |
+| POST | `/employees/{id}/memories/role` | ADMIN 写一条岗位共享记忆（仅 public/internal） |
+| GET | `/employees/{id}/memories/task` | 当前用户本人线程的任务记忆（threadId?/q?，TTL 过期不可见） |
+| POST | `/employees/{id}/memories/task` | 写一条线程级 TTL 任务记忆（仅本人线程） |
 | GET | `/employees/{id}/memories/team` | 团队记忆列表（ADMIN 或该员工 active grant 持有者） |
 | GET | `/employees/{id}/memory-promotions` | ADMIN 查看某员工的升格申请队列 |
 | POST | `/employees/{id}/memory-promotions/{requestId}/approve` | ADMIN 批准升格并生成团队记忆 |
 | POST | `/employees/{id}/memory-promotions/{requestId}/reject` | ADMIN 拒绝升格申请（不生成团队记忆） |
+| GET | `/employees/{id}/reports` | 获取员工的直接下级列表（grade DESC / name ASC） |
 | GET | `/employees/{id}/runs` | 会话列表 |
 | GET | `/employees/{id}/triggers` | 触发器配置列表（默认仅 enabled=true；includeDisabled=true 含停用行） |
 | POST | `/employees/{id}/triggers/{triggerId}/disable` | 停用定时计划（幂等；不修改 nextRunAt/lastRunAt） |
@@ -1668,6 +1900,7 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | GET | `/employees/{id}/versions/{vid}` | 版本详情 |
 | PATCH | `/employees/{id}/versions/{vid}` | 更新草稿版本（仅 draft 可改） |
 | POST | `/employees/{id}/versions/{vid}/publish` | 发布版本 |
+| GET | `/employees/org-tree` | 获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC） |
 | GET | `/event-subscriptions` | 列出出站事件订阅 |
 | POST | `/event-subscriptions` | 创建出站事件订阅（仅 ADMIN） |
 | DELETE | `/event-subscriptions/{id}` | 删除订阅（死信级联删除） |
@@ -1742,6 +1975,8 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | DELETE | `/mutex-groups/{id}` | 删除互斥组（已关联的应用会变为未分组） |
 | PUT | `/mutex-groups/{id}` | 更新互斥组（名称 / maxConcurrentPerDevice） |
 | GET | `/nodes` | 全部节点列表（ADMIN） |
+| DELETE | `/nodes/{id}/executor` | 解绑 personal 节点的执行器（ADMIN；幂等） |
+| POST | `/nodes/{id}/executor` | 把 personal 节点绑定到执行器（ADMIN；同一执行器只允许一个节点） |
 | POST | `/nodes/{id}/heartbeat` | 节点心跳（仅 owner；online/offline 可续命） |
 | POST | `/nodes/{id}/offline` | 节点主动下线（仅 owner；online→offline 幂等，不改归属与心跳时间） |
 | POST | `/nodes/{id}/orphaned` | 标记节点 orphaned（ADMIN；停止派发新任务） |
@@ -1756,6 +1991,41 @@ def verify_webhook(raw_body: bytes, timestamp: str, signature: str, secret: str)
 | POST | `/notification/silences` | 创建通知静默 |
 | DELETE | `/notification/silences/{id}` | 移除通知静默 |
 | POST | `/notification/test` | 向渠道发送测试通知 |
+| GET | `/orchestration-graphs` | 图定义列表（稳定分页 created_at DESC,id DESC） |
+| POST | `/orchestration-graphs` | 创建编排图（dedupeKey 命中则原样返回既有图） |
+| GET | `/orchestration-graphs/{id}` | 图定义 + 节点/边（可视化读模型） |
+| POST | `/orchestration-graphs/{id}/edges` | 向编排图追加一条边（同事务 advisory lock + 环检测） |
+| POST | `/orchestration-graphs/{id}/nodes` | 向编排图追加一个节点 |
+| POST | `/orchestration-graphs/{id}/runs` | 按图启动一次 run（幂等键命中原样返回） |
+| POST | `/orchestration-node-gates/{nodeRunId}/approval` | 人工处置 human_approval 节点（allow ⇒ succeeded / deny ⇒ failed；重复同向处置幂等） |
+| POST | `/orchestration-node-gates/{nodeRunId}/event` | 上报 wait_event 事件（命中登记键 ⇒ succeeded 并落载荷；重复同键事件幂等） |
+| POST | `/orchestration-node-gates/machine/{nodeRunId}/event` | 机器面上报 wait_event 事件（API Key）：命中登记键 ⇒ succeeded 并落载荷；重复同键幂等，跨租户 403，已终态 409 |
+| POST | `/orchestration-node-runs/{id}/checkpoints` | 提交 agent 节点检查点（ADR-049 唯一写入口） |
+| GET | `/orchestration-node-runs/{id}/checkpoints/latest` | 读节点已提交的最大 seq 检查点 |
+| POST | `/orchestration-node-runs/{id}/claim` | 抢占节点（仅 created→queued，冲突 409 ORCH_NODE_NOT_RUNNABLE） |
+| POST | `/orchestration-node-runs/{id}/complete` | 节点终态写入 + node.end span（重复完成幂等） |
+| POST | `/orchestration-node-runs/{id}/recover` | 从检查点恢复（失败 fail-closed 409 ORCH_RECOVERY_FAILED） |
+| POST | `/orchestration-node-runs/{id}/start` | 启动节点（校验租约/预算，落 employee_node+agent_run+node.start span） |
+| GET | `/orchestration-runs` | run 列表（可选 graphId 过滤，稳定分页 created_at DESC,id DESC） |
+| POST | `/orchestration-runs` | 启动 run（兼容别名；graphId 在 body 中） |
+| GET | `/orchestration-runs/{id}` | run 状态 + 全部 node_run |
+| POST | `/orchestration-runs/{id}/node-runs` | 为 run 内的非根节点建实例（幂等，不派生 agent_run/租约/预算） |
+| GET | `/orchestration-runs/{id}/trace` | 按 traceId 查跨 run 的 span（P4-A 只读不写） |
+| POST | `/orchestration-sweeps/budget-reclaim` | 手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖） |
+| POST | `/orchestration-sweeps/dispatch` | 手动扫一轮 queued 节点派发（与 cron 同一实现，参数不可覆盖） |
+| GET | `/orchestration/escalations/pending` | 升级待处置视图：escalated 节点列表与计数（含 sla_at、已升级时长） |
+| POST | `/orchestration/nodes/{nodeRunId}/cancel` | 取消节点与 fork 子树：旧 holder 被 fencing，释放预留 |
+| POST | `/orchestration/nodes/{nodeRunId}/escalation-disposition` | 升级处置：takeover（人接手）/ cancel（强制收口）/ resume（判定安全后恢复） |
+| POST | `/orchestration/nodes/{nodeRunId}/fork` | 四层快照校验 + 预算逐层预留 + 子分支整批创建 |
+| POST | `/orchestration/nodes/{nodeRunId}/pause` | 暂停单个节点：仅该节点置 blocked（run 置 paused），并释放其租约 |
+| POST | `/orchestration/nodes/{nodeRunId}/reassign` | 改派：重算授权收窄；同/更低权限，跨级提权 409 |
+| POST | `/orchestration/nodes/{nodeRunId}/report-result` | 分支结果上报：幂等 join 判定 + merge_decision |
+| POST | `/orchestration/nodes/{nodeRunId}/resume` | 恢复节点：路径 nodeRunId 覆盖 body，仅恢复该节点 |
+| POST | `/orchestration/nodes/{nodeRunId}/retry` | 只重跑失败节点：新 attempt + 新 fencing token |
+| POST | `/orchestration/nodes/{nodeRunId}/takeover` | 人工接管：旧 holder 被 fencing，state=taken_over |
+| POST | `/orchestration/runs/{runId}/cancel` | 取消整个 run：全部在途节点置 cancelled、释放租约与预算切片 |
+| POST | `/orchestration/runs/{runId}/pause` | 暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约 |
+| POST | `/orchestration/runs/{runId}/resume` | 恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued |
 | GET | `/projects` | 列出调用者可访问的项目（q 按名称/描述关键字过滤） |
 | POST | `/projects` | 创建项目（ADMIN） |
 | DELETE | `/projects/{id}` | - |

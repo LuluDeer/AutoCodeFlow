@@ -202,7 +202,7 @@ export default function ExecutionInfoCard({ taskId, data }: {
         {data?.traceId && (
           <Descriptions.Item label={t('execDetail.field.traceId')}>
             <Space size={4}>
-              <Text code style={{ fontSize: 13 }} data-testid="execution-trace-id">
+              <Text code style={{ fontSize: 13, wordBreak: 'break-all' }} data-testid="execution-trace-id">
                 {data.traceId}
               </Text>
               <Button

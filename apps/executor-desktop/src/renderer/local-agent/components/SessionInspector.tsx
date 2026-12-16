@@ -221,7 +221,7 @@ export function FilesContent({
         <div className="wb-file-tree">
           {visibleFiles.map((entry) => (
             <label key={entry.path} className="wb-file-item">
-              <input type="checkbox" checked={selectedPaths.includes(entry.path)} onChange={() => onToggleFile(entry.path)} />
+              <input type="checkbox" aria-label={entry.path} checked={selectedPaths.includes(entry.path)} onChange={() => onToggleFile(entry.path)} />
               <button type="button" className="wb-file-name" title={entry.path} onClick={() => void onPreviewFile(entry.path)}>{entry.path}</button>
               <button
                 type="button"

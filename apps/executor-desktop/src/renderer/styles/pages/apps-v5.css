@@ -87,7 +87,7 @@
   position: sticky;
   top: 0;
   z-index: 3;
-  height: 38px;
+  height: 34px;
   padding: 0 var(--space-3);
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
@@ -115,7 +115,7 @@ html[lang='en'] .appx-cell-current { width: 140px; }
 
 .appx-row { cursor: pointer; }
 .appx-row td {
-  height: 54px;
+  height: 46px;
   padding: 0 var(--space-3);
   border-bottom: 1px solid var(--border);
   vertical-align: middle;

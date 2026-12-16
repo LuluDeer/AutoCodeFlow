@@ -119,6 +119,10 @@ export type UpdateCheckTexts = {
   unsupportedInstall: string;
   /** 主进程回 ok:false 时携带的稳定哨兵字面量。 */
   unsupportedSentinel: string;
+  /** macOS 未签名包降级提示："未签名，不支持自动更新，请手动下载新版本"。 */
+  unsignedDarwin: string;
+  /** 主进程回 ok:false 时携带的未签名哨兵字面量。 */
+  unsignedSentinel: string;
   /** 开发模式专用文案；缺省时用下方常量，页面/i18n 不必同步改。 */
   devUnsupported?: string;
 };
@@ -140,10 +144,11 @@ export const UPDATER_DEV_UNSUPPORTED_TEXT = '开发模式不支持自更新检�
  * 检查更新：**总是**有一句提示（与上面三条不同，这里没有 silent 出口）——
  * 该动作是用户主动点的，静默等于"点了没反应"。
  *
- * 主进程 updater:check 的 ok:false 有两条语义：
+ * 主进程 updater:check 的 ok:false 有三条语义：
  *  - `development:true`：未打包模式，updater 根本没初始化 ⇒ 「开发模式不支持自更新检查」；
+ *  - `error === unsignedSentinel`：macOS 打包态但安装包未签名 ⇒ "未签名，请手动下载"；
  *  - `error === unsupportedSentinel` 且无 development：deb/rpm 等非 AppImage 安装 ⇒ "包管理器升级"。
- * 两者共用 UPDATER_UNSUPPORTED_INSTALL 稳定错误码，靠 development 标记分流；
+ * 三者共用稳定错误码体系，靠哨兵字面量 / development 标记分流；
  * 其它 error 原样透出。任何结果都有一句可见提示，不再谎称"已发起检查"。
  */
 export function planUpdateCheckText(
@@ -152,6 +157,7 @@ export function planUpdateCheckText(
 ): string {
   if (r && r.ok === false) {
     if (r.development === true) return texts.devUnsupported ?? UPDATER_DEV_UNSUPPORTED_TEXT;
+    if (r.error === texts.unsignedSentinel) return texts.unsignedDarwin;
     if (r.error === texts.unsupportedSentinel) return texts.unsupportedInstall;
     return r.error || texts.initiated;
   }

@@ -48,7 +48,10 @@ import axios from "axios";
 // NETOPT-8③: 扇出需要执行器地址拼 URL 与共享凭据（DB-first）。@Optional
 // 注入（既有单测装配未提供时为 null → 扇出整体跳过），类型上仅为消除
 // executor.service → application.entity 与本文件的无环引用。
-import { ExecutorService } from "../executor/executor.service";
+import {
+  ExecutorService,
+  type ExecutorTransport,
+} from "../executor/executor.service";
 // A2-B: 属主校验的运行时证据落点
 import { recordOwnershipAssertion } from "../../common/guards/ownership-assertion.store";
 import * as fs from "fs";
@@ -1476,7 +1479,10 @@ export class ApplicationService implements OnModuleInit {
         executorId: target.executorId,
         address: target.address,
       })
-      .catch(() => ({ mode: "push" as const, executor: null }));
+      .catch((): ExecutorTransport => ({
+        mode: "push" as const,
+        executor: null,
+      }));
     if (transport.mode === "unresolved") {
       // R260：unresolved 按 reason 分流文案——**歧义不是"行不存在"**。
       // 审计 detail.failedTargets[].error、告警、warn 日志都写真原因：同址多行

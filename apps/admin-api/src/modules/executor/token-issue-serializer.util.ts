@@ -38,8 +38,8 @@ export class KeyedSerializer {
     const prev = this.chains.get(key);
     const start = prev
       ? prev.then(
-          () => undefined,
-          () => undefined,
+          (): undefined => undefined,
+          (): undefined => undefined,
         )
       : Promise.resolve();
     const next = start.then(fn);

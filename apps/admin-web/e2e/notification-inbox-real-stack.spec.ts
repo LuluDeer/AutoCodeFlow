@@ -6,6 +6,7 @@
  * Level 4：真 Chromium + 真 admin-api dist + 真 PG/Redis；不启动 LLM/执行器。
  *
  * CI-SKIP：需本机真 PG/Redis + 真 Chromium。手工执行：
+ * review_by: 2027-01-31 — 复查口径：迁移到现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
  *   cd apps/admin-api && npm run build          # dist 需含迁移 227 收件箱 API
  *   # 迁移 227 由 A/lead 在 dev 库应用；本 spec 启动时会断言表存在
  *   set -a; . /tmp/acf-notify-admin.env; set +a  # 临时 ADMIN / 业务用户口令

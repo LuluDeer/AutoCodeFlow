@@ -194,7 +194,7 @@ function TaskScheduleTags({ task, isActive }: { task: Task; isActive: boolean })
             ? t('taskDetail.stat.nextRunSkippedTooltip')
             : t('taskList.nextRun.unknownWindowTooltip')}
         >
-          <Tag color="warning" style={{ fontSize: 11 }}>
+          <Tag color="warning" style={{ fontSize: 12 }}>
             {outcome.kind === 'skipped-by-window'
               ? t('taskDetail.stat.nextRunSkipped', {
                 start: formatWindowEdge(outcome.window.start),
@@ -214,16 +214,16 @@ function TaskScheduleTags({ task, isActive }: { task: Task; isActive: boolean })
               : t('taskDetail.stat.nextRunTooltip')
           }
         >
-          <Tag color="processing" style={{ fontSize: 11 }}>
+          <Tag color="processing" style={{ fontSize: 12 }}>
             {t('taskDetail.stat.nextRun', { time: formatFireTime(outcome.at, task.timezone) })}
           </Tag>
         </Tooltip>
       ) : (
-        <Tag style={{ fontSize: 11 }}>{t('taskDetail.stat.nextRunNone')}</Tag>
+        <Tag style={{ fontSize: 12 }}>{t('taskDetail.stat.nextRunNone')}</Tag>
       )}
       {task.lastTriggerTime && (
         <Tooltip title={formatDateTime(task.lastTriggerTime)}>
-          <Tag style={{ fontSize: 11 }}>
+          <Tag style={{ fontSize: 12 }}>
             {t('taskDetail.stat.lastRun', { time: formatRelativeTime(task.lastTriggerTime, t) })}
           </Tag>
         </Tooltip>
@@ -317,6 +317,9 @@ export default function TaskDetailPage() {
   } = useTaskWebhookSecret(id);
   const [killingId, setKillingId] = useState<string | null>(null);
   const [toggleLoading, setToggleLoading] = useState(false);
+  // 删除（不可逆）在途标记：ref 挡同一 tick 的二次确认，state 驱动按钮 loading/禁用。
+  const [deleting, setDeleting] = useState(false);
+  const deleteBusyRef = useRef(false);
   // CORE-03 收尾：保存为自定义模板 Modal
   const [tplModalOpen, setTplModalOpen] = useState(false);
   const [tplForm] = Form.useForm<{ name: string; description?: string; category?: string }>();
@@ -474,8 +477,12 @@ export default function TaskDetailPage() {
   const handleDelete = async () => {
     // 缓存一致性：删除是任务面写操作，与 TaskListPage 行内删除同口径——跳转前
     // 必须失效任务/执行/统计三面，否则列表缓存 30s staleTime 内仍展示已删任务。
+    if (deleteBusyRef.current) return;
+    deleteBusyRef.current = true;
+    setDeleting(true);
     try { await tasksApi.delete(id!); message.success(t('taskDetail.deleted')); refreshTask(); nav('/tasks'); }
     catch (err: unknown) { showApiError(err, t('taskDetail.deleteFail')); }
+    finally { deleteBusyRef.current = false; setDeleting(false); }
   };
 
   const handleEdit = () => {
@@ -616,7 +623,8 @@ export default function TaskDetailPage() {
                   type="text"
                   icon={<DeleteOutlined />}
                   aria-label={t('taskDetail.delete')} data-testid="task-delete-trigger"
-                  disabled={!isAdmin}
+                  disabled={!isAdmin || deleting}
+                  loading={deleting}
                 />
               </Tooltip>
             </Popconfirm>
@@ -829,7 +837,7 @@ export default function TaskDetailPage() {
                     <Typography.Text strong style={{ fontSize: 13 }}>{t('taskDetail.defaultParams')}</Typography.Text>
                     <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       {Object.entries(task.params).map(([k, v]) => (
-                        <Tag key={k} style={{ fontFamily: 'monospace', fontSize: 12 }}>
+                        <Tag key={k} style={{ fontFamily: 'monospace', fontSize: 12, wordBreak: 'break-all' }}>
                           {k} = {String(v)}
                         </Tag>
                       ))}
@@ -876,7 +884,7 @@ export default function TaskDetailPage() {
                     </Typography.Paragraph>
                     <Typography.Paragraph style={{ marginBottom: 8 }}>
                       <Text type="secondary">{t('taskDetail.webhook.url')}</Text>
-                      <Typography.Text code copyable style={{ fontSize: 13 }}>
+                      <Typography.Text code copyable style={{ fontSize: 13, wordBreak: 'break-all' }}>
                         {webhookStatus.url}
                       </Typography.Text>
                     </Typography.Paragraph>
@@ -983,6 +991,7 @@ export default function TaskDetailPage() {
                 killingId={killingId}
                 onOpenDetail={(execId) => nav(`/tasks/${id}/executions/${execId}`)}
                 nameOf={nameOf}
+                isAdmin={isAdmin}
               />
             ),
           },
@@ -1004,7 +1013,7 @@ export default function TaskDetailPage() {
           <>
             <Typography.Paragraph style={{ marginBottom: 8 }}>
               <Text type="secondary">{t('taskDetail.webhook.url')}</Text>
-              <Typography.Text code copyable style={{ fontSize: 13 }}>
+              <Typography.Text code copyable style={{ fontSize: 13, wordBreak: 'break-all' }}>
                 {issuedSecret.url}
               </Typography.Text>
             </Typography.Paragraph>

@@ -993,7 +993,7 @@ export class AppDeploymentService implements OnModuleDestroy, OnModuleInit {
     return {
       ...result,
       rolledBackTo: target.deployedVersion,
-      versionId: null,
+      versionId: null as string | null,
       // R16: explicit marker — legacy rollback cannot restore packageUrl.
       packageUrlRestored: false,
       updatedApp,

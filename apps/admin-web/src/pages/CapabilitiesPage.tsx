@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormInstance } from 'antd';
 import {
   Alert,
@@ -377,6 +377,12 @@ function CapabilityResolveCard({
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
 
+  // 切换能力后清掉上一份结论：旧 resolve 结果不能挂在新选择上，避免把 A 的决策误读成 B 的。
+  useEffect(() => {
+    setResolveResult(null);
+    setResolveError(null);
+  }, [resolveKey]);
+
   const keyOptions = capabilities.map((cap) => ({
     value: cap.key,
     label: `${cap.key} · ${cap.label}`,
@@ -523,6 +529,12 @@ function CapabilityDumpCard({
   const [dumpResult, setDumpResult] = useState<CapabilityDump | null>(null);
   const [dumpError, setDumpError] = useState<string | null>(null);
   const [dumping, setDumping] = useState(false);
+
+  // 同 resolve：切换能力后清掉上一份 dump 结论，避免旧审计表挂在新选择上。
+  useEffect(() => {
+    setDumpResult(null);
+    setDumpError(null);
+  }, [dumpKey]);
 
   const keyOptions = capabilities.map((cap) => ({
     value: cap.key,
@@ -695,6 +707,10 @@ export default function CapabilitiesPage() {
 
   const [editing, setEditing] = useState<Capability | 'new' | null>(null);
   const [saving, setSaving] = useState(false);
+  // 新建/编辑与移交各持一把在途同步锁：state/按钮 loading 挡不住同一拍内的第二次点击，
+  // 与仓内 FORM-IDEM / R9 口径一致，连点只发一发请求。
+  const savingRef = useRef(false);
+  const transferBusyRef = useRef(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [transferTarget, setTransferTarget] = useState<Capability | null>(null);
   const [transferOwner, setTransferOwner] = useState('');
@@ -713,7 +729,9 @@ export default function CapabilitiesPage() {
   }
 
   async function submitTransfer() {
+    if (transferBusyRef.current) return;
     if (!transferTarget || !transferOwner.trim() || !transferBacker.trim()) return;
+    transferBusyRef.current = true;
     setBusyId(transferTarget.id);
     try {
       await capabilitiesApi.transfer(transferTarget.id, {
@@ -726,6 +744,7 @@ export default function CapabilitiesPage() {
     } catch (err) {
       showApiError(err, t('capabilities.transfer.failed'));
     } finally {
+      transferBusyRef.current = false;
       setBusyId(null);
     }
   }
@@ -765,6 +784,7 @@ export default function CapabilitiesPage() {
   }
 
   async function submitForm(values: CapabilityFormValues) {
+    if (savingRef.current) return;
     // 前端先挡住后端必拒的组合，避免一次注定 400 的写请求。
     if (values.scopeMode === 'managed' && values.guidance === 'L3') {
       message.error(t('capabilities.form.managedError'));
@@ -793,6 +813,7 @@ export default function CapabilitiesPage() {
       source,
       manifest,
     };
+    savingRef.current = true;
     setSaving(true);
     try {
       if (editing !== null && editing !== 'new') {
@@ -809,6 +830,7 @@ export default function CapabilitiesPage() {
     } catch (err) {
       showApiError(err, t('capabilities.save.failed'));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -886,7 +908,8 @@ export default function CapabilitiesPage() {
         okButtonProps={{ disabled: !transferOwner.trim() || !transferBacker.trim() }}
         confirmLoading={busyId === transferTarget?.id}
         onCancel={closeTransfer}
-        onOk={() => void submitTransfer()}
+        // onOk 返回 Promise：antd 在等待期间给确认键转圈并禁用，避免连点发出两次移交。
+        onOk={() => submitTransfer()}
         data-testid="capability-transfer-modal"
       >
         <Form layout="vertical">

@@ -278,7 +278,7 @@ select.input {
 }
 .confirm-bar-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .confirm-bar-text strong { color: var(--text); font-size: 13px; }
-.confirm-bar-text span { color: var(--text2); font-size: 11.5px; line-height: 1.55; }
+.confirm-bar-text span { color: var(--text2); font-size: var(--fs-sm); line-height: 1.55; }
 .confirm-bar-actions { display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
 /* impact 变体：嵌在配置页 footer 上方，通栏无圆角（与保存栏贴合） */
 .confirm-bar-impact {
@@ -705,7 +705,7 @@ select.input {
 /* 横幅底色带色（available/ready 绿底、error 红底），--text3 在两种色底上
    只有 4.31 / 4.22:1；副标题是操作提示（「点击重启并安装…」），降到 --text2
    （7.2 / 7.1:1）。 */
-.update-banner-text span { font-size: 11.5px; color: var(--text2); }
+.update-banner-text span { font-size: var(--fs-sm); color: var(--text2); }
 .update-banner-actions { display: flex; gap: var(--space-sm); flex: none; }
 
 .update-banner-available,
@@ -734,7 +734,7 @@ select.input {
 .update-notes { margin-top: 4px; }
 .update-notes summary {
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   /* 绿底上 --accent(#15803d) 只有 4.18:1，链接也必须达 4.5；压暗一档到 5.96:1 */
   color: var(--accent-hover);
   list-style: none;
@@ -766,7 +766,7 @@ select.input {
   border-radius: var(--radius-sm);
   background: var(--surface-1);
   font-family: var(--font-body);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text2);
   white-space: pre-wrap;
@@ -798,7 +798,7 @@ select.input {
   background: var(--bg);
   color: var(--text);
 }
-.error-boundary-title { font-size: 17px; font-weight: 700; color: var(--red-text); }
+.error-boundary-title { font-size: var(--fs-xl); font-weight: 700; color: var(--red-text); }
 .error-boundary-summary {
   padding: 9px 13px;
   border: 1px solid var(--red-border);

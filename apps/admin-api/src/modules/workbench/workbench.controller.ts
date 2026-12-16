@@ -175,18 +175,20 @@ function isWorkbenchSelfDecision(input: {
 }
 
 /** 极简框架替身可能没有 @Optional / @Inject；缺席时降级 no-op，手动 new 不受影响。 */
+const noopDecorator: (...args: any[]) => () => undefined = () => () =>
+  undefined;
 const Optional: (...args: any[]) => any =
-  typeof NestOptional === "function" ? NestOptional : () => () => undefined;
+  typeof NestOptional === "function" ? NestOptional : noopDecorator;
 const Inject: (...args: any[]) => any =
-  typeof NestInject === "function" ? NestInject : () => () => undefined;
+  typeof NestInject === "function" ? NestInject : noopDecorator;
 /** 同上：极简框架替身可能没有 @Get；缺席时降级 no-op（仅影响元数据，不影响手动调用）。 */
 const Get: (...args: any[]) => any =
-  typeof NestGet === "function" ? NestGet : () => () => undefined;
+  typeof NestGet === "function" ? NestGet : noopDecorator;
 const Param: (...args: any[]) => any =
-  typeof NestParam === "function" ? NestParam : () => () => undefined;
+  typeof NestParam === "function" ? NestParam : noopDecorator;
 /** 同 Get/Param：极简框架替身缺席 @Query 时降级 no-op，只影响元数据。 */
 const Query: (...args: any[]) => any =
-  typeof NestQuery === "function" ? NestQuery : () => () => undefined;
+  typeof NestQuery === "function" ? NestQuery : noopDecorator;
 
 /** 与 sop.controller.ts:100 auditUserId 同口径：非有限数一律 null。 */
 function auditUserId(user?: { id: number | string }): number | null {

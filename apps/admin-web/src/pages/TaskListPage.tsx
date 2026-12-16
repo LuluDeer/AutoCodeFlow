@@ -69,6 +69,8 @@ import TaskMobileCard from './task-list/mobileCards';
 import PageHeader from '../components/PageHeader';
 // VISUAL（列表页 V5）：本片三页私有细节词汇（只消费 --cx-* / --acf-* 令牌）
 import '../styles/list-pages-v5.css';
+// Round4-B 三页页面级精修（表格密度 / 工具条分组 / 移动卡片节奏）
+import './task-list/list-slice.css';
 // UI-08：首屏数据未达时以 Skeleton 替代表格 Spin（ApplicationListPage 同款）
 // P0-2（UI 优化 2026-12）：使用新的加载态组件
 import { LoadingTable, LoadingList } from '../components/LoadingState';
@@ -124,6 +126,8 @@ function normalizeEnumParam(raw: unknown, allowed: readonly string[]): string | 
 
 const TRIGGER_LABEL = (t: (k: string) => string): Record<string, string> => ({
   manual: t('taskList.trigger.manual'), cron: t('taskList.trigger.cron'), fixed_rate: t('taskList.trigger.fixed_rate'), dependency: t('taskList.trigger.dependency'),
+  // api 与触发筛选 Select 同口径；使用登录壳层共享词条，避免任务路由额外 gate 模板单元。
+  api: t('taskList.trigger.api'),
 });
 
 const TRIGGER_COLOR: Record<string, string> = {
@@ -215,6 +219,10 @@ export default function TaskListPage() {
   const [triggerTarget, setTriggerTarget] = useState<{ id: string; name: string; defaultParams?: Record<string, unknown> } | null>(null);
   const [triggerParams, setTriggerParams] = useState<Record<string, unknown>>({});
   const [triggering, setTriggering] = useState(false);
+  // FORM-IDEM：同步 ref 锁前移到入口——React state 批处理挡不住同一帧连点，
+  // 只靠 `triggering` state 判定时，校验在途窗口双击会各发一次触发请求（与
+  // TemplateUseDialog / TemplateEditModal 的 submitLockRef 同纪律）。
+  const triggeringRef = useRef(false);
   const [consumeNextFirePoint, setConsumeNextFirePoint] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   // P1-5：任务定义导入弹窗（上传 JSON / 粘贴定义 → 客户端校验 + 冲突预览 → 结果呈现）。
@@ -539,7 +547,8 @@ export default function TaskListPage() {
   };
 
   const handleTriggerConfirm = async () => {
-    if (!triggerTarget) return;
+    if (!triggerTarget || triggeringRef.current) return;
+    triggeringRef.current = true;
     setTriggering(true);
     try {
       const params = Object.fromEntries(
@@ -553,6 +562,7 @@ export default function TaskListPage() {
     } catch (err: unknown) {
       showApiError(err, t('taskList.triggerFail'));
     } finally {
+      triggeringRef.current = false;
       setTriggering(false);
     }
   };
@@ -838,6 +848,9 @@ export default function TaskListPage() {
                 { value: 'manual', label: t('taskList.trigger.manual') },
                 { value: 'cron', label: t('taskList.trigger.cron') },
                 { value: 'fixed_rate', label: t('taskList.trigger.fixed_rate') },
+                // 后端 TaskTriggerType 含 api（与 URL 白名单 TASK_TRIGGER_PARAM_VALUES 同口径）；
+                // 使用 shared 单元的短标签，避免任务路由跨单元引用模板词条。
+                { value: 'api', label: t('taskList.trigger.api') },
               ]}
             />
             {/* §2.1：**keyset 模式下禁用**。后端 assertCursorCompatibleWithQuery 明确
@@ -878,10 +891,11 @@ export default function TaskListPage() {
               onApply={applyTaskView}
               onClearActive={() => taskViews.activate(null)}
             />
+            {/* §2.1：稳定翻页开关与保存视图同组，避免在第二行孤立换行。 */}
+            <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} />
           </div>
 
-          {/* 第 2 行常驻：稳定翻页开关本页任何时刻都可用（它是筛选口径的一部分，
-              不能因为「还没筛过」就消失）；口径说明与计数有内容时才出现。 */}
+          {/* 第 2 行：仅承载口径说明 / 计数等上下文提示（有内容才出现）。 */}
           <div className="cx-toolbar-row">
             {hasFilters && !error && (
               <span className="cx-toolbar-note">{t('taskList.count', { count: total })}</span>
@@ -897,9 +911,6 @@ export default function TaskListPage() {
                 {t('taskList.stablePaging.lastStatusDisabled')}
               </span>
             ))}
-            {/* §2.1：稳定翻页开关（默认关闭）。 */}
-            <span className="cx-toolbar-spacer" />
-            <StablePagingSwitch checked={stablePaging} onChange={toggleStablePaging} label={t('taskList.stablePaging')} hint={t('taskList.stablePaging.hint')} ariaLabel={t('taskList.stablePaging.aria')} />
           </div>
         </div>
 

@@ -45,12 +45,21 @@ export default function TaskDependencyGraph({ taskId }: { taskId: string }) {
   // DAG 根节点触发与页头「立即触发」同属写面，仅管理员可用。
   const isAdmin = isAdminUser(useAuthStore((s) => s.user));
   // P2-3：节点状态复用共享词表（taskList.status.*），不再渲染裸枚举。
+  // 实时执行状态（最近一次执行）复用执行记录词表（taskDetail.status.* / execs.status.*）；
+  // 未命中的状态由 statusLabel 回退原值兜底。
   const STATUS_LABEL: Record<string, string> = {
     active: t('taskList.status.active'),
     paused: t('taskList.status.paused'),
     inactive: t('taskList.status.inactive'),
     failed: t('taskList.status.failed'),
     deleted: t('depGraph.status.deleted'),
+    pending: t('taskDetail.status.pending'),
+    running: t('taskDetail.status.running'),
+    success: t('taskDetail.status.success'),
+    waiting: t('execs.status.waiting'),
+    timeout: t('taskDetail.status.timeout'),
+    killed: t('taskDetail.status.killed'),
+    cancelled: t('taskDetail.status.cancelled'),
   };
   const nav = useNavigate();
   const [triggering, setTriggering] = useState(false);

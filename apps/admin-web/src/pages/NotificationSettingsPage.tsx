@@ -19,6 +19,7 @@ import StateError from '../components/StateError';
 import { Link, useSearchParams } from 'react-router-dom';
 import '../styles/console-lists-v5.css';
 import '../styles/system-pages-v5.css';
+import './notification-settings.css';
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -394,7 +395,7 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
     mutationFn: async (payload: CreateSilencePayload) => {
       await silencesApi.create(payload);
     },
-    onSuccess: () => { message.success(t('notif.silence.created')); form.resetFields(); refresh(); },
+    onSuccess: () => { message.success(t('notif.silence.created')); form.resetFields(); setMobilePage(1); refresh(); },
     onError: (err: unknown) => { showApiError(err, t('notif.silence.createFail')); },
   });
   const createRule = (payload: CreateSilencePayload) => createRuleMut.mutate(payload);
@@ -404,7 +405,7 @@ function SilenceRulesPanel({ active }: { active: boolean }) {
     mutationFn: async (id: string) => {
       await silencesApi.remove(id);
     },
-    onSuccess: () => { message.success(t('notif.silence.deleted')); refresh(); },
+    onSuccess: () => { message.success(t('notif.silence.deleted')); setMobilePage(1); refresh(); },
     onError: (err: unknown) => { showApiError(err, t('notif.silence.deleteFail')); },
   });
   const removeRule = (id: string) => removeRuleMut.mutate(id);
@@ -723,7 +724,7 @@ export default function NotificationSettingsPage() {
     ),
     children: (
       <div>
-        <Space style={{ marginBottom: 16 }}>
+        <Space className="notif-enable-row" style={{ marginBottom: 16 }}>
           <Text>{t('notif.channel.enablePrompt')}</Text>
           <Switch
             checked={c.enabled}
@@ -753,6 +754,7 @@ export default function NotificationSettingsPage() {
           </>
         ) : (
           <div
+            className="notif-disabled-box"
             style={{
               padding: '10px 14px',
               borderRadius: 6,
@@ -786,7 +788,7 @@ export default function NotificationSettingsPage() {
   ];
 
   return (
-    <div className="cx-page cx-list-page sys-page">
+    <div className="cx-page cx-list-page sys-page notif-page">
       {/* UI-03/UI-08：页头标准化，将顶部 alarmNotice（含 /tasks 跳转）收敛进 description 降噪三层 Alert 堆叠 */}
       <PageHeader
         title={t('notif.title')}
@@ -875,7 +877,7 @@ export default function NotificationSettingsPage() {
             <TextArea rows={3} placeholder={t('notif.test.contentPlaceholder')} />
           </Form.Item>
           <Form.Item>
-            <Space orientation="vertical" style={{ width: '100%' }}>
+            <Space orientation="vertical" className="notif-action-row" style={{ width: '100%' }}>
               <Button type="primary" htmlType="submit" loading={sending}>{t('notif.test.send')}</Button>
               {globalTestResult && (
                 <Alert

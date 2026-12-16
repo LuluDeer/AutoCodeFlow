@@ -1902,6 +1902,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/business-objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 业务对象列表（objectType / externalRef / ownerUserId，分页） */
+        get: operations["BusinessObjectController_list"];
+        put?: never;
+        /** 创建业务对象（objectType + externalRef 唯一） */
+        post: operations["BusinessObjectController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/business-objects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 业务对象详情 */
+        get: operations["BusinessObjectController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 乐观锁更新业务对象（expectedVersion 必填，成功 version+1） */
+        patch: operations["BusinessObjectController_update"];
+        trace?: never;
+    };
     "/capabilities": {
         parameters: {
             query?: never;
@@ -2252,6 +2288,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-budget-allocations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 预算分配列表（scope / scopeId / active / 分页） */
+        get: operations["EmployeeBudgetController_list"];
+        put?: never;
+        /** 创建预算分配（父子层级 / 子树不超父 / 同周期唯一） */
+        post: operations["EmployeeBudgetController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-budget-allocations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 预算分配详情 */
+        get: operations["EmployeeBudgetController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-budget-allocations/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 释放：本层未用 reserved 回收 */
+        post: operations["EmployeeBudgetController_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-budget-allocations/{id}/reserve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 逐层预留：沿 parent 链每层 reserved += amountRu */
+        post: operations["EmployeeBudgetController_reserve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-budget-allocations/{id}/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 结算：本层 reserved → settled（不超 reserved） */
+        post: operations["EmployeeBudgetController_settle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employee-clones/{id}/autonomy": {
         parameters: {
             query?: never;
@@ -2297,6 +2419,40 @@ export interface paths {
         put?: never;
         /** 恢复分身 */
         post: operations["EmployeeCloneController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-cost-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 成本事件列表（scope / scopeId / workItemId / 时间窗 / 分页，只读） */
+        get: operations["EmployeeCostEventController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-cost-events/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 成本事件汇总（总额 / 条数 / 按 scope / 按天，同一过滤条件下 SQL 聚合） */
+        get: operations["EmployeeCostEventController_summary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2697,6 +2853,230 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employee-quota-layers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 配额层列表（scope / scopeId / 分页） */
+        get: operations["EmployeeQuotaLayerController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-quota-layers/{scope}/{scopeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 新建或更新配额层（省略保持 / 空值清除 / 正整数覆盖） */
+        put: operations["EmployeeQuotaLayerController_upsert"];
+        post?: never;
+        /** 删除配额层（不存在 404） */
+        delete: operations["EmployeeQuotaLayerController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-resource-leases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 获取资源租约（同 holder 续租；他人持有 409 RESOURCE_LEASE_CONFLICT） */
+        post: operations["EmployeeLeaseController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-resource-leases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 释放租约（header x-fencing-token；重复释放 204 幂等） */
+        delete: operations["EmployeeLeaseController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-resource-leases/{id}/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 续租（token 不匹配或已过期 409 RESOURCE_LEASE_FENCED） */
+        post: operations["EmployeeLeaseController_renew"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-session-archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 归档列表（仅本人；ADMIN 可全量，按 employeeId 过滤） */
+        get: operations["SessionArchiveController_list"];
+        put?: never;
+        /** 归档一个数字员工会话线程（一个线程只归档一次） */
+        post: operations["SessionArchiveController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-session-archives/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 归档详情（仅 owner / ADMIN，其他 404） */
+        get: operations["SessionArchiveController_findOne"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 工作项列表（employeeId / cloneId / state / businessObjectId） */
+        get: operations["WorkItemController_list"];
+        put?: never;
+        /** 创建工作项（dedupeKey 命中返回既有行：200 + deduped=true；否则 201） */
+        post: operations["WorkItemController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 工作项详情 */
+        get: operations["WorkItemController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items/{id}/budget-reservation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设置工作项预算预留（allocationId=null 清空） */
+        post: operations["WorkItemController_setBudgetReservation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items/{id}/budget-reserve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按工作项绑定预留预算：真扣 reserved 并追加一条成本事件 */
+        post: operations["WorkItemBudgetAutomationController_reserve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items/{id}/budget-settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按工作项绑定结算预算：reserved → settled 并追加一条成本事件 */
+        post: operations["WorkItemBudgetAutomationController_settle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employee-work-items/{id}/transition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 状态迁移（非法迁移 409；阻塞/升级状态缺 SLA 时间 400；同状态幂等） */
+        post: operations["WorkItemController_transition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees": {
         parameters: {
             query?: never;
@@ -2709,6 +3089,23 @@ export interface paths {
         put?: never;
         /** 创建员工 */
         post: operations["EmployeeController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/org-tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取全量组织树（只读；扁平节点 + 根节点，grade DESC / name ASC） */
+        get: operations["EmployeeController_getOrgTree"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2872,6 +3269,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/employees/{id}/memories/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 岗位共享记忆列表（ADMIN 或 active grant；可选 q 搜索、page/pageSize） */
+        get: operations["MemoryController_listRole"];
+        put?: never;
+        /** ADMIN 写一条岗位共享记忆（仅 public/internal） */
+        post: operations["MemoryController_createRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/memories/task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前用户本人线程的任务记忆（threadId?/q?，TTL 过期不可见） */
+        get: operations["MemoryController_listTask"];
+        put?: never;
+        /** 写一条线程级 TTL 任务记忆（仅本人线程） */
+        post: operations["MemoryController_createTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/employees/{id}/memories/team": {
         parameters: {
             query?: never;
@@ -2951,6 +3384,23 @@ export interface paths {
         put?: never;
         /** ADMIN 拒绝升格申请（不生成团队记忆） */
         post: operations["MemoryPromotionController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/employees/{id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取员工的直接下级列表（grade DESC / name ASC） */
+        get: operations["EmployeeController_listReports"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4397,6 +4847,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{id}/executor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 把 personal 节点绑定到执行器（ADMIN；同一执行器只允许一个节点） */
+        post: operations["NodeController_bindExecutor"];
+        /** 解绑 personal 节点的执行器（ADMIN；幂等） */
+        delete: operations["NodeController_unbindExecutor"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{id}/heartbeat": {
         parameters: {
             query?: never;
@@ -4579,6 +5047,569 @@ export interface paths {
         put?: never;
         /** 向渠道发送测试通知 */
         post: operations["NotificationConfigController_sendTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-graphs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 图定义列表（稳定分页 created_at DESC,id DESC） */
+        get: operations["OrchestrationGraphController_listGraphs"];
+        put?: never;
+        /** 创建编排图（dedupeKey 命中则原样返回既有图） */
+        post: operations["OrchestrationGraphController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-graphs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 图定义 + 节点/边（可视化读模型） */
+        get: operations["OrchestrationGraphController_getGraph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-graphs/{id}/edges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 向编排图追加一条边（同事务 advisory lock + 环检测） */
+        post: operations["OrchestrationGraphController_addEdge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-graphs/{id}/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 向编排图追加一个节点 */
+        post: operations["OrchestrationGraphController_addNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-graphs/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按图启动一次 run（幂等键命中原样返回） */
+        post: operations["OrchestrationGraphController_startRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-gates/machine/{nodeRunId}/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 机器面上报 wait_event 事件（API Key）：命中登记键 ⇒ succeeded 并落载荷；重复同键幂等，跨租户 403，已终态 409 */
+        post: operations["OrchestrationNodeGateMachineController_deliver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-gates/{nodeRunId}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工处置 human_approval 节点（allow ⇒ succeeded / deny ⇒ failed；重复同向处置幂等） */
+        post: operations["OrchestrationNodeGateController_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-gates/{nodeRunId}/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 上报 wait_event 事件（命中登记键 ⇒ succeeded 并落载荷；重复同键事件幂等） */
+        post: operations["OrchestrationNodeGateController_deliver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/checkpoints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 提交 agent 节点检查点（ADR-049 唯一写入口） */
+        post: operations["CheckpointController_commit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/checkpoints/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读节点已提交的最大 seq 检查点 */
+        get: operations["CheckpointController_findLatest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 抢占节点（仅 created→queued，冲突 409 ORCH_NODE_NOT_RUNNABLE） */
+        post: operations["OrchestrationNodeRunController_claim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 节点终态写入 + node.end span（重复完成幂等） */
+        post: operations["OrchestrationNodeRunController_complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从检查点恢复（失败 fail-closed 409 ORCH_RECOVERY_FAILED） */
+        post: operations["OrchestrationNodeRunController_recover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-node-runs/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启动节点（校验租约/预算，落 employee_node+agent_run+node.start span） */
+        post: operations["OrchestrationNodeRunController_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** run 列表（可选 graphId 过滤，稳定分页 created_at DESC,id DESC） */
+        get: operations["OrchestrationRunController_listRuns"];
+        put?: never;
+        /** 启动 run（兼容别名；graphId 在 body 中） */
+        post: operations["OrchestrationRunController_startRunAlias"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** run 状态 + 全部 node_run */
+        get: operations["OrchestrationRunController_getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-runs/{id}/node-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 为 run 内的非根节点建实例（幂等，不派生 agent_run/租约/预算） */
+        post: operations["OrchestrationRunController_createNodeRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-runs/{id}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 traceId 查跨 run 的 span（P4-A 只读不写） */
+        get: operations["OrchestrationRunController_getTrace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-sweeps/budget-reclaim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动扫一轮孤儿预算预留/租约回收（与 cron 同一实现，参数不可覆盖） */
+        post: operations["OrchestrationSweepController_runBudgetReclaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration-sweeps/dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动扫一轮 queued 节点派发（与 cron 同一实现，参数不可覆盖） */
+        post: operations["OrchestrationDispatchController_runDispatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/escalations/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 升级待处置视图：escalated 节点列表与计数（含 sla_at、已升级时长） */
+        get: operations["OrchestrationInterventionController_listPendingEscalations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消节点与 fork 子树：旧 holder 被 fencing，释放预留 */
+        post: operations["OrchestrationInterventionController_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/escalation-disposition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 升级处置：takeover（人接手）/ cancel（强制收口）/ resume（判定安全后恢复） */
+        post: operations["OrchestrationInterventionController_disposeEscalation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 四层快照校验 + 预算逐层预留 + 子分支整批创建 */
+        post: operations["OrchestrationJoinController_fork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停单个节点：仅该节点置 blocked（run 置 paused），并释放其租约 */
+        post: operations["OrchestrationInterventionController_pauseNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 改派：重算授权收窄；同/更低权限，跨级提权 409 */
+        post: operations["OrchestrationInterventionController_reassign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/report-result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 分支结果上报：幂等 join 判定 + merge_decision */
+        post: operations["OrchestrationJoinController_reportResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复节点：路径 nodeRunId 覆盖 body，仅恢复该节点 */
+        post: operations["OrchestrationInterventionController_resumeNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 只重跑失败节点：新 attempt + 新 fencing token */
+        post: operations["OrchestrationInterventionController_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/nodes/{nodeRunId}/takeover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工接管：旧 holder 被 fencing，state=taken_over */
+        post: operations["OrchestrationInterventionController_takeover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/runs/{runId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消整个 run：全部在途节点置 cancelled、释放租约与预算切片 */
+        post: operations["OrchestrationInterventionController_cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/runs/{runId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停运行：该 run 下全部在途节点置 blocked，停派发并释放租约 */
+        post: operations["OrchestrationInterventionController_pauseRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orchestration/runs/{runId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复运行：仅 paused 可恢复，全部 blocked 节点重取租约与预算后回 queued */
+        post: operations["OrchestrationInterventionController_resumeRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8144,6 +9175,38 @@ export interface components {
              */
             taskIds: string[];
         };
+        BindNodeExecutorDto: {
+            /**
+             * Format: uuid
+             * @description 要绑定的执行器 id
+             */
+            executorId: string;
+        };
+        BusinessObjectListDto: {
+            data: components["schemas"]["BusinessObjectResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        BusinessObjectResponseDto: {
+            /** @description ACL 形状：{users?: number[], roles?: string[]} */
+            aclScope: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            externalRef: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            objectType: "customer" | "order" | "ticket" | "project" | "custom" | "internal";
+            ownerUserId?: number | null;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description 乐观锁版本号（新建=1，每次更新 +1） */
+            version: number;
+        };
         CallbackItemDto: {
             /** @description FEAT-05：执行产物清单（best-effort，最多 20 条）。文件字节通过产物上传端点单独上传；清单在终态回调时持久化到 task_executions.artifacts。 */
             artifacts?: components["schemas"]["ArtifactManifestItemDto"][];
@@ -8416,6 +9479,37 @@ export interface components {
                 permissionPolicy: string;
             };
         };
+        CommitCheckpointDto: {
+            /** @description 尝试序号（>=1） */
+            attempt: number;
+            /** @description 本检查点冻结的预算预留（RU，最多 4 位小数） */
+            budgetReservedRu?: number;
+            /** @description 恢复游标（JSON 对象，不接收数组/标量） */
+            cursor: Record<string, never>;
+            /** @description agent_events 事件游标 */
+            eventSeq?: number;
+            /** @description 租约 fencing token（正整数十进制字符串） */
+            fencingToken?: string;
+            /**
+             * @description 检查点时机（ADR-049 五类闭集）
+             * @enum {string}
+             */
+            kind: "before_tool" | "after_tool" | "await_approval" | "node_done" | "node_failed";
+            /**
+             * Format: uuid
+             * @description 节点实例 ID；HTTP 面由路径 :id 注入，可省略
+             */
+            nodeRunId?: string;
+            /**
+             * Format: uuid
+             * @description agent_run ID（DDL 列 run_id）
+             */
+            runId: string;
+            /** @description 检查点序号（>=1，必须严格大于已提交最大 seq） */
+            seq: number;
+            /** @description 跨 run trace ID；缺省从 orchestration_run 读取 */
+            traceId?: string;
+        };
         CommitPlanCardRequestDto: {
             /**
              * @example daily
@@ -8454,6 +9548,17 @@ export interface components {
             sopId: string;
             /** @enum {string} */
             status: "draft";
+        };
+        CompleteNodeRunDto: {
+            /** @description 失败错误码（state=failed 时写入 node.end span） */
+            errorCode?: string;
+            /** @description 节点结果（span 只记键名，不记值，避免敏感 payload 入表） */
+            result?: Record<string, never>;
+            /**
+             * @description 终态；缺省 succeeded
+             * @enum {string}
+             */
+            state?: "succeeded" | "failed";
         };
         ConfigDeleteResultDto: {
             /** @description 成功时恒为 true —— 键不存在是 404，绝不会是 {deleted:false} */
@@ -8592,6 +9697,23 @@ export interface components {
              */
             version: string;
         };
+        CreateBusinessObjectDto: {
+            /** @description ACL 形状：{users?: number[], roles?: string[]} */
+            aclScope?: {
+                [key: string]: unknown;
+            };
+            /** @description 外部系统 ID（同类型内唯一，≤128 字符） */
+            externalRef: string;
+            /** @description 展示名（≤256 字符） */
+            name: string;
+            /**
+             * @description 业务对象类型；internal 的 externalRef 约定为 employee:<id>
+             * @enum {string}
+             */
+            objectType: "customer" | "order" | "ticket" | "project" | "custom" | "internal";
+            /** @description 业务负责人 users.id（int） */
+            ownerUserId?: number | null;
+        };
         CreateCapabilityDto: {
             /**
              * @description N16 发布背书声明：封闭键 {signer, at?, scope?}，signer 非空
@@ -8681,6 +9803,35 @@ export interface components {
             /** @description 启动命令覆盖（留空则使用 manifest 的 entrypoint） */
             startCommand?: string;
         };
+        CreateEmployeeBudgetAllocationDto: {
+            /** @description 分配额度（RU，≥0，最多 4 位小数） */
+            amountRu: number;
+            /**
+             * Format: uuid
+             * @description 父分配 id；为空仅允许 scope=employee
+             */
+            parentId?: string | null;
+            /**
+             * Format: date-time
+             * @description 周期结束（不含）
+             */
+            periodEnd: string;
+            /**
+             * Format: date-time
+             * @description 周期开始（含）
+             */
+            periodStart: string;
+            /**
+             * @description 分配层级
+             * @enum {string}
+             */
+            scope: "employee" | "clone" | "work_item" | "run";
+            /**
+             * Format: uuid
+             * @description 该层级对象的 id
+             */
+            scopeId: string;
+        };
         CreateEmployeeCloneDto: {
             /** @description 业务人员 users.id（正整数） */
             userId: number;
@@ -8688,6 +9839,13 @@ export interface components {
         CreateEmployeeDto: {
             /** @description 岗位头像 URL */
             avatar?: string;
+            /**
+             * @description 员工级别：L1 执行 / L2 主管（缺省 L1）
+             * @enum {string}
+             */
+            grade?: "L1" | "L2";
+            /** @description 直接主管员工 id（uuid；null = 无主管） */
+            managerId?: string | null;
             /** @description 岗位名，如「财务小美」 */
             name: string;
             /** @description 归属项目 id（可空 = 未分配） */
@@ -8722,6 +9880,29 @@ export interface components {
             };
             /** @description 被授权使用者 ID（users.id，integer）；principalKind=user 或缺省时必填 */
             userId?: number;
+        };
+        CreateEmployeeResourceLeaseDto: {
+            /** @description 持有者运行 id（工具层为 session.id） */
+            holderRunId: string;
+            /**
+             * @description P2 仅落库；shared 也按独占行处理（P3 再扩展共享计数）
+             * @default exclusive
+             * @enum {string}
+             */
+            mode?: "shared" | "exclusive";
+            /** @description 资源键（如 task:<id> / notify:global），全局唯一租约槽位 */
+            resourceKey: string;
+            /**
+             * @description 租约时长（秒），缺省 120；续租时同值
+             * @default 120
+             */
+            ttlSeconds?: number;
+        };
+        CreateEmployeeSessionArchiveDto: {
+            /** @description 自定义摘要；省略时生成确定性摘要 */
+            summary?: string;
+            /** @description 被归档的 agent_thread.id（uuid） */
+            threadId: string;
         };
         CreateEmployeeVersionDto: {
             /** @description 审批策略（Phase 0 只存不用） */
@@ -8784,11 +9965,106 @@ export interface components {
              */
             scope?: "device" | "global";
         };
+        CreateOrchestrationEdgeDto: {
+            /** @description 分支键（同 graph/from/to 下唯一） */
+            branchKey?: string;
+            /** @description 条件表达式（JSON 对象） */
+            condition?: Record<string, never>;
+            /**
+             * Format: uuid
+             * @description 上游节点 ID
+             */
+            fromNodeId: string;
+            /**
+             * Format: uuid
+             * @description 下游节点 ID
+             */
+            toNodeId: string;
+        };
+        CreateOrchestrationGraphDto: {
+            /** @description 创建人 user id（系统写入可省略） */
+            createdBy?: number;
+            /** @description 去重键（单图唯一，重复 POST 返回既有行） */
+            dedupeKey: string;
+            /** @description 图名称 */
+            name: string;
+            /**
+             * Format: uuid
+             * @description 归属员工 ID
+             */
+            ownerEmployeeId: string;
+            /** @description 图规格（JSON 对象） */
+            spec?: Record<string, never>;
+            /** @description 图版本（只增不改，>=1） */
+            version: number;
+        };
+        CreateOrchestrationNodeDto: {
+            /** @description 节点配置（JSON 对象） */
+            config?: Record<string, never>;
+            /**
+             * @description 汇合策略：全部 / 任一 / 主脑裁决（仅员工节点 / 汇合裁决可非空）
+             * @enum {string}
+             */
+            joinPolicy?: "all" | "any" | "brain";
+            /**
+             * @description 最大尝试次数（1..5，默认 1）
+             * @default 1
+             */
+            maxAttempts?: number;
+            /** @description 图内节点键（单图唯一） */
+            nodeKey: string;
+            /**
+             * @description 节点类型（七类闭集）
+             * @enum {string}
+             */
+            nodeType: "script" | "sop" | "agent_run" | "employee_node" | "human_approval" | "wait_event" | "merge_decision";
+            /** @description 节点 SLA（毫秒，>0） */
+            slaMs?: number;
+        };
+        CreateOrchestrationNodeRunDto: {
+            /**
+             * Format: uuid
+             * @description 预分配执行分身；NULL = 不绑分身
+             */
+            assignedCloneId?: string;
+            /**
+             * Format: uuid
+             * @description 预分配执行员工；NULL = 由 claim/start 决定
+             */
+            assignedEmployeeId?: string;
+            /**
+             * @description 尝试序号（默认 1；不得超过节点定义的 maxAttempts）
+             * @default 1
+             */
+            attempt?: number;
+            /**
+             * Format: uuid
+             * @description 预算分配 ID（仅作引用落列；start 时校验 reserved>0，建行不预留）
+             */
+            budgetAllocationId?: string;
+            /** @description 节点实例幂等键（单 run 内唯一；缺省 `${runId}:${nodeId}:${attempt}`） */
+            idempotencyKey?: string;
+            /** @description 节点输入快照（JSON 对象，原样落 jsonb，服务不解释） */
+            inputSnapshot?: {
+                [key: string]: unknown;
+            };
+            /** @description 图内节点键（必须是该 run 锁定图的节点；跨图的键一律 404） */
+            nodeKey: string;
+        };
         CreateProjectDto: {
             /** @description 项目描述 */
             description?: string;
             /** @description 项目名称 */
             name: string;
+        };
+        CreateRoleMemoryDto: {
+            /** @description 记忆内容（服务端 trim 后非空） */
+            content: string;
+            /**
+             * @description 敏感级；sensitive 不允许写入 role 域
+             * @enum {string}
+             */
+            sensitivity: "public" | "internal";
         };
         CreateSilenceDto: {
             /** @description scope=application 时必填：应用 UUID */
@@ -8928,6 +10204,26 @@ export interface components {
             timezone?: string;
             triggerType: string;
         };
+        CreateTaskMemoryDto: {
+            /** @description 记忆内容（服务端 trim 后非空） */
+            content: string;
+            /**
+             * @description 敏感级；非法枚举值 400
+             * @default internal
+             * @enum {string}
+             */
+            sensitivity?: "public" | "internal" | "sensitive";
+            /**
+             * Format: uuid
+             * @description 写入线程 ID（必须是本人线程）
+             */
+            threadId: string;
+            /**
+             * @description TTL 秒数（1..2592000，默认 604800）
+             * @default 604800
+             */
+            ttlSeconds?: number;
+        };
         CreateTaskTemplateDto: {
             /** @description 粗分类标签（备份/巡检/同步/清理/通知…），前端渲染为 Tag */
             category?: string;
@@ -8973,6 +10269,87 @@ export interface components {
             /** @example admin */
             username: string;
         };
+        CreateWorkItemDto: {
+            /** @description 验收标准（JSON object） */
+            acceptanceCriteria?: {
+                [key: string]: unknown;
+            };
+            /** Format: uuid */
+            businessObjectId?: string | null;
+            /** Format: uuid */
+            cloneId?: string | null;
+            /** @description 幂等键：同员工同 dedupeKey 已有行时返回已有行（HTTP 200，deduped=true） */
+            dedupeKey?: string;
+            /** Format: date-time */
+            dueAt?: string | null;
+            /** Format: uuid */
+            employeeId: string;
+            /** Format: uuid */
+            employeeVersionId?: string | null;
+            /** @description businessObjectId 缺省时与 objectType 一起定位对象 */
+            externalRef?: string;
+            /**
+             * @description businessObjectId 缺省时按 objectType/externalRef 取或建对象
+             * @enum {string}
+             */
+            objectType?: "customer" | "order" | "ticket" | "project" | "custom" | "internal";
+            /** Format: uuid */
+            parentWorkItemId?: string | null;
+            policyVersion?: string;
+            /** @default 0 */
+            priority?: number;
+            /** Format: date-time */
+            slaAt?: string | null;
+            /**
+             * @default human
+             * @enum {string}
+             */
+            source?: "human" | "trigger" | "parent" | "peer";
+        };
+        CreateWorkItemResponseDto: {
+            acceptanceCriteria: {
+                [key: string]: unknown;
+            };
+            /** Format: uuid */
+            budgetReservationId?: string | null;
+            /** Format: uuid */
+            businessObjectId: string;
+            /** @description 业务对象名称（business_object.name；关联缺失 → null） */
+            businessObjectName?: string | null;
+            /** Format: uuid */
+            cloneId?: string | null;
+            /** @description 分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null） */
+            cloneOwnerName?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            dedupeKey?: string | null;
+            /** @description true = 未新建，返回的是 dedupeKey 命中的既有行 */
+            deduped: boolean;
+            /** Format: date-time */
+            dueAt?: string | null;
+            /** Format: uuid */
+            employeeId: string;
+            /** @description 员工名称（employee.name；关联缺失 → null） */
+            employeeName?: string | null;
+            /** Format: uuid */
+            employeeVersionId?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            parentWorkItemId?: string | null;
+            policyVersion?: string | null;
+            priority: number;
+            /** Format: date-time */
+            slaAt?: string | null;
+            /** @description SLA 是否已过期（仅 blocked/escalated 有意义） */
+            slaExpired: boolean;
+            /** @enum {string} */
+            source: "human" | "trigger" | "parent" | "peer";
+            /** @enum {string} */
+            state: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+            /** Format: date-time */
+            updatedAt: string;
+        };
         CreateWorkbenchChatSessionDto: {
             /** @description 可选业务上下文（服务端脱敏后落 session.contextJson） */
             context?: {
@@ -9009,6 +10386,19 @@ export interface components {
             /** @description 被触发的任务 ID */
             taskId: string;
         };
+        DecideGateApprovalDto: {
+            /** @description 检查点 attempt 乐观锁（旧值将被 409 ORCH_CHECKPOINT_FENCED 拒绝） */
+            attempt?: number;
+            /**
+             * @description 处置结论：allow=允许 / deny=拒绝
+             * @enum {string}
+             */
+            decision: "allow" | "deny";
+            /** @description 检查点 fencing token（与 attempt 同用），缺省不校验 */
+            fencingToken?: string;
+            /** @description 处置理由（审计必填，1~2000 字） */
+            rationale: string;
+        };
         DecideWorkbenchApprovalDto: {
             /**
              * @description 处置动作：grant/deny 仅 ADMIN 且四眼（申请人不可批自己的单）；withdraw 仅创建者本人撤回待批单
@@ -9020,6 +10410,18 @@ export interface components {
         };
         DeleteTaskResponseDto: {
             deleted: boolean;
+        };
+        DeliverWaitEventDto: {
+            /** @description 检查点 attempt 乐观锁（旧值将被 409 ORCH_CHECKPOINT_FENCED 拒绝） */
+            attempt?: number;
+            /** @description 事件键（必须与节点登记的 wait_event 键一致） */
+            eventKey: string;
+            /** @description 检查点 fencing token（与 attempt 同用），缺省不校验 */
+            fencingToken?: string;
+            /** @description 事件载荷（进节点输出；任意 JSON 对象） */
+            payload?: {
+                [key: string]: unknown;
+            };
         };
         DeployRequestDto: {
             /** @description 环境变量覆盖（≤50 个键，每个值 ≤4096 字节） */
@@ -9177,6 +10579,39 @@ export interface components {
             slug: string;
             title: string;
         };
+        EmployeeBudgetAllocationDto: {
+            amountRu: number;
+            /** @description 可用余额（额度 - 已预留 - 已结算 - 已下放子女额度） */
+            availableRu: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            parentId?: string | null;
+            /** Format: date-time */
+            periodEnd: string;
+            /** Format: date-time */
+            periodStart: string;
+            reserved: number;
+            /** @enum {string} */
+            scope: "employee" | "clone" | "work_item" | "run";
+            /** Format: uuid */
+            scopeId: string;
+            settled: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EmployeeBudgetAllocationListDto: {
+            data: components["schemas"]["EmployeeBudgetAllocationDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeBudgetAmountDto: {
+            /** @description 本层变动额度（RU，>0，最多 4 位小数） */
+            amountRu: number;
+        };
         EmployeeCloneAutonomyRuleDto: {
             /** @description 动作标识（必须存在于员工版本 approval_policy） */
             action: string;
@@ -9215,6 +10650,64 @@ export interface components {
              */
             status: "provisioning" | "active" | "paused" | "revoked";
         };
+        EmployeeCostEventDayTotalDto: {
+            /** @description 当天事件条数 */
+            count: number;
+            /**
+             * @description UTC 日键（YYYY-MM-DD）
+             * @example 2026-12-14
+             */
+            date: string;
+            /** @description 当天金额合计（RU） */
+            totalRu: number;
+        };
+        EmployeeCostEventDto: {
+            /** @description 本次变动额度（RU） */
+            amountRu: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            scope: "work_item" | "run";
+            /** Format: uuid */
+            scopeId: string;
+            /** Format: uuid */
+            workItemId: string | null;
+        };
+        EmployeeCostEventListDto: {
+            data: components["schemas"]["EmployeeCostEventDto"][];
+            page: number;
+            pageSize: number;
+            /** @description 过滤条件下的总条数（与分页无关） */
+            total: number;
+        };
+        EmployeeCostEventScopeTotalDto: {
+            /** @description 该 scope 的事件条数 */
+            count: number;
+            /** @enum {string} */
+            scope: "work_item" | "run";
+            /** @description 该 scope 的金额合计（RU） */
+            totalRu: number;
+        };
+        EmployeeCostEventSummaryDto: {
+            byDay: components["schemas"]["EmployeeCostEventDayTotalDto"][];
+            byScope: components["schemas"]["EmployeeCostEventScopeTotalDto"][];
+            /** @description 过滤集合的事件条数 */
+            count: number;
+            /**
+             * Format: date-time
+             * @description 实际生效窗口起点（含）
+             */
+            from: string;
+            /**
+             * Format: date-time
+             * @description 实际生效窗口终点（含）
+             */
+            to: string;
+            /** @description 过滤集合的金额合计（RU） */
+            totalRu: number;
+        };
         EmployeeDecisionListDto: {
             data: components["schemas"]["EmployeeDecisionResponseDto"][];
             page: number;
@@ -9238,7 +10731,7 @@ export interface components {
             /** Format: date-time */
             decidedAt?: string | null;
             /** @enum {string|null} */
-            decidedBy?: "brain" | "human" | null;
+            decidedBy?: "brain" | "human" | "manager" | null;
             /** Format: uuid */
             employeeId: string;
             /** @description 双方证据（工具可选入参，缺省 []） */
@@ -9353,6 +10846,11 @@ export interface components {
             threadId: string;
         };
         EmployeeDeskStartSessionRequestDto: {
+            /**
+             * Format: uuid
+             * @description personal 节点 ID（可选；仅配额 node 层参与时使用）
+             */
+            nodeId?: string;
             /** @description 首轮提问（必填，≤4000 字） */
             prompt: string;
             /** @description 会话标题（可选，≤120 字） */
@@ -9368,8 +10866,15 @@ export interface components {
             currentVersion?: components["schemas"]["EmployeeVersionResponseDto"] | null;
             /** @description 当前发布版本 ID */
             currentVersionId?: string | null;
+            /**
+             * @description 级别：L1 执行 / L2 主管
+             * @enum {string}
+             */
+            grade: "L1" | "L2";
             /** @description 员工 ID（uuid） */
             id: string;
+            /** @description 直接主管员工 ID */
+            managerId?: string | null;
             /** @description 岗位名 */
             name: string;
             /** @description 归属项目 ID */
@@ -9617,8 +11122,15 @@ export interface components {
             currentVersion?: components["schemas"]["EmployeeVersionRefDto"] | null;
             /** @description 当前发布版本 ID */
             currentVersionId?: string | null;
+            /**
+             * @description 级别：L1 执行 / L2 主管
+             * @enum {string}
+             */
+            grade: "L1" | "L2";
             /** @description 员工 ID（uuid） */
             id: string;
+            /** @description 直接主管员工 ID */
+            managerId?: string | null;
             /** @description 岗位名 */
             name: string;
             /** @description 归属项目 ID */
@@ -9676,6 +11188,30 @@ export interface components {
             /** Format: uuid */
             requestId: string;
         };
+        EmployeeOrgTreeDto: {
+            nodes: components["schemas"]["EmployeeOrgTreeNodeDto"][];
+            /** @description 根节点员工 ID 列表 */
+            roots: string[];
+        };
+        EmployeeOrgTreeNodeDto: {
+            /** @description 直接下级数量 */
+            directReportCount: number;
+            /**
+             * @description 级别
+             * @enum {string}
+             */
+            grade: "L1" | "L2";
+            /** @description 员工 ID（uuid） */
+            id: string;
+            /** @description 直接主管员工 ID */
+            managerId?: string | null;
+            /** @description 岗位名 */
+            name: string;
+            /** @description draft / published / archived */
+            status: string;
+            /** @description 岗位头衔 */
+            title?: string | null;
+        };
         EmployeePageDto: {
             data: components["schemas"]["EmployeeListItemDto"][];
             page: number;
@@ -9690,6 +11226,41 @@ export interface components {
             /** @description 滚动 30 天内该员工 × 该用户可创建的会话上限；留空不限 */
             monthlyRuns?: number;
         };
+        EmployeeQuotaLayerDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            rules: components["schemas"]["EmployeeQuotaRuleFieldsDto"];
+            /** @enum {string} */
+            scope: "user" | "employee" | "node";
+            scopeId: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        EmployeeQuotaLayerListDto: {
+            data: components["schemas"]["EmployeeQuotaLayerDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        EmployeeQuotaRuleFieldsDto: {
+            dailyRuns?: number | null;
+            maxActive?: number | null;
+            monthlyRuns?: number | null;
+        };
+        EmployeeResourceLeaseResponseDto: {
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description 单调递增的 fencing token；写面必须把它带进条件 */
+            fencingToken: number;
+            holderRunId: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            mode: "shared" | "exclusive";
+            resourceKey: string;
+        };
         EmployeeResponseDto: {
             /** @description 岗位头像 URL */
             avatar?: string | null;
@@ -9698,8 +11269,15 @@ export interface components {
             createdBy?: string | null;
             /** @description 当前发布版本 ID */
             currentVersionId?: string | null;
+            /**
+             * @description 级别：L1 执行 / L2 主管
+             * @enum {string}
+             */
+            grade: "L1" | "L2";
             /** @description 员工 ID（uuid） */
             id: string;
+            /** @description 直接主管员工 ID */
+            managerId?: string | null;
             /** @description 岗位名 */
             name: string;
             /** @description 归属项目 ID */
@@ -9742,6 +11320,30 @@ export interface components {
             /** @description 回显的页码。 */
             page: number;
             /** @description 回显的每页条数。 */
+            pageSize: number;
+            total: number;
+        };
+        EmployeeSessionArchiveDto: {
+            /** Format: date-time */
+            archivedAt: string;
+            /** Format: uuid */
+            cloneId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            employeeId: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            summary: string;
+            /** Format: uuid */
+            threadId: string;
+            userId?: number | null;
+        };
+        EmployeeSessionArchiveListDto: {
+            data: components["schemas"]["EmployeeSessionArchiveDto"][];
+            page: number;
             pageSize: number;
             total: number;
         };
@@ -9904,6 +11506,54 @@ export interface components {
             triggerConfig: components["schemas"]["TriggerConfigDto"][];
             /** @description 版本号（同员工内单调递增） */
             version: number;
+        };
+        EscalationDispositionBodyDto: {
+            /**
+             * @description 处置动作（既有六动作的子集）：takeover=人接手 / cancel=强制收口 / resume=判定安全后恢复
+             * @enum {string}
+             */
+            action: "takeover" | "cancel" | "resume";
+            /** @description 旧 holder 的 fencing token（接管/重试/改派必填） */
+            expectedFencingToken?: string;
+            /** @description 同一键重复提交返回原干预行，不产生第二行副作用 */
+            idempotencyKey: string;
+            /** @description 节点实例 id；省略时取 run 内首个在途节点 */
+            nodeRunId?: string;
+            /** @description 干预理由（必填，审计留痕） */
+            reason: string;
+            /** @description run id；节点路由可省略，由 nodeRunId 反查 */
+            runId?: string;
+        };
+        EscalationPendingItemDto: {
+            assignedEmployeeId?: string | null;
+            attempt: number;
+            /** @description 允许的处置动作（既有六动作的子集，顺序固定） */
+            availableActions: ("takeover" | "cancel" | "resume")[];
+            /** @description 升级发生时刻（result.slaBreachedAt） */
+            breachedAt?: string | null;
+            dedupeKey: string;
+            /** @description 已升级时长（毫秒） */
+            escalatedForMs?: number | null;
+            nodeId: string;
+            nodeKey?: string | null;
+            nodeRunId: string;
+            nodeType?: string | null;
+            ownerUserId?: number | null;
+            runId: string;
+            runState: string;
+            /** @description SLA 违约时刻（sla_at） */
+            slaAt?: string | null;
+            state: string;
+            traceId?: string | null;
+        };
+        EscalationPendingPageDto: {
+            data: components["schemas"]["EscalationPendingItemDto"][];
+            /** @description keyset 分页的下一页游标；null = 已到末页。仅当请求带 cursor 参数时出现（此时走 keyset 分支）；不带 cursor 的请求走 OFFSET 分支，响应中不含该键。 */
+            nextCursor?: string | null;
+            page: number;
+            pageSize: number;
+            /** @description 待处置总数（与列表同谓词，不是当前页条数） */
+            total: number;
         };
         EventSubscriptionCreateResponseDto: {
             /** @description 服务端生成的 32 字节十六进制 secret —— 仅在本响应中返回一次。调用方自带 secret 时不出现。 */
@@ -11177,6 +12827,54 @@ export interface components {
             source: "login" | "direct";
             userId: number;
         };
+        ForkChildDto: {
+            /** @description 父预算分配切给本分支的 RU（>0） */
+            budgetRu: Record<string, never>;
+            /** @description 子工作项挂载的业务对象 id */
+            businessObjectId: string;
+            cloneId?: string | null;
+            /** @description 子工作项/节点幂等键片段 */
+            dedupeKey?: string;
+            /** @description 子分支员工 id */
+            employeeId: string;
+            /** @description 授权快照（必须为父 grant 子集） */
+            grantSnapshot: Record<string, never>;
+            /** @description 记忆版本（快照层，非空） */
+            memoryVersion: string;
+            /** @description 快照消息 id 列表（非空） */
+            messageIds: string[];
+            /** @description 子分支的编排节点 id */
+            nodeId: string;
+            /** @description 策略版本（必须与父快照一致） */
+            policyVersion: string;
+        };
+        ForkDto: {
+            children: components["schemas"]["ForkChildDto"][];
+            /** @description 父运行 id（必须与 nodeRunId 同属一条 run） */
+            runId: string;
+        };
+        GateApprovalDecideResponseDto: {
+            /**
+             * @description 处置动作：succeeded=允许并落 succeeded / failed=拒绝并落 failed / idempotent_terminal=重复同向处置（幂等，未再写库）
+             * @enum {string}
+             */
+            action: "succeeded" | "failed" | "idempotent_terminal";
+            attempt: number;
+            /**
+             * @description 预算动作：settle=满额结算 / release=退回预留 / null=未动预算
+             * @enum {string|null}
+             */
+            budgetOp?: "settle" | "release" | null;
+            /** @description 本次收口写入的 await_approval 检查点 seq */
+            checkpointSeq?: number | null;
+            /** @description 落定的 employee_decision 单据 id（幂等命中时为原单） */
+            decisionId?: string | null;
+            /** @description 是否已释放本节点持的租约 */
+            leaseReleased: boolean;
+            nodeRunId: string;
+            /** @description 处置后的节点状态 */
+            nodeState: string;
+        };
         GitRollbackResponseDto: {
             execution: components["schemas"]["TaskExecutionResponseDto"];
             /** @description 回滚前仓库所在的提交 */
@@ -11501,6 +13199,18 @@ export interface components {
              */
             triggerType: "cron" | "fixed_rate" | "api" | "manual";
         };
+        InterventionBodyDto: {
+            /** @description 旧 holder 的 fencing token（接管/重试/改派必填） */
+            expectedFencingToken?: string;
+            /** @description 同一键重复提交返回原干预行，不产生第二行副作用 */
+            idempotencyKey: string;
+            /** @description 节点实例 id；省略时取 run 内首个在途节点 */
+            nodeRunId?: string;
+            /** @description 干预理由（必填，审计留痕） */
+            reason: string;
+            /** @description run id；节点路由可省略，由 nodeRunId 反查 */
+            runId?: string;
+        };
         KillExecutionResponseDto: {
             message: string;
             success: boolean;
@@ -11613,6 +13323,11 @@ export interface components {
              * @enum {string}
              */
             sensitivity: "public" | "internal" | "sensitive";
+            /**
+             * Format: date-time
+             * @description task 域 TTL 到期时间（NULL 表示永不过期）
+             */
+            ttlAt?: string | null;
         };
         MetricsExecutorStatsRowDto: {
             address: string;
@@ -11730,9 +13445,36 @@ export interface components {
             /** @description 调用方用户 ID；请求未携带用户时为 null */
             userId?: number | null;
         };
+        NodeClaimHandleDto: {
+            attempt: number;
+            fencingToken: number;
+            leaseId: string;
+            nodeRunId: string;
+            resourceKey: string;
+            runId: string;
+            state: string;
+            traceId: string | null;
+        };
+        NodeCompleteHandleDto: {
+            agentRunId: string | null;
+            idempotent: boolean;
+            nodeRunId: string;
+            result: Record<string, never> | null;
+            spanId: string | null;
+            state: string;
+        };
         NodeHeartbeatDto: {
             /** @description 客户端版本号（可选上报） */
             clientVersion?: string;
+        };
+        NodeRecoverHandleDto: {
+            attempt: number;
+            checkpointSeq: number;
+            cursor: Record<string, never>;
+            nodeRunId: string;
+            reason: string | null;
+            runId: string;
+            state: string;
         };
         NodeResponseDto: {
             /** @enum {string} */
@@ -11769,6 +13511,21 @@ export interface components {
              * @description 更新时间
              */
             updatedAt: string;
+        };
+        NodeStartHandleDto: {
+            agentRunId: string;
+            attempt: number;
+            cloneId: string | null;
+            employeeId: string;
+            fencingToken: number;
+            leaseId: string;
+            nodeRunId: string;
+            resourceKey: string;
+            runId: string;
+            spanId: string;
+            state: string;
+            traceId: string | null;
+            workItemId: string;
         };
         NotificationChannelDto: {
             /** @description 通道专属配置；读取时凭据值会被掩码 */
@@ -11819,6 +13576,341 @@ export interface components {
         OidcStatusResponseDto: {
             /** @description false = OIDC 未配置，登录页隐藏 SSO 入口 */
             enabled: boolean;
+        };
+        OrchestrationEdgeDto: {
+            /** @description 分支键；NULL = 默认分支 */
+            branchKey?: string | null;
+            /** @description 条件表达式 */
+            condition: Record<string, never>;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /**
+             * Format: uuid
+             * @description 上游节点 ID
+             */
+            fromNodeId: string;
+            /**
+             * Format: uuid
+             * @description 所属图 ID
+             */
+            graphId: string;
+            /**
+             * Format: uuid
+             * @description 边 ID
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description 下游节点 ID
+             */
+            toNodeId: string;
+        };
+        OrchestrationGraphDto: {
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /** @description 去重键 */
+            dedupeKey: string;
+            /** @description 边定义（GET 详情时带出） */
+            edges?: components["schemas"]["OrchestrationEdgeDto"][];
+            /**
+             * Format: uuid
+             * @description 图 ID
+             */
+            id: string;
+            /** @description 图名称 */
+            name: string;
+            /** @description 节点定义（GET 详情时带出） */
+            nodes?: components["schemas"]["OrchestrationNodeDto"][];
+            /**
+             * Format: uuid
+             * @description 归属员工 ID
+             */
+            ownerEmployeeId: string;
+            /** @description 图规格 */
+            spec: Record<string, never>;
+            /**
+             * @description 图状态
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /**
+             * Format: date-time
+             * @description 更新时间
+             */
+            updatedAt: string;
+            /** @description 图版本 */
+            version: number;
+        };
+        OrchestrationGraphListItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            dedupeKey: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * @description 图状态
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /** Format: date-time */
+            updatedAt: string;
+            version: number;
+        };
+        OrchestrationGraphPageDto: {
+            data: components["schemas"]["OrchestrationGraphListItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        OrchestrationNodeDto: {
+            /** @description 节点配置 */
+            config: Record<string, never>;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /**
+             * Format: uuid
+             * @description 所属图 ID
+             */
+            graphId: string;
+            /**
+             * Format: uuid
+             * @description 节点 ID
+             */
+            id: string;
+            /**
+             * @description join 策略；NULL = 非 join 节点
+             * @enum {string|null}
+             */
+            joinPolicy?: "all" | "any" | "brain" | null;
+            /** @description 最大尝试次数 */
+            maxAttempts: number;
+            /** @description 图内节点键 */
+            nodeKey: string;
+            /**
+             * @description 节点类型
+             * @enum {string}
+             */
+            nodeType: "script" | "sop" | "agent_run" | "employee_node" | "human_approval" | "wait_event" | "merge_decision";
+            /** @description 节点 SLA（毫秒）；NULL = 未设置 */
+            slaMs?: number | null;
+        };
+        OrchestrationNodeRunDto: {
+            /**
+             * Format: uuid
+             * @description 当前执行分身；NULL = 未分配
+             */
+            assignedCloneId?: string | null;
+            /**
+             * Format: uuid
+             * @description 当前执行员工；NULL = 未分配
+             */
+            assignedEmployeeId?: string | null;
+            /** @description 尝试序号（>=1） */
+            attempt: number;
+            /**
+             * Format: uuid
+             * @description 预算分配 ID；NULL = 未预留
+             */
+            budgetAllocationId?: string | null;
+            /** @description 已提交检查点序号 */
+            checkpointSeq: number;
+            /** @description 节点幂等键 */
+            dedupeKey: string;
+            /**
+             * Format: date-time
+             * @description 结束时刻；NULL = 未结束
+             */
+            finishedAt?: string | null;
+            /**
+             * Format: uuid
+             * @description 节点实例 ID
+             */
+            id: string;
+            /** @description 输入快照 */
+            inputSnapshot: Record<string, never>;
+            /**
+             * @description join 策略；NULL = 非 join 节点
+             * @enum {string|null}
+             */
+            joinPolicy?: "all" | "any" | "brain" | null;
+            /**
+             * Format: uuid
+             * @description 节点定义 ID
+             */
+            nodeId: string;
+            /** @description 当前 owner user id；NULL = 未分配 */
+            ownerUserId?: number | null;
+            /** @description 节点结果；NULL = 尚无结果 */
+            result?: Record<string, never> | null;
+            /**
+             * Format: uuid
+             * @description 所属 run ID
+             */
+            runId: string;
+            /**
+             * Format: date-time
+             * @description SLA 截止时刻；NULL = 未设置
+             */
+            slaAt?: string | null;
+            /**
+             * Format: date-time
+             * @description 开始时刻；NULL = 未开始
+             */
+            startedAt?: string | null;
+            /** @description 节点实例状态（无 pending；created = 待执行） */
+            state: string;
+        };
+        OrchestrationRunDto: {
+            /** @description 上下文快照 */
+            contextSnapshot: Record<string, never>;
+            /**
+             * Format: date-time
+             * @description 创建时间
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description 结束时刻；NULL = 未结束
+             */
+            finishedAt?: string | null;
+            /**
+             * Format: uuid
+             * @description 图 ID
+             */
+            graphId: string;
+            /** @description 锁定的图版本 */
+            graphVersion: number;
+            /**
+             * Format: uuid
+             * @description run ID
+             */
+            id: string;
+            /** @description 启动幂等键 */
+            idempotencyKey: string;
+            /** @description 全部节点实例（GET 详情时带出） */
+            nodeRuns?: components["schemas"]["OrchestrationNodeRunDto"][];
+            /**
+             * Format: uuid
+             * @description 根工作项 ID
+             */
+            rootWorkItemId: string;
+            /**
+             * Format: date-time
+             * @description 开始时刻；NULL = 未开始
+             */
+            startedAt?: string | null;
+            /** @description run 状态 */
+            state: string;
+            /** @description 跨 run trace ID */
+            traceId: string;
+        };
+        OrchestrationRunListItemDto: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            graphId: string;
+            /** Format: uuid */
+            id: string;
+            /** @description run 状态（投影自 state 列） */
+            status: string;
+            traceId: string;
+        };
+        OrchestrationRunPageDto: {
+            data: components["schemas"]["OrchestrationRunListItemDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        OrchestrationTraceSpanDto: {
+            /**
+             * Format: uuid
+             * @description 关联 agent_run ID
+             */
+            agentRunId?: string | null;
+            /** @description 主脑版本 */
+            brainVersion?: string | null;
+            /**
+             * Format: uuid
+             * @description 关联分身 ID
+             */
+            cloneId?: string | null;
+            /**
+             * Format: uuid
+             * @description ADR-048 执行谱系 correlation id
+             */
+            correlationId?: string | null;
+            /**
+             * Format: uuid
+             * @description 关联员工 ID
+             */
+            employeeId?: string | null;
+            /**
+             * Format: date-time
+             * @description 结束时刻；NULL = 进行中
+             */
+            endedAt?: string | null;
+            /** @description 人类 owner user id */
+            humanOwnerUserId?: number | null;
+            /**
+             * Format: uuid
+             * @description span ID
+             */
+            id: string;
+            /**
+             * @description span 类型
+             * @enum {string}
+             */
+            kind: "graph.start" | "fork" | "node.start" | "tool.call" | "checkpoint.write" | "decision" | "join" | "intervention" | "node.end" | "graph.end";
+            /**
+             * Format: uuid
+             * @description 经理员工 ID
+             */
+            managerEmployeeId?: string | null;
+            /**
+             * Format: uuid
+             * @description 关联节点实例 ID
+             */
+            nodeRunId?: string | null;
+            /** @description 父 span ID；NULL = 根 span */
+            parentSpanId?: string | null;
+            /** @description 脱敏结构化载荷 */
+            payload: Record<string, never>;
+            /** @description 责任主体 user id（语义不变） */
+            principalId?: number | null;
+            /**
+             * Format: uuid
+             * @description 关联 run ID
+             */
+            runId?: string | null;
+            /**
+             * Format: uuid
+             * @description 关联会话 ID
+             */
+            sessionId?: string | null;
+            /** @description span ID（trace 内唯一） */
+            spanId: string;
+            /**
+             * Format: date-time
+             * @description 开始时刻
+             */
+            startedAt: string;
+            /** @description 跨 run trace ID */
+            traceId: string;
+            /**
+             * Format: uuid
+             * @description 关联工作项 ID
+             */
+            workItemId?: string | null;
         };
         PaginatedAppDeploymentsDto: {
             data: components["schemas"]["AppDeploymentResponseDto"][];
@@ -12138,6 +14230,21 @@ export interface components {
             bump?: "patch" | "minor" | "major";
             changelog?: string;
         };
+        ReassignBodyDto: {
+            /** @description 旧 holder 的 fencing token（接管/重试/改派必填） */
+            expectedFencingToken?: string;
+            /** @description 同一键重复提交返回原干预行，不产生第二行副作用 */
+            idempotencyKey: string;
+            /** @description 节点实例 id；省略时取 run 内首个在途节点 */
+            nodeRunId?: string;
+            /** @description 干预理由（必填，审计留痕） */
+            reason: string;
+            /** @description run id；节点路由可省略，由 nodeRunId 反查 */
+            runId?: string;
+            toCloneId?: string | null;
+            /** @description 目标员工 id（不得跨级提权） */
+            toEmployeeId: string;
+        };
         RefreshTokenDto: {
             refreshToken: string;
         };
@@ -12195,11 +14302,26 @@ export interface components {
             /** @description 失去代码来源的任务数（全量统计，不按页截断 —— DEEP-AUDIT B·4.1） */
             tasksLosingSource: number;
         };
+        RenewEmployeeResourceLeaseDto: {
+            /** @description 当前持有的 fencing token */
+            fencingToken: number;
+            /**
+             * @description 续租后的 TTL（秒），缺省 120
+             * @default 120
+             */
+            ttlSeconds?: number;
+        };
         ReplayDeadLetterResponseDto: {
             /** @description ok=false 时的失败摘要（该行会保留以便再次尝试） */
             error?: string;
             /** @description 本次单次重放投递是否成功 */
             ok: boolean;
+        };
+        ReportResultDto: {
+            /** @description 同一节点结果只判定/触发下游一次 */
+            idempotencyKey: string;
+            /** @description 分支结果（span 只记键名） */
+            result: Record<string, never>;
         };
         RequestReleaseRetryDto: {
             /**
@@ -12482,6 +14604,13 @@ export interface components {
         SetSpendLimitDto: {
             /** @description 调用次数上限；null = 清除上限（恢复无限） */
             spendLimit?: number | null;
+        };
+        SetWorkItemBudgetReservationDto: {
+            /**
+             * Format: uuid
+             * @description null = 清空预算预留；非 null 必须是该工作项的 work_item 层 budget_allocation id
+             */
+            allocationId: string | null;
         };
         SimpleOkResponseDto: {
             /** @enum {boolean} */
@@ -12779,6 +14908,46 @@ export interface components {
             expiresAt: string;
             /** @description SSE 专用短效票据；作为 ?ticket= 查询串使用，30 秒后失效，且只在三条 /stream 路由上被读取 */
             ticket: string;
+        };
+        StartNodeRunDto: {
+            /** @description 执行分身 ID */
+            cloneId?: string;
+            /** @description ADR-048 执行谱系 correlation_id；透传到 node.start span */
+            correlationId?: string;
+            /** @description 执行员工；缺省依次取 node_run.assignedEmployeeId / orchestration_node.config.employeeId */
+            employeeId?: string;
+            /** @description claim 句柄返回的 fencing token；传入时与当前有效租约核对 */
+            fencingToken?: number;
+            /** @description 授权快照（必须是父 grant 的子集） */
+            grantSnapshot?: Record<string, never>;
+            /** @description agent_run 幂等键；缺省 `${nodeRunId}:${attempt}` */
+            idempotencyKey?: string;
+            /** @description 覆盖节点输入快照 */
+            inputSnapshot?: Record<string, never>;
+            /** @description 策略版本；缺省取 orchestration_node.config.policyVersion */
+            policyVersion?: string;
+            /** @description 本节点绑定的工作项 ID（agent_run.work_item_id） */
+            workItemId: string;
+        };
+        StartOrchestrationRunDto: {
+            /** @description 上下文快照（JSON 对象） */
+            contextSnapshot?: Record<string, never>;
+            /**
+             * Format: uuid
+             * @description 图 ID（POST /runs 兼容别名用；主路由走路径参数）
+             */
+            graphId?: string;
+            /** @description 锁定的图版本（>=1） */
+            graphVersion: number;
+            /** @description 启动幂等键（重复 POST 返回既有 run） */
+            idempotencyKey: string;
+            /**
+             * Format: uuid
+             * @description 根工作项 ID
+             */
+            rootWorkItemId: string;
+            /** @description 跨 run trace ID（入口未传时由服务生成） */
+            traceId?: string;
         };
         SuggestScheduleResponseDto: {
             currentCron: string | null;
@@ -13488,6 +15657,16 @@ export interface components {
              */
             owner: string;
         };
+        TransitionWorkItemDto: {
+            reason?: string;
+            /**
+             * Format: date-time
+             * @description blocked/escalated 必填；允许过去时间（响应带 slaExpired）
+             */
+            slaAt?: string | null;
+            /** @enum {string} */
+            to: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+        };
         TriggerConfigDto: {
             /** @description cron 表达式 */
             expression: string;
@@ -13563,6 +15742,16 @@ export interface components {
             version?: string;
             /** @description 用于 Webhook 签名校验的 HMAC-SHA256 secret。置为空字符串即关闭。 */
             webhookSecret?: string;
+        };
+        UpdateBusinessObjectDto: {
+            /** @description ACL 形状：{users?: number[], roles?: string[]} */
+            aclScope?: {
+                [key: string]: unknown;
+            };
+            /** @description 乐观锁版本号：必须等于当前 version，否则 409 */
+            expectedVersion: number;
+            name?: string;
+            ownerUserId?: number | null;
         };
         UpdateCapabilityDto: {
             /**
@@ -13651,6 +15840,13 @@ export interface components {
         UpdateEmployeeDto: {
             /** @description 岗位头像 URL */
             avatar?: string;
+            /**
+             * @description 员工级别：L1 执行 / L2 主管（缺省 L1）
+             * @enum {string}
+             */
+            grade?: "L1" | "L2";
+            /** @description 直接主管员工 id（uuid；null = 无主管） */
+            managerId?: string | null;
             /** @description 岗位名，如「财务小美」 */
             name?: string;
             /** @description 归属项目 id（可空 = 未分配） */
@@ -13963,6 +16159,14 @@ export interface components {
             /** @default string */
             valueType?: string;
         };
+        UpsertEmployeeQuotaLayerDto: {
+            /** @description UTC 自然日会话上限；null 清除该规则，省略保持原值 */
+            dailyRuns?: number | null;
+            /** @description 当前非终态会话数上限；null 清除该规则，省略保持原值 */
+            maxActive?: number | null;
+            /** @description 滚动 30 天会话上限；null 清除该规则，省略保持原值 */
+            monthlyRuns?: number | null;
+        };
         UpsertProjectMemberDto: {
             /**
              * @description 项目角色
@@ -14098,6 +16302,28 @@ export interface components {
             /** @description version1 中的值（任意 JSON） */
             old: Record<string, never>;
         };
+        WaitEventDeliverResponseDto: {
+            /**
+             * @description 投递动作：succeeded=命中登记键并落 succeeded / idempotent_terminal=重复同键事件（幂等，未再写库）
+             * @enum {string}
+             */
+            action: "succeeded" | "idempotent_terminal";
+            attempt: number;
+            /**
+             * @description 预算动作：settle=满额结算 / release=退回预留 / null=未动预算
+             * @enum {string|null}
+             */
+            budgetOp?: "settle" | "release" | null;
+            /** @description 本次收口写入的 await_approval 检查点 seq */
+            checkpointSeq?: number | null;
+            /** @description 本次命中（或幂等重放）的事件键 */
+            eventKey: string;
+            /** @description 是否已释放本节点持的租约 */
+            leaseReleased: boolean;
+            nodeRunId: string;
+            /** @description 投递后的节点状态 */
+            nodeState: string;
+        };
         WebhookDisableResponseDto: {
             enabled: boolean;
         };
@@ -14110,6 +16336,54 @@ export interface components {
             enabled: boolean;
             /** @description 带签名的入站触发 URL */
             url: string;
+        };
+        WorkItemListDto: {
+            data: components["schemas"]["WorkItemResponseDto"][];
+            page: number;
+            pageSize: number;
+            total: number;
+        };
+        WorkItemResponseDto: {
+            acceptanceCriteria: {
+                [key: string]: unknown;
+            };
+            /** Format: uuid */
+            budgetReservationId?: string | null;
+            /** Format: uuid */
+            businessObjectId: string;
+            /** @description 业务对象名称（business_object.name；关联缺失 → null） */
+            businessObjectName?: string | null;
+            /** Format: uuid */
+            cloneId?: string | null;
+            /** @description 分身属主用户名（employee_clone.owner_user_id → users.username；关联缺失 → null） */
+            cloneOwnerName?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            dedupeKey?: string | null;
+            /** Format: date-time */
+            dueAt?: string | null;
+            /** Format: uuid */
+            employeeId: string;
+            /** @description 员工名称（employee.name；关联缺失 → null） */
+            employeeName?: string | null;
+            /** Format: uuid */
+            employeeVersionId?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            parentWorkItemId?: string | null;
+            policyVersion?: string | null;
+            priority: number;
+            /** Format: date-time */
+            slaAt?: string | null;
+            /** @description SLA 是否已过期（仅 blocked/escalated 有意义） */
+            slaExpired: boolean;
+            /** @enum {string} */
+            source: "human" | "trigger" | "parent" | "peer";
+            /** @enum {string} */
+            state: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+            /** Format: date-time */
+            updatedAt: string;
         };
         WorkbenchChatSessionResponseDto: {
             /** @description 首条 user 消息是否已落库 */
@@ -17096,6 +19370,128 @@ export interface operations {
             };
         };
     };
+    BusinessObjectController_list: {
+        parameters: {
+            query?: {
+                objectType?: "customer" | "order" | "ticket" | "project" | "custom" | "internal";
+                externalRef?: string;
+                ownerUserId?: number;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessObjectListDto"];
+                };
+            };
+        };
+    };
+    BusinessObjectController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBusinessObjectDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessObjectResponseDto"];
+                };
+            };
+            /** @description BUSINESS_OBJECT_ALREADY_EXISTS：同类型 externalRef 已存在 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BusinessObjectController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessObjectResponseDto"];
+                };
+            };
+            /** @description BUSINESS_OBJECT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    BusinessObjectController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBusinessObjectDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessObjectResponseDto"];
+                };
+            };
+            /** @description BUSINESS_OBJECT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description BUSINESS_OBJECT_VERSION_CONFLICT：条件更新 0 行（params.currentVersion） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     CapabilityController_list: {
         parameters: {
             query?: never;
@@ -17777,6 +20173,228 @@ export interface operations {
             };
         };
     };
+    EmployeeBudgetController_list: {
+        parameters: {
+            query?: {
+                scope?: "employee" | "clone" | "work_item" | "run";
+                scopeId?: string;
+                /** @description true 只返回 period @> now() 的生效分配；false 只返回非生效 */
+                active?: boolean;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationListDto"];
+                };
+            };
+        };
+    };
+    EmployeeBudgetController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeBudgetAllocationDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID：scope/金额/周期非法或父子层级不合法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND：parentId 不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_EXCEEDED：子树额度超父；EMPLOYEE_BUDGET_ALREADY_ALLOCATED：同 scope+scopeId+period 已分配 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeBudgetController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND：分配不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeBudgetController_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID：amountRu 非法或 release exceeds reserved */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeBudgetController_reserve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID：amountRu 非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_EXHAUSTED：某层余额不足（params.layer / scopeId / availableRu / requestedRu） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeBudgetController_settle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeBudgetAllocationDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID：amountRu 非法或 settle exceeds reserved */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     EmployeeCloneController_updateAutonomy: {
         parameters: {
             query?: never;
@@ -17841,6 +20459,82 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EmployeeCloneResponseDto"];
                 };
+            };
+        };
+    };
+    EmployeeCostEventController_list: {
+        parameters: {
+            query?: {
+                /** @description 记账层级（work_item / run）；缺省不过滤 */
+                scope?: "work_item" | "run";
+                /** @description 该层级对象的 id（工作项 id 或 run id）；缺省不过滤 */
+                scopeId?: string;
+                /** @description 工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤 */
+                workItemId?: string;
+                /** @description 窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天 */
+                from?: string;
+                /** @description 窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在 */
+                to?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCostEventListDto"];
+                };
+            };
+            /** @description 参数非法（VALIDATION_FAILED）：scope 非法、id 不是 UUID 形状、时间窗不可解析 / 起始晚于结束 / 跨度超过 366 天、分页越界 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeCostEventController_summary: {
+        parameters: {
+            query?: {
+                /** @description 记账层级（work_item / run）；缺省不过滤 */
+                scope?: "work_item" | "run";
+                /** @description 该层级对象的 id（工作项 id 或 run id）；缺省不过滤 */
+                scopeId?: string;
+                /** @description 工作项 id（冗余列，仅 work_item 事件有值）；缺省不过滤 */
+                workItemId?: string;
+                /** @description 窗口起点（ISO 8601 时刻或 YYYY-MM-DD，含）；缺省 = to 往前 30 天 */
+                from?: string;
+                /** @description 窗口终点（ISO 8601 时刻或 YYYY-MM-DD，含；字面日期落到当天 23:59:59.999）；缺省 = 现在 */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCostEventSummaryDto"];
+                };
+            };
+            /** @description 参数非法（VALIDATION_FAILED）：过滤参数非法（与列表同一套时间窗口径） */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -18477,6 +21171,522 @@ export interface operations {
             };
         };
     };
+    EmployeeQuotaLayerController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按层过滤 */
+                scope?: "user" | "employee" | "node";
+                /** @description 按 scope_id 过滤（user 十进制串 / employee・node uuid） */
+                scopeId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeQuotaLayerListDto"];
+                };
+            };
+        };
+    };
+    EmployeeQuotaLayerController_upsert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertEmployeeQuotaLayerDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeQuotaLayerDto"];
+                };
+            };
+        };
+    };
+    EmployeeQuotaLayerController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+                scopeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删除成功 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeLeaseController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeResourceLeaseDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeResourceLeaseResponseDto"];
+                };
+            };
+            /** @description VALIDATION_FAILED：resourceKey/holderRunId/ttlSeconds 非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_CONFLICT：他人持有且未过期 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeLeaseController_remove: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-fencing-token": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 租约已释放（重复释放幂等） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description VALIDATION_FAILED：x-fencing-token 缺失或非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_FENCED：token 不匹配 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EmployeeLeaseController_renew: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenewEmployeeResourceLeaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeResourceLeaseResponseDto"];
+                };
+            };
+            /** @description VALIDATION_FAILED：fencingToken/ttlSeconds 非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_NOT_FOUND：租约行不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_FENCED：token 不匹配或已过期 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    SessionArchiveController_list: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 按员工过滤（uuid）；仅 ADMIN 可跨员工查看 */
+                employeeId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSessionArchiveListDto"];
+                };
+            };
+        };
+    };
+    SessionArchiveController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEmployeeSessionArchiveDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSessionArchiveDto"];
+                };
+            };
+        };
+    };
+    SessionArchiveController_findOne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeSessionArchiveDto"];
+                };
+            };
+        };
+    };
+    WorkItemController_list: {
+        parameters: {
+            query?: {
+                employeeId?: string;
+                cloneId?: string;
+                state?: "created" | "assigned" | "running" | "blocked" | "escalated" | "done" | "failed" | "cancelled";
+                businessObjectId?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemListDto"];
+                };
+            };
+        };
+    };
+    WorkItemController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkItemDto"];
+            };
+        };
+        responses: {
+            /** @description dedupeKey 命中既有行（未新建） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateWorkItemResponseDto"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateWorkItemResponseDto"];
+                };
+            };
+        };
+    };
+    WorkItemController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemResponseDto"];
+                };
+            };
+            /** @description WORK_ITEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkItemController_setBudgetReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWorkItemBudgetReservationDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemResponseDto"];
+                };
+            };
+            /** @description WORK_ITEM_BUDGET_RESERVATION_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkItemBudgetAutomationController_reserve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCostEventDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_NOT_FOUND / EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_BUDGET_NOT_RESERVED / EMPLOYEE_BUDGET_EXHAUSTED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkItemBudgetAutomationController_settle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeBudgetAmountDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeCostEventDto"];
+                };
+            };
+            /** @description EMPLOYEE_BUDGET_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_NOT_FOUND / EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_BUDGET_NOT_RESERVED / EMPLOYEE_BUDGET_EXHAUSTED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    WorkItemController_transition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransitionWorkItemDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemResponseDto"];
+                };
+            };
+            /** @description WORK_ITEM_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description WORK_ITEM_STATE_INVALID */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     EmployeeController_findAll: {
         parameters: {
             query?: {
@@ -18522,6 +21732,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmployeeResponseDto"];
+                };
+            };
+        };
+    };
+    EmployeeController_getOrgTree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeOrgTreeDto"];
                 };
             };
         };
@@ -18834,6 +22063,110 @@ export interface operations {
             };
         };
     };
+    MemoryController_listRole: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 内容关键词（trim 后空串视为未传） */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPageDto"];
+                };
+            };
+        };
+    };
+    MemoryController_createRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRoleMemoryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryResponseDto"];
+                };
+            };
+        };
+    };
+    MemoryController_listTask: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 只看指定线程 */
+                threadId?: string;
+                /** @description 内容关键词（trim 后空串视为未传） */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPageDto"];
+                };
+            };
+        };
+    };
+    MemoryController_createTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTaskMemoryDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryResponseDto"];
+                };
+            };
+        };
+    };
     MemoryPromotionController_listTeam: {
         parameters: {
             query?: {
@@ -18958,6 +22291,34 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MemoryPromotionRejectResponseDto"];
                 };
+            };
+        };
+    };
+    EmployeeController_listReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeeResponseDto"][];
+                };
+            };
+            /** @description EMPLOYEE_NOT_FOUND：员工不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21375,6 +24736,87 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
             };
+            /** @description VALIDATION_FAILED：设备/节点参数非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NodeController_bindExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindNodeExecutorDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"];
+                };
+            };
+            /** @description VALIDATION_FAILED：绑定参数非法 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_EXISTS：节点或执行器已被占用 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点或执行器不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    NodeController_unbindExecutor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeResponseDto"];
+                };
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点或执行器不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     NodeController_heartbeat: {
@@ -21400,6 +24842,13 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
             };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     NodeController_markOffline: {
@@ -21420,6 +24869,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21442,6 +24898,13 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
             };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     NodeController_revoke: {
@@ -21462,6 +24925,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NodeResponseDto"];
                 };
+            };
+            /** @description RELATED_RESOURCE_NOT_FOUND：节点不存在 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21642,6 +25112,1119 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ChannelTestResponseDto"];
                 };
+            };
+        };
+    };
+    OrchestrationGraphController_listGraphs: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationGraphPageDto"];
+                };
+            };
+        };
+    };
+    OrchestrationGraphController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestrationGraphDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationGraphDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NODE_KEY_EXISTS / ORCH_GRAPH_EDGE_EXISTS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationGraphController_getGraph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationGraphDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationGraphController_addEdge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestrationEdgeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationEdgeDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NOT_FOUND / ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_GRAPH_EDGE_EXISTS / ORCH_GRAPH_CYCLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationGraphController_addNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestrationNodeDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationNodeDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_GRAPH_NODE_KEY_EXISTS */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationGraphController_startRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartOrchestrationRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationRunDto"];
+                };
+            };
+            /** @description ORCH_GRAPH_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_RUN_IDEMPOTENCY_CONFLICT / ORCH_GRAPH_VERSION_MISMATCH */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeGateMachineController_deliver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliverWaitEventDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitEventDeliverResponseDto"];
+                };
+            };
+            /** @description API_KEY_INVALID（缺失 / 非 acf_ 凭据 / 已吊销 / 已过期） */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description API_KEY_SCOPE_DENIED（非 manage 档）/ ORCH_INTERVENTION_UNAUTHORIZED（跨租户：key 属主 ≠ 节点属主，或节点无属主） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE（事件键不符 / 未登记）/ ORCH_INTERVENTION_ALREADY_RESOLVED（已 escalated 或其他终态）/ ORCH_CHECKPOINT_FENCED（旧 attempt / 旧 token） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeGateController_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideGateApprovalDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateApprovalDecideResponseDto"];
+                };
+            };
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED（红档） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_CHECKPOINT_FENCED（旧 attempt/token）/ ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（过期单、未登记闸门） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeGateController_deliver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliverWaitEventDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitEventDeliverResponseDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE（事件键不符 / 未登记）/ ORCH_INTERVENTION_ALREADY_RESOLVED（已 escalated）/ ORCH_CHECKPOINT_FENCED（旧 attempt/token） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CheckpointController_commit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitCheckpointDto"];
+            };
+        };
+        responses: {
+            /** @description 已提交检查点 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_CHECKPOINT_SEQ_CONFLICT / ORCH_CHECKPOINT_FENCED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CheckpointController_findLatest: {
+        parameters: {
+            query: {
+                /** @description 尝试序号（>=1） */
+                attempt: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 最近检查点；无提交时返回 null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 节点实例不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeRunController_claim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeClaimHandleDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeRunController_complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteNodeRunDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeCompleteHandleDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeRunController_recover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRecoverHandleDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_RECOVERY_FAILED / ORCH_NODE_NOT_RUNNABLE */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationNodeRunController_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartNodeRunDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeStartHandleDto"];
+                };
+            };
+            /** @description ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / ORCH_LEASE_REQUIRED / ORCH_BUDGET_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationRunController_listRuns: {
+        parameters: {
+            query?: {
+                page?: Record<string, never>;
+                pageSize?: Record<string, never>;
+                /** @description 仅返回该图启动的 run */
+                graphId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationRunPageDto"];
+                };
+            };
+        };
+    };
+    OrchestrationRunController_startRunAlias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartOrchestrationRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationRunDto"];
+                };
+            };
+            /** @description ORCH_RUN_IDEMPOTENCY_CONFLICT / ORCH_GRAPH_VERSION_MISMATCH */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationRunController_getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationRunDto"];
+                };
+            };
+            /** @description ORCH_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationRunController_createNodeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrchestrationNodeRunDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationNodeRunDto"];
+                };
+            };
+            /** @description ORCH_RUN_NOT_FOUND / ORCH_NODE_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE（run 终态 / attempt 超 maxAttempts）/ ORCH_RUN_IDEMPOTENCY_CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationRunController_getTrace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationTraceSpanDto"][];
+                };
+            };
+            /** @description ORCH_RUN_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationSweepController_runBudgetReclaim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色不足（仅 ADMIN） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationDispatchController_runDispatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色不足（仅 ADMIN） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_listPendingEscalations: {
+        parameters: {
+            query?: {
+                pageSize?: Record<string, never>;
+                page?: Record<string, never>;
+                /** @description 按 run 过滤（UUID 形状；省略 = 全部 run） */
+                runId?: string;
+                /** @description 不透明的 keyset 游标（上一页响应的 data.nextCursor）。省略时走原有 OFFSET 分页，响应与之前完全一致；传入时走 keyset 分支并追加 nextCursor。首次进入 keyset 模式传空值（?cursor=）。可与全部过滤器组合，非法游标返回 400（VALIDATION_FAILED），不会静默退回第一页。 */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EscalationPendingPageDto"];
+                };
+            };
+        };
+    };
+    OrchestrationInterventionController_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_FENCED / ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_disposeEscalation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EscalationDispositionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE（escalation_not_escalated / escalation_race_lost / escalation_run_not_dispatchable） / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationJoinController_fork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_FORK_SNAPSHOT_INVALID (422) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_pauseNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_reassign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReassignBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationJoinController_reportResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportResultDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_BRAIN_DECISION_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_resumeNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE / ORCH_BUDGET_REQUIRED / RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_takeover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RESOURCE_LEASE_FENCED / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_cancelRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（run_not_cancellable / run_cancel_too_large） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_pauseRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_INTERVENTION_ALREADY_RESOLVED / ORCH_NODE_NOT_RUNNABLE（run_not_pausable / run_pause_too_large） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    OrchestrationInterventionController_resumeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InterventionBodyDto"];
+            };
+        };
+        responses: {
+            /** @description ORCH_INTERVENTION_UNAUTHORIZED */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ORCH_NODE_NOT_RUNNABLE（resume_not_paused / resume_no_blocked_nodes / run_resume_too_large） / RESOURCE_LEASE_FENCED / ORCH_BUDGET_REQUIRED / ORCH_INTERVENTION_ALREADY_RESOLVED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

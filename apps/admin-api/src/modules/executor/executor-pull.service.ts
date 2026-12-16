@@ -419,7 +419,7 @@ export class ExecutorPullService {
     // 扫描谓词），清掉防止残留。best-effort：清失败无碍，成员随 TTL 过期。
     await client
       .del(this.deploymentCommandsKey(deploymentId))
-      .catch(() => undefined);
+      .catch((): undefined => undefined);
     this.logger.warn(
       `Canceled ${commandIds.length} in-flight pull command(s) for deployment ${deploymentId} ` +
         `(judged FAILED by the stuck sweep): ${commandIds.join(", ")}`,
@@ -755,8 +755,12 @@ export class ExecutorPullService {
   async clear(executorId: string): Promise<void> {
     const client = this.ensureClient();
     if (!client) return;
-    await client.del(this.queueKey(executorId)).catch(() => undefined);
-    await client.del(this.commandQueueKey(executorId)).catch(() => undefined);
+    await client
+      .del(this.queueKey(executorId))
+      .catch((): undefined => undefined);
+    await client
+      .del(this.commandQueueKey(executorId))
+      .catch((): undefined => undefined);
   }
 
   /**
@@ -783,7 +787,7 @@ export class ExecutorPullService {
     // 还没看到标志」的窗口里继续 RPOP 并刷 transient 日志。
     this.shuttingDown = true;
     if (this.client) {
-      await this.client.quit().catch(() => undefined);
+      await this.client.quit().catch((): undefined => undefined);
     }
   }
 }

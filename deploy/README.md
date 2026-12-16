@@ -3,7 +3,7 @@
 > **受众**：执行本机部署的运维 · **状态**：内部 · **最后核对**：2026-11-02
 
 > 2026-10-30 全新部署。项目名 `acf`，数据卷前缀 `acf_`。
-> 凭据在 `/home/yongsheng/.acf-credentials`（600）与仓库根 `.env`（600，已 gitignore）。
+> 凭据在 `~/.acf-credentials`（600）与仓库根 `.env`（600，已 gitignore）。
 
 ## 一、部署形态
 
@@ -19,7 +19,7 @@
 | admin-web | `0.0.0.0:8088` | 控制台 + 统一 API 入口（局域网执行器用它） |
 | admin-api | `127.0.0.1:3105` | 仅本机/容器网络 |
 | registry-pypi | `127.0.0.1:8003` | 私有 PyPI |
-| registry-npm | 未发布 | 仅容器网络（admin-web 代理） |
+| registry-npm | `127.0.0.1:4873` | 仅本机回环发布；容器网络内按 `registry-npm:4873` 访问（admin-web 代理） |
 | postgres / redis | 未发布 | 仅 internal 网络 |
 
 数据卷：`acf_postgres_data`、`acf_redis_data`、`acf_admin_uploads`、
@@ -40,7 +40,7 @@
 ## 三、常用命令
 
 ```bash
-cd /home/yongsheng/project/AutoCodeFlow
+cd "$ACF_ROOT"   # ACF_ROOT=本仓根目录绝对路径
 DC="docker compose -p acf --env-file .env \
   -f docker-compose.yml -f docker-compose.local.yml -f docker-compose.no-executor.yml"
 
@@ -167,25 +167,28 @@ docker restart acf-frpc-1
 > **改完 frps 配置后顺手 `docker restart acf-frpc-1`**，或执行
 > `deploy/frp/enable.sh`（它会重建 frpc 并跑完六项验证）。
 
-## 六、admin-api 上游自愈（已修，2026-10-30）
+## 六、admin-api 上游自愈（已修，2026-10-30；单源收敛 2026-12-16）
 
-镜像内 `apps/admin-web/nginx.conf` 是静态 `proxy_pass http://admin-api:3105;`，
+早期镜像内 `apps/admin-web/nginx.conf` 是静态 `proxy_pass http://admin-api:3105;`，
 nginx 只在**启动期**解析一次。`docker compose up -d admin-api` 重建容器换 IP 后，
 `/api` 会全部 502（页面能开、登录报错），直到 admin-web 重启——本次部署实测踩到。
 
-修法：`docker-compose.local.yml` 把 `deploy/nginx/admin-web.conf` 挂进容器覆盖
-`/etc/nginx/conf.d/default.conf`。该文件在镜像配置基础上**只加两行**：
+修法已并入镜像内**唯一源** `apps/admin-web/nginx.conf`（Dockerfile
+`COPY nginx.conf /etc/nginx/conf.d/default.conf`）：server 级
+`resolver 127.0.0.11 valid=10s ipv6=off;` + 三个 `set $<upstream>` 变量，全部
+`proxy_pass` 走变量形态，每请求经 Docker 内嵌 DNS 解析、`valid=10s` 内收敛，
+重建 admin-api 不再需要动 admin-web。
 
-```nginx
-resolver 127.0.0.11 valid=10s ipv6=off;
-set $admin_api_upstream admin-api:3105;
-```
+- **单源约定**：`infra/nginx/default.conf` 是唯一源的逐字镜像副本（供
+  `test:nginx-sse` 挂进真实 nginx 自检）；`test:ha-compose` 开头静态断言两份
+  字节一致，漂移即红。上游形态改动只改唯一源，再同步副本。
+- **local overlay 第三份副本已清退**：`docker-compose.local.yml` 早期曾把
+  `deploy/nginx/admin-web.conf` 挂进容器覆盖镜像配置，那份是旧静态形态残留
+  （registry 三块静态 `proxy_pass`、缺 `/map` 404 块、无 `X-Upstream` 取证头）。
+  圆次 4 已删除该文件与挂载，local 层不再覆盖任何 nginx 配置，容器用镜像内那份。
 
-并把 4 处 `proxy_pass http://admin-api:3105;` 换成 `http://$admin_api_upstream;`
-（其余安全头、gzip、SSE、/uploads、registry 逐字未动）。效果：每请求解析、
-10s 收敛，重建 admin-api 不再需要动 admin-web。
-
-验证：`nginx -t` 通过；强制重建 admin-api 后 8088 在 6s 内恢复 200。
+验证：两份 conf 分别挂进 `nginx:alpine` 容器 `nginx -t` 均通过；`test:ha-compose`
+在临时 compose 网络 + 桩上游 ×2 下实测多副本轮询与 recreate 收敛（20/20 = 200）。
 兜底：若仍见 `/api` 502 且 error.log 指向旧 IP，`docker restart acf-admin-web-1`。
 
 ## 七、部署时发现并修复的缺陷

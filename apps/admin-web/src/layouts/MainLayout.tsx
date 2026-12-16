@@ -331,8 +331,11 @@ export default function MainLayout() {
     const idx = codes.indexOf(currentLang);
     const next = codes[(idx + 1) % codes.length] as 'zh' | 'en';
     void setLanguage(next).then(() => {
-      // 切换后用**目标语言**播报结果（此刻 t 已指向新语言，读起来才顺）
-      message.success(t('nav.lang.switched', { label: t(`nav.lang.${next}`) }));
+      // 切换后用**目标语言**播报结果。不能用渲染闭包里的 t（它绑定切换前的
+      // 语言，toast 会显示旧语言）；直接读 i18n 实例，此刻已指向新语言。
+      message.success(
+        i18n.t('nav.lang.switched', { label: i18n.t(`nav.lang.${next}`) }),
+      );
     });
   };
 

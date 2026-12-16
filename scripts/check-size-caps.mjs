@@ -28,7 +28,7 @@
  * ## 例外路径（显式排除，不静默）
  *
  * 路径含 `generated`、`.d.ts` 结尾、`dist/`、`locales/`、`node_modules`、`.venv`、
- * `build/`、`coverage/`、`__pycache__`、`.git`。
+ * `build/`、`coverage/`、`test-results/`、`playwright-report/`、`__pycache__`、`.git`。
  * 生成物与本地化的行数不是人写的，判它没有意义；但**必须显式列出来**，
  * 不能靠「正好没扫到」。
  *
@@ -209,6 +209,9 @@ const SKIP_DIRS = new Set([
   "dist-selftest",
   "build",
   "coverage",
+  // Playwright 的本地验收产物可能包含整份工作树快照，源码已在原路径计量。
+  "test-results",
+  "playwright-report",
   "generated",
   "locales",
   // 守卫/脚本自检在 apps/admin-api 下生成的临时编译/夹具目录，属于产物，不是源码。
@@ -1725,9 +1728,11 @@ function runSelftest() {
 
   // ⑪ 例外路径不参与扫描：dist/generated/locales/.d.ts 里的大文件应为空气
   subprocess(
-    "⑪ 例外路径（dist/generated/locales/.d.ts）里的大文件不参与判据 → 绿",
+    "⑪ 例外路径（dist/Playwright 产物/generated/locales/.d.ts）里的大文件不参与判据 → 绿",
     baseTree({
       "apps/fixture/src/dist/big.js": filler(1200),
+      "apps/fixture/test-results/snapshot/src/big.ts": filler(1200),
+      "apps/fixture/playwright-report/assets/big.js": filler(1200),
       "apps/fixture/src/generated/big.ts": filler(1200),
       "apps/fixture/src/locales/zh.ts": filler(1200),
       "apps/fixture/src/types.d.ts": filler(1200),

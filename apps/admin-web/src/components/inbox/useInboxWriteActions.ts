@@ -18,6 +18,11 @@ import {
 
 type ActingAction = 'approve' | 'reject' | 'grant' | 'deny' | 'resume';
 type T = ReturnType<typeof useTranslation>['t'];
+type ActingRunner = (
+  item: InboxItem,
+  action: ActingAction,
+  fn: () => Promise<void>,
+) => Promise<void>;
 
 /**
  * Round14-A：处置成功后的**唯一**通知出口 —— 两条通道都要发，缺一不可。
@@ -54,13 +59,35 @@ export function useInboxWriteActions(reload: () => Promise<void>) {
     });
   };
 
+  /**
+   * 在途闸：与 `confirmReject` 同口径——写请求挂起期间把本行标成
+   * `actingId/actingAction`，行内按钮据此进入 loading/disabled（antd Button
+   * loading 时 handleClick 直接 return，第二下点击被吞），请求 settle 后在
+   * `finally` 复位，失败仍可重试，不做永久禁用。
+   *
+   * 此前只有 reject 设置 acting 态；approve/grant/deny/resume 的行按钮虽然
+   * 接了 `rowActing && actingAction === ...` 的 loading 分支，但 actingId 从未
+   * 被置位，保护分支永远不触发——确认框确认后到列表刷新落地前，行按钮仍可
+   * 再次点开确认框，存在连点发出第二次写请求的窗口（对照 r9 拒绝双提交）。
+   */
+  const acting = (item: InboxItem, action: ActingAction, fn: () => Promise<void>): Promise<void> => {
+    setActingId(item.id);
+    setActingAction(action);
+    return fn().finally(() => {
+      setActingId(null);
+      setActingAction(null);
+    });
+  };
+
   const handleApprove = (item: InboxItem) => {
     const dep = item.deployment;
     if (!dep) return;
-    confirmThen(t('inbox.approveConfirm.title', { title: item.title }), async () => {
-      await deploymentsApi.approve(dep.id);
-      message.success(t('inbox.success.approved'));
-    });
+    confirmThen(t('inbox.approveConfirm.title', { title: item.title }), () =>
+      acting(item, 'approve', async () => {
+        await deploymentsApi.approve(dep.id);
+        message.success(t('inbox.success.approved'));
+      }),
+    );
   };
 
   const openReject = (item: InboxItem) => {
@@ -87,38 +114,44 @@ export function useInboxWriteActions(reload: () => Promise<void>) {
     }
   };
 
-  const handleGrant = (item: InboxItem) => grantPublishApproval(item, t, confirmThen);
+  const handleGrant = (item: InboxItem) =>
+    grantPublishApproval(item, t, confirmThen, acting);
 
-  const handleDeny = ({ session, approval, title }: InboxItem) => {
+  const handleDeny = (item: InboxItem) => {
+    const { session, approval, title } = item;
     if (!session || !approval) return;
     confirmThen(
       t('inbox.denyConfirm.title', { title, tool: approval.toolName }),
-      async () => {
-        const result = await agentApi.denyApproval(session.id, approval.approvalKey);
-        // 生成合同里 approval 是快照行，可能为 null（理论路径：行已被并发清理）
-        const snapshot = result.approval;
-        if (result.ok && snapshot?.status === 'denied') {
-          message.success(t('inbox.success.denied'));
-        } else {
-          message.warning(t('inbox.approvalState', {
-            status: agentApprovalStatusLabel(
-              typeof snapshot?.status === 'string' ? snapshot.status : null,
-              t,
-            ),
-          }));
-        }
-      },
+      () =>
+        acting(item, 'deny', async () => {
+          const result = await agentApi.denyApproval(session.id, approval.approvalKey);
+          // 生成合同里 approval 是快照行，可能为 null（理论路径：行已被并发清理）
+          const snapshot = result.approval;
+          if (result.ok && snapshot?.status === 'denied') {
+            message.success(t('inbox.success.denied'));
+          } else {
+            message.warning(t('inbox.approvalState', {
+              status: agentApprovalStatusLabel(
+                typeof snapshot?.status === 'string' ? snapshot.status : null,
+                t,
+              ),
+            }));
+          }
+        }),
       true,
     );
   };
 
-  const handleResume = ({ canResume, session, title }: InboxItem) => {
+  const handleResume = (item: InboxItem) => {
+    const { canResume, session, title } = item;
     if (!canResume || !session) return;
-    confirmThen(t('inbox.resumeConfirm.title', { title }), async () => {
-      const result = await agentApi.resume(session.id);
-      if (result.ok) message.success(t('inbox.success.resumed'));
-      else message.warning(result.reason || t('inbox.resumeNotQueued'));
-    });
+    confirmThen(t('inbox.resumeConfirm.title', { title }), () =>
+      acting(item, 'resume', async () => {
+        const result = await agentApi.resume(session.id);
+        if (result.ok) message.success(t('inbox.success.resumed'));
+        else message.warning(result.reason || t('inbox.resumeNotQueued'));
+      }),
+    );
   };
 
   return {
@@ -164,22 +197,25 @@ function grantPublishApproval(
   item: InboxItem,
   t: T,
   confirm: (title: string, action: () => Promise<void>) => void,
+  acting: ActingRunner,
 ): void {
   const { session, approval } = item;
   if (!session || !approval) return;
-  confirm(t('agents.approval.confirmTitle', { tool: approval.toolName }), async () => {
-    const result = await agentApi.grantApproval(session.id, approval.approvalKey);
-    // 生成合同里 approval 是快照行，可能为 null（理论路径：行已被并发清理）
-    const snapshot = result.approval;
-    if (result.ok && snapshot?.status === 'granted') {
-      message.success(t('agents.approval.grantOk', { key: approval.approvalKey }));
-    } else {
-      message.warning(t('inbox.approvalState', {
-        status: agentApprovalStatusLabel(
-          typeof snapshot?.status === 'string' ? snapshot.status : null,
-          t,
-        ),
-      }));
-    }
-  });
+  confirm(t('agents.approval.confirmTitle', { tool: approval.toolName }), () =>
+    acting(item, 'grant', async () => {
+      const result = await agentApi.grantApproval(session.id, approval.approvalKey);
+      // 生成合同里 approval 是快照行，可能为 null（理论路径：行已被并发清理）
+      const snapshot = result.approval;
+      if (result.ok && snapshot?.status === 'granted') {
+        message.success(t('agents.approval.grantOk', { key: approval.approvalKey }));
+      } else {
+        message.warning(t('inbox.approvalState', {
+          status: agentApprovalStatusLabel(
+            typeof snapshot?.status === 'string' ? snapshot.status : null,
+            t,
+          ),
+        }));
+      }
+    }),
+  );
 }

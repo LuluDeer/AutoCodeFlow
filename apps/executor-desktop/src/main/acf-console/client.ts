@@ -87,6 +87,10 @@ export function buildAcfUrl(baseUrl: string, path: string): string {
 /**
  * 拆 admin-api 的 `{code,message,data}` 包络；同时兼容裸 body（老 fake server /
  * 少数非标准端点）。非 2xx code 以 {ok:false,error} 返回，message 经脱敏。
+ *
+ * 契约判据（QA-07 contract.json `passthrough.stringCodeEnvelope` /
+ * `knownHeuristicEdge`）：**data 键存在 + code 是 number** 才算信封。
+ * 字符串 code（如 `"200"`）是业务 body，必须原样透传，不做数值化。
  */
 export function unwrapAcfEnvelope<T>(raw: string): UnwrapResult<T> {
   let parsed: unknown;
@@ -97,8 +101,8 @@ export function unwrapAcfEnvelope<T>(raw: string): UnwrapResult<T> {
   }
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
     const rec = parsed as Record<string, unknown>;
-    if ('code' in rec && 'data' in rec) {
-      const code = Number(rec.code);
+    if ('data' in rec && typeof rec.code === 'number') {
+      const code: number = rec.code;
       const message = sanitizeText(typeof rec.message === 'string' ? rec.message : '');
       // admin-api 的业务码：0 = 成功（登录/管理面端点普遍用 0），或标准 HTTP 2xx。
       // 其它非零业务码（如 1/40001）与 4xx/5xx 都是失败。
@@ -110,6 +114,22 @@ export function unwrapAcfEnvelope<T>(raw: string): UnwrapResult<T> {
     }
   }
   return { ok: true, data: parsed as T };
+}
+
+/**
+ * 从错误响应体抽人读文案（QA-07 `errorBody` 向量）：
+ * `message`(string) → `message`(string[], `"; "` 连接) → `error`(string) → 空串。
+ * 空串表示 body 里没有可提取细节：调用方必须保留原始状态码/文本，不得吞掉。
+ * 文案与 `unwrapAcfEnvelope` 同一套脱敏规则，不泄 token 原文。
+ */
+export function detailFromErrorBody(body: unknown): string {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return '';
+  const d = body as Record<string, unknown>;
+  const m = d.message;
+  if (typeof m === 'string' && m) return sanitizeText(m);
+  if (Array.isArray(m) && m.length) return sanitizeText(m.map(String).join('; '));
+  if (typeof d.error === 'string' && d.error) return sanitizeText(d.error);
+  return '';
 }
 
 /** 统一发一次请求（含 Bearer / 超时 / 拆包），不含 401 刷新逻辑。 */
@@ -146,10 +166,11 @@ async function attempt<T>(
     }
     const parsed = unwrapAcfEnvelope<T>(text);
     if (!res.ok) {
+      const detail = parsed.ok ? detailFromErrorBody(parsed.data) : parsed.error;
       return {
         ok: false,
         status,
-        error: parsed.ok ? sanitizeText(`HTTP ${status}`) : parsed.error,
+        error: detail || sanitizeText(`HTTP ${status}`),
       };
     }
     if (!parsed.ok) return { ok: false, status, error: parsed.error };

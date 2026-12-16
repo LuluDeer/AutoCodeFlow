@@ -82,6 +82,7 @@ export default function EmployeeMobileList({
             <Link
               to={`/employees/${record.id}`}
               title={record.name}
+              className="employee-mobile-card-name"
               style={{
                 minWidth: 0,
                 overflow: 'hidden',
@@ -104,21 +105,26 @@ export default function EmployeeMobileList({
           <div style={{ marginTop: 4, fontSize: 12, color: 'var(--chart-axis-text)' }}>
             {`${t('empList.col.updatedAt')}: ${formatRelativeTime(record.updatedAt, t)}`}
           </div>
-          <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+          <div
+            className="employee-mobile-card-actions"
+            style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}
+          >
             <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => onOpen(record.id)}>
               {t('empList.action.detail')}
             </Button>
             <Tooltip title={record.status === 'archived' ? t('empList.archive.alreadyArchived') : undefined}>
-              <Button
-                type="link"
-                size="small"
-                danger
-                disabled={record.status === 'archived'}
-                icon={<LockOutlined />}
-                onClick={() => onArchive(record)}
-              >
-                {t('empList.action.archive')}
-              </Button>
+              <span>
+                <Button
+                  type="link"
+                  size="small"
+                  danger
+                  disabled={record.status === 'archived'}
+                  icon={<LockOutlined />}
+                  onClick={() => onArchive(record)}
+                >
+                  {t('empList.action.archive')}
+                </Button>
+              </span>
             </Tooltip>
           </div>
         </Card>

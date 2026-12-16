@@ -291,6 +291,7 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 .acf-table-columns-toggle { max-height: 400px; overflow-y: auto; }
 .acf-table-cell-editing { padding: 0 !important; }
 .acf-table-cell-editing .ant-input,
+.acf-table-cell-editing .ant-select,
 .acf-table-cell-editing .ant-select-selector {
   border: 1px solid var(--acf-color-primary) !important;
   box-shadow: 0 0 0 3px var(--acf-color-accent-soft) !important;
@@ -396,6 +397,7 @@ h4.ant-typography { font-size: var(--acf-font-md) !important; }
 
 .ant-btn:focus-visible,
 .ant-input:focus-visible,
+.ant-select:focus-visible,
 .ant-select-selector:focus-visible,
 .ant-picker:focus-visible,
 .ant-menu-item:focus-visible,
@@ -472,19 +474,35 @@ button:disabled,
   pointer-events: none;
 }
 
+/* 控件圆角统一到控制档 --acf-radius-sm(6px)。antd v6 Select 的外层是
+   `.ant-select`、内层内容是 `.ant-select-content`（旧 v5 为 `.ant-select-selector`），
+   两个代际的类都列出，避免外层包装继续吃 antd 全局 8px 圆角。 */
 .ant-input,
+.ant-input-affix-wrapper,
 .ant-input-number,
+.ant-input-number-affix-wrapper,
+.ant-select,
 .ant-select-selector,
 .ant-picker {
   border-radius: var(--acf-radius-sm) !important;
+}
+
+.ant-input,
+.ant-input-number,
+.ant-select-content,
+.ant-select-selector,
+.ant-picker {
   font-size: var(--acf-font-sm) !important;
 }
 
-.ant-select-selector { min-height: 34px !important; }
+/* 桌面端 Select 与输入框/按钮同一基线 32px（antd 默认 Select 内容偏矮，渲染成 30px）。 */
+.ant-select { min-height: 32px; align-items: center; }
 
 .ant-input:focus,
 .ant-input-focused,
 .ant-input-affix-wrapper-focused,
+.ant-select-focused .ant-select,
+.ant-select-focused .ant-select-content,
 .ant-select-focused .ant-select-selector,
 .ant-picker-focused {
   border-color: var(--acf-color-primary) !important;
@@ -506,7 +524,11 @@ button:disabled,
 .ant-badge-status-text { font-size: var(--acf-font-sm) !important; white-space: nowrap; }
 .ant-badge-status-dot { width: 8px !important; height: 8px !important; }
 .ant-divider { margin: var(--acf-space-5) 0 !important; }
-.ant-descriptions { font-size: var(--acf-font-sm); }
+.ant-descriptions,
+.ant-descriptions .ant-descriptions-item-label,
+.ant-descriptions .ant-descriptions-item-content {
+  font-size: var(--acf-font-sm);
+}
 .ant-descriptions .ant-descriptions-item-label {
   color: var(--acf-color-text-secondary) !important;
   font-weight: var(--acf-fw-medium) !important;
@@ -830,22 +852,24 @@ a.ant-typography.ant-typography-danger,
 
 .ant-form-item-has-error .ant-input,
 .ant-form-item-has-error .ant-input-number,
+.ant-form-item-has-error .ant-select,
 .ant-form-item-has-error .ant-select-selector,
 .ant-form-item-has-error .ant-picker {
   border-color: var(--acf-color-danger) !important;
   box-shadow: 0 0 0 2px var(--acf-color-danger-bg) !important;
 }
 .ant-form-item-has-error .ant-input:focus,
+.ant-form-item-has-error .ant-select-focused .ant-select,
 .ant-form-item-has-error .ant-select-focused .ant-select-selector,
 .ant-form-item-has-error .ant-picker-focused {
   box-shadow: 0 0 0 3px var(--acf-color-danger-border) !important;
 }
 .ant-form-item-has-warning .ant-input,
-.ant-form-item-has-warning .ant-select-selector { border-color: var(--acf-color-warning) !important; }
+.ant-form-item-has-warning .ant-select { border-color: var(--acf-color-warning) !important; }
 .ant-form-item-has-success .ant-input,
-.ant-form-item-has-success .ant-select-selector { border-color: var(--acf-color-success) !important; }
+.ant-form-item-has-success .ant-select { border-color: var(--acf-color-success) !important; }
 .ant-form-item-is-validating .ant-input,
-.ant-form-item-is-validating .ant-select-selector { border-color: var(--acf-color-info) !important; }
+.ant-form-item-is-validating .ant-select { border-color: var(--acf-color-info) !important; }
 .ant-form-item-explain-error {
   display: flex;
   align-items: flex-start;
@@ -880,6 +904,7 @@ a.ant-typography.ant-typography-danger,
   z-index: 10;
   margin: 0 calc(var(--acf-space-6) * -1) calc(var(--acf-space-6) * -1);
   padding: var(--acf-space-4) var(--acf-space-6);
+  padding-bottom: calc(var(--acf-space-4) + env(safe-area-inset-bottom, 0px));
   background: var(--acf-color-surface);
   box-shadow: var(--acf-shadow-3);
 }
@@ -1268,7 +1293,7 @@ html[data-theme='dark'] .ant-tag-lime,
 @media (prefers-contrast: high) {
   .ant-btn,
   .ant-input,
-  .ant-select-selector,
+  .ant-select,
   .ant-card { border-width: 2px !important; }
   :focus-visible { outline-width: 3px !important; }
   body { font-weight: var(--acf-fw-medium) !important; }

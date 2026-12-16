@@ -93,8 +93,8 @@ return { audits: results.map((r, i) => ({ domain: args.domains[i].id, ...(r ?? {
 
 - 只读；审计范围 = 给定路径及其依赖；
 - 先 CodeGraph（MCP `codegraph_explore`，退化 `codegraph explore`），
-  再 grep/read；参考实现在 `/home/yongsheng/project/langgraph`、
-  `/home/yongsheng/project/langchain`（引真实文件，不凭记忆）；
+  再 grep/read；参考实现在 `<REF_ROOT>/langgraph`、
+  `<REF_ROOT>/langchain`（引真实文件，不凭记忆）；
 - 只报**能在真实调用路径上产生错误行为**的缺陷；必须给
   `文件:行号 + 逐字代码 + 触发路径 + 现有测试是否覆盖 + 最小修法 + 风险 + 测试`；
 - 已修过的 GAP-1/2/5 不要重复报；工作区未提交的半成品要当作可疑对象审；

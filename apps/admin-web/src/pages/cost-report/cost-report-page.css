@@ -1,0 +1,103 @@
+/**
+ * 成本报表页（/employee-cost-report）页面级版式。
+ *
+ * 边界：只作用于 `.cost-report-page` 容器内的成本专属结构；不覆盖全局控件皮肤、
+ * 不改 antd 组件令牌。字段栅格 / 操作组对齐 / 错误块节奏按 1920 / 1440 / 1280 /
+ * 768 / 390 五档收敛。
+ */
+
+/* ── 筛选条：字段栅格 + 操作组（查询 / 重置 / 刷新） ─────────────────────── */
+
+.cost-report-page .cost-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cost-filter-fields {
+  display: grid;
+  grid-template-columns: 176px minmax(220px, 1fr) minmax(220px, 1fr) minmax(260px, 1fr);
+  gap: 12px 8px;
+  align-items: center;
+}
+
+/* 日期范围：两个单日期选择器同组对齐，不再拆到两行。 */
+.cost-filter-range {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cost-filter-range .ant-picker {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.cost-filter-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 平板 / 窄桌面：字段两列折行。 */
+@media (max-width: 1279px) {
+  .cost-filter-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* 手机：字段单列；操作组左对齐，按钮组不在日期控件旁被压缩。 */
+@media (max-width: 639px) {
+  .cost-filter-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .cost-filter-actions {
+    justify-content: flex-start;
+  }
+}
+
+/* ── 汇总区 / 列表区节奏 ────────────────────────────────────────────────── */
+
+.cost-report-page .cost-summary-grid {
+  width: 100%;
+}
+
+.cost-report-page .cost-summary-cards,
+.cost-report-page .cost-split-row {
+  width: 100%;
+}
+
+/* 错误块：与全站卡片 6px 圆角、16/18 内距对齐（StateError 自带内联 24/8，
+   这里在成本页作用域内收紧，避免错误块比正常卡片更"厚"）。 */
+.cost-report-page [data-testid='state-error'] {
+  padding: 16px 18px !important;
+  border-radius: var(--cx-radius-sm, 6px) !important;
+}
+
+.cost-report-page [data-testid='state-error'] .ant-space {
+  margin-top: 12px;
+}
+
+/* 分页行：与工具条 / 卡片底边同节奏。 */
+.cost-report-page .cost-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.cost-report-page .cost-pagination .ant-pagination {
+  margin: 0;
+}
+
+/* 窄屏分页：总数文案与页码器同排，不被挤出视口。 */
+@media (max-width: 639px) {
+  .cost-report-page .cost-pagination {
+    justify-content: space-between;
+  }
+}

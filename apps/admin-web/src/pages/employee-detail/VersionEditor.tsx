@@ -105,11 +105,15 @@ export default function VersionEditor({
   };
 
   const handleSave = () => {
-    const triggerConfig: EmployeeTriggerConfig[] = triggers.map((row) => ({
-      kind: 'cron',
-      expression: row.expression.trim(),
-      timezone: row.timezone.trim() || DEFAULT_TIMEZONE,
-    }));
+    // 表达式为空的行按「未添加」归一掉：避免空 cron 行落进 triggerConfig，
+    // 空时区回落默认值；格式合法性仍由后端 PATCH 守卫。
+    const triggerConfig: EmployeeTriggerConfig[] = triggers
+      .filter((row) => row.expression.trim() !== '')
+      .map((row) => ({
+        kind: 'cron',
+        expression: row.expression.trim(),
+        timezone: row.timezone.trim() || DEFAULT_TIMEZONE,
+      }));
     onSave({
       personaPrompt: personaPrompt,
       capabilitySet,

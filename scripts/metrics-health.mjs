@@ -6,13 +6,15 @@
  * 达标状态。输入 = 各指标脚本的实测值；输出 = 每条指标的 met/status + 总体 healthy。
  *
  * PM 裁决口径：
- *   · W4 留存率 ≥ 0.4；SOP 成功率 ≥ 0.9；人工接管率 ≤ 0.1；北极星升主 eligible=true。
+ *   · W4 留存率 ≥ 0.4；SOP 成功率 ≥ 0.9；人工接管率 ≤ 0.1；24h 激活率 ≥ 0.6；
+ *     北极星升主 eligible=true。
  *   · 无样本（value=null）⇒ status='no_data' 且 **met=false**——绝不算达标，
  *     避免「零样本假装达标」（与三个指标脚本"空样本 rate=null 不伪造"一致）。
  *   · healthy=true 当且仅当所有 check 都 met=true。
- *   · TTFV 中位数 ≤10min / 24h 激活 ≥60% 暂不纳入：ttfv-real-metrics.mjs 口径
- *     较复杂（PERCENTILE_CONT + 多 CTE），其 warnings/样本判定需单独对齐，避免
- *     在健康度脚本里复刻一套可能漂移的口径——属独立的后续接入。
+ *   · TTFV 中位数 ≤10min 暂不纳入：ttfv-real-metrics.mjs 口径较复杂
+ *     （PERCENTILE_CONT + 多 CTE），其 warnings/样本判定需单独对齐，避免在健康度
+ *     脚本里复刻一套可能漂移的口径——属独立的后续接入。24h 激活率（activation_24h）
+ *     已由同一脚本产出，本轮纳入健康度判定。
  *
  * 纯函数 evaluateHealth，零依赖、无副作用。CLI --selftest / --report --input。
  */
@@ -22,6 +24,7 @@ const TARGETS = {
   w4_retention: { comparator: ">=", target: 0.4, label: "W4 实例留存率" },
   sop_success: { comparator: ">=", target: 0.9, label: "SOP 成功率" },
   sop_takeover: { comparator: "<=", target: 0.1, label: "人工接管率" },
+  activation_24h: { comparator: ">=", target: 0.6, label: "24h 激活率" },
   north_star_promotion: { comparator: "is_true", target: true, label: "北极星升主判据" },
 };
 
@@ -45,6 +48,7 @@ function judge(name, value) {
  *   w4_retention_rate: number|null,
  *   sop_success_rate: number|null,
  *   sop_takeover_rate: number|null,
+ *   activation_24h: number|null,
  *   north_star_promotion_eligible: boolean,
  * }
  */
@@ -53,6 +57,7 @@ export function evaluateHealth(inputs = {}) {
     judge("w4_retention", inputs.w4_retention_rate ?? null),
     judge("sop_success", inputs.sop_success_rate ?? null),
     judge("sop_takeover", inputs.sop_takeover_rate ?? null),
+    judge("activation_24h", inputs.activation_24h ?? null),
     judge("north_star_promotion", inputs.north_star_promotion_eligible ?? null),
   ];
   const unmet = checks.filter((c) => c.status === "unmet").map((c) => c.name);
@@ -74,32 +79,32 @@ export function evaluateHealth(inputs = {}) {
 export const FIXTURES = [
   {
     name: "全达标",
-    inputs: { w4_retention_rate: 0.45, sop_success_rate: 0.95, sop_takeover_rate: 0.05, north_star_promotion_eligible: true },
+    inputs: { w4_retention_rate: 0.45, sop_success_rate: 0.95, sop_takeover_rate: 0.05, activation_24h: 0.7, north_star_promotion_eligible: true },
     expected: { healthy: true, unmet: [], noData: [] },
   },
   {
-    name: "边界值正好达标：0.4/0.9/0.1",
-    inputs: { w4_retention_rate: 0.4, sop_success_rate: 0.9, sop_takeover_rate: 0.1, north_star_promotion_eligible: true },
+    name: "边界值正好达标：0.4/0.9/0.1/0.6",
+    inputs: { w4_retention_rate: 0.4, sop_success_rate: 0.9, sop_takeover_rate: 0.1, activation_24h: 0.6, north_star_promotion_eligible: true },
     expected: { healthy: true, unmet: [], noData: [] },
   },
   {
     name: "W4 未达标",
-    inputs: { w4_retention_rate: 0.35, sop_success_rate: 0.95, sop_takeover_rate: 0.05, north_star_promotion_eligible: true },
+    inputs: { w4_retention_rate: 0.35, sop_success_rate: 0.95, sop_takeover_rate: 0.05, activation_24h: 0.7, north_star_promotion_eligible: true },
     expected: { healthy: false, unmet: ["w4_retention"], noData: [] },
   },
   {
-    name: "SOP 成功率未达标 + 接管率超标",
-    inputs: { w4_retention_rate: 0.5, sop_success_rate: 0.85, sop_takeover_rate: 0.15, north_star_promotion_eligible: true },
-    expected: { healthy: false, unmet: ["sop_success", "sop_takeover"], noData: [] },
+    name: "SOP 成功率未达标 + 接管率超标 + 激活率不足",
+    inputs: { w4_retention_rate: 0.5, sop_success_rate: 0.85, sop_takeover_rate: 0.15, activation_24h: 0.5, north_star_promotion_eligible: true },
+    expected: { healthy: false, unmet: ["sop_success", "sop_takeover", "activation_24h"], noData: [] },
   },
   {
     name: "无样本：no_data 且 met=false（不算达标）",
-    inputs: { w4_retention_rate: null, sop_success_rate: null, sop_takeover_rate: null, north_star_promotion_eligible: false },
-    expected: { healthy: false, unmet: ["north_star_promotion"], noData: ["w4_retention", "sop_success", "sop_takeover"] },
+    inputs: { w4_retention_rate: null, sop_success_rate: null, sop_takeover_rate: null, activation_24h: null, north_star_promotion_eligible: false },
+    expected: { healthy: false, unmet: ["north_star_promotion"], noData: ["w4_retention", "sop_success", "sop_takeover", "activation_24h"] },
   },
   {
     name: "混合：部分达标 + 部分无数据",
-    inputs: { w4_retention_rate: 0.5, sop_success_rate: null, sop_takeover_rate: 0.05, north_star_promotion_eligible: true },
+    inputs: { w4_retention_rate: 0.5, sop_success_rate: null, sop_takeover_rate: 0.05, activation_24h: 0.7, north_star_promotion_eligible: true },
     expected: { healthy: false, unmet: [], noData: ["sop_success"] },
   },
 ];

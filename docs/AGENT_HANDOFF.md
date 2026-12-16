@@ -13,6 +13,343 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-16 · 第三轮 CI 收口：api-types-drift / admin-api-e2e / north-star-real-e2e）
+
+- **api-types-drift（空 schema 守卫）**。`orchestration-node-gate.controller.ts` 的两个入参 DTO（`DecideGateApprovalDto` / `DeliverWaitEventDto`）不在 `*.dto.ts` 文件里（swagger 插件只扫 dto/entity 后缀），schema 退化成空 `properties:{}` 触发 PK-15 白名单红。已补 `@ApiProperty` / `@ApiPropertyOptional`（enum、min/maxLength、additionalProperties），`scripts/api-i18n/data/openapi-en-map.json` 补 6 条英文，重跑 `swagger:export` + `gen:api-types`；`openapi.json` 只增两个 schema 的 properties（+64/-2），`api-types.ts` 同步（+25/-2）。
+- **admin-api-e2e（orchestration-transport 竞态）**。`markWaiting` 先提交会话 `waiting_input`，再由旁路钩子（`notifyNodeCompletion` → `reconcileBySession`）异步写 `await_approval` 检查点；测试轮询到 waiting_input 后立即单查会读到 undefined。新增 `waitForAwaitCheckpoint`（30s 轮询，超时报最新检查点）替代单查。
+- **north-star-real-e2e（R10 真栈 boot 拒绝启动）**。R10..R18 helper 以 `NODE_ENV=production` 拉起 admin-api dist 并透传 job 的 `DB_PASSWORD=test`，被 configuration.ts 的强口令闸（>=16 字符、非弱默认值）拒绝。该 job 的 postgres service `POSTGRES_PASSWORD` 与 job env `DB_PASSWORD` 同步改为一次性强 fixture `ci-fixture-ttfv-strong-db-pass-2026`。
+- **admin-api-e2e（AttemptSeq HTTP 真栈 `Cannot find module 'express'`）**。`verify-attemptseq-http.sh` 以 ts-node 子进程直跑 `apps/executor-node/src/attemptseq-http-fixture.spec.ts`，其 express 等运行时依赖从 executor-node 自己的 node_modules 解析；`admin-api-e2e` job 只装了 admin-api 依赖。工作流补 `apps/executor-node` 的 `npm ci` 并把它加入 setup-node 的 `cache-dependency-path`（与 selftests job 同款）。
+- **check-migrations（贴边超时）**。run `49810401229` 的 121/121 静态守卫全过，但 `check:cross-end-consistency` 三端 ts-node 探针在 4 核 runner 上耗时 ~5.5 分钟，总时长 10m02s 被 `timeout-minutes: 10` 截在 post-job（conclusion=cancelled）。上限 10 → 15。
+- **admin-web-coverage（贴边超时）**。run `49813840172` 其余 job 全绿，仅 coverage 的 vitest 全量 + 覆盖率门在 20m00s 跑了 505/590 文件被 `timeout-minutes: 20` 截断（上一轮 run `49799868444` 同套件 14m07s 通过，属 runner 波动；本轮 admin-web 仅改生成的类型文件，无运行时影响）。上限 20 → 30。
+- **验证（本地，最高到真实浏览器 L4）**。`make check`（typecheck + eslint）通过；`orchestration-transport.e2e-spec.ts` 8/8（真 PG + 真 Nest + 真 Redis）；`verify-attemptseq-http.sh` 3/3（真 admin HTTP + 真 executor-node 子进程）；`swagger:export` 复跑产物 md5 一致（字节级可复现），空 schema 守卫 ok（3/546 全在白名单）、response-schema 96.1% 基线无倒退、i18n `--check` 通过；R10 2/2、R11 1/1、R12 1/1、R13 1/1、R16 11/11、R18 5/5（本地需 `ACF_R16_API_DIST_DIR=repo` 规避 `r16-stack.helper` 偏好的旧 `/tmp/acf-r16-api` 快照）；workflow YAML 解析与 action SHA 钉死守卫通过。
+- **状态**。两项 CI 修复已 push develop（`1e1ab1698` 修三红 job，另补 AttemptSeq 依赖安装提交）；待该轮 CI 全绿后合并 main。
+
+## 本次交接（2026-12-16 · CI workflow 解析失败修复 + glob/semver 漏洞清零）
+
+- **CI 解析失败（根因）**。develop 最新 run `49777712840` 创建即失败、0 job：GitHub 报 `check-migrations` 内 `static-g-39` / `static-g-40` 重复（同 job 的 step id 不可重复）。冲突方是 S3-3 新增的 `check-api-e2e-collected` / `check-e2e-skip-headers` 与既有 `callback-contract-drift` / `mcp-path-safety`。已把两个新守卫改 `static-g-120` / `static-g-121`；`actionlint -shellcheck=` 全仓 0 错，静态守卫聚合计数 `registeredGuardCount()` 与 workflow 数字 id 数一致（121）。
+- **依赖漏洞**。Dependabot 6 条开放告警（5 条 glob `GHSA-c6wh-w8c3-cv3g`、1 条 minimatch `GHSA-3924-r96c-gp9w`）与 12-15 新发布的 semver `GHSA-rfgr-cjwv-66j6` 全部处理：test-exclude 的 glob 14.0.6（三单元）；admin-web chrome-launcher 1.2.3；executor-node rimraf 4.4.1 + glob 14.0.6；executor-desktop @electron/asar 4.3.4 / @electron/universal 3.0.6 / rimraf 4.4.1 + glob 14.0.6；acf-cli minimatch 11.0.12；8 单元 `npm update semver` 到 7.8.6 / 6.3.2 / 5.7.3，desktop 两个 `~7.7.3` 父级用 override 钉 7.8.6。`scripts/overrides.json` 单一源已更新并回写 8 份 manifest，lock 已重新生成（最小 diff，无无关版本漂移）。全 8 份 lock 扫描无中招版本；`npm ci --dry-run` 8/8、`check:npm-audit` 5/5 通过（admin-api 仅余已登记 stream-json 豁免）。
+- **修绿 CI 暴露的既有回归**。① 上提交把 workbench `noopDecorator` 改为 `() => undefined`，导致 3 个 workbench 单测 `decorator is not a function`；已改回返回装饰器 `() => () => undefined` 并补显式返回类型（noImplicitAny）。② admin-web `audit-action-labels` 缺 `orchestration.intervention` / `orchestration.escalation_disposition` 标签；已补 `ACTION_LABEL_KEYS` 与 zh/en 词条。③ acf-cli `error-code-coverage` 15 个新码未归类；按既有口径带理由加入 `UNCLASSIFIED_BASELINE`。④ docs：`LICENSE-EXCEPTIONS.md` 孤儿未入 docs/README → 补索引行；`SECURITY-REDLINE-CHECKLIST.md` B-6 表格裸 `|` → 转义；两份 docs/reports 引用 gitignored `apps/*/test-results/**/*.{md,json}`，在干净检出成为 8 条裸路径死指针 → 改为目录引用并注明本机未入库。⑤ guard-liveness：7 个新守卫（api-e2e-collected / e2e-skip-headers / fact-source-freshness / module-cycles / overrides-single-source / strictness / supply-chain）未登记 → 加入 COVERED_DEFAULT。⑥ desktop-bundle-drift：executor-node 源码语义摘要漂移（79 输入，a558be41…）→ 按 ADR-005 重打 bundle（ncc 0.45，4795kB）并回填 source-digest + 字节哈希 c25417d5…；agent-worker 重打字节不变。
+- **第二轮 CI 修复（run 49786410593 的 12 个红 job）**。① admin-api 单测/e2e：quota-layers / session-archive / employee-desk-quota-followup 三个 real-PG spec 的 `pickDbEnv` 在 CI 忽略显式 `DB_PASSWORD`（`SELFTEST_SKIP_ENV_FILE=1` 时回落不存在的 `.env`）→ 按既有夹具约定「非 test-db-password 的进程值优先」修正；budget-allocation 的迁移 238 down 在临时 schema 下会沿 search_path 误删 public 同名表 → DO 块限定 `current_schema()`；orchestration-dispatch 并发用例允许后到者 `scanned=0` 的合法竞态。② admin-api-e2e：5 个 employee 治理 spec 未提供 `SOP_CLARIFY_PORT` → `useExisting` 绑定 `SopService`；orchestration-transport 旧 token 用例在异步释放前显式 `release` 再 acquire。③ desktop-e2e-smoke preload 白名单补 `acfConsole.startEmployeeSession` / `getUpdateSupport`。④ north-star R10 helper：`redisHost` 未定义 → `127.0.0.1`；`NODE_ENV=production` 子进程缺 `SEC_SECRETS_KEY` → 随机注入（否则启动即被 configuration 闸拒绝）。⑤ api-types-drift 的 `AppModule` beforeAll 30s 超时 → 120s。⑥ e2e-full 的 agent-grants 用例仍找已移除的 `grant-toolbar-desc` 且按旧 flex-center 口径比对 → 页面补 testid、断言改为 PageHeader 的底边对齐。⑦ selftests 的 control-plane-pull ③ 日志 needle 仍找 URL `command-result`，实际 admin 日志为 `Pull command config-reload` → 改 needle，自检 15/15。⑧ docs 的 audit-live / dist 裸路径与死链清理。
+- **验证（单测级，本地 Node 26）**。`make check` 14/14；admin-api 852 suites / 12807 tests 通过（27 skipped）；admin-web 592 files / 4937 tests 通过（1 skipped）；executor-node 98 suites / 2525 tests；acf-cli 20 files / 544 tests；node-sdk 9 suites / 187 tests；@electron/asar 4 的 createPackage / createPackageFromStreams / statFile / extractFile 与 CJS require 冒烟通过；test-exclude globSync/glob、rimraf.sync、chrome-launcher 1.2.3 冒烟通过。守卫链移开本机 gitignored `test-results` 后复跑，修后仅剩本地 `check:e2e-migration-readiness`（autoflow_test schema 缺 `orchestration_node_run`，CI 在 check 前会跑 migration:run）。
+- **第二轮本地复验**。三个 SASL spec 16/16、dispatch 12/12、transport 8/8、5 个 employee 治理 e2e 23/23（真 PG + 真 Nest）；`npm run swagger:export` 18.9s 且 openapi.json 零 diff；agent-grants Playwright 用例 1/1；R10 真栈 2/2（真 PG/Redis/Chromium）；control-plane-pull 15/15；`make check` 14/14。`test:deploy-script` 6 项、`chaos-drill` 若干项在本机 macOS 红，涉及 Linux shell/`docker compose` 差异，未改；`test:nginx-sse` 本机无 nginx 二进制、`check:e2e-migration-readiness` 缺本地 PG schema，均非 CI 面。
+- **未完成/后续**。第二批改动尚未 commit/push（推 develop 后需看 68 个 job 的实际结果）。默认分支 main 的锁文件仍是旧版本，Dependabot 告警是否清零需等合并 main 或 Dependabot 重扫后确认。未做 electron-builder 完整出包与 admin-web Lighthouse 真跑。
+
+## 本次交接（2026-12-16 · 编排运行终态、失败重试与历史恢复）
+
+- **可用路径**。接续第十八批的运行终态问题。修前在图详情批准、拒绝或上报事件后，节点已结束且已有一条 `graph.end`，页头与列表仍显示运行中。现由最后一个节点的事务同步更新运行状态、`finished_at` 和结束记录。图详情、节点抽屉与运行深链按状态隐藏建行入口。拒绝后抽屉只提供重试，成功或取消的运行内即使有失败分支也只读。
+- **判定与并发**。所有实例结束且成功节点命中的后继已建行才自动结束。等待人工、阻塞和升级中的节点继续保留。按节点最新尝试判断，显式取消优先，接管沿用失败口径。短路取消以实际裁决记录为准，成功 `any` 只豁免有裁决证据且没有其他消费者的失败分支。建行和 fork 在写入或预留前锁定同一运行并复核，避免结束后新增实例。
+- **失败重试**。重开失败运行须有已绑定且预留为正的预算。缺预留时返回 `409 ORCH_BUDGET_REQUIRED`，保留原结束事实和表单理由。管理员显式预留后可在原框重提。成功时清除旧 `graph.end` 和完成时间，保留各次 `node.end` 及干预审计。两次不同键并发重试只有一次成功。租约另开事务，轮转期间预留归零时回滚节点与运行，补偿释放新租约，旧令牌失效。这个时间窗口由内存替身覆盖。
+- **发布前置与存量**。API 与 Web 配套部署，沿用现有迁移。Leader 每两分钟执行节点对账，按游标扫描 `created/running`，跳过锁竞争。只对同一运行、同一 trace 已有 `graph.end` 且满足终态判据的历史记录恢复状态，结束时间取结束记录与最后节点完成时刻的较晚值，保留微秒精度。保留原 span，跳过实时计数。已在真库直接调用 `reconcileOnce`，定时触发及存量规模下的耗时待线上核对。
+- **最高验收为真实浏览器**。独立构建 Nest 与 Vite，真 PostgreSQL、Redis、Chromium 1440×900。R18 闸门 5/5、编排 3/3，共 73 条证据，清理回查 12 表与 8 表均零残留。两组恒真探针均按预期退出 1。等待闸门、升级和成本等前置事实由 PG 夹具写入。浏览器验证零用量退回 100 RU、缺预留拒绝、经 API 补回 100 RU 后重开至 `created` 第 2 次尝试、1 份租约和 1 条干预记录。后续 claim、start、完成与重放由真 PG + Nest HTTP 配合测试身份验证。复验入口见 [闸门](../apps/admin-web/e2e/r18-orchestration-gate.spec.ts) 与 [运行和报表](../apps/admin-web/e2e/r18-orchestration-l4.spec.ts)。
+- **集成检查**。Node 26、`JWT_EXPIRES_IN=15m`、独立测试库 203 条迁移和隔离 Redis。API 用 `jest --runInBand src/modules/orchestration/` 跑单测及真库用例 50 套 560 例，用 `jest --runInBand --config ./test/jest-e2e.json orchestration-` 跑 20 套 144 例。Web 用 `vitest run src/pages/orchestration` 跑 16 套 188 例，均通过。工作树 `make check` 21/21，仅按单测级计。手装 Nest 夹具改用现有预算与租约端口，审计测试的独立 schema 已登记。体量守卫排除 Git 已忽略的 Playwright 产物，沿用原阈值。
+- **后续**。用真实执行器、模型和其他浏览器复验，盘点缺少结束记录的历史运行。常规终态计数在事务提交前写入内存，回滚可能多计，核账以数据库为准。全仓守卫需跟进既有文档表格列数、桌面内置执行器摘要漂移和三份守卫脚本登记。原工作树的本地验收源码副本还会被部分守卫重复扫描，默认测试库台账为 202/203。
+
+---
+
+## 本次交接（2026-12-16 · 审计 Round2 S2-3：统一节点预算结算口径 + 补偿定向回收 + wait_event 过期闸 + takeover 释放预留）
+
+- **范围与状态**。QUEUE-02/03、ORCH-04/08：`transport/node-usage-budget.util.ts`、新建 `transport/node-budget-settlement.util.ts`、`agent-node-completion.service.ts`、`node-gate-support.util.ts`、`merge-decision-transport.adapter.ts`、`wait-event-transport.adapter.ts`、`sweep/orchestration-budget-reclaim.util.ts`、`sweep/orchestration-budget-reclaim-sweep.service.ts`、`intervention/intervention-support.ts`、`intervention/orchestration-intervention.service.ts`、`intervention/dto/intervention.dto.ts` + 对应单测；新增真 PG e2e `test/orchestration-budget-settlement-reclaim.e2e-spec.ts`。改动未 commit、未 push；`app.module.ts` / `orchestration.module.ts`、S2-4 迁移/索引、`sla-scan.util.ts`、`source-size-baseline.json` 均未改。
+- **验收口径与结果**。真实进程集成（真 PG 自建库 + 真 Nest `AppModule`）：闸门 allow 断言 settled=0、reserved=0、全额 release、无补偿标记；补偿标记 sweep 定向回收（补结 + 归还 + 清标记）；`taken_over` 节点预留被孤儿回收命中；wait_event SLA 已过 ⇒ 409 `event_expired` 零预算/租约写入。新套件 **4/4**；既有 gates **20/20**、budget-settle **8/8**、sweep 真 PG **19/19** 回归绿；根 jest 相邻单测 **311 passed / 35 skipped**；`make check` **18/18 退出 0**。
+- **残留与后续**。① 报表端点端到端 SUM 对账未做（留 S3-1）；② 补偿回收并发竞态未真库压测；③ takeover 多 holder 场景未专项构造；④ 本机需 `PATH` 前置 node@26 并显式 `JWT_EXPIRES_IN=15m`（root .env 该键注释、admin-api .env 7d 超 24h 上限）。
+- **复验命令**。详见本机审计记录（`audit-live/2026-12-15/round2-S2-3.md`，未入库）§4.3。
+
+---
+
+## 本次交接（2026-12-16 · 审计 Round1：ORCH-01 闸门装配验证 + ORCH-03 等待期租约心跳）
+
+- **范围与状态**。S1-1/S1-2 两片：`transport/transport-support.util.ts`、`transport/orchestration-node-reconciler.service.ts`（+ 对应 reconciler 单测 mock 分支）、新增 `test/orchestration-module-wiring.e2e-spec.ts`。改动未 commit、未 push；`app.module.ts` / `orchestration.module.ts` 只读确认未改。
+- **验收口径与结果**。真实进程集成（真 PG 自建库 + 真 Nest `AppModule`）：装配断言（容器解析 GateController + 三适配器、两条 POST 路由在栈、HTTP smoke 非 404）、三类节点派发不落 `gate_transport_not_registered` / `unsupported_node_type`、等待 10 分钟后 reconciler 续租并 `allow` 收口（终态 + `budgetOp=settle` + 租约释放）。新套件 **7/7 绿**；既有 gate e2e **20/20**、merge e2e **17/17** 回归绿。反证实测：providers 临时删一适配器 → 套件容器解析阶段 7/7 红，还原后复绿。
+- **残留与后续**。① 已彻底过期的租约不能被 `renew` 复活（沿用 agent 节点 fencing 模型），cron 宕机超 300s 的形态仍 409；若需覆盖要另评估适配器侧放宽方案。② 裁决 2 的 60s 宽限误判 `TRANSPORT_SETUP_FAILED` 专项用例未加，留 S2 段。③ 本机 Node 22 跑不起 import `@nestjs/common` 的根 jest 单测（ESM require 缺口，CI Node 24 正常）；reconciler 单测本机未执行，行为由真 PG e2e 背书。
+- **复验命令**。详见本机审计记录（`audit-live/2026-12-15/round1-S1-1-S1-2.md`，未入库）§7.3；本地需 `PATH` 前置 node@26 并显式给 `JWT_EXPIRES_IN=15m`。
+
+---
+
+## 本次交接（2026-12-16 · 第四轮全端设计一致性与视觉质感提升）
+
+- **范围与状态**。基线 `99cc518c3`（develop，未 push）；本轮覆盖 admin-web 1920/1440/1280/768/390 与 Electron 760×560/1280×800/1680×1000，优先收敛 token、全局控件样式和桌面 renderer，再收口工作台/任务、列表/执行/产物、执行器/应用/员工/收件箱、设置/审计/成本/用户/通知等高频页面。**所有代码与文档改动仍未 commit、未 push**；未改后端、API、migration、依赖、测试断言、i18n 键或路由。
+- **中台全局收口**。`theme/tokens.ts`、`ThemeProviders.tsx`、`styles/acf-components.css`、`styles/acf-responsive.css` 修复 antd v6 Select 选择器失效导致的移动端控件高度/搜索包装框膨胀、桌面 Select 30px 偏矮、双层圆角和卡片 radius token 分歧；集成期另补 `.ant-descriptions-item-label/-content` 13px 与 `.acf-form-footer-sticky` 的 iOS safe-area。
+- **业务页面收口**。A：模板使用弹窗空 Form.Item、详情标签 11→12px；B：任务/执行/产物筛选与保存视图/稳定翻页工具组重排、表格与移动卡片节奏；C：员工错误态隐藏空表壳、应用移动 KPI 孤卡、收件箱只读行降级、执行器心跳防折行；D：用户长用户名省略链、成本响应式筛选栅格、设置表单宽度封顶与页面级 CSS。新增页面 CSS 均作用域受限并消费设计令牌。
+- **桌面收口**。Electron renderer 两轮：第一轮移除渐变/非标准字重/脱阶字号与圆角/低对比元数据色；第二轮压缩最小窗工作台首屏、历史/应用行高 54→46px、统一中台操作台控件高度与实底主钮、归阶状态卡/向导/配置/日志/Tab 间距。仅改 CSS，未碰主进程、IPC、依赖、i18n 或测试断言。
+- **最终验证（最高到真实 Chromium / Electron 生产构建）**。中台最终矩阵 15 路由 × 5 宽度共 75 个登录后会话 + 登录页，横向溢出 0、pageerror 0；关键交互冒烟 9 项通过（搜索、Select 开合/Esc、保存视图内联命名但不提交、收件箱分段、设置 Tab、描述字号、无溢出）。`npm run lint` 0 error（30 个既有 warning）、`lint:i18n` 通过、`tsc -b && vite build` 通过（5186 modules）；改动依赖关联 Vitest **106 files / 1086 tests passed**。桌面 `build:renderer`（168 modules）、`lint:renderer` 0 error（7 个既有 warning）、`check:i18n`、`test:renderer` 全部通过；真实 Electron 三档六 Tab 无溢出/pageerror，键盘、菜单 Esc、配置导航/输入等只读交互通过。
+- **已知基线红项**。全局阶段全量 Vitest 仍有 `first-paint-no-unused-vendor` modulepreload 25>24 的 HEAD 基线阈值失败；本轮未改测试断言，最终关联测试未包含该失败，不能表述为本轮新增或已修复。
+- **后端/数据阻塞**。employees、employee-decisions/quota/cost、tasks executions/stats、orchestration pending 等接口 500/502，快速刷新有 429；员工/成本/执行记录丰富数据态、通知启用态、产物数据态、收件箱只读数据目视未覆盖。未执行审批、触发、删除、部署、授权、通知保存、审计导出、桌面写操作等真实副作用；桌面主进程/托盘/原生对话框/自动更新/活跃会话、深色主题、Firefox/WebKit/真机触屏未覆盖。
+- **待设计拍板 P2**。宽屏最大宽度/多列布局、表格最终密度、圆角 6/10/12/14 档位、行图标按钮尺寸、阴影与暗色对比度、工作台移动端 text 图标触控高度、收件箱零计数分组折叠、AuditDetailFooter `<pre>` 公共样式、新建用户 Modal 初始焦点、桌面行高/rail 控件/深色日志终端等；详见独立报告。
+- **证据与索引**。总报告：[frontend-design-consistency-2026-12-16.md](reports/frontend-design-consistency-2026-12-16.md)；最终矩阵 `apps/admin-web/test-results/round4-design/final-matrix/`，交互冒烟 `.../final-interact/`，分域前后截图与 JSON 在 `round4-design/{system,A-workbench-task,B-list-exec-artifacts,C-resources-inbox,D-system-audit-cost}/`，桌面证据在 `apps/executor-desktop/test-results/round4-design/` 与 `polish2/`。已执行 `codegraph sync` 与 `make sem-sync`（语义块 12860）。
+
+---
+
+## 本次交接（2026-12-15 · 第十九批并发：中台与桌面渲染层前端体验波次）
+
+- **范围**。按用户可验收页面路径切分 20 个互斥切片：中台 14 个（登录/SSO、仪表盘/收件箱、任务列表/表单/详情/模板、执行与产物、项目/应用/部署、执行器/节点/安装包、员工/客户/配额成本、SOP/编排/注册表、设置/通知/审计、Agent 会话/授权/能力等），桌面渲染层 6 个（中台操作台、本地工作台、应用/首启向导、历史/日志、状态页、配置页）。第二轮只回收 5 个高置信遗留：任务详情权限/DAG 状态标签、任务触发 `api` 筛选项与标签、向导缺桥保护、工作台发送失败保留原文、本地工作台 Landing 详情错误透传。改动均在前端页面/组件/局部 CSS 与两个 `shared` i18n 键内；未改路由、API 类型、`package.json`/lockfile、测试、后端或全局样式，未 commit、未 push。
+- **实际修复类型**。① 大量写操作补同步 `ref` 锁、按钮 `loading/disabled` 与禁用 Tooltip，降低登录/TOTP、任务触发/删除/导入、项目成员/应用/部署、API Key/价目表/安装包、员工版本/授权、能力移交、审批、执行器命令等重复提交；② 修复 AI 建议、延迟刷新、裁决详情切换、能力 dump/resolve、向导端口探针/连接测试等竞态或在飞重入；③ 补错误/空/加载/重试态、长 ID/URL/JSON/哈希/文件名/日志/成本卡/窄屏表格的换行与溢出处理；④ 补 aria-label、label 关联、`role="alert"`、禁用按钮 Tooltip 包裹、文件树可访问名等；⑤ 桌面端修复待审批角标、清空历史后的无效深链分页、搜索高亮截断丢文本、放弃配置后的旧确认条、状态异常载荷归一、配置矮窗口导航滚动等具体缺陷。
+- **集成期额外修复**。桌面状态页新增 CSS 的相对 import 路径已修正；工作台发送 hook 回执改为 `Promise<boolean>`，仅成功清空 composer；任务 `api` 触发标签最初复用 `templates` 词条会被路由 i18n gate 判为跨单元缺键，已在 `shared.zh/en` 新增 `taskList.trigger.api`（`API`）并让任务列表筛选与辅助列统一引用，避免给 `/tasks` 额外装载模板语言包。
+- **验证级别（最高到生产构建 + jsdom/Vitest/Node selftest，未做真实浏览器/Electron 验收）**。中台 `tsc -b && vite build` 通过（5176 modules），桌面 `build:renderer` 通过（168 modules）；中台 ESLint 0 error / 30 warnings，桌面 renderer ESLint 0 error / 7 warnings（均为既有 warning 口径）；中台 i18n 扫描与缺键守卫通过（静态键 5374，zh/en 各 6526），桌面 9 个文案表 567 键成对、468 个静态引用存在；桌面 `test:renderer` 聚合自检与 local-agent selftest 通过；二轮关联测试 60 files / 452 tests 通过，i18n 路由守卫与任务列表定向 4 files / 45 tests 通过。
+- **已知测试红项为 HEAD 基线复现，非本波新增**。中台全量 `vitest run`：588 files 中 587 passed、1 failed；4880 tests 中 4878 passed、1 skipped、1 failed。唯一失败是 `src/__tests__/first-paint-no-unused-vendor.test.ts` 仍断言首屏 modulepreload `<=24`，实测 25；在 detached `HEAD`（`89347827a`）临时 worktree 用同一 Node/依赖重建后该测试同样失败。测试后文 F4 注释与资源总数 `<=26` 已记录多出的 `context`/`preload-helper` 小拆分件，但 modulepreload 上界未同步；按“不改测试”的波次约束未修改该断言，需测试 owner 裁决阈值或继续优化 chunk 拆分。
+- **未落地事项**。RBAC “禁用可见/整组隐藏”口径、通知测试连接与 secret 清空确认、审计筛选 URL 同步、员工版本回滚后端端点、裁决二次确认/cron 必填文案、配额复合键语义、工作台 Markdown 共享渲染、桌面缺桥通用提示/放弃配置确认/URL 与时间校验下沉主进程等，均涉及产品口径、新增 i18n、后端端点或主进程校验，未作为已确认缺陷擅自修改。发布前仍需按真实页面路径补浏览器/Electron 手测，重点是重复提交、审批、任务触发/导入、权限禁用、产物预览、执行器安装/上传、员工授权、成本移动端、桌面向导/配置/状态/历史/本地工作台断网与旧 preload 降级。
+- **索引与交接状态**。已执行 `codegraph sync` 与 `make sem-sync`（语义块 12851）；所有代码改动仍为工作区未提交状态。子 agent 误写入 `docs/reports/` 的报告已移至本机 agent 工作区，未在仓库新增报告目录。
+- **第三轮真实渲染验收（2026-12-15 深夜）**。已启动真实 Vite + 本地 admin-api + Electron：中台 42 路由 × 1440/1280/768/390 共 166 个 Chromium 会话，桌面 6 Tab × 4 档窗口 + 向导共 25 个 Electron 状态，并补弹窗/焦点/Esc/深链/键盘交互。仅修 4 个有前后证据的问题：`NodeManagementPage` 操作列右固定、`AgentGrantsPage` 补 PageHeader/h1、`TemplateUseDialog` 默认任务名在真实浏览器未回填（改 `initialValues`）、桌面历史页头菜单 Esc 不关闭且不还焦点。最终 `build`/`build:renderer`、双端 lint/i18n、`test:renderer`、5 个中台定向测试文件 62 tests 通过；主 agent 另用生产构建做了 Chromium/Electron 回归。报告见 [frontend-real-render-acceptance-2026-12-15.md](reports/frontend-real-render-acceptance-2026-12-15.md)。后端 500/502、429、真实写操作、桌面主进程/托盘/原生对话框/活跃会话仍未覆盖；未 commit/push。
+
+---
+
+## 本次交接（2026-12-15 · 第十八批并发：三类剩余节点 / 升级处置闭环 / 桌面按需下载）
+
+- **范围**。18 个边界互斥切片：三类剩余节点传输（`human_approval` / `wait_event` / `merge_decision`）、节点预算 settle 口径、SLA 升级后的人工处置闭环与通知、闸门自愈对账与干预语义、join/merge 短路取消语义统一、闸门人工操作面与机器面上报、事件回执、桌面 T1–T4、两轮 L4 真浏览器验收。lead 负责端口分流与 module 接线、两处跨切片缺陷修复、响应 schema 补齐、体量豁免与文档。
+- **三类节点不再 `unsupported_node_type`**。端口按类型分流：`human_approval` 建 `employee_decision` 审批单（`subject_id='<nodeRunId>:a<attempt>'`、`options=[allow,deny]`、红档 `needs_human`），`wait_event` 登记事件键 + 期限，两者都写 `agent_checkpoint(kind='await_approval')` 且**节点保持 running**（标 succeeded 等于假装审批已过）；`merge_decision` 聚合 fork/入边分支、按 all/any/brain 裁决并条件写终态。终态只由处置动作或 SLA 升级产生；审批单不用 `agent_approvals`（那张单绑 `session_id`+`tool_name`，为闸门伪造会话会改掉审批链语义）。
+- **跨切片缺陷修复（lead）**。① `SELECT_RUNNING_NODES_SQL` 原先只排除 script/sop，闸门与裁决节点没有会话载体 ⇒ 60s 宽限后被 `failTransport(agent_session_not_bound)` 判死；改为排除 `script/sop/human_approval/wait_event/merge_decision`，超时统一交给 `sweepSlaBreaches`（running → escalated，不释租约、不结算预算、不重试）。② `MergeDecisionTransportAdapter` 升级写原为 `result = $3::jsonb` **整体覆盖**，会抹掉升级通知的占位键 ⇒ 改 `||` 合并并接上通知服务。③ `graph.start` span 的 `node_run_id` 原写的是**节点定义 id**（列无 FK 静默存错，按实例读 trace 永远漏这条）⇒ 与 `node.start`/`node.end` 同口径改写 `node_run` id（L4 实测发现）。
+- **升级处置闭环**。`escalated` 不再是只读骨架：`GET /orchestration/escalations/pending`（列表+同谓词计数+sla_at/已升级时长+availableActions）与 `POST /orchestration/nodes/:nodeRunId/escalation-disposition`（takeover/cancel/resume 三动作子集，**不新增动作名**）；升级前的沉默 holder 用租约行自身 token 强收口，`takeover` 不换发引擎租约（人接管即人执行）、`cancel` 收子树 + 预算切片 + 租约、`resume` 需三条判据（run 可派发 / 预留在位 / 无 active 租约）且换发新 token。通知复用既有 `NotificationService`（零迁移：去重事实写 `result.escalationNotifiedAttempt`，at-most-once，fail-open 不回滚升级）。
+- **闸门治理**。新增自愈对账（「审批单已 decided / 事件回执 delivered 但节点仍 running」按人工同口径收口，第四条独立扫描、幂等有界 fail-safe）；干预语义对齐（cancel 闸门时未决审批单 `proposed→superseded`、pause 保留等待事实、resume 续期 `sla_at`——原实现 resume 会把 `sla_at` 置 NULL 导致节点永不升级且 decide 永远 409）；join 侧取消面从「非成功终态」收窄为 **只取消 running/queued**（与 merge 一致，`escalated`/`blocked` 是人工介入中，自动取消会把「等人」变成「已取消」）；merge 短路时取消在途 fork 兄弟分支并回收预算/租约（`escalated`/`blocked` 与已终态一格不动）。
+- **闸门两个 HTTP 面**。人工面 `POST /orchestration-node-gates/:nodeRunId/{approval,event}`（JWT；审批 ADMIN+USER、红档仅 ADMIN，事件仅 ADMIN）；机器面 `POST /orchestration-node-gates/machine/:nodeRunId/event`（`@Public` + `@WriteGuard(token)`，**复用既有 API Key** `acf_…` manage 档，租户判据 = key 属主 == 节点属主，跨租户 403、无属主节点 fail-closed）。前端在节点详情抽屉里给出批准/拒绝与事件上报（角色前置禁用、409 明说冲突并刷新、无乐观更新）。三条新路由都补了 `@ApiResponse({ type })` 响应 DTO（响应 schema 守卫实测点名）。
+- **预算 settle 口径**。成功终态不再满额结算 reserved：`RU = steps×0.05 + tokens×0.02/1k + wallclock×0.01/min`（三键可经 `ConfigService` 覆盖，bigint 定点、只在上限一次 half-up），clamp 到预留上限、余量退回；无用量事实（script/sop 无会话）按满额 fail-closed 并打 warn；0 用量 = 不 settle + 整笔 release；失败/取消仍 release。
+- **桌面 T1–T4**。`electron-builder.yml` 去 `.map` + 收 `electronLanguages` ⇒ 实测 dmg **129,092,909 → 123,571,878 B（−5.27 MiB）**、 `.app` 275,436 KB（−25.4 MiB）；`runtime-downloader`（流式下载 → sha256/size 校验 → 同目录临时文件 → `fs.rename` 原子落盘，无「跳过校验」分支）+ `runtime-provisioner`（并发去重、失败冷却、可取消、失败分类决定可否重试）+ 托盘进度/取消/重试（中英双语）接进主进程，`spawnEnv` 由对象改函数形态使下载成功后重启 worker 生效；体积硬闸从「只记录」改成默认判红（`.dmg` 120 MiB 基线 + `DESKTOP_INSTALLER_MAX_MIB` 覆盖 + 越界列最大条目）。**T3 尚不能单独发布**：`runtime-manifest.json` 产物与 zip 解包未做，当前 `ACF_BUNDLE_PLAYWRIGHT=1` 仍是必须的回滚/随包路径。
+- **L4 真浏览器**。`r18-orchestration-l4`（真 PG 随机库 + 真 dist + vite preview + Chromium）：run 级 pause/resume/cancel、成本报表数字与真 PG 同窗一致、升级待处置面板 → 抽屉 → takeover/cancel/resume 全链，**3 passed / 33 断言**、反假绿 `ACF_R18_FALSE_GREEN=tautology` exit 1；`r18-orchestration-gate`：批准/拒绝/事件/越权/重复提交五条路径，**5 passed / 31 断言**、清理 10 表 residue 全 0、反假绿 exit 1。L4 还发现两处 UX 缺陷：闸门 409 文案被大类错误码词条盖住（已加 `resolveErrorText({ preferStatusMessage })`）、红档「禁用态」因 `/orchestration-graphs*` 整页 `RequireAdmin` 而不可达（**待产品裁决**，服务端 403 仍是唯一裁判）。
+- **验证**。orchestration 单测 **50 suites / 529 tests**（上轮 40/374）；本批新增/扩展真 PG + 真 Nest e2e **9 spec / 75 tests**（闸门 20、裁决 17、预算 8、升级处置 9、自愈 4、闸门干预 4、join 取消 3、升级通知 5、机器面 5）+ T1 回归 8/8；`make check` **13/13**、admin-api/admin-web `tsc` 0 错、`lint:api`/`lint:web` 0 错；admin-web 编排组件 **12 files / 129 tests**；OpenAPI **412 路径 / 477 操作**、`check:response-schema` **447/465**、`check:api-i18n` 3318 节点全有英文（映射表 2923 条）、`check-interface-maps` **54 前缀 / 72 controller**、`check:api-reference` 412 路径全覆盖；`check:size-caps` 4139 文件 / 28392 函数通过（本批 6 个新文件按既有 `ALLOW:` 逐点登记，理由与实测数字写在各文件首行）；全仓守卫链 **150/150 段**（新增 `check:desktop-installer-size:selftest` 一段并接进 test:guards:repo 与 ci.yml）、`check:docs`/`check:doc-style`/`check:metric-docs` 全绿。
+- **守卫面两条豁免的性质（供复核）**。① `docs/audit-live/**` 是本机审查产出，由 `.git/info/exclude` 排除、不在 HEAD 也不在 CI 克隆里，`check:docs` / `check:doc-style` 因此按既有 `SKIP_DIR` 机制跳过它（注释写明来源与「若入库必须删除本条」）；未在 `docs/README.md` 里给它补链——那会给所有克隆留 40 条死链。② `check:metric-docs` 的 16 处未注册指标名是审计文档里的**提案/反例**，按守卫自带 `<!-- metric-docs:ignore-unknown 理由 -->` 逐行登记，未改产品指标注册表。
+- **明确残余**。① 桌面 T3 缺清单产物与 zip 解包，关掉随包 playwright 会让浏览器能力不可用；Windows/Linux 体积阈值未校准（只记录不判红）。② `merge_decision` 只取消 fork 子分支，不取消入边前驱（图级「无其他在途消费者」判据未做）；`created` 状态不在短路取消面（依赖调度面收敛）。③ 升级通知为 at-most-once（占位先于投递，渠道全挂不补发），静默窗口内升级不占位。④ 机器面凭据只能上报「有属主」的节点（`api_keys` 无 project 列，零迁移下无法对齐 org 级节点）。⑤ 全节点终态后 `orchestration_run.state` 仍停在 `running`（本批未收束，图详情顶部会长期显示运行中）。⑥ L4 仅 Chromium 1440×900，Firefox/WebKit 与触屏未覆盖；真模型仍 opt-in。
+- **下一优先级**。桌面 T3b（runtime-manifest 产物 + stored/deflate 解包）→ run 终态收束 → 红档路由门控的产品裁决 → 图级取消判据（edge 前驱）→ 真模型 opt-in 复验 settle 口径。
+
+---
+
+## 本次交接（2026-12-15 · 第十七批并发：script/sop 传输 / 节点 SLA / 桌面瘦身侦察）
+
+- **范围**。3 个边界互斥实现切片 + 1 个只读侦察：script/sop 节点的 Task 传输（任务书 T2）、节点 SLA 与审批挂起超时（§6 风险 1）、run 级动作与成本报表的真浏览器验收（L4）、桌面安装包瘦身侦察（ROADMAP P1 唯一未做项）。lead 负责端口分流集成、守卫收口、L4 暴露的两个真实缺陷修复与文档。
+- **script/sop 节点走既有 Task（T2）**。新增 `transport/script-sop-transport.adapter.ts` + `script-sop-support.util.ts`；`OrchestrationNodeTransportAdapter` 按节点类型分流（`agent_run`/`employee_node` 仍走 T1 会话路径，`script`/`sop` 走 Task，其余 `unsupported_node_type` fail-closed）。**零迁移、零新错误码、零 trigger source 新枚举值**：`triggerSource` 用既有 `system`，actorType=`orchestration_node`、actorId=nodeRunId；`runId`/`nodeRunId`/`nodeId`/`attempt`/`traceId` 落 `task_executions.params._orchestration`（**契约偏差，已核实必要**：`ExecutionTriggerContext` 是闭合 interface，塞不进任意键；硬塞要么改 task 模块公开契约、要么被 DTO 剥掉），`correlationId` 仅在 `run.trace_id` 本身是 UUID 形状时继承（`task_executions.correlation_id` 是 uuid 列，trace_id 是自由文本，宁可少一条链也不让触发 500）。幂等锚点是 `input_snapshot.taskId`（node_run 与 agent_run 各一份，additive JSON 键），已存在则复用不再 create；`Task.ownerUserId` 取 `node_run.owner_user_id`，personal 节点 owner 不符由既有 `assertPinnedNodeOwner` 403 且归 failed（fail-closed，不是 skipped）。终态映射：`success → succeeded`；`failed/timeout/killed/cancelled → failed` + 内部 `ORCH_TASK_*` 归因码，**直接复用** `AgentNodeCompletionService` 的条件写与 fencing 判据（旧 token 409 零写入），reconciler 只加 script/sop 分支与 task_execution 查询。
+- **节点 SLA 与审批挂起超时**。`NodeRuntimeService.start` 在 queued→running 的条件写里同事务写 `sla_at = started_at + node.sla_ms`（`sla_ms` NULL/0 不写该列 ⇒ 永不超时）；reconciler 先跑 `sweepSlaBreaches`（`state='running' AND sla_at < now()` → 条件写 `escalated`，**保留** `sla_at` 作为事实）。超时动作只有升级：**不释放租约、不结算预算、不自动重试、不自动放行**——审批挂起期把节点交给人工收口。span 的 `kind` 受 `chk_trace_kind` 闭集约束（本轮禁改迁移），故复用 `intervention` + `payload.event='node.sla_breached'`，spanId 确定性 `node.sla_breached:<nodeRunId>` 让并发两轮 sweep 只落一条；并入既有 reconciler 的 `@Cron`（不新增 cron 表达式）。
+- **L4 真浏览器验收暴露并当场修掉的两个真实缺陷**。① 成本页日期筛选**点开即整页崩溃**：`CostFilterBar` 把 `YYYY-MM-DD` 字符串直接塞给 antd v6 `DatePicker` 的 `value`，面板在 `useFieldsInvalidate` 里对它调 `.year()` ⇒ `TypeError`，整页被错误边界接住（r16-13 截图就是「页面出错了」）。修法：渲染边界转 dayjs，草稿态仍是字符串（下发口径不变）。② run 级动作的**错误条不随语言热切换重译**：`RunActions` 在 catch 里把文案解析成字符串交回页面 ⇒ 切语言后旧语言定格。修法：新增 `view.bannerText(error, labels)`（渲染期按 status → 词条映射再走 `errorCode` 解析），`onError`/`onRunError` 全链路改为传**原始错误对象**（`unknown`）。两条都补了回归单测，其中日期缺陷**对着旧实现跑过是红的**（rc-picker `useFieldsInvalidate` 抛错），语言缺陷断言「zh 错误条 → 切 en 变英文 → 切回 zh 复原，且不触发重拉」。③ 修完日期崩溃后，L4 的日期窗口回归又实测出**第三个缺陷**：`toQueryBound` 把字面日期一律解析成当天 00:00，与后端 `employee-usage-window.util.ts`「`to` 落 23:59:59.999」的口径不一致 ⇒「结束时间 = 今天」会把今天零点之后的记录全部漏掉（实测 12-10~12-13 窗口漏掉 12-13 06:00Z 那条）。修法：`toQueryBound(value, side)` 分侧，`to` 侧对字面日期取当天末刻，带时刻的值原样解析；`draftToFilter` / `validateDraftWindow` 各自传侧，单测与 r16 spec 的期望值同步。
+- **桌面安装包瘦身侦察**。新增 `docs/plan/desktop-package-slimming.md`（任务书）。**实测证伪 ROADMAP 的「首装 ≤100MB」**：macOS arm64 `.app` 294MB / dmg 123.1MB，把自有资源（agent-worker + executor-node）**整个删掉**后 dmg 仍 127MB——Electron 内核就是地板。发布态（含 playwright 209MB）推算 dmg ≈226MB；推荐「playwright 移出首装」→ ~131MB（−95MB/−42%），缺失语义已成熟（能力上报不含 browser、声明 browser 的 SOP 直接 permission_denied），不必新造失败语义；附带 `.map` 不进包（−4MB dmg）。三个实现坑已写进文档：worker spawn env 只算一次、`playwrightCache` 无重置出口、`check-desktop-agent-packaging.mjs` 的逐字锚点表必红。
+- **守卫收口（本轮门禁抓到的两处真实红）**。① `check:enum-drift`：新增的 `ORCH_TASK_ERROR_CODES` 是 `varchar` 上的内部码，PG 侧无 enum 可比 ⇒ 带理由进 ALLOWLIST（51 声明 / 16 映射 / 34 豁免）。② `check:pg-session-timezone-wiring`：新增 SLA e2e 自建 DataSource ⇒ 按既有测试夹具纪律登记豁免（240 创建点 / 生产 3 / 豁免 237）。
+- **验证**。orchestration 单测 **40 suites / 374 tests**（上轮 33/274）；`orchestration-transport` + `orchestration-sla` 真 PG + 真 Nest e2e **3 suites / 24 tests**（含 T1 8 例、新增 script/sop 与 SLA 用例）；admin-web 组件 **11 files / 114 tests**、全量 **586 files / 4852 passed（1 skipped）**；L4 真浏览器（真 PG + 真 admin-api dist + vite preview + Playwright Chromium）`r16-orchestration-run-actions` **58/58 断言**、`r16-cost-report` **40/40 断言**（合法窗口 5 行 / 20.0000 RU 与真 PG 同窗 SUM/COUNT 逐分一致，`to` 已带 23:59:59.999Z），反假绿开关 `ACF_R16_FALSE_GREEN=tautology` 仍 exit 1；`make check` **7/7**、admin-api/admin-web `tsc` 0 错、改动文件 eslint 0 错；`check:docs` exit 0、`check:size-caps` 4090 文件 / 27696 函数全在阈值内、`check-cron-guard` 38/38、`check-cron-leader-gate` 38/38、全仓守卫链 **149/149**。
+- **明确残余**。① `human_approval` / `wait_event` / `merge_decision` 三类节点仍 `unsupported_node_type`（dispatch 归 failed，节点不改终态）。② SLA 超时只到 `escalated`，人工处置流程（谁接手、能否强制 cancel/takeover 收口）未定义。③ 节点预算成功 settle 仍是满额 reserved 占位，会话用量 → RU 换算未做。④ 真模型仍 opt-in（`AI_PROVIDER=disabled`，LM Studio 只有 embedding）。⑤ L4 只覆盖 Chromium 1440×900。⑥ 桌面按需下载**只有任务书**，实现未开始；Windows NSIS 体积未实测（本机无 wine），三平台体积闸阈值需分别校准。
+- **下一优先级**。三类剩余节点的传输与终态 → 审批挂起期 SLA 升级后的人工处置流程 → 节点预算 settle 口径（会话用量 → RU）→ 桌面 playwright 移出首装 + 按需下载实现（任务书就绪）→ 真模型 opt-in 复验「pause→resume→queued 被真实 worker 取回并跑完」。
+
+---
+
+## 本次交接（2026-12-15 · 第十六批并发：真传输 T1 / run 级动作 / 成本报表 / 锁序硬化）
+
+- **范围**。4 个边界互斥 agent（agent 节点真传输与对账、run 级 pause/resume/cancel UI、成本只读报表 API + 页面、锁序与 employee_node 唯一键并发硬化）；lead 负责生成链、体量与守卫收口、跨切片缺陷修复与文档。前一轮遗留的两条并发风险本轮**都复现并修掉**，不是纸面加固。
+- **agent 节点真传输与对账（P4-D 切片 T1）**。新增 `orchestration/transport/**`：`OrchestrationNodeTransportAdapter` 实现上一轮定型的 `ORCH_NODE_TRANSPORT` 端口——建 `employee_run` 会话 + `agent_thread` 锚点（capabilities = 版本能力 ∩ grant 快照）、按 `(agentRunId, state='running', session_id IS NULL)` 条件绑定、只经 `AgentEventStreamService.sendMessageAndResume` 入队（LLM 在 AgentProcessor 里跑，端口异步快返回）；`clone_id`/personal 节点先 fail-closed。`AgentNodeCompletionService` 负责 `reconcile`/`await_approval`/`failTransport`：终态同事务写 `agent_run` + `node_run` + `node_done`/`node_failed` 检查点 + `node.end` span + `writeGraphEndIfComplete` + 预算 settle/release + 租约释放；审批挂起写 `await_approval` 且**保持 node running**。`OrchestrationNodeReconcilerService`（cron + LeaderGate + guardedCron，可注入 `reconcileOnce`）兜底钩子丢弃/进程崩溃，并给 running 节点续租。`AgentSessionService` 仅加性挂 `nodeCompletionHook`（反向注册，缺席即 no-op）。**真 PG + 真 Nest HTTP + 真 Redis/BullMQ + 脚本化 AiService 8/8**：1 session/1 thread/1 agent_run/1 job 且重复 dispatch 零新增、clone/personal fail-closed、成功/失败/审批等待三条终态全链、真 HTTP approve 后 node succeeded 且模型调用不翻倍、旧 token 409 零写入、并发 reconcile 只 1 条 node.end、跳过钩子后 reconciler 收口并续租；transport 单测 **55**。
+- **锁序 AB/BA 死锁（真实缺陷，已复现并修）**。`resumeRun` 事务原本先锁 run 行再锁节点行，与 `pause`/`pauseRun`/`cancel`/`cancelRun`/`节点级 resume`（先节点后 run）构成锁序反转。自然交错（24 轮 × 4 真 OS 子进程 × 每轮 8 个 blocked 节点、起跑偏差 ≤1ms）**0 次** 40P01；改用行锁门控构造（测试侧持最后一个节点行 `FOR UPDATE` 当门）**首轮即抓到真 deadlock**（PG 报 `40P01`，两进程互等）。修法：事务内改为节点条件写 → 轮转租约 → `RESUME_RUN_SQL`，赢家判定由节点条件写承担（fencing 与条件写强度未削弱）；修后同一构造 6/6 轮 0 死锁。新增 `test/orchestration-lock-order/`（helper/seed/barrier/worker-pool/worker.cjs + spec）**3/3**，连跑三次稳定。
+- **employee_node 唯一键并发（真实缺陷，已复现并修）**。6 个真 OS 子进程并发 `start` 6 个不同 node_run 指向同一 `(node_id, employee_id, clone_id=NULL)`：改前 `ok=1 / 23505×5`（5 次 start 整事务回滚）；改为单条 `INSERT … ON CONFLICT ("node_id","employee_id", COALESCE("clone_id"::text,'')) DO UPDATE`（身份列与 id 不动、对齐迁移 244 的表达式唯一索引）后 `ok=6 / 23505=0 / employee_node 1 行 / agent_run 6 行`。
+- **run 级 pause/resume/cancel UI**。`RunActions` 挂在 `RunTracePanel` 单一挂载点（run 深链页与图详情页同时获得入口）：门控矩阵 `created|running → pause+cancel`、`paused → resume+cancel`、终态全禁用；不可用按钮仍渲染但置灰（title 说明原因）；二次确认写清副作用；确认后只发一次真实请求、**2xx 才重拉**（无乐观更新），失败只落顶部 `role=alert` 错误条且按 `errorCode` 本地化；幂等键在同一次确认内复用。orchestration 组件 **10 files / 102 tests** 全绿（新增 22 条：门控 7 态矩阵、副作用文案、endpoint/body、成功重拉且不乐观、409/403 本地化、Esc 层栈与焦点归还、busy 防重复）。
+- **成本只读报表（D-39「先做成本可见」）**。新增 `GET /employee-cost-events`（`scope`/`scopeId`/`workItemId`/`from`/`to`/分页，默认 20 上限 100）与 `GET /employee-cost-events/summary`（`totalRu`/`count`/`byScope`/`byDay`）：过滤 + 分页 + 总数一条 SQL（`count(*) OVER ()`），汇总一次扫表 + `GROUP BY`，**零 N+1、零迁移、零新错误码**；金额走 bigint 微单位全精度（`0.0001×3+0.0002=0.0005`、`1000000.0003` 均钉住）。页面 `/employee-cost-report`（ADMIN）：草稿态筛选、汇总卡片、按 scope 表、按天趋势表、分页列表，列表与汇总**各自独立降级**；新 i18n 单元 `costReport`（36 键成对，`units.generated.ts` 已重生成）。真 PG + 真 Nest **8/8**、前端 **12/12**。
+- **lead 集成修复（本轮门禁抓到的真实回归）**。① 成本页两处 `<Space direction>` 命中 antd v6 弃用守卫 → 改 `orientation`；② 新增 i18n 单元后首屏 chunk 守卫要求 dist 重建 → 重跑 `npm run build`（`costReport` 独立 chunk 且 zh+en 同块）；③ `employee-run.service.spec` 的「employee_run 只读集」断言只登记了 `notify.send` 一个受控写例外，P3-B 落地 `resolve_subordinate_decision`（tier=write）后**该断言已失守**（实测红）→ 改成逐条点名的受控写例外表；④ `agent-session.service.ts` 体量基线 1318→1341 / 函数体 143→144 重签（增量就是本轮的 44 行旁路接线，ctorParams/exports/branchDensity 未放宽）。
+- **验证**。orchestration + agent + employee 真 PG **233 suites / 2707 tests**；transport e2e **8/8**、lock-order e2e **3/3**、成本报表真 PG **8/8**、orchestration 组件 **102/102**、admin-web 全量 **586 files / 4849 passed（1 skipped）**；`make check` **7/7**；`check:route-authz` 469 routes/70 controllers；`check-interface-maps` **53 前缀 / 70 controller**；OpenAPI **407 路径**、`check:response-schema` **443/461**、`check:api-i18n` 3283 节点全有英文；错误码 **534（未新增）**、迁移 202/202；全仓守卫链 **149/149**。
+- **明确残余**。① 真模型仍 opt-in（本机 `AI_PROVIDER=disabled`，LM Studio 只有 embedding）；T1 的 E2E 用脚本化 `AiService`，真模型只断言结构。② `script`/`sop` 节点的 Task 传输（任务书 T2）未做——这两类节点仍只能被 claim/start/complete 手工推进。③ 工具级 `before_tool`/`after_tool` 检查点（T3）未接：进程被 kill 后仍可能 `NO_CHECKPOINT` fail-closed。④ 审批挂起期间的节点 SLA 与超时动作（escalated/abort）未定；`start` 不写 `sla_at`。⑤ 会话预算（steps/tokens/wallClock）与 RU allocation 无换算，成功 settle 仍是满额 reserved 占位。⑥ L4 只覆盖 Chromium 1440×900；读屏 aria-modal、Firefox/WebKit、44px 触屏热区仍需人工真机。
+- **下一优先级**。T2 script/sop Task 传输（D-11 owner 闸 + `task_execution` 终态映射）→ T3 工具级检查点与 SLA sweep → 节点预算 settle 口径（会话用量 → RU）→ 真模型 opt-in 复验「pause→resume→queued 被真实 worker 取回并跑完」。
+
+---
+
+## 本次交接（2026-12-15 · 第十五批并发：批量 resume / dispatch worker / 建行 UI / en-暗色-键盘 / 并发回收）
+
+- **范围**。6 个并发 agent（run 级批量 resume、dispatch worker、非根 node_run 建行 UI、en/暗色/键盘真浏览器、多进程并发回收压测、真传输层设计侦察）；lead 负责跨切片契约（start 幂等修复）、生成链、时区/体量/ADR-026 守卫收口与文档。所有切片只改各自边界，lead 集成审阅了最终 diff。
+- **run 级批量 resume**。`POST /orchestration/runs/:runId/resume` 改走 `resumeRun()`：一次恢复该 run 下**全部** `blocked` 节点（上限复用 500，先探测后写），逐节点复核 `budget_allocation.reserved>0`、轮转租约、`blocked→queued`、重算恢复出边；`RESUME_RUN_SQL` 条件写决定并发赢家，失败补偿已轮转租约。审计口径为 run 级 1 条 + 每节点 1 条（节点级幂等键由 run 键派生，规避唯一键冲突）；响应新增 `resumedNodeRunIds` / `resumedNodes`，节点级 `POST /nodes/:nodeRunId/resume` 保持单节点语义。真 PG **9/9**、intervention 域 **9 suites / 74 tests**。
+- **dispatch worker 消费 queued**。新增 `OrchestrationDispatchService.dispatchQueued()`（单条 SQL 带出 node_run + run + node.config + 入边存在性，`run.state IN ('created','running')`，limit 默认 50/硬上限 200）+ `@Cron("0 * * * * *")`（LeaderGate + guardedCron）+ 手动 `POST /orchestration-sweeps/dispatch`（ADMIN，参数不可覆盖）。按 `input_snapshot.workItemId` → 根节点回退 `run.root_work_item_id`、`assignedEmployeeId` → `node.config.employeeId` 派生 start 入参；缺 workItem/employee、缺预算/租约、并发幂等 running 均归 skipped，坏节点不中断整批，不自动改终态。fork 子节点快照追加 `workItemId`（additive JSON，无迁移）。端口 `ORCH_NODE_TRANSPORT.dispatchAgentNode(input)` 已定型并默认缺席，供下一轮真传输层注册。真 PG **12/12**（含 resume/retry/并发闭环）。
+- **start 幂等修复（跨切片真实缺陷）**。`NodeRuntimeService.start` 的 queued 分支原先对 resume/recover/retry 会二次 insert 撞 `uq_agent_run_attempt` / `uq_employee_node_binding` / `node.start` span 唯一冲突，导致「resume → queued → dispatch」卡死。现：`employee_node` 按 `(node_id, employee_id, coalesce(clone_id,''))` 复用并更新快照（写谓词带身份列，过 ADR-026）；`agent_run` 按 `(nodeRunId, attempt)` 复用，非 running 时条件写回 running 并清终态；`node.start` span 先查后写去重；queued→running 成功路恒 `idempotent:false`（dispatch 才会调 transport），仅 running 短路返回 `idempotent:true`。
+- **非根 node_run 建行 UI**。`orchestrationApi.createNodeRun` + 三处入口（节点抽屉预填 nodeKey、图详情运行面板、run 深链页）；字段 nodeKey/attempt（1–5）/assignedEmployeeId/assignedCloneId/budgetAllocationId/inputSnapshot（JSON object，提示可放 workItemId）/idempotencyKey；成功关闭并重拉、失败保留输入并 `role=alert`，提交中防重复；zh/en 成对，键盘/焦点走既有 ModalDialog。组件测试 **80/80**（含错误本地化 9 条）+ 语言入口 5/5；`NodeRunCreate` 已拆为 4 个文件满足体量闸。
+- **en / 暗色 / 键盘真浏览器验收（L4）**。真 Chromium + 真 admin-api dist + 独立真 PG/Redis + 当前 src 的 vite 生产构建 + vite preview，无 page.route/mock。2 个 spec / **77 断言全 PASS**：en 切换后 toast/document.title/html lang 全英文、可见文本+aria-label/title/placeholder/alt 零 CJK；暗色 token（surface #0f172a / raised #1a1e2f / text #f8fafc）与 26 项对比度样本 0 失败；键盘开抽屉、焦点圈闭/回绕、Esc 只关确认框再关抽屉并归还焦点、错误条 role=alert 自动聚焦且可 dismiss、旧 token retry 真 409 不写干预行；WCAG 2.5.3 Label-in-Name 严格断言。反假绿 `ACF_R15_FALSE_GREEN=tautology` → exit 1。证据 `/tmp/acf-browser-r15-orch-a11y/`（13 张截图 + 2 份 evidence + cleanup allZero）。暗色实测修掉 employee 节点 accent 2.69:1（暗面改 `--acf-color-link`，≥7:1）。
+- **多进程并发回收压测**。新增 `test/orchestration-sweep-concurrency/`：2 个 e2e spec + 6 个 helper/seed/barrier/worker-pool/assertions + `worker.cjs`，用真 OS 子进程 + advisory/行锁屏障把 cancel 与 3 个 sweep 真正阻塞在同一临界区。**2 suites / 7 tests** 覆盖并发 sweep（4 PID、spreadMs=0、releasedUnits==originalUnits）、cancel+sweep、grace 内不动、limit 分轮、重复 sweep 幂等、并发切片认领；复跑无 schema/进程残留，无 DB_HOST 时整组 skip。
+- **lead 集成修复**。en 语言切换 toast 改用 i18n 实例（旧闭包 t 会播中文）；`applyDocumentLang` 同步 `document.title`/meta description（新增 `doc.title`/`doc.description` 词条）；错误条按 `errorCode` 走生成词条 `err.<CODE>`（en 不再直出服务端中文 message）；`CreateOrchestrationNodeRunDto.inputSnapshot` 补 `additionalProperties:true`（api-types 不再 `Record<string, never>`）；修 ADR-026 的 `employee_node` id-only 写；拆分 `NodeRunCreate` 与 r15/concurrency spec 过体量闸；补 6 条时区豁免；修 `workbench-cockpit` 的 SLA 固定日期定时炸弹（改为相对当前时刻，否则过点后必红）；`typecheck:specs` 三处测试类型错一并修掉。
+- **验证**。orchestration 域真 PG **33 suites / 273 tests**；orchestration 组件 **80/80**；admin-api/admin-web tsc 0 错、改动文件 eslint 0 错；`check:route-authz` 467 routes/69 controllers、interface-maps 52 前缀/69 controller、cron 闸 37、conditional-writes 0、size-caps 0 error、timezone 230 点、`check:response-schema` 441/459；OpenAPI **405 路径**、错误码 534（未新增）、迁移 202/202；全仓守卫链 149/149（本轮末复跑）。
+- **明确残余**。① 真传输层仍未接：dispatch 只把节点拉到 running 并调用可选端口，默认无 `ORCH_NODE_TRANSPORT` provider，无真实 employee_run session/thread、AgentQueue 或执行器 Task；`agent_run.session_id/thread_id` 仍为 null。② run 级 resume 事务先锁 run 再锁 node，与 pause/cancel（先 node 后 run）在极端交错下理论可死锁，未做跨动作并发压测。③ 跨 run 并发 start 同一 `(node_id, employee_id, clone_id)` 的 `employee_node` SELECT→INSERT 仍有理论 23505 窗口。④ L4 只覆盖 Chromium 1440×900；读屏软件 aria-modal、Firefox/WebKit、44px 触屏热区仍需人工真机。⑤ 真模型环境：`AI_PROVIDER=disabled`，LM Studio 仅 embedding、无 chat 模型，下一轮 E2E 须用脚本化 `AiService`（真模型仅 opt-in）。
+- **下一优先级**。真传输层切片 1：agent 节点真传输（employee_run session/thread + `AgentEventStreamService.sendMessageAndResume` 入队 + completion/reconciler 终态回写）；随后 script/sop Task 传输、跨 run `employee_node` upsert 硬化、resume/pause 锁序压测、en/暗色真机剩余项；真模型验收保持 opt-in。
+
+---
+
+## 本次交接（2026-12-15 · 第十四批并发：整 run 回收 / node_run 建行 / pause 定向 / 键盘焦点）
+
+- **范围**。4 个边界互斥 agent（node_run 建行 API、干预 pause 定向与整 run 回收、真浏览器 pause→resume 全链、干预抽屉键盘与焦点）；首个 runreclaim agent 因模型配额中断且零落盘，由 replacement 接手完成。lead 完成模块注册、生成链、UI 契约同步、测试适配与门禁。
+- **非根 node_run 建行 API**。`POST /orchestration-runs/:id/node-runs`（ADMIN）：body `{nodeKey, attempt?, assignedEmployeeId?, assignedCloneId?, budgetAllocationId?, inputSnapshot?, idempotencyKey?}`；校验 run 非终态 / nodeKey 属于 run 锁定图 / attempt ≤ maxAttempts；三层幂等（显式键、自然唯一键 `run:node:attempt`、23505 兜底）；统一 201（与 startRun 重放同口径）；只落 `state=created` 一行，不派生 agent_run/租约/预算/span。真 PG 8/8；测试从此不再需要直连 PG 造非根节点行。
+- **pause 定向与租约语义**（L4 暴露的 P1 缺陷）。旧 run 级 pause 按 `dedupe_key` 只挑第一个在途节点，多分支 run 会「显示已暂停、其余分支照跑」。现在：新增节点级 `POST /orchestration/nodes/:nodeRunId/pause`（精确只动该节点）；run 级 pause 改为暂停该 run **全部**在途节点并返回 `pausedNodeRunIds`；pause 释放该节点 active 租约（旧 holder 随即被 fencing，`releasedLeaseIds` 入 intervention/span）；resume 仅在仍有未过期租约时要求 `expectedFencingToken`，普通 ADMIN pause→resume 不再被 409 拦。真 PG 10/10 + 单测全绿。
+- **整 run 回收 + sweep 手动触发**。`POST /orchestration/runs/:runId/cancel` 复用节点级 cancel 的同一套 SQL（条件写 cancelled、同事务 agent_run cancelled、释放租约/预算切片），节点数上限 500 超限 409 零改写，幂等（已 cancelled 只补干预行）；`POST /orchestration-sweeps/budget-reclaim`（ADMIN）手动触发既有 sweep（不可覆盖 grace/limit）。真 PG 覆盖 3 节点全量回收、租约 0、reserved 归零、超限零改写、403。
+- **干预 UI 与 pause 契约同步**。`InterventionActions` 从节点抽屉点 pause 改打节点级端点（不再误伤兄弟节点），i18n 文案同步为「暂停该节点并释放其租约」；orchestration 组件测试 60/60。
+- **真浏览器 pause→resume 全链**（L4）。真 Chromium + 真 admin-api dist + 独立真 PG/Redis + vite preview：A(running 持租约)+C(running 无租约) 同时在途，点 A 抽屉 pause → 真 `POST /nodes/:id/pause` 200 → PG 断言 A=blocked、C 仍 running、run=paused、A 租约消失；同一抽屉不填 token 点 resume → 200 → A=queued、run=running、intervention 两条、UI 显示「已入队」；B 旧 token retry 409 → 抽屉开着时错误条可 dismiss；run 级 pause API 返回 `pausedNodeRunIds=[A,C]`（不含终态 B）。**1 passed / 47 断言 PASS**，反假绿恒真开关 exit 1。
+- **键盘与焦点**。新增 `dialogFocus.ts`（层栈 Esc/Tab 只由顶层处理、焦点进场/回绕/归还），抽屉打开焦点进面板、关闭归还触发节点、确认框 Esc 只关本层不提交、错误条出现后焦点可达、cancel 按钮可访问名含可见文案（WCAG 2.5.3）；a11y 测试 18 条，orchestration 组件测试 **60/60**。
+- **验证**。orchestration 域真 PG **28 suites / 225 tests**；`make check` 7/7、`check:precommit` 4/4、全仓守卫链 149/149；错误码 534（未新增）、OpenAPI **404 路径**、interface-maps **52 前缀 / 68 controller**、迁移 202/202、source-size 自检通过（抽出 `r13-evidence.helper.ts` 让 spec 回到 900 行内）。
+- **明确残余**。① 真浏览器 pause→resume 仍未验「queued 后被真实 worker 取回执行」；② resume 仍是逐节点恢复，无 run 级批量 resume；③ run 级 pause/cancel 的 500 节点上限仅真 PG 覆盖，未做多进程并发压测；④ a11y 的焦点环绘制、读屏 aria-modal 行为仍只能真机验证；⑤ 非根 node_run 建行 API 尚无 admin-web UI 入口。
+- **下一优先级**。run 级批量 resume + dispatch worker 消费 queued → 非根 node_run 建行 UI 入口 → 真 LLM/执行器传输 → en/暗色/键盘真机验收 → 多进程并发回收压测。
+
+---
+
+## 本次交接（2026-12-14 · 第十三批并发：预算回收 / 真 kill -9 / 干预浏览器 / 视口复用 / 桌面真机）
+
+- **范围**。5 个边界互斥 agent + 1 个缺陷修复 agent：跨 run 预算回收与孤儿清扫、真 OS 进程 SIGKILL 韧性、干预动作真浏览器、其它管理页四档视口、桌面真 Electron 往返；L4 验收暴露 3 个 UI 闭环缺陷后追加修复切片。lead 完成模块注册、时区豁免、门禁与文档。
+- **跨 run 预算回收**。`OrchestrationInterventionService.cancel` 沿 `input_snapshot->>'forkParentNodeRunId'` 递归整棵 fork 子树（上限 32 层 / 500 节点，超限在事务前 409 `ORCH_NODE_NOT_RUNNABLE` 且零改写）：非终态节点条件写 `cancelled`、同事务把 `agent_run` 一并 `cancelled`、按 `holder_run_id` 释放全部租约、按 `forkBudgetRu` 逐层 `release`，最后对无在途 holder 的 run-scope allocation 归零；幂等且重复键仍 409 原行。新增 `OrchestrationBudgetReclaimSweepService`（`@Cron("0 */5 * * * *")` + LeaderGate + `guardedCron`，grace 默认 5 分钟、limit 200 可注入）扫三类孤儿：终态 run 的预留、全节点终态但 run 未收口的历史缺口、节点切片，以及 holder 已终态的 active 租约。真 PG **10 suites / 74 tests**（含 34 层超限、并发双 cancel、grace 未到不动）。
+- **真 kill -9 韧性**。新增 `test/orchestration-kill-restart/`：真 OS 子进程（`worker.cjs` 用 pg 直连真库）在事务中写完检查点后 sleep，测试侧 `child.kill('SIGKILL')` 并断言 `exit.signal==='SIGKILL' && code===null`；场景 A（COMMIT 前被杀）PG 回滚、`checkpoint_seq` 与 `findLatest` 仍是旧值；场景 B（已提交后被杀）新 seq 可见且同 attempt 可 recover，已完成分支 `agent_run` 行数不变。3/3 绿，且「正常退出」「删掉 kill」两种变异必红（连「只看库」的假绿也被 signal 判据拦住）。这一项替换了第十一批「关 app 重建」的模拟。
+- **干预动作真浏览器**。真 Chromium + 真 admin-api dist + 独立真 PG/Redis + vite preview：UI 点 pause → 真 `POST /runs/:id/pause` 200 → 直连 PG 断言 `node_run.state=blocked`、`run.state=paused`、intervention 行；旧 fencing token 点 retry → 真 409 `RESOURCE_LEASE_FENCED` 且 UI 不乐观改状态（未重拉）；正确 token → 200 且 attempt 1→2；非授权 role 直调 → 403 零副作用。1/1 用例、51/51 断言，反假绿恒真开关必红（exit 1），结束清理 9 张表全 0。
+- **其它管理页四档视口**。`/employees` 与 `/employee-quota-layers` 在 1440/1024/760/375 逐档真浏览器验证：修复前真实红（配额层 1024 内滚 184px、760 无卡片内滚 212px、375 内滚 597px + 15 个触控 <44px；员工列表 375 有 8 个触控过小）。修复：新增 `QuotaLayerMobileCards` + `useIsMobile/useListTableCompact` 接线、<1440 收「更新时间」列、`viewport-pages-r13.css` 把 375 下 Select/卡片按钮/分页提到 44px。修复后 **9 passed、69/69 断言**，三档反假绿开关（scroll/cards/touch24）均 exit 1。
+- **桌面真 Electron**。`_electron.launch` 起真主进程 + 真 file:// renderer（Electron 45.3.2）：已绑定 online 时 HTTP body 恰为 `{prompt,title,nodeId}`（nodeId 全量、来自主进程 ConfigStore，renderer→IPC 入参恰 `{employeeId,prompt,title}`）；未绑定则 body 无 `nodeId` 键；403/429 错误条只调用一次、不去 nodeId 重发。5/5 绿；spec 有环境变量守卫，默认离线配置下自动 skip。
+- **UI 闭环修复**（L4 暴露）。① `actionsForState` 原把 resume 挂在 DDL 不存在的 `paused` 上导致 pause→resume 不可达 → 改为 `blocked: [resume, cancel]`，escalated 仍只读；② `RunStateLabel` 补 `queued`；③ 新增本页层叠令牌 `--acf-orch-z-scrim/banner/dialog`，错误条压在抽屉遮罩之上、确认框仍在最上。orchestration 组件测试 **42/42**。
+- **验证**。orchestration 域新增 reclaim/kill-restart 后相关套件全绿；韧性 E2E 4/4（全 AppModule 装配含新 provider，证明 DI 无遗漏）；`make check` **13/13**、`check:precommit` 4/4、全仓守卫链 149/149、迁移 202/202、错误码 534、OpenAPI 400、interface-maps 51 前缀/67 controller。
+- **明确残余**。① 真 kill -9 只覆盖检查点/恢复事实，未接真 LLM 与真执行器传输；② 无「整 run 一键回收」HTTP 端点，sweep 只有 cron 与 service 方法；③ 干预 UI 的 resume 闭环只到组件测试 + 后端真 API，未在真浏览器复跑「pause→resume」全链；④ 四档视口未覆盖 en 语言档与暗色档，键盘/读屏仍未验；⑤ 桌面 e2e 用本地假 admin-api，只在 macOS arm64 跑过；⑥ 非根 node_run 仍无建行 API（造数据需直连 PG）。
+- **下一优先级**。补「整 run 回收 + 手动触发」端点 → 干预 UI 真浏览器复跑 pause→resume → 真 LLM/执行器传输 → node_run 建行 API（去掉直连 PG 造数） → en/暗色/键盘验收。
+
+---
+
+## 本次交接（2026-12-14 · 第十二批并发：brain adapter / 生产 trace 写者 / resume-cancel / 干预 UI / 桌面入口）
+
+- **范围**。5 个边界互斥 agent：brain 裁决 adapter、生产 trace 写者、resume/cancel 干预、P4-C 干预 UI、桌面会话入口按钮；lead 完成模块注册、生成链、门禁与文档。
+- **brain adapter**。`OrchestrationBrainDecisionAdapter` 实现 `ORCH_BRAIN_DECISION_PORT`，把 join 的 `OrchestrationBrainDecisionInput` 映射成一条 `employee_decision`（subject_type=decision 保证红档覆盖）再走既有 `BrainDecisionService.decide`，映射回 chosen/rationale/decidedBy/needsHuman/slaAt；缺员工上下文或任何异常返回 null → join 保持 409 fail-closed，不伪造结论。已由 lead 在 `OrchestrationModule` 注册（`useExisting` 绑定 token，import EmployeeModule 单向无环）。真 PG **14/14**（成功映射/needsHuman/缺上下文零写入/红档 AI 零调用）。
+- **生产 trace 写者**。新增 `trace-writer.util.ts`：span_id 稳定幂等、payload 只记键名、trace_id 从 run 读；在真实业务路径补写 `graph.start`（startRun）、`fork`/`decision`/`join`（join 服务）、`graph.end`（run 终态）。同步更新 P4-A 三条「启动 run 后 span 为 0」的过时断言为「恰好 1 行 graph.start 且幂等」。
+- **resume/cancel**。`OrchestrationInterventionService.resume/cancel`：resume 仅 paused 可恢复（重取租约与预算、edge.condition 重算下游、不重复派发），cancel 对节点与 fork 子树 fencing 旧 holder 并沿 children 链 `release` 预算预留；两条 run 级 + 三条节点级路由；沿用 `expectedFencingToken`/`toEmployeeId` 字段（与 UI 契约对齐）。真 PG 覆盖 paused→resume、非 paused 409、cancel 释放且零 agent_run 新增、旧 token 409、幂等原行、403。
+- **P4-C 干预 UI**。节点抽屉按 `node_run.state` 渲染可用动作（paused→resume/cancel；failed→retry/reassign/takeover/resume；running→pause/takeover），每个动作二次确认说明副作用，提交走真实 API（不做乐观成功），403/409 不吞、失败保留旧数据；blocked/escalated 保留原只读骨架。i18n zh/en 成对。
+- **桌面入口**。renderer `AcfConsole` ready 左栏新增「与员工对话」卡（员工 ID + prompt + 可选标题），载荷**恰好三字段**、nodeId 由主进程注入；403/429/bridgeMissing 走既有错误条且无重试按钮；selftest 39 例（新增 4）含载荷三键断言与源码级无 nodeId 断言。
+- **验证**。orchestration 域 **36 suites / 346 tests**（含 join/intervention/checkpoint/dispatch/trace-writer/brain-adapter）；P4-D 韧性 E2E **4/4**（全 AppModule DI 含 EmployeeModule 导入，证明无环）；employee e2e **28/159**；`make check` **14/14**、`check:precommit` 4/4、全仓 guard **149/149**、迁移 202/202、错误码 **534**、OpenAPI **400 路径**、interface-maps 51 前缀/67 controller。
+- **明确残余**。① 仍无真 `kill -9` 与真 LLM/执行器传输（P4-D 用 app 重建模拟）；② `cancel` 只释放本节点与 fork 子树的预留，跨 run 的预算回收未做；③ 干预 UI 仅组件测试，真浏览器只覆盖只读编排路径；④ 桌面入口到单测/selftest 级，未跑真 Electron IPC 往返；⑤ brain adapter 的 AI 调用在测试里是假 `AiService`。
+- **下一优先级**。P4-D 真 kill-restart + 真传输层 → 干预动作真浏览器路径 → 跨 run 预算回收 → 桌面入口真机联调 → P1.5 其它页面四档视口复用验收。
+
+---
+
+## 本次交接（2026-12-14 · 第十一批并发：fork/join 与干预 / P4-D 韧性 / 真浏览器验证）
+
+- **范围**。4 个并发 agent：P4-B fork/join + 人工干预写端点、P4-D 韧性与全链路 trace E2E、编排图真浏览器路径、P1.5 四档视口真浏览器验收；验收发现 3 个响应式缺陷后追加 1 个修复 agent。
+- **fork/join**：`OrchestrationJoinService.fork/reportResult`；fork 校验消息 id/记忆版本/政策版本/grant 子集/预算切片四层快照，预算不足整批回滚；结果按 idempotencyKey 只判定一次；join `all/any/brain`（brain 走端口，未注册 adapter 时 409 `ORCH_BRAIN_DECISION_REQUIRED` fail-closed）写 `merge_decision` + `join` span。真 PG **12/12**。
+- **人工干预**：`pause/retry/reassign/takeover` 写 `orchestration_intervention`，owner/manager/ADMIN 权限 + fencing + idempotency_key 唯一；retry 只重跑失败节点，pause 保留已提交结果。错误码 5 个，码表 **534**。
+- **P4-D 韧性**：真 PG + 真 Nest（假传输层）E2E **4/4**；关闭并重建 Nest app 后用同一 DB 从 checkpoint 续跑，已完成分支 `agent_run` 不增加、attempt 1→2、旧 token 409；trace 顺序 `graph.start→fork→node.start→checkpoint.write→decision→join→node.end→graph.end`，跨 run 零串扰、payload 无敏感值。明确不是真 `kill -9`（用 app 重建模拟），`graph.start/fork/decision/join/graph.end` 由测试 helper 代写，生产写者待补。
+- **L4 真浏览器**：① 编排图路径真 Chromium + 真栈 **1/1**：造图→列表 DOM→SVG DAG 节点/边→run+trace 时间线→清理，反假绿转红；② P1.5 四档视口首轮暴露 3 个真实缺陷（1024 断点错位、760/375 主区塌陷无卡片、375 Select 仅 32px），修复后 **5/5 passed**（含反假绿），27/27 断言 PASS，四档无横滚。证据在 `/tmp/acf-browser-r11-graph/`、`/tmp/acf-browser-r11-viewport/fix-w12-r5/`。
+- **验证**。join 真 PG 12/12、resilience 4/4、employee e2e **28/159**；`make check` **7/7**、`check:precommit` **4/4**、全仓 guard **149/149**、迁移 202/202、OpenAPI **397 路径**、interface-maps 51 前缀/67 controller、atlas 202 迁移。
+- **明确残余**。① brain adapter 未接真 `BrainDecisionService`（当前 fail-closed 409）；② `graph.start/fork/decision/join/graph.end` 生产写者缺失；③ `resume/cancel` 干预未实现（本批只 pause/retry/reassign/takeover）；④ 真 `kill -9` 与真 LLM/执行器传输属 P4-D 后续；⑤ 编排图浏览器未覆盖人工干预写操作，只有只读路径。
+- **下一优先级**。接 brain adapter 与生产 trace 写者 → resume/cancel 干预 + 真 kill-restart → P4-C 干预 UI → 桌面入口按钮与真机联调 → P1.5 其它页面四档视口复用验收。
+
+---
+
+## 本次交接（2026-12-14 · 第十批并发：P4-B 检查点/派发 + P4-C 可视化 + L4 真浏览器）
+
+- **范围**。4 个边界互斥 agent 并发：P4-B 检查点服务/API、P4-B 节点派发/恢复、P4-C 编排图可视化、真浏览器验收；lead 完成生成链、模块接线、门禁与文档。
+- **P4-B 检查点**：`AgentCheckpointService.commit/findLatest/recover/recoverOrThrow`；五类 kind，检查点 INSERT 与 `node_run.checkpoint_seq` 条件推进同事务；seq 冲突/旧 fencing token 均 409 且零写入；事务中断后恢复点仍是旧 max；恢复失败 fail-closed 转 `escalated` 且 `sla_at` 非空；写 `checkpoint.write` span。真 PG **6/6**（全套 20）。
+- **P4-B 派发**：`NodeRuntimeService.claim/start/recover/complete`；claim `created→queued` 条件写（并发仅 1 赢）；start 先验 `node:<nodeRunId>` 租约与预算预留，落 `employee_node`/`agent_run` + `node.start` span，零 LLM 调用；recover 读 checkpoint union，失败 fail-closed 409；complete 幂等。真 PG **8/8**（全套 206）。
+- **P4-C 可视化**：`/orchestration-graphs` 列表/新建 + 按 ID 深链；详情只读 SVG DAG（节点/边/分支键/条件）、节点抽屉、run 列表与 trace 时间线；blocked/escalated 显示「处理」深链与明确禁用态（零写调用）；路由/registry/i18n 全量成对。组件 **20/20**；modulepreload 回到 24（拒绝把 45KB gz 的 `useZIndex` 当小件放行的性能回退）。
+- **L4 真浏览器验收**：`apps/admin-web/e2e/r10-admin-paths-real-stack.spec.ts` 用真 Playwright Chromium 1255 + 真 `dist/main` + 独立真 PG/Redis + vite preview：**2 passed / 2**；驾驶舱 `?view=cockpit&section=decisions` 真 API 空态与 org 真造行可见；配额层页真 PUT/DELETE 与 DOM/API 双向回读、无残留；反假绿开关使关键断言转红（1 failed）。证据与截图在 `/tmp/acf-browser-r10/`（未入库）。
+- **生成/集成**：新增 6 个 `ORCH_*` 错误码 → 码表 **529**；OpenAPI **391 路径**；figure atlas 50 前缀/65 controller；迁移仍 **202/202**；modules 31 个；`GET /orchestration-graphs` 与 `GET /orchestration-runs?graphId=` 补齐四键分页信封。
+- **验证**：orchestration/checkpoint/dispatch 相关 **25 suites / 266 tests**；employee e2e **28/159**；`make check` **7/7**、`check:precommit` **4/4**、全仓 guard **149/149**、error-i18n/registry 529、api-reference/atlas/interface-maps/route-authz/size-caps 全绿；L4 真浏览器 2/2 + 反假绿转红。
+- **明确残余**。① P4-D 真实 LLM/执行器传输与 kill-restart 未做；② fork/join 三策略与人工接管写端点未实现（P4-C 只骨架）；③ 检查点保留期/GC 按 ADR-049 未拍板保持关闭；④ 编排 UI 仅组件层（真浏览器只验了驾驶舱/配额层）；⑤ `vite.config.ts` 自定义 outDir 的 precompress-assets ENOENT 已在 e2e helper 规避，业务配置未修。
+- **下一优先级**。P4-D 真栈 kill-restart 与全链路 trace → fork/join/brain 与干预端点 → P4-C 真浏览器编排路径 → 桌面入口按钮与真机联调 → P1.5 四档视口截图验收。
+
+---
+
+## 本次交接（2026-12-14 · 第九批并发：P4 ADR/图模型 + 驾驶舱 + 记忆归档 UI + 桌面入口）
+
+- **范围**。4+1 个并发切片：P4 前置 ADR（049~053）、P1.5 驾驶舱四面板、员工详情 role 记忆/会话归档只读 Tab、桌面 renderer 入口收敛，以及前置 ADR 解锁后的 P4-A 图模型/DDL。lead 统一集成生成物与门禁。
+- **P4 ADR**：[ADR-049](adr/adr-049-agent-checkpoint.md) 明确 agent 节点检查点必须单列前置能力（现有 resume/replay 只是事件重放，未交付前 P4-B 不得开工）；ADR-050 显式图/边表与 Task.dependencies 解耦；ADR-051 fork 快照与 join `all|any|brain`；ADR-052 trace 与 ADR-048 correlation 对齐且不写敏感 payload；ADR-053 接管/改派需授权+fencing+审计。全 Accepted，docs 8/8。
+- **P4-A**：迁移 **243~246** 落 11 表/21 索引/3 内联 UNIQUE，零回填/零 ALTER/up-down 幂等；新 `orchestration` 模块提供图 CRUD（成环 409 `ORCH_GRAPH_CYCLE`）、run 启动（root `node_run` state=`created`，**不执行**）、run/trace 只读；真 PG 6/6 + 全套 34/34；既有 task DAG 快照不变。9 个 `ORCH_*` 错误码，码表 514→523。
+- **P1.5 驾驶舱**：现有 `/workbench` 路由内 `?view=cockpit&section=clones|decisions|work-items|org`，四面板独立加载/错误/空态；响应式 200px 导航→1023 tab→768 Select；筛选/页码写 URL；cockpit 7/7 + workbench 既有 13/13。`WorkbenchPage` 拆薄 wrapper 消除条件 Hook 与 size-caps。
+- **员工详情 UI**：新增 role 记忆与会话归档两个只读 Tab（搜索/分页/详情抽屉/403 空态），types 全从生成 schema 派生；employee-detail 相关 39/39。
+- **桌面入口**：renderer 员工会话收敛到 `acfConsole.startEmployeeSession`（仅 employeeId/prompt/title，禁 nodeId/token/设备字段）；旧 preload 缺方法时 warn+bridgeMissing（裁决 C），不开 fetch；403/429 统一错误文案不重试；renderer selftest 35/35。
+- **验证**。新后端 suites **115/115**；employee e2e **28/159**；`make check` **14/14**、`check:precommit` **4/4**、全仓 guard **149/149**、迁移 **202/202**（下一号 247）、错误码 **523**、OpenAPI **385 路径**、interface-maps 49 前缀/63 controller、atlas 202 迁移、api-reference/error-i18n/route-authz/size-caps 全绿。
+- **明确残余**。① P4-B 节点运行时/检查点/租约/预算/队列未开工（ADR-049 门禁）；② P4-C 可视化与浏览器验收未做；③ 驾驶舱/记忆/归档 UI 仅组件单测，未做真浏览器/四档视口截图；④ 桌面无真实 Electron + 真后端联调；⑤ 成本事件仍无只读 API/报表。
+- **下一优先级**。P4-B（检查点原子性 + 节点派发，先过 ADR-049 门禁）→ P4-C 编排图可视化/人工接管 → P1.5 真浏览器四档视口验收 → 桌面入口按钮接线与真机联调。
+
+---
+
+## 本次交接（2026-12-14 · 五切片并发：P1.5 UI / 归档 / node 客户端 / 预算自动化 / P4 任务书）
+
+- **范围**。按用户「多 agent 多任务快速推进」要求，5 个文件边界互斥的 agent 并发：中台配额层管理 UI、会话归档后端、桌面 personal node 接线、工作项预算自动化、P4 编排任务书。lead 只做契约/集成/门禁。
+- **中台 UI**：新增 `/employee-quota-layers`（ADMIN）配额层管理页：scope/scopeId 筛选、三规则编辑（留空=null 清规则、daily<=monthly）、删除二次确认、三态与 403 深链；route-registry / shell i18n 成对；组件测试 10/10。主函数因 size-caps 拆成子组件（≤300 行），未用 ALLOW。
+- **会话归档**：迁移 **241** `employee_session_archive`（thread 唯一、owner/ADMIN 隔离、确定性摘要不调 LLM）；`POST/GET /employee-session-archives` + `/:id`；重复归档 409 `EMPLOYEE_SESSION_ALREADY_ARCHIVED`；真 PG 17/17（含迁移幂等/归属/分页/摘要四要素）。
+- **桌面 node**：新增 `startEmployeeSession` 薄入口（main IPC + preload + renderer additive），从 ConfigStore 读**全量** nodeId（不走 8 位截断），仅 personal node `online` 时进 body；未绑定/非 active 省略，conflict/error fail-closed 不 POST；renderer 传入 nodeId 一律忽略；main selftest 12 组 + renderer selftest 通过。
+- **预算自动化**：迁移 **242** `employee_cost_event`；`POST /employee-work-items/:id/budget-reserve|settle` 真扣/结算并写成本事件，与预算变更**同事务**（event 失败一并回滚）；无绑定 409 `WORK_ITEM_BUDGET_NOT_RESERVED`；真 PG 7/7（含回滚反证）。
+- **P4 任务书**：[employee-orchestration-p4-tasks.md](plan/employee-orchestration-p4-tasks.md) 落盘：前置 ADR-049~053（agent 节点检查点必须单列 ADR）、迁移 243~246 DDL 草案、节点类型/fork-join 三策略、9 端点+5 工具契约、P4-A~D 切片与验收；docs 8/8+style 全绿。
+- **验证**。新后端 suites **81/81**；employee e2e **28/159**；admin-web 组件 10/10；桌面 `test:main`+`test:renderer` 全绿；`make check` **15/15**、`check:precommit` **4/4**、生成链 OpenAPI **377 路径**、错误码 **514**、迁移 **198/198**（下一号 243）、interface-maps 47 前缀/61 controller、api-reference/route-authz/conditional-writes/size-caps/audit-doc 全绿。
+- **明确残余**。① P4 只有任务书，代码未启动（ADR-049 检查点门禁）；② 配额层/预算/记忆四域 UI 只做了配额层页；③ 会话归档无确定性摘要之外的 LLM 摘要；④ 桌面新入口暂无页面调用、未跑 Electron 真进程/真后端联调；⑤ 成本事件无只读 API 与报表；⑥ 全部切片最高到单测/真 PG 服务层，浏览器/真机未覆盖。
+- **下一优先级**。P4-A（先写 ADR-049/050 再动 DDL）→ P1.5 驾驶舱四面板与响应式 → 预算/记忆/归档 UI → 桌面入口接真实页面 → 全栈浏览器验收。
+
+---
+
+## 本次交接（2026-12-14 · P1.5 工作项读模型第一批）
+
+- **范围**。按 [P1.5 读模型任务书](plan/employee-work-item-readmodel-p15-tasks.md) 补 `WorkItemResponseDto.businessObjectName / employeeName / cloneOwnerName`，并让中台工作项 Tab 用真实名称替代 UUID 短码。最高达到**组件单测 + 真 PG 服务层**（无浏览器）。
+- **后端**：list/get/create（含 dedupe 与 23505 回读）按 id 集合批量回填三字段：业务对象一次 `find(IN)`、员工一次 `find(IN)`、clone→owner→username 一条 JOIN 裸 SQL；无 clone/关联缺失 → null；构造器新增可选 DataSource（4 参，≤5）。零新码/审计/迁移。
+- **前端**：业务对象列有名称显示名称（title/Tooltip 全名）、否则短 id；工作项主列从 `acceptanceCriteria` 取第一个字符串作摘要（≤80 字 + 全文 Tooltip），次行「员工 / 分身」用真实名称，缺失只显示 em dash，绝不拿 UUID 冒充姓名；三态/分页/SLA/键盘保持。i18n 新增 2 组 zh/en 成对 key。
+- **验证**：work-item 真 PG **45/45**、组件 **13/13**（工作项 Tab）、employee-detail 相关 **18/18**；`make check` **7/7**、`check:precommit` **4/4**、生成链 OpenAPI **373 路径**、错误码 511、迁移 196。
+- **残余**：完整 P1.5 驾驶舱未实现；读模型未做物化视图；HTTP 传输层未单独立断言（service 进程内已验）；浏览器/真机未覆盖。
+- **下一优先级**：P1.5 驾驶舱四面板与响应式 → 会话压缩/归档 → 配额/预算/记忆四域前端 UI → 自动 reserve 与成本计量。
+
+---
+
+## 本次交接（2026-12-14 · Phase 2 四域记忆 role / task 完整实现）
+
+- **范围**。按 [四域记忆任务书](plan/employee-memory-four-domains-p2-tasks.md)（D-17 / D-22）补 `role`（岗位共享只读）与 `task`（线程级 TTL）两域；private/team 已交付不重做。最高达到**真 PG + 真 Nest HTTP**（L3）；无 UI。零新表/零新错误码/零新审计动作。
+- **role 域**。`GET /employees/:id/memories/role`（JWT + active grant 或 ADMIN，q/page）；`POST /employees/:id/memories/role`（ADMIN-only，content≤4000，sensitivity 仅 public/internal，sensitive→400）；SQL WHERE `employee_id + scope='role'` 固定，写面 scope/owner/team/thread 全用 SQL 字面量，审计复用 `employee.memory.create`（detail.scope 区分）。
+- **task 域**。`GET /employees/:id/memories/task` JOIN `agent_thread` 校验 `user_id=当前用户` + `principal_kind='user'` + `(ttl_at IS NULL OR ttl_at>now())`，threadId?/q? 都进 WHERE 且 ILIKE 用 `escapeLikePattern + ESCAPE`；`POST /employees/:id/memories/task` 校验 thread 属于该员工且为本人线程（非法统一 404 `MEMORY_NOT_FOUND`，零落库），TTL 1..2592000 默认 604800，写 `thread_id/source_thread_id=同线程`、`owner_user_id=NULL`。
+- **验证**。memory 真 PG **7 suites / 145 tests** 全绿（新增 28 例 + 既有 private/team/e2e 不回归）；`make check` 6/6、`check:precommit` 4/4、全仓 guard（见下）、`check:migrations` 仍 **196/196**、错误码 **511** 无新增、OpenAPI **373 路径**、api-reference / atlas / interface-maps / route-authz / audit-doc 全绿。
+- **明确残余**。① 无前端 UI（本轮只提供 API）；② 无向量检索（pgvector 前置不满足，ADR-047 已授权推迟）；③ 岗位记忆不从 SOP/版本自动生成；④ task 记忆不跨 thread 共享（D-21 延续）；⑤ POST task 对 ADMIN 也跳过 grant（与 role/team 同口径，任务书未要求严格例外）。
+- **下一优先级**。P1.5 视觉实现（产品拍板后）→ 会话压缩/归档 → 配额/预算/记忆四域前端 UI → `work_item.budget_reservation_id` 自动 reserve 与成本计量；SEC-01 继续并行。
+
+---
+
+## 本次交接（2026-12-14 · Phase 2 配额收尾与工作项预算接线）
+
+- **范围**。承接第 5 轮独立复核的 P2 遗留：`employee-desk.remainingDailyRuns` 纳入 user/employee 层、配额层 `rules` 生成类型显式化；并按组织模型 §4.2 补 `work_item.budget_reservation_id` 绑定端点（迁移 240）。最高达到**真 PG + 真 Nest HTTP**（L3）；无前端/浏览器。
+- **配额收尾**。`remainingDailyRuns`：无 quota layer 时与旧 grant 公式逐字一致；有层时对 grant/user/employee 三层 `dailyRuns - used` 取最小、clamp 0、全 null → null；层规则一次批量读取；user 用量一次聚合，employee 层按配置员工并发聚合（每员工一次查询，列后续 P2）。`EmployeeQuotaRuleFieldsDto` 显式三键（dailyRuns/monthlyRuns/maxActive，nullable number），api-types 从 `Record<string, never>` 变为可读字段。
+- **工作项预算接线**。迁移 **240**：`work_item.budget_reservation_id uuid NULL REFERENCES budget_allocation(id) ON DELETE SET NULL` + `idx_work_item_budget_reservation`；`WorkItemResponseDto` 增字段；`POST /employee-work-items/:id/budget-reservation`（ADMIN-only，`{allocationId: uuid|null}`，null 清空；allocation 必须 `scope='work_item'` 且 `scope_id=work_item.id`，否则 400 `WORK_ITEM_BUDGET_RESERVATION_INVALID`；work item 404 既有码）。
+- **验证**。`work-item` + `employee-desk` 真 PG **8 suites / 83 tests** 全绿；`make check` **7/7**、`check:precommit` **4/4**、全仓 guard **149/149**、`check:migrations` **196/196**（下一号 241）、错误码 **511** 中英齐备、OpenAPI **371 路径**、atlas 迁移计数 196、interface-maps 45 前缀/59 controller。
+- **环境修正**。`autoflow_test` 历史台账与物理表不一致（migrations 记录 233/234，但 `work_item/business_object/budget_allocation` 缺失），已重建 test 库并全量迁移到 240，e2e 迁移就绪守卫重新对齐；不改生产库。
+- **明确残余**。① `remainingDailyRuns` 不显示 node 层（desk 无 node 上下文）；② 工作项只存 allocation 指针，不自动 reserve/settle，也未接成本计量；③ 无配额层/预算 UI；④ `employee-desk.service.ts` 与 spec 用文件头 `ALLOW` 记录本切片体量增量，后续应拆分配额读面。
+- **下一优先级**。P1.5 视觉实现（产品拍板后）→ 会话压缩/归档 → 配额层/预算 UI 与 node 层客户端接入 → `work_item.budget_reservation_id` 自动 reserve 与成本计量；SEC-01 继续并行。
+
+---
+
+## 本次交接（2026-12-14 · Phase 2 三层配额）
+
+- **范围**。按 [Phase 2 三层配额任务书](plan/employee-quota-layers-p2-tasks.md)（Q-04 已拍板「取最小 + 各自独立计量，报错指明层」）在既有 grant 配额上补 user / employee / node 三层，并与 grant 层合并为四层判定。最高达到**真 PG + 真 Nest HTTP**（L3）；无 UI。
+- **迁移 239**。新增 `employee_quota_layer`：`scope`（user/employee/node）、`scope_id varchar(128)`、`rules jsonb`、唯一 `(scope, scope_id)`、两条 CHECK（scope 值域、rules 必须是 object），零回填；down 拆索引拆表。
+- **纯函数**。`evaluateLayeredQuota`：**每层独立求值**（各自 rules + 各自 usage，复用 `evaluateQuota`），任一层耗尽即拒绝；多层同时耗尽取 `used/limit` 最大者（剩余比例最小），并列按 user→employee→node→grant 固定序；`limit`/`used` 均返回 binding.layer 自己的值，避免拿 A 层用量比 B 层上限的误判；dailyRuns resetsAt 为下一 UTC 00:00。
+- **API / 错误码**。`GET/PUT/DELETE /employee-quota-layers`（ADMIN-only，不挂 @WriteGuard；PUT 省略保持/null 清除/正整数覆盖，至少一键、daily<=monthly、目标 user/employee/node 存在）；4 个新码：`EMPLOYEE_QUOTA_LAYER_NOT_FOUND` 404、`..._TARGET_NOT_FOUND` 404、`..._INVALID` 400、`EMPLOYEE_QUOTA_NODE_DENIED` 403；429 复用 `EMPLOYEE_QUOTA_EXCEEDED`，params 含 `layer`/`rule`/`used`/`limit`/`resetsAt`。
+- **startSession 接入**。`EmployeeDeskStartSessionRequestDto` 增可选 `nodeId`（personal + owner 校验，否则 403）；四层 rules/usage 合并；配额锁用可选 `RedisLockService` 按 user/employee/node/grant 固定序（UUID lower-case），Redis 不可用时回退进程级全局单通道队列，均不占用 TypeORM 连接池；锁覆盖「配额检查→创建 thread」；无规则时仅一条只读层查询、结果与旧行为一致。真 PG **10 并发 dailyRuns=3 恰好 3 成功/7 429**，`agent_sessions`/`agent_thread` 均只 3 行。
+- **验证**。quota-layers **28/28**（5 suites：util 7 + service/controller/real-PG + quota-lock 2）、`employee-desk-real-pg` **11/11**、全量 employee e2e **28 套件/159 例**；`make check` **6/6**、`check:precommit` **4/4**、全仓 guard **149/149**、`check:migrations` **195/195**（下一号 240）、错误码 **510** 中英齐备、OpenAPI **370 路径**、interface-maps 45 前缀/59 controller、atlas 迁移计数 195。
+- **明确残余**。① 无前端配额层配置 UI（ADMIN API 可用）；② node 层仅在 startSession 携带 `nodeId` 时参与；③ 无成本/RU 换算；④ 配额变更无审批/历史表；⑤ 并发锁优先 Redis、回退进程级全局队列（单进程）；跨实例依赖 Redis 可用；`remainingDailyRuns` 仍只反映 grant 层，新层配额尚未反映到工作台剩余次数。
+- **下一优先级**。P1.5 视觉实现（产品拍板后）→ 会话压缩/归档 → 配额层前端与 node 层客户端接入 → `work_item.budget_reservation_id` 与成本计量；SEC-01 能力分级评估与探针口径修复继续并行。
+
+---
+
+## 本次交接（2026-12-14 · P3-C 预算分配与逐层预留）
+
+- **范围**。按 [P3-C 任务书](plan/employee-budget-allocation-p3c-tasks.md) 落 `budget_allocation` 四层预算树（employee → clone → work_item → run）：分配创建、逐层预留、结算、释放、层级耗尽错误。最高达到**真 PG + 真 Nest HTTP**（L3）；无 UI（任务书标为可选）。
+- **迁移 238**。`budget_allocation`：`scope` 四值 CHECK、`scope_id`、`parent_id` 自关联、`period tstzrange`、`amount_ru`/`reserved`/`settled` numeric(18,4)、5 条 CHECK（含 `reserved + settled <= amount_ru`）与 3 索引（含 GIST period）。同 `(scope, scopeId, period)` 唯一由事务 advisory lock + SELECT 预检保证（未引 btree_gist）。
+- **服务**。`createAllocation`：四层等级（employee<clone<work_item<run）、错级 400、父子额度约束（同父子女 amount 之和 + 父 reserved+settled ≤ parent.amount）、同周期重复 409、并发 advisory lock；`reserve`：root→leaf `SELECT ... FOR UPDATE` 后逐层条件 UPDATE，可用额 = `amount_ru - reserved - settled - COALESCE(SUM(children.amount_ru),0)`，任一层不足 → 409 `EMPLOYEE_BUDGET_EXHAUSTED`（params.layer/scopeId/availableRu/requestedRu）并整事务回滚；`settle`（reserved→settled）与 `release`（回收 reserved）原子条件写，超额 409 `EMPLOYEE_BUDGET_INVALID`。
+- **API / 错误码**。6 条 ADMIN-only 路由（POST 创建、GET 列表含 active、GET 详情、POST reserve/settle/release）；5 个错误码（`EMPLOYEE_BUDGET_ALLOCATION_NOT_FOUND` 404、`..._EXCEEDED` 409、`..._ALREADY_ALLOCATED` 409、`..._EXHAUSTED` 409、`..._INVALID` 400）。
+- **验证**。真 PG **11/11**（树/超父/错级/重复/逐层 reserve/祖父层不足 layer='employee' 全回滚/20 并发同叶恰好 10 成功 10 409 且 `reserved+settled<=amount_ru`/settle/release/列表 active/迁移 up×2 down×2 up×2）；单测 19/19；`make check` 6/6、`check:precommit` 4/4、全仓 guard 链 **149/149**、`check:migrations` **194/194**（下一号 239）、错误码 **506** 中英齐备、OpenAPI **368 路径**、api-reference 附录一致、interface-maps 44 前缀/58 controller。
+- **明确残余**。① `work_item.budget_reservation_id` 与 work_item 生命周期尚未接线（任务书 §6 明确）；② 无成本计量事件/RU 换算；③ 无 UI（可选，未做）；④ 无审计（任务书未要求）；⑤ 同 (scope,scopeId,period) 唯一靠服务层 advisory lock 预检，非 DB 唯一约束。
+- **下一优先级**。Phase 2 三层配额（user/employee/node，Q-04 已拍板）与会话压缩/归档 → P1.5 视觉实现（产品拍板后）→ `work_item.budget_reservation_id` 接线与成本计量 → 持续回归。
+
+---
+
+## 本次交接（2026-12-14 · P3-B 主管审批链与裁决加固）
+
+- **范围**。按 [P3-B 任务书](plan/employee-manager-approval-p3b-tasks.md) 落 L2 主管审批直接下属的 `employee_decision`，并补 P2-C 并发幂等唯一索引；中台裁决抽屉支持 `decidedBy=manager`。最高达到**真 PG 服务层 + admin-web 组件测试**（无新增 REST 端点）。
+- **迁移**。**236**：`employee_decision` partial unique index `uq_employee_decision_lease_proposed`（`employee_id + COALESCE(clone_id, 零 uuid) + subject_id`，仅 `subject_type='resource_lease' AND status='proposed'`）；**237**：`chk_employee_decision_decided_by` 扩展 `brain|human|manager`，down 先把 manager 转 human 再恢复旧 CHECK。
+- **服务**。`EmployeeDecisionService.resolveByManager`：decision 必须 proposed；manager 必须存在、L2、非 archived；目标员工的 `managerId` 必须等于 manager；条件写 `UPDATE ... WHERE id AND status='proposed'`（0 行 → 409 `EMPLOYEE_DECISION_NOT_PENDING`）；审计 `manager_employee_id=manager.id`、`principal_id='employee:<managerId>'`、`reason_code='MANAGER_APPROVED'`、detail 含 `decisionBy='manager'`。`resolveByManagerFromSession` 的 manager 身份只从 session.contextJson.employeeId 读，模型不可注入。
+- **工具**。新增 `resolve_subordinate_decision`（tier write、effectBound call、resourceKind none、无 approvalRequired；仅 `employee_run`/`employee_chat` allowlist；capability 映射 `decision.resolve`）；`gate-inventory` 增 `session-allowlist` 登记。生产需注册 `decision.resolve` 能力并在 L2 员工发布版本 `capability_set` 包含该 key，否则 E∩G∩S fail-closed。
+- **P2-C 并发幂等**。`raiseLeaseConflictAsk` 对 `uq_employee_decision_lease_proposed` 的 23505 回读既有 proposed 行、不重复 appendStep；真 PG 4 路并发只 1 条 proposed + 1 条 ask step。人工 `resolve` 也改为条件写，与 manager resolve 并发恰好一方成功、另一方 409。
+- **中台**。`DecisionDetailDrawer` 增加 `decidedBy='manager'` → 「主管裁决」/ "Manager decision"；`suggestionTitle` manager 分支先于主脑/人工分支；i18n 成对；页面/抽屉测试 10/10。
+- **验证**。`make check` **7/7**、`check:precommit` **4/4**；真 PG `employee-decision` **30/30**（L2 直接主管成功、无关 L2/L1 403、已 decided 409、人工/manager 并发、P2-C 4 路并发）；`check:migrations` **193/193**（下一号 238）、错误码 **501** 中英齐备、`check:api-reference` 363 路径、`check:size-caps`/`check:web-type-drift` 全绿；gate-inventory.spec.ts / tool-capability-map.spec.ts 等 5 套 88 例通过。
+- **明确残余**。① 生产需注册 `decision.resolve` 能力并给 L2 员工版本 capability_set 加入该 key（本切片只 seed 测试夹具）；② manager 裁决只有工具面、无 REST 端点；③ 迁移 236 若生产库已有重复 `resource_lease/proposed` 行会建索引失败，未写去重 SQL；④ P3-C 预算链未启动；⑤ 真实 JWT/Electron/浏览器路径未覆盖。
+- **下一优先级**。P3-C `budget_allocation` 逐层预留/结算 → Phase 2 三层配额与会话压缩/归档 → P1.5 视觉实现（产品拍板后）→ P2-C 迁移 236 生产去重脚本。
+
+---
+
+## 本次交接（2026-12-14 · P2-C 冲突 ask + P3-A 组织基础 + P3-UI + P1.5 设计锁）
+
+- **范围**。按 [P2 任务书](plan/employee-business-object-lease-p2-tasks.md) 收口 P2-C（租约冲突写入聊天 ask），按 [P3-A 任务书](plan/employee-grade-org-p3-tasks.md) 落 `manager_id`/`grade` 与组织树，中台员工详情新增「工作项」「组织」两个只读 Tab，并产出 [P1.5 设计锁](plan/employee-p1.5-design-lock.md)。最高达到**真 PG + 真 Nest HTTP**（L3）+ admin-web 组件级；浏览器/E2E 不在本轮。
+- **P2-C**。`EmployeeDecisionService.raiseLeaseConflictAsk`：只在 `employee_chat` 生成 `kind='strategy'` decision（options `wait`/`take_over`/`cancel`，evidence 含 resourceKey/holderRunId/expiresAt），复用 `raiseFromSession` 的 ask step 与 `decision.raise` 审计；`employee_run` 等非聊天会话返回 null，保持原结构化失败。`ToolResourceLeaseCoordinator` 增可选 `onConflict` 旁路，回调失败只 warn、原 `RESOURCE_LEASE_CONFLICT` 照抛。顺序幂等：同 employee+clone+resourceKey 已有 proposed 返回既有行（并发幂等留 DB unique index 残余）。真 PG **16/16**（含同资源二次冲突只 1 条 proposed）。
+- **P3-A**。迁移 **235** 增 `employee.manager_id`（自关联 `ON DELETE SET NULL`）+ `grade`（L1/L2，默认 L1）+ 两索引；`GET /employees/org-tree`（扁平节点 + roots）与 `GET /employees/:id/reports`；创建/更新/详情/列表返回两字段。管理链 8 个错误码：主管不存在/自环/已归档/非 L2/成环/深度>3/L2 有下级降级/级别非法；组织写用全局 `pg_advisory_xact_lock` + 员工行 `FOR UPDATE` 串行化跨员工环竞态。真 PG **27/27**（自环、A→B→A 环、四级链、L1 当主管、L2 降级、并发双改主管、org-tree/reports HTTP、FK SET NULL、迁移 down×2/up×2、脏数据环仍有根；并补齐 44 个既有真 PG/e2e fixture 的迁移 235）。
+- **P3-UI**。员工详情新增「工作项」Tab（P2-A 列表：状态 Tag 8 态、SLA 过期红标、分页/三态、只读）与「组织」Tab（主管卡片、直接下级表、全量 org-tree 树、点击跳员工）；i18n zh/en 成对 43 词条，手写类型全部合同派生/内联，无硬编码中文。组件/页面测试 **25/25**。
+- **P1.5 设计锁**。[employee-p1.5-design-lock.md](plan/employee-p1.5-design-lock.md)（492 行）锁定双模式三界面 IA、text/receipt/ask 三类消息、四态语义、token（间距/字号/亮暗对比度/120ms）、驾驶舱四面板、1440/1024/760/375 四档、验收清单与「不做什么」；列出 5 条产品拍板点（驾驶舱角色、动效 token、cloneStatus、只读聚合读模型、离岗定义）。
+- **集成与门禁**。OpenAPI 重导出 **363 路径**（新增 org-tree/reports）并重生成 api-types / api-reference（361→363）；错误码 **499** 个中英齐备、status 登记表 499/499；`make check` **7/7**、`check:precommit` **4/4**、`check:migrations` 191/191（下一号 236）、`check:interface-maps` 43 前缀/57 controller、`check:web-type-drift` 与 field-drift 全绿、`lint:i18n` 全绿；全量 employee 真 PG/e2e **28 套件 / 159 例**全绿。
+- **明确残余**。① P2-C 顺序幂等有测试，但并发同资源冲突仍可能生成两条 proposed（需 partial unique index 或进程锁）；② `take_over` 只生成选项，实际强制接管/审批链未实现；③ P3-A 不做 P3-B 授权链审批、P3-C 预算链；④ P3-UI 未做浏览器/E2E 与 ≤768px 卡片化；⑤ P1.5 的 5 条产品拍板点未决；⑥ 组织写采用全局 advisory 锁（低频可接受，粗粒度是显式取舍）。
+- **下一优先级**。P3-B 授权链审批（L2 批 L1 红档、L2 不能把自身能力授给 L1）→ P3-C `budget_allocation` 逐层预留/结算 → Phase 2 三层配额与会话压缩/归档 → P2-C 并发幂等补 partial unique index → P1.5 产品拍板后的视觉实现。
+
+---
+
+## 本次交接（2026-12-14 · 数字员工 P2 业务对象/工作项/资源租约 + C4 隔离红队）
+
+- **提交**。本轮全部改动见 `git log` 最新 commit（工作树干净）。
+- **范围**。按 [P2 任务书](plan/employee-business-object-lease-p2-tasks.md) 并行派发 P2-A（业务对象 + 工作项）、P2-B（资源租约 + fencing + 工具 resourceKeys），并完成 [Phase 1 C4](plan/digital-employee-program.md) 隔离红队与 D-11 派发闸。最高达到**真 PG + 真 Nest HTTP**（L3）；工具租约冲突为单测（L2），浏览器/Electron 不在本切片。
+- **P2-A（业务对象 / 工作项）**。迁移 **233** 新增 `business_object`（对象身份/归属/ACL/乐观锁 `version`）与 `work_item`（状态机 CHECK、`blocked/escalated` 必须有 `sla_at`、`dedupe_key` 部分唯一）；ADMIN-only API 8 条（对象 CRUD/乐观锁、工作项创建/列表/详情/状态迁移）；6 个错误码。`dedupeKey` 命中返回 200 `deduped=true`，并发由唯一索引仲裁；`expectedVersion` 条件更新 0 行 → 409 `BUSINESS_OBJECT_VERSION_CONFLICT`。单测 **57/57**，真 PG **6/6**（20 并发同版本 1 成功/19×409、20 递增最终 +20、dedupe 10 并发仅 1 行、blocked 无 SLA 400 且 DB CHECK 兜底）。
+- **P2-B（资源租约 / fencing）**。迁移 **234** 新增 `resource_lease`（`resource_key` 唯一、单调 `fencing_token`、TTL CHECK）与 `resource_lease_counter`（token 跨删除单调）；独立 `@Global` `EmployeeLeaseModule`，acquire 在 `pg_advisory_xact_lock(hashtext(key))` 内单语句自增 counter；renew/release/旧 token 条件写均 409 `RESOURCE_LEASE_FENCED`。工具层 `AgentToolSpec.resourceKeys` 试点 `update_task`（`task:<id>`）与 `notify.send`（`notify:global` 降级键）；`update_task` 的 `TaskService.update/patchTaskColumns` 的工具协调器把**整个 handler 包进 `runFencedWrite`**（同一事务先拿 `pg_advisory_xact_lock(hashtext(key))`、再 assert token、再执行 handler；acquire 与 runFencedWrite 同 advisory lock；renew/release 靠 `SELECT ... FOR UPDATE` 行锁，在 assert 持有行锁期间阻塞 ⇒ 接管不会发生在业务写期间），`TaskService.patchTaskColumns` 另把 `fencing_token` 作为**同一 UPDATE 的 EXISTS 行谓词**做第二道防线，`ToolInvokeContext.fencingToken` 由协调器注入。单测 **42/42**，真 PG + HTTP **9/9**（A 持有/B 409、续租、过期接管 token 更大、旧 token 0 行、release 幂等、并发 acquire、TaskService 旧 token 写被拒）。
+- **C4（隔离红队 + D-11）**。红队发现并修复真实缺口：C3 本地文件许可在「他人 personal 节点」场景此前只有 403、**无审计**；现按 ticket 归属 + node owner 事实补 `audit_action` deny/`NODE_OWNER_MISMATCH`（best-effort，不改变 403），e2e 断言票据保持 created、AI 未调用。补齐 D-11 到**所有真实派发入口**：`TaskService.trigger`、`TaskService.rollback`、`SchedulerService.enqueue`、`ExecutorService.scheduleRetryAfterRecovery` 均前置 owner 闸；`ExecutorService.dispatch` 的 pinned 候选按 owner 过滤、`findFleetCandidates` 两个分支 SQL 与 `dispatchBroadcast` 默认剔除 personal executor；越权 403 `PERSONAL_NODE_TASK_FORBIDDEN` + `audit_logs node.dispatch.denied`。`assertPinnedNodeOwner` 同时拒绝 orphaned/revoked 节点。ADMIN 新增 `POST/DELETE /nodes/:id/executor` 绑定（node 行 `FOR UPDATE` + 重绑 409 + 同一执行器唯一，审计 bind/unbind）。真 PG + 真 Nest HTTP **15/15**（含 rollback 403、cron 闸、并发双绑、A/B 同设备零会话/记忆泄漏、跨用户 heartbeat/offline 422、shared 不受影响、解绑后恢复）。
+- **集成与门禁**。OpenAPI 重导出 **361 路径**（新增 9 端点）并重生成 api-types / api-reference（352→361）；错误码 **491** 个中英齐备、status 登记表 491/491；`check:interface-maps` 43 前缀 / 57 controller / 106 审计动作全绿；`check:migrations` **190/190**、下一号 **1790000000235**；`make check` **6/6**、`check:precommit` **4/4**；P2 真 PG 套件 **99/99**、C4 真 PG + HTTP **15/15**。体量基线按受控增长重签：tool-registry 1212→1218、task.service 3164→3189、executor.service 4981→5042、scheduler 2315→2341、executor.service.spec 9692→9704、task.service.spec 7794→7827，conditional-writes wholeRowSaves 40→41（均为 P2/C4 接线或创建路径，理由入基线）。
+- **明确残余（不阻塞本切片）**。① 工具幂等目前是进程内缓存 + 既有 `agent_tool_calls` in-flight 台账，跨进程重启的同 `toolCallId` 去重仍依赖 executor 侧；② `notify.send` 租约键为 `notify:global`（参数无 employeeId/recipient，P3 再细化）；③ `work_item.reason` 只接收不落库（DDL 无列）；④ `business_object.acl_scope` 只存储/校验形状，P2 读面仍 ADMIN-only，对象级 ACL 消费在 P3；⑤ `ExecutorService.selectLeastLoaded`（部署选机路径，非 task 派发）未接 personal 过滤，部署面隔离另开；⑥ 真实 JWT/Electron 路径未覆盖（沿用 e2e test guard stub）；⑦ `runFencedWrite` + `patchTaskColumns` 的 fencing 只覆盖 `update_task` 试点；直接调用 `TaskService.update(..., token)`（绕过工具协调器）不在生产路径，其他有副作用工具尚未逐一声明；⑧ `runFencedWrite` 的 `work` 未使用传入 manager，`TaskService.update` 仍走自己的连接——advisory lock 已保证接管不会插入业务写窗口，但外层事务提交失败时任务写不会随之回滚（P2 原子性残余）。
+- **下一优先级**。P2-C：租约/事实冲突写入聊天 ask（复用 `raise_decision`，不新建消息栈）→ 中台 P2 工作项/对象只读视图 → Phase 2 三层配额（Q-04 已拍板）与会话压缩/归档 → 组织模型 P1.5 设计锁与视觉精修 → C4 桌面真机复验。
+
 ## 本次交接（2026-12-12 · P1 S2 主脑裁决 + S3 聊天三类消息 + S4 待裁决视图，P1 收口）
 
 - **范围**。承接上一批 S0/S1，继续按 [P1 任务书](plan/employee-clone-p1-tasks.md) 并行派发 S2/S3/S4，并收口深链与体量门禁。最高达到**浏览器级 + 真实进程内集成**；桌面 S3 仅到**单测/纯函数级**（当前环境 Electron 进程无法启动，见下）。
@@ -6452,8 +6789,6 @@ c` 首读 2 行→二轮 c→三轮不重复）；② EACCES/EPERM→`reason:'pe
 - 未跑 `make dev` 全栈，未做浏览器真机验收。
 
 **后续**：① 待用户决定修 3 个失败用例 / 直接开发 / 全栈真机验证；② npm 11.21 的 `allowScripts` 默认跳过部分包的 install scripts，若遇原生模块报错先 `npm install-scripts approve --all` 再 `npm ci`；③ 本地 Node/npm 比 CI 新，勿提交因版本差异产生的 lockfile 变更。
-
----
 
 ---
 

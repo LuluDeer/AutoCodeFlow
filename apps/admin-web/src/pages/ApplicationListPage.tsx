@@ -55,6 +55,7 @@ import DeployModeFields from '../components/DeployModeFields';
 // UI-10：导入 i18n 实例（模块副作用完成初始化；树内用 useTranslation 读 key）
 import '../i18n';
 import '../styles/resource-pages-v5.css';
+import './application-list/apps-stat-grid.css';
 
 const { Text } = Typography;
 
@@ -180,6 +181,10 @@ export default function ApplicationListPage() {
   // F-2：整包 zip 上传期间禁用确定按钮并给 loading，避免重复点击触发多次上传
   //（与 ExecutorPackagesPage 的 uploading 模式对齐）。
   const [uploading, setUploading] = useState(false);
+  // 删除：行级 loading 标识 + 同步 ref 锁。影响面拉取与 DELETE 两条路径都要挡连点——
+  // 否则快速双击删除按钮会发出两发 removalImpact、叠两个确认弹窗，确认后还可能重复 DELETE。
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const deleteLockRef = useRef(false);
   // MUTEX-01：互斥组下拉数据 + 内联建组弹窗（应用编辑/创建均可挂组）。
   const [mutexGroups, setMutexGroups] = useState<MutexGroup[]>([]);
   // R188（P3-3）：互斥组下拉**读失败**此前被 `catch {}` 空吞 ⇒ 下拉空 ⇒ 用户以为「没配互斥组」
@@ -371,12 +376,18 @@ export default function ApplicationListPage() {
   };
 
   const handleDelete = async (id: string) => {
+    if (deleteLockRef.current) return;
+    deleteLockRef.current = true;
+    setDeletingId(id);
     try {
       await applicationsApi.delete(id);
       message.success(t('appList.deleted'));
       refreshAfterMutation();
     } catch (err: unknown) {
       showApiError(err, t('appList.deleteFail'));
+    } finally {
+      deleteLockRef.current = false;
+      setDeletingId(null);
     }
   };
 
@@ -392,6 +403,8 @@ export default function ApplicationListPage() {
    * 并在文案里提示"影响面未能获取"。否则一次接口抖动会让管理员彻底删不掉东西。
    */
   const handleDeleteClick = async (app: Application) => {
+    if (deleteLockRef.current) return;
+    deleteLockRef.current = true;
     let impact: Awaited<ReturnType<typeof applicationsApi.removalImpact>> | null = null;
     try {
       impact = await applicationsApi.removalImpact(app.id);
@@ -426,9 +439,13 @@ export default function ApplicationListPage() {
         </div>
       ),
       okText: t('appList.deleteOk'),
-      okButtonProps: { danger: true },
+      okButtonProps: { danger: true, loading: deletingId === app.id },
       cancelText: t('appList.deploy.cancel'),
       onOk: () => handleDelete(app.id),
+      onCancel: () => {
+        // 放弃删除：释放锁，允许对该行再次发起删除
+        deleteLockRef.current = false;
+      },
     });
   };
 
@@ -753,7 +770,8 @@ export default function ApplicationListPage() {
               type="link"
               size="small"
               danger
-              disabled={!isAdmin}
+              disabled={!isAdmin || deletingId === record.id}
+              loading={deletingId === record.id}
               onClick={() => void handleDeleteClick(record)}
             >
               {t('appList.action.delete')}
@@ -865,7 +883,7 @@ export default function ApplicationListPage() {
 
       {/* 资源域 V5：页级状态网格 + 「筛选与清单同卡」。此前筛选栏是一条裸
           <Space>，与下方表格之间没有归属关系，页头与表体之间空出两段留白。 */}
-      <div className="cx-stat-grid">
+      <div className="cx-stat-grid cx-stat-grid--apps">
         <div className="cx-stat">
           <span className="cx-stat-label">{t('resPg.appList.totalLabel')}</span>
           <span className="cx-stat-value" data-testid="app-stat-total">{statsUnknown ? '—' : apps.length}</span>
@@ -1008,7 +1026,7 @@ export default function ApplicationListPage() {
                     <Button type="link" size="small" onClick={() => handleEdit(record)} disabled={!isAdmin}>{t('appList.action.edit')}</Button>
                   </Tooltip>
                   <Tooltip title={isAdmin ? t('appList.deleteHint') : t('appList.deleteDisableHint')}>
-                    <Button type="link" size="small" danger disabled={!isAdmin} onClick={() => void handleDeleteClick(record)}>
+                    <Button type="link" size="small" danger disabled={!isAdmin || deletingId === record.id} loading={deletingId === record.id} onClick={() => void handleDeleteClick(record)}>
                       {t('appList.action.delete')}
                     </Button>
                   </Tooltip>

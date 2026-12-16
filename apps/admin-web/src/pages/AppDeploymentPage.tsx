@@ -880,8 +880,10 @@ export default function AppDeploymentPage({
         </Space>
       </div>
 
-      {/* picker 读失败时「无可用执行器」是谎言（机器可能有，只是没拉到）——让位给下方错误态 */}
-      {onlineExecutors.length === 0 && !pickerError && (
+      {/* picker 读失败时「无可用执行器」是谎言（机器可能有，只是没拉到）——让位给下方错误态。
+          首屏 loading 期间候选尚未取回：此时在线数恒为 0，不能把「还没读到」闪成「无可用执行器」，
+          与下方骨架屏分支同口径（!loading 才呈现空态告警）。 */}
+      {!loading && onlineExecutors.length === 0 && !pickerError && (
         <Alert
           type="warning"
           title={t('appDeploy.alert.noExecutorTitle')}

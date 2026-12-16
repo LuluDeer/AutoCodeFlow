@@ -1,6 +1,6 @@
 # AutoCodeFlow 容量白皮书（QA-05 / BUG-19）
 
-> **受众**：做容量规划与压测的运维 / SRE · **状态**：稳定 · **最后核对**：2026-11-02
+> **受众**：做容量规划与压测的运维 / SRE · **状态**：稳定 · **最后核对**：2026-12-16（校验：本行日期不得早于文内任一 YYYY-MM-DD 日期）
 
 > 数据来源：2026-09-12 本机真机压测（脚本化、可复现）。**所有数字都带参数与限定**，
 > 原始记录见 `docs/archive/reports/capacity-boundaries-2026-12.md`（§8 四档实测 + §8.2.2 服务端水位）。
@@ -145,11 +145,20 @@ npm run test:arch31-multi-instance && npm run test:arch31-rollout && npm run tes
 
 ## 10. 尚未验证（部署前按需补）
 
-1. **24h 长稳**（BUG-19 未终结）：`NGINX_SOAK_SECONDS=86400 npm run test:nginx-sse`，
-   目标环境跑一次，观察 RSS/PG 连接/句柄是否单调增长；
-2. **多主机网络拓扑**：本白皮书全部数据为单机多进程；跨主机还需补网络延迟、
-   PG 远程连接、反代到多实例的路由分布；
+> 截至 **2026-12-16**：第 1、2 项**未达成**——24h 长稳 soak 未在目标环境跑过（BUG-19 未终结），
+> 多主机拓扑无实测数据；本白皮书现有数字全部来自 2026-09-12 单机多进程压测，**不覆盖**
+> 长稳与跨主机两项。复跑命令见下；未复跑前，不得把 §3/§4 的单机水位当作部署容量依据。
+
+1. **24h 长稳（未达成，需部署环境）**：复跑命令
+   `NGINX_SOAK_SECONDS=86400 npm run test:nginx-sse`（底层 `scripts/nginx-sse-selftest.mjs`，
+   长流持续读帧 24h，断言连接不断、保活帧间隔 ≤45s、RSS 涨幅在 `RSS_SOAK_GROWTH_LIMIT_MB` 内）；
+   在目标环境跑一次，观察 RSS / PG 连接 / 句柄数是否单调增长。当前仓内只有默认 180s soak 与
+   180s 档位断言，**没有** 24h 实测记录。
+2. **多主机网络拓扑（未达成，需部署环境）**：本白皮书全部数据为单机多进程；跨主机还需补
+   网络延迟、PG 远程连接、反代到多实例的路由分布。多实例一致性（通知静默 / 渠道读穿 / 灰度
+   claim / 调度 Leader / outbox claim）由 `test:arch31-multi-instance` / `test:arch31-rollout` /
+   `test:arch31-outbox` 覆盖，属同机多实例自检，**不等于**跨主机网络实测。
 3. **真实业务时长分布**：glue ~20 ms 是吞吐上界形态；长任务下瓶颈会移到
-   「执行器槽位 × 时长」（§5 公式）；
-4. **>1000 长连接**：需显式调 nginx `worker_connections`/`worker_processes` 后复测；
+   「执行器槽位 × 时长」（§5 公式）。
+4. **>1000 长连接**：需显式调 nginx `worker_connections`/`worker_processes` 后复测。
 5. **PG 侧**：慢查询、磁盘 IO、`max_connections` 与池联动的实测。

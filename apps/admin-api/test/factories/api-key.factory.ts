@@ -23,7 +23,6 @@ export interface ApiKeyFactoryOptions {
   revokedAt?: Date | null;
   lastUsedAt?: Date | null;
   createdAt?: Date;
-  updatedAt?: Date;
 }
 
 /**
@@ -66,7 +65,6 @@ export function buildApiKey(overrides: ApiKeyFactoryOptions = {}): ApiKey {
   apiKey.lastUsedAt =
     overrides.lastUsedAt !== undefined ? overrides.lastUsedAt : null;
   apiKey.createdAt = overrides.createdAt ?? faker.date.past({ years: 1 });
-  apiKey.updatedAt = overrides.updatedAt ?? faker.date.recent({ days: 30 });
 
   return apiKey;
 }

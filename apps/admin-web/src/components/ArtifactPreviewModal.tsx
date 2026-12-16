@@ -34,6 +34,9 @@ export default function ArtifactPreviewModal({ row, onClose }: ArtifactPreviewMo
   const [state, setState] = useState<PreviewState>({ status: 'loading' });
   const [downloading, setDownloading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  // 预览拉取失败（网络抖动 / 临时 403 / 产物已被清理）后给原位重试入口：
+  // 递增键重跑挂载时的拉取 effect，不必关闭弹窗再点开。
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     if (!row) return;
@@ -61,7 +64,7 @@ export default function ArtifactPreviewModal({ row, onClose }: ArtifactPreviewMo
       cancelled = true;
       controller.abort();
     };
-  }, [row, t]);
+  }, [row, t, retryKey]);
 
   const handleDownload = async () => {
     if (!row || downloading) return;
@@ -88,6 +91,11 @@ export default function ArtifactPreviewModal({ row, onClose }: ArtifactPreviewMo
           showIcon
           title={title}
           description={state.message === title ? undefined : state.message}
+          action={
+            <Button size="small" onClick={() => setRetryKey((k) => k + 1)}>
+              {t('stateError.retry')}
+            </Button>
+          }
         />
       );
     }
@@ -155,21 +163,27 @@ export default function ArtifactPreviewModal({ row, onClose }: ArtifactPreviewMo
       title={row?.name ?? t('artifactLibrary.preview.title')}
       width={720}
       footer={[
-        <Button key="download" icon={<DownloadOutlined />} loading={downloading} onClick={() => void handleDownload()}>
+        <Button
+          key="download"
+          icon={<DownloadOutlined />}
+          loading={downloading}
+          disabled={state.status === 'error'}
+          onClick={() => void handleDownload()}
+        >
           {t('artifacts.download')}
         </Button>,
       ]}
     >
       <div style={{ marginBottom: 8 }}>
         {row && (
-          <Text type="secondary" style={{ fontSize: 12 }}>
+          <Text type="secondary" style={{ fontSize: 12, wordBreak: 'break-all' }}>
             {row.executionId}
           </Text>
         )}
       </div>
       {renderBody()}
       {row && state.status === 'ready' && (
-        <Paragraph type="secondary" style={{ marginTop: 12, fontSize: 12, marginBottom: 0 }}>
+        <Paragraph type="secondary" style={{ marginTop: 12, fontSize: 12, marginBottom: 0, wordBreak: 'break-all' }}>
           {t('artifactLibrary.preview.sha256')}: {row.sha256}
         </Paragraph>
       )}

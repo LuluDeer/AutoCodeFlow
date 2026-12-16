@@ -131,6 +131,23 @@ describe("门判据清单（gate inventory）— 真实注册表", () => {
       }).toEqual({ name, inInventory: false });
     }
   });
+
+  it("④c P3-B resolve_subordinate_decision：write 无审批，登记 session-allowlist", () => {
+    const spec = ALL_AGENT_TOOL_SPECS.find(
+      (s) => s.name === "resolve_subordinate_decision",
+    );
+    expect(spec).toMatchObject({
+      tier: "write",
+      effectBound: "call",
+      resourceKind: "none",
+    });
+    expect(spec?.approvalRequired).toBeUndefined();
+    const entry = GATE_INVENTORY.find(
+      (e) => e.name === "resolve_subordinate_decision",
+    );
+    expect(entry).toMatchObject({ kind: "session-allowlist" });
+    expect(entry?.note).toContain("employee_run");
+  });
 });
 
 describe("门判据清单（gate inventory）— 红队：守卫必须真的会红", () => {

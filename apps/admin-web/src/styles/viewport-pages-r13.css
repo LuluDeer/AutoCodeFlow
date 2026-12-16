@@ -1,0 +1,55 @@
+/**
+ * 第十三批 · P1.5「其它管理页」四档视口响应式修复（R12）。
+ *
+ * 只补布局与触控命中区；颜色/字号一律沿用 --acf-* 令牌。
+ * 结构级降级（表格 → 卡片）由组件按 useIsMobile 决定，CSS 不隐藏关键列。
+ */
+
+/* 范围标识列的可复制图标：antd 默认 13×15，桌面也低于 §6.3 的 24×24 下限。 */
+.quota-layers-page .ant-typography-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+@media (max-width: 768px) {
+  /* 员工列表状态筛选：antd v6 的 Select 不再渲染 .ant-select-selector，
+     全局 min-height 规则打不到根节点（同 cockpit-nav-select 的 D3 修法）。 */
+  .employee-list-page .ant-select {
+    min-height: var(--acf-touch-target);
+  }
+
+  /* 员工列表卡片：名称链接与操作按钮命中区至少 44×44。
+     全局 .ant-btn-sm 的 40px 会盖掉 .ant-btn 的 44px，这里提高一级选择器。 */
+  .employee-list-page .employee-mobile-card-name {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--acf-touch-target);
+  }
+
+  .employee-list-page .employee-mobile-card-actions .ant-btn {
+    min-height: var(--acf-touch-target);
+  }
+
+  /* 配额层管理页筛选（同款 antd v6 Select 根节点）。 */
+  .quota-layers-page .ant-select {
+    min-height: var(--acf-touch-target);
+  }
+
+  /* 配额层管理分页：antd 默认页码 32×32，375 达不到 44×44。 */
+  .quota-layers-page .ant-pagination-item,
+  .quota-layers-page .ant-pagination-prev,
+  .quota-layers-page .ant-pagination-next {
+    min-width: var(--acf-touch-target);
+    min-height: var(--acf-touch-target);
+  }
+
+  .quota-layers-page .ant-pagination-item a,
+  .quota-layers-page .ant-pagination-prev button,
+  .quota-layers-page .ant-pagination-next button {
+    min-width: var(--acf-touch-target);
+    min-height: var(--acf-touch-target);
+  }
+}

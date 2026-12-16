@@ -3,7 +3,7 @@ import os
 import re
 from urllib.parse import urlsplit
 
-from pydantic import field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from config_env_file import env_file_for_settings
@@ -205,6 +205,17 @@ class Settings(BaseSettings):
     executor_pull_mode: bool = False
     task_timeout_seconds: int = 300  # Default task timeout (5 minutes)
     heartbeat_interval_seconds: int = 30  # Heartbeat interval
+
+    # 执行器分组名（可选；与 executor-node config.ts 的 groupName 同源，
+    # 契约见 protocol.json schemas.RegisterPayload.groupName）。调度按精确名匹配
+    # （admin executor-filters.util.ts 的 `e.groupName === criteria.group`）；空串 =
+    # 未分组，注册载荷整体省略 groupName 键（与 node 的 `config.groupName || undefined`
+    # 同形：缺席 = 未上报，中台保留既有行值）。环境变量两键：GROUP_NAME 优先，
+    # EXECUTOR_GROUP 兜底（与 node 读取顺序一致）。
+    group_name: str = Field(
+        default='',
+        validation_alias=AliasChoices('GROUP_NAME', 'EXECUTOR_GROUP'),
+    )
 
     @field_validator('heartbeat_interval_seconds')
     @classmethod

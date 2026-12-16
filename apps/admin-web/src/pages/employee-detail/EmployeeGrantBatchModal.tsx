@@ -13,7 +13,7 @@
  *  · 成功：关弹窗 + `onCreated()`（面板 fetchGrants 重拉）+ 含 created/skipped 的提示；
  *  · 失败：`showApiError` 既有口径，不重拉、不关闭弹窗。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Form, Input, Modal, Table, Tag, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { TeamOutlined } from '@ant-design/icons';
@@ -73,7 +73,11 @@ function userColumns(t: ReturnType<typeof useTranslation>['t']): TableProps<User
       dataIndex: 'email',
       key: 'email',
       width: 220,
-      render: (value: string) => <Text>{value}</Text>,
+      render: (value: string) => (
+        <Text ellipsis={{ tooltip: value || undefined }} style={{ wordBreak: 'break-word' }}>
+          {value}
+        </Text>
+      ),
     },
     {
       title: t('empDetail.grants.batch.col.status'),
@@ -115,8 +119,7 @@ export default function EmployeeGrantBatchModal({
   const [employeeName, setEmployeeName] = useState(employeeId);
 
   // 打开时拉候选用户 + 员工名（确认文案里的 X）；关闭/卸载即取消，避免竞态写回。
-  useEffect(() => {
-    if (!open) return;
+  const loadUsers = useCallback(() => {
     let cancelled = false;
     setUsersLoading(true);
     setUsersError(null);
@@ -142,7 +145,13 @@ export default function EmployeeGrantBatchModal({
     return () => {
       cancelled = true;
     };
-  }, [open, employeeId]);
+  }, [employeeId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const cancel = loadUsers();
+    return cancel;
+  }, [open, loadUsers]);
 
   const filteredUsers = useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -219,6 +228,7 @@ export default function EmployeeGrantBatchModal({
         confirmLoading={submitting}
         okText={t('empDetail.grants.batch.ok')}
         cancelText={t('empDetail.grants.batch.cancel')}
+        okButtonProps={{ disabled: selected.length === 0 }}
         destroyOnHidden
         width={720}
       >
@@ -247,6 +257,7 @@ export default function EmployeeGrantBatchModal({
           <StateError
             error={usersError}
             title={t('empDetail.grants.batch.loadFail')}
+            onRetry={() => void loadUsers()}
             style={{ marginBottom: 12 }}
           />
         )}

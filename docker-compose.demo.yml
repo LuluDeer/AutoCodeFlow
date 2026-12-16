@@ -1,4 +1,4 @@
-# Demo-only override — used by scripts/demo.sh, never by production.
+# Demo-only override — 必须经 ./scripts/demo.sh 启动，不要裸 `docker compose -f docker-compose.demo.yml up`。
 #
 # Why this file exists:
 #   - `docker compose up` alone asks for 8 secrets and binds the UI to :80.

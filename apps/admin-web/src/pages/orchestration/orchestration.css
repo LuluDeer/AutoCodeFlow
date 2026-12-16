@@ -1,0 +1,628 @@
+/* P4-C 编排图可视化：只使用 --acf-* 设计令牌，亮/暗主题自动跟随。 */
+.acf-orch-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--acf-space-5);
+  padding: var(--acf-space-5);
+
+  /* 层叠令牌（本页局部）：仓库没有全局 --acf-z-* 令牌，各文件都是裸数字，
+   * 于是「错误条 vs 抽屉遮罩谁在上面」只能靠人肉记忆比较数字——R13 实测就
+   * 撞出了错误条被遮罩拦住 pointer 的缺陷。这里把三层显式命名：
+   *   ① drawer 遮罩（.acf-orch-overlay--drawer）——被动读面，最下；
+   *   ② 顶部错误条（.acf-orch-banner）——活的提示，必须在抽屉打开时仍可关闭；
+   *   ③ 二次确认对话框（.acf-orch-overlay 默认态）——用户正在操作的模态面，最上。
+   * 不把错误条直接抬到最高：确认框是「正在进行的决策」，被一条旧提示盖住
+   * 反而会让用户点错。三个使用点都带数字兜底，令牌缺失也不会塌成 auto。 */
+  --acf-orch-z-scrim: 1000;
+  --acf-orch-z-banner: 1100;
+  --acf-orch-z-dialog: 1200;
+}
+
+.acf-orch-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--acf-space-4);
+  padding-bottom: var(--acf-space-4);
+  border-bottom: 1px solid var(--acf-color-border);
+}
+
+.acf-orch-header h1 {
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-2xl);
+  font-weight: var(--acf-fw-bold);
+}
+
+.acf-orch-header p {
+  margin-top: var(--acf-space-1);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-header__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+}
+
+.acf-orch-card,
+.acf-orch-panel {
+  min-width: 0;
+  padding: var(--acf-space-5);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-lg);
+  background: var(--acf-color-surface);
+}
+
+.acf-orch-card h2,
+.acf-orch-panel h3 {
+  margin-bottom: var(--acf-space-3);
+  color: var(--acf-color-text);
+  font-size: var(--acf-font-lg);
+  font-weight: var(--acf-fw-semibold);
+}
+
+.acf-orch-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  align-items: start;
+  gap: var(--acf-space-5);
+}
+
+.acf-orch-side {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--acf-space-4);
+}
+
+.acf-orch-total {
+  margin-top: var(--acf-space-3);
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-3);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.acf-orch-panel__hint {
+  margin-top: var(--acf-space-3);
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-canvas {
+  overflow: auto;
+  max-width: 100%;
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-surface-raised);
+}
+
+.acf-orch-svg {
+  display: block;
+  max-width: none;
+}
+
+.acf-orch-edge__line {
+  fill: none;
+  stroke: var(--acf-color-border-strong);
+  stroke-width: 2;
+}
+
+.acf-orch-edge__arrow {
+  fill: var(--acf-color-border-strong);
+}
+
+.acf-orch-edge__label {
+  fill: var(--acf-color-text-secondary);
+  font-size: 11px;
+}
+
+.acf-orch-node {
+  cursor: pointer;
+  --node-accent: var(--acf-color-primary);
+  --node-bg: var(--acf-color-accent-soft);
+  --node-border: var(--acf-color-accent-line);
+}
+
+.acf-orch-node__box {
+  fill: var(--node-bg);
+  stroke: var(--node-border);
+  stroke-width: 2;
+}
+
+.acf-orch-node:hover .acf-orch-node__box,
+.acf-orch-node:focus-visible .acf-orch-node__box {
+  stroke: var(--node-accent);
+  stroke-width: 3;
+}
+
+.acf-orch-node.is-selected .acf-orch-node__box {
+  stroke: var(--node-accent);
+  stroke-width: 4;
+}
+
+.acf-orch-node__title {
+  fill: var(--acf-color-text);
+  font-size: 13px;
+  font-weight: var(--acf-fw-semibold);
+}
+
+.acf-orch-node__subtitle,
+.acf-orch-node__state {
+  fill: var(--acf-color-text-secondary);
+  font-size: 10px;
+}
+
+.acf-orch-node__state {
+  fill: var(--node-accent);
+}
+
+.acf-orch-node--agent { --node-accent: var(--acf-color-info); --node-bg: var(--acf-color-info-bg); --node-border: var(--acf-color-info-border); }
+.acf-orch-node--employee { --node-accent: var(--acf-color-primary); --node-bg: var(--acf-color-accent-soft); --node-border: var(--acf-color-accent-line); }
+.acf-orch-node--approval { --node-accent: var(--acf-color-warning-text); --node-bg: var(--acf-color-warning-bg); --node-border: var(--acf-color-warning-border); }
+.acf-orch-node--script { --node-accent: var(--acf-color-success-text); --node-bg: var(--acf-color-success-bg); --node-border: var(--acf-color-success-border); }
+.acf-orch-node--sop { --node-accent: var(--acf-color-success); --node-bg: var(--acf-color-success-bg); --node-border: var(--acf-color-success-border); }
+.acf-orch-node--wait { --node-accent: var(--acf-color-text-tertiary); --node-bg: var(--acf-color-surface); --node-border: var(--acf-color-border-strong); }
+.acf-orch-node--merge { --node-accent: var(--acf-color-info-text); --node-bg: var(--acf-color-info-bg); --node-border: var(--acf-color-info-border); }
+
+/* 暗色分面：employee 节点的 --node-accent 同时用于 SVG 状态文字与抽屉 kind chip 文字。
+ * --acf-color-primary(#15803d) 在暗色 accent-soft 底上只有 2.69:1（< WCAG AA 4.5:1），
+ * 暗面改用亮绿 --acf-color-link(#4ade80)（同底 7.7:1）；亮面保持原 primary 不动。 */
+html[data-theme='dark'] .acf-orch-node--employee,
+[data-theme='dark'] .acf-orch-node--employee {
+  --node-accent: var(--acf-color-link);
+}
+
+.acf-orch-run-list,
+.acf-orch-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acf-orch-run-select {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface-raised);
+  color: var(--acf-color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.acf-orch-run-select[aria-current='true'] {
+  border-color: var(--acf-color-primary);
+  box-shadow: inset 3px 0 0 var(--acf-color-primary);
+}
+
+.acf-orch-run-select__trace,
+.acf-orch-run-select__time {
+  overflow-wrap: anywhere;
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-run-node {
+  padding: var(--acf-space-2);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-sm);
+}
+
+.acf-orch-run-node[data-highlighted='true'] {
+  border-color: var(--acf-color-warning);
+  background: var(--acf-color-warning-bg);
+}
+
+.acf-orch-run-node__head,
+.acf-orch-run-item__head,
+.acf-orch-run-item__meta,
+.acf-orch-timeline__head,
+.acf-orch-timeline__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  font-size: var(--acf-font-xs);
+  /* 长 UUID / ISO 时间戳 / 事件键不可收缩时按字符断行，避免在 280–360px 侧栏
+     与 440px 抽屉里撑出横向滚动或遮挡操作按钮。 */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-timeline__item {
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border-inline-start: 2px solid var(--acf-color-info-border);
+  background: var(--acf-color-surface-raised);
+}
+
+.acf-orch-timeline__kind {
+  color: var(--acf-color-info-text);
+  font-weight: var(--acf-fw-medium);
+}
+
+.acf-orch-timeline__meta {
+  margin-top: var(--acf-space-1);
+  color: var(--acf-color-text-tertiary);
+}
+
+.acf-orch-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--acf-space-3);
+}
+
+.acf-orch-kind-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-1) var(--acf-space-3);
+  border: 1px solid var(--node-border, var(--acf-color-border));
+  border-radius: var(--acf-radius-md);
+  background: var(--node-bg, var(--acf-color-surface-raised));
+  color: var(--node-accent, var(--acf-color-text));
+}
+
+.acf-orch-kind-chip__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--node-accent, var(--acf-color-primary));
+}
+
+.acf-orch-kv {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: var(--acf-space-2);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-kv dt {
+  color: var(--acf-color-text-secondary);
+}
+
+.acf-orch-kv dd {
+  overflow-wrap: anywhere;
+  color: var(--acf-color-text);
+}
+
+.acf-orch-takeover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-2);
+}
+
+.acf-orch-takeover__hint {
+  flex-basis: 100%;
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+
+/* 人工干预动作面板：按钮换行排布，只读态给一行小字说明。 */
+.acf-orch-intervention {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-2);
+}
+
+.acf-orch-intervention__readonly {
+  margin-top: var(--acf-space-2);
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+
+/* 顶部错误条：干预失败的唯一出口，读模型保持原样。
+ * 层叠：压在**抽屉遮罩**（.acf-orch-overlay--drawer，z=--acf-orch-z-scrim）之上，
+ * 否则抽屉打开时整条提示都被遮罩盖住（R13 真浏览器缺陷 3：dismiss 被拦截）。
+ * 但仍在二次确认对话框（--acf-orch-z-dialog）之下——那是用户正在操作的模态面。
+ * z-index 只在定位元素上生效，故这里补 position: relative —— 不用 sticky：
+ * 错误条保持原布局位置，只解决「谁在上面」，不额外改变页面视觉。 */
+.acf-orch-banner {
+  position: relative;
+  z-index: var(--acf-orch-z-banner, 1100);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-3) var(--acf-space-4);
+  border: 1px solid var(--acf-color-danger-border);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-banner__text {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-field {
+  display: grid;
+  gap: var(--acf-space-1);
+  margin-bottom: var(--acf-space-3);
+}
+
+.acf-orch-field label {
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+
+.acf-orch-field__hint {
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs);
+}
+
+/* 表单内联错误（闸门现场校验）：与 hint 同字号，靠色与左侧记号区分。 */
+.acf-orch-field__error {
+  margin: 0 0 var(--acf-space-3);
+  padding-left: var(--acf-space-2);
+  border-left: 3px solid var(--acf-color-danger);
+  color: var(--acf-color-danger);
+  font-size: var(--acf-font-xs);
+}
+
+.acf-orch-dialog .acf-orch-field__error[role='alert'] {
+  padding: var(--acf-space-3);
+  border: 1px solid var(--acf-color-danger-border);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+  font-size: var(--acf-font-sm);
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-dialog .acf-orch-field__error:focus-visible {
+  outline: 2px solid var(--acf-color-danger);
+  /* 告警紧贴可滚动的对话框正文，外扩的焦点环会被 overflow 裁掉三边。 */
+  outline-offset: -2px;
+}
+
+.acf-orch-textarea {
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border: 1px solid var(--acf-color-border-strong);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface);
+  color: var(--acf-color-text);
+  font: inherit;
+  font-size: var(--acf-font-sm);
+  resize: vertical;
+}
+
+.acf-orch-textarea:focus-visible {
+  outline: 2px solid var(--acf-color-primary);
+  outline-offset: 1px;
+}
+
+@media (max-width: 1100px) {
+  .acf-orch-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── 轻量原生控件（避免新路由把 antd 子 chunk 提进首屏 preload） ── */
+.acf-orch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--acf-space-2);
+}
+
+.acf-btn {
+  padding: var(--acf-space-2) var(--acf-space-4);
+  border: 1px solid var(--acf-color-border-strong);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface);
+  color: var(--acf-color-text);
+  font: inherit;
+  font-size: var(--acf-font-sm);
+  cursor: pointer;
+}
+
+.acf-btn:hover:not(:disabled) { border-color: var(--acf-color-primary); }
+.acf-btn:focus-visible { outline: 2px solid var(--acf-color-primary); outline-offset: 2px; }
+.acf-btn:disabled { cursor: not-allowed; opacity: 0.55; }
+.acf-btn--primary {
+  border-color: var(--acf-color-primary);
+  background: var(--acf-color-primary);
+  color: var(--acf-color-on-primary);
+}
+.acf-btn--link {
+  border-color: transparent;
+  background: transparent;
+  color: var(--acf-color-link);
+  padding-inline: 0;
+}
+.acf-btn--text {
+  border-color: transparent;
+  background: transparent;
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-lg);
+  padding: var(--acf-space-1) var(--acf-space-2);
+}
+
+.acf-input {
+  padding: var(--acf-space-2) var(--acf-space-3);
+  border: 1px solid var(--acf-color-border-strong);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface);
+  color: var(--acf-color-text);
+  font: inherit;
+  font-size: var(--acf-font-sm);
+}
+.acf-input:focus-visible { outline: 2px solid var(--acf-color-primary); outline-offset: 1px; }
+
+.acf-orch-table-scroll {
+  overflow-x: auto;
+}
+.acf-orch-table-scroll:focus-visible {
+  outline: 2px solid var(--acf-color-primary);
+  outline-offset: 2px;
+}
+.acf-orch-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  font-size: var(--acf-font-sm);
+}
+.acf-orch-table th,
+.acf-orch-table td {
+  padding: var(--acf-space-3);
+  border-bottom: 1px solid var(--acf-color-border);
+  color: var(--acf-color-text);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.acf-orch-table th { color: var(--acf-color-text-secondary); font-weight: var(--acf-fw-semibold); }
+.acf-orch-table tbody tr { cursor: pointer; }
+.acf-orch-table tbody tr:hover,
+.acf-orch-table tbody tr:focus-within { background: var(--acf-color-surface-raised); }
+
+.acf-orch-tag {
+  display: inline-flex;
+  padding: var(--acf-space-1) var(--acf-space-2);
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface-raised);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.acf-orch-form {
+  display: grid;
+  gap: var(--acf-space-2);
+}
+.acf-orch-form label { color: var(--acf-color-text-secondary); font-size: var(--acf-font-sm); }
+.acf-orch-form__error { color: var(--acf-color-danger-text); font-size: var(--acf-font-sm); }
+
+.acf-orch-overlay {
+  position: fixed;
+  inset: 0;
+  /* 二次确认对话框：用户正在操作的模态面，压在错误条之上（层叠顺序见
+   * .acf-orch-page 的 --acf-orch-z-* 注释）。 */
+  z-index: var(--acf-orch-z-dialog, 1200);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--acf-space-4);
+  background: var(--acf-color-scrim, var(--acf-color-surface-raised));
+}
+.acf-orch-dialog,
+.acf-orch-drawer {
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-lg);
+  background: var(--acf-color-surface);
+  color: var(--acf-color-text);
+  box-shadow: var(--acf-shadow-2);
+}
+.acf-orch-dialog { width: min(520px, 100%); padding: var(--acf-space-5); }
+/* 节点详情抽屉是**被动读面**（点节点就开），压在错误条之下：抽屉打开时，
+ * 顶部错误条的 dismiss 仍要能点到（R13 真浏览器缺陷 3）。不加这一条时，
+ * 抽屉遮罩与错误条同为 1000/1100 的层级关系取决于 DOM 顺序，靠不住。 */
+.acf-orch-overlay--drawer {
+  justify-content: flex-end;
+  z-index: var(--acf-orch-z-scrim, 1000);
+}
+.acf-orch-drawer { width: min(440px, 100%); }
+.acf-orch-dialog__head,
+.acf-orch-drawer__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--acf-space-3);
+  margin-bottom: var(--acf-space-4);
+}
+.acf-orch-dialog__body,
+.acf-orch-drawer__body { overflow: auto; }
+.acf-orch-dialog__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--acf-space-2);
+  margin-top: var(--acf-space-5);
+}
+
+/* P1.5 §6.3：浮层内的按钮在窄屏（触屏）上必须有 ≥44px 热区。.acf-btn 的
+ * 内边距只撑到 ~32px；这里只抬浮层内部，页面级按钮的既有密度不动。 */
+@media (max-width: 768px) {
+  .acf-orch-pagination .acf-btn,
+  .acf-orch-run-node .acf-btn,
+  .acf-orch-drawer .acf-btn,
+  .acf-orch-dialog .acf-btn {
+    min-height: var(--acf-touch-target, 44px);
+  }
+}
+
+/* 面板本体只在程序化聚焦（打开 / 归还兜底）时拿到焦点，不画整块外框：
+ * 可见的键盘环留给面板内真正可操作的控件（.acf-btn / .acf-input /
+ * .acf-orch-textarea 各自已有 :focus-visible 规则）。 */
+.acf-orch-drawer:focus,
+.acf-orch-dialog:focus {
+  outline: none;
+}
+
+.acf-orch-skeleton {
+  display: grid;
+  gap: var(--acf-space-3);
+  padding: var(--acf-space-4);
+}
+.acf-orch-skeleton__row {
+  height: 16px;
+  border-radius: var(--acf-radius-sm);
+  background: var(--acf-color-surface-raised);
+}
+
+.acf-orch-error {
+  padding: var(--acf-space-6);
+  border: 1px solid var(--acf-color-danger-border);
+  border-radius: var(--acf-radius-md);
+  background: var(--acf-color-danger-bg);
+  color: var(--acf-color-danger-text);
+  outline: none;
+}
+.acf-orch-error h3 { margin-bottom: var(--acf-space-2); font-size: var(--acf-font-lg); }
+.acf-orch-error p { margin-bottom: var(--acf-space-3); font-size: var(--acf-font-sm); }
+
+.acf-orch-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--acf-space-2);
+  padding: var(--acf-space-6);
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-sm);
+}
+.acf-orch-empty__mark { color: var(--acf-color-border-strong); font-size: var(--acf-font-2xl); }

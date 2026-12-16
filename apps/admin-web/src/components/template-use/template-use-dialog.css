@@ -1,0 +1,8 @@
+/**
+ * 「使用模板创建任务」弹窗私有版式（仅 TemplateUseDialog 消费，不外溢）。
+ * 只读来源行：与下方任务名输入框保持 12px 节奏，不再用空 Form.Item 占一行空控件。
+ * 字号跟随弹窗正文，不新增独立字体档位。
+ */
+.tpl-use-dialog-source {
+  margin-bottom: 12px;
+}

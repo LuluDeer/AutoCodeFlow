@@ -59,6 +59,8 @@ export default function EmployeeDecisionsPage() {
   const [selected, setSelected] = useState<EmployeeDecision | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const triggerRef = useRef<HTMLElement | null>(null);
+  // 详情请求序号：快速连点不同事项时，旧响应不得覆盖新事项抽屉。
+  const detailReqRef = useRef(0);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -118,6 +120,7 @@ export default function EmployeeDecisionsPage() {
   }, [rows, nowMs]);
 
   const openDetail = useCallback(async (row: EmployeeDecision, trigger: HTMLElement | null) => {
+    const req = ++detailReqRef.current;
     triggerRef.current = trigger;
     trigger?.focus();
     setSelected(row);
@@ -125,6 +128,7 @@ export default function EmployeeDecisionsPage() {
     setDetailLoading(true);
     try {
       const detail = await getEmployeeDecision(row.id);
+      if (detailReqRef.current !== req) return;
       setSelected(detail);
     } catch (error: unknown) {
       // 列表行已经是契约内的完整字段，详情刷新失败仍可查看/操作。

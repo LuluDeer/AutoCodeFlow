@@ -232,7 +232,7 @@ function ApprovalCard({
         </Text>
       ) : null}
       {item.reason ? (
-        <Text className="cxwb-approval-reason">{item.reason}</Text>
+        <Text className="cxwb-approval-reason" style={{ overflowWrap: 'anywhere' }}>{item.reason}</Text>
       ) : null}
       <div className="cxwb-msg-fold">
         <Collapse
@@ -250,7 +250,7 @@ function ApprovalCard({
         />
       </div>
       {item.status === 'pending' ? (
-        <div className="cxwb-approval-actions" role="group" aria-label={t('workbench.approval.digest')}>
+        <div className="cxwb-approval-actions" role="group">
           {item.canDecide ? (
             <>
               <Button size="small" type="primary" className="wb2-cta-token" loading={acting} title={t('workbench.approval.grant')} onClick={() => onDecide(item.approvalKey, 'grant')}>

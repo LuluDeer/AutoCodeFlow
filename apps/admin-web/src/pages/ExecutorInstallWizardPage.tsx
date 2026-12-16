@@ -672,7 +672,7 @@ export default function ExecutorInstallWizardPage() {
                   {matchedPackage.changelog && (
                     <Col span={24}>
                       <Text type="secondary">{t('install.changelog')}</Text>
-                      <div><Text>{matchedPackage.changelog}</Text></div>
+                      <div><Text style={{ wordBreak: 'break-all' }}>{matchedPackage.changelog}</Text></div>
                     </Col>
                   )}
                 </Row>

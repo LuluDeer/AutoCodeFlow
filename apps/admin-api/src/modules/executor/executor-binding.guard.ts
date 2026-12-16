@@ -38,6 +38,7 @@ import { ExecutorRegisterForUserResponseDto } from "./dto/executor-register-for-
 import { ExecutorMineResponseDto } from "./dto/executor-mine-response.dto";
 import { ExecutorBindingRequestResponseDto } from "./dto/executor-binding-request-response.dto";
 import { ExecutorBindingDecisionResponseDto } from "./dto/executor-binding-decision-response.dto";
+import type { ExecutorUserBindingBriefDto } from "./dto/executor-binding-shared.dto";
 
 /**
  * Round4 O1：标记 guard 的资源场景。
@@ -335,7 +336,12 @@ export abstract class ExecutorBindingApiBase {
           { reason: `${approval.reason}\n拒绝理由：${reason}`.slice(0, 10000) },
         );
       }
-      return { ok: true, approval: denied, binding: null, reason };
+      return {
+        ok: true,
+        approval: denied,
+        binding: null as ExecutorUserBindingBriefDto | null,
+        reason,
+      };
     }
     // grant：设备不存在 ⇒ 404（与设备属主判定统一，不泄漏细节）。
     const executor = await this.bindingSvc.findOne(parsed.executorId);

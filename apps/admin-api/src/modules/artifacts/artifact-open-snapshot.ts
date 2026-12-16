@@ -135,7 +135,7 @@ export async function openArtifactSnapshot(
   } catch (err) {
     // 流已建立 → 销毁即关闭 fd；否则显式 close，绝不泄漏。
     if (stream) stream.destroy();
-    else await handle.close().catch(() => undefined);
+    else await handle.close().catch((): undefined => undefined);
     throw err;
   }
 }

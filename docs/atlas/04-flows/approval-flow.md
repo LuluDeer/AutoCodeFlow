@@ -11,14 +11,14 @@
    │ MCP deploy_application) │        │                                              │
    │────────────────────────▶│ 是 → 建 status=PENDING + approvalStatus=pending_approval │
    │                        │     + approvalMeta{requestedBy,requestedByName,requestedAt}
-   │                        │     （:716；in-flight 唯一部分索引仍占坑，并发部署 409）  │
+   │                        │     （in-flight 唯一部分索引仍占坑，并发部署 409）  │
    │                        │     冻结：不派发（pushDeployToExecutor 只在 approve 里跑）│
    │◀─ 201 {approvalStatus:"pending_approval", ...}（读面脱敏）                     │
    │                        │                                      │                    │
    │  ┌─ 三条出口（均 ADMIN 路由，cancel 由提交人走）────────────────────────────────┐ │
    │  │ ①approve（第二人）      ②reject（第二人）           ③cancel（仅提交人）      │ │
-   │  │ service :793           service :847                service :899 附近        │ │
-   │  │ assertSecondPerson(:976) 同左                     requestedBy!==actor.id   │ │
+   │  │ approveDeployment      rejectDeployment            cancelDeployment          │ │
+   │  │ assertSecondPerson    同左                         requestedBy!==actor.id   │ │
    │  │ 原子认领 UPDATE WHERE approvalStatus='pending_approval' → 并发双审只有首者生效 │ │
    │  │   ↓ APPROVED            ↓ REJECTED + status=FAILED  ↓ CANCELLED + status=FAILED
    │  │ pushDeployToExecutor    从不派发                    从不派发                 │ │
@@ -29,17 +29,17 @@
    │                        │──POST http://<addr>/api/apps/deploy ─▶（approve 之后才发生）│
 ```
 
-状态取值：`DeploymentApprovalStatus`（`entities/app-deployment.entity.ts:28`）——`pending_approval` / `approved` / `rejected` / `cancelled`；NULL = 非审批路径。待审批行复用 `status=PENDING`（不扩 DeploymentStatus 枚举），天然被 in-flight 唯一部分索引挡并发。
+状态取值：`DeploymentApprovalStatus`（`entities/app-deployment.entity.ts` 枚举）——`pending_approval` / `approved` / `rejected` / `cancelled`；NULL = 非审批路径。待审批行复用 `status=PENDING`（不扩 DeploymentStatus 枚举），天然被 in-flight 唯一部分索引挡并发。
 
 ## admin-api 路由（app-deployment.controller.ts）
 
 | 方法 | 路径 | 鉴权 | 锚点 |
 |---|---|---|---|
-| GET | `/api/app-deployments?approvalStatus=pending_approval` | JWT | `:86` |
-| GET | `/api/app-deployments/approvals/pending` | `@Roles(ADMIN)` | `:132`（审批收件箱） |
-| POST | `/api/app-deployments/:id/approval/approve` | `@Roles(ADMIN)` | `:146` |
-| POST | `/api/app-deployments/:id/approval/reject` | `@Roles(ADMIN)` | `:170` |
-| POST | `/api/app-deployments/:id/approval/cancel` | `@Roles(ADMIN)` | `:187`（服务层限定提交人） |
+| GET | `/api/app-deployments?approvalStatus=pending_approval` | JWT | `app-deployment.controller.ts` 列表查询段 |
+| GET | `/api/app-deployments/approvals/pending` | `@Roles(ADMIN)` | `app-deployment.controller.ts` `approvals/pending`（审批收件箱） |
+| POST | `/api/app-deployments/:id/approval/approve` | `@Roles(ADMIN)` | `app-deployment.controller.ts` `:id/approval/approve` |
+| POST | `/api/app-deployments/:id/approval/reject` | `@Roles(ADMIN)` | `app-deployment.controller.ts` `:id/approval/reject` |
+| POST | `/api/app-deployments/:id/approval/cancel` | `@Roles(ADMIN)` | `app-deployment.controller.ts` `:id/approval/cancel`（服务层限定提交人） |
 
 ## mcp-server 的 4 个审批工具（packages/mcp-server/src/tools/deployment-approval.ts）
 
@@ -50,11 +50,11 @@
 | `reject_deployment` | `POST /app-deployments/:id/approval/reject` | 拒绝不派发；第二人规则同样适用 |
 | `cancel_deployment` | `POST /app-deployments/:id/approval/cancel` | 提交人自助撤回 |
 
-另有入口工具 `deploy_application` / `deploy_app_by_name`（tools.ts:754/:808）：响应 `approvalStatus=pending_approval` 时不派发，直接在 tool 结果里附 note 提示走审批闭环——AI Agent 无需离开会话即可完成"提交 → 另一人审批"。
+另有入口工具 `deploy_application` / `deploy_app`（`packages/mcp-server/src/tools/deployment-deploy.ts`）：响应 `approvalStatus=pending_approval` 时不派发，直接在 tool 结果里附 note 提示走审批闭环——AI Agent 无需离开会话即可完成"提交 → 另一人审批"。
 
 ## admin-web 侧入口
 
-- API 封装：`apps/admin-web/src/api/applications.ts:170–174`（approve/reject/cancel 三个调用）。
+- API 封装：`apps/admin-web/src/api/applications.ts`（approve/reject/cancel 三个调用，`approve`/`reject`/`cancel` 方法段）。
 - 页面：`apps/admin-web/src/pages/AppDeploymentPage.tsx`（待审批行的通过/拒绝/撤回操作）；文案在 `locales/zh.ts`/`en.ts`（approval 相关键）；行为有测试守卫 `__tests__/app-deployment-approval.test.tsx`。
 
 ## 排查入口
@@ -70,8 +70,8 @@
 
 ## 失败分支与边界
 
-- **409**：应用已有 in-flight 部署（含挂着的待审批行）→ `ConflictException`（isInFlightUniqueViolation，:745 附近）。待审批行会一直占坑，须 approve/reject/cancel 三选一释放。
-- **第二人规则**：`assertSecondPerson`（:976）比较 `approvalMeta.requestedBy === actor.id` → 403；API-key 主体的 userId 即属主用户 id（同域可比）。任一侧未知（理论不可达）放行并 warn，避免脏数据卡死审批链。
+- **409**：应用已有 in-flight 部署（含挂着的待审批行）→ `ConflictException`（`isInFlightUniqueViolation`）。待审批行会一直占坑，须 approve/reject/cancel 三选一释放。
+- **第二人规则**：`assertSecondPerson` 比较 `approvalMeta.requestedBy === actor.id` → 403；API-key 主体的 userId 即属主用户 id（同域可比）。任一侧未知（理论不可达）放行并 warn，避免脏数据卡死审批链。
 - **并发双审批**：原子认领 `UPDATE ... WHERE approvalStatus='pending_approval'`，`affected=0` → 409 "already decided by a concurrent action"。
 - **approve 后推送失败**：推送链 fire-and-forget，行转 `status=FAILED`（PENDING→DEPLOYING→FAILED 由 pushDeployToExecutor 独占）——审批记录不回滚，可重新发起部署。
 - **审计 fail-open**：`writeApprovalAudit` 写 `audit_logs`（action: `deployment.approve/reject/cancel`）失败只 warn，不阻断主链。

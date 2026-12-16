@@ -178,7 +178,7 @@ export class NotificationDigestService implements OnModuleDestroy {
       this.client.on("error", (err: Error) => {
         this.logger.warn(`digest redis error: ${err.message}`);
       });
-      this.client.connect().catch(() => undefined);
+      this.client.connect().catch((): undefined => undefined);
       return this.client;
     } catch (err: unknown) {
       this.logger.warn(
@@ -194,7 +194,7 @@ export class NotificationDigestService implements OnModuleDestroy {
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
     if (this.client) {
-      await this.client.quit().catch(() => undefined);
+      await this.client.quit().catch((): undefined => undefined);
       this.client = null;
     }
     (this as { testClient?: DigestRedisClient | null }).testClient = null;

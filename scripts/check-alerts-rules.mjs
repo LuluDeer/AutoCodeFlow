@@ -421,6 +421,11 @@ const PROMQL_STOPWORDS = new Set([
   "kind",
   "stage",
   "executor",
+  // S3-1：编排干预/升级处置按 action 分组、健康组件按 component 分组、队列按
+  // queue 分组——与 kind/stage 同属 label 名兜底，缺省会被当成指标名报红。
+  "action",
+  "component",
+  "queue",
   "le",
   "name",
   // Grafana 模板函数（dashboard 变量定义 label_values(metric, label)）：

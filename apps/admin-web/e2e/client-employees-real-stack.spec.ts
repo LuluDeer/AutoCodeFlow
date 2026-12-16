@@ -1,6 +1,7 @@
 /**
  * R362 客户端员工 C2。真 Chromium / Electron + admin-api dist + PG / Redis。
  * CI-SKIP: 本地套件需要可创建测试库的 PostgreSQL、Docker、Chromium 和桌面构建产物。
+ * review_by: 2027-01-31 — 复查口径：迁移到现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
  * 运行：构建当前 admin-api 和 executor-desktop，然后 cd apps/admin-web &&
  * npx playwright test -c scripts/playwright.client-employees.config.ts
  */

@@ -168,4 +168,142 @@ export const COMMON_CODES = {
     zh: "通知不存在",
     en: "Notification not found",
   },
+  /**
+   * P2-B · 资源租约冲突（`resource_lease` 唯一行被他人持有且未过期）。
+   *
+   * 409 而非 429：这不是调用方频率问题，而是「同一资源此刻有另一个合法
+   * 持有者」——调用方应读取 `params.holderRunId` / `params.expiresAt` 决定
+   * 等待还是放弃，重试同一个请求不会自行成功。`holderRunId` 是运行标识，
+   * 不是凭据，可以出现在错误参数里供排障与冲突提示。
+   */
+  RESOURCE_LEASE_CONFLICT: {
+    status: 409,
+    zh: "资源 {{resourceKey}} 已被 {{holderRunId}} 持有至 {{expiresAt}}",
+    en: "Resource {{resourceKey}} is held by {{holderRunId}} until {{expiresAt}}",
+  },
+  /**
+   * P2-B · 写入侧 fencing 拒绝：token 不匹配、租约已过期或已被接管。
+   *
+   * 与 CONFLICT 的区别：CONFLICT 是「acquire 时别人正持有」；FENCED 是
+   * 「我拿着旧 token 来写」——旧持有者的写入必须 0 行/拒绝，不能靠
+   * 「我记得自己持有过」放行。
+   */
+  RESOURCE_LEASE_FENCED: {
+    status: 409,
+    zh: "资源租约已失效（fencing token 不匹配或已过期），本次写入被拒绝",
+    en: "The resource lease is stale (fencing token mismatch or expired); this write was rejected",
+  },
+  /** P2-B · 按 leaseId 续租/释放时行不存在（acquire 不走本码）。 */
+  RESOURCE_LEASE_NOT_FOUND: {
+    status: 404,
+    zh: "资源租约不存在",
+    en: "Resource lease not found",
+  },
+  /**
+   * P4-A · 编排图/节点/运行的图定义与运行实例错误码。
+   *
+   * 全部为 append-only：不改既有码的状态码与文案语义。文案自足（不裸码、
+   * 不留未替换占位符），裸 API / CLI / 日志 / 落库字段消费者可直接读 `message`。
+   * `ORCH_GRAPH_CYCLE` 按 lead 最新裁决为 **409**（任务书正文的 400 已作废）。
+   */
+  ORCH_GRAPH_NOT_FOUND: {
+    status: 404,
+    zh: "编排图不存在",
+    en: "Orchestration graph not found",
+  },
+  ORCH_NODE_NOT_FOUND: {
+    status: 404,
+    zh: "编排节点不存在或不属于该图",
+    en: "Orchestration node not found or does not belong to the graph",
+  },
+  ORCH_GRAPH_CYCLE: {
+    status: 409,
+    zh: "编排图存在环，拒绝写入该边",
+    en: "The orchestration graph would contain a cycle; edge write rejected",
+  },
+  ORCH_GRAPH_NODE_KEY_EXISTS: {
+    status: 409,
+    zh: "编排图内节点键已存在",
+    en: "The node key already exists in this orchestration graph",
+  },
+  ORCH_GRAPH_EDGE_EXISTS: {
+    status: 409,
+    zh: "编排图中该边已存在",
+    en: "The edge already exists in this orchestration graph",
+  },
+  ORCH_RUN_NOT_FOUND: {
+    status: 404,
+    zh: "编排运行不存在",
+    en: "Orchestration run not found",
+  },
+  ORCH_RUN_IDEMPOTENCY_CONFLICT: {
+    status: 409,
+    zh: "编排运行的幂等键已被使用",
+    en: "The orchestration run idempotency key has already been used",
+  },
+  ORCH_GRAPH_VERSION_MISMATCH: {
+    status: 409,
+    zh: "编排图版本与请求版本不匹配",
+    en: "The orchestration graph version does not match the requested version",
+  },
+  ORCH_GRAPH_NO_ROOT: {
+    status: 422,
+    zh: "编排图没有根节点，无法启动运行",
+    en: "The orchestration graph has no root node; a run cannot be started",
+  },
+  ORCH_CHECKPOINT_SEQ_CONFLICT: {
+    status: 409,
+    zh: "检查点序号冲突：存在更高序号的已提交检查点",
+    en: "Checkpoint sequence conflict: a higher committed sequence already exists",
+  },
+  ORCH_CHECKPOINT_FENCED: {
+    status: 409,
+    zh: "检查点被租约 fencing 拒绝：持有者或版本已变化",
+    en: "Checkpoint rejected by lease fencing: holder or version changed",
+  },
+  ORCH_NODE_NOT_RUNNABLE: {
+    status: 409,
+    zh: "编排节点当前状态不可运行",
+    en: "The orchestration node is not runnable in its current state",
+  },
+  ORCH_LEASE_REQUIRED: {
+    status: 409,
+    zh: "节点缺少有效资源租约，无法运行",
+    en: "The node has no valid resource lease and cannot run",
+  },
+  ORCH_BUDGET_REQUIRED: {
+    status: 409,
+    zh: "节点缺少预算预留，无法运行",
+    en: "The node has no budget reservation and cannot run",
+  },
+  ORCH_RECOVERY_FAILED: {
+    status: 409,
+    zh: "节点恢复校验失败，已 fail-closed 升级人工处理",
+    en: "Node recovery validation failed; fail-closed escalation applied",
+  },
+  ORCH_JOIN_STRATEGY_INVALID: {
+    status: 400,
+    zh: "编排汇合策略非法或与该节点类型不兼容",
+    en: "The join strategy is invalid or incompatible with this node type",
+  },
+  ORCH_FORK_SNAPSHOT_INVALID: {
+    status: 422,
+    zh: "分叉快照缺少上下文/授权/预算切片",
+    en: "The fork snapshot is missing context, grant, or budget slices",
+  },
+  ORCH_INTERVENTION_ALREADY_RESOLVED: {
+    status: 409,
+    zh: "人工干预已处理，同一幂等键返回原结果",
+    en: "The intervention is already resolved; the same idempotency key returns the original result",
+  },
+  ORCH_INTERVENTION_UNAUTHORIZED: {
+    status: 403,
+    zh: "当前用户无权接管该编排节点",
+    en: "The current user is not authorized to take over this orchestration node",
+  },
+  ORCH_BRAIN_DECISION_REQUIRED: {
+    status: 409,
+    zh: "brain 汇合需要先完成主脑裁决",
+    en: "brain join requires a completed brain decision",
+  },
 } as const satisfies Record<string, ErrorCodeDef>;

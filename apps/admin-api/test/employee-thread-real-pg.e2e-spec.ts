@@ -40,6 +40,7 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { TypeOrmModule } from "@nestjs/typeorm";
 
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
+import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
@@ -91,6 +92,7 @@ const DB = {
 const RUN = randomUUID().slice(0, 8);
 const SCHEMA = `r285th_${RUN}`;
 const migration209 = new AddEmployeeTables1790000000209();
+const migration235 = new AddEmployeeManagerGrade1790000000235();
 const migration211 = new AddDigitalEmployeePhase1Tables1790000000211();
 const migration212 = new CreateAuditAction1790000000212();
 const migration213 = new AddThreadSessionCapabilities1790000000213();
@@ -249,6 +251,7 @@ beforeAll(async () => {
   );
 
   await migration209.up(qr);
+  await migration235.up(qr);
   await migration211.up(qr);
   await migration212.up(qr);
   await migration213.up(qr);

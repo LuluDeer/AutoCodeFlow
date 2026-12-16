@@ -14,6 +14,7 @@ import {
   CommandResultSchema,
   CallbackArtifactSchema,
   CallbackPayloadSchema,
+  RegisterPayloadSchema,
 } from "./generated/protocol.schemas";
 
 const PROTOCOL_RELATIVE = path.join(
@@ -72,6 +73,8 @@ const SCHEMAS: Record<string, { safeParse: (v: unknown) => { success: boolean; e
   // 与其随附产物清单条目
   CallbackArtifact: CallbackArtifactSchema,
   CallbackPayload: CallbackPayloadSchema,
+  // 注册载荷（POST /api/executors/register）：并发规范键 + legacy 别名 + 分组名
+  RegisterPayload: RegisterPayloadSchema,
 };
 
 interface InvalidVector {

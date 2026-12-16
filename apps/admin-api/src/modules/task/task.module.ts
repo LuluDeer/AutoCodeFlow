@@ -45,8 +45,9 @@ import { SystemConfigModule } from "../config/config.module";
 // 装配里恒为 null**（真栈实测：TASK_PROJ_ASSIGN_ADMIN_ONLY / owner 档无法识别
 // 项目 editor）。ProjectsModule 不 import TaskModule，无环；exports 已含该服务。
 import { ProjectsModule } from "../project/projects.module";
-// SEC-02: 任务级 secrets 落库加密（无状态 provider，task/executor 两模块共用）
-import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.service";
+// ARCH-02：secrets 加密服务收敛到 common/secrets 独立模块，task/executor
+// 各自显式 import，不再经对方模块 export 取单例。
+import { SecretsCryptoModule } from "../../common/secrets/secrets-crypto.module";
 
 @Module({
   imports: [
@@ -63,14 +64,14 @@ import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.serv
       ExecutionArtifactRow,
     ]),
     BullModule.registerQueue({ name: "task-queue" }),
-    // forwardRef：SEC-02 起 ExecutorModule 反向 import 本模块（取
-    // SecretsCryptoService export），与既有 ExecutorModule 引用成环——
-    // 两端模块级 forwardRef 解开（详见 executor.module 同位置注释）。
-    forwardRef(() => ExecutorModule),
+    // ARCH-02：executor 不再反向 import TaskModule（secrets 服务已走
+    // SecretsCryptoModule），task→executor 为单向依赖，模块级无需 forwardRef。
+    ExecutorModule,
     AiModule,
     NotificationModule,
     AuditModule,
     forwardRef(() => SchedulerModule),
+    SecretsCryptoModule,
     SystemConfigModule,
     // E-02：ProjectAccessService（owner 档项目 editor+ 判定 / TASK-PROJ-01 归属校验）。
     ProjectsModule,
@@ -89,8 +90,6 @@ import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.serv
     // FEAT-21: webhook 触发/管理服务（复用 TaskService.trigger 走 triggerType="webhook"）
     TaskWebhookService,
     TaskProcessor,
-    // SEC-02: secrets 加密服务（Key 生命周期：env SEC_SECRETS_KEY，未配置降级明文）
-    SecretsCryptoService,
     LogRetentionCleanupService,
     // E-02（D-34）：compat 档 SUNSET 到期检查（启动时 logger.error + gauge）。
     TaskLogReadScopeService,
@@ -106,6 +105,6 @@ import { SecretsCryptoService } from "../../common/utils/secret-crypto.util.serv
     RedisLockService,
     IdempotencyService,
   ],
-  exports: [TaskService, ExecutionCallbackMetricsService, SecretsCryptoService],
+  exports: [TaskService, ExecutionCallbackMetricsService],
 })
 export class TaskModule {}

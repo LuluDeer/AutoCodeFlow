@@ -217,7 +217,10 @@ async function registerExecutor(): Promise<boolean> {
       capabilities: executorCapabilities(config.taskSandbox),
       // Structured capability fields
       runtime: runtimes,
-      maxConcurrent: config.maxConcurrentTasks,
+      // 并发上限规范键名 `maxConcurrentTasks`（与心跳 scheduler.ts、executor-python
+      // 注册载荷一致）；legacy 别名 `maxConcurrent` 仅存量兼容，中台按
+      // `maxConcurrentTasks ?? maxConcurrent` 采纳。契约见 protocol.json schemas.RegisterPayload。
+      maxConcurrentTasks: config.maxConcurrentTasks,
       restartedAt: executorStartedAt,
       startupId: executorStartupId,
       // ARCH-36（ADR-017 阶段 2）：稳定设备指纹（sha256(deviceId:installSalt)）。

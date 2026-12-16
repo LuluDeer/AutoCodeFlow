@@ -54,7 +54,7 @@
 ## 3. auditor 提示词模板（必须逐字包含以下要素）
 
 ```text
-仓库根：/home/yongsheng/project/AutoCodeFlow
+仓库根：<ACF_ROOT>（本机示例：~/project/AutoCodeFlow）
 先用 CodeGraph MCP 探查（projectPath 传上面绝对路径）；MCP 不可用则用
 `codegraph explore "<符号>"` CLI。禁止先 grep/find。
 

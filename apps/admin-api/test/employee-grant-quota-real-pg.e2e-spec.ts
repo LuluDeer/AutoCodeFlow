@@ -43,6 +43,7 @@ import {
 import request from "supertest";
 
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
+import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddEmployeeTriggers1790000000210 } from "../src/migrations/1790000000210-AddEmployeeTriggers";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { AddEmployeeGrantSystemPrincipal1790000000215 } from "../src/migrations/1790000000215-AddEmployeeGrantSystemPrincipal";
@@ -125,6 +126,7 @@ const asAdmin = (req: any): any => req.set("x-test-role", "admin");
 
 const migrations = [
   new AddEmployeeTables1790000000209(),
+  new AddEmployeeManagerGrade1790000000235(),
   new AddEmployeeTriggers1790000000210(),
   new AddDigitalEmployeePhase1Tables1790000000211(),
   new AddEmployeeGrantSystemPrincipal1790000000215(),

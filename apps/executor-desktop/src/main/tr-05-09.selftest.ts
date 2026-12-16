@@ -43,6 +43,7 @@ function loadUpdaterWithFakes(): FakeUpdaterHarness {
     getVersion: () => '1.9.4',
     getPath: () => os.tmpdir(),
     getLocale: () => 'en',
+    getAppPath: () => os.tmpdir(),
     isPackaged: true,
   };
   const fakeUpdater: any = {
@@ -144,10 +145,16 @@ function tr05UpdaterSelftest(): Promise<void> {
   // UPDATER_UNSUPPORTED_INSTALL，而本用例钉的是「打包 + 可自更新」的终态契约。
   // 只在测试窗口内伪装成 AppImage，结束后原样还原，不改变生产判据。
   const previousAppImage = process.env.APPIMAGE;
+  const previousSigned = process.env.ACF_APP_SIGNED;
   process.env.APPIMAGE = path.join(os.tmpdir(), 'acf-tr05.AppImage');
+  // 本机/CI 跑在 darwin 时：EXEC-03 闸门要求签名通道命中，未签名包会被降级。
+  // 同一先例：测试窗口内由环境标记声明「打包为已签名」，结束后原样还原。
+  process.env.ACF_APP_SIGNED = 'signed';
   return runTr05Checks().finally(() => {
     if (previousAppImage === undefined) delete process.env.APPIMAGE;
     else process.env.APPIMAGE = previousAppImage;
+    if (previousSigned === undefined) delete process.env.ACF_APP_SIGNED;
+    else process.env.ACF_APP_SIGNED = previousSigned;
   });
 }
 

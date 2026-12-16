@@ -1250,14 +1250,18 @@ console.log("\n── 3. 边界闸门（SOP 工具）──");
       agentOnly.every((n) => AGENT_ONLY_EXPECTED.includes(n)),
     `实际 ${agentOnly.join(",")}，期望 ${AGENT_ONLY_EXPECTED.join(",")}`,
   );
-  // 8 = 6 个 sop_*（list/get/draft/publish/assign/reply_clarification）
+  // 9 = 6 个 sop_*（list/get/draft/publish/assign/reply_clarification）
   //   + notify.send（既有站内通知）
-  //   + raise_decision（P1 S2 员工分身待裁决，2026-12 新增；read tier 是治理决定）。
-  check("内部工具 8 个（6 SOP + notify.send + raise_decision）", reg.AGENT_INTERNAL_TOOL_SPECS.length === 8);
-  const allNames = reg.ALL_AGENT_TOOL_SPECS.map((t) => t.name);
-  const expectedAll = reg.AGENT_TOOL_SPECS.length + 8;
+  //   + raise_decision（P1 S2 员工分身待裁决，2026-12 新增；read tier 是治理决定）
+  //   + resolve_subordinate_decision（P3-B L2 主管审批直接下属，2026-12 新增）。
   check(
-    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + 8 = ${expectedAll}）且无重复`,
+    "内部工具 9 个（6 SOP + notify.send + raise_decision + resolve_subordinate_decision）",
+    reg.AGENT_INTERNAL_TOOL_SPECS.length === 9,
+  );
+  const allNames = reg.ALL_AGENT_TOOL_SPECS.map((t) => t.name);
+  const expectedAll = reg.AGENT_TOOL_SPECS.length + 9;
+  check(
+    `合流集 == 收编 + 内部（推导：${reg.AGENT_TOOL_SPECS.length} + 9 = ${expectedAll}）且无重复`,
     allNames.length === expectedAll && new Set(allNames).size === expectedAll,
     `实际 ${allNames.length}`,
   );

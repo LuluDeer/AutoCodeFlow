@@ -9,6 +9,7 @@
  * 字段映射：
  *   w4-retention.mjs        retention_rate                         → w4_retention_rate
  *   sop-success-rate.mjs    success_rate / takeover_rate           → sop_success_rate / sop_takeover_rate
+ *   ttfv-real-metrics.mjs   activation_24h                         → activation_24h
  *   north-star-weekly.mjs   promotionEligibility.eligible          → north_star_promotion_eligible
  *
  * fail-closed：某脚本 SKIP（无连接/缺表）或报错 ⇒ 对应字段=null ⇒ evaluateHealth
@@ -90,12 +91,14 @@ export function collectOnce(opts = {}) {
       };
     }
   })();
+  const ttfv = collectOne("ttfv-real-metrics.mjs", asOfArgs, (p) => p.activation_24h ?? null);
   const ns = collectOne("north-star-weekly.mjs", asOfArgs, (p) => p.promotionEligibility?.eligible ?? null);
 
   return {
     w4_retention_rate: w4,
     sop_success_rate: sopAll.success,
     sop_takeover_rate: sopAll.takeover,
+    activation_24h: ttfv,
     north_star_promotion_eligible: ns,
   };
 }

@@ -30,6 +30,45 @@ export function resolveDbPoolSize(raw: string | undefined): number {
   return poolSize;
 }
 
+/** SEC-01: access token TTL 硬上限 24h（1d）。 */
+export const JWT_EXPIRES_IN_MAX_MS = 24 * 60 * 60 * 1000;
+
+const JWT_EXPIRES_IN_DURATION_RE = /^(\d+)(s|m|h|d)$/;
+
+const JWT_EXPIRES_IN_UNIT_MS: Record<string, number> = {
+  s: 1000,
+  m: 60 * 1000,
+  h: 60 * 60 * 1000,
+  d: 24 * 60 * 60 * 1000,
+};
+
+/**
+ * SEC-01: access token TTL（JWT_EXPIRES_IN）时长格式 + 上限校验。
+ *
+ * 支持 ms 风格后缀：s / m / h / d（如 30s、15m、1h、1d）。
+ * 上限 24h（1d）——access token 寿命越长，登出 / 停用后的撤销窗口越大；
+ * 更长 TTL 的需求应走 refresh 轮换，而不是把 access 令牌做成长效令牌。
+ *
+ * 返回毫秒数；格式非法或超限时抛 Error（调用方按环境决定 fail-fast 行为）。
+ */
+export function parseJwtExpiresIn(raw: string | undefined): number {
+  const value = (raw ?? "").trim();
+  const match = JWT_EXPIRES_IN_DURATION_RE.exec(value);
+  if (!match) {
+    throw new Error(
+      `[AutoFlow] JWT_EXPIRES_IN 时长格式非法：'${raw}'（支持 15m / 1h / 1d 等 s/m/h/d 后缀）`,
+    );
+  }
+  const amount = Number(match[1]);
+  const ms = amount * JWT_EXPIRES_IN_UNIT_MS[match[2]];
+  if (ms > JWT_EXPIRES_IN_MAX_MS) {
+    throw new Error(
+      `[AutoFlow] JWT_EXPIRES_IN 不得超过 24h（1d）；实际为 '${raw}'`,
+    );
+  }
+  return ms;
+}
+
 /**
  * admin-api 视角的 PyPI registry **基址**（不含 `/simple/`）。
  *
@@ -302,7 +341,20 @@ export default () => ({
       }
       return s;
     })(),
-    expiresIn: process.env.JWT_EXPIRES_IN || "15m",
+    expiresIn: (() => {
+      const raw = process.env.JWT_EXPIRES_IN || "15m";
+      try {
+        // SEC-01: 格式 + ≤24h 上限校验；生产环境非法 / 超限 fail-fast。
+        parseJwtExpiresIn(raw);
+      } catch (err) {
+        if (process.env.NODE_ENV === "production") {
+          throw err;
+        }
+        // 非生产环境：非法值回退默认 15m，不阻塞本地开发。
+        return "15m";
+      }
+      return raw;
+    })(),
   },
   // AUTH-04: OIDC SSO（授权码模式，confidential client）。默认 disabled——
   // 不配置任何 OIDC_* env 的存量部署行为逐字节不变。
@@ -1239,12 +1291,26 @@ if (process.env.NODE_ENV === "production") {
     );
   }
 
+  // SEC-01: access token TTL 格式（s/m/h/d 后缀）+ ≤24h（1d）上限；非法 / 超限启动即拒绝。
+  parseJwtExpiresIn(process.env.JWT_EXPIRES_IN || "15m");
+
   // Validate executor secret
   const executorSecret =
     process.env.EXECUTOR_SECRET || process.env.EXECUTOR_SHARED_TOKEN || "";
   if (weakValues.has(executorSecret) || executorSecret.length < 16) {
     throw new Error(
       "[AutoFlow] 生产环境必须将 EXECUTOR_SECRET 设置为强值（>=16 字符，且不能是弱默认值）",
+    );
+  }
+
+  // SEC-04: 任务 secrets / webhookSecret / AI apiKey 落库加密 key —— 生产必填。
+  // 缺 key 时加密层退化为明文落库（凭据还可能被派发进任务 env），不允许在生产静默发生。
+  // 非生产环境保持既有降级路径（明文 + 每进程一条 warn），零破坏升级。
+  const secSecretsKey = process.env.SEC_SECRETS_KEY ?? "";
+  if (!secSecretsKey) {
+    throw new Error(
+      "[AutoFlow] 生产环境必须设置 SEC_SECRETS_KEY（openssl rand -hex 32），" +
+        "否则任务 secrets / webhookSecret / AI apiKey 将明文落库",
     );
   }
 

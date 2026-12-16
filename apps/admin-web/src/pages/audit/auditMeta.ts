@@ -59,6 +59,9 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'employee.run': 'audit.action.employee_run', 'employee.trigger.enable': 'audit.action.employee_trigger_enable',
   'employee.session.start': 'audit.action.employee_session_start', 'employee.trigger.disable': 'audit.action.employee_trigger_disable', 'employee.trigger.run': 'audit.action.employee_trigger_run', 'employee.task_board.create': 'audit.action.employee_task_board_create', 'employee.task_board.update': 'audit.action.employee_task_board_update',
   'employee.usage.export': 'audit.action.employee_usage_export',
+  'node.executor.bind': 'audit.action.node_executor_bind',
+  'node.executor.unbind': 'audit.action.node_executor_unbind',
+  'node.dispatch.denied': 'audit.action.node_dispatch_denied',
   'employee.version.publish': 'audit.action.employee_version_publish',
   'task.create': 'audit.action.task_create',
   'task.update': 'audit.action.task_update',
@@ -134,6 +137,8 @@ export const ACTION_LABEL_KEYS: Record<string, string> = {
   'capability.delete': 'audit.action.capability_delete',
   'workbench.rewind': 'audit.action.workbench_rewind',
   'workbench.convert_to_sop': 'audit.action.workbench_convert_to_sop',
+  'orchestration.intervention': 'audit.action.orchestration_intervention',
+  'orchestration.escalation_disposition': 'audit.action.orchestration_escalation_disposition',
   'im_identity.bind': 'audit.action.im_identity_bind',
 };
 

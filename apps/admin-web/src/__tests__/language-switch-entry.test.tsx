@@ -104,4 +104,24 @@ describe('P0-7: 界面语言切换入口', () => {
 
     expect(localStorage.getItem(STORAGE_KEY)).toBe('en');
   });
+
+  it('切换语言同步 document.title / html lang / meta description（#4 回归）', async () => {
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'description');
+    meta.setAttribute('content', '旧描述');
+    document.head.appendChild(meta);
+    const { getByTestId } = renderLayout();
+    const btn = await waitFor(() => getByTestId('lang-toggle'));
+
+    fireEvent.click(btn);
+    await waitFor(() => expect(i18n.language).toBe('en'), { timeout: 5000 });
+    await waitFor(() => {
+      expect(document.documentElement.lang).toBe('en');
+      expect(document.title).toContain('AutoCodeFlow Console');
+      expect(meta.getAttribute('content')).toContain(
+        'administration and operations console',
+      );
+    });
+    meta.remove();
+  });
 });

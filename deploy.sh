@@ -30,6 +30,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$SCRIPT_DIR"
 readonly SCRIPT_DIR ROOT_DIR
 
+# INFRA-02：覆盖层（local/ha/demo）用 `!override`/`!reset` 标签，最低 Compose v2 版本。
+readonly REQUIRED_COMPOSE_VERSION="2.24.3"
+COMPOSE_VERSION=""
+
 readonly MANIFEST_FILE="$ROOT_DIR/.deploy-manifest.json"
 readonly MANIFEST_PREV="$ROOT_DIR/.deploy-manifest.prev.json"
 # 验证失败**这一次尝试**的清单（S6-§6-2，2026-11-01）。它是回滚的证物，不是
@@ -306,14 +310,19 @@ run_root() {
     if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
 }
 
-# ── compose 命令探测（E-28 既有纪律：v2 插件优先，回退 v1 二进制）──
+# ── compose 命令探测（E-28 既有纪律：v2 插件优先；v1 仅在无覆盖层时回退）──
+# INFRA-02：覆盖层（local/ha/demo）用 `!override`/`!reset` 标签，只有 Compose
+# v2 ≥ REQUIRED_COMPOSE_VERSION 支持；带 --overlay 时 v1 直接 die，不留静默回退。
 compose() {
     if docker compose version >/dev/null 2>&1; then
         docker compose "$@"
     elif command -v docker-compose >/dev/null 2>&1; then
+        if [ -n "$COMPOSE_OVERLAYS" ]; then
+            die "覆盖层（!override/!reset 标签）需要 Docker Compose v2 ≥ ${REQUIRED_COMPOSE_VERSION}，当前仅检测到 docker-compose v1"
+        fi
         docker-compose "$@"
     else
-        die "Docker Compose 未安装（需要 \`docker compose\` v2 插件或 docker-compose v1）"
+        die "Docker Compose 未安装（需要 \`docker compose\` v2 ≥ ${REQUIRED_COMPOSE_VERSION}）"
     fi
 }
 
@@ -388,6 +397,43 @@ check_version_ge() {
     [ "$(printf '%s\n%s\n' "$required" "$actual" | sort -V | head -n1)" = "$required" ]
 }
 
+# INFRA-02：Compose 版本硬门。
+# local/ha/demo 覆盖层依赖 `!override`/`!reset` 自定义 YAML 标签，需要
+# Docker Compose v2 ≥ 2.24.3；docker-compose v1 解析这些标签会在启动阶段
+# 才失败（离根因很远，且在构建/迁移之后）。预检在这一步就拦下来，文案点名版本。
+# 通过时把版本号写入全局 COMPOSE_VERSION 供日志/排障引用。
+check_compose_version() {
+    local compose_bin="" ver_raw="" ver=""
+    if docker compose version >/dev/null 2>&1; then
+        compose_bin="docker compose"
+        ver_raw="$(docker compose version --short 2>/dev/null || true)"
+    elif command -v docker-compose >/dev/null 2>&1; then
+        compose_bin="docker-compose"
+        ver_raw="$(docker-compose version --short 2>/dev/null || true)"
+    fi
+    ver="$(printf '%s' "$ver_raw" | sed 's/^v//' | awk '{print $1}')"
+
+    if [ -z "$compose_bin" ]; then
+        add_row "Compose" fail "未安装（需要 Docker Compose v2 ≥ ${REQUIRED_COMPOSE_VERSION}；docker-compose v1 不支持 !override/!reset 标签）"
+        return 1
+    fi
+    if [ "$compose_bin" = "docker-compose" ]; then
+        add_row "Compose" fail "检测到 docker-compose v1（${ver:-版本未知}）——覆盖层需要 v2 ≥ ${REQUIRED_COMPOSE_VERSION}（支持 !override/!reset 标签），请安装 compose v2 插件"
+        return 1
+    fi
+    if [ -z "$ver" ]; then
+        add_row "Compose" fail "无法解析 v2 版本号（请安装 Docker Compose v2 ≥ ${REQUIRED_COMPOSE_VERSION}）"
+        return 1
+    fi
+    if check_version_ge "$ver" "$REQUIRED_COMPOSE_VERSION"; then
+        add_row "Compose" ok "v${ver}"
+        COMPOSE_VERSION="$ver"
+        return 0
+    fi
+    add_row "Compose" fail "需要 Compose ≥ ${REQUIRED_COMPOSE_VERSION}（当前 v${ver}）；覆盖层依赖 !override/!reset 标签"
+    return 1
+}
+
 preflight() {
     log "① 预检 Preflight"
     PREFLIGHT_ROWS=()
@@ -421,6 +467,9 @@ preflight() {
     else
         add_row "Docker" fail "未安装（PostgreSQL/Redis 依赖它，或用 --infra external）"
     fi
+
+    # INFRA-02：Compose 版本硬门（覆盖层依赖 !override/!reset，≥2.24.3）
+    check_compose_version || true
 
     # Node / npm（源码模式必需）
     if [ "$MODE" = "source" ]; then

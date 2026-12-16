@@ -81,6 +81,12 @@ export class EmployeeResponseDto {
   @ApiPropertyOptional({ nullable: true, description: "岗位头像 URL" })
   avatar: string | null;
 
+  @ApiPropertyOptional({ nullable: true, description: "直接主管员工 ID" })
+  managerId: string | null;
+
+  @ApiProperty({ enum: ["L1", "L2"], description: "级别：L1 执行 / L2 主管" })
+  grade: string;
+
   @ApiPropertyOptional({ nullable: true, description: "当前发布版本 ID" })
   currentVersionId: string | null;
 
@@ -153,6 +159,39 @@ export class EmployeePageDto {
   pageSize: number;
 }
 
+/** 组织树节点（只读视图；事实源是 employee.manager_id + grade）。 */
+export class EmployeeOrgTreeNodeDto {
+  @ApiProperty({ description: "员工 ID（uuid）" })
+  id: string;
+
+  @ApiProperty({ description: "岗位名" })
+  name: string;
+
+  @ApiPropertyOptional({ nullable: true, description: "岗位头衔" })
+  title: string | null;
+
+  @ApiProperty({ enum: ["L1", "L2"], description: "级别" })
+  grade: string;
+
+  @ApiProperty({ description: "draft / published / archived" })
+  status: string;
+
+  @ApiPropertyOptional({ nullable: true, description: "直接主管员工 ID" })
+  managerId: string | null;
+
+  @ApiProperty({ description: "直接下级数量" })
+  directReportCount: number;
+}
+
+/** GET /api/employees/org-tree 响应：扁平节点 + 根节点 id（同 nodes 顺序）。 */
+export class EmployeeOrgTreeDto {
+  @ApiProperty({ type: [EmployeeOrgTreeNodeDto] })
+  nodes: EmployeeOrgTreeNodeDto[];
+
+  @ApiProperty({ type: [String], description: "根节点员工 ID 列表" })
+  roots: string[];
+}
+
 export function toVersionDto(
   version: EmployeeVersion,
 ): EmployeeVersionResponseDto {
@@ -181,6 +220,8 @@ export function toEmployeeDto(employee: Employee): EmployeeResponseDto {
     name: employee.name,
     title: employee.title,
     avatar: employee.avatar,
+    managerId: employee.managerId,
+    grade: employee.grade,
     currentVersionId: employee.currentVersionId,
     status: employee.status,
     createdBy: employee.createdBy,

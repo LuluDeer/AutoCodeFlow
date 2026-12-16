@@ -995,6 +995,10 @@ export default function TaskFormPage() {
               if (changed.triggerType) setTriggerType(changed.triggerType);
               // P1-4 / DRAFT-01：用户手改即置脏 + 快照（含三个自持 state）。
               markDirty();
+              // 校验失败播报（role=status 摘要）在用户改动任意字段后即过期——
+              // antd 字段红字随输入清除，这里同步清掉残留的读屏摘要，避免旧的
+              // "X 字段未通过校验" 一直挂在 live 区域。
+              setValidationAnnouncement('');
             }}
           >
             {/* 分区一：基本配置（原 step 0）——REFACTOR-TASKFORM-03 迁至
@@ -1081,10 +1085,14 @@ export default function TaskFormPage() {
                 </Button>
               )}
               <Tooltip title={isAdmin ? undefined : t('taskList.adminOnly')}>
-              <Button type="primary" onClick={handleSubmit} loading={saving} disabled={!isAdmin}
-                icon={<ThunderboltOutlined />}>
-                {isEdit ? t('taskForm.submit.saveChanges') : t('taskForm.submit.create')}
-              </Button>
+              {/* 原生 disabled 按钮不派发鼠标事件，Tooltip 直接挂在 Button 上
+                  悬停不出提示；包一层 span 让禁用原因可被发现（antd 官方 workaround）。 */}
+              <span>
+                <Button type="primary" onClick={handleSubmit} loading={saving} disabled={!isAdmin}
+                  icon={<ThunderboltOutlined />}>
+                  {isEdit ? t('taskForm.submit.saveChanges') : t('taskForm.submit.create')}
+                </Button>
+              </span>
               </Tooltip>
             </Space>
           </div>
@@ -1096,6 +1104,10 @@ export default function TaskFormPage() {
         onClose={() => setShowCronHelper(false)}
         onSelect={(expr) => {
           form.setFieldValue('cronExpression', expr);
+          // setFieldValue 不触发 Form.onValuesChange（程序化回填同理），而这里是
+          // 用户在助手弹窗里显式选的表达式——必须手动置脏：否则离开守卫不拦截、
+          // 草稿快照也收不到这条 cron，误关页面即静默丢失。
+          markDirty();
           setShowCronHelper(false);
         }}
       />

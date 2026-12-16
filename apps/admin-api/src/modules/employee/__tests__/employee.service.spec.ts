@@ -1,6 +1,7 @@
 import { Test } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { NotFoundException } from "@nestjs/common";
+import { DataSource } from "typeorm";
 import { EmployeeService } from "../employee.service";
 import { Employee } from "../entities/employee.entity";
 import { EmployeeVersion } from "../entities/employee-version.entity";
@@ -32,6 +33,21 @@ const matchWhere = (where: any, row: any): boolean => {
   return true;
 };
 
+const sortRows = (rows: any[], order?: Record<string, "ASC" | "DESC">) => {
+  if (!order) return rows;
+  const entries = Object.entries(order);
+  return [...rows].sort((a, b) => {
+    for (const [key, dir] of entries) {
+      const av = a[key] ?? "";
+      const bv = b[key] ?? "";
+      if (av === bv) continue;
+      const cmp = av < bv ? -1 : 1;
+      return dir === "DESC" ? -cmp : cmp;
+    }
+    return 0;
+  });
+};
+
 const makeRepos = () => {
   const rows: any[] = [];
   const versions: any[] = [];
@@ -44,6 +60,13 @@ const makeRepos = () => {
     }),
     findOne: jest.fn(
       async ({ where }: any) => rows.find((r) => r.id === where.id) ?? null,
+    ),
+    find: jest.fn(async ({ where, order }: any) => {
+      const matched = rows.filter((r) => matchWhere(where, r));
+      return sortRows(matched, order);
+    }),
+    count: jest.fn(
+      async ({ where }: any) => rows.filter((r) => matchWhere(where, r)).length,
     ),
     findAndCount: jest.fn(async () => [rows, rows.length]),
     update: jest.fn(async (where: any, patch: any) => {
@@ -66,8 +89,38 @@ const makeRepos = () => {
   const triggerRepo: any = {
     update: jest.fn(async () => ({ affected: 1 })),
   };
-  return { repo, rows, versions, versionRepo, triggerRepo };
+  const manager: any = {
+    getRepository: jest.fn(() => repo),
+    query: jest.fn(async () => []),
+  };
+  const dataSource: any = {
+    transaction: jest.fn(async (cb: (m: any) => Promise<unknown>) =>
+      cb(manager),
+    ),
+  };
+  return {
+    repo,
+    rows,
+    versions,
+    versionRepo,
+    triggerRepo,
+    manager,
+    dataSource,
+  };
 };
+
+async function expectAppError(
+  promise: Promise<unknown>,
+  code: string,
+): Promise<any> {
+  try {
+    await promise;
+    throw new Error(`expected ${code}, but promise resolved`);
+  } catch (err: any) {
+    expect(err?.errorCode).toBe(code);
+    return err;
+  }
+}
 
 describe("EmployeeService", () => {
   let service: EmployeeService;
@@ -76,6 +129,7 @@ describe("EmployeeService", () => {
   let versions: any[];
   let versionRepo: ReturnType<typeof makeRepos>["versionRepo"];
   let triggerRepo: ReturnType<typeof makeRepos>["triggerRepo"];
+  let dataSource: ReturnType<typeof makeRepos>["dataSource"];
   let audit: { log: jest.Mock };
 
   beforeEach(async () => {
@@ -85,6 +139,7 @@ describe("EmployeeService", () => {
     versions = repos.versions;
     versionRepo = repos.versionRepo;
     triggerRepo = repos.triggerRepo;
+    dataSource = repos.dataSource;
     audit = { log: jest.fn() };
 
     const module = await Test.createTestingModule({
@@ -93,6 +148,7 @@ describe("EmployeeService", () => {
         { provide: getRepositoryToken(Employee), useValue: repo },
         { provide: getRepositoryToken(EmployeeVersion), useValue: versionRepo },
         { provide: getRepositoryToken(EmployeeTrigger), useValue: triggerRepo },
+        { provide: DataSource, useValue: dataSource },
         { provide: AuditService, useValue: audit },
       ],
     }).compile();
@@ -207,5 +263,238 @@ describe("EmployeeService", () => {
     await expect(service.findById("missing")).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  // ── P3-A 级别与组织规则（7 条 + 字段透传） ─────────────────────────────
+
+  it("create：managerId / grade 透传到仓库（默认 grade=L1）", async () => {
+    rows.push({
+      id: "mgr-1",
+      name: "主管",
+      grade: "L2",
+      status: "published",
+      managerId: null,
+    });
+
+    const saved = await service.create({
+      name: "执行小美",
+      managerId: "mgr-1",
+      grade: "L2",
+    });
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ managerId: "mgr-1", grade: "L2" }),
+    );
+    expect(saved).toMatchObject({ managerId: "mgr-1", grade: "L2" });
+
+    await service.create({ name: "缺省级别" });
+    expect(repo.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ managerId: null, grade: "L1" }),
+    );
+  });
+
+  it("规则 1：managerId === id → 409 EMPLOYEE_MANAGER_SELF，零写入", async () => {
+    rows.push({ id: "emp-1", name: "A", grade: "L1", status: "draft" });
+
+    const err = await expectAppError(
+      service.update("emp-1", { managerId: "emp-1" }),
+      "EMPLOYEE_MANAGER_SELF",
+    );
+    expect(err.params).toEqual({ employeeId: "emp-1" });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("规则 2：主管不存在 → 404 EMPLOYEE_MANAGER_NOT_FOUND（managerId 参数）", async () => {
+    rows.push({ id: "emp-1", name: "A", grade: "L1", status: "draft" });
+
+    const err = await expectAppError(
+      service.update("emp-1", { managerId: "missing-mgr" }),
+      "EMPLOYEE_MANAGER_NOT_FOUND",
+    );
+    expect(err.params).toEqual({ managerId: "missing-mgr" });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("规则 2：主管已归档 → 409 EMPLOYEE_MANAGER_ARCHIVED", async () => {
+    rows.push(
+      { id: "emp-1", name: "A", grade: "L1", status: "draft" },
+      {
+        id: "mgr-1",
+        name: "归档主管",
+        grade: "L2",
+        status: "archived",
+        managerId: null,
+      },
+    );
+
+    const err = await expectAppError(
+      service.update("emp-1", { managerId: "mgr-1" }),
+      "EMPLOYEE_MANAGER_ARCHIVED",
+    );
+    expect(err.params).toEqual({ managerId: "mgr-1" });
+  });
+
+  it("规则 3：主管不是 L2 → 409 EMPLOYEE_MANAGER_NOT_SUPERVISOR", async () => {
+    rows.push(
+      { id: "emp-1", name: "A", grade: "L1", status: "draft" },
+      {
+        id: "mgr-1",
+        name: "L1 员工",
+        grade: "L1",
+        status: "published",
+        managerId: null,
+      },
+    );
+
+    const err = await expectAppError(
+      service.update("emp-1", { managerId: "mgr-1" }),
+      "EMPLOYEE_MANAGER_NOT_SUPERVISOR",
+    );
+    expect(err.params).toEqual({ managerId: "mgr-1" });
+  });
+
+  it("规则 4：A→B→A 环 → 409 EMPLOYEE_MANAGER_CYCLE", async () => {
+    rows.push(
+      { id: "a", name: "A", grade: "L2", status: "published", managerId: null },
+      {
+        id: "b",
+        name: "B",
+        grade: "L2",
+        status: "published",
+        managerId: "a",
+      },
+    );
+
+    const err = await expectAppError(
+      service.update("a", { managerId: "b" }),
+      "EMPLOYEE_MANAGER_CYCLE",
+    );
+    expect(err.params).toEqual({ managerId: "b" });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("规则 5：四级链 → 409 EMPLOYEE_ORG_DEPTH_EXCEEDED", async () => {
+    rows.push(
+      { id: "a", name: "A", grade: "L1", status: "draft", managerId: null },
+      { id: "b", name: "B", grade: "L2", status: "published", managerId: "c" },
+      { id: "c", name: "C", grade: "L2", status: "published", managerId: "d" },
+      { id: "d", name: "D", grade: "L2", status: "published", managerId: null },
+    );
+
+    const err = await expectAppError(
+      service.update("a", { managerId: "b" }),
+      "EMPLOYEE_ORG_DEPTH_EXCEEDED",
+    );
+    expect(err.params).toEqual({ managerId: "b", maxDepth: 3 });
+  });
+
+  it("规则 6：L2 有下级改 L1 → 409 EMPLOYEE_GRADE_HAS_REPORTS", async () => {
+    rows.push(
+      { id: "b", name: "B", grade: "L2", status: "published", managerId: null },
+      { id: "a", name: "A", grade: "L1", status: "draft", managerId: "b" },
+    );
+
+    const err = await expectAppError(
+      service.update("b", { grade: "L1" }),
+      "EMPLOYEE_GRADE_HAS_REPORTS",
+    );
+    expect(err.params).toEqual({ employeeId: "b" });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("规则 7：非法级别 → 400 EMPLOYEE_GRADE_INVALID（create / update 都拦截）", async () => {
+    const err = await expectAppError(
+      service.create({ name: "X", grade: "L3" as any }),
+      "EMPLOYEE_GRADE_INVALID",
+    );
+    expect(err.params).toEqual({ grade: "L3" });
+    expect(repo.create).not.toHaveBeenCalled();
+
+    rows.push({ id: "emp-1", name: "A", grade: "L1", status: "draft" });
+    await expectAppError(
+      service.update("emp-1", { grade: "L9" as any }),
+      "EMPLOYEE_GRADE_INVALID",
+    );
+  });
+
+  it("update：grade / managerId 变更透传；managerId=null 清空主管不校验", async () => {
+    rows.push({
+      id: "emp-1",
+      name: "A",
+      grade: "L2",
+      status: "published",
+      managerId: "old-mgr",
+    });
+
+    await service.update("emp-1", { grade: "L2", managerId: null });
+    expect(repo.update).toHaveBeenCalledWith(
+      { id: "emp-1", status: "published" },
+      { managerId: null, grade: "L2" },
+    );
+  });
+
+  it("getOrgTree：返回 nodes / roots，directReportCount 与排序正确", async () => {
+    rows.push(
+      {
+        id: "boss",
+        name: "Boss",
+        title: null,
+        grade: "L2",
+        status: "published",
+        managerId: null,
+      },
+      {
+        id: "lead",
+        name: "Lead",
+        title: null,
+        grade: "L2",
+        status: "published",
+        managerId: "boss",
+      },
+      {
+        id: "alice",
+        name: "Alice",
+        title: null,
+        grade: "L1",
+        status: "draft",
+        managerId: "lead",
+      },
+      {
+        id: "zed",
+        name: "Zed",
+        title: null,
+        grade: "L1",
+        status: "draft",
+        managerId: null,
+      },
+    );
+
+    const tree = await service.getOrgTree();
+
+    expect(tree.nodes.map((n) => n.id)).toEqual([
+      "boss",
+      "lead",
+      "alice",
+      "zed",
+    ]);
+    expect(tree.roots).toEqual(["boss", "zed"]);
+    expect(tree.nodes[0].directReportCount).toBe(1);
+    expect(tree.nodes[1].directReportCount).toBe(1);
+  });
+
+  it("listReports：返回直接下级；员工不存在 → 404", async () => {
+    rows.push(
+      { id: "lead", name: "Lead", grade: "L2", status: "published" },
+      { id: "b", name: "B", grade: "L1", status: "draft", managerId: "lead" },
+      { id: "c", name: "C", grade: "L1", status: "draft", managerId: "lead" },
+    );
+
+    const reports = await service.listReports("lead");
+    expect(reports.map((r) => r.id)).toEqual(["b", "c"]);
+    expect(repo.find).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { managerId: "lead" } }),
+    );
+
+    await expectAppError(service.listReports("missing"), "EMPLOYEE_NOT_FOUND");
   });
 });

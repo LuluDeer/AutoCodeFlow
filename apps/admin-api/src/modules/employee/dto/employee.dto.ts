@@ -7,6 +7,7 @@ import {
   IsNotEmpty,
   IsUUID,
   IsInt,
+  IsIn,
   MaxLength,
   ValidateNested,
 } from "class-validator";
@@ -68,6 +69,22 @@ export class CreateEmployeeDto {
   @IsOptional()
   @IsUUID()
   projectId?: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "直接主管员工 id（uuid；null = 无主管）",
+  })
+  @IsOptional()
+  @IsUUID()
+  managerId?: string | null;
+
+  @ApiPropertyOptional({
+    enum: ["L1", "L2"],
+    description: "员工级别：L1 执行 / L2 主管（缺省 L1）",
+  })
+  @IsOptional()
+  @IsIn(["L1", "L2"])
+  grade?: "L1" | "L2";
 }
 
 /**

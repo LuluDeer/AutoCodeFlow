@@ -3,6 +3,7 @@ import {
   AGENT_DEPLOY_APPROVAL_REQUIRED_KEY,
   ToolBinderService,
 } from "../tool-binder.service";
+import { EmployeeDecisionService } from "../../../employee/decision/employee-decision.service";
 
 type Any = Record<string, any>;
 
@@ -1039,5 +1040,50 @@ describe("ToolBinderService · get_session_steps（G5 只读时间线）", () =>
     };
     expect(res.found).toBe(false);
     expect(steps.find).not.toHaveBeenCalled();
+  });
+});
+
+describe("ToolBinderService · resolve_subordinate_decision（P3-B）", () => {
+  it("handler 把 ctx.sessionId 与模型 args 透传给 resolveByManagerFromSession", async () => {
+    const decisions = {
+      resolveByManagerFromSession: jest.fn(async () => ({ id: "d-1" })),
+    };
+    const moduleRef = {
+      get: jest.fn((token: unknown) => {
+        if (token === EmployeeDecisionService) return decisions;
+        throw new Error("provider not found");
+      }),
+    };
+    const api = fakeApi();
+    const svc = new ToolBinderService(
+      api as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { get: jest.fn(() => undefined) } as never,
+      moduleRef as never,
+    );
+    svc.onModuleInit();
+
+    const args = {
+      decisionId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      chosen: "A",
+      rationale: "主管确认",
+    };
+    const res = await api.call("resolve_subordinate_decision", args, {
+      sessionId: "s-1",
+    });
+
+    expect(decisions.resolveByManagerFromSession).toHaveBeenCalledWith(
+      "s-1",
+      args,
+    );
+    expect(res).toEqual({ id: "d-1" });
   });
 });

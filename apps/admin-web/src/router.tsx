@@ -1,4 +1,8 @@
 import { lazy, Suspense } from 'react';
+// P4-C：编排图页面按需取词条实例。router 本身在 entry 静态图里，从这里挂一次
+// 桥不会新增首屏 chunk；页面静态图里不 import i18n，避免多出 45KB 的共享件。
+import i18n from './i18n';
+(globalThis as unknown as Record<string, unknown>).__ACF_I18N__ = i18n;
 import type { ComponentType } from 'react';
 import { createBrowserRouter } from 'react-router-dom';
 import { RoleHomeRedirect } from './layouts/RoleHomeRedirect';
@@ -90,6 +94,19 @@ export const router = createBrowserRouter(
         { path: '*', element: gatedPage(['notFound'], () => import('./pages/NotFoundPage')) },
         { path: 'dashboard', element: gatedPage(['dashboard'], () => import('./pages/DashboardPage')) },
         { path: 'tasks', element: gatedPage(['taskList'], () => import('./pages/TaskListPage')) },
+        // P4-C 编排图可视化（ADMIN）：列表 + 图详情 + run 深链（人工接管入口骨架）。
+        {
+          path: 'orchestration-graphs',
+          element: <RequireAdmin>{gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationGraphsPage'))}</RequireAdmin>,
+        },
+        {
+          path: 'orchestration-graphs/:id',
+          element: <RequireAdmin>{gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationGraphDetailPage'))}</RequireAdmin>,
+        },
+        {
+          path: 'orchestration-runs/:id',
+          element: <RequireAdmin>{gatedPage(['orchestration'], () => import('./pages/orchestration/OrchestrationRunPage'))}</RequireAdmin>,
+        },
         // CORE-03: 任务模板（从模板一键克隆 config 生成任务草稿）
         { path: 'task-templates', element: gatedPage(['taskTemplates'], () => import('./pages/TaskTemplatesPage')) },
         { path: 'tasks/new', element: gatedPage(['taskForm'], () => import('./pages/TaskFormPage')) },
@@ -163,6 +180,18 @@ export const router = createBrowserRouter(
         {
           path: 'employee-decisions',
           element: <RequireAdmin>{gatedPage(['employeeDetail'], () => import('./pages/employee-decisions/EmployeeDecisionsPage'))}</RequireAdmin>,
+        },
+        // Phase 2 配额层管理：页面文案全部落在静态 shell 单元，沿用员工页的 ADMIN 门控；
+        // 不新建 i18n 路由单元，避免为一组管理页词条多拉一个 chunk。
+        {
+          path: 'employee-quota-layers',
+          element: <RequireAdmin>{gatedPage([], () => import('./pages/EmployeeQuotaLayersPage'))}</RequireAdmin>,
+        },
+        // P3-C / D-39 成本可见：ADMIN-only 只读报表页。词条在独立单元 `costReport`，
+        // 由 gatedPage 与页面 chunk 合并装载（不占首屏 shell 单元）。
+        {
+          path: 'employee-cost-report',
+          element: <RequireAdmin>{gatedPage(['costReport'], () => import('./pages/EmployeeCostReportPage'))}</RequireAdmin>,
         },
         { path: 'projects', element: gatedPage(['projects'], () => import('./pages/ProjectsPage')) },
         // P1-2：项目详情统计。置于静态 `projects` 之后；`projects/:id` 单段动态，

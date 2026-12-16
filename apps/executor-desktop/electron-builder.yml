@@ -1,6 +1,6 @@
 appId: com.autocodeflow.executor-desktop
 productName: AutoCodeFlow Executor
-copyright: "Copyright 2024 AutoCodeFlow"
+copyright: "Copyright 2026 AutoCodeFlow"
 
 directories:
   buildResources: assets
@@ -13,11 +13,33 @@ files:
   - "!**/*.ts"
   - "!**/*.map"
 
+# 首装体积（P1「安装包瘦身」路径 A）：只保留中英两套 Chromium 本地化资源。
+# Electron 自带 55 个 locale（macOS 下 Framework 内 220 个 *.lproj，实测
+# 8.7 MB 未压缩），而桌面端 UI 只有 zh / en 两种（见 src/main/ui-language.ts
+# 的 resolveUiLanguage：系统 zh* → 中文，其余 → 英文），其余 locale 纯属白带。
+# en / zh_CN / zh_TW 三个已覆盖「简体 + 繁体 + zh-HK 回退」——electron-builder
+# 的匹配规则是「语言码前缀相等」（ElectronFramework.js:removeUnusedLanguagesIfNeeded），
+# 故 en 同时保留 en_GB 等变体。若哪天 UI 要支持第三种语言，这里必须同步加。
+electronLanguages:
+  - en
+  - zh_CN
+  - zh_TW
+
 extraResources:
   - from: resources/executor-node/
     to: executor-node/
     filter:
       - "**/*"
+      # .map 不出包（路径 A 第一刀）：两份 bundle 的 source map 合计 15.7 MB
+      # 源目录体积（executor-node 4.29 MB + agent-worker 11.39 MB），实测让 dmg
+      # 少 5.5 MB。缺 map 时 executor-node/index.js 首行的
+      # require('./sourcemap-register.js') 只是把堆栈映射降级为 bundle 行号——
+      # 已用真产物对照验证（同一份 index.js，带 map / 不带 map 各跑一次未捕获
+      # 异常与一次正常启动：退出码、日志行、致命错误文案完全一致，只有栈帧
+      # 从 src/main.ts:418 变成 bundle 行号）。sourcemap-register.js 本身照常出包。
+      # agent-worker 侧更没有风险：它的 bundle 不含该 shim，spawn 时也不带
+      # --enable-source-maps。
+      - "!**/*.map"
   # Python 多版本支持所需的 uv。**发布包必须非空**（release-desktop.yml 用
   # ACF_BUNDLE_UV=1 + ACF_UV_REQUIRED=1 产出；desktop-v1.5.1 曾因漏打 uv，
   # 导致全新设备只注册 runtimes: shell,node）。
@@ -42,6 +64,9 @@ extraResources:
     to: agent-worker/
     filter:
       - "**/*"
+      # 同上：agent-worker 的 dist/index.js.map 单文件 11.4 MB，比它自己的
+      # JS 还大，是本次最大的单项白拿浪费。
+      - "!**/*.map"
   # N-06②：Agent 浏览器能力（Playwright Chromium）随包分发。**发布包必须
   # 非空**（release-desktop.yml 用 ACF_BUNDLE_PLAYWRIGHT=1 +
   # ACF_PLAYWRIGHT_REQUIRED=1 产出；未打进时 worker 能力上报如实不含

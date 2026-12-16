@@ -97,7 +97,7 @@ export class ExecutionWakeService implements OnModuleDestroy {
         .then(() => {
           this.subscribed = true;
         })
-        .catch(() => undefined);
+        .catch((): undefined => undefined);
       // subscribed 置位提前到发起时——重连竞态下宁可多发一次 SUBSCRIBE
       //（幂等）也不要漏发导致等待方永远收不到信号。
       this.subscribed = true;
@@ -112,7 +112,7 @@ export class ExecutionWakeService implements OnModuleDestroy {
       if (!client) return;
       const result = client.publish(EXECUTION_WAKE_CHANNEL, executionId);
       if (result && typeof result.catch === "function") {
-        result.catch(() => undefined);
+        result.catch((): undefined => undefined);
       }
     } catch {
       /* best-effort：唤醒失败由轮询兜底 */
@@ -169,11 +169,11 @@ export class ExecutionWakeService implements OnModuleDestroy {
     }
     this.waiters.clear();
     if (this.publisher) {
-      await this.publisher.quit().catch(() => undefined);
+      await this.publisher.quit().catch((): undefined => undefined);
       this.publisher = null;
     }
     if (this.subscriber) {
-      await this.subscriber.quit().catch(() => undefined);
+      await this.subscriber.quit().catch((): undefined => undefined);
       this.subscriber = null;
     }
   }

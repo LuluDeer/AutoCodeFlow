@@ -63,6 +63,11 @@
 | [ADR-046](adr-046-digital-employee-identity.md) | 数字员工身份与权限——双身份 on-behalf-of（actor=employee_id 定上限、subject=principal_id 定数据边界）；四层 scope `[managed, employee, grant, session]` 扩层不改 any-deny 算法；grant 只收窄（有效能力=岗位∩grant，无记录 403）；记忆按「员工×用户」隔离、不做岗位继承、离职归档走审批 | Proposed |
 | [ADR-047](adr-047-digital-employee-phase1-evaluation-and-grants.md) | 数字员工 Phase 1 表结构冻结与四层求值落库——`employee_grant` / `node` / `agent_thread` / `memory` 四张表 DDL 草案；D-42 收窄落库（子集触发器 + 部分唯一索引 + 求值求交）；D-41 隔离落库（归属键 NOT NULL + 域 CHECK + 隔离键前缀索引）；四层求值链路与 reason 码；增量迁移边界与 Phase 2 钩子 | Proposed |
 | [ADR-048](adr-048-trigger-provenance.md) | 执行触发来源与执行谱系——不新增触发通道、接口不变，按认证凭证推导 `trigger_source` / `trigger_context` / `correlation_id` / `parent_execution_id`；Agent 必须独立 API Key；MCP 增 `get_execution_progress` / `wait_execution`，不伪造百分比；链深上限与幂等去重 | Accepted |
+| [ADR-049](adr-049-agent-checkpoint.md) | agent 节点检查点必须单列前置能力——会话 resume/replay 只是事件重放、不等于图节点检查点；P4-B 派发门禁；原子性/保留/恢复判据与 fail-closed | Accepted |
+| [ADR-050](adr-050-graph-vs-task-dag.md) | 显式编排图/边表与任务 DAG 的边界——新建 `orchestration_edge` 事实源，`Task.dependencies` 与 `params._dagRunId` 语义不变；复用调度派发/重试/审计底座，不造第二套引擎 | Accepted |
+| [ADR-051](adr-051-fork-join-snapshot.md) | fork 快照继承与 join 三策略——上下文消息 ID/记忆版本/政策版本 + grant 子集 + 预算预留切片；`all` / `any` / `brain`（默认 `brain`）；不做 agent 自由聊天 | Accepted |
+| [ADR-052](adr-052-cross-run-trace.md) | 跨 run trace 与触发谱系对齐——沿用 ADR-048 `correlation_id` / `trigger_source`，span 不写敏感 payload，一条业务请求一条可查时间线 | Accepted |
+| [ADR-053](adr-053-takeover-reassignment.md) | 暂停/接管/改派的授权与 fencing 契约——授权主体 + fencing token + 审计四元组；禁止绕过 `resource_lease` 旧持有者写入；超时 fail-closed | Accepted |
 
 ## DOC-04 覆盖状态
 

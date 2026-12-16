@@ -141,7 +141,7 @@ export class EmployeeDecisionResponseDto {
   @ApiPropertyOptional({
     nullable: true,
     type: String,
-    enum: ["brain", "human"],
+    enum: ["brain", "human", "manager"],
   })
   decidedBy: EmployeeDecisionDecidedBy | null;
 

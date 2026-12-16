@@ -147,6 +147,13 @@ class CallbackPayload(BaseModel):
     attemptSeq: int | None = Field(default=None)
 
 
+class RegisterPayload(BaseModel):
+    model_config = ConfigDict(extra="allow", strict=True)
+    maxConcurrentTasks: int | None = Field(ge=1, le=10000, default=None)
+    maxConcurrent: int | None = Field(ge=1, le=10000, default=None)
+    groupName: str | None = Field(default=None)
+
+
 PROTOCOL_NETWORK_POLICY = json.loads(r"""
 {
   "addresses": {

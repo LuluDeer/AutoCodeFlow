@@ -1,4 +1,5 @@
 // F1（web-perf 2026-12-01，P0）i18n 按路由分包的守卫——单独文件，node 环境跑。
+// ALLOW: i18n 键集守卫：新增/删除键的许可清单与路由单元逐条登记在同一文件，P4-E 又删了 orch.takeover.disabled 并新增 orch.gate.* 共 37 键；拆文件会让「许可清单」与断言分离（2026-12-15 实测 904 非注释行）。
 //
 // 与 first-paint-no-unused-vendor.test.ts 的分工：
 //   · 那边钉「首屏资源清单里有哪些重量级 vendor / CSS / 壳层 chunk」；
@@ -187,12 +188,22 @@ const REMOVED_BY_R352_TRIGGER_ACTIONS = [
   'empDetail.triggers.no',
 ] as const;
 
+/**
+ * P4-E：escalated 从只读骨架改成可动作 —— TakeoverSkeleton 里「接管工具后续接入」
+ * 的禁用占位随动作面落地而消失，`orch.takeover.disabled` 这条占位文案键零引用删除。
+ * 与既有死键同口径登记，下面的反向断言仍钉住「它确实不在单元里」。
+ */
+const REMOVED_BY_P4E_ESCALATION_ACTIONABLE = [
+  'orch.takeover.disabled',
+] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
   ...REMOVED_BY_R25_STATUS_WORDING,
   ...REMOVED_BY_R26_STREAM_CHIP,
   ...REMOVED_BY_R352_TRIGGER_ACTIONS,
+  ...REMOVED_BY_P4E_ESCALATION_ACTIONABLE,
   // R374：R7 移除重复「项目范围」chip 后零引用的死键（同既有死键口径）。
   ...['console.scope.label'],
 ]);

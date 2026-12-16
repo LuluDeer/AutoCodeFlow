@@ -64,6 +64,14 @@ export const SKIP_DIR = new Set([
   "test-results", "playwright-report", ".pytest_cache", ".cache",
   ".venv", "venv", "site-packages", ".zcode", ".workbuddy",
   "artifacts",
+  // `audit-live`（2026-12-15）：与 `artifacts` **同源同理由**的第二例。`docs/audit-live/`
+  // 是本轮本地全项目审查产出，由 `.git/info/exclude:10`（原文 `docs/audit-live/`）排除，
+  // 实测 `git status` 看不到其中任何文件 ⇒ CI 克隆里不存在。这些报告天然带
+  // 「证据贴片段」形态（贴的枚举 `login|direct` 不当列分隔符、贴的命令片段无围栏语言），
+  // 按仓库文档规范去判就是把每轮审查产出打红，而 CI 是绿的——与判据目的相反。
+  // 排除后仍有 364 篇 ≥ `MIN_MD_FILES`(300)，扫描面下界不受影响。
+  // 若该目录将来进版本库，必须删掉本条（否则会静默跳过真实文档）。
+  "audit-live",
 ]);
 
 /**

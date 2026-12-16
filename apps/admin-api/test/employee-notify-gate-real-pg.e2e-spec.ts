@@ -45,6 +45,7 @@ import { AddAgentContextFoldLedger1790000000086 } from "../src/migrations/179000
 import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
 import { AddAgentSessionReviewDedup1790000000206 } from "../src/migrations/1790000000206-AddAgentSessionReviewDedup";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
+import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
 import { AddThreadSessionCapabilities1790000000213 } from "../src/migrations/1790000000213-AddThreadSessionCapabilities";
@@ -69,6 +70,7 @@ import { ExecutorService } from "../src/modules/executor/executor.service";
 import { ApplicationService } from "../src/modules/application/application.service";
 import { AppDeploymentService } from "../src/modules/application/app-deployment.service";
 import { MutexGroupService } from "../src/modules/application/mutex-group.service";
+import { SOP_CLARIFY_PORT } from "../src/modules/agent/tools/sop-clarify.port";
 import { SopService } from "../src/modules/sop/sop.service";
 import { ConfigService } from "@nestjs/config";
 import {
@@ -123,6 +125,7 @@ const migrations = [
   new AddBacklogReenqueueCount1790000000099(),
   new AddAgentSessionReviewDedup1790000000206(),
   new AddEmployeeTables1790000000209(),
+  new AddEmployeeManagerGrade1790000000235(),
   new AddDigitalEmployeePhase1Tables1790000000211(),
   new CreateAuditAction1790000000212(),
   new AddThreadSessionCapabilities1790000000213(),
@@ -218,6 +221,7 @@ class EvaluationFeatureTestModule {}
     { provide: TaskTemplateService, useValue: {} },
     { provide: MutexGroupService, useValue: {} },
     { provide: SopService, useValue: {} },
+    { provide: SOP_CLARIFY_PORT, useExisting: SopService },
     { provide: getRepositoryToken(AgentToolCall), useValue: {} },
     { provide: getRepositoryToken(AgentStep), useValue: {} },
     { provide: ConfigService, useValue: { get: () => undefined } },

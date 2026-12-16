@@ -45,6 +45,7 @@ import PageHeader from '../../components/PageHeader';
 // UI-16：toast-only 页补齐页内错误态标准块（错误块 + 重试，对齐 UI-08 形态）
 import StateError from '../../components/StateError';
 import AuditDetailFooter from '../../components/audit/AuditDetailFooter';
+import './audit-page.css';
 import { StablePagingSwitch } from '../../components/StablePagingSwitch';
 // MOBILE-CARD-01：≤768px 表格 → 卡片列表（结构级降级，CSS 做不到）
 import { useIsMobile } from '../../hooks/useIsMobile';
@@ -380,7 +381,7 @@ export default function AuditLogPage() {
 
 
   return (
-    <div className="cx-page cx-list-page sys-page">
+    <div className="cx-page cx-list-page sys-page audit-page">
       {/* UI-03/UI-08：页头标准化（原 Typography.Title 区块迁入 PageHeader） */}
       <PageHeader
         title={t('audit.title')}
@@ -453,6 +454,7 @@ export default function AuditLogPage() {
         />
         <Input
           placeholder={t('audit.filter.operator')}
+          aria-label={t('audit.filter.operator')}
           value={pending.username}
           onChange={(e) => setPending((p) => ({ ...p, username: e.target.value }))}
           onPressEnter={handleSearch}
@@ -470,6 +472,7 @@ export default function AuditLogPage() {
           options={buildResourceOptions(t)}
           virtual={false}
           placeholder={t('audit.filter.resourceType')}
+          aria-label={t('audit.filter.resourceType')}
           style={{ width: 160 }}
           allowClear
           notFoundContent={null}
@@ -477,6 +480,7 @@ export default function AuditLogPage() {
         {/* AUTH-05: resourceId 精确筛选（与资源类型组合） */}
         <Input
           placeholder={t('audit.filter.resourceId')}
+          aria-label={t('audit.filter.resourceId')}
           value={pending.resourceId}
           onChange={(e) => setPending((p) => ({ ...p, resourceId: e.target.value }))}
           onPressEnter={handleSearch}
@@ -486,6 +490,7 @@ export default function AuditLogPage() {
         {/* result 筛选（成功/失败），列表与 CSV 导出同滤 */}
         <Select
           placeholder={t('audit.filter.result')}
+          aria-label={t('audit.filter.result')}
           value={pending.result || undefined}
           onChange={(v) => setPending((p) => ({ ...p, result: v ?? '' }))}
           allowClear
@@ -600,6 +605,7 @@ export default function AuditLogPage() {
       </section>
 
       <Modal
+        className="audit-detail-modal"
         title={t('audit.modal.detail')}
         open={detailModal.open}
         onCancel={() => setDetailModal({ open: false })}

@@ -28,8 +28,8 @@
 | 类别 | 本仓现状 | 状态与建议 | 代码证据 |
 |---|---|---|---|
 | 业务数据（任务/执行/产物） | 任务、执行记录与执行参数入库；产物清单含裸文件名、字节数与 `sha256`。 | 已有能力：基础字段与摘要；建议补正式分级标签、归档与销毁口径。 | `apps/admin-api/src/modules/task/entities/task-execution.entity.ts:409-413`、`task-execution.entity.ts:187-191`、`apps/admin-api/src/modules/task/dto/execution-callback.dto.ts:90-108` |
-| 凭据（SEC-02） | `enc:v1:<iv>:<tag>:<ciphertext>` 信封；配置 `SEC_SECRETS_KEY` 时写密文，缺 key 时明文降级并告警。 | 已有能力：信封与读面掩码；建议生产强制配置密钥并补轮换流程。 | `apps/admin-api/src/common/utils/secret-crypto.util.ts:35-40`、`secret-crypto.util.ts:95-110`、`secret-crypto.util.ts:129-179`、`apps/admin-api/src/common/utils/secret-crypto.util.service.ts:32-71` |
-| 遥测（匿名 HMAC） | 系统总闸 + 实例 opt-in 双闸；`install_id/user_id` 由 HMAC-SHA256 派生，原始 64-hex 指纹在 DTO 被拒。 | 已有能力：匿名派生与默认关；建议明确遥测留存期与数据出境边界。 | `apps/admin-api/src/modules/agent/runtime/telemetry-optin.service.ts:8-13`、`telemetry-optin.service.ts:43-62`、`apps/admin-api/src/common/utils/secret-crypto.util.service.ts:153-159`、`apps/admin-api/src/modules/agent/dto/agent-telemetry.dto.ts:25-39`、`agent-telemetry.dto.ts:119-124` |
+| 凭据（SEC-02） | `enc:v1:<iv>:<tag>:<ciphertext>` 信封；配置 `SEC_SECRETS_KEY` 时写密文，缺 key 时明文降级并告警。 | 已有能力：信封与读面掩码；建议生产强制配置密钥并补轮换流程。 | `apps/admin-api/src/common/utils/secret-crypto.util.ts:35-40`、`secret-crypto.util.ts:95-110`、`secret-crypto.util.ts:129-179`、`apps/admin-api/src/common/secrets/secrets-crypto.service.ts:30-74` |
+| 遥测（匿名 HMAC） | 系统总闸 + 实例 opt-in 双闸；`install_id/user_id` 由 HMAC-SHA256 派生，原始 64-hex 指纹在 DTO 被拒。 | 已有能力：匿名派生与默认关；建议明确遥测留存期与数据出境边界。 | `apps/admin-api/src/modules/agent/runtime/telemetry-optin.service.ts:8-13`、`telemetry-optin.service.ts:43-62`、`apps/admin-api/src/common/secrets/secrets-crypto.service.ts:157-163`、`apps/admin-api/src/modules/agent/dto/agent-telemetry.dto.ts:25-39`、`agent-telemetry.dto.ts:119-124` |
 
 ## 四、公有模型出域管控
 

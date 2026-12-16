@@ -8,7 +8,7 @@
  Executor(task-worker)            admin-api                                           DB / 存储
     │                                  │                                                 │
     │ collectTerminalArtifacts          │                                                 │
-    │  PUT /api/executions/:id/artifacts/:name?sha256=<hex> (artifacts.controller.ts:51)  │
+    │  PUT /api/executions/:id/artifacts/:name?sha256=<hex> (artifacts.controller.ts 产物上传段)  │
     │─────────────────────────────────▶│ Bearer 执行器 token → artifacts.service.saveArtifact(:105)
     │                                  │ 原子写 uploads/artifacts/<execId>/<name>（≤20 个/单个 ≤100MB）
     │ pushCallback → 批线程（1s 取批，批≤100，同 executionId 覆盖去重，恒补 executorAddress）
@@ -26,7 +26,7 @@
     │                                  │ │     executionId 必须等于 token 绑定 id（绑定不匹配 401）│
     │                                  │ └─ 否则逐地址 validateTokenByAddress；共享 token 兜底仅限
     │                                  │    批内单一地址（TASK-001）                        │
-    │                                  │ handleCallback (task.service.ts:1825) 逐 item：    │
+    │                                  │ handleCallback (task.service.ts) 逐 item：    │
     │                                  │  ① 行存在性 → 不存在记 not_found                   │
     │                                  │  ② executorAddress 与行比对 → mismatch 拒绝        │
     │                                  │  ③ 终态条件 UPDATE ... WHERE status IN (pending,running)
@@ -52,11 +52,11 @@ hmacHex = HMAC-SHA256(key, "v1.<executionId>.<expiresAtUnixSec>")
 
 ```text
 cb.logs ──▶ LOG_TRUNCATION_MARKER 命中（执行器截到 ~10KB）?
-              ├─ 是 → backfillFullLogsFromExecutor（task.service.ts:1570 附近）
+              ├─ 是 → backfillFullLogsFromExecutor（task.service.ts）
               │        GET http://<addr>/api/logs/:execId?fromLine&limit=2000 分页回捞，失败回退截断日志
-              └─ 否 → storeLogLines (task.service.ts:1484)
+              └─ 否 → storeLogLines (task.service.ts)
                        ├─ LOG_STORAGE_DRIVER=s3：gzipSync → S3LogStorage.put（objectKey execution-logs/<execId>.log.gz，
-                       │   解压上限 MAX_LOG_BYTES=100MB，s3-log-storage.ts:21/:62/:81）；执行行 logStorage='s3' 存指针
+                       │   解压上限 MAX_LOG_BYTES=100MB，s3-log-storage.ts `MAX_LOG_BYTES` / `objectKey` / `put`）；执行行 logStorage='s3' 存指针
                        │   S3 失败 → 回退 DB 行并收回指针 logStorage='db'（BUG-06）
                        └─ db：execution_log_lines 分区表逐行（lineNumber+level 复合索引，level 由 log-level.util.ts 文本推断）
 读取：GET /api/tasks/executions/:execId/logs（fromLine/limit≤2000/level SQL 下推）；SSE /logs/stream
@@ -65,7 +65,7 @@ cb.logs ──▶ LOG_TRUNCATION_MARKER 命中（执行器截到 ~10KB）?
 ## 重复回调幂等语义
 
 - 终态条件 UPDATE `affected=0` = 已终态（重复回调或与 worker finally 赛跑）：直接返回 `success:true`，**不重复释放槽位**（首个 winner 已释放），计 `duplicate`。
-- 例外闭环：若上次 winner 在 `storeLogLines` 抛错导致日志未落库，重复回调经 `persistCallbackLogsIfMissing` 补写日志再返回（task.service.ts:1764 附近）。
+- 例外闭环：若上次 winner 在 `storeLogLines` 抛错导致日志未落库，重复回调经 `persistCallbackLogsIfMissing` 补写日志再返回（task.service.ts）。
 - winner 计数恰好一次：`autoflow_callback_business_total`（not_found/address_mismatch/accepted/duplicate/error）+ `autoflow_execution_result_total`（仅 winner 记）。
 - 产物清单 `artifacts` 仅在回调携带非空清单时写入——重复/兜底回调不会擦除已有清单。
 
@@ -87,10 +87,10 @@ cb.logs ──▶ LOG_TRUNCATION_MARKER 命中（执行器截到 ~10KB）?
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
-| `EXECUTION_CALLBACK_SECRET` | 空（回退共享 token） | v1 token 的首选 HMAC secret（`configuration.ts:213`） |
+| `EXECUTION_CALLBACK_SECRET` | 空（回退共享 token） | v1 token 的首选 HMAC secret（`apps/admin-api/src/config/configuration.ts` callback secret 段） |
 | `THROTTLE_CALLBACK_LIMIT` / `THROTTLE_CALLBACK_TTL` | 60 / 60000 | 回调限流（per IP，NAT 部署需调高） |
 | `LOG_STORAGE_DRIVER` / `LOG_STORAGE_*` | db | 日志双通道开关与 S3 连接（服务端 RustFS，客户端 npm `minio`） |
-| `ARTIFACT_*`（目录覆写） | `uploads/artifacts` | 产物落盘根（`artifacts.constants.ts:21`） |
+| `ARTIFACT_*`（目录覆写） | `uploads/artifacts` | 产物落盘根（`artifacts.constants.ts` `LOG_ARTIFACT_DIR` 回退段） |
 
 ## 常见改动场景
 

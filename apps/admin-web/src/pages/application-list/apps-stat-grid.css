@@ -1,0 +1,16 @@
+/**
+ * 应用列表页 · 本切片私有版式（Round4 slice C）。
+ *
+ * 边界说明：共享词汇（cx-stat-grid / cx-stat）在 console-lists-v5.css，本文件只挂
+ * 页面修饰类 `cx-stat-grid--apps`，不改动共享词与全局皮肤。颜色/间距消费令牌，零 hex。
+ */
+
+/*
+ * 窄屏三计数卡两列排布时，第三张孤卡停在半宽、右侧留空。
+ * 让孤卡跨满整行，与上一行两张卡的节奏对齐（桌面三列等宽不受影响）。
+ */
+@media (max-width: 819px) {
+  .cx-stat-grid--apps .cx-stat:last-child:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+}

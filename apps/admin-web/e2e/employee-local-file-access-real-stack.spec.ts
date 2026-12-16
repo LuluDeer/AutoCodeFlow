@@ -1,6 +1,7 @@
 /**
  * R364 C3. Real Nest/PG/Redis, production web assets, fake model transport and Electron.
  * CI-SKIP: requires local PostgreSQL with CREATEDB, Docker, a private IPv4, Chromium and Electron dist.
+ * review_by: 2027-01-31 — 复查口径：迁移到现有 PG/Redis/Chromium job 后摘除 CI-SKIP；未复查前不得到期静默保留。
  * Build admin-api and executor-desktop, then run playwright.employee-local-file-access.config.ts.
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';

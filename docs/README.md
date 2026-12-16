@@ -88,6 +88,7 @@
 | [compliance-baseline.md](compliance-baseline.md) | 合规基线：等保映射、日志留存、分类分级、模型出域 |
 | [SECURITY-REDLINE-CHECKLIST.md](SECURITY-REDLINE-CHECKLIST.md) | 安全红线回归清单 |
 | [DEPENDENCY-REVIEW-LOG.md](DEPENDENCY-REVIEW-LOG.md) | 依赖审计豁免的到期复查记录（常设追加） |
+| [LICENSE-EXCEPTIONS.md](LICENSE-EXCEPTIONS.md) | MIT 子包独立性论证与许可例外裁定（DEP-06，含复核日） |
 
 ### 2.5 教程
 
@@ -125,11 +126,23 @@
 | [digital-employee-program.md](plan/digital-employee-program.md) | 数字员工层（Preview）：定位、领域模型、分阶段计划与已交付切片，含客户端员工 C1 和 C2 |
 | [digital-employee-org-model-v1.md](plan/digital-employee-org-model-v1.md) | 数字员工组织模型 v1：双模式界面、分身 / 主脑 / 工作项 / 裁决模型、级别与编排、分期与指标 |
 | [employee-clone-p1-tasks.md](plan/employee-clone-p1-tasks.md) | P1 任务书：分身与隔离、主脑裁决、聊天三类消息、待裁决视图，含 DDL / API / 文件边界与验收 |
+| [employee-p1.5-design-lock.md](plan/employee-p1.5-design-lock.md) | P1.5 设计锁：双模式三界面 IA、聊天三类消息、状态语义、token、驾驶舱最小面与响应式验收 |
+| [employee-business-object-lease-p2-tasks.md](plan/employee-business-object-lease-p2-tasks.md) | P2 任务书：业务对象 / 工作项 / 资源租约与 fencing，含 DDL / API / 状态机 / 文件边界与并发验收 |
+| [employee-grade-org-p3-tasks.md](plan/employee-grade-org-p3-tasks.md) | P3-A 任务书：员工 manager_id/grade、管理链校验与组织树只读视图 |
+| [employee-manager-approval-p3b-tasks.md](plan/employee-manager-approval-p3b-tasks.md) | P3-B 任务书：L2 主管审批直接下属裁决、decided_by=manager、P2-C 并发唯一索引 |
+| [employee-budget-allocation-p3c-tasks.md](plan/employee-budget-allocation-p3c-tasks.md) | P3-C 任务书：budget_allocation 逐层预算分配、预留/结算/释放与层级耗尽 |
+| [employee-quota-layers-p2-tasks.md](plan/employee-quota-layers-p2-tasks.md) | Phase 2 任务书：user / employee / node 三层配额（取最小 + 独立计量 + layer 报错） |
+| [employee-quota-followup-budget-link-v1.md](plan/employee-quota-followup-budget-link-v1.md) | 配额收尾（remainingDailyRuns 三层口径）+ 工作项 budget_reservation_id 接线（迁移 240） |
+| [employee-memory-four-domains-p2-tasks.md](plan/employee-memory-four-domains-p2-tasks.md) | Phase 2 四域记忆任务书：role 岗位共享只读 + task 线程级 TTL，先过滤后召回 |
+| [employee-work-item-readmodel-p15-tasks.md](plan/employee-work-item-readmodel-p15-tasks.md) | P1.5 第一批：工作项读模型三字段（对象/员工/分身主人名称）与前端名称展示 |
+| [employee-orchestration-p4-tasks.md](plan/employee-orchestration-p4-tasks.md) | P4 编排上图任务书：节点类型、fork/join、检查点 ADR 缺口、图 API 与真栈验收 |
+| [employee-orchestration-transport-tasks.md](plan/employee-orchestration-transport-tasks.md) | P4-D 真传输层任务书：agent 节点真会话接线、完成/审批回写与 reconciler 对账、4 个切片与真实进程内验收 |
 | [client-employee-device-binding-v1.md](plan/client-employee-device-binding-v1.md) | 客户端员工 C1 契约：设备身份/注册/心跳/主动下线、桌面状态面与真栈验收（R361） |
 | [client-employee-employee-list-v1.md](plan/client-employee-employee-list-v1.md) | 客户端员工 C2：工位读面、工作台员工深链与跨客户端会话历史 |
 | [client-employee-local-file-access-v1.md](plan/client-employee-local-file-access-v1.md) | 客户端员工 C3：选择本地文本文件、原生确认、临时问答和能力审计 |
 | [digital-employee-phase0-tasks.md](plan/digital-employee-phase0-tasks.md) | 数字员工 Phase 0 任务书：切片 A/B/C/D 划分、文件边界与验收清单 |
 | [contract-closure-v1.md](plan/contract-closure-v1.md) | 契约收口：MCP 审批 scope 透传 + API 文档中文化 |
+| [desktop-package-slimming.md](plan/desktop-package-slimming.md) | 桌面安装包瘦身任务书：首装最小化 + runtime 按需下载，含实测体积、三个实现坑、切片与体积闸 |
 | [plan/rounds/](plan/rounds/README.md) | 历史轮次记录与里程碑复盘 |
 
 ### 2.7 归档区

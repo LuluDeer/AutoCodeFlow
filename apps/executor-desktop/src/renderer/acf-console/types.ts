@@ -79,6 +79,13 @@ export interface AcfBindingRequestInput {
   executorId: string;
 }
 
+/** 员工会话入参：没有 nodeId 字段——它由主进程从 personal-node 绑定注入。 */
+export interface AcfEmployeeSessionStartInput {
+  employeeId: string;
+  prompt: string;
+  title?: string;
+}
+
 /** window.electronAPI.acfConsole 的最小形状（嵌套对象，不与 localAgent 扁平方法冲突）。 */
 export interface AcfConsoleBridge {
   login(input: AcfLoginInput): Promise<AcfEnvelope>;
@@ -96,6 +103,8 @@ export interface AcfConsoleBridge {
   registerForUser(input: AcfRegisterInput): Promise<AcfEnvelope>;
   listMyExecutors(): Promise<AcfEnvelope>;
   requestBinding(input: AcfBindingRequestInput): Promise<AcfEnvelope>;
+  /** 可选的新入口：旧 preload 缺此方法时只让本功能原位报错，不牵连整条桥。 */
+  startEmployeeSession?(input: AcfEmployeeSessionStartInput): Promise<AcfEnvelope>;
   /** 可选探针：后端未实现时返回 ok:false，页面不依赖它。 */
   testConnection?: () => Promise<AcfEnvelope>;
 }

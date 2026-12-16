@@ -915,7 +915,7 @@ export class OutboundEventDispatcher implements OnModuleInit, OnModuleDestroy {
       );
       await this.subService
         .recordDeliveryFailure(subscription, error)
-        .catch(() => undefined);
+        .catch((): undefined => undefined);
       return { ok: false, error };
     }
     try {

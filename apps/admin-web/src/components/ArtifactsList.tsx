@@ -100,7 +100,7 @@ export default function ArtifactsList({ execId, artifacts }: ArtifactsListProps)
             }}
           >
             <Space size={8} wrap>
-              <Typography.Text style={{ fontFamily: 'monospace', fontSize: 12 }}>
+              <Typography.Text style={{ fontFamily: 'monospace', fontSize: 12, wordBreak: 'break-all', minWidth: 0 }}>
                 {a.name}
               </Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>

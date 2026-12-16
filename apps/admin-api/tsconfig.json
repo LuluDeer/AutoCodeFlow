@@ -1,23 +1,13 @@
 {
+  // 主 program（生产构建 / `typecheck`）。公共选项见 `tsconfig.base.json`。
+  //
+  // 棘轮（BUILD-01，圆次 4）：生产代码 `noImplicitAny` 已清零，主 program 显式
+  // 打开；`strictNullChecks` 尚未开（DTO 字段未初始化 + 空值收紧 backlog 待后续轮），
+  // 保持 false。守卫 `scripts/check-strictness.mjs` 钉住这两个键的取值，回退即红。
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "module": "commonjs",
-    "declaration": true,
-    "removeComments": true,
-    "emitDecoratorMetadata": true,
-    "experimentalDecorators": true,
-    "allowSyntheticDefaultImports": true,
-    "target": "ES2021",
-    "sourceMap": true,
-    "outDir": "./dist",
-    "incremental": true,
-    "skipLibCheck": true,
-    "strictNullChecks": false,
-    "noImplicitAny": false,
-    "types": [
-      "node",
-      "jest"
-    ],
-    "esModuleInterop": true
+    "noImplicitAny": true,
+    "strictNullChecks": false
   },
   "exclude": [
     "node_modules",

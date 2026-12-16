@@ -1,0 +1,71 @@
+/**
+ * 审计日志页（/audit）页面级版式。
+ *
+ * 边界：只作用于 `.sys-page` 审计容器内的筛选工具条、表格与详情弹窗；不覆盖全局
+ * 控件皮肤。目标：筛选控件与日期范围对齐、详情 JSON 代码块节奏统一、分页脚注
+ * 与其它列表页同口径。
+ */
+
+/* ── 筛选工具条 ─────────────────────────────────────────────────────────── */
+
+.audit-page .cx-toolbar-row {
+  align-items: center;
+}
+
+/* 日期范围选择器：桌面给足宽度，不被挤成单日期宽度；窄屏随栅格拉伸。 */
+.audit-page .cx-toolbar-row .ant-picker-range {
+  min-width: 220px;
+}
+
+.audit-page .cx-toolbar-row .ant-btn {
+  flex: 0 0 auto;
+}
+
+/* 工具条次级提示文案与控件同基线。 */
+.audit-page .cx-toolbar-note {
+  align-self: center;
+}
+
+@media (max-width: 639px) {
+  .audit-page .cx-toolbar-row .ant-picker-range {
+    min-width: 0;
+    width: 100%;
+  }
+}
+
+/* ── 表格：操作人 / 资源 ID 单元格最小宽度与省略 ────────────────────────── */
+
+.audit-page .ant-table-cell .ant-typography-ellipsis {
+  min-width: 0;
+}
+
+.audit-page .ant-table-cell .ant-space-vertical {
+  min-width: 0;
+}
+
+/* ── 详情弹窗：JSON 代码块与恢复操作节奏 ────────────────────────────────── */
+
+.audit-detail-modal .ant-modal-body {
+  padding: 16px 18px;
+}
+
+.audit-detail-modal pre {
+  margin: 0;
+  padding: 14px 16px !important;
+  border-radius: var(--cx-radius-sm, 6px) !important;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.audit-detail-modal .ant-modal-body > * + * {
+  margin-top: 12px;
+}
+
+/* 窄屏弹窗贴边，不留两侧大留白。 */
+@media (max-width: 639px) {
+  .audit-detail-modal .ant-modal-body {
+    padding: 14px;
+  }
+}

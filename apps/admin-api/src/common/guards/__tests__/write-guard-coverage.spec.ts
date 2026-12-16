@@ -639,6 +639,12 @@ describe("A2 写面守卫穷举扫描（write-guard-coverage）", () => {
         // @WriteGuard public），其后 intake 做 sender→平台 user 绑定校验。
         // 与 ADMIN 的 POST intake 手动入口并存，不替换。
         "ImIdentityController.webhook",
+        // P4-E：`wait_event` 事件的机器面上报（CI 流水线 / 外部系统）。
+        // 不新造令牌体系——复用既有 API Key（`acf_…`，manage 档），认证与 scope
+        // 矩阵都走 `ApiKeyAuth`；@Public 是给全局 JwtAuthGuard 让路，真正的鉴权
+        // 在 `GateMachineReportGuard`（凭据形态 + 有效性 + scope + 主体归一），
+        // 跨租户在 `WaitEventTransportAdapter` 按 `node_run.owner_user_id` 判 403。
+        "OrchestrationNodeGateMachineController.deliver",
         // FEAT-21：任务 webhook 入站触发——per-task secret HMAC（webhook-hmac.util），
         // 与 applications/alerts webhook 同一安全范式。
         "TaskWebhookController.trigger",

@@ -126,6 +126,15 @@ const HUMAN_DECIDED = makeDecision({
   rationale: '主管批准退款',
 });
 
+const MANAGER_DECIDED = makeDecision({
+  ...BRAIN_DECIDED,
+  id: 'manager-decided',
+  question: '主管已裁决的预算冲突',
+  decidedBy: 'manager' as const,
+  chosen: 'B',
+  rationale: '主管按授权审批',
+});
+
 function LocationProbe() {
   const location = useLocation();
   return <div data-testid="location-probe">{`${location.pathname}${location.search}`}</div>;
@@ -155,7 +164,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockList.mockResolvedValue({ items: [WAITING, OVERDUE], total: 2, page: 1, pageSize: 20 });
   mockGet.mockImplementation((id) => Promise.resolve(
-    [WAITING, OVERDUE, HUMAN_ONLY, BRAIN_SUGGESTION, BRAIN_DECIDED, HUMAN_DECIDED].find((item) => item.id === id) ?? WAITING,
+    [WAITING, OVERDUE, HUMAN_ONLY, BRAIN_SUGGESTION, BRAIN_DECIDED, HUMAN_DECIDED, MANAGER_DECIDED].find((item) => item.id === id) ?? WAITING,
   ));
   mockResolve.mockResolvedValue(WAITING);
   mockOverride.mockResolvedValue(HUMAN_ONLY);
@@ -273,6 +282,32 @@ describe('EmployeeDecisionsPage', () => {
     expect(zh['empDetail.decisions.decidedBy.brain']).not.toBe(zh['empDetail.decisions.decidedBy.human']);
     expect(en['empDetail.decisions.decidedBy.brain']).not.toBe(en['empDetail.decisions.decidedBy.human']);
     expect(en['empDetail.decisions.suggestion.waiting']).toBe('Waiting for brain decision');
+  });
+
+  it('decidedBy=manager 显示「主管裁决」/ "Manager decision"，与 brain/human 互不混译', async () => {
+    mockList.mockResolvedValue({ items: [MANAGER_DECIDED], total: 1, page: 1, pageSize: 20 });
+    renderPage();
+    fireEvent.click(await screen.findByTestId('employee-decision-row'));
+    const drawer = await screen.findByTestId('decision-detail-drawer');
+    expect(within(drawer).getByText('主管裁决')).toBeTruthy();
+    expect(within(drawer).getByTestId('decision-detail-readonly').textContent).toContain('主管裁决');
+    expect(within(drawer).queryByText('人工裁决')).toBeNull();
+    expect(within(drawer).queryByText('主脑裁决')).toBeNull();
+
+    expect(zh['empDetail.decisions.decidedBy.manager']).toBe('主管裁决');
+    expect(en['empDetail.decisions.decidedBy.manager']).toBe('Manager decision');
+    expect(zh['empDetail.decisions.decidedBy.manager']).not.toBe(zh['empDetail.decisions.decidedBy.brain']);
+    expect(zh['empDetail.decisions.decidedBy.manager']).not.toBe(zh['empDetail.decisions.decidedBy.human']);
+    expect(en['empDetail.decisions.decidedBy.manager']).not.toBe(en['empDetail.decisions.decidedBy.brain']);
+    expect(en['empDetail.decisions.decidedBy.manager']).not.toBe(en['empDetail.decisions.decidedBy.human']);
+
+    cleanup();
+    setLanguage('en');
+    renderPage();
+    fireEvent.click(await screen.findByTestId('employee-decision-row'));
+    const enDrawer = await screen.findByTestId('decision-detail-drawer');
+    expect(within(enDrawer).getByText('Manager decision')).toBeTruthy();
+    expect(within(enDrawer).getByTestId('decision-detail-readonly').textContent).toContain('Manager decision');
   });
 
   it('query decisionId 深链：列表到齐后自动打开对应决策抽屉', async () => {

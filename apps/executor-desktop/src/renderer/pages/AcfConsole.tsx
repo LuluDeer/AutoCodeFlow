@@ -35,6 +35,7 @@ import type {
 import ApprovalsPanel from '../acf-console/components/ApprovalsPanel';
 import ConsoleHeader from '../acf-console/components/ConsoleHeader';
 import DevicePanel from '../acf-console/components/DevicePanel';
+import EmployeeSessionPanel from '../acf-console/components/EmployeeSessionPanel';
 import PersonalNodeCard from '../acf-console/components/PersonalNodeCard';
 import type { DeviceRegistrationConfig } from '../acf-console/components/ConsoleHeader';
 import LoginPanel, { readRememberedUsername, writeRememberedUsername } from '../acf-console/components/LoginPanel';
@@ -240,6 +241,8 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
     loginBusyRef.current = true;
     setLoginBusy(true);
     setLoginError(null);
+    // 本次登录尝试开始即清掉上一次会话读取失败的残留错误，避免两条错误条叠显。
+    setSessionError(null);
     try {
       await api.login({ username: name, password });
       // 只在登录成功后写白名单键；密码永不进入 localStorage。
@@ -271,6 +274,7 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
       setExecutors([]);
       setProjects([]);
       setConfigValue(null);
+      setNotice('');
     } catch (err) {
       setSessionError(errText(err, 'acfConsole.error.sessionFailed'));
     }
@@ -415,6 +419,8 @@ export default function AcfConsole({ active }: { active: boolean }): React.JSX.E
       {stage === 'ready' ? (
         <div className="acfc-grid">
           <div className="acfc-column acfc-primary-column">
+            {/* 员工会话入口：与审批/SOP 同列置顶；nodeId 由主进程注入，本页无该字段。 */}
+            <EmployeeSessionPanel />
             <ApprovalsPanel admin={isAdmin} items={approvals} loading={sectionLoading.approvals}
               error={sectionErrors.approvals} rowBusy={rowBusy} rowErrors={rowErrors} denyReasons={denyReasons}
               onRefresh={() => { void loadSection('approvals'); }}

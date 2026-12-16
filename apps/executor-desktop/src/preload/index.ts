@@ -1136,6 +1136,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // 自动更新（DSK-03，主进程 → 渲染进程，单向推送；生产环境才启用）
   checkForUpdate: () => ipcRenderer.invoke('updater:check'),
+  // EXEC-03：只读快照——当前安装形态是否支持应用内自更新（未签名 mac / 非
+  // AppImage / 开发态回 ok:false + 哨兵）。设置页据此禁用按钮并给持久降级提示。
+  getUpdateSupport: () => ipcRenderer.invoke('updater:support'),
   // DSK-05：autoDownload=false 下的显式下载入口（用户点「下载」后调用）
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   // F-37（UIUX 审计）：取消在途下载（downloading 态的「取消下载」钮）。
@@ -1702,6 +1705,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
       const value = acfInput(input);
       return invokeAcfConsole(
         () => ipcRenderer.invoke('acfConsole:requestBinding', { executorId: asString(value.executorId, 64) }),
+        (data) => data,
+      );
+    },
+    // 员工会话：刻意不接受 nodeId；全量 nodeId 只在主进程 personal-node 绑定里。
+    startEmployeeSession: (input: { employeeId: string; prompt: string; title?: string }) => {
+      const value = acfInput(input);
+      return invokeAcfConsole(
+        () =>
+          ipcRenderer.invoke('acfConsole:startEmployeeSession', {
+            employeeId: asString(value.employeeId, 120),
+            prompt: asString(value.prompt, 4000),
+            ...(typeof value.title === 'string' ? { title: asString(value.title, 120) } : {}),
+          }),
         (data) => data,
       );
     },

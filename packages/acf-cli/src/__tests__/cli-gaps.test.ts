@@ -1596,6 +1596,31 @@ describe('P0: 非交互 stdin 下的破坏性确认', () => {
     }
   });
 
+  it('task rollback：补上确认门 —— 非交互 + 无 --yes → 码 2，回滚请求不发出', async () => {
+    const restore = forceStdin(false);
+    const err = captureStderr();
+    try {
+      await expect(run(tasksCommand(), 'task rollback t1 --version v9')).rejects.toThrow(
+        /process\.exit\(2\)/,
+      );
+      expect(mockedPost).not.toHaveBeenCalled();
+      expect(err.join('\n')).toContain('--yes');
+    } finally {
+      restore();
+    }
+  });
+
+  it('task rollback：--yes 在非交互下直通，POST 到回滚路径', async () => {
+    const restore = forceStdin(false);
+    mockedPost.mockResolvedValueOnce({ id: 't1', name: 'demo', status: 'active' });
+    try {
+      await run(tasksCommand(), 'task rollback t1 --version v9 -y');
+      expect(mockedPost).toHaveBeenCalledWith('/tasks/t1/versions/v9/rollback');
+    } finally {
+      restore();
+    }
+  });
+
   it('task batch trigger/pause/resume 不受确认门影响（无 --yes 也直通）', async () => {
     const restore = forceStdin(false);
     try {

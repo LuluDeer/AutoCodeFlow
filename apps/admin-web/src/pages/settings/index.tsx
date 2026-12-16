@@ -69,6 +69,7 @@ import { useSearchParams } from 'react-router-dom';
 import '../../i18n';
 import '../../styles/console-lists-v5.css';
 import '../../styles/system-pages-v5.css';
+import './settings-page.css';
 
 const { Text } = Typography;
 
@@ -159,7 +160,7 @@ function TokenSection() {
 
   if (!isAdmin) {
     return (
-      <Card title={<Space><KeyOutlined aria-hidden /> {t('sysSettings.token.cardTitle')}</Space>} style={{ marginBottom: 16 }}>
+      <Card className="sysset-token-card" title={<Space><KeyOutlined aria-hidden /> {t('sysSettings.token.cardTitle')}</Space>} style={{ marginBottom: 16 }}>
         <Alert
           type="info"
           title={t('sysSettings.token.adminOnly')}
@@ -178,7 +179,7 @@ function TokenSection() {
   // UI-16：Token 读请求失败 → 页内错误块（重试=refetch）；此前失败只会停在一个空 Spin
   if (tokenError) {
     return (
-      <Card title={<Space><KeyOutlined aria-hidden /> {t('sysSettings.token.cardTitle')}</Space>} style={{ marginBottom: 16 }}>
+      <Card className="sysset-token-card" title={<Space><KeyOutlined aria-hidden /> {t('sysSettings.token.cardTitle')}</Space>} style={{ marginBottom: 16 }}>
         <StateError
           error={tokenError}
           title={t('sysSettings.token.loadFail')}
@@ -192,7 +193,7 @@ function TokenSection() {
   const hasToken = tokenResult?.hasToken ?? false;
 
   return (
-    <Card title={<Space><KeyOutlined aria-hidden /> {t('sysSettings.token.cardTitle')}</Space>} style={{ marginBottom: 16 }}>
+    <Card className="sysset-token-card" title={<Space><KeyOutlined aria-hidden /> {t('sysSettings.token.cardTitle')}</Space>} style={{ marginBottom: 16 }}>
       <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
         {t('sysSettings.token.desc')}
       </Text>
@@ -201,7 +202,7 @@ function TokenSection() {
         <Space orientation="vertical" style={{ width: '100%' }}>
           {/* UI 打磨：原 Input 定宽 360 + 两按钮在窄屏（≤480）撑破卡片 →
               flex 容器 + Input 弹性伸缩（minWidth 180）+ 换行兜底 */}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="cost-token-row" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <Input
               readOnly
               value={tokenVisible ? (token || '') : '•'.repeat(40)}

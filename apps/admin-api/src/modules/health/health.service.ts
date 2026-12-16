@@ -13,6 +13,7 @@ import {
   ExecutionStatus,
 } from "../task/entities/task-execution.entity";
 import { createClient, RedisClientType } from "redis";
+import { setRuntimeLabeledGauge } from "../metrics/runtime-metrics-entry";
 
 /**
  * getFullHealth 的完整响应结构。
@@ -703,6 +704,22 @@ export class HealthService implements OnModuleDestroy {
       { name: "disk", status: disk.status, message: disk.details },
       { name: "memory", status: memory.status, message: memory.details },
     ];
+
+    // S3-1（OBS-02）：把 8 个组件状态落到带标签 gauge 快照（0=healthy /
+    // 1=degraded / 2=unhealthy），供 /api/metrics 抓取面暴露；与本响应的
+    // components 数组同源同刻。
+    const healthStatusOrdinal = {
+      healthy: 0,
+      degraded: 1,
+      unhealthy: 2,
+    } as const;
+    for (const component of components) {
+      setRuntimeLabeledGauge(
+        "autoflow_health_component_status",
+        { component: component.name },
+        healthStatusOrdinal[component.status],
+      );
+    }
 
     const hasUnhealthy = components.some((c) => c.status === "unhealthy");
     const hasDegraded = components.some((c) => c.status === "degraded");

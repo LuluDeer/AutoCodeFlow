@@ -112,6 +112,7 @@ describe("ExecutorService python_task_multiversion（解释器缓存池 / packag
           provide: DataSource,
           useValue: {
             transaction: async (fn: any) => fn({ getRepository: () => null }),
+            query: jest.fn().mockResolvedValue([]),
           },
         },
         { provide: getRepositoryToken(Executor), useValue: executorRepo },

@@ -23,6 +23,7 @@ import type {
   AcfPublishInput,
   AcfRegisterInput,
   AcfBindingRequestInput,
+  AcfEmployeeSessionStartInput,
   AcfSessionView,
   BridgeMethod,
 } from './types';
@@ -83,19 +84,32 @@ async function invokeOk(name: BridgeMethod, args: unknown[], fallback: string): 
 }
 
 async function invokeData<T>(name: BridgeMethod, args: unknown[], fallback: string): Promise<T> {
-  const fn = requireFn(name);
+  return callData(requireFn(name), args, fallback, (err) => acfErrorMessage(err, fallback));
+}
+
+/**
+ * 共用的「调一次 + 归一信封 + 收敛错误文案」实现。
+ * 抽出来是为了让员工会话能换错误映射口径（403/429 走既有 acf-console 文案），
+ * 但**调用次数恒为一次**：任何失败直接抛，绝不在这里重试、更不去掉 nodeId 重试。
+ */
+async function callData<T>(
+  fn: InvokeFn,
+  args: unknown[],
+  fallback: string,
+  mapError: (err: unknown) => string,
+): Promise<T> {
   let raw: unknown;
   try {
     raw = await fn(...args);
   } catch (err) {
     // DK-04：preload 直接 reject 的内部码同样走 EN-04 收敛。
-    throw new Error(acfErrorMessage(err, fallback));
+    throw new Error(mapError(err));
   }
   try {
     return readEnvelopeData<T>(raw, fallback);
   } catch (err) {
     // DK-04：同 invokeOk——内部码绝不允许穿透到「我的设备」等分区错误条。
-    throw new Error(acfErrorMessage(err, fallback));
+    throw new Error(mapError(err));
   }
 }
 
@@ -117,6 +131,50 @@ export function acfErrorMessage(err: unknown, fallbackKey: string): string {
   const key = message.match(/^acfConsole\.[A-Za-z0-9_.]+/)?.[0];
   if (key) return t(key);
   return message;
+}
+
+/**
+ * 员工会话 403/429 判据（纯函数）：只认明确的 HTTP 状态码或配额/限流语义，
+ * 避免把「该设备已绑定其他账号」这类终态业务错误误判成限流。
+ * 注意：这里只决定**文案**，不改变重试行为——本层没有任何重试分支。
+ */
+export function isEmployeeSessionLimitError(err: unknown): boolean {
+  const message = ipcErrorMessage(err).trim();
+  if (message === '') return false;
+  if (/\bHTTP\s*(?:403|429)\b/i.test(message) || /^\s*(?:403|429)\b/i.test(message)) return true;
+  return /\b(?:quota exceeded|rate limit|too many requests)\b/i.test(message)
+    // 中文语义用 \u 转义书写：EN-04 守卫禁止本文件非注释代码出现中文字面量。
+    // 覆盖 admin-api 真实文案：429「配额已用尽」/ 403「没有员工…有效授权」，
+    // 两者 message 都带员工 UUID，必须收敛成通用业务文案再进错误条。
+    || /(?:\u914d\u989d|\u989d\u5ea6).*(?:\u4e0d\u8db3|\u7528\u5b8c|\u7528\u5c3d|\u8d85\u51fa|\u4e0a\u9650)/.test(message)
+    || /\u5458\u5de5.*(?:\u6709\u6548\u6388\u6743|\u6388\u6743\u672a\u901a\u8fc7|\u6388\u6743\u4e0d\u8db3)/.test(message)
+    || /(?:\u8bf7\u6c42|\u64cd\u4f5c).*\u8fc7\u4e8e\u9891\u7e41/.test(message);
+}
+
+/**
+ * 员工会话错误文案：403/429（含配额/限流）收敛到既有 acf-console 业务文案，
+ * 不把裸 HTTP 码/英文码渲染给用户；其它业务错误（含登录失效）原样交给
+ * acfErrorMessage，保持页面既有的 auth 失效 / 原位错误条路径不变。
+ */
+export function employeeSessionErrorMessage(err: unknown): string {
+  if (isEmployeeSessionLimitError(err)) return t('acfConsole.error.employeeSessionFailed');
+  return acfErrorMessage(err, 'acfConsole.error.employeeSessionFailed');
+}
+
+/**
+ * 员工会话专用桥守卫：薄封装不存在时**只记 warn 并抛可读错误**（lead 裁决 C）。
+ * 不开 fetch、不造扁平 API——renderer 没有 JWT，任何直连都会破坏安全边界；
+ * 缺方法只让本功能原位错误条呈现，绝不把整棵树卸载。
+ */
+function requireEmployeeSessionFn(): InvokeFn {
+  const fn = bridge()?.startEmployeeSession;
+  if (typeof fn !== 'function') {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn('[acf-console] window.electronAPI.acfConsole.startEmployeeSession missing; update executor desktop client');
+    }
+    throw new Error(t('acfConsole.error.bridgeMissing'));
+  }
+  return fn as InvokeFn;
 }
 
 /** 页面启动时判定整条桥是否可用；缺方法时不抛，页面显式报错。 */
@@ -241,6 +299,25 @@ export async function listMyExecutors(): Promise<unknown> {
 export async function requestBinding(input: AcfBindingRequestInput): Promise<unknown> {
   const payload = { executorId: nonempty(input?.executorId, 'acfConsole.error.requiredField') };
   return invokeData<unknown>('requestBinding', [payload], t('acfConsole.device.bindingFailed'));
+}
+
+/**
+ * 以员工身份发起会话（node 层配额接线入口）。
+ * 渲染层只提供 employeeId / prompt / 可选 title；全量 nodeId 由主进程从
+ * ConfigStore.personalNode 读取并在请求体里注入，渲染层无法伪造或绕过。
+ * 403/429 是终态：文案收敛后原样抛给页面，不去掉 nodeId 重试、不自动重试。
+ */
+export async function startEmployeeSession(input: AcfEmployeeSessionStartInput): Promise<unknown> {
+  const payload: Record<string, unknown> = {
+    employeeId: nonempty(input?.employeeId, 'acfConsole.error.requiredField'),
+    prompt: nonempty(input?.prompt, 'acfConsole.error.requiredField'),
+  };
+  if (typeof input?.title === 'string' && input.title.trim()) {
+    payload.title = input.title.trim().slice(0, 120);
+  }
+  const fallback = t('acfConsole.error.employeeSessionFailed');
+  const fn = requireEmployeeSessionFn();
+  return callData<unknown>(fn, [payload], fallback, employeeSessionErrorMessage);
 }
 
 /** 可选探针；后端未提供时返回 ok:false，不打断任何主流程。 */

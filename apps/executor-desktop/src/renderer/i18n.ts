@@ -488,6 +488,8 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     // A-3：deb/rpm 等非 AppImage 安装没有应用内自更新通道（electron-updater
     // 在该形态下根本不发事件），不能再用「已发起检查」搪塞。
     'cfg.gen.updateUnsupportedInstall': '当前安装形态不支持应用内自动更新（deb/rpm 安装请用包管理器升级，例如 sudo apt upgrade）。',
+    // EXEC-03：macOS 未签名包上 Squirrel.Mac 更新链不可靠，降级为手动下载。
+    'cfg.gen.updateUnsignedDarwin': '当前安装包未签名，不支持应用内自动更新，请手动下载新版本。',
     // ── V4-5 门面四件（S5）：Tab 标题 / titlebar / 向导步骤名 / 加载占位。
     //   App.tsx 与 Wizard.tsx 共用本表（zh 值与迁移前硬编码逐字一致，
     //   zh 系统渲染零变化；e2e 依赖的中文锚点不受影响）。──
@@ -1461,6 +1463,8 @@ export const CFG_TEXTS: Record<RendererLocale, CfgTextTable> = {
     // A-3: deb/rpm (non-AppImage) installs have no in-app update channel —
     // electron-updater emits nothing there, so "check initiated" would be a lie.
     'cfg.gen.updateUnsupportedInstall': 'This installation does not support in-app updates (deb/rpm installs must be upgraded with the package manager, e.g. sudo apt upgrade).',
+    // EXEC-03: unsigned macOS builds cannot rely on the Squirrel.Mac update chain.
+    'cfg.gen.updateUnsignedDarwin': 'This build is not signed, so in-app updates are unavailable. Please download the new version manually.',
     // ── V4-5 facade texts (S5): tab labels / titlebar / wizard steps / loading.
     //   Shared by App.tsx and Wizard.tsx (zh values are byte-identical to the
     //   previously hardcoded strings; zh-locale rendering is unchanged). ──

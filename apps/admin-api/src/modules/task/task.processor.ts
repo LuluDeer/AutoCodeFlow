@@ -69,8 +69,7 @@ export class TaskProcessor extends WorkerHost {
     @InjectRepository(Task) private taskRepo: Repository<Task>,
     @InjectRepository(ExecutionLogLine)
     private logLineRepo: Repository<ExecutionLogLine>,
-    // 跨 task↔executor 模块环的 provider 注入：模块级 forwardRef 配套。
-    @Inject(forwardRef(() => ExecutorService))
+    // ARCH-02：模块环解开后 task→executor 单向依赖，provider 注入无需 forwardRef。
     private executorService: ExecutorService,
     private aiAnalysisService: AiAnalysisService,
     private configService: ConfigService,
@@ -329,7 +328,7 @@ export class TaskProcessor extends WorkerHost {
       if (pinnedVersionId) {
         const pinned = await this.taskService
           .getVersion(task.id, pinnedVersionId)
-          .catch(() => null);
+          .catch((): null => null);
         if (!pinned) {
           // LANG-ERR-01：抛稳定码而非写死文案。注意下方 catch 的失败分类链读的是
           // `err.message`（渲染后的 zh 兜底），本码的 zh 不含任何分类关键词
@@ -677,7 +676,7 @@ export class TaskProcessor extends WorkerHost {
           `R-13: failed to connect/start transaction for execution ${exec.id}; connection released`,
           setupErr,
         );
-        await queryRunner.release().catch(() => undefined);
+        await queryRunner.release().catch((): undefined => undefined);
       }
 
       if (txReady) {
@@ -798,7 +797,7 @@ export class TaskProcessor extends WorkerHost {
               await repairRunner.startTransaction();
               repairReady = true;
             } catch (setupErr) {
-              await repairRunner.release().catch(() => undefined);
+              await repairRunner.release().catch((): undefined => undefined);
               throw setupErr;
             }
 

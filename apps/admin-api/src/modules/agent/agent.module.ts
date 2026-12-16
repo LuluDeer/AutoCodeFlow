@@ -90,13 +90,17 @@ import { setPrivateMemoryContextPorts } from "../memory/private-memory-context";
 import { MemoryService } from "../memory/memory.service";
 import { UsersService } from "../users/users.service";
 import { AiModule } from "../ai/ai.module";
+import { SecretsCryptoModule } from "../../common/secrets/secrets-crypto.module";
 import { TaskModule } from "../task/task.module";
 import { TaskTemplateModule } from "../task-template/task-template.module";
 import { ExecutorModule } from "../executor/executor.module";
 import { ApplicationModule } from "../application/application.module";
 import { SchedulerModule } from "../scheduler/scheduler.module";
 import { NotificationModule } from "../notification/notification.module";
-import { SopModule } from "../sop/sop.module";
+import {
+  SOP_CLARIFY_PORT,
+  type SopClarifyPort,
+} from "./tools/sop-clarify.port";
 import { AgentTriggerService } from "./trigger/agent-trigger.service";
 import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
 
@@ -134,6 +138,9 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     ]),
     BullModule.registerQueue({ name: AGENT_QUEUE_NAME }),
     AiModule,
+    // ARCH-02：secrets 加密服务由 SecretsCryptoModule 显式提供（不再经
+    // TaskModule export 间接取单例）。
+    SecretsCryptoModule,
     forwardRef(() => TaskModule),
     // P6 补齐：create_task_from_template 的执行体（TaskTemplateService）
     TaskTemplateModule,
@@ -143,8 +150,8 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     // 审批请求与升级通知。
     forwardRef(() => SchedulerModule),
     NotificationModule,
-    // P5/P6: SOP 工具体（ToolBinder 绑定 sop_* 到 SopService）。
-    forwardRef(() => SopModule),
+    // ARCH-03：AgentModule 不 import SopModule（保持单向依赖纪律）；SOP 端口经
+    // 下方 ModuleRef 惰性解析适配器提供，工具层只见 SOP_CLARIFY_PORT。
     // R300-A：只取 AuditService（无环，见顶部 import 注释）；审计写入失败不影响撤销结果。
     AuditModule,
   ],
@@ -189,6 +196,27 @@ import { AgentEventAggregator } from "./trigger/agent-event-aggregator.service";
     ToolExecutorService,
     AgentApiClient,
     ToolBinderService,
+    // ARCH-03：SOP 端口适配器。AgentModule 不 import SopModule，经 ModuleRef
+    // 惰性解析根容器里 SopModule 导出的 SOP_CLARIFY_PORT 实现；工具层只见端口。
+    {
+      provide: SOP_CLARIFY_PORT,
+      inject: [ModuleRef],
+      useFactory: (moduleRef: ModuleRef): SopClarifyPort => {
+        const resolve = () =>
+          moduleRef.get<SopClarifyPort>(SOP_CLARIFY_PORT, { strict: false });
+        return {
+          list: (options) => resolve().list(options),
+          getSop: (id) => resolve().getSop(id),
+          getBySlug: (slug) => resolve().getBySlug(slug),
+          draft: (input) => resolve().draft(input),
+          publish: (input) => resolve().publish(input),
+          assign: (input) => resolve().assign(input),
+          replyClarification: (input) => resolve().replyClarification(input),
+          getClarificationScopeInfo: (clarificationId) =>
+            resolve().getClarificationScopeInfo(clarificationId),
+        };
+      },
+    },
     // P4：事件聚合器 + 触发器（定时 + 事件）+ 会话通知（§7.2）
     AgentEventAggregator,
     AgentTriggerService,

@@ -118,7 +118,8 @@ export default function LoginPanel({
       <button
         type="submit"
         className="acfc-btn acfc-btn-primary"
-        disabled={submitting || !username.trim() || !password}
+        // 会话读取（bootstrap/重试）进行中不允许并发提交登录，避免与在途 getSession 竞争。
+        disabled={submitting || sessionLoading || !username.trim() || !password}
       >
         {submitting ? t('acfConsole.action.loggingIn') : t('acfConsole.action.login')}
       </button>

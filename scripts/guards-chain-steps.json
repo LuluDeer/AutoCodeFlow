@@ -36,7 +36,12 @@
     "npm run check:atlas-counts",
     "npm run check:infra-doc-counts",
     "npm run check:desktop-selftests-wired",
+    "npm run check:desktop-installer-size:selftest",
     "npm run check:admin-web-e2e-wired",
+    "npm run check:api-e2e-collected",
+    "npm run check:e2e-skip-headers",
+    "npm run check:supply-chain",
+    "npm run check:strictness",
     "npm run check:desktop-i18n-keys",
     "npm run check:timestamp-caliber",
     "npm run check:pg-session-timezone-wiring",
@@ -151,6 +156,12 @@
     "npm run test:agent",
     "npm run test:sop",
     "npm run test:dev-supervisor",
-    "npm run check:ci-chain-parity"
+    "npm run check:event-catalog-parity",
+    "npm run check:i18n-zh-translation",
+    "npm run check:mcp-path-safety",
+    "npm run check:ci-chain-parity",
+    "npm run check:module-cycles",
+    "npm run check:overrides",
+    "npm run check:fact-source-freshness"
   ]
 }

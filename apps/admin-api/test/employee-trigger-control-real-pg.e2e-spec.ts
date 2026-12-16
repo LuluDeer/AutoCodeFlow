@@ -55,6 +55,7 @@ import { AddAgentEvents1790000000089 } from "../src/migrations/1790000000089-Add
 import { AddBacklogReenqueueCount1790000000099 } from "../src/migrations/1790000000099-AddBacklogReenqueueCount";
 import { AddAgentSessionReviewDedup1790000000206 } from "../src/migrations/1790000000206-AddAgentSessionReviewDedup";
 import { AddEmployeeTables1790000000209 } from "../src/migrations/1790000000209-AddEmployeeTables";
+import { AddEmployeeManagerGrade1790000000235 } from "../src/migrations/1790000000235-AddEmployeeManagerGrade";
 import { AddEmployeeTriggers1790000000210 } from "../src/migrations/1790000000210-AddEmployeeTriggers";
 import { AddDigitalEmployeePhase1Tables1790000000211 } from "../src/migrations/1790000000211-AddDigitalEmployeePhase1Tables";
 import { CreateAuditAction1790000000212 } from "../src/migrations/1790000000212-CreateAuditAction";
@@ -227,6 +228,7 @@ beforeAll(async () => {
     new AddBacklogReenqueueCount1790000000099(),
     new AddAgentSessionReviewDedup1790000000206(),
     new AddEmployeeTables1790000000209(),
+    new AddEmployeeManagerGrade1790000000235(),
     new AddEmployeeTriggers1790000000210(),
     new AddDigitalEmployeePhase1Tables1790000000211(),
     new CreateAuditAction1790000000212(),

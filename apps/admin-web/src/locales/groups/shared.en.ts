@@ -220,6 +220,7 @@ export default {
   'taskList.status.failed': 'Failed',
   'taskList.status.inactive': 'Inactive',
   'taskList.status.paused': 'Paused',
+  'taskList.trigger.api': 'API',
   'taskList.trigger.cron': 'Cron',
   'taskList.trigger.dependency': 'Dependency',
   'taskList.trigger.fixed_rate': 'Fixed rate',

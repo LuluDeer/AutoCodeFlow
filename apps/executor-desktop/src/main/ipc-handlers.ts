@@ -47,7 +47,7 @@ import {
   checkForUpdatesUserInitiated,
   cancelDownload,
   downloadUpdate,
-  isSelfUpdateSupported,
+  readDarwinSignature,
   quitAndInstall,
   resolveUpdaterCheckSupport,
 } from './updater';
@@ -1275,21 +1275,36 @@ export function registerIpcHandlers(): void {
   // ── 自动更新（DSK-03）─────────────────────────────────
   // renderer 主动触发一次检查（设置页「检查更新」按钮）。未打包模式 updater
   // 未初始化：旧实现走静默 no-op 却回 ok:true；现在先过 resolveUpdaterCheckSupport
-  // 如实回 ok:false + UPDATER_UNSUPPORTED_INSTALL + development:true，渲染层据此
-  // 提示「开发模式不支持自更新检查」。Linux 非 AppImage 哨兵继续保留。
+  // 如实回 ok:false + 稳定哨兵 + development:true，渲染层据此提示「开发模式不支持
+  // 自更新检查」。Linux 非 AppImage / macOS 未签名哨兵继续按安装形态分流。
   ipcMain.handle('updater:check', async () => {
     // 未打包模式：updater 未初始化，旧实现仍 await 静默 no-op 再回 ok:true，
     // 用户看到"已发起检查"却永远等不到结果。先过纯函数闸门，如实回稳定哨兵。
-    // development 标记只用于渲染层中文分支，error 仍是 UPDATER_UNSUPPORTED_INSTALL。
+    // development 标记只用于渲染层中文分支，error 仍是稳定哨兵字面量。
+    const signature = readDarwinSignature();
     const support = resolveUpdaterCheckSupport(
       app.isPackaged,
-      isSelfUpdateSupported(process.platform, process.env.APPIMAGE),
+      process.platform,
+      process.env.APPIMAGE,
+      signature,
     );
     if (!support.ok) return support;
     // NETOPT-C P3: 用户主动检查——错误显性化（后台定时检查保持静默）
     // TR-05：把结构化终态原样回传（无更新/有更新/失败），渲染层不再停在
     // 「已发起检查」；不支持形态已在上面的统一闸门提前返回。
     return checkForUpdatesUserInitiated();
+  });
+
+  // 只读：当前安装形态是否支持应用内自更新（设置页据此禁用「检查更新」按钮并
+  // 展示持久降级提示，同 notifier:get-last-failure 的只读快照先例）。
+  ipcMain.handle('updater:support', async () => {
+    const signature = readDarwinSignature();
+    return resolveUpdaterCheckSupport(
+      app.isPackaged,
+      process.platform,
+      process.env.APPIMAGE,
+      signature,
+    );
   });
 
   // 用户确认升级第一步：下载新版本。autoDownload=false 时 electron-updater

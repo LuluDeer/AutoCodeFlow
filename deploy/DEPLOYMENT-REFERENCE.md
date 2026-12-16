@@ -88,8 +88,9 @@ $DC up -d --build
 $DC exec -T admin-api npm run migration:run:prod
 ```
 
-`docker-compose.local.yml` 负责：admin-web 绑 8088、挂自愈上游的 nginx 配置、
-挂执行器 artifact 目录。`docker-compose.no-executor.yml` 把两个执行器服务收进
+`docker-compose.local.yml` 负责：admin-web 绑 8088、挂执行器 artifact 目录；
+nginx 上游配置在镜像内唯一源 `apps/admin-web/nginx.conf`（随镜像构建进容器，
+local 层不再挂载 nginx 配置覆盖）。`docker-compose.no-executor.yml` 把两个执行器服务收进
 profile，默认不启动。
 
 ### 4.3 生成执行器安装产物
@@ -202,9 +203,9 @@ admin-web → 404，恢复后 40s 内自动回到 200。
 
 **2. 重建 admin-api 后 `/api` 全部 502**
 admin-web 内置 nginx 若用静态 `proxy_pass http://admin-api:3105`，只在启动期
-解析一次。`docker-compose.local.yml` 已挂载变量形态的配置
+解析一次。镜像内唯一源 `apps/admin-web/nginx.conf` 用变量形态配置
 （`resolver 127.0.0.11 valid=10s` + `set $admin_api_upstream`），每请求解析、
-10s 收敛。兜底仍是 `docker restart acf-admin-web-1`。
+10s 收敛；local 层不再挂载 nginx 配置覆盖。兜底仍是 `docker restart acf-admin-web-1`。
 
 **3. 局域网执行器绕公网下包**
 `packageUrl` 由 admin-api 用全局单一 `API_BASE_URL` 拼出。若填公网域名，局域网
