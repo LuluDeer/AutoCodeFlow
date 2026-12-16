@@ -176,9 +176,12 @@ jobs:
       # 两件事不会被同一行报错掩盖。本步不带 --no-enforce ⇒ 越界即 exit 1。
       #
       # 阈值在 scripts/check-desktop-installer-size.mjs 的 THRESHOLDS_MIB：macOS dmg
-      # 120 MiB（2026-12-15 上一轮出包实测 117.8 MiB + 2.2 MiB 余量）。临时放宽只在
-      # 本步用 DESKTOP_INSTALLER_MAX_MIB=<n> 或 --max-mb <n>，别改常量——改常量等于
+      # 240 MiB（发布产物实测：desktop-v1.12.3 x64 236.2 MiB；v1.12.4 231.3 MiB +
+      # 3.8 MiB 余量；旧 120 基线来自未随包 playwright/uv 的本地 dmg，已于
+      # 2026-12-16 按真实发布资产校准）。临时放宽只在本步用
+      # DESKTOP_INSTALLER_MAX_MIB=<n> 或 --max-mb <n>，别改常量——改常量等于
       # 改发布承诺，要同步 apps/executor-desktop/README.md 的「安装包体积闸」节。
+      # playwright 按需下载（slimming §3 路径 B / T3b）落地后须同步收紧到 ~131 MiB。
       #
       # Windows .exe / Linux AppImage / deb 的阈值仍为 null（只记录不判红）：NSIS 走
       # LZMA 固实压缩、Linux 走 squashfs，压缩比与 macOS 完全不同，本仓还没拿到几轮

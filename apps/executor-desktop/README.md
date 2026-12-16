@@ -46,7 +46,7 @@ DESKTOP_INSTALLER_MAX_MIB=200 node ../../scripts/check-desktop-installer-size.mj
 
 | 产物 | 上限 | 依据 |
 |---|---|---|
-| macOS `.dmg` | **120 MiB** | 2026-12-15 上一轮出包实测 117.8 MiB（旧基线 123.1 MiB，locale 裁剪 + `.map` 不出包后）+ 2.2 MiB 余量 |
+| macOS `.dmg` | **240 MiB** | 发布产物实测：desktop-v1.12.3 x64 236.2 / arm64 232.2 MiB；v1.12.4 实测 231.3 / 227.2 MiB（locale 裁剪 + `.map` 不出包后）+ 3.8 MiB 余量。旧 120 MiB 基线（117.8）是本机未带随包 playwright/uv 的本地 dmg，不是发布产物；playwright 按需下载（slimming §3 路径 B / T3b）落地后须收紧到 ~131 MiB |
 | `.exe` / `.AppImage` / `.deb` / `.zip` | 未设（只记录） | NSIS(LZMA) / squashfs 的压缩比与 macOS 不同，还没拿到几轮真实 CI 字节数；拍一个假阈值只会让闸「永远红」或「永远绿」 |
 
 - 单位是 **MiB（1024²）**，判定用整数字节，输出同时给 B 与 MiB。

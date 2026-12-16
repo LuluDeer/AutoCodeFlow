@@ -16,10 +16,17 @@
  * （123.1 个「MB」= 129,092,909 B），本脚本因此统一按 MiB（1024²）判，输出里显式
  * 标 MiB，不制造第二套口径。
  *
- * macOS dmg 的默认闸**按实测基线取值**，不是拍脑袋：2026-12-15 上一轮出包实测
- * 117.8 MiB（T1 的 locale 裁剪 + `.map` 不出包把 123.1 MiB 压下来），取 120 MiB
- * = 实测 + 2.2 MiB 余量。数值与来源写在 THRESHOLDS_MIB / THRESHOLD_SOURCE 上，
- * 改它等于改发布承诺（同步 apps/executor-desktop/README.md 的「安装包体积闸」节）。
+ * macOS dmg 的默认闸**按发布产物实测基线取值**，不是拍脑袋：desktop-v1.12.3
+ * （2026-12-07）发布资产 x64 dmg 236.2 MiB / arm64 232.2 MiB；desktop-v1.12.4
+ * （2026-12-16）实测 231.3 / 227.2 MiB（T1 的 locale 裁剪 + `.map` 不出包），
+ * 取 240 MiB = 236.2 + 3.8 MiB 余量。
+ * 注：2026-12-15 曾把基线误定为 117.8 MiB——那是本机未带随包 playwright/uv 的
+ * 本地 dmg，不是发布产物；发布态 `ACF_BUNDLE_PLAYWRIGHT=1` 必然含约 171.5 MiB
+ * 的 chromium_headless_shell，120 MiB 闸对任何发布包恒红。现已按真实发布资产
+ * 校准；等 playwright 按需下载（desktop-package-slimming.md §3 路径 B / T3b）
+ * 落地后，必须把阈值同步收紧到 ~131 MiB 口径，不能停在 240 MiB。
+ * 数值与来源写在 THRESHOLDS_MIB / THRESHOLD_SOURCE 上，改它等于改发布承诺
+ * （同步 apps/executor-desktop/README.md 的「安装包体积闸」节）。
  *
  * 其它平台**故意不给阈值**：Windows .exe（NSIS/LZMA）、Linux .AppImage（squashfs）
  * 本机未实测，下限未知；先只记录、拿到几轮 CI 真实字节数再校准，避免拍一个假阈值
@@ -68,17 +75,19 @@ export const ARTIFACT_EXTENSIONS = [".dmg", ".exe", ".appimage", ".deb", ".zip"]
  * 改这里等于改发布承诺，必须同步 apps/executor-desktop/README.md 的「安装包体积闸」。
  */
 export const THRESHOLDS_MIB = {
-  // 实测 117.8 MiB（2026-12-15 上一轮出包，macOS dmg）+ 2.2 MiB 余量。
-  // 旧口径 140 是对「未瘦身、约 131 MiB」的推算留 7%；T4 接线硬闸时按实测收紧。
-  ".dmg": 120,
+  // 发布产物实测：desktop-v1.12.3 x64 dmg 236.2 MiB / arm64 232.2 MiB；
+  // desktop-v1.12.4 231.3 / 227.2 MiB。取 240 MiB = 236.2 + 3.8 MiB 余量。
+  // （旧 120 基线 117.8 是本机未带随包 playwright/uv 的本地 dmg，误标为发布实测。）
+  ".dmg": 240,
   ".exe": null,
   ".appimage": null,
   ".deb": null,
   ".zip": null,
 };
 
-/** 默认闸值的来源（越界输出里会原样打印，便于回答「这个 120 哪来的」）。 */
-export const THRESHOLD_SOURCE = "2026-12-15 上一轮出包实测 dmg 117.8 MiB（旧基线 123.1 MiB）+ 2.2 MiB 余量";
+/** 默认闸值的来源（越界输出里会原样打印，便于回答「这个 240 哪来的」）。 */
+export const THRESHOLD_SOURCE =
+  "desktop-v1.12.3 发布实测 x64 dmg 236.2 MiB（v1.12.4 实测 231.3 MiB）+ 3.8 MiB 余量";
 
 /** 覆盖阈值的环境变量名（与 --max-mb 等价，值同为 MiB）。 */
 export const THRESHOLD_ENV = "DESKTOP_INSTALLER_MAX_MIB";
@@ -266,11 +275,11 @@ export function selftest() {
     {
       const dir = make({ "AutoCodeFlow-Executor-1.0.0-arm64.dmg": 8 * MIB });
       cases.push({
-        name: "① 8 MiB dmg / 默认 120 MiB 闸 → 绿（控制组）",
+        name: "① 8 MiB dmg / 默认 240 MiB 闸 → 绿（控制组）",
         fn: () =>
           expectExit(run(["--dir", dir]), {
             code: 0,
-            contains: ["8388608 B", "8.0 MiB", "阈值 120 MiB", "✔"],
+            contains: ["8388608 B", "8.0 MiB", "阈值 240 MiB", "✔"],
             absent: ["超阈值"],
             withinMs: 1000,
             label: "under-threshold",
@@ -435,40 +444,40 @@ export function selftest() {
       });
     }
 
-    // ⑪ 默认闸就是常量里的 120 MiB：121 MiB 必红。这条钉住「默认值真的生效」，
+    // ⑪ 默认闸就是常量里的 240 MiB：241 MiB 必红。这条钉住「默认值真的生效」，
     // 否则改常量、或 evaluate 里把 baseThreshold 写成 null，都没人发现。
     {
-      const dir = make({ "AutoCodeFlow-Executor-1.0.0-arm64.dmg": 121 * MIB });
+      const dir = make({ "AutoCodeFlow-Executor-1.0.0-arm64.dmg": 241 * MIB });
       cases.push({
-        name: "⑪ 121 MiB dmg / 无参数 → exit 1，报出当前值/阈值/超出量",
+        name: "⑪ 241 MiB dmg / 无参数 → exit 1，报出当前值/阈值/超出量",
         fn: () =>
           expectExit(run(["--dir", dir]), {
             code: 1,
             contains: [
-              "126877696 B",
-              "阈值 120 MiB",
+              "252706816 B",
+              "阈值 240 MiB",
               "超出 1048576 B（1.0 MiB）",
               "阈值来源：内置默认",
               THRESHOLD_SOURCE,
             ],
             withinMs: 1000,
-            label: "default-120-enforced",
+            label: "default-240-enforced",
           }),
       });
     }
 
-    // ⑫ 119 MiB < 120：默认闸下的正例。⑪⑫ 夹住常量，改阈值两条必有一条红。
+    // ⑫ 239 MiB < 240：默认闸下的正例。⑪⑫ 夹住常量，改阈值两条必有一条红。
     {
-      const dir = make({ "AutoCodeFlow-Executor-1.0.0-arm64.dmg": 119 * MIB });
+      const dir = make({ "AutoCodeFlow-Executor-1.0.0-arm64.dmg": 239 * MIB });
       cases.push({
-        name: "⑫ 119 MiB dmg / 无参数 → 绿（夹住 120 这个常量）",
+        name: "⑫ 239 MiB dmg / 无参数 → 绿（夹住 240 这个常量）",
         fn: () =>
           expectExit(run(["--dir", dir]), {
             code: 0,
-            contains: ["124780544 B", "阈值 120 MiB", "✔"],
+            contains: ["250609664 B", "阈值 240 MiB", "✔"],
             absent: ["超阈值"],
             withinMs: 1000,
-            label: "default-120-headroom",
+            label: "default-240-headroom",
           }),
       });
     }
