@@ -114,7 +114,18 @@ if [ "${ACF_BUNDLE_UV:-0}" = "1" ]; then
       fi
       if [ "${EXTRACTED}" = "1" ]; then
         # 官方包内层目录名随版本变化，直接找可执行文件，不写死路径。
-        UV_FOUND="$(find "${TMP_UV}" -type f \( -name 'uv' -o -name 'uv.exe' \) 2>/dev/null | head -n 1)"
+        # 但不依赖外部 `find`：GitHub windows-latest 上 bash 的 PATH 若先命中
+        # C:\Windows\System32\find.exe（不是 GNU find），`-type f` 等参数非法且
+        # stderr 被 2>/dev/null 吞掉 → UV_FOUND 恒空 → 误报 "archive contained
+        # no uv binary" → ACF_UV_REQUIRED 发布闸红（desktop-v1.12.4 Windows 实爆）。
+        # 改为「根目录显式路径 + bash 通配一层/两层」，纯 shell 语法在三平台与
+        # bash 3.2/5.x 下行为一致。
+        UV_FOUND=""
+        for cand in "${TMP_UV}/${UV_BIN_NAME}" \
+                    "${TMP_UV}"/*/"${UV_BIN_NAME}" \
+                    "${TMP_UV}"/*/*/"${UV_BIN_NAME}"; do
+          if [ -f "${cand}" ]; then UV_FOUND="${cand}"; break; fi
+        done
         if [ -n "${UV_FOUND}" ]; then
           cp -f "${UV_FOUND}" "${UV_DEST}/${UV_BIN_NAME}"
           chmod +x "${UV_DEST}/${UV_BIN_NAME}" 2>/dev/null || true
