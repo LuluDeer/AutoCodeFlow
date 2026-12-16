@@ -123,7 +123,7 @@ async with AsyncHttpClient(base_url=...) as ahttp:
 ## 版本与发布
 
 - 版本策略：与 `@autocodeflow/sdk`（npm）、`autocodeflow-mcp-server`（npm）、
-  `@autocodeflow/cli`（npm）四包走 **lockstep** 单版本线，当前 `2.5.0`。<!-- x-release-please-version -->
+  `@autocodeflow/cli`（npm）四包走 **lockstep** 单版本线，当前 `2.6.0`。<!-- x-release-please-version -->
 - 发布管道：[.github/workflows/release.yml](../../.github/workflows/release.yml)。
   push tag `vX.Y.Z` 触发：版本一致性守卫（tag 必须等于本包
   `pyproject.toml` version 与 `autoflow_sdk.__version__`，不一致直接
@@ -143,4 +143,4 @@ async with AsyncHttpClient(base_url=...) as ahttp:
 - 发布流程与矩阵说明见
   [docs/sdk-guide.md「SDK 矩阵」](../../docs/sdk-guide.md)。
 
-> 版本随 autocodeflow lockstep 组同步发布(当前 2.5.0,与 mcp-server/acf-cli 同版)。<!-- x-release-please-version -->
+> 版本随 autocodeflow lockstep 组同步发布(当前 2.6.0,与 mcp-server/acf-cli 同版)。<!-- x-release-please-version -->
