@@ -74,6 +74,30 @@ describe("R283-C · AgentJobLeaseService.hasLiveJob", () => {
     await expect(makeLease(queue).hasLiveJob("s-1")).resolves.toBe(false);
   });
 
+  it("★ P2：getJobs 返回 1000 条其它会话 job ⇒ true（扫描已到上限，fail-safe）", async () => {
+    const others = Array.from({ length: 1000 }, (_, i) => ({
+      id: `other-${i}`,
+      data: { sessionId: "other-session" },
+    }));
+    const queue = {
+      getJob: jest.fn(async () => null),
+      getJobs: jest.fn(async () => others),
+    };
+    await expect(makeLease(queue).hasLiveJob("s-1")).resolves.toBe(true);
+  });
+
+  it("P2 边界：999 条其它会话 job ⇒ 仍按精确匹配返回 false（防止写成 `>`）", async () => {
+    const others = Array.from({ length: 999 }, (_, i) => ({
+      id: `other-${i}`,
+      data: { sessionId: "other-session" },
+    }));
+    const queue = {
+      getJob: jest.fn(async () => null),
+      getJobs: jest.fn(async () => others),
+    };
+    await expect(makeLease(queue).hasLiveJob("s-1")).resolves.toBe(false);
+  });
+
   it("初始 job 已 completed，但扫描命中后来的 resume job ⇒ true（旧终态不遮新 job）", async () => {
     const queue = {
       getJob: jest.fn(async () => jobWithState("completed")),

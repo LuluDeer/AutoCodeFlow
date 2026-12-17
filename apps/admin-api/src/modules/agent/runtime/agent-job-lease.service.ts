@@ -26,8 +26,8 @@
  * ② **resume / auto-resume job**：`manualResumeJobOptions` 刻意**不指定 jobId**
  *    （旧 retained job 不能挡新工作），job 的 id 是 BullMQ 生成的；
  *    只能扫 `data.sessionId`。agent 队列并发固定 2，在途 job 量级很小，
- *    扫 `active|waiting|delayed` 前 1000 条足够（与 `sweepStaleRunning` 的
- *    `take: 1000` 同口径）。
+ *    扫 `active|waiting|delayed` 前 1000 条（与 `sweepStaleRunning` 的
+ *    `take: 1000` 同口径）；**扫到上限即视为截断并按 fail-safe 处理**。
  *
  * ## fail-safe 方向：读不到 ⇒ 当成「有 live job」
  *
@@ -91,6 +91,11 @@ export class AgentJobLeaseService {
         LIVE_JOB_SCAN_LIMIT,
         false,
       );
+      // ⚠️ `getJobs(0, LIMIT, asc=false)` 只给每类最新的有限窗口；达到上限
+      // 说明扫描被截断，目标会话的 resume job 可能更老、落在窗口之外。
+      // 按文件头 fail-safe 方向：**读不全 ⇒ 当成有 live job**，
+      // 误判「有」只晚一拍，误判「没有」会双跑/误杀在跑会话。
+      if (jobs.length >= LIVE_JOB_SCAN_LIMIT) return true;
       return jobs.some((job) => job?.data?.sessionId === sessionId);
     } catch (err: unknown) {
       this.logger.warn(

@@ -1235,10 +1235,18 @@ export class AgentApprovalsService {
    * `pending` 尚未被批准；`granted` 已批准但尚未被 consume——两者都意味着会话
    * 的等待尚未结束（R296 竞态会让 granted 单挂在 waiting_input 上），不能收敛。
    * `consumed` / `denied` / `expired` 都已终局，不拦。
+   *
+   * 只看 `scope:"once"`：会话级授权行（`scope:"session"`）是批准时系统派生的
+   * 内部免审实现，不代表有人正在处置；把它算进来会让 once 单已终局的
+   * waiting_input 会话被永久跳过。
    */
   async hasPendingOrGrantedForSession(sessionId: string): Promise<boolean> {
     const open = await this.approvals.find({
-      where: { sessionId, status: In(["pending", "granted"]) },
+      where: {
+        sessionId,
+        scope: "once",
+        status: In(["pending", "granted"]),
+      },
       take: 1,
     });
     return open.length > 0;

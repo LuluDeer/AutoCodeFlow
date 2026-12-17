@@ -395,7 +395,7 @@ export class ToolExecutorService implements AgentToolExecutor {
         toolName,
         tier: "read",
         status: "error",
-        errorMessage: parsed.message,
+        errorMessage: sanitize.sanitizeString(parsed.message ?? ""),
       });
       return { content: parsed.message, truncated: false };
     }
@@ -905,6 +905,7 @@ export class ToolExecutorService implements AgentToolExecutor {
         durationMs,
         maxChars: TOOL_RESULT_MAX_CHARS,
         sanitizeResult: (d) => this.sanitizeResult(d),
+        sanitizeString: (s) => sanitize.sanitizeString(s),
         sha256: (v) => this.sha256(v),
       });
 
