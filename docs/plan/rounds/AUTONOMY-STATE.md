@@ -1,4 +1,4 @@
-# AUTONOMY-STATE — 状态卡（2026-12-17 常驻编排第 3 轮 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-17 常驻编排第 4 轮 · ≤50 行）
 
 **基线**：`bda8c9ce`～`bbd3e0ae` · 本轮 **4 个提交**（R289）· **守卫链 123 段，123/123 = exit 0**
 **轮次特征**：PM 编排 4 Agent（`be-sop` / `fe-sop` / `sec-cli` / `qa-auditor`）四阶段看板流水线，跨角色拦截 5 处高危缺陷并达 **级别 4b 真机浏览器终验**。
@@ -8,6 +8,8 @@
 **常驻编排第 2 轮（同日）**：3×L2 并行审计/裁定 → 12×L3，共收口 **13 条真缺陷**（运行时 6、前端 6、历史池 1），分三笔提交 `2a3e5bf8e` / `c2ec218f3` / `b95ac8119`。L1 独立复核 `make check` 8/8、`check:size-caps` 0、心跳 selftest 0、`check-script-main-guard` 0、前端 134 tests + lint:i18n 0。验收最高级别 1–2（单测/静态守卫），未做真 PG/Redis/Nest 或浏览器真机。§7-A 历史池 70+ 条逐条裁决：绝大多数已过期/设计取舍/需外部环境，唯一立项 `heartbeat-latency-budget` 已修。详见 `docs/AGENT_HANDOFF.md` 顶部本次交接。
 
 **常驻编排第 3 轮（同日）**：状态卡第 1/2 条经 L2 以当前源码核实仍成立并修复——`1d12bd0d9` 批量撤销 stale 授权改有界 keyset 分页（100/页 × 10 页 + lookahead + truncated 契约，消除第 101 条漏撤）；`60cd0303c` ClonesPanel 拆双 guard 消除深链冷启动互消。L1 独立复核 `make check` 8/8、size-caps 0、lint:i18n 0、目标 16/16。验收最高级别 2（单测/内存替身），未做真栈集成/真浏览器。残留：`truncated` 未同步到 admin-web 与生成 schema。
+
+**常驻编排第 4 轮（同日）**：`0ade4f288` 补堵 4 处工具失败/拒绝文案落库明文泄漏（5 处行中性 sanitize 替换、生产净增 0 行）；`63fe623ce` 同步 truncated 到生成物与前端告警（重导 openapi/api-types + zh/en warning + 1 条经批准的英文映射例外，消除 CI 双 diff 必红）。L1 独立复核 `make check` 8/8、check:api-i18n 0、lint:i18n 0、size-caps 0、guards-wired 0，且亲跑二次生成 sha256 逐字节一致（双 diff 闸可复现）。验收最高级别 2，CI job 未实跑。写域冲突由 L2 上报、L1 裁决单条映射例外。
 
 ## 已交付（用户可见面，R289）
 
@@ -33,11 +35,9 @@
 
 ## 下轮第一步（按价值排序，取 1 条）
 
-1. **同步 `truncated` 到 admin-web 与生成 schema**（第 3 轮残留）：批量撤销响应新增 additive 字段，前端尚不展示截断提示；若需用户可见的「已撤销部分/可能仍有未检查」提示，另开切片同步生成合同 + 前端展示 + 测试。先核实是否真有用户面需求，无则只登记不立项。
-2. **真栈/真机复验积压项**：本轮多条 P1/P2 修复最高仅到单测级（keyset 撤销、BullMQ 同 id no-op、扫描截断 fail-safe、ClonesPanel 深链）；具备 docker + 真 PG/Redis + Chromium 时按 AGENTS §4.4 升到级别 3/4 复验。
+1. **真栈/真机复验积压项**：前四轮多条 P1/P2 修复最高仅到单测级（keyset 撤销、BullMQ 同 id no-op、扫描截断 fail-safe、ClonesPanel 深链、工具脱敏、truncated 告警）；具备 docker + 真 PG/Redis + Chromium 时按 AGENTS §4.4 升到级别 3/4 复验。
+2. **`AgentBoundaryService.deny()` 与 args 键名脱敏**（第 4 轮域外残留）：deny logger 与 `sanitizeArgs` 只脱敏 value 不脱敏 key，模型可控键名可带密钥原文；需评估是否为真实泄漏面，先核实再立项。
 3. **（原三条已收口，勿重复）** playbook §7.0 主表剩余 3 条分别为 `ci-pg-race-unverified`（需 CI 真 PG）、`web-flake-not-reproduced`（需长窗采样，无复现不猜改）、`release-notice-ops`（运维发版）。
-2. 若获得 CI 真跑窗口：优先复核 `ci-pg-race-unverified` 在最新 CI 是否仍红，再决定是否立项。
-3. 若获得真机 / 外部环境：按 §7-A 的 `needs-env` 条目所写重启条件逐条评估（docker + 真凭据 + 时间预算）。
 
 ## 方法学（本轮 534–536，承 533）
 

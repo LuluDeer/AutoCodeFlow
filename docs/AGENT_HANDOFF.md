@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 常驻编排第 4 轮：工具脱敏漏网 + truncated 契约同步）
+
+- **编排结构**：L1 监工 → 2×L2 决策（`l2-tools-audit` / `l2-truncated-sync`）→ 2×L3 执行；写域互斥（admin-api tools vs admin-web/生成物），共享文档三件套 L1 独占。截断线发现写域冲突（缺 1 条 openapi 英文映射会让 CI 仍红）并主动上报，L1 裁决批准**单条 additive 例外**，其余 scripts/** 维持禁写。
+- **工具脱敏漏网**：同一 `execute` 里 4 类失败/拒绝路径把原文直接落库或写日志：sop_get 异常 msg（可含 DSN / `AUTOFLOW_TOKEN=sk-live-…`）、boundary 不可读的 fail-closed 行与 logger.warn、validateParams DENY message 内嵌模型可控参数键名、clarification scope 拒绝文案内嵌模型可控 id。修法 5 处 `sanitize.sanitizeString(...)` 行中性替换，模型可见原文保留（R41），生产文件净增 0 行；共享 sanitizer 实测无泄漏、规则未动。
+- **truncated 契约同步**：第 3 轮 additive 字段未同步生成物，CI `api-types-drift` 双 diff 闸必红；前端不读该字段，触顶时仍报「全部撤销成功」误导管理员。修法：重导 `openapi.json` / `api-types.ts`，`SessionGrantsPanel` 在 `truncated===true` 追加 warning toast（zh/en 成对），补 1 条英文映射例外。生成步骤走既有命令，未手改生成物。
+- **验证（L1 独立复核）**：`make check` **exit 0（8/8）**；`check:api-i18n` exit 0（3329 中文节点全有英文、映射 2930 条）；admin-web `lint:i18n` exit 0（静态键 5388、zh/en 各 6538 无缺失）；`check:size-caps` exit 0（4171 文件）；`check-guards-wired` exit 0；stale-grant 边界 16/16、工具新 spec 4/4、前端 49/49。**CI 双 diff 闸可复现性**：一级亲跑 `JWT_EXPIRES_IN=15m npm run openapi:export` + `npm run gen:api-types` 二次生成，两生成物 sha256 逐字节一致（`openapi d00bbda9…` / `api-types d31adef6…`）⇒ 提交后 `git diff --exit-code` 必 0。
+- **验收级别（AGENTS.md §4.4）**：两条线最高均为**级别 2（单测/内存替身 + 静态守卫/生成物一致性）**；未做真 PG/Redis/Nest 集成与浏览器真机，CI job 未实跑，只做本地等价双 diff。
+- **提交**：`0ade4f288`（工具脱敏 2 文件）、`63fe623ce`（truncated 同步 7 文件），develop，**未 push**。
+- **边界/残留**：`AgentBoundaryService.deny()` 自身 logger 与 args 键名脱敏属域外/设计，保留；`truncated=true` 需单会话 >1000 条 active grant，提示为「可再次批量撤销」而非自动续扫（有界设计如此）；干净环境复现导出需注意 `JWT_EXPIRES_IN` 合法（≤24h，本机被忽略的 `.env` 为 7d 会假红）。
+
 ## 本次交接（2026-12-17 · 常驻编排第 3 轮：授权批量撤销漏撤 + ClonesPanel 冷启动互消）
 
 - **编排结构**：L1 监工 → 2×L2 决策（`l2-stale-grants` / `l2-clones-race`）→ 2×L3 执行；两条写域互斥（admin-api agent 模块 vs admin-web workbench），共享文档三件套 L1 独占。两条线均以当前源码核实状态卡「下轮第一步」第 1/2 条仍成立后才立项，未拿过期 backlog 开工。
