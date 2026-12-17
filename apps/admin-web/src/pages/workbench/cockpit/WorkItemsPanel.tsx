@@ -59,7 +59,8 @@ export default function WorkItemsPanel({
   const { t } = useTranslation();
   const nav = useNavigate();
   const { token } = theme.useToken();
-  const guard = useRaceGuard();
+  const employeesGuard = useRaceGuard();
+  const listGuard = useRaceGuard();
 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeError, setEmployeeError] = useState<unknown>(null);
@@ -70,34 +71,34 @@ export default function WorkItemsPanel({
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const loadEmployees = useCallback(async () => {
-    const seq = guard.next();
+    const seq = employeesGuard.next();
     try {
       const pageResult = await employeesApi.list({ page: 1, pageSize: 100 });
-      if (!guard.isLatest(seq)) return;
+      if (!employeesGuard.isLatest(seq)) return;
       setEmployees(pageResult.items);
       setEmployeeError(null);
     } catch (err: unknown) {
-      if (guard.isLatest(seq)) setEmployeeError(err);
+      if (employeesGuard.isLatest(seq)) setEmployeeError(err);
     }
-  }, [guard]);
+  }, [employeesGuard]);
 
   const load = useCallback(async () => {
-    const seq = guard.next();
+    const seq = listGuard.next();
     setLoading(true);
     try {
       const data = await listEmployeeWorkItems(employeeId || '', { page, pageSize: PAGE_SIZE });
-      if (!guard.isLatest(seq)) return;
+      if (!listGuard.isLatest(seq)) return;
       setResult(data);
       setError(null);
       setStale(false);
     } catch (err: unknown) {
-      if (!guard.isLatest(seq)) return;
+      if (!listGuard.isLatest(seq)) return;
       setStale((result?.data?.length ?? 0) > 0);
       setError(err);
     } finally {
-      if (guard.isLatest(seq)) setLoading(false);
+      if (listGuard.isLatest(seq)) setLoading(false);
     }
-  }, [employeeId, guard, page, result?.data?.length]);
+  }, [employeeId, listGuard, page, result?.data?.length]);
 
   useEffect(() => { void loadEmployees(); }, [refreshKey, loadEmployees]);
   useEffect(() => { void load(); }, [refreshKey, load]);

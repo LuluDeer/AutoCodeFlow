@@ -108,6 +108,7 @@ export default function WorkbenchShell({
   const narrow = useMediaFlag('(max-width: 819px)');
   const singleColumn = isMobile || narrow;
   const inlineInspector = wide && !singleColumn;
+  const shellLayout = inlineInspector ? 'three' : singleColumn ? 'one' : 'two';
   // 空态只保留一个新建入口：宽屏/两栏由 rail 空态 CTA 承担，顶栏全局入口隐藏。
   // 单栏时 rail 收在抽屉里，若也隐藏顶栏会让空态没有任何可见入口，故保留顶栏。
   // sessionCount 为 '—'（会话列表加载失败）时按未知处理，不隐藏。
@@ -161,15 +162,17 @@ export default function WorkbenchShell({
     <>
       <div className="cxwb">
         <header className="cxwb-top" data-testid="page-header">
-          <div className="cxwb-top-main">
+          <div
+            className="cxwb-top-main"
+            data-testid="workbench-shell-meta"
+            aria-label={t('workbench.v2.sessionHead')}
+          >
             <h1 className="cxwb-title">{t('workbench.page.title')}</h1>
-            <span className="cxwb-meta" aria-live="polite">
+            <span className="cxwb-meta">
               {t('console.wb.sessionCount', { count: sessionCount })}
               <span aria-hidden="true"> · </span>
               {t('console.wb.activeCount', { count: activeCount })}
             </span>
-          </div>
-          <div className="cx-actions">
             {streamLabel ? (
               <span
                 className={`cx-chip cxwb-live${streamTone}`}
@@ -183,6 +186,8 @@ export default function WorkbenchShell({
                 {streamLabel}
               </span>
             ) : null}
+          </div>
+          <div className="cx-actions">
             <Button
               ref={railToggleRef}
               className="cxwb-toggle"
@@ -251,7 +256,7 @@ export default function WorkbenchShell({
           </div>
         ) : null}
 
-        <div className={workspaceClass} data-testid="workbench-shell">
+        <div className={workspaceClass} data-testid="workbench-shell" data-layout={shellLayout}>
           {singleColumn ? null : (
             <section
               className="v4-col cxwb-panel cxwb-rail"

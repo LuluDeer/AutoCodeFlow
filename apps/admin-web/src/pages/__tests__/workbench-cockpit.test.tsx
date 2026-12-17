@@ -252,6 +252,52 @@ describe('P1.5 工作台驾驶舱', () => {
     )).toBeTruthy();
   });
 
+  it('decisions race guard: employee dropdown survives a later decisions request', async () => {
+    const employeesRequest = deferred<Awaited<ReturnType<typeof employeesApi.list>>>();
+    mockEmployeeList.mockReturnValueOnce(employeesRequest.promise);
+
+    renderCockpit('/workbench?view=cockpit&section=decisions');
+
+    await waitFor(() => expect(mockEmployeeList).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockDecisions).toHaveBeenCalled());
+
+    await act(async () => {
+      employeesRequest.resolve({
+        items: [employee('emp-1', '小语'), employee('emp-2', '周报员工')],
+        total: 2,
+      });
+    });
+
+    const selector = screen.getByTestId('cockpit-decision-employee-filter');
+    fireEvent.mouseDown(selector.querySelector('.ant-select-selector, .ant-select-content') ?? selector);
+    expect(await screen.findByText(
+      '小语 · 报表自动化', { selector: '.ant-select-item-option-content' },
+    )).toBeTruthy();
+  });
+
+  it('work items race guard: employee dropdown survives a later work-items request', async () => {
+    const employeesRequest = deferred<Awaited<ReturnType<typeof employeesApi.list>>>();
+    mockEmployeeList.mockReturnValueOnce(employeesRequest.promise);
+
+    renderCockpit('/workbench?view=cockpit&section=work-items');
+
+    await waitFor(() => expect(mockEmployeeList).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockWorkItems).toHaveBeenCalledWith('', { page: 1, pageSize: 20 }));
+
+    await act(async () => {
+      employeesRequest.resolve({
+        items: [employee('emp-1', '小语'), employee('emp-2', '周报员工')],
+        total: 2,
+      });
+    });
+
+    const selector = screen.getByTestId('cockpit-work-employee');
+    fireEvent.mouseDown(selector.querySelector('.ant-select-selector, .ant-select-content') ?? selector);
+    expect(await screen.findByText(
+      '小语 · 报表自动化', { selector: '.ant-select-item-option-content' },
+    )).toBeTruthy();
+  });
+
   it('单面板错误独立：clones 失败不影响 org 面板渲染', async () => {
     mockClient.get.mockRejectedValueOnce(new Error('clones 500'));
     renderCockpit('/workbench?view=cockpit&section=clones&employeeId=emp-1');

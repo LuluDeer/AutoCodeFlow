@@ -18,7 +18,7 @@
   min-height: 0;
 }
 
-/* 页头：与全站 PageHeader 同尺度（26px / 600 / 1.2 / -0.022em），
+/* 页头：与全站 PageHeader 同尺度（20px / 600 / 1.2 / -0.022em），
    分隔线交给页容器统一画（本页用 .cxwb-top 的底边，不再叠 .acf-page-divider）。 */
 .cxwb-top {
   padding-bottom: 12px;
@@ -26,7 +26,7 @@
 }
 
 .cxwb-title {
-  font-size: 26px;
+  font-size: 20px;
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.022em;
@@ -44,7 +44,7 @@
 
 @media (max-width: 819px) {
   .cxwb-title {
-    font-size: 22px;
+    font-size: 20px;
     line-height: 1.24;
   }
 }
@@ -115,6 +115,14 @@
 
 /* 桌面常驻两栏时，顶条上的两个抽屉开关没有意义。 */
 @media (min-width: 1280px) {
+  /* 试点宽屏三栏宽度令牌：只覆盖 workbench 壳层，不改 console-v4 默认列。 */
+  .wb-ux-shell.v4-workspace {
+    grid-template-columns:
+      clamp(248px, 20vw, 288px)
+      minmax(0, 1fr)
+      clamp(312px, 24vw, 360px);
+  }
+
   .cxwb-toggle {
     display: none !important;
   }

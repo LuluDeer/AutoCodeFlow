@@ -61,7 +61,9 @@ export default function InboxGroupCard({
             {expanded ? <DownOutlined /> : <RightOutlined />}
           </span>
           <span className="cx-card-title">{t(group.labelKey)}</span>
-          <span className="qp-count">{t('inbox.count.total', { n: itemCount })}</span>
+          <span className="qp-count" data-testid={`inbox-group-count-${group.key}`}>
+            {t('inbox.count.total', { n: itemCount })}
+          </span>
         </button>
       </div>
       {expanded && (

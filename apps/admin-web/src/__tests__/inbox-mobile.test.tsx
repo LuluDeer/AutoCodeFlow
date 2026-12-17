@@ -173,6 +173,19 @@ describe('R12 收件箱 · 375 移动端结构契约', () => {
     expect(totalRows).toBe(12 + 6 + 5);
   });
 
+  it('≤768：搜索后分组头计数只统计匹配行，不回退到服务端未过滤条数', async () => {
+    installMatchMedia(true);
+    vi.mocked(loadInbox).mockResolvedValue(mobileFixture());
+    renderPage();
+
+    const search = await screen.findByRole('textbox', { name: '全局搜索' });
+    fireEvent.change(search, { target: { value: '应用 1' } });
+
+    await waitFor(() => expect(screen.getAllByTestId('inbox-row-deployments')).toHaveLength(4));
+    expect(screen.getByTestId('inbox-group-count-approvals').textContent).toContain('共 4 条');
+    expect(screen.getByTestId('inbox-group-count-approvals').textContent).not.toContain('18');
+  });
+
   it('部署/审批都为空时：默认展开第一个有行的「等待人工输入」组，首行主按钮为接管/恢复', async () => {
     installMatchMedia(true);
     vi.mocked(loadInbox).mockResolvedValue(sections({
