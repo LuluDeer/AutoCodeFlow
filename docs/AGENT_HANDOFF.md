@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 常驻编排第 8 轮：两端工作台重设计 + 预算重复释放 + L4/L3 真栈升级）
+
+- **编排结构**：L1 只监工 → 6×L2 决策（`l2-realtest-3` / `l2-web-audit-2` / `l2-settle-audit` / `l2-double-release` / `l2-ref-design` / `l2-client-design`）→ 多×L3 执行；写域按 admin-api / admin-web / executor-desktop / docs 互斥。用户指出参考库应用于 UI 设计后，新增两条设计线并在 `opensource/REFS.md` + `refs.json` 登记 **R7=主流 Chat Web 壳**、**R8=AI Chat UI 组件原语**（均 MIT），两库语义索引已建；`open-webui` / `cherry-studio` 目录当时只有 `.git`，等用户确认拉完再登记。
+- **正确性修复**：① admin-web cockpit 的 DecisionsPanel/WorkItemsPanel 再现共享 `useRaceGuard` 同型竞态（拆 employeesGuard/listGuard）、InboxPage 移动端分组头计数未应用搜索过滤（与渲染共用 filterSectionItems）；② settle 补偿腿 `settleRu>reserved` 按 amountRuToUnits 夹到当前值；③ 高危账目缺陷：全仓仅 sweep 写 `forkBudgetReleased`，但 6 条成功 release 路径都不写，grace 后 sweep 会对同一 forkBudgetRu 二次 `budget.release` 吞 winner 预留 ⇒ 修法 `claim-at-source`（同源原子认领 util + 可选 manager，认领与 release 同事务，失败回滚无假标记），remainder/settle 腿不动。
+- **真栈/真浏览器升级**：新增 ClonesPanel 深链冷启动竞态 Playwright L4（真 Chromium + 真 dist + 一次性 PG/Redis，修前 worktree exit 1、修后 1 passed，独立复跑同绿）；新增审批 F1/F2 真 PG/Nest/Redis/BullMQ e2e（5/5，修前 2 failed/3 passed，负例修前仍绿）。
+- **两端工作台重设计**：中台 spec `docs/design/workbench-admin-redesign-spec.md`（309 行 + §11 R7/R8 校验）与客户端 spec `docs/design/client-workbench-redesign-spec.md`（638 行 + §11 R7/R8 校验）。中台试点：`WorkbenchShell` H1 26→20px、计数/状态收进唯一 meta 区、grid 加 `data-layout=three|two|one`、三栏宽度令牌化（9 个 jsdom 用例先红后绿）。客户端试点：`ConversationApprovalCard` 中性卡 + 琥珀状态轨 + 蓝色动作主色、动作/影响/Scope/工具分行（presentation-only，不动 IPC/types/i18n/testid）。R7/R8 校验结论：中台标题层级试点与客户端审批卡试点方向均站得住；中台审批顺序修正为「拒绝次级 → 本会话免审次级 → 仅本次主操作最右 + 回执 role=status」，用量条只表示 provider 总量/窗口；客户端三栏改为**条件停靠**（默认 264/1fr，仅 `inspectorTarget` 且 ≥1280 占 340px，900–1279 两栏+抽屉，<900 单栏，≤560 sheet）— 后两项只入 spec，未追加实现切片。
+- **验证（L1 独立复核）**：全量 `make check` **exit 0（16/16，含 renderer selftests）**；`check:size-caps` 0（4186 文件 / 28829 函数，基线 99 / ALLOW 56 未动）；`check-guards-wired` 0；`check:api-e2e-collected` 0（130 spec 全收集）；`check:mutation-residue` 0（31 文件全配对）；`check-docs` 9/9；`ref-leak-check --diff HEAD` 0 命中；桌面 wb-ia 11 cases、workbench-ux、renderer typecheck/build/lint 全 0（7 既有 warning、0 error）。
+- **验收级别**：ClonesPanel 深链 e2e=**级别 4 真浏览器**，审批 F1/F2 e2e=**级别 3 真进程内集成**；其余代码修复与两端试点最高到**级别 2（单测/内存替身 + 静态守卫）**，不越级。
+- **提交**：`10ea961af`（预算双缺陷 19 文件）、`40585fa1e`（中台竞态/计数/顶栏试点 9 文件）、`7d49255a0`（审批真栈 e2e）、`f59985304`（ClonesPanel L4 e2e）、`a176164c5`（客户端审批卡试点），均在 develop，**未 push**；设计 spec 与交接另起一笔。
+- **边界/残留**：fork 认领的原子性靠 SQL 结构、真 PG 并发认领/回滚尚未复验；settle 相等边界未单列；认领↔release 的 crash-window（需跨模块 manager/幂等键）只登记不修；客户端截图因本机 Electron 二进制缺失未做 after 对比（不假报 L4），中台截图未做；两端 spec 的「决策卡顺序/条件三栏/用量条语义」尚未实现，列下轮第一步。
+
 ## 本次交接（2026-12-17 · 常驻编排第 7 轮：再两条级别 3 复验 + 预算回收 sweep 两条）
 
 - **编排结构**：L1 监工 → 2×L2（`l2-realtest-2` / `l2-data-audit`）→ 1×L3（`l3-sweep-reclaim-fix`）。数据线发现写域边界（预算回收在 `orchestration/sweep` 而非 `agent/**`）后上报，L1 **条件扩权**到 `orchestration/sweep/**` 与 `employee/**`（仅 S2 成立后按具体文件+测试，不扩链）。真栈线只写 e2e 文件、不动 DB 与生产代码。

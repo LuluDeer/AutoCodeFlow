@@ -1,18 +1,14 @@
-# AUTONOMY-STATE — 状态卡（2026-12-17 常驻编排第 7 轮 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-17 常驻编排第 8 轮 · ≤50 行）
 
 **基线**：`bda8c9ce`～`bbd3e0ae` · 本轮 **4 个提交**（R289）· **守卫链 123 段，123/123 = exit 0** · 轮次特征：PM 编排 4 Agent 四阶段看板流水线，跨角色拦截 5 处高危缺陷并达 **级别 4b 真机浏览器终验**。
 
-**2026-12-17 编排复核 + 第 2 轮**：原「下轮第一步」三条经核实全部过期（R292 query、e2e 4 路由、审批竞态均已修），playbook 主表 3 条需 CI/长窗/运维。第 2 轮 3×L2 → 12×L3 收口 13 条真缺陷（`2a3e5bf8e` / `c2ec218f3` / `b95ac8119`），历史池 70+ 条逐条裁决仅 1 条立项且已修。详见 `docs/AGENT_HANDOFF.md`。
+**第 1–2 轮**：原「下轮第一步」三条经核实全部过期（R292 query / e2e 4 路由 / 审批竞态均已修）。第 1 轮修契约「五/六类」事实源；第 2 轮 3×L2 → 12×L3 收口 13 条真缺陷（运行时 6 / 前端 6 / 历史池 1），历史池 70+ 条逐条裁决仅 1 条立项。
 
-**常驻编排第 3 轮（同日）**：状态卡第 1/2 条经 L2 以当前源码核实仍成立并修复——`1d12bd0d9` 批量撤销 stale 授权改有界 keyset 分页（100/页 × 10 页 + lookahead + truncated 契约，消除第 101 条漏撤）；`60cd0303c` ClonesPanel 拆双 guard 消除深链冷启动互消。L1 独立复核 `make check` 8/8、size-caps 0、lint:i18n 0、目标 16/16。验收最高级别 2（单测/内存替身），未做真栈集成/真浏览器。残留：`truncated` 未同步到 admin-web 与生成 schema。
+**第 3–5 轮**：批量撤销 stale 授权改有界 keyset 分页、ClonesPanel 拆双 guard；工具失败文案与 args 键名脱敏、truncated 契约同步生成物与前端告警；审批边界三条（TTL sweep scope、phrase DB 指纹、快照在途刷新）。全程 L1 独立复核，最高级别 2。
 
-**常驻编排第 4 轮（同日）**：`0ade4f288` 补堵 4 处工具失败/拒绝文案落库明文泄漏（5 处行中性 sanitize 替换、生产净增 0 行）；`63fe623ce` 同步 truncated 到生成物与前端告警（重导 openapi/api-types + zh/en warning + 1 条经批准的英文映射例外，消除 CI 双 diff 必红）。L1 独立复核 `make check` 8/8、check:api-i18n 0、lint:i18n 0、size-caps 0、guards-wired 0，且亲跑二次生成 sha256 逐字节一致（双 diff 闸可复现）。验收最高级别 2，CI job 未实跑。写域冲突由 L2 上报、L1 裁决单条映射例外。
+**第 6–7 轮**：审批恢复窗口 F1/F2 + 三类真 PG e2e（首个级别 3，并抓到 revoke-stale e2e 白名单 CI 必红回归）；BullMQ jobId 命名空间与策略快照并发再升两条级别 3；预算回收 sweep 的 release 夹取与非法金额回滚认领。
 
-**常驻编排第 5 轮（同日）**：`0716f1699` 密钥作 args 键名明文落库 → sanitizeValue 键名脱敏（双向用例）；`de68a0cfd` 审批边界三条（TTL sweep 误杀 granted 未消费会话、phrase 指纹读 env 非 DB 快照 100% 误报、策略快照在途刷新吞失效事件）。L1 独立复核 `make check` 5/5（160 tests）、size-caps 0（4175 文件）、mutation-residue 0。验收最高级别 2；两条 P1 经 L1 扩权（agent-session.service.ts / agent.controller.ts）后修复。
-
-**常驻编排第 6 轮（同日）**：`9e91a839c` 审批恢复窗口（deny 竞态 probe 认 denied、TTL sweep skip 分支补 wakeup）；`3c365130c` 真栈升级复验——抓到 revoke-stale e2e 顶层键白名单未同步 truncated 的 CI 必红回归并修，新增 keyset/TTL sweep/phrase 三条真 PG e2e，4 suites/14 tests。本轮最高**级别 3**（真 PG+Redis+Nest），L1 用全新隔离库独立复现并清理。executor-node 边界零真缺陷；F3 TOCTOU 只登记。
-
-**常驻编排第 7 轮（同日）**：`c605cfc23` 真栈级别 3 复验再下两条——BullMQ jobId 命名空间（真 Redis retained completed + backlog-reenqueue-* waiting）与策略快照在途刷新（真 upsert→invalidate→补刷→HTTP 指纹变化），2 suites/4 tests；`bc745694b` 预算回收 sweep 两条——补偿 release 按当前 reserved 夹取、非法金额 continue 回滚认领。L1 独立复核 make check 5/5、size-caps 0（4180 文件）、api-e2e-collected 0（129 spec）、全新隔离库复跑同绿并清理。数据线写域经 L1 条件扩权到 orchestration/sweep。
+**常驻编排第 8 轮（同日）**：两端工作台重设计落地——新增 R7/R8 参考库登记+索引，中台 spec（309 行）与客户端 spec（638 行），中台 H1/meta/data-layout 试点、客户端审批卡 presentation-only 试点；修 admin-web cockpit 双面板同型竞态与 Inbox 移动计数；`settle` 夹取 + fork 切片 claim-at-source 防重复扣款（高危账目）；新增 ClonesPanel 深链真浏览器 L4 与审批 F1/F2 真栈 L3 e2e（均修前红/修后绿）。提交 `10ea961af` / `40585fa1e` / `7d49255a0` / `f59985304` / `a176164c5`。L1 独立复核 `make check` 16/16、size-caps 0（4186 文件）、api-e2e-collected 0（130 spec）、mutation-residue 0、docs/ref-leak 0。最高级别 4（真浏览器），其余 1–3 如实标注。R7/R8 校验要求后续实现：客户端条件停靠第三栏、中台决策卡主操作最右+用量条语义。
 
 ## 已交付（用户可见面，R289）
 
@@ -38,9 +34,9 @@
 
 ## 下轮第一步（按价值排序，取 1 条）
 
-1. **剩余真栈/真机复验项**：第 6–7 轮已升 5 条到级别 3；仍待升的多条 P1/P2 修复包括扫描截断 fail-safe、ClonesPanel 深链、工具/键名脱敏、审批 F1/F2、预算回收 sweep 两条（级别 2）。具备 docker + 真 PG/Redis + Chromium 时按 AGENTS §4.4 继续升到级别 3/4。
-2. **新审计面**：executor-node 工具边界/审批消费、admin-web 其它页面或 packages/*；按 S2 四判据筛真缺陷，不凑低价值改动。
-3. **小项候选**：phrase 路径 `getSnapshot()` 自身抛错目前 500（fail-closed，未包装 503）；多实例 Redis 失效广播未做真进程验证；sweep 残留（settle 同源夹取、认领↔release 跨事务 crash-window）。
+1. **两端工作台设计阶段 2**：按 spec §11 的 R7/R8 校验实现客户端条件停靠第三栏（`inspectorTarget` 且 ≥1280）、中台决策卡顺序（拒绝→本会话免审→仅本次主操作最右 + 回执 role=status）与用量条只按 provider 总量/窗口；均为 presentation-only 有界切片，先写失败用例。
+2. **预算 claim-at-source 真栈复验**：真 PG 并发认领（sweep vs 上游只有一方 release）、any-join 取消后跑 sweep 确认 reserved 稳定、release 失败回滚后 marker 不落；当前只到级别 2。
+3. **剩余真栈/真机复验项**：扫描截断 fail-safe、工具/键名脱敏、策略快照在途刷新、预算回收 sweep 两条（级别 2）。具备 docker + 真 PG/Redis + Chromium 时按 AGENTS §4.4 继续升到级别 3/4。
 4. **（原三条已收口，勿重复）** playbook §7.0 主表剩余 3 条分别为 `ci-pg-race-unverified`（需 CI 真 PG）、`web-flake-not-reproduced`（需长窗采样，无复现不猜改）、`release-notice-ops`（运维发版）。
 
 ## 方法学（本轮 534–536，承 533）
