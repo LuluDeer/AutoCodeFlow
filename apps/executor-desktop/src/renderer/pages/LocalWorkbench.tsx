@@ -33,6 +33,88 @@ const RAIL_ID = 'localwb-session-rail';
 const INSPECTOR_ID = 'localwb-session-inspector';
 const CONNECTION_ID = 'wb-connection-popover';
 
+/** §11.3：布局断点唯一事实源；JS 与 CSS 使用同一组数值，避免 899/900 漂移。 */
+export const WORKBENCH_DOCK_QUERY = '(min-width: 1280px)';
+export const WORKBENCH_NARROW_QUERY = '(max-width: 899px)';
+export const WORKBENCH_SHEET_QUERY = '(max-width: 560px)';
+
+/**
+ * R9 §11.3：仓库没有名为 inspectorTarget 的 IPC/types/view-model 字段。
+ * 这里的「显式 target」只在页面层本地派生：当前 activeSession.id 且用户明确
+ * 请求 c.drawer === 'inspector'。它是布局判据，不是数据契约，不新增任何字段。
+ */
+export interface InspectorDockTarget {
+  sessionId: string;
+}
+
+export function inspectorDockTargetOf(
+  sessionId: string | null | undefined,
+  drawer: Drawer,
+): InspectorDockTarget | null {
+  if (!sessionId || drawer !== 'inspector') return null;
+  return { sessionId };
+}
+
+export type WorkbenchDockMode = 'two-column' | 'docked' | 'drawer' | 'sheet';
+
+export interface WorkbenchDockLayout {
+  mode: WorkbenchDockMode;
+  columns: 'single' | 'two' | 'three';
+  gridClass: string;
+  docked: boolean;
+  overlay: boolean;
+  sheet: boolean;
+  inertMain: boolean;
+  backdrop: boolean;
+  railDrawer: boolean;
+}
+
+/**
+ * 条件停靠布局的纯判定：默认两栏；只有显式 target + >=1280 才吃 340px 第三栏。
+ * 900-1279 是两栏 + Inspector overlay drawer；<900 单栏 rail drawer；<=560 全宽 sheet。
+ */
+export function workbenchDockLayoutOf(input: {
+  inspectorTarget: InspectorDockTarget | null;
+  wideEnough: boolean;
+  narrow900: boolean;
+  sheet560: boolean;
+}): WorkbenchDockLayout {
+  const railDrawer = input.narrow900 || input.sheet560;
+  if (!input.inspectorTarget) {
+    return {
+      mode: 'two-column', columns: 'two', gridClass: 'is-inspector-closed',
+      docked: false, overlay: false, sheet: false,
+      inertMain: false, backdrop: false, railDrawer,
+    };
+  }
+  if (input.sheet560) {
+    return {
+      mode: 'sheet', columns: 'single', gridClass: 'is-inspector-sheet',
+      docked: false, overlay: true, sheet: true,
+      inertMain: true, backdrop: true, railDrawer,
+    };
+  }
+  if (input.narrow900) {
+    return {
+      mode: 'drawer', columns: 'single', gridClass: 'is-inspector-drawer',
+      docked: false, overlay: true, sheet: false,
+      inertMain: true, backdrop: true, railDrawer,
+    };
+  }
+  if (input.wideEnough) {
+    return {
+      mode: 'docked', columns: 'three', gridClass: 'is-inspector-docked',
+      docked: true, overlay: false, sheet: false,
+      inertMain: false, backdrop: false, railDrawer,
+    };
+  }
+  return {
+    mode: 'drawer', columns: 'two', gridClass: 'is-inspector-drawer',
+    docked: false, overlay: true, sheet: false,
+    inertMain: true, backdrop: true, railDrawer,
+  };
+}
+
 /**
  * CR-03：主区占位判定（纯函数，供自检直接驱动）。
  *
@@ -60,6 +142,26 @@ export function shouldShowFilteredOutMain(input: FilteredOutMainInput): boolean 
     && input.visibleCount === 0
     && input.selectedId !== null
     && input.hasActiveSession;
+}
+
+/** CR-03：把本层持有的筛选状态收口成一次判定，主函数不再内联展开 8 行入参对象。 */
+function filteredOutMainOf(
+  loading: boolean,
+  totalSessions: number,
+  visibleCount: number,
+  selectedId: string | null,
+  activeSession: unknown,
+  query: string,
+  statusFilter: api.SessionStatusFilter,
+): boolean {
+  return shouldShowFilteredOutMain({
+    loading,
+    totalSessions,
+    visibleCount,
+    selectedId,
+    hasActiveSession: Boolean(activeSession),
+    hasActiveFilter: query.trim() !== '' || statusFilter !== 'all',
+  });
 }
 
 /**
@@ -334,7 +436,9 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   // WB-02：首启判据由控制器给出（列表失败空数组不算首启），页面只消费不在本地另造。
   const railCollapsed = Boolean(c.firstRun);
   const mainLoadErrorKey = railLoadErrorKeyOf(c.listError, c.providerError);
-  const narrow900 = useMediaQuery('(max-width: 899px)');
+  const narrow900 = useMediaQuery(WORKBENCH_NARROW_QUERY);
+  const wide1280 = useMediaQuery(WORKBENCH_DOCK_QUERY);
+  const sheet560 = useMediaQuery(WORKBENCH_SHEET_QUERY);
   const [connectionOpen, setConnectionOpen] = useState(false);
   // DL-21：配置保存后主进程广播 config:changed；只重取只读配置更新提示，
   // 不重建窗口、不改草稿/选中/滚动，订阅方从不回写配置（无递归保存）。
@@ -348,14 +452,9 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   /** CR-03：状态筛选由本层持有，主区与左栏共用同一份「可见会话」判定（query 在 controller）。 */
   const [statusFilter, setStatusFilter] = useState<api.SessionStatusFilter>('all');
   const railVisibleSessions = api.filterSessionsByStatus(c.visibleSessions, statusFilter);
-  const filteredOutMain = shouldShowFilteredOutMain({
-    loading,
-    totalSessions: c.sessions.length,
-    visibleCount: railVisibleSessions.length,
-    selectedId: c.selectedId,
-    hasActiveSession: Boolean(c.activeSession),
-    hasActiveFilter: c.query.trim() !== '' || statusFilter !== 'all',
-  });
+  const filteredOutMain = filteredOutMainOf(
+    loading, c.sessions.length, railVisibleSessions.length, c.selectedId, c.activeSession, c.query, statusFilter,
+  );
 
   /** 清空搜索 + 重置筛选：选中项不变即回到原会话；原会话已不在列表时 REG-02 兜底选第一条。 */
   const clearSearchAndFilter = useCallback((): void => {
@@ -364,9 +463,12 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
   }, [c.setQuery]);
 
   const railDrawer = (narrow900 || railCollapsed) && c.drawer === 'rail';
-  const inspectorDrawer = c.drawer === 'inspector';
-  const drawerOpen = railDrawer || inspectorDrawer;
-  const railPanel = railPanelState(narrow900, railCollapsed, c.drawer, inspectorDrawer);
+  const inspectorTarget = inspectorDockTargetOf(c.activeSession?.id, c.drawer as Drawer);
+  const dock = workbenchDockLayoutOf({ inspectorTarget, wideEnough: wide1280, narrow900, sheet560 });
+  const inspectorDrawer = Boolean(inspectorTarget);
+  // 停靠态不遮主区：只有 overlay/sheet 才出 backdrop、inert 主区并启用 dialog 焦点闭环。
+  const drawerOpen = railDrawer || dock.overlay;
+  const railPanel = railPanelState(narrow900, railCollapsed, c.drawer, dock.overlay);
 
   const closeDrawer = useCallback((): void => { c.setDrawer('none'); }, [c.setDrawer]);
 
@@ -478,7 +580,7 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
       ) : null}
 
       <div
-        className={`localwb-grid is-drawer-${c.drawer}`}
+        className={`localwb-grid is-drawer-${c.drawer} ${dock.gridClass}`}
         data-testid="wb-grid"
         aria-busy={loading ? true : undefined}
       >
@@ -603,7 +705,8 @@ export default function LocalWorkbench({ active, onFocusSessionSeen }: {
             relayReady={c.relayReady}
             loading={loading}
             panelId={INSPECTOR_ID}
-            drawerOpen
+            drawerOpen={dock.overlay}
+            docked={dock.docked}
             initialTab={inspectorTab}
             onClose={closeDrawer}
             onFocusApprovals={focusApprovals}

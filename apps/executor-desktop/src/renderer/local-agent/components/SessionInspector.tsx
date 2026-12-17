@@ -6,7 +6,7 @@
  * 「概览 / 执行 / 文件与改动 / 产物 / 审批与回退」。抽屉头部（标题 + 关闭按钮）常驻；
  * 焦点语义沿用 useDialogFocus（Esc 关闭、Tab 圈闭、打开落在第一个 Tab、关闭归还触发元素）。
  */
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../../components/Icon';
 import {
   buildMarkdownReport,
@@ -18,7 +18,7 @@ import {
 import type { LocalApproval, LocalProviderView, LocalSession, LocalStep, WorkspaceFileEntry } from '../types';
 import { exportMarkdown, hasRevealBridge, revealWorkspacePath } from '../api';
 import { formatFileSize, t, StatusChip, useDialogFocus } from './shared';
-import { lt } from '../texts';
+import { lt, type LtKey } from '../texts';
 import { tResult } from '../texts-result';
 import { ctxCost, ctxNumber, tCtx } from '../texts-context';
 import { tRevert } from '../texts-revert';
@@ -26,7 +26,7 @@ import { useInjectedContextSnapshot } from './useWorkspaceFileContext';
 import SessionInspectorExecution from './SessionInspectorExecution';
 import SessionInspectorArtifacts from './SessionInspectorArtifacts';
 
-const INSPECTOR_TABS = [
+const INSPECTOR_TAB_BASE = [
   { id: 'overview', label: 'localWb4.inspector.tab.overview' },
   { id: 'execution', label: 'localWb4.inspector.tab.execution' },
   { id: 'files', label: 'localWb4.inspector.tab.files' },
@@ -37,7 +37,39 @@ const INSPECTOR_TABS = [
 /** R397 DL-06：与 SessionRail 同源的损坏行标记，不展示原始 JSON / 路径。 */
 const SESSION_READ_ERROR_MARKER = 'local_agent_session_read_error';
 
-export type InspectorTab = (typeof INSPECTOR_TABS)[number]['id'];
+export type InspectorTab = (typeof INSPECTOR_TAB_BASE)[number]['id'];
+
+/** §11.3：配置化 tab；count/attention 只能由传入的真实派生数据填充，0 不渲染。 */
+export interface InspectorTabConfig {
+  id: InspectorTab;
+  label: LtKey;
+  count?: number;
+  attention?: boolean;
+}
+
+export const INSPECTOR_TABS: readonly InspectorTabConfig[] = INSPECTOR_TAB_BASE;
+
+/**
+ * 把真实 approvals/steps 投影成 tab badge。没有真实来源的 tab 不编造数字；
+ * pending 审批数、changedPaths 数、产物数分别来自现有 view-model 的派生结果。
+ */
+export function inspectorTabsWithBadges(input: {
+  approvals: readonly LocalApproval[];
+  steps: readonly LocalStep[];
+}): InspectorTabConfig[] {
+  const approvals = input.approvals ?? [];
+  const steps = input.steps ?? [];
+  const pending = approvals.filter((item) => item.status === 'pending').length;
+  const changed = changedPathsOf(steps).length;
+  const artifacts = completionCountsOf(steps).artifacts;
+  return INSPECTOR_TABS.map((entry) => {
+    if (entry.id === 'approvals') return { ...entry, count: pending, attention: pending > 0 };
+    if (entry.id === 'files') return { ...entry, count: changed };
+    if (entry.id === 'artifacts') return { ...entry, count: artifacts };
+    return { ...entry };
+  });
+}
+
 type InspectorFeedback = { tone: 'ok' | 'error'; text: string } | null;
 
 function usageSum(steps: readonly LocalStep[], key: 'promptTokens' | 'completionTokens' | 'totalTokens'): number | null {
@@ -399,6 +431,8 @@ export interface SessionInspectorProps {
   loading: boolean;
   panelId?: string;
   drawerOpen?: boolean;
+  /** 条件停靠第三栏：非 modal、不启用焦点陷阱，但保留 mount 聚焦 / Esc / 卸载归还。 */
+  docked?: boolean;
   /** 打开时落到的 Tab；完成态「查看产物」由页面层传 'artifacts'，默认概览。 */
   initialTab?: InspectorTab;
   onClose?: () => void;
@@ -430,6 +464,7 @@ export default function SessionInspector({
   loading,
   panelId,
   drawerOpen = true,
+  docked = false,
   initialTab = 'overview',
   onClose,
   onFocusApprovals,
@@ -455,6 +490,7 @@ export default function SessionInspector({
   const skipReturnFocusRef = useRef(false);
 
   const changedPaths = changedPathsOf(activeSession?.steps ?? []);
+  const tabs = inspectorTabsWithBadges({ approvals, steps: activeSession?.steps ?? [] });
   const revealReady = hasRevealBridge();
   const baseId = panelId ?? 'wb-inspector';
 
@@ -501,6 +537,23 @@ export default function SessionInspector({
     }
   }, []);
 
+  /** 停靠不是浮层：不借 useDialogFocus，但用 rAF 把焦点交给当前 tab，卸载仍由 ref callback 归还。 */
+  useEffect(() => {
+    if (!docked) return undefined;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const container = panelRef.current
+        ?? (typeof document !== 'undefined' ? document.getElementById(baseId) : null);
+      const target = container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      target?.focus();
+    });
+    return () => {
+      if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(frame);
+      }
+    };
+  }, [docked, baseId]);
+
   const dialogFocus = useDialogFocus({
     open: drawerOpen,
     onClose: () => onClose?.(),
@@ -508,16 +561,29 @@ export default function SessionInspector({
     initialFocusSelector: '[role="tab"][aria-selected="true"]',
   });
 
+  function onPanelKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
+    if (docked) {
+      // 非 modal 闭环：只接管 Esc 关闭；Tab 仍可离开停靠栏回到主区。
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose?.();
+      }
+      return;
+    }
+    if (drawerOpen) dialogFocus.onKeyDown(event);
+  }
+
   function onTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>): void {
-    const index = INSPECTOR_TABS.findIndex((entry) => entry.id === tab);
+    const index = tabs.findIndex((entry) => entry.id === tab);
     let next = -1;
-    if (event.key === 'ArrowRight') next = (index + 1) % INSPECTOR_TABS.length;
-    else if (event.key === 'ArrowLeft') next = (index + INSPECTOR_TABS.length - 1) % INSPECTOR_TABS.length;
+    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
     else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = INSPECTOR_TABS.length - 1;
+    else if (event.key === 'End') next = tabs.length - 1;
     if (next < 0) return;
     event.preventDefault();
-    setTab(INSPECTOR_TABS[next].id);
+    setTab(tabs[next].id);
     const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]');
     buttons?.[next]?.focus();
   }
@@ -534,7 +600,7 @@ export default function SessionInspector({
     role: drawerOpen ? 'dialog' : undefined,
     'aria-modal': drawerOpen ? true : undefined,
     'aria-label': lt('localWb4.action.details'),
-    onKeyDown: drawerOpen ? dialogFocus.onKeyDown : undefined,
+    onKeyDown: drawerOpen || docked ? onPanelKeyDown : undefined,
   } as const;
 
   const status = loading
@@ -557,23 +623,29 @@ export default function SessionInspector({
       </div>
 
       <div className="wb-inspector-tabs" role="tablist" aria-label={lt('localWb4.inspector.tabsLabel')}>
-        {INSPECTOR_TABS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            id={`${baseId}-tab-${entry.id}`}
-            className="wb-inspector-tab"
-            data-testid={`wb-inspector-tab-${entry.id}`}
-            aria-selected={tab === entry.id}
-            aria-controls={`${baseId}-panel-${entry.id}`}
-            tabIndex={tab === entry.id ? 0 : -1}
-            onClick={() => setTab(entry.id)}
-            onKeyDown={onTabKeyDown}
-          >
-            {lt(entry.label)}
-          </button>
-        ))}
+        {tabs.map((entry) => {
+          const count = typeof entry.count === 'number' && entry.count > 0 ? entry.count : null;
+          const attention = entry.attention === true && count !== null;
+          return (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              id={`${baseId}-tab-${entry.id}`}
+              className="wb-inspector-tab"
+              data-testid={`wb-inspector-tab-${entry.id}`}
+              aria-selected={tab === entry.id}
+              aria-controls={`${baseId}-panel-${entry.id}`}
+              tabIndex={tab === entry.id ? 0 : -1}
+              onClick={() => setTab(entry.id)}
+              onKeyDown={onTabKeyDown}
+            >
+              {lt(entry.label)}
+              {count !== null ? <span className="wb-inspector-tab-badge" aria-hidden="true">{count}</span> : null}
+              {attention ? <span className="wb-inspector-tab-attention" aria-hidden="true" /> : null}
+            </button>
+          );
+        })}
       </div>
 
       <div className="wb-inspector-panels" data-testid="wb-inspector-panels">

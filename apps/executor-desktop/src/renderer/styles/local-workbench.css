@@ -1,14 +1,15 @@
 /**
  * 本地 Agent 工作台样式（产品级重构）。
  * 消费 tokens.css 语义令牌；深浅色由 [data-theme='dark'] 自动翻转。
- * 信息层级：顶栏 ≤56px / 左会话栏 280px / 主区 760px 内容居中 / Inspector 按需抽屉。
+ * 信息层级：顶栏 ≤56px / 左会话栏 264px / 主区 760px 内容居中 / Inspector 条件停靠或按需抽屉。
  */
 
 .localwb {
-  --wb-rail-w: 280px;
-  --wb-inspector-drawer-w: 400px;
+  --wb-rail-w: 264px;
+  --wb-inspector-w: 340px;
+  --wb-inspector-drawer-w: 380px;
   --wb-rail-drawer-w: 340px;
-  --wb-content-max: 780px;
+  --wb-content-max: 760px;
   --wb-radius-card: var(--radius-lg);
   --wb-diff-before-fg: #b91c1c;
   --wb-diff-before-bg: rgb(220 38 38 / 0.08);
@@ -180,6 +181,31 @@
   gap: var(--space-3);
   flex: 1; min-height: 0;
   padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+/* §11.3：默认两栏；第三栏只在显式 inspector target + >=1280 时由页面挂 is-inspector-docked。 */
+.localwb-grid.is-inspector-closed { grid-template-columns: var(--wb-rail-w) minmax(0, 1fr); }
+
+@media (min-width: 1280px) {
+  .localwb-grid.is-inspector-docked {
+    grid-template-columns: var(--wb-rail-w) minmax(0, 1fr) var(--wb-inspector-w);
+  }
+  /* 停靠是网格列，不是浮层：不遮主区、不出遮罩、内容区独立滚动。 */
+  .localwb-grid.is-inspector-docked .wb-inspector {
+    position: relative; top: auto; right: auto; bottom: auto; z-index: auto;
+    width: auto; max-width: none; min-width: 0; height: 100%;
+    box-shadow: none;
+  }
+  .localwb-grid.is-inspector-docked .localwb-backdrop { display: none; }
+}
+
+@media (min-width: 900px) and (max-width: 1279px) {
+  .localwb-grid,
+  .localwb-grid.is-inspector-closed,
+  .localwb-grid.is-inspector-drawer {
+    grid-template-columns: var(--wb-rail-w) minmax(0, 1fr);
+  }
+  .wb-inspector { width: min(var(--wb-inspector-drawer-w), 100%); }
 }
 
 .wb-rail {
@@ -764,6 +790,17 @@
   border-color: var(--border); box-shadow: var(--shadow-xs);
 }
 .wb-inspector-tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+/* §11.3：只有真实派生且 >0 的 count 才渲染；attention 是 pending 态的点标记。 */
+.wb-inspector-tab-badge {
+  flex: none; min-width: 14px; height: 14px; margin-left: 4px; padding: 0 3px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px; background: var(--surface-2); color: var(--text2);
+  font-size: var(--fs-micro); line-height: 1; font-variant-numeric: tabular-nums;
+}
+.wb-inspector-tab-attention {
+  flex: none; width: 5px; height: 5px; margin-left: 3px;
+  border-radius: 50%; background: var(--wb-state-waiting);
+}
 /* Tab 内容区独立滚动：头部/Tab 不滚，block 列表在 panel 内滚。 */
 .wb-inspector-panels {
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3);
@@ -1087,6 +1124,14 @@
 .localwb summary:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 
 @media (max-width: 560px) {
+  /* <=560：Inspector 从右侧抽屉升级为全宽 sheet；遮罩留在下层，sheet 独占焦点。 */
+  .wb-inspector {
+    position: fixed; inset: 0; z-index: 60;
+    width: 100vw; max-width: 100vw; height: 100dvh;
+    padding: var(--space-3) var(--space-2);
+    border: 0; border-radius: 0;
+  }
+  .localwb-grid.is-inspector-sheet .localwb-backdrop { z-index: 55; }
   .wb-head { padding: 0 var(--space-2); gap: var(--space-1); }
   .wb-brand-sub, .wb-conn-text, .wb-new-btn span { display: none; }
   .wb-head-actions { gap: var(--space-1); }

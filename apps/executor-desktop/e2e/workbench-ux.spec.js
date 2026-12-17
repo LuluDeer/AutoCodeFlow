@@ -248,7 +248,7 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
     }
   });
 
-  test('会话态：对话流 + 唯一审批主卡 + 执行过程默认折叠/可展开 + Inspector 抽屉', async () => {
+  test('会话态：对话流 + 唯一审批主卡 + 执行过程默认折叠/可展开 + Inspector 停靠', async () => {
     const ctx = await launchWith('session');
     try {
       const { panel, win } = ctx;
@@ -275,8 +275,13 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       await panel.locator('[data-testid="wb-inspector-toggle"]').click();
       const inspector = panel.locator('[data-testid="wb-inspector"]');
       await expect(inspector).toBeVisible();
-      await expect(inspector).toHaveAttribute('role', 'dialog');
-      await expect(inspector).toHaveAttribute('aria-modal', 'true');
+      // §11.3：1440 显式 target + >=1280 → 网格第三栏，不是 modal dialog。
+      const grid = panel.locator('[data-testid="wb-grid"]');
+      await expect(grid).toHaveClass(/is-inspector-docked/);
+      const gridColumns = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/));
+      expect(gridColumns).toHaveLength(3);
+      await expect(inspector).not.toHaveAttribute('role', 'dialog');
+      await expect(inspector).not.toHaveAttribute('aria-modal', /.*/);
       // R9：默认概览 Tab；打开时焦点落在第一个 Tab（不是 body/抽屉容器）。
       const overviewTab = inspector.locator('[data-testid="wb-inspector-tab-overview"]');
       await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
