@@ -1,0 +1,55 @@
+/*
+ * R8 上下文用量条样式：仅作用域于 admin-web 工作台 inspector。
+ * 条形只表达 provider total / context window 一个百分比；65/85 只切状态色，
+ * 不为缓存/输入/输出/推理分段（它们是明细文本，不占条形份额）。
+ */
+
+.cxwb-inspector-body .cxwb-context-usage {
+  display: flex;
+  align-items: center;
+  gap: var(--acf-space-2);
+  margin-bottom: var(--acf-space-3);
+}
+
+.cxwb-inspector-body .cxwb-context-usage-bar {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 8px;
+  overflow: hidden;
+  border: 1px solid var(--acf-color-border);
+  border-radius: var(--acf-radius-sm, 999px);
+  background: var(--acf-color-surface-raised);
+}
+
+.cxwb-inspector-body .cxwb-context-usage-fill {
+  height: 100%;
+  background: var(--acf-color-primary);
+}
+
+.cxwb-inspector-body .cxwb-context-usage-fill.is-warning {
+  background: var(--acf-color-warning);
+}
+
+.cxwb-inspector-body .cxwb-context-usage-fill.is-critical {
+  background: var(--acf-color-danger);
+}
+
+.cxwb-inspector-body .cxwb-context-usage-value {
+  flex: 0 0 auto;
+  color: var(--acf-color-text-secondary);
+  font-size: var(--acf-font-xs, 12px);
+  font-variant-numeric: tabular-nums;
+}
+
+.cxwb-inspector-body .cxwb-context-usage-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--acf-space-2);
+  color: var(--acf-color-text-tertiary);
+  font-size: var(--acf-font-xs, 12px);
+}
+
+.cxwb-inspector-body .cxwb-context-usage-missing {
+  color: var(--acf-color-text-tertiary);
+}

@@ -23,6 +23,7 @@ import type {
 } from '../../../pages/workbench/types-public';
 import { clip, formatBytes, formatTime, parseArtifactUrl } from '../../../pages/workbench/format';
 import { approvalStatusLabel } from '../statusLabel';
+import { ContextUsageCard } from './ContextUsage';
 
 const { Text } = Typography;
 
@@ -86,6 +87,8 @@ export default function InspectorFacts({
           <span className="cxwb-stat-label">{artifactLabel}</span>
         </div>
       </div>
+
+      <ContextUsageCard detail={detail} />
 
       <div className="cxwb-section">
         <div className="cxwb-section-head">

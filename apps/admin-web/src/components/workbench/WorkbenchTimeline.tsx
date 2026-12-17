@@ -200,6 +200,60 @@ function ToolCard({ call }: { call: WorkbenchToolCall }) {
   );
 }
 
+function ApprovalDecisionButtons({
+  item,
+  acting,
+  onDecide,
+}: {
+  item: WorkbenchApprovalItem;
+  acting: boolean;
+  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Button
+        size="small"
+        danger
+        loading={acting}
+        data-testid="workbench-approval-decision-deny"
+        onClick={() => onDecide(item.approvalKey, 'deny')}
+      >
+        {t('workbench.approval.deny')}
+      </Button>
+      <Button
+        size="small"
+        loading={acting}
+        data-testid="workbench-approval-decision-grant-session"
+        onClick={() => onDecide(item.approvalKey, 'grant-session')}
+      >
+        {t('workbench.approval.grantSession')}
+      </Button>
+      <Button
+        size="small"
+        type="primary"
+        className="wb2-cta-token"
+        loading={acting}
+        title={t('workbench.approval.grant')}
+        data-testid="workbench-approval-decision-grant-once"
+        onClick={() => onDecide(item.approvalKey, 'grant')}
+      >
+        {t('workbench.approval.grantOnce')}
+      </Button>
+    </>
+  );
+}
+
+function ApprovalReceipt({ item }: { item: WorkbenchApprovalItem }) {
+  const { t } = useTranslation();
+  return (
+    <div className="cxwb-approval-receipt" role="status">
+      <span>{approvalStatusLabel(t, item.status)}</span>
+      {item.decidedBy ? <span>{t('workbench.approval.decidedBy', { user: item.decidedBy })}</span> : null}
+    </div>
+  );
+}
+
 function ApprovalCard({
   item,
   command,
@@ -250,39 +304,25 @@ function ApprovalCard({
         />
       </div>
       {item.status === 'pending' ? (
-        <div className="cxwb-approval-actions" role="group">
-          {item.canDecide ? (
-            <>
-              <Button size="small" type="primary" className="wb2-cta-token" loading={acting} title={t('workbench.approval.grant')} onClick={() => onDecide(item.approvalKey, 'grant')}>
-                {t('workbench.approval.grantOnce')}
+        <>
+          <div className="cxwb-approval-actions" role="group">
+            {item.canDecide ? <ApprovalDecisionButtons item={item} acting={acting} onDecide={onDecide} /> : null}
+            {item.canWithdraw ? (
+              <Button size="small" loading={acting} onClick={() => onDecide(item.approvalKey, 'withdraw')}>
+                {t('workbench.approval.withdraw')}
               </Button>
-              <Button size="small" loading={acting} onClick={() => onDecide(item.approvalKey, 'grant-session')}>
-                {t('workbench.approval.grantSession')}
+            ) : null}
+            {!item.canDecide && !item.canWithdraw ? (
+              <Text type="secondary" className="cxwb-approval-meta">{t('workbench.approval.noAction')}</Text>
+            ) : null}
+            {item.reviewUrl ? (
+              <Button size="small" type="link" href={item.reviewUrl} target="_blank" rel="noreferrer">
+                {t('workbench.approval.review')}
               </Button>
-              <Button size="small" danger loading={acting} onClick={() => onDecide(item.approvalKey, 'deny')}>
-                {t('workbench.approval.deny')}
-              </Button>
-            </>
-          ) : null}
-          {item.canWithdraw ? (
-            <Button size="small" loading={acting} onClick={() => onDecide(item.approvalKey, 'withdraw')}>
-              {t('workbench.approval.withdraw')}
-            </Button>
-          ) : null}
-          {!item.canDecide && !item.canWithdraw ? (
-            <Text type="secondary" className="cxwb-approval-meta">{t('workbench.approval.noAction')}</Text>
-          ) : null}
-          {item.reviewUrl ? (
-            <Button size="small" type="link" href={item.reviewUrl} target="_blank" rel="noreferrer">
-              {t('workbench.approval.review')}
-            </Button>
-          ) : null}
-        </div>
-      ) : (
-        <Text type="secondary" className="cxwb-approval-meta">
-          {item.decidedBy ? t('workbench.approval.decidedBy', { user: item.decidedBy }) : null}
-        </Text>
-      )}
+            ) : null}
+          </div>
+        </>
+      ) : <ApprovalReceipt item={item} />}
     </div>
   );
 }
