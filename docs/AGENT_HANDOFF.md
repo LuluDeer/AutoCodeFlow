@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 常驻编排第 5 轮：密钥键名脱敏 + 审批边界三条 P1/P2）
+
+- **编排结构**：L1 监工 → 2×L2 决策（`l2-deny-redact` / `l2-boundary-audit`）→ 5×L3（2 只读审计 + 3 实现）。边界线两条 P1 需写域外文件，L2 主动上报，L1 裁决扩权到 `agent-session.service.ts` 与 `agent.controller.ts`（仅最小改动 + 测试），并要求先红后绿、行中性不破 size-caps。
+- **密钥作 args 键名落库**：`sanitizeValue` 只脱值不脱键名；模型把密钥原文当未知参数键名（`{"sk-live-…":1}`）经 DENY 文案 → `sanitizeArgs` → `agent_tool_calls.argsJson` 明文落库。L2 用真实探针复现（FAIL/exit 1）后立项。修法：对象分支对非凭据词键名套同一 `sanitizeString`；模型可见原文按 R41 保留；新增双向用例（密钥键名脱敏 + 合法键名往返不变）+ 嵌套/数组/preserveDigests/碰撞/不改写 input。
+- **审批/边界三条**：① TTL 审批 sweep 用 `hasPendingForSession` 只看 pending，会话有 granted 未 consume 单 G + 另有 pending 过期时被判 false → finish failed，G 永不 consume（已批准副作用静默丢失）；修法：`hasPendingForSession(sessionId, includeGranted=false)` 新增可选参数（默认语义不变），true 时委托 `hasPendingOrGrantedForSession`（scope once + pending/granted，与 30 天 sweep 同口径），TTL sweep 传 true。② phrase 端点用 env-only ConfigService 自算指纹，而审批落库走 R291 DB 快照 ⇒ DB≠env 时 phrase 100% VALIDATION_FAILED 误报；修法：改用 `currentPolicyFingerprintSnapshot()`，null → 503，更新 5 个装配级 spec。③ `AgentPolicySnapshotService.refresh` 在途直接 return 同 promise 吞失效事件（收紧策略最长 30s 不生效）；修法：`refreshPending` 有界合并，finally 收尾补刷一次，onModuleDestroy 清 pending。
+- **验证（L1 独立复核）**：`make check` **exit 0（5/5，160 tests）**；`check:size-caps` exit 0（4175 文件 / 28731 函数；`agent-session.service.ts` nonCommentLines=1341 与 ceiling 持平、净增 0；`agent.controller.ts` 1273 < 1304）；`check:mutation-residue` exit 0（14 文件全配对）；`git diff --check` 0。三条均先红后绿（snapshot 红 3→绿 5；sweep 红 2→绿 6；phrase 红 2 suites→绿 6 suites/48）；L2 另跑受影响 17 suites / 225 tests。
+- **验收级别（AGENTS.md §4.4）**：最高**级别 2（单测/内存替身）**。未跑真 PG/Redis + 真 Nest 集成，未跑多实例 Redis 失效广播，未跑浏览器/真机，不声称级别 3/4。
+- **提交**：`0716f1699`（键名脱敏 2 文件）、`de68a0cfd`（审批边界 12 文件），develop，**未 push**。
+- **边界/残留**：`AgentBoundaryService.deny()` logger 原文按 R41 取舍未改；phrase 路径 `getSnapshot()` 自身抛错仍以 500 形态上抛（fail-closed，未包装 503）；多实例 Redis 失效广播与 DB 通知链路未做真进程验证；`buildArgsPreview`/deferred-settle enqueue 也消费 `sanitizeArgs`（键名脱敏同样生效，未做队列集成验证）。
+
 ## 本次交接（2026-12-17 · 常驻编排第 4 轮：工具脱敏漏网 + truncated 契约同步）
 
 - **编排结构**：L1 监工 → 2×L2 决策（`l2-tools-audit` / `l2-truncated-sync`）→ 2×L3 执行；写域互斥（admin-api tools vs admin-web/生成物），共享文档三件套 L1 独占。截断线发现写域冲突（缺 1 条 openapi 英文映射会让 CI 仍红）并主动上报，L1 裁决批准**单条 additive 例外**，其余 scripts/** 维持禁写。
