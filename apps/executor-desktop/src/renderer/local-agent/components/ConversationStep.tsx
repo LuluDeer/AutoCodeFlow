@@ -237,24 +237,47 @@ export function ConversationApprovalCard({
     cancelDeny();
   }
   return (
-    <article className={`wb-approval-card${pending ? ' is-pending' : ''}`} onKeyDown={handleCardKeyDown}>
+    <article className={`wb-approval-card${pending ? ' is-pending' : ''}`} onKeyDown={handleCardKeyDown} data-wb-approval-card="pilot">
       <div className="wb-approval-icon" aria-hidden="true"><Icon name="shield" className="wb-approval-icon-svg" /></div>
       <div className="wb-approval-body">
         <div className="wb-approval-head">
-          <strong>{lt('localWb4.approval.title')}</strong>
+          <strong className="wb-approval-chip">{lt('localWb4.approval.title')}</strong>
           {item.createdAt ? <time dateTime={item.createdAt}>{formatClock(item.createdAt)}</time> : null}
         </div>
         <p className="wb-approval-lead">{lt('localWb4.approval.desc')}</p>
-        <p className="wb-approval-action-title">{item.title || t('localWb.approval.untitled')}</p>
-        {item.detail ? (
-          <p className="wb-approval-impact">
-            <span>{lt('localWb4.approval.impact')}</span> {item.detail}
-          </p>
-        ) : null}
+        <div className="wb-approval-summary-grid">
+          <div className="wb-approval-summary-row" data-wb-approval-row="action">
+            <span className="wb-approval-summary-label">{lt('localWb2.approval.detail')}</span>
+            <p className="wb-approval-action-title">{item.title || t('localWb.approval.untitled')}</p>
+          </div>
+          {item.detail ? (
+            <div className="wb-approval-summary-row" data-wb-approval-row="impact">
+              <p className="wb-approval-impact">
+                <span>{lt('localWb4.approval.impact')}</span> {item.detail}
+              </p>
+            </div>
+          ) : null}
+          <div className="wb-approval-summary-row is-meta" data-wb-approval-row="scope">
+            {pending || item.scope ? (
+              <span className="wb-approval-meta-item">
+                <span className="wb-approval-summary-label">{lt('localWb2.approval.scope')}</span>
+                <span className="wb-approval-scope-summary">
+                  {lt(`localWb2.approval.${pending ? scope : item.scope ?? 'once'}`)}
+                </span>
+              </span>
+            ) : null}
+            {item.tool ? (
+              <span className="wb-approval-meta-item wb-approval-risk" data-wb-approval-row="risk">
+                <span className="wb-approval-summary-label">{lt('localWb2.approval.tool')}</span>
+                <code>{item.tool}</code>
+              </span>
+            ) : null}
+          </div>
+        </div>
 
         {pending ? (
           <>
-            <div className="wb-approval-fields">
+            <div className="wb-approval-fields" data-wb-approval-row="decision">
               <label className="wb-field">
                 <span>{lt('localWb2.approval.scope')}</span>
                 <select value={scope} disabled={acting} aria-busy={acting} onChange={(e) => setScope(e.target.value as ApprovalScope)}>

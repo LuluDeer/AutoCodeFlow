@@ -14,6 +14,19 @@
   --wb-diff-before-bg: rgb(220 38 38 / 0.08);
   --wb-diff-after-fg: #166534;
   --wb-diff-after-bg: rgb(22 163 74 / 0.10);
+  /* 审批卡 presentation-only 试点：动作蓝 / 等待琥珀 / 中性卡面，仅在本工作台作用域生效。 */
+  --wb-action-bg: #1d4ed8;
+  --wb-action-fg: #ffffff;
+  --wb-action-bg-hover: #1e40af;
+  --wb-action-border: #1d4ed8;
+  --wb-state-waiting: #b45309;
+  --wb-state-waiting-bg: #fff7ed;
+  --wb-state-running: #1d4ed8;
+  --wb-state-error: #b91c1c;
+  --wb-state-success: #166534;
+  --wb-card: #ffffff;
+  --wb-card-subtle: #f8fafc;
+  --wb-rail-active: #e8f0fe;
 
   position: relative;
   display: flex;
@@ -31,6 +44,18 @@
   --wb-diff-before-bg: rgb(248 113 113 / 0.14);
   --wb-diff-after-fg: #4ade80;
   --wb-diff-after-bg: rgb(74 222 128 / 0.14);
+  --wb-action-bg: #60a5fa;
+  --wb-action-fg: #07111f;
+  --wb-action-bg-hover: #93c5fd;
+  --wb-action-border: #60a5fa;
+  --wb-state-waiting: #fbbf24;
+  --wb-state-waiting-bg: rgb(251 191 36 / 0.12);
+  --wb-state-running: #93c5fd;
+  --wb-state-error: #fca5a5;
+  --wb-state-success: #86efac;
+  --wb-card: #1e293b;
+  --wb-card-subtle: #16202e;
+  --wb-rail-active: rgb(96 165 250 / 0.14);
 }
 
 /* DL-21：配置变更提示。compact banner，**不得**用 height:100%（见 LocalWorkbench
@@ -530,28 +555,102 @@
   font-family: var(--font-mono); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
-/* 审批卡：主路径最高优先级 */
+/* 审批卡 presentation-only 试点：中性表面 + 琥珀状态轨 + 蓝色动作主色。
+   覆盖全部限定在 .localwb / 审批卡后代，避免影响全局 .btn-primary。 */
 .wb-approvals-anchor { display: flex; flex-direction: column; gap: var(--space-2); outline: none; }
-.wb-approval-card {
+.localwb .wb-approval-card {
   display: flex; gap: var(--space-3);
   padding: var(--space-3); border-radius: var(--wb-radius-card);
-  border: 1px solid var(--yellow-border); background: var(--yellow-bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--wb-state-waiting);
+  background: var(--wb-card); color: var(--text);
 }
-.wb-approval-icon { flex: none; width: 32px; height: 32px; border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; background: var(--surface-0); color: var(--yellow-text); }
-.wb-approval-icon-svg { width: 18px; height: 18px; }
-.wb-approval-body { flex: 1; min-width: 0; }
-.wb-approval-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
-.wb-approval-head strong { font-size: var(--fs-sm); color: var(--text); }
-.wb-approval-head time { font-size: var(--fs-xs); color: var(--text3); }
-.wb-approval-lead { margin: 4px 0 0; font-size: var(--fs-xs); color: var(--text2); line-height: 1.6; }
-.wb-approval-action-title { margin: var(--space-2) 0 0; font-size: var(--fs-md); font-weight: 600; color: var(--text); line-height: 1.5; }
-.wb-approval-impact { margin: 4px 0 0; font-size: var(--fs-xs); color: var(--text2); line-height: 1.6; }
-.wb-approval-impact span { color: var(--text3); }
-.wb-approval-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
-.wb-approval-technical { margin-top: var(--space-2); font-size: var(--fs-xs); color: var(--text2); }
-.wb-approval-technical > summary { cursor: pointer; color: var(--text3); }
-.wb-approval-technical .wb-field { margin-top: var(--space-2); }
-.wb-approval-state { display: inline-block; margin-top: var(--space-2); font-size: var(--fs-xs); color: var(--text2); }
+.localwb .wb-approval-card.is-pending { box-shadow: var(--shadow-sm); }
+.localwb .wb-approval-icon {
+  flex: none; width: 32px; height: 32px; border-radius: var(--radius-md);
+  display: flex; align-items: center; justify-content: center;
+  background: var(--wb-state-waiting-bg); color: var(--wb-state-waiting);
+}
+.localwb .wb-approval-icon-svg { width: 18px; height: 18px; }
+.localwb .wb-approval-body { flex: 1; min-width: 0; }
+.localwb .wb-approval-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.localwb .wb-approval-card .wb-approval-chip {
+  display: inline-flex; align-items: center;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--wb-state-waiting-bg); color: var(--wb-state-waiting);
+  font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.02em;
+}
+.localwb .wb-approval-card .wb-approval-head time { font-size: var(--fs-xs); color: var(--text3); }
+.localwb .wb-approval-card .wb-approval-lead { margin: 4px 0 0; font-size: var(--fs-sm); color: var(--text2); line-height: 1.6; }
+.localwb .wb-approval-card .wb-approval-summary-grid { display: grid; gap: var(--space-2); margin-top: var(--space-2); }
+.localwb .wb-approval-card .wb-approval-summary-row {
+  display: flex; flex-wrap: wrap; align-items: baseline;
+  column-gap: var(--space-3); row-gap: 2px; min-width: 0;
+}
+.localwb .wb-approval-card .wb-approval-summary-label {
+  flex: none; color: var(--text3); font-size: var(--fs-xs); font-weight: 600;
+}
+.localwb .wb-approval-card .wb-approval-action-title { margin: 0; font-size: var(--fs-md); font-weight: 600; color: var(--text); line-height: 1.5; overflow-wrap: anywhere; }
+.localwb .wb-approval-card .wb-approval-impact { margin: 0; font-size: var(--fs-sm); color: var(--text2); line-height: 1.6; overflow-wrap: anywhere; }
+.localwb .wb-approval-card .wb-approval-impact span { color: var(--text3); }
+.localwb .wb-approval-card .wb-approval-summary-row.is-meta { align-items: center; gap: var(--space-2) var(--space-4); }
+.localwb .wb-approval-card .wb-approval-meta-item { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px; min-width: 0; }
+.localwb .wb-approval-card .wb-approval-scope-summary,
+.localwb .wb-approval-card .wb-approval-risk code {
+  color: var(--text2); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere;
+}
+.localwb .wb-approval-card .wb-approval-risk { color: var(--text2); }
+.localwb .wb-approval-card .wb-approval-fields {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2); margin-top: var(--space-3);
+  padding-top: var(--space-2); border-top: 1px solid var(--border);
+}
+.localwb .wb-approval-card .wb-approval-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+.localwb .wb-approval-card .btn-primary {
+  background: var(--wb-action-bg); color: var(--wb-action-fg);
+  border-color: var(--wb-action-border);
+}
+.localwb .wb-approval-card .btn-primary:hover:not(:disabled) {
+  background: var(--wb-action-bg-hover); border-color: var(--wb-action-bg-hover); color: var(--wb-action-fg);
+}
+.localwb .wb-approval-card .btn-primary:focus-visible { outline: 2px solid var(--wb-action-border); outline-offset: 2px; }
+.localwb .wb-approval-card .btn-primary:disabled {
+  background: var(--surface-2); color: var(--text3); border-color: var(--border); box-shadow: none;
+}
+.localwb .wb-approval-card .btn-danger-subtle {
+  color: var(--red-text); background: var(--surface-0);
+  border: 1px solid var(--red-border); font-weight: 600;
+}
+.localwb .wb-approval-card .btn-danger-subtle:hover:not(:disabled) { background: var(--red-bg); }
+.localwb .wb-approval-card .btn-danger-subtle:disabled {
+  background: var(--surface-2); color: var(--text3); border-color: var(--border); box-shadow: none;
+}
+.localwb .wb-approval-card .wb-approval-technical {
+  margin-top: var(--space-2); padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm); color: var(--text2);
+}
+.localwb .wb-approval-card .wb-approval-technical > summary { cursor: pointer; color: var(--text3); }
+.localwb .wb-approval-card .wb-approval-technical .wb-field { margin-top: var(--space-2); }
+.localwb .wb-approval-card .wb-kv { margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); }
+.localwb .wb-approval-card .wb-kv > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+.localwb .wb-approval-card .wb-kv dt { color: var(--text3); }
+.localwb .wb-approval-card .wb-kv dd { margin: 0; color: var(--text2); overflow-wrap: anywhere; }
+.localwb .wb-approval-card .wb-approval-state {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin-top: var(--space-2); padding: 2px 8px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-1); color: var(--text2);
+  font-size: var(--fs-xs); font-weight: 600;
+}
+.localwb .wb-approval-card .wb-approval-state::before {
+  content: ''; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor;
+}
+.localwb .wb-approval-card .wb-approval-state.is-granted { color: var(--wb-state-success); }
+.localwb .wb-approval-card .wb-approval-state.is-denied { color: var(--wb-state-error); }
+@media (max-width: 560px) {
+  .localwb .wb-approval-card .wb-approval-fields { grid-template-columns: 1fr; }
+}
 
 /* 可行动提示 / 错误 */
 .wb-notice {
@@ -936,15 +1035,7 @@
 .wb-quick-card strong { font-size: var(--fs-sm); font-weight: 600; }
 [data-theme='dark'] .wb-quick-card { border-color: var(--border-strong); background: var(--surface-2); }
 
-/* 审批：作用域/理由常驻、技术细节分隔、危险次级按钮、队列与回执。 */
-.wb-approval-fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-top: var(--space-3); }
-@media (max-width: 560px) { .wb-approval-fields { grid-template-columns: 1fr; } }
-.btn-danger-subtle {
-  color: var(--red-text); background: var(--surface-0);
-  border: 1px solid var(--red-border); font-weight: 600;
-}
-.btn-danger-subtle:hover { background: var(--red-bg); }
-.wb-approval-technical { border-top: 1px solid var(--yellow-border); padding-top: var(--space-2); }
+/* 审批队列与回执：沿用状态语义色；作用域/理由、技术细节与危险次级按钮样式见上方审批卡块。 */
 .wb-approval-queue {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
   padding: var(--space-2) var(--space-3); border: 1px solid var(--yellow-border);
