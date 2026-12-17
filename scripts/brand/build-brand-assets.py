@@ -317,9 +317,9 @@ COPY = {
     "en": {
         "name_a": "AutoCode",
         "name_b": "Flow",
-        "tagline": "The self-hosted automation platform",
-        "sub": "Scheduled scripts, desktop automation and governed AI employees",
-        "chips": ["Scheduled scripts", "Desktop executors", "SOP + MCP", "AI employees · preview"],
+        "tagline": "Self-hosted automation & digital-employee platform",
+        "sub": "Scheduled scripts, desktop executors, SOPs & governed AI orchestration",
+        "chips": ["Scheduled scripts", "Desktop executors", "SOP + MCP", "Governed AI employees"],
         "foot": "AGPL-3.0  ·  TypeScript + Python  ·  executors never open an inbound port",
         "term": [
             ("$", "acf task trigger order-sync --wait", "cmd"),
@@ -331,9 +331,9 @@ COPY = {
     "zh": {
         "name_a": "AutoCode",
         "name_b": "Flow",
-        "tagline": "自托管的自动化调度中台",
-        "sub": "定时脚本 · 桌面自动化 · 受治理的 AI 员工，同一套执行与审计底座",
-        "chips": ["定时脚本", "桌面执行器", "SOP + MCP", "AI 员工 · Preview"],
+        "tagline": "自托管自动化与数字员工平台",
+        "sub": "定时脚本 · 桌面执行器 · SOP 与受控 AI 编排，同一套可审计底座",
+        "chips": ["定时脚本", "桌面执行器", "SOP + MCP", "受控数字员工"],
         "foot": "AGPL-3.0  ·  TypeScript + Python  ·  执行器只拉取，不暴露入站端口",
         "term": [
             ("$", "acf task trigger order-sync --wait", "cmd"),
@@ -413,13 +413,23 @@ def banner(lang: str, m: Metrics) -> str:
     rule_w = m(c["name_a"] + c["name_b"], name_size, 900, ls=-1.6) + 68
     o.append(rect(232, 200, rule_w, 1.4, fill="url(#rule)"))
 
-    o.append(text(232, 252, c["tagline"], size=31, weight=500))
-    o.append(text(232, 290, c["sub"], size=19, fill=C["ink2"]))
+    max_x = 906
+    max_text_w = max_x - 232 - 14  # 660px，与右侧终端卡片（x=942）保持 ≥50px 视觉留白
+    tag_size = 31.0
+    tag_w = m(c["tagline"], tag_size, 500)
+    if tag_w > max_text_w:
+        tag_size = round(tag_size * max_text_w / tag_w, 1)
+    o.append(text(232, 252, c["tagline"], size=tag_size, weight=500))
+
+    sub_size = 19.0
+    sub_w = m(c["sub"], sub_size, 400)
+    if sub_w > max_text_w:
+        sub_size = round(sub_size * max_text_w / sub_w, 1)
+    o.append(text(232, 290, c["sub"], size=sub_size, fill=C["ink2"]))
 
     # 能力标签：按实测宽度排，越界就换行（换行也不会压到页脚）
     x, y = 232.0, 316.0
     chip_fs = 14
-    max_x = 906
     for label in c["chips"]:
         w = m(label, chip_fs, 500) + 40
         if x + w > max_x:
@@ -473,7 +483,7 @@ ARCH = {
                 "tint": C["blue"],
                 "cards": [
                     ("browser", "admin-web", "console", "browser · React SPA"),
-                    ("cli", "acf CLI", "command line", "acf task · logs · replay"),
+                    ("cli", "acf CLI", "command line", "acf task · logs · trigger"),
                     ("spark", "MCP Server", "AI agents", "Claude · Cursor · Codex"),
                     ("cube", "SDK", "in-task", "@autocodeflow/sdk · autoflow-sdk"),
                 ],
@@ -497,7 +507,7 @@ ARCH = {
                 ],
             },
         ],
-        "api": ("hex", "admin-api", "scheduling · employees (preview) · SOP · Agent · RBAC · audit · notifications"),
+        "api": ("hex", "admin-api", "scheduling · digital employees · orchestration · SOP · RBAC · audit"),
         "api_chips": ["Cron / rate / webhook / DAG", "Leases & concurrency gates", "Retries · timeouts · alerts"],
         "stores": [
             ("PostgreSQL 16", "state, audit log, migrations"),
@@ -520,7 +530,7 @@ ARCH = {
                 "tint": C["blue"],
                 "cards": [
                     ("browser", "admin-web", "控制台", "浏览器 · React SPA"),
-                    ("cli", "acf CLI", "命令行", "acf task · 日志 · 重放"),
+                    ("cli", "acf CLI", "命令行", "acf task · 日志 · 触发"),
                     ("spark", "MCP Server", "AI Agent", "Claude · Cursor · Codex"),
                     ("cube", "SDK", "任务内", "@autocodeflow/sdk · autoflow-sdk"),
                 ],
@@ -544,7 +554,7 @@ ARCH = {
                 ],
             },
         ],
-        "api": ("hex", "admin-api", "调度 · 数字员工(Preview) · SOP · Agent · RBAC · 审计 · 通知"),
+        "api": ("hex", "admin-api", "调度 · 数字员工 · 显式编排 · SOP · RBAC · 审计"),
         "api_chips": ["Cron / 固定频率 / Webhook / DAG", "租约与并发闸", "重试 · 超时 · 告警"],
         "stores": [
             ("PostgreSQL 16", "状态、审计日志、迁移"),

@@ -26,6 +26,7 @@
  *   - 详情页 id 从 API 现取第一条，避免写死 uuid；
  *   - 截图后建议 `pngquant --quality=78-96 --force --ext .png` 压缩（仓库既有口径）。
  */
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
@@ -83,18 +84,26 @@ async function pickIds() {
   };
   // 列表端点形状不统一：/tasks 是 {items, total}，/executors 是裸数组；
   // 执行没有顶层列表端点，只能从任务下钻（/tasks/:id/executions）。
-  const firstOf = (v) => (Array.isArray(v) ? v[0] : (v?.items ?? v?.data)?.[0]);
+  const itemsOf = (v) => (Array.isArray(v) ? v : (v?.items ?? v?.data ?? []));
+  const firstOf = (v) => itemsOf(v)[0];
+  let tasks = [];
   try {
-    out.taskId = firstOf(await call("/api/tasks?page=1&pageSize=1"))?.id;
+    tasks = itemsOf(await call("/api/tasks?page=1&pageSize=10"));
+    const scheduled = tasks.find((t) => t?.triggerType && t.triggerType !== "manual");
+    out.taskId = (scheduled ?? tasks[0])?.id;
   } catch {}
   try {
     out.executorId = firstOf(await call("/api/executors?page=1&pageSize=1"))?.id;
   } catch {}
-  if (out.taskId) {
+  for (const t of tasks) {
+    if (!t?.id) continue;
     try {
-      const execs = firstOf(await call(`/api/tasks/${out.taskId}/executions?page=1&pageSize=1`));
-      out.executionId = execs?.id;
-      out.executionTaskId = execs?.taskId ?? out.taskId;
+      const execs = firstOf(await call(`/api/tasks/${t.id}/executions?page=1&pageSize=1`));
+      if (execs?.id) {
+        out.executionId = execs.id;
+        out.executionTaskId = execs.taskId ?? t.id;
+        break;
+      }
     } catch {}
   }
   return out;
@@ -124,7 +133,55 @@ function shots(ids) {
     { file: "task-templates", path: "/task-templates", wait: "main" },
     { file: "notifications", path: "/notifications", wait: "main" },
     { file: "audit", path: "/audit", wait: "main" },
+    { file: "workbench", path: "/workbench", wait: '[data-testid="workbench-page"]' },
+    {
+      file: "workbench-cockpit",
+      path: "/workbench?view=cockpit",
+      wait: '[data-testid="cockpit-main"]',
+      // 打开驾驶舱后经真实下拉选择第一位员工，既保持员工名展示完整，也渲染真实分身台账行。
+      afterLoad: async (page) => {
+        const select = page.locator('[data-testid="cockpit-clone-employee"]');
+        if (!(await select.isVisible().catch(() => false))) return;
+        await select.click();
+        const option = page.locator(".ant-select-dropdown:visible .ant-select-item-option").first();
+        if (await option.isVisible({ timeout: 3000 }).catch(() => false)) {
+          await option.click();
+          await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
+        } else {
+          await page.keyboard.press("Escape").catch(() => {});
+        }
+      },
+    },
+    { file: "employees", path: "/employees", wait: "table, [role=table], .ant-empty" },
+    { file: "orchestration-graphs", path: "/orchestration-graphs", wait: '[data-testid="orch-list-content"]' },
   ];
+}
+
+async function waitForPageSettled(page) {
+  // 等待字体就绪与常见加载骨架/Spinner 退场（非致命：最长 10s）
+  await page.evaluate(() => document.fonts?.ready).catch(() => {});
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const busy = await page
+      .evaluate(() => {
+        const selectors = [
+          ".ant-spin-spinning",
+          ".ant-skeleton",
+          '[data-testid="page-skeleton"]',
+          '[aria-busy="true"]',
+        ];
+        return selectors.some((sel) =>
+          Array.from(document.querySelectorAll(sel)).some((el) => {
+            const style = window.getComputedStyle(el);
+            const rect = el.getBoundingClientRect();
+            return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+          }),
+        );
+      })
+      .catch(() => false);
+    if (!busy) break;
+    await page.waitForTimeout(250);
+  }
 }
 
 async function main() {
@@ -139,7 +196,12 @@ async function main() {
   let fail = 0;
 
   for (const lang of langs) {
-    const ctx = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
+    mkdirSync(path.join(outDir, lang), { recursive: true });
+    const ctx = await browser.newContext({
+      viewport: VIEWPORT,
+      deviceScaleFactor: 1,
+      locale: lang === "zh" ? "zh-CN" : "en-US",
+    });
     await ctx.addInitScript(
       ([t, rt, l]) => {
         localStorage.setItem(
@@ -150,6 +212,7 @@ async function main() {
           }),
         );
         localStorage.setItem("autoflow-lang", l);
+        localStorage.removeItem("i18nextLng");
       },
       [token, refreshToken, lang],
     );
@@ -161,18 +224,26 @@ async function main() {
       const target = `${outDir}/${lang}/${s.file}.png`;
       try {
         await page.goto(url, { waitUntil: "networkidle", timeout: 45000 });
-        // 等骨架屏/加载态退场：优先等目标选择器，再给图表/动画一点时间
+        if (new URL(page.url()).pathname.startsWith("/login")) {
+          throw new Error(`被重定向到登录页 (${page.url()})`);
+        }
+        // 等骨架屏/加载态退场：优先等目标选择器，再等待 spinner/skeleton 消失与图表动画稳定
         try {
           await page.waitForSelector(s.wait, { timeout: 15000 });
         } catch {
           await page.waitForTimeout(1500);
+        }
+        await waitForPageSettled(page);
+        if (typeof s.afterLoad === "function") {
+          await s.afterLoad(page);
+          await waitForPageSettled(page);
         }
         // 隐藏仅在 dev 模式出现的调试浮球（TanStack Query Devtools 的开关），
         // 否则每张图右下角都挂一个与产品无关的圆钮。
         await page.addStyleTag({
           content: ".tsqd-open-btn-container{display:none!important}",
         });
-        await page.waitForTimeout(1200);
+        await page.waitForTimeout(1000);
         await page.screenshot({ path: target, fullPage: false });
         ok += 1;
         console.log(`[shots] ✓ ${lang}/${s.file}.png  ${s.path}`);

@@ -1,146 +1,18 @@
 # autocodeflow-mcp-server
 
-MCP (Model Context Protocol) server for AutoCodeFlow. Lets AI agents like Claude Desktop, Cursor, and others manage tasks and executions directly.
+<p><a href="#english"><b>English</b></a> · <a href="#中文"><b>中文</b></a></p>
 
-## Tools exposed
+> **Package**: `autocodeflow-mcp-server` (command: `autocodeflow-mcp`) · **Version**: `2.6.0` · **License**: `MIT` · **Runtime**: Node.js `>= 20.19`
 
-The server registers **63 tools** (see `src/tools.ts` and `src/tools/`), grouped below.
+## English
 
-### Tasks
+Official AutoCodeFlow MCP (Model Context Protocol) server using `stdio` transport. It exposes **63 tools** to MCP-compatible AI clients such as Claude Desktop and Cursor for managing tasks, executions, templates, applications, deployment approvals, mutex groups, executors, projects, audit logs, SOPs, and Agent sessions. See the [MCP Tools Catalog](../../docs/atlas/05-interfaces/mcp-tools.md) for full parameter references.
 
-| Tool | Description |
-|------|-------------|
-| `list_tasks` | List all tasks with optional filtering (page / pageSize / status / name) |
-| `get_task` | Get full task details (script source, cron, timeout, dependencies) |
-| `list_task_templates` | List task templates usable with `create_task_from_template` (official presets first, custom templates after; each row: id / key / config / isOfficial) |
-| `create_task_from_template` | Create a runnable task from a template via the server-side instantiate endpoint — template key (`scheduled_backup` / `health_check` / `data_sync` / `log_cleanup` / `webhook_ping`) or uuid, field-level overrides allowed |
-| `export_task` | Export a task definition as a portable JSON payload (`schemaVersion` / `exportedAt` / `task`). Secrets are never included (SEC-02); save the JSON text yourself or pass it verbatim to `import_task` |
-| `import_task` | Create a task from an `export_task` payload (JSON text or object). Name conflicts get an `' (imported)'` suffix instead of overwriting; returns `{ taskId, name, warnings }` — the new task starts paused and without secrets |
-| `update_task` | Update a task via PATCH; supports executor pinning (`executorId`, mutually exclusive with `executeMode="broadcast"`) and clearing the pin with `null` |
-| `trigger_task` | Manually run a task, returns execution ID. Optional `consumeNextFirePoint` (cron tasks only): run now and skip the NEXT scheduled cron fire point — a one-shot skip of that single fire point, not a pause; a non-cron task is rejected with 400, an already-registered unconsumed skip with 409 |
-| `pause_task` | Pause a task — stops scheduled triggers (in-progress executions unaffected) |
-| `resume_task` | Resume a previously paused task |
-| `list_task_versions` | List historical configuration versions of a task (newest first) |
-| `rollback_task_version` | Roll a task back to a specific historical version snapshot |
-| `compare_task_versions` | Diff two task versions, returns changed fields with old/new values |
-| `create_task` | Create a task directly (name / triggerType / cronExpression? …) — bypasses the template path |
-| `delete_task` | Delete a task by ID (destructive) |
+### Quick Setup
 
-### Executions
+#### Option 1: Run via `npx` (Recommended)
 
-| Tool | Description |
-|------|-------------|
-| `list_executions` | Recent executions, filterable by task/status |
-| `get_execution` | Execution details (status, duration, result, params, error info, AI analysis). The 512 KB-capped log payload is stripped — page through logs with `get_execution_logs` |
-| `get_execution_logs` | Paginated execution logs (`fromLine` + `limit`, optional `level` filter: ERROR / WARN / INFO / DEBUG — with `level`, `fromLine` pages the filtered sequence) |
-| `kill_execution` | Force-cancel a running/pending execution (task-scoped route) |
-| `retry_execution` | Re-run a past execution via the manual-trigger path (fresh run, runtime params replayed, overridable) |
-| `analyze_execution` | Trigger AI root-cause analysis on a failed execution |
-| `get_execution_stats` | Success rate, avg duration stats for a task |
-| `get_execution_timeline` | OBS-04 timeline: created → started → finished + failure triage card (reason → suggested first action) |
-| `list_artifacts` | List execution artifacts (by `executionId`, or query by `taskId` / page when omitted) |
-
-### Scheduling
-
-| Tool | Description |
-|------|-------------|
-| `suggest_schedule` | AI-recommended cron schedule based on execution history |
-
-### Applications
-
-| Tool | Description |
-|------|-------------|
-| `list_applications` | List registered applications |
-| `get_application` | Full application details (version, git repo, runtime config) |
-| `create_application` | Register a new application (name / version / runtime) |
-| `update_application` | Update an application (no `name` field — renaming unsupported) |
-| `delete_application` | Delete an application by ID |
-| `analyze_application` | AI health analysis across an app's tasks |
-
-### Mutex groups
-
-| Tool | Description |
-|------|-------------|
-| `list_mutex_groups` | List application mutex groups (`scope=device` serialises per device, `scope=global` serialises platform-wide; use the returned `id` as `update_application`'s `mutexGroupId`) |
-| `create_mutex_group` | Create an application mutex group (`name`, optional `maxConcurrentPerDevice` 1–100, `scope: device\|global`, `description`) (ADMIN only) |
-| `update_mutex_group` | Update a mutex group (`name` / `maxConcurrentPerDevice` / `scope` / `description`; requires at least one field) (ADMIN only) |
-| `delete_mutex_group` | Delete a mutex group; refuses with 409 while apps are still attached unless `force=true` (ADMIN only) |
-
-### Deployments & approval (DEP-04)
-
-| Tool | Description |
-|------|-------------|
-| `list_deployments` | List deployments, filterable by application ID |
-| `deploy_application` | Deploy an application to an executor (auto-select lowest-load executor when `executorId` empty). With approval enabled the deployment returns `approvalStatus=pending_approval` and is NOT dispatched until a second person approves |
-| `deploy_app` | Deploy an application by NAME (resolved via GET /applications); same DEP-04 approval semantics |
-| `upgrade_deployment` | Trigger an overlay upgrade for a running deployment (pulls latest application version) |
-| `stop_deployment` | Stop a running application deployment |
-| `list_pending_approvals` | List deployments awaiting approval (ADMIN only) |
-| `approve_deployment` | Approve a pending deployment — dispatches it; approver must differ from requester (ADMIN only) |
-| `reject_deployment` | Reject a pending deployment; never dispatched (ADMIN only) |
-| `cancel_deployment` | Cancel own pending deployment request (requester-only exit) |
-
-### Executors
-
-| Tool | Description |
-|------|-------------|
-| `list_executors` | Executor status and load |
-| `get_executor` | Single executor detail: config, status, group/tags, resource usage, heartbeat-reported running executions (no 7-day stats — see `get_executor_metrics`) |
-| `get_executor_metrics` | 7-day stats (successRate / avgDurationMs) + current (runningTaskCount / cpuUsage / memUsage) |
-| `list_dead_letters` | Callback dead-letter backlog per executor |
-
-### System & audit
-
-| Tool | Description |
-|------|-------------|
-| `get_scheduler_health` | Scheduler health snapshot: leader election, BullMQ queue depths, tick rate, trigger counters, P99 trigger latency |
-| `list_audit_logs` | Query the audit log (pagination + AuditQueryDto whitelist filters) |
-
-### Projects & roles
-
-| Tool | Description |
-|------|-------------|
-| `list_projects` | Projects visible to the current credential, each with `myRole` |
-| `get_project_members` | Members (userId + role) of one project |
-| `get_my_project_roles` | Caller's project memberships: `{ userId, isAdmin, memberships }` |
-
-### SOP & agent sessions
-
-| Tool | Description |
-|------|-------------|
-| `sop_list` | List SOP definitions (`{ items, total }`, optional status filter) |
-| `sop_get` | One SOP by ID: metadata, current version, front-matter and markdown body |
-| `sop_assignments_pending` | `sopId` → non-terminal assignments of that SOP; `assignmentId` → full detail incl. the clarification conversation |
-| `agent_session_list` | Agent sessions newest first (kind/status filters; `waiting_input` = paused on a human decision) |
-| `agent_session_get` | One agent session with its reasoning steps, tool calls and child sessions |
-| `sop_clarification_reply` | Answer an escalated clarification (`answered` text reply, or `sop_amended` with amended front-matter/body the executor continues against) |
-| `send_agent_message` | Append a user message to an agent session (followup / steer) |
-| `cancel_agent_session` | Cancel a running agent session (destructive) |
-| `decide_agent_approval` | Decide an agent tool-call approval (`grant` / `deny`; no request body — the API records only the deciding admin) |
-
-### Tool discovery
-
-| Tool | Description |
-|------|-------------|
-| `tool_search` | Search registered tools on demand by keyword / tags, returning a ranked, bounded list (default 10 / max 50) instead of loading every tool schema into the model context; read-only. Reads the live `_registeredTools` table at runtime. |
-
-## Error messages
-
-Failed API calls come back as MCP tool errors (`isError: true`). The text keeps the
-backend message, and for a **known** backend error code it also carries the cause and
-the next step: `API error (409): … [TASK_FIRE_POINT_ALREADY_CONSUMED · conflict] cause: …
-— next: …`. Today that known-code table covers only the three `TASK_FIRE_POINT_*` codes
-(non-cron ⇒ 400, uncomputable fire point ⇒ 400, already-registered unconsumed skip ⇒ 409);
-it lives in `src/error-hints.ts`, which is a **second copy** of that fact and documents
-where the authoritative error catalogue is. Unknown codes are passed through unchanged —
-no guessed cause — and every coded error also carries `structuredContent.errorCode` /
-`params` for machine branching.
-
-## Setup
-
-### Quick start via npx (recommended)
-
-Use the published npm package directly — no local clone or build required:
+No repository clone or local build required. Add the following configuration to Claude Desktop, Cursor, or any standard stdio MCP client:
 
 ```json
 {
@@ -150,14 +22,17 @@ Use the published npm package directly — no local clone or build required:
       "args": ["-y", "autocodeflow-mcp-server"],
       "env": {
         "AUTOCODEFLOW_API_URL": "http://localhost:3105",
-        "AUTOCODEFLOW_API_TOKEN": "acf_<your-api-key>"
+        "AUTOCODEFLOW_API_KEY": "acf_<your-api-key>"
       }
     }
   }
 }
 ```
 
-### Build from source (monorepo development)
+- **Claude Desktop** (macOS): Save to `~/Library/Application Support/Claude/claude_desktop_config.json`.
+- **Cursor**: Paste into your project's `.cursor/mcp.json` or global MCP settings.
+
+#### Option 2: Build and Run from Source
 
 ```bash
 cd packages/mcp-server
@@ -165,9 +40,7 @@ npm install
 npm run build
 ```
 
-## Claude Desktop config
-
-Add the snippet above (or the local build variant below) to `~/Library/Application Support/Claude/claude_desktop_config.json`:
+Point your MCP client configuration to the built `dist/index.js`:
 
 ```json
 {
@@ -177,69 +50,182 @@ Add the snippet above (or the local build variant below) to `~/Library/Applicati
       "args": ["/path/to/packages/mcp-server/dist/index.js"],
       "env": {
         "AUTOCODEFLOW_API_URL": "http://localhost:3105",
-        "AUTOCODEFLOW_API_TOKEN": "acf_<your-api-key>"
+        "AUTOCODEFLOW_API_KEY": "acf_<your-api-key>"
       }
     }
   }
 }
 ```
 
-## Where to get the token
-
-`AUTOCODEFLOW_API_TOKEN` accepts **either an API key or a user JWT** — both are
-sent as `Authorization: Bearer …`, and the server routes `acf_`-prefixed
-credentials to the scoped API-key chain. Pick by how long the MCP server lives.
-
-### Option A — API key (recommended for an always-on MCP server)
-
-1. Sign in to the admin web → **System → Settings → API Keys** → **New API Key**.
-2. Choose the scope that covers the tools you need:
-
-   | Scope | What the MCP server can do |
-   |---|---|
-   | `readonly` | All read tools (`list_tasks`, `get_execution`, `get_execution_stats`, …) |
-   | `trigger` | Reads + triggering a single task (`trigger_task`) |
-   | `manage` | Reads + every write tool (create/update/pause tasks, deploy apps, …) |
-
-3. Copy the plaintext `acf_…` from the creation dialog — it is shown **once**
-   (the server keeps only its SHA-256 hash, so it can never be displayed again;
-   create a new key if you lose it) — and put it in `AUTOCODEFLOW_API_TOKEN`.
-
-API keys never expire unless you set a validity, and revoking one takes effect on
-the next call. They are a strict subset of a user JWT (credential / user /
-system-config endpoints refuse them) — but **none of the 63 MCP tools touch those
-endpoints**, so an API key is sufficient here. ADMIN-only tools (e.g.
-`approve_deployment`, `list_pending_approvals`) need option B.
-
-### Option B — user JWT (only way to use ADMIN-only tools)
-
-The admin web has no "copy my token" button; the supported way to obtain a JWT
-outside the browser is the CLI:
-
-```bash
-acf login --url http://localhost:3105 --user <you>   # password + TOTP prompt
-acf config show                                      # prints the config file path
-```
-
-- `AUTOCODEFLOW_API_TOKEN` = the `token` field of
-  `~/.config/acf-cli/config.json` (mode 0600) — a **15-minute** access token;
-- `AUTOCODEFLOW_API_REFRESH_TOKEN` = the `refreshToken` field of the same file
-  (30 days) — with it the server refreshes once on 401 and replays the request.
-  Without it you must restart the MCP server with a fresh access token every
-  ~15 minutes.
-
-> API-key users can ignore the refresh variable entirely: `/auth/*` is JWT-only,
-> so there is nothing to refresh.
-
-## Environment variables
+### Environment Variables & Access Policy
 
 | Variable | Default | Description |
-|----------|---------|-------------|
-| `AUTOCODEFLOW_API_URL` | `http://localhost:3105` | Admin API base URL |
-| `AUTOCODEFLOW_API_TOKEN` | — | **Required.** API key (`acf_…`, recommended) or user JWT. The server exits on startup when missing, because every tool call would be rejected. |
-| `AUTOCODEFLOW_API_REFRESH_TOKEN` | — | Optional, JWT only. When set, a 401 from non-`/auth/*` API calls triggers one in-memory refresh and replays the original request once; rotated refresh tokens live only for the process lifetime. |
+| --- | --- | --- |
+| `AUTOCODEFLOW_API_URL` | `http://localhost:3105` | Admin API base URL (automatically appends `/api` when omitted) |
+| `AUTOCODEFLOW_API_KEY` | empty | Scoped API Key (`acf_...`, recommended for persistent MCP; sent via `Authorization: Bearer`) |
+| `AUTOCODEFLOW_API_TOKEN` | empty | User JWT or API Key; **required** if `AUTOCODEFLOW_API_KEY` is unset (exits on startup if both are empty) |
+| `AUTOCODEFLOW_API_REFRESH_TOKEN` | empty | Optional for JWT mode only; single-flight in-memory refresh on `401` for non-`/auth/*` requests with one automatic replay |
+| `AUTOCODEFLOW_MCP_READONLY` | empty | Set to `1` to enable read-only mode: allows all read-only tools and locally rejects all mutating and destructive tools |
+| `AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE` | empty | Comma-separated allowlist of destructive tool names, or `*` / `all` to allow all; **destructive tools are disabled by default when unset** |
 
-> All 63 tools share these 3 variables — no tool requires additional environment
-> configuration. Permission-sensitive tools are enforced server-side: API-key
-> scopes for `acf_…` credentials, and roles for a JWT (ADMIN-only tools reject
-> API keys with 403 by design).
+#### Obtaining Credentials
+
+- **Scoped API Key (recommended for persistent MCP)**: Create a key in Admin Web under **Settings → API Keys** with the desired scope (`readonly`, `trigger`, or `manage`), then place the `acf_...` token in `AUTOCODEFLOW_API_KEY` (or `AUTOCODEFLOW_API_TOKEN`). API Keys never expire by default and can be revoked anytime, but cannot invoke `ADMIN`-only tools requiring an admin JWT (such as deployment approvals and mutex group writes).
+- **User JWT (required for `ADMIN`-only tools)**: Run `acf login --url http://localhost:3105 --user <you>`, inspect the `0600` local config path reported by `acf config show`, and copy `token` (15-minute TTL) and `refreshToken` (30-day TTL) into `AUTOCODEFLOW_API_TOKEN` and `AUTOCODEFLOW_API_REFRESH_TOKEN`.
+
+### Exposed 63 Tools
+
+The server registers **63 MCP tools** (implemented in `src/tools.ts` and `src/tools/`), classified into `readonly`, `mutating`, and `destructive` access tiers (source of truth in `src/access-policy.ts`):
+
+| Domain | Count | Tools |
+| --- | --- | --- |
+| On-demand discovery | 1 | `tool_search` (dynamically searches registered tools by keyword/tag without flooding context with all schemas) |
+| Task management | 15 | `list_tasks`, `get_task`, `create_task`, `update_task`, `delete_task`, `trigger_task`, `pause_task`, `resume_task`, `list_task_templates`, `create_task_from_template`, `export_task`, `import_task`, `list_task_versions`, `rollback_task_version`, `compare_task_versions` |
+| Executions & artifacts | 9 | `list_executions`, `get_execution`, `get_execution_logs`, `kill_execution`, `retry_execution`, `analyze_execution`, `get_execution_stats`, `get_execution_timeline`, `list_artifacts` |
+| Schedule suggestion | 1 | `suggest_schedule` |
+| Application management | 6 | `list_applications`, `get_application`, `create_application`, `update_application`, `delete_application`, `analyze_application` |
+| App mutex groups | 4 | `list_mutex_groups`, `create_mutex_group`, `update_mutex_group`, `delete_mutex_group` |
+| Deployments & approvals | 9 | `list_deployments`, `deploy_application`, `deploy_app`, `upgrade_deployment`, `stop_deployment`, `list_pending_approvals`, `approve_deployment`, `reject_deployment`, `cancel_deployment` |
+| Executors & dead letters | 4 | `list_executors`, `get_executor`, `get_executor_metrics`, `list_dead_letters` |
+| System health & audit | 2 | `get_scheduler_health`, `list_audit_logs` |
+| Projects & roles | 3 | `list_projects`, `get_project_members`, `get_my_project_roles` |
+| SOP & Agent collaboration | 9 | `sop_list`, `sop_get`, `sop_assignments_pending`, `sop_clarification_reply`, `agent_session_list`, `agent_session_get`, `send_agent_message`, `cancel_agent_session`, `decide_agent_approval` |
+
+> In addition to local access-policy guards (read-only mode and destructive allowlist), every tool call is enforced by control-plane authorization: API Keys are checked by scope, and JWTs are checked by user role and project member role.
+
+### Error Response Semantics
+
+When a backend request fails or is rejected by local access policy, the tool returns `isError: true`: the text message preserves the original server error along with actionable guidance for known error codes, and `structuredContent` forwards `errorCode` and `params` for machine branching.
+
+### Development & Verification
+
+```bash
+cd packages/mcp-server
+npm install
+npm test          # Vitest unit tests
+npm run typecheck # tsc --noEmit
+npm run lint      # ESLint check
+npm run build     # tsc output to dist/
+```
+
+After building, run `npm run test:mcp-tool-surface` from the repository root to verify the real stdio handshake and tool surface.
+
+### Related Documentation
+
+- [MCP Tools Catalog (Full Parameter Reference)](../../docs/atlas/05-interfaces/mcp-tools.md)
+- [CLI Tool (`@autocodeflow/cli`)](../acf-cli/README.md)
+- [Shared Contract Fixtures](../contract-fixtures/README.md)
+
+---
+
+## 中文
+
+AutoCodeFlow 官方 MCP（Model Context Protocol）服务端，采用 `stdio` 传输，向 Claude Desktop、Cursor 等支持 MCP 的 AI 客户端暴露 **63 个工具**，直接管理任务、执行、模板、应用、部署审批、互斥组、执行器、项目、审计、SOP 与 Agent 会话。详细参数说明见 [MCP 工具目录](../../docs/atlas/05-interfaces/mcp-tools.md)。
+
+### 快速配置
+
+#### 方式一：通过 `npx` 直接运行（推荐）
+
+无需克隆仓库或本地编译，在支持 MCP 的客户端（Claude Desktop、Cursor 或任意通用 stdio MCP 客户端）中添加如下配置：
+
+```json
+{
+  "mcpServers": {
+    "autocodeflow": {
+      "command": "npx",
+      "args": ["-y", "autocodeflow-mcp-server"],
+      "env": {
+        "AUTOCODEFLOW_API_URL": "http://localhost:3105",
+        "AUTOCODEFLOW_API_KEY": "acf_<your-api-key>"
+      }
+    }
+  }
+}
+```
+
+- **Claude Desktop**（macOS）：写入 `~/Library/Application Support/Claude/claude_desktop_config.json`。
+- **Cursor**：在项目 `.cursor/mcp.json` 或全局 MCP 设置中粘贴上述 JSON。
+
+#### 方式二：从源码构建运行
+
+```bash
+cd packages/mcp-server
+npm install
+npm run build
+```
+
+客户端配置指向构建产物 `dist/index.js`：
+
+```json
+{
+  "mcpServers": {
+    "autocodeflow": {
+      "command": "node",
+      "args": ["/path/to/packages/mcp-server/dist/index.js"],
+      "env": {
+        "AUTOCODEFLOW_API_URL": "http://localhost:3105",
+        "AUTOCODEFLOW_API_KEY": "acf_<your-api-key>"
+      }
+    }
+  }
+}
+```
+
+### 环境变量与访问策略
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `AUTOCODEFLOW_API_URL` | `http://localhost:3105` | Admin API 基地址（未带 `/api` 尾段时自动补全） |
+| `AUTOCODEFLOW_API_KEY` | 空 | 作用域 API Key（`acf_...`，常驻 MCP 推荐，经 `Authorization: Bearer` 发送） |
+| `AUTOCODEFLOW_API_TOKEN` | 空 | 用户 JWT 或 API Key；未设 `AUTOCODEFLOW_API_KEY` 时**必填**，两者皆空进程启动即退出 |
+| `AUTOCODEFLOW_API_REFRESH_TOKEN` | 空 | 仅 JWT 模式可选；非 `/auth/*` 请求遇 `401` 时在内存中单飞刷新并重放原请求一次 |
+| `AUTOCODEFLOW_MCP_READONLY` | 空 | 设为 `1` 开启只读模式：放行全部只读工具，本地直接拒绝所有写与破坏性工具 |
+| `AUTOCODEFLOW_MCP_ALLOW_DESTRUCTIVE` | 空 | 破坏性工具白名单（逗号分隔工具名，或 `*` / `all` 放行全部）；**未设置时默认禁用破坏性工具** |
+
+#### 获取凭据
+
+- **作用域 API Key（常驻 MCP 推荐）**：在管理台「设置 → API Keys」新建密钥并选择权限范围（`readonly` 只读、`trigger` 含手动触发、`manage` 含读写），将 `acf_...` 明文填入 `AUTOCODEFLOW_API_KEY`（或 `AUTOCODEFLOW_API_TOKEN`）。API Key 默认永不过期且可随时撤销，但不适用于需要管理员 JWT 的 `ADMIN`-only 工具（如部署审批、互斥组写操作）。
+- **用户 JWT（需调用 `ADMIN`-only 工具时）**：通过 `acf login --url http://localhost:3105 --user <you>` 登录，从 `acf config show` 指向的本地配置文件（`0600` 权限）读取 `token`（15 分钟）与 `refreshToken`（30 天）分别填入 `AUTOCODEFLOW_API_TOKEN` 与 `AUTOCODEFLOW_API_REFRESH_TOKEN`。
+
+### 暴露的 63 个工具
+
+服务端共注册 **63 个 MCP 工具**（实现见 `src/tools.ts` 与 `src/tools/`），并按访问分级划分为 `readonly`、`mutating` 与 `destructive` 三档（分级事实源见 `src/access-policy.ts`）：
+
+| 能力域 | 数量 | 工具清单 |
+| --- | --- | --- |
+| 工具按需检索 | 1 | `tool_search`（按关键字/标签动态检索已注册工具，避免一次性塞入全部 Schema） |
+| 任务管理 | 15 | `list_tasks`、`get_task`、`create_task`、`update_task`、`delete_task`、`trigger_task`、`pause_task`、`resume_task`、`list_task_templates`、`create_task_from_template`、`export_task`、`import_task`、`list_task_versions`、`rollback_task_version`、`compare_task_versions` |
+| 执行与产物 | 9 | `list_executions`、`get_execution`、`get_execution_logs`、`kill_execution`、`retry_execution`、`analyze_execution`、`get_execution_stats`、`get_execution_timeline`、`list_artifacts` |
+| 调度建议 | 1 | `suggest_schedule` |
+| 应用管理 | 6 | `list_applications`、`get_application`、`create_application`、`update_application`、`delete_application`、`analyze_application` |
+| 应用互斥组 | 4 | `list_mutex_groups`、`create_mutex_group`、`update_mutex_group`、`delete_mutex_group` |
+| 部署与审批流 | 9 | `list_deployments`、`deploy_application`、`deploy_app`、`upgrade_deployment`、`stop_deployment`、`list_pending_approvals`、`approve_deployment`、`reject_deployment`、`cancel_deployment` |
+| 执行器与死信 | 4 | `list_executors`、`get_executor`、`get_executor_metrics`、`list_dead_letters` |
+| 系统健康与审计 | 2 | `get_scheduler_health`、`list_audit_logs` |
+| 项目与角色 | 3 | `list_projects`、`get_project_members`、`get_my_project_roles` |
+| SOP 与 Agent 协作 | 9 | `sop_list`、`sop_get`、`sop_assignments_pending`、`sop_clarification_reply`、`agent_session_list`、`agent_session_get`、`send_agent_message`、`cancel_agent_session`、`decide_agent_approval` |
+
+> 除本地访问策略守卫（只读开关与破坏性工具白名单）外，所有工具均受控制面服务端鉴权约束：API Key 按 scope 校验，JWT 按用户角色与项目成员角色校验。
+
+### 错误返回语义
+
+后端调用失败或被本地访问策略拦截时，工具返回 `isError: true`：文本消息保留服务端原始报错，对已知错误码附带处置建议，并在 `structuredContent` 中透传 `errorCode` 与 `params`，便于客户端做机器分支判断。
+
+### 开发与校验
+
+```bash
+cd packages/mcp-server
+npm install
+npm test          # Vitest 单元测试
+npm run typecheck # tsc --noEmit
+npm run lint      # ESLint 检查
+npm run build     # tsc 输出至 dist/
+```
+
+构建后可在仓库根目录运行 `npm run test:mcp-tool-surface` 执行真实 stdio 握手与工具面校验。
+
+### 相关文档
+
+- [MCP 工具目录（完整参数参考）](../../docs/atlas/05-interfaces/mcp-tools.md)
+- [CLI 工具（@autocodeflow/cli）](../acf-cli/README.md)
+- [共享契约测试向量（contract-fixtures）](../contract-fixtures/README.md)

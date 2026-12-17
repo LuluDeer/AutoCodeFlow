@@ -1,101 +1,67 @@
-# packages/docs-site — AutoCodeFlow SDK 文档站（ECO-05）
+# packages/docs-site — AutoCodeFlow SDK 文档站
 
-VitePress 构建的 SDK 文档站，**独立目录、独立 lockfile**，不进任何运行时
-包（vitepress 仅为本项目 devDependency）。
+基于 VitePress 构建的 AutoCodeFlow SDK 文档站，采用**独立目录与独立 lockfile**，不进入任何运行时构建产物（`vitepress` 仅作为本目录的 `devDependency`）。
 
-## host 决策（P0-3，ADR 简记）
+## 托管与发布
 
-**裁定：GitHub Pages（项目页）**，部署 workflow =
-`.github/workflows/docs-site-deploy.yml`。
+文档站部署在 **GitHub Pages**（项目页），由 `.github/workflows/docs-site-deploy.yml` 负责自动构建与发布：
 
-- **为何 Pages**：三候选（GitHub Pages / admin-web `/docs/` 独立容器 /
-  静态托管）中，Pages 零服务器成本（容器方案要占部署资源 + 反代路由）；
-  CI 已有 `docs-site-build` job 做构建与死链验证（`ignoreDeadLinks: false`），
-  产物可信；仓库公开，文档站为纯静态 VitePress 产物，无鉴权需求。
-- **base 路径**：Pages 项目页 = `https://<owner>.github.io/AutoCodeFlow/`
-  子路径，`.vitepress/config.mts` 的 `base: '/AutoCodeFlow/'` 与之对齐
-  （换 host 时两处需同步改）；站内链接全部用站点根相对路径，构建时自动拼 base。
-- **触发条件**：仅 `main` push 或 `workflow_dispatch` 触发部署；`develop`
-  push **不部署**（文档站非发布物，避免每次 push 都上 Pages 制造噪音）。
-  PR/push 的构建验证仍由 ci.yml 的 `docs-site-build` 承担。
-- **一次性前置**（仓库管理员）：Settings → Pages → Source 选
-  「GitHub Actions」。
-- **权限**：deploy workflow 按最小权限拆分为 `build`（`contents: read`）与
-  `deploy`（`pages: write`、`id-token: write`、`actions: read`）。
+- **访问地址与 `base` 路径**：项目页位于 `https://<owner>.github.io/AutoCodeFlow/`，因此 `packages/docs-site/.vitepress/config.mts` 中配置了 `base: '/AutoCodeFlow/'`。导航与侧栏配置使用站点根相对路径（如 `/sdk-node`），Markdown 页面内互链使用同目录相对路径（如 `sdk-node`），构建时均自动拼接 `base`。
+- **触发方式**：仅在推送至 `main` 分支或手动触发 `workflow_dispatch` 时部署 Pages；PR 与其他分支的推送由 `.github/workflows/ci.yml` 中的 `docs-site-build` 任务执行同步校验与构建验证。
+- **最小权限拆分**：部署工作流分为 `build`（`contents: read`）与 `deploy`（`pages: write`、`id-token: write`、`actions: read`）两个阶段。
 
-## 内容来源（重组而非重写）
+## 页面与源头文档映射
 
-| 页面 | 来源 |
-|------|------|
-| `index.md` 首页 | 导航入口，摘要自各页 |
-| `getting-started.md` 快速开始 | docs/sdk-guide.md + 双 SDK README 提炼 |
-| `sdk-node.md` | packages/autocodeflow-node-sdk/README.md + SDK 源码 |
-| `sdk-python.md` | packages/autoflow-sdk/README.md + SDK 源码 |
-| `capability-matrix.md` | docs/sdk-guide.md「能力矩阵（ECO-01）」21 项 + 差异裁定 |
-| `examples.md` | examples/ 八组官方示例 README 聚合 + 仓库路径跳转 |
-| `contract.md` | packages/contract-fixtures/README.md + CallbackItemDto 字段表 |
-| `release.md` | docs/sdk-guide.md「版本与发布流程」+ 双 SDK README 发布节 |
+文档站是仓库源头文档的导航化镜像视图，**修改内容时请优先更新源头文档，再同步至本站**：
 
-**内容纪律**：所有代码块与 API 名从 SDK 源码/既有文档搬运核对（ECO-01
-时逐行核对过，ECO-05 重建页时再次核对），不臆造 API；版本号随四包 lockstep
-同步更新（当前 `2.4.0`）。文档站是镜像视图——**内容修改请改源头文档**，再同步到本站。
+| 页面 | 内容来源 |
+|------|----------|
+| `index.md` | 站点首页与快捷入口 |
+| `getting-started.md` | 提炼自 `docs/sdk-guide.md` 与双语言 SDK README |
+| `sdk-node.md` | 同步自 `packages/autocodeflow-node-sdk/README.md` 与 Node.js SDK 源码 |
+| `sdk-python.md` | 同步自 `packages/autoflow-sdk/README.md` 与 Python SDK 源码 |
+| `capability-matrix.md` | 同步自 `docs/sdk-guide.md` 中的 21 项能力矩阵与差异说明 |
+| `examples.md` | 聚合 `examples/` 下的 8 组官方示例说明与仓库跳转链接 |
+| `contract.md` | 同步自 `packages/contract-fixtures/README.md` 与 `CallbackItemDto` 字段定义 |
+| `release.md` | 同步自 `docs/sdk-guide.md` 的版本发布流程说明 |
+| `tutorials.md` / `tutorial-01..05` | 镜像自 `docs/tutorials/index.md` 及对应生产实战教程 |
 
-## 本地运行
+版本号与 `@autocodeflow/sdk`、`autoflow-sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server` 保持 lockstep 一致（当前基线 `2.6.0`），发布时由 `release-please` 通过 `x-release-please-version` 锚点统一广播。
+
+## 本地开发与构建
 
 ```bash
 cd packages/docs-site
-npm install        # 安装 vitepress（devDependency，仅本目录，独立 lockfile）
-npm test           # DOC-09：sync-check 自检 + 九面 drift 主跑（与 CI 同一脚本）
-npm run dev        # http://localhost:5173 热更新预览
-```
-
-**为什么 `test` 不是「代码块可编译」**：站内代码块是 API 参考片段（含占位变量），
-逐个编译会产出大量与文档正确性无关的噪声；它们的**可复制性**由
-`check:sdk-docs-truthfulness`（`sdk-*.md` 已进扫描面）与 `sync-check` 的源码常量
-对账承担。链接有效性由 `npm run build` 的 `ignoreDeadLinks: false` 兜底。`test`
-入口只做「源头 ↔ 站点」九面漂移校验，不再另建一套昂贵的文档编译测试。
-
-## 构建
-
-```bash
-npm run build      # 产物 .vitepress/dist/（已被根 .gitignore 的 dist/ 覆盖，不入库）
+npm install        # 安装依赖（仅限本目录，独立 lockfile）
+npm test           # 运行同步校验器自检与主校验（与 CI 一致）
+npm run dev        # 启动本地热更新预览（默认 http://localhost:5173/AutoCodeFlow/）
+npm run build      # 构建静态产物至 .vitepress/dist/（不入库）
 npm run preview    # 本地预览构建产物
 ```
 
-构建即验收：VitePress 默认 `ignoreDeadLinks: false`，站内死链会使 build
-失败——build 绿即无死链。
+VitePress 配置了 `ignoreDeadLinks: false`，构建过程会自动校验站内链接，存在死链时构建即失败。
 
-## CI
+## 与源头文档的同步校验
 
-- `.github/workflows/ci.yml` 的 `docs-site-build` job 在 push/PR 时执行
-  `sync-check + npm ci && npm run build`（node 24），验证站点可构建、无死链、
-  无白屏级错误，并做 DOC-09 同步校验（见下）。
-- `.github/workflows/docs-site-deploy.yml` 在 main push / 手动触发时执行
-  `sync-check → build → 部署 GitHub Pages`（见上方 host 决策）。
+为防止镜像页面与仓库源头文档或源码常量发生漂移，`packages/docs-site/scripts/sync-check.mjs`（零外部依赖的 Node.js 脚本）会在构建与部署前自动校验以下 9 个维度：
 
-## DOC-09：与仓库源头文档的 drift 同步校验
+| 校验维度 | 对账对象 |
+|----------|----------|
+| lockstep 版本号 | 四包 manifest 与 Python `__version__` ↔ 站点各页版本声明与 `x-release-please-version` 标记行 |
+| 截断常量 | 双 SDK 源码的 `ERROR_MESSAGE_MAX_LENGTH` / `LOGS_MAX_LENGTH` ↔ 站点截断上限说明 |
+| `failureReason` 枚举 | `admin-api` 枚举（15 类全集）↔ Python SDK 白名单（12 类可上报子集）↔ `packages/executor-protocol/protocol.json` |
+| `CallbackItemDto` 字段 | `admin-api` 回调 DTO 源码 ↔ `contract.md` 字段表 |
+| 环境变量注入表 | `docs/sdk-guide.md` ↔ `getting-started.md` 的环境变量清单 |
+| 能力矩阵行数 | `docs/sdk-guide.md` ↔ `capability-matrix.md` 逐行比对，并核对首页与本说明中的 `21 项` 表述 |
+| 契约面表述 | `packages/contract-fixtures/README.md` 与 `contract.json` ↔ `contract.md` |
+| 教程索引条目 | `docs/tutorials/index.md` ↔ `packages/docs-site/.vitepress/config.mts` 中的教程侧栏条目 |
+| 源码真值反查 | 以 `pyproject.toml` 的 `requires-python`、Node SDK 默认重试配置与本地 `failureReason` 校验实现反查站点口径 |
 
-文档站是源头文档的镜像视图，纪律是「**先改源头，再同步到本站**」。为防
-漂移，`packages/docs-site/scripts/sync-check.mjs`（零依赖 node 脚本）在构建/部署前机检九面
-可机检面：
-
-| 判据 | 源头 ↔ 站点 |
-|------|------------|
-| lockstep 版本号 | 四包（双 SDK / mcp-server / acf-cli）manifest + py `__version__` ↔ 站点各页「当前版本」 |
-| 截断常量 | SDK 源码 `ERROR_MESSAGE_MAX_LENGTH`/`LOGS_MAX_LENGTH` ↔ 站点「4 KB/512 KB」表述 |
-| failureReason 枚举 | admin `ExecutionFailureReason`（15 类全集）↔ py 白名单（12 类可上报子集）↔ 契约 `protocol.json` |
-| CallbackItemDto 字段 | admin DTO 源码 ↔ 站点 contract.md 字段表 |
-| env 注入表 | docs/sdk-guide.md ↔ 站点 getting-started.md 变量清单 |
-| 能力矩阵行 | docs/sdk-guide.md ↔ 站点 capability-matrix.md 逐行比对 +「N 项」表述 |
-| 契约面 | contract-fixtures/README.md ↔ 站点 contract.md 四条信封/错误体表述 |
-| 教程索引条目 | docs/tutorials/index.md ↔ 站点 .vitepress/config.mts 的教程 sidebar（按两位序号比条目集合与标题；未镜像的以 `TUTORIAL_MIRROR_EXEMPT` 显式豁免，豁免过期同样红） |
-| 代码即真值（DX-01/02/03） | **方向与前八面相反**：以源码常量为真值反查文档——`pyproject.requires-python` ↔ 四处「Python ≥ x」；`DEFAULT_HTTP_RETRY.maxRetries > 0` ↔ 站点不得说「无自动重试/无隐式重试」；`context.ts` 的 `VALID_FAILURE_REASONS.has()` ↔ 站点不得说「本地不校验」且必须写明 `TypeError` 抛错形态 |
-
-漂移时 exit 1 + 差异清单（CI 红），由人工按清单同步——**不做自动覆盖**
-（会破坏站点侧的导航改写、仓库绝对链接等重组痕迹）。自检：
-`node packages/docs-site/scripts/sync-check.selftest.mjs`（tmp 沙箱注入受控漂移，25 例断言）。
+发现漂移时脚本退出码为 1 并输出差异清单，按清单人工同步即可（不自动覆盖，避免破坏站点专属导航与链接格式）。在仓库根目录可直接运行：
 
 ```bash
-node packages/docs-site/scripts/sync-check.mjs           # 九面校验（构建/部署前置）
-node packages/docs-site/scripts/sync-check.selftest.mjs  # 校验器自检
+npm run check:docs-site-sync
+# 或分别运行：
+node packages/docs-site/scripts/sync-check.selftest.mjs
+node packages/docs-site/scripts/sync-check.mjs
 ```

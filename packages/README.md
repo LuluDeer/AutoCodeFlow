@@ -1,46 +1,49 @@
-# packages — 共享 SDK / CLI / 协议包
+# packages — 共享 SDK、CLI、MCP 与契约包
 
-> 最后核对：2026-12-16 · 对应代码：`packages/*`
+> **受众**：在任务脚本、终端、AI 客户端或平台协作开发中引入共享包的工程师。
+> **状态**：稳定 · **最后核对**：2026-12-17
+> 总览本仓库全部 **11 个共享包**（4 个 lockstep 主线包、4 个 Python 辅助库、2 个协议/契约包与 1 个文档站构建包），提供目录名、发行名、导入名与版本线对照。
 
-本目录是 monorepo 内跨应用复用的发布物：Node/Python 双 SDK、CLI、MCP 服务端、
-执行器协议与契约向量、文档站构建链。各包的职责与用法见其自身 README；本文件只做
-**目录名 ↔ 发行名 ↔ 导入模块名**对照，避免按名字猜依赖踩空。
+## 包清单与命名对照
 
-## 名字对照表
+### 主线 lockstep 发行包（`2.6.0`，`MIT`）
 
-### npm 发行物
+与平台根版本线（`version.txt`）同步发版：
 
-| 目录 | npm 发行名 | 导入包名 | 版本 | 许可 |
-|---|---|---|---|---|
-| `acf-cli/` | `@autocodeflow/cli` | —（可执行命令树） | 2.5.0 | MIT |
-| `autocodeflow-node-sdk/` | `@autocodeflow/sdk` | `@autocodeflow/sdk` | 2.5.0 | MIT |
-| `mcp-server/` | `autocodeflow-mcp-server` | —（MCP 服务端进程） | 2.5.0 | MIT |
-| `docs-site/` | `autocodeflow-docs-site` | —（预发布文档站构建链） | 1.0.1 | AGPL-3.0-only |
+| 目录 | 发行渠道 | 发行名 | 导入模块 / 命令 | 运行时要求 | 版本 | 许可 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [`acf-cli/`](acf-cli/README.md) | npm | `@autocodeflow/cli` | `acf`（CLI 命令） | Node `>= 22.12.0` | `2.6.0` | `MIT` |
+| [`autocodeflow-node-sdk/`](autocodeflow-node-sdk/README.md) | npm | `@autocodeflow/sdk` | `@autocodeflow/sdk` | Node `>= 20` | `2.6.0` | `MIT` |
+| [`mcp-server/`](mcp-server/README.md) | npm | `autocodeflow-mcp-server` | `autocodeflow-mcp`（stdio） | Node `>= 20.19` | `2.6.0` | `MIT` |
+| [`autoflow-sdk/`](autoflow-sdk/README.md) | PyPI | `autoflow-sdk` | `autoflow_sdk` | Python `>= 3.10` | `2.6.0` | `MIT` |
 
-### PyPI 发行物
+### Python 任务辅助库（独立版本线 `0.3.5`，`MIT`）
 
-| 目录 | PyPI 发行名 | 导入模块名 | 版本 | 许可 |
-|---|---|---|---|---|
-| `autoflow-sdk/` | `autoflow-sdk` | `autoflow_sdk` | 2.5.0 | MIT |
-| `autocodeflow-ai/` | `autocodeflow-ai` | `autocodeflow_ai` | 0.3.4 | MIT |
-| `autocodeflow-db/` | `autocodeflow-db` | `autocodeflow_db` | 0.3.4 | MIT |
-| `autocodeflow-http/` | `autocodeflow-http` | `autocodeflow_http` | 0.3.4 | MIT |
-| `autocodeflow-notify/` | `autocodeflow-notify` | `autocodeflow_notify` | 0.3.4 | MIT |
+仓内独立版本线，当前未对外发布至公共 PyPI（支持源码安装或发布至私有 PyPI，版本线治理见 `scripts/version-lines.json`）：
 
-### 不发版的协议/契约目录
+| 目录 | 包名 | 导入模块名 | 运行时要求 | 版本 | 许可 | 用途 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [`autocodeflow-ai/`](autocodeflow-ai/README.md) | `autocodeflow-ai` | `autocodeflow_ai` | Python `>= 3.10` | `0.3.5` | `MIT` | 任务日志与错误根因 AI 分析 |
+| [`autocodeflow-db/`](autocodeflow-db/README.md) | `autocodeflow-db` | `autocodeflow_db` | Python `>= 3.10` | `0.3.5` | `MIT` | 短生命周期任务 PostgreSQL 会话封装 |
+| [`autocodeflow-http/`](autocodeflow-http/README.md) | `autocodeflow-http` | `autocodeflow_http` | Python `>= 3.10` | `0.3.5` | `MIT` | 带重试、Bearer 鉴权与熔断的异步 HTTP 客户端 |
+| [`autocodeflow-notify/`](autocodeflow-notify/README.md) | `autocodeflow-notify` | `autocodeflow_notify` | Python `>= 3.10` | `0.3.5` | `MIT` | 经控制面发送多渠道告警通知 |
 
-| 目录 | 内容 |
-|---|---|
-| `executor-protocol/` | `protocol.json` 执行器注册/心跳/回调协议与兼容性矩阵 |
-| `contract-fixtures/` | `contract.json` 四端共享契约向量与生成的分类器 |
+### 协议、契约与文档站包
 
-## 已知名字坑（登记，勿再踩）
+| 目录 | 定位 | 版本 / 契约版本 | 许可 | 说明 |
+| --- | --- | --- | --- | --- |
+| [`executor-protocol/`](executor-protocol/README.md) | 协议契约（不发版） | `$schemaVersion: 5` · `protocolVersion: 9` | `MIT` | `protocol.json` 与 `device-identity.vectors.json`，三端唯一契约源 |
+| [`contract-fixtures/`](contract-fixtures/README.md) | 契约向量（不发版） | `$schemaVersion: 2` | `MIT` | `contract.json`，客户端响应信封与参数注入共享测试向量 |
+| [`docs-site/`](docs-site/README.md) | 文档站（私有，不发版） | `1.0.1` | `AGPL-3.0-only` | VitePress 文档站构建链与源文档同步校验 |
 
-- **`autocodeflow-sdk` 这个包名不存在**：Node SDK 是 scoped 名 `@autocodeflow/sdk`，
-  Python SDK 是 `autoflow-sdk`。`pip install autocodeflow-sdk` / `npm i autocodeflow-sdk`
-  都会解析失败。
-- **目录名 ≠ 发行名**：`autocodeflow-node-sdk/` 目录对应的 npm 名是 `@autocodeflow/sdk`；
-  `autoflow-sdk/` 目录对应的 PyPI 名是 `autoflow-sdk`。写安装示例、文档引用与依赖声明时
-  以本表为准，不要照目录名拼发行名。
-- 两套命名（`autoflow-*` 与 `autocodeflow-*`、scoped 与非 scoped）是历史遗留；
-  统一命名列入后续 major 评估，未拍板前不要在本目录外改名。
+## 常见命名注意事项
+
+- **不存在 `autocodeflow-sdk` 包名**：Node.js SDK 的 npm 发行名是带作用域的 `@autocodeflow/sdk`，Python SDK 的 PyPI 发行名是 `autoflow-sdk`。执行 `npm i autocodeflow-sdk` 或 `pip install autocodeflow-sdk` 会解析失败。
+- **目录名不等于发行名**：`autocodeflow-node-sdk/` 对应 `@autocodeflow/sdk`，`autoflow-sdk/` 对应 `autoflow-sdk`（导入名 `autoflow_sdk`）。编写依赖声明与安装命令时请以上表为准。
+
+## 相关文档
+
+- [SDK 使用指南](../docs/sdk-guide.md)
+- [CLI 命令地图](../docs/atlas/05-interfaces/cli.md)
+- [MCP 工具目录](../docs/atlas/05-interfaces/mcp-tools.md)
+- [版本线登记表](../scripts/version-lines.json)

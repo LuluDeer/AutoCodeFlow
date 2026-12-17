@@ -1,12 +1,12 @@
 import { defineConfig } from 'vitepress';
 
-// AutoCodeFlow SDK 文档站（ECO-05）
+// AutoCodeFlow SDK 文档站（VitePress）
 // 内容纪律：所有页面为既有文档的「重组」而非重写——
-//   docs/sdk-guide.md（ECO-01 能力矩阵）/ packages/autocodeflow-node-sdk/README.md /
+//   docs/sdk-guide.md（能力矩阵）/ packages/autocodeflow-node-sdk/README.md /
 //   packages/autoflow-sdk/README.md / examples/*/README.md / packages/contract-fixtures/README.md。
 // 仓库相对链接（../ 前缀）一律指向 GitHub 仓库路径，站点内互链用站点根相对路径。
 
-// P0-3 host 决策：GitHub Pages 项目页（ADR 简记见 packages/docs-site/README.md）。
+// 托管策略：GitHub Pages 项目页。
 // 项目页部署在 https://<owner>.github.io/AutoCodeFlow/ 子路径下，VitePress 的
 // base 必须与之对齐，否则静态资源（JS/CSS/logo）全部 404 白屏。
 // 注意：站内链接全部用站点根相对路径（如 /getting-started），VitePress 构建
@@ -45,11 +45,11 @@ export default defineConfig({
             link: 'https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/deployment.md',
           },
           {
-            text: 'CLI 命令地图（69 命令）',
+            text: 'CLI 命令地图（74 命令）',
             link: 'https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/atlas/05-interfaces/cli.md',
           },
           {
-            text: 'MCP 工具地图（56 工具）',
+            text: 'MCP 工具地图（63 工具）',
             link: 'https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/atlas/05-interfaces/mcp-tools.md',
           },
         ],
@@ -63,7 +63,7 @@ export default defineConfig({
         ],
       },
       {
-        text: '教程：从 0 到生产（DOC-06）',
+        text: '教程：从 0 到生产',
         items: [
           { text: '教程索引', link: '/tutorials' },
           { text: '01 · 第一个定时任务', link: '/tutorial-01-first-task' },
@@ -83,7 +83,7 @@ export default defineConfig({
       {
         text: '对照与示例',
         items: [
-          { text: '能力矩阵（ECO-01）', link: '/capability-matrix' },
+          { text: '能力矩阵', link: '/capability-matrix' },
           { text: '官方示例库', link: '/examples' },
         ],
       },
@@ -98,7 +98,7 @@ export default defineConfig({
     socialLinks: [
       { icon: 'github', link: 'https://github.com/LuluDeer/AutoCodeFlow' },
     ],
-    // 显式启用本地搜索（G-3）：不依赖 VitePress 默认行为，并补齐中文 UI 文案
+    // 显式启用本地搜索：不依赖 VitePress 默认行为，并补齐中文 UI 文案
     search: {
       provider: 'local',
       options: {

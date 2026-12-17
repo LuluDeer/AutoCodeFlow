@@ -1,46 +1,42 @@
 <!--
-  提交前请通读下方检查清单并勾选。清单的价值在于强制核对——
-  防止出现「端点或配置已合入、文档未同步」的滞后，勾选项即防线。
-  不适用的小节整段保留、勾「否」或注明 N/A 即可，不要删除——
-  reviewer 需要「看过并裁定不适用」的证据。
+  Review and check all applicable items before submitting. Leave non-applicable items unchecked
+  or mark them N/A—please keep all checklist sections intact for reviewers.
+  提交前请通读下方清单并按实际情况勾选；不适用的条目保留不勾选或标注 N/A 即可，请勿删除清单段落。
 -->
 
-## 变更说明
+## Summary / 变更说明
 
-<!-- 一两句话说清本 PR 做了什么、为什么（可关联 Issue 编号，如 Fixes #123）。 -->
+<!-- Briefly explain what problem this PR solves, the core approach, and any trade-offs. / 简述本次 PR 解决的问题、核心思路及必要取舍。 -->
 
-## 自测证据
+## Related Issue / 关联 Issue
 
-<!-- 贴实际测试通过数与门禁命令输出摘要，例如：`npm run test:api` / `npm run test:web` / `npm run typecheck:all` / `npm run test:docs` 全绿。 -->
+<!-- e.g. Closes #123, Fixes #123, Related #123, or N/A / 例如 Closes #123、Related #123，无对应 Issue 请填「无」。 -->
 
-## API 变更？（DOC-01 检查项，必须逐项勾选）
+## Type of Change / 变更类型
 
-- [ ] **新增/修改端点？** → 若是：必须在本 PR 内列明端点（方法 + 路径），
-      并同步更新 `docs/api-reference.md`（写明更新位置/章节）。
-      例外：纯内部端点（无外部消费方）请注明豁免理由。
-- [ ] **Breaking 变更？**（删字段/改语义/改状态码/收紧鉴权）→ 若是：必须列影响面，
-      并说明四个客户端包是否需同批适配：`acf-cli` / `mcp-server` /
-      `autocodeflow-node-sdk` / `autoflow-sdk`（Python）。
-- [ ] **新增环境变量？** → 若是：必须三处同批登记——
-      `apps/admin-api/src/config/configuration.ts`（+ `app.module.ts` Joi 校验）、
-      `.env.example`、`docs/`（`docs/api-reference.md` 或 `docs/deployment.md` / `docs/operations.md` 对应表）。
-- [ ] **新增数据库迁移？** → 若是：填写迁移时间戳 `____________`
-      （须与 `apps/admin-api/src/migrations/` 文件名一致；仓库内部多会话并行时先查
-      `docs/PLAN-CLAIMS.md` 认领板确认时间戳未被占用，外部社区贡献者可填 `N/A`）。
+- [ ] New feature / 新功能 (`feat`)
+- [ ] Bug fix / 缺陷修复 (`fix`)
+- [ ] Refactor or performance / 重构或性能优化 (`refactor` / `perf`)
+- [ ] Documentation / 文档更新 (`docs`)
+- [ ] Tests, build, or tooling / 测试、构建或工具链调整 (`test` / `chore` / `ci`)
+- [ ] Breaking change / 破坏性变更 (describe impact and migration steps in Summary / 请在变更说明中写明影响面与迁移方式)
 
-## 平台影响？（执行器/桌面端同 commit 纪律）
+## Impact & Sync Checklist / 影响范围与同步检查
 
-- [ ] **改动了 `executor-node` / `executor-python` / `executor-desktop`？** → 若是：
-      `executor-node` 改动必须与重打的 bundle 同一 commit 提交（ADR-005 纪律），
-      Windows 相关行为变更请对照 `docs/VERIFY-MATRIX.md` 补真机项。
-- [ ] **改动了公共包（`packages/*`）？** → 若是：跑受影响包的测试并在自测证据里给出数字。
+- [ ] **Public API / 公开 API**: Updated `docs/api-reference.md` and regenerated OpenAPI / frontend types; noted impact on `packages/acf-cli`, `packages/mcp-server`, `packages/autocodeflow-node-sdk`, `packages/autoflow-sdk` if breaking / 已同步更新文档与生成类型，如有破坏性变更已说明各客户端适配情况
+- [ ] **Env vars / 环境变量**: Updated `apps/admin-api/src/config/configuration.ts`, `.env.example`, and env-var docs / 已同步更新配置代码、示例文件与文档
+- [ ] **DB migrations / 数据库迁移**: Added unique-timestamp migration in `apps/admin-api/src/migrations` and registered it in the index / 已保持迁移时间戳唯一并在迁移索引登记
+- [ ] **Executors & shared packages / 执行器与共享包**: Rebuilt the embedded desktop bundle in the same commit if `apps/executor-node` changed; verified affected `packages/*` / 改动 `apps/executor-node` 已重打桌面端内嵌产物；改动共享包已验证受影响子包
 
-## 交付纪律
+## Testing & Verification / 测试与验证
 
-- [ ] 测试只增不减（基线见 `docs/AGENT_HANDOFF.md` 状态快照）；
-- [ ] `docs/PLAN-CLAIMS.md` 认领状态已同步（仅内部任务认领适用；外部社区 PR 可填 `N/A`）；
-- [ ] 中文 conventional commits，`git log --stat` 核对无他人文件误带入；
-- [ ] 提交已携带 `Signed-off-by`（DCO：`git commit -s`，见 [`CONTRIBUTING.md`](https://github.com/LuluDeer/AutoCodeFlow/blob/main/CONTRIBUTING.md)）；
-- [ ] **新增/移动文档？** → 已在 [`docs/README.md`](https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/README.md) 挂链（否则 CI 的
-      `DOC-GOV` 孤儿检查会红）；一次性报告请放 `docs/archive/`，**不要放仓库根目录**。
-      本地自查：`npm run test:docs`。
+<!-- List commands actually run locally and their results, e.g. `npm run test:api`, `npm run test:web`, `npm run test:quick`, `npm run test:docs`, `npm run typecheck:all`, `npm run ci:preflight`. / 列出本地实际运行的验证命令及结果摘要。 -->
+
+- [ ] Added or updated tests for this change (regression test for bug fixes) / 已补充或更新对应测试（修缺陷含回归测试）
+- [ ] Local tests, typecheck, and lint passed (commands & summary listed above) / 本地测试、类型检查与代码风格检查已通过
+
+## Docs & Merge Checklist / 文档与合入检查
+
+- [ ] Commits follow Conventional Commits and carry DCO sign-off (`git commit -s`, see [CONTRIBUTING.md](https://github.com/LuluDeer/AutoCodeFlow/blob/main/CONTRIBUTING.md)) / 提交信息符合规范且全部附带 DCO 签署行
+- [ ] User-facing docs updated; new docs linked in [docs/README.md](https://github.com/LuluDeer/AutoCodeFlow/blob/main/docs/README.md) and `npm run test:docs` passed / 对外变更已同步文档，新增文档已建入口链接并通过文档检查
+- [ ] Self-reviewed the full diff—no unrelated changes, stray artifacts, or credentials / 已自查完整 diff，未混入无关改动、临时产物或敏感凭据

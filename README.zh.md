@@ -3,485 +3,230 @@
 # <img src="docs/assets/acf-fox-96.png" width="48" height="48" alt="" align="absmiddle"> AutoCodeFlow
 
 <p align="center">
-  <img src="docs/assets/banner-zh.png" alt="AutoCodeFlow — 自托管的自动化调度中台" width="100%">
+  <img src="docs/assets/banner-zh.png" alt="AutoCodeFlow — 自托管自动化与数字员工平台" width="100%">
 </p>
 
-**AutoCodeFlow 是一个自托管的自动化调度中台，其上叠加数字员工层。** 定时脚本、桌面执行器、SOP 和受治理的 AI 员工共用同一套执行与审计底座。运维和开发者继续用熟悉的调度台管理脚本、桌面任务与执行器；业务人员今天就能在工作台走「目标 → 方案卡 → 审批 → SOP 证据」，员工层 Preview 里还能使用已授权的员工。全部跑在你自己的网络内。
+**AutoCodeFlow 是自托管的自动化与数字员工平台。** 定时脚本调度、跨平台桌面执行器、声明式 SOP 与受控 AI 数字员工共用同一套可审计运行时——全部部署在你自己的私网内，数据、凭据与任务执行均不出内网。
+
+> **当前发布基线**：平台 `v2.6.0`（GitHub Pre-release，与 `@autocodeflow/sdk`、`autoflow-sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server` 同步 lockstep）· 桌面执行器 `desktop-v1.12.4`（独立发版线 Latest Release）· Python 任务辅助库 `0.3.5` · **最后核对**：2026-12-17
 
 ```bash
 git clone https://github.com/LuluDeer/AutoCodeFlow.git && cd AutoCodeFlow && ./scripts/demo.sh
 ```
 
-一条命令起一套隔离的本地栈（不动你的 `.env`），seed 演示任务与 SOP、触发一次运行并打印 UI 地址和管理员口令。首次构建镜像约 3–8 分钟。详见[快速上手](docs/quickstart.md) · [定位说明](docs/POSITIONING.md)。
+一条命令启动隔离本地栈（不修改已有 `.env`），自动注入演示任务与 SOP、执行首跑并打印管理界面（`http://localhost:8088`）、API 文档（`http://127.0.0.1:3105/api/docs`）与管理员口令。停止使用 `./scripts/demo.sh --down`，清理数据卷使用 `--reset`。详见[快速上手](docs/quickstart.md)与[产品定位](docs/POSITIONING.md#中文)。
 
-## 两层产品，一套运行时
+## 核心能力
 
-| 层 | 负责什么 | 现状 |
+AutoCodeFlow 在同一套执行与审计底座上提供三层能力，并由**工作台与管理中台一体化壳层**（`admin-web`，融合业务工作台对话流、驾驶舱 `?view=cockpit` 与运维管理台）统一承载：
+
+| 能力层 | 状态 | 核心能力 |
 |---|---|---|
-| **自动化调度底座** | Cron / Webhook / DAG 脚本、Node / Python / 桌面执行器、SOP、MCP、产物与审计 | **稳定 — v2.5.0** |
-| **数字员工层** | 员工与版本、按人授权、配额、私人/团队记忆、员工 Web 工作台、逐次求值审计 | **Preview — Phase 0/1**（中台 + Web；客户端未交付） |
+| **自动化调度核心** | 稳定 | Cron、固定间隔、Webhook、API 与 DAG 依赖链调度；支持 JS/TS、Python（`uv` 多版本隔离）与 Shell；互斥组与阻塞策略；任务模板、版本快照与一键回滚；SSE 实时日志流与产物归档；RBAC 与项目级缺省拒绝、JWT + TOTP 2FA + OIDC SSO + 限权 API Key + 凭据加密隔离；6 渠道告警通知（企微 / 钉钉 / 飞书 / Slack / Email / Webhook）；内置私有 npm（Verdaccio `:4873`）与自研 FastAPI 私有 PyPI（`:8003`）；全量审计日志与 Prometheus 指标。 |
+| **SOP 与 Agent 协作** | 稳定 | 声明式 SOP（目标、验收标准、能力边界与版本发布）；AI 执行器多模态协作（含截图诊断闭环）；人工审批流与会话级免审授权治理；运营值守 Agent（`ops_watch`）；业务工作台对话转 SOP 草稿；63 工具 MCP Server 与 74 命令 `acf` CLI。 |
+| **数字员工与显式编排层** | 已交付核心闭环 | 员工实体与不可变版本、用户授权 Grant（批量授权/撤销、到期控制、申请审批、离职一键回收）、分身（Clone）与隔离、主脑裁决（红线与低置信度自动转人工）；业务对象、工作项与资源租约（Fencing Token 防并发冲突）、三层配额（用户 / 员工 / 节点）、四域记忆（私人 / 岗位 / 任务 / 经审批升格的团队记忆）、组织架构与主管审批链（L1/L2）、层级预算分配与成本报表；显式编排图（`Orchestration`：Graph / Fork-Join / Checkpoint / 人工与机器闸门 / 节点级暂停·重试·接管 / Reconciler 与 SLA 升级通知）；客户端个人节点设备指纹绑定、个人节点隔离派发闸、独立工作台窗口，以及经系统文件选择器与原生二次确认的只读本地文件授权与审计留痕。 |
 
-今天要定时脚本、桌面自动化或 SOP 执行，直接用自动化底座；数字员工层是同一套运行时上的升级路径——不牺牲下面的调度、日志和审计。
+### 与同类方案对比
 
-## 是什么 / 还不是什么
-
-| 现在是什么 | 现在还不是 |
-|---|---|
-| 脚本与桌面 GUI 动作的**调度器 + 执行器集群**，带日志、重试，以及基于落库时间戳的**可审计时间线** | 逐步**重放**引擎——时间线只映射创建/开始/结束时刻，不重建每一步操作 |
-| **确定性的方案卡脚手架**与 SOP 流水线：commit 只产生草稿，必须管理员发布才生效 | **AI 自主规划器**——不会自己设计方案；没有人工发布这一步，任何内容都不会上线 |
-| **业务工作台（部分）**：桌面独立窗口与 `/workbench` 让流程负责人提交目标、查看确定性方案卡、跟踪会话；会话 → SOP 指派直连尚未接通 | 成品级业务驾驶舱——目标到证据仍沿 SOP 发布/指派链路完成 |
-| **数字员工层（Preview）**：员工 + 不可变版本、只能收窄的按人授权、类型化配额、私人/团队记忆、Web 工作台 | 成品级**客户端**数字员工——设备绑定、personal 节点自动注册、本地能力授权、原生客户端员工列表都尚未交付 |
-| **受治理的委托（Preview）**：到期/撤销、批量授权/撤销、离职回收，以及管理员审批后的团队记忆升格 | 「员工什么都能干」——员工会话目前是只读工具 + `notify.send`，任意本地桌面能力仍待补 |
-| 结构化 `[trace]` 日志，`traceparent` 贯穿 admin → 执行器 → 回调 | 现在就能用的 Jaeger 追踪界面——span 只在进程内，**OTLP 出站尚未实现** |
-
-> 调度中台是稳定底座：脚本、桌面、SOP 与审计今天就能用。数字员工层是同一套运行时上的增值产品，不是底座替代品，也还不是客户端员工。
-
-## 🧭 这是什么
-
-AutoCodeFlow 有一套执行与审计底座，上面叠两层产品：
-
-- **自动化调度底座（稳定）** — Cron / 固定频率 / Webhook / DAG，JS / Python / Shell；日志、重试、超时、并发闸与告警；Windows/Linux 桌面执行器，适合没有 API 的内网系统；SOP 把「目标 + 验收」交给真实机器执行；MCP Server、CLI 与 SDK 供 Agent 和代码接入。
-- **业务工作台（部分）** — 中台 `/workbench` 与桌面独立窗口：提交目标、查看确定性方案卡、跟踪会话与审批；会话 → SOP 指派直连仍在接线。
-- **数字员工层（Preview）** — 员工 + 不可变的已发布版本（岗位/人格、能力集、记忆与审批策略）；按用户授权只能收窄岗位能力；类型化配额（日运行 / 月运行 / 最大并发）；私人记忆 + 管理员审批后的团队记忆；定时触发器、使用统计与逐次求值审计。
-- **员工工作台（Preview）** — **我的员工**、发现员工/申请/撤回、员工对话、私人记忆抽屉、收藏与待审批事项。业务人员不需要写 Cron、UUID 或 Glue 脚本。
-- **员工治理（Preview）** — 批量授权/撤销、到期失效、一键离职（撤销授权 + 节点 orphaned + 关闭会话）、CSV 批量建号、个人/共享节点生命周期，以及 `(员工, 主体, 能力)` 三元组审计。
-- **跑在你的网里** — 执行器主动拉取任务（Pull），不需要对公网暴露入站端口；私有依赖也能装。
-
-## 🔍 先找到你要的入口
-
-| 你要做的事 | 从这几篇开始 |
-|---|---|
-| 先在一台机器上把整套跑起来 | `./scripts/demo.sh` → [快速上手](docs/quickstart.md) |
-| 把散落的 crontab 收成可观测的任务 | 任务 → 新建（或 **任务模板**） |
-| 理解一次运行为什么可控 | [工作原理](#how-it-works) → [安全](SECURITY.md) |
-| 自动化一个没有 API 的内网/桌面系统 | [桌面执行器](docs/design/agent-and-deployment/07-executor-agent.md) → [执行器路线图](docs/design/agent-and-deployment/06-roadmap.md) |
-| 让 Agent 真的把 SOP 干完 | [SOP 协议](docs/design/agent-and-deployment/04-sop-protocol.md) → [MCP 工具](docs/atlas/05-interfaces/mcp-tools.md) |
-| 试一遍数字员工层（Preview） | `node scripts/demo-employee-desk-seed.mjs …` → `/workbench` → **我的员工** |
-| 定义员工、授权与配额（Preview） | `/employees` → 员工详情（版本 / 授权 / 使用情况 / 记忆升格 / 定时运行） |
-| 部署到自己的服务器 | [部署指南](docs/deployment.md) → [运维手册](docs/operations.md) |
-| 从自己的代码里接进来 | [CLI 用法](docs/atlas/05-interfaces/cli.md) → [SDK 指南](docs/sdk-guide.md) |
-
-## ⚡ 一条命令跑起来
-
-```bash
-git clone https://github.com/LuluDeer/AutoCodeFlow.git
-cd AutoCodeFlow
-./scripts/demo.sh
-```
-
-脚本会生成随机口令、起一套**隔离的**本地栈（不碰你的 `.env`），seed 3 个 demo 任务 + 3 条 SOP，触发一次并等到 `SUCCESS`，最后打印 UI 地址与管理员口令。首次运行需要构建镜像（约 3–8 分钟，视网络），之后启动约 30 秒：
-
-- UI：**http://localhost:8088**
-- API 文档：http://127.0.0.1:3105/api/docs
-- 停止：`./scripts/demo.sh --down`；重置：`./scripts/demo.sh --reset`
-
-![一键 demo 启动后的 AutoCodeFlow 控制台仪表盘，展示预置演示任务、成功率指标与执行器状态](docs/assets/screenshots/zh/dashboard.png)
-
-从模板创建 → 触发 → 产物（无需写代码）：
-
-![从内置任务模板一键创建并触发后的执行详情页，展示实时日志与生成的产物文件](docs/assets/screenshots/zh/demo-template-run.png)
-
-**任务模板** — 不写代码，直接实例化一个可运行任务：
-
-![内置任务模板库页面，无需写代码即可一键实例化定时备份、健康巡检与 Webhook 探活任务](docs/assets/screenshots/zh/task-templates.png)
-
-## 🧑‍💼 数字员工演示（Preview，工作台）
-
-栈跑起来后，seed 一套完整的员工闭环：
-
-```bash
-node scripts/demo-employee-desk-seed.mjs \
-  --base-url http://localhost:3105 --username admin --password '<管理员口令>'
-```
-
-脚本幂等：注册 `notify.send` + `report.daily` 能力，创建并发布演示员工（`demo-employee-notify-desk`），创建业务用户并授予该员工。用脚本打印的演示账号登录（`demo-employee-user-1`，口令默认 `Demo@123456`，除非传了 `--user-password`），打开 **工作台 → 我的员工** 即可开始对话；`--clean` 回滚演示数据。
-
-要看 ask → 批准 → 重放闭环（`notify.send` 调用挂在审批闸门上，管理员批准后恰好发送一次），用 `node scripts/demo-employee-desk-approval-seed.mjs`，并按脚本头部说明准备本地 OpenAI-compatible mock provider 与 `MOCK_LLM_BASE_URL`。
-
-## 🖥️ 桌面 Agent 演示（Linux X11）
-
-```bash
-./scripts/demo-desktop-agent.sh   # 无需 Docker / LLM / API key
-```
-
-它跑通 **SOP → plan → GUI 动作 → 沙箱试跑 → acceptance → delivered**：控制流、闸门、`X11GuiDriver`、workspace 沙箱与验收都是生产代码。默认用脚本化 plan（无需 key）；设置 `ACF_LLM_API_KEY` / `ACF_LLM_BASE_URL` / `ACF_LLM_MODEL` 可换真实 OpenAI-compatible provider（已用 `deepseek-v4.1-flash-1017` 跑通）。只想过一遍 GUI 驱动可用 `./scripts/demo-desktop-gui.sh`。
-
-无 Electron 的 **headless 执行器**：`./scripts/demo-headless-agent.mjs` 会注册一个执行器、把真实 SOP 指派给它，走 `AgentHost` → 中台 LLM relay → 沙箱试跑 → 验收 → `completed`（需先配好 AI provider）。
-
-多模态：`/agent-collab/llm` 已支持 `text + image_url`。执行器默认把 GUI 截图作为 **inline `data:image/png;base64`** 附到下一轮（实测 provider 可直接识别真实截图，无需公网媒体 host）；超大图（>1.5MB）才回落到 `ACF_MEDIA_BASE_URL`。
-
-截图诊断闭环：`./scripts/demo-desktop-agent-diagnose.sh` 先故意输入 `wrong-token`，真实模型看截图后清空并改成正确 token，最终 `delivered`（需 `ACF_LLM_*`）。
-
-中台 ops Agent：`node scripts/demo-ops-agent.mjs`——真实模型在 `ops_watch` 会话里调 `get_execution_stats`/`list_executions`/`get_execution_logs`，对 demo 任务给出可读结论（需 AI provider）。
-
-![桌面 Agent 在 Linux X11 会话中执行 SOP 的演示界面，展示 GUI 操作、沙箱试跑与验收闭环](docs/assets/screenshots/zh/desktop-agent-sop.png)
-
-## 🎯 五种用法
-
-| 你想做的事 | 用什么 | 从哪里开始 |
+| 方案 | 擅长领域 | AutoCodeFlow 的差异 |
 |---|---|---|
-| 把散落的 crontab 收成可观测的任务 | 定时脚本 + 执行器 | 任务 → 新建（或任务模板） |
-| 操作没有 API 的内网/桌面系统 | 桌面执行器 + GUI/浏览器 | 执行器 → 安装向导 |
-| 让 AI Agent 把 SOP 端到端干完 | MCP Server + SOP | `acf` CLI / MCP / SOP 页面 |
-| 把重复工作交给受治理的 AI 员工（Preview） | 员工 + 授权 + 工作台 | **工作台 → 我的员工** |
-| 为团队运营一批数字员工（Preview） | 员工、版本、授权、配额 | `/employees` → 创建 → 发布 → 授权 |
+| `crontab` / systemd timer | 单机定时执行 | 补齐集群调度、重试超时、实时日志、RBAC、审计与桌面执行 |
+| XXL-JOB / Kestra | 服务端脚本编排 | 补齐跨平台桌面执行器、浏览器/GUI 自动化、SOP 与受控数字员工 |
+| n8n / Dify | SaaS 与 API 工作流 | 执行器 Pull 模式无需入站端口、内置私有 npm/PyPI、项目级缺省拒绝与本地个人节点隔离 |
+| 商业 RPA（UiPath / 影刀等） | 商业桌面流程自动化 | 开源自托管、代码优先的脚本调度与声明式 SOP 运行在同一底座 |
+| **AutoCodeFlow** | 内网自托管的自动化调度与受控数字员工统一运行时 | 非托管 SaaS，也不替代 Spark/Flink 级大数据计算引擎 |
 
-## 🆚 为什么不是……
+## 边界与已知限制
 
-| 方案 | 它擅长 | 它不覆盖 |
-|---|---|---|
-| crontab / systemd timer | 单机定时 | 多机、日志、重试、审计、桌面 |
-| XXL-JOB / Kestra | 服务端脚本编排 | 桌面 GUI、浏览器、AI Agent |
-| n8n / Dify | SaaS / API 工作流 | 自托管执行器、桌面、私服依赖 |
-| UiPath / 影刀 | 商业 RPA | 开源、自托管、代码优先、脚本调度 |
-| ChatGPT / Claude + RPA 脚本 | 对话辅助与一次性自动化 | 受治理的员工身份、按人授权、配额、记忆隔离、审计链 |
-| **AutoCodeFlow** | 自动化调度中台 + 受治理的员工层，同一套运行时 | 不是大数据引擎，不是托管 SaaS，也不是多租户员工市场 |
+以下边界按当前源码现状如实说明：
 
-## 🧑‍💻 适合谁 / 不适合谁
+- **分布式追踪**：已全链路透传 W3C `traceparent` 并输出结构化 `[trace]` 日志，OTLP / Jaeger 外部上报尚未接入。
+- **桌面 GUI 驱动**：Windows（PowerShell/Win32，Beta）与 Linux X11/Xvfb 可用；Wayland 与 macOS 暂不上报 `gui` 能力（macOS 仍完整支持脚本执行、文件系统、HTTP 与可选浏览器自动化）。
+- **客户端本地能力**：已落地个人节点绑定/隔离与只读本地文件授权；面向数字员工的通用任意本地桌面能力仍在持续扩展中。
+- **桌面安装包体积**：按需运行时下载的压缩包解压尚未闭环，当前发布包仍内置 Playwright Chromium（macOS `.dmg` 体积上限 240 MiB）。
 
-**适合**：需要定时脚本、桌面自动化、SOP 执行与可审计执行链的运维与开发者；以及通过工作台提交目标的业务人员（部分能力）和想在同一套底座上增加受治理员工层（Preview）的管理员。
-**不适合**：想要开箱即用的托管 SaaS 或多租户员工市场、需要 Spark/Flink 级数据编排、完全不想碰命令行的团队。
-
-> 桌面 GUI 能力现状：Linux X11/XWayland 已真机验收；Windows GUI 为 beta（focus/click/type/screenshot + 应用白名单）；macOS 仅侦察。详见 [执行器 Agent 路线图](docs/design/agent-and-deployment/06-roadmap.md)。
-
-> **Status**：当前平台版本为 **v2.5.0**（2026-12-07 发布）；桌面执行器独立发版（`desktop-v1.12.3`，2026-12-07）。**自动化底座稳定**；**数字员工层为 Preview**——Phase 0 已交付，Phase 1 已在中台与 Web 工作台交付，Phase 2 部分、Phase 3 未开始。**客户端员工尚未交付**：设备绑定、personal 节点自动注册、本地能力授权、原生客户端员工列表仍未完成。self-hosted first——2.x 内 API 仍可能变化，生产使用请钉 release tag。 · **最后核对**：2026-12-10
-
-### 🔭 下一步：客户端员工（C1–C4）
-
-员工层的下一个里程碑，是从中台 Web 走到客户端，让「员工真的在用户机器上干活」：
-
-1. **C1 — 设备绑定 + personal 节点**：长期登录态、稳定设备指纹、自动注册 `personal` 节点（幂等），锁屏/退出即离线。
-2. **C2 — 客户端员工列表**：桌面工作台显示「通用助手 + 已授权员工」，复用中台 `employee_chat` 会话。
-3. **C3 — 本地能力按会话申请**：分级能力申请（先只读文件/目录）、用户显式确认、每次授予留审计。
-4. **C4 — 隔离红队**：personal 节点拒绝他人任务派发（403）；同一设备 A/B 切换零跨用户会话与记忆泄漏。
-
-## 🖼️ 界面一览
-
-<details>
-<summary>展开全部截图（中台 + 执行器）</summary>
-
-> 中台与执行器截图拍摄于 2026-12-04（v2.4.0，真栈 + `npm run demo:seed` 演示数据），侧边栏即 IA-v2（工作台 / 执行中心 / SOP 与模板 / 资源 / 系统）。**数字员工页面（`/employees`、工作台「我的员工」、私人记忆抽屉、授权申请队列）在这些截图之后才上线，尚未入镜**；下方既有页面截图未变。桌面端「配置向导 / 状态监控」同为 2026-12-04 重拍，历史与应用两页沿用 2026-11-23 的本地台账截图（临时实例没有本机历史）。
-> 重拍：`node scripts/capture-docs-screenshots.mjs --password <admin 密码>`（中台 12 页 × 中英）；`node scripts/capture-desktop-screenshots.mjs --secret <EXECUTOR_SECRET>`（桌面端，需先 `cd apps/executor-desktop && npm run build`），见 [scripts 台账](docs/atlas/06-infra/scripts.md)。
-
-### 中台（admin-web）
-
-> **狐狸是产品吉祥物**：它标记「这就是我们的产品」——侧边栏标志位、登录页、404、空态，以及上面的首图。
-> 六边形标志没有消失：它仍是**状态语汇**，留在执行器托盘图标与架构图里。
-> 两套形象、同一套色板，理由见 [design-system/brand/README.md](design-system/brand/README.md) §4。
-
-**控制台** — 任务总量、成功率、执行趋势、调度延迟与执行器资源。
-
-![AutoCodeFlow 管理台控制台页面，展示任务总量、成功率、执行趋势、调度延迟与执行器资源](docs/assets/screenshots/zh/dashboard.png)
-
-**任务调度** — Cron / 固定频率 / 手动任务，状态、下次执行与运行时一目了然。
-
-![任务调度列表页面，展示 Cron、固定频率与手动任务的状态、下次执行时间与运行时](docs/assets/screenshots/zh/tasks.png)
-
-**执行记录** — 全量执行历史，可按状态、执行器与时间窗口过滤。
-
-![执行记录列表页面，支持按状态、执行器与时间窗口筛选历史运行](docs/assets/screenshots/zh/executions.png)
-
-**执行详情** — 执行日志、时间线、重试链、参数与产物。
-
-![执行详情页面，展示实时日志流、执行时间线、重试链、触发参数与可下载产物](docs/assets/screenshots/zh/execution-detail.png)
-
-**执行器** — 在线状态、CPU / 内存 / 磁盘、心跳与任务并发。
-
-![执行器集群列表页面，展示各节点在线状态、CPU、内存、磁盘、心跳与任务并发数](docs/assets/screenshots/zh/executors.png)
-
-**执行器详情** — 资源趋势、成功率与令牌轮换。
-
-![执行器详情页面，展示资源使用趋势、成功率统计与令牌轮换操作](docs/assets/screenshots/zh/executor-detail.png)
-
-**任务详情** — Glue 脚本、依赖 DAG、执行记录、版本历史与回滚。
-
-![任务详情页面，展示 Glue 脚本、依赖 DAG、执行记录、版本历史与一键回滚](docs/assets/screenshots/zh/task-detail.png)
-
-**应用管理** — 应用版本、部署状态与批量升级。
-
-![应用管理页面，展示应用版本、部署状态与批量升级操作](docs/assets/screenshots/zh/applications.png)
-
-**SOP 管理** — 声明式目标契约、能力域边界、不可变版本与 Agent 指派追踪。
-
-![SOP 管理页面，展示已发布的标准作业程序、能力域、不可变版本与 Agent 指派状态](docs/assets/screenshots/zh/sops.png)
-
-**审计日志** — 任务、部署、凭据与审批的全量操作留痕与筛选检索。
-
-![审计日志页面，展示任务、部署、凭据与审批全量操作记录及筛选条件](docs/assets/screenshots/zh/audit.png)
-
-### 执行器（executor-desktop）
-
-Electron 桌面执行器：装在任何一台机器上，常驻系统托盘，自动注册上线并接收调度任务。
-
-**连接向导** — 5 步完成连接、本机信息、下载源与确认。
-
-![桌面执行器五步连接向导界面，引导完成 Admin API 地址、本机信息与下载源配置](docs/assets/screenshots/zh/executor-desktop/wizard.png)
-
-**状态监控** — 在线状态、心跳、实时运行日志与最近失败。
-
-![桌面执行器状态监控界面，展示在线心跳、实时运行日志与最近失败记录](docs/assets/screenshots/zh/executor-desktop/status-live.png)
-
-**执行历史** — 按任务分组的运行记录，失败原因直接可见。
-
-![桌面执行器执行历史界面，按任务分组展示历史运行状态与失败原因](docs/assets/screenshots/zh/executor-desktop/history.png)
-
-**本地应用** — 已部署应用、多版本并存与卸载。
-
-![桌面执行器本地应用管理界面，展示已部署应用版本、运行状态与卸载入口](docs/assets/screenshots/zh/executor-desktop/apps-detail.png)
-
-> 英文界面截图见 [English](README.md#english) 章节（`docs/assets/screenshots/en/`）。
-
-</details>
-
-## 🏗️ 系统架构
+## 系统架构
 
 <p align="center">
   <img src="docs/assets/architecture-zh.png" alt="AutoCodeFlow 系统架构图" width="100%">
 </p>
 
-**控制面**（admin-api + admin-web + PostgreSQL + Redis）持有全部调度决策、状态与审计。其中的**数字员工域（Preview）**在同一套调度与审计之上新增员工与不可变版本、按用户授权、配额、个人/共享节点、会话线程、私人/团队记忆，以及 `(员工, 主体, 能力)` 求值审计。
-**执行面**（executor-node / executor-python / executor-desktop）无状态，主动注册、心跳、领任务、回调。
+- **控制面（Control Plane）**：`admin-api`（NestJS 12 + TypeORM + PostgreSQL 16 + Redis 7 / BullMQ，默认 `:3105`，39 个模块）负责调度决策、显式编排、数字员工治理、审批与全量审计；`admin-web`（React 19 + Vite 8 + Ant Design 6）提供一体化的业务工作台、驾驶舱与管理控制台。
+- **执行面（Execution Plane，Pull 模式）**：`executor-node`（`:8002`，Node `>=24`）、`executor-python`（`:8001`，Python 3.12 + `uv` + 可选 `bwrap` 沙箱）与 `executor-desktop`（Electron 桌面端，内嵌执行器与 Agent Worker，含系统托盘、安装向导与独立工作台窗口）。执行器主动注册、心跳并拉取任务，无需在内网开放入站端口。
 
 <details>
-<summary>纯文本结构（不加载图片、不依赖图形渲染）</summary>
+<summary>展开纯文本拓扑与技术栈</summary>
 
 ```text
-浏览器 / CLI / MCP / SDK
-        │  REST + SSE
-        ▼
-┌──────────────────────────────────────────────┐
-│ admin-api (NestJS, :3105)                    │
-│  · 调度器：Cron / fixed-rate / DAG / 手动     │
-│  · 数字员工（Preview）：版本 · 授权 · 配额     │
-│  · 记忆（Preview）· 节点 · 会话线程            │
-│  · 回调接收 → 执行记录 / 日志分片 / 产物       │
-│  · RBAC / API Key / 审计 / 通知分发           │
-└───────┬──────────────────┬───────────────────┘
-        │                  │
-   PostgreSQL 16       Redis 7 + BullMQ
-   （元数据/审计）      （队列/缓存/多实例协调）
-        ▲
-        │ 注册 / 心跳 / 领任务 / 回调（Pull）
-        │
-┌───────┴────────────┬───────────────────┬──────────────────┐
-│ executor-node      │ executor-python   │ executor-desktop │
-│ JS / Shell 任务    │ Python 任务       │ 桌面 / 本地自动化 │
-│ :8002              │ :8001 · uv 多版本 │ Electron 托盘常驻 │
-└────────────────────┴───────────────────┴──────────────────┘
-        │ 按需拉取依赖
-        ▼
- 私有仓库：npm (Verdaccio) · PyPI
+浏览器（业务工作台 / 驾驶舱 / 管理台）· acf CLI（74 命令）· MCP（63 工具）· 双 SDK
+                                  │  REST + SSE
+                                  ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ admin-api (NestJS 12 · :3105 · 39 个模块)                             │
+│  · 调度核心：Cron / 固定间隔 / Webhook / API / DAG / 互斥组            │
+│  · SOP 与 Agent 协作 · 显式编排图（Graph / Fork-Join / Checkpoint）    │
+│  · 数字员工：版本 · 授权 · 分身 · 租约 · 三层配额 · 四域记忆            │
+│  · 组织与预算 · RBAC 缺省拒绝 · 6 渠道告警 · 全量审计                  │
+└──────────────┬──────────────────────────────────┬────────────────────┘
+          PostgreSQL 16                    Redis 7 + BullMQ
+               ▲
+               │ 注册 / 心跳 / 领任务 / 回调（Pull 模式）
+┌──────────────┴──────────┬───────────────────────┬────────────────────┐
+│ executor-node (:8002)   │ executor-python (:8001)│ executor-desktop  │
+│ JS/TS · Shell (Node 24) │ Python 3.12 · uv · bwrap│ Electron · Agent  │
+└─────────────────────────┴───────────────────────┴────────────────────┘
+               │ 按需拉取内网依赖
+               ▼
+   私有 npm（Verdaccio :4873）· 私有 PyPI（FastAPI :8003）
 ```
 
-</details>
-
-细化到每个模块的拆解见 [架构图谱（Atlas）](docs/atlas/README.md) 与 [ADR](docs/adr/README.md)。
-
-<a name="how-it-works-zh"></a>
-
-## ⚙️ 工作方式
-
-这张图是交互契约，不只是拓扑：下面每条箭头都会留下一条你能打开的记录，每个停点都是一项你能改的策略。
-
-```mermaid
-flowchart LR
-    IN["admin-web · acf CLI · MCP Server · SDK"] -->|"REST + SSE"| CP["控制面<br/>admin-api<br/>调度 · 队列<br/>记录 · 审计"]
-    WB["业务工作台<br/>我的员工 · 私人记忆"] -->|"员工会话"| CP
-    CP --> EMP["数字员工域（Preview）<br/>版本 · 授权 · 配额 · 记忆"]
-    EMP --> AG["Agent 会话<br/>推理 → 工具 → 观察"]
-    CP -->|"注册 / 心跳 / 领任务"| EX["执行面<br/>node · python · desktop"]
-    EX -->|"状态 · 日志 · 产物"| CP
-    AG -->|"有副作用的工具调用"| GATE{"审批门"}
-    GATE -->|"grant"| AG
-    GATE -->|"deny 或无人处理"| CP
-```
-
-| 组件 | 负责什么 | 你在界面上实际看到什么 |
-|---|---|---|
-| **控制面**（`admin-api`、`admin-web`） | 调度决策、入队与并发闸、执行记录、员工版本/授权/配额、记忆、审计、审批、通知 | 任务状态、执行时间线、实时日志、员工名册、等你处理的那一列 |
-| **数字员工域（Preview）** | 员工版本快照（岗位/人格、能力上限）、授权收窄、配额裁决、节点生命周期、私人/团队记忆隔离、逐次求值 | 有效能力集、剩余配额、卡在审批门的工具调用、`(员工, 主体, 能力)` 审计行 |
-| **执行面**（`executor-node` / `-python` / `-desktop`） | 领任务、装依赖、真正执行、回报状态/日志/产物 | 执行器在线与心跳、负载、亲和标签命中、桌面截图 |
-| **Agent 会话** | 多轮「推理 → 工具 → 观察」，按会话类型限定工具清单，处理澄清 | 每一步的类型和成本，以及卡在审批门的工具调用 |
-| **存储** | PostgreSQL 是事实源，Redis 承载队列，产物落盘 | 可回放的时间线：执行记录是事实，界面只是它的投影 |
-
-**交互路径**
-
-- **提交一次执行** — 接口立即返回执行 id，运行期日志经 SSE 流式推送；事后仍可按 `fromLine` 分页补齐，刷新页面不等于日志消失。
-- **领取任务** — 执行器主动拉取，不开放入站端口。心跳超时会判定离线，任务按阻塞 / misfire 策略处置，不会静默消失。
-- **员工工具调用** — 会话先解析员工版本（能力上限 E）、用户 active 授权（G）与会话授予（S），再对每个工具按 `E ∩ G ∩ S` + 策略求值。`employee_chat` 是只读集 + `notify.send`；`ask` 停在审批门，批准后**恰好重放一次**；`deny` 只有求值审计、零副作用。
-- **有副作用的工具调用** — 会话停在审批门，逐次 grant 或 deny；没人回答不等于放行。
-- **模型瞬时失败** — 会话进入 `waiting_for=auto_resume`，**每个会话最多自动补一次**（条件写，多副本下只有一个赢家）；再失败就停在原处等人 `resume`，不是无限重试。
-- **长会话** — 上下文折叠留账本（第几轮、折叠前后 token、折掉几条、是否收敛），「第 N 轮模型看到了什么」始终答得出来；折叠不改写原始 step。
-- **SOP 澄清循环** — 执行器 Agent 提问会另开 `sop_review` 会话（`parentSessionId` 保住因果链），处置只有三种：直接答复 / 修订发新版本 / 升级人工；到 `maxRounds` 强制升级。
-
-<details>
-<summary>展开：一次任务从创建到通知经过什么</summary>
-
-```text
-创建任务
-  └─ 调度器判定（Cron / Webhook / 手动 / DAG 前置 / 维护窗口）
-      └─ 按阻塞与并发策略入队
-          └─ 执行器领取 —— 领取是条件写，只会有一个赢家
-              └─ 拉取脚本 / 安装私有 npm、PyPI 依赖
-                  └─ 执行；日志按分片经 SSE 流出
-                      └─ 回报状态 + 退出码 + 产物
-                          └─ 通知（企业微信 / 钉钉 / Slack / SMTP）
-                              └─ 失败时可叠加 AI 根因分析
-```
-
-</details>
-
-## ✨ 核心能力
-
-<details>
-<summary>展开完整能力矩阵</summary>
-
-| 能力 | 说明 |
+| 层级 | 技术栈 |
 |---|---|
-| **调度** | Cron（5 段表达式 + 时区）、固定频率、手动触发、Webhook 入站、任务依赖 DAG、维护窗口 |
-| **执行策略** | 超时与超时预警、最大重试与可重试错误白名单、并发闸/互斥组、阻塞策略、misfire 策略、执行器亲和/反亲和标签 |
-| **多执行器** | Node.js / Python / Electron 桌面三类执行器；自动注册、心跳保活、负载感知分发、多实例一致性（outbox + claim） |
-| **脚本形态** | 内置 Glue 脚本（在线编辑器、起步模板）、Git 仓库、应用 zip 包；私有 npm/PyPI 依赖安装 |
-| **可观测** | SSE 实时日志、执行趋势与成功率、调度延迟、Prometheus 指标、traceId 全链贯穿（可选 `OTEL_ENABLED`，span 只在进程内 `[trace]` 日志输出，**尚未 OTLP 出站**，见[部署指南](docs/deployment.md)）、Loki 日志聚合 |
-| **告警通知** | 企业微信、钉钉、Slack Webhook、SMTP 邮件；规则、静默期、HMAC 签名校验 |
-| **安全（底座）** | RBAC（项目级角色）、作用域 API Key、TOTP 双因子、OIDC SSO、审计日志、部署第二人审批、Python 任务可选 bubblewrap 沙箱（secure overlay） |
-| **AI** | OpenAI / Ollama / Qwen：失败根因分析、调度建议、应用健康分析；MCP Server 让 Agent 直接管理任务 |
-| **交付** | `acf` CLI（74 个子命令）、Node/Python 双 SDK、MCP Server（63 个工具）、VitePress 文档站 |
-| **数字员工层（Preview）** | 员工 + 不可变已发布版本（岗位/人格、能力集、记忆与审批策略）；发布/归档；`employee_trigger` 定时触发；使用统计 + CSV 导出；逐次求值审计 |
-| **工作台与记忆（Preview）** | 我的员工、发现/申请/撤回授权、员工对话、私人记忆（查看/搜索/新增/删除）、管理员审批的团队记忆升格、收藏、待审批收件箱 |
-| **员工治理（Preview）** | 按用户授权只能收窄岗位；批量授权/撤销（≤200）；到期失效；类型化配额（日运行 / 月运行 / 最大并发）；一键离职；CSV 批量建号；个人/共享节点生命周期（orphan/revoke） |
+| 控制面 | NestJS 12 · TypeORM · PostgreSQL 16 · Redis 7 · BullMQ |
+| Web 控制台与工作台 | React 19 · Vite 8 · Ant Design 6 · TypeScript |
+| 执行器 | Node.js `>=24` · Python 3.12 + `uv` + 可选 `bwrap` · Electron |
+| 私有包仓库 | Verdaccio（npm `:4873`）· 自研 FastAPI（PyPI `:8003`） |
+| 工具链与可观测 | Commander.js（`acf`）· MCP SDK · Prometheus · Grafana · Loki · Alertmanager |
 
 </details>
 
-## 🚀 快速开始
+## 界面预览
 
-> 想先看效果？`./scripts/demo.sh` 会在隔离端口起一套带 seed 的本地栈（不碰 `.env`），约 1–3 分钟；下面是自定义配置的路径。
+![AutoCodeFlow 控制台仪表盘，展示预置演示任务、成功率指标与执行器在线状态](docs/assets/screenshots/zh/dashboard.png)
 
-### 方式一：Docker Compose（推荐试跑）
+<details>
+<summary>展开完整界面截图（管理中台与桌面执行器）</summary>
+
+> 品牌视觉说明：狐狸形象作为产品吉祥物用于控制台、文档站与页头；六边形图形保留为执行器托盘状态语汇与架构图符号，详见 [design-system/brand/README.md](design-system/brand/README.md)。
+
+### 工作台、数字员工与编排图
+
+- **AI Agent 工作台与工作台驾驶舱**
+  ![AI Agent 业务工作台，展示我的员工侧栏、对话协作流与起步快捷卡](docs/assets/screenshots/zh/workbench.png)
+  ![工作台驾驶舱，展示分身台账、待裁决、工作项与组织树视图](docs/assets/screenshots/zh/workbench-cockpit.png)
+- **数字员工管理与显式编排图**
+  ![数字员工管理页面，展示已发布员工版本、角色与授权申请入口](docs/assets/screenshots/zh/employees.png)
+  ![显式编排图列表页面，展示编排图版本、启用状态与去重键](docs/assets/screenshots/zh/orchestration-graphs.png)
+
+### 管理中台
+
+- **任务调度与内置模板**
+  ![任务调度列表页面，展示 Cron、固定频率与手动任务](docs/assets/screenshots/zh/tasks.png)
+  ![内置任务模板库页面](docs/assets/screenshots/zh/task-templates.png)
+- **执行记录与实时详情**
+  ![执行记录列表页面](docs/assets/screenshots/zh/executions.png)
+  ![执行详情页面，展示实时日志流、时间线与产物下载](docs/assets/screenshots/zh/execution-detail.png)
+- **执行器、应用部署、SOP 与审计**
+  ![执行器集群列表页面](docs/assets/screenshots/zh/executors.png)
+  ![应用管理与批量升级页面](docs/assets/screenshots/zh/applications.png)
+  ![SOP 标准作业程序管理页面](docs/assets/screenshots/zh/sops.png)
+  ![全量审计日志页面](docs/assets/screenshots/zh/audit.png)
+- **桌面 Agent SOP 执行**
+  ![桌面 Agent 在 Linux X11 会话中执行 SOP 的演示界面](docs/assets/screenshots/zh/desktop-agent-sop.png)
+
+### 桌面执行器
+
+![桌面执行器连接向导界面](docs/assets/screenshots/zh/executor-desktop/wizard.png)
+![桌面执行器状态监控与实时日志界面](docs/assets/screenshots/zh/executor-desktop/status-live.png)
+![桌面执行器执行历史界面](docs/assets/screenshots/zh/executor-desktop/history.png)
+![桌面执行器本地应用管理界面](docs/assets/screenshots/zh/executor-desktop/apps-detail.png)
+
+</details>
+
+## 快速开始
+
+### 1. 一键隔离体验
 
 ```bash
 git clone https://github.com/LuluDeer/AutoCodeFlow.git
 cd AutoCodeFlow
+./scripts/demo.sh          # 界面：http://localhost:8088 · API 文档：http://127.0.0.1:3105/api/docs
+# ./scripts/demo.sh --down  （停止）  |  ./scripts/demo.sh --reset  （清理数据卷）
+```
 
+`scripts/` 下另提供专项演示脚本：
+- 数字员工工作台演示数据：`scripts/demo-employee-desk-seed.mjs`
+- Linux X11 桌面 Agent 与截图诊断闭环：`scripts/demo-desktop-agent.sh`、`scripts/demo-desktop-agent-diagnose.sh`
+- 中台运营值守 Agent：`scripts/demo-ops-agent.mjs`
+
+### 2. Docker Compose 或生产部署
+
+```bash
 cp .env.example .env
-# 必改：INITIAL_ADMIN_PASSWORD（>= 8 位，弱口令会被启动校验拒绝）
-#      POSTGRES_PASSWORD / JWT_SECRET / JWT_REFRESH_SECRET / EXECUTOR_SECRET
-# 本地试跑还需要：ALLOW_LOOPBACK_CORS=true
-#   （compose 默认 NODE_ENV=production + localhost 的 CORS 来源，生产守卫会拒绝
-#    loopback 来源，除非显式设置——不设则 admin-api 启动即退出。生产请用真实域名。）
-vim .env
-
-docker compose up -d
-docker compose ps          # 全部 healthy 即启动完成
+# 必填强口令与密钥：INITIAL_ADMIN_PASSWORD（>= 8 位）、POSTGRES_PASSWORD、
+# JWT_SECRET、JWT_REFRESH_SECRET、EXECUTOR_SECRET；本地试跑还需设置 ALLOW_LOOPBACK_CORS=true
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
 ```
 
-打开 **http://localhost**，用 `.env` 中的管理员账号登录。首次登录后请立即修改密码。
+生产环境推荐使用 `./deploy.sh`（支持源码模式与 Docker 模式，自动执行预检、备份与数据库迁移；可执行 `./deploy.sh doctor` 提前体检）。详见[部署指南](docs/deployment.md)。
 
-### 方式二：一键部署脚本（生产）
+### 3. 本地源码开发
 
-`deploy.sh` 支持**源码模式**与 **Docker 模式**，8 阶段流水线：
-预检 → 配置 → 依赖 → 构建 → 基础设施 → 迁移（自动备份）→ 启动 → 验证。
+前置依赖：Node.js `>=24`、Python 3.12 + `uv`、Docker（提供 PostgreSQL 16 与 Redis 7）。
 
 ```bash
-sudo ./deploy.sh --mode source --env production --i-know-its-production   # 生产源码部署
-./deploy.sh --mode docker --env staging --build                          # 试跑环境
-./deploy.sh doctor                                                       # 部署前体检
-./deploy.sh doctor --json                                                # 结构化体检（Agent 可用）
+make install
+make dev
 ```
 
-### 方式三：本地开发
+### 默认服务端点
 
-```bash
-make infra-up                                  # 仅启动 PostgreSQL + Redis
-make install                                   # 安装全部依赖
-cd apps/admin-api && npm run migration:run && cd ../..
-make dev                                       # admin-api + admin-web + 两个执行器
-```
-
-### 造一套演示数据
-
-```bash
-make demo-seed    # 注入 demo- 前缀的任务、执行记录与 SOP（需 admin-api 已启动）
-```
-
-### 访问地址
-
-| 服务 | 地址 | 说明 |
+| 服务 | 默认地址 | 说明 |
 |---|---|---|
-| 管理后台 | http://localhost | admin-web（生产由 nginx 托管） |
-| API 文档 | http://localhost:3105/api/docs | Swagger / OpenAPI |
-| 健康检查 | http://localhost:3105/api/health/live · `/api/health/ready` | 存活 / 就绪 |
-| Prometheus 指标 | http://localhost:3105/api/metrics | 需 JWT；可用 `METRICS_PROMETHEUS_ENABLED=false` 关闭 |
-| npm 私有仓库 | http://localhost/npm/ | Verdaccio |
-| PyPI 私有仓库 | http://localhost/pypi/ | 自建 FastAPI 私服 |
-| 执行器 | :8001（python）· :8002（node） | 默认仅绑定 127.0.0.1 |
+| 管理后台与业务工作台 | `http://localhost`（演示模式 `:8088`） | 含工作台对话流与驾驶舱 `?view=cockpit` |
+| Admin API 与 Swagger 文档 | `http://127.0.0.1:3105/api/docs` | 健康检查：`/api/health/live`、`/api/health/ready` |
+| Prometheus 指标 | `http://127.0.0.1:3105/api/metrics` | 需 JWT 或 `METRICS_SCRAPER_TOKEN` 鉴权；可选 `--profile monitoring` 监控栈 |
+| 私有 npm / PyPI 仓库 | `:4873`（Verdaccio）· `:8003`（FastAPI） | 经 nginx 反代暴露为 `/npm/` 与 `/pypi/` |
+| 执行器 | `:8001`（Python）· `:8002`（Node） | 默认绑定回环地址，通过 Pull 模式连接控制面 |
 
-> 监控栈为可选 profile：`docker compose --profile monitoring up -d`
-> （Prometheus :9090 · Grafana :3000 · Alertmanager :9093 · Loki :3100）；Jaeger collector/UI `--profile jaeger`（:16686，容器可起，但**平台 span 尚未出站**）；
-> 备份 `--profile backup`；对象存储（RustFS，S3 兼容）`--profile rustfs`；数据库副本 `--profile replica`。
->
-> 追踪口径：`OTEL_ENABLED=true` 时 W3C `traceparent` 在 admin → 执行器 → 回调间贯穿、执行详情页展示 traceId；span 只在 admin-api 进程内以 `[trace]` 结构化日志输出（代码里只有 `@opentelemetry/api`，**无 `sdk-*`/exporter**），所以 Jaeger UI 暂时是空的——挂上 `TracerProvider` 并把 `OTEL_EXPORTER_OTLP_ENDPOINT` 指到 `jaeger:4317` 后才有数据。现状与升级路径见[部署指南·OTEL / Jaeger](docs/deployment.md)。
+## CLI、SDK 与 MCP
 
-## 🛠️ 客户端与集成
-
-### CLI（`acf`）
+### `acf` CLI（74 个命令）
 
 ```bash
 npm install -g @autocodeflow/cli
-
-acf login --url http://localhost:3105 --user admin        # 交互式登录（支持 TOTP）
-acf task list                                             # 任务列表
-acf task trigger <taskId> --wait                          # 触发并等待终态（失败退出码 1）
-acf task logs <execId> --tail 200                         # 拉取执行日志
-acf executor list                                         # 执行器列表
-acf app deploy <appId> --executor <id>                    # 部署应用到执行器
+acf login --url http://localhost:3105 --user admin
+acf task list
+acf task trigger <taskId> --wait
+# CI 或自动化脚本通过环境变量注入限权 API Key：
+ACF_API_URL=http://localhost:3105 ACF_API_KEY=acf_... acf task list
 ```
 
-CI 场景推荐用环境变量注入凭证（不落盘）：`ACF_API_URL` / `ACF_TOKEN`。
+完整子命令与选项见 [CLI 命令地图](docs/atlas/05-interfaces/cli.md)。
 
-**API Key 也能直接给 `acf` 用**——同一套 `Bearer` 通道，无需先登录：
-
-```bash
-ACF_API_URL=http://localhost:3105 ACF_TOKEN=acf_... acf task list
-```
-
-scope 决定能跑哪些子命令（`readonly` 只读 / `trigger` +单任务触发 / `manage` +其余写面）。两条边界：`/api-keys`、`auth`、`users`、`config` 是 **JWT-only 面**，所以 `acf login` / `acf apikey …` 用 API Key 会 401；且纯 API Key 没有 refresh token，401 时 CLI 会清掉**本地已保存**的登录态（env 注入的 `ACF_TOKEN` 不受影响）。
-
-完整命令地图见 [CLI 命令地图](docs/atlas/05-interfaces/cli.md)。
-
-### SDK
+### Node.js 与 Python SDK
 
 ```bash
 npm install @autocodeflow/sdk     # Node.js
 pip install autoflow-sdk          # Python
 ```
 
-在 **SDK 任务**里显式引入 `ctx`（Glue 脚本走系统运行时、不安装 requirements；需要 SDK 时用应用包或依赖渠道）：
+> 说明：Glue 内联脚本运行在系统运行时中，不安装 `requirements`；如需第三方依赖或引入 SDK，请使用 Git 仓库或 Zip 应用包。任务脚本中需显式引入 `TaskContext`：
 
-```js
-// Node.js —— 需在任务依赖里声明 @autocodeflow/sdk
-const { TaskContext } = require('@autocodeflow/sdk');
+```ts
+import { TaskContext } from '@autocodeflow/sdk';
+
 const ctx = TaskContext.fromEnv();
 async function main() {
   const res = await ctx.http.get('/api/tasks?pageSize=5');
-  ctx.logger.info('tasks fetched', { meta: { count: res.list.length } });
+  ctx.logger.info('tasks fetched', { count: res.list.length });
   return ctx.success('done', { count: res.list.length });
 }
 main().catch((err) => { ctx.logger.error(err.message); process.exitCode = 1; });
 ```
 
 ```python
-# Python —— 需安装 autoflow-sdk
 from autoflow_sdk import TaskContext
+
 ctx = TaskContext.from_env()
-rows = load_rows()                      # 你的业务代码
+rows = load_rows()
 ctx.log.info("rows=%d", len(rows))
 ctx.report_success(summary="etl done", duration_ms=412)
 ```
 
-能力对照与差异裁定见 [SDK 指南](docs/sdk-guide.md)，可运行示例见 [examples/](examples/README.md)。
+详见 [SDK 使用指南](docs/sdk-guide.md)、[8 组官方可运行示例](examples/README.md) 以及 [SDK 在线文档站](https://luludeer.github.io/AutoCodeFlow/)。
 
-### MCP Server（AI Agent 集成）
+### MCP Server（63 个工具）
 
 ```json
 {
@@ -491,133 +236,55 @@ ctx.report_success(summary="etl done", duration_ms=412)
       "args": ["-y", "autocodeflow-mcp-server"],
       "env": {
         "AUTOCODEFLOW_API_URL": "http://localhost:3105",
-        "AUTOCODEFLOW_API_TOKEN": "acf_<你的 API Key>"
+        "AUTOCODEFLOW_API_KEY": "acf_<你的 API Key>"
       }
     }
   }
 }
 ```
 
-`AUTOCODEFLOW_API_TOKEN` **既接受 API Key，也接受用户 JWT**：
+推荐使用 `AUTOCODEFLOW_API_KEY` 传入限权 API Key（`readonly` / `trigger` / `manage`），也可使用 `AUTOCODEFLOW_API_TOKEN`（配合可选的 `AUTOCODEFLOW_API_REFRESH_TOKEN`）传入用户 JWT。详见 [packages/mcp-server/README.md](packages/mcp-server/README.md#中文) 与 [MCP 工具地图](docs/atlas/05-interfaces/mcp-tools.md)。
 
-- **API Key（常驻 MCP 推荐）**——中台「系统 → 系统设置 → API Keys → 新建」，选 `readonly` / `trigger` / `manage`，弹窗里的 `acf_…` 明文**只显示一次**（服务端只存哈希）。可设有效期或永不过期，吊销下一次调用即生效。它是 JWT 的真子集，但 MCP 的 63 个工具都不碰凭证/用户/系统配置端点，所以够用。
-- **用户 JWT（只有它能用 ADMIN-only 工具）**——中台前端没有「复制我的 token」入口，用 `acf login` 后从 `~/.config/acf-cli/config.json` 取 `token`（15 分钟）；再配 `AUTOCODEFLOW_API_REFRESH_TOKEN`（同文件的 `refreshToken`，30 天）才能在 401 时自动续期，否则每 15 分钟要重启进程换新 token。
-
-63 个工具覆盖任务、执行、执行器、应用部署、SOP、审计与审批；权限由 **API Key scope 或 JWT 角色**在服务端强制。
-详见 [packages/mcp-server/README.md](packages/mcp-server/README.md) 与 [MCP 工具地图](docs/atlas/05-interfaces/mcp-tools.md)。
-
-## 📦 技术栈
-
-| 层 | 技术 |
-|---|---|
-| **控制面** | NestJS · TypeORM · PostgreSQL 16 · Redis 7 · BullMQ |
-| **管理台** | React 19 · Vite · Ant Design · TypeScript · Recharts |
-| **执行器** | Node.js 24（Express）· Python 3.12（FastAPI）· Electron |
-| **私有仓库** | Verdaccio（npm）· 自建 FastAPI（PyPI） |
-| **CLI / SDK / MCP** | Commander.js · axios / httpx · MCP SDK |
-| **可观测** | Prometheus · Grafana · Loki · OpenTelemetry API（span 未出站）· Alertmanager |
-| **部署** | Docker Compose · 源码模式（systemd + nginx）· 多实例 HA |
-
-## 🗂️ 仓库结构
+## 仓库结构与文档
 
 ```text
 AutoCodeFlow/
-├── apps/
-│   ├── admin-api/            控制面后端（REST + SSE + 调度 + 审计；数字员工域 Preview）
-│   ├── admin-web/            管理台 + 业务工作台 SPA
-│   ├── executor-node/        Node.js 执行器（:8002）
-│   ├── executor-python/      Python 执行器（:8001，uv 多版本）
-│   ├── executor-desktop/     Electron 桌面执行器（托盘常驻）
-│   ├── registry-npm/         私有 npm 仓库（Verdaccio 配置）
-│   └── registry-pypi/        私有 PyPI 仓库（FastAPI）
-├── packages/
-│   ├── acf-cli/              acf 命令行工具（@autocodeflow/cli）
-│   ├── mcp-server/           MCP Server（AI Agent 集成，63 个工具）
-│   ├── autocodeflow-node-sdk/ Node.js SDK（@autocodeflow/sdk）
-│   ├── autoflow-sdk/         Python SDK（autoflow-sdk）
-│   ├── autocodeflow-ai/      Python AI 辅助库（0.3.2，仓内冻结）
-│   ├── autocodeflow-db/      Python 数据库辅助库（0.3.2，暂未发公共 PyPI）
-│   ├── autocodeflow-http/    Python HTTP 辅助库（0.3.2，仓内冻结）
-│   ├── autocodeflow-notify/  Python 通知辅助库（0.3.2，仓内冻结）
-│   ├── contract-fixtures/    四端共享响应信封与序列化契约向量
-│   ├── executor-protocol/    执行器协议契约（zod + pydantic 双生成）
-│   └── docs-site/            VitePress 文档站
-├── deploy/                   frp / gost / 单机部署叠加配置与指南
-├── design-system/            品牌资产（狐狸形象、六边形托盘、设计令牌）
-├── docs/                     文档（入口：docs/README.md）· 展示图：docs/assets/
-├── examples/                 8 组可运行的官方示例
-├── infra/                    反向代理、监控、基础设施 compose
-├── scripts/                  构建、校验、自检与守卫脚本
-└── deploy.sh                 一键部署（源码 / Docker 双模）
+├── apps/       admin-api · admin-web · executor-{node,python,desktop} · registry-{npm,pypi}
+├── packages/   acf-cli · mcp-server · autocodeflow-node-sdk · autoflow-sdk ·
+│               autocodeflow-{ai,db,http,notify} (0.3.5) · contract-fixtures ·
+│               executor-protocol · docs-site
+├── deploy/     frp / gost / 本地部署配置与手册
+├── docs/       文档中心（docs/README.md）· 架构图谱 · 教程 · ADR
+├── examples/   8 组官方可运行示例
+├── infra/      nginx、监控与基础设施 compose 配置
+├── scripts/    演示、构建、校验与 CI 守卫脚本
+└── deploy.sh   一键源码 / Docker 部署脚本
 ```
-
-根目录只放仓库级文件（README / LICENSE / CHANGELOG / CONTRIBUTING / SECURITY / 部署脚本与 compose），
-其余文档一律进 [`docs/`](docs/README.md)，一次性报告进 [`docs/archive/`](docs/archive/README.md)——
-由 CI 的 `DOC-GOV` 守卫（`scripts/docs/check-docs.mjs`：死链 / 孤儿文档 / 根目录洁癖）强制执行。
-
-## 📚 文档
 
 | 文档 | 说明 |
 |---|---|
-| [**文档中心**](docs/README.md) | **从这里开始**——按角色索引全部文档 |
-| [升级指南](docs/UPGRADING.md) | v1.15 → v2.3 迁移矩阵、破坏性变更与回滚 |
-| [数字员工专项规划](docs/plan/digital-employee-program.md) | 定位、决策台账、领域模型与分阶段计划 |
-| [ADR-046](docs/adr/adr-046-digital-employee-identity.md) · [ADR-047](docs/adr/adr-047-digital-employee-phase1-evaluation-and-grants.md) | 数字员工身份/权限模型与 Phase 1 表结构 |
-| [路线图](docs/ROADMAP.md) | 当前重点、P0–P2 与明确不做清单 |
-| [快速上手](docs/quickstart.md) | 5 分钟跑通第一条定时任务 |
-| [部署指南](docs/deployment.md) | 系统要求、环境变量、升级与回滚 |
-| [运维手册](docs/operations.md) | 日常运维、备份恢复、扩容、故障排查 |
-| [开发指南](docs/development.md) | 本地开发、测试、代码规范 |
-| [SDK 指南](docs/sdk-guide.md) | Node / Python 双 SDK 能力矩阵与用法 |
-| [API 参考](docs/api-reference.md) | REST 端点契约、认证、错误码 |
-| [架构图谱](docs/atlas/README.md) | 全项目结构 / 功能 / 关系彻底拆解 |
-| [教程](docs/tutorials/index.md) | 按真实上线顺序编排的五篇教程 |
-| [架构决策记录](docs/adr/README.md) | 改架构前必读的 ADR |
-| [可观测性](docs/observability/README.md) | 指标、日志与告警配置 |
-| [获取帮助](SUPPORT.md) · [安全策略](SECURITY.md) | 去哪提问、如何报告漏洞 |
+| [**文档中心**](docs/README.md) | 按角色索引全仓文档的主入口 |
+| [快速上手](docs/quickstart.md) · [生产实战教程](docs/tutorials/index.md) | 5 分钟试跑与按上线顺序编排的 5 篇教程 |
+| [部署指南](docs/deployment.md) · [运维手册](docs/operations.md) · [升级指南](docs/UPGRADING.md) | 环境要求、变量配置、日常运维、备份与版本升级 |
+| [开发指南](docs/development.md) · [架构图谱](docs/atlas/README.md) · [架构决策（ADR）](docs/adr/README.md) | 本地开发、模块拆解与架构决策记录 |
+| [SDK 指南](docs/sdk-guide.md) · [API 参考](docs/api-reference.md) · [可观测性](docs/observability/README.md) | 双语言 SDK 对照、REST 接口契约与监控告警 |
+| [数字员工规划](docs/plan/digital-employee-program.md) · [SOP 协议](docs/design/agent-and-deployment/04-sop-protocol.md) · [路线图](docs/ROADMAP.md#中文) | 数字员工体系、SOP 契约与演进方向 |
+| [获取帮助](SUPPORT.md#中文) · [安全策略](SECURITY.md#中文) · [贡献指南](CONTRIBUTING.md#中文) | 提问渠道、漏洞上报方式与协作规范 |
 
-## 🔒 安全
+## 安全、贡献与许可证
 
-- **RBAC** — 项目级角色（owner / developer / viewer），路由级门控与 CI 守卫（`check-route-authz-matrix`）。
-- **凭证** — 作用域 API Key、per-execution 回调令牌、执行器共享令牌轮换、TOTP 双因子、OIDC SSO。
-- **隔离** — Python 任务可选 bubblewrap 沙箱（secure overlay：用户命名空间 + 只读根 + PrivateTmp）；子进程环境变量白名单。
-- **网络** — 出站请求统一 SSRF 守卫 + DNS pin（私网默认拒绝，按集成按需开启）。
-- **审计** — 全量操作审计日志、部署第二人审批、可回溯的配置历史（不做步骤重放）。
-- **供应链** — 依赖审计日志、密钥扫描（gitleaks）、镜像多架构构建闸、发布卫生审计。
-- **员工层（Preview）** — 授权只能收窄已发布岗位；有效能力 = 岗位 ∩ 授权 ∩ 会话，在工具调用边界求值。私人记忆在 SQL 层按 `(员工, 本人, 域)` 过滤，`sensitive` 记忆永不可升格为团队记忆；类型化配额 fail-closed；离职一次动作撤销授权、节点 orphaned、关闭在途会话并留审计。
-
-安全漏洞请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。
-
-## 🤝 贡献
-
-1. Fork 本仓库并创建分支：`git checkout -b feat/your-feature`
-2. 遵循 [Conventional Commits](https://www.conventionalcommits.org/) 提交
-3. 跑对应测试（`npm run test:api` / `test:web` / `test:python` …）
-4. 提交 PR 并填写检查清单（见 [CONTRIBUTING.md](CONTRIBUTING.md)）
-
-CI 覆盖 admin-api、admin-web、三类执行器、双 SDK、CLI、MCP Server、部署脚本与文档守卫。
-
-## 📄 许可证
-
-AutoCodeFlow 自 v1.4.0 起采用**分组件许可**：
+- **安全机制**：项目级缺省拒绝 RBAC、JWT + TOTP 2FA + OIDC SSO + 限权 API Key、凭据加密隔离、Python 任务可选 `bwrap` 沙箱、出站 SSRF 防护与 DNS Pinning、数字员工授权收窄与原生二次确认的只读本地文件访问，以及全量操作与审批审计留痕。安全漏洞请按 [SECURITY.md](SECURITY.md#中文) 私下报告。
+- **参与贡献**：请遵循 [Conventional Commits](https://www.conventionalcommits.org/) 规范并参阅 [CONTRIBUTING.md](CONTRIBUTING.md#中文)。
+- **许可证**（自 v1.4.0 起采用分组件许可；v1.3.0 及更早版本保持 MIT）：
 
 | 组件 | 许可证 |
 |---|---|
-| **平台核心**（`apps/*` + `packages/docs-site`） | [AGPL-3.0-only](LICENSE) |
-| **客户端 SDK 与工具**（CLI、Node/Python SDK、MCP Server） | MIT |
-| **执行器协议**（第三方执行器集成） | MIT |
-
-v1.3.0 及更早版本继续以 MIT 提供。
-
-## 🙏 致谢
-
-[NestJS](https://nestjs.com/) · [React](https://react.dev/) · [Ant Design](https://ant.design/) ·
-[TypeORM](https://typeorm.io/) · [BullMQ](https://docs.bullmq.io/) · [Electron](https://www.electronjs.org/) ·
-[Vite](https://vite.dev/) · [FastAPI](https://fastapi.tiangolo.com/) · [Verdaccio](https://verdaccio.org/)
+| **平台核心、执行器与文档站**（`apps/*`、`packages/docs-site`） | [AGPL-3.0-only](LICENSE) |
+| **客户端 SDK、CLI、MCP、Python 辅助库与协议夹具包**（`@autocodeflow/sdk`、`autoflow-sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`、`autocodeflow-{ai,db,http,notify}`、`executor-protocol`、`contract-fixtures`） | MIT |
 
 ---
 
-<p align="center"><sub>© 2026 LuluDeer · 用 ❤️ 与 TypeScript / Python 构建</sub></p>
+<p align="center"><sub>© 2026 LuluDeer · 使用 TypeScript 与 Python 构建</sub></p>
 
 ---
 

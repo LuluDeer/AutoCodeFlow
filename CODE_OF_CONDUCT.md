@@ -38,12 +38,12 @@
 
 ## 举报
 
-如遇骚扰、滥用或其他不可接受的行为，请通过以下方式联系维护者：
+如遇骚扰、滥用或其他不可接受的行为，请通过以下私密渠道联系项目维护者：
 
-- GitHub 私密报告（借用 GitHub 私密安全通道作为私密举报入口）：https://github.com/LuluDeer/AutoCodeFlow/security/advisories/new
-- 或通过维护者的 GitHub 主页联系
+- 通过维护者的 [GitHub 主页（@LuluDeer）](https://github.com/LuluDeer) 获取公开联系邮箱私下发送邮件，标题建议注明 `[CODE OF CONDUCT] AutoCodeFlow`；
+- 如不便发送邮件，亦可使用仓库的 [GitHub 私密报告通道](https://github.com/LuluDeer/AutoCodeFlow/security/advisories/new) 发起私密沟通（请在正文中说明为行为准则举报而非安全漏洞）。
 
-所有投诉都会被及时、公正地审阅与调查。维护者有义务对举报者身份保密。
+所有投诉都会被及时、公正地审阅与调查。维护者有义务对举报者身份严格保密。
 
 ## 执行准则
 
@@ -58,5 +58,4 @@
 
 ## 归属
 
-本公约改编自 [Contributor Covenant](https://www.contributor-covenant.org/) v2.1，
-可在 https://www.contributor-covenant.org/version/2/1/code_of_conduct/ 查看原文。
+本公约改编自 [Contributor Covenant v2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/)，更多说明可参阅 [Contributor Covenant 常见问题](https://www.contributor-covenant.org/faq/)。

@@ -1,87 +1,82 @@
 # AutoCodeFlow 私有 PyPI Registry
 
-> **受众**：配置私有 PyPI 源的运维 / 开发者 · **状态**：稳定 · **最后核对**：2026-11-22
+> **受众**：开发、调试或运维私有 PyPI 仓库的工程师。
+> **状态**：稳定 · **最后核对**：2026-12-17
+> 自研轻量 PEP 503 兼容私有 PyPI 服务（`AutoFlow PyPI Registry 1.0.0`，基于 FastAPI + Python 3.12，非 `pypiserver`，`AGPL-3.0-only`），供执行器安装私有 Python 依赖包。
 
-轻量 PEP 503 兼容私有 PyPI 服务，供执行器安装私有依赖包。
+## 核心能力与架构
 
-## 服务定位
+- **协议兼容**：完整提供 PEP 503 `/simple/` 根索引与包级索引（带 `#sha256=` 校验片段）、twine/pip 包上传（`POST /` 与 `POST /upload`）、包下载（`GET` / `HEAD /packages/{package_name}/{filename}`）与管理删除（`DELETE /admin/packages/{package_name}`）。
+- **fail-closed 认证**：启动时强制校验 `REGISTRY_PASS` 非空、不得为内置默认弱口令且凭据仅含 ASCII 字符，否则拒绝启动；仅本地调试可通过 `ALLOW_DEFAULT_CREDS=1` 放行。
+- **防覆盖与幂等上传**：相同包名和版本号重复上传时，字节完全一致返回幂等 `200`，内容不同返回 `409 Conflict` 拒绝覆盖已发布制品。
+- **体积与防爆破防护**：上传入口在读入请求体前预检 `Content-Length`（缺失返回 `411`，超过 `50 MiB` 限制返回 `413`）；同一对端 IP 连续认证失败 5 次后触发指数退避（返回 `429` 与 `Retry-After`，上限 `300s`）。
+- **原子落盘与审计日志**：制品与其 `.sha256` sidecar 均采用同目录临时文件 + 原子硬链到位，sidecar 落盘失败自动回滚制品；上传、下载、删除与认证事件均输出单行 JSON 审计日志（`registry.pypi.upload` / `.download` / `.delete` / `.auth`）。
+- **与控制面的关系**：服务默认监听 `8003`（容器编排中仅映射至宿主回环地址）；`admin-api` 经 `/api/registry/` 代理上传与管理请求，`admin-web` 不直连本服务。
 
-- **协议**：兼容 `pip install --index-url http://host:8003/simple/`
-- **功能**：包上传（twine upload）、简单索引（PEP 503 `/simple/`）、包下载、基本认证
-- **运行形态**：容器镜像（`docker-compose.yml` 中 `registry-pypi` 服务，端口 8003）
-- **与 admin-api 的关系**：admin-api 代理上传路由（`/api/registry/`），admin-web 经 nginx 同源或 admin-api 代理访问，不直连
+## 快速开始
 
-## 配置
-
-| 环境变量 | 默认值 | 说明 |
-|---|---|---|
-| `REGISTRY_USER` | `autoflow` | 基本认证用户名 |
-| `REGISTRY_PASS` | （空） | 基本认证密码。**空值时拒绝启动**（E-10 fail-closed） |
-| `PACKAGES_DIR` | `./packages` | 包存储目录 |
-| `REGISTRY_CORS_ORIGINS` | （空） | CORS 白名单（逗号分隔），未配置不挂 CORS 中间件 |
-
-## 安全基线
-
-- **E-10**：弱口令/空密码/非 ASCII 凭据 fail-closed（拒绝启动）
-- **E-09**：容器以非 root 用户运行
-- **E-39**：CORS 收紧为显式白名单（非 `*`）
-- **A7**：上传面收敛——仅认证用户可写
-- **P1-1（2026-10-26）**：上传路由（`POST /` 与 `/upload`）在认证/读 body 之前
-  预检 Content-Length——缺失（chunked）411、超限（> 50 MiB + 64 KiB 余量）413，
-  不把无界请求体收进 /tmp tmpfs；twine/pip/admin-api 代理恒带 Content-Length
-  （代理侧已同步显式设置，见 `apps/admin-api` registry.controller.ts）。
-  compose 侧 tmpfs `/tmp` 另有 `size=1g` 兜底。根治方案（handler 自读
-  request.stream() 的 raw-body 流式上传）已登记未实施（main.py B-6/P1-1 注释）。
-- **P2-1/P2-2（2026-10-26）**：上传/删除/下载三面都落审计行
-  （`registry.pypi.upload` / `.delete` / `.download`，一行一条 JSON 到
-  stderr）——直连 8003 的 twine/pip 流量不再只靠 admin-api 侧留痕。
-- **P2-3（2026-10-26）**：Basic 凭据防爆破——同一对端 IP 连续失败 5 次后按
-  2^n 秒拒答（429 + Retry-After，封顶 300s），成功认证清零。**残余风险**：
-  计数是进程内存态，多 worker/多副本部署不共享；同一 NAT 出口后的多用户会
-  互相连坐（任何一次成功登录即清零，部分缓解）。中期方向：per-identity
-  token（每个调用方独立凭据，可单独吊销/限速），共享 Basic 口令只作过渡。
-- **P2-4（2026-10-26）**：sha256 sidecar 与制品同为「包目录内 tmp → os.link
-  原子到位」，sidecar 落位失败即回滚刚发布的制品——保证「500 必然未发布」。
-
-## 故障恢复（P2-4）
-
-sidecar 落位失败（磁盘写满/权限）时服务会自动 unlink 刚发布的制品再返回
-500（`storage_error` 审计留痕），不需要人工恢复。两个极小概率的残留形态：
-
-1. **回滚 unlink 本身也失败**：制品存在但无 sidecar——下次索引访问时
-   `artifact_sha256` 懒回填补上正确哈希，一致性自愈；
-2. **包目录残留 `.upload` 临时文件**（进程被 kill -9 等）：服务启动时与
-   上传路径会自动清扫 mtime 超过 24h 的残留（P3-1），无需人工干预；
-3. **sidecar 存在但内容非法**（非法 UTF-8 / 非 64 hex）/ **旧代残留**
-   （制品已换代、sidecar 还宣告上一代哈希）：R261 会在索引访问时自愈。
-   旧代残留的判据是**代际错位**——制品 mtime 明显新于 sidecar（超过
-   `SIDECAR_STALE_SECONDS`），才付出一次全文件重算；内容非法则直接按
-   权威制品哈希覆盖重写；覆盖前复核 sidecar/制品的 `(dev, ino)` 快照，
-   换代则放弃写入，不把旧代哈希覆盖到新代 sidecar。正常上传先写制品后
-   写 sidecar，索引面每文件只多做两次 `stat`，**不重读制品**；制品被就地
-   篡改（mtime 仅略微变新）不会触发自愈——sidecar 仍是完整性锚点，篡改
-   由 pip hash mismatch 暴露。
-
-若 `/data` 卷真的写满：清理空间后重传即可，409/幂等语义保证不会出现半个包。
-
-## 开发
+前置要求：Python 3.12（开发兼容 Python `>= 3.10`）。
 
 ```bash
-# 启动（需先设置 REGISTRY_PASS；生产形态见 docker-compose.yml 的 registry-pypi 服务）
-REGISTRY_PASS=your-secret uvicorn main:app --host 127.0.0.1 --port 8003
+cd apps/registry-pypi
+pip install -r requirements.txt
 
-# 上传包
-twine upload --repository-url http://localhost:8003/ -u autoflow -p your-secret dist/*
+# 推荐方式：显式设置强口令启动（默认监听 8003）
+REGISTRY_USER=autoflow REGISTRY_PASS=<your-strong-secret> \
+  uvicorn main:app --host 127.0.0.1 --port 8003
 
-# 安装包
-# ⚠️ 索引/下载面 S9 起要求 Basic 认证——URL 内嵌凭据（user:pass@host）只适用于
-# 一次性手动命令；执行器侧 PYPI_REGISTRY_URL 必须无凭据（见 .env.example
-# 与 docs/tutorials/02-private-registry-deps.md「常见坑」）。
-pip install --index-url http://autoflow:your-secret@localhost:8003/simple/ your-package
+# 仅本地调试：显式放行默认/空凭据
+ALLOW_DEFAULT_CREDS=1 uvicorn main:app --host 127.0.0.1 --port 8003
 ```
 
-## 测试
+上传与安装示例：
 
 ```bash
-cd apps/registry-pypi && pip install -r requirements-dev.txt && python -m pytest -q
+# 使用 twine 上传 wheel / sdist
+twine upload --repository-url http://localhost:8003/ -u autoflow -p '<your-strong-secret>' dist/*
+
+# 手动一次性安装（注意：执行器侧 PYPI_REGISTRY_URL 严禁内嵌凭据）
+pip install --index-url http://autoflow:<your-strong-secret>@localhost:8003/simple/ <your-package>
 ```
+
+## HTTP 路由
+
+| 路由 | 鉴权 | 说明 |
+| --- | --- | --- |
+| `GET /health` | 公开 | 服务健康检查 |
+| `GET /` · `GET /simple/` · `GET /simple/{package_name}/` | Basic | PEP 503 HTML 简单索引（支持 ETag / 条件请求） |
+| `GET` / `HEAD /packages/{package_name}/{filename}` | Basic | 制品下载与元信息探测 |
+| `POST /` · `POST /upload` | Basic | twine / pip 兼容上传（单包上限 `50 MiB`，同版本异字节返回 `409`） |
+| `DELETE /admin/packages/{package_name}` | Basic | 删除指定包目录及全部制品 |
+
+## 常用环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `REGISTRY_USER` | `autoflow` | Basic 认证用户名（仅 ASCII） |
+| `REGISTRY_PASS` | 空 | Basic 认证密码（仅 ASCII）；为空或使用内置弱口令时拒绝启动 |
+| `ALLOW_DEFAULT_CREDS` | 空 | 设为 `1` 允许空/默认凭据启动（**仅限本地调试**） |
+| `PACKAGES_DIR` | `./packages` | 制品与 `.sha256` sidecar 存储目录 |
+| `REGISTRY_CORS_ORIGINS` | 空 | 允许的 CORS 来源白名单（逗号分隔）；留空不挂载 CORS 中间件 |
+
+## 故障恢复与维护
+
+- **sidecar 异常或旧代残留**：索引访问时会自动检测非法或滞后的 `.sha256` sidecar 并在校验 `(dev, ino)` 快照一致后自愈重写；制品被就地篡改不会触发自愈，由 `pip` 的哈希校验暴露。
+- **残余临时上传文件**：服务启动及上传路径会自动清理超过 24 小时的 `.upload` 残留临时文件。
+- **磁盘写满恢复**：清理存储卷空间后重新上传即可，原子落盘与 `409` 防覆盖语义保证不会产生半成品包。
+
+## 测试与校验
+
+```bash
+cd apps/registry-pypi
+pip install -r requirements-dev.txt
+python3 -m pytest -q
+```
+
+也可在仓库根目录运行 `npm run test:pypi`。
+
+## 相关文档
+
+- [Python 执行器（executor-python）](../executor-python/README.md)
+- [私有仓库依赖教程](../../docs/tutorials/02-private-registry-deps.md)
+- [部署指南](../../docs/deployment.md)

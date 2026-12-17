@@ -1,84 +1,87 @@
 # autocodeflow-db
 
-> **版本与发布状态**：`0.3.3`（独立版本线，**暂未发布至公共 PyPI**，待评估接入发布矩阵；详见 `scripts/version-lines.json`）。
-
-AutoCodeFlow 任务脚本的数据库连接辅助库：基于 SQLAlchemy 2.0 + psycopg2 的
-PostgreSQL 会话管理，为短生命周期任务进程做了连接池收敛。
-
-## 特性
-
-- 短进程友好（D1-P2-6）：默认 `pool_size=2 / max_overflow=0`（每进程最多 2 条
-  连接），N 并发任务进程下不会顶满 PG `max_connections`；
-- 连接保活（PK-08）：`pool_pre_ping=True` + `pool_recycle=1800s`，
-  主动回收空闲连接，避免拿到服务端已掐断的死连接；
-- 无内建凭据：默认 URL 不含任何账号密码，`DATABASE_URL` 未设置时在连接时刻
-  fail-fast，而不是静默连上一个猜出来的账号；
-- 上下文管理器会话：提交/回滚/关闭全自动。
+> **包名**：`autocodeflow-db`（导入名：`autocodeflow_db`） · **版本**：`0.3.5` · **许可**：`MIT` · **运行时**：Python ≥ 3.10
+> AutoCodeFlow 任务脚本的 PostgreSQL 数据库连接辅助库，基于 SQLAlchemy 2.0 + psycopg2，针对短生命周期任务进程做了连接池与语句超时收敛。当前属仓内独立版本线，**不对外发布至公共 PyPI**（见 `scripts/version-lines.json`）。
 
 ## 安装
 
-本包暂未发布至公共 PyPI，请从本仓库源码安装，或先构建并推送至私有 PyPI（`apps/registry-pypi`）后安装：
+可从仓库源码安装，或构建 wheel 上传至私有 PyPI（`apps/registry-pypi`）后安装：
 
 ```bash
-# 方式一：从本仓库根目录源码安装
+# 方式一：源码可编辑安装
 pip install -e packages/autocodeflow-db
 
-# 方式二：上传至私有 PyPI 后安装
+# 方式二：从私有 PyPI 安装
 pip install --index-url http://<registry-pypi-host>:8003/simple/ autocodeflow-db
-# 若在任务 requirements 中声明 ["autocodeflow-db"]，需先将 wheel 发布到执行器所配置的私有 PyPI
 ```
 
-## 最小示例
+## 核心导出与特性
+
+导出符号：`DatabaseConfig`、`DatabaseSession`、`get_session`、`dispose_engine`。
+
+- **短进程连接池收敛**：默认 `pool_size=2`、`pool_overflow=0`（每任务进程最多 2 条连接），避免高并发任务进程打满 PostgreSQL `max_connections`。
+- **连接保活与超时兜底**：启用 `pool_pre_ping=True` 与 `pool_recycle=1800` 秒回收；PostgreSQL 连接默认注入 `statement_timeout=30000ms` 防止单条慢查询长期阻塞连接池。
+- **无内建凭据**：默认 URL 不含默认账密，未配置 `DATABASE_URL` 时连接即快速失败。
+- **自动事务管理**：`session()` 上下文管理器自动完成提交、异常回滚与连接归还。
+
+## 最小可运行示例
+
+### 通过 `DATABASE_URL` 环境变量使用（推荐）
 
 ```python
 from sqlalchemy import text
+from autocodeflow_db import dispose_engine, get_session
 
-from autocodeflow_db import get_session
-
-with get_session().session() as sess:
-    rows = sess.execute(text("SELECT id, name FROM projects LIMIT 10")).fetchall()
+try:
+    with get_session().session() as sess:
+        rows = sess.execute(text("SELECT id, name FROM projects LIMIT 10")).fetchall()
+        print(rows)
+finally:
+    dispose_engine()  # 任务进程退出前释放连接池
 ```
 
-> R134-A1：SQLAlchemy 2.0 不再接受裸字符串 SQL——`sess.execute("SELECT ...")`
-> 会抛 `ArgumentError: Textual SQL expression ... should be explicitly
-> declared as text(...)`。示例已改为 `text(...)`。
+> SQLAlchemy 2.0 要求原生 SQL 显式使用 `sqlalchemy.text(...)` 包装。
 
-经环境变量配置（推荐）：
+### 显式构造 `DatabaseConfig`
 
-```bash
-export DATABASE_URL="postgresql://user:pass@host:5432/autocodeflow"
-```
+`DatabaseSession` 不持有 `config` 生命周期，显式传入 `DatabaseConfig` 时务必在 `finally` 中调用 `config.dispose()` 释放连接池：
 
 ```python
-from autocodeflow_db import get_session, dispose_engine
-
-with get_session().session() as sess:  # 省略 config 时读 DATABASE_URL
-    ...
-
-dispose_engine()  # 任务进程退出前释放连接池
-```
-
-显式配置与自定义池参数：
-
-```python
+from sqlalchemy import text
 from autocodeflow_db import DatabaseConfig, DatabaseSession
 
-config = DatabaseConfig(url="postgresql://...", pool_size=5, pool_overflow=2)
+config = DatabaseConfig(
+    url="postgresql://user:pass@host:5432/autocodeflow",
+    pool_size=5,
+    pool_overflow=2,
+    statement_timeout_ms=15_000,
+)
 try:
     with DatabaseSession(config).session() as sess:
-        ...
+        sess.execute(text("SELECT 1"))
 finally:
-    config.dispose()   # 显式释放该 config 的连接池（任务进程退出前）
+    config.dispose()
 ```
 
-> R134-A1：`DatabaseSession` **不持有** `config`，所以 `DatabaseSession(config)`
-> 一旦丢掉 `config` 引用，连接池就没有任何释放出口（只能等进程退出）。
-> 上面的 `try/finally` 是必须的；沿用 `get_session()` 的环境变量形态时，
-> 出口是同等的 `dispose_engine()`。
+## 主要配置项
 
-## 开发
+| 配置项 / 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DATABASE_URL`（或 `url`） | 无凭据占位 URL | PostgreSQL 连接串；`DatabaseConfig.from_env()` 自动读取 |
+| `pool_size` | `2` | 常驻连接池大小 |
+| `pool_overflow` | `0` | 允许临时溢出的额外连接数 |
+| `pool_recycle` | `1800` | 空闲连接回收周期（秒） |
+| `statement_timeout_ms` | `30000` | PostgreSQL 语句级超时（毫秒，`0` 表示关闭） |
+| `connect_timeout_sec` | `None` | 连接建立超时秒数（向上取整，最小 1 秒） |
+| `application_name` | `None` | 写入 `pg_stat_activity` 的客户端名称（`<= 64` 可打印 ASCII） |
+| `echo` | `False` | 是否输出 SQLAlchemy SQL 调试日志 |
+
+## 测试与开发
 
 ```bash
+cd packages/autocodeflow-db
 pip install -e ".[dev]"
-pytest
+pytest tests -q
 ```
+
+也可在仓库根目录运行 `npm run test:lib-db`。

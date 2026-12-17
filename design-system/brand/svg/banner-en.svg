@@ -46,8 +46,8 @@
 <text x="232" y="168" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="62" font-weight="900" fill="#F8FAFC" letter-spacing="-1.6" xml:space="preserve">AutoCode</text>
 <text x="512.094" y="168" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="62" font-weight="900" fill="url(#flow-text)" letter-spacing="-1.6" xml:space="preserve">Flow</text>
 <rect x="232" y="200" width="478.906" height="1.4" fill="url(#rule)"/>
-<text x="232" y="252" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="31" font-weight="500" fill="#F8FAFC" xml:space="preserve">The self-hosted automation platform</text>
-<text x="232" y="290" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="19" font-weight="400" fill="#A9B8CC" xml:space="preserve">Scheduled scripts, desktop automation and governed AI employees</text>
+<text x="232" y="252" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="26.3" font-weight="500" fill="#F8FAFC" xml:space="preserve">Self-hosted automation &amp; digital-employee platform</text>
+<text x="232" y="290" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="19" font-weight="400" fill="#A9B8CC" xml:space="preserve">Scheduled scripts, desktop executors, SOPs &amp; governed AI orchestration</text>
 <rect x="232" y="316" width="158.453" height="36" rx="18" fill="#15253A" stroke="#22334D" stroke-width="1"/>
 <circle cx="249" cy="334" r="3.1" fill="#22C55E"/>
 <text x="260" y="339.5" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14" font-weight="500" fill="#A9B8CC" xml:space="preserve">Scheduled scripts</text>
@@ -57,9 +57,9 @@
 <rect x="574.75" y="316" width="118.75" height="36" rx="18" fill="#15253A" stroke="#22334D" stroke-width="1"/>
 <circle cx="591.75" cy="334" r="3.1" fill="#22C55E"/>
 <text x="602.75" y="339.5" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14" font-weight="500" fill="#A9B8CC" xml:space="preserve">SOP + MCP</text>
-<rect x="703.5" y="316" width="195.672" height="36" rx="18" fill="#15253A" stroke="#22334D" stroke-width="1"/>
+<rect x="703.5" y="316" width="196.391" height="36" rx="18" fill="#15253A" stroke="#22334D" stroke-width="1"/>
 <circle cx="720.5" cy="334" r="3.1" fill="#22C55E"/>
-<text x="731.5" y="339.5" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14" font-weight="500" fill="#A9B8CC" xml:space="preserve">AI employees · preview</text>
+<text x="731.5" y="339.5" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14" font-weight="500" fill="#A9B8CC" xml:space="preserve">Governed AI employees</text>
 <text x="112" y="430" font-family="'DejaVu Sans Mono','Noto Sans Mono','Liberation Mono',monospace" font-size="14" font-weight="400" fill="#52657F" xml:space="preserve">AGPL-3.0  ·  TypeScript + Python  ·  executors never open an inbound port</text>
 <g filter="url(#soft)"><rect x="942" y="76" width="706" height="316" rx="18" fill="url(#card-bg)" stroke="#2E4767" stroke-width="1.4"/></g>
 <path d="M942 120 V94 a18 18 0 0 1 18 -18 h670 a18 18 0 0 1 18 18 V120 Z" fill="#0A1220" opacity="0.94"/>

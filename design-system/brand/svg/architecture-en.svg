@@ -79,7 +79,7 @@
 <g transform="translate(523.5,286)"><rect x="0" y="0" width="32" height="32" rx="8.96" fill="#60A5FA" opacity="0.1"/><g transform="scale(1.33333)" fill="none" stroke="#60A5FA" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" color="#60A5FA"><path d="M5 7.5l4.6 4.5L5 16.5"/><path d="M12.5 17h6.5"/></g></g>
 <text x="567.5" y="294" font-family="'DejaVu Sans Mono','Noto Sans Mono','Liberation Mono',monospace" font-size="19" font-weight="700" fill="#F8FAFC" xml:space="preserve">acf CLI</text>
 <text x="567.5" y="316" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14" font-weight="500" fill="#60A5FA" xml:space="preserve">command line</text>
-<text x="567.5" y="335" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="12.5" font-weight="400" fill="#7C90AB" xml:space="preserve">acf task · logs · replay</text>
+<text x="567.5" y="335" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="12.5" font-weight="400" fill="#7C90AB" xml:space="preserve">acf task · logs · trigger</text>
 <g filter="url(#acard)"><rect x="889" y="258" width="365.5" height="88" rx="13" fill="url(#card2)" stroke="#2E4767" stroke-width="1.1"/></g>
 <rect x="903" y="258" width="337.5" height="1.2" fill="#7C93B4" opacity="0.22"/>
 <g transform="translate(907,286)"><rect x="0" y="0" width="32" height="32" rx="8.96" fill="#60A5FA" opacity="0.1"/><g transform="scale(1.33333)" fill="none" stroke="#60A5FA" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" color="#60A5FA"><path d="M12 3.2l2.15 6.65L20.8 12l-6.65 2.15L12 20.8l-2.15-6.65L3.2 12l6.65-2.15z"/></g></g>
@@ -96,7 +96,7 @@
 <rect x="136" y="524" width="1488" height="1.2" fill="#7C93B4" opacity="0.22"/>
 <g transform="translate(142,556)"><rect x="0" y="0" width="32" height="32" rx="8.96" fill="#22C55E" opacity="0.1"/><g transform="scale(1.33333)" fill="none" stroke="#22C55E" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" color="#22C55E"><path d="M12 3.3l7.2 4.15v8.3L12 20.7l-7.2-4.15v-8.3z"/><circle cx="12" cy="12" r="2.3"/></g></g>
 <text x="186" y="566" font-family="'DejaVu Sans Mono','Noto Sans Mono','Liberation Mono',monospace" font-size="21" font-weight="700" fill="#F8FAFC" xml:space="preserve">admin-api</text>
-<text x="186" y="594" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14.5" font-weight="400" fill="#7C90AB" xml:space="preserve">scheduling · employees (preview) · SOP · Agent · RBAC · audit · notifications</text>
+<text x="186" y="594" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="14.5" font-weight="400" fill="#7C90AB" xml:space="preserve">scheduling · digital employees · orchestration · SOP · RBAC · audit</text>
 <rect x="966.281" y="556" width="219.422" height="32" rx="16" fill="#14263B" stroke="#22334D" stroke-width="1"/>
 <text x="981.281" y="577" font-family="'Lato','Noto Sans CJK SC','DejaVu Sans',sans-serif" font-size="13.5" font-weight="500" fill="#A9B8CC" xml:space="preserve">Cron / rate / webhook / DAG</text>
 <rect x="1195.7" y="556" width="212.406" height="32" rx="16" fill="#14263B" stroke="#22334D" stroke-width="1"/>

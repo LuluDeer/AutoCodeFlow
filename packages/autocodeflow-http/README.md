@@ -1,65 +1,69 @@
 # autocodeflow-http
 
-> **版本与发布状态**：`0.3.3`（独立版本线，仓内冻结，**不对外发布至公共 PyPI**；详见 `scripts/version-lines.json`）。
-
-AutoCodeFlow 任务脚本的 HTTP 客户端库：内置**重试（tenacity）、Bearer 鉴权、
-熔断器（circuit breaker）**，基于 httpx 的异步实现。
-
-## 特性
-
-- 自动重试：默认仅安全方法（GET/HEAD/OPTIONS）自动重试（`RetryConfig.safe_methods_only`），可重试状态码为 429/5xx；
-- 熔断器：连续失败达到阈值后快速失败，避免对故障下游打雪崩流量；
-- 连接池复用：实例级懒初始化 `httpx.AsyncClient`（PK-09），并显式 `trust_env=False`（任务进程出站不走代理 env，与其余库对齐）；
-- async context manager：`async with` 兜底释放连接池，忘调 `aclose()` 也不会泄漏。
+> **包名**：`autocodeflow-http`（导入名：`autocodeflow_http`） · **版本**：`0.3.5` · **许可**：`MIT` · **运行时**：Python ≥ 3.10
+> AutoCodeFlow 任务脚本的异步 HTTP 客户端库，基于 `httpx` + `tenacity` 构建，内置幂等重试、Bearer 鉴权、熔断器与有界响应体保护。当前属仓内独立版本线，**不对外发布至公共 PyPI**（见 `scripts/version-lines.json`）。
 
 ## 安装
 
-本包未发布至公共 PyPI，请从本仓库源码安装，或先构建并推送至私有 PyPI（`apps/registry-pypi`）后安装：
+可从仓库源码安装，或构建 wheel 上传至私有 PyPI（`apps/registry-pypi`）后安装：
 
 ```bash
-# 方式一：从本仓库根目录源码安装
+# 方式一：源码可编辑安装
 pip install -e packages/autocodeflow-http
 
-# 方式二：上传至私有 PyPI 后安装
+# 方式二：从私有 PyPI 安装
 pip install --index-url http://<registry-pypi-host>:8003/simple/ autocodeflow-http
-# 若在任务 requirements 中声明 ["autocodeflow-http"]，需先将 wheel 发布到执行器所配置的私有 PyPI
 ```
 
-## 最小示例
+## 核心导出与特性
+
+导出符号：`AutoFlowHttpClient`、`RetryConfig`、`CircuitBreaker`、`ApiHttpStatusError`、`CircuitBreakerOpenError`、`ResponseTooLargeError`、`DEFAULT_MAX_RESPONSE_BYTES`、`SAFE_METHODS`。
+
+- **幂等安全重试**：默认仅对安全方法（`GET` / `HEAD` / `OPTIONS`，`safe_methods_only=True`）在 `429/5xx` 或瞬态网络异常时指数退避重试，并尊重 `Retry-After` 响应头（支持 `max_retry_after_sec` 封顶）。
+- **熔断器与单探针半开**：连续失败达到阈值后进入开路态快速抛出 `CircuitBreakerOpenError`；冷却期过后半开态同时只放行 1 个探测请求，避免恢复期并发雪崩。
+- **结构化状态错误与响应上限**：非成功响应携带后端 `error_code` 与 `params`（`ApiHttpStatusError`）；流式读取限制单次响应体上限（默认 `50 MiB`），超限抛出 `ResponseTooLargeError`。
+- **连接池与显式生命周期**：懒初始化实例级 `httpx.AsyncClient` 且设置 `trust_env=False`（不隐式继承宿主代理环境变量），推荐配合 `async with` 使用自动释放连接池。
+
+## 最小可运行示例
 
 ```python
-from autocodeflow_http import AutoFlowHttpClient
-
-async def run():
-    async with AutoFlowHttpClient(
-        base_url="https://api.example.com",
-        auth_token="xxx",
-    ) as client:
-        resp = await client.get("/data")
-        return resp.json()
-```
-
-重试与熔断参数可经 `RetryConfig` / `CircuitBreaker` 注入：
-
-```python
+import asyncio
 from autocodeflow_http import AutoFlowHttpClient, CircuitBreaker, RetryConfig
 
-async with AutoFlowHttpClient(
-    base_url="https://api.example.com",
-    retry_config=RetryConfig(max_retries=5),   # 最多 1 + 5 次尝试
-    circuit_breaker=CircuitBreaker(failure_threshold=3),
-) as client:
-    resp = await client.get("/data")
+async def main() -> None:
+    async with AutoFlowHttpClient(
+        base_url="https://api.example.com",
+        auth_token="your-bearer-token",
+        retry_config=RetryConfig(max_retries=5, max_retry_after_sec=60.0),
+        circuit_breaker=CircuitBreaker(failure_threshold=3, reset_timeout_sec=30.0),
+    ) as client:
+        resp = await client.get("/data")
+        print(resp.json())
+
+asyncio.run(main())
 ```
 
-> R134-A1：上面这段此前写的是 `RetryConfig(max_attempts=5)`——`RetryConfig`
-> 没有 `max_attempts` 字段，照抄会直接 `TypeError`；已改为 `max_retries`。
-> 同时示例改为 `async with`：本页声称"忘调 `aclose()` 也不会泄漏"，但那只在
-> `async with` 下成立，裸构造且不关闭的客户端仍会漏掉连接池。
+## 主要配置项
 
-## 开发
+| 类 / 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `AutoFlowHttpClient.base_url` | `""` | 目标服务基地址 |
+| `AutoFlowHttpClient.auth_token` | `None` | Bearer 鉴权令牌（可经 `set_auth_token()` 动态更新） |
+| `AutoFlowHttpClient.timeout_sec` | `30.0` | 单次请求超时秒数 |
+| `AutoFlowHttpClient.max_response_bytes` | `52428800`（50 MiB） | 单次响应体字节上限（`None` 表示不限） |
+| `RetryConfig.max_retries` | `3` | 最大重试次数（总尝试 `1 + max_retries` 次） |
+| `RetryConfig.min_wait_sec` / `max_wait_sec` | `1.0` / `30.0` | 指数退避下限与上限（秒） |
+| `RetryConfig.safe_methods_only` | `True` | 仅安全幂等方法自动重试 |
+| `RetryConfig.max_retry_after_sec` | `None` | 服务端 `Retry-After` 等待上限（生产建议显式设置） |
+| `CircuitBreaker.failure_threshold` | `5` | 连续失败触发熔断次数 |
+| `CircuitBreaker.reset_timeout_sec` | `60.0` | 熔断打开后进入半开探测的冷却秒数 |
+
+## 测试与开发
 
 ```bash
+cd packages/autocodeflow-http
 pip install -e ".[dev]"
-pytest
+pytest tests -q
 ```
+
+也可在仓库根目录运行 `npm run test:lib-http`。

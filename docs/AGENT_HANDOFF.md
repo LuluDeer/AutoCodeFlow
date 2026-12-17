@@ -13,6 +13,23 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 仓库描述优化、核心文档重写与双语化、品牌图与 v2.6.0 真栈截图更新）
+
+- **GitHub 仓库元数据（已通过 `gh repo edit` 线上更新）**：仓库描述更新为中英双语 v2.6.0 定位（自托管自动化与数字员工平台），Topics 调整为 20 个高相关标签（含 `typescript`、`digital-employee` 等）。
+- **核心文档脱离旧文重构与双语化**：基于 CodeGraph 与当前源码实核（平台 `v2.6.0`、桌面 `desktop-v1.12.4`、Python 辅助库 `0.3.5`、`admin-api` 39 模块、CLI 74 命令、MCP 63 工具），重写并规范 40+ 份核心 Markdown：
+  - 根 [README.md](../README.md) 由 1,272 行重构精简至 ~600 行，按 `.github/workflows/readme-sync.yml` 逐字节重生成 `README.en.md` / `README.zh.md`；
+  - 面向外部访客与公开发布的入口升级为双语：`CONTRIBUTING.md`、`SECURITY.md`、`SUPPORT.md`、`.github/PULL_REQUEST_TEMPLATE.md`、`docs/POSITIONING.md`、`docs/ROADMAP.md`、新建 `docs/quickstart.en.md`（与 `docs/quickstart.md` 互链）、以及 npm/PyPI 4 个公开发布包 README（`@autocodeflow/sdk`、`autoflow-sdk`、`@autocodeflow/cli`、`autocodeflow-mcp-server`）；
+  - 新建 `docs/plan/README.md` 收拢 52 篇专项计划索引，精简 `docs/README.md`；统一全部 7 个 `apps/*/README.md`、`packages/README.md` 与 6 个内部/契约包 README；同步清理 `packages/docs-site` 首页/快速开始/侧栏计数（69→74、56→63）与所有公开文档中面向本机环境的专有工具假设（移除 `make check`/`make sem`/`CodeGraph` 与局域网 IP 残留）。
+- **品牌视觉与真栈截图更新**：
+  - 更新 `scripts/brand/build-brand-assets.py`（移除过期 Preview 与重放表述并增加英文副标宽度自适应）重出 `banner-{en,zh}.png` 与 `architecture-{en,zh}.png`（≤306 KB / ≤62 KB），均已肉眼复核无截断重叠；
+  - 扩展 `scripts/capture-docs-screenshots.mjs` 新增 4 页（`workbench`、`workbench-cockpit`、`employees`、`orchestration-graphs`），使用隔离临时 PG 库与 Redis DB 14 跑全量迁移与脱敏种子（已销毁并释放 `:3105`/`:5176`），重拍全部 16 页 × 中英 = 32 张真栈截图并用 `pngquant` 压缩至 27–71 KB，已挂载进 `README.md`。
+- **验收口径**：
+  - **浏览器/真机级**：16 页 × 中英真实中台渲染截图已通过 Playwright 实采并肉眼抽查；
+  - **构建与守卫级**：`npm run test:docs`（9/9 + 57 自检、4/4 + 38 自检、CLI 旗标与示例校验）、`check:brand-drift`（24/24）、`check:sdk-docs-truthfulness`（12/12）、`check:docs-site-sync`（9 面）、`packages/docs-site` VitePress 构建、`check-fact-source-freshness`、`check:release-config`、`check:atlas-counts`、`check:infra-doc-counts`、`check:interface-maps`、`check:cli-doc`、`check:metric-docs`、`check:audit-doc`、`check:api-reference`、`check:upgrade-notes`、`check:desktop-rollback-path`、`check:desktop-installer-size:selftest`、`test:compose-sandbox`、`test:alerts`、`test:registry-npm`、`check:task-examples` 及 `ref-leak-check.py --diff HEAD` 全绿。
+- **后续项与顺带发现**：
+  - 所有改动保留在工作区未 commit/push（新建文件 `docs/plan/README.md`、`docs/quickstart.en.md` 与 8 张新增截图已 `git add -N`）；
+  - 截图阶段顺带发现前端次要竞态：`apps/admin-web/src/pages/workbench/cockpit/ClonesPanel.tsx` 中 `loadEmployees` 与 `loadClones` 共用同一个 `useRaceGuard()`，冷打开带 `?employeeId=...` 深链时员工下拉列表会被竞态取消，留待后续独立前端修复提交处理。
+
 ## 本次交接（2026-12-17 · v2.6.0 平台发布 + desktop-v1.12.4 安装包发布收口）
 
 - **v2.6.0 平台发布**。合并 PR #231（Release Please 2.6.0 + py-libs 0.3.5）→ release.yml run `49882991754` success；已核 npm `@autocodeflow/sdk` / `@autocodeflow/cli` / `autocodeflow-mcp-server` 2.6.0 与 PyPI `autoflow-sdk` 2.6.0 均 HTTP 200；GitHub Release `v2.6.0` 为 prerelease=true（与 v2.4.0 / v2.5.0 既有惯例一致）。

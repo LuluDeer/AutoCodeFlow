@@ -1,78 +1,82 @@
 # autocodeflow-ai
 
-> **版本与发布状态**：`0.3.3`（独立版本线，仓内冻结，**不对外发布至公共 PyPI**；详见 `scripts/version-lines.json`）。
-
-AutoCodeFlow 任务脚本的 AI 分析辅助库：为任务失败日志提供**根因分析**
-（OpenAI / Ollama 后端，基于 httpx 直连 OpenAI 兼容的 chat/completions 接口）。
-
-## 特性
-
-- 结构化结果：`AnalysisResult`（summary / root_cause / suggestions / confidence /
-  raw_response / error_kind / error_detail）；
-- 失败可分类、不抛异常：AI 不可用时返回降级结果并带 `error_kind`
-  （network / http_5xx / http_4xx / provider_unavailable / invalid_response / unknown），
-  调用方可区分「AI 结论不可用」与「网络瞬时失败」；
-- 原始错误不被吞（R134-A1）：降级结果的 `error_detail` 带被吞异常的
-  「类型名: 文本」（如 `ConnectError: [Errno 111] Connection refused`），
-  traceback 以 `exc_info` 进日志；200 但响应体结构不对（缺 `choices` /
-  `choices` 为空）归类为 `invalid_response` 而不是 `unknown`；
-- 出站脱敏钩子（PK-17）：`redactor` 回调作用于所有送出的日志/错误文本，
-  避免明文密钥流向第三方端点；提示词内置「不得回显凭据」约束；
-- 响应体有界（P3）：provider 响应走流式读取，超过 `MAX_RESPONSE_BYTES`
-  （2 MiB）立即中止并抛 `ResponseTooLargeError`（不重试，降级结果里
-  `error_kind="invalid_response"`），不会把整包响应灌进任务进程内存；
-  入库仍受 `RAW_RESPONSE_MAX_LENGTH`（8 KiB）约束；
-- prompt 输入有界（P3）：`task_name` 截到 512 字符、`error_message` 截到
-  4096 字符（`logs` 沿用既有 4000 字符预算）；
-- 结果字段归一化（P3）：`summary` / `root_cause` 恒为字符串，
-  `suggestions` 恒为列表（非列表的标量转为单元素列表），避免调用方按
-  list 迭代时逐字符遍历；两条降级路径的 `summary` 统一为
-  `"AI analysis unavailable"`，异常细节只进 `error_detail` / 日志；
-- `base_url` 兼容 base 形态（`.../v1`）与完整端点两种写法（自动归一化）。
+> **包名**：`autocodeflow-ai`（导入名：`autocodeflow_ai`） · **版本**：`0.3.5` · **许可**：`MIT` · **运行时**：Python ≥ 3.10
+> AutoCodeFlow 任务脚本的 AI 日志与错误根因分析辅助库，基于 `httpx` 直连 OpenAI 兼容的 `chat/completions` 接口（支持 OpenAI 与 Ollama）。当前属仓内独立版本线，**不对外发布至公共 PyPI**（见 `scripts/version-lines.json`）。
 
 ## 安装
 
-本包未发布至公共 PyPI，请从本仓库源码安装，或先构建并推送至私有 PyPI（`apps/registry-pypi`）后安装：
+可从仓库源码安装，或构建 wheel 上传至私有 PyPI（`apps/registry-pypi`）后安装：
 
 ```bash
-# 方式一：从本仓库根目录源码安装
+# 方式一：源码可编辑安装
 pip install -e packages/autocodeflow-ai
 
-# 方式二：上传至私有 PyPI 后安装
+# 方式二：从私有 PyPI 安装
 pip install --index-url http://<registry-pypi-host>:8003/simple/ autocodeflow-ai
-# 若在任务 requirements 中声明 ["autocodeflow-ai"]，需先将 wheel 发布到执行器所配置的私有 PyPI
 ```
 
-## 最小示例
+## 核心导出与特性
+
+导出符号：`AIAnalyzer`、`AnalysisResult`、`ResponseTooLargeError`。
+
+- **结构化分析结果**：`AnalysisResult` 提供 `summary`、`root_cause`、`suggestions`、`confidence`、`raw_response`、`error_kind` 与 `error_detail` 字段，并对标量/列表字段自动归一化。
+- **失败可分类降级**：AI 服务不可用时不抛出未捕获异常，而是返回统一降级摘要并携带 `error_kind`（`network` / `http_5xx` / `http_4xx` / `provider_unavailable` / `invalid_response` / `unknown`）及原始异常说明 `error_detail`。
+- **出站脱敏与有界输入输出**：支持传入 `redactor` 钩子在出站前脱敏日志与错误文本；输入受长度上限保护（`task_name` 512 字符、`error_message` 4096 字符、`logs` 4000 字符）；响应体流式读取上限 `2 MiB`（超限触发 `ResponseTooLargeError` 并降级），落库原始响应上限 `8 KiB`。
+
+## 最小可运行示例
+
+```python
+import asyncio
+from autocodeflow_ai import AIAnalyzer
+
+async def main() -> None:
+    analyzer = AIAnalyzer(
+        provider="openai",
+        api_key="sk-xxx",
+        redactor=lambda text: text.replace("sk-", "***"),
+    )
+    result = await analyzer.analyze_error(
+        task_name="daily-report",
+        error_message="Connection refused",
+        logs="Traceback: failed to connect upstream...",
+    )
+    print(result.root_cause)
+    print(result.suggestions)
+    print(result.error_kind)  # 成功时为空字符串
+
+asyncio.run(main())
+```
+
+Ollama 本地模型示例：
 
 ```python
 from autocodeflow_ai import AIAnalyzer
 
-analyzer = AIAnalyzer(provider="openai", api_key="sk-xxx")
-result = await analyzer.analyze_error(
-    task_name="daily-report",
-    error_message="Connection refused",
-    logs="...",
+analyzer = AIAnalyzer(
+    provider="ollama",
+    base_url="http://localhost:11434/v1",
+    model="qwen2.5:7b",
 )
-print(result.root_cause)
-print(result.error_kind)  # 成功路径为 ""；降级时为错误分类
 ```
 
-Ollama 后端：
+## 主要配置项
 
-```python
-analyzer = AIAnalyzer(provider="ollama", base_url="http://localhost:11434/v1")
-```
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `provider` | `"openai"` | 模型提供商（`"openai"` / `"ollama"`） |
+| `api_key` | `None` | API 密钥（OpenAI 必填） |
+| `base_url` | `None` | 兼容基础地址（`.../v1`）或完整端点 URL，自动归一化 |
+| `model` | `None` | 模型名称（省略时按 provider 使用默认模型） |
+| `redactor` | `None` | 出站文本脱敏函数 `(str) -> str` |
+| `max_tokens` | `512` | 单次响应输出 token 上限 |
+| `timeout_sec` | `60.0` | 单次 HTTP 请求超时秒数 |
 
-日志可能含密钥时务必提供 redactor：
-
-```python
-analyzer = AIAnalyzer(provider="openai", api_key="sk-xxx", redactor=mask_secrets)
-```
-
-## 开发
+## 测试与开发
 
 ```bash
+cd packages/autocodeflow-ai
 pip install -e ".[dev]"
-pytest
+pytest tests -q
 ```
+
+也可在仓库根目录运行 `npm run test:lib-ai`。
