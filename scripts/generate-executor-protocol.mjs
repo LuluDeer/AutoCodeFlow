@@ -634,6 +634,106 @@ for (const key of categories.order) {
     );
   }
 }
+
+// ── switch.semantics 文案 ↔ 类别表不变式（零依赖纯函数；fail-closed）──────────
+//
+// `switch.semantics` 是人读文案，「其余<N>类（...）」必须与机器可读的
+// `categories.order` 去掉 `allowedUnderPrivateNetwork` 后的集合逐字一致。
+// 两者分叉（例如把 6 类写成「五类」）曾经无人拦截 ⇒ 这里在落盘前硬闸。
+const SWITCH_SEMANTICS_PROTOCOL_REL = "packages/executor-protocol/protocol.json";
+const CN_NUMERALS = {
+  零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5,
+  六: 6, 七: 7, 八: 8, 九: 9,
+};
+
+function cnNumeralToInt(text) {
+  if (text in CN_NUMERALS) return CN_NUMERALS[text];
+  if (text === "十") return 10;
+  const tens = /^([二两三四五六七八九])?十([零一二三四五六七八九])?$/.exec(text);
+  if (tens) {
+    return (tens[1] ? CN_NUMERALS[tens[1]] : 1) * 10 + (tens[2] ? CN_NUMERALS[tens[2]] : 0);
+  }
+  return NaN;
+}
+
+/** 解析 protocol 对象并校验开关语义文案；任一不一致抛错（不放行）。 */
+export function validateSwitchSemantics(protocol) {
+  const where = SWITCH_SEMANTICS_PROTOCOL_REL + " 的 networkPolicy.switch.semantics";
+  const semantics = protocol?.networkPolicy?.switch?.semantics;
+  if (typeof semantics !== "string" || !semantics) {
+    throw new Error(`${where} 缺失或非字符串 —— 无法校验开关语义文案（fail-closed）`);
+  }
+  const categories = protocol?.networkPolicy?.categories;
+  const order = categories?.order;
+  const allowed = categories?.allowedUnderPrivateNetwork;
+  if (!Array.isArray(order) || order.length === 0 || !Array.isArray(allowed)) {
+    throw new Error(
+      `${where}：${SWITCH_SEMANTICS_PROTOCOL_REL} 的 networkPolicy.categories.order / ` +
+        `allowedUnderPrivateNetwork 缺失或畸形 —— 无法推导期望类别集合（fail-closed）`,
+    );
+  }
+  if (allowed.some((k) => !order.includes(k)) || new Set(order).size !== order.length) {
+    throw new Error(
+      `${where}：categories.allowedUnderPrivateNetwork 含不在 order 的类别，或 order 有重复项 —— ` +
+        `契约自相矛盾（fail-closed）`,
+    );
+  }
+  // 期望集合 = order 去掉 allowed 中的项，保留原顺序（机器可读事实源）。
+  const expected = order.filter((k) => !allowed.includes(k));
+
+  const countMatch = /其余([零一二两三四五六七八九十]+)类/.exec(semantics);
+  if (!countMatch) {
+    throw new Error(
+      `${where} 解析「其余<N>类」失败，实际文案：${JSON.stringify(semantics)}` +
+        `（期望见 ${SWITCH_SEMANTICS_PROTOCOL_REL}）`,
+    );
+  }
+  const declared = cnNumeralToInt(countMatch[1]);
+  if (!Number.isInteger(declared)) {
+    throw new Error(`${where} 的中文数字「${countMatch[1]}」无法解析（fail-closed）`);
+  }
+  const listMatch = /（([^（）]*)）/.exec(semantics);
+  if (!listMatch) {
+    throw new Error(
+      `${where} 缺少括号内类别名列表，实际文案：${JSON.stringify(semantics)}`,
+    );
+  }
+  const actual = listMatch[1].split("/").map((s) => s.trim()).filter(Boolean);
+  if (actual.length === 0 || actual.some((k) => !/^[A-Za-z][A-Za-z0-9]*$/.test(k))) {
+    throw new Error(
+      `${where} 括号内类别名列表解析失败，实际：${JSON.stringify(listMatch[1])}`,
+    );
+  }
+
+  const expectedText = JSON.stringify(expected);
+  const actualText = JSON.stringify(actual);
+  if (declared !== expected.length) {
+    throw new Error(
+      `${where}：「其余${countMatch[1]}类」声明 ${declared} 类，但期望集合有 ${expected.length} 类` +
+        `（order 去掉 allowedUnderPrivateNetwork）—— 文案与事实源不符` +
+        `（${SWITCH_SEMANTICS_PROTOCOL_REL}；期望 ${expectedText}，实际声明 ${declared}）`,
+    );
+  }
+  if (declared !== actual.length) {
+    throw new Error(
+      `${where}：「其余${countMatch[1]}类」声明 ${declared} 类，但括号内实际列了 ${actual.length} 类` +
+        ` —— 文案自相矛盾（${SWITCH_SEMANTICS_PROTOCOL_REL}；期望 ${expectedText}，实际 ${actualText}）`,
+    );
+  }
+  const expectedSet = [...expected].sort();
+  const actualSet = [...actual].sort();
+  if (JSON.stringify(expectedSet) !== JSON.stringify(actualSet)) {
+    throw new Error(
+      `${where}：括号内类别名与期望集合不等（多/少/错名）` +
+        `（${SWITCH_SEMANTICS_PROTOCOL_REL}；期望 ${expectedText}，实际 ${actualText}）`,
+    );
+  }
+  return true;
+}
+
+// 主流程调用：校验先于任何生成物落盘（与 categories / metadata 块同款姿态）。
+validateSwitchSemantics(protocol);
+
 const CATEGORY_ORDER_JSON = JSON.stringify(categories.order);
 const ALLOWED_JSON = JSON.stringify(categories.allowedUnderPrivateNetwork);
 const ADMIN_LABELS_JSON = JSON.stringify(adminLabels);

@@ -312,7 +312,7 @@ PROTOCOL_NETWORK_POLICY = json.loads(r"""
   },
   "switch": {
     "envVar": "EXECUTOR_ALLOW_PRIVATE_NETWORK",
-    "semantics": "开关开启 ⇒ 放行 privateIPv4；**其余五类（loopback / linkLocal / cgnat / unspecified / multicast / reserved）一律仍拒**。",
+    "semantics": "开关开启 ⇒ 放行 privateIPv4；**其余六类（loopback / linkLocal / cgnat / unspecified / multicast / reserved）一律仍拒**。",
     "$comment": "开关的**唯一**效果是放行私网。内网自建 GitLab/Gitea 是文档化拓扑，所以放行私网；但 loopback（打自己回环）、link-local（含云元数据）、CGNAT、unspecified、multicast、reserved 在**任何**开关状态下都拒。"
   },
   "vectors": [

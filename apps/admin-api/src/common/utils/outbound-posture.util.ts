@@ -24,7 +24,7 @@
  *   ② **风险分类** —— `public` / `private-lan` / `loopback` / `link-local` /
  *      `restricted` / `reserved`（admin 的粗标签体系；见 ADR-033 §2.2）；
  *   ③ **开关** —— 契约 `switch.semantics`：「开关开启 ⇒ 放行 privateIPv4；
- *      其余五类一律仍拒」。⇒ 开关的**唯一**效果是解锁 `private-lan`。
+ *      其余六类一律仍拒」。⇒ 开关的**唯一**效果是解锁 `private-lan`。
  *
  * 本文件**只管 ②③**（① 需要那张地址表，由调用方以入参传入 ⇒ 本文件零依赖）。
  */

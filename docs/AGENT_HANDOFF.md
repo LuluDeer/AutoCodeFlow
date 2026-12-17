@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 项目总监编排：契约「其余五/六类」事实源收口 + 状态卡三项过期核实）
+
+- **编排结构**：L1（项目总监，只监工）→ L2 决策 ×2 → L3 执行 ×3。两条 L2 写域互斥（契约面 / 前端守卫面）；共享文档三件套（本文件、`docs/plan/rounds/AUTONOMY-STATE.md`、`docs/AGENT-SWARM-PLAYBOOK.md`）由 L1 独占收口。生成步骤单 writer 串行，启动条件设为「源码 writer + 注释 writer 双完成」，避免守卫脚本半写态下跑验证。
+- **状态卡核实（三项全部过期，未重复劳动）**：① R292（`36743dbf` / `a7e82a950`，均为 develop 祖先）已收口 23 条 runtime-optional query；`check-query-param-required.mjs` exit 0（311 参数 / 7 真必填 / 未登记 0 / 登记 5 条全有效），openapi.json `required:true` 仅 7 条；allowlist 第 5 条 `attempt` 由 `8dd7cb325`（12-14）后加、属 semantic-required，非残留欠账。② `agent-session-journey.spec.ts:441/446/450/455` 四条 mock 路由已在 HEAD；真 Chrome 实跑 `PLAYWRIGHT_CHROMIUM_CHANNEL=chrome npm run test:e2e:agent -- --reporter=line` **10/10 exit 0**（离线夹具，非真后端）。③ running 态审批竞态由 `bad8ebeb3` 修复并由 `agent-approval-lost-wakeup.e2e-spec.ts` 3 例背书。playbook §7.0 主表剩 3 条均需 CI 真跑 / 长窗采样 / 运维发版，不可自治；前端与守卫候选池逐条核实已收口或需外部环境 ⇒ 前端线**零改动关闭**（未为产出而制造改动）。
+- **本轮实际修复**：§7.0-A 候选 `contract-switch-semantics-count`。`packages/executor-protocol/protocol.json:3356` 的 `switch.semantics`「其余五类」→「其余六类」（`categories.order` 7 项去掉 `allowedUnderPrivateNetwork=[privateIPv4]` 余 6 类）；`scripts/generate-executor-protocol.mjs` 新增导出零依赖纯函数 `validateSwitchSemantics`，解析中文数字与括号内类别集合，与事实源严格比对（缺字段 / 解析失败 / 数量不符 / 名字不符一律 throw），落盘前调用 fail-closed；10 处活注释同步（admin-api 6 + scripts 4）；2 份生成物经 `npm run gen:protocol` 重生成，两次字节哈希一致（node `659fe795…` / python `5e108dc7…`）。未改版本号、类别顺序、`$comment` 或运行时放行逻辑。
+- **验证（一级独立复核）**：红演示亲跑——临时把契约改回「五类」后跑生成器 **exit 1**，报文精确点名「声明 5 类但期望集合有 6 类」并列出 6 名，恢复后文件原样。`make check` **exit 0**（7/7：codegraph sync + admin-api tsc×2 + executor-node tsc + eslint×2 + 4 suites 131 tests）。`check-protocol-three-way` selftest **36/36** + 主跑 **exit 0**（三向 33 + 逐格 14 + 向量 15）；`check-protocol-breaking` selftest **25/25** + 主跑 exit 0（5 条变更全 compatible、breaking 0 / 需人审 0）；`check-guards-wired` exit 0（132 守卫全接线）；`check-query-param-required` 回归 exit 0。
+- **验收级别（AGENTS.md §4.4）**：最高到**级别 1–2（静态守卫 + 单测/内存替身）**。`check-protocol-three-way` 含 node/python/admin 三侧真子进程，但未跑真 PG/Redis + 真 Nest 全栈、未跑浏览器真机，**不声称级别 3/4**。
+- **边界与残留**：`scripts/protocol-breaking-baseline.json:3092,3540` 与 docs ADR/归档按历史证据链刻意保留旧文案；`apps/executor-node/dist/generated/protocol.schemas.js` 是 gitignored 本地构建产物，仍含旧文案（下次构建更新）；未跑全量守卫链（仅针对性守卫）；本轮未跑真机 / 真后端集成。
+
 ## 本次交接（2026-12-17 · CI 偶发红：orchestration-transport reconciler 用例租约竞态）
 
 - **失败面**：`release-please--branches--main` PR 的 CI run `50002145927` 仅 `admin-api-e2e` 红，`test/orchestration-transport.e2e-spec.ts:1031`「T1 · reconciler 兜底」断言 `entry?.action` 得 `undefined`（非产品缺陷，测试竞态）。

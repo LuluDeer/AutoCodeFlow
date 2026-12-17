@@ -308,11 +308,12 @@ export function compareAgainstContract(protocol, nodeResults, pyResults) {
 /**
  * 网格的「类」从**数据**推，不从文案数。
  *
- * `networkPolicy.switch.semantics` 写「开关开启 ⇒ 放行 privateIPv4；**其余五类**
- * 一律仍拒」，括号里却列了**六个**名字（loopback / linkLocal / cgnat /
- * unspecified / multicast / reserved）。**数文案会把覆盖面写成假的**（方法学 59
- * 的同一个坑）⇒ 类从 `addresses` 里推：凡带布尔 `allowedUnderPrivateNetwork`
- * 的条目就是一个地址类（本轮 **7 个**），`ipv4Mapped` 例外（见 `FORM_ONLY_CLASSES`）。
+ * `networkPolicy.switch.semantics` 此前的数量措辞有误，括号里列了**六个**名字
+ * （loopback / linkLocal / cgnat / unspecified / multicast / reserved）却把
+ * 覆盖面写成更少；该文案现已修正为「其余六类」。**数文案仍会把覆盖面写成假的**
+ * （方法学 59 的同一个坑）⇒ 类必须从 `addresses` 里推：凡带布尔
+ * `allowedUnderPrivateNetwork` 的条目就是一个地址类（本轮 **7 个**），
+ * `ipv4Mapped` 例外（见 `FORM_ONLY_CLASSES`）。
  */
 export function buildGridClasses(protocol) {
   const addresses = protocol?.networkPolicy?.addresses ?? {};

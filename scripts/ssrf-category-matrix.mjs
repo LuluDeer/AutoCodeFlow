@@ -106,7 +106,7 @@ export function collectMatrixAddresses(protocol) {
  * 契约 `networkPolicy.switch.semantics` 只分三档：
  *   · `allow`      —— public：恒放行；
  *   · `switch-only`—— privateIPv4：开关开启才放行；
- *   · `deny`       —— 其余五类：任何开关状态都拒。
+ *   · `deny`       —— 其余六类：任何开关状态都拒。
  *
  * 为什么要这一轴：admin 的标签体系比契约**粗**（它把 `unspecified`/`multicast` 并进
  * `reserved`），但**行为完全相同**（都恒拒）。若直接比标签，守卫会永远红 ⇒ 变成噪音源，

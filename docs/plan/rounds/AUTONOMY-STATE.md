@@ -1,7 +1,9 @@
-# AUTONOMY-STATE — 状态卡（R289 收尾交接版 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-17 项目总监编排收口版 · ≤50 行）
 
 **基线**：`bda8c9ce`～`bbd3e0ae` · 本轮 **4 个提交**（R289）· **守卫链 123 段，123/123 = exit 0**
 **轮次特征**：PM 编排 4 Agent（`be-sop` / `fe-sop` / `sec-cli` / `qa-auditor`）四阶段看板流水线，跨角色拦截 5 处高危缺陷并达 **级别 4b 真机浏览器终验**。
+
+**2026-12-17 编排复核**：本状态卡原「下轮第一步」三条经两级 agent 独立核实**全部已过期，勿重复**——① 23 条 runtime-optional query 由 R292（`36743dbf`/`a7e82a950`）收口，守卫 exit 0；② e2e 4 条 mock 路由已在 HEAD，真 Chrome 实跑 10/10（离线夹具）；③ running 态审批竞态由 `bad8ebeb3` 修复并有 3 例真栈 e2e。playbook §7.0 主表 3 条均需 CI/长窗/运维，前端与守卫候选池逐条核实已收口或需外部环境 ⇒ **无纯本地可自治的前端项，该线零改动关闭**。本轮唯一产出为契约线 `contract-switch-semantics-count`（详见 `docs/AGENT_HANDOFF.md` 顶部本次交接），验收最高到级别 1–2。
 
 ## 已交付（用户可见面，R289）
 
@@ -27,9 +29,9 @@
 
 ## 下轮第一步（按价值排序，取 1 条）
 
-1. **批量收口 23 条 `runtime-optional` query 欠账**（7 个 controller 补 `@ApiQuery({required:false})` + OpenAPI 五步重导出 + 回收 allowlist）。
-2. 补齐 `apps/admin-web/e2e/agent-session-journey.spec.ts` 离线夹具的 4 条收件箱/顶栏 mock 路由，恢复 `test:e2e:agent` 4/4 全绿。
-3. 推进 `AGENT_HANDOFF.md:460` 直接 API 客户端在 Agent 会话 `running` 态处理新审批单的竞态验证。
+1. **（原三条已收口，勿重复）** 当前无纯本地可自治项：playbook §7.0 主表剩余 3 条分别为 `ci-pg-race-unverified`（需 CI 真 PG）、`web-flake-not-reproduced`（需长窗采样，无复现不猜改）、`release-notice-ops`（运维发版）。
+2. 若获得 CI 真跑窗口：优先复核 `ci-pg-race-unverified` 在最新 CI 是否仍红，再决定是否立项。
+3. 若获得真机 / 外部环境：按 §7-A 的 `needs-env` 条目所写重启条件逐条评估（docker + 真凭据 + 时间预算）。
 
 ## 方法学（本轮 534–536，承 533）
 
