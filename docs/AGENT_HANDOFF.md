@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 常驻编排第 6 轮：真栈升级复验 + 审批恢复窗口）
+
+- **编排结构**：L1 监工 → 2×L2 决策（`l2-realtest` / `l2-executor-audit`）→ L3（1 真栈 e2e 修复 + 2 审批消费修复 + 2 只读审计）。真栈线独占 PG/Redis 隔离库；执行器线不碰 DB。写域互斥，共享文档三件套 L1 独占。
+- **真栈升级复验（本轮最高级别 3）**：环境=真 PG 203 迁移/96 表 + 真 Nest AppModule + 真 Redis/BullMQ + supertest，两个一次性库与 Redis db13/14。**首跑即抓到 CI 回归**：R303 给 revoke-stale 响应加 `truncated`，但既有真栈 e2e 把旧 6 键白名单钉成期望（2 failed / 4 passed）⇒ develop HEAD 的 `admin-api-e2e` 必红；L3 同步为 7 键并显式断言 `truncated===false`。补三条级别 3 证据：① keyset 108 条同 expiresAt 靠 approvalKey 跨页、stale 105 条全撤，1005 条两次撤完、1000 条不误报 truncated；② TTL sweep 有 granted 未 consume 时会话存活并可真 consume（负面对照：仅 pending 过期 → failed；scope=session 派生行不算）；③ phrase DB 指纹 allow 成功 / env 指纹 400 且 DB 不改（反假绿锚点）。合并 4 suites **14/14 exit 0**。一级用全新隔离库独立复现（前两次失败是我方库名未过安全阀 / 种子口令口径，按仓库约定纠正后绿），两库 DROP、Redis db13 归零。
+- **审批恢复窗口（级别 2）**：F1 deny 落在 running 窗口时，decide effects 与 markWaiting 尾钩 probe 都不认 denied → 会话挂 30 天 failed；修法：probe 在无 pending/granted 时按 waitingFor 前缀回读 denied once 单并入队 `resume:approval_denied`（10 例）。F2 granted A + pending B，B 过期后 sweep 只 continue 无 wakeup → A 永不 consume；修法：skip 分支 best-effort 调 `approvalWakeupProbe`（dedup + markRunning CAS 上界），`agent-session.service.ts` 非注释行净 −3 满足 1341 顶格。executor-node 边界面经 CodeGraph 逐项核验**零真缺陷**（两候选按 S2 排除），未制造改动。F3（TTL sweep check→finish TOCTOU，P3）只登记不立项。
+- **验证（L1 独立复核）**：`make check` **exit 0（5/5）**；`check:size-caps` exit 0（4178 文件 / 28770 函数，未动基线/ALLOW）；`check:api-e2e-collected` exit 0（127 spec 全收集、豁免 0）；`typecheck:e2e` 0；`check:mutation-residue` 0。真栈合并 4 suites / 14 tests exit 0。
+- **验收级别**：真栈三条为**级别 3（真实进程内集成）**，审批两条为**级别 2（单测/内存替身）**；未跑浏览器/真机，不声称级别 4。边界：多实例 Redis 失效广播、快照在途刷新竞态、args 键名与工具文案脱敏仍只到级别 2；probe 补偿为一次性 best-effort，queue.add 失败只 warn；F3 未修。
+- **提交**：`9e91a839c`（审批恢复 4 文件）、`3c365130c`（真栈 e2e 4 文件），develop，**未 push**。
+
 ## 本次交接（2026-12-17 · 常驻编排第 5 轮：密钥键名脱敏 + 审批边界三条 P1/P2）
 
 - **编排结构**：L1 监工 → 2×L2 决策（`l2-deny-redact` / `l2-boundary-audit`）→ 5×L3（2 只读审计 + 3 实现）。边界线两条 P1 需写域外文件，L2 主动上报，L1 裁决扩权到 `agent-session.service.ts` 与 `agent.controller.ts`（仅最小改动 + 测试），并要求先红后绿、行中性不破 size-caps。
