@@ -49,6 +49,15 @@ concurrency:
 permissions:
   contents: read
 
+# ── 2026-12-17 镜像源：官方 Docker Hub 镜像改走 AWS Public ECR 镜像源 ──────
+# GitHub-hosted runner 是共享出口 IP，匿名拉 Docker Hub 时被 `too many failed
+# login attempts for username or IP address`（429/toomanyrequests）整体限流：
+# `services:` 的 Initialize containers 与 docker-multiarch-build 的 base 拉取
+# 会成片失败（非代码问题）。`public.ecr.aws/docker/library/<name>:<tag>@sha256:…`
+# 是 Docker Hub 官方镜像的镜像源，**digest 与 Docker Hub 完全一致**（内容寻址，
+# 校验不变）；服务容器与 apps/*/Dockerfile 的 FROM 统一用这个前缀。
+# 新增镜像引用时同样走该镜像源并保持 `@sha256` 钉版本（check-image-pinned 仍判）。
+
 # ── 2026-12-14 CI 成本优化（两处，可独立回退）────────────────────────────
 # ① `check-migrations` 的 100+ 个静态守卫改为 collect-all：每个守卫 step 带
 #    `continue-on-error: true`，末尾 `Static guard outcomes summary` 读取
@@ -156,7 +165,7 @@ jobs:
         shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: autoflow
           POSTGRES_PASSWORD: test
@@ -168,7 +177,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"
@@ -265,7 +274,7 @@ jobs:
     if: github.event_name == 'schedule' || github.ref == 'refs/heads/develop'
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: autoflow
           POSTGRES_PASSWORD: test
@@ -277,7 +286,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"
@@ -347,7 +356,7 @@ jobs:
     if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: autoflow
           POSTGRES_PASSWORD: test
@@ -359,7 +368,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"
@@ -469,7 +478,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: autoflow
           POSTGRES_PASSWORD: test
@@ -3027,7 +3036,7 @@ jobs:
     if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: autoflow
           POSTGRES_PASSWORD: test
@@ -3039,7 +3048,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
         ports: ['16379:6379']
         options: >-
           --health-cmd "redis-cli ping"
@@ -3141,7 +3150,7 @@ jobs:
     if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: autoflow
           # R10..R18 的 helper 以 NODE_ENV=production 拉起 admin-api dist，
@@ -3157,7 +3166,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"
@@ -3330,7 +3339,7 @@ jobs:
         mode: [browser-stub, browser-real]
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: autoflow
           POSTGRES_PASSWORD: test
@@ -3342,7 +3351,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"
@@ -3946,7 +3955,7 @@ jobs:
     if: github.event_name != 'schedule'
     services:
       postgres:
-        image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
         env:
           POSTGRES_USER: autoflow
           POSTGRES_PASSWORD: test
@@ -3958,7 +3967,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
+        image: public.ecr.aws/docker/library/redis:7-alpine@sha256:8da19c7399dca900c6822a1cf30f9d2285585e2c4b457ff4095b0f4500054d3f
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping"
