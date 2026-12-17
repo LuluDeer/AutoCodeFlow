@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 常驻编排第 7 轮：再两条级别 3 复验 + 预算回收 sweep 两条）
+
+- **编排结构**：L1 监工 → 2×L2（`l2-realtest-2` / `l2-data-audit`）→ 1×L3（`l3-sweep-reclaim-fix`）。数据线发现写域边界（预算回收在 `orchestration/sweep` 而非 `agent/**`）后上报，L1 **条件扩权**到 `orchestration/sweep/**` 与 `employee/**`（仅 S2 成立后按具体文件+测试，不扩链）。真栈线只写 e2e 文件、不动 DB 与生产代码。
+- **级别 3 复验（两条）**：① BullMQ 同 jobId no-op：真 queue.add retained completed 后 `runOnce()` 真 Redis 出现 `backlog-reenqueue-${sid}` waiting job、PG `backlogReenqueueCount` 0→1、二次 `runOnce` attempted=0（CAS 生效）；② 策略快照在途刷新：挂起首轮 `findOne` 制造在途，真 `upsert → invalidate → listener → 补刷` 后快照为最终值、HTTP 指纹变化（反假绿：旧实现停在旧值）。新增 `l2-bullmq-namespace.e2e-spec.ts` / `l2-policy-snapshot-race.e2e-spec.ts`，**2 suites / 4 tests exit 0**。L1 用全新隔离库 `acf_lead_verify_test_r7` 独立复跑同绿并 DROP、Redis db3 归零。未发现新缺陷、零生产改动。
+- **预算回收 sweep（级别 2）**：F1（P2）补偿腿 `releaseRu=recordedReleaseRu` 大于当前 reserved 时 `budget.release` 谓词不成立 → 永远重试失败、reserved 悬死（与注释相反）；修法：仅 recorded>current 支用 `amountRuToUnits` bigint 比较夹到 currentRu，正常路径逐字不变。F2（P3）node-slice 认领已 autocommit 写 `forkBudgetReleased=true`，但金额为 0/畸形 continue 不回滚 → 永久漏回收；修法：continue 分支同 catch 口径 `RELEASE_NODE_SLICE_CLAIM_SQL` 回滚 + warn + failed++。先红后绿 11/11；settle 同源未夹取、认领↔release 跨事务 crash-window 列为残留不扩链。
+- **验证（L1 独立复核）**：`make check` **exit 0（5/5）**；`check:size-caps` exit 0（4180 文件 / 28780 函数）；`check:api-e2e-collected` exit 0（129 spec 全收集、豁免 0）；真栈 2 suites / 4 tests exit 0。**验收级别**：真栈两条=级别 3；sweep 两条=级别 2；未做 L4。
+- **提交**：`c605cfc23`（真栈 e2e 2 文件）、`bc745694b`（sweep 2 文件），develop，**未 push**。
+- **残留**：settle 腿同源夹取、认领与 release 分属两事务的 crash-window（需跨模块端口带 manager）、F4 扫描截断 fail-safe 与审批 F1/F2 仍只到级别 2（本轮未复验）。
+
 ## 本次交接（2026-12-17 · 常驻编排第 6 轮：真栈升级复验 + 审批恢复窗口）
 
 - **编排结构**：L1 监工 → 2×L2 决策（`l2-realtest` / `l2-executor-audit`）→ L3（1 真栈 e2e 修复 + 2 审批消费修复 + 2 只读审计）。真栈线独占 PG/Redis 隔离库；执行器线不碰 DB。写域互斥，共享文档三件套 L1 独占。

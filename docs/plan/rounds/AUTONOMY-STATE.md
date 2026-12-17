@@ -1,7 +1,6 @@
-# AUTONOMY-STATE — 状态卡（2026-12-17 常驻编排第 6 轮 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-17 常驻编排第 7 轮 · ≤50 行）
 
-**基线**：`bda8c9ce`～`bbd3e0ae` · 本轮 **4 个提交**（R289）· **守卫链 123 段，123/123 = exit 0**
-**轮次特征**：PM 编排 4 Agent（`be-sop` / `fe-sop` / `sec-cli` / `qa-auditor`）四阶段看板流水线，跨角色拦截 5 处高危缺陷并达 **级别 4b 真机浏览器终验**。
+**基线**：`bda8c9ce`～`bbd3e0ae` · 本轮 **4 个提交**（R289）· **守卫链 123 段，123/123 = exit 0** · 轮次特征：PM 编排 4 Agent 四阶段看板流水线，跨角色拦截 5 处高危缺陷并达 **级别 4b 真机浏览器终验**。
 
 **2026-12-17 编排复核 + 第 2 轮**：原「下轮第一步」三条经核实全部过期（R292 query、e2e 4 路由、审批竞态均已修），playbook 主表 3 条需 CI/长窗/运维。第 2 轮 3×L2 → 12×L3 收口 13 条真缺陷（`2a3e5bf8e` / `c2ec218f3` / `b95ac8119`），历史池 70+ 条逐条裁决仅 1 条立项且已修。详见 `docs/AGENT_HANDOFF.md`。
 
@@ -12,6 +11,8 @@
 **常驻编排第 5 轮（同日）**：`0716f1699` 密钥作 args 键名明文落库 → sanitizeValue 键名脱敏（双向用例）；`de68a0cfd` 审批边界三条（TTL sweep 误杀 granted 未消费会话、phrase 指纹读 env 非 DB 快照 100% 误报、策略快照在途刷新吞失效事件）。L1 独立复核 `make check` 5/5（160 tests）、size-caps 0（4175 文件）、mutation-residue 0。验收最高级别 2；两条 P1 经 L1 扩权（agent-session.service.ts / agent.controller.ts）后修复。
 
 **常驻编排第 6 轮（同日）**：`9e91a839c` 审批恢复窗口（deny 竞态 probe 认 denied、TTL sweep skip 分支补 wakeup）；`3c365130c` 真栈升级复验——抓到 revoke-stale e2e 顶层键白名单未同步 truncated 的 CI 必红回归并修，新增 keyset/TTL sweep/phrase 三条真 PG e2e，4 suites/14 tests。本轮最高**级别 3**（真 PG+Redis+Nest），L1 用全新隔离库独立复现并清理。executor-node 边界零真缺陷；F3 TOCTOU 只登记。
+
+**常驻编排第 7 轮（同日）**：`c605cfc23` 真栈级别 3 复验再下两条——BullMQ jobId 命名空间（真 Redis retained completed + backlog-reenqueue-* waiting）与策略快照在途刷新（真 upsert→invalidate→补刷→HTTP 指纹变化），2 suites/4 tests；`bc745694b` 预算回收 sweep 两条——补偿 release 按当前 reserved 夹取、非法金额 continue 回滚认领。L1 独立复核 make check 5/5、size-caps 0（4180 文件）、api-e2e-collected 0（129 spec）、全新隔离库复跑同绿并清理。数据线写域经 L1 条件扩权到 orchestration/sweep。
 
 ## 已交付（用户可见面，R289）
 
@@ -37,9 +38,9 @@
 
 ## 下轮第一步（按价值排序，取 1 条）
 
-1. **剩余真栈/真机复验项**：第 6 轮已升 3 条到级别 3；仍待升的多条 P1/P2 修复包括 BullMQ 同 id no-op、扫描截断 fail-safe、ClonesPanel 深链、工具/键名脱敏、策略快照在途刷新、审批 F1/F2（级别 2）。具备 docker + 真 PG/Redis + Chromium 时按 AGENTS §4.4 继续升到级别 3/4。
+1. **剩余真栈/真机复验项**：第 6–7 轮已升 5 条到级别 3；仍待升的多条 P1/P2 修复包括扫描截断 fail-safe、ClonesPanel 深链、工具/键名脱敏、审批 F1/F2、预算回收 sweep 两条（级别 2）。具备 docker + 真 PG/Redis + Chromium 时按 AGENTS §4.4 继续升到级别 3/4。
 2. **新审计面**：executor-node 工具边界/审批消费、admin-web 其它页面或 packages/*；按 S2 四判据筛真缺陷，不凑低价值改动。
-3. **小项候选**：phrase 路径 `getSnapshot()` 自身抛错目前 500（fail-closed，未包装 503）；多实例 Redis 失效广播未做真进程验证。
+3. **小项候选**：phrase 路径 `getSnapshot()` 自身抛错目前 500（fail-closed，未包装 503）；多实例 Redis 失效广播未做真进程验证；sweep 残留（settle 同源夹取、认领↔release 跨事务 crash-window）。
 4. **（原三条已收口，勿重复）** playbook §7.0 主表剩余 3 条分别为 `ci-pg-race-unverified`（需 CI 真 PG）、`web-flake-not-reproduced`（需长窗采样，无复现不猜改）、`release-notice-ops`（运维发版）。
 
 ## 方法学（本轮 534–536，承 533）
