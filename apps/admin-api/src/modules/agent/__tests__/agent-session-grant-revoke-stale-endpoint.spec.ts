@@ -56,6 +56,7 @@ function makeHarness(opts: {
   snapshot?: { policy: typeof POLICY; executableSourceGate: boolean } | null;
   revoked?: AgentApproval[];
   skipped?: string[];
+  truncated?: boolean;
   audit?: AuditFake | null;
   sessionNotFound?: boolean;
 }) {
@@ -71,6 +72,7 @@ function makeHarness(opts: {
     revokeStaleSessionGrants: jest.fn(async () => ({
       revoked: opts.revoked ?? [],
       skipped: opts.skipped ?? [],
+      truncated: opts.truncated ?? false,
     })),
     // 单行撤销端点回归用。
     findByKey: jest.fn(),
@@ -149,13 +151,14 @@ describe("R303 · 批量撤销 stale 授权端点", () => {
         },
       ],
       skipped: [KEY_C],
+      truncated: false,
       auditRecorded: true,
       auditFailures: [],
     });
     expect(audit.log).toHaveBeenCalledTimes(2);
   });
 
-  it("③ 审计部分失败：auditRecorded=false + auditFailures 含失败 key，撤销仍返回", async () => {
+  it("③-a 审计部分失败：auditRecorded=false + auditFailures 含失败 key，撤销仍返回", async () => {
     const audit: AuditFake = {
       log: jest.fn(async (payload: { resourceId: string }) => {
         if (payload.resourceId === KEY_B) throw new Error("audit down");
@@ -183,6 +186,37 @@ describe("R303 · 批量撤销 stale 授权端点", () => {
     expect(out.auditFailures).toEqual([KEY_B]);
     // 成功撤销的行仍在返回清单里，审计失败不回滚撤销。
     expect(out.revoked.map((r) => r.approvalKey)).toEqual([KEY_A, KEY_B]);
+  });
+
+  it("③-b 有界扫描截断：service 返回 truncated=true 时响应逐字透传", async () => {
+    const audit: AuditFake = { log: jest.fn(async () => undefined) };
+    const row = revokedRow({ approvalKey: KEY_A });
+    const { ctl } = makeHarness({
+      snapshot: { policy: POLICY, executableSourceGate: true },
+      revoked: [row],
+      skipped: [],
+      truncated: true,
+      audit,
+    });
+
+    const out = await ctl.revokeStaleSessionGrants(SESSION, admin);
+
+    expect(out).toEqual({
+      revokedCount: 1,
+      skippedCount: 0,
+      revoked: [
+        {
+          approvalKey: KEY_A,
+          toolName: "stop_deployment",
+          revokedBy: "alice",
+          revokedAt: NOW,
+        },
+      ],
+      skipped: [],
+      truncated: true,
+      auditRecorded: true,
+      auditFailures: [],
+    });
   });
 
   it("④ requireById 404 透传，不调 service", async () => {

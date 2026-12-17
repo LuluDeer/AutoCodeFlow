@@ -69,4 +69,10 @@ export class AgentSessionGrantRevokeStaleResponseDto {
     description: "审计写入失败的授权业务键",
   })
   auditFailures: string[];
+
+  @ApiProperty({
+    description:
+      "true 表示本次扫描达到有界上限，可能仍有未检查授权；HTTP 仍返回 200，但结果不代表全部 stale 授权均已撤销",
+  })
+  truncated: boolean;
 }

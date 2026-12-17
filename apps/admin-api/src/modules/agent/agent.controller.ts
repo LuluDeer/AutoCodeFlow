@@ -1420,11 +1420,8 @@ export class AgentController {
       // 无法判定 stale：显式 503，绝不把「读不到策略」当成「全部要撤」。
       throw new AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, {});
     }
-    const { revoked, skipped } = await this.approvals.revokeStaleSessionGrants(
-      id,
-      current,
-      user.username,
-    );
+    const { revoked, skipped, truncated } =
+      await this.approvals.revokeStaleSessionGrants(id, current, user.username);
     const auditFailures: string[] = [];
     for (const row of revoked) {
       const recorded = await this.recordGrantRevokeAudit(row, user, reason);
@@ -1440,6 +1437,7 @@ export class AgentController {
         revokedAt: row.revokedAt,
       })),
       skipped,
+      truncated,
       auditRecorded: auditFailures.length === 0,
       auditFailures,
     };
