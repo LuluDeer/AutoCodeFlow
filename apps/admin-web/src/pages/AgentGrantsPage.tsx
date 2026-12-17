@@ -12,8 +12,8 @@
  * - `GrantColumns.tsx`：表格列定义。
  *
  * 状态口径：
- * · 首屏加载 → 骨架；请求失败且无旧数据 → Result + 重试；刷新失败保留旧表格，
- *   不把旧数据当成成功态；
+ * · 首屏加载 → 骨架；请求失败（有无旧数据同口径）→ Result + 重试；刷新在途
+ *   保留旧表格，失败后立即切错误态，不把旧数据当成成功态；
  * · 筛选 / 分页全量落 URL（useUrlStateSync），Back/Forward 可回放；非法数字
  *   经 utils/pageSize 回落默认值，不崩；
  * · 竞态：复用 utils/raceGuard 的单调序号守卫，过期响应不得覆盖新响应。
@@ -162,8 +162,8 @@ export default function AgentGrantsPage() {
   const fullColumns = buildGrantColumns(t);
   const columns = isCompactTable ? buildGrantColumns(t, { compact: true }) : fullColumns;
 
-  // 首拍失败且无旧数据：整页错误态 + 重试；刷新在途 / 刷新失败保留旧表格。
-  if (error && !data) {
+  // 请求已结束但失败：整页错误态 + 重试；刷新在途才保留旧表格，失败后不再把旧数据当成功结果。
+  if (error && !loading) {
     return (
       <div className="cx-page">
         <Result

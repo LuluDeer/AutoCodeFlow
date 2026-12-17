@@ -26,6 +26,7 @@ import { Button, Input, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { agentApi, type AgentSessionGrant } from '../../api/agent';
 import { formatDateTime } from '../../utils/timeFormat';
+import { showApiError } from '../../utils/error';
 import { Modal } from '../../utils/modal';
 import { message } from '../../utils/toast';
 
@@ -182,16 +183,29 @@ export default function SessionGrantsPanel({
       // R308：撤销已落库 ⇒ 通知页面刷新撤销历史面板（历史事实源已变）。
       notifyRevocationChanged();
     } catch (err: unknown) {
-      // 409：对方已撤 / 单据已变——如实跟进并刷新列表，不当成错误重试。
-      const status = (err as { __status?: unknown } | null)?.__status;
-      if (status === 409) {
+      // 409 不能只看状态码：AGENT_APPROVAL_ALREADY_DECIDED 才是「对方已撤」；
+      // SESSION_MISMATCH 等其它 409 是不同业务失败。无 errorCode 的旧响应按
+      // 历史口径兼容，仍视为良性 409。
+      const error = err as { __status?: unknown; errorCode?: unknown } | null;
+      const status = error?.__status;
+      const errorCode = error?.errorCode;
+      const isAlreadyDecided =
+        errorCode === undefined
+          ? status === 409
+          : errorCode === 'AGENT_APPROVAL_ALREADY_DECIDED';
+      if (isAlreadyDecided) {
         message.warning(t('agents.grants.revokeAlready'));
         setReloadToken((n) => n + 1);
         // R308：他人已撤也是一条历史事实，历史面板同样需要同步。
         notifyRevocationChanged();
       } else {
-        // 其它失败：保留表格与按钮以便重试。
-        message.error(t('agents.grants.revokeFailed'));
+        // 其它失败：有码走统一本地化链路；无码保留旧的通用失败文案，两者都不
+        // 重拉、不通知历史，表格与按钮留着以便重试。
+        if (errorCode !== undefined) {
+          showApiError(err, t('agents.grants.revokeFailed'));
+        } else {
+          message.error(t('agents.grants.revokeFailed'));
+        }
       }
     } finally {
       setRevokingKey(null);

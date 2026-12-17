@@ -67,17 +67,19 @@ export default function TemplateEditModal({
         return;
       }
 
-      let config: Record<string, unknown>;
+      let parsed: unknown;
       try {
-        const parsed: unknown = JSON.parse(values.configText || '{}');
-        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-          throw new Error('config must be an object');
-        }
-        config = parsed as Record<string, unknown>;
-      } catch (err) {
-        setConfigError(err instanceof Error ? err.message : t('templateEdit.configInvalid'));
+        parsed = JSON.parse(values.configText || '{}');
+      } catch {
+        // 不渲染 V8 的英文 SyntaxError.message，统一走本地化文案。
+        setConfigError(t('templateEdit.configInvalid'));
         return;
       }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        setConfigError(t('templateImport.error.configNotObject'));
+        return;
+      }
+      const config = parsed as Record<string, unknown>;
       setConfigError(null);
 
       setSubmitting(true);

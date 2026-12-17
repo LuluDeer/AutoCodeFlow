@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Card, Empty, Space, Spin, Table, Tag, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import type { TFunction } from 'i18next';
@@ -243,17 +243,22 @@ export default function EmployeeGrantsPanel({
   /** 正在调整配额的授权行（null = 弹窗关闭）；仅 active 行会被设入。 */
   const [quotaTarget, setQuotaTarget] = useState<EmployeeGrant | null>(null);
   const [updatingQuota, setUpdatingQuota] = useState(false);
+  /** 读序号：每次拉取自增，晚到的旧响应不得覆盖新响应（撤销后终态复活防护）。 */
+  const grantsRequestRef = useRef(0);
 
   const fetchGrants = useCallback(async () => {
+    const requestId = ++grantsRequestRef.current;
     setLoading(true);
     setLoadError(null);
     try {
       const rows = await employeesApi.listGrants(employeeId);
+      if (requestId !== grantsRequestRef.current) return;
       setGrants(rows ?? []);
     } catch (err: unknown) {
+      if (requestId !== grantsRequestRef.current) return;
       setLoadError(err);
     } finally {
-      setLoading(false);
+      if (requestId === grantsRequestRef.current) setLoading(false);
     }
   }, [employeeId]);
 
