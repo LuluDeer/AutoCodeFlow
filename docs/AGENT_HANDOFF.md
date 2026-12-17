@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 常驻编排第 10 轮：两端工作台阶段 3 + R9/R10 设计校验；用户要求收口后暂停）
+
+- **用户指令**：本轮完成后暂停常驻编排（`先停下`），不再自动开 R11。目标保持可恢复，不标记完成。
+- **R9/R10 参考库登记**：新拉两库已按 `refsearch` 自动编号登记（`opensource/refs.json` + `REFS.md`，主仓库只用代号）：**参考 R9 = 桌面 AI 助手工作台（Electron，AGPL-3.0，只借思路）**、**参考 R10 = 自托管 AI 对话工作台（Web，Open WebUI License：BSD-3 风格 + branding 条款，只借思路）**；语义索引已建（R9 12,466 块 / R10 2,094 块），`refsearch.py list` 可见 OK。注意：**参考库 R9/R10 与「第 9/10 轮」编号撞名**，后续文档/提交建议写「参考 R9/R10」，避免误读。
+- **客户端阶段 3（级别 4 真 Electron）**：新增 `conversation/turn-units.ts` 纯投影（`kind=user` 为真实 turn 边界，同 turn 内 user/assistant=message、连续非消息 step=activity，flatten 后 seq 原序不变；approvals 按 createdAt 归组）。`ConversationPane` 改 wb-turn 分组 + 轮内 activity 折叠（`waiting_approval` 待审批轮默认展开，审批锚点迁入权属 turn，原 ref/role/aria/testid 全保留，testid 只增不减）；CSS 仅增 `.wb-turn*`，无新 i18n 键。用本机缓存 Electron 45.3.2（`ELECTRON_OVERRIDE_DIST_PATH`，包声明 ^45.6.1 属边界）真跑 workbench-ux **21/21**，after 截图 3 张；首跑 20/21 抓到默认展开过宽已收紧。
+- **中台阶段 3（级别 4 真浏览器）**：`WorkbenchTimeline` 折叠头新增「失败 M · 耗时 T」摘要（失败= failed/error/timeout/denied/circuit_open；缺时间戳不显示），新增 2 个 zh/en i18n 键与新 `workbench-timeline-activity-summary` testid。真 Chrome 158 + vite dev/preview 验收 R9 阶段 2 时抓到并修两缺陷：`normalizeDetail` 重建对象丢 `detail.usage`（→ `useWorkbenchSession` 透传 + 可选 `WorkbenchContextUsage` 类型 + merge 保留），以及接通后 `ContextUsage` flex 把条压到 2px（→ block + meter wrapper，bar 283px/fill 183px）。R9 验收修前 2 failed/1 passed → 修后 3 passed，preview 合并 5 passed；阶段 3 折叠摘要浏览器 2 passed。
+- **R9/R10 设计增量校验（只改 spec）**：两份 spec 各新增 §12（共 +89 行）。三条最重要增量：① **已落地的 `turn-units.ts` 耗时把审批等待算进 agent 耗时，R9 口径应为墙钟−approval-wait span，需下一轮修投影口径**；② 「等待人类」应由审批 ∪ 提问共用一个占位输入区与 resolve 载荷，当前提问卡契约是空白；③ 停靠/让位应算术化（center≥360 + 200 地板 + 4px 迟滞 + 拖动>80 关闭 + 右栏按内容预设宽度/持久化），替代「≥1280 三栏」硬判据。R9/R10 还暴露出审批卡命令全文/折叠冲突、withdrawn/unavailable 需与 denied 分开、Esc 只能关最上层等；不采纳 R9 的 Esc 直接拒绝/全局 Enter 批准等与既有契约冲突项。
+- **验证（L1 独立复核）**：全量 `make check` **8/8 exit 0**（admin-web + desktop renderer）；`check:size-caps` 0（4195 文件 / 28947 函数）；`lint:i18n` 0（静态键 5390、zh/en 6540）；`check:api-e2e-collected` 0（131 spec）；`check:mutation-residue` 0（17 文件全配对；客户端注释「非变异」曾触发 mutation-word，已改词复跑）；`docs` 9/9；admin-web build 0、desktop renderer build 0；ref-leak 0。真浏览器：中台 R9 验收 3 passed + preview 5 passed；真 Electron workbench-ux 21/21。
+- **提交**：`74a7d1d06`（中台阶段 3 + 真浏览器修复 12 文件）、`9844ce308`（客户端阶段 3 7 文件），develop，**未 push**；spec 与交接另起一笔。
+- **边界/残留**：① 后端 detail 仍无 provider total/window 契约字段，生产用量条默认 —；SSE snapshot 未透传 usage；② `turn-units` 的 latency 口径要扣审批等待（新发现，已入 spec）；③ 客户端未做完整 D1（failureCard/重复 `wb-execution-details` 仍在）、approval 归组靠 createdAt；④ 中台真浏览器验收用 route 夹具，不证明真后端/PG/Redis；⑤ Electron 45.3.2 与包声明 ^45.6.1 有版本差；⑥ R9/R10 校验未跑真机、未逐字核对虚拟化/附件上传/暗色 token。
+
 ## 本次交接（2026-12-17 · 常驻编排第 9 轮：两端工作台阶段 2 + 预算零行误判）
 
 - **编排结构**：L1 监工 → 2×L2（`l2-ui-stage2` / `l2-budget-realtest`）→ 5×L3；设计阶段 2 按两份 spec §11 落地：客户端条件停靠第三栏、中台决策卡主次与用量条。预算线用真 PG 做 claim-at-source 并发复验，并抓到级别 2 发现不了的零行误判。

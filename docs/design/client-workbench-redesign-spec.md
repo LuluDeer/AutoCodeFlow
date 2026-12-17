@@ -636,3 +636,46 @@ python3 tools/refsearch.py "检查器 tab 配置化 badge 计数 文件预览 lo
 | D3 1440 三栏 | 需修正（局部） | 后续布局切片改为条件停靠；不影响已批准的审批卡试点 |
 
 R7/R8 未证明审批卡试点方向错误，因此**不建议因本轮校验追加试点修正切片**；D3 修正进入后续布局切片。
+
+---
+
+## 12. R9/R10 补充校验（2026-12-17）
+
+- 范围：只校验 §1 的 D1–D3 与 §4 主题①④⑤⑥⑦、§5.1、§6、§7、§8.2；**不改本节之前的正文**，需修正的写在 12.1 对应行（「改哪一节 + 怎么改」）。不改代码、不改试点切片授权。
+- 基线：`develop` @ `9844ce308`（D1 的 turn 投影与轮内 activity 折叠**已落地**：`conversation/turn-units.ts` + `ConversationPane.tsx`）。本节 R9/R10 **只指参考库代号**，与部分提交信息里表示「第 9 轮」的缩写无关。
+- 方法：`python3 tools/refsearch.py "<中文>" --en "<english>" -k 10 --only R9,R10`，命中后逐字读源码。R9 为 AGPL-3.0、R10 为 BSD-3 风格 + branding 条款：只留结构与交互结论，不复制代码 / 样式 / 文案 / 品牌资产；R10 路径中属于其产品名的目录段写成 `…`。
+- 验收级别：参考库静态源码 + 本仓已落地实现（**静态**），不含真机 / 浏览器实测。
+
+| 主题 | 命中路径 | 逐字依据（摘要） |
+|---|---|---|
+| 会话栏 / 搜索 / 分组 | `R9 src/renderer/utils/chat/conversationListSort.ts`、`R9 …/resourceList/base/ConversationListOptionsMenu.tsx`、`R9 …/messages/list/messageSearch.ts`、`R10 src/lib/stores/chatList.ts` | 排序 4 档含「手动」（`orderKey` 固定 asc）；一个 `⋯` 菜单承载视图 / 排序 / 分组 / 全收全展；搜索在数据层按 part 建文档、带 0-based occurrence 与组级命中，覆盖虚拟列表外的已加载消息；R10 视图持久化 + 行上 `pending_approval` |
+| turn 时间线与 activity 折叠 | `R9 …/utils/messageGroupKey.ts`、`R9 …/blocks/toolGroupDigest.ts`、`R9 …/blocks/MessageProcessGroup.tsx`、`R9 …/hooks/useMessageDisclosureState.ts`、`R10 …/Messages/Markdown/ConsecutiveDetailsGroup.svelte` | assistant 按 `assistant${parentId}` 归组（回答归属它所答的用户消息）；摘要按语义桶 + 路径去重 + `waitingCount`；折叠分 single / intent / explore 且只并相邻项、单条不折叠；耗时 = 墙钟 − 审批等待；展开锁滚动锚点 + 220ms 静置；开合状态按 (message, disclosure) 缓存在 window-local UI cache |
+| composer / 附件 / 禁用态 | `R9 src/renderer/components/composer/ComposerContext.ts`、`R9 …/variants/PermissionRequestComposer.tsx`、`R9 …/variants/AskUserQuestionComposer.tsx`、`R10 src/lib/components/chat/MessageInput.svelte` | 输入区是可被**占位替换**的 stage（override 按 priority，`priority: 100`），不是禁用态；禁用时容器 `inert`；发送可用 = 文本非空**或**附件非空；提问面板 per-approvalId 草稿缓存 + schema 校验 |
+| 审批 / intervention | `R9 docs/dev/references/ai/tool-approval.md`、`R9 packages/agent-behavior/src/core/approval/approval.ts`、`R9 …/PermissionRequestComposer.tsx`、`R10 backend/…/utils/tool_approval.py`、`R10 src/lib/utils/toolPermissions.ts` | 请求消失的卡不得仍可回答；`withdrawn` / `unavailable` / `denied` 三分；命令全文可滚动可复制、理由按需展开、展开的 Enter 不提交；一次只有一个 ask 处于 pending，其余排队由完成事务推进；审批模式能力不足时降级为 ask |
+| 右侧上下文 / 设置 / 模型选择 | `R9 …/chat/shell/paneLayout.ts`、`R9 …/shell/paneWidthPolicy.ts`、`R10 src/lib/utils/contextUsage.ts`、`R10 …/chat/ModelSelector.svelte` | 右栏宽度按内容类型预设 + 独立持久化；上下文分项 `{system,tools,summary}` 用测得总量 × 估算占比缩放、余量归会话；`chars/4` 估算排除元数据 / base64 / 推理密文；模型选择贴输入区、pin 置顶、「设为默认」独立动作 |
+| 空态与响应式 | `R9 …/composites/empty-state/index.tsx`、`R9 …/shell/paneWidthPolicy.ts`、`R9 …/AgentRightPane/workbenchDockLayout.ts`、`R10 src/lib/components/common/Drawer.svelte`、`R10 …/chat/Activity.svelte`、`R10 backend/…/routers/activity.py` | 让位顺序（栏先让 → 中心让 → 按比例缩，谁都不塌到 0）+ 4px 迟滞；窄屏收起按主区宽高算术；抽屉 `onRequestClose` / `isTopModal` / IME 守卫；「等你处理」列表带 `more` 标记且截断提示占行预算；行文案用整句 + 占位槽 |
+
+### 12.1 逐条判定
+
+| 决策 | 判定 | 依据与改法 |
+|---|---|---|
+| D1 turn 语义时间线 | **支持；需补 4 条口径，不改核心** | 已落地实现与 R9 同构（user 开新 turn、连续非消息 step 合成 activity、审批按时间归组、轮内有待审批默认展开）。需补：① 折叠头加**失败 / 取消计数**与**语义桶摘要 + 路径去重**，单条 activity 不折叠（`toolGroupDigest.ts:510-613,641-700`）——现只有 `View activity (N) · 4s`；② `latencyMs` 现在是「末 − 首 timestamp」（`turn-units.ts:66`），**把审批停顿算成 agent 慢**，应按 R9 口径扣审批等待（`MessageProcessGroup.tsx:49,158-162`）；③ 开合状态跨会话保留（`useMessageDisclosureState.ts:19-60`），现为组件内 state，切会话即丢；④ 无论展开与否，折叠头都要能报「N 待审批」，防止用户手收后看不见决策。改 §6.2。 |
+| D2 审批卡视觉 | **支持（中性卡 + 状态轨方向不变）；需修正两处语义** | ① 「不能伪造 severity」的死结有解：R9 不从 payload 取等级，而是**从命令文本派生三个独立 effect**（destructive / network / irreversible），且明确「可回退 ≠ 不可逆」（`permissionRisk.ts:3,23-80`）—— §6.1 的 `severity` 保留给 payload，另加本地派生的 `effects`，逐条列标签；② 终态三分 `withdrawn` / `unavailable` / `denied`（`approval.ts:24,26,41-46`）+「请求已失效的卡不得仍可回答」（`tool-approval.md:64-69`）：流结束 / 取消轮次时必须把 pending 卡就地置终态（**本地派生，不是新后端协议**），§6.1 的 `terminalStatus` 补两档。拒绝理由「两段确认 + Esc 聚焦 Deny」保持现有契约（R9 是 Esc 直接拒绝，与本仓既有 selftest 冲突，**不采纳**）。 |
+| D3 条件停靠三栏 | **支持，且判据可以更硬** | §11.3 已把「1440 常驻」改成「条件停靠」，R9 给出可测规则：中心 360 可用 / 200 地板、让位顺序、4px 迟滞、拖动超 80px 视为关闭、右栏按内容类型给 min/max 与独立持久化 key（`paneLayout.ts:4-6,68-110`；`paneWidthPolicy.ts:14-32,62-70`；`workbenchDockLayout.ts:164-190`）。改 §5.1 + §11.3 的 `dock=1280`：写成「center 剩余 ≥ 360px 才停靠，且需迟滞防抖」，1280 仅作为当前观测等价点。 |
+| D4 会话栏数据契约 | **支持 + 增量** | R9：排序四档（含手动 `orderKey`）、分组用可插拔 resolver（置顶 → 时间 → 自定义，分组本身可拖排序）、菜单含「全收 / 全展」；R10：视图 `{status,sortBy}` 持久化、行带 `pending_approval`。改 §4 主题①：「pinned 先行 + 本地视图态」保留，补「排序与全收全展进同一菜单 + 视图持久化」；`orderKey` 需新字段，**不进本轮**。 |
+| D5 composer 状态机 | **需修正（局部）** | ① 「等待人类」不是 `awaiting` 这一种禁用态，而是**原位替换输入区**（R9 override `priority: 100`），且草稿按 approvalId 缓存、切会话回来不丢（`AskUserQuestionComposer.tsx:36-45,52-60`）—— §6.3 加一行「`awaiting` 时输入区被决策面占位，草稿保留」；② 禁用时容器 `inert`（`MessageInput.svelte:2307`）而非只 disable 按钮；③ 发送可用 = 文本非空**或**附件非空（`:3267`）；④ 模型选择贴输入区、锚定当前会话值，「设为默认」是独立动作（`ModelSelector.svelte:1-50`）—— §8.2 的 header 模型标签相应降为「显示当前值」。 |
+| D6 空 / 加载 / 错误 / 离线 | **支持 + 增量** | R10 的「等你处理」清单**从既有消息输出派生**，不需要新表：`has_pending_tool_approval(output)` + 截断时给 `more`（`activity.py:52-80`）；落地页把它排在建议之前，且截断提示占行预算（`Activity.svelte:84`）。改 §6.5：状态优先级里加「waiting-on-you 优先于建议 / 空态」，并明确「必须给『还有更多』而不是静默截断」。离线语义（本地可用 ≠ 连接失败）R9/R10 **无新增信息**，保持原判断。 |
+| D7 键盘 / 暗色 / 响应式 | **需修正（局部）** | 抽屉 / 弹层的关闭语义：`onRequestClose` 允许拦截（未保存草稿 / 待答问题）、`isTopModal` 只关最上层、`isComposing` / `keyCode 229` 守卫、快捷键受用户偏好开关门控（`Drawer.svelte:16-42`）。改 §8.2「焦点」条目：Esc 逐层消费改成「只关最上层 + 可被拦截」，补 IME 守卫。暗色 token 与 reduced-motion 本轮**未逐字核对**，§7.2 不算被 R9/R10 校验。 |
+
+### 12.2 三条最重要的增量结论
+
+1. **折叠头的「耗时」现在会误导人。** 已落地的 `latencyMs = 末 − 首 timestamp`（`turn-units.ts:66`）把审批等待算进 agent 耗时；一次等 3 分钟审批的活动区会显示「3 分」，用户会以为 agent 卡住。R9 的处理是扣 `approval-wait` span（`MessageProcessGroup.tsx:49,158-162`）。这是本轮找到的**最值得先修**的一条，且只改投影、不碰协议。
+2. **「等待人类」应当共用一个占位输入区与一份 resolve 载荷，而不是散成多种禁用态。** R9 的审批 / 提问都以 `priority: 100` 的 composer override 占住输入区（草稿按 approvalId 缓存）；R10 把「批准 / 拒绝 / 回答」收进同一个表单，还带 `timed_out` 字段。本仓 `ask`（`types.ts:76` 的 `displayKind: 'ask'`）目前**没有**等价契约：§6 只写了审批卡，提问卡的状态、提交、超时都是空白。建议把「intervention = 审批 ∪ 提问」写进 §6，作为下一个交互切片的骨架。
+3. **停靠 / 让位要写成算术，而不是视口数字。** `center ≥ 360px 才停靠 + 200px 地板 + 4px 迟滞 + 拖动超 80px 关闭 + 右栏按内容类型预设宽度并各自持久化`，这套规则可以用纯函数单测钉住；比「1440 三栏、1024 两栏」更耐窗口化 / 缩放 / 多屏。
+
+### 12.3 边界与未完成
+
+- 只做**静态**校验：未跑真机截图矩阵，未验证 R9/R10 模式在本仓 `LocalStep` / `LocalApproval` 数据形状下同样成立。
+- 未逐字核对（只到命中路径级）：R9 的 `AskUserQuestionComposer` 完整表单渲染分支、R10 的内容区 `ConsecutiveDetailsGroup` 详情分组细节、R10 附件上传状态机。若要据此改 §6.3 附件与 §6.2 折叠内详情，需另起一轮补读。
+- **不采纳**（与既有契约冲突，需点名）：① R9 的 Esc 直接拒绝（本仓是「Esc 取消确认并聚焦 Deny」两段式，且被 `wb-ia` / DK-01 钉住）；② R9 的全局 Enter=批准（本仓保留卡片作用域）；③ R9 的「允许 / 永久拒绝到 target / host」细粒度作用域（需后端策略字段）。
+- 本节所有「需修正」**均未动实现**；按 12.2 顺序建议下一轮切片：P-next-1 折叠耗时口径 + 折叠头待审批计数（纯投影 + 单测）→ P-next-2 intervention 契约（审批 ∪ 提问，只做呈现与状态机）→ P-next-3 停靠算术化。前两项不新增路由 / 依赖，第三项属既有 D3 修正线。

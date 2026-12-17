@@ -307,3 +307,49 @@ codegraph node <命中路径> --offset <行> --limit <行数>
 - **`data-layout=three|two|one`**：**站得住**。R8 `clone-thread-shell.tsx:59-87,104-112,179-207` 用 controlled collapse + 移动 Sheet 表达同样三态，只是驱动源是受控状态而非 media query；中台沿用 media + `isMobile` 派生更贴合现有 `WorkbenchShell`，不改。
 
 **结论**：R7/R8 对小标题层级与试点实现是纯支持；对审批动作主次和上下文用量条给出两处可落地的小修正，已在本节指出并同步改入 §0 / §4.3 / §4.5 / §8.3。无需回滚试点，也无需追加实现切片。
+
+---
+
+## 12. R9/R10 补充校验（2026-12-17）
+
+- 范围：只校验 §0 三条决策与 §4.2 / §4.3 / §4.4 / §5 / §6 / §7 / §8.3；**不改本节之前的正文**，需要修正的写在 12.1 对应行，格式是「改哪一节 + 怎么改」。不改代码。
+- 基线：`develop` @ `9844ce308`（工作台阶段 3「活动折叠摘要」已落地）。本节 R9/R10 **只指参考库代号**，与部分提交信息里表示「第 9 轮」的缩写无关，引用时一律写「R9（参考库）」语境。
+- 方法：在 `/Users/zou/project/opensource` 执行 `python3 tools/refsearch.py "<中文>" --en "<english>" -k 10 --only R9,R10`，命中后用 `codegraph node` / Read 逐字读源码。R9 为 AGPL-3.0、R10 为 BSD-3 风格 + branding 条款：本节只留结构与交互结论，不复制代码、样式数值、文案与品牌资产；R10 路径中属于其产品名的目录段写成 `…`。
+- 验收级别：参考库静态源码 + 本节引用的本仓已落地代码（**静态**），不含浏览器实测。
+
+| 主题 | 检索命令（中文 / EN） | 命中路径 | 逐字依据 |
+|---|---|---|---|
+| 会话栏 / 搜索 / 分组 | `会话列表怎么按最近活跃排序和分组显示状态` / `conversation list sidebar sort by recent activity group pinned status search filter` | `R9 src/shared/data/types/conversationList.ts`、`R9 src/renderer/utils/chat/conversationListSort.ts`、`R9 src/renderer/components/chat/resourceList/base/ConversationListOptionsMenu.tsx`、`R9 src/renderer/components/chat/messages/list/messageSearch.ts`、`R10 src/lib/stores/chatList.ts` | 排序的 `by` 取 lastActivityAt / createdAt / name / orderKey 四档 + 方向，`orderKey` 表示手动顺序、固定 asc（`conversationListSort.ts:19-31`）；单个 `⋯` 菜单同时承载视图模式、排序子菜单、分组、全收 / 全展与管理动作（`ConversationListOptionsMenu.tsx:59-67`）；搜索在数据层按 part 建文档，命中带 0-based occurrence 与 message-group 级命中，明确用于「虚拟列表 DOM 外的已加载消息」（`messageSearch.ts:17-46`）；R10 把 status + sortBy 视图落 localStorage 并在刷新时回放，行上带 `pending_approval`（`chatList.ts:10,76-97`） |
+| turn 时间线与 activity 折叠 | `对话消息按轮次分组 语义时间线 工具调用折叠` / `chat turn timeline message grouping tool call collapse activity fold` | `R9 src/renderer/components/chat/messages/utils/messageGroupKey.ts`、`R9 …/messages/blocks/toolGroupDigest.ts`、`R9 …/blocks/MessageProcessGroup.tsx`、`R9 …/messages/hooks/useMessageDisclosureState.ts`、`R10 src/lib/components/chat/Messages/Markdown/ConsecutiveDetailsGroup.svelte` | assistant 行按 `assistant${parentId}` 归组，即「回答归属它所答的那条用户消息」（`messageGroupKey.ts:6-9`）；折叠摘要按语义桶（写 / 命令 / 读 / 搜索 / 联网 / 子任务）聚合、**读与写按路径去重**、`waitingCount` 单独计数（`toolGroupDigest.ts:25-50,339-355,491-497`）；折叠分 single / intent / explore 三态且只合并**相邻**项，单条可见调用保留具体标题、不折叠成摘要（`toolGroupDigest.ts:510-530,641-700`）；折叠头耗时 = 墙钟 − 审批等待 span（`MessageProcessGroup.tsx:49,158-162`）；展开时锁滚动锚点并留 220ms 静置（`:181-190`）；折叠开合状态按 `(messageId, disclosureId)` 存 window-local UI cache，切会话回来仍在（`useMessageDisclosureState.ts:19-60`） |
+| composer 与附件 / 禁用态 | `输入框 附件 发送按钮 禁用态 草稿` / `composer input attachment chips send button disabled state draft` | `R9 src/renderer/components/composer/ComposerContext.ts`、`R9 …/composer/variants/PermissionRequestComposer.tsx`、`R9 …/composer/variants/AskUserQuestionComposer.tsx`、`R10 src/lib/components/chat/MessageInput.svelte` | 输入区是**可被占位的 stage**：override 按 `priority` 取最高者渲染（`ComposerContext.ts:10,43`），审批 / 提问各自 `priority: 100` 直接替换输入区，而不是叠加禁用态（`AskUserQuestionComposer.tsx:36-45`）；禁用时整个输入容器 `inert` 并降透明度，另有原因面（`MessageInput.svelte:2307`）；发送可用 = 文本非空**或**附件非空（`MessageInput.svelte:3267`）；提问面板有 per-approvalId 草稿缓存 + schema 校验，重挂载不丢已答未交（`AskUserQuestionComposer.tsx:52-60,106`） |
+| 审批 / intervention 呈现 | `审批确认卡片 允许拒绝 作用范围 风险 待处理` / `approval confirmation card allow deny scope risk pending intervention` | `R9 docs/dev/references/ai/tool-approval.md`、`R9 packages/agent-behavior/src/core/approval/approval.ts`、`R9 …/composer/variants/PermissionRequestComposer.tsx`、`R10 backend/…/utils/tool_approval.py`、`R10 src/lib/utils/toolPermissions.ts` | **请求消失的卡不得仍可回答**：流或连接结束时把 pending 卡退休成终态，停止提供没人能接收的问题（`tool-approval.md:64-69`）；终态分 `withdrawn`（轮次被停）/`unavailable`（无人可审）/`denied` 三类，`blockedByApproval()` 只把用户否决判成 denied（`approval.ts:24,26,41-46`）；命令**全文可滚动可复制**，只有「拒绝理由」按需展开，且展开理由 / 细节的 Enter 不提交决定（`tool-approval.md:93-95`）；一次只有一个 ask 处于 pending、其余排队，由完成事务推进下一项，且只有最后一个调用完成的那次事务能重启模型（`tool_approval.py:23-35,58-63`）；审批模式 full / ask / auto 在能力不可用时**降级为 ask**而不是保留已存偏好（`toolPermissions.ts:1-8`） |
+| 右侧上下文 / 设置 / 模型选择 | `右侧设置面板 模型选择 上下文用量 会话详情` / `settings panel model selector context usage session details right sidebar inspector` | `R9 src/renderer/components/chat/shell/paneLayout.ts`、`R9 …/shell/paneWidthPolicy.ts`、`R9 src/renderer/pages/settings/ModelSettings/ModelSettings.tsx`、`R10 src/lib/utils/contextUsage.ts`、`R10 src/lib/components/chat/ModelSelector.svelte` | 右栏宽度按**内容类型**给预设（`inspector` / `navigation-list` / `profile`），各自 min/max 与独立持久化 key，「拖一个不影响另一个」（`paneLayout.ts:68-110`）；上下文分项是 `{system, tools, summary}`，且**用测得总量 × 各分项估算占比**缩放、余量归会话，避免用估算值去减测得总量（`contextUsage.ts:3,191-200`）；`chars/4` 估算显式排除元数据字段、base64 数据与推理密文（`:22-50`）；模型选择贴输入区、常用置顶，「设为默认」是独立动作且成功 / 失败都有反馈（`ModelSelector.svelte:1-50`） |
+| 空态与响应式 | `空状态 加载骨架 断线 响应式窄屏抽屉` / `empty state loading skeleton offline responsive narrow screen drawer breakpoint` | `R9 packages/ui/src/components/composites/empty-state/index.tsx`、`R9 …/shell/paneWidthPolicy.ts`、`R9 …/AgentRightPane/workbenchDockLayout.ts`、`R10 src/lib/components/common/Drawer.svelte`、`R10 src/lib/components/chat/Activity.svelte`、`R10 backend/…/routers/activity.py` | 停靠让位有**顺序**：侧栏先让（存值 → 下限，中心保持 360 可用），再中心让（360 → 200 地板，栏钉在下限），再两者按比例缩，谁都不会塌到 0（`paneWidthPolicy.ts:14-32`）；自动收起带 4px 迟滞防抖动（`:62-70`）；窄屏收起按主区宽高的算术判定而非视口断点（`workbenchDockLayout.ts:164-190`）；抽屉支持 `onRequestClose`（有未保存内容可拦截关闭）、`isTopModal` 只关最上层、`isComposing` / `keyCode 229` 守卫（`Drawer.svelte:16-42`）；落地页「等你处理」列表有 `more` 截断标记且提示占一行预算（`Activity.svelte:84`；`activity.py:52-80`） |
+
+### 12.1 逐条判定
+
+| 现有决策（节） | 判定 | 依据与改法 |
+|---|---|---|
+| §0-1 / §4.1 标题层级（H1 20/600 + 单一 meta 区） | **无新增信息** | R9 栏头是「一个标题 + 一个 `⋯` 菜单」，R10 落地页也没有页内第二级大标题；与 §11.2 结论同向，不构成修正，无需改动。 |
+| §0-2 / §4.3 / §5 审批决策卡 | **需修正（局部，3 处）** | ① **命令先给全文**：R9 明确「命令在可滚动、可复制区里给全文，只有拒绝理由按需展开」（`tool-approval.md:93-95`），而 §4.3 线框把 `npm run deploy` 放在 `[技术细节 ▾]` 之后 —— 改为命令块常显（单行滚动 + 复制），折叠对象只剩「其余技术细节」。② **卡片要能说明谁在问**：R9 的请求头带「发起者 / 子 agent + 任务链接 + 后台标记」（`tool-approval.md:90-92`；`PermissionRequestComposer.tsx:785-838`）—— §4.3 决策卡标题行加一个「发起者」位，§5「待审批」行补同一条。③ **终态三分**：把「轮次被停 / 无人可审」与「用户拒绝」分开（`approval.ts:24,26,41-46`），§4.3 回执与 §5 状态色各自加一档，取消不得显示成「已拒绝」。动作主次（拒绝次级 → 本会话免审次级 → 仅本次最右）**不变**，R9/R10 与 R8 同向。 |
+| §0-3 / §4.5 上下文用量条 | **需修正（局部，可选切片）** | 现口径（只给 provider 总量 / 窗口，缺失显示 `—`）**保留**；R10 补的是「有总量之后分项怎么算」：分项 `{system, tools, summary, conversation}` 用测得总量按估算占比缩放、余量归会话，估算显式排除元数据与 base64（`contextUsage.ts:3,22-50,191-200`）。改法：§4.5 加一句「若后端日后补 `usage`，分项之和必须等于总量，且估算分项标注『估算』」；**不要**把本地估算当 provider 上报值。 |
+| §4.2 会话栏视图控制 | **需修正（局部）** | R9 把「视图模式 + 排序（最近更新 / 创建时间 / 名称 / 手动）+ 分组 + 全收 / 全展」收进**同一个** `⋯` 菜单（`ConversationListOptionsMenu.tsx:59-67`；排序定义见 `conversationListSort.ts:19-31`），R10 还把视图持久化到 per-browser 存储（`chatList.ts:76-97`）。改法：§4.2「把 `status/kind` 过滤收进栏头单一菜单」扩为「过滤 + 排序 + 全收 / 全展 同菜单，视图选择持久化」；「手动排序」需要后端 `orderKey`，本轮不做、不写进 §4.2 目标态。搜索仍维持本地 `query`：R9 的「虚拟列表外也能命中」是数据层搜索，需新接口，**不采纳**（与 §4.2 现有判断一致）。 |
+| §4.3 折叠摘要口径 | **需修正（局部）** | 已落地 `工具 N · 失败 M · 耗时 T`（`WorkbenchTimeline.tsx:130-142`），但 T 的口径 spec 一直没写死：现实现是**逐个调用 `stateChangedAt − createdAt` 求和**（只计有完整时间戳的调用），而 R9 的 T 是**墙钟 − 审批等待 span**（`MessageProcessGroup.tsx:49,158-162`）。改法：§4.3 明写「T = 工具执行时长之和（非墙钟），因此不再扣审批等待」——两种口径都对，混用会重复扣减。另加两条 R9 增量：折叠头**必须能报「N 待审批」**（`toolGroupDigest.ts:351-355`），避免折叠把决策藏起来；摘要按语义桶而非仅条数（`toolGroupDigest.ts:510-613`），单条不折叠。 |
+| §4.4 Composer 禁用与「等待人类」 | **需修正（局部）** | ① 禁用态应让整个输入区 `inert` + 单独原因面（`MessageInput.svelte:2307`），不要只靠 `title`；② 发送可用 = 文本非空**或**附件非空（`MessageInput.svelte:3267`，与 R8 同口径）；③ 更成熟的做法是把「等待审批 / 提问」做成**原位占位替换**（composer override 栈按 priority 取最高者，`ComposerContext.ts:10,43`；`AskUserQuestionComposer.tsx:36-45`），而不是 composer 的又一种禁用态 —— 中台 §4.4 记为 v2 候选，本轮不改。 |
+| §5 键盘契约 | **需修正（局部）** | R9 的 Enter=允许 / Esc=拒绝带五道护栏：用户偏好开关（`keyboardShortcuts`）、`ignoreEventWhen`（已处理事件 / IME / 目标是 button 的 Enter）、提交中禁用、`Kbd` 提示只画在真实按钮上、`aria-hidden`（`PermissionRequestComposer.tsx:55-66,730-762,959-995`）。改法：§5 键盘行补「开关 + IME / 按钮目标护栏 + 提交中护栏 + 提示画在按钮内」；**不采纳**全局 Enter=批准，中台保留「卡片有焦点才生效」的更保守作用域。 |
+| §6 响应式断点 | **需修正（局部）** | R9 的停靠与否是**主区可用宽度算术**，不是 `@media (min-width:1280px)`：中心 360 可用 / 200 地板，栏先让位，自动收起带 4px 迟滞（`paneLayout.ts:4-6`；`paneWidthPolicy.ts:14-32,62-70`）。改法：§6 表加一列「判据」，把三栏条件写成「center 剩余 ≥ 360px 且已让位到栏下限」，把 `≥1280` 降级为**当前观测到的等价点**而非原因；迟滞数值可后定，但机制要留。右栏宽度按内容类型预设、独立持久化（`paneLayout.ts:68-110`），中台只有一种 inspector，保持单预设即可。 |
+| §7 i18n | **需修正（局部）** | ① 行文案用「整句 + 占位槽」而不是 `状态 · 时间 · 计数` 硬拼，译文才能调整语序（`Activity.svelte:116` 起的槽位做法）；② 按钮换行按**视觉列宽**判定（CJK 记 2 列）并落 `data-layout` 的 stacked / inline 两值供测试断言（`PermissionRequestComposer.tsx:96-118,916-925`），这对 `本会话免审 / 仅本次` 这种中英宽度差大的动作行尤其必要。改法：§7 补这两条约束。 |
+| §8.3 已落地试点的断言 | **无新增信息（但补一条理由）** | `H1 20px` 与 `data-layout` 三态仍站得住。R9 的 live region 是**空闲时也常驻**、只为让后续注入可被朗读（`PermissionRequestComposer.tsx:788-799`），这再次说明「全页 `role=status` 恰 1 个」不能当长期红线；§8.3 已有同结论，只需把这条也列为理由之一。 |
+
+### 12.2 三条最重要的增量结论
+
+1. **审批卡的三件必需品：看得到全文、认得清是谁在问、分得清为什么没了。** 中台现在的决策卡有 scope / risk / 动作，缺「命令全文常显」「发起者」「`withdrawn` / `unavailable` 与 `denied` 的区分」；后者尤其重要：把「轮次被停」显示成「已拒绝」会让用户以为自己否决过。这三项都是**纯呈现 + 本地派生**，不需要新 API。
+2. **折叠摘要必须写死口径，并且不许藏决策。** `耗时 T` 在「工具执行时长之和」与「墙钟 − 审批等待」两种口径下相差一整个审批停顿；折叠头还必须能报「N 待审批」，否则待审批会随折叠一起消失。这两条应作为后续折叠类切片的验收项，而不是留给实现者即兴决定。
+3. **三栏停靠要变成可测的算术规则，而不是断点魔法数字。** R9 给了完整模型：中心可用宽度 / 地板、让位顺序、迟滞、拖动超阈关闭、按内容类型预设宽度与独立持久化。把 §6 从「≥1280」改写成「center 剩余 ≥ 360px」之后，布局分支可以用单测断言，也天然摆脱「1024 到底算几栏」的争论。
+
+### 12.3 边界与未完成
+
+- 本节只做**静态**校验：未跑浏览器 / 真机，未验证 R9/R10 的这些模式在中台数据形状下是否同样成立。
+- 未逐字核对（只到命中路径级）：R9 的会话行虚拟化与性能路径、R10 的附件上传状态机（`uploadMachine` 一类）、R10 管理端模型设置面板。若要据此改 §4.4 附件 / §8 设置页，需要另起一轮补读。
+- 未专门检索的主题：暗色 token 与 `prefers-reduced-motion`（两库都复用各自主题系统，本轮未逐字读其 token 文件），故 §3 视觉语言**不等于**已被 R9/R10 校验。
+- 本节的「需修正」均**未动实现**；涉及审批卡语义、折叠口径、断点判据的改动建议按 12.2 顺序另开切片，由一级裁决。
