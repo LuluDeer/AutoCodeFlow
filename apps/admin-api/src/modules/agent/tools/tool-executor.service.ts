@@ -428,7 +428,7 @@ export class ToolExecutorService implements AgentToolExecutor {
           tier: "read",
           args: this.sanitizeArgs(args),
           status: "error",
-          errorMessage: msg,
+          errorMessage: sanitize.sanitizeString(msg),
         });
         return { content: `【调用失败】${msg}`, truncated: false };
       }
@@ -577,14 +577,14 @@ export class ToolExecutorService implements AgentToolExecutor {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(
         `Agent boundary check failed (policy unreadable) — failing closed: ` +
-          `session=${session.id} tool=${toolName} err=${msg}`,
+          `session=${session.id} tool=${toolName} err=${sanitize.sanitizeString(msg)}`,
       );
       await persist(
         deniedRow(
           rowIds,
           tierOf(toolName),
           this.sanitizeArgs(args),
-          `策略不可读（fail-closed）：${msg}`,
+          `策略不可读（fail-closed）：${sanitize.sanitizeString(msg)}`,
         ),
       );
       return {
@@ -602,7 +602,7 @@ export class ToolExecutorService implements AgentToolExecutor {
           rowIds,
           tierOf(toolName),
           this.sanitizeArgs(args),
-          verdict.message,
+          sanitize.sanitizeString(verdict.message),
         ),
       );
       // 回给模型的是**可理解的原因**，让它换路径而不是盲目重试
@@ -697,7 +697,7 @@ export class ToolExecutorService implements AgentToolExecutor {
       const denyMsg = await this.checkClarificationReplyScope(session, args);
       if (denyMsg) {
         await persist(
-          deniedRow(rowIds, spec.tier, this.sanitizeArgs(args), denyMsg),
+          deniedRow(rowIds, spec.tier, this.sanitizeArgs(args), sanitize.sanitizeString(denyMsg)), // eslint-disable-line prettier/prettier
         );
         return { content: `【调用被拒绝】${denyMsg}`, truncated: false };
       }
