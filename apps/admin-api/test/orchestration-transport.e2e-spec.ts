@@ -468,6 +468,30 @@ async function waitForAwaitCheckpoint(
   );
 }
 
+/**
+ * 等节点终态提交后旁路释放的租约行消失。
+ *
+ * 节点完成事务先提交 `orchestration_node_run.state='succeeded'`，再在事务外
+ * 依次结算预算并释放租约（`agent-node-completion.service.ts` commit →
+ * applyBudget → releaseLease，各自独立 try/catch）；测试轮询到 node succeeded
+ * 的那一刻 releaseLease 可能尚未跑完，直接单查会偶发读到残留行（CI 实测竞态）。
+ */
+async function waitForLeaseReleased(
+  leaseId: string,
+  timeoutMs = 30_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const [row] = await q<{ n: number }>(
+      `SELECT count(*)::int AS "n" FROM "resource_lease" WHERE "id" = $1`,
+      [leaseId],
+    );
+    if (Number(row?.n ?? 0) === 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`等待租约释放超时，leaseId=${leaseId}`);
+}
+
 /** 脚本化模型：第 n 次调用返回第 n 个答复（超出则不调用模型）。 */
 function scriptAi(
   respond: (call: number) => {
@@ -653,11 +677,7 @@ describe("T1 · 成功回写", () => {
     expect(Number(budget.settled)).toBeLessThan(0.2);
     expect(Number(budget.reserved)).toBeCloseTo(0, 4);
 
-    const [lease] = await q<{ n: number }>(
-      `SELECT count(*)::int AS "n" FROM "resource_lease" WHERE "id" = $1`,
-      [f.leaseId],
-    );
-    expect(Number(lease.n)).toBe(0);
+    await waitForLeaseReleased(f.leaseId);
   }, 120_000);
 });
 
@@ -792,11 +812,7 @@ describe("T1 · 失败回写", () => {
     expect(Number(budget.reserved)).toBeCloseTo(0, 4);
     expect(Number(budget.settled)).toBeCloseTo(0, 4);
 
-    const [lease] = await q<{ n: number }>(
-      `SELECT count(*)::int AS "n" FROM "resource_lease" WHERE "id" = $1`,
-      [f.leaseId],
-    );
-    expect(Number(lease.n)).toBe(0);
+    await waitForLeaseReleased(f.leaseId);
   }, 120_000);
 });
 
