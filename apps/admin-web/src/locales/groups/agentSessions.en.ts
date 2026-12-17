@@ -175,6 +175,7 @@ export default {
   'agents.grants.revokeStaleResult': '{{revoked}} grant(s) revoked, {{skipped}} skipped',
   'agents.grants.revokeStaleSkippedHint': '{{skipped}} grant(s) were already revoked concurrently or had their state changed; they were not processed again.',
   'agents.grants.revokeStaleAuditWarning': 'The revokes took effect, but the audit log was not fully recorded.',
+  'agents.grants.revokeStaleTruncatedHint': 'The bounded scan limit was reached, so unchecked stale grants may remain; run batch revoke again to continue closing them out.',
   'agents.grants.revokeStaleFailed': 'Batch revoke failed. Please try again later.',
   'agents.grantRevocations.title': 'Revoked grant history',
   'agents.grantRevocations.hint': 'Revocation is final: these records are retained in the audit log and are not cleaned up with the grant retention period. This panel offers no restore or re-grant action.',

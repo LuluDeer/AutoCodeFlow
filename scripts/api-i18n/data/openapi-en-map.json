@@ -398,6 +398,7 @@
   "true 只返回 period @> now() 的生效分配；false 只返回非生效": "true returns only allocations active at now(); false returns only inactive ones",
   "true 时返回该员工全部触发器（含已停用，按 enabled DESC）；缺省/false 时只返回 enabled=true（R351 语义）": "When true, return all triggers of the employee (including disabled, ordered by enabled DESC); default/false returns only enabled=true (R351 semantics)",
   "true 表示还有更多未返回（已达 limit）。调用方应在下一轮对账继续取，不要误判为「其余都还没终态」": "true means more rows remain unreturned (limit reached). Callers should keep fetching in the next reconciliation round and must not misread this as \"everything else is not yet terminal\"",
+  "true 表示本次扫描达到有界上限，可能仍有未检查授权；HTTP 仍返回 200，但结果不代表全部 stale 授权均已撤销": "true means the bounded scan limit was reached and unchecked grants may remain; HTTP still returns 200, but the result does not guarantee that all stale grants were revoked",
   "truncated=true 时 items 是前缀、total 是真实总数": "When truncated=true, items is a prefix and total is the real total",
   "unit='amount' 必填：正数有限金额硬阈，非金额配置忽略": "Required when unit='amount': positive finite amount hard threshold; ignored by non-amount configurations",
   "upsert 后已持久化的配置行（真实值，未掩码——对已存在的敏感 key 提交 '***' 表示「保留已存储的值」）": "The config row persisted after upsert (real value, unmasked - submitting '***' for an existing sensitive key means \"keep the stored value\")",

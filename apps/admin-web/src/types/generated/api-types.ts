@@ -8113,6 +8113,8 @@ export interface components {
             skipped: string[];
             /** @description 本次批量跳过的授权数 */
             skippedCount: number;
+            /** @description true 表示本次扫描达到有界上限，可能仍有未检查授权；HTTP 仍返回 200，但结果不代表全部 stale 授权均已撤销 */
+            truncated: boolean;
         };
         AgentSessionGrantRevokeStaleRowDto: {
             /** @description 被撤销的会话级授权业务键（aprs- 前缀） */

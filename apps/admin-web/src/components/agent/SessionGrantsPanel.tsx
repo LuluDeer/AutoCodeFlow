@@ -252,6 +252,10 @@ export default function SessionGrantsPanel({
         // 撤销已生效，只是审计未完整落库：warning 提示，不回滚、不谎报成功落账。
         message.warning(t('agents.grants.revokeStaleAuditWarning'));
       }
+      if (res.truncated === true) {
+        // 达到有界扫描上限：本次只收口了部分行，仍有未检查授权；提示再次批量撤销。
+        message.warning(t('agents.grants.revokeStaleTruncatedHint'));
+      }
     } catch {
       // 503（策略快照不可用）/ 404（会话不存在）/ 其它失败：如实报错，不谎报成功。
       message.error(t('agents.grants.revokeStaleFailed'));

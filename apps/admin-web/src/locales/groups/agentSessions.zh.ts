@@ -175,6 +175,7 @@ export default {
   'agents.grants.revokeStaleResult': '已撤销 {{revoked}} 条授权，跳过 {{skipped}} 条',
   'agents.grants.revokeStaleSkippedHint': '{{skipped}} 条已被并发收回或状态已变更，未重复处理。',
   'agents.grants.revokeStaleAuditWarning': '撤销已生效，但审计记录未完整落库。',
+  'agents.grants.revokeStaleTruncatedHint': '已达扫描上限，可能仍有未检查的失效授权，可再次批量撤销继续收口。',
   'agents.grants.revokeStaleFailed': '批量撤销失败，请稍后重试。',
   'agents.grantRevocations.title': '撤销授权历史',
   'agents.grantRevocations.hint': '撤销为终态：以下记录留存于审计表，不随授权保留期清理；本面板不提供恢复或重新授权入口。',
