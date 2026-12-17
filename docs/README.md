@@ -72,6 +72,8 @@
 | [design/console-redesign-2026-11.md](design/console-redesign-2026-11.md) | 中台「执行总览 / 工作台」重构设计稿 |
 | [design/dashboard-contract.md](design/dashboard-contract.md) | 执行总览（`/dashboard`）行为契约与验证基准 |
 | [design/workbench-contract.md](design/workbench-contract.md) | 工作台（`/workbench`）行为契约与验证基准 |
+| [design/workbench-admin-redesign-spec.md](design/workbench-admin-redesign-spec.md) | 中台 AI 工作台重设计 spec（R1/R4/R6/R7/R8 参考 + R7/R8 校验） |
+| [design/client-workbench-redesign-spec.md](design/client-workbench-redesign-spec.md) | 客户端 Electron AI 工作台重设计 spec（R1/R4/R6/R7/R8 参考 + R7/R8 校验） |
 | [requirements/python-task-upload-and-multiversion/](requirements/python-task-upload-and-multiversion/REQUIREMENTS.md) | Python 任务上传与多版本需求规格 |
 | [../design-system/brand/](../design-system/brand/README.md) | 品牌视觉资产源文件与构建方式 |
 
