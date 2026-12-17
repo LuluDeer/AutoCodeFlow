@@ -1261,8 +1261,18 @@ export class AgentApprovalsService {
     return { expired, sessionIds: [...sessionIds] };
   }
 
-  /** 会话还有没有未处置的审批单（resume 前置校验用）。 */
-  async hasPendingForSession(sessionId: string): Promise<boolean> {
+  /**
+   * 会话还有没有未处置的审批单（resume 前置校验用）。
+   *
+   * 默认只看 pending（既有调用方语义不变）。`includeGranted=true` 时委托
+   * `hasPendingOrGrantedForSession`：把 granted 未 consume 的 once 单也算作
+   * 「还在等」（审批 TTL sweep 的跳过判据，与 30 天 sweep 同口径）。
+   */
+  async hasPendingForSession(
+    sessionId: string,
+    includeGranted = false,
+  ): Promise<boolean> {
+    if (includeGranted) return this.hasPendingOrGrantedForSession(sessionId);
     const pending = await this.approvals.find({
       where: { sessionId, status: "pending" },
       take: 1,

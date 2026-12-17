@@ -2562,7 +2562,8 @@ export class AgentSessionService {
    * 会话收敛为 failed。判定三要素缺一不可：
    *   ① 会话仍是 waiting_input（人可能已批准并恢复，不能再覆盖）；
    *   ② waitingFor 是审批（澄清/自动续跑的等待不能被这条扫掉）；
-   *   ③ 该会话已无 pending 单（同一批里可能有多张，全部过期才收敛）。
+   *   ③ 该会话已无 pending / granted 未 consume 的 once 单（与 30 天 sweep
+   *      同口径；同一批里可能有多张，全部过期才收敛）。
    * 其余情况交给原流程——宁可少收，不可误杀正在等待输入的会话。
    */
   async sweepStaleApprovals(now: Date = new Date()): Promise<number> {
@@ -2594,7 +2595,7 @@ export class AgentSessionService {
       if (!session || session.status !== "waiting_input") continue;
       if (!session.waitingFor?.startsWith(WAITING_FOR_APPROVAL_PREFIX))
         continue;
-      if (await this.approvals.hasPendingForSession(sessionId)) continue;
+      if (await this.approvals.hasPendingForSession(sessionId, true)) continue;
       await this.finish(sessionId, "failed", {
         errorMessage:
           "审批超时：7 天内无人工处置，会话已收敛。审批单已标记 expired；" +

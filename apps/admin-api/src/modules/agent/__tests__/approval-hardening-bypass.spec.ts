@@ -39,6 +39,15 @@ const DEFAULT_CONFIG: Record<string, unknown> = {
   "agent.policy.allowDangerous": false,
   "agent.policy.executableSourceGate": true,
 };
+/** 与 DEFAULT_CONFIG 同值的 DB 策略快照（phrase 指纹只读快照）。 */
+const DEFAULT_SNAPSHOT = {
+  policy: {
+    writeRequiresApproval: false,
+    dangerousRequiresApproval: true,
+    allowDangerous: false,
+  },
+  executableSourceGate: true,
+};
 
 interface HarnessOptions {
   createdBy?: string | null;
@@ -105,12 +114,17 @@ function harness(options: HarnessOptions = {}) {
         : DEFAULT_CONFIG[key],
     ),
   };
+  const policySnapshot = {
+    getSnapshot: jest.fn(() => DEFAULT_SNAPSHOT),
+  };
   const ctl = new AgentController(
     sessions as never,
     {} as never,
     approvals as never,
     queue as never,
     config as never,
+    ...Array(15).fill(null),
+    policySnapshot as never,
   );
   return { ctl, sessions, approvals, queue, config, session, approval };
 }
