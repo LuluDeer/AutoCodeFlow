@@ -13,6 +13,14 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · CI 偶发红：orchestration-transport reconciler 用例租约竞态）
+
+- **失败面**：`release-please--branches--main` PR 的 CI run `50002145927` 仅 `admin-api-e2e` 红，`test/orchestration-transport.e2e-spec.ts:1031`「T1 · reconciler 兜底」断言 `entry?.action` 得 `undefined`（非产品缺陷，测试竞态）。
+- **根因**：节点终态事务提交后，`AgentNodeCompletionService.finalize` 还在事务外依次跑 `applyBudget → releaseLease`（各自独立 try/catch），而 `releaseLease` 按 holder 重新查当前 active 租约再删除。该用例 `waitForNodeState(..., succeeded)` 返回后立刻回滚节点为 running 并 `leases.acquire`，在途的 `releaseLease` 随后把这份刚拿到/续租的租约删掉 ⇒ reconciler 的 `resolveFence` 得 `lease_missing` 抛 `ORCH_CHECKPOINT_FENCED`，被 `reconcileOnce` 收进 `failed` 而非 `reconciled`，故 `entry` 为 `undefined`。
+- **修复**：`apps/admin-api/test/orchestration-transport.e2e-spec.ts` 统一用已有的 `waitForLeaseReleased` 做「终态后旁路副作用已收口」同步点——「成功回写」「失败回写」把等待提前到预算断言之前（`releaseLease` 排在 `applyBudget` 之后，顺带消除预算读到旧值的窗口）；「旧 token」「并发两次 reconcile」「reconciler 兜底」三处在回滚行/重新 `acquire` 之前先等 `waitForNodeState(succeeded)` + `waitForLeaseReleased(f.leaseId)`；同步补全 helper 注释。
+- **验证**：本机真 PG/Redis + 真 Nest（Node 26，`JWT_EXPIRES_IN=15m`）复跑 `orchestration-transport.e2e-spec.ts` 连续 4 次均 **8/8**；`make check`（codegraph sync + 两次 tsc + eslint）4/4 通过。级别：真实进程内集成。
+- **状态**：已提交 `develop`（**未 push**）；push 后需等 release-please PR CI 重跑确认转绿。
+
 ## 本次交接（2026-12-17 · 仓库描述优化、核心文档重写与双语化、品牌图与 v2.6.0 真栈截图更新）
 
 - **GitHub 仓库元数据（已通过 `gh repo edit` 线上更新）**：仓库描述更新为中英双语 v2.6.0 定位（自托管自动化与数字员工平台），Topics 调整为 20 个高相关标签（含 `typescript`、`digital-employee` 等）。
