@@ -13,6 +13,17 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 常驻编排第 9 轮：两端工作台阶段 2 + 预算零行误判）
+
+- **编排结构**：L1 监工 → 2×L2（`l2-ui-stage2` / `l2-budget-realtest`）→ 5×L3；设计阶段 2 按两份 spec §11 落地：客户端条件停靠第三栏、中台决策卡主次与用量条。预算线用真 PG 做 claim-at-source 并发复验，并抓到级别 2 发现不了的零行误判。
+- **预算高危修复（级别 3）**：真 PG 6 连跑发现 4/6 双扣——`CLAIM_FORK_BUDGET_RELEASE_SQL` 零行 UPDATE 在 TypeORM/pg 下返回 `[[],0]`（length=2），helper 用 `length===0` 判空 ⇒ 误判认领成功并二次 release，reserved 5.0000→3.0000。修法：helper 改用 `rowsOf` 展开后判空（SQL/签名/事务不变）；新增零行单测 + 真 PG race e2e（并发 12 轮 + 回滚/重试）+ join-cancel 5→3 后 sweep 断言。修复后 6/6 全绿，sweep-first/helper-first 各只释放一次、reserved 稳定 4.0000；回滚 marker 不落且重试成功。
+- **客户端工作台阶段 2（级别 2/静态）**：默认 264px/1fr 两栏；仅显式 inspectorTarget 且 ≥1280 才 340px 第三栏，关闭回满；900–1279 两栏+drawer、<900 单栏、≤560 sheet。docked 不 backdrop/inert/modal，rAF 聚焦 tab、面板内 Esc 关闭并归还 toggle；drawer/sheet 继续 `useDialogFocus`。Inspector tab 配置化，count/attention 仅对有真实来源的 approvals/files/artifacts 派生。`LocalWorkbench` 外提 `filteredOutMainOf` 压回 ≤300（未调 ceiling/ALLOW/删逻辑）。同步把 workbench-ux e2e 1440 断言改为 docked/三栏/无 modal，保留焦点与 Esc 断言；1024/820/375 不弱化。
+- **中台工作台阶段 2（级别 2）**：审批顺序改为「拒绝（次级）→ 本会话免审（次级）→ 仅本次（primary 最右）」，已决策卡收敛为 `role=status` 回执；拒绝理由输入经契约核实为假功能（admin-web/API/后端均无 reason 字段），已移除并登记后端 reason 切片。用量条只表示 provider total/window（65/85 分 warning/critical），缓存/输入/输出仅文本，缺字段显示 —，不伪造数值。
+- **验证（L1 独立复核）**：全量 `make check` **17/17 exit 0**（含 renderer selftests）；`check:size-caps` 0（4190 文件 / 28904 函数）；`lint:i18n` 0；`check:api-e2e-collected` 0（131 spec）；`check:mutation-residue` 0；`docs` 9/9（补 docs/README 索引后）；admin-web build 0、desktop renderer build 0、workbench-ux `node --check` 0；ref-leak 0。
+- **验收级别**：预算三场景=**级别 3**（真 PG + 真 Nest/DataSource）；两端 UI=**级别 2/静态**；真机 e2e 未跑（本机 Electron binary 缺失，未假报 L4）。
+- **提交**：`5b0d46103`（预算零行+e2e 4 文件）、`dd09f3d1c`（中台阶段 2 5 文件）、`9e278e47d`（客户端阶段 2 5 文件）、`ab5cc31b1`（docs 索引 1 文件），develop，**未 push**。
+- **边界/残留**：① 1440 docked 的计算样式/焦点/Esc 与 1024/820/375 drawer/sheet 语义必须由真机线复验（本机 Electron binary 缺失）；② 中台 detail 无 provider total/window 字段，生产显示 —，待后端/类型补字段；③ deny reason 后端契约未支持，已移除假输入；④ client inspectorTarget 是页面层布局派生，不是新增数据契约；⑤ 新拉的 `open-webui`/`cherry-studio` 仍只有 `.git`，等用户确认后登记 R9/R10。 
+
 ## 本次交接（2026-12-17 · 常驻编排第 8 轮：两端工作台重设计 + 预算重复释放 + L4/L3 真栈升级）
 
 - **编排结构**：L1 只监工 → 6×L2 决策（`l2-realtest-3` / `l2-web-audit-2` / `l2-settle-audit` / `l2-double-release` / `l2-ref-design` / `l2-client-design`）→ 多×L3 执行；写域按 admin-api / admin-web / executor-desktop / docs 互斥。用户指出参考库应用于 UI 设计后，新增两条设计线并在 `opensource/REFS.md` + `refs.json` 登记 **R7=主流 Chat Web 壳**、**R8=AI Chat UI 组件原语**（均 MIT），两库语义索引已建；`open-webui` / `cherry-studio` 目录当时只有 `.git`，等用户确认拉完再登记。

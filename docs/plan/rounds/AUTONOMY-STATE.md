@@ -1,4 +1,4 @@
-# AUTONOMY-STATE — 状态卡（2026-12-17 常驻编排第 8 轮 · ≤50 行）
+# AUTONOMY-STATE — 状态卡（2026-12-17 常驻编排第 9 轮 · ≤50 行）
 
 **基线**：`bda8c9ce`～`bbd3e0ae` · 本轮 **4 个提交**（R289）· **守卫链 123 段，123/123 = exit 0** · 轮次特征：PM 编排 4 Agent 四阶段看板流水线，跨角色拦截 5 处高危缺陷并达 **级别 4b 真机浏览器终验**。
 
@@ -9,6 +9,8 @@
 **第 6–7 轮**：审批恢复窗口 F1/F2 + 三类真 PG e2e（首个级别 3，并抓到 revoke-stale e2e 白名单 CI 必红回归）；BullMQ jobId 命名空间与策略快照并发再升两条级别 3；预算回收 sweep 的 release 夹取与非法金额回滚认领。
 
 **常驻编排第 8 轮（同日）**：两端工作台重设计落地——新增 R7/R8 参考库登记+索引，中台 spec（309 行）与客户端 spec（638 行），中台 H1/meta/data-layout 试点、客户端审批卡 presentation-only 试点；修 admin-web cockpit 双面板同型竞态与 Inbox 移动计数；`settle` 夹取 + fork 切片 claim-at-source 防重复扣款（高危账目）；新增 ClonesPanel 深链真浏览器 L4 与审批 F1/F2 真栈 L3 e2e（均修前红/修后绿）。提交 `10ea961af` / `40585fa1e` / `7d49255a0` / `f59985304` / `a176164c5`。L1 独立复核 `make check` 16/16、size-caps 0（4186 文件）、api-e2e-collected 0（130 spec）、mutation-residue 0、docs/ref-leak 0。最高级别 4（真浏览器），其余 1–3 如实标注。R7/R8 校验要求后续实现：客户端条件停靠第三栏、中台决策卡主操作最右+用量条语义。
+
+**常驻编排第 9 轮（同日）**：两端工作台阶段 2 落地——客户端条件停靠第三栏（264/1fr，target+≥1280 才 340px）+ docked 非 modal 焦点闭环；中台审批顺序改拒绝→本会话免审→仅本次主操作最右、回执 role=status、用量条仅 provider total/window；拒绝理由假输入经契约核实后移除。预算真栈复验抓到并修复 TypeORM `[[],0]` 零行误判（修复前 4/6 双扣 5→3，修复后 6/6 稳定 4.0000），新增 race/join-cancel 真 PG e2e。提交 `5b0d46103` / `dd09f3d1c` / `9e278e47d` / `ab5cc31b1`。L1 独立复核 make check 17/17、size-caps 0（4190 文件）、api-e2e-collected 0（131 spec）、mutation-residue 0、docs 9/9、两端构建 0、ref-leak 0。最高级别 3（预算真 PG）；UI 级别 2/静态；真机 e2e 未跑（Electron binary 缺失）。
 
 ## 已交付（用户可见面，R289）
 
@@ -34,8 +36,8 @@
 
 ## 下轮第一步（按价值排序，取 1 条）
 
-1. **两端工作台设计阶段 2**：按 spec §11 的 R7/R8 校验实现客户端条件停靠第三栏（`inspectorTarget` 且 ≥1280）、中台决策卡顺序（拒绝→本会话免审→仅本次主操作最右 + 回执 role=status）与用量条只按 provider 总量/窗口；均为 presentation-only 有界切片，先写失败用例。
-2. **预算 claim-at-source 真栈复验**：真 PG 并发认领（sweep vs 上游只有一方 release）、any-join 取消后跑 sweep 确认 reserved 稳定、release 失败回滚后 marker 不落；当前只到级别 2。
+1. **两端工作台真机/浏览器复验**：1440 docked 的计算样式/焦点/Esc、1024/820/375 drawer/sheet 的 dialog 语义、中台决策卡与用量条的真实浏览器可见性；本机 Electron binary 缺失，需具备环境后按 §4.4 升到级别 4，禁止假报。
+2. **R9/R10 新参考库**：用户确认 `open-webui`/`cherry-studio` 拉完后登记并建索引，再对两端 spec 做增量设计校验；当前 paused 等用户通知。
 3. **剩余真栈/真机复验项**：扫描截断 fail-safe、工具/键名脱敏、策略快照在途刷新、预算回收 sweep 两条（级别 2）。具备 docker + 真 PG/Redis + Chromium 时按 AGENTS §4.4 继续升到级别 3/4。
 4. **（原三条已收口，勿重复）** playbook §7.0 主表剩余 3 条分别为 `ci-pg-race-unverified`（需 CI 真 PG）、`web-flake-not-reproduced`（需长窗采样，无复现不猜改）、`release-notice-ops`（运维发版）。
 
