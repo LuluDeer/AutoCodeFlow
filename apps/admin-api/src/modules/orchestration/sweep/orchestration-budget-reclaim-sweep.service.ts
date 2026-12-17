@@ -234,23 +234,43 @@ export class OrchestrationBudgetReclaimSweepService {
       let releaseOk = comp.releaseSucceeded === true;
       const settleRu = ruToText(comp.settleRu);
       const recordedReleaseRu = ruToText(comp.releaseRu);
+      const currentRu = ruToText(row.reserved);
+      const currentUnits = currentRu ? amountRuToUnits(currentRu) : null;
 
       if (!settleOk && settleRu) {
+        let settleAmount = settleRu;
+        let settleClamped = false;
+        const settleUnits = amountRuToUnits(settleRu);
+        // 候选行快照的 reserved 可能已被兄弟结算 / 取消 / 人工释放缩小；
+        // 只在记录值大于当前快照时夹到快照值，避免 settle 带 `reserved >= $2`
+        // 谓词不成立而每拍抛错。解析失败保持原值，不臆造金额。
+        if (
+          currentRu !== null &&
+          settleUnits !== null &&
+          currentUnits !== null &&
+          settleUnits > currentUnits
+        ) {
+          settleAmount = currentRu;
+          settleClamped = true;
+        }
         try {
-          await this.budget.settle(allocationId, settleRu);
+          await this.budget.settle(allocationId, settleAmount);
           settleOk = true;
           result.compensationRetried += 1;
+          if (settleClamped) {
+            // 夹取后这一笔已结算掉候选快照里的全部 reserved；若再走 release
+            // 必然 release exceeds reserved 并留下 false 标记，故视两条腿均完成。
+            releaseOk = true;
+          }
         } catch (err) {
           this.warnItem("compensation-settle", nodeRunId, err);
         }
       }
 
       if (!releaseOk) {
-        const currentRu = ruToText(row.reserved);
         const recordedUnits = recordedReleaseRu
           ? amountRuToUnits(recordedReleaseRu)
           : null;
-        const currentUnits = currentRu ? amountRuToUnits(currentRu) : null;
         // 记录值大于当前 reserved（并发部分释放 / 兄弟结算）⇒ 以当前 reserved
         // 兜底，否则 release 的 `reserved >= $2` 谓词不成立、会永远重试失败。
         const releaseRu =

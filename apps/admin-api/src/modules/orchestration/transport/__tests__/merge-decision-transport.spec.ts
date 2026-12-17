@@ -128,6 +128,8 @@ function makeHarness(options: HarnessOptions = {}) {
     branchPayloads: [] as Array<Record<string, unknown>[]>,
     /** 被 merge 短路收敛的分支 node_run（条件写命中行）。 */
     cancelledBranches: [] as string[],
+    /** fork 切片同源认领的赢家集合（marker 命中一次后其余认领 0 行）。 */
+    claimedSlices: [] as string[],
     /** 被一并收敛的分支 agent_run。 */
     cancelledAgentRuns: [] as string[],
   };
@@ -142,6 +144,12 @@ function makeHarness(options: HarnessOptions = {}) {
     const w = sqlText.replace(/\s+/g, " ").trim();
     state.writes.push(w.slice(0, 90));
 
+    if (w.includes("'forkBudgetReleased'") && w.includes("jsonb_set")) {
+      const id = String(params[0]);
+      if (state.claimedSlices.includes(id)) return [];
+      state.claimedSlices.push(id);
+      return [{ id }];
+    }
     // graph 收束判定：本套件不验 graph.end，返回空 ⇒ 不写（零副作用）
     if (w.startsWith('SELECT "state" FROM "orchestration_node_run"')) return [];
 
@@ -995,6 +1003,7 @@ describe("MergeDecisionTransportAdapter · 在途兄弟分支短路取消", () =
     expect(h.budget.release).toHaveBeenCalledWith(
       BRANCH_ALLOCATION_ID,
       "1.0000",
+      expect.anything(),
     );
     // 租约：merge 自己一条 + 每个被取消分支各一条
     expect(h.leases.release).toHaveBeenCalledTimes(3);
@@ -1030,6 +1039,7 @@ describe("MergeDecisionTransportAdapter · 在途兄弟分支短路取消", () =
     expect(h.budget.release).toHaveBeenCalledWith(
       BRANCH_ALLOCATION_ID,
       "1.0000",
+      expect.anything(),
     );
   });
 

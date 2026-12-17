@@ -240,6 +240,7 @@ describe("AgentNodeCompletionService · 结算金额来源（用量 → RU）", 
     expect(budget.release).toHaveBeenCalledWith(
       db.nodeRun.budgetAllocationId,
       "5.0000",
+      expect.anything(),
     );
     // 失败分支根本不读用量（不产生额外 IO）。
     expect(usageCalls).toHaveLength(0);

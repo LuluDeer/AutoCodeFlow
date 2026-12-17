@@ -18,6 +18,7 @@ function makeHarness(over: {
   rows?: Record<string, unknown[]>;
   leader?: boolean;
   config?: Record<string, string>;
+  settle?: (id: string, amount: unknown) => Promise<unknown>;
   release?: (id: string, amount: unknown) => Promise<unknown>;
   releaseLease?: (id: string, token: unknown) => Promise<void>;
 }) {
@@ -40,6 +41,9 @@ function makeHarness(over: {
     return [];
   });
   const budget = {
+    settle: jest.fn(
+      over.settle ?? (async () => ({ id: "x", reserved: "0.0000" })),
+    ),
     release: jest.fn(
       over.release ?? (async () => ({ id: "x", reserved: "0.0000" })),
     ),
@@ -248,5 +252,109 @@ describe("P4 · OrchestrationBudgetReclaimSweepService（单测/内存替身）"
     );
     expect(claimRollbacks).toHaveLength(1);
     expect(result.failed).toBeGreaterThanOrEqual(1);
+  });
+
+  it("补偿 D3a：settleRu 超过当前 reserved ⇒ 钳到 reserved 后 settle，且不再 release", async () => {
+    const settle = jest.fn(async (_id: string, amount: unknown) => {
+      if (Number(amount) > 2) throw new Error("settle exceeds reserved");
+      return {};
+    });
+    const { svc, budget, query } = makeHarness({
+      settle,
+      rows: {
+        compensations: [
+          {
+            node_run_id: "nr-1",
+            allocation_id: "alloc",
+            reserved: "2.0000",
+            compensation: {
+              settleSucceeded: false,
+              releaseSucceeded: true,
+              settleRu: "4.0000",
+              releaseRu: "0.0000",
+              attempts: 1,
+            },
+          },
+        ],
+      },
+    });
+    const result = await svc.sweep();
+    expect(budget.settle).toHaveBeenCalledWith("alloc", "2.0000");
+    expect(budget.settle).not.toHaveBeenCalledWith("alloc", "4.0000");
+    expect(result.failed).toBe(0);
+    expect(result.compensationCleared).toBeGreaterThanOrEqual(1);
+    expect(
+      query.mock.calls.some(
+        ([sql, params]) =>
+          sql === CLEAR_COMPENSATION_MARKER_SQL &&
+          (params as unknown[])[0] === "nr-1",
+      ),
+    ).toBe(true);
+    expect(budget.release).not.toHaveBeenCalled();
+  });
+
+  it("补偿 D3b 对照：settleRu 未超过当前 reserved ⇒ settle / release 都原样", async () => {
+    const { svc, budget } = makeHarness({
+      rows: {
+        compensations: [
+          {
+            node_run_id: "nr-1",
+            allocation_id: "alloc",
+            reserved: "6.0000",
+            compensation: {
+              settleSucceeded: false,
+              releaseSucceeded: false,
+              settleRu: "3.0000",
+              releaseRu: "2.0000",
+              attempts: 1,
+            },
+          },
+        ],
+      },
+    });
+    const result = await svc.sweep();
+    expect(budget.settle).toHaveBeenCalledWith("alloc", "3.0000");
+    expect(budget.release).toHaveBeenCalledWith("alloc", "2.0000");
+    expect(result.compensationCleared).toBeGreaterThanOrEqual(1);
+    expect(result.failed).toBe(0);
+  });
+
+  it("补偿 D3c：settleRu 超 reserved 且 release 未做 ⇒ 夹取结算后跳过 release", async () => {
+    const settle = jest.fn(async (_id: string, amount: unknown) => {
+      if (Number(amount) > 3) throw new Error("settle exceeds reserved");
+      return {};
+    });
+    const { svc, budget, query } = makeHarness({
+      settle,
+      rows: {
+        compensations: [
+          {
+            node_run_id: "nr-1",
+            allocation_id: "alloc",
+            reserved: "3.0000",
+            compensation: {
+              settleSucceeded: false,
+              releaseSucceeded: false,
+              settleRu: "4.0000",
+              releaseRu: "2.0000",
+              attempts: 1,
+            },
+          },
+        ],
+      },
+    });
+    const result = await svc.sweep();
+    expect(settle).toHaveBeenCalledWith("alloc", "3.0000");
+    expect(settle).not.toHaveBeenCalledWith("alloc", "4.0000");
+    expect(budget.release).not.toHaveBeenCalled();
+    expect(result.compensationCleared).toBeGreaterThanOrEqual(1);
+    expect(
+      query.mock.calls.some(
+        ([sql, params]) =>
+          sql === CLEAR_COMPENSATION_MARKER_SQL &&
+          (params as unknown[])[0] === "nr-1",
+      ),
+    ).toBe(true);
+    expect(result.failed).toBe(0);
   });
 });

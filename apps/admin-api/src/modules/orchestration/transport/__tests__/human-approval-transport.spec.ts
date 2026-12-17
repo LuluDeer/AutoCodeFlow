@@ -134,6 +134,19 @@ function createGateFake(init: FakeInit = {}): GateFake {
       const w = sql.replace(/\s+/g, " ").trim();
       fake.writes.push(w.slice(0, 60));
 
+      if (w.includes("'forkBudgetReleased'") && w.includes("jsonb_set")) {
+        if (
+          params[0] !== fake.node.id ||
+          fake.node.inputSnapshot.forkBudgetReleased !== undefined
+        ) {
+          return [];
+        }
+        fake.node.inputSnapshot = {
+          ...fake.node.inputSnapshot,
+          forkBudgetReleased: true,
+        };
+        return [{ id: fake.node.id }];
+      }
       if (w.includes("pg_advisory_xact_lock")) return [{ locked: true }];
       if (
         w.includes('FROM "orchestration_node_run"') &&
@@ -444,7 +457,11 @@ describe("HumanApprovalTransportAdapter", () => {
         "node.end",
         "graph.end",
       ]);
-      expect(budget.release).toHaveBeenCalledWith(ALLOCATION_ID, "5.0000");
+      expect(budget.release).toHaveBeenCalledWith(
+        ALLOCATION_ID,
+        "5.0000",
+        expect.anything(),
+      );
       expect(budget.settle).not.toHaveBeenCalled();
     });
 

@@ -15,6 +15,7 @@ import {
 import { WAITING_FOR_APPROVAL_PREFIX } from "../../agent/runtime/agent-approval-waiting";
 import { rowsOf } from "../join/orchestration-shared.util";
 import { writeGraphEndIfComplete } from "../trace-writer.util";
+import { claimForkBudgetRelease } from "../sweep/fork-budget-release-claim.util";
 import type {
   AgentNodeFinalizeResult,
   AgentNodeReconcileInput,
@@ -879,7 +880,10 @@ export class AgentNodeCompletionService {
 
     if (nodeState !== "succeeded") {
       try {
-        await this.budget.release(allocationId, amount);
+        await claimForkBudgetRelease(
+          { dataSource: this.dataSource, budget: this.budget },
+          { nodeRunId, allocationId, forkBudgetRu: amount },
+        );
         return "release";
       } catch (err: unknown) {
         // sweep 可能已回收同一笔预留：退钱失败不撤销已提交的终态事实。

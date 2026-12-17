@@ -494,16 +494,19 @@ export class EmployeeBudgetService {
   async release(
     allocationId: string,
     amountRu: unknown,
+    manager?: EntityManager,
   ): Promise<EmployeeBudgetAllocationDto> {
     const amountUnits = requirePositiveAmountUnits(amountRu);
     const amountText = formatAmountRu(amountUnits);
-    return this.dataSource.transaction(async (manager) => {
+    const run = async (
+      tx: EntityManager,
+    ): Promise<EmployeeBudgetAllocationDto> => {
       const exists = queryRows<BudgetAllocationRow>(
-        await manager.query(SELECT_BY_ID_FOR_UPDATE_SQL, [allocationId]),
+        await tx.query(SELECT_BY_ID_FOR_UPDATE_SQL, [allocationId]),
       );
       if (exists.length === 0) throw allocationNotFound(allocationId);
       const updated = queryRows<BudgetAllocationRow>(
-        await manager.query(RELEASE_SQL, [allocationId, amountText]),
+        await tx.query(RELEASE_SQL, [allocationId, amountText]),
       );
       if (updated.length === 0) {
         throw new AppError(ErrorCode.EMPLOYEE_BUDGET_INVALID, {
@@ -511,6 +514,7 @@ export class EmployeeBudgetService {
         });
       }
       return toBudgetAllocationDto(updated[0]);
-    });
+    };
+    return manager ? run(manager) : this.dataSource.transaction(run);
   }
 }
