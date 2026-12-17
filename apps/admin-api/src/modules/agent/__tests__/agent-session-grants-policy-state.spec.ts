@@ -27,7 +27,9 @@ import type { AgentApproval } from "../entities/agent-approval.entity";
 const SESSION_A = "11111111-1111-1111-1111-111111111111";
 
 const EARLY = new Date("2026-12-11T00:00:00.000Z");
-const LATE = new Date("2026-12-17T00:00:00.000Z");
+// 活跃授权有效期：相对当前时间生成（原为固定 2026-12-17T00:00Z，UTC 过点后所有行被
+// 判过期 → 用例 ① ② 拿空数组恒红，属时间炸弹）。
+const LATE = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 const EXPIRED = new Date("2026-12-01T00:00:00.000Z");
 
 /** 既有 8 个白名单投影字段（与 controller `listSessionGrants` 逐字对齐）。 */
