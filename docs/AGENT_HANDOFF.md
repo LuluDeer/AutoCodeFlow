@@ -13,6 +13,15 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 常驻编排第 2 轮：运行时/前端/历史池三线并行，13 条真缺陷收口）
+
+- **编排结构**：用户明确「项目交给你、开发不停、进度不断」后重启常驻目标（`goal-bf576dc9…`，非用户要求不得完成）。L1 只监工 → 3×L2 决策（`l2-runtime-audit` / `l2-web-audit` / `l2-backlog-decide`）→ L3 执行共 12 个（5 运行时 + 6 前端 + 1 守卫 + 历史池 5 路只读审计）。写域按 L2 完全互斥，共享文档三件套 L1 独占。
+- **三线结果**：① 运行时域 6 条（1×P1 + 5×P2）：void 工具结果 `JSON.stringify(undefined).length` 崩溃 + 3 处脱敏旁路、并行只读批 `?? "read"` 丢 needsApproval 致挂起会话收敛成 succeeded、积压补跑固定 jobId 撞 retained 终态 job 静默 no-op、活跃 job 扫描满窗无 fail-safe 致双跑/误杀、sweep 漏 `scope:'once'` 致派生授权会话不收敛、TTFV 总闸写读大小写口径分叉。② 前端域 6 条（4×P2 + 2×P3）：铃计数失败渲染 0、刷新失败旧数据当当前、409 吞 MISMATCH 码、在途旧读复活已撤销行、报告失败无重试、zh 露英文 parser 错误。③ 历史池 70+ 条逐条裁决，绝大多数已过期/设计取舍/需外部环境，**唯一 S2 立项** `heartbeat-latency-budget`：守卫脚本裸 `fetch` 无 signal，心跳挂死⇒守卫 hang 而非 fail-closed。未凑低价值改动。
+- **修法要点**：`JSON.stringify ?? "null"` + 持久化副本 `sanitizeString`（模型可见原文保留）；并行批严格 `=== "read"` + `needsApproval` 回传 + 两分支共用 waiting_input 出口；新 `backlogReenqueueJobId` 命名空间并纳入积压判据；扫描满窗 `return true`；sweep where 加 `scope:"once"`；TTFV 报表端 trim+lowercase。前端 unread `number|null`、`error && !loading`、按 errorCode 判良性 409、`useRef` 单调请求号、`onRetry` 接线、固定双语键。守卫 `AbortSignal.timeout(180_000)` + 单文件 hanging-server selftest。
+- **验证（L1 独立复核）**：三条线全部先红后绿；`make check` **exit 0（8/8）**；`npm run check:size-caps` **exit 0**（4170 文件 / 28693 函数，99 基线、56 ALLOW）；`timeout 30s node scripts/executor-protocol-layer-race-selftest.mjs --selftest` exit 0；`check-script-main-guard` exit 0（36 cases / 268 scripts）；前端 `lint:i18n` exit 0，`vitest` 14 files / 134 tests exit 0。跨线的一次 size-caps 红经前端线用 `git archive HEAD` 快照证明由运行时域新增越界引起，已由该域自行外提测试收绿，未调 ceiling / 未加 ALLOW / 未删逻辑。
+- **验收级别（AGENTS.md §4.4）**：最高**级别 1–2（静态守卫 + 单测/内存替身）**。全部为 jsdom + fake queue / 内存仓储；未做真 PG/Redis/BullMQ + Nest 进程内集成，未做浏览器真机，不声称级别 3/4。具体边界：F3 的 BullMQ 同 id no-op 由 fake queue 按已知上游行为建模、未在真 Redis 复现；F4 满窗 fail-safe 未在真积压队列实测；F1 void 触发链只到纯函数层；F5 内存仓储模拟 TypeORM `In`，未验真 SQL；F6 未验真 PG text 列；守卫真机 race 链需 docker + 真 PG/Redis 未跑。
+- **提交**：`2a3e5bf8e`（运行时 20 文件）、`c2ec218f3`（前端 13 文件）、`b95ac8119`（守卫 1 文件），均在 develop，**未 push**；交接文档另起一笔。
+
 ## 本次交接（2026-12-17 · 项目总监编排：契约「其余五/六类」事实源收口 + 状态卡三项过期核实）
 
 - **编排结构**：L1（项目总监，只监工）→ L2 决策 ×2 → L3 执行 ×3。两条 L2 写域互斥（契约面 / 前端守卫面）；共享文档三件套（本文件、`docs/plan/rounds/AUTONOMY-STATE.md`、`docs/AGENT-SWARM-PLAYBOOK.md`）由 L1 独占收口。生成步骤单 writer 串行，启动条件设为「源码 writer + 注释 writer 双完成」，避免守卫脚本半写态下跑验证。
