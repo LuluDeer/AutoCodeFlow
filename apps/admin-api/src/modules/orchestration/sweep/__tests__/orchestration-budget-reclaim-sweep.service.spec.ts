@@ -1,10 +1,14 @@
 import {
+  CLEAR_COMPENSATION_MARKER_SQL,
   ORCH_BUDGET_RECLAIM_GRACE_MS_DEFAULT,
   ORCH_BUDGET_RECLAIM_SWEEP_LIMIT,
+  RELEASE_NODE_SLICE_CLAIM_SQL,
+  SELECT_COMPENSATION_NODE_ALLOCATIONS_SQL,
   SELECT_ORPHAN_LEASES_SQL,
   SELECT_ORPHAN_NODE_ALLOCATIONS_SQL,
   SELECT_ORPHAN_NODE_SLICES_SQL,
   SELECT_ORPHAN_RUN_ALLOCATIONS_SQL,
+  WRITE_COMPENSATION_MARKER_SQL,
   resolveOrchestrationBudgetReclaimGraceMs,
   resolveOrchestrationBudgetReclaimLimit,
 } from "../orchestration-budget-reclaim.util";
@@ -25,6 +29,14 @@ function makeHarness(over: {
       return rows.nodeAllocations ?? [];
     if (sql === SELECT_ORPHAN_NODE_SLICES_SQL) return rows.nodeSlices ?? [];
     if (sql === SELECT_ORPHAN_LEASES_SQL) return rows.leases ?? [];
+    if (sql === SELECT_COMPENSATION_NODE_ALLOCATIONS_SQL)
+      return rows.compensations ?? [];
+    if (
+      sql === RELEASE_NODE_SLICE_CLAIM_SQL ||
+      sql === CLEAR_COMPENSATION_MARKER_SQL ||
+      sql === WRITE_COMPENSATION_MARKER_SQL
+    )
+      return [];
     return [];
   });
   const budget = {
@@ -155,5 +167,86 @@ describe("P4 · OrchestrationBudgetReclaimSweepService（单测/内存替身）"
     const result = await svc.sweep();
     expect(result.failed).toBe(1);
     expect(result.reclaimedAllocations).toEqual(["alloc-ok"]);
+  });
+
+  it("补偿 D1a：记录 releaseRu 超过当前 reserved ⇒ 按当前 reserved 钳制释放", async () => {
+    const { svc, budget, query } = makeHarness({
+      rows: {
+        compensations: [
+          {
+            node_run_id: "nr-1",
+            allocation_id: "alloc",
+            reserved: "2.0000",
+            compensation: {
+              settleSucceeded: true,
+              releaseSucceeded: false,
+              settleRu: "4.0000",
+              releaseRu: "4.0000",
+              attempts: 1,
+            },
+          },
+        ],
+      },
+    });
+    const result = await svc.sweep();
+    expect(budget.release).toHaveBeenCalledWith("alloc", "2.0000");
+    expect(budget.release).not.toHaveBeenCalledWith("alloc", "4.0000");
+    expect(result.compensationCleared).toBeGreaterThanOrEqual(1);
+    expect(result.failed).toBe(0);
+    expect(
+      query.mock.calls.some(
+        ([sql, params]) =>
+          sql === CLEAR_COMPENSATION_MARKER_SQL &&
+          (params as unknown[])[0] === "nr-1",
+      ),
+    ).toBe(true);
+  });
+
+  it("补偿 D1b 对照：记录 releaseRu 未超过当前 reserved ⇒ 原样释放", async () => {
+    const { svc, budget } = makeHarness({
+      rows: {
+        compensations: [
+          {
+            node_run_id: "nr-1",
+            allocation_id: "alloc",
+            reserved: "6.0000",
+            compensation: {
+              settleSucceeded: true,
+              releaseSucceeded: false,
+              settleRu: "4.0000",
+              releaseRu: "4.0000",
+              attempts: 1,
+            },
+          },
+        ],
+      },
+    });
+    const result = await svc.sweep();
+    expect(budget.release).toHaveBeenCalledWith("alloc", "4.0000");
+    expect(result.compensationCleared).toBeGreaterThanOrEqual(1);
+    expect(result.failed).toBe(0);
+  });
+
+  it("补偿 D2：节点切片 forkBudgetRu 非法 ⇒ 回滚认领标记并计 failed", async () => {
+    const { svc, budget, query } = makeHarness({
+      rows: {
+        nodeSlices: [
+          {
+            node_run_id: "nr-1",
+            allocation_id: "alloc-2",
+            fork_budget_ru: "0",
+          },
+        ],
+      },
+    });
+    const result = await svc.sweep();
+    expect(budget.release).not.toHaveBeenCalled();
+    const claimRollbacks = query.mock.calls.filter(
+      ([sql, params]) =>
+        sql === RELEASE_NODE_SLICE_CLAIM_SQL &&
+        (params as unknown[])[0] === "nr-1",
+    );
+    expect(claimRollbacks).toHaveLength(1);
+    expect(result.failed).toBeGreaterThanOrEqual(1);
   });
 });
