@@ -62,6 +62,7 @@ import { ORCH_EMPLOYEE_PROVIDERS } from "../src/modules/orchestration/__tests__/
 import { ORCH_BRAIN_DECISION_PORT } from "../src/modules/orchestration/join/dto/join.dto";
 import { OrchestrationJoinController } from "../src/modules/orchestration/join/orchestration-join.controller";
 import { OrchestrationJoinService } from "../src/modules/orchestration/join/orchestration-join.service";
+import { OrchestrationBudgetReclaimSweepService } from "../src/modules/orchestration/sweep/orchestration-budget-reclaim-sweep.service";
 
 function readRootEnv(): Record<string, string> {
   const file = path.resolve(__dirname, "../../../.env");
@@ -95,6 +96,7 @@ let app: INestApplication;
 let ds: DataSource;
 let qr: QueryRunner;
 let admin: DataSource;
+let sweep: OrchestrationBudgetReclaimSweepService;
 
 const jwtGuard = {
   canActivate(context: ExecutionContext) {
@@ -421,6 +423,7 @@ beforeAll(async () => {
     controllers: [OrchestrationJoinController],
     providers: [
       OrchestrationJoinService,
+      OrchestrationBudgetReclaimSweepService,
       ...ORCH_EMPLOYEE_PROVIDERS,
       { provide: ORCH_BRAIN_DECISION_PORT, useValue: { decide: jest.fn() } },
       { provide: APP_GUARD, useValue: jwtGuard },
@@ -430,6 +433,7 @@ beforeAll(async () => {
     .useValue(jwtGuard)
     .compile();
 
+  sweep = moduleRef.get(OrchestrationBudgetReclaimSweepService);
   app = moduleRef.createNestApplication();
   app.setGlobalPrefix("api");
   app.useGlobalPipes(
@@ -510,6 +514,30 @@ describeWithPg(
       expect(await leaseCount(s.byKey.escalated.nodeRunId)).toBe(1);
       expect(await leaseCount(s.byKey.blocked.nodeRunId)).toBe(1);
       expect(await reservedOf(s.allocationId)).toBe("3.0000");
+
+      // 上游 claim-at-source 腿已写 forkBudgetReleased marker：两笔被取消
+      // 分支的切片已被认领并退还，sweep 不应再重复回收。
+      const markerOf = async (nodeRunId: string): Promise<string | null> => {
+        const rows = await query<{ marker: string | null }>(
+          `SELECT "input_snapshot"->>'forkBudgetReleased' AS "marker"
+             FROM "orchestration_node_run" WHERE "id" = $1::uuid`,
+          [nodeRunId],
+        );
+        return rows[0].marker ?? null;
+      };
+      expect(await markerOf(s.byKey.running.nodeRunId)).toBe("true");
+      expect(await markerOf(s.byKey.queued.nodeRunId)).toBe("true");
+
+      const sweepResult = await sweep.sweepOrphanedBudgetReservations(
+        new Date(),
+        { graceMs: 0, limit: 200 },
+      );
+      expect(sweepResult.releasedRu).toHaveLength(0);
+      expect(sweepResult.reclaimedAllocations).toHaveLength(0);
+      expect(sweepResult.failed).toBe(0);
+      expect(await reservedOf(s.allocationId)).toBe("3.0000");
+      expect(await markerOf(s.byKey.running.nodeRunId)).toBe("true");
+      expect(await markerOf(s.byKey.queued.nodeRunId)).toBe("true");
 
       const merges = await query<{ status: string; chosen: string }>(
         `SELECT "status","chosen" FROM "merge_decision" WHERE "node_run_id" = $1::uuid`,

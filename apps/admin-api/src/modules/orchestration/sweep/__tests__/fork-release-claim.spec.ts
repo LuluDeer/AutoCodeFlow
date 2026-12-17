@@ -215,4 +215,21 @@ describe("claimForkBudgetRelease · claim-at-source（内存替身）", () => {
     expect(releaseCall).toBeDefined();
     expect(releaseCall[2]).toBe(f.claimManagers[0]);
   });
+
+  it("⑤ 真 TypeORM/pg 的零行形状 [[], 0]：整条腿 no-op，不调用 release", async () => {
+    const f = makeFake();
+    // 真 TypeORM/pg 的 manager.query 返回 [rows, rowCount]；零行不是 []。
+    f.ds.transaction.mockImplementationOnce(async (work: any) => {
+      const manager = {
+        query: jest.fn(async () => [[], 0]),
+      };
+      return work(manager);
+    });
+    const result = await claimForkBudgetRelease(
+      { dataSource: f.ds as any, budget: f.budget as any },
+      { nodeRunId: NODE, allocationId: ALLOC, forkBudgetRu: RU },
+    );
+    expect(result).toEqual({ claimed: false, released: false });
+    expect(f.budget.release).not.toHaveBeenCalled();
+  });
 });

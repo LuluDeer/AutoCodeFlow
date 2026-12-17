@@ -16,6 +16,7 @@
 import type { EntityManager } from "typeorm";
 
 import type { OrchBudgetPort } from "../dispatch/employee-lease-budget.port";
+import { rowsOf } from "../join/orchestration-shared.util";
 
 /** 与 sweep 的 SELECT_ORPHAN_NODE_SLICES_SQL 共用同一路径、同一「IS NULL」谓词。 */
 export const CLAIM_FORK_BUDGET_RELEASE_SQL = `
@@ -56,10 +57,10 @@ export async function claimForkBudgetRelease(
   args: ForkBudgetReleaseArgs,
 ): Promise<ForkBudgetReleaseOutcome> {
   return deps.dataSource.transaction(async (manager: EntityManager) => {
-    const claimedRows = await manager.query(CLAIM_FORK_BUDGET_RELEASE_SQL, [
-      args.nodeRunId,
-    ]);
-    if (!Array.isArray(claimedRows) || claimedRows.length === 0) {
+    const claimedRows = rowsOf<{ id: string }>(
+      await manager.query(CLAIM_FORK_BUDGET_RELEASE_SQL, [args.nodeRunId]),
+    );
+    if (claimedRows.length === 0) {
       return { claimed: false, released: false };
     }
     // 与认领共用 manager：release 失败时 marker 与钱一起回滚。
