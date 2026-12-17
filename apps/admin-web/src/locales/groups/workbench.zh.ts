@@ -332,6 +332,8 @@ export default {
   'workbench.timeline.empty': '还没有步骤，发送一句指令开始吧。',
   'workbench.timeline.emptyStep': '（本步暂无正文）',
   'workbench.timeline.expand': '展开过程',
+  'workbench.timeline.failed': '失败 {{count}}',
+  'workbench.timeline.duration': '耗时 {{duration}}',
   'workbench.timeline.live': '实时更新中',
   'workbench.timeline.none': '（无）',
   'workbench.timeline.steps': '步骤 {{count}}',

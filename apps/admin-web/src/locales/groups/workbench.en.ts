@@ -332,6 +332,8 @@ export default {
   'workbench.timeline.empty': 'No steps yet — send a prompt to get started.',
   'workbench.timeline.emptyStep': '(No content for this step)',
   'workbench.timeline.expand': 'Expand process',
+  'workbench.timeline.failed': 'Failed {{count}}',
+  'workbench.timeline.duration': 'Duration {{duration}}',
   'workbench.timeline.live': 'Live',
   'workbench.timeline.none': '(none)',
   'workbench.timeline.steps': '{{count}} steps',

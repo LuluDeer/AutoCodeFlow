@@ -58,23 +58,25 @@ export function ContextUsageCard({ detail }: { detail: WorkbenchSessionDetail })
       <h3 className="cxwb-section-title">Context usage</h3>
       {usage ? (
         <>
-          <div
-            className={`cxwb-context-usage-bar is-${usage.level}`}
-            role="progressbar"
-            aria-label="Context usage"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={usage.percent}
-            data-testid="workbench-context-usage-bar"
-          >
-            {/* 可见填充只有一条，宽度=百分比；aria-hidden 避免被读屏当成第二个进度量。 */}
+          <div className="cxwb-context-usage-meter">
             <div
-              className={`cxwb-context-usage-fill is-${usage.level}`}
-              style={{ width: `${usage.percent}%` }}
-              aria-hidden="true"
-            />
+              className={`cxwb-context-usage-bar is-${usage.level}`}
+              role="progressbar"
+              aria-label="Context usage"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={usage.percent}
+              data-testid="workbench-context-usage-bar"
+            >
+              {/* 可见填充只有一条，宽度=百分比；aria-hidden 避免被读屏当成第二个进度量。 */}
+              <div
+                className={`cxwb-context-usage-fill is-${usage.level}`}
+                style={{ width: `${usage.percent}%` }}
+                aria-hidden="true"
+              />
+            </div>
+            <span className="cxwb-context-usage-value">{usage.percent}%</span>
           </div>
-          <span className="cxwb-context-usage-value">{usage.percent}%</span>
           <div className="cxwb-context-usage-details">
             {usage.details.map((item) => (
               <span key={item.label} className="cxwb-context-usage-detail">

@@ -5,10 +5,20 @@
  */
 
 .cxwb-inspector-body .cxwb-context-usage {
+  display: block;
+  margin-bottom: var(--acf-space-3);
+}
+
+.cxwb-inspector-body .cxwb-context-usage > h3 {
+  margin: 0 0 2px;
+}
+
+/* 用量条 + 百分比单独一行；此前整组挤在 flex 行里，条被明细压成 2px、fill 0px。 */
+.cxwb-inspector-body .cxwb-context-usage-meter {
   display: flex;
   align-items: center;
   gap: var(--acf-space-2);
-  margin-bottom: var(--acf-space-3);
+  margin-bottom: 2px;
 }
 
 .cxwb-inspector-body .cxwb-context-usage-bar {

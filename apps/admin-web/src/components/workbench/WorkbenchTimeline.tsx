@@ -50,6 +50,9 @@ const { Text } = Typography;
  */
 const MAX_RENDERED_TOOL_CALLS = 50;
 
+/** 阶段 3：折叠头活动摘要认的「失败」态（进行中 / 未知都不算失败）。 */
+const FAILED_TOOL_STATUSES = new Set(['failed', 'error', 'timeout', 'denied', 'circuit_open']);
+
 export type WorkbenchApprovalAction = WorkbenchApprovalDecision | 'grant-session';
 
 type ApprovalWithCall = WorkbenchApprovalItem & { callId?: string | null };
@@ -117,6 +120,25 @@ function toolDuration(call: WorkbenchToolCall): string | null {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
   const ms = end - start;
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+/**
+ * 阶段 3 · 活动折叠摘要：折叠默认收起，用户此前只看得到「工具调用（N）」，
+ * 看不到里面有没有失败、整体多久。两值都只从已有 toolCalls 事实推导，缺时间
+ * 就不给耗时（不伪造 0）。
+ */
+function toolActivityDurationMs(calls: readonly WorkbenchToolCall[]): number | null {
+  let total = 0;
+  let seen = 0;
+  for (const call of calls) {
+    if (!call.createdAt || !call.stateChangedAt) continue;
+    const start = new Date(call.createdAt).getTime();
+    const end = new Date(call.stateChangedAt).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+    total += end - start;
+    seen += 1;
+  }
+  return seen > 0 ? total : null;
 }
 
 /**
@@ -397,6 +419,8 @@ export default function WorkbenchTimeline({
   const processSteps = detail.steps.filter((s) => s.role !== 'user' && s.role !== 'assistant');
   const renderedToolCalls = detail.toolCalls.slice(-MAX_RENDERED_TOOL_CALLS);
   const hiddenToolCalls = detail.toolCalls.length - renderedToolCalls.length;
+  const failedToolCalls = detail.toolCalls.filter((call) => FAILED_TOOL_STATUSES.has(call.status)).length;
+  const activityDurationMs = toolActivityDurationMs(detail.toolCalls);
   const lastUserStep = userSteps[userSteps.length - 1];
   const lastUserText = stripActorPrefix('user', lastUserStep?.content || lastUserStep?.contentPreview || '');
   const conclusionText = typeof detail.conclusion === 'string'
@@ -572,6 +596,16 @@ export default function WorkbenchTimeline({
                           <span data-testid="workbench-tool-calls-truncated"> +{hiddenToolCalls}</span>
                         ) : null}
                       </Text>
+                      {detail.toolCalls.length > 0 ? (
+                        <Text type="secondary" className="cxwb-msg-time" data-testid="workbench-timeline-activity-summary">
+                          {t('workbench.timeline.failed', { count: failedToolCalls })}
+                          {activityDurationMs !== null
+                            ? ` · ${t('workbench.timeline.duration', {
+                              duration: activityDurationMs < 1000 ? `${activityDurationMs} ms` : `${(activityDurationMs / 1000).toFixed(1)} s`,
+                            })}`
+                            : null}
+                        </Text>
+                      ) : null}
                     </span>
                   ),
                   children: (

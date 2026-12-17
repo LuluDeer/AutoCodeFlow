@@ -10,6 +10,7 @@ export type {
   WorkbenchApprovalItem,
   WorkbenchArtifact,
   WorkbenchArtifactPreview,
+  WorkbenchContextUsage,
   WorkbenchCreateChatInput,
   WorkbenchMessageMode,
   WorkbenchSessionActionResult,

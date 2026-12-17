@@ -23,6 +23,7 @@ import { useDetailErrorState } from './workbench/detail-error';
 import { stripActorPrefix } from '../pages/workbench/format';
 import type {
   WorkbenchApprovalDecision,
+  WorkbenchContextUsage,
   WorkbenchCreateChatInput,
   WorkbenchMessageMode,
   WorkbenchSessionDetail,
@@ -297,6 +298,9 @@ function normalizeDetail(sessionId: string, raw: SessionSnapshot): WorkbenchSess
       downloadUrl: a.downloadUrl ?? null,
       previewUrl: a.previewUrl ?? null,
     })),
+    // R9 阶段 2：上下文用量是可选旁路（契约未落地）；不重建对象就会把它丢掉，
+    // 真浏览器里 total/window 可得时也只剩「—」。
+    usage: (raw as SessionSnapshot & { usage?: WorkbenchContextUsage }).usage ?? null,
   };
 }
 

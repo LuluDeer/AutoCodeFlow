@@ -54,6 +54,20 @@ export interface WorkbenchArtifact {
   previewUrl?: string | null;
 }
 
+/**
+ * R9 阶段 2：上下文用量可选旁路（provider total / context window）。
+ * 后端会话详情契约尚未声明该字段；只在响应里实际带来时原样透传，
+ * 缺省时由 ContextUsage 显示「—」，不得补默认值或伪造百分比。
+ */
+export interface WorkbenchContextUsage {
+  total?: number | null;
+  window?: number | null;
+  cache?: number | null;
+  input?: number | null;
+  output?: number | null;
+  reasoning?: number | null;
+}
+
 export interface WorkbenchSessionDetail {
   sessionId: string;
   title?: string | null;
@@ -72,6 +86,7 @@ export interface WorkbenchSessionDetail {
   approvals?: Record<string, number>;
   approvalItems: WorkbenchApprovalItem[];
   artifacts: WorkbenchArtifact[];
+  usage?: WorkbenchContextUsage | null;
 }
 
 export interface WorkbenchSessionListItem {

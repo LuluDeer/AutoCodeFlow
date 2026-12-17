@@ -597,6 +597,7 @@ export function mergeSyncedDetail(
     toolCalls,
     approvals: server.approvals ?? local.approvals,
     approvalItems,
+    usage: server.usage ?? local.usage,
   };
 }
 
