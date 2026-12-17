@@ -13,6 +13,16 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-17 · 常驻编排第 3 轮：授权批量撤销漏撤 + ClonesPanel 冷启动互消）
+
+- **编排结构**：L1 监工 → 2×L2 决策（`l2-stale-grants` / `l2-clones-race`）→ 2×L3 执行；两条写域互斥（admin-api agent 模块 vs admin-web workbench），共享文档三件套 L1 独占。两条线均以当前源码核实状态卡「下轮第一步」第 1/2 条仍成立后才立项，未拿过期 backlog 开工。
+- **授权批量撤销漏撤（安全相关）**：`revokeStaleSessionGrants` 直接复用只读面 `listActiveSessionGrants` 的单页 `take:100`，当会话 >100 条 active 授权且 stale 排在第 101 条及以后时静默漏撤，响应还不带截断信号。修法：只读口径逐字不变；新增 `(expiresAt, approvalKey)` 严格 keyset 游标（数组 OR where，不用 offset/skip），每页 100 + 1 行 lookahead、最多 10 页（硬上限 1000 已处理），仅触顶且仍有下一行才置 `truncated=true`；DTO/controller 加该字段并写明「不代表全部撤销」。无 while(true)，保留按错误码判定与不吞 DB 故障纪律。
+- **ClonesPanel 冷启动互消**：`loadEmployees` 与 `loadClones` 共用一个 `useRaceGuard()`，深链 `/workbench?view=cockpit&employeeId=<id>` 冷打开时两链同批触发，clones 的 `next()` 令 employees 序号变旧，员工下拉被丢弃/错误态丢失。修法：拆成两个引用稳定实例，各链保留「同链最新赢」，effect 触发语义不变，不改 `utils/raceGuard.ts`。
+- **验证（L1 独立复核）**：`make check` **exit 0（8/8）**；`npm run check:size-caps` exit 0（4170 文件 / 28700 函数）；admin-web `lint:i18n` exit 0（9/9 selftest，静态键 5387、zh/en 各 6537 无缺失）；目标 stale-grant 2 suites **16/16** exit 0；ClonesPanel 先红（deferred 时序下找不到目标员工）后绿。两线 L2 各自复核 `git diff --check` 0，授权线另跑参考库真名泄漏检查 0。
+- **验收级别（AGENTS.md §4.4）**：两条线最高均为**级别 2（单测/内存替身）**，jsdom + mock API + deferred 确定性时序 / 忠实内存仓储断言 101 条翻 revoked、1001 条只处理 1000。未做真 PG/Redis/Nest/HTTP 与真浏览器深链 e2e，不声称级别 3/4。
+- **提交**：`1d12bd0d9`（授权批量撤销 5 文件）、`60cd0303c`（ClonesPanel 2 文件），develop，**未 push**。
+- **残留**：`truncated` 是后端 additive 字段，admin-web 与生成 schema 未同步（写域禁改）；若前端要展示截断提示需另开切片。`useRaceGuard` 跨链不再互消是刻意语义；若将来要求全局刷新共享判据需重新设计。
+
 ## 本次交接（2026-12-17 · 常驻编排第 2 轮：运行时/前端/历史池三线并行，13 条真缺陷收口）
 
 - **编排结构**：用户明确「项目交给你、开发不停、进度不断」后重启常驻目标（`goal-bf576dc9…`，非用户要求不得完成）。L1 只监工 → 3×L2 决策（`l2-runtime-audit` / `l2-web-audit` / `l2-backlog-decide`）→ L3 执行共 12 个（5 运行时 + 6 前端 + 1 守卫 + 历史池 5 路只读审计）。写域按 L2 完全互斥，共享文档三件套 L1 独占。
