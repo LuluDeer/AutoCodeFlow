@@ -2,6 +2,13 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [0.3.6](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-notify-v0.3.5...autocodeflow-notify-v0.3.6) (2026-12-17)
+
+
+### Documentation
+
+* 重构规范化 README 与核心文档、升级对外双语并更新 v2.6.0 品牌图与真栈截图 ([7de6a30](https://github.com/LuluDeer/AutoCodeFlow/commit/7de6a3010cc203f74b65443c4479a5e5ed1576c9))
+
 ## [0.3.5](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-notify-v0.3.4...autocodeflow-notify-v0.3.5) (2026-12-16)
 
 
