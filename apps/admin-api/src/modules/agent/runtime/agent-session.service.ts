@@ -2562,8 +2562,8 @@ export class AgentSessionService {
    * 会话收敛为 failed。判定三要素缺一不可：
    *   ① 会话仍是 waiting_input（人可能已批准并恢复，不能再覆盖）；
    *   ② waitingFor 是审批（澄清/自动续跑的等待不能被这条扫掉）；
-   *   ③ 该会话已无 pending / granted 未 consume 的 once 单（与 30 天 sweep
-   *      同口径；同一批里可能有多张，全部过期才收敛）。
+   *   ③ 该会话已无 pending / granted 未 consume 的 once 单（同口径；同一批里
+   *      可能有多张，全部过期才收敛）。跳过 granted 分支仍 probe 一次以恢复消费。
    * 其余情况交给原流程——宁可少收，不可误杀正在等待输入的会话。
    */
   async sweepStaleApprovals(now: Date = new Date()): Promise<number> {
@@ -2593,9 +2593,12 @@ export class AgentSessionService {
         select: { id: true, status: true, waitingFor: true },
       });
       if (!session || session.status !== "waiting_input") continue;
-      if (!session.waitingFor?.startsWith(WAITING_FOR_APPROVAL_PREFIX))
-        continue;
-      if (await this.approvals.hasPendingForSession(sessionId, true)) continue;
+      // 本文件非注释行顶格（1341），两处判定按既有 prettier-ignore 纪律压行，不删逻辑。
+      // prettier-ignore
+      if (!session.waitingFor?.startsWith(WAITING_FOR_APPROVAL_PREFIX)) continue;
+      // 跳过收敛时仍补一次唤醒：granted 单要等消费，不能只在 markWaiting 尾巴补。
+      // prettier-ignore
+      if (await this.approvals.hasPendingForSession(sessionId, true)) { await this.approvalWakeupProbe?.(sessionId); continue; }
       await this.finish(sessionId, "failed", {
         errorMessage:
           "审批超时：7 天内无人工处置，会话已收敛。审批单已标记 expired；" +

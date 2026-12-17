@@ -184,6 +184,31 @@ export class AgentApprovalWakeupService {
 
       if (await this.approvals.hasPendingForSession(sessionId)) return;
       if (!(await this.approvals.hasGrantAwaitingResumeForSession(sessionId))) {
+        // deny 竞态：approvals.request 已建单、decide(deny) 已落库，但
+        // markWaiting 晚提交；此时会话刚进 waiting_input，既没有 pending/granted
+        // once 单可补偿，也没有 LLM 在跑。回读这张 denied once 单并补一次恢复。
+        const approvalKey = waitingFor
+          .slice(WAITING_FOR_APPROVAL_PREFIX.length)
+          .trim();
+        const approval = await this.approvals.findByKey(approvalKey);
+        if (
+          !approval ||
+          approval.scope !== "once" ||
+          approval.status !== "denied"
+        ) {
+          return;
+        }
+
+        await this.queue.add(
+          "run",
+          {
+            sessionId,
+            reason: "resume:approval_denied",
+            expectTotalSteps: session.totalSteps,
+            expectWaitingFor: waitingFor,
+          },
+          approvalWakeupJobOptions(sessionId, session.totalSteps),
+        );
         return;
       }
 

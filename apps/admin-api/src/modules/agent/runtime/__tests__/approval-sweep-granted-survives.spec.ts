@@ -63,10 +63,14 @@ describe("AgentSessionService · sweepStaleApprovals 不误杀 granted 未消费
   it("pending 已过期但仍有 granted 未 consume 的 once 单 → 跳过（0，finish 未调用）", async () => {
     const approvals = makeApprovals({ pending: false, granted: true });
     const { svc, finish } = makeSweepHarness(approvals);
+    const probe = jest.fn(async (_sessionId: string) => undefined);
+    svc.attachApprovalWakeupProbe(probe);
 
     await expect(svc.sweepStaleApprovals()).resolves.toBe(0);
     expect(finish).not.toHaveBeenCalled();
     expect(approvals.hasPendingForSession).toHaveBeenCalledWith("s1", true);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledWith("s1");
   });
 
   it("pending 与 granted 都没有 → 照常收敛 failed", async () => {
