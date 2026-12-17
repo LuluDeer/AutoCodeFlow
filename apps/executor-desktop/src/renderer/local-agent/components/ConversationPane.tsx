@@ -83,6 +83,7 @@ import {
   shouldAnchorFailureFirstScreen,
   type AnchorRect,
 } from '../conversation/scroll-anchors';
+import { conversationTurnGroups } from '../conversation/turn-units';
 
 const reactHooks = React as unknown as {
   useRef?: typeof React.useRef;
@@ -218,6 +219,8 @@ export default function ConversationPane({
   const [receipt, setReceipt] = useState<{ decision: 'grant' | 'deny'; scope: string; at: string; title: string } | null>(null);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  /** D1：按 turn 的 activity 折叠开合（key=group.key；缺省见「待审批默认展开」）。 */
+  const [turnActivityOpen, setTurnActivityOpen] = useState<Record<string, boolean>>({});
   const scrollRef = usePaneRef<HTMLDivElement | null>(null);
   const approvalsAnchorRef = usePaneRef<HTMLDivElement | null>(null);
   const executionRef = usePaneRef<HTMLDetailsElement | null>(null);
@@ -241,6 +244,18 @@ export default function ConversationPane({
   const rewindBridgeOk = hasRewindBridge();
   // PERF-07：排序/分组只随会话与审批数组变化重算，普通输入重渲染不再重复扫描。
   const turns = usePaneMemo(() => conversationTurns(activeSession), [activeSession]);
+  // D1 有界切片：按 LocalStep.seq 的纯投影（只改呈现，不改 seq）。turns 的 goal fallback
+  // 在 props.steps 与 activeSession.steps 不同步时仍要出现，故缺的 turn 补进投影源。
+  const turnGroups = usePaneMemo(() => {
+    const source: LocalStep[] = [...steps];
+    for (const turn of turns) {
+      const present = source.some((step) => (
+        step.seq === turn.step.seq && step.timestamp === turn.step.timestamp && step.kind === turn.step.kind
+      ));
+      if (!present) source.push(turn.step);
+    }
+    return conversationTurnGroups(source, approvals);
+  }, [steps, turns, approvals]);
   // CV-12：只有 idle + 0 步才走空态卡；任何历史/进行中会话都保留原对话流。
   const idleEmpty = activeSession.status === 'idle' && steps.length === 0 && turns.length === 0;
   const pendingItems = usePaneMemo(() => approvals.filter((item) => item.status === 'pending'), [approvals]);
@@ -253,6 +268,12 @@ export default function ConversationPane({
   const sendBlockedByApproval = activeSession.status === 'waiting_approval' && pendingApproval;
   const sendDisabled = !canSend || busy || sendBlockedByApproval;
   const primaryApproval = pendingItems.length > 0 ? pendingItems[approvalCursor % pendingItems.length] : null;
+  // D1：审批锚点跟着它归属的 turn（conversationTurnGroups 按 createdAt 归组）；找不到时退回最后一个 turn。
+  const approvalAnchorGroupKey = (() => {
+    const anchorKey = primaryApproval?.key ?? decidedItems[0]?.key;
+    const owner = anchorKey ? turnGroups.find((group) => group.approvals.some((item) => item.key === anchorKey)) : undefined;
+    return owner?.key ?? turnGroups[turnGroups.length - 1]?.key ?? null;
+  })();
   const active = isActiveStatus(activeSession.status);
   // FV-05：运行期不再只显示一句静态文案；阶段从最后一条非对话 step 派生。
   // queued 已有独立排队提示、待审批已有主卡，故沿用旧可见性条件，避免重复。
@@ -304,6 +325,7 @@ export default function ConversationPane({
     setReceipt(null);
     setFilePickerOpen(false);
     setCopyFeedback(null);
+    setTurnActivityOpen({});
     setAtBottom(true);
     setNewCount(0);
     prevTurnCountRef.current = 0;
@@ -612,6 +634,63 @@ export default function ConversationPane({
     if (result.ok && result.sessionId) onRewindComplete?.(result);
   }
 
+  // D1 有界切片：原审批锚点（唯一 data-testid="timeline-approvals"）原样渲染，
+  // 只是被放进「归属 turn」的 wb-turn 容器内；ref / role / aria / tabIndex 均不变。
+  const turnApprovalAnchor = (
+    <div
+      className="wb-approvals-anchor"
+      data-testid="timeline-approvals"
+      ref={approvalsAnchorRef}
+      role="region"
+      aria-label={lt('localWb4.aria.approvals')}
+      tabIndex={-1}
+    >
+      {primaryApproval ? (
+        <ConversationApprovalCard item={primaryApproval} actingKey={actingKey} onDecide={handleDecide} />
+      ) : null}
+      {pendingItems.length > 1 ? (
+        <div className="wb-approval-queue" role="status">
+          <span>{lt('localWb4.approval.queue', pendingItems.length - 1)} · {pendingItems[(approvalCursor + 1) % pendingItems.length]?.title}</span>
+          <button type="button" className="btn btn-xs btn-outline" onClick={() => setApprovalCursor((v) => v + 1)}>
+            {lt('localWb4.approval.queueNext')}
+          </button>
+        </div>
+      ) : null}
+      {receipt && !pendingApproval ? (
+        <div className="wb-approval-receipt" role="status">
+          {lt('localWb4.approval.receipt', scopeText(receipt.scope), formatClock(receipt.at))} · {receipt.title}
+        </div>
+      ) : null}
+      {/* CV-05：已处理审批折叠区（默认收起），只消费 C3 传进来的全部审批。 */}
+      {decidedItems.length > 0 ? (
+        <details className="wb-decided-approvals" data-testid="wb-decided-approvals">
+          <summary className="wb-decided-summary">
+            <Icon name="shield" className="icon-xs" />
+            <span>
+              {decidedSummaryText(
+                lt('localWb4.approval.receipt', '', '').split('·')[0].trim(),
+                t('localWb.inspector.approvals'),
+                decidedItems.length,
+              )}
+            </span>
+          </summary>
+          <ul className="wb-decided-list">
+            {decidedItems.map((item) => (
+              <li className="wb-decided-item" key={item.key} data-approval-key={item.key}>
+                <span className={`wb-decided-status is-${item.status}`}>
+                  {item.status === 'granted' ? t('localWb.approval.granted') : t('localWb.approval.denied')}
+                </span>
+                <span className="wb-decided-title">{item.title || t('localWb.approval.untitled')}</span>
+                {item.createdAt ? <time dateTime={item.createdAt}>{formatClock(item.createdAt)}</time> : null}
+                {item.reason ? <span className="wb-decided-reason">{item.reason}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+
   return (
     <div className="wb-conversation-wrap">
       <header className="wb-session-head" data-testid="wb-session-head">
@@ -752,43 +831,118 @@ export default function ConversationPane({
           ) : null}
           <RewindFeedback result={rewindResult} />
 
-          {idleEmpty ? <EmptySessionCard /> : turns.map(({ role, step }) => {
-            const meta = messageViewOf(step);
-            const key = `turn-${step.seq}-${step.timestamp}`;
-            if (meta.displayKind === 'ask') {
-              return (
-                <ConversationAskCard
-                  key={key}
-                  meta={meta}
-                  question={visibleMessageText(step.summary, meta)}
-                  time={step.timestamp}
-                  deepLinkPath={meta.decisionId ? decisionDeepLink(meta.decisionId) : undefined}
-                  onOpenDecision={openDecisionDeepLink}
-                />
-              );
-            }
-            if (meta.displayKind === 'receipt') {
-              return (
-                <ConversationReceiptCard
-                  key={key}
-                  summary={step.summary}
-                  artifacts={step.writtenFiles}
-                  detail={step.detail}
-                  time={step.timestamp}
-                  onDetails={onToggleInspector}
-                />
-              );
-            }
-            return (
-              <ConversationMessage
-                key={key}
-                role={role}
-                text={step.summary}
-                detail={step.detail}
-                time={step.timestamp}
-              />
-            );
-          })}
+          {idleEmpty ? <EmptySessionCard /> : turnGroups.map((group) => (
+            <section className="wb-turn" data-testid="wb-turn" data-turn-index={group.index} key={group.key}>
+              {group.startedAt ? (
+                <div className="wb-turn-head" aria-hidden="true">
+                  <span className="wb-turn-rule" />
+                  <time dateTime={group.startedAt}>{formatClock(group.startedAt)}</time>
+                  <span className="wb-turn-rule" />
+                </div>
+              ) : null}
+              {group.units.map((unit, unitIndex) => {
+                if (unit.kind === 'message') {
+                  const step = unit.step;
+                  const meta = messageViewOf(step);
+                  const key = `turn-${step.seq}-${step.timestamp}`;
+                  if (meta.displayKind === 'ask') {
+                    return (
+                      <ConversationAskCard
+                        key={key}
+                        meta={meta}
+                        question={visibleMessageText(step.summary, meta)}
+                        time={step.timestamp}
+                        deepLinkPath={meta.decisionId ? decisionDeepLink(meta.decisionId) : undefined}
+                        onOpenDecision={openDecisionDeepLink}
+                      />
+                    );
+                  }
+                  if (meta.displayKind === 'receipt') {
+                    return (
+                      <ConversationReceiptCard
+                        key={key}
+                        summary={step.summary}
+                        artifacts={step.writtenFiles}
+                        detail={step.detail}
+                        time={step.timestamp}
+                        onDetails={onToggleInspector}
+                      />
+                    );
+                  }
+                  return (
+                    <ConversationMessage
+                      key={key}
+                      role={step.kind === 'user' ? 'user' : 'assistant'}
+                      text={step.summary}
+                      detail={step.detail}
+                      time={step.timestamp}
+                    />
+                  );
+                }
+                // D1：轮内 activity 折叠入口（button 而非 summary，避免占用旧 details 的 summary[0]）。
+                const activityKey = `${group.key}:activity-${unitIndex}`;
+                const groupHasPending = activeSession.status === 'waiting_approval'
+                  && group.approvals.some((item) => item.status === 'pending');
+                const activityExpanded = turnActivityOpen[group.key] ?? groupHasPending;
+                return (
+                  <div className="wb-turn-activity" data-testid="wb-turn-activity" key={activityKey}>
+                    <button
+                      type="button"
+                      className="wb-turn-activity-toggle"
+                      data-testid="wb-turn-activity-toggle"
+                      aria-expanded={activityExpanded}
+                      aria-controls={`${activityKey}-list`}
+                      onClick={() => setTurnActivityOpen((current) => ({
+                        ...current,
+                        [group.key]: !(current[group.key] ?? groupHasPending),
+                      }))}
+                    >
+                      <span className="wb-turn-activity-caret" aria-hidden="true">{activityExpanded ? '▾' : '▸'}</span>
+                      <span>
+                        {activityExpanded
+                          ? lt('localWb4.execution.hide')
+                          : lt('localWb4.execution.view', unit.sourceMessageCount)}
+                      </span>
+                      {unit.latencyMs !== null && unit.latencyMs > 0 ? (
+                        <span className="wb-turn-activity-latency"> · {formatRunElapsed(unit.latencyMs)}</span>
+                      ) : null}
+                    </button>
+                    {activityExpanded ? (
+                      <div className="wb-turn-activity-list" id={`${activityKey}-list`} data-testid="wb-turn-activity-list">
+                        {unit.steps.map((step) => (
+                          <div
+                            className="wb-turn-activity-step"
+                            key={step.stepId ?? `${step.seq}-${step.timestamp}`}
+                            data-step-id={step.stepId ?? ''}
+                          >
+                            <StepRow
+                              step={step}
+                              texts={t as CfgText}
+                              sessionId={activeSession.id}
+                              actions={(
+                                <StepActionMenu
+                                  step={step}
+                                  sessionId={activeSession.id}
+                                  forkReady={forkBridgeOk}
+                                  forkBusy={forkBusy}
+                                  rewindReady={rewindBridgeOk}
+                                  rewindBusy={rewindBusy}
+                                  onFork={(stepId) => { void handleFork(stepId); }}
+                                  onRewind={(checkpoint) => { setRewindResult(null); setRewindTarget(checkpoint); }}
+                                />
+                              )}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+              {group.key === approvalAnchorGroupKey ? turnApprovalAnchor : null}
+            </section>
+          ))}
+          {turnGroups.length === 0 ? turnApprovalAnchor : null}
 
           {/* 结果 action row：完成态固定给「查看产物 / 复制结论」，两个按钮都有真实桥回调。 */}
           {resultActionsVisible ? (
@@ -856,61 +1010,6 @@ export default function ConversationPane({
               )}
             </div>
           ) : null}
-
-          {/* 顺序契约：会话头 → 对话消息 → 审批主卡 → 执行过程折叠 → composer。
-              审批卡移到对话消息之后；data-testid 保持不变供 Inspector 跳转与 e2e 定位。 */}
-          <div
-            className="wb-approvals-anchor"
-            data-testid="timeline-approvals"
-            ref={approvalsAnchorRef}
-            role="region"
-            aria-label={lt('localWb4.aria.approvals')}
-            tabIndex={-1}
-          >
-            {primaryApproval ? (
-              <ConversationApprovalCard item={primaryApproval} actingKey={actingKey} onDecide={handleDecide} />
-            ) : null}
-            {pendingItems.length > 1 ? (
-              <div className="wb-approval-queue" role="status">
-                <span>{lt('localWb4.approval.queue', pendingItems.length - 1)} · {pendingItems[(approvalCursor + 1) % pendingItems.length]?.title}</span>
-                <button type="button" className="btn btn-xs btn-outline" onClick={() => setApprovalCursor((v) => v + 1)}>
-                  {lt('localWb4.approval.queueNext')}
-                </button>
-              </div>
-            ) : null}
-            {receipt && !pendingApproval ? (
-              <div className="wb-approval-receipt" role="status">
-                {lt('localWb4.approval.receipt', scopeText(receipt.scope), formatClock(receipt.at))} · {receipt.title}
-              </div>
-            ) : null}
-            {/* CV-05：已处理审批折叠区（默认收起），只消费 C3 传进来的全部审批。 */}
-            {decidedItems.length > 0 ? (
-              <details className="wb-decided-approvals" data-testid="wb-decided-approvals">
-                <summary className="wb-decided-summary">
-                  <Icon name="shield" className="icon-xs" />
-                  <span>
-                    {decidedSummaryText(
-                      lt('localWb4.approval.receipt', '', '').split('·')[0].trim(),
-                      t('localWb.inspector.approvals'),
-                      decidedItems.length,
-                    )}
-                  </span>
-                </summary>
-                <ul className="wb-decided-list">
-                  {decidedItems.map((item) => (
-                    <li className="wb-decided-item" key={item.key} data-approval-key={item.key}>
-                      <span className={`wb-decided-status is-${item.status}`}>
-                        {item.status === 'granted' ? t('localWb.approval.granted') : t('localWb.approval.denied')}
-                      </span>
-                      <span className="wb-decided-title">{item.title || t('localWb.approval.untitled')}</span>
-                      {item.createdAt ? <time dateTime={item.createdAt}>{formatClock(item.createdAt)}</time> : null}
-                      {item.reason ? <span className="wb-decided-reason">{item.reason}</span> : null}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ) : null}
-          </div>
 
           {workingStage ? (
             <div

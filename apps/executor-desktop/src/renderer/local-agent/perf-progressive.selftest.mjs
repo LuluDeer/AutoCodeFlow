@@ -111,6 +111,7 @@ const vm = loadTsModule(resolve(here, 'view-model.ts'), {
   './context-budget': loadTsModule(resolve(here, 'context-budget.ts')),
 });
 const scrollAnchors = loadTsModule(resolve(here, 'conversation/scroll-anchors.ts'));
+const turnUnits = loadTsModule(resolve(here, 'conversation/turn-units.ts'));
 
 function makeSteps(n) {
   return Array.from({ length: n }, (_, i) => ({
@@ -201,6 +202,7 @@ function baseProps(session) {
     },
     './ConversationStep': ConversationStep,
     '../conversation/scroll-anchors': scrollAnchors,
+    '../conversation/turn-units': turnUnits,
   }).default;
 
   const session = {

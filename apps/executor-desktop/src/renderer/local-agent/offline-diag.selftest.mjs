@@ -186,6 +186,7 @@ try {
       '../texts': texts,
     });
     const scrollAnchors = loadTs('conversation/scroll-anchors.ts', {});
+    const turnUnits = loadTs('conversation/turn-units.ts', {});
     const Pane = loadTs('components/ConversationPane.tsx', {
       react,
       '../../components/Icon': { __esModule: true, default: () => createElement('span', null) },
@@ -206,6 +207,7 @@ try {
       './useLocalWorkbenchController': { getConversationFileBridge: () => null },
       './ConversationStep': conversationStep,
       '../conversation/scroll-anchors': scrollAnchors,
+      '../conversation/turn-units': turnUnits,
     }).default;
 
     const byTestId = (node, id, out = []) => {

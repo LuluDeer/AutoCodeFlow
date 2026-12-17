@@ -1190,3 +1190,22 @@
 .wb-ask-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .wb-msg-employee-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--text3); }
 .wb-msg-employee-state.is-awaiting { color: var(--yellow-text); }
+
+/* ── D1 有界切片：turn 分组 + 轮内 activity 折叠（只增 .wb-turn* 类） ── */
+.wb-turn { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.wb-turn + .wb-turn { padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.wb-turn-head { display: flex; align-items: center; gap: var(--space-2); color: var(--text3); font-size: var(--fs-xs); }
+.wb-turn-head::before, .wb-turn-head::after { content: ''; flex: 1 1 24px; height: 1px; background: var(--border); }
+.wb-turn-head time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wb-turn-activity { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.wb-turn-activity-toggle {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-1);
+  padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-0); color: var(--text2); font-size: var(--fs-xs); cursor: pointer;
+}
+.wb-turn-activity-toggle:hover { color: var(--text); border-color: var(--border-strong); }
+.wb-turn-activity-toggle:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.wb-turn-activity-caret { width: 1em; text-align: center; }
+.wb-turn-activity-latency { color: var(--text3); }
+.wb-turn-activity-list { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-1); }
+.wb-turn-activity-step { min-width: 0; }

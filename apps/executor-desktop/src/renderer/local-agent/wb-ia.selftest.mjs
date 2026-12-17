@@ -108,6 +108,7 @@ const conversationStep = loadTsModule(resolve(here, 'components/ConversationStep
   '../texts': texts,
 });
 const scrollAnchors = loadTsModule(resolve(here, 'conversation/scroll-anchors.ts'));
+const turnUnits = loadTsModule(resolve(here, 'conversation/turn-units.ts'));
 const pane = loadTsModule(resolve(here, 'components/ConversationPane.tsx'), {
   react,
   '../../components/Icon': IconStub,
@@ -128,6 +129,7 @@ const pane = loadTsModule(resolve(here, 'components/ConversationPane.tsx'), {
   './useLocalWorkbenchController': { getConversationFileBridge: () => fileBridgeSnapshot },
   './ConversationStep': conversationStep,
   '../conversation/scroll-anchors': scrollAnchors,
+  '../conversation/turn-units': turnUnits,
 }).default;
 
 let passed = 0;
