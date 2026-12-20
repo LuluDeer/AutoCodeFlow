@@ -85,14 +85,15 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
     const userData = tmpUserData();
     // 脱敏断言要有牙：预置一份**非空 token** 的隔离配置。CI 的干净 userData
     // 下 electron-store defaults 给的是空 token，getAllMasked() 回 ''——旧断言
-    // 同时允许 '' 时那条分支恒过，"token 恒 ******"名不副实。写入后主进程的
-    // migratePlaintextToken 会把它转成密文（safeStorage 可用时），但读面
-    // getAllMasked() 对任何非空 token 一律回 TOKEN_MASK，故这里硬断言 ******。
+    // 同时允许 '' 时那条分支恒过，"token 恒 ******"名不副实。
+    // 这里直接预置已加密信封（enc:ss:），让 migratePlaintextToken 无需在启动期
+    // 调 safeStorage.encryptString（macOS 首次调用会弹 Keychain 授权并阻塞
+    // Electron 启动）；getAllMasked() 对任何非空 token 仍必须回 TOKEN_MASK。
     // 仅落在本用例独占的 tmp userData，不触碰开发者真实配置。
     fs.mkdirSync(userData, { recursive: true });
     fs.writeFileSync(
       path.join(userData, 'config.json'),
-      JSON.stringify({ executorToken: 'e2e-secret-must-never-cross-bridge' }),
+      JSON.stringify({ executorToken: 'enc:ss:ZTEyMy1lMmUtdG9rZW4=' }),
     );
     const app = await launchApp({ ELECTRON_USER_DATA_DIR: userData });
     try {
@@ -178,19 +179,27 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
           'downloadUpdate', 'exportConfig', 'exportDiagnosticReport', 'exportExecLog', 'exportTextFile', 'exportSession', 'getNotifierFailure', 'onUpdateNotAvailable', 'getHistoryBefore', 'forkSession', 'getAgentStatus', 'getAutoLaunch',
           'getConfig', 'getHealthPanel', 'getHistory',
           'getLocalIPs', 'getProviders', 'getPythonEnvStatus', 'getRunningApps', 'getSession', 'getStatus', 'getTodayLogs', 'getUpdateSupport',
-          'getWindowState', 'getConnectionStatus', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'localAgentGetExecutorStatus', 'localAgentGetRunningApps', 'localAgentListDeployedApps', 'localAgentReadAppLog', 'localAgentStartApp', 'localAgentStopApp', 'listLocalPrograms', 'listSessions', 'listWorkspaceFiles', 'minimizeWindow',
+          'getWindowState', 'getWorkspaceGitStatus', 'getWorkspaceGitDiff', 'gitWrite', 'getConnectionStatus', 'importConfig', 'installUpdate', 'listApps', 'listLogFiles', 'localAgentGetExecutorStatus', 'localAgentGetRunningApps', 'localAgentListDeployedApps', 'localAgentReadAppLog', 'localAgentStartApp', 'localAgentStopApp', 'listLocalPrograms', 'listSessions', 'listWorkspaceFiles', 'minimizeWindow',
           'onAgentLiveEvent', 'onConfigChanged', 'onHistoryChanged', 'onLocalAgentEvent', 'onLogLine',
           'onStatusChange', 'onSwitchTab', 'onUpdateAvailable', 'onUpdateDownloaded',
           'onWindowMaximizeChange',
           'onUpdateError', 'onUpdateProgress', 'openAppFolder', 'openLogFile',
-          'openReleaseFolder', 'openTaskLogFolder', 'openWizard', 'openWorkbench', 'pickWorkspace', 'probeLocalProviders', 'probeConnection', 'purgeSession', 'readAppLog', 'readRecentWorkspaces', 'readLog', 'readWorkspaceFile', 'renameSession', 'revealWorkspacePath', 'restoreSession', 'revealExecLog', 'revertFile', 'rewindToCheckpoint',
+          'openReleaseFolder', 'openTaskLogFolder', 'openWizard', 'openWorkbench', 'openWorkspaceFolder', 'pickWorkspace', 'probeLocalProviders', 'probeConnection', 'purgeSession', 'readAppLog', 'readRecentWorkspaces', 'readLog', 'readWorkspaceFile', 'removeRecentWorkspace', 'renameSession', 'revealWorkspacePath', 'restoreSession', 'revealExecLog', 'revertFile', 'rewindToCheckpoint',
           // 客户端员工 C1（R361）：personalNode 桥是「设备绑定 + personal 节点状态」
           // 的嵌套对象（值 + getStatus/onChanged/reconnect 三个方法）。实现早在
           // 136396f4c 落地，白名单一直没跟上；用 HEAD 纯净快照重跑同样红 ⇒ 属
           // 「实现已落地、白名单没跟上」，补进后仍保持「新增即红」。
           'personalNode', 'personalNode.getStatus', 'personalNode.onChanged', 'personalNode.reconnect',
-          'saveAndCloseWizard', 'saveConfig', 'saveProvider', 'saveTheme', 'sendMessage', 'setAutoLaunch', 'softDeleteSession', 'startApp', 'startExecutor',
+          'saveAndCloseWizard', 'saveConfig', 'saveProvider', 'saveTheme', 'sendMessage', 'setAutoLaunch', 'setSessionPermissionMode', 'softDeleteSession', 'startApp', 'startExecutor',
           'stopApp', 'stopExecutor', 'testConnection', 'testInterpreterSource', 'toggleMaximizeWindow', 'uninstallApp', 'writeClipboardText',
+          // 2026-12 新桥面（terminal / hook / MCP / skill / plugin / 会话组织 / provider 测试）：
+          // 均已由 src/preload/index.ts 实现并暴露；白名单按当前实现补齐，新增通道仍会红。
+          'createTerminalSession', 'deleteCommand', 'deleteHook', 'deleteMcpServer', 'deleteSkill',
+          'killTerminal', 'listCommands', 'listHookTrust', 'listHooks', 'listMcpServers',
+          'listPlugins', 'listSettingsTargets', 'listSkills', 'markSessionRead', 'onTerminalData',
+          'reorderSession', 'resizeTerminal', 'saveCommand', 'saveHook', 'saveMcpServer',
+          'saveSkill', 'setHookTrust', 'setPluginEnabled', 'setSessionArchived', 'setSessionGroup',
+          'setSessionPinned', 'testProvider', 'writeTerminal',
         ].sort(),
       );
     } finally {
@@ -218,12 +227,19 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
       await win.waitForTimeout(1500);
 
       // 黑屏特征：.app 树缺失（原 bug 时 React 卸载）。现断言整棵主窗口 DOM 画出来。
+      // 壳层重构后导航为侧栏 role=tab、状态页面板 #status-panel；旧 .hero-card /
+      // .tabs .tab 选择器已随布局移除，改钉稳定角色与面板锚点，断言意图不变：
+      // 主窗口必须渲染出导航、状态页内容与日志区，而非仅背景色。
       expect(await win.locator('.app').count()).toBe(1);
-      expect(await win.locator('.hero-card').count()).toBe(1);
-      expect(await win.locator('.tabs .tab').count()).toBeGreaterThanOrEqual(3);
+      expect(await win.locator('#status-panel').count()).toBe(1);
+      expect(await win.locator('[role="tab"]').count()).toBeGreaterThanOrEqual(3);
+      // 窄窗侧栏收成图标轨时标签只落在 accessible name 上，故按可访问名定位状态页。
+      await expect(win.getByRole('tab', { name: '状态监控' })).toBeAttached();
       const bodyText = (await win.textContent('body')) || '';
-      expect(bodyText).toContain('状态监控');
-      expect(bodyText).toContain('运行日志');
+      // 新 IA 状态页（OverviewPage）把日志区命名为「日志尾翼」、入口为「日志中心」；
+      // 断言意图不变：主窗口必须真实渲染日志区，而非只有背景色。
+      expect(bodyText).toContain('日志尾翼');
+      expect(bodyText).toContain('日志中心');
     } finally {
       await app.close();
       fs.rmSync(userData, { recursive: true, force: true });
@@ -278,7 +294,9 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
       // 应用留在系统托盘」，不得断言执行器状态（默认首启路径并未启动执行器）。
       // 断言锚定稳定语义（出现 + 含「系统托盘」+ 不含「执行器继续运行」），
       // 不做整句匹配，避免再次改措辞时碎掉。
-      const closeTip = status.locator('.close-tip');
+      // 工作台/设置壳层也会挂载 close-tip，但只有当前 tab 的壳层可见；
+      // 限定 :visible 防止隐藏面板里的同名气泡触发 strict mode。
+      const closeTip = status.locator('.close-tip:visible');
       await expect(closeTip).toBeVisible();
       await expect(closeTip).toContainText('系统托盘');
       await expect(closeTip).not.toContainText('执行器继续运行');
@@ -344,7 +362,8 @@ test.describe('executor-desktop 冒烟（Playwright _electron）', () => {
       const body = (await win.textContent('body')) || '';
       // 托盘 tooltip 的两块信息在状态窗口同样可见（执行器状态 + Agent 活动）
       expect(body).toMatch(/在线|离线|启动中|已停止/);
-      expect(body).toContain('状态监控');
+      // 窄窗侧栏标签落在 accessible name 上，按可访问名定位状态页入口。
+      await expect(win.getByRole('tab', { name: '状态监控' })).toBeAttached();
       // 托盘菜单项对应的动作面必须在窗口内可达（启动/停止）
       expect(await win.locator('button').count()).toBeGreaterThan(0);
     } finally {

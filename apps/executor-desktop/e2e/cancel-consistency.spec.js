@@ -134,10 +134,10 @@ test.describe('取消后落盘一致性', () => {
       while (Date.now() < planDeadline && !stub.calls.includes('plan')) await sleep(100);
       expect(stub.calls, '规划请求应已到达 stub').toContain('plan');
 
-      // 选择器来源：SessionTimeline.tsx 的 .wb-composer-actions button.btn-outline
-      // 即「取消」按钮；canCancel = running/waiting_approval && !busy。
-      const cancelButton = panel.locator('.wb-composer-actions button.btn-outline');
-      await expect(cancelButton).toContainText('取消');
+      // 选择器来源：ConversationPane.tsx 的 wb-send 停止钮（原位替换发送钮）；
+      // canCancel = running/waiting_approval && !busy。
+      const cancelButton = panel.locator('[data-testid="wb-send"]');
+      await expect(cancelButton).toContainText('停止');
       await expect(cancelButton).toBeEnabled({ timeout: 15_000 });
       await cancelButton.click();
       console.log(`  取消时会话状态=${active.status}，stub 规划响应延迟 ${PLAN_DELAY_MS}ms`);
