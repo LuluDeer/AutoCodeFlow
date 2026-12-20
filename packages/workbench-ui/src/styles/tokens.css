@@ -1,0 +1,459 @@
+/*
+ * AutoCodeFlow Workbench UI — Design Tokens & Primitive Styles
+ * Single source of truth for light/dark semantic surfaces, typography scale,
+ * contrast-safe status colors, spacing, radii, and core workbench primitives.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* -------------------------------------------------------------------------
+   * 1. Typography Scale (driven by --ui-font-size, default 14px)
+   * ----------------------------------------------------------------------- */
+  --ui-font-size: 14px;
+  --ui-text-xl: calc(var(--ui-font-size) + 4px);
+  --ui-text-lg: calc(var(--ui-font-size) + 2px);
+  --ui-text-base: var(--ui-font-size);
+  --ui-text-caption: calc(var(--ui-font-size) - 1px);
+  --ui-text-sm: calc(var(--ui-font-size) - 2px);
+  --ui-text-xs: calc(var(--ui-font-size) - 3px);
+
+  --wb-leading-tight: 1.3;
+  --wb-leading-snug: 1.35;
+  --wb-leading-control: 1.4;
+  --wb-leading-base: 1.5;
+
+  --wb-font-sans: "Fira Sans", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --wb-font-mono: "Fira Code", "SF Mono", ui-monospace, Menlo, Monaco, Consolas,
+    monospace;
+
+  /* -------------------------------------------------------------------------
+   * 2. Semantic Surface Hierarchy (Light — airy, crisp, restrained)
+   * ----------------------------------------------------------------------- */
+  --surface-app: #eceef2;
+  --surface-sidebar: #f3f4f7;
+  --surface-header: #f6f7f9;
+  --surface-panel: #fafbfc;
+  --surface-card: #ffffff;
+  --surface-card-selected: #eef2ff;
+  --surface-popover: #ffffff;
+  --surface-menu: #ffffff;
+  --surface-menu-hover: #eef0f4;
+  --surface-input: #ffffff;
+  --surface-input-focused: #ffffff;
+
+  /* -------------------------------------------------------------------------
+   * 3. Text & Icon Foreground Hierarchy (WCAG AA/AAA compliant)
+   * ----------------------------------------------------------------------- */
+  --text-primary: #111318;
+  --text-secondary: #3b404d;
+  --text-muted: #555b69;
+  --text-subtle: #6b7280;
+  --text-inverse: #ffffff;
+
+  /* -------------------------------------------------------------------------
+   * 4. Borders, Dividers & Interactive Accent
+   * ----------------------------------------------------------------------- */
+  --border-subtle: rgba(15, 23, 42, 0.07);
+  --border-default: rgba(15, 23, 42, 0.13);
+  --border-strong: rgba(15, 23, 42, 0.22);
+
+  --divider-handle: rgba(15, 23, 42, 0.11);
+  --divider-handle-hover: rgba(79, 70, 229, 0.55);
+  --divider-handle-active: #4f46e5;
+
+  --accent-primary: #18181b;
+  --accent-primary-hover: #27272a;
+  --accent-soft: rgba(79, 70, 229, 0.09);
+  --accent-fg: #ffffff;
+  --focus-ring: #4f46e5;
+
+  /* -------------------------------------------------------------------------
+   * 5. Status Semantic Triplets (neutral / info / success / warning / danger)
+   * ----------------------------------------------------------------------- */
+  --status-neutral-fg: #3f4451;
+  --status-neutral-bg: rgba(15, 23, 42, 0.06);
+  --status-neutral-border: rgba(15, 23, 42, 0.12);
+  --status-neutral-solid-bg: #3f4451;
+  --status-neutral-solid-fg: #ffffff;
+
+  --status-info-fg: #1d4ed8;
+  --status-info-bg: rgba(37, 99, 235, 0.09);
+  --status-info-border: rgba(37, 99, 235, 0.22);
+  --status-info-solid-bg: #2563eb;
+  --status-info-solid-fg: #ffffff;
+
+  --status-success-fg: #047857;
+  --status-success-bg: rgba(5, 150, 105, 0.1);
+  --status-success-border: rgba(5, 150, 105, 0.24);
+  --status-success-solid-bg: #059669;
+  --status-success-solid-fg: #ffffff;
+
+  --status-warning-fg: #b45309;
+  --status-warning-bg: rgba(217, 119, 6, 0.11);
+  --status-warning-border: rgba(217, 119, 6, 0.26);
+  --status-warning-solid-bg: #d97706;
+  --status-warning-solid-fg: #ffffff;
+
+  --status-danger-fg: #b91c1c;
+  --status-danger-bg: rgba(220, 38, 38, 0.09);
+  --status-danger-border: rgba(220, 38, 38, 0.24);
+  --status-danger-solid-bg: #dc2626;
+  --status-danger-solid-fg: #ffffff;
+
+  /* -------------------------------------------------------------------------
+   * 6. Window Controls
+   * ----------------------------------------------------------------------- */
+  --window-control-fg: #3b404d;
+  --window-control-hover: rgba(15, 23, 42, 0.07);
+  --window-control-active: rgba(15, 23, 42, 0.12);
+  --window-control-close-hover: #dc2626;
+  --window-control-close-active: #b91c1c;
+  --window-control-close-fg: #ffffff;
+
+  /* -------------------------------------------------------------------------
+   * 7. Spacing, Radii, Elevation & Motion
+   * ----------------------------------------------------------------------- */
+  --wb-space-1: 4px;
+  --wb-space-2: 8px;
+  --wb-space-3: 12px;
+  --wb-space-4: 16px;
+  --wb-space-5: 20px;
+  --wb-space-6: 24px;
+
+  --wb-radius-xs: 4px;
+  --wb-radius-sm: 6px;
+  --wb-radius-md: 8px;
+  --wb-radius-lg: 10px;
+  --wb-radius-pill: 9999px;
+
+  --wb-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --wb-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --wb-shadow-md: 0 10px 28px -6px rgba(15, 23, 42, 0.11), 0 2px 6px rgba(15, 23, 42, 0.05);
+
+  --wb-motion-fast: 120ms;
+  --wb-motion-base: 160ms;
+  --wb-motion-slow: 200ms;
+  --wb-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Deep graphite surfaces with clear luminance separation between adjacent layers */
+  --surface-app: #0b0c0f;
+  --surface-sidebar: #111216;
+  --surface-header: #13151a;
+  --surface-panel: #16181e;
+  --surface-card: #1c1f27;
+  --surface-card-selected: #232838;
+  --surface-popover: #22252f;
+  --surface-menu: #1f222b;
+  --surface-menu-hover: #2a2e3b;
+  --surface-input: #12141a;
+  --surface-input-focused: #161922;
+
+  --text-primary: #f2f4f8;
+  --text-secondary: #c5cad6;
+  --text-muted: #9aa1b2;
+  --text-subtle: #7c8396;
+  --text-inverse: #0f1116;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+
+  --divider-handle: rgba(255, 255, 255, 0.1);
+  --divider-handle-hover: rgba(129, 140, 248, 0.65);
+  --divider-handle-active: #818cf8;
+
+  --accent-primary: #f2f4f8;
+  --accent-primary-hover: #ffffff;
+  --accent-soft: rgba(129, 140, 248, 0.16);
+  --accent-fg: #0f1116;
+  --focus-ring: #818cf8;
+
+  --status-neutral-fg: #c5cad6;
+  --status-neutral-bg: rgba(255, 255, 255, 0.08);
+  --status-neutral-border: rgba(255, 255, 255, 0.14);
+  --status-neutral-solid-bg: #4b5263;
+  --status-neutral-solid-fg: #f2f4f8;
+
+  --status-info-fg: #93c5fd;
+  --status-info-bg: rgba(96, 165, 250, 0.14);
+  --status-info-border: rgba(96, 165, 250, 0.28);
+  --status-info-solid-bg: #2563eb;
+  --status-info-solid-fg: #ffffff;
+
+  --status-success-fg: #6ee7b7;
+  --status-success-bg: rgba(52, 211, 153, 0.14);
+  --status-success-border: rgba(52, 211, 153, 0.28);
+  --status-success-solid-bg: #059669;
+  --status-success-solid-fg: #ffffff;
+
+  --status-warning-fg: #fcd34d;
+  --status-warning-bg: rgba(251, 191, 36, 0.14);
+  --status-warning-border: rgba(251, 191, 36, 0.28);
+  --status-warning-solid-bg: #d97706;
+  --status-warning-solid-fg: #0f1116;
+
+  --status-danger-fg: #fca5a5;
+  --status-danger-bg: rgba(248, 113, 113, 0.15);
+  --status-danger-border: rgba(248, 113, 113, 0.3);
+  --status-danger-solid-bg: #dc2626;
+  --status-danger-solid-fg: #ffffff;
+
+  --window-control-fg: #c5cad6;
+  --window-control-hover: rgba(255, 255, 255, 0.09);
+  --window-control-active: rgba(255, 255, 255, 0.15);
+  --window-control-close-hover: #dc2626;
+  --window-control-close-active: #b91c1c;
+  --window-control-close-fg: #ffffff;
+
+  --wb-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --wb-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --wb-shadow-md: 0 12px 32px -6px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------------------------------------------------------------------------
+ * Mandatory UI Typography Scale Classes
+ * ------------------------------------------------------------------------- */
+.text-ui-xl {
+  font-size: var(--ui-text-xl);
+  line-height: var(--wb-leading-tight);
+}
+
+.text-ui-lg {
+  font-size: var(--ui-text-lg);
+  line-height: var(--wb-leading-snug);
+}
+
+.text-ui-base {
+  font-size: var(--ui-text-base);
+  line-height: var(--wb-leading-base);
+}
+
+.text-ui-caption {
+  font-size: var(--ui-text-caption);
+  line-height: var(--wb-leading-control);
+}
+
+.text-ui-sm {
+  font-size: var(--ui-text-sm);
+  line-height: var(--wb-leading-control);
+}
+
+.text-ui-xs {
+  font-size: var(--ui-text-xs);
+  line-height: var(--wb-leading-snug);
+}
+
+/* ---------------------------------------------------------------------------
+ * Core Primitive Styles (zero runtime CSS framework dependency)
+ * ------------------------------------------------------------------------- */
+.wb-resize-handle {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: none;
+  background: transparent;
+  outline: none;
+}
+
+.wb-resize-handle[data-orientation="vertical"] {
+  width: 8px;
+  margin-inline: -3px;
+  cursor: col-resize;
+  align-self: stretch;
+}
+
+.wb-resize-handle[data-orientation="horizontal"] {
+  height: 8px;
+  margin-block: -3px;
+  cursor: row-resize;
+  align-self: stretch;
+}
+
+.wb-resize-handle[aria-disabled="true"] {
+  cursor: default;
+  pointer-events: none;
+}
+
+.wb-resize-handle-track {
+  display: block;
+  background-color: var(--divider-handle);
+  border-radius: var(--wb-radius-pill);
+  transition:
+    width var(--wb-motion-fast) var(--wb-ease-standard),
+    height var(--wb-motion-fast) var(--wb-ease-standard),
+    background-color var(--wb-motion-fast) var(--wb-ease-standard);
+}
+
+.wb-resize-handle[data-orientation="vertical"] .wb-resize-handle-track {
+  width: 1px;
+  height: 100%;
+}
+
+.wb-resize-handle[data-orientation="horizontal"] .wb-resize-handle-track {
+  height: 1px;
+  width: 100%;
+}
+
+.wb-resize-handle:hover .wb-resize-handle-track,
+.wb-resize-handle:focus-visible .wb-resize-handle-track {
+  background-color: var(--divider-handle-hover);
+}
+
+.wb-resize-handle[data-orientation="vertical"]:hover .wb-resize-handle-track,
+.wb-resize-handle[data-orientation="vertical"]:focus-visible .wb-resize-handle-track,
+.wb-resize-handle[data-orientation="vertical"][data-dragging="true"] .wb-resize-handle-track {
+  width: 2px;
+}
+
+.wb-resize-handle[data-orientation="horizontal"]:hover .wb-resize-handle-track,
+.wb-resize-handle[data-orientation="horizontal"]:focus-visible .wb-resize-handle-track,
+.wb-resize-handle[data-orientation="horizontal"][data-dragging="true"] .wb-resize-handle-track {
+  height: 2px;
+}
+
+.wb-resize-handle[data-dragging="true"] .wb-resize-handle-track,
+.wb-resize-handle:focus-visible .wb-resize-handle-track {
+  background-color: var(--divider-handle-active);
+}
+
+/* WindowControls */
+.wb-window-controls {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+
+.wb-window-controls--darwin {
+  align-items: center;
+  gap: 8px;
+  padding-inline: 10px;
+}
+
+.wb-window-control-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--window-control-fg);
+  cursor: pointer;
+  transition:
+    background-color var(--wb-motion-fast) var(--wb-ease-standard),
+    color var(--wb-motion-fast) var(--wb-ease-standard);
+}
+
+.wb-window-control-btn:hover {
+  background-color: var(--window-control-hover);
+}
+
+.wb-window-control-btn:active {
+  background-color: var(--window-control-active);
+}
+
+.wb-window-control-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.wb-window-control-btn--close:hover {
+  background-color: var(--window-control-close-hover);
+  color: var(--window-control-close-fg);
+}
+
+.wb-window-control-btn--close:active {
+  background-color: var(--window-control-close-active);
+  color: var(--window-control-close-fg);
+}
+
+.wb-window-control-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border-radius: var(--wb-radius-pill);
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  transition: filter var(--wb-motion-fast) var(--wb-ease-standard);
+}
+
+.wb-window-control-dot:hover {
+  filter: brightness(0.92);
+}
+
+.wb-window-control-dot:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.wb-window-control-dot--close {
+  background-color: #ff5f57;
+}
+
+.wb-window-control-dot--minimize {
+  background-color: #febc2e;
+}
+
+.wb-window-control-dot--maximize {
+  background-color: #28c840;
+}
+
+/* WorkspaceBadge */
+.wb-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: middle;
+  border: 1px solid transparent;
+  line-height: 1.25;
+  box-sizing: border-box;
+}
+
+.wb-badge--tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-badge--sm {
+  font-size: var(--ui-text-sm);
+  padding: 2px 7px;
+  min-height: 20px;
+}
+
+.wb-badge--xs {
+  font-size: var(--ui-text-xs);
+  padding: 1px 6px;
+  min-height: 18px;
+}
+
+.wb-badge--badge {
+  border-radius: var(--wb-radius-xs);
+}
+
+.wb-badge--pill {
+  border-radius: var(--wb-radius-pill);
+}
+
+.wb-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--wb-radius-pill);
+  background-color: currentColor;
+  flex-shrink: 0;
+}

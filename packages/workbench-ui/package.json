@@ -1,0 +1,28 @@
+{
+  "name": "@autocodeflow/workbench-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AutoCodeFlow shared desktop-first, web-compatible Agent Workbench UI foundation (design tokens and core primitives).",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./styles/tokens.css": "./src/styles/tokens.css",
+    "./tokens.css": "./src/styles/tokens.css"
+  },
+  "sideEffects": [
+    "./src/styles/tokens.css"
+  ],
+  "peerDependencies": {
+    "react": ">=18.0.0",
+    "lucide-react": ">=0.400.0"
+  },
+  "peerDependenciesMeta": {
+    "lucide-react": {
+      "optional": true
+    }
+  }
+}
