@@ -10,76 +10,88 @@ export type AutoGrantDecision = 'grant' | 'deny' | 'withdraw' | 'grant-session';
 export interface UseAutoGrantOptions {
   detail: WorkbenchSessionDetail | null;
   sessionId: string | null;
-  actionError: string | null;
-  decideApproval: (approvalKey: string, decision: 'grant' | 'deny' | 'withdraw') => Promise<void>;
+  decideApproval: (approvalKey: string, decision: 'grant' | 'deny' | 'withdraw') => Promise<boolean | void>;
 }
 
-export function useAutoGrant({ detail, sessionId, actionError, decideApproval }: UseAutoGrantOptions) {
-  const [sessionAutoGrant, setSessionAutoGrant] = useState(false);
+export function useAutoGrant({ detail, sessionId, decideApproval }: UseAutoGrantOptions) {
+  const [autoGrantSessionId, setAutoGrantSessionId] = useState<string | null>(null);
+  const sessionAutoGrant = sessionId !== null && autoGrantSessionId === sessionId;
   const [autoGrantFailedKeys, setAutoGrantFailedKeys] = useState<string[]>([]);
   const [actingKey, setActingKey] = useState<string | null>(null);
-  const autoGrantKeysRef = useRef<Set<string>>(new Set());
-  const autoGrantAttemptRef = useRef<Set<string>>(new Set());
-  const lastActionErrorRef = useRef<string | null>(null);
+  const inFlightRef = useRef(new Set<string>());
+  const autoGrantKeysRef = useRef(new Map<string, 'submitted' | 'failed'>());
+  const policyGenerationRef = useRef(0);
 
   useEffect(() => {
-    autoGrantKeysRef.current = new Set();
-    autoGrantAttemptRef.current = new Set();
+    inFlightRef.current = new Set();
+    autoGrantKeysRef.current = new Map();
+    setActingKey(null);
     setAutoGrantFailedKeys([]);
-    setSessionAutoGrant(false);
+    setAutoGrantSessionId(null);
   }, [sessionId]);
 
   const handleDecide = useCallback(
     (key: string, decision: AutoGrantDecision) => {
-      if (decision === 'grant-session') {
-        setSessionAutoGrant(true);
-        autoGrantAttemptRef.current.add(key);
+      const inFlight = inFlightRef.current;
+      if (!sessionId || detail?.sessionId !== sessionId || inFlight.has(key)) return;
+      const automatic = decision === 'grant-session';
+      if (automatic) {
+        // 手动开启策略和后续快照共用同一份登记，避免首张单被 effect 再批一次。
+        if (autoGrantKeysRef.current.get(key) === 'submitted') return;
+        autoGrantKeysRef.current.set(key, 'submitted');
+        if (!sessionAutoGrant) {
+          policyGenerationRef.current += 1;
+          setAutoGrantFailedKeys([]);
+          setAutoGrantSessionId(sessionId);
+        }
       }
+      const generation = policyGenerationRef.current;
+      inFlight.add(key);
       setActingKey(key);
-      void decideApproval(key, decision === 'grant-session' ? 'grant' : decision).finally(
-        () => setActingKey(null),
-      );
+      void decideApproval(key, automatic ? 'grant' : decision).then((applied) => {
+        if (inFlightRef.current !== inFlight) return;
+        if (applied && !automatic && autoGrantKeysRef.current.get(key) === 'failed') {
+          autoGrantKeysRef.current.set(key, 'submitted');
+          setAutoGrantFailedKeys((failed) => failed.filter((item) => item !== key));
+        }
+        if (!automatic || applied !== false) return;
+        // 成功和在途的单据仍需去重，已停止策略的迟到失败只保留普通错误提示。
+        autoGrantKeysRef.current.set(key, 'failed');
+        if (generation !== policyGenerationRef.current) return;
+        setAutoGrantFailedKeys((failed) => [...failed, key]);
+        setAutoGrantSessionId(null);
+      }).finally(() => {
+        inFlight.delete(key);
+        // 会话切换后旧请求不得清掉新卡片的忙碌状态。
+        if (inFlightRef.current === inFlight) setActingKey(inFlight.values().next().value ?? null);
+      });
     },
-    [decideApproval],
+    [decideApproval, detail?.sessionId, sessionAutoGrant, sessionId],
   );
 
   // 自动允许只处理「新出现且还没处置过」的待审批单；已处置的 key 永不重试，
   // 避免后端 409 循环。用户可随时点 Timeline 上的停止按钮关闭策略。
   useEffect(() => {
     if (!sessionAutoGrant || !detail) return;
-    const pending = detail.approvalItems.filter(
-      (item) => item.status === 'pending' && item.canDecide && !autoGrantKeysRef.current.has(item.approvalKey),
-    );
-    if (pending.length === 0) return;
-    for (const item of pending) {
-      autoGrantKeysRef.current.add(item.approvalKey);
-      autoGrantAttemptRef.current.add(item.approvalKey);
+    for (const item of detail.approvalItems) {
+      if (item.status === 'pending' && item.canDecide && !autoGrantKeysRef.current.has(item.approvalKey)) {
+        handleDecide(item.approvalKey, 'grant-session');
+      }
     }
-    pending.forEach((item) => handleDecide(item.approvalKey, 'grant'));
-    // handleDecide 每次渲染重建但闭包语义稳定；列进依赖会让每个 SSE 帧重跑 effect。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionAutoGrant, detail]);
-
-  // 自动允许失败不能永久停在「自动允许中」：把本轮已尝试的 key 从去重集合中摘掉，
-  // 关掉策略并给出重试出口；重试时这些 key 会被重新处理。
-  useEffect(() => {
-    const previous = lastActionErrorRef.current;
-    lastActionErrorRef.current = actionError;
-    if (!actionError || previous === actionError) return;
-    if (autoGrantAttemptRef.current.size === 0) return;
-    const failed = [...autoGrantAttemptRef.current];
-    autoGrantAttemptRef.current.clear();
-    for (const key of failed) autoGrantKeysRef.current.delete(key);
-    setAutoGrantFailedKeys(failed);
-    setSessionAutoGrant(false);
-  }, [actionError]);
+  }, [sessionAutoGrant, detail, handleDecide]);
 
   const retryAutoGrant = useCallback(() => {
+    policyGenerationRef.current += 1;
+    for (const key of autoGrantFailedKeys) autoGrantKeysRef.current.delete(key);
     setAutoGrantFailedKeys([]);
-    setSessionAutoGrant(true);
-  }, []);
+    setAutoGrantSessionId(sessionId);
+  }, [autoGrantFailedKeys, sessionId]);
 
-  const disableAutoGrant = useCallback(() => setSessionAutoGrant(false), []);
+  const disableAutoGrant = useCallback(() => {
+    policyGenerationRef.current += 1;
+    setAutoGrantFailedKeys([]);
+    setAutoGrantSessionId(null);
+  }, []);
 
   return {
     sessionAutoGrant,

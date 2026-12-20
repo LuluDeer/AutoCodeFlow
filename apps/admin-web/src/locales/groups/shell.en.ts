@@ -421,6 +421,10 @@ export default {
   "workbench.approval.status.expired": "Expired",
   "workbench.approval.status.granted": "Approved",
   "workbench.approval.status.pending": "Pending",
+  "workbench.approval.status.revoked": "Revoked",
+  "workbench.approval.status.withdrawn": "Withdrawn",
+  "workbench.approval.decidedBy": "Decided by: {{user}}",
+  "workbench.approval.withdrawnBy": "Withdrawn by user #{{id}}",
   // v2: quota errors are translated from utils/error.ts (shell static graph), so these keys must live in shell.
   "workbench.employees.quota.dailyRuns":
     "Today's run limit is reached. Please try later or contact your administrator.",

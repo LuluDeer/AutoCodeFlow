@@ -91,7 +91,7 @@ export interface UseWorkbenchSessionResult {
     approvalKey: string,
     decision: WorkbenchApprovalDecision,
     note?: string,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   restore: (id: string) => void;
   reloadSessions: () => void;
   reset: () => void;
@@ -349,6 +349,17 @@ function errorCode(err: unknown): number | undefined {
   return obj?.__status ?? obj?.status ?? obj?.response?.status;
 }
 
+function mergeSessionPage(current: WorkbenchSessionListItem[], incoming: WorkbenchSessionListItem[]) {
+  const seen = new Set(current.map((item) => item.sessionId));
+  const merged = [...current];
+  for (const item of incoming) {
+    if (seen.has(item.sessionId)) continue;
+    seen.add(item.sessionId);
+    merged.push(item);
+  }
+  return merged;
+}
+
 /**
  * @param getAnchor Returns the (sopId, goal, cardHash) needed by the legacy
  * draft-session flow; null when no draft anchor exists.
@@ -383,6 +394,7 @@ export function useWorkbenchSession(
   const sessionListRequestRef = useRef(0);
   const loadMoreRequestRef = useRef(0);
   const detailRef = useRef<WorkbenchSessionDetail | null>(null);
+  const detailGenerationRef = useRef(0);
   const lastSeqRef = useRef(0);
 
   useEffect(() => {
@@ -391,6 +403,8 @@ export function useWorkbenchSession(
   }, []);
 
   const setDetail = useCallback((next: WorkbenchSessionDetail | null) => {
+    // A → B → A 仍是两次打开，同一会话的流式更新则保留当前请求。
+    if (detailRef.current?.sessionId !== next?.sessionId) detailGenerationRef.current += 1;
     detailRef.current = next;
     setDetailState(next);
     setSession(next ? projectToView(next) : null);
@@ -419,7 +433,7 @@ export function useWorkbenchSession(
       try {
         const list = await listWorkbenchSessions({ page: 1, pageSize: SESSION_PAGE_SIZE });
         if (!alive || !mountedRef.current || requestId !== sessionListRequestRef.current) return;
-        const items = list.items as WorkbenchSessionListItem[];
+        const items = mergeSessionPage([], list.items as WorkbenchSessionListItem[]);
         const total = typeof list.total === 'number' ? list.total : items.length;
         totalRef.current = total;
         commitSessions(items);
@@ -448,18 +462,19 @@ export function useWorkbenchSession(
       try {
         const list = await listWorkbenchSessions({ page: nextPage, pageSize: SESSION_PAGE_SIZE });
         if (!mountedRef.current || requestId !== loadMoreRequestRef.current) return;
-        const items = list.items as WorkbenchSessionListItem[];
-        const total = typeof list.total === 'number' ? list.total : sessionsRef.current.length + items.length;
-        const seen = new Set(sessionsRef.current.map((item) => item.sessionId));
-        const merged = [
-          ...sessionsRef.current,
-          ...items.filter((item) => !seen.has(item.sessionId)),
-        ];
-        pageRef.current = nextPage;
+        const previous = sessionsRef.current;
+        const merged = mergeSessionPage(previous, list.items as WorkbenchSessionListItem[]);
+        const total = typeof list.total === 'number' ? list.total : merged.length;
         totalRef.current = total;
-        commitSessions(merged);
         setSessionsTotal(total);
         setHasMoreSessions(merged.length < total);
+        // 空页或重复页不能跳过，否则搜索会一直续拉，手工重试也会漏掉当前页。
+        if (merged.length === previous.length && merged.length < total) {
+          setSessionsError(t('diagwb.session.loadMoreFail'));
+          return;
+        }
+        pageRef.current = nextPage;
+        commitSessions(merged);
         setSessionsState('ready');
       } catch {
         if (!mountedRef.current || requestId !== loadMoreRequestRef.current) return;
@@ -583,11 +598,12 @@ export function useWorkbenchSession(
   const refreshActive = useCallback(async () => {
     const activeId = detailRef.current?.sessionId;
     if (!activeId || typeof getWorkbenchSession !== 'function') return;
+    const generation = detailGenerationRef.current;
     try {
       const raw = await getWorkbenchSession(activeId);
       // A fast session switch must not let the old snapshot overwrite the new
       // session's timeline (restore() clears detailRef on purpose).
-      if (detailRef.current?.sessionId !== activeId) return;
+      if (!mountedRef.current || generation !== detailGenerationRef.current) return;
       setDetail(normalizeDetail(activeId, raw));
     } catch {
       // SSE will deliver the authoritative state; avoid a duplicate error toast.
@@ -627,10 +643,14 @@ export function useWorkbenchSession(
     decision: WorkbenchApprovalDecision,
     note?: string,
   ) => {
-    if (!detailRef.current || typeof decideWorkbenchApproval !== 'function') return;
+    const activeId = detailRef.current?.sessionId;
+    if (!activeId || typeof decideWorkbenchApproval !== 'function') return;
+    const generation = detailGenerationRef.current;
+    const isCurrent = () => mountedRef.current && generation === detailGenerationRef.current;
     setActionError(null);
     try {
-      const result = await decideWorkbenchApproval(detailRef.current.sessionId, approvalKey, { decision, note });
+      const result = await decideWorkbenchApproval(activeId, approvalKey, { decision, note });
+      if (!isCurrent()) return;
       // applied=false ⇒ 后端回 ok:false（审批单不存在/会话不匹配/已处置）。
       // 不刷新成假成功：如实把失败写进 actionError（见 sendMessage 的同类处理）。
       if (result && result.ok === false) {
@@ -638,11 +658,14 @@ export function useWorkbenchSession(
         const reason = typeof backendReason === 'string' ? backendReason.trim() : '';
         // 后端 reason 原样展示；无 reason 时复用既有审批失败文案，不改 locales。
         setActionError(reason || t('agents.approval.decideFailed', { key: approvalKey }));
-        return;
+        return false;
       }
       await refreshActive();
+      if (isCurrent()) return true;
     } catch (err: unknown) {
+      if (!isCurrent()) return;
       setActionError(actionErrorText(err));
+      return false;
     }
   }, [actionErrorText, refreshActive, t]);
 

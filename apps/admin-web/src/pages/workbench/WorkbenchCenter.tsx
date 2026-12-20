@@ -1,10 +1,11 @@
 /**
  * Console V5 —— 工作台主栏。
  *
- * 空态：eyebrow → h2 → 说明 → hero Composer → 起步卡 2×2（无绿色 hairline）。
+ * 空态：目标输入 → 可编辑的起步示例。示例先填入，确认发送时才创建会话。
  * 会话态：一行会话头（标题 + meta chips + 工作态 + 检查入口）→ 时间线（独立滚动）
  * → 底部 Composer dock。所有 data-testid / i18n key / onSend 语义逐字保留。
  */
+import { useRef } from 'react';
 import { Button, Spin } from 'antd';
 import {
   BulbOutlined,
@@ -92,10 +93,7 @@ export default function WorkbenchCenter({
 }: WorkbenchCenterProps) {
   const { t } = useTranslation();
 
-  /**
-   * 起步卡：标题 + 一句「能做到什么」的收益描述 + 归属标签。
-   * 收益描述与 `prompt` 分开——右键发出的长句不适合当副标题读。
-   */
+  const insertExample = useRef<(example: string) => void>(null);
   const quickStarts = [
     {
       key: 'summarize',
@@ -150,6 +148,7 @@ export default function WorkbenchCenter({
         initialCadence={starterCadence}
         seedToken={seedToken}
         hero={hero}
+        insertExampleRef={hero ? insertExample : undefined}
       />
     </div>
   );
@@ -182,7 +181,6 @@ export default function WorkbenchCenter({
           ) : null}
           {employeeLinkStatus ? <EmployeeLinkNotice status={employeeLinkStatus} message={employeeLinkMessage} onRetry={onRetryEmployeeLink} onExit={onExitEmployee} /> : (
           <div className="cxwb-hero-head">
-            <span className="cxwb-hero-eyebrow">{t('console.wb.eyebrow')}</span>
             <h2 className="cxwb-hero-title">{t('workbench.empty.title')}</h2>
             <p className="cxwb-hero-desc">{t('workbench.empty.desc')}</p>
           </div>)}
@@ -202,15 +200,11 @@ export default function WorkbenchCenter({
                 <button
                   key={item.key}
                   type="button"
-                  className={`cxwb-suggest-item${index === 0 ? ' cxwb-suggest-item--lead' : ''}`}
+                  className="cxwb-suggest-item"
                   data-testid={starterTestId(index, item.key)}
                   title={item.prompt}
-                  onClick={() => void onSend({
-                    prompt: item.prompt,
-                    cadence: 'once',
-                    params: {},
-                    attachmentNames: [],
-                  })}
+                  disabled={sending || running || employeeAccessBusy}
+                  onClick={() => insertExample.current?.(item.prompt)}
                 >
                   <span className="cxwb-suggest-icon" aria-hidden="true">{item.icon}</span>
                   <span className="cxwb-suggest-body">
@@ -220,7 +214,6 @@ export default function WorkbenchCenter({
                     </span>
                     <span className="cxwb-suggest-desc">{item.benefit}</span>
                   </span>
-                  <span className="cxwb-suggest-go" aria-hidden="true">→</span>
                 </button>
               ))}
             </div>
@@ -246,18 +239,18 @@ export default function WorkbenchCenter({
         <div className="cxwb-center-head-main">
           <h2 className="cxwb-center-title">{title}</h2>
           <div className="cxwb-center-meta">
-            <span className="cx-chip cxwb-meta-chip">
+            <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--id">
               {t('workbench.session.id', { id: sessionKey.slice(0, 8) })}
             </span>
             {detail?.phase ? (
-              <span className="cx-chip cxwb-meta-chip" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
+              <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--phase" title={`${t('workbench.inspector.phase')}: ${detail.phase}`}>
                 <span className="cxwb-meta-chip-key">{t('workbench.inspector.phase')}</span>
                 <span className="cxwb-meta-chip-val">{detail.phase}</span>
               </span>
             ) : null}
             {pending > 0 ? (
               <span className="cx-chip cxwb-meta-chip cxwb-meta-chip--warn">
-                {t('workbench.v2.pendingApprovals')}: {pending}
+                {t('workbench.approval.pendingCount', { count: pending })}
               </span>
             ) : null}
           </div>
@@ -273,10 +266,12 @@ export default function WorkbenchCenter({
             <Button
               size="small"
               className="cxwb-toggle"
+              aria-label={t('workbench.layout.inspector')}
+              title={t('workbench.layout.inspector')}
               icon={<EyeOutlined aria-hidden />}
               onClick={onOpenInspector}
             >
-              {t('workbench.layout.inspector')}
+              <span className="cxwb-toggle-label">{t('workbench.layout.inspector')}</span>
             </Button>
           ) : null}
         </div>

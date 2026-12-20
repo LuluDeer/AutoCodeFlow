@@ -13,7 +13,7 @@
  * 两个同名 `workbench-composer-file` 输入框按「更多选项」展开态二选一挂载，
  * 任意时刻 DOM 中只有一个（单测按此取节点）。
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { Button, Input, Popconfirm, Popover, Space, Tag, Tooltip, Typography } from 'antd';
 import { DownOutlined, PaperClipOutlined, SendOutlined, SettingOutlined, StopOutlined, UpOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -185,10 +185,13 @@ export interface WorkbenchComposerProps {
   seedToken?: number;
   /** 空态 hero 的大输入形态：更高、更宽松；会话态为常驻紧凑形态。 */
   hero?: boolean;
+  /** 插入示例只改当前文本，不走重置整份草稿的 seedToken。 */
+  insertExampleRef?: Ref<(example: string) => void>;
 }
 
 export default function WorkbenchComposer({
-  onSend, onDraftChange, textOnly = false, onCancel, cancelConfirmation, running, sending, disabled, initialPrompt = '', initialCadence = 'once', seedToken = 0, hero = false,
+  onSend, onDraftChange, textOnly = false, onCancel, cancelConfirmation, running, sending, disabled,
+  initialPrompt = '', initialCadence = 'once', seedToken = 0, hero = false, insertExampleRef,
 }: WorkbenchComposerProps) {
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -200,10 +203,25 @@ export default function WorkbenchComposer({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null);
+  const replaceableExample = useRef(false);
   const lastSeedTokenRef = useRef(seedToken);
   const submittingRef = useRef(false);
 
+  useImperativeHandle(insertExampleRef, () => (example: string) => {
+    if (disabled || sending || running || textOnly || submittingRef.current) return;
+    if (!prompt || replaceableExample.current) {
+      setPrompt(example);
+      replaceableExample.current = true;
+    } else if (!prompt.trimEnd().endsWith(example)) {
+      const separator = prompt.endsWith('\n') ? '' : '\n';
+      setPrompt(prompt + separator + example);
+    }
+    inputRef.current?.focus({ cursor: 'end' });
+  }, [disabled, prompt, running, sending, textOnly]);
+
   useEffect(() => {
+    replaceableExample.current = false;
     const tokenChanged = lastSeedTokenRef.current !== seedToken;
     lastSeedTokenRef.current = seedToken;
     if (tokenChanged) {
@@ -477,9 +495,13 @@ export default function WorkbenchComposer({
       data-testid="workbench-composer"
     >
       <Input.TextArea
+        ref={inputRef}
         className="cxwb-composer-textarea"
         value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
+        onChange={(e) => {
+          replaceableExample.current = false;
+          setPrompt(e.target.value);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();

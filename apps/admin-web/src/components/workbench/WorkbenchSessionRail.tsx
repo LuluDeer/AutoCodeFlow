@@ -6,7 +6,7 @@
  * → 底部唯一新建入口；列表为空时由空态提供唯一的新建按钮。
  *
  * 筛选（搜索 / 状态 / 类型）是纯前端 useMemo 过滤；`filterActive && hasMore`
- * 时自动翻页的既有语义逐字保留。既有 data-testid 全部保留。
+ * 时自动翻页，失败则保留已有结果、等待用户重试。
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Input, Select, Tooltip } from 'antd';
@@ -125,10 +125,11 @@ export default function WorkbenchSessionRail({
   }, [sessions, query, status, kind]);
 
   const filterActive = Boolean(query.trim()) || status !== 'all' || kind !== 'all';
+  const loadingFiltered = filterActive && hasMore && !error && Boolean(onLoadMore);
+  const pageFailed = state === 'ready' && hasMore && Boolean(error && onLoadMore);
   useEffect(() => {
-    if (!filterActive || !hasMore || loadingMore) return;
-    onLoadMore?.();
-  }, [filterActive, hasMore, loadingMore, onLoadMore]);
+    if (loadingFiltered && !loadingMore) onLoadMore?.();
+  }, [loadingFiltered, loadingMore, onLoadMore]);
 
   const isActiveStatus = (value: string) =>
     value === 'running' || value === 'waiting_input' || value === 'waiting_approval';
@@ -255,6 +256,14 @@ export default function WorkbenchSessionRail({
               </div>
             </div>
           ) : null}
+          {pageFailed ? (
+            <div className="cxwb-rail-error" role="alert">
+              <span>{error}</span>
+              <Button data-testid="workbench-rail-retry" onClick={onLoadMore}>
+                {t('workbench.action.retry')}
+              </Button>
+            </div>
+          ) : null}
         </div> : null}
         <WorkbenchEmployeeSection
           employees={employees}
@@ -272,7 +281,7 @@ export default function WorkbenchSessionRail({
           onOpenDiscover={onOpenDiscover}
           onToggleFavorite={onToggleFavorite}
         />
-        {error ? (
+        {error && !pageFailed ? (
           <div className="cxwb-rail-error">
             <span>{error}</span>
             <Button size="small" data-testid="workbench-rail-retry" onClick={onReload}>
@@ -281,8 +290,8 @@ export default function WorkbenchSessionRail({
           </div>
         ) : isEmpty ? (
           <div className="cxwb-rail-empty">
-            {state === 'loading' ? (
-              <span className="cxwb-rail-empty-title">{t('workbench.session.loading')}</span>
+            {state === 'idle' || state === 'loading' || loadingFiltered ? (
+              <span className="cxwb-rail-empty-title" role="status">{t('workbench.session.loading')}</span>
             ) : filterActive ? (
               <>
                 <span className="cxwb-rail-empty-icon" aria-hidden="true"><InboxOutlined /></span>
@@ -346,7 +355,7 @@ export default function WorkbenchSessionRail({
             {group(t('workbench.session.groupActive'), activeItems)}
             {group(t('workbench.session.recent'), recentItems)}
 
-            {hasMore ? (
+            {hasMore && !error ? (
               <div className="cxwb-rail-more">
                 <span className="cxwb-rail-count">
                   {t('diagwb.session.loadedCount', { loaded: sessions.length, total })}
@@ -370,14 +379,16 @@ export default function WorkbenchSessionRail({
       {isEmpty && !filterActive ? null : (
         <div className="cxwb-rail-foot">
           <Button
-            type="default"
+            type="text"
             block
             className="cxwb-rail-cta"
             icon={<PlusOutlined aria-hidden />}
+            title={t('workbench.session.new')}
+            aria-label={t('workbench.session.new')}
             data-testid="workbench-new-session"
             onClick={onNew}
           >
-            {t('workbench.session.new')}
+            <span className="cxwb-rail-cta-label">{t('workbench.session.new')}</span>
           </Button>
         </div>
       )}

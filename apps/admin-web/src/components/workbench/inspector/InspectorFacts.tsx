@@ -22,7 +22,7 @@ import type {
   WorkbenchSessionDetail,
 } from '../../../pages/workbench/types-public';
 import { clip, formatBytes, formatTime, parseArtifactUrl } from '../../../pages/workbench/format';
-import { approvalStatusLabel } from '../statusLabel';
+import { approvalDisplay } from '../statusLabel';
 import { ContextUsageCard } from './ContextUsage';
 
 const { Text } = Typography;
@@ -136,7 +136,7 @@ export default function InspectorFacts({
       <div className="cxwb-section">
         <div className="cxwb-section-head">
           <span className="cxwb-section-title">{t('workbench.v2.pendingApprovals')}</span>
-          <span className="cxwb-section-count">{approvals.length}</span>
+          <span className="cxwb-section-count">{pendingApprovals}</span>
         </div>
         {approvals.length > 0 ? (
           <>
@@ -157,7 +157,7 @@ export default function InspectorFacts({
                   <span className="cxwb-fact-name">{item.toolName}</span>
                   {item.reason ? <span className="cxwb-inspector-row-sub">{clip(item.reason, 90)}</span> : null}
                 </span>
-                <span className="cxwb-inspector-row-tail">{approvalStatusLabel(t, item.status)}</span>
+                <span className="cxwb-inspector-row-tail">{approvalDisplay(t, item).status}</span>
               </button>
             ))}
             <Button

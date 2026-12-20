@@ -248,6 +248,8 @@ export function decideWorkbenchApproval(
   return client.post(
     `/workbench/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalKey)}/decide`,
     input,
+    // 仅由当前会话的错误横幅反馈，避免迟到的旧单错误打断新会话。
+    { skipGlobalToast: true },
   );
 }
 

@@ -88,6 +88,23 @@ export function toolStatusLabel(t: Translate, status: string): string {
   }
 }
 
+/** 创建者撤回也会落库为 denied，仅后端的明确身份标记可区分这两种处置。 */
+export function approvalDisplay(t: Translate, item: { status: string; decidedBy?: string | null }) {
+  const withdrawal = item.status === 'denied' && item.decidedBy?.match(/^withdraw:user:(\d+)$/);
+  if (withdrawal) {
+    return {
+      status: t('workbench.approval.status.withdrawn'),
+      actor: t('workbench.approval.withdrawnBy', { id: withdrawal[1] }),
+      withdrawn: true,
+    };
+  }
+  return {
+    status: approvalStatusLabel(t, item.status),
+    actor: item.decidedBy ? t('workbench.approval.decidedBy', { user: item.decidedBy }) : null,
+    withdrawn: false,
+  };
+}
+
 /** 审批单状态。 */
 export function approvalStatusLabel(t: Translate, status: string): string {
   switch (status) {
@@ -102,6 +119,8 @@ export function approvalStatusLabel(t: Translate, status: string): string {
       return t('workbench.approval.status.consumed');
     case 'expired':
       return t('workbench.approval.status.expired');
+    case 'revoked':
+      return t('workbench.approval.status.revoked');
     default:
       return t('statusLabel.status.unknown', { status });
   }

@@ -5,7 +5,7 @@
  * 的行化列表；说明页是引导、只读说明、校验详情与历史。产物仍可预览/下载。
  * 审批处置仍然只在主时间线，这里只做只读摘要与跳转。既有 data-testid 全部保留。
  */
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Alert, Collapse, Image, Modal, Spin, Tabs, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { fetchWorkbenchArtifactPreview } from '../../api/workbench';
@@ -18,6 +18,7 @@ import type {
 } from '../../pages/workbench/types-public';
 import type { WorkbenchApprovalAction } from './WorkbenchTimeline';
 import { formatBytes, parseArtifactUrl } from '../../pages/workbench/format';
+import { InspectorNavigation } from '../../pages/workbench/inspector-navigation';
 import { artifactPreviewErrorLabel } from './statusLabel';
 // 事实/说明两页签各自外提（本组件按最长函数体计量，页内局部片段不减少任何行）
 import InspectorFacts from './inspector/InspectorFacts';
@@ -113,6 +114,7 @@ export default function WorkbenchInspector({
   const pendingApprovals = approvals.filter((item) => item.status === 'pending').length;
   const decidedApprovals = approvals.length - pendingApprovals;
   const artifactLabel = t('workbench.inspector.artifacts', { count: '' }).replace(/[（(]\s*[）)]/, '');
+  const navigate = useContext(InspectorNavigation);
   const focusTimeline = () => {
     const node = document.getElementById('wb-ux-center-timeline');
     if (!node) return;
@@ -131,6 +133,8 @@ export default function WorkbenchInspector({
       focusTimeline();
       return;
     }
+    const group = node.closest('details');
+    if (group) group.open = true;
     node.scrollIntoView({ block: 'center', behavior: 'smooth' });
     node.focus?.({ preventScroll: true });
   };
@@ -144,8 +148,8 @@ export default function WorkbenchInspector({
       pendingApprovals={pendingApprovals}
       decidedApprovals={decidedApprovals}
       artifactLabel={artifactLabel}
-      onFocusTimeline={focusTimeline}
-      onFocusApproval={focusApproval}
+      onFocusTimeline={() => navigate(focusTimeline)}
+      onFocusApproval={(key) => navigate(() => focusApproval(key))}
       onPreview={setPreviewTarget}
     />
   );

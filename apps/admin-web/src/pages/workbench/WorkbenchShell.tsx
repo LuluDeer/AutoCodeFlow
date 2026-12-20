@@ -8,19 +8,109 @@
  * 避免「发起任务」与「新建会话」两个同义 CTA 同屏；非空态顶栏保留全局入口。
  * 单栏窄屏 rail 收在抽屉里，顶栏入口保留，避免空态没有任何可见的新建入口。
  *
- * 断点：≥1280 三栏（rail 264 / center / inspector 320）；820–1279 两栏
- * （inspector 走 Drawer）；<820 单栏（rail 与 inspector 都走 Drawer）。
+ * 宽屏新会话先显示会话栏和编辑区，选择会话后再停靠检查面板。
+ * 820–1279 两栏（inspector 走 Drawer）；<820 单栏（rail 与 inspector 都走 Drawer）。
  * 与 V4 兼容钩子 `v4-workspace` / `wb-ux-shell` / `v4-col` 逐字保留（单测断言 class）。
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Alert, Button, Drawer } from 'antd';
 import { EyeOutlined, MenuOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { ResizableHandle } from '@autocodeflow/workbench-ui';
 import { getDesktopBridge } from '../../api/desktop-bridge';
+import { InspectorNavigation } from './inspector-navigation';
 import type { WorkbenchStreamStatus } from './stream';
+
+const RAIL_PANEL_ID = 'wb-rail-column';
+const INSPECTOR_PANEL_ID = 'wb-inspector-column';
+
+const RAIL_WIDTH_STORAGE_KEY = 'acf-web-wb-rail-width';
+const RAIL_WIDTH_DEFAULT = 264;
+const RAIL_WIDTH_MIN = 210;
+const RAIL_WIDTH_MAX = 360;
+
+const INSPECTOR_WIDTH_STORAGE_KEY = 'acf-web-wb-inspector-width';
+const INSPECTOR_WIDTH_DEFAULT = 320;
+const INSPECTOR_WIDTH_MIN = 260;
+const INSPECTOR_WIDTH_MAX = 560;
+
+function clampPaneWidth(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function readStoredPaneWidth(key: string, fallback: number, min: number, max: number): number {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage?.getItem(key);
+    if (raw === null || raw === '') return fallback;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampPaneWidth(parsed, min, max) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStoredPaneWidth(key: string, value: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage?.setItem(key, String(value));
+  } catch {
+    /* 存储不可用时忽略持久化异常 */
+  }
+}
+
+function useWorkbenchPaneWidths() {
+  const [railWidth, setRailWidth] = useState<number>(() => (
+    readStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, RAIL_WIDTH_DEFAULT, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX)
+  ));
+  const [inspectorWidth, setInspectorWidth] = useState<number>(() => (
+    readStoredPaneWidth(
+      INSPECTOR_WIDTH_STORAGE_KEY,
+      INSPECTOR_WIDTH_DEFAULT,
+      INSPECTOR_WIDTH_MIN,
+      INSPECTOR_WIDTH_MAX,
+    )
+  ));
+
+  const onResizeRail = useCallback((deltaPx: number): void => {
+    setRailWidth((prev) => {
+      const next = clampPaneWidth(prev + deltaPx, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX);
+      if (next !== prev) writeStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const onResetRail = useCallback((): void => {
+    setRailWidth(RAIL_WIDTH_DEFAULT);
+    writeStoredPaneWidth(RAIL_WIDTH_STORAGE_KEY, RAIL_WIDTH_DEFAULT);
+  }, []);
+
+  const onResizeInspector = useCallback((deltaPx: number): void => {
+    setInspectorWidth((prev) => {
+      const next = clampPaneWidth(prev - deltaPx, INSPECTOR_WIDTH_MIN, INSPECTOR_WIDTH_MAX);
+      if (next !== prev) writeStoredPaneWidth(INSPECTOR_WIDTH_STORAGE_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const onResetInspector = useCallback((): void => {
+    setInspectorWidth(INSPECTOR_WIDTH_DEFAULT);
+    writeStoredPaneWidth(INSPECTOR_WIDTH_STORAGE_KEY, INSPECTOR_WIDTH_DEFAULT);
+  }, []);
+
+  return {
+    railWidth,
+    inspectorWidth,
+    onResizeRail,
+    onResetRail,
+    onResizeInspector,
+    onResetInspector,
+  };
+}
 
 export interface WorkbenchShellProps {
   isMobile: boolean;
+  newConversation?: boolean;
   railOpen: boolean;
   inspectorOpen: boolean;
   rail: ReactNode;
@@ -92,8 +182,23 @@ function useDesktopConfigInvalid(): boolean {
   return invalid;
 }
 
+/** 打开动画中关闭时 Drawer 会直接卸载，不触发 afterOpenChange(false)。 */
+function InspectorDrawerContent({
+  afterClose, children,
+}: {
+  afterClose: RefObject<(() => void) | null>;
+  children: ReactNode;
+}) {
+  useEffect(() => () => {
+    const navigate = afterClose.current;
+    afterClose.current = null;
+    navigate?.();
+  }, [afterClose]);
+  return children;
+}
+
 export default function WorkbenchShell({
-  isMobile, railOpen, inspectorOpen, rail, center, inspector,
+  isMobile, newConversation = false, railOpen, inspectorOpen, rail, center, inspector,
   error, errorTitle, errorDescription, fallback, onRetry,
   streamStatus = null, sessionCount = 0, activeCount = 0,
   contextTitle = null, inspectorRequest = 0, onNewTask,
@@ -102,13 +207,20 @@ export default function WorkbenchShell({
   const { t } = useTranslation();
   const railToggleRef = useRef<HTMLButtonElement | null>(null);
   const inspectorToggleRef = useRef<HTMLButtonElement | null>(null);
+  const inspectorTrigger = useRef<HTMLElement | null>(null);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
+  const afterInspectorClose = useRef<(() => void) | null>(null);
   const wide = useMediaFlag('(min-width: 1280px)');
   const configInvalid = useDesktopConfigInvalid();
   const narrow = useMediaFlag('(max-width: 819px)');
+  const panes = useWorkbenchPaneWidths();
   const singleColumn = isMobile || narrow;
-  const inlineInspector = wide && !singleColumn;
+  const inlineInspector = wide && !singleColumn && !newConversation;
   const shellLayout = inlineInspector ? 'three' : singleColumn ? 'one' : 'two';
+  const workspaceStyle = {
+    '--wb-rail-width': `${panes.railWidth}px`,
+    '--wb-inspector-width': `${panes.inspectorWidth}px`,
+  } as CSSProperties;
   // 空态只保留一个新建入口：宽屏/两栏由 rail 空态 CTA 承担，顶栏全局入口隐藏。
   // 单栏时 rail 收在抽屉里，若也隐藏顶栏会让空态没有任何可见入口，故保留顶栏。
   // sessionCount 为 '—'（会话列表加载失败）时按未知处理，不隐藏。
@@ -118,14 +230,28 @@ export default function WorkbenchShell({
   // 抽屉状态不动，用户点了没反应（390/1024 实测）。
   const lastInspectorRequest = useRef(inspectorRequest);
   useEffect(() => {
+    // 从说明抽屉切到停靠态，再新建会话时不能重开旧抽屉。
+    if (inlineInspector) setInspectorDrawerOpen(false);
     if (inspectorRequest === lastInspectorRequest.current) return;
     lastInspectorRequest.current = inspectorRequest;
-    if (!inlineInspector) setInspectorDrawerOpen(true);
+    if (!inlineInspector) {
+      inspectorTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      afterInspectorClose.current = null;
+      setInspectorDrawerOpen(true);
+    }
   }, [inspectorRequest, inlineInspector]);
 
   const toggleInspector = () => {
-    if (inlineInspector) onToggleInspector();
-    else setInspectorDrawerOpen((v) => !v);
+    if (inlineInspector) return onToggleInspector();
+    inspectorTrigger.current = inspectorToggleRef.current;
+    afterInspectorClose.current = null;
+    setInspectorDrawerOpen((v) => !v);
+  };
+
+  const closeInspectorDrawer = (navigate: () => void) => {
+    afterInspectorClose.current = navigate;
+    setInspectorDrawerOpen(false);
+    if (inspectorOpen) onCloseInspector();
   };
 
   const workspaceClass = [
@@ -133,8 +259,8 @@ export default function WorkbenchShell({
     'v4-workspace',
     'wb-ux-shell',
     singleColumn ? 'v4-workspace--one wb-ux-shell-mobile' : '',
-    wide && !singleColumn ? 'wb-ux-shell-wide' : '',
-    !wide && !singleColumn ? 'v4-workspace--two' : '',
+    inlineInspector ? 'wb-ux-shell-wide' : '',
+    shellLayout === 'two' ? 'v4-workspace--two' : '',
   ].filter(Boolean).join(' ');
 
   // 三态各自可读：连接中（建 SSE）/ 实时（直连）/ 轮询（降级）。无会话不显示。
@@ -190,6 +316,7 @@ export default function WorkbenchShell({
           <div className="cx-actions">
             <Button
               ref={railToggleRef}
+              hidden={!singleColumn}
               className="cxwb-toggle"
               icon={<MenuOutlined aria-hidden />}
               onClick={() => {
@@ -206,10 +333,11 @@ export default function WorkbenchShell({
             </Button>
             <Button
               ref={inspectorToggleRef}
+              hidden={inlineInspector}
               className="cxwb-toggle"
               icon={<EyeOutlined aria-hidden />}
               onClick={toggleInspector}
-              aria-expanded={inspectorOpen || inspectorDrawerOpen}
+              aria-expanded={inspectorDrawerOpen}
               aria-controls="wb-ux-inspector-drawer"
               data-testid="workbench-inspector-toggle"
             >
@@ -256,27 +384,60 @@ export default function WorkbenchShell({
           </div>
         ) : null}
 
-        <div className={workspaceClass} data-testid="workbench-shell" data-layout={shellLayout}>
+        <div
+          className={workspaceClass}
+          data-testid="workbench-shell"
+          data-layout={shellLayout}
+          style={workspaceStyle}
+        >
           {singleColumn ? null : (
-            <section
-              className="v4-col cxwb-panel cxwb-rail"
-              data-testid="workbench-rail-column"
-              aria-label={t('workbench.layout.sessions')}
-            >
-              {rail}
-            </section>
+            <>
+              <section
+                id={RAIL_PANEL_ID}
+                className="v4-col cxwb-panel cxwb-rail"
+                data-testid="workbench-rail-column"
+                aria-label={t('workbench.layout.sessions')}
+              >
+                {rail}
+              </section>
+              <ResizableHandle
+                orientation="vertical"
+                onResize={panes.onResizeRail}
+                onReset={panes.onResetRail}
+                ariaLabel={t('workbench.layout.sessions')}
+                ariaControls={RAIL_PANEL_ID}
+                ariaValueNow={panes.railWidth}
+                ariaValueMin={RAIL_WIDTH_MIN}
+                ariaValueMax={RAIL_WIDTH_MAX}
+                testId="wb-rail-resize-handle"
+              />
+            </>
           )}
           <section className="cxwb-panel cxwb-center" aria-label={t('workbench.v2.conversation')}>
             {center}
           </section>
           {inlineInspector ? (
-            <section
-              className="v4-col cxwb-panel cxwb-inspector"
-              data-testid="workbench-inspector-column"
-              aria-label={t('workbench.layout.inspector')}
-            >
-              {inspector}
-            </section>
+            <>
+              <ResizableHandle
+                orientation="vertical"
+                onResize={panes.onResizeInspector}
+                onReset={panes.onResetInspector}
+                ariaLabel={t('workbench.layout.inspector')}
+                ariaControls={INSPECTOR_PANEL_ID}
+                ariaValueNow={panes.inspectorWidth}
+                ariaValueMin={INSPECTOR_WIDTH_MIN}
+                ariaValueMax={INSPECTOR_WIDTH_MAX}
+                testId="wb-inspector-resize-handle"
+              />
+              <section
+                id={INSPECTOR_PANEL_ID}
+                className="v4-col cxwb-panel cxwb-inspector"
+                data-testid="workbench-inspector-column"
+                aria-label={t('workbench.layout.inspector')}
+              >
+                {inspector}
+              </section>
+            </>
           ) : null}
         </div>
       </div>
@@ -312,11 +473,8 @@ export default function WorkbenchShell({
         id="wb-ux-inspector-drawer"
         rootClassName="wb-ux-drawer cxwb-drawer"
         open={!inlineInspector && inspectorDrawerOpen}
-        onClose={() => {
-          setInspectorDrawerOpen(false);
-          if (inspectorOpen) onCloseInspector();
-          requestAnimationFrame(() => inspectorToggleRef.current?.focus());
-        }}
+        onClose={() => closeInspectorDrawer(() => inspectorTrigger.current?.focus({ preventScroll: true }))}
+        focusable={{ focusTriggerAfterClose: false }}
         title={(
           <span className="cxwb-drawer-title">
             <span className="cxwb-drawer-title-main">{contextTitle || t('workbench.layout.inspector')}</span>
@@ -334,7 +492,9 @@ export default function WorkbenchShell({
         destroyOnHidden
         styles={{ body: { padding: 0 } }}
       >
-        {inspector}
+        <InspectorNavigation.Provider value={closeInspectorDrawer}>
+          <InspectorDrawerContent afterClose={afterInspectorClose}>{inspector}</InspectorDrawerContent>
+        </InspectorNavigation.Provider>
       </Drawer>
     </>
   );

@@ -6,13 +6,14 @@
  * 承担；workbench-v2.css 只保留 wb2-primary / wb2-cta-token 与 v4-page 兼容钩子。
  * data-testid / wb-ux-* 钩子逐字保留。
  */
+import '@autocodeflow/workbench-ui/styles/tokens.css';
 import '../styles/workbench-v2.css';
 import '../styles/console-v5.css';
 import '../styles/workbench-v5.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { PageCanvas } from '../components/ui/page-kit';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchSessionRail from '../components/workbench/WorkbenchSessionRail';
@@ -34,11 +35,13 @@ import WorkbenchShell from './workbench/WorkbenchShell';
 import type { ComposerDraft } from '../components/workbench/WorkbenchComposer';
 import type { ComposerCadence } from './workbench/types-public';
 import { isRecoverableStatus, isTerminalStatus } from './workbench/session-status';
-import { classifyWorkbenchError, MODEL_SETTINGS_PATH } from './workbench/error-guidance';
+import { classifyWorkbenchError } from './workbench/error-guidance';
 import { LAYOUT_TOKENS } from '../theme/tokens';
+import { selectResolvedTheme, useThemeStore } from '../theme/store';
 import { useWorkbenchEmployee } from './workbench/useWorkbenchEmployee';
 import { useAutoGrant } from './workbench/useAutoGrant';
 import CockpitPage from './workbench/cockpit/CockpitPage';
+import { workbenchNoModelErrorDescription } from './workbench-page-parts';
 
 type Starter = { prompt: string; kind: 'chat' | 'sop_authoring' | 'plan'; cadence: ComposerCadence; token: number };
 const EMPTY_STARTER: Starter = { prompt: '', kind: 'chat', cadence: 'once', token: 0 };
@@ -87,6 +90,7 @@ function workbenchSessionCounts(
 function WorkbenchChatPage() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const resolvedTheme = useThemeStore(selectResolvedTheme);
   const [railOpen, setRailOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   // 窄屏下中栏的「检查面板」入口要打开的是抽屉（壳层自己持有抽屉状态），
@@ -118,7 +122,7 @@ function WorkbenchChatPage() {
   const resetComposer = useCallback(() => {
     setStarter((prev) => ({ ...EMPTY_STARTER, token: prev.token + 1 }));
   }, []);
-  const closeRail = () => { if (isMobile) setRailOpen(false); };
+  const closeRail = () => setRailOpen(false);
   const desk = useWorkbenchEmployee({
     restoreSession: sessionCtl.restore,
     reloadSessions: sessionCtl.reloadSessions,
@@ -180,7 +184,7 @@ function WorkbenchChatPage() {
     if (desk.active) return;
     setTerminalNotice(null);
     setStarter((prev) => ({ ...value, token: prev.token + 1 }));
-    if (isMobile) setRailOpen(false);
+    closeRail();
   };
 
   const handleSend = (draft: ComposerDraft) => {
@@ -214,7 +218,6 @@ function WorkbenchChatPage() {
   const autoGrant = useAutoGrant({
     detail,
     sessionId,
-    actionError: sessionCtl.actionError,
     decideApproval: sessionCtl.decideApproval,
   });
 
@@ -237,17 +240,9 @@ function WorkbenchChatPage() {
   // 原串降为次要信息（仍保留给排障，后端文案不动）。
   const errorKind = classifyWorkbenchError(aggregatedError);
   const errorTitle = errorKind === 'no_model_route' ? t('workbench.error.noModelTitle') : undefined;
-  const errorDescription = errorKind === 'no_model_route' && aggregatedError ? (
-    <div className="cxwb-error-guide">
-      <span>{t('workbench.error.noModelDesc')}</span>
-      <Link className="cxwb-error-guide-link" to={MODEL_SETTINGS_PATH}>
-        {t('workbench.error.noModelConfigure')}
-      </Link>
-      <span className="cxwb-error-guide-raw">
-        {t('workbench.error.rawDetail', { message: aggregatedError })}
-      </span>
-    </div>
-  ) : undefined;
+  const errorDescription = errorKind === 'no_model_route' && aggregatedError
+    ? workbenchNoModelErrorDescription(t, aggregatedError)
+    : undefined;
 
   const { sessionsUnknown, sessionCount, activeCount } = workbenchSessionCounts(sessionCtl, t('workbench.session.countUnknown'));
   const rail = (
@@ -336,6 +331,7 @@ function WorkbenchChatPage() {
   return (
     <div
       className="wb-ux-page wb2-page v4-page"
+      data-theme={resolvedTheme}
       style={{ height: `calc(100vh - ${LAYOUT_TOKENS.headerHeight + 40}px)`, minHeight: 520 }}
     >
       <PageCanvas testId="workbench-page">
@@ -343,6 +339,7 @@ function WorkbenchChatPage() {
         <div className="wb-ux-page-strip"><DesktopAgentStrip /></div>
         <WorkbenchShell
           isMobile={isMobile}
+          newConversation={!desk.active && !sessionId && !detail}
           railOpen={railOpen}
           inspectorOpen={inspectorOpen}
           rail={rail}
