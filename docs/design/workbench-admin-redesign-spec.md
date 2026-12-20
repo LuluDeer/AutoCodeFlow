@@ -353,3 +353,237 @@ codegraph node <命中路径> --offset <行> --limit <行数>
 - 未逐字核对（只到命中路径级）：R9 的会话行虚拟化与性能路径、R10 的附件上传状态机（`uploadMachine` 一类）、R10 管理端模型设置面板。若要据此改 §4.4 附件 / §8 设置页，需要另起一轮补读。
 - 未专门检索的主题：暗色 token 与 `prefers-reduced-motion`（两库都复用各自主题系统，本轮未逐字读其 token 文件），故 §3 视觉语言**不等于**已被 R9/R10 校验。
 - 本节的「需修正」均**未动实现**；涉及审批卡语义、折叠口径、断点判据的改动建议按 12.2 顺序另开切片，由一级裁决。
+
+## 13. 第 12 轮视觉 / 交互落地与参考校验（2026-12-18）
+
+本节承接 §11（R7/R8）、§12（R9/R10），记录第 12 轮在中台 `apps/admin-web/**` 的实际落地、参考命中路径、尚未完成的边界。参考库只借结构与交互思路，未复制代码、样式数值、文案或品牌资产；下文只出现代号 R7/R8/R9/R10。
+
+### 13.1 接手复核结论
+
+- 基线为 `036472a54`，带 GPT 第 11 轮未提交改动：18 个已改文件 + 未跟踪 `src/pages/workbench/inspector-navigation.ts`。
+- 逐文件复核后保留第 11 轮的有效修复：审批决策卡重组、命令全文常显与摘要复制、待批计数、检查面板定位与抽屉焦点交接、`useAutoGrant` 代际隔离、会话续页失败 / 空页 / 重复页守卫。
+- 本轮补完的缺口：
+  - **i18n 跨文件重复键**：`workbench.approval.decidedBy`、`workbench.approval.status.revoked`、`workbench.approval.status.withdrawn`、`workbench.approval.withdrawnBy` 被静态首帧图（经 `RouteErrorBoundary → statusLabel`）需要，按既有口径归到 `shell` 单元，从 `workbench` 单元移除，避免两个单元写同一键（被 `i18n-key-parity` 跨文件重复键守卫拦下）。
+  - **死键清理**：第 11 轮移除「下一步」引导行与空摘要占位后，`console.wb.eyebrow`、`console.wb.dockHint`、`workbench.approval.noDigest` 零引用，已从中台字典删除，并在 `i18n-route-units` 的死键许可清单登记，反向断言钉住「确实不在单元里」。
+  - **reduced-motion 覆盖过窄**：原 `@media (prefers-reduced-motion: reduce)` 只中性化 3 个类；本轮扩到工作台整棵子树（`.cxwb` 及其后代、`.wb-ux-drawer`、`.wb-ux-approval-list` 后代），统一清零过渡 / 动画时长与滚动平滑，不新增动画。
+  - **审批卡圆角口径**：待态决策卡补 `border-radius: var(--cx-radius)`，与 §3 卡片圆角口径对齐；已决态仍用 `--cx-radius-sm` 紧凑圆角。
+
+### 13.2 参考命中路径 → 设计要点 → 落地
+
+| 参考 | 命中路径（相对参考库） | 借鉴的结构 / 交互要点 | 落地文件 | 本轮未做 |
+|---|---|---|---|---|
+| R8 | `packages/ui/src/components/react/…/elements/approval-card.tsx` | 标题 / 副标题分层；命令字段在卡片内常显；动作行右对齐，拒绝 / 免审为次级，「仅本次」主操作置最右；回执以 `role=status` 呈现 | `src/components/workbench/WorkbenchTimeline.tsx`（`ApprovalCard` / `ApprovalDecisionButtons` / `ApprovalCopy`） | 拒绝按钮沿用既有 danger 描边次级色，未改成 R8 的纯 ghost；未搬其 motion-reduce 样式（由中台 reduced-motion 子树规则统一覆盖） |
+| R9 | `packages/agent-behavior/src/core/approval/approval.ts`；`docs/dev/references/ai/tool-approval.md` | 终态三分：`denied`（用户拒绝）/ `unavailable`（无人可审）/ `withdrawn`（轮次被停）不得混为「已拒绝」；请求头应带发起者 / 子 agent 与任务上下文 | `src/components/workbench/statusLabel.ts`（`approvalDisplay` 从 `decidedBy` 的 `withdraw:user:<id>` 本地派生 `withdrawn`，已决回执单列处置人 / 撤回人） | 「发起者位」后端审批 DTO 无请求者字段，按「不新增后端协议字段、不伪造数据」留待后端补协议；中台「无人可审」落到 `expired`（TTL 清扫），无独立 `unavailable` 状态映射 |
+| R7 | `app/components/sidebar.tsx` | 会话行标题—副标题—状态点的密度与间距、分组行结构 | `src/components/workbench/WorkbenchSessionRail.tsx`（沿用既有行结构，未改行密度数值） | 手动排序需要后端 `orderKey`，本轮不做；未新增拖拽 / 分组折叠 |
+| R10 | `src/lib/components/layout/Sidebar.svelte` | 会话列表分组 / 未读态 / 视图选择的整体结构 | `src/components/workbench/WorkbenchSessionRail.tsx`（状态 / 类型过滤收进栏头单一菜单） | 视图持久化、排序需要后端协议，本轮不做；搜索维持本地 `query`，未引入数据层虚拟列表搜索 |
+
+### 13.3 待验证项复核结论
+
+1. **审批定位与焦点交接**：检查面板审批行（`workbench-inspector-approval`）点击后，先在时间线定位对应审批卡；若审批卡处于折叠 `<details>` 内，先展开再 `scrollIntoView`；抽屉态先关抽屉、回到触发按钮后再聚焦目标。链路由 `inspector-navigation.ts` 上下文 + `WorkbenchInspector.focusApproval` 实现，`workbench-shell-layout.ux.test.tsx` 覆盖三态焦点 / 展开 / 抽屉关闭。
+2. **搜索翻页失败连续请求 / 旧读复活**：`useWorkbenchSession.loadMoreSessions` 在失败、空页、重复页三种情形下都不推进 `pageRef`；续页请求带单调递增的 `loadMoreRequestRef`，过期响应直接丢弃；列表错误态下续页触发条件关闭，不自动重试。`workbench-session-guards.test.tsx` 以确定性 mock 复现「失败 / 空页 / 重复页」并断言不连续翻页、不复活旧读。
+3. **中台测试补全**：第 11 轮新增 / 更新的 3 个测试文件（session-guards、shell-layout、stage2-decision-usage）连同 i18n 守卫共 5 个文件在本轮全绿。
+
+### 13.4 本轮改动文件与要点
+
+- `src/pages/workbench/inspector-navigation.ts`（未跟踪，本轮保留）：检查面板导航上下文，默认导航即执行传入回调；抽屉态注入「先关抽屉再回调」。
+- `src/pages/workbench/WorkbenchShell.tsx`：三 / 两 / 单栏停靠算术；检查面板抽屉焦点回还；抽屉内容卸载时执行待关闭回调。
+- `src/pages/workbench/WorkbenchCenter.tsx`：会话头（标题 + meta chips + 待批计数 + 检查入口）与空态示例按钮；移除冗余 eyebrow 小字。
+- `src/pages/workbench/WorkbenchPage.tsx`：接线新壳层；移除已废弃的 actionError 透传；选中会话后无条件收掉会话栏抽屉。
+- `src/pages/workbench/useAutoGrant.ts`：自动允许的代际隔离（policy 开关 / 重试 / 失败均 bump generation），提交中与代际过期的迟到结果不回写失败态。
+- `src/components/workbench/WorkbenchSessionRail.tsx`：搜索 / 过滤 / 续页接线；错误与空态重试出口；行菜单收敛。
+- `src/components/workbench/WorkbenchTimeline.tsx`：审批决策卡（命令全文常显、摘要复制、待批计数 pill、已决回执三分）；流程折叠摘要（工具 N · 失败 M · 耗时 T，T 为逐调用时长之和，非墙钟）。
+- `src/components/workbench/WorkbenchInspector.tsx` / `inspector/InspectorFacts.tsx`：检查面板事实卡与审批行定位跳转。
+- `src/components/workbench/statusLabel.ts`：审批终态本地派生与文案映射。
+- `src/hooks/useWorkbenchSession.ts`：续页失败 / 空页 / 重复页守卫；续页过期响应丢弃；搜索切换的旧读隔离。
+- `src/api/workbench.ts`：审批决策接口支持跳过全局 toast，错误态由本地面板承接。
+- `src/locales/groups/{shell,workbench}.{zh,en}.ts`：审批终态 / 处置人 / 撤回人词条归位 shell；清理 3 个死键；zh/en 成对。
+- `src/styles/workbench-v5.css`：reduced-motion 子树覆盖；待态审批卡圆角 token；随第 11 轮组件重组的样式整理。
+- `src/__tests__/i18n-route-units.test.ts`：死键许可清单登记第 12 轮清理项。
+
+### 13.5 验证记录（本机 macOS，admin-web）
+
+| 命令 | 结果 |
+|---|---|
+| `npx vitest run <中台 workbench-* 与 i18n 守卫>` | 5 文件 92 passed / 1 skipped；全量 `src/__tests__/` 563 文件 4599 passed / 1 skipped |
+| `npm run lint:i18n` | exit 0（无新增硬编码中文串、无新增缺键） |
+| `npx eslint <改动文件>` | exit 0（仅 3 条既有 react-refresh warning，0 error） |
+| `npm run build` | exit 0（chunk 体积告警为既有存量，非阻断） |
+| 根目录 `make check FILES="<14 个改动源文件>"` | 4 项全 PASS（codegraph sync / typecheck / lint / 相邻测试 239 passed） |
+| `python3 /Users/zou/project/opensource/tools/ref-leak-check.py --diff HEAD` | exit 0；中台改动文件 0 真名命中（命中均在 `docs/AGENT_HANDOFF.md` 历史记叙，按规则保留） |
+
+### 13.6 验收级别与残留
+
+- **最高验收级别：单测 / 内存替身（jsdom + 假仓储 / 假队列 / 假模型）**。已断言审批决策、终态派生、续页守卫、焦点交接、i18n 键集等实际分支与副作用；未跑真实 PG / Redis 进程内集成，未跑真浏览器。
+- **待下一波独立复验**：Chrome 真机 390 / 1024 / 1440 三档的停靠算术、卡片换行、抽屉焦点 / Esc、审批卡层级与暗色 / reduced-motion 观感。第 12 轮视觉精修（会话栏 / 对话流 / 按钮体系 / Inspector / 审批快捷键）的落地与残留见 §13.7；浏览器矩阵仍由独立验收 worker 执行，本轮未自验。
+- **残留 / 未做（依赖后端协议或既有测试钉住）**：
+  - 审批「发起者 / 子 agent 位」缺后端字段，未伪造；待后端在审批 DTO 补请求者上下文后落地。
+  - 「无人可审」无独立 `unavailable` 状态，现并入 `expired` 展示；后端若新增终态需补映射。
+  - 会话栏手动排序、视图持久化需后端 `orderKey` / 存储协议，本轮未做。
+  - Composer 发送可用仍只判文本非空（附件在中台仅提交文件名），未改成「文本或附件」即允许；`ContextUsage` 明细标签为英文技术 token（既有测试钉住），本轮未本地化。
+  - 暗色 token 未逐字对照参考库主题系统，§3 暗色口径仍以中台既有 token 为准。
+
+### 13.7 第 12 轮视觉精修 + 审批卡快捷键（2026-12-18，第二切片）
+
+> 写域：`apps/admin-web/**` 与本 spec；未触碰 executor-desktop、`docs/AGENT_HANDOFF.md`、`scripts/**`；未 commit / push。本轮在第一切片接手复核 + 守卫修复之上，按用户验收批评（会话栏 / 对话流卡片 / 按钮尺寸 / UI 一致性不合格）做结构级视觉收敛，并落地 1 个真实交互。
+
+#### 13.7.1 参考命中路径（只借结构思路，未搬代码 / 数值 / 文案 / 品牌资产；主仓库仅用代号）
+
+| 代号 | 逐字路径 | 借鉴点 |
+|---|---|---|
+| R7 | `app/components/chat-list.tsx`（`ChatItem`）+ `app/components/home.module.scss`（`.chat-item` / `.chat-item-selected` / `.chat-item-title` / `.chat-item-info` / `.chat-item-delete`） | 会话行标题单行省略；meta（计数 / 时间）弱化小字；选中态用底色 + 2px 边框，**不靠左侧色条**；行内删除操作 hover 才显（opacity 0→0.5→1） |
+| R8 | `packages/ui/src/components/react/…/elements/approval-card.tsx` | 中性纸面 `paper` + 细边框；图标 tile 36px 圆角；标题 13.5px medium、副标题 12px muted；命令块 `field` mono 12px；元信息 `dl` grid 标签 / 值；动作行 `min-h-8` 右对齐，Deny / Always = ghostButton，AllowOnce = 实心 inkButton；已决回执 `role=status` 图标 + 12px muted |
+| R9 | `packages/agent-behavior/src/core/approval/approval.ts` | 审批裁决语义（allow / ask / block）与保守范围：快捷键只作用于聚焦的审批卡，不越界到全局 |
+| R10 | `src/lib/components/layout/Sidebar.svelte` | 会话列表行的选中 / 悬停分层、列表与栏头节奏；多选中态分组不照搬 |
+
+#### 13.7.2 设计要点 → 落地
+
+**A 会话栏（`WorkbenchSessionRail` + `workbench-v5.css`）**
+- 行高压到 29px 单行：标题 12.5px 单行截断，时间 / 状态右对齐弱化；栅格 `minmax(0,1fr) + auto`，长标题 + badge + 时间不重叠、不溢出（flex/grid 兜底，不用绝对定位叠放）。
+- **去掉左侧粗色条**（`.cxwb-session::before` 禁用）；选中态改为浅底 `surface-2` + 细边 `border-strong` + 标题 600 字重之一，不整块高饱和。
+- badge 轻量化：warn-soft 小芯片，10px、min-width 14px、长文本截断，不再是宽 pill。
+- 筛选行单行不换行：`ant-select` 高 26px、字号 11.5px；搜索框 30px。
+
+**B 对话流（`WorkbenchTimeline`）**
+- **去掉审批卡 / 回执左侧彩色条**：pending 卡中性表面 + 1px 细边框，语义由标题字重 + 状态 pill 表达；回执 `role=status` 图标 + 12px 弱化文本，不铺全宽描边卡片。
+- 用户消息右对齐气泡保留；助手回复左侧轻量排版；回合间距收紧（`.cxwb-msg` padding 10px、body 13px/1.6）。
+- 工具 / 活动 / 执行过程折叠条：22px 紧凑行 + chevron，12px 弱化色，hover 浅底高亮。
+- 审批卡信息层级：命令主信息一行（mono 12px）；影响 / 工具 / Scope 弱化为一行 meta（11px）；动作行右对齐 28px——**Deny = ghost 无边框（danger-soft hover）**，会话级授权 = 默认 ghost，仅本次 = 实心主按钮最右。
+- 注：审批卡内「重复 Scope 文案 / 作用域 inline select / 还有 N 项待确认提示行」依赖中台后端字段与既有布局，本轮未改结构；见 13.7.5 残留。
+
+**C 顶栏 / 按钮体系 / 一致性**
+- 顶栏主 CTA 30px、圆角 8、字号 12.5，不做大色块；顶栏切换钮 28px 中性 ghost。
+- 会话栏底部新建钮降级为紧凑次级：28px、1px 细边、12px，hover 浅底；**既有 testid `workbench-new-session` 与可达性保留**。
+- 作用域按钮统一 26–30px、圆角 6–8、12–13px；次级操作 ghost / 无边框；1px 描边按钮只保留极少数。
+- 图标尺寸统一 14px（既有 12px 图标钮在产物 / 附件行收为 26px 图标钮）。
+
+**D Inspector（`WorkbenchInspector` / `InspectorFacts` + CSS）**
+- 页签条强制单行（nav-list `nowrap`、tab `flex:0 0 auto`），不挤两行。
+- 产物行动作保持 `type=text` 图标钮，不描整行边框；用量条圆角收敛。
+
+**E 创新交互：审批卡两段式键盘快捷键（`WorkbenchTimeline.tsx` + 新测试）**
+- 卡片根节点聚焦后：`Enter` / `Y` = 仅本次允许（grant，主操作）；`N` = 拒绝（deny）。
+- 护栏：输入框 / select / 文本域 / `contenteditable` 内按键不拦截；输入法组合态 `isComposing` 不裁决；决策按钮自身聚焦走原生 click，不重复触发；**不绑定 Esc**（抽屉关闭沿用既有契约）；已决策卡不响应。
+- 出处：结构参照 R8 审批卡，裁决语义参照 R9 保守范围；未引入参考库代码。
+
+#### 13.7.3 改动文件
+
+- `src/styles/workbench-v5.css`：追加「第 12 轮视觉精修」层（A/B/C/D 全部规则，作用域 `.cxwb-*`，不覆盖全局 antd 皮肤）。
+- `src/components/workbench/WorkbenchTimeline.tsx`：审批卡根节点 `onKeyDown` 快捷键 + 输入 / 组合态护栏。
+- `src/__tests__/workbench-approval-keyboard-shortcut.test.tsx`（新增）：Y/Enter→grant、N→deny、Esc/其他键不裁决、已决策卡不响应、按钮原生点击仍生效。
+
+#### 13.7.4 验证记录（本机 macOS，admin-web）
+
+| 命令 | 结果 |
+|---|---|
+| `npx vitest run src/__tests__/workbench-` | 34 文件 238 passed（含新增快捷键 4 例） |
+| `npx vitest run i18n-route-units / i18n-key-parity` | 2 文件 39 passed |
+| `npm run lint:i18n` | exit 0（无新增硬编码中文串、无新增缺键；zh/en 6547 键成对） |
+| `npx eslint <改动源文件 + 新测试>` | exit 0，0 error |
+| `npm run build` | exit 0（chunk 体积告警为既有存量，非阻断） |
+| 根目录 `make check FILES="<3 个改动文件>"` | 4 项全 PASS（codegraph sync 9161ms / typecheck / lint / 相邻测试 4 passed） |
+| `python3 /Users/zou/project/opensource/tools/ref-leak-check.py --diff HEAD` | exit 0；本轮中台改动文件 0 真名命中（命中均在 `docs/AGENT_HANDOFF.md` 历史记叙，按规则保留） |
+
+#### 13.7.5 验收级别、残留与待真机复验
+
+- **最高验收级别：单测 / 内存替身（jsdom + 假仓储 / 假队列 / 假模型）**。快捷键分支与既有按钮契约已在 jsdom 断言；**本轮未跑真实 PG / Redis 进程内集成，未跑真 Chrome**。
+- **真浏览器矩阵（下一波独立验收 worker 执行，不在本切片自验范围）**：1440 light / 1440 dark / 1024 / 390 四档，覆盖会话流、审批卡、抽屉 / 停靠、空态；逐张对照 §13.7.2 A–D 与本 spec 清单复核。
+- **本轮未做（受既有守卫 / 后端协议约束）**：
+  - **主操作色未改蓝**：C 条要求「主操作走动作蓝、绿色只给成功终态」，但中台 `PRIMARY_BUTTON` 品牌绿与白字 ≥4.5:1 对比由 `theme/tokens.ts`、`index.css --color-cta` 与 `primary-button-contrast.ux.test.ts` 双向钉住，属既有品牌 + 可达性决策；本轮**未动全局主题令牌**，留待一级确认后再统一改色（改色须同步更新对比守卫，不得删低对比校验）。
+  - **双 CTA 未删节点**：非空态顶栏 `workbench-start-task` 与会话栏 `workbench-new-session` 同称「新建会话」由 `workbench-empty-state-single-entry.test.tsx` 契约钉住；本轮只把会话栏底部钮视觉降级为紧凑次级，未删除入口节点。
+  - 审批卡「重复 Scope 文案去重 / 作用域 inline select / 还有 N 项待确认提示行」：依赖中台审批 DTO 字段与既有布局，本轮未改结构。
+  - 第一切片残留仍有效：审批发起者位缺后端字段；`unavailable` 独立终态；会话栏排序 / 视图持久化；composer 附件即允许；`ContextUsage` 明细英文技术 token；暗色 token 未逐字对照参考库。
+
+### 13.8 第 13 轮结构级改版（2026-12-18，中台）
+
+> 触发：前两轮被判定为「微调 CSS」，骨架 / 双顶栏 / 三栏 / 大按钮体量未变。本轮按 R9 工作台 neutral-first / surface 层次 / 紧凑控件、R10/R7 侧栏分组与居中对话流、R8 审批卡层级做结构收敛。改动仍限定 `apps/admin-web/**` 与本 spec；未 commit / push。
+
+#### 13.8.1 参考命中路径（只借结构思路，未搬代码 / 数值 / 文案 / 品牌资产；主仓库仅用代号）
+
+| 代号 | 路径 | 借鉴要点 |
+|---|---|---|
+| R9 | `DESIGN.md`；`src/renderer/components/app/Sidebar.tsx`；`src/renderer/pages/home/ChatMain.tsx`；`src/renderer/pages/home/ChatContent.tsx`；`src/renderer/components/composer/ComposerSurface.tsx`；`src/renderer/components/composer/variants/PermissionRequestComposer.tsx` | neutral-first（色只表达 action/status）、surface 层次优先阴影、避免嵌套卡片、共享 type scale、26–30px 控件高、focus-visible halo；安静分组列表、hover 才显操作、选中浅 surface；居中消息列 + 底部 composer slot；浮动输入面 + 左工具组 + 右发送；审批卡中性纸面 + 命令 mono 块 + 动作行右对齐 |
+| R10 | `src/lib/components/layout/Sidebar.svelte` | 侧栏分组 / 搜索 / 过滤收进单一窄栏；分组标题弱化、行紧凑 |
+| R7 | `app/components/chat-list.tsx`；`app/components/home.module.scss` | 选中态用底色 / 细边 / 字重，不靠左轨；居中建议列表 |
+| R8 | `packages/ui/src/components/react/…/elements/approval-card.tsx` | 审批卡层级：标题 + 状态 pill、副标题一行、命令 `field` mono、meta `dl`、Deny/Always = ghostButton、AllowOnce = 实心主操作 |
+
+#### 13.8.2 结构动作 → 落地
+
+- **顶栏收敛**：工作台页内一条 48px slim header（左标题 + 状态 chip，右少量图标 / 主操作）；连接状态低权重；中台工作台顶栏无铃铛组件（铃铛在全局壳层，超出本切片写域）。
+- **主操作作用域改蓝**：`.cxwb` 内 `ant-btn-primary` 映射动作蓝 `#175cd3`（hover `#155eab`、active `#0f4f9e`）；绿色只留成功 / 已批准终态。**全局 `--color-cta` 品牌绿、`theme/tokens.ts`、`primary-button-contrast.ux.test.ts` 对比守卫均未改**；选择器镜像 index.css 的 5 个 `:not` 结构后置压过，白字对比 5.99:1（≥4.5 AA）；禁用 / 加载态沿用 composer 既有中性面。
+- **Composer 浮动输入面**：居中列 800px 上限，圆角 18px surface（细边 + 轻影），focus 蓝色 halo；工具条左附件、右发送 / 停止（one primary，busy 变停止）；去掉大描边按钮组与橙字长提示。
+- **对话列居中**：主区限宽 800px 居中、左右留白；用户气泡右对齐、助手左侧直排；移除审批 / 回执卡所有左侧彩条与嵌套卡片。
+- **会话栏安静列表**：行 30px 单行、标题截断、时间右对齐弱化；选中浅 `surface-2` + 细边 `border-strong` + 600 字重，去左粗色条；badge 轻量小芯片；状态 / 类型筛选单行不换行（select 26px / 11.5px）。
+- **时间线 / 审批卡**：工具 / 活动 / 折叠摘要 20–24px 紧凑 inline 行；审批卡中性表面 + 细边框，命令 mono 一行、meta 一行弱化；Deny ghost 无边框、仅本次实心 28–30px；会话级 ghost。
+- **空态**：居中标题 + 输入面 + 少量建议 chip；建议项去重影、收细边，不堆大边框卡片。
+- **控件收口**：作用域按钮圆角 8px、12.5px 字号、14px 图标；次级 ghost / 无边框；1px 描边只留极少数。
+- **创新交互**：E1 审批卡两段式键盘快捷键（`Enter`/`Y` 允许、`N` 拒绝，输入 / 组合态护栏，不绑 Esc）；E2 Inspector 审批热点直达（跳转到卡并聚焦 + 展开）。
+
+#### 13.8.3 改动文件
+
+- `src/styles/workbench-v5.css`：追加「第 13 轮结构级改版」层（M1–M8 规则，作用域 `.cxwb-*`，不覆盖全局 antd 皮肤与全局 token）。
+- 本轮**未改组件 JSX / 契约 testid**：结构收敛以作用域 CSS 落地；既有 `data-testid` / `role` / `aria` 只增不减。
+
+#### 13.8.4 验证记录（本机 macOS，admin-web）
+
+| 命令 | 结果 |
+|---|---|
+| `npx vitest run src/__tests__/workbench-` | 34 文件 238 passed |
+| `npm run lint:i18n` | exit 0（无新增硬编码中文串、无新增缺键；zh/en 6547 键成对） |
+| `npx eslint src/components/workbench src/pages/workbench src/pages/WorkbenchPage.tsx` | exit 0，0 error（既有 fast-refresh warning 存量） |
+| `npx tsc -b` | exit 0 |
+| `npm run build` | exit 0（chunk 体积告警为既有存量，非阻断） |
+| 根目录 `make check FILES="apps/admin-web/src/styles/workbench-v5.css"` | 2 项 PASS（codegraph sync / typecheck） |
+| `python3 /Users/zou/project/opensource/tools/ref-leak-check.py --diff HEAD` | exit 0；中台改动文件 0 真名命中（命中均在 `docs/AGENT_HANDOFF.md` 历史记叙，按规则保留） |
+
+真机矩阵（1440 light/dark、1024、390；空态 / 流 + 审批 / 回执 / Inspector / 抽屉）截图与逐条对照见 `artifacts/verification/round12-admin/visual-review.md` 第 13 轮段与 `shots/`。
+
+#### 13.8.5 验收级别与残留
+
+- **最高验收级别：真 Chrome（真实构建产物 + 真浏览器，路由层 stub 数据）**；未跑真实 PG / Redis 进程内集成。
+- **R3 审批卡结构项**：重复 Scope 文案去重、作用域 inline select、「还有 N 项待确认」紧凑提示行，依赖中台审批 DTO 字段与既有布局，本轮未改结构。
+- **R5 Inspector 重复列表**：「产物」与「文件上下文」两段近重复列表未去重；去重需同步登记 i18n 死键并调整断言。
+- **R6 第一切片残留仍有效**：审批发起者位缺后端字段；`unavailable` 独立终态；会话栏排序 / 视图持久化；composer 附件即允许；`ContextUsage` 明细英文技术 token；暗色 token 未逐字对照参考库主题系统。
+- **待独立复核**：浏览器 / 真机路径按 4.4 条口径由独立验收 worker 复核，单测结果不替代高一级结论。
+
+### 13.9 第 13 轮修复回填 · L4 独立验收（2026-12-18，中台）
+
+> 触发：L4 独立验收出报告——功能三项通过（翻页失败 1 次不重试、审批定位抽屉先关 + 聚焦 + 展开、快捷键 Y/N/Enter + 护栏），无 P0；转回 P1-1 与 P2-1…P2-6 共 9 条修复。写域不变：`apps/admin-web/**`、本 spec、`artifacts/verification/round12-admin/**`；未 commit / push。
+
+#### 13.9.1 逐条修复证据（代号 + 落地文件 → 要点 → 计算 / 断言 → 截图）
+
+| 编号 | 验收结论 | 落地文件 | 修复要点 | 关键 computed / 断言 | 截图 |
+|---|---|---|---|---|---|
+| P1-1 | 窄屏控件越线：发送 h40、审批复制 h36、检查面板开关 h34（契约 26–30px） | `src/styles/workbench-v5.css` 第 13 轮修复层 | 容器查询内开关 28×28；审批动作钮 / 复制钮 28px；composer 发送 / 停止钮 28px；`@media(max-width:819px)` 再次压到 28px 覆盖既有 36px 规则 | 真机诊断（results.json）：`workbench-send` 28px、`workbench-approval-copy` 28px、`workbench-approval-decision-*` 28px、`workbench-new-session` 28px；无 >30px 控件；390/1024/1440 各场景 `overflow=0` | `390-light-flow.png`、`390-light-composer.png`、`1024-light-flow.png`、`1440-light-flow.png` |
+| P2-1 | 非空态 rail 底部「新建会话」与顶栏主 CTA 文案重复 | `src/components/workbench/WorkbenchSessionRail.tsx`、`workbench-v5.css` | rail 底部 `workbench-new-session` 收成紧凑 `type="text"` 图标钮；label 视觉隐藏（clip 1px），`title` / `aria-label` 全称保留；testid / 可达性不弱化；空态入口 `workbench-rail-empty-new` 不动 | 扩展 `workbench-empty-state-single-entry.test.tsx`：非空态 rail 底钮 `aria-label` 与 `title` 均为「新建会话」；空态仅 `workbench-rail-empty-new` 入口 | `1440-light-flow.png`（rail 底 + 图标钮）、`1440-light-empty.png`（空态单入口） |
+| P2-2 | 会话栏行仍 48px 双行（标题 + 「对话 · 已完成 · 7小时前」） | `workbench-v5.css` | 会话行 28–30px 单行：`.cxwb-session-main` 收行向 flex、标题 flex1 截断、`.cxwb-session-sub` 右侧弱化；badge 轻量；不重叠不溢出 | 真机诊断：`workbench-rail-session` 行高 30px；目视单行标题截断、状态点 / 类型 / 时间同行右侧弱化 | `1440-light-rail.png`、`1024-light-flow.png`、`390-light-flow.png` |
+| P2-3 | 复制钮 / Inspector 行字号超 12–13px | `workbench-v5.css` | 复制钮 28×28；Inspector 主行 12.5px、次行（fact-value / artifact-meta）12.5px | 作用域内 Inspector 字号落 12.5px；复制钮 28px | `1440-light-inspector.png`、`1440-light-flow.png` |
+| P2-4 | 空态周期选中 chip 复用成功绿 | `workbench-v5.css` | `.cxwb-chip-btn[aria-pressed='true']` 改动作蓝软底（`--wb-primary-soft` / `--wb-primary-line` / `--wb-primary`，600 字重），不再用 accent 绿 | 真机目视：空态「单次」选中为蓝底蓝字，其余频次中性 | `1440-light-empty.png` |
+| P2-5 | 审批卡命令行未渲染 | 不改映射；见 13.9.4 残留 | CodeGraph 定位 `normalizeDetail`（`useWorkbenchSession.ts`）；后端审批 DTO（`workbench-session.dto.ts`）仅暴露 `approvalKey/toolName/status/reason/decidedBy/createdAt/argsDigest/canDecide/…`，toolCall 仅 `argsPreview`；**不含 `callId` / `argsRaw` / 原始命令**，前端无可靠匹配键，未伪造命令 | 审批卡保留参数摘要行（`argsDigest` 哈希 + 复制），层级清晰不留悬空；未补命令渲染 jsdom | `1440-light-flow.png`（审批卡摘要行） |
+| P2-6 | 焦点环为全局绿（`#16a34a` / dark `#22c55e`） | `workbench-v5.css`；新增 `src/__tests__/workbench-focus-ring.ux.test.ts` | 作用域新增 `--wb-focus`：亮 `#175cd3`（vs 白 5.99:1），暗 `#3b73d6`（vs `#151920` 3.87:1），均 ≥3:1；`.cxwb` 内 `focus-visible` / antd 按钮焦点统一蓝 halo；**全局 `--color-focus-ring` 与 a11y 对比守卫未改** | 新测试 3 例：亮 / 暗 `--wb-focus` 值 + 对比 ≥3:1；断言 v5 样式表未重定义 `--color-focus-ring` | `390-light-composer.png`（toggle 蓝 halo）、`1440-light-rail.png` |
+
+#### 13.9.2 改动文件
+
+- `src/styles/workbench-v5.css`：追加「第 13 轮修复 · L4 独立验收回填」层（控件尺度 / 会话单行 / rail 入口图标化 / chip 蓝 / Inspector 字号 / 焦点环蓝）。
+- `src/components/workbench/WorkbenchSessionRail.tsx`：rail 底部新建钮改图标钮，保留 testid / title / aria-label。
+- `src/__tests__/workbench-focus-ring.ux.test.ts`：新增焦点环作用域蓝 + 全局令牌未动断言。
+- `src/__tests__/workbench-empty-state-single-entry.test.tsx`：补非空态 rail 底钮 aria-label / title 断言。
+- 收尾补丁：`workbench-v5.css` 追加执行过程折叠条窄屏单行规则（header/title/label nowrap + ellipsis，≤460px 隐藏失败/耗时摘要）；新增 `src/__tests__/workbench-fold-row.ux.test.ts`（折叠头链路 nowrap + 窄屏隐藏摘要静态断言）。
+
+#### 13.9.3 验证记录（本机 macOS，admin-web）
+
+| 命令 | 结果 |
+|---|---|
+| `npx vitest run src/__tests__/workbench-` | 35 文件 241 passed |
+| `npm run lint:i18n` | exit 0（无新增硬编码中文串、无新增缺键；zh/en 6547 键成对） |
+| `npx eslint`（改动 TSX / 测试） | exit 0，0 error |
+| `npx tsc -b` | exit 0 |
+| `npm run build` | exit 0（chunk 体积告警为既有存量，非阻断） |
+| 根 `make check FILES=<本轮 4 个改动文件>` | 4 项 PASS（codegraph sync / typecheck / lint / 相邻测试） |
+| `python3 /Users/zou/project/opensource/tools/ref-leak-check.py --diff HEAD` | exit 0；中台改动 0 真名命中（命中均在 `docs/AGENT_HANDOFF.md` 历史记叙，按规则保留） |
+
+#### 13.9.4 残留与依赖后端项
+
+- **P2-5 审批命令行（依赖后端字段）**：需后端在审批 DTO 暴露 `callId` / `argsRaw`（或原始命令串）后，前端再补 `normalizeDetail` 映射 + 命令 mono 行 + jsdom；当前只渲染 `argsDigest` 摘要。前端未伪造命令。
+- **运行态 / 停止钮与 effects chip**：停止钮由 jsdom `workbench-composer-cancel-confirmation.test.tsx` 覆盖；真 Chrome 静态路由桩未模拟 running SSE 流，故停止钮 / effects chip 未入真机矩阵（验收级别 4：真实构建产物 + 真 Chrome，传输层 stub）。
+- **R3 / R5 / R6 残留仍有效**：见 §13.8.5（Scope 去重 / Inspector 重复列表 / 审批发起者位缺字段 / 会话排序持久化等）。
+- **待独立复核**：真机矩阵由独立验收 worker 按 4.4 条口径复核；单测结果不替代高一级结论。

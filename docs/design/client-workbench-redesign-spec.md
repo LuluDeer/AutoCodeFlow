@@ -1,5 +1,7 @@
 # 客户端 Electron AI 工作台重设计 Spec（v1）
 
+> 后续形态：客户端 UI 的统一体系（语义令牌 / 共享原语 / 守卫）以 [client-ui-design-system.md](client-ui-design-system.md) 为总纲；本文保留早期设计提案原文。
+
 - 状态：L2 设计提案，**不含生产代码改动**；一级审阅通过后才可派 L3 实现。
 - 归属：tree=`tree-8003805b0af2a87a`，task=`l2-client-design`，父任务负责人=`lead`。
 - 基线：分支 `develop`，HEAD `901aa9f28b2`；工作区存在其它 agent 的在途改动，本提案不触碰。

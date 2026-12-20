@@ -74,6 +74,7 @@
 | [design/workbench-contract.md](design/workbench-contract.md) | 工作台（`/workbench`）行为契约与验证基准 |
 | [design/workbench-admin-redesign-spec.md](design/workbench-admin-redesign-spec.md) | 中台 AI 工作台重设计 spec（R1/R4/R6/R7/R8 参考 + R7/R8 校验） |
 | [design/client-workbench-redesign-spec.md](design/client-workbench-redesign-spec.md) | 客户端 Electron AI 工作台重设计 spec（R1/R4/R6/R7/R8 参考 + R7/R8 校验） |
+| [design/client-ui-design-system.md](design/client-ui-design-system.md) | 客户端 UI 设计系统规范 v1：语义令牌、共享原语、页面组合与守卫（借 R9 的设计逻辑） |
 | [requirements/python-task-upload-and-multiversion/](requirements/python-task-upload-and-multiversion/REQUIREMENTS.md) | Python 任务上传与多版本需求规格 |
 | [../design-system/brand/](../design-system/brand/README.md) | 品牌视觉资产源文件与构建方式 |
 
