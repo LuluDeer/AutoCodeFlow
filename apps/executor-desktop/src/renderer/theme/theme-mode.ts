@@ -3,7 +3,7 @@
  *
  * 三态模式（light / dark / system），localStorage 键 `acf-theme-mode`；
  * `system` 跟随 `prefers-color-scheme`。已解析主题（light/dark）写到 <html>
- * 的 `data-theme` + `color-scheme`，tokens.css 按 `[data-theme='dark']` 翻令牌。
+ * 的 `data-theme` + `color-scheme`，globals.css 按 `[data-theme='dark']` 翻令牌。
  *
  * 存储访问全部可注入（storage 参数），便于裸 Node selftest 用伪 Storage 驱动；
  * 默认回落 `window.localStorage`，隐私模式 / 禁用存储时静默回落 system。
