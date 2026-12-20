@@ -1,19 +1,17 @@
 /**
- * C1（R361）：本机节点状态卡片。
- *
- * 放在「我的设备」之前：我的设备是「账号关联的执行器」，本机节点是「这台
- * 电脑作为员工工位」的身份，两者不是一回事，混在一起会让用户以为注册执行器
- * 就等于绑定了员工工位。
+ * C1（R361）：本机节点状态条（紧凑单行 Stripe / Linear 风格）。
  *
  * 数据面：`personalNode:getStatus` 一次拉取 + `personalNode:changed` 订阅；
  * 页面非 active / 未登录时不发任何请求。错误原位显示并可重试。
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { getRendererLocale } from '../../i18n';
+import { AlertCircle, RefreshCw } from 'lucide-react';
+import { formatLocaleDateTime, getRendererLocale } from '../../i18n';
 import { ipcErrorMessage } from '../../ipc-error';
+import { Button, StatusDot, cn, type StatusTone } from '../../ui';
 import * as api from '../api';
-import type { PersonalNodeStatusView } from '../types';
-import { SectionCard, StatusBadge } from './shared';
+import type { AcfStatusToken, PersonalNodeStatusView } from '../types';
+import { ErrorBar } from './shared';
 import {
   createPersonalNodeTexts,
   formatHeartbeatAgo,
@@ -23,6 +21,19 @@ import {
 } from '../personal-node-texts';
 
 const moduleTexts = createPersonalNodeTexts(getRendererLocale());
+
+const TONE_MAP: Record<AcfStatusToken, StatusTone> = {
+  online: 'success',
+  pending: 'warning',
+  draft: 'warning',
+  granted: 'success',
+  published: 'success',
+  offline: 'danger',
+  denied: 'danger',
+  deprecated: 'danger',
+  expired: 'neutral',
+  unknown: 'neutral',
+};
 
 export interface PersonalNodeCardProps {
   active: boolean;
@@ -61,7 +72,6 @@ export default function PersonalNodeCard({
     }
   }, [authenticated, tx]);
 
-  // 登录态 / 页面激活变化时拉一次；激活期间订阅主进程广播。
   useEffect(() => {
     if (!active || !authenticated) return undefined;
     void refresh();
@@ -90,74 +100,126 @@ export default function PersonalNodeCard({
     }
   };
 
+  if (!authenticated) {
+    return (
+      <div
+        data-testid="personal-node-card"
+        className="text-center text-ui-xs text-fg-subtle px-2"
+      >
+        <span data-testid="personal-node-body">{tx('node.hint.unauthenticated')}</span>
+      </div>
+    );
+  }
+
   const state = status?.state ?? 'unauthenticated';
+  const token = personalNodeBadgeToken(state);
+  const tone = TONE_MAP[token] ?? 'neutral';
   const heartbeat = formatHeartbeatAgo(status?.lastHeartbeatAt, Date.now(), tx);
   const showValues = shouldShowNodeValues(status);
 
   return (
-    <div className="acfc-node-block" data-testid="personal-node-card">
-      <SectionCard
-        title={tx('node.title')}
-        desc={tx('node.desc')}
-        loading={loading && !status}
-        error={error}
-        onRefresh={() => { void refresh(); }}
-        refreshHidden={!authenticated}
+    <div data-testid="personal-node-card" className="space-y-2">
+      <div
+        data-testid="personal-node-body"
+        aria-busy={loading && !status}
+        className="rounded-card border border-border-subtle bg-card/70 px-4 py-2.5"
       >
-        {/* FR-07：正文包一层带内边距的容器——.acfc-card 本身只是带边框的外壳，
-            内边距由各内容子元素自带（同页 .acfc-empty/.acfc-row 都是 16px 横向）。
-            本卡此前只有 .acfc-node-hint（无 padding），文字会贴着卡片左边框。 */}
-        <div className="acfc-node-body" data-testid="personal-node-body">
-          <ul className="acfc-node-explain">
-            <li>{tx('node.explain.auto')}</li>
-            <li>{tx('node.explain.distinct')}</li>
-            {!authenticated ? <li>{tx('node.explain.sent')}</li> : null}
-          </ul>
-          {!authenticated ? (
-            <p className="acfc-node-hint">{tx('node.hint.unauthenticated')}</p>
-          ) : (
-            <>
-              <div className="acfc-node-state">
-                <StatusBadge token={personalNodeBadgeToken(state)} label={tx(`node.state.${state}`)} />
-                <span className="acfc-node-hint">{tx(personalNodeHintKey(state))}</span>
-              </div>
-              {status?.lastError && (state === 'error' || state === 'conflict') ? (
-                <p className="acfc-node-error" role="status">{status.lastError}</p>
-              ) : null}
-              {showValues ? (
-                <dl className="acfc-node-grid">
-                  <div>
-                    <dt>{tx('node.label.nodeId')}</dt>
-                    <dd>{status.nodeId}</dd>
-                  </div>
-                  <div>
-                    <dt>{tx('node.label.fingerprint')}</dt>
-                    <dd>{status.fingerprintTail ? `…${status.fingerprintTail}` : tx('node.unknown')}</dd>
-                  </div>
-                  <div>
-                    <dt>{tx('node.label.lastHeartbeat')}</dt>
-                    <dd>{heartbeat ?? tx('node.never')}</dd>
-                  </div>
-                  <div>
-                    <dt>{tx('node.label.clientVersion')}</dt>
-                    <dd>{status.clientVersion || tx('node.unknown')}</dd>
-                  </div>
-                </dl>
-              ) : null}
-              <div className="acfc-node-actions">
-                <button
-                  type="button"
-                  className="acfc-btn"
-                  disabled={busy || loading}
-                  onClick={() => { void reconnect(); }}
-                >
-                  {tx('node.action.reconnect')}
-                </button>
-              </div>
-            </>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          {/* 主行只留「状态 + 节点名 + 最近心跳」三件事；其它取值收进可折叠详情。 */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 text-ui-caption">
+            <div
+              className="inline-flex items-center gap-2 shrink-0"
+              title={tx(personalNodeHintKey(state))}
+            >
+              <StatusDot tone={tone} pulse={token === 'online'} />
+              <span className="font-medium text-fg-primary">{tx('node.title')}</span>
+              <span
+                className={cn(
+                  'text-ui-caption font-medium',
+                  tone === 'success' && 'text-success',
+                  tone === 'warning' && 'text-warning',
+                  tone === 'danger' && 'text-danger',
+                  tone === 'neutral' && 'text-fg-muted',
+                )}
+              >
+                {tx(`node.state.${state}`)}
+              </span>
+            </div>
+
+            {showValues && status ? (
+              <>
+                <span className="hidden sm:inline h-3 w-px bg-border-subtle" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-ui-caption text-fg-muted min-w-0 tabular-nums">
+                  <span className="text-fg-subtle">{tx('node.label.nodeId')}</span>
+                  <code className="font-mono text-ui-caption tabular-nums text-fg-secondary truncate max-w-[160px]" title={status.nodeId}>
+                    {status.nodeId}
+                  </code>
+                </span>
+                <span className="text-fg-subtle" aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-ui-caption text-fg-muted tabular-nums">
+                  <span className="text-fg-subtle">{tx('node.label.lastHeartbeat')}</span>
+                  <span
+                    className="text-fg-secondary"
+                    title={status.lastHeartbeatAt ? formatLocaleDateTime(new Date(status.lastHeartbeatAt)) : undefined}
+                  >
+                    {heartbeat ?? tx('node.never')}
+                  </span>
+                </span>
+              </>
+            ) : (
+              <span className="text-ui-caption text-fg-muted">{tx(personalNodeHintKey(state))}</span>
+            )}
+          </div>
+
+          {/* Right: Compact Reconnect action */}
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-7 rounded-lg px-2.5 text-ui-xs hover:bg-menu-hover"
+              disabled={busy || loading}
+              loading={busy}
+              onClick={() => { void reconnect(); }}
+            >
+              {!busy && <RefreshCw className="size-3" />}
+              <span>{tx('node.action.reconnect')}</span>
+            </Button>
+          </div>
         </div>
-      </SectionCard>
+
+        {showValues && status ? (
+          <details className="mt-2 border-t border-border-subtle pt-2 text-ui-xs text-fg-muted">
+            <summary className="w-fit cursor-pointer select-none rounded-sm text-ui-xs text-fg-subtle hover:text-fg-primary">
+              {tx('node.details')}
+            </summary>
+            <dl className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+              <div className="inline-flex min-w-0 items-center gap-1.5">
+                <dt className="text-fg-subtle">{tx('node.label.fingerprint')}</dt>
+                <dd className="font-mono text-ui-xs text-fg-secondary tabular-nums">
+                  {status.fingerprintTail ? `…${status.fingerprintTail}` : tx('node.unknown')}
+                </dd>
+              </div>
+              <div className="inline-flex items-center gap-1.5">
+                <dt className="text-fg-subtle">{tx('node.label.clientVersion')}</dt>
+                <dd className="text-fg-secondary tabular-nums">{status.clientVersion || tx('node.unknown')}</dd>
+              </div>
+            </dl>
+          </details>
+        ) : null}
+      </div>
+
+      <ErrorBar message={error} onRetry={() => { void refresh(); }} />
+
+      {status?.lastError && (state === 'error' || state === 'conflict') ? (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-card border border-danger/25 bg-danger-soft/40 px-3.5 py-2 text-ui-xs text-danger"
+        >
+          <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>{status.lastError}</span>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -1,9 +1,22 @@
 /** AcfConsole 状态头：会话摘要/退出、一键注册本机、全局错误条、加载态与未配置引导。 */
 import React, { useRef, useState } from 'react';
+import { CheckCircle2, Cloud, Laptop, LogOut, MoreHorizontal, Settings } from 'lucide-react';
 import { formatLocaleDateTime, getRendererLocale } from '../../i18n';
 import { requestTabSwitch } from '../../tab-switch';
 import {
-  connectionConfigEvent, markConnectionConfigRequested,
+  Badge,
+  Button,
+  Card,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Spinner,
+  StatusDot,
+} from '../../ui';
+import {
+  connectionConfigEvent,
+  markConnectionConfigRequested,
 } from '../../pages/config/local-model-form';
 import * as api from '../api';
 import { createDeviceTexts } from '../view-model';
@@ -22,6 +35,7 @@ export interface DeviceRegistrationConfig {
 export interface ConsoleHeaderProps {
   stage: ConsoleViewStage;
   session: AcfSessionView | null;
+  adminApiUrl?: string;
   bridgeOk: boolean;
   configError: string | null;
   sessionError: string | null;
@@ -36,6 +50,7 @@ export interface ConsoleHeaderProps {
 export default function ConsoleHeader({
   stage,
   session,
+  adminApiUrl,
   bridgeOk,
   configError,
   sessionError,
@@ -53,7 +68,6 @@ export default function ConsoleHeader({
 
   async function registerDevice(): Promise<void> {
     if (registerBusyRef.current) return;
-    // 地址缺失不手拼、不发请求：引导用户先去配置页完成执行器地址配置。
     if (!deviceConfig?.address) {
       setRegisterNotice(null);
       setRegisterError(dt('device.register.noAddress'));
@@ -77,82 +91,142 @@ export default function ConsoleHeader({
       setRegisterBusy(false);
     }
   }
+
   return (
-    <>
-      <header className="acfc-header">
-        <div>
-          <h2>{t('acfConsole.title')}</h2>
-          <p className="acfc-subtitle">{t('acfConsole.subtitle')}</p>
-          <p className="acfc-subtitle">{t('acfConsole.namingNote')}</p>
+    <div className="space-y-3">
+      {/* 统一 PageHeader：图标底板 + 20px 唯一 h1 + 一句摘要 + 右侧行内身份与动作（不再是卡片） */}
+      <header className="flex flex-wrap items-center gap-3">
+        <span
+          className="flex size-8 shrink-0 items-center justify-center rounded-card border border-border-subtle bg-subtle text-fg-secondary"
+          aria-hidden="true"
+        >
+          <Cloud className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-ui-xl font-semibold tracking-tight text-fg-primary">
+            {t('acfConsole.title')}
+          </h1>
+          <p className="mt-0.5 text-ui-sm text-fg-muted">{t('acfConsole.subtitle')}</p>
         </div>
+
         {stage === 'ready' && session ? (
-          <div className="acfc-session" aria-live="polite">
-            <div className="acfc-session-line">
-              <span className="acfc-session-label">{t('acfConsole.session.label')}</span>
-              <strong>{session.username}</strong>
-              <span className="acfc-session-role">
-                {t('acfConsole.session.role')}: {session.role || t('acfConsole.session.unknownRole')}
-              </span>
-            </div>
-            <div className="acfc-session-line acfc-meta">
-              {t('acfConsole.session.expires')}: {formatLocaleDateTime(session.expiresAt)}
-            </div>
-            <div className="acfc-session-register">
-              <button
-                type="button"
-                className="acfc-btn acfc-btn-primary"
-                onClick={() => { void registerDevice(); }}
-                disabled={registerBusy}
-              >
-                {registerBusy ? t('acfConsole.loading') : dt('device.action.register')}
-              </button>
-              <span className="acfc-hint">{dt('device.register.hint')}</span>
-              {deviceConfig?.address ? null : (
-                <button type="button" className="acfc-btn acfc-btn-ghost" onClick={() => requestTabSwitch('config')}>
-                  {dt('device.configHint')}
-                </button>
-              )}
-            </div>
-            <ErrorBar message={registerError} onRetry={() => { void registerDevice(); }} />
-            {registerNotice ? <p className="acfc-notice" role="status">{registerNotice}</p> : null}
-            <button type="button" className="acfc-btn acfc-btn-ghost" onClick={onLogout}>
-              {t('acfConsole.action.logout')}
-            </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2" aria-live="polite">
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-subtle/60 px-2.5 py-1 text-ui-xs text-fg-secondary"
+              title={`${t('acfConsole.session.expires')}: ${formatLocaleDateTime(session.expiresAt)}`}
+            >
+              <StatusDot tone="success" />
+              <span className="font-medium text-fg-primary">{session.username}</span>
+              <span className="text-fg-subtle" aria-hidden="true">·</span>
+              <span>{session.role || t('acfConsole.session.unknownRole')}</span>
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-7 rounded-lg px-2.5 text-ui-xs"
+              onClick={() => { void registerDevice(); }}
+              disabled={registerBusy}
+              loading={registerBusy}
+              title={dt('device.register.hint')}
+            >
+              {!registerBusy && <Laptop className="size-3.5" />}
+              <span>{registerBusy ? t('acfConsole.loading') : dt('device.action.register')}</span>
+            </Button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="size-7 rounded-lg p-0 hover:bg-menu-hover"
+                  aria-label={t('acfConsole.more')}
+                  title={t('acfConsole.more')}
+                >
+                  <MoreHorizontal className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {!deviceConfig?.address && (
+                  <DropdownMenuItem onSelect={() => requestTabSwitch('config')}>
+                    <Settings className="size-3.5 text-fg-muted" />
+                    <span>{dt('device.configHint')}</span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem danger onSelect={onLogout}>
+                  <LogOut className="size-3.5" />
+                  <span>{t('acfConsole.action.logout')}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
+        ) : adminApiUrl ? (
+          <Badge
+            tone="neutral"
+            size="sm"
+            className="max-w-[260px] truncate font-mono font-normal text-ui-xs"
+            title={adminApiUrl}
+          >
+            {adminApiUrl}
+          </Badge>
         ) : null}
+
+        {(registerError || registerNotice) && (
+          <div className="w-full space-y-1.5 border-t border-border-subtle pt-2.5">
+            <ErrorBar message={registerError} onRetry={() => { void registerDevice(); }} />
+            {registerNotice ? (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-success/25 bg-success-soft/40 px-3 py-1.5 text-ui-xs text-fg-primary"
+              >
+                <CheckCircle2 className="size-3.5 shrink-0 text-success" aria-hidden="true" />
+                <span>{registerNotice}</span>
+              </div>
+            ) : null}
+          </div>
+        )}
       </header>
 
       {!bridgeOk ? (
         <ErrorBar message={t('acfConsole.error.bridgeMissing')} onRetry={onBootstrap} />
       ) : null}
       <ErrorBar message={configError} onRetry={onReloadConfig} />
-      {/* 登录阶段会话读取失败同样要可见：错误条自带「重读会话」重试，
-          不再因 stage==='login' 被静默吞掉（登录表单自身的错误走面板内 ErrorBar）。 */}
       {sessionError ? (
         <ErrorBar message={sessionError} onRetry={onReloadSession} />
       ) : null}
 
       {stage === 'loading' ? (
-        <p className="acfc-loading" role="status">{t('acfConsole.loading')}</p>
+        <div className="flex items-center justify-center py-10" role="status">
+          <Spinner size="md" label={t('acfConsole.loading')} />
+        </div>
       ) : null}
 
       {stage === 'unconfigured' ? (
-        <div className="acfc-guide" role="status">
-          <h3>{t('acfConsole.guide.title')}</h3>
-          <p>{t('acfConsole.guide.desc')}</p>
-          <button
+        <Card className="mx-auto max-w-md rounded-card border border-border-subtle bg-card/70 p-7 text-center space-y-4 shadow-none" role="status">
+          <span className="mx-auto flex size-10 items-center justify-center rounded-card border border-border-subtle bg-panel text-fg-muted">
+            <Settings className="size-5" aria-hidden="true" />
+          </span>
+          <div className="space-y-1">
+            <h2 className="text-ui-base font-semibold text-fg-primary">{t('acfConsole.guide.title')}</h2>
+            <p className="text-ui-xs leading-relaxed text-fg-muted">{t('acfConsole.guide.desc')}</p>
+          </div>
+          <Button
             type="button"
-            className="acfc-btn acfc-btn-primary"
+            variant="primary"
+            size="sm"
+            className="h-8 rounded-lg px-3.5 text-ui-xs"
             onClick={() => {
               requestTabSwitch('config');
               markConnectionConfigRequested(window as unknown as Record<string, unknown>);
               window.dispatchEvent(connectionConfigEvent());
             }}
           >
-            {t('acfConsole.guide.action')}
-          </button>
-        </div>
+            <Settings className="size-3.5" />
+            <span>{t('acfConsole.guide.action')}</span>
+          </Button>
+        </Card>
       ) : null}
-    </>
+    </div>
   );
 }

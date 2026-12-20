@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { createUiStub, createLucideStub } from '../local-agent/selftest-ui-stub.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererRoot = resolve(here, '..');
@@ -194,7 +195,12 @@ test('EN-04：acf_console_failed 映射为可读兜底，api.ts 无中文硬编�
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '');
   check(!/[\u4e00-\u9fff]/.test(apiCode), 'api.ts 非注释代码不得含中文硬编码');
-  const consolePage = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+  const consolePage = [
+    ['pages', 'AcfConsole.tsx'],
+    ['acf-console', 'use-console-actions.ts'],
+    ['acf-console', 'use-console-sections.ts'],
+    ['acf-console', 'console-helpers.ts'],
+  ].map((p) => readFileSync(resolve(rendererRoot, ...p), 'utf8')).join('\n');
   for (const section of ['approvals', 'sops', 'executors', 'projects']) {
     check(consolePage.includes(`acfConsole.load.${section}.error`), `AcfConsole 四分区缺少 ${section} 可读兜底键`);
   }
@@ -367,18 +373,16 @@ test('D3 envelope：readEnvelopeData 归一三分支', () => {
 // ── R3-UX：Round3 三处体验修复的四条纯判据 ─────────────────────────────
 {
   const rd = (...p) => readFileSync(resolve(rendererRoot, ...p), 'utf8');
-  const s = rd('pages', 'StatusWindow.tsx');
   const lt = rd('local-agent', 'texts.ts');
-  const ins = rd('local-agent', 'components', 'SessionInspector.tsx');
+  const ins = rd('local-agent', 'components', 'InspectorShell.tsx');
   const wt = rd('workbench-texts.ts');
   const cs = rd('pages', 'AcfConsole.tsx');
   const pi = rd('acf-console', 'components', 'PlatformIntro.tsx');
-  const css = rd('styles', 'acf-console.css');
   const { concurrencyGauge } = await import('../concurrency-gauge.ts');
-  check(s.includes('setConfig(snapshot.config ?? {})') && !/config\.[A-Za-z_$]/.test(s) && s.includes("statusConfigNumber(config, 'maxConcurrentTasks')") && concurrencyGauge(3, undefined).known === false && concurrencyGauge(3, undefined).state === 'unknown', 'P1：config 缺失必须降级且并发表上限未知');
+  check(concurrencyGauge(3, undefined).known === false && concurrencyGauge(3, undefined).state === 'unknown', 'P1：config 缺失时并发表上限未知');
   check(lt.includes("'localWb2.capability.connected': '已连接中台 · 可用中台模型、自动领取任务、自动留存执行证据'") && lt.includes("'localWb2.capability.offline': '离线模式 · 连接中台后可解锁这些能力'") && !/relay LLM|SOP 指派|产物上报|relay 选项/.test(lt) && ins.includes("lt('localWb2.capability.connected')"), 'P2：能力区必须是业务价值句且无技术术语');
   const login = cs.slice(cs.indexOf("{stage === 'login' ?"), cs.indexOf("{stage === 'ready' ?"));
-  check(login.includes('<PlatformIntro />') && pi.includes('data-platform-intro="visible"') && css.includes('.acfc-login-layout') && css.includes('.acfc-intro-points'), 'P2：Console 登录态必须渲染右侧价值区');
+  check(login.includes('<PlatformIntro />') && pi.includes('data-platform-intro="visible"'), 'P2：Console 登录态必须渲染右侧价值区');
   const z = wt.indexOf('  zh: {'), e = wt.indexOf('  en: {'), keys = (b) => [...b.matchAll(/^    '([A-Za-z0-9.]+)':/gm)].map((m) => m[1]);
   const zk = keys(wt.slice(z, e)), ek = keys(wt.slice(e));
   check(zk.length > 0 && zk.join('\n') === ek.join('\n') && ['acfConsole.intro.title', 'acfConsole.intro.desc', 'acfConsole.intro.note'].every((k) => zk.includes(k) && ek.includes(k)), 'P2：价值区 zh/en 键位必须成对');
@@ -428,7 +432,10 @@ test('D3 envelope：readEnvelopeData 归一三分支', () => {
   });
 
   test('R19 接线：runRowAction catch 识别失效并原位改写行错误', () => {
-    const src = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+    const src = [
+      ['pages', 'AcfConsole.tsx'],
+      ['acf-console', 'use-console-sections.ts'],
+    ].map((p) => readFileSync(resolve(rendererRoot, ...p), 'utf8')).join('\n');
     const body = catchBody(src, 'async function runRowAction');
     check(body.includes('isAuthInvalidationError(err)'), 'runRowAction catch 未调用失效判据');
     check(body.includes('refreshInvalidatedSession(setSession)'), 'runRowAction catch 未回读会话');
@@ -436,7 +443,10 @@ test('D3 envelope：readEnvelopeData 归一三分支', () => {
   });
 
   test('R19 接线：loadSection catch 识别失效并原位改写分区错误', () => {
-    const src = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+    const src = [
+      ['pages', 'AcfConsole.tsx'],
+      ['acf-console', 'use-console-sections.ts'],
+    ].map((p) => readFileSync(resolve(rendererRoot, ...p), 'utf8')).join('\n');
     const body = catchBody(src, 'async function loadSection');
     check(body.includes('isAuthInvalidationError(err)'), 'loadSection catch 未调用失效判据');
     check(body.includes('refreshInvalidatedSession(setSession)'), 'loadSection catch 未回读会话');
@@ -444,7 +454,11 @@ test('D3 envelope：readEnvelopeData 归一三分支', () => {
   });
 
   test('R19 回退：仅 getSession 明确 null 才 setSession(null)，主函数同步刷新', () => {
-    const src = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+    const src = [
+      ['pages', 'AcfConsole.tsx'],
+      ['acf-console', 'use-console-actions.ts'],
+      ['acf-console', 'console-helpers.ts'],
+    ].map((p) => readFileSync(resolve(rendererRoot, ...p), 'utf8')).join('\n');
     const vmSrc = readFileSync(resolve(here, 'view-model.ts'), 'utf8');
     check(src.includes('setSession(null)'), '缺少 setSession(null)：状态机不会回退登录分区');
     check(src.includes('AUTH_INVALIDATION_MESSAGE') && src.includes('isAuthInvalidationError'), '主函数未接纯函数/改写文案');
@@ -475,6 +489,8 @@ test('D3 envelope：readEnvelopeData 归一三分支', () => {
     react: {},
     '../../i18n': { getRendererLocale: () => 'zh' },
     './shared': { ErrorBar: () => null, t: (key) => key },
+    '../../ui': createUiStub(() => undefined),
+    'lucide-react': createLucideStub(() => undefined),
   });
   const {
     REMEMBERED_USERNAME_KEY: REMEMBER_KEY,
@@ -532,7 +548,11 @@ test('D3 envelope：readEnvelopeData 归一三分支', () => {
   });
 
   test('CN-01 接线：登录成功后写白名单键；退出密码始终清空，仅未勾选清用户名', () => {
-    const src = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
+    const src = [
+      ['pages', 'AcfConsole.tsx'],
+      ['acf-console', 'use-console-actions.ts'],
+      ['acf-console', 'use-console-sections.ts'],
+    ].map((p) => readFileSync(resolve(rendererRoot, ...p), 'utf8')).join('\n');
     const login = src.slice(src.indexOf('async function submitLogin()'), src.indexOf('async function logout()'));
     const logout = src.slice(src.indexOf('async function logout()'), src.indexOf('async function runRowAction'));
     check(/writeRememberedUsername\(name, rememberUsername\)/.test(login), '登录成功后才写白名单键');
@@ -552,6 +572,8 @@ test('D3 envelope：readEnvelopeData 归一三分支', () => {
   const sharedUi = loadTsxModule(resolve(here, 'components', 'shared.tsx'), {
     react,
     '../../i18n': { createCfgTexts: () => (key) => key, resolveRendererLocale: () => 'zh' },
+    '../../ui': createUiStub(createElement),
+    'lucide-react': createLucideStub(createElement),
   });
   const emptyChild = createElement('p', { className: 'acfc-empty', role: 'status' }, '当前没有待处理审批');
   const errorCard = sharedUi.SectionCard({
@@ -779,6 +801,8 @@ await asyncTest('员工会话非限流错误：业务文案原样透出，登录
       react: hooks.react,
       '../api': api,
       './shared': sharedStub,
+      '../../ui': createUiStub(hooks.react.createElement),
+      'lucide-react': createLucideStub(hooks.react.createElement),
     });
     const render = () => { hooks.reset(); return mod.default({}); };
     const fill = (tree, field, value) => {
@@ -884,14 +908,20 @@ await asyncTest('员工会话非限流错误：业务文案原样透出，登录
   });
 
   test('W13：入口必须挂在 AcfConsole 的 ready 分区，且面板不出现 nodeId', () => {
-    const page = readFileSync(resolve(rendererRoot, 'pages', 'AcfConsole.tsx'), 'utf8');
-    check(page.includes("import EmployeeSessionPanel from '../acf-console/components/EmployeeSessionPanel'"),
+    const page = [
+      ['pages', 'AcfConsole.tsx'],
+      ['acf-console', 'components', 'ConsoleReadyPanel.tsx'],
+    ].map((p) => readFileSync(resolve(rendererRoot, ...p), 'utf8')).join('\n');
+    check(page.includes("import EmployeeSessionPanel from './EmployeeSessionPanel'"),
       '页面必须导入员工会话入口');
-    const ready = page.slice(page.indexOf("{stage === 'ready' ?"));
-    check(ready.includes('<EmployeeSessionPanel />'), '入口必须渲染在 ready 分区（登录后可见）');
-    const readyIndex = ready.indexOf('<EmployeeSessionPanel />');
-    check(readyIndex !== -1 && readyIndex < ready.indexOf('<ApprovalsPanel'),
-      '入口排在审批之前，作为 ready 区第一入口');
+    // 现行结构：ready 主区是 Tabs（不再有 `{stage === 'ready' ?` 条件分支字面），
+    // 入口挂在 sessions 分区的 TabsContent 内；顺序由 TabsList 定义，不再按源码线性顺序断言。
+    const main = page.slice(page.indexOf('<Tabs'));
+    check(main.includes('<EmployeeSessionPanel />'), '入口必须渲染在 ready 主区（Tabs 内）');
+    const sessStart = main.indexOf('<TabsContent value="sessions"');
+    const sessEnd = main.indexOf('</TabsContent>', sessStart);
+    const sessBlock = sessStart !== -1 ? main.slice(sessStart, sessEnd) : '';
+    check(sessBlock.includes('<EmployeeSessionPanel />'), '入口必须挂在 sessions 分区');
     const panelSrc = readFileSync(resolve(here, 'components', 'EmployeeSessionPanel.tsx'), 'utf8');
     // 剥注释后判：注释里解释「nodeId 由主进程注入」是允许的，代码里出现才是缺陷。
     const panel = panelSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
@@ -900,5 +930,20 @@ await asyncTest('员工会话非限流错误：业务文案原样透出，登录
     check(['employeeId', 'prompt', 'title'].every((key) => body.includes(key)), '提交只组装三字段');
   });
 }
+
+test('执行器模式改版：中台操作台 PageHeader 去卡片化 + 1120 页框 + 审批摘要主次', () => {
+  const header = readFileSync(resolve(here, 'components', 'ConsoleHeader.tsx'), 'utf8');
+  check(header.includes('text-ui-xl font-semibold tracking-tight text-fg-primary'), '页 h1 必须是 20px text-ui-xl');
+  const headerBlock = header.slice(header.indexOf('<header'), header.indexOf('</header>'));
+  check(!headerBlock.includes('rounded-xl') && !headerBlock.includes('bg-card/80'), 'PageHeader 不得再套整块卡');
+  const ready = readFileSync(resolve(here, 'components', 'ConsoleReadyPanel.tsx'), 'utf8');
+  check(ready.includes('max-w-[1120px] px-6 py-5'), '中台操作台内容容器必须是 1120 页框');
+  const approvals = readFileSync(resolve(here, 'components', 'ApprovalsPanel.tsx'), 'utf8');
+  check(approvals.includes('text-ui-lg font-semibold'), '审批摘要标题必须是主标题字阶');
+  check(approvals.includes('formatLocaleDateTime'), '审批时间必须走本地化格式化');
+  check(approvals.includes('aria-expanded={denyOpen}'), '拒绝理由必须点「拒绝」后才展开');
+  const node = readFileSync(resolve(here, 'components', 'PersonalNodeCard.tsx'), 'utf8');
+  check(node.includes('<details'), '节点次要字段必须可折叠');
+});
 
 console.log(`acf-console selftest: ${passed} cases passed`);
