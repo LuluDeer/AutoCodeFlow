@@ -13,6 +13,345 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-21 · 成熟度 R21：文件树 compact folders / 真 Electron 续绿）
+
+- **依据**：R20 后补矩阵 H11 的 compact folders；1 worker 实现 + lead 验收。只合并单子目录链，不改 IPC、不造新数据。
+- **改动**：① `file-tree-virtual.ts` 新增纯函数 `compactDirectoryChains`：目录恰好一个子节点且也是目录时连续合并；显示名 `父/子/...`，path/children/status/changedCount/hasChanged 取最深真实值；分叉/文件子节点停止；不改入参、坏节点安全跳过、对已合并树幂等。② `WorkspaceFileTreeView` 在 `buildFileTree` 后、`flattenVisibleTree` 前应用；展开/折叠、右键、data-path 仍按最深 path，虚拟化/过滤/隐藏文件/拖拽保持。③ R20 隐藏文件 selftest 的内存替身补 identity `compactDirectoryChains`（经 lead 授权，未改断言）；`file-tree-virtual.selftest` 37→85 checks，覆盖纯函数、flatten depth/key、真实组件折叠/展开与源码接线。
+- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R21 VERIFY BROWSER OK`（`apps/executor-desktop/src/renderer` 合并行、折叠/展开、R20 隐藏开关共存，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4516 文件 / 31054 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r21/REPORT.md`。
+- **边界/后续**：中间目录不再有独立行/override；合并后深链 depth 变小，原先深层默认折叠的链可能默认展开（compact 固有表现）。未 commit/push。下一步：低风险矩阵项或其它真实契约。
+
+## 本次交接（2026-12-21 · 成熟度 R20：文件树隐藏文件开关 / 真 Electron 续绿）
+
+- **依据**：R19 后补矩阵 H12 的真实能力；2 worker 并行、文件边界互斥。主进程真实列目录，renderer 只做开关与刷新，不自动把隐藏文件内容注入 prompt。
+- **改动**：① `listWorkspaceFiles` 增可选 `showHidden`（默认 false）；开启时列出 `.env`/`.github/**`/`.gitignore`，仍排除 `.git`/`node_modules`/`dist`/`build`、符号链接与超限文件；IPC/preload/d.ts 只接受严格 true。② renderer 新增 `file-tree-hidden-toggle`（默认关、localStorage `localwb.files.showHidden.v1` 持久化、切换强制刷新），`normalizeWorkspaceFiles` 支持 allowHidden 但仍拒 `..`/保留目录；dev-mock 开启时追加 `.env`+`.github/config.yml`。③ 新 selftest 84 checks 接入 runner；浏览器验收修正持久化值断言（`'1'`/`'true'` 均接受）。
+- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R20 VERIFY BROWSER OK`（默认无 `.env`、开关后出现并持久化、关闭后消失，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4516 文件 / 31036 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r20/REPORT.md`。
+- **边界/后续**：开关为全局偏好、默认行为不变；隐藏文件不自动进入 prompt，仍受 containment/忽略目录/大小/数量上限约束。未 commit/push。下一步：低风险矩阵项或其它真实契约。
+
+## 本次交接（2026-12-21 · 成熟度 R19：会话行子会话徽标 / 复制会话 ID / 设置返回去重）
+
+- **依据**：R18 后补会话列表对真实子会话的可见性与行级复制入口；2 worker 并行、文件边界互斥。设置返回入口验收时发现侧栏已有唯一实现，改为去重而非新增第二按钮。
+- **改动**：① `session-row.tsx` 用真实 `parentId` 显示「子会话」徽标（`wb-rail-subagent-badge`），旧数据不显示；更多菜单新增复制真实 `item.id`（`wb-row-copy-id`），复用既有 `writeClipboardText` 桥，成功/桥缺失/拒绝/异常均有 `wb-row-copy-notice` 可见反馈。② `rail-status-texts.ts` 补 zh/en 文案；新增 `session-row-r19.selftest.mjs` 并接入 runner。③ 设置页：删除重复的标题栏「返回工作台」按钮、未使用 `shell.backToWorkbench` key 与对应 selftest；保留既有侧栏唯一入口并纳入浏览器验收。
+- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R19 VERIFY BROWSER OK`（子会话行徽标、复制反馈、设置返回工作台，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4515 文件 / 30999 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r19/REPORT.md`。
+- **边界/后续**：复制依赖既有 clipboard 桥；子会话徽标只表示真实 parentId，不提供进度/数量；设置返回入口是既有实现，本轮去重并验收。未 commit/push。下一步：低风险矩阵项或其它真实契约。
+
+## 本次交接（2026-12-21 · 成熟度 R18：子会话来源步骤锚点 / 真 Electron 续绿）
+
+- **依据**：R17 后按边界补真实来源步骤锚点；2 worker 并行、文件边界互斥。完整子代理调度/插件/分享/自动化仍缺契约，未造 UI。
+- **改动**：① `LocalSession.originStepId` 全链落盘与投影；`createSession` 在 parentId 存在时校验来源步骤必须精确命中父会话 `steps[].stepId`，非法/不存在/无父均拒绝且不落盘；旧路径不变。② `SubagentLauncher` 增加来源步骤下拉（≤20 项、默认最近 user step、testid `wb-subagent-origin-step`），`createSubsession` 透传锚点；Inspector 子会话目录行显示真实「来自第 N 步」（`wb-subagent-origin-label`），未知/脏值稳定占位。③ Lead 集成修复 `sessionSummaryOf` 保留 originStepId，否则事件合并后的摘要会丢失来源锚点。
+- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R18 VERIFY BROWSER OK`（来源步骤选择、带锚点创建、目录真实来源标签，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4514 文件 / 30982 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r18/REPORT.md`。
+- **边界/后续**：来源步骤仅为派生锚点，不自动跳回父步骤；完整编排/插件/分享/自动化仍缺真实契约。未 commit/push。下一步：低风险矩阵项或其它真实契约证据化。
+
+## 本次交接（2026-12-21 · 成熟度 R17：Inspector 子会话目录 / 钻取 / 真 Electron 续绿）
+
+- **依据**：R16 后只读复核 parentId 事实源与 Inspector tab 架构，确认目录/钻取只能来自真实 `LocalSession`；2 worker 并行、文件边界互斥。完整子代理调度/插件/分享/自动化仍缺契约，未造 UI。
+- **改动**：① Inspector 从 5 tab 扩为 6 tab，新增 `subagents`（中文「子会话」/英文 "Sub-sessions"），进入 `SidePaneTabId`/`SIDE_PANE_TAB_ORDER`，旧持久化未知 tab 继续过滤；同步更新 full-view/stage2-dock/ux-a/ux-b 的 5-tab 断言为 6 与顺序。② 新增 `InspectorSubagentsContent`，只列 `parentId === 当前会话 id` 的真实子会话（未软删、≤20 行），展示真实状态与 `updatedAt-createdAt` 时长，badge 只数活跃子会话；打开复用 `c.selectSession`、取消复用 `c.cancelSession`，busy/无桥/终态禁用取消。③ Lead 集成修复 loading/空态分支优先级与终态取消文案/禁用。
+- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R17 VERIFY BROWSER OK`（子会话 tab、目录行、钻取、取消后终态与禁用，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4514 文件 / 30969 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r17/REPORT.md`。
+- **边界/后续**：目录仅当前会话直接子会话，跨父历史/完整编排/插件/分享/自动化仍缺真实契约；时长为静态派生、不表示 ETA。未 commit/push。下一步：子会话来源锚点或低风险矩阵项。
+
+## 本次交接（2026-12-20 · 成熟度 R16：派生子会话 / 文件拖拽引用 / 真 Electron 续绿）
+
+- **依据**：R15 后先只读复核 R11/R9/R4 的子代理事实源，确认真值=持久化会话记录 + 进程内归属/世代，UI 只能派生；4 worker 并行、文件边界互斥。自动化/分享/插件会话内调用仍缺真实契约，未造 UI。
+- **改动**：① `LocalSession.parentId` + `createSession` 可选 parentId 全链：主进程按父会话解析可信 workspaceRoot/model/权限/审批规则，父不存在或软删拒绝，`subsession.selftest` 真落盘验证；renderer 新增 `createSubsession`/`SubagentLauncher`，后台工作项对真实 parentId 显示「子会话」徽标，支持打开/取消。② 文件树行自定义 MIME 拖拽到实际 ConversationPane composer，写入 `@<relative-path>` 引用（去重、不发送、无新 IPC）；`file-tree-dnd.ts` 55 checks。③ Lead 集成修复 `sessionSummaryOf` 保留 parentId、实际 composer drop 接线、DEV mock 子会话保持 running、size-cap helper 抽取与新 selftest stub。
+- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R16 VERIFY BROWSER OK`（派生子会话徽标/打开/取消、文件拖拽 @ 引用，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/UI/i18n/main 测试/build/git diff/codegraph sync/sem-sync 全 exit 0；size-caps exit 0（4513 文件 / 30962 函数 / 175 构造器）。证据 `artifacts/verification/desktop-reference-followup-r16/REPORT.md`。
+- **边界/后续**：子会话是真实 LocalSession，但尚无 originStepId/originToolCallId、独立状态面板与钻取页，不冒充完整多智能体；拖拽只写文本引用，附件内容读取/发送仍无真实载荷契约；自动化/分享/插件会话内调用仍缺后端/数据契约。未 commit/push。下一步：真实子代理状态/钻取或其他整类契约证据化。
+
+## 本次交接（2026-12-20 · 成熟度 R15：工作区分组排序 / 对话选区引用 / 真 Electron 续绿）
+
+- **依据**：R14 后补参考矩阵 B11 与 D20 的可真实落地部分；2 worker 并行、文件边界互斥；均纯 renderer、无新 IPC。
+- **改动**：① 新增 `workspace-order.ts` 与 `workspace-order.selftest`，会话栏分组头支持拖拽/drop 指示与 Ctrl/Cmd+Alt+↑/↓、Home/End，顺序持久化到 `acf-wb-workspace-order`；`SessionRail` 抽 `useWorkspacePreferences`，搜索/筛选/折叠/分页保持。② 新增 `selection-quote.ts`/`SelectionQuoteToolbar`，在对话正文选区显示浮动「引用到输入框」，生成 `> ` 引用块插入 composer（≤4000 字），焦点归位且不发送；composer/查找条/按钮内选区不触发。③ 浏览器验收暴露选区选择器需遍历正文文本节点，已修正验证脚本；size-cap 保持 exit 0。
+- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R15 VERIFY BROWSER OK`（选区引用写入 composer；两个工作区分组 Ctrl+Alt+↓ 顺序变化并持久化，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/i18n/UI 守卫/main 测试/git diff/codegraph sync/sem-sync 全 exit 0；size-cap exit 0。证据 `artifacts/verification/desktop-reference-followup-r15/REPORT.md`。
+- **边界/后续**：工作区顺序仅本地 localStorage；选区引用不覆盖浏览器级全选等非正文端点；`git-write.selftest.mjs` 有 R10 带理由测试 ALLOW；未 commit/push。下一步：真实子代理调度或自动化/插件/分享契约；低优先项只补真实数据可支撑的部分。
+
+## 本次交接（2026-12-20 · 成熟度 R14：Git 写权限开关 / Diff 内查找 / 真 Electron 续绿）
+
+- **依据**：R13 后补 Git 写的全局安全开关与 Diff 内查找；3 worker 并行、文件边界互斥；配置键新增联动 sanitize/export/readKeys。
+- **改动**：① `AppConfig.gitWriteEnabled` 默认 true（旧行为不变），`gitWriteFromIpc` 在 parse 后、resolve 前检查，关闭时零副作用拒绝；`WorkspaceGitStatus.writesEnabled` 全链投影；设置页新增 `cfg-git-write-enabled` 开关，GitStatusPane 关闭时禁用全部写入口并显示 `git-write-disabled`。② `DiffPreviewPane` 支持 Ctrl/Cmd+F 字面查找/高亮/计数/回环/Esc 归焦，新增 `diff-find.ts`/texts/selftest，不改 parseDiffLines 数据。③ DEV mock 同步 writesEnabled 与关闭拒绝；size-cap 保持 exit 0。
+- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R14 VERIFY BROWSER OK`（设置关闭后 Git 写入口全禁用；Diff 查找 accent 命中/高亮/关闭，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/i18n/UI 守卫/main 测试/git diff/codegraph sync/sem-sync 全 exit 0；size-cap exit 0。证据 `artifacts/verification/desktop-reference-followup-r14/REPORT.md`。
+- **边界/后续**：Git 写权限为全局开关非按会话/仓库；Diff 查找只搜当前已渲染 diff 文本；`git-write.selftest.mjs` 有 R10 带理由测试 ALLOW；未 commit/push。下一步：真实子代理调度或自动化/插件/分享契约；矩阵低优先项只能补真实数据可支撑的部分。
+
+## 本次交接（2026-12-20 · 成熟度 R13：显式 remote/branch push / 上下文配额提示 / 真 Electron 续绿）
+
+- **依据**：R12 后补完 push 的显式目标半边与 D22 配额提示；3 worker 并行、文件边界互斥；浏览器验收暴露 contextWindow 从未接入，已补真实模型窗口派生。
+- **改动**：① push 支持可选 `remote+branch`（必须成对），主进程白名单校验远程/本地分支，真 `git push <remote> <branch>`、审计、脱敏；`WorkspaceGitStatus.remotes` + UI 改目标/无 upstream 双选择 + DEV mock。② 新增 `quotaBannerOf`/`QuotaBanner`，用真实 usageTotal/contextWindow，≥80% warning、≥95% danger；`LocalWorkbenchRender.contextWindowOf` 从 provider modelConfigs 派生真实窗口。③ api.ts 等价压缩、GitStatusPane 主函数保持 ≤300，size-cap exit 0。
+- **验证（最高：浏览器级 + 真 Electron；push 为真实 bare remote 集成）**：`verify-browser.cjs` → `R13 VERIFY BROWSER OK`（注入 180k/200k 显示 90% 配额；显式 origin/main push 成功反馈，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/i18n/UI 守卫/main 测试/git diff/codegraph sync/sem-sync 全 exit 0；size-cap exit 0。证据 `artifacts/verification/desktop-reference-followup-r13/REPORT.md`。
+- **边界/后续**：显式 push 只支持本地分支→同名远程分支，不支持 force/delete/自定义远端分支；配额提示只在数据已知时显示；后台工作仍非完整子代理调度；`git-write.selftest.mjs` 有 R10 带理由测试 ALLOW；未 commit/push。下一步：全局 Git 写权限开关或真实子代理调度契约。
+
+## 本次交接（2026-12-20 · 成熟度 R12：后台工作面板 / Git 分支切换 / 真 Electron 续绿）
+
+- **依据**：R11 后继续补 D21 后台工作与 I4 分支切换；3 个 worker 并行、文件边界互斥；后台工作只用真实活跃会话，分支切换只列真实本地分支。
+- **改动**：① 新增 `background-works.ts`/`BackgroundWorksPanel.tsx`/texts/selftest，控制器新增 `cancelSession(id)`，ConversationPane 在状态条后挂真实活跃会话列表，可打开/取消，不伪造子代理/进度。② `gitWrite` 新增 `switchBranch`：本地分支白名单、真 `git switch`、审计 step、脱敏错误；`WorkspaceGitStatus.branches` + UI 分支选择器/确认弹窗 + DEV mock 状态迁移。③ GitStatusPane 抽子组件压回 ≤300，api.ts 等价压缩，size-cap 保持 exit 0。
+- **验证（最高：浏览器级 + 真 Electron；分支切换主进程为真实 git 集成）**：`verify-browser.cjs` → `R12 VERIFY BROWSER OK`（后台工作取消、分支选择器→确认→胶囊更新，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；typecheck/test/lint/build/i18n/UI 守卫/main 测试/git diff/codegraph sync/sem-sync 全 exit 0；size-cap 仍 exit 0。证据 `artifacts/verification/desktop-reference-followup-r12/REPORT.md`。
+- **边界/后续**：push 仍只支持 upstream、无全局 Git 写开关；后台工作仅真实会话非完整子代理系统；`git-write.selftest.mjs` 有 R10 带理由测试 ALLOW；未 commit/push。下一步：显式 remote/branch push 契约、全局 Git 写权限开关、自动化/插件/分享契约证据化。
+
+## 本次交接（2026-12-20 · 成熟度 R11：Full View floating composer / size-cap error 清零 / 真 Electron 续绿）
+
+- **依据**：R10 后补完 Full View 对话的浮动 composer 单实例，并把最后 5 处 size-cap error 清零；4 个 worker 并行、文件边界互斥。
+- **改动**：① `ConversationPane` 新增可选 `composerMode`，Full View 对话 surface 复用同一 composer 切为 floating；新增 `use-elevated-composer-inset`，ResizeObserver 量 footer 高度并给滚动区写 `clamp(h+16,96,360)` 的 padding；标记 `wb-composer-floating`/`data-composer-mode`。② 浏览器验收暴露焦点回弹会把切回对话重置为详情，`FullViewSurface` Tabs 改 `activationMode='manual'` 后稳定。③ size-cap：`ipc.ts`/`service.ts`/`service.selftest.ts`/`App.tsx`/`dev-mock/local-agent-channels.ts` 全部行为等价拆分，`check:size-caps` **exit 0**（R10 的 5 → 0），未上调 baseline、未新增产品 ALLOW。
+- **验证（最高：浏览器级 + 真 Electron）**：`verify-browser.cjs` → `R11 VERIFY BROWSER OK`（普通 docked / Full View floating 唯一 composer / inset > docked / 切详情 0 composer / 切回 1 composer，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；typecheck/test/lint/build/i18n/UI 守卫/main 测试/git diff/codegraph sync/sem-sync 全 exit 0；size-cap 自检 exit 0。证据 `artifacts/verification/desktop-reference-followup-r11/REPORT.md`。
+- **边界/后续**：`git-write.selftest.mjs` 仍有 R10 带理由的测试 ALLOW；warn 级体量提示仍在但 error 清零；push 仍只支持 upstream，无全局 Git 写开关；未 commit/push。下一步：保持 error 清零，按需证据化显式 remote/branch push、权限开关、子代理/插件等整类。
+
+## 本次交接（2026-12-20 · 成熟度 R10：Git push 与上游确认 / size-cap 13→5 / 真 Electron 续绿）
+
+- **依据**：R9 后补完 Git 写操作的 push 半边，并继续清理大文件；4 个 worker 并行、文件边界互斥；push 只推已配置 upstream，不接受 renderer 自报 remote/branch，避免注入面。
+- **改动**：① `gitWrite` action 扩为 stage/unstage/commit/push；主进程解析 upstream、校验 remote 存在、执行 `git push <remote> <branch>`，沿用超时/脱敏/审计 step；`service.recordGitWriteAudit` 最小扩展 push 白名单；`WorkspaceGitStatus.upstream` 与 `GitWriteResult.target` 同步。② `GitStatusPane` 增加推送入口与上游目标，无 upstream 禁用；`GitWriteDialog` 要求逐字输入 `push` 才启用确认；DEV mock 模拟 ahead→0 与目标回执。③ size-cap 续清 `ModelsSection`/`StatusWindow`/`WorkbenchPage`/`LocalWorkbench`/`SessionRail`/`session-rail-parts`，error 13→5，未动 baseline。④ 集成修复：`api.gitWrite` push 分支误落 paths 校验，已修并压缩行数避免新增 size-cap error。
+- **验证（最高：浏览器级 + 真 Electron；push 主进程为真实 bare remote 集成）**：`git-write.selftest.ts` 临时仓库真 push 并断言 bare HEAD/审计/负例；`verify-browser.cjs` → `R10 VERIFY BROWSER OK`（目标展示、确认词门槛、成功反馈，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；全量 typecheck/test/lint/build/i18n/UI 守卫/main 测试 + admin-web 5020 vitest + diff check + 图谱/语义同步全 exit 0；size-cap 仍红但 13→5。证据 `artifacts/verification/desktop-reference-followup-r10/REPORT.md`。
+- **边界/后续**：push 只支持已配置 upstream，无全局 Git 写权限开关；size-cap 剩 5 处（ipc.ts/service.selftest.ts/service.ts/App.tsx/dev-mock）；`git-write.selftest.mjs` 有带理由 ALLOW（非产品代码）；未 commit/push。下一步：剩余 5 处 size-cap、Full View floating composer、可选显式 remote/branch 契约。
+
+## 本次交接（2026-12-20 · 成熟度 R9：Git 本地写操作与审计 / size-cap 18→13 / 真 Electron 续绿）
+
+- **依据**：R8 后继续补 I4 的本地部分（stage/unstage/commit），并继续清理 size-cap；3 个 worker 并行、文件边界互斥；push 因 remote/凭据契约未证据化，本轮明确不做。
+- **改动**：① 新增 `main/local-agent/git-write.ts` 单通道 `localAgent:gitWrite`：sessionId 可信 workspaceRoot、路径 containment（拒绝对径/穿越/符号链/`.git`）、真实 `git add`/`git restore --staged`/`git commit`、错误信息脱敏；service 新增 `recordGitWriteAudit` 把 action/paths/短 hash 作为 system step 落会话并 emit。② preload/d.ts/types/api 同步；DEV mock 用 per-session 内存表模拟状态迁移。③ `GitStatusPane` 增加逐行暂存/取消暂存与头部提交入口，`GitWriteDialog` 提供精确路径/消息确认、Esc/焦点归还、错误保留；`InspectorFilesContent` 接线并在成功后刷新。④ size-cap 续清：`SystemSection`/`use-config-state`/`ConversationStep`/`shared-step-row` 拆分，error 18→13，未动 baseline。
+- **验证（最高：浏览器级 + 真 Electron；git 主进程为真实进程内集成）**：`git-write.selftest.ts` 在临时仓库真跑 git 正反例并落审计；`verify-browser.cjs` → `R9 VERIFY BROWSER OK`（暂存/取消暂存/提交状态迁移、空消息禁用、0 console error）；真 Electron `desktop-smoke` 8/8（白名单补 `gitWrite`）、`workbench-ux` 21/21、`true-journey` 1/1。`typecheck:renderer`/`test:renderer`/`lint:renderer`/`build:renderer`/`check:ui-design-system`/`check:i18n`/`test:main`/`build:main`/`git diff --check`/`codegraph sync`/`make sem-sync` 全 exit 0；size-cap 仍红但 18→13。证据 `artifacts/verification/desktop-reference-followup-r9/REPORT.md`。
+- **边界/后续**：未做 push（remote/upstream/凭据契约待证据化）；Git 写操作只有会话级信任 + UI 显式确认，无独立全局开关；size-cap 剩 13 处历史超限；未 commit/push。下一步：push 契约与权限开关、继续拆大文件、Full View floating composer。
+
+## 本次交接（2026-12-20 · 成熟度 R8：对话消息队列 / 编辑用户消息 / size-cap 21→18 / test:main 全绿）
+
+- **依据**：R7 后继续补 D13 队列与 D14 编辑消息闭环，并顺手收口主进程陈旧断言与 size-cap；5 个 worker 并行/接力、文件边界互斥；D13 纯 renderer，D14 复用既有 forkSession 通道，无新 IPC。
+- **改动**：① D13 新增 `conversation/message-queue.ts` + `MessageQueuePanel.tsx` + texts/selftest，控制器持有 runtime：按会话 localStorage 持久化（消毒/20 条上限）、活跃态 Enter 入队、编辑/删除/手动发送、仅真实 active→succeeded 转换才自动发队首；全局单飞 + epoch/selectedId 防过期回包，取消/failed 不自动续跑。② D14 后端 `forkSession(id,targetStepId,messageOverride?)`：复制前缀并替换目标 user step 的 `summary/detail`，校验 user/空/超长，首个 user 步更新 goal，原会话只读；IPC/preload/d.ts/renderer types/api/dev-mock 同步。③ D14 UI 新增 `user-message-edit.ts`、`UserMessageEditForm.tsx` + texts/selftest，`ConversationMessage` 加可选编辑按钮，`ConversationPane` 保存后 fork 并选中新会话；旧消息/assistant/活跃态不出现。④ `ConnectionSection`/`AgentSettingsSection` 主函数拆分 + 删除 ConfigPage 陈旧基线（21→18）；4 个陈旧主进程 selftest 迁到真实实现位置，TR-08 降级提示在 `GeneralSection` 补回，`ipc-sender-guard` 允许可选 deps 但保留首参 GuardedIpcMain 判据。
+- **验证（最高：浏览器级 + 真 Electron 全量回归）**：`verify-browser.cjs` → `R8 VERIFY BROWSER OK`（成功自动出队、取消暂停后手动续发、编辑 fork 原会话只读，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；`typecheck:renderer` / `test:renderer` / `lint:renderer` / `build:renderer` / `check:ui-design-system` / `check:i18n` / **`test:main`** / `build:main` / `git diff --check` / `codegraph sync` / `make sem-sync` 全 exit 0；`check:size-caps` 仍红但 21→18，未上调 baseline。证据 `artifacts/verification/desktop-reference-followup-r8/REPORT.md`。
+- **边界/后续**：size-cap 剩 18 处历史超限；队列 localStorage 配额失败仅内存；Full View 仍 docked composer；Git 写操作/子代理/插件/分享仍缺契约；未 commit/push。下一步优先拆剩余大文件，再做 Git 写操作权限设计与 floating composer。
+
+## 本次交接（2026-12-20 · 成熟度 R7：Full View 对话 surface / SessionInspector 大函数拆分 / size-cap 24→21）
+
+- **依据**：R6 后补 F6 Full View 对话工作区，并拆掉长期超限的 SessionInspector 主函数；2 个 worker 并行、文件边界互斥。
+- **改动**：① `LocalWorkbench.tsx` 新增 `fullViewSurface`（conversation/inspector），把原内联 ConversationPane props 抽成唯一 `conversationProps`，正常态与 Full View 对话 surface 共用；新增 `WorkbenchConversation.tsx` 透传包装、`FullViewSurface.tsx` 用共享 Tabs 原语提供 `wb-fullview-surface-toggle/-conversation/-inspector`，同一时刻只挂一个对话/Inspector。② SessionInspector 拆为 `InspectorFilesContent.tsx`（文件树/Diff/Git）、`InspectorStaticContent.tsx`（概览/审批）、`InspectorShell.tsx`（tab 生命周期/快捷键/焦点/菜单/Header/Content）与瘦身后的 `SessionInspector.tsx`：主文件 1374→245 行、主函数 465→~151 行；所有 data-testid/role/aria/拖排/键盘/Full View 按钮/文件过滤/导出定位反馈保持。③ 新 selftest `full-view-surface.selftest.mjs` 接入 runner；多份 selftest 用 `inspector-selftest-modules.mjs` 注入拆出模块，断言未放宽。
+- **验证（最高：浏览器级 + 真 Electron 回归）**：`verify-browser.cjs` → `R7 VERIFY BROWSER OK`（Full View 默认详情→切对话唯一 composer→切回详情；Inspector 五 tab 可切换、拖拽 overview→artifacts 后顺序变化，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；`typecheck:renderer` / `test:renderer` / `lint:renderer` / `build:renderer` / `check:ui-design-system` / `check:i18n` / `git diff --check` 全 0；`codegraph sync`、`make sem-sync` 0；size-cap 全仓错误 24→21、Inspector 相关文件零告警。证据 `artifacts/verification/desktop-reference-followup-r7/REPORT.md`。
+- **边界/后续**：`check:size-caps` 仍红（21 处历史超限，不含 Inspector），未上调 baseline；Full View 对话 surface 用 docked composer，未做 floating composer 单实例；未 commit/push。下一步：对话 queue/edit、Git 写操作权限设计、可选 Full View floating composer、清理剩余 size-cap 历史项。
+
+## 本次交接（2026-12-20 · 成熟度 R6：文件树虚拟化 / Inspector tab 拖拽排序 / 真 Electron 续绿）
+
+- **依据**：R5 后继续补 H7 大目录性能与 F4 tab 排序，2 个 worker 并行，均纯 renderer、无 IPC 变更。
+- **改动**：① 新增 `file-tree-virtual.ts`（flattenVisibleTree + sliceVisibleRows，28px 行高/overscan 8），`WorkspaceFileTreeView.tsx` 接滚动容器与 ResizeObserver，过滤回顶、展开折叠保留滚动；600 文件 DOM 行数从全量降到 12–14，testid/右键/checkbox/搜索/仅看变更不回归。② `workbenchSidePane.ts` 新增 `reorderSidePaneTab`，读取持久化时不再 sortTabs 覆盖用户顺序，新 tab 追加末尾；`SessionInspector.tsx` 的 visibleTabs 按 open 顺序映射，tab draggable + data-drag-source + HTML5 drag/drop + Ctrl/Cmd+Alt+←/→ 重排，关闭/重开/键盘导航保留。③ 新 selftest 接入 local-agent runner（file-tree-virtual、full-view.check、workbench-stage2-dock.check）。
+- **验证（最高：浏览器级 + 真 Electron 回归）**：`verify-browser.cjs` → `R6 VERIFY BROWSER OK`（600 文件初始 12 行/滚到底 14 行、scrollHeight 5666、过滤入口在；tab 拖拽 overview→artifacts 后顺序变化、刷新保持，0 console error）；真 Electron `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1；`typecheck:renderer` / `test:renderer` / `lint:renderer` / `build:renderer` / `check:ui-design-system` / `check:i18n` / `git diff --check` 全 0；`codegraph sync`、`make sem-sync` 0。证据 `artifacts/verification/desktop-reference-followup-r6/REPORT.md`。
+- **边界/后续**：`check:size-caps` 仍红，SessionInspector 非注释行 1300 / 函数体 465（本轮拖拽排序有所增长）；未 commit/push。下一步拆分 SessionInspector 大函数、Full View 对话 tab/浮动 composer、对话 queue/edit、Git 写操作权限设计。
+
+## 本次交接（2026-12-20 · 成熟度 R5：终端多 tab / i18n 守卫转绿 / 真 Electron 续绿）
+
+- **依据**：R4 后继续补 G3 终端多 tab（主进程契约 + 渲染层 UI）与长期 i18n 红；3 个 worker 并行。
+- **改动**：① 新增 `main/local-agent/terminal-session-id.ts` 与 `createTerminalSessionFromIpc`：full id=`${base}::tab::${n}`（n=1 兼容 base，2..4 带 suffix），先用 base 走 `resolveIpcWorkspaceRoot`，PTY 注册/write/resize/kill/onTerminalData 仍用 full id；恶意 suffix 拒绝。② 新增 `renderer/local-agent/terminal-session-id.ts` 与 `TerminalSessionPane` tab strip（`wb-terminal-tabs/-tab/-tab-new/-tab-close`），每 tab 独立 registry state/PTY/scrollback/历史/cwd，最多 4 tab，关闭 last tab 才 onClose；运行时 attach/数据订阅/创建/滚动抽成顶层 hook 避免新增 size-cap 告警。③ `texts-plan.ts` 恢复 ZH/EN 对象字面量并保留兼容别名；`check-i18n-keys.mjs` 纳入 `*-texts.ts` 后缀表与无引号键解析，10 条 selftest 覆盖正反例，判据未放宽。
+- **验证（最高：终端本体浏览器级 + 主进程单测；全量回归真 Electron）**：主进程 `build:main` + `bridge.selftest` 通过（suffix 创建 base 校验/full PTY key/旧 id 兼容/恶意 suffix 拒绝）；浏览器 `verify-browser.cjs` → `R5 TERMINAL TABS VERIFY OK`（第一 tab 原 id、新建 fullId、草稿隔离、关闭 kill fullId、0 console error）；真 Electron 回归 `desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1（未新增终端 tab 真机专测）；`typecheck:renderer` / `test:renderer` / `lint:renderer` / `build:renderer` / `check:ui-design-system` / **`check:i18n` 0（18 表/966 键/628 引用）** / `git diff --check` 全 0；`codegraph sync`、`make sem-sync` 0。证据 `artifacts/verification/desktop-reference-followup-r5/REPORT.md`。
+- **边界/后续**：`check:size-caps` 仍红（历史超限，未上调 baseline）；未 commit/push。下一步：补真 Electron 终端 tab 专测，继续对话 queue/edit、Git 写操作权限设计、文件树懒加载/虚拟滚动。
+
+## 本次交接（2026-12-20 · 成熟度 R4：可配置快捷键 / 失败轮次重试 / 文件树 Git 变更过滤 / 真 Electron 续绿）
+
+- **依据**：R3 真 Electron 全绿后，按差距矩阵继续补三条纯 renderer 可落地路径；3 个 worker 并行、文件边界互斥，无新 IPC/preload/main 通道。
+- **改动**：① **K3/L4**：新增 `shortcuts/shortcut-preferences.ts`（默认绑定/归一/load/save/reset/冲突检测，坏值回落默认），`resolveGlobalShortcut(input, bindings?)` 双签名保持旧行为；`App.tsx` 用 `bindingsRef` + storage/`acf:shortcuts-changed` 监听；设置页新增 `shortcuts` 视图与 `ShortcutSettingsSection.tsx`（12 动作、改键捕获、冲突提示、恢复默认、本地 zh/en 文案）。② **D15**：新增 `conversation/retry-turn.ts` + `conversation-retry-texts.ts`，在失败会话失败卡下提供唯一 `wb-retry-turn`，从最近 user stepId 调 `api.forkSession`（新分支），缺 stepId/缺桥/busy 时禁用并说明原因；不改 ConversationPaneProps/IPC。③ **I5**：新增 `file-tree-git-filter.ts`，`WorkspaceFileTreeView.tsx` 加 `file-tree-changed-toggle`，复用 gitEntries+changedPaths 只显示变更文件，空态 `file-tree-changed-empty`，与搜索组合；同轮把目录展开/右键菜单辅助函数抽到组件顶层，避免新增 size-cap 告警。④ 集成修复：新 selftest 接入 `local-agent.selftest.mjs`，5 个加载 ConversationPane 的 selftest 补齐 retry-turn 依赖注入。
+- **验证（最高=真 Electron）**：`unset ELECTRON_RUN_AS_NODE`，Electron 45.8.2，dist 本轮重建：`desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1 全绿（日志 `artifacts/verification/desktop-reference-followup-r4/electron/*.log`）。浏览器级 `verify-browser.cjs` → `R4 VERIFY BROWSER OK`：快捷键 12 行/改键持久化/冲突/恢复/自定义 Ctrl+P 打开命令中心；重试 forkSession 收到 `{id:'sess-dep-failed',targetStepId:'f-1'}`；Git 过滤开关 aria-pressed 切换且仅保留 M 文件、关闭恢复，0 console error。`typecheck:renderer` / `test:renderer`（shortcut-preferences 85、retry-turn 42、file-tree-git-filter 33）/ `lint:renderer` / `build:renderer` / `check:ui-design-system` / `git diff --check` 全 0；`codegraph sync`、`make sem-sync` 0。证据 `artifacts/verification/desktop-reference-followup-r4/REPORT.md`。
+- **边界/后续**：`check:i18n`（texts-plan.ts 历史结构红）、`check:size-caps`（历史超限，未上调 baseline）仍红；未 commit/push。目标循环继续：下一批先做对话 queue/edit、终端多 tab（需 PTY 生命周期/主进程契约）与文件树懒加载/虚拟滚动；并清理历史 i18n/size-cap 红。
+
+## 本次交接（2026-12-19 · 成熟度 R3：历史深链/命令中心全量历史 / 对话状态条 / 文件Git自动刷新 / 真 Electron 全绿）
+
+- **依据**：R2 后继续补功能面，3 个并行 worker（history/status/refresh）+ 1 个真 Electron 验证 worker；另由 lead 修复真 Electron 暴露的 2 个产品缺陷。无新 IPC/preload 通道。
+- **改动**：① **J8**：`components/command-center/{history-search,history-deep-link}.ts` + `CommandCenter.tsx` 接 `getHistory`（打开时按需一次，数组/`{records|items}` 容错、最多 20 条/显示 8 条，新增「历史执行」组）；`pages/executor/history-v2-deep-link.ts` + `use-history-v2-deep-link.ts` + `history-v2-bridge.ts` 为实际渲染的 `HistoryPageV2.tsx` 补 `TAB_SWITCH_EVENT` 深链监听、已加载立即选中、未加载沿 `getHistoryBefore` ≤50 页翻页；`OverviewPage.tsx` 失败行改 `requestTabSwitch('history',{historyExecutionId})`；`App.tsx` 旧 `acf:open-executor-history` 转发白名单深链（不再只切 tab）。② **D18**：`conversation/status-strip.ts` + `conversation-status-texts.ts`，`ConversationPane.tsx` 在 find 栏下/滚动区上挂单行只读 `wb-conversation-status-strip`（阶段/目标/改动数/待审批>0），高度 ~25.6px，landing 隐藏；不造假 iteration/budget。③ **H8/I7**：`refresh-on-focus.ts`（8s 防抖/30s 可见轮询/单飞），`SessionInspector.tsx` FilesContent 的 tree/git 自动刷新（diff/隐藏不轮询），`useWorkspaceFileContext.ts` focus/visible 刷新文件列表；手动刷新保留。④ **真实缺陷修复**：`composer/action-state.ts` 修正 `ComposerToolbar` 的 `canSubmitOverride` 反转（此前正文非空发送键仍 disabled）；`composer/chips.ts` 让 picker 勾选路径并入 chips（此前勾选不显示 chip）。⑤ 抽 hook 收口 size：CommandCenter/HistoryPageV2 函数体不再新增超限；e2e 夹具按当前 IA 更新（openWorkbench 无 `#workbench-tab`、landing 4 建议词、readiness 移除、WB-06 WorkbenchDock DOM、R4 唯一主区空态、状态筛选走 filter panel、true-journey 发送键/Inspector docked/fixture 终态）。
+- **验证（最高=真 Electron）**：`unset ELECTRON_RUN_AS_NODE`，Electron 45.8.2 真实 `_electron` 启动，dist 23:03 构建：`desktop-smoke` 8/8、`workbench-ux` 21/21、`true-journey` 1/1 全绿（日志 `artifacts/verification/desktop-reference-followup-r3/electron/*.log`，修复前保留 `*.before-fix.log`）。浏览器级 `verify-browser.cjs` → `R3 VERIFY BROWSER OK`（状态条 25.6px/文案/计数/landing 隐藏、总览深链 exec-20261218-02 与 ⌘K exec-20261218-03 选中、focus 刷新 files/git 各 +1 无风暴、发送键有正文可用，0 console error）。`typecheck:renderer` / `test:renderer`（command-center 124、history-v2-deep-link 26、conversation-status 64、refresh-on-focus 87、composer action-state 6、chips 7）/ `lint:renderer` / `build:renderer` / `check:ui-design-system` / `git diff --check` 全 0；`codegraph sync`、`make sem-sync` 0。证据 `artifacts/verification/desktop-reference-followup-r3/REPORT.md`。
+- **边界/后续**：`check:i18n`（texts-plan.ts 历史结构红）、`check:size-caps`（历史超限，未上调 baseline）仍红；未 commit/push。目标循环继续：下一批可做对话 queue/edit/retry、终端多 tab（需主进程 PTY 契约）、Git 写操作（需权限设计）、可配置快捷键、文件树懒加载/虚拟滚动；并清理历史 i18n/size-cap 红。
+
+## 本次交接（2026-12-19 · 成熟度 R2：总览去重 / 设置页密度 / 工作台空态 / 顶栏帮助）
+
+- **本轮依据**：上一轮 4 条参考对齐路径已完成；视觉复核列出 4 个高优先 UX 缺口（总览「今日执行」重复、设置三区空白、landing 无最近会话锚点、搜索空态左右双份），另加矩阵 C6 Help 入口。4 个 worker 并行、文件边界互斥；本轮仍纯 renderer，无 IPC/schema 变更。
+- **改动**：① `pages/executor/OverviewPage.tsx` + `overview-parts.tsx` + `overview-texts.ts` 去重：StatusBelt 改三问（运行/接活/待处理），今日次数/成功率只留在唯一 KpiRow；页头摘要改「今日明细」；`overview-status-belt`/`overview-kpi*`/起停/健康/失败/日志 testid 全保留。② 新 `pages/settings/settings-density.tsx` + texts + `AppearanceSection`/`SystemSection`/`ResourceSection`：三区补真实生效摘要/引导 footer，不造假统计、不动字段归属；外观/运行时/MCP 空白降到 207/135/26px。③ 新 `local-agent/workbench-empty.ts` + texts：landing 显示 3 条真实最近会话（过滤 deleted、updatedAt 倒序、可点进入）；搜索零命中只保留主区唯一 `wb-main-filtered-out` + 唯一 `wb-empty-clear-filter`，左栏 filtered 不再重复。④ 新 `local-agent/components/header-help-menu.tsx` + `header-help-texts.ts`：会话态 `wb-header-help` 菜单列 7 条真实快捷键 + 打开命令中心，Esc/外点/方向键关闭与焦点归还；无假文档/反馈 URL。⑤ landing 最近会话抽成同文件 top-level render helper，避开 size-cap 新增告警；`docs/design/client-ui-design-system.md` 回写实际色值/暗色对比度/设置宽度断点/三问 Hero。
+- **验证（最高=浏览器级 Playwright + vite dev DEV mock，1440×900）**：`artifacts/verification/desktop-reference-followup-r2/verify-browser.cjs` → `R2 VERIFY BROWSER OK`，0 console/page error；总览「今日执行」=1、h1=1/20px；设置三区 summary 各 1、空白 207/135/26px；landing recent 3、greeting→composer 136px、1 greeting/4 suggestions；零命中主区 1/左栏 0/CTA 1，可清空恢复并点最近会话进入；Help 7 条快捷键、Esc 焦点归还、命令中心动作、More 四项未回归。`typecheck:renderer` / `test:renderer`（含 header-help、workbench-empty 81、overview-density、settings-density 117）/ `lint:renderer` / `build:renderer` / `check:ui-design-system` exit 0。证据 `artifacts/verification/desktop-reference-followup-r2/{REPORT.md,integration/run2.log,after/}`。
+- **边界/后续**：`check:i18n`（texts-plan.ts 旧结构）、`check:size-caps` 历史超限仍红（未改 baseline；本轮 landing 新 helper 未新增告警）；顺手清掉 Wizard.tsx:816 旧尾空行后 `git diff --check` 回 0。未跑真 Electron；未 commit/push。目标循环继续，下一批优先真 Electron 回归 + 对话 queue/edit/retry、文件树懒加载/虚拟滚动、命令中心全量历史；历史红项需单独立项清。
+
+## 本次交接（2026-12-19 · 参考库对齐第三轮：对话内查找 / 终端搜索折叠 / 文件树 Git 状态右键 / 实宽自动收起）
+
+- **依据**：GAP-MATRIX 旧快照复核后从 158 项 -> ✅73 / 🟡20 / ❌60 / —5；旧 Top10 多已落地、用户已否的 side quickbar 不重做。本轮 4 个并行 worker 切片均纯 renderer、不改 IPC schema：D12 对话内查找、G10 底部终端搜索/折叠/回底、H5/H9 文件树 Git 字母+右键、A4 conversation 实宽自动收起（<480 收 Inspector / <360 收会话栏，只缩不自动复原，手动恢复才解锁）。
+- **改动**：新增 `local-agent/conversation-find.ts` + `conversation-find-texts.ts` + selftest（ConversationPane 内 Ctrl/Cmd+F find bar、i/N 计数、mark data-current、next/prev 回环；MarkdownProse 仅加可选 find prop）；`local-agent/terminal-search.ts` + texts + selftest（BottomTerminalPane 搜索/折叠 24 行组/回底；只服务无会话底部终端，未动 TerminalSessionPane）；`local-agent/file-tree-status.ts` + file-tree-context.tsx + texts + selftest（M/A/D/R/U/? 状态字母、目录聚合 D、右键 preview/copy-path/reveal；SessionInspector FilesContent 传 gitEntries）；`local-agent/conversation/width-auto-collapse.ts` + selftest + LocalWorkbench ResizeObserver 接线。`local-agent.selftest.mjs` 接 4 个新 selftest；修 `dev-mock/local-agent-channels.ts` 的 typecheck unknown 收窄。
+- **验证（最高=浏览器级 Playwright + 现有 vite dev DEV mock，1440×900）**：`artifacts/verification/desktop-reference-followup/verify-browser.cjs` -> `VERIFY BROWSER OK`，0 console/page error；实测对话查找 1/2→2/2→1/2、2 命中；文件树 App.tsx=A / globals.css=D / LocalWorkbench.tsx=R、右键复制到剪贴板；终端 30 行、折叠 24、ERROR 1/6 6 命中、回到底部；480→inspector、370→sidebar 自动收，回 1440 保持，手动恢复解锁。`typecheck:renderer` / `test:renderer`（含 80+98+66 check 新 selftest）/ `lint:renderer` / `build:renderer` / `check:ui-design-system` exit 0。证据 `artifacts/verification/desktop-reference-followup/{REPORT.md,verify-browser-output.txt,baseline/run.log,integration/run1.log,after/}`。
+- **边界/后续**：浏览器级+DEV mock，未跑真 Electron；`check:i18n` 旧结构红、`git diff --check` Wizard.tsx:816 既有尾空行、`check:size-caps` 23 处既有超限仍红（不作通过依据、未改 baseline）；未 commit/push。视觉复核待做 4 项：执行器总览「今日执行」重复、设置三区空白、landing 无最近会话锚点、搜索空态双份；docs 设计系统色值/断点漂移待回写。
+
+## 本次交接（2026-12-19 · 设置页全面重构：独立设置工作区 / 单一页头 / 双列扩展）
+
+- **用户反馈**：要求按工作台/执行器既有设计逻辑与本地参考库设计语言全面优化设置页；追加指出「在工作台点设置为什么跳到工作台再打开设置页」；复查截图后直说「有没有觉得丑」，要求继续压掉重复页头与过空排版。
+- **改动**：① `App.tsx` 把 `config` 当作独立设置工作区：隐藏全局执行器侧栏与拖柄，保留顶栏/命令面板；新增 tab→hash `replaceState` 同步，工作台点设置直达 `#config`，刷新/语言重载不再回工作台，`replaceState` 不产生 `hashchange`。② `SettingsPage.tsx` 内容列 780→960，一级页头直接用当前分区名（常规/外观/模型/Agent 能力/数据与统计/扩展）；作用域选择器只在扩展页出现。③ `SettingsNav.tsx` 单侧栏 248px、分组导航（基础设置/Agent 能力/数据与扩展）、新增返回工作台、≤900px 收成 52px 图标轨；搜索框按参考库改 `h-9 rounded-xl pl-9`。④ 去掉 Connection/Network/LocalModel/Python/Agent/About/Appearance/Extensions 各分区重复的二级 `PageHeader`，只保留一级页头 + 小分组标题；统一 `CfgRow` 字阶与 `rounded-card`。⑤ `model.ts`/`use-config-state.ts` 新增 `VIEW_FIELD_KEYS`，搜索/脏点改按新视图归属；外观与数据字段去重（语言/主题/通知只在外观，日志/启动/诊断只在数据）。⑥ 扩展页六类资源双列网格 + 透明虚线空态。
+- **验证（浏览器级 Playwright + DEV mock，`artifacts/verification/settings-redesign/verify-settings-redesign.cjs` → `SETTINGS REDESIGN VERIFY OK`）**：工作台点设置的状态轨迹只有「工作台态 → 设置态」一次切换，hash `#config`，0 次 hashchange，刷新保持；六区均单 h1、单页头、无横向溢出，作用域只在扩展页；外观/数据字段不重复；搜索「主题」→外观、「开机启动」→数据与统计；语言改动只点亮外观脏点；800px 窄窗侧栏 52px、搜索 26px、无溢出；0 console/page error。`typecheck:renderer` / `test:renderer` / `build:renderer` / eslint 0；settings.selftest 32/32。证据 `artifacts/verification/settings-redesign/{AUDIT.md,REPORT.md,verify-output.json,after-v2/}`。
+- **边界**：真实 Chromium + DEV mock 的浏览器级验证，未跑真机 Electron；旧 `io-layer.selftest` / `config-source.selftest` 仍锚定 S9 拆分前的单文件 ConfigPage，属历史遗留红；未 commit/push。
+
+## 本次交接（2026-12-19 · 执行器侧栏折叠态：单图标模式切换 + 状态颜色点）
+
+- **用户反馈**：① 执行器页面收起侧栏时，双段「工作台 / 执行器」模式切换被硬压进 56px 图标轨，很难看，应该变成单个图标，点击切换；② 折叠态左下「执行器状态」也是全压缩，直接显示执行器状态的颜色图标就行。
+- **改动**：① `components/shell/ModeSwitch.tsx` 的 `compact` 分支改为早返回：只渲染 1 个 `size-8` 图标按钮（目标模式为工作台时用 `Sparkles`，`aria-label`/`title`/Tooltip 均为「切换到工作台」），点击直接 `onSelect('workbench')`；不再渲染双段轨道、第二按钮和滑动指示器。展开态（2 按钮 + `mode-switch-indicator` + 文案）原样。`local-agent/texts.ts` 补 zh/en `modeSwitch.switchToWorkbench` / `switchToExecutor`。② `components/shell/Sidebar.tsx` 给 `ExecutorMetrics` 传 `collapsed`；`local-agent/components/ExecutorMetrics.tsx` 新增 `collapsed?: boolean`：折叠态整条读数换成居中的单个 `StatusDot`（`size-2`，保留 `aria-label`/`title` 的完整状态与今日读数），文字「执行器状态/在线」和三粒读数字段全隐；展开态及工作台调用不受影响。③ `executor-metrics.selftest.mjs` 补 compact 单图标按钮 / 折叠态状态颜色图标断言（8/8），`executor-shell.selftest` 改折叠态断言（5/5）。
+- **验证（浏览器级 Playwright + DEV mock，`artifacts/verification/sidebar-collapse-mode-switch/verify-sidebar-collapse-switch.cjs` → `SIDEBAR COLLAPSE MODE SWITCH VERIFY OK`）**：1440×900 展开态 2 按钮 + indicator；点 `sidebar-toggle` 手动收成 56px：1 个按钮（`data-compact=true`）、0 indicator、无文字、Sparkles 图标、按钮中心 x=32.88=侧栏中心、hover tooltip「切换到工作台」；点它进工作台，工作台 ModeSwitch 点「执行器」回执行器仍保持折叠。1000×900 窄窗自动折叠同断言。折叠态 executor-metrics 的 innerText=`''`，只有 1 个 `bg-success` StatusDot（基线 `执行器状态|在线|3|1|0`），点中心与按钮中心重合；console/page error 0。`typecheck:renderer` / `test:renderer` / `build:renderer` / eslint 0；`executor-metrics.selftest` 8/8、`executor-shell.selftest` 5/5。证据目录 `artifacts/verification/sidebar-collapse-mode-switch/{baseline-metrics.json,verify-output.json,verify-output.txt,after/,before/}`。
+- **边界**：只改 `apps/executor-desktop/src/renderer/**` + `docs/**`；浏览器预览级验证，未跑真机 Electron；未 commit/push。
+
+## 本次交接（2026-12-19 · 界面细节统一：主题文案回退 / icon+text 光学居中 / 数字胶囊回退）
+
+- **用户反馈**：① 执行器左下角为什么多了「主题：」三个字（工作台没有），要统一；② 很多带图标+文字的容器没有水平对齐（工作台右上角全局搜索的 K 往上飘、切换主题的电脑图标+文字、执行器状态左侧的点），要去找；③ 为什么又给执行器状态数字胶囊加上了文字（成功 3 失败 1 运行中 0）→ 立刻撤。
+- **改动**：① `Sidebar.tsx` 主题按钮可见文字改回 `themeLabel`（跟随系统/浅色/深色），aria/title 仍 `themeAria`（主题：…）；② `globals.css` 加 `:has(> svg.lucide) > span { line-height:1 }`（Fira Sans line box 上留白导致 11–13px 字形中心比 flex 中线高 0.9px；全 7 页 39+14+14+14+14+26+26 对 svg+text 中心差全从 0.9/0.8 归 0）；③ `ui/primitives.tsx` StatusDot 内层 `h-2 w-2`→`h-full w-full`、根加 `data-slot="status-dot"`，`globals.css` 对含 `[data-slot=status-dot]` 的容器 line-height:1（修「执行器状态」点中心 848 vs text 847.08→848）；④ `ExecutorMetrics.tsx` 撤掉「成功/失败/运行中」可见文字、恢复纯数字胶囊（成功=绿、失败=红、运行=橙 soft pill，aria/title 保留「成功 3」），`executor-shell.selftest` 相应改为无文字标签断言。⑤ `executor-shell.selftest` 主题文案改 themeLabel。
+- **验证**：`verify-polish.cjs` → POLISH VERIFY OK：7 页 svg+text 中心差 max 0（workbench 39 对、status 14、logs 14、history 14、apps 14、console 26、config 26）；theme text=`跟随系统`；metrics text=`执行器状态|在线|3|1|0` 无可见文字；dotCenter=textCenter=848。`typecheck:renderer`/`test:renderer`/`check:ui-design-system`/`build:renderer`/eslint 0；executor-shell.selftest 5/5。证据 `artifacts/verification/executor-mode-redesign/{verify-polish.cjs,verify-polish-output.txt}`。
+
+## 本次交接（2026-12-19 · 执行器侧栏 tab 字阶对齐工作台）
+
+- **用户疑问**：「执行器侧边栏每个 tab 的字大小 和工作台这个页面明显不一样，要调整吗」。实测：字号都是 13px，但 line-height 工作台会话标题 17.875px（`text-sm leading-snug`）vs 执行器 nav 18.85px（`text-ui-caption` 默认 1.45），观感更大更松；分组标题字重 workbench `font-semibold` 600 vs executor `font-medium` 500。
+- **改动**：`components/shell/Sidebar.tsx` NavButton 根类 `text-ui-caption` → `text-sm leading-snug`（与工作台 `session-row` 的 wb-session-title 同款）+ 分组标题 `font-medium`→`font-semibold`。其他不改。
+- **验证**：`artifacts/verification/executor-mode-redesign/verify-sidebar-font.cjs` → `SIDEBAR FONT ALIGN OK`：workbench 13px/17.875px 与 5 个 executor tab span 全等（fw active 500/其余 400、ls normal、font family 同）；截图 sidebar-font-{workbench,executor}.png。typecheck/test:renderer/build/eslint 0；executor-shell.selftest 5/5。
+
+## 本次交接（2026-12-19 · 执行器模式全面打磨：六页统一 PageFrame/PageHeader + 四问 Hero + 日志对比度）
+
+- **用户指令**：之前一直在打磨工作台，现在要彻底打磨**执行器的模式和页面**——确保设计风格统一，该推翻就推翻、该调布局/层级就调，从实际体验和场景出发。依据 `artifacts/verification/executor-mode-redesign/AUDIT.md`（203 行）：六页 = 状态监控/日志中心/任务历史/应用管理/中台操作台/设置；跨页四套页头、日志对比 1.23:1、History 首屏空白等。
+- **壳层**：`ShellTitleBar` 删除可见 activeLabel / daemon 胶囊 / 工作台 pending 数（不再双页头、状态不再重复 4 次）；nav 分组改 值守→资源→平台，group key 加 runtime/resource；快捷键 hint hover-only；ExecutorMetrics 曾带「成功 3 失败 1 运行中 0」、主题按钮「主题：…」→**已按后续用户反馈回退为纯数字胶囊 + themeLabel 无前缀**（见顶部最新交接）；ModeSwitch 300→160ms（`duration-base`）。
+- **六页统一**：每页唯一可见 h1（20px `text-ui-xl`）+ subtitle；PageFrame `mx-auto max-w-[1200px] px-6 py-5 gap-4`（Console 1120 / Settings 780 按内容宽）；卡片 `rounded-card border-border-subtle p-4`。**状态监控**四问 Hero（运行/接活/今日/待处理）+ 单态停止(内联确认)/启动主按钮 + KPI 真显今日执行；**日志中心** `--log-bg/--log-fg` 对比 14.51:1（原 1.23）清 slate/hex + 文件栏两行 + 级别 Tabs + ⋯ 收其余动作；**任务历史** 首次自动选最新 + 320/1fr + 49px 2行 + 11 处未定义字阶清零 + 清空入 ⋯ Dialog；**应用管理** 280/1fr + 右列日志 flex-1 撑底（原空 370）+ 单主按钮 + ⋯ 卸载 + hero 20px/状态 Badge + 空态 EmptyState；**中台操作台** ConsoleHeader 去卡改 PageHeader + 1120 对齐 + 审批 reason 主标题/ID 次行/拒理由按需展开；**设置** PageHeader「设置」+ 作用域进 header 右侧 + 780 同缘（修 90px 错位）+ 节标题 h2 + 首配指引空值置顶 + 只读摘要。
+- **验证（浏览器 1440×900 Playwright + DEV mock，`executor-mode-redesign/verify.cjs` → EXECUTOR VERIFY OK）**：6 页可见 h1=1 且 20px；titlebar 只剩「快速跳转 ⌘K」；scrollWidth 无横溢；logs contrast 14.51；History detail 存在/empty 不在/autoselect 1；侧栏 值守/资源/平台；0 console error。`typecheck:renderer`/`test:renderer`/`check:ui-design-system`/`build:renderer`/`git diff --check` 全 0；10 个页面 selftest 全过（logs 47、history 28、apps 44、acf 40、console-gate 5、personal-node 8、overview 4组x2、settings 27、shell 5）。证据 `artifacts/verification/executor-mode-redesign/{REPORT.md,AUDIT.md,after/,before/,verify-output.txt,selftests.log}`。
+- **边界**：未动 electronAPI 协议/数据；未 commit/push。`check:i18n` 旧结构红、`check:size-caps` 旧基线红均非本轮；config 5 个旧 selftest 仍锚定 6 行 re-export（前轮遗留）。未跑真机 Electron（浏览器级）。
+
+## 本次交接（2026-12-19 · 回退侧栏 quickbar：筛选类控件只放筛选浮层）
+
+- **用户反馈**：「左侧栏怎么又加回排序分类那一行，短宽根本无法显示正常；之前不是说放进筛选按钮吗」。上一轮 `sidebar-toolbar-visible` 加的 `wb-rail-quickbar` 违反此前口径，**已整体回退**：删 `session-rail-parts.tsx` 的 quickbar JSX + `nextRailSortMode` + `sortLabel` + `ChevronDown` import；删 `sidebar-toolbar.selftest.mjs` 并从 `local-agent.selftest.mjs` 汇总移除。三视图（按项目/按时间/时间线）、排序、按未读只在 `wb-filter-panel` 原有控件里（timeline 仍在）。
+- **验证**：`rg wb-rail-quickbar` in src 0；typecheck/test/build/eslint 0；Playwright 1440×900 侧栏头部不再渲染 quickbar，筛选浮层三 view 仍可用；同轮其余 3 项（命令中心/更多菜单/快捷键）保留。
+
+## 本次交接（2026-12-19 · 全客户端对齐第二轮续：命令中心 + 更多菜单 + 快捷键 + 侧栏工具条）
+
+- **用户「继续」**：第二轮 paused 的 `command-center-groups` 恢复，并继续吃 GAP-MATRIX Top10 的非对话框项。
+- **本轮落 4 项**：① **命令中心**（`components/command-center/*`）：首页新增「当前任务最近变更」组（`recentChangedFiles` 从 session.changedFiles / App 读 getSession steps 派生，最多 3 条）、命令重组 Suggested/Panels/Configure（新增 切换底部终端 / 切换详情面板 / 打开系统设置 三条，共 13 条、68 checks）；② **顶栏更多菜单** `wb-header-more` → `wb-header-more-menu`（复制会话 ID、复制工作区名称、在文件夹中显示、打开设置；Esc/外点关闭，aria-live）；③ **全局快捷键**（`shortcuts/workbench-shortcuts.ts` 纯函数 + App 接线）：Ctrl/Cmd+B 侧栏（workbench 点 `wb-sidebar-toggle`，其他页 setManualOverride）、Ctrl/Cmd+J 终端（workbench 点 `wb-terminal-toggle`）、Ctrl/Cmd+, 设置、Ctrl/Cmd+N 新建会话；editable 只挡新增 4 键，K/1-7 原样；④ 侧栏工具条显性化 quickbar **已按用户反馈回退**（见下方最新交接）。
+- **验证（浏览器预览 1440×900 + DEV mock `verify-continued.cjs` → VERIFY CONTINUED OK）**：更多菜单 4 项 testid+文案、Esc 关闭；Ctrl+K 命令中心显示 当前任务最近变更（globals.css）+ 建议/面板/配置 三组 + 三条新命令；Ctrl+B 侧栏 x 4.875→-256 再恢复、Ctrl+J terminal aria-pressed false→true、Ctrl+, 打开 config、Ctrl+N 回 workbench 并 wb-empty-stage；0 console error。`typecheck:renderer` / `test:renderer` / `build:renderer` / eslint 全 0（test 含 header-more / shortcuts 81 断言 / command-center 68 checks）。
+- **边界**：GAP-MATRIX 基线仍有 86 项缺口（67 缺失+19 部分，另有 5 不适用）未做；未 commit/push。
+
+## 本次交接（2026-12-19 · 全客户端对齐第二轮：顶栏上下文 + 侧栏时间线）
+
+- **用户纠正**：「我的意思是不仅仅是对话框」。上一轮只落了草稿页/对话问题导航两项，覆盖太窄；本轮重新按**整个工作台**做全量盘点。
+- **全量差距矩阵**：`artifacts/verification/reference-workbench-alignment-2/GAP-MATRIX.md`，16 个面 / 158 条能力：✅ 已有 67 · 🟡 部分 19 · ❌ 缺失 67 · — 不适用 5。结论：对话中段与 Inspector 五 tab 基本齐；缺口集中在工作区壳层（顶栏项目/分支/更多菜单，侧栏时间线视图、命令中心分组等）；子代理/后台任务、自动化/插件、分享整类空白。
+- **本轮落地（Top10 前两项，均非对话框）**：① 顶栏 `wb-header-workspace`（工作区 basename）+ `wb-header-branch`（Git 分支胶囊，LocalWorkbench useEffect 复用 `api.getWorkspaceGitStatus`，依赖仅 session id/workspaceRoot）；② 侧栏第三个视图「时间线」（`wb-rail-timeline` / `wb-rail-timeline-group`，8 档分组：今天/昨天/2 天前/3 天前/本周/上周/本月/上月/更早，周起点 zh 周一 / en 周日，`sort=created` 用 createdAt，否则 updatedAt，空组不渲染）；新增 `header-context.selftest.mjs` 7 项、`rail-timeline.selftest.mjs` 8 档边界，并接入 `local-agent.selftest.mjs`。
+- **验证（浏览器预览 1440×900 Playwright + DEV mock，`verify.cjs` → `VERIFY OK`）**：顶栏 `·AutoCodeFlow` + `develop`（aria/文案断言）；侧栏三视图选项；切「时间线」后今日 3 条 / 昨天 1 条，按项目组 0，刷新后仍保持时间线，切回按项目恢复 4 组；0 console/page error。`typecheck:renderer`/`test:renderer`/`build:renderer`/eslint/改动文件 `git diff --check` 全 0。
+- **未做/边界**：矩阵剩余 67 项缺失 + 19 项部分，本轮只落最易验的两项；命令中心补全、顶栏 More 菜单、全局快捷键、文件树 Git 状态、子代理/后台任务、自动化/插件、分享等见矩阵 Top10 留后续；未 commit/push。
+
+## 本次交接（2026-12-19 · 对齐本地参考库工作台：草稿问候/建议提示词 + 对话问题导航）
+
+- **用户指令**：「继续对齐本地参考库的功能和设计」。先做证据化对标审计（`artifacts/verification/reference-workbench-alignment-1/AUDIT.md`，候选 5 项，本轮落 2 项）：草稿空态问候+建议提示词、对话问题导航。
+- **改动**：`draft-greeting.ts` 新增 `draftGreetingKey(date)` 六档（5–9 morningEarly…其余 lateNight）；`WorkbenchLanding.tsx` 原空白 flex 区改 `wb-draft-greeting` 居中问候（text-ui-xl）+ `wb-draft-watermark`（acf-fox.png 240px opacity 0.07）+ composer 下 `wb-draft-suggestions` 4 条 pill（plan/risk/explain/test，点 `wb-draft-suggestion-*` 只 setPrompt(`localWb4.quick.<id>Prompt`) 并 inputRef.focus、不 onStart）；`WorkbenchComposer.tsx` 加可选 `inputRef`；`texts.ts` 新增 12 个 zh/en 键（`localWb4.draft.greeting.*` ×6、`draft.suggestedAria`、`turnNav.*` ×5）。`ConversationTurnNavigator.tsx` 新组件（`turnNavItemsOf(groups,running)` 纯函数 + nav 刻度条 aria/tooltip 预览/onJump）；`ConversationPane.tsx`：`activeTurnNavIndex` + usePaneMemo 生成 items + `syncActiveTurnNav`（首个完整可见轮，否则最大可见重叠）+ `jumpToTurn`（scrollTop−12、prefers-reduced motion auto）+ 非 idle ≥2 轮挂载；`local-agent.selftest.mjs` 引新 selftest，5 个 selftest loader 注入 Navigator stub。
+- **验证（最高级别：浏览器预览 1440×900 Playwright + DEV mock，`verify.cjs` → `verify-output.txt` 全断言过、0 console error）**：landing 14 时 `下午好，接下来交给我吧`、水印 240px opacity 0.07、4 条建议词；点 plan 后 value=`整理当前工作区并给出可执行的实现计划`、activeElement=`wb-start-input`、仍在草稿页、sessionCount 4→4；1 轮不显示 nav；7 轮 nav items 7、labels 对；scrollTop 0→active0，点 item2 → scroll 388→active2；hover item3 → role=tooltip 260×131 含第4问；点 item4 到底 → active4；900 宽 navVisible false。`typecheck:renderer`/`test:renderer`/`build:renderer`/eslint 0；wb-ia 18 cases、新 nav selftest 6 cases 过。
+- **边界**：`git diff --check` 对改动文件 0（全仓唯一残留是先前轮次 Wizard.tsx 空白行，非本轮）；`check:i18n` 的解析器旧结构红（与上次一致，非本轮）；未 commit/push。
+
+## 本次交接（2026-12-19 · 新会话模型/权限下拉修复）
+
+- **用户反馈**：重设计后新会话里点模型/权限没有列表，点权限直接跳到设置。
+- **根因/改动**：`WorkbenchLanding.tsx` 的 landing footer 模型从裸 `<select>` 换成 Popover 自绘列表（`wb-model-picker-trigger`：Cpu+当前模型 label+ChevronDown；popover w-[360px]，options 带 model 名/Check，点击 onModelChange）；权限按钮换成复用 `../composer/PermissionMenu`（按需审批/计划只读/全部允许，不再 onClick→onOpenConfig），新增 props `permissionMode/onPermissionModeChange`。`useLocalWorkbenchController.ts` 增 `draftPermissionMode` state，创建成功 `applyDraftPermissionMode(session)` 调 `api.setSessionPermissionMode` 落盘；`LocalWorkbench.tsx` 传 props；`wb-ia.selftest` 加 PermissionMenu stub 并适配断言。
+- **验证（1440×900 Playwright）**：模型 trigger 打开 options [Claude Sonnet 4.6(claude-sonnet-4-6), LM Studio (Local)(qwen3-32b)]，选后 trigger=LM Studio (Local)；权限 menu 3 options，选计划只读→data-mode plan/文案计划只读，hash 仍 #workbench/tab workbench-panel（未跳设置）；提交后新 session `permissionMode:plan`。typecheck/test/build/eslint 0。证据 `artifacts/verification/client-sidebar-consistency/landing-model-permission-menus/`。
+
+## 本次交接（2026-12-19 · 对话框整体重设计：单层壳 + 单行工具条）
+
+- **用户反馈**：对话框其他也要重新设计（现状烂），要求参考/对照本地参考库设计一版。
+- **参考**：本地参考库的 `ChatPromptEditor` 结构（`rounded-2xl` 单层 surface → editor → 底部 single toolbar：左 leading actions / 右 model+context+submit，不使用双层横线；只用 token 面）。
+- **改动**：`WorkbenchComposer.tsx` 改单层圆角壳（去 `focus-within:ring-2` 紫圈，改 subtle border + shadow）、textarea `text-ui-base`、把原 `wb-composer-actions` 右侧发送行与 footer 合并成单行（左 footer controls 可换行 / 右圆形 ArrowUp 发送，aria-label 保留，去「开始新任务」文字按钮）；`WorkbenchLanding.tsx` footer 换为紧凑 model pill(Cpu+select+chevron) + 短权限 pill（只读/沙箱执行，不用长文案），去常驻 hint；`ComposerToolbar.tsx` 改为左文件/斜杠、右模型+权限+用量+发送一行的单行 toolbar（原 flex-wrap 两行消失），圆发送钮；`ConversationPane.tsx` composer 外框同改 rounded-2xl subtle border p-3；`texts.ts` 加 `localWb4.composer.permission.readonlyShort/sandboxShort`。
+- **验证（1440×900 Playwright）**：landing composer 146→112.3 高（宽624），actions 33.5 一行，controls 14px textarea/11px; active actions 718.5 宽一行两簇（213.9+498.1）不换行；workspace picker search 5项/选择/关闭仍通过；typecheck:renderer/test:renderer/build:renderer/eslint 0。证据 `artifacts/verification/client-sidebar-consistency/composer-overall-redesign/`（landing-after.png/active-after.png/crops/measure.txt）。
+
+## 本次交接（2026-12-19 · 工作区悬浮选择器重设计）
+
+- **用户反馈**：位置对了但设计不好：显示和下拉框要重新设计，默认直接显示「默认」不要写一大堆，下拉也要设计好、带搜索。
+- **改动**：`WorkbenchLanding.tsx` 浮动块内 NativeSelect 换成 `Popover` + 自绘搜索选择器：trigger 只显示 FolderOpen + `默认`/当前工作区 basename + ChevronDown（`data-testid="wb-workspace-picker-trigger"`，无「工作区」标签和长提示）；PopoverContent w-72 p-1.5：顶部 `Input` 搜索（「搜索工作区…」、autoFocus）、listbox（默认 + 去重 recent/current，选中 Check，空态「没有匹配的工作区」）、底部「添加工作区」→onPick；点选关闭并 onUseRecent。新增 `localWb4.workspacePicker.*` 中英键。
+- **验证（1440×900 Playwright）**：closed trigger text=`默认` w59.4 h19.5 bg transparent 11px x538 y714（composer x538 y735.1）；open popover w234 h144 搜索 autoFocus，options [默认,AutoCodeFlow,invoice-worker]；搜 invoice→1项，搜 zzz→空态；选 invoice→trigger invoice-worker；重开选默认→回默认；Escape 关闭；提交后 floating count=0；typecheck/test/build/eslint 0。证据 `artifacts/verification/client-sidebar-consistency/workspace-picker-redesign/`。
+
+## 本次交接（2026-12-19 · 新会话对话框外悬浮工作区下拉）
+
+- **用户口径**：新建会话底部对话框的**左上角外面**贴边放透明悬浮工作区下拉框；对话开始后不显示；只在对话开始前显示并允许切换。
+- **改动**：`WorkbenchLanding.tsx` 把工作区选择移出 composer 容器，外层 `div.relative` 内放 `[data-testid="wb-workspace-floating-select"]`：`absolute bottom-full left-0 z-20 mb-0.5 flex items-center gap-1`（贴 composer 顶边外 1.5px、同左缘）；NativeSelect `h-7 w-auto max-w-[220px] text-ui-xs text-fg-muted border-transparent bg-transparent shadow-none px-1.5`，带 FolderOpen 图标+「工作区」小标；选项 未选择（默认工作区）/ recent / 添加工作区。footer 里的旧工作区 Button+select 移除，`WorkbenchComposer` 临时 header prop 撤回（不在容器内）。
+- **验证（1440×900 Playwright）**：浮块 box x538 y710.8 w188.6 h22.8，composer x538 y735.1 w624 h146，块底 733.6 距顶 1.5px 左缘齐；wrap/select bg 透明、select border transparent；对话前 floating count=1，提交后 floating=0/startInput=0；切换/添加/未选选项仍在；typecheck:renderer/test:renderer/build:renderer/eslint 0。证据 `artifacts/verification/client-sidebar-consistency/composer-floating-workspace/`。
+
+## 本次交接（2026-12-19 · 会话行时间排版微调）
+
+- **用户反馈**：时间不贴右显得奇怪；「前」字不要了；时间字稍微小一点、高度居中靠右显示。
+- **改动**：`local-agent/texts.ts` 的 `localWb4.time.minutesAgo/hoursAgo/daysAgo` 中文去掉「前」→ `${n} 分钟`/`${n} 小时`/`${n} 天`；`session-row.tsx` 的 `wb-session-time` 改 `text-[10px] leading-none self-center text-right -mr-2`（原 text-ui-xs 11px）；`wb-row-menu` 从 flex 占位改 `absolute right-1 top-1/2 -translate-y-1/2 z-20` 释放右侧宽度，时间贴到 row right-5.875（原 33px gap）。
+- **验证（1440×900 Playwright DOM）**：time x 228.5→248.5、row right 254.375（贴右）；font10px/line10px，垂直中心 241.34=row中心241.34；文案 `1 小时`（无前）；hover 回测 summary0→1/time1→0/anim wb-session-title-scroll/shift -21px（title宽161）；typecheck:renderer/test:renderer/build:renderer/eslint 0。证据 `artifacts/verification/client-sidebar-consistency/session-time-alignment/`。
+
+## 本次交接（2026-12-19 · 会话行悬浮交互调整）
+
+- **用户口径**：左侧栏会话列表的三点像工作区一样悬浮才显示；鼠标在会话上时时间隐藏、三点出现，超出显示区域的会话标题自动滚动。
+- **改动**：`session-row.tsx` 的 `li.wb-session-row` 加 `onMouseEnter` 量 `text.scrollWidth - title.clientWidth` 写 `--wb-session-title-shift`（整行悬浮即触发）；`.wb-session-time` 加 `transition-opacity` 和 `group-hover:opacity-0`（菜单打开时也藏）；summary 三点改 `opacity-0 group-hover:opacity-100 focus:opacity-100 group-focus-within:opacity-100`，取消 `selected ||` 常显；`globals.css` 的 `.wb-session-title:hover .wb-session-title-text` 改为 `.wb-session-row:hover .wb-session-title-text`（含 reduced-motion）。
+- **验证（浏览器预览 1440×900 Playwright）**：default summaryOpacity0/timeOpacity1/animation none；hover300ms summary1/time0/anim `wb-session-title-scroll`/shift -51px；hover1600ms transform -14.31px；unhover 回 0/1/none；短标题无 shift。typecheck:renderer/test:renderer/build:renderer/eslint 0。证据 `artifacts/verification/client-sidebar-consistency/session-hover-interaction/`。
+
+## 本次交接（2026-12-19 · 全局新建会话的默认工作区规则）
+
+- **用户口径**：顶部大按钮「新建会话」或右上角「新任务」= 不挂载工作区，但可选择已有工作区或者添加工作区；没有选工作区进行对话 → 挂默认工作区，左侧出现「默认工作区」分组。工作区组头右侧「新建会话」仍自动挂该组（上一轮已修）。
+- **修前缺口**：`startNewSession()` 没清 `workspace`，全局新建继承上一次 workspace（实测 landing 的「工作文件夹」select value 是旧路径）；不选会走 `createMissingFields` 报缺（无默认概念）；`projectBucketsInline` 的 `__default_workspace__` 无 label；只有 recentWorkspaces>1 才渲染工作区下拉。
+- **改动**：`LocalWorkbench.startNewSession(workspaceRoot='')` 先 `c.useRecentWorkspace(workspaceRoot === '__default_workspace__' ? '' : workspaceRoot)`，全局入口均无参调用、组头传 root；controller `useRecentWorkspace('')` 现在清空，`create()` / `createFromPrompt()` 未选时 `workspaceRoot = workspace.trim() || DEFAULT_WORKSPACE_ROOT`（`__default_workspace__`）；`WorkbenchLanding` 工作文件夹 select 常显：`未选择（默认工作区）` / recent / `添加工作区`(onPick) / 自定义值；`projectBucketsInline.labelOfRoot` 对 `''`/`__default_workspace__` 返回 `railText('rail.defaultWorkspace')`；补 zh/en 文案。
+- **验证（浏览器预览 1440×900 Playwright + dev mock）**：点顶部大按钮→select value `""` 显示「未选择（默认工作区）」，options [未选择（默认工作区）, AutoCodeFlow, invoice-worker, 添加工作区]；选 invoice-worker→value 对；点右上角 `wb-new-session`→回到 `""`；空选提交→createSession payload `workspaceRoot:"__default_workspace__"`→左侧 groups 出现 `默认工作区 | 1 | 默认工作区测试 | 刚刚`。组头新建 invoice-worker 仍 payload invoice-worker。typecheck:renderer/test:renderer/build:renderer/eslint 0。证据 `artifacts/verification/client-sidebar-consistency/global-new-default-workspace/`。
+
+## 本次交接（2026-12-19 · 工作区组「新建会话」默认工作区绑定修复）
+
+- **用户问题**：「对应工作区右侧点击新建会话，那么新会话应该会自动挂载这个工作区对吧」——核实发现**并不生效**，已修。
+- **根因**：组头按钮 `wb-workspace-new-session` → `onNewSessionInWorkspace(bucket.key)` → `c.useRecentWorkspace(root)` 只把 `workspace` state 设对了；但 landing 输入一句话走 `createFromPrompt(prompt)`，原文 `const workspaceRoot = recentWorkspace || workspace.trim()` 优先取 `recentWorkspaces[0]`（AutoCodeFlow），把刚选的 workspace 覆盖。修前实测点 invoice-worker 组头→新建→提交：payload `workspaceRoot=/Users/zou/project/AutoCodeFlow`。
+- **改动**：`useLocalWorkbenchController.ts` 的 `createFromPrompt` 改 `const workspaceRoot = workspace.trim() || recentWorkspace;`（当前表单值优先，recent 仅无值回落），同步注释；`local-agent.selftest.mjs` 加源码断言。`create()`（高级表单）原本读 `workspace` 无此 bug。
+- **验证（浏览器预览 1440×900 Playwright + dev mock）**：修后点 invoice-worker 组头→新建→提交 payload `workspaceRoot:"invoice-worker"`；点 `/Users/zou/project/invoice-worker` 组头→工作文件夹 select 值=`/Users/zou/project/invoice-worker`、提交同值。typecheck:renderer/test:renderer/build:renderer/eslint 0。证据 `artifacts/verification/client-sidebar-consistency/workspace-new-session-binding/`。
+
+## 本次交接（2026-12-19 · 工作台会话列表行密度优化）
+
+- **用户反馈**：工作台左侧栏已有工作区区分，会话列表每一条不用那么宽的容器；标题默认截断、悬浮标题滚动、右侧显示最后对话时间距离。
+- **改动**：`session-row.tsx` 行主体从双行（title + 「AutoCodeFlow · 刚刚」）改单行 flex：status / 标题组 1fr / 时间 auto；去掉重复 workspaceName 副行，`wb-session-time` 放最右（`text-ui-xs text-fg-subtle tabular-nums`）；`wb-session-title` 保留 truncate，内包 `wb-session-title-text`；`onMouseEnter` 算 `text.scrollWidth-clienteWidth` 写 `--wb-session-title-shift`。`globals.css` 加 `.wb-session-title-text` ellipsis 与 `wb-session-title-scroll` 4.8s alternate 悬浮动画（prefers-reduced-motion 下 none）。`workbench-ux-a.selftest.mjs` 加 time/title 断言。
+- **验证（浏览器预览 Playwright 1440×900 DOM）**：row h 49→32.875（单行）；title clientWidth 131 / scrollWidth 182（default textOverflow ellipsis）；hover 300ms shift=-51px animationName=wb-session-title-scroll textOverflow=clip，1600ms transform -14.31px；time right x199 w22。typecheck:renderer、test:renderer、build:renderer、eslint 0。证据 `artifacts/verification/client-sidebar-consistency/session-row-density/`。
+
+## 本次交接（2026-12-19 · 双模式侧栏三轮：顶部窗口拖动区域）
+
+- **用户反馈**：客户端不论工作区还是执行器，顶部空白区域拖动窗口时有些地方拖不动。
+- **复现/根因**：1440×900 `elementFromPoint` + computed `-webkit-app-region` 扫描：顶部 0–4.875px 的 p-1.5 外框留白 0% 可拖；workbench y15–30 仅 16% 可拖（`.wb-head` 内左 flex-1 782px + `wb-head-actions` 357px 整块 `app-no-drag`，标题文字和空白都被吞）；status 51%（`ShellWindowButtons` 的 `app-no-drag` 在宽 446px 右列容器上，实际 3 个按钮仅 81px，976–1340 大片空白不可拖）；sidebar top 图标组也有同类空隙。
+- **改动**：`globals.css` 新增 `.app-drag :is(button,a[href],input,textarea,select,[role=button],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=combobox],[role=textbox],[role=menuitem],[contenteditable=true]) { -webkit-app-region: no-drag; }`，不再用整块容器 `app-no-drag`；`WorkbenchHeader.tsx` 去掉左 flex-1 与 wb-head-actions 的 app-no-drag；`ShellChromeContext.tsx` 的 ShellWindowButtons 去外层 app-no-drag、三按钮逐个加 app-no-drag；`session-rail-parts.tsx` RailHeader 图标组去 app-no-drag；`App.tsx` 根 `relative` + 四条透明 `app-drag` 边条（top/bottom h-1.5、left/right w-1.5）补 p-1.5 外框死区。
+- **验证（浏览器预览 Playwright 1440×900 DOM）**：修后顶边带 y1–4 两模式 100% drag（修前 0%）；顶栏 y15–30 drag 71%/77%（修前 16%/51%）；剩余 no-drag 点 `nodragNonInteractive=0`、`allButtonsNoDrag=true`（按钮仍是 no-drag）；`typecheck:renderer`、`test:renderer`、`build:renderer`、eslint 0。证据 `artifacts/verification/client-sidebar-consistency/top-drag-region/`。
+
+## 本次交接（2026-12-19 · 双模式侧栏二轮：执行器状态容器垂直对齐）
+
+- **用户反馈**：从工作台切换到执行器页面，左下角「执行器状态」容器会略微向下移动，不自然、不统一。
+- **复现/根因**：1440×900 DOM 实测修前 workbench `[data-testid="executor-metrics"]` y=832.375/bottom=858.375、status y=835/bottom=861，下移 2.625px。原因是两套底栏结构仍不同：status 是同一个 border-top + `px-2 py-2` 底栏内 `gap-1.5` 的 metrics→主题行（间距 4.875px）；workbench 的 metrics 单块（无 padding）后接自带 border-top + `px-2 py-2` 的 RailChromeFooter，metrics bottom→主题行 top 是 7.5px（border1+pt6.5），多出的 2.625px 把它顶高。
+- **改动**：`session-rail-parts.tsx` 的 RailFooter 把 `metrics` + `chromeFooter` 收进同一个 `flex shrink-0 flex-col gap-1.5 border-t border-border-subtle/70 px-2 py-2` dock（与 ShellSidebar 底栏同构）；`SessionRail.tsx` 的 RailChromeFooter 去掉外层 border/padding，只回内层 `flex w-full items-center gap-1` 行。字号/图标/宽度不改。
+- **验证（浏览器预览 Playwright 1440×900 DOM）**：修后 workbench/status metrics 均 y=835、bottom=861、h=26，delta=0；底栏 dock top=827.5/bottom=895.125/h=67.625 两侧一致，主题行 y=866 一致；侧栏 [5,5,256,890] 与拖拽 316/304、重置 256 复测通过。`typecheck:renderer`、`test:renderer`、`build:renderer`、改文件 eslint 0。证据 `artifacts/verification/client-sidebar-consistency/vertical-align/`。
+
+## 本次交接（2026-12-19 · 客户端双模式左侧栏一致性：同宽同栅格 + 执行器可拖宽）
+
+- **用户反馈**：客户端「工作台 / 执行器」两个模式的左侧栏大小和设计不统一，底部图标与字号不一致；执行器侧栏不能调宽，切换两个模式整页抖动、很多对不上。
+- **根因**：两套侧栏独立实现——工作台 `SessionRail` 默认 256px 且有 `ResizableHandle`（宽度只存本地），`components/shell/Sidebar.tsx` 硬编码 212px 无拖柄；`ui/cn.ts` 的 `twMerge` 把自定 `text-ui-*` 当文字颜色组，被后面的 `text-fg-*` 删掉，底部 `跟随系统` 11px vs 13px、设置图标 11.4 vs 15；外层 padding/顶部/底栏也各写各的（x5 vs x0 等）。
+- **改动**：`shell/nav.ts` 导出共享 `SIDEBAR_WIDTH`(256)/`SIDEBAR_COLLAPSED_WIDTH`(56)/`SIDEBAR_WIDTH_MIN`(220)/`SIDEBAR_WIDTH_MAX`(340)/存储键及 clamp 读写；`App.tsx` 持共享 `sidebarWidth` 状态（同一 `acf-wb-rail-width` 键），两模式共用同一 grid 列 `${sidebarWidth}px 4px minmax(0,1fr)`，执行器新增 `executor-sidebar-resize-handle`（同款 ResizableHandle，拖拽/方向键/Home/双击重置）；`ShellContent`→`LocalWorkbench` 透传受控宽度，`ShellSidebar` 收 `sidebarWidth`；`ui/cn.ts` 用 `extendTailwindMerge` 登记 `text-ui-*` font-size 组并补 `ui.selftest` 两条断言；统一根 p-1.5、顶部 px-2.5、底栏 border/px-2 py-2、metrics 内缩、compact 图标 size-3.5、workbench 品牌副标「工作台」与执行器「执行器」对应。
+- **验证（最高级别：浏览器预览 Playwright 1440×900 DOM）**：修前 workbench/status aside [5,5,256,890] vs [0,0,212,900]，主题字 11 vs13、设置图标 11.4 vs15；修后两侧均 [5,5,256,890]、内容 x=265.875 w=1168.25 完全一致，主题字均 11、设置图标均 11.375，两侧都有 7×890 拖柄（executor aria-valuenow 256）。拖 +60 → 两侧同 316、内容 x325.88/w1108.25，切模式不跳；ArrowLeft→304、双击回 256。`typecheck:renderer`、`test:renderer`、`build:renderer`、改文件 eslint 全 0；`preview-shots` 51 张 43 ok 无 HSCROLL/无 console error/无 pageerror，8 张仅预览脚本旧场景 action 超时（runtime-dock 等）。证据 `artifacts/verification/client-sidebar-consistency/`（REPORT.md / verify-output.txt / after/51 张）。
+- **边界**：只到浏览器预览级；真 Electron e2e 本轮未作为依据（本机 `ELECTRON_RUN_AS_NODE=1` 导致 launch 失败，unset 后既有 `workbench-ux` 仍点已移除的 `#workbench-tab` 旧选择器而红，属既存）；未改 IPC/数据；未 commit/push。
+
+## 本次交接（2026-12-18 · 客户端 UI 全面打磨 R11：自研基座定稿 + 三轮迭代，用户叫停收尾）
+
+- **用户指令**：继续全方位优化客户端，「该推翻就推翻，该重构就重构」，编排 agent 多轮自我反思直到成熟、高级；中途要求「所有 agent 收尾、暂停推进」。**范围仅 `apps/executor-desktop` 渲染层**（及 e2e / selftest / 守卫 / i18n / 设计文档）。未 commit、未 push，未做任何破坏性 git 操作。
+- **真实基座（以此为准）**：`src/renderer/styles/globals.css`（语义令牌，Tailwind v4 `@theme inline`，无独立 tokens.css）+ `src/renderer/ui/{primitives,overlays}.tsx` + lucide-react。**antd / Ant Design X 已整体撤回**，下方「Ant Design 6 全客户端重构」一段是历史记录，不代表现状。规范文档 `docs/design/client-ui-design-system.md` 已重写为与实现一致的单一事实源。
+- **R1 基线**：`test:renderer` 起始为红（`workbench-ux` / `perf-progressive` selftest 未注入 `./ApprovalScopeControl`），已修绿。
+- **R1（基座 + 四切片）**：A 基座——Fira Sans / Fira Code 打包启用、六档字阶 12/13/14/16/20/24、间距 4–32、圆角 card 12 / control 8 / sm 6、三级面 + 发丝边、暗色面色重取（#0b0b0e / #131318 / #1c1c23）、indigo 焦点环、动效令牌 120/160/200ms（respect reduced-motion）、`PageHeader.description`、`EmptyState.size`。B 工作台——阅读列 720px、≤1100px 会话栏转覆盖式抽屉、失败结论块、审批卡原因概述 + 脚注分组 + N/Y 快捷键、Enter 发送 / Shift+Enter 换行、发送键原位变停止键、token 标签、「高级操作」改「更多」。C 外壳——侧栏分组重排（工作空间 / 平台）、≤1100px 自动图标轨、主题状态同步、状态页 KPI 与日志自适应、历史详情网格、命令面板空态。D——应用页全宽表格 + 筛选收敛、中台去嵌套、配置居中 + 必填 `*`、向导第 4 步防崩溃 + 步骤可回退。
+- **R2**：ui 新增 `IconButton`（纯图标按钮强制可访问名 + Tooltip）；暗色边框与日志 dim 提亮；状态页健康摘要提到首屏；历史退出码语义；窄窗历史详情抽屉 + 行尾「›」；⌘K 无匹配态 + 清除搜索；工作台窄窗「会话」呼出入口 + 待审批角标、用户气泡层次、审批卡标签层级；应用 / 中台 / 配置页补信息区（R3 又按评审删掉凑数卡）；中台页头两行 + 更多菜单；配置长值截断。**体积瘦身**：各切片把超限文件纯抽取到阈值内（`components/shell/*`、`LogViewerToolbar`、`HistoryRunRow`、`status/Status*`、`config/{python,agent}-section.tsx`、`acf-console/use-console-*.ts`、`local-agent` 多个模块），i18n.ts 抽出 `texts-wizard.ts`；`scripts/source-size-baseline.json` 只收紧（删 `renderer.selftest.mjs` 旧条目，条目数 99→98），`check:size-caps` 通过。
+- **R3（做到一半即收尾）**：已完成——真 Electron `workbench-ux.spec.js` 9 条失败全部处理（多数为选择器 / 文案过时，另修掉 3 处真实问题：执行过程 `hidden` 误加、working 行阶段钩子缺失、筛选计数 badge 缺失）；桌面冒烟 3 条失败对齐新外壳；工作台纯图标按钮迁 `IconButton`；状态页健康卡紧凑化；历史成功点改绿；应用 / 中台删除凑数卡；向导步骤可点视觉 + 插画单色化；中台拒绝理由去重。**未做**——工作台搜索空态「栏内 + 主区」双份文案收敛；空态底部「开始前准备」三项就绪时的重复信息（受 `wb-ia.selftest` 既有断言约束）；拒绝理由输入点「拒绝」后自动聚焦（聚焦会破坏连续 N/Y 快捷键，已评估后保留现状）；`ConnectionPanel` 等少量图标按钮未迁 `IconButton`；中台 `shared` 内的空态未复用 `components/EmptyState`。第 3 轮问题清单：`artifacts/verification/client-ui-r11/review-r2-after.md`。
+- **验证（最高级别 5 真 Electron）**：`make check` 全部 9 项通过；`typecheck:renderer` 0 错误；`build:renderer` 通过；`test:renderer` 全链 exit 0；`check:ui-design-system`、`check:i18n`（10 文案表 668 键）、`check:size-caps` 均 exit 0；`src/renderer` 下 48 个 selftest / check 逐个直跑 0 失败；真 Electron 45.6.1 `desktop-smoke` + `workbench-ux` 共 29 条全部通过（日志 `artifacts/verification/client-ui-r11/e2e-final.log`）。其余 15 个 e2e spec 本轮未跑。
+- **证据**：`artifacts/verification/client-ui-r11/`——`before/`（起始 36 张）、`after-r1/`、`after-r2/`、`after-r3-{c,d}/`、`final/`（收尾现状 36 张：12 场景 × 1440 明暗 + 900×640 明）、三份评审 `review-r1.md` / `review-r1-after.md` / `review-r2-after.md`、走查 `journeys-r1.md`。评审评分（13 个维度）均值从起始约 5.5 升到 R2 后约 6.9，R2 复评无 P0 遗留。
+- **复用工具**：`apps/executor-desktop/e2e/preview-shots.cjs`（浏览器 mock 截图，`OUT=<目录> TAG=<前缀> node e2e/preview-shots.cjs`，OUT 必须写在 node 之前）。
+- **边界与下一步**：改动均未提交；预览截图基于 DEV mock，未连真实后端；界面语言切换的持久化未在真机复核。建议下一步：处理上面 R3 未做项，再做一轮新鲜眼睛评审（重点：跨页一致性、900×640、暗色层次），并补跑其余 e2e spec。
+
+## 本次交接（2026-12-18 · Ant Design 6 + Ant Design X 2 全客户端重构）
+
+> **已过期**：antd 与 Ant Design X 已被整体撤回，本段仅为历史记录；现状见上方「客户端 UI 全面打磨 R11」。
+
+- **用户指令**：连续否决 R9 对齐版后，Ask 选择「直接上成熟对话 UI 库：Ant Design X」；随后追加「既然用了组件库，那就全面重构整个客户端算了」。**本轮把客户端 UI 基座从自研 `--ui-*` primitives 切到 Ant Design 6.7.2 + Ant Design X 2.10.0（devDeps，peer OK）；全客户端页面**。
+- **主题桥**：新 `src/renderer/theme/AntdThemeProvider.tsx`：`XProvider`（内包 antd ConfigProvider）包 App；`useSyncExternalStore + MutationObserver` 跟随 `<html data-theme>` 切 `defaultAlgorithm`/`darkAlgorithm`；locale 由 `resolveRendererLocale` → zh_CN/en_US；颜色 token 从 `--ui-*` 现读、无硬编码；`main.tsx` 把 App 包在 AntdThemeProvider 外（原 NETOPT 断言保）。
+- **共享层**：`renderer/ui/primitives/*` 全改 antd 原生适配（Button 5×3 variant→antd Button type/size，Badge→Tag，Input/Textarea→antd，Card/Kbd/Spinner/Field）；全站 **213 个 `<Button>` 直接真实 antd**。ui.selftest 453、新 theme selftest 19 已接 test:renderer；guard `ALLOWED_EXTERNAL` 加 antd/@ant-design/x/@ant-design/icons。
+- **工作台对话流**：用 @ant-design/x 真组件重建——`Bubble`（用户 end/filled、助手 start/borderless+avatar+header；receipt/ask 同）；`ThoughtChain`（wb-turn-activity，折叠/展开/pending/失败，items 接 turnActivityOpen）；`Sender`（wb-composer 主输入，Ctrl/Cmd+Enter 提交、普通 Enter 换行、待审批仍拦）。保留全部 data-testid/aria/逻辑，旧 wb-msg 泡泡 CSS 删。真机量测 ant-bubble 5 / ant-thought-chain 3 / ant-sender 1。
+- **全页面**：Status→Card/Typography/Statistic/Tag/Alert/Empty/Skeleton/Divider/Input；History→Card/Descriptions/Statistic/Segmented/Select/Skeleton/Empty+AntD Table 台账（新 AppsLedger/AppsToolbar）；Apps→antd Table/Toolbar/Card/Tag/Segmented/Select；Config→Card/Menu/Select/Switch/Input/Segmented/Alert/Skeleton；Wizard→Steps/Form/Radio/Card/Descriptions/Alert/Tag/Switch；AcfConsole→Card/Tag/Alert/Empty/Flex/Statistic（acf-console.css 578→188，删自绘）；App 外壳→antd Layout/Tabs + 全套共享 PageHeader/EmptyState/ConfirmBar/UpdateBanner/HealthPanelCard/ErrorBoundary/LogViewer。
+- **集成修补**：antd Tabs 会在 effect 后覆盖 `#workbench-tab` 等固定 id → `useTabA11yContract` 加 MutationObserver 重写（否则全部 e2e `#workbench-tab` 超时；修后 64/64）；审批主按钮 size sm→md（antd 32 高，过 28–32 断言）；LogViewer 函数 301→300 压回；ui guard baseline 79（write）。
+- **验证（最高级别 4 真 Electron，工作台）**：`make check` 9/9 PASS；typecheck/build/test:renderer/check:ui-design-system/check:i18n/size-caps 全 0；真 Electron 45.6.1 run-all-after **64 pass /0 fail**、0 pageerror/consoleError，截图 `artifacts/verification/client-ui-system/shots-antd-after/`；`shots-antd-pages/` 拍 status/history/apps/console/config 1440。页面其余为单测/构建级。docs 只余前轮 workbench-admin-redesign-spec 两类遗留失败。未 commit/push。
+- **边界**：`@ant-design/x`/antd 视觉默认（ConfigProvider token 以 `--ui-*` 喂）；旧 r9 CSS 块大多删但 `.btn` 全局规则/若干历史覆盖未清；`ui/tailwind.css` 仍在但 antd 不依赖；其余页未逐页真机全量，只 spot-check 5 页截图。新文档 docs/design/client-antd-full-refactor.md 已挂 docs/README。
+
+## 本次交接（2026-12-18 · 工作台对话流 R9 真实形态对齐重做）
+
+- **用户反馈**：客户端工作台「还是很丑，特别是对话流和卡片」：用户消息框字靠左、右边大片空白；agent 结论、思考内容、授权卡片都不好。随后再次说「还是不喜欢现在所有的对话流的所有设计，也没有人喜欢」——Ask 确认**推倒重来：直接对齐 R9 真实对话流**。上一轮「局部修饰」的用户体验修复 ②（灰色回执大卡、灰色过程条、16px 大标题）被否，已整体删除并重写。
+- **基线**：新增 `docs/design/client-workbench-r9-conversation-flow.md`（35 行）并挂 docs/README 索引：R9 `MessageFrame`/`UserBubbleMessage`/`MessageHeader`/`MessageDisclosure`/`PermissionRequestComposer` 逐字出处 → 本仓 6 条对齐规则（用户小气泡、无框助手直排、13px 裸文字过程行、permission composer 型审批卡、验收读数）。
+- **重写**（`local-workbench.css` 末尾 R9 对齐块；`ConversationStep.tsx`：receipt 标题改「智能助手」+ shield 移入 header；`ConversationPane.tsx`：activity icon）：用户消息=右侧 fit-content 气泡（158px=126 文本+32 padding，原 592）、14px/10-16 padding/10 radius、**头像/“你 08:00” display:none**；助手=32 avatar + 14/600 名 + 14/1.65 正文，receipt 去底色/边框/大标题（bg transparent, summary 16/600→14/500）；过程=13px 裸文字折叠行（无底无边 28px，42px 左缩进对齐正文列，icon14，pending 11 透明）；审批卡=16 radius/12 16 padding、盾牌+14px「需要你确认」行、浅色预览块（radius12/p10 12）、title 14/600、fields 26 单行、拒绝左+允许一次右 28px，总高 287→197。
+- **验证（最高级别 4 真 Electron）**：`make check` 9/9 PASS；typecheck:renderer/build:renderer/test:renderer/check:ui-design-system/check:i18n/size-caps 全 0；真 Electron 45.6.1 run-all-after（改 harness 适配 hidden 细节：旧 wb-execution-details 在有 turn 分组时 hidden，节点 testid 保留）**64 pass / 0 fail**，0 pageerror/consoleError，截图 `artifacts/verification/client-ui-system/shots-r9-after/` 16 张，量测 `measure-r9.json/report.md`；`make sem-sync` 0。docs 仍只有前轮 workbench-admin-redesign-spec 的两类遗留失败。
+- **边界**：改动未提交/未 push；用户尚未复看 R9 对齐结果；旧 `.btn` CSS 与 local-workbench 旧覆盖块未删。上一轮 `shots-ux2-*`/`measure-ux2*` 为被否中间稿，勿引用为最终。
+
+## 本次交接（2026-12-18 · 客户端 UI 设计系统重构 v1：R9 设计逻辑落地 + 全量迁移）
+
+- **用户指令**：全面按参考 R9 的 UI 设计规范和开发逻辑重构客户端 UI，不再逐轮打补丁/风格不一致，可选成熟 UI 组件或框架；需要协助用 ask、主 agent 自行编排 agent。ask 已确认：范围仅 `apps/executor-desktop` Electron 渲染层；路线为「学 R9 的分层开发逻辑，不抄视觉」——保留 AutoCodeFlow 明亮专业风，语义令牌 + 基于 Radix 无头原语的共享 UI 层 + Tailwind v4 只作样式工具。
+- **规范（单一事实源）**：新增 `docs/design/client-ui-design-system.md`（154 行，规范文档）并挂 `docs/README.md` 索引。定义 8 原则、L0–L4 分层（styles/tokens.css → ui/tokens.css → ui/tailwind.css → ui/primitives → 页面组合）、`--ui-*` 语义令牌契约（32 Colour role + radius/text/space）、v1 原语清单（Button/Badge/Input/Textarea/Card/Kbd/Spinner/Field）、页面组合规则、五步开发流程、守卫、迁移路线；明确只借 R9 设计逻辑，不借代码/视觉/数值/文案。
+- **基础层（ui-foundation）**：新增 `apps/executor-desktop/src/renderer/ui/` 13 文件 725 行：tokens.css（--ui-* 全部 var 引用 L0，无裸色、无 dark 分支）、tailwind.css（@theme inline 适配，未加载 preflight）、cn.ts、index.ts、7 primitives（Button 5 variant×3 size 含 asChild/Radix Slot，Badge 5 tone，Input/Textarea，Card，Kbd，Spinner）、composites/Field、ui.selftest（438 checks）。devDeps +tailwindcss@4.3.5 / @tailwindcss/vite@4.3.5 / radix-ui@1.8.4 / cva / clsx / tailwind-merge；`vite.config.ts`+`vite.renderer.config.ts` 接 @tailwindcss/vite；main.tsx 2 行 import。
+- **工作台迁移**：`local-workbench.css` 16 个 --wb-* 颜色别名改指 --ui-*、删 dark 重复色块、27 裸 hex→0（--wb-action-bg→--ui-primary，全端统一品牌绿主操作）；`ConversationStep.tsx` 审批卡三钮改 Button（danger-ghost/primary/ghost，保留 ref/disabled/aria-busy/文案，新 wb-approval-*-btn 类 + order 拒绝→取消→允许），新增 selftest-ui-stub.mjs；随后工作台 10 个组件+LocalWorkbench 的 74 个 legacy btn 全量改 Button（wave2 8 个切片），e2e 旧 class 选择器 5 处换新类；workbench-ux.selftest 压回 900 非注释行内。
+- **全量迁移（migrate-pages + wave2）**：跨页共享 `ConfirmBar`/`UpdateBanner`、Status 16、History 21、Apps 23、Config 22、Wizard 16、AcfConsole 19 acfc-btn、LogViewer/HealthPanelCard/ErrorBoundary/App 9、工作台 74 全改 `<Button>`；renderer 全量 TSX 的 legacy `btn`/`btn-*` 类名 token 0 残留；11 个 selftest/check 补 `../../ui` createUiStub 注入（净增 26 行，未削断言）；acf-console.css 删 73 行 12 个死 acfc-btn 规则。
+- **守卫**：新增 `apps/executor-desktop/scripts/ui-design-system-guard.mjs`（781 行，--selftest 16 checks：缺 token/裸 hex/全 renderer 未定义 var/styles 新增裸色/越界 import/基线超限/空扫描面等反例）+ `ui-design-system-baseline.json`（rawHexInStyles 15、rawHexInStylesTokens 140、legacyButtonRuleLines 80、rawColorOutsideUi 15、rawColorOutsideL0 15，只减不增，含 definition），`package.json` 加 `check:ui-design-system` 并接进 `test:renderer`（CI 两处已有 test:renderer 步骤），主跑 5/5 PASS。独立复核后补：必需 token 含 `--ui-success-foreground`、全 renderer 扫描（167 源文件 / 78 个 var 引用 / 未定义 0）、cn.ts spacing 全量登记、`--write-baseline` 真断言；清掉 11 行迁移后死选择器使 legacyButtonRuleLines 91→80。`scripts/source-size-baseline` 未动；给 LocalWorkbench 页头补一条 ALLOW 说明（前轮遗留函数体 310>300）。
+- **验证（最高级别 4 真 Electron）**：`make check` **9/9 全部 PASS**（含 codegraph sync、admin-web/desktop typecheck、lint、admin-web test、renderer selftests）；`npm run typecheck:renderer` / `build:renderer` / `test:renderer` / `check:ui-design-system` 均 0；`check-size-caps` 0（4214 文件 29058 函数）；`check-guards-wired` 0；`make sem-sync` 0（13027 块）。真 Electron 45.6.1 复跑改动后 `artifacts/verification/client-ui-system/run-all-after.cjs` 场景 A–H2 **64 pass / 0 fail**、0 pageerror/consoleError（shots-after 16 张，`shots-after/r12-approval-1440.png` 已目检：允许主钮为品牌绿）；`docs/check-docs` 与 `check-doc-style` 有**前轮遗留** `workbench-admin-redesign-spec.md` 的裸路径/围栏语言失败（未修、与本次无关）。
+- **边界/残留下轮**：① 旧 `.btn` 全局 CSS 规则未删（legacyButtonRuleLines 80 是棘轮基线；无 TSX 消费）；② old local-workbench 4 层覆盖块未删（近 473 行），下一步按规范 §10 P1→P3 回收；③ 新守卫经 `test:renderer` 接入 CI 两处，未单独进 root `check:` 链（filename 不是 check-* 以免 check-guards-wired 误扫）；④ 真 Electron 复验覆盖 A–H2 工作台场景，其余页只到单测/构建未真机；⑤ 未 commit / 未 push。工作区基线 `036472a54` + 前轮未提交改动不变。
+
+## 本次交接（2026-12-17 · 第 11 轮进行中，按用户要求暂停，等新会话安排）
+
+- **停点** 用户要求先停全部 agent，重启 Codex 后再安排。已中断 L2 和两位 L3，关闭本轮预览。全局 `agents.max_concurrent_threads_per_session` 设为 8，新启动的本机 Codex 配置读回 8，本会话第 5 个 agent 仍触发并发限制。新会话实际并发待验证。
+- **工作区** 基于 `036472a54`，保留两端未提交改动。中台 `/workbench` 审批卡、摘要复制、待批计数、检查面板定位与抽屉焦点交接，含未跟踪文件 `apps/admin-web/src/pages/workbench/inspector-navigation.ts`。客户端会话活动折叠、失败及待批提示、窄窗布局，缺审批结束时间时保守隐藏可能受影响的耗时。
+- **验收与发布前置** 中途中台 build、客户端 build:renderer 通过，最高为级别 2 部分单测。客户端 `perf-progressive.selftest.mjs` 的 PERF-02 暴露单步默认挂载开销，修复未落地。中台新增测试、最终 `make sem-sync` 和 `make check`、Chrome 390/1024/1440 与 Electron 375/1440 真机复验均待完成。临时 Electron 45.6.1 已按包内 SHA-256 核对并启动版本检查，运行目录 `/tmp/acf-ux11.63ciUmnl/runtime`，重启后可能清理。未提交、未发布。
+- **待新指令** 优先复核 PERF-02 与审批定位，再复现中台搜索翻页失败连续请求、客户端抽屉输入中自动切换会话和已停靠检查面板重复打开产物页签。后几项目前仅静态探查。
+
 ## 本次交接（2026-12-17 · 常驻编排第 10 轮：两端工作台阶段 3 + R9/R10 设计校验；用户要求收口后暂停）
 
 - **用户指令**：本轮完成后暂停常驻编排（`先停下`），不再自动开 R11。目标保持可恢复，不标记完成。
