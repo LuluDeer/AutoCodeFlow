@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createLucideStub, createUiStub } from './selftest-ui-stub.mjs';
 
 const root = resolve(import.meta.dirname);
 const ts = (await import('typescript')).default;
@@ -53,7 +54,17 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
     'react-dom': { createPortal: () => null },
     './Icon': { __esModule: true, default: () => null },
     './LogLineList': { __esModule: true, default: () => null },
+    './LogViewerToolbar': {
+      __esModule: true,
+      default: () => null,
+      LogViewerSecondaryToolbar: () => null,
+      LogViewerErrorBanner: () => null,
+      LogViewerLoadOlder: () => null,
+      LogViewerNewPill: () => null,
+    },
     '../i18n': { createCfgTexts: () => (key) => key, resolveRendererLocale: () => 'zh' },
+    '../ui': createUiStub(ReactStub.createElement),
+    'lucide-react': createLucideStub(ReactStub.createElement),
   });
 
   const lines = Array.from({ length: 1500 }, (_, i) => ({
@@ -98,15 +109,17 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
   assert.equal(viewer.filterViewerLines(lines, lower, 'warn', '').length, 0, 'PERF-01：warn 过滤为空');
 
   // 延迟接线是行为前提：输入框立即回显，过滤依赖 deferredQ。
+  // 输入框抽取到 LogViewerToolbar（toolbar 组件），value 接线在 toolbar 源码内断言。
   const viewerSrc = readFileSync(viewerPath, 'utf8');
+  const toolbarSrc = readFileSync(resolve(root, '..', 'components', 'LogViewerToolbar.tsx'), 'utf8');
   for (const anchor of [
     'useDeferredValue(q)',
     'buildLowerLogTexts(lines)',
     '[lines, lowerTexts, levelFilter, deferredQ]',
-    'value={query}',
   ]) {
     assert.ok(viewerSrc.includes(anchor), `PERF-01：LogViewer 延迟接线缺少 ${anchor}`);
   }
+  assert.ok(toolbarSrc.includes('value={query}'), 'PERF-01：LogViewer 输入框立即回显未接到 toolbar');
 
   console.log('R388 PERF-01 自检: 1,500 行缓存/连续输入/级别过滤/延迟接线 断言通过');
 }
@@ -122,9 +135,11 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
       useRef: (value) => ({ current: value }),
       useEffect: () => undefined,
       useMemo: (fn) => fn(),
+      useCallback: (fn) => fn,
     },
     '../../ipc-error': { ipcErrorMessage: (err) => String(err) },
     '../../tab-switch': { requestTabSwitch: () => undefined },
+    '../../components/feedback/ToastProvider': { useToast: () => ({ show: () => 'toast', dismiss() {}, clear() {} }) },
     '../../pages/config/local-model-form': { localModelConfigEvent: () => '', markLocalModelConfigRequested: () => undefined },
     '../../pages/config/use-local-model-deeplink': { markLocalModelWorkbenchRequested: () => undefined },
     '../api': {},
@@ -135,6 +150,11 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
     '../texts-session': { tSession: (key) => key },
     './useWorkspaceFileContext': { useWorkspaceFileContext: () => ({}) },
     './workbench-focus': { focusWorkbenchConversation: () => undefined },
+    '../conversation/message-queue': {
+      loadMessageQueue: () => ({}), createMessageQueueRuntime: () => ({}),
+      queueForSession: () => [], saveMessageQueue: () => {},
+    },
+    '../message-queue-texts': { messageQueueT: (key) => key },
   });
   assert.equal(controller.EVENT_SESSION_CACHE_LIMIT, 50, 'PERF-04：事件回填缓存上限 50 条');
 

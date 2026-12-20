@@ -26,12 +26,14 @@ const reactStub = {
   useRef: (value) => ({ current: value }),
   useMemo: (fn) => fn(),
   useEffect: () => undefined,
+  useCallback: (fn) => fn,
 };
 const requireShim = (spec) => {
   switch (spec) {
     case 'react': return reactStub;
     case '../../ipc-error': return { ipcErrorMessage: (err) => String(err) };
     case '../../tab-switch': return { requestTabSwitch: () => undefined };
+    case '../../components/feedback/ToastProvider': return { useToast: () => ({ show: () => 'toast', dismiss() {}, clear() {} }) };
     case '../../pages/config/local-model-form': return {
       localModelConfigEvent: () => '',
       markLocalModelConfigRequested: () => undefined,
@@ -51,6 +53,11 @@ const requireShim = (spec) => {
     case '../texts-session': return { tSession: (key) => key };
     case './useWorkspaceFileContext': return { useWorkspaceFileContext: () => ({}) };
     case './workbench-focus': return { focusWorkbenchConversation: () => undefined };
+    case '../conversation/message-queue': return {
+      loadMessageQueue: () => ({}), createMessageQueueRuntime: () => ({}),
+      queueForSession: () => [], saveMessageQueue: () => {},
+    };
+    case '../message-queue-texts': return { messageQueueT: (key) => key };
     default: throw new Error(`action-error selftest 出现未注入依赖 ${spec}`);
   }
 };

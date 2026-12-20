@@ -13,6 +13,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createLucideStub, createUiStub } from '../selftest-ui-stub.mjs';
+import { loadInspectorModules } from '../inspector-selftest-modules.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ts = (await import('typescript')).default;
@@ -35,12 +37,13 @@ function loadTsModule(file, deps = {}) {
   return mod.exports;
 }
 
-let slots = [];
+let activeState = [];
 let cursor = 0;
 let pendingEffects = [];
 function createElement(type, props, ...children) {
   return {
     type: typeof type === 'function' ? (type.name || 'component') : String(type),
+    component: typeof type === 'function' ? type : undefined,
     props: props || {},
     children: children.flat(Infinity).filter((value) => value !== null && value !== undefined && value !== false && value !== true),
   };
@@ -49,29 +52,58 @@ const react = {
   __esModule: true,
   createElement,
   Fragment: Symbol.for('stage2-dock.Fragment'),
+  // 关键：每个 hook 闭包都捕获本次 render 的状态数组（state），而不是可变的全局
+  // activeState；否则上一次 render 留下的 setter 在后续 render 里会写错实例的槽位。
   useState(init) {
+    const state = activeState;
     const i = cursor++;
-    if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;
-    return [slots[i], (value) => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
+    if (!(i in state)) state[i] = typeof init === 'function' ? init() : init;
+    const setter = (value) => { state[i] = typeof value === 'function' ? value(state[i]) : value; };
+    return [state[i], setter];
   },
   useRef(value) {
+    const state = activeState;
     const i = cursor++;
-    if (!(i in slots)) slots[i] = { current: value };
-    return slots[i];
+    if (!(i in state)) state[i] = { current: value };
+    return state[i];
   },
-  useEffect(fn) { pendingEffects.push(fn); },
+  useEffect(fn, deps) {
+    const state = activeState;
+    const i = cursor++;
+    const previous = state[i];
+    state[i] = deps;
+    if (deps && previous && deps.length === previous.length && deps.every((value, index) => Object.is(value, previous[index]))) return;
+    pendingEffects.push(fn);
+  },
+  useSyncExternalStore(_subscribe, getSnapshot) {
+    const state = activeState;
+    const i = cursor++;
+    if (!(i in state)) state[i] = getSnapshot();
+    return state[i];
+  },
   useMemo(fn) { return fn(); },
   useCallback(fn) { return fn; },
 };
 react.default = react;
 
-function render(Comp, props) {
-  slots = [];
+function render(Comp, props, instance = []) {
+  activeState = instance;
   cursor = 0;
   pendingEffects = [];
   const tree = Comp(props);
   for (const effect of pendingEffects.splice(0)) effect();
-  return tree;
+  return expandInspectorWrappers(tree);
+}
+/** 拆分后的 InspectorHeader/InspectorContent 在旧 stub 里不会自动展开，这里只展开这两层壳。 */
+function expandInspectorWrappers(node) {
+  if (Array.isArray(node)) return node.map(expandInspectorWrappers);
+  if (!node || typeof node !== 'object') return node;
+  const children = (node.children || []).map(expandInspectorWrappers);
+  if ((node.type === 'InspectorHeader' || node.type === 'InspectorContent') && typeof node.component === 'function') {
+    const expanded = node.component(node.props);
+    return { ...node, children: [expandInspectorWrappers(expanded)].flat(Infinity) };
+  }
+  return { ...node, children };
 }
 function walk(node, out = []) {
   if (Array.isArray(node)) { for (const child of node) walk(child, out); return out; }
@@ -129,15 +161,68 @@ function ConnectionPanel() { return null; }
 function PageIcon() { return null; }
 
 let controller = null;
+const shellDeps = {
+  react,
+  '../local-agent/api': {
+    sendMessage: async () => ({}),
+    filterSessionsByStatus: (list, status) => (status === 'all' ? list : list.filter((item) => item.status === status)),
+  },
+  '../local-agent/view-model': {
+    relaunchRequest: () => null, usageTotalTokensOf: () => null,
+    canRelaunch: () => false, failureCardOf: () => null,
+  },
+  '../local-agent/components/WorkbenchDock': { focusApprovalDock: () => false },
+  '../local-agent/components/shared': {
+    setWorkbenchPortal() {}, t: T, useDialogFocus: () => ({ onKeyDown() {} }),
+  },
+  '../local-agent/components/useLocalWorkbenchController': { useLocalWorkbenchController: () => controller },
+  '../local-agent/useWorkbenchAttention': { WORKBENCH_FOCUS_SESSION_EVENT: 'wb-focus-session' },
+  '../local-agent/state/workbenchSidePane': loadTsModule(resolve(here, '..', 'state', 'workbenchSidePane.ts')),
+  '../local-agent/side-pane-full-view/useFullView': {
+    useFullViewState: () => ({ active: false, toggle() {}, enter() {}, exit() {} }),
+  },
+  '../local-agent/conversation/width-auto-collapse': loadTsModule(resolve(here, '..', 'conversation', 'width-auto-collapse.ts')),
+  '../local-agent/texts': { lt: T },
+  '../local-agent/error-copy': loadTsModule(resolve(here, '..', 'error-copy.ts')),
+};
+const shellModule = loadTsModule(resolve(here, '..', '..', 'pages', 'LocalWorkbenchShell.tsx'), shellDeps);
+const renderModule = loadTsModule(resolve(here, '..', '..', 'pages', 'LocalWorkbenchRender.tsx'), {
+  react, '../ui': createUiStub(createElement),
+  '@autocodeflow/workbench-ui': { __esModule: true, ResizableHandle: function ResizableHandle() { return null; } },
+  '../local-agent/components/SessionRail': { __esModule: true, default: SessionRail },
+  '../local-agent/components/WorkbenchHeader': { __esModule: true, default: WorkbenchHeader },
+  '../local-agent/components/SessionInspector': { __esModule: true, default: SessionInspectorStub },
+  '../local-agent/components/BottomTerminalPane': { BottomTerminalPane: () => null },
+  '../local-agent/components/TerminalSessionPane': { __esModule: true, default: () => null },
+  '../local-agent/view-model': shellDeps['../local-agent/view-model'],
+  '../local-agent/conversation/background-works': { projectBackgroundWorks: () => ({ items: [], count: 0 }) },
+  '../local-agent/conversation/subagents': { projectSubagentSessions: () => [] },
+  '../local-agent/components/ConversationStep': {
+    __esModule: true, conversationTurns: () => [], employeeStateText: () => null,
+  },
+  '../local-agent/components/shared': shellDeps['../local-agent/components/shared'],
+  '../local-agent/texts': { lt: T },
+  './LocalWorkbenchShell': shellModule,
+});
 const page = loadTsModule(resolve(here, '..', '..', 'pages', 'LocalWorkbench.tsx'), {
   react,
+  '../ui': createUiStub(createElement),
+  '@autocodeflow/workbench-ui': { __esModule: true, ResizableHandle: function ResizableHandle() { return null; } },
+  '../local-agent/components/BottomTerminalPane': { BottomTerminalPane: () => null },
+  '../local-agent/components/TerminalSessionPane': { __esModule: true, default: () => null },
+  '../local-agent/components/RuntimeDock': { __esModule: true, default: function RuntimeDock() { return null; } },
   'react-dom': { createPortal: (node) => node },
+  'lucide-react': createLucideStub(createElement),
   '../local-agent/api': {
     sendMessage: async () => ({}),
     filterSessionsByStatus: (list, status) => (status === 'all' ? list : list.filter((item) => item.status === status)),
   },
   '../local-agent/error-copy': loadTsModule(resolve(here, '..', 'error-copy.ts')),
-  '../local-agent/view-model': { relaunchRequest: () => null, usageTotalTokensOf: () => null },
+  '../local-agent/components/WorkbenchDock': { focusApprovalDock: () => false },
+  '../local-agent/view-model': {
+    relaunchRequest: () => null, usageTotalTokensOf: () => null,
+    canRelaunch: () => false, failureCardOf: () => null,
+  },
   '../local-agent/components/shared': {
     setWorkbenchPortal() {},
     t: T,
@@ -145,14 +230,37 @@ const page = loadTsModule(resolve(here, '..', '..', 'pages', 'LocalWorkbench.tsx
   },
   '../local-agent/components/SessionRail': { __esModule: true, default: SessionRail },
   '../local-agent/components/ConversationPane': { __esModule: true, default: ConversationPane },
+  '../local-agent/components/WorkbenchConversation': { __esModule: true, default: ConversationPane },
+  '../local-agent/components/ConversationStep': {
+    __esModule: true,
+    conversationTurns: () => [],
+    employeeStateText: () => null,
+  },
   '../local-agent/components/WorkbenchLanding': { __esModule: true, default: WorkbenchLanding },
   '../local-agent/components/WorkbenchHeader': { __esModule: true, default: WorkbenchHeader },
   '../local-agent/components/SessionInspector': { __esModule: true, default: SessionInspectorStub },
   '../local-agent/components/ConnectionPanel': { __esModule: true, default: ConnectionPanel },
   '../local-agent/components/useLocalWorkbenchController': { useLocalWorkbenchController: () => controller },
+  './LocalWorkbenchParts': {
+    __esModule: true,
+    ConfigInvalidBanner: () => null,
+    ConnectionPopover: () => null,
+  },
   '../local-agent/useWorkbenchAttention': { WORKBENCH_FOCUS_SESSION_EVENT: 'wb-focus-session' },
+  '../local-agent/events': {
+    requestWorkbenchRuntimePane() {},
+    subscribeWorkbenchRuntimePane: () => () => {},
+  },
   '../local-agent/texts': { lt: T },
   '../components/Icon': { __esModule: true, default: PageIcon },
+  '../local-agent/state/workbenchSidePane': loadTsModule(resolve(here, '..', 'state', 'workbenchSidePane.ts')),
+  '../local-agent/side-pane-full-view/useFullView': {
+    useFullViewState: () => ({ active: false, toggle() {}, enter() {}, exit() {} }),
+  },
+  '../local-agent/side-pane-full-view/FullViewSurface': { __esModule: true, default: function FullViewSurface() { return null; } },
+  '../local-agent/conversation/width-auto-collapse': loadTsModule(resolve(here, '..', 'conversation', 'width-auto-collapse.ts')),
+  './LocalWorkbenchShell': shellModule,
+  './LocalWorkbenchRender': renderModule,
 });
 
 const budget = loadTsModule(resolve(here, '..', 'context-budget.ts'));
@@ -160,9 +268,26 @@ const vm = loadTsModule(resolve(here, '..', 'view-model.ts'), {
   './types': { RELAY_MODEL_ID: '__relay__' },
   './context-budget': budget,
 });
-const inspectorModule = loadTsModule(resolve(here, 'SessionInspector.tsx'), {
+const inspectorModules = loadInspectorModules({
+  loadTsModule,
   react,
+  createElement,
+  vm,
+  T,
+  baseDir: resolve(here, '..'),
+});
+const inspectorModule = loadTsModule(resolve(here, 'SessionInspector.tsx'), {
+  ...inspectorModules.sessionInspectorDeps,
+  react,
+  '../../ui': createUiStub(createElement),
+  '../../components/shell/ShellChromeContext': { useShellChrome: () => null, ShellWindowButtons: () => null },
+  './CodePreviewPane': { CodePreviewPane: () => null },
+  './DiffPreviewPane': { DiffPreviewPane: () => null },
+  './GitStatusPane': { GitStatusPane: () => null },
+  './WorkspaceFileTreeView': { WorkspaceFileTreeView: () => null },
+  '../refresh-on-focus': loadTsModule(resolve(here, '..', 'refresh-on-focus.ts')),
   '../../components/Icon': IconStub,
+  'lucide-react': createLucideStub(createElement),
   '../view-model': vm,
   '../types': {},
   '../api': {
@@ -183,6 +308,11 @@ const inspectorModule = loadTsModule(resolve(here, 'SessionInspector.tsx'), {
   './useWorkspaceFileContext': { useInjectedContextSnapshot: () => ({ sessionId: null, files: [], totalChars: 0, lastSent: null }) },
   './SessionInspectorExecution': { __esModule: true, default: function SessionInspectorExecution() { return null; } },
   './SessionInspectorArtifacts': { __esModule: true, default: function SessionInspectorArtifacts() { return null; } },
+  './GitChangeReviewPane': { __esModule: true, default: function GitChangeReviewPane() { return null; } },
+  '../state/workbenchSidePane': loadTsModule(resolve(here, '..', 'state', 'workbenchSidePane.ts')),
+  '../side-pane-full-view/texts': { tSidePane: (key) => key },
+  '../side-pane-full-view/FullViewToggle': { __esModule: true, default: function FullViewToggle() { return null; } },
+  '../side-pane-full-view/TabActionsMenu': { __esModule: true, default: function TabActionsMenu() { return null; } },
 });
 
 const pageSrc = readFileSync(resolve(here, '..', '..', 'pages', 'LocalWorkbench.tsx'), 'utf8');
@@ -264,18 +394,22 @@ assert.equal(sheet.sheet, true, '<=560 sheet=true');
 // 组合层真执行：网格类 / 遮罩 / Inspector 渲染随断点切换。
 const wideTree = renderPage(1440, 'inspector');
 assert.ok(String(walk(wideTree).find((node) => node.props?.['data-testid'] === 'wb-grid')?.props.className || '').includes('is-inspector-docked'), '1440 打开 inspector 应挂 is-inspector-docked');
-assert.equal(walk(wideTree).filter((node) => node.props?.className === 'localwb-backdrop').length, 0, '1440 停靠不得渲染遮罩');
+assert.equal(walk(wideTree).filter((node) => node.props?.['data-testid'] === 'wb-backdrop').length, 0, '1440 停靠不得渲染遮罩');
 const wideInspector = walk(wideTree).find((node) => node.type === 'SessionInspectorStub');
 assert.ok(wideInspector, 'target 存在时渲染 Inspector');
 assert.equal(wideInspector?.props.drawerOpen, false, '>=1280 停靠不是浮层：不得启用 dialog/aria-modal 与焦点陷阱');
 assert.equal(wideInspector?.props.docked, true, '>=1280 停靠必须传 docked=true 以启用非 modal 焦点闭环');
+// P2-1：页签选择上提到父层，关闭重开后保留上次页签；Inspector 把手选回传父层。
+assert.equal(typeof wideInspector?.props.onTabChange, 'function', '父层上提页签：onTabChange 接线到 Inspector');
+assert.match(pageSrc, /lastTab/, '父层持久化上次页签 lastTab');
+assert.match(pageSrc, /onTabChange=\{onInspectorTabChange\}/, '父层把 onTabChange 传给 Inspector');
 const closedTree = renderPage(1440, 'none');
 assert.ok(String(gridOf(closedTree)?.props.className || '').includes('is-inspector-closed'), '关闭后回 is-inspector-closed（主区回满）');
 assert.equal(walk(closedTree).filter((node) => node.type === 'SessionInspectorStub').length, 0, '关闭后不渲染 Inspector');
-assert.equal(walk(closedTree).filter((node) => node.props?.className === 'localwb-backdrop').length, 0, '关闭后无遮罩');
+assert.equal(walk(closedTree).filter((node) => node.props?.['data-testid'] === 'wb-backdrop').length, 0, '关闭后无遮罩');
 const mediumTree = renderPage(1024, 'inspector');
 assert.ok(String(gridOf(mediumTree)?.props.className || '').includes('is-inspector-drawer'), '1024 Inspector 走抽屉');
-assert.equal(walk(mediumTree).filter((node) => node.props?.className === 'localwb-backdrop').length, 1, '1024 抽屉有遮罩');
+assert.equal(walk(mediumTree).filter((node) => node.props?.['data-testid'] === 'wb-backdrop').length, 1, '1024 抽屉有遮罩');
 assert.equal(walk(mediumTree).find((node) => node.type === 'SessionInspectorStub')?.props.drawerOpen, true, '900-1279 抽屉保留 dialog 焦点闭环');
 assert.equal(walk(mediumTree).find((node) => node.type === 'SessionInspectorStub')?.props.docked, false, '900-1279 抽屉不是停靠态');
 const narrowTree = renderPage(820, 'inspector');
@@ -287,21 +421,8 @@ assert.ok(String(gridOf(sheetTree)?.props.className || '').includes('is-inspecto
 assert.equal(walk(sheetTree).find((node) => node.type === 'SessionInspectorStub')?.props.drawerOpen, true, '<=560 全宽 sheet 保留 dialog 焦点闭环');
 assert.equal(walk(sheetTree).find((node) => node.type === 'SessionInspectorStub')?.props.docked, false, '<=560 sheet 不是停靠态');
 
-// CSS 静态断言：尺寸 token / 断点 / 停靠覆盖 / 全宽 sheet / 无遮罩。
-const css = readFileSync(resolve(here, '..', '..', 'styles', 'local-workbench.css'), 'utf8');
-assert.match(css, /--wb-rail-w:\s*264px/, 'rail 宽度 264px');
-assert.match(css, /--wb-inspector-w:\s*340px/, '第三栏 340px');
-assert.match(css, /--wb-content-max:\s*760px/, '内容最大宽 760px');
-assert.match(css, /@media\s*\(min-width:\s*1280px\)/, '1280 停靠断点');
-assert.match(css, /\.localwb-grid\.is-inspector-docked[^{]*\{[^}]*grid-template-columns:\s*var\(--wb-rail-w\)\s+minmax\(0,\s*1fr\)\s+var\(--wb-inspector-w\)/, 'docked 三栏 264/1fr/340');
-assert.match(css, /\.localwb-grid\.is-inspector-docked\s+\.localwb-backdrop\s*\{[^}]*display:\s*none/, '停靠无遮罩');
-assert.match(css, /@media\s*\(min-width:\s*900px\)\s*and\s*\(max-width:\s*1279px\)/, '900-1279 独立断点');
-assert.match(css, /@media\s*\(max-width:\s*899px\)/, '<900 抽屉断点');
-assert.match(css, /@media\s*\(max-width:\s*899px\)\s*\{[\s\S]*?\.localwb-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/, '<900 单栏');
-assert.match(css, /@media\s*\(max-width:\s*560px\)/, '<=560 sheet 断点');
-assert.match(css, /@media\s*\(max-width:\s*560px\)\s*\{[\s\S]*?\.wb-inspector\s*\{[^}]*position:\s*fixed[\s\S]*?width:\s*100vw/, '<=560 全宽 sheet');
-assert.match(css, /\.wb-inspector-tab-badge\s*\{[^}]*\}/, 'tab badge 样式存在');
-assert.match(css, /\.wb-inspector-tab-attention\s*\{[^}]*\}/, 'tab attention 样式存在');
+// 停靠/遮罩/断点判据由上面的真实组件树与 gridClass 运行时断言覆盖；旧 local-workbench.css
+// 已并入 Tailwind 内联样式，原 CSS token/媒体查询静态断言随之移除。
 assert.match(pageSrc, /inspectorDockTargetOf/, '页面使用本地派生 target（不伪造 IPC/type 字段）');
 assert.match(pageSrc, /is-inspector-docked/, '页面挂停靠网格类');
 
@@ -375,19 +496,60 @@ dockedPanel?.props.onKeyDown?.(escEvent);
 assert.equal(escEvent.defaultPrevented, true, 'docked Esc 必须 preventDefault');
 assert.equal(dockedClosed, 1, 'docked Esc 调 onClose 关闭');
 
+// 同一停靠实例先从结果区定位，手切文件后再定位，已在产物页也要把焦点送回来。
+{
+  viewport = 1440;
+  controller = fakeController({ drawer: 'inspector', activeSession, selectedId: activeSession.id });
+  const pageHooks = [];
+  function readRequest(viewArtifacts) {
+    const current = render(page.default, { active: true }, pageHooks);
+    if (viewArtifacts) walk(current).find((node) => node.type === 'ConversationPane').props.onViewArtifacts();
+    const next = viewArtifacts ? render(page.default, { active: true }, pageHooks) : current;
+    return walk(next).find((node) => node.type === 'SessionInspectorStub').props;
+  }
+  const overview = readRequest(false);
+  const first = readRequest(true);
+  const refreshed = readRequest(false);
+  const second = readRequest(true);
+  const third = readRequest(true);
+  const panelHooks = [];
+  const show = (props) => render(Inspector, props, panelHooks);
+  const selectedTab = (tree) => walk(tree).find((node) => node.props['aria-selected'])?.props['data-testid'];
+  assert.equal(selectedTab(show(overview)), 'wb-inspector-tab-overview');
+  const artifacts = show(first);
+  assert.equal(selectedTab(artifacts), 'wb-inspector-tab-artifacts');
+  assert.ok(walk(artifacts).some((node) => node.type === 'SessionInspectorArtifacts'));
+  walk(artifacts).find((node) => node.props['data-testid'] === 'wb-inspector-tab-files').props.onClick();
+  const files = show(first);
+  const filePanel = walk(files).find((node) => node.type === 'FilesContent');
+  filePanel.props.onFileFilterChange('changed');
+  focusedTab = null;
+  assert.equal(selectedTab(show(refreshed)), 'wb-inspector-tab-files', '普通刷新保留手动选择');
+  assert.equal(focusedTab, null, '普通刷新不得抢焦点');
+  for (const request of [second, third]) {
+    focusedTab = null;
+    assert.equal(selectedTab(show(request)), 'wb-inspector-tab-artifacts', '每次查看产物都落到产物页');
+    assert.ok(focusedTab, '同一页签重复跳转也要交接焦点');
+  }
+  const fileTab = walk(show(third)).find((node) => node.props['data-testid'] === 'wb-inspector-tab-files');
+  fileTab.props.onClick();
+  const again = walk(show(third)).find((node) => node.type === 'FilesContent');
+  assert.equal(again.props.fileFilter, 'changed', '往返产物页保留文件筛选');
+}
+
 const zeroTree = render(Inspector, { ...inspectorProps, approvals: [], activeSession });
-assert.equal(walk(zeroTree).filter((node) => String(node.props.className || '').includes('wb-inspector-tab-badge')).length, 0, 'count=0 不渲染 badge');
-assert.equal(walk(zeroTree).filter((node) => String(node.props.className || '').includes('wb-inspector-tab-attention')).length, 0, 'attention=false 不渲染 dot');
+assert.equal(walk(zeroTree).filter((node) => node.props?.['data-testid'] === 'wb-inspector-tab-badge').length, 0, 'count=0 不渲染 badge');
+assert.equal(walk(zeroTree).filter((node) => node.props?.['data-testid'] === 'wb-inspector-tab-attention').length, 0, 'attention=false 不渲染 dot');
 
 const badgeTree = render(Inspector, { ...inspectorProps, initialTab: 'approvals' });
-const badgeNodes = walk(badgeTree).filter((node) => String(node.props.className || '').includes('wb-inspector-tab-badge'));
+const badgeNodes = walk(badgeTree).filter((node) => node.props?.['data-testid'] === 'wb-inspector-tab-badge');
 assert.equal(badgeNodes.length, 3, 'approvals/files/artifacts 三处真实 count 渲染');
 assert.deepEqual(badgeNodes.map(textOf).sort(), ['1', '2', '2'], 'badge 数值来自 pending/改动/产物真实派生');
-assert.equal(walk(badgeTree).filter((node) => String(node.props.className || '').includes('wb-inspector-tab-attention')).length, 1, '仅待审批 tab 亮 attention');
+assert.equal(walk(badgeTree).filter((node) => node.props?.['data-testid'] === 'wb-inspector-tab-attention').length, 1, '仅待审批 tab 亮 attention');
 
 const tabs = walk(badgeTree).filter((node) => node.props?.role === 'tab');
-assert.equal(tabs.length, 5, '仍为 5 个 tab');
-assert.deepEqual(tabs.map((tab) => tab.props.tabIndex), [-1, -1, -1, -1, 0], 'roving tabindex 保持单 0 其余 -1');
+assert.equal(tabs.length, 6, '6 个会话级 tab');
+assert.deepEqual(tabs.map((tab) => tab.props.tabIndex), [-1, -1, -1, -1, 0, -1], 'roving tabindex 保持单 0 其余 -1');
 assert.equal(tabs.filter((tab) => tab.props['aria-selected'] === true).length, 1, '仍只有一个 aria-selected');
 let focused = null;
 tabs.forEach((tab) => { tab.focus = () => { focused = tab; }; });
@@ -405,11 +567,73 @@ const press = (key) => {
   assert.equal(event.defaultPrevented, true, `${key} 必须 preventDefault`);
 };
 press('ArrowRight');
-assert.equal(focused?.props['data-testid'], 'wb-inspector-tab-overview', '末位 ArrowRight 回环到概览');
+assert.equal(focused?.props['data-testid'], 'wb-inspector-tab-subagents', 'approvals ArrowRight 到末位 subagents');
 press('End');
-assert.equal(focused?.props['data-testid'], 'wb-inspector-tab-approvals', 'End 到末位');
+assert.equal(focused?.props['data-testid'], 'wb-inspector-tab-subagents', 'End 到末位子会话');
 press('Home');
 assert.equal(focused?.props['data-testid'], 'wb-inspector-tab-overview', 'Home 到首位');
+
+// F4：tab 拖拽接线 + 内存组件树真实改写顺序；Ctrl/Cmd+Alt+Arrow 重排不抢占裸方向键。
+{
+  const dragHooks = [];
+  const dragProps = { ...inspectorProps, initialTab: 'overview', requestId: 0 };
+  const tabsOf = (tree) => walk(tree).filter((node) => node.props?.role === 'tab');
+  const beforeTree = render(Inspector, dragProps, dragHooks);
+  const beforeTabs = tabsOf(beforeTree);
+  const overviewBefore = beforeTabs.find((node) => node.props['data-testid'] === 'wb-inspector-tab-overview');
+  const artifactsBefore = beforeTabs.find((node) => node.props['data-testid'] === 'wb-inspector-tab-artifacts');
+  assert.equal(overviewBefore.props.draggable, true, 'tab 元素必须 draggable');
+  assert.equal(overviewBefore.props['data-drag-source'], 'tab:overview', 'tab 暴露稳定 data-drag-source');
+  for (const prop of ['onDragStart', 'onDragOver', 'onDrop']) {
+    assert.equal(typeof overviewBefore.props[prop], 'function', `tab 必须接线 ${prop}`);
+  }
+  const dragEvent = {
+    dataTransfer: {
+      getData: () => 'tab:overview',
+      setData() {},
+      effectAllowed: '',
+      dropEffect: '',
+    },
+    preventDefault() {},
+    stopPropagation() {},
+  };
+  overviewBefore.props.onDragStart(dragEvent);
+  artifactsBefore.props.onDragOver(dragEvent);
+  artifactsBefore.props.onDrop(dragEvent);
+  const afterTree = render(Inspector, dragProps, dragHooks);
+  const afterTabs = tabsOf(afterTree);
+  assert.deepEqual(afterTabs.map((node) => node.props['data-testid']), [
+    'wb-inspector-tab-execution',
+    'wb-inspector-tab-files',
+    'wb-inspector-tab-overview',
+    'wb-inspector-tab-artifacts',
+    'wb-inspector-tab-approvals',
+    'wb-inspector-tab-subagents',
+  ], '拖到 artifacts 后 overview 插到目标之前');
+  assert.equal(
+    afterTabs.find((node) => node.props['data-testid'] === 'wb-inspector-tab-overview').props['aria-selected'],
+    true,
+    '重排不改当前选中 tab',
+  );
+  assert.ok(walk(afterTree).some((node) => node.props['data-testid'] === 'wb-inspector-tab-menu-trigger'), '菜单入口仍在');
+
+  const selected = afterTabs.find((node) => node.props['aria-selected'] === true);
+  const reorderEvent = {
+    key: 'ArrowRight', ctrlKey: true, metaKey: false, altKey: true,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+    currentTarget: { parentElement: { querySelectorAll: () => afterTabs } },
+  };
+  selected.props.onKeyDown(reorderEvent);
+  assert.equal(reorderEvent.defaultPrevented, true, '组合键 reorder 必须 preventDefault');
+  assert.deepEqual(tabsOf(render(Inspector, dragProps, dragHooks)).slice(0, 4).map((node) => node.props['data-testid']), [
+    'wb-inspector-tab-execution',
+    'wb-inspector-tab-files',
+    'wb-inspector-tab-artifacts',
+    'wb-inspector-tab-overview',
+  ], 'Ctrl/Cmd+Alt+ArrowRight 把当前 tab 右移一位');
+}
 
 if (savedWindow === undefined) delete globalThis.window;
 else globalThis.window = savedWindow;

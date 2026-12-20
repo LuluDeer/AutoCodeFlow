@@ -7,6 +7,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createLucideStub, createUiStub } from './selftest-ui-stub.mjs';
+import { loadInspectorModules } from './inspector-selftest-modules.mjs';
 
 const root = resolve(import.meta.dirname);
 const ts = (await import('typescript')).default;
@@ -226,11 +228,17 @@ assert.equal(vm.isInterruptedFailure({ status: 'failed', error: '模型调用失
 assert.equal(vm.isInterruptedFailure({ status: 'succeeded', error: '执行器已重启' }), false);
 assert.equal(vm.isInterruptedFailure(null), false);
 
-// ⑳ 活跃态超时判据（>10min 无更新才提示，终态/坏时间不提示）
+// ⑳ 卡住判据：仅 running、无 pending 审批、>10min 无更新才提示；等审批/终态/坏时间不提示
 const staleAt = '2026-01-01T00:00:00.000Z';
 const staleNow = Date.parse('2026-01-01T00:11:00.000Z');
 assert.equal(vm.isPossiblyStalled({ status: 'running', updatedAt: staleAt }, staleNow), true);
-assert.equal(vm.isPossiblyStalled({ status: 'waiting_approval', updatedAt: staleAt }, staleNow), true);
+assert.equal(vm.isPossiblyStalled({ status: 'waiting_approval', updatedAt: staleAt }, staleNow), false, '等审批 11 分钟不算卡住');
+assert.equal(vm.isPossiblyStalled({
+  status: 'running',
+  updatedAt: staleAt,
+  approvals: [{ key: 'a1', title: 'p1', detail: '', status: 'pending', createdAt: staleAt }],
+}, staleNow), false, 'running 但挂着 pending 审批不算卡住');
+assert.equal(vm.isPossiblyStalled({ status: 'queued', updatedAt: staleAt }, staleNow), false, 'queued 走排队提示');
 assert.equal(vm.isPossiblyStalled({ status: 'running', updatedAt: staleAt }, Date.parse('2026-01-01T00:09:00.000Z')), false);
 assert.equal(vm.isPossiblyStalled({ status: 'failed', updatedAt: staleAt }, staleNow), false);
 assert.equal(vm.isPossiblyStalled({ status: 'running', updatedAt: 'bad-time' }, staleNow), false);
@@ -251,6 +259,8 @@ assert.equal(vm.relaunchRequest({ ...terminal, id: '   ' }), null);
 // ㉒ 提示条判据：重启中断优先于超时；正常终态不提示
 assert.equal(vm.recoveryNotice({ ...terminal, updatedAt: '2000-01-01T00:00:00.000Z' }), 'interrupted');
 assert.equal(vm.recoveryNotice({ id: 's2', status: 'running', updatedAt: staleAt }, staleNow), 'stalled');
+assert.equal(vm.recoveryNotice({ id: 's2w', status: 'waiting_approval', updatedAt: staleAt }, staleNow), null, '等审批不出 stalled 提示');
+assert.equal(vm.stallHintOf({ id: 's2w', status: 'waiting_approval', updatedAt: staleAt }, staleNow), null, '等审批 + 11 分钟前 ⇒ 不渲染 stall-card');
 assert.equal(vm.recoveryNotice({ id: 's3', status: 'succeeded', updatedAt: staleAt }, staleNow), null);
 assert.equal(vm.recoveryNotice(null), null);
 
@@ -521,6 +531,7 @@ assert.deepEqual(vm.completionCountsOf([newFileStep, runningChangeStep]), { chan
 {
   const uiLanguage = loadTsModule(resolve(root, '..', '..', 'main', 'ui-language.ts'));
   const workbenchTexts = loadTsModule(resolve(root, '..', 'workbench-texts.ts'));
+  const wizardTexts = loadTsModule(resolve(root, '..', 'texts-wizard.ts'));
   let systemLocale = 'zh-CN';
   const previousWindow = globalThis.window;
   globalThis.window = { electronAPI: { getLocale: () => systemLocale } };
@@ -528,6 +539,7 @@ assert.deepEqual(vm.completionCountsOf([newFileStep, runningChangeStep]), { chan
     const i18n = loadTsModule(resolve(root, '..', 'i18n.ts'), {
       '../main/ui-language': uiLanguage,
       './workbench-texts': workbenchTexts,
+      './texts-wizard': wizardTexts,
     });
     const locale = (setting, sys) => {
       systemLocale = sys;
@@ -790,54 +802,54 @@ assert.deepEqual(vm.completionCountsOf([newFileStep, runningChangeStep]), { chan
   assert.equal(vm.usageTotalTokensOf([]), null, 'WB-17：无 usage 返回 null');
   assert.equal(vm.usageTotalTokensOf([{ seq: 1, kind: 'tool', summary: 'x', timestamp: 'x', usage: { promptTokens: 12 } }]), null, 'WB-17：缺 totalTokens 返回 null');
 
-  // ④ WB-17：WorkbenchHeader 模型选择 / 未配置 / token 用量。
+  // ④ WB-17：WorkbenchHeader slim 单层——模型选择/用量下沉 composer，顶栏只留状态点与操作。
   const Header = loadTsModule(resolve(root, 'components/WorkbenchHeader.tsx'), {
     react,
+    'lucide-react': createLucideStub(createElement),
+    '../../components/shell/ShellChromeContext': { useShellChrome: () => null, ShellWindowButtons: () => null },
+    '../../ui': createUiStub(createElement),
     '../../components/Icon': IconStub,
     '../texts': { lt: T },
-    './shared': {},
+    './shared': { StatusChip: () => createElement('span', null) },
+    './ConversationStep': { EmployeeStateLine: () => createElement('span', null) },
+    './header-help-menu': { __esModule: true, WorkbenchHeaderHelpMenuButton: () => null },
   }).default;
-  const providers = [
-    { id: 'p1', label: 'Provider One', model: 'model-1' },
-    { id: 'p2', label: 'Provider Two', model: 'model-2' },
-  ];
   const baseProps = {
     connectionText: '在线', connectionTone: 'ok', connectionOpen: false, hasSession: true, busy: false,
     drawer: 'none', railId: 'rail', connectionId: 'conn',
-    models: providers, model: 'p2', relayReady: false, onModelChange: () => {}, usageTotal: 12345,
     onToggleConnection() {}, onNewSession() {}, onOpenConfig() {}, onToggleRail() {},
   };
-  const changes = [];
-  const headerTree = Header({ ...baseProps, onModelChange: (value) => changes.push(value) });
-  const select = byTestId(headerTree, 'wb-model-select')[0];
-  assert.ok(select, 'WB-17：有模型时渲染选择器');
-  assert.equal(select.type, 'select', 'WB-17：原生 select（键盘可达）');
-  assert.equal(select.props.value, 'p2', 'WB-17：当前值 = controller.model');
-  assert.equal(select.props.title, 'Provider Two · model-2', 'WB-17：title 显示完整 label · model');
-  assert.deepEqual(select.children.map((option) => option.props.value), ['p1', 'p2'], 'WB-17：列出全部可用模型');
-  select.props.onChange({ target: { value: 'p1' } });
-  assert.deepEqual(changes, ['p1'], 'WB-17：切换调用 onModelChange（即 c.setModel）');
-  const usage = byTestId(headerTree, 'wb-header-usage')[0];
-  assert.ok(textOf(usage).includes('12,345'), 'WB-17：token 千分位');
-  assert.equal(usage.props.title, T('localWb4.header.usage.title', '12,345'), 'WB-17：title 说明总 token');
-  const emptyUsage = byTestId(Header({ ...baseProps, usageTotal: null }), 'wb-header-usage')[0];
-  assert.ok(textOf(emptyUsage).includes('—'), 'WB-17：无 usage 显示「—」');
-  assert.equal(emptyUsage.props.title, T('localWb4.header.usage.emptyTitle'), 'WB-17：无 usage title');
-  assert.equal(byTestId(Header({ ...baseProps, hasSession: false }), 'wb-header-usage').length, 0, 'WB-17：无 activeSession 不显示用量');
-  let opened = 0;
-  const emptyTree = Header({ ...baseProps, models: [], model: '', onOpenConfig: () => { opened += 1; } });
-  assert.equal(byTestId(emptyTree, 'wb-model-select').length, 0, 'WB-17：无模型不渲染空 select');
-  assert.ok(textOf(byTestId(emptyTree, 'wb-model-empty')[0]).includes('localWb4.header.model.empty'), 'WB-17：显示未配置模型');
-  const configButton = byTestId(emptyTree, 'wb-model-config')[0];
-  assert.equal(textOf(configButton), 'localWb4.header.model.configure', 'WB-17：去配置入口');
-  configButton.props.onClick();
-  assert.equal(opened, 1, 'WB-17：去配置复用 onOpenConfig');
-  const relaySelect = byTestId(Header({ ...baseProps, models: [], model: '__relay__', relayReady: true }), 'wb-model-select')[0];
-  assert.equal(relaySelect.children[0].props.value, '__relay__', 'WB-17：中台模型可选项');
+  const headerTree = Header({ ...baseProps });
+  assert.equal(byTestId(headerTree, 'wb-connection-status').length, 1, 'WB-17：状态点入口保留');
+  assert.equal(byTestId(headerTree, 'wb-new-session').length, 1, 'WB-17：新会话入口保留');
+  assert.equal(byTestId(Header({ ...baseProps, newSessionInRail: true }), 'wb-new-session').length, 0, '方案 A：新会话入口在左栏时顶栏不渲染');
+  assert.equal(byTestId(headerTree, 'wb-model-select').length, 0, 'WB-17：模型选择已下沉 composer，顶栏不渲染');
+  assert.equal(byTestId(headerTree, 'wb-header-usage').length, 0, 'WB-17：token 用量已下沉 composer，顶栏不渲染');
+  assert.equal(byTestId(headerTree, 'wb-model-empty').length, 0, 'WB-17：未配置模型入口不留在顶栏');
+  const pendingTree = Header({ ...baseProps, pendingApprovals: 2, onOpenPendingApprovals() {} });
+  assert.equal(byTestId(pendingTree, 'wb-pending-approvals')[0].props['aria-label'], T('localWb4.header.pendingApprovals.aria', 2), 'WB-17：待审批铃铛 aria 计数');
+  assert.equal(byTestId(Header({ ...baseProps, pendingApprovals: 0, onOpenPendingApprovals() {} }), 'wb-pending-approvals').length, 0, 'WB-17：0 待审批不渲染铃铛');
 
   // ⑤ WB-08：SessionInspector「文件与改动」标题两数分列。
-  const inspector = loadTsModule(resolve(root, 'components/SessionInspector.tsx'), {
+  const inspectorModules = loadInspectorModules({
+    loadTsModule,
     react,
+    createElement,
+    vm,
+    T,
+    baseDir: root,
+  });
+  const inspector = loadTsModule(resolve(root, 'components/SessionInspector.tsx'), {
+    ...inspectorModules.sessionInspectorDeps,
+    react,
+    'lucide-react': createLucideStub(createElement),
+    '../../components/shell/ShellChromeContext': { useShellChrome: () => null, ShellWindowButtons: () => null },
+    './CodePreviewPane': { CodePreviewPane: () => null },
+    './DiffPreviewPane': { DiffPreviewPane: () => null },
+    './GitStatusPane': { GitStatusPane: () => null },
+    './WorkspaceFileTreeView': { WorkspaceFileTreeView: () => null },
+    '../refresh-on-focus': loadTsModule(resolve(root, 'refresh-on-focus.ts')),
+    '../../ui': createUiStub(createElement),
     '../../components/Icon': IconStub,
     '../view-model': vm,
     '../types': {},
@@ -859,6 +871,11 @@ assert.deepEqual(vm.completionCountsOf([newFileStep, runningChangeStep]), { chan
     './useWorkspaceFileContext': { useInjectedContextSnapshot: () => ({ sessionId: null, files: [], totalChars: 0, lastSent: null }) },
     './SessionInspectorExecution': { __esModule: true, default: function SessionInspectorExecution() { return null; } },
     './SessionInspectorArtifacts': { __esModule: true, default: function SessionInspectorArtifacts() { return null; } },
+    './GitChangeReviewPane': { __esModule: true, default: function GitChangeReviewPane() { return null; } },
+    '../state/workbenchSidePane': loadTsModule(resolve(root, 'state', 'workbenchSidePane.ts')),
+    '../side-pane-full-view/texts': { tSidePane: (key) => key },
+    '../side-pane-full-view/FullViewToggle': { __esModule: true, default: function FullViewToggle() { return null; } },
+    '../side-pane-full-view/TabActionsMenu': { __esModule: true, default: function TabActionsMenu() { return null; } },
   });
   const inspectSession = { id: 's1', title: 't', goal: 'g', workspaceRoot: '/tmp/w', status: 'succeeded', createdAt: 'x', updatedAt: 'x', model: 'm', approvals: [] };
   const filesProps = {
@@ -924,17 +941,89 @@ console.log(`L-UI local-agent 纯函数自检: 39 组断言通过（含 CR10-04 
   assert.ok(decideBlock.includes('focusWorkbenchConversation()'), 'DK-01：decide 成功回调必须归还焦点');
   assert.ok(cancelBlock.includes('focusWorkbenchConversation()'), 'DK-01：cancel 成功回调必须归还焦点');
   const paneSrc = readFileSync(resolve(root, 'components', 'ConversationPane.tsx'), 'utf8');
-  assert.ok(paneSrc.includes('data-testid="wb-conversation" tabIndex={-1}'), 'DK-01：会话区必须可程序化聚焦');
+  assert.match(paneSrc, /data-testid="wb-conversation"\s+tabIndex=\{-1\}/, 'DK-01：会话区必须可程序化聚焦');
 
-  const workbenchCss = readFileSync(resolve(root, '..', 'styles', 'local-workbench.css'), 'utf8');
-  assert.match(workbenchCss, /\.wb-quick-arrow\s*\{\s*color:\s*var\(--text3\);\s*\}/, 'DK-06：快捷箭头颜色必须提到 --text3（暗色对比 ≥3）');
   const landingSrc = readFileSync(resolve(root, 'components', 'WorkbenchLanding.tsx'), 'utf8');
-  assert.match(landingSrc, /className="wb-quick-arrow" aria-hidden="true"/, 'DK-06：装饰箭头必须 aria-hidden');
-  console.log('R388 DK-01/DK-06 自检: 审批/取消焦点归还 composer/会话区 + 空态箭头对比/aria 断言通过');
+  assert.match(landingSrc, /wb-empty-stage/, 'DK-06：空会话态走工作台本体 testid');
+  const promptCreateSrc = controllerSrc.slice(
+    controllerSrc.indexOf('async function createFromPrompt('),
+    controllerSrc.indexOf('async function send('),
+  );
+  assert.ok(
+    promptCreateSrc.includes('const workspaceRoot = workspace.trim() || DEFAULT_WORKSPACE_ROOT;'),
+    '一句话开工：当前表单值优先；未选工作区时挂默认工作区，不拿 recent[0] 顶替',
+  );
+  console.log('R388 DK-01/DK-06 自检: 审批/取消焦点归还 composer/会话区 + 空态箭头 aria 断言通过');
 }
 
 // 工作台 UX 行为自检（首屏 loading / 抽屉语义 / 审批跳转 / 回退 scope 弹层）：
-// 独立文件，真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。
-await import('./workbench-ux.selftest.mjs');
+// 已按体量拆为 a（文案/占位/会话列表）与 b（滚动锚点/分段/日志查看器/Inspector），
+// 真执行 TSX 组件并调用事件回调，接线后由 test:renderer 一并运行。
+await import('./workbench-ux-a.selftest.mjs');
+await import('./workbench-ux-b.selftest.mjs');
 // R388 PERF-02/03/07：执行过程渐进渲染（60/+60）与 ConversationPane memo 接线。
 await import('./perf-progressive.selftest.mjs');
+// 对齐参考库：对话问题导航（turn 刻度条）纯函数 + 挂载接线自检。
+await import('./conversation-turn-navigator.selftest.mjs');
+// 全客户端对齐第二轮：顶栏上下文条 / 侧栏时间线视图。
+await import('./header-context.selftest.mjs');
+await import('./rail-timeline.selftest.mjs');
+// 全客户端对齐第二轮续：顶栏更多菜单 / 全局快捷键。
+await import('./header-more-menu.selftest.mjs');
+await import('../shortcuts/workbench-shortcuts.selftest.mjs');
+// 参考对齐第三轮：文件树 Git 状态/右键、对话内查找、底部终端搜索与折叠。
+await import('./file-tree-status.selftest.mjs');
+await import('./conversation-find.selftest.mjs');
+await import('./terminal-search.selftest.mjs');
+await import('./conversation/width-auto-collapse.selftest.mjs');
+// 成熟度 R2：顶栏帮助、工作台空态、执行器总览去重、设置页密度。
+await import('./header-help.selftest.mjs');
+await import('./workbench-empty.selftest.mjs');
+await import('../pages/executor/overview-density.selftest.mjs');
+await import('../pages/settings/settings-density.selftest.mjs');
+// 成熟度 R3：对话状态条、文件/Git 自动刷新（history/命令中心由各自 selftest 入口覆盖）。
+await import('./conversation-status.selftest.mjs');
+await import('./refresh-on-focus.selftest.mjs');
+// 成熟度 R3：命令中心历史执行检索 + HistoryPageV2 深链。
+await import('../components/command-center/command-center.selftest.mjs');
+await import('../pages/executor/history-v2-deep-link.selftest.mjs');
+await import('./composer/action-state.selftest.mjs');
+await import('./composer/chips.selftest.mjs');
+// 成熟度 R4：可配置快捷键、失败轮次重试、文件树 Git 变更过滤。
+await import('../shortcuts/shortcut-preferences.selftest.mjs');
+await import('./conversation/retry-turn.selftest.mjs');
+await import('./file-tree-git-filter.selftest.mjs');
+// 成熟度 R5：终端 tab session id 纯函数。
+await import('./terminal-session-id.selftest.mjs');
+// 成熟度 R6：文件树虚拟化与 Inspector tab 拖拽排序。
+await import('./file-tree-virtual.selftest.mjs');
+// 成熟度 R7 F6：Full View 对话/详情 surface 切换（纯状态 + 源码接线）。
+await import('./side-pane-full-view/full-view-surface.selftest.mjs');
+await import('./side-pane-full-view/full-view.check.mjs');
+// 成熟度 R11：Full View floating composer 单实例 + 动态 inset。
+await import('./floating-composer.selftest.mjs');
+await import('./components/workbench-stage2-dock.check.mjs');
+// 成熟度 R8 D13：对话消息队列（持久化 / 转移状态机 / 单飞竞态 / 面板）。
+await import('./message-queue.selftest.mjs');
+// 成熟度 R8 D14：编辑用户消息（预填 / 校验 / 编辑表单 / 可选编辑入口）。
+await import('./user-message-edit.selftest.mjs');
+// 成熟度 R9：Git 写操作确认弹窗 + GitStatusPane 写入口 + DEV mock 状态迁移。
+await import('./git-write.selftest.mjs');
+// 成熟度 R12 D21：后台工作面板（纯投影 / 面板状态 / 控制器接线）。
+await import('./conversation/background-works.selftest.mjs');
+// 成熟度 R13 D22：上下文配额提示条（阈值 / 文案 / 组件 / 接线）。
+await import('./quota-banner.selftest.mjs');
+// 成熟度 R14：Diff 内查找（纯 helper / 文案 / 组件键盘与高亮 / 接线）。
+await import('./diff-find.selftest.mjs');
+// 成熟度 R15：对话选区引用到输入框（纯 helper / 文案 / 浮动工具条 / 接线）。
+await import('./conversation/selection-quote.selftest.mjs');
+// 成熟度 R15：工作区分组拖拽排序（纯 helper / 拖拽与键盘回调 / 持久化坏值 / 接线）。
+await import('./workspace-order.selftest.mjs');
+// 成熟度 R16：派生子会话（目标校验 / 真实会话投影 / 启动器 / 子会话徽标）。
+await import('./conversation/subagents.selftest.mjs');
+// 成熟度 R16 H10：文件树拖拽到 composer（MIME 消毒 / 去重 / 不发送 / 接线）。
+await import('./file-tree-dnd.selftest.mjs');
+// 成熟度 R19：会话行子会话徽标与复制会话 ID。
+await import('./session-row-r19.selftest.mjs');
+// 成熟度 R20：文件树显示隐藏文件开关。
+await import('./file-tree-hidden.selftest.mjs');

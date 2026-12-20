@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createLucideStub, createUiStub } from './selftest-ui-stub.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererRoot = resolve(here, '..');
@@ -63,6 +64,8 @@ const acfApiStub = {
 };
 const panel = loadTsModule(resolve(here, 'components/ConnectionPanel.tsx'), {
   react: { ...React, default: React },
+  '../../ui': createUiStub(React.createElement),
+  'lucide-react': createLucideStub(React.createElement),
   '../connection-api': connApi,
   '../texts-connect': connText,
   '../../tab-switch': tabSwitch,

@@ -65,6 +65,7 @@ function extractJsFn(js, name) {
     react: reactStub,
     '../../ipc-error': { ipcErrorMessage: (e) => String(e) },
     '../../tab-switch': { requestTabSwitch: () => undefined },
+    '../../components/feedback/ToastProvider': { useToast: () => ({ show: () => 'toast', dismiss() {}, clear() {} }) },
     '../../pages/config/local-model-form': { localModelConfigEvent: () => '', markLocalModelConfigRequested: () => undefined },
     '../../pages/config/use-local-model-deeplink': { markLocalModelWorkbenchRequested: () => undefined },
     '../api': {},
@@ -75,6 +76,11 @@ function extractJsFn(js, name) {
     '../texts-session': { tSession: textStub },
     './useWorkspaceFileContext': { useWorkspaceFileContext: () => ({}) },
     './workbench-focus': { focusWorkbenchConversation: () => undefined },
+    '../conversation/message-queue': {
+      loadMessageQueue: () => ({}), createMessageQueueRuntime: () => ({}),
+      queueForSession: () => [], saveMessageQueue: () => {},
+    },
+    '../message-queue-texts': { messageQueueT: (key) => key },
   });
   const input = (over = {}) => ({
     goal: '写个报告', workspace: '/tmp/demo', model: 'local/llama',

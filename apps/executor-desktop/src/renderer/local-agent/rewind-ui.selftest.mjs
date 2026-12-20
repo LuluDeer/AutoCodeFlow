@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createLucideStub, createUiStub } from './selftest-ui-stub.mjs';
 
 const here = resolve(import.meta.dirname);
 const read = (rel) => readFileSync(resolve(here, rel), 'utf8');
@@ -58,6 +59,10 @@ const react = {
     if (!(i in slots)) slots[i] = init;
     return [slots[i], (v) => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; }];
   },
+  useRef(value) { const i = cursor++; if (!(i in slots)) slots[i] = { current: value }; return slots[i]; },
+  useEffect() {},
+  useMemo(fn) { return fn(); },
+  useCallback(fn) { return fn; },
 };
 react.default = react;
 const beginRender = () => { cursor = 0; };
@@ -114,15 +119,46 @@ const resultApiStub = {
   },
 };
 const resultTextsStub = { tResult: (key) => key };
+const stepRowParts = loadTs('components/step-row-parts.tsx', {
+  react,
+  '../../ui': createUiStub(createElement),
+  'lucide-react': createLucideStub(createElement),
+  '../texts': { lt: (key) => key },
+});
+const sharedStepRow = loadTs('components/shared-step-row.tsx', {
+  react,
+  '../../ui': createUiStub(createElement),
+  'lucide-react': createLucideStub(createElement),
+  '../view-model': vm,
+  '../api': resultApiStub,
+  '../texts': { lt: (key) => key },
+  '../texts-result': resultTextsStub,
+  '../texts-context': { ctxCost: () => '', ctxNumber: (v) => String(v ?? '—'), tCtx: (key) => key },
+  './step-row-parts': stepRowParts,
+});
+const sharedRewind = loadTs('components/shared-rewind.tsx', {
+  react,
+  '../../ui': createUiStub(createElement),
+  'lucide-react': createLucideStub(createElement),
+  '../view-model': vm,
+  '../texts-revert': textsRevert,
+});
 const shared = loadTs('components/shared.tsx', {
   react,
+  '../../ui': createUiStub(createElement),
   '../../i18n': i18nStub,
+  'lucide-react': createLucideStub(createElement),
   '../view-model': vm,
   '../texts': { lt: (key) => key },
   '../texts-context': { ctxCost: () => '', ctxNumber: (v) => String(v ?? '—'), tCtx: (key) => key },
   '../texts-revert': textsRevert,
   '../api': resultApiStub,
   '../texts-result': resultTextsStub,
+  './ApprovalScopeControl': loadTs('components/ApprovalScopeControl.tsx', {
+    react, '../../ui': createUiStub(createElement), '../texts': { lt: (key) => key },
+  }),
+  './shared-step-row': sharedStepRow,
+  './shared-rewind': sharedRewind,
 });
 
 try {
@@ -297,9 +333,34 @@ try {
 
   // ── ⑧ rail 分叉标识：只读 title，不新增类型字段 ──────────────────────────
   {
+    const railParts = loadTs('components/session-rail-parts.tsx', {
+      react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement),
+      './shared': shared, '../texts': { lt: (key) => key },
+    });
+    const railOrdering = loadTs('components/session-rail-ordering.ts', {});
+    const railShell = loadTs('components/session-rail-shell.tsx', {
+      react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement),
+      '../texts': { lt: (key) => key },
+    });
+    const railList = loadTs('components/session-rail-list.tsx', {
+      react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement),
+      '../texts': { lt: (key) => key }, './session-rail-parts': railParts,
+      '../workspace-order': loadTs('workspace-order.ts', {}),
+    });
+    const railRow = loadTs('components/session-row.tsx', {
+      react, '../../ui': createUiStub(createElement), 'lucide-react': createLucideStub(createElement),
+      '../api': resultApiStub, '../texts': { lt: (key) => key }, '../texts-session': { tSession: (key) => key },
+      './shared': shared, './session-rail-parts': railParts,
+    });
     const rail = loadTs('components/SessionRail.tsx', {
       react,
+      '../../ui': createUiStub(createElement),
+      '../../components/shell/ShellChromeContext': { useShellChrome: () => null, ShellWindowButtons: () => null },
+      '../../components/shell/ModeSwitch': { __esModule: true, default: function ModeSwitch() { return null; } },
+      './ExecutorMetrics': { __esModule: true, default: function ExecutorMetrics() { return null; } },
+      '../../assets/acf-fox.png': { __esModule: true, default: '' },
       '../../components/Icon': { __esModule: true, default: () => null },
+      'lucide-react': createLucideStub(createElement),
       '../api': { filterSessionsByQuery: (list) => list },
       '../view-model': vm,
       '../error-copy': { railLoadErrorKeyOf: () => null },
@@ -309,6 +370,13 @@ try {
       '../texts-workspace': { tWs: (key) => key },
       '../texts-session': { tSession: (key) => key },
       '../texts-revert': textsRevert,
+      '../events': { requestWorkbenchRuntimePane() {} },
+      './session-row': railRow,
+      './session-rail-parts': railParts,
+      './session-rail-ordering': railOrdering,
+      './session-rail-shell': railShell,
+      './session-rail-list': railList,
+      '../workspace-order': loadTs('workspace-order.ts', {}),
     });
     eq(rail.forkLabelOf('分支自 原始目标'), '原始目标', '识别 title 中的分支自');
     eq(rail.forkLabelOf('普通会话'), null, '普通会话不误报');
@@ -342,7 +410,7 @@ try {
     const hint = byTestId(tree, 'tool-output-truncated')[0];
     ok(hint, 'WB-16：截断提示在位');
     eq(textOf(hint), 'localWb2.tool.outputTruncated', 'WB-16：截断提示走 texts.ts 键，不写死文案');
-    ok(walkTree(tree).some((node) => node.type === 'ToolOutputCopyButton'), 'WB-16：工具输出块挂载复制按钮');
+    ok(byTestId(tree, 'tool-output-copy').length > 0, 'WB-16：工具输出块挂载复制按钮');
     const copyText = output.slice(0, 2000);
     const renderCopy = () => {
       beginRender();

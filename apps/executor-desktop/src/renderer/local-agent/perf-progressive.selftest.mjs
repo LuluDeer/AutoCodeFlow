@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createAntdXStub, createLucideStub, createUiStub } from './selftest-ui-stub.mjs';
 
 const here = resolve(import.meta.dirname);
 const ts = (await import('typescript')).default;
@@ -27,8 +28,12 @@ function loadTsModule(file, deps = {}) {
     },
   }).outputText;
   const mod = { exports: {} };
+  const lucideStub = createLucideStub(
+    deps.react?.createElement ?? ((type, props, ...children) => ({ type: String(type), props: props || {}, children })),
+  );
   new Function('exports', 'module', 'require', js)(mod.exports, mod, (spec) => {
     if (Object.prototype.hasOwnProperty.call(deps, spec)) return deps[spec];
+    if (spec === 'lucide-react') return lucideStub;
     throw new Error(`perf-progressive selftest: 未注入依赖 ${spec}`);
   });
   return mod.exports;
@@ -62,6 +67,10 @@ const textOf = (node) => {
 /** 真 texts.ts（zh 分支），保证按钮文案来自正式文案键而不是测试硬编码。 */
 const texts = loadTsModule(resolve(here, 'texts.ts'), {
   '../i18n': { resolveRendererLocale: () => 'zh', createCfgTexts: () => (key) => key },
+});
+
+const approvalScopeDeps = (createElement) => ({
+  '../../ui': createUiStub(createElement), '../texts': { lt: (key) => key },
 });
 
 function makeReactStub() {
@@ -174,15 +183,36 @@ function baseProps(session) {
 // ── ② PERF-02：ConversationPane 执行过程渐进渲染（500 步首屏 60 → 点击 +60 → 500）──
 {
   const env = makeReactStub();
-  const ConversationStep = loadTsModule(resolve(here, 'components/ConversationStep.tsx'), {
+  const MarkdownProse = loadTsModule(resolve(here, 'components/MarkdownProse.tsx'), {
     react: env.react,
-    '../../components/Icon': iconStub,
+    '../../ui': createUiStub(createElement),
+  });
+  const conversationMessageParts = loadTsModule(resolve(here, 'components/conversation-message-parts.tsx'), {
+    react: env.react,
+    '../../ui': createUiStub(createElement),
     './shared': sharedStub,
+    './MarkdownProse': MarkdownProse,
     '../view-model': vm,
     '../texts': texts,
   });
+  const ConversationStep = loadTsModule(resolve(here, 'components/ConversationStep.tsx'), {
+    react: env.react,
+    '@ant-design/x': createAntdXStub(),
+    '../../components/Icon': iconStub,
+    '../../ui': createUiStub(createElement),
+    './shared': sharedStub,
+    './MarkdownProse': MarkdownProse,
+    '../view-model': vm,
+    '../texts': texts,
+    './ApprovalScopeControl': loadTsModule(resolve(here, 'components/ApprovalScopeControl.tsx'), {
+      react: env.react, ...approvalScopeDeps(createElement),
+    }),
+    './conversation-message-parts': conversationMessageParts,
+  });
   const Pane = loadTsModule(resolve(here, 'components/ConversationPane.tsx'), {
     react: env.react,
+    '@ant-design/x': createAntdXStub(),
+    '../../ui': createUiStub(createElement),
     '../../components/Icon': iconStub,
     '../api': { hasForkBridge: () => false, forkSession: async () => ({ ok: true }), hasClipboardBridge: () => false },
     '../../ipc-error': { ipcErrorMessage: () => '' },
@@ -201,8 +231,45 @@ function baseProps(session) {
       getActionErrorSnapshot: () => null,
     },
     './ConversationStep': ConversationStep,
+    './ComposerSlashPopover': { ComposerSlashPopover: () => null, filterSlashCommands: () => [] },
+    './ComposerMentionPopover': { ComposerMentionPopover: () => null, filterMentionFiles: () => [] },
+    './ComposerToolbar': { ComposerToolbar: (p) => createElement('div', { className: 'wb-composer-actions' }, p.fileTriggerSlot) },
+    './QuotaBanner': { __esModule: true, default: () => null },
+    './SelectionQuoteToolbar': { __esModule: true, default: () => null },
+    '../conversation/selection-quote': {
+      normalizeSelectionQuote: () => ({ text: '', truncated: false }),
+      appendQuoteToDraft: (draft) => (typeof draft === 'string' ? draft : ''),
+      selectionQuoteStateOf: () => null,
+    },
+    './ConversationTurnNavigator': { __esModule: true, default: () => null, ConversationTurnNavigator: () => null, turnNavItemsOf: () => [] },
+    './WorkbenchDock': { focusApprovalDock: () => false },
     '../conversation/scroll-anchors': scrollAnchors,
     '../conversation/turn-units': turnUnits,
+    '../conversation/use-elevated-composer-inset': { __esModule: true, useElevatedComposerInset: () => undefined },
+    '../usePromptHistory': { usePromptHistory: () => ({ items: [], append() {}, previous: () => ({ index: null, text: null }), next: () => ({ index: null, text: null }), clear() {} }) },
+    './TodoPanel': { __esModule: true, default: () => null },
+    '../conversation/planSteps': { parsePlanSteps: () => [] },
+    '../conversation/status-strip': { conversationStatusOf: () => ({ visible: false }) },
+    '../conversation-status-texts': { conversationStatusT: (key) => key },
+    '../conversation/retry-turn': { retryTurnTargetOf: () => null, retryTurnStateOf: () => ({ targetStepId: null, reason: 'no-step' }) },
+    '../conversation-retry-texts': { tRetryTurn: (key) => key, retryTurnReasonText: (reason) => reason },
+    './MessageQueuePanel': { MessageQueuePanel: () => null },
+    '../message-queue-texts': { messageQueueT: (key) => key },
+    './UserMessageEditForm': { UserMessageEditForm: () => null },
+    '../user-message-edit': {
+      userMessageEditText: (step) => step?.detail || step?.summary || '',
+      canEditUserMessage: () => false,
+      buildUserMessageForkInput: (id, targetStepId, messageOverride) => ({ id, targetStepId, messageOverride }),
+    },
+    '../user-message-edit-texts': { userMessageEditT: (key) => key },
+    './BackgroundWorksPanel': { __esModule: true, default: () => null },
+    './SubagentLauncher': { __esModule: true, default: () => null },
+    '../file-tree-dnd': {
+      WORKSPACE_FILE_DND_MIME: 'application/x-acf-workspace-file',
+      hasWorkspaceFileMime: () => false,
+      readWorkspaceFileDragData: () => null,
+      appendWorkspaceFileMentions: (text) => ({ text, added: [], changed: false }),
+    },
   }).default;
 
   const session = {
@@ -252,6 +319,7 @@ function baseProps(session) {
   const env = makeReactStub();
   const Execution = loadTsModule(resolve(here, 'components/SessionInspectorExecution.tsx'), {
     react: env.react,
+    '../../ui': createUiStub(createElement),
     './shared': { t: T, StepRow: sharedStub.StepRow },
     '../texts': texts,
     '../types': {},
