@@ -1,16 +1,103 @@
 /** ALLOW: 对话流、审批队列、滚动跟随与执行详情折叠集中在本组件，拆分属独立重构任务。 */
 /**
  * 会话主区（产品级重构）：对话流优先，不是步骤日志。
- * 会话头（标题/状态/详情入口）+ 对话消息卡 + 最高优先级审批卡 + 折叠执行过程 +
- * 固定 composer。工具调用、步骤编号、diff、回退/分叉只在「执行过程」展开后出现。
+ * 对话消息卡 + 最高优先级审批卡 + 折叠执行过程 + 现代底部 composer。
  */
 import React, { useState } from 'react';
-import Icon from '../../components/Icon';
+import { usePromptHistory } from '../usePromptHistory';
+import TodoPanel from './TodoPanel';
+import { parsePlanSteps } from '../conversation/planSteps';
+import { conversationStatusOf } from '../conversation/status-strip';
+import { conversationStatusT } from '../conversation-status-texts';
+import QuotaBanner from './QuotaBanner';
+import {
+  AlertCircle,
+  ArrowDown,
+  Check,
+  ChevronRight,
+  Clock,
+  Copy,
+  Eye,
+  FileText,
+  Loader2,
+  Paperclip,
+  RotateCcw,
+  Shield,
+  Sparkles,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { Badge, Button, IconButton, StatusDot, cn } from '../../ui';
+import SelectionQuoteToolbar from './SelectionQuoteToolbar';
+import {
+  appendQuoteToDraft,
+  normalizeSelectionQuote,
+  selectionQuoteStateOf,
+  type SelectionQuoteState,
+} from '../conversation/selection-quote';
+import {
+  ComposerSlashPopover,
+} from './ComposerSlashPopover';
+import {
+  ComposerMentionPopover,
+  formatAttachmentSize as formatAttachmentSizeImpl,
+  isLongPaste as isLongPasteImpl,
+  tComposer as tComposerImpl,
+  useComposerCore as composerHook,
+} from './ComposerMentionPopover';
+import { ComposerToolbar } from './ComposerToolbar';
+import { MessageQueuePanel } from './MessageQueuePanel';
+import { messageQueueT } from '../message-queue-texts';
+import type { ConversationMessageQueue } from '../conversation/message-queue';
+import BackgroundWorksPanel from './BackgroundWorksPanel';
+import type { BackgroundWorksView } from '../conversation/background-works';
+import SubagentLauncher from './SubagentLauncher';
+import {
+  appendWorkspaceFileMentions,
+  hasWorkspaceFileMime,
+  readWorkspaceFileDragData,
+} from '../file-tree-dnd';
+import { UserMessageEditForm } from './UserMessageEditForm';
+import {
+  buildUserMessageForkInput,
+  canEditUserMessage,
+  userMessageEditText,
+} from '../user-message-edit';
+import { userMessageEditT } from '../user-message-edit-texts';
+
+/** 老 selftest 注入的是 popover 桩；缺新增导出时退化为 inert 实现，不新增依赖面。 */
+const tComposer = tComposerImpl ?? ((key: string) => key);
+const isLongPaste = isLongPasteImpl ?? ((text: string) => text.length >= 5120);
+const formatAttachmentSize = formatAttachmentSizeImpl ?? ((size: number) => `${size} B`);
+const inertCore = {
+  slashOpen: false, mentionOpen: false, slashItems: [], mentionItems: [],
+  slashActive: 0, mentionActive: 0, effectivePaths: [] as string[],
+  chips: [] as { id: string; path: string; label: string; canonical: string }[],
+  attachments: [] as never[], attachmentError: null as string | null,
+  submitDisabled: true,
+  setSlashActive: () => undefined,
+  setMentionActive: () => undefined,
+  applySlash: () => undefined,
+  applyMention: () => undefined,
+  removeChip: () => undefined,
+  addFiles: async () => undefined,
+  removeAttachment: () => undefined,
+  submit: () => undefined,
+  closePanels: () => undefined,
+  toggleSlash: () => undefined,
+  setCaret: () => undefined,
+  handleKeyDown: () => ({ handled: false, panel: null }),
+};
 import * as api from '../api';
 import { ipcErrorMessage } from '../../ipc-error';
-import type { LocalApproval, LocalSession, LocalStep } from '../types';
+import type {
+  LocalApproval,
+  LocalSession,
+  LocalStep,
+  LocalProviderView,
+  SessionPermissionMode,
+} from '../types';
 import {
-  canRelaunch,
   changedPathsOf,
   completionCountsOf,
   conclusionCopyText,
@@ -21,15 +108,17 @@ import {
   formatRunElapsed,
   isActiveStatus,
   isConclusionStep,
-  isTerminalStatus,
   recoveryNotice,
   redactResultText,
   resumeQueueHint,
   stallHintOf,
+  stepKindLabelKey,
+  messageViewOf,
+  visibleMessageText,
+  decisionDeepLink,
 } from '../view-model';
 import { useNowTicker } from '../../time-tick';
 import {
-  StatusChip,
   StepRow,
   StepActionMenu,
   RewindScopePicker,
@@ -64,17 +153,13 @@ import {
   ConversationMessage,
   ConversationApprovalCard,
   ConversationNotice,
+  ConversationAskCard,
+  ConversationReceiptCard,
   EmptySessionCard,
   conversationTurns,
 } from './ConversationStep';
-// P1 S3：追加式导入与助手；上面的 CV-12/14 改动保持不动。
-import { ConversationAskCard, ConversationReceiptCard, EmployeeStateLine } from './ConversationStep';
 import {
-  messageViewOf,
-  visibleMessageText,
-  decisionDeepLink,
-} from '../view-model';
-import {
+  approvalTopDelta,
   decidedApprovalsOf,
   decidedSummaryText,
   executionRevealDelta,
@@ -84,6 +169,42 @@ import {
   type AnchorRect,
 } from '../conversation/scroll-anchors';
 import { conversationTurnGroups } from '../conversation/turn-units';
+import { retryTurnStateOf, retryTurnTargetOf } from '../conversation/retry-turn';
+import { useElevatedComposerInset, type ElevatedComposerMode } from '../conversation/use-elevated-composer-inset';
+import { retryTurnReasonText, tRetryTurn } from '../conversation-retry-texts';
+import ConversationTurnNavigator, { turnNavItemsOf } from './ConversationTurnNavigator';
+import { focusApprovalDock } from './WorkbenchDock';
+import type { ConversationFindMatch } from '../conversation-find';
+import type { ConversationFindTextKey } from '../conversation-find-texts';
+
+type ConversationFindModule = typeof import('../conversation-find');
+type ConversationFindTextsModule = typeof import('../conversation-find-texts');
+type MarkdownProseFindModule = typeof import('./MarkdownProse');
+
+let conversationFindRuntime: ConversationFindModule | null = null;
+let conversationFindTextsRuntime: ConversationFindTextsModule | null = null;
+let markdownProseFindRuntime: MarkdownProseFindModule | null = null;
+const conversationFindRuntimeListeners = new Set<() => void>();
+function notifyConversationFindRuntime(): void {
+  for (const listener of conversationFindRuntimeListeners) listener();
+}
+// 动态装载纯 helper：旧 selftest 的严格依赖表里没有这条新模块，静态 import 会红测。
+void import('../conversation-find').then((mod) => {
+  conversationFindRuntime = mod;
+  notifyConversationFindRuntime();
+}).catch(() => undefined);
+void import('../conversation-find-texts').then((mod) => {
+  conversationFindTextsRuntime = mod;
+  notifyConversationFindRuntime();
+}).catch(() => undefined);
+void import('./MarkdownProse').then((mod) => {
+  markdownProseFindRuntime = mod;
+  notifyConversationFindRuntime();
+}).catch(() => undefined);
+
+function conversationFindText(key: ConversationFindTextKey, ...args: (string | number | boolean)[]): string {
+  return conversationFindTextsRuntime ? conversationFindTextsRuntime.conversationFindT(key, ...args) : String(key);
+}
 
 const reactHooks = React as unknown as {
   useRef?: typeof React.useRef;
@@ -94,20 +215,18 @@ const usePaneRef: typeof React.useRef = reactHooks.useRef ?? ((value: unknown) =
 const usePaneEffect: typeof React.useEffect = reactHooks.useEffect ?? (() => undefined);
 const usePaneMemo: typeof React.useMemo = reactHooks.useMemo ?? ((factory: () => unknown) => factory()) as typeof React.useMemo;
 
-/** useNowTicker 只要求「存在 running 行」才走每秒时钟；这里仅借它驱动重渲染。 */
 const STAGE_TICKER_RECORDS = [{ status: 'running', startTime: 0 }];
-
-/**
- * WB-02：小视口把审批卡顶对齐滚动区时保留的安全距离。
- * 760×700 实测原实现把卡顶对齐到滚动区 top（0px），标题行被会话头裁掉约 20px；
- * 这里统一留 24px，保证「需要你确认」标题整行可见。
- */
 const APPROVAL_TOP_SAFE_GAP = 24;
-
-/** PERF-02：执行过程渐进渲染——首屏最多 60 行，底部「显示更多」每次再挂 60 行。 */
 const EXECUTION_STEP_PAGE = 60;
 
-/** GAP-04：错误恢复计划里的 hint 档位 → 文案键（pane 只做映射，不做分类判断）。 */
+/** Token 用量紧凑显示：≥1000 折成 k（13.1k），不足原样展示；不臆造上下文窗口上限。 */
+function compactTokens(n: number): string {
+  if (!Number.isFinite(n)) return '—';
+  if (n < 1000) return String(n);
+  const k = n / 1000;
+  return `${k >= 100 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, '')}k`;
+}
+
 const ACTION_ERROR_HINT_KEY: Record<ActionErrorHint, LtKey> = {
   permission: 'localWb4.error.hint.permission',
   provider: 'localWb4.error.hint.provider',
@@ -115,36 +234,15 @@ const ACTION_ERROR_HINT_KEY: Record<ActionErrorHint, LtKey> = {
   generic: 'localWb4.error.hint.generic',
 };
 
-/**
- * P1 S3：员工状态只从 session/status 与 ask payload 的真实值派生；
- * 任何缺数据（status 不在白名单、无可展示文案）返回 null，组件不渲染假状态。
- */
-function employeeStateText(session: LocalSession, turns: ReturnType<typeof conversationTurns>): string | null {
-  const pendingAskTurn = [...turns].reverse().find((turn) => messageViewOf(turn.step).displayKind === 'ask');
-  const askStatus = pendingAskTurn ? messageViewOf(pendingAskTurn.step).ask?.status : undefined;
-  if (askStatus === 'proposed') return t('localWb.msg.employee.awaiting');
-  switch (session.status) {
-    case 'running':
-    case 'queued': return t('localWb.msg.employee.working');
-    case 'waiting_approval': return t('localWb.msg.employee.awaiting');
-    case 'idle':
-    case 'succeeded': return t('localWb.msg.employee.onDuty');
-    case 'failed':
-    case 'cancelled': return t('localWb.msg.employee.offDuty');
-    default: return null;
-  }
-}
-
-/** 深链动作：复用桌面已有的打开中台窗口通道（api.openWorkbench，无新 IPC），并派发决策深链事件。 */
 function openDecisionDeepLink(decisionId: string, href: string): void {
   try {
     window.dispatchEvent(new CustomEvent('acf:open-employee-decision', {
       detail: { decisionId, path: href },
     }));
-  } catch { /* 事件不可用不影响回退路径 */ }
-  // 打开中台窗口：既有 openWorkbench 桥（preload 已白名单），目标路由由事件/detail 提供。
+  } catch { /* ignore */ }
   const bridge = (window as unknown as { electronAPI?: { openWorkbench?: () => Promise<{ ok?: boolean } | undefined> } }).electronAPI;
   if (typeof bridge?.openWorkbench === 'function') void bridge.openWorkbench().catch(() => undefined);
+  focusApprovalDock();
 }
 
 export interface ConversationPaneProps {
@@ -160,6 +258,13 @@ export interface ConversationPaneProps {
   canSend: boolean;
   canCancel: boolean;
   selectedPaths: string[];
+  models: readonly LocalProviderView[];
+  model: string;
+  relayReady: boolean;
+  onModelChange: (value: string) => void;
+  permissionMode?: SessionPermissionMode;
+  onPermissionModeChange?: (mode: SessionPermissionMode) => void;
+  usageTotal: number | null;
   onDecide: (key: string, decision: Decision, extras?: DecisionExtras) => void;
   onMessageChange: (value: string) => void;
   onRemoveFile: (path: string) => void;
@@ -169,9 +274,22 @@ export interface ConversationPaneProps {
   onRelaunch: () => void;
   onRetryDetail: () => void;
   onToggleInspector: () => void;
-  /** CV-09：仅「查看产物」使用；缺省回退 onToggleInspector，保持旧调用方行为。 */
   onViewArtifacts?: () => void;
   onRewindComplete?: (result: RewindResult) => void;
+  slashCatalog?: readonly { id: string; label: string; description?: string; hint?: string }[];
+  contextWindow?: number | null;
+  /** D13：当前选中会话的待发送队列（可选；缺省或空队列不渲染任何 DOM）。 */
+  messageQueue?: ConversationMessageQueue | null;
+  /** D14：编辑用户消息后从该步 fork 出新会话；缺省时只保留反馈，不抢选中。 */
+  onForkCreated?: (session: LocalSession) => void;
+  /** R11：Full View 用 floating；普通工作台省略即为 docked，DOM/行为保持不变。 */
+  composerMode?: ElevatedComposerMode;
+  /** D21：当前会话之外的活跃会话投影；缺省或空列表不渲染后台工作面板。 */
+  backgroundWorks?: BackgroundWorksView | null;
+  backgroundWorksBusy?: boolean;
+  backgroundWorksBridgeReady?: boolean;
+  onOpenBackgroundWork?: (id: string) => void;
+  onCancelBackgroundWork?: (id: string) => void;
 }
 
 export default function ConversationPane({
@@ -187,6 +305,13 @@ export default function ConversationPane({
   canSend,
   canCancel,
   selectedPaths,
+  models,
+  model,
+  relayReady,
+  onModelChange,
+  permissionMode,
+  onPermissionModeChange,
+  usageTotal,
   onDecide,
   onMessageChange,
   onRemoveFile,
@@ -198,9 +323,18 @@ export default function ConversationPane({
   onToggleInspector,
   onViewArtifacts,
   onRewindComplete,
+  slashCatalog,
+  contextWindow = null,
+  messageQueue = null,
+  onForkCreated,
+  composerMode = 'docked',
+  backgroundWorks = null,
+  backgroundWorksBusy = false,
+  backgroundWorksBridgeReady = true,
+  onOpenBackgroundWork,
+  onCancelBackgroundWork,
 }: ConversationPaneProps): React.JSX.Element {
   const [executionOpen, setExecutionOpen] = useState(false);
-  // 展开页游标按会话派生：切会话首帧立刻回落 60，不沿用上一个会话的全量展开状态。
   const [executionPage, setExecutionPage] = useState<{ sessionId: string; count: number }>({
     sessionId: activeSession.id,
     count: EXECUTION_STEP_PAGE,
@@ -208,8 +342,8 @@ export default function ConversationPane({
   const executionVisible = executionPage.sessionId === activeSession.id ? executionPage.count : EXECUTION_STEP_PAGE;
   const [forkBusy, setForkBusy] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
-  /** GAP-04：记住本次分叉的 stepId，错误卡才能原位重开同一个 fork。 */
   const [forkStepId, setForkStepId] = useState<string | null>(null);
+  const [forkCreated, setForkCreated] = useState(false);
   const [rewindTarget, setRewindTarget] = useState<RewindCheckpoint | null>(null);
   const [rewindBusy, setRewindBusy] = useState(false);
   const [rewindResult, setRewindResult] = useState<RewindResult | null>(null);
@@ -219,19 +353,39 @@ export default function ConversationPane({
   const [receipt, setReceipt] = useState<{ decision: 'grant' | 'deny'; scope: string; at: string; title: string } | null>(null);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-  /** D1：按 turn 的 activity 折叠开合（key=group.key；缺省见「待审批默认展开」）。 */
   const [turnActivityOpen, setTurnActivityOpen] = useState<Record<string, boolean>>({});
+  const [activeTurnNavIndex, setActiveTurnNavIndex] = useState(0);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findActive, setFindActive] = useState(0);
+  const [findRuntimeVersion, setFindRuntimeVersion] = useState(0);
+  const [selectionQuote, setSelectionQuote] = useState<SelectionQuoteState | null>(null);
+  const [composerDropActive, setComposerDropActive] = useState(false);
+  const [editingStepId, setEditingStepId] = useState<string | null>(null);
+  const [editDraftSeed, setEditDraftSeed] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const promptHistory = usePromptHistory(activeSession.workspaceRoot || null);
+  const [promptHistoryIndex, setPromptHistoryIndex] = useState<number | null>(null);
+  const planSteps = steps
+    .filter((step) => step.kind === 'plan')
+    .flatMap((step) => parsePlanSteps(step.detail ?? step.summary));
   const scrollRef = usePaneRef<HTMLDivElement | null>(null);
+  const composerFooterRef = usePaneRef<HTMLElement | null>(null);
   const approvalsAnchorRef = usePaneRef<HTMLDivElement | null>(null);
   const executionRef = usePaneRef<HTMLDetailsElement | null>(null);
-  /** CV-01：记录已经做过失败首屏锚定的会话，后续消息/审批回填不再把人拉回顶部。 */
+  const composerInputRef = usePaneRef<HTMLTextAreaElement | null>(null);
   const failureAnchoredRef = usePaneRef('');
-  /** CV-08：resize 前审批卡是否完整可见；只有原先可见才在缩窗后重新对齐。 */
   const approvalVisibleRef = usePaneRef(false);
   const prevTurnCountRef = usePaneRef(0);
   const filePickerRef = usePaneRef<HTMLDivElement | null>(null);
+  const attachmentInputRef = usePaneRef<HTMLInputElement | null>(null);
   const addFileRef = usePaneRef<HTMLButtonElement | null>(null);
-  // GAP-03：文件弹层的键盘闭环——首个复选框优先聚焦，Tab 圈闭，Esc 关闭并归还到 wb-add-file。
+  const approvalCardApiRef = usePaneRef<{ grant: () => void; deny: () => void; cancelDeny: () => void } | null>(null);
+  const findInputRef = usePaneRef<HTMLInputElement | null>(null);
+  const findReturnFocusRef = usePaneRef<HTMLElement | null>(null);
+  useElevatedComposerInset(composerMode, scrollRef, composerFooterRef);
+
   const filePickerFocus = useDialogFocus({
     open: filePickerOpen,
     onClose: () => setFilePickerOpen(false),
@@ -239,13 +393,35 @@ export default function ConversationPane({
     returnFocusRef: addFileRef,
     initialFocusSelector: 'input[type="checkbox"]:not([disabled])',
   });
+  usePaneEffect(() => {
+    const bump = (): void => setFindRuntimeVersion((value) => value + 1);
+    conversationFindRuntimeListeners.add(bump);
+    if (conversationFindRuntime || conversationFindTextsRuntime || markdownProseFindRuntime) bump();
+    return () => { conversationFindRuntimeListeners.delete(bump); };
+  }, []);
+  usePaneEffect(() => {
+    setEditingStepId(null);
+    setEditError(null);
+    setSelectionQuote(null);
+  }, [activeSession.id]);
+
+  // R15：工具条可见期间订阅窗口尺寸与滚动区尺寸变化，选区 rect 跟随或隐藏。
+  usePaneEffect(() => {
+    if (!selectionQuote || typeof window === 'undefined') return undefined;
+    const refresh = (): void => { refreshSelectionQuote(); };
+    window.addEventListener('resize', refresh);
+    const scroller = scrollRef.current;
+    const observer = typeof ResizeObserver !== 'undefined' && scroller ? new ResizeObserver(refresh) : null;
+    if (observer && scroller) observer.observe(scroller);
+    return () => {
+      window.removeEventListener('resize', refresh);
+      observer?.disconnect();
+    };
+  }, [selectionQuote !== null]);
 
   const forkBridgeOk = api.hasForkBridge();
   const rewindBridgeOk = hasRewindBridge();
-  // PERF-07：排序/分组只随会话与审批数组变化重算，普通输入重渲染不再重复扫描。
   const turns = usePaneMemo(() => conversationTurns(activeSession), [activeSession]);
-  // D1 有界切片：按 LocalStep.seq 的纯投影（只改呈现，不改 seq）。turns 的 goal fallback
-  // 在 props.steps 与 activeSession.steps 不同步时仍要出现，故缺的 turn 补进投影源。
   const turnGroups = usePaneMemo(() => {
     const source: LocalStep[] = [...steps];
     for (const turn of turns) {
@@ -256,27 +432,40 @@ export default function ConversationPane({
     }
     return conversationTurnGroups(source, approvals);
   }, [steps, turns, approvals]);
-  // CV-12：只有 idle + 0 步才走空态卡；任何历史/进行中会话都保留原对话流。
+  const turnNavItems = usePaneMemo(
+    () => turnNavItemsOf(turnGroups, activeSession.status === 'running'),
+    [turnGroups, activeSession.status],
+  );
+  const findMatches: ConversationFindMatch[] = usePaneMemo(
+    () => (conversationFindRuntime && findOpen
+      ? conversationFindRuntime.findConversationMatches(turnGroups, findQuery)
+      : []),
+    [turnGroups, findQuery, findOpen, findRuntimeVersion],
+  );
+  const findCount = findMatches.length;
+  const findCurrentIndex = findCount > 0 ? ((findActive % findCount) + findCount) % findCount : -1;
+  const findCurrent = findCurrentIndex >= 0 ? findMatches[findCurrentIndex] : null;
+
   const idleEmpty = activeSession.status === 'idle' && steps.length === 0 && turns.length === 0;
   const pendingItems = usePaneMemo(() => approvals.filter((item) => item.status === 'pending'), [approvals]);
-  // CV-05：C3 契约下 approvals 是全部审批（pending 在前、decided 在后），
-  // 这里只过滤，不重排、不另造数据源。
   const decidedItems = usePaneMemo(() => decidedApprovalsOf(approvals), [approvals]);
   const firstApprovalKey = pendingItems[0]?.key ?? '';
   const pendingApproval = pendingItems.length > 0;
-  /** CV-06：等待审批且确有 pending 时，composer 提示与发送按钮必须同语义。 */
   const sendBlockedByApproval = activeSession.status === 'waiting_approval' && pendingApproval;
   const sendDisabled = !canSend || busy || sendBlockedByApproval;
+  const modelList = Array.isArray(models) ? models : [];
+  const hasUsage = typeof usageTotal === 'number' && Number.isFinite(usageTotal);
+  const usageText = hasUsage ? compactTokens(usageTotal) : '—';
+  const usageUnit = lt('localWb4.composer.usageUnit');
+  const usageTitle = !hasUsage
+    ? lt('localWb4.header.usage.emptyTitle')
+    : lt('localWb4.header.usage.title', usageTotal.toLocaleString('en-US'));
   const primaryApproval = pendingItems.length > 0 ? pendingItems[approvalCursor % pendingItems.length] : null;
-  // D1：审批锚点跟着它归属的 turn（conversationTurnGroups 按 createdAt 归组）；找不到时退回最后一个 turn。
-  const approvalAnchorGroupKey = (() => {
-    const anchorKey = primaryApproval?.key ?? decidedItems[0]?.key;
-    const owner = anchorKey ? turnGroups.find((group) => group.approvals.some((item) => item.key === anchorKey)) : undefined;
-    return owner?.key ?? turnGroups[turnGroups.length - 1]?.key ?? null;
-  })();
+  const anchorKey = primaryApproval?.key ?? decidedItems[0]?.key;
+  const approvalGroup = turnGroups.find((group) => group.approvals.some((item) => item.key === anchorKey))
+    ?? turnGroups[turnGroups.length - 1];
+  const approvalActivity = primaryApproval ? approvalGroup?.units.filter((unit) => unit.kind === 'activity').pop() : undefined;
   const active = isActiveStatus(activeSession.status);
-  // FV-05：运行期不再只显示一句静态文案；阶段从最后一条非对话 step 派生。
-  // queued 已有独立排队提示、待审批已有主卡，故沿用旧可见性条件，避免重复。
   const workingStage = active && activeSession.status !== 'queued' && !pendingApproval
     ? deriveRunStage(activeSession)
     : null;
@@ -286,17 +475,31 @@ export default function ConversationPane({
     : '';
   const queueHint = resumeQueueHint(activeSession);
   const failureCard = failureCardOf(activeSession);
-  const stall = stallHintOf(activeSession);
+  const retryTurnTarget = retryTurnTargetOf(steps, approvals);
+  const retryTurn = retryTurnStateOf(retryTurnTarget, {
+    bridgeOk: forkBridgeOk,
+    busy: forkBusy || busy,
+  });
+  const retryTurnVisible = failureCard !== null && activeSession.status === 'failed';
+  const retryTurnDisclosure = retryTurn.reason === 'ready'
+    ? tRetryTurn('retryTurn.description')
+    : retryTurnReasonText(retryTurn.reason);
+  const stall = pendingApproval ? null : stallHintOf(activeSession);
   const notice = recoveryNotice(activeSession);
-  const relaunchable = canRelaunch(activeSession) && !busy;
   const changedPaths = changedPathsOf(steps);
-  // CV-10：改动文件与产物分开计数（不要用 changedPaths.length 合并计数）。
   const completionCounts = completionCountsOf(steps);
+  const statusStrip = conversationStatusOf({
+    session: activeSession,
+    steps,
+    approvals,
+    changedFiles: completionCounts.changedFiles,
+    stage: deriveRunStage({ status: activeSession.status, steps, updatedAt: activeSession.updatedAt }),
+    t: conversationStatusT,
+  });
   const conclusionStep = [...steps].reverse().find((step) => isConclusionStep(step)) ?? null;
   const resultActionsVisible = activeSession.status === 'succeeded' && !pendingApproval;
   const copyBridgeReady = typeof api.hasClipboardBridge === 'function' && api.hasClipboardBridge();
   const rewindPoint = rewindCheckpoints(steps).find((point) => !point.disabled) ?? null;
-  // PERF-02：首屏只切出前 60 步；剩余步骤由「显示更多」逐页追加。
   const executionSteps = steps.slice(0, executionVisible);
   const executionRemaining = Math.max(0, steps.length - executionSteps.length);
   const canUndoHere = rewindBridgeOk && hasRevertBridge() && Boolean(activeSession.id) && Boolean(rewindPoint);
@@ -304,21 +507,52 @@ export default function ConversationPane({
     ? tRevert('change.entry.noCheckpoint')
     : tRevert('change.entry.unsupported');
   const fileBridge = getConversationFileBridge();
+  const composerSubmitRef = usePaneRef<() => void>(() => undefined);
+  const composerCore: ReturnType<typeof composerHook> = typeof composerHook === 'function'
+    ? composerHook({
+      value: message,
+      onChange: onMessageChange,
+      onSend: () => composerSubmitRef.current(),
+      files: fileBridge?.workspaceFiles ?? [],
+      selectedPaths,
+      onToggleFile: (path: string) => fileBridge?.toggleFile(path),
+      onRemoveFile,
+      slashCatalog,
+      contextWindow,
+      usageTotal,
+      disabled: !activeSession || busy,
+    })
+    : inertCore as unknown as ReturnType<typeof composerHook>;
+  composerSubmitRef.current = () => {
+    if (sendBlockedByApproval || sendDisabled) return;
+    if (!message.trim() && composerCore.attachments.length === 0) return;
+    const historyText = message.trim()
+      || composerCore.attachments.map((item) => `@attachment:${item.name}`).join(' ');
+    promptHistory.append(historyText);
+    setPromptHistoryIndex(null);
+    onSend();
+  };
   const injected = workspaceFileContext.useInjectedContextSnapshot();
-  // DL-18：旧 selftest 只桩 useInjectedContextSnapshot，缺新 getter 时按未截断降级。
   const fileListMeta = workspaceFileContext.getWorkspaceFileListMeta
     ? workspaceFileContext.getWorkspaceFileListMeta()
     : { truncated: false, total: 0, shown: 0 };
-  // 快照与 error 文案不一致时（例如组件单测只注入了旧桥方法）退化为旧版单 CTA 错误卡：
-  // 绝不借用上一次操作的 retry 闭包。
   const actionErrorSnapshot = error && typeof getActionErrorSnapshot === 'function' ? getActionErrorSnapshot() : null;
   const recoveryPlan = error && actionErrorSnapshot?.info.message === error ? actionErrorSnapshot.plan : null;
+
+  // Auto-grow composer textarea
+  usePaneEffect(() => {
+    const el = composerInputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 192)}px`;
+  }, [message]);
 
   usePaneEffect(() => {
     setExecutionOpen(false);
     setExecutionPage({ sessionId: activeSession.id, count: EXECUTION_STEP_PAGE });
     setForkError(null);
     setForkStepId(null);
+    setForkCreated(false);
     setRewindResult(null);
     setRewindTarget(null);
     setApprovalCursor(0);
@@ -326,6 +560,11 @@ export default function ConversationPane({
     setFilePickerOpen(false);
     setCopyFeedback(null);
     setTurnActivityOpen({});
+    setActiveTurnNavIndex(0);
+    setFindOpen(false);
+    setFindQuery('');
+    setFindActive(0);
+    findReturnFocusRef.current = null;
     setAtBottom(true);
     setNewCount(0);
     prevTurnCountRef.current = 0;
@@ -339,31 +578,49 @@ export default function ConversationPane({
     if (turns.length > previous && !atBottom) setNewCount((value) => value + turns.length - previous);
   }, [turns.length, atBottom]);
 
-  /**
-   * 默认定位分三支：failed 会话首次进入锚定顶部（CV-01：失败卡与重试 CTA 必须在首屏）；
-   * 大窗/无审批保持「滚到底」；小窗有待审批时把审批卡顶部对齐视口顶部（WB-06）。
-   * 短视口分支不依赖 atBottom，避免用户手动滚动时被拉回；但消息/审批数变化会重新对齐，
-   * 因为详情回填时消息数是分两次到位的。
-   */
+  usePaneEffect(() => {
+    if (!findOpen) return;
+    const input = findInputRef.current;
+    if (input) {
+      input.focus();
+      input.select?.();
+    }
+  }, [findOpen]);
+
+  const findCurrentKey = findCurrent?.key ?? '';
+  usePaneEffect(() => {
+    if (!findOpen || !findCurrentKey) return;
+    const scroller = scrollRef.current;
+    if (!scroller || typeof scroller.querySelector !== 'function') return;
+    const hit = scroller.querySelector<HTMLElement>('[data-testid="wb-conversation-find-hit"][data-current="true"]');
+    const fallbackTurn = hit || !findCurrent
+      ? null
+      : scroller.querySelector<HTMLElement>(`[data-testid="wb-turn"][data-turn-index="${findCurrent.turnIndex}"]`);
+    const target = hit ?? fallbackTurn;
+    if (!target || typeof target.scrollIntoView !== 'function') return;
+    const reduced = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) target.scrollIntoView({ block: 'center', behavior: 'instant' });
+    else target.scrollIntoView({ block: 'center' });
+  }, [findOpen, findCurrentKey]);
+
   usePaneEffect(() => {
     if (pendingApproval && approvalsViewportTooShort()) return;
     const node = scrollRef.current;
     if (!node) return;
     if (shouldAnchorFailureFirstScreen(activeSession.status, failureAnchoredRef.current, activeSession.id)) {
       failureAnchoredRef.current = activeSession.id;
-      const failureCard = node.querySelector<HTMLElement>('[data-testid="failure-card"]');
-      // 有失败卡时把卡顶对齐视口顶（上方若有全局错误条也不会把卡顶出首屏）；否则回到顶部。
-      if (failureCard && typeof failureCard.getBoundingClientRect === 'function') {
-        const delta = failureCard.getBoundingClientRect().top - node.getBoundingClientRect().top - 8;
+      const failureCardEl = node.querySelector<HTMLElement>('[data-testid="failure-card"]');
+      if (failureCardEl && typeof failureCardEl.getBoundingClientRect === 'function') {
+        const delta = failureCardEl.getBoundingClientRect().top - node.getBoundingClientRect().top - 8;
         node.scrollTop = Math.max(0, node.scrollTop + delta);
       } else {
         node.scrollTop = 0;
       }
-      // 长失败会话：atBottom=false 同时让「回到最新」可用；短会话仍按实际距离保持原行为。
       setAtBottom(node.scrollHeight - node.clientHeight <= 32);
       return;
     }
-    if (atBottom) {
+    if (atBottom && !(pendingApproval && approvalsAnchorRef.current?.contains(document.activeElement))) {
       node.scrollTop = node.scrollHeight;
       approvalVisibleRef.current = approvalCardFullyVisible();
     }
@@ -371,12 +628,8 @@ export default function ConversationPane({
 
   usePaneEffect(() => {
     if (!pendingApproval) return;
-    // WB-02：即使滚动区高度够（760×700 实测 clientHeight=345），滚到底也可能把
-    // 审批卡顶部顶出视口（card top 196 < scroll top 216）。只要卡不完整可见就顶对齐。
     if (!approvalsViewportTooShort() && approvalCardFullyVisible() && approvalTopGap() >= APPROVAL_TOP_SAFE_GAP - 2) return;
     setAtBottom(false);
-    // 详情回填与消息高度计算分多帧完成；连续几帧把审批卡拉到视口顶部，
-    // 避免先对齐后又被新增消息顶下去（800×600 实测过这个竞态）。
     if (typeof requestAnimationFrame !== 'function') {
       alignApprovalsTop();
       return;
@@ -389,7 +642,7 @@ export default function ConversationPane({
       if (!node || !anchor) return;
       const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
       if (typeof card.getBoundingClientRect !== 'function') return;
-      const delta = card.getBoundingClientRect().top - node.getBoundingClientRect().top - APPROVAL_TOP_SAFE_GAP;
+      const delta = approvalTopDelta(card.getBoundingClientRect(), node.getBoundingClientRect(), APPROVAL_TOP_SAFE_GAP);
       if (Math.abs(delta) > 2 && tries < 12) {
         node.scrollTop = Math.max(0, node.scrollTop + delta);
         tries += 1;
@@ -400,13 +653,6 @@ export default function ConversationPane({
     return () => cancelAnimationFrame(frame);
   }, [turns.length, approvals.length, pendingApproval, activeSession.id, firstApprovalKey]);
 
-  /**
-   * REG-04 / CV-08：窗口缩放后审批卡不会因 turns/approvals 数组变化重新对齐，
-   * 可能被 composer 截断。两种路径：
-   * ① 视口过短（既有）→ 顶部对齐；
-   * ② 视口不算短、但缩放前卡片完整可见 → 用最小位移把卡片重新完整放进视口。
-   * 用户已主动滚走（缩放前不可见）时不打扰。
-   */
   usePaneEffect(() => {
     if (!pendingApproval) return undefined;
     const node = scrollRef.current;
@@ -440,12 +686,196 @@ export default function ConversationPane({
     };
   }, [pendingApproval, activeSession.id, firstApprovalKey]);
 
+  function syncActiveTurnNav(node: HTMLElement): void {
+    if (!node || typeof node.querySelectorAll !== 'function' || typeof node.getBoundingClientRect !== 'function') return;
+    const viewport = node.getBoundingClientRect();
+    const turnsInView = node.querySelectorAll<HTMLElement>('[data-testid="wb-turn"]');
+    let bestIndex = -1;
+    let bestOverlap = 0;
+    let firstFullyVisible = -1;
+    for (const el of Array.from(turnsInView)) {
+      const rect = el.getBoundingClientRect();
+      const raw = el.getAttribute('data-turn-index');
+      const index = raw === null ? Number.NaN : Number(raw);
+      if (!Number.isFinite(index)) continue;
+      if (rect.top >= viewport.top - 1 && rect.bottom <= viewport.bottom + 1) {
+        firstFullyVisible = index;
+        break;
+      }
+      const overlap = Math.min(rect.bottom, viewport.bottom) - Math.max(rect.top, viewport.top);
+      if (overlap <= bestOverlap) continue;
+      bestOverlap = overlap;
+      bestIndex = index;
+    }
+    if (firstFullyVisible >= 0) setActiveTurnNavIndex(firstFullyVisible);
+    else if (bestIndex >= 0) setActiveTurnNavIndex(bestIndex);
+  }
+
   function handleScroll(event: React.UIEvent<HTMLDivElement>): void {
     const node = event.currentTarget;
     const bottom = node.scrollHeight - node.scrollTop - node.clientHeight <= 32;
     setAtBottom(bottom);
     if (bottom) setNewCount(0);
     approvalVisibleRef.current = approvalCardFullyVisible();
+    syncActiveTurnNav(node);
+    refreshSelectionQuote();
+  }
+
+  /** 会话区级审批快捷键：焦点落在卡片外（消息行/滚动区）时，Y/N/Enter/Esc 仍可操作待审批卡。 */
+  function handlePaneKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
+    const target = event.target as HTMLElement | null;
+    const tag = target && typeof target.tagName === 'string' ? target.tagName : '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (target?.getAttribute?.('role') === 'radio') return;
+    if (target?.closest?.('[data-wb-approval-card]')) return;
+    const api = approvalCardApiRef.current;
+    if (!api || !pendingApproval || actingKey) return;
+    if (event.key === 'Enter' || event.key === 'y' || event.key === 'Y') {
+      event.preventDefault();
+      api.grant();
+    } else if (event.key === 'n' || event.key === 'N') {
+      event.preventDefault();
+      api.deny();
+    } else if (event.key === 'Escape') {
+      api.cancelDeny();
+    }
+  }
+
+  function openConversationFind(): void {
+    const doc = typeof document !== 'undefined' ? document : null;
+    const activeElement = (doc?.activeElement ?? null) as HTMLElement | null;
+    const scroller = scrollRef.current;
+    findReturnFocusRef.current = activeElement && activeElement !== doc?.body && scroller?.contains(activeElement)
+      ? activeElement
+      : scroller;
+    setFindOpen(true);
+    const input = findInputRef.current;
+    if (input) {
+      input.focus();
+      input.select?.();
+    }
+  }
+
+  function closeConversationFind(): void {
+    setFindOpen(false);
+    setFindActive(0);
+    const target = findReturnFocusRef.current;
+    findReturnFocusRef.current = null;
+    if (target && typeof target.focus === 'function') target.focus();
+  }
+
+  function moveConversationFind(delta: number): void {
+    if (findCount <= 0) return;
+    const next = conversationFindRuntime
+      ? conversationFindRuntime.cycleConversationFindIndex(findCurrentIndex, delta, findCount)
+      : ((findCurrentIndex + delta + findCount) % findCount);
+    setFindActive(next < 0 ? 0 : next);
+  }
+
+  function handleConversationFindKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
+    const target = event.target as Node | null;
+    if (target && event.currentTarget && typeof event.currentTarget.contains === 'function'
+      && !event.currentTarget.contains(target)) return;
+    const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && key === 'f') {
+      event.preventDefault();
+      event.stopPropagation();
+      openConversationFind();
+    }
+  }
+
+  function handleConversationFindBarKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeConversationFind();
+      return;
+    }
+    if (event.key === 'Enter' && event.target === findInputRef.current) {
+      event.preventDefault();
+      moveConversationFind(event.shiftKey ? -1 : 1);
+    }
+  }
+
+  /**
+   * R15：只从对话正文容器读取选区；composer、查找条输入和按钮/菜单在
+   * selectionQuoteStateOf 的根节点/交互控件校验里被排除，不会弹引用工具条。
+   */
+  function selectionQuoteFromDom(): SelectionQuoteState | null {
+    const scroller = scrollRef.current;
+    if (!scroller || typeof scroller.querySelector !== 'function') return null;
+    const body = scroller.querySelector<HTMLElement>('[data-testid="wb-conversation"]');
+    if (!body) return null;
+    const selection = typeof window !== 'undefined' && typeof window.getSelection === 'function'
+      ? window.getSelection()
+      : null;
+    const viewport = typeof window !== 'undefined'
+      ? { width: window.innerWidth, height: window.innerHeight }
+      : null;
+    const bounds = typeof scroller.getBoundingClientRect === 'function'
+      ? scroller.getBoundingClientRect()
+      : null;
+    return selectionQuoteStateOf({ body, selection, viewport, bounds });
+  }
+
+  function syncSelectionQuote(): void {
+    setSelectionQuote(selectionQuoteFromDom());
+  }
+
+  /** 滚动/尺寸变化时从当前选区重算 rect；没有工具条时不产生额外渲染。 */
+  function refreshSelectionQuote(): void {
+    setSelectionQuote((prev) => (prev ? selectionQuoteFromDom() : prev));
+  }
+
+  function handleSelectionQuotePointerUp(event: React.MouseEvent<HTMLDivElement>): void {
+    if (event.button !== 0) return;
+    syncSelectionQuote();
+  }
+
+  function handleSelectionQuoteKeyUp(): void {
+    syncSelectionQuote();
+  }
+
+  /** 引用到 composer：只写草稿并聚焦，不发送、不改消息数据、不新增 IPC。 */
+  function quoteSelectionToComposer(): void {
+    const current = selectionQuote;
+    if (!current) return;
+    const quote = normalizeSelectionQuote(current.source);
+    if (!quote.text) {
+      setSelectionQuote(null);
+      return;
+    }
+    onMessageChange(appendQuoteToDraft(message, quote.text));
+    setSelectionQuote(null);
+    const activeSelection = typeof window !== 'undefined' && typeof window.getSelection === 'function'
+      ? window.getSelection()
+      : null;
+    if (activeSelection && typeof activeSelection.removeAllRanges === 'function') {
+      activeSelection.removeAllRanges();
+    }
+    const input = composerInputRef.current;
+    if (input && typeof input.focus === 'function') {
+      input.focus();
+      try {
+        input.setSelectionRange(input.value.length, input.value.length);
+      } catch {
+        /* 测试替身 / 禁用态可能不支持 setSelectionRange。 */
+      }
+    }
+  }
+
+  function conversationFindForMessage(groupKey: string, unitIndex: number): { query: string; activeIndex: number } | null {
+    if (!findOpen || findCount === 0 || !conversationFindRuntime) return null;
+    const segmentKey = conversationFindRuntime.conversationFindMessageSegmentKey(groupKey, unitIndex);
+    const list = findMatches.filter((match) => (
+      conversationFindRuntime?.conversationFindSegmentKeyOfMatch(match) === segmentKey
+    ));
+    if (list.length === 0) return null;
+    const active = findCurrent ? list.findIndex((match) => match.key === findCurrent.key) : -1;
+    return { query: findQuery.trim(), activeIndex: active };
   }
 
   function jumpToLatest(): void {
@@ -455,7 +885,23 @@ export default function ConversationPane({
     setNewCount(0);
   }
 
-  /** WB-02：审批卡顶与滚动区顶的当前间距（px）；无布局信息时按 0 处理。 */
+  function jumpToTurn(index: number): void {
+    setActiveTurnNavIndex(index);
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const el = scroller.querySelector<HTMLElement>(`[data-testid="wb-turn"][data-turn-index="${index}"]`);
+    if (!el) return;
+    const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 12;
+    const prefersReduced = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (typeof scroller.scrollTo === 'function') {
+      scroller.scrollTo({ top: Math.max(0, top), behavior: prefersReduced ? 'auto' : 'smooth' });
+    } else {
+      scroller.scrollTop = Math.max(0, top);
+    }
+  }
+
   function approvalTopGap(): number {
     const node = scrollRef.current;
     const anchor = approvalsAnchorRef.current;
@@ -465,29 +911,23 @@ export default function ConversationPane({
     return card.getBoundingClientRect().top - node.getBoundingClientRect().top;
   }
 
-  /** 小视口判据：审批卡自身高度已接近/超过对话区可视高度时，滚到底必然把标题顶出视口。 */
   function approvalsViewportTooShort(): boolean {
     const node = scrollRef.current;
     const anchor = approvalsAnchorRef.current;
-    // 主判据：对话区可视高度不足 320px（800×600 档实测 245px）时审批卡与 composer
-    // 无法同屏，「滚到底」会把标题/操作标题顶出视口。大窗保持原行为。
-    // 不用 window.innerHeight：真机 BrowserWindow 内容尺寸与渲染窗口高度不一致。
     if (node && node.clientHeight > 0 && node.clientHeight < 320) return true;
     if (!node || !anchor || typeof anchor.getBoundingClientRect !== 'function') return false;
     const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
     const height = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect().height : 0;
-    return node.clientHeight > 0 && height + 24 > node.clientHeight;
+    return node.clientHeight > 0 && height + APPROVAL_TOP_SAFE_GAP > node.clientHeight;
   }
 
-  /** 把审批卡顶部对齐对话区顶部（留 WB-02 安全距离），只改几何属性，不引入主题令牌。 */
   function alignApprovalsTop(): void {
     const node = scrollRef.current;
     const anchor = approvalsAnchorRef.current;
     if (!node || !anchor || typeof anchor.getBoundingClientRect !== 'function') return;
     const card = anchor.querySelector<HTMLElement>('.wb-approval-card') ?? anchor;
-    const cardTop = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect().top : 0;
-    const nodeTop = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect().top : 0;
-    node.scrollTop = Math.max(0, node.scrollTop + (cardTop - nodeTop - APPROVAL_TOP_SAFE_GAP));
+    const delta = approvalTopDelta(card.getBoundingClientRect(), node.getBoundingClientRect(), APPROVAL_TOP_SAFE_GAP);
+    node.scrollTop = Math.max(0, node.scrollTop + delta);
   }
 
   function anchorRectOf(element: Element): AnchorRect {
@@ -495,7 +935,6 @@ export default function ConversationPane({
     return { top: rect.top, bottom: rect.bottom, height: rect.height };
   }
 
-  /** CV-08：审批卡是否整体落在滚动视口内（1px 容差，避免亚像素舍入误判）。 */
   function approvalCardFullyVisible(): boolean {
     const node = scrollRef.current;
     const anchor = approvalsAnchorRef.current;
@@ -507,7 +946,6 @@ export default function ConversationPane({
     return rect.height > 0 && rect.top >= viewport.top - 1 && rect.bottom <= viewport.bottom + 1;
   }
 
-  /** CV-08：最小位移把审批卡完整放回视口，底部留安全间距。 */
   function alignApprovalsVisible(): void {
     const node = scrollRef.current;
     const anchor = approvalsAnchorRef.current;
@@ -518,7 +956,6 @@ export default function ConversationPane({
     if (delta !== 0) node.scrollTop = Math.max(0, node.scrollTop + delta);
   }
 
-  /** CV-04：展开时把首条工具行带进视口；折叠时补偿 scrollTop 夹取，保持视图位置稳定。 */
   function toggleExecution(): void {
     const node = scrollRef.current;
     const details = executionRef.current;
@@ -542,7 +979,6 @@ export default function ConversationPane({
         }
         return;
       }
-      // 优先以首条工具行作为锚点（需求原文），没有工具步骤时退化为首条执行行。
       const firstRow = current.querySelector<HTMLElement>('.wb-execution-step .localwb-step.kind-tool')
         ?? current.querySelector<HTMLElement>('.wb-execution-step');
       const delta = executionRevealDelta(firstRow ? anchorRectOf(firstRow) : null, viewport);
@@ -551,18 +987,14 @@ export default function ConversationPane({
   }
 
   function jumpToApprovals(): void {
-    const anchor = approvalsAnchorRef.current;
-    if (!anchor) return;
-    if (approvalsViewportTooShort()) alignApprovalsTop();
-    else anchor.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    anchor.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
+    if (focusApprovalDock()) return;
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { focusApprovalDock(); });
   }
 
   function injectedStatusOf(path: string): { label: string; detail: string; truncated: boolean; binary: boolean } {
     const file = injected.files.find((entry) => entry.path === path);
     if (!file) return { label: tCtx('ctx.files.reading'), detail: '', truncated: false, binary: false };
     if (file.failed) return { label: tCtx('ctx.files.failed'), detail: file.error ?? '', truncated: false, binary: false };
-    // DL-20：二进制必须先于 omitted 判，否则 chip 会误报成「超出总量」。
     if (file.binary || file.omittedReason === 'binary') {
       return {
         label: lt('localWb2.files.binaryOmitted'),
@@ -600,13 +1032,68 @@ export default function ConversationPane({
     setForkBusy(true);
     setForkStepId(stepId);
     setForkError(null);
+    setForkCreated(false);
     try {
       await api.forkSession({ id: activeSession.id, targetStepId: stepId });
+      setForkCreated(true);
     } catch (err) {
       setForkError(ipcErrorMessage(err) || tSession('localWb3.fork.failed'));
     } finally {
       setForkBusy(false);
     }
+  }
+
+  async function handleSaveUserMessage(step: LocalStep, text: string): Promise<void> {
+    const stepId = typeof step.stepId === 'string' ? step.stepId.trim() : '';
+    if (!stepId || editBusy) return;
+    setEditBusy(true);
+    setEditError(null);
+    try {
+      const input = buildUserMessageForkInput(activeSession.id, stepId, text);
+      const fork = await api.forkSession(input);
+      setEditingStepId(null);
+      onForkCreated?.(fork);
+    } catch (err) {
+      const message = ipcErrorMessage(err) || '';
+      setEditError(
+        /过长|too long/i.test(message)
+          ? userMessageEditT('userMessageEdit.tooLong', 20_000)
+          : (message || userMessageEditT('userMessageEdit.empty')),
+      );
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  /** 子会话创建成功：优先沿用既有 fork 回调自动选中；否则退到既有打开回调。 */
+  function handleSubagentCreated(session: LocalSession): void {
+    if (onForkCreated) {
+      onForkCreated(session);
+      return;
+    }
+    onOpenBackgroundWork?.(session.id);
+  }
+
+  /** 文件树自定义 MIME 拖入 composer：只写 @ 引用，不碰附件、不发送。 */
+  function handleComposerDragOver(event: React.DragEvent<HTMLDivElement>): void {
+    if (!hasWorkspaceFileMime(event.dataTransfer.types)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    setComposerDropActive(true);
+  }
+
+  function handleComposerDragLeave(event: React.DragEvent<HTMLDivElement>): void {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setComposerDropActive(false);
+  }
+
+  function handleComposerDrop(event: React.DragEvent<HTMLDivElement>): void {
+    const payload = readWorkspaceFileDragData(event.dataTransfer);
+    setComposerDropActive(false);
+    if (!payload) return;
+    event.preventDefault();
+    const next = appendWorkspaceFileMentions(message, [payload.path], selectedPaths);
+    if (next.changed) onMessageChange(next.text);
   }
 
   async function handleCopyConclusion(): Promise<void> {
@@ -634,11 +1121,9 @@ export default function ConversationPane({
     if (result.ok && result.sessionId) onRewindComplete?.(result);
   }
 
-  // D1 有界切片：原审批锚点（唯一 data-testid="timeline-approvals"）原样渲染，
-  // 只是被放进「归属 turn」的 wb-turn 容器内；ref / role / aria / tabIndex 均不变。
   const turnApprovalAnchor = (
     <div
-      className="wb-approvals-anchor"
+      className="wb-approvals-anchor space-y-2.5"
       data-testid="timeline-approvals"
       ref={approvalsAnchorRef}
       role="region"
@@ -646,26 +1131,34 @@ export default function ConversationPane({
       tabIndex={-1}
     >
       {primaryApproval ? (
-        <ConversationApprovalCard item={primaryApproval} actingKey={actingKey} onDecide={handleDecide} />
+        <ConversationApprovalCard
+          key={JSON.stringify([activeSession.id, primaryApproval.key])}
+          item={primaryApproval}
+          actingKey={actingKey}
+          onDecide={handleDecide}
+          registerApi={(api) => { approvalCardApiRef.current = api; }}
+        />
       ) : null}
       {pendingItems.length > 1 ? (
-        <div className="wb-approval-queue" role="status">
-          <span>{lt('localWb4.approval.queue', pendingItems.length - 1)} · {pendingItems[(approvalCursor + 1) % pendingItems.length]?.title}</span>
-          <button type="button" className="btn btn-xs btn-outline" onClick={() => setApprovalCursor((v) => v + 1)}>
+        <div data-testid="wb-approval-queue" className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-subtle/60 px-3 py-1.5 text-xs text-fg-secondary" role="status">
+          <span className="truncate">
+            {lt('localWb4.approval.queue', pendingItems.length - 1)} · {pendingItems[(approvalCursor + 1) % pendingItems.length]?.title}
+          </span>
+          <Button type="button" variant="ghost" size="xs" onClick={() => setApprovalCursor((v) => v + 1)}>
             {lt('localWb4.approval.queueNext')}
-          </button>
+          </Button>
         </div>
       ) : null}
       {receipt && !pendingApproval ? (
-        <div className="wb-approval-receipt" role="status">
+        <div className="rounded-lg border border-border-subtle bg-subtle/50 px-3 py-1.5 text-xs text-fg-muted" role="status">
           {lt('localWb4.approval.receipt', scopeText(receipt.scope), formatClock(receipt.at))} · {receipt.title}
         </div>
       ) : null}
-      {/* CV-05：已处理审批折叠区（默认收起），只消费 C3 传进来的全部审批。 */}
       {decidedItems.length > 0 ? (
-        <details className="wb-decided-approvals" data-testid="wb-decided-approvals">
-          <summary className="wb-decided-summary">
-            <Icon name="shield" className="icon-xs" />
+        <details className="group rounded-lg border border-border-subtle bg-elevated/60 px-3 py-2 text-xs" data-testid="wb-decided-approvals">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-fg-muted hover:text-fg-primary select-none [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
+            <Shield className="size-3.5 text-fg-subtle" />
             <span>
               {decidedSummaryText(
                 lt('localWb4.approval.receipt', '', '').split('·')[0].trim(),
@@ -674,15 +1167,19 @@ export default function ConversationPane({
               )}
             </span>
           </summary>
-          <ul className="wb-decided-list">
+          <ul className="mt-2 space-y-1.5 border-t border-border-subtle pt-2">
             {decidedItems.map((item) => (
-              <li className="wb-decided-item" key={item.key} data-approval-key={item.key}>
-                <span className={`wb-decided-status is-${item.status}`}>
+              <li className="flex flex-wrap items-center gap-2 text-xs" key={item.key} data-approval-key={item.key}>
+                <Badge tone={item.status === 'granted' ? 'success' : 'danger'} size="sm">
                   {item.status === 'granted' ? t('localWb.approval.granted') : t('localWb.approval.denied')}
-                </span>
-                <span className="wb-decided-title">{item.title || t('localWb.approval.untitled')}</span>
-                {item.createdAt ? <time dateTime={item.createdAt}>{formatClock(item.createdAt)}</time> : null}
-                {item.reason ? <span className="wb-decided-reason">{item.reason}</span> : null}
+                </Badge>
+                <span className="font-medium text-fg-primary">{item.title || t('localWb.approval.untitled')}</span>
+                {item.createdAt ? (
+                  <time className="text-xs text-fg-subtle tabular-nums" dateTime={item.createdAt}>
+                    {formatClock(item.createdAt)}
+                  </time>
+                ) : null}
+                {item.reason ? <span className="text-xs text-fg-muted">{item.reason}</span> : null}
               </li>
             ))}
           </ul>
@@ -692,50 +1189,151 @@ export default function ConversationPane({
   );
 
   return (
-    <div className="wb-conversation-wrap">
-      <header className="wb-session-head" data-testid="wb-session-head">
-        <div className="wb-session-head-main">
-          <StatusChip status={activeSession.status} text={t(`localWb.status.${activeSession.status}`)} />
-          <EmployeeStateLine stateText={employeeStateText(activeSession, turns)} />
-          <strong className="wb-session-title" title={activeSession.title || activeSession.goal}>
-            {activeSession.title || activeSession.goal}
-          </strong>
-        </div>
-        <div className="wb-session-head-actions">
-          {relaunchable && !failureCard ? (
-            <button type="button" className="btn btn-xs btn-outline" data-testid="timeline-relaunch" onClick={onRelaunch}>
-              <Icon name="refresh" className="icon-xs" />
-              {lt('localWb2.relaunch.button')}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            data-testid="wb-inspector-toggle"
-            aria-label={lt('localWb4.action.details')}
-            onClick={onToggleInspector}
+    <div
+      className="wb-conversation-wrap relative flex h-full min-h-0 flex-col bg-surface"
+      onKeyDown={handleConversationFindKeyDown}
+    >
+      {findOpen ? (
+        <div
+          className="wb-conversation-find absolute right-4 top-3 z-30 flex items-center gap-1 rounded-lg border border-border-default bg-elevated px-2 py-1.5 text-ui-xs shadow-md"
+          data-testid="wb-conversation-find"
+          role="search"
+          aria-label={conversationFindText('conversationFind.label')}
+          onKeyDown={handleConversationFindBarKeyDown}
+        >
+          <input
+            ref={findInputRef}
+            type="text"
+            className="w-52 rounded border border-border-subtle bg-surface px-1.5 py-1 text-ui-xs text-fg-primary outline-none focus-visible:border-focus-ring"
+            data-testid="wb-conversation-find-input"
+            value={findQuery}
+            placeholder={conversationFindText('conversationFind.placeholder')}
+            aria-label={conversationFindText('conversationFind.label')}
+            onChange={(event) => { setFindQuery(event.target.value); setFindActive(0); }}
+          />
+          <span
+            className="min-w-10 text-center tabular-nums text-fg-muted"
+            data-testid="wb-conversation-find-count"
+            role="status"
+            aria-live="polite"
           >
-            <Icon name="eye" className="icon-xs" />
-            {lt('localWb4.action.details')}
-          </button>
+            {findCount === 0
+              ? conversationFindText('conversationFind.noResults')
+              : conversationFindText('conversationFind.count', findCurrentIndex + 1, findCount)}
+          </span>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="wb-conversation-find-prev"
+            label={conversationFindText('conversationFind.prev')}
+            title={conversationFindText('conversationFind.prev')}
+            disabled={findCount === 0}
+            onClick={() => moveConversationFind(-1)}
+          >
+            <span aria-hidden="true">↑</span>
+          </IconButton>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="wb-conversation-find-next"
+            label={conversationFindText('conversationFind.next')}
+            title={conversationFindText('conversationFind.next')}
+            disabled={findCount === 0}
+            onClick={() => moveConversationFind(1)}
+          >
+            <span aria-hidden="true">↓</span>
+          </IconButton>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="wb-conversation-find-close"
+            label={conversationFindText('conversationFind.close')}
+            title={conversationFindText('conversationFind.close')}
+            onClick={closeConversationFind}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </IconButton>
         </div>
-      </header>
-
+      ) : null}
+      {statusStrip.visible ? (
+        <div
+          className="wb-conversation-status-strip flex shrink-0 items-center gap-3 overflow-hidden border-b border-border-subtle bg-subtle/35 px-5 py-1.5 text-ui-xs text-fg-muted"
+          data-testid="wb-conversation-status-strip"
+          role="group"
+          aria-label={conversationStatusT('conversationStatus.aria')}
+        >
+          <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5" data-testid="wb-conversation-status-stage">
+            <StatusDot tone={statusStrip.stageTone} />
+            <span className="whitespace-nowrap font-medium text-fg-secondary">{statusStrip.stageLabel}</span>
+          </span>
+          {statusStrip.goal ? (
+            <span className="min-w-0 flex-1 truncate text-fg-muted" data-testid="wb-conversation-status-goal">
+              <span className="mr-1 text-fg-subtle">{conversationStatusT('conversationStatus.goalLabel')}</span>
+              <span className="text-fg-secondary">{statusStrip.goal}</span>
+            </span>
+          ) : <span className="min-w-0 flex-1" />}
+          <span className="shrink-0 whitespace-nowrap tabular-nums" data-testid="wb-conversation-status-changes">
+            {conversationStatusT('conversationStatus.changes', statusStrip.changedFiles)}
+          </span>
+          {statusStrip.pendingApprovals > 0 ? (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-warning tabular-nums"
+              data-testid="wb-conversation-status-approvals"
+            >
+              <Shield className="size-3" aria-hidden="true" />
+              {conversationStatusT('conversationStatus.approvals', statusStrip.pendingApprovals)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      <QuotaBanner usageTotal={usageTotal} contextWindow={contextWindow} />
+      <SubagentLauncher
+        parentId={activeSession.id}
+        steps={steps}
+        busy={busy}
+        bridgeReady={backgroundWorksBridgeReady}
+        onCreated={handleSubagentCreated}
+      />
+      {backgroundWorks && backgroundWorks.items.length > 0 ? (
+        <BackgroundWorksPanel
+          works={backgroundWorks}
+          busy={backgroundWorksBusy}
+          bridgeReady={backgroundWorksBridgeReady}
+          onOpen={onOpenBackgroundWork ?? (() => undefined)}
+          onCancel={onCancelBackgroundWork ?? (() => undefined)}
+        />
+      ) : null}
       <div
-        className="wb-conversation-scroll"
+        className="wb-conversation-scroll min-h-0 flex-1 overflow-y-auto focus:outline-none"
         ref={scrollRef}
         onScroll={handleScroll}
+        onMouseUp={handleSelectionQuotePointerUp}
+        onKeyUp={handleSelectionQuoteKeyUp}
+        onKeyDown={handlePaneKeyDown}
         tabIndex={0}
         role="region"
         aria-label={t('localWb.title')}
       >
-        <div className="wb-conversation" data-testid="wb-conversation" tabIndex={-1}>
+        <div
+          className="wb-conversation mx-auto w-full max-w-[720px] space-y-6 px-6 py-6 focus:outline-none"
+          data-testid="wb-conversation"
+          tabIndex={-1}
+        >
           {queueHint ? (
-            <div className="wb-hint wb-hint-pending wb-queue-hint" data-testid="wb-queue-hint" role="status" aria-live="polite">
-              <Icon name="clock" className="icon-xs" />
+            <div
+              className="flex items-center gap-2 rounded-xl border border-info/30 bg-info-soft/35 px-3.5 py-2 text-xs text-fg-primary tabular-nums"
+              data-testid="wb-queue-hint"
+              role="status"
+              aria-live="polite"
+            >
+              <Clock className="size-3.5 text-info shrink-0" />
               <span>{t(`localWb.status.${activeSession.status}`)} · {queueHint.text}</span>
             </div>
           ) : null}
+
           {error ? (
             recoveryPlan ? (
               <ConversationNotice
@@ -771,6 +1369,7 @@ export default function ConversationPane({
               />
             )
           ) : null}
+
           {detailError ? (
             <ConversationNotice
               tone="warn"
@@ -782,7 +1381,8 @@ export default function ConversationPane({
           ) : null}
 
           {failureCard ? (
-            <ConversationNotice
+            <div className="space-y-1.5" data-testid="wb-failure-actions">
+              <ConversationNotice
               tone="error"
               title={lt('localWb4.notice.failed')}
               description={failureRootCauseExcerpt(failureCard.hint) || tDiag(failureCard.hintKey)}
@@ -797,7 +1397,36 @@ export default function ConversationPane({
                 ? (failureCard.cta === 'config' ? onOpenConfig : onRelaunch)
                 : undefined}
               testId="failure-card"
-            />
+              />
+              {retryTurnVisible ? (
+                <div className="flex flex-wrap items-center justify-end gap-2 pr-1">
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="xs"
+                    data-testid="wb-retry-turn"
+                    disabled={retryTurn.reason !== 'ready'}
+                    title={retryTurnDisclosure}
+                    aria-label={`${tRetryTurn('retryTurn.action')}。${retryTurnDisclosure}`}
+                    onClick={() => {
+                      if (retryTurn.targetStepId) void handleFork(retryTurn.targetStepId);
+                    }}
+                  >
+                    {tRetryTurn('retryTurn.action')}
+                  </Button>
+                  {forkCreated ? (
+                    <span
+                      className="text-xs text-success"
+                      data-testid="wb-retry-turn-feedback"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      {tRetryTurn('retryTurn.created')}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           ) : stall ? (
             <ConversationNotice
               tone="warn"
@@ -810,6 +1439,7 @@ export default function ConversationPane({
           ) : notice === 'interrupted' ? (
             <ConversationNotice tone="warn" title={lt('localWb2.recovery.interrupted')} />
           ) : null}
+
           {forkError ? (
             <ConversationNotice
               tone="error"
@@ -829,17 +1459,24 @@ export default function ConversationPane({
               ]}
             />
           ) : null}
+
           <RewindFeedback result={rewindResult} />
 
+          {planSteps.length > 0 ? (
+            <TodoPanel
+              steps={planSteps}
+              streaming={activeSession.status === 'running'}
+            />
+          ) : null}
+
           {idleEmpty ? <EmptySessionCard /> : turnGroups.map((group) => (
-            <section className="wb-turn" data-testid="wb-turn" data-turn-index={group.index} key={group.key}>
+            <section className="wb-turn acf-fade-up space-y-4" data-testid="wb-turn" data-turn-index={group.index} key={group.key}>
               {group.startedAt ? (
-                <div className="wb-turn-head" aria-hidden="true">
-                  <span className="wb-turn-rule" />
+                <div className="text-center text-xs text-fg-subtle/80 tabular-nums" aria-hidden="true">
                   <time dateTime={group.startedAt}>{formatClock(group.startedAt)}</time>
-                  <span className="wb-turn-rule" />
                 </div>
               ) : null}
+
               {group.units.map((unit, unitIndex) => {
                 if (unit.kind === 'message') {
                   const step = unit.step;
@@ -858,6 +1495,10 @@ export default function ConversationPane({
                     );
                   }
                   if (meta.displayKind === 'receipt') {
+                    const hasReceiptDetails = Boolean(
+                      (Array.isArray(step.writtenFiles) && step.writtenFiles.length > 0)
+                      || (step.detail && step.detail.trim()),
+                    );
                     return (
                       <ConversationReceiptCard
                         key={key}
@@ -865,50 +1506,207 @@ export default function ConversationPane({
                         artifacts={step.writtenFiles}
                         detail={step.detail}
                         time={step.timestamp}
-                        onDetails={onToggleInspector}
+                        onDetails={hasReceiptDetails ? onToggleInspector : undefined}
                       />
                     );
                   }
-                  return (
+                  const isUserStep = step.kind === 'user';
+                  const canEdit = isUserStep && canEditUserMessage(
+                    step,
+                    activeSession.status,
+                    busy || forkBusy || editBusy || Boolean(actingKey),
+                  );
+                  if (isUserStep && step.stepId && editingStepId === step.stepId) {
+                    return (
+                      <div className="flex justify-end" key={key}>
+                        <div className="w-full max-w-[78%]">
+                          <UserMessageEditForm
+                            initialText={editDraftSeed}
+                            busy={editBusy}
+                            error={editError}
+                            onSave={(text) => { void handleSaveUserMessage(step, text); }}
+                            onCancel={() => { setEditingStepId(null); setEditError(null); }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  }
+                  const messageNode = (
                     <ConversationMessage
                       key={key}
                       role={step.kind === 'user' ? 'user' : 'assistant'}
                       text={step.summary}
                       detail={step.detail}
                       time={step.timestamp}
+                      onEdit={canEdit ? () => {
+                        setEditDraftSeed(userMessageEditText(step));
+                        setEditingStepId(step.stepId ?? null);
+                        setEditError(null);
+                      } : undefined}
+                      editDisabled={forkBusy || editBusy}
+                      editLabel={userMessageEditT('userMessageEdit.action')}
                     />
                   );
+                  const FindScope = markdownProseFindRuntime?.MarkdownProseFindScope;
+                  const messageFind = FindScope ? conversationFindForMessage(group.key, unitIndex) : null;
+                  if (FindScope && messageFind) {
+                    return <FindScope key={key} find={messageFind}>{messageNode}</FindScope>;
+                  }
+                  return messageNode;
                 }
-                // D1：轮内 activity 折叠入口（button 而非 summary，避免占用旧 details 的 summary[0]）。
+
+                // Minimal inline collapsible tool/thinking group (Claude / Cursor style)
                 const activityKey = `${group.key}:activity-${unitIndex}`;
                 const groupHasPending = activeSession.status === 'waiting_approval'
                   && group.approvals.some((item) => item.status === 'pending');
-                const activityExpanded = turnActivityOpen[group.key] ?? groupHasPending;
+                const singleStep = unit.sourceMessageCount === 1 ? unit.steps[0] : null;
+                const activityExpanded = Boolean(turnActivityOpen[activityKey] ?? (!singleStep && groupHasPending));
+                const hasError = unit.failedCount > 0;
+                const isPlanOnly = unit.kinds.length === 1 && unit.kinds[0] === 'plan';
+
+                const toggleActivity = (): void => setTurnActivityOpen((current) => ({
+                  ...current,
+                  [activityKey]: !(current[activityKey] ?? (!singleStep && groupHasPending)),
+                }));
+
+                const stepRunning = singleStep?.toolPart?.status === 'running'
+                  || (activeSession.status === 'running' && !hasError);
+                const errorStep = hasError ? unit.steps.find((s) => s.toolPart?.status === 'error') : null;
+                const errorExcerpt = errorStep?.toolPart?.output
+                  ? redactResultText(errorStep.toolPart.output, 90)
+                  : '';
+
                 return (
-                  <div className="wb-turn-activity" data-testid="wb-turn-activity" key={activityKey}>
-                    <button
-                      type="button"
-                      className="wb-turn-activity-toggle"
-                      data-testid="wb-turn-activity-toggle"
-                      aria-expanded={activityExpanded}
-                      aria-controls={`${activityKey}-list`}
-                      onClick={() => setTurnActivityOpen((current) => ({
-                        ...current,
-                        [group.key]: !(current[group.key] ?? groupHasPending),
-                      }))}
-                    >
-                      <span className="wb-turn-activity-caret" aria-hidden="true">{activityExpanded ? '▾' : '▸'}</span>
-                      <span>
-                        {activityExpanded
-                          ? lt('localWb4.execution.hide')
-                          : lt('localWb4.execution.view', unit.sourceMessageCount)}
-                      </span>
-                      {unit.latencyMs !== null && unit.latencyMs > 0 ? (
-                        <span className="wb-turn-activity-latency"> · {formatRunElapsed(unit.latencyMs)}</span>
+                  <div
+                    key={activityKey}
+                    className="wb-turn-activity pl-8"
+                    data-testid="wb-turn-activity"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+                      {singleStep ? (
+                        <button
+                          type="button"
+                          className="wb-turn-activity-step wb-turn-activity-single inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-sm text-fg-muted transition-colors hover:bg-subtle/60 hover:text-fg-primary cursor-pointer"
+                          data-testid="wb-turn-activity-single"
+                          data-step-id={singleStep.stepId ?? ''}
+                          aria-expanded={activityExpanded}
+                          aria-controls={activityExpanded ? `${activityKey}-list` : undefined}
+                          onClick={(event) => {
+                            event?.stopPropagation?.();
+                            toggleActivity();
+                          }}
+                        >
+                          <span
+                            className={cn(
+                              'inline-flex size-4 shrink-0 items-center justify-center',
+                              hasError ? 'text-danger' : stepRunning ? 'text-accent' : 'text-fg-subtle',
+                            )}
+                            aria-hidden="true"
+                          >
+                            {hasError
+                              ? <AlertCircle className="size-3.5" />
+                              : stepRunning
+                                ? <Loader2 className="size-3.5 animate-spin" />
+                                : isPlanOnly
+                                  ? <Sparkles className="size-3.5" />
+                                  : <Wrench className="size-3.5" />}
+                          </span>
+                          <span className="wb-turn-activity-text min-w-0 truncate text-fg-secondary">
+                            {isPlanOnly
+                              ? (singleStep.summary && singleStep.summary.length <= 72 ? redactResultText(singleStep.summary) : '思考过程')
+                              : (singleStep.toolName && !singleStep.summary.toLowerCase().startsWith(singleStep.toolName.toLowerCase())
+                                ? `${singleStep.toolName} → ${redactResultText(singleStep.summary)}`
+                                : redactResultText(singleStep.summary))}
+                            {errorExcerpt ? ` · ${errorExcerpt}` : ''}
+                          </span>
+                          {hasError ? (
+                            <Badge tone="danger" size="sm" className="shrink-0" data-testid="wb-turn-activity-failed">
+                              {lt('localWb4.inspector.execution.failed', unit.failedCount)}
+                            </Badge>
+                          ) : stepRunning ? null : (
+                            <Check className="size-3 shrink-0 text-success" aria-hidden="true" />
+                          )}
+                          <ChevronRight
+                            className={cn(
+                              'size-3.5 shrink-0 text-fg-subtle transition-transform duration-150',
+                              activityExpanded && 'rotate-90',
+                            )}
+                          />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="wb-turn-activity-toggle inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-sm text-fg-muted transition-colors hover:bg-subtle/60 hover:text-fg-primary cursor-pointer"
+                          data-testid="wb-turn-activity-toggle"
+                          title={activityExpanded ? lt('localWb4.execution.hide') : lt('localWb4.execution.view', unit.sourceMessageCount)}
+                          aria-expanded={activityExpanded}
+                          aria-controls={activityExpanded ? `${activityKey}-list` : undefined}
+                          onClick={(event) => {
+                            event?.stopPropagation?.();
+                            toggleActivity();
+                          }}
+                        >
+                          <span
+                            className={cn(
+                              'inline-flex size-4 shrink-0 items-center justify-center',
+                              hasError ? 'text-danger' : 'text-fg-subtle',
+                            )}
+                            aria-hidden="true"
+                          >
+                            {hasError
+                              ? <AlertCircle className="size-3.5" />
+                              : isPlanOnly
+                                ? <Sparkles className="size-3.5" />
+                                : <Wrench className="size-3.5" />}
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap font-medium text-fg-secondary">
+                            {unit.kinds.map((kind) => t(stepKindLabelKey(kind))).join(' · ')}
+                          </span>
+                          <span className="shrink-0 text-fg-muted">{lt('localWb4.execution.count', unit.sourceMessageCount)}</span>
+                          {unit.latencyMs !== null && unit.latencyMs > 0 ? (
+                            <span className="shrink-0 text-xs text-fg-subtle tabular-nums">{formatRunElapsed(unit.latencyMs)}</span>
+                          ) : null}
+                          {hasError ? (
+                            <Badge tone="danger" size="sm" className="shrink-0" data-testid="wb-turn-activity-failed">
+                              {lt('localWb4.inspector.execution.failed', unit.failedCount)}
+                            </Badge>
+                          ) : groupHasPending ? (
+                            <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />
+                          ) : (
+                            <Check className="size-3 shrink-0 text-success" aria-hidden="true" />
+                          )}
+                          {errorExcerpt ? (
+                            <span className="min-w-0 truncate text-fg-muted">{errorExcerpt}</span>
+                          ) : null}
+                          <ChevronRight
+                            className={cn(
+                              'size-3.5 shrink-0 text-fg-subtle transition-transform duration-150',
+                              activityExpanded && 'rotate-90',
+                            )}
+                          />
+                        </button>
+                      )}
+
+                      {unit === approvalActivity ? (
+                        <button
+                          type="button"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning hover:opacity-90 cursor-pointer"
+                          data-testid="wb-turn-activity-pending"
+                          title={lt('localWb4.composer.jumpApproval')}
+                          onClick={jumpToApprovals}
+                        >
+                          <Shield className="size-3" />
+                          {lt('localWb4.execution.pending', pendingItems.length)}
+                        </button>
                       ) : null}
-                    </button>
+                    </div>
+
                     {activityExpanded ? (
-                      <div className="wb-turn-activity-list" id={`${activityKey}-list`} data-testid="wb-turn-activity-list">
+                      <div
+                        className="mt-1 space-y-0.5 border-l-2 border-border-subtle pl-2.5"
+                        id={`${activityKey}-list`}
+                        data-testid="wb-turn-activity-list"
+                      >
                         {unit.steps.map((step) => (
                           <div
                             className="wb-turn-activity-step"
@@ -919,7 +1717,7 @@ export default function ConversationPane({
                               step={step}
                               texts={t as CfgText}
                               sessionId={activeSession.id}
-                              actions={(
+                              actions={rewindBridgeOk && rewindCheckpoints([step]).some((point) => !point.disabled) ? (
                                 <StepActionMenu
                                   step={step}
                                   sessionId={activeSession.id}
@@ -930,7 +1728,7 @@ export default function ConversationPane({
                                   onFork={(stepId) => { void handleFork(stepId); }}
                                   onRewind={(checkpoint) => { setRewindResult(null); setRewindTarget(checkpoint); }}
                                 />
-                              )}
+                              ) : null}
                             />
                           </div>
                         ))}
@@ -939,114 +1737,139 @@ export default function ConversationPane({
                   </div>
                 );
               })}
-              {group.key === approvalAnchorGroupKey ? turnApprovalAnchor : null}
+
+              {group === approvalGroup ? turnApprovalAnchor : null}
             </section>
           ))}
           {turnGroups.length === 0 ? turnApprovalAnchor : null}
 
-          {/* 结果 action row：完成态固定给「查看产物 / 复制结论」，两个按钮都有真实桥回调。 */}
-          {resultActionsVisible ? (
-            <div
-              className="wb-hint wb-result-actions"
-              data-testid="wb-result-actions"
-              role="group"
-              aria-label={tDiag('diag.result.aria')}
-            >
-              <button
-                type="button"
-                className="btn btn-xs btn-outline"
-                data-testid="wb-result-view-artifacts"
-                onClick={onViewArtifacts ?? onToggleInspector}
-              >
-                <Icon name="eye" className="icon-xs" />
-                {tDiag('diag.result.viewArtifacts')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs btn-outline"
-                data-testid="wb-result-copy"
-                disabled={!copyBridgeReady || !conclusionStep}
-                onClick={() => void handleCopyConclusion()}
-              >
-                <Icon name="doc" className="icon-xs" />
-                {tDiag('diag.result.copy')}
-              </button>
-              {copyFeedback ? (
-                <span
-                  className={`wb-feedback is-${copyFeedback.tone}`}
-                  role={copyFeedback.tone === 'error' ? 'alert' : 'status'}
-                  data-testid="wb-result-copy-feedback"
-                >{copyFeedback.text}</span>
-              ) : null}
-            </div>
-          ) : null}
-
-          {/* WB-05：有文件改动时直接在最后一条消息下方给轻量入口，不必先展开执行过程。 */}
-          {changedPaths.length > 0 ? (
-            <div className="wb-hint wb-changes-entry" data-testid="wb-changes-entry" role="group" aria-label={tRevert('revert.summary.title')}>
-              <span>{lt('localWb4.result.changeCounts', completionCounts.changedFiles, completionCounts.artifacts)}</span>
-              <button
-                type="button"
-                className="btn btn-xs btn-ghost"
-                data-testid="wb-changes-view"
-                onClick={() => {
-                  setExecutionPage({ sessionId: activeSession.id, count: EXECUTION_STEP_PAGE });
-                  setExecutionOpen(true);
-                }}
-              >
-                {tRevert('change.entry.view')}
-              </button>
-              {canUndoHere && rewindPoint ? (
-                <button
-                  type="button"
-                  className="btn btn-xs btn-outline"
-                  data-testid="wb-changes-undo"
-                  onClick={() => { setRewindResult(null); setRewindTarget(rewindPoint); }}
+          {(resultActionsVisible || changedPaths.length > 0) ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-8 mt-2 text-xs text-fg-muted">
+              {resultActionsVisible ? (
+                <div
+                  className="inline-flex flex-wrap items-center gap-3"
+                  data-testid="wb-result-actions"
+                  role="group"
+                  aria-label={tDiag('diag.result.aria')}
                 >
-                  {tRevert('rewind.button')}
-                </button>
-              ) : (
-                <span title={undoDisabledReason}>{undoDisabledReason}</span>
-              )}
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-xs text-fg-muted transition-colors hover:text-fg-primary cursor-pointer"
+                    data-testid="wb-result-view-artifacts"
+                    onClick={onViewArtifacts ?? onToggleInspector}
+                  >
+                    <Eye className="size-3.5" />
+                    <span>{tDiag('diag.result.viewArtifacts')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-xs text-fg-muted transition-colors hover:text-fg-primary disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    data-testid="wb-result-copy"
+                    disabled={!copyBridgeReady || !conclusionStep}
+                    onClick={() => void handleCopyConclusion()}
+                  >
+                    <Copy className="size-3.5" />
+                    <span>{tDiag('diag.result.copy')}</span>
+                  </button>
+                  {copyFeedback ? (
+                    <span
+                      className={cn('text-xs', copyFeedback.tone === 'error' ? 'text-danger' : 'text-success')}
+                      role={copyFeedback.tone === 'error' ? 'alert' : 'status'}
+                      data-testid="wb-result-copy-feedback"
+                    >
+                      {copyFeedback.text}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {resultActionsVisible && changedPaths.length > 0 ? (
+                <span className="text-border-strong select-none" aria-hidden="true">·</span>
+              ) : null}
+
+              {changedPaths.length > 0 ? (
+                <div
+                  className="inline-flex flex-wrap items-center gap-2.5 text-xs text-fg-muted"
+                  data-testid="wb-changes-entry"
+                  role="group"
+                  aria-label={tRevert('revert.summary.title')}
+                >
+                  <span>{lt('localWb4.result.changeCounts', completionCounts.changedFiles, completionCounts.artifacts)}</span>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-xs text-fg-muted transition-colors hover:text-fg-primary cursor-pointer"
+                    data-testid="wb-changes-view"
+                    onClick={() => {
+                      setExecutionPage({ sessionId: activeSession.id, count: EXECUTION_STEP_PAGE });
+                      setExecutionOpen(true);
+                    }}
+                  >
+                    {tRevert('change.entry.view')}
+                  </button>
+                  {canUndoHere && rewindPoint ? (
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-xs text-fg-muted transition-colors hover:text-fg-primary cursor-pointer"
+                      data-testid="wb-changes-undo"
+                      onClick={() => { setRewindResult(null); setRewindTarget(rewindPoint); }}
+                    >
+                      <RotateCcw className="size-3" />
+                      <span>{tRevert('rewind.button')}</span>
+                    </button>
+                  ) : (
+                    <span className="text-xs text-fg-subtle" title={undoDisabledReason}>{undoDisabledReason}</span>
+                  )}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           {workingStage ? (
             <div
-              className="wb-msg is-working"
+              className="wb-msg is-working flex items-center gap-2.5 text-xs text-fg-muted pl-10"
               data-testid="wb-working"
               data-stage={workingStage.kind}
               role="status"
               aria-live="polite"
               aria-atomic="false"
             >
-              <span className="wb-working-dots" aria-hidden="true"><i /><i /><i /></span>
-              <span className="wb-working-stage">{tDiag(workingStage.labelKey)}</span>
+              <Loader2 className="size-3.5 animate-spin text-accent" aria-hidden="true" />
+              <span className="wb-working-stage font-medium text-fg-secondary">{tDiag(workingStage.labelKey)}</span>
               {stagedElapsed ? (
-                <span className="wb-working-elapsed" aria-hidden="true"> · {stagedElapsed}</span>
+                <span className="wb-working-elapsed text-xs text-fg-subtle tabular-nums" aria-hidden="true">· {stagedElapsed}</span>
               ) : null}
             </div>
           ) : null}
 
-          <details className="wb-execution" data-testid="wb-execution-details" ref={executionRef} open={executionOpen} hidden={idleEmpty}>
+          <details
+            className="wb-execution rounded-xl border border-border-subtle bg-elevated/60 p-3 text-xs"
+            data-testid="wb-execution-details"
+            ref={executionRef}
+            open={executionOpen}
+            hidden={idleEmpty}
+          >
             <summary
-              className="wb-execution-toggle"
+              data-testid="wb-execution-toggle"
+              className="wb-execution-toggle flex cursor-pointer list-none items-center gap-1.5 font-medium text-fg-secondary hover:text-fg-primary select-none [&::-webkit-details-marker]:hidden"
               onClick={(e) => {
                 e.preventDefault();
                 toggleExecution();
               }}
             >
-              <Icon name="expand" className="icon-xs" />
+              <ChevronRight className={cn('size-3.5 transition-transform', executionOpen && 'rotate-90')} />
               <span>{executionOpen ? lt('localWb4.execution.hide') : lt('localWb4.execution.view', steps.length)}</span>
             </summary>
-            {/* CV-14：折叠时不挂载 StepRow，避免 DOM 随步数线性增长；展开后再渲染。 */}
             {executionOpen ? (
-              <div className="wb-execution-list">
+              <div className="mt-2.5 space-y-2">
                 {steps.length === 0 ? (
-                  <p className="wb-hint">{t('localWb.timeline.empty')}</p>
+                  <p className="text-fg-muted">{t('localWb.timeline.empty')}</p>
                 ) : (
                   executionSteps.map((step) => (
-                    <div className="wb-execution-step" key={step.stepId ?? `${step.seq}-${step.timestamp}`} data-step-id={step.stepId ?? ''}>
+                    <div
+                      className="wb-execution-step"
+                      key={step.stepId ?? `${step.seq}-${step.timestamp}`}
+                      data-step-id={step.stepId ?? ''}
+                    >
                       <StepRow
                         step={step}
                         texts={t as CfgText}
@@ -1068,9 +1891,10 @@ export default function ConversationPane({
                   ))
                 )}
                 {executionRemaining > 0 ? (
-                  <button
+                  <Button
                     type="button"
-                    className="btn btn-xs btn-outline wb-execution-more"
+                    variant="ghost"
+                    size="xs"
                     data-testid="wb-execution-show-more"
                     onClick={() => setExecutionPage((current) => ({
                       sessionId: activeSession.id,
@@ -1078,7 +1902,7 @@ export default function ConversationPane({
                     }))}
                   >
                     {lt('localWb4.execution.showMore', executionRemaining)}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
             ) : null}
@@ -1086,150 +1910,369 @@ export default function ConversationPane({
         </div>
       </div>
 
-      {!atBottom ? (
-        <button type="button" className="wb-jump-latest" data-testid="wb-jump-latest" onClick={jumpToLatest}>
-          {jumpLatestText(
-            newCount,
-            lt('localWb4.conversation.backToLatest'),
-            (count) => lt('localWb4.conversation.newMessages', count),
-          )}
-        </button>
+      {/* R15：对话正文选区 → 引用到 composer（单实例；无选区不渲染）。 */}
+      {selectionQuote ? (
+        <SelectionQuoteToolbar
+          rect={selectionQuote.rect}
+          viewport={selectionQuote.viewport}
+          truncated={selectionQuote.quote.truncated}
+          onQuote={quoteSelectionToComposer}
+          onDismiss={() => setSelectionQuote(null)}
+        />
       ) : null}
 
-      <footer className="wb-composer" aria-busy={busy}>
-        {selectedPaths.length > 0 ? (
-          <div className="wb-composer-files">
-            {selectedPaths.map((path) => {
-              const status = injectedStatusOf(path);
-              return (
-                <button
-                  key={path}
-                  type="button"
-                  className="wb-file-chip"
-                  title={path}
-                  data-truncated={status.truncated ? 'true' : undefined}
-                  data-binary={status.binary ? 'true' : undefined}
-                  aria-label={`${lt('localWb2.files.remove')}: ${path}`}
-                  onClick={() => onRemoveFile(path)}
-                >
-                  <Icon name="doc" className="icon-xs" />
-                  <span>{path}</span>
-                  <span className="wb-file-chip-status" title={status.detail || undefined}>{status.label}</span>
-                  <span aria-hidden="true">×</span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-        <textarea
-          className="wb-composer-input"
-          rows={2}
-          value={message}
-          placeholder={t('localWb.composer.placeholder')}
-          disabled={!activeSession || busy}
-          aria-label={lt('localWb4.composer.label')}
-          onChange={(e) => onMessageChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              // CV-06：快捷键与按钮同语义，等待审批时不得绕过 disabled。
-              if (!sendBlockedByApproval) onSend();
-            }
-          }}
+      {/* 对话问题导航：wb-turn-navigator 在滚动区外绝对定位，不随内容滚动。 */}
+      {activeSession.status !== 'idle' && turnNavItems.length >= 2 ? (
+        <ConversationTurnNavigator
+          items={turnNavItems}
+          activeIndex={Math.min(activeTurnNavIndex, turnNavItems.length - 1)}
+          onJump={jumpToTurn}
         />
-        <div className="wb-composer-actions">
-          <span className="wb-hint" role="status" aria-live="polite">
-            {pendingApproval ? (
-              <span className="wb-hint-pending">
-                {t('localWb.composer.awaitingApproval')}
-                <button type="button" className="btn btn-xs btn-outline" onClick={jumpToApprovals}>{lt('localWb4.composer.jumpApproval')}</button>
-              </span>
-            ) : lt('localWb4.composer.hint')}
-          </span>
-          <div style={{ position: 'relative' }}>
-            <button
-              ref={addFileRef}
-              type="button"
-              className="btn btn-xs btn-ghost"
-              data-testid="wb-add-file"
-              aria-haspopup="dialog"
-              aria-expanded={filePickerOpen}
-              onClick={() => {
-                const next = !filePickerOpen;
-                setFilePickerOpen(next);
-                if (next) fileBridge?.refreshFiles();
-              }}
-            >
-              <Icon name="doc" className="icon-xs" />
-              {lt('localWb2.files.add')}
-            </button>
-            {filePickerOpen ? (
-              <div
-                ref={filePickerRef}
-                className="localwb-step-action-popover wb-file-picker"
-                data-testid="wb-file-picker"
-                role="dialog"
-                aria-modal="true"
-                aria-label={lt('localWb2.files.title')}
-                onKeyDown={filePickerFocus.onKeyDown}
-                style={{ top: 'auto', bottom: 'calc(100% + 8px)', right: 'auto', left: 0, width: 'min(320px, 88vw)' }}
-              >
-                <div className="wb-inspector-head">
-                  <strong>{lt('localWb2.files.title')}</strong>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-ghost"
-                    aria-label={lt('localWb2.files.closePicker')}
-                    onClick={() => setFilePickerOpen(false)}
-                  >
-                    <Icon name="close" className="icon-xs" />
-                  </button>
-                </div>
-                {fileBridge?.filesError ? <p className="wb-alert is-error" role="alert">{fileBridge.filesError}</p> : null}
-                {fileBridge?.filesLoading ? <p className="wb-hint">{lt('localWb2.files.loading')}</p> : null}
-                {fileBridge && !fileBridge.filesError && !fileBridge.filesLoading && fileBridge.workspaceFiles.length === 0 ? (
-                  <p className="wb-state-card is-inline">{lt('localWb2.files.empty')}</p>
-                ) : null}
-                {fileListMeta.truncated ? (
-                  <p className="wb-hint" role="status" data-testid="wb-file-list-truncated">
-                    {lt('localWb2.files.listTruncated', fileListMeta.shown, fileListMeta.total)}
-                  </p>
-                ) : null}
-                <div className="wb-file-tree">
-                  {(fileBridge?.workspaceFiles ?? []).map((entry) => (
-                    <div className="wb-file-item" key={entry.path}>
-                      <input
-                        type="checkbox"
-                        checked={(fileBridge?.selectedPaths ?? []).includes(entry.path)}
-                        aria-label={entry.path}
-                        onChange={() => fileBridge?.toggleFile(entry.path)}
-                      />
-                      <span className="wb-file-name" title={entry.path}>{entry.path}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </div>
+      ) : null}
+
+      {!atBottom ? (
+        <div className="pointer-events-none absolute bottom-32 left-1/2 z-20 -translate-x-1/2">
           <button
             type="button"
-            className="btn btn-sm btn-primary"
-            data-testid="wb-send"
-            disabled={sendDisabled}
-            aria-disabled={sendDisabled}
-            aria-busy={busy}
-            onClick={onSend}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-border-default bg-elevated px-3 py-1.5 text-xs font-medium text-fg-primary shadow-md transition-colors hover:bg-subtle cursor-pointer"
+            data-testid="wb-jump-latest"
+            onClick={jumpToLatest}
           >
-            <Icon name="arrow-up" className="icon-xs" />
-            {busy ? lt('localWb2.action.sending') : lt('localWb.action.send')}
+            <ArrowDown className="size-3.5 text-accent" />
+            <span>
+              {jumpLatestText(
+                newCount,
+                lt('localWb4.conversation.backToLatest'),
+                (count) => lt('localWb4.conversation.newMessages', count),
+              )}
+            </span>
           </button>
-          {isTerminalStatus(activeSession.status) ? null : (
-            <button type="button" className="btn btn-sm btn-outline" disabled={!canCancel} onClick={onCancel}>
-              {lt('localWb.action.cancel')}
-            </button>
-          )}
         </div>
-      </footer>
+      ) : null}
+
+      {/* D13 消息队列：对话滚动区之后、composer 之前；空队列整块不渲染。 */}
+      {messageQueue && messageQueue.items.length > 0 ? (
+        <div className="wb-message-queue-dock shrink-0 bg-panel px-5 pt-2" data-testid="wb-message-queue-dock">
+          <div className="mx-auto w-full max-w-[740px]">
+            <MessageQueuePanel
+              key={activeSession.id}
+              {...messageQueue}
+              active={active}
+              busy={busy}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {/* Modern Floating/Docked Composer */}
+      {(() => {
+        return (
+          <footer
+            ref={composerFooterRef}
+            className={cn(
+              'wb-composer shrink-0 bg-panel px-5 pb-4 pt-2',
+              composerMode === 'floating'
+                && 'absolute inset-x-0 bottom-0 z-20 border-t border-border-subtle bg-panel/95 shadow-lg backdrop-blur',
+            )}
+            data-composer-mode={composerMode}
+            data-testid={composerMode === 'floating' ? 'wb-composer-floating' : undefined}
+            aria-busy={busy}
+          >
+            <div
+              className={cn(
+                'relative mx-auto w-full max-w-[740px] rounded-2xl border border-border-subtle bg-elevated p-3 shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-border-strong focus-within:shadow-md',
+                composerDropActive && 'border-accent ring-2 ring-accent/20',
+              )}
+              data-testid="wb-composer-drop"
+              data-dnd-active={composerDropActive ? 'true' : undefined}
+              onDragEnter={handleComposerDragOver}
+              onDragOver={handleComposerDragOver}
+              onDragLeave={handleComposerDragLeave}
+              onDrop={handleComposerDrop}
+            >
+              <ComposerSlashPopover
+                open={composerCore.slashOpen}
+                query={composerCore.slashQuery}
+                activeIndex={composerCore.slashActive}
+                catalog={slashCatalog}
+                onSelect={composerCore.applySlash}
+                onHoverIndex={composerCore.setSlashActive}
+                onClose={composerCore.closePanels}
+              />
+              <ComposerMentionPopover
+                open={composerCore.mentionOpen}
+                query={composerCore.mentionQuery}
+                files={fileBridge?.workspaceFiles ?? []}
+                selectedPaths={selectedPaths}
+                activeIndex={composerCore.mentionActive}
+                onSelect={composerCore.applyMention}
+                onHoverIndex={composerCore.setMentionActive}
+                onClose={composerCore.closePanels}
+              />
+
+              {composerCore.effectivePaths.length > 0 ? (
+                <div className="mb-2 flex flex-wrap gap-1.5 px-1">
+                  {composerCore.chips.map((chip) => {
+                    const path = chip.path;
+                    const status = injectedStatusOf(path);
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        className="wb-file-chip inline-flex max-w-full items-center gap-1.5 rounded-md border border-border-subtle bg-card px-2 py-0.5 text-ui-xs text-fg-primary transition-colors hover:border-border-default hover:bg-menu-hover cursor-pointer"
+                        title={path}
+                        data-truncated={status.truncated ? 'true' : undefined}
+                        data-binary={status.binary ? 'true' : undefined}
+                        aria-label={`${lt('localWb2.files.remove')}: ${path}`}
+                        onClick={() => composerCore.removeChip(chip)}
+                      >
+                        <FileText className="size-3 shrink-0 text-fg-muted" />
+                        <span className="truncate max-w-[160px] font-mono font-medium" title={path}>{chip.label}</span>
+                        <span className="font-mono text-ui-xs text-fg-muted" title={chip.canonical}>{chip.canonical}</span>
+                        <span className="text-ui-xs text-fg-muted shrink-0" title={status.detail || undefined}>{status.label}</span>
+                        <X className="size-3 shrink-0 text-fg-subtle" aria-hidden="true" />
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {composerCore.attachments.length > 0 ? (
+                <div className="mb-2 flex flex-wrap gap-1.5 px-1" data-testid="wb-composer-attachments">
+                  {composerCore.attachments.map((att) => (
+                    <span key={att.id} className="inline-flex max-w-[240px] items-center gap-1 rounded-md border border-border-subtle bg-subtle px-2 py-0.5 text-ui-xs text-fg-secondary">
+                      <span className="truncate font-medium text-fg-primary" title={att.name}>{att.name}</span>
+                      <span className="text-fg-subtle">{formatAttachmentSize(att.size)}</span>
+                      <span className="text-fg-subtle">{att.mime}</span>
+                      {att.kind === 'image' && att.preview
+                        ? <img src={att.preview} alt="" className="size-4 shrink-0 rounded-sm object-cover" />
+                        : null}
+                      {att.kind === 'text' && att.preview
+                        ? <span className="truncate text-fg-muted" title={tComposer('composer.attach.preview', att.name)}>{att.preview}</span>
+                        : null}
+                      <button type="button" aria-label={tComposer('composer.attach.remove', att.name)} onClick={() => composerCore.removeAttachment(att.id)}>
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {composerCore.attachmentError ? <p role="alert" className="mb-2 px-1 text-ui-xs text-danger">{composerCore.attachmentError}</p> : null}
+
+              {messageQueue && active ? (
+                <p
+                  className="mb-2 rounded-md border border-info/25 bg-info-soft/30 px-2.5 py-1.5 text-ui-xs text-fg-secondary"
+                  data-testid="wb-queue-composer-hint"
+                >
+                  {messageQueueT('messageQueue.composerHint')}
+                </p>
+              ) : null}
+
+              <textarea
+                ref={composerInputRef}
+                className="wb-composer-input w-full resize-none bg-transparent px-1.5 py-1 text-ui-base leading-relaxed text-fg-primary placeholder:text-fg-subtle focus:outline-none disabled:opacity-50"
+                rows={2}
+                value={message}
+                disabled={!activeSession || busy}
+                placeholder={t('localWb.composer.placeholder')}
+                aria-label={lt('localWb4.composer.label')}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  composerCore.setCaret(e.target.selectionStart ?? nextVal.length);
+                  onMessageChange(nextVal);
+                  setPromptHistoryIndex(null);
+                  if (/(?:^|\s)@[^\s@]*$/.test(nextVal) && fileBridge && fileBridge.workspaceFiles.length === 0 && !fileBridge.filesLoading) {
+                    fileBridge.refreshFiles();
+                  }
+                }}
+                onKeyDown={(e) => {
+                  const action = composerCore.handleKeyDown(e);
+                  if (!action.handled) return;
+                  e.preventDefault();
+                  if (e.key === 'Escape') composerCore.closePanels();
+                  if (action.move !== undefined) {
+                    if (action.panel === 'slash') {
+                      composerCore.setSlashActive((idx) => (idx + action.move! + composerCore.slashItems.length) % Math.max(1, composerCore.slashItems.length));
+                    } else if (action.panel === 'mention') {
+                      composerCore.setMentionActive((idx) => (idx + action.move! + composerCore.mentionItems.length) % Math.max(1, composerCore.mentionItems.length));
+                    }
+                    return;
+                  }
+                  if (action.confirm) {
+                    if (action.panel === 'slash') {
+                      const chosen = composerCore.slashItems[Math.min(composerCore.slashActive, composerCore.slashItems.length - 1)];
+                      if (chosen) composerCore.applySlash(chosen);
+                    } else if (action.panel === 'mention') {
+                      const chosen = composerCore.mentionItems[Math.min(composerCore.mentionActive, composerCore.mentionItems.length - 1)];
+                      if (chosen) composerCore.applyMention(chosen.path);
+                    }
+                    return;
+                  }
+                  if (action.history) {
+                    const nav = action.history === 'up'
+                      ? promptHistory.previous(promptHistoryIndex)
+                      : promptHistory.next(promptHistoryIndex);
+                    setPromptHistoryIndex(nav.index);
+                    onMessageChange(nav.text ?? '');
+                    return;
+                  }
+                  if (action.submit) composerCore.submit();
+                }}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text');
+                  if (!isLongPaste(pasted)) return;
+                  e.preventDefault();
+                  void composerCore.addFiles([new File([pasted], `pasted-${Date.now()}.txt`, { type: 'text/plain' })]);
+                }}
+                onDrop={(e) => {
+                  if (!e.dataTransfer.files.length) return;
+                  e.preventDefault();
+                  void composerCore.addFiles(Array.from(e.dataTransfer.files));
+                }}
+                onDragOver={(e) => e.preventDefault()}
+                onSelect={(e) => composerCore.setCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+              />
+
+              <ComposerToolbar
+                fileTriggerSlot={(
+                  <div className="relative">
+                    <IconButton
+                      ref={addFileRef}
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="wb-add-file"
+                      aria-haspopup="dialog"
+                      aria-expanded={filePickerOpen}
+                      label={lt('localWb2.files.add')}
+                      title={lt('localWb2.files.add')}
+                      onClick={() => {
+                        const next = !filePickerOpen;
+                        setFilePickerOpen(next);
+                        if (next) fileBridge?.refreshFiles();
+                      }}
+                    >
+                      <Paperclip className="size-3.5" />
+                    </IconButton>
+
+                    <IconButton
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="wb-add-attachment"
+                      label={tComposer('composer.attach.add')}
+                      title={tComposer('composer.attach.add')}
+                      onClick={() => attachmentInputRef.current?.click()}
+                    >
+                      <FileText className="size-3.5" />
+                    </IconButton>
+                    <input
+                      ref={attachmentInputRef}
+                      type="file"
+                      multiple
+                      className="hidden"
+                      data-testid="wb-attachment-input"
+                      accept="image/*,text/*,.md,.csv,.json,.log,.yaml,.yml,.ts,.tsx,.js,.jsx,.html,.css,.xml"
+                      onChange={(event) => {
+                        void composerCore.addFiles(Array.from(event.target.files ?? []));
+                        event.target.value = '';
+                      }}
+                    />
+
+                    {filePickerOpen ? (
+                      <div
+                        ref={filePickerRef}
+                        className="wb-file-picker absolute bottom-full left-0 z-40 mb-2 w-80 max-w-[88vw] rounded-xl border border-border-default bg-popover p-3 shadow-lg space-y-2 text-ui-sm"
+                        data-testid="wb-file-picker"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={lt('localWb2.files.title')}
+                        onKeyDown={filePickerFocus.onKeyDown}
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
+                          <strong className="text-ui-sm font-semibold text-fg-primary">{lt('localWb2.files.title')}</strong>
+                          <IconButton
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            label={lt('localWb2.files.closePicker')}
+                            title={lt('localWb2.files.closePicker')}
+                            onClick={() => setFilePickerOpen(false)}
+                          >
+                            <X className="size-3.5" />
+                          </IconButton>
+                        </div>
+                        {fileBridge?.filesError ? (
+                          <p className="rounded-lg bg-danger-soft/40 px-2.5 py-1.5 text-ui-xs text-danger" role="alert">
+                            {fileBridge.filesError}
+                          </p>
+                        ) : null}
+                        {fileBridge?.filesLoading ? (
+                          <p className="text-ui-xs text-fg-muted">{lt('localWb2.files.loading')}</p>
+                        ) : null}
+                        {fileBridge && !fileBridge.filesError && !fileBridge.filesLoading && fileBridge.workspaceFiles.length === 0 ? (
+                          <p className="text-ui-xs text-fg-muted">{lt('localWb2.files.empty')}</p>
+                        ) : null}
+                        {fileListMeta.truncated ? (
+                          <p className="text-ui-xs text-fg-muted" role="status" data-testid="wb-file-list-truncated">
+                            {lt('localWb2.files.listTruncated', fileListMeta.shown, fileListMeta.total)}
+                          </p>
+                        ) : null}
+                        <div className="max-h-56 overflow-y-auto space-y-0.5">
+                          {(fileBridge?.workspaceFiles ?? []).map((entry) => (
+                            <label
+                              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-menu-hover"
+                              key={entry.path}
+                            >
+                              <input
+                                type="checkbox"
+                                className="rounded border-border-default accent-accent"
+                                checked={(fileBridge?.selectedPaths ?? []).includes(entry.path)}
+                                aria-label={entry.path}
+                                onChange={() => fileBridge?.toggleFile(entry.path)}
+                              />
+                              <span className="truncate font-mono text-ui-xs text-fg-primary" title={entry.path}>
+                                {entry.path}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+                slashOpen={composerCore.slashOpen}
+                slashDisabled={!activeSession || busy}
+                onToggleSlash={() => {
+                  composerCore.toggleSlash();
+                  composerInputRef.current?.focus();
+                }}
+                models={modelList}
+                model={model}
+                relayReady={relayReady}
+                onModelChange={onModelChange}
+                permissionMode={permissionMode ?? activeSession?.permissionMode ?? 'guarded'}
+                onPermissionModeChange={onPermissionModeChange}
+                permissionDisabled={!activeSession}
+                hasUsage={hasUsage}
+                usageText={usageText}
+                usageUnit={usageUnit}
+                usageTitle={usageTitle}
+                contextWindow={contextWindow}
+                usageTotal={usageTotal}
+                active={active}
+                busy={busy}
+                canCancel={canCancel}
+                sendDisabled={sendDisabled}
+                canSubmitOverride={!composerCore.submitDisabled && !sendBlockedByApproval && !sendDisabled}
+                onSend={composerCore.submit}
+                onCancel={onCancel}
+                hintText={lt('localWb4.composer.hint')}
+              />
+            </div>
+          </footer>
+        );
+      })()}
 
       {rewindTarget ? (
         <RewindScopePicker

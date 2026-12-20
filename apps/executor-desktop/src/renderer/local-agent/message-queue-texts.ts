@@ -1,0 +1,74 @@
+/**
+ * D13 消息队列文案（zh/en 成对，跟随 getRendererLocale 同一 locale 机制）。
+ * 不编辑全局 texts.ts；缺键回退键名。
+ */
+import { getRendererLocale } from '../i18n';
+
+type TextEntry = string | ((...args: (string | number | boolean)[]) => string);
+
+const ZH = {
+  'messageQueue.aria': '消息队列',
+  'messageQueue.title': '待发送队列',
+  'messageQueue.count': (n) => `排队 ${n} 条`,
+  'messageQueue.composerHint': '当前轮次运行中：按 Enter 加入队列；点停止按钮可取消当前轮次。本轮成功结束后自动发送队首。',
+  'messageQueue.autoHint': '本轮成功结束后自动发送队首',
+  'messageQueue.manualHint': '点队首「立即发送」可继续这条排队消息',
+  'messageQueue.sendNow': '立即发送',
+  'messageQueue.sendAria': (text) => `立即发送：${text}`,
+  'messageQueue.sendBlockedOrder': '请先发送队首消息，保持队列顺序',
+  'messageQueue.edit': '编辑',
+  'messageQueue.editAria': (text) => `编辑排队消息：${text}`,
+  'messageQueue.remove': '删除',
+  'messageQueue.removeAria': (text) => `删除排队消息：${text}`,
+  'messageQueue.clear': '清空队列',
+  'messageQueue.editInputAria': '编辑排队消息',
+  'messageQueue.editSave': '保存',
+  'messageQueue.editCancel': '取消',
+  'messageQueue.editHint': 'Ctrl/⌘ + Enter 保存，Esc 取消',
+  'messageQueue.sending': '发送中…',
+  'messageQueue.retry': '重试发送',
+  'messageQueue.full': (limit) => `队列已满（最多 ${limit} 条），请先发送或删除一条。`,
+  'messageQueue.injected': (n) => `含 ${n} 条文件上下文快照`,
+  'messageQueue.error': (message) => `发送失败，队列项已保留：${message}`,
+} satisfies Record<string, TextEntry>;
+
+const EN: Record<keyof typeof ZH, TextEntry> = {
+  'messageQueue.aria': 'Message queue',
+  'messageQueue.title': 'Queued messages',
+  'messageQueue.count': (n) => `${n} queued`,
+  'messageQueue.composerHint': 'This run is active: press Enter to queue your message; use the Stop button to cancel the current run. The first queued message is sent automatically after this run succeeds.',
+  'messageQueue.autoHint': 'The first queued message is sent automatically after this run succeeds',
+  'messageQueue.manualHint': 'Use Send now on the first item to continue this queued message',
+  'messageQueue.sendNow': 'Send now',
+  'messageQueue.sendAria': (text) => `Send now: ${text}`,
+  'messageQueue.sendBlockedOrder': 'Send the first queued message first to keep queue order',
+  'messageQueue.edit': 'Edit',
+  'messageQueue.editAria': (text) => `Edit queued message: ${text}`,
+  'messageQueue.remove': 'Remove',
+  'messageQueue.removeAria': (text) => `Remove queued message: ${text}`,
+  'messageQueue.clear': 'Clear queue',
+  'messageQueue.editInputAria': 'Edit queued message',
+  'messageQueue.editSave': 'Save',
+  'messageQueue.editCancel': 'Cancel',
+  'messageQueue.editHint': 'Ctrl/⌘ + Enter to save, Esc to cancel',
+  'messageQueue.sending': 'Sending…',
+  'messageQueue.retry': 'Retry send',
+  'messageQueue.full': (limit) => `Queue is full (max ${limit}). Send or remove an item first.`,
+  'messageQueue.injected': (n) => `${n} file-context snapshot${Number(n) === 1 ? '' : 's'}`,
+  'messageQueue.error': (message) => `Send failed, item kept in queue: ${message}`,
+};
+
+export type MessageQueueTextKey = keyof typeof ZH;
+
+export const MESSAGE_QUEUE_TEXTS_ZH = ZH;
+export const MESSAGE_QUEUE_TEXTS_EN = EN;
+
+export function messageQueueT(
+  key: MessageQueueTextKey,
+  ...args: (string | number | boolean)[]
+): string {
+  const locale = getRendererLocale();
+  const table: Record<string, TextEntry> = locale === 'en' ? EN : ZH;
+  const entry = table[key] ?? key;
+  return typeof entry === 'function' ? String(entry(...args)) : String(entry);
+}

@@ -46,6 +46,14 @@ export function shouldAnchorFailureFirstScreen(
   return status === 'failed' && anchoredSessionId !== sessionId;
 }
 
+/** 优先保留卡顶安全距离；恰能装下时让出间距，超长卡从标题开始读。 */
+export function approvalTopDelta(card: AnchorRect, viewport: AnchorRect, safeGap: number): number {
+  if (card.height <= 0 || viewport.height <= 0) return 0;
+  const spare = viewport.height - card.height;
+  const gap = spare < 0 ? safeGap : Math.min(safeGap, spare);
+  return card.top - viewport.top - gap;
+}
+
 /**
  * CV-08：让审批卡完整回到视口的 scrollTop 增量。
  * 卡片高于视口时顶部对齐；否则只做最小位移，底部留 margin。

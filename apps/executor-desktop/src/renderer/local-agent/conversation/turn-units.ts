@@ -4,8 +4,7 @@
  * - turn 边界 = 一条 kind === 'user' 的 step 开启一个新 turn；其后所有 step
  *   （assistant / tool / file / verify / system …）留在该 turn，直到下一条 user。
  * - 同 turn 内：user/assistant 是 message unit；连续的非消息 step 合并成一个
- *   activity unit。sourceMessageCount / startedAtMs / latencyMs 全部从 LocalStep 的
- *   seq 与 timestamp 派生，不新增协议字段。
+ *   activity unit。仅在能排除等待审批时给出首末 step 的时间差。
  * - 投影只读输入、按 seq 排序后返回：不写回 step、不重编号。flatten 后的 seq
  *   序列与输入按 seq 排好的序列逐项相等 —— 「折叠只改呈现，不改 seq」。
  * - approvals 按 createdAt 归到「start 时间不晚于它的最后一个 turn」；时间不可判
@@ -22,9 +21,13 @@ export interface ConversationActivityUnit {
   kind: 'activity';
   /** 折叠区覆盖的源 step 数（等于 steps.length）。 */
   sourceMessageCount: number;
+  /** 与 Inspector 执行摘要相同，只计结构化的工具失败。 */
+  failedCount: number;
+  /** 按首次出现的顺序列出步骤类型，折叠时也能分辨计划、工具与校验。 */
+  kinds: LocalStep['kind'][];
   /** activity 第一条 step 的 timestamp（毫秒）；不可解析时为 null。 */
   startedAtMs: number | null;
-  /** 最后一条 step 与第一条 step 的 timestamp 差（毫秒）；不可算时为 null。 */
+  /** 首末 step 的时间差（毫秒）。可能包含审批等待或时间不可靠时为 null。 */
   latencyMs: number | null;
   /** 该 activity 的源 step，保持 seq 升序（投影不重排语义顺序）。 */
   steps: LocalStep[];
@@ -52,18 +55,35 @@ function timestampMs(value: string | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function unitsOf(raw: readonly LocalStep[]): ConversationTurnUnit[] {
+// 审批没有结束时间，runner 复用同一 key 再次等待时也沿用首次 createdAt。
+// 只有在首次申请前结束的活动可排除等待；旧记录创建时间未知时也不能推断。
+function firstApprovalBoundary(approvals: readonly LocalApproval[]): number {
+  let earliest = Infinity;
+  for (const item of approvals) {
+    const createdAt = timestampMs(item.createdAt);
+    if (createdAt === null) return -Infinity;
+    earliest = Math.min(earliest, createdAt);
+  }
+  return earliest;
+}
+
+function unitsOf(raw: readonly LocalStep[], firstApprovalMs: number): ConversationTurnUnit[] {
   const units: ConversationTurnUnit[] = [];
   let activity: LocalStep[] = [];
   const flush = (): void => {
     if (activity.length === 0) return;
     const firstMs = timestampMs(activity[0].timestamp);
     const lastMs = timestampMs(activity[activity.length - 1].timestamp);
+    const latencyMs = firstMs !== null && lastMs !== null && lastMs >= firstMs && lastMs <= firstApprovalMs
+      ? lastMs - firstMs
+      : null;
     units.push({
       kind: 'activity',
       sourceMessageCount: activity.length,
+      failedCount: activity.filter((step) => step.toolPart?.status === 'error').length,
+      kinds: [...new Set(activity.map((step) => step.kind))],
       startedAtMs: firstMs,
-      latencyMs: firstMs !== null && lastMs !== null && lastMs >= firstMs ? lastMs - firstMs : null,
+      latencyMs,
       steps: activity,
     });
     activity = [];
@@ -90,6 +110,8 @@ export function conversationTurnGroups(
     if (step.kind === 'user' || rawGroups.length === 0) rawGroups.push([]);
     rawGroups[rawGroups.length - 1].push(step);
   }
+  const list = Array.isArray(approvals) ? approvals : [];
+  const firstApprovalMs = firstApprovalBoundary(list);
   const groups: ConversationTurnGroup[] = rawGroups.map((raw, index) => {
     const first = raw[0];
     return {
@@ -97,11 +119,10 @@ export function conversationTurnGroups(
       index,
       startedAt: typeof first.timestamp === 'string' && first.timestamp !== '' ? first.timestamp : null,
       startedAtMs: timestampMs(first.timestamp),
-      units: unitsOf(raw),
+      units: unitsOf(raw, firstApprovalMs),
       approvals: [],
     };
   });
-  const list = Array.isArray(approvals) ? approvals : [];
   for (const item of list) {
     if (groups.length === 0) break;
     const at = timestampMs(item.createdAt);
