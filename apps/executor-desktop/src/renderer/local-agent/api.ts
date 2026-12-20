@@ -19,12 +19,18 @@ import type {
   LocalDecisionInput,
   LocalForkSessionInput,
   LocalProviderConfig,
+  LocalProviderTestResult,
   LocalProviderView,
   LocalSaveProviderInput,
+  ProviderApiFormat,
+  GitWriteInput,
+  GitWriteResult,
   LocalSendMessageInput,
   LocalSession,
   LocalSessionSummary,
   LocalStep,
+  SessionPermissionMode,
+  TerminalSessionResult,
   WorkspaceFileEntry,
   WorkspaceFileListInput,
   WorkspaceFileRead,
@@ -39,6 +45,8 @@ import {
   readEnvelopeData,
   readLocalAgentEvent,
 } from './view-model';
+
+export type { GitWriteAction, GitWriteInput, GitWriteResult } from './types';
 
 // ── 会话留存（搜索 / 重命名 / 导出 / 软删除）─────────────────────────────
 
@@ -70,9 +78,14 @@ export interface LocalSessionExportView {
 interface SessionMeta {
   title?: string;
   deletedAt?: string;
+  permissionMode?: SessionPermissionMode;
 }
 type SessionMetaMap = Record<string, SessionMeta>;
 const SESSION_META_KEY = 'localwb.session.meta.v1';
+
+function isSessionPermissionMode(value: unknown): value is SessionPermissionMode {
+  return value === 'guarded' || value === 'plan' || value === 'full_access';
+}
 
 /** 状态筛选档位：全部 + 三种用户可操作的终态/阻塞态。 */
 export type SessionStatusFilter = 'all' | 'waiting_approval' | 'failed' | 'succeeded';
@@ -235,6 +248,7 @@ function readMetaMap(): SessionMetaMap {
       const entry: SessionMeta = {};
       if (typeof meta.title === 'string') entry.title = meta.title.slice(0, 80);
       if (typeof meta.deletedAt === 'string') entry.deletedAt = meta.deletedAt.slice(0, 64);
+      if (isSessionPermissionMode(meta.permissionMode)) entry.permissionMode = meta.permissionMode;
       if (Object.keys(entry).length > 0) out[id.slice(0, 128)] = entry;
     }
     return out;
@@ -258,6 +272,7 @@ function applyMeta<T extends LocalSessionView>(session: T, meta: SessionMeta | u
   const view = { ...session } as T & SessionMeta;
   if (meta.title) view.title = meta.title;
   if (meta.deletedAt) view.deletedAt = meta.deletedAt;
+  if (meta.permissionMode) view.permissionMode = meta.permissionMode;
   return view;
 }
 
@@ -293,6 +308,19 @@ async function invoke<T>(name: string, args: unknown[], fallback: string): Promi
 function nonempty(value: unknown, label: string): string {
   const text = typeof value === 'string' ? value.trim() : '';
   if (text === '') throw new Error(`${label}不能为空`);
+  return text;
+}
+
+/**
+ * 来源步骤锚点归一化：空白/undefined/null 视为未提供；非字符串是脏输入，直接拒绝。
+ * 与 createSubsession 同一上限；主进程再做「是否属于父会话」的真实校验。
+ */
+function normalizeOptionalOriginStepId(raw: unknown): string {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw !== 'string') throw new Error('来源步骤不存在');
+  const text = raw.trim();
+  if (!text) return '';
+  if (Array.from(text).length > SUBSESSION_ORIGIN_STEP_ID_MAX) throw new Error('来源步骤不存在');
   return text;
 }
 
@@ -341,6 +369,35 @@ export async function renameSession(id: string, title: string): Promise<string> 
   return clean;
 }
 
+/** 切换单会话权限模式：优先走新桥；桥不可用时写入 localStorage 会话元数据兜底（刷新不丢）。 */
+export async function setSessionPermissionMode(
+  id: string,
+  permissionMode: SessionPermissionMode,
+): Promise<LocalSession | null> {
+  const target = nonempty(id, '会话 ID');
+  if (!isSessionPermissionMode(permissionMode)) {
+    throw new Error('无效的会话权限模式');
+  }
+  const updated = await invokeOptional<LocalSession>(
+    'setSessionPermissionMode',
+    [{ id: target, permissionMode }],
+    '切换会话权限模式失败',
+  );
+  if (updated) {
+    const map = readMetaMap();
+    if (map[target]?.permissionMode) {
+      delete map[target].permissionMode;
+      if (Object.keys(map[target]).length === 0) delete map[target];
+      writeMetaMap(map);
+    }
+    return updated;
+  }
+  const map = readMetaMap();
+  map[target] = { ...(map[target] ?? {}), permissionMode };
+  writeMetaMap(map);
+  return null;
+}
+
 /** 软删除：新桥缺失时只写本地元数据标记，文件保留。 */
 export async function softDeleteSession(id: string): Promise<{ deleted: boolean }> {
   const target = nonempty(id, '会话 ID');
@@ -385,13 +442,146 @@ export async function exportSession(id: string): Promise<LocalSessionExportView 
   return session ? buildSessionExport(session) : null;
 }
 
+/**
+ * 侧栏状态封装：桥缺失时返回 false/原列表，由 UI 自行决定是否降级；绝不白屏。
+ */
+export function hasSidebarStateBridge(): boolean {
+  return [
+    'markSessionRead', 'setSessionPinned', 'setSessionArchived', 'setSessionGroup', 'reorderSession',
+  ].every((name) => bridgeHasMethod(bridge(), name));
+}
+
+export async function markSessionRead(id: string, onlyAt?: string | null): Promise<LocalSession | null> {
+  return invokeOptional<LocalSession>('markSessionRead', [nonempty(id, '会话 ID'), onlyAt ?? null], '标记已读失败');
+}
+
+export async function setSessionPinned(id: string, pinned: boolean): Promise<LocalSession | null> {
+  return invokeOptional<LocalSession>('setSessionPinned', [nonempty(id, '会话 ID'), pinned === true], '置顶失败');
+}
+
+export async function setSessionArchived(id: string, archived: boolean): Promise<LocalSession | null> {
+  return invokeOptional<LocalSession>('setSessionArchived', [nonempty(id, '会话 ID'), archived === true], '归档失败');
+}
+
+export async function setSessionGroup(id: string, groupId: string | null): Promise<LocalSession | null> {
+  const clean = typeof groupId === 'string' && groupId ? groupId.trim().slice(0, 128) : null;
+  return invokeOptional<LocalSession>('setSessionGroup', [nonempty(id, '会话 ID'), clean], '分组失败');
+}
+
+export async function reorderSession(id: string, beforeId: string | null): Promise<LocalSession | null> {
+  return invokeOptional<LocalSession>('reorderSession', [nonempty(id, '会话 ID'), beforeId], '排序失败');
+}
+
+export interface TerminalHandle {
+  write: (data: string) => Promise<boolean>;
+  resize: (cols: number, rows: number) => Promise<boolean>;
+  kill: () => Promise<boolean>;
+  unsubscribe: () => void;
+}
+
+/** 终端 PTY 封装：workspaceRoot 只作传参，真实 cwd 由主进程按 sessionId 校验。 */
+export function hasTerminalBridge(): boolean {
+  return bridgeHasMethod(bridge(), 'createTerminalSession')
+    && bridgeHasMethod(bridge(), 'onTerminalData');
+}
+
+export async function createTerminalSession(input: {
+  sessionId: string;
+  workspaceRoot: string;
+}): Promise<TerminalSessionResult> {
+  const sessionId = nonempty(input?.sessionId, '会话 ID');
+  const workspaceRoot = nonempty(input?.workspaceRoot, '工作目录');
+  const raw = await invokeOptional<TerminalSessionResult>(
+    'createTerminalSession', [{ sessionId, workspaceRoot }], '创建终端失败',
+  );
+  if (!raw) return { ok: false, error: 'bridge_unavailable' };
+  return { ok: raw.ok === true, ...(raw.sessionId ? { sessionId: raw.sessionId } : {}), ...(raw.error ? { error: raw.error } : {}) };
+}
+
+export async function writeTerminal(sessionId: string, data: string): Promise<boolean> {
+  const result = await invokeOptional<{ ok?: unknown }>('writeTerminal', [nonempty(sessionId, '会话 ID'), String(data ?? '')], '写入终端失败');
+  return result?.ok === true;
+}
+
+export async function resizeTerminal(sessionId: string, cols: number, rows: number): Promise<boolean> {
+  const result = await invokeOptional<{ ok?: unknown }>(
+    'resizeTerminal', [nonempty(sessionId, '会话 ID'), Number(cols), Number(rows)], '调整终端失败',
+  );
+  return result?.ok === true;
+}
+
+export async function killTerminal(sessionId: string): Promise<boolean> {
+  const result = await invokeOptional<{ ok?: unknown }>('killTerminal', [nonempty(sessionId, '会话 ID')], '关闭终端失败');
+  return result?.ok === true;
+}
+
+export function onTerminalData(cb: (payload: { sessionId: string; data: string }) => void): () => void {
+  const api = bridge();
+  if (!bridgeHasMethod(api, 'onTerminalData')) return () => undefined;
+  return (api?.onTerminalData as (handler: typeof cb) => (() => void) | void)?.(cb) ?? (() => undefined);
+}
+
 export async function createSession(input: LocalCreateSessionInput): Promise<LocalSession> {
-  const payload = {
+  const parentId = typeof input?.parentId === 'string' && input.parentId.trim()
+    ? input.parentId.trim().slice(0, 128)
+    : '';
+  const payload: Record<string, unknown> = {
     goal: nonempty(input?.goal, '目标'),
-    workspaceRoot: nonempty(input?.workspaceRoot, '工作目录'),
-    model: nonempty(input?.model, '模型'),
   };
+  if (parentId) {
+    // 子会话的可信 workspaceRoot / model / 权限由主进程按父会话解析；
+    // 这里只透传 parentId，绝不自行拼接父会话路径或模型。
+    payload.parentId = parentId;
+    const originStepId = normalizeOptionalOriginStepId(input?.originStepId);
+    if (originStepId) payload.originStepId = originStepId;
+    payload.workspaceRoot = typeof input?.workspaceRoot === 'string' && input.workspaceRoot.trim()
+      ? input.workspaceRoot
+      : SUBSESSION_INHERITED_PLACEHOLDER;
+    payload.model = typeof input?.model === 'string' && input.model.trim()
+      ? input.model
+      : SUBSESSION_INHERITED_PLACEHOLDER;
+  } else {
+    payload.workspaceRoot = nonempty(input?.workspaceRoot, '工作目录');
+    payload.model = nonempty(input?.model, '模型');
+  }
   return invoke<LocalSession>('createSession', [payload], '新建本地会话失败');
+}
+
+export interface LocalCreateSubsessionInput {
+  parentId: string;
+  goal: string;
+  /** 可选来源步骤锚点；缺省/空白表示不指定，非空须命中父会话真实 stepId。 */
+  originStepId?: string;
+}
+
+/** 子任务目标上限（码点）；与输入表单校验同一口径。 */
+const SUBSESSION_GOAL_MAX = 500;
+/** 来源步骤 ID 上限；与主进程 localAgentString('originStepId') 同一口径。 */
+const SUBSESSION_ORIGIN_STEP_ID_MAX = 128;
+/** 子会话可信字段由主进程按父会话解析；IPC 校验不接受空串，这里只发非占位标记。 */
+const SUBSESSION_INHERITED_PLACEHOLDER = '__inherited__';
+
+/**
+ * 派生子会话：renderer 薄封装，复用 localAgent:createSession（不新增 channel）。
+ * 旧桥缺 createSession 时给出明确错误，不伪造会话；父会话异常由主进程拒绝并经信封归一成 Error。
+ */
+export async function createSubsession(input: LocalCreateSubsessionInput): Promise<LocalSession> {
+  if (!bridgeHasMethod(bridge(), 'createSession')) {
+    throw new Error('本地工作台接口不可用：electronAPI.createSession 缺失，无法创建子会话');
+  }
+  const parentId = nonempty(input?.parentId, '父会话 ID');
+  const goal = nonempty(input?.goal, '子任务目标');
+  if (Array.from(goal).length > SUBSESSION_GOAL_MAX) {
+    throw new Error(`子任务目标不能超过 ${SUBSESSION_GOAL_MAX} 字`);
+  }
+  const originStepId = normalizeOptionalOriginStepId(input?.originStepId);
+  return createSession({
+    goal,
+    workspaceRoot: SUBSESSION_INHERITED_PLACEHOLDER,
+    model: SUBSESSION_INHERITED_PLACEHOLDER,
+    parentId,
+    ...(originStepId ? { originStepId } : {}),
+  });
 }
 
 export async function sendMessage(input: LocalSendMessageInput): Promise<LocalSession> {
@@ -414,12 +604,22 @@ export function hasForkBridge(): boolean {
   return bridgeHasMethod(bridge(), 'forkSession');
 }
 
-/** 通道 localAgent:forkSession；返回已自动起跑的新会话，列表/选中由事件订阅刷新。 */
+/**
+ * 通道 localAgent:forkSession；返回已自动起跑的新会话，列表/选中由事件订阅刷新。
+ * 编辑语义：messageOverride 缺省 = 原样重试；一旦显式传入，trim 后为空或超过 20000 字符
+ * 在 renderer 就地抛错（不发起 IPC，也不静默降级成普通重试），文案与主进程 service 一致。
+ */
 export async function forkSession(input: LocalForkSessionInput): Promise<LocalSession> {
-  const payload = {
+  const payload: Record<string, unknown> = {
     id: nonempty(input?.id, '会话 ID'),
     targetStepId: nonempty(input?.targetStepId, '目标步骤 ID'),
   };
+  if (input?.messageOverride !== undefined) {
+    const message = typeof input.messageOverride === 'string' ? input.messageOverride.trim() : '';
+    if (!message) throw new Error('消息不能为空');
+    if (message.length > 20_000) throw new Error('消息过长');
+    payload.messageOverride = message;
+  }
   return invoke<LocalSession>('forkSession', [payload], '从这里重试失败');
 }
 
@@ -466,13 +666,19 @@ export async function saveProvider(input: LocalSaveProviderInput): Promise<{ sav
     baseUrl: nonempty(config.baseUrl, '模型地址'),
     model: nonempty(config.model, '模型名'),
   };
+  if (typeof config.label === 'string' && config.label.trim()) normalized.label = config.label.trim();
   if (typeof config.apiKey === 'string' && config.apiKey !== '') normalized.apiKey = config.apiKey;
-  if (typeof config.temperature === 'number' && Number.isFinite(config.temperature)) {
-    normalized.temperature = config.temperature;
-  }
-  if (typeof config.maxTokens === 'number' && Number.isFinite(config.maxTokens)) {
-    normalized.maxTokens = config.maxTokens;
-  }
+  if (Array.isArray(config.models) && config.models.length > 0) normalized.models = config.models;
+  if (config.modelConfigs && typeof config.modelConfigs === 'object' && Object.keys(config.modelConfigs).length > 0) normalized.modelConfigs = config.modelConfigs;
+  if (config.apiFormat) normalized.apiFormat = config.apiFormat;
+  if (typeof config.contextWindow === 'number' && Number.isFinite(config.contextWindow)) normalized.contextWindow = Math.floor(config.contextWindow);
+  if (typeof config.temperature === 'number' && Number.isFinite(config.temperature)) normalized.temperature = config.temperature;
+  if (typeof config.maxTokens === 'number' && Number.isFinite(config.maxTokens)) normalized.maxTokens = Math.floor(config.maxTokens);
+  if (config.reasoningEffort) normalized.reasoningEffort = config.reasoningEffort;
+  if (typeof config.supportsVision === 'boolean') normalized.supportsVision = config.supportsVision;
+  if (typeof config.supportsTools === 'boolean') normalized.supportsTools = config.supportsTools;
+  if (typeof config.timeoutMs === 'number' && Number.isFinite(config.timeoutMs)) normalized.timeoutMs = Math.floor(config.timeoutMs);
+  if (config.headers && Object.keys(config.headers).length > 0) normalized.headers = config.headers;
   const result = await invoke<{ saved?: unknown }>(
     'saveProvider',
     [{ id, config: normalized }],
@@ -480,6 +686,25 @@ export async function saveProvider(input: LocalSaveProviderInput): Promise<{ sav
   );
   if (!result || typeof result !== 'object') throw new Error('保存本地模型返回格式错误');
   return { saved: result.saved === true };
+}
+
+export async function testProvider(input: {
+  id?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  apiFormat?: ProviderApiFormat;
+  headers?: Record<string, string>;
+}): Promise<LocalProviderTestResult> {
+  const result = await invoke<LocalProviderTestResult>('testProvider', [input], '模型连通性测试失败');
+  if (!result || typeof result !== 'object') {
+    return { ok: false, latencyMs: 0, message: '连通性测试返回格式错误' };
+  }
+  return {
+    ok: result.ok === true,
+    latencyMs: typeof result.latencyMs === 'number' ? result.latencyMs : 0,
+    message: typeof result.message === 'string' ? result.message : '',
+    ...(Array.isArray(result.models) ? { models: result.models } : {}),
+  };
 }
 
 export async function pickWorkspace(): Promise<{ path: string | null }> {
@@ -529,36 +754,156 @@ export function hasWorkspaceFileReadBridge(): boolean {
   return bridgeHasMethod(bridge(), 'readWorkspaceFile');
 }
 
-/** IPC 回 string[]；这里归一成条目并做相对路径 / 隐藏项 / 数量闸。 */
+/**
+ * IPC 回 string[]；这里归一成条目并做相对路径 / 隐藏项 / 数量闸。
+ * R20：`showHidden` **仅 true 时**进 payload（缺字段=旧桥=false 降级），归一化同步放行隐藏项。
+ */
 export async function listWorkspaceFiles(input: WorkspaceFileListInput): Promise<WorkspaceFileEntry[]> {
-  const payload: Record<string, string> = { sessionId: nonempty(input?.sessionId, '会话 ID') };
+  const payload: Record<string, string | boolean> = { sessionId: nonempty(input?.sessionId, '会话 ID') };
   if (typeof input?.root === 'string' && input.root.trim() !== '') payload.root = input.root.trim();
-  if (typeof input?.workspaceRoot === 'string' && input.workspaceRoot.trim() !== '') {
-    payload.workspaceRoot = input.workspaceRoot.trim();
-  }
+  if (typeof input?.workspaceRoot === 'string' && input.workspaceRoot.trim() !== '') payload.workspaceRoot = input.workspaceRoot.trim();
+  if (input?.showHidden === true) payload.showHidden = true;
   const raw = await invoke<unknown>('listWorkspaceFiles', [payload], '工作区文件列表读取失败');
-  return normalizeWorkspaceFiles(raw);
+  return normalizeWorkspaceFiles(raw, 200, input?.showHidden === true);
 }
 
 /** 预览文件内容；C-CORE 回 {path,content,size}，content 已在主进程做 containment + 大小闸。 */
 export async function readWorkspaceFile(input: WorkspaceFileReadInput): Promise<WorkspaceFileRead> {
   const payload: Record<string, string> = { sessionId: nonempty(input?.sessionId, '会话 ID') };
-  const rel = typeof input?.path === 'string' && input.path.trim() !== ''
-    ? input.path.trim()
-    : (typeof input?.relPath === 'string' ? input.relPath.trim() : '');
+  const relRaw = typeof input?.path === 'string' && input.path.trim() !== '' ? input.path : input?.relPath;
+  const rel = typeof relRaw === 'string' ? relRaw.trim() : '';
   if (rel === '') throw new Error('文件路径不能为空');
   payload.path = rel;
   // 桥 d.ts 定稿用 relPath；C-CORE 同样接受 path 别名。两个键同值，确保新旧桥都取到。
   payload.relPath = rel;
   if (typeof input?.root === 'string' && input.root.trim() !== '') payload.root = input.root.trim();
-  if (typeof input?.workspaceRoot === 'string' && input.workspaceRoot.trim() !== '') {
-    payload.workspaceRoot = input.workspaceRoot.trim();
-  }
+  if (typeof input?.workspaceRoot === 'string' && input.workspaceRoot.trim() !== '') payload.workspaceRoot = input.workspaceRoot.trim();
   const result = await invoke<WorkspaceFileRead>('readWorkspaceFile', [payload], '工作区文件读取失败');
   if (!result || typeof result !== 'object' || typeof result.content !== 'string' || typeof result.path !== 'string') {
     throw new Error('工作区文件内容格式错误');
   }
   return result;
+}
+
+export interface WorkspaceGitFileEntry { path: string; status: string; staged: boolean; }
+export interface WorkspaceGitStatus {
+  isGitRepo: boolean; branch: string; dirtyCount: number;
+  ahead?: number; behind?: number; upstream?: string;
+  /** 本地分支列表（主进程只读 for-each-ref refs/heads/）；失败时缺字段。 */
+  branches?: string[];
+  /** remote 列表（主进程只读 git remote）；失败时缺字段。 */
+  remotes?: string[];
+  /** R14：Git 写操作是否开启（主进程从 ConfigStore 合并；缺字段按旧桥兼容视为可用）。 */
+  writesEnabled?: boolean;
+  entries: WorkspaceGitFileEntry[];
+}
+const EMPTY_WORKSPACE_GIT_STATUS: WorkspaceGitStatus = { isGitRepo: false, branch: '', dirtyCount: 0, entries: [] };
+
+/** 只读读取工作区 Git 状态；缺桥或非仓库时优雅返回空态。 */
+export async function getWorkspaceGitStatus(workspaceRoot: string, sessionId?: string): Promise<WorkspaceGitStatus> {
+  const root = typeof workspaceRoot === 'string' ? workspaceRoot.trim() : '';
+  const sid = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!root && !sid) return { ...EMPTY_WORKSPACE_GIT_STATUS, entries: [] };
+  const payload = sid ? { sessionId: sid } : { workspaceRoot: root };
+  try {
+    const raw = await invokeOptional<WorkspaceGitStatus>('getWorkspaceGitStatus', [payload], '工作区 Git 状态读取失败');
+    if (!raw || typeof raw !== 'object' || raw.isGitRepo !== true) return { ...EMPTY_WORKSPACE_GIT_STATUS, entries: [] };
+    const entries: WorkspaceGitFileEntry[] = Array.isArray(raw.entries) ? raw.entries
+      .filter((item): item is WorkspaceGitFileEntry => Boolean(item) && typeof item === 'object' && typeof item.path === 'string' && item.path.trim().length > 0 && typeof item.status === 'string' && item.status.trim().length > 0)
+      .map((item) => ({ path: item.path.trim(), status: item.status.trim(), staged: item.staged === true })) : [];
+    const dirtyCount = typeof raw.dirtyCount === 'number' && Number.isFinite(raw.dirtyCount) && raw.dirtyCount >= 0 ? Math.trunc(raw.dirtyCount) : entries.length;
+    return {
+      isGitRepo: true,
+      branch: typeof raw.branch === 'string' ? raw.branch : '',
+      dirtyCount,
+      ...(typeof raw.ahead === 'number' && Number.isFinite(raw.ahead) && raw.ahead >= 0 ? { ahead: Math.trunc(raw.ahead) } : {}),
+      ...(typeof raw.behind === 'number' && Number.isFinite(raw.behind) && raw.behind >= 0 ? { behind: Math.trunc(raw.behind) } : {}),
+      ...(typeof raw.upstream === 'string' && raw.upstream ? { upstream: raw.upstream } : {}),
+      ...(Array.isArray(raw.branches) ? { branches: raw.branches.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(isValidBranchName).slice(0, 200) } : {}),
+      ...(Array.isArray(raw.remotes) ? { remotes: raw.remotes.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(isValidRemoteName).slice(0, 200) } : {}),
+      ...(typeof raw.writesEnabled === 'boolean' ? { writesEnabled: raw.writesEnabled } : {}),
+      entries,
+    };
+  } catch { return { ...EMPTY_WORKSPACE_GIT_STATUS, entries: [] }; }
+}
+
+const GIT_WRITE_MAX_PATHS = 100;
+const GIT_WRITE_PATH_MAX = 4096;
+const GIT_WRITE_MESSAGE_MAX = 200;
+const GIT_BRANCH_MAX = 200;
+const GIT_REMOTE_MAX = 200;
+
+function validateGitWritePath(candidate: unknown, index: number): string {
+  if (typeof candidate !== 'string' || candidate.length < 1 || candidate.length > GIT_WRITE_PATH_MAX) throw new Error(`第 ${index + 1} 个 Git 路径长度必须在 1..4096 字符之间`);
+  if (/[\u0000-\u001f\u007f]/.test(candidate)) throw new Error('Git 路径包含非法字符');
+  if (candidate.includes('\\')) throw new Error('Git 路径必须使用 POSIX 分隔符');
+  if (candidate.startsWith('/')) throw new Error('Git 路径必须是相对路径');
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(candidate) || candidate.includes('://')) throw new Error('Git 路径不能是 URL 或协议形式');
+  const segments = candidate.split('/');
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) throw new Error('Git 路径包含空段或 . / .. 段');
+  if (segments.some((segment) => segment === '.git')) throw new Error('Git 路径不能指向 .git 内部');
+  return candidate;
+}
+
+function isValidBranchName(branch: string): boolean {
+  return branch.length > 0 && Array.from(branch).length <= GIT_BRANCH_MAX && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) && !branch.startsWith('-') && !branch.startsWith('refs/') && !branch.includes('..') && !branch.split('/').some((segment) => !segment || segment === '.' || segment === '..');
+}
+function isValidRemoteName(remote: string): boolean {
+  return remote.length > 0 && Array.from(remote).length <= GIT_REMOTE_MAX && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(remote) && !remote.includes('..');
+}
+
+function validateGitWriteBranch(candidate: unknown): string {
+  if (typeof candidate !== 'string') throw new Error('分支名必须是字符串');
+  const branch = candidate.trim();
+  if (!branch || Array.from(branch).length > GIT_BRANCH_MAX) throw new Error(`分支名长度必须在 1..${GIT_BRANCH_MAX} 字符之间`);
+  if (/[\u0000-\u001f\u007f]/.test(branch)) throw new Error('分支名包含非法控制字符');
+  if (!isValidBranchName(branch)) throw new Error('分支名非法');
+  return branch;
+}
+function validateGitWriteRemote(candidate: unknown): string {
+  if (typeof candidate !== 'string') throw new Error('remote 名必须是字符串');
+  const remote = candidate.trim();
+  if (!remote || Array.from(remote).length > GIT_REMOTE_MAX) throw new Error(`remote 名长度必须在 1..${GIT_REMOTE_MAX} 字符之间`);
+  if (/[\u0000-\u001f\u007f]/.test(remote) || !isValidRemoteName(remote)) throw new Error('remote 名非法');
+  return remote;
+}
+
+/** R9/R10/R12 Git 写操作（stage / unstage / commit / push / switchBranch）；失败不发 IPC，成功返回 data。 */
+export async function gitWrite(input: GitWriteInput): Promise<GitWriteResult> {
+  const raw: Record<string, unknown> = input !== null && typeof input === 'object' && !Array.isArray(input) ? input as unknown as Record<string, unknown> : {};
+  if ('workspaceRoot' in raw || 'root' in raw) throw new Error('不接受自报工作目录');
+  const sessionId = nonempty(raw.sessionId, '会话 ID');
+  const action = raw.action;
+  if (action !== 'stage' && action !== 'unstage' && action !== 'commit' && action !== 'push' && action !== 'switchBranch') throw new Error('不支持的 Git 操作');
+  const payload: GitWriteInput = { sessionId, action };
+  if (action === 'push') {
+    const extra = Object.keys(raw).find((key) => key !== 'sessionId' && key !== 'action' && key !== 'remote' && key !== 'branch');
+    if (extra) throw new Error(`push 不接受 ${extra} 字段`);
+    const hasRemote = raw.remote !== undefined;
+    const hasBranch = raw.branch !== undefined;
+    if (hasRemote !== hasBranch) throw new Error('remote 与 branch 必须同时提供');
+    if (hasRemote) {
+      payload.remote = validateGitWriteRemote(raw.remote);
+      payload.branch = validateGitWriteBranch(raw.branch);
+    }
+  } else if (action === 'switchBranch') {
+    if (Object.keys(raw).some((key) => key !== 'sessionId' && key !== 'action' && key !== 'branch')) throw new Error('switchBranch 不接受多余字段');
+    payload.branch = validateGitWriteBranch(raw.branch);
+  } else if (action === 'commit') {
+    if (typeof raw.message !== 'string') throw new Error('提交信息不能为空');
+    const message = raw.message.trim();
+    if (!message) throw new Error('提交信息不能为空');
+    if (Array.from(message).length > GIT_WRITE_MESSAGE_MAX) throw new Error(`提交信息不能超过 ${GIT_WRITE_MESSAGE_MAX} 个字符`);
+    payload.message = message;
+  } else {
+    if (!Array.isArray(raw.paths)) throw new Error('请选择要操作的文件');
+    if (raw.paths.length === 0 || raw.paths.length > GIT_WRITE_MAX_PATHS) throw new Error(`Git 路径数量必须在 1..${GIT_WRITE_MAX_PATHS} 条`);
+    const seen = new Set<string>();
+    payload.paths = (raw.paths as unknown[]).map((item, i) => validateGitWritePath(item, i)).filter((p) => !seen.has(p) && !!seen.add(p));
+  }
+  const data = await invoke<GitWriteResult>('gitWrite', [payload], 'Git 写操作失败');
+  if (!data || typeof data !== 'object' || data.action !== action || typeof data.summary !== 'string' || typeof data.auditStepId !== 'string' || typeof data.auditOk !== 'boolean') throw new Error('Git 写操作返回格式错误');
+  return data;
 }
 
 /** relay 解锁判据：读脱敏配置里的真实中继四元组，不再拿 adminApiUrl 非空猜。 */

@@ -31,6 +31,16 @@ export interface WorkbenchAttention {
   markSeen: (id: string) => void;
 }
 
+/** S1：选中会话后持久化清未读；旧桥缺方法时静默降级，不影响角标内存语义。 */
+function markSessionReadIfAvailable(id: string): void {
+  if (typeof window === 'undefined') return;
+  const api = (window as {
+    electronAPI?: { markSessionRead?: (sessionId: string) => Promise<unknown> };
+  }).electronAPI;
+  if (typeof api?.markSessionRead !== 'function') return;
+  void Promise.resolve(api.markSessionRead(id)).catch(() => { /* 失败不打断选中 */ });
+}
+
 export function useWorkbenchAttention(_tab: string): WorkbenchAttention {
   // 「需要处理的会话」由会话状态 + 实时事件共同投影到 attentionRef；
   // 「已读」只在渲染层内存里记（会话被选中后），不落盘、不写配置——
@@ -58,6 +68,7 @@ export function useWorkbenchAttention(_tab: string): WorkbenchAttention {
   const markSeen = useCallback((id: string) => {
     if (typeof id !== 'string' || !id) return;
     seenRef.current.add(id);
+    markSessionReadIfAvailable(id);
     syncBadge();
   }, [syncBadge]);
 

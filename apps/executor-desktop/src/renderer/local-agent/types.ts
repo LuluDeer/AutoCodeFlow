@@ -120,6 +120,9 @@ export interface LocalApproval {
   tool?: string;
 }
 
+/** 单会话权限模式：guarded=按需审批（默认），plan=计划只读，full_access=全部允许。 */
+export type SessionPermissionMode = 'guarded' | 'plan' | 'full_access';
+
 export interface LocalSession {
   id: string;
   title: string;
@@ -131,7 +134,13 @@ export interface LocalSession {
   updatedAt: string;
   /** 软删除时刻；缺省=未删除。 */
   deletedAt?: string;
+  /** 单会话权限模式；缺省等同于 'guarded'。 */
+  permissionMode?: SessionPermissionMode;
   model: string;
+  /** 派生子会话的父会话 id；普通会话缺省。主进程按父会话解析可信工作目录/模型/权限。 */
+  parentId?: string;
+  /** 派生子会话的来源步骤锚点（父会话 stepId）；旧数据/旧桥缺省，UI 不伪造来源。 */
+  originStepId?: string;
   steps: LocalStep[];
   approvals: LocalApproval[];
   error?: string;
@@ -140,18 +149,52 @@ export interface LocalSession {
   resumeState?: 'queued';
   resumeQueuePosition?: number;
   resumeQueueTotal?: number;
+  /** 侧栏状态：精确未读 marker / 置顶 / 归档 / 分组 / 排序。 */
+  unreadAt?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  groupId?: string | null;
+  order?: number;
 }
 
 /** `localAgent:listSessions` 只回摘要，不携带 steps/approvals 明细。 */
 export type LocalSessionSummary = Omit<LocalSession, 'steps' | 'approvals'>;
 
+export type ProviderApiFormat = 'openai-completions' | 'openai-responses' | 'anthropic-messages';
+/** 思考/推理强度：覆盖主流档位（off/minimal/low/medium/high/xhigh/max）并允许自定义档位值。 */
+export type ProviderReasoningEffort = string;
+
+/** 单个模型的独立配置（同一供应商下的不同模型各自独立，互不污染）。 */
+export interface LocalModelConfig {
+  contextWindow?: number;
+  maxTokens?: number;
+  temperature?: number;
+  reasoningEffort?: ProviderReasoningEffort;
+  /** 可选思考 Token 预算（适用于按 token 预算控制思考的模型）。 */
+  thinkingBudget?: number;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  supportsJsonSchema?: boolean;
+  supportsWebSearch?: boolean;
+}
+
 export interface LocalProviderConfig {
   kind: 'openai-compatible';
+  label?: string;
   baseUrl: string;
   apiKey?: string;
   model: string;
+  models?: string[];
+  modelConfigs?: Record<string, LocalModelConfig>;
+  apiFormat?: ProviderApiFormat;
+  contextWindow?: number;
   temperature?: number;
   maxTokens?: number;
+  reasoningEffort?: ProviderReasoningEffort;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
 }
 
 /** `localAgent:getProviders` 的脱敏视图。 */
@@ -159,17 +202,39 @@ export interface LocalProviderView {
   id: string;
   label: string;
   model: string;
+  models?: string[];
+  modelConfigs?: Record<string, LocalModelConfig>;
+  apiFormat?: ProviderApiFormat;
   baseUrlMasked: string;
   apiKeyMasked: boolean;
   /** 密钥以明文落盘（无系统钥匙串时的 ADR-012 兼容降级）；UI 需明确提示。 */
   apiKeyPlaintext: boolean;
+  contextWindow?: number;
+  temperature?: number;
+  maxTokens?: number;
+  reasoningEffort?: ProviderReasoningEffort;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
   enabled: boolean;
+}
+
+export interface LocalProviderTestResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+  models?: string[];
 }
 
 export interface LocalCreateSessionInput {
   goal: string;
   workspaceRoot: string;
   model: string;
+  /** 仅非空字符串按子会话处理；主进程按父会话解析可信工作目录/模型/权限，renderer 不猜。 */
+  parentId?: string;
+  /** 仅在 parentId 非空时由主进程校验：必须精确命中父会话某个 stepId；缺省表示不指定来源。 */
+  originStepId?: string;
 }
 
 export interface LocalSendMessageInput {
@@ -198,6 +263,12 @@ export interface WorkspaceFileListInput {
   sessionId: string;
   root?: string;
   workspaceRoot?: string;
+  /**
+   * R20：只允许布尔 true 开启。为 true 时主进程额外列出以 `.` 开头的普通文件
+   * （`.env` / `.github/config.yml` 等），仍排除 `.git` / `node_modules` / `dist` / `build`；
+   * 缺省 / false / 旧桥缺字段一律按 false 降级，行为与 R20 之前逐字一致。
+   */
+  showHidden?: boolean;
 }
 
 export interface WorkspaceFileReadInput {
@@ -213,6 +284,31 @@ export interface WorkspaceFileRead {
   path: string;
   content: string;
   size: number;
+}
+
+/** R9/R10/R12 Git 写操作（stage / unstage / commit / push / switchBranch）。与 electron-api.d.ts 同形。 */
+export type GitWriteAction = 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+
+export interface GitWriteInput {
+  sessionId: string;
+  action: GitWriteAction;
+  paths?: string[];
+  message?: string;
+  /** switchBranch 专用或 push 显式目标：本地分支名；其他 action 不得携带。 */
+  branch?: string;
+  /** push 显式目标专用：remote 名；必须与 branch 同时提供。 */
+  remote?: string;
+}
+
+export interface GitWriteResult {
+  action: GitWriteAction;
+  paths?: string[];
+  commit?: string;
+  /** push 目标（origin/main）或 switchBranch 目标（本地分支名）。 */
+  target?: string;
+  summary: string;
+  auditStepId: string;
+  auditOk: boolean;
 }
 
 export interface LocalSaveProviderInput {
@@ -232,10 +328,19 @@ export interface IpcEnvelope<T> {
   data?: T;
 }
 
+/** 终端 PTY 创建回执（与 ElectronApiBridge 同形，不套 IpcEnvelope）。 */
+export interface TerminalSessionResult {
+  ok: boolean;
+  sessionId?: string;
+  error?: string;
+}
+
 /** renderer 侧只声明本页用到的最小桥面；L-BRIDGE 负责 preload 实际暴露。 */
 export interface LocalForkSessionInput {
   id: string;
   targetStepId: string;
+  /** 编辑用户消息后从该步分支重跑；trim 后必须非空且 ≤ 20000 字符，仅 user step 可编辑。 */
+  messageOverride?: string;
 }
 
 export interface LocalAgentBridge {
@@ -244,16 +349,45 @@ export interface LocalAgentBridge {
   createSession: (input: LocalCreateSessionInput) => Promise<IpcEnvelope<LocalSession>>;
   /** 从这里重试：通道 localAgent:forkSession；lead 接线前按可选方法守卫降级。 */
   forkSession?: (input: LocalForkSessionInput) => Promise<IpcEnvelope<LocalSession>>;
+  /** 单会话权限模式切换：通道 localAgent:setSessionPermissionMode；缺桥时由本地元数据兜底。 */
+  setSessionPermissionMode?: (input: {
+    id: string;
+    permissionMode: SessionPermissionMode;
+  }) => Promise<IpcEnvelope<LocalSession>>;
+  /** 侧栏状态：精确未读 marker / 置顶 / 归档 / 分组 / 排序（可选能力）。 */
+  markSessionRead?: (id: string, onlyAt?: string | null) => Promise<IpcEnvelope<LocalSession>>;
+  setSessionPinned?: (id: string, pinned: boolean) => Promise<IpcEnvelope<LocalSession>>;
+  setSessionArchived?: (id: string, archived: boolean) => Promise<IpcEnvelope<LocalSession>>;
+  setSessionGroup?: (id: string, groupId: string | null) => Promise<IpcEnvelope<LocalSession>>;
+  reorderSession?: (id: string, beforeId: string | null) => Promise<IpcEnvelope<LocalSession>>;
+  /** 终端 PTY：cwd 由主进程按 sessionId 校验；输出走 onTerminalData。 */
+  createTerminalSession?: (input: {
+    sessionId: string;
+    workspaceRoot: string;
+  }) => Promise<{ ok: boolean; sessionId?: string; error?: string }>;
+  writeTerminal?: (sessionId: string, data: string) => Promise<{ ok: boolean; error?: string }>;
+  resizeTerminal?: (sessionId: string, cols: number, rows: number) => Promise<{ ok: boolean; error?: string }>;
+  killTerminal?: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  onTerminalData?: (cb: (payload: { sessionId: string; data: string }) => void) => (() => void) | void;
   sendMessage: (input: LocalSendMessageInput) => Promise<IpcEnvelope<LocalSession>>;
   cancel: (id: string) => Promise<IpcEnvelope<LocalSession>>;
   decideApproval: (input: LocalDecisionInput) => Promise<IpcEnvelope<LocalSession>>;
   deleteSession: (id: string) => Promise<IpcEnvelope<{ deleted: boolean }>>;
   getProviders: () => Promise<IpcEnvelope<LocalProviderView[]>>;
   saveProvider: (input: LocalSaveProviderInput) => Promise<IpcEnvelope<{ saved: boolean }>>;
+  testProvider?: (input: {
+    id?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    apiFormat?: ProviderApiFormat;
+    headers?: Record<string, string>;
+  }) => Promise<IpcEnvelope<LocalProviderTestResult>>;
   pickWorkspace: () => Promise<IpcEnvelope<{ path: string | null }>>;
   onLocalAgentEvent: (cb: (event: LocalAgentEvent) => void) => () => void;
   // Round2 C-FILES：可选方法，旧 preload 缺失时 typeof 守卫降级，不计入 bridgeOk。
   listWorkspaceFiles?: (input: WorkspaceFileListInput) => Promise<IpcEnvelope<string[]>>;
   readWorkspaceFile?: (input: WorkspaceFileReadInput) => Promise<IpcEnvelope<WorkspaceFileRead>>;
+  /** R9 Git 写操作：新桥提供；缺桥时 UI 用 typeof 守卫降级。 */
+  gitWrite?: (input: GitWriteInput) => Promise<IpcEnvelope<GitWriteResult>>;
   getConfig?: () => Promise<Record<string, unknown> | undefined>;
 }

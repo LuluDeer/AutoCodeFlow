@@ -6,10 +6,11 @@
  * 文件上下文与连接解锁再切到 useWorkspaceFileContext，保证单函数体 ≤300 行（size-caps）。
  * 所有 IPC 仍走 local-agent/api.ts；缺桥方法按 typeof 守卫降级，错误落页内错误条。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { ipcErrorMessage } from '../../ipc-error';
 import { requestTabSwitch } from '../../tab-switch';
+import { useToast } from '../../components/feedback/ToastProvider';
 // Round10：工作台「去配置本地模型」深链——切 tab 后同步打标并发事件，
 // ConfigPage 在你新分区挂载后消费（事件可能比挂载早，标记负责兜底）。
 import { localModelConfigEvent, markLocalModelConfigRequested } from '../../pages/config/local-model-form';
@@ -35,6 +36,7 @@ import type {
   LocalProviderView,
   LocalSession,
   LocalSessionSummary,
+  SessionPermissionMode,
   WorkspaceFileEntry,
 } from '../types';
 import { RELAY_MODEL_ID } from '../types';
@@ -45,6 +47,16 @@ import { tSession } from '../texts-session';
 import type { FirstRunGuide } from './SessionTimeline';
 import { useWorkspaceFileContext } from './useWorkspaceFileContext';
 import { focusWorkbenchConversation } from './workbench-focus';
+import {
+  createMessageQueueRuntime,
+  loadMessageQueue,
+  queueForSession,
+  saveMessageQueue,
+  type ConversationMessageQueue,
+  type MessageQueueRuntime,
+  type MessageQueueState,
+} from '../conversation/message-queue';
+import { messageQueueT } from '../message-queue-texts';
 
 export interface DecisionExtras {
   scope?: ApprovalScope;
@@ -256,6 +268,8 @@ const WB_STORE = {
   model: 'localwb.v1.model',
   draft: (id: string) => `localwb.v1.draft.${id}`,
 };
+/** 未选工作区时的逻辑工作区；与 session-rail-parts 的默认分组 key 同值。 */
+const DEFAULT_WORKSPACE_ROOT = '__default_workspace__';
 function wbStoreRead(key: string): string {
   try {
     return typeof window !== 'undefined' && window.sessionStorage
@@ -380,26 +394,16 @@ function applyLocalAgentEvent(
   setDrawer('none');
 }
 
-/**
- * FV-09：首次自动把权限从 minimal 提到 standard+sandbox 的一次性可见披露。
- * 只在任务创建成功后调用；用页内浮条而非 alert/确认框，不打断首跑，也不会重复弹
- * （配置已落盘后 execOff=false，后续 create 不再走自动提权分支）。
- */
-function showExecAutoNotice(): void {
-  if (typeof document === 'undefined' || !document.body) return;
-  const existing = document.getElementById('acf-exec-auto-enabled-notice');
-  if (existing) existing.remove();
-  const note = document.createElement('div');
-  note.id = 'acf-exec-auto-enabled-notice';
-  note.className = 'wb-alert is-warn wb-exec-auto-notice';
-  note.setAttribute('role', 'status');
-  note.setAttribute('data-testid', 'wb-exec-auto-notice');
-  note.textContent = lt('localWb4.setup.permissionAutoEnabled');
-  document.body.appendChild(note);
-  window.setTimeout(() => note.remove(), 8000);
-}
-
 export function useLocalWorkbenchController(active: boolean) {
+  const { show: showToast } = useToast();
+  /** FV-09：首次自动提权的一次性可见披露，走统一 Toast，不挂裸 DOM。 */
+  const showExecAutoNotice = useCallback((): void => {
+    showToast({
+      tone: 'warning',
+      title: lt('localWb4.setup.permissionAutoEnabled'),
+      durationMs: 8000,
+    });
+  }, [showToast]);
   const [sessions, setSessions] = useState<LocalSessionSummary[]>([]);
   // 「曾经有过会话」与「当前列表为空」不同：删掉最后一个会话后仍要显示工具栏，
   // 否则用户无法打开 showDeleted 去恢复（真 UI 旅程实测暴露）。
@@ -412,6 +416,8 @@ export function useLocalWorkbenchController(active: boolean) {
   /** 最近工作区绝对路径（主进程配置）；只用于新建表单下拉，展示走 basename。 */
   const [recentWorkspaces, setRecentWorkspaces] = useState<string[]>([]);
   const [model, setModel] = useState(() => wbStoreRead(WB_STORE.model));
+  /** 新会话草稿的权限模式；会话创建成功后通过 setSessionPermissionMode 落盘。 */
+  const [draftPermissionMode, setDraftPermissionMode] = useState<SessionPermissionMode>('guarded');
   const [message, setMessage] = useState(() => wbStoreRead(WB_STORE.draft(wbStoreRead(WB_STORE.selected))));
   const [listError, setListError] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
@@ -442,6 +448,11 @@ export function useLocalWorkbenchController(active: boolean) {
   }
   const [busy, setBusy] = useState(false);
   const [actingKey, setActingKey] = useState<string | null>(null);
+  /** D13：按会话隔离的消息队列（localStorage 持久化）；发送中的项 / 错误 / 上限提示。 */
+  const [queueState, setQueueState] = useState<MessageQueueState>(() => loadMessageQueue());
+  const [queueSendingId, setQueueSendingId] = useState<string | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<'none' | 'rail' | 'inspector'>('none');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
@@ -472,6 +483,35 @@ export function useLocalWorkbenchController(active: boolean) {
   const createInFlightRef = useRef(false);
   /** 事件先到、列表后到时用于回填尚未出现在 listSessions 结果里的会话。 */
   const eventSessionsRef = useRef<Map<string, LocalSession>>(new Map());
+  /** D13 队列运行时：单实例；回调经 ref 读最新选中会话 / busy，避免陈旧闭包。 */
+  const queueRuntimeRef = useRef<MessageQueueRuntime | null>(null);
+  const busyRef = useRef(false);
+  busyRef.current = busy;
+  if (!queueRuntimeRef.current) {
+    queueRuntimeRef.current = createMessageQueueRuntime({
+      initialState: queueState,
+      getSelectedSessionId: () => selectedRef.current,
+      isBusy: () => busyRef.current,
+      sendMessage: (input) => api.sendMessage(input),
+      onSession: (session) => {
+        setSessions((prev) => mergeSessionIntoList(prev, session));
+        setEverHadSessions(true);
+        knownSessionIdsRef.current = withKnownSessionIds(knownSessionIdsRef.current, [session]);
+        rememberEventSession(eventSessionsRef.current, session.id, session);
+        writeDetail(session);
+      },
+      onSendError: (message, retry) => { fail(message, 'send', retry); },
+      onClearActionError: () => { setActionError(null); },
+      onStateChange: (next) => { setQueueState(next); saveMessageQueue(next); },
+      onSendingChange: (itemId) => { setQueueSendingId(itemId); },
+      onErrorChange: (next) => { setQueueError(next); },
+      onNoticeChange: (next) => { setQueueNotice(next); },
+      formatFull: (limit) => messageQueueT('messageQueue.full', limit),
+      formatSendFailed: () => t('localWb.error.sendFailed'),
+      errorMessage: (error) => ipcErrorMessage(error),
+      now: () => Date.now(),
+    });
+  }
 
   /** 保留 React setter 签名，同时同步 ref，消除 showDeleted 的闭包陈旧。 */
   const setShowDeleted: Dispatch<SetStateAction<boolean>> = (value) => {
@@ -524,10 +564,13 @@ export function useLocalWorkbenchController(active: boolean) {
     setSelectedId(id);
     wbStoreWrite(WB_STORE.selected, id ?? '');
     setMessage(id ? wbStoreRead(WB_STORE.draft(id)) : '');
+    // 切会话 / 加载 / 刷新：重置「活跃→succeeded」观察基线，丢弃旧会话在途队列回包。
+    queueRuntimeRef.current?.resetForSession(id);
   }
 
   function writeDetail(session: LocalSession | null): void {
     detailVersionRef.current += 1;
+    if (session) queueRuntimeRef.current?.observeStatus(session);
     setDetail(session);
   }
 
@@ -690,6 +733,17 @@ export function useLocalWorkbenchController(active: boolean) {
     wbStoreWrite(WB_STORE.draft(selectedRef.current ?? ''), message);
   }, [workspace, model, message]);
 
+  // busy 期间观察到的「活跃→succeeded」先挂起，busy 释放后再真正发出队首。
+  useEffect(() => {
+    if (!busy) queueRuntimeRef.current?.drainPending();
+  }, [busy]);
+
+  // 离开工作台 / 卸载：作废在途队列回包，不能落到别的会话或已卸载组件上。
+  useEffect(() => {
+    if (!active) return;
+    return () => { queueRuntimeRef.current?.invalidate(); };
+  }, [active]);
+
   async function runAction(
     fallback: string,
     action: ActionErrorAction,
@@ -699,6 +753,7 @@ export function useLocalWorkbenchController(active: boolean) {
   ): Promise<void> {
     setActionError(null);
     setBusy(true);
+    busyRef.current = true;
     try {
       const session = await fn();
       setSessions((prev) => mergeSessionIntoList(prev, session));
@@ -709,12 +764,24 @@ export function useLocalWorkbenchController(active: boolean) {
     } catch (err) {
       fail(ipcErrorMessage(err) || fallback, action, retry);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
+  /** 新会话草稿选了非默认权限时，创建成功后把该权限写到新会话。 */
+  function applyDraftPermissionMode(session: LocalSession): void {
+    if (draftPermissionMode === 'guarded') return;
+    void api.setSessionPermissionMode(session.id, draftPermissionMode).then((updated) => {
+      if (!updated) return;
+      setSessions((prev) => mergeSessionIntoList(prev, updated));
+      if (selectedRef.current === session.id) writeDetail(updated);
+    }).catch(() => undefined);
+  }
+
   async function create(): Promise<void> {
-    const input = { goal, workspace, model, relayReady: fileCtx.relayReady, selectedProvider: Boolean(selectedProvider) };
+    const workspaceRoot = workspace.trim() || DEFAULT_WORKSPACE_ROOT;
+    const input = { goal, workspace: workspaceRoot, model, relayReady: fileCtx.relayReady, selectedProvider: Boolean(selectedProvider) };
     const missing = missingCreateFields(input);
     if (missing.length) {
       setActionError(classifyActionError(createMissingHint(input, tSession) ?? '', 'create'));
@@ -735,13 +802,14 @@ export function useLocalWorkbenchController(active: boolean) {
       'create',
       () => api.createSession({
         goal: goal.trim(),
-        workspaceRoot: workspace.trim(),
+        workspaceRoot,
         model: relay ? RELAY_MODEL_ID : selectedProvider!.model,
       }),
       (session) => {
         autoSelectedIdRef.current = session.id;
         choose(session.id);
         writeDetail(session);
+        applyDraftPermissionMode(session);
         setGoal('');
         setDrawer('none');
         if (autoEnabled) showExecAutoNotice();
@@ -751,19 +819,18 @@ export function useLocalWorkbenchController(active: boolean) {
 
   /**
    * 一句话开工：UI 直接把输入框里的 prompt 传进来，不经过 setGoal + create 的两段式竞态。
-   * 缺失配置按「最近工作区 → 当前表单值」「当前有效模型/relay → 首个 provider → relayReady」补齐；
-   * 工作区/模型仍缺时保留空串交给 api.createSession 的既有校验报错，不伪造默认值。
+   * 缺失模型按「当前有效模型/relay → 首个 provider → relayReady」补齐；
+   * 未选工作区时挂逻辑默认工作区（与左侧「默认工作区」分组同 key）。
    */
   async function createFromPrompt(prompt: string): Promise<void> {
     if (busy || createInFlightRef.current) return;
     createInFlightRef.current = true;
     setBusy(true);
+    busyRef.current = true;
     try {
     const goal = typeof prompt === 'string' ? prompt.trim() : '';
-    const recentWorkspace = recentWorkspaces
-      .find((item) => typeof item === 'string' && item.trim())
-      ?.trim() ?? '';
-    const workspaceRoot = recentWorkspace || workspace.trim();
+    // 当前表单值优先（组头新建已经写入该组）；没有选择时挂默认工作区，不拿 recent[0] 顶替。
+    const workspaceRoot = workspace.trim() || DEFAULT_WORKSPACE_ROOT;
 
     const explicitRelay = isRelayModel(model);
     const currentProvider = models.find((item) => item.id === model) ?? null;
@@ -807,6 +874,7 @@ export function useLocalWorkbenchController(active: boolean) {
         autoSelectedIdRef.current = session.id;
         choose(session.id);
         writeDetail(session);
+        applyDraftPermissionMode(session);
         setGoal('');
         setMessage('');
         fileCtx.clearSelection();
@@ -816,13 +884,26 @@ export function useLocalWorkbenchController(active: boolean) {
     );
     } finally {
       createInFlightRef.current = false;
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   async function send(): Promise<void> {
     const id = selectedId;
-    if (busy || !id || !message.trim()) return;
+    if (busy || queueSendingId !== null || !id || !message.trim()) return;
+    if (queueRuntimeRef.current?.isSending()) return;
+    // 活跃态（running / waiting_approval / queued）：不立即 sendMessage，只入队；
+    // 真正发送由 runtime 在「活跃→succeeded」或用户点队首「立即发送」时触发。
+    if (activeSession && isActiveStatus(activeSession.status)) {
+      const injectedMessages = buildInjectedMessages(fileCtx.selectedPaths);
+      const outcome = queueRuntimeRef.current?.enqueue(id, message, injectedMessages) ?? 'empty';
+      if (outcome !== 'added') return;
+      setActionError(null);
+      setMessage('');
+      fileCtx.clearSelection();
+      return;
+    }
     const injectedMessages = buildInjectedMessages(fileCtx.selectedPaths);
     await runAction(
       t('localWb.error.sendFailed'),
@@ -840,12 +921,28 @@ export function useLocalWorkbenchController(active: boolean) {
   async function cancel(): Promise<void> {
     const id = selectedId;
     if (busy || !id) return;
+    // 取消 = 丢弃过期响应并重置观察基线：随后即使迟到 succeeded 也不自动续跑。
+    queueRuntimeRef.current?.resetForSession(id);
     await runAction(
       t('localWb.error.cancelFailed'),
       'cancel',
       () => api.cancel(id),
       (session) => { writeDetail(session); focusWorkbenchConversation(); },
       () => { void cancel(); },
+    );
+  }
+
+  /** D21：取消后台会话。成功只由 runAction 合并列表；只有仍是当前选中会话才写 detail。 */
+  async function cancelSession(id: string): Promise<void> {
+    if (busy || !id) return;
+    await runAction(
+      t('localWb.error.cancelFailed'),
+      'cancel',
+      () => api.cancel(id),
+      (session) => {
+        if (id === selectedRef.current) writeDetail(session);
+      },
+      () => { void cancelSession(id); },
     );
   }
 
@@ -882,6 +979,7 @@ export function useLocalWorkbenchController(active: boolean) {
     const target = sessionViews.find((item) => item.id === id);
     setActionError(null);
     setBusy(true);
+    busyRef.current = true;
     try {
       const result = target?.deletedAt
         ? await api.purgeSession(id)
@@ -892,12 +990,15 @@ export function useLocalWorkbenchController(active: boolean) {
       await bootstrap();
       setConfirmDeleteId(null);
     } catch (err) {
+      // 失败必须退出二次确认态：确认行不能残留，错误条由 fail() 上抛到主区可见。
+      setConfirmDeleteId(null);
       fail(
         ipcErrorMessage(err) || t('localWb.error.deleteFailed'),
         'delete',
         () => { void remove(id); },
       );
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -930,6 +1031,50 @@ export function useLocalWorkbenchController(active: boolean) {
         ipcErrorMessage(err) || tSession('localWb3.session.rename'),
         'rename',
         () => { void rename(id, title); },
+      );
+    }
+  }
+
+  async function setPermissionMode(mode: SessionPermissionMode): Promise<void> {
+    const current = activeSession;
+    if (!current) return;
+    const prevMode = current.permissionMode;
+    if ((prevMode ?? 'guarded') === mode) return;
+    const targetId = current.id;
+    setActionError(null);
+    // 乐观更新当前会话与列表摘要，避免切档卡顿；失败时精确回滚。
+    writeDetail({ ...current, permissionMode: mode });
+    setSessions((prev) => prev.map((item) => (
+      item.id === targetId ? { ...item, permissionMode: mode } : item
+    )));
+    const cached = eventSessionsRef.current.get(targetId);
+    if (cached) {
+      rememberEventSession(eventSessionsRef.current, targetId, { ...cached, permissionMode: mode });
+    }
+    try {
+      const updated = await api.setSessionPermissionMode(targetId, mode);
+      if (updated) {
+        setSessions((prev) => mergeSessionIntoList(prev, updated));
+        rememberEventSession(eventSessionsRef.current, updated.id, updated);
+        if (selectedRef.current === targetId) {
+          writeDetail(updated);
+        }
+      }
+    } catch (err) {
+      if (selectedRef.current === targetId) {
+        setDetail((prev) => (prev && prev.id === targetId ? { ...prev, permissionMode: prevMode } : prev));
+      }
+      setSessions((prev) => prev.map((item) => (
+        item.id === targetId ? { ...item, permissionMode: prevMode } : item
+      )));
+      const cachedNow = eventSessionsRef.current.get(targetId);
+      if (cachedNow) {
+        rememberEventSession(eventSessionsRef.current, targetId, { ...cachedNow, permissionMode: prevMode });
+      }
+      fail(
+        ipcErrorMessage(err) || '切换会话权限模式失败',
+        'unknown',
+        () => { void setPermissionMode(mode); },
       );
     }
   }
@@ -1031,10 +1176,9 @@ export function useLocalWorkbenchController(active: boolean) {
     }
   }
 
-  /** 下拉一键切换：直接改新建表单的 workspace，不发 IPC、不改已选会话。 */
+  /** 下拉一键切换：直接改新建表单的 workspace（'' = 未选，走默认工作区），不发 IPC、不改已选会话。 */
   function useRecentWorkspace(path: string): void {
-    const clean = typeof path === 'string' ? path.trim() : '';
-    if (clean) setWorkspace(clean);
+    setWorkspace(typeof path === 'string' ? path.trim() : '');
   }
 
   function openConfig(): void {
@@ -1053,7 +1197,44 @@ export function useLocalWorkbenchController(active: boolean) {
     void loadDetail(id);
   }
 
-  const canSend = Boolean(activeSession && message.trim() && !busy);
+  function queueEdit(itemId: string, text: string): void {
+    const id = selectedRef.current;
+    if (!id) return;
+    queueRuntimeRef.current?.edit(id, itemId, text);
+  }
+
+  function queueRemove(itemId: string): void {
+    const id = selectedRef.current;
+    if (!id) return;
+    queueRuntimeRef.current?.remove(id, itemId);
+  }
+
+  function queueClear(): void {
+    const id = selectedRef.current;
+    if (!id) return;
+    queueRuntimeRef.current?.clear(id);
+  }
+
+  function queueSendNow(itemId: string): void {
+    const id = selectedRef.current;
+    if (!id) return;
+    queueRuntimeRef.current?.sendNow(id, itemId);
+  }
+
+  const messageQueue: ConversationMessageQueue | null = activeSession
+    ? {
+      items: queueForSession(queueState, activeSession.id),
+      sendingId: queueSendingId,
+      error: queueError,
+      notice: queueNotice,
+      onEdit: queueEdit,
+      onRemove: queueRemove,
+      onClear: queueClear,
+      onSend: queueSendNow,
+    }
+    : null;
+
+  const canSend = Boolean(activeSession && message.trim() && !busy && queueSendingId === null);
   const canCancel = Boolean(activeSession && isActiveStatus(activeSession.status) && !busy);
   const canCreate = Boolean(
     goal.trim() && workspace.trim() && model && !busy &&
@@ -1081,11 +1262,13 @@ export function useLocalWorkbenchController(active: boolean) {
     listError, providerError, detailError, actionError, actionMissing, busy, actingKey, drawer,
     confirmDeleteId, expanded, models, selectedProvider, activeSession, approvals,
     steps, bridgeOk, relayHint, execOff, enableStandardExecution, canSend, canCancel, canCreate,
+    messageQueue,
     guide, createHint, firstRun,
     setGoal, setModel, setMessage, setDrawer, setConfirmDeleteId, setExpanded, setQuery,
+    draftPermissionMode, setDraftPermissionMode,
     setActionError, choose, loadDetail, bootstrap, create, createFromPrompt, send, cancel, decide,
-    remove, restore, rename, exportOne, exportAll, toggleShowDeleted, guideAction,
-    pick, useRecentWorkspace, openConfig, selectSession,
+    remove, restore, rename, setPermissionMode, exportOne, exportAll, toggleShowDeleted, guideAction,
+    pick, useRecentWorkspace, openConfig, selectSession, cancelSession,
     ...fileCtx,
   };
 }

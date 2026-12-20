@@ -67,6 +67,8 @@ export function sessionSummaryOf(session: LocalSession): LocalSessionSummary {
     id: session.id, title: session.title, goal: session.goal, workspaceRoot: session.workspaceRoot,
     status: session.status, createdAt: session.createdAt, updatedAt: session.updatedAt,
     model: session.model, error: session.error,
+    ...(typeof session.parentId === 'string' && session.parentId.trim() ? { parentId: session.parentId.trim().slice(0, 128) } : {}),
+    ...(typeof session.originStepId === 'string' && session.originStepId.trim() ? { originStepId: session.originStepId.trim().slice(0, 128) } : {}),
     ...(session.resumeState === 'queued' ? { resumeState: 'queued' as const } : {}),
     ...(typeof session.resumeQueuePosition === 'number' && Number.isFinite(session.resumeQueuePosition) && session.resumeQueuePosition >= 1 ? { resumeQueuePosition: Math.floor(session.resumeQueuePosition) } : {}),
     ...(typeof session.resumeQueueTotal === 'number' && Number.isFinite(session.resumeQueueTotal) && session.resumeQueueTotal >= 1 ? { resumeQueueTotal: Math.floor(session.resumeQueueTotal) } : {}),
@@ -215,13 +217,17 @@ export function isInterruptedFailure(
   return /重启|中断|restart|interrupt/i.test(typeof session.error === 'string' ? session.error : '');
 }
 
-/** 活跃态超过 10 分钟无更新 → 可能已中断（只提示，不改状态）。 */
+/**
+ * 可能卡住：仅 running、没有 pending 审批、且超过阈值无任何活动（只提示，不改状态）。
+ * 等待审批是「在等人」而非卡住，由 dock 讲述；queued 有独立排队提示。
+ */
 export function isPossiblyStalled(
-  session: Pick<LocalSession, 'status' | 'updatedAt'> | null | undefined,
+  session: (Pick<LocalSession, 'status' | 'updatedAt'> & Partial<Pick<LocalSession, 'approvals'>>) | null | undefined,
   nowMs: number = Date.now(),
   staleMs = 10 * 60 * 1000,
 ): boolean {
-  if (!session || !isActiveStatus(session.status)) return false;
+  if (!session || session.status !== 'running') return false;
+  if (Array.isArray(session.approvals) && session.approvals.some((item) => item.status === 'pending')) return false;
   const updated = timeOf(session.updatedAt);
   if (updated === 0) return false;
   return nowMs - updated > staleMs;
@@ -249,7 +255,7 @@ export function relaunchRequest(
 
 /** 提示条判据：重启中断优先于活跃态超时。 */
 export function recoveryNotice(
-  session: Pick<LocalSession, 'status' | 'error' | 'updatedAt'> | null | undefined,
+  session: (Pick<LocalSession, 'status' | 'error' | 'updatedAt'> & Partial<Pick<LocalSession, 'approvals'>>) | null | undefined,
   nowMs?: number,
 ): 'interrupted' | 'stalled' | null {
   if (isInterruptedFailure(session)) return 'interrupted';
@@ -429,21 +435,20 @@ export function failureCardOf(
 export interface StallHintView {
   cta: 'cancel';
   minutes: number;
-  status: 'running' | 'waiting_approval';
+  status: 'running';
 }
 
-/** 卡住逃生：活跃态超阈值返回「取消重发」CTA；不改 runner 状态语义，只提示。 */
+/** 卡住逃生：判据同 isPossiblyStalled（等审批永不出现）；返回「取消重发」CTA，只提示。 */
 export function stallHintOf(
-  session: Pick<LocalSession, 'status' | 'updatedAt'> | null | undefined,
+  session: (Pick<LocalSession, 'status' | 'updatedAt'> & Partial<Pick<LocalSession, 'approvals'>>) | null | undefined,
   nowMs: number = Date.now(),
   staleMs = 10 * 60 * 1000,
 ): StallHintView | null {
-  if (!isActiveStatus(session?.status)) return null;
   if (!isPossiblyStalled(session, nowMs, staleMs)) return null;
   return {
     cta: 'cancel',
     minutes: Math.max(1, Math.floor(staleMs / 60_000)),
-    status: session!.status as StallHintView['status'],
+    status: 'running',
   };
 }
 
@@ -569,11 +574,16 @@ const FILE_IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'build']);
 /**
  * C-CORE 回传 `string[]`（相对路径），也可能经桥投影成 `{files:string[]}`。
  * 两者都归一成 WorkspaceFileEntry[]；绝对路径 / `..` / 隐藏项 / 大列表全部收敛。
+ *
+ * R20：`allowHidden=true` 只放行「以 `.` 开头的普通文件 / 目录段」（`.env`、
+ * `.github/config.yml`），`.git` / `node_modules` / `dist` / `build` 与 `..` 仍然拒收；
+ * 缺省 false 时与 R20 之前逐字同口径（隐藏项一律丢弃）。
  */
-export function normalizeWorkspaceFiles(raw: unknown, max = 200): WorkspaceFileEntry[] {
+export function normalizeWorkspaceFiles(raw: unknown, max = 200, allowHidden = false): WorkspaceFileEntry[] {
   const source = Array.isArray(raw)
     ? raw
     : (isRecord(raw) && Array.isArray(raw.files) ? raw.files : []);
+  const hiddenAllowed = allowHidden === true;
   const out: WorkspaceFileEntry[] = [];
   const seen = new Set<string>();
   for (const item of source) {
@@ -584,7 +594,10 @@ export function normalizeWorkspaceFiles(raw: unknown, max = 200): WorkspaceFileE
     if (path.startsWith('/') || path.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(path)) continue;
     const parts = path.split(/[\\/]/).filter(Boolean);
     if (parts.length === 0) continue;
-    if (parts.some((p) => p === '..' || p.startsWith('.') || FILE_IGNORED_DIRS.has(p))) continue;
+    const rejected = parts.some((p) => p === '..'
+      || FILE_IGNORED_DIRS.has(p)
+      || (!hiddenAllowed && p.startsWith('.')));
+    if (rejected) continue;
     seen.add(path);
     out.push({ path, type: 'file' });
     if (out.length >= max) break;
