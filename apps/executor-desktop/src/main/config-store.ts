@@ -97,6 +97,12 @@ export interface AppConfig {
   pullMode?: boolean;
 
   /**
+   * R14：本地工作台 Git 写操作总开关（stage / unstage / commit / push / switchBranch）。
+   * 默认 true（保持既有行为，用户可显式关闭）；旧配置缺该键由 defaults 补齐。
+   */
+  gitWriteEnabled: boolean;
+
+  /**
    * P7a（agent-and-deployment / ADR-022）：执行器 Agent 权限档位（09）。
    *
    * 全部可选、缺省即最保守（与 uv* / pullMode 同款兼容红线）：旧配置文件
@@ -222,6 +228,8 @@ const defaults = {
   // ARCH-33：默认 false = 保持既有 push 行为。旧配置文件缺该键时由 defaults
   // 补齐，升级后行为不变（兼容红线，与 uv* 字段同处置）。
   pullMode: false,
+  // R14：Git 写操作开关默认开启（保持既有行为）；用户可显式关闭。
+  gitWriteEnabled: true,
   // P7a（ADR-022）：Agent 权限档位默认 **minimal**（什么都不允许）。
   // 选 minimal 而非 standard 作默认，是因为这是一次信任模型变更——09 §1
   // 「默认最保守」原则要求开箱即用档位为「什么都不能做」；且旧配置文件
@@ -492,6 +500,12 @@ export class ConfigStore {
     return this.store.get(key) as AppConfig[K];
   }
 
+  /** R14：Git 写开关读取；缺失/非布尔按 true 处理（保持既有行为）。 */
+  getGitWriteEnabled(): boolean {
+    const raw = this.store.get('gitWriteEnabled');
+    return typeof raw === 'boolean' ? raw : true;
+  }
+
   /**
    * Raw write for main-process internal fields (autoStart etc.). Secret /
    * whitelist keys go through their dedicated writers (save /
@@ -699,6 +713,15 @@ export class ConfigStore {
     return next;
   }
 
+  /** 从最近工作区列表移除（只影响列表，不删除本地目录）。 */
+  removeRecentWorkspace(picked: string): string[] {
+    const clean = typeof picked === 'string' ? picked.trim() : '';
+    if (!clean) return this.getRecentWorkspaces();
+    const next = this.getRecentWorkspaces().filter((item) => item !== clean);
+    this.setRaw('recentWorkspaces', next);
+    return next;
+  }
+
   /** A-CORE：管理面会话白名单读取（返回 clone；非信封值视为无效会话）。 */
   getAcfConsoleSession(): AcfSession | undefined {
     const raw = this.store.get('acfConsoleSession') as AcfSession | undefined;
@@ -823,6 +846,7 @@ export class ConfigStore {
       'notifyQuietStart', 'notifyQuietEnd', 'theme', 'logLevel', 'uiLanguage',
       'uvPath', 'uvPythonInstallDir', 'uvPythonInstallMirror',
       'interpreterDownloadTimeoutMs', 'pypiRegistryUrl', 'pullMode',
+      'gitWriteEnabled',
       'agentPermissionProfile', 'agentCodeExecution', 'agentSandboxBackend',
       'agentHostAccess', 'agentTaskExecution', 'agentAllowedApps',
       'agentAllowedDomains', 'agentEnabled',
@@ -851,6 +875,8 @@ export class ConfigStore {
     for (const key of ['autoStart', 'autoStartExecutor', 'notifyEnabled', 'notifyQuietHoursEnabled', 'pullMode', 'agentEnabled']) {
       if (key in out && typeof out[key] !== 'boolean') delete out[key];
     }
+    // R14：读面把缺失/非布尔归一化为 true（保持既有行为）；只有显式 false 才关闭。
+    out.gitWriteEnabled = out.gitWriteEnabled !== false;
     out.configured = raw.configured === true;
     out.executorToken = typeof raw.executorToken === 'string' && raw.executorToken !== '' ? TOKEN_MASK : '';
     // executorToken 不走通用白名单（密钥键单独处理）。

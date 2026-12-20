@@ -19,16 +19,18 @@ import {
   syntheticErrorRow,
   type LocalSessionReadRow,
 } from './session-recovery';
-import type {
-  LocalApproval,
-  LocalApprovalRule,
-  LocalFailure,
-  LocalFailureCode,
-  LocalFailureStage,
-  LocalSession,
-  LocalSessionStatus,
-  LocalStep,
-  LocalToolPart,
+import {
+  SESSION_PERMISSION_MODES,
+  type LocalApproval,
+  type LocalApprovalRule,
+  type LocalFailure,
+  type LocalFailureCode,
+  type LocalFailureStage,
+  type LocalSession,
+  type LocalSessionStatus,
+  type LocalStep,
+  type LocalToolPart,
+  type SessionPermissionMode,
 } from './types';
 
 /**
@@ -55,6 +57,7 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const STATUSES = new Set<LocalSessionStatus>([
   'idle', 'queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'cancelled',
 ]);
+const PERMISSION_MODES = new Set<SessionPermissionMode>(SESSION_PERMISSION_MODES);
 
 interface IndexEntry {
   id: string;
@@ -77,6 +80,20 @@ function defaultUserDataDir(): string {
 
 function clampText(value: unknown, max: number, fallback = ''): string {
   return typeof value === 'string' ? value.slice(0, max) : fallback;
+}
+
+/** 父会话 id 只保留有界、去空白的字符串；旧数据缺字段时保持缺字段。 */
+function normalizeParentId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const parentId = value.trim().slice(0, 128);
+  return parentId || undefined;
+}
+
+/** 来源步骤锚点只保留有界、去空白的字符串；旧数据缺字段时保持缺字段。 */
+function normalizeOriginStepId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const originStepId = value.trim().slice(0, 128);
+  return originStepId || undefined;
 }
 
 const FAILURE_CODES = new Set<LocalFailureCode>([
@@ -247,6 +264,13 @@ export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
     steps,
     approvals,
   };
+  if (typeof raw.permissionMode === 'string' && PERMISSION_MODES.has(raw.permissionMode as SessionPermissionMode)) {
+    normalized.permissionMode = raw.permissionMode as SessionPermissionMode;
+  }
+  const parentId = normalizeParentId(raw.parentId);
+  if (parentId) normalized.parentId = parentId;
+  const originStepId = normalizeOriginStepId(raw.originStepId);
+  if (originStepId) normalized.originStepId = originStepId;
   if (approvalRules.length > 0) normalized.approvalRules = approvalRules;
   const lastFailure = normalizeLastFailure(raw.lastFailure);
   if (lastFailure) normalized.lastFailure = lastFailure;
@@ -254,6 +278,15 @@ export function normalizeLocalSession(raw: LocalSession): LocalSessionRecord {
     normalized.runEpoch = Math.min(1_000_000, Math.floor(Number(raw.runEpoch)));
   }
   if (typeof raw.error === 'string' && raw.error) normalized.error = raw.error.slice(0, 4_000);
+  if (raw.unreadAt === null) normalized.unreadAt = null;
+  else if (typeof raw.unreadAt === 'string' && raw.unreadAt) normalized.unreadAt = raw.unreadAt.slice(0, 64);
+  if (raw.pinned === true) normalized.pinned = true;
+  if (raw.archived === true) normalized.archived = true;
+  if (typeof raw.groupId === 'string' && raw.groupId) normalized.groupId = raw.groupId.slice(0, 128);
+  else if (raw.groupId === null) normalized.groupId = null;
+  if (Number.isFinite(raw.order)) {
+    normalized.order = Math.max(-1_000_000, Math.min(1_000_000, Math.trunc(Number(raw.order))));
+  }
   if (raw.resumeState === 'queued') {
     normalized.resumeState = 'queued';
     const position = Number(raw.resumeQueuePosition);
@@ -586,6 +619,41 @@ export class LocalSessionStore {
     });
   }
 
+  /** 原子更新单会话权限模式；仅接受白名单 3 值，非法值直接抛错。 */
+  async setPermissionMode(
+    id: string,
+    permissionMode: SessionPermissionMode,
+  ): Promise<LocalSession | null> {
+    if (!PERMISSION_MODES.has(permissionMode)) {
+      throw new Error(`非法权限模式: ${String(permissionMode).slice(0, 64)}`);
+    }
+    return this.update(id, (session) => {
+      session.permissionMode = permissionMode;
+    });
+  }
+
+  /**
+   * 侧栏状态原子更新：在串行队列内读改写整条会话；返回最终落盘形状，
+   * 缺字段旧数据由 normalizeLocalSession 补齐/平滑迁移。
+   */
+  async updateSidebarState(
+    id: string,
+    mutate: (session: LocalSession) => void,
+  ): Promise<LocalSession | null> {
+    return this.update(id, mutate);
+  }
+
+  /** 精确清未读：onlyAt 非空时只在当前 unreadAt 与之逐字相等时清空。 */
+  async markRead(id: string, onlyAt?: string | null): Promise<LocalSession | null> {
+    return this.update(id, (session) => {
+      if (onlyAt === undefined || onlyAt === null) {
+        session.unreadAt = null;
+        return;
+      }
+      if (session.unreadAt === onlyAt) session.unreadAt = null;
+    });
+  }
+
   /** 软删除：只打 deletedAt 标记，文件保留，可恢复。错误行只改 index，不覆盖坏文件。 */
   async softDelete(id: string, at?: string): Promise<boolean> {
     return this.enqueue(() => {
@@ -655,4 +723,34 @@ export class LocalSessionStore {
       return existed;
     });
   }
+}
+
+/**
+ * 子会话父锚点解析：父不存在/软删沿用既有错误；来源步骤非法统一抛「来源步骤不存在」。
+ * 返回值可直接展开进 createSession 的会话草稿，校验失败时调用方尚未 touch 任何文件。
+ */
+export async function resolveSubsessionOrigin(
+  store: LocalSessionStore,
+  parentId: string,
+  rawOriginStepId: unknown,
+): Promise<{ parent: LocalSessionRecord | null; originStepId: string }> {
+  const hasOrigin = rawOriginStepId !== undefined && rawOriginStepId !== null
+    && (typeof rawOriginStepId !== 'string' || rawOriginStepId.trim().length > 0);
+  if (hasOrigin && !parentId) throw new Error('invalid_input');
+  let parent: LocalSessionRecord | null = null;
+  if (parentId) {
+    try { parent = await store.get(parentId); } catch { throw new Error('父会话不存在或已删除'); }
+    if (!parent || parent.deletedAt) throw new Error('父会话不存在或已删除');
+  }
+  if (!hasOrigin) return { parent, originStepId: '' };
+  if (typeof rawOriginStepId !== 'string') throw new Error('来源步骤不存在');
+  const trimmed = rawOriginStepId.trim();
+  // 超长输入先拒绝，不能截断后误命中一个合法 stepId 前缀。
+  if (!trimmed || trimmed.length > 128) throw new Error('来源步骤不存在');
+  const originStepId = trimmed.slice(0, 128);
+  const steps = parent && Array.isArray(parent.steps) ? parent.steps : [];
+  // seq 会随历史重排变化；只有 stepId 是稳定身份锚点。
+  const found = steps.some((step) => typeof step?.stepId === 'string' && step.stepId === originStepId);
+  if (!originStepId || !found) throw new Error('来源步骤不存在');
+  return { parent, originStepId };
 }

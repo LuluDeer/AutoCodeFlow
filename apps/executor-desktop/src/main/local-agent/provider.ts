@@ -4,7 +4,13 @@
  */
 import { decryptToken, encryptToken, isValueEncrypted } from '../token-crypto';
 import type { LlmClient } from '../agent/runtime';
-import type { LocalProviderConfig } from './types';
+import type {
+  LocalModelConfig,
+  LocalProviderConfig,
+  LocalProviderTestResult,
+  ProviderApiFormat,
+  ProviderReasoningEffort,
+} from './types';
 
 /**
  * 与 config-store.isStrictTokenEncryption 同判据（内联以免 provider 模块 import
@@ -22,9 +28,18 @@ export interface LocalAgentProviderRecord {
   label: string;
   baseUrl: string;
   model: string;
+  models?: string[];
+  modelConfigs?: Record<string, LocalModelConfig>;
+  apiFormat?: ProviderApiFormat;
   apiKeyEnc?: string;
+  contextWindow?: number;
   temperature?: number;
   maxTokens?: number;
+  reasoningEffort?: ProviderReasoningEffort;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
   enabled: boolean;
 }
 
@@ -38,10 +53,21 @@ export interface LocalProviderView {
   id: string;
   label: string;
   model: string;
+  models?: string[];
+  modelConfigs?: Record<string, LocalModelConfig>;
+  apiFormat?: ProviderApiFormat;
   baseUrlMasked: string;
   apiKeyMasked: boolean;
   /** true = 有 key 且落盘值不是加密信封（ADR-012 兼容降级）；加密/无 key 均为 false。 */
   apiKeyPlaintext: boolean;
+  contextWindow?: number;
+  temperature?: number;
+  maxTokens?: number;
+  reasoningEffort?: ProviderReasoningEffort;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
   enabled: boolean;
 }
 
@@ -121,14 +147,105 @@ export function maskBaseUrl(baseUrl: string): string {
   }
 }
 
+const API_FORMATS: ReadonlySet<ProviderApiFormat> = new Set([
+  'openai-completions',
+  'openai-responses',
+  'anthropic-messages',
+]);
+const REASONING_EFFORT_RE = /^[A-Za-z0-9._-]{1,32}$/;
+
+function cleanReasoningEffort(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed && REASONING_EFFORT_RE.test(trimmed) ? trimmed : undefined;
+}
+
+function normalizeModelConfig(raw: unknown): LocalModelConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const item = raw as Record<string, unknown>;
+  const out: LocalModelConfig = {};
+  const ctx = normalizeNumber(item.contextWindow, 1024, 4_000_000);
+  const maxOut = normalizeNumber(item.maxTokens, 1, 256_000);
+  const temp = normalizeNumber(item.temperature, 0, 2);
+  const budget = normalizeNumber(item.thinkingBudget, 0, 256_000);
+  const effort = cleanReasoningEffort(item.reasoningEffort);
+  if (ctx !== undefined) out.contextWindow = Math.floor(ctx);
+  if (maxOut !== undefined) out.maxTokens = Math.floor(maxOut);
+  if (temp !== undefined) out.temperature = temp;
+  if (effort !== undefined) out.reasoningEffort = effort;
+  if (budget !== undefined) out.thinkingBudget = Math.floor(budget);
+  if (typeof item.supportsVision === 'boolean') out.supportsVision = item.supportsVision;
+  if (typeof item.supportsTools === 'boolean') out.supportsTools = item.supportsTools;
+  if (typeof item.supportsJsonSchema === 'boolean') out.supportsJsonSchema = item.supportsJsonSchema;
+  if (typeof item.supportsWebSearch === 'boolean') out.supportsWebSearch = item.supportsWebSearch;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function normalizeModelConfigsMap(raw: unknown): Record<string, LocalModelConfig> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, LocalModelConfig> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const id = cleanModel(k);
+    if (!id) continue;
+    const cfg = normalizeModelConfig(v);
+    if (!cfg) continue;
+    out[id] = cfg;
+    count += 1;
+    if (count >= 64) break;
+  }
+  return count > 0 ? out : undefined;
+}
+
+function normalizeModelsList(raw: unknown, primary: string): string[] | undefined {
+  const out: string[] = [];
+  if (primary) out.push(primary);
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const cleaned = cleanModel(item);
+      if (cleaned && !out.includes(cleaned)) out.push(cleaned);
+      if (out.length >= 64) break;
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function normalizeHeaders(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const k = key.trim();
+    if (!k || k.length > 128 || !/^[A-Za-z0-9-]+$/.test(k)) continue;
+    if (typeof value !== 'string') continue;
+    const v = value.trim().slice(0, 1024);
+    if (!v) continue;
+    out[k] = v;
+    count += 1;
+    if (count >= 16) break;
+  }
+  return count > 0 ? out : undefined;
+}
+
 export function getProviderViews(store: LocalProviderConfigStore): LocalProviderView[] {
   return store.getLocalAgentProviders().map((p) => ({
     id: p.id,
     label: p.label || p.id,
     model: p.model,
+    ...(p.models && p.models.length > 0 ? { models: p.models } : {}),
+    ...(p.modelConfigs && Object.keys(p.modelConfigs).length > 0 ? { modelConfigs: p.modelConfigs } : {}),
+    ...(p.apiFormat ? { apiFormat: p.apiFormat } : {}),
     baseUrlMasked: maskBaseUrl(p.baseUrl),
     apiKeyMasked: !!p.apiKeyEnc,
     apiKeyPlaintext: !!p.apiKeyEnc && !providerKeyIsEncrypted(p),
+    ...(p.contextWindow !== undefined ? { contextWindow: p.contextWindow } : {}),
+    ...(p.temperature !== undefined ? { temperature: p.temperature } : {}),
+    ...(p.maxTokens !== undefined ? { maxTokens: p.maxTokens } : {}),
+    ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
+    ...(p.supportsVision !== undefined ? { supportsVision: p.supportsVision } : {}),
+    ...(p.supportsTools !== undefined ? { supportsTools: p.supportsTools } : {}),
+    ...(p.timeoutMs !== undefined ? { timeoutMs: p.timeoutMs } : {}),
+    ...(p.headers && Object.keys(p.headers).length > 0 ? { headers: p.headers } : {}),
     enabled: p.enabled !== false,
   }));
 }
@@ -182,24 +299,122 @@ export function saveLocalProvider(
     }
   }
 
+  const nextLabel = typeof input.config.label === 'string' && input.config.label.trim()
+    ? input.config.label.trim().slice(0, 128)
+    : (existing?.label || id);
+
   const next: LocalAgentProviderRecord = {
     id,
-    label: existing?.label || id,
+    label: nextLabel,
     baseUrl,
     model,
     enabled: existing?.enabled ?? true,
   };
   if (apiKeyEnc) next.apiKeyEnc = apiKeyEnc;
-  const temperature = normalizeNumber(input.config.temperature, 0, 2);
-  const maxTokens = normalizeNumber(input.config.maxTokens, 1, 128_000);
+  const models = normalizeModelsList(input.config.models, model);
+  if (models) next.models = models;
+  const modelConfigs = normalizeModelConfigsMap(input.config.modelConfigs);
+  if (modelConfigs) next.modelConfigs = modelConfigs;
+  if (typeof input.config.apiFormat === 'string' && API_FORMATS.has(input.config.apiFormat as ProviderApiFormat)) {
+    next.apiFormat = input.config.apiFormat as ProviderApiFormat;
+  }
+  const primaryModelCfg = modelConfigs?.[model];
+  const contextWindow = normalizeNumber(primaryModelCfg?.contextWindow ?? input.config.contextWindow, 1024, 4_000_000);
+  const temperature = normalizeNumber(primaryModelCfg?.temperature ?? input.config.temperature, 0, 2);
+  const maxTokens = normalizeNumber(primaryModelCfg?.maxTokens ?? input.config.maxTokens, 1, 256_000);
+  const timeoutMs = normalizeNumber(input.config.timeoutMs, 3_000, 600_000);
+  if (contextWindow !== undefined) next.contextWindow = Math.floor(contextWindow);
   if (temperature !== undefined) next.temperature = temperature;
   if (maxTokens !== undefined) next.maxTokens = Math.floor(maxTokens);
+  if (timeoutMs !== undefined) next.timeoutMs = Math.floor(timeoutMs);
+  const effort = cleanReasoningEffort(primaryModelCfg?.reasoningEffort ?? input.config.reasoningEffort);
+  if (effort !== undefined) next.reasoningEffort = effort;
+  if (typeof (primaryModelCfg?.supportsVision ?? input.config.supportsVision) === 'boolean') {
+    next.supportsVision = primaryModelCfg?.supportsVision ?? input.config.supportsVision;
+  }
+  if (typeof (primaryModelCfg?.supportsTools ?? input.config.supportsTools) === 'boolean') {
+    next.supportsTools = primaryModelCfg?.supportsTools ?? input.config.supportsTools;
+  }
+  const headers = normalizeHeaders(input.config.headers);
+  if (headers) next.headers = headers;
 
   const index = list.findIndex((p) => p.id === id);
   if (index >= 0) list[index] = next;
   else list.push(next);
   store.setLocalAgentProviders(list);
   return { saved: true };
+}
+
+/**
+ * 轻量连通性测试：请求 `<baseUrl>/models`（带 6s 超时与鉴权头），验证端点可达性并顺带拉取可用模型列表。
+ * 绝不回显 API Key 或原始响应体。
+ */
+export async function testLocalProvider(
+  store: LocalProviderConfigStore,
+  input: { id?: string; baseUrl?: string; apiKey?: string; apiFormat?: ProviderApiFormat; headers?: Record<string, string> },
+  fetchImpl: typeof fetch = fetch,
+): Promise<LocalProviderTestResult> {
+  const existing = input.id ? store.getLocalAgentProviders().find((p) => p.id === cleanId(input.id)) : undefined;
+  const baseUrl = cleanUrl(input.baseUrl) || (existing ? cleanUrl(existing.baseUrl) : '');
+  if (!baseUrl) {
+    return { ok: false, latencyMs: 0, message: '请先填写 Base URL' };
+  }
+  const url = `${baseUrl}/models`;
+  const reqHeaders: Record<string, string> = {
+    Accept: 'application/json',
+    ...(normalizeHeaders(input.headers) ?? existing?.headers ?? {}),
+  };
+  let bearer = typeof input.apiKey === 'string' && input.apiKey !== API_KEY_MASK ? input.apiKey.trim() : '';
+  if (!bearer && existing?.apiKeyEnc && isSameProviderOrigin(existing.baseUrl, baseUrl)) {
+    bearer = decryptToken(existing.apiKeyEnc) || '';
+  }
+  if (bearer) {
+    if (input.apiFormat === 'anthropic-messages' || existing?.apiFormat === 'anthropic-messages') {
+      reqHeaders['x-api-key'] = bearer;
+      reqHeaders['anthropic-version'] = reqHeaders['anthropic-version'] || '2023-06-01';
+    } else {
+      reqHeaders.Authorization = `Bearer ${bearer}`;
+    }
+  }
+
+  const startedAt = Date.now();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6_000);
+  try {
+    const res = await fetchImpl(url, { method: 'GET', headers: reqHeaders, signal: ctrl.signal });
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        return { ok: false, latencyMs, message: `鉴权失败（HTTP ${res.status}），请检查 API Key` };
+      }
+      return { ok: false, latencyMs, message: `端点返回 HTTP ${res.status}` };
+    }
+    let models: string[] | undefined;
+    try {
+      const json: unknown = await res.json();
+      const extracted = modelNamesFrom(json, 64);
+      if (extracted.length > 0) models = extracted.slice(0, 64);
+    } catch {
+      /* 非 JSON 仍视为端点可达 */
+    }
+    return {
+      ok: true,
+      latencyMs,
+      message: models && models.length > 0
+        ? `连接成功，发现 ${models.length} 个可用模型`
+        : '连接成功，端点可达',
+      ...(models ? { models } : {}),
+    };
+  } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const msg = errText(err);
+    if (/abort|timeout/i.test(msg)) {
+      return { ok: false, latencyMs, message: '连接超时（6s），请检查网络或地址' };
+    }
+    return { ok: false, latencyMs, message: `连接失败：${msg.slice(0, 120)}` };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ── 本机 OpenAI 兼容端点自动探测（纯逻辑；无 Electron 依赖，selftest 可独立加载）──

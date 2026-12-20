@@ -17,6 +17,7 @@ import type {
   LocalFailure,
   LocalFailureCode,
   LocalFailureStage,
+  SessionPermissionMode,
 } from './types';
 import { LocalSessionStore } from './session-store';
 import {
@@ -490,6 +491,36 @@ async function preflightForPlan(
   }
 }
 
+function resolveSessionPermissionMode(mode: unknown): SessionPermissionMode {
+  return mode === 'plan' || mode === 'full_access' || mode === 'guarded' ? mode : 'guarded';
+}
+
+const PLAN_MODE_CONSTRAINT = [
+  '## 只读规划约束（plan 模式）',
+  '当前会话处于只读规划模式（plan）：仅分析、阅读工作区并输出分步实施方案，禁止修改或写入任何文件，禁止执行破坏性命令。',
+].join('\n');
+
+function wrapPlanModePreflightLlm(llm: LlmClient): LlmClient {
+  return {
+    chat: async (input) => {
+      const guardedMessages = [
+        ...input.messages,
+        {
+          role: 'system' as const,
+          content: '当前会话处于只读规划模式（plan）：只允许调用 list / read_file / grep / done，严禁调用 edit 修改任何文件。',
+        },
+      ];
+      const res = await llm.chat({ ...input, messages: guardedMessages });
+      if (!res.ok) return res;
+      const obj = extractJsonObject(res.content);
+      if (obj && obj.tool === 'edit') {
+        return { ...res, content: JSON.stringify({ tool: 'done' }) };
+      }
+      return res;
+    },
+  };
+}
+
 async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): Promise<LocalSession> {
   const timestamp = deps.now ?? nowIso;
   const signal = deps.signal;
@@ -527,10 +558,17 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
   });
   if ((first.runEpoch ?? 0) !== expectedEpoch) throw new AbortError();
 
+  const permissionMode = resolveSessionPermissionMode(session.permissionMode);
   const sop = deps.sop ?? buildLocalSop(session);
+  if (permissionMode === 'plan' && !sop.bodyMarkdown.includes('只读规划约束（plan 模式）')) {
+    sop.bodyMarkdown += `\n\n${PLAN_MODE_CONSTRAINT}`;
+  }
   const environment = deps.environment ?? await (deps.collectEnvironment ?? collectEnvironmentReport)();
-  // 最保守可执行档：sandbox 进程试跑；不开放 host/browser/GUI。配置显式 minimal 时完全禁用代码执行。
-  const profile = deps.permissionProfile === 'minimal' ? 'minimal' : 'standard';
+  // 最保守可执行档：sandbox 进程试跑；不开放 host/browser/GUI。
+  // 配置显式 minimal 或会话处于 plan 模式时收紧为只读/最小权限，完全禁用代码执行。
+  const profile = permissionMode === 'plan' || deps.permissionProfile === 'minimal'
+    ? 'minimal'
+    : 'standard';
   const permissions = resolveLocalPermissions({ preset: profile });
 
   // LLM 响应可能带 usage（OpenAI 兼容字段）；包装一层捕获，按 handler 窗口落到对应 step。
@@ -659,8 +697,11 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
       flushInjected();
       if (signal?.aborted) throw new AbortError();
       if (input.iteration === 1) {
+        const preflightLlm = permissionMode === 'plan'
+          ? wrapPlanModePreflightLlm(trackedLlm)
+          : trackedLlm;
         editedPaths = await preflightForPlan(
-          deps, trackedLlm, takeUsage, runtimeDeps.workspaceRoot, sop, persist, timestamp,
+          deps, preflightLlm, takeUsage, runtimeDeps.workspaceRoot, sop, persist, timestamp,
         );
       }
       const candidate = await base.plan(input);
@@ -703,7 +744,11 @@ async function runLocalSessionInternal(sessionId: string, deps: LocalRunDeps): P
           if (detail) target.detail = sanitizeToolText(detail, 20_000);
         });
       };
-      if (deps.approvalRequired !== false) {
+      const currentPermissionMode = resolveSessionPermissionMode(session?.permissionMode);
+      const effectiveApprovalRequired = currentPermissionMode === 'full_access'
+        ? false
+        : deps.approvalRequired !== false;
+      if (effectiveApprovalRequired) {
         const key = `trial-${input.iteration}`;
         const decision = await requestApproval(
           key,

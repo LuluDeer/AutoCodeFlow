@@ -144,6 +144,8 @@ export const IMPORTABLE_CONFIG_KEYS = [
   'interpreterDownloadTimeoutMs',
   'pypiRegistryUrl',
   'pullMode',
+  // R14：本地工作台 Git 写操作总开关（默认 true，用户可显式关闭）。
+  'gitWriteEnabled',
   'agentPermissionProfile',
   'agentCodeExecution',
   'agentSandboxBackend',

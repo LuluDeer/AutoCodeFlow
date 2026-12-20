@@ -3,14 +3,14 @@
  * {ok,error} 包络由桥统一包裹。每次状态变更向 localAgent:event 订阅者广播。
  */
 import { randomUUID } from 'node:crypto';
-import type {
-  LocalProviderConfig,
-  LocalApproval,
-  LocalSession,
-  LocalSessionStatus,
-  LocalStep,
+import {
+  SESSION_PERMISSION_MODES,
+  type LocalProviderConfig,
+  type LocalSession,
+  type LocalStep,
+  type SessionPermissionMode,
 } from './types';
-import { LocalSessionStore, type LocalSessionRecord } from './session-store';
+import { LocalSessionStore, resolveSubsessionOrigin, type LocalSessionRecord } from './session-store';
 import {
   LocalApprovalGate,
   buildLocalSop,
@@ -40,61 +40,20 @@ import {
   type RewindInput,
   type RewindReply,
 } from './revert';
+import { buildGitWriteAuditStep, type GitWriteAudit } from './git-write';
 import type { LlmClient } from '../agent/runtime';
+import {
+  buildSessionExport,
+  relayConfigFingerprint,
+  relayDepsFromConfig,
+  type LocalSessionExport,
+  type RelayConfigState,
+} from './service-parts';
+
+export { buildSessionExport } from './service-parts';
+export type { LocalSessionExport } from './service-parts';
 
 export type LocalAgentEventType = LocalRunnerEventType;
-
-/** 导出 JSON 的显式白名单：只带会话自身字段，绝不携带 provider 配置/apiKey。 */
-export interface LocalSessionExport {
-  format: 'auto-code-flow-local-session';
-  version: 1;
-  exportedAt: string;
-  id: string;
-  title: string;
-  goal: string;
-  workspaceRoot: string;
-  model: string;
-  status: LocalSessionStatus;
-  createdAt: string;
-  updatedAt: string;
-  deletedAt?: string;
-  steps: LocalStep[];
-  approvals: LocalApproval[];
-  conclusion?: { summary: string; detail?: string; timestamp: string };
-}
-
-export function buildSessionExport(
-  session: LocalSessionRecord,
-  exportedAt: string = new Date().toISOString(),
-): LocalSessionExport {
-  const steps = Array.isArray(session.steps) ? session.steps : [];
-  const approvals = Array.isArray(session.approvals) ? session.approvals : [];
-  const lastConclusion = [...steps].reverse().find((s) => s.kind === 'assistant');
-  const result: LocalSessionExport = {
-    format: 'auto-code-flow-local-session',
-    version: 1,
-    exportedAt,
-    id: session.id,
-    title: session.title,
-    goal: session.goal,
-    workspaceRoot: session.workspaceRoot,
-    model: session.model,
-    status: session.status,
-    createdAt: session.createdAt,
-    updatedAt: session.updatedAt,
-    steps,
-    approvals,
-  };
-  if (session.deletedAt) result.deletedAt = session.deletedAt;
-  if (lastConclusion) {
-    result.conclusion = {
-      summary: lastConclusion.summary,
-      ...(lastConclusion.detail ? { detail: lastConclusion.detail } : {}),
-      timestamp: lastConclusion.timestamp,
-    };
-  }
-  return result;
-}
 
 export interface LocalAgentEvent {
   sessionId: string;
@@ -165,60 +124,6 @@ function createDefaultConfigStore(): LocalServiceConfigStore {
 
 function summary(session: LocalSession): LocalSession {
   return { ...session, steps: [], approvals: [] };
-}
-
-const RELAY_REQUIRED_KEYS = ['adminApiUrl', 'executorToken', 'address', 'workDir'] as const;
-type RelayConfigState = { deps?: RelayLlmDeps; missing: string[] };
-
-/**
- * 每次调用都从 ConfigStore 现读 relay 四元组（token 走解密口）。
- * 返回缺失键而非布尔：未连接时能给出「缺哪一项」的明确错误，
- * 且构造期没有配置、向导随后写入配置也能被下一次 llmFor 立刻看到。
- */
-function relayDepsFromConfig(configStore: LocalServiceConfigStore): RelayConfigState {
-  const allMissing = () => [...RELAY_REQUIRED_KEYS];
-  try {
-    const get = configStore.get?.bind(configStore);
-    if (!get) return { missing: allMissing() };
-    const adminApiUrl = get('adminApiUrl');
-    const tokenStore = configStore as LocalServiceConfigStore & { getDecryptedToken?: () => string };
-    const executorToken = typeof tokenStore.getDecryptedToken === 'function'
-      ? tokenStore.getDecryptedToken()
-      : get('executorToken');
-    const publicAddress = get('executorAddressPublic');
-    const host = get('executorHost');
-    const port = get('executorPort');
-    const address = typeof publicAddress === 'string' && publicAddress.trim()
-      ? publicAddress.trim()
-      : typeof host === 'string' && host.trim() && port
-        ? `${host.trim()}:${port}`
-        : '';
-    const workDir = get('workDir');
-    const values = { adminApiUrl, executorToken, address, workDir };
-    const missing = RELAY_REQUIRED_KEYS.filter(
-      (key) => typeof values[key] !== 'string' || !values[key].trim(),
-    );
-    if (missing.length) return { missing: [...missing] };
-    return {
-      deps: {
-        adminApiUrl: String(adminApiUrl).trim(),
-        executorToken: String(executorToken).trim(),
-        address,
-        workDir: String(workDir).trim(),
-      },
-      missing: [],
-    };
-  } catch {
-    return { missing: allMissing() };
-  }
-}
-
-/** 缓存失效键：任一连接参数变化都重建 factory（fetchImpl 注入也计入）。 */
-function relayConfigFingerprint(deps: RelayLlmDeps): string {
-  return JSON.stringify([
-    deps.adminApiUrl.trim(), deps.executorToken.trim(), deps.address.trim(), deps.workDir.trim(),
-    deps.fetchImpl ? 'injected' : 'global',
-  ]);
 }
 
 export class LocalWorkbenchService {
@@ -305,6 +210,85 @@ export class LocalWorkbenchService {
     const clean = typeof title === 'string' ? title.trim().slice(0, 80) : '';
     if (!clean) throw new Error('会话标题不能为空');
     return this.persist(id, (s) => { s.title = clean; }, 'status');
+  }
+
+  /** 更新单会话权限模式：仅接受白名单 3 值，落盘并广播 status 事件。 */
+  async setPermissionMode(input: {
+    id: string;
+    permissionMode: SessionPermissionMode;
+  }): Promise<LocalSession> {
+    const id = typeof input?.id === 'string' ? input.id.trim() : '';
+    if (!id) throw new Error('会话 id 不能为空');
+    const permissionMode = input?.permissionMode;
+    if (typeof permissionMode !== 'string'
+      || !(SESSION_PERMISSION_MODES as readonly string[]).includes(permissionMode)) {
+      throw new Error(`非法权限模式: ${String(permissionMode).slice(0, 64)}`);
+    }
+    const updated = typeof this.store.setPermissionMode === 'function'
+      ? await this.store.setPermissionMode(id, permissionMode as SessionPermissionMode)
+      : await this.store.update(id, (s) => { s.permissionMode = permissionMode as SessionPermissionMode; });
+    if (!updated) throw new Error('会话不存在');
+    this.emit('status', updated);
+    return updated;
+  }
+
+  /** 侧栏状态原子更新：持久化后广播 status，缺字段旧数据由 store 归一化补齐。 */
+  private async updateSidebarState(
+    id: string,
+    mutate: (session: LocalSession) => void,
+  ): Promise<LocalSession> {
+    const updated = await this.store.updateSidebarState(id, mutate);
+    if (!updated) throw new Error('会话不存在');
+    this.emit('status', updated);
+    return updated;
+  }
+
+  /** 精确清未读：onlyAt 非空时仅清除与之相等的 marker，避免误删新 marker。 */
+  async markSessionRead(id: string, onlyAt?: string | null): Promise<LocalSession> {
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    if (!cleanId) throw new Error('会话 id 不能为空');
+    const marker = typeof onlyAt === 'string' && onlyAt ? onlyAt.slice(0, 64) : onlyAt ?? null;
+    const updated = await this.store.markRead(cleanId, marker);
+    if (!updated) throw new Error('会话不存在');
+    this.emit('status', updated);
+    return updated;
+  }
+
+  async setSessionPinned(id: string, pinned: boolean): Promise<LocalSession> {
+    return this.updateSidebarState(id, (s) => { s.pinned = pinned === true; });
+  }
+
+  async setSessionArchived(id: string, archived: boolean): Promise<LocalSession> {
+    return this.updateSidebarState(id, (s) => { s.archived = archived === true; });
+  }
+
+  async setSessionGroup(id: string, groupId: string | null): Promise<LocalSession> {
+    const clean = typeof groupId === 'string' && groupId ? groupId.trim().slice(0, 128) : null;
+    return this.updateSidebarState(id, (s) => { s.groupId = clean; });
+  }
+
+  /** 把 id 插到 beforeId 之前；beforeId=null 表示移到末尾。 */
+  async reorderSession(id: string, beforeId: string | null): Promise<LocalSession> {
+    const all = await this.store.listIncludingDeleted();
+    const ids = all.map((s) => s.id);
+    if (!ids.includes(id)) throw new Error('会话不存在');
+    if (beforeId && !ids.includes(beforeId)) throw new Error('目标会话不存在');
+    const next = ids.filter((item) => item !== id);
+    const index = beforeId ? next.indexOf(beforeId) : next.length;
+    next.splice(index < 0 ? next.length : index, 0, id);
+    const orders = new Map(next.map((item, i) => [item, i]));
+    const updated = await this.store.update(id, (s) => { s.order = orders.get(id) ?? 0; });
+    if (!updated) throw new Error('会话不存在');
+    for (const otherId of next) {
+      if (otherId === id) continue;
+      const desired = orders.get(otherId) ?? 0;
+      const current = all.find((s) => s.id === otherId);
+      if ((current?.order ?? Number.MAX_SAFE_INTEGER) !== desired) {
+        await this.store.update(otherId, (s) => { s.order = desired; });
+      }
+    }
+    this.emit('status', updated);
+    return updated;
   }
 
   /** 软删除：标记 deletedAt；列表中默认隐藏，文件保留可恢复。 */
@@ -619,15 +603,17 @@ export class LocalWorkbenchService {
     goal: string;
     workspaceRoot: string;
     model: string;
+    parentId?: string;
+    originStepId?: string;
   }): Promise<LocalSession> {
     if (reconcilePending) await reconcilePending;
+    const parentId = typeof input?.parentId === 'string' ? input.parentId.trim().slice(0, 128) : '';
+    const { parent, originStepId } = await resolveSubsessionOrigin(this.store, parentId, input?.originStepId);
     const goal = typeof input?.goal === 'string' && input.goal.trim() ? input.goal.trim() : '新本地任务';
-    const workspaceRoot = typeof input?.workspaceRoot === 'string' && input.workspaceRoot.trim()
-      ? input.workspaceRoot.trim()
-      : process.cwd();
-    const model = typeof input?.model === 'string' && input.model.trim()
-      ? input.model.trim()
-      : this.configStore.getLocalAgentProviders().find((p) => p.enabled)?.id ?? 'default';
+    const workspaceRoot = parent ? parent.workspaceRoot : (typeof input?.workspaceRoot === 'string' && input.workspaceRoot.trim()
+      ? input.workspaceRoot.trim() : process.cwd());
+    const model = parent ? parent.model : (typeof input?.model === 'string' && input.model.trim()
+      ? input.model.trim() : this.configStore.getLocalAgentProviders().find((p) => p.enabled)?.id ?? 'default');
     const id = randomUUID();
     const timestamp = this.now();
     const session: LocalSession = {
@@ -635,6 +621,10 @@ export class LocalWorkbenchService {
       title: goal.slice(0, 80),
       goal,
       workspaceRoot,
+      ...(parentId ? { parentId } : {}),
+      ...(originStepId ? { originStepId } : {}),
+      ...(parent?.permissionMode ? { permissionMode: parent.permissionMode } : {}),
+      ...(parent?.approvalRules?.length ? { approvalRules: parent.approvalRules } : {}),
       status: 'running',
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -671,8 +661,10 @@ export class LocalWorkbenchService {
   /**
    * 从这里重试：复制原会话到目标 step（含）的前缀，生成新 id 的新会话并自动起跑。
    * 原会话只读，文件字节完全不变；approvals 按 createdAt 落在目标 step 之前截取。
+   * 传 messageOverride 时走「编辑用户消息 → 从该步分支重跑」：目标必须是 user step，
+   * 仅替换 fork 里的 summary/detail（stepId/seq/timestamp 保留），首个 user step 同步改 goal。
    */
-  async forkSession(id: string, targetStepId: string): Promise<LocalSession> {
+  async forkSession(id: string, targetStepId: string, messageOverride?: string): Promise<LocalSession> {
     if (reconcilePending) await reconcilePending;
     const current = await this.store.get(id);
     if (!current) throw new Error('会话不存在');
@@ -680,16 +672,29 @@ export class LocalWorkbenchService {
     if (!target) throw new Error('目标步骤不能为空');
     const targetIndex = current.steps.findIndex((s) => s.stepId === target);
     if (targetIndex < 0) throw new Error('目标步骤不存在');
+    let edited: string | undefined;
+    if (messageOverride !== undefined) {
+      edited = typeof messageOverride === 'string' ? messageOverride.trim() : '';
+      if (!edited) throw new Error('消息不能为空');
+      if (edited.length > 20_000) throw new Error('消息过长');
+      if (current.steps[targetIndex].kind !== 'user') throw new Error('只能编辑用户消息');
+    }
     const steps = current.steps.slice(0, targetIndex + 1).map((s) => ({ ...s }));
+    if (edited !== undefined) {
+      steps[targetIndex].summary = edited.slice(0, 300);
+      steps[targetIndex].detail = edited;
+    }
     const cutoff = steps[steps.length - 1]?.timestamp ?? current.updatedAt;
     const approvals = current.approvals
       .filter((a) => a.createdAt <= cutoff)
       .map((a) => ({ ...a }));
+    const firstUserIndex = current.steps.findIndex((s) => s.kind === 'user');
     const timestamp = this.now();
     const forked: LocalSession = {
       ...current,
       id: randomUUID(),
       title: `分支自 ${current.title || current.goal.slice(0, 40)}`.slice(0, 80),
+      ...(edited !== undefined && targetIndex === firstUserIndex ? { goal: edited } : {}),
       status: 'idle',
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -770,6 +775,35 @@ export class LocalWorkbenchService {
     } finally {
       rewindLocks.delete(id);
     }
+  }
+
+  /**
+   * R9：Git 写操作成功后的审计 step（kind:'system'）。走既有 persist 落盘并 emit step；
+   * 返回新 step 的 stepId / seq。失败抛错，调用方记 auditOk=false（不回滚 git）。
+   */
+  async recordGitWriteAudit(
+    sessionId: string,
+    audit: GitWriteAudit,
+  ): Promise<{ stepId: string; seq: number }> {
+    const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!id) throw new Error('会话不存在');
+    if (
+      !audit
+      || (audit.action !== 'stage' && audit.action !== 'unstage' && audit.action !== 'commit'
+        && audit.action !== 'push' && audit.action !== 'switchBranch')
+    ) {
+      throw new Error('无效的 Git 审计记录');
+    }
+    const { summary, detail } = buildGitWriteAuditStep(audit);
+    const stepId = randomUUID();
+    const timestamp = this.now();
+    const saved = await this.persist(id, (s) => {
+      const seq = s.steps.reduce((max, step) => Math.max(max, step.seq), 0) + 1;
+      s.steps.push({ seq, stepId, kind: 'system', summary, detail, timestamp });
+    }, 'step');
+    const appended = saved.steps.find((step) => step.stepId === stepId);
+    if (!appended) throw new Error('Git 审计步骤落盘失败');
+    return { stepId, seq: appended.seq };
   }
 
   /** 追消息：运行中注入下一轮；终态开新轮。injectedMessages 进入 SOP prompt。 */
@@ -982,13 +1016,27 @@ export const localAgentService = {
   listSessions: (options?: { includeDeleted?: boolean }) => instance().listSessions(options),
   getSession: (id: string) => instance().getSession(id),
   renameSession: (id: string, title: string) => instance().renameSession(id, title),
+  setPermissionMode: (input: {
+    id: string;
+    permissionMode: SessionPermissionMode;
+  }) => instance().setPermissionMode(input),
+  markSessionRead: (id: string, onlyAt?: string | null) => instance().markSessionRead(id, onlyAt),
+  setSessionPinned: (id: string, pinned: boolean) => instance().setSessionPinned(id, pinned),
+  setSessionArchived: (id: string, archived: boolean) => instance().setSessionArchived(id, archived),
+  setSessionGroup: (id: string, groupId: string | null) => instance().setSessionGroup(id, groupId),
+  reorderSession: (id: string, beforeId: string | null) => instance().reorderSession(id, beforeId),
   softDeleteSession: (id: string) => instance().softDeleteSession(id),
   restoreSession: (id: string) => instance().restoreSession(id),
   purgeSession: (id: string) => instance().purgeSession(id),
   exportSession: (id: string) => instance().exportSession(id),
-  createSession: (input: { goal: string; workspaceRoot: string; model: string }) => instance().createSession(input),
-  forkSession: (input: { id: string; targetStepId: string }) => instance().forkSession(input.id, input.targetStepId),
+  createSession: (input: {
+    goal: string; workspaceRoot: string; model: string; parentId?: string; originStepId?: string;
+  }) => instance().createSession(input),
+  forkSession: (input: { id: string; targetStepId: string; messageOverride?: string }) =>
+    instance().forkSession(input.id, input.targetStepId, input.messageOverride),
   rewindToCheckpoint: (input: RewindInput) => instance().rewindToCheckpoint(input),
+  recordGitWriteAudit: (sessionId: string, audit: GitWriteAudit) =>
+    instance().recordGitWriteAudit(sessionId, audit),
   sendMessage: (input: {
     id: string;
     message: string;

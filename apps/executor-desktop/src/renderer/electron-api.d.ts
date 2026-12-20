@@ -132,6 +132,8 @@ export interface LocalAppLogView {
 export interface LocalAppControlResultView { ok: boolean; error?: string; retryable?: true }
 export interface LocalExecutorStatusView { running: boolean }
 
+export type SessionPermissionMode = 'guarded' | 'plan' | 'full_access';
+
 export interface LocalSessionSummary {
   id: string;
   title: string;
@@ -140,6 +142,10 @@ export interface LocalSessionSummary {
   workspaceRoot: string;
   /** FNV-1a 短 hash，区分同名目录；缺字段时退回 basename 分组。 */
   workspaceHash?: string;
+  /** 派生来源父会话 id；旧数据缺省。 */
+  parentId?: string;
+  /** 派生来源步骤 stepId（不是 seq）；仅 parentId 存在时有效，旧数据缺省。 */
+  originStepId?: string;
   resumeState?: string;
   resumeQueuePosition?: number;
   resumeQueueTotal?: number;
@@ -149,6 +155,8 @@ export interface LocalSessionSummary {
   /** 软删除时刻；缺省=未删除。彻底删除会从磁盘移除。 */
   deletedAt?: string;
   model: string;
+  /** 单会话权限模式：缺省等价 'guarded'（按需审批）；'plan' 只读规划；'full_access' 自动放行。 */
+  permissionMode?: SessionPermissionMode;
   error?: string;
   /** 失败卡事实源；preload 白名单投影，hint 无 token/URL/绝对路径。 */
   lastFailure?: {
@@ -162,6 +170,12 @@ export interface LocalSessionSummary {
   resumeState?: 'queued';
   resumeQueuePosition?: number;
   resumeQueueTotal?: number;
+  /** 侧栏状态：精确未读 marker / 置顶 / 归档 / 分组 / 排序。 */
+  unreadAt?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  groupId?: string | null;
+  order?: number;
 }
 /**
  * 本步 LLM 用量；字段全部可选，preload 只投影实际存在的有限数字。
@@ -206,21 +220,53 @@ export interface LocalSession extends LocalSessionSummary {
   steps: LocalStep[];
   approvals: LocalApproval[];
 }
+export interface LocalModelConfig {
+  contextWindow?: number;
+  maxTokens?: number;
+  temperature?: number;
+  reasoningEffort?: string;
+  thinkingBudget?: number;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  supportsJsonSchema?: boolean;
+  supportsWebSearch?: boolean;
+}
 export interface LocalProviderConfig {
   kind: 'openai-compatible';
+  label?: string;
   baseUrl: string;
   apiKey?: string;
   model: string;
+  models?: string[];
+  modelConfigs?: Record<string, LocalModelConfig>;
+  apiFormat?: 'openai-completions' | 'openai-responses' | 'anthropic-messages';
+  contextWindow?: number;
   temperature?: number;
   maxTokens?: number;
+  reasoningEffort?: string;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
 }
 export interface LocalProviderView {
   id: string;
   label: string;
   model: string;
+  models?: string[];
+  modelConfigs?: Record<string, LocalModelConfig>;
+  apiFormat?: 'openai-completions' | 'openai-responses' | 'anthropic-messages';
   baseUrlMasked: string;
   apiKeyMasked: boolean;
   apiKeyPlaintext: boolean;
+  contextWindow?: number;
+  temperature?: number;
+  maxTokens?: number;
+  reasoningEffort?: string;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
   enabled: boolean;
 }
 export interface LocalAgentEvent {
@@ -323,6 +369,71 @@ export interface WorkspaceFileView {
   path: string;
   content: string;
   size: number;
+}
+
+export interface WorkspaceGitFileEntryView {
+  path: string;
+  status: string;
+  staged: boolean;
+}
+
+export interface WorkspaceGitStatusView {
+  isGitRepo: boolean;
+  branch: string;
+  dirtyCount: number;
+  ahead?: number;
+  behind?: number;
+  upstream?: string;
+  /** 本地分支列表（git for-each-ref refs/heads/）；失败时缺字段。 */
+  branches?: string[];
+  /** remote 列表（git remote）；失败时缺字段。 */
+  remotes?: string[];
+  /** R14：Git 写操作是否开启（主进程从 ConfigStore 合并；缺字段按旧桥兼容视为可用）。 */
+  writesEnabled?: boolean;
+  entries: WorkspaceGitFileEntryView[];
+}
+
+/** R9/R10/R12 Git 写操作（stage / unstage / commit / push / switchBranch）。 */
+export type GitWriteAction = 'stage' | 'unstage' | 'commit' | 'push' | 'switchBranch';
+export interface GitWriteInput {
+  sessionId: string;
+  action: GitWriteAction;
+  paths?: string[];
+  message?: string;
+  /** switchBranch 专用或 push 显式目标：本地分支名；其他 action 不得携带。 */
+  branch?: string;
+  /** push 显式目标专用：remote 名；必须与 branch 同时提供。 */
+  remote?: string;
+}
+export interface GitWriteResult {
+  action: GitWriteAction;
+  paths?: string[];
+  commit?: string;
+  /** push 目标（origin/main）或 switchBranch 目标（本地分支名）。 */
+  target?: string;
+  summary: string;
+  auditStepId: string;
+  auditOk: boolean;
+}
+
+/** S9-BRIDGE：设置资源统一信封；错误串为固定码，不含路径/凭据。 */
+export type SettingsBridgeEnvelope<T> = { ok: true; data: T } | { ok: false; error: string };
+export interface SettingsTargetView {
+  id: string;
+  label: string;
+  kind: 'user' | 'workspace' | 'remote';
+}
+export interface SettingsResourceView {
+  /** `t:<targetId>:<recordId>`；编辑/删除/开关据此隔离目标。 */
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  status: 'active' | 'inactive';
+  error: string;
+  source: string;
+  trusted: boolean;
+  config?: unknown;
 }
 
 export interface ElectronApiBridge {
@@ -449,6 +560,8 @@ export interface ElectronApiBridge {
     goal: string;
     workspaceRoot: string;
     model: string;
+    parentId?: string;
+    originStepId?: string;
   }) => Promise<LocalAgentResult<LocalSession>>;
   sendMessage: (input: {
     id: string;
@@ -465,12 +578,35 @@ export interface ElectronApiBridge {
   }) => Promise<LocalAgentResult<LocalSession>>;
   deleteSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
   renameSession: (id: string, title: string) => Promise<LocalAgentResult<LocalSession | null>>;
+  setSessionPermissionMode: (input: {
+    id: string;
+    permissionMode: SessionPermissionMode;
+  }) => Promise<LocalAgentResult<LocalSession>>;
+  markSessionRead: (id: string, onlyAt?: string | null) => Promise<LocalAgentResult<LocalSession>>;
+  setSessionPinned: (id: string, pinned: boolean) => Promise<LocalAgentResult<LocalSession>>;
+  setSessionArchived: (id: string, archived: boolean) => Promise<LocalAgentResult<LocalSession>>;
+  setSessionGroup: (id: string, groupId: string | null) => Promise<LocalAgentResult<LocalSession>>;
+  reorderSession: (id: string, beforeId: string | null) => Promise<LocalAgentResult<LocalSession>>;
+  createTerminalSession: (input: {
+    sessionId: string;
+    workspaceRoot: string;
+  }) => Promise<{ ok: boolean; sessionId?: string; error?: string }>;
+  writeTerminal: (sessionId: string, data: string) => Promise<{ ok: boolean; error?: string }>;
+  resizeTerminal: (sessionId: string, cols: number, rows: number) => Promise<{ ok: boolean; error?: string }>;
+  killTerminal: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  /** 可选能力：缺桥时返回 void，UI 用 typeof 守卫即可。 */
+  onTerminalData: (cb: (payload: { sessionId: string; data: string }) => void) => (() => void) | void;
   softDeleteSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
   restoreSession: (id: string) => Promise<LocalAgentResult<{ restored: boolean }>>;
   purgeSession: (id: string) => Promise<LocalAgentResult<{ deleted: boolean }>>;
   exportSession: (id: string) => Promise<LocalAgentResult<LocalSession | null>>;
-  /** 从某一步分叉出新会话并自动起跑；原会话字节不变。 */
-  forkSession: (input: { id: string; targetStepId: string }) => Promise<LocalAgentResult<LocalSession | null>>;
+  /** 从某一步分叉出新会话并自动起跑；原会话字节不变。messageOverride=编辑该 user 步消息后分支重跑。 */
+  forkSession: (input: {
+    id: string;
+    targetStepId: string;
+    /** trim 后必须非空且 ≤ 20000 字符；仅 user step 可编辑，首个 user step 会同步更新 fork 的 goal。 */
+    messageOverride?: string;
+  }) => Promise<LocalAgentResult<LocalSession | null>>;
   /** 撤销某步的文件改动；renderer 只传 {sessionId, seq}，真实路径在主进程取。 */
   revertFile: (input: { sessionId: string; seq: number }) => Promise<
     LocalAgentResult<{ ok: true } | { ok: false; error: string }>
@@ -493,6 +629,8 @@ export interface ElectronApiBridge {
   /** 本机模型端点探测：候选只含 baseUrl/model/source，无 apiKey。 */
   /** 最近工作区（绝对路径，最多 10），用于新建时复用；只有此通道与 pickWorkspace 回传绝对路径。 */
   readRecentWorkspaces: () => Promise<LocalAgentResult<string[]>>;
+  openWorkspaceFolder: (input: { workspaceRoot: string }) => Promise<LocalAgentResult<{ ok: boolean; error?: string }>>;
+  removeRecentWorkspace: (input: { workspaceRoot: string }) => Promise<LocalAgentResult<string[]>>;
   probeLocalProviders: () => Promise<LocalAgentResult<{
     candidates: Array<{ id: string; baseUrl: string; model: string; source: string }>;
     failures: Array<{ baseUrl: string; reason: string; detail?: string }>;
@@ -530,10 +668,12 @@ export interface ElectronApiBridge {
   onLocalAgentEvent: (cb: (event: LocalAgentEvent) => void) => () => void;
 
   // ── C-CORE 文件上下文（本地 Agent 工作台）────────────────────────────────
-  /** 只回 ≤200 条相对路径；绝对路径/隐藏目录在主进程已排除。字符串=workspaceRoot，对象走 C-CORE 多形状兼容。
+  /** 只回 ≤200 条相对路径；绝对路径/符号链接在主进程已排除，隐藏项默认排除。
+   *  R20：showHidden===true 时放行 `.env`/`.github/**` 等隐藏项（`.git`/`node_modules`/`dist`/`build` 仍跳过）。
+   *  字符串=workspaceRoot，对象走 C-CORE 多形状兼容。
    *  DL-18：数组上带可枚举 truncated/total；旧数组形态仍兼容。 */
   listWorkspaceFiles: (
-    input: string | { sessionId?: string; root?: string; workspaceRoot?: string },
+    input: string | { sessionId?: string; root?: string; workspaceRoot?: string; showHidden?: boolean },
   ) => Promise<LocalAgentResult<string[] & { truncated?: boolean; total?: number }>>;
   /** 内容有界（≤2MiB）；path 为相对路径，size 为主进程原始字节数。relPath/path 别名兼容。 */
   readWorkspaceFile: (input: {
@@ -543,6 +683,23 @@ export interface ElectronApiBridge {
     path?: string;
     sessionId?: string;
   }) => Promise<LocalAgentResult<WorkspaceFileView>>;
+  /** 只读查询工作区 Git 分支与变更条目（最多 200 条相对路径）。 */
+  getWorkspaceGitStatus: (input: {
+    workspaceRoot?: string;
+    sessionId?: string;
+  }) => Promise<LocalAgentResult<WorkspaceGitStatusView>>;
+  /** 单文件只读 Git diff：sessionId + 相对路径；超阈值返回 truncated/totalLines。 */
+  getWorkspaceGitDiff: (input: {
+    sessionId: string;
+    path: string;
+    staged?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    data?: { path: string; diff: string; truncated?: boolean; totalLines?: number };
+    error?: string;
+  }>;
+  /** R9 Git 写操作：sessionId 定信任根，不接受 root；返回审计 step 与摘要。 */
+  gitWrite: (input: GitWriteInput) => Promise<LocalAgentResult<GitWriteResult>>;
   /** 结果可用性：只传 sessionId + 相对路径；主进程 containment 后 shell.openPath。 */
   revealWorkspacePath: (input: {
     sessionId: string;
@@ -553,6 +710,26 @@ export interface ElectronApiBridge {
   acfConsole: AcfConsoleBridge;
   /** C1（R361）：本机节点状态与重连（见上 PersonalNodeBridge）。 */
   personalNode: PersonalNodeBridge;
+
+  // ── S9-BRIDGE：设置资源（target 为可选尾参；UI 不传时写 local-user）──────
+  listSettingsTargets: () => Promise<SettingsBridgeEnvelope<SettingsTargetView[]>>;
+  listMcpServers: (target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView[]>>;
+  saveMcpServer: (payload?: unknown, target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView>>;
+  deleteMcpServer: (id?: string, target?: string) => Promise<SettingsBridgeEnvelope<{ id: string }>>;
+  listPlugins: (target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView[]>>;
+  setPluginEnabled: (id?: string, enabled?: boolean, target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView>>;
+  listSkills: (target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView[]>>;
+  saveSkill: (payload?: unknown, target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView>>;
+  deleteSkill: (id?: string, target?: string) => Promise<SettingsBridgeEnvelope<{ id: string }>>;
+  listCommands: (target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView[]>>;
+  saveCommand: (payload?: unknown, target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView>>;
+  deleteCommand: (id?: string, target?: string) => Promise<SettingsBridgeEnvelope<{ id: string }>>;
+  listHooks: (target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView[]>>;
+  saveHook: (payload?: unknown, target?: string) => Promise<SettingsBridgeEnvelope<SettingsResourceView>>;
+  deleteHook: (id?: string, target?: string) => Promise<SettingsBridgeEnvelope<{ id: string }>>;
+  /** 工作区 hook 信任事实源（lead 决定是否接回 UI 替代 localStorage）。 */
+  listHookTrust: (target?: string) => Promise<SettingsBridgeEnvelope<string[]>>;
+  setHookTrust: (target?: string, id?: string, trusted?: boolean) => Promise<SettingsBridgeEnvelope<{ id: string; trusted: boolean }>>;
 }
 
 // ── 本轮新增方法的编译期存在性 / 形状断言（仿 _SwitchTabAcceptsString）──────
@@ -633,6 +810,15 @@ type _WorkspaceFileContentIsBounded = Assert<
 /** 打开目录只接受 sessionId + 相对路径，绝不把 workspaceRoot 绝对路径交给 renderer。 */
 type _RevealWorkspacePathIsRelative = Assert<
   'workspaceRoot' extends keyof Parameters<ElectronApiBridge['revealWorkspacePath']>[0] ? false : true
+>;
+/** S9 桥：save 的第二参是 target；返回值必须是统一信封而非裸数据。 */
+type _SettingsSaveCarriesTarget = Assert<
+  Parameters<ElectronApiBridge['saveMcpServer']>[1] extends string | undefined ? true : false
+>;
+type _SettingsListReturnsEnvelope = Assert<
+  ReturnType<ElectronApiBridge['listHooks']> extends Promise<SettingsBridgeEnvelope<SettingsResourceView[]>>
+    ? true
+    : false
 >;
 
 declare global {

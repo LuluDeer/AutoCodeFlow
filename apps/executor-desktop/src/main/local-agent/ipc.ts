@@ -25,24 +25,74 @@ import log from '../logger';
 import { shouldEmitLocalSessionAttention } from '../notifier';
 import { localAgentService } from './service';
 import { revertChangeFragment } from './revert';
+import { GitWriteError, gitWriteFromIpc } from './git-write';
 import { connectionService } from './connection';
-import { listWorkspaceFiles, readWorkspaceFile } from './workspace';
+import {
+  listWorkspaceFiles,
+  readWorkspaceFile,
+  readWorkspaceGitDiff,
+  readWorkspaceGitStatus,
+  type WorkspaceFileList,
+  withGitWriteEnabled,
+} from './workspace';
 import {
   collectTrustedWorkspaceRoots,
   isSystemRootPath,
   resolveNoSessionWorkspaceRoot,
   type TrustedWorkspaceRootSources,
 } from './workspace-root-policy';
-import { probeLocalProviders } from './provider';
+import {
+  createSettingsResourcesService,
+  decodeWorkspaceTarget,
+  isSettingsResourceKind,
+  type SettingsBridgeEnvelope,
+  type SettingsResourcesService,
+} from './settings-resources';
+import { probeLocalProviders, testLocalProvider } from './provider';
+import { ConfigStore } from '../config-store';
+import {
+  activeTerminalCount,
+  createTerminalSession,
+  killTerminal,
+  onTerminalData,
+  resizeTerminal,
+  writeTerminal,
+} from './terminal-pty';
+import { parseTerminalSessionId } from './terminal-session-id';
+import {
+  SESSION_PERMISSION_MODES,
+  type SessionPermissionMode,
+  type TerminalSessionResult,
+} from './types';
 
 type LocalAgentResponse<T> = { ok: true; data: T } | { ok: false; error: string };
 type LocalAgentProviderConfigLike = {
   kind: 'openai-compatible';
+  label?: string;
   baseUrl: string;
   apiKey?: string;
   model: string;
+  models?: string[];
+  modelConfigs?: Record<string, {
+    contextWindow?: number;
+    maxTokens?: number;
+    temperature?: number;
+    reasoningEffort?: string;
+    thinkingBudget?: number;
+    supportsVision?: boolean;
+    supportsTools?: boolean;
+    supportsJsonSchema?: boolean;
+    supportsWebSearch?: boolean;
+  }>;
+  apiFormat?: 'openai-completions' | 'openai-responses' | 'anthropic-messages';
+  contextWindow?: number;
   temperature?: number;
   maxTokens?: number;
+  reasoningEffort?: string;
+  supportsVision?: boolean;
+  supportsTools?: boolean;
+  timeoutMs?: number;
+  headers?: Record<string, string>;
 };
 
 /**
@@ -102,6 +152,19 @@ function bridgeLocalAgentEvents(): void {
     const payload = { sessionId: event.sessionId, type: event.type, session: event.session };
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('localAgent:event', payload);
+    }
+  });
+}
+
+let terminalEventsBridged = false;
+
+/** 终端输出单向广播到所有工作台窗口；只含 sessionId + 有界文本。 */
+function bridgeTerminalEvents(): void {
+  if (terminalEventsBridged) return;
+  terminalEventsBridged = true;
+  onTerminalData((payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('localAgent:terminalData', payload);
     }
   });
 }
@@ -188,6 +251,43 @@ export async function resolveIpcWorkspaceRoot(
   return resolveNoSessionWorkspaceRoot(rawRoot, trustedRoots);
 }
 
+/**
+ * `localAgent:listWorkspaceFiles` 的主进程真源（handler 与 selftest 共用）。
+ *
+ * R20：只有对象输入里的**严格布尔** `showHidden === true` 才放行隐藏项；字符串
+ * 旧输入、缺字段、`'true'`/`1` 等非布尔值一律按 false，保证旧调用行为不变。
+ */
+export async function listWorkspaceFilesFromIpc(
+  input: unknown,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): Promise<WorkspaceFileList> {
+  const root = await resolveIpcWorkspaceRoot(input, deps);
+  const record = input !== null && typeof input === 'object' && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : null;
+  return listWorkspaceFiles(root, undefined, record?.showHidden === true);
+}
+
+/**
+ * 终端创建的主进程真源：先解析 full id，再用 base sessionId 走既有归属校验；
+ * PTY 注册表仍用 full id。非法 suffix 映射为既有 `invalid sessionId` 文案。
+ * `deps` 仅 selftest 注入替身，生产注册不传。
+ */
+export async function createTerminalSessionFromIpc(
+  input: unknown,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): Promise<TerminalSessionResult> {
+  const value = localAgentRecord(input);
+  const fullId = localAgentString(value.sessionId, 'sessionId');
+  const parsed = parseTerminalSessionId(fullId);
+  if (!parsed) throw new Error('invalid sessionId');
+  const workspaceRoot = await resolveIpcWorkspaceRoot({
+    sessionId: parsed.baseSessionId,
+    workspaceRoot: value.workspaceRoot,
+  }, deps);
+  return createTerminalSession({ sessionId: parsed.terminalId, workspaceRoot });
+}
+
 function localAgentStringList(
   value: unknown,
   field: string,
@@ -205,9 +305,52 @@ function localAgentProviderConfig(value: unknown): LocalAgentProviderConfigLike 
     baseUrl: localAgentString(cfg.baseUrl, 'baseUrl'),
     model: localAgentString(cfg.model, 'model'),
   };
+  if (typeof cfg.label === 'string' && cfg.label.trim()) config.label = cfg.label.trim().slice(0, 128);
   if (typeof cfg.apiKey === 'string' && cfg.apiKey.length <= 4096) config.apiKey = cfg.apiKey;
+  if (Array.isArray(cfg.models)) {
+    config.models = cfg.models
+      .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+      .map((m) => m.trim().slice(0, 200))
+      .slice(0, 64);
+  }
+  if (cfg.apiFormat === 'openai-completions' || cfg.apiFormat === 'openai-responses' || cfg.apiFormat === 'anthropic-messages') {
+    config.apiFormat = cfg.apiFormat;
+  }
+  if (typeof cfg.contextWindow === 'number' && Number.isFinite(cfg.contextWindow)) config.contextWindow = cfg.contextWindow;
   if (typeof cfg.temperature === 'number' && Number.isFinite(cfg.temperature)) config.temperature = cfg.temperature;
   if (typeof cfg.maxTokens === 'number' && Number.isFinite(cfg.maxTokens)) config.maxTokens = cfg.maxTokens;
+  if (cfg.modelConfigs && typeof cfg.modelConfigs === 'object' && !Array.isArray(cfg.modelConfigs)) {
+    const out: NonNullable<LocalAgentProviderConfigLike['modelConfigs']> = {};
+    for (const [mId, raw] of Object.entries(cfg.modelConfigs as Record<string, unknown>)) {
+      if (!mId.trim() || !raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const item = raw as Record<string, unknown>;
+      out[mId.trim().slice(0, 200)] = {
+        ...(typeof item.contextWindow === 'number' && Number.isFinite(item.contextWindow) ? { contextWindow: item.contextWindow } : {}),
+        ...(typeof item.maxTokens === 'number' && Number.isFinite(item.maxTokens) ? { maxTokens: item.maxTokens } : {}),
+        ...(typeof item.temperature === 'number' && Number.isFinite(item.temperature) ? { temperature: item.temperature } : {}),
+        ...(typeof item.reasoningEffort === 'string' && item.reasoningEffort.trim() ? { reasoningEffort: item.reasoningEffort.trim().slice(0, 32) } : {}),
+        ...(typeof item.thinkingBudget === 'number' && Number.isFinite(item.thinkingBudget) ? { thinkingBudget: item.thinkingBudget } : {}),
+        ...(typeof item.supportsVision === 'boolean' ? { supportsVision: item.supportsVision } : {}),
+        ...(typeof item.supportsTools === 'boolean' ? { supportsTools: item.supportsTools } : {}),
+        ...(typeof item.supportsJsonSchema === 'boolean' ? { supportsJsonSchema: item.supportsJsonSchema } : {}),
+        ...(typeof item.supportsWebSearch === 'boolean' ? { supportsWebSearch: item.supportsWebSearch } : {}),
+      };
+    }
+    if (Object.keys(out).length > 0) config.modelConfigs = out;
+  }
+  if (typeof cfg.reasoningEffort === 'string' && cfg.reasoningEffort.trim()) {
+    config.reasoningEffort = cfg.reasoningEffort.trim().slice(0, 32);
+  }
+  if (typeof cfg.supportsVision === 'boolean') config.supportsVision = cfg.supportsVision;
+  if (typeof cfg.supportsTools === 'boolean') config.supportsTools = cfg.supportsTools;
+  if (typeof cfg.timeoutMs === 'number' && Number.isFinite(cfg.timeoutMs)) config.timeoutMs = cfg.timeoutMs;
+  if (cfg.headers && typeof cfg.headers === 'object' && !Array.isArray(cfg.headers)) {
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(cfg.headers as Record<string, unknown>)) {
+      if (typeof v === 'string' && k.trim() && v.trim()) clean[k.trim().slice(0, 128)] = v.trim().slice(0, 1024);
+    }
+    if (Object.keys(clean).length > 0) config.headers = clean;
+  }
   return config;
 }
 
@@ -300,6 +443,8 @@ async function localAgentCall<T>(
 type RecentWorkspaceStore = {
   getRecentWorkspaces: () => string[];
   touchRecentWorkspace: (picked: string) => string[];
+  removeRecentWorkspace: (picked: string) => string[];
+  getGitWriteEnabled?: () => boolean;
 };
 let recentWorkspaceStoreCache: RecentWorkspaceStore | null = null;
 let recentWorkspaceStoreResolved = false;
@@ -320,10 +465,181 @@ function recentWorkspaceStore(): RecentWorkspaceStore | null {
 }
 
 /**
- * 从 registerIpcHandlers() 调用一次。无副作用直到首个 localAgent:* 调用到达。
- * `ipcMain` 必须是 `createGuardedIpcMain` 的产物——不接受 electron 原生 ipcMain。
+ * R14：Git 写操作总开关。生产从 ConfigStore 读（缺失/非布尔按 true）；
+ * ConfigStore 故障也不阻断状态读取（按默认 true，保持既有行为）。
+ * 读失败/缺字段按 true 归一，只有显式 false 才关闭。
  */
-export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
+export function readGitWriteEnabled(read: () => unknown): boolean {
+  try {
+    return read() !== false;
+  } catch {
+    return true;
+  }
+}
+
+function isGitWriteEnabled(): boolean {
+  return readGitWriteEnabled(() => {
+    const store = recentWorkspaceStore();
+    return typeof store?.getGitWriteEnabled === 'function' ? store.getGitWriteEnabled() : undefined;
+  });
+}
+
+/**
+ * S9-BRIDGE：设置资源服务（惰性构造；user 根复用 ConfigStore 的 userData）。
+ * workspace target 每次都过既有 resolveIpcWorkspaceRoot 信任闸——renderer
+ * 伪造的 ws-<base64url> 只会解析到 null，拿不到任何目录。
+ */
+let settingsResourcesCache: SettingsResourcesService | null = null;
+let settingsResourcesResolved = false;
+
+function settingsResources(): SettingsResourcesService | null {
+  if (settingsResourcesResolved) return settingsResourcesCache;
+  settingsResourcesResolved = true;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('../config-store') as typeof import('../config-store');
+    settingsResourcesCache = createSettingsResourcesService({
+      userRoot: path.dirname(mod.ConfigStore.configFilePath()),
+      resolveWorkspaceRoot: async (targetId) => {
+        const root = decodeWorkspaceTarget(targetId);
+        if (!root) return null;
+        try {
+          return await resolveIpcWorkspaceRoot({ workspaceRoot: root });
+        } catch {
+          return null;
+        }
+      },
+    });
+  } catch {
+    settingsResourcesCache = null;
+  }
+  return settingsResourcesCache;
+}
+
+/** S9-BRIDGE：固定错误码信封；异常文本（可能含路径）只进日志、绝不回 renderer。 */
+async function settingsCall<T>(
+  channel: string,
+  fn: () => Promise<SettingsBridgeEnvelope<T>>,
+): Promise<SettingsBridgeEnvelope<T>> {
+  try {
+    return await fn();
+  } catch {
+    log.warn(`settings:${channel} failed`);
+    return { ok: false, error: 'settings_failed' };
+  }
+}
+
+/**
+ * S9-BRIDGE：设置资源通道独立注册段。独立成函数是为了不让
+ * registerLocalAgentIpcHandlers 的函数体越过 size-caps 基线（与
+ * acf-console/ipc.ts、personal-node/ipc.ts 同样的拆分纪律）。
+ */
+function registerSettingsIpcHandlers(ipcMain: GuardedIpcMain): void {
+  ipcMain.handle('settings:listTargets', () =>
+    settingsCall('listTargets', async () => {
+      const trusted = await collectTrustedWorkspaceRoots({
+        getRecentWorkspaces: () => recentWorkspaceStore()?.getRecentWorkspaces() ?? [],
+        listSessions: (options) => localAgentService.listSessions(options),
+      });
+      const service = settingsResources();
+      return service
+        ? service.listTargets(trusted)
+        : { ok: false as const, error: 'settings_unavailable' };
+    }),
+  );
+
+  ipcMain.handle('settings:list', (_event, kind: unknown, target?: unknown) => {
+    if (!isSettingsResourceKind(kind)) return { ok: false as const, error: 'invalid_resource_kind' };
+    return settingsCall('list', async () => {
+      const service = settingsResources();
+      return service
+        ? service.list(kind, target)
+        : { ok: false as const, error: 'settings_unavailable' };
+    });
+  });
+
+  ipcMain.handle('settings:save', (_event, kind: unknown, payload: unknown, target?: unknown) => {
+    if (!isSettingsResourceKind(kind)) return { ok: false as const, error: 'invalid_resource_kind' };
+    return settingsCall('save', async () => {
+      const service = settingsResources();
+      return service
+        ? service.save(kind, payload, target)
+        : { ok: false as const, error: 'settings_unavailable' };
+    });
+  });
+
+  ipcMain.handle('settings:delete', (_event, kind: unknown, id: unknown, target?: unknown) => {
+    if (!isSettingsResourceKind(kind)) return { ok: false as const, error: 'invalid_resource_kind' };
+    return settingsCall('delete', async () => {
+      const service = settingsResources();
+      return service
+        ? service.remove(kind, id, target)
+        : { ok: false as const, error: 'settings_unavailable' };
+    });
+  });
+
+  ipcMain.handle('settings:setEnabled', (
+    _event, kind: unknown, id: unknown, enabled: unknown, target?: unknown,
+  ) => {
+    if (!isSettingsResourceKind(kind)) return { ok: false as const, error: 'invalid_resource_kind' };
+    return settingsCall('setEnabled', async () => {
+      const service = settingsResources();
+      return service
+        ? service.setEnabled(kind, id, enabled, target)
+        : { ok: false as const, error: 'settings_unavailable' };
+    });
+  });
+
+  ipcMain.handle('settings:listHookTrust', (_event, target: unknown) =>
+    settingsCall('listHookTrust', async () => {
+      const service = settingsResources();
+      return service
+        ? service.listHookTrust(target)
+        : { ok: false as const, error: 'settings_unavailable' };
+    }),
+  );
+
+  ipcMain.handle('settings:setHookTrust', (
+    _event, target: unknown, id: unknown, trusted: unknown,
+  ) =>
+    settingsCall('setHookTrust', async () => {
+      const service = settingsResources();
+      return service
+        ? service.setHookTrust(target, id, trusted)
+        : { ok: false as const, error: 'settings_unavailable' };
+    }),
+  );
+}
+
+/**
+ * R9：Git 写操作。信任根只能由 resolveIpcWorkspaceRoot({sessionId}) 取；
+ * 输入不接受 renderer 自报 root，校验/containment/git/审计全在 git-write.ts。
+ */
+function registerGitWriteIpcHandler(ipcMain: GuardedIpcMain): void {
+  ipcMain.handle('localAgent:gitWrite', async (_event, input: unknown) => {
+    // 与 localAgentCall 同构：惰性订阅 + {ok,error} 信封。Git 写错误已按
+    // <workspace> / 凭据 / 绝对路径脱敏并截断，这里直接回传，不再套通用脱敏
+    // （通用脱敏会把 `<workspace>` 误判成 workspace 字段而降级为 local_agent_failed）。
+    bridgeLocalAgentEvents();
+    try {
+      return {
+        ok: true as const,
+        data: await gitWriteFromIpc(input, {
+          resolveWorkspaceRoot: (sessionId) => resolveIpcWorkspaceRoot({ sessionId }),
+          recordAudit: (sessionId, audit) => localAgentService.recordGitWriteAudit(sessionId, audit),
+          isWriteEnabled: () => isGitWriteEnabled(),
+          log: (message) => log.warn(`localAgent:gitWrite ${message}`),
+        }),
+      };
+    } catch (error) {
+      const message = error instanceof GitWriteError ? error.clientMessage : localAgentErrorText(error);
+      log.warn(`localAgent:gitWrite failed: ${message}`);
+      return { ok: false as const, error: message };
+    }
+  });
+}
+
+function registerSessionIpcHandlers(ipcMain: GuardedIpcMain): void {
   ipcMain.handle('localAgent:listSessions', () =>
     localAgentCall('listSessions', () => localAgentService.listSessions()),
   );
@@ -340,13 +656,19 @@ export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
 
   ipcMain.handle('localAgent:createSession', (_event, input: unknown) => {
     const value = localAgentRecord(input);
-    return localAgentCall('createSession', () =>
-      localAgentService.createSession({
+    return localAgentCall('createSession', () => {
+      const parentId = typeof value.parentId === 'string' ? localAgentString(value.parentId, 'parentId') : '';
+      if (value.originStepId !== undefined && value.originStepId !== null && typeof value.originStepId !== 'string') {
+        throw new Error(parentId ? '来源步骤不存在' : 'invalid_input');
+      }
+      return localAgentService.createSession({
         goal: localAgentString(value.goal, 'goal'),
         workspaceRoot: localAgentString(value.workspaceRoot, 'workspaceRoot'),
         model: localAgentString(value.model, 'model'),
-      }),
-    );
+        ...(parentId ? { parentId } : {}),
+        ...(typeof value.originStepId === 'string' ? { originStepId: value.originStepId } : {}),
+      });
+    });
   });
 
   ipcMain.handle('localAgent:sendMessage', (_event, input: unknown) => {
@@ -387,11 +709,64 @@ export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
     localAgentCall('deleteSession', () => localAgentService.deleteSession(localAgentString(id, 'id'))),
   );
 
-  // 会话生命周期：重命名 / 软删 / 恢复 / 彻底删除 / 导出备份。
+  // 会话生命周期：重命名 / 权限模式 / 软删 / 恢复 / 彻底删除 / 导出备份。
   ipcMain.handle('localAgent:renameSession', (_event, input: unknown) => {
     const value = localAgentRecord(input);
     return localAgentCall('renameSession', () =>
       localAgentService.renameSession(localAgentString(value.id, 'id'), localAgentString(value.title, 'title').slice(0, 200)),
+    );
+  });
+  ipcMain.handle('localAgent:setPermissionMode', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    const permissionMode = typeof value.permissionMode === 'string'
+      && (SESSION_PERMISSION_MODES as readonly string[]).includes(value.permissionMode)
+      ? (value.permissionMode as SessionPermissionMode)
+      : null;
+    if (!permissionMode) return { ok: false as const, error: 'invalid_input' };
+    return localAgentCall('setPermissionMode', () =>
+      localAgentService.setPermissionMode({
+        id: localAgentString(value.id, 'id'),
+        permissionMode,
+      }),
+    );
+  });
+  ipcMain.handle('localAgent:markSessionRead', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    const marker = value.onlyAt === null || value.onlyAt === undefined
+      ? null
+      : localAgentString(value.onlyAt, 'onlyAt').slice(0, 64);
+    return localAgentCall('markSessionRead', () =>
+      localAgentService.markSessionRead(localAgentString(value.id, 'id'), marker),
+    );
+  });
+  ipcMain.handle('localAgent:setSessionPinned', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    return localAgentCall('setSessionPinned', () =>
+      localAgentService.setSessionPinned(localAgentString(value.id, 'id'), value.pinned === true),
+    );
+  });
+  ipcMain.handle('localAgent:setSessionArchived', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    return localAgentCall('setSessionArchived', () =>
+      localAgentService.setSessionArchived(localAgentString(value.id, 'id'), value.archived === true),
+    );
+  });
+  ipcMain.handle('localAgent:setSessionGroup', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    const groupId = value.groupId === null || value.groupId === undefined
+      ? null
+      : localAgentString(value.groupId, 'groupId').trim().slice(0, 128) || null;
+    return localAgentCall('setSessionGroup', () =>
+      localAgentService.setSessionGroup(localAgentString(value.id, 'id'), groupId),
+    );
+  });
+  ipcMain.handle('localAgent:reorderSession', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    const beforeId = value.beforeId === null || value.beforeId === undefined
+      ? null
+      : localAgentString(value.beforeId, 'beforeId');
+    return localAgentCall('reorderSession', () =>
+      localAgentService.reorderSession(localAgentString(value.id, 'id'), beforeId),
     );
   });
   ipcMain.handle('localAgent:softDeleteSession', (_event, id: unknown) =>
@@ -405,6 +780,42 @@ export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
   );
   ipcMain.handle('localAgent:exportSession', (_event, id: unknown) =>
     localAgentCall('exportSession', () => localAgentService.exportSession(localAgentString(id, 'id'))),
+  );
+}
+
+function registerRuntimeIpcHandlers(
+  ipcMain: GuardedIpcMain,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): void {
+  /** 终端 PTY：sessionId 归属由 resolveIpcWorkspaceRoot 校验，renderer 不能自选 cwd。 */
+  ipcMain.handle('localAgent:createTerminalSession', (_event, input: unknown) =>
+    localAgentCall('createTerminalSession', async () => {
+      bridgeTerminalEvents();
+      return createTerminalSessionFromIpc(input, deps);
+    }),
+  );
+  ipcMain.handle('localAgent:writeTerminal', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    const sessionId = localAgentString(value.sessionId, 'sessionId');
+    const data = localAgentString(value.data, 'data').slice(0, 64 * 1024);
+    return localAgentCall('writeTerminal', () => ({ written: writeTerminal(sessionId, data) }));
+  });
+  ipcMain.handle('localAgent:resizeTerminal', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    const sessionId = localAgentString(value.sessionId, 'sessionId');
+    const cols = Number(value.cols);
+    const rows = Number(value.rows);
+    return localAgentCall('resizeTerminal', () => ({
+      resized: resizeTerminal(sessionId, cols, rows),
+    }));
+  });
+  ipcMain.handle('localAgent:killTerminal', (_event, sessionId: unknown) =>
+    localAgentCall('killTerminal', () => ({
+      killed: killTerminal(localAgentString(sessionId, 'sessionId')),
+    })),
+  );
+  ipcMain.handle('localAgent:activeTerminalCount', () =>
+    localAgentCall('activeTerminalCount', () => ({ count: activeTerminalCount() })),
   );
 
   ipcMain.handle('localAgent:getProviders', () =>
@@ -426,11 +837,33 @@ export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
     );
   });
 
+  ipcMain.handle('localAgent:testProvider', (_event, input: unknown) => {
+    const value = localAgentRecord(input);
+    const rawHeaders = value.headers && typeof value.headers === 'object' && !Array.isArray(value.headers)
+      ? Object.fromEntries(
+        Object.entries(value.headers as Record<string, unknown>)
+          .filter(([, v]) => typeof v === 'string')
+          .map(([k, v]) => [k, String(v)]),
+      )
+      : undefined;
+    return localAgentCall('testProvider', () =>
+      testLocalProvider(new ConfigStore(), {
+        id: typeof value.id === 'string' ? value.id : undefined,
+        baseUrl: typeof value.baseUrl === 'string' ? value.baseUrl : undefined,
+        apiKey: typeof value.apiKey === 'string' ? value.apiKey : undefined,
+        apiFormat:
+          value.apiFormat === 'openai-completions' ||
+          value.apiFormat === 'openai-responses' ||
+          value.apiFormat === 'anthropic-messages'
+            ? value.apiFormat
+            : undefined,
+        headers: rawHeaders,
+      }),
+    );
+  });
+
   ipcMain.handle('localAgent:listWorkspaceFiles', (_event, input: unknown) =>
-    localAgentCall('listWorkspaceFiles', async () => {
-      const root = await resolveIpcWorkspaceRoot(input);
-      return listWorkspaceFiles(root);
-    }),
+    localAgentCall('listWorkspaceFiles', () => listWorkspaceFilesFromIpc(input)),
   );
 
   ipcMain.handle('localAgent:readWorkspaceFile', (_event, input: unknown) =>
@@ -442,6 +875,25 @@ export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
     }),
   );
 
+  ipcMain.handle('localAgent:getWorkspaceGitStatus', (_event, input: unknown) =>
+    localAgentCall('getWorkspaceGitStatus', async () => {
+      const root = await resolveIpcWorkspaceRoot(input);
+      return withGitWriteEnabled(readWorkspaceGitStatus(root), isGitWriteEnabled());
+    }),
+  );
+
+  // 单文件 diff 审阅底座：同一会话权威 root + 相对路径 containment，read-only。
+  ipcMain.handle('localAgent:getWorkspaceGitDiff', (_event, input: unknown) =>
+    localAgentCall('getWorkspaceGitDiff', async () => {
+      const value = localAgentRecord(input);
+      const root = await resolveIpcWorkspaceRoot(value);
+      return readWorkspaceGitDiff(root, value.path, value.staged === true);
+    }),
+  );
+  registerGitWriteIpcHandler(ipcMain);
+}
+
+function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain): void {
   // 文件项「打开所在目录」：相对路径 + 会话 id 过桥，真实 root 与 containment 在主进程。
   ipcMain.handle('localAgent:revealWorkspacePath', (_event, input: unknown) =>
     localAgentCall('revealWorkspacePath', async () => {
@@ -486,12 +938,38 @@ export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
     localAgentCall('readRecentWorkspaces', () => recentWorkspaceStore()?.getRecentWorkspaces() ?? []),
   );
 
+  ipcMain.handle('localAgent:openWorkspaceFolder', (_event, input: unknown) =>
+    localAgentCall('openWorkspaceFolder', async () => {
+      const value = localAgentRecord(input);
+      const root = await resolveIpcWorkspaceRoot({
+        workspaceRoot: localAgentString(value.workspaceRoot, 'workspaceRoot'),
+      });
+      const failure = await shell.openPath(root);
+      if (failure) {
+        log.warn(`localAgent:openWorkspaceFolder open failed: ${failure.slice(0, 120)}`);
+        return { ok: false, error: 'open_failed' };
+      }
+      return { ok: true };
+    }),
+  );
+
+  ipcMain.handle('localAgent:removeRecentWorkspace', (_event, input: unknown) =>
+    localAgentCall('removeRecentWorkspace', () => {
+      const value = localAgentRecord(input);
+      const root = localAgentString(value.workspaceRoot, 'workspaceRoot');
+      return recentWorkspaceStore()?.removeRecentWorkspace(root) ?? [];
+    }),
+  );
+
   ipcMain.handle('localAgent:forkSession', (_event, input: unknown) => {
     const value = localAgentRecord(input);
+    // 只有 string 才透传；非 string 视为未传。空串/超长/非 user 步由 service 统一校验并给出可读错误。
+    const messageOverride = typeof value.messageOverride === 'string' ? value.messageOverride : undefined;
     return localAgentCall('forkSession', () =>
       localAgentService.forkSession({
         id: localAgentString(value.id, 'id'),
         targetStepId: localAgentString(value.targetStepId, 'targetStepId'),
+        ...(messageOverride !== undefined ? { messageOverride } : {}),
       }),
     );
   });
@@ -552,4 +1030,18 @@ export function registerLocalAgentIpcHandlers(ipcMain: GuardedIpcMain): void {
   ipcMain.handle('localAgent:probeLocalProviders', () =>
     localAgentCall('probeLocalProviders', () => probeLocalProviders()),
   );
+}
+
+/**
+ * 从 registerIpcHandlers() 调用一次。无副作用直到首个 localAgent:* 调用到达。
+ * `ipcMain` 必须是 `createGuardedIpcMain` 的产物——不接受 electron 原生 ipcMain。
+ */
+export function registerLocalAgentIpcHandlers(
+  ipcMain: GuardedIpcMain,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): void {
+  registerSessionIpcHandlers(ipcMain);
+  registerRuntimeIpcHandlers(ipcMain, deps);
+  registerWorkspaceIpcHandlers(ipcMain);
+  registerSettingsIpcHandlers(ipcMain);
 }
