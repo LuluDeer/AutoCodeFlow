@@ -149,7 +149,8 @@ const fresh = {
 // ── 接线锚点：Wizard.tsx ──────────────────────────────────────────────
 {
   const here = resolve(import.meta.dirname);
-  const wizardSrc = readFileSync(resolve(here, '..', 'Wizard.tsx'), 'utf8');
+  const wizardSrc = readFileSync(resolve(here, '..', 'Wizard.tsx'), 'utf8')
+    + readFileSync(resolve(here, 'step-welcome.tsx'), 'utf8');
   const code = wizardSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
   // WZ-01：skipLocalOnly 必须走 buildSkipPayload，且不得再整包 DEFAULT_FORM。
@@ -219,20 +220,16 @@ const fresh = {
   }
 }
 
-// ── WZ-11：800×600 紧凑样式锚点 ───────────────────────────────────────
+// ── WZ-11/12：大窗限宽居中 + 矮窗主体可滚动 ───────────────────────────
+// 旧锚点读取 styles/pages.css；该文件随 antd/CSS 锚点体系撤回已移除，
+// 现行版式由 Wizard.tsx 内联 Tailwind 类实现，故锚点改为源码断言。
 {
   const here = resolve(import.meta.dirname);
-  const css = readFileSync(resolve(here, '..', '..', 'styles', 'pages.css'), 'utf8');
-  assert.match(
-    css,
-    /@media \(min-width: 900px\) \{[\s\S]*?\.wizard \{ max-width: 760px; margin: 0 auto; \}/,
-    'WZ-12: 大窗最大宽度缺失',
-  );
-  assert.match(
-    css,
-    /@media \(max-height: 640px\) \{[\s\S]*?\.wizard-body \{ padding-bottom: 16px; \}/,
-    'WZ-11: 800×600 紧凑/可滚动样式缺失',
-  );
+  const wizardSrc = readFileSync(resolve(here, '..', 'Wizard.tsx'), 'utf8');
+  assert.match(wizardSrc, /className="wizard flex w-full max-w-\[580px\][^"]*"/, 'WZ-12: 大窗卡片限宽 580px');
+  assert.match(wizardSrc, /flex min-h-full items-center justify-center/, 'WZ-12: 卡片在可用区域居中');
+  assert.match(wizardSrc, /wizard-body/, 'WZ-11: 向导主体容器存在');
+  assert.match(wizardSrc, /flex-1 min-h-0 overflow-y-auto/, 'WZ-11: 矮窗主体可滚动');
 }
 
 console.log('wizard-fixes selftest ok (WZ-01/03/04/05/06/07/08/09/10/11)');
