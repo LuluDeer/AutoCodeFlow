@@ -1,0 +1,73 @@
+import type { ComponentType } from 'react';
+import {
+  Activity,
+  Boxes,
+  Clock,
+  FileText,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import { createCfgTexts, resolveRendererLocale } from '../../i18n';
+
+const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
+
+export type Tab = 'workbench' | 'status' | 'logs' | 'history' | 'apps' | 'console' | 'config';
+
+export interface NavItem {
+  key: Tab;
+  id: string;
+  panel: string;
+  label: string;
+  shortcutHint: string;
+  group: 'workspace' | 'runtime' | 'resource' | 'platform' | 'system';
+  icon: ComponentType<{ className?: string }>;
+}
+
+export const TAB_ORDER: Tab[] = ['workbench', 'status', 'logs', 'history', 'apps', 'console', 'config'];
+
+/** 窄窗断点：≤1100px 侧栏自动收成图标轨（用户仍可手动展开）。 */
+export const NARROW_SIDEBAR_MAX = 1100;
+
+/** 两种模式共用同一条侧栏尺寸基线：工作台会话栏与执行器侧栏切换时不得横向跳动。 */
+export const SIDEBAR_WIDTH = 256;
+export const SIDEBAR_COLLAPSED_WIDTH = 56;
+export const SIDEBAR_WIDTH_MIN = 220;
+export const SIDEBAR_WIDTH_MAX = 340;
+/** 两种模式共用同一个宽度键，切模式时沿用用户拖出来的宽度。 */
+export const SIDEBAR_WIDTH_STORAGE_KEY = 'acf-wb-rail-width';
+
+export function clampSidebarWidth(value: number): number {
+  return Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(value)));
+}
+
+export function readStoredSidebarWidth(): number {
+  if (typeof window === 'undefined') return SIDEBAR_WIDTH;
+  try {
+    const raw = window.localStorage?.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    if (raw === null || raw === undefined || raw === '') return SIDEBAR_WIDTH;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampSidebarWidth(parsed) : SIDEBAR_WIDTH;
+  } catch {
+    return SIDEBAR_WIDTH;
+  }
+}
+
+export function writeStoredSidebarWidth(value: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage?.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(clampSidebarWidth(value)));
+  } catch {
+    /* 忽略受限环境（隐私模式/Node 替身）下的持久化异常 */
+  }
+}
+
+export const NAV_ITEMS: NavItem[] = [
+  { key: 'workbench', id: 'workbench-tab', panel: 'workbench-panel', label: shellT('shell.tab.workbench'), shortcutHint: '1', group: 'workspace', icon: Sparkles },
+  { key: 'status', id: 'status-tab', panel: 'status-panel', label: shellT('shell.tab.status'), shortcutHint: '2', group: 'runtime', icon: Activity },
+  { key: 'logs', id: 'logs-tab', panel: 'logs-panel', label: shellT('shell.tab.logs'), shortcutHint: '3', group: 'runtime', icon: FileText },
+  { key: 'history', id: 'history-tab', panel: 'history-panel', label: shellT('shell.tab.history'), shortcutHint: '4', group: 'runtime', icon: Clock },
+  { key: 'apps', id: 'apps-tab', panel: 'apps-panel', label: shellT('shell.tab.apps'), shortcutHint: '5', group: 'resource', icon: Boxes },
+  { key: 'console', id: 'console-tab', panel: 'console-panel', label: shellT('shell.tab.console'), shortcutHint: '6', group: 'platform', icon: ShieldCheck },
+  { key: 'config', id: 'config-tab', panel: 'config-panel', label: shellT('shell.tab.config'), shortcutHint: '7', group: 'system', icon: Settings },
+];

@@ -1,0 +1,85 @@
+import type * as React from 'react';
+import type { ThemeMode } from '../../theme/theme-mode';
+
+export type PaletteTab = 'workbench' | 'status' | 'logs' | 'history' | 'apps' | 'console' | 'config';
+export type Scope = 'all' | 'actions' | 'tasks' | 'files';
+
+export interface TranscriptLine {
+  role?: string;
+  content?: string;
+  text?: string;
+}
+
+/** 会话投影：前四字段是必需契约，其余是可选增强，缺字段一律静默降级。 */
+export interface CommandSession {
+  id: string;
+  title: string;
+  workspaceRoot?: string;
+  status?: string;
+  updatedAt?: string | number;
+  transcript?: string | readonly (string | TranscriptLine)[];
+  messages?: readonly (string | TranscriptLine)[];
+  goal?: string;
+  summary?: string;
+  lastMessage?: string;
+  changedFiles?: readonly string[];
+  files?: readonly string[];
+}
+
+export interface CommandPaletteProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  activeTab: PaletteTab;
+  themeMode: ThemeMode;
+  onSelectTab: (tab: PaletteTab) => void;
+  onNewWorkbenchSession: () => void;
+  onCycleTheme: () => void;
+  onToggleSidebar: () => void;
+  sessions?: readonly CommandSession[];
+  onOpenSession?: (sessionId: string) => void;
+  onOpenFile?: (path: string) => void;
+}
+
+export type EntryGroup =
+  | 'change'
+  | 'suggested'
+  | 'nav'
+  | 'panels'
+  | 'configure'
+  | 'action'
+  | 'task'
+  | 'file'
+  | 'execution'
+  | 'transcript';
+
+export interface PaletteEntry {
+  id: string;
+  group: EntryGroup;
+  scope: Exclude<Scope, 'all'>;
+  label: string;
+  detail?: string;
+  keywords: string;
+  shortcut?: string;
+  active?: boolean;
+  icon: React.ComponentType<{ className?: string }>;
+  onSelect: () => void;
+}
+
+export interface FileEntry {
+  path: string;
+  label: string;
+  root?: string;
+}
+
+export interface HistoryEntry {
+  id: string;
+  label: string;
+  query: string;
+  scope: Scope;
+}
+
+export interface TranscriptHit {
+  sessionId: string;
+  title: string;
+  snippet: string;
+}

@@ -1,0 +1,59 @@
+import React from 'react';
+import { Search } from 'lucide-react';
+import { Kbd } from '../../ui';
+import { createCfgTexts, resolveRendererLocale } from '../../i18n';
+import { ShellWindowButtons, useShellChrome } from './ShellChromeContext';
+
+const shellT = createCfgTexts(resolveRendererLocale(() => navigator.language));
+
+export interface ShellTitleBarProps {
+  /** 兼容旧调用：路由名只作地标 aria-label，不在标题栏重复显示（页内 h1 是唯一可见标题）。 */
+  activeLabel?: string;
+  /** 兼容旧调用：daemon 状态唯一入口是侧栏底部 ExecutorMetrics。 */
+  daemonOnline?: boolean | null;
+  /** 兼容旧调用：工作台待看数不属于执行器页。 */
+  workbenchPendingCount?: number;
+  onOpenPalette?: () => void;
+  onDoubleClick?: (e: React.MouseEvent) => void;
+}
+
+export function ShellTitleBar({
+  activeLabel,
+  onOpenPalette,
+  onDoubleClick,
+}: ShellTitleBarProps) {
+  const chrome = useShellChrome();
+  const handleOpenPalette = onOpenPalette ?? chrome?.onOpenPalette;
+  const handleDoubleClick = onDoubleClick ?? chrome?.onTitlebarDoubleClick;
+
+  return (
+    <header
+      aria-label={activeLabel}
+      className="app-drag relative grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-border-subtle/80 bg-panel px-3.5"
+      onDoubleClick={handleDoubleClick}
+    >
+      {/* 左列留空：路由名只放在 header 的 aria-label（屏幕阅读器语义），可见标题交给页内唯一 h1。 */}
+      <div className="flex min-w-0 items-center gap-2" aria-hidden="true" />
+
+      {/* Center: Command Center Trigger Capsule */}
+      <div className="app-no-drag flex items-center justify-center">
+        <button
+          type="button"
+          onClick={handleOpenPalette}
+          title={shellT('shell.quickJumpTip')}
+          aria-label={shellT('shell.quickJumpAria')}
+          className="hidden sm:inline-flex h-7 min-w-[240px] max-w-[360px] items-center justify-between gap-3 rounded-lg border border-border-subtle bg-subtle/60 px-2.5 text-ui-caption text-fg-muted transition-colors hover:border-border-default hover:bg-subtle hover:text-fg-primary cursor-pointer"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Search className="size-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
+            <span className="truncate">{shellT('shell.quickJump')}</span>
+          </span>
+          <Kbd className="h-[18px] min-w-0 px-1.5 text-ui-xs">⌘K</Kbd>
+        </button>
+      </div>
+
+      {/* Right: Unified Window Controls */}
+      <ShellWindowButtons />
+    </header>
+  );
+}
