@@ -1,0 +1,48 @@
+import HealthPanelCard from '../../components/HealthPanelCard';
+import { SettingsContextSummary, buildSystemSummaryRows } from './settings-density';
+import { createSettingsDensityTexts } from './settings-density-texts';
+import type { ConfigState } from './use-config-state';
+import { SystemBackupSection, SystemPythonSection, SystemUpdateSection } from './system-section-parts';
+
+/**
+ * 系统与维护设置：
+ * - Python 运行环境状态摘要 + 默认折叠的高级路径与镜像配置（彻底从「模型」页分离）
+ * - 配置导入/导出、应用健康检查与诊断包（直接平铺，不再套娃进 <details>）
+ * - 应用更新检查（移除静态「配置文件位置」废话卡片）
+ */
+export default function SystemSection({ state }: { state: ConfigState }) {
+  const { t, savedForm, io } = state;
+
+  const d = createSettingsDensityTexts(state.locale);
+  const summaryRows = buildSystemSummaryRows({
+    t,
+    d,
+    logLevel: savedForm.logLevel,
+    autoLaunch: state.autoLaunch,
+    autoLaunchSupported: typeof window !== 'undefined'
+      && typeof window.electronAPI?.getAutoLaunch === 'function',
+    diagSupported: io.diagSupported,
+  });
+
+  return (
+    <div className="cfg-section space-y-6">
+      {/* 1. Python 运行环境 */}
+      <SystemPythonSection state={state} />
+
+      {/* 2. 配置备份与诊断 */}
+      <SystemBackupSection state={state} />
+
+      <HealthPanelCard apiUrl={String(savedForm.adminApiUrl || '')} compact collapsible defaultExpanded={false} />
+
+      {/* 3. 应用更新 */}
+      <SystemUpdateSection state={state} />
+
+      <SettingsContextSummary
+        section="system"
+        title={d('settings.density.system.title')}
+        description={d('settings.density.system.description')}
+        rows={summaryRows}
+      />
+    </div>
+  );
+}

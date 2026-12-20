@@ -47,7 +47,7 @@ export function nextSearchIndex(
 
 export function searchResultsOf<Id extends string>(input: {
   query: string;
-  sections: ReadonlyArray<{ id: Id; labelKey: string }>;
+  sections: ReadonlyArray<{ id: Id; labelKey: string; descriptionKey?: string }>;
   sectionKeys: Record<Id, readonly string[]>;
   fieldLabelKeys: ReadonlyArray<readonly [string, string]>;
   /**
@@ -65,7 +65,8 @@ export function searchResultsOf<Id extends string>(input: {
     (input.fieldKeywords?.[key] ?? []).some((word) => word.toLowerCase().includes(term));
   return [
     ...input.sections
-      .filter((section) => input.t(section.labelKey).toLowerCase().includes(term))
+      .filter((section) => input.t(section.labelKey).toLowerCase().includes(term)
+        || (!!section.descriptionKey && input.t(section.descriptionKey).toLowerCase().includes(term)))
       .map((section) => ({
         kind: 'section' as const,
         id: section.id,

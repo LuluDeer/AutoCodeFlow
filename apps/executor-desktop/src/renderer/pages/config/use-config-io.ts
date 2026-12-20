@@ -94,14 +94,14 @@ export function useConfigIo(deps: ConfigIoDeps): ConfigIo {
   const [ioBusy, setIoBusy] = useState<'export' | 'import' | null>(null);
   const [ioMsg, setIoMsg] = useState<IoMsg | null>(null);
   const ioSupported =
-    typeof window.electronAPI.exportConfig === 'function' &&
-    typeof window.electronAPI.importConfig === 'function';
+    typeof window.electronAPI?.exportConfig === 'function' &&
+    typeof window.electronAPI?.importConfig === 'function';
   // PLAN-EXECUTOR-DESKTOP-UX 5.2：诊断报告导出。独立于 ioBusy 的 in-flight
   // 状态——它与配置备份是两条不同的链路（一个改配置、一个只读现场），
   // 共用 busy 会让「导入进行中」误禁用诊断按钮，反之亦然。
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagMsg, setDiagMsg] = useState<IoMsg | null>(null);
-  const diagSupported = typeof window.electronAPI.exportDiagnosticReport === 'function';
+  const diagSupported = typeof window.electronAPI?.exportDiagnosticReport === 'function';
 
   // F-38（UIUX 审计）：6s 自动清除的 setTimeout 必须随卸载清理——切走/卸载后
   // 仍会对已卸载组件 setState。句柄入 ref，重挂前清旧 + 卸载清尾。

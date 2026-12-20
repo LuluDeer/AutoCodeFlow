@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import Icon from '../../components/Icon';
+import { ChevronRight, Search, SlidersHorizontal, X } from 'lucide-react';
+import { cn } from '../../ui';
 import { nextSearchIndex, type SearchHit } from './search-index';
 
 type Translate = (key: string, ...args: (string | number | boolean)[]) => string;
@@ -29,16 +30,12 @@ export default function ConfigSearchBox<Id extends string>({
 }: ConfigSearchBoxProps<Id>) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  // useId：同一页面可能有多个搜索框（向导重开/未来扩展），option id 不得撞名。
   const idBase = useId();
   const listboxId = `${idBase}-results`;
   const optionIdOf = (index: number) => `${idBase}-result-${index}`;
-  // 结果集缩减时只做显示层 clamp，不写入 state：避免 effects 互相打架时把
-  // 用户刚按下的方向键索引又弹回去。下一次方向键从安全索引继续。
   const safeIndex = results.length === 0 ? -1 : Math.min(Math.max(activeIndex, 0), results.length - 1);
 
   useEffect(() => {
-    // 换词即回到首条；空词时 safeIndex 归 -1，Enter/aria 自动失效。
     setActiveIndex(0);
   }, [term]);
 
@@ -54,12 +51,19 @@ export default function ConfigSearchBox<Id extends string>({
   }, [term, onQueryChange]);
 
   return (
-    <div className="cfgx-search-wrap" ref={wrapRef}>
-      <div className="cfgx-search">
-        <Icon name="search" className="cfgx-search-icon icon-xs" />
+    <div className="relative" ref={wrapRef}>
+      <div className="relative flex items-center">
+        <Search
+          className="pointer-events-none absolute left-2.5 size-3.5 text-fg-subtle"
+          aria-hidden="true"
+        />
         <input
           type="search"
-          className="cfgx-search-input"
+          className={cn(
+            'h-8 w-full rounded-lg border border-border-default bg-input pl-8 pr-7 text-ui-xs text-fg-primary shadow-2xs',
+            'placeholder:text-fg-subtle transition-colors duration-150',
+            'hover:border-border-strong focus:border-focus-ring focus:outline-none focus:ring-2 focus:ring-focus-ring/20',
+          )}
           value={query}
           placeholder={t('cfgx.search.placeholder')}
           aria-label={t('cfgx.search.placeholder')}
@@ -87,31 +91,58 @@ export default function ConfigSearchBox<Id extends string>({
             }
           }}
         />
+        {query !== '' && (
+          <button
+            type="button"
+            onClick={() => onQueryChange('')}
+            aria-label="Clear search"
+            className="absolute right-2.5 rounded p-0.5 text-fg-muted hover:bg-subtle hover:text-fg-primary transition-colors cursor-pointer"
+          >
+            <X className="size-3" aria-hidden="true" />
+          </button>
+        )}
       </div>
+
       {term !== '' && (
-        <div className="cfgx-search-results" id={listboxId} role="listbox" aria-label={t('cfgx.search.placeholder')}>
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label={t('cfgx.search.placeholder')}
+          className="absolute left-0 right-0 top-full z-30 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-border-default bg-elevated p-1 shadow-md"
+        >
           {results.length === 0 ? (
-            <div className="cfgx-search-empty">{t('cfgx.search.empty')}</div>
+            <div className="px-3 py-5 text-center text-xs text-fg-muted">
+              {t('cfgx.search.empty')}
+            </div>
           ) : (
             results.map((result, index) => (
               <button
                 type="button"
                 key={`${result.kind}:${result.id}`}
                 id={optionIdOf(index)}
-                className={`cfgx-search-result${index === safeIndex ? ' is-active' : ''}`}
                 role="option"
                 tabIndex={-1}
                 aria-selected={index === safeIndex}
                 title={result.label}
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => onPick(result)}
+                className={cn(
+                  'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                  index === safeIndex
+                    ? 'bg-subtle text-fg-primary font-medium'
+                    : 'text-fg-secondary hover:bg-subtle/60 hover:text-fg-primary',
+                )}
               >
-                <span className="cfgx-search-result-main">
-                  <Icon name={result.kind === 'section' ? 'chevron-right' : 'pin'} className="icon-xs" />
-                  <span className="cfgx-search-result-label">{result.label}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {result.kind === 'section' ? (
+                    <ChevronRight className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                  ) : (
+                    <SlidersHorizontal className="size-3 shrink-0 text-fg-muted" aria-hidden="true" />
+                  )}
+                  <span className="truncate">{result.label}</span>
                 </span>
                 {result.kind === 'field' && (
-                  <span className="cfgx-search-result-section">
+                  <span className="shrink-0 rounded bg-subtle px-1.5 py-0.5 text-xs text-fg-muted">
                     {sectionLabelOf(result.section)}
                   </span>
                 )}
