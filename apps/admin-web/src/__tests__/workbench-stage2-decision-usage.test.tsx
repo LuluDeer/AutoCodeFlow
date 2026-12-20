@@ -5,14 +5,17 @@
  * 本文件是本切片唯一授权新增的测试；既有测试文件一律不改。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { setLanguage } from '../i18n';
+import { useAutoGrant, type UseAutoGrantOptions } from '../pages/workbench/useAutoGrant';
 import type {
   WorkbenchApprovalItem,
   WorkbenchSessionDetail,
 } from '../pages/workbench/types-public';
 import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
 import WorkbenchTimeline from '../components/workbench/WorkbenchTimeline';
+import * as clipboard from '../utils/clipboard';
+import { message } from '../utils/toast';
 
 // 当前 detail 契约没有用量字段；测试用局部结构类型描述「后端日后带上」的可选 usage，
 // 只在 fixture 处做一次显式断言喂给组件，不改任何 API/type 文件。
@@ -93,6 +96,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   await setLanguage('zh');
 });
@@ -151,6 +155,216 @@ describe('B · 决策卡顺序、就地理由与回执', () => {
     const receipt = within(card).getByRole('status');
     expect(receipt.textContent).toContain('admin:alice');
     expect(receipt.textContent).toContain('已批准');
+  });
+
+  it.each([
+    ['zh', '已撤回', '撤回人：用户 #123'],
+    ['en', 'Withdrawn', 'Withdrawn by user #123'],
+  ] as const)('时间线和检查面板以 %s 区分创建者撤回与拒绝', async (language, status, actor) => {
+    await setLanguage(language);
+    const detail = { ...BASE, approvalItems: [approval({ status: 'denied', decidedBy: 'withdraw:user:123' })] };
+    renderTimeline(detail);
+    render(<WorkbenchInspector detail={detail} />);
+    const receipt = within(screen.getByTestId('workbench-approval-card')).getByRole('status');
+    expect(receipt.textContent).toContain(actor);
+    expect(receipt.textContent).not.toContain('withdraw:user:');
+    expect(within(receipt).getByText(status).classList.contains('cx-pill--danger')).toBe(false);
+    expect(screen.getByTestId('workbench-inspector-approval').textContent).toContain(status);
+    expect(decisionButtons()).toHaveLength(0);
+  });
+
+  it.each([
+    ['denied', 'admin:alice', '已拒绝'],
+    ['denied', 'withdraw:user:123x', '已拒绝'],
+    ['denied', 'withdraw:admin:123', '已拒绝'],
+    ['granted', 'withdraw:user:123', '已批准'],
+    ['revoked', 'withdraw:user:123', '已撤销'],
+  ])('状态 %s 与处置人 %s 不应被误判为撤回', (status, decidedBy, expected) => {
+    renderTimeline({ ...BASE, approvalItems: [approval({ status, decidedBy })] });
+    const receipt = screen.getByRole('status');
+    expect(receipt.textContent).toContain(decidedBy);
+    expect(receipt.textContent).toContain(expected);
+  });
+});
+
+describe('会话内自动允许', () => {
+  function setup() {
+    const decideApproval = vi.fn<UseAutoGrantOptions['decideApproval']>().mockResolvedValue(true);
+    const detail = { ...BASE, approvalItems: [approval()] };
+    const props: UseAutoGrantOptions = { detail, sessionId: detail.sessionId, decideApproval };
+    return { ...renderHook(useAutoGrant, { initialProps: props }), props, detail, decideApproval };
+  }
+
+  it('开启时仅批准一次，重复快照跳过已处理的单，停止后不再批准新单', async () => {
+    const { result, rerender, props, detail, decideApproval } = setup();
+    await act(async () => result.current.handleDecide('ap-1', 'grant-session'));
+    expect(decideApproval).toHaveBeenCalledExactlyOnceWith('ap-1', 'grant');
+    const updated = { ...detail, approvalItems: [
+      approval(),
+      approval({ approvalKey: 'ap-2' }),
+      approval({ approvalKey: 'readonly', canDecide: false }),
+      approval({ approvalKey: 'done', status: 'granted' }),
+    ] };
+    await act(async () => rerender({ ...props, detail: updated }));
+    rerender({ ...props, detail: { ...updated } });
+    expect(decideApproval.mock.calls).toEqual([['ap-1', 'grant'], ['ap-2', 'grant']]);
+    act(() => result.current.disableAutoGrant());
+    rerender({ ...props, detail: { ...detail, approvalItems: [approval({ approvalKey: 'ap-3' })] } });
+    expect(result.current.sessionAutoGrant).toBe(false);
+    expect(decideApproval).toHaveBeenCalledTimes(2);
+  });
+
+  it('首笔失败时暂停自动允许，只有显式重试才能再次提交', async () => {
+    const { result, rerender, props, detail, decideApproval } = setup();
+    decideApproval.mockResolvedValueOnce(false);
+    await act(async () => result.current.handleDecide('ap-1', 'grant-session'));
+    expect(result.current.sessionAutoGrant).toBe(false);
+    expect(result.current.autoGrantFailedKeys).toEqual(['ap-1']);
+    rerender({ ...props, detail: { ...detail } });
+    expect(decideApproval).toHaveBeenCalledTimes(1);
+    await act(async () => result.current.retryAutoGrant());
+    expect(decideApproval.mock.calls).toEqual([['ap-1', 'grant'], ['ap-1', 'grant']]);
+    expect(result.current.autoGrantFailedKeys).toHaveLength(0);
+  });
+
+  it('部分失败只重试失败项，快照仍待批的成功项和在途项均不重发', async () => {
+    const { result, rerender, props, detail, decideApproval } = setup();
+    let finishLast!: (applied: boolean) => void;
+    decideApproval.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { finishLast = resolve; }));
+    const items = ['a', 'b', 'c'].map((approvalKey) => approval({ approvalKey }));
+    rerender({ ...props, detail: { ...detail, approvalItems: items } });
+    await act(async () => result.current.handleDecide('a', 'grant-session'));
+    expect(result.current.autoGrantFailedKeys).toEqual(['b']);
+    expect(result.current.actingKey).toBe('c');
+    await act(async () => result.current.retryAutoGrant());
+    expect(decideApproval.mock.calls.map(([key]) => key)).toEqual(['a', 'b', 'c', 'b']);
+    await act(async () => finishLast(false));
+    expect(result.current.sessionAutoGrant).toBe(true);
+    expect(result.current.autoGrantFailedKeys).toHaveLength(0);
+    rerender({ ...props, detail: { ...detail, approvalItems: items } });
+    expect(decideApproval).toHaveBeenCalledTimes(4);
+  });
+
+  it('主动停用后迟到失败不提示重开策略，用户仍可手动批准', async () => {
+    const { result, decideApproval } = setup();
+    let finish!: (applied: boolean) => void;
+    decideApproval.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    act(() => result.current.handleDecide('ap-1', 'grant-session'));
+    act(() => result.current.disableAutoGrant());
+    await act(async () => finish(false));
+    expect(result.current.sessionAutoGrant).toBe(false);
+    expect(result.current.autoGrantFailedKeys).toHaveLength(0);
+    await act(async () => result.current.handleDecide('ap-1', 'grant-session'));
+    expect(decideApproval).toHaveBeenCalledTimes(2);
+    expect(result.current.sessionAutoGrant).toBe(true);
+  });
+
+  it('手工处置只清掉成功项的重试提示，其余失败项不会丢失或自动再批', async () => {
+    const { result, rerender, props, detail, decideApproval } = setup();
+    const items = ['a', 'b'].map((approvalKey) => approval({ approvalKey }));
+    rerender({ ...props, detail: { ...detail, approvalItems: items } });
+    let failFirst!: (applied: boolean) => void;
+    decideApproval.mockImplementationOnce(() => new Promise<boolean>((resolve) => { failFirst = resolve; }))
+      .mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    act(() => result.current.handleDecide('a', 'grant-session'));
+    expect(decideApproval).toHaveBeenCalledTimes(2);
+    await act(async () => failFirst(false));
+    await act(async () => result.current.handleDecide('a', 'grant'));
+    expect([...result.current.autoGrantFailedKeys].sort()).toEqual(['a', 'b']);
+    await act(async () => result.current.handleDecide('a', 'grant'));
+    expect(result.current.autoGrantFailedKeys).toEqual(['b']);
+    await act(async () => result.current.handleDecide('b', 'deny'));
+    expect(result.current.autoGrantFailedKeys).toHaveLength(0);
+    expect(result.current.sessionAutoGrant).toBe(false);
+    expect(decideApproval).toHaveBeenCalledTimes(5);
+  });
+
+  it.each(['grant', 'deny', 'withdraw'] as const)('手动 %s 不开启自动允许', async (decision) => {
+    const { result, decideApproval } = setup();
+    await act(async () => result.current.handleDecide('ap-1', decision));
+    expect(decideApproval).toHaveBeenCalledExactlyOnceWith('ap-1', decision);
+    expect(result.current.sessionAutoGrant).toBe(false);
+  });
+
+  it('切换会话时隔离旧开关与在途请求，详情错位时不处置', async () => {
+    const { result, rerender, props, detail, decideApproval } = setup();
+    let finishOld!: () => void;
+    let finishNew!: () => void;
+    decideApproval.mockImplementationOnce(() => new Promise<void>((resolve) => { finishOld = resolve; }));
+    decideApproval.mockImplementationOnce(() => new Promise<void>((resolve) => { finishNew = resolve; }));
+    act(() => result.current.handleDecide('ap-1', 'grant-session'));
+    const next = { ...detail, sessionId: 'other', approvalItems: [approval({ approvalKey: 'ap-2' })] };
+    rerender({ ...props, sessionId: next.sessionId, detail: next });
+    expect(result.current.sessionAutoGrant).toBe(false);
+    expect(result.current.actingKey).toBeNull();
+    expect(decideApproval).toHaveBeenCalledTimes(1);
+    act(() => result.current.handleDecide('ap-2', 'grant-session'));
+    await act(async () => finishOld());
+    expect(result.current.actingKey).toBe('ap-2');
+    rerender({ ...props, sessionId: next.sessionId });
+    act(() => result.current.handleDecide('ap-1', 'grant-session'));
+    expect(decideApproval.mock.calls).toEqual([['ap-1', 'grant'], ['ap-2', 'grant']]);
+    await act(async () => finishNew());
+    expect(result.current.actingKey).toBeNull();
+  });
+});
+
+describe('审批摘要和复制', () => {
+  it('仅按审批单计数，收起时仍显示待审批数，已撤销的回执无决策按钮', () => {
+    renderTimeline({
+      ...BASE,
+      approvalItems: [approval({ canDecide: false }), approval({ approvalKey: 'old', status: 'revoked' })],
+      toolCalls: [{ toolName: 'terminal_send', status: 'awaiting_approval' }],
+    });
+    const count = screen.getByTestId('workbench-approval-pending-count');
+    const summary = count.closest('summary')!;
+    fireEvent.click(summary);
+    expect(summary.closest('details')?.open).toBe(false);
+    expect(summary.textContent).toContain('审批（2）');
+    expect(count.textContent).toBe('1 项待审批');
+    expect(screen.queryByTestId('workbench-timeline-next-action')).toBeNull();
+    fireEvent.click(summary);
+    expect(screen.getByRole('status').textContent).toContain('已撤销');
+    expect(decisionButtons()).toHaveLength(0);
+  });
+
+  it('仅有参数摘要时，复制真实摘要，不借用其他同名调用的命令，也不触发决策', async () => {
+    const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true);
+    const success = vi.spyOn(message, 'success').mockImplementation(vi.fn());
+    const onDecide = vi.fn();
+    const digest = 'd'.repeat(64);
+    renderTimeline({
+      ...BASE,
+      approvalItems: [approval({ argsDigest: digest, reviewUrl: '/inbox' })],
+      toolCalls: [{ toolName: 'terminal_send', status: 'success', argsPreview: 'another command' }],
+    }, onDecide);
+    expect(screen.queryByTestId('workbench-approval-command')).toBeNull();
+    expect(screen.getByRole('link', { name: '查看审批单' }).getAttribute('href')).toBe('/inbox');
+    fireEvent.click(screen.getByRole('button', { name: '复制参数摘要' }));
+    expect(copy).toHaveBeenCalledExactlyOnceWith(digest);
+    await waitFor(() => expect(success).toHaveBeenCalledExactlyOnceWith('参数摘要已复制'));
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it('只复制匹配的完整命令，拒绝把截断预览当成完整命令，失败反馈不报成功', async () => {
+    await setLanguage('en');
+    const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue(false);
+    const error = vi.spyOn(message, 'error').mockImplementation(vi.fn());
+    const success = vi.spyOn(message, 'success').mockImplementation(vi.fn());
+    const calls = ['x'.repeat(201), 'npm run build'].map((text, i) => ({
+      callId: String(i), toolName: 'terminal_send', status: 'awaiting_approval', argsRaw: { text },
+    }));
+    renderTimeline({
+      ...BASE,
+      approvalItems: calls.map(({ callId }) => ({ ...approval({ approvalKey: callId }), callId })),
+      toolCalls: calls,
+    });
+    expect(screen.getByText('Command preview truncated')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy command' }));
+    expect(copy).toHaveBeenCalledExactlyOnceWith('npm run build');
+    await waitFor(() => expect(error).toHaveBeenCalledExactlyOnceWith('Copy failed. Select and copy the text manually.'));
+    expect(success).not.toHaveBeenCalled();
   });
 });
 

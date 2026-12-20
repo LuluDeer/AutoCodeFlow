@@ -1,16 +1,19 @@
 /**
  * Workbench 工作台试点 · 布局壳层契约（jsdom 单测，Level 2）。
  *
- * 断言范围严格限于：
+ * 断言范围：
  *  · 顶栏只有一个 H1，文案来自 i18n；
  *  · H1 / 会话计数 / 实时 chip 同处一个 meta 容器，且不新增第二个 role=status；
  *  · 三栏 / 两栏 / 单栏分支的 data-layout 与列存在性；
- *  · 既有三个按钮的 testid、可读名、aria-expanded / aria-controls 不变。
+ *  · 只显示能操作的抽屉开关，aria-expanded 跟随实际开合。
+ *  · 检查面板跳转到收起的审批组时，收回抽屉并聚焦选中的单据。
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n, { setLanguage } from '../i18n';
 import WorkbenchShell, { type WorkbenchShellProps } from '../pages/workbench/WorkbenchShell';
+import WorkbenchInspector from '../components/workbench/WorkbenchInspector';
+import { ApprovalList } from '../components/workbench/WorkbenchTimeline';
 
 const originalMatchMedia = window.matchMedia;
 
@@ -77,6 +80,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   window.matchMedia = originalMatchMedia;
 });
 
@@ -159,22 +163,100 @@ describe('WorkbenchShell 工作台试点壳层', () => {
       .toBe('wb-ux-inspector-drawer');
   });
 
-  it.each([1440, 1024, 390])('宽度 %s 下三个按钮的 testid、可读名与 ARIA 契约不变', (width) => {
+  it.each([1440, 1024, 390])('宽度 %s 下常驻栏隐藏对应的抽屉开关', (width) => {
     renderShell(width, { railOpen: false, inspectorOpen: true, sessionCount: 1 });
 
     expect(screen.getByRole('button', { name: label('workbench.v2.startTask') }))
       .toBe(screen.getByTestId('workbench-start-task'));
-    expect(screen.getByRole('button', { name: label('console.wb.sessions') }))
-      .toBe(screen.getByTestId('workbench-rail-toggle'));
-    expect(screen.getByRole('button', { name: label('workbench.layout.inspector') }))
-      .toBe(screen.getByTestId('workbench-inspector-toggle'));
-
     const rail = screen.getByTestId('workbench-rail-toggle');
+    expect(screen.queryByRole('button', { name: label('console.wb.sessions') }))
+      .toBe(width < 820 ? rail : null);
     expect(rail.getAttribute('aria-expanded')).toBe('false');
     expect(rail.getAttribute('aria-controls')).toBe('wb-ux-rail-drawer');
 
     const inspector = screen.getByTestId('workbench-inspector-toggle');
-    expect(inspector.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.queryByRole('button', { name: label('workbench.layout.inspector') }))
+      .toBe(width < 1280 ? inspector : null);
+    expect(inspector.getAttribute('aria-expanded')).toBe('false');
     expect(inspector.getAttribute('aria-controls')).toBe('wb-ux-inspector-drawer');
+  });
+
+  it.each([1440, 1024, 390])('新会话 %s：手动查看说明，按 Esc 关闭并回焦', async (width) => {
+    renderShell(width, { newConversation: true, inspectorOpen: true });
+    const toggle = screen.getByRole('button', { name: label('workbench.layout.inspector') });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('inspector-fixture')).toBeNull();
+    fireEvent.click(toggle);
+    await screen.findByTestId('inspector-fixture');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('inspector-fixture')).toBeNull());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it.each([0, 3])('已有 %s 条历史时新建用两栏，恢复会话后停靠检查面板，返回新建不重开抽屉', async (sessionCount) => {
+    const props = shellProps({ newConversation: true, sessionCount });
+    const shell = renderShell(1440, props);
+    const grid = screen.getByTestId('workbench-shell');
+    expect(grid.getAttribute('data-layout')).toBe('two');
+    expect(screen.getByTestId('workbench-rail-column')).toBeTruthy();
+    expect(screen.queryByTestId('workbench-inspector-column')).toBeNull();
+    fireEvent.click(screen.getByTestId('workbench-inspector-toggle'));
+    await screen.findByTestId('inspector-fixture');
+    shell.rerender(<WorkbenchShell {...props} newConversation={false} />);
+    expect(grid.getAttribute('data-layout')).toBe('three');
+    expect(screen.getByTestId('workbench-inspector-column')).toBeTruthy();
+    shell.rerender(<WorkbenchShell {...props} />);
+    expect(grid.getAttribute('data-layout')).toBe('two');
+    await waitFor(() => expect(screen.queryByTestId('inspector-fixture')).toBeNull());
+  });
+
+  it('从中栏打开检查抽屉后立即按 Esc，焦点回到原入口', async () => {
+    const center = <button type="button" data-testid="center-opener">检查面板</button>;
+    const inspector = <button type="button" data-testid="inspector-fixture">跳转</button>;
+    const shell = renderShell(390, { center, inspector });
+    const opener = screen.getByTestId('center-opener');
+    opener.focus();
+    shell.rerender(<WorkbenchShell {...shellProps({ center, inspector, inspectorRequest: 1 })} />);
+    const row = await screen.findByTestId('inspector-fixture');
+    row.focus();
+    expect(document.activeElement).toBe(row);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('inspector-fixture')).toBeNull());
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it.each([1440, 1024, 390])('宽度 %s 的检查面板打开已收起的审批组并聚焦对应卡片', async (width) => {
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const approvalItems = [
+      { approvalKey: 'old', toolName: 'read', status: 'granted' },
+      { approvalKey: 'current', toolName: 'write', status: 'pending', canDecide: true },
+    ];
+    const detail = {
+      sessionId: 'session', kind: 'chat', status: 'waiting_approval', steps: [], toolCalls: [], approvalItems, artifacts: [],
+    };
+    renderShell(width, {
+      center: <ApprovalList items={approvalItems} actingKey={null} onDecide={vi.fn()} />,
+      inspector: <WorkbenchInspector detail={detail} />,
+    });
+    const group = screen.getByTestId('workbench-approval-pending-count').closest('details')!;
+    fireEvent.click(group.querySelector('summary')!);
+    expect(group.open).toBe(false);
+    const target = group.querySelector<HTMLElement>('[data-approval-key="current"]')!;
+    target.scrollIntoView = vi.fn();
+    if (width < 1280) fireEvent.click(screen.getByTestId('workbench-inspector-toggle'));
+    const rows = await screen.findAllByTestId('workbench-inspector-approval');
+    expect(rows[1].closest('.cxwb-section')?.querySelector('.cxwb-section-count')?.textContent).toBe('1');
+    fireEvent.click(rows[1]);
+    await waitFor(() => expect(document.activeElement).toBe(target));
+    expect(group.open).toBe(true);
+    expect(target.scrollIntoView).toHaveBeenCalledOnce();
+    expect(document.getElementById('wb-ux-inspector-drawer')).toBeNull();
   });
 });

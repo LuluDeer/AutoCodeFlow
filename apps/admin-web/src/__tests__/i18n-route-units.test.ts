@@ -197,6 +197,17 @@ const REMOVED_BY_P4E_ESCALATION_ACTIONABLE = [
   'orch.takeover.disabled',
 ] as const;
 
+/**
+ * 第 12 轮工作台视觉/交互落地：空态 eyebrow 小字被标题层级链取代；
+ * 审批「下一步」引导行与空摘要占位随决策卡重设计移除，三条文案零引用删除。
+ * 与既有死键同口径登记，反向断言钉住「它们确实不在单元里」。
+ */
+const REMOVED_BY_R12_WORKBENCH_COPY = [
+  'console.wb.eyebrow',
+  'console.wb.dockHint',
+  'workbench.approval.noDigest',
+] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
@@ -204,6 +215,7 @@ const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_R26_STREAM_CHIP,
   ...REMOVED_BY_R352_TRIGGER_ACTIONS,
   ...REMOVED_BY_P4E_ESCALATION_ACTIONABLE,
+  ...REMOVED_BY_R12_WORKBENCH_COPY,
   // R374：R7 移除重复「项目范围」chip 后零引用的死键（同既有死键口径）。
   ...['console.scope.label'],
 ]);
