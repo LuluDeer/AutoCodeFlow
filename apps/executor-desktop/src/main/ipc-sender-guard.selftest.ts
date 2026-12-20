@@ -268,7 +268,9 @@ const readMain = (name: string): string => fs.readFileSync(path.join(repoMain, n
     'SYNC: local-agent/ipc.ts 不得从 electron 导入 ipcMain（必须接收 GuardedIpcMain，否则绕过 sender 闸）',
   );
   assert.ok(
-    /export function registerLocalAgentIpcHandlers\(\s*ipcMain:\s*GuardedIpcMain\s*\)/.test(localAgentIpc),
+    // 第一个参数必须仍是 GuardedIpcMain；允许后续可选依赖（仅 selftest 注入用），
+    // 但不能省略/替换闸产物本身。
+    /export function registerLocalAgentIpcHandlers\(\s*ipcMain:\s*GuardedIpcMain\s*(?:,[^)]*)?\)/s.test(localAgentIpc),
     'SYNC: registerLocalAgentIpcHandlers 必须显式接收 GuardedIpcMain',
   );
   const localAgentHandlerCount = (localAgentIpc.match(/ipcMain\.handle\(/g) ?? []).length;

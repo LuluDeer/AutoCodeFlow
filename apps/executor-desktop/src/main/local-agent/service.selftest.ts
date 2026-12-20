@@ -12,117 +12,28 @@ const electronLog = require('electron-log') as { transports?: any; default?: any
   lg.transports.console.level = false;
 }
 import { LocalSessionStore, normalizeLocalSession } from './session-store';
-import { LocalWorkbenchService, startStaleReconcile, type LocalServiceConfigStore } from './service';
-import { setSafeStorageLoader, type SafeStorageLike } from '../token-crypto';
-import type { LlmClient } from '../agent/runtime';
-import type { LocalAgentEvent } from './service';
-import type { LocalProviderConfig, LocalSession, LocalSessionStatus } from './types';
-
-/** 纯内存 store：selftest 不碰磁盘，只验证收敛/读路径的门闩语义。 */
-function memorySessionStore(seed: LocalSession[] = []): LocalSessionStore {
-  const rows = new Map<string, LocalSession>();
-  for (const s of seed) {
-    const normalized = normalizeLocalSession(s);
-    rows.set(normalized.id, normalized);
-  }
-  return {
-    list: async () => [...rows.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    get: async (id: string) => rows.get(id) ?? null,
-    save: async (s: LocalSession) => {
-      const normalized = normalizeLocalSession(s);
-      rows.set(normalized.id, normalized);
-      return normalized;
-    },
-    update: async (id: string, mutate: (s: LocalSession) => void) => {
-      const current = rows.get(id);
-      if (!current) return null;
-      mutate(current);
-      const normalized = normalizeLocalSession(current);
-      rows.set(id, normalized);
-      return normalized;
-    },
-    delete: async (id: string) => rows.delete(id),
-    getWorkspaceApprovalRules: async () => [],
-    addWorkspaceApprovalRule: async () => [],
-    getSessionsDir: () => '',
-  } as unknown as LocalSessionStore;
-}
-
-function staleSeed(id: string, status: LocalSessionStatus, workspaceRoot: string): LocalSession {
-  const timestamp = '2026-01-01T00:00:00.000Z';
-  return {
-    id,
-    title: id,
-    goal: `goal-${id}`,
-    workspaceRoot,
-    status,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    model: 'fake-model',
-    steps: [{ seq: 1, kind: 'user', summary: `goal-${id}`, detail: `goal-${id}`, timestamp }],
-    approvals: [{
-      key: `a-${id}`, title: '待审批', detail: '', createdAt: timestamp,
-      status: 'pending', tool: 'local.trialRun',
-    }],
-  };
-}
-
-const PLAN = JSON.stringify({
-  files: [
-    { path: 'main.js', content: "require('fs').writeFileSync('out.txt','fine');" },
-    { path: 'verify.js', content: "if (require('fs').readFileSync('out.txt','utf8') !== 'fine') process.exit(2);" },
-  ],
-  entry: { interpreter: 'node', path: 'main.js' },
-  notes: 'service selftest',
-});
-
-function memoryConfig(): LocalServiceConfigStore & { rows: any[] } {
-  const rows: any[] = [];
-  return {
-    rows,
-    getLocalAgentProviders: () => rows.map((r) => ({ ...r })),
-    setLocalAgentProviders: (next) => { rows.splice(0, rows.length, ...next.map((r) => ({ ...r }))); },
-    get: (key: string) => key === 'agentPermissionProfile' ? 'standard' : undefined,
-  };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function waitUntil(predicate: () => boolean | Promise<boolean>, label: string): Promise<void> {
-  const deadline = Date.now() + 5_000;
-  while (Date.now() < deadline) {
-    if (await predicate()) return;
-    await sleep(10);
-  }
-  throw new Error(`waitUntil timeout: ${label}`);
-}
+import { LocalWorkbenchService, startStaleReconcile } from './service';
+import type { LocalProviderConfig } from './types';
+import {
+  createBasicServiceHarness,
+  createPermissionServiceHarness,
+  createRaceServiceHarness,
+  createStaleServiceHarness,
+  installServiceSelftestStorageStub,
+  memoryConfig,
+  resetServiceSelftestStorageStub,
+  sleep,
+  waitUntil,
+} from './service-selftest-parts';
 
 async function main(): Promise<void> {
-  setSafeStorageLoader(() => ({
-    isEncryptionAvailable: () => true,
-    encryptString: (p) => Buffer.from(`enc:${p}`, 'utf8'),
-    decryptString: (b) => b.toString('utf8').slice(4),
-  } as SafeStorageLike));
+  installServiceSelftestStorageStub();
 
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'local-service-selftest-'));
   try {
-    const ws = fs.mkdtempSync(path.join(base, 'ws-'));
-    const store = new LocalSessionStore(base);
-    const configStore = memoryConfig();
-    const prompts: string[] = [];
-    const llm: LlmClient = {
-      chat: async ({ messages }) => {
-        prompts.push(messages.map((m) => String(m.content)).join('\n'));
-        return { ok: true, content: PLAN };
-      },
-    };
-    const service = new LocalWorkbenchService({
-      store, configStore, llmFactory: () => llm, approvalRequired: false,
-    });
-    const events: LocalAgentEvent[] = [];
-    const off = service.subscribe((e) => events.push(e));
+    const {
+      ws, configStore, prompts, llm, service, events, off,
+    } = createBasicServiceHarness(base);
 
     // 1. createSession → 跑完 → 事件广播
     const created = await service.createSession({ goal: '产出 out.txt', workspaceRoot: ws, model: 'fake-model' });
@@ -272,23 +183,10 @@ async function main(): Promise<void> {
 
     // 11. 启动期陈旧态收敛：running / waiting_approval → queued（可续跑）+ system step + 审批清理
     {
-      const staleWs = fs.mkdtempSync(path.join(base, 'ws-stale-'));
-      const seed: LocalSession[] = [
-        staleSeed('s-running', 'running', staleWs),
-        staleSeed('s-waiting', 'waiting_approval', staleWs),
-        staleSeed('s-ok', 'succeeded', staleWs),
-        staleSeed('s-fail', 'failed', staleWs),
-        staleSeed('s-cancel', 'cancelled', staleWs),
-        staleSeed('s-idle', 'idle', staleWs),
-      ];
       // 本块用无 provider 的 service：冷恢复保持 queued，才能验证收敛幂等；
       // 有 provider 自动续跑的路径由 consistency.selftest 覆盖。
-      const svc = new LocalWorkbenchService({
-        store: memorySessionStore(seed), configStore: { get: () => undefined, getLocalAgentProviders: () => [], setLocalAgentProviders: () => {} },
-        // 不传 llmFactory：llmFor 抛错 → autoResumeQueued 保持 queued，验证收敛幂等。
-        llmFactory: undefined, approvalRequired: false,
-        now: () => '2026-11-29T04:00:00.000Z',
-      });
+      // 不传 llmFactory：llmFor 抛错 → autoResumeQueued 保持 queued，验证收敛幂等。
+      const { seed, svc } = createStaleServiceHarness(base);
 
       const changed = await svc.reconcileStaleSessions();
       assert.deepEqual(changed.map((s) => s.id).sort(), ['s-running', 's-waiting']);
@@ -318,22 +216,90 @@ async function main(): Promise<void> {
 
     // 12. 竞态门闩：启动收敛未完成时 listSessions / getSession 不得暴露 running
     {
-      const staleWs = fs.mkdtempSync(path.join(base, 'ws-race-'));
-      const raced = new LocalWorkbenchService({
-        store: memorySessionStore([staleSeed('s-race', 'running', staleWs)]),
-        configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: false,
-        now: () => '2026-11-29T04:05:00.000Z',
-      });
+      const { raced } = createRaceServiceHarness(base, llm);
       void startStaleReconcile(raced);
       const listed = await raced.listSessions();
       assert.ok(['queued', 'running'].includes(listed.find((s) => s.id === 's-race')?.status ?? ''), '首屏列表必须是冷恢复态');
       assert.ok(['queued', 'running'].includes((await raced.getSession('s-race'))?.status ?? ''), '详情读取必须是冷恢复态');
     }
 
+    // 13. 单会话权限模式：setPermissionMode 落盘 + 非法模式被拒 + full_access 跳过审批 + plan 只读收紧
+    {
+      const {
+        permStore, permPrompts, permEvents, permSvc, idleSession,
+      } = await createPermissionServiceHarness(base);
+
+      // 13a. 先落盘一个 idle 会话，校验持久化与非法值拒绝
+
+      // 非法模式必须被 service 与 store 拒绝
+      await assert.rejects(
+        () => permSvc.setPermissionMode({ id: idleSession.id, permissionMode: 'yolo' as any }),
+        /非法权限模式/,
+        'service 必须拒绝非法权限模式',
+      );
+      await assert.rejects(
+        () => permStore.setPermissionMode(idleSession.id, 'root' as any),
+        /非法权限模式/,
+        'store 必须拒绝非法权限模式',
+      );
+      // 不存在的会话应抛错
+      await assert.rejects(
+        () => permSvc.setPermissionMode({ id: 'non-existent-id', permissionMode: 'full_access' }),
+        /会话不存在/,
+      );
+
+      // 合法切换为 full_access：落盘、listSessions 透传、并广播 status 事件
+      const updated = await permSvc.setPermissionMode({ id: idleSession.id, permissionMode: 'full_access' });
+      assert.equal(updated.permissionMode, 'full_access');
+      const reloaded = await permStore.get(idleSession.id);
+      assert.equal(reloaded?.permissionMode, 'full_access', 'setPermissionMode 必须落盘持久化');
+      const listed = await permSvc.listSessions();
+      assert.equal(listed.find((s) => s.id === idleSession.id)?.permissionMode, 'full_access', 'listSessions 必须透传 permissionMode');
+      assert.ok(
+        permEvents.some((e) => e.sessionId === idleSession.id && e.type === 'status' && e.session.permissionMode === 'full_access'),
+        'setPermissionMode 必须广播 status 事件',
+      );
+
+      // 13b. full_access 模式下，即使 service.approvalRequired === true，runner 也必须跳过审批直接成功
+      await permSvc.sendMessage({ id: idleSession.id, message: '直接执行产出 out.txt' });
+      const finalFull = await permSvc.waitForRun(idleSession.id);
+      assert.equal(finalFull.status, 'succeeded', `full_access 应直接成功，实际: ${finalFull.status} ${finalFull.error ?? ''}`);
+      assert.equal(finalFull.approvals.length, 0, 'full_access 模式下不应产生任何审批单');
+      assert.ok(
+        !permEvents.some((e) => e.sessionId === idleSession.id && e.session.status === 'waiting_approval'),
+        'full_access 模式下不得进入 waiting_approval',
+      );
+
+      // 13c. plan 模式下，执行期收紧为 minimal（禁止沙箱试跑）且向 LLM 注入只读规划约束
+      permPrompts.length = 0;
+      await permSvc.setPermissionMode({ id: idleSession.id, permissionMode: 'plan' });
+      assert.equal((await permStore.get(idleSession.id))?.permissionMode, 'plan');
+      await permSvc.sendMessage({ id: idleSession.id, message: '只做规划不要执行' });
+      // plan 模式下如果进入试跑仍需审批或被 minimal 拒绝；若进入 waiting_approval 则放行以验证 minimal 阻断执行
+      const planWatcher = (async () => {
+        const deadline = Date.now() + 3_000;
+        while (Date.now() < deadline) {
+          const cur = await permStore.get(idleSession.id);
+          if (!cur || cur.status === 'succeeded' || cur.status === 'failed' || cur.status === 'cancelled') return;
+          if (cur.status === 'waiting_approval') {
+            const p = cur.approvals.find((a) => a.status === 'pending');
+            if (p) await permSvc.decideApproval({ id: idleSession.id, key: p.key, decision: 'grant' });
+          }
+          await sleep(10);
+        }
+      })();
+      const [finalPlan] = await Promise.all([permSvc.waitForRun(idleSession.id), planWatcher]);
+      assert.ok(
+        permPrompts.some((p) => p.includes('只读规划约束（plan 模式）')),
+        'plan 模式必须在进入 LLM 前注入只读规划约束',
+      );
+      assert.notEqual(finalPlan.status, 'succeeded', 'plan 模式收紧为 minimal 后不得执行沙箱试跑成功');
+    }
+
     console.log('local-agent/service selftest ok');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
-    setSafeStorageLoader(null);
+    resetServiceSelftestStorageStub();
   }
 }
 

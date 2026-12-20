@@ -441,16 +441,28 @@ function notifierFailureSelftest(): void {
     preload.includes('getNotifierFailure') && preload.includes("'notifier:get-last-failure'"),
     'TR-08: preload 必须暴露 getNotifierFailure() 桥',
   );
-  const about = fs.readFileSync(
-    path.join(root, 'renderer', 'pages', 'config', 'AboutSection.tsx'),
+  // TR-08 降级提示已随早期拆分从 config/AboutSection.tsx 迁到 settings/GeneralSection.tsx。
+  const general = fs.readFileSync(
+    path.join(root, 'renderer', 'pages', 'settings', 'GeneralSection.tsx'),
     'utf8',
   );
   assert.ok(
-    about.includes('getNotifierFailure') &&
-      about.includes("'cfgx.notifyUnavailable'") &&
-      about.includes('cfg-notify-unavailable'),
-    'TR-08: 设置页「系统通知」下方必须渲染降级提示（走 texts.ts 键）',
+    general.includes('getNotifierFailure') &&
+      general.includes('let cancelled = false') &&
+      general.includes('cancelled = true') &&
+      /ltForLocale\(\s*locale,/.test(general) &&
+      general.includes("'cfgx.notifyUnavailable'") &&
+      general.includes("'cfgx.notifyUnavailableUnsupported'") &&
+      general.includes("'cfgx.notifyUnavailableShowFailed'") &&
+      /data-testid="cfg-notify-unavailable"/.test(general) &&
+      /role="alert"/.test(general) &&
+      /form\.notifyEnabled\s*!==\s*false/.test(general),
+    'TR-08: 设置页「系统通知」下方必须渲染降级提示（DOM/testid/role + texts.ts 键）',
   );
+  const texts = fs.readFileSync(path.join(root, 'renderer', 'local-agent', 'texts.ts'), 'utf8');
+  for (const key of ['cfgx.notifyUnavailable', 'cfgx.notifyUnavailableUnsupported', 'cfgx.notifyUnavailableShowFailed']) {
+    assert.equal(texts.split(`'${key}':`).length - 1, 2, `TR-08: texts.ts 的 zh/en 两表都必须有 ${key}`);
+  }
 }
 
 function main(): void {

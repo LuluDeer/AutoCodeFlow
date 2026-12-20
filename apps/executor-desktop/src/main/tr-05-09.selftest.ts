@@ -233,10 +233,21 @@ function tr05RendererSelftest(): void {
       ioResult.includes('texts.upToDate('),
     'TR-05: io-result.planUpdateCheckText 必须识别 upToDate 终态并调用 upToDate 文案',
   );
-  const configPage = fs.readFileSync(path.join(root, 'pages', 'ConfigPage.tsx'), 'utf-8');
+  // TR-05 的文案装配点已随早期拆分从 ConfigPage.tsx 迁到 settings/use-config-io-state.ts。
+  const ioState = fs.readFileSync(path.join(root, 'pages', 'settings', 'use-config-io-state.ts'), 'utf-8');
   assert.ok(
-    configPage.includes("ltForLocale(locale, 'cfgx.checkUpToDate', version)"),
-    'TR-05: ConfigPage 必须把 upToDate 文案接到 texts.ts 的 cfgx.checkUpToDate（i18n.ts 零增量）',
+    /upToDate:\s*\(version:\s*string\)\s*=>\s*ltForLocale\(locale,\s*'cfgx\.checkUpToDate',\s*version\)/.test(ioState),
+    'TR-05: settings/use-config-io-state 必须把 upToDate 文案接到 texts.ts 的 cfgx.checkUpToDate（i18n.ts 零增量）',
+  );
+  const configState = fs.readFileSync(path.join(root, 'pages', 'settings', 'use-config-state.ts'), 'utf-8');
+  assert.ok(
+    configState.includes('useConfigIoState('),
+    'TR-05: 设置页状态必须装配 useConfigIoState（文案装配点可达）',
+  );
+  const i18n = fs.readFileSync(path.join(root, 'i18n.ts'), 'utf-8');
+  assert.ok(
+    !i18n.includes("'cfgx.checkUpToDate'"),
+    'TR-05: cfgx.checkUpToDate 必须只存在于 texts.ts（i18n.ts 零增量）',
   );
   const texts = fs.readFileSync(path.join(root, 'local-agent', 'texts.ts'), 'utf-8');
   assert.equal(
@@ -277,11 +288,18 @@ function tr08WiringSelftest(): void {
     preload.includes('getNotifierFailure') && preload.includes("'notifier:get-last-failure'"),
     'TR-08: preload 必须暴露 getNotifierFailure() 桥',
   );
-  const about = fs.readFileSync(path.join(root, 'renderer', 'pages', 'config', 'AboutSection.tsx'), 'utf-8');
+  // TR-08 降级提示已随早期拆分从 config/AboutSection.tsx 迁到 settings/GeneralSection.tsx。
+  const general = fs.readFileSync(path.join(root, 'renderer', 'pages', 'settings', 'GeneralSection.tsx'), 'utf-8');
   assert.ok(
-    about.includes('getNotifierFailure') &&
-      about.includes("'cfgx.notifyUnavailable'") &&
-      about.includes('cfg-notify-unavailable'),
+    general.includes('getNotifierFailure') &&
+      general.includes('let cancelled = false') &&
+      /ltForLocale\(\s*locale,/.test(general) &&
+      general.includes("'cfgx.notifyUnavailable'") &&
+      general.includes("'cfgx.notifyUnavailableUnsupported'") &&
+      general.includes("'cfgx.notifyUnavailableShowFailed'") &&
+      /data-testid="cfg-notify-unavailable"/.test(general) &&
+      /role="alert"/.test(general) &&
+      /form\.notifyEnabled\s*!==\s*false/.test(general),
     'TR-08: 设置页「系统通知」下方必须渲染降级提示（走 texts.ts 键）',
   );
   const texts = fs.readFileSync(path.join(root, 'renderer', 'local-agent', 'texts.ts'), 'utf-8');

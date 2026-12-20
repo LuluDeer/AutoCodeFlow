@@ -3,8 +3,8 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { listWorkspaceFiles, readWorkspaceFile } from './workspace';
-import { resolveIpcWorkspaceRoot } from './ipc';
+import { WORKSPACE_FILE_MAX_BYTES, listWorkspaceFiles, readWorkspaceFile } from './workspace';
+import { listWorkspaceFilesFromIpc, resolveIpcWorkspaceRoot } from './ipc';
 import {
   collectTrustedWorkspaceRoots,
   isSystemRootPath,
@@ -88,6 +88,9 @@ async function main(): Promise<void> {
         fs.rmSync(d, { recursive: true, force: true });
       }
     }
+
+    // 1c/1d. R20：showHidden 默认不变 + 显式放行；IPC 只认严格布尔 true。
+    await testShowHidden(outside);
 
     // 2. 读取正常
     const source = 'export const a = 1;\n';
@@ -238,9 +241,89 @@ async function main(): Promise<void> {
     assert.equal(textRead.binary, undefined, '普通文本不得误标 binary');
     assert.equal(textRead.omittedReason, undefined, '普通文本不得带省略原因');
 
-    console.log('local-agent/workspace selftest ok (9 groups)');
+    console.log('local-agent/workspace selftest ok (10 groups, incl. R20 showHidden)');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+/** R20：默认与显式 showHidden 的真落盘断言；独立函数避免 selftest 主函数超限。 */
+async function testShowHidden(outside: string): Promise<void> {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'local-ws-hidden-'));
+  try {
+    for (const dir of ['src', '.github', '.git', 'node_modules/pkg', 'dist', 'build']) {
+      fs.mkdirSync(path.join(d, dir), { recursive: true });
+    }
+    fs.writeFileSync(path.join(d, 'src', 'a.ts'), 'export const a = 1;\n');
+    fs.writeFileSync(path.join(d, '.env'), 'SECRET=1');
+    fs.writeFileSync(path.join(d, '.gitignore'), 'node_modules\n');
+    fs.writeFileSync(path.join(d, '.github', 'config.yml'), 'name: ci\n');
+    fs.writeFileSync(path.join(d, '.git', 'config'), '[core]');
+    fs.writeFileSync(path.join(d, 'node_modules', 'pkg', 'index.js'), 'module.exports=1');
+    fs.writeFileSync(path.join(d, 'dist', 'bundle.js'), 'bundle');
+    fs.writeFileSync(path.join(d, 'build', 'out.js'), 'out');
+    fs.writeFileSync(path.join(d, '.hidden-big.bin'), Buffer.alloc(WORKSPACE_FILE_MAX_BYTES + 1));
+    fs.symlinkSync(outside, path.join(d, '.hidden-link'));
+    fs.symlinkSync(outside, path.join(d, 'link'));
+
+    const off = listWorkspaceFiles(d);
+    assert.equal(off.includes('.env'), false, '默认不得列隐藏文件');
+    assert.equal(off.includes('.github/config.yml'), false, '默认不得列隐藏目录内容');
+    assert.equal(off.includes('.hidden-big.bin'), false, '默认不得列隐藏的超限文件');
+    assert.ok(off.includes('src/a.ts'), '默认仍列普通文件');
+
+    const on = listWorkspaceFiles(d, undefined, true);
+    assert.ok(on.includes('.env'), 'showHidden=true 必须包含 .env');
+    assert.ok(on.includes('.github/config.yml'), 'showHidden=true 必须递归隐藏目录');
+    assert.ok(on.includes('.gitignore'), 'showHidden=true 必须包含隐藏文件 .gitignore');
+    assert.ok(on.includes('src/a.ts'), '普通文件不受 showHidden 影响');
+    for (const reserved of ['.git/config', 'node_modules/pkg/index.js', 'dist/bundle.js', 'build/out.js']) {
+      assert.equal(on.includes(reserved), false, `showHidden=true 仍必须排除 ${reserved}`);
+    }
+    assert.equal(on.includes('link') || on.some((f) => f.includes('.hidden-link')), false,
+      'showHidden=true 也不得跟随或列出符号链接');
+    assert.equal(on.includes('.hidden-big.bin'), false, '隐藏的超限文件仍按 2MB 跳过');
+    assert.equal(on.total, 4, 'total 只计可见且未超限的 4 个文件');
+    assert.equal(on.truncated, false);
+    assert.deepEqual([...on], [...on].sort(), 'showHidden 结果仍稳定排序');
+
+    const capped = listWorkspaceFiles(d, 2, true);
+    assert.equal(capped.length, 2, 'showHidden 不改变 max 截断');
+    assert.deepEqual([...capped], ['.env', '.github/config.yml'], '仍按全局排序取前 N');
+    assert.equal(capped.total, 4, 'truncated 判定仍基于全量命中');
+    assert.equal(capped.truncated, true);
+    const clamped = listWorkspaceFiles(d, 9999, true);
+    assert.equal(clamped.length, 4, 'showHidden 不绕过 500 硬顶（此处共 4 个）');
+    // 默认 max/total/truncated 与显式 false 完全一致（旧路径不变）。
+    const legacy = listWorkspaceFiles(d);
+    const explicitOff = listWorkspaceFiles(d, undefined, false);
+    assert.deepEqual([...legacy], [...explicitOff], '显式 false 与旧两参调用结果一致');
+    assert.equal(legacy.total, explicitOff.total);
+    assert.equal(legacy.truncated, explicitOff.truncated);
+
+    // 1d. R20 IPC：对象 showHidden===true 才生效；字符串旧输入/非布尔按 false。
+    const deps = {
+      getRecentWorkspaces: () => [d],
+      listSessions: async () => [],
+    };
+    const viaIpcOn = await listWorkspaceFilesFromIpc({ workspaceRoot: d, showHidden: true }, deps);
+    assert.ok(viaIpcOn.includes('.env'), 'IPC showHidden===true 必须放行隐藏文件');
+    assert.equal(viaIpcOn.some((f) => f.startsWith('.git/')), false, 'IPC 仍不得放行 .git');
+    assert.equal((await listWorkspaceFilesFromIpc(d, deps)).includes('.env'), false,
+      '字符串旧输入按 false');
+    assert.equal((await listWorkspaceFilesFromIpc({ workspaceRoot: d }, deps)).includes('.env'), false,
+      '对象缺 showHidden 按 false');
+    for (const bad of ['true', 1, 0, {}, [], null] as const) {
+      const viaIpcBad = await listWorkspaceFilesFromIpc({ workspaceRoot: d, showHidden: bad }, deps);
+      assert.equal(viaIpcBad.includes('.env'), false, `非布尔 showHidden=${String(bad)} 必须按 false`);
+    }
+    assert.equal(
+      (await listWorkspaceFilesFromIpc({ workspaceRoot: d, showHidden: false }, deps)).includes('.env'),
+      false,
+      'showHidden=false 按 false',
+    );
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
   }
 }
 

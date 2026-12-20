@@ -215,6 +215,10 @@ function main(): void {
         false,
         '合法 pullMode=false 必须透传（显式关闭是有效语义）',
       );
+      // R14：gitWriteEnabled 同走布尔白名单，不得强转；显式 false 透传。
+      assert.ok(!('gitWriteEnabled' in sanitizeConfigInput({ gitWriteEnabled: 'false' })), "gitWriteEnabled 'false' 必须丢弃");
+      assert.strictEqual(sanitizeConfigInput({ gitWriteEnabled: false }).gitWriteEnabled, false, '显式 false 必须透传');
+      assert.strictEqual(sanitizeConfigInput({ gitWriteEnabled: true }).gitWriteEnabled, true, 'true 必须透传');
 
       // 合法 workDir 必须保留
       assert.strictEqual(
