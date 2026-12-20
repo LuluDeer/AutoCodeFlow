@@ -1,0 +1,365 @@
+import React from 'react';
+import { Play, Square } from 'lucide-react';
+import { Button, cn, StatusDot, type StatusTone } from '../../ui';
+import type { Lt, OverviewTextKey } from './overview-texts';
+
+export type OverviewState = 'online' | 'offline' | 'pending' | 'stopped' | 'unknown';
+export type HealthState = 'ok' | 'warn' | 'bad' | 'unknown';
+export type AgentState = 'on' | 'off' | 'unknown';
+
+export interface HealthRowView {
+  id: string;
+  label: string;
+  state: HealthState;
+  value: string;
+  detail: string;
+  updated: string;
+}
+
+export interface FailureRowView {
+  id: string;
+  name: string;
+  time: string;
+  reason: string;
+}
+
+const STATUS_LABEL: Record<OverviewState, OverviewTextKey> = {
+  online: 'overview.status.online',
+  offline: 'overview.status.offline',
+  pending: 'overview.status.pending',
+  stopped: 'overview.status.stopped',
+  unknown: 'overview.status.unknown',
+};
+const STATUS_TONE: Record<OverviewState, StatusTone> = {
+  online: 'success',
+  offline: 'danger',
+  pending: 'warning',
+  stopped: 'neutral',
+  unknown: 'neutral',
+};
+const CENTER_LABEL: Record<HealthState, OverviewTextKey> = {
+  ok: 'overview.status.center.ok',
+  warn: 'overview.status.center.warn',
+  bad: 'overview.status.center.bad',
+  unknown: 'overview.status.center.unknown',
+};
+const HEALTH_LABEL: Record<HealthState, OverviewTextKey> = {
+  ok: 'overview.health.state.ok',
+  warn: 'overview.health.state.warn',
+  bad: 'overview.health.state.bad',
+  unknown: 'overview.health.state.unknown',
+};
+const HEALTH_TONE: Record<HealthState, StatusTone> = {
+  ok: 'success',
+  warn: 'warning',
+  bad: 'danger',
+  unknown: 'neutral',
+};
+const AGENT_LABEL: Record<AgentState, OverviewTextKey> = {
+  on: 'overview.status.agent.on',
+  off: 'overview.status.agent.off',
+  unknown: 'overview.status.agent.unknown',
+};
+const HEALTH_CLASS: Record<HealthState, string> = {
+  ok: 'bg-success-soft text-success',
+  warn: 'bg-warning-soft text-warning',
+  bad: 'bg-danger-soft text-danger',
+  unknown: 'bg-subtle text-fg-muted',
+};
+
+function successRate(total: number | null, success: number | null): number | null {
+  if (total === null || total <= 0 || success === null) return null;
+  return Math.round((success / total) * 100);
+}
+
+function SectionTitle({ title, action, t }: {
+  title: string;
+  action?: React.JSX.Element;
+  t: Lt;
+}): React.JSX.Element {
+  return (
+    <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+      <h2 className="truncate text-ui-base font-semibold text-fg-primary">{title}</h2>
+      {action ?? <span className="text-ui-caption text-fg-subtle">{t('overview.dash')}</span>}
+    </div>
+  );
+}
+
+export function StatusBelt(props: {
+  state: OverviewState;
+  center: HealthState;
+  agent: AgentState;
+  port: number | null;
+  running: number | null;
+  limit: number | null;
+  centerHost: string;
+  failed?: number | null;
+  canStart: boolean;
+  canStop: boolean;
+  acting: 'start' | 'stop' | null;
+  bridgeMissing?: boolean;
+  onStart(): void;
+  onStop(): void;
+  t: Lt;
+}): React.JSX.Element {
+  const { t, acting } = props;
+  const dash = t('overview.dash');
+  const [confirmingStop, setConfirmingStop] = React.useState(false);
+  const failed = props.failed ?? null;
+  const centerValue = props.centerHost
+    ? `${t(CENTER_LABEL[props.center])} · ${props.centerHost}`
+    : t(CENTER_LABEL[props.center]);
+  const portText = props.port === null ? dash : String(props.port);
+  const concurrencyText = `${props.running ?? dash}/${props.limit ?? dash}`;
+  const capacityText = `${t('overview.status.concurrency')} ${concurrencyText} · ${t('overview.status.port')} ${portText}`;
+  const pendingText = failed === null ? dash : t('overview.hero.pending', failed);
+  const stopMode = props.state === 'online' || props.state === 'pending' || props.canStop;
+
+  return (
+    <section data-testid="overview-status-belt"
+      className="min-w-0 rounded-card border border-border-subtle bg-panel p-4">
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">
+        <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-3">
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="flex min-w-0 items-center gap-1.5 text-ui-caption text-fg-muted">
+              <StatusDot tone={STATUS_TONE[props.state]} className="size-2.5" />
+              <span>{t('overview.status.label')}</span>
+            </span>
+            <span className="text-ui-xl font-semibold leading-tight text-fg-primary">{t(STATUS_LABEL[props.state])}</span>
+          </div>
+          <div className="flex min-w-0 flex-col justify-center gap-1">
+            <span className="text-ui-caption text-fg-muted">{t('overview.hero.capacity')}</span>
+            <span className="min-w-0 text-ui-base font-semibold tabular-nums text-fg-primary" title={capacityText}>{capacityText}</span>
+          </div>
+          <div className="flex min-w-0 flex-col justify-center gap-1">
+            <span className="text-ui-caption text-fg-muted">{t('overview.hero.pendingLabel')}</span>
+            <span className="min-w-0 text-ui-base font-semibold tabular-nums text-fg-primary">{pendingText}</span>
+          </div>
+        </div>
+        <div className="app-no-drag flex shrink-0 items-center gap-1.5">
+          {stopMode ? (
+            confirmingStop ? (
+              <>
+                <span className="max-w-[14rem] text-ui-caption text-fg-muted">{t('overview.action.stopConfirmHint')}</span>
+                <Button size="sm" variant="danger-subtle"
+                  onClick={() => { setConfirmingStop(false); props.onStop(); }}
+                  disabled={!props.canStop || acting !== null} title={t('overview.action.stopHint')}
+                  data-testid="overview-stop-confirm" aria-label={t('overview.action.stop')}>
+                  <Square aria-hidden="true" />
+                  {t('overview.action.confirmStop')}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmingStop(false)}>
+                  {t('overview.action.cancel')}
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" variant="danger-subtle" onClick={() => setConfirmingStop(true)}
+                disabled={!props.canStop || acting !== null} title={t('overview.action.stopHint')}
+                data-testid="overview-stop" aria-label={t('overview.action.stop')}>
+                <Square aria-hidden="true" />
+                {acting === 'stop' ? t('overview.action.stopping') : t('overview.action.stop')}
+              </Button>
+            )
+          ) : (
+            <Button size="sm" variant="primary" onClick={props.onStart}
+              disabled={!props.canStart || acting !== null} title={t('overview.action.startHint')}
+              data-testid="overview-start" aria-label={t('overview.action.start')}>
+              <Play aria-hidden="true" />
+              {acting === 'start' ? t('overview.action.starting') : t('overview.action.start')}
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="mt-4 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 border-t border-border-subtle pt-3 text-ui-caption text-fg-muted">
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <StatusDot tone={HEALTH_TONE[props.center]} className="size-1.5" />
+          <span>{t('overview.status.center')}</span>
+          <span className="min-w-0 truncate text-fg-secondary" title={centerValue}>{centerValue}</span>
+        </span>
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <StatusDot tone={props.agent === 'on' ? 'accent' : 'neutral'} className="size-1.5" />
+          <span>{t('overview.status.agent')}</span>
+          <span className="text-fg-secondary">{t(AGENT_LABEL[props.agent])}</span>
+        </span>
+      </div>
+    </section>
+  );
+}
+
+export function KpiRow(props: {
+  total: number | null;
+  success: number | null;
+  failed: number | null;
+  running: number | null;
+  t: Lt;
+}): React.JSX.Element {
+  const { t } = props;
+  const dash = t('overview.dash');
+  const rate = successRate(props.total, props.success);
+  const items: Array<{ id: string; label: string; value: string | number; hint: string; tone?: StatusTone }> = [
+    { id: 'total', label: t('overview.kpi.total'), value: props.total ?? dash, hint: t('overview.kpi.totalHint') },
+    { id: 'success', label: t('overview.kpi.success'), value: props.success ?? dash, hint: t('overview.kpi.successHint'), tone: 'success' },
+    { id: 'failed', label: t('overview.kpi.failed'), value: props.failed ?? dash, hint: t('overview.kpi.failedHint'), tone: 'danger' },
+    { id: 'running', label: t('overview.kpi.running'), value: props.running ?? dash, hint: t('overview.kpi.runningHint'), tone: 'warning' },
+  ];
+  return (
+    <section data-testid="overview-kpi"
+      className="min-w-0 rounded-card border border-border-subtle bg-panel p-4">
+      <div className="mb-3 flex min-w-0 flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-ui-caption font-semibold text-fg-primary">{t('overview.kpi.title')}</h2>
+        <span className="text-ui-caption tabular-nums text-fg-muted">
+          {t('overview.kpi.successRate')}{' '}
+          <span className="font-semibold text-fg-primary">{rate === null ? dash : `${rate}%`}</span>
+        </span>
+      </div>
+      <div className="grid min-w-0 grid-cols-2 gap-px overflow-hidden rounded-control border border-border-subtle bg-border-subtle sm:grid-cols-4">
+        {items.map((item) => (
+          <div key={item.id} data-testid={`overview-kpi-${item.id}`}
+            className="flex min-w-0 flex-col gap-0.5 bg-panel px-4 py-3">
+            <span className="flex min-w-0 items-center gap-1.5 text-ui-caption text-fg-muted">
+              {item.tone ? <StatusDot tone={item.tone} className="size-1.5" /> : null}
+              <span className="truncate">{item.label}</span>
+            </span>
+            <span className="text-ui-lg font-semibold tabular-nums text-fg-primary">{item.value}</span>
+            <span className="truncate text-ui-caption text-fg-subtle">{item.hint}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function HealthMatrix(props: {
+  rows: readonly HealthRowView[] | null;
+  updated?: string;
+  loading?: boolean;
+  onRetry?: () => void;
+  t: Lt;
+}): React.JSX.Element {
+  const { t } = props;
+  const updated = props.updated ?? props.rows?.[0]?.updated ?? '';
+  return (
+    <section data-testid="overview-health" className="min-w-0 rounded-card border border-border-subtle bg-panel p-4">
+      <SectionTitle title={t('overview.health.title')} t={t}
+        action={<span className="text-ui-caption tabular-nums text-fg-muted">{updated ? t('overview.updated', updated) : t('overview.dash')}</span>} />
+      <div className="grid grid-cols-[minmax(5rem,0.8fr)_minmax(4rem,0.5fr)_minmax(0,2fr)] gap-x-2 border-b border-border-subtle pb-1 text-ui-caption text-fg-subtle">
+        <span>{t('overview.health.column.item')}</span>
+        <span>{t('overview.health.column.state')}</span>
+        <span>{t('overview.health.column.detail')}</span>
+      </div>
+      {props.rows === null || props.rows.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 py-6 text-center text-ui-caption text-fg-muted">
+          <span>{props.loading ? t('overview.health.loading') : t('overview.health.empty')}</span>
+          {!props.loading && props.onRetry ? (
+            <Button size="xs" variant="secondary" onClick={props.onRetry}>{t('overview.health.retry')}</Button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="divide-y divide-border-subtle">
+          {props.rows.map((row) => (
+            <div key={row.id} data-testid={`overview-health-${row.id}`}
+              className="grid grid-cols-[minmax(5rem,0.8fr)_minmax(4rem,0.5fr)_minmax(0,2fr)] items-center gap-x-2 py-2 text-ui-caption">
+              <span className="truncate text-fg-primary" title={row.label}>{row.label}</span>
+              <span className={cn('inline-flex w-fit items-center gap-1 rounded-sm px-1 py-0.5', HEALTH_CLASS[row.state])}>
+                <StatusDot tone={HEALTH_TONE[row.state]} className="size-1" />
+                <span title={t(HEALTH_LABEL[row.state])}>{row.value || t('overview.dash')}</span>
+              </span>
+              <span className="min-w-0 truncate text-fg-secondary" title={row.detail || row.value}>
+                {row.detail || t('overview.dash')}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function FailureList(props: {
+  rows: readonly FailureRowView[] | null;
+  onOpenHistory(executionId?: string): void;
+  onOpenLog?: () => void;
+  t: Lt;
+}): React.JSX.Element {
+  const { t } = props;
+  return (
+    <section data-testid="overview-failures" className="min-w-0 rounded-card border border-border-subtle bg-panel p-4">
+      <SectionTitle title={t('overview.failure.title')} t={t}
+        action={
+          <Button size="xs" variant="ghost" onClick={() => props.onOpenHistory()}
+            data-testid="overview-failures-all" aria-label={t('overview.failure.openAll')}>
+            {t('overview.failure.openAll')}
+          </Button>
+        } />
+      {props.rows === null || props.rows.length === 0 ? (
+        <div className="py-6 text-center text-ui-caption text-fg-muted">{t('overview.failure.empty')}</div>
+      ) : (
+        <div>
+          <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,0.55fr)_minmax(0,1.7fr)] gap-2 border-b border-border-subtle pb-1 text-ui-caption text-fg-subtle">
+            <span>{t('overview.failure.column.name')}</span>
+            <span>{t('overview.failure.column.time')}</span>
+            <span>{t('overview.failure.column.reason')}</span>
+          </div>
+          <div className="divide-y divide-border-subtle">
+            {props.rows.map((row) => (
+              <button key={row.id} type="button" onClick={() => props.onOpenHistory(row.id)}
+                data-testid={`overview-failure-${row.id}`} title={t('overview.failure.openDetail')}
+                className="grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1.1fr)_minmax(0,0.55fr)_minmax(0,1.7fr)] items-start gap-2 py-2 text-left hover:bg-menu-hover">
+                <span className="line-clamp-2 text-ui-caption font-medium text-fg-primary" title={row.name}>{row.name}</span>
+                <span className="text-ui-caption tabular-nums text-fg-muted">{row.time}</span>
+                <span className="line-clamp-2 text-ui-caption text-fg-secondary" title={row.reason}>{row.reason}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function LogTail(props: {
+  lines: readonly string[];
+  waiting: boolean;
+  onOpen(): void;
+  t: Lt;
+}): React.JSX.Element {
+  const { t } = props;
+  return (
+    <section data-testid="overview-log-tail" className="min-w-0 rounded-card border border-border-subtle bg-panel p-4">
+      <SectionTitle title={t('overview.logs.title')} t={t}
+        action={
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="text-ui-caption tabular-nums text-fg-subtle">{t('overview.logs.count', props.lines.length)}</span>
+            <Button size="xs" variant="ghost" onClick={props.onOpen}
+              data-testid="overview-logs-open" aria-label={t('overview.logs.open')}>
+              {t('overview.logs.open')}
+            </Button>
+          </div>
+        } />
+      {props.lines.length === 0 ? (
+        <div className="py-4 text-center text-ui-caption text-fg-muted">
+          {props.waiting ? t('overview.logs.waiting') : t('overview.logs.empty')}
+        </div>
+      ) : (
+        <div className="h-[200px] min-w-0 overflow-y-auto rounded-control bg-[var(--log-bg)] px-3 py-2 font-mono text-ui-caption leading-relaxed text-[var(--log-fg)]">
+          {props.lines.map((line, index) => {
+            const number = String(index + 1).padStart(2, '0');
+            const stamped = /^\s*\[/.test(line);
+            const tone = /\b(error|failed)\b/i.test(line)
+              ? 'text-[var(--log-error)]'
+              : /\bwarn(ing)?\b/i.test(line) ? 'text-[var(--log-warn)]' : '';
+            return (
+              <div key={`${index}-${line.slice(0, 24)}`} data-line={number}
+                className={cn('flex min-w-0 gap-2 whitespace-pre-wrap break-words', tone)}>
+                {stamped ? null : (
+                  <span aria-hidden="true" className="w-5 shrink-0 select-none text-right tabular-nums opacity-60">{number}</span>
+                )}
+                <span className="min-w-0 break-words">{line}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
