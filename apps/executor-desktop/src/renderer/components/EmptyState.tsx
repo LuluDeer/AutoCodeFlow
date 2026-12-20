@@ -1,13 +1,11 @@
 import React from 'react';
 import Icon, { type IconName } from './Icon';
+import { cn } from '../ui';
 
 /**
- * 空态家族（V4-5 V-09 收口）：此前列表空态/向导 hero/日志行内小字三种
- * 「没有内容」各画一套——统一为一个组件两档尺寸：
- *  - page：页面级空态（虚线框 + 48px 图标底板 + 标题 + 说明 + 行动区），
- *    历史/应用页空态用这一档；
- *  - inline：留作后续行内空态接入（当前日志查看器空态保持原样，二期统一）。
- * 行动区（按钮）由调用方以 children 传入，顺序语义：标题 → 说明 → 提示 → 行动。
+ * 页面/面板级空态：图标底板 + 一句话标题 + 可选说明与单个 CTA。
+ * 结构约定：空态只给一个主操作；说明文字次级色；不要堆叠第二、第三个按钮。
+ * `size="large"` 用于整页空态（图标 11 · 标题 24 · 纵向 12）；面板内默认 `default`。
  */
 interface EmptyStateProps {
   icon: IconName;
@@ -15,14 +13,43 @@ interface EmptyStateProps {
   children?: React.ReactNode;
   /** 补充类名（如需要覆盖 flex:1 的场景） */
   className?: string;
+  /** 尺寸档位：default 面板内密度 / large 整页空态 */
+  size?: 'default' | 'large';
 }
 
-export default function EmptyState({ icon, title, children, className }: EmptyStateProps) {
+export default function EmptyState({ icon, title, children, className, size = 'default' }: EmptyStateProps) {
+  const large = size === 'large';
+
   return (
-    <div className={`empty-state${className ? ` ${className}` : ''}`}>
-      <span className="empty-state-icon" aria-hidden="true"><Icon name={icon} /></span>
-      <strong>{title}</strong>
-      {children}
+    <div
+      className={cn(
+        'empty-state flex flex-col items-center justify-center rounded-card border border-border-subtle bg-subtle/30 px-6 text-center',
+        large ? 'py-12' : 'py-8',
+        className,
+      )}
+    >
+      <span
+        className={cn(
+          'empty-state-icon mb-3 flex items-center justify-center rounded-card border border-border-subtle bg-elevated text-fg-muted shadow-xs [&_svg]:size-5',
+          large ? 'size-11' : 'size-10',
+        )}
+        aria-hidden="true"
+      >
+        <Icon name={icon} />
+      </span>
+      <strong
+        className={cn(
+          'empty-state-title font-semibold text-fg-primary',
+          large ? 'text-2xl leading-tight' : 'text-base',
+        )}
+      >
+        {title}
+      </strong>
+      {children && (
+        <div className="mt-2 flex max-w-sm flex-col items-center gap-2 text-sm text-fg-muted">
+          {children}
+        </div>
+      )}
     </div>
   );
 }
