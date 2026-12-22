@@ -17,7 +17,7 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import WorkbenchComposer, { type ComposerDraft } from '../../components/workbench/WorkbenchComposer';
-import WorkbenchTimeline, { type WorkbenchApprovalAction } from '../../components/workbench/WorkbenchTimeline';
+import WorkbenchTimeline, { type WorkbenchApprovalDecide } from '../../components/workbench/WorkbenchTimeline';
 import StateError from '../../components/StateError';
 import type { WorkbenchSessionDetail } from './types-public';
 import { clip } from './format';
@@ -62,7 +62,7 @@ export interface WorkbenchCenterProps {
   onDraftChange?: (dirty: boolean) => void;
   onCancel: () => void;
   cancelConfirmation?: { description: string; okText: string; cancelText: string };
-  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onDecide: WorkbenchApprovalDecide;
   onRetry: (text: string) => void;
   onOpenInspector?: () => void;
   /** 员工会话草稿态（员工工位 v1）：null 表示通用态。 */

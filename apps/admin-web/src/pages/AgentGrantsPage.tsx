@@ -4,8 +4,8 @@
  * 数据源：`GET /agent/grants`（R309 只读面）。页面做汇总卡 + 筛选 + 服务端
  * 分页盘点，并在操作列提供行内撤销（复用会话级撤销端点
  * `POST /agent/sessions/:id/grants/:approvalKey/revoke`，二次确认 + 可选原因）。
- * 不批量撤销（跨会话批量本轮不做）；跨会话的授权治理仍由会话详情
- * 审批 tab（SessionGrantsPanel）承担。
+ * R34 起支持当前页多选后的批量撤销（无后端批量端点：逐项串行调同一撤销 API，
+ * 逐条展示失败并可只重试失败项）；跨会话的授权治理仍由会话详情审批 tab 承担。
  *
  * 本文件只保留状态编排与三态装配；KPI 卡组、筛选区、表格列定义已外提至
  * `pages/agent-grants/`（size-caps 函数体上限）：
@@ -43,8 +43,14 @@ import GrantKpiCards from './agent-grants/GrantKpiCards';
 import GrantFilters from './agent-grants/GrantFilters';
 import { buildGrantColumns } from './agent-grants/GrantColumns';
 import AgentGrantsMobileList from './agent-grants/AgentGrantsMobileList';
+import GrantBatchBar from './agent-grants/GrantBatchBar';
+import GrantBatchResultAlert from './agent-grants/GrantBatchResultAlert';
+import { useGrantBatchRevoke } from './agent-grants/useGrantBatchRevoke';
 import { normalizePolicyState, type PolicyState } from './agent-grants/shared';
 import '../i18n';
+
+/** 无数据时的稳定空数组（避免每次渲染新建数组导致批量 hook 依赖抖动）。 */
+const EMPTY_GRANT_ITEMS: AgentGrantInventoryItem[] = [];
 
 export default function AgentGrantsPage() {
   const { t } = useTranslation();
@@ -58,17 +64,14 @@ export default function AgentGrantsPage() {
   const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
   const [username, setUsername] = useState<string | undefined>(() => searchParams.get('username') || undefined);
   const [toolName, setToolName] = useState<string | undefined>(() => searchParams.get('toolName') || undefined);
-  const [policyState, setPolicyState] = useState<PolicyState | undefined>(
-    () => normalizePolicyState(searchParams.get('policyState')));
+  const [policyState, setPolicyState] = useState<PolicyState | undefined>(() => normalizePolicyState(searchParams.get('policyState')));
 
   useUrlStateSync(
     { page, pageSize, username, toolName, policyState },
     { page: 1, pageSize: DEFAULT_PAGE_SIZE, username: undefined, toolName: undefined, policyState: undefined },
     {
-      page: (v) => setPage(parsePage(v)),
-      pageSize: (v) => setPageSize(parsePageSize(v)),
-      username: (v) => setUsername(v || undefined),
-      toolName: (v) => setToolName(v || undefined),
+      page: (v) => setPage(parsePage(v)), pageSize: (v) => setPageSize(parsePageSize(v)),
+      username: (v) => setUsername(v || undefined), toolName: (v) => setToolName(v || undefined),
       policyState: (v) => setPolicyState(normalizePolicyState(v)),
     },
   );
@@ -85,20 +88,23 @@ export default function AgentGrantsPage() {
   const [error, setError] = useState<unknown>(null);
   const [data, setData] = useState<AgentGrantInventoryResponse | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const batch = useGrantBatchRevoke({
+    items: data?.items ?? EMPTY_GRANT_ITEMS,
+    scopeKey: JSON.stringify([page, pageSize, username ?? null, toolName ?? null, policyState ?? null]),
+    onReload: () => setReloadToken((n) => n + 1),
+  });
+  const { pruneSelection } = batch;
 
   const load = useCallback(async () => {
     const seq = raceGuard.next();
     setLoading(true);
     try {
       const res = await agentApi.getAgentGrantInventory({
-        page,
-        pageSize,
-        ...(username ? { username } : {}),
-        ...(toolName ? { toolName } : {}),
-        ...(policyState ? { policyState } : {}),
+        page, pageSize, ...(username ? { username } : {}), ...(toolName ? { toolName } : {}), ...(policyState ? { policyState } : {}),
       });
       if (!raceGuard.isLatest(seq)) return; // 过期响应：丢弃，不覆盖更新的结果
       setData(res);
+      pruneSelection(res.items);
       setError(null);
     } catch (err) {
       if (!raceGuard.isLatest(seq)) return;
@@ -106,7 +112,7 @@ export default function AgentGrantsPage() {
     } finally {
       if (raceGuard.isLatest(seq)) setLoading(false);
     }
-  }, [raceGuard, page, pageSize, username, toolName, policyState]);
+  }, [raceGuard, page, pageSize, username, toolName, policyState, pruneSelection]);
 
   // 切换策略态筛选时回第 1 页，保留 username/toolName；undefined = 回到全部。
   const applyPolicyState = useCallback((next: PolicyState | undefined) => {
@@ -148,11 +154,7 @@ export default function AgentGrantsPage() {
         ...(policyState ? { policyState } : {}),
       });
       if (result?.truncated) {
-        message.warning(
-          t('agents.grantInventory.exportTruncated', {
-            limit: result.limit ?? 10000,
-          }),
-        );
+        message.warning(t('agents.grantInventory.exportTruncated', { limit: result.limit ?? 10000 }));
       }
     } catch {
       message.error(t('agents.grantInventory.exportFail'));
@@ -205,9 +207,7 @@ export default function AgentGrantsPage() {
   const summary = data?.summary;
   const hasFilter = Boolean(username || toolName || policyState);
   const fullColumns = buildGrantColumns(t, { onRevoke: handleRevoke, revokingKeys });
-  const columns = isCompactTable
-    ? buildGrantColumns(t, { compact: true, onRevoke: handleRevoke, revokingKeys })
-    : fullColumns;
+  const columns = isCompactTable ? buildGrantColumns(t, { compact: true, onRevoke: handleRevoke, revokingKeys }) : fullColumns;
 
   // 请求已结束但失败：整页错误态 + 重试；刷新在途才保留旧表格，失败后不再把旧数据当成功结果。
   if (error && !loading) {
@@ -291,6 +291,8 @@ export default function AgentGrantsPage() {
         />
 
         <div className="cx-card-body cx-card-body--table">
+          <GrantBatchBar {...batch.barProps} />
+          {batch.resultProps && <GrantBatchResultAlert {...batch.resultProps} />}
           {loading && !data ? (
             <PageSkeleton variant="table" rows={6} />
           ) : isMobile ? (
@@ -298,6 +300,7 @@ export default function AgentGrantsPage() {
               rows={data?.items ?? []}
               columns={fullColumns}
               loading={loading}
+              selection={batch.mobileSelection}
               emptyText={hasFilter
                 ? t('agents.grantInventory.emptyFiltered')
                 : t('agents.grantInventory.empty')}
@@ -305,6 +308,7 @@ export default function AgentGrantsPage() {
           ) : (
           <Table
             rowKey="approvalKey"
+            rowSelection={batch.rowSelection}
             size="middle"
             loading={loading}
             dataSource={data?.items ?? []}

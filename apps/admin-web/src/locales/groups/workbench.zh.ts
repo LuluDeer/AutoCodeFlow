@@ -486,4 +486,7 @@ export default {
   'workbench.session.density': '行密度',
   'workbench.session.density.compact': '紧凑',
   'workbench.session.density.comfortable': '舒适',
+  'workbench.approval.noteHint': '可选，最多 500 字；留空不发送、不写审计；提交时自动去首尾空白',
+  'workbench.approval.noteLabel': '审批附言（可选）',
+  'workbench.approval.notePlaceholder': '可填写审批说明…',
 } as const;

@@ -66,6 +66,8 @@ import { buildToolColumns } from './agent-sessions/ToolColumns';
 import { buildSessionColumns, statusTag, usageOf } from './agent-sessions/SessionColumns';
 import AgentSessionsMobileList from './agent-sessions/AgentSessionsMobileList';
 import SessionControlPanel from './agent-sessions/SessionControlPanel';
+import SessionBatchBar from './agent-sessions/SessionBatchBar';
+import { useSessionBatch } from './agent-sessions/useSessionBatch';
 import { buildChildColumns, buildStepColumns } from './agent-sessions/DetailColumns';
 import { parseApprovalPreview, type AgentApprovalWithExcerpt } from './agent-sessions/approvalExcerpt';
 import { useDecideApproval } from './agent-sessions/useDecideApproval';
@@ -375,11 +377,13 @@ export default function AgentSessionsPage() {
       commitNumber(backlogLoadedRef, setBacklogLoaded, nextLoaded);
       setPendingRefreshToken(n => n + 1);
       setLoadError(null);
+      return true;
     } catch (err: unknown) {
       if (!raceGuard.isLatest(seq)) return;
       // B-14：后台轮询失败静默——连续弹 message 是噪音，列表保留旧数据。
       // 非 silent（首屏/手动刷新/筛选变化/积压探测）失败改为页内错误态（UI-16）。
       if (!opts?.silent) setLoadError(err ?? new Error('load failed'));
+      return false;
     } finally {
       if (raceGuard.isLatest(seq)) setLoading(false);
     }
@@ -388,6 +392,12 @@ export default function AgentSessionsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // R34-C2：批量选择/取消/恢复。纯逻辑在 sessionBatch.ts，确认门与有界并发在 useSessionBatch。
+  const batch = useSessionBatch({
+    items, pendingApprovalIds, load, t,
+    scopeKey: `${page}|${pageSize}|${kindFilter ?? ''}|${statusFilter ?? ''}|${stalledOnly ? 1 : 0}|${attentionKind ?? ''}`,
+  });
 
   // B-14：15s 轮询自动刷新（失焦暂停，回前台下一拍恢复——对齐
   // ExecutionsPage 先例）。会话状态（running/waiting_input/终态）变化频繁，
@@ -871,6 +881,8 @@ export default function AgentSessionsPage() {
           <Text type="warning" data-testid="agent-backlog-limit">{backlogNotice}</Text>
         </Paragraph>
       ) : null}
+      {/* R34-C2：批量条（桌面表格与移动卡片共用；有数据或上次结果时出现，两形态都可达） */}
+      {items.length > 0 || batch.result ? <SessionBatchBar batch={batch} /> : null}
       {/* UI-08：首屏（数据未达、未出错、加载中）以骨架替代两形态——此前移动端
           卡片分支在 items=[] 时直接渲染 Empty「暂无 Agent 会话」，把「加载中」
           误报成「没有数据」；桌面表格只有内建 spinner，与全站列表页骨架形态
@@ -888,6 +900,9 @@ export default function AgentSessionsPage() {
             onSelect={selectSession}
             emptyNode={emptyNode}
             t={t}
+            selectedIds={batch.selectedIds}
+            onToggleSelect={batch.toggle}
+            selectionDisabled={batch.busy}
           />
           {items.length > 0 && (
             <div className="cx-panel-foot">
@@ -913,6 +928,7 @@ export default function AgentSessionsPage() {
           <div className="cx-card-body cx-card-body--table">
             <Table<AgentSession>
               rowKey="id"
+              rowSelection={batch.rowSelection}
               loading={loading}
               columns={sessionColumns}
               dataSource={items}

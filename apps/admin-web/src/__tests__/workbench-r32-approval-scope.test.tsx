@@ -107,15 +107,15 @@ describe('useWorkbenchSession.decideApproval：透传 scope', () => {
 
     await act(async () => { await result.current.decideApproval(KEY, 'grant'); });
     expect(vi.mocked(decideWorkbenchApproval).mock.calls[0]).toHaveLength(3);
-    expect(decideWorkbenchApproval).toHaveBeenNthCalledWith(1, SESSION, KEY, { decision: 'grant', note: undefined });
+    expect(decideWorkbenchApproval).toHaveBeenNthCalledWith(1, SESSION, KEY, { decision: 'grant' });
 
     await act(async () => { await result.current.decideApproval(KEY, 'grant', { scope: 'once' }); });
     expect(decideWorkbenchApproval).toHaveBeenNthCalledWith(
-      2, SESSION, KEY, { decision: 'grant', note: undefined }, { scope: 'once' },
+      2, SESSION, KEY, { decision: 'grant' }, { scope: 'once' },
     );
     await act(async () => { await result.current.decideApproval(KEY, 'grant', { scope: 'session' }); });
     expect(decideWorkbenchApproval).toHaveBeenNthCalledWith(
-      3, SESSION, KEY, { decision: 'grant', note: undefined }, { scope: 'session' },
+      3, SESSION, KEY, { decision: 'grant' }, { scope: 'session' },
     );
   });
 });

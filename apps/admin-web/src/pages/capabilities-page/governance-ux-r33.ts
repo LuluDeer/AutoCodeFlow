@@ -3,7 +3,7 @@
  *
  * 口径（lead R33 裁决）：启停资格只由后端 PATCH /capabilities/:id 的现有校验
  * 决定——builtin/folder 等合法来源仍可启停。前端**不**复制 source-policy 的
- * 白名单/正则，也不把未接路由的 canToggleMarketplace 当作通用启停 gate；
+ * 白名单/正则，也不设 marketplace-only 的启停资格 gate（R34 已删除未接线的旧 gate）；
  * 这里只陈述 DTO 已有的 source 数据，不声称「后端资格」。
  */
 import type { Capability } from '../../api/capabilities';

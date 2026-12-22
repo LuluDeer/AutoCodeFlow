@@ -486,4 +486,7 @@ export default {
   'workbench.session.density': 'Row density',
   'workbench.session.density.compact': 'Compact',
   'workbench.session.density.comfortable': 'Comfortable',
+  'workbench.approval.noteHint': 'Optional, up to 500 characters. Leave blank to omit it from the request and audit log. Leading and trailing whitespace is trimmed on submit.',
+  'workbench.approval.noteLabel': 'Approval note (optional)',
+  'workbench.approval.notePlaceholder': 'Add an optional note for this decision…',
 } as const;

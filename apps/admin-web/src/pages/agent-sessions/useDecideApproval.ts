@@ -14,7 +14,7 @@ import { message } from '../../utils/toast';
 export interface DecideApprovalOptions {
   detail: AgentSession | null;
   refreshDetail: (id: string) => Promise<unknown>;
-  load: (opts?: { silent?: boolean }) => Promise<void>;
+  load: (opts?: { silent?: boolean }) => Promise<unknown>;
   t: TFunction;
 }
 

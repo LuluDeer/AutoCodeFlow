@@ -4,7 +4,7 @@
  * 纯函数：buildTransferDiff / isTransferDraftComplete / capabilitySourceSummary。
  * 组件：TransferDiffPreview 接线进 transfer 弹窗；启停按钮的同步防重、loading、
  * 「成功后才报喜」、失败 toast + 行内 role=alert、重试清错。
- * 口径：不改后端契约；不用 canToggleMarketplace 当通用启停 gate（builtin 仍可启停）。
+ * 口径：不改后端契约；不设 marketplace-only 启停资格 gate（builtin 仍可启停）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';

@@ -698,7 +698,9 @@ export function useWorkbenchSession(
     const isCurrent = () => mountedRef.current && generation === detailGenerationRef.current;
     setActionError(null);
     try {
-      const input = { decision, note: options?.note };
+      // R34：附言 trim 后非空才把 note 键放进 body（空串/纯空白不发送、不写审计）。
+      const note = options?.note?.trim();
+      const input = { decision, ...(note ? { note } : {}) };
       // R32：只有显式传入 scope 才走四参调用；无 scope 时与旧调用完全一致。
       const result = options?.scope
         ? await decideWorkbenchApproval(activeId, approvalKey, input, { scope: options.scope })

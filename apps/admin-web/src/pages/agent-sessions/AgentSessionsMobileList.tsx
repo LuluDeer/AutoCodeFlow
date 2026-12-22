@@ -6,7 +6,7 @@
  * needsApprovalBadge），不复制任何取数或决策逻辑。
  */
 import type { ReactNode } from 'react';
-import { Button, Card, Tag, Typography } from 'antd';
+import { Button, Card, Checkbox, Tag, Typography } from 'antd';
 import type { TFunction } from 'i18next';
 import type { AgentSession } from '../../api/agent';
 import AgentIncidentCause from '../../components/AgentIncidentCause';
@@ -14,6 +14,7 @@ import { incidentCause, incidentTitleWithTaskName } from '../../utils/incident';
 import { agentKindLabel } from '../../utils/agent-label';
 import { formatDateTime } from '../../utils/timeFormat';
 import { needsApprovalBadge, statusTag, usageOf } from './SessionColumns';
+import { batchRowDisabledTitle, batchRowSelectable, batchSessionLabel } from './sessionBatch';
 
 const { Text } = Typography;
 
@@ -23,6 +24,10 @@ export interface AgentSessionsMobileListProps {
   onSelect: (id: string) => void;
   emptyNode: ReactNode;
   t: TFunction;
+  /** R34-C2 批量选择：传入后卡片左侧出现 Checkbox（未传 = 原样无 checkbox）。 */
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (id: string, checked: boolean) => void;
+  selectionDisabled?: boolean;
 }
 
 export default function AgentSessionsMobileList({
@@ -31,6 +36,9 @@ export default function AgentSessionsMobileList({
   onSelect,
   emptyNode,
   t,
+  selectedIds,
+  onToggleSelect,
+  selectionDisabled,
 }: AgentSessionsMobileListProps) {
   if (rows.length === 0) return <>{emptyNode}</>;
   return (
@@ -38,6 +46,16 @@ export default function AgentSessionsMobileList({
       {rows.map((s) => (
         <Card key={s.id} size="small">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+            {onToggleSelect && (
+              <Checkbox
+                data-testid={`session-batch-mobile-check-${s.id}`}
+                checked={selectedIds?.has(s.id) ?? false}
+                disabled={selectionDisabled || !batchRowSelectable(s, pendingApprovalIds)}
+                title={batchRowDisabledTitle(s, pendingApprovalIds, t)}
+                aria-label={t('agents.batch.selectRow', { label: batchSessionLabel(s) })}
+                onChange={(e) => onToggleSelect(s.id, e.target.checked)}
+              />
+            )}
             <div style={{ flex: 1, minWidth: 0 }}>
               <Text strong ellipsis style={{ display: 'block' }}>
                 {s.title ? incidentTitleWithTaskName(s, s.title) : agentKindLabel(s.kind, t)}

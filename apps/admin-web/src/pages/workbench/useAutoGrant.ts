@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WorkbenchSessionDetail } from './types-public';
 import type { WorkbenchApprovalScope } from '../../api/workbench';
+import { isApprovalNoteTooLong, normalizeApprovalNote } from '../../components/workbench/approvalNote';
 
 /**
  * 工作台会话级「自动允许」策略：仅前端策略，后端逐单收到显式 scope 的 grant。
@@ -16,7 +17,7 @@ export interface UseAutoGrantOptions {
   decideApproval: (
     approvalKey: string,
     decision: 'grant' | 'deny' | 'withdraw',
-    options?: { scope?: WorkbenchApprovalScope },
+    options?: { note?: string; scope?: WorkbenchApprovalScope },
   ) => Promise<boolean | void>;
 }
 
@@ -38,9 +39,13 @@ export function useAutoGrant({ detail, sessionId, decideApproval }: UseAutoGrant
   }, [sessionId]);
 
   const handleDecide = useCallback(
-    (key: string, decision: AutoGrantDecision) => {
+    (key: string, decision: AutoGrantDecision, note?: string) => {
       const inFlight = inFlightRef.current;
       if (!sessionId || detail?.sessionId !== sessionId || inFlight.has(key)) return;
+      // R34：附言只来自显式人工动作。trim 后为空视为没有附言；trim 后仍 >500 不发送。
+      // 自动 effect 调用 handleDecide(key, 'grant-session') 不带第三参 → 永不携带 note。
+      const trimmedNote = normalizeApprovalNote(note);
+      if (trimmedNote && isApprovalNoteTooLong(trimmedNote)) return Promise.resolve(false);
       const automatic = decision === 'grant-session';
       if (automatic) {
         // 手动开启策略和后续快照共用同一份登记，避免首张单被 effect 再批一次。
@@ -60,8 +65,14 @@ export function useAutoGrant({ detail, sessionId, decideApproval }: UseAutoGrant
       const scope: WorkbenchApprovalScope | undefined = decision === 'grant'
         ? 'once'
         : automatic ? 'session' : undefined;
-      const request = scope
-        ? decideApproval(key, automatic ? 'grant' : decision, { scope })
+      // R34：无附言时调用形态与 R32 逐字一致（scope 对象 / 两参调用）；
+      // 有附言时并入同一 options 对象，scope 语义不变。
+      const options: { note?: string; scope?: WorkbenchApprovalScope } = {
+        ...(scope ? { scope } : {}),
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      };
+      const request = Object.keys(options).length > 0
+        ? decideApproval(key, automatic ? 'grant' : decision, options)
         : decideApproval(key, automatic ? 'grant' : decision);
       void request.then((applied) => {
         if (inFlightRef.current !== inFlight) return;
@@ -80,6 +91,9 @@ export function useAutoGrant({ detail, sessionId, decideApproval }: UseAutoGrant
         // 会话切换后旧请求不得清掉新卡片的忙碌状态。
         if (inFlightRef.current === inFlight) setActingKey(inFlight.values().next().value ?? null);
       });
+      // 带附言时把 decideApproval 的结果 promise 交给调用方（UI 据此在 true 时清空附言）；
+      // 无附言保持旧 void 返回，兼容既有 act(() => handleDecide(...)) 调用方。
+      return trimmedNote ? request : undefined;
     },
     [decideApproval, detail?.sessionId, sessionAutoGrant, sessionId],
   );

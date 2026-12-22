@@ -29,6 +29,8 @@ import { message } from '../../utils/toast';
 import { clip, formatTime, statusTone, stripActorPrefix } from '../../pages/workbench/format';
 import { isTerminalStatus } from '../../pages/workbench/session-status';
 import { approvalDisplay, approvalTone, sessionStatusLabel, toolStatusLabel } from './statusLabel';
+import ApprovalNoteField from './ApprovalNoteField';
+import { isApprovalNoteTooLong, normalizeApprovalNote } from './approvalNote';
 
 import type {
   WorkbenchApprovalDecision,
@@ -58,6 +60,16 @@ const MAX_RENDERED_TOOL_CALLS = 50;
 const FAILED_TOOL_STATUSES = new Set(['failed', 'error', 'timeout', 'denied', 'circuit_open']);
 
 export type WorkbenchApprovalAction = WorkbenchApprovalDecision | 'grant-session';
+
+/**
+ * R34：审批卡显式裁决回调。第三参是提交时已 trim 的可选附言（空附言不传第三参）。
+ * 返回 true 才视为成功（卡片据此清空附言）；旧测试替身返回 false/undefined 时保留附言。
+ */
+export type WorkbenchApprovalDecide = (
+  key: string,
+  decision: WorkbenchApprovalAction,
+  note?: string,
+) => void | Promise<boolean | void>;
 
 /** 兼容旧快照/旧测试夹具的宽松形状：新契约字段已进 WorkbenchApprovalItem。 */
 type ApprovalWithCall = WorkbenchApprovalItem;
@@ -326,7 +338,7 @@ function ApprovalDecisionButtons({
 }: {
   item: WorkbenchApprovalItem;
   acting: boolean;
-  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onDecide: (decision: WorkbenchApprovalAction) => void;
 }) {
   const { t } = useTranslation();
   // R32：fail-closed —— 只有后端明确投影 true 才暴露 grant-session（旧夹具/未投影不猜值）。
@@ -338,7 +350,7 @@ function ApprovalDecisionButtons({
         danger
         loading={acting}
         data-testid="workbench-approval-decision-deny"
-        onClick={() => onDecide(item.approvalKey, 'deny')}
+        onClick={() => onDecide('deny')}
       >
         {t('workbench.approval.deny')}
       </Button>
@@ -349,7 +361,7 @@ function ApprovalDecisionButtons({
           title={t('workbench.approval.grantSessionHint')}
           aria-description={t('workbench.approval.grantSessionHint')}
           data-testid="workbench-approval-decision-grant-session"
-          onClick={() => onDecide(item.approvalKey, 'grant-session')}
+          onClick={() => onDecide('grant-session')}
         >
           {/* R33：按钮文案只承诺「同参免审」——后端派生就是同会话+同工具+同 argsDigest。 */}
           {t('workbench.approval.grantSessionSameArgs')}
@@ -362,7 +374,7 @@ function ApprovalDecisionButtons({
         loading={acting}
         title={t('workbench.approval.grant')}
         data-testid="workbench-approval-decision-grant-once"
-        onClick={() => onDecide(item.approvalKey, 'grant')}
+        onClick={() => onDecide('grant')}
       >
         {t('workbench.approval.grantOnce')}
       </Button>
@@ -412,7 +424,7 @@ function ApprovalCard({
   item: WorkbenchApprovalItem;
   command: ApprovalCommand | null;
   acting: boolean;
-  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onDecide: WorkbenchApprovalDecide;
 }) {
   const { t } = useTranslation();
   const pending = item.status === 'pending';
@@ -420,6 +432,29 @@ function ApprovalCard({
   const preview = parseApprovalPreview((item as ApprovalWithCall).preview);
   const { status, actor, outcome } = approvalDisplay(t, item);
   const tone = approvalTone(outcome);
+  // R34：每张卡自己的受控附言草稿。仅 pending 且可裁决/可撤回时显示输入。
+  // 显式动作成功（onDecide 返回 true）才清空；失败或旧替身（false/undefined）保留可重试。
+  const [note, setNote] = useState('');
+  const showNote = pending && (item.canDecide || item.canWithdraw);
+  const decide = (decision: WorkbenchApprovalAction): void => {
+    const trimmed = normalizeApprovalNote(note);
+    if (trimmed && isApprovalNoteTooLong(trimmed)) return;
+    // 空附言保持两参调用：既有调用方/测试对 onDecide 的参数个数敏感。
+    const result: unknown = trimmed
+      ? onDecide(item.approvalKey, decision, trimmed)
+      : onDecide(item.approvalKey, decision);
+    const submitted = note;
+    const settle = (applied: boolean | void): void => {
+      if (applied === true) setNote((current) => (current === submitted ? '' : current));
+    };
+    if (result && typeof (result as { then?: unknown }).then === 'function') {
+      void Promise.resolve(result as Promise<boolean | void>).then(settle).catch(() => {
+        // 失败已由 useWorkbenchSession 写入 actionError；附言保留，用户可直接重试。
+      });
+      return;
+    }
+    if (result === true) settle(true);
+  };
 
   /**
    * 审批卡键盘快捷键（第 12 轮，交互改进；结构参照 R8 审批卡、R9 审批裁决语义）：
@@ -446,7 +481,7 @@ function ApprovalCard({
     if (!decision) return;
     event.preventDefault();
     event.stopPropagation();
-    onDecide(item.approvalKey, decision);
+    decide(decision);
   };
 
   return (
@@ -527,6 +562,7 @@ function ApprovalCard({
           <code className="cxwb-approval-digest">{digest}</code>
         </details>
       ) : null}
+      {showNote ? <ApprovalNoteField value={note} onChange={setNote} disabled={acting} /> : null}
       {pending ? (
         <div className="cxwb-approval-actions" role="group" aria-label={status}>
           {item.reviewUrl || item.canWithdraw || !item.canDecide ? (
@@ -540,13 +576,18 @@ function ApprovalCard({
                 <span className="cxwb-approval-meta">{t('workbench.approval.noAction')}</span>
               ) : null}
               {item.canWithdraw ? (
-                <Button size="small" loading={acting} onClick={() => onDecide(item.approvalKey, 'withdraw')}>
+                <Button
+                  size="small"
+                  loading={acting}
+                  data-testid="workbench-approval-decision-withdraw"
+                  onClick={() => decide('withdraw')}
+                >
                   {t('workbench.approval.withdraw')}
                 </Button>
               ) : null}
             </div>
           ) : null}
-          {item.canDecide ? <ApprovalDecisionButtons item={item} acting={acting} onDecide={onDecide} /> : null}
+          {item.canDecide ? <ApprovalDecisionButtons item={item} acting={acting} onDecide={decide} /> : null}
         </div>
       ) : null}
     </div>
@@ -585,7 +626,7 @@ export interface WorkbenchTimelineProps {
   sessionAutoGrant?: boolean;
   onDisableAutoGrant?: () => void;
   hideError?: boolean;
-  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onDecide: WorkbenchApprovalDecide;
   onRetry: (text: string) => void;
 }
 
@@ -843,7 +884,7 @@ export function ApprovalList({
   items: WorkbenchApprovalItem[];
   toolCalls?: readonly WorkbenchToolCall[];
   actingKey: string | null;
-  onDecide: (key: string, decision: WorkbenchApprovalAction) => void;
+  onDecide: WorkbenchApprovalDecide;
 }) {
   const { t } = useTranslation();
   if (items.length === 0) return null;
