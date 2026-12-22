@@ -219,37 +219,43 @@ describe('R35 safe-open：TOCTOU 与 fd pin（真实 FS）', () => {
     expect(streamCalls).toHaveLength(0);
   });
 
-  it('fd pin：open 之后路径被换成另一个文件，读到的仍是原 fd 的内容', async () => {
-    const id = 'exec-fdpin';
-    const candidate = seedDatedLog(id, 'ORIGINAL VIA FD\n');
-    const replacement = path.join(dir, 'replacement.log');
-    realFs.writeFileSync(replacement, 'REPLACEMENT PATH CONTENT\n');
-    let swapped = false;
-    let openedFd = -1;
-    afterOpenHook = (file, fd) => {
-      if (file === candidate && !swapped) {
-        swapped = true;
-        openedFd = fd;
-        // open 已经拿到原 inode 的 fd；此时用另一个文件原子替换路径。
-        realFs.renameSync(replacement, candidate);
+  // POSIX 专属：renameSync 覆盖已打开文件在 Windows 上会因文件被占用而抛
+  // EPERM/EACCES（导致路由 500）。这里测的是 POSIX 的 fd 语义，不是产品缺陷；
+  // Windows 上跳过本例，断言原样保留（不删断言、不降级）。
+  (process.platform === 'win32' ? it.skip : it)(
+    'fd pin：open 之后路径被换成另一个文件，读到的仍是原 fd 的内容',
+    async () => {
+      const id = 'exec-fdpin';
+      const candidate = seedDatedLog(id, 'ORIGINAL VIA FD\n');
+      const replacement = path.join(dir, 'replacement.log');
+      realFs.writeFileSync(replacement, 'REPLACEMENT PATH CONTENT\n');
+      let swapped = false;
+      let openedFd = -1;
+      afterOpenHook = (file, fd) => {
+        if (file === candidate && !swapped) {
+          swapped = true;
+          openedFd = fd;
+          // open 已经拿到原 inode 的 fd；此时用另一个文件原子替换路径。
+          realFs.renameSync(replacement, candidate);
+        }
+      };
+
+      const res = await request(app).get(`/api/logs/${id}`);
+
+      expect(swapped).toBe(true);
+      expect(res.status).toBe(200);
+      expect(res.body.lines).toEqual(['ORIGINAL VIA FD']);
+      expect(res.body.totalLines).toBe(1);
+      // 路径现在确实指向另一份内容（证明不是路径碰巧没换）。
+      expect(realFs.readFileSync(candidate, 'utf-8')).toBe('REPLACEMENT PATH CONTENT\n');
+      // 所有 chunk 读取用的都是 open 得到的那个 fd。
+      expect(streamCalls.length).toBeGreaterThan(0);
+      for (const call of streamCalls) {
+        expect(call.options?.fd).toBe(openedFd);
       }
-    };
-
-    const res = await request(app).get(`/api/logs/${id}`);
-
-    expect(swapped).toBe(true);
-    expect(res.status).toBe(200);
-    expect(res.body.lines).toEqual(['ORIGINAL VIA FD']);
-    expect(res.body.totalLines).toBe(1);
-    // 路径现在确实指向另一份内容（证明不是路径碰巧没换）。
-    expect(realFs.readFileSync(candidate, 'utf-8')).toBe('REPLACEMENT PATH CONTENT\n');
-    // 所有 chunk 读取用的都是 open 得到的那个 fd。
-    expect(streamCalls.length).toBeGreaterThan(0);
-    for (const call of streamCalls) {
-      expect(call.options?.fd).toBe(openedFd);
-    }
-    expectBorrowedFdStreams();
-  });
+      expectBorrowedFdStreams();
+    },
+  );
 
   it('直接对 symlink 路径 safeOpenLogFile：O_NOFOLLOW 内核拒绝（ELOOP→not-found）', () => {
     const target = path.join(dir, 'target.log');
