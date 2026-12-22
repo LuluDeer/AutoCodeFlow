@@ -4,6 +4,7 @@ import ora from 'ora';
 import axios from 'axios';
 import { post, get, resetClient } from '../client.js';
 import { setApiUrl, setToken, setRefreshToken, showConfig, getApiUrl, clearAuth } from '../config.js';
+import { redactUrlUserInfo } from '../redact.js';
 import { emitError, interruptExit, UsageError } from '../ui.js';
 import chalk from 'chalk';
 
@@ -275,7 +276,8 @@ export function whoamiCommand(): Command {
         console.log('  User ID  :', me?.id ?? '-');
         console.log('  Role     :', isAdmin ? chalk.yellow(me?.role) : (me?.role ?? '-'));
         console.log('  Email    :', me?.email ?? '-');
-        console.log('  API URL  :', getApiUrl());
+        // R34-N3：与 config show 同一口径，URL 里的 userinfo 口令不落终端。
+        console.log('  API URL  :', redactUrlUserInfo(getApiUrl()));
         if (!isAdmin) {
           console.log(
             chalk.gray(

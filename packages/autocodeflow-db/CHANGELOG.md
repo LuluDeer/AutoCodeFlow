@@ -2,6 +2,12 @@
 
 所有对外可见的变更记录在本文件。格式参照 Keep a Changelog；版本遵循语义化版本。
 
+## [Unreleased]
+
+### Bug Fixes
+
+* **autocodeflow-db:** PostgreSQL 连接默认经 libpq `options` 将会话 `TimeZone` 钉到进程当前 IANA 时区（与 `statement_timeout` 拼在同一 `options` 串，对齐 admin-api 同口径）；新增 `session_timezone` 显式覆盖/`""` opt-out 与 `AUTOFLOW_DB_SESSION_TIMEZONE` 环境变量入口。
+
 ## [0.3.5](https://github.com/LuluDeer/AutoCodeFlow/compare/autocodeflow-db-v0.3.4...autocodeflow-db-v0.3.5) (2026-12-16)
 
 

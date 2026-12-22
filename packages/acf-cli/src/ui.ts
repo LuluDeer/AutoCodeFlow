@@ -15,6 +15,7 @@ import chalk, { type ChalkInstance } from 'chalk';
 import { writeSync } from 'node:fs';
 import { classifyApiError, formatApiError } from './client.js';
 import { classifyErrorCode, extractApiErrorInfo } from './error-code.js';
+import { redactUrlUserInfo } from './redact.js';
 
 /**
  * CLI 退出码表（README.md「Exit codes」为同一张表的人读版，两处必须同步改）：
@@ -430,8 +431,13 @@ export function apiErrorToJson(
   if (info.errorCode !== undefined) payload['errorCode'] = info.errorCode;
   if (category !== null) payload['category'] = category;
   if (info.params !== undefined) payload['params'] = info.params;
-  payload['message'] =
-    info.message ?? (e instanceof Error ? e.message : String(e));
+  // R34-N3：`--json` 保留后端 message 的原始文本形态（换行/ANSI 由
+  // JSON.stringify 转义成 `\n` / `\u001b`，不会产生终端转义），但 URL
+  // userinfo 必须与人读出口同一口径打码——机读面的 message 也会被
+  // `jq -r` / 日志采集器原样落盘，凭据不能随形状一起保留。
+  payload['message'] = redactUrlUserInfo(
+    info.message ?? (e instanceof Error ? e.message : String(e)),
+  );
   // `exitCode` 默认与进程真实退出码同源；异步收尾路径若显式决定用别的码
   //（例如 SSE 断流固定 4 = 网络类），用 opts.exitCode 覆盖以保证两者一致。
   payload['exitCode'] = opts.exitCode ?? exitCodeFor(e);

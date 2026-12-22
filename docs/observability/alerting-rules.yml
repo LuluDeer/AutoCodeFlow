@@ -64,9 +64,9 @@ groups:
           runbook: "docs/observability/README.md#autoflow_scheduler_down"
           runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_scheduler_down"
 
-      # 兜底：抓取目标失联（series 消失 ≠ 值为 0，==0 类表达式在无样本时不
-      # 触发，必须用 absent 补位）。absent 挂在调度 tick 上（每 leader 一
-      # 个活跃 series，接线版口径）。
+      # 全局兜底：抓取目标失联（series 消失 ≠ 值为 0，==0 类表达式在无样本时不
+      # 触发，必须用 absent 补位）。absent 挂在调度 tick 上（每个 admin-api
+      # 实例都渲染该 series，0 值基线也有；只有 leader 递增）。
       - alert: AUTOFLOW_METRICS_TARGET_DOWN
         expr: absent(autoflow_scheduler_ticks_total)
         for: 5m
@@ -83,6 +83,31 @@ groups:
             抓取 401（见 README 抓取配置的 token 过期坑）。
           runbook: "docs/observability/README.md#autoflow_metrics_target_down"
           runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_metrics_target_down"
+
+      # 单实例 admin-api 指标失联（R34 F7）：全局 absent 只覆盖「全部 target
+      # 无 series」；dns_sd 多副本下单副本失联需 per-instance 规则。两种形态：
+      # up==0（抓取失败）或 up==1 但该 instance 缺 tick series（只判存在性，
+      # 不判速率：tick 仅 leader 递增，follower 为 0 但仍有 0 值基线 series）。
+      # for: 5m 容忍启动/滚动升级的短暂失联；expr 与接线版逐字一致。
+      - alert: AUTOFLOW_METRICS_INSTANCE_DOWN
+        expr: |
+          (up{job="admin-api"} == 0) or (up{job="admin-api"} == 1 unless on(instance) autoflow_scheduler_ticks_total)
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "admin-api 单实例指标失联（{{ $labels.instance }}）"
+          description: >-
+            admin-api 实例 {{ $labels.instance }} 已连续 5 分钟无可用指标：
+            up=0（抓取失败：进程/网络/超时/401/404），或 up=1 但该 instance
+            没有 autoflow_scheduler_ticks_total series（端点未产出应用指标）。
+            全局 absent 只在所有 target 都没 series 时响，InstanceDown 只是
+            warning——本条把单副本指标失联提升为 critical。排查：docker compose ps
+            与 admin-api 日志定位该副本；核对 /api/metrics 的 Bearer 凭据、
+            METRICS_PROMETHEUS_ENABLED 与 scrape 配置（job=admin-api）。
+          runbook: "docs/observability/README.md#autoflow_metrics_instance_down"
+          runbook_url: "https://github.com/LuluDeer/AutoCodeFlow/blob/develop/docs/observability/README.md#autoflow_metrics_instance_down"
 
       # 队列积压：waiting 深度持续超阈值。
       # 调优思路：

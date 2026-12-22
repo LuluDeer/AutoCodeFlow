@@ -163,7 +163,8 @@ rule_files:
 | alert | severity | 一句话 |
 | --- | --- | --- |
 | `AUTOFLOW_SCHEDULER_DOWN` | critical | `queue_up==0` 或 ticks rate 5m 为 0：调度停摆 |
-| `AUTOFLOW_METRICS_TARGET_DOWN` | critical | `absent(autoflow_queue_up)`：抓取目标全失联（含 token 过期 401） |
+| `AUTOFLOW_METRICS_TARGET_DOWN` | critical | `absent(autoflow_scheduler_ticks_total)`：**全部** admin-api target 都无 series（全局兜底，含 token 过期 401） |
+| `AUTOFLOW_METRICS_INSTANCE_DOWN` | critical | 单实例指标失联：`up{job="admin-api"}==0`，或 `up==1` 但该 instance 无 `autoflow_scheduler_ticks_total` series，持续 5m |
 | `AUTOFLOW_QUEUE_BACKLOG` | warning | `queue_depth{state="waiting"} > 100` 持续 10m：积压 |
 | `AUTOFLOW_CALLBACK_AUTH_EXPIRED_ELEVATED` | warning | `v1_expired` 速率 > 0.05/s 持续 15m（宽松：可能是超时后迟到的合法回调） |
 | `AUTOFLOW_CALLBACK_AUTH_SIGNATURE_CRITICAL` | critical | `v1_bad_signature\|legacy_shared_invalid` 速率 > 0.01/s 持续 5m（严格：应≈0，secret 漂移/伪造信号） |
@@ -428,6 +429,19 @@ http(s) 绝对 URL，且 `#锚点` 必须在本文件里真的存在**——所�
 - 端点被关 → 确认 `METRICS_PROMETHEUS_ENABLED` 未被设成 `false`。
 - 抓取 401 → `/api/metrics` 需要 Bearer JWT，按 §1.1~§1.3 配反代注入或
   `credentials_file` 轮换。
+
+#### autoflow_metrics_instance_down
+
+**触发**：`(up{job="admin-api"} == 0) or (up{job="admin-api"} == 1 unless on(instance) autoflow_scheduler_ticks_total)` 持续 5m（per-instance，critical）。
+
+- **与全局 `autoflow_metrics_target_down` 的分工**：全局 `absent(autoflow_scheduler_ticks_total)` 只在**所有** admin-api target 都没有 series 时响，是「全局无数据」的最后一道兜底；本条按 `instance` 判断**单个**副本。多副本下单副本失联时其它副本仍有 series ⇒ 全局 absent 不响；`up == 1` 但缺 series 时连 `InstanceDown`（warning）也不会响——本条补的正是这两个盲区。
+- **两种触发形态**：① `up{job="admin-api"} == 0`：该 target 抓取失败（进程挂/网络/超时/401/404）；② `up == 1` 但没有该 instance 的 `autoflow_scheduler_ticks_total` series：抓到了 HTTP 响应但缺应用指标。`unless on(instance)` 只按 instance 匹配，不新增 label、不引入高基数（每个 admin-api target 至多一条）。
+- **不是 tick 速率告警**：`autoflow_scheduler_ticks_total` 只用来判「这个实例有没有暴露指标」，**没有**对它做 `rate() == 0`——tick 只有 leader 递增（follower 的计数为 0，但 `doRender` 每次 reset+inc 出 0 值基线 series，follower 也有）。调度活性仍看 `autoflow_scheduler_down`（集群求和）。
+- **滚动升级/启动期**：`for: 5m` 容忍启动、滚动升级换 IP（`dns_sd_configs` 30s 刷新）和短暂抓取失败；持续 5 分钟仍失联才触发。单副本重启超过 5 分钟仍会告警，这是预期。
+- **全挂时可能和全局规则同时触发**：所有 target 都 `up == 0` 时，本条每副本一条 + 全局 absent 一条都响（两种视角，不是重复告警）。
+- **缩容/从服务发现移除**：target 被移除后 `up` series 也会消失，本条无法（也不应）为它告警；此时若最后一个 target 也消失，由全局 absent 兜底。
+
+首响：`docker compose ps` 看该副本是否存活；查该副本 admin-api 日志；核对 `/api/metrics` 的 Bearer 凭据 / `METRICS_PROMETHEUS_ENABLED`；确认 `config/monitoring/prometheus.yml` 的 `job_name: admin-api`（`dns_sd_configs` per-target）与 scrape 目标正常。接线版 job 名是 `admin-api`；§1 示例中的 `autoflow-admin-api` 只是示例名，若按示例自定义 job 名，请把本条规则里的 `job="admin-api"` 一并改成你的 job 名（改完 `npm run test:alerts` 要求阅读版同步）。
 
 #### autoflow_scheduler_down
 
@@ -1128,6 +1142,76 @@ cd apps/admin-api && npm run typecheck:specs   # exit 0
 - 把一条 `runbook_url` 改成相对路径 → `npm run test:alerts` 红（「必须是
   http(s) 绝对 URL」）；把锚点写错 → 红（「锚点 … 不存在（死链 = 值班人点进去
   看不到处置口径）」）。
+
+---
+
+## 6. 日志与追踪（R34 F3 / F4 / F8）
+
+### 6.1 请求 traceId 进 JSON 日志（F4）
+
+`TraceIdMiddleware` 仍按原语义取入站 `X-Trace-Id`（没有则生成 UUID）写 `req.traceId`
+并回显响应头；R34 起同时把它放进请求级 AsyncLocalStorage。请求异步链内由
+`TracingConsoleLogger` 输出的 Nest JSON 日志顶层会多一个 `traceId` 字段；
+**没有请求上下文时不出现该键**，其余字段（`level` / `pid` / `timestamp` / `message`
+/ `context` / `stack` / `params`）与 Nest 默认 JSON logger 一致。`TraceIdMiddleware`
+的生成/回显行为不变，OTEL 关闭时这套请求关联照常生效。
+
+> 该 `traceId` 是**请求关联 id**（`X-Trace-Id`，UUID 或入站值），不是 W3C
+> traceparent 的 32-hex traceId；W3C 标识仍只在 `[trace] start/end` span 日志的
+> `trace=` 字段与 OTel 导出里。两者不要混用。
+
+### 6.2 进程内 span 父子与可选 OTLP 外发（F3a / F3b）
+
+- `OTEL_ENABLED=false`（默认）：`TracingService` 全方法短路——不产 span、不写
+  AsyncLocalStorage、不生成 traceparent、不加载 OTel SDK（零行为变化）。
+- `OTEL_ENABLED=true` 且**未配** `OTEL_EXPORTER_OTLP_ENDPOINT`：保持原有进程内
+  `[trace] start/end` 日志，不加载 SDK、不发起任何出站。
+- `OTEL_ENABLED=true` 且配了 `OTEL_EXPORTER_OTLP_ENDPOINT`（collector 基址，如
+  `http://collector:4318`，自动补 `/v1/traces`；也可给完整 URL）：首次 `startSpan`
+  懒加载 OTel SDK，span 经 OTLP/HTTP（BatchSpanProcessor）异步外发；Nest
+  `OnModuleDestroy` 先 forceFlush 再 shutdown。初始化/映射失败只 warn 并降级为仅日志。
+- 父子关系：`startSpan` 用每实例 `AsyncLocalStorage` 栈取当前 span；**同 traceId**
+  的嵌套 span `parentSpanId === 外层 spanId`，独立/顶层 span 为 `null`，不同
+  traceId 不会错挂。`end` 幂等且只在仍是栈顶时恢复上一层。`enterWith` 作用于
+  当前异步执行上下文——同一同步上下文里连续 start 会成父子链，并发兄弟应在各自
+  异步分支里 start。
+- 采样：`OTEL_TRACES_SAMPLER` 支持 `always_on` / `always_off` / `traceidratio` /
+  `parentbased_always_on`（默认）/ `parentbased_always_off` /
+  `parentbased_traceidratio`，比例由 `OTEL_TRACES_SAMPLER_ARG`（0~1）给出。
+  根 span 沿用任务 traceId（不是 SDK 随机 traceId），嵌套用外层 spanId 作
+  parentSpanContext。只支持 OTLP/HTTP；暂无 headers/认证/TLS/压缩配置。
+  异常退出（SIGKILL）可能丢失 BatchSpanProcessor 队列中未 flush 的 span。
+
+```dotenv
+OTEL_ENABLED=true
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1
+```
+
+### 6.3 执行器结构化日志与 Promtail（F8）
+
+compose 的 executor-node / executor-python 两个服务默认注入
+`LOG_FORMAT: ${LOG_FORMAT:-json}`；裸机/桌面端未设置时仍保持原文本默认：
+
+- **executor-node**：winston 单行 JSON，字段 `timestamp` / `level` / `message`；
+  执行链内（AsyncLocalStorage 有 trace）带 `traceId`，错误带 `stack`。
+- **executor-python**：单行 JSON，字段 `timestamp` / `level`（大写，如 `INFO`、
+  `WARNING`）/ `logger` / `message`；异常附 `exc_info`。
+- 需要旧文本格式时显式设 `LOG_FORMAT=text`。
+
+`config/monitoring/promtail.yml` 的 docker scrape job 只对容器名匹配
+`.*executor-(node|python).*` 的日志启用 JSON pipeline（promtail 3.0.0 的 json stage
+需显式 `expressions`，不能写 `json: {}`）：`level` 经 template 小写归一
+（`WARNING` 折成 `warn`）后提为低基数 Loki label；**`traceId` 不进 label**（高基数），
+查询时从原始 JSON 行提取：
+
+```logql
+{container=~".*executor-node.*"} | json | traceId="<traceId>"
+```
+
+非 JSON 行原样保留（`drop_malformed` 默认 false），其 `level` 不作为可靠过滤条件。
+离线配置断言：`node scripts/platform-logs-config.selftest.mjs`。
 
 ---
 

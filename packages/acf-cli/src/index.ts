@@ -51,6 +51,7 @@ import { mutexCommand } from './commands/mutex.js';
 import { artifactCommand } from './commands/artifact.js';
 import { templateCommand } from './commands/template.js';
 import { showConfig, setApiUrl, setToken } from './config.js';
+import { redactUrlUserInfo } from './redact.js';
 import { applyExamples } from './help.js';
 import { EXIT_CODES, emitError, emitUsageError, interruptExit, isJsonInvocation } from './ui.js';
 // 版本号单一事实源：直接读 package.json，而不是硬编码字面量。
@@ -156,7 +157,8 @@ configCmd
   .action((opts: { json?: boolean }) => showConfig({ json: opts.json }));
 configCmd.command('set-url <url>').description('Set API base URL').action((url) => {
   setApiUrl(url);
-  console.log(chalk.green(`✔ API URL set to ${url}`));
+  // R34-N3：命令行回显同样不得带出 URL userinfo 口令。
+  console.log(chalk.green(`✔ API URL set to ${redactUrlUserInfo(url)}`));
 });
 configCmd.command('set-token <token>').description('Set auth token directly').action((token) => {
   setToken(token);
