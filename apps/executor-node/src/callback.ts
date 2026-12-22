@@ -16,6 +16,7 @@ import {
 // 本轮协议 SSOT 补全：回调载荷的协议闸由 protocol.json 生成（勿手改产物）。
 import { CallbackPayloadSchema } from './generated/protocol.schemas';
 import { getDispatchAttemptSeq } from './callback-attemptseq';
+import { isValidTraceparent } from './traceparent';
 
 /**
  * NETOPT-4：回调落盘原子化——先写 `<目标>.tmp` 再 renameSync 到位。
@@ -250,9 +251,16 @@ function withExecutorAddress(request: CallbackRequest): CallbackRequest {
 
 /** OBS-01: 批次内第一个携带 traceparent 的执行决定回传头（同批多执行在
  *  实际流量中几乎同 trace——同一次触发；无 traceparent 时零头回传）。 */
-function traceparentHeaderFor(requests: CallbackRequest[]): Record<string, string> {
-  const traceparent = requests.find(r => r.traceparent)?.traceparent;
+export function traceparentHeaderFor(requests: CallbackRequest[]): Record<string, string> {
+  const traceparent = requests.find(r => isValidTraceparent(r.traceparent))?.traceparent;
   return traceparent ? { traceparent } : {};
+}
+
+/** RT-02: 非法 traceparent 不得进入回调载荷（对持久化旧载荷同样生效）。 */
+function withoutInvalidTraceparent(request: CallbackRequest): CallbackRequest {
+  if (request.traceparent === undefined || isValidTraceparent(request.traceparent)) return request;
+  const { traceparent: _invalid, ...rest } = request;
+  return rest;
 }
 
 /**
@@ -295,7 +303,7 @@ function warnIfCallbackPayloadDrifted(request: CallbackRequest): void {
 }
 
 export function pushCallback(request: CallbackRequest): void {
-  const callbackRequest = withExecutorAddress(request);
+  const callbackRequest = withExecutorAddress(withoutInvalidTraceparent(request));
   warnIfCallbackPayloadDrifted(callbackRequest);
   // 线程已退出（stopCallbackThread 已 resolve）后队列不再有消费者；main.ts
   // 紧接着 process.exit，只入队等于终态回调永久丢失（node 侧没有 python
@@ -355,8 +363,9 @@ async function doCallback(requests: CallbackRequest[]): Promise<boolean> {
   try {
     // OBS-01: 回传 traceparent 头（admin 侧 execution-callback.controller 解析关联）
     // B-2: 附带 x-executor-address 头（admin 回调限流按执行器维度计数）。
+    const payload = requests.map(withoutInvalidTraceparent);
     const response = await untilDeadline(
-      post('/api/executions/callback', requests, {
+      post('/api/executions/callback', payload, {
         ...traceparentHeaderFor(requests),
         ...executorAddressHeaderFor(),
       }),
@@ -365,7 +374,7 @@ async function doCallback(requests: CallbackRequest[]): Promise<boolean> {
     if (!response) return false;
     if (response.status >= 200 && response.status < 300) {
       // 2xx 不等于逐项成功：读回包，任一 success:false 整批保留重投。
-      if (!callbackResponseSucceeded(response.data, requests)) return false;
+      if (!callbackResponseSucceeded(response.data, payload)) return false;
       logger.debug(`Callback successful for ${requests.length} execution(s)`);
       return true;
     }

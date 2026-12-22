@@ -12,7 +12,7 @@
 import request from 'supertest';
 import express from 'express';
 import * as fs from 'fs';
-import { executeRouter } from './execute';
+import { acceptExecution, executeRouter } from './execute';
 import { pushCallback } from '../callback';
 import { taskWorkerManager } from '../task-worker';
 import { config as _testConfig } from '../config';
@@ -179,5 +179,33 @@ describe('OBS-01: traceparent 贯穿（executor-node）', () => {
     expect(executionExists('exec-trace-4')).toBe(true);
     // pushCallback（runTask 路径）尚未发生——worker mock 未运行任务
     expect(pushCallback).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['全零 trace-id', '00-00000000000000000000000000000000-00f067aa0ba902b7-01'],
+    ['全零 parent-id', '00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01'],
+    ['version ff', 'ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'],
+    ['大写 hex', '00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01'],
+    ['畸形', 'not-a-traceparent'],
+  ])('RT-02：非法 traceparent（%s）被忽略，任务仍 200 且不注入 env', async (_label, tp) => {
+    const res = await request(app)
+      .post('/api/execute')
+      .set('traceparent', tp)
+      .send({ executionId: `exec-trace-bad-${Math.random().toString(36).slice(2, 8)}`, task: { runtime: 'node', entrypoint: 'index.js' } });
+    expect(res.status).toBe(200);
+    await new Promise(r => setImmediate(r));
+    expect(capturedPrepared.length).toBe(1);
+    expect(capturedPrepared[0].task.env['AUTOFLOW_TRACE_ID']).toBeUndefined();
+  });
+
+  it('RT-02：acceptExecution 直接收到含换行的 traceparent → 忽略而不抛，任务仍受理', async () => {
+    const res = acceptExecution(
+      { executionId: 'exec-trace-newline', task: { runtime: 'node', entrypoint: 'index.js' } } as any,
+      `${VALID_TRACEPARENT}\nX-Evil: 1`,
+    );
+    expect(res.status).toBe(200);
+    await new Promise(r => setImmediate(r));
+    expect(capturedPrepared.length).toBe(1);
+    expect(capturedPrepared[0].task.env['AUTOFLOW_TRACE_ID']).toBeUndefined();
   });
 });

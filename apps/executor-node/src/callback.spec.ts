@@ -471,4 +471,42 @@ describe('callbacks', () => {
     expect(cb.computeRetryBackoffMs(2, () => 0)).toBeCloseTo(1_000 * 4 * 0.5);
     expect(cb.computeRetryBackoffMs(2, () => 1)).toBeCloseTo(1_000 * 4 * 1.5);
   });
+
+  it('RT-02: traceparentHeaderFor 只回传合法值，并跳过同批前面的非法值', () => {
+    const valid = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
+    expect(cb.traceparentHeaderFor([
+      { executionId: 'bad', status: 'success', traceparent: `${valid}\nX-Evil: 1` },
+      { executionId: 'good', status: 'success', traceparent: valid },
+    ])).toEqual({ traceparent: valid });
+    expect(cb.traceparentHeaderFor([
+      { executionId: 'bad', status: 'success', traceparent: '00-00000000000000000000000000000000-00f067aa0ba902b7-01' },
+      { executionId: 'bad2', status: 'success', traceparent: 'not-a-traceparent' },
+    ])).toEqual({});
+  });
+
+  it('RT-02: 回调 header 不含换行；非法 traceparent 从 body 剥离，合法值仍透传', async () => {
+    const valid = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
+    cb.pushCallback({ executionId: 'bad', status: 'success', traceparent: `${valid}\nX-Evil: 1` });
+    cb.pushCallback({ executionId: 'good', status: 'success', traceparent: valid });
+    cb.startCallbackThread();
+    await cb.stopCallbackThread();
+    expect(post.mock.calls.length).toBeGreaterThanOrEqual(1);
+    const headers = post.mock.calls[0][2] as Record<string, string>;
+    expect(headers.traceparent).toBe(valid);
+    expect(headers.traceparent).not.toMatch(/[\r\n]/);
+    const body = post.mock.calls[0][1] as CallbackRequest[];
+    const bad = body.find(r => r.executionId === 'bad');
+    expect(bad).toBeDefined();
+    expect(bad && Object.prototype.hasOwnProperty.call(bad, 'traceparent')).toBe(false);
+    expect(body.find(r => r.executionId === 'good')?.traceparent).toBe(valid);
+  });
+
+  it('RT-02: 同批全部 traceparent 非法 → 回调不带 traceparent header', async () => {
+    cb.pushCallback({ executionId: 'bad', status: 'success', traceparent: 'not-a-traceparent' });
+    cb.startCallbackThread();
+    await cb.stopCallbackThread();
+    expect(post.mock.calls.length).toBeGreaterThanOrEqual(1);
+    const headers = post.mock.calls[0][2] as Record<string, string>;
+    expect(headers).not.toHaveProperty('traceparent');
+  });
 });

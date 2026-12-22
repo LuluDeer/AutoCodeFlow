@@ -125,7 +125,7 @@ describe('pull loop (ARCH-32 + E-01 预留槽位)', () => {
               executionId: 'exec-9',
               task: { id: 't1' },
               params: {},
-              traceparent: '00-trace-span-01',
+              traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
             },
           },
         },
@@ -152,10 +152,35 @@ describe('pull loop (ARCH-32 + E-01 预留槽位)', () => {
     expect(reservedDuringPull).toBe(1);
     expect(acceptExecution).toHaveBeenCalledWith(
       { executionId: 'exec-9', task: { id: 't1' }, params: {} },
-      '00-trace-span-01',
+      '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
       { slotPreReserved: true },
     );
     expect(pushCallback).not.toHaveBeenCalled();
+  });
+
+  it('RT-02：pull 载荷的非法 traceparent（含换行）被忽略，任务仍领取', async () => {
+    postMock.mockImplementationOnce(async () => ({
+      data: {
+        code: 0,
+        message: 'ok',
+        data: {
+          task: {
+            executionId: 'exec-10',
+            task: { id: 't1' },
+            params: {},
+            traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\nX-Evil: 1',
+          },
+        },
+      },
+    }));
+
+    await pullOnce();
+
+    expect(acceptExecution).toHaveBeenCalledWith(
+      { executionId: 'exec-10', task: { id: 't1' }, params: {} },
+      undefined,
+      { slotPreReserved: true },
+    );
   });
 
   it('E-01-RPT: 预留上报随状态跃迁——无任务/拒绝时归零，领取成功时移交（不重复扣减）', async () => {

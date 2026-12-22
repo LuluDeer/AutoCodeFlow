@@ -151,14 +151,23 @@ describe('artifacts.collectArtifacts', () => {
     }
   });
 
-  (process.platform === 'win32' ? it.skip : it)('LOG-INJ 反证：stat 失败分支的文件名不伪造日志行、不残留控制字符', async () => {
+  (process.platform === 'win32' ? it.skip : it)('LOG-INJ 反证：lstat 失败分支的文件名不伪造日志行、不残留控制字符', async () => {
     const warn = jest.spyOn(logger, 'warn').mockReturnValue(logger);
+    const realLstat = fs.promises.lstat.bind(fs.promises);
+    const lstatSpy = jest.spyOn(fs.promises, 'lstat').mockImplementation((async (p: fs.PathLike) => {
+      if (String(p).includes('broken\nFAKE forged')) {
+        throw Object.assign(new Error('EACCES: denied\nFAKE-ERR\r\x1b[31m'), {
+          code: 'EACCES',
+        });
+      }
+      return realLstat(p);
+    }) as typeof fs.promises.lstat);
     try {
       const evilName = 'broken\nFAKE forged\r\x1b[31m.link';
       const a = artifactsDirFor(tmp);
       fs.mkdirSync(a, { recursive: true });
-      // 悬空符号链接：readdir 能看到名字，但 stat 抛 ENOENT → 走 catch 分支。
-      fs.symlinkSync(path.join(tmp, 'does-not-exist'), path.join(a, evilName));
+      // RT-01 后条目走 lstat；这里让 lstat 对该恶意名字抛错，继续覆盖 catch 分支日志转义。
+      fs.writeFileSync(path.join(a, evilName), 'x');
 
       expect(await collectArtifacts(tmp)).toEqual([]);
       const msgs = warn.mock.calls.map((c) => String(c[0]));
@@ -168,6 +177,7 @@ describe('artifacts.collectArtifacts', () => {
       expect(failed).toContain('broken\\nFAKE forged\\r\\x1b[31m.link');
       expect(msgs.some((m) => m.startsWith('FAKE forged'))).toBe(false);
     } finally {
+      lstatSpy.mockRestore();
       warn.mockRestore();
     }
   });
@@ -176,7 +186,7 @@ describe('artifacts.collectArtifacts', () => {
   // 文本都可能带控制字符，两者进单行日志前必须转义。
   it('LOG-INJ 反证：目录读取失败日志不伪造日志行、不残留控制字符', async () => {
     const warn = jest.spyOn(logger, 'warn').mockReturnValue(logger);
-    const statSpy = jest.spyOn(fs.promises, 'stat').mockRejectedValue(
+    const statSpy = jest.spyOn(fs.promises, 'lstat').mockRejectedValue(
       Object.assign(new Error('EACCES: denied\nFAKE-ERR\r\x1b[31m'), {
         code: 'EACCES',
       }),
@@ -197,6 +207,63 @@ describe('artifacts.collectArtifacts', () => {
       statSpy.mockRestore();
       warn.mockRestore();
     }
+  });
+
+  // RT-01: artifacts 根/目录项/文件项 symlink 不得把 workDir 外文件带进产物。
+  const symlinkIt = process.platform === 'win32' ? it.skip : it;
+
+  symlinkIt('RT-01：文件 symlink 指向外部文件 → 不被收集、不泄漏', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-node-art-out-'));
+    try {
+      fs.writeFileSync(path.join(outside, 'secret.txt'), 'SECRET-OUTSIDE-RT01\n');
+      const a = artifactsDirFor(tmp);
+      fs.mkdirSync(a, { recursive: true });
+      fs.writeFileSync(path.join(a, 'normal.txt'), 'ok');
+      fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(a, 'leak.txt'));
+
+      const items = await collectArtifacts(tmp);
+      expect(items.map((i) => i.name)).toEqual(['normal.txt']);
+      expect(items.some((i) => i.sha256 === shaOf(Buffer.from('SECRET-OUTSIDE-RT01\n')))).toBe(false);
+      expect(items[0].sha256).toBe(shaOf(Buffer.from('ok')));
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  symlinkIt('RT-01：目录 symlink → 不进入（外部目录内文件不被收集）', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-node-art-outdir-'));
+    try {
+      fs.writeFileSync(path.join(outside, 's.txt'), 'secret');
+      const a = artifactsDirFor(tmp);
+      fs.mkdirSync(a, { recursive: true });
+      fs.writeFileSync(path.join(a, 'keep.txt'), 'keep');
+      fs.symlinkSync(outside, path.join(a, 'linked'));
+
+      expect((await collectArtifacts(tmp)).map((i) => i.name)).toEqual(['keep.txt']);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  symlinkIt('RT-01：artifacts 根目录本身是 symlink → 拒绝（空结果）', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-node-art-outroot-'));
+    try {
+      fs.writeFileSync(path.join(outside, 's.txt'), 'secret');
+      fs.symlinkSync(outside, artifactsDirFor(tmp));
+      expect(await collectArtifacts(tmp)).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('RT-01：普通文件仍收集（size/sha256 正确），普通子目录仍按既有契约不递归', async () => {
+    writeArt(tmp, 'ok.bin', Buffer.from('normal-content'));
+    fs.mkdirSync(path.join(artifactsDirFor(tmp), 'nested'));
+    fs.writeFileSync(path.join(artifactsDirFor(tmp), 'nested', 'n.txt'), 'nested');
+    const items = await collectArtifacts(tmp);
+    expect(items.map((i) => i.name)).toEqual(['ok.bin']);
+    expect(items[0].size).toBe(14);
+    expect(items[0].sha256).toBe(shaOf(Buffer.from('normal-content')));
   });
 });
 

@@ -73,6 +73,8 @@ import {
 } from '../git-repo-network-policy';
 import { checkGitRepoCredentials } from '../git-repo-credentials';
 import { gitRepoDnsResolver } from '../git-repo-dns-resolver';
+// RT-02: W3C traceparent 格式闸（accept / callback 共用同一判据）。
+import { isValidTraceparent } from '../traceparent';
 
 // R70：zip 渠道 packageUrl 的 accept 期同步闸——复用下载面同一入口（不写第二份逻辑）。
 // R72：配套的 accept 期 **DNS** 预闸（主机名形态 + 2 s 超时按 deny）。
@@ -859,9 +861,9 @@ export function acceptExecution(
     // OBS-01: 记录派发载荷的 W3C traceparent（HTTP 路由取请求头、pull 路径
     // 取载荷字段；缺省=无追踪），后续注入任务 env AUTOFLOW_TRACE_ID 并随回
     // 调回传关联。
-    if (traceparent) {
+    if (isValidTraceparent(traceparent)) {
       entry.traceparent = traceparent;
-      logger.info(`Execution ${executionId} trace: ${traceparent.split('-')[1] ?? 'malformed'}`);
+      logger.info(`Execution ${executionId} trace: ${traceparent.split('-')[1]}`);
     }
 
     void startExecutionInBackground(executionId, body, params, entry);
@@ -2113,4 +2115,3 @@ export async function runTask(task: any, params: Record<string, any>, executionI
   }
   return runWithTrace({ traceId }, () => runTaskInner(task, params, executionId, ctx));
 }
-
