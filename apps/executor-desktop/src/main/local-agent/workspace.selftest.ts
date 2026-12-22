@@ -303,6 +303,54 @@ function trustRootWiringSelftest(): void {
     'E2E 测试专用注入必须由隔离 userData + 强制向导双环境变量共同门控');
   assert.ok(policySrc.includes('path.relative(path.resolve(os.tmpdir()), resolved)'),
     'E2E 注入只认 os.tmpdir() 内的 root');
+
+  // R33：reveal / revertFile / rewindToCheckpoint 三处绕闸必须统一走 resolveIpcWorkspaceRoot；
+  // reveal 不再 openPath，openWorkspaceFolder 也要经同一信任闸 + 目录后缀闸。
+  assert.equal(ipcSrc.includes('session.workspaceRoot'), false,
+    'R33：ipc.ts 不得再直接用 session.workspaceRoot 绕过可信 root 校验');
+  const revealBlock = ipcSrc.slice(
+    ipcSrc.indexOf("ipcMain.handle('localAgent:revealWorkspacePath'"),
+    ipcSrc.indexOf("ipcMain.handle('localAgent:pickWorkspace'"),
+  );
+  assert.ok(revealBlock.includes('resolveIpcWorkspaceRoot({ sessionId }, deps)'),
+    'reveal handler 的 root 必须走 resolveIpcWorkspaceRoot');
+  assert.ok(revealBlock.includes('shell.showItemInFolder(target)'),
+    'reveal 必须使用只定位不执行的 showItemInFolder');
+  assert.equal(revealBlock.includes('shell.openPath'), false, 'reveal 不得再调用 shell.openPath');
+  const openFolderBlock = ipcSrc.slice(
+    ipcSrc.indexOf("ipcMain.handle('localAgent:openWorkspaceFolder'"),
+    ipcSrc.indexOf("ipcMain.handle('localAgent:removeRecentWorkspace'"),
+  );
+  assert.ok(openFolderBlock.includes('openWorkspaceFolderFromIpc'),
+    'openWorkspaceFolder 必须走带目录后缀闸的入口');
+  assert.ok(openFolderBlock.includes('resolveIpcWorkspaceRoot({ workspaceRoot: rawRoot }, deps)'),
+    'openWorkspaceFolder 必须先过 resolveIpcWorkspaceRoot');
+  const revertBlock = ipcSrc.slice(
+    ipcSrc.indexOf("ipcMain.handle('localAgent:revertFile'"),
+    ipcSrc.indexOf("ipcMain.handle('localAgent:rewindToCheckpoint'"),
+  );
+  assert.ok(revertBlock.includes('resolveIpcWorkspaceRoot({ sessionId }, deps)'),
+    'revertFile 的 root 必须走 resolveIpcWorkspaceRoot');
+  assert.ok(revertBlock.includes('revertFileFromIpc'),
+    'revertFile 必须走过信任闸的主进程入口');
+  const rewindBlock = ipcSrc.slice(
+    ipcSrc.indexOf("ipcMain.handle('localAgent:rewindToCheckpoint'"),
+    ipcSrc.indexOf("ipcMain.handle('localAgent:getConnectionStatus'"),
+  );
+  assert.ok(rewindBlock.includes('resolveIpcWorkspaceRoot({ sessionId }, deps)'),
+    'rewindToCheckpoint 的 root 必须走 resolveIpcWorkspaceRoot');
+  assert.ok(rewindBlock.includes('rewindToCheckpointFromIpc'),
+    'rewindToCheckpoint 必须走先过信任闸的主进程入口');
+
+  // R33：testProvider SSRF 闸复核——IPC 必须把出网目标交给带闸的 testLocalProvider。
+  const testProviderBlock = ipcSrc.slice(
+    ipcSrc.indexOf("ipcMain.handle('localAgent:testProvider'"),
+    ipcSrc.indexOf("ipcMain.handle('localAgent:listWorkspaceFiles'"),
+  );
+  assert.ok(testProviderBlock.includes('testLocalProvider(new ConfigStore()'),
+    'testProvider 必须经带 SSRF 闸的 testLocalProvider');
+  assert.equal(testProviderBlock.includes('fetch('), false,
+    'testProvider handler 不得自行发起 fetch');
 }
 
 /** R30 createSession 拒绝/放行矩阵；存量 session root 与 E2E 注入同闸验证。 */

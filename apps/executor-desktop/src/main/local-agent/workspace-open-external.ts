@@ -62,11 +62,73 @@ export function hasBlockedWorkspaceOpenSuffix(filePath: string): boolean {
   return ext.length > 0 && WORKSPACE_OPEN_BLOCKED_SUFFIXES.includes(ext);
 }
 
+// ── R33：revealWorkspacePath 的安全定位（纯 Node，零 Electron 依赖）──────────
+export type RevealTargetResult =
+  | { ok: true; target: string; dir: string }
+  | { ok: false; error: string };
+
+/** 与 ipc.ts 旧口径逐字一致：相对、无控制字符、无 `.`/`..`/隐藏段、超长拒绝。 */
+function revealRelativePath(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > WORKSPACE_OPEN_REL_PATH_MAX) return '';
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(raw)) return '';
+  const value = raw.trim().replace(/\\/g, '/');
+  if (value.startsWith('/') || value.startsWith('//') || path.isAbsolute(value) || path.win32.isAbsolute(value)) return '';
+  const segments = value.split('/').filter((s) => s.length > 0);
+  if (segments.length === 0 || segments.some((s) => s === '.' || s === '..' || s.startsWith('.'))) return '';
+  return segments.join('/');
+}
+
 /**
- * relPath 形状闸：对齐 ipc.ts::revealRelativePath（零 Electron 依赖，故此处
- * 复刻；ipc.ts 不可改）并加严：额外拒绝含 `:` 的段。空串表示非法。注意 `.` 开头
- * 的段（含隐藏文件）同 reveal 一样被拒绝；`\` 统一成 `/`；Windows 盘符绝对路径
- * 由 win32.isAbsolute 拒绝。
+ * 纯函数：renderer 只给相对路径，workspaceRoot 取主进程可信 root；
+ * 形状闸 → 逐段 lstat 拒符号链接 → resolve containment → realpath 二次 containment。
+ * 任一失败即返回稳定错误码，绝不把绝对路径交给 renderer。
+ */
+export function resolveRevealTarget(workspaceRoot: unknown, relPath: unknown): RevealTargetResult {
+  if (typeof workspaceRoot !== 'string' || !workspaceRoot.trim()) return { ok: false, error: 'invalid_workspace' };
+  const rel = revealRelativePath(relPath);
+  if (!rel) return { ok: false, error: 'invalid_relative_path' };
+  const base = path.resolve(workspaceRoot.trim());
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(base);
+  } catch {
+    return { ok: false, error: 'workspace_missing' };
+  }
+  if (!stat.isDirectory()) return { ok: false, error: 'invalid_workspace' };
+  let cursor = base;
+  for (const segment of rel.split('/')) {
+    cursor = path.join(cursor, segment);
+    let entry: fs.Stats;
+    try {
+      entry = fs.lstatSync(cursor);
+    } catch {
+      return { ok: false, error: 'file_not_found' };
+    }
+    if (entry.isSymbolicLink()) return { ok: false, error: 'symlink_not_allowed' };
+  }
+  const target = path.resolve(base, rel);
+  const dir = path.dirname(target);
+  if (!isContained(base, target) || !isContained(base, dir)) return { ok: false, error: 'outside_workspace' };
+  let realBase: string;
+  let realTarget: string;
+  let realDir: string;
+  try {
+    realBase = fs.realpathSync(base);
+    realTarget = fs.realpathSync(target);
+    realDir = fs.realpathSync(dir);
+  } catch {
+    return { ok: false, error: 'file_not_found' };
+  }
+  if (!isContained(realBase, realTarget) || !isContained(realBase, realDir)) {
+    return { ok: false, error: 'outside_workspace' };
+  }
+  return { ok: true, target, dir };
+}
+
+/**
+ * relPath 形状闸：与同文件 `revealRelativePath` 同口径并加严：额外拒绝含 `:` 的段。
+ * 空串表示非法。注意 `.` 开头的段（含隐藏文件）同 reveal 一样被拒绝；`\` 统一成
+ * `/`；Windows 盘符绝对路径由 win32.isAbsolute 拒绝。
  */
 export function normalizeWorkspaceExternalRelPath(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > WORKSPACE_OPEN_REL_PATH_MAX) return '';
@@ -277,4 +339,131 @@ export async function openWorkspaceFileExternal(
     return { opened: false, error: 'open_failed' };
   }
   return { opened: true };
+}
+
+// ── R33：revealWorkspacePath / openWorkspaceFolder 的主进程入口 ──────────────
+
+export interface RevealWorkspacePathInput {
+  sessionId: string;
+  relPath?: unknown;
+}
+
+export interface RevealWorkspacePathDeps {
+  /**
+   * 生产固定为 (sessionId) => resolveIpcWorkspaceRoot({ sessionId })：会话记录 +
+   * 可信 root 白名单 + 系统目录兜底都在那一层；未知/未登记会话会抛错。
+   */
+  resolveWorkspaceRoot: (sessionId: string) => Promise<string> | string;
+  /**
+   * 生产固定为 shell.showItemInFolder：**只定位、不执行**。绝不把路径交给
+   * shell.openPath——macOS 上工作区内的 Foo.app 包会被当作应用直接启动。
+   */
+  revealItem: (target: string) => void;
+  log?: (msg: string) => void;
+}
+
+export type RevealWorkspacePathResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * IPC 侧真源：root 先过可信闸（不再直接读 session.workspaceRoot），再做
+ * containment/符号链接/realpath 校验，最后用只定位不执行的 showItemInFolder。
+ * 失败只回稳定错误码（不携带绝对路径）。
+ */
+export async function revealWorkspacePathFromIpc(
+  input: RevealWorkspacePathInput,
+  deps: RevealWorkspacePathDeps,
+): Promise<RevealWorkspacePathResult> {
+  let workspaceRoot: string;
+  try {
+    workspaceRoot = await deps.resolveWorkspaceRoot(input.sessionId);
+  } catch {
+    safeLog(deps.log, 'localAgent:revealWorkspacePath session root resolution failed');
+    return { ok: false, error: 'invalid_session' };
+  }
+  const resolved = resolveRevealTarget(workspaceRoot, input.relPath);
+  if (!resolved.ok) {
+    safeLog(deps.log, `localAgent:revealWorkspacePath rejected: ${resolved.error}`);
+    return { ok: false, error: resolved.error };
+  }
+  try {
+    deps.revealItem(resolved.target);
+  } catch {
+    safeLog(deps.log, 'localAgent:revealWorkspacePath reveal failed: open_failed');
+    return { ok: false, error: 'open_failed' };
+  }
+  return { ok: true };
+}
+
+/**
+ * openWorkspaceFolder 的目录安全闸：可信 root 仍可能是 `.app` 等包目录，
+ * macOS 的 shell.openPath 会把它当应用启动。只有「真实目录 + 非可执行包后缀」
+ * 才返回 realpath 供 shell 打开；root 自身是软链时按真实路径判定并打开。
+ */
+export function resolveWorkspaceFolderOpenTarget(rawRoot: unknown): WorkspaceExternalFileVerdict {
+  if (typeof rawRoot !== 'string' || !rawRoot.trim()) return { ok: false, error: 'invalid_workspace' };
+  const root = path.resolve(rawRoot.trim());
+  if (isSystemRootPath(root)) return { ok: false, error: 'invalid_workspace' };
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(root);
+  } catch {
+    return { ok: false, error: 'workspace_missing' };
+  }
+  if (!stat.isDirectory()) return { ok: false, error: 'invalid_workspace' };
+  let real: string;
+  try {
+    real = fs.realpathSync(root);
+  } catch {
+    return { ok: false, error: 'workspace_missing' };
+  }
+  if (isSystemRootPath(real)) return { ok: false, error: 'invalid_workspace' };
+  if (hasBlockedWorkspaceOpenSuffix(real)) return { ok: false, error: 'executable_not_allowed' };
+  return { ok: true, target: real };
+}
+
+export interface OpenWorkspaceFolderInput {
+  workspaceRoot: string;
+}
+
+export interface OpenWorkspaceFolderDeps {
+  /** 生产固定为 (rawRoot) => resolveIpcWorkspaceRoot({ workspaceRoot: rawRoot })：只接受可信 root。 */
+  resolveWorkspaceRoot: (rawRoot: string) => Promise<string> | string;
+  /** 生产固定为 (absPath) => shell.openPath(absPath)：成功回空串，失败回非空错误串。 */
+  openPath: (absPath: string) => Promise<string>;
+  log?: (msg: string) => void;
+}
+
+/**
+ * IPC 侧真源：root 先过可信闸，再由目录后缀闸拒绝 `.app` 等可执行包，
+ * 最后才 shell.openPath；失败回稳定错误码且日志不带绝对路径。
+ */
+export async function openWorkspaceFolderFromIpc(
+  input: OpenWorkspaceFolderInput,
+  deps: OpenWorkspaceFolderDeps,
+): Promise<RevealWorkspacePathResult> {
+  let root: string;
+  try {
+    root = await deps.resolveWorkspaceRoot(input.workspaceRoot);
+  } catch {
+    safeLog(deps.log, 'localAgent:openWorkspaceFolder root resolution failed');
+    return { ok: false, error: 'invalid_workspace' };
+  }
+  const verdict = resolveWorkspaceFolderOpenTarget(root);
+  if (!verdict.ok) {
+    safeLog(deps.log, `localAgent:openWorkspaceFolder rejected: ${verdict.error}`);
+    return { ok: false, error: verdict.error };
+  }
+  let failure: unknown;
+  try {
+    failure = await deps.openPath(verdict.target);
+  } catch {
+    safeLog(deps.log, 'localAgent:openWorkspaceFolder open failed: open_failed');
+    return { ok: false, error: 'open_failed' };
+  }
+  if (failure !== '') {
+    const safeFailure = sanitizeOpenExternalFailure(failure, [verdict.target, root]);
+    safeLog(deps.log, `localAgent:openWorkspaceFolder open failed: ${safeFailure || 'open_failed'}`);
+    return { ok: false, error: 'open_failed' };
+  }
+  return { ok: true };
 }

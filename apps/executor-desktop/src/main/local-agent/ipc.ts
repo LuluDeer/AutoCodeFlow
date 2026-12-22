@@ -24,7 +24,7 @@ import type { GuardedIpcMain } from '../ipc-sender-guard';
 import log from '../logger';
 import { shouldEmitLocalSessionAttention } from '../notifier';
 import { localAgentService } from './service';
-import { revertChangeFragment } from './revert';
+import { revertFileFromIpc, rewindToCheckpointFromIpc } from './revert';
 import { GitWriteError, gitWriteFromIpc } from './git-write';
 import { connectionService } from './connection';
 import {
@@ -44,6 +44,11 @@ import { parseTerminalSessionId } from './terminal-session-id';
 import { WORKSPACE_FILE_CHANGE_CHANNEL, WorkspaceFileWatcher } from './workspace-file-watcher';
 import { SESSION_PERMISSION_MODES, type SessionPermissionMode, type TerminalSessionResult } from './types';
 import { registerR31IpcHandlers } from './r31-ipc';
+import { openWorkspaceFolderFromIpc, revealWorkspacePathFromIpc } from './workspace-open-external';
+
+// R33：reveal 的纯路径解析下沉到 workspace-open-external.ts；这里保留命名导出，
+// 既服务既有调用方，也避免 ipc.ts 因新增安全接线越过 size-cap。
+export { resolveRevealTarget, type RevealTargetResult } from './workspace-open-external';
 
 type LocalAgentResponse<T> = { ok: true; data: T } | { ok: false; error: string };
 type LocalAgentProviderConfigLike = {
@@ -379,72 +384,6 @@ function localAgentProviderConfig(value: unknown): LocalAgentProviderConfigLike 
     if (Object.keys(clean).length > 0) config.headers = clean;
   }
   return config;
-}
-
-// ── 结果可用性：打开工作区文件所在目录（fail-closed containment）────────────
-export type RevealTargetResult =
-  | { ok: true; target: string; dir: string }
-  | { ok: false; error: string };
-
-function revealRelativePath(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw.trim() || raw.length > 4096) return '';
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(raw)) return '';
-  const value = raw.trim().replace(/\\/g, '/');
-  if (value.startsWith('/') || value.startsWith('//') || path.isAbsolute(value) || path.win32.isAbsolute(value)) return '';
-  const segments = value.split('/').filter((s) => s.length > 0);
-  if (segments.length === 0 || segments.some((s) => s === '.' || s === '..' || s.startsWith('.'))) return '';
-  return segments.join('/');
-}
-
-function isContained(root: string, target: string): boolean {
-  return target === root || target.startsWith(root + path.sep);
-}
-
-/**
- * 纯函数：renderer 只给相对路径，workspaceRoot 取会话记录；
- * 形状闸 → 逐段 lstat 拒符号链接 → resolve containment → realpath 二次 containment。
- * 任一失败即返回稳定错误码，绝不把绝对路径交给 renderer。
- */
-export function resolveRevealTarget(workspaceRoot: unknown, relPath: unknown): RevealTargetResult {
-  if (typeof workspaceRoot !== 'string' || !workspaceRoot.trim()) return { ok: false, error: 'invalid_workspace' };
-  const rel = revealRelativePath(relPath);
-  if (!rel) return { ok: false, error: 'invalid_relative_path' };
-  const base = path.resolve(workspaceRoot.trim());
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(base);
-  } catch {
-    return { ok: false, error: 'workspace_missing' };
-  }
-  if (!stat.isDirectory()) return { ok: false, error: 'invalid_workspace' };
-  let cursor = base;
-  for (const segment of rel.split('/')) {
-    cursor = path.join(cursor, segment);
-    let entry: fs.Stats;
-    try {
-      entry = fs.lstatSync(cursor);
-    } catch {
-      return { ok: false, error: 'file_not_found' };
-    }
-    if (entry.isSymbolicLink()) return { ok: false, error: 'symlink_not_allowed' };
-  }
-  const target = path.resolve(base, rel);
-  const dir = path.dirname(target);
-  if (!isContained(base, target) || !isContained(base, dir)) return { ok: false, error: 'outside_workspace' };
-  let realBase: string;
-  let realTarget: string;
-  let realDir: string;
-  try {
-    realBase = fs.realpathSync(base);
-    realTarget = fs.realpathSync(target);
-    realDir = fs.realpathSync(dir);
-  } catch {
-    return { ok: false, error: 'file_not_found' };
-  }
-  if (!isContained(realBase, realTarget) || !isContained(realBase, realDir)) {
-    return { ok: false, error: 'outside_workspace' };
-  }
-  return { ok: true, target, dir };
 }
 
 async function localAgentCall<T>(
@@ -959,21 +898,20 @@ function registerRuntimeIpcHandlers(
   });
 }
 
-function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain): void {
-  // 文件项「打开所在目录」：相对路径 + 会话 id 过桥，真实 root 与 containment 在主进程。
+function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain, deps?: Partial<IpcWorkspaceRootDeps>): void {
+  // R33：reveal 的 root 统一走 resolveIpcWorkspaceRoot（不再直接信会话记录里的 root）；
+  // 打开动作改用 shell.showItemInFolder（只定位、不执行），绝不把 .app 包交给 openPath。
   ipcMain.handle('localAgent:revealWorkspacePath', (_event, input: unknown) =>
-    localAgentCall('revealWorkspacePath', async () => {
+    localAgentCall('revealWorkspacePath', () => {
       const value = localAgentRecord(input);
-      const session = await localAgentService.getSession(localAgentString(value.sessionId, 'sessionId'));
-      if (!session?.workspaceRoot) return { ok: false, error: 'invalid_session' };
-      const resolved = resolveRevealTarget(session.workspaceRoot, value.relPath ?? value.path);
-      if (!resolved.ok) return { ok: false, error: resolved.error };
-      const failure = await shell.openPath(resolved.dir);
-      if (failure) {
-        log.warn(`localAgent:revealWorkspacePath open failed: ${failure.slice(0, 120)}`);
-        return { ok: false, error: 'open_failed' };
-      }
-      return { ok: true };
+      return revealWorkspacePathFromIpc(
+        { sessionId: localAgentString(value.sessionId, 'sessionId'), relPath: value.relPath ?? value.path },
+        {
+          resolveWorkspaceRoot: (sessionId) => resolveIpcWorkspaceRoot({ sessionId }, deps),
+          revealItem: (target) => shell.showItemInFolder(target),
+          log: (message) => log.warn(message),
+        },
+      );
     }),
   );
 
@@ -1006,17 +944,16 @@ function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain): void {
   );
 
   ipcMain.handle('localAgent:openWorkspaceFolder', (_event, input: unknown) =>
-    localAgentCall('openWorkspaceFolder', async () => {
+    localAgentCall('openWorkspaceFolder', () => {
       const value = localAgentRecord(input);
-      const root = await resolveIpcWorkspaceRoot({
-        workspaceRoot: localAgentString(value.workspaceRoot, 'workspaceRoot'),
-      });
-      const failure = await shell.openPath(root);
-      if (failure) {
-        log.warn(`localAgent:openWorkspaceFolder open failed: ${failure.slice(0, 120)}`);
-        return { ok: false, error: 'open_failed' };
-      }
-      return { ok: true };
+      return openWorkspaceFolderFromIpc(
+        { workspaceRoot: localAgentString(value.workspaceRoot, 'workspaceRoot') },
+        {
+          resolveWorkspaceRoot: (rawRoot) => resolveIpcWorkspaceRoot({ workspaceRoot: rawRoot }, deps),
+          openPath: (target) => shell.openPath(target),
+          log: (message) => log.warn(message),
+        },
+      );
     }),
   );
 
@@ -1041,23 +978,19 @@ function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain): void {
     );
   });
 
-  // 文件改动撤销：renderer 只传 sessionId+seq，真实 workspaceRoot / 未脱敏 change 在主进程取。
-  ipcMain.handle('localAgent:revertFile', (_event, input: unknown) => {
-    const value = localAgentRecord(input);
-    return localAgentCall('revertFile', async () => {
-      const session = await localAgentService.getSession(localAgentString(value.sessionId, 'sessionId'));
-      if (!session) return { ok: false, error: 'invalid_input' as const };
-      const seq = Number(value.seq);
-      const step = Number.isInteger(seq)
-        ? session.steps.find((s) => s.seq === seq)
-        : undefined;
-      const change = step?.toolPart?.change;
-      if (!change || !session.workspaceRoot) {
-        return { ok: false, error: 'invalid_input' as const };
-      }
-      return revertChangeFragment({ workspaceRoot: session.workspaceRoot, ...change });
-    });
-  });
+  // 文件改动撤销：renderer 只传 sessionId+seq；root 先过可信闸，真实 change 在主进程取。
+  ipcMain.handle('localAgent:revertFile', (_event, input: unknown) =>
+    localAgentCall('revertFile', () => {
+      const value = localAgentRecord(input);
+      return revertFileFromIpc(
+        { sessionId: localAgentString(value.sessionId, 'sessionId'), seq: value.seq },
+        {
+          resolveWorkspaceRoot: (sessionId) => resolveIpcWorkspaceRoot({ sessionId }, deps),
+          getSession: (id) => localAgentService.getSession(id),
+        },
+      );
+    }),
+  );
 
   // checkpoint 原子回退：renderer 只传定位符 + 范围；workspaceRoot / 未脱敏 change 在主进程取。
   ipcMain.handle('localAgent:rewindToCheckpoint', (_event, input: unknown) => {
@@ -1067,11 +1000,17 @@ function registerWorkspaceIpcHandlers(ipcMain: GuardedIpcMain): void {
       : null;
     if (!scope) return { ok: false, error: 'invalid_input' };
     return localAgentCall('rewindToCheckpoint', () =>
-      localAgentService.rewindToCheckpoint({
-        id: localAgentString(value.id, 'id'),
-        targetStepId: localAgentString(value.targetStepId, 'targetStepId'),
-        scope,
-      }),
+      rewindToCheckpointFromIpc(
+        {
+          id: localAgentString(value.id, 'id'),
+          targetStepId: localAgentString(value.targetStepId, 'targetStepId'),
+          scope,
+        },
+        {
+          resolveWorkspaceRoot: (sessionId) => resolveIpcWorkspaceRoot({ sessionId }, deps),
+          rewind: (payload) => localAgentService.rewindToCheckpoint(payload),
+        },
+      ),
     );
   });
 
@@ -1110,6 +1049,6 @@ export function registerLocalAgentIpcHandlers(
   app.once('before-quit', () => workspaceFileWatcher?.stop());
   registerSessionIpcHandlers(ipcMain, deps);
   registerRuntimeIpcHandlers(ipcMain, deps);
-  registerWorkspaceIpcHandlers(ipcMain);
+  registerWorkspaceIpcHandlers(ipcMain, deps);
   registerSettingsIpcHandlers(ipcMain);
 }

@@ -412,3 +412,63 @@ export function applyRewind(input: ApplyRewindInput): ApplyRewindResult {
     })),
   };
 }
+
+// ── R33：IPC 入口（root 先过主进程可信闸，renderer 不传路径/内容）──────────
+
+export interface RevertFileIpcDeps {
+  /** 生产固定为 (sessionId) => resolveIpcWorkspaceRoot({ sessionId })：只接受可信 root。 */
+  resolveWorkspaceRoot: (sessionId: string) => Promise<string> | string;
+  /** 真实会话记录（change 原文只从主进程取，绝不信任 renderer 回传）。 */
+  getSession: (id: string) => Promise<LocalSession | null>;
+}
+
+export type RevertFileIpcResult = RevertResult | { ok: false; error: 'invalid_input' };
+
+/**
+ * `localAgent:revertFile` 主进程真源：先过可信 root 闸（不再直接读
+ * session.workspaceRoot 就撤销），再按 sessionId + seq 从会话记录取未脱敏 change。
+ */
+export async function revertFileFromIpc(
+  input: { sessionId: string; seq: unknown },
+  deps: RevertFileIpcDeps,
+): Promise<RevertFileIpcResult> {
+  const seq = Number(input.seq);
+  if (!Number.isInteger(seq)) return { ok: false, error: 'invalid_input' };
+  let workspaceRoot: string;
+  try {
+    workspaceRoot = await deps.resolveWorkspaceRoot(input.sessionId);
+  } catch {
+    return { ok: false, error: 'invalid_input' };
+  }
+  const session = await deps.getSession(input.sessionId);
+  if (!session) return { ok: false, error: 'invalid_input' };
+  const change = session.steps.find((step) => step.seq === seq)?.toolPart?.change;
+  if (!change) return { ok: false, error: 'invalid_input' };
+  return revertChangeFragment({ workspaceRoot, ...change });
+}
+
+export interface RewindCheckpointIpcDeps {
+  /** 生产固定为 (sessionId) => resolveIpcWorkspaceRoot({ sessionId })：只接受可信 root。 */
+  resolveWorkspaceRoot: (sessionId: string) => Promise<string> | string;
+  /** 生产固定为 localAgentService.rewindToCheckpoint：全量预检 + 倒序回放 + 补偿。 */
+  rewind: (input: RewindInput) => Promise<RewindReply>;
+}
+
+/**
+ * `localAgent:rewindToCheckpoint` 主进程真源：先过可信 root 闸，再把定位符
+ * 交给 service；workspaceRoot 永远由主进程会话记录决定。
+ */
+export async function rewindToCheckpointFromIpc(
+  input: { id: string; targetStepId: string; scope: RewindScope },
+  deps: RewindCheckpointIpcDeps,
+): Promise<RewindReply> {
+  const id = input.id.trim();
+  const targetStepId = input.targetStepId.trim();
+  if (!id || !targetStepId) return { ok: false, failed: [{ reason: 'invalid_input' }] };
+  try {
+    await deps.resolveWorkspaceRoot(id);
+  } catch {
+    return { ok: false, failed: [{ reason: 'invalid_input' }] };
+  }
+  return deps.rewind({ id, targetStepId, scope: input.scope });
+}

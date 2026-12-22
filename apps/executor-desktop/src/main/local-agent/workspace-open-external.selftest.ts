@@ -11,10 +11,15 @@ import {
   WORKSPACE_OPEN_BLOCKED_SUFFIXES,
   hasBlockedWorkspaceOpenSuffix,
   normalizeWorkspaceExternalRelPath,
+  openWorkspaceFolderFromIpc,
   openWorkspaceFileExternal,
+  resolveRevealTarget,
+  resolveWorkspaceFolderOpenTarget,
+  revealWorkspacePathFromIpc,
   sanitizeOpenExternalFailure,
   type OpenWorkspaceFileExternalDeps,
 } from './workspace-open-external';
+import { resolveIpcWorkspaceRootFromSources } from './workspace-root-policy';
 
 interface RecordedCalls {
   opened: string[];
@@ -322,6 +327,117 @@ async function testSymlinkWorkspaceRoot(ctx: Ctx): Promise<void> {
   assert.equal(calls.opened[0], fs.realpathSync(note), '交给 openPath 的是 realpath 绝对路径');
 }
 
+// ⑩ R33：reveal / openWorkspaceFolder 主进程真源——可信 root 闸、安全 reveal、目录后缀闸。
+async function testRevealAndFolderTrust(ctx: Ctx): Promise<void> {
+  const { base, ws, note } = ctx;
+  const forgedRoot = path.join(base, 'outside');
+  const bundleRoot = path.join(ws, 'Bundle.app');
+  const sessions: Record<string, { workspaceRoot: string } | null> = {
+    'sess-1': { workspaceRoot: ws },
+    forged: { workspaceRoot: forgedRoot },
+    'bundle-sess': { workspaceRoot: bundleRoot },
+  };
+  const trustDeps = {
+    getSession: async (id: string) => sessions[id] ?? null,
+    getRecentWorkspaces: () => [ws],
+    getTrustedSessionRoots: () => [ws],
+  };
+  const resolveWorkspaceRoot = (sessionId: string) =>
+    resolveIpcWorkspaceRootFromSources({ sessionId }, trustDeps);
+
+  const revealed: string[] = [];
+  const revealDeps = {
+    resolveWorkspaceRoot,
+    revealItem: (target: string) => { revealed.push(target); },
+    log: () => undefined,
+  };
+  // 未登记 root 的 session / 不存在的 session 一律拒绝，零 reveal 调用。
+  assert.deepEqual(
+    await revealWorkspacePathFromIpc({ sessionId: 'forged', relPath: 'note.txt' }, revealDeps),
+    { ok: false, error: 'invalid_session' },
+    '未登记 root 的 session 必须被 reveal 拒绝',
+  );
+  assert.deepEqual(
+    await revealWorkspacePathFromIpc({ sessionId: 'missing', relPath: 'note.txt' }, revealDeps),
+    { ok: false, error: 'invalid_session' },
+    '伪造 session id 必须被 reveal 拒绝',
+  );
+  assert.equal(revealed.length, 0, '被拒时不得调用 reveal');
+
+  // 合法路径：revealItem 收到目标文件本身（showItemInFolder 语义），不是所在目录。
+  assert.deepEqual(
+    await revealWorkspacePathFromIpc({ sessionId: 'sess-1', relPath: 'note.txt' }, revealDeps),
+    { ok: true },
+  );
+  assert.deepEqual(revealed, [note], 'revealItem 收到目标文件而非目录');
+  for (const [rel, code] of [
+    ['../outside/secret.txt', 'invalid_relative_path'],
+    ['escape-file.txt', 'symlink_not_allowed'],
+    ['missing.txt', 'file_not_found'],
+  ] as const) {
+    assert.deepEqual(
+      await revealWorkspacePathFromIpc({ sessionId: 'sess-1', relPath: rel }, revealDeps),
+      { ok: false, error: code },
+      `reveal 拒绝 ${rel} → ${code}`,
+    );
+  }
+  assert.equal(revealed.length, 1, '拒绝分支不得再调用 reveal');
+
+  // `.app` 包内目标：showItemInFolder 收到目标本身，不会出现会被 openPath 启动的 .app 目录。
+  assert.deepEqual(
+    await revealWorkspacePathFromIpc({ sessionId: 'sess-1', relPath: 'Bundle.app/Contents' }, revealDeps),
+    { ok: true },
+  );
+  assert.equal(revealed[revealed.length - 1], path.join(bundleRoot, 'Contents'),
+    'reveal 目标为 Contents，而不是 Bundle.app 包本身');
+  assert.notEqual(revealed[revealed.length - 1], bundleRoot, '.app 包本身不得被 reveal');
+  assert.deepEqual(resolveRevealTarget(ws, 'Bundle.app/Contents'), {
+    ok: true,
+    target: path.join(bundleRoot, 'Contents'),
+    dir: bundleRoot,
+  });
+
+  // openWorkspaceFolder：可信普通目录 → openPath 收到 realpath 目录。
+  const opened: string[] = [];
+  const folderDeps = {
+    resolveWorkspaceRoot: (rawRoot: string) =>
+      resolveIpcWorkspaceRootFromSources({ workspaceRoot: rawRoot }, trustDeps),
+    openPath: async (absPath: string) => { opened.push(absPath); return ''; },
+    log: () => undefined,
+  };
+  assert.deepEqual(await openWorkspaceFolderFromIpc({ workspaceRoot: ws }, folderDeps), { ok: true });
+  assert.deepEqual(opened, [fs.realpathSync(ws)], 'openWorkspaceFolder 打开 realpath 目录');
+
+  // 未登记 root 被拒；即使脏登记把 .app 目录列进可信表，目录后缀闸仍拒绝。
+  assert.deepEqual(
+    await openWorkspaceFolderFromIpc({ workspaceRoot: forgedRoot }, folderDeps),
+    { ok: false, error: 'invalid_workspace' },
+    '未登记 root 必须被 openWorkspaceFolder 拒绝',
+  );
+  const bundleFolderDeps = {
+    ...folderDeps,
+    resolveWorkspaceRoot: (rawRoot: string) => resolveIpcWorkspaceRootFromSources(
+      { workspaceRoot: rawRoot },
+      { ...trustDeps, getTrustedSessionRoots: () => [ws, bundleRoot] },
+    ),
+  };
+  assert.deepEqual(
+    await openWorkspaceFolderFromIpc({ workspaceRoot: bundleRoot }, bundleFolderDeps),
+    { ok: false, error: 'executable_not_allowed' },
+    '.app 包目录即使可信也不得交给 shell.openPath',
+  );
+  assert.equal(opened.length, 1, '被拒分支不得调用 openPath');
+  assert.equal(resolveWorkspaceFolderOpenTarget(bundleRoot).ok, false);
+  assert.equal(resolveWorkspaceFolderOpenTarget(ws).ok, true);
+
+  const failDeps = { ...folderDeps, openPath: async () => 'denied' };
+  assert.deepEqual(
+    await openWorkspaceFolderFromIpc({ workspaceRoot: ws }, failDeps),
+    { ok: false, error: 'open_failed' },
+    'openPath 失败沿用稳定 open_failed',
+  );
+}
+
 async function main(): Promise<void> {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-open-external-selftest-'));
   try {
@@ -370,7 +486,8 @@ async function main(): Promise<void> {
     await testOpenFailureSanitization(ctx);
     await testInvalidInputs(ctx);
     await testSymlinkWorkspaceRoot(ctx);
-    console.log('local-agent/workspace-open-external selftest ok (10 groups)');
+    await testRevealAndFolderTrust(ctx);
+    console.log('local-agent/workspace-open-external selftest ok (11 groups)');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

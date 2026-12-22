@@ -10,8 +10,14 @@ import {
   normalizeForCompare,
   revertChangeFragment,
   revertFile,
+  revertFileFromIpc,
+  rewindToCheckpointFromIpc,
+  type RewindInput,
+  type RewindReply,
   type RevertResult,
 } from './revert';
+import { resolveIpcWorkspaceRootFromSources } from './workspace-root-policy';
+import type { LocalSession } from './types';
 
 function read(workspaceRoot: string, rel: string): string {
   return fs.readFileSync(path.join(workspaceRoot, rel), 'utf8');
@@ -22,7 +28,92 @@ function expectFail(result: RevertResult, reason: string, where: string): void {
   if (!result.ok) assert.equal(result.reason, reason, `${where}: 错误码不符`);
 }
 
-function main(): void {
+async function ipcTrustSelftest(root: string): Promise<void> {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'local-revert-untrusted-'));
+  try {
+    const before = 'const a = 1;\n';
+    const after = 'const a = 2;\n';
+    fs.writeFileSync(path.join(root, 'ipc-fragment.txt'), after, 'utf8');
+    fs.writeFileSync(path.join(outside, 'ipc-fragment.txt'), after, 'utf8');
+    const session = (workspaceRoot: string): LocalSession => ({
+      id: 'unused', title: '', goal: '', workspaceRoot, status: 'succeeded',
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', model: 'local',
+      steps: [{
+        seq: 1, stepId: 'step-1', kind: 'tool', summary: 'edit', timestamp: '2026-01-01T00:00:00.000Z',
+        toolPart: {
+          tool: 'local.edit',
+          status: 'ok',
+          change: { path: 'ipc-fragment.txt', before, after },
+        },
+      }],
+      approvals: [],
+    });
+    const sessions: Record<string, LocalSession | null> = {
+      trusted: session(root),
+      forged: session(outside),
+    };
+    const getSession = async (id: string): Promise<LocalSession | null> => sessions[id] ?? null;
+    const trustDeps = {
+      getSession,
+      getRecentWorkspaces: () => [root],
+      getTrustedSessionRoots: () => [root],
+    };
+    const resolveWorkspaceRoot = (sessionId: string) =>
+      resolveIpcWorkspaceRootFromSources({ sessionId }, trustDeps);
+    const revertDeps = { resolveWorkspaceRoot, getSession };
+
+    // 伪造 session 的 root 未登记 → 拒，且绝不写域外文件。
+    assert.deepEqual(
+      await revertFileFromIpc({ sessionId: 'forged', seq: 1 }, revertDeps),
+      { ok: false, error: 'invalid_input' },
+      '未登记 root 的 session 必须被 revertFile 拒绝',
+    );
+    assert.equal(read(outside, 'ipc-fragment.txt'), after, '未登记 root 的文件不得被撤销');
+    assert.deepEqual(
+      await revertFileFromIpc({ sessionId: 'missing', seq: 1 }, revertDeps),
+      { ok: false, error: 'invalid_input' },
+      '未知 session 必须被拒',
+    );
+    assert.deepEqual(
+      await revertFileFromIpc({ sessionId: 'trusted', seq: 'not-a-seq' }, revertDeps),
+      { ok: false, error: 'invalid_input' },
+      '非法 seq 必须被拒',
+    );
+    assert.equal(read(root, 'ipc-fragment.txt'), after, '被拒后合法工作区文件也不变');
+
+    // 合法 session + 已登记 root → 正常回退。
+    assert.deepEqual(
+      await revertFileFromIpc({ sessionId: 'trusted', seq: 1 }, revertDeps),
+      { ok: true },
+    );
+    assert.equal(read(root, 'ipc-fragment.txt'), before, '合法路径正常撤销');
+
+    // checkpoint 回退：信任闸先于 service 调用；未登记 root 不进入 rewind。
+    const rewindCalls: RewindInput[] = [];
+    const rewind = async (input: RewindInput): Promise<RewindReply> => {
+      rewindCalls.push(input);
+      return { ok: true, strategy: 'revert', scope: input.scope, sessionId: input.id, restored: [], restoredCount: 0 };
+    };
+    const rewindDeps = { resolveWorkspaceRoot, rewind };
+    assert.deepEqual(
+      await rewindToCheckpointFromIpc({ id: 'forged', targetStepId: 'step-1', scope: 'workspace' }, rewindDeps),
+      { ok: false, failed: [{ reason: 'invalid_input' }] },
+      '未登记 root 的 session 必须被 rewindToCheckpoint 拒绝',
+    );
+    assert.equal(rewindCalls.length, 0, '被拒的 rewind 不得进入 service');
+    assert.deepEqual(
+      await rewindToCheckpointFromIpc({ id: 'trusted', targetStepId: 'step-1', scope: 'workspace' }, rewindDeps),
+      { ok: true, strategy: 'revert', scope: 'workspace', sessionId: 'trusted', restored: [], restoredCount: 0 },
+      '合法 session 的 rewind 正常进入 service',
+    );
+    assert.deepEqual(rewindCalls, [{ id: 'trusted', targetStepId: 'step-1', scope: 'workspace' }],
+      '合法 rewind 只传定位符，不传 root');
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+}
+
+async function main(): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-revert-selftest-'));
   try {
     // ① 当前 = after → 严格模式成功回滚，内容与 before 逐字相等（含换行）。
@@ -176,6 +267,9 @@ function main(): void {
       '⑥ 目录不是普通文件',
     );
 
+    // ⑦ R33：revertFile / rewindToCheckpoint 必须先过可信 root 闸。
+    await ipcTrustSelftest(root);
+
     console.log('revert.selftest ok');
     process.exitCode = 0;
   } finally {
@@ -187,4 +281,7 @@ function readOutside(file: string): string {
   return fs.readFileSync(file, 'utf8');
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
