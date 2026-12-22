@@ -118,4 +118,193 @@ const markup = (Component, props) => renderToStaticMarkup(React.createElement(Co
   );
 }
 
-console.log('overview selftest: 5 groups passed (zh/en keys, status belt without duplicate today, KPI/health, failures/log tail, history deep link)');
+// ⑥ 读失败韧性：单块失败必须显示自己的错误条 + 重试，不能伪装成空态；其它成功块保留。
+{
+  const strict = makeStrictRunner();
+  globalThis.__overviewStrict = strict;
+  const reactStub = {
+    ...React,
+    __esModule: true,
+    default: React,
+    useState: (...args) => globalThis.__overviewStrict.hooks.useState(...args),
+    useEffect: (...args) => globalThis.__overviewStrict.hooks.useEffect(...args),
+    useMemo: (...args) => globalThis.__overviewStrict.hooks.useMemo(...args),
+    useCallback: (...args) => globalThis.__overviewStrict.hooks.useCallback(...args),
+    useRef: (...args) => globalThis.__overviewStrict.hooks.useRef(...args),
+  };
+  const marker = (name) => {
+    const Component = function () { return null; };
+    Object.defineProperty(Component, 'name', { value: name });
+    return Component;
+  };
+  const partsStub = {
+    StatusBelt: marker('StatusBelt'), KpiRow: marker('KpiRow'), HealthMatrix: marker('HealthMatrix'),
+    FailureList: marker('FailureList'), LogTail: marker('LogTail'),
+  };
+  const statusHelpers = loadTs(resolve(here, '..', 'status', 'status-helpers.ts'), {
+    react: { __esModule: true, default: React, useEffect() {}, useRef: (init) => ({ current: init }) },
+  });
+  const page = loadTs(resolve(here, 'OverviewPage.tsx'), {
+    react: reactStub,
+    'lucide-react': { RefreshCw: () => null },
+    '../../i18n': { getRendererLocale: () => 'zh' },
+    '../../ui': { IconButton: (props) => React.createElement('button', props) },
+    '../status/status-helpers': statusHelpers,
+    '../../components/command-center/history-deep-link': { openHistoryDeepLink() {} },
+    './overview-texts': texts,
+    './overview-parts': partsStub,
+  });
+  const walk = (node, out = []) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return out;
+    if (Array.isArray(node)) { node.forEach((child) => walk(child, out)); return out; }
+    if (typeof node !== 'object') return out;
+    out.push(node);
+    if (node.props?.children !== undefined) walk(node.props.children, out);
+    return out;
+  };
+  const byType = (tree, type) => walk(tree).find((el) => el.type === type) ?? null;
+  const settle = async () => {
+    await new Promise((done) => setImmediate(done));
+    await new Promise((done) => setImmediate(done));
+  };
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  globalThis.setInterval = () => 0;
+  globalThis.clearInterval = () => {};
+  let healthOk = false;
+  let historyOk = true;
+  let logsOk = false;
+  const calls = { health: 0, history: 0, logs: 0 };
+  const bridge = {
+    getStatus: async () => ({ status: 'online', running: 1, config: { maxConcurrentTasks: 4 } }),
+    getHealthPanel: async () => {
+      calls.health += 1;
+      if (!healthOk) throw new Error('health down');
+      return { ok: true, report: { sections: { health: { executorStatus: 'online', executorPort: 8231, adminRegistration: 'registered', heartbeatStatus: 'live' } } } };
+    },
+    getHistory: async () => {
+      calls.history += 1;
+      if (!historyOk) throw new Error('history down');
+      return [{ executionId: 'exec-1', status: 'failed', taskName: '同步订单', startTime: Date.now(), errorMessage: 'connection reset' }];
+    },
+    getAgentStatus: async () => ({ enabled: true }),
+    getTodayLogs: async () => {
+      calls.logs += 1;
+      if (!logsOk) throw new Error('logs down');
+      return { lines: ['[09:18] started'] };
+    },
+    onStatusChange: () => () => {},
+    onHistoryChanged: () => () => {},
+    onLogLine: () => () => {},
+  };
+  globalThis.window = { electronAPI: bridge };
+  const render = () => strict.render(() => page.default({ active: true }));
+  render(); strict.flush(); await settle();
+  let tree = render();
+
+  const health = byType(tree, partsStub.HealthMatrix);
+  const failures = byType(tree, partsStub.FailureList);
+  const logTail = byType(tree, partsStub.LogTail);
+  const status = byType(tree, partsStub.StatusBelt);
+  const kpi = byType(tree, partsStub.KpiRow);
+  assert.ok(health && failures && logTail && status && kpi, '五块都渲染');
+  assert.ok(health.props.error && health.props.error.includes('健康数据读取失败'), '健康读失败显示错误条而不是空态');
+  assert.equal(typeof health.props.onRetry, 'function', '健康块提供重试');
+  assert.equal(health.props.rows, null, '健康失败不伪装成「暂无数据」空态');
+  assert.equal(failures.props.error, null, '历史读取成功时失败列表无错误');
+  assert.equal(failures.props.rows.length, 1, '历史成功块保留数据');
+  assert.ok(logTail.props.error && logTail.props.error.includes('日志读取失败'), '日志读失败显示错误条');
+  assert.equal(logTail.props.lines.length, 0, '日志失败不展示旧行');
+  assert.equal(status.props.state, 'online', '状态块不受其它块失败影响');
+  assert.equal(kpi.props.total, 1, '历史成功时 KPI 保留真实数字');
+  assert.equal(kpi.props.failed, 1, '失败计数来自历史成功块');
+  assert.equal(calls.health, 1, '健康块只发起一次读取');
+
+  // 健康块重试成功：错误清空、行数据回来，其它块不受影响。
+  healthOk = true;
+  health.props.onRetry();
+  render(); strict.flush(); await settle();
+  tree = render();
+  assert.equal(byType(tree, partsStub.HealthMatrix).props.error, null, '重试成功后健康错误清空');
+  assert.ok(byType(tree, partsStub.HealthMatrix).props.rows.length > 0, '重试成功后健康行渲染');
+  assert.equal(calls.health, 2, '重试真的再读一次');
+
+  // 日志块重试成功。
+  logsOk = true;
+  byType(tree, partsStub.LogTail).props.onRetry();
+  render(); strict.flush(); await settle();
+  tree = render();
+  assert.equal(byType(tree, partsStub.LogTail).props.error, null, '日志重试成功后错误清空');
+  assert.equal(byType(tree, partsStub.LogTail).props.lines.length, 1, '日志重试成功后恢复行');
+
+  // 历史块随后失败：只影响自己的错误条，已成功的健康/日志块仍在。
+  historyOk = false;
+  byType(tree, partsStub.FailureList).props.onRetry();
+  render(); strict.flush(); await settle();
+  tree = render();
+  assert.ok(byType(tree, partsStub.FailureList).props.error.includes('今日失败记录读取失败'), '历史失败显示自己的错误条');
+  assert.equal(byType(tree, partsStub.FailureList).props.rows.length, 0, '历史失败不渲染空态文案');
+  assert.equal(byType(tree, partsStub.HealthMatrix).props.error, null, '健康成功块保留');
+  assert.equal(byType(tree, partsStub.LogTail).props.error, null, '日志成功块保留');
+  assert.equal(byType(tree, partsStub.StatusBelt).props.state, 'online', '状态块仍在线');
+  globalThis.setInterval = realSetInterval;
+  globalThis.clearInterval = realClearInterval;
+}
+
+function makeStrictRunner() {
+  const state = new Map();
+  const memo = new Map();
+  const effects = new Map();
+  const cleanups = new Map();
+  let cursor = 0;
+  let pending = [];
+  const changed = (prev, next) => !prev || !Array.isArray(next)
+    || next.length !== prev.length
+    || next.some((value, i) => !Object.is(value, prev[i]));
+  const hooks = {
+    useState(init) {
+      const i = cursor++;
+      if (!state.has(i)) state.set(i, typeof init === 'function' ? init() : init);
+      return [state.get(i), (v) => { state.set(i, typeof v === 'function' ? v(state.get(i)) : v); }];
+    },
+    useRef(init) {
+      const i = cursor++;
+      if (!state.has(i)) state.set(i, { current: init });
+      return state.get(i);
+    },
+    useMemo(fn, deps) {
+      const i = cursor++;
+      const prev = memo.get(i);
+      if (!prev || changed(prev.deps, deps)) memo.set(i, { deps, value: fn() });
+      return memo.get(i).value;
+    },
+    useCallback(fn, deps) {
+      const i = cursor++;
+      const prev = memo.get(i);
+      if (!prev || changed(prev.deps, deps)) memo.set(i, { deps, value: fn });
+      return memo.get(i).value;
+    },
+    useEffect(fn, deps) {
+      const i = cursor++;
+      const prev = effects.get(i);
+      if (!changed(prev?.deps, deps)) return;
+      effects.set(i, { deps });
+      pending.push({ i, fn });
+    },
+  };
+  return {
+    hooks,
+    render(fn) { cursor = 0; return fn(); },
+    flush() {
+      const list = pending.splice(0);
+      for (const { i, fn } of list) {
+        const off = cleanups.get(i);
+        if (typeof off === 'function') off();
+        const next = fn();
+        cleanups.set(i, typeof next === 'function' ? next : null);
+      }
+    },
+  };
+}
+
+console.log('overview selftest: 6 groups passed (zh/en keys, status belt without duplicate today, KPI/health, failures/log tail, history deep link, read-failure resilience)');

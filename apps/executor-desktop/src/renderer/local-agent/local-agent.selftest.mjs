@@ -965,6 +965,8 @@ await import('../theme/ui-font-size.selftest.mjs');
 await import('../theme/theme-mode.selftest.mjs');
 await import('./workbench-ux-a.selftest.mjs');
 await import('./workbench-ux-b.selftest.mjs');
+// R33：工作区文件预览 A→B 竞态（序号/会话守卫）。
+await import('./workspace-file-preview-race.selftest.mjs');
 // R388 PERF-02/03/07：执行过程渐进渲染（60/+60）与 ConversationPane memo 接线。
 await import('./perf-progressive.selftest.mjs');
 // 对齐参考库：对话问题导航（turn 刻度条）纯函数 + 挂载接线自检。

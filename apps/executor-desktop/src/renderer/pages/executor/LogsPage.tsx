@@ -32,6 +32,8 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
   const [fileQuery, setFileQuery] = useState('');
   const [selected, setSelected] = useState<LogFile | null>(null);
   const [historyLines, setHistoryLines] = useState<LogLine[]>([]);
+  /** 历史行归属的文件 key（''=当天实时日志）；与当前选择不符时一律不渲染，避免换文件闪旧日志。 */
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [liveLines, setLiveLines] = useState<LogLine[]>([]);
   const [loading, setLoading] = useState(false);
   const [viewError, setViewError] = useState<string | null>(null);
@@ -85,6 +87,8 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
     loadFiles();
   }, [active, loadFiles]);
 
+  const historyKey = selected ? selected.path : '';
+
   // 选中文件时优先 readLog（若桥支持）；老桥无该端点则明确降级，不伪造文件内容。
   useEffect(() => {
     if (!active) return undefined;
@@ -92,6 +96,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
     let cancelled = false;
     // 切换文件（或重试）先清掉上一个文件的旧行与旧错误，避免 B 文件名下展示 A 的日志。
     setHistoryLines([]);
+    setHistoryFor(historyKey);
     setViewError(null);
     if (selected) {
       const readLog = api.readLog;
@@ -107,6 +112,7 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
           if (cancelled) return;
           const raw = linesOf(result);
           setHistoryLines(raw.map(normalizeLogLine));
+          setHistoryFor(historyKey);
           setViewError(null);
           if (raw.length === HISTORY_LIMIT) showNotice('info', t('logs.files.tooMany'));
         })
@@ -127,13 +133,14 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
         if (cancelled) return;
         const raw = linesOf(result);
         setHistoryLines(raw.map(normalizeLogLine));
+        setHistoryFor(historyKey);
         setViewError(null);
         if (raw.length === HISTORY_LIMIT) showNotice('info', t('logs.notice.historyFallback'));
       })
       .catch(() => { if (!cancelled) setViewError(t('logs.notice.liveOnly')); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [active, selected, showNotice, t, reloadKey]);
+  }, [active, selected, historyKey, showNotice, t, reloadKey]);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -146,9 +153,11 @@ export default function LogsPage({ active }: { active: boolean }): React.JSX.Ele
     return () => unsubscribe(off);
   }, [active]);
 
+  // effect 清空发生在绘制之后；用归属 key 做渲染期守卫，切换当帧也不显示旧文件的行。
+  const visibleHistory = historyFor === historyKey ? historyLines : [];
   const lines = useMemo(
-    () => retainRecentLogs(mergeHistoryWithLive(historyLines, selected ? [] : liveLines)),
-    [historyLines, liveLines, selected],
+    () => retainRecentLogs(mergeHistoryWithLive(visibleHistory, selected ? [] : liveLines)),
+    [visibleHistory, liveLines, selected],
   );
   const q = query.trim().toLowerCase();
   const matched = useMemo(() => filterLogLines(lines, level, q), [lines, level, q]);

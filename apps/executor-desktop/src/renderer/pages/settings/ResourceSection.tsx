@@ -12,7 +12,7 @@ import {
   Sparkles,
   Terminal,
 } from 'lucide-react';
-import { Button, Input, Spinner } from '../../ui';
+import { Button, Input, Spinner, cn } from '../../ui';
 import type { RendererLocale } from '../../i18n';
 import { RESOURCE_METHODS, useResourceManager } from './use-resource-manager';
 import type { ResourceKind, SettingsTarget } from './extension-model';
@@ -129,12 +129,33 @@ export default function ResourceSection({
       )}
 
       {manager.notice && (
-        <div role="status" className="border-b border-success/25 bg-success-soft/50 px-4 py-2 text-ui-xs text-success">
-          {manager.notice}
+        <div
+          role={manager.notice.kind === 'error' ? 'alert' : 'status'}
+          data-testid="settings-ext-notice"
+          data-tone={manager.notice.kind}
+          className={cn(
+            'flex items-center gap-2 border-b px-4 py-2 text-ui-xs',
+            manager.notice.kind === 'ok' && 'border-success/25 bg-success-soft/50 text-success',
+            manager.notice.kind === 'warn' && 'border-warning/25 bg-warning-soft/50 text-warning',
+            manager.notice.kind === 'error' && 'border-danger/25 bg-danger-soft/50 text-danger',
+          )}
+        >
+          <span className="min-w-0 flex-1">{manager.notice.text}</span>
+          {manager.notice.kind !== 'ok' && manager.notice.retry ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={manager.notice.retry}
+              data-testid="settings-ext-notice-retry"
+            >
+              {t('settings.ext.retry')}
+            </Button>
+          ) : null}
         </div>
       )}
 
-      {manager.editing && (
+      {(manager.editing || manager.adding) && (
         <ResourceForm
           t={t}
           draft={manager.draft}
@@ -146,7 +167,7 @@ export default function ResourceSection({
         />
       )}
 
-      {manager.items.length === 0 && !manager.loading && !manager.editing ? (
+      {manager.items.length === 0 && !manager.loading && !manager.editing && !manager.adding ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-14 text-center">
           <div className="flex size-11 items-center justify-center rounded-2xl border border-border-subtle bg-subtle/60 text-fg-muted shadow-2xs">
             <KindIcon className="size-5" aria-hidden="true" />

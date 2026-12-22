@@ -318,6 +318,10 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
   const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const selectedPathsRef = useRef<string[]>([]);
+  /** 快速预览 A→B：递增序号 + 当前会话守卫，A 的迟到响应不得覆盖 B。 */
+  const previewSeqRef = useRef(0);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
   /** 终态只刷新一次：done 事件可能重放，避免变相轮询。 */
   const refreshedOnDoneRef = useRef(false);
   /** 卸载后不 setState：focus/visible 自动刷新与既有 done 刷新共用。 */
@@ -378,6 +382,8 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
     refreshInFlightRef.current = false;
     initialLoadingRef.current = false;
     focusRefreshGateRef.current = createRefreshGate(Date.now());
+    // 会话切换：作废在途预览，迟到响应不得把 A 的正文写进 B。
+    previewSeqRef.current += 1;
     resetInjectedContext(selectedId);
     setSelectedPaths([]);
     setFilePreview(null);
@@ -515,6 +521,7 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
   }
 
   function clearSelection(): void {
+    previewSeqRef.current += 1;
     selectedPathsRef.current = [];
     setSelectedPaths([]);
     setFilePreview(null);
@@ -571,6 +578,9 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
 
   async function previewFile(path: string): Promise<void> {
     if (!selectedId) return;
+    const targetId = selectedId;
+    const seq = previewSeqRef.current + 1;
+    previewSeqRef.current = seq;
     setFilePreview(null);
     setPreviewError(null);
     if (!api.hasWorkspaceFileReadBridge()) {
@@ -578,7 +588,9 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
       return;
     }
     try {
-      const result = await api.readWorkspaceFile({ sessionId: selectedId, path });
+      const result = await api.readWorkspaceFile({ sessionId: targetId, path });
+      // 只接受「仍是最新一次预览」且「仍是同一会话」的响应。
+      if (!mountedRef.current || previewSeqRef.current !== seq || selectedIdRef.current !== targetId) return;
       const content = typeof result.content === 'string' ? result.content : '';
       const binary = looksBinaryText(content);
       const body = clipPreviewText(content, 4000);
@@ -591,6 +603,7 @@ export function useWorkspaceFileContext(active: boolean, selectedId: string | nu
         totalChars: body.totalChars,
       });
     } catch (err) {
+      if (!mountedRef.current || previewSeqRef.current !== seq || selectedIdRef.current !== targetId) return;
       setPreviewError(`${lt('localWb2.files.previewError')}: ${ipcErrorMessage(err)}`);
     }
   }

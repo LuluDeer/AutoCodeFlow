@@ -176,7 +176,129 @@ function findByType(node, type, out = null) {
   ok(true, '桥缺失仍能完成渲染与清理');
 }
 
-// ④ 静态守卫：亮色日志对比度走 --log-* 令牌，新布局的 logs-* testid 唯一
+// ④ 换文件韧性：切换当帧不显示旧文件行、加载/错误覆盖可重试、迟到响应不串文件。
+{
+  const strict = makeStrictRunner();
+  globalThis.__logsStrict = strict;
+  const reactStub = {
+    ...React,
+    __esModule: true,
+    default: React,
+    useState: (...args) => globalThis.__logsStrict.hooks.useState(...args),
+    useEffect: (...args) => globalThis.__logsStrict.hooks.useEffect(...args),
+    useMemo: (...args) => globalThis.__logsStrict.hooks.useMemo(...args),
+    useCallback: (...args) => globalThis.__logsStrict.hooks.useCallback(...args),
+    useRef: (...args) => globalThis.__logsStrict.hooks.useRef(...args),
+  };
+  let railProps = null;
+  let paneProps = null;
+  const RailStub = (props) => { railProps = props; return React.createElement('aside'); };
+  const PaneStub = (props) => { paneProps = props; return React.createElement('section'); };
+  const page = loadTs('LogsPage.tsx', {
+    react: reactStub,
+    'lucide-react': { FileText: (props) => React.createElement('span', props) },
+    '../../components/PageHeader': { __esModule: true, default: (props) => React.createElement('header', null, props.title) },
+    '../../components/LogViewer': { __esModule: true, default: () => React.createElement('div') },
+    '../status/log-lines': loadTs('../status/log-lines.ts'),
+    '../../i18n': { resolveRendererLocale: () => 'zh' },
+    './logs-file-rail': { __esModule: true, default: RailStub },
+    './logs-viewer-pane': { __esModule: true, default: PaneStub },
+    './logs-data': loadTs('logs-data.ts'),
+    './logs-texts': loadTs('logs-texts.ts'),
+  });
+  const texts = loadTs('logs-texts.ts');
+  const t = texts.createLogsTexts('zh');
+  const fileA = { label: 'A', path: '/tmp/a.log', date: '2026-01-01' };
+  const fileB = { label: 'B', path: '/tmp/b.log', date: '2026-01-02' };
+  const pending = new Map();
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((done) => { resolve = done; });
+    return { promise, resolve };
+  };
+  let failReads = false;
+  const api = {
+    getTodayLogs: async () => ({ lines: ['today history line'] }),
+    listLogFiles: async () => [fileA, fileB],
+    readLog: (path) => {
+      if (pending.has(path)) return pending.get(path).promise;
+      if (failReads) return Promise.reject(new Error('read boom'));
+      if (path === fileA.path) return Promise.resolve({ lines: ['A history line'] });
+      return Promise.resolve({ lines: ['B history line'] });
+    },
+    onLogLine: () => () => {},
+  };
+  globalThis.window = { electronAPI: api };
+  globalThis.document = { addEventListener() {}, removeEventListener() {} };
+
+  const render = () => {
+    const tree = strict.render(page.default, { active: true });
+    const railEl = findByType(tree, RailStub);
+    const paneEl = findByType(tree, PaneStub);
+    railProps = null;
+    paneProps = null;
+    RailStub(railEl.props);
+    PaneStub(paneEl.props);
+    return tree;
+  };
+  const settle = async () => { await new Promise((done) => setImmediate(done)); await new Promise((done) => setImmediate(done)); };
+
+  render(); strict.flush(); await settle(); render();
+  ok(paneProps.lines.some((line) => line.text.includes('today history')), '首载展示当天历史');
+  eq(paneProps.loading, false, '首载完成后 loading=false');
+
+  // 切到 A：effect 尚未执行（绘制先发生）也不能看到上一份日志。
+  railProps.onSelect(fileA);
+  render();
+  eq(paneProps.lines.length, 0, '切换文件当帧不显示旧日志');
+  strict.flush();
+  render();
+  eq(paneProps.loading, true, '切换文件后进入加载态');
+  eq(paneProps.lines.length, 0, '加载中不显示旧文件行');
+  await settle(); render();
+  ok(paneProps.lines.some((line) => line.text.includes('A history line')), 'A 的日志加载完成');
+  eq(paneProps.error, null, 'A 加载成功无错误');
+
+  // 切到 B：立即清掉 A，不能出现「B 文件名 + A 日志」。
+  railProps.onSelect(fileB);
+  render();
+  eq(paneProps.lines.length, 0, 'B 选中当帧不显示 A 的日志');
+  strict.flush(); await settle(); render();
+  ok(paneProps.lines.some((line) => line.text.includes('B history line')), 'B 的日志加载完成');
+
+  // 竞态：A 在途时切到 B，A 的迟到响应不得覆盖 B。
+  const entry = deferred();
+  pending.set(fileA.path, entry);
+  railProps.onSelect(fileA);
+  render();
+  strict.flush();
+  railProps.onSelect(fileB);
+  render();
+  strict.flush(); await settle(); render();
+  ok(paneProps.lines.some((line) => line.text.includes('B history line')), 'B 先落地');
+  entry.resolve({ lines: ['A late line'] });
+  await settle(); render();
+  ok(!paneProps.lines.some((line) => line.text.includes('A late')), 'A 的迟到响应不覆盖 B');
+  ok(paneProps.lines.some((line) => line.text.includes('B history line')), 'B 的日志仍在');
+  pending.delete(fileA.path);
+
+  // 错误态：覆盖视口内容 + 可重试；重试成功后恢复。
+  failReads = true;
+  railProps.onSelect(fileA);
+  render();
+  strict.flush(); await settle(); render();
+  eq(paneProps.error, t('logs.files.failed'), '读取失败进入错误态');
+  eq(paneProps.lines.length, 0, '错误态不显示旧日志');
+  ok(typeof paneProps.onRetry === 'function', '错误态提供重试回调');
+  failReads = false;
+  paneProps.onRetry();
+  render();
+  strict.flush(); await settle(); render();
+  eq(paneProps.error, null, '重试成功后错误清空');
+  ok(paneProps.lines.some((line) => line.text.includes('A history line')), '重试成功后恢复日志');
+}
+
+// ⑤ 静态守卫：亮色日志对比度走 --log-* 令牌，新布局的 logs-* testid 唯一
 {
   const pageSrc = readFileSync(resolve(here, 'LogsPage.tsx'), 'utf8');
   const paneSrc = readFileSync(resolve(here, 'logs-viewer-pane.tsx'), 'utf8');
@@ -229,6 +351,63 @@ function makeRunner() {
       const offs = [];
       for (const fn of fns) { const off = fn(); if (typeof off === 'function') offs.push(off); }
       return () => offs.forEach((off) => off());
+    },
+  };
+}
+
+/** 带 useMemo/useCallback 依赖缓存与 effect cleanup 的严格 runner（换文件竞态用）。 */
+function makeStrictRunner() {
+  const state = new Map();
+  const memo = new Map();
+  const effects = new Map();
+  const cleanups = new Map();
+  let cursor = 0;
+  let pending = [];
+  const changed = (prev, next) => !prev || !Array.isArray(next)
+    || next.length !== prev.length
+    || next.some((value, i) => !Object.is(value, prev[i]));
+  const hooks = {
+    useState(init) {
+      const i = cursor++;
+      if (!state.has(i)) state.set(i, typeof init === 'function' ? init() : init);
+      return [state.get(i), (v) => { state.set(i, typeof v === 'function' ? v(state.get(i)) : v); }];
+    },
+    useRef(init) {
+      const i = cursor++;
+      if (!state.has(i)) state.set(i, { current: init });
+      return state.get(i);
+    },
+    useMemo(fn, deps) {
+      const i = cursor++;
+      const prev = memo.get(i);
+      if (!prev || changed(prev.deps, deps)) memo.set(i, { deps, value: fn() });
+      return memo.get(i).value;
+    },
+    useCallback(fn, deps) {
+      const i = cursor++;
+      const prev = memo.get(i);
+      if (!prev || changed(prev.deps, deps)) memo.set(i, { deps, value: fn });
+      return memo.get(i).value;
+    },
+    useEffect(fn, deps) {
+      const i = cursor++;
+      const prev = effects.get(i);
+      if (!changed(prev?.deps, deps)) return;
+      effects.set(i, { deps });
+      pending.push({ i, fn });
+    },
+  };
+  return {
+    hooks,
+    render(fn, props) { cursor = 0; return fn(props); },
+    flush() {
+      const list = pending.splice(0);
+      for (const { i, fn } of list) {
+        const off = cleanups.get(i);
+        if (typeof off === 'function') off();
+        const next = fn();
+        cleanups.set(i, typeof next === 'function' ? next : null);
+      }
     },
   };
 }

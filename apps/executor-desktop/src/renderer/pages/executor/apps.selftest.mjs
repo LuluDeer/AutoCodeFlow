@@ -291,6 +291,35 @@ const parts = loadTs('apps-parts.tsx', {
   missing.off();
   ok(findByType(missing.tree2, parts.AppListPane).props.bridgeMissing, '缺桥时列表明确降级');
   ok(true, '缺桥页面仍完成渲染与清理');
+
+  // 列表读失败：不得显示「未发现已部署应用」空态，改为错误态 + 重试。
+  let listAttempts = 0;
+  globalThis.window = {
+    electronAPI: {
+      listApps: async () => { listAttempts += 1; throw new Error('list down'); },
+      getRunningApps: async () => ({}),
+    },
+  };
+  const runner3 = makeRunner();
+  globalThis.__appsRunner = runner3;
+  runner3.render(page.default, { active: true });
+  const off3 = runner3.flush();
+  await tick();
+  const failedTree = runner3.render(page.default, { active: true });
+  const failedList = findByType(failedTree, parts.AppListPane);
+  eq(failedList.props.error, 'list down', '列表失败保留后端原因');
+  eq(failedList.props.rows.length, 0, '失败时不伪造行数据');
+  const failedListTree = parts.AppListPane(failedList.props);
+  ok(findByTestId(failedListTree, 'apps2-list-error') !== null, '列表区渲染错误条');
+  ok(findByTestId(failedListTree, 'apps2-list-retry') !== null, '列表错误条提供重试');
+  ok(findByType(failedListTree, EmptyStateStub) === null, '列表错误态不再渲染空态');
+  ok(findByTestId(failedTree, 'apps2-detail-error') !== null, '详情区渲染错误态而不是空态');
+  eq(findByTestId(failedTree, 'apps2-detail-error').props.role, 'alert', '详情错误态 role=alert');
+  findByTestId(failedListTree, 'apps2-list-retry').props.onClick();
+  await tick();
+  eq(listAttempts, 2, '点击重试真的再拉一次列表');
+  off3();
+  ok(true, '列表失败页面仍完成渲染与清理');
 }
 
 console.log(`APPS V2 SELFTEST: ${checks} checks passed`);
