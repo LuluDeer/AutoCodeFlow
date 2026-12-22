@@ -83,6 +83,11 @@ export interface NodeValidation {
   payload?: CreateNodePayload;
 }
 
+export interface NodeValidationOptions {
+  /** 当前图内已存在的 nodeKey：提交前拦截同图重复，不依赖后端 409。 */
+  existingNodeKeys?: readonly string[];
+}
+
 export function createEmptyNodeFormValues(): NodeFormValues {
   return { nodeKey: '', nodeType: '', joinPolicy: '', config: '', slaMs: '', maxAttempts: '' };
 }
@@ -92,7 +97,28 @@ export function nodeTypeSupportsJoin(nodeType: string): boolean {
   return nodeType === 'employee_node' || nodeType === 'merge_decision';
 }
 
-export function validateNodeForm(values: NodeFormValues, t: TFunction): NodeValidation {
+/**
+ * 同图 nodeKey 重复的前置判据（区分大小写、去首尾空白后完全相等，与后端唯一性同口径）。
+ * 返回可直接展示的错误文案；不重复返回 undefined。表单 onChange 与提交校验共用。
+ */
+export function duplicateNodeKeyError(
+  nodeKey: string,
+  existingNodeKeys: readonly string[],
+  t: TFunction,
+): string | undefined {
+  const key = nodeKey.trim();
+  if (!key) return undefined;
+  const duplicate = existingNodeKeys.some((existing) => String(existing).trim() === key);
+  return duplicate
+    ? t('orch.authoring.node.nodeKey.duplicate', { nodeKey: key })
+    : undefined;
+}
+
+export function validateNodeForm(
+  values: NodeFormValues,
+  t: TFunction,
+  options: NodeValidationOptions = {},
+): NodeValidation {
   const errors: NodeFieldErrors = {};
 
   const nodeKey = values.nodeKey.trim();
@@ -100,6 +126,9 @@ export function validateNodeForm(values: NodeFormValues, t: TFunction): NodeVali
     errors.nodeKey = t('orch.authoring.node.nodeKey.required');
   } else if (nodeKey.length > MAX_NODE_KEY) {
     errors.nodeKey = t('orch.authoring.node.nodeKey.tooLong');
+  } else {
+    const duplicate = duplicateNodeKeyError(nodeKey, options.existingNodeKeys ?? [], t);
+    if (duplicate) errors.nodeKey = duplicate;
   }
 
   const nodeType = values.nodeType;

@@ -11,8 +11,8 @@
  *    ModalDialog 的 dialogFocus 层栈，只关本层；
  *  · 空图仍显示三个入口：启动运行在节点数 = 0 时由校验明确拒绝，不静默隐藏。
  */
-import { useEffect, useId, useRef, useState } from 'react';
-import type { KeyboardEvent, RefObject } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
+import type { KeyboardEvent, Ref, RefObject } from 'react';
 import type { TFunction } from 'i18next';
 import type { GraphNode, RunDto } from '../api';
 import { getOrchestrationApi, httpStatus, resolveErrorText, useT } from '../view';
@@ -24,6 +24,7 @@ import {
   createEmptyEdgeFormValues,
   createEmptyNodeFormValues,
   createEmptyRunFormValues,
+  duplicateNodeKeyError,
   nodeTypeSupportsJoin,
   validateEdgeForm,
   validateNodeForm,
@@ -50,6 +51,13 @@ interface GraphAuthoringProps {
   onChanged: () => void;
   /** run 启动成功：页面切到新 run 并重拉 trace。 */
   onRunStarted?: (created: RunDto) => void;
+  /** React 19 把 ref 当普通 prop：页面空图 CTA 用 openAddNode 打开同一张作者表单。 */
+  ref?: Ref<GraphAuthoringHandle>;
+}
+
+export interface GraphAuthoringHandle {
+  /** 打开「添加节点」作者表单（空图 CTA 的入口）。 */
+  openAddNode: () => void;
 }
 
 function nodeKindLabel(t: TFunction, kind: GraphNode['nodeType']): string {
@@ -141,7 +149,12 @@ interface DialogProps {
 
 // ── 添加节点 ───────────────────────────────────────────────────────────────
 
-function AddNodeDialog({ graphId, onClose, onDone }: DialogProps & { onDone: () => void }) {
+function AddNodeDialog({
+  graphId,
+  nodes,
+  onClose,
+  onDone,
+}: DialogProps & { nodes: readonly GraphNode[]; onDone: () => void }) {
   const t = useT();
   const formId = useId();
   const errorRef = useRef<HTMLDivElement | null>(null);
@@ -150,10 +163,20 @@ function AddNodeDialog({ graphId, onClose, onDone }: DialogProps & { onDone: () 
   const [fieldErrors, setFieldErrors] = useState<NodeFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const existingNodeKeys = nodes.map((node) => node.nodeKey);
 
   useEffect(() => {
     if (formError) errorRef.current?.focus();
   }, [formError]);
+
+  // 从空图 CTA 进来时页面可能已滚到别处：把作者表单的首个输入滚进视区并聚焦
+  // （焦点本身由 ModalDialog 的 initialFocusSelector 先给到同一个 input）。
+  useEffect(() => {
+    const input = document.getElementById(`${formId}-node-key`);
+    if (!input) return;
+    input.scrollIntoView?.({ block: 'center' });
+    input.focus();
+  }, [formId]);
 
   const close = () => {
     if (submitting) return;
@@ -171,6 +194,10 @@ function AddNodeDialog({ graphId, onClose, onDone }: DialogProps & { onDone: () 
       };
     });
     setFieldErrors((prev) => {
+      if (field === 'nodeKey') {
+        const duplicate = duplicateNodeKeyError(value, existingNodeKeys, t);
+        if (duplicate) return { ...prev, nodeKey: duplicate };
+      }
       if (!prev[field]) return prev;
       const next = { ...prev };
       delete next[field];
@@ -181,7 +208,7 @@ function AddNodeDialog({ graphId, onClose, onDone }: DialogProps & { onDone: () 
 
   const submit = async () => {
     if (inFlight.current) return;
-    const { errors, payload } = validateNodeForm(values, t);
+    const { errors, payload } = validateNodeForm(values, t, { existingNodeKeys });
     if (!payload || Object.keys(errors).length > 0) {
       setFieldErrors(errors);
       setFormError(Object.values(errors).filter(Boolean).join(' '));
@@ -695,9 +722,11 @@ export default function GraphAuthoring({
   nodes,
   onChanged,
   onRunStarted,
+  ref,
 }: GraphAuthoringProps) {
   const t = useT();
   const [dialog, setDialog] = useState<AuthoringDialog | null>(null);
+  useImperativeHandle(ref, () => ({ openAddNode: () => setDialog('node') }), []);
 
   const close = () => setDialog(null);
   const handleDone = () => {
@@ -743,7 +772,7 @@ export default function GraphAuthoring({
         </button>
       </div>
       {dialog === 'node' ? (
-        <AddNodeDialog graphId={graphId} onClose={close} onDone={handleDone} />
+        <AddNodeDialog graphId={graphId} nodes={nodes} onClose={close} onDone={handleDone} />
       ) : null}
       {dialog === 'edge' ? (
         <AddEdgeDialog

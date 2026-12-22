@@ -14,7 +14,7 @@ import type { GraphDto, RunDto, RunRow } from './api';
 import { useRunTrace } from './useRunTrace';
 import { useT, errText, getOrchestrationApi, isForbidden, isNotFound, bannerText } from './view';
 import { EmptyHint, ErrorBlock, Skeleton } from './components/Ui';
-import GraphAuthoring from './components/GraphAuthoring';
+import GraphAuthoring, { type GraphAuthoringHandle } from './components/GraphAuthoring';
 import GraphDagView from './components/GraphDagView';
 import NodeDetailDrawer from './components/NodeDetailDrawer';
 import RunTracePanel from './components/RunTracePanel';
@@ -37,6 +37,8 @@ function GraphDetail({ id }: { id: string }) {
   const [graphLoading, setGraphLoading] = useState(true);
   const [graphError, setGraphError] = useState<unknown>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
+  /** 空图 CTA 与工具条共用同一个作者表单（GraphAuthoring 暴露 openAddNode）。 */
+  const authoringRef = useRef<GraphAuthoringHandle | null>(null);
 
   const [runsRevision, loadRuns] = useReducer((n: number) => n + 1, 0);
   const [runs, setRuns] = useState<RunRow[]>([]);
@@ -222,6 +224,7 @@ function GraphDetail({ id }: { id: string }) {
               <h2>{t('orch.detail.section.graph')}</h2>
               {graph ? (
                 <GraphAuthoring
+                  ref={authoringRef}
                   graphId={id}
                   graphVersion={graph.version}
                   nodes={nodes}
@@ -231,8 +234,19 @@ function GraphDetail({ id }: { id: string }) {
               ) : null}
             </div>
             {nodes.length === 0 ? (
-              <div data-testid="orch-dag-empty">
+              <div className="acf-orch-empty-state" data-testid="orch-dag-empty">
                 <EmptyHint text={t('orch.detail.empty.nodes')} />
+                <p className="acf-orch-empty-state__hint">{t('orch.detail.empty.startHint')}</p>
+                {graph ? (
+                  <button
+                    type="button"
+                    className="acf-btn acf-btn--primary"
+                    data-testid="orch-dag-empty-add-node"
+                    onClick={() => authoringRef.current?.openAddNode()}
+                  >
+                    {t('orch.detail.empty.addFirstNode')}
+                  </button>
+                ) : null}
               </div>
             ) : (
               <GraphDagView

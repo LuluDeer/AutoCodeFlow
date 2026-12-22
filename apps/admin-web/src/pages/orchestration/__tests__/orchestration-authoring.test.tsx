@@ -362,4 +362,65 @@ describe('R30 编排图作者流', () => {
     await waitFor(() => expect(screen.queryByTestId('orch-add-node-dialog')).toBeNull());
     await waitFor(() => expect(orchestrationApi.getGraph).toHaveBeenCalledTimes(2));
   });
+
+  it('空图 CTA：点击「添加第一个节点」打开作者表单，滚动并聚焦 nodeKey 输入', async () => {
+    const scrolled: Element[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      vi.mocked(orchestrationApi.getGraph).mockResolvedValue({ ...graph, nodes: [], edges: [] });
+      renderDetail();
+      const cta = await screen.findByTestId('orch-dag-empty-add-node');
+      expect(cta.tagName).toBe('BUTTON');
+      expect(cta.textContent).toBe('添加第一个节点');
+      // 提示与既有空图提交拦截仍在
+      expect(screen.getByTestId('orch-dag-empty').textContent).toContain('该图还没有节点');
+      expect(screen.getByTestId('orch-dag-empty').textContent).toContain('先添加一个节点');
+
+      fireEvent.click(cta);
+      const dialog = await screen.findByTestId('orch-add-node-dialog');
+      const input = within(dialog).getByTestId('orch-authoring-node-key');
+      await waitFor(() => expect(document.activeElement).toBe(input));
+      expect(scrolled).toContain(input);
+    } finally {
+      if (original) Element.prototype.scrollIntoView = original;
+      else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('同图重复 nodeKey：输入时即时给字段错误，提交被拦截不发请求；改为唯一键后可提交', async () => {
+    renderDetail();
+    await waitForCard();
+    fireEvent.click(screen.getByTestId('orch-add-node-open'));
+    const dialog = await screen.findByTestId('orch-add-node-dialog');
+    const keyInput = within(dialog).getByTestId('orch-authoring-node-key') as HTMLInputElement;
+
+    fireEvent.change(keyInput, { target: { value: 'employee-a' } });
+    expect(
+      (await within(dialog).findByTestId('orch-authoring-node-key-error')).textContent,
+    ).toContain('当前图已存在节点键「employee-a」');
+    expect(keyInput.getAttribute('aria-invalid')).toBe('true');
+
+    fireEvent.change(within(dialog).getByTestId('orch-authoring-node-type'), {
+      target: { value: 'script' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加节点' }));
+    const alert = await within(dialog).findByTestId('orch-add-node-error');
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(alert.textContent).toContain('当前图已存在节点键「employee-a」');
+    expect(orchestrationApi.addGraphNode).not.toHaveBeenCalled();
+
+    fireEvent.change(keyInput, { target: { value: 'employee-c' } });
+    await waitFor(() =>
+      expect(within(dialog).queryByTestId('orch-authoring-node-key-error')).toBeNull(),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加节点' }));
+    await waitFor(() => expect(orchestrationApi.addGraphNode).toHaveBeenCalledTimes(1));
+    expect(orchestrationApi.addGraphNode).toHaveBeenCalledWith(T.g1, {
+      nodeKey: 'employee-c',
+      nodeType: 'script',
+    });
+  });
 });

@@ -58,7 +58,8 @@ export default function GraphDagView({
   const kindLabels = useKindLabels();
   const dagId = useId();
   const layout = layoutDag(nodes, edges);
-  // 多 attempt 聚合：主状态取最大 attempt，不依赖 nodeRuns 的数组顺序（R32）。
+  // 多 attempt 聚合：状态按 nodeId 折叠（running 优先 / failed 结算 / pending），
+  // 不依赖 nodeRuns 的数组顺序；聚合只叠加状态，节点与边集合仍只来自图定义。
   const aggregates = aggregateNodeRuns(nodeRuns);
   const defaultBranch = t('orch.edge.default');
 
@@ -135,6 +136,7 @@ export default function GraphDagView({
                 data-testid="orch-node"
                 data-node-key={item.node.nodeKey}
                 data-kind={item.node.nodeType}
+                data-state={state}
                 data-attempts={aggregate ? aggregate.attempts : undefined}
                 data-latest-attempt={aggregate ? aggregate.attempt : undefined}
                 className={`acf-orch-node ${NODE_KIND_CLASS[item.node.nodeType]}${isSelected ? ' is-selected' : ''}`}
