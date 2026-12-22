@@ -216,6 +216,9 @@ const REMOVED_BY_R30_INSPECTOR_DEDUPE = [
   'workbench.v2.noFileContext',
 ] as const;
 
+/** R33 AUDIT-UI §2.2：审批 scope 按钮改诚实口径后，'本次会话允许' 零引用删除（与后端同参派生语义不符）。 */
+const REMOVED_BY_R33_GRANT_SESSION_HONESTY = ['workbench.approval.grantSession'] as const;
+
 const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_SIBLING_SLICE,
   ...REMOVED_BY_R20_DEAD_GUIDE,
@@ -225,6 +228,7 @@ const REMOVED_KEYS = new Set<string>([
   ...REMOVED_BY_P4E_ESCALATION_ACTIONABLE,
   ...REMOVED_BY_R12_WORKBENCH_COPY,
   ...REMOVED_BY_R30_INSPECTOR_DEDUPE,
+  ...REMOVED_BY_R33_GRANT_SESSION_HONESTY,
   // R374：R7 移除重复「项目范围」chip 后零引用的死键（同既有死键口径）。
   ...['console.scope.label'],
 ]);

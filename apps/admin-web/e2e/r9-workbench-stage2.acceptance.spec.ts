@@ -8,7 +8,7 @@
  * 后缀回契约形状 fixture，全部断言走 DOM / role / data-testid。
  *
  * 覆盖：
- *   1. 待审批卡动作 DOM 顺序 = 拒绝 → 本次会话允许 → 批准一次，且「批准一次」是
+ *   1. 待审批卡动作 DOM 顺序 = 拒绝 → 同参免审（本会话） → 批准一次，且「批准一次」是
  *      antd primary 并排最右；已决策卡收敛为 role=status 回执（含 decidedBy）。
  *   2. 上下文用量条：total/window 可得时恰一条 role=progressbar，65 为 warning、
  *      85 为 critical、fill 宽度随百分比；缺 usage 显示「用量未知」且不画假进度。
@@ -213,7 +213,7 @@ test.describe('R9 阶段 2 真浏览器验收 @1440', () => {
       for (let i = 0; i < 3; i += 1) await expect(buttons.nth(i)).toBeVisible();
       const texts = (await buttons.allTextContents()).map((s) => s.replace(/\s+/g, ''));
       expect(texts[0]).toContain('拒绝');
-      expect(texts[1]).toContain('本次会话允许');
+      expect(texts[1]).toContain('同参免审（本会话）');
       expect(texts[2]).toContain('批准一次');
       await expect(buttons.nth(2)).toHaveClass(/ant-btn-primary/);
       await expect(buttons.nth(0)).not.toHaveClass(/ant-btn-primary/);

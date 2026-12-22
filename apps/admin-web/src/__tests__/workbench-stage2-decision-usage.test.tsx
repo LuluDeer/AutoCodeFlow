@@ -117,7 +117,8 @@ describe('B · 决策卡顺序、就地理由与回执', () => {
     // antd 两字按钮会在字符间插空格，规范化后再断言文案存在。
     const norm = (s: string | null) => (s || '').replace(/\s+/g, '');
     expect(norm(buttons[0].textContent)).toContain('拒绝');
-    expect(norm(buttons[1].textContent)).toContain('本次会话允许');
+    // R33：按钮文案改为诚实口径「同参免审（本会话）」，不再宣称整会话全免审。
+    expect(norm(buttons[1].textContent)).toContain('同参免审（本会话）');
     expect(norm(buttons[2].textContent)).toContain('批准一次');
 
     const denyIndex = 0;
@@ -432,7 +433,7 @@ describe('B · 上下文用量条只表示 provider 总量 / context window', ()
     expect(document.querySelectorAll('.cxwb-context-usage-segment')).toHaveLength(0);
   });
 
-  it('total 可得但 window 缺失时显示「已用 N tokens · 窗口未知」，不画进度条', () => {
+  it('total 可得但 window 缺失时显示「最近一次模型输入 N tokens · 窗口未知」，不画进度条', () => {
     const detail = withUsage({ total: 12345, window: null, cache: null, input: 12000, output: 345, reasoning: null });
     render(<WorkbenchInspector detail={detail} />);
 
@@ -440,7 +441,7 @@ describe('B · 上下文用量条只表示 provider 总量 / context window', ()
     expect(usageFill()).toBeNull();
     const total = document.querySelector<HTMLElement>('[data-testid="workbench-context-usage-total"]');
     expect(total).not.toBeNull();
-    expect(total?.textContent).toBe('已用 12,345 tokens · 窗口未知');
+    expect(total?.textContent).toBe('最近一次模型输入 12,345 tokens · 窗口未知');
     expect(screen.queryByTestId('workbench-context-usage-missing')).toBeNull();
     expect(screen.getByTestId('workbench-context-usage').textContent).not.toContain('%');
     expect(document.querySelectorAll('.cxwb-context-usage-segment')).toHaveLength(0);

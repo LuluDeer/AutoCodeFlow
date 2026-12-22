@@ -221,11 +221,13 @@ describe('R30 审批卡 DTO 边界：Scope / 发起者 / 命令全文', () => {
     const text = card.textContent ?? '';
 
     // 同一作用域若被重复渲染会超过一次：当前只有动作按钮各带一次作用域语义。
-    for (const token of ['Scope', '作用域', '本次会话', '仅本次', '批准一次']) {
+    for (const token of ['Scope', '作用域', '本次会话', '同参免审', '仅本次', '批准一次']) {
       const occurrences = text.split(token).length - 1;
       expect(occurrences, token).toBeLessThanOrEqual(1);
     }
-    expect(text).toContain('本次会话允许');
+    // R33：诚实口径——只承诺「同参免审」，不写「本次会话允许」这种过宽表述。
+    expect(text).toContain('同参免审（本会话）');
+    expect(text).not.toContain('本次会话允许');
     expect(text).toContain('批准一次');
     // 参数摘要/哈希仍原样展示一次，且复制入口还在。
     expect(text.split('d'.repeat(64)).length - 1).toBe(1);

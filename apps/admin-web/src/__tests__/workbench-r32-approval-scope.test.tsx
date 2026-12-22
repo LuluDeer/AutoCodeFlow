@@ -185,7 +185,7 @@ describe('WorkbenchTimeline：白名单按钮与诚实文案', () => {
     expect(button.textContent).not.toContain('全量');
   });
 
-  it('批准一次/本次会话允许/拒绝仍是旧 action（scope 由父层按 decision 映射）', () => {
+  it('批准一次/同参免审（本会话）/拒绝仍是旧 action（scope 由父层按 decision 映射）', () => {
     const onDecide = vi.fn();
     renderTimeline([approval({ sessionGrantEligible: true })], onDecide);
     fireEvent.click(screen.getByTestId('workbench-approval-decision-grant-once'));

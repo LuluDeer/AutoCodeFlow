@@ -4,7 +4,7 @@ import type { WorkbenchApprovalScope } from '../../api/workbench';
 
 /**
  * 工作台会话级「自动允许」策略：仅前端策略，后端逐单收到显式 scope 的 grant。
- * R32：手动「批准一次」→ scope 'once'；「本次会话允许」/自动允许 → scope 'session'；
+ * R32：手动「批准一次」→ scope 'once'；「同参免审（本会话）」/自动允许 → scope 'session'；
  * deny/withdraw 不带 scope。自动允许只处理后端明确投影 sessionGrantEligible === true 的待批单。
  * 从 WorkbenchPage 抽出，持有去重集合 / 重试出口 / 处置回调；策略随会话切换重置。
  */

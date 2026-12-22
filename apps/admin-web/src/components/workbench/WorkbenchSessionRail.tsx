@@ -22,6 +22,7 @@ import {
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import { WorkbenchStatusDot } from '@autocodeflow/workbench-ui';
 import type { ComposerCadence, WorkbenchSessionListItem } from '../../pages/workbench/types-public';
 import { sessionFallbackTitle, statusTone } from '../../pages/workbench/format';
 import { formatDateTime, formatRelativeTime } from '../../utils/timeFormat';
@@ -69,6 +70,23 @@ type StatusFilter = (typeof STATUS_FILTERS)[number];
 // 舒适 = 不覆盖既有 CSS（默认外观）；紧凑 = 压掉上下留白，两档肉眼可辨。
 const COMPACT_ROW_STYLE = { padding: '2px 10px', minHeight: 0 };
 
+/**
+ * R33（AUDIT-UI §1.2）：statusTone 是 console-v5 的五值口径，共享原语
+ * WorkbenchStatusDot 是四值语义 tone，两套 token 不同名 → 必须显式映射。
+ * size=sm（6px）与 `.cxwb-dot` 在会话行/审批行的既有尺寸一致。
+ */
+function statusDotTone(
+  tone: ReturnType<typeof statusTone>,
+): 'success' | 'info' | 'warning' | 'danger' | 'neutral' {
+  switch (tone) {
+    case 'success': return 'success';
+    case 'processing': return 'info';
+    case 'warning': return 'warning';
+    case 'error': return 'danger';
+    default: return 'neutral';
+  }
+}
+
 interface SessionRowContext {
   activeId: string | null;
   density: SessionRowDensity;
@@ -99,7 +117,7 @@ function SessionRailRow({
         <span className="cxwb-session-title" title={fullTitle}>{fullTitle}</span>
         <span className="cxwb-session-sub">
           <span className={`cxwb-session-state cxwb-session-state--${tone}`}>
-            <span className={`cxwb-dot cxwb-dot--${tone}`} aria-hidden="true" />
+            <WorkbenchStatusDot tone={statusDotTone(tone)} size="sm" />
             {kindLabel(t, sessionKindOf(item))}
           </span>
           {awaiting ? null : (
@@ -312,6 +330,8 @@ export default function WorkbenchSessionRail({
               <SessionRailPreferencesPanel
                 sort={preferences.sort}
                 density={preferences.density}
+                hasMore={hasMore}
+                loadedCount={sessions.length}
                 onSortChange={changeSort}
                 onDensityChange={changeDensity}
               />

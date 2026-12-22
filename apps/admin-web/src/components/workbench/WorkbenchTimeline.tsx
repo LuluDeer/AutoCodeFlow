@@ -351,7 +351,8 @@ function ApprovalDecisionButtons({
           data-testid="workbench-approval-decision-grant-session"
           onClick={() => onDecide(item.approvalKey, 'grant-session')}
         >
-          {t('workbench.approval.grantSession')}
+          {/* R33：按钮文案只承诺「同参免审」——后端派生就是同会话+同工具+同 argsDigest。 */}
+          {t('workbench.approval.grantSessionSameArgs')}
         </Button>
       ) : null}
       <Button

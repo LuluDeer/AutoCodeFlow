@@ -14,7 +14,7 @@
  */
 import { Button, Typography } from 'antd';
 import { DownloadOutlined, EyeOutlined, InboxOutlined } from '@ant-design/icons';
-import { WorkbenchEmptyState } from '@autocodeflow/workbench-ui';
+import { WorkbenchEmptyState, WorkbenchStatusDot } from '@autocodeflow/workbench-ui';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { artifactsApi } from '../../../api/artifacts';
@@ -165,7 +165,8 @@ export default function InspectorFacts({
                 title={t('workbench.inspector.jumpTimeline')}
                 onClick={() => onFocusApproval(item.approvalKey)}
               >
-                <span className={`cxwb-dot cxwb-dot--${item.status === 'pending' ? 'warning' : 'default'}`} aria-hidden="true" />
+                {/* R33：审批行状态点接共享原语；pending=warning，其余=neutral（与旧 default 同义）。 */}
+                <WorkbenchStatusDot tone={item.status === 'pending' ? 'warning' : 'neutral'} size="sm" />
                 <span className="cxwb-inspector-row-main">
                   <span className="cxwb-fact-name">{item.toolName}</span>
                   {item.reason ? <span className="cxwb-inspector-row-sub">{clip(item.reason, 90)}</span> : null}

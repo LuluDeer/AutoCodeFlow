@@ -57,7 +57,7 @@ describe('R31 ContextUsage 三态', () => {
     }
   });
 
-  it('used-only 态：total 有限但 window 缺失时只显示已用 tokens，不画进度条', () => {
+  it('used-only 态：total 有限但 window 缺失时如实说「最近一次模型输入」，不画进度条', () => {
     render(
       <ContextUsageCard
         detail={usageDetail({ total: 12345, window: null, cache: null, input: 12000, output: 345, reasoning: null })}
@@ -67,13 +67,28 @@ describe('R31 ContextUsage 三态', () => {
     expect(screen.queryAllByRole('progressbar')).toHaveLength(0);
     expect(document.querySelector('.cxwb-context-usage-fill')).toBeNull();
     const total = screen.getByTestId('workbench-context-usage-total');
-    expect(total.textContent).toBe('已用 12,345 tokens · 窗口未知');
+    expect(total.textContent).toBe('最近一次模型输入 12,345 tokens · 窗口未知');
     expect(screen.queryByTestId('workbench-context-usage-missing')).toBeNull();
     expect(sectionText()).not.toContain('%');
     expect(sectionText()).toContain('缓存 —');
     expect(sectionText()).toContain('输入 12000');
     expect(sectionText()).toContain('输出 345');
     expect(sectionText()).toContain('推理 —');
+  });
+
+  it('used-only 态：input 与 total 同值时明细不再重复列「输入」', () => {
+    render(
+      <ContextUsageCard
+        detail={usageDetail({ total: 12345, window: null, input: 12345, output: 345 })}
+      />,
+    );
+
+    const details = document.querySelector('.cxwb-context-usage-details');
+    expect(details).toBeTruthy();
+    expect(details?.textContent).toContain('输出 345');
+    // total 已被明确标成「最近一次模型输入」，再列一行同值 input 就是重复。
+    expect(details?.textContent).not.toContain('输入');
+    expect(document.querySelectorAll('.cxwb-context-usage-detail')).toHaveLength(3);
   });
 
   it.each([
@@ -89,7 +104,7 @@ describe('R31 ContextUsage 三态', () => {
 
       expect(screen.queryAllByRole('progressbar')).toHaveLength(0);
       expect(screen.getByTestId('workbench-context-usage-total').textContent).toBe(
-        '已用 65 tokens · 窗口未知',
+        '最近一次模型输入 65 tokens · 窗口未知',
       );
     },
   );
@@ -101,6 +116,10 @@ describe('R31 ContextUsage 三态', () => {
     ['total null', { total: null, window: 100 }],
     ['total 缺失', { window: 100 }],
     ['total NaN', { total: Number.NaN, window: 100 }],
+    // R33：后端 tokensIn 是 int default 0，0 无法区分「真 0」与「未上报」⇒ 走未知。
+    ['total 0', { total: 0, window: 100 }],
+    ['total 0 且 window 缺失', { total: 0 }],
+    ['total 负数', { total: -1, window: 100 }],
   ] as Array<[string, WorkbenchSessionDetail['usage']]>)(
     'missing 态：%s → 用量未知 + missingTitle，不伪造 0 或百分比',
     (_name, usage) => {
@@ -116,18 +135,21 @@ describe('R31 ContextUsage 三态', () => {
     },
   );
 
-  it('used-only 数值格式：确定性千分位，0 也照实显示', () => {
+  it('数值格式：确定性千分位；0 视为未上报，不显示「0 tokens」', () => {
     const cases: Array<[number, string]> = [
-      [0, '已用 0 tokens · 窗口未知'],
-      [999, '已用 999 tokens · 窗口未知'],
-      [1000, '已用 1,000 tokens · 窗口未知'],
-      [1234567, '已用 1,234,567 tokens · 窗口未知'],
+      [999, '最近一次模型输入 999 tokens · 窗口未知'],
+      [1000, '最近一次模型输入 1,000 tokens · 窗口未知'],
+      [1234567, '最近一次模型输入 1,234,567 tokens · 窗口未知'],
     ];
     for (const [total, expected] of cases) {
       const view = render(<ContextUsageCard detail={usageDetail({ total, window: null })} />);
       expect(screen.getByTestId('workbench-context-usage-total').textContent).toBe(expected);
       view.unmount();
     }
+    // R33 回归：0 不得渲染成「已用 0 tokens」，统一走 missing。
+    render(<ContextUsageCard detail={usageDetail({ total: 0, window: null })} />);
+    expect(screen.queryByTestId('workbench-context-usage-total')).toBeNull();
+    expect(screen.getByTestId('workbench-context-usage-missing').textContent).toBe('用量未知');
   });
 
   it('meter 态：total 超过 window 时 aria-valuenow 钳制在 100，不出现越界百分比', () => {
@@ -156,7 +178,7 @@ describe('R31 ContextUsage 本地化', () => {
 
     rerender(<ContextUsageCard detail={usageDetail({ total: 12345, window: null })} />);
     expect(screen.getByTestId('workbench-context-usage-total').textContent).toBe(
-      '12,345 tokens used · window unknown',
+      'Latest model input 12,345 tokens · window unknown',
     );
 
     rerender(<ContextUsageCard detail={usageDetail(null)} />);

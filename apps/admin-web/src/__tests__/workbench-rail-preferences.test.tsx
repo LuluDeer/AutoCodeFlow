@@ -263,6 +263,21 @@ describe('会话栏排序/行密度偏好（组件）', () => {
     expect(screen.getByTestId('workbench-rail-density')).toBeTruthy();
     expect(screen.getByLabelText('会话排序')).toBeTruthy();
     expect(screen.getByLabelText('行密度')).toBeTruthy();
+    // R33：排序旁必须诚实标注「仅已加载页内」，不留「全局排序」的误读。
+    expect(screen.getByTestId('workbench-rail-sort-scope').textContent).toBe('仅已加载页内');
+    expect(screen.queryByTestId('workbench-rail-sort-scope-more')).toBeNull();
+  });
+
+  it('hasMore：旁注说明本地排序只覆盖已加载条数（不伪造全局排序）', () => {
+    renderRail({ hasMore: true, total: 42, onLoadMore: vi.fn() });
+    openFilterPanel();
+
+    expect(screen.getByTestId('workbench-rail-sort-scope').textContent).toBe('仅已加载页内');
+    expect(screen.getByTestId('workbench-rail-sort-scope-more').textContent).toBe(
+      '本地排序仅覆盖已加载的 5 条；加载更多后范围随之扩大',
+    );
+    // 底座仍是服务端分页：已加载条数来自当前页，不冒充 total。
+    expect(screen.getByTestId('workbench-rail-sort-scope-more').textContent).not.toContain('42');
   });
 
   it('选择排序即时生效（三种口径可区分）并写入 localStorage，重挂载后保持', async () => {
