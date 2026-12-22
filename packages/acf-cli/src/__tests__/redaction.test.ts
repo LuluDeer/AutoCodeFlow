@@ -1,5 +1,5 @@
 /**
- * R34-N3：CLI 错误/配置出口的凭据与控制字符清洗。
+ * R34-N3 / R35 N3：CLI 错误/配置出口的凭据与控制字符清洗。
  *
  * 冻结的复现（修复前全红）：
  *  - `formatApiError` 的网络分支把 `ACF_API_URL` 原样拼进文案 →
@@ -14,6 +14,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import {
+  CIRCULAR,
+  DEPTH_LIMIT,
+  MAX_DEPTH,
+  REDACTED,
+  UNSERIALIZABLE,
+  redactErrorDetail,
+} from "../redact.js";
 
 const SECRET = "s3cret";
 const API_URL = `http://alice:${SECRET}@admin.internal:3105/api`;
@@ -202,5 +210,400 @@ describe("--json 错误体：保留 message 原文形态，但凭据不落盘（
     expect(payload.message).toContain(
       "https://[redacted]@git.example/repo",
     );
+  });
+});
+
+describe("redactErrorDetail：错误详情深度脱敏（R35 N3）", () => {
+  it("嵌套 params：URL userinfo 与 headers/query/数组里的敏感键脱敏，正常字段逐字保留", () => {
+    const input = {
+      taskId: "t-1",
+      name: "nightly-report",
+      count: 3,
+      status: "active",
+      limit: 20,
+      message: "job finished normally",
+      docsUrl: "https://docs.example.com/guide?tab=1#intro",
+      url: "https://u:p@h/x",
+      headers: {
+        Authorization: "Bearer eyJ.raw.jwt",
+        cookie: "sid=raw-cookie",
+        "X-API-Key": "raw-api-key",
+        "X-Request-Id": "req-123",
+      },
+      query: {
+        token: "raw-token",
+        page: 2,
+        nested: { password: "raw-password", safe: "kept" },
+      },
+      list: [{ secret: "raw-secret", name: "first" }, "https://a:b@h"],
+    };
+
+    const out = redactErrorDetail(input);
+    expect(out).toEqual({
+      taskId: "t-1",
+      name: "nightly-report",
+      count: 3,
+      status: "active",
+      limit: 20,
+      message: "job finished normally",
+      docsUrl: "https://docs.example.com/guide?tab=1#intro",
+      url: "https://[redacted]@h/x",
+      headers: {
+        Authorization: REDACTED,
+        cookie: REDACTED,
+        "X-API-Key": REDACTED,
+        "X-Request-Id": "req-123",
+      },
+      query: {
+        token: REDACTED,
+        page: 2,
+        nested: { password: REDACTED, safe: "kept" },
+      },
+      list: [{ secret: REDACTED, name: "first" }, "https://[redacted]@h"],
+    });
+
+    const text = JSON.stringify(out);
+    for (const raw of [
+      "Bearer eyJ.raw.jwt",
+      "sid=raw-cookie",
+      "raw-api-key",
+      "raw-token",
+      "raw-password",
+      "raw-secret",
+      "u:p@h",
+      "a:b@h",
+    ]) {
+      expect(text, raw).not.toContain(raw);
+    }
+  });
+
+  it("敏感键名变体：大小写/下划线/连字符/空格都命中（含 cookie 与各类凭据词干）", () => {
+    const sensitiveKeys = [
+      "authorization",
+      "Authorization",
+      "AUTHORIZATION",
+      "authorization_header",
+      "cookie",
+      "Cookie",
+      "COOKIE",
+      "set-cookie",
+      "Set-Cookie",
+      "password",
+      "Password",
+      "passwd",
+      "PASSWORD_HASH",
+      "secret",
+      "client_secret",
+      "clientSecret",
+      "webhookSecret",
+      "privateKey",
+      "PRIVATE_KEY",
+      "token",
+      "access_token",
+      "access-token",
+      "accessToken",
+      "Access Token",
+      "refresh_token",
+      "refreshToken",
+      "Refresh Token",
+      "apiKey",
+      "api_key",
+      "API_KEY",
+      "API Key",
+      "X-API-Key",
+      "X API Key",
+      "x_api_key",
+      "client secret",
+      "private key",
+      "Set Cookie",
+      "credential",
+      "credentials",
+      "passwordInput",
+      "apiKeyInput",
+      "tokenInput",
+      "secretInput",
+      "secretCount",
+    ];
+
+    for (const key of sensitiveKeys) {
+      const out = redactErrorDetail({ [key]: "RAW_LEAK_VALUE" }) as Record<
+        string,
+        unknown
+      >;
+      expect(out[key], key).toBe(REDACTED);
+      expect(JSON.stringify(out), key).not.toContain("RAW_LEAK_VALUE");
+    }
+  });
+
+  it("正常字段与 token/secret 元信息例外逐字保留", () => {
+    const input = {
+      taskId: "t-1",
+      name: "nightly",
+      count: 3,
+      status: "active",
+      limit: 20,
+      message: "ok",
+      pageSize: 20,
+      total: 5,
+      maxTokens: 4000,
+      totalTokensIn: 9,
+      totalTokensOut: 3,
+      inputTokens: 100,
+      outputTokens: 50,
+      promptTokens: 10,
+      completionTokens: 20,
+      tokenCount: 2,
+      tokensUsed: 4,
+      tokensBefore: 5,
+      tokensAfter: 1,
+      tokenLimit: 100,
+      tokenType: "access",
+      tokenName: "primary",
+      tokenRotationEpoch: 3,
+      secretName: "webhook",
+      secretType: "hmac",
+      secretLabel: "primary",
+      secretKind: "static",
+    };
+
+    const out = redactErrorDetail(input);
+    expect(out).toEqual(input);
+    expect(out).not.toBe(input);
+  });
+
+  it("数组嵌套、循环引用与共享引用：环 → [circular]，共享非环引用正常展开", () => {
+    const selfObject: Record<string, unknown> = {
+      id: "a",
+      token: "RAW_OBJ_SECRET",
+    };
+    selfObject.self = selfObject;
+    const outObject = redactErrorDetail(selfObject);
+    expect(outObject).toEqual({ id: "a", token: REDACTED, self: CIRCULAR });
+    expect(JSON.stringify(outObject)).not.toContain("RAW_OBJ_SECRET");
+
+    const selfArray: unknown[] = ["https://u:p@h/x"];
+    selfArray.push(selfArray);
+    expect(redactErrorDetail(selfArray)).toEqual([
+      "https://[redacted]@h/x",
+      CIRCULAR,
+    ]);
+
+    const shared = { name: "same", secret: "RAW_SHARED_SECRET" };
+    const outShared = redactErrorDetail({ first: shared, second: shared });
+    expect(outShared).toEqual({
+      first: { name: "same", secret: REDACTED },
+      second: { name: "same", secret: REDACTED },
+    });
+    expect(JSON.stringify(outShared)).not.toContain("RAW_SHARED_SECRET");
+  });
+
+  it("深度上限：depth > 12 整枝 [depth-limit]；12 层边界仍按规则脱敏", () => {
+    function nest(levels: number, leaf: unknown): unknown {
+      let node = leaf;
+      for (let i = 0; i < levels; i += 1) node = { child: node };
+      return node;
+    }
+
+    const over = redactErrorDetail(
+      nest(MAX_DEPTH + 1, { token: "RAW_DEEP_SECRET", note: "RAW_DEEP_NOTE" }),
+    );
+    const overText = JSON.stringify(over);
+    expect(overText).not.toContain("RAW_DEEP_SECRET");
+    expect(overText).not.toContain("RAW_DEEP_NOTE");
+    expect(overText).toContain(DEPTH_LIMIT);
+    let cursor: any = over;
+    for (let i = 0; i < MAX_DEPTH + 1; i += 1) cursor = cursor.child;
+    expect(cursor).toBe(DEPTH_LIMIT);
+
+    const boundary = redactErrorDetail(
+      nest(MAX_DEPTH, { token: "RAW_BOUNDARY_SECRET" }),
+    );
+    const boundaryText = JSON.stringify(boundary);
+    expect(boundaryText).not.toContain("RAW_BOUNDARY_SECRET");
+    expect(boundaryText).not.toContain(DEPTH_LIMIT);
+    expect(boundaryText).toContain(REDACTED);
+
+    expect(redactErrorDetail(nest(MAX_DEPTH, "https://u:p@h/x"))).toEqual(
+      nest(MAX_DEPTH, "https://[redacted]@h/x"),
+    );
+    expect(
+      JSON.stringify(redactErrorDetail(nest(MAX_DEPTH + 1, "https://u:p@h/x"))),
+    ).toContain(DEPTH_LIMIT);
+  });
+
+  it("不修改原对象/数组，返回全新结构", () => {
+    const input = {
+      taskId: "t-1",
+      url: "https://u:p@h/x",
+      headers: { Authorization: "Bearer RAW_AUTH" },
+      list: [{ secret: "RAW_LIST_SECRET" }, "https://a:b@h"],
+    };
+    const snapshot = JSON.stringify(input);
+    const out = redactErrorDetail(input) as {
+      url: string;
+      headers: { Authorization: string };
+      list: [{ secret: string }, string];
+    };
+
+    expect(out).not.toBe(input);
+    expect(out.headers).not.toBe(input.headers);
+    expect(out.list).not.toBe(input.list);
+    expect(out.list[0]).not.toBe(input.list[0]);
+    expect(out.url).toBe("https://[redacted]@h/x");
+    expect(out.headers.Authorization).toBe(REDACTED);
+    expect(out.list[0].secret).toBe(REDACTED);
+    expect(JSON.stringify(input)).toBe(snapshot);
+    expect(input.headers.Authorization).toBe("Bearer RAW_AUTH");
+    expect(input.list[1]).toBe("https://a:b@h");
+  });
+
+  it("非 plain object（Date/Error/Buffer/函数）保守折叠为 [unserializable]，不崩不漏", () => {
+    const input = {
+      at: new Date("2026-12-22T00:00:00Z"),
+      error: new Error("see https://u:p@h/x"),
+      buffer: Buffer.from("RAW_BUFFER_SECRET"),
+      fn: () => "RAW_FN_SECRET",
+    };
+
+    const out = redactErrorDetail(input);
+    expect(out).toEqual({
+      at: UNSERIALIZABLE,
+      error: UNSERIALIZABLE,
+      buffer: UNSERIALIZABLE,
+      fn: UNSERIALIZABLE,
+    });
+    const text = JSON.stringify(out);
+    expect(text).not.toContain("RAW_BUFFER_SECRET");
+    expect(text).not.toContain("RAW_FN_SECRET");
+    expect(text).not.toContain("u:p@h");
+    expect(redactErrorDetail(new Date(0))).toBe(UNSERIALIZABLE);
+    expect(redactErrorDetail(Buffer.from("x"))).toBe(UNSERIALIZABLE);
+  });
+
+  it("apiErrorToJson：response.data.params 深度脱敏；一行 JSON 无 secret，message 仍按 R34 口径", async () => {
+    const { apiErrorToJson } = await import("../ui.js");
+    const e = {
+      isAxiosError: true,
+      message: "Request failed with status code 400",
+      response: {
+        status: 400,
+        data: {
+          code: 400,
+          errorCode: "TASK_VALIDATION_FAILED",
+          message:
+            "bad https://alice:s3cret@git.example/repo\n\u001b[31mRED",
+          params: {
+            taskId: "t-1",
+            name: "nightly",
+            count: 2,
+            url: "https://u:p@h/x",
+            headers: {
+              Authorization: "Bearer RAW_HEADER",
+              Cookie: "sid=RAW_COOKIE",
+              "X-API-Key": "RAW_KEY",
+            },
+            query: {
+              token: "RAW_TOKEN",
+              page: 2,
+              nested: { password: "RAW_PASSWORD" },
+            },
+            list: [{ secret: "RAW_SECRET" }, "https://a:b@h"],
+          },
+        },
+      },
+    };
+
+    const payload = apiErrorToJson("scope", e);
+    const line = JSON.stringify(payload);
+    expect(line).not.toContain("\n");
+    expect(line).not.toContain("\u001b");
+    for (const raw of [
+      "s3cret",
+      "RAW_HEADER",
+      "RAW_COOKIE",
+      "RAW_KEY",
+      "RAW_TOKEN",
+      "RAW_PASSWORD",
+      "RAW_SECRET",
+      "u:p@h",
+      "a:b@h",
+    ]) {
+      expect(line, raw).not.toContain(raw);
+    }
+    expect(payload).toMatchObject({
+      ok: false,
+      scope: "scope",
+      code: 400,
+      errorCode: "TASK_VALIDATION_FAILED",
+    });
+    expect(payload.params).toEqual({
+      taskId: "t-1",
+      name: "nightly",
+      count: 2,
+      url: "https://[redacted]@h/x",
+      headers: {
+        Authorization: REDACTED,
+        Cookie: REDACTED,
+        "X-API-Key": REDACTED,
+      },
+      query: {
+        token: REDACTED,
+        page: 2,
+        nested: { password: REDACTED },
+      },
+      list: [{ secret: REDACTED }, "https://[redacted]@h"],
+    });
+    const parsed = JSON.parse(line) as { message: string; params: unknown };
+    expect(parsed.params).toEqual(payload.params);
+    expect(parsed.message).toContain(
+      "bad https://[redacted]@git.example/repo\n",
+    );
+    expect(parsed.message).toContain("\u001b[31m");
+    expect(e.response.data.params.headers.Authorization).toBe("Bearer RAW_HEADER");
+    expect(payload.params).not.toBe(e.response.data.params);
+  });
+
+  it("apiErrorToJson：SDK 标记错误（无 response）的 err.params 同样深度脱敏", async () => {
+    const { apiErrorToJson } = await import("../ui.js");
+    const e = Object.assign(new Error("bad https://u:p@h/x"), {
+      errorCode: "TASK_NOT_FOUND",
+      params: {
+        taskId: "t-1",
+        query: { access_token: "RAW_TOKEN" },
+        list: ["https://a:b@h"],
+      },
+    });
+
+    const payload = apiErrorToJson("scope", e);
+    expect(payload.errorCode).toBe("TASK_NOT_FOUND");
+    expect(payload.params).toEqual({
+      taskId: "t-1",
+      query: { access_token: REDACTED },
+      list: ["https://[redacted]@h"],
+    });
+    expect(JSON.stringify(payload)).not.toContain("RAW_TOKEN");
+  });
+
+  it("人读 formatApiError 只取 message：response.data.params 的嵌套凭据不进入人读错误行", async () => {
+    const { formatApiError } = await import("../client.js");
+    const e = axiosError(400, "plain detail");
+    const data = (e.response as { data: Record<string, unknown> }).data;
+    data.errorCode = "TASK_NOT_FOUND";
+    data.params = {
+      taskId: "t-1",
+      headers: { Authorization: "Bearer RAW_HUMAN_HEADER" },
+      query: { token: "RAW_HUMAN_TOKEN" },
+      nested: { password: "RAW_HUMAN_PASSWORD" },
+    };
+
+    const out = formatApiError(e);
+    expect(out).toContain("plain detail");
+    for (const raw of [
+      "RAW_HUMAN_HEADER",
+      "RAW_HUMAN_TOKEN",
+      "RAW_HUMAN_PASSWORD",
+    ]) {
+      expect(out, raw).not.toContain(raw);
+    }
   });
 });

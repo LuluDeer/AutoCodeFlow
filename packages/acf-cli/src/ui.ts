@@ -15,7 +15,7 @@ import chalk, { type ChalkInstance } from 'chalk';
 import { writeSync } from 'node:fs';
 import { classifyApiError, formatApiError } from './client.js';
 import { classifyErrorCode, extractApiErrorInfo } from './error-code.js';
-import { redactUrlUserInfo } from './redact.js';
+import { redactErrorDetail, redactUrlUserInfo } from './redact.js';
 
 /**
  * CLI 退出码表（README.md「Exit codes」为同一张表的人读版，两处必须同步改）：
@@ -430,7 +430,9 @@ export function apiErrorToJson(
   if (info.status !== undefined) payload['code'] = info.status;
   if (info.errorCode !== undefined) payload['errorCode'] = info.errorCode;
   if (category !== null) payload['category'] = category;
-  if (info.params !== undefined) payload['params'] = info.params;
+  // R35 N3：params 可能来自后端 response.data.params 或 err.params，任意嵌套的
+  // headers/query/数组都可能带凭据。--json 错误体只输出深度脱敏后的新结构。
+  if (info.params !== undefined) payload['params'] = redactErrorDetail(info.params);
   // R34-N3：`--json` 保留后端 message 的原始文本形态（换行/ANSI 由
   // JSON.stringify 转义成 `\n` / `\u001b`，不会产生终端转义），但 URL
   // userinfo 必须与人读出口同一口径打码——机读面的 message 也会被
