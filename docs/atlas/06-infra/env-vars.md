@@ -71,7 +71,7 @@
 | `NPM_REGISTRY_URL` / `PYPI_REGISTRY_URL` | 空=官方源 | 私服地址（compose 内默认注入 `http://registry-npm:4873`、`http://registry-pypi:8003/simple/`） |
 | `NPM_REGISTRY_TOKEN` / `NPM_REGISTRY_USER` / `NPM_REGISTRY_PASS` | 空 | S5 私服服务账号；token 优先于 user/pass（`_authToken` 行 vs `_auth` Basic 行，二者配一即可）。compose 已把 USER/PASS 注入 admin-api 与 executor-node——executor-node 侧缺省回落 `REGISTRY_USER`/`REGISTRY_PASS`（同源凭据）；独立部署执行器需显式传入 |
 | `REGISTRY_UPLOAD_TIMEOUT_MS` | `60000` | registry 上传代理超时 |
-| `REGISTRY_USER` / `REGISTRY_PASS` | `admin` / change_me | registry-pypi 服务自身凭证（仅 Basic Auth；E-34 起无 `PYPI_API_KEY`） |
+| `REGISTRY_USER` / `REGISTRY_PASS` | 空（**必须自行设置强口令**） | registry-pypi 服务自身凭证（仅 Basic Auth；E-34 起无 `PYPI_API_KEY`）；`REGISTRY_PASS` 留空时 compose 的 `${REGISTRY_PASS:?}` 直接报错，`admin/change_me`、`changeme`、`password` 等已公开/占位弱口令会被拒绝启动 |
 
 ## AI 集成
 
