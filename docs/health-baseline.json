@@ -12,10 +12,10 @@
         "testsFailed": 0,
         "testsSkipped": 0,
         "testsTotal": 8077,
-        "coveragePct": 92.91
+        "coveragePct": 92.92
       },
       "secs": 164,
-      "measuredAt": "2026-12-22T11:07:19Z"
+      "measuredAt": "2026-12-22T13:37:49Z"
     },
     {
       "label": "admin-api 全量（`SELFTEST_SKIP_ENV_FILE=1`，夹具干净态）",
@@ -40,10 +40,10 @@
         "failed": 0,
         "skipped": 1,
         "total": 2395,
-        "coveragePct": 87.86
+        "coveragePct": 88.05
       },
       "secs": 774,
-      "measuredAt": "2026-12-22T04:02:49Z"
+      "measuredAt": "2026-12-22T13:47:42Z"
     },
     {
       "label": "executor-node 全量（`npm test -- --coverage`）",
@@ -56,25 +56,25 @@
         "testsFailed": 0,
         "testsSkipped": 13,
         "testsTotal": 1879,
-        "coveragePct": 92.11
+        "coveragePct": 92.04
       },
       "secs": 18,
-      "measuredAt": "2026-12-22T11:40:36Z"
+      "measuredAt": "2026-12-22T13:35:16Z"
     },
     {
       "label": "executor-python 全量（`python3 -m pytest`）",
       "code": 0,
       "signal": null,
       "summary": {
-        "passed": 2871,
+        "passed": 2903,
         "failed": 0,
         "errors": 0,
         "skipped": 5,
-        "total": 2876,
-        "coveragePct": 89.69
+        "total": 2908,
+        "coveragePct": 89.73
       },
-      "secs": 247,
-      "measuredAt": "2026-12-22T03:49:31Z"
+      "secs": 171,
+      "measuredAt": "2026-12-22T13:50:36Z"
     },
     {
       "label": "全链 `npm run test:guards:repo`",

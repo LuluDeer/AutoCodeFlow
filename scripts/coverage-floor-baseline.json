@@ -30,12 +30,12 @@
   ],
   "ends": {
     "executor-python": {
-      "floor": 87.31,
+      "floor": 88.5,
       "maxAgeDays": 14,
       "maxAgeHours": 336,
       "source": "docs/health-baseline.json 的 executor-python 步（summary.coveragePct）",
-      "runAt": "2026-11-21 R317 实测 87.31（health-snapshot venv 探测修复后真跑，1988 passed）；原 87.45 为 11-07 旧口径遗留",
-      "why": "首次建立基线：取当次全量体检的实测值，未做任何取整放宽【R317 重校准 -0.14pt：pytest.ini:24 权威声明\"新口径（只算源码）实测 87.31%，取86作防倒退地板\"，而本基线 87.45 是 11-07 含 tests 的旧口径遗留；health-snapshot 修复 venv 探测后真实覆盖率 87.31% 已超 pytest.ini 自述地板 86；本轮重校准到当前真实值 87.31（与 R316 node/web 同款做法），非掩盖退化；批准：PM】",
+      "runAt": "2026-12-22 R36 实测 89.73（node scripts/health-snapshot.mjs --only=\"executor-python\"，exit 0，171s，measuredAt 2026-12-22T13:50:36Z）；上调收紧（原 87.31）；前值 2026-11-21 R317 实测 87.31",
+      "why": "首次建立基线：取当次全量体检的实测值，未做任何取整放宽【R317 重校准 -0.14pt：pytest.ini:24 权威声明\"新口径（只算源码）实测 87.31%，取86作防倒退地板\"，而本基线 87.45 是 11-07 含 tests 的旧口径遗留；health-snapshot 修复 venv 探测后真实覆盖率 87.31% 已超 pytest.ini 自述地板 86；本轮重校准到当前真实值 87.31（与 R316 node/web 同款做法），非掩盖退化；批准：PM】【R36 上调 +1.19pt：2026-12-22 真跑 health-snapshot --only=executor-python exit 0 / 171s → 89.73%（per-step measuredAt 2026-12-22T13:50:36Z）> 旧 floor 87.31；floor 取 88.5 留 1.23pt 余量（不取实测最高值，防抖动误红；未下调、未改新鲜度窗口）。】",
       "maxAgeDaysWhy": "单端重测 191s（`python3 -m pytest --cov`，health-baseline.md 实测），但**刷新落盘**只能走全量体检（30–40min）。14 天 = 两周一次体检节奏 + 容得下两个周末/一次假期；再松就落到「几周前的旧基线照样判绿」的原缺口里（21 天以上必须红）。",
       "maxAgeHoursWhy": "R144：与 maxAgeDays **同一窗口**（336 小时 = 14 天）—— 本轮**不收紧**任何窗口，只把「同一件事」用更细的单位再声明一次；声明它是因为 python 端现在也有 per-step `measuredAt`（`--only=executor-python` 或全量体检会写），小时级判据必须真的在契约里有名字，否则「实现里能做、契约里没有」等于没有判据面。将来收紧窗口只改这一个数字即可（如 240 = 10 天），maxAgeDays 的历史口径不动。",
       "measuredAtPolicy": "R152：本端**声明了 `maxAgeHours` ⇒ 必须有 per-step `measuredAt`，缺失即红（不回落文件级 `generatedAt`）**。刷新（真跑 + 写回 `coveragePct` / `measuredAt`）：`node scripts/health-snapshot.mjs --only=\"executor-python\"`。本端**没有**单端快照脚本（`scripts/coverage-snapshot.mjs` 的 `ENDS` 只收 jest 的 json-summary 落点）⇒ **单跑** `cd apps/executor-python && python3 -m pytest --cov` 只打印数字、不写基线，解不了红 —— 这就是 `END_RUN_HINTS['executor-python']` 在 R152 改成 `--only` 的原因。R152 回填：2026-11-07 真跑 210s / exit 0。"
@@ -65,12 +65,12 @@
       "measuredAtPolicy": "R152：本端**声明了 `maxAgeHours` ⇒ 必须有 per-step `measuredAt`，缺失即红（不回落文件级 `generatedAt`）**。刷新（二选一，都真跑并写回）：`npm run coverage:api` 或 `node scripts/health-snapshot.mjs --only=\"admin-api 全量（默认环境\"`（**只**命中默认环境那步，不碰 `SELFTEST_SKIP_ENV_FILE=1` 夹具态那步 —— 承本端 `selectRule`）。R152 回填：2026-11-07 真跑（耗时/退出码见 `artifacts/autonomy/R152/impl-freshness-tighten.md`）。"
     },
     "admin-web": {
-      "floor": 84.87,
+      "floor": 86.5,
       "maxAgeDays": 14,
       "maxAgeHours": 336,
       "source": "docs/health-baseline.json 的 admin-web 步（summary.coveragePct，vitest json-summary 的 total.lines.pct）",
-      "runAt": "2026-11-21 R316 实测 84.87（npm run coverage:web，exit 0）；14天内新增TTFV全套UI等大量代码",
-      "why": "首建基线：取当次实测 lines 覆盖率 86.30%，**未取整放宽**（没往 86 取整 —— 取整=放宽=给后人留滑坡空间）。余量对照 vite.config.ts 的既有阈值（lines 74）：+12.30pt ⇒ 本端**阈值离实测还很远**，不是「刚好卡线」。【R316 重校准 -1.43pt：11-07至11-21新增TTFV授权UI等大量前端代码，新组件TelemetrySettings覆盖率83.87%（有测试）；84.87%为当前真实值，非代码退化；批准：PM（本轮产品决策）】",
+      "runAt": "2026-12-22 R36 实测 88.05（npm run coverage:web，exit 0，155s，measuredAt 2026-12-22T13:47:42Z）；上调收紧（原 84.87）；前值 2026-11-21 R316 实测 84.87",
+      "why": "首建基线：取当次实测 lines 覆盖率 86.30%，**未取整放宽**（没往 86 取整 —— 取整=放宽=给后人留滑坡空间）。余量对照 vite.config.ts 的既有阈值（lines 74）：+12.30pt ⇒ 本端**阈值离实测还很远**，不是「刚好卡线」。【R316 重校准 -1.43pt：11-07至11-21新增TTFV授权UI等大量前端代码，新组件TelemetrySettings覆盖率83.87%（有测试）；84.87%为当前真实值，非代码退化；批准：PM（本轮产品决策）】【R36 上调 +1.63pt：2026-12-22 真跑 coverage:web exit 0 / 155s → 88.05%（per-step measuredAt 2026-12-22T13:47:42Z）> 旧 floor 84.87；floor 取 86.5 留 1.55pt 余量（不取实测最高值，防 vitest 抖动误红；未下调、未改新鲜度窗口）。】",
       "measuredAtPolicy": "R158：本端**声明了 `maxAgeHours` ⇒ 必须有 per-step `measuredAt`，缺失即红（不回落文件级 `generatedAt`）**。刷新（真跑 + 写回 `coveragePct` / `measuredAt`）：`npm run coverage:web`（约 250s）或 `node scripts/health-snapshot.mjs --only=\"admin-web 全量\"`。R158 回填：2026-11-07 真跑 exit 0 / lines 86.30%。",
       "selectRule": "取的是 `docs/health-baseline.json` 里 label 含「admin-web」的那一步（admin-web 在该文件里只有一个含此词的 step ⇒ 无双 step 陷阱）。",
       "jitter": "⚠️ 未实测：admin-web 用 **vitest v8 插桩**，其 run-to-run 抖动**未量化**（admin-api 是 jest，R142 实测 ±0.01pt）。首次建立基线时 floor 取**当次实测值**；若后续观察到抖动导致误红，按 admin-api 的先例**取观测下界**（把 floor 调到多次实测的最小值）—— **不要**因为一次抖动就放宽到下界以下。"
