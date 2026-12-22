@@ -11,8 +11,12 @@
  *  - 唯一 admin：remove/update/addMember upsert 降级 → 409 且行不变；
  *  - 非 admin 移除/降级不受影响。
  *
+ * R33-C1 起「有效 admin」= role='admin' 且 users.isActive=true：已停用的 admin
+ * 行不算有效 admin（不能掩盖唯一活跃 admin 的丢失），但清理已停用 admin 的
+ * 成员行也不触发守卫（它本来就不是有效 admin）。
+ *
  * 隔离：独立 schema `prjla_${RUN}`，只连 `*_test` 库，从 public LIKE 复制
- * projects / project_members DDL（含索引），结束时 DROP SCHEMA。
+ * projects / project_members / users DDL（含索引），结束时 DROP SCHEMA。
  *
  * 跑法：
  *   cd apps/admin-api && npx --node-options="--experimental-vm-modules --max-old-space-size=4096" \
@@ -23,6 +27,7 @@ import { DataSource } from "typeorm";
 import { ProjectAccessService } from "../src/modules/project/project-access.service";
 import { ProjectMember } from "../src/modules/project/entities/project-member.entity";
 import { Project } from "../src/modules/project/project.entity";
+import { User } from "../src/modules/users/entities/user.entity";
 import { DB } from "./batch-write-real-pg.helpers";
 
 jest.setTimeout(180_000);
@@ -49,7 +54,7 @@ async function createSchema(): Promise<void> {
     synchronize: false,
   }).initialize();
   await admin.query(`CREATE SCHEMA "${SCHEMA}"`);
-  for (const table of ["projects", "project_members"] as const) {
+  for (const table of ["projects", "project_members", "users"] as const) {
     await admin.query(
       `CREATE TABLE "${SCHEMA}"."${table}" (
          LIKE public."${table}" INCLUDING DEFAULTS INCLUDING CONSTRAINTS
@@ -79,7 +84,7 @@ async function createSchema(): Promise<void> {
     username: DB.username,
     password: DB.password,
     database: DB.database,
-    entities: [Project, ProjectMember],
+    entities: [Project, ProjectMember, User],
     synchronize: false,
     extra: { options: `-c search_path=${SCHEMA},public` },
   }).initialize();
@@ -87,6 +92,23 @@ async function createSchema(): Promise<void> {
     db.getRepository(ProjectMember) as never,
     null as never,
   );
+}
+
+async function ensureUser(id: number): Promise<void> {
+  await db.query(
+    `INSERT INTO users (id, username, email, password, role, "isActive")
+     VALUES ($1, $2, $3, 'x', 'user', true)
+     ON CONFLICT (id) DO NOTHING`,
+    [id, `prjla-${RUN}-${id}`, `prjla-${RUN}-${id}@prjla.local`],
+  );
+}
+
+async function setUserActive(id: number, isActive: boolean): Promise<void> {
+  await ensureUser(id);
+  await db.query(`UPDATE users SET "isActive" = $2 WHERE id = $1`, [
+    id,
+    isActive,
+  ]);
 }
 
 async function seedProject(
@@ -99,12 +121,14 @@ async function seedProject(
     `prjla-${projectId.slice(0, 8)}`,
   ]);
   for (const userId of admins) {
+    await ensureUser(userId);
     await db.query(
       `INSERT INTO project_members ("projectId", "userId", role) VALUES ($1, $2, 'admin')`,
       [projectId, userId],
     );
   }
   for (const [userId, role] of others) {
+    await ensureUser(userId);
     await db.query(
       `INSERT INTO project_members ("projectId", "userId", role) VALUES ($1, $2, $3)`,
       [projectId, userId, role],
@@ -288,5 +312,60 @@ describe("R32-C1 项目最后 admin 不变式（真 PG）", () => {
       role: "admin",
     });
     expect(await adminIds(projectId)).toEqual([50, 51]);
+  });
+
+  it("R33-C1 已停用 admin 不算有效 admin：唯一活跃 admin 的 remove/update/addMember 降级均 409", async () => {
+    const projectId = await seedProject([70, 71]);
+    await setUserActive(71, false);
+
+    const removed = await settle(svc.removeMember(projectId, 70));
+    expect(removed.ok).toBe(false);
+    expect(isLastAdmin(errOf(removed))).toBe(true);
+
+    const updated = await settle(svc.updateMember(projectId, 70, "viewer"));
+    expect(updated.ok).toBe(false);
+    expect(isLastAdmin(errOf(updated))).toBe(true);
+
+    const upserted = await settle(svc.addMember(projectId, 70, "viewer"));
+    expect(upserted.ok).toBe(false);
+    expect(isLastAdmin(errOf(upserted))).toBe(true);
+
+    expect(await roleOf(projectId, 70)).toBe("admin");
+    expect(await adminIds(projectId)).toEqual([70, 71]);
+  });
+
+  it("R33-C1 已停用的 admin 行不是有效 admin：可被移除/降级，且不削弱对唯一活跃 admin 的保护", async () => {
+    const p1 = await seedProject([72, 73]);
+    await setUserActive(73, false);
+    await expect(svc.removeMember(p1, 73)).resolves.toEqual({ deleted: true });
+    expect(await adminIds(p1)).toEqual([72]);
+    const guard1 = await settle(svc.removeMember(p1, 72));
+    expect(isLastAdmin(errOf(guard1))).toBe(true);
+
+    const p2 = await seedProject([74, 75]);
+    await setUserActive(75, false);
+    await expect(svc.updateMember(p2, 75, "viewer")).resolves.toMatchObject({
+      role: "viewer",
+    });
+    expect(await adminIds(p2)).toEqual([74]);
+    const guard2 = await settle(svc.updateMember(p2, 74, "viewer"));
+    expect(isLastAdmin(errOf(guard2))).toBe(true);
+
+    const p3 = await seedProject([76]);
+    await setUserActive(76, false);
+    await expect(svc.removeMember(p3, 76)).resolves.toEqual({ deleted: true });
+    expect(await adminIds(p3)).toEqual([]);
+  });
+
+  it("R33-C1 并发：活跃 admin 的移除 + 已停用 admin 的清理 ⇒ 只有清理成功", async () => {
+    const projectId = await seedProject([77, 78]);
+    await setUserActive(78, false);
+    const [r1, r2] = await Promise.all([
+      settle(svc.removeMember(projectId, 77)),
+      settle(svc.removeMember(projectId, 78)),
+    ]);
+    expect([r1.ok, r2.ok]).toEqual([false, true]);
+    expect(isLastAdmin(errOf(r1))).toBe(true);
+    expect(await adminIds(projectId)).toEqual([77]);
   });
 });

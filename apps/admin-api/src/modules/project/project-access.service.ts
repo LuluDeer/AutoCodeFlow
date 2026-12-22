@@ -10,6 +10,9 @@ import {
 import { DEFAULT_PROJECT_ID, Project } from "./project.entity";
 // R32-A5（轴1/轴3）：成员授予前校验目标用户存在（project_members.userId 无 FK）。
 import { UsersService } from "../users/users.service";
+// R33-C1：「有效 admin」= role='admin' 且 users.isActive=true。需要联查 users
+// 表时直接用实体（事务 manager 上的仓储），不新增 users↔project 构造注入。
+import { User } from "../users/entities/user.entity";
 // LANG-ERR-01（后端错误码化）：用户面抛出统一走 AppError（带稳定码，前端按
 // 用户语言渲染）。AppError 按状态码挂到对应内置异常原型上，故既有按异常类
 // 断言的 spec 不受影响。
@@ -434,6 +437,10 @@ export class ProjectAccessService {
     nextRole: ProjectRole | null,
   ): Promise<void> {
     if (!target || target.role !== "admin" || nextRole === "admin") return;
+    // R33-C1：有效 admin 必须是启用账号（role='admin' 且 users.isActive=true）。
+    // 目标账号已停用/已不存在时本来就不是有效 admin，移除/降级这行成员关系不会
+    // 减少有效 admin —— 不触发守卫（否则离职后残留的 admin 成员行永远清不掉）。
+    if (!(await this.isTargetActiveAdminUser(repo, target.userId))) return;
     const admins = await this.countProjectAdmins(repo, projectId);
     if (admins <= 1) {
       throw new AppError(ErrorCode.PROJECT_LAST_ADMIN, {
@@ -443,17 +450,51 @@ export class ProjectAccessService {
     }
   }
 
+  /**
+   * R33-C1：目标账号当前是否启用（账号不存在也算「不启用」，残留成员行不是
+   * 有效 admin）。
+   *
+   * 在 withMemberWriteLock 的事务仓储上，`repo.manager` 就是该事务的
+   * EntityManager —— 直接 `manager.getRepository(User)` 在**同一事务**里读
+   * users，不新增 UsersService / users 仓储的构造注入（避免 users↔project 构造期
+   * 依赖，也避免 UsersService 查询落到池里的另一条连接、脱离本事务）。
+   * 极简内存替身没有 manager（仅单测装配）时按旧语义当作启用。
+   */
+  private async isTargetActiveAdminUser(
+    repo: Repository<ProjectMember>,
+    userId: number,
+  ): Promise<boolean> {
+    const manager = (repo as { manager?: EntityManager }).manager;
+    if (!manager || typeof manager.getRepository !== "function") return true;
+    const row = await manager.getRepository(User).findOne({
+      where: { id: userId },
+      select: { id: true, isActive: true },
+    });
+    return row?.isActive === true;
+  }
+
   private async countProjectAdmins(
     repo: Repository<ProjectMember>,
     projectId: string,
   ): Promise<number> {
-    const counter = (repo as { count?: unknown }).count;
-    if (typeof counter === "function") {
-      return (counter as (opts: unknown) => Promise<number>).call(repo, {
-        where: { projectId, role: "admin" },
-      });
+    // R33-C1：有效 admin = role='admin' 且 users.isActive=true（users 行不存在
+    // 也不算）。在 withMemberWriteLock 的事务仓储上 innerJoin users：与上面的
+    // admin 行 FOR UPDATE 同一事务、同一 queryRunner；锁后计数才能看到并发路径
+    // 已提交的成员/账号状态（例如离职把账号置 isActive=false、或并发降级 admin）。
+    // 不新增 UsersService 构造注入：直接联查 User 实体。
+    const builder = (repo as { createQueryBuilder?: unknown })
+      .createQueryBuilder;
+    if (typeof builder === "function") {
+      return repo
+        .createQueryBuilder("m")
+        .innerJoin(User, "u", "u.id = m.userId")
+        .where("m.projectId = :projectId", { projectId })
+        .andWhere("m.role = :role", { role: "admin" })
+        .andWhere("u.isActive = true")
+        .getCount();
     }
-    // 极简替身没有 count 时退到 find（保持旧装配可跑）；此处只读不发写。
+    // 极简内存替身没有 QueryBuilder：退回 find（只在旧单测装配走这里；真仓储
+    // 恒有 QueryBuilder）。
     const rows = await repo.find({ where: { projectId, role: "admin" } });
     return Array.isArray(rows) ? rows.length : 0;
   }

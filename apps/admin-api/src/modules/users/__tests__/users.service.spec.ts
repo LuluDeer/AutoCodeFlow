@@ -16,7 +16,7 @@ jest.mock("bcrypt");
 const makeRepo = (overrides: Partial<Record<string, jest.Mock>> = {}) => ({
   findOne: jest.fn(),
   findAndCount: jest.fn(),
-  find: jest.fn(),
+  find: jest.fn().mockResolvedValue([]),
   count: jest.fn().mockResolvedValue(1),
   create: jest.fn((d: any) => d),
   save: jest.fn((e: any) => Promise.resolve(e)),
@@ -968,6 +968,319 @@ describe("UsersService", () => {
     });
   });
 
+  // ─── R33-C1：项目「最后一名有效 admin」不变式 —— 删除用户 / PATCH 停用旁路。
+  describe("R33-C1 project last active admin guard", () => {
+    const lockQb = (
+      admins: Array<{ projectId: string; userId: number; role?: string }>,
+    ) => ({
+      setLock: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(admins),
+    });
+    const projectAdmin = (userId: number, projectId = "p1") => ({
+      projectId,
+      userId,
+      role: "admin",
+    });
+
+    describe("remove", () => {
+      it("唯一有效 admin → 409 PROJECT_LAST_ADMIN，且凭据/成员/节点/用户行零写入", async () => {
+        repo.findOne.mockResolvedValue({
+          id: 5,
+          username: "padmin",
+          role: UserRole.USER,
+          isActive: true,
+        });
+        memberRepo.find.mockResolvedValue([projectAdmin(5)]);
+        const qb = lockQb([projectAdmin(5)]);
+        memberRepo.createQueryBuilder.mockReturnValue(qb);
+        repo.find.mockResolvedValue([{ id: 5, isActive: true }]);
+
+        const err = await service.remove(5, 1).catch((e) => e);
+
+        expect(err.errorCode).toBe("PROJECT_LAST_ADMIN");
+        expect(err.getStatus()).toBe(409);
+        expect(err.params).toEqual({ userId: 5, projectId: "p1" });
+        expect(qb.setLock).toHaveBeenCalledWith("pessimistic_write");
+        expect(qb.where).toHaveBeenCalledWith("m.projectId = :projectId", {
+          projectId: "p1",
+        });
+        expect(qb.andWhere).toHaveBeenCalledWith("m.role = :role", {
+          role: "admin",
+        });
+        expect(qb.orderBy).toHaveBeenCalledWith("m.id", "ASC");
+        expect(memberRepo.delete).not.toHaveBeenCalled();
+        expect(refreshRepo.delete).not.toHaveBeenCalled();
+        expect(apiKeyRepo.delete).not.toHaveBeenCalled();
+        expect(nodeRepo.update).not.toHaveBeenCalled();
+        expect(repo.remove).not.toHaveBeenCalled();
+      });
+
+      it("还有另一名活跃 admin → 允许删除并清理成员行", async () => {
+        repo.findOne.mockResolvedValue({
+          id: 5,
+          username: "padmin",
+          role: UserRole.USER,
+          isActive: true,
+        });
+        memberRepo.find.mockResolvedValue([projectAdmin(5)]);
+        memberRepo.createQueryBuilder.mockReturnValue(
+          lockQb([projectAdmin(5), projectAdmin(6)]),
+        );
+        repo.find.mockResolvedValue([
+          { id: 5, isActive: true },
+          { id: 6, isActive: true },
+        ]);
+
+        await expect(service.remove(5, 1)).resolves.toEqual({
+          deleted: true,
+        });
+        expect(memberRepo.delete).toHaveBeenCalledWith({ userId: 5 });
+        expect(repo.remove).toHaveBeenCalled();
+      });
+
+      it("另一名 admin 已停用（不算有效 admin）→ 409", async () => {
+        repo.findOne.mockResolvedValue({
+          id: 5,
+          username: "padmin",
+          role: UserRole.USER,
+          isActive: true,
+        });
+        memberRepo.find.mockResolvedValue([projectAdmin(5)]);
+        memberRepo.createQueryBuilder.mockReturnValue(
+          lockQb([projectAdmin(5), projectAdmin(6)]),
+        );
+        // users.find({isActive:true}) 只返回 5：6 的 admin 成员行还在但已停用。
+        repo.find.mockResolvedValue([{ id: 5, isActive: true }]);
+
+        const err = await service.remove(5, 1).catch((e) => e);
+        expect(err.errorCode).toBe("PROJECT_LAST_ADMIN");
+        expect(repo.remove).not.toHaveBeenCalled();
+      });
+
+      it("普通成员（非 admin）删除不受影响，不锁项目 admin 行", async () => {
+        repo.findOne.mockResolvedValue({
+          id: 5,
+          username: "member",
+          role: UserRole.USER,
+          isActive: true,
+        });
+        memberRepo.find.mockResolvedValue([]);
+
+        await expect(service.remove(5, 1)).resolves.toEqual({
+          deleted: true,
+        });
+        expect(memberRepo.createQueryBuilder).not.toHaveBeenCalled();
+        expect(memberRepo.delete).toHaveBeenCalledWith({ userId: 5 });
+      });
+
+      it("目标已停用（非有效 admin）→ 放行，不查项目 admin", async () => {
+        repo.findOne.mockResolvedValue({
+          id: 5,
+          username: "disabled",
+          role: UserRole.USER,
+          isActive: false,
+        });
+
+        await expect(service.remove(5, 1)).resolves.toEqual({
+          deleted: true,
+        });
+        expect(memberRepo.find).not.toHaveBeenCalled();
+      });
+
+      it("锁前读到 isActive:false、锁后读到 true（并发启用）→ 仍按有效 admin 守卫并 409", async () => {
+        repo.findOne
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: false,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: true,
+          });
+        memberRepo.find.mockResolvedValue([projectAdmin(5)]);
+        memberRepo.createQueryBuilder.mockReturnValue(
+          lockQb([projectAdmin(5)]),
+        );
+        repo.find.mockResolvedValue([{ id: 5, isActive: true }]);
+
+        const err = await service.remove(5, 1).catch((e) => e);
+
+        expect(err.errorCode).toBe("PROJECT_LAST_ADMIN");
+        expect(err.getStatus()).toBe(409);
+        expect(repo.remove).not.toHaveBeenCalled();
+        expect(memberRepo.delete).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("update — isActive:false", () => {
+      it("停用某项目唯一有效 admin → 409 PROJECT_LAST_ADMIN，且不写库、不 bump", async () => {
+        repo.findOne
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: true,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: true,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: true,
+          });
+        memberRepo.find.mockResolvedValue([projectAdmin(5)]);
+        const qb = lockQb([projectAdmin(5)]);
+        memberRepo.createQueryBuilder.mockReturnValue(qb);
+        repo.find.mockResolvedValue([{ id: 5, isActive: true }]);
+
+        const err = await service
+          .update(5, { isActive: false } as any)
+          .catch((e) => e);
+
+        expect(err.errorCode).toBe("PROJECT_LAST_ADMIN");
+        expect(err.getStatus()).toBe(409);
+        expect(qb.setLock).toHaveBeenCalledWith("pessimistic_write");
+        expect(repo.update).not.toHaveBeenCalled();
+        expect(repo.increment).not.toHaveBeenCalled();
+      });
+
+      it("还有另一名活跃 admin → 允许停用并 bump sessionVersion", async () => {
+        repo.findOne
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: true,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: true,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: true,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: false,
+          });
+        memberRepo.find.mockResolvedValue([projectAdmin(5)]);
+        memberRepo.createQueryBuilder.mockReturnValue(
+          lockQb([projectAdmin(5), projectAdmin(6)]),
+        );
+        repo.find.mockResolvedValue([
+          { id: 5, isActive: true },
+          { id: 6, isActive: true },
+        ]);
+
+        await expect(
+          service.update(5, { isActive: false } as any),
+        ).resolves.toMatchObject({ isActive: false });
+        expect(repo.update).toHaveBeenCalledWith(
+          { id: 5 },
+          { isActive: false },
+        );
+        expect(repo.increment).toHaveBeenCalledWith(
+          { id: 5 },
+          "sessionVersion",
+          1,
+        );
+      });
+
+      it("普通成员停用不受影响（不查项目 admin 行）", async () => {
+        repo.findOne
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "bob",
+            role: UserRole.USER,
+            isActive: true,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "bob",
+            role: UserRole.USER,
+            isActive: true,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "bob",
+            role: UserRole.USER,
+            isActive: true,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "bob",
+            role: UserRole.USER,
+            isActive: false,
+          });
+        memberRepo.find.mockResolvedValue([]);
+
+        await expect(
+          service.update(5, { isActive: false } as any),
+        ).resolves.toMatchObject({ isActive: false });
+        expect(memberRepo.createQueryBuilder).not.toHaveBeenCalled();
+        expect(repo.update).toHaveBeenCalledWith(
+          { id: 5 },
+          { isActive: false },
+        );
+      });
+
+      it("锁前读到 isActive:false、锁后读到 true（并发启用）→ 仍按有效 admin 守卫并 409", async () => {
+        repo.findOne
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: false,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: false,
+          })
+          .mockResolvedValueOnce({
+            id: 5,
+            username: "padmin",
+            role: UserRole.USER,
+            isActive: true,
+          });
+        memberRepo.find.mockResolvedValue([projectAdmin(5)]);
+        memberRepo.createQueryBuilder.mockReturnValue(
+          lockQb([projectAdmin(5)]),
+        );
+        repo.find.mockResolvedValue([{ id: 5, isActive: true }]);
+
+        const err = await service
+          .update(5, { isActive: false } as any)
+          .catch((e) => e);
+
+        expect(err.errorCode).toBe("PROJECT_LAST_ADMIN");
+        expect(err.getStatus()).toBe(409);
+        expect(repo.update).not.toHaveBeenCalled();
+        expect(repo.increment).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   // ─── P1-1（2026-10-25 审计）：isActive 写面 —— 此前全仓零写路，禁用账号
   // 的「立即止血」不可达。本 describe 钉三件事：patch 放行该列、禁用即
   // bump（在途 JWT 401）、enable 不 bump。API-Key 面不建新机制（per-request
@@ -975,8 +1288,30 @@ describe("UsersService", () => {
   describe("update — isActive 写面（P1-1）", () => {
     it("禁用（isActive:false）进入列级 patch，且 bump sessionVersion（在途 JWT 即刻 401）", async () => {
       repo.findOne
-        .mockResolvedValueOnce({ id: 5, username: "bob", role: "user" })
-        .mockResolvedValueOnce({ id: 5, username: "bob", isActive: false });
+        .mockResolvedValueOnce({
+          id: 5,
+          username: "bob",
+          role: "user",
+          isActive: true,
+        })
+        .mockResolvedValueOnce({
+          id: 5,
+          username: "bob",
+          role: "user",
+          isActive: true,
+        })
+        .mockResolvedValueOnce({
+          id: 5,
+          username: "bob",
+          role: "user",
+          isActive: true,
+        })
+        .mockResolvedValueOnce({
+          id: 5,
+          username: "bob",
+          role: "user",
+          isActive: false,
+        });
       await service.update(5, { isActive: false } as any);
 
       // 列级 UPDATE 只带 isActive 一列（R32-C3 语义不因新列破坏）
