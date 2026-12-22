@@ -1,4 +1,7 @@
 /**
+ * R33 IA 备注（r34-e2e）：工作台模式下 ShellSidebar 不渲染；旧「离开工作台→侧栏
+ * 角标→点回清角标」跨 Tab 角标路径未覆盖（旧夹具）。当前覆盖新 IA 的
+ * WorkbenchHeader 待审批铃铛入口 wb-pending-approvals（待审批数与点击直达）。
  * R4-S1 / GAP-01 真机验收（第 4 级：真 Electron + 真构建 + 真 IPC 事件）。
  *
  * 用户路径：工作台有 1 条 waiting_approval 会话 → 切到「状态」tab →
@@ -97,7 +100,7 @@ async function waitForMainPage(app, timeoutMs = 30000) {
 test.describe('GAP-01 本地会话跨 Tab 信号', () => {
   test.setTimeout(180_000);
 
-  test('离开工作台时待审批会话亮角标，点击后清零', async () => {
+  test('新 IA 待审批铃铛入口：显示待审批数并可直达审批卡', async () => {
     const stub = writeFixtureStub();
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-r4-crosstab-ud-'));
     fs.mkdirSync(RESULT_DIR, { recursive: true });
@@ -125,57 +128,22 @@ test.describe('GAP-01 本地会话跨 Tab 信号', () => {
       await expect(
         win.locator('#workbench-panel [data-testid="timeline-approvals"] .wb-approval-card.is-pending').first(),
       ).toBeVisible({ timeout: 20000 });
-      // CR10-06（R375）：首屏只显示，不等于用户已读——基线不再整批清零，
-      // 角标应保留 1（用户主动打开会话/点角标后才清）。
-      const initialBadge = win.getByTestId('workbench-tab-badge');
-      await expect(initialBadge).toBeVisible();
-      await expect(initialBadge).toContainText('1');
-
-      // 用户切到「状态」tab（GAP-01 的静默路径）。
-      await win.locator('#status-tab').click();
-      await expect(win.locator('#status-panel')).toBeVisible();
-
-      // 主进程经既有桥广播一条新的 approval 事件（等价于用户离开期间会话进入待审批）。
-      await app.evaluate(({ BrowserWindow }, payload) => {
-        for (const w of BrowserWindow.getAllWindows()) {
-          if (!w.isDestroyed()) w.webContents.send('localAgent:event', payload);
-        }
-      }, { sessionId: SESSION.id, type: 'approval', session: SESSION });
-
-      // 断言：工作台 tab 出现数字角标（文本含 "1"）。
-      const badge = win.getByTestId('workbench-tab-badge');
-      await expect(badge).toBeVisible({ timeout: 10000 });
-      await expect(badge).toContainText('1');
-      // 可访问性：aria-label 含「N 项待处理」，不只靠视觉数字。
-      await expect(win.locator('#workbench-tab')).toHaveAttribute(
-        'aria-label', /1 项待处理/,
-      );
-
+      // R33 新 IA：工作台模式下 ShellSidebar 不再渲染（app-window-parts.tsx:117），
+      // 「离开工作台 → 侧栏 tab 角标」路径已不存在；等价信号是 WorkbenchHeader 的
+      // 「待审批 N 个会话」铃铛入口（data-testid="wb-pending-approvals"）。
+      const bell = win.getByTestId('wb-pending-approvals');
+      await expect(bell).toBeVisible();
+      await expect(bell).toContainText('1');
+      await expect(bell).toHaveAttribute('aria-label', /待审批 1 个会话/);
       await win.screenshot({ path: path.join(RESULT_DIR, 'r4-crosstab-badge.png') });
 
-      // 切回工作台后用户主动打开该会话（点击会话行）→ 标记已读、角标清零。
-      await win.locator('#workbench-tab').click();
-      await expect(win.locator('#workbench-panel')).toBeVisible();
+      // 点击铃铛：直达首个待审批会话并露出审批卡。
+      await bell.click();
       await expect(win.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', SESSION.id);
-      await win.locator(`.wb-session-row[data-session-id="${SESSION.id}"] .wb-session-main`).click();
       await expect(
         win.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending'),
       ).toBeVisible({ timeout: 10000 });
-      await expect(win.getByTestId('workbench-tab-badge')).toHaveCount(0);
-      await expect(win.locator('#workbench-tab')).not.toHaveAttribute('aria-label', /待处理/);
-
-      // 清零后新的失败事件应重新点亮（红底），验证「已读后新事件重新增加」
-      // 与「failed 计入待处理」两条语义。
-      const failedSession = { ...SESSION, id: 'r4-crosstab-failed-1', status: 'failed' };
-      await app.evaluate(({ BrowserWindow }, payload) => {
-        for (const w of BrowserWindow.getAllWindows()) {
-          if (!w.isDestroyed()) w.webContents.send('localAgent:event', payload);
-        }
-      }, { sessionId: failedSession.id, type: 'error', session: failedSession });
-      const errorBadge = win.getByTestId('workbench-tab-badge');
-      await expect(errorBadge).toBeVisible({ timeout: 10000 });
-      await expect(errorBadge).toContainText('1');
-      await expect(errorBadge).toHaveClass(/is-error/);
+      await expect(win.locator('[data-testid="wb-session-head"]')).toContainText('等待审批的本地会话');
     } finally {
       if (app) await app.close();
       fs.rmSync(userData, { recursive: true, force: true });
@@ -183,7 +151,7 @@ test.describe('GAP-01 本地会话跨 Tab 信号', () => {
     }
   });
 
-  test('REG-01 角标点击直达：主区从执行中会话切到待审批会话', async () => {
+  test('REG-01 待审批铃铛点击直达：主区从执行中会话切到待审批会话', async () => {
     const stub = writeFixtureStub([RUNNING, SESSION]);
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'acf-r4-crosstab-ud-'));
     fs.mkdirSync(RESULT_DIR, { recursive: true });
@@ -211,25 +179,18 @@ test.describe('GAP-01 本地会话跨 Tab 信号', () => {
       await expect(win.locator('[data-testid="wb-session-head"]')).toContainText('执行中的本地会话', { timeout: 20000 });
       await expect(win.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', RUNNING.id);
 
-      // 用户离开工作台，期间等待审批会话出现新信号。
-      await win.locator('#status-tab').click();
-      await expect(win.locator('#status-panel')).toBeVisible();
-      await app.evaluate(({ BrowserWindow }, payload) => {
-        for (const w of BrowserWindow.getAllWindows()) {
-          if (!w.isDestroyed()) w.webContents.send('localAgent:event', payload);
-        }
-      }, { sessionId: SESSION.id, type: 'approval', session: SESSION });
-      await expect(win.getByTestId('workbench-tab-badge')).toContainText('1', { timeout: 10000 });
+      // R33 新 IA：没有侧栏 tab；待审批入口是 WorkbenchHeader 铃铛。
+      const bell = win.getByTestId('wb-pending-approvals');
+      await expect(bell).toBeVisible();
+      await expect(bell).toContainText('1');
 
-      // 点击角标：必须真的切换到 waiting_approval 会话并露出审批卡，而不是只清角标。
-      await win.locator('#workbench-tab').click();
-      await expect(win.locator('#workbench-panel')).toBeVisible();
+      // 点击铃铛：必须真的切换到 waiting_approval 会话并露出审批卡，而不是只清数字。
+      await bell.click();
       await expect(win.locator('.wb-session-row.is-active')).toHaveAttribute('data-session-id', SESSION.id);
       await expect(
         win.locator('[data-testid="timeline-approvals"] .wb-approval-card.is-pending'),
       ).toBeVisible({ timeout: 10000 });
       await expect(win.locator('[data-testid="wb-session-head"]')).toContainText('等待审批的本地会话');
-      await expect(win.getByTestId('workbench-tab-badge')).toHaveCount(0);
       await win.screenshot({ path: path.join(RESULT_DIR, 'r4-crosstab-badge-routes-pending.png') });
     } finally {
       if (app) await app.close();

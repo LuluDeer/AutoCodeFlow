@@ -44,7 +44,7 @@ const ELECTRON_BIN = require('electron');
 function launchApp(extraEnv = {}) {
   return electron.launch({
     executablePath: ELECTRON_BIN,
-    args: ['--lang=zh-CN', APP_ENTRY],
+    args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
     env: {
       ...process.env,
       LANG: 'zh_CN.UTF-8',
