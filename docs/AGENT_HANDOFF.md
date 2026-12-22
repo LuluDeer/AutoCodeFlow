@@ -13,6 +13,19 @@
 > 推进修复 / 优化 / 重构 / 治理 / 拓展 / 新增；总 agent 数不限，但必须考虑设备性能与并发冲突。
 > 台账见 [ORCHESTRATION-LEDGER](archive/reports/orchestration-ledger.md)。
 
+## 本次交接（2026-12-22 · R33 并行开发冲刺：3 路审计 + 20 切片 + 全量门禁攻坚）
+
+- **依据 / 计划**：用户要求用 MD 做工作计划与进度登记、多 agent 并行开发、不按功能串行 handoff，最后集中攻坚。本轮唯一计划与进度台账：[2026-12-22-r33-parallel-sprint.md](plan/rounds/2026-12-22-r33-parallel-sprint.md)（已接入 `rounds/README.md`）；三路只读审计在本机 `artifacts/verification/r33/AUDIT-{ADMIN,DESKTOP,PLATFORM}.md`（本机证据，不入版本库）。
+- **并行结构**：3 路只读审计（admin / desktop / platform）+ 17 条互斥写域实现切片 + 4 条集成清理；每切片只改自己的文件，lead 负责裁决、最终 diff、统一门禁和主题提交。中途多次 worker `PI_AI_ERROR` / context 用尽，均保留落盘改动并续作，未丢实现。
+- **admin-api**：用户删除/离职/停用补齐「项目最后有效 admin」旁路（含 `ProjectAccessService` 有效 admin 口径、并发行锁、真 PG）；工作台审批附言落 `audit_logs` `workbench.approval_decided` 最小四字段 + deny/withdraw 员工评估回填；**中止会话 pending 审批收口**（expired + system actor + 台账 denied；读面 `canDecide/canWithdraw` 仅 `waiting_input`）、`tool_call_status_changed` 因果指向 `tool_call_recorded`。
+- **admin-web**：工作台 P2（ContextUsage 0=未知、诚实 scope 文案、已加载页排序旁注、WorkbenchStatusDot 接入）；能力启停真实 pending/防重/失败 role=alert + 移交 owner/backer 差异预览（未做 source gate）；编排 DAG 多 attempt 状态聚合、空图 CTA、重复 nodeKey 前置校验；AgentSessions backlog 下状态/卡住筛选退出积压；补 `workbench.approval_decided` 审计动作本地化（全量测试发现）。
+- **executor-desktop**：reveal 改 `showItemInFolder`、`.app` openPath 后缀拒、reveal/revert/rewind 统一信任根闸；provider 测试 `redirect:'error'` 堵 3xx SSRF；读面 baseUrl/认证头脱敏回归；`compareAndMutate` 单次读写 + index 跳写 + step 事件 50ms 合并（100 次追加 readBytes 89.0→44.5MB，indexWrites 100→0）；draft 外部 store/派生 memo/300ms 写盘/CommandCenter 120ms 防抖+LRU/MarkdownProse 缓存；attention 引用守卫、SessionRail Map、文件树展开索引、滚动 rAF、反馈缓存；资源 scope 草稿串写/预览竞态/Logs 当帧旧行修复。
+- **platform**：SDK 两端 logs UTF-16 512000 防御性预算（审计 F1「emoji 必 400」已实测纠偏，不成立）+ Python report 0/>100 本地拒绝；registry-pypi 弱口令 fail-closed + `.env.example` 样例置空；autocodeflow-http Retry-After 默认 300s 上限。
+- **验证（最高：真 PG 进程内集成；无真浏览器/Electron）**：最终 `make check` **16/16**（首轮 19/19）；`test:guards:repo` **157/157（448.8s）**；全量 admin-api **866 suites / 12967 tests passed**（27 suites / 216 skipped）；全量 admin-web **635 files / 5364 passed / 1 skipped**；真 PG 5 suites / **47 passed**（last-admin / offboarding / node-orphan / aborted approval）；desktop `test:main` 109 selftest + `test:renderer` 全绿；Node SDK 189 / Python SDK 189 / HTTP 95 / registry 320 passed；静态守卫（docs/i18n/API i18n/drift/audit-doc/size-caps/mutation/constant-time/timezone/env）全绿。
+- **集中攻坚**：全量测试补出缺审计标签；guard chain 补出 constant-time（DI token 误报）与 timezone 豁免；size-caps（拆 helper/独立 spec，不上调 baseline）、event causation（因果改指 `tool_call_recorded`）、mutation residue、孤儿文档均修后复跑绿。
+- **发布前置 / 边界**：未跑真实浏览器 Playwright / 真 Electron 点击路径；`npm run test:guards:selftests` 曾在 `test:nginx-sse` 因 admin-api/nginx 就绪超时失败（环境；离线 guard chain 157/157 已过，其余 heavy selftests 本轮未重跑）；SSRF DNS 预检 TOCTOU、rewind 二次读 workspaceRoot TOCTOU、index `updatedAt` 仅语义变化时刷新、审批附言仅审计面可回读、无历史 admin 数据回填；**未 push**。
+- **后续项（下轮优先）**：OTLP/Jaeger 外发与 traceId 日志链路（platform F3/F4）；Python DB 会话时区（F6）、多副本 TARGET_DOWN 告警（F7）、executor JSON 日志/promtail（F8）、同步 HttpClient 复用（F10）；desktop `searchSessions` 全库同步读、自定义 slash 命令、`unreadAt` 写入链、审批规则查看/撤销、e2e 旧 spec 复核；admin-web AgentGrants/AgentSessions 批量治理、审批附言前端入口、`canToggleMarketplace` 死路由产品决策；在真浏览器/Electron 上补跑收口。
+
 ## 本次交接（2026-12-22 · R32 收尾：R29–R32 未提交改动全量收口 + 守卫/基线对齐 + 分主题提交）
 
 - **依据**：用户要求排查并收尾当前工作区约 460+ 文件未提交改动（`apps/admin-api` / `apps/admin-web` / `apps/executor-desktop` / `packages/workbench-ui` / `docs` / `scripts`，覆盖 R29–R32 中台线与桌面线），有问题即修、按主题分批 commit 到 `develop`（不 push，`main` 保持与 `origin/main` 一致），并补齐本交接段。
