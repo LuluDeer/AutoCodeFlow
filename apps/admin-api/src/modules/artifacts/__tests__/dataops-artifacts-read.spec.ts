@@ -313,5 +313,33 @@ describe("DATAOPS：产物读面批量角色查询、删除态过滤与分页排
         } as never),
       ).resolves.toMatchObject({ id: E_OWN });
     });
+
+    it("C1：listArtifactRows 对只带 userId 的 API Key 同口径（不再 viewer.id undefined 全表）", async () => {
+      const res = await svc.listArtifactRows(
+        { page: 1, pageSize: 20 },
+        apiKeyViewer(1),
+      );
+      expect(res.items.map((r) => r.id).sort()).toEqual(
+        ["r-own", "r-editor1", "r-editor2"].sort(),
+      );
+      expect(asIn(lastOpts().where.taskId).sort()).toEqual(
+        [T_OWN, T_EDITOR1, T_EDITOR2].sort(),
+      );
+      expect(taskFind.mock.calls[0][0].where.ownerUserId).toBe(1);
+      expect(memberFind.mock.calls[0][0].where.userId).toBe(1);
+    });
+
+    it("C1：listArtifactRows API Key 缺 userId → 403 fail-closed，零仓储查询", async () => {
+      const err = await svc
+        .listArtifactRows({ page: 1, pageSize: 20 }, {
+          type: "apiKey",
+        } as never)
+        .catch((e: unknown) => e);
+      expect(err).toMatchObject({ errorCode: ErrorCode.TASK_NOT_OWNER });
+      expect((err as { getStatus?: () => number }).getStatus?.()).toBe(403);
+      expect(findAndCount).not.toHaveBeenCalled();
+      expect(taskFind).not.toHaveBeenCalled();
+      expect(memberFind).not.toHaveBeenCalled();
+    });
   });
 });

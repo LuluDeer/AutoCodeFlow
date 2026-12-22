@@ -8,6 +8,7 @@ import { TaskExecution } from "../../task/entities/task-execution.entity";
 import { ExecutionArtifactRow } from "../entities/execution-artifact.entity";
 import { SystemConfigService } from "../../config/config.service";
 import { ExecutorService } from "../../executor/executor.service";
+import { UserRole } from "../../users/entities/user.entity";
 
 /**
  * ARTIFACTS-INDEX-46（部署模型评审 §4.6）：执行产物元数据索引
@@ -32,6 +33,9 @@ const MIGRATION_FILE = path.join(
 
 // DDL 断言统一在压平空白后比对（迁移源码里约束是跨行写的，字面量比对会脆）。
 const flatten = (s: string) => s.replace(/\s+/g, " ");
+
+/** C1 后 listArtifactRows 对非 ADMIN/缺主体 fail-closed；本套件只测索引查询语义，统一用 ADMIN。 */
+const ADMIN_VIEWER = { id: 1, role: UserRole.ADMIN };
 
 describe("ARTIFACTS-INDEX-46 迁移结构（1790000000065）", () => {
   let src: string;
@@ -170,10 +174,14 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
     findAndCount.mockReset();
   });
 
+  const listRows = (
+    query: Parameters<ArtifactsService["listArtifactRows"]>[0],
+  ) => svc.listArtifactRows(query, ADMIN_VIEWER);
+
   it("场景①按应用过滤：applicationId 作为唯一 where 谓词", async () => {
     const appId = "33333333-3333-4333-8333-333333333333";
     findAndCount.mockResolvedValue([[mkRow({ applicationId: appId })], 1]);
-    const res = await svc.listArtifactRows({
+    const res = await listRows({
       applicationId: appId,
       page: 1,
       pageSize: 20,
@@ -189,7 +197,7 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
   it("场景②按任务过滤：taskId 作为唯一 where 谓词", async () => {
     const taskId = "22222222-2222-4222-8222-222222222222";
     findAndCount.mockResolvedValue([[mkRow({ taskId })], 1]);
-    const res = await svc.listArtifactRows({ taskId, page: 1, pageSize: 20 });
+    const res = await listRows({ taskId, page: 1, pageSize: 20 });
     expect(findAndCount).toHaveBeenCalledWith(
       expect.objectContaining({ where: { taskId } }),
     );
@@ -198,7 +206,7 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
 
   it("场景③分页信封：skip/take 由 page/pageSize 推导，6 键齐全（paginate 惯例）", async () => {
     findAndCount.mockResolvedValue([[mkRow({}), mkRow({ id: "row-2" })], 45]);
-    const res = await svc.listArtifactRows({ page: 3, pageSize: 20 });
+    const res = await listRows({ page: 3, pageSize: 20 });
     expect(findAndCount).toHaveBeenCalledWith(
       expect.objectContaining({
         skip: 40,
@@ -217,7 +225,7 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
 
   it("过渡期语义：新表无行 → 如实返回空（不回落 jsonb——回落即全表扫解数组）", async () => {
     findAndCount.mockResolvedValue([[], 0]);
-    const res = await svc.listArtifactRows({
+    const res = await listRows({
       applicationId: "33333333-3333-4333-8333-333333333333",
       page: 1,
       pageSize: 20,
@@ -228,14 +236,14 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
 
   it("非 UUID 过滤值 → 400（VALIDATION_FAILED，宁可拒绝也不带病查询）", async () => {
     await expect(
-      svc.listArtifactRows({
+      listRows({
         applicationId: "not-a-uuid",
         page: 1,
         pageSize: 20,
       }),
     ).rejects.toThrow();
     await expect(
-      svc.listArtifactRows({ taskId: "xxx", page: 1, pageSize: 20 }),
+      listRows({ taskId: "xxx", page: 1, pageSize: 20 }),
     ).rejects.toThrow();
     expect(findAndCount).not.toHaveBeenCalled();
   });
@@ -246,7 +254,7 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
 
   it("q 文件名关键字：name ILIKE 模糊匹配，LIKE 元字符按字面量转义", async () => {
     findAndCount.mockResolvedValue([[mkRow({})], 1]);
-    await svc.listArtifactRows({ q: "report", page: 1, pageSize: 20 });
+    await listRows({ q: "report", page: 1, pageSize: 20 });
     const { where } = findAndCount.mock.calls[0][0];
     const nameOp = asOp(where.name);
     expect(nameOp.type).toBe("ilike");
@@ -255,21 +263,21 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
 
   it("q 含 % / _ / \\ 时经 escapeLikePattern 转义，不成为通配符", async () => {
     findAndCount.mockResolvedValue([[mkRow({})], 0]);
-    await svc.listArtifactRows({ q: "a_b%c", page: 1, pageSize: 20 });
+    await listRows({ q: "a_b%c", page: 1, pageSize: 20 });
     const { where } = findAndCount.mock.calls[0][0];
     expect(asOp(where.name).value).toBe("%a\\_b\\%c%");
   });
 
   it("q trim 后为空串 → 视为未传，不生成 name 谓词", async () => {
     findAndCount.mockResolvedValue([[mkRow({})], 1]);
-    await svc.listArtifactRows({ q: "   ", page: 1, pageSize: 20 });
+    await listRows({ q: "   ", page: 1, pageSize: 20 });
     const { where } = findAndCount.mock.calls[0][0];
     expect(where.name).toBeUndefined();
   });
 
   it("from/to 闭区间：createdAt 分别挂 MoreThanOrEqual / LessThanOrEqual", async () => {
     findAndCount.mockResolvedValue([[mkRow({})], 1]);
-    await svc.listArtifactRows({
+    await listRows({
       from: "2026-11-01T00:00:00.000Z",
       to: "2026-11-15T23:59:59.000Z",
       page: 1,
@@ -287,7 +295,7 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
 
   it("仅 from 单边：createdAt 只挂下界谓词", async () => {
     findAndCount.mockResolvedValue([[mkRow({})], 1]);
-    await svc.listArtifactRows({
+    await listRows({
       from: "2026-11-01T00:00:00.000Z",
       page: 1,
       pageSize: 20,
@@ -299,7 +307,7 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
 
   it("ext 白名单内：name 后缀 ILIKE '%.<ext>'（小写文件名行为逐字不变）", async () => {
     findAndCount.mockResolvedValue([[mkRow({ name: "screenshot.png" })], 1]);
-    await svc.listArtifactRows({ ext: "png", page: 1, pageSize: 20 });
+    await listRows({ ext: "png", page: 1, pageSize: 20 });
     const { where } = findAndCount.mock.calls[0][0];
     const nameOp = asOp(where.name);
     expect(nameOp.type).toBe("ilike");
@@ -312,7 +320,7 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
     // 内存替身不执行 SQL，无法验证真实 PG 的大小写结果；这里钉住可观测事实：
     // TypeORM FindOperator.type === "ilike"。旧的 Like 实现下该值为 "like"，断言即失败。
     findAndCount.mockResolvedValue([[mkRow({ name: "SCREENSHOT.PNG" })], 1]);
-    await svc.listArtifactRows({ ext: "PNG", page: 1, pageSize: 20 });
+    await listRows({ ext: "PNG", page: 1, pageSize: 20 });
     const { where } = findAndCount.mock.calls[0][0];
     const nameOp = asOp(where.name);
     expect(nameOp.type).toBe("ilike");
@@ -320,38 +328,38 @@ describe("ArtifactsService.listArtifactRows（GET /artifacts 读面）", () => {
   });
 
   it("ext 不在白名单 → 400 VALIDATION_FAILED，不查库", async () => {
-    const err = await svc
-      .listArtifactRows({ ext: "exe", page: 1, pageSize: 20 })
-      .catch((e: unknown) => e);
+    const err = await listRows({ ext: "exe", page: 1, pageSize: 20 }).catch(
+      (e: unknown) => e,
+    );
     expect((err as { errorCode: string }).errorCode).toBe("VALIDATION_FAILED");
     expect((err as { getStatus(): number }).getStatus()).toBe(400);
     expect(findAndCount).not.toHaveBeenCalled();
   });
 
   it("from>to → 400 VALIDATION_FAILED，不查库", async () => {
-    const err = await svc
-      .listArtifactRows({
-        from: "2026-11-15T00:00:00.000Z",
-        to: "2026-11-01T00:00:00.000Z",
-        page: 1,
-        pageSize: 20,
-      })
-      .catch((e: unknown) => e);
+    const err = await listRows({
+      from: "2026-11-15T00:00:00.000Z",
+      to: "2026-11-01T00:00:00.000Z",
+      page: 1,
+      pageSize: 20,
+    }).catch((e: unknown) => e);
     expect((err as { errorCode: string }).errorCode).toBe("VALIDATION_FAILED");
     expect(findAndCount).not.toHaveBeenCalled();
   });
 
   it("非法时间格式 → 400 VALIDATION_FAILED，不查库", async () => {
-    const err = await svc
-      .listArtifactRows({ from: "not-a-date", page: 1, pageSize: 20 })
-      .catch((e: unknown) => e);
+    const err = await listRows({
+      from: "not-a-date",
+      page: 1,
+      pageSize: 20,
+    }).catch((e: unknown) => e);
     expect((err as { errorCode: string }).errorCode).toBe("VALIDATION_FAILED");
     expect(findAndCount).not.toHaveBeenCalled();
   });
 
   it("过滤后 total 正确透传：findAndCount 的 count 即过滤后总数", async () => {
     findAndCount.mockResolvedValue([[mkRow({}), mkRow({ id: "row-2" })], 37]);
-    const res = await svc.listArtifactRows({
+    const res = await listRows({
       applicationId: "33333333-3333-4333-8333-333333333333",
       q: "report",
       ext: "csv",
