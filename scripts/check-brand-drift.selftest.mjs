@@ -106,9 +106,9 @@ function goodRepo(overrides = {}) {
     "apps/admin-web/src/pages/LoginPage.tsx": "import BrandFox from '../components/BrandFox';\n",
     "apps/admin-web/src/pages/NotFoundPage.tsx": "<BrandFox size={160} />\n",
     "apps/admin-web/src/components/dashboard/DashboardEmptyGuide.tsx": "<BrandFox size={96} />\n",
-    // 判据⑦：桌面渲染层品牌位（顶栏 / 向导两处）都渲染狐狸图片
+    // 判据⑦：桌面渲染层品牌位（壳层侧栏品牌头 / 向导两处）都渲染狐狸图片
     "apps/executor-desktop/src/renderer/assets/acf-fox.png": pngBytes(128, 128),
-    "apps/executor-desktop/src/renderer/App.tsx": 'import foxImg from "./assets/acf-fox.png";\n<img src={foxImg} />\n',
+    "apps/executor-desktop/src/renderer/components/shell/Sidebar.tsx": 'import foxImg from "../../assets/acf-fox.png";\n<img src={foxImg} />\n',
     "apps/executor-desktop/src/renderer/pages/Wizard.tsx": '<img className="wizard-brand-icon" src={foxImg} />\n',
     // 判据⑧：README 标题旁的独立狐狸图标（三语都引用同一张）
     "docs/assets/acf-fox-96.png": pngBytes(96, 96),
@@ -307,13 +307,13 @@ add("判据⑥：404 页改回 antd 默认插图 → 红（点名是哪个形象
   }
 });
 
-add("判据⑦：桌面顶栏换回闪电图标 → 红（点名是哪个文件）", () => {
+add("判据⑦：桌面壳层侧栏品牌头换回闪电图标 → 红（点名是哪个文件）", () => {
   const r = goodRepo({
-    "apps/executor-desktop/src/renderer/App.tsx": '<span className="titlebar-mark"><Icon name="zap" /></span>\n',
+    "apps/executor-desktop/src/renderer/components/shell/Sidebar.tsx": '<span className="titlebar-mark"><Icon name="zap" /></span>\n',
   });
   try {
     const errors = checkBrandDrift(r.dir);
-    assert.ok(errors.some((e) => e.includes("renderer/App.tsx")), errors.join("\n"));
+    assert.ok(errors.some((e) => e.includes("components/shell/Sidebar.tsx")), errors.join("\n"));
     assert.ok(errors.some((e) => e.includes("src={foxImg}")));
   } finally {
     r.cleanup();

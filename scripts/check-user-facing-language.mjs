@@ -263,6 +263,9 @@ export const MIXED_EXEMPT_TOKENS = [
   'Google', 'Microsoft', 'Authenticator', 'DingTalk', 'Feishu', 'Slack',
   // 运行时/工具名（`uv venv`、`bwrap` 属专有名词）
   'venv', 'bwrap', 'systemd', 'nginx', 'etcd', 'k8s',
+  // 能力负责人输入框的占位符格式样例：owner 字段真实取值形态就是 `user:<id>|<name>`
+  //（后端 DTO 与 capability.service.spec 都按 `user:7|bob` 断言），属技术标识而非英文散文。
+  'user:42|alice',
 ];
 
 /**

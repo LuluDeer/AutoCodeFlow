@@ -255,6 +255,6 @@ npm run test:renderer
 
 ## 12. 守卫边界
 
-- `scripts/ui-design-system-guard.mjs`：globals.css 必需令牌齐全；零 antd / `@ant-design/x` / `@ant-design/icons` 导入；零旧层 CSS 文件回流；`ui/` 分层边界（相对导入不出 `ui/`，外部依赖仅白名单）。
-- 基线棘轮：`scripts/ui-design-system-baseline.json` 计数只减不增，不得上调；新文件不得新增裸色字面量。
-- 尺寸棘轮：`scripts/check:size-caps.mjs` 守护单文件/函数行数；超限须登记基线或行内 `ALLOW:` 说明。
+- `apps/executor-desktop/scripts/ui-design-system-guard.mjs`：globals.css 必需令牌齐全；零 antd / `@ant-design/x` / `@ant-design/icons` 导入；零旧层 CSS 文件回流；`ui/` 分层边界（相对导入不出 `ui/`，外部依赖仅白名单）。
+- 基线棘轮：`apps/executor-desktop/scripts/ui-design-system-baseline.json` 计数只减不增，不得上调；新文件不得新增裸色字面量。
+- 尺寸棘轮：`scripts/check-size-caps.mjs` 守护单文件/函数行数；超限须登记基线或行内 `ALLOW:` 说明。

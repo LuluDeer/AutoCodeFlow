@@ -37,7 +37,7 @@
 
 ### 2.1 三栏语义（对齐现有 DOM 契约，不新增一级路由）
 
-```
+```text
 ┌─ 全局顶栏（56px，MainLayout，不在本 spec 内）────────────────────────────┐
 │ 项目选择 · 搜索 · 通知 · 用户                                             │
 ├─ WorkbenchShell 顶栏（目标 56px，唯一 H1=20/600 + 单一 meta 区）──────────┤
@@ -85,12 +85,12 @@
 ### 4.1 `WorkbenchShell` 顶栏与三栏容器
 
 Before（`WorkbenchShell.tsx:162-225,254-276`）：
-```
+```text
 [工作台 26px]  4会话 · 0进行中  ●实时 [≡会话] [👁检查] [+发起任务]
 ┌ 会话栏 ─────┬ 对话栏 ──────────────────┬ 上下文栏(仅≥1280) ┐
 ```
 After：
-```
+```text
 [≡ 会话]  工作台              4 会话 · 1 进行中 · ●实时   [检查] [+ 发起任务]
 H1 20/600                    └─ 单一 meta 区（内含唯一状态 chip）─┘
 ┌ 会话栏 272 ─┬ 对话栏 min560 ─────────────────┬ 上下文栏 336 ─┐
@@ -104,12 +104,12 @@ H1 20/600                    └─ 单一 meta 区（内含唯一状态 chip）
 ### 4.2 `WorkbenchSessionRail` 会话栏
 
 Before（`WorkbenchSessionRail.tsx:142-185`，CSS `workbench-v5.css:1259-1300`）：
-```
+```text
 ● 对话 · 失败 · 3小时前        [待审批]
 12.5px 标题 / 11px 三段 meta / 11px 时间
 ```
 After：
-```
+```text
 ● 待审批   复画：故障归因前缘与配置指引        3h
  13–14px 标题（单行省略）      12px meta（状态点+状态+相对时间）
 ```
@@ -121,7 +121,7 @@ After：
 
 Before：空态 hero 26px 标题 + 4 张起步卡（`WorkbenchCenter.tsx:160-231`）；会话头 44–52px、session id/phase/pending 三个 chip（243-283）；时间线过程折叠仅「工具调用（N）」（`WorkbenchTimeline.tsx:516-550`）。
 After（会话态）：
-```
+```text
 会话头：16/600 标题                       ●运行中  [检查]
 ────────────────────────────────────────────────
 用户 · 10:41   │ 发布前端产物到预发环境（正文 14px）
@@ -144,7 +144,7 @@ After（会话态）：
 
 Before（`WorkbenchComposer.tsx:190-302`）：textarea + 节奏 chip + 附件按钮 + 发送；提示/错误在下方独立行。
 After：
-```
+```text
 ┌───────────────────────────────────────────────┐
 │ 继续描述目标…                                  │
 │ [附件×2] [参数 1]                              │
@@ -159,7 +159,7 @@ After：
 
 Before（`InspectorFacts.tsx:47-62`）：无会话时一段空态 + 三条「会显示什么」；有会话时 3 个统计块（计划 0/1、待审批、产物）+ 分段列表。
 After：
-```
+```text
 上下文
 ┌ 用量  ▓▓▓░░ 68% (≈21.8k/32k) ─ 悬停/聚焦看缓存命中·耗时 ┐
 │ 步骤 12 · 工具 7 · 失败 1 · 待审批 1 · 产物 2            │
@@ -259,7 +259,7 @@ After：
 
 所有检索命令在 `/Users/zou/project/opensource` 执行；`codegraph node` 需先进入代号库目录（目录映射见该库 `REFS.md` / `refs.json`，本报告不复述真名）。命令模板：
 
-```
+```bash
 python3 tools/refsearch.py "中文主题" --en "english keywords" -k 14
 python3 tools/refsearch.py code R1 "<symbol>"
 codegraph node <命中路径> --offset <行> --limit <行数>
@@ -322,7 +322,7 @@ codegraph node <命中路径> --offset <行> --limit <行数>
 | 会话栏 / 搜索 / 分组 | `会话列表怎么按最近活跃排序和分组显示状态` / `conversation list sidebar sort by recent activity group pinned status search filter` | `R9 src/shared/data/types/conversationList.ts`、`R9 src/renderer/utils/chat/conversationListSort.ts`、`R9 src/renderer/components/chat/resourceList/base/ConversationListOptionsMenu.tsx`、`R9 src/renderer/components/chat/messages/list/messageSearch.ts`、`R10 src/lib/stores/chatList.ts` | 排序的 `by` 取 lastActivityAt / createdAt / name / orderKey 四档 + 方向，`orderKey` 表示手动顺序、固定 asc（`conversationListSort.ts:19-31`）；单个 `⋯` 菜单同时承载视图模式、排序子菜单、分组、全收 / 全展与管理动作（`ConversationListOptionsMenu.tsx:59-67`）；搜索在数据层按 part 建文档，命中带 0-based occurrence 与 message-group 级命中，明确用于「虚拟列表 DOM 外的已加载消息」（`messageSearch.ts:17-46`）；R10 把 status + sortBy 视图落 localStorage 并在刷新时回放，行上带 `pending_approval`（`chatList.ts:10,76-97`） |
 | turn 时间线与 activity 折叠 | `对话消息按轮次分组 语义时间线 工具调用折叠` / `chat turn timeline message grouping tool call collapse activity fold` | `R9 src/renderer/components/chat/messages/utils/messageGroupKey.ts`、`R9 …/messages/blocks/toolGroupDigest.ts`、`R9 …/blocks/MessageProcessGroup.tsx`、`R9 …/messages/hooks/useMessageDisclosureState.ts`、`R10 src/lib/components/chat/Messages/Markdown/ConsecutiveDetailsGroup.svelte` | assistant 行按 `assistant${parentId}` 归组，即「回答归属它所答的那条用户消息」（`messageGroupKey.ts:6-9`）；折叠摘要按语义桶（写 / 命令 / 读 / 搜索 / 联网 / 子任务）聚合、**读与写按路径去重**、`waitingCount` 单独计数（`toolGroupDigest.ts:25-50,339-355,491-497`）；折叠分 single / intent / explore 三态且只合并**相邻**项，单条可见调用保留具体标题、不折叠成摘要（`toolGroupDigest.ts:510-530,641-700`）；折叠头耗时 = 墙钟 − 审批等待 span（`MessageProcessGroup.tsx:49,158-162`）；展开时锁滚动锚点并留 220ms 静置（`:181-190`）；折叠开合状态按 `(messageId, disclosureId)` 存 window-local UI cache，切会话回来仍在（`useMessageDisclosureState.ts:19-60`） |
 | composer 与附件 / 禁用态 | `输入框 附件 发送按钮 禁用态 草稿` / `composer input attachment chips send button disabled state draft` | `R9 src/renderer/components/composer/ComposerContext.ts`、`R9 …/composer/variants/PermissionRequestComposer.tsx`、`R9 …/composer/variants/AskUserQuestionComposer.tsx`、`R10 src/lib/components/chat/MessageInput.svelte` | 输入区是**可被占位的 stage**：override 按 `priority` 取最高者渲染（`ComposerContext.ts:10,43`），审批 / 提问各自 `priority: 100` 直接替换输入区，而不是叠加禁用态（`AskUserQuestionComposer.tsx:36-45`）；禁用时整个输入容器 `inert` 并降透明度，另有原因面（`MessageInput.svelte:2307`）；发送可用 = 文本非空**或**附件非空（`MessageInput.svelte:3267`）；提问面板有 per-approvalId 草稿缓存 + schema 校验，重挂载不丢已答未交（`AskUserQuestionComposer.tsx:52-60,106`） |
-| 审批 / intervention 呈现 | `审批确认卡片 允许拒绝 作用范围 风险 待处理` / `approval confirmation card allow deny scope risk pending intervention` | `R9 docs/dev/references/ai/tool-approval.md`、`R9 packages/agent-behavior/src/core/approval/approval.ts`、`R9 …/composer/variants/PermissionRequestComposer.tsx`、`R10 backend/…/utils/tool_approval.py`、`R10 src/lib/utils/toolPermissions.ts` | **请求消失的卡不得仍可回答**：流或连接结束时把 pending 卡退休成终态，停止提供没人能接收的问题（`tool-approval.md:64-69`）；终态分 `withdrawn`（轮次被停）/`unavailable`（无人可审）/`denied` 三类，`blockedByApproval()` 只把用户否决判成 denied（`approval.ts:24,26,41-46`）；命令**全文可滚动可复制**，只有「拒绝理由」按需展开，且展开理由 / 细节的 Enter 不提交决定（`tool-approval.md:93-95`）；一次只有一个 ask 处于 pending、其余排队，由完成事务推进下一项，且只有最后一个调用完成的那次事务能重启模型（`tool_approval.py:23-35,58-63`）；审批模式 full / ask / auto 在能力不可用时**降级为 ask**而不是保留已存偏好（`toolPermissions.ts:1-8`） |
+| 审批 / intervention 呈现 | `审批确认卡片 允许拒绝 作用范围 风险 待处理` / `approval confirmation card allow deny scope risk pending intervention` | `R9 参考库 tool-approval.md`、`R9 参考库 approval.ts`、`R9 …/composer/variants/PermissionRequestComposer.tsx`、`R10 backend/…/utils/tool_approval.py`、`R10 src/lib/utils/toolPermissions.ts` | **请求消失的卡不得仍可回答**：流或连接结束时把 pending 卡退休成终态，停止提供没人能接收的问题（`tool-approval.md:64-69`）；终态分 `withdrawn`（轮次被停）/`unavailable`（无人可审）/`denied` 三类，`blockedByApproval()` 只把用户否决判成 denied（`approval.ts:24,26,41-46`）；命令**全文可滚动可复制**，只有「拒绝理由」按需展开，且展开理由 / 细节的 Enter 不提交决定（`tool-approval.md:93-95`）；一次只有一个 ask 处于 pending、其余排队，由完成事务推进下一项，且只有最后一个调用完成的那次事务能重启模型（`tool_approval.py:23-35,58-63`）；审批模式 full / ask / auto 在能力不可用时**降级为 ask**而不是保留已存偏好（`toolPermissions.ts:1-8`） |
 | 右侧上下文 / 设置 / 模型选择 | `右侧设置面板 模型选择 上下文用量 会话详情` / `settings panel model selector context usage session details right sidebar inspector` | `R9 src/renderer/components/chat/shell/paneLayout.ts`、`R9 …/shell/paneWidthPolicy.ts`、`R9 src/renderer/pages/settings/ModelSettings/ModelSettings.tsx`、`R10 src/lib/utils/contextUsage.ts`、`R10 src/lib/components/chat/ModelSelector.svelte` | 右栏宽度按**内容类型**给预设（`inspector` / `navigation-list` / `profile`），各自 min/max 与独立持久化 key，「拖一个不影响另一个」（`paneLayout.ts:68-110`）；上下文分项是 `{system, tools, summary}`，且**用测得总量 × 各分项估算占比**缩放、余量归会话，避免用估算值去减测得总量（`contextUsage.ts:3,191-200`）；`chars/4` 估算显式排除元数据字段、base64 数据与推理密文（`:22-50`）；模型选择贴输入区、常用置顶，「设为默认」是独立动作且成功 / 失败都有反馈（`ModelSelector.svelte:1-50`） |
 | 空态与响应式 | `空状态 加载骨架 断线 响应式窄屏抽屉` / `empty state loading skeleton offline responsive narrow screen drawer breakpoint` | `R9 packages/ui/src/components/composites/empty-state/index.tsx`、`R9 …/shell/paneWidthPolicy.ts`、`R9 …/AgentRightPane/workbenchDockLayout.ts`、`R10 src/lib/components/common/Drawer.svelte`、`R10 src/lib/components/chat/Activity.svelte`、`R10 backend/…/routers/activity.py` | 停靠让位有**顺序**：侧栏先让（存值 → 下限，中心保持 360 可用），再中心让（360 → 200 地板，栏钉在下限），再两者按比例缩，谁都不会塌到 0（`paneWidthPolicy.ts:14-32`）；自动收起带 4px 迟滞防抖动（`:62-70`）；窄屏收起按主区宽高的算术判定而非视口断点（`workbenchDockLayout.ts:164-190`）；抽屉支持 `onRequestClose`（有未保存内容可拦截关闭）、`isTopModal` 只关最上层、`isComposing` / `keyCode 229` 守卫（`Drawer.svelte:16-42`）；落地页「等你处理」列表有 `more` 截断标记且提示占一行预算（`Activity.svelte:84`；`activity.py:52-80`） |
 
@@ -373,7 +373,7 @@ codegraph node <命中路径> --offset <行> --limit <行数>
 | 参考 | 命中路径（相对参考库） | 借鉴的结构 / 交互要点 | 落地文件 | 本轮未做 |
 |---|---|---|---|---|
 | R8 | `packages/ui/src/components/react/…/elements/approval-card.tsx` | 标题 / 副标题分层；命令字段在卡片内常显；动作行右对齐，拒绝 / 免审为次级，「仅本次」主操作置最右；回执以 `role=status` 呈现 | `src/components/workbench/WorkbenchTimeline.tsx`（`ApprovalCard` / `ApprovalDecisionButtons` / `ApprovalCopy`） | 拒绝按钮沿用既有 danger 描边次级色，未改成 R8 的纯 ghost；未搬其 motion-reduce 样式（由中台 reduced-motion 子树规则统一覆盖） |
-| R9 | `packages/agent-behavior/src/core/approval/approval.ts`；`docs/dev/references/ai/tool-approval.md` | 终态三分：`denied`（用户拒绝）/ `unavailable`（无人可审）/ `withdrawn`（轮次被停）不得混为「已拒绝」；请求头应带发起者 / 子 agent 与任务上下文 | `src/components/workbench/statusLabel.ts`（`approvalDisplay` 从 `decidedBy` 的 `withdraw:user:<id>` 本地派生 `withdrawn`，已决回执单列处置人 / 撤回人） | 「发起者位」后端审批 DTO 无请求者字段，按「不新增后端协议字段、不伪造数据」留待后端补协议；中台「无人可审」落到 `expired`（TTL 清扫），无独立 `unavailable` 状态映射 |
+| R9 | `R9 参考库 approval.ts`；`R9 参考库 tool-approval.md` | 终态三分：`denied`（用户拒绝）/ `unavailable`（无人可审）/ `withdrawn`（轮次被停）不得混为「已拒绝」；请求头应带发起者 / 子 agent 与任务上下文 | `src/components/workbench/statusLabel.ts`（`approvalDisplay` 从 `decidedBy` 的 `withdraw:user:<id>` 本地派生 `withdrawn`，已决回执单列处置人 / 撤回人） | 「发起者位」后端审批 DTO 无请求者字段，按「不新增后端协议字段、不伪造数据」留待后端补协议；中台「无人可审」落到 `expired`（TTL 清扫），无独立 `unavailable` 状态映射 |
 | R7 | `app/components/sidebar.tsx` | 会话行标题—副标题—状态点的密度与间距、分组行结构 | `src/components/workbench/WorkbenchSessionRail.tsx`（沿用既有行结构，未改行密度数值） | 手动排序需要后端 `orderKey`，本轮不做；未新增拖拽 / 分组折叠 |
 | R10 | `src/lib/components/layout/Sidebar.svelte` | 会话列表分组 / 未读态 / 视图选择的整体结构 | `src/components/workbench/WorkbenchSessionRail.tsx`（状态 / 类型过滤收进栏头单一菜单） | 视图持久化、排序需要后端协议，本轮不做；搜索维持本地 `query`，未引入数据层虚拟列表搜索 |
 
@@ -432,7 +432,7 @@ codegraph node <命中路径> --offset <行> --limit <行数>
 |---|---|---|
 | R7 | `app/components/chat-list.tsx`（`ChatItem`）+ `app/components/home.module.scss`（`.chat-item` / `.chat-item-selected` / `.chat-item-title` / `.chat-item-info` / `.chat-item-delete`） | 会话行标题单行省略；meta（计数 / 时间）弱化小字；选中态用底色 + 2px 边框，**不靠左侧色条**；行内删除操作 hover 才显（opacity 0→0.5→1） |
 | R8 | `packages/ui/src/components/react/…/elements/approval-card.tsx` | 中性纸面 `paper` + 细边框；图标 tile 36px 圆角；标题 13.5px medium、副标题 12px muted；命令块 `field` mono 12px；元信息 `dl` grid 标签 / 值；动作行 `min-h-8` 右对齐，Deny / Always = ghostButton，AllowOnce = 实心 inkButton；已决回执 `role=status` 图标 + 12px muted |
-| R9 | `packages/agent-behavior/src/core/approval/approval.ts` | 审批裁决语义（allow / ask / block）与保守范围：快捷键只作用于聚焦的审批卡，不越界到全局 |
+| R9 | `R9 参考库 approval.ts` | 审批裁决语义（allow / ask / block）与保守范围：快捷键只作用于聚焦的审批卡，不越界到全局 |
 | R10 | `src/lib/components/layout/Sidebar.svelte` | 会话列表行的选中 / 悬停分层、列表与栏头节奏；多选中态分组不照搬 |
 
 #### 13.7.2 设计要点 → 落地
@@ -587,3 +587,66 @@ codegraph node <命中路径> --offset <行> --limit <行数>
 - **运行态 / 停止钮与 effects chip**：停止钮由 jsdom `workbench-composer-cancel-confirmation.test.tsx` 覆盖；真 Chrome 静态路由桩未模拟 running SSE 流，故停止钮 / effects chip 未入真机矩阵（验收级别 4：真实构建产物 + 真 Chrome，传输层 stub）。
 - **R3 / R5 / R6 残留仍有效**：见 §13.8.5（Scope 去重 / Inspector 重复列表 / 审批发起者位缺字段 / 会话排序持久化等）。
 - **待独立复核**：真机矩阵由独立验收 worker 按 4.4 条口径复核；单测结果不替代高一级结论。
+
+## 14. 中台线 R30（2026-12-21）：工作台 / 全站 / 后端读面并行收口
+
+> 依据：`artifacts/verification/admin-r30/AUDIT-{UI,API,WIDE,REF,SHARED}.md`（5 路只读审计）+ 15 条互斥写域实现切片。客户端由另一会话并行攻坚，本线未碰 `apps/executor-desktop/**`。最高验收：**真 Chrome（构建产物 + 路由夹具）**，无真 PG 集成。
+
+### 14.1 已落地（逐条可回查）
+
+| 区域 | 改动 | 主要文件 | 验证 |
+|---|---|---|---|
+| 会话栏 | 排序（最近更新/创建时间/标题 A–Z）+ 行密度（紧凑/舒适）localStorage 持久化，坏值回落；`data-rail-sort/density` + `workbench-rail-sort/density` | `components/workbench/session-list-preferences.ts`、`SessionRailPreferencesPanel.tsx`、`WorkbenchSessionRail.tsx` | 13 新测；浏览器 1440 亮/暗刷新保持 |
+| 审批卡 | P0：`onCardKeyDown` 排除 `button/a/[role=button]` 等交互目标 + `acting \|\| canDecide===false` 护栏；expired 语气/署名修正、withdrawn/denied/expired 三分 + `data-approval-outcome`；多轮 user 消息按 seq 全部渲染 | `WorkbenchTimeline.tsx`、`statusLabel.ts` | 13 语义新测 + 8 键盘例；浏览器 16/16 |
+| 三栏停靠 | 纯函数算术：容器宽−左−右−拖柄；中心地板 360、closing 迟滞 4、先右后左让位；`WorkbenchShell` 改 ResizeObserver + 可选 `inspectorTarget` | `pages/workbench/pane-layout-r30.ts`、`WorkbenchShell.tsx` | 13 纯函数例 + 4 接线例；浏览器 1440 三栏 / 1024 两栏 / 390 单栏 |
+| Inspector | 删除与「产物」同源的「文件上下文」重复段（两段同 map `detail.artifacts`）；孤儿键 `workbench.v2.noFileContext` 清理 + REMOVED_KEYS 登记 | `inspector/InspectorFacts.tsx`、`WorkbenchInspector.tsx` | 5 新测；浏览器去重断言 |
+| Composer | 浏览器读取的纯文本附件按 **4000 字符**总预算注入 prompt（对齐后端 `@MaxLength(4000)`）；桌面桥 `textPreview` 绝不进 prompt；二进制/桌面预览只提交文件名并保留诚实提示 | `WorkbenchComposer.tsx` | 14 新测 + 主路径用例更新；浏览器请求体含附件正文 |
+| 共享基座 | `packages/workbench-ui` 新增 `WorkbenchStatusDot / WorkbenchSessionMeta / WorkbenchKbd / WorkbenchEmptyState`（新 `--wb-*` 令牌，客户端零改动、不动 ResizableHandle）；`ShortcutHelpModal` 接入 Kbd | `packages/workbench-ui/src/components/*`、`index.ts`、`tokens.css`、`ShortcutHelpModal.tsx` | 17 新测；客户端 stub 不受影响 |
+| 全站 1024 | Capabilities/ExecutorList/ExecutorDetail/Notifications silences/CostEventTable/EmployeeGrants/EmployeeAudit/EmployeeWorkItems 收列 + `cx-table-scroll` + 动态 scroll.x | 8 页 + `capabilities-page/columns-r30.tsx`、`executors/list-columns-r30.tsx` | 21 新测 + 189 既有 |
+| 编排图 | `addGraphNode / addGraphEdge / startGraphRun` API + 三表单（节点/边/启动 run）+ 校验/错误/防重/刷新 | `pages/orchestration/**`、`orchestration.*` locales | 198 编排测试全绿 |
+| Agent 会话 | cancel（二次确认/防重/终态）+ steer（仅 waiting_input）+ sendSessionMessage API | `api/agent.ts`、`pages/agent-sessions/SessionControlPanel.tsx`、`AgentSessionsPage.tsx` | 15 新测 + 203 相关 |
+| 跨页一致性 | Cost/Quota 接 PageHeader 唯一 h1；员工详情面包屑补 `/employees/:id` 并删 `body:has` hack；Dashboard H1=执行总览；Inbox 组标题=待审批事项 | 对应页面、`MainLayout.tsx`、`detail-pages-v5.css` | 92 定向 + 380 扩面 |
+| 后端读面 | Approval += `preview/callId/decidedAt`；ToolCall += `callId/approvalId`；List += `kind/updatedAt`；Detail += `usage{total,input,output,cache,reasoning,window}`（window=null 不伪造） | `workbench-session.dto.ts`、`workbench.module.ts`、`workbench.controller.ts` | 24 suites / 233 tests；`openapi.json` + `api-types.ts` 重导 |
+
+### 14.2 Lead 集成修复
+
+- 真浏览器验收抓出 **1024 中栏头「检查面板」文字钮被右缘裁切**：容器查询阈值 460→560px，先收成图标钮并隐藏编号/阶段 chip；补 `workbench-center-inspector-toggle` testid；验收脚本按顶栏/中栏两入口并集判定并点可见入口。
+- 8 页表格 size-cap：CapabilitiesPage / ExecutorListPage 抽列 helper 压回阈值（不调 baseline）。
+- 跨切片契约：`desktop-bridge.ts` 的 `textPreview` 仅本地展示（不注入 prompt）；后端 prompt/content `@MaxLength(4000)` 约束注入预算。
+
+### 14.3 验证与残留
+
+- **浏览器级**：`artifacts/verification/admin-r30/verify-browser.cjs` → **PASS 97 / FAIL 0 / SKIP 0**（1440 light/dark、1024、390；0 console/page error）。
+- **单测/静态**：admin-web 全量 vitest 616 文件 5157 passed / 1 skipped；admin-api workbench 233 passed；tsc/build/lint:i18n/size-caps/api-i18n/web-type-drift/web-type-field-drift/i18n:units 全 0。
+- **下一轮首项**：新 DTO 字段前端尚未消费（`types.ts` / `useWorkbenchSession.normalizeDetail` / `stream.ts` 白名单会丢 preview/callId/usage/createdBy/kind/updatedAt）。
+- **其它残留**：`grant-session` 仍是前端逐单 grant 非真 scope=session；Inspector「最近步骤」跳转锚点未接；共享原语只接了 Kbd；AgentGrants 盘点行内撤销、Capability owner/backer/versionPin/attestation、Notification 6 渠道 Tab 1024 溢出、成本导出（需后端端点）；审批 `unavailable` 仍无独立枚举。
+- **记录检索**：未找到「先搞定客户端工作台 UI 再统一中台工作台设计」的 md 记录（全仓文本扫描）；最接近的是 `docs/plan/agent-workbench-strategy.md:15` 与 `docs/AGENT_HANDOFF.md`（两端工作台重设计段）。
+
+## 15. 中台线 R31（2026-12-22）：新 DTO 消费、审批 preview 与管控页面补齐
+
+> 依据：`artifacts/verification/admin-r31/AUDIT-{UI,API,REF}.md` + 9 条实现切片 + 4 个 P1 修复切片。最高验收：**真 Chrome（构建产物 + 路由夹具）**；无真 PG 集成。客户端由另一会话并行攻坚，本线未碰。
+
+### 15.1 工作台契约消费（R30 新 DTO → R31 可见）
+
+| 能力 | 落地 | 证据 |
+|---|---|---|
+| preview / callId / decidedAt / usage / createdBy / kind / updatedAt | `types.ts` / `normalizeDetail` / `stream.ts` 白名单全保留；`normalizeUsage` 6 键归一；列表 merge 合并非空 kind/updatedAt | 16 新测 + 133 相关 |
+| 审批参数预览 | 后端 `preview` 是双层 JSON 信封（`args` 为 JSON 字符串）；前端二次解析为 `key: value`，`truncated/omittedBytes` 明示，复制完整预览；`preview=null` 回落 `argsDigest`，不显示「无参数」 | 浏览器四项 + 19 单测 |
+| 发起人 | `WorkbenchCenter` meta chip（次级、剥 `user:` 前缀、窄栏可隐藏），缺失不渲染 | 浏览器可见 |
+| ContextUsage | 三态：total+window 进度条 / total-only「已用 N tokens · 窗口未知」/ missing「用量未知」；9 键本地化；不伪造百分比 | 浏览器三态 + 16 单测 |
+| 会话栏 | `recent` = `updatedAt ?? createdAt` DESC；kind 真值过滤（`sessionKindOf`，旧数据回退 chat）；行时间同源 | 浏览器 updatedAt 序 + kind 筛选 |
+| 检查面板 | 「最近步骤」行改按钮，跳到时间线 `[data-step-seq]` 并聚焦；无会话空态接共享 `WorkbenchEmptyState` | 浏览器跳转 + 10 单测 |
+| Composer / 壳体 P1 修复 | 原 prompt >4000 阻断可见提示；`previewFromDraft` 仅 ≤500 调用；提示在 onSend 前设置；三栏退停靠回抽屉；生效宽与存值同步 | 新单测 7+5 例 |
+
+### 15.2 管控页面
+
+- AgentGrants 盘点行内撤销（active 会话级授权含 stale/unknown 可撤，二次确认+可选原因+逐行 busy+失败不乐观改）。
+- Capability `owner/backer/versionPin/attestation` 列/卡片/表单/校验；后端 `CapabilityViewDto` + `CapabilityAttestationDto` 同步补字段，生成物重导（`openapi.json` + `api-types.ts`），两 drift 守卫绿。
+- 通知 6 渠道 Tab ≤1186px 折行（1024 实测 nav-wrap 无横滚、ink-bar 隐藏、active 下划线）；成本报表 scope 行下钻。
+
+### 15.3 验证与残留
+
+- **浏览器级**：`artifacts/verification/admin-r31/verify-browser.cjs` → **PASS 131 / FAIL 0 / SKIP 0**（10 场景；19 张截图）。
+- **单测/静态**：admin-web 627 文件 5288 passed / 1 skipped；admin-api workbench 233 + capability 499；tsc / build / lint:i18n / api-i18n / 两 drift / i18n:units / diff-check 全 0；size-caps 本线 0 违规。
+- **下一轮**：成本 CSV 导出（后端端点 + 审计）、真 `scope=session`（后端仅同参白名单派生，不是全量免审）、`unavailable` 终态（无真实数据/写点）、Capability 启停资格/owner 不变式、编排 DAG 聚合/幂等、跨页排序持久化。
+- **诚实边界**：`usage.window` 无真源恒 null；`ContextUsage` 的 tokensIn=0（后端 int 默认 0）语义待澄清；通知 390 现为折行全显、无「…」菜单（既有行为）；真 PG/Redis 进程集成本轮未跑。

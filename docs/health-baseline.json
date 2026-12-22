@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05",
+  "generatedAt": "2026-12-22",
   "steps": [
     {
       "label": "admin-api 全量（默认环境，`npx jest --coverage`；完整 args 见 `scripts/coverage-snapshot.mjs` 的 `ENDS[\"admin-api\"]`）",
@@ -12,10 +12,10 @@
         "testsFailed": 0,
         "testsSkipped": 0,
         "testsTotal": 8077,
-        "coveragePct": 93.04
+        "coveragePct": 92.89
       },
       "secs": 164,
-      "measuredAt": "2026-12-05T09:25:43Z"
+      "measuredAt": "2026-12-22T04:16:48Z"
     },
     {
       "label": "admin-api 全量（`SELFTEST_SKIP_ENV_FILE=1`，夹具干净态）",
@@ -40,10 +40,10 @@
         "failed": 0,
         "skipped": 1,
         "total": 2395,
-        "coveragePct": 84.91
+        "coveragePct": 87.86
       },
       "secs": 774,
-      "measuredAt": "2026-12-05T09:16:10Z"
+      "measuredAt": "2026-12-22T04:02:49Z"
     },
     {
       "label": "executor-node 全量（`npm test -- --coverage`）",
@@ -56,25 +56,25 @@
         "testsFailed": 0,
         "testsSkipped": 13,
         "testsTotal": 1879,
-        "coveragePct": 92.15
+        "coveragePct": 92.13
       },
       "secs": 18,
-      "measuredAt": "2026-12-05T09:25:57Z"
+      "measuredAt": "2026-12-22T03:45:24Z"
     },
     {
       "label": "executor-python 全量（`python3 -m pytest`）",
       "code": 0,
       "signal": null,
       "summary": {
-        "passed": 2552,
+        "passed": 2871,
         "failed": 0,
         "errors": 0,
         "skipped": 5,
-        "total": 2557,
-        "coveragePct": 89.27
+        "total": 2876,
+        "coveragePct": 89.69
       },
-      "secs": 163,
-      "measuredAt": "2026-12-05T10:12:48Z"
+      "secs": 247,
+      "measuredAt": "2026-12-22T03:49:31Z"
     },
     {
       "label": "全链 `npm run test:guards:repo`",
@@ -89,12 +89,12 @@
     }
   ],
   "metrics": {
-    "segments": 146,
+    "segments": 157,
     "segmentsForm": "pointer",
     "segmentsSource": "scripts/guards-chain-steps.json",
     "gaps": 0,
     "blocked": 0,
-    "sizeEntries": 98,
-    "migrations": 161
+    "sizeEntries": 94,
+    "migrations": 203
   }
 }
