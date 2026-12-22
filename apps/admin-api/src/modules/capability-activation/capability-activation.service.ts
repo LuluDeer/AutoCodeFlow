@@ -48,6 +48,11 @@ import {
   PriceService,
 } from "./price.service";
 import { TokenSamplePort } from "./token-sample.port";
+import {
+  ACTIVATION_OWNERSHIP_PORT,
+  type ActivationActor,
+  type ActivationOwnershipPort,
+} from "./activation-ownership.port";
 
 /** 深度钳位：与 agent 域 canonicalJson 同款，避免恶意深嵌套参数爆栈。 */
 const STABLE_MAX_DEPTH = 32;
@@ -205,6 +210,11 @@ export class CapabilityActivationService {
     // 缺席时 stats 保持 dualReport 的 null/NO_TOKEN_SAMPLE 标缺，不崩看板。
     @Optional() private readonly prices?: PriceService | null,
     @Optional() private readonly tokenSamples?: TokenSamplePort | null,
+    // R37 C3：HTTP 写面归属判定端口。追加末尾 + @Optional——既有定位参数装配不破；
+    // 缺席时 actor 绑定路径对项目/session 归属 fail-closed（403），内部调用不变。
+    @Optional()
+    @Inject(ACTIVATION_OWNERSHIP_PORT)
+    private readonly ownership?: ActivationOwnershipPort | null,
   ) {}
 
   /**
@@ -214,10 +224,15 @@ export class CapabilityActivationService {
    * 才过闸；内部调用（workbench/commit）无 key 上下文不传此参 → 跳过，避免把
    * 「能力调用鉴权」误做成「内部审计」而打断主链。DTO 不可改（写域外），故用
    * 调用参数显式表达，不臆造字段。
+   *
+   * R37 C3：`actor` 由 controller 从 req.user 归一后传入。传入时先做主体绑定与
+   * 归属校验（零 save、零 gate 评估），并把 result / baselineMetric / improvement /
+   * confirmed 收归服务端可信路径；不传 `actor` 仅用于进程内可信调用（保留原语义）。
    */
   async record(
     dto: CreateActivationDto,
     apiKeyScope?: CapabilityScopeSet,
+    actor?: ActivationActor,
   ): Promise<CapabilityActivationLog> {
     // fail-close：携带 scope 且闸判定拒绝 ⇒ 403 类错误，零 save、不落库。
     if (
@@ -229,12 +244,15 @@ export class CapabilityActivationService {
         reason: `调用 API 能力「${dto.capabilityKey}」需要 readonly + trigger 或 manage scope`,
       });
     }
+    // 主体绑定 + 归属校验必须在配额闸之前：越权行绝不进入 stats / evaluateHardLimit，
+    // 也不能借 gate 的 blocked 审计路径落库。
+    const bound = actor ? await this.bindActor(dto, actor) : dto;
     if (this.gate) {
       let decision: HardLimitDecision | undefined;
       try {
         decision = await this.gate.evaluateHardLimit({
           capabilityKey: dto.capabilityKey,
-          projectId: dto.projectId,
+          projectId: bound.projectId,
         });
       } catch (err: unknown) {
         // fail-open：配额判定故障不阻断正常激活。
@@ -245,7 +263,7 @@ export class CapabilityActivationService {
         );
       }
       if (decision?.blocked) {
-        await this.writeBlockedAudit(dto);
+        await this.writeBlockedAudit(bound);
         const m = decision.matched;
         const label = m
           ? `${m.scope}/${m.target} 用量 ${m.usage} ≥ 硬阈值 ${m.hardLimit}（窗口 ${m.windowDays} 天）`
@@ -255,7 +273,98 @@ export class CapabilityActivationService {
         });
       }
     }
-    return this.save(dto, dto.result ?? "success");
+    return this.save(bound, actor ? "success" : (dto.result ?? "success"));
+  }
+
+  /**
+   * R37 C3：把 HTTP 请求体绑定到已认证主体，返回净化后的落库 DTO。
+   *
+   * - 身份：非 ADMIN 传了与本人不同的 userId/username → 403；缺省由服务端从
+   *   actor 补齐（JWT 取 id/username，API Key 取 userId、username 为 null）。
+   *   ADMIN 可为他人代写，未指定对应字段时回落到自身（代写他人 userId 时不把
+   *   管理员自己的 username 贴到对方身上）。
+   * - projectId：非 ADMIN 必须具 editor+ 角色（ProjectAccessService 口径）；
+   *   无 projectId 时上面已把 userId 钉死为本人，只能记自己的记录。
+   * - sessionId：非 ADMIN 必须属于本人（agent_sessions / sops 的 createdBy）。
+   * - 服务端可信字段：客户端自报 result / baselineMetric / improvement /
+   *   confirmed 一律 400（不静默丢弃，避免调用方误以为已生效）；result 只有
+   *   gate 放行=success 或 gate 命中=blocked 两种来源，blocked 不能由客户端写。
+   */
+  private async bindActor(
+    dto: CreateActivationDto,
+    actor: ActivationActor,
+  ): Promise<CreateActivationDto> {
+    if (!Number.isInteger(actor.userId) || actor.userId <= 0) {
+      throw new AppError(ErrorCode.INVALID_CREDENTIALS);
+    }
+    if (
+      dto.result != null ||
+      dto.baselineMetric != null ||
+      dto.improvement != null ||
+      dto.confirmed != null
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail:
+          "result / baselineMetric / improvement / confirmed 由服务端可信路径写入，HTTP 写入口不接受客户端自报",
+      });
+    }
+    if (!actor.isAdmin) {
+      if (dto.userId != null && Number(dto.userId) !== actor.userId) {
+        throw new AppError(ErrorCode.USER_UPDATE_SELF_ONLY, {
+          field: "userId",
+        });
+      }
+      if (dto.username != null && dto.username !== actor.username) {
+        throw new AppError(ErrorCode.USER_UPDATE_SELF_ONLY, {
+          field: "username",
+        });
+      }
+    }
+    const proxyUser =
+      actor.isAdmin &&
+      dto.userId != null &&
+      Number(dto.userId) !== actor.userId;
+    const userId = dto.userId != null ? Number(dto.userId) : actor.userId;
+    if (!Number.isInteger(userId) || userId <= 0) {
+      throw new AppError(ErrorCode.VALIDATION_FAILED, {
+        detail: "userId 必须是正整数",
+      });
+    }
+    const username =
+      dto.username != null ? dto.username : proxyUser ? null : actor.username;
+    if (!actor.isAdmin && dto.projectId != null) {
+      const allowed = this.ownership
+        ? await this.ownership.canWriteProject(actor.userId, dto.projectId)
+        : false;
+      if (!allowed) {
+        throw new AppError(ErrorCode.PROJECT_ACCESS_DENIED, {
+          projectId: dto.projectId,
+        });
+      }
+    }
+    if (!actor.isAdmin && dto.sessionId != null) {
+      const owned = this.ownership
+        ? await this.ownership.ownsSession(
+            actor.userId,
+            actor.username,
+            dto.sessionId,
+          )
+        : false;
+      if (!owned) {
+        throw new AppError(ErrorCode.WORKBENCH_RUN_DRAFT_FORBIDDEN, {
+          sessionId: dto.sessionId,
+        });
+      }
+    }
+    return {
+      ...dto,
+      userId,
+      username,
+      result: undefined,
+      baselineMetric: undefined,
+      improvement: undefined,
+      confirmed: undefined,
+    };
   }
 
   /** 被拦也留痕：审计写失败只 warn，不改变"这次调用被拒"的事实。 */
