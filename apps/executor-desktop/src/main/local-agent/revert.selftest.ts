@@ -106,8 +106,11 @@ async function ipcTrustSelftest(root: string): Promise<void> {
       { ok: true, strategy: 'revert', scope: 'workspace', sessionId: 'trusted', restored: [], restoredCount: 0 },
       '合法 session 的 rewind 正常进入 service',
     );
-    assert.deepEqual(rewindCalls, [{ id: 'trusted', targetStepId: 'step-1', scope: 'workspace' }],
-      '合法 rewind 只传定位符，不传 root');
+    assert.deepEqual(
+      rewindCalls,
+      [{ id: 'trusted', targetStepId: 'step-1', scope: 'workspace', workspaceRoot: root }],
+      '合法 rewind：renderer 只传定位符，root 由主进程可信闸解析后随内部 payload 交给 service 二次校验',
+    );
   } finally {
     fs.rmSync(outside, { recursive: true, force: true });
   }

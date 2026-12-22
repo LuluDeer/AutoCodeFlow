@@ -15,6 +15,8 @@ export interface SlashCatalogItem {
   label: string;
   description?: string;
   hint?: string;
+  /** 自定义命令的真实模板正文（settings config.template）；hint 只作占位提示。 */
+  template?: string;
 }
 
 export interface SlashCommandItem extends SlashCatalogItem {
@@ -48,21 +50,28 @@ export function fallbackSlashCommands(): readonly SlashCommandItem[] {
   )) === 'en' ? FALLBACK_SLASH_COMMANDS_EN : FALLBACK_SLASH_COMMANDS_ZH;
 }
 
+function textOr(value: unknown, fallback: string): string {
+  return String(value ?? fallback);
+}
+
 export function slashCommandsFrom(
   catalog?: readonly SlashCatalogItem[],
 ): readonly SlashCommandItem[] {
   if (!catalog || catalog.length === 0) return fallbackSlashCommands();
   return catalog.map((item) => {
-    const id = String(item.id ?? '').trim();
+    const id = textOr(item.id, '').trim();
     const command = id.startsWith('/') ? id : `/${id}`;
+    // R34 P2-10：模板只认显式 template 正文（逐字保留，不拼 hint/冒号）。
+    // 自定义命令没有模板时退回命令 token 本身：不把 hint 塞进草稿，也不让旧 hint 回退生效。
+    const template = typeof item.template === 'string' && item.template.trim() ? item.template : command;
     return {
       ...item,
       id,
       command,
-      label: String(item.label ?? id),
-      description: String(item.description ?? ''),
-      hint: String(item.hint ?? ''),
-      template: item.hint ? `${item.hint}：` : '',
+      label: textOr(item.label, id),
+      description: textOr(item.description, ''),
+      hint: textOr(item.hint, ''),
+      template,
       action: id === 'clear' ? 'clear' : 'insert',
     };
   });

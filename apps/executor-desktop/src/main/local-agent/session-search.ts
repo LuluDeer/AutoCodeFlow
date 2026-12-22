@@ -12,6 +12,16 @@ export interface LocalSessionSearchHit {
   snippet: string;
 }
 
+/** 预投影的搜索文档：只留命中判定/摘要所需字段，按 list() 的 updatedAt 降序参与排序。 */
+export interface LocalSessionSearchDoc {
+  id: string;
+  title: string;
+  updatedAt: string;
+  deletedAt?: string;
+  /** 按 goal → title → steps[].summary → steps[].detail 的顺序预抽的候选文本。 */
+  candidates: readonly string[];
+}
+
 const SEARCH_QUERY_MAX = 200;
 const SEARCH_HIT_LIMIT = 20;
 const SEARCH_SNIPPET_MAX = 160;
@@ -36,7 +46,8 @@ function sanitizeSearchSnippet(text: string, query: string): string {
   return chars.length > SEARCH_SNIPPET_MAX ? `${chars.slice(0, SEARCH_SNIPPET_MAX - 1).join('')}…` : snippet;
 }
 
-function searchSessionHit(session: SearchableSession, needle: string): LocalSessionSearchHit | null {
+/** 候选文本顺序 = 命中优先级：goal、title、再逐 step 的 summary/detail。 */
+function searchableCandidates(session: SearchableSession): string[] {
   const candidates: string[] = [];
   for (const extra of [session.goal, session.title]) {
     if (typeof extra === 'string' && extra.trim()) candidates.push(extra);
@@ -47,7 +58,22 @@ function searchSessionHit(session: SearchableSession, needle: string): LocalSess
       if (typeof text === 'string' && text.trim()) candidates.push(text);
     }
   }
-  const hit = candidates.find((line) => line.toLowerCase().includes(needle));
+  return candidates;
+}
+
+/** 把一条已读出的会话投影成缓存文档（不保留 approvals/usage 等无关大字段）。 */
+export function toSessionSearchDoc(session: SearchableSession, updatedAt: string): LocalSessionSearchDoc {
+  return {
+    id: session.id,
+    title: session.title,
+    updatedAt,
+    ...(session.deletedAt ? { deletedAt: session.deletedAt } : {}),
+    candidates: searchableCandidates(session),
+  };
+}
+
+function searchSessionHit(session: SearchableSession, needle: string): LocalSessionSearchHit | null {
+  const hit = searchableCandidates(session).find((line) => line.toLowerCase().includes(needle));
   if (!hit) return null;
   return {
     sessionId: session.id,
@@ -75,6 +101,47 @@ export function searchSessionList(
     }
   }
   return hits;
+}
+
+/** 与 searchSessionList 同一套命中/摘要规则，但读预投影文档（store 索引快路径）。 */
+export function searchSessionDocs(
+  docs: readonly LocalSessionSearchDoc[],
+  query: string,
+  deadline: number,
+): LocalSessionSearchHit[] {
+  const needle = query.toLowerCase();
+  const hits: LocalSessionSearchHit[] = [];
+  for (const doc of docs ?? []) {
+    if (Date.now() > deadline || hits.length >= SEARCH_HIT_LIMIT) break;
+    try {
+      if (!doc || typeof doc.id !== 'string' || doc.deletedAt) continue;
+      const hit = doc.candidates.find((line) => line.toLowerCase().includes(needle));
+      if (!hit) continue;
+      hits.push({ sessionId: doc.id, title: doc.title || doc.id, snippet: sanitizeSearchSnippet(hit, needle) });
+    } catch {
+      // 单条脏数据不影响其它命中。
+    }
+  }
+  return hits;
+}
+
+/** service 入口：优先 store 的签名缓存快路径；无该方法的旧替身仍走全量扫描。 */
+export async function searchSessionsFromStore(
+  store: {
+    searchSessions?: (query: string, deadline: number) => Promise<LocalSessionSearchHit[]>;
+    list: () => Promise<readonly SearchableSession[]>;
+  },
+  query: string,
+  deadline: number,
+): Promise<LocalSessionSearchHit[]> {
+  if (typeof store.searchSessions === 'function') {
+    return withDeadline(store.searchSessions(query, deadline), deadline, [] as LocalSessionSearchHit[]);
+  }
+  return searchSessionList(
+    await withDeadline(store.list(), deadline, [] as readonly SearchableSession[]),
+    query,
+    deadline,
+  );
 }
 
 /** 只读搜索硬超时：到点立即返回 fallback，不让坏会话文件拖垮命令中心。 */

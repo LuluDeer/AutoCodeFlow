@@ -303,6 +303,7 @@ check('LocalWorkbench：state + useEffect(仅 id/workspaceRoot) + headerSession 
   });
   const workbench = loadTsModule(resolve(here, '..', 'pages', 'LocalWorkbench.tsx'), {
     react: reactRuntime,
+    '../local-agent/composer/use-command-catalog': { useCommandCatalog: () => [] },
     '../ui': uiStub,
     'lucide-react': createLucideStub(createElement),
     '@autocodeflow/workbench-ui': { __esModule: true, ResizableHandle },

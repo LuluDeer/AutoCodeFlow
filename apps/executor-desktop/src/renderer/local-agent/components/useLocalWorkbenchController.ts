@@ -506,10 +506,24 @@ function sessionsWithEventBackfill(
 }
 
 /**
+ * R34 P2-11：仅当前选中会话收到带非空 unreadAt 的事件时返回精确清除目标；
+ * 未选中会话保持未读，onlyAt 防止清掉之后新写入的 marker。
+ */
+export function unreadClearForSelectedEvent(
+  event: Pick<LocalAgentEvent, 'sessionId' | 'session'>,
+  selectedId: string | null,
+): { id: string; onlyAt: string } | null {
+  if (!selectedId || event.sessionId !== selectedId) return null;
+  const unreadAt = event.session?.unreadAt;
+  if (typeof unreadAt !== 'string' || unreadAt === '') return null;
+  return { id: event.sessionId, onlyAt: unreadAt };
+}
+
+/**
  * localAgent 事件接线：未见 id ⇒ 自动选中（任何来源的 IPC 新建会话）；
  * 已见 id ⇒ 保持原语义，只刷新当前选中会话的 detail。
  */
-function applyLocalAgentEvent(
+export function applyLocalAgentEvent(
   event: LocalAgentEvent,
   knownIdsRef: { current: Set<string> },
   autoSelectedIdRef: { current: string | null },
@@ -522,6 +536,8 @@ function applyLocalAgentEvent(
   setEverHadSessions: Dispatch<SetStateAction<boolean>>,
   setDrawer: Dispatch<SetStateAction<DrawerState>>,
 ): void {
+  const unreadClear = unreadClearForSelectedEvent(event, selectedRef.current);
+  if (unreadClear) void api.markSessionRead(unreadClear.id, unreadClear.onlyAt).catch(() => undefined);
   const shouldAutoSelect = isUnseenSessionId(event.sessionId, knownIdsRef.current);
   setEverHadSessions(true);
   knownIdsRef.current = withKnownSessionIds(knownIdsRef.current, [

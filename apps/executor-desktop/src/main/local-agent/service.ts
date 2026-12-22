@@ -35,7 +35,7 @@ import {
 import {
   applyRewind,
   compensateRewind,
-  previewRewind,
+  previewRewind, verifyRewindWorkspaceRoot,
   type RewindInput,
   type RewindReply,
 } from './revert';
@@ -49,7 +49,7 @@ import {
   type LocalSessionExport,
   type RelayConfigState,
 } from './service-parts';
-import { normalizeSearchQuery, searchSessionList, withDeadline, type LocalSessionSearchHit } from './session-search';
+import { normalizeSearchQuery, searchSessionsFromStore, type LocalSessionSearchHit } from './session-search';
 import {
   applyQueueMetadata,
   armAndStartRun,
@@ -730,6 +730,8 @@ export class LocalWorkbenchService {
     try {
       const session = await this.getSession(id);
       if (!session) return { ok: false, failed: [{ reason: 'invalid_input' }] };
+      const workspaceRoot = verifyRewindWorkspaceRoot(session.workspaceRoot, input.workspaceRoot);
+      if (workspaceRoot === null) return { ok: false, failed: [{ reason: 'invalid_input' }] };
       const preview = previewRewind(session, targetStepId, scope);
       if (!preview.ok) return { ok: false, failed: preview.failed };
 
@@ -741,7 +743,7 @@ export class LocalWorkbenchService {
       }
 
       const safeItems = preview.items.filter((item) => item.safe);
-      const applied = applyRewind({ workspaceRoot: session.workspaceRoot, items: safeItems });
+      const applied = applyRewind({ workspaceRoot, items: safeItems });
       if (!applied.ok) return { ok: false, failed: applied.failed };
 
       if (scope === 'workspace') {
@@ -758,7 +760,7 @@ export class LocalWorkbenchService {
           restored: applied.restored, restoredCount: applied.restored.length,
         };
       } catch {
-        compensateRewind({ workspaceRoot: session.workspaceRoot, items: safeItems });
+        compensateRewind({ workspaceRoot, items: safeItems });
         return { ok: false, failed: [{ reason: 'invalid_input' }] };
       }
     } finally {
@@ -961,8 +963,7 @@ export class LocalWorkbenchService {
 
   async searchSessions(rawQuery: unknown): Promise<LocalSessionSearchHit[]> {
     const query = normalizeSearchQuery(rawQuery); if (!query) return [];
-    const deadline = Date.now() + 2_000;
-    return searchSessionList(await withDeadline(this.store.list(), deadline, [] as LocalSession[]), query, deadline);
+    return searchSessionsFromStore(this.store, query, Date.now() + 2_000);
   }
 
   getProviders(): LocalProviderView[] {

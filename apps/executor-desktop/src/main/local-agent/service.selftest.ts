@@ -12,7 +12,9 @@ const electronLog = require('electron-log') as { transports?: any; default?: any
   lg.transports.console.level = false;
 }
 import { LocalSessionStore, normalizeLocalSession } from './session-store';
-import { LocalWorkbenchService, startStaleReconcile } from './service';
+import { searchSessionList } from './session-search';
+import { LocalWorkbenchService, startStaleReconcile, type LocalAgentEvent } from './service';
+import { applyUnreadTransition, snapshotUnreadState } from './session-unread';
 import type { LocalProviderConfig, LocalSession, LocalStep } from './types';
 import type { LlmClient } from '../agent/runtime';
 import {
@@ -70,6 +72,130 @@ async function verifySessionSearch(base: string, llm: LlmClient): Promise<void> 
   fs.writeFileSync(path.join(searchStore.getSessionsDir(), 'corrupt-1.json'), '{not json');
   const afterCorrupt = await searchSvc.searchSessions('命中词');
   assert.equal(afterCorrupt.length, 20, '坏会话文件静默跳过，其余命中不受影响');
+}
+
+/** R34 P2-7：搜索快路径（文件签名缓存）读盘计数 + 与全量 searchSessionList(store.list()) 逐项等价。 */
+async function verifySessionSearchIndex(base: string, llm: LlmClient): Promise<void> {
+  const iso = (ms: number): string => new Date(Date.parse('2026-12-20T00:00:00.000Z') + ms).toISOString();
+  const make = (id: string, updatedAt: string, goal: string, steps: LocalStep[] = []): LocalSession => ({
+    id, title: id, goal, workspaceRoot: base, status: 'idle',
+    createdAt: iso(0), updatedAt, model: 'fake-model', steps, approvals: [],
+  });
+  // ① 200 会话仅 1 条命中：预热后查询不再读会话文件；旧全量路径基线 = 200。
+  const countStore = new LocalSessionStore(fs.mkdtempSync(path.join(base, 'ws-search-count-')));
+  const countSvc = new LocalWorkbenchService({
+    store: countStore, configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: false,
+  });
+  for (let i = 0; i < 200; i += 1) {
+    await countStore.save(make(`count-${i}`, iso(i * 1000), `目标 ${i}`, [{
+      seq: 1, kind: 'assistant', summary: `摘要 ${i}`,
+      detail: i === 137 ? '仅此命中 唯一词' : `普通正文 ${i}`, timestamp: iso(0),
+    }]));
+  }
+  const internals = countStore as unknown as { readSessionFile(id: string): unknown };
+  const originalRead = internals.readSessionFile;
+  let reads = 0;
+  internals.readSessionFile = function patched(this: unknown, id: string): unknown {
+    reads += 1;
+    return originalRead.call(countStore, id);
+  };
+  try {
+    let ticks = 0;
+    let settled = false;
+    const pump = (): void => { if (!settled) { ticks += 1; setImmediate(pump); } };
+    setImmediate(pump);
+    // 冷路径：首次构建缓存；finally 保证断言失败时泵也会停，不吊住进程。
+    const warm = await countSvc.searchSessions('仅此命中').finally(() => { settled = true; });
+    assert.equal(warm.length, 1, '200 会话中恰好 1 条命中');
+    assert.equal(warm[0]!.sessionId, 'count-137');
+    assert.ok(ticks > 0, '冷路径必须 await 让出事件循环（查询期间 setImmediate 有触发）');
+    reads = 0;
+    const again = await countSvc.searchSessions('仅此命中');
+    assert.deepEqual(again, warm, '预热后结果不变');
+    assert.ok(reads <= 1, `预热后一次查询读的会话文件数 ≤1（实际 ${reads}；旧路径基线 200）`);
+    reads = 0;
+    const legacy = searchSessionList(await countStore.list(), '仅此命中', Date.now() + 2_000);
+    assert.equal(reads, 200, '旧全量路径基线：200 个会话文件全部重读');
+    assert.deepEqual(warm, legacy, '快路径与旧 searchSessionList(store.list()) 逐项等价');
+  } finally {
+    internals.readSessionFile = originalRead;
+  }
+
+  // ② 逐项等价：排序/并列/上限/软删/goal/title/detail/坏文件/增量/外部改盘。
+  const eqStore = new LocalSessionStore(fs.mkdtempSync(path.join(base, 'ws-search-eq-')));
+  const eqSvc = new LocalWorkbenchService({
+    store: eqStore, configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: false,
+  });
+  const mk = (id: string, updatedAt: string, over: Partial<LocalSession> = {}): LocalSession => ({
+    ...make(id, updatedAt, '普通目标'), ...over,
+  });
+  const step = (summary: string, detail?: string): LocalStep =>
+    ({ seq: 1, kind: 'assistant', summary, detail, timestamp: iso(0) });
+  await eqStore.save(mk('eq-new', iso(3000), { goal: '多命中 最新' }));
+  await eqStore.save(mk('eq-old', iso(1000), { goal: '多命中 最旧' }));
+  await eqStore.save(mk('eq-mid', iso(2000), { goal: '多命中 中间' }));
+  await eqStore.save(mk('eq-tie-a', iso(4000), { goal: '同刻词 a' }));
+  await eqStore.save(mk('eq-tie-b', iso(4000), { goal: '同刻词 b' }));
+  for (let i = 0; i < 24; i += 1) await eqStore.save(mk(`eq-cap-${i}`, iso(5000 + i), { goal: `上限词 ${i}` }));
+  await eqStore.save(mk('eq-goal', iso(6000), { goal: '目标命中 在 goal' }));
+  await eqStore.save(mk('eq-title', iso(6100), { title: '标题命中 title' }));
+  await eqStore.save(mk('eq-detail', iso(6200), { steps: [step('无关摘要', '细节命中 在 detail')] }));
+  await eqStore.save(mk('eq-soft', iso(6300), { goal: '软删词 软删前' }));
+  await eqStore.save(mk('eq-soft-live', iso(6400), { goal: '软删词 仍保留' }));
+  await eqStore.softDelete('eq-soft');
+  const eqDir = eqStore.getSessionsDir();
+  fs.writeFileSync(path.join(eqDir, 'eq-corrupt.json'), '{not json');
+  const check = async (query: string, label: string): Promise<void> => {
+    const actual = await eqSvc.searchSessions(query);
+    const expected = searchSessionList(await eqStore.list(), query, Date.now() + 2_000);
+    assert.deepEqual(actual, expected, `searchSessions 必须与全量路径逐项等价：${label}`);
+  };
+  const multi = await eqSvc.searchSessions('多命中');
+  assert.deepEqual(multi.map((h) => h.sessionId), ['eq-new', 'eq-mid', 'eq-old'], '多命中按 updatedAt 降序');
+  await check('同刻词', 'updatedAt 并列保持 index 顺序');
+  assert.equal((await eqSvc.searchSessions('上限词')).length, 20, '命中上限 20');
+  await check('上限词', '20 上限逐项一致');
+  assert.deepEqual((await eqSvc.searchSessions('软删词')).map((h) => h.sessionId), ['eq-soft-live'], '软删会话跳过');
+  await check('软删词', '软删');
+  await check('目标命中', 'goal 命中');
+  await check('标题命中', 'title 命中');
+  await check('细节命中', 'steps.detail 命中');
+  assert.ok((await eqSvc.searchSessions('读取失败')).some((h) => h.sessionId === 'eq-corrupt'), '坏文件合成行 title 可命中');
+  await check('读取失败', '坏文件合成行');
+  // 增量：rename/update → 软删 → 恢复 → 删除
+  await eqStore.update('eq-detail', (s) => { s.title = '新标题命中'; });
+  await check('新标题命中', 'rename 后');
+  await check('细节命中', 'rename 后按新文件状态命中');
+  await eqStore.update('eq-new', (s) => { s.goal = '改后词 新'; });
+  await check('改后词', 'update 后');
+  await eqStore.softDelete('eq-soft-live');
+  await check('软删词', '再软删后');
+  await eqStore.restore('eq-soft');
+  assert.ok((await eqSvc.searchSessions('软删词')).some((h) => h.sessionId === 'eq-soft'), 'restore 后重新可命中');
+  await check('软删词', 'restore 后');
+  await eqStore.delete('eq-old');
+  await check('多命中', 'delete 后');
+  // 坏文件的软删标记只在 index：文件签名不变也必须跟随 index 失效
+  await eqStore.softDelete('eq-corrupt');
+  await check('读取失败', '坏文件软删后');
+  await eqStore.restore('eq-corrupt');
+  await check('读取失败', '坏文件恢复后');
+  // 外部直接改盘：已有文件改写、新增未入 index 的文件、删除文件都要立刻生效
+  const midFile = path.join(eqDir, 'eq-mid.json');
+  const midRaw = JSON.parse(fs.readFileSync(midFile, 'utf8')) as LocalSession;
+  midRaw.goal = '外部改写词 直接改盘';
+  fs.writeFileSync(midFile, JSON.stringify(midRaw));
+  await check('外部改写词', '外部改盘已有文件');
+  assert.equal((await eqSvc.searchSessions('多命中')).some((h) => h.sessionId === 'eq-mid'), false);
+  fs.writeFileSync(path.join(eqDir, 'eq-external.json'), JSON.stringify(mk('eq-external', iso(9000), { goal: '外部新增词' })));
+  assert.equal((await eqSvc.searchSessions('外部新增词'))[0]?.sessionId, 'eq-external', '未入 index 的新会话文件也必须命中');
+  await check('外部新增词', '外部新增未入 index 文件');
+  fs.unlinkSync(path.join(eqDir, 'eq-external.json'));
+  await check('外部新增词', '外部删除文件后');
+  // index 损坏时旧 list() 会按目录重建；快路径以目录顺序为基，结果仍等价
+  fs.writeFileSync(path.join(eqDir, 'index.json'), 'not json');
+  await check('多命中', 'index 损坏后');
+  assert.deepEqual(await eqStore.searchSessions('多命中', Date.now() - 1), [], '已过期 deadline 直接返回空');
 }
 
 /** R27：会话思考档位落盘 + service 把 override 传给本地 provider；relay 不注入。 */
@@ -151,6 +277,156 @@ async function verifySessionThoughtLevel(base: string): Promise<void> {
     true,
     'relay 路径不得注入 reasoning_effort / thinking',
   );
+}
+
+/** R34 P2-11：unreadAt 写入链——真 store/service 落盘、精确清除、触发/不触发矩阵。 */
+async function verifyUnreadWriteChain(base: string, llm: LlmClient): Promise<void> {
+  const root = fs.mkdtempSync(path.join(base, 'ws-unread-'));
+  const ws = fs.mkdtempSync(path.join(root, 'ws-'));
+  const store = new LocalSessionStore(root);
+  const svc = new LocalWorkbenchService({
+    store, configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: false,
+  });
+  const events: LocalAgentEvent[] = [];
+  svc.subscribe((e) => events.push(e));
+  const created = await svc.createSession({ goal: '产出 out.txt', workspaceRoot: ws, model: 'fake-model' });
+  assert.equal(created.unreadAt ?? null, null, '新建会话不写 unreadAt');
+  const first = await svc.waitForRun(created.id);
+  assert.equal(first.status, 'succeeded', first.error ?? '');
+  const marker = first.unreadAt;
+  assert.ok(typeof marker === 'string' && marker.length > 0, '成功终态必须写 unreadAt');
+  assert.equal(marker, first.updatedAt, 'marker 取 after.updatedAt');
+  assert.equal((await store.get(created.id))?.unreadAt, marker, 'unreadAt 随同一次落盘持久化');
+  assert.ok(events.some((e) => e.session.unreadAt === marker), '既有事件广播带出新 marker');
+
+  // 精确清除：onlyAt 不匹配不清，匹配才清 null。
+  const mismatch = await svc.markSessionRead(created.id, '2000-01-01T00:00:00.000Z');
+  assert.equal(mismatch.unreadAt, marker, 'onlyAt 不匹配不得清 unreadAt');
+  assert.equal((await store.get(created.id))?.unreadAt, marker, '落盘 marker 不变');
+  const cleared = await svc.markSessionRead(created.id, marker);
+  assert.equal(cleared.unreadAt, null, 'onlyAt 精确匹配清为 null');
+  assert.equal((await store.get(created.id))?.unreadAt, null, '清空已落盘');
+
+  // 非触发：pin/rename/group/archive、仅 updatedAt、user step、running。
+  await svc.setSessionPinned(created.id, true);
+  await svc.renameSession(created.id, '改名不写未读');
+  await svc.setSessionGroup(created.id, 'g-unread');
+  await svc.setSessionArchived(created.id, true);
+  assert.equal((await store.get(created.id))?.unreadAt, null, 'pin/rename/group/archive 不得写 unreadAt');
+
+  const epoch = (await store.get(created.id))?.runEpoch ?? 0;
+  const mutateAt = async (at: string, mutate: (s: LocalSession) => void): Promise<LocalSession> => {
+    const result = await store.compareAndMutate(created.id, epoch, (s) => { mutate(s); s.updatedAt = at; });
+    assert.ok(result && !result.stale, `compareAndMutate 失败 @ ${at}`);
+    return result.saved;
+  };
+  assert.equal((await mutateAt('2026-12-22T00:00:01.000Z', () => undefined)).unreadAt, null, '仅 updatedAt 变化不写');
+  assert.equal((await mutateAt('2026-12-22T00:00:01.250Z', (s) => { s.status = 'queued'; })).unreadAt, null, 'queued 不写');
+  assert.equal((await mutateAt('2026-12-22T00:00:01.500Z', (s) => { s.status = 'idle'; })).unreadAt, null, 'idle 不写');
+  assert.equal((await mutateAt('2026-12-22T00:00:02.000Z', (s) => {
+    const seq = s.steps.length;
+    s.steps.push(
+      { seq: seq + 1, stepId: 'unread-user-step', kind: 'user', summary: 'hi', detail: 'hi', timestamp: '2026-12-22T00:00:02.000Z' },
+      { seq: seq + 2, stepId: 'unread-tool-step', kind: 'tool', summary: 'tool', timestamp: '2026-12-22T00:00:02.000Z' },
+      { seq: seq + 3, stepId: 'unread-plan-step', kind: 'plan', summary: 'plan', timestamp: '2026-12-22T00:00:02.000Z' },
+    );
+  })).unreadAt, null, '普通 user/tool/plan step 不写');
+  assert.equal((await mutateAt('2026-12-22T00:00:03.000Z', (s) => { s.status = 'running'; })).unreadAt, null, 'running 不写');
+
+  // 进入待审批（带新 pending approval）→ 写 marker；已有 marker 不重写。
+  const waitAt = '2026-12-22T00:00:04.000Z';
+  const waiting = await mutateAt(waitAt, (s) => {
+    s.status = 'waiting_approval';
+    s.approvals.push({ key: 'unread-approval-1', title: '待审批', detail: '', createdAt: waitAt, status: 'pending', tool: 'local.trialRun' });
+  });
+  assert.equal(waiting.unreadAt, waitAt, 'running→waiting_approval 且带新 pending approval 写 unreadAt');
+  const preserved = await mutateAt('2026-12-22T00:00:04.500Z', (s) => {
+    s.approvals.push({ key: 'unread-approval-extra', title: '待审批 extra', detail: '', createdAt: waitAt, status: 'pending' });
+  });
+  assert.equal(preserved.unreadAt, waitAt, '已有 unreadAt 时再次触发保留原 marker');
+
+  // approval granted 后回 running 不触发（先清掉 marker 才能观察）。
+  await svc.markSessionRead(created.id, waitAt);
+  const granted = await mutateAt('2026-12-22T00:00:05.000Z', (s) => {
+    const approval = s.approvals.find((a) => a.key === 'unread-approval-1');
+    if (approval) approval.status = 'granted';
+    s.status = 'running';
+  });
+  assert.equal(granted.unreadAt, null, 'approval granted 后回 running 不写 unreadAt');
+
+  // 进入 waiting_approval 本身触发；状态不变仅新 pending approval 也触发。
+  const waitNoPendingAt = '2026-12-22T00:00:06.000Z';
+  assert.equal((await mutateAt(waitNoPendingAt, (s) => { s.status = 'waiting_approval'; })).unreadAt, waitNoPendingAt, '进入 waiting_approval 本身触发');
+  await svc.markSessionRead(created.id, waitNoPendingAt);
+  const pendingOnlyAt = '2026-12-22T00:00:07.000Z';
+  const pendingOnly = await mutateAt(pendingOnlyAt, (s) => {
+    s.approvals.push({ key: 'unread-approval-2', title: '待审批 2', detail: '', createdAt: pendingOnlyAt, status: 'pending' });
+  });
+  assert.equal(pendingOnly.unreadAt, pendingOnlyAt, '状态仍 waiting_approval，仅新 pending approval 也触发');
+
+  // 终态 failed / cancelled 写新 marker；同数量 assistant 替换（新 stepId）仍触发。
+  await svc.markSessionRead(created.id, pendingOnlyAt);
+  const failedAt = '2026-12-22T00:00:08.000Z';
+  assert.equal((await mutateAt(failedAt, (s) => { s.status = 'failed'; })).unreadAt, failedAt, '进入 failed 终态写新 marker');
+  await svc.markSessionRead(created.id, failedAt);
+  const assistantCount = (await store.get(created.id))!.steps.filter((s) => s.kind === 'assistant').length;
+  const replaceAt = '2026-12-22T00:00:09.000Z';
+  const replaced = await mutateAt(replaceAt, (s) => {
+    for (let i = s.steps.length - 1; i >= 0; i -= 1) if (s.steps[i].kind === 'assistant') s.steps.splice(i, 1);
+    s.steps.push({ seq: s.steps.length + 1, stepId: 'unread-new-assistant', kind: 'assistant', summary: '新结论', detail: '新结论', timestamp: replaceAt });
+  });
+  assert.equal(replaced.steps.filter((s) => s.kind === 'assistant').length, assistantCount, '同数量 assistant 替换');
+  assert.equal(replaced.unreadAt, replaceAt, '同数量 assistant 替换（新 stepId）仍触发');
+
+  await svc.markSessionRead(created.id, replaceAt);
+  assert.equal((await mutateAt('2026-12-22T00:00:10.000Z', (s) => { s.status = 'running'; })).unreadAt, null, '再次 running 不写');
+  const cancelledAt = '2026-12-22T00:00:11.000Z';
+  assert.equal((await mutateAt(cancelledAt, (s) => { s.status = 'cancelled'; })).unreadAt, cancelledAt, '进入 cancelled 终态写新 marker');
+
+  // 清空后由真实 service 再跑一轮：终态重新写 marker（新 marker = 最新 updatedAt）。
+  await svc.markSessionRead(created.id, cancelledAt);
+  assert.equal((await store.get(created.id))?.unreadAt, null, '第二轮前已清空');
+  await svc.sendMessage({ id: created.id, message: '再跑一轮' });
+  const second = await svc.waitForRun(created.id);
+  assert.equal(second.status, 'succeeded', second.error ?? '');
+  assert.ok(typeof second.unreadAt === 'string' && second.unreadAt.length > 0, '清空后再次终态写新 marker');
+  assert.equal(second.unreadAt, second.updatedAt, '新 marker 取最新 updatedAt');
+
+  // 真实审批流：runner 进 waiting_approval 写 marker；清空后 deny 经 compareAndSave 终态再写。
+  const approvalRoot = fs.mkdtempSync(path.join(base, 'ws-unread-approval-'));
+  const approvalWs = fs.mkdtempSync(path.join(approvalRoot, 'ws-'));
+  const approvalStore = new LocalSessionStore(approvalRoot);
+  const approvalSvc = new LocalWorkbenchService({
+    store: approvalStore, configStore: memoryConfig(), llmFactory: () => llm, approvalRequired: true,
+  });
+  const approvalSession = await approvalSvc.createSession({ goal: '产出 out.txt', workspaceRoot: approvalWs, model: 'fake-model' });
+  await waitUntil(async () => (await approvalStore.get(approvalSession.id))?.status === 'waiting_approval', 'unread 审批');
+  const waitingSession = (await approvalStore.get(approvalSession.id))!;
+  assert.ok(typeof waitingSession.unreadAt === 'string' && waitingSession.unreadAt.length > 0, '真实审批流进入 waiting_approval 写 unreadAt');
+  const pendingApproval = waitingSession.approvals.find((a) => a.status === 'pending')!;
+  await approvalSvc.markSessionRead(approvalSession.id, waitingSession.unreadAt);
+  const denied = await approvalSvc.decideApproval({ id: approvalSession.id, key: pendingApproval.key, decision: 'deny' });
+  assert.equal(denied.status, 'failed');
+  assert.ok(typeof denied.unreadAt === 'string' && denied.unreadAt.length > 0, 'compareAndSave 终态 failed 写 unreadAt');
+  assert.equal(denied.unreadAt, denied.updatedAt, 'compareAndSave marker 取 after.updatedAt');
+  await approvalSvc.waitForRun(approvalSession.id);
+
+  // 纯 helper 边界：marker 截断 ≤64；空 updatedAt 回退当前时间。
+  const pure: LocalSession = {
+    id: 'pure-unread', title: 't', goal: 'g', workspaceRoot: root, status: 'running',
+    createdAt: '2026-12-22T00:00:00.000Z', updatedAt: 'x'.repeat(80), model: 'fake-model', steps: [], approvals: [],
+  };
+  const pureBefore = snapshotUnreadState(pure);
+  pure.status = 'succeeded';
+  assert.equal(applyUnreadTransition(pureBefore, pure), true);
+  assert.equal(pure.unreadAt, 'x'.repeat(64), 'marker 截断 ≤64');
+  const emptyStamp: LocalSession = { ...pure, unreadAt: null, updatedAt: '', status: 'succeeded' };
+  const emptyBefore = snapshotUnreadState({ ...emptyStamp, status: 'running' });
+  assert.equal(applyUnreadTransition(emptyBefore, emptyStamp), true);
+  assert.ok(typeof emptyStamp.unreadAt === 'string' && emptyStamp.unreadAt.length > 0, '空 updatedAt 回退当前时间');
+  const legacyAfter = { ...pure, unreadAt: null, status: 'succeeded' as const, steps: [{ seq: 1, kind: 'assistant' as const, summary: 'new', timestamp: 't' }] };
+  const legacyBefore = snapshotUnreadState({ ...legacyAfter, steps: [{ seq: 1, kind: 'assistant' as const, summary: 'old', timestamp: 't' }] });
+  assert.equal(applyUnreadTransition(legacyBefore, legacyAfter), true, '无 stepId 的旧 assistant 按内容指纹判新');
 }
 
 async function main(): Promise<void> {
@@ -437,9 +713,12 @@ async function main(): Promise<void> {
 
     // 14. 正文检索边界（helper 定义在文件顶层，避免 main() 函数体超限）。
     await verifySessionSearch(base, llm);
+    await verifySessionSearchIndex(base, llm);
 
     // 15. R27：思考档位持久化 + 本地 provider override + relay 不注入。
     await verifySessionThoughtLevel(base);
+    // 16. R34 P2-11：unreadAt 写入链（真 store + 真 service）。
+    await verifyUnreadWriteChain(base, llm);
 
     console.log('local-agent/service selftest ok');
   } finally {

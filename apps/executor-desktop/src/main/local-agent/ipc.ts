@@ -266,38 +266,82 @@ export async function resolveCreateSessionWorkspaceRootFromIpc(value: unknown, d
 }
 
 /**
- * `localAgent:listWorkspaceFiles` 的主进程真源（handler 与 selftest 共用）。
- *
- * R20：只有对象输入里的**严格布尔** `showHidden === true` 才放行隐藏项；字符串
- * 旧输入、缺字段、`'true'`/`1` 等非布尔值一律按 false，保证旧调用行为不变。
+ * R34 P2-8：listWorkspaceFiles 的 root 解析 + 列表真源，返回同一 root 供 handler 复用。
+ * 入参必须是含 sessionId 的对象（旧 string=workspaceRoot 契约已删除）：非对象/缺
+ * sessionId 在 resolve 与 walk 之前就抛 invalid，不再先 walk 后抛。
+ * R20：showHidden 只有严格布尔 true 才放行隐藏项。
  */
+export async function listWorkspaceFilesWithRootFromIpc(
+  input: unknown,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): Promise<{ root: string; files: WorkspaceFileList }> {
+  const value = localAgentRecord(input);
+  localAgentString(value.sessionId, 'sessionId');
+  const root = await resolveIpcWorkspaceRoot(value, deps);
+  return { root, files: listWorkspaceFiles(root, undefined, value.showHidden === true) };
+}
+
+/** 兼容旧调用方：只回 files；handler 走 WithRoot 变体复用 root。 */
 export async function listWorkspaceFilesFromIpc(
   input: unknown,
   deps?: Partial<IpcWorkspaceRootDeps>,
 ): Promise<WorkspaceFileList> {
-  const root = await resolveIpcWorkspaceRoot(input, deps);
-  const record = input !== null && typeof input === 'object' && !Array.isArray(input)
-    ? input as Record<string, unknown>
-    : null;
-  return listWorkspaceFiles(root, undefined, record?.showHidden === true);
+  return (await listWorkspaceFilesWithRootFromIpc(input, deps)).files;
 }
 
 /**
  * R29 `localAgent:listWorkspaceDir` 主进程真源：sessionId 必填，relDir 只接受字符串
  * （缺省/空串 = 根目录）；showHidden 只有严格布尔 true 才放行隐藏项。root 仍走
  * resolveIpcWorkspaceRoot 的会话权威 + 可信白名单 + 系统目录拒绝。
+ * R34 P2-8：同时返回本次解析出的 root，供 handler 复用（不再二次 resolve）。
  */
-export async function listWorkspaceDirFromIpc(
+export async function listWorkspaceDirWithRootFromIpc(
   input: unknown,
   deps?: Partial<IpcWorkspaceRootDeps>,
-): Promise<WorkspaceDirListing> {
+): Promise<{ root: string; listing: WorkspaceDirListing }> {
   const value = localAgentRecord(input);
   localAgentString(value.sessionId, 'sessionId');
   if (value.relDir !== undefined && typeof value.relDir !== 'string') {
     throw new Error('invalid relative directory');
   }
   const root = await resolveIpcWorkspaceRoot(value, deps);
-  return listWorkspaceDir(root, value.relDir ?? '', undefined, value.showHidden === true);
+  return { root, listing: listWorkspaceDir(root, value.relDir ?? '', undefined, value.showHidden === true) };
+}
+
+export async function listWorkspaceDirFromIpc(
+  input: unknown,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+): Promise<WorkspaceDirListing> {
+  return (await listWorkspaceDirWithRootFromIpc(input, deps)).listing;
+}
+
+/**
+ * R34 P2-8：两个 listWorkspace* handler 的请求真源：先验对象 + sessionId（非法输入
+ * 不 resolve / 不 walk），root 只解析一次并原样交给 watcher（不再二次 resolve）。
+ * `startWatcher` 仅 selftest 注入，生产默认 ensureWorkspaceFileWatcher。
+ */
+export async function listWorkspaceFilesForIpcRequest(
+  input: unknown,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+  startWatcher: (sessionId: string, root: string) => void = ensureWorkspaceFileWatcher,
+): Promise<WorkspaceFileList> {
+  const value = localAgentRecord(input);
+  const sessionId = localAgentString(value.sessionId, 'sessionId');
+  const { root, files } = await listWorkspaceFilesWithRootFromIpc(value, deps);
+  startWatcher(sessionId, root);
+  return files;
+}
+
+export async function listWorkspaceDirForIpcRequest(
+  input: unknown,
+  deps?: Partial<IpcWorkspaceRootDeps>,
+  startWatcher: (sessionId: string, root: string) => void = ensureWorkspaceFileWatcher,
+): Promise<WorkspaceDirListing> {
+  const value = localAgentRecord(input);
+  const sessionId = localAgentString(value.sessionId, 'sessionId');
+  const { root, listing } = await listWorkspaceDirWithRootFromIpc(value, deps);
+  startWatcher(sessionId, root);
+  return listing;
 }
 
 /**
@@ -846,25 +890,11 @@ function registerRuntimeIpcHandlers(
   });
 
   ipcMain.handle('localAgent:listWorkspaceFiles', (_event, input: unknown) =>
-    localAgentCall('listWorkspaceFiles', async () => {
-      const files = await listWorkspaceFilesFromIpc(input);
-      const value = localAgentRecord(input);
-      const sessionId = localAgentString(value.sessionId, 'sessionId');
-      // root 由同一权威解析函数给出（可信白名单 + containment 已过闸）。
-      if (sessionId) ensureWorkspaceFileWatcher(sessionId, await resolveIpcWorkspaceRoot(value));
-      return files;
-    }),
+    localAgentCall('listWorkspaceFiles', () => listWorkspaceFilesForIpcRequest(input, deps)),
   );
 
   ipcMain.handle('localAgent:listWorkspaceDir', (_event, input: unknown) =>
-    localAgentCall('listWorkspaceDir', async () => {
-      const listing = await listWorkspaceDirFromIpc(input);
-      const value = localAgentRecord(input);
-      const sessionId = localAgentString(value.sessionId, 'sessionId');
-      // 懒加载首屏（根目录）同样要启动 R26 旁路 watcher，否则展开后永远收不到变更信号。
-      if (sessionId) ensureWorkspaceFileWatcher(sessionId, await resolveIpcWorkspaceRoot(value));
-      return listing;
-    }),
+    localAgentCall('listWorkspaceDir', () => listWorkspaceDirForIpcRequest(input, deps)),
   );
 
   ipcMain.handle('localAgent:readWorkspaceFile', (_event, input: unknown) =>

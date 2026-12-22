@@ -786,10 +786,11 @@ export interface ElectronApiBridge {
   // ── C-CORE 文件上下文（本地 Agent 工作台）────────────────────────────────
   /** 只回 ≤200 条相对路径；绝对路径/符号链接在主进程已排除，隐藏项默认排除。
    *  R20：showHidden===true 时放行 `.env`/`.github/**` 等隐藏项（`.git`/`node_modules`/`dist`/`build` 仍跳过）。
-   *  字符串=workspaceRoot，对象走 C-CORE 多形状兼容。
+   *  R34 P2-8：旧 string=workspaceRoot 契约已删除；只接受含 sessionId 的对象，
+   *  字符串输入在主进程 resolve/walk 之前即 invalid（preload 不再发送 string）。
    *  DL-18：数组上带可枚举 truncated/total；旧数组形态仍兼容。 */
   listWorkspaceFiles: (
-    input: string | { sessionId?: string; root?: string; workspaceRoot?: string; showHidden?: boolean },
+    input: { sessionId: string; root?: string; workspaceRoot?: string; showHidden?: boolean },
   ) => Promise<LocalAgentResult<string[] & { truncated?: boolean; total?: number }>>;
   /** R29：按目录懒加载（只读，单层 ≤200 项）。可选：旧 preload 缺此方法时退回 listWorkspaceFiles 全量。 */
   listWorkspaceDir?: (input: {

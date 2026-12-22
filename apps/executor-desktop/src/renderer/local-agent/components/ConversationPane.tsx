@@ -316,7 +316,7 @@ export interface ConversationPaneProps {
   onToggleInspector: () => void;
   onViewArtifacts?: () => void;
   onRewindComplete?: (result: RewindResult) => void;
-  slashCatalog?: readonly { id: string; label: string; description?: string; hint?: string }[];
+  slashCatalog?: readonly { id: string; label: string; description?: string; hint?: string; template?: string }[];
   contextWindow?: number | null;
   /** D13：当前选中会话的待发送队列（可选；缺省或空队列不渲染任何 DOM）。 */
   messageQueue?: ConversationMessageQueue | null;

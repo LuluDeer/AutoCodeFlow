@@ -2116,32 +2116,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // C-CORE 文件上下文：只回有界相对路径 / 有界内容，绝对路径与主进程 size 不进 renderer。
   listWorkspaceFiles: (
-    input: string | { sessionId?: string; root?: string; workspaceRoot?: string; showHidden?: boolean },
+    input: { sessionId: string; root?: string; workspaceRoot?: string; showHidden?: boolean },
   ) => {
-    // C-CORE 的 IPC 多形状兼容：字符串直接当 root；对象则原样透传白名单键，
-    // 让 C-UI 的 {sessionId} 也能从会话记录取权威 root。
-    const root = typeof input === 'string' ? asString(input, MAX_STRING_ARG) : undefined;
+    // R34 P2-8：旧 string=workspaceRoot 契约已删除（主进程在 resolve/walk 前即拒 string）。
+    // 只透传白名单键：sessionId 必填，root/workspaceRoot 仍由主进程与 session root 比对。
     const value = localAgentInput(input);
     return invokeLocalAgent(
       () =>
-        ipcRenderer.invoke(
-          'localAgent:listWorkspaceFiles',
-          root !== undefined
-            ? root
-            : {
-                ...(typeof value.sessionId === 'string'
-                  ? { sessionId: asString(value.sessionId, 256) }
-                  : {}),
-                ...(typeof value.root === 'string'
-                  ? { root: asString(value.root, MAX_STRING_ARG) }
-                  : {}),
-                ...(typeof value.workspaceRoot === 'string'
-                  ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
-                  : {}),
-                // R20：白名单只透传严格布尔 true；缺省/false 不发该键，旧契约不变。
-                ...(value.showHidden === true ? { showHidden: true } : {}),
-              },
-        ),
+        ipcRenderer.invoke('localAgent:listWorkspaceFiles', {
+          ...(typeof value.sessionId === 'string'
+            ? { sessionId: asString(value.sessionId, 256) }
+            : {}),
+          ...(typeof value.root === 'string'
+            ? { root: asString(value.root, MAX_STRING_ARG) }
+            : {}),
+          ...(typeof value.workspaceRoot === 'string'
+            ? { workspaceRoot: asString(value.workspaceRoot, MAX_STRING_ARG) }
+            : {}),
+          // R20：白名单只透传严格布尔 true；缺省/false 不发该键，旧契约不变。
+          ...(value.showHidden === true ? { showHidden: true } : {}),
+        }),
       (data) => projectWorkspaceFileList(data),
     );
   },

@@ -370,6 +370,7 @@ const MORE_KEYS = [
   });
   const workbench = loadTsModule(resolve(here, '..', 'pages', 'LocalWorkbench.tsx'), {
     react: pageReact,
+    '../local-agent/composer/use-command-catalog': { useCommandCatalog: () => [] },
     'react-dom': { createPortal: (node) => node },
     '../ui': createUiStub(createElement),
     '@autocodeflow/workbench-ui': { __esModule: true, ResizableHandle: Stub },

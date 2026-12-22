@@ -33,6 +33,13 @@ import {
   type SessionPermissionMode,
 } from './types';
 import { cleanProviderEffort } from './r23-provider-fields';
+import { applyUnreadTransition, snapshotUnreadState } from './session-unread';
+import {
+  searchSessionDocs,
+  toSessionSearchDoc,
+  type LocalSessionSearchDoc,
+  type LocalSessionSearchHit,
+} from './session-search';
 
 /**
  * 会话扩展字段：软删除标记与步骤用量。types.ts 由其它切片拥有，这里在本文件内
@@ -77,6 +84,16 @@ interface IndexWritePlan {
   previous: IndexEntry[] | null;
   /** 仅 updatedAt 抖动时可跳过整份 index 写（id 集合/软删/状态/标题没变）。 */
   write: boolean;
+}
+
+/** 每批 stat/读盘后 await 一次 setImmediate，让主进程事件循环能喘气。 */
+const SEARCH_SCAN_BATCH = 16;
+
+interface SearchCacheEntry {
+  /** 文件签名：mtimeMs:ctimeMs:size:ino；任一变化即视为内容变化。 */
+  sig: string;
+  doc: LocalSessionSearchDoc;
+  readError: boolean;
 }
 
 function defaultUserDataDir(): string {
@@ -357,6 +374,8 @@ export class LocalSessionStore {
   private readonly sessionsDir: string;
   private readonly indexPath: string;
   private queue: Promise<unknown> = Promise.resolve();
+  /** P2-7 搜索缓存：会话 id → 最小投影文档 + 文件签名（失效后按需重读）。 */
+  private readonly searchCache = new Map<string, SearchCacheEntry>();
 
   constructor(userDataDir?: string) {
     this.baseDir = userDataDir ?? defaultUserDataDir();
@@ -513,6 +532,7 @@ export class LocalSessionStore {
    * 标题变更、软删/恢复或 index 缺失时仍照旧落盘并保留失败回滚。
    */
   private planIndexWriteUnlocked(session: LocalSessionReadRow): IndexWritePlan {
+    this.searchCache.delete(session.id);
     const read = this.readIndex();
     const previous = read.length > 0 ? read : null;
     // index 缺失/损坏时不能把其它会话从 index 抹掉：按磁盘重建条目。
@@ -552,9 +572,9 @@ export class LocalSessionStore {
     this.atomicWrite(this.indexPath, { version: 1, entries: this.buildIndexEntriesUnlocked() });
   }
 
-  private readIndex(): IndexEntry[] {
+  private parseIndex(text: string): IndexEntry[] {
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.indexPath, 'utf8')) as { entries?: unknown };
+      const parsed = JSON.parse(text) as { entries?: unknown };
       if (!parsed || !Array.isArray(parsed.entries)) return [];
       return parsed.entries.filter((e): e is IndexEntry => {
         if (!e || typeof e !== 'object') return false;
@@ -568,6 +588,15 @@ export class LocalSessionStore {
     } catch {
       return [];
     }
+  }
+
+  private readIndex(): IndexEntry[] {
+    try { return this.parseIndex(fs.readFileSync(this.indexPath, 'utf8')); } catch { return []; }
+  }
+
+  /** 查询路径不读整份 index 同步：fs.promises 读取，再由同一纯解析函数过滤。 */
+  private async readIndexForSearch(): Promise<IndexEntry[]> {
+    try { return this.parseIndex(await fs.promises.readFile(this.indexPath, 'utf8')); } catch { return []; }
   }
 
   /** 默认列表隐藏软删除会话；彻底删除仍由 delete() 负责。 */
@@ -607,6 +636,84 @@ export class LocalSessionStore {
       } catch { /* 目录不可读：沿用 index 结果 */ }
       return byIndex.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     });
+  }
+
+  /**
+   * P2-7 搜索快路径：按文件签名复用会话的候选文本投影，查询只读 index + stat，
+   * 不再每次 list() 全量 readFileSync/parse/normalize。排序、命中、摘要与
+   * searchSessionList(await list()) 等价；首次或文件变化时按批 await 重读。
+   */
+  async searchSessions(query: string, deadline: number): Promise<LocalSessionSearchHit[]> {
+    return this.enqueue(async () => {
+      try {
+        if (Date.now() > deadline) return [];
+        const docs = await this.collectSearchDocsUnlocked(deadline);
+        if (!docs) return [];
+        return searchSessionDocs(docs, query, deadline);
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  /** 与 listIncludingDeleted 同序：index 条目顺序 → 目录补扫 → updatedAt 稳定降序。 */
+  private async collectSearchDocsUnlocked(deadline: number): Promise<LocalSessionSearchDoc[] | null> {
+    let names: string[] = [];
+    try { names = await fs.promises.readdir(this.sessionsDir); } catch { /* 目录不可读：只按 index 候选 */ }
+    const dirIds: string[] = [];
+    for (const name of names) {
+      if (name === 'index.json') continue;
+      const id = sessionIdFromFileName(name);
+      if (id) dirIds.push(id);
+    }
+    const index = await this.readIndexForSearch();
+    const ids = [...new Set([...dirIds, ...index.map((entry) => entry.id)])];
+    const present = new Set(dirIds);
+    for (const id of [...this.searchCache.keys()]) if (!present.has(id)) this.searchCache.delete(id);
+
+    const entries = new Map<string, SearchCacheEntry>();
+    for (let at = 0; at < ids.length; at += SEARCH_SCAN_BATCH) {
+      if (Date.now() > deadline) return null;
+      const batch = ids.slice(at, at + SEARCH_SCAN_BATCH);
+      const stats = await Promise.all(batch.map(async (id) => {
+        try { return { id, stat: await fs.promises.stat(this.sessionFile(id)) }; } catch { return null; }
+      }));
+      for (const item of stats) {
+        if (!item) continue;
+        const sig = `${item.stat.mtimeMs}:${item.stat.ctimeMs}:${item.stat.size}:${item.stat.ino}`;
+        const cached = this.searchCache.get(item.id);
+        if (cached && cached.sig === sig) { entries.set(item.id, cached); continue; }
+        const row = this.readSessionFile(item.id);
+        if (!row) { this.searchCache.delete(item.id); continue; }
+        const entry: SearchCacheEntry = {
+          sig,
+          doc: toSessionSearchDoc(row, row.updatedAt),
+          readError: row.readError === true,
+        };
+        this.searchCache.set(item.id, entry);
+        entries.set(item.id, entry);
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+
+    const docs: LocalSessionSearchDoc[] = [];
+    const known = new Set<string>();
+    // 与 listIncludingDeleted 同序：先 index 条目（保留重复），再目录补扫 row.id 未见者。
+    for (const entry of index) {
+      const cached = entries.get(entry.id);
+      if (!cached) continue;
+      // 错误行的软删标记只存在 index 里（与 listIncludingDeleted 的回贴一致）。
+      docs.push(cached.readError && entry.deletedAt ? { ...cached.doc, deletedAt: entry.deletedAt } : cached.doc);
+      known.add(cached.doc.id);
+    }
+    // index 缺失/损坏时旧 list() 会按目录重建；这里同样以目录顺序为基，稳定排序后结果一致。
+    for (const id of dirIds) {
+      if (known.has(id)) continue;
+      const cached = entries.get(id);
+      if (cached) docs.push(cached.doc);
+    }
+    docs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return docs.filter((doc) => !doc.deletedAt);
   }
 
   async get(id: string): Promise<LocalSessionReadRow | null> {
@@ -655,6 +762,7 @@ export class LocalSessionStore {
         return { saved: current, stale: true };
       }
       const normalized = normalizeLocalSession(session);
+      applyUnreadTransition(snapshotUnreadState(current), normalized);
       this.writeSessionPairUnlocked(
         this.sessionFile(normalized.id),
         normalized,
@@ -681,8 +789,10 @@ export class LocalSessionStore {
       const current = this.readSessionFile(id);
       if (!current) return null;
       if ((current.runEpoch ?? 0) !== requestedEpoch) return { saved: current, stale: true };
+      const unreadBefore = snapshotUnreadState(current);
       mutate(current);
       const normalized = normalizeLocalSession(current);
+      applyUnreadTransition(unreadBefore, normalized);
       this.writeSessionPairUnlocked(
         this.sessionFile(id),
         normalized,

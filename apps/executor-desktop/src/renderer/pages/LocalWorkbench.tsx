@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, Search } from 'lucide-react';
 import { ResizableHandle } from '@autocodeflow/workbench-ui';
 import * as api from '../local-agent/api';
+import { useCommandCatalog } from '../local-agent/composer/use-command-catalog';
 import type { RailLoadErrorKey } from '../local-agent/error-copy';
 import type { Drawer } from '../local-agent/components/shared';
 import { setWorkbenchPortal } from '../local-agent/components/shared';
@@ -317,6 +318,7 @@ export default function LocalWorkbench({
   onSidebarWidthReset?: () => void;
 }): React.JSX.Element {
   const c = useLocalWorkbenchController(active);
+  const slashCatalog = useCommandCatalog({ workspaceRoot: c.activeSession?.workspaceRoot, fallbackWorkspace: c.workspace, sessionId: c.activeSession?.id, active });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [autoCollapse, setAutoCollapse] = useState<AutoCollapseState>(() => initialAutoCollapseState());
   const autoCollapseRef = useRef(autoCollapse);
@@ -441,7 +443,7 @@ export default function LocalWorkbench({
     onGitWritten: refreshHeaderBranch,
   });
   const conversationProps: React.ComponentProps<typeof WorkbenchConversation> | null = c.activeSession ? {
-    ...buildConversationProps(c, shell, onDecide, onRelaunch),
+    ...buildConversationProps(c, shell, onDecide, onRelaunch, slashCatalog),
     messageQueue: c.messageQueue,
     // R11：Full View 对话 surface 复用同一 composer，只切成浮动布局；普通态不带这个 prop。
     ...(fullView.active ? { composerMode: 'floating' as const } : {}),

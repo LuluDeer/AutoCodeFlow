@@ -180,6 +180,7 @@ const newSessionChain = {};
   });
   const workbench = loadTsModule(resolve(here, '..', 'pages', 'LocalWorkbench.tsx'), {
     react, '../ui': createUiStub(createElement),
+    '../local-agent/composer/use-command-catalog': { useCommandCatalog: () => [] },
     '@autocodeflow/workbench-ui': { __esModule: true, ResizableHandle: function ResizableHandle() { return null; } },
     '../local-agent/components/BottomTerminalPane': { BottomTerminalPane: () => null },
     '../local-agent/components/TerminalSessionPane': { __esModule: true, default: () => null },

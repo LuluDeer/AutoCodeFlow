@@ -20,6 +20,7 @@ import { useLocalWorkbenchController } from '../local-agent/components/useLocalW
 import { lt } from '../local-agent/texts';
 import type { SessionStatusFilter } from '../local-agent/api';
 import type { LocalSessionStatus } from '../local-agent/types';
+import type { SlashCatalogItem } from '../local-agent/composer/mention';
 import type { useWorkbenchShell } from './LocalWorkbenchShell';
 import { TERMINAL_HEIGHT_MAX, TERMINAL_HEIGHT_MIN } from './LocalWorkbenchShell';
 
@@ -329,6 +330,7 @@ export function buildConversationProps(
   shell: Shell,
   onDecide: Shell['onDecide'],
   onRelaunch: Shell['onRelaunch'],
+  slashCatalog?: readonly SlashCatalogItem[],
 ): Omit<NonNullable<React.ComponentProps<typeof WorkbenchConversation>>, 'messageQueue'> {
   const backgroundWorks = projectBackgroundWorks(c.sessions, c.selectedId);
   const directSubsessions = projectSubagentSessions(c.sessions, c.activeSession?.id);
@@ -370,6 +372,7 @@ export function buildConversationProps(
       })();
     },
     contextWindow: contextWindowOf(c),
+    slashCatalog,
     onForkCreated: (fork) => {
       void (async () => {
         await c.bootstrap();

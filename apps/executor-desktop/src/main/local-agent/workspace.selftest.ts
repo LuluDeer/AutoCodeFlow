@@ -1,11 +1,13 @@
 /** C-FILES 自检：列表/读取/containment 拒绝/大小上限。 */
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import nodeFs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { WORKSPACE_FILE_MAX_BYTES, listWorkspaceDir, listWorkspaceFiles, readWorkspaceFile } from './workspace';
 import {
-  listWorkspaceDirFromIpc, listWorkspaceFilesFromIpc,
+  listWorkspaceDirForIpcRequest, listWorkspaceDirFromIpc,
+  listWorkspaceFilesForIpcRequest, listWorkspaceFilesFromIpc,
   resolveCreateSessionWorkspaceRootFromIpc, resolveIpcWorkspaceRoot,
 } from './ipc';
 import {
@@ -699,6 +701,7 @@ async function main(): Promise<void> {
     watchSelftest();
     trustRootWiringSelftest();
     await testListWorkspaceDir(outside);
+    await testWorkspaceListSingleResolve(outside);
     console.log('local-agent/workspace selftest ok (12 groups, incl. R20/R26 watcher/R29 lazy dir)');
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
@@ -801,7 +804,8 @@ async function testListWorkspaceDir(outside: string): Promise<void> {
 
     const ipcSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'local-agent', 'ipc.ts'), 'utf8');
     assert.ok(ipcSrc.includes("ipcMain.handle('localAgent:listWorkspaceDir'"), '新只读通道已注册');
-    assert.ok(ipcSrc.includes('ensureWorkspaceFileWatcher(sessionId'), '目录首载同样启动 watcher');
+    assert.ok(ipcSrc.includes('listWorkspaceDirForIpcRequest(input, deps)'), '目录首载走单次解析请求 helper');
+    assert.ok(ipcSrc.includes('startWatcher(sessionId, root)'), '目录首载同样启动 watcher（同一 root）');
     const preloadSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'preload', 'index.ts'), 'utf8');
     assert.ok(preloadSrc.includes("ipcRenderer.invoke('localAgent:listWorkspaceDir'"), 'preload 通道接线');
     assert.ok(preloadSrc.includes('projectWorkspaceDirListing(data)'), 'preload 投影接入');
@@ -868,23 +872,99 @@ async function testShowHidden(outside: string): Promise<void> {
     const deps = {
       getRecentWorkspaces: () => [d],
       getTrustedSessionRoots: async () => [],
+      getSession: async (id: string) => (id === 'sess-1' ? { workspaceRoot: d } : null),
     };
-    const viaIpcOn = await listWorkspaceFilesFromIpc({ workspaceRoot: d, showHidden: true }, deps);
+    const viaIpcOn = await listWorkspaceFilesFromIpc({ sessionId: 'sess-1', showHidden: true }, deps);
     assert.ok(viaIpcOn.includes('.env'), 'IPC showHidden===true 必须放行隐藏文件');
     assert.equal(viaIpcOn.some((f) => f.startsWith('.git/')), false, 'IPC 仍不得放行 .git');
-    assert.equal((await listWorkspaceFilesFromIpc(d, deps)).includes('.env'), false,
-      '字符串旧输入按 false');
-    assert.equal((await listWorkspaceFilesFromIpc({ workspaceRoot: d }, deps)).includes('.env'), false,
+    assert.equal((await listWorkspaceFilesFromIpc({ sessionId: 'sess-1' }, deps)).includes('.env'), false,
       '对象缺 showHidden 按 false');
     for (const bad of ['true', 1, 0, {}, [], null] as const) {
-      const viaIpcBad = await listWorkspaceFilesFromIpc({ workspaceRoot: d, showHidden: bad }, deps);
+      const viaIpcBad = await listWorkspaceFilesFromIpc({ sessionId: 'sess-1', showHidden: bad }, deps);
       assert.equal(viaIpcBad.includes('.env'), false, `非布尔 showHidden=${String(bad)} 必须按 false`);
     }
     assert.equal(
-      (await listWorkspaceFilesFromIpc({ workspaceRoot: d, showHidden: false }, deps)).includes('.env'),
+      (await listWorkspaceFilesFromIpc({ sessionId: 'sess-1', showHidden: false }, deps)).includes('.env'),
       false,
       'showHidden=false 按 false',
     );
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+}
+
+/** R34 P2-8：listWorkspace* 请求只解析一次 root；string 契约已删且非法 root 不 walk。 */
+async function testWorkspaceListSingleResolve(outside: string): Promise<void> {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'local-ws-once-'));
+  try {
+    fs.mkdirSync(path.join(d, 'src'));
+    fs.writeFileSync(path.join(d, 'src', 'a.ts'), 'a');
+    fs.writeFileSync(path.join(d, 'README.md'), 'hello');
+    let sessionReads = 0;
+    const deps = {
+      getRecentWorkspaces: () => [d],
+      getTrustedSessionRoots: async () => [],
+      getSession: async (id: string) => {
+        sessionReads += 1;
+        return id === 'sess-1' ? { workspaceRoot: d } : null;
+      },
+    };
+    const watched: Array<{ sessionId: string; root: string }> = [];
+    const startWatcher = (sessionId: string, root: string): void => { watched.push({ sessionId, root }); };
+
+    const files = await listWorkspaceFilesForIpcRequest({ sessionId: 'sess-1' }, deps, startWatcher);
+    assert.equal(sessionReads, 1, 'listWorkspaceFiles 一次请求只 getSession 一次（基线 2）');
+    assert.ok(files.includes('README.md'));
+    assert.deepEqual(watched, [{ sessionId: 'sess-1', root: path.resolve(d) }],
+      '文件列表 watcher root 与列表 root 相同');
+
+    sessionReads = 0;
+    watched.length = 0;
+    const listing = await listWorkspaceDirForIpcRequest({ sessionId: 'sess-1', relDir: '' }, deps, startWatcher);
+    assert.equal(sessionReads, 1, 'listWorkspaceDir 一次请求只 getSession 一次（基线 2）');
+    assert.ok(listing.entries.some((e) => e.path === 'README.md'));
+    assert.deepEqual(watched, [{ sessionId: 'sess-1', root: path.resolve(d) }],
+      '目录列表 watcher root 与列表 root 相同');
+
+    // 旧 string 契约已删：string 在 resolve/walk 之前即 invalid；非法 root 同理不 walk / 不建 watcher。
+    const mutableFs = nodeFs as unknown as { readdirSync: typeof fs.readdirSync };
+    const originalReaddirSync = mutableFs.readdirSync;
+    let walkCalls = 0;
+    mutableFs.readdirSync = ((...args: Parameters<typeof fs.readdirSync>) => {
+      walkCalls += 1;
+      return originalReaddirSync(...args);
+    }) as typeof fs.readdirSync;
+    try {
+      // 正向对照：同一 spy 下合法请求必须产生 walk，证明计数确实生效。
+      await listWorkspaceFilesForIpcRequest({ sessionId: 'sess-1' }, deps, startWatcher);
+      assert.ok(walkCalls > 0, '正向对照：合法请求确实 walk');
+      walkCalls = 0;
+      sessionReads = 0;
+      watched.length = 0;
+      await assert.rejects(listWorkspaceFilesForIpcRequest(d, deps, startWatcher), /invalid input/);
+      await assert.rejects(listWorkspaceFilesFromIpc(d, deps), /invalid input/);
+      await assert.rejects(listWorkspaceDirForIpcRequest(d, deps, startWatcher), /invalid input/);
+      assert.equal(sessionReads, 0, 'string 输入不解析 session');
+      assert.equal(walkCalls, 0, 'string 输入不 walk');
+      assert.deepEqual(watched, [], 'string 输入不建 watcher');
+
+      const denied = { ...deps, getSession: async () => ({ workspaceRoot: outside }) };
+      await assert.rejects(listWorkspaceFilesForIpcRequest({ sessionId: 'sess-1' }, denied, startWatcher), /trusted/);
+      await assert.rejects(
+        listWorkspaceDirForIpcRequest({ sessionId: 'sess-1', relDir: '' }, denied, startWatcher),
+        /trusted/,
+      );
+      assert.equal(walkCalls, 0, '可信闸拒绝非法 root 时不得 walk');
+      assert.deepEqual(watched, [], '可信闸拒绝非法 root 时不得建 watcher');
+    } finally {
+      mutableFs.readdirSync = originalReaddirSync;
+    }
+
+    const preloadSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'preload', 'index.ts'), 'utf8');
+    const dtsSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'electron-api.d.ts'), 'utf8');
+    assert.equal(preloadSrc.includes('input: string | { sessionId?: string'), false, 'preload 不再声明 string 旧契约');
+    assert.equal(dtsSrc.includes('input: string | { sessionId?: string'), false, 'd.ts 不再声明 string 旧契约');
+    assert.ok(dtsSrc.includes('旧 string=workspaceRoot 契约已删除'), 'd.ts 注释同步收口');
   } finally {
     fs.rmSync(d, { recursive: true, force: true });
   }

@@ -273,10 +273,31 @@ export interface RewindInput {
   id: string;
   targetStepId: string;
   scope: RewindScope;
+  /**
+   * R34：仅 IPC 层传入——必须是 resolveIpcWorkspaceRoot 可信闸的返回值。
+   * service 二次读 session 后必须与此 root 解析一致，否则 invalid_input 零写入；
+   * 缺省（直接 service 调用 / 旧调用）沿用 session.workspaceRoot。
+   */
+  workspaceRoot?: string;
 }
 export type RewindReply =
   | { ok: true; strategy: RewindStrategy; scope: RewindScope; sessionId: string; restored: RewindRestored[]; restoredCount: number }
   | { ok: false; failed: RewindFailure[] };
+
+/**
+ * R34：IPC 入口闸的 root 与 service 二次读的 session.workspaceRoot 必须同根。
+ * 仅当两者都是可接受的绝对目录（与 resolveRoot 同口径）且 path.resolve 后相等
+ * （Windows 忽略大小写）才返回已核验 root；缺省时返回 sessionRoot 保持旧行为；
+ * 不一致或非法返回 null，由调用方按 invalid_input fail-closed（零写入）。
+ */
+export function verifyRewindWorkspaceRoot(sessionRoot: unknown, verifiedRoot: unknown): string | null {
+  if (verifiedRoot === undefined) return typeof sessionRoot === 'string' ? sessionRoot : null;
+  const a = resolveRoot(sessionRoot);
+  const b = resolveRoot(verifiedRoot);
+  if (!a || !b) return null;
+  const same = process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  return same ? b : null;
+}
 
 function rewindFailure(item: RewindItem, reason: RewindReason): RewindFailure {
   return {
@@ -456,7 +477,8 @@ export interface RewindCheckpointIpcDeps {
 
 /**
  * `localAgent:rewindToCheckpoint` 主进程真源：先过可信 root 闸，再把定位符
- * 交给 service；workspaceRoot 永远由主进程会话记录决定。
+ * 交给 service。已核验 root 随 payload 下传，由 service 与二次读的
+ * session.workspaceRoot 比对一致后才写盘（不一致 fail-closed）。
  */
 export async function rewindToCheckpointFromIpc(
   input: { id: string; targetStepId: string; scope: RewindScope },
@@ -465,10 +487,14 @@ export async function rewindToCheckpointFromIpc(
   const id = input.id.trim();
   const targetStepId = input.targetStepId.trim();
   if (!id || !targetStepId) return { ok: false, failed: [{ reason: 'invalid_input' }] };
+  let workspaceRoot: unknown;
   try {
-    await deps.resolveWorkspaceRoot(id);
+    workspaceRoot = await deps.resolveWorkspaceRoot(id);
   } catch {
     return { ok: false, failed: [{ reason: 'invalid_input' }] };
   }
-  return deps.rewind({ id, targetStepId, scope: input.scope });
+  if (typeof workspaceRoot !== 'string' || !workspaceRoot.trim()) {
+    return { ok: false, failed: [{ reason: 'invalid_input' }] };
+  }
+  return deps.rewind({ id, targetStepId, scope: input.scope, workspaceRoot: workspaceRoot.trim() });
 }

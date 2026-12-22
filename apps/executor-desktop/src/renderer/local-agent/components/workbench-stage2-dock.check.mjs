@@ -215,6 +215,7 @@ const renderModule = loadTsModule(resolve(here, '..', '..', 'pages', 'LocalWorkb
 });
 const page = loadTsModule(resolve(here, '..', '..', 'pages', 'LocalWorkbench.tsx'), {
   react,
+  '../local-agent/composer/use-command-catalog': { useCommandCatalog: () => [] },
   '../ui': createUiStub(createElement),
   '@autocodeflow/workbench-ui': { __esModule: true, ResizableHandle: function ResizableHandle() { return null; } },
   '../local-agent/components/BottomTerminalPane': { BottomTerminalPane: () => null },

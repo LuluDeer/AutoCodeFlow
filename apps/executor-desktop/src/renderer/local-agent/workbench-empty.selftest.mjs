@@ -272,6 +272,7 @@ function eq(actual, expected, message) {
   // 唯一空态块 + 唯一清空 CTA（主区真组件）。
   const page = loadTsModule(resolve(here, '..', 'pages', 'LocalWorkbench.tsx'), {
     react,
+    '../local-agent/composer/use-command-catalog': { useCommandCatalog: () => [] },
     'react-dom': { createPortal: (node) => node },
     '../ui': ui,
     '../local-agent/texts': { lt: (key) => key },
