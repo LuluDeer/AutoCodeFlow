@@ -608,9 +608,9 @@ async function providerRequestCases(): Promise<void> {
 }
 
 /**
- * R32 P2-8：testLocalProvider SSRF 闸自检。
+ * R32 P2-8 + R33 P2-12：testLocalProvider SSRF 闸自检。
  * 危险段/未保存私网/rebinding 解析拒绝且零 fetch；loopback 与已保存同源私网放行；
- * 公网域名 DNS 预检通过后正常连通，不回归。
+ * 公网域名 DNS 预检通过后正常连通，不回归；测试请求禁止跟随 3xx 重定向。
  */
 async function providerSsrfCases(): Promise<void> {
   async function runGate(opts: {
@@ -621,6 +621,7 @@ async function providerSsrfCases(): Promise<void> {
   }) {
     const store = opts.store ?? memoryStore();
     const fetchCalls: string[] = [];
+    const fetchInits: Array<RequestInit | undefined> = [];
     const dnsCalls: string[] = [];
     const dnsLookup: ProviderTestDnsLookup = async (hostname) => {
       dnsCalls.push(hostname);
@@ -631,8 +632,9 @@ async function providerSsrfCases(): Promise<void> {
       }
       return opts.dns?.addresses ?? [];
     };
-    const fetchImpl = (async (url: string) => {
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
       fetchCalls.push(url);
+      fetchInits.push(init);
       const body = [{ id: 'gpt-4o-mini' }, { id: 'bge-m3' }];
       return {
         ok: true,
@@ -646,7 +648,7 @@ async function providerSsrfCases(): Promise<void> {
       { id: opts.id, baseUrl: opts.baseUrl },
       { fetchImpl, dnsLookup },
     );
-    return { result, fetchCalls, dnsCalls };
+    return { result, fetchCalls, fetchInits, dnsCalls };
   }
 
   // 1. 元数据/链路本地/未指定/多播/保留字面量 ⇒ 拒绝，零 fetch 零 DNS。
@@ -675,6 +677,7 @@ async function providerSsrfCases(): Promise<void> {
     const r = await runGate({ baseUrl: loop });
     assert.equal(r.result.ok, true, `${loop} 应放行并测通：${r.result.message}`);
     assert.equal(r.fetchCalls.length, 1, `${loop} 应发起一次 fetch`);
+    assert.equal(r.fetchInits[0]?.redirect, 'error', `${loop} 测试请求必须带 redirect:'error'`);
     assert.deepEqual(r.result.models, ['gpt-4o-mini', 'bge-m3']);
   }
 
@@ -727,6 +730,76 @@ async function providerSsrfCases(): Promise<void> {
   const bad = await runGate({ baseUrl: 'not a url' });
   assert.equal(bad.result.ok, false);
   assert.equal(bad.fetchCalls.length, 0);
+
+  // 9. R33 P2-12：fetch 必须禁用重定向，防止 302 到 metadata/内网绕过只校验初始 URL 的 SSRF 闸。
+  assert.equal(pub.fetchInits[0]?.redirect, 'error', '公网域名测试请求必须带 redirect:error');
+  assert.equal(same.fetchInits[0]?.redirect, 'error', '已保存同源私网测试请求也必须带 redirect:error');
+
+  // 9a. 遵循 fetch 语义的替身：redirect:'error' 遇 3xx 以 TypeError 拒绝；漏选项（默认 follow）会访问 metadata。
+  const redirectBase = 'https://public-redirect.example/v1';
+  const metadataUrl = 'http://169.254.169.254/latest/meta-data/';
+  let fetchAttempts = 0;
+  let metadataHits = 0;
+  const redirectingFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const target = String(input);
+    fetchAttempts += 1;
+    if (target === metadataUrl) {
+      metadataHits += 1;
+      return { ok: true, status: 200, json: async () => [{ id: 'metadata-leak' }] } as Response;
+    }
+    assert.equal(target, `${redirectBase}/models`, '首次请求应指向测试基址的 /models');
+    const mode = init?.redirect ?? 'follow'; // fetch 未指定 redirect 时默认为 follow
+    if (mode === 'error') throw new TypeError('fetch failed'); // 3xx + redirect:'error' 被拒绝
+    if (mode === 'manual') {
+      return {
+        ok: false,
+        status: 302,
+        headers: new Headers({ location: metadataUrl }),
+        json: async () => { throw new Error('302 响应不得解析 body'); },
+      } as unknown as Response;
+    }
+    // 默认 follow：3xx 被自动跟随到 Location，内网/元数据地址被访问。
+    metadataHits += 1;
+    return { ok: true, status: 200, json: async () => [{ id: 'metadata-leak' }] } as Response;
+  }) as typeof fetch;
+  const redirected = await testLocalProvider(
+    memoryStore(),
+    { baseUrl: redirectBase, apiKey: 'sk-redirect-secret' },
+    {
+      fetchImpl: redirectingFetch,
+      dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    },
+  );
+  assert.equal(redirected.ok, false, '重定向必须 fail-closed');
+  assert.equal(fetchAttempts, 1, '只允许对初始 URL 发起一次 fetch，不得跟随');
+  assert.equal(metadataHits, 0, '不得访问 Location 指向的 metadata 地址');
+  assert.equal(redirected.models, undefined, '重定向不得产出 models');
+  assert.equal(redirected.message.includes('169.254.169.254'), false, '错误文案不得回显内网地址');
+  assert.equal(redirected.message.includes('sk-redirect-secret'), false, '错误文案不得回显 apiKey');
+
+  // 9b. fetchImpl 直接交出 302（ok:false）时同样判失败、不解析 body、不再发起第二次请求。
+  let manualCalls = 0;
+  const returned302 = await testLocalProvider(
+    memoryStore(),
+    { baseUrl: redirectBase },
+    {
+      fetchImpl: (async () => {
+        manualCalls += 1;
+        return {
+          ok: false,
+          status: 302,
+          headers: new Headers({ location: metadataUrl }),
+          json: async () => { throw new Error('302 响应不得解析 body'); },
+          text: async () => '',
+        } as unknown as Response;
+      }) as typeof fetch,
+      dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    },
+  );
+  assert.equal(returned302.ok, false, '302 响应不得视为连通成功');
+  assert.match(returned302.message, /302/, '302 应走 HTTP 错误分支');
+  assert.equal(manualCalls, 1, '仅一次 fetch');
+  assert.equal(returned302.models, undefined);
 }
 
 async function main(): Promise<void> {

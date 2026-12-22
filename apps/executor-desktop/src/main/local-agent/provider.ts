@@ -550,7 +550,9 @@ export async function testLocalProvider(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 6_000);
   try {
-    const res = await fetchImpl(url, { method: 'GET', headers: reqHeaders, signal: ctrl.signal });
+    // R33 P2-12：SSRF 闸只校验初始 URL；禁止自动跟随 3xx（redirect:'error' 遇重定向直接拒绝），
+    // 防止公网域名/已保存端点 302 到 metadata/内网绕过闸。仅作用于本测试请求，不影响其它 provider fetch。
+    const res = await fetchImpl(url, { method: 'GET', headers: reqHeaders, signal: ctrl.signal, redirect: 'error' });
     const latencyMs = Math.max(1, Date.now() - startedAt);
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
