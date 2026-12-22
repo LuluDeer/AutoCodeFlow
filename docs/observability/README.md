@@ -1196,7 +1196,21 @@ cd apps/admin-api && npm run typecheck:specs   # exit 0
     **各自**上限（默认 5000ms）。sdk 的 `forceFlush` 自带 timer；`shutdown`
     由本进程 `Promise.race` 加超时，超时 reject 被 catch + warn，停机有界。
     超时后底层导出请求可能仍在后台直到 exporter 自身 timeout。
-  - 边界：仅 OTLP/HTTP；无独立 TLS 配置（`https://` URL 走 Node 默认 CA）；
+  - TLS/mTLS（R36 platform-otlp-tls，仅 `https://` endpoint 生效；三项全不设 =
+    与 R35 一致，不传 `httpAgentOptions`，走 Node 默认 CA）：
+    - `OTEL_EXPORTER_OTLP_CERTIFICATE`：自定义 CA 文件（PEM，UTF-8）→
+      https.Agent `ca`；不设 = 系统默认 CA。
+    - `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` / `OTEL_EXPORTER_OTLP_CLIENT_KEY`：
+      mTLS 客户端证书/私钥文件（PEM，UTF-8）→ `cert`/`key`，**必须成对**；
+      只配其一 → 告警并忽略两者，不启用半套 mTLS。
+    - 只在配置了对应路径时读文件；文件不存在/读失败/为空/不是有效 PEM 或
+      证书私钥不匹配 → 明确告警（只含 env 名/路径/errno，**绝不含文件内容/
+      私钥**）并**不把坏材料传给 agent**，继续默认 TLS 校验（fail-safe，不阻断
+      启动）。**无 `rejectUnauthorized=false` 跳过开关**。
+    - 只支持这三个 OTel 标准通用变量（无别名）；`OTEL_EXPORTER_OTLP_TRACES_*`
+      signal-specific 变量不在本服务契约内。配了证书但 endpoint 是 `http://`
+      会告警且不生效。
+  - 边界：仅 OTLP/HTTP（无 gRPC）；TLS 仅用于 `https://` endpoint；
     异常退出（SIGKILL）可能丢失 BatchSpanProcessor 队列中未 flush 的 span。
 
 ```dotenv
@@ -1209,6 +1223,10 @@ OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>,X-Tenant-Id=<tenant>
 OTEL_EXPORTER_OTLP_COMPRESSION=gzip
 OTEL_EXPORTER_OTLP_TIMEOUT_MS=10000
 OTEL_SHUTDOWN_TIMEOUT_MS=5000
+# 可选 TLS/mTLS（仅 https:// endpoint；示例路径，证书绝不提交/打印）
+# OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/ssl/otel/ca.crt
+# OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE=/etc/ssl/otel/client.crt
+# OTEL_EXPORTER_OTLP_CLIENT_KEY=/etc/ssl/otel/client.key
 ```
 
 ### 6.3 执行器结构化日志与 Promtail（F8）

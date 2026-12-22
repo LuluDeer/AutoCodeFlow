@@ -295,6 +295,9 @@ describe("TracingService OTel 失败降级与告警脱敏（F3b/R35）", () => {
           "tracing.otlpCompression": "gzip",
           "tracing.otlpTimeoutMs": 1234,
           "tracing.shutdownTimeoutMs": 50,
+          "tracing.otlpTlsCertificatePath": " /etc/ssl/otel/ca.crt ",
+          "tracing.otlpTlsClientCertificatePath": "/etc/ssl/otel/client.crt",
+          "tracing.otlpTlsClientKeyPath": "/etc/ssl/otel/client.key",
         }),
       );
       service.startSpan(KNOWN_TRACE_ID, "options")();
@@ -307,6 +310,9 @@ describe("TracingService OTel 失败降级与告警脱敏（F3b/R35）", () => {
           compression: "gzip",
           timeoutMillis: 1234,
           shutdownTimeoutMs: 50,
+          tlsCertificatePath: "/etc/ssl/otel/ca.crt",
+          tlsClientCertificatePath: "/etc/ssl/otel/client.crt",
+          tlsClientKeyPath: "/etc/ssl/otel/client.key",
           onWarning: expect.any(Function),
         }),
       );

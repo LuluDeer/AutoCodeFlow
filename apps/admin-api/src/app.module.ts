@@ -694,6 +694,14 @@ import { OrchestrationModule } from "./modules/orchestration/orchestration.modul
         OTEL_EXPORTER_OTLP_COMPRESSION: Joi.string().allow("").default(""),
         OTEL_EXPORTER_OTLP_TIMEOUT_MS: Joi.string().allow("").default(""),
         OTEL_SHUTDOWN_TIMEOUT_MS: Joi.string().allow("").default(""),
+        // R36 platform-otlp-tls：OTLP/HTTPS TLS/mTLS 文件路径（PEM）。只校验
+        // 字符串；读文件/成对校验在 runtime，坏材料告警并 fail-safe，不让
+        // telemetry 配置把控制面启动弄挂。空 = R35 行为。
+        OTEL_EXPORTER_OTLP_CERTIFICATE: Joi.string().allow("").default(""),
+        OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE: Joi.string()
+          .allow("")
+          .default(""),
+        OTEL_EXPORTER_OTLP_CLIENT_KEY: Joi.string().allow("").default(""),
 
         // WIKI-OPT-1: 健康检查判定阈值与全量响应缓存（configuration.ts
         // health 节，health.service 构造器经 ConfigService 读取）。队列积压

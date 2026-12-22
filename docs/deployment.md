@@ -232,6 +232,8 @@ docker compose -f docker-compose.yml -f docker-compose.secure.yml up -d
 | `OTEL_EXPORTER_OTLP_COMPRESSION` | 空（=none） | R35：导出压缩 `none` / `gzip`。未知值启动不失败：runtime 告警一句（不含原值）后按 none 处理 |
 | `OTEL_EXPORTER_OTLP_TIMEOUT_MS` | 空（SDK 默认 10000） | R35：单次 OTLP 导出超时（毫秒）。非法/≤0 忽略并回落 SDK 默认 |
 | `OTEL_SHUTDOWN_TIMEOUT_MS` | `5000` | R35：`OnModuleDestroy` 的 forceFlush / shutdown **各自**上限（毫秒）。collector 不可达时停机最多各等这么久，不会无限挂起 |
+| `OTEL_EXPORTER_OTLP_CERTIFICATE` | 空 | R36：OTLP/HTTPS 自定义 CA 文件路径（PEM，UTF-8）→ https.Agent `ca`。不设 = Node 系统默认 CA 校验；**不提供跳过 TLS 验证的开关**。文件缺失/非法 → 告警（不含内容）并忽略，继续默认校验 |
+| `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` / `OTEL_EXPORTER_OTLP_CLIENT_KEY` | 空 | R36：mTLS 客户端证书/私钥文件路径（PEM，UTF-8）→ https.Agent `cert`/`key`。**必须成对**；只配其一 → 告警并忽略两者（不启用半套 mTLS）；读失败/非法只告警不阻断启动 |
 | `PYTHON_RUNTIME_VERSION_MIN` / `PYTHON_RUNTIME_VERSION_MAX` | `3.7` / `3.14` | Python 任务可声明的运行时版本区间（主.次，`^\d+\.\d+$`）。**admin-api（写面校验）与 executor-python（运行时）必须同源一致**，compose 已对两侧注入同一变量；非法值静默回退契约缺省，不会让写面 500。区间外声明 → 400。3.7 需离线预填（见「解释器缓存与私有化模式」段） |
 
 ### 内网部署 LLM / webhook 的最小 env 清单
@@ -881,7 +883,12 @@ docker compose --profile replica up -d postgres-replica
 - `OTEL_EXPORTER_OTLP_TIMEOUT_MS`：单次 OTLP 导出超时（毫秒；缺省用 SDK 默认 10000）。非法/≤0 忽略。
 - `OTEL_SHUTDOWN_TIMEOUT_MS`：`OnModuleDestroy` 的 forceFlush / shutdown **各自**上限（毫秒，默认 5000）。超时 reject 会被 catch 并 warn，停机总时长有界；**超时后底层导出请求可能仍在后台**直到 exporter 自身 timeout（属于外部 HTTP 生命周期的已知边界）。
 
-边界：仅 OTLP/HTTP；无独立 TLS 配置（URL 用 `https://` 时走 Node 默认 CA 校验）；异常退出（SIGKILL）可能丢队列中未 flush 的 span；`enterWith` 下同一同步上下文连续 start 的 span 会成父子链。Jaeger collector 组件仍不在 compose 中（需运维自备 OTLP collector）。详细口径见 `docs/observability/README.md` §6。
+**R36 platform-otlp-tls（可选 TLS/mTLS）**：仅 `https://` endpoint 生效；三项全不设 = 与 R35 完全一致（不传 `httpAgentOptions`，`https://` 走 Node 默认 CA 校验）。只支持这三个 OTel 标准通用变量（无别名；`OTEL_EXPORTER_OTLP_TRACES_*` signal-specific 变量不在本服务契约内，别混用）：
+
+- `OTEL_EXPORTER_OTLP_CERTIFICATE`：自定义 CA 文件（PEM）→ `ca`。不设 = 系统默认 CA。
+- `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` / `OTEL_EXPORTER_OTLP_CLIENT_KEY`：mTLS 客户端证书/私钥文件（PEM）→ `cert`/`key`，**必须成对**；只配其一 → 告警并忽略两者，不启用半套 mTLS。
+- 只在配置了对应路径时读文件；文件不存在/读失败/为空/不是有效 PEM 或证书私钥不匹配 → 明确告警（只含 env 名/路径/errno，**绝不含文件内容/私钥**）并**不把坏材料传给 agent**，继续按默认 TLS 校验（fail-safe，不阻断启动）。**无 `rejectUnauthorized=false` 跳过开关**。
+- 边界：TLS 仅用于 `https://` endpoint（配了证书但 endpoint 是 `http://` 会告警且不生效）；仅 OTLP/HTTP（无 gRPC）；异常退出（SIGKILL）可能丢队列中未 flush 的 span；`enterWith` 下同一同步上下文连续 start 的 span 会成父子链。Jaeger collector 组件仍不在 compose 中（需运维自备 OTLP collector）。详细口径见 `docs/observability/README.md` §6。
 
 **执行器侧行为**：双执行器读取 dispatch 头 → 记日志（trace-id 段）→ 注入 `AUTOFLOW_TRACE_ID` env → 回调回传；执行器侧不做完整 span 树（缩水声明，见 api-reference 契约段）。
 

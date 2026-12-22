@@ -5,6 +5,7 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import type { SpanExporter } from "@opentelemetry/sdk-trace";
 import * as otelRuntimeModule from "../otel-tracing.runtime";
 import {
+  buildOtlpExporterConfig,
   createOtelTracingRuntime,
   DEFAULT_SHUTDOWN_TIMEOUT_MS,
   resolveOtlpTracesUrl,
@@ -414,5 +415,123 @@ describe("TracingService + OpenTelemetry SDK（F3b）", () => {
     expect(resolveOtlpTracesUrl("http://localhost:4318/v1/traces")).toBe(
       "http://localhost:4318/v1/traces",
     );
+  });
+});
+
+describe("R36 OTLP TLS/mTLS exporter 配置（buildOtlpExporterConfig）", () => {
+  it("无 TLS：不写 httpAgentOptions，其余字段与 R35 相同", () => {
+    const cfg = buildOtlpExporterConfig({
+      endpoint: "https://collector.example:4318",
+      serviceName: "admin-api-test",
+      headers: { Authorization: "Bearer token-1" },
+      compression: "gzip",
+      timeoutMillis: 1234,
+    });
+    expect(cfg).toEqual({
+      url: "https://collector.example:4318/v1/traces",
+      headers: { Authorization: "Bearer token-1" },
+      compression: "gzip",
+      timeoutMillis: 1234,
+    });
+    expect(cfg).not.toHaveProperty("httpAgentOptions");
+    expect(
+      buildOtlpExporterConfig({
+        endpoint: "https://collector.example:4318",
+        serviceName: "admin-api-test",
+      }),
+    ).toEqual({ url: "https://collector.example:4318/v1/traces" });
+  });
+
+  it("TLS 材料有效：httpAgentOptions = keepAlive + ca/cert/key；不设 rejectUnauthorized", () => {
+    const cfg = buildOtlpExporterConfig(
+      {
+        endpoint: "https://collector.example:4318",
+        serviceName: "admin-api-test",
+      },
+      {
+        configured: true,
+        material: { ca: "CA-PEM", cert: "CERT-PEM", key: "KEY-PEM" },
+        warnings: [],
+      },
+    );
+    expect(cfg.httpAgentOptions).toEqual({
+      keepAlive: true,
+      ca: "CA-PEM",
+      cert: "CERT-PEM",
+      key: "KEY-PEM",
+    });
+    expect(cfg.httpAgentOptions).not.toHaveProperty("rejectUnauthorized");
+  });
+
+  it("配置了 TLS 但材料无效：仍显式传 {keepAlive:true} 覆盖 SDK env fallback（不带坏材料）", () => {
+    const cfg = buildOtlpExporterConfig(
+      {
+        endpoint: "https://collector.example:4318",
+        serviceName: "admin-api-test",
+      },
+      { configured: true, material: {}, warnings: [] },
+    );
+    expect(cfg.httpAgentOptions).toEqual({ keepAlive: true });
+    expect(cfg.httpAgentOptions).not.toHaveProperty("rejectUnauthorized");
+    expect(cfg.httpAgentOptions).not.toHaveProperty("ca");
+    expect(cfg.httpAgentOptions).not.toHaveProperty("cert");
+    expect(cfg.httpAgentOptions).not.toHaveProperty("key");
+  });
+});
+
+describe("R36 runtime TLS 接线（fail-safe 告警）", () => {
+  it("TLS 路径读失败 + http endpoint：告警只含 env/路径/errno，runtime 仍能创建", async () => {
+    const warnings: string[] = [];
+    const runtime = createOtelTracingRuntime({
+      endpoint: "http://collector.invalid",
+      serviceName: "admin-api-test",
+      sampler: "always_on",
+      tlsCertificatePath: "/definitely/missing/otlp-ca.pem",
+      onWarning: (message) => warnings.push(message),
+    });
+    expect(
+      warnings.some(
+        (message) =>
+          message.includes("OTEL_EXPORTER_OTLP_CERTIFICATE") &&
+          message.includes("读取失败") &&
+          message.includes("ENOENT"),
+      ),
+    ).toBe(true);
+    expect(warnings.some((message) => message.includes("不是 https://"))).toBe(
+      true,
+    );
+    expect(warnings.join("\n")).not.toContain("BEGIN");
+    expect(warnings.join("\n")).not.toContain("PRIVATE KEY");
+    await runtime.shutdown();
+  });
+
+  it("只配 client cert 缺 key：告警成对校验、且不读盘（无 ENOENT）", async () => {
+    const warnings: string[] = [];
+    const runtime = createOtelTracingRuntime({
+      endpoint: "https://collector.invalid",
+      serviceName: "admin-api-test",
+      sampler: "always_on",
+      tlsClientCertificatePath: "/definitely/missing/client.crt",
+      onWarning: (message) => warnings.push(message),
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("必须成对");
+    expect(warnings[0]).not.toContain("ENOENT");
+    await runtime.shutdown();
+  });
+
+  it("注入测试 exporter 时不读 TLS 文件、不告警（测试接缝）", async () => {
+    const exporter = new InMemorySpanExporter();
+    const warnings: string[] = [];
+    const runtime = createOtelTracingRuntime({
+      endpoint: "https://collector.invalid",
+      serviceName: "admin-api-test",
+      sampler: "always_on",
+      exporter,
+      tlsCertificatePath: "/definitely/missing/otlp-ca.pem",
+      onWarning: (message) => warnings.push(message),
+    });
+    expect(warnings).toEqual([]);
+    await runtime.shutdown();
   });
 });

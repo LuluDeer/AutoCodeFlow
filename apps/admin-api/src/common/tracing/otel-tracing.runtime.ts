@@ -11,6 +11,8 @@ import {
   isKnownOtelSampler,
   normalizeOtlpCompression,
 } from "./otel-tracing.options";
+import { resolveOtlpTlsMaterial } from "./otel-tracing.tls";
+import type { OtlpTlsResolution } from "./otel-tracing.tls";
 
 /**
  * F3b：OTel SDK 的懒加载边界。
@@ -60,6 +62,16 @@ export interface OtelTracingRuntimeOptions {
   compression?: string;
   /** 单次 OTLP 导出超时（毫秒）；非法/缺省由 exporter 用 SDK 默认 10000。 */
   timeoutMillis?: number;
+  /**
+   * R36 platform-otlp-tls：OTLP/HTTPS 自定义 CA 文件路径（PEM）。
+   * 对应 OTEL_EXPORTER_OTLP_CERTIFICATE；只配路径才读盘，读失败/非法告警后
+   * 忽略并保持 Node 默认 CA 校验。未配置 = R35 行为（不传 httpAgentOptions）。
+   */
+  tlsCertificatePath?: string;
+  /** R36：mTLS 客户端证书路径（OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE，PEM）。 */
+  tlsClientCertificatePath?: string;
+  /** R36：mTLS 客户端私钥路径（OTEL_EXPORTER_OTLP_CLIENT_KEY，PEM）。 */
+  tlsClientKeyPath?: string;
   /** forceFlush / shutdown 各自的上限；缺省 DEFAULT_SHUTDOWN_TIMEOUT_MS。 */
   shutdownTimeoutMs?: number;
   /**
@@ -241,6 +253,48 @@ class TraceIdOverrideGenerator implements IdGenerator {
   }
 }
 
+/**
+ * 组装 OTLPTraceExporter 构造参数（R35 原有字段 + R36 TLS agent 选项）。
+ *
+ * - 没有任何 TLS 配置时不写 `httpAgentOptions` 键：配置对象与 R35 逐字一致
+ *   （不无条件加空 agent 选项）。
+ * - 只要配置了任一 TLS 路径（即使材料校验失败）就显式传
+ *   `{ keepAlive: true, ...validMaterial }`：exporter 0.302 自己也会读那三个
+ *   TLS env 作 fallback，显式 httpAgentOptions 覆盖该 fallback，保证半套
+ *   cert/key 或坏材料不会绕过 resolveOtlpTlsMaterial 的成对/有效性校验。
+ * - `rejectUnauthorized` 永不由我们设置：Node https.Agent 默认 true。
+ */
+export function buildOtlpExporterConfig(
+  options: OtelTracingRuntimeOptions,
+  tls?: OtlpTlsResolution,
+): OtlpExporterConfig {
+  const exporterConfig: OtlpExporterConfig = {
+    url: resolveOtlpTracesUrl(options.endpoint),
+  };
+  if (options.headers && Object.keys(options.headers).length > 0) {
+    exporterConfig.headers = { ...options.headers };
+  }
+  const compression = normalizeOtlpCompression(options.compression);
+  if (compression) {
+    exporterConfig.compression =
+      compression as OtlpExporterConfig["compression"];
+  }
+  if (
+    typeof options.timeoutMillis === "number" &&
+    Number.isFinite(options.timeoutMillis) &&
+    options.timeoutMillis > 0
+  ) {
+    exporterConfig.timeoutMillis = Math.max(
+      1,
+      Math.floor(options.timeoutMillis),
+    );
+  }
+  if (tls?.configured) {
+    exporterConfig.httpAgentOptions = { keepAlive: true, ...tls.material };
+  }
+  return exporterConfig;
+}
+
 export function createOtelTracingRuntime(
   options: OtelTracingRuntimeOptions,
 ): OtelTracingRuntime {
@@ -263,6 +317,25 @@ export function createOtelTracingRuntime(
     );
   }
   const shutdownTimeoutMs = resolveShutdownTimeout(options.shutdownTimeoutMs);
+  // R36：只有真实 exporter 路径才读 TLS 文件（注入 exporter 的测试接缝不读盘）。
+  const tls = options.exporter
+    ? undefined
+    : resolveOtlpTlsMaterial({
+        certificatePath: options.tlsCertificatePath,
+        clientCertificatePath: options.tlsClientCertificatePath,
+        clientKeyPath: options.tlsClientKeyPath,
+      });
+  if (tls) {
+    for (const warning of tls.warnings) {
+      emitWarning(options.onWarning, warning);
+    }
+    if (tls.configured && !/^https:\/\//i.test(options.endpoint.trim())) {
+      emitWarning(
+        options.onWarning,
+        "已配置 OTLP TLS 证书，但 OTEL_EXPORTER_OTLP_ENDPOINT 不是 https://，TLS 配置不会生效",
+      );
+    }
+  }
 
   const sdk = load("@opentelemetry/sdk-trace") as SdkTraceModule;
   const resources = load("@opentelemetry/resources") as ResourcesModule;
@@ -277,26 +350,7 @@ export function createOtelTracingRuntime(
     const otlpHttp = load(
       "@opentelemetry/exporter-trace-otlp-http",
     ) as OtlpHttpExporterModule;
-    const exporterConfig: OtlpExporterConfig = {
-      url: resolveOtlpTracesUrl(options.endpoint),
-    };
-    if (options.headers && Object.keys(options.headers).length > 0) {
-      exporterConfig.headers = { ...options.headers };
-    }
-    if (compression) {
-      exporterConfig.compression =
-        compression as OtlpExporterConfig["compression"];
-    }
-    if (
-      typeof options.timeoutMillis === "number" &&
-      Number.isFinite(options.timeoutMillis) &&
-      options.timeoutMillis > 0
-    ) {
-      exporterConfig.timeoutMillis = Math.max(
-        1,
-        Math.floor(options.timeoutMillis),
-      );
-    }
+    const exporterConfig = buildOtlpExporterConfig(options, tls);
     exporter = new otlpHttp.OTLPTraceExporter(exporterConfig);
     processor = new sdk.BatchSpanProcessor({ exporter });
   }

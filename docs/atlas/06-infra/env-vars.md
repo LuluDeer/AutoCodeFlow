@@ -118,8 +118,10 @@
 | `OTEL_EXPORTER_OTLP_COMPRESSION` | 空（=none） | `none` / `gzip`；未知值告警后按 none 处理，不阻断启动 |
 | `OTEL_EXPORTER_OTLP_TIMEOUT_MS` | 空（SDK 默认 10000） | 单次 OTLP 导出超时（毫秒）；非法/≤0 忽略 |
 | `OTEL_SHUTDOWN_TIMEOUT_MS` | `5000` | forceFlush / shutdown 各自上限（毫秒），collector 不可达时停机有界 |
+| `OTEL_EXPORTER_OTLP_CERTIFICATE` | 空 | R36：OTLP/HTTPS 自定义 CA 文件路径（PEM）；不设 = Node 默认 CA 校验。读失败/非法告警（不含内容）并忽略；无跳过验证开关 |
+| `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` / `OTEL_EXPORTER_OTLP_CLIENT_KEY` | 空 | R36：mTLS 客户端证书/私钥文件路径（PEM）；**必须成对**，只配其一告警并忽略（不启用半套 mTLS） |
 
-默认关闭；默认无新增配置时与 R34 行为一致。header 值绝不进日志/错误/健康输出。
+默认关闭；默认无新增配置时与 R35 行为一致。header 值绝不进日志/错误/健康输出；TLS 材料只在 https endpoint 生效，告警不含任何 PEM/私钥内容。
 
 ## 常见坑
 

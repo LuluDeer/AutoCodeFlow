@@ -1035,6 +1035,17 @@ export default () => ({
     ),
     // forceFlush / shutdown 各自上限；缺省由 runtime 用 5000ms。
     shutdownTimeoutMs: parseOtelTimeoutMs(process.env.OTEL_SHUTDOWN_TIMEOUT_MS),
+    // R36 platform-otlp-tls：OTLP/HTTPS TLS/mTLS 文件路径（OTel 标准名，只此
+    // 三个通用变量）。配置层只 trim、不读盘：仅 enabled + endpoint 时 runtime
+    // 首次建 exporter 才读 UTF-8 PEM；文件缺失/非法只告警（fail-safe，不阻断
+    // 启动）并保持 Node 默认 CA 校验。空 = R35 行为（不传 httpAgentOptions）。
+    otlpTlsCertificatePath:
+      (process.env.OTEL_EXPORTER_OTLP_CERTIFICATE || "").trim() || undefined,
+    otlpTlsClientCertificatePath:
+      (process.env.OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE || "").trim() ||
+      undefined,
+    otlpTlsClientKeyPath:
+      (process.env.OTEL_EXPORTER_OTLP_CLIENT_KEY || "").trim() || undefined,
   },
   // WIKI-OPT-1: 健康检查判定阈值与全量响应缓存（health.service 经
   // ConfigService 读取）。队列积压三项阈值与执行器在线比例下限此前

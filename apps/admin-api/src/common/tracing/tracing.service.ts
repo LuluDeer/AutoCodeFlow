@@ -84,6 +84,10 @@ export class TracingService implements OnModuleDestroy {
   private readonly otlpCompression?: string;
   private readonly otlpTimeoutMs?: number;
   private readonly shutdownTimeoutMs?: number;
+  /** R36：OTLP/HTTPS TLS/mTLS 文件路径（只在 runtime 建 exporter 时读盘）。 */
+  private readonly otlpTlsCertificatePath?: string;
+  private readonly otlpTlsClientCertificatePath?: string;
+  private readonly otlpTlsClientKeyPath?: string;
   /** undefined = 尚未尝试初始化；null = 未配置 endpoint 或初始化失败（降级仅日志）。 */
   private otelRuntime: OtelTracingRuntime | null | undefined;
   private readonly spanContext = new AsyncLocalStorage<
@@ -114,6 +118,16 @@ export class TracingService implements OnModuleDestroy {
     this.shutdownTimeoutMs = configService?.get<number>(
       "tracing.shutdownTimeoutMs",
     );
+    this.otlpTlsCertificatePath =
+      configService?.get<string>("tracing.otlpTlsCertificatePath")?.trim() ||
+      undefined;
+    this.otlpTlsClientCertificatePath =
+      configService
+        ?.get<string>("tracing.otlpTlsClientCertificatePath")
+        ?.trim() || undefined;
+    this.otlpTlsClientKeyPath =
+      configService?.get<string>("tracing.otlpTlsClientKeyPath")?.trim() ||
+      undefined;
   }
 
   get isEnabled(): boolean {
@@ -135,6 +149,9 @@ export class TracingService implements OnModuleDestroy {
       compression: this.otlpCompression,
       timeoutMillis: this.otlpTimeoutMs,
       shutdownTimeoutMs: this.shutdownTimeoutMs,
+      tlsCertificatePath: this.otlpTlsCertificatePath,
+      tlsClientCertificatePath: this.otlpTlsClientCertificatePath,
+      tlsClientKeyPath: this.otlpTlsClientKeyPath,
       onWarning: (message) => this.warnOtel(message),
     });
   }
