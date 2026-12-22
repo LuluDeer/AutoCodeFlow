@@ -119,7 +119,7 @@
 
 ### 5.4 验收级别与边界
 
-- 最高：**真实浏览器 + 真 Electron**（106 passed，admin-web 当前源码构建 + route-mock API；desktop-smoke 真 Electron 45.8.2）、**真 PG**（db-tz 16 场景）、**真 promtail/Loki、promtool、跨进程 OTLP collector**、**真实 Docker build/run**。无真后端全栈浏览器（autoflow_ux_e2e DB 不存在、admin-api 未起）、未跑其余 80+ admin-web e2e / 20+ desktop spec。
+- 最高：**真实浏览器 + 真 Electron**（106 passed，admin-web 当前源码构建 + route-mock API；desktop-smoke 真 Electron 45.8.2）、**真 PG**（db-tz 16 场景）、**真 promtail/Loki、promtool、跨进程 OTLP collector**、**真实 Docker build/run**。无真后端全栈浏览器（autoflow_ux_e2e DB 不存在、admin-api 未起）、未跑其余 80+ admin-web e2e / 20+ desktop spec。 <!-- metric-docs:ignore-unknown R34 当轮 e2e 数据库名，非指标 -->
 - `npm run test:guards:selftests` **未全绿**：30 段 = 27 exit0 / 3 exit1；nginx-sse 标准 500 并发受 macOS kern.ipc.somaxconn=128 限制（补丁修了 host 网络段后 100 并发过、500 溢出；`NGINX_SSE_CONNS=0` 诊断 20 过，不是标准 green）；deploy-script（BSD sed / Bash3.2 mapfile）、chaos-drill（Bash3.2 `${raw,,}`）为 macOS 工具链兼容，未修。这些不冒充已绿。
 - 残余 TOCTOU：N1 `lstat→writeFileSync`、N4 `realpath→createReadStream`、rewind service 二次读与闸之间仍属最佳努力；F3b 异常退出可能丢 Batch；F6 无时区线索时不注入；F7 DNS SD 移除 target 不告警（全局 absent 兜底）；F8 非 JSON 行 level 不可靠；F10 close 不能与在飞请求并发。
 - `--no-sandbox` 仅 e2e 夹具适配 macOS；workbenchBadge/useWorkbenchAttention 在 R33 IA 后可能无 UI 出口（下轮清理）；审批附言 note 的 admin-api 真审计落库已由 R33 测，R34 仅前端/单测；批量治理为前端 best-effort，无原子性/无新后端端点。
