@@ -69,6 +69,21 @@ export interface WorkspaceWatchHandle {
 }
 
 /**
+ * R37 D1：每个 watch 句柄绑定一次性身份（epoch + sessionId + dir）。
+ * 切会话 / 重试 / 卸载后旧句柄的迟到 error/event 一律按身份作废，
+ * 绝不触碰当前会话的 watcher 或定时器。
+ */
+interface WatchIdentity {
+  epoch: number;
+  sessionId: string;
+  dir: string;
+}
+
+interface WatchEntry extends WatchIdentity {
+  handle: WorkspaceWatchHandle;
+}
+
+/**
  * R30：fs.watch 回调原样透传 (eventType, filename)，两者都可能缺失。
  * ipc.ts 的 watchImpl 直接把该回调交给 fs.watch，递归监听因此能拿到相对路径。
  */
@@ -113,7 +128,8 @@ export class WorkspaceFileWatcher {
 
   private sessionId: string | null = null;
   private dir: string | null = null;
-  private watcher: WorkspaceWatchHandle | null = null;
+  private watcher: WatchEntry | null = null;
+  private epoch = 0;
   private debounceHandle: unknown = null;
   private throttleHandle: unknown = null;
   private retryHandle: unknown = null;
@@ -164,8 +180,10 @@ export class WorkspaceFileWatcher {
 
   private stopInternal(): void {
     this.stopped = true;
+    // 同一代次的所有在途句柄 / 回调 / 重试定时器一起作废。
+    this.epoch += 1;
     if (this.watcher) {
-      try { this.watcher.close(); } catch { /* 已关闭 */ }
+      try { this.watcher.handle.close(); } catch { /* 已关闭 */ }
       this.watcher = null;
     }
     if (this.debounceHandle !== null) {
@@ -185,16 +203,31 @@ export class WorkspaceFileWatcher {
   }
 
   private tryWatch(): void {
-    if (this.stopped || !this.dir) return;
+    if (this.stopped || !this.dir || !this.sessionId) return;
+    const identity: WatchIdentity = { epoch: ++this.epoch, sessionId: this.sessionId, dir: this.dir };
     try {
-      this.watcher = this.watchImpl(
-        this.dir,
-        (_eventType, filename) => this.onFsEvent(filename),
-        () => this.onWatchError(),
+      const handle = this.watchImpl(
+        identity.dir,
+        (_eventType, filename) => this.onFsEvent(filename, identity),
+        () => this.onWatchError(identity),
       );
+      // watchImpl 若同步触发 error，onWatchError 已按身份作废旧代次，这里不得再挂回。
+      if (!this.isCurrent(identity)) {
+        try { handle.close(); } catch { /* 已关闭 */ }
+        return;
+      }
+      this.watcher = { ...identity, handle };
     } catch {
-      this.onWatchError();
+      this.onWatchError(identity);
     }
+  }
+
+  /** 句柄身份判定：代次 / 会话 / 目录三者全等才算当前 watch。 */
+  private isCurrent(identity: WatchIdentity): boolean {
+    return !this.stopped
+      && this.epoch === identity.epoch
+      && this.sessionId === identity.sessionId
+      && this.dir === identity.dir;
   }
 
   /**
@@ -202,10 +235,10 @@ export class WorkspaceFileWatcher {
    * 仍保留完整 500ms 去抖窗口，但最多等 throttleMs 就刷新一次，避免被持续
    * 事件无限推后（饿死）。忽略目录的事件直接丢弃，不重置已有窗口。
    */
-  private onFsEvent(filename?: unknown): void {
-    if (this.stopped || !this.sessionId) return;
+  private onFsEvent(filename: unknown, identity: WatchIdentity): void {
+    if (!this.isCurrent(identity)) return;
     if (isIgnoredWorkspaceWatchPath(filename)) return;
-    const sessionId = this.sessionId;
+    const { sessionId } = identity;
     if (this.debounceHandle !== null) this.cancel(this.debounceHandle);
     this.debounceHandle = this.schedule(() => this.flush(sessionId), this.debounceMs);
     if (this.throttleHandle === null) {
@@ -227,18 +260,18 @@ export class WorkspaceFileWatcher {
     this.onChange({ sessionId });
   }
 
-  /** watch 失败/句柄报错：关旧柄 + 退避重试；旧会话的迟到定时器按 id 作废。 */
-  private onWatchError(): void {
-    if (this.watcher) {
-      try { this.watcher.close(); } catch { /* 已关闭 */ }
+  /** watch 失败/句柄报错：只关报错的那一代句柄；迟到回调不得关闭新会话 watch。 */
+  private onWatchError(identity: WatchIdentity): void {
+    if (!this.isCurrent(identity)) return;
+    if (this.watcher && this.watcher.epoch === identity.epoch) {
+      try { this.watcher.handle.close(); } catch { /* 已关闭 */ }
       this.watcher = null;
     }
-    if (this.stopped || !this.dir || this.retryHandle !== null) return;
-    const sessionId = this.sessionId;
-    const dir = this.dir;
+    if (this.retryHandle !== null) return;
+    const { epoch, sessionId, dir } = identity;
     this.retryHandle = this.schedule(() => {
       this.retryHandle = null;
-      if (this.stopped || this.sessionId !== sessionId || this.dir !== dir) return;
+      if (!this.isCurrent({ epoch, sessionId, dir })) return;
       this.tryWatch();
     }, this.retryMs);
   }

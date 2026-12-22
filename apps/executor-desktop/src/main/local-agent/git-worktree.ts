@@ -149,6 +149,11 @@ function isEnoent(error: unknown): boolean {
     && (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
+function isEexist(error: unknown): boolean {
+  return Boolean(error) && typeof error === 'object'
+    && (error as NodeJS.ErrnoException).code === 'EEXIST';
+}
+
 function isContained(realRoot: string, candidate: string): boolean {
   return candidate === realRoot || candidate.startsWith(realRoot + path.sep);
 }
@@ -300,6 +305,68 @@ export function worktreeDirFor(workspaceRoot: string, name: string): string {
     }
   }
   return dir;
+}
+
+/**
+ * R37 D3：create 前显式建出 `.worktrees` 并复核，绝不把父目录创建留给 git。
+ * 原实现在 `.worktrees` ENOENT 时直接放行，lstat 与 execFile('git') 之间
+ * 工作区进程可把父目录换成软链，使 git 把 worktree 写到信任根之外。
+ */
+function ensureWorktreeParentDir(workspaceRoot: string): string {
+  const base = path.resolve(workspaceRoot);
+  let realBase: string;
+  try {
+    const stat = fs.statSync(base);
+    if (!stat.isDirectory()) throw new GitWriteError('工作区不可用');
+    realBase = fs.realpathSync(base);
+  } catch (error) {
+    if (error instanceof GitWriteError) throw error;
+    throw new GitWriteError('工作区不可用');
+  }
+  const parent = path.resolve(base, GIT_WORKTREE_DIR);
+  try {
+    fs.mkdirSync(parent, { recursive: false });
+  } catch (error) {
+    if (!isEexist(error)) throw new GitWriteError('无法创建 worktree 根目录');
+  }
+  let parentStat: fs.Stats;
+  try {
+    parentStat = fs.lstatSync(parent);
+  } catch {
+    throw new GitWriteError('无法访问 worktree 根目录');
+  }
+  if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+    throw new GitWriteError('worktree 根目录不可用');
+  }
+  const realParent = tryRealpath(parent);
+  if (!realParent || !isContained(realBase, realParent) || realParent === realBase) {
+    throw new GitWriteError('worktree 目录越界');
+  }
+  return realBase;
+}
+
+/** R37 D3：git 返回后复核最终 worktree（含父目录）仍在可信根内，堵住调用期替换。 */
+function assertCreatedWorktreeContained(dir: string, realBase: string): void {
+  const parent = path.dirname(dir);
+  let parentStat: fs.Stats;
+  let leafStat: fs.Stats;
+  try {
+    parentStat = fs.lstatSync(parent);
+    leafStat = fs.lstatSync(dir);
+  } catch {
+    throw new GitWriteError('worktree 目录越界');
+  }
+  if (parentStat.isSymbolicLink() || !parentStat.isDirectory()
+    || leafStat.isSymbolicLink() || !leafStat.isDirectory()) {
+    throw new GitWriteError('worktree 目录越界');
+  }
+  const realParent = tryRealpath(parent);
+  const realLeaf = tryRealpath(dir);
+  if (!realParent || !realLeaf
+    || !isContained(realBase, realParent) || realParent === realBase
+    || !isContained(realParent, realLeaf) || realLeaf === realParent) {
+    throw new GitWriteError('worktree 目录越界');
+  }
 }
 
 /** 把 git 输出的绝对路径转成 `<workspace>` / 相对 POSIX 路径 / `<path>`。 */
@@ -557,6 +624,7 @@ export async function gitWorktreeFromIpc(input: unknown, deps: GitWorktreeDeps):
   if (request.action === 'create') {
     const name = request.name ?? '';
     const branch = request.branch ?? '';
+    const realBase = ensureWorktreeParentDir(root);
     const dir = worktreeDirFor(root, name);
     let existing: fs.Stats | null = null;
     try {
@@ -569,6 +637,15 @@ export async function gitWorktreeFromIpc(input: unknown, deps: GitWorktreeDeps):
       throw new GitWriteError('worktree 目录已存在');
     }
     await runGitChecked(deps, root, ['worktree', 'add', dir, '-b', branch], 'create');
+    try {
+      assertCreatedWorktreeContained(dir, realBase);
+    } catch (error) {
+      // git 已执行但落点越界：best-effort 清理登记/目录，绝不写审计、绝不返回成功。
+      try {
+        await runGitChecked(deps, root, ['worktree', 'remove', '--force', '--', dir], 'create');
+      } catch { /* 清理失败不掩盖安全错误 */ }
+      throw error;
+    }
     const relPath = `${GIT_WORKTREE_DIR}/${name}`;
     const audit: GitWorktreeAudit = { action: 'create', name, path: relPath, branch };
     const { auditStepId, auditOk } = await recordAuditSafely(deps, request.sessionId, audit, root);

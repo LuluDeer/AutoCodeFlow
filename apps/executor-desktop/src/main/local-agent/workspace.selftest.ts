@@ -198,6 +198,35 @@ function watchSelftest(): void {
     watcher.stop();
   }
 
+  // R37 D1：切会话后旧 watcher 的迟到 error/event 不得关闭或触发新会话 watch。
+  {
+    const clock = watchClock();
+    const fake = watchFactory();
+    const events: Array<Record<string, unknown>> = [];
+    const watcher = new WorkspaceFileWatcher({
+      onChange: (event) => events.push(event as unknown as Record<string, unknown>),
+      watchImpl: fake.impl,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    watcher.start('sessionA', path.join(os.tmpdir(), 'acf-watch-stale-A'));
+    watcher.start('sessionB', path.join(os.tmpdir(), 'acf-watch-stale-B'));
+    const [handleA, handleB] = fake.handles;
+    assert.equal(handleA.closed, 1, '切会话先退订旧句柄');
+    handleA.fail();
+    handleA.fire('change', 'src/from-old-session.ts');
+    clock.advance(WORKSPACE_WATCH_DEBOUNCE_MS + WORKSPACE_WATCH_RETRY_MS + 100);
+    assert.equal(handleB.closed, 0, '旧 watcher 迟到 error 不得关闭新会话 watch');
+    assert.equal(watcher.isActive(), true, '新会话 watch 仍然存活');
+    assert.equal(watcher.activeSessionId(), 'sessionB');
+    assert.deepEqual(events, [], '旧 error/event 均不刷新，也不新建重试');
+    assert.equal(fake.attemptCount(), 2, '旧 error 不得为新会话排 5s 重试');
+    handleB.fire('change', 'src/from-new-session.ts');
+    clock.advance(WORKSPACE_WATCH_DEBOUNCE_MS);
+    assert.deepEqual(events, [{ sessionId: 'sessionB' }], '新会话句柄仍可正常刷新');
+    watcher.stop();
+  }
+
   // R30：忽略目录事件不触发重取、也不重置已有去抖窗口；隐藏目录照常透传。
   {
     const clock = watchClock();

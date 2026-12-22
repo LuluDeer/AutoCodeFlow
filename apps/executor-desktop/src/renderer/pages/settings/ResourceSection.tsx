@@ -99,7 +99,7 @@ export default function ResourceSection({
               />
             </div>
           )}
-          {manager.canAdd && !manager.editing && (
+          {manager.canAdd && !manager.editing && !manager.error && (
             <Button type="button" variant="primary" size="xs" onClick={manager.openAdd}>
               <Plus className="size-3.5" aria-hidden="true" />
               {t('settings.ext.add')}
@@ -167,7 +167,7 @@ export default function ResourceSection({
         />
       )}
 
-      {manager.items.length === 0 && !manager.loading && !manager.editing && !manager.adding ? (
+      {manager.items.length === 0 && !manager.loading && !manager.editing && !manager.adding && !manager.error ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-14 text-center">
           <div className="flex size-11 items-center justify-center rounded-2xl border border-border-subtle bg-subtle/60 text-fg-muted shadow-2xs">
             <KindIcon className="size-5" aria-hidden="true" />
