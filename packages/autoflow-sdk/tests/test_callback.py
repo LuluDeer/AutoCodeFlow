@@ -10,6 +10,8 @@ import respx
 from autoflow_sdk import callback as callback_module
 from autoflow_sdk.callback import (
     CALLBACK_MAX_ATTEMPTS,
+    CALLBACK_BATCH_MAX_ITEMS,
+    LOGS_MAX_LENGTH,
     CallbackClient,
     CallbackDisabledError,
 )
@@ -32,6 +34,11 @@ def make_client(**overrides):
     }
     kwargs.update(overrides)
     return CallbackClient(**kwargs)
+
+
+def _utf16_units(value):
+    """Number of UTF-16 code units (JavaScript ``String.length``)."""
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2
 
 
 class TestEnabledState:
@@ -161,6 +168,67 @@ class TestReportFailure:
         assert len(item["errorMessage"]) == 4096
 
 
+class TestLogsUtf16Budget:
+    """R33 F1（防御性收口）：`logs` 按 UTF-16 code unit（JS `String.length`）封顶。
+
+    实测当前 admin 的 validator.js `isLength` 把代理对折成一个字符，
+    512,000 个 emoji 并不触发 400；这里仍按更保守的 UTF-16 预算截断，保证
+    线缆上的 `logs` 至多 512,000 个 UTF-16 单元、且不劈开代理对（可能略短）。
+    """
+
+    @respx.mock
+    def test_report_success_caps_emoji_summary_at_utf16_budget(self):
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json={"results": []}))
+        summary = "😀" * LOGS_MAX_LENGTH  # 512,000 code points, 1,024,000 UTF-16 units
+        assert len(summary) == 512_000
+        assert _utf16_units(summary) == 1_024_000
+
+        make_client().report_success(summary=summary)
+
+        item = json.loads(route.calls.last.request.content)[0]
+        logs = item["logs"]
+        assert _utf16_units(logs) <= LOGS_MAX_LENGTH
+        assert _utf16_units(logs) == LOGS_MAX_LENGTH
+        assert logs == "😀" * (LOGS_MAX_LENGTH // 2)
+
+    @respx.mock
+    def test_report_failure_caps_emoji_summary_at_utf16_budget(self):
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json={"results": []}))
+        make_client().report_failure(
+            RuntimeError("boom"), summary="😀" * LOGS_MAX_LENGTH
+        )
+
+        item = json.loads(route.calls.last.request.content)[0]
+        logs = item["logs"]
+        assert _utf16_units(logs) <= LOGS_MAX_LENGTH
+        assert _utf16_units(logs) == LOGS_MAX_LENGTH
+        assert logs == "😀" * (LOGS_MAX_LENGTH // 2)
+
+    @respx.mock
+    def test_truncation_never_splits_a_surrogate_pair_at_the_boundary(self):
+        # 1 + 512,000 = 512,001 UTF-16 units: a naive cut at 512,000 units
+        # lands inside the next emoji; the longest valid prefix is 511,999.
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json={"results": []}))
+        summary = "a" + "😀" * (LOGS_MAX_LENGTH // 2)
+        assert _utf16_units(summary) == LOGS_MAX_LENGTH + 1
+
+        make_client().report_success(summary=summary)
+
+        logs = json.loads(route.calls.last.request.content)[0]["logs"]
+        assert logs == "a" + "😀" * (LOGS_MAX_LENGTH // 2 - 1)
+        assert _utf16_units(logs) == LOGS_MAX_LENGTH - 1
+        # strict UTF-16 encoding succeeds: no lone surrogate was produced
+        logs.encode("utf-16-le")
+
+    @respx.mock
+    def test_ascii_summary_still_truncated_to_cap(self):
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json={"results": []}))
+        make_client().report_success(summary="x" * (LOGS_MAX_LENGTH + 1))
+
+        item = json.loads(route.calls.last.request.content)[0]
+        assert item["logs"] == "x" * LOGS_MAX_LENGTH
+
+
 class TestReportBatch:
     @respx.mock
     def test_report_fills_defaults_and_keeps_explicit_values(self):
@@ -181,6 +249,43 @@ class TestReportBatch:
         respx.post(URL).mock(return_value=httpx.Response(401, json={"message": "Unauthorized"}))
         with pytest.raises(httpx.HTTPStatusError):
             make_client().report_success()
+
+
+class TestReportBatchCountValidation:
+    """R33 F9：report() 本地拒绝 0 条 / >100 条，不发必被整批 400 的请求。"""
+
+    def test_empty_batch_rejected_locally_without_http(self):
+        with respx.mock(assert_all_called=False) as router:
+            route = router.post(URL).mock(
+                return_value=httpx.Response(200, json={"results": []})
+            )
+            with pytest.raises(ValueError, match="EXECUTION_CALLBACK_BATCH_EMPTY"):
+                make_client().report([])
+            assert route.call_count == 0
+
+    def test_oversized_batch_rejected_locally_without_http(self):
+        with respx.mock(assert_all_called=False) as router:
+            route = router.post(URL).mock(
+                return_value=httpx.Response(200, json={"results": []})
+            )
+            with pytest.raises(ValueError, match="EXECUTION_CALLBACK_BATCH_TOO_LARGE"):
+                make_client().report([{"status": "success"}] * 101)
+            assert route.call_count == 0
+
+    @respx.mock
+    def test_hundred_item_batch_is_still_sent(self):
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json={"results": []}))
+        items = [{"status": "success"} for _ in range(CALLBACK_BATCH_MAX_ITEMS)]
+
+        assert make_client().report(items) == {"results": []}
+
+        assert route.call_count == 1
+        sent = json.loads(route.calls.last.request.content)
+        assert len(sent) == 100
+        assert all(item["executionId"] == "exec-1" for item in sent)
+
+    def test_batch_limit_matches_admin_contract(self):
+        assert CALLBACK_BATCH_MAX_ITEMS == 100
 
 
 class TestDisabledBehaviour:
@@ -751,4 +856,3 @@ class TestRetryAfterHonoured:
         assert callback_module.CallbackClient._retry_delay(2) == 1.0
         # 指数退避本身仍然封顶 CALLBACK_RETRY_MAX_DELAY_S
         assert callback_module.CallbackClient._retry_delay(9) == callback_module.CALLBACK_RETRY_MAX_DELAY_S
-
