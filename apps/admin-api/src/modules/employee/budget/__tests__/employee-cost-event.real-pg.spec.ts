@@ -499,4 +499,90 @@ describeWithPg("成本事件只读报表（真实 PG · 真 Nest HTTP）", () =>
       expect([url, anonymous.status]).toEqual([url, 401]);
     }
   });
+
+  it("导出 CSV：真实过滤 + 响应头 + 中文表头 + BOM + 无审计装配时 X-Audit-Recorded:0", async () => {
+    const workItem = randomUUID();
+    await seedEvent({
+      scopeId: workItem,
+      workItemId: workItem,
+      amountRu: "1.2500",
+      createdAt: "2026-12-10T02:00:00.000Z",
+    });
+    await seedEvent({
+      scope: "run",
+      workItemId: workItem,
+      amountRu: "2.5000",
+      createdAt: "2026-12-11T02:00:00.000Z",
+    });
+    await seedEvent({
+      scopeId: randomUUID(),
+      amountRu: "9.0000",
+      createdAt: "2026-12-12T02:00:00.000Z",
+    });
+
+    const res = await get(
+      `/api/employee-cost-events/export?workItemId=${workItem}&from=2026-12-01&to=2026-12-31`,
+    ).expect(200);
+    expect(res.headers["content-type"]).toContain("text/csv");
+    expect(res.headers["content-disposition"]).toBe(
+      'attachment; filename="employee-cost-events.csv"',
+    );
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.headers["x-result-truncated"]).toBe("0");
+    expect(res.headers["x-result-limit"]).toBe("10000");
+    expect(res.headers["x-audit-recorded"]).toBe("0");
+
+    expect(res.text.startsWith("\uFEFF")).toBe(true);
+    const lines = res.text
+      .replace(/^\uFEFF/, "")
+      .trimEnd()
+      .split("\n");
+    expect(lines[0]).toBe(
+      "记账ID,记账时间,记账层级,层级对象ID,工作项ID,金额（RU）",
+    );
+    expect(lines).toHaveLength(3);
+    // 新的在前：12-11 run 先于 12-10 work_item；金额保留 numeric 原串。
+    expect(lines[1]).toContain(",run,");
+    expect(lines[1].endsWith(",2.5000")).toBe(true);
+    expect(lines[2].endsWith(",1.2500")).toBe(true);
+  });
+
+  it("导出：limit=1 截断（X-Result-Truncated:1 + 截断标记）；非法 limit / page 参数 400；非 ADMIN 403", async () => {
+    await seedEvent({
+      amountRu: "1.0000",
+      createdAt: "2026-12-10T01:00:00.000Z",
+    });
+    await seedEvent({
+      amountRu: "2.0000",
+      createdAt: "2026-12-11T01:00:00.000Z",
+    });
+    const res = await get(
+      "/api/employee-cost-events/export?from=2026-12-01&to=2026-12-31&limit=1",
+    ).expect(200);
+    expect(res.headers["x-result-truncated"]).toBe("1");
+    expect(res.headers["x-result-limit"]).toBe("1");
+    const lines = res.text
+      .replace(/^\uFEFF/, "")
+      .trimEnd()
+      .split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toContain(",2.0000");
+    expect(lines[2]).toBe("# truncated at 1 rows");
+
+    for (const url of [
+      "/api/employee-cost-events/export?limit=0",
+      "/api/employee-cost-events/export?limit=10001",
+      "/api/employee-cost-events/export?page=1",
+      "/api/employee-cost-events/export?scope=clone",
+    ]) {
+      const bad = await get(url);
+      expect([url, bad.status]).toEqual([url, 400]);
+    }
+
+    const forbidden = await get("/api/employee-cost-events/export", {
+      role: "user",
+      user: USER_ID,
+    }).expect(403);
+    expect(forbidden.status).toBe(403);
+  });
 });

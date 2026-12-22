@@ -546,6 +546,16 @@
       "file": "apps/admin-api/test/orchestration-node-budget-settle.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "P4-C 节点预算结算真 PG e2e 夹具：独立 schema（node_budget_*，收尾 DROP SCHEMA CASCADE）+ 显式 search_path，只造/清本方预算预留与用量行，断言 settle/release 金额与 degraded 标记，不写生产表"
+    },
+    {
+      "file": "apps/admin-api/test/fork-budget-claim-race.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "fork 预算认领竞争真 PG e2e 夹具：DB_DATABASE 必须匹配 /_test|_e2e$/ 的 throwaway 库，只按随机 UUID 造/删本方 budget_allocation/编排节点行，断言并发认领只放行一次，不写生产表、断言不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/project-last-admin-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R32 项目最后 admin 不变式真 PG 夹具：只连 *_test 库，独立 schema（prjla_*）+ 显式 search_path，只建/清本方 projects/project_members 行，断言并发移除/降级唯一 409 PROJECT_LAST_ADMIN，不写生产表、不依赖会话时区"
     }
   ]
 }

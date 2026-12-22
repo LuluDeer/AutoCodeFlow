@@ -211,6 +211,30 @@ describe("chat-session — prompt-first 创建与会话类型推导", () => {
     });
     expect(await validate(bad)).not.toHaveLength(0);
   });
+
+  it("审批 DTO scope：once/session 合法、缺省合法、其它值拒绝", async () => {
+    for (const scope of ["once", "session"] as const) {
+      const dto = plainToInstance(DecideWorkbenchApprovalDto, {
+        decision: "grant",
+        scope,
+      });
+      expect(await validate(dto)).toHaveLength(0);
+      expect(dto.scope).toBe(scope);
+    }
+    const defaulted = plainToInstance(DecideWorkbenchApprovalDto, {
+      decision: "grant",
+    });
+    expect(await validate(defaulted)).toHaveLength(0);
+    expect(defaulted.scope).toBeUndefined();
+
+    for (const scope of ["all", "workspace", "", 123]) {
+      const dto = plainToInstance(DecideWorkbenchApprovalDto, {
+        decision: "grant",
+        scope,
+      });
+      expect(await validate(dto)).not.toHaveLength(0);
+    }
+  });
 });
 
 /** 构造端口替身 + 交互 controller 的最小装配套。 */
@@ -422,6 +446,38 @@ describe("chat-session — owner 校验与审批四眼", () => {
     ).resolves.toEqual({ ok: true, sessionId: SESSION_ID });
     expect(ownerHarness.decideApproval).toHaveBeenCalledWith(
       expect.objectContaining({ decision: "withdraw" }),
+    );
+  });
+
+  it("审批：controller 把 dto.scope 透传给端口（once/session/缺省）", async () => {
+    const h = makeInteractiveHarness("user:99");
+    const controller = new WorkbenchSessionController(h.port);
+    await controller.decideApproval(
+      SESSION_ID,
+      "apr-1",
+      { decision: "grant", scope: "once" },
+      ADMIN,
+    );
+    expect(h.decideApproval).toHaveBeenLastCalledWith(
+      expect.objectContaining({ decision: "grant", scope: "once" }),
+    );
+    await controller.decideApproval(
+      SESSION_ID,
+      "apr-1",
+      { decision: "grant", scope: "session" },
+      ADMIN,
+    );
+    expect(h.decideApproval).toHaveBeenLastCalledWith(
+      expect.objectContaining({ decision: "grant", scope: "session" }),
+    );
+    await controller.decideApproval(
+      SESSION_ID,
+      "apr-1",
+      { decision: "deny" },
+      ADMIN,
+    );
+    expect(h.decideApproval).toHaveBeenLastCalledWith(
+      expect.objectContaining({ decision: "deny", scope: undefined }),
     );
   });
 });

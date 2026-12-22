@@ -13,6 +13,7 @@ import type {
   AgentSessionStatus,
 } from "../agent/entities/agent-session.entity";
 import type {
+  WorkbenchApprovalScope,
   WorkbenchApprovalDecision,
   WorkbenchMessageMode,
 } from "./dto/workbench-interactive.dto";
@@ -57,6 +58,8 @@ export interface WorkbenchDecideApprovalInput {
   decision: WorkbenchApprovalDecision;
   actor: string;
   username: string;
+  /** 批准作用域（仅 decision=grant 有意义）：缺省=session 派生，与既有行为等价；once=不派生。 */
+  scope?: WorkbenchApprovalScope;
 }
 
 export interface WorkbenchSessionInteractionPort {

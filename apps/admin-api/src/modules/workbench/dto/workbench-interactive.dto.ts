@@ -32,6 +32,10 @@ export const WORKBENCH_APPROVAL_DECISIONS = [
 export type WorkbenchApprovalDecision =
   (typeof WORKBENCH_APPROVAL_DECISIONS)[number];
 
+/** 工作台审批的批准作用域：once=仅本次；session=派生会话级同参免审（缺省，与既有行为等价）。 */
+export const WORKBENCH_APPROVAL_SCOPES = ["once", "session"] as const;
+export type WorkbenchApprovalScope = (typeof WORKBENCH_APPROVAL_SCOPES)[number];
+
 /** 会话消息模式：followup 普通续问；steer 在等待期注入。 */
 export const WORKBENCH_MESSAGE_MODES = ["followup", "steer"] as const;
 export type WorkbenchMessageMode = (typeof WORKBENCH_MESSAGE_MODES)[number];
@@ -144,6 +148,15 @@ export class DecideWorkbenchApprovalDto {
   })
   @IsEnum(WORKBENCH_APPROVAL_DECISIONS)
   decision: WorkbenchApprovalDecision;
+
+  @ApiPropertyOptional({
+    description:
+      "批准作用域（仅 decision=grant 有效）：once=只批准本次、不派生会话级免审；session=派生本会话同工具同参数的免审（仅白名单工具；缺省=session，与既有行为等价）。deny/withdraw 忽略本字段",
+    enum: WORKBENCH_APPROVAL_SCOPES,
+  })
+  @IsOptional()
+  @IsIn(WORKBENCH_APPROVAL_SCOPES)
+  scope?: WorkbenchApprovalScope;
 
   @ApiPropertyOptional({
     description:

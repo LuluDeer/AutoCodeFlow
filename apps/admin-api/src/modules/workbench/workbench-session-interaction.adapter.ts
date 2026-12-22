@@ -18,6 +18,7 @@ import { AgentEventStreamService } from "../agent/runtime/agent-event-stream.ser
 import { AgentSessionService } from "../agent/runtime/agent-session.service";
 import {
   AgentApprovalsService,
+  isSessionScopeEligible,
   type ApprovalDecisionKind,
 } from "../agent/runtime/agent-approvals.service";
 import {
@@ -182,6 +183,17 @@ export function createWorkbenchSessionInteractionPort(
           ? "withdraw"
           : "deny";
 
+      if (
+        isGrant &&
+        input.scope === "session" &&
+        !isSessionScopeEligible(String(approval.toolName))
+      ) {
+        // 显式要求会话级免审但工具不在服务端白名单：必须拒绝，不静默降级为 once。
+        throw new AppError("VALIDATION_FAILED", {
+          detail: "该工具不支持会话级免审（scope=session），请改用 scope=once",
+        });
+      }
+
       if (isGrant) {
         // 四眼兜底：建单人不得批准自己发起的会话（controller 已有一层，深链/
         // 直接调端口也必须拦）。判定在任何写库之前 ⇒ 拒绝即零副作用。
@@ -209,6 +221,10 @@ export function createWorkbenchSessionInteractionPort(
           isGrant ? "granted" : "denied",
           decidedBy,
           decisionKind,
+          // 仅 grant 传第 5 参：缺省(undefined)等价 session（与既有行为逐字一致）；
+          // 显式 once 关闭派生；显式 session 才对白名单工具派生（非白名单已在上面拒绝）。
+          // deny/withdraw 保持既有 4 参调用，行为不变。
+          ...(isGrant ? [{ deriveSessionGrant: input.scope !== "once" }] : []),
         );
       } catch (err: unknown) {
         // 并发下另一处置方抢先命中条件写：与前置 status 检查同义，返回 false。

@@ -1,8 +1,28 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
+  CapabilityAttestation,
   CapabilityScope,
   CapabilitySource,
 } from "../entities/capability.entity";
+
+/** N16：发布背书声明的响应形态（signer 必填，at/scope 可选）。 */
+export class CapabilityAttestationDto {
+  @ApiProperty({
+    description: "发布背书签署人身份键（user:<id>|<username>）",
+    example: "user:42|alice",
+  })
+  signer: string;
+
+  @ApiPropertyOptional({
+    description: "发布背书签署时间（ISO 8601）",
+  })
+  at?: string;
+
+  @ApiPropertyOptional({
+    description: "发布背书作用域",
+  })
+  scope?: string;
+}
 
 /**
  * ADR-040 / P1：Capability 的读模型（响应 DTO）。
@@ -79,6 +99,31 @@ export class CapabilityViewDto {
     description: "创建人身份键（user:<id>|<username>）；NULL = 系统/迁移写入",
   })
   createdBy: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "N16 发布者身份键；NULL = 未声明",
+  })
+  owner: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "N16 部门/角色背书（非个人）；NULL = 未声明",
+  })
+  backer: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: "N16 钉死版本：语义化版本或 40/64 位 hex hash",
+  })
+  versionPin: string | null;
+
+  @ApiPropertyOptional({
+    type: CapabilityAttestationDto,
+    nullable: true,
+    description: "N16 发布背书声明：封闭键 {signer, at?, scope?}，signer 非空",
+  })
+  attestation: CapabilityAttestation | null;
 
   @ApiProperty({ type: Date, description: "创建时间（ISO 8601）" })
   createdAt: Date;

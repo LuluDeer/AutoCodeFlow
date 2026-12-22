@@ -182,7 +182,7 @@ describe("工作台审批 — deny/withdraw 真实副作用", () => {
     },
   );
 
-  it("grant：不结算台账、不发 settled，decision=grant", async () => {
+  it("grant：不结算台账、不发 settled，decision=grant；scope 缺省=派生(true)", async () => {
     const h = harness();
     await expect(h.port.decideApproval(decideInput("grant"))).resolves.toBe(
       true,
@@ -192,9 +192,66 @@ describe("工作台审批 — deny/withdraw 真实副作用", () => {
       "granted",
       "alice",
       "grant",
+      { deriveSessionGrant: true },
     );
     expect(h.sessions.settleToolCallByApprovalId).not.toHaveBeenCalled();
     expect(h.sessions.tryAppendEvent).not.toHaveBeenCalled();
+  });
+
+  it("grant scope=once：第 5 参 deriveSessionGrant=false（不派生）", async () => {
+    const h = harness();
+    await expect(
+      h.port.decideApproval({ ...decideInput("grant"), scope: "once" }),
+    ).resolves.toBe(true);
+    expect(h.approvals.decide).toHaveBeenCalledWith(
+      KEY,
+      "granted",
+      "alice",
+      "grant",
+      { deriveSessionGrant: false },
+    );
+  });
+
+  it("grant scope=session + 白名单工具：第 5 参 deriveSessionGrant=true", async () => {
+    const h = harness();
+    h.approval.toolName = "rollback_task_version";
+    await expect(
+      h.port.decideApproval({ ...decideInput("grant"), scope: "session" }),
+    ).resolves.toBe(true);
+    expect(h.approvals.decide).toHaveBeenCalledWith(
+      KEY,
+      "granted",
+      "alice",
+      "grant",
+      { deriveSessionGrant: true },
+    );
+  });
+
+  it("grant scope=session + 非白名单工具：VALIDATION_FAILED 且零副作用（不静默降级）", async () => {
+    const h = harness(); // toolName = update_task（不在白名单）
+    let error: unknown;
+    try {
+      await h.port.decideApproval({
+        ...decideInput("grant"),
+        scope: "session",
+      });
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toMatchObject({ errorCode: "VALIDATION_FAILED" });
+    expect(h.approvals.decide).not.toHaveBeenCalled();
+    expect(h.sessions.settleToolCallByApprovalId).not.toHaveBeenCalled();
+    expect(h.queue.add).not.toHaveBeenCalled();
+  });
+
+  it("deny/withdraw 带 scope 也忽略：仍 4 参调用，无第 5 参", async () => {
+    for (const decision of ["deny", "withdraw"] as const) {
+      const h = harness();
+      await expect(
+        h.port.decideApproval({ ...decideInput(decision), scope: "session" }),
+      ).resolves.toBe(true);
+      expect(h.approvals.decide.mock.calls[0]).toHaveLength(4);
+    }
   });
 
   it("建单人 grant 自己 ⇒ AGENT_APPROVAL_SELF_DENIED 且零副作用", async () => {

@@ -10,6 +10,7 @@ import { UserRole } from "../../users/entities/user.entity";
 import {
   ListWorkbenchSessionsQueryDto,
   type WorkbenchSessionDetailResponseDto,
+  type WorkbenchSessionListItemDto,
 } from "../dto/workbench-session.dto";
 import type { WorkbenchSessionsPort } from "../workbench-sessions.port";
 import { WorkbenchController } from "../workbench.controller";
@@ -21,8 +22,14 @@ const OTHER = { id: 99, username: "bob", role: UserRole.USER };
 const ADMIN = { id: 1, username: "root", role: UserRole.ADMIN };
 const APPROVAL_KEY =
   "apr-22222222-2222-4222-8222-222222222222-abcdef0123456789";
+const PREVIEW = '{"truncated":false,"args":"{\\"token\\":\\"[REDACTED]\\"}"}';
 
-function makeHarness() {
+function makeHarness(
+  over: {
+    listItem?: Partial<WorkbenchSessionListItemDto>;
+    summary?: Partial<WorkbenchSessionDetailResponseDto>;
+  } = {},
+) {
   const listOwn = jest.fn(
     async (input: {
       createdBy: string;
@@ -40,8 +47,11 @@ function makeHarness() {
             sessionId: SESSION_ID,
             status: "running",
             title: "workbench draft",
+            kind: "sop_authoring",
             createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-02T00:00:00.000Z",
             sopId: SOP_ID,
+            ...over.listItem,
           },
         ],
         total: 1,
@@ -63,6 +73,8 @@ function makeHarness() {
     toolCalls: [
       {
         toolName: "sop_get",
+        callId: "call-sop-get",
+        approvalId: null,
         status: "error",
         errorSummary: "target not found",
         createdAt: "2026-01-01T00:00:00.000Z",
@@ -73,6 +85,9 @@ function makeHarness() {
       {
         approvalKey: APPROVAL_KEY,
         toolName: "sop_publish",
+        preview: PREVIEW,
+        callId: "call-sop-publish",
+        decidedAt: "2026-01-01T01:00:00.000Z",
         status: "pending",
         reason: "release gate",
         decidedBy: null,
@@ -90,6 +105,15 @@ function makeHarness() {
         downloadUrl: `/api/tasks/executions/44444444-4444-4444-8444-444444444444/artifacts/report.md`,
       },
     ],
+    usage: {
+      total: 1200,
+      window: null,
+      input: 1200,
+      output: 300,
+      cache: null,
+      reasoning: null,
+    },
+    ...over.summary,
   }));
   const sessions = {
     create: jest.fn(),
@@ -132,7 +156,9 @@ describe("Workbench resume - own session list", () => {
       sessionId: SESSION_ID,
       status: "running",
       title: "workbench draft",
+      kind: "sop_authoring",
       createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
       sopId: SOP_ID,
     });
     const serialized = JSON.stringify(result);
@@ -237,5 +263,103 @@ describe("Workbench resume - detail projection", () => {
     // 另一个 ADMIN（非建单人）仍可看到批准按钮。
     const otherAdmin = await controller.getSession(SESSION_ID, ADMIN);
     expect(otherAdmin.approvalItems[0].canDecide).toBe(true);
+  });
+
+  it("新增投影：preview/callId/decidedAt/usage 与 toolCall callId/approvalId 全链透出", async () => {
+    const { controller } = makeHarness();
+    const detail = await controller.getSession(SESSION_ID, USER);
+
+    expect(detail.usage).toEqual({
+      total: 1200,
+      window: null,
+      input: 1200,
+      output: 300,
+      cache: null,
+      reasoning: null,
+    });
+    expect(detail.toolCalls[0]).toMatchObject({
+      callId: "call-sop-get",
+      approvalId: null,
+    });
+    expect(detail.approvalItems[0]).toMatchObject({
+      preview: PREVIEW,
+      callId: "call-sop-publish",
+      decidedAt: "2026-01-01T01:00:00.000Z",
+    });
+    const serialized = JSON.stringify(detail);
+    for (const forbidden of ["policyFingerprint", "argsJson", "resultJson"]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+  });
+
+  it("旧替身缺新字段时安全回落 null（列表 kind/updatedAt、详情 usage/callId/preview）", async () => {
+    const { controller } = makeHarness({
+      listItem: { kind: undefined, updatedAt: undefined },
+      summary: {
+        usage: undefined,
+        toolCalls: [
+          {
+            toolName: "sop_get",
+            status: "ok",
+            errorSummary: null,
+            createdAt: null,
+          },
+        ],
+        approvalItems: [
+          {
+            approvalKey: APPROVAL_KEY,
+            toolName: "sop_publish",
+            status: "pending",
+            reason: null,
+            decidedBy: null,
+            createdAt: null,
+            reviewUrl: null,
+          },
+        ],
+      },
+    });
+    const detail = await controller.getSession(SESSION_ID, USER);
+    expect(detail.usage).toBeNull();
+    expect(detail.toolCalls[0].callId).toBeNull();
+    expect(detail.toolCalls[0].approvalId).toBeNull();
+    expect(detail.approvalItems[0].preview).toBeNull();
+    expect(detail.approvalItems[0].callId).toBeNull();
+    expect(detail.approvalItems[0].decidedAt).toBeNull();
+
+    const list = await controller.listSessions({}, USER);
+    expect(list.items[0].kind).toBeNull();
+    expect(list.items[0].updatedAt).toBeNull();
+  });
+
+  it("controller 第二道白名单：sessionGrantEligible 按工具名重算（不信任上游布尔）", async () => {
+    const { controller } = makeHarness({
+      summary: {
+        approvalItems: [
+          {
+            approvalKey: "apr-eligible",
+            toolName: "stop_deployment",
+            status: "pending",
+            reason: null,
+            decidedBy: null,
+            createdAt: null,
+            reviewUrl: null,
+            sessionGrantEligible: false, // 上游旧值必须被重算覆盖
+          },
+          {
+            approvalKey: "apr-ineligible",
+            toolName: "sop_publish",
+            status: "pending",
+            reason: null,
+            decidedBy: null,
+            createdAt: null,
+            reviewUrl: null,
+            sessionGrantEligible: true, // 不得被上游伪造
+          },
+        ],
+      },
+    });
+    const detail = await controller.getSession(SESSION_ID, ADMIN);
+    expect(detail.approvalItems[0].sessionGrantEligible).toBe(true);
+    expect(detail.approvalItems[1].sessionGrantEligible).toBe(false);
   });
 });

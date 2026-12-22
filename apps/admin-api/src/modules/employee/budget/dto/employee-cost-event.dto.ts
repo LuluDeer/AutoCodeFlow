@@ -37,6 +37,11 @@ export const COST_EVENT_MAX_PAGE_SIZE = 100;
 /** 列表页码上限（深 OFFSET 防御，与 `PageQueryDto` 一致）。 */
 export const COST_EVENT_MAX_PAGE = 10_000;
 
+/** 成本事件 CSV 导出默认行上限（与员工使用情况导出一致）。 */
+export const COST_EVENT_EXPORT_DEFAULT_LIMIT = 10_000;
+/** 成本事件 CSV 导出硬上限（超过时服务层截断并追加有痕标记）。 */
+export const COST_EVENT_EXPORT_MAX_LIMIT = 10_000;
+
 /**
  * 过滤字段（列表与汇总共用一份声明）。
  *
@@ -118,6 +123,26 @@ export class EmployeeCostEventListQueryDto extends EmployeeCostEventFilterDto {
  * `forbidNonWhitelisted` 判 400，而不是静默忽略）。
  */
 export class EmployeeCostEventSummaryQueryDto extends EmployeeCostEventFilterDto {}
+
+/**
+ * `GET /employee-cost-events/export` 查询参数：过滤条件与列表 / 汇总逐字相同，
+ * 额外只接受 `limit`（导出行上限）。刻意**不接受** page / pageSize：导出永远
+ * 从最新一条开始，不做分页；多余参数在 `forbidNonWhitelisted` 下判 400。
+ */
+export class EmployeeCostEventExportQueryDto extends EmployeeCostEventFilterDto {
+  @ApiPropertyOptional({
+    default: COST_EVENT_EXPORT_DEFAULT_LIMIT,
+    maximum: COST_EVENT_EXPORT_MAX_LIMIT,
+    minimum: 1,
+    description: "导出行数上限（默认 10000，上限 10000；超出有痕截断）",
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(COST_EVENT_EXPORT_MAX_LIMIT)
+  limit?: number = COST_EVENT_EXPORT_DEFAULT_LIMIT;
+}
 
 /** 列表信封：data / total / page / pageSize（与其它分页端点同形）。 */
 export class EmployeeCostEventListDto {
