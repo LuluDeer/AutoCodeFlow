@@ -556,6 +556,16 @@
       "file": "apps/admin-api/test/project-last-admin-real-pg.e2e-spec.ts",
       "kind": "test-fixture",
       "reason": "R32 项目最后 admin 不变式真 PG 夹具：只连 *_test 库，独立 schema（prjla_*）+ 显式 search_path，只建/清本方 projects/project_members 行，断言并发移除/降级唯一 409 PROJECT_LAST_ADMIN，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/users-project-last-admin-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R33 用户删除/离职/停用最后管理员旁路真 PG 夹具：只连 *_test 库，独立 schema（r33upa_*）+ 显式 search_path，只造/清本方用户、项目成员与授权行，断言并发写唯一 409 PROJECT_LAST_ADMIN，不写生产表、不依赖会话时区"
+    },
+    {
+      "file": "apps/admin-api/test/aborted-approval-cleanup-real-pg.e2e-spec.ts",
+      "kind": "test-fixture",
+      "reason": "R33 中止会话审批收口真 PG 夹具：只连 *_test 库，独立 schema（r33apr_*）+ 显式 search_path，只造/清本方 session/approval/tool_call 行，断言 abort 与 grant 并发唯一赢家及事件落库，不写生产表、不依赖会话时区"
     }
   ]
 }

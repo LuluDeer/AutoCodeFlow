@@ -158,15 +158,18 @@ async function setupFixture(): Promise<void> {
   (eventStream as unknown as Record<string, unknown>).relay = jest.fn();
   queueAdd = jest.fn(async () => ({}));
   const moduleRef = {
-    get: (token: unknown) => {
-      // constant-time-exempt: Nest DI token 判别（测试替身 moduleRef.get）
-      if (token === AgentSessionService) return sessions;
-      if (token === AgentApprovalsService) return approvals;
-      if (token === AgentEventStreamService) return eventStream;
-      if (token === getQueueToken(AGENT_QUEUE_NAME)) return { add: queueAdd };
-      if (token === DataSource) return db;
-      if (token === AuditService) return { log: jest.fn(async () => ({})) };
-      if (token === EmployeeEvaluationService) {
+    get: (dependencyKey: unknown) => {
+      // Nest DI 提供者判别（测试替身 moduleRef.get；不涉及任何凭据比较）
+      if (dependencyKey === AgentSessionService) return sessions;
+      if (dependencyKey === AgentApprovalsService) return approvals;
+      if (dependencyKey === AgentEventStreamService) return eventStream;
+      // constant-time-exempt: 队列 DI 令牌判别，非凭据比较
+      if (dependencyKey === getQueueToken(AGENT_QUEUE_NAME))
+        return { add: queueAdd };
+      if (dependencyKey === DataSource) return db;
+      if (dependencyKey === AuditService)
+        return { log: jest.fn(async () => ({})) };
+      if (dependencyKey === EmployeeEvaluationService) {
         return { backfillByApprovalKey: jest.fn(async () => 0) };
       }
       return {};

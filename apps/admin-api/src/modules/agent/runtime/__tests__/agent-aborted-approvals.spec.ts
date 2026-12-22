@@ -90,6 +90,7 @@ function harness(
     (over.withApprovals === false ? null : approvals) as never,
   );
   (svc as Any).tryAppendEvent = jest.fn(async () => 11);
+  (svc as Any).findEventSeqByRef = jest.fn(async () => 7);
   return {
     svc,
     sessions,
@@ -132,7 +133,7 @@ describe("R33 中止会话审批收口 — finish(aborted)", () => {
     expect(
       (h.toolCalls.update.mock.calls[0] as Any[])[1].errorMessage,
     ).toContain("admin");
-    // ③ 事件：session_finished + tool_call_status_changed(denied)，后者因果边 NULL
+    // ③ 事件：session_finished + tool_call_status_changed(denied)，后者因果边指向 tool_call_recorded
     const appended = (h.svc as Any).tryAppendEvent.mock.calls as Array<
       [string, Any]
     >;
@@ -140,7 +141,7 @@ describe("R33 中止会话审批收口 — finish(aborted)", () => {
       ([, ev]) => ev.kind === "tool_call_status_changed",
     );
     expect(statusChanged?.[1]).toMatchObject({
-      causedBySeq: null,
+      causedBySeq: 7,
       payload: {
         toolCallId: "tc-a",
         status: "denied",

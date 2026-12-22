@@ -20,21 +20,25 @@ import { AgentStep, type AgentStepRole } from "../entities/agent-step.entity";
 import { buildStalledPredicate } from "./agent-stalled-thresholds";
 import type { RunOptions } from "./agent-job-options";
 import { clampPagination } from "./agent-pagination";
+import { buildEventBody } from "./agent-session-content";
+import {
+  settleAbortedSessionApprovals,
+  settleVerificationOnFinish,
+  type AgentSessionFinishStatus,
+} from "./agent-session-finish.collaborator";
 import {
   AgentToolCall,
   type AgentToolCallStatus,
   type AgentToolTier,
 } from "../entities/agent-tool-call.entity";
-import {
-  toAgentEventBody,
-  type AgentEventBody,
-  type AgentEventInput,
-  type AgentEventKind,
+import type {
+  AgentEventInput,
+  AgentEventKind,
 } from "../entities/agent-event.entity";
 // S7-G1 第五阶段：事件正文必须脱敏。用**共享实现**（本轮刚从 tool-executor 抽出的
 // `agent-sanitize.util`），不在这里写第二套正则——安全控制上的复制等于下一次漂移，
 // 详见该文件头注与 `agent-event.entity.ts` 的 payload 头注。
-import { sanitizeResult, sanitizeString } from "../tools/agent-sanitize.util";
+import { sanitizeResult } from "../tools/agent-sanitize.util";
 // 主表脱敏用**共享实现本体**（不带 maxLength）——见 redactForStorage 的注释。
 import { sanitizeSecrets } from "../../../common/utils/sanitize-secrets.util";
 import { AgentBudgetService } from "./agent-budget.service";
@@ -57,6 +61,11 @@ import {
   isOwnUniqueViolation,
 } from "./agent-unique-violation.util";
 /** 本文件的短别名（仅为了让调用点落在 print width 内）。 */
+export {
+  buildEventBody,
+  parseVerificationVerdict,
+  redactEventBodyText,
+} from "./agent-session-content";
 const EVENT_SEQ_UQ = AGENT_UNIQUE_CONSTRAINTS.eventSeq;
 /**
  * owner-session-dedup-db：sop_review 去重索引名。名字以**迁移**为准
@@ -327,55 +336,6 @@ export class EventSeqContiguityError extends Error {
 }
 
 /**
- * S7-G1 第五阶段：**正文的脱敏**（**复用共享实现**，不写第二套规则）。
- *
- * ## 规则本体只有一份
- * 规则来自 `tools/agent-sanitize.util.ts` 的 `sanitizeString`（转发到全仓唯一的
- * `common/utils/sanitize-secrets.util.ts`）：S-10 口径 + 键名剥离 + S1-C3 小写凭据。
- * 事件正文、步正文、工具错误文案三处**共用同一个函数**——安全控制上的复制等于
- * 下一次漂移（通知面就丢过小写凭据规则，见 `sanitize-secrets.util.ts` 头注）。
- *
- * ## 为什么**主表**也要脱敏（而不只是事件表）
- * 事件表（`agent_events`）是 append-only 的**取证副本**；主表
- * （`agent_steps.content` / `agent_tool_calls.errorMessage`）是**被读回来再外发**的
- * 权威源——三处读面都直接把它带出去：
- *   ① **上下文重建**：`rebuildMessages` 把 `step.content` 与台账行的
- *      `errorMessage` 回灌给模型（`replayedToolResult`）⇒ 凭据会被**再次外发给
- *      LLM provider**。事件表里那份脱敏副本管不到这一跳；
- *   ② **会话导出 / 详情 API**：`GET /agent/sessions/:id/export` 与详情接口原样
- *      返回 steps / toolCalls ⇒ 事件表的脱敏副本同样救不了这一跳；
- *   ③ **投影快照回落**：事件正文缺失时（存量事件 / 旁路写失败）投影回读主表行
- *      来渲染 ⇒ 主表明文会出现在审计投影里。
- *
- * ## 保留期（为什么说主表的脱敏比事件表更关键）
- * 事件表默认 180 天；主表侧的保留期是**分档且不完整**的：终态会话的 steps
- * 90 天、read 档 tool_calls 30 天，而**非终态会话**的 steps 与 read 档
- * tool_calls 不在清理谓词内（谓词要求会话终态）⇒ 事实上**没有保留期**；
- * write/dangerous 档 180 天（与事件表同档，但读面更多、保留期不短于事件表）。
- * 结论：明文在主表里的**暴露窗口不短于**事件表，在无保留期的那部分（非终态会话）
- * 反而更长——主表恰恰是「明文留存」的那一面。
- *
- * **而会话行（`agent_sessions`）比步骤行更极端：行永不删除。** 保留期只清
- * `agent_steps` / `agent_tool_calls` / `agent_approvals` / `agent_events`
- * （见 `agent-session-retention.service.ts`，谓词里 `agent_sessions` 只作为
- * 存在性判断出现）⇒ 会话行的正文一旦明文写入就是**永久留存**，没有任何窗口
- * 会把它清掉。它还有两条额外的外发读面：`summary` / `errorMessage` 进通知正文
- * （`AgentNotifyService.sessionFinished`，出口层有 `sanitizeNotificationText`
- * 兜底，但**库里的原文没有**）、`resultJson.conclusion` 被执行详情/导出 API
- * 原样返回。
- *
- * ## 两列同名 `resultJson`，纪律**不同**
- *   · `agent_tool_calls.resultJson`（工具结果）：上游 `ToolExecutorService` 已过
- *     `sanitizeResult`，本层**不再**脱敏——幂等但浪费，且结构脱敏跑第二遍会把
- *     成品（`AUTOFLOW_TOKEN=[REDACTED]`）再打一次码。
- *   · `agent_sessions.resultJson`（模型最终结论 `{ conclusion }`）：上游**零脱敏**，
- *     因此在 `finish()` 写入点用 `redactSessionResultForStorage` 打码。
- */
-export function redactEventBodyText(raw: string): string {
-  return sanitizeString(raw);
-}
-
-/**
  * 主表正文的脱敏（`agent_steps.content` / `agent_tool_calls.errorMessage`）：
  * **只打码、不截断**。
  *
@@ -463,82 +423,6 @@ export function redactContextForStorage(
 ): Record<string, unknown> | null {
   if (raw == null) return null;
   return sanitizeResult(raw) as Record<string, unknown>;
-}
-
-/**
- * 把一个「字符串 / 对象 / 空」的正文值包成事件正文信封（`payload.body.<slot>`）。
- *
- * 两种输入形态的来源不同，处理顺序也**必须**不同：
- *   · **字符串**（步 `content`、`errorMessage`）：就是自由文本，直接过文本规则
- *     （`redactEventBodyText`）。这里 `KEY=value` 形态是真实存在的（日志行、
- *     curl 命令），文本规则正是为它准备的。
- *   · **对象**（台账 `resultJson`）：**先按结构脱敏再序列化**（`sanitizeResult`：
- *     键名命中 `SECRET_KEYS_RE` 的整键替换 + 逐字符串走文本规则），**不能**反过来。
- *     实测反过来的后果：`{"env":"AUTOFLOW_TOKEN=abc123","password":"hunter2"}` 这种
- *     **紧凑 JSON 没有空白**，`([A-Z_]{3,}\s*=\s*)[^\s\n]+` 的 `[^\s\n]+` 会一路
- *     吃到整串结尾，正文被吞成 `{"env":"AUTOFLOW_TOKEN=[REDACTED]`——键名规则再也
- *     没有机会命中 `password`，而且事件里的正文凭空少了半截。
- *     结构化脱敏后**不再**跑第二遍文本规则：同一段 JSON 里若含 `AUTOFLOW_TOKEN=[REDACTED]`
- *     这样的成品，第二遍又会被贪婪匹配吞掉一次。
- *
- * 返回 null 的两种情况都要**如实**：没有值、空串。无法序列化的值（BigInt/函数）
- * 用可断言的占位 `[UNSERIALIZABLE]`——「没有正文」与「正文写不进去」不能靠 null
- * 混为一谈；「正文太大被截」另有 `truncated`。
- */
-export function buildEventBody(value: unknown): AgentEventBody | null {
-  // `== null` 同时覆盖 null 与 undefined —— 与本文件 `redactNullableText` /
-  // `redactContextForStorage` 的同款写法一致（一处判据，不写两遍等价比较）。
-  if (value == null) return null;
-
-  if (typeof value === "string") {
-    if (value.length === 0) return null;
-    return toAgentEventBody(redactEventBodyText(value), value);
-  }
-
-  // 原文与脱敏后的副本各序列化一次：前者只用于 `originalBytes`（「原文多长」是
-  // 事实，不该被脱敏的增删改写），后者才是落库正文。
-  let rawJson: string;
-  try {
-    rawJson = JSON.stringify(value);
-  } catch {
-    return toAgentEventBody("[UNSERIALIZABLE]");
-  }
-  if (rawJson === undefined) return null;
-
-  let sanitizedJson: string;
-  try {
-    sanitizedJson = JSON.stringify(sanitizeResult(value));
-  } catch {
-    sanitizedJson = "[UNSERIALIZABLE]";
-  }
-  if (sanitizedJson === undefined) sanitizedJson = "[UNSERIALIZABLE]";
-  return toAgentEventBody(sanitizedJson, rawJson);
-}
-
-/**
- * 切片 D1：SOP 交付复核终态解析（纯函数，`finish` 的 verify: 旁路消费）。
- *
- * 约定：复核会话的 instruction 要求最终回复以单独一行
- * `VERDICT: pass|fail|unclear` 开头（sop.service.ts spawnVerificationSession）。
- * 解析纪律：
- *  · `resultJson.conclusion`（runtime succeeded 收敛点的最终 assistant 正文，
- *    已脱敏）是唯一输入；空 / 非字符串 = unclear；
- *  · VERDICT 行必须在**开头**（instruction 是这样要求的，且防止模型在
- *    正文中间引用该字样造成误判）；
- *  · 大小写不敏感、容忍行首/行尾空白——正文是模型自由文本，解析器按约定
- *    宽松收敛；
- *  · 解析不到 = `unclear`（fail-closed：没有可机器判定的结论，本身就是
- *    一种如实的验收结论，绝不落 passed）。
- */
-export function parseVerificationVerdict(
-  conclusion: unknown,
-): "passed" | "failed" | "unclear" {
-  if (typeof conclusion !== "string") return "unclear";
-  const head = conclusion.slice(0, 2000);
-  const m = /^\s*VERDICT:\s*(pass|fail|unclear)\b/i.exec(head);
-  if (!m) return "unclear";
-  const v = m[1].toLowerCase();
-  return v === "pass" ? "passed" : v === "fail" ? "failed" : "unclear";
 }
 
 /** 记录一次工具调用的输入。 */
@@ -1135,121 +1019,31 @@ export class AgentSessionService {
   }
 
   /**
-   * R33 P1：会话被中止后的审批/台账收口（单一事实源）。
+   * R33 P1：会话被中止后的审批/台账收口（实现见
+   * `agent-session-finish.collaborator.ts`，保留本方法以维持既有调用关系）。
    *
-   * `finish(id, "aborted")` 命中后调用；`requestAbort` 对已中止的会话也会幂等
-   * 重放一次（修复历史遗留或上次收口失败留下的幽灵单）。两步都靠条件写：
-   *   ① 本会话仍 `pending` 的审批单 → `expired` + `system:session-aborted`
-   *      （`AgentApprovalsService.expirePendingForSession`；与人工决定并发时
-   *      由数据库行锁决出唯一赢家，不覆盖 granted/denied/consumed）；
-   *   ② 真正被本次收口的审批单对应的 `awaiting_approval` 工具调用 → `denied`
-   *      （`settleToolCallByApprovalId` 条件写；并补一条
-   *      `tool_call_status_changed` 事件，保持事件投影与台账一致）。
-   *
-   * 幂等：第二次调用审批命中 0 行、台账条件写命中 0 行。
-   * 旁路纪律：任何一步失败只 warn 并尽力继续，绝不抛出——会话终态已经落库，
-   * 收口失败不能反向阻断 abort 广播/通知。
+   * `finish(id, "aborted")` 与 `requestAbort` 的幂等重放都经本方法；旁路纪律：
+   * 任何一步失败只 warn 并尽力继续，绝不抛出——会话终态已落库。
    */
   async settleApprovalsForAbortedSession(
     sessionId: string,
     actor = "system",
     now: Date = new Date(),
   ): Promise<{ expired: number; settled: number }> {
-    if (
-      !this.approvals ||
-      typeof this.approvals.expirePendingForSession !== "function"
-    ) {
-      return { expired: 0, settled: 0 };
-    }
-    let expired = 0;
-    let expiredKeys: string[] = [];
-    try {
-      const result = await this.approvals.expirePendingForSession(
-        sessionId,
-        "system:session-aborted",
-        now,
-      );
-      expired = Number(result?.expired ?? 0);
-      expiredKeys = Array.isArray(result?.approvalKeys)
-        ? result.approvalKeys.filter(
-            (key): key is string => typeof key === "string",
-          )
-        : [];
-    } catch (err: unknown) {
-      this.logger.warn(
-        `aborted-session approval expiry failed (bypass): session=${sessionId} — ` +
-          `${err instanceof Error ? err.message : String(err)}`,
-      );
-      return { expired: 0, settled: 0 };
-    }
-
-    let settled = 0;
-    for (const approvalKey of expiredKeys) {
-      try {
-        const affected = await this.settleToolCallByApprovalId(
-          approvalKey,
-          "denied",
-          `会话已被 ${redactForStorage(actor)} 中止（审批单 ${approvalKey} 已失效）——不得执行该调用`,
-        );
-        settled += affected;
-        if (affected > 0) {
-          await this.appendAbortedApprovalSettledEvent(sessionId, approvalKey);
-        }
-      } catch (err: unknown) {
-        this.logger.warn(
-          `aborted-session tool-call settle failed (bypass): session=${sessionId} approval=${approvalKey} — ` +
-            `${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
-    if (expired > 0) {
-      this.logger.log(
-        `Agent aborted-session approvals closed: session=${sessionId} expired=${expired} settled=${settled}`,
-      );
-    }
-    return { expired, settled };
-  }
-
-  /**
-   * 中止收口把台账行 settle 成 `denied` 后补 `tool_call_status_changed`（旁路，
-   * 永不抛出）。payload 形状与 `appendToolCallStatusChangedEvent` 逐字段同形；
-   * 中止不是人工 `approval_decided`，因果边显式 NULL（不伪造一条决定事件）。
-   */
-  private async appendAbortedApprovalSettledEvent(
-    sessionId: string,
-    approvalKey: string,
-  ): Promise<void> {
-    try {
-      const rows = await this.listToolCalls(sessionId);
-      for (const row of rows) {
-        if (row.approvalId !== approvalKey) continue;
-        if (row.status !== "denied" || !row.toolCallId) continue;
-        await this.tryAppendEvent(sessionId, {
-          kind: "tool_call_status_changed",
-          causedBySeq: null,
-          payload: {
-            toolCallId: row.toolCallId,
-            toolName: row.toolName,
-            tier: row.tier,
-            status: row.status,
-            durationMs: row.durationMs ?? 0,
-            resultTruncated: row.resultTruncated === true,
-            hasResult: (row.resultJson ?? null) !== null,
-            errorMessage: row.errorMessage ? "present" : null,
-            body: {
-              result: buildEventBody(row.resultJson),
-              error: buildEventBody(row.errorMessage),
-            },
-          },
-        });
-      }
-    } catch (err: unknown) {
-      this.logger.warn(
-        `agent_events append failed (bypass — abort cleanup unaffected): ` +
-          `session=${sessionId} kind=tool_call_status_changed key=${approvalKey} — ` +
-          `${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    return settleAbortedSessionApprovals(
+      {
+        approvals: this.approvals,
+        settleToolCallByApprovalId: this.settleToolCallByApprovalId.bind(this),
+        listToolCalls: this.listToolCalls.bind(this),
+        tryAppendEvent: this.tryAppendEvent.bind(this),
+        findEventSeqByRef: this.findEventSeqByRef.bind(this),
+        logger: this.logger,
+        redactForStorage,
+      },
+      sessionId,
+      actor,
+      now,
+    );
   }
 
   // ── 状态迁移 ────────────────────────────────────────────────────
@@ -1545,10 +1339,7 @@ export class AgentSessionService {
    */
   async finish(
     id: string,
-    status: Exclude<
-      AgentSessionStatus,
-      "pending" | "running" | "waiting_input"
-    >,
+    status: AgentSessionFinishStatus,
     options: {
       result?: Record<string, unknown> | null;
       summary?: string | null;
@@ -1648,39 +1439,11 @@ export class AgentSessionService {
       },
     });
 
-    // 切片 D1：SOP 交付复核（triggerSource = `verify:<assignmentId>`）终态回写。
-    // 挂钩点选在 finish 而不是 runtime 的 succeeded 收敛点：finish 是**全部**
-    // 终态来源（succeeded/failed/aborted/budget_exceeded + controller abort）的
-    // 唯一条件写收敛点（stale sweep 除外，但它不针对 verify 会话的结论语义）。
-    // 只挂 `succeeded`：failed/aborted 等非正常收敛没有可解析的 VERDICT 正文，
-    // 工单保持在 unverified（可见的「验了没得出结论」），不伪造结论。
-    // 独立 try/catch（旁路纪律同 tryAppendEvent / approvalWakeupProbe）：
-    // 解析与回写的任何失败只 warn，绝不影响会话终态已落库的事实与后续通知。
-    if (
-      status === "succeeded" &&
-      session.triggerSource?.startsWith("verify:")
-    ) {
-      const assignmentId = session.triggerSource.slice("verify:".length);
-      const verdict = parseVerificationVerdict(
-        (session.resultJson as Record<string, unknown> | null)?.conclusion,
-      );
-      if (this.verificationSettle) {
-        try {
-          await this.verificationSettle(assignmentId, verdict);
-        } catch (err) {
-          this.logger.warn(
-            `verification settle failed (bypass — session finish unaffected): ` +
-              `session=${id} assignment=${assignmentId} verdict=${verdict} — ` +
-              `${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      } else {
-        this.logger.warn(
-          `verification settle port not attached; verdict unresolved: ` +
-            `session=${id} assignment=${assignmentId} verdict=${verdict}`,
-        );
-      }
-    }
+    // 切片 D1：SOP 交付复核终态回写（旁路纪律见 collaborator）。
+    await settleVerificationOnFinish(id, session, status, {
+      getVerificationSettle: () => this.verificationSettle,
+      logger: this.logger,
+    });
 
     // P4 通知：`finish` 是**通知**的唯一收敛点，在这里通知一次即覆盖
     // runtime 的 succeeded/failed/budget_exceeded 与 controller 的 abort。
