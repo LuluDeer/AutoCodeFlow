@@ -16,6 +16,7 @@ const http = require('http');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { ensureWorkbench } = require('./ia-navigation');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 const ELECTRON_BIN = require('electron');
@@ -43,7 +44,7 @@ test.describe('中台连接状态真机链路', () => {
     try {
       app = await electron.launch({
         executablePath: ELECTRON_BIN,
-        args: ['--lang=zh-CN', APP_ENTRY],
+        args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
         env: {
           ...process.env,
           LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8',
@@ -78,8 +79,8 @@ test.describe('中台连接状态真机链路', () => {
       }), { c: curCfg, url: adminUrl, token: SECRET_TOKEN });
       expect(saved.ok).toBe(true);
 
-      // ② 切到工作台 tab，打开连接与设备弹层（ConnectionPanel 在弹层内渲染）
-      await win.locator('#workbench-tab').click();
+      // ② 切到工作台（R33 IA 默认即工作台），打开连接与设备弹层（ConnectionPanel 在弹层内渲染）
+      await ensureWorkbench(win);
       await win.locator('[data-testid="wb-connection-status"]').click();
       const conn = win.locator('.localwb-connection');
       await expect(conn).toBeVisible({ timeout: 10_000 });

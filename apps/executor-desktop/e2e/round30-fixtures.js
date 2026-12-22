@@ -16,6 +16,7 @@ const path = require('path');
 const { expect, _electron: electron } = require('@playwright/test');
 
 const { NOW, DEFAULT_WORKSPACE, PROVIDER, makeSession } = require('./round29-fixtures');
+const { switchToTab } = require('./ia-navigation');
 
 const ELECTRON_BIN = require('electron');
 const STUB_ENTRY = path.join(__dirname, 'round30-stub.js');
@@ -151,11 +152,10 @@ async function openInspectorFiles(ctx) {
   return inspector;
 }
 
-/** 打开设置 tab（#config-tab → #config-panel）并等待首屏配置加载完成。 */
+/** 打开设置工作区（命令中心 cc-entry-nav-config → #config-panel）并等待首屏配置加载完成。 */
 async function openSettingsTab(ctx) {
   const { win } = ctx;
-  await win.locator('#config-tab').click();
-  await expect(win.locator('#config-tab')).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
+  await switchToTab(win, 'config');
   const panel = win.locator('#config-panel');
   await expect(panel).toBeVisible({ timeout: 10000 });
   await expect(panel.locator('[data-testid="settings-back-to-workbench"]')).toBeVisible({ timeout: 10000 });

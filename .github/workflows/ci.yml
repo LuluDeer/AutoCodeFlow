@@ -3875,7 +3875,9 @@ jobs:
   #   · 于是它长期无人发现地腐烂：首次在 PR 上真跑即全红，且藏着两个**互相
   #     独立**的根因（locale 未钉死 + preload 通道白名单漂移 4 项，
   #     见 b5568188 / 0e315453）。一个从不运行的守卫等于没有守卫。
-  # 偶发 flake 由 playwright.config.js 的 `retries: CI ? 2 : 0` 吸收，不再以
+  # 偶发 flake 由 playwright.config.js 的 `retries: CI ? 1 : 0` 吸收（R37 从 2 收敛到 1：
+  # IA 选择器漂移期 12 例×3 次×~32s 会把 20min job 拖到超时取消；降重试不删用例、
+  # 不放宽断言），不再以
   # "可能偶发"为由整体不跑。
   desktop-e2e-smoke:
     if: (github.event_name != 'schedule') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]')

@@ -39,6 +39,7 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
   './context-budget': loadTsModule(resolve(root, 'context-budget.ts')),
   './followup-texts': { tFollow: (key) => key },
 });
+let controllerModule = null;
 
 // ── PERF-01 ────────────────────────────────────────────────────────────────
 {
@@ -144,7 +145,11 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
     '../../pages/config/local-model-form': { localModelConfigEvent: () => '', markLocalModelConfigRequested: () => undefined },
     '../../pages/config/use-local-model-deeplink': { markLocalModelWorkbenchRequested: () => undefined },
     '../api': {},
-    '../view-model': { isRelayModel: (model) => model === 'relay', codeExecutionOff: () => false, enabledProviders: () => [] },
+    '../view-model': {
+      isRelayModel: (model) => model === 'relay', codeExecutionOff: () => false,
+      enabledProviders: () => [],
+      isUnseenSessionId: vm.isUnseenSessionId, mergeSessionIntoList: vm.mergeSessionIntoList,
+    },
     '../types': { RELAY_MODEL_ID: 'relay' },
     './shared': { t: (key) => key },
     '../texts': { lt: (key) => key },
@@ -170,6 +175,7 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
       mergeInjectedMessages: () => [],
     },
   });
+  controllerModule = controller;
   assert.equal(controller.EVENT_SESSION_CACHE_LIMIT, 50, 'PERF-04：事件回填缓存上限 50 条');
 
   const longSession = (id) => ({
@@ -217,4 +223,78 @@ const vm = loadTsModule(resolve(root, 'view-model.ts'), {
   assert.ok(controllerSrc.includes('eventSessionsRef.current.delete(id);'), 'PERF-04：forgetSessionId 保持删除事件缓存');
 
   console.log('R388 PERF-04 自检: 30/50/100 会话 LRU/摘要化/命中提升/删除接线 断言通过');
+}
+
+// ── R37 终态门：取消后迟到的 step:running 不得把 UI 覆写回 running ────────────
+{
+  const mk = (status, updatedAt, steps = [], extra = {}) => ({
+    id: 's1', title: '取消竞态', goal: '复现', workspaceRoot: '/tmp/demo', status,
+    createdAt: '2026-12-23T00:00:00.000Z', updatedAt, model: 'local/demo',
+    steps, approvals: [], ...extra,
+  });
+  const makeHarness = () => {
+    let sessions = [];
+    let detail = null;
+    const knownIdsRef = { current: new Set() };
+    const autoSelectedIdRef = { current: null };
+    const selectedRef = { current: 's1' };
+    const includeDeletedRef = { current: false };
+    const eventSessionsRef = { current: new Map() };
+    const terminalSessionsRef = { current: new Map() };
+    const send = (type, session) => controllerModule.applyLocalAgentEvent(
+      { sessionId: session.id, type, session },
+      knownIdsRef, autoSelectedIdRef, selectedRef, includeDeletedRef,
+      eventSessionsRef, (id) => { selectedRef.current = id; },
+      (updater) => { sessions = typeof updater === 'function' ? updater(sessions) : updater; },
+      (s) => { detail = s; },
+      () => undefined, () => undefined, terminalSessionsRef,
+    );
+    return {
+      send,
+      get sessions() { return sessions; },
+      get detail() { return detail; },
+      terminalSessionsRef,
+    };
+  };
+
+  // 真 Electron 复现顺序（开 Inspector）：status:cancelled ×2 → 迟到 step:running。
+  const h = makeHarness();
+  const cancelled = mk('cancelled', '2026-12-23T00:00:02.000Z', [], { error: '用户取消' });
+  h.send('status', cancelled);
+  h.send('status', { ...cancelled, updatedAt: '2026-12-23T00:00:03.000Z' });
+  const lateStep = mk('running', '2026-12-23T00:00:04.000Z', [
+    { seq: 1, kind: 'tool', summary: '工作区只读预检', timestamp: '2026-12-23T00:00:01.000Z' },
+  ]);
+  h.send('step', lateStep);
+  assert.equal(h.detail.status, 'cancelled', 'R37：迟到 step:running 不得把 detail 从 cancelled 覆写为 running');
+  assert.equal(h.detail.error, '用户取消', 'R37：终态失败元数据不被迟到 step 清空');
+  assert.equal(h.sessions[0].status, 'cancelled', 'R37：列表状态条同样保持 cancelled');
+  assert.equal(h.detail.steps.length, 1, 'R37：终态后的合法收尾步骤仍允许追加');
+  assert.equal(h.terminalSessionsRef.current.get('s1').status, 'cancelled', 'R37：终态缓存保持 cancelled');
+
+  // 不开 Inspector 的正常顺序：step:running → status:cancelled ×2。
+  const normal = makeHarness();
+  normal.send('step', mk('running', '2026-12-23T00:00:01.000Z'));
+  normal.send('status', cancelled);
+  normal.send('status', { ...cancelled, updatedAt: '2026-12-23T00:00:03.000Z' });
+  assert.equal(normal.detail.status, 'cancelled', 'R37：正常取消路径不受影响');
+
+  // 新会话 / 终态后重新发起：更新的 status:running 允许正常推进，随后 step 也正常。
+  const fresh = makeHarness();
+  fresh.send('status', { ...mk('running', '2026-12-23T00:00:01.000Z'), id: 'new1' });
+  assert.equal(fresh.detail.status, 'running', 'R37：新会话正常进入 running');
+  assert.equal(fresh.sessions[0].id, 'new1', 'R37：新会话自动选中并进入列表');
+  fresh.send('status', cancelled);
+  fresh.send('status', mk('running', '2026-12-23T00:00:05.000Z'));
+  assert.equal(fresh.detail.status, 'running', 'R37：终态后更新的 status 事件允许重新发起');
+  fresh.send('step', mk('running', '2026-12-23T00:00:06.000Z'));
+  assert.equal(fresh.detail.status, 'running', 'R37：新一轮的 step 事件正常推进');
+
+  // 陈旧 status:running（时间戳早于终态）同样不得逆转终态。
+  const stale = makeHarness();
+  stale.send('status', cancelled);
+  stale.send('status', mk('running', '2026-12-23T00:00:01.000Z'));
+  assert.equal(stale.detail.status, 'cancelled', 'R37：时间戳更旧的 status:running 不得逆转终态');
+
+  console.log('R37 终态门自检: 取消后迟到 step/正常取消/新会话/重新发起/陈旧 status 断言通过');
 }

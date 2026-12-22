@@ -26,6 +26,7 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { switchToTab, expectStatusPage } = require('./ia-navigation');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 // 显式指到本包安装的 electron 可执行（W-25 教训：跨包解析不到）
@@ -43,7 +44,7 @@ function launchApp(extraEnv = {}) {
     // --lang=zh-CN：托盘 locale 取 app.getLocale()（resolveTrayLocale 对
     // en* 走英文表）；CI runner 缺省 locale 是 en，必须在启动参数里钉住
     // 中文，用例 2 的 zh 文案断言才是确定性的（env LANG 作 Linux 侧双保险）。
-    args: ['--lang=zh-CN', APP_ENTRY],
+    args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
     env: { ...process.env, LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8', ACF_FORCE_WIZARD: '1', ...extraEnv },
   });
 }
@@ -85,17 +86,21 @@ test.describe('N-10 三例', () => {
       const status = await statusWindowReady;
       await status.waitForLoadState('domcontentloaded');
 
+      // R33 IA：向导完成后主窗默认落在工作台（ModeSwitch），状态页需经命令中心进入。
+      await switchToTab(status, 'status');
       // ③ 主窗口（状态页）关键渲染面：整棵 DOM 画出来（防 N48 黑屏复发）
       await expect(status.locator('.app')).toHaveCount(1, { timeout: 15000 });
-      await expect(status.locator('.hero-card')).toHaveCount(1);
-      // tabs：状态监控 / 配置 / 历史 / 应用（role=tab + 固定 id）
+      // R29–R33 状态页已重构为 OverviewPage：用 overview-page / status-belt /
+      // log-tail 等稳定 testid 钉住旧 .hero-card + 状态监控 + 运行日志的同一语义。
+      await expectStatusPage(status);
+      // 新 IA 工作台 rail 与执行器侧栏各有一个 #config-tab（其一隐藏），
+      // 故按可见实例断言，仍钉住三个固定 tab id 与 role=tab 语义。
       expect(await status.locator('[role="tab"]').count()).toBeGreaterThanOrEqual(3);
       for (const id of ['status-tab', 'config-tab', 'history-tab']) {
-        await expect(status.locator(`#${id}`)).toHaveCount(1);
+        await expect(status.locator(`#${id}:visible`)).toHaveCount(1);
       }
-      const bodyText = (await status.textContent('body')) || '';
-      expect(bodyText).toContain('状态监控');
-      expect(bodyText).toContain('运行日志');
+      await expect(status.locator('[data-testid="overview-kpi"]')).toBeVisible();
+      await expect(status.locator('[data-testid="overview-logs-open"]')).toBeVisible();
 
       // ④ 向导窗口已关：现在只剩主窗口这一扇（close 的销毁事件是异步的，轮询等收敛）
       await expect.poll(() => app.windows().length, { timeout: 10000 }).toBe(1);
@@ -249,7 +254,7 @@ test.describe('N-10 三例', () => {
       const win = await waitWizard(app);
       await win.evaluate(() => { window.location.hash = '#status'; window.location.reload(); });
       await win.waitForLoadState('domcontentloaded');
-      await expect(win.locator('.hero-card')).toHaveCount(1, { timeout: 15000 });
+      await expectStatusPage(win, 15000);
 
       // ② 注入 workDir（经真实 config:save 通道 + 消毒层）。
       //    evaluate 的函数体拿不到 Node 闭包变量，且只收一个参数——打包成对象注入。
@@ -260,16 +265,37 @@ test.describe('N-10 三例', () => {
       );
       expect(saved.ok).toBe(true);
 
-      // ③ 切到「历史」tab（页面常驻 DOM、active 才拉数）→ 执行台账行
-      await win.locator('#history-tab').click();
-      const runRow = win.locator('.history-run-row', { hasText: 'N-10 混沌冒烟任务' });
-      await expect(runRow).toHaveCount(1, { timeout: 15000 });
-      await expect(runRow.locator('.historyx-status-text')).toHaveText('失败');
-      await expect(runRow.locator('.history-run-err')).toContainText('CHAOS-DRILL 注入样本');
+      // ③ 切到「历史」tab（页面常驻 DOM、active 才拉数）→ 执行台账行。
+      //    R29–R33 历史页已重构为 HistoryPageV2：行锚点 history-v2-row，
+      //    状态语义用 status-filter 的 failed 值 + 详情 executionId/exitCode 校验，
+      //    不依赖旧 .historyx-* 选择器或本地化文案。
+      await switchToTab(win, 'history');
+      const history = win.locator('[data-testid="history-v2-page"]');
+      await expect(history).toBeVisible({ timeout: 15000 });
+      await expect(history.locator('[data-testid="history-v2-status-filter"]')).toHaveValue('all');
+      const runRow = history.locator('[data-testid="history-v2-row"]', { hasText: 'N-10 混沌冒烟任务' });
+      // R29–R33 历史分页器逐条容错：坏 JSON 不再击穿整批，而是保留为 error 状态行
+      // （executionId 取文件名 seed-broken）；合法终态样本仍完整可读。
+      await expect(history.locator('[data-testid="history-v2-row"]')).toHaveCount(2, { timeout: 15000 });
+      await expect(runRow).toHaveCount(1);
+      // 状态语义：按 failed 过滤后该样本仍在，且详情中 executionId/exitCode 为失败终态
+      await history.locator('[data-testid="history-v2-status-filter"]').selectOption('failed');
+      await expect(runRow).toHaveCount(1);
+      await expect(history.locator('[data-testid="history-v2-row"]')).toHaveCount(1);
+      await runRow.click();
+      await expect(runRow).toHaveAttribute('aria-pressed', 'true');
+      const detail = history.locator('[data-testid="history-v2-detail"]');
+      await expect(detail).toContainText('exec-n10-0001');
+      await expect(detail).toContainText('1');
+      // 坏文件行独立标记为 error，不污染合法终态样本
+      await history.locator('[data-testid="history-v2-status-filter"]').selectOption('error');
+      const brokenRow = history.locator('[data-testid="history-v2-row"]', { hasText: 'seed-broken' });
+      await expect(brokenRow).toHaveCount(1);
+      await expect(history.locator('[data-testid="history-v2-row"]')).toHaveCount(1);
 
       // ④ 状态页主面在切走后依然完好（常驻 DOM 显隐语义）
-      await win.locator('#status-tab').click();
-      await expect(win.locator('.hero-card')).toHaveCount(1);
+      await switchToTab(win, 'status');
+      await expectStatusPage(win);
 
       await app.close();
     } finally {

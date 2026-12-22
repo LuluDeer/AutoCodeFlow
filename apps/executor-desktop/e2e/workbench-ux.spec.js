@@ -735,7 +735,7 @@ test.describe('新工作台 IA 真机 DOM 验收', () => {
       const card = panel.locator('[data-testid="wb-action-error"]');
       await expect(card).toBeVisible();
       await card.locator('[data-testid="wb-action-error-config"]').click();
-      await expect(win.locator('#config-tab')).toHaveAttribute('aria-selected', 'true');
+      await expect(win.locator('#config-panel')).toBeVisible();
     } finally {
       await ctx.close();
     }

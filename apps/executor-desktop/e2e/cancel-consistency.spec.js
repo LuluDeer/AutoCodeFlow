@@ -7,6 +7,7 @@ const http = require('http');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { ensureWorkbench } = require('./ia-navigation');
 
 const APP_ENTRY = path.join(__dirname, '..', 'dist', 'main', 'index.js');
 const ELECTRON_BIN = require('electron');
@@ -77,7 +78,7 @@ test.describe('取消后落盘一致性', () => {
     try {
       app = await electron.launch({
         executablePath: ELECTRON_BIN,
-        args: ['--lang=zh-CN', APP_ENTRY],
+        args: ['--no-sandbox', '--lang=zh-CN', APP_ENTRY],
         env: {
           ...process.env,
           LANG: 'zh_CN.UTF-8',
@@ -111,8 +112,7 @@ test.describe('取消后落盘一致性', () => {
       }), `http://127.0.0.1:${stub.port}/v1`);
       expect(saved.ok).toBe(true);
 
-      await win.locator('#workbench-tab').click();
-      await expect(win.locator('#workbench-panel')).toBeVisible();
+      await ensureWorkbench(win);
       const panel = win.locator('#workbench-panel');
       await expect(panel.locator('textarea').first()).toBeVisible({ timeout: 5_000 });
       await panel.locator('textarea').first().fill(GOAL);
@@ -127,6 +127,13 @@ test.describe('取消后落盘一致性', () => {
       await expect(win.locator('.wb-session-row.is-active')).toHaveCount(1, { timeout: 15_000 });
       const active = await waitForActiveSession(win, sessionId);
       await panel.locator('[data-testid="wb-execution-details"] > summary').click();
+      // R29–R33 会话状态 chip 从对话区头部迁到 Inspector 状态卡：
+      // 打开 Inspector，保证 UI cancelled 断言仍锚定真实 StatusChip（.is-muted）。
+      const inspectorToggle = panel.locator('[data-testid="wb-inspector-toggle"]');
+      if (!(await panel.locator('[data-testid="wb-inspector"]').isVisible().catch(() => false))) {
+        await inspectorToggle.click();
+      }
+      await expect(panel.locator('[data-testid="wb-inspector"]')).toBeVisible({ timeout: 15_000 });
 
       // 必须等规划请求真正到达 stub 后再取消，才能制造「在途 LLM 响应」竞态；
       // 只等 running 会在 runner arm epoch 前取消，stub 零调用，覆盖不到目标分支。
@@ -159,16 +166,17 @@ test.describe('取消后落盘一致性', () => {
         observed.push(snap?.status);
         expect(snap?.status, `观察窗内状态漂移：${observed.join(' → ')}`).toBe('cancelled');
 
-        // 状态 chip 来源：SessionTimeline.tsx 头部 StatusChip（shared.tsx 用
-        // statusTone，cancelled -> is-muted）；限定在时间线内避免命中侧栏/详情镜像。
+        // 状态 chip 来源：InspectorStaticContent.tsx StatusChip（shared.tsx 用
+        // statusTone，cancelled -> is-muted）；限定在工作台面板内避免其它镜像。
         await expect(
-          win.locator('#workbench-panel .wb-conversation-wrap .localwb-status.is-muted'),
+          win.locator('#workbench-panel .localwb-status.is-muted'),
         ).toHaveCount(1, { timeout: 3_000 });
 
-        // 结论来源：shared.tsx StepRow -> .localwb-step.is-conclusion .localwb-step-summary。
+        // 结论来源：shared-step-row.tsx StepRow -> .localwb-step.is-conclusion
+        // （R29–R33 起摘要直接在结论行内，不再有 .localwb-step-summary 子节点）。
         // 正确的取消结论摘要必须是「未能完成：…」，绝不能变成「已完成：…」。
         const conclusionSummaries = await win.locator(
-          '.localwb-step.is-conclusion .localwb-step-summary',
+          '.localwb-step.is-conclusion',
         ).allTextContents();
         expect(
           conclusionSummaries.some((text) => String(text).trim().startsWith('已完成')),
