@@ -329,6 +329,42 @@ function baseProps(session) {
   tree = env.render(Pane, props);
   assert.equal(byType(tree, 'StepRow').length, 60, 'PERF-02：再次展开重新从首屏 60 开始（不瞬时全量）');
 
+  // ── R33 PERF：滚动按帧合并 —— 同一帧多次 scroll 只做一次 querySelectorAll/测量 ──
+  {
+    const scrollEl = byClass(tree, 'wb-conversation-scroll')[0];
+    assert.ok(scrollEl, 'R33：对话滚动区可定位');
+    const previousRaf = globalThis.requestAnimationFrame;
+    const previousCancel = globalThis.cancelAnimationFrame;
+    const frames = [];
+    globalThis.requestAnimationFrame = (callback) => { frames.push(callback); return frames.length; };
+    globalThis.cancelAnimationFrame = () => {};
+    let queryCalls = 0;
+    const scrollNode = {
+      scrollTop: 120, scrollHeight: 4000, clientHeight: 800,
+      getBoundingClientRect: () => ({ top: 0, bottom: 800, left: 0, right: 720 }),
+      querySelectorAll: () => { queryCalls += 1; return []; },
+      querySelector: () => null,
+    };
+    try {
+      scrollEl.props.onScroll({ currentTarget: scrollNode });
+      scrollEl.props.onScroll({ currentTarget: scrollNode });
+      scrollEl.props.onScroll({ currentTarget: scrollNode });
+      assert.equal(frames.length, 1, 'R33：同一帧 3 次 scroll 只排 1 个 rAF');
+      assert.equal(queryCalls, 0, 'R33：rAF 回调前不做 querySelectorAll（同步今天为 3 次）');
+      frames[0]();
+      assert.equal(queryCalls, 1, 'R33：flush 后只做 1 次 querySelectorAll（合并前为 3 次）');
+      scrollEl.props.onScroll({ currentTarget: scrollNode });
+      assert.equal(frames.length, 2, 'R33：下一帧重新排程');
+      frames[1]();
+      assert.equal(queryCalls, 2, 'R33：下一帧各算一次');
+    } finally {
+      if (previousRaf === undefined) delete globalThis.requestAnimationFrame;
+      else globalThis.requestAnimationFrame = previousRaf;
+      if (previousCancel === undefined) delete globalThis.cancelAnimationFrame;
+      else globalThis.cancelAnimationFrame = previousCancel;
+    }
+  }
+
   // ── R29：单步工具行只认真实 toolPart.status；思考标题走 zh/en 成对 i18n ──
   const singleToolTree = (status) => {
     env.reset();

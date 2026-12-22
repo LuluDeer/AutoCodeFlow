@@ -60,8 +60,11 @@ export function useWorkbenchAttention(_tab: string): WorkbenchAttention {
       count += 1;
       if (value.failed) failed = true;
     }
-    setBadge({ count, failed });
-    setFirstNeedSessionId(firstNeed);
+    // R33 PERF：值相等时返回上一个状态对象。React 对同一个引用 bail out，App 级
+    // 不再因为「每个事件都 set 一个全新 badge 对象」而在每个 step 事件上整树重渲染；
+    // 计数/首次待处理会话 id 的语义完全不变（只有真的变化才换引用）。
+    setBadge((prev) => (prev.count === count && prev.failed === failed ? prev : { count, failed }));
+    setFirstNeedSessionId((prev) => (prev === firstNeed ? prev : firstNeed));
   }, []);
 
   /** REG-01：只标记真正被选中/看到的会话；其它待处理项继续保留角标。 */

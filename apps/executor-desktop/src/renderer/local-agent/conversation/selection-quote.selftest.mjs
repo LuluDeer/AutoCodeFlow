@@ -308,7 +308,14 @@ assert.ok(!quoteHandler.includes('innerHTML'), '引用不拼 HTML');
 
 const scrollHandlerStart = paneSrc.indexOf('function handleScroll(');
 const scrollHandler = paneSrc.slice(scrollHandlerStart, paneSrc.indexOf('\n  function ', scrollHandlerStart + 10));
-assert.ok(scrollHandler.includes('refreshSelectionQuote()'), '滚动时更新/隐藏工具条');
+// R33：滚动事件按帧合并 —— handleScroll 只调度，状态更新集中在 applyScrollState（仍含选区重算）。
+assert.ok(scrollHandler.includes('applyScrollState(node)'), '滚动事件走统一的 applyScrollState');
+assert.ok(scrollHandler.includes('requestAnimationFrame('), '同一帧多次 scroll 合并成一次测量');
+const scrollApplyStart = paneSrc.indexOf('function applyScrollState(');
+assert.ok(scrollApplyStart > 0, '滚动后的状态更新集中在 applyScrollState');
+const scrollApply = paneSrc.slice(scrollApplyStart, paneSrc.indexOf('\n  function ', scrollApplyStart + 10));
+assert.ok(scrollApply.includes('refreshSelectionQuote()'), '滚动时更新/隐藏工具条');
+assert.ok(scrollApply.includes('syncActiveTurnNav(node)'), '滚动时仍同步当前轮次导航');
 assert.ok(paneSrc.includes("window.addEventListener('resize', refresh)"), '窗口尺寸变化时重算');
 assert.ok(paneSrc.includes('new ResizeObserver(refresh)'), '滚动区尺寸变化时重算');
 

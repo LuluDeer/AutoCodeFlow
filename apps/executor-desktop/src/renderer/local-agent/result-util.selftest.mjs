@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -220,40 +221,64 @@ try {
     if (savedUrl === undefined) delete globalThis.URL; else globalThis.URL = savedUrl;
   }
 
-  // ⑥ 主进程 containment：合法路径通过；绝对/穿越/符号链接/越界拒绝
+  // ⑥ 主进程 containment + R33 信任闸：合法路径通过；绝对/穿越/符号链接/越界拒绝；
+  //    未登记 root / 伪造 session 被拒；reveal 只走 showItemInFolder（不再 openPath）。
   {
     const handlers = {};
+    const shown = [];
+    const opened = [];
     const electronStub = {
       __esModule: true,
       app: { once: () => {}, getPath: () => '/tmp', on: () => {} },
       dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
       ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; }, on: () => {}, once: () => {}, removeListener: () => {}, removeAllListeners: () => {} },
       BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
-      shell: { openPath: async () => '' },
+      shell: {
+        openPath: async (p) => { opened.push(p); return ''; },
+        showItemInFolder: (p) => { shown.push(p); },
+      },
     };
+    // R33：ipc.ts 现直接依赖真实的 workspace-open-external / workspace-root-policy；
+    // 这些是纯 Node 模块，用 loadTs 真加载（不用假桩把信任闸/containment 测成假的）。
+    const pathDomain = loadTs('../../main/path-domain.ts', { fs, path });
+    const pathSafety = loadTs('../../main/path-safety.ts', { fs, path });
+    const policy = loadTs('../../main/local-agent/workspace-root-policy.ts', {
+      'node:fs': fs, 'node:os': os, 'node:path': path,
+    });
+    const workspaceOpenExternal = loadTs('../../main/local-agent/workspace-open-external.ts', {
+      'node:fs': fs,
+      'node:path': path,
+      '../path-domain': pathDomain,
+      '../path-safety': pathSafety,
+      './workspace-root-policy': policy,
+    });
     const ipc = loadTs('../../main/local-agent/ipc.ts', {
       'node:fs': fs,
       'node:path': path,
       electron: electronStub,
       '../logger': { __esModule: true, default: { warn() {} } },
       './service': { localAgentService: { getSession: async () => ({ workspaceRoot: globalThis.__revealRoot ?? 'PLACEHOLDER' }), subscribe() {} } },
-      './revert': { revertChangeFragment: () => ({ ok: true }) },
+      './revert': {
+        revertFileFromIpc: async () => ({ ok: false, error: 'invalid_input' }),
+        rewindToCheckpointFromIpc: async () => ({ ok: false, failed: [] }),
+      },
       './connection': { connectionService: () => ({}) },
       './workspace': { listWorkspaceFiles: () => [], listWorkspaceDir: () => ({}), readWorkspaceFile: () => ({}), readWorkspaceGitDiff: () => ({}), readWorkspaceGitStatus: () => ({}), withGitWriteEnabled: (fn) => fn?.() },
       './git-write': { GitWriteError: class GitWriteError extends Error {}, gitWriteFromIpc: async () => ({ ok: false, error: 'stub' }) },
-      '../config-store': { ConfigStore: class { static configFilePath() { return '/tmp/config.json'; } } },
+      // R33：可信 root 来源走真实 policy 模块；recent 列表由本桩提供（仅本用例的测试 root）。
+      '../config-store': {
+        ConfigStore: class {
+          static configFilePath() { return '/tmp/config.json'; }
+          getRecentWorkspaces() { return globalThis.__trustedRevealRoots ?? []; }
+        },
+      },
       './settings-resources': { createSettingsResourcesService: () => ({}), decodeWorkspaceTarget: () => null, isSettingsResourceKind: () => false },
       './terminal-pty': { activeTerminalCount: () => 0, createTerminalSession: () => ({}), killTerminal: () => {}, onTerminalData: () => {}, resizeTerminal: () => {}, writeTerminal: () => {} },
       './terminal-session-id': { parseTerminalSessionId: () => null },
       './workspace-file-watcher': { WORKSPACE_FILE_CHANGE_CHANNEL: 'workspace-file-change', WorkspaceFileWatcher: class { close() {} } },
       './types': { SESSION_PERMISSION_MODES: [] },
-      // P2-B 新增：ipc.ts 的 workspaceRoot 信任策略模块。本用例只驱动
-      // revealWorkspacePath（不经过该策略），按纯函数桩注入即可。
-      './workspace-root-policy': {
-        collectTrustedWorkspaceRoots: async () => [],
-        isSystemRootPath: () => false,
-        resolveNoSessionWorkspaceRoot: (raw) => path.resolve(String(raw)),
-      },
+      './workspace-root-policy': policy,
+      './workspace-open-external': workspaceOpenExternal,
       './provider': { probeLocalProviders: async () => ({ candidates: [], failures: [] }) },
       // R31：ipc.ts 新增的 r31-ipc 注册面；本用例只驱动 revealWorkspacePath，按 no-op 桩注入。
       './r31-ipc': { registerR31IpcHandlers: () => {} },
@@ -288,24 +313,40 @@ try {
         eq(rejected.ok, false, `拒绝越界/不安全路径 ${bad}`);
         ok(typeof rejected.error === 'string' && rejected.error.length > 0, `拒绝原因可见 ${bad}`);
       }
-      // 全链路：真实 handler → shell.openPath → 信封
+      mkdirSync(path.join(root, 'Bundle.app', 'Contents'), { recursive: true });
+      writeFileSync(path.join(root, 'Bundle.app', 'Contents', 'Info.plist'), 'bundle');
+      // 全链路：真实 handler → 真实信任闸 → shell.showItemInFolder → 信封
       globalThis.__revealRoot = root;
-      let openedDir = '';
-      electronStub.shell.openPath = async (dir) => { openedDir = dir; return ''; };
+      globalThis.__trustedRevealRoots = [root];
       const handler = handlers['localAgent:revealWorkspacePath'];
       ok(typeof handler === 'function', 'revealWorkspacePath 通道已注册');
       const reply = await handler({}, { sessionId: 's1', relPath: 'src/a.txt' });
       eq(reply.ok, true, 'handler 信封成功');
       eq(reply.data, { ok: true }, 'handler 只回 ok，不回绝对路径');
-      eq(openedDir, path.join(root, 'src'), 'shell.openPath 收到所在目录');
-      electronStub.shell.openPath = async () => 'no such app';
+      eq(shown, [path.join(root, 'src', 'a.txt')], 'showItemInFolder 收到目标文件本身');
+      eq(opened, [], 'reveal 不再把目录交给 shell.openPath');
+      // R33：未登记 root 的会话被拒（旧实现直接信 session.workspaceRoot）。
+      globalThis.__revealRoot = path.join(root, '..', 'UNREGISTERED');
+      const forged = await handler({}, { sessionId: 's1', relPath: 'src/a.txt' });
+      eq(forged.data, { ok: false, error: 'invalid_session' }, '未登记 root 的伪造会话必须被拒');
+      eq(shown.length, 1, '被拒时不得调用 showItemInFolder');
+      globalThis.__revealRoot = root;
+      // R33：Bundle.app 内目标 → 只定位 Contents 目录，不把 .app 包交给 openPath。
+      const bundleReply = await handler({}, { sessionId: 's1', relPath: 'Bundle.app/Contents' });
+      eq(bundleReply.data, { ok: true }, 'Bundle.app 内目标 reveal 成功');
+      eq(shown[shown.length - 1], path.join(root, 'Bundle.app', 'Contents'), '只定位 Contents，不给 .app 包');
+      eq(opened, [], '任何 reveal 都不得调用 shell.openPath');
+      const restoreShow = electronStub.shell.showItemInFolder;
+      electronStub.shell.showItemInFolder = () => { throw new Error('no such app'); };
       const failed = await handler({}, { sessionId: 's1', relPath: 'src/a.txt' });
       eq(failed.data, { ok: false, error: 'open_failed' }, '打开失败回稳定错误码');
+      electronStub.shell.showItemInFolder = restoreShow;
       const escaped = await handler({}, { sessionId: 's1', relPath: '../outside.txt' });
       eq(escaped.data.error, 'invalid_relative_path', 'handler 层再次拒绝越界');
     } finally {
       rmSync(root, { recursive: true, force: true });
       delete globalThis.__revealRoot;
+      delete globalThis.__trustedRevealRoots;
     }
   }
 

@@ -41,6 +41,19 @@ export type { EmptyRailReason } from './session-rail-parts';
 
 let focusBeforeRailDrawer: HTMLElement | null = null;
 
+/**
+ * R33 PERF：渲染期 `id → 会话` 索引。原实现 `renderRow` 每渲染一行都
+ * `railSessions.find(...)` 一遍（O(S) × S 行 = O(S²)）；这里一次建表 O(S)，
+ * 查找 O(1)。同 id 重复时保留第一个，与 `Array#find` 的语义一致。
+ */
+function railSessionIndex(sessions: readonly RailSession[]): Map<string, RailSession> {
+  const index = new Map<string, RailSession>();
+  for (const session of sessions) {
+    if (!index.has(session.id)) index.set(session.id, session);
+  }
+  return index;
+}
+
 /** 工作区本地偏好（名称 / 隐藏 / 分组顺序）；纯本地持久化，无 IPC。 */
 function useWorkspacePreferences(): {
   workspaceNames: Record<string, string>;
@@ -702,9 +715,11 @@ export default function SessionRail(props: SessionRailProps): React.JSX.Element 
     onPin: c.core.handlePin, onArchive: c.core.handleArchive, onSetGroup: c.core.handleSetGroup,
     onMove: c.move.handleMove, onKeyboardMove: c.move.handleKeyboardMove,
   });
+  // R33：railSessions 本身已 memo；索引随之只重建一次，renderRow 不再逐行线性查找。
+  const sessionIndex = useMemo(() => railSessionIndex(c.railSessions), [c.railSessions]);
 
   function renderRow(item: LocalSessionView): React.JSX.Element {
-    const session = c.railSessions.find((candidate) => candidate.id === item.id) ?? (item as RailSession);
+    const session = sessionIndex.get(item.id) ?? (item as RailSession);
     return (
       <SessionRow
         key={item.id}

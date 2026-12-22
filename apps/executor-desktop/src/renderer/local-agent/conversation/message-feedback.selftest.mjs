@@ -185,6 +185,7 @@ function createHarness() {
     useMemo(fn) { return fn(); },
     useCallback(fn) { return fn; },
     render(Component, props) { cursor = 0; return Component(props); },
+    reset() { slots.length = 0; cursor = 0; },
   };
 }
 
@@ -271,6 +272,34 @@ try {
   eq(byTestId(tree, 'wb-msg-feedback-up')[0].props['aria-pressed'], false, '切换后赞未选中');
   eq(byTestId(tree, 'wb-msg-feedback-down')[0].props['aria-pressed'], true, '切换后踩选中');
   eq(getMessageFeedback('s1', 'st1', storage), 'down', '切换落盘为 down');
+
+  // R33 PERF：同一锚点的存储值按「锚点 + storage 句柄」缓存 —— 重复渲染不再 JSON.parse。
+  let reads = 0;
+  const countedStorage = {
+    getItem(key) { reads += 1; return storage.getItem(key); },
+    setItem(key, value) { storage.setItem(key, value); },
+    raw: storage.raw,
+  };
+  globalThis.window = { localStorage: countedStorage };
+  env.reset(); // 新消息实例（真实列表里每条消息各一个实例）
+  const perfBase = { ...base, sessionId: 's1', stepId: 'st-perf' };
+  const renderPerf = () => env.render(ConversationStep, { ...perfBase, role: 'assistant' });
+  reads = 0;
+  let perfTree = renderPerf();
+  const readsAfterFirstRender = reads;
+  eq(readsAfterFirstRender, 1, 'R33：新消息实例首渲染读一次反馈存储');
+  for (let round = 0; round < 5; round += 1) perfTree = renderPerf();
+  eq(reads - readsAfterFirstRender, 0, 'R33：同锚点重复渲染零次 getItem（不再每消息每渲染 JSON.parse）');
+  eq(byTestId(perfTree, 'wb-msg-feedback-up')[0].props['aria-pressed'], false, 'R33：缓存命中的初始选中态仍为 false');
+  byTestId(perfTree, 'wb-msg-feedback-up')[0].props.onClick();
+  perfTree = renderPerf();
+  eq(byTestId(perfTree, 'wb-msg-feedback-up')[0].props['aria-pressed'], true, 'R33：缓存后点击赞仍生效');
+  eq(getMessageFeedback('s1', 'st-perf', countedStorage), 'up', 'R33：缓存后点击仍落盘');
+  byTestId(perfTree, 'wb-msg-feedback-up')[0].props.onClick();
+  perfTree = renderPerf();
+  eq(byTestId(perfTree, 'wb-msg-feedback-up')[0].props['aria-pressed'], false, 'R33：同档再点仍取消');
+  eq(getMessageFeedback('s1', 'st-perf', countedStorage), null, 'R33：取消后存储清空');
+  eq(textOf(byTestId(perfTree, 'wb-msg-feedback-notice')[0]), '已取消本地反馈', 'R33：取消提示不变');
 
   const badStorage = fakeStorage(JSON.stringify({ 's1::st1': 'sideways' }));
   globalThis.window = { localStorage: badStorage };

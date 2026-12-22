@@ -532,7 +532,40 @@ async function lazyIntegrationTest() {
   eq(byTestId(harness.tree(), 'file-tree-dir').some((el) => el.props['data-path'] === 'src/deep'), true,
     '展开后子目录行出现');
 
-  await harness.clickDir('src/deep');
+  // ── R33 PERF：展开态补齐 effect 收敛依赖 —— 纯重渲染不再重复 ensureDirLoaded ──────
+  // 包一层宿主计数（同一宿主复用同一包装对象，避免自己制造 lazyHost 身份变化）。
+  let ensureCalls = 0;
+  const realGetActiveHost = lazyTree.getActiveLazyTreeHost;
+  let wrappedHost = null;
+  let wrappedFrom = null;
+  lazyTree.getActiveLazyTreeHost = () => {
+    const host = realGetActiveHost();
+    if (!host) return host;
+    if (wrappedFrom !== host) {
+      wrappedFrom = host;
+      wrappedHost = {
+        isLazy: () => host.isLazy(),
+        requestDir: (relDir) => host.requestDir(relDir),
+        ensureDirLoaded: (relDir) => { ensureCalls += 1; host.ensureDirLoaded(relDir); },
+        setFullListNeeded: (needed, source) => host.setFullListNeeded(needed, source),
+      };
+    }
+    return wrappedHost;
+  };
+  try {
+    harness.rerender(); // 吸收 lazyHost 换成计数包装的身份变化（effect 允许因此跑一次）
+    await harness.settle();
+    const ensureBefore = ensureCalls;
+    harness.rerender();
+    await harness.settle();
+    harness.rerender();
+    await harness.settle();
+    eq(ensureCalls - ensureBefore, 0, 'R33：同一展开集合下纯重渲染不再重复 ensureDirLoaded（effect 有依赖）');
+    await harness.clickDir('src/deep');
+    ok(ensureCalls > ensureBefore, 'R33：展开集合变化后 effect 仍会补齐新展开目录');
+  } finally {
+    lazyTree.getActiveLazyTreeHost = realGetActiveHost;
+  }
   eq(dirCalls[2], { sessionId: 'sess-lazy', relDir: 'src/deep' }, '第二层展开按需加载');
   eq(byTestId(harness.tree(), 'file-tree-file').some((el) => el.props['data-path'] === 'src/deep/b.ts'), true);
 

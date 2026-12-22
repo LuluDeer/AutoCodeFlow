@@ -149,6 +149,7 @@ import {
   getActionErrorSnapshot,
   getConversationFileBridge,
   getThoughtLevelBridge,
+  useComposerDraft,
   type ActionErrorHint,
 } from './useLocalWorkbenchController';
 import {
@@ -342,7 +343,7 @@ export default function ConversationPane({
   detailError,
   error,
   onDismissError,
-  message,
+  message: messageProp,
   busy,
   actingKey,
   canSend,
@@ -381,6 +382,9 @@ export default function ConversationPane({
   onOpenSubsession,
   onCancelSubsession,
 }: ConversationPaneProps): React.JSX.Element {
+  // R33：草稿文本改由 useLocalWorkbenchController 的外部 store 订阅（每键只重渲染订阅者）；
+  // 旧 selftest 的极简 React stub / 无该导出的 controller stub 退回 props 快照，行为不变。
+  const message = typeof useComposerDraft === 'function' ? useComposerDraft(messageProp) : messageProp;
   const [executionOpen, setExecutionOpen] = useState(false);
   const [executionPage, setExecutionPage] = useState<{ sessionId: string; count: number }>({
     sessionId: activeSession.id,
@@ -458,7 +462,18 @@ export default function ConversationPane({
   const findInputRef = usePaneRef<HTMLInputElement | null>(null);
   const findReturnFocusRef = usePaneRef<HTMLElement | null>(null);
   const findFocusTickRef = usePaneRef(0);
+  // R33 PERF：滚动事件的按帧合并句柄 —— 同一帧内的多次 scroll 只做一次 DOM 测量。
+  const scrollFrameRef = usePaneRef<number | null>(null);
+  const pendingScrollNodeRef = usePaneRef<HTMLDivElement | null>(null);
   useElevatedComposerInset(composerMode, scrollRef, composerFooterRef);
+
+  usePaneEffect(() => () => {
+    if (scrollFrameRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(scrollFrameRef.current);
+    }
+    scrollFrameRef.current = null;
+    pendingScrollNodeRef.current = null;
+  }, []);
 
   const filePickerFocus = useDialogFocus({
     open: filePickerOpen,
@@ -823,6 +838,24 @@ export default function ConversationPane({
 
   function handleScroll(event: React.UIEvent<HTMLDivElement>): void {
     const node = event.currentTarget;
+    // R33 PERF：一次滚动事件原本会做「全量 querySelectorAll + 每轮 getBoundingClientRect」；
+    // 触控板/滚轮一帧内可能派发多次事件 ⇒ 合并到一帧只算一次。rAF 不可用时保持同步执行。
+    if (typeof requestAnimationFrame !== 'function') {
+      applyScrollState(node);
+      return;
+    }
+    pendingScrollNodeRef.current = node;
+    if (scrollFrameRef.current !== null) return;
+    scrollFrameRef.current = requestAnimationFrame(() => {
+      scrollFrameRef.current = null;
+      const target = pendingScrollNodeRef.current;
+      pendingScrollNodeRef.current = null;
+      if (target) applyScrollState(target);
+    });
+  }
+
+  /** 滚动后的状态更新（贴底/未读数/审批可见性/轮次导航/选区工具条）——每帧最多一次。 */
+  function applyScrollState(node: HTMLDivElement): void {
     const bottom = node.scrollHeight - node.scrollTop - node.clientHeight <= 32;
     setAtBottom(bottom);
     if (bottom) setNewCount(0);

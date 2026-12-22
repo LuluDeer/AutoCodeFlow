@@ -251,13 +251,27 @@ export function ConversationMessage({
   const mfT = (key: string): string => (messageFeedbackTextsRuntime
     ? (messageFeedbackTextsRuntime.messageFeedbackT as (k: string) => string)(key)
     : String(key));
-  const storedFeedback = canShowFeedback && sessionId && stepId
-    ? messageFeedbackRuntime!.getMessageFeedback(
-      sessionId,
-      stepId,
-      messageFeedbackRuntime!.getMessageFeedbackStorage(),
-    )
-    : null;
+  // R33 PERF：存储值按「锚点 + storage 句柄」缓存 —— 原来每条助手消息**每次渲染**都会
+  // localStorage.getItem + JSON.parse 一遍（父级每步重渲染 × 每条消息）。写盘路径
+  // （handleFeedback）仍直读存储拿 previous，切换/取消/坏值语义不变；本地点击后的
+  // 结果由 feedbackState 覆盖缓存值。
+  const storedFeedbackRef = React.useRef<{
+    anchor: string; storage: Storage | null; value: 'up' | 'down' | null;
+  } | null>(null);
+  let storedFeedback: 'up' | 'down' | null = null;
+  if (canShowFeedback) {
+    const runtime = messageFeedbackRuntime!;
+    const storage = runtime.getMessageFeedbackStorage();
+    const anchor = feedbackKey;
+    const cached = storedFeedbackRef.current;
+    if (!cached || cached.anchor !== anchor || cached.storage !== storage) {
+      const value = runtime.getMessageFeedback(sessionId, stepId, storage);
+      storedFeedbackRef.current = { anchor, storage, value };
+      storedFeedback = value;
+    } else {
+      storedFeedback = cached.value;
+    }
+  }
   const currentFeedback = feedbackState.value === undefined ? storedFeedback : feedbackState.value;
 
   function handleFeedback(value: 'up' | 'down'): void {

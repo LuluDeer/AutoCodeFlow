@@ -16,6 +16,8 @@ await import('./first-run-workbench.selftest.mjs');
 await import('./git-diff.selftest.mjs');
 await import('./model-picker-groups.selftest.mjs');
 await import('./perf-fixes.selftest.mjs');
+await import('./perf-typing-r33.selftest.mjs');
+await import('./perf-renderer-r33.selftest.mjs');
 await import('./prompt-history.selftest.mjs');
 await import('./relay-dynamic.selftest.mjs');
 await import('./result-util.selftest.mjs');

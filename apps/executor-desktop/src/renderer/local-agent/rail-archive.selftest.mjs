@@ -632,5 +632,32 @@ railTree = renderRail();
 eq(rpcCalls.reorder.length, beforeReorderRetry + 1, '排序重试真的重发');
 eq(noticeText(railTree), null, '排序重试成功后文案消失');
 
+// ── R33 PERF：renderRow 不再逐行 `railSessions.find`（O(S) × S 行 = O(S²)）────────
+// 用会计数的 Array 子类：map/filter 经 Symbol.species 保持同一子类，任何渲染期对
+// 会话数组的 find 都会被计数。修复后应恰好为 0（改为一次建 Map + O(1) 查表）。
+{
+  let findCalls = 0;
+  class CountingSessions extends Array {
+    find(...args) { findCalls += 1; return super.find(...args); }
+  }
+  const many = Array.from({ length: 48 }, (_, index) => ({
+    id: `perf-${index}`, title: `Perf ${index}`, goal: `Perf ${index}`, status: 'succeeded',
+    createdAt: `2026-02-${String((index % 28) + 1).padStart(2, '0')}T00:00:00.000Z`,
+    updatedAt: `2026-02-${String((index % 28) + 1).padStart(2, '0')}T00:00:00.000Z`,
+    workspaceRoot: '/ws', steps: [], approvals: [],
+  }));
+  const sessions = CountingSessions.from(many);
+  const manyProps = { ...rpcProps, sessions, selectedId: 'perf-0', query: '' };
+  let manyTree = railRunner.render(railModule.default, manyProps);
+  // 切到「按时间」扁平分组，让 48 行全部进入 renderRow（默认 project 模式每组只展示 5 条）。
+  const modeButtons = byTestId(manyTree, 'wb-rail-group-toggle');
+  ok(modeButtons.length >= 2, 'R33：分组切换按钮可定位');
+  modeButtons[1].props.onClick();
+  manyTree = railRunner.render(railModule.default, manyProps);
+  eq(listIds(manyTree).length, 48, 'R33：48 个会话全部渲染（索引不丢行/不改变分组）');
+  eq(findCalls, 0, 'R33：渲染期零次会话数组 find（O(S²) → O(S) 索引）');
+  eq(listIds(manyTree)[0], 'perf-0', 'R33：选中会话仍是首行（选择态不受索引影响）');
+}
+
 globalThis.window = prevWindow;
 console.log(`ok - ${checks} checks · rail-archive selftest passed`);

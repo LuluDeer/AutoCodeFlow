@@ -1,3 +1,4 @@
+/** ALLOW: R33 展开态索引/懒加载补齐 effect 依赖收敛净增行；文件树展开、过滤、虚拟化与懒加载宿主接线集中在本组件，拆分属独立重构任务。 */
 /**
  * 右侧多功能 Side Pane · 工作区文件目录树原语。
  * 将扁平路径组织为目录优先、字母排序的可折叠树，支持上下文勾选、Git 状态字母、
@@ -763,6 +764,10 @@ export function WorkspaceFileTreeView({
   const dirAliases = useMemo(() => collectDirChainAliases(treeNodes), [treeNodes]);
 
   function isDirExpanded(dirPath: string, depth: number): boolean {
+    // R33 PERF：可见行的展开态在 expandedByPath 里一次算好（含别名来源判定），
+    // 渲染期只做 O(1) 查表；不在表里的路径（理论上不存在）才退回原判定。
+    const known = expandedByPath.get(dirPath);
+    if (known !== undefined) return known;
     return dirExpanded(
       dirOverrides, dirPath, depth, Boolean(normalizedQuery || onlyChanged), lazyMode, dirAliases,
     );
@@ -869,6 +874,18 @@ export function WorkspaceFileTreeView({
     ),
     [treeNodes, dirOverrides, normalizedQuery, onlyChanged, lazyMode, dirAliases],
   );
+  // R33 PERF：把「可见目录行 → 是否展开」一次算好并记忆化。原来 isDirExpanded 在
+  // 每次渲染里被 buildKeyboardRows / renderTreeItem / 懒加载补齐 effect 反复调用，
+  // 每次都要扫一遍别名表（O(行数 × 别名数)）；现在渲染期只查表。
+  const expandedByPath = useMemo(() => {
+    const out = new Map<string, boolean>();
+    const filtering = Boolean(normalizedQuery || onlyChanged);
+    for (const row of treeRows) {
+      if (row.node.type !== 'dir') continue;
+      out.set(row.node.path, dirExpanded(dirOverrides, row.node.path, row.depth, filtering, lazyMode, dirAliases));
+    }
+    return out;
+  }, [treeRows, dirOverrides, normalizedQuery, onlyChanged, lazyMode, dirAliases]);
   const windowRows = useMemo(
     () => sliceVisibleRows(treeRows, scrollTop, viewportHeight, FILE_TREE_ROW_HEIGHT, FILE_TREE_OVERSCAN),
     [treeRows, scrollTop, viewportHeight],
@@ -920,15 +937,25 @@ export function WorkspaceFileTreeView({
   }, [fullListNeeded]);
 
   // 懒加载展开态补齐：已展开目录若尚未加载（含子目录链合并后的最深 path）则触发。
-  useEffect(() => {
-    const host = getActiveLazyTreeHost();
-    if (!host || !lazyMode || !host.isLazy()) return;
+  // R33 PERF：原实现没有依赖数组 ⇒ 每次渲染都全量扫一遍树行 + 展开判定。这里把
+  // 「已展开目录」收敛成 primitive 稳定键（路径串）：值相同即不重跑 effect，
+  // 与 useMemo 是否命中无关（ensureDirLoaded 本身对在途/失败目录 no-op）。
+  const lazyExpandedKey = useMemo(() => {
+    if (!lazyMode) return '';
+    const paths: string[] = [];
     for (const row of treeRows) {
-      if (row.node.type === 'dir' && isDirExpanded(row.node.path, row.depth)) {
-        host.ensureDirLoaded(row.node.path);
-      }
+      if (row.node.type === 'dir' && expandedByPath.get(row.node.path) === true) paths.push(row.node.path);
     }
-  });
+    // 分隔符用 NUL：目录名里可能含换行（POSIX 允许），不能让键被拆错。
+    return paths.join('\u0000');
+  }, [lazyMode, treeRows, expandedByPath]);
+
+  useEffect(() => {
+    if (!lazyExpandedKey) return;
+    const host = getActiveLazyTreeHost();
+    if (!host || !host.isLazy()) return;
+    for (const dirPath of lazyExpandedKey.split('\u0000')) host.ensureDirLoaded(dirPath);
+  }, [lazyHost, lazyExpandedKey]);
 
   // 键盘移动后，等虚拟窗口按新 scrollTop 重渲染，再把焦点交给目标 treeitem。
   useEffect(() => {
