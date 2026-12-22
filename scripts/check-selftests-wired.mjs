@@ -23,7 +23,8 @@
  *      `typecheck:all` 出发做**递归可达性分析**（并集 CI 里直接 `node`/`bash` 的调用），
  *      命中 ⇒ 通过；
  *   ② 未命中 ⇒ 要求**该文件自己的头注**（前 `HEADER_LINES` 行）里出现
- *      **真机理由的关键词**（`needs-env` / `docker` / `分钟` / `连跑` / `真机`…）⇒ 通过；
+ *      **肯定语境的真机理由关键词**（`needs-env` / `需要 docker` / `需真机` /
+ *      `分钟级` / `连跑`…）⇒ 通过；
  *   ③ 两者皆无 ⇒ **红**，并点名「它叫 selftest 却没人跑，也没有说明为什么」。
  *
  * ## R163：examples/ 也进扫描面（防孤儿，但判据口径不变）
@@ -82,20 +83,25 @@ const ENTRY_SCRIPTS = [
 const HEADER_LINES = 30;
 
 /**
- * 「为什么不能进链」的可识别关键词。
+ * 「为什么不能进链」的可识别关键词（**必须是否定不了的肯定语境**）。
  *
  * ⚠️ 这套词表故意收得很窄：宽到「只要是注释就行」等于没有判据。
  * 每条都对应一类**真实的不可离线理由**（R250 实测的三个正好各占一类）。
+ * R37 P-03：原词表含裸 `docker` / `真机` / `分钟`，会把头注「**不依赖** docker」
+ * 误判成「已说明理由（含 docker）」，纯离线 selftest 因此永久假绿 ⇒
+ * 改为要求「需要/需 + 依赖」「分钟级」等肯定表述。
  */
 const WHY_KEYWORDS = [
   "needs-env",
-  "docker",
-  "真机",
-  "分钟",
+  "需要 docker",
+  "需 docker",
+  "需要真机",
+  "需真机",
+  "需要真实",
+  "分钟级",
   "连跑",
   "端到端",
   "起真实",
-  "需要真实",
 ];
 
 /** 递归收集某个 npm script 可达的全部 npm script 名。 */
@@ -428,6 +434,49 @@ function runSelftest() {
         contains: ["selftest 接线判据通过", `${EXAMPLE_DIRECT}：已接线`],
         withinMs: 20000,
         label: "examples orphan 已接线",
+      });
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  // R37 P-03 反证：头注「不依赖 docker」是否定语境，不能当"未接线理由"放行。
+  push("反例⑦【P-03】头注写「不依赖 docker」但无人执行 ⇒ 红（否定语境不算豁免）", () => {
+    const files = baseFiles();
+    files[".github/workflows/ci.yml"] = "run: echo hi\n";
+    files["scripts/offline-denial.selftest.mjs"] =
+      "// 离线配置断言，不依赖 docker/promtail 二进制\n";
+    const repo = makeFixtureRepo({
+      ...files,
+      "package.json": JSON.stringify({ scripts: baseScripts() }, null, 2),
+    });
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 1,
+        contains: ["offline-denial.selftest.mjs", "叫 selftest 却没人跑"],
+        withinMs: 20000,
+        label: "否定语境不算豁免",
+      });
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  push("正例⑧【P-03】头注写肯定语境「需要 docker + 真 PG」且无人执行 ⇒ 绿（真豁免不误伤）", () => {
+    const files = baseFiles();
+    files[".github/workflows/ci.yml"] = "run: node scripts/wired.selftest.mjs\n";
+    files["scripts/needs-docker.selftest.mjs"] =
+      "// 需要 docker + 真 PG 才能执行，不能进离线链\n";
+    const repo = makeFixtureRepo({
+      ...files,
+      "package.json": JSON.stringify({ scripts: baseScripts() }, null, 2),
+    });
+    try {
+      expectExit(runGuard(SELF, { args: ["--root", repo.dir] }), {
+        code: 0,
+        contains: ["needs-docker.selftest.mjs：未接线，**头注已说明理由**（含「需要 docker」）"],
+        withinMs: 20000,
+        label: "肯定语境豁免",
       });
     } finally {
       repo.cleanup();

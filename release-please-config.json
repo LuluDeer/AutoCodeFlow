@@ -94,6 +94,11 @@
         },
         {
           "type": "json",
+          "path": "/packages/workbench-ui/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
           "path": "/packages/mcp-server/package-lock.json",
           "jsonpath": "$.version"
         },

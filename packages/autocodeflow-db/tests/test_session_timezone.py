@@ -136,6 +136,20 @@ class TestSessionTimezoneValidation:
         cfg.session_timezone = "UTC -c statement_timeout=0"
         assert cfg._connect_args() == {"options": "-c statement_timeout=30000"}
 
+    @pytest.mark.parametrize("value", ["Asia/Shangai", "UTC+8", "Etc/Nowhere"])
+    def test_unknown_iana_explicit_timezone_rejected(self, value):
+        # P-04: shape-valid but non-existent IANA names are rejected up front
+        # instead of reaching libpq and causing a connection-time FATAL.
+        with pytest.raises(ValueError, match="IANA timezone"):
+            DatabaseConfig(session_timezone=value)
+
+    def test_mutated_unknown_iana_timezone_is_not_injected(self, caplog):
+        cfg = DatabaseConfig()
+        cfg.session_timezone = "Asia/Shangai"
+        with caplog.at_level("WARNING", logger="autocodeflow_db.connection"):
+            assert cfg._connect_args() == {"options": "-c statement_timeout=30000"}
+        assert "Asia/Shangai" in caplog.text
+
     def test_invalid_resolved_timezone_is_not_injected(self, monkeypatch):
         monkeypatch.setattr(
             connection_module,
@@ -201,6 +215,20 @@ class TestProcessTimezoneResolution:
         assert DatabaseConfig()._connect_args() == {
             "options": "-c statement_timeout=30000"
         }
+
+    @pytest.mark.parametrize("tz", ["Asia/Shangai", "UTC+8"])
+    def test_typo_tz_env_is_ignored_with_warning_and_not_injected(
+        self, monkeypatch, caplog, tz
+    ):
+        # P-04: Node's Intl returns undefined for these TZ values and skips
+        # injection; Python must do the same instead of injecting into libpq.
+        monkeypatch.setenv("TZ", tz)
+        with caplog.at_level("WARNING", logger="autocodeflow_db.connection"):
+            assert resolve_process_timezone() is None
+            assert DatabaseConfig()._connect_args() == {
+                "options": "-c statement_timeout=30000"
+            }
+        assert tz in caplog.text
 
     def test_localtime_symlink_resolves_zoneinfo_name(
         self, monkeypatch, tmp_path

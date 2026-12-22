@@ -2,6 +2,7 @@
 import datetime
 import email.utils
 import json
+import tracemalloc
 
 import httpx
 import pytest
@@ -227,6 +228,39 @@ class TestLogsUtf16Budget:
 
         item = json.loads(route.calls.last.request.content)[0]
         assert item["logs"] == "x" * LOGS_MAX_LENGTH
+
+    def test_truncate_does_not_allocate_full_utf16_buffer_for_large_summary(self):
+        # P-05: 旧快路径先对整串 encode('utf-16-le') ⇒ 1 MiB ASCII 先分配
+        # 2 MiB 临时 bytes，再切 512k 字符（总峰值 ~2.5 MiB）。
+        # 新实现只做 O(1) 上界判断 + 逐字符累加，峰值应仅约 0.5 MiB。
+        truncate = callback_module._truncate_to_utf16_units
+        summary = "x" * (1024 * 1024)
+        tracemalloc.start()
+        try:
+            before, _ = tracemalloc.get_traced_memory()
+            result = truncate(summary)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert len(result) == LOGS_MAX_LENGTH
+        assert peak - before < 1024 * 1024
+
+    def test_truncate_cjk_and_emoji_utf16_boundaries(self):
+        truncate = callback_module._truncate_to_utf16_units
+        # BMP 中文 1 unit / emoji 2 units；绝不劈开代理对，边界可短 1 unit。
+        assert truncate("中😀文", max_units=4) == "中😀文"
+        assert truncate("中😀文", max_units=3) == "中😀"
+        assert truncate("中😀文", max_units=2) == "中"
+        assert truncate("中文中文", max_units=3) == "中文中"
+        assert truncate("😀中", max_units=1) == ""
+        assert truncate("😀中", max_units=2) == "😀"
+        assert truncate("😀中", max_units=3) == "😀中"
+        assert truncate("中文😀" * 3, max_units=6) == "中文😀中文"
+
+    def test_short_summary_hits_o1_fast_path(self):
+        truncate = callback_module._truncate_to_utf16_units
+        short = "中文😀"
+        assert truncate(short, max_units=6) is short
 
 
 class TestReportBatch:

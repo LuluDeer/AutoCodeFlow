@@ -2120,6 +2120,12 @@ jobs:
         run: |
           node scripts/check-selftests-wired.mjs --selftest
           node scripts/check-selftests-wired.mjs
+      - name: Platform logs config & layer-race offline selftests
+        id: static-g-76b
+        continue-on-error: true
+        run: |
+          node scripts/platform-logs-config.selftest.mjs
+          node scripts/executor-protocol-layer-race-selftest.mjs --selftest
       # ── R15（2026-11-05）：运维手册段落 + 启动告警接线守卫 ──
       # 换派生密钥的语义/流程/失效半径写在 docs/operations.md；本守卫断言该节存在且三要素齐全、
       # main.ts 真的调用了 tokenDerivationPostureWarning()、UPGRADING 有交叉引用。
