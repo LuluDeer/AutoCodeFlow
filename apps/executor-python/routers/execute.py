@@ -88,6 +88,8 @@ from generated.protocol_schemas import (
 # `classify(parts, 'executor')` 返回码或 None；None = 让位给 admin inferFailureReason，
 # 回调必须省略 failureReason 字段（不能压成 unknown）。
 from generated.failure_classifier import classify as _classify_failure_reason
+# RT-02: W3C traceparent 格式闸（accept / 回调头共用同一判据，与 node 同语义）。
+from traceparent import is_valid_traceparent
 # RT-LOG: Import log stream pusher for real-time log streaming
 try:
     from log_stream_pusher import LogStreamPusher
@@ -3547,10 +3549,10 @@ def accept_execution(
 
     # OBS-01: 记录派发载荷的 W3C traceparent（HTTP 路由取请求头、pull 路径取
     # 载荷字段；缺省=无追踪），注入任务 env AUTOFLOW_TRACE_ID 并随回调回传关联。
-    if traceparent:
+    if is_valid_traceparent(traceparent):
         entry.traceparent = traceparent
         logger.info('Execution %s trace: %s', req.executionId,
-                    traceparent.split('-')[1] if '-' in traceparent else 'malformed')
+                    traceparent.split('-')[1])
 
     if not slot_pre_reserved:
         # E-01: 预留模式下跳过——调用方已占位（预留即正式占用），再计数即
@@ -3699,7 +3701,7 @@ async def reject_pulled_execution(execution_id: str, reason: str,
                 # **载荷侧**的行身份通道，与令牌路径无关，故在此补上——被拒派发
                 # 的收敛回调也要能被归到正确执行器行。
                 **_executor_callback_identity(),
-                **({'traceparent': traceparent} if traceparent else {}),
+                **({'traceparent': traceparent} if is_valid_traceparent(traceparent) else {}),
                 **({'attemptSeq': _attempt_seq} if _attempt_seq is not None else {}),
             },
             token,
@@ -3818,9 +3820,9 @@ async def _send_callback_batch_with_retry(url: str, items: list[dict]) -> bool:
     backoff as the single-item path. Returns True only on 2xx. Terminal 4xx
     (not 401/408/429) is not retried — the whole batch is rejected by admin."""
     token = await get_current_token() or _get_callback_token()
-    # node traceparentHeaderFor(requests): pick the first queued traceparent.
+    # node traceparentHeaderFor(requests): pick the first VALID queued traceparent.
     traceparent = next(
-        (it['traceparent'] for it in items if it.get('traceparent')), None)
+        (it['traceparent'] for it in items if is_valid_traceparent(it.get('traceparent'))), None)
     # B-2 parity: x-executor-address drives admin's per-executor rate limiting
     # (not per-egress-IP), so multi-executor NAT sharing never gets throttled.
     headers: dict = {}

@@ -52,6 +52,7 @@ from device_identity import get_device_fingerprint
 # 「报的是沙箱、跑的是直跑」这种最坏情况在两侧各写一份时无人能发现。sandbox.py
 # 模块级只导标准库（settings 在函数内取），故此处模块级导入不成环。
 from sandbox import SANDBOX_BWRAP
+from traceparent import is_valid_traceparent
 
 # EXE-VER-1: 版本漂移告警节流（node scheduler.ts warnVersionDriftThrottled 对齐）
 # —— 同一次不合规期最多每 10 分钟 warning 一条，防 30s 心跳刷屏。
@@ -916,7 +917,10 @@ async def _pull_once() -> str:
             return _PULL_OUTCOME_IDLE
 
         execution_id = str(task['executionId'])
+        # RT-02: 非法 traceparent 视同缺省（不 400、不中断任务），也不进回调/头。
         traceparent = task.get('traceparent')
+        if not is_valid_traceparent(traceparent):
+            traceparent = None
         if _is_repeated_pull_payload(execution_id, task.get('attemptSeq')):
             # 相邻两轮里的同一载荷（至少一次通道的重投）：不重复领取、不重复
             # 回调，释放预留后立即下一轮。判据与窗口见 _is_repeated_pull_payload。
