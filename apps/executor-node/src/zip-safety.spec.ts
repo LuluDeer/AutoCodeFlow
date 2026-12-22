@@ -18,6 +18,7 @@ import {
   normalizeEntryNameForWin32,
   safeExtractZip,
   vetZip,
+  writeEntryFileNoFollow,
 } from './zip-safety';
 
 const CRC_TABLE = (() => {
@@ -428,6 +429,148 @@ describe('zip-safety: pre-existing symlink at the destination path (N1)', () => 
       expect((err as ZipSafetyError).violation).toBe('zip_slip');
     }
     expect(fs.readFileSync(path.join(destDir, 'real.txt'), 'utf8')).toBe('ORIGINAL');
+  });
+});
+
+describe('zip-safety: N1/R35 fd 写入（O_NOFOLLOW）与无 O_NOFOLLOW fallback', () => {
+  function makeOutboundSymlink(name: string): { linkPath: string; victim: string } | null {
+    const outsideDir = path.join(tmpRoot, 'outside-r35');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const victim = path.join(outsideDir, 'victim.txt');
+    fs.writeFileSync(victim, 'ORIGINAL');
+    const linkPath = path.join(tmpRoot, name);
+    try {
+      fs.symlinkSync(victim, linkPath, 'file');
+    } catch {
+      // Windows 默认无 CreateSymbolicLink 权限：与既有 N1 用例一致按跳过处理。
+      return null;
+    }
+    return { linkPath, victim };
+  }
+
+  it('helper 的 O_NOFOLLOW 分支：真实末级 symlink 被 open 原子拒绝（无 lstat 预检）', () => {
+    if (typeof fs.constants.O_NOFOLLOW !== 'number') return; // Windows 无该常量，走 fallback
+    const setup = makeOutboundSymlink('atomic-evil.txt');
+    if (setup === null) return;
+
+    const realFs = require('fs') as typeof fs;
+    const lstatSpy = jest.spyOn(realFs, 'lstatSync');
+    let lstatCalls = 0;
+    let caught: unknown;
+    try {
+      writeEntryFileNoFollow(setup.linkPath, Buffer.from('PWNED-ATOMIC'));
+    } catch (err) {
+      caught = err;
+    } finally {
+      lstatCalls = lstatSpy.mock.calls.length;
+      lstatSpy.mockRestore();
+    }
+
+    expect(caught).toBeInstanceOf(ZipSafetyError);
+    expect((caught as ZipSafetyError).violation).toBe('zip_slip');
+    expect((caught as ZipSafetyError).message).toContain('末级符号链接');
+    // 直接调 helper 且该分支没有 lstat 调用：拒绝只能来自 open(2) 的 O_NOFOLLOW。
+    expect(lstatCalls).toBe(0);
+    expect(fs.readFileSync(setup.victim, 'utf8')).toBe('ORIGINAL');
+    expect(fs.lstatSync(setup.linkPath).isSymbolicLink()).toBe(true);
+  });
+
+  it('helper 的 O_NOFOLLOW 分支：普通文件覆盖（O_TRUNC）与新建仍正常', () => {
+    if (typeof fs.constants.O_NOFOLLOW !== 'number') return;
+    const target = path.join(tmpRoot, 'atomic-regular.txt');
+    writeEntryFileNoFollow(target, Buffer.from('OLD'));
+    expect(fs.readFileSync(target, 'utf8')).toBe('OLD');
+    writeEntryFileNoFollow(target, Buffer.from('NEW'));
+    expect(fs.readFileSync(target, 'utf8')).toBe('NEW');
+
+    const created = path.join(tmpRoot, 'atomic-new.txt');
+    writeEntryFileNoFollow(created, Buffer.from('CREATED'));
+    expect(fs.readFileSync(created, 'utf8')).toBe('CREATED');
+  });
+
+  it('fallback（注入 noFollowFlag=undefined）：真实末级 symlink 仍被拒，victim 不变', () => {
+    const setup = makeOutboundSymlink('fallback-evil.txt');
+    if (setup === null) return;
+
+    let caught: unknown;
+    try {
+      writeEntryFileNoFollow(setup.linkPath, Buffer.from('PWNED-FALLBACK'), {
+        noFollowFlag: undefined,
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ZipSafetyError);
+    expect((caught as ZipSafetyError).violation).toBe('zip_slip');
+    expect((caught as ZipSafetyError).message).toContain('末级符号链接');
+    expect(fs.readFileSync(setup.victim, 'utf8')).toBe('ORIGINAL');
+    expect(fs.lstatSync(setup.linkPath).isSymbolicLink()).toBe(true);
+  });
+
+  it('fallback 快照比对：lstat 预检通过后目标被换成 symlink → fstat 发现 dev/ino 不一致并在写前拒绝', () => {
+    const setup = makeOutboundSymlink('fallback-race-evil.txt');
+    if (setup === null) return;
+
+    // 真实临时 FS 上准备一份“预检时普通文件”的快照（与 victim 同盘不同 inode）。
+    const snapshotPath = path.join(tmpRoot, 'snapshot-regular.txt');
+    fs.writeFileSync(snapshotPath, 'SNAPSHOT');
+    const fakeRegularStat = fs.statSync(snapshotPath);
+
+    // 模拟 lstat 预检通过后、open 之前目标被同 UID 换成符号链接的竞态窗口：
+    // 只让这次 lstat 返回普通文件快照；open 仍走真实路径并会跟随真实 symlink。
+    const realFs = require('fs') as typeof fs;
+    const lstatSpy = jest.spyOn(realFs, 'lstatSync').mockReturnValue(fakeRegularStat);
+    let caught: unknown;
+    try {
+      writeEntryFileNoFollow(setup.linkPath, Buffer.from('PWNED-RACE'), {
+        noFollowFlag: undefined,
+      });
+    } catch (err) {
+      caught = err;
+    } finally {
+      lstatSpy.mockRestore();
+    }
+
+    expect(caught).toBeInstanceOf(ZipSafetyError);
+    expect((caught as ZipSafetyError).violation).toBe('zip_slip');
+    expect((caught as ZipSafetyError).message).toContain('预检快照不一致');
+    expect(fs.readFileSync(setup.victim, 'utf8')).toBe('ORIGINAL');
+    expect(fs.lstatSync(setup.linkPath).isSymbolicLink()).toBe(true);
+  });
+
+  it('fallback（Windows 语义）：既有普通文件覆盖与新建仍可写', () => {
+    const target = path.join(tmpRoot, 'fallback-regular.txt');
+    writeEntryFileNoFollow(target, Buffer.from('OLD'), { noFollowFlag: undefined });
+    expect(fs.readFileSync(target, 'utf8')).toBe('OLD');
+
+    writeEntryFileNoFollow(target, Buffer.from('NEW'), { noFollowFlag: undefined });
+    expect(fs.readFileSync(target, 'utf8')).toBe('NEW');
+
+    const created = path.join(tmpRoot, 'fallback-new.txt');
+    writeEntryFileNoFollow(created, Buffer.from('CREATED'), { noFollowFlag: undefined });
+    expect(fs.readFileSync(created, 'utf8')).toBe('CREATED');
+  });
+
+  it('写失败（fsync 抛错）时 finally 仍关闭 fd', () => {
+    const target = path.join(tmpRoot, 'close-on-failure.txt');
+    fs.writeFileSync(target, 'OLD');
+    const realFs = require('fs') as typeof fs;
+    const fsyncSpy = jest.spyOn(realFs, 'fsyncSync').mockImplementation(() => {
+      throw new Error('fsync boom');
+    });
+    const closeSpy = jest.spyOn(realFs, 'closeSync');
+    try {
+      expect(() => writeEntryFileNoFollow(target, Buffer.from('NEW'))).toThrow('fsync boom');
+      expect(fsyncSpy).toHaveBeenCalledTimes(1);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      const closedFd = closeSpy.mock.calls[0]?.[0];
+      expect(typeof closedFd).toBe('number');
+      expect(() => fs.fstatSync(closedFd as number)).toThrow();
+    } finally {
+      fsyncSpy.mockRestore();
+      closeSpy.mockRestore();
+    }
   });
 });
 

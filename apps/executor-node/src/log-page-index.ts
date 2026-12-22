@@ -29,6 +29,9 @@
  *   · `stat` 不可用（测试里的 automock、异常 FS）⇒ 回落 `pageLogLinesViaReadline`
  *     （旧的整文件路径，语义完全一致，只是慢）——索引永远只是加速层，不是正确性
  *     的唯一来源。
+ *   · 路由用的 `pageLogLinesFromFd` 是同一套索引的 fd 版本：stat 用 `fstatSync(fd)`、
+ *     所有 chunk 读取只用该 fd（cache 仍按路径 key）；fstat 不可用时回落到**同一 fd**
+ *     的 readline，不按路径重开。
  */
 import * as fs from 'fs';
 import { createInterface } from 'readline';
@@ -44,6 +47,28 @@ export interface LogPage {
 export const LOG_PAGE_CHECKPOINT_LINES = 500;
 
 const READ_CHUNK_BYTES = 64 * 1024;
+
+type ChunkRangeReader = (
+  start: number,
+  end: number,
+  onChunk: (chunk: Buffer) => boolean | void,
+) => Promise<void>;
+
+/**
+ * 调用方已经持有 fd 时，`fs.createReadStream` 的流**仍然**会在 destroy 时
+ * 调 `fs.close(fd)`（即使 autoClose:false；Node 26 实测）。那会把调用方还要
+ * 在 finally 里关的 fd 提前关掉（EBADF，甚至误关已被复用的 fd 号）。
+ * fd 版本一律传入这个只读、no-op close 的 `fs` 覆写：read 走同一个 fd 的
+ * `fs.read`，真正的 close 只由 fd 的所有者（路由 finally）负责。
+ */
+function borrowedFdStreamFs(): fs.CreateReadStreamFSImplementation {
+  return {
+    read: fs.read,
+    close: (_fd: number, callback: (err?: Error | null) => void): void => {
+      callback(null);
+    },
+  };
+}
 
 interface Checkpoint {
   /** 行首字节偏移（紧跟在上一行的终止符之后）。 */
@@ -182,6 +207,27 @@ export function resetLogPageIndexForTest(): void {
   inFlight.clear();
 }
 
+/**
+ * 消费一个 chunk 流：回调返回 false 时 destroy 提前收尾，并等 `close` 落地再
+ * 返回——ReadStream 的 `_destroy` 会等待 pending IO（kIoDone），这样调用方随后
+ * 复用/关闭 fd 是安全的。fd 版本通过 borrowedFdStreamFs() 让 destroy 不真关 fd。
+ */
+async function drainChunkStream(
+  stream: fs.ReadStream,
+  onChunk: (chunk: Buffer) => boolean | void,
+): Promise<void> {
+  try {
+    for await (const chunk of stream) {
+      if (onChunk(chunk as Buffer) === false) break;
+    }
+  } finally {
+    stream.destroy();
+    if (!stream.closed) {
+      await new Promise<void>((resolve) => stream.once('close', () => resolve()));
+    }
+  }
+}
+
 async function forEachChunk(
   file: string,
   start: number,
@@ -194,20 +240,34 @@ async function forEachChunk(
     end,
     highWaterMark: READ_CHUNK_BYTES,
   });
-  try {
-    for await (const chunk of stream) {
-      if (onChunk(chunk as Buffer) === false) {
-        stream.destroy();
-        return;
-      }
-    }
-  } finally {
-    stream.destroy();
-  }
+  await drainChunkStream(stream, onChunk);
+}
+
+/** 同 forEachChunk，但只从调用方打开的 fd 读（不按路径 reopen）。 */
+async function forEachChunkFromFd(
+  fd: number,
+  start: number,
+  end: number,
+  onChunk: (chunk: Buffer) => boolean | void,
+): Promise<void> {
+  if (end < start) return;
+  const stream = fs.createReadStream('', {
+    fd,
+    autoClose: false,
+    start,
+    end,
+    highWaterMark: READ_CHUNK_BYTES,
+    fs: borrowedFdStreamFs(),
+  });
+  await drainChunkStream(stream, onChunk);
 }
 
 /** 把索引推进到当前文件末尾（只扫新增字节）。 */
-async function extendIndex(file: string, idx: FileIndex, size: number): Promise<void> {
+async function extendIndexWith(
+  idx: FileIndex,
+  size: number,
+  readRange: ChunkRangeReader,
+): Promise<void> {
   if (size <= idx.scannedBytes) return;
   const start = idx.scannedBytes;
   const splitter = new ByteLineSplitter(false);
@@ -224,7 +284,7 @@ async function extendIndex(file: string, idx: FileIndex, size: number): Promise<
       nextCheckpointLine += LOG_PAGE_CHECKPOINT_LINES;
     }
   };
-  await forEachChunk(file, start, size - 1, (chunk) => {
+  await readRange(start, size - 1, (chunk) => {
     splitter.push(chunk, false, onLine);
   });
   // 尾部未提交行（正在写的那一行）不进索引——下次请求从 `committed` 重扫它。
@@ -270,7 +330,31 @@ function evictOverflow(): void {
 /**
  * 取（必要时推进）该文件的索引；`stat` 不可用时返回 null，由调用方回落整文件
  * 扫描。返回值里的 `size` 是**本次 stat** 的大小，供 totalLines 计算尾部。
+ * 路径版用 statSync(path)，fd 版用 fstatSync(fd)——两者共享同一个按路径 key
+ * 的索引缓存与串行化队列。
  */
+async function ensureIndexFromStat(
+  cacheKey: string,
+  st: fs.Stats | undefined,
+  readRange: ChunkRangeReader,
+): Promise<{ idx: FileIndex; size: number } | null> {
+  // automock/异常 FS 的 stat 可能返回 undefined —— 索引只是加速层，宁可回落。
+  if (!st || typeof st.size !== 'number' || typeof st.ino !== 'number') return null;
+
+  const previous = inFlight.get(cacheKey) ?? Promise.resolve();
+  const run = previous
+    .catch(() => undefined)
+    .then(async () => {
+      const idx = cachedIndex(cacheKey, st);
+      await extendIndexWith(idx, st.size, readRange);
+    });
+  inFlight.set(cacheKey, run.catch(() => undefined));
+  await run.catch(() => undefined);
+  const idx = indexes.get(cacheKey);
+  if (!idx) return null;
+  return { idx, size: st.size };
+}
+
 async function ensureIndex(file: string): Promise<{ idx: FileIndex; size: number } | null> {
   let st: fs.Stats;
   try {
@@ -278,21 +362,24 @@ async function ensureIndex(file: string): Promise<{ idx: FileIndex; size: number
   } catch {
     return null;
   }
-  // automock/异常 FS 的 statSync 可能返回 undefined —— 索引只是加速层，宁可回落。
-  if (!st || typeof st.size !== 'number' || typeof st.ino !== 'number') return null;
+  return ensureIndexFromStat(file, st, (start, end, onChunk) =>
+    forEachChunk(file, start, end, onChunk),
+  );
+}
 
-  const previous = inFlight.get(file) ?? Promise.resolve();
-  const run = previous
-    .catch(() => undefined)
-    .then(async () => {
-      const idx = cachedIndex(file, st);
-      await extendIndex(file, idx, st.size);
-    });
-  inFlight.set(file, run.catch(() => undefined));
-  await run.catch(() => undefined);
-  const idx = indexes.get(file);
-  if (!idx) return null;
-  return { idx, size: st.size };
+async function ensureIndexFromFd(
+  fd: number,
+  cacheKey: string,
+): Promise<{ idx: FileIndex; size: number } | null> {
+  let st: fs.Stats | undefined;
+  try {
+    st = fs.fstatSync(fd);
+  } catch {
+    st = undefined;
+  }
+  return ensureIndexFromStat(cacheKey, st, (start, end, onChunk) =>
+    forEachChunkFromFd(fd, start, end, onChunk),
+  );
 }
 
 function totalLinesOf(idx: FileIndex, size: number): number {
@@ -313,22 +400,13 @@ function checkpointFor(idx: FileIndex, fromLine: number): Checkpoint {
 // 对外：分页
 // ---------------------------------------------------------------------------
 
-/**
- * 读一页日志。语义与旧实现（readline 全文件扫描）逐字节一致：
- * 按 `\n`/`\r\n`/孤立 `\r` 切行、空行保留、末尾无换行的最后一行成行、
- * `totalLines` 计全部行、`hasMore` 表示后面还有页。
- */
-export async function pageLogLines(
-  logFile: string,
+async function pageFromIndex(
+  idx: FileIndex,
+  size: number,
   fromLine: number,
   limit: number,
+  readRange: ChunkRangeReader,
 ): Promise<LogPage> {
-  const ensured = await ensureIndex(logFile);
-  if (!ensured) {
-    // 降级：没有 stat 就没有索引，退回整文件 readline 扫描（语义相同，只是慢）。
-    return pageLogLinesViaReadline(logFile, fromLine, limit);
-  }
-  const { idx, size } = ensured;
   const totalLines = totalLinesOf(idx, size);
   if (fromLine >= totalLines) {
     return { lines: [], totalLines, hasMore: false };
@@ -339,7 +417,7 @@ export async function pageLogLines(
   let lineNo = start.line;
   const wantEnd = fromLine + limit;
   const splitter = new ByteLineSplitter(true);
-  await forEachChunk(logFile, start.offset, size - 1, (chunk) => {
+  await readRange(start.offset, size - 1, (chunk) => {
     splitter.push(chunk, false, (line) => {
       if (lineNo >= fromLine && lineNo < wantEnd) lines.push(line);
       lineNo += 1;
@@ -357,6 +435,48 @@ export async function pageLogLines(
     totalLines,
     hasMore: fromLine + Math.min(lines.length, limit) < totalLines,
   };
+}
+
+/**
+ * 读一页日志。语义与旧实现（readline 全文件扫描）逐字节一致：
+ * 按 `\n`/`\r\n`/孤立 `\r` 切行、空行保留、末尾无换行的最后一行成行、
+ * `totalLines` 计全部行、`hasMore` 表示后面还有页。
+ */
+export async function pageLogLines(
+  logFile: string,
+  fromLine: number,
+  limit: number,
+): Promise<LogPage> {
+  const ensured = await ensureIndex(logFile);
+  if (!ensured) {
+    // 降级：没有 stat 就没有索引，退回整文件 readline 扫描（语义相同，只是慢）。
+    return pageLogLinesViaReadline(logFile, fromLine, limit);
+  }
+  return pageFromIndex(ensured.idx, ensured.size, fromLine, limit, (start, end, onChunk) =>
+    forEachChunk(logFile, start, end, onChunk),
+  );
+}
+
+/**
+ * fd 版本（路由的安全读入口）：路由先用 O_NOFOLLOW 原子打开 fd，再从这里分页。
+ * 索引 cache 仍以 `cacheKey`（路径）为 key，但 stat 用 `fstatSync(fd)`、所有
+ * chunk 读取都只用该 fd（`createReadStream('', {fd, autoClose:false, ...})`）。
+ * fstat 不可用（automock/异常 FS）时回落到**同一 fd** 的 readline 全文件扫描，
+ * 绝不按路径重开。fd 的关闭由调用方负责（路由 finally）。
+ */
+export async function pageLogLinesFromFd(
+  fd: number,
+  cacheKey: string,
+  fromLine: number,
+  limit: number,
+): Promise<LogPage> {
+  const ensured = await ensureIndexFromFd(fd, cacheKey);
+  if (!ensured) {
+    return pageLogLinesViaReadlineFromFd(fd, fromLine, limit);
+  }
+  return pageFromIndex(ensured.idx, ensured.size, fromLine, limit, (start, end, onChunk) =>
+    forEachChunkFromFd(fd, start, end, onChunk),
+  );
 }
 
 /**
@@ -388,5 +508,55 @@ export async function pageLogLinesViaReadline(
     });
     rl.on('error', reject);
     input.on('error', reject);
+  });
+}
+
+/**
+ * `pageLogLinesViaReadline` 的 fd 版本（fstat 不可用时的降级路径）。
+ * 只用同一个 fd 建流（path 传 ''，autoClose:false），不按路径重开；同样传入
+ * no-op close 的 fs 覆写，避免 destroy/error 时把调用方的 fd 提前关掉。
+ */
+async function pageLogLinesViaReadlineFromFd(
+  fd: number,
+  fromLine: number,
+  limit: number,
+): Promise<LogPage> {
+  return new Promise((resolve, reject) => {
+    const input = fs.createReadStream('', {
+      fd,
+      autoClose: false,
+      encoding: 'utf-8',
+      fs: borrowedFdStreamFs(),
+    });
+    const rl = createInterface({ input });
+    const lines: string[] = [];
+    let index = 0;
+    let settled = false;
+    const fail = (err: unknown): void => {
+      if (settled) return;
+      settled = true;
+      // 等流 close（ReadStream._destroy 会等 pending IO）后再 reject：route 的
+      // finally 要在这个 promise 落定后 closeSync(fd)。
+      if (input.closed) reject(err);
+      else input.once('close', () => reject(err));
+    };
+    rl.on('line', (line: string) => {
+      if (index >= fromLine && lines.length < limit) {
+        lines.push(line);
+      }
+      index++;
+    });
+    rl.on('close', () => {
+      if (settled) return;
+      settled = true;
+      input.destroy();
+      resolve({
+        lines,
+        totalLines: index,
+        hasMore: fromLine + lines.length < index,
+      });
+    });
+    rl.on('error', fail);
+    input.on('error', fail);
   });
 }

@@ -1418,6 +1418,98 @@ export function buildDeploymentPaths(
 }
 
 /**
+ * R35 / Q4（P2）：`/api/deploy` 的落盘路径必须做 realpath containment。
+ *
+ * `buildDeploymentPaths` 只做路径段白名单、刻意不碰文件系统；若
+ * `<workDir>/apps/<appId>`、`releases/`、`tmp/`（或 `releases/<version>/`）被同
+ * UID 任务预置成指向 WORK_DIR 之外的符号链接，后续
+ * `mkdirSync(..., { recursive: true })` 对"已存在的目录"是 no-op，于是 zip
+ * 解压、npm/pip install、`.env` 写入、rename 成 release 全都会落到 workDir
+ * 之外。既有的 `isRealInside`/`isRealDir` 只服务于 app-start 的磁盘扫描，
+ * 不在这条写面上。
+ *
+ * 判据：取目标**最近的存在祖先**的 realpath，再拼回尚未创建的后缀，解析
+ * 结果必须仍在 WORK_DIR 的真实路径之内。首部署时 apps/<appId>/{releases,tmp}
+ * 尚不存在，不能直接 realpath 目标本身（会把合法首部署误拒）；但**悬空
+ * 符号链接**不能当成"尚未创建"——lstat 看得见、realpath 解析不了，一律
+ * fail-closed。
+ *
+ * 残余：检查与随后写入之间仍有父目录被替换的 TOCTOU 窗口（同 UID 的本地
+ * 攻击者本就能直接改执行器文件）。调用点在写前、建目录后、发布前各查一次，
+ * 把窗口压到单次同步调用内；这不是 openat2 级别的内核隔离。
+ */
+function realpathForContainment(target: string): string {
+  let probe = path.resolve(target);
+  const notYetCreated: string[] = [];
+  for (;;) {
+    if (fs.existsSync(probe)) {
+      const real: unknown = fs.realpathSync(probe);
+      // 真实 fs 恒为 string；非 string 只可能来自测试替身（deploy.spec 的
+      // automock），此时按字面路径处理，避免把 mock 形态误判成越界。
+      const base = typeof real === 'string' ? real : path.resolve(probe);
+      return path.resolve(base, ...notYetCreated);
+    }
+    let existingButUnresolvable: fs.Stats | undefined;
+    try {
+      existingButUnresolvable = fs.lstatSync(probe, { throwIfNoEntry: false });
+    } catch {
+      existingButUnresolvable = undefined;
+    }
+    // 只认完整的 Stats 形对象（真实 lstat 恒有 isFile）。deploy.spec 的 fs
+    // automock/早期用例残留可能返回残缺对象；把它当成"真实存在"会把 mock
+    // 形态误判成悬空链接，进而让无关用例全部失败。
+    if (existingButUnresolvable && typeof existingButUnresolvable.isFile === 'function') {
+      // 路径"存在"却 realpath 不了：典型是悬空符号链接或链接环。写入会
+      // 不可预测，按越界处理。
+      throw new Error(`部署路径无法安全解析（疑似悬空符号链接）：${probe}`);
+    }
+    const parent = path.dirname(probe);
+    if (parent === probe) return path.resolve(probe, ...notYetCreated);
+    notYetCreated.unshift(path.basename(probe));
+    probe = parent;
+  }
+}
+
+function isRealPathInside(realTarget: string, realRoot: string): boolean {
+  // 用 path.relative 而不是 startsWith：Windows 上是大小写不敏感比较，
+  // 且 root === '/' 时不会因为拼接出 '//' 而误判。
+  const rel = path.relative(realRoot, realTarget);
+  return (
+    rel !== '' &&
+    rel !== '..' &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel)
+  );
+}
+
+/**
+ * 写盘前的 containment 闸：apps/<appId> 这一层到 extract/finalRelease 的每条
+ * 路径都必须真实落在 WORK_DIR 内。失败抛错 → 既有的 catch/reportStatus failed。
+ */
+function assertDeployWritePathsContained(
+  paths: DeploymentPaths,
+  workDir: string,
+  stage: string,
+): void {
+  const root = path.resolve(workDir);
+  const realRoot = realpathForContainment(root);
+  const targets: Array<[string, string]> = [
+    ['appRoot', paths.appRoot],
+    ['releasesDir', paths.releasesDir],
+    ['tmpDir', paths.tmpDir],
+    ['extractDir', paths.extractDir],
+    ['finalReleaseDir', paths.finalReleaseDir],
+  ];
+  for (const [label, target] of targets) {
+    if (!isRealPathInside(realpathForContainment(target), realRoot)) {
+      throw new Error(
+        `部署路径越界（${stage}）：${label} 的真实路径不在 WORK_DIR 内，拒绝写盘：${target}`,
+      );
+    }
+  }
+}
+
+/**
  * 同一 `(version, deploymentId)` **重复部署**时，`releaseKey` 与上一次逐字节
  * 相同，于是 `finalReleaseDir` 指向**上一次发布的那个目录**——也就是 `current`
  * 正在指向的、可能仍有进程在跑的活目录。后果有三，第三个是数据完整性损伤：
@@ -1767,9 +1859,12 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
   if (!isSafePathSegment(appId)) {
     return res.status(400).json({ error: 'applicationId 含不受支持的字符' });
   }
+  // R35 / Q4：与 buildDeploymentPaths 用同一个 workDir 取值，后续 containment
+  // 闸拿它当根（config.workDir 是 getter，避免请求中途被热更后根路径漂移）。
+  const deployWorkDir = config.workDir;
   // let（非 const）：下方 resolveReleasePaths 可能因目标目录已存在而换用带唯一
   // 后缀的新 release 目录，catch 块与后续步骤都要用换过之后的路径。
-  let paths = buildDeploymentPaths(config.workDir, appId, deploymentId, version);
+  let paths = buildDeploymentPaths(deployWorkDir, appId, deploymentId, version);
 
   // P2-B（executor-node 审计 2026-12）：gitRepo 的 DNS 级 SSRF 闸——与 execute.ts
   // 路由入口同位置、同判据（`assertGitRepoNetworkPolicyResolved`：内部先跑
@@ -1807,6 +1902,10 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
     // zip 永久留在 apps/<appId>/tmp 里，解压失败/abort 时尤其明显）。
     let zipPath: string | null = null;
     try {
+      // R35 / Q4：写面前先做一次 realpath containment。预置的目录符号链接
+      // 在这里就被拒绝，且发生在停止旧进程/建任何目录之前（catch 会按既有
+      // 语义 reportStatus failed）。
+      assertDeployWritePathsContained(paths, deployWorkDir, '准备临时目录');
       // Stop existing process if upgrading — wait for actual exit instead of fixed sleep
       if (upgrade && runningApps.has(deploymentId)) {
         const existing = runningApps.get(deploymentId)!;
@@ -1843,6 +1942,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
       fs.mkdirSync(paths.tmpDir, { recursive: true });
       removePathIfExists(paths.extractDir);
       fs.mkdirSync(paths.extractDir, { recursive: true });
+      // 建目录后复核：检查与 mkdir 之间被换入的链接仍会在这里收住（mkdir 对
+      // 已存在的链接目标是 no-op，不会自行暴露）。
+      assertDeployWritePathsContained(paths, deployWorkDir, '创建临时目录');
 
       if (packageUrl) {
         // Package-based deployment: download zip and extract into a temporary release dir.
@@ -1994,6 +2096,9 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
         fs.writeFileSync(path.join(paths.extractDir, '.env'), envContent, { encoding: 'utf-8', mode: 0o600 });
       }
 
+      // R35 / Q4：release 发布是另一组写（删除旧目标 + mkdir 版本组 + rename），
+      // 发布前与版本组目录建好后各复核一次，避免 provisioning 期间被换链。
+      assertDeployWritePathsContained(paths, deployWorkDir, '发布 release');
       removePathIfExists(paths.finalReleaseDir);
       // 5c：finalReleaseDir 是两段路径（releases/<version>/<deploymentId>），
       // rename 的目标父目录必须先建——fs.renameSync 不会自动创建中间目录，
@@ -2001,6 +2106,7 @@ deployRouter.post('/deploy', async (req: Request, res: Response) => {
       // 首次部署必炸：单测 mock 了 fs/路径存在性检查，掩盖了这一层）。
       // recursive: true 对已存在目录是 no-op，旧单段布局同批兼容。
       fs.mkdirSync(path.dirname(paths.finalReleaseDir), { recursive: true });
+      assertDeployWritePathsContained(paths, deployWorkDir, '发布 release');
       fs.renameSync(paths.extractDir, paths.finalReleaseDir);
       switchCurrentRelease(paths.currentLink, paths.finalReleaseDir);
       switchedCurrent = true;

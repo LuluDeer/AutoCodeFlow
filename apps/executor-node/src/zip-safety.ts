@@ -70,6 +70,175 @@ export class ZipSafetyError extends Error {
   }
 }
 
+/**
+ * R35 / N1 收口：写单个条目文件时用 fd 原子打开，末级符号链接在 open(2)
+ * 这一层就拒绝跟随。
+ *
+ * `fs.constants.O_NOFOLLOW` 在 Windows 上是 undefined（不是 0）。直接把它做
+ * 位运算会得到 NaN 并让 open 抛 RangeError；必须先做 typeof 探测，无该常量
+ * 时走下面的 lstat + fstat fallback。
+ */
+const PLATFORM_NO_FOLLOW_FLAG: number | undefined =
+  typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : undefined;
+
+const ENTRY_WRITE_FLAGS =
+  fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC;
+
+/**
+ * 无 O_NOFOLLOW 的 fallback 在快照比对通过之前**不能**带 O_TRUNC：open 若
+ * 被竞态换入的 symlink 引到 victim，O_TRUNC 会在 fstat 发现 inode 不一致之前
+ * 就把 victim 截断（即便随后 close + 抛 zip_slip，破坏也已发生）。因此
+ * fallback 只用 O_WRONLY | O_CREAT，校验通过后再 ftruncateSync(fd, 0) 等价
+ * 实现覆盖语义。
+ */
+const FALLBACK_WRITE_FLAGS = fs.constants.O_WRONLY | fs.constants.O_CREAT;
+
+/**
+ * 内部 helper 的可选覆盖（供单测在 POSIX 上演练 Windows 无 O_NOFOLLOW 分支）。
+ * 显式传 `{ noFollowFlag: undefined }` 表示“按无该常量处理”；省略字段时
+ * 使用当前平台探测值。生产调用方不要传这个字段。
+ */
+export interface WriteEntryFileOptions {
+  noFollowFlag?: number | undefined;
+}
+
+function errnoCode(err: unknown): string | undefined {
+  return (err as NodeJS.ErrnoException | null | undefined)?.code;
+}
+
+function isSymlinkOpenErrno(err: unknown): boolean {
+  const code = errnoCode(err);
+  return code === 'ELOOP' || code === 'EMLINK';
+}
+
+function finalSymlinkError(target: string, err: unknown): ZipSafetyError {
+  const code = errnoCode(err);
+  return new ZipSafetyError(
+    'zip_slip',
+    `落盘目标 ${target} 是末级符号链接，拒绝跟随写入（O_NOFOLLOW${
+      code === undefined ? '' : `：${code}`
+    }）`,
+  );
+}
+
+function openEntryFile(target: string, flags: number): number {
+  try {
+    return fs.openSync(target, flags);
+  } catch (err) {
+    if (isSymlinkOpenErrno(err)) throw finalSymlinkError(target, err);
+    throw err;
+  }
+}
+
+function lstatTargetForFallback(target: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(target, { throwIfNoEntry: false });
+  } catch (err) {
+    throw new ZipSafetyError(
+      'zip_slip',
+      `落盘目标 ${target}：无法检查是否为末级符号链接：${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+  }
+}
+
+/**
+ * R35 / N1：以 fd 写入一个条目文件。
+ *
+ * - 有 O_NOFOLLOW：open(2) 用 O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW，
+ *   在解析末级分量时原子拒绝符号链接（Linux/macOS → ELOOP，部分 BSD →
+ *   EMLINK），不存在 lstat→open 的替换窗口。
+ * - 无 O_NOFOLLOW（Windows）：open 没有原子 nofollow 可用。先 lstat 预检
+ *   （已是符号链接直接 zip_slip），open 后立即 fstat，并与预检快照比对
+ *   dev/ino/isFile；预检不存在时再用 lstat 复核路径此刻仍指向刚打开的普通
+ *   文件。任何不一致 → close + zip_slip，且在写任何字节之前。open 故意不带
+ *   O_TRUNC（见 FALLBACK_WRITE_FLAGS）：校验通过后才 ftruncateSync(fd, 0)。
+ *   该分支**没有**原子 nofollow：lstat 与 open 之间仍存在竞态（同 UID 可
+ *   在窗口内替换目标），只能降低而不能消除；这是 Windows 平台的残余边界。
+ *
+ * 写入成功后 fsync，再在 finally 里 close（任何一步失败都不会漏 fd）。
+ * 只把 ELOOP/EMLINK（open）转换为 zip_slip；其它 open 错误按原语义抛出。
+ */
+export function writeEntryFileNoFollow(
+  target: string,
+  content: Buffer,
+  options: WriteEntryFileOptions = {},
+): void {
+  const hasOverride = Object.prototype.hasOwnProperty.call(options, 'noFollowFlag');
+  const noFollowFlag = hasOverride ? options.noFollowFlag : PLATFORM_NO_FOLLOW_FLAG;
+
+  let fd: number | undefined;
+  let truncateBeforeWrite = false;
+  let failed = false;
+  try {
+    if (typeof noFollowFlag === 'number' && Number.isFinite(noFollowFlag) && noFollowFlag > 0) {
+      // 原子分支：不做 lstat 预检，直接靠 open(2) 的 O_NOFOLLOW。
+      fd = openEntryFile(target, ENTRY_WRITE_FLAGS | noFollowFlag);
+    } else {
+      // Windows fallback：无原子 nofollow，只能预检 + 打开后快照比对。
+      const before = lstatTargetForFallback(target);
+      if (before?.isSymbolicLink()) {
+        throw new ZipSafetyError(
+          'zip_slip',
+          `落盘目标 ${target} 是末级符号链接，拒绝跟随写入`,
+        );
+      }
+      fd = openEntryFile(target, FALLBACK_WRITE_FLAGS);
+      truncateBeforeWrite = true;
+      const opened = fs.fstatSync(fd);
+      if (before !== undefined) {
+        if (
+          !before.isFile() ||
+          !opened.isFile() ||
+          before.dev !== opened.dev ||
+          before.ino !== opened.ino
+        ) {
+          throw new ZipSafetyError(
+            'zip_slip',
+            `落盘目标 ${target} 在打开期间被替换（dev/ino/文件类型与预检快照不一致），拒绝写入`,
+          );
+        }
+      } else {
+        // 预检时不存在：O_CREAT 新建。再 lstat 复核路径仍指向刚打开的普通
+        // 文件（而不是 lstat→open 窗口里被插入的末级链接）。
+        const current = lstatTargetForFallback(target);
+        if (
+          !opened.isFile() ||
+          current === undefined ||
+          current.isSymbolicLink() ||
+          !current.isFile() ||
+          current.dev !== opened.dev ||
+          current.ino !== opened.ino
+        ) {
+          throw new ZipSafetyError(
+            'zip_slip',
+            `落盘目标 ${target} 在打开期间被替换或不是同一普通文件，拒绝写入`,
+          );
+        }
+      }
+    }
+
+    if (fd === undefined) throw new Error('openSync 未返回 fd');
+    if (truncateBeforeWrite) fs.ftruncateSync(fd, 0);
+    fs.writeFileSync(fd, content);
+    fs.fsyncSync(fd);
+  } catch (err) {
+    failed = true;
+    throw err;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch (closeErr) {
+        // 不掩盖原始失败（尤其是 ZipSafetyError 分类）；只有 close 自身是
+        // 唯一失败时才把它抛出去。
+        if (!failed) throw closeErr;
+      }
+    }
+  }
+}
+
 const U16 = (b: Buffer, o: number) => b.readUInt16LE(o);
 const U32 = (b: Buffer, o: number) => b.readUInt32LE(o);
 const SIG_EOCD = 0x06054b50;
@@ -580,11 +749,13 @@ export function safeExtractZip(
       }
 
       // N1：上面只 realpath 了**父目录**。末级 target 若已经是一个符号链接，
-      // `writeFileSync` 会跟随它，把内容写穿到 destRoot 之外（名字闸门与父目录
-      // 闸门都看不见：条目名合法、父目录也在 dest 内）。落盘前 lstat 目标自身
-      // 是唯一能看到末级链接的检查。fail-closed：只要是链接就拒绝（与 zip 内
-      // symlink 条目同等对待；python 侧 resolve 后判定，方向一致），普通文件的
-      // 合法覆盖不受影响——lstat 只区分"是不是链接"，不禁止覆盖。
+      // write 会跟随它，把内容写穿到 destRoot 之外（名字闸门与父目录闸门都
+      // 看不见：条目名合法、父目录也在 dest 内）。这里的 lstat 是快速拒绝；
+      // 它到 open 之间仍有同 UID 替换窗口，真正的原子防线是下面 helper 的
+      // O_NOFOLLOW open（Windows 无该常量时走 lstat + fstat 快照比对 fallback）。
+      // fail-closed：只要是链接就拒绝（与 zip 内 symlink 条目同等对待；python
+      // 侧 resolve 后判定，方向一致），普通文件的合法覆盖不受影响——lstat
+      // 只区分"是不是链接"，不禁止覆盖。
       let existingTarget: fs.Stats | undefined;
       try {
         existingTarget = fs.lstatSync(target, { throwIfNoEntry: false });
@@ -601,7 +772,11 @@ export function safeExtractZip(
         );
       }
 
-      fs.writeFileSync(target, content);
+      // R35/N1：lstat 快速拒绝保留（上面的 existingTarget 检查），但真正防
+      // lstat→write 竞态的是 helper 的 fd + O_NOFOLLOW 原子打开。打开后只
+      // 通过该 fd 写入、fsync，并在 finally 中 close；ELOOP/EMLINK 会在
+      // helper 内转为 ZipSafetyError('zip_slip')。
+      writeEntryFileNoFollow(target, content);
       written.push(target);
     }
   } catch (err) {

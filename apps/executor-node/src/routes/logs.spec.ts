@@ -51,6 +51,13 @@ beforeEach(() => {
   jest.clearAllMocks();
   delete process.env.EXECUTOR_SHARED_TOKEN;
   delete process.env.EXECUTOR_SECRET;
+  // R35 / N4 残余：路由先 O_NOFOLLOW 原子打开 fd 再读。automock 的 openSync 默认
+  // 返回 undefined —— 给一个假 fd；fstatSync 保持 undefined → 走 fd 版 readline
+  // 降级（仍然用同一个 fd，不按路径重开）。closeSync 的 automock 是 noop。
+  (mockFs.openSync as jest.Mock).mockReset();
+  (mockFs.openSync as jest.Mock).mockReturnValue(3);
+  (mockFs.fstatSync as jest.Mock).mockReset();
+  (mockFs.closeSync as jest.Mock).mockReset();
   (mockFs.existsSync as jest.Mock).mockReturnValue(false);
   // N4: 路由改为 realpathSync + path.relative 判定。这个替身默认让
   // `existsSync(p) === true` 的路径 realpath 成自身（目录下没有软链），
@@ -226,6 +233,87 @@ describe('GET /api/logs/:executionId', () => {
     const res = await request(appNoAuth).get('/api/logs/exec-error');
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(/读取日志文件失败/);
+    // 已打开的 fd 在 finally 里关闭（流读失败不是 open 失败）。
+    expect(mockFs.closeSync).toHaveBeenCalledWith(3);
+  });
+
+  // -------------------------------------------------------------------------
+  // R35 / N4 残余：realpath 闸之后用 O_NOFOLLOW 原子打开 fd，之后只从该 fd 读。
+  // -------------------------------------------------------------------------
+  it('opens with O_NOFOLLOW and falls back to fd-based readline when fstat is unavailable', async () => {
+    (mockFs.existsSync as jest.Mock).mockReturnValue(true);
+    mockLogFile('line1\n');
+
+    const res = await request(appNoAuth).get('/api/logs/exec-fd-fallback');
+
+    expect(res.status).toBe(200);
+    expect(res.body.lines).toEqual(['line1']);
+    const expectedFlags =
+      fs.constants.O_RDONLY |
+      (typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0);
+    expect(mockFs.openSync).toHaveBeenCalledWith(
+      path.join('/tmp/test-workdir/logs', 'exec-fd-fallback.log'),
+      expectedFlags,
+    );
+    // fstatSync automock 默认 undefined → 必须回落**同一 fd** 的 readline（不是按路径重开）。
+    const streamCall = (mockFs.createReadStream as jest.Mock).mock.calls[0];
+    expect(streamCall[0]).toBe('');
+    expect(streamCall[1]).toEqual(
+      expect.objectContaining({ fd: 3, autoClose: false, encoding: 'utf-8' }),
+    );
+    expect(mockFs.closeSync).toHaveBeenCalledWith(3);
+  });
+
+  it('returns 404 when open fails with ELOOP (final component swapped to a symlink)', async () => {
+    (mockFs.existsSync as jest.Mock).mockReturnValue(true);
+    (mockFs.openSync as jest.Mock).mockImplementation(() => {
+      throw Object.assign(new Error('ELOOP: too many symbolic links encountered'), { code: 'ELOOP' });
+    });
+
+    const res = await request(appNoAuth).get('/api/logs/exec-eloop');
+
+    expect(res.status).toBe(404);
+    expect(res.body.error).toMatch(/日志文件不存在/);
+    expect(mockFs.createReadStream).not.toHaveBeenCalled();
+    expect(mockFs.closeSync).not.toHaveBeenCalled();
+  });
+
+  it.each(['ENOENT', 'ENOTDIR'])('returns 404 when open fails with %s', async (code) => {
+    (mockFs.existsSync as jest.Mock).mockReturnValue(true);
+    (mockFs.openSync as jest.Mock).mockImplementation(() => {
+      throw Object.assign(new Error(`${code}: open failed`), { code });
+    });
+
+    const res = await request(appNoAuth).get(`/api/logs/exec-open-${code.toLowerCase()}`);
+
+    expect(res.status).toBe(404);
+    expect(res.body.error).toMatch(/日志文件不存在/);
+    expect(mockFs.createReadStream).not.toHaveBeenCalled();
+  });
+
+  it('returns 500 when open fails with a non-missing errno (EACCES)', async () => {
+    (mockFs.existsSync as jest.Mock).mockReturnValue(true);
+    (mockFs.openSync as jest.Mock).mockImplementation(() => {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    });
+
+    const res = await request(appNoAuth).get('/api/logs/exec-open-eacces');
+
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/读取日志文件失败/);
+    expect(mockFs.createReadStream).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 and closes the fd when fstat says it is not a regular file', async () => {
+    (mockFs.existsSync as jest.Mock).mockReturnValue(true);
+    (mockFs.fstatSync as jest.Mock).mockReturnValue({ isFile: () => false });
+
+    const res = await request(appNoAuth).get('/api/logs/exec-not-regular');
+
+    expect(res.status).toBe(404);
+    expect(res.body.error).toMatch(/日志文件不存在/);
+    expect(mockFs.closeSync).toHaveBeenCalledWith(3);
+    expect(mockFs.createReadStream).not.toHaveBeenCalled();
   });
 
   // -------------------------------------------------------------------------
