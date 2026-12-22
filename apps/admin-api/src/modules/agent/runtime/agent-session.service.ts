@@ -1134,6 +1134,124 @@ export class AgentSessionService {
     return res.affected ?? 0;
   }
 
+  /**
+   * R33 P1：会话被中止后的审批/台账收口（单一事实源）。
+   *
+   * `finish(id, "aborted")` 命中后调用；`requestAbort` 对已中止的会话也会幂等
+   * 重放一次（修复历史遗留或上次收口失败留下的幽灵单）。两步都靠条件写：
+   *   ① 本会话仍 `pending` 的审批单 → `expired` + `system:session-aborted`
+   *      （`AgentApprovalsService.expirePendingForSession`；与人工决定并发时
+   *      由数据库行锁决出唯一赢家，不覆盖 granted/denied/consumed）；
+   *   ② 真正被本次收口的审批单对应的 `awaiting_approval` 工具调用 → `denied`
+   *      （`settleToolCallByApprovalId` 条件写；并补一条
+   *      `tool_call_status_changed` 事件，保持事件投影与台账一致）。
+   *
+   * 幂等：第二次调用审批命中 0 行、台账条件写命中 0 行。
+   * 旁路纪律：任何一步失败只 warn 并尽力继续，绝不抛出——会话终态已经落库，
+   * 收口失败不能反向阻断 abort 广播/通知。
+   */
+  async settleApprovalsForAbortedSession(
+    sessionId: string,
+    actor = "system",
+    now: Date = new Date(),
+  ): Promise<{ expired: number; settled: number }> {
+    if (
+      !this.approvals ||
+      typeof this.approvals.expirePendingForSession !== "function"
+    ) {
+      return { expired: 0, settled: 0 };
+    }
+    let expired = 0;
+    let expiredKeys: string[] = [];
+    try {
+      const result = await this.approvals.expirePendingForSession(
+        sessionId,
+        "system:session-aborted",
+        now,
+      );
+      expired = Number(result?.expired ?? 0);
+      expiredKeys = Array.isArray(result?.approvalKeys)
+        ? result.approvalKeys.filter(
+            (key): key is string => typeof key === "string",
+          )
+        : [];
+    } catch (err: unknown) {
+      this.logger.warn(
+        `aborted-session approval expiry failed (bypass): session=${sessionId} — ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { expired: 0, settled: 0 };
+    }
+
+    let settled = 0;
+    for (const approvalKey of expiredKeys) {
+      try {
+        const affected = await this.settleToolCallByApprovalId(
+          approvalKey,
+          "denied",
+          `会话已被 ${redactForStorage(actor)} 中止（审批单 ${approvalKey} 已失效）——不得执行该调用`,
+        );
+        settled += affected;
+        if (affected > 0) {
+          await this.appendAbortedApprovalSettledEvent(sessionId, approvalKey);
+        }
+      } catch (err: unknown) {
+        this.logger.warn(
+          `aborted-session tool-call settle failed (bypass): session=${sessionId} approval=${approvalKey} — ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    if (expired > 0) {
+      this.logger.log(
+        `Agent aborted-session approvals closed: session=${sessionId} expired=${expired} settled=${settled}`,
+      );
+    }
+    return { expired, settled };
+  }
+
+  /**
+   * 中止收口把台账行 settle 成 `denied` 后补 `tool_call_status_changed`（旁路，
+   * 永不抛出）。payload 形状与 `appendToolCallStatusChangedEvent` 逐字段同形；
+   * 中止不是人工 `approval_decided`，因果边显式 NULL（不伪造一条决定事件）。
+   */
+  private async appendAbortedApprovalSettledEvent(
+    sessionId: string,
+    approvalKey: string,
+  ): Promise<void> {
+    try {
+      const rows = await this.listToolCalls(sessionId);
+      for (const row of rows) {
+        if (row.approvalId !== approvalKey) continue;
+        if (row.status !== "denied" || !row.toolCallId) continue;
+        await this.tryAppendEvent(sessionId, {
+          kind: "tool_call_status_changed",
+          causedBySeq: null,
+          payload: {
+            toolCallId: row.toolCallId,
+            toolName: row.toolName,
+            tier: row.tier,
+            status: row.status,
+            durationMs: row.durationMs ?? 0,
+            resultTruncated: row.resultTruncated === true,
+            hasResult: (row.resultJson ?? null) !== null,
+            errorMessage: row.errorMessage ? "present" : null,
+            body: {
+              result: buildEventBody(row.resultJson),
+              error: buildEventBody(row.errorMessage),
+            },
+          },
+        });
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `agent_events append failed (bypass — abort cleanup unaffected): ` +
+          `session=${sessionId} kind=tool_call_status_changed key=${approvalKey} — ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   // ── 状态迁移 ────────────────────────────────────────────────────
 
   /**
@@ -1435,6 +1553,8 @@ export class AgentSessionService {
       result?: Record<string, unknown> | null;
       summary?: string | null;
       errorMessage?: string | null;
+      /** 本次中止的操作者（仅用于中止收口写入 tool_call 拒绝文案；缺省 system）。 */
+      abortedBy?: string;
     } = {},
   ): Promise<void> {
     const session = await this.sessions.findOne({ where: { id } });
@@ -1487,6 +1607,17 @@ export class AgentSessionService {
         `finish(${id}) lost the race — another writer already terminalized it`,
       );
       return;
+    }
+
+    // R33 P1：会话被中止 ⇒ 本会话仍 pending 的审批与 awaiting_approval 台账
+    // 行必须一起收口（否则审批读面仍可点、grant 写入成功却永远无人消费）。
+    // 旁路：该方法自身永不抛出；收口失败不能回滚已落库的终态与后续通知。
+    if (status === "aborted") {
+      await this.settleApprovalsForAbortedSession(
+        id,
+        options.abortedBy ?? "system",
+        new Date(),
+      );
     }
 
     recordRuntime("autoflow_agent_sessions_total", {

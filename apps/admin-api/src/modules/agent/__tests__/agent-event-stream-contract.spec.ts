@@ -437,6 +437,10 @@ describe("requestAbort winner semantics", () => {
         id: SESSION_ID,
         status: freshStatus,
       })),
+      settleApprovalsForAbortedSession: jest.fn(async () => ({
+        expired: 0,
+        settled: 0,
+      })),
     };
     const svc = new AgentEventStreamService(
       { get: jest.fn(() => undefined) } as never,
@@ -456,6 +460,7 @@ describe("requestAbort winner semantics", () => {
     const { svc, sessions } = makeAbortService("running", "succeeded");
     const result = await svc.requestAbort(SESSION_ID, "admin");
     expect(sessions.finish).toHaveBeenCalled();
+    expect(sessions.settleApprovalsForAbortedSession).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       sessionId: SESSION_ID,
       status: "succeeded",
@@ -464,8 +469,19 @@ describe("requestAbort winner semantics", () => {
   });
 
   it("赢家：重读为 aborted 时 aborted=true", async () => {
-    const { svc } = makeAbortService("running", "aborted");
+    const { svc, sessions } = makeAbortService("running", "aborted");
     const result = await svc.requestAbort(SESSION_ID, "admin");
+    // R33：finish 的选项带 abortedBy；abort 后幂等重放审批收口（本替身里
+    // finish 不会自己收口，由 requestAbort 在重读 aborted 后调用）
+    expect(sessions.finish).toHaveBeenCalledWith(
+      SESSION_ID,
+      "aborted",
+      expect.objectContaining({ abortedBy: "admin" }),
+    );
+    expect(sessions.settleApprovalsForAbortedSession).toHaveBeenCalledWith(
+      SESSION_ID,
+      "admin",
+    );
     expect(result.aborted).toBe(true);
     expect(result.status).toBe("aborted");
   });
@@ -474,7 +490,33 @@ describe("requestAbort winner semantics", () => {
     const { svc, sessions } = makeAbortService("aborted", "aborted");
     const result = await svc.requestAbort(SESSION_ID, "admin");
     expect(sessions.finish).not.toHaveBeenCalled();
+    // 历史遗留幽灵单：已 aborted 也幂等重放一次收口
+    expect(sessions.settleApprovalsForAbortedSession).toHaveBeenCalledWith(
+      SESSION_ID,
+      "admin",
+    );
     expect(result.aborted).toBe(false);
+  });
+
+  it("审批收口抛错只 warn：abort 结果与广播不受影响", async () => {
+    const { svc, sessions } = makeAbortService("running", "aborted");
+    sessions.settleApprovalsForAbortedSession.mockRejectedValueOnce(
+      new Error("cleanup db down"),
+    );
+    const result = await svc.requestAbort(SESSION_ID, "admin");
+    expect(result).toMatchObject({ status: "aborted", aborted: true });
+    expect((svc as Any).relay).toHaveBeenCalledWith({
+      sessionId: SESSION_ID,
+      abort: true,
+    });
+  });
+
+  it("旧替身无收口方法：optional 调用不抛错", async () => {
+    const { svc, sessions } = makeAbortService("running", "aborted");
+    delete (sessions as Any).settleApprovalsForAbortedSession;
+    await expect(svc.requestAbort(SESSION_ID, "admin")).resolves.toMatchObject({
+      aborted: true,
+    });
   });
 });
 

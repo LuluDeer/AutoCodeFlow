@@ -46,6 +46,7 @@ import {
   DecideWorkbenchApprovalDto,
   PostWorkbenchMessageDto,
   WORKBENCH_APPROVAL_DECISIONS,
+  WORKBENCH_APPROVAL_NOTE_MAX_LENGTH,
   WORKBENCH_APPROVAL_SCOPES,
   WORKBENCH_MESSAGE_MODES,
   WorkbenchChatSessionResponseDto,
@@ -418,6 +419,12 @@ export class WorkbenchSessionController {
         throw new AppError("AGENT_APPROVAL_SELF_DENIED");
       }
     }
+    // 处置附言：仅留痕，不参与判定。trim 后为空视同未填；DTO @MaxLength 已拦超长，
+    // 这里再截一次上限兜住绕过 ValidationPipe 的直接调用方。
+    const trimmedNote = typeof dto.note === "string" ? dto.note.trim() : "";
+    const note = trimmedNote
+      ? trimmedNote.slice(0, WORKBENCH_APPROVAL_NOTE_MAX_LENGTH)
+      : undefined;
     const applied = await port.decideApproval({
       sessionId: id,
       approvalKey,
@@ -425,6 +432,7 @@ export class WorkbenchSessionController {
       actor: `user:${Number(user?.id)}`,
       username: String(user?.username ?? ""),
       scope: dto.scope,
+      ...(note ? { note } : {}),
     });
     // applied=false = 审批单不存在/会话不匹配/已处置：如实回 ok:false，
     // 不再无条件 ok:true 伪造一次成功处置（区分「真的处置了」与「没处置」）。

@@ -480,6 +480,64 @@ describe("chat-session — owner 校验与审批四眼", () => {
       expect.objectContaining({ decision: "deny", scope: undefined }),
     );
   });
+
+  it("审批：controller 透传 trim 后的 note；缺失/纯空白不带 note 键；超长截到 500", async () => {
+    const h = makeInteractiveHarness("user:99");
+    const controller = new WorkbenchSessionController(h.port);
+
+    await controller.decideApproval(
+      SESSION_ID,
+      "apr-1",
+      { decision: "deny", note: "  先复核回滚点  " },
+      ADMIN,
+    );
+    expect(h.decideApproval).toHaveBeenLastCalledWith(
+      expect.objectContaining({ decision: "deny", note: "先复核回滚点" }),
+    );
+
+    await controller.decideApproval(
+      SESSION_ID,
+      "apr-1",
+      { decision: "deny" },
+      ADMIN,
+    );
+    const decideCalls = h.decideApproval.mock.calls as unknown[][];
+    const missingNoteCall = decideCalls[decideCalls.length - 1]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(missingNoteCall).not.toHaveProperty("note");
+
+    await controller.decideApproval(
+      SESSION_ID,
+      "apr-1",
+      { decision: "deny", note: " \t\n " },
+      ADMIN,
+    );
+    const blankNoteCall = decideCalls[decideCalls.length - 1]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(blankNoteCall).not.toHaveProperty("note");
+
+    await controller.decideApproval(
+      SESSION_ID,
+      "apr-1",
+      {
+        decision: "grant",
+        scope: "once",
+        note: ` ${"y".repeat(600)} `,
+      },
+      ADMIN,
+    );
+    expect(h.decideApproval).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        decision: "grant",
+        scope: "once",
+        note: "y".repeat(500),
+      }),
+    );
+  });
 });
 
 describe("完整时间线 — readSummary 增强投影", () => {

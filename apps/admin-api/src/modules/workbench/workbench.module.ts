@@ -571,6 +571,10 @@ function artifactDownloadUrl(
             for (const a of approvals) {
               approvalCounts[a.status] = (approvalCounts[a.status] ?? 0) + 1;
             }
+            // R33 P1：审批可操作性与会话状态同源。pending 单只有在会话仍
+            // waiting_input（可被恢复/消费）时才是可决策/可撤回的；aborted 等
+            // 终态（或缺失会话行）一律 false，读面不显示可点的处置入口。
+            const approvalDecidable = sessionRow?.status === "waiting_input";
             return {
               // 会话头字段（读回时间线所需上下文）。
               ...(sessionRow
@@ -648,8 +652,8 @@ function artifactDownloadUrl(
                   createdAt: a.createdAt ?? null,
                   argsDigest:
                     (a as { argsDigest?: string | null }).argsDigest ?? null,
-                  canDecide: a.status === "pending",
-                  canWithdraw: a.status === "pending",
+                  canDecide: a.status === "pending" && approvalDecidable,
+                  canWithdraw: a.status === "pending" && approvalDecidable,
                   sessionGrantEligible: isSessionScopeEligible(
                     String(a.toolName),
                   ),

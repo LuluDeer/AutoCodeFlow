@@ -14,6 +14,8 @@ import type { Queue } from "bullmq";
 import { DataSource } from "typeorm";
 
 import { AppError } from "../../common/errors/app-error";
+import { AuditService } from "../audit/audit.service";
+import { EmployeeEvaluationService } from "../employee/evaluation/employee-evaluation.service";
 import { AgentEventStreamService } from "../agent/runtime/agent-event-stream.service";
 import { AgentSessionService } from "../agent/runtime/agent-session.service";
 import {
@@ -30,6 +32,7 @@ import {
   type AgentJobData,
 } from "../agent/runtime/agent.processor";
 import { manualResumeJobOptions } from "../agent/runtime/agent-job-options";
+import { WORKBENCH_APPROVAL_NOTE_MAX_LENGTH } from "./dto/workbench-interactive.dto";
 import type {
   WorkbenchCreateInteractiveInput,
   WorkbenchDecideApprovalInput,
@@ -83,6 +86,14 @@ function userIdFromActor(actor: string): string | null {
   return match ? match[1] : null;
 }
 
+/** 处置附言归一：trim 后为空视同未填；超长截到上限（DTO 已校验，这里兜底）。 */
+function normalizeApprovalNote(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, WORKBENCH_APPROVAL_NOTE_MAX_LENGTH);
+}
+
 export function createWorkbenchSessionInteractionPort(
   moduleRef: ModuleRef,
 ): WorkbenchSessionInteractionPort {
@@ -97,6 +108,59 @@ export function createWorkbenchSessionInteractionPort(
       strict: false,
     });
   const dataSource = () => moduleRef.get(DataSource, { strict: false });
+
+  /**
+   * 审批附言审计（旁路）：note 非空时落一条 audit_logs 供 GET /audit 回读。
+   * detail 仅保留最小四字段（不写参数/预览/正文等其它内容）；审计缺席或失败
+   * 只 warn，不影响已经落库的审批处置。
+   */
+  async function recordApprovalNoteAudit(
+    input: WorkbenchDecideApprovalInput,
+    decision: ApprovalDecisionKind,
+    note: string,
+  ): Promise<void> {
+    try {
+      const audit = moduleRef.get(AuditService, { strict: false });
+      await audit.log({
+        action: "workbench.approval_decided",
+        resource: "workbench",
+        resourceId: input.approvalKey,
+        username: input.username || undefined,
+        detail: {
+          approvalKey: input.approvalKey,
+          sessionId: input.sessionId,
+          decision,
+          note,
+        },
+      });
+    } catch (err: unknown) {
+      logger.warn(
+        `workbench approval note audit skipped: approval=${input.approvalKey} — ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * R288-A 同款（workbench 侧）：deny/withdraw 后回填员工评估审计终态。
+   * ModuleRef 惰性解析避免 workbench ↔ employee 的构造期依赖；解析或回填失败
+   * 只 warn，绝不改变审批主流程（与 agent.controller.ts deny 分支同语义）。
+   */
+  async function backfillEmployeeEvaluation(
+    approvalKey: string,
+  ): Promise<void> {
+    try {
+      const evaluator = moduleRef.get(EmployeeEvaluationService, {
+        strict: false,
+      });
+      await evaluator?.backfillByApprovalKey(approvalKey, "rejected");
+    } catch (err: unknown) {
+      logger.warn(
+        `employee audit backfill skipped: approval=${approvalKey} ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 
   async function resumeSession(
     sessionId: string,
@@ -174,6 +238,15 @@ export function createWorkbenchSessionInteractionPort(
       // 已处置（granted/denied/consumed/expired）⇒ 本次零副作用返回 false，
       // 不进 decide（那条路会抛 409），让 controller 能如实回 ok:false。
       if (approval.status !== "pending") return false;
+      // R33 P1：审批可执行性以会话当前状态为准。只有 waiting_input 的会话才
+      // 可能消费本次决定；aborted/succeeded/failed/budget_exceeded 等终态
+      // （以及尚未挂起到 waiting_input 的 running/pending）都不写 granted/denied，
+      // 直接零副作用 false，让 controller 如实回 ok:false——不再出现「审批写入
+      // 成功但永远不会执行」的假成功。并发 abort 另由条件写收口（见 approvals）。
+      const session = await sessions().findById(input.sessionId);
+      if (!session || session.status !== "waiting_input") {
+        return false;
+      }
 
       const isGrant = input.decision === "grant";
       const isWithdraw = input.decision === "withdraw";
@@ -197,7 +270,6 @@ export function createWorkbenchSessionInteractionPort(
       if (isGrant) {
         // 四眼兜底：建单人不得批准自己发起的会话（controller 已有一层，深链/
         // 直接调端口也必须拦）。判定在任何写库之前 ⇒ 拒绝即零副作用。
-        const session = await sessions().findById(input.sessionId);
         if (
           isApprovalSelfDecision({
             createdBy: session?.createdBy,
@@ -242,6 +314,11 @@ export function createWorkbenchSessionInteractionPort(
       }
       if (!row) return false;
 
+      const note = normalizeApprovalNote(input.note);
+      if (note) {
+        await recordApprovalNoteAudit(input, decisionKind, note);
+      }
+
       if (!isGrant) {
         // 与 agent 主线 applyApprovalDecisionEffects 的 deny 分支逐字同款：
         // 先按 approvalKey 结算 awaiting_approval 台账行；只有真的命中行才补
@@ -259,6 +336,8 @@ export function createWorkbenchSessionInteractionPort(
             input.approvalKey,
           );
         }
+        // R288-A：人工 deny / withdraw 的员工评估审计终态回填（best-effort）。
+        await backfillEmployeeEvaluation(input.approvalKey);
       }
 
       // 恢复入队是旁路：决定已落库即本次处置成功，返回值只对 controller 的

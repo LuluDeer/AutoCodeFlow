@@ -982,15 +982,21 @@ export class WorkbenchController {
         createdAt: item.createdAt ?? null,
         argsDigest: item.argsDigest ?? null,
         // 四眼过滤：ADMIN 若就是会话建单人，批准按钮必然 403 —— 不下发。
+        // R33 P1：会话不再 waiting_input（aborted/succeeded/failed/...）时
+        // 任何 pending 单都不可执行 —— 即使上游投影仍给 true，也不下发处置入口。
         canDecide:
           isAdmin &&
+          session.status === "waiting_input" &&
           item.canDecide === true &&
           !isWorkbenchSelfDecision({
             createdBy: session.createdBy,
             username: user?.username ?? "",
             userId: user?.id,
           }),
-        canWithdraw: !isAdmin && item.canWithdraw === true,
+        canWithdraw:
+          !isAdmin &&
+          session.status === "waiting_input" &&
+          item.canWithdraw === true,
         sessionGrantEligible: isSessionScopeEligible(String(item.toolName)),
         reviewUrl: isAdmin
           ? `${reviewBase}&approvalKey=${encodeURIComponent(item.approvalKey)}`

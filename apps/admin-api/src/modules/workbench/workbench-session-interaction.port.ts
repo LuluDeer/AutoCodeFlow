@@ -60,6 +60,11 @@ export interface WorkbenchDecideApprovalInput {
   username: string;
   /** 批准作用域（仅 decision=grant 有意义）：缺省=session 派生，与既有行为等价；once=不派生。 */
   scope?: WorkbenchApprovalScope;
+  /**
+   * 处置附言（可选，仅留痕，不参与服务端判定）。controller 已 trim 并限长 500；
+   * 非空时由 adapter 写入审批审计 detail.note（可经 GET /audit 回读）。
+   */
+  note?: string;
 }
 
 export interface WorkbenchSessionInteractionPort {

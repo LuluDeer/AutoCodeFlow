@@ -262,6 +262,81 @@ describe("workbench module readSummary projection", () => {
     }
   });
 
+  it("会话非 waiting_input（aborted 等）时 pending 单 canDecide/canWithdraw 均为 false（R33）", async () => {
+    const approvals = [
+      {
+        approvalKey: "apr-pending",
+        toolName: "update_task",
+        status: "pending",
+      },
+      {
+        approvalKey: "apr-granted",
+        toolName: "update_task",
+        status: "granted",
+      },
+      {
+        approvalKey: "apr-expired",
+        toolName: "update_task",
+        status: "expired",
+      },
+    ];
+    for (const status of [
+      "aborted",
+      "succeeded",
+      "failed",
+      "budget_exceeded",
+      "running",
+      "pending",
+    ]) {
+      const { port } = makePort({
+        approvals,
+        session: { id: SESSION_ID, kind: "sop_authoring", status },
+      });
+      const summary = await port.readSummary(SESSION_ID);
+      const byKey = new Map(
+        (summary.approvalItems as Row[]).map((item) => [
+          item.approvalKey,
+          item,
+        ]),
+      );
+      // pending 行仍投影（可见），但不可决策/撤回；其它状态本来就不能操作
+      expect(byKey.get("apr-pending")).toMatchObject({
+        status: "pending",
+        canDecide: false,
+        canWithdraw: false,
+      });
+      expect(byKey.get("apr-granted")?.canDecide).toBe(false);
+      expect(byKey.get("apr-expired")?.canDecide).toBe(false);
+    }
+
+    const waiting = makePort({
+      approvals,
+      session: {
+        id: SESSION_ID,
+        kind: "sop_authoring",
+        status: "waiting_input",
+      },
+    });
+    const waitingSummary = await waiting.port.readSummary(SESSION_ID);
+    const waitingPending = (waitingSummary.approvalItems as Row[]).find(
+      (item) => item.approvalKey === "apr-pending",
+    );
+    expect(waitingPending).toMatchObject({
+      canDecide: true,
+      canWithdraw: true,
+    });
+
+    // 会话行缺失：fail-closed
+    const missing = makePort({ approvals, session: null });
+    const missingPending = (
+      (await missing.port.readSummary(SESSION_ID)).approvalItems as Row[]
+    ).find((item) => item.approvalKey === "apr-pending");
+    expect(missingPending).toMatchObject({
+      canDecide: false,
+      canWithdraw: false,
+    });
+  });
+
   it("usage 取最近一条 assistant 的有限 tokensIn；window/cache/reasoning 恒 null", async () => {
     const { port } = makePort({
       steps: [

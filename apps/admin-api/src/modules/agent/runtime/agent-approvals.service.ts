@@ -1160,6 +1160,53 @@ export class AgentApprovalsService {
   }
 
   /**
+   * 会话被中止时收口本会话仍 pending 的审批单（`finish(..., "aborted")`
+   * 命中后由 `AgentSessionService` 调用）。
+   *
+   * 与 `expireStalePending` 的区别：不按 TTL，只按 sessionId。条件写钉住
+   * `status='pending'`：与人工 grant/deny 并发时由数据库行锁决出唯一赢家，
+   * 已 granted/denied/consumed 的单绝不会被覆盖。`decidedBy` 用系统 actor
+   * `system:session-aborted`（与 TTL 扫描的 `system:approval-ttl` 区分，审计
+   * 能看出是「会话被中止」而不是「没人处理超时」）。
+   *
+   * 返回真正命中的 approvalKey 列表，供调用方把关联的 awaiting_approval
+   * 台账行一并 settle。幂等：重复调用命中 0 行。
+   */
+  async expirePendingForSession(
+    sessionId: string,
+    decidedBy = "system:session-aborted",
+    now: Date = new Date(),
+  ): Promise<{ expired: number; approvalKeys: string[] }> {
+    const result = await this.approvals
+      .createQueryBuilder()
+      .update(AgentApproval)
+      .set({ status: "expired", decidedBy, decidedAt: now })
+      .where('"sessionId" = :sessionId', { sessionId })
+      .andWhere('"status" = :pending', { pending: "pending" })
+      .returning(["approvalKey"])
+      .execute();
+    const rows = (result.raw ?? []) as Array<{ approvalKey?: string }>;
+    const approvalKeys = rows
+      .map((row) => row.approvalKey)
+      .filter((key): key is string => typeof key === "string");
+    if (approvalKeys.length > 0) {
+      return { expired: approvalKeys.length, approvalKeys };
+    }
+    const affected = result.affected ?? 0;
+    if (affected === 0) return { expired: 0, approvalKeys: [] };
+    // 驱动不回 RETURNING 行时的降级：按本次写入的 actor 回读。可能包含更早
+    // 同一 actor 已收口的行；调用方 settle 只命中 awaiting_approval，重复为 0。
+    const fallback = await this.approvals.find({
+      where: { sessionId, status: "expired", decidedBy },
+      select: { approvalKey: true },
+    });
+    return {
+      expired: affected,
+      approvalKeys: fallback.map((row) => row.approvalKey),
+    };
+  }
+
+  /**
    * 把超过 TTL 的 pending 单标成 `expired`（维护扫描调用）。
    *
    * 条件写钉住 `status='pending'`：与人工批准/拒绝并发时先到者赢，没抢到的

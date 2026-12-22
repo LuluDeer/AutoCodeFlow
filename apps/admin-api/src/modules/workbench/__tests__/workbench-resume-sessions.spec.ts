@@ -28,6 +28,7 @@ function makeHarness(
   over: {
     listItem?: Partial<WorkbenchSessionListItemDto>;
     summary?: Partial<WorkbenchSessionDetailResponseDto>;
+    sessionStatus?: string;
   } = {},
 ) {
   const listOwn = jest.fn(
@@ -61,7 +62,7 @@ function makeHarness(
   const findById = jest.fn(async () => ({
     id: SESSION_ID,
     kind: "sop_authoring",
-    status: "running",
+    status: over.sessionStatus ?? "waiting_input",
     createdBy: `user:${USER.id}`,
     title: "workbench draft",
     scopeJson: { sops: [SOP_ID] },
@@ -263,6 +264,45 @@ describe("Workbench resume - detail projection", () => {
     // 另一个 ADMIN（非建单人）仍可看到批准按钮。
     const otherAdmin = await controller.getSession(SESSION_ID, ADMIN);
     expect(otherAdmin.approvalItems[0].canDecide).toBe(true);
+  });
+
+  it("会话中止（非 waiting_input）时 pending 单 canDecide/canWithdraw 均不下发（R33）", async () => {
+    for (const status of ["aborted", "succeeded", "failed", "running"]) {
+      const { controller } = makeHarness({ sessionStatus: status });
+      const adminDetail = await controller.getSession(SESSION_ID, ADMIN);
+      expect(adminDetail.status).toBe(status);
+      expect(adminDetail.approvalItems[0].status).toBe("pending");
+      expect(adminDetail.approvalItems[0].canDecide).toBe(false);
+      const ownDetail = await controller.getSession(SESSION_ID, USER);
+      expect(ownDetail.approvalItems[0].canWithdraw).toBe(false);
+    }
+    // waiting_input 时既有语义不变：非建单 ADMIN 可批、USER 的 canWithdraw 按上游投影
+    const waiting = makeHarness();
+    expect(
+      (await waiting.controller.getSession(SESSION_ID, ADMIN)).approvalItems[0]
+        .canDecide,
+    ).toBe(true);
+    const withdrawable = makeHarness({
+      summary: {
+        approvalItems: [
+          {
+            approvalKey: APPROVAL_KEY,
+            toolName: "sop_publish",
+            status: "pending",
+            reason: null,
+            decidedBy: null,
+            createdAt: null,
+            reviewUrl: null,
+            canDecide: false,
+            canWithdraw: true,
+          },
+        ],
+      },
+    });
+    expect(
+      (await withdrawable.controller.getSession(SESSION_ID, USER))
+        .approvalItems[0].canWithdraw,
+    ).toBe(true);
   });
 
   it("新增投影：preview/callId/decidedAt/usage 与 toolCall callId/approvalId 全链透出", async () => {
